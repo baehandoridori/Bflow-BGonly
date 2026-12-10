@@ -59,8 +59,8 @@ export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?
 
 type FocusLike ={ tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
 
-/** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭). */
-const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"]';
+/** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭, 그리고 도트 편집기처럼 data-office-keys 를 단 곳). */
+const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"],[data-office-keys]';
 
 /** 지금 포커스가 있는 곳이 키를 직접 쓰는 칸인지. 그렇다면 이동키를 무시한다. */
 export function isOfficeTypingTarget(element: FocusLike): boolean {

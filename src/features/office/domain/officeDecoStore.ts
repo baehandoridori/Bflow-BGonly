@@ -19,7 +19,7 @@
 import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS } from '../../../shared/officeLayout.ts';
 import type { OfficeProp, OfficeWallItemKind } from '../../../shared/officeLayout.ts';
 import {
-  OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRoomColor,
+  OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRemoveKind, officeDecoRoomColor,
   officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin,
   officePlaceParts, officePlaceShape, officePropFits, officeRotatedProp,
 } from './officeDeco.ts';
@@ -409,6 +409,28 @@ export class OfficeDecoStore {
     if (!this.state.edit.on) return;
     this.dropGestures();
     this.commit(officeDefaultDeco(), { selectedId: null, wallId: null, roomIndex: 0, message: '처음 배치와 처음 색으로 돌렸어요. 되돌리기로 취소할 수 있어요.' });
+  }
+
+  /**
+   * 한 종류의 가구를 모두 지운다 — 직접 그린 그림을 지울 때 그 그림으로 놓은 것들. 지운 개수를 돌려준다.
+   * 지운 그림을 가리키는 옛 배치로는 돌아갈 수 없으므로 되돌리기 기록을 비운다(지운 것이 없어도).
+   */
+  dropKind(kind: string): number {
+    const { edit, deco } = this.state;
+    if (!edit.on) return 0;
+    this.endLiveColor();
+    this.dropGestures();
+    const next = officeDecoRemoveKind(deco, kind), removed = deco.layout.props.length - next.layout.props.length;
+    this.history = emptyOfficeHistory();
+    if (edit.place === kind) this.shape = null;
+    this.put(next, { ...edit, place: edit.place === kind ? '' : edit.place, rot: edit.place === kind ? 0 : edit.rot, selectedId: null });
+    if (removed > 0) this.onCommit?.(next);
+    return removed;
+  }
+
+  /** 한 줄 안내를 바꾼다(패널이 한 일을 알릴 때). */
+  note(message: string): void {
+    if (this.state.edit.on) this.say(message);
   }
 
   /** Esc: 끌던 것을 놓거나, 놓던 것을 그만두거나, 고른 것을 놓는다. 한 일이 있으면 true. */

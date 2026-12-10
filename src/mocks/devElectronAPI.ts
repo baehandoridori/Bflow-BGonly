@@ -21,7 +21,7 @@ import type { CommentNotificationComment } from '../shared/commentNotification';
 import { createBackgroundPreviewGateway, notifyBackgroundPreview, subscribeBackgroundPreview } from '../features/backgrounds/previewGateway';
 import { KEPT_EDITS, KEPT_EDITS_REFUSAL, keptEntriesOf, keptEntryProblem } from '../shared/backgroundKeptEdits';
 import type { KeptMapEdit } from '../shared/backgroundKeptEdits';
-import { readPreviewOfficeLayout, writePreviewOfficeLayout } from './officePreviewStore';
+import { readPreviewOfficeArt, readPreviewOfficeLayout, writePreviewOfficeArt, writePreviewOfficeLayout } from './officePreviewStore';
 import { MOCK_EPISODES, MOCK_COMPOSITING_STATES, type MockCompositingRow } from './compositingMockSeed';
 import {
   buildDevPreviewCommentReadStates,
@@ -4176,6 +4176,9 @@ export function installDevElectronAPI(): void {
     // 사무실 배치: 메인의 계정별 파일을 계정별 localStorage 값 하나로 흉내 낸다(officePreviewStore.ts).
     officeLayoutGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeLayout(window.localStorage, actor.id); assertCurrent(); return saved; },
     officeLayoutPut: async (saved) => { const { actor, assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeLayout(window.localStorage, actor.id, saved); },
+    // 내 캐릭터 그림과 직접 그린 그림: 같은 방식으로 값 하나 더.
+    officeArtGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeArt(window.localStorage, actor.id); assertCurrent(); return saved; },
+    officeArtPut: async (saved) => { const { actor, assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeArt(window.localStorage, actor.id, saved); },
     backgroundPickImages: async () => { const hook = (window as DevPreviewWindow).__bflowMockBackgroundAdd; return hook?.pick ? hook.pick() : /\bElectron\//.test(navigator.userAgent) ? [] : undefined; },
     ganttExecute: async (request) => {
       const { gateway, options } = requireGanttPreviewSession();

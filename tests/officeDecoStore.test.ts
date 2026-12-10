@@ -535,3 +535,59 @@ test('one tool at a time: switching puts down what was in hand, and a drag that 
   assert.equal(store.getState().edit.tool, 'prop');
   assert.equal(store.getFloorArea(), null);
 });
+
+test('a picture I drew is placed like any piece; deleting the picture takes its pieces away in one saved step that undo cannot bring back', () => {
+  const { store, saved } = open();
+  // with decorating off nothing is dropped
+  assert.equal(store.dropKind('desk'), 0);
+  store.setOn(true);
+  store.choose('art-s21-1');
+  assert.equal(store.getState().edit.place, 'art-s21-1');
+  store.pointerMove({ x: 5, z: 4.5 });
+  assert.deepEqual(store.getPlacement()!.box, { x0: 4, z0: 4, x1: 6, z1: 5 }, 'two cells wide, one deep');
+  store.rotate();
+  assert.deepEqual(store.getPlacement()!.box, { x0: 4, z0: 4, x1: 6, z1: 5 }, 'a standing picture is not turned');
+  store.pointerDown({ x: 5, z: 4.5 });
+  assert.equal(officeHits(store.getGrid(), 5, 4.5), true, 'it blocks the way');
+  store.choose('art-f22-2');
+  store.pointerMove({ x: 9, z: 3 });
+  store.pointerDown({ x: 9, z: 3 });
+  assert.equal(officeHits(store.getGrid(), 9, 3), false, 'a floor picture is walked over');
+  store.pointerDown({ x: 12, z: 3 });
+  store.choose('desk');
+  store.pointerDown({ x: 3, z: 8 });
+  store.choose('art-f22-2');
+  assert.deepEqual(props(store).map((prop) => prop.kind), ['art-s21-1', 'art-f22-2', 'art-f22-2', 'desk']);
+  assert.equal(officeSavedLayoutProblem({ version: 1, layout: store.getState().deco.layout, mySeat: null }), null, 'the layout file takes them');
+  const before = saved.length;
+  // deleting the floor picture while it is in hand: both copies go, the hand is emptied, and it is saved once
+  assert.equal(store.dropKind('art-f22-2'), 2);
+  assert.deepEqual(props(store).map((prop) => prop.kind), ['art-s21-1', 'desk']);
+  assert.equal(store.getState().edit.place, '');
+  assert.equal(store.getPlaceShape(), null);
+  assert.equal(saved.length, before + 1);
+  assert.equal(saved.at(-1), store.getState().deco);
+  assert.deepEqual([store.getState().canUndo, store.getState().canRedo], [false, false], 'no way back to a layout that points at a deleted picture');
+  // a picture that is placed nowhere: nothing to save, but earlier steps that held it are forgotten all the same
+  store.choose('art-s11-5');
+  store.pointerDown({ x: 12, z: 8 });
+  store.choose('art-s11-5');
+  store.pointerDown({ x: 12, z: 8 });
+  assert.equal(store.getSelection()?.prop.kind, 'art-s11-5');
+  store.removeSelected();
+  assert.equal(store.getState().canUndo, true);
+  const count = saved.length;
+  assert.equal(store.dropKind('art-s11-5'), 0);
+  assert.equal(saved.length, count);
+  assert.equal(store.getState().canUndo, false);
+  // the picked piece is let go when its picture is deleted
+  store.pointerDown({ x: 5, z: 4.5 });
+  assert.equal(store.getSelection()?.prop.kind, 'art-s21-1');
+  assert.equal(store.dropKind('art-s21-1'), 1);
+  assert.equal(store.getSelection(), null);
+  assert.deepEqual(props(store).map((prop) => prop.kind), ['desk']);
+  assert.equal(officeHits(store.getGrid(), 5, 4.5), false, 'the route map follows');
+  // the panel can leave a line for the person
+  store.note('그림을 지웠어요.');
+  assert.equal(store.getState().edit.message, '그림을 지웠어요.');
+});

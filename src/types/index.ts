@@ -1071,6 +1071,8 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 사무실 배치(1단계): 로그인한 계정의 이 PC 파일. 저장한 것이 없으면 null. 계정은 메인의 세션이 정한다. */
   officeLayoutGet: () => Promise<import('../shared/officeLayout').OfficeSavedLayout | null>;
   officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout) => Promise<void>;
+  officeArtGet: () => Promise<import('../shared/officeArt').OfficeSavedArt | null>;
+  officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt) => Promise<void>;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;

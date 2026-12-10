@@ -18,6 +18,9 @@
  * 가구: setProps 가 목록을 통째로 다시 짓는다(모양·재질은 OfficeFurnitureKit 이 기억해 두고 돌려 쓴다). 길을 막는 가구는
  * world 에, 세워 둔 그림(화분)은 사람과 같은 actors 에 들어간다. 꾸미기 모드의 격자·놓일 자리 미리 보기(ghost)·표시 네모
  * (highlight)도 여기서 쥔다.
+ *
+ * 도트 편집기로 그린 것: 내 캐릭터는 setPersonArt 로 걷는 그림 열두 장을 그 자리에서 다시 담고, 직접 그린 그림은 setArt 로
+ * 받아 가구처럼 짓는다(종류 이름이 그림의 id 인 가구). 둘 다 물체를 다시 짓지 않고 그림만 바꾼다.
  */
 import {
   BoxGeometry, BufferGeometry, CircleGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
@@ -34,13 +37,14 @@ import type { OfficeGrid, OfficeSolid, OfficeWallRun } from '../domain/officeGri
 import { officeWalkerFrame } from '../domain/officeMove.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import { officeShade } from '../domain/officePixels.ts';
+import type { OfficePixels } from '../domain/officePixels.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
 import { officeWallItemRun } from '../domain/officeRooms.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
-import { officePixelTexture, officeSpriteMaterial } from './officeTexture.ts';
+import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 export { officePixelTexture };
 
@@ -166,7 +170,8 @@ export class OfficeScene {
     this.mark.rotation.x = -Math.PI / 2; this.mark.visible = false;
     this.world.add(this.mark);
     this.kit = new OfficeFurnitureKit({
-      own: (thing) => this.own(thing), spriteGeometry: this.spriteGeometry, shadowGeometry: this.shadowGeometry,
+      own: (thing) => this.own(thing), release: (thing) => { if (this.owned.delete(thing)) thing.dispose(); },
+      spriteGeometry: this.spriteGeometry, shadowGeometry: this.shadowGeometry,
       shadowMaterial: this.shadowMaterial, stretch: this.stretch,
     });
     this.ghost.visible = false;
@@ -478,6 +483,26 @@ export class OfficeScene {
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.3 * 0.75, 1);
     this.actors.add(shadow, mesh);
     return { mesh, shadow, textures, frame: 'D0' };
+  }
+
+  /** 사람의 그림을 바꾼다(도트 편집기로 고친 내 캐릭터). 걷는 그림 열두 장을 다시 만들어 같은 텍스처에 담는다. */
+  setPersonArt(person: OfficePerson, art: OfficeArt): void {
+    if (this.disposed) return;
+    const frames = buildOfficeFrames(art);
+    for (const key of OFFICE_FRAME_KEYS) writeOfficePixelTexture(person.textures[key], frames[key]);
+  }
+
+  /**
+   * 직접 그린 그림을 받는다(처음이거나, 편집기로 고쳤거나). 그 그림으로 놓아 둔 가구가 함께 바뀐다. 크기가 규격과 다르면 받지 않는다.
+   * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다.
+   */
+  setArt(id: string, pixels: OfficePixels): boolean {
+    return !this.disposed && this.kit.setArt(id, pixels);
+  }
+
+  /** 지운 그림을 치운다. 그 그림으로 놓은 가구는 먼저 setProps 로 치운다. */
+  dropArt(id: string): void {
+    this.kit.dropArt(id);
   }
 
   /**

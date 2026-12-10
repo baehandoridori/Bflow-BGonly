@@ -17,6 +17,9 @@
  * 벽에 문·창문·보드를 붙인다. 꾸미는 동안에만 휠로 물러나 사무실 전체를 본다(onWheel).
  *
  * 벽 가림: 한 장마다 scene.stepWalls 에 내 자리를 넘긴다 — 나를 가리는 가로 벽이 낮은 턱으로 내려간다.
+ *
+ * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
+ * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
  */
 import {
   CanvasTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
@@ -25,6 +28,7 @@ import {
 import type { Texture } from 'three';
 import { OFFICE_TEXEL } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout } from '@/shared/officeLayout';
+import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import { officePropSize, officeSeats } from '../domain/officeFurniture';
@@ -44,7 +48,6 @@ import type { OfficeDrawPace } from '../domain/officeInput';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import type { OfficeAim } from '../domain/officeRooms';
-import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../domain/officeSprite';
 import { OFFICE_GROUND_MARGIN, OfficeScene } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
@@ -52,6 +55,8 @@ import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 export interface OfficeStageOptions {
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
   deco: OfficeDecoStore;
+  /** 내 캐릭터 그림과 직접 그린 그림. 무대는 읽고 지켜보기만 한다. */
+  art: OfficeArtStore;
   /** 설정 '움직임: 최소' 또는 OS 동작 줄이기. 카메라 이동을 바로 끝난 모습으로 바꾼다(걷는 모습은 정보라서 남긴다). */
   reduceMotion: boolean;
   /** 그래픽 연결이 끊겨 더 그릴 수 없게 됐을 때. */
@@ -70,6 +75,8 @@ export interface OfficeDevHandle {
     props: number; seated: boolean; editing: boolean; prompt: string;
     /** 방의 수, 내려가 있는 가로 벽의 수, 휠로 물러난 단계와 그때의 축소 배수. */
     rooms: number; wallsDown: number; zoom: number; minify: number;
+    /** 직접 그린 그림의 수, 내 캐릭터를 고친 적이 있는지. */
+    arts: number; avatarCustom: boolean;
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -79,6 +86,8 @@ export interface OfficeDevHandle {
   toClient(x: number, z: number): { x: number; y: number } | null;
   /** 꾸미기 상태를 쥔 곳. */
   deco: OfficeDecoStore;
+  /** 내 캐릭터 그림과 직접 그린 그림을 쥔 곳. */
+  art: OfficeArtStore;
   /** 휠을 n 칸 굴린 것처럼 물러나거나(+) 다가간다(-). 꾸미기 모드에서만 먹는다. */
   zoomBy(steps: number): void;
   /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
@@ -140,6 +149,8 @@ export class OfficeStage {
   private scene: OfficeScene | null = null;
   private readonly deco: OfficeDecoStore;
   private offDeco: (() => void) | null = null;
+  private readonly art: OfficeArtStore;
+  private offArt: (() => void) | null = null;
   /** 지금 화면에 지어 둔 배치·미리 보기·끄는 가구. 달라졌을 때만 다시 짓는다. */
   private shownLayout: OfficeLayout | null = null;
   private shownShape: OfficePlaceShape | null = null;
@@ -180,7 +191,7 @@ export class OfficeStage {
 
   /** WebGL 을 켤 수 없으면 던진다. 그때는 아무것도 남기지 않는다. */
   constructor(host: HTMLElement, options: OfficeStageOptions) {
-    this.host = host; this.options = options; this.reduce = options.reduceMotion; this.deco = options.deco;
+    this.host = host; this.options = options; this.reduce = options.reduceMotion; this.deco = options.deco; this.art = options.art;
     // 시작할 때마다 새 캔버스: 치울 때 일부러 끊은 그래픽 연결은 다시 쓸 수 없다.
     const canvas = document.createElement('canvas');
     canvas.className = 'office-canvas';
@@ -232,7 +243,11 @@ export class OfficeStage {
     const anisotropy = renderer.capabilities.getMaxAnisotropy();
     this.scene = new OfficeScene((kind, width, height) => paintEmptyBoard(kind, width, height, anisotropy));
     this.walker = createOfficeWalker(this.deco.getState().deco.layout.spawn);
-    this.me = this.scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTE));
+    // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
+    const drawn = this.art.getState();
+    for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
+    this.me = this.scene.addPerson(drawn.avatar);
+    this.offArt = this.art.watch(this.onArt);
     // 서 있는 사람 위에는 가구를 놓지 않는다. 앉아 있으면 의자와 한 몸이라 세지 않는다.
     this.deco.setStanders(() => (this.seatId ? [] : [{ x: this.walker.x, z: this.walker.z }]));
     this.syncDeco();
@@ -271,6 +286,7 @@ export class OfficeStage {
           geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, live: liveStages,
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
+          arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -281,6 +297,7 @@ export class OfficeStage {
         },
         toClient: (x, z) => this.toClient(x, z),
         deco: this.deco,
+        art: this.art,
         zoomBy: (steps) => this.zoomBy(steps),
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
       };
@@ -302,6 +319,8 @@ export class OfficeStage {
     this.offActivity?.();
     this.offDeco?.();
     this.offDeco = null;
+    this.offArt?.();
+    this.offArt = null;
     this.deco.setStanders(() => []);
     this.resizeObserver?.disconnect();
     this.themeObserver?.disconnect();
@@ -397,6 +416,25 @@ export class OfficeStage {
       placement ? placement.ok : selection ? selection.ok : area ? area.ok && !area.erase : true,
     );
     scene.setWallMark(wallTarget, wallTarget ? wallTarget.ok : true);
+    this.wake();
+  };
+
+  /** 그림이 바뀌었다: 그 그림만 장면에 다시 올리고 한 장 그린다. */
+  private readonly onArt = (change: OfficeArtChange): void => {
+    const scene = this.scene;
+    if (!scene || this.disposed) return;
+    if (change.type === 'avatar') {
+      if (this.me) scene.setPersonArt(this.me, this.art.getState().avatar);
+    } else if (change.type === 'art') {
+      const piece = this.art.piece(change.id);
+      if (piece) scene.setArt(piece.id, piece.pixels);
+    } else {
+      // 지운 그림: 그림을 치우고, 그 그림을 쓰던 미리 보기와 가구를 다시 짓는다(없는 그림으로 놓은 것은 지어지지 않는다).
+      scene.dropArt(change.id);
+      scene.setGhost(null); this.shownShape = null;
+      scene.setProps(this.deco.getState().deco.layout.props);
+      this.syncDeco();
+    }
     this.wake();
   };
 

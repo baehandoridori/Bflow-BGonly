@@ -1,0 +1,154 @@
+/**
+ * 꾸미기 패널의 '직접 그린 그림' — 가구처럼 놓는 도트 그림을 만들고, 고치고, 지운다.
+ *  - OfficeArtSection: 그림 목록(누르면 놓을 것으로 고른다)과 새 그림 만들기(세워 두기·바닥에 깔기, 1×1~2×2칸).
+ *  - OfficeArtDraw: 그림 하나를 도트 편집기로 그리는 화면. 고치면 놓아 둔 것도 함께 바뀐다(같은 그림을 쓰기 때문이다).
+ *
+ * 그림은 domain/officeArtStore.ts 가, 놓인 가구는 domain/officeDecoStore.ts 가 쥔다. 그림을 지울 때는 그 그림으로 놓은
+ * 가구를 먼저 지우고(dropKind) 그림을 지운다 — 지우기는 두 번 눌러야 하고, 첫 번째에 놓아 둔 것도 사라진다고 알린다.
+ */
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { OfficeArtKind } from '@/shared/officeArt';
+import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
+import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeArtStore';
+import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
+import type { OfficeDecoStore } from '../domain/officeDecoStore';
+import { officePixelsBlank } from '../domain/officePixelEdit';
+import { OfficePixelEditor } from '../domain/officePixelEditor';
+import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
+
+const KINDS: ReadonlyArray<{ kind: OfficeArtKind; name: string; what: string }> = [
+  { kind: 'stand', name: '세워 두기', what: '화분처럼 서 있어요' },
+  { kind: 'floor', name: '바닥에 깔기', what: '러그처럼 밟고 지나가요' },
+];
+const SIZES: ReadonlyArray<[1 | 2, 1 | 2]> = [[1, 1], [1, 2], [2, 1], [2, 2]];
+
+/** 그림의 이름: 종류와 크기. 세워 두기의 세로는 높이, 바닥에 깔기의 세로는 깊이다. */
+export function officeArtName(piece: Pick<OfficeArtPiece, 'kind' | 'tw' | 'th'>): string {
+  return `${piece.kind === 'stand' ? '세운 그림' : '바닥 그림'} ${piece.tw}×${piece.th}칸`;
+}
+
+export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDecoStore; art: OfficeArtStore; note: string; onDraw: (id: string, fresh: boolean) => void }) {
+  const { deco, edit } = useSyncExternalStore(store.subscribe, store.getState);
+  const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
+  const [kind, setKind] = useState<OfficeArtKind>('stand');
+  const [size, setSize] = useState(0);
+  // 지우기를 한 번 누른 그림. 한 번 더 누르면 지운다. 다른 데로 가면 풀린다.
+  const [doomed, setDoomed] = useState('');
+  const placed = (id: string) => deco.layout.props.reduce((n, prop) => n + (prop.kind === id ? 1 : 0), 0);
+
+  const pick = (piece: OfficeArtPiece) => {
+    if (officePixelsBlank(piece.pixels) && edit.place !== piece.id) { store.note('아직 아무것도 그리지 않은 그림이에요. 먼저 그려 주세요.'); return; }
+    store.choose(piece.id);
+  };
+  const make = () => {
+    const piece = art.createArt(kind, SIZES[size][0], SIZES[size][1]);
+    if (!piece) { store.note(art.writable ? OFFICE_ART_LIMIT_NOTE : OFFICE_ART_LOCKED_NOTE); return; }
+    onDraw(piece.id, true);
+  };
+  const remove = (piece: OfficeArtPiece) => {
+    if (doomed !== piece.id) { setDoomed(piece.id); return; }
+    setDoomed('');
+    const count = store.dropKind(piece.id);
+    art.removeArt(piece.id);
+    store.note(count > 0 ? `그림을 지웠어요. 놓아 둔 ${count}개도 함께 지웠어요.` : '그림을 지웠어요.');
+  };
+
+  return (
+    <section aria-labelledby="office-art-title">
+      <h2 id="office-art-title">직접 그린 그림 <span className="office-px-count">{arts.length}/{OFFICE_MAX_ARTS}</span></h2>
+      {arts.length > 0 && (
+        <ul className="office-art-list">
+          {arts.map((piece) => {
+            const count = placed(piece.id), name = officeArtName(piece);
+            return (
+              <li key={piece.id} className="office-art-card">
+                <button type="button" className="office-art-thumb" aria-pressed={edit.place === piece.id} aria-label={`${name} 놓기`} onClick={() => pick(piece)}>
+                  <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 1 : 2} />
+                </button>
+                <span className="office-art-name">{name}{count > 0 ? ` · ${count}개 놓임` : ''}</span>
+                <div className="office-deco-row">
+                  <button type="button" className="office-deco-btn" onClick={() => onDraw(piece.id, false)}>고치기</button>
+                  <button type="button" className="office-deco-btn" aria-pressed={doomed === piece.id} onClick={() => remove(piece)} onBlur={() => setDoomed((id) => (id === piece.id ? '' : id))}>
+                    {doomed === piece.id ? '한 번 더 누르면 지워요' : '지우기'}
+                  </button>
+                </div>
+                {doomed === piece.id && (
+                  <p className="office-deco-note" role="alert">{count > 0 ? `사무실에 놓아 둔 ${count}개도 함께 사라져요. 되돌릴 수 없어요.` : '지우면 되돌릴 수 없어요.'}</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="office-deco-box">
+        <strong>새 그림</strong>
+        <div className="office-deco-row" role="group" aria-label="그림 종류">
+          {KINDS.map((item) => (
+            <button key={item.kind} type="button" className="office-deco-btn" aria-pressed={kind === item.kind} title={item.what} onClick={() => setKind(item.kind)}>{item.name}</button>
+          ))}
+        </div>
+        <div className="office-deco-row" role="group" aria-label={kind === 'stand' ? '크기(가로×높이 칸)' : '크기(가로×세로 칸)'}>
+          {SIZES.map(([tw, th], index) => (
+            <button key={`${tw}${th}`} type="button" className="office-deco-btn" aria-pressed={size === index} onClick={() => setSize(index)}>{tw}×{th}</button>
+          ))}
+          <button type="button" className="office-deco-btn office-deco-btn--main" disabled={!art.writable || arts.length >= OFFICE_MAX_ARTS} onClick={make}>그리기</button>
+        </div>
+      </div>
+      {note && <p className="office-deco-note" role="alert">{note}</p>}
+      <p className="office-deco-help">
+        세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
+      </p>
+    </section>
+  );
+}
+
+/** fresh: 방금 '그리기'로 만든 그림이다(한 번도 놓인 적이 없다). */
+export function OfficeArtDraw({ store, art, id, fresh, note, onDone }: { store: OfficeDecoStore; art: OfficeArtStore; id: string; fresh: boolean; note: string; onDone: () => void }) {
+  const editor = useMemo(() => new OfficePixelEditor({
+    onChange: (_doc, save) => art.touchArt(id, save),
+    onColorUsed: (hex) => art.noteColor(hex),
+  }), [art, id]);
+  useEffect(() => {
+    const doc = art.artDoc(id);
+    if (doc) editor.open(doc);
+    return () => editor.close();
+  }, [editor, art, id]);
+  const { deco, edit } = useSyncExternalStore(store.subscribe, store.getState);
+  const piece = useSyncExternalStore(art.subscribe, () => art.piece(id));
+  // 그리던 그림이 사라졌으면(다른 데서 지웠으면) 목록으로 돌아간다.
+  useEffect(() => { if (!piece) onDone(); }, [piece, onDone]);
+  if (!piece) return null;
+
+  // 끝낼 때: 아무것도 그리지 않았고 놓은 적도 없는 그림은 남기지 않는다. place 면 놓을 것으로 고른다.
+  const finish = (place: boolean) => {
+    const blank = officePixelsBlank(piece.pixels), used = deco.layout.props.some((prop) => prop.kind === id);
+    editor.close();
+    if (blank && !used) {
+      // 놓았다가 치운 적이 있는 그림이면 되돌리기 기록에 남아 있을 수 있다: 그 기록까지 비운다.
+      if (!fresh) store.dropKind(id);
+      art.removeArt(id);
+      store.note('아무것도 그리지 않아 그림을 만들지 않았어요.');
+    } else if (place && !blank) {
+      if (edit.place !== id) store.choose(id);
+      store.note('바닥을 누르면 그림이 놓입니다. 고치면 놓아 둔 것도 함께 바뀌어요.');
+    }
+    onDone();
+  };
+
+  return (
+    <section aria-labelledby="office-art-draw">
+      <div className="office-px-head">
+        <h2 id="office-art-draw">그림 그리기 · {officeArtName(piece)}</h2>
+        <button type="button" className="office-deco-btn" onClick={() => finish(false)}>목록으로</button>
+      </div>
+      <OfficePixelPane editor={editor} art={art} />
+      <div className="office-deco-row office-px-done">
+        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>다 그렸어요 · 놓으러 가기</button>
+      </div>
+      {note && <p className="office-deco-note" role="alert">{note}</p>}
+      <p className="office-deco-help">
+        {piece.kind === 'stand' ? '그림의 아래쪽 가운데가 바닥에 닿는 자리입니다.' : '위쪽이 북쪽을 보게 바닥에 깔립니다. 놓을 때 R로 돌릴 수 있어요.'} 한 획을 그릴 때마다 이 PC에 저장됩니다.
+      </p>
+    </section>
+  );
+}
