@@ -1,13 +1,13 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import { flushSync } from 'react-dom';
-import { LayoutDashboard, Film, List, Users, CircleUser, GanttChart, CalendarDays, Palmtree, Clapperboard, MessageSquareWarning, ListChecks, Drama, Map, Gamepad2, Settings, PanelLeft, ExternalLink } from 'lucide-react';
+import { LayoutDashboard, Film, List, Users, CircleUser, GanttChart, CalendarDays, Palmtree, Clapperboard, MessageSquareWarning, ListChecks, Drama, Map, Armchair, Gamepad2, Settings, PanelLeft, ExternalLink } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
 import { useAppStore, type ViewMode } from '@/stores/useAppStore';
 import { useRevisionStore } from '@/stores/useRevisionStore';
 import { useDataStore } from '@/stores/useDataStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { isNavItemHiddenForUser } from './navVisibility';
-import { canAccessBackgroundLibrary, canAccessBaeGyeong, canAccessPlayground } from '@/features/playground/featureFlag';
+import { canAccessBackgroundLibrary, canAccessBaeGyeong, canAccessOffice, canAccessPlayground } from '@/features/playground/featureFlag';
 import { BaeGyeongIcon } from '@/features/bae-gyeong/icons/BaeGyeongIcon';
 import { BaeStampBadge } from '@/features/bae-gyeong/records/BaeStampBadge';
 import { BackgroundKeptDot } from '@/features/backgrounds/BackgroundKeptDot';
@@ -64,6 +64,8 @@ const NAV_ITEMS: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
   { id: 'character-board', label: '캐릭터', icon: <Drama size={20} /> },
   { id: 'background-library', label: '배경', icon: <Map size={20} /> },
   { id: 'bae-gyeong', label: 'BAE경', icon: <BaeGyeongIcon size={20} /> },
+  // 사무실 대시보드 — 만드는 동안은 한솔 계정에만 보인다(canAccessOffice).
+  { id: 'office', label: '사무실', icon: <Armchair size={20} /> },
   { id: 'playground', label: '배플레이그라운드', icon: <Gamepad2 size={20} /> },
   { id: 'settings', label: '설정', icon: <Settings size={20} /> },
 ];
@@ -238,6 +240,7 @@ export function Sidebar() {
       NAV_ITEMS.filter((item) => item.id !== 'playground' || canAccessPlayground(currentUser))
         .filter((item) => item.id !== 'background-library' || canAccessBackgroundLibrary(currentUser))
         .filter((item) => item.id !== 'bae-gyeong' || canAccessBaeGyeong(currentUser))
+        .filter((item) => item.id !== 'office' || canAccessOffice(currentUser))
         // 휴가 탭 등: 지정된 사용자에게는 숨김
         .filter((item) => !isNavItemHiddenForUser(item.id, currentUserName)),
     [currentUser, currentUserName],

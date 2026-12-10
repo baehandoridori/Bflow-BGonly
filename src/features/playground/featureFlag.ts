@@ -49,9 +49,26 @@ export function canAccessBaeGyeong(
   return canAccessPlayground(user, previewMode);
 }
 
+/** 사무실 시험 계정(id). 2단계 시험 때 여기에 더한다. 지금은 비어 있다 — 한솔 계정만 본다. */
+const OFFICE_TRIAL_USER_IDS: readonly string[] = [];
+
+/**
+ * 사무실 대시보드(2.5D 도트 사무실). 만드는 동안(1~3단계)은 한솔 계정과 시험 계정 목록에게만 메뉴와 화면을 연다.
+ * 메뉴 노출과 화면 진입이 모두 이 함수를 거치므로, 공개 범위를 넓힐 때(시험 인원 → 팀)는 여기만 바꾼다.
+ * 기존 '대시보드' 메뉴와 화면은 이 장치와 무관하다 — 공개 전에는 다른 팀원의 화면이 바뀌지 않는다.
+ */
+export function canAccessOffice(
+  user: PlaygroundIdentity,
+  previewMode = isExplicitPlaygroundPreviewMode(),
+  trialUserIds: readonly string[] = OFFICE_TRIAL_USER_IDS,
+): boolean {
+  if (canAccessPlayground(user, previewMode)) return true;
+  return typeof user?.id === 'string' && user.id.length > 0 && typeof user.name === 'string' && trialUserIds.includes(user.id);
+}
+
 const KNOWN_VIEWS = new Set<ViewMode>([
   'dashboard', 'episode', 'scenes', 'assignee', 'team', 'calendar', 'schedule', 'vacation',
-  'compositing', 'compositing-revisions', 'retake-hub', 'character-board', 'background-library', 'bae-gyeong', 'playground', 'settings',
+  'compositing', 'compositing-revisions', 'retake-hub', 'character-board', 'background-library', 'bae-gyeong', 'office', 'playground', 'settings',
 ]);
 
 export function resolveAllowedView(
@@ -63,5 +80,6 @@ export function resolveAllowedView(
   if (value === 'playground' && !canAccessPlayground(user, previewMode)) return 'dashboard';
   if (value === 'background-library' && !canAccessBackgroundLibrary(user, previewMode)) return 'dashboard';
   if (value === 'bae-gyeong' && !canAccessBaeGyeong(user, previewMode)) return 'dashboard';
+  if (value === 'office' && !canAccessOffice(user, previewMode)) return 'dashboard';
   return value as ViewMode;
 }

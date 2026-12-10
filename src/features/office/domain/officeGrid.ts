@@ -1,0 +1,176 @@
+/**
+ * 칸 지도 — 배치 자료(방 = 네모 묶음)에서 바닥 칸, 벽 구간, 충돌 지도를 만든다. three 도 DOM 도 없다.
+ *
+ * - 바닥: 방의 네모들이 덮은 칸. 두 방이 겹치면 목록에서 앞선 방의 것이다.
+ * - 벽: 직접 그리지 않는다. 바닥 칸과 '같은 방이 아닌 칸'(바닥 없음 또는 다른 방) 사이의 칸 경계에 선다.
+ * - 문(door)이 칸 경계 하나를 통째로 덮고 양쪽이 모두 바닥이면 그 경계는 뚫린다.
+ * - 가구처럼 길을 막는 것은 네모(solid) 목록으로 받는다(이 PR 에서는 비어 있다).
+ */
+import type { OfficeLayout, OfficeRoom, OfficeWallSide } from '../../../shared/officeLayout.ts';
+
+/** 캐릭터 몸의 반지름(칸). 벽·가구와 이만큼 떨어진다. */
+export const OFFICE_BODY_RADIUS = 0.27;
+/** 북쪽 벽 앞에서는 조금 더 떨어진다 — 발이 걸레받이 밑으로 들어가 보이지 않게. */
+export const OFFICE_NORTH_PAD = 0.12;
+
+/** 길을 막는 네모(칸 단위, 소수 가능). */
+export interface OfficeSolid { x0: number; z0: number; x1: number; z1: number }
+
+/** 벽 구간 하나. room 쪽에서 본 방향(side)의 벽이 line 선 위에 from~to 만큼 서 있다. */
+export interface OfficeWallRun {
+  side: OfficeWallSide;
+  /** N·S 벽이면 z, W·E 벽이면 x. */
+  line: number;
+  /** N·S 벽이면 x 구간, W·E 벽이면 z 구간. */
+  from: number;
+  to: number;
+  /** 이 벽을 가진 방의 번호(grid.rooms 의 순서). */
+  room: number;
+  /** 벽 건너편 방의 번호. 바깥이면 -1. */
+  other: number;
+}
+
+export interface OfficeGrid {
+  /** 칸 지도가 덮는 범위(칸). 바닥이 있는 칸을 모두 담는 가장 작은 네모다. */
+  x0: number;
+  z0: number;
+  w: number;
+  d: number;
+  rooms: readonly OfficeRoom[];
+  /** 칸마다 방 번호. 바닥이 없으면 -1. 순서는 (cz - z0) * w + (cx - x0). */
+  cells: Int16Array;
+  walls: readonly OfficeWallRun[];
+  solids: readonly OfficeSolid[];
+  /** 문으로 뚫린 칸 경계(edgeKey). */
+  openEdges: ReadonlySet<number>;
+  /** 칸 가운데에 서 있을 수 있는지(바닥이고 벽·가구에 닿지 않는다). 길찾기가 쓴다. */
+  walkable: Uint8Array;
+}
+
+export function officeRoomAt(grid: OfficeGrid, cx: number, cz: number): number {
+  const x = cx - grid.x0, z = cz - grid.z0;
+  if (x < 0 || z < 0 || x >= grid.w || z >= grid.d) return -1;
+  return grid.cells[z * grid.w + x];
+}
+
+/**
+ * 칸 경계의 이름표. vertical 이면 칸 (cx-1, cz) 와 (cx, cz) 사이(x = cx 선), 아니면 (cx, cz-1) 과 (cx, cz) 사이(z = cz 선).
+ * 지도 바깥 한 줄까지 담도록 (w+1)×(d+1) 로 센다.
+ */
+function edgeKey(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w'>, cx: number, cz: number, vertical: boolean): number {
+  return ((cz - grid.z0) * (grid.w + 1) + (cx - grid.x0)) * 2 + (vertical ? 1 : 0);
+}
+
+/** 맞닿은 두 칸 사이를 몸이 걸칠 수 있는지: 같은 방이거나, 문으로 뚫린 경계다. */
+function edgePassable(grid: OfficeGrid, cx: number, cz: number, vertical: boolean): boolean {
+  const a = vertical ? officeRoomAt(grid, cx - 1, cz) : officeRoomAt(grid, cx, cz - 1);
+  const b = officeRoomAt(grid, cx, cz);
+  if (a < 0 || b < 0) return false;
+  return a === b || grid.openEdges.has(edgeKey(grid, cx, cz, vertical));
+}
+
+/**
+ * 이 자리에 몸(반지름 radius 의 네모)을 두면 벽·바닥 없는 곳·가구에 닿는지.
+ * 가장자리에 딱 붙은 것은 닿은 것이 아니다(벽에서 정확히 radius 만큼 떨어진 자리는 설 수 있다).
+ */
+export function officeHits(grid: OfficeGrid, x: number, z: number, radius = OFFICE_BODY_RADIUS): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return true;
+  const eps = 1e-9;
+  const cx0 = Math.floor(x - radius + eps), cx1 = Math.ceil(x + radius - eps) - 1;
+  const czBody = Math.floor(z - radius + eps), cz1 = Math.ceil(z + radius - eps) - 1;
+  // 북쪽으로는 조금 더 내다본다. 그 칸이 같은 방으로 이어져 있으면 닿은 것이 아니다.
+  const czPad = Math.floor(z - radius - OFFICE_NORTH_PAD + eps);
+  for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (officeRoomAt(grid, cx, cz) < 0) return true;
+  for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0 + 1; cx <= cx1; cx++) if (!edgePassable(grid, cx, cz, true)) return true;
+  for (let cz = czPad + 1; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (!edgePassable(grid, cx, cz, false)) return true;
+  for (const s of grid.solids) if (x > s.x0 - radius && x < s.x1 + radius && z > s.z0 - radius && z < s.z1 + radius) return true;
+  return false;
+}
+
+/** 두 자리를 잇는 곧은 길에 걸리는 것이 있는지. 몸의 폭보다 촘촘히 찍어 본다. */
+export function officeSegmentHits(grid: OfficeGrid, ax: number, az: number, bx: number, bz: number): boolean {
+  const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    if (officeHits(grid, ax + (bx - ax) * t, az + (bz - az) * t)) return true;
+  }
+  return false;
+}
+
+export function officeCellWalkable(grid: OfficeGrid, cx: number, cz: number): boolean {
+  const x = cx - grid.x0, z = cz - grid.z0;
+  return x >= 0 && z >= 0 && x < grid.w && z < grid.d && grid.walkable[z * grid.w + x] === 1;
+}
+
+/** 가장 가까운 설 수 있는 칸의 가운데. 가구가 내 위에 놓였을 때나 벽 속을 눌렀을 때 쓴다. 없으면 null. */
+export function officeNearestFree(grid: OfficeGrid, x: number, z: number, maxDistance = Infinity): { x: number; z: number } | null {
+  let best: { x: number; z: number } | null = null, bestDistance = maxDistance;
+  for (let cz = grid.z0; cz < grid.z0 + grid.d; cz++) for (let cx = grid.x0; cx < grid.x0 + grid.w; cx++) {
+    if (!officeCellWalkable(grid, cx, cz)) continue;
+    const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z);
+    if (distance < bestDistance) { bestDistance = distance; best = { x: cx + 0.5, z: cz + 0.5 }; }
+  }
+  return best;
+}
+
+function wallRuns(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w' | 'd' | 'cells'>): OfficeWallRun[] {
+  const at = (cx: number, cz: number): number => {
+    const x = cx - grid.x0, z = cz - grid.z0;
+    return x < 0 || z < 0 || x >= grid.w || z >= grid.d ? -1 : grid.cells[z * grid.w + x];
+  };
+  const runs: OfficeWallRun[] = [];
+  // 한 줄을 따라가며 같은 (방, 건너편) 짝이 이어지는 동안 한 구간으로 묶는다.
+  const scan = (side: OfficeWallSide, line: number, length: number, start: number, pair: (i: number) => [number, number]) => {
+    let open: OfficeWallRun | null = null;
+    for (let i = start; i <= start + length; i++) {
+      const [room, other] = i < start + length ? pair(i) : [-1, -1];
+      const wall = room >= 0 && other !== room;
+      if (open && (!wall || open.room !== room || open.other !== other)) { open.to = i; runs.push(open); open = null; }
+      if (wall && !open) open = { side, line, from: i, to: i, room, other };
+    }
+  };
+  for (let cz = grid.z0; cz < grid.z0 + grid.d; cz++) {
+    scan('N', cz, grid.w, grid.x0, (cx) => [at(cx, cz), at(cx, cz - 1)]);
+    scan('S', cz + 1, grid.w, grid.x0, (cx) => [at(cx, cz), at(cx, cz + 1)]);
+  }
+  for (let cx = grid.x0; cx < grid.x0 + grid.w; cx++) {
+    scan('W', cx, grid.d, grid.z0, (cz) => [at(cx, cz), at(cx - 1, cz)]);
+    scan('E', cx + 1, grid.d, grid.z0, (cz) => [at(cx, cz), at(cx + 1, cz)]);
+  }
+  return runs;
+}
+
+/** 배치 자료에서 칸 지도를 만든다. 바닥이 하나도 없으면 1×1 의 빈 지도가 된다. */
+export function buildOfficeGrid(layout: Pick<OfficeLayout, 'rooms' | 'wallItems'>, solids: readonly OfficeSolid[] = []): OfficeGrid {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const room of layout.rooms) for (const r of room.rects) {
+    minX = Math.min(minX, r.x); minZ = Math.min(minZ, r.z); maxX = Math.max(maxX, r.x + r.w); maxZ = Math.max(maxZ, r.z + r.d);
+  }
+  if (!Number.isFinite(minX)) { minX = 0; minZ = 0; maxX = 1; maxZ = 1; }
+  const x0 = minX, z0 = minZ, w = maxX - minX, d = maxZ - minZ;
+  const cells = new Int16Array(w * d).fill(-1);
+  layout.rooms.forEach((room, index) => {
+    for (const r of room.rects) for (let cz = r.z; cz < r.z + r.d; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+      const i = (cz - z0) * w + (cx - x0);
+      if (cells[i] < 0) cells[i] = index;
+    }
+  });
+  const base = { x0, z0, w, d, cells };
+  const at = (cx: number, cz: number): number => (cx < x0 || cz < z0 || cx >= x0 + w || cz >= z0 + d ? -1 : cells[(cz - z0) * w + (cx - x0)]);
+  const openEdges = new Set<number>();
+  for (const item of layout.wallItems) {
+    if (item.kind !== 'door') continue;
+    const vertical = item.side === 'W' || item.side === 'E';
+    // 문이 통째로 덮은 칸 경계만 뚫린다. 반 칸만 걸친 경계는 벽으로 남는다.
+    for (let i = Math.ceil(item.from - 1e-9); i + 1 <= item.to + 1e-9; i++) {
+      const cx = vertical ? item.line : i, cz = vertical ? i : item.line;
+      const a = vertical ? at(cx - 1, cz) : at(cx, cz - 1), b = at(cx, cz);
+      if (a >= 0 && b >= 0 && a !== b) openEdges.add(edgeKey(base, cx, cz, vertical));
+    }
+  }
+  const grid: OfficeGrid = { ...base, rooms: layout.rooms, walls: wallRuns(base), solids, openEdges, walkable: new Uint8Array(w * d) };
+  for (let cz = z0; cz < z0 + d; cz++) for (let cx = x0; cx < x0 + w; cx++) {
+    if (!officeHits(grid, cx + 0.5, cz + 0.5)) grid.walkable[(cz - z0) * w + (cx - x0)] = 1;
+  }
+  return grid;
+}

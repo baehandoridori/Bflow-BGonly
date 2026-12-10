@@ -1,0 +1,106 @@
+/**
+ * 이동 계산 — 한 사람의 자리·보는 쪽·걷는 장면을 시간만큼 진행시킨다. three 도 DOM 도 없다.
+ * 키를 누르고 있으면 그 방향으로 걷고(벽에 닿으면 벽을 따라 미끄러진다), 아니면 찍어 둔 길을 따라간다.
+ */
+import type { OfficeFacing, OfficeSpawn } from '../../../shared/officeLayout.ts';
+import { officeHits, officeNearestFree } from './officeGrid.ts';
+import type { OfficeGrid } from './officeGrid.ts';
+import { findOfficePath } from './officePath.ts';
+import type { OfficePoint } from './officePath.ts';
+
+/** 걷는 빠르기(초당 칸). */
+export const OFFICE_WALK_SPEED = 3.6;
+/** 걷는 그림이 넘어가는 빠르기(초당 장). */
+export const OFFICE_WALK_FRAMES_PER_SECOND = 8;
+/** 바닥을 눌렀을 때, 누른 자리에서 이만큼 안에 설 수 있는 칸이 없으면 가지 않는다(칸). */
+export const OFFICE_CLICK_REACH = 1.6;
+
+export interface OfficeWalker {
+  x: number;
+  z: number;
+  dir: OfficeFacing;
+  moving: boolean;
+  /** 걷기 시작한 뒤 흐른 시간(초). 멈추면 0. */
+  walkT: number;
+  /** 앞으로 거쳐 갈 자리들. */
+  path: OfficePoint[];
+  /** 지금 향하는 자리. */
+  goal: OfficePoint | null;
+  speed: number;
+}
+
+/** 키로 받은 방향. 각 축이 -1·0·1. */
+export interface OfficeMoveInput { x: number; z: number }
+
+export function createOfficeWalker(spawn: OfficeSpawn): OfficeWalker {
+  return { x: spawn.x, z: spawn.z, dir: spawn.dir, moving: false, walkT: 0, path: [], goal: null, speed: OFFICE_WALK_SPEED };
+}
+
+/** 움직인 방향에서 보는 쪽을 정한다. 가로가 더 크면 좌우, 아니면 앞뒤(대각선은 앞뒤). */
+export function officeFacingFrom(dx: number, dz: number): OfficeFacing {
+  return Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'R' : 'L') : (dz > 0 ? 'D' : 'U');
+}
+
+function follow(walker: OfficeWalker, dt: number): boolean {
+  if (!walker.goal) {
+    const next = walker.path.shift();
+    if (!next) return false;
+    walker.goal = next;
+  }
+  const dx = walker.goal.x - walker.x, dz = walker.goal.z - walker.z, distance = Math.hypot(dx, dz), step = walker.speed * dt;
+  if (distance > 0.001) walker.dir = officeFacingFrom(dx, dz);
+  if (distance <= step) {
+    walker.x = walker.goal.x; walker.z = walker.goal.z; walker.goal = null;
+    return walker.path.length > 0;
+  }
+  walker.x += dx / distance * step; walker.z += dz / distance * step;
+  return true;
+}
+
+/**
+ * dt 초만큼 진행한다. 키 입력이 있으면 찍어 둔 길은 버린다.
+ * 서 있는 자리가 막혀 있으면(가구가 내 위에 놓였을 때) 가장 가까운 빈 칸으로 빠져나온다.
+ */
+export function stepOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, input: OfficeMoveInput, dt: number): void {
+  const idle = !walker.goal && walker.path.length === 0;
+  if (idle && officeHits(grid, walker.x, walker.z)) {
+    const free = officeNearestFree(grid, walker.x, walker.z);
+    if (free) { walker.x = free.x; walker.z = free.z; }
+  }
+  const ix = Math.sign(input.x), iz = Math.sign(input.z);
+  if (ix || iz) {
+    const length = Math.hypot(ix, iz), vx = ix / length * walker.speed * dt, vz = iz / length * walker.speed * dt;
+    walker.path.length = 0; walker.goal = null;
+    if (!officeHits(grid, walker.x + vx, walker.z)) walker.x += vx;
+    if (!officeHits(grid, walker.x, walker.z + vz)) walker.z += vz;
+    walker.dir = officeFacingFrom(ix, iz);
+    walker.moving = true;
+  } else {
+    walker.moving = follow(walker, dt);
+  }
+  walker.walkT = walker.moving ? walker.walkT + dt : 0;
+}
+
+/** 지금 보여 줄 그림의 이름: 보는 쪽 + 장면(0 서 있음, 1·2 걷는 중). 걷는 동안 1 → 0 → 2 → 0 으로 돈다. */
+export function officeWalkerFrame(walker: Pick<OfficeWalker, 'dir' | 'moving' | 'walkT'>): string {
+  const frame = walker.moving ? [1, 0, 2, 0][Math.floor(walker.walkT * OFFICE_WALK_FRAMES_PER_SECOND) % 4] : 0;
+  return walker.dir + frame;
+}
+
+/**
+ * 바닥의 (x, z) 를 눌렀을 때: 그 칸(설 수 없으면 가까운 칸)까지 길을 찾아 걷기 시작한다.
+ * 갈 곳을 돌려준다. 갈 수 없으면 null 이고 하던 일은 그대로 둔다.
+ */
+export function sendOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, x: number, z: number): OfficePoint | null {
+  const target = officeNearestFree(grid, x, z, OFFICE_CLICK_REACH);
+  if (!target) return null;
+  const path = findOfficePath(grid, walker.x, walker.z, Math.floor(target.x), Math.floor(target.z));
+  if (!path) return null;
+  walker.path = path; walker.goal = null;
+  return target;
+}
+
+/** 아직 할 일이 남았는지(길이 남았거나 걷는 중). 다시 그릴지 정할 때 쓴다. */
+export function officeWalkerBusy(walker: OfficeWalker): boolean {
+  return walker.moving || walker.goal !== null || walker.path.length > 0;
+}
