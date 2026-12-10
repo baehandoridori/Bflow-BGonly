@@ -552,7 +552,7 @@ export const OfficeWhiteboardCanvas = forwardRef<OfficeWhiteboardCanvasHandle, O
   // 굵기 동그라미의 색은 종이의 것이다(종이 위에 놓인다): 그 종이의 잉크색 테두리에, 반대색 한 겹.
   const ink = officeInkOn(bg), halo = officeInkOn(ink);
   return (
-    <div ref={wrapRef} className="office-wb-stage" tabIndex={-1}>
+    <div ref={wrapRef} className="office-wb-stage" tabIndex={-1} role="group" aria-label="그림판">
       <canvas ref={mainRef} className="office-wb-layer" />
       <canvas
         ref={topRef}
