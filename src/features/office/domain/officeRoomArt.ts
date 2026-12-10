@@ -38,15 +38,35 @@ export function officeWallTones(wall: string): { top: string; side: string; inne
   return { top: officeShade(wall, 0.35), side: officeShade(wall, -0.14), inner: officeShade(wall, -0.09) };
 }
 
-/** 창문·테라스 문의 닫힌 그림. width·height 는 칸 단위다. 16점 기준으로 그리고 한 칸의 점 수에 맞춰 키운다. */
-export function officeVentPixels(kind: 'window' | 'terrace', wall: string, width: number, height: number): OfficePixels {
+/**
+ * 창문·테라스 문의 그림(open 이면 열어 둔 모습). width·height 는 칸 단위다. 16점 기준으로 그리고 한 칸의 점 수에 맞춰 키운다.
+ * 열린 창은 유리 두 장이 왼쪽으로 겹쳐 있고 오른쪽으로 하늘이 보인다. 열린 테라스 문은 문짝이 왼쪽으로 접혀 있고 난간과 나무 바닥이 보인다.
+ */
+export function officeVentPixels(kind: 'window' | 'terrace', wall: string, width: number, height: number, open = false): OfficePixels {
   const q = OFFICE_TEXEL / 16, bw = Math.max(4, Math.round(width * 16)), bh = Math.max(6, Math.round(height * 16));
   const px = createOfficePixels(Math.round(bw * q), Math.round(bh * q)), r = officeScaledBrush(px, q);
-  const frame = officeShade(wall, -0.5), glass = '#9fd3e6', shine = '#b9e2ef', half = bw >> 1;
+  const frame = officeShade(wall, -0.5), glass = '#9fd3e6', shine = '#b9e2ef', half = bw >> 1, sky = '#dff3fb', cloud = '#ffffff';
   r(frame, 0, 0, bw, bh);
   if (kind === 'window') {
-    r(glass, 1, 1, bw - 2, bh - 4); r(shine, 3, 3, 3, bh - 8); r(shine, 8, 3, 1, bh - 8); r(frame, half, 1, 1, bh - 4);
+    if (open) {
+      r(glass, 1, 1, half - 1, bh - 4); r(shine, 3, 3, 2, bh - 8); r(frame, half - 3, 1, 1, bh - 4);
+      r(sky, half + 1, 1, bw - half - 2, bh - 4);
+      if (bw - half - 2 >= 7) { r(cloud, half + 3, 4, 5, 2); r(cloud, half + 4, 3, 3, 1); }
+      r(frame, half, 1, 1, bh - 4);
+    } else {
+      r(glass, 1, 1, bw - 2, bh - 4); r(shine, 3, 3, 3, bh - 8); r(shine, 8, 3, 1, bh - 8); r(frame, half, 1, 1, bh - 4);
+    }
     r(officeShade(wall, -0.38), 0, bh - 3, bw, 3);
+  } else if (open) {
+    const rail = '#55586b', deck = '#b08b63', seam = '#9a7854';
+    r(sky, 1, 1, bw - 2, bh - 3);
+    if (bw >= 16) { r(cloud, bw - 9, 5, 5, 2); r(cloud, bw - 8, 4, 3, 1); }
+    r(deck, 1, bh - 10, bw - 2, 8); r(seam, 1, bh - 7, bw - 2, 1); r(seam, 1, bh - 4, bw - 2, 1);
+    r(rail, 1, bh - 18, bw - 2, 1);
+    for (let x = 2; x < bw - 1; x += 3) r(rail, x, bh - 17, 1, 7);
+    // 접어 둔 문짝
+    r(frame, 1, 1, 4, bh - 3); r(glass, 2, 2, 2, bh - 5); r(shine, 2, 3, 1, 12);
+    r(officeShade(wall, -0.58), 0, bh - 2, bw, 2);
   } else {
     r(glass, 1, 1, bw - 2, bh - 3); r(shine, 3, 3, 3, 15); r(shine, 8, 3, 1, 15); r(frame, 1, 20, bw - 2, 1);
     r('#2b2d3a', bw - 5, 22, 2, 4); r(officeShade(wall, -0.58), 0, bh - 2, bw, 2);

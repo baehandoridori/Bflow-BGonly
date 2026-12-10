@@ -36,6 +36,8 @@ export interface OfficeArtLibrary {
   avatar: OfficeArt | null;
   arts: OfficeArtPiece[];
   colors: string[];
+  /** 내 방구 색(#rrggbb). 고른 적이 없으면 없다(기본 색). */
+  gas?: string;
 }
 
 export function emptyOfficeArtLibrary(): OfficeArtLibrary {
@@ -60,7 +62,7 @@ export function officeArtLibraryFromSaved(saved: OfficeSavedArt): OfficeArtLibra
     const shape = officeArtShape(item.id), data = shape ? officeBase64ToBytes(item.data, shape.w * shape.h * 4) : null;
     if (shape && data) arts.push({ id: item.id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: { w: shape.w, h: shape.h, data } });
   }
-  return { avatar, arts, colors: [...saved.colors] };
+  return saved.gas ? { avatar, arts, colors: [...saved.colors], gas: saved.gas } : { avatar, arts, colors: [...saved.colors] };
 }
 
 export function officeArtLibraryToSaved(library: OfficeArtLibrary): OfficeSavedArt {
@@ -73,10 +75,11 @@ export function officeArtLibraryToSaved(library: OfficeArtLibrary): OfficeSavedA
     version: OFFICE_SAVED_ART.version, avatar,
     arts: library.arts.map((piece) => ({ id: piece.id, data: officeBytesToBase64(piece.pixels.data) })),
     colors: [...library.colors],
+    ...(library.gas ? { gas: library.gas } : {}),
   };
 }
 
-export type OfficeArtChange = { type: 'avatar' } | { type: 'art'; id: string } | { type: 'removed'; id: string };
+export type OfficeArtChange = { type: 'avatar' } | { type: 'art'; id: string } | { type: 'removed'; id: string } | { type: 'gas' };
 
 export interface OfficeArtState {
   /** 내 캐릭터의 서 있는 그림 네 장. 고친 적이 없으면 기본 캐릭터다. */
@@ -85,6 +88,8 @@ export interface OfficeArtState {
   custom: boolean;
   arts: readonly OfficeArtPiece[];
   colors: readonly string[];
+  /** 내 방구 색(#rrggbb). 고른 적이 없으면 null(기본 색). */
+  gas: string | null;
   /** 그림의 점이 바뀔 때마다 하나씩 는다(작은 그림 목록을 다시 그릴 때를 안다). */
   rev: number;
 }
@@ -96,7 +101,7 @@ export interface OfficeArtStoreOptions {
    * 저장되지 않을 그림을 사무실에 놓으면, 배치에는 남고 그림은 없는(또는 나중에 다른 그림이 그 이름을 쓰는) 가구가 된다.
    */
   writable?: boolean;
-  /** 그림이 바뀌었다(한 획이 끝날 때마다, 그림을 만들거나 지울 때, 내 색이 늘 때). */
+  /** 그림이 바뀌었다(한 획이 끝날 때마다, 그림을 만들거나 지울 때, 내 색이 늘 때, 방구 색을 고를 때). */
   onCommit?: (library: OfficeArtLibrary) => void;
 }
 
@@ -114,10 +119,10 @@ export class OfficeArtStore {
   constructor(options: OfficeArtStoreOptions) {
     this.onCommit = options.onCommit;
     this.writable = options.writable !== false;
-    const { avatar, arts, colors } = options.initial;
+    const { avatar, arts, colors, gas } = options.initial;
     this.state = {
       avatar: avatar ?? officeArtFromPalette(OFFICE_DEFAULT_PALETTE), custom: avatar !== null,
-      arts: arts.slice(0, OFFICE_MAX_ARTS), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), rev: 0,
+      arts: arts.slice(0, OFFICE_MAX_ARTS), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), gas: gas ?? null, rev: 0,
     };
   }
 
@@ -133,8 +138,8 @@ export class OfficeArtStore {
 
   /** 지금 가진 것을 파일에 담을 모양으로. 고치지 않은 기본 캐릭터는 담지 않는다. */
   library(): OfficeArtLibrary {
-    const { avatar, custom, arts, colors } = this.state;
-    return { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors] };
+    const { avatar, custom, arts, colors, gas } = this.state;
+    return gas ? { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors], gas } : { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors] };
   }
 
   piece(id: string): OfficeArtPiece | null {
@@ -189,6 +194,13 @@ export class OfficeArtStore {
     this.state = { ...this.state, colors: [hex, ...this.state.colors].slice(0, OFFICE_MAX_MY_COLORS) };
     for (const listener of [...this.listeners]) listener();
     this.onCommit?.(this.library());
+  }
+
+  /** 내 방구 색을 고른다(#rrggbb). 그림 파일에 함께 저장된다 — 저장할 수 없는 날에는 이번에만 쓴다. */
+  setGasColor(hex: string): boolean {
+    if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
+    if (this.state.gas !== hex) this.put({ ...this.state, gas: hex }, { type: 'gas' }, true);
+    return true;
   }
 
   private put(state: OfficeArtState, change: OfficeArtChange, save: boolean): void {

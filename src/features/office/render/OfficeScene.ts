@@ -21,6 +21,10 @@
  *
  * 도트 편집기로 그린 것: 내 캐릭터는 setPersonArt 로 걷는 그림 열두 장을 그 자리에서 다시 담고, 직접 그린 그림은 setArt 로
  * 받아 가구처럼 짓는다(종류 이름이 그림의 id 인 가구). 둘 다 물체를 다시 짓지 않고 그림만 바꾼다.
+ *
+ * 방구와 환기: 가스는 setGas 로 받은 계산(domain/officeGas.ts)을 두 겹의 판(render/officeGasLayer.ts)으로 그린다 — 방과 따로
+ * 쥐고, 한 장마다 syncGas 로 그림을 옮긴다. 창문·테라스 문은 닫힌 그림과 열린 그림을 둘 다 만들어 두고 setVentOpen 으로 바꾼다
+ * (방을 다시 지으면 모두 닫힌 그림으로 돌아가므로, 무대가 열려 있는 것을 다시 알려 준다).
  */
 import {
   BoxGeometry, BufferGeometry, CircleGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
@@ -31,6 +35,7 @@ import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT } from '../../../shared/officeLay
 import type { OfficeLayout, OfficeProp, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
 import { officeFurniture } from '../domain/officeFurniture.ts';
+import type { OfficeGas } from '../domain/officeGas.ts';
 import { officeGridPixels } from '../domain/officeFurnitureArt.ts';
 import { officeRoomAt } from '../domain/officeGrid.ts';
 import type { OfficeGrid, OfficeSolid, OfficeWallRun } from '../domain/officeGrid.ts';
@@ -44,6 +49,7 @@ import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts'
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
+import { OfficeGasLayer } from './officeGasLayer.ts';
 import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 export { officePixelTexture };
@@ -71,6 +77,8 @@ export const OFFICE_GROUND_MARGIN = 6;
 const SUN_LENGTH = 2.4;
 const DOOR_FRAME = 0.08;
 const GLASS = '#9fd3e6';
+/** 열어 둔 남쪽 유리 띠 너머로 보이는 하늘. */
+const OPEN_SKY = '#dff3fb';
 /** 꾸미기 격자의 높이. 햇빛 조각(0.008)과 러그(0.011~)보다 위다. */
 const GRID_Y = 0.026;
 /** 앉은 사람을 낮추는 높이(칸). */
@@ -148,6 +156,9 @@ export class OfficeScene {
   private wallsFresh = false;
   private wallsAllDown = false;
   private wallDropOn = true;
+  /** 창문·테라스 문의 그림을 열린 모습·닫힌 모습으로 바꾸는 손잡이(벽붙이 id → 바꾸기). 방을 다시 지으면 새로 채운다. */
+  private readonly vents = new Map<string, (open: boolean) => void>();
+  private gasLayer: OfficeGasLayer | null = null;
   private disposed = false;
 
   constructor(paintBoard: OfficeBoardPainter) {
@@ -374,12 +385,17 @@ export class OfficeScene {
     const wall = grid.rooms[run.room].wall;
     const w = item.to - item.from, h = item.y1 - item.y0, mid = (item.from + item.to) / 2, cy = (item.y0 + item.y1) / 2, kind = item.kind === 'window' ? 'window' : 'terrace';
     if (item.side === 'S') {
-      const strip = new Mesh(own(new BoxGeometry(w, 0.1, WALL_THICKNESS * 0.6)), [paint(officeShade(wall, -0.5)), paint(officeShade(wall, -0.5)), paint(GLASS), paint(GLASS), paint(GLASS), paint(GLASS)]);
+      const end = paint(officeShade(wall, -0.5)), glass = paint(GLASS), sky = paint(OPEN_SKY);
+      const shut = [end, end, glass, glass, glass, glass], wide = [end, end, sky, sky, sky, sky];
+      const strip = new Mesh(own(new BoxGeometry(w, 0.1, WALL_THICKNESS * 0.6)), shut);
       strip.position.set(mid, OFFICE_CURB_HEIGHT + 0.05, item.line + WALL_THICKNESS / 2);
       this.roomWorld.add(strip);
+      this.vents.set(item.id, (open) => { strip.material = open ? wide : shut; });
       return [];
     }
-    const material = own(new MeshBasicMaterial({ map: own(officePixelTexture(officeVentPixels(kind, wall, w, h))) }));
+    const shut = own(officePixelTexture(officeVentPixels(kind, wall, w, h))), wide = own(officePixelTexture(officeVentPixels(kind, wall, w, h, true)));
+    const material = own(new MeshBasicMaterial({ map: shut }));
+    this.vents.set(item.id, (open) => { material.map = open ? wide : shut; });
     const mesh = new Mesh(own(new PlaneGeometry(w, h)), material);
     const north = item.side === 'N', sign = item.side === 'W' ? 1 : -1;
     if (north) mesh.position.set(mid, cy, item.line + front + 0.02);
@@ -462,7 +478,29 @@ export class OfficeScene {
     return this.dropWalls.filter((wall) => wall.t > 0).length;
   }
 
+  /** 창문·테라스 문의 그림을 열린 모습(또는 닫힌 모습)으로 바꾼다. 그런 것이 없으면 false. */
+  setVentOpen(id: string, open: boolean): boolean {
+    const apply = this.vents.get(id);
+    if (!apply) return false;
+    apply(open);
+    return true;
+  }
+
+  /** 그릴 가스를 바꾼다(방을 다시 지을 때마다 새 계산으로). null 이면 치운다. */
+  setGas(gas: OfficeGas | null): void {
+    if (this.gasLayer) { this.world.remove(this.gasLayer.group); this.gasLayer.dispose(); this.gasLayer = null; }
+    if (!gas || this.disposed) return;
+    this.gasLayer = new OfficeGasLayer(gas);
+    this.world.add(this.gasLayer.group);
+  }
+
+  /** 가스의 지금 모습을 그림에 옮긴다(한 장마다). calm 은 움직임 '최소'. 화면에 보이는 것이 달라졌으면 true. */
+  syncGas(calm: boolean): boolean {
+    return this.gasLayer ? this.gasLayer.sync(calm) : false;
+  }
+
   private clearRoom(): void {
+    this.vents.clear();
     this.roomWorld.clear();
     this.roomSharp.clear();
     this.gridMesh = null;
@@ -509,13 +547,14 @@ export class OfficeScene {
    * 사람을 계산된 자리에 놓고, 보는 쪽과 걷는 장면에 맞는 그림으로 바꾼다.
    * seated 면 의자에 앉은 모습: 몸을 조금 낮추고 발밑 그림자를 감춘다(앉은 그림은 캐릭터 PR 에서 따로 그린다).
    */
-  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false): void {
+  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false, lift = 0): void {
     const frame = officeWalkerFrame(walker) as OfficeFrameKey;
     if (frame !== person.frame) {
       (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
-    person.mesh.position.set(walker.x, seated ? SEATED_DROP : 0, walker.z);
+    // lift: 잠깐 들썩이는 높이(방구를 뀔 때).
+    person.mesh.position.set(walker.x, (seated ? SEATED_DROP : 0) + lift, walker.z);
     person.shadow.position.set(walker.x, 0.02, walker.z);
     person.shadow.visible = !seated;
   }
@@ -608,6 +647,7 @@ export class OfficeScene {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.setGas(null);
     this.clearRoom();
     this.propWorld.clear();
     this.propActors.clear();

@@ -7,13 +7,14 @@ import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRa
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
 import {
-  OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeQuickBoard, officeQuickTarget,
+  OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, OFFICE_VENT_REACH, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall,
+  officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName,
 } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 
 // What F does, in order; which board F and the mouse reach; the number keys; and the month the wall calendar shows.
 
-const idle: OfficeFState = { open: null, holding: null, seated: false, seatIsMine: false, facing: 'D', board: null, person: null, nearMySeat: false };
+const idle: OfficeFState = { open: null, holding: null, seated: false, seatIsMine: false, facing: 'D', board: null, vent: null, person: null, nearMySeat: false };
 const f = (patch: Partial<OfficeFState>) => officeFAction({ ...idle, ...patch });
 
 test('F, in order: close what is open, let go or throw, the desk screen or standing up, a person or a board, then the seat', () => {
@@ -217,9 +218,10 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /const board = seated \|\| editing \? null : officeBoardInReach\(/);
   assert.match(stage, /seatIsMine: seated && !editing && this\.seatId === deco\.mySeat/);
   // a click on a board's face opens it instead of walking; decorating clicks never reach that line
-  assert.match(stage, /const board = this\.open \? null : officeBoardAimed\([^\n]+\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  // …and a click on a window or the terrace door opens or shuts it, also instead of walking
+  assert.match(stage, /const board = this\.open \? null : officeBoardAimed\([^\n]+\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : officeVentAimed\([^\n]+\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
-  assert.match(stage, /\{ this\.faces\.clear\(\); scene\.setRoom\(this\.grid, layout\); \}/);
+  assert.match(stage, /this\.faces\.clear\(\);\r?\n\s*scene\.setRoom\(this\.grid, layout\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);
 });
 
@@ -253,4 +255,123 @@ test('the wall calendar asks the server once, only in a run that has no events y
   assert.match(view, /if \(!alive \|\| !officeCalendarNeedsLoad\(state\)\) return undefined;\r?\n\s*calendarTried\.current = userId;/);
   assert.match(view, /return loadBflowEvents\(\{ broadcast: false \}\)\.then\(\(ok\) => \{ if \(ok\) \{ calendarPrimedFor = userId; refreshMonth\.current\(\); \} \}\);/);
   assert.doesNotMatch(view, /setInterval/);
+});
+
+// ─── windows and the terrace door ───
+
+const vent = (id: string, kind: 'window' | 'terrace', side: OfficeWallItem['side'], line: number, from: number, to: number): OfficeWallItem => ({ id, kind, side, line, from, to, y0: kind === 'window' ? 1.05 : 0, y1: 2.4 });
+
+test('F opens and shuts a window or the terrace door: after a board, before a person unless I face its wall, before the seat', () => {
+  const window = { id: 'window-1', side: 'N' as const };
+  assert.deepEqual(f({ vent: window }), { type: 'vent', id: 'window-1' });
+  assert.deepEqual(f({ vent: window, nearMySeat: true }), { type: 'vent', id: 'window-1' });
+  assert.deepEqual(f({ vent: window, board: 'calendar-1' }), { type: 'board', id: 'calendar-1' }, 'the stage hands over only the nearer of the two; if both come, the board');
+  assert.deepEqual(f({ vent: window, person: 'u2', facing: 'U' }), { type: 'vent', id: 'window-1' });
+  assert.deepEqual(f({ vent: window, person: 'u2', facing: 'D' }), { type: 'person', id: 'u2' });
+  // on a side wall, facing that wall is what counts
+  assert.deepEqual(f({ vent: { id: 'window-w', side: 'W' }, person: 'u2', facing: 'L' }), { type: 'vent', id: 'window-w' });
+  assert.deepEqual(f({ vent: { id: 'window-w', side: 'W' }, person: 'u2', facing: 'U' }), { type: 'person', id: 'u2' });
+  // seated, or with something open, the earlier rules still come first
+  assert.deepEqual(f({ vent: window, seated: true, seatIsMine: true }), { type: 'desk' });
+  assert.deepEqual(f({ vent: window, open: 'board' }), { type: 'close' });
+  assert.equal(officeFPrompt({ type: 'vent', id: 'window-1' }, { vent: '창문', ventOpen: false }), 'F 창문 열기');
+  assert.equal(officeFPrompt({ type: 'vent', id: 'terrace-1' }, { vent: '테라스 문', ventOpen: true }), 'F 테라스 문 닫기');
+  assert.equal(officeFPrompt({ type: 'vent', id: 'x' }), 'F 창문 열기');
+  assert.deepEqual([officeVentName('window'), officeVentName('terrace')], ['창문', '테라스 문']);
+});
+
+test('F reaches a window or the terrace door from in front of it, on any outer wall of the room I stand in', () => {
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), items = DEFAULT_OFFICE_LAYOUT.wallItems;
+  assert.equal(officeVentInReach(grid, items, { x: 3.3, z: 1 })?.id, 'terrace-1');
+  assert.equal(officeVentInReach(grid, items, { x: 15.3, z: 1 })?.id, 'window-1');
+  assert.equal(officeVentInReach(grid, items, { x: 15.3, z: OFFICE_VENT_REACH - 0.01 })?.id, 'window-1');
+  assert.equal(officeVentInReach(grid, items, { x: 15.3, z: OFFICE_VENT_REACH + 0.1 }), null, 'too far from the wall');
+  assert.equal(officeVentInReach(grid, items, { x: 2.2, z: 1 })?.id, 'terrace-1', 'half a cell to the side still reaches');
+  assert.equal(officeVentInReach(grid, items, { x: 1.9, z: 1 }), null);
+  assert.equal(officeVentInReach(grid, items, { x: 7.5, z: 1 }), null, 'in front of the whiteboard there is no window');
+  assert.equal(officeVentInReach(grid, items, { x: 40, z: 1 }), null);
+  // between the calendar and the window both are in reach: the nearer one, sideways, is the one F takes
+  const at = { x: 14.6, z: 1 }, calendar = officeBoardInReach(grid, items, at), window = officeVentInReach(grid, items, at);
+  assert.deepEqual([calendar?.id, window?.id], ['calendar-1', 'window-1']);
+  assert.equal(officeNearerOnWall(at, calendar, window), 'vent');
+  assert.equal(officeNearerOnWall({ x: 14.2, z: 1 }, calendar, window), 'board');
+  assert.equal(officeNearerOnWall(at, calendar, null), 'board');
+  assert.equal(officeNearerOnWall(at, null, window), 'vent');
+  assert.equal(officeNearerOnWall(at, null, null), null);
+  // the other three walls, and only from inside the room that wall belongs to
+  const sides = [vent('w', 'window', 'W', 0, 3, 5), vent('e', 'window', 'E', 8, 3, 5), vent('s', 'terrace', 'S', 8, 2, 4), vent('inner', 'window', 'N', 2, 2, 4)];
+  const two = buildOfficeGrid({ ...twoRooms, wallItems: [...twoRooms.wallItems, ...sides] });
+  const reach = (x: number, z: number) => officeVentInReach(two, [...twoRooms.wallItems, ...sides], { x, z })?.id ?? null;
+  assert.equal(reach(1, 4), 'w');
+  assert.equal(reach(2.5, 4), null, 'too far from the west wall');
+  assert.equal(reach(7, 4), 'e');
+  assert.equal(reach(3, 7), 's');
+  assert.equal(reach(3, 5), null);
+  assert.equal(reach(3, 2.5), null, 'a window on the wall between rooms is not one that opens');
+  assert.equal(reach(1, 1), null, 'the north room has none of its own');
+});
+
+test('the mouse opens and shuts the window it points at, unless a standing wall nearer the camera is in the way', () => {
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), items = DEFAULT_OFFICE_LAYOUT.wallItems, far = { x: 7.5, z: 8 };
+  assert.equal(officeVentAimed(grid, items, through(15.3, 1.7, 0), far)?.id, 'window-1');
+  assert.equal(officeVentAimed(grid, items, through(15.3, 0.6, 0), far), null, 'under the window is wall');
+  assert.equal(officeVentAimed(grid, items, through(3.3, 0.6, 0), far)?.id, 'terrace-1', 'the terrace door reaches the floor');
+  assert.equal(officeVentAimed(grid, items, through(7.5, 1.7, 0), far), null, 'the whiteboard');
+  assert.equal(officeVentAimed(grid, items, { x: 15.3, z: 0.4 }, far), null, 'no ray, no aim');
+  // two rooms: the foot of a terrace door on the outer north wall is hidden behind the standing wall between the rooms
+  const more = [vent('terrace-n', 'terrace', 'N', 0, 5, 7), vent('s', 'window', 'S', 8, 2, 4), vent('inner', 'window', 'N', 2, 2, 4)];
+  const layout = { ...twoRooms, wallItems: [...twoRooms.wallItems, ...more] }, two = buildOfficeGrid(layout), south = { x: 4, z: 7 };
+  assert.equal(officeVentAimed(two, layout.wallItems, through(6, 2.2, 0), south)?.id, 'terrace-n');
+  assert.equal(officeVentAimed(two, layout.wallItems, through(6, 0.4, 0), south), null, 'behind the wall between the rooms');
+  assert.equal(officeVentAimed(two, layout.wallItems, through(6, 0.4, 0), { x: 4, z: 1 })?.id, 'terrace-n', 'that wall is lowered while I stand in the north room');
+  assert.equal(officeVentAimed(two, layout.wallItems, through(3, 1.8, 2), south), null, 'a window between rooms does not open');
+  // on the south kerb it is the strip of glass on top of the kerb that is pointed at
+  assert.equal(officeVentAimed(two, layout.wallItems, through(3, 0.4, 8), south)?.id, 's');
+  assert.equal(officeVentAimed(two, layout.wallItems, through(3, 1.6, 8), south), null);
+});
+
+test('the stage: G farts once per press and never while something is open or while decorating; the gas follows the room', () => {
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  // G comes after the typing check and the app-shortcut check, like F; a held key does not repeat
+  assert.match(stage, /if \(isOfficeShortcutChord\(event\)\) return;[\s\S]{0,400}?if \(event\.code === 'KeyG' && !editing\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.fart\(\);/);
+  assert.match(stage, /fart\(\): boolean \{\r?\n\s*const gas = this\.gas;\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on \|\| !gas\) return false;/);
+  assert.match(stage, /if \(now - this\.lastFart < OFFICE_FART_COOLDOWN \* 1000\) return false;/);
+  // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle
+  assert.equal(stage.match(/gas\.fart\(/g)?.length, 1);
+  assert.equal(stage.match(/this\.fart\(\)/g)?.length, 2);
+  // a new gas grid whenever the rooms or what is on the walls change, taking over what was open
+  assert.match(stage, /scene\.setRoom\(this\.grid, layout\);[\s\S]{0,300}?new OfficeGas\(this\.grid, layout\.wallItems, this\.gas \?\? undefined\);/);
+  // while only gas moves, a frame is drawn only when the calculation ran; the loop rests once the cloud is gone
+  assert.match(stage, /if \(this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged\) \{ this\.mustDraw = false; this\.draw\(\); \}/);
+  assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| this\.sayLeft > 0 \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);
+  // the time the loop slept is made up on the next frame, without a timer of the stage's own
+  assert.match(stage, /if \(this\.gasClock > 0 && slept > 0\.25\) gas\.settle\(slept\);/);
+});
+
+test('the air on screen: a small sign that follows the stage without redrawing the whole view, in theme colours, never in the way of the mouse', () => {
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  const hud = readFileSync(new URL('../src/features/office/ui/OfficeAirHud.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/features/office/office.css', import.meta.url), 'utf8');
+  // the stage's air goes into a small signal, not into the view's own state; leaving the stage clears it
+  assert.match(view, /const airSignal = useMemo\(\(\) => createOfficeAirSignal\(\), \[\]\);/);
+  assert.match(view, /onAir: airSignal\.set,/);
+  assert.match(view, /airSignal\.set\(null\);/);
+  assert.match(view, /\{problem === 'none' && <OfficeAirHud signal=\{airSignal\} \/>\}/);
+  assert.match(hud, /const air = useSyncExternalStore\(signal\.subscribe, signal\.get\);/);
+  // the button does what G does, through the stage's one fart()
+  assert.match(view, /className="office-quick-btn office-toot" onClick=\{\(\) => stageRef\.current\?\.fart\(\)\}><kbd>G<\/kbd>방구<\/button>/);
+  // what is read out is the words: the level, 'airing', and the hint when it is foul and something can be opened
+  assert.match(hud, /<div className="office-air" role="status" data-level=\{air\.level\}>/);
+  assert.match(hud, /const tip = air\.level >= 2 && !air\.venting && air\.ventable;/);
+  assert.match(hud, /<div className="office-haze" aria-hidden="true" style=\{\{ opacity: air\.haze \}\} \/>/);
+  assert.match(hud, /<span className="office-air-bar" aria-hidden="true">/);
+  // the new rules: theme tokens only, nothing catches the mouse over the floor, and the bar has a real width (the app's engine
+  // does not count flex-basis when it sizes the pill)
+  const from = css.indexOf('/* ── 방구와 환기 ──'), to = css.indexOf("/* 움직임 '최소'·OS 동작 줄이기", from);
+  assert.ok(from > 0 && to > from);
+  const rules = css.slice(from, to);
+  assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d/);
+  for (const name of ['office-air', 'office-haze', 'office-bubble']) assert.match(rules, new RegExp(`\\.${name} \\{[^}]*pointer-events:none;`), name);
+  assert.match(rules, /\.office-air-bar \{ width:64px;/);
+  assert.match(css.slice(to), /\.office-haze, \.office-air-bar > i \{ transition:none; \}/, "with motion set to minimal the haze and the bar do not slide");
 });

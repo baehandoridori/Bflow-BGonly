@@ -119,6 +119,8 @@ export interface OfficeSavedArt {
   arts: OfficeSavedArtPiece[];
   /** 내 색(#rrggbb, 가장 최근에 쓴 색이 앞). */
   colors: string[];
+  /** 내 방구 색(#rrggbb). 고른 적이 없으면 이 칸이 없다(기본 색). */
+  gas?: string;
 }
 
 /** maxChars: 파일 한 개의 글자 수 상한. 2×2칸 그림 60장과 캐릭터를 꽉 채우면 135만 자쯤이다. */
@@ -163,7 +165,9 @@ export function parseOfficeSavedArt(value: unknown): OfficeSavedArt | null {
     if (typeof hex !== 'string' || !HEX.test(hex) || colors.includes(hex)) return null;
     colors.push(hex);
   }
-  return { version: OFFICE_SAVED_ART.version, avatar, arts, colors };
+  if (value.gas === undefined) return { version: OFFICE_SAVED_ART.version, avatar, arts, colors };
+  if (typeof value.gas !== 'string' || !HEX.test(value.gas)) return null;
+  return { version: OFFICE_SAVED_ART.version, avatar, arts, colors, gas: value.gas };
 }
 
 /** 저장해도 되는 값인지. 되면 null, 안 되면 까닭. */

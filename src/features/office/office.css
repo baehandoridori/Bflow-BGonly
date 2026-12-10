@@ -253,8 +253,35 @@
 .office-notes-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 .office-notes-problem { min-height:1.5em; color:rgb(var(--color-length-down)); }
 
+/* ── 방구와 환기 ── 공기 표시는 위쪽 가운데(왼쪽 위는 '임시 그림', 오른쪽 위는 단추). 색은 토큰만: 단계가 오를수록 주의색 → 위험색.
+   단계는 글자(상쾌함 → 꿉꿉함 → 독함 → 숨 못 쉼)가 알리고, 막대와 테두리의 색은 거든다. */
+.office-air { position:absolute; top:12px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; max-width:calc(100% - 300px); padding:4px 12px;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:999px; background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary));
+  font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; --office-air:rgb(var(--color-text-secondary)); }
+.office-air[data-level="1"] { --office-air:var(--status-adjust); }
+.office-air[data-level="2"] { --office-air:color-mix(in srgb, var(--status-adjust) 50%, rgb(var(--color-length-down))); }
+.office-air[data-level="3"] { --office-air:rgb(var(--color-length-down)); }
+.office-air:not([data-level="0"]) { border-color:var(--office-air); }
+.office-air > * { flex:none; }
+.office-air-name { color:rgb(var(--color-text-primary)); font-weight:600; }
+/* 너비를 flex-basis 가 아니라 width 로 준다: 앱의 엔진(Chromium 130)은 알약의 너비를 잴 때 flex-basis 를 세지 않아 뒤의 글이 밖으로 밀려났다. */
+.office-air-bar { width:64px; height:6px; overflow:hidden; border-radius:999px; background:rgb(var(--color-bg-border)); }
+.office-air-bar > i { display:block; width:100%; height:100%; border-radius:inherit; background:var(--office-air); transform-origin:left center; transition:transform var(--motion-base) var(--ease-out); }
+.office-air-vent { padding:0 8px; border-radius:999px; background:rgb(var(--color-accent) / 0.2); color:rgb(var(--color-text-primary)); }
+.office-air > .office-air-tip { flex:0 1 auto; min-width:0; color:rgb(var(--color-text-primary)); overflow:hidden; text-overflow:ellipsis; }
+/* 공기가 독해지면 화면에 끼는 누런 기운. 가장자리가 더 짙다. 얼마나 짙은지는 무대가 알려 준 값(인라인 opacity)이다. */
+.office-haze { position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity var(--motion-slow) linear;
+  background:radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--status-adjust) 30%, transparent), color-mix(in srgb, var(--status-adjust) 78%, transparent)); }
+/* 내 머리 위의 말풍선(뿡~, 콜록). 자리는 무대가 옮긴다. */
+.office-bubble { position:absolute; left:0; top:0; padding:2px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card) / 0.95);
+  color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; }
+.office-bubble[hidden] { display:none; }
+/* 방구 단추(G). 바로 열기 단추 바로 위. */
+.office-toot { position:absolute; right:12px; bottom:48px; }
+
 /* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
 @media (prefers-reduced-motion: reduce) {
   .office-grow { display:none; }
   .office-panel, .office-desk { animation:none; }
+  .office-haze, .office-air-bar > i { transition:none; }
 }
