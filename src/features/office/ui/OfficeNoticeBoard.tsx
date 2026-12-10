@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
-  OFFICE_NOTE_BODY_MAX, OFFICE_NOTE_COLORS, OFFICE_NOTE_COLOR_NAMES, OFFICE_NOTE_INK, OFFICE_NOTE_TITLE_MAX, OFFICE_NOTES_MAX, OFFICE_NOTICE_CORK, canDeleteOfficeNote,
+  OFFICE_NOTE_BODY_MAX, OFFICE_NOTE_COLORS, OFFICE_NOTE_COLOR_NAMES, OFFICE_NOTE_INK, OFFICE_NOTE_TITLE_MAX, OFFICE_NOTES_MAX, OFFICE_NOTES_REFUSAL, OFFICE_NOTICE_CORK, canDeleteOfficeNote,
   canEditOfficeNote, canMoveOfficeNote, canPinOfficeNote, officeNoteCharCount, officeNotePaper, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
 } from '@/shared/officeNotes';
 import type { OfficeNoteColor, OfficeNoteDraft, OfficeNoteRow } from '@/shared/officeNotes';
@@ -29,7 +29,11 @@ const DRAG_START = 4;
 /** 방향키 한 번에 옮기는 거리(판에 대한 비)와, 멈춘 뒤 저장하기까지 기다리는 시간. */
 const NUDGE = 0.02, NUDGE_BIG = 0.1, NUDGE_SAVE_MS = 450;
 
-type Side = { type: 'read' } | { type: 'add' } | { type: 'edit'; id: string };
+/**
+ * 오른쪽 자리에 열어 둔 것. 고치기의 base 는 고치기 시작할 때 본 버전이다 — 쓰는 동안 다른 곳에서 바뀌면 저장할 때 서버가 거절한다.
+ * '다른 곳에서 먼저 바뀌었다'는 알림을 받고 다시 열린 자리는 base 가 null 이다(알고 덮는 것이라 그때 화면의 버전으로 보낸다).
+ */
+type Side = { type: 'read' } | { type: 'add' } | { type: 'edit'; id: string; base: number | null };
 interface Draft { title: string; body: string; color: OfficeNoteColor }
 const EMPTY_DRAFT: Draft = { title: '', body: '', color: 'yellow' };
 
@@ -72,6 +76,8 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   /** 쓰다 만 새 메모. 고치기를 열었다 닫아도 남는다(패널을 닫으면 사라진다). */
   const addDraft = useRef<Draft>(EMPTY_DRAFT);
+  /** 고치기를 열 때의 내용. 그대로 저장을 누르면 보내지 않는다(실패해서 다시 열린 자리에서는 null — 그대로 눌러도 보낸다). */
+  const editStart = useRef<Draft | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   /** 방향키로 옮기는 중인 자리(아직 저장 전). */
   const [nudge, setNudge] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -124,8 +130,10 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
   };
   const openEdit = (note: OfficeNoteRow) => {
     board.clearMessage();
-    setDraft({ title: note.title, body: note.body, color: (OFFICE_NOTE_COLORS as readonly string[]).includes(note.color) ? note.color as OfficeNoteColor : 'yellow' });
-    setSide({ type: 'edit', id: note.id });
+    const start: Draft = { title: note.title, body: note.body, color: (OFFICE_NOTE_COLORS as readonly string[]).includes(note.color) ? note.color as OfficeNoteColor : 'yellow' };
+    editStart.current = start;
+    setDraft(start);
+    setSide({ type: 'edit', id: note.id, base: note.version });
   };
   const closeSide = () => {
     if (side.type === 'add') addDraft.current = draft;
@@ -163,16 +171,19 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
         if (sideLive.current.type === 'read') { setDraft(keep); setSide({ type: 'add' }); }
       });
     } else if (side.type === 'edit') {
-      const id = side.id, before = editing;
+      const id = side.id, base = side.base, before = editing, start = editStart.current;
       setSide({ type: 'read' });
       setSelectedId(id);
-      // 바꾼 것이 없으면 보내지 않는다.
-      if (before && before.title === cleanTitle && before.body === cleanBody && before.color === draft.color) return;
-      void board.edit(id, sending).then((result) => {
-        // 고치지 못했으면(다른 곳에서 먼저 바뀜 등) 쓴 글을 들고 고치는 자리를 다시 연다. 메모가 사라졌으면 위의 effect 가 닫는다.
+      // 바꾼 것이 없으면 보내지 않는다(연 그대로이거나, 지금 붙어 있는 내용과 같거나).
+      const same = (other: { title: string; body: string; color: string }) => other.title === cleanTitle && other.body === cleanBody && other.color === draft.color;
+      if ((start && same(start)) || (before && same(before))) return;
+      void board.edit(id, sending, base).then((result) => {
+        // 고치지 못했으면 쓴 글을 들고 고치는 자리를 다시 연다. 메모가 사라졌으면 위의 effect 가 닫는다.
         if (result.ok || !alive.current || sideLive.current.type !== 'read') return;
+        editStart.current = null;
         setDraft(keep);
-        setSide({ type: 'edit', id });
+        // 다른 곳에서 먼저 바뀌었다는 알림을 봤으면, 다시 저장할 때는 그때 화면의 버전으로 보낸다(알고 덮는다). 그 밖의 실패는 처음 본 버전 그대로.
+        setSide({ type: 'edit', id, base: result.message === OFFICE_NOTES_REFUSAL.conflict ? null : base });
       });
     }
   };

@@ -6,6 +6,8 @@
  * - 바로 보이고, 실패하면 되돌린다: 붙이기·고치기·옮기기·고정·지우기는 먼저 화면에 반영하고, 서버가 거절하면 그 한 장만 되돌린 뒤 한 줄로 알린다.
  * - 바뀌었다는 신호(내용 없음)는 0.3초 모아서 한 번 다시 읽는다. 내가 보낸 일이 아직 끝나지 않았으면 그것이 끝난 뒤에 읽는다.
  * - 같은 메모지에 잇달아 한 일은 앞의 것이 끝난 뒤에 보낸다(서버에 닿는 순서가 뒤바뀌지 않게, 고치기의 버전이 맞게).
+ *   기다리는 사이에 로그인이 바뀌면 기다리던 일은 보내지 않는다(다른 사람의 이름으로 나가지 않게). 다른 사람으로 바뀌었으면 이 자리는 더 아무것도 보내지 않는다.
+ * - 고치기는 '고치기 시작할 때 본 버전'으로 보낸다. 그 사이 다른 곳에서 바뀌었으면 서버가 거절한다(쓰던 글로 조용히 덮지 않는다).
  * - 일정 간격으로 서버를 읽지 않는다. 읽는 때는 처음 한 번, 신호가 왔을 때, '다시 확인'을 눌렀을 때뿐이다.
  * - 서버에 표가 아직 없으면(OFFICE_NOTES_NOT_READY) '서버 적용 전'으로 두고 조용히 넘어간다: 신호가 와도 다시 부르지 않고,
  *   '다시 확인'을 누르거나 사무실에 다시 들어올 때만 한 번 더 읽는다.
@@ -25,6 +27,8 @@ export interface OfficeNotesBridge {
   setPinned(id: string, pinned: boolean): Promise<OfficeNoteRow>;
   remove(id: string): Promise<{ ok: boolean; deleted: boolean }>;
   onChanged(callback: () => void): () => void;
+  /** 메인의 로그인 세션이 바뀌었다는 알림(바뀐 뒤의 사용자 id, 로그아웃이면 null). 없으면 듣지 않는다. */
+  onSessionChanged?(callback: (userId: string | null) => void): () => void;
 }
 
 /** loading: 처음 읽는 중 · ready: 읽었다 · not-ready: 서버 적용 전 · error: 읽지 못했다(problem 에 까닭). */
@@ -52,6 +56,8 @@ export interface OfficeNoticeBoardOptions {
 export const OFFICE_NOTES_SIGNAL_MS = 300;
 const LOAD_FAILED = '공지 게시판을 불러오지 못했어요.';
 const SAVE_FAILED = '공지 게시판에 저장하지 못했어요.';
+/** 보내려고 기다리던 사이에 로그인이 바뀌어 보내지 않은 일의 한 줄. */
+export const OFFICE_NOTES_NOT_SENT = '로그인 상태가 바뀌어 보내지 않았어요. 다시 해 주세요.';
 
 export type OfficeNoticeResult = { ok: true } | { ok: false; message: string };
 
@@ -87,6 +93,7 @@ export class OfficeNoticeBoard {
   private state: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
   private readonly listeners = new Set<() => void>();
   private unsubscribe: (() => void) | null = null;
+  private unsubscribeSession: (() => void) | null = null;
   private timer: unknown = null;
   /** 더 새 읽기나 내가 보낸 일이 시작되면 앞선 읽기의 답은 버린다. */
   private loadSeq = 0;
@@ -95,8 +102,15 @@ export class OfficeNoticeBoard {
   private readonly pending = new Map<string, number>();
   /** 메모지마다, 내가 마지막으로 보낸 일이 끝나는 때. 다음 일은 이것을 기다렸다가 보낸다. */
   private readonly tails = new Map<string, Promise<void>>();
-  /** 내가 보낸 일의 답으로 알게 된 버전(잇달아 고칠 때 쓴다). 다시 읽으면 비운다. */
+  /**
+   * 내가 보낸 일의 답으로 알게 된 버전(잇달아 고칠 때 쓴다). 내가 고쳐서 생긴 버전이라 '본 것'으로 쳐도 된다 —
+   * 그 뒤에 다른 곳에서 바뀌었으면 서버의 버전이 이것보다 커서 거절된다. 다시 읽어도 지우지 않는다(붙어 있지 않은 메모의 것만 치운다).
+   */
   private readonly versions = new Map<string, number>();
+  /** 로그인 세션이 바뀔 때마다 하나씩 는다. 기다리던 일은 자기가 생긴 때의 수와 다르면 보내지 않는다. */
+  private session = 0;
+  /** 다른 사람으로 바뀌었다: 이 자리는 곧 치워진다. 그때까지 아무것도 보내지 않는다. */
+  private retired = false;
   private disposed = false;
 
   constructor(options: OfficeNoticeBoardOptions) {
@@ -119,6 +133,10 @@ export class OfficeNoticeBoard {
   start(): void {
     if (this.disposed || this.unsubscribe) return;
     this.unsubscribe = this.bridge.onChanged(() => this.onSignal());
+    this.unsubscribeSession = this.bridge.onSessionChanged?.((userId) => {
+      this.session += 1;
+      if (userId !== this.user.id) this.retired = true;
+    }) ?? null;
     void this.load();
   }
 
@@ -126,13 +144,15 @@ export class OfficeNoticeBoard {
     this.disposed = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unsubscribeSession?.();
+    this.unsubscribeSession = null;
     if (this.timer !== null) { this.clearTimer(this.timer); this.timer = null; }
     this.listeners.clear();
   }
 
   /** '다시 확인': 서버 적용 전이거나 읽지 못했을 때 사람이 눌러서 한 번 더 읽는다. */
   retry(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.retired) return;
     if (this.state.status !== 'ready') this.patch({ status: 'loading', problem: '' });
     void this.load();
   }
@@ -153,7 +173,7 @@ export class OfficeNoticeBoard {
 
   private onSignal(): void {
     // 서버 적용 전에는 신호가 와도(다시 연결됐다는 알림 등) 다시 부르지 않는다.
-    if (this.disposed || this.state.status === 'not-ready') return;
+    if (this.disposed || this.retired || this.state.status === 'not-ready') return;
     this.scheduleLoad();
   }
 
@@ -167,13 +187,13 @@ export class OfficeNoticeBoard {
   }
 
   private async load(): Promise<void> {
-    if (this.disposed || this.inFlight > 0) return;
+    if (this.disposed || this.retired || this.inFlight > 0) return;
     const seq = ++this.loadSeq;
     try {
-      const rows = await this.bridge.list();
+      const rows = (await this.bridge.list()).filter(isOfficeNoteRow);
       if (seq !== this.loadSeq || this.disposed) return;
-      this.versions.clear();
-      this.setNotes(rows.filter(isOfficeNoteRow), { status: 'ready', problem: '' });
+      for (const id of [...this.versions.keys()]) if (!rows.some((row) => row.id === id)) this.versions.delete(id);
+      this.setNotes(rows, { status: 'ready', problem: '' });
     } catch (error) {
       if (seq !== this.loadSeq || this.disposed) return;
       const text = cleanIpcErrorMessage(error, LOAD_FAILED);
@@ -193,9 +213,15 @@ export class OfficeNoticeBoard {
     this.setNotes(next ? [...rest, next] : rest, extra);
   }
 
+  /** 지금 새 일을 받을 수 있는가(읽어 둔 상태이고, 치워지지도 다른 사람으로 바뀌지도 않았다). */
+  private open(): boolean {
+    return !this.disposed && !this.retired && this.state.status === 'ready';
+  }
+
   /**
    * 내가 보낸 일 하나: 시작을 세고, 같은 메모지의 앞선 일이 끝나기를 기다렸다가 보내고, 끝나면 세기를 줄인 뒤 다시 읽어 서버와 맞춘다.
    * onDone·onFail 의 last 는 '이 메모지에 내가 보낸 일이 더 남지 않았다'는 뜻 — 남아 있으면 화면은 나중 일이 정한다.
+   * 누구의 일인지는 보내는 순간의 메인 세션이 정한다. 그래서 기다렸다가 보내는 일은, 기다리는 사이에 세션이 바뀌었으면 보내지 않는다.
    */
   private async send<T>(id: string, run: () => Promise<T>, onDone: (value: T, last: boolean) => void, onFail: (last: boolean) => void): Promise<OfficeNoticeResult> {
     this.inFlight += 1;
@@ -207,8 +233,9 @@ export class OfficeNoticeBoard {
       this.inFlight -= 1;
       return left === 0;
     };
-    const before = this.tails.get(id);
-    const sent = before ? before.then(run) : run();
+    const before = this.tails.get(id), born = this.session;
+    const later = (): Promise<T> => (this.disposed || this.retired || born !== this.session ? Promise.reject(new Error(OFFICE_NOTES_NOT_SENT)) : run());
+    const sent = before ? before.then(later) : run();
     const tail = sent.then(() => undefined, () => undefined);
     this.tails.set(id, tail);
     try {
@@ -230,7 +257,7 @@ export class OfficeNoticeBoard {
       return { ok: false, message: text };
     } finally {
       if (this.tails.get(id) === tail) this.tails.delete(id);
-      if (!this.disposed && this.inFlight === 0 && this.state.status !== 'not-ready') this.scheduleLoad();
+      if (!this.disposed && !this.retired && this.inFlight === 0 && this.state.status !== 'not-ready') this.scheduleLoad();
     }
   }
 
@@ -247,7 +274,7 @@ export class OfficeNoticeBoard {
 
   /** 메모지를 붙인다. (x, y)는 게시판 위의 자리(0~1). */
   async add(input: OfficeNoteDraft, x: number, y: number): Promise<OfficeNoticeResult> {
-    if (this.state.status !== 'ready') return { ok: false, message: '' };
+    if (!this.open()) return { ok: false, message: '' };
     const draft = this.draftOf(input), px = officeNotePos(x), py = officeNotePos(y);
     if (typeof draft === 'string') return this.refuse(draft);
     if (px === null || py === null) return this.refuse(OFFICE_NOTES_REFUSAL.request);
@@ -263,15 +290,20 @@ export class OfficeNoticeBoard {
       (last) => { if (last) this.replace(id, null); });
   }
 
-  /** 제목·글·색을 고친다(붙인 사람만 — 서버가 가른다). */
-  async edit(id: string, input: OfficeNoteDraft): Promise<OfficeNoticeResult> {
+  /**
+   * 제목·글·색을 고친다(붙인 사람만 — 서버가 가른다).
+   * baseVersion 은 고치기 시작할 때 본 버전이다: 쓰는 동안 다른 곳에서 바뀌어 화면의 메모가 새로 읽혔어도, 쓰던 글은 옛 내용에서 나온 것이라
+   * 옛 버전으로 보내 서버가 거절하게 한다. 주지 않으면 지금 화면의 버전으로 보낸다(바뀌었다는 알림을 보고 다시 보낼 때).
+   */
+  async edit(id: string, input: OfficeNoteDraft, baseVersion?: number | null): Promise<OfficeNoticeResult> {
     const before = this.find(id);
-    if (this.state.status !== 'ready' || !before) return { ok: false, message: '' };
+    if (!this.open() || !before) return { ok: false, message: '' };
     const draft = this.draftOf(input);
     if (typeof draft === 'string') return this.refuse(draft);
+    const base = typeof baseVersion === 'number' ? baseVersion : before.version;
     this.replace(id, { ...before, ...draft }, { message: '' });
-    // 버전은 보내는 순간에 고른다: 앞선 고치기가 방금 끝났으면 그 답의 버전이 화면의 것보다 새롭다.
-    return this.send(id, () => this.bridge.update(id, Math.max(before.version, this.versions.get(id) ?? 0), draft),
+    // 버전은 보내는 순간에 고른다: 내가 앞서 보낸 고치기가 그 사이 끝났으면 그 답의 버전이 더 새롭다(내가 고친 것끼리는 충돌이 아니다).
+    return this.send(id, () => this.bridge.update(id, Math.max(base, this.versions.get(id) ?? 0), draft),
       (row, last) => { if (last && isOfficeNoteRow(row) && this.find(id)) this.replace(id, row); },
       (last) => { const now = this.find(id); if (last && now) this.replace(id, { ...now, title: before.title, body: before.body, color: before.color }); });
   }
@@ -279,7 +311,7 @@ export class OfficeNoticeBoard {
   /** 메모지를 옮긴다. */
   async move(id: string, x: number, y: number): Promise<OfficeNoticeResult> {
     const before = this.find(id), px = officeNotePos(x), py = officeNotePos(y);
-    if (this.state.status !== 'ready' || !before || px === null || py === null) return { ok: false, message: '' };
+    if (!this.open() || !before || px === null || py === null) return { ok: false, message: '' };
     if (before.pos_x === px && before.pos_y === py) return { ok: true };
     this.replace(id, { ...before, pos_x: px, pos_y: py }, { message: '' });
     return this.send(id, () => this.bridge.move(id, px, py),
@@ -290,7 +322,7 @@ export class OfficeNoticeBoard {
   /** 고정하거나 푼다(관리자만 — 서버가 가른다). */
   async setPinned(id: string, pinned: boolean): Promise<OfficeNoticeResult> {
     const before = this.find(id);
-    if (this.state.status !== 'ready' || !before) return { ok: false, message: '' };
+    if (!this.open() || !before) return { ok: false, message: '' };
     if (before.pinned === pinned) return { ok: true };
     this.replace(id, { ...before, pinned }, { message: '' });
     return this.send(id, () => this.bridge.setPinned(id, pinned),
@@ -301,7 +333,7 @@ export class OfficeNoticeBoard {
   /** 메모지를 지운다(붙인 사람과 관리자 — 서버가 가른다). */
   async remove(id: string): Promise<OfficeNoticeResult> {
     const before = this.find(id);
-    if (this.state.status !== 'ready' || !before) return { ok: false, message: '' };
+    if (!this.open() || !before) return { ok: false, message: '' };
     this.replace(id, null, { message: '' });
     return this.send(id, () => this.bridge.remove(id),
       () => undefined,

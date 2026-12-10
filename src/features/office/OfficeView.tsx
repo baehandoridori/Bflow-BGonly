@@ -252,6 +252,11 @@ export default function OfficeView() {
         update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
         setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
         onChanged: (callback) => api.onOfficeNotesChanged(callback),
+        // 메인의 세션이 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 기다리던 일을 다른 사람의 이름으로 보내지 않게 알린다.
+        onSessionChanged: (callback) => api.onSessionChanged?.((payload) => {
+          const { user } = (payload ?? {}) as { user?: { id?: unknown } | null };
+          callback(typeof user?.id === 'string' ? user.id : null);
+        }) ?? (() => undefined),
       },
       user: { id: userId, name: userName }, newId: createUuid,
     });

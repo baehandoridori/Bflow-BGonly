@@ -299,6 +299,12 @@ test('화면은 Supabase 를 직접 부르지 않는다: 사무실 화면의 어
   const view = read('src/features/office/OfficeView.tsx');
   assert.match(view, /list: \(\) => api\.officeNotesList\(\)/);
   assert.match(view, /onChanged: \(callback\) => api\.onOfficeNotesChanged\(callback\)/);
+  // 기다렸다가 보내는 일이 다른 세션의 이름으로 나가지 않게, 메인의 세션 방송을 메모지를 쥔 자리에 잇는다.
+  assert.match(view, /onSessionChanged: \(callback\) => api\.onSessionChanged\?\.\(/);
+  // 고치기는 고치기를 열 때 본 버전을 들고 간다.
+  const panel = read('src/features/office/ui/OfficeNoticeBoard.tsx');
+  assert.match(panel, /setSide\(\{ type: 'edit', id: note\.id, base: note\.version \}\)/);
+  assert.match(panel, /board\.edit\(id, sending, base\)/);
   // 일정 간격으로 서버를 읽지 않는다.
   assert.doesNotMatch(read('src/features/office/domain/officeNoticeBoard.ts'), /setInterval/);
   assert.doesNotMatch(read('src/features/office/ui/OfficeNoticeBoard.tsx'), /setInterval/);
