@@ -4,7 +4,7 @@ import { OFFICE_TEXEL, OFFICE_WALL_HEIGHT } from '../src/shared/officeLayout.ts'
 import {
   OFFICE_CAMERA_FOV_DEG, OFFICE_CAMERA_TILT_DEG, OFFICE_DOT_SCALE_MAX, OFFICE_DOT_SCALE_MIN, OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH,
   OFFICE_WALL_HIDE_SIDE, OFFICE_ZOOM_MINIFY_MAX, easeOfficeFocus, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
-  officeExpandBounds, officeLowResView, officeViewFits, officeWallHides, officeZoomMaxStep, officeZoomView,
+  officeExpandBounds, officeFloorPoint, officeLowResView, officeScreenPoint, officeViewFits, officeWallHides, officeZoomMaxStep, officeZoomView,
 } from '../src/features/office/domain/officeCamera.ts';
 
 const room = { x0: 0, z0: 0, x1: 16, z1: 11 };
@@ -51,26 +51,66 @@ test('the low-resolution picture covers the screen: exact when it divides, a pix
   assert.deepEqual(officeLowResView(0, 0, 3), { lowW: 1, lowH: 1, offsetX: -1, offsetY: -1 });
 });
 
+type P3 = { x: number; y: number; z: number };
+/**
+ * A plain look-at camera written out on its own (not the module's formula): where a point of the world lands on screen,
+ * -1..1 both ways, right and up positive. null behind the camera. What the stage draws with is this camera (three's).
+ */
+function onScreen(pose: { position: P3; target: P3; fov: number }, aspect: number, point: P3): { u: number; v: number } | null {
+  const sub = (a: P3, b: P3) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+  const dot = (a: P3, b: P3) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const cross = (a: P3, b: P3) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+  const unit = (a: P3) => { const length = Math.hypot(a.x, a.y, a.z); return { x: a.x / length, y: a.y / length, z: a.z / length }; };
+  const forward = unit(sub(pose.target, pose.position)), right = unit(cross(forward, { x: 0, y: 1, z: 0 })), up = cross(right, forward);
+  const from = sub(point, pose.position), depth = dot(from, forward);
+  if (!(depth > 0)) return null;
+  const spread = Math.tan(pose.fov * Math.PI / 360);
+  return { u: dot(from, right) / (depth * spread * aspect), v: dot(from, up) / (depth * spread) };
+}
+/** Where a point lands when the camera is where the module puts it for this character. */
+function seen(bounds: { x0: number; z0: number; x1: number; z1: number }, me: { x: number; z: number }, half: number, aspect: number, tilt: number, fov: number) {
+  const focus = officeCameraFocus(bounds, me, half, aspect, tilt, fov), pose = officeCameraPose(focus, half, bounds, tilt, fov);
+  return { focus, pose, at: (x: number, y: number, z: number) => onScreen(pose, aspect, { x, y, z }) as { u: number; v: number } };
+}
+/** A small repeatable random source. */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
 test('the camera stays put when the room fits, and follows the character only along the side that overflows', () => {
-  // a wide low screen: 40 by 9.5 cells of view at 2x on 2560x608
-  const wide = officeCameraFocus(room, { x: 2, z: 9 }, 4.75, 40 / 9.5);
-  near(wide.x, 8, 1e-9);
-  // everything fits: centre of the room plus the standing north wall
-  const all = officeCameraFocus(room, { x: 2, z: 9 }, 9, 2);
-  near(all.x, 8);
-  near(all.z, (0 - OFFICE_WALL_HEIGHT / Math.tan(50 * Math.PI / 180) - 0.4 + 11.6) / 2);
-  assert.deepEqual(officeCameraFocus(room, { x: 14, z: 1 }, 9, 2), all, 'wherever the character stands');
-  // the app at 1280x720 (19 by 10.375 cells of view): the width fits, the depth does not — it follows north and south only
-  const half = 332 / 64, aspect = 608 / 332, depth = half / Math.sin(50 * Math.PI / 180);
-  const middle = officeCameraFocus(room, { x: 2, z: 4.2 }, half, aspect);
-  near(middle.x, 8); near(middle.z, 4.2);
-  near(officeCameraFocus(room, { x: 8, z: 10.5 }, half, aspect).z, 11.6 - depth);
-  near(officeCameraFocus(room, { x: 8, z: 0.5 }, half, aspect).z, -OFFICE_WALL_HEIGHT / Math.tan(50 * Math.PI / 180) - 0.4 + depth);
-  // a narrow window: it follows sideways too, and stops at the room's edges
+  // a wide low screen: 40 by 9.5 cells of view at 2x on 2560x608 — the width fits, so it does not move sideways
+  near(officeCameraFocus(room, { x: 2, z: 9 }, 4.75, 40 / 9.5).x, 8, 1e-9);
+  near(officeCameraFocus(room, { x: 15, z: 1 }, 4.75, 40 / 9.5).x, 8, 1e-9);
+  // everything fits: the room rests in the middle of the screen — as much room above the top of the north wall as below the south edge
+  const all = seen(room, { x: 2, z: 9 }, 9, 2, 50, 26);
+  near(all.focus.x, 8);
+  const top = all.at(8, OFFICE_WALL_HEIGHT, -0.4).v, bottom = all.at(8, 0, 11.6).v;
+  assert.ok(top < 1 && bottom > -1, 'both inside');
+  near(1 - top, bottom + 1, 1e-6);
+  assert.deepEqual(officeCameraFocus(room, { x: 14, z: 1 }, 9, 2), all.focus, 'wherever the character stands');
+  // the app at 1280x720 (19 by 10.375 cells of view): the depth does not fit — it follows north and south, and stops at the edges
+  const half = 332 / 64, aspect = 608 / 332;
+  near(officeCameraFocus(room, { x: 8, z: 4.2 }, half, aspect).z, 4.2);
+  near(seen(room, { x: 8, z: 10.5 }, half, aspect, 50, 26).at(8, 0, 11.6).v, -1, 1e-9);
+  near(seen(room, { x: 8, z: 0.5 }, half, aspect, 50, 26).at(8, OFFICE_WALL_HEIGHT, -0.4).v, 1, 1e-9);
+  // with perspective the near (south) rows are drawn bigger than the far ones: at that size the row at the bottom of the screen
+  // is a little wider than the screen, so it follows sideways too — by under a cell — and without perspective it does not
+  const west = officeCameraFocus(room, { x: 0.5, z: 4.2 }, half, aspect), east = officeCameraFocus(room, { x: 15.5, z: 4.2 }, half, aspect);
+  assert.ok(west.x < 8 && west.x > 7 && east.x > 8 && east.x < 9, `${west.x} ${east.x}`);
+  near(west.x + east.x, 16);
+  near(officeCameraFocus(room, { x: 0.5, z: 4.2 }, half, aspect, 50, 0).x, 8);
+  // a narrow window: it follows sideways, and stops where the room's edge (and someone standing at it) is still on screen
   const narrow = 1.2;
   near(officeCameraFocus(room, { x: 8.3, z: 4.2 }, half, narrow).x, 8.3);
-  near(officeCameraFocus(room, { x: 0.5, z: 4.2 }, half, narrow).x, -0.6 + half * narrow);
-  near(officeCameraFocus(room, { x: 15.5, z: 4.2 }, half, narrow).x, 16.6 - half * narrow);
+  for (const me of [{ x: 0.5, z: 4.2 }, { x: 15.5, z: 4.2 }, { x: 0.5, z: 10.5 }, { x: 15.5, z: 0.5 }]) {
+    const view = seen(room, me, half, narrow, 50, 26), sign = me.x < 8 ? -1 : 1, edge = me.x < 8 ? 0 : 16;
+    // the lowest row of floor on screen: the room's south edge, or the bottom of the screen
+    const row = Math.min(11.6, view.focus.z + (officeFloorPoint({ u: 0, v: -1 }, half, narrow) as { dz: number }).dz);
+    const floor = view.at(edge + sign * 0.6, 0, row).u * sign, head = view.at(edge + sign * 0.3, 1.3, row).u * sign;
+    assert.ok(floor <= 1 + 1e-9 && head <= 1 + 1e-9, `${JSON.stringify(me)} ${floor} ${head}`);
+    near(Math.max(floor, head), 1, 1e-9);
+  }
 });
 
 test('the camera eases towards its target, lands exactly, and jumps when motion is reduced', () => {
@@ -118,12 +158,18 @@ test('the camera looks down at 50 degrees, and its near and far limits hug the s
 
 test('a big office: the camera follows the character both ways and stops at the office\'s edges', () => {
   const big = { x0: -20, z0: -10, x1: 44, z1: 54 };
-  const half = 332 / 64, aspect = 608 / 332, depth = half / Math.sin(50 * Math.PI / 180), back = OFFICE_WALL_HEIGHT / Math.tan(50 * Math.PI / 180);
+  const half = 332 / 64, aspect = 608 / 332;
   assert.deepEqual(officeCameraFocus(big, { x: 3.3, z: 20.7 }, half, aspect), { x: 3.3, z: 20.7 });
-  const corner = officeCameraFocus(big, { x: -19.5, z: 53.5 }, half, aspect);
-  near(corner.x, -20.6 + half * aspect); near(corner.z, 54.6 - depth);
-  const other = officeCameraFocus(big, { x: 43.5, z: -9.5 }, half, aspect);
-  near(other.x, 44.6 - half * aspect); near(other.z, -10 - back - 0.4 + depth);
+  // the south-west corner: the south edge on the bottom of the screen, the west end (or someone standing at it) on its left
+  const corner = seen(big, { x: -19.5, z: 53.5 }, half, aspect, 50, 26);
+  near(corner.at(0, 0, 54.6).v, -1, 1e-9);
+  near(Math.min(corner.at(-20.6, 0, 54.6).u, corner.at(-20.3, 1.3, 54.6).u), -1, 1e-9);
+  // the north-east corner: the top of the north wall on the top of the screen; the east end is measured on the lowest row on screen
+  const other = seen(big, { x: 43.5, z: -9.5 }, half, aspect, 50, 26);
+  near(other.at(0, OFFICE_WALL_HEIGHT, -10.4).v, 1, 1e-9);
+  const row = other.focus.z + (officeFloorPoint({ u: 0, v: -1 }, half, aspect) as { dz: number }).dz;
+  near(Math.max(other.at(44.6, 0, row).u, other.at(44.3, 1.3, row).u), 1, 1e-9);
+  assert.ok(Math.abs(other.at(43.5, 0, -9.5).u) < 1 && Math.abs(other.at(43.5, 0, -9.5).v) < 1, 'the character is on screen');
   assert.equal(officeViewFits(big, half, aspect), false);
   assert.equal(officeViewFits(room, half, aspect), false, 'the first room at the app\'s size: its depth does not fit');
   assert.equal(officeViewFits(room, half * 2, aspect), true);
@@ -160,4 +206,172 @@ test('where wall hiding is decided: an east–west wall hides my character while
   assert.equal(officeWallHides(wall, { x: 2 - OFFICE_WALL_HIDE_SIDE + 0.01, z: 10 }), true);
   assert.equal(officeWallHides(wall, { x: 2 - OFFICE_WALL_HIDE_SIDE - 0.01, z: 10 }), false);
   assert.equal(officeWallHides(wall, { x: 8 + OFFICE_WALL_HIDE_SIDE + 0.01, z: 10 }), false);
+});
+
+// ─── the view angle people choose: every calculation takes the tilt and the perspective ───
+
+const VIEWS: Array<[number, number]> = [[50, 26], [62, 0], [40, 46], [30, 0], [30, 60], [80, 0], [80, 60], [55, 14]];
+/** As in officeCamera.ts: a person's sprite with its bubble is this tall up the screen, and stands this far south of the north end of what is shown. */
+const PERSON_TOP = 1.9, PERSON_INSET = 0.65;
+
+test('the screen formula is the camera: a point lands where a look-at camera puts it, at every tilt and perspective', () => {
+  const random = seeded(7);
+  for (const [tilt, fov] of VIEWS) {
+    for (let i = 0; i < 40; i++) {
+      const half = 2 + random() * 20, aspect = 0.8 + random() * 2.2, focus = { x: random() * 30 - 15, z: random() * 30 - 15 };
+      const pose = officeCameraPose(focus, half, room, tilt, fov);
+      const point = { dx: random() * 40 - 20, y: random() * 3, dz: random() * 30 - 15 };
+      const expected = onScreen(pose, aspect, { x: focus.x + point.dx, y: point.y, z: focus.z + point.dz });
+      const actual = officeScreenPoint(point, half, aspect, tilt, fov);
+      assert.equal(actual === null, expected === null, `${tilt}/${fov} ${JSON.stringify(point)}`);
+      if (!actual || !expected) continue;
+      // perspective 0 is drawn from very far away (a 2-degree lens): the same formula, a looser tolerance for the long distances
+      const slack = 1e-7 * Math.max(1, Math.abs(expected.u), Math.abs(expected.v));
+      near(actual.u, expected.u, slack); near(actual.v, expected.v, slack);
+    }
+    // the point looked at is the middle of the screen, and half the height of the screen holds `half` cells there
+    const half = 12, pose = officeCameraPose({ x: 3, z: 4 }, half, room, tilt, fov), centre = onScreen(pose, 1.5, { x: 3, y: 0, z: 4 });
+    near(centre?.u ?? 1, 0, 1e-9); near(centre?.v ?? 1, 0, 1e-9);
+    near(Math.atan2(pose.position.y, pose.position.z - 4) * 180 / Math.PI, tilt, 1e-9);
+    assert.equal(pose.fov, Math.max(fov, 2));
+    near(officeScreenPoint({ dx: half * 1.5, y: 0, dz: 0 }, half, 1.5, tilt, fov)?.u ?? 0, 1, 1e-9);
+  }
+});
+
+test('a narrow view with strong perspective: the camera does not come down to the walls — past that the perspective dial changes nothing', () => {
+  // the app at 1280x720 with the first room (5.19 cells of half height): only the lowest tilts with the strongest perspective are held back
+  const half = 332 / 64, focus = { x: 8, z: 5 };
+  for (const [tilt, fov] of [[50, 26], [62, 0], [40, 46], [50, 60], [80, 60], [38, 46]]) assert.equal(officeCameraPose(focus, half, room, tilt, fov).fov, Math.max(fov, 2), `${tilt}/${fov}`);
+  const held = officeCameraPose(focus, half, room, 30, 60);
+  assert.ok(held.fov < 60 && held.fov > 40, `${held.fov}`);
+  near(held.position.y, OFFICE_WALL_HEIGHT * 2, 1e-9);
+  assert.deepEqual(officeCameraPose(focus, half, room, 30, 52), held, 'the same picture from there on');
+  near(Math.atan2(held.position.y, held.position.z - 5) * 180 / Math.PI, 30, 1e-9);
+  // a big window is not held back at all, a tiny view (a three-cell room drawn six times) is held back more
+  assert.equal(officeCameraPose(focus, 512 / 64, room, 30, 60).fov, 60);
+  const tiny = officeCameraPose(focus, 1.9, room, 50, 60);
+  assert.ok(tiny.fov < 30 && tiny.position.y >= OFFICE_WALL_HEIGHT * 2 - 1e-9, `${tiny.fov}`);
+  // and the screen formula follows the same limit: the point under the mouse is still the point the camera draws there
+  const at = officeScreenPoint({ dx: 2, y: 1, dz: 1.5 }, half, 1.8, 30, 60), drawn = onScreen(held, 1.8, { x: 10, y: 1, z: 6.5 });
+  near(at?.u ?? 9, drawn?.u ?? 0, 1e-9); near(at?.v ?? 9, drawn?.v ?? 0, 1e-9);
+});
+
+test('from the screen back to the floor: what is pressed is the cell under the mouse, at the ends of both dials too', () => {
+  const random = seeded(11);
+  for (const [tilt, fov] of VIEWS) {
+    for (let i = 0; i < 60; i++) {
+      const half = 2 + random() * 20, aspect = 0.8 + random() * 2.2;
+      // a point of the floor that is on screen
+      const screen = { u: random() * 2 - 1, v: random() * 2 - 1 }, floor = officeFloorPoint(screen, half, aspect, tilt, fov);
+      if (!floor) { assert.ok(tilt === 30 && fov === 60 && screen.v > 0.99, 'only the horizon itself points at no floor'); continue; }
+      const back = officeScreenPoint({ dx: floor.dx, y: 0, dz: floor.dz }, half, aspect, tilt, fov);
+      assert.ok(back);
+      near(back.u, screen.u, 1e-7); near(back.v, screen.v, 1e-7);
+      // and the other way round, from a cell to the screen and back
+      const cell = { dx: random() * 20 - 10, dz: random() * 6 - 3 }, at = officeScreenPoint({ ...cell, y: 0 }, half, aspect, tilt, fov);
+      if (!at) continue;
+      const again = officeFloorPoint(at, half, aspect, tilt, fov);
+      assert.ok(again);
+      near(again.dx, cell.dx, 1e-6); near(again.dz, cell.dz, 1e-6);
+    }
+  }
+  // the bottom of the screen is nearer than the top is far: perspective draws the near floor bigger
+  const south = (officeFloorPoint({ u: 0, v: -1 }, 5, 1.8, 50, 26) as { dz: number }).dz, north = -(officeFloorPoint({ u: 0, v: 1 }, 5, 1.8, 50, 26) as { dz: number }).dz;
+  assert.ok(south > 0 && north > south * 1.2, `${south} ${north}`);
+  near((officeFloorPoint({ u: 0, v: -1 }, 5, 1.8, 50, 0) as { dz: number }).dz, 5 / Math.sin(50 * Math.PI / 180), 0.1);
+});
+
+test('whatever the tilt, the perspective, the size of the office and of the window: what fits is whole on screen, and the character never leaves it', () => {
+  const random = seeded(2026), between = (a: number, b: number) => a + random() * (b - a);
+  let fitted = 0, followed = 0;
+  for (let i = 0; i < 1500; i++) {
+    // the ends of both dials come up often
+    const tilt = i % 7 === 0 ? 30 : i % 7 === 1 ? 80 : between(30, 80), fov = i % 5 === 0 ? 0 : i % 5 === 1 ? 60 : between(0, 60);
+    const x0 = between(-20, 20), z0 = between(-20, 20), bounds = { x0, z0, x1: x0 + between(3, 64), z1: z0 + between(3, 64) };
+    const half = between(2.5, 40), aspect = between(0.9, 3);
+    const me = { x: between(bounds.x0 + 0.3, bounds.x1 - 0.3), z: between(bounds.z0 + 0.3, bounds.z1 - 0.3) };
+    const view = seen(bounds, me, half, aspect, tilt, fov), label = `${i}: ${tilt.toFixed(1)}/${fov.toFixed(1)} ${JSON.stringify(bounds)} ${half.toFixed(2)}x${aspect.toFixed(2)} ${JSON.stringify(me)}`;
+    const inside = (x: number, y: number, z: number, what: string) => {
+      const at = onScreen(view.pose, aspect, { x, y, z });
+      assert.ok(at && Math.abs(at.u) <= 1 + 1e-6 && Math.abs(at.v) <= 1 + 1e-6, `${what} — ${label} → ${JSON.stringify(at)}`);
+    };
+    const sin = Math.sin(tilt * Math.PI / 180), cos = Math.cos(tilt * Math.PI / 180), distance = Math.hypot(view.pose.position.y, view.pose.position.z - view.focus.z);
+    // the character, feet to head, with the width of its body
+    for (const side of [-0.3, 0.3]) { inside(me.x + side, 0, me.z, 'feet'); inside(me.x + side, 1.3, me.z, 'head'); }
+    // …and as it is drawn: a sprite that faces the screen, 1.5 cells up the screen from its feet whatever the tilt, with the speech
+    // bubble on top (1.9). Up the screen is (0, cos, -sin) in the world — the same depth as the feet.
+    inside(me.x, PERSON_TOP * cos, me.z - PERSON_TOP * sin, 'the top of the sprite and its bubble');
+    // whatever of the stage is on screen — floor, people, the tops of the walls — is within the camera's near and far limits
+    assert.ok(view.pose.near >= 0.5 && view.pose.far > view.pose.near);
+    for (let step = 0; step <= 12; step++) {
+      const z = bounds.z0 - 0.4 + (bounds.z1 + 1 - bounds.z0) * step / 12;
+      for (const y of [0, 1.3, OFFICE_WALL_HEIGHT]) {
+        const at = onScreen(view.pose, aspect, { x: view.focus.x, y, z });
+        if (!at || Math.abs(at.v) > 1) continue;
+        const depth = distance - y * sin - (z - view.focus.z) * cos;
+        assert.ok(depth > view.pose.near && depth < view.pose.far, `depth ${depth} in ${view.pose.near}..${view.pose.far} at y ${y} z ${z} — ${label}`);
+      }
+    }
+    // the camera stays well above the walls, however narrow the view and strong the perspective
+    assert.ok(view.pose.position.y >= OFFICE_WALL_HEIGHT * 2 - 1e-9, `camera at ${view.pose.position.y} — ${label}`);
+    if (officeViewFits(bounds, half, aspect, tilt, fov)) {
+      fitted++;
+      for (const x of [bounds.x0 - 0.6, bounds.x1 + 0.6]) { inside(x, 0, bounds.z1 + 0.6, 'south corner'); inside(x, 0, bounds.z0 - 0.4, 'north corner'); }
+      for (const x of [bounds.x0, bounds.x1]) { inside(x, OFFICE_WALL_HEIGHT, bounds.z0 - 0.4, 'top of the north wall'); inside(x, 1.3, bounds.z1, 'someone in a south corner'); }
+      // and it rests there: the same wherever the character stands
+      assert.deepEqual(officeCameraFocus(bounds, { x: bounds.x0 + 0.3, z: bounds.z1 - 0.3 }, half, aspect, tilt, fov), view.focus, label);
+    } else {
+      followed++;
+      // it never shows more of the outside than it has to: past the south edge and past the top of the north wall only when the depth fits.
+      // From above the wall is low on the screen and someone standing against it is taller: then the top is that person's head (and bubble).
+      const south = onScreen(view.pose, aspect, { x: view.focus.x, y: 0, z: bounds.z1 + 0.6 }), wallTop = onScreen(view.pose, aspect, { x: view.focus.x, y: OFFICE_WALL_HEIGHT, z: bounds.z0 - 0.4 });
+      const personTop = onScreen(view.pose, aspect, { x: view.focus.x, y: PERSON_TOP * cos, z: bounds.z0 - 0.4 + PERSON_INSET - PERSON_TOP * sin });
+      const north = wallTop && personTop ? (wallTop.v > personTop.v ? wallTop : personTop) : null;
+      const depthFits = !!south && !!north && south.v >= -1 - 1e-6 && north.v <= 1 + 1e-6;
+      if (!depthFits) assert.ok((!south || south.v <= -1 + 1e-6) && (!north || north.v >= 1 - 1e-6), `no empty band above or below — ${label}`);
+    }
+  }
+  assert.ok(fitted > 200 && followed > 200, `both kinds came up (${fitted} fit, ${followed} followed)`);
+});
+
+test('wall hiding follows the view: the lower the tilt and the stronger the perspective, the further behind a wall it hides', () => {
+  const half = 512 / 64, focus = { x: 8, z: 5.5 }, wall = { line: 5.5, from: 0, to: 16 };
+  /** How far behind (north of) the wall my character is still hidden, at this view. */
+  const reach = (tilt: number, fov: number, line = wall.line) => {
+    const eye = officeCameraPose(focus, half, room, tilt, fov).position;
+    let lo = 0, hi = 80;
+    for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (officeWallHides({ ...wall, line }, { x: 8, z: line - mid }, eye)) lo = mid; else hi = mid; }
+    return lo;
+  };
+  // without perspective it is the height of the wall over the tangent of the tilt (the camera is very far away)
+  for (const tilt of [30, 40, 50, 62, 80]) near(reach(tilt, 0), OFFICE_WALL_HEIGHT / Math.tan(tilt * Math.PI / 180), 0.08);
+  // at the default view, for a wall in the middle of the screen, it is about what the fixed reach was
+  near(reach(50, 26), OFFICE_WALL_HIDE_REACH, 0.4);
+  // it depends on the tilt…
+  assert.ok(reach(30, 26) > reach(40, 26) && reach(40, 26) > reach(50, 26) && reach(50, 26) > reach(62, 26) && reach(62, 26) > reach(80, 26));
+  assert.ok(reach(30, 26) > 5 && reach(80, 26) < 1, `${reach(30, 26)} ${reach(80, 26)}`);
+  // …on the perspective, and on where on screen the wall is: far (north) walls hide more than near ones
+  assert.ok(reach(50, 60) > reach(50, 26) && reach(50, 26) > reach(50, 0));
+  assert.ok(reach(50, 26, 1) > reach(50, 26, 5.5) && reach(50, 26, 5.5) > reach(50, 26, 10));
+  // it is what the camera sees: hidden exactly when my feet are drawn below the top edge of the wall (same column of the screen)
+  const random = seeded(5);
+  for (let i = 0; i < 400; i++) {
+    const [tilt, fov] = VIEWS[i % VIEWS.length], pose = officeCameraPose(focus, half, room, tilt, fov), line = 1 + random() * 9;
+    const me = { x: 8, z: line - 0.05 - random() * 12 }, feet = onScreen(pose, 1.8, { x: 8, y: 0, z: me.z }), top = onScreen(pose, 1.8, { x: 8, y: OFFICE_WALL_HEIGHT, z: line });
+    if (!feet || !top || Math.abs(feet.v - top.v) < 1e-6) continue;
+    assert.equal(officeWallHides({ ...wall, line }, me, pose.position), feet.v < top.v, `${tilt}/${fov} wall ${line} me ${me.z}`);
+  }
+  // in front of it, in the doorway itself, and past its ends: never
+  const eye = officeCameraPose(focus, half, room, 40, 46).position;
+  assert.equal(officeWallHides(wall, { x: 8, z: 5.8 }, eye), false);
+  assert.equal(officeWallHides(wall, { x: 8, z: 5.5 }, eye), false);
+  assert.equal(officeWallHides({ line: 5.5, from: 2, to: 6 }, { x: 8, z: 5 }, eye), false, 'beside the wall');
+  assert.equal(officeWallHides({ line: 5.5, from: 2, to: 7.5 }, { x: 8, z: 5 }, eye), true, 'half a body past its end still counts');
+  // a wall the camera is north of (looking almost straight down with strong perspective) hides nothing
+  const above = officeCameraPose(focus, half, room, 80, 60).position;
+  assert.ok(above.z < 10);
+  assert.equal(officeWallHides({ ...wall, line: 10 }, { x: 8, z: 9.8 }, above), false);
+  // no camera given: the fixed reach of the default view, as before
+  assert.equal(officeWallHides(wall, { x: 8, z: 5.5 - OFFICE_WALL_HIDE_REACH + 0.01 }, null), true);
+  assert.equal(officeWallHides(wall, { x: 8, z: 5.5 - OFFICE_WALL_HIDE_REACH - 0.01 }), false);
 });
