@@ -31,9 +31,9 @@ const NUDGE = 0.02, NUDGE_BIG = 0.1, NUDGE_SAVE_MS = 450;
 
 /**
  * 오른쪽 자리에 열어 둔 것. 고치기의 base 는 고치기 시작할 때 본 버전이다 — 쓰는 동안 다른 곳에서 바뀌면 저장할 때 서버가 거절한다.
- * '다른 곳에서 먼저 바뀌었다'는 알림을 받고 다시 열린 자리는 base 가 null 이다(알고 덮는 것이라 그때 화면의 버전으로 보낸다).
+ * '다른 곳에서 먼저 바뀌었다'는 알림을 받고 다시 열린 자리의 base 는 그 알림과 함께 새로 읽은 버전이다(새 내용을 보고 덮는 것).
  */
-type Side = { type: 'read' } | { type: 'add' } | { type: 'edit'; id: string; base: number | null };
+type Side = { type: 'read' } | { type: 'add' } | { type: 'edit'; id: string; base: number };
 interface Draft { title: string; body: string; color: OfficeNoteColor }
 const EMPTY_DRAFT: Draft = { title: '', body: '', color: 'yellow' };
 
@@ -182,8 +182,10 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
         if (result.ok || !alive.current || sideLive.current.type !== 'read') return;
         editStart.current = null;
         setDraft(keep);
-        // 다른 곳에서 먼저 바뀌었다는 알림을 봤으면, 다시 저장할 때는 그때 화면의 버전으로 보낸다(알고 덮는다). 그 밖의 실패는 처음 본 버전 그대로.
-        setSide({ type: 'edit', id, base: result.message === OFFICE_NOTES_REFUSAL.conflict ? null : base });
+        // 다른 곳에서 먼저 바뀌어 거절됐으면 그 알림과 함께 새 내용이 읽혀 있다: 다시 저장하면 그 버전을 보고 덮는 것으로 친다
+        // (그 뒤에 또 바뀌면 다시 거절된다). 그 밖의 실패는 처음 본 버전 그대로.
+        const shown = result.message === OFFICE_NOTES_REFUSAL.conflict ? boardLive.current.getState().notes.find((note) => note.id === id)?.version : undefined;
+        setSide({ type: 'edit', id, base: shown ?? base });
       });
     }
   };
@@ -210,6 +212,8 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
   const onPaperMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
     const d = drag.current, host = boardRef.current, paper = event.currentTarget.parentElement;
     if (!d || d.pointer !== event.pointerId || !host || !paper) return;
+    // 끌던 메모지가 그 사이 사라졌으면(남이 지움) 붙잡아 둔 포인터도 풀린다 — 그 끌기를 다른 메모지에 이어 붙이지 않는다.
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) { drag.current = null; return; }
     const dx = event.clientX - d.startX, dy = event.clientY - d.startY;
     if (!d.moved && Math.hypot(dx, dy) < DRAG_START) return;
     d.moved = true;

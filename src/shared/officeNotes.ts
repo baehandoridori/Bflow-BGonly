@@ -146,10 +146,14 @@ export function officeNoteOrder(a: OfficeNoteRow, b: OfficeNoteRow): number {
   return Number(a.pinned) - Number(b.pinned) || timeOf(a.created_at) - timeOf(b.created_at) || a.id.localeCompare(b.id);
 }
 
-/** 가장 늦게 붙인 메모의 시각(없으면 null). '여기까지 봤다'로 적어 둔다. */
-export function officeNotesLatest(rows: readonly OfficeNoteRow[]): string | null {
+/**
+ * 남이 가장 늦게 붙인 메모의 시각(없으면 null). '여기까지 봤다'로 적어 둔다.
+ * 내가 붙인 메모는 세지 않는다: 새 메모는 남의 것만 세고, 방금 붙여 아직 답이 오지 않은 내 메모의 시각은 이 PC 의 시계라서
+ * (시계가 빠른 PC 에서는) 그 시각을 적어 두면 그 사이 남이 붙인 메모를 놓친다. 남의 메모의 시각은 늘 서버의 시계다.
+ */
+export function officeNotesLatest(rows: readonly OfficeNoteRow[], userId: string): string | null {
   let latest: OfficeNoteRow | null = null;
-  for (const row of rows) if (!latest || timeOf(row.created_at) > timeOf(latest.created_at)) latest = row;
+  for (const row of rows) if (row.created_by !== userId && (!latest || timeOf(row.created_at) > timeOf(latest.created_at))) latest = row;
   return latest ? latest.created_at : null;
 }
 

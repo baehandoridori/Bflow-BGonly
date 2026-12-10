@@ -252,7 +252,7 @@ export default function OfficeView() {
         update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
         setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
         onChanged: (callback) => api.onOfficeNotesChanged(callback),
-        // 메인의 세션이 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 기다리던 일을 다른 사람의 이름으로 보내지 않게 알린다.
+        // 메인의 세션이 다른 사람으로 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 그때부터 아무것도 보내지 않게 알린다.
         onSessionChanged: (callback) => api.onSessionChanged?.((payload) => {
           const { user } = (payload ?? {}) as { user?: { id?: unknown } | null };
           callback(typeof user?.id === 'string' ? user.id : null);
@@ -266,8 +266,8 @@ export default function OfficeView() {
   }, [userId, userName]);
   const noticeState = useSyncExternalStore(noticeBoard ? noticeBoard.subscribe : noStore, noticeBoard ? noticeBoard.getState : noNotice);
   const noticeOpen = open?.type === 'board' && open.board.kind === 'notice';
-  // 게시판을 열어 보고 있는 동안에는 붙어 있는 것을 다 본 것으로 친다: 가장 새 메모의 시각을 이 PC 의 설정에 적어 둔다.
-  const latestNote = useMemo(() => officeNotesLatest(noticeState.notes), [noticeState.notes]);
+  // 게시판을 열어 보고 있는 동안에는 붙어 있는 것을 다 본 것으로 친다: 남이 붙인 가장 새 메모의 시각을 이 PC 의 설정에 적어 둔다.
+  const latestNote = useMemo(() => officeNotesLatest(noticeState.notes, userId), [noticeState.notes, userId]);
   const notesSeenRef = useRef(notesSeen);
   notesSeenRef.current = notesSeen;
   /** 패널을 연 순간의 '마지막으로 본 때'. 패널은 이것보다 새로운 남의 메모에 '새' 딱지를 단다(열어 둔 동안에는 바뀌지 않는다). */

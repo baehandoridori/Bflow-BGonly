@@ -6,8 +6,10 @@
  * - 바로 보이고, 실패하면 되돌린다: 붙이기·고치기·옮기기·고정·지우기는 먼저 화면에 반영하고, 서버가 거절하면 그 한 장만 되돌린 뒤 한 줄로 알린다.
  * - 바뀌었다는 신호(내용 없음)는 0.3초 모아서 한 번 다시 읽는다. 내가 보낸 일이 아직 끝나지 않았으면 그것이 끝난 뒤에 읽는다.
  * - 같은 메모지에 잇달아 한 일은 앞의 것이 끝난 뒤에 보낸다(서버에 닿는 순서가 뒤바뀌지 않게, 고치기의 버전이 맞게).
- *   기다리는 사이에 로그인이 바뀌면 기다리던 일은 보내지 않는다(다른 사람의 이름으로 나가지 않게). 다른 사람으로 바뀌었으면 이 자리는 더 아무것도 보내지 않는다.
+ *   메인의 로그인 세션이 다른 사람인 동안(로그아웃 포함) 이 자리는 아무것도 보내지 않는다 — 기다리던 일도, 새 일도
+ *   (보내는 순간의 메인 세션이 '누구의 일인지'를 정하므로, 다른 사람의 이름으로 나가지 않게). 화면의 로그인 사용자보다 메인이 먼저 바뀐다.
  * - 고치기는 '고치기 시작할 때 본 버전'으로 보낸다. 그 사이 다른 곳에서 바뀌었으면 서버가 거절한다(쓰던 글로 조용히 덮지 않는다).
+ *   거절되면 답을 돌려주기 전에 새 내용을 읽어 둔다 — 알림을 본 사람이 보는 것이 서버의 지금 내용이고, 다시 저장하면 그 버전으로 견준다.
  * - 일정 간격으로 서버를 읽지 않는다. 읽는 때는 처음 한 번, 신호가 왔을 때, '다시 확인'을 눌렀을 때뿐이다.
  * - 서버에 표가 아직 없으면(OFFICE_NOTES_NOT_READY) '서버 적용 전'으로 두고 조용히 넘어간다: 신호가 와도 다시 부르지 않고,
  *   '다시 확인'을 누르거나 사무실에 다시 들어올 때만 한 번 더 읽는다.
@@ -27,7 +29,7 @@ export interface OfficeNotesBridge {
   setPinned(id: string, pinned: boolean): Promise<OfficeNoteRow>;
   remove(id: string): Promise<{ ok: boolean; deleted: boolean }>;
   onChanged(callback: () => void): () => void;
-  /** 메인의 로그인 세션이 바뀌었다는 알림(바뀐 뒤의 사용자 id, 로그아웃이면 null). 없으면 듣지 않는다. */
+  /** 메인의 로그인 세션 방송(그때의 사용자 id, 로그아웃이면 null — 같은 사람인 채로도 온다). 없으면 듣지 않는다. */
   onSessionChanged?(callback: (userId: string | null) => void): () => void;
 }
 
@@ -56,7 +58,7 @@ export interface OfficeNoticeBoardOptions {
 export const OFFICE_NOTES_SIGNAL_MS = 300;
 const LOAD_FAILED = '공지 게시판을 불러오지 못했어요.';
 const SAVE_FAILED = '공지 게시판에 저장하지 못했어요.';
-/** 보내려고 기다리던 사이에 로그인이 바뀌어 보내지 않은 일의 한 줄. */
+/** 보내려고 기다리던 사이에 로그인이 다른 사람으로 바뀌어(또는 이 자리가 치워져) 보내지 않은 일의 한 줄. */
 export const OFFICE_NOTES_NOT_SENT = '로그인 상태가 바뀌어 보내지 않았어요. 다시 해 주세요.';
 
 export type OfficeNoticeResult = { ok: true } | { ok: false; message: string };
@@ -103,13 +105,16 @@ export class OfficeNoticeBoard {
   /** 메모지마다, 내가 마지막으로 보낸 일이 끝나는 때. 다음 일은 이것을 기다렸다가 보낸다. */
   private readonly tails = new Map<string, Promise<void>>();
   /**
-   * 내가 보낸 일의 답으로 알게 된 버전(잇달아 고칠 때 쓴다). 내가 고쳐서 생긴 버전이라 '본 것'으로 쳐도 된다 —
+   * 내가 보낸 '고치기'의 답으로 알게 된 버전(잇달아 고칠 때 쓴다). 내가 고쳐서 생긴 버전이라 '본 것'으로 쳐도 된다 —
    * 그 뒤에 다른 곳에서 바뀌었으면 서버의 버전이 이것보다 커서 거절된다. 다시 읽어도 지우지 않는다(붙어 있지 않은 메모의 것만 치운다).
+   * 옮기기·고정·붙이기의 답은 여기에 적지 않는다: 그 답에 실린 버전은 다른 곳에서 고친 것까지 담고 있어, 적으면 쓰던 옛 글이 새 버전으로 나간다.
    */
   private readonly versions = new Map<string, number>();
-  /** 로그인 세션이 바뀔 때마다 하나씩 는다. 기다리던 일은 자기가 생긴 때의 수와 다르면 보내지 않는다. */
-  private session = 0;
-  /** 다른 사람으로 바뀌었다: 이 자리는 곧 치워진다. 그때까지 아무것도 보내지 않는다. */
+  /**
+   * 메인의 세션이 지금 다른 사람이다(로그아웃 포함): 이 자리는 곧 치워진다. 그동안 아무것도 보내지 않는다.
+   * 메인의 세션 시기(epoch)는 사용자가 바뀔 때만 바뀌므로, 같은 사람의 방송(내 정보 새로 고침 등)에는 아무것도 하지 않는다.
+   * 화면이 그 사이를 보지 못한 채 같은 사람으로 돌아오면 다시 보내고, 놓친 것을 한 번 읽는다.
+   */
   private retired = false;
   private disposed = false;
 
@@ -134,8 +139,10 @@ export class OfficeNoticeBoard {
     if (this.disposed || this.unsubscribe) return;
     this.unsubscribe = this.bridge.onChanged(() => this.onSignal());
     this.unsubscribeSession = this.bridge.onSessionChanged?.((userId) => {
-      this.session += 1;
-      if (userId !== this.user.id) this.retired = true;
+      const away = userId !== this.user.id;
+      if (away === this.retired) return;
+      this.retired = away;
+      if (!away && !this.disposed && this.state.status !== 'not-ready') this.scheduleLoad();
     }) ?? null;
     void this.load();
   }
@@ -204,6 +211,13 @@ export class OfficeNoticeBoard {
     }
   }
 
+  /** 지금 바로 한 번 다시 읽는다(기다리던 다시 읽기는 거둔다). 내가 보낸 일이 남아 있으면 그것이 끝난 뒤의 다시 읽기에 맡긴다. */
+  private async reloadNow(): Promise<void> {
+    if (this.inFlight > 0) return;
+    if (this.timer !== null) { this.clearTimer(this.timer); this.timer = null; }
+    await this.load();
+  }
+
   private find(id: string): OfficeNoteRow | undefined {
     return this.state.notes.find((note) => note.id === id);
   }
@@ -221,7 +235,7 @@ export class OfficeNoticeBoard {
   /**
    * 내가 보낸 일 하나: 시작을 세고, 같은 메모지의 앞선 일이 끝나기를 기다렸다가 보내고, 끝나면 세기를 줄인 뒤 다시 읽어 서버와 맞춘다.
    * onDone·onFail 의 last 는 '이 메모지에 내가 보낸 일이 더 남지 않았다'는 뜻 — 남아 있으면 화면은 나중 일이 정한다.
-   * 누구의 일인지는 보내는 순간의 메인 세션이 정한다. 그래서 기다렸다가 보내는 일은, 기다리는 사이에 세션이 바뀌었으면 보내지 않는다.
+   * 누구의 일인지는 보내는 순간의 메인 세션이 정한다. 그래서 기다렸다가 보내는 일은, 기다리는 사이에 세션이 다른 사람으로 바뀌었으면 보내지 않는다.
    */
   private async send<T>(id: string, run: () => Promise<T>, onDone: (value: T, last: boolean) => void, onFail: (last: boolean) => void): Promise<OfficeNoticeResult> {
     this.inFlight += 1;
@@ -233,15 +247,14 @@ export class OfficeNoticeBoard {
       this.inFlight -= 1;
       return left === 0;
     };
-    const before = this.tails.get(id), born = this.session;
-    const later = (): Promise<T> => (this.disposed || this.retired || born !== this.session ? Promise.reject(new Error(OFFICE_NOTES_NOT_SENT)) : run());
+    const before = this.tails.get(id);
+    const later = (): Promise<T> => (this.disposed || this.retired ? Promise.reject(new Error(OFFICE_NOTES_NOT_SENT)) : run());
     const sent = before ? before.then(later) : run();
     const tail = sent.then(() => undefined, () => undefined);
     this.tails.set(id, tail);
     try {
       const value = await sent;
       const last = settle();
-      if (isOfficeNoteRow(value)) this.versions.set(id, value.version);
       if (!this.disposed) onDone(value, last);
       return { ok: true };
     } catch (error) {
@@ -293,9 +306,10 @@ export class OfficeNoticeBoard {
   /**
    * 제목·글·색을 고친다(붙인 사람만 — 서버가 가른다).
    * baseVersion 은 고치기 시작할 때 본 버전이다: 쓰는 동안 다른 곳에서 바뀌어 화면의 메모가 새로 읽혔어도, 쓰던 글은 옛 내용에서 나온 것이라
-   * 옛 버전으로 보내 서버가 거절하게 한다. 주지 않으면 지금 화면의 버전으로 보낸다(바뀌었다는 알림을 보고 다시 보낼 때).
+   * 옛 버전으로 보내 서버가 거절하게 한다. 주지 않으면 지금 화면의 버전으로 보낸다.
+   * 다른 곳에서 먼저 바뀌어 거절됐으면, 답을 돌려주기 전에 새 내용을 읽어 둔다(부른 쪽은 그 버전을 '본 것'으로 삼아 다시 보낼 수 있다).
    */
-  async edit(id: string, input: OfficeNoteDraft, baseVersion?: number | null): Promise<OfficeNoticeResult> {
+  async edit(id: string, input: OfficeNoteDraft, baseVersion?: number): Promise<OfficeNoticeResult> {
     const before = this.find(id);
     if (!this.open() || !before) return { ok: false, message: '' };
     const draft = this.draftOf(input);
@@ -303,9 +317,15 @@ export class OfficeNoticeBoard {
     const base = typeof baseVersion === 'number' ? baseVersion : before.version;
     this.replace(id, { ...before, ...draft }, { message: '' });
     // 버전은 보내는 순간에 고른다: 내가 앞서 보낸 고치기가 그 사이 끝났으면 그 답의 버전이 더 새롭다(내가 고친 것끼리는 충돌이 아니다).
-    return this.send(id, () => this.bridge.update(id, Math.max(base, this.versions.get(id) ?? 0), draft),
-      (row, last) => { if (last && isOfficeNoteRow(row) && this.find(id)) this.replace(id, row); },
+    const result = await this.send(id, () => this.bridge.update(id, Math.max(base, this.versions.get(id) ?? 0), draft),
+      (row, last) => {
+        if (!isOfficeNoteRow(row)) return;
+        this.versions.set(id, row.version);
+        if (last && this.find(id)) this.replace(id, row);
+      },
       (last) => { const now = this.find(id); if (last && now) this.replace(id, { ...now, title: before.title, body: before.body, color: before.color }); });
+    if (!result.ok && result.message === OFFICE_NOTES_REFUSAL.conflict) await this.reloadNow();
+    return result;
   }
 
   /** 메모지를 옮긴다. */

@@ -160,12 +160,13 @@ test('고치기: 바로 보이고, 다른 곳에서 먼저 바뀌었으면 되�
   const sent = f.board.edit(uuid(1), { title: '내가 또 고침', body: '', color: 'blue' });
   assert.equal(f.board.getState().notes[0].title, '내가 또 고침');
   hold.resolve(null);
+  const lists = count(f.calls, 'list');
   assert.deepEqual(await sent, { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
-  assert.equal(f.board.getState().notes[0].title, '고침', '되돌린다');
+  // 거절됐다는 답을 돌려줄 때에는 이미 새 내용을 읽어 두었다(신호를 놓쳤어도 알림 옆에 서버의 지금 내용이 보인다).
+  assert.equal(count(f.calls, 'list'), lists + 1);
+  assert.deepEqual([f.board.getState().notes[0].title, f.board.getState().notes[0].version], ['다른 PC 에서 고침', 5]);
   assert.equal(f.board.getState().message, OFFICE_NOTES_REFUSAL.conflict);
-  f.runTimers(); await settle();
-  assert.equal(f.board.getState().notes[0].title, '다른 PC 에서 고침');
-  assert.equal(f.board.getState().notes[0].version, 5);
+  assert.equal(f.liveTimers().length, 0, '기다리던 다시 읽기는 거둔다(두 번 읽지 않는다)');
 });
 
 test('옮기기: 잇달아 두 번 옮기면 앞의 것이 끝난 뒤에 다음 것을 보내고, 화면은 나중 자리에 머문다. 같은 자리면 보내지 않는다', async () => {
@@ -238,9 +239,39 @@ test('고치기는 시작할 때 본 버전으로 보낸다: 쓰는 동안 다�
   assert.deepEqual(await f.board.edit(uuid(1), { title: '옛 글에서 고침', body: '', color: 'yellow' }, base), { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
   assert.deepEqual([f.server()[0].title, f.server()[0].version], ['다른 PC 에서 고침', 2], '서버의 새 내용이 그대로다');
   assert.deepEqual([f.board.getState().notes[0].title, f.board.getState().message], ['다른 PC 에서 고침', OFFICE_NOTES_REFUSAL.conflict]);
-  // 알림을 본 뒤 다시 저장하면(본 버전을 주지 않는다) 그때 화면의 버전으로 간다.
-  assert.deepEqual(await f.board.edit(uuid(1), { title: '옛 글에서 고침', body: '', color: 'yellow' }, null), { ok: true });
+  // 알림과 함께 새로 읽힌 버전을 보고 다시 저장하면 간다.
+  assert.deepEqual(await f.board.edit(uuid(1), { title: '옛 글에서 고침', body: '', color: 'yellow' }, f.board.getState().notes[0].version), { ok: true });
   assert.deepEqual([f.server()[0].title, f.server()[0].version], ['옛 글에서 고침', 3]);
+  // 그 알림을 보는 사이에 또 바뀌면 다시 거절된다(신호를 놓쳤어도 거절될 때마다 새로 읽는다).
+  Object.assign(f.server()[0], { title: '또 다른 PC 에서 고침', version: 4 });
+  assert.deepEqual(await f.board.edit(uuid(1), { title: '내 글', body: '', color: 'yellow' }, 3), { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
+  const shown = f.board.getState().notes[0].version;
+  assert.deepEqual([f.board.getState().notes[0].title, shown], ['또 다른 PC 에서 고침', 4]);
+  Object.assign(f.server()[0], { title: '세 번째로 바뀜', version: 5 });
+  assert.deepEqual(await f.board.edit(uuid(1), { title: '내 글', body: '', color: 'yellow' }, shown), { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
+  assert.deepEqual(await f.board.edit(uuid(1), { title: '내 글', body: '', color: 'yellow' }, f.board.getState().notes[0].version), { ok: true });
+  assert.deepEqual([f.server()[0].title, f.server()[0].version], ['내 글', 6]);
+});
+
+test('옮기기·고정의 답에 실린 버전은 본 것으로 치지 않는다: 고치기를 연 뒤 다른 곳에서 바뀌었고 이 창에서는 옮기기만 했어도 옛 글로 덮지 않는다', async () => {
+  const f = fixture({ rows: [note(1, { created_by: 'alice', title: '처음' })] });
+  f.board.start(); await settle();
+  const base = f.board.getState().notes[0].version; // 고치기를 연 때 본 버전
+  // 다른 PC 에서 고쳤다(신호는 아직 처리되지 않았다). 이 창에서는 메모지를 옮기기만 했다 — 그 답에는 새 버전이 실려 온다.
+  Object.assign(f.server()[0], { title: '다른 PC 에서 고침', version: 2 });
+  assert.deepEqual(await f.board.move(uuid(1), 0.3, 0.3), { ok: true });
+  assert.deepEqual([f.board.getState().notes[0].title, f.board.getState().notes[0].version], ['다른 PC 에서 고침', 2]);
+  assert.deepEqual(await f.board.edit(uuid(1), { title: '옛 글에서 고침', body: '', color: 'yellow' }, base), { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
+  assert.deepEqual([f.server()[0].title, f.server()[0].version], ['다른 PC 에서 고침', 2]);
+  // 붙이기의 답도 마찬가지다(같은 번호로 다시 온 붙이기는 이미 붙은 줄을 돌려준다 — 그 버전을 본 것으로 치지 않는다).
+  const adding = f.hold('add');
+  const added = f.board.add({ title: '새 메모', body: '', color: 'pink' }, 0.6, 0.6);
+  const mine = f.board.getState().notes.find((row) => row.title === '새 메모')!;
+  adding.resolve(null);
+  assert.deepEqual(await added, { ok: true });
+  Object.assign(f.server().find((row) => row.id === mine.id)!, { title: '다른 PC 에서 고친 새 메모', version: 2 });
+  assert.deepEqual(await f.board.move(mine.id, 0.7, 0.7), { ok: true });
+  assert.deepEqual(await f.board.edit(mine.id, { title: '옛 글', body: '', color: 'pink' }, 1), { ok: false, message: OFFICE_NOTES_REFUSAL.conflict });
 });
 
 test('내 고치기가 가는 중에 다시 고치기를 열었다: 그 사이 다시 읽혀도 내가 고친 것과는 충돌하지 않고, 그 뒤 다른 곳에서 바뀌었으면 거절된다', async () => {
@@ -263,53 +294,55 @@ test('내 고치기가 가는 중에 다시 고치기를 열었다: 그 사이 �
   assert.equal(f.server()[0].title, '다른 PC 에서 고침');
 });
 
-test('기다리던 일은 로그인 세션이 바뀌면 보내지 않는다(다른 세션의 이름으로 나가지 않는다). 되돌리고 알린 뒤 다시 읽는다', async () => {
+test('같은 사람의 세션 방송(내 정보 새로 고침 등)에는 기다리던 일을 그대로 보낸다', async () => {
   const f = fixture({ rows: [note(1), note(2)] });
   f.board.start(); await settle();
   assert.equal(f.hasSession(), true);
   const first = f.hold('move');
   const one = f.board.move(uuid(1), 0.2, 0.2);
   const two = f.board.move(uuid(1), 0.8, 0.8);
-  const gone = f.board.remove(uuid(1));
-  await settle();
-  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove')], [1, 0]);
-  assert.deepEqual(f.titles(), ['메모 2']);
-  f.sessionChanged('alice'); // 같은 사람이 다시 로그인했다(세션만 새것)
+  const gone = f.board.remove(uuid(2));
+  f.sessionChanged('alice');
   first.resolve(null);
-  assert.deepEqual([await one, await two, await gone], [{ ok: true }, { ok: false, message: OFFICE_NOTES_NOT_SENT }, { ok: false, message: OFFICE_NOTES_NOT_SENT }]);
-  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove')], [1, 0], '기다리던 옮기기와 지우기는 보내지 않았다');
-  assert.deepEqual(f.titles(), ['메모 1', '메모 2'], '지우려던 메모가 돌아온다');
-  assert.equal(f.board.getState().message, OFFICE_NOTES_NOT_SENT);
-  f.runTimers(); await settle();
-  assert.equal(f.board.getState().notes.find((row) => row.id === uuid(1))?.pos_x, 0.2, '서버에 닿은 것까지만 남는다');
-  // 새 세션에서 새로 한 일은 간다.
-  assert.deepEqual(await f.board.move(uuid(2), 0.3, 0.3), { ok: true });
-  assert.equal(count(f.calls, 'move'), 2);
+  assert.deepEqual([await one, await two, await gone], [{ ok: true }, { ok: true }, { ok: true }]);
+  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove'), f.server().length, f.server()[0].pos_x], [2, 1, 1, 0.8]);
+  assert.equal(f.board.getState().message, '');
 });
 
-test('다른 사람으로 바뀌면 이 자리는 더 보내지 않는다: 기다리던 일도, 새 일도, 다시 읽기도', async () => {
+test('메인의 세션이 다른 사람으로 바뀌면 이 자리는 더 보내지 않는다: 기다리던 일도(다른 사람의 이름으로 나가지 않는다), 새 일도, 다시 읽기도', async () => {
   const f = fixture({ rows: [note(1), note(2)] });
   f.board.start(); await settle();
   const first = f.hold('move');
   const one = f.board.move(uuid(1), 0.2, 0.2);
   const two = f.board.move(uuid(1), 0.8, 0.8);
-  f.sessionChanged('bob');
+  const gone = f.board.remove(uuid(1));
+  await settle();
+  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove')], [1, 0]);
+  f.sessionChanged('bob'); // 화면의 로그인 사용자가 바뀌기 전에 메인이 먼저 바뀐다
   first.resolve(null);
-  assert.deepEqual([await one, await two], [{ ok: true }, { ok: false, message: OFFICE_NOTES_NOT_SENT }]);
-  assert.equal(count(f.calls, 'move'), 1);
+  assert.deepEqual([await one, await two, await gone], [{ ok: true }, { ok: false, message: OFFICE_NOTES_NOT_SENT }, { ok: false, message: OFFICE_NOTES_NOT_SENT }]);
+  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove')], [1, 0], '기다리던 옮기기와 지우기는 보내지 않았다');
+  assert.deepEqual([f.server().length, f.server()[0].pos_x], [2, 0.2], '서버에는 바뀌기 전에 닿은 것까지만 있다');
   assert.deepEqual(await f.board.remove(uuid(2)), { ok: false, message: '' });
   assert.deepEqual(await f.board.move(uuid(2), 0.1, 0.1), { ok: false, message: '' });
+  assert.deepEqual(await f.board.edit(uuid(2), { title: '고침', body: '', color: 'yellow' }), { ok: false, message: '' });
   assert.deepEqual(await f.board.add({ title: '메모', body: '', color: 'yellow' }, 0.5, 0.5), { ok: false, message: '' });
-  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove'), count(f.calls, 'add')], [1, 0, 0]);
+  assert.deepEqual([count(f.calls, 'move'), count(f.calls, 'remove'), count(f.calls, 'update'), count(f.calls, 'add')], [1, 0, 0, 0]);
   f.signal(); f.board.retry();
   assert.equal(f.runTimers(), 0); await settle();
   assert.equal(count(f.calls, 'list'), 1);
-  // 로그아웃도 같다.
+  // 로그아웃도 같다. 화면이 그 사이를 보지 못한 채 같은 사람으로 돌아오면 다시 보내고, 놓친 것을 한 번 읽는다.
   const g = fixture({ rows: [note(1)] });
   g.board.start(); await settle();
   g.sessionChanged(null);
   assert.deepEqual(await g.board.move(uuid(1), 0.1, 0.1), { ok: false, message: '' });
   assert.equal(count(g.calls, 'move'), 0);
+  g.setServer([note(1), note(2)]);
+  g.sessionChanged('alice');
+  assert.equal(g.runTimers(), 1); await settle();
+  assert.deepEqual([count(g.calls, 'list'), g.titles()], [2, ['메모 1', '메모 2']]);
+  assert.deepEqual(await g.board.move(uuid(1), 0.1, 0.1), { ok: true });
+  assert.equal(count(g.calls, 'move'), 1);
 });
 
 test('고정·지우기 실패: 되돌리고 알린다. 지우기는 바로 사라졌다가 실패하면 돌아온다', async () => {

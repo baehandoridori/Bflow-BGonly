@@ -107,8 +107,14 @@ test('그리는 순서와 새 메모: 먼저 붙인 것이 아래 · 고정이 �
   const b = note({ id: ID.replace(/^1/, 'b'), created_at: '2026-12-11T02:00:00.5+00:00', created_by: 'bob' });
   const c = note({ id: ID.replace(/^1/, 'c'), created_at: '2026-12-11T00:30:00+00:00', pinned: true, created_by: 'bob' });
   assert.deepEqual([b, c, a].sort(officeNoteOrder).map((row) => row.id[0]), ['a', 'b', 'c']);
-  assert.equal(officeNotesLatest([a, b, c]), b.created_at);
-  assert.equal(officeNotesLatest([]), null);
+  // '여기까지 봤다'는 남이 붙인 메모의 시각만으로 정한다(내 메모의 시각은 답이 오기 전에는 이 PC 의 시계다).
+  assert.equal(officeNotesLatest([a, b, c], 'alice'), b.created_at);
+  assert.equal(officeNotesLatest([a, b, c], 'bob'), a.created_at);
+  const mineJustAdded = note({ id: ID.replace(/^1/, 'd'), created_at: '2026-12-11T09:00:00.000Z', created_by: 'alice' });
+  assert.equal(officeNotesLatest([a, b, c, mineJustAdded], 'alice'), b.created_at, '시계가 빠른 PC 에서 방금 붙인 내 메모가 본 시각을 밀어 올리지 않는다');
+  assert.equal(officeNotesFreshCount([a, b, c, mineJustAdded, note({ id: ID.replace(/^1/, 'e'), created_at: '2026-12-11T03:00:00+00:00', created_by: 'bob' })], officeNotesLatest([a, b, c, mineJustAdded], 'alice'), 'alice'), 1);
+  assert.equal(officeNotesLatest([a], 'alice'), null);
+  assert.equal(officeNotesLatest([], 'alice'), null);
   // 본 적이 없으면 남의 메모 전부.
   assert.equal(officeNotesFreshCount([a, b, c], null, 'alice'), 2);
   // 서버 시각의 표기(+00:00)와 화면이 적어 둔 표기(Z)가 달라도 시각으로 견준다.
