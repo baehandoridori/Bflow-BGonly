@@ -667,3 +667,184 @@ test('a picture I drew is placed like any piece; deleting the picture takes its 
   store.note('그림을 지웠어요.');
   assert.equal(store.getState().edit.message, '그림을 지웠어요.');
 });
+
+// ─── colours and patterns ───
+
+const cellsOf = (store: OfficeDecoStore) => { const grid = store.getGrid(); return [[...grid.cells], grid.walls, [...grid.openEdges].sort()]; };
+
+test('furniture colour: any #rrggbb, not only the swatches; dragging in the colour window is one undo step saved once; colours picked by hand are kept for the visit', () => {
+  const { store, saved, heard } = open({ layout: { ...empty, props: [{ id: 'a', kind: 'sofa', x: 4, z: 4, rot: 0 }, { id: 'b', kind: 'chair', x: 9, z: 4, rot: 0 }] }, mySeat: null });
+  store.pickTint('#123456');
+  assert.equal(props(store)[0].tint, undefined, 'not while decorating is off');
+  store.setOn(true);
+  assert.deepEqual(store.getState().recentTints, []);
+  store.pickTint('#123456');
+  assert.equal(saved.length, 0, 'nothing picked, nothing coloured');
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'a');
+  // a colour that is on no swatch
+  store.pickTint('#123456');
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'sofa', x: 4, z: 4, rot: 0, tint: '#123456' });
+  assert.equal(saved.length, 1);
+  assert.match(said(store), /색을 바꿨어요: 소파/);
+  assert.deepEqual(store.getState().recentTints, [], 'a swatch press is not remembered: the swatch is still there');
+  // what is not a stored colour is not taken
+  for (const bad of ['red', '#fff', '#ABCDEF', '', '#12345', '#1234567']) store.pickTint(bad, { custom: true });
+  assert.equal(props(store)[0].tint, '#123456');
+  assert.deepEqual([saved.length, store.getState().recentTints.length], [1, 0]);
+  // the colour window: many values while dragging — shown at once, never saved, one step in the history
+  const before = cellsOf(store);
+  for (const hex of ['#200000', '#400000', '#600000', '#800000', '#a00000']) store.pickTint(hex, { live: true });
+  assert.equal(props(store)[0].tint, '#a00000', 'shown as it goes');
+  assert.equal(saved.length, 1, 'not saved while dragging');
+  assert.deepEqual(store.getState().recentTints, [], 'nor remembered until the window closes');
+  store.pickTint('#a00000', { custom: true });
+  assert.equal(saved.length, 2, 'saved once when the window closes');
+  assert.equal(saved[1], store.getState().deco);
+  assert.deepEqual(store.getState().recentTints, ['#a00000']);
+  assert.deepEqual(cellsOf(store), before, 'a colour changes nothing that is walked on');
+  store.undo();
+  assert.equal(props(store)[0].tint, '#123456', 'one undo takes the whole drag back');
+  store.undo();
+  assert.equal(props(store)[0].tint, undefined);
+  assert.equal(store.getState().canUndo, false, 'two colour changes, two steps — not one per value dragged through');
+  store.redo(); store.redo();
+  assert.equal(props(store)[0].tint, '#a00000');
+  assert.deepEqual(store.getState().recentTints, ['#a00000'], 'what I picked by hand outlives undo: it is not part of the layout');
+  // the window closed on another value than the last one shown (or opened and closed with no drag): a step of its own
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerUp();
+  store.pickTint('#0000a0', { live: true });
+  store.pickTint('#0000b0', { custom: true });
+  assert.equal(props(store)[0].tint, '#0000b0');
+  store.undo();
+  assert.equal(props(store)[0].tint, '#0000a0');
+  store.undo();
+  assert.equal(props(store)[0].tint, '#a00000');
+  store.redo(); store.redo();
+  // most recent first, each once, six at most
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerUp();
+  for (const hex of ['#010101', '#020202', '#a00000', '#030303', '#040404', '#050505', '#060606']) store.pickTint(hex, { custom: true });
+  assert.deepEqual(store.getState().recentTints, ['#060606', '#050505', '#040404', '#030303', '#a00000', '#020202']);
+  // a remembered colour goes on another piece with one press; the same colour again is no edit
+  store.pointerDown({ x: 9.5, z: 4.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'b');
+  const count = saved.length;
+  store.pickTint('#a00000');
+  assert.equal(props(store)[1].tint, '#a00000');
+  store.pickTint('#a00000');
+  assert.equal(saved.length, count + 1);
+  // the panel hears of a new remembered colour even when the layout did not change
+  const panel = heard().panel, state = store.getState();
+  store.pickTint('#a00000', { custom: true });
+  assert.equal(saved.length, count + 1, 'the colour it already has: nothing to save');
+  assert.deepEqual(store.getState().recentTints[0], '#a00000');
+  assert.ok(heard().panel > panel && store.getState() !== state);
+  assert.equal(store.getState().deco, state.deco);
+  // what is being placed is coloured the same way, with nothing saved and nothing to undo until it is put down
+  store.choose('sofa');
+  const steps = saved.length;
+  for (const hex of ['#00a000', '#00b000']) store.pickTint(hex, { live: true });
+  assert.equal(store.getState().edit.tint, '#00b000');
+  store.pickTint('#00b000', { custom: true });
+  assert.deepEqual([saved.length, store.getState().recentTints[0]], [steps, '#00b000']);
+  store.pointerDown({ x: 5.5, z: 8.5 });
+  assert.equal(props(store).at(-1)!.tint, '#00b000');
+  assert.equal(saved.length, steps + 1);
+  // remembered colours are not written anywhere: the saved value is the layout and my seat, as before
+  assert.deepEqual(Object.keys(saved.at(-1)!).sort(), ['layout', 'mySeat']);
+  assert.equal(officeSavedLayoutProblem({ version: 1, ...saved.at(-1)! }), null);
+});
+
+test('floor patterns: a kind or a tweak is one step that is saved, undone and redone; nothing that is walked on changes; a merged room keeps the pattern of the room that stays', () => {
+  const initial: OfficeDeco = {
+    layout: {
+      ...empty, wallItems: [],
+      rooms: [...DEFAULT_OFFICE_LAYOUT.rooms, { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 8, d: 3 }], floor: '#b08b63', wall: '#ece7dc' }],
+    },
+    mySeat: null,
+  };
+  const { store, saved } = open(initial);
+  store.setRoomPattern(1, { kind: 'check' });
+  assert.equal(store.getState().deco, initial, 'not while decorating is off');
+  store.setOn(true);
+  const walked = cellsOf(store);
+  store.setRoomPattern(1, { kind: 'check' });
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check' });
+  assert.equal(rooms(store)[0], initial.layout.rooms[0]);
+  assert.equal(rooms(store)[1].rects, initial.layout.rooms[1].rects);
+  assert.equal(said(store), '바닥 무늬를 바꿨어요: 방 2 · 체크');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0], store.getState().deco);
+  assert.deepEqual(cellsOf(store), walked, 'the route map is the same');
+  store.setRoomPattern(1, { kind: 'check' });
+  assert.equal(saved.length, 1, 'the same pattern is no edit');
+  store.setRoomPattern(5, { kind: 'check' });
+  assert.equal(saved.length, 1, 'a room that is not there');
+  // tweaks: a size is a step
+  store.setRoomPattern(1, { size: 3 });
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', size: 3 });
+  assert.equal(saved.length, 2);
+  // the second colour in the colour window: shown as it goes, one step, saved once
+  for (const hex of ['#101010', '#202020', '#303030']) store.setRoomPattern(1, { second: hex }, true);
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  assert.equal(saved.length, 2);
+  store.setRoomPattern(1, { second: '#303030' });
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[2].layout.rooms[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  store.undo();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', size: 3 }, 'one undo takes the whole drag back');
+  store.undo();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check' });
+  store.undo();
+  assert.equal(store.getState().deco, initial, 'all the way back: the very value it started from');
+  assert.equal(store.getState().canUndo, false);
+  store.redo(); store.redo(); store.redo();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  assert.equal(saved.at(-1), store.getState().deco, 'every undo and redo is saved');
+  assert.deepEqual(cellsOf(store), walked);
+  assert.equal(officeSavedLayoutProblem({ version: 1, ...store.getState().deco }), null, 'the file takes it');
+  // the room's colours and its pattern are changed apart
+  store.setRoomColor(1, 'floor', '#4b5d7a');
+  assert.deepEqual([rooms(store)[1].floor, rooms(store)[1].pattern], ['#4b5d7a', { kind: 'check', second: '#303030', size: 3 }]);
+
+  // floor laid against a patterned room joins it and keeps its pattern; a new room starts with planks; lifting floor keeps what is left
+  store.setTool('floor');
+  dragOver(store, 8.5, 11.5, 9.5, 13.5); store.pointerUp();
+  assert.match(said(store), /^(이어 붙였어요|넓혔어요)/);
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  store.setFloorMode('new');
+  dragOver(store, 20.5, 0.5, 22.5, 2.5); store.pointerUp();
+  assert.equal(rooms(store).length, 3);
+  assert.equal('pattern' in rooms(store)[2], false, 'a new room: planks, like every room before patterns');
+  store.setTool('erase');
+  dragOver(store, 9.5, 13.5, 9.5, 13.5); store.pointerUp();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  // merging: the room that stays keeps its own pattern — the picked room's, whichever of the two had one
+  store.pickRoom(1); store.mergeRoom(0);
+  assert.match(said(store), /^합쳤어요/);
+  assert.equal(rooms(store).length, 2);
+  assert.deepEqual([rooms(store)[0].id, rooms(store)[0].pattern], ['room-2', { kind: 'check', second: '#303030', size: 3 }]);
+  store.undo();
+  store.pickRoom(0); store.mergeRoom(1);
+  assert.deepEqual([rooms(store).length, rooms(store)[0].id, 'pattern' in rooms(store)[0]], [2, 'room-1', false], 'the big room had none, so the whole floor is planks');
+  store.undo();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 }, 'and undo brings the pattern back with the wall');
+
+  // a tile I drew, and the picture deleted: the room is back to planks in one saved step that undo cannot bring back
+  store.setRoomPattern(2, { kind: 'art', art: 'art-f11-1' });
+  assert.equal(said(store), `바닥 무늬를 바꿨어요: ${rooms(store)[2].name} · 직접 그린 것`);
+  store.setRoomPattern(0, { kind: 'art', art: 'art-s11-1' });
+  assert.equal('pattern' in rooms(store)[0], false, 'a standing picture is no tile');
+  const count = saved.length;
+  assert.equal(store.dropKind('art-f11-1'), 0, 'no piece was placed with it');
+  assert.equal('pattern' in rooms(store)[2], false);
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+  assert.equal(saved.length, count + 1);
+  assert.equal(saved.at(-1), store.getState().deco);
+  assert.deepEqual([store.getState().canUndo, store.getState().canRedo], [false, false]);
+  // "back to the first layout" takes the patterns too, and that can be undone
+  store.reset();
+  assert.equal(rooms(store).some((room) => 'pattern' in room), false);
+  store.undo();
+  assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+});

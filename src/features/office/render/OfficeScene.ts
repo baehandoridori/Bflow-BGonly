@@ -35,8 +35,8 @@ import {
   RingGeometry, Scene, ShaderMaterial,
 } from 'three';
 import type { DataTexture, Material, Object3D, Texture } from 'three';
-import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
-import type { OfficeLayout, OfficeProp, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
+import type { OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
 import { officeFurniture } from '../domain/officeFurniture.ts';
@@ -48,7 +48,8 @@ import { officeWalkerFrame } from '../domain/officeMove.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
-import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
+import { officeFloorLook, officeFloorLookKey } from '../domain/officeFloorArt.ts';
+import { officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
 import { officeWallItemRun } from '../domain/officeRooms.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
@@ -120,6 +121,22 @@ interface DropWall {
   t: number;
 }
 
+/** 방 하나의 바닥: 꼭짓점의 칸 자리와, 지금 깔려 있는 그림(방마다 한 장). */
+interface RoomFloor {
+  /** 방의 번호(칸 지도의 순서). */
+  index: number;
+  /** 꼭짓점마다의 칸 자리 [x, z, x, z, …]. 그림 좌표는 여기서 계산한다. */
+  cells: number[];
+  uv: Float32BufferAttribute;
+  material: MeshBasicMaterial;
+  texture: DataTexture | null;
+  /** 깔려 있는 그림의 이름표(officeFloorLookKey). */
+  key: string;
+  /** 이어 깐 직접 그린 그림의 id(그림 무늬가 아니면 ''). 그 그림이 바뀌면 이 바닥을 다시 그린다. */
+  art: string;
+  room: Pick<OfficeRoom, 'floor' | 'pattern'>;
+}
+
 const horizontal = (side: OfficeWallSide) => side === 'N' || side === 'S';
 
 export class OfficeScene {
@@ -169,6 +186,13 @@ export class OfficeScene {
   /** 창문·테라스 문의 그림을 열린 모습·닫힌 모습으로 바꾸는 손잡이(벽붙이 id → 바꾸기). 방을 다시 지으면 새로 채운다. */
   private readonly vents = new Map<string, (open: boolean) => void>();
   private gasLayer: OfficeGasLayer | null = null;
+  /** 방마다의 바닥(방을 다시 지으면 새로 채운다). 바닥의 색 · 무늬만 바뀌면 setFloorLooks 가 그림만 바꾼다. */
+  private floors: RoomFloor[] = [];
+  /** 받아 둔 바닥 그림(직접 그린 것, 바닥에 깔기). 방의 무늬로 이어 깔 때 쓴다 — 편집기가 고치는 바로 그 그림판이다. */
+  private readonly floorArts = new Map<string, OfficePixels>();
+  /** 놓인 가구들이 쓰는 색 · 그림 재질의 이름과, 미리 보기가 쓰는 것. 어느 쪽도 쓰지 않는 것은 치운다(sweepPaints). */
+  private readonly propPaints = new Set<string>();
+  private readonly ghostPaints = new Set<string>();
   private disposed = false;
 
   constructor(paintBoard: OfficeBoardPainter) {
@@ -232,9 +256,8 @@ export class OfficeScene {
 
     grid.rooms.forEach((room, index) => {
       // 바닥: 이 방의 칸을 줄마다 이어 붙인 네모들. 무늬는 사무실 전체 좌표에 맞춰 깔아서 네모가 나뉘어도 이어진다.
-      const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+      const positions: number[] = [], cells: number[] = [], indices: number[] = [];
       const lines: number[] = [], lineUvs: number[] = [];
-      const tile = OFFICE_FLOOR_TILE_CELLS;
       for (let cz = grid.z0; cz < z1; cz++) {
         for (let cx = grid.x0; cx < x1; cx++) {
           if (officeRoomAt(grid, cx, cz) !== index) continue;
@@ -242,9 +265,8 @@ export class OfficeScene {
           while (end < x1 && officeRoomAt(grid, end, cz) === index) end++;
           const base = positions.length / 3;
           positions.push(cx, 0, cz, end, 0, cz, cx, 0, cz + 1, end, 0, cz + 1);
-          // 무늬의 세로 기준은 맛보기의 방(깊이 11칸)과 같은 자리에 맞췄다.
-          const north = (1 - cz) / tile, south = -cz / tile;
-          uvs.push(cx / tile, north, end / tile, north, cx / tile, south, end / tile, south);
+          // 꼭짓점의 칸 자리(x, z). 무늬 그림이 몇 칸을 덮는지는 무늬마다 달라, 그림 좌표는 paintFloor 가 여기서 계산한다.
+          cells.push(cx, cz, end, cz, cx, cz + 1, end, cz + 1);
           indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
           // 꾸미기 격자: 같은 네모를 바닥 바로 위에. 무늬 한 장이 한 칸이다.
           lines.push(cx, GRID_Y, cz, end, GRID_Y, cz, cx, GRID_Y, cz + 1, end, GRID_Y, cz + 1);
@@ -253,12 +275,15 @@ export class OfficeScene {
         }
       }
       if (positions.length) {
-        const geometry = own(new BufferGeometry());
+        const geometry = own(new BufferGeometry()), uv = new Float32BufferAttribute(new Float32Array(cells.length), 2);
         geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
-        geometry.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+        geometry.setAttribute('uv', uv);
         geometry.setIndex(indices);
-        const texture = own(officePixelTexture(officeFloorPixels(room.floor), true));
-        this.roomWorld.add(new Mesh(geometry, own(new MeshBasicMaterial({ map: texture }))));
+        const material = own(new MeshBasicMaterial());
+        const floor: RoomFloor = { index, cells, uv, material, texture: null, key: '', art: '', room };
+        this.floors.push(floor);
+        this.paintFloor(floor, room);
+        this.roomWorld.add(new Mesh(geometry, material));
         gridPositions.push(...lines); gridUvs.push(...lineUvs);
       }
     });
@@ -403,6 +428,53 @@ export class OfficeScene {
     }
   }
 
+  /**
+   * 방 하나의 바닥 그림을 그 방의 바탕색 · 무늬로 맞춘다. 같은 그림이면 아무 일도 없다(force 면 다시 그린다 — 직접 그린 그림이 바뀌었을 때).
+   * 방마다 그림은 한 장뿐이다: 크기가 같으면 같은 텍스처에 다시 담고, 다르면 옛 것을 치우고 새로 만든다.
+   * 무늬 그림이 덮는 칸 수가 달라지면 꼭짓점의 그림 좌표도 다시 적는다(나무 널은 예전과 같은 값이다).
+   */
+  private paintFloor(floor: RoomFloor, room: Pick<OfficeRoom, 'floor' | 'pattern'>, force = false): boolean {
+    const key = officeFloorLookKey(room);
+    if (!force && floor.texture && floor.key === key) return false;
+    const look = officeFloorLook(room, (id) => this.floorArts.get(id));
+    if (!floor.texture || !writeOfficePixelTexture(floor.texture, look.pixels)) {
+      if (floor.texture) { const at = this.roomOwned.indexOf(floor.texture); if (at >= 0) this.roomOwned.splice(at, 1); floor.texture.dispose(); }
+      floor.texture = officePixelTexture(look.pixels, true);
+      this.roomOwned.push(floor.texture);
+      floor.material.map = floor.texture;
+      floor.material.needsUpdate = true;
+    }
+    const { cells, uv } = floor, array = uv.array as Float32Array;
+    for (let i = 0; i < cells.length; i += 2) {
+      array[i] = cells[i] / look.cellsX;
+      array[i + 1] = (look.anchorZ - cells[i + 1]) / look.cellsZ;
+    }
+    uv.needsUpdate = true;
+    floor.key = key;
+    floor.art = room.pattern?.kind === 'art' ? room.pattern.art ?? '' : '';
+    floor.room = room;
+    return true;
+  }
+
+  /**
+   * 방의 모양은 그대로이고 바닥의 색 · 무늬만 바뀌었을 때: 달라진 방의 바닥 그림만 바꾼다(벽 · 보드 · 가스는 건드리지 않는다).
+   * rooms 는 setRoom 에 넘긴 칸 지도의 방들과 같은 순서 · 같은 수여야 한다. 바꾼 방의 수를 돌려준다.
+   */
+  setFloorLooks(rooms: ReadonlyArray<Pick<OfficeRoom, 'floor' | 'pattern'>>): number {
+    if (this.disposed) return 0;
+    let changed = 0;
+    for (const floor of this.floors) {
+      const room = rooms[floor.index];
+      if (room && this.paintFloor(floor, room)) changed++;
+    }
+    return changed;
+  }
+
+  /** 방마다 지금 깔려 있는 바닥 그림의 이름표(점검용 — officeFloorLookKey). */
+  floorLooks(): string[] {
+    return this.floors.map((floor) => floor.key);
+  }
+
   /** 창문·테라스 문. 북쪽 벽에서는 벽면의 그림, 옆벽에서는 방 안쪽을 보는 그림, 남쪽 턱에서는 턱 위의 유리 띠다. 벽에 건 것을 돌려준다. */
   private addVent(item: OfficeWallItem, grid: OfficeGrid, run: OfficeWallRun, front: number, sun: MeshBasicMaterial, paint: (hex: string) => MeshBasicMaterial, own: <T extends OfficeDisposable>(thing: T) => T): Object3D[] {
     const wall = grid.rooms[run.room].wall;
@@ -527,6 +599,7 @@ export class OfficeScene {
   }
 
   private clearRoom(): void {
+    this.floors = [];
     this.vents.clear();
     this.roomWorld.clear();
     this.roomSharp.clear();
@@ -562,12 +635,19 @@ export class OfficeScene {
    * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다.
    */
   setArt(id: string, pixels: OfficePixels): boolean {
-    return !this.disposed && this.kit.setArt(id, pixels);
+    if (this.disposed || !this.kit.setArt(id, pixels)) return false;
+    // 바닥 그림은 방의 무늬로도 쓰인다: 그 그림을 이어 깐 방의 바닥을 다시 그린다.
+    if (isOfficeFloorArtId(id)) {
+      this.floorArts.set(id, pixels);
+      for (const floor of this.floors) if (floor.art === id) this.paintFloor(floor, floor.room, true);
+    }
+    return true;
   }
 
-  /** 지운 그림을 치운다. 그 그림으로 놓은 가구는 먼저 setProps 로 치운다. */
+  /** 지운 그림을 치운다. 그 그림으로 놓은 가구는 먼저 setProps 로 치운다. 그 그림을 이어 깐 바닥은 나무 널로 돌아간다. */
   dropArt(id: string): void {
     this.kit.dropArt(id);
+    if (this.floorArts.delete(id)) for (const floor of this.floors) if (floor.art === id) this.paintFloor(floor, floor.room, true);
   }
 
   /**
@@ -593,6 +673,8 @@ export class OfficeScene {
     this.propGroups.clear();
     if (this.disposed) return;
     let flats = 0;
+    this.propPaints.clear();
+    this.kit.collect(this.propPaints);
     for (const prop of props) {
       const template = officeFurniture(prop.kind);
       if (!template) continue;
@@ -600,6 +682,18 @@ export class OfficeScene {
       const group = buildOfficeProp(this.kit, prop, template.upright ? this.propActors : this.propWorld, template.solid === null ? Math.min(flats++, 20) * 0.0006 : 0);
       if (group) this.propGroups.set(prop.id, group);
     }
+    this.kit.collect(null);
+    this.sweepPaints();
+  }
+
+  /** 놓인 가구도 미리 보기도 쓰지 않는 색 · 그림 재질을 치운다(색 고르기 창에서 끄는 동안 지나간 색들). */
+  private sweepPaints(): void {
+    this.kit.sweep((key) => this.propPaints.has(key) || this.ghostPaints.has(key));
+  }
+
+  /** 가구가 쥐고 있는 색 · 그림 재질의 수(점검용). */
+  furniturePaints(): number {
+    return this.kit.paintCount();
   }
 
   /** 끄는 동안: 가구 하나만 (차지한 네모의 가운데가) 이 자리에 오게 옮긴다. 다시 짓지 않는다. */
@@ -611,8 +705,14 @@ export class OfficeScene {
   setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>> | null): void {
     this.ghost.clear();
     this.ghost.visible = false;
-    if (this.disposed || !parts) return;
-    for (const part of parts) buildOfficeProp(this.kit, part, this.ghost, GHOST_LIFT);
+    if (this.disposed) return;
+    this.ghostPaints.clear();
+    if (parts) {
+      this.kit.collect(this.ghostPaints);
+      for (const part of parts) buildOfficeProp(this.kit, part, this.ghost, GHOST_LIFT);
+      this.kit.collect(null);
+    }
+    this.sweepPaints();
   }
 
   /** 미리 보기를 묶음의 북서쪽 모서리가 이 자리에 오게 놓는다. null 이면 감춘다. */

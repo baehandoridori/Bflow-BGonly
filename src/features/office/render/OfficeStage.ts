@@ -45,6 +45,7 @@ import type { OfficeFacing, OfficeLayout, OfficeWallItem } from '@/shared/office
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
+import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
@@ -136,6 +137,10 @@ export interface OfficeDevHandle {
     gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
     /** 지금 그리는 시점(기울기 · 원근)과, 고른 시점으로 옮겨 가는 중인지. */
     angle: { tilt: number; fov: number; moving: boolean };
+    /** 방마다 깔려 있는 바닥 그림의 이름표(바탕색 | 무늬 | 둘째 색 | 크기 | 그림), 가구가 쥔 색 · 그림 재질의 수. */
+    floors: string[]; paints: number;
+    /** 마지막 한 장의 그리는 부름 수(도트 세계 + 선명한 층 + 화면에 옮기기)와, 한 장을 그리는 데 든 시간의 평균(ms). */
+    calls: number; drawMs: number;
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -236,6 +241,8 @@ export class OfficeStage {
   private pace: OfficeDrawPace = { draw: false, maxFps: undefined };
   private busy = true;
   private draws = 0;
+  private drawCalls = 0;
+  private drawMs = 0;
   private lost = false;
   private disposed = false;
   private resizeObserver: ResizeObserver | null = null;
@@ -388,6 +395,8 @@ export class OfficeStage {
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
           gas: this.gasStats(),
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
+          floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
+          calls: this.drawCalls, drawMs: this.drawMs,
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -619,7 +628,10 @@ export class OfficeStage {
       const resized = !before || bounds.x0 !== this.bounds.x0 || bounds.z0 !== this.bounds.z0 || bounds.x1 !== this.bounds.x1 || bounds.z1 !== this.bounds.z1;
       this.bounds = bounds;
       // 방을 다시 지으면 보드의 판도 새로 만든다(옛 판의 그림은 장면이 치운다).
-      if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) {
+      if (before && before.wallItems === layout.wallItems && before.rooms !== layout.rooms && officeRoomsSameShape(before.rooms, layout.rooms)) {
+        // 바닥의 색 · 무늬만 바뀌었다: 그 방의 바닥 그림만 바꾼다. 벽 · 보드 · 가스(구름의 모양까지)는 그대로다.
+        scene.setFloorLooks(this.grid.rooms);
+      } else if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) {
         this.faces.clear();
         scene.setRoom(this.grid, layout);
         // 가스의 격자도 방 모양을 따라 새로 만든다. 열어 둔 창문·테라스 문과 방마다의 공기는 이어받고, 구름의 모양은 버린다.
@@ -913,14 +925,21 @@ export class OfficeStage {
   private draw(): void {
     const { renderer, scene, lowTarget } = this;
     if (!scene || !lowTarget) return;
+    const began = performance.now();
     renderer.setClearColor(this.clearColor, 1);
     renderer.setRenderTarget(lowTarget);
     renderer.clear();
     renderer.render(scene.world, this.camera);
+    let calls = renderer.info.render.calls;
     renderer.setRenderTarget(null);
     renderer.clear();
     renderer.render(scene.sharp, this.camera);
+    calls += renderer.info.render.calls;
     renderer.render(this.blitScene, this.blitCamera);
+    this.drawCalls = calls + renderer.info.render.calls;
+    // 점검용: 한 장을 그리는 데 든 시간의 평균(최근 장일수록 무겁게 센다).
+    const took = performance.now() - began;
+    this.drawMs = this.draws ? this.drawMs * 0.9 + took * 0.1 : took;
     this.draws += 1;
   }
 
