@@ -29,9 +29,10 @@ import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
   OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeWallItemAdd, officeWallItemFits,
-  officeWallItemMove, officeWallItemRemove, officeWallSnap,
+  officeWallItemMove, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize, officeWhiteboardSizeOf,
+  OFFICE_WHITEBOARD_SIZES,
 } from './officeRooms.ts';
-import type { OfficeAim, OfficeWallSpot } from './officeRooms.ts';
+import type { OfficeAim, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
 
 export type OfficeEditTool = 'prop' | 'floor' | 'erase' | 'wall';
 
@@ -52,6 +53,8 @@ export interface OfficeEditState {
   wallKind: OfficeWallItemKind | '';
   /** 고른 벽붙이의 id. */
   wallId: string | null;
+  /** 새로 붙일 화이트보드의 크기. */
+  wallSize: OfficeWhiteboardSize;
   /** 색을 바꿀 방(목록의 순서). 바닥 도구로 방을 누르면 바뀐다. */
   roomIndex: number;
   /** 한 줄 안내(무엇이 됐는지, 왜 안 됐는지). */
@@ -100,7 +103,7 @@ interface Drag { id: string; offsetX: number; offsetZ: number; fromX: number; fr
 interface Area { ax: number; az: number; bx: number; bz: number; fromRoom: number; erase: boolean; ok: boolean }
 interface WallDrag { id: string; spot: OfficeWallSpot; ok: boolean }
 
-const IDLE_EDIT: OfficeEditState = { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, roomIndex: 0, message: '' };
+const IDLE_EDIT: OfficeEditState = { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, message: '' };
 
 export const OFFICE_TOOL_HINTS: Readonly<Record<OfficeEditTool, string>> = {
   prop: '가구를 고르고 바닥을 누르면 놓입니다.',
@@ -224,7 +227,7 @@ export class OfficeDecoStore {
     if (!edit.on || edit.tool !== 'wall') return null;
     if (edit.wallKind) {
       if (!this.aim) return null;
-      const shape = OFFICE_WALL_ITEM_SHAPES[edit.wallKind], spot = officeWallSnap(this.grid, edit.wallKind, shape.width, this.aim);
+      const shape = officeWallItemShape(edit.wallKind, edit.wallSize), spot = officeWallSnap(this.grid, edit.wallKind, shape.width, this.aim);
       if (!spot) return null;
       return { ...spot, y0: shape.y0, y1: shape.y1, ok: officeWallItemFits(this.grid, deco.layout.wallItems, { kind: edit.wallKind, ...spot }) };
     }
@@ -282,6 +285,22 @@ export class OfficeDecoStore {
     if (next && !OFFICE_WALL_ITEM_SHAPES[next]) return;
     this.wallDrag = null;
     this.put(this.state.deco, { ...edit, wallKind: next, wallId: null, message: next ? `붙일 벽을 누르세요: ${OFFICE_WALL_ITEM_SHAPES[next].name}` : OFFICE_TOOL_HINTS.wall });
+  }
+
+  /**
+   * 화이트보드의 크기를 고른다(작게·보통·크게). 붙여 둔 화이트보드를 골라 둔 채면 그 보드의 크기를 바꾸고(되돌리기 한 단계),
+   * 그 밖에는 다음에 붙일 화이트보드의 크기를 정한다.
+   */
+  chooseWallSize(size: OfficeWhiteboardSize): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || !OFFICE_WHITEBOARD_SIZES[size]) return;
+    const item = edit.wallKind ? null : deco.layout.wallItems.find((found) => found.id === edit.wallId && found.kind === 'whiteboard');
+    if (!item) { this.put(deco, { ...edit, wallSize: size, message: `화이트보드 크기: ${OFFICE_WHITEBOARD_SIZES[size].name}` }); return; }
+    if (officeWhiteboardSizeOf(item) === size) return;
+    this.wallDrag = null;
+    const next = officeWhiteboardResize(this.grid, deco, item.id, size);
+    if (!next) { this.say('이 벽에서는 그 크기로 바꿀 수 없어요. 벽이 좁거나 옆의 것과 겹쳐요.'); return; }
+    this.commit(next, { wallSize: size, message: `화이트보드 크기를 바꿨어요: ${OFFICE_WHITEBOARD_SIZES[size].name}` });
   }
 
   /** 색을 바꿀 방을 고른다. */
@@ -491,7 +510,7 @@ export class OfficeDecoStore {
       if (!target) { this.say(WALL_NEEDS[kind]); return false; }
       if (!target.ok) { this.say('여기에는 붙일 수 없어요. 벽에 붙은 다른 것과 겹쳐요.'); return false; }
       if (items.length >= OFFICE_MAX_WALL_ITEMS) { this.say(`벽에는 ${OFFICE_MAX_WALL_ITEMS}개까지 붙일 수 있어요.`); return false; }
-      this.commit(officeWallItemAdd(deco, kind, target).deco, { message: `붙였어요: ${OFFICE_WALL_ITEM_SHAPES[kind].name}. 계속 붙이거나 Esc로 그만둡니다.` });
+      this.commit(officeWallItemAdd(deco, kind, target, edit.wallSize).deco, { message: `붙였어요: ${OFFICE_WALL_ITEM_SHAPES[kind].name}. 계속 붙이거나 Esc로 그만둡니다.` });
       return false;
     }
     const hit = officePickWallItem(items, point);

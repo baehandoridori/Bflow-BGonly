@@ -102,10 +102,11 @@ export const DEFAULT_OFFICE_LAYOUT: OfficeLayout = {
   rooms: [{ id: 'room-1', name: '사무실', rects: [{ x: 0, z: 0, w: 16, d: 11 }], floor: '#8a6f5a', wall: '#cfc8ba' }],
   wallItems: [
     { id: 'terrace-1', kind: 'terrace', side: 'N', line: 0, from: 2.6, to: 4.0, y0: 0, y1: 2.4 },
-    { id: 'whiteboard-1', kind: 'whiteboard', side: 'N', line: 0, from: 5.2, to: 8.8, y0: 0.9, y1: 2.6 },
-    { id: 'notice-1', kind: 'notice', side: 'N', line: 0, from: 9.4, to: 11.4, y0: 1.0, y1: 2.5 },
-    { id: 'calendar-1', kind: 'calendar', side: 'N', line: 0, from: 11.9, to: 13.3, y0: 1.0, y1: 2.5 },
-    { id: 'window-1', kind: 'window', side: 'N', line: 0, from: 13.8, to: 15.6, y0: 1.05, y1: 2.4 },
+    // 화이트보드는 '보통' 크기(가로 5칸 · 세로 2.2칸). 1번 보드가 기존 공유 화이트보드다(shared/officeBoards.ts).
+    { id: 'whiteboard-1', kind: 'whiteboard', side: 'N', line: 0, from: 5, to: 10, y0: 0.6, y1: 2.8 },
+    { id: 'notice-1', kind: 'notice', side: 'N', line: 0, from: 10.5, to: 12.5, y0: 1.0, y1: 2.5 },
+    { id: 'calendar-1', kind: 'calendar', side: 'N', line: 0, from: 13, to: 14.5, y0: 1.0, y1: 2.5 },
+    { id: 'window-1', kind: 'window', side: 'N', line: 0, from: 14.8, to: 15.8, y0: 1.05, y1: 2.4 },
   ],
   props: [
     { id: 'p-1', kind: 'shelf', x: 0, z: 0, rot: 0 }, { id: 'p-2', kind: 'cabinet', x: 14, z: 0, rot: 0 },

@@ -29,6 +29,7 @@ import { registerWorkFolderSuggestIpc } from './workFolderSuggestIpc';
 import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
 import { createOfficeArtFileStore, createOfficeLayoutStore, registerOfficeArtIpc, registerOfficeLayoutIpc } from './officeLayoutStore';
+import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -2602,6 +2603,8 @@ const officeLayouts = createOfficeLayoutStore(getDataPath());
 registerOfficeLayoutIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeLayouts });
 const officeArts = createOfficeArtFileStore(getDataPath());
 registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts });
+// 사무실 벽의 화이트보드: 기존 공유 화이트보드 파일과 같은 폴더(보드 번호마다 파일 하나)와 그 안의 보관함(PNG).
+registerOfficeBoardIpc({ ipc: ipcMain, getSessionOriginOrThrow, files: createOfficeBoardFiles(getSharedWhiteboardDir) });
 // BAE경: 세션 토큰 래퍼만 부른다. OpenAI 키는 이 프로세스의 메모리에만 있다 (계획 14의 4장).
 const baeStore = createBaeStore(supabaseClient, { tokenFor: actorId => sessionManager.getSessionTokenFor(actorId) });
 const baeKeyring = createBaeKeyring(actorId => baeStore.getKey(actorId));
