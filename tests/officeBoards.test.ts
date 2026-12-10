@@ -74,7 +74,9 @@ test('the panel never writes the team\'s board from a run that cannot draw toget
   assert.match(panel, /const live = mode === 'live' && !!LIVEBLOCKS_PUBLIC_KEY;/);
   assert.match(panel, /const viewOnly = mode === 'live' && !live;/);
   assert.match(panel, /const loaded = !live && save !== 'loading' && save !== 'broken';\r?\n\s*const ready = loaded && !viewOnly;/);
-  assert.match(panel, /<WhiteboardCanvas engine=\{engine\} userId=\{userId\} userName=\{userName\} readOnly=\{!ready\} \/>/);
+  assert.match(panel, /<OfficeWhiteboardCanvas ref=\{canvasRef\} \{\.\.\.canvas\} readOnly=\{!ready\} \/>/);
+  // the tools are locked the same way (nothing can be committed before the file was read)
+  assert.match(panel, /const locked = live \? false : !ready;/);
   // the timed save waits for 'ready'; the save on closing only happens when something was changed after the read
   assert.match(panel, /useEffect\(\(\) => \{\r?\n\s*if \(!ready\) return undefined;/);
   assert.match(panel, /\} else if \(dirtyRef\.current && saveRef\.current !== 'loading' && saveRef\.current !== 'broken'\) \{/);
@@ -334,6 +336,59 @@ test('the folder is asked for each time, so a shared drive that connects later i
     assert.deepEqual(readdirSync(two), ['whiteboard-public-2.json']);
   } finally {
     rmSync(one, { recursive: true, force: true }); rmSync(two, { recursive: true, force: true });
+  }
+});
+
+test('while the shared drive is away, boards from the second on are neither read nor written; board 1 goes on as before', async () => {
+  const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
+  const shared = mkdtempSync(join(tmpdir(), 'bflow-office-board-s-')), local = mkdtempSync(join(tmpdir(), 'bflow-office-board-l-'));
+  try {
+    let folder = shared;
+    const files = createOfficeBoardFiles(() => folder, undefined, undefined, (asked) => asked === shared);
+    await files.write(2, board([{ id: 'team', points: [] }]));
+    // the drive goes away: main now names a folder on this PC
+    folder = local;
+    const away = /공유 폴더에 닿지 않아요\. 구글 드라이브가 켜졌는지 확인한 뒤 보드를 다시 열어 주세요\./;
+    await assert.rejects(() => files.read(2), away);
+    await assert.rejects(() => files.write(2, board()), away);
+    await assert.rejects(() => files.read(99), away);
+    await assert.rejects(() => files.saveSnapshot(2, PNG), away, 'nor is its picture kept where the team will never see it');
+    assert.deepEqual(readdirSync(local), [], 'nothing of board 2 was put on this PC');
+    await assert.rejects(() => files.read(0), /보드 번호/, 'a number that is not a board is still refused as that');
+    // board 1 is the shared whiteboard the app already has: as before, it uses whichever folder main names
+    assert.equal(await files.read(1), null);
+    await files.write(1, board([{ id: 'mine', points: [] }]));
+    assert.deepEqual((await files.read(1) as ReturnType<typeof board>).strokes, [{ id: 'mine', points: [] }]);
+    const kept = await files.saveSnapshot(1, PNG);
+    assert.deepEqual((await files.listSnapshots()).map((info) => info.name), [kept.name]);
+    assert.deepEqual(readdirSync(local).sort(), [OFFICE_SNAPSHOT_FOLDER, 'whiteboard-public.json'].sort());
+    // the drive is back: board 2 is the team's picture — no empty board was written over it — and it is read and written again
+    folder = shared;
+    assert.deepEqual((await files.read(2) as ReturnType<typeof board>).strokes, [{ id: 'team', points: [] }]);
+    await files.write(2, board([{ id: 'team', points: [] }, { id: 'more', points: [] }]));
+    assert.equal((await files.read(2) as ReturnType<typeof board>).strokes.length, 2);
+    assert.equal((await files.saveSnapshot(2, PNG)).board, 2);
+  } finally {
+    rmSync(shared, { recursive: true, force: true }); rmSync(local, { recursive: true, force: true });
+  }
+  // main: 'shared' is exactly the folder its picker returns when the shared drive is there
+  const main = source('electron/main.ts');
+  assert.match(main, /function getSharedWhiteboardDir\(\): string \{\r?\n\s*if \(fs\.existsSync\(SHARED_DRIVE_BASE\)\) return SHARED_DRIVE_BASE;\r?\n\s*return path\.join\(getDataPath\(\), 'shared-whiteboard'\);/);
+  assert.match(main, /createOfficeBoardFiles\(getSharedWhiteboardDir, undefined, undefined, \(folder\) => folder === SHARED_DRIVE_BASE\)/);
+});
+
+test('a board\'s file is written without indentation, and a file written with it before is still read', async () => {
+  const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-board-i-'));
+  try {
+    const files = createOfficeBoardFiles(() => folder);
+    const drawn = board([{ id: 'a', points: [{ x: 1, y: 2 }, { x: 3, y: 4 }] }]);
+    await files.write(2, drawn);
+    assert.equal(readFileSync(join(folder, 'whiteboard-public-2.json'), 'utf8'), JSON.stringify(drawn));
+    writeFileSync(join(folder, 'whiteboard-public-3.json'), JSON.stringify(drawn, null, 2));
+    assert.deepEqual(await files.read(3), drawn);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 });
 
