@@ -4,7 +4,7 @@ import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, office
 import type { OfficeLayout } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
-import { OFFICE_TOOL_HINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OFFICE_FLOOR_MODE_HINTS, OFFICE_TOOL_HINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { officeHits, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
 import { OFFICE_FLOOR_REFUSAL } from '../src/features/office/domain/officeRooms.ts';
 
@@ -42,7 +42,7 @@ test('decorating opens only for an account that may decorate', () => {
   assert.equal(mine.getState().edit.on, true);
   mine.choose('desk');
   mine.setOn(false);
-  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, message: '' });
+  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, floorMode: 'join', message: '' });
   assert.equal(mine.getPlaceShape(), null);
 });
 
@@ -342,54 +342,128 @@ const dragOver = (store: OfficeDecoStore, ax: number, az: number, bx: number, bz
   return held;
 };
 
-test('the floor tool: a rectangle dragged on bare ground is a new room, from inside a room it widens that room, a press picks the room', () => {
+test('the floor tool: floor laid against a room joins it with no wall; "new room" walls it off; a press picks the room or lays the one cell beside it', () => {
   const { store, saved } = open();
   store.setOn(true);
   store.setTool('floor');
-  assert.deepEqual([store.getState().edit.tool, said(store)], ['floor', OFFICE_TOOL_HINTS.floor]);
+  assert.deepEqual([store.getState().edit.tool, store.getState().edit.floorMode, said(store)], ['floor', 'join', OFFICE_TOOL_HINTS.floor]);
   assert.equal(store.getFloorArea(), null, 'no pointer on the ground yet');
   store.pointerMove({ x: 3.4, z: 12.2 });
   assert.deepEqual(store.getFloorArea(), { box: { x0: 3, z0: 12, x1: 4, z1: 13 }, ok: true, erase: false, dragging: false }, 'the cell under the pointer');
-  // a new room south of the first one
+  // dragged on bare ground against the south side of the first room: the same room, grown — nothing stands between
   assert.equal(dragOver(store, 3.4, 11.2, 8.9, 14.5), true, 'a drag: the stage holds the pointer');
   assert.deepEqual(store.getFloorArea(), { box: { x0: 3, z0: 11, x1: 9, z1: 15 }, ok: true, erase: false, dragging: true });
   assert.equal(store.isDragging(), true);
   assert.equal(saved.length, 0, 'nothing is saved while dragging');
   store.pointerUp();
   assert.equal(store.isDragging(), false);
-  assert.deepEqual(rooms(store).map((room) => room.rects), [[{ x: 0, z: 0, w: 16, d: 11 }], [{ x: 3, z: 11, w: 6, d: 4 }]]);
+  assert.deepEqual(rooms(store).map((room) => room.rects), [[{ x: 0, z: 0, w: 16, d: 11 }, { x: 3, z: 11, w: 6, d: 4 }]]);
   assert.equal(saved.length, 1);
-  assert.equal(said(store), '새 방을 만들었어요: 방 2(24칸).');
-  assert.equal(store.getState().edit.roomIndex, 1, 'the panel shows the new room\'s colours');
-  assert.equal(officeHits(store.getGrid(), 5.5, 11), true, 'the wall between the rooms stands at once');
+  assert.equal(said(store), '이어 붙였어요: 사무실(24칸).');
+  assert.equal(store.getState().edit.roomIndex, 0);
+  assert.equal(officeHits(store.getGrid(), 5.5, 11), false, 'no wall where the new floor meets the old: a body walks across');
   assert.equal(officeSavedLayoutProblem({ version: 1, layout: saved[0].layout, mySeat: saved[0].mySeat }), null);
-  // from inside the first room out to the east: that room is widened, only by the bare cells
-  dragOver(store, 15.5, 3.5, 18.5, 5.5); store.pointerUp();
-  assert.equal(rooms(store).length, 2);
-  assert.equal(officeRoomAt(store.getGrid(), 18, 4), 0);
-  assert.equal(said(store), '넓혔어요: 사무실(9칸).');
-  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 2]);
-  // a press without a drag: inside a room it picks that room; on bare ground it lays nothing
-  dragOver(store, 4.5, 12.5, 4.6, 12.6); store.pointerUp();
-  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [1, 2]);
+  // the other choice: a room of its own, walled off although it touches
+  store.setFloorMode('new');
+  assert.deepEqual([store.getState().edit.floorMode, said(store), saved.length], ['new', OFFICE_FLOOR_MODE_HINTS.new, 1]);
+  dragOver(store, 16.5, 2.5, 19.5, 5.5); store.pointerUp();
+  assert.deepEqual(rooms(store).map((room) => room.id), ['room-1', 'room-2']);
+  assert.equal(said(store), '새 방을 만들었어요: 방 2(16칸).');
+  assert.equal(store.getState().edit.roomIndex, 1, 'the panel shows the new room');
+  assert.equal(officeHits(store.getGrid(), 16, 4), true, 'the wall between the rooms stands at once');
+  // in that mode a drag that starts inside a room makes a new room of the bare cells too
+  dragOver(store, 15.5, 7.5, 18.5, 8.5); store.pointerUp();
+  assert.equal(said(store), '새 방을 만들었어요: 방 3(6칸).');
+  assert.equal(officeRoomAt(store.getGrid(), 17, 8), 2);
+  // one press on bare ground never makes a one-cell room
+  dragOver(store, 16.5, 9.5, 16.6, 9.6); store.pointerUp();
+  assert.deepEqual([rooms(store).length, said(store), saved.length], [3, '새 방은 끌어서 네모를 잡아 주세요.', 3]);
+  // back to joining. From inside the first room out to the east: that room is widened by the bare cells, and the message says
+  // which neighbour it is still walled off from, and where to merge
+  store.setFloorMode('join');
+  dragOver(store, 15.5, 9.5, 18.5, 10.5); store.pointerUp();
+  assert.equal(rooms(store).length, 3);
+  assert.equal(officeRoomAt(store.getGrid(), 18, 10), 0);
+  assert.equal(said(store), '넓혔어요: 사무실(6칸). 방 3 쪽과는 벽으로 나뉘어 있어요 — 아래 ‘방’에서 합칠 수 있습니다.');
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 4]);
+  assert.equal(officeHits(store.getGrid(), 17.5, 9), true, 'the wall to room 3 stands');
+  // a press without a drag: inside a room it picks that room
+  dragOver(store, 17.5, 3.5, 17.6, 3.6); store.pointerUp();
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [1, 4]);
   assert.match(said(store), /^골랐어요: 방 2\./);
+  // on bare ground right beside floor it lays that one cell; far from any floor it lays nothing
+  dragOver(store, 2.5, 11.5, 2.6, 11.6); store.pointerUp();
+  assert.equal(officeRoomAt(store.getGrid(), 2, 11), 0);
+  assert.deepEqual([said(store), saved.length], ['이어 붙였어요: 사무실(1칸).', 5]);
   dragOver(store, 25.5, 12.5, 25.6, 12.6); store.pointerUp();
-  assert.equal(rooms(store).length, 2);
+  assert.equal(officeRoomAt(store.getGrid(), 25, 12), -1);
   assert.match(said(store), /^빈 곳에서는 끌어서/);
   // a rectangle with nothing to lay is shown red and refused with the reason
   dragOver(store, 2.5, 2.5, 6.5, 6.5);
   assert.equal(store.getFloorArea()?.ok, false);
   store.pointerUp();
-  assert.deepEqual([said(store), saved.length], [OFFICE_FLOOR_REFUSAL.covered, 2]);
+  assert.deepEqual([said(store), saved.length], [OFFICE_FLOOR_REFUSAL.covered, 5]);
   // each edit is one step back, and each step back is saved
   store.undo();
-  assert.equal(officeRoomAt(store.getGrid(), 18, 4), -1);
-  store.undo();
-  assert.equal(rooms(store).length, 1);
-  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 4], 'the picked room no longer exists: back to the first');
-  assert.equal(saved[3].layout, empty);
-  store.redo();
+  assert.equal(officeRoomAt(store.getGrid(), 2, 11), -1);
+  store.undo(); store.undo();
   assert.equal(rooms(store).length, 2);
+  store.undo(); store.undo();
+  assert.equal(rooms(store).length, 1);
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 10], 'the picked room no longer exists: back to the first');
+  assert.equal(saved[9].layout, empty);
+  store.redo();
+  assert.deepEqual(rooms(store).map((room) => room.rects.length), [2]);
+  // leaving decorating and coming back: joining is the choice again
+  store.setFloorMode('new');
+  store.setOn(false); store.setOn(true);
+  assert.equal(store.getState().edit.floorMode, 'join');
+});
+
+test('merging rooms: the neighbour goes into the picked room, the wall between them and what hung on it are gone, and one undo brings it all back', () => {
+  const hung: OfficeLayout['wallItems'] = [
+    { id: 'door-1', kind: 'door', side: 'N', line: 11, from: 5, to: 6, y0: 0, y1: 2.2 },
+    { id: 'notice-2', kind: 'notice', side: 'N', line: 11, from: 1, to: 3, y0: 1, y1: 2.5 },
+  ];
+  const initial: OfficeDeco = {
+    layout: {
+      ...officeDefaultDeco().layout, wallItems: [...DEFAULT_OFFICE_LAYOUT.wallItems, ...hung],
+      rooms: [
+        ...DEFAULT_OFFICE_LAYOUT.rooms, { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 8, d: 3 }], floor: '#b08b63', wall: '#ece7dc' },
+        { id: 'room-3', name: '창고', rects: [{ x: 20, z: 0, w: 3, d: 3 }], floor: '#4b5d7a', wall: '#cfc8ba' },
+      ],
+    },
+    mySeat: DEFAULT_OFFICE_MY_SEAT,
+  };
+  const { store, saved } = open(initial);
+  store.mergeRoom(1);
+  assert.equal(store.getState().deco, initial, 'not while decorating is off');
+  store.setOn(true);
+  assert.equal(officeHits(store.getGrid(), 3.5, 11), true, 'before: the wall between them');
+  // a room that does not touch the picked one is refused with the reason
+  store.mergeRoom(2);
+  assert.deepEqual([said(store), saved.length], ['맞닿아 있는 방끼리만 합칠 수 있어요.', 0]);
+  store.mergeRoom(0); store.mergeRoom(7);
+  assert.deepEqual([said(store), saved.length], ['합칠 방을 다시 골라 주세요.', 0]);
+  // the neighbour: one step
+  store.mergeRoom(1);
+  const merged = store.getState().deco;
+  assert.deepEqual(rooms(store).map((room) => [room.id, room.name, room.floor]), [['room-1', '사무실', DEFAULT_OFFICE_LAYOUT.rooms[0].floor], ['room-3', '창고', '#4b5d7a']]);
+  assert.deepEqual(rooms(store)[0].rects, [{ x: 0, z: 0, w: 16, d: 11 }, { x: 0, z: 11, w: 8, d: 3 }]);
+  assert.equal(officeHits(store.getGrid(), 3.5, 11), false, 'after: a body walks across where the wall was');
+  assert.deepEqual(wallItems(store).map((item) => item.id), DEFAULT_OFFICE_LAYOUT.wallItems.map((item) => item.id), 'the door and the board on that wall went with it');
+  assert.equal(merged.layout.props, initial.layout.props, 'the furniture is not touched');
+  assert.equal(merged.mySeat, DEFAULT_OFFICE_MY_SEAT);
+  assert.equal(said(store), '합쳤어요: 방 2 → 사무실. 사이 벽이 없어졌습니다. 사이 벽에 붙어 있던 것 2개는 함께 뗐어요. 되돌리기로 취소할 수 있어요.');
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 1]);
+  assert.equal(officeSavedLayoutProblem({ version: 1, layout: merged.layout, mySeat: merged.mySeat }), null);
+  store.undo();
+  assert.equal(store.getState().deco, initial, 'everything at once');
+  // merging the other way round keeps the other room's name and colours, in the earlier of the two places in the list
+  store.pickRoom(1);
+  store.mergeRoom(0);
+  assert.deepEqual(rooms(store).map((room) => [room.id, room.floor]), [['room-2', '#b08b63'], ['room-3', '#4b5d7a']]);
+  assert.equal(store.getState().edit.roomIndex, 0);
 });
 
 test('the eraser: not under a person; the furniture and wall things on lifted floor go in the same step, and one undo brings all back', () => {
@@ -429,6 +503,8 @@ test('the wall tool: choose, point at a wall, press; what is on a wall is picked
   const { store, saved } = open();
   store.setOn(true);
   store.setTool('floor');
+  // a second room, walled off from the first (doors go on the wall between rooms)
+  store.setFloorMode('new');
   dragOver(store, 2.5, 11.5, 7.5, 14.5); store.pointerUp();
   store.setTool('wall');
   assert.equal(store.getWallTarget(), null);
