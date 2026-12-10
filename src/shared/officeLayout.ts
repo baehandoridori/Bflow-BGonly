@@ -7,9 +7,11 @@
  * - 방: 네모 여러 개를 이어 붙인 바닥 + 바닥색·벽색. 벽은 자료에 없다 — 바닥의 가장자리와 방과 방의 경계에서
  *   계산으로 선다(domain/officeGrid.ts).
  * - 벽에 붙이는 것: 문·테라스 문·창문·보드. 어느 벽 선(line)의 어디부터 어디까지(from~to)인지로 적는다.
- * - 가구: 종류 이름과 자리만 담는다. 차지하는 칸과 그림은 가구 템플릿(뒤 PR)이 정한다.
+ * - 가구: 종류 이름과 자리만 담는다. 차지하는 칸과 그림은 가구 템플릿(features/office/domain/officeFurniture.ts)이 정한다.
  *
  * 파일에서 읽은 값은 남이 만든 데이터처럼 parseOfficeLayout 으로 검사한 뒤에만 쓴다.
+ *
+ * 이 PC 에 저장하는 파일(1단계): 계정마다 office-layout.<계정>.json 하나에 OfficeSavedLayout 을 담는다(이 파일의 끝).
  */
 
 /** 한 칸의 도트 수. 캐릭터(32×48)는 가로 1칸, 세로 1.5칸이다. */
@@ -23,7 +25,8 @@ export const OFFICE_MAX_EXTENT = 64;
 const MAX_ROOMS = 64;
 const MAX_RECTS_PER_ROOM = 32;
 const MAX_WALL_ITEMS = 256;
-const MAX_PROPS = 1024;
+/** 가구는 이만큼까지. 넘으면 배치 모양 검사에서 떨어져 저장되지 않으므로, 꾸미기에서도 여기서 멈춘다. */
+export const OFFICE_MAX_PROPS = 1024;
 const MAX_ID_LENGTH = 48;
 
 /** 보는 쪽. D 앞(남), U 뒤(북), L 왼쪽(서), R 오른쪽(동). */
@@ -86,7 +89,7 @@ export interface OfficeLayout {
   spawn: OfficeSpawn;
 }
 
-/** 맛보기의 방 하나(16×11). 앱에 처음 들어 있는 배치다. 가구는 꾸미기 PR 에서 넣는다. */
+/** 맛보기의 방 하나(16×11)와 그 처음 가구. 앱에 처음 들어 있는 배치다. 저장한 것이 없으면 이것으로 시작한다. */
 export const DEFAULT_OFFICE_LAYOUT: OfficeLayout = {
   version: OFFICE_LAYOUT_VERSION,
   rooms: [{ id: 'room-1', name: '사무실', rects: [{ x: 0, z: 0, w: 16, d: 11 }], floor: '#8a6f5a', wall: '#cfc8ba' }],
@@ -97,9 +100,21 @@ export const DEFAULT_OFFICE_LAYOUT: OfficeLayout = {
     { id: 'calendar-1', kind: 'calendar', side: 'N', line: 0, from: 11.9, to: 13.3, y0: 1.0, y1: 2.5 },
     { id: 'window-1', kind: 'window', side: 'N', line: 0, from: 13.8, to: 15.6, y0: 1.05, y1: 2.4 },
   ],
-  props: [],
+  props: [
+    { id: 'p-1', kind: 'shelf', x: 0, z: 0, rot: 0 }, { id: 'p-2', kind: 'cabinet', x: 14, z: 0, rot: 0 },
+    { id: 'p-3', kind: 'plant', x: 4, z: 0, rot: 0 }, { id: 'p-4', kind: 'plant', x: 0, z: 10, rot: 0 }, { id: 'p-5', kind: 'plant', x: 15, z: 10, rot: 0 },
+    { id: 'p-6', kind: 'desk', x: 2, z: 4, rot: 2 }, { id: 'p-7', kind: 'desk', x: 4, z: 4, rot: 2 },
+    { id: 'p-8', kind: 'desk', x: 2, z: 5, rot: 0 }, { id: 'p-9', kind: 'desk', x: 4, z: 5, rot: 0 },
+    { id: 'p-10', kind: 'desk', x: 8, z: 4, rot: 2 }, { id: 'p-11', kind: 'desk', x: 8, z: 5, rot: 0 },
+    { id: 'p-12', kind: 'chair', x: 2.5, z: 3, rot: 2 }, { id: 'p-13', kind: 'chair', x: 4.5, z: 3, rot: 2 },
+    { id: 'p-14', kind: 'chair', x: 2.5, z: 6, rot: 0 }, { id: 'p-15', kind: 'chair', x: 4.5, z: 6, rot: 0 },
+    { id: 'p-16', kind: 'chair', x: 8.5, z: 3, rot: 2 }, { id: 'p-17', kind: 'chair', x: 8.5, z: 6, rot: 0 },
+    { id: 'p-18', kind: 'sofa', x: 12, z: 6, rot: 0 }, { id: 'p-19', kind: 'table', x: 13, z: 8, rot: 0 }, { id: 'p-20', kind: 'rug', x: 11.5, z: 6, rot: 0 },
+  ],
   spawn: { x: 7.5, z: 8.5, dir: 'U' },
 };
+/** 처음 배치에서 내 자리인 의자(가구 id). */
+export const DEFAULT_OFFICE_MY_SEAT = 'p-17';
 
 const HEX = /^#[0-9a-f]{6}$/;
 const FACINGS: readonly string[] = ['D', 'U', 'L', 'R'];
@@ -184,10 +199,55 @@ export function parseOfficeLayout(value: unknown): OfficeLayout | null {
   if (!isRecord(value) || value.version !== OFFICE_LAYOUT_VERSION) return null;
   const rooms = parseList(value.rooms, MAX_ROOMS, parseRoom, (room) => room.id);
   const wallItems = parseList(value.wallItems, MAX_WALL_ITEMS, parseWallItem, (item) => item.id);
-  const props = parseList(value.props, MAX_PROPS, parseProp, (prop) => prop.id);
+  const props = parseList(value.props, OFFICE_MAX_PROPS, parseProp, (prop) => prop.id);
   if (!rooms || rooms.length < 1 || !wallItems || !props) return null;
   const spawn = value.spawn;
   if (!isRecord(spawn) || !isSpan(spawn.x) || !isSpan(spawn.z)) return null;
   if (typeof spawn.dir !== 'string' || !FACINGS.includes(spawn.dir)) return null;
   return { version: OFFICE_LAYOUT_VERSION, rooms, wallItems, props, spawn: { x: spawn.x, z: spawn.z, dir: spawn.dir as OfficeFacing } };
+}
+
+// ─── 이 PC 에 저장하는 파일 (1단계: 꾸미기는 한솔 계정만. 서버에는 2단계 시작 전에 올린다) ───
+
+/** 파일 한 개의 모양: 배치 한 벌(방 색 포함)과, 이 계정이 내 자리로 정한 의자(가구 id). */
+export interface OfficeSavedLayout {
+  version: typeof OFFICE_LAYOUT_VERSION;
+  layout: OfficeLayout;
+  mySeat: string | null;
+}
+
+/** maxChars: 파일 한 개의 글자 수 상한. 평소 배치(가구 백 개)는 만 자가 안 된다. 칸마다 가장 긴 값으로 채운 배치만 넘는다. */
+export const OFFICE_SAVED_LAYOUT = { version: OFFICE_LAYOUT_VERSION, maxChars: 200_000 } as const;
+export const OFFICE_SAVED_LAYOUT_REFUSAL = {
+  shape: '저장할 사무실 배치의 모양이 올바르지 않아요.',
+  size: '저장할 사무실 배치가 너무 커요.',
+} as const;
+
+/**
+ * 모르는 값을 저장 파일로 읽는다. 모양이 어긋나면 null(호출하는 쪽이 처음 배치로 시작한다). 아는 칸만 새 객체로 옮겨 담는다.
+ * 가구 종류를 아는지는 여기서 보지 않는다 — 화면 쪽이 모르는 종류를 건너뛴다(domain/officeDeco.ts 의 sanitizeOfficeDeco).
+ */
+export function parseOfficeSavedLayout(value: unknown): OfficeSavedLayout | null {
+  if (!isRecord(value) || value.version !== OFFICE_SAVED_LAYOUT.version) return null;
+  const layout = parseOfficeLayout(value.layout);
+  if (!layout) return null;
+  const mySeat = value.mySeat === null ? null : isId(value.mySeat) ? value.mySeat : undefined;
+  if (mySeat === undefined) return null;
+  return { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat };
+}
+
+/** 저장해도 되는 값인지. 되면 null, 안 되면 까닭. */
+export function officeSavedLayoutProblem(value: unknown): string | null {
+  const parsed = parseOfficeSavedLayout(value);
+  if (!parsed) return OFFICE_SAVED_LAYOUT_REFUSAL.shape;
+  return JSON.stringify(parsed).length > OFFICE_SAVED_LAYOUT.maxChars ? OFFICE_SAVED_LAYOUT_REFUSAL.size : null;
+}
+
+/**
+ * 한 계정의 파일 이름. 소문자·숫자·-·_ 밖의 글자가 든 id 는 UTF-8 16진수로 적는다 — 폴더 밖으로 나가지 못하고,
+ * 대소문자만 다른 두 id 가 한 파일을 쓰지 않는다(Windows 는 둘을 가리지 않는다).
+ */
+export function officeLayoutFileName(userId: string): string {
+  const name = /^[a-z0-9_-]{1,64}$/.test(userId) ? userId : '=' + Array.from(new TextEncoder().encode(userId), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `office-layout.${name}.json`;
 }

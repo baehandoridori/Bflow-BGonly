@@ -1,0 +1,331 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, officeSavedLayoutProblem } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout } from '../src/shared/officeLayout.ts';
+import { OFFICE_SEAT_SET, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
+import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
+import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { officeHits } from '../src/features/office/domain/officeGrid.ts';
+
+// The one place that holds the decorating state: the layout, its undo history and the decorating mode. The stage and the panel
+// both read it; here it is driven the way they drive it (floor points for the mouse, the panel's functions for its buttons).
+
+const empty: OfficeLayout = { ...DEFAULT_OFFICE_LAYOUT, props: [] };
+
+function open(initial: OfficeDeco = { layout: empty, mySeat: null }, canEdit = true) {
+  const saved: OfficeDeco[] = [];
+  const store = new OfficeDecoStore({ initial, canEdit, onCommit: (deco) => { saved.push(deco); } });
+  let panel = 0, stage = 0;
+  store.subscribe(() => { panel += 1; });
+  store.watch(() => { stage += 1; });
+  return { store, saved, heard: () => ({ panel, stage }) };
+}
+const props = (store: OfficeDecoStore) => store.getState().deco.layout.props;
+
+test('decorating opens only for an account that may decorate', () => {
+  const { store, saved, heard } = open(undefined, false);
+  store.setOn(true);
+  assert.equal(store.getState().edit.on, false);
+  // and with the mode off nothing edits: not the panel's functions, not the mouse
+  store.choose('desk'); store.rotate(); store.reset(); store.setRoomColor(0, 'floor', '#4b5d7a'); store.undo(); store.pickTint('#55597a');
+  assert.equal(store.pointerDown({ x: 5, z: 5 }), false);
+  store.pointerMove({ x: 6, z: 5 }); store.pointerUp();
+  assert.equal(store.getState().deco.layout, empty);
+  assert.deepEqual(saved, []);
+  assert.deepEqual(heard(), { panel: 0, stage: 0 });
+  assert.equal(store.getPlacement(), null);
+  assert.equal(store.getSelection(), null);
+  // the account that may: on and off
+  const mine = open().store;
+  mine.setOn(true);
+  assert.equal(mine.getState().edit.on, true);
+  mine.choose('desk');
+  mine.setOn(false);
+  assert.deepEqual(mine.getState().edit, { on: false, place: '', rot: 0, tint: undefined, selectedId: null, message: '' });
+  assert.equal(mine.getPlaceShape(), null);
+});
+
+test('placing: pick a piece, point, press — it is added, saved once, and blocks the way at once', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.choose('desk');
+  assert.equal(store.getState().edit.place, 'desk');
+  assert.equal(store.getPlacement(), null, 'no pointer on the floor yet');
+  store.pointerMove({ x: 5.1, z: 4.6 });
+  const placement = store.getPlacement()!;
+  assert.deepEqual(placement.origin, { x: 4, z: 4 });
+  assert.deepEqual(placement.box, { x0: 4, z0: 4, x1: 6, z1: 5 });
+  assert.equal(placement.ok, true);
+  assert.equal(officeHits(store.getGrid(), 5, 4.5), false);
+  assert.equal(store.pointerDown({ x: 5.1, z: 4.6 }), false, 'placing is not a drag');
+  assert.deepEqual(props(store), [{ id: 'p-1', kind: 'desk', x: 4, z: 4, rot: 0 }]);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0], store.getState().deco);
+  assert.equal(officeHits(store.getGrid(), 5, 4.5), true, 'the route map follows');
+  assert.equal(store.getState().canUndo, true);
+  // the piece stays picked for the next one; the same spot is now taken
+  assert.equal(store.getState().edit.place, 'desk');
+  assert.equal(store.getPlacement()!.ok, false);
+  store.pointerDown({ x: 5.1, z: 4.6 });
+  assert.equal(props(store).length, 1);
+  assert.equal(saved.length, 1, 'a refused place saves nothing');
+  assert.match(store.getState().edit.message, /놓을 수 없어요/);
+  // choosing the same piece again puts it down
+  store.choose('desk');
+  assert.equal(store.getState().edit.place, '');
+  store.choose('hammock');
+  assert.equal(store.getState().edit.place, '', 'an unknown piece cannot be picked');
+});
+
+test('placing stops at the number of pieces the saved file takes, so what is on the screen can always be saved', () => {
+  assert.equal(OFFICE_MAX_PROPS, 1024);
+  // rugs may overlap, so a full room is easy to make: one short of the limit
+  const rugs = Array.from({ length: OFFICE_MAX_PROPS - 1 }, (_, n) => ({ id: `p-${n + 1}`, kind: 'rug', x: 2, z: 2, rot: 0 as const }));
+  const { store, saved } = open({ layout: { ...empty, props: rugs }, mySeat: null });
+  store.setOn(true);
+  // a seat set is two pieces: one too many
+  store.choose(OFFICE_SEAT_SET);
+  store.pointerDown({ x: 10, z: 5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS - 1);
+  assert.match(store.getState().edit.message, /1024개까지/);
+  assert.equal(saved.length, 0);
+  // one piece still fits, and the result is a file the store of main accepts
+  store.choose('plant');
+  store.pointerDown({ x: 10.5, z: 5.5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS);
+  assert.equal(officeSavedLayoutProblem({ version: 1, layout: saved[0].layout, mySeat: null }), null);
+  store.pointerDown({ x: 12.5, z: 5.5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS);
+  assert.equal(saved.length, 1);
+});
+
+test('a seat set goes down as a desk and a chair in one step, turned with R before it is placed', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.choose(OFFICE_SEAT_SET);
+  store.rotate();
+  assert.equal(store.getState().edit.rot, 1);
+  store.pointerMove({ x: 5, z: 5 });
+  assert.deepEqual(store.getPlacement()!.box, { x0: 4, z0: 4, x1: 6, z1: 6 });
+  store.pointerDown({ x: 5, z: 5 });
+  assert.deepEqual(props(store), [{ id: 'p-1', kind: 'desk', x: 4, z: 4, rot: 1 }, { id: 'p-2', kind: 'chair', x: 5, z: 4.5, rot: 1 }]);
+  assert.equal(saved.length, 1, 'one save for the pair');
+  store.undo();
+  assert.deepEqual(props(store), [], 'and one undo takes both away');
+  // a colour picked while placing goes to the desk
+  store.pickTint('#55597a');
+  store.pointerDown({ x: 5, z: 5 });
+  assert.equal(props(store)[0].tint, '#55597a');
+  assert.equal(props(store)[1].tint, undefined);
+  // no placing where someone stands
+  store.setStanders(() => [{ x: 10.5, z: 5.5 }]);
+  store.pointerMove({ x: 10.5, z: 5.5 });
+  assert.equal(store.getPlacement()!.ok, false);
+  store.setStanders(() => []);
+  assert.equal(store.getPlacement()!.ok, true);
+});
+
+test('a placed piece is picked by pressing it, dragged by half cells, and put back if it cannot stay', () => {
+  const { store, saved, heard } = open({ layout: { ...empty, props: [{ id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 }, { id: 'b', kind: 'desk', x: 8, z: 4, rot: 0 }] }, mySeat: null });
+  store.setOn(true);
+  assert.equal(store.pointerDown({ x: 4.6, z: 4.5 }), true, 'a drag begins');
+  assert.equal(store.getState().edit.selectedId, 'a');
+  assert.deepEqual(store.getSelection()!.box, { x0: 4, z0: 4, x1: 6, z1: 5 });
+  // small moves that snap to the same spot tell nobody
+  const before = heard();
+  store.pointerMove({ x: 4.7, z: 4.55 });
+  assert.deepEqual(heard(), before);
+  store.pointerMove({ x: 5.2, z: 6.1 });
+  assert.equal(heard().stage, before.stage + 1, 'the stage redraws');
+  assert.equal(heard().panel, before.panel, 'the panel has nothing new to show');
+  assert.deepEqual(store.getDrag(), { id: 'a', x: 4.5, z: 5.5 });
+  assert.deepEqual(store.getSelection(), { prop: { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 }, box: { x0: 4.5, z0: 5.5, x1: 6.5, z1: 6.5 }, ok: true, dragging: true });
+  assert.equal(props(store)[0].x, 4, 'not moved until it is let go');
+  store.pointerUp();
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 });
+  assert.equal(saved.length, 1);
+  assert.equal(store.getDrag(), null);
+  // onto the other desk: shown as impossible, and let go there it returns
+  store.pointerDown({ x: 5, z: 6 });
+  store.pointerMove({ x: 8, z: 4.5 });
+  assert.equal(store.getSelection()!.ok, false);
+  store.pointerUp();
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 });
+  assert.equal(saved.length, 1);
+  assert.match(store.getState().edit.message, /원래 자리/);
+  // a drag that is cut off (the input was cancelled) moves nothing
+  store.pointerDown({ x: 5, z: 6 });
+  store.pointerMove({ x: 5, z: 8.5 });
+  assert.deepEqual(store.getDrag(), { id: 'a', x: 4.5, z: 8 });
+  store.pointerCancel();
+  assert.equal(store.getDrag(), null);
+  assert.equal(store.getSelection()!.dragging, false);
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 });
+  assert.equal(saved.length, 1);
+  // a press and release without moving is a pick, not an edit
+  store.pointerDown({ x: 9, z: 4.5 });
+  store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'b');
+  assert.equal(saved.length, 1);
+  // pressing bare floor lets go of the pick
+  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), false);
+  assert.equal(store.getState().edit.selectedId, null);
+});
+
+test('the picked piece: turn, recolour, one more, remove — each one step that undo takes back', () => {
+  const { store, saved } = open({ layout: { ...empty, props: [{ id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 }, { id: 'b', kind: 'plant', x: 9, z: 4, rot: 0 }, { id: 'c', kind: 'desk', x: 4.5, z: 3, rot: 0 }] }, mySeat: null });
+  store.setOn(true);
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerUp();
+  // turning onto the desk behind is refused
+  store.rotate();
+  assert.equal(props(store)[0].rot, 0);
+  assert.match(store.getState().edit.message, /겹쳐요/);
+  assert.equal(saved.length, 0);
+  // moved clear, it turns about its middle
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerMove({ x: 5, z: 7.5 }); store.pointerUp();
+  store.rotate();
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 6.5, rot: 1 });
+  store.pickTint('#55597a');
+  assert.equal(props(store)[0].tint, '#55597a');
+  store.pickTint('#55597a');
+  assert.equal(saved.length, 3, 'the same colour again is no edit');
+  // one more: the same piece, turned and coloured the same, ready to place
+  store.duplicateSelected();
+  assert.deepEqual([store.getState().edit.place, store.getState().edit.rot, store.getState().edit.tint], ['desk', 1, '#55597a']);
+  store.pointerDown({ x: 12.5, z: 5 });
+  assert.deepEqual(props(store).at(-1), { id: 'p-1', kind: 'desk', x: 12, z: 4, rot: 1, tint: '#55597a' });
+  store.cancel();
+  // an upright piece does not turn
+  store.pointerDown({ x: 9.5, z: 4.5 }); store.pointerUp();
+  store.rotate();
+  assert.match(store.getState().edit.message, /돌릴 수 없어요/);
+  // remove, undo, redo
+  store.removeSelected();
+  assert.deepEqual(props(store).map((prop) => prop.id), ['a', 'c', 'p-1']);
+  assert.equal(store.getState().edit.selectedId, null);
+  store.undo();
+  assert.deepEqual(props(store).map((prop) => prop.id), ['a', 'b', 'c', 'p-1']);
+  assert.equal(store.getState().canRedo, true);
+  store.redo();
+  assert.deepEqual(props(store).map((prop) => prop.id), ['a', 'c', 'p-1']);
+  assert.equal(store.getState().canRedo, false);
+  // every undo and redo is saved too: the file always holds what is on the screen
+  assert.equal(saved.at(-1), store.getState().deco);
+  assert.equal(saved.length, 7);
+});
+
+test('Esc puts down what is being placed, then the pick; with nothing to drop it is left to others', () => {
+  const { store } = open({ layout: { ...empty, props: [{ id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 }] }, mySeat: null });
+  assert.equal(store.cancel(), false, 'not decorating');
+  store.setOn(true);
+  store.choose('sofa');
+  assert.equal(store.cancel(), true);
+  assert.equal(store.getState().edit.place, '');
+  store.pointerDown({ x: 5, z: 4.5 }); store.pointerUp();
+  assert.equal(store.cancel(), true);
+  assert.equal(store.getState().edit.selectedId, null);
+  assert.equal(store.cancel(), false);
+});
+
+test('room colours: a swatch is one step; dragging in the colour window shows at once and is saved once', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.setRoomColor(0, 'floor', '#4b5d7a');
+  assert.equal(store.getState().deco.layout.rooms[0].floor, '#4b5d7a');
+  assert.equal(saved.length, 1);
+  store.setRoomColor(0, 'floor', '#4b5d7a');
+  assert.equal(saved.length, 1, 'the same colour is no edit');
+  // the colour window: many values while dragging, then closed
+  for (const hex of ['#101010', '#202020', '#303030']) store.setRoomColor(0, 'wall', hex, true);
+  assert.equal(store.getState().deco.layout.rooms[0].wall, '#303030', 'shown as it goes');
+  assert.equal(saved.length, 1, 'not saved while dragging');
+  store.setRoomColor(0, 'wall', '#303030');
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].layout.rooms[0].wall, '#303030');
+  // one undo takes the whole drag back
+  store.undo();
+  assert.equal(store.getState().deco.layout.rooms[0].wall, '#cfc8ba');
+  assert.equal(store.getState().deco.layout.rooms[0].floor, '#4b5d7a');
+  // a swatch pressed while the window is still open is a step of its own: two undos, not one
+  store.setRoomColor(0, 'wall', '#111111', true);
+  store.setRoomColor(0, 'floor', '#c9a27a');
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#111111', '#c9a27a']);
+  assert.equal(saved.at(-1), store.getState().deco);
+  store.undo();
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#111111', '#4b5d7a']);
+  store.undo();
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#cfc8ba', '#4b5d7a']);
+  // a drag left open is saved by whatever comes next (here: leaving the mode)
+  store.setRoomColor(0, 'wall', '#505050', true);
+  const count = saved.length;
+  store.setOn(false);
+  assert.equal(saved.length, count + 1);
+  assert.equal(saved.at(-1)!.layout.rooms[0].wall, '#505050');
+});
+
+test('my seat is a chair I picked; removing it leaves me without one', () => {
+  const { store, saved } = open(officeDefaultDeco());
+  assert.equal(store.getState().deco.mySeat, DEFAULT_OFFICE_MY_SEAT);
+  store.setOn(true);
+  // a desk cannot be my seat
+  store.pointerDown({ x: 3, z: 4.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'p-6');
+  store.makeMine();
+  assert.equal(store.getState().deco.mySeat, DEFAULT_OFFICE_MY_SEAT);
+  assert.equal(saved.length, 0);
+  // another chair can
+  store.pointerDown({ x: 3, z: 3.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'p-12');
+  store.makeMine();
+  assert.equal(store.getState().deco.mySeat, 'p-12');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].layout, DEFAULT_OFFICE_LAYOUT, 'the layout itself is the same');
+  store.removeSelected();
+  assert.equal(store.getState().deco.mySeat, null);
+  store.undo();
+  assert.equal(store.getState().deco.mySeat, 'p-12');
+});
+
+test('back to the first layout: furniture, colours and my seat as the code has them — and undo brings mine back', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.reset();
+  assert.equal(store.getState().deco.layout, DEFAULT_OFFICE_LAYOUT);
+  assert.equal(store.getState().deco.mySeat, DEFAULT_OFFICE_MY_SEAT);
+  assert.equal(saved.length, 1);
+  // already the first layout: nothing to remember, nothing to save
+  store.reset();
+  assert.equal(saved.length, 1);
+  store.undo();
+  assert.equal(store.getState().deco.layout, empty);
+  assert.equal(store.getState().canUndo, false);
+  // a layout read later replaces everything and forgets the history; it is not saved back
+  store.replace(officeDefaultDeco());
+  assert.equal(store.getState().deco.layout, DEFAULT_OFFICE_LAYOUT);
+  assert.deepEqual([store.getState().canUndo, store.getState().canRedo], [false, false]);
+  assert.equal(saved.length, 2);
+});
+
+test('the value the panel reads is a new object exactly when something it shows changed', () => {
+  const { store, heard } = open();
+  const first = store.getState();
+  assert.equal(store.getState(), first);
+  store.setOn(true);
+  const second = store.getState();
+  assert.notEqual(second, first);
+  // pointing at the floor changes the picture on the stage, not the panel
+  store.choose('desk');
+  const third = store.getState(), before = heard();
+  store.pointerMove({ x: 5, z: 5 });
+  store.pointerMove({ x: 9, z: 5 });
+  store.pointerMove(null);
+  assert.equal(store.getState(), third);
+  assert.equal(heard().panel, before.panel);
+  assert.equal(heard().stage, before.stage + 3);
+  // someone who stopped listening hears no more
+  let late = 0;
+  const off = store.subscribe(() => { late += 1; });
+  off();
+  store.choose('');
+  assert.equal(late, 0);
+});

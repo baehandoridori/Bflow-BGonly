@@ -66,6 +66,17 @@ export function canAccessOffice(
   return typeof user?.id === 'string' && user.id.length > 0 && typeof user.name === 'string' && trialUserIds.includes(user.id);
 }
 
+/**
+ * 사무실 꾸미기(가구 놓기, 방 색 바꾸기). 3단계에 관리자와 '꾸미기 담당' 명단으로 넓히기 전까지는 한솔 계정만 참이다.
+ * 2단계의 시험 계정은 사무실에 들어오지만 꾸미지는 못한다. 꾸미기를 여는 조건은 이 함수 하나로 모은다.
+ */
+export function canEditOffice(
+  user: PlaygroundIdentity,
+  previewMode = isExplicitPlaygroundPreviewMode(),
+): boolean {
+  return canAccessPlayground(user, previewMode);
+}
+
 const KNOWN_VIEWS = new Set<ViewMode>([
   'dashboard', 'episode', 'scenes', 'assignee', 'team', 'calendar', 'schedule', 'vacation',
   'compositing', 'compositing-revisions', 'retake-hub', 'character-board', 'background-library', 'bae-gyeong', 'office', 'playground', 'settings',

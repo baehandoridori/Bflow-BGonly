@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DataTexture, LinearSRGBColorSpace, NearestFilter, NoColorSpace, RepeatWrapping } from 'three';
 import type { BufferGeometry, Material, Mesh, Object3D, Texture } from 'three';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeProp } from '../src/shared/officeLayout.ts';
+import { OFFICE_SEAT_SET, officePlaceShape } from '../src/features/office/domain/officeDeco.ts';
+import { OFFICE_FURNITURE_KINDS } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
@@ -52,7 +55,9 @@ test('colours go in exactly as written: no conversion on the way in, none on the
   assert.equal('#' + hex2(css.r) + hex2(css.g) + hex2(css.b), '#0f1117');
   assert.equal(OFFICE_OUTPUT_COLOR_SPACE, LinearSRGBColorSpace);
   // every colour in the office's render code is made by officeColor, and no texture is tagged with a colour space
-  for (const file of ['OfficeScene.ts', 'OfficeStage.ts']) {
+  const renderFiles = readdirSync(new URL('../src/features/office/render/', import.meta.url)).filter((file) => file !== 'officeColor.ts');
+  for (const file of ['OfficeScene.ts', 'OfficeStage.ts', 'officeFurnitureMesh.ts', 'officeTexture.ts']) assert.ok(renderFiles.includes(file), file);
+  for (const file of renderFiles) {
     const source = readFileSync(new URL(`../src/features/office/render/${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(source, /new Color\(|\.colorSpace\s*=|SRGBColorSpace/, file);
     assert.doesNotMatch(source, /color:\s*(0x|'#|")/, `${file}: a bare colour on a material would be converted`);
@@ -105,8 +110,9 @@ test('the first room: floor, walls on three sides, two openings with sun, three 
   let worldMeshes = 0, sharpMeshes = 0;
   scene.world.traverse((object) => { if ((object as Mesh).isMesh) worldMeshes += 1; });
   scene.sharp.traverse((object) => { if ((object as Mesh).isMesh) sharpMeshes += 1; });
-  // base + floor + 3 walls (no south wall) + 2 openings and their sun patches + 3 board frames and holes + the destination mark
-  assert.equal(worldMeshes, 1 + 1 + 3 + 4 + 6 + 1);
+  // base + floor + the decorating grid over it + 3 walls (no south wall) + 2 openings and their sun patches + 3 board frames and holes
+  // + the destination mark + the decorating highlight
+  assert.equal(worldMeshes, 1 + 1 + 1 + 3 + 4 + 6 + 1 + 1);
   assert.equal(sharpMeshes, 6, 'a rim and a picture per board');
   assert.equal(painted.length, 3, 'whiteboard, notice board, calendar');
   // the punched hole and the sharp picture share one shape, so they cannot drift apart
@@ -144,9 +150,11 @@ test('rebuilding the room disposes the old room and keeps the people', () => {
   painted.length = 0;
   const scene = new OfficeScene(painter);
   const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  // what the scene itself holds whatever the room is (the destination mark, the decorating highlight)
+  const fixed = resources(scene);
   scene.setRoom(grid, DEFAULT_OFFICE_LAYOUT);
   const person = scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTE));
-  const shared = new Set<unknown>([person.mesh.geometry, person.mesh.material, person.shadow.geometry, person.shadow.material, ...Object.values(person.textures)]);
+  const shared = new Set<unknown>([person.mesh.geometry, person.mesh.material, person.shadow.geometry, person.shadow.material, ...Object.values(person.textures), ...fixed]);
   const firstRoom = [...resources(scene)].filter((thing) => !shared.has(thing) && (thing as Material).type !== 'ShaderMaterial' && (thing as BufferGeometry).type !== 'RingGeometry'
     && !(thing as Material & { opacity?: number }).transparent);
   const seen = watch(firstRoom);
@@ -198,5 +206,137 @@ test('the destination mark shows, fades over about half a second, and hides; wit
   assert.equal(material.opacity, 1, 'steady, then gone');
   assert.equal(scene.stepMark(0.4, true), false);
   assert.equal(mark.visible, false);
+  scene.dispose();
+});
+
+/** The meshes under the world right now, the ones that are drawn. */
+function meshes(scene: OfficeScene): Mesh[] {
+  const found: Mesh[] = [];
+  scene.world.traverse((object) => { if ((object as Mesh).isMesh) found.push(object as Mesh); });
+  return found;
+}
+
+test('furniture: every kind is drawn, an unknown one is skipped, and rebuilding the list makes nothing new', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const bare = meshes(scene).length;
+  let before = bare;
+  for (const [index, kind] of OFFICE_FURNITURE_KINDS.entries()) {
+    scene.setProps([{ id: `p-${index}`, kind, x: 4, z: 4, rot: 0 }]);
+    const drawn = meshes(scene).length - bare;
+    assert.ok(drawn >= 1, `${kind} draws something (${drawn})`);
+    before = drawn;
+  }
+  assert.ok(before >= 1);
+  scene.setProps([{ id: 'x', kind: 'hammock', x: 4, z: 4, rot: 0 }]);
+  assert.equal(meshes(scene).length, bare, 'an unknown kind draws nothing');
+  // the first layout: twenty pieces
+  scene.setProps(DEFAULT_OFFICE_LAYOUT.props);
+  const full = meshes(scene).length;
+  assert.ok(full - bare >= 20 * 1 && full - bare < 400, `${full - bare} meshes of furniture`);
+  // the same list again: the same count, and not one new geometry, material or texture (the kit hands the old ones out)
+  const held = resources(scene);
+  scene.setProps([...DEFAULT_OFFICE_LAYOUT.props]);
+  assert.equal(meshes(scene).length, full);
+  const again = resources(scene);
+  assert.equal(again.size, held.size);
+  for (const thing of again) assert.ok(held.has(thing));
+  // rebuilding the room (a colour change) leaves the furniture standing
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  assert.equal(meshes(scene).length, full);
+  // an empty list takes it all away; leaving disposes everything that was ever made for it
+  const seen = watch(resources(scene));
+  scene.setProps([]);
+  assert.equal(meshes(scene).length, bare);
+  scene.dispose();
+  assert.equal(seen.disposed, seen.total);
+  scene.setProps(DEFAULT_OFFICE_LAYOUT.props);
+  assert.equal(meshes(scene).length, 0, 'nothing is built after leaving');
+});
+
+test('a piece sits at the middle of the cells it takes, turned a quarter at a time; an upright picture is never turned', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const groupOf = (prop: OfficeProp) => {
+    const known = new Set(scene.world.children.flatMap((child) => child.children));
+    const upright = new Set(scene.actors.children.flatMap((child) => child.children));
+    scene.setProps([prop]);
+    const added = [...scene.world.children.flatMap((child) => child.children), ...scene.actors.children.flatMap((child) => child.children)].filter((child) => !known.has(child) && !upright.has(child));
+    assert.equal(added.length, 1, prop.kind);
+    return added[0];
+  };
+  const desk = groupOf({ id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 });
+  assert.deepEqual([desk.position.x, desk.position.z, desk.rotation.y], [5, 4.5, 0]);
+  const turned = groupOf({ id: 'a', kind: 'desk', x: 4, z: 4, rot: 1 });
+  assert.deepEqual([turned.position.x, turned.position.z], [4.5, 5]);
+  assert.ok(Math.abs(turned.rotation.y - Math.PI / 2) < 1e-9);
+  const plant = groupOf({ id: 'a', kind: 'plant', x: 4, z: 4, rot: 3 });
+  assert.deepEqual([plant.position.x, plant.position.z, plant.rotation.y], [4.5, 4.5, 0]);
+  // dragging moves that one group and builds nothing
+  scene.setProps([{ id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 }, { id: 'b', kind: 'chair', x: 8, z: 4, rot: 0 }]);
+  const count = meshes(scene).length;
+  scene.movePropTo('a', 7.5, 6);
+  scene.movePropTo('nobody', 1, 1);
+  assert.equal(meshes(scene).length, count);
+  const moved = scene.world.children.flatMap((child) => child.children).filter((child) => child.position.x === 7.5 && child.position.z === 6);
+  assert.equal(moved.length, 1);
+  scene.dispose();
+});
+
+test('decorating overlays: the grid over the floor, the preview of what is being placed, and the square that turns red', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const visible = () => meshes(scene).filter((mesh) => { let on = true; for (let node: Object3D | null = mesh; node; node = node.parent) on = on && node.visible; return on; }).length;
+  const idle = visible();
+  // the grid: one more thing drawn, and it stays on when the room is rebuilt
+  scene.setGridVisible(true);
+  assert.equal(visible(), idle + 1);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  assert.equal(visible(), idle + 1);
+  scene.setGridVisible(false);
+  assert.equal(visible(), idle);
+  // the preview: built once, hidden until it has a spot, moved without rebuilding
+  const set = officePlaceShape(OFFICE_SEAT_SET, 0)!;
+  scene.setGhost(set.parts);
+  assert.equal(visible(), idle, 'no spot yet');
+  scene.placeGhost({ x: 4, z: 4 });
+  const shown = visible();
+  assert.ok(shown > idle + 4, 'a desk and a chair');
+  scene.placeGhost({ x: 6.5, z: 2 });
+  assert.equal(visible(), shown);
+  scene.placeGhost(null);
+  assert.equal(visible(), idle);
+  scene.setGhost(null);
+  scene.placeGhost({ x: 4, z: 4 });
+  assert.equal(visible(), idle, 'nothing to show');
+  // the square: over the box given, the accent colour where the piece may go and red where it may not
+  const colourOf = () => {
+    const mesh = meshes(scene).find((item) => item.visible && item.renderOrder === 5)!;
+    const colour = (mesh.material as unknown as { color: { r: number; g: number; b: number } }).color;
+    return { hex: '#' + hex2(colour.r) + hex2(colour.g) + hex2(colour.b), at: [mesh.position.x, mesh.position.z], size: [mesh.scale.x, mesh.scale.y] };
+  };
+  scene.setHighlight({ x0: 4, z0: 4, x1: 6, z1: 6 }, true);
+  assert.deepEqual(colourOf(), { hex: '#a29bfe', at: [5, 5], size: [2, 2] });
+  scene.setHighlight({ x0: 4.5, z0: 4, x1: 6.5, z1: 5 }, false);
+  assert.deepEqual(colourOf(), { hex: '#e0675a', at: [5.5, 4.5], size: [2, 1] });
+  assert.equal(visible(), idle + 1);
+  scene.setHighlight(null);
+  assert.equal(visible(), idle);
+  const seen = watch(resources(scene));
+  scene.dispose();
+  assert.equal(seen.disposed, seen.total);
+});
+
+test('seated: the body is lowered onto the chair and the shadow under the feet is hidden', () => {
+  const scene = new OfficeScene(painter);
+  const person = scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTE));
+  const walker = createOfficeWalker({ x: 9, z: 6.5, dir: 'U' });
+  scene.placePerson(person, walker, true);
+  assert.deepEqual(person.mesh.position.toArray(), [9, -0.2, 6.5]);
+  assert.equal(person.shadow.visible, false);
+  assert.equal(person.frame, 'U0');
+  scene.placePerson(person, walker);
+  assert.deepEqual(person.mesh.position.toArray(), [9, 0, 6.5]);
+  assert.equal(person.shadow.visible, true);
   scene.dispose();
 });

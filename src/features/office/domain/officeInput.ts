@@ -35,7 +35,29 @@ export function isOfficeShortcutChord(event: { ctrlKey?: boolean; metaKey?: bool
   return !!(event.ctrlKey || event.metaKey || event.altKey);
 }
 
-type FocusLike = { tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
+/** 내 자리(의자의 가운데)에서 이만큼 안에 서 있으면 F 로 앉을 수 있다(칸). */
+export const OFFICE_SEAT_REACH = 1.35;
+
+/** 꾸미기 모드에서 받는 키. */
+export type OfficeEditKey = 'undo' | 'redo' | 'rotate' | 'remove' | 'cancel';
+
+/**
+ * 꾸미기 모드의 키: Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, R 돌리기, Delete·Backspace 지우기, Esc 그만두기.
+ * 그 밖의 Ctrl·Alt 조합(Ctrl+R 새로 고침 등)은 받지 않는다. 키의 위치(event.code)로 읽는다.
+ */
+export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeEditKey | null {
+  const ctrl = !!(event.ctrlKey || event.metaKey);
+  if (event.altKey) return null;
+  if (ctrl) {
+    if (event.code === 'KeyZ') return event.shiftKey ? 'redo' : 'undo';
+    return event.code === 'KeyY' && !event.shiftKey ? 'redo' : null;
+  }
+  if (event.code === 'KeyR') return 'rotate';
+  if (event.code === 'Delete' || event.code === 'Backspace') return 'remove';
+  return event.code === 'Escape' ? 'cancel' : null;
+}
+
+type FocusLike ={ tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
 
 /** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭). */
 const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"]';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_OFFICE_LAYOUT, OFFICE_MAX_EXTENT, OFFICE_TEXEL, parseOfficeLayout } from '../src/shared/officeLayout.ts';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_EXTENT, OFFICE_TEXEL, parseOfficeLayout } from '../src/shared/officeLayout.ts';
 
 const clone = () => JSON.parse(JSON.stringify(DEFAULT_OFFICE_LAYOUT)) as Record<string, any>;
 
@@ -8,7 +8,10 @@ test('the first layout is the taster\'s one room, and it survives a save and a l
   assert.equal(OFFICE_TEXEL, 32);
   assert.equal(DEFAULT_OFFICE_LAYOUT.rooms.length, 1);
   assert.deepEqual(DEFAULT_OFFICE_LAYOUT.rooms[0].rects, [{ x: 0, z: 0, w: 16, d: 11 }]);
-  assert.deepEqual(DEFAULT_OFFICE_LAYOUT.props, []);
+  // the taster's first furniture: twenty pieces with ids of their own, and the chair that starts as 'my seat' among them
+  assert.equal(DEFAULT_OFFICE_LAYOUT.props.length, 20);
+  assert.equal(new Set(DEFAULT_OFFICE_LAYOUT.props.map((prop) => prop.id)).size, 20);
+  assert.deepEqual(DEFAULT_OFFICE_LAYOUT.props.find((prop) => prop.id === DEFAULT_OFFICE_MY_SEAT), { id: 'p-17', kind: 'chair', x: 8.5, z: 6, rot: 0 });
   assert.deepEqual(parseOfficeLayout(clone()), DEFAULT_OFFICE_LAYOUT);
 });
 
@@ -21,7 +24,7 @@ test('the shape holds several rooms made of several rectangles, things on walls,
   assert.ok(parsed);
   assert.equal(parsed.rooms[1].rects.length, 2);
   assert.equal(parsed.wallItems.at(-1)?.kind, 'door');
-  assert.deepEqual(parsed.props[1], { id: 'plant-1', kind: 'plant', x: 1.5, z: 1.5, rot: 0, tint: '#5d7a63' });
+  assert.deepEqual(parsed.props.at(-1), { id: 'plant-1', kind: 'plant', x: 1.5, z: 1.5, rot: 0, tint: '#5d7a63' });
 });
 
 test('a file is read like somebody else\'s data: anything off is refused whole, unknown keys are dropped', () => {

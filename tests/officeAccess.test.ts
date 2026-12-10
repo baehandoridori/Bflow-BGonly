@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { canAccessOffice, resolveAllowedView } from '../src/features/playground/featureFlag.ts';
+import { canAccessOffice, canEditOffice, resolveAllowedView } from '../src/features/playground/featureFlag.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 
 // 사무실 대시보드(설계 5.1): 만드는 동안 메뉴와 화면은 한솔 계정(과 시험 계정 목록)에게만 보인다. 기존 대시보드는 그대로다.
 const hansol = { id: 'fcc4b438-2696-4e88-a03f-d6f34e73e08f', name: '배한솔' };
@@ -62,4 +64,37 @@ test('the old dashboard menu and screen stay as they were (nothing changes for t
   for (const user of [hansol, ...others]) assert.equal(resolveAllowedView('dashboard', user as never, false), 'dashboard');
   // an unknown or stale view still falls back to the dashboard, not to the office
   assert.equal(resolveAllowedView('office-old', hansol, false), 'dashboard');
+});
+
+test('decorating is one account\'s: nobody else gets the button, and the store would not open for them either', () => {
+  assert.equal(canEditOffice(hansol, false), true);
+  assert.equal(canEditOffice(previewHansol, true), true, 'the preview\'s 배한솔 too');
+  assert.equal(canEditOffice(previewHansol, false), false);
+  for (const user of others) assert.equal(canEditOffice(user as never, false), false, JSON.stringify(user));
+  // an account on the trial list walks in the office but does not decorate (the list is for phase 2's testers)
+  const tester = { id: 'a2a5b1c0-0000-4000-8000-000000000001', name: '다른 팀원' };
+  assert.equal(canAccessOffice(tester, false, [tester.id]), true);
+  assert.equal(canEditOffice(tester, false), false);
+  const flag = readFileSync(new URL('../src/features/playground/featureFlag.ts', import.meta.url), 'utf8');
+  assert.match(flag, /export function canEditOffice\([\s\S]*?\): boolean \{\r?\n\s*return canAccessPlayground\(user, previewMode\);\r?\n\}/, 'no trial list in it');
+  // the screen: the button and the panel are rendered only under that one value, and the same value is what the store is made with
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /const canEdit = canEditOffice\(currentUser\);/);
+  assert.match(view, /new OfficeDecoStore\(\{ initial: loaded\.deco, canEdit, onCommit \}\)/);
+  const buttons = view.match(/<button[^>]*className="office-deco-toggle"/g) ?? [];
+  assert.equal(buttons.length, 1);
+  assert.match(view, /\{canEdit && store && problem === 'none' && \(\r?\n\s*<button type="button" className="office-deco-toggle"/);
+  assert.match(view, /\{canEdit && store && editing && <OfficeDecoPanel /);
+  assert.equal((view.match(/<OfficeDecoPanel /g) ?? []).length, 1);
+  // nothing else in the office's own files turns decorating on
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(stage + panel, /setOn\(/);
+  assert.equal((view.match(/setOn\(/g) ?? []).length, 1);
+  // and even if something called it: a store made for an account that may not decorate stays closed
+  const store = new OfficeDecoStore({ initial: { layout: DEFAULT_OFFICE_LAYOUT, mySeat: null }, canEdit: canEditOffice(others[0] as never, false) });
+  store.setOn(true);
+  assert.equal(store.getState().edit.on, false);
+  store.setRoomColor(0, 'floor', '#4b5d7a');
+  assert.equal(store.getState().deco.layout, DEFAULT_OFFICE_LAYOUT);
 });

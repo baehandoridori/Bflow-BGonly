@@ -9,16 +9,22 @@
  * 물체를 더하는 법: world 나 sharp(또는 사람·던진 물건을 담는 actors)에 add 하고, 새로 만든 geometry·material·texture 는
  * own() 에 맡긴다. 방과 함께 다시 지어야 하는 것은 setRoom 안에서 만든다.
  * DOM 을 쓰지 않아 node 테스트가 그대로 가져온다. 보드 그림(캔버스)은 밖에서 만들어 준다(paintBoard).
+ *
+ * 가구: setProps 가 목록을 통째로 다시 짓는다(모양·재질은 OfficeFurnitureKit 이 기억해 두고 돌려 쓴다). 길을 막는 가구는
+ * world 에, 세워 둔 그림(화분)은 사람과 같은 actors 에 들어간다. 꾸미기 모드의 격자·놓일 자리 미리 보기(ghost)·표시 네모
+ * (highlight)도 여기서 쥔다.
  */
 import {
-  BoxGeometry, BufferGeometry, CircleGeometry, DataTexture, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NearestFilter,
-  NoBlending, PlaneGeometry, RepeatWrapping, RingGeometry, Scene, ShaderMaterial, Vector2,
+  BoxGeometry, BufferGeometry, CircleGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
+  RingGeometry, Scene, ShaderMaterial,
 } from 'three';
-import type { Material, Texture } from 'three';
+import type { DataTexture, Material, Texture } from 'three';
 import { OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
-import type { OfficeLayout, OfficeWallItem } from '../../../shared/officeLayout.ts';
+import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../../../shared/officeLayout.ts';
+import { officeFurniture } from '../domain/officeFurniture.ts';
+import { officeGridPixels } from '../domain/officeFurnitureArt.ts';
 import { officeRoomAt } from '../domain/officeGrid.ts';
-import type { OfficeGrid } from '../domain/officeGrid.ts';
+import type { OfficeGrid, OfficeSolid } from '../domain/officeGrid.ts';
 import { officeWalkerFrame } from '../domain/officeMove.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
@@ -26,6 +32,10 @@ import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWal
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
+import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
+import { officePixelTexture, officeSpriteMaterial } from './officeTexture.ts';
+
+export { officePixelTexture };
 
 export interface OfficeDisposable { dispose(): void }
 
@@ -42,37 +52,17 @@ export interface OfficePerson {
 }
 
 const WALL_THICKNESS = 0.3;
+/** 꾸미기 격자의 높이. 햇빛 조각(0.008)과 러그(0.011~)보다 위다. */
+const GRID_Y = 0.026;
+/** 앉은 사람을 낮추는 높이(칸). */
+const SEATED_DROP = -0.2;
 const BOARD_FRAME = '#8a8c9a';
 const MARK_SECONDS = 0.6;
 
-/** 도트 그림판(위에서 아래로 적힌 줄)을 텍스처로 바꾼다. 가장 가까운 점 방식으로만 읽는다. */
-export function officePixelTexture(px: OfficePixels, repeat = false): DataTexture {
-  const { w, h } = px, row = w * 4, rows = new Uint8Array(w * h * 4);
-  // DataTexture 는 아래 줄부터 읽으므로 줄 순서를 뒤집어 담는다.
-  for (let y = 0; y < h; y++) rows.set(px.data.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
-  const texture = new DataTexture(rows, w, h);
-  texture.magFilter = NearestFilter; texture.minFilter = NearestFilter; texture.generateMipmaps = false;
-  if (repeat) { texture.wrapS = RepeatWrapping; texture.wrapT = RepeatWrapping; }
-  texture.needsUpdate = true;
-  return texture;
-}
-
-// 도트 스프라이트: 화면을 향해 세우되, 가려짐은 '발밑에 똑바로 선 판'처럼 계산한다(그냥 세우면 뒤에 있는 의자 등받이가
-// 사람을 가린다). rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
-const SPRITE_VERTEX = [
-  'uniform vec2 size; uniform float stretch; uniform float rot; varying vec2 vUv;',
-  'void main() {',
-  '  vUv = uv;',
-  '  vec2 q = vec2(position.x * size.x, (position.y - 0.5) * size.y);',
-  '  float c = cos(rot), s = sin(rot);',
-  '  q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) + vec2(0.0, 0.5 * size.y);',
-  '  vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
-  '  vec4 bb = projectionMatrix * (a + vec4(q, 0.0, 0.0));',
-  '  vec4 up = projectionMatrix * viewMatrix * modelMatrix * vec4(q.x, q.y * stretch, 0.0, 1.0);',
-  '  gl_Position = vec4(bb.xy, up.z / up.w * bb.w, bb.w);',
-  '}',
-].join('\n');
-const SPRITE_FRAGMENT = 'uniform sampler2D map; varying vec2 vUv;\nvoid main() { vec4 c = texture2D(map, vUv); if (c.a < 0.5) discard; gl_FragColor = c; }';
+/** 놓을 수 있는 자리의 표시색과 놓을 수 없는 자리의 표시색. */
+const HIGHLIGHT_OK = '#a29bfe', HIGHLIGHT_BAD = '#e0675a';
+/** 놓으려는 것(미리 보기)을 바닥에서 살짝 띄우는 높이. */
+const GHOST_LIFT = 0.02;
 
 export class OfficeScene {
   /** 낮은 해상도로 그리는 도트 세계. */
@@ -96,6 +86,18 @@ export class OfficeScene {
   private readonly mark: Mesh;
   private readonly markMaterial: MeshBasicMaterial;
   private markLeft = 0;
+  private readonly kit: OfficeFurnitureKit;
+  /** 길을 막는 가구와 러그. */
+  private readonly propWorld = new Group();
+  /** 세워 둔 그림인 가구(화분). 사람과 같은 방식으로 가려진다. */
+  private readonly propActors = new Group();
+  private readonly propGroups = new Map<string, Group>();
+  /** 놓으려는 것의 미리 보기. */
+  private readonly ghost = new Group();
+  private readonly highlight: Mesh;
+  private readonly highlightMaterial: MeshBasicMaterial;
+  private gridMesh: Mesh | null = null;
+  private gridOn = false;
   private disposed = false;
 
   constructor(paintBoard: OfficeBoardPainter) {
@@ -117,6 +119,18 @@ export class OfficeScene {
     this.mark = new Mesh(this.own(new RingGeometry(0.26, 0.4, 4, 1, Math.PI / 4)), this.markMaterial);
     this.mark.rotation.x = -Math.PI / 2; this.mark.visible = false;
     this.world.add(this.mark);
+    this.kit = new OfficeFurnitureKit({
+      own: (thing) => this.own(thing), spriteGeometry: this.spriteGeometry, shadowGeometry: this.shadowGeometry,
+      shadowMaterial: this.shadowMaterial, stretch: this.stretch,
+    });
+    this.ghost.visible = false;
+    this.world.add(this.propWorld, this.ghost);
+    this.actors.add(this.propActors);
+    // 꾸미기 모드에서 고른 가구·놓일 자리를 덮는 반투명한 네모. 늘 맨 위에 보인다.
+    this.highlightMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.38, depthWrite: false, depthTest: false }));
+    this.highlight = new Mesh(this.own(new PlaneGeometry(1, 1)), this.highlightMaterial);
+    this.highlight.rotation.x = -Math.PI / 2; this.highlight.visible = false; this.highlight.renderOrder = 5;
+    this.world.add(this.highlight);
   }
 
   /** 새로 만든 geometry·material·texture 를 맡긴다. dispose() 때 함께 치운다. */
@@ -143,6 +157,7 @@ export class OfficeScene {
       return mesh;
     };
     const x1 = grid.x0 + grid.w, z1 = grid.z0 + grid.d;
+    const gridPositions: number[] = [], gridUvs: number[] = [];
 
     // 바닥 아래의 어두운 받침. 남쪽 가장자리에서 앞면이 보인다.
     const baseSide = paint('#1c1822');
@@ -152,6 +167,7 @@ export class OfficeScene {
     grid.rooms.forEach((room, index) => {
       // 바닥: 이 방의 칸을 줄마다 이어 붙인 네모들. 무늬는 사무실 전체 좌표에 맞춰 깔아서 네모가 나뉘어도 이어진다.
       const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
+      const lines: number[] = [], lineUvs: number[] = [];
       const tile = OFFICE_FLOOR_TILE_CELLS;
       for (let cz = grid.z0; cz < z1; cz++) {
         for (let cx = grid.x0; cx < x1; cx++) {
@@ -164,6 +180,9 @@ export class OfficeScene {
           const north = (1 - cz) / tile, south = -cz / tile;
           uvs.push(cx / tile, north, end / tile, north, cx / tile, south, end / tile, south);
           indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+          // 꾸미기 격자: 같은 네모를 바닥 바로 위에. 무늬 한 장이 한 칸이다.
+          lines.push(cx, GRID_Y, cz, end, GRID_Y, cz, cx, GRID_Y, cz + 1, end, GRID_Y, cz + 1);
+          lineUvs.push(cx, 1 - cz, end, 1 - cz, cx, -cz, end, -cz);
           cx = end - 1;
         }
       }
@@ -174,8 +193,20 @@ export class OfficeScene {
         geometry.setIndex(indices);
         const texture = own(officePixelTexture(officeFloorPixels(room.floor), true));
         this.roomWorld.add(new Mesh(geometry, own(new MeshBasicMaterial({ map: texture }))));
+        gridPositions.push(...lines); gridUvs.push(...lineUvs);
       }
     });
+    if (gridPositions.length) {
+      const geometry = own(new BufferGeometry()), indices: number[] = [];
+      geometry.setAttribute('position', new Float32BufferAttribute(gridPositions, 3));
+      geometry.setAttribute('uv', new Float32BufferAttribute(gridUvs, 2));
+      for (let base = 0; base < gridPositions.length / 3; base += 4) indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      geometry.setIndex(indices);
+      const material = own(new MeshBasicMaterial({ map: own(officePixelTexture(officeGridPixels(), true)), transparent: true, depthWrite: false }));
+      this.gridMesh = new Mesh(geometry, material);
+      this.gridMesh.visible = this.gridOn;
+      this.roomWorld.add(this.gridMesh);
+    }
 
     // 벽: 계산된 벽 구간마다 상자 하나. 남쪽 바깥벽은 세우지 않는다(안이 가려진다 — 낮은 턱은 공간 편집 PR 에서).
     const wallFront = new Map<number, MeshBasicMaterial>();
@@ -245,6 +276,7 @@ export class OfficeScene {
   private clearRoom(): void {
     this.roomWorld.clear();
     this.roomSharp.clear();
+    this.gridMesh = null;
     for (const thing of this.roomOwned) thing.dispose();
     this.roomOwned = [];
   }
@@ -253,10 +285,7 @@ export class OfficeScene {
   addPerson(art: OfficeArt): OfficePerson {
     const frames = buildOfficeFrames(art), textures = {} as Record<OfficeFrameKey, DataTexture>;
     for (const key of OFFICE_FRAME_KEYS) textures[key] = this.own(officePixelTexture(frames[key]));
-    const material = this.own(new ShaderMaterial({
-      uniforms: { map: { value: textures.D0 }, size: { value: new Vector2(1, 1.5) }, stretch: this.stretch, rot: { value: 0 } },
-      vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
-    }));
+    const material = this.own(officeSpriteMaterial(textures.D0, 1, 1.5, this.stretch));
     const mesh = new Mesh(this.spriteGeometry, material);
     mesh.frustumCulled = false;
     const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
@@ -265,15 +294,69 @@ export class OfficeScene {
     return { mesh, shadow, textures, frame: 'D0' };
   }
 
-  /** 사람을 계산된 자리에 놓고, 보는 쪽과 걷는 장면에 맞는 그림으로 바꾼다. */
-  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>): void {
+  /**
+   * 사람을 계산된 자리에 놓고, 보는 쪽과 걷는 장면에 맞는 그림으로 바꾼다.
+   * seated 면 의자에 앉은 모습: 몸을 조금 낮추고 발밑 그림자를 감춘다(앉은 그림은 캐릭터 PR 에서 따로 그린다).
+   */
+  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false): void {
     const frame = officeWalkerFrame(walker) as OfficeFrameKey;
     if (frame !== person.frame) {
       (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
-    person.mesh.position.set(walker.x, 0, walker.z);
+    person.mesh.position.set(walker.x, seated ? SEATED_DROP : 0, walker.z);
     person.shadow.position.set(walker.x, 0.02, walker.z);
+    person.shadow.visible = !seated;
+  }
+
+  /** 가구를 통째로 다시 짓는다. 모르는 종류는 건너뛴다. 바닥 장식(러그)은 나중에 놓은 것이 위로 오게 조금씩 띄운다. */
+  setProps(props: readonly OfficeProp[]): void {
+    this.propWorld.clear();
+    this.propActors.clear();
+    this.propGroups.clear();
+    if (this.disposed) return;
+    let flats = 0;
+    for (const prop of props) {
+      const template = officeFurniture(prop.kind);
+      if (!template) continue;
+      // 띄우는 높이는 격자(GRID_Y)보다 낮게 묶는다: 러그가 아주 많아도 바닥에서 떠 보이지 않는다.
+      const group = buildOfficeProp(this.kit, prop, template.upright ? this.propActors : this.propWorld, template.solid === null ? Math.min(flats++, 20) * 0.0006 : 0);
+      if (group) this.propGroups.set(prop.id, group);
+    }
+  }
+
+  /** 끄는 동안: 가구 하나만 (차지한 네모의 가운데가) 이 자리에 오게 옮긴다. 다시 짓지 않는다. */
+  movePropTo(id: string, centerX: number, centerZ: number): void {
+    this.propGroups.get(id)?.position.set(centerX, 0, centerZ);
+  }
+
+  /** 놓으려는 것의 미리 보기를 짓는다. parts 의 자리는 묶음의 북서쪽 모서리가 (0, 0) 이다. null 이면 치운다. */
+  setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>> | null): void {
+    this.ghost.clear();
+    this.ghost.visible = false;
+    if (this.disposed || !parts) return;
+    for (const part of parts) buildOfficeProp(this.kit, part, this.ghost, GHOST_LIFT);
+  }
+
+  /** 미리 보기를 묶음의 북서쪽 모서리가 이 자리에 오게 놓는다. null 이면 감춘다. */
+  placeGhost(origin: { x: number; z: number } | null): void {
+    this.ghost.visible = !!origin && this.ghost.children.length > 0;
+    if (origin) this.ghost.position.set(origin.x, 0, origin.z);
+  }
+
+  /** 고른 가구나 놓일 자리를 덮는 네모. ok 가 아니면 빨갛게(놓을 수 없는 자리). null 이면 감춘다. */
+  setHighlight(box: OfficeSolid | null, ok = true): void {
+    this.highlight.visible = !!box && !this.disposed;
+    if (!box) return;
+    this.highlight.scale.set(box.x1 - box.x0, box.z1 - box.z0, 1);
+    this.highlight.position.set((box.x0 + box.x1) / 2, 0.04, (box.z0 + box.z1) / 2);
+    this.highlightMaterial.color.copy(officeColor(ok ? HIGHLIGHT_OK : HIGHLIGHT_BAD));
+  }
+
+  /** 꾸미기 격자를 보이거나 감춘다. 방을 다시 지어도 그대로 간다. */
+  setGridVisible(on: boolean): void {
+    this.gridOn = on;
+    if (this.gridMesh) this.gridMesh.visible = on;
   }
 
   /** 갈 곳 표시를 띄운다. */
@@ -297,6 +380,10 @@ export class OfficeScene {
     if (this.disposed) return;
     this.disposed = true;
     this.clearRoom();
+    this.propWorld.clear();
+    this.propActors.clear();
+    this.propGroups.clear();
+    this.ghost.clear();
     this.world.clear();
     this.sharp.clear();
     this.actors.clear();
