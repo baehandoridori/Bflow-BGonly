@@ -81,7 +81,8 @@ test('the panel never writes the team\'s board from a run that cannot draw toget
   // a file that cannot be read or does not look like a whiteboard is never replaced by an empty board
   assert.match(panel, /if \(!data\) \{ setSave\('broken'\); return; \}/);
   // the room is the one the rule names (board 1 = the room the app already uses)
-  assert.match(panel, /id=\{officeWhiteboardRoomId\(number\)\}/);
+  assert.match(panel, /id=\{liveWhiteboardRoomId\(officeWhiteboardRoomId\(number\)\)\}/);
+  // a development or preview run joins a room of its own ('-dev') — tests/officeWhiteboardLive.test.ts
 });
 
 test('a new whiteboard takes the lowest free number, so board 1 comes back as board 1', () => {

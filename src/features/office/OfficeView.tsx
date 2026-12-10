@@ -15,6 +15,7 @@
  * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { officeLiveInPreview } from '@/components/widgets/whiteboard/liveRun';
 import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { getEvents, loadBflowEvents } from '@/services/calendarService';
@@ -414,7 +415,7 @@ export default function OfficeView() {
           key={board.id}
           number={board.number}
           title={board.title}
-          mode={officeWhiteboardMode(board.number, isExplicitPlaygroundPreviewMode())}
+          mode={officeWhiteboardMode(board.number, isExplicitPlaygroundPreviewMode() && !officeLiveInPreview())}
           bg={whiteboardBg}
           userId={userId || 'anonymous'}
           userName={currentUser?.name ?? '익명'}

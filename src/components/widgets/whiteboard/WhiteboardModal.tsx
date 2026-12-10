@@ -9,7 +9,9 @@ import { WhiteboardToolbar } from './WhiteboardToolbar';
 import { WhiteboardLayerPanel } from './WhiteboardLayerPanel';
 import { useWhiteboardEngine } from './useWhiteboardEngine';
 import { LiveWhiteboardSync } from './LiveWhiteboardSync';
+import type { LiveWhiteboardPicture } from './LiveWhiteboardSync';
 import { CursorsOverlay, useCursorUpdater } from './CursorsOverlay';
+import { liveWhiteboardKeepAliveMs, liveWhiteboardRoomId, whiteboardLiveRun } from './liveRun';
 import {
   loadLocalWhiteboard,
   saveLocalWhiteboard,
@@ -18,6 +20,7 @@ import {
   checkDataWarnings,
 } from '@/services/whiteboardService';
 import { LIVEBLOCKS_PUBLIC_KEY } from '@/liveblocks.config';
+import { canSaveWhiteboardCopy } from '@/shared/whiteboardLive';
 import { useAuthStore } from '@/stores/useAuthStore';
 import type { WhiteboardTab, WhiteboardData } from '@/types/whiteboard';
 import { cn } from '@/utils/cn';
@@ -39,7 +42,8 @@ const RESIZE_HANDLES: { dir: ResizeDir; className: string; cursor: string }[] = 
 const MIN_W = 480;
 const MIN_H = 360;
 
-// Liveblocks Room ID
+// Liveblocks Room ID — 배포판이 붙는 방. 한 글자도 바꾸지 않는다(팀원 PC 의 옛 버전과 같은 방을 쓴다).
+// 개발·미리보기 실행은 liveWhiteboardRoomId 가 뒤에 '-dev' 를 붙여 따로 쓴다.
 const ROOM_ID = 'bflow-whiteboard-shared';
 
 interface WhiteboardModalProps {
@@ -69,22 +73,25 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
+  /** 방에서 마지막으로 읽은 그림. 공유 탭이 방의 그림을 한 번이라도 받은 뒤에만 있다(탭을 떠나면 비운다). */
+  const roomPictureRef = useRef<LiveWhiteboardPicture | null>(null);
+  const handleRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);
+
   const handleClose = useCallback(() => {
-    // 공유 탭에서 닫힐 때 현재 엔진 상태를 공유 드라이브에 저장 (프리뷰 갱신용)
-    if (tabRef.current === 'public') {
-      const eng = engineRef.current;
-      const s = eng.state;
-      if (s.strokes.length > 0) {
-        const data: WhiteboardData = {
-          version: 1,
-          layers: s.layers,
-          strokes: s.strokes,
-          canvasWidth: 1920,
-          canvasHeight: 1080,
-          lastModified: Date.now(),
-        };
-        saveSharedWhiteboard(data).catch(() => {});
-      }
+    // 공유 탭에서 닫힐 때 방의 그림을 공유 드라이브에 저장 (프리뷰 갱신용).
+    // 그림판이 아니라 방에서 읽은 그림을 쓴다 — 방에 붙지 못한 창(정원 초과 · 사용량 소진 · 인터넷 끊김 · 연결 중에 닫기)의
+    // 그림판에는 개인 탭의 그림이 올라와 있고, 그것으로 모두의 미리보기를 덮어쓰면 안 된다.
+    const room = tabRef.current === 'public' ? roomPictureRef.current : null;
+    if (room && canSaveWhiteboardCopy(room, whiteboardLiveRun())) {
+      const data: WhiteboardData = {
+        version: 1,
+        layers: room.layers,
+        strokes: room.strokes,
+        canvasWidth: 1920,
+        canvasHeight: 1080,
+        lastModified: Date.now(),
+      };
+      saveSharedWhiteboard(data).catch(() => {});
     }
     onClose();
   }, [onClose]);
@@ -341,9 +348,9 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
           {/* ── 캔버스 영역 ── */}
           <div className="flex-1 relative overflow-hidden">
             {tab === 'public' && hasLiveblocksKey ? (
-              <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY}>
+              <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY} backgroundKeepAliveTimeout={liveWhiteboardKeepAliveMs()}>
                 <RoomProvider
-                  id={ROOM_ID}
+                  id={liveWhiteboardRoomId(ROOM_ID)}
                   initialPresence={{
                     cursor: null,
                     activeTool: 'brush',
@@ -365,6 +372,7 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
                       engine={engine}
                       userId={userId}
                       userName={userName}
+                      onRoomPicture={handleRoomPicture}
                     />
                   </ClientSideSuspense>
                 </RoomProvider>
@@ -435,7 +443,12 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
 
 // ─── 공유 탭 캔버스 영역 (RoomProvider 안에서 렌더링) ───────
 
-function LiveCanvasArea({ engine, userId, userName }: { engine: ReturnType<typeof useWhiteboardEngine>; userId: string; userName: string }) {
+function LiveCanvasArea({ engine, userId, userName, onRoomPicture }: {
+  engine: ReturnType<typeof useWhiteboardEngine>;
+  userId: string;
+  userName: string;
+  onRoomPicture: (picture: LiveWhiteboardPicture | null) => void;
+}) {
   const status = useStatus();
   const { updateCursor, clearCursor } = useCursorUpdater();
   const updateMyPresence = useUpdateMyPresence();
@@ -467,7 +480,7 @@ function LiveCanvasArea({ engine, userId, userName }: { engine: ReturnType<typeo
       )}
 
       {/* 동기화 브릿지 (화면 출력 없음) */}
-      <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} />
+      <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />
 
       {/* 캔버스 + 커서 오버레이 */}
       <WhiteboardCanvas

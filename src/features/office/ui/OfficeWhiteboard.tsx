@@ -3,8 +3,9 @@
  * 기존 화이트보드(components/widgets/whiteboard)는 고치지 않는다.
  *
  * 두 가지로 열린다(shared/officeBoards.ts 의 officeWhiteboardMode):
- *  - live: 1번 보드. 기존 공유 화이트보드와 같은 방에서 같이 그린다. 닫을 때 지금 모습을 공유 폴더의 파일에 남긴다
+ *  - live: 1번 보드. 기존 공유 화이트보드와 같은 방에서 같이 그린다. 닫을 때 방의 그림을 공유 폴더의 파일에 남긴다
  *    (벽의 판과 대시보드 위젯의 미리보기가 그 파일을 읽는다 — 기존 화이트보드가 닫힐 때 하는 일과 같다).
+ *    방의 그림을 한 번이라도 받은 뒤에만 남긴다(shared/whiteboardLive.ts 의 canSaveWhiteboardCopy).
  *  - file: 2번부터의 보드(와 미리보기 실행의 모든 보드). 같이 그리기 없이 저장만 한다: 열 때 파일을 읽고, 그리면 잠시 뒤와 닫을 때 쓴다.
  *    두 사람이 같은 보드를 동시에 그리면 나중에 저장한 쪽이 남는다.
  *  - 같이 그리기 열쇠가 없는 실행에서 1번 보드는 보기만 한다(기존 화이트보드도 그때는 공유 탭을 열지 않는다). 거기서 파일에 쓰면
@@ -15,9 +16,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveList, LiveMap, LiveObject } from '@liveblocks/client';
-import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useStatus, useUpdateMyPresence } from '@liveblocks/react';
+import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useErrorListener, useStatus, useUpdateMyPresence } from '@liveblocks/react';
 import { CursorsOverlay, useCursorUpdater } from '@/components/widgets/whiteboard/CursorsOverlay';
 import { LiveWhiteboardSync } from '@/components/widgets/whiteboard/LiveWhiteboardSync';
+import type { LiveWhiteboardPicture } from '@/components/widgets/whiteboard/LiveWhiteboardSync';
+import { liveWhiteboardKeepAliveMs, liveWhiteboardRoomId, whiteboardLiveRun } from '@/components/widgets/whiteboard/liveRun';
 import { WhiteboardCanvas } from '@/components/widgets/whiteboard/WhiteboardCanvas';
 import { WhiteboardLayerPanel } from '@/components/widgets/whiteboard/WhiteboardLayerPanel';
 import { WhiteboardToolbar } from '@/components/widgets/whiteboard/WhiteboardToolbar';
@@ -27,13 +30,17 @@ import { LIVEBLOCKS_PUBLIC_KEY } from '@/liveblocks.config';
 import { createDefaultWhiteboardData } from '@/services/whiteboardService';
 import { officeBoardTitle, officeSnapshotFileName, officeWhiteboardDataProblem, officeWhiteboardRoomId } from '@/shared/officeBoards';
 import type { OfficeSnapshotInfo, OfficeWhiteboardMode } from '@/shared/officeBoards';
+import { canSaveWhiteboardCopy, whiteboardRefusalText } from '@/shared/whiteboardLive';
 import type { WhiteboardData } from '@/types/whiteboard';
 import type { OfficeScreenRect } from '../render/OfficeStage';
 import { renderOfficeWhiteboardPng } from '../render/officeBoardPaint';
 import { OfficeBoardPanel } from './OfficeBoardPanel';
 
-/** 그린 뒤 이만큼 쉬면 저장한다(file 방식). */
-const SAVE_DELAY_MS = 800;
+/**
+ * 그린 뒤 이만큼 쉬면 저장한다(file 방식). 닫을 때는 기다리지 않고 바로 쓴다.
+ * 쓸 때마다 공유 폴더의 파일을 통째로 다시 올리므로, 획을 잇달아 긋는 동안에는 쓰지 않을 만큼 길게 잡는다.
+ */
+const SAVE_DELAY_MS = 2500;
 
 export interface OfficeWhiteboardProps {
   /** 보드 번호(1 = 기존 공유 화이트보드). */
@@ -97,6 +104,9 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   /** 마지막으로 읽거나 쓴 모습. 지금과 다르면 저장할 것이 있다. */
   const cleanRef = useRef<{ strokes: unknown; layers: unknown } | null>(null);
   const dirtyRef = useRef(false);
+  /** live 방식: 방에서 마지막으로 읽은 그림. 방의 그림을 한 번이라도 받은 뒤에만 있다. */
+  const roomPictureRef = useRef<LiveWhiteboardPicture | null>(null);
+  const onRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { if (picture) roomPictureRef.current = picture; }, []);
 
   // ── file 방식: 열 때 읽는다. 읽지 못하거나 깨진 파일이면 그리지 못하게 막는다(빈 보드로 덮어쓰지 않게). ──
   useEffect(() => {
@@ -143,11 +153,16 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     return () => window.clearTimeout(timer);
   }, [strokes, layers, ready, write]);
 
-  // ── 닫힐 때: 아직 쓰지 않은 것을 쓴다. live 는 지금 모습을 공유 폴더의 파일에 남긴다(빈 판은 남기지 않는다 — 연결 전에 닫은 경우). ──
+  // ── 닫힐 때: 아직 쓰지 않은 것을 쓴다. live 는 방의 그림을 공유 폴더의 파일에 남긴다. ──
+  // 그림판이 아니라 방에서 읽은 그림을 쓴다: 방에 붙지 못한 채(자리가 다 참 · 인터넷 끊김 · 연결 중에 닫기) 닫으면 아무것도 쓰지 않는다.
   useEffect(() => () => {
     if (live) {
-      const data = dataOf(engineRef.current);
-      if (data.strokes.length > 0) bridge.officeBoardWrite(number, data).then(() => { savedRef.current(number, data); }, () => undefined);
+      const room = roomPictureRef.current;
+      if (room && canSaveWhiteboardCopy(room, whiteboardLiveRun())) {
+        const data: WhiteboardData = { version: 1, layers: room.layers, strokes: room.strokes, canvasWidth: 1920, canvasHeight: 1080, lastModified: Date.now() };
+        bridge.officeBoardWrite(number, data).then(() => { savedRef.current(number, data); }, () => undefined);
+      }
+      roomPictureRef.current = null;
     } else if (dirtyRef.current && saveRef.current !== 'loading' && saveRef.current !== 'broken') {
       write().catch(() => undefined);
     }
@@ -244,9 +259,9 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
       <div className="office-wb">
         <div className="office-wb-canvas">
           {live ? (
-            <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY}>
+            <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY} backgroundKeepAliveTimeout={liveWhiteboardKeepAliveMs()}>
               <RoomProvider
-                id={officeWhiteboardRoomId(number)}
+                id={liveWhiteboardRoomId(officeWhiteboardRoomId(number))}
                 initialPresence={{ cursor: null, activeTool: 'brush', activeColor: '#FFFFFF', userName }}
                 initialStorage={{
                   strokes: new LiveMap(),
@@ -257,7 +272,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
                 }}
               >
                 <ClientSideSuspense fallback={<p className="office-wb-wait">같이 그리는 화이트보드에 연결하는 중…</p>}>
-                  <LiveArea engine={engine} userId={userId} userName={userName} />
+                  <LiveArea engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />
                 </ClientSideSuspense>
               </RoomProvider>
             </LiveblocksProvider>
@@ -321,8 +336,21 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
 }
 
 /** 같이 그리는 방 안의 그림판(기존 화이트보드의 공유 탭과 같은 조합이다). */
-function LiveArea({ engine, userId, userName }: { engine: WhiteboardEngine; userId: string; userName: string }) {
+function LiveArea({ engine, userId, userName, onRoomPicture }: {
+  engine: WhiteboardEngine;
+  userId: string;
+  userName: string;
+  onRoomPicture: (picture: LiveWhiteboardPicture | null) => void;
+}) {
   const status = useStatus();
+  // 서버가 연결을 거절한 까닭(자리가 다 참 등). 다시 붙으면 지운다.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useErrorListener((error) => {
+    if (error.context.type === 'ROOM_CONNECTION_ERROR') setRefusal(whiteboardRefusalText(error.context.code));
+  });
+  useEffect(() => {
+    if (status === 'connected') setRefusal(null);
+  }, [status]);
   const { updateCursor, clearCursor } = useCursorUpdater();
   const updateMyPresence = useUpdateMyPresence();
   // 이름이 늦게 온 경우 다른 사람에게 보이는 내 이름을 고친다.
@@ -333,10 +361,10 @@ function LiveArea({ engine, userId, userName }: { engine: WhiteboardEngine; user
     <>
       {status !== 'connected' && (
         <p className="office-wb-banner" role="status">
-          {status === 'connecting' ? '연결 중…' : status === 'reconnecting' ? '다시 연결하는 중…' : '연결이 끊겼어요. 닫았다가 다시 열어 주세요.'}
+          {status === 'connecting' ? '연결 중…' : status === 'reconnecting' ? '다시 연결하는 중…' : refusal ?? '연결이 끊겼어요. 닫았다가 다시 열어 주세요.'}
         </p>
       )}
-      <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} />
+      <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />
       <WhiteboardCanvas
         engine={engine}
         userId={userId}

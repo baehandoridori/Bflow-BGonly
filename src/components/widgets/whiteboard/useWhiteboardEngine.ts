@@ -233,8 +233,10 @@ export function useWhiteboardEngine(): WhiteboardEngine {
     setState((s) => ({ ...s, strokes }));
   }, []);
 
+  // 방의 레이어가 내려올 때마다(획 하나가 오갈 때마다) 불린다. 고른 레이어가 그대로 있으면 그대로 두고,
+  // 없어졌을 때만 첫 레이어로 옮긴다 — 예전에는 늘 첫 레이어로 되돌려, 고른 레이어가 한 획마다 풀렸다.
   const setLayers = useCallback((layers: WhiteboardLayer[]) => {
-    setState((s) => ({ ...s, layers, activeLayerId: layers[0]?.id ?? s.activeLayerId }));
+    setState((s) => ({ ...s, layers, activeLayerId: layers.some((l) => l.id === s.activeLayerId) ? s.activeLayerId : (layers[0]?.id ?? s.activeLayerId) }));
   }, []);
 
   const clearAll = useCallback(() => {
