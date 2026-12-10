@@ -9,6 +9,7 @@
  * 배치가 한 번 바뀔 때마다(가구 놓기 한 번, 끌어 옮기기 한 번…) onCommit 을 부른다 — 저장은 그쪽이 한다.
  * 꾸미기를 켤 수 있는지는 만들 때 받은 canEdit 하나로 정한다(화면은 canEditOffice 의 값을 넘긴다).
  */
+import { OFFICE_MAX_PROPS } from '../../../shared/officeLayout.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import {
   OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRoomColor,
@@ -314,6 +315,8 @@ export class OfficeDecoStore {
       const placement = this.getPlacement();
       if (!placement) return false;
       if (!placement.ok) { this.say('여기에는 놓을 수 없어요. 방 밖이거나, 다른 가구나 서 있는 사람과 겹쳐요.'); return false; }
+      // 저장 파일이 받는 개수를 넘기지 않는다(넘으면 그 뒤로 아무것도 저장되지 않는다).
+      if (deco.layout.props.length + placement.parts.length > OFFICE_MAX_PROPS) { this.say(`가구는 ${OFFICE_MAX_PROPS}개까지 놓을 수 있어요.`); return false; }
       this.commit(officeDecoAdd(deco, placement.parts).deco, { message: `놓았어요: ${placeName(edit.place)}. 계속 놓거나 Esc로 그만둡니다.` });
       return false;
     }

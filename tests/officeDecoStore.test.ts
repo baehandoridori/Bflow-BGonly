@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT } from '../src/shared/officeLayout.ts';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, officeSavedLayoutProblem } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
@@ -75,6 +75,28 @@ test('placing: pick a piece, point, press — it is added, saved once, and block
   assert.equal(store.getState().edit.place, '');
   store.choose('hammock');
   assert.equal(store.getState().edit.place, '', 'an unknown piece cannot be picked');
+});
+
+test('placing stops at the number of pieces the saved file takes, so what is on the screen can always be saved', () => {
+  assert.equal(OFFICE_MAX_PROPS, 1024);
+  // rugs may overlap, so a full room is easy to make: one short of the limit
+  const rugs = Array.from({ length: OFFICE_MAX_PROPS - 1 }, (_, n) => ({ id: `p-${n + 1}`, kind: 'rug', x: 2, z: 2, rot: 0 as const }));
+  const { store, saved } = open({ layout: { ...empty, props: rugs }, mySeat: null });
+  store.setOn(true);
+  // a seat set is two pieces: one too many
+  store.choose(OFFICE_SEAT_SET);
+  store.pointerDown({ x: 10, z: 5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS - 1);
+  assert.match(store.getState().edit.message, /1024개까지/);
+  assert.equal(saved.length, 0);
+  // one piece still fits, and the result is a file the store of main accepts
+  store.choose('plant');
+  store.pointerDown({ x: 10.5, z: 5.5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS);
+  assert.equal(officeSavedLayoutProblem({ version: 1, layout: saved[0].layout, mySeat: null }), null);
+  store.pointerDown({ x: 12.5, z: 5.5 });
+  assert.equal(props(store).length, OFFICE_MAX_PROPS);
+  assert.equal(saved.length, 1);
 });
 
 test('a seat set goes down as a desk and a chair in one step, turned with R before it is placed', () => {

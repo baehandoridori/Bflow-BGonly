@@ -25,7 +25,8 @@ export const OFFICE_MAX_EXTENT = 64;
 const MAX_ROOMS = 64;
 const MAX_RECTS_PER_ROOM = 32;
 const MAX_WALL_ITEMS = 256;
-const MAX_PROPS = 1024;
+/** 가구는 이만큼까지. 넘으면 배치 모양 검사에서 떨어져 저장되지 않으므로, 꾸미기에서도 여기서 멈춘다. */
+export const OFFICE_MAX_PROPS = 1024;
 const MAX_ID_LENGTH = 48;
 
 /** 보는 쪽. D 앞(남), U 뒤(북), L 왼쪽(서), R 오른쪽(동). */
@@ -198,7 +199,7 @@ export function parseOfficeLayout(value: unknown): OfficeLayout | null {
   if (!isRecord(value) || value.version !== OFFICE_LAYOUT_VERSION) return null;
   const rooms = parseList(value.rooms, MAX_ROOMS, parseRoom, (room) => room.id);
   const wallItems = parseList(value.wallItems, MAX_WALL_ITEMS, parseWallItem, (item) => item.id);
-  const props = parseList(value.props, MAX_PROPS, parseProp, (prop) => prop.id);
+  const props = parseList(value.props, OFFICE_MAX_PROPS, parseProp, (prop) => prop.id);
   if (!rooms || rooms.length < 1 || !wallItems || !props) return null;
   const spawn = value.spawn;
   if (!isRecord(spawn) || !isSpan(spawn.x) || !isSpan(spawn.z)) return null;
