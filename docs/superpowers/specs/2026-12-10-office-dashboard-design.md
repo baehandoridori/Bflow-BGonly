@@ -457,7 +457,7 @@
 
 ## 7. 단계
 
-한솔이 고른 순서다("꾸미기 도구 먼저"). 단계 하나는 PR 여러 개로 나눈다. PR 목록과 완료 기준은 로드맵 문서에 있다. 배포와 운영 DB 적용은 한솔이 말할 때만 한다. 서버 변경은 `DEVLOG/migrations/`에 파일로 올리고, 구현 세션이 운영 DB에 직접 쓰지 않는다.
+한솔이 고른 순서다("꾸미기 도구 먼저"). 단계 하나는 PR 여러 개로 나눈다. PR 목록은 로드맵에, PR별 범위와 완료 기준은 브리프(`docs/superpowers/task-briefs/2026-12-10-office-pr-1-N.md`)에 있다. 배포와 운영 DB 적용은 한솔이 말할 때만 한다. 서버 변경은 `DEVLOG/migrations/`에 파일로 올리고, 구현 세션이 운영 DB에 직접 쓰지 않는다.
 
 ### 1단계 — 걷는 사무실과 꾸미기 도구 (한솔 계정만, 이 PC에만 저장)
 
@@ -520,7 +520,7 @@
 | 화면 이름 | `office` |
 | 서버 표·함수 | `office_` |
 | 테스트 | `tests/office*.test.ts`, 스크립트 `test:office` |
-| 문서 | 설계 `docs/superpowers/specs/2026-12-10-office-dashboard-design.md`(이 문서), 로드맵 `docs/superpowers/plans/2026-12-10-office-dashboard-roadmap.md`, 시작 프롬프트 `docs/superpowers/task-briefs/2026-12-10-office-stage1-prompts.md`, 맛보기 `docs/superpowers/mockups/2026-12-10-office-taster.html`. PR별 상세 계획은 `plans/2026-12-10-office-pr-<번호>-plan.md` |
+| 문서 | 설계 `docs/superpowers/specs/2026-12-10-office-dashboard-design.md`(이 문서), 로드맵 `docs/superpowers/plans/2026-12-10-office-dashboard-roadmap.md`, 한솔용 프롬프트 모음 `docs/superpowers/task-briefs/2026-12-10-office-stage1-prompts.md`, 세션이 읽는 규칙과 줄 지도 `…/task-briefs/2026-12-10-office-common.md`, PR별 브리프 `…/task-briefs/2026-12-10-office-pr-1-N.md`, 맛보기 `docs/superpowers/mockups/2026-12-10-office-taster.html`과 기준 그림 `…-taster-{walk,deco,editor,gas}.jpg`. **이 문서의 줄 번호를 common의 줄 지도가 가리키므로, 줄 수가 바뀌는 수정은 지도와 함께 한다** |
 
 브랜치 번호의 앞자리는 단계다(1x = 1단계).
 

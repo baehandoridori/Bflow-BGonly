@@ -1,0 +1,155 @@
+# 사무실 대시보드 — 모든 세션이 먼저 읽는 한 장 (2026-12-10)
+
+> 이 파일과 자기 PR 브리프(`2026-12-10-office-pr-1-N.md`), 두 개만 먼저 읽는다. 나머지는 여기와 브리프에 적힌 **줄 범위만** 읽는다.
+> 줄 번호는 `main` `4154e104`(v1.153.0) 기준이다. 어긋나 있으면 옆에 적힌 이름으로 한 번 찾는다(Grep).
+
+## 1. 토큰을 아끼는 규칙 (한솔 결정, 2026-12-10)
+
+1. 아래 파일은 통째로 읽지 않는다. 필요한 줄만 Read의 offset·limit으로 읽는다.
+
+   | 파일 | 크기 | 대신 |
+   |---|---|---|
+   | 설계 `docs/superpowers/specs/2026-12-10-office-dashboard-design.md` | 609줄 | 3절의 줄 지도 |
+   | 맛보기 `docs/superpowers/mockups/2026-12-10-office-taster.html` | 2,240줄·143KB | 4절의 줄 지도와 기준 그림 |
+   | 로드맵, 프롬프트 모음 | — | 읽지 않는다(사람용). 이 파일과 브리프가 기준이다 |
+   | `AGENTS.md` | 83KB | 사무실과 관계있는 줄: 72–80(세션 토큰 함수와 내용 없는 신호), 161·173(계정별 이 PC 파일). 필수 규칙(14–27)은 `CLAUDE.md`와 같다 |
+   | `tasks/lessons.md` | 101KB | 734–739·768–775(워크트리), 745–767(움직임과 그리기 부하), 776–786(앱 엔진으로 확인), 834–843(3D 화면 확인) |
+   | `src/App.tsx` 3,272줄 · `electron/main.ts` 5,823줄 · `electron/preload.ts` 1,126줄 · `src/mocks/devElectronAPI.ts` 4,648줄 | — | 5절에 적힌 줄만 |
+
+2. 시작할 때 레포를 훑는 탐색이나 탐색용 서브에이전트를 돌리지 않는다. 지도에 없는 것이 필요하면 이름으로 한 번 찾고 그 줄만 읽는다. (`CLAUDE.md`의 "서브에이전트 활용"보다 이 프로젝트에서는 이 줄이 먼저다.)
+3. 상세 계획 문서를 따로 쓰지 않는다. 브리프의 "하는 순서"가 계획이다. 10줄 안으로 보고하고 바로 시작한다.
+4. 작업 중에는 `npm run typecheck`와 `npm run test:office`만 돌린다. `npm run build:vite`는 PR을 열기 직전에 한 번. 출력이 길면 끝 30줄만 본다.
+5. 화면 캡처는 브리프에 적힌 장면만, 1280×720으로 찍는다.
+6. 끝낼 때 7절에 이번 PR이 만든 것을 15줄 안으로 적는다. 다음 세션은 그것만 읽고 시작한다.
+
+## 2. 세션 규칙
+
+1. 이 세션은 PR 하나만 한다. 최신 `main`에서 브리프에 적힌 이름으로 브랜치와 워크트리를 만든다. 커밋은 작게, 한글 메시지로.
+2. 화면을 바꿨으면 앱과 같은 엔진으로 본다. `npm run dev:renderer`(주소 `http://localhost:5190/?preview=1`)를 띄우고, `scripts/preview-electron.cjs`(39줄)를 본뜬 임시 스크립트로 Electron을 화면 밖 창(`show: false`, `offscreen`)으로 열어 `capturePage`로 찍는다. 임시 스크립트는 커밋하지 않는다. 한솔 PC에 보이는 창을 띄우지 않는다. 방법의 근거는 `tasks/lessons.md:834–843`, `DEVLOG/background-3d-opus-handoff-2026-10-07.md:311`.
+3. 미리보기의 로그인 계정은 id `'1'`, 이름 `배한솔`이다(`src/mocks/devElectronAPI.ts:78`). 그래서 미리보기에서 사무실이 보인다.
+4. PR 본문은 `pr-creator` 스킬로 쓴다. 업데이트 요약과 `DEVLOG/update-notes.json`은 비개발자 톤으로, "아직 팀에는 안 보이는 준비 작업"임을 한 줄로 밝힌다. 버전은 머지 직전 `origin/main`의 `package.json`을 보고 정한다(`package-lock.json`도 함께).
+5. PR을 열면 `codex-review-loop` 스킬로 리뷰를 돌린다. 코덱스가 OK 하면 머지한다(merge commit). 한도로 못 돌면 로컬 5축 리뷰(정확성·데이터 안전·접근성·움직임·부하)를 PR에 적고 머지한다.
+6. **배포하지 않는다.** `npm run build`, 드라이브 동기화, 슬랙 공지는 한솔이 "배포"라고 말할 때만.
+7. **운영 DB에 쓰지 않는다.** Supabase 연결 도구가 있어도 운영 프로젝트에 SQL이나 마이그레이션을 실행하지 않는다. 서버 변경은 `DEVLOG/migrations/`에 파일로만 올린다.
+8. 사무실로 들어가는 모든 길은 `canAccessOffice`를 거친다. 기존 "대시보드" 메뉴와 화면은 건드리지 않는다.
+9. 문서에 없는 판단은 추측하지 않는다. PR 보고의 "열린 질문"에 적고, 막히지 않는 부분은 계속한다. 설계 문서는 고치지 않는다(줄 번호가 어긋난다).
+10. 보고는 머지할 때 한 번: 바뀐 것 3줄(비개발자 톤), 완료 기준별 결과와 측정값, 한솔이 앱에서 볼 것, 열린 질문.
+11. 화면 원칙: 조절판·메뉴·말풍선은 Bflow 토큰만 쓴다(색 하드코딩 금지). 도트 세계는 정수 배로만 키운다. 임시 그림에는 화면에 "임시"라고 적는다. 설정 '움직임: 최소'(`src/hooks/useMotionPref.ts`)에서는 연출을 줄인다.
+12. 맛보기는 버리는 코드다(three r128, 한 파일, 전역 상태). 동작·수치·그리는 기법만 가져오고, 코드 구조와 브라우저 저장소(localStorage)는 가져오지 않는다.
+
+## 3. 설계 문서 줄 지도
+
+| 절 | 줄 | 절 | 줄 |
+|---|---|---|---|
+| 0 한 장 요약 | 17–34 | 5.10 꾸미기(전체) | 267–309 |
+| 2.2 만들지 않는 것 | 64–73 | 　공간 편집 | 271–278 |
+| 2.3 안티 골 | 74–86 | 　가구·자리 세트·방 색 | 279–282 |
+| 3 레포의 기존 규칙 | 87–106 | 　직접 그려서 놓기 | 283–292 |
+| 5.1 들어가는 길과 공개 범위 | 129–134 | 　맛보기에서 검증한 동작 | 296–309 |
+| 5.2 사무실 공간 | 135–143 | 6.1 구성(폴더) | 312–325 |
+| 5.3 캐릭터와 이동, F 규칙 | 144–151 | 6.2 그리기와 부하 규칙 | 326–340 |
+| 5.5 내 자리 화면 | 163–169 | 6.3 서버 표와 이 PC 저장 | 341–361 |
+| 5.6 보드 | 170–183 | 6.6 미리보기 모드 | 443–447 |
+| 5.8 던지기(2단계) | 191–226 | 6.7 테스트 | 448–457 |
+| 5.8 방구와 환기 | 227–239 | 10 구현자가 정하는 것 | 529–542 |
+| 5.9 도트 편집기 | 240–266 | 13 남은 결정 | 591–609 |
+
+## 4. 맛보기 줄 지도
+
+기준 그림(맛보기를 직접 돌리지 말고 이것과 비교한다): `docs/superpowers/mockups/2026-12-10-office-taster-walk.jpg`(걷는 화면), `-deco.jpg`(꾸미기), `-editor.jpg`(캐릭터 편집기), `-gas.jpg`(방구와 환기). 모두 1280×720, 캐릭터 32×48, 기울기 50, 원근 26, 도트 굵기 2배.
+
+| 줄 | 내용 | 찾을 이름 |
+|---|---|---|
+| 1–410 | HTML과 CSS. 꾸미기 패널 234–302, 그림 그리기 패널 303–345, 캐릭터 편집기 346–409 | `#decolist`, `#decodraw`, `#editor` |
+| 412–476 | 상태, 렌더러, 낮은 해상도 그림판과 화면에 옮겨 그리기, 보드 구멍 뚫기 | `lowRT`(462), `blit`(463), `punch`(471) |
+| 477–554 | 그림 만드는 도우미, 캐릭터 가려짐 셰이더 | `SPR_VS`(523), `SPR_FS`(535), `sprite`(536) |
+| 555–645 | 방 색 견본, 창문·테라스 문, 방 짓기 | `FLOORS`(558), `vents`(569), `buildRoom`(598) |
+| 646–714 | 벽의 보드 세 개(화이트보드, 공지, 일정) | `punch`(655) |
+| 715–879 | 가구 템플릿, 직접 그린 그림, 처음 배치 | `TPL`(754), `ARTS_KEY`(788), `DEFAULT`(820), `buildProp`(842) |
+| 880–1019 | 캐릭터 그리기, 걷는 그림 만들기, 사람 만들기 | `drawChar`(882), `derive`(915), `makeFrames`(935), `person`(944) |
+| 1020–1095 | 이동, 충돌, 길찾기 | — |
+| 1096–1153 | 던지기 계산(1/120초 고정 간격) | `knock`(1102), `stepBodies`(1114), `physics`(1149) |
+| 1154–1247 | 동료 움직임, 인사·들기·던지기 | `matesTick`(1160), `throwMate`(1236) |
+| 1248–1457 | 가스 계산과 그리기, 공기 단계, 환기 | `AIR_AT`(1253), `advect`(1289), `project`(1299), `fart`(1393), `gasTick`(1408) |
+| 1458–1512 | 보드 열기, F 규칙, 안내 문구 | `openBoard`(1467), `facing`(1479), `interact`(1486) |
+| 1513–1751 | 꾸미기: 겹침 판정, 되돌리기, 자리 세트, 방 색, 그림 목록 | `fits`(1522), `mutate`(1541), `SETS`(1546), `ghostParts`(1550), `openArt`(1712) |
+| 1752–1982 | 도트 편집기: 붓, 채우기, 색판, 복사·붙여넣기, 포즈 | `BASE`(1755), `openDoc`(1796), `dab`(1831), `flood`(1838), `drawSV`(1882), `copyLayer`(1927) |
+| 2003–2136 | 키와 마우스 | — |
+| 2137–2176 | 카메라, 도트 굵기 자동 계산 | — |
+| 2196–2236 | 한 장 그리기(tick) | `tick`(2198) |
+
+## 5. 레포 줄 지도
+
+**새 화면을 등록하는 자리** (BAE경이 본보기다. 한솔 계정에만 보이는 화면이라 같은 모양이다)
+
+| 무엇 | 자리 |
+|---|---|
+| 화면 이름 목록 | `src/stores/useAppStore.ts:22` `ViewMode` |
+| 공개 범위 함수 · 아는 화면 목록 · 화면 전환 검사 | `src/features/playground/featureFlag.ts:45` `canAccessBaeGyeong` · `:52` `KNOWN_VIEWS` · `:57` `resolveAllowedView` |
+| 사이드바 항목 · 걸러 내기 | `src/components/layout/Sidebar.tsx:66`(`NAV_ITEMS`의 BAE경 줄) · `:240` |
+| 화면 불러오기 | `src/views/viewLoaders.ts:23` · `:40` |
+| 화면 그리기 | `src/App.tsx:14` · `:43`(`lazy`) · `:3097`(`switch (safeCurrentView)`) · `:3124` |
+| 머리글 제목 · 뒤로 가기 이름 | `src/components/layout/headerTitle.ts:13` · `src/utils/navigationBackStack.ts:49` |
+| 본보기 테스트 | `tests/baeGyeongAccess.test.ts`(51줄) |
+
+사이드바 항목은 `bae-gyeong` 줄 **아래**, `playground` 줄 위에 넣는다(`tests/baeGyeongAccess.test.ts:38`이 "배경 바로 아래가 BAE경"인지 글자 모양으로 검사한다). 이 자리들을 고치면 `test:playground`, `test:background`, `test:bae`, `test:ui`, `test:motion`을 한 번씩 돌린다.
+
+**테스트**
+
+- `node --test`가 `.ts`를 타입만 지우고 그대로 돌린다. 테스트가 직접 가져오는 모듈끼리는 상대 경로에 `.ts`를 붙여 가져온다(본보기 `src/features/backgrounds/map3dScene.ts:8–13`). `@/` 별칭은 타입 가져오기에만 쓰고, enum·namespace처럼 변환이 필요한 문법은 쓰지 않는다.
+- `package.json`에 `"test:office": "node --test ./tests/office*.test.ts"`를 넣는다(`test:bae`와 같은 모양). 묶음 이름이라 `tests/testScriptRegistration.test.ts`를 통과한다. `build:vite`와 `build` 사슬의 `npm run test:bae` 뒤에 `npm run test:office`를 넣는다.
+- three 장면을 node에서 시험한 본보기: `tests/backgroundMap3dScene.test.ts:1–40`.
+
+**three를 쓰는 본보기** (three 0.186.1, R3F 없음, 이름으로 골라 가져온다)
+
+- `src/features/backgrounds/BackgroundMap3D.tsx`의 `Map3DViewport`(70): 렌더러 만들기와 실패 처리 128–146, 컨텍스트 잃음과 크기 관찰 210–212, 치우기 296–329, **요청이 있을 때만 그리기** 332–352(`requestRender`), 크기 맞추기 404–414.
+- `src/features/backgrounds/map3dScene.ts:140–145`: 캔버스 그림의 색 공간 지정.
+
+**보이는지·포커스·반복 그리기** (새로 만들지 말고 쓴다)
+
+- `src/utils/backgroundActivity.ts`(172줄): 창이 보이는지·포커스가 있는지 읽고 구독한다(`readBackgroundActivity` 101, `subscribeBackgroundActivity` 146).
+- `src/utils/frameLoop.ts`(167줄): 초당 장 수 제한과 서서히 멈추기(`createFrameLoop` 91).
+- `src/features/playground/arcade/games/loop.ts`(139줄): 고정 간격 계산 루프(`advanceFixedStep` 18, `createFixedStepLoop` 45). 시계를 주입할 수 있어 테스트가 된다.
+
+**계정별로 이 PC에 파일을 저장하는 사슬** (배경 도면의 "저장 안 한 편집"이 본보기)
+
+| 단계 | 자리 |
+|---|---|
+| 같이 쓰는 규칙(파일 이름, 모양 검사) | `src/shared/backgroundKeptEdits.ts` |
+| 메인: 저장소와 채널 | `electron/backgroundKeptEdits.ts`(108줄, 전부 읽어도 됨) |
+| 메인: 등록 · 종료 전 마무리 | `electron/main.ts:30` · `:2597–2598` · `:5793` |
+| preload | `electron/preload.ts:524–525`(`canonicalSessionEpoch` 59–61) |
+| 화면 쪽 타입 | `src/types/index.ts:1069–1070` |
+| 미리보기용 가짜 | `src/mocks/devElectronAPI.ts:4164–4165` |
+| 화면에서 쓰는 곳 · 테스트 | `src/features/backgrounds/mapKeptSignal.ts:45–49` · `tests/backgroundKeptEdits.test.ts` |
+
+계정은 메인의 세션이 정한다. 화면은 계정을 말하지 않는다. 파일은 남이 만든 데이터처럼 검사한다.
+
+**키**
+
+- 전역 단축키는 모두 Ctrl 조합과 F11이다(`src/hooks/useGlobalShortcuts.ts:14–30`). Esc는 전역이 `bflow:escape` 이벤트로 넘긴다(129–134). 글자 칸에 포커스가 있는지 보는 방식은 112–114.
+
+**서버 표를 새로 만들 때의 본보기** (PR 1-6에서만)
+
+- 팀 할 일: `DEVLOG/migrations/2026-09-14-comment-thread-todos.sql`, `electron/threadTodoStore.ts`(99줄), `electron/threadTodoIpc.ts`(76줄), `electron/main.ts:2671–2672`, `electron/realtime.ts:218`, `electron/preload.ts:538–540`, `src/types/index.ts:1078–1079`, `src/mocks/threadTodoPreviewStore.ts`(167줄), `tests/threadTodo*.test.ts`.
+- 충돌 번호 검사: `tests/conflictErrcodeMigration.test.ts`(새 마이그레이션에 40001이 있으면 실패한다).
+
+## 6. 정해 둔 자리와 이름
+
+| 자리 | 내용 |
+|---|---|
+| `src/features/office/domain/` | 순수 모듈(three·DOM 없음). 테스트는 여기를 직접 가져온다 |
+| `src/features/office/render/` | three로 그리기 |
+| `src/features/office/ui/` | React 패널, 이름표, 편집기 |
+| `src/shared/office*.ts` | 메인과 화면이 같이 쓰는 규칙 |
+| `electron/office*.ts` | 채널, 파일 저장, 서버 호출 |
+| `src/mocks/officePreviewStore.ts` | 미리보기용 가짜 |
+| `tests/office*.test.ts` | `test:office` |
+
+화면 이름 `office`, 사이드바 글자 "사무실", 공개 범위 `canAccessOffice`, 꾸미기 권한 `canEditOffice`(지금은 한솔 계정만), 서버 표와 함수 `office_`.
+
+## 7. 지금까지 만든 것
+
+PR이 끝날 때마다 아래에 덧붙인다(15줄 안으로): 만든 파일과 그 역할, 밖으로 내놓은 함수 이름, 채널 이름, 저장 파일 이름과 모양, 다음 PR이 알아야 할 것.
+
+(아직 없음)
