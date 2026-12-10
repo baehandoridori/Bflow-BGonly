@@ -246,11 +246,11 @@ export class OfficeDecoStore {
       return;
     }
     if (this.liveColor) {
+      // 색 고르기 창이 닫혔다: 끄는 동안 보여 준 마지막 색 그대로면 저장만 한다(되돌리기에는 이미 한 단계로 남아 있다).
       this.liveColor = false;
-      if (changed) this.put(next, this.state.edit);
-      this.onCommit?.(this.state.deco);
-      return;
+      if (!changed) { this.onCommit?.(this.state.deco); return; }
     }
+    // 다른 색이면(견본을 눌렀거나, 창을 연 채 다른 칸을 바꿨거나) 따로 한 단계다.
     if (changed) this.commit(next, {});
   }
 

@@ -19,6 +19,8 @@ import './office.css';
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
 
 const noStore = () => () => undefined;
+const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 갑니다';
+const DECO_HINT = '가구를 고르고 바닥을 누르면 놓입니다 · 놓인 가구는 끌어서 옮깁니다';
 
 export default function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -34,7 +36,9 @@ export default function OfficeView() {
   const [prompt, setPrompt] = useState('');
   const [problem, setProblem] = useState<OfficeProblem>('none');
   const [attempt, setAttempt] = useState(0);
-  const editing = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().edit.on : false));
+  // 꾸미기 모드인지와, 방금 한 일을 알리는 한 줄(놓았어요, 여기에는 놓을 수 없어요…).
+  const edit = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().edit : null));
+  const editing = !!edit?.on;
 
   // 저장해 둔 배치를 먼저 읽는다(없거나 모양이 틀리면 코드에 든 처음 배치). 계정이 바뀌면 다시 읽는다.
   useEffect(() => {
@@ -94,11 +98,10 @@ export default function OfficeView() {
           </button>
         )}
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
-        {problem === 'none' && (
-          <p className="office-hint">
-            {editing ? '가구를 고르고 바닥을 누르면 놓입니다 · 놓인 가구는 끌어서 옮깁니다' : 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 갑니다'}
-          </p>
-        )}
+        {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
+        {problem === 'none' && (editing
+          ? <p className="office-hint" role="status">{edit?.message || DECO_HINT}</p>
+          : <p className="office-hint">{WALK_HINT}</p>)}
         {problem !== 'none' && (
           <div className="office-problem" role="alert">
             <p>

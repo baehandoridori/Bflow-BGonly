@@ -1,5 +1,6 @@
 /**
  * 꾸미기 패널 — 가구 고르기, 고른 가구(색·돌리기·하나 더·지우기·내 자리로), 방 색, 되돌리기·다시 하기·처음 배치로.
+ * 방금 한 일을 알리는 한 줄은 무대 아래(OfficeView 의 office-hint)에 뜬다.
  * 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥐고, 이 패널은 보여 주고 단추를 그 함수로 넘기기만 한다.
  * 조절판의 색은 Bflow 토큰만 쓴다(office.css). 색 견본 단추의 바탕색만 가구·방의 색 그대로다.
  */
@@ -67,7 +68,7 @@ export function OfficeDecoPanel({ store, note }: { store: OfficeDecoStore; note:
             </button>
           ))}
         </div>
-        <p className="office-deco-help">가구를 고르고 바닥을 누르면 놓입니다. 놓인 가구는 끌어서 옮깁니다. 자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</p>
+        <p className="office-deco-help">자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</p>
       </section>
 
       <section aria-labelledby="office-deco-selected">
@@ -110,7 +111,6 @@ export function OfficeDecoPanel({ store, note }: { store: OfficeDecoStore; note:
           <button type="button" className="office-deco-btn" disabled={!canRedo} onClick={() => store.redo()}>다시 하기</button>
           <button type="button" className="office-deco-btn" onClick={() => store.reset()}>처음 배치로</button>
         </div>
-        <p className="office-deco-msg" role="status">{edit.message}</p>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         <p className="office-deco-help">배치와 방 색은 바꿀 때마다 이 PC에 저장됩니다.</p>
       </section>

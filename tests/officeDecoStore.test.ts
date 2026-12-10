@@ -208,13 +208,22 @@ test('room colours: a swatch is one step; dragging in the colour window shows at
   for (const hex of ['#101010', '#202020', '#303030']) store.setRoomColor(0, 'wall', hex, true);
   assert.equal(store.getState().deco.layout.rooms[0].wall, '#303030', 'shown as it goes');
   assert.equal(saved.length, 1, 'not saved while dragging');
-  store.setRoomColor(0, 'wall', '#404040');
+  store.setRoomColor(0, 'wall', '#303030');
   assert.equal(saved.length, 2);
-  assert.equal(saved[1].layout.rooms[0].wall, '#404040');
+  assert.equal(saved[1].layout.rooms[0].wall, '#303030');
   // one undo takes the whole drag back
   store.undo();
   assert.equal(store.getState().deco.layout.rooms[0].wall, '#cfc8ba');
   assert.equal(store.getState().deco.layout.rooms[0].floor, '#4b5d7a');
+  // a swatch pressed while the window is still open is a step of its own: two undos, not one
+  store.setRoomColor(0, 'wall', '#111111', true);
+  store.setRoomColor(0, 'floor', '#c9a27a');
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#111111', '#c9a27a']);
+  assert.equal(saved.at(-1), store.getState().deco);
+  store.undo();
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#111111', '#4b5d7a']);
+  store.undo();
+  assert.deepEqual([store.getState().deco.layout.rooms[0].wall, store.getState().deco.layout.rooms[0].floor], ['#cfc8ba', '#4b5d7a']);
   // a drag left open is saved by whatever comes next (here: leaving the mode)
   store.setRoomColor(0, 'wall', '#505050', true);
   const count = saved.length;
