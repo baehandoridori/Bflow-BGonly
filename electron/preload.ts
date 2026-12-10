@@ -528,6 +528,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeLayoutPut: (saved: unknown) => ipcRenderer.invoke('office-layout:put', saved, canonicalSessionEpoch),
   officeArtGet: () => ipcRenderer.invoke('office-art:get', canonicalSessionEpoch),
   officeArtPut: (saved: unknown) => ipcRenderer.invoke('office-art:put', saved, canonicalSessionEpoch),
+  // 사무실 벽의 화이트보드(공유 폴더의 번호별 파일)와 보관함(PNG).
+  officeBoardRead: (board: number) => ipcRenderer.invoke('office-board:read', board, canonicalSessionEpoch),
+  officeBoardWrite: (board: number, data: unknown) => ipcRenderer.invoke('office-board:write', board, data, canonicalSessionEpoch),
+  officeBoardSnapshotSave: (board: number, png: Uint8Array) => ipcRenderer.invoke('office-board:snapshot-save', board, png, canonicalSessionEpoch),
+  officeBoardSnapshotList: () => ipcRenderer.invoke('office-board:snapshot-list', canonicalSessionEpoch),
+  officeBoardSnapshotRead: (name: string) => ipcRenderer.invoke('office-board:snapshot-read', name, canonicalSessionEpoch),
   onBackgroundChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('background:changed', listener);

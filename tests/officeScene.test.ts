@@ -45,7 +45,13 @@ function watch(things: Iterable<{ addEventListener(type: 'dispose', listener: ()
 }
 
 const painted: DataTexture[] = [];
-const painter = () => { const texture = new DataTexture(new Uint8Array(4), 1, 1); painted.push(texture); return texture; };
+/** What the scene asked the painter for, in order: the kind, the size in cells and which wall item it is. */
+const asked: Array<{ kind: string; width: number; height: number; id: string }> = [];
+const painter = (kind: string, width: number, height: number, id: string) => {
+  const texture = new DataTexture(new Uint8Array(4), 1, 1);
+  painted.push(texture); asked.push({ kind, width, height, id });
+  return texture;
+};
 
 test('colours go in exactly as written: no conversion on the way in, none on the way out', () => {
   const colour = officeColor('#8a6f5a');
@@ -104,10 +110,13 @@ test('the room\'s temporary art: floor planks that tile, a wall strip, glass for
 });
 
 test('the first room: floor, walls on three sides, two openings with sun, three blank boards on the sharp layer', () => {
-  painted.length = 0;
+  painted.length = 0; asked.length = 0;
   const scene = new OfficeScene(painter);
   const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
   scene.setRoom(grid, DEFAULT_OFFICE_LAYOUT);
+  // each board's picture is asked for by its wall item's id (so the stage can paint that board's own drawing) and its size in cells
+  assert.deepEqual(asked.map((entry) => [entry.id, entry.kind, entry.width, Math.round(entry.height * 10) / 10]),
+    [['whiteboard-1', 'whiteboard', 5, 2.2], ['notice-1', 'notice', 2, 1.5], ['calendar-1', 'calendar', 1.5, 1.5]]);
   let worldMeshes = 0, sharpMeshes = 0;
   scene.world.traverse((object) => { if ((object as Mesh).isMesh) worldMeshes += 1; });
   scene.sharp.traverse((object) => { if ((object as Mesh).isMesh) sharpMeshes += 1; });

@@ -88,7 +88,7 @@ test('decorating keys: Ctrl+Z and Ctrl+Y, R, Delete and Esc — by key position,
   for (const code of ['KeyZ', 'KeyY', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'KeyF', 'Enter', 'Space', 'Tab', '']) assert.equal(officeEditKey({ code }), null, code);
   // the stage asks only while decorating, after the typing check and before the app-shortcut check lets Ctrl chords through
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /if \(isOfficeTypingTarget\(document\.activeElement as HTMLElement \| null\)\) return;\r?\n\s*if \(this\.deco\.getState\(\)\.edit\.on && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
+  assert.match(stage, /if \(isOfficeTypingTarget\(document\.activeElement as HTMLElement \| null\)\) return;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
 });
 
 test('F sits and stands: within reach of my seat, and a held key counts once', () => {

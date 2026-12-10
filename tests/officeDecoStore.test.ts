@@ -42,7 +42,7 @@ test('decorating opens only for an account that may decorate', () => {
   assert.equal(mine.getState().edit.on, true);
   mine.choose('desk');
   mine.setOn(false);
-  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, roomIndex: 0, message: '' });
+  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, message: '' });
   assert.equal(mine.getPlaceShape(), null);
 });
 

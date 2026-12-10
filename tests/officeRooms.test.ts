@@ -294,9 +294,9 @@ test('laying floor against an outer wall turns it into a wall between rooms: the
   const north = painted(start, rect(0, -4, 16, 4), -1);
   assert.equal(north.lostItems, 2, 'the terrace door and the window');
   assert.deepEqual(north.deco.layout.wallItems.map((thing) => thing.id), ['whiteboard-1', 'notice-1', 'calendar-1']);
-  // only half the width: the terrace door (x 2.6–4) is on the part that is now between rooms, the window (13.8–15.6) is not
+  // only half the width: the terrace door (x 2.6–4) is on the part that is now between rooms, the window (14.8–15.8) is not
   const half = painted(start, rect(0, -4, 8, 4), -1);
-  assert.deepEqual(half.deco.layout.wallItems.map((thing) => thing.id), ['notice-1', 'calendar-1', 'window-1'], 'the whiteboard (5.2–8.8) spans the place where the wall changes, so it comes off too');
+  assert.deepEqual(half.deco.layout.wallItems.map((thing) => thing.id), ['notice-1', 'calendar-1', 'window-1'], 'the whiteboard (5–10) spans the place where the wall changes, so it comes off too');
   assert.equal(half.lostItems, 2);
 });
 

@@ -12,7 +12,8 @@ import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
-import { OFFICE_WALL_ITEM_SHAPES } from '../domain/officeRooms';
+import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeWhiteboardSizeOf } from '../domain/officeRooms';
+import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
@@ -170,11 +171,29 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
           <section aria-labelledby="office-deco-wall-selected">
             <h2 id="office-deco-wall-selected">고른 것</h2>
             <div className="office-deco-box">
-              <strong>{edit.wallKind ? `${OFFICE_WALL_ITEM_SHAPES[edit.wallKind].name} (붙이는 중)` : wallItem ? OFFICE_WALL_ITEM_SHAPES[wallItem.kind].name : '없음'}</strong>
+              <strong>
+                {edit.wallKind ? `${OFFICE_WALL_ITEM_SHAPES[edit.wallKind].name} (붙이는 중)`
+                  : wallItem ? (wallItem.kind === 'whiteboard' ? officeBoardTitle('whiteboard', officeBoardNumber(wallItem.id)) : OFFICE_WALL_ITEM_SHAPES[wallItem.kind].name) : '없음'}
+              </strong>
+              {/* 화이트보드의 크기: 붙이는 중이면 다음에 붙일 크기, 붙여 둔 것을 골랐으면 그 보드의 크기. */}
+              {(edit.wallKind === 'whiteboard' || (!edit.wallKind && wallItem?.kind === 'whiteboard')) && (
+                <div className="office-deco-row" role="group" aria-label="화이트보드 크기">
+                  {OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => (
+                    <button key={size} type="button" className="office-deco-btn"
+                      aria-pressed={(edit.wallKind ? edit.wallSize : wallItem ? officeWhiteboardSizeOf(wallItem) : edit.wallSize) === size}
+                      onClick={() => store.chooseWallSize(size)}>
+                      {OFFICE_WHITEBOARD_SIZES[size].name}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="office-deco-row">
                 <button type="button" className="office-deco-btn" disabled={!wallItem} onClick={() => store.removeSelected()}>떼기 <kbd>Del</kbd></button>
               </div>
             </div>
+            {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
+              <p className="office-deco-help">1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드는 번호마다 따로 저장되고, 떼어도 그림은 남습니다.</p>
+            )}
           </section>
         </>
       )}

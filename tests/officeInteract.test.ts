@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout, OfficeWallItem } from '../src/shared/officeLayout.ts';
+import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from '../src/features/office/domain/officeCalendar.ts';
+import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
+import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
+import {
+  OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeQuickBoard, officeQuickTarget,
+} from '../src/features/office/domain/officeInteract.ts';
+import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
+
+// What F does, in order; which board F and the mouse reach; the number keys; and the month the wall calendar shows.
+
+const idle: OfficeFState = { open: null, holding: null, seated: false, seatIsMine: false, facing: 'D', board: null, person: null, nearMySeat: false };
+const f = (patch: Partial<OfficeFState>) => officeFAction({ ...idle, ...patch });
+
+test('F, in order: close what is open, let go or throw, the desk screen or standing up, a person or a board, then the seat', () => {
+  // everything at once: each step is taken away in turn and the next one shows
+  const all: Partial<OfficeFState> = { open: 'board', holding: 'carry', seated: true, seatIsMine: true, board: 'whiteboard-1', person: 'u2', nearMySeat: true };
+  assert.deepEqual(f(all), { type: 'close' });
+  assert.deepEqual(f({ ...all, open: null }), { type: 'throw' });
+  assert.deepEqual(f({ ...all, open: null, holding: 'hand' }), { type: 'release' });
+  assert.deepEqual(f({ ...all, open: null, holding: null }), { type: 'desk' }, 'seated at my own desk: my desk screen');
+  assert.deepEqual(f({ ...all, open: null, holding: null, seatIsMine: false }), { type: 'stand' }, 'seated on a chair that is not mine: stand up');
+  assert.deepEqual(f({ ...all, open: null, holding: null, seated: false }), { type: 'person', id: 'u2' });
+  assert.deepEqual(f({ ...all, open: null, holding: null, seated: false, person: null }), { type: 'board', id: 'whiteboard-1' });
+  assert.deepEqual(f({ nearMySeat: true }), { type: 'sit' });
+  assert.equal(f({}), null);
+});
+
+test('a person and a board both in reach: the one I am facing wins — the board only when I face the wall', () => {
+  const both = { board: 'whiteboard-1', person: 'u2' };
+  assert.deepEqual(f({ ...both, facing: 'U' }), { type: 'board', id: 'whiteboard-1' });
+  for (const facing of ['D', 'L', 'R'] as const) assert.deepEqual(f({ ...both, facing }), { type: 'person', id: 'u2' }, facing);
+  // phase 1 has nobody else: the board opens whichever way I face
+  for (const facing of ['D', 'U', 'L', 'R'] as const) assert.deepEqual(f({ board: 'notice-1', facing }), { type: 'board', id: 'notice-1' }, facing);
+  // a board in reach comes before sitting down
+  assert.deepEqual(f({ board: 'calendar-1', nearMySeat: true }), { type: 'board', id: 'calendar-1' });
+});
+
+test('with my desk screen open F does nothing (the dashboard owns the letter keys); a board panel closes with F', () => {
+  assert.equal(f({ open: 'desk', seated: true, seatIsMine: true }), null);
+  assert.equal(f({ open: 'desk', board: 'whiteboard-1' }), null);
+  assert.deepEqual(f({ open: 'board', seated: true, seatIsMine: true }), { type: 'close' });
+});
+
+test('the one line under the stage says what F will do', () => {
+  assert.equal(officeFPrompt(null), '');
+  assert.equal(officeFPrompt({ type: 'board', id: 'whiteboard-2' }, { board: '화이트보드 2' }), 'F 화이트보드 2 보기');
+  assert.equal(officeFPrompt({ type: 'board', id: 'x' }), 'F 보드 보기');
+  assert.equal(officeFPrompt({ type: 'sit' }), 'F 내 자리에 앉기');
+  assert.equal(officeFPrompt({ type: 'stand' }), 'F 일어나기');
+  assert.match(officeFPrompt({ type: 'desk' }), /^F 내 자리 화면 열기/);
+  assert.equal(officeFPrompt({ type: 'person', id: 'u2' }, { person: '김동료' }), 'F 김동료');
+  for (const type of ['close', 'release', 'throw'] as const) assert.match(officeFPrompt({ type }), /^F /);
+});
+
+const board = (id: string, kind: OfficeWallItem['kind'], line: number, from: number, to: number, y0 = 1, y1 = 2.5): OfficeWallItem => ({ id, kind, side: 'N', line, from, to, y0, y1 });
+
+test('F reaches a board on the north wall of the room I stand in, from in front of it', () => {
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), items = DEFAULT_OFFICE_LAYOUT.wallItems;
+  assert.equal(officeBoardInReach(grid, items, { x: 7.5, z: 1.2 })?.id, 'whiteboard-1');
+  assert.equal(officeBoardInReach(grid, items, { x: 7.5, z: OFFICE_BOARD_REACH - 0.01 })?.id, 'whiteboard-1');
+  assert.equal(officeBoardInReach(grid, items, { x: 7.5, z: OFFICE_BOARD_REACH + 0.2 }), null, 'too far from the wall');
+  assert.equal(officeBoardInReach(grid, items, { x: 11.5, z: 1 })?.id, 'notice-1');
+  assert.equal(officeBoardInReach(grid, items, { x: 13.7, z: 1 })?.id, 'calendar-1');
+  // between two boards (the whiteboard ends at 10, the notice board starts at 10.5): the one I am less to the side of
+  assert.equal(officeBoardInReach(grid, items, { x: 10.2, z: 1 })?.id, 'whiteboard-1');
+  assert.equal(officeBoardInReach(grid, items, { x: 10.35, z: 1 })?.id, 'notice-1');
+  // the terrace door and the window are not boards
+  assert.equal(officeBoardInReach(grid, items, { x: 3.3, z: 1 }), null);
+  assert.equal(officeBoardInReach(grid, items, { x: 15.6, z: 1 }), null);
+  assert.equal(officeBoardInReach(grid, items, { x: 40, z: 1 }), null, 'not on the floor at all');
+});
+
+/** Two rooms, one above the other, with a door between them; a board on the outer north wall and one on the wall between. */
+const twoRooms: OfficeLayout = {
+  version: 1,
+  rooms: [
+    { id: 'north', name: 'north', rects: [{ x: 0, z: 0, w: 8, d: 2 }], floor: '#8a6f5a', wall: '#cfc8ba' },
+    { id: 'south', name: 'south', rects: [{ x: 0, z: 2, w: 8, d: 6 }], floor: '#8a6f5a', wall: '#cfc8ba' },
+  ],
+  wallItems: [
+    board('whiteboard-1', 'whiteboard', 0, 1, 4.5, 0.3), board('whiteboard-2', 'whiteboard', 2, 1, 4.5),
+    { id: 'door-1', kind: 'door', side: 'N', line: 2, from: 6, to: 7, y0: 0, y1: 2.2 },
+  ],
+  props: [], spawn: { x: 4, z: 5, dir: 'U' },
+};
+
+test('a board in the next room is out of reach even when its wall is close, and a wall dropped in front of me hides its board', () => {
+  const grid = buildOfficeGrid(twoRooms), items = twoRooms.wallItems;
+  // in the south room, by the wall between the rooms: its board, not the one two cells further north
+  assert.equal(officeBoardInReach(grid, items, { x: 3, z: 3 })?.id, 'whiteboard-2');
+  // in the north room (only two cells deep): the outer wall's board; the wall between the rooms is behind me and lowered
+  assert.equal(officeBoardInReach(grid, items, { x: 3, z: 1 })?.id, 'whiteboard-1');
+  assert.equal(officeBoardInReach(grid, items, { x: 3, z: 1.9 })?.id, 'whiteboard-1');
+  // the room's own number of the board does not matter for reach; boards that lost their wall do not count
+  const stray = [...items, board('whiteboard-3', 'whiteboard', 5, 1, 4.5)];
+  assert.equal(officeBoardInReach(grid, stray, { x: 3, z: 5.5 }), null, 'there is no wall on line 5');
+});
+
+/** A ray from the camera (south of the room, above it, looking north and down) through the point (x, y) on the plane z = line. */
+function through(x: number, y: number, line: number) {
+  const o = { x, y: y + 12, z: line + 10 }, len = Math.hypot(12, 10);
+  return { x, z: line + 0.5, ray: { ox: o.x, oy: o.y, oz: o.z, dx: 0, dy: -12 / len, dz: -10 / len } };
+}
+
+test('the mouse opens the board whose face it points at; a standing wall nearer the camera is in the way', () => {
+  const grid = buildOfficeGrid(twoRooms), items = twoRooms.wallItems, far = { x: 4, z: 7 };
+  assert.equal(officeBoardAimed(grid, items, through(3, 1.8, 2), far)?.id, 'whiteboard-2');
+  assert.equal(officeBoardAimed(grid, items, through(3, 0.5, 2), far), null, 'below the board: the wall, not the board');
+  assert.equal(officeBoardAimed(grid, items, through(5.5, 1.8, 2), far), null, 'beside the board');
+  assert.equal(officeBoardAimed(grid, items, { x: 3, z: 2.4 }, far), null, 'the floor at the foot of the wall is for walking');
+  // the outer wall's board, seen over the wall between the rooms (two cells nearer, three cells high): its top shows, its foot does not
+  assert.equal(officeBoardAimed(grid, items, through(3, 1.2, 0), far)?.id, 'whiteboard-1');
+  assert.equal(officeBoardAimed(grid, items, through(3, 0.5, 0), far), null, 'hidden behind the wall between the rooms');
+  assert.equal(officeBoardAimed(grid, items, through(6.5, 0.5, 0), far), null, 'no board there (and the doorway does not count as a gap)');
+  // standing in the north room that wall is lowered, and the same point is the board
+  assert.equal(officeBoardAimed(grid, items, through(3, 0.5, 0), { x: 3, z: 1 })?.id, 'whiteboard-1');
+  // …while its own board (hung on the lowered wall) cannot be opened
+  assert.equal(officeBoardAimed(grid, items, through(3, 1.8, 2), { x: 3, z: 1 }), null);
+  // the nearest board along the ray wins when two overlap on screen
+  const one = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  assert.equal(officeBoardAimed(one, DEFAULT_OFFICE_LAYOUT.wallItems, through(7.5, 1.7, 0), { x: 7.5, z: 8 })?.id, 'whiteboard-1');
+  assert.equal(officeBoardAimed(one, DEFAULT_OFFICE_LAYOUT.wallItems, through(15.3, 1.7, 0), { x: 7.5, z: 8 }), null, 'the window');
+});
+
+test('number keys: 1 whiteboard, 2 notice board, 3 calendar, 4 my desk screen — by key position, never with a modifier', () => {
+  assert.deepEqual(OFFICE_QUICK_TARGETS.map((entry) => [entry.key, entry.target]), [['1', 'whiteboard'], ['2', 'notice'], ['3', 'calendar'], ['4', 'desk']]);
+  assert.equal(officeQuickTarget({ code: 'Digit1' }), 'whiteboard');
+  assert.equal(officeQuickTarget({ code: 'Digit2' }), 'notice');
+  assert.equal(officeQuickTarget({ code: 'Numpad3' }), 'calendar');
+  assert.equal(officeQuickTarget({ code: 'Digit4' }), 'desk');
+  for (const code of ['Digit5', 'Digit0', 'KeyA', 'F1', 'Tab', 'Numpad9']) assert.equal(officeQuickTarget({ code }), null, code);
+  for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) assert.equal(officeQuickTarget({ code: 'Digit1', [mod]: true }), null, mod);
+});
+
+test('a number key opens the lowest-numbered board of its kind that is really on a wall', () => {
+  const grid = buildOfficeGrid(twoRooms);
+  const items = [board('whiteboard-3', 'whiteboard', 0, 5, 7.5), ...twoRooms.wallItems.filter((item) => item.id !== 'whiteboard-1'), board('whiteboard-1', 'whiteboard', 9, 1, 4.5)];
+  assert.equal(officeQuickBoard(grid, items, 'whiteboard')?.id, 'whiteboard-2', 'board 1 has no wall under it');
+  assert.equal(officeQuickBoard(grid, twoRooms.wallItems, 'whiteboard')?.id, 'whiteboard-1');
+  assert.equal(officeQuickBoard(grid, twoRooms.wallItems, 'notice'), null);
+  assert.equal(officeQuickBoard(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT.wallItems, 'calendar')?.id, 'calendar-1');
+});
+
+test('the wall calendar: this month in whole weeks from Sunday, today marked, each day with what falls on it', () => {
+  assert.equal(officeTodayKey(new Date('2026-12-10T15:30:00Z')), '2026-12-11', 'Korean time');
+  assert.deepEqual(officeMonthOf('2026-12-11'), { year: 2026, month: 12 });
+  assert.equal(officeMonthOf('2026-13-01'), null);
+  assert.equal(officeMonthOf('12/11'), null);
+  assert.deepEqual(officeMonthRange(2026, 12), { from: '2026-11-29', to: '2027-01-02' });
+  assert.deepEqual(officeMonthRange(2026, 2), { from: '2026-02-01', to: '2026-02-28' }, 'a month that fills four weeks exactly');
+  const events = [
+    { id: 'a', title: '납품', startDate: '2026-12-18', endDate: '2026-12-18', color: '#6c5ce7' },
+    { id: 'b', title: '회의', startDate: '2026-12-11', endDate: '2026-12-11', color: '#2aa198', time: '14:00' },
+    { id: 'c', title: '워크숍', startDate: '2026-12-10', endDate: '2026-12-12', color: '#e0675a' },
+    { id: 'd', title: '아침 회의', startDate: '2026-12-11', endDate: '2026-12-11', color: '#2aa198', time: '09:30' },
+    { id: 'e', title: '지난 달', startDate: '2026-11-01', endDate: '2026-11-03', color: '#888888' },
+    { id: 'f', title: '거꾸로', startDate: '2026-12-20', endDate: '2026-12-19', color: '#888888' },
+    { id: 'g', title: '꼴이 틀림', startDate: '12/20', endDate: '12/20', color: '#888888' },
+  ];
+  const month = officeBuildMonth(2026, 12, '2026-12-11', events);
+  assert.equal(month.title, '2026년 12월');
+  assert.equal(month.weeks.length, 5);
+  assert.ok(month.weeks.every((week) => week.length === 7 && week[0].weekday === 0 && week[6].weekday === 6));
+  assert.deepEqual([month.weeks[0][0].date, month.weeks[0][0].inMonth, month.weeks[0][2].date, month.weeks[0][2].inMonth], ['2026-11-29', false, '2026-12-01', true]);
+  assert.equal(month.weeks[4][6].date, '2027-01-02');
+  const days = month.weeks.flat(), day = (date: string) => days.find((cell) => cell.date === date)!;
+  assert.deepEqual(days.filter((cell) => cell.today).map((cell) => cell.date), ['2026-12-11']);
+  // all-day first, then by time
+  assert.deepEqual(day('2026-12-11').events.map((event) => event.id), ['c', 'd', 'b']);
+  assert.deepEqual(day('2026-12-10').events.map((event) => event.id), ['c']);
+  assert.deepEqual(day('2026-12-13').events, []);
+  assert.equal(month.count, 4, 'the four that touch December; the broken ones and last month\'s are left out');
+  assert.equal(officeBuildMonth(2027, 2, '2026-12-11', []).weeks.length, 5);
+  assert.equal(officeBuildMonth(2026, 8, '2026-12-11', []).weeks.length, 6, 'a month that needs six weeks');
+});
+
+test('only the calendars the team shares go on the wall', () => {
+  const calendars = [
+    { id: 'team', visibility: 'team', isPersonal: false }, { id: 'group', visibility: 'members', isPersonal: false },
+    { id: 'mine', visibility: 'private', isPersonal: true }, { id: 'odd', visibility: 'team', isPersonal: true },
+  ];
+  const base = { title: 't', startDate: '2026-12-11', endDate: '2026-12-11', color: '#6c5ce7' };
+  const events = [
+    { ...base, id: 'a', calendarId: 'team', source: 'bflow' },
+    { ...base, id: 'b', calendarId: 'group', allDay: false, startTime: '14:00' },
+    { ...base, id: 'c', calendarId: 'mine' },
+    { ...base, id: 'd', source: 'google' },
+    { ...base, id: 'e', calendarId: 'gone' },
+    { ...base, id: 'f', calendarId: 'team', source: 'ics' },
+    { ...base, id: 'g', calendarId: 'odd' },
+    { ...base, id: 'h', calendarId: 'team', allDay: true, startTime: '10:00' },
+  ];
+  const shared = officeSharedEvents(events, calendars);
+  assert.deepEqual(shared.map((event) => event.id), ['a', 'b', 'h']);
+  assert.deepEqual(shared.map((event) => event.time), [undefined, '14:00', undefined]);
+  assert.deepEqual(officeSharedEvents(events, []), [], 'the calendar list has not been read yet');
+});
+
+test('the stage asks the rules: F through officeFAction, nothing but F-closes-the-board while something is open, number keys not while decorating', () => {
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  // F does what the rule says, and the line under the stage is the same rule's words
+  assert.match(stage, /private interact\(\): void \{\r?\n\s*const action = this\.fAction\(\);/);
+  assert.match(stage, /return officeFAction\(\{/);
+  assert.match(stage, /const prompt = officeFPrompt\(action, /);
+  // while a panel or my desk screen is open the stage takes no key at all — except F closing a board panel, and never from a text field
+  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{\r?\n\s*if \(this\.open\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(isOfficeTypingTarget\(/);
+  assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
+  // the number keys: after the typing check and the app-shortcut check, and not while decorating
+  assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);
+  assert.match(stage, /if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on\) return false;/, 'nor does the edge button open anything then');
+  // decorating: no board and no desk screen (one panel at a time) — seated, F stands up as before
+  assert.match(stage, /const board = seated \|\| editing \? null : officeBoardInReach\(/);
+  assert.match(stage, /seatIsMine: seated && !editing && this\.seatId === deco\.mySeat/);
+  // a click on a board's face opens it instead of walking; decorating clicks never reach that line
+  assert.match(stage, /const board = this\.open \? null : officeBoardAimed\([^\n]+\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
+  assert.match(stage, /\{ this\.faces\.clear\(\); scene\.setRoom\(this\.grid, layout\); \}/);
+  assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);
+});
+
+test('a text field keeps F for itself; a panel as a whole does not', () => {
+  const inside = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, closest: (selector: string) => (selector.includes('[role="dialog"]') ? {} : null), ...extra });
+  for (const tag of ['INPUT', 'TEXTAREA', 'SELECT', 'input']) assert.equal(isOfficeTextEntry(inside(tag)), true, tag);
+  assert.equal(isOfficeTextEntry(inside('DIV', { isContentEditable: true })), true);
+  // a button or the panel itself inside a dialog: the stage's walking keys are off (typing target), but F may still close the panel
+  for (const tag of ['BUTTON', 'DIV', 'CANVAS']) {
+    assert.equal(isOfficeTextEntry(inside(tag)), false, tag);
+    assert.equal(isOfficeTypingTarget(inside(tag)), true, tag);
+  }
+  // a checkbox or a slider takes no letters: after ticking 'open this screen first', Esc must still go back
+  for (const type of ['checkbox', 'radio', 'range', 'button', 'CHECKBOX']) assert.equal(isOfficeTextEntry(inside('INPUT', { type })), false, type);
+  for (const type of ['text', 'search', 'number', 'password', '']) assert.equal(isOfficeTextEntry(inside('INPUT', { type })), true, type);
+  assert.equal(isOfficeTextEntry(null), false);
+  assert.equal(isOfficeTextEntry(undefined), false);
+});
+
+test('the wall calendar asks the server once, only in a run that has no events yet', () => {
+  const fresh = { listLoaded: false, cached: 0, primed: false, tried: false };
+  assert.equal(officeCalendarNeedsLoad(fresh), true, 'nobody opened the calendar or its widget in this run');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, listLoaded: true }), true, 'the list was read but no event is held');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, cached: 4 }), true, 'events without the calendar list cannot be told apart');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, listLoaded: true, cached: 4 }), false, 'already held: the app keeps it current');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, primed: true }), false, 'the office already got them in this run');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, tried: true }), false, 'one try per visit — a failure is not repeated');
+  // the screen: one guarded call, no timer, and the calendar is rebuilt by whichever effect is current when the answer comes
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  assert.equal(view.match(/loadBflowEvents\(/g)?.length, 1);
+  assert.match(view, /if \(!alive \|\| !officeCalendarNeedsLoad\(state\)\) return undefined;\r?\n\s*calendarTried\.current = userId;/);
+  assert.match(view, /return loadBflowEvents\(\{ broadcast: false \}\)\.then\(\(ok\) => \{ if \(ok\) \{ calendarPrimedFor = userId; refreshMonth\.current\(\); \} \}\);/);
+  assert.doesNotMatch(view, /setInterval/);
+});

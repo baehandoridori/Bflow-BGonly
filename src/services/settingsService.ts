@@ -188,6 +188,8 @@ export interface UserPreferences {
 
   // 화이트보드 배경색
   whiteboardBgColor?: string;  // 기본값 '#FFFFFF'
+  /** 사무실: 켜면 사무실 화면을 열 때 내 자리 화면(대시보드)부터 띄운다. */
+  officeStartAtDesk?: boolean;
 
   // 설정 사이드바: 접힌 그룹 ID 목록
   settingsCollapsedGroups?: string[];

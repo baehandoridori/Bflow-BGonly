@@ -12,12 +12,15 @@
  *  - 문: 방과 방 사이의 벽에만. 칸에 딱 맞춰 한 칸씩 움직인다(반 칸 걸친 문은 뚫리지 않는다 — officeGrid.ts).
  *  - 창문·테라스 문: 바깥벽에만. 반 칸씩.
  *  - 보드(화이트보드·공지·일정표): 카메라를 마주 보는 북쪽 벽에만. 반 칸씩.
+ *  - 화이트보드는 크기가 세 가지다(작게·보통·크게 — OFFICE_WHITEBOARD_SIZES). 붙일 때 고르고, 붙인 뒤에도 바꾼다.
+ *    번호(id 의 숫자)는 비어 있는 가장 작은 수를 받는다 — 번호가 곧 그 보드의 그림이 저장되는 자리다(shared/officeBoards.ts).
  *  - 한 벽 구간 안에 통째로 들어가야 하고, 같은 벽 선의 다른 것과 겹치지 않는다.
  */
 import {
   OFFICE_MAX_COORD, OFFICE_MAX_EXTENT, OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, OFFICE_WALL_HEIGHT,
 } from '../../../shared/officeLayout.ts';
 import type { OfficeRect, OfficeRoom, OfficeWallItem, OfficeWallItemKind, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import { officeNextBoardNumber } from '../../../shared/officeBoards.ts';
 import type { OfficeDeco, OfficeFloorPoint } from './officeDeco.ts';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_WALL_SWATCHES, officePropOnFloor } from './officeDeco.ts';
 import { officeFurniture, officeFurnitureSolids } from './officeFurniture.ts';
@@ -217,10 +220,35 @@ export const OFFICE_WALL_ITEM_SHAPES: Readonly<Record<OfficeWallItemKind, Office
   door: { name: '문', width: 1, y0: 0, y1: 2.2, step: 1 },
   terrace: { name: '테라스 문', width: 1.5, y0: 0, y1: 2.4, step: 0.5 },
   window: { name: '창문', width: 2, y0: 1.05, y1: 2.4, step: 0.5 },
-  whiteboard: { name: '화이트보드', width: 3.5, y0: 0.9, y1: 2.6, step: 0.5 },
+  whiteboard: { name: '화이트보드', width: 5, y0: 0.6, y1: 2.8, step: 0.5 },
   notice: { name: '공지 게시판', width: 2, y0: 1, y1: 2.5, step: 0.5 },
   calendar: { name: '일정표', width: 1.5, y0: 1, y1: 2.5, step: 0.5 },
 };
+
+/** 화이트보드의 크기 세 가지(칸). 보통(가로 5 · 세로 2.2)이 새로 붙일 때의 기본이다. */
+export const OFFICE_WHITEBOARD_SIZES = {
+  small: { name: '작게', width: 3.5, y0: 0.9, y1: 2.6 },
+  normal: { name: '보통', width: 5, y0: 0.6, y1: 2.8 },
+  large: { name: '크게', width: 7, y0: 0.4, y1: 2.9 },
+} as const;
+export type OfficeWhiteboardSize = keyof typeof OFFICE_WHITEBOARD_SIZES;
+export const OFFICE_WHITEBOARD_SIZE_KEYS: readonly OfficeWhiteboardSize[] = ['small', 'normal', 'large'];
+
+/** 새로 붙일 것의 폭과 높이. 화이트보드는 고른 크기를 따른다. */
+export function officeWallItemShape(kind: OfficeWallItemKind, size: OfficeWhiteboardSize = 'normal'): Pick<OfficeWallItemShape, 'width' | 'y0' | 'y1'> {
+  return kind === 'whiteboard' ? OFFICE_WHITEBOARD_SIZES[size] : OFFICE_WALL_ITEM_SHAPES[kind];
+}
+
+/** 붙어 있는 화이트보드가 세 크기 가운데 어느 것에 가장 가까운지(예전 배치의 3.6칸 보드는 '작게'). */
+export function officeWhiteboardSizeOf(item: Pick<OfficeWallItem, 'from' | 'to'>): OfficeWhiteboardSize {
+  const width = item.to - item.from;
+  let best: OfficeWhiteboardSize = 'normal', bestOff = Infinity;
+  for (const key of OFFICE_WHITEBOARD_SIZE_KEYS) {
+    const off = Math.abs(OFFICE_WHITEBOARD_SIZES[key].width - width);
+    if (off < bestOff) { best = key; bestOff = off; }
+  }
+  return best;
+}
 
 /** 벽 위의 자리 하나. line 은 N·S 벽이면 z, W·E 벽이면 x. from~to 는 벽을 따라 잰 구간. */
 export interface OfficeWallSpot { side: OfficeWallSide; line: number; from: number; to: number }
@@ -326,8 +354,16 @@ export function officePickWallItem(items: readonly OfficeWallItem[], aim: Office
   return best;
 }
 
-/** 새 벽붙이의 id: '<종류>-숫자' 꼴 가운데 가장 큰 수의 다음. */
+/**
+ * 새 벽붙이의 id: '<종류>-숫자' 꼴 가운데 가장 큰 수의 다음.
+ * 화이트보드만 다르다 — 비어 있는 가장 작은 번호를 받는다(번호가 그 보드의 그림이 저장되는 자리라서, 1번을 뗐다가
+ * 다시 붙이면 기존 공유 화이트보드로 돌아온다). 99개가 다 찼으면 가장 큰 수의 다음으로 간다(그 보드는 열리지 않는다).
+ */
 function nextWallItemId(items: readonly OfficeWallItem[], kind: OfficeWallItemKind): string {
+  if (kind === 'whiteboard') {
+    const free = officeNextBoardNumber(items.map((item) => item.id), 'whiteboard');
+    if (free !== null) return `whiteboard-${free}`;
+  }
   let max = 0;
   for (const item of items) {
     const match = /^([a-z]+)-(\d{1,9})$/.exec(item.id);
@@ -342,9 +378,9 @@ function withWallItems(deco: OfficeDeco, wallItems: OfficeWallItem[]): OfficeDec
   return { ...deco, layout: { ...deco.layout, wallItems } };
 }
 
-/** 벽에 하나를 붙인다. 높이는 종류가 정한다. 새로 붙인 id 도 돌려준다. */
-export function officeWallItemAdd(deco: OfficeDeco, kind: OfficeWallItemKind, spot: OfficeWallSpot): { deco: OfficeDeco; id: string } {
-  const shape = OFFICE_WALL_ITEM_SHAPES[kind], id = nextWallItemId(deco.layout.wallItems, kind);
+/** 벽에 하나를 붙인다. 높이는 종류가(화이트보드는 고른 크기가) 정한다. 새로 붙인 id 도 돌려준다. */
+export function officeWallItemAdd(deco: OfficeDeco, kind: OfficeWallItemKind, spot: OfficeWallSpot, size: OfficeWhiteboardSize = 'normal'): { deco: OfficeDeco; id: string } {
+  const shape = officeWallItemShape(kind, size), id = nextWallItemId(deco.layout.wallItems, kind);
   const item: OfficeWallItem = { id, kind, side: spot.side, line: spot.line, from: spot.from, to: spot.to, y0: shape.y0, y1: shape.y1 };
   return { deco: withWallItems(deco, [...deco.layout.wallItems, item]), id };
 }
@@ -354,6 +390,23 @@ export function officeWallItemMove(deco: OfficeDeco, id: string, spot: OfficeWal
   const found = deco.layout.wallItems.find((item) => item.id === id);
   if (!found || (found.side === spot.side && found.line === spot.line && found.from === spot.from && found.to === spot.to)) return deco;
   return withWallItems(deco, deco.layout.wallItems.map((item) => (item.id === id ? { ...item, side: spot.side, line: spot.line, from: spot.from, to: spot.to } : item)));
+}
+
+/**
+ * 붙어 있는 화이트보드의 크기를 바꾼다(가운데를 지키되 반 칸 간격에 맞추고, 벽 구간 안으로 당긴다).
+ * 그 벽에 들어가지 않거나 옆의 것과 겹치면 null. 이미 그 크기면 받은 것을 그대로 돌려준다.
+ */
+export function officeWhiteboardResize(grid: OfficeGrid, deco: OfficeDeco, id: string, size: OfficeWhiteboardSize): OfficeDeco | null {
+  const item = deco.layout.wallItems.find((found) => found.id === id);
+  if (!item || item.kind !== 'whiteboard') return null;
+  const run = officeWallItemRun(grid, item), shape = OFFICE_WHITEBOARD_SIZES[size];
+  if (!run || run.to - run.from < shape.width - EPS) return null;
+  const step = OFFICE_WALL_ITEM_SHAPES.whiteboard.step, mid = (item.from + item.to) / 2;
+  const from = Math.min(run.to - shape.width, Math.max(run.from, Math.round((mid - shape.width / 2) / step) * step));
+  const next: OfficeWallItem = { ...item, from, to: from + shape.width, y0: shape.y0, y1: shape.y1 };
+  if (next.from === item.from && next.to === item.to && next.y0 === item.y0 && next.y1 === item.y1) return deco;
+  if (!officeWallItemFits(grid, deco.layout.wallItems, next, item.id)) return null;
+  return withWallItems(deco, deco.layout.wallItems.map((found) => (found.id === id ? next : found)));
 }
 
 /** 벽붙이 하나를 뗀다. */
