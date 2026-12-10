@@ -17,6 +17,7 @@ import type { OfficeFacing, OfficeWallItem, OfficeWallSide } from '../../../shar
 import { isOfficeBoardKind, officeBoardNumber } from '../../../shared/officeBoards.ts';
 import type { OfficeBoardKind } from '../../../shared/officeBoards.ts';
 import { officeWallHides } from './officeCamera.ts';
+import type { OfficeEye } from './officeCamera.ts';
 import { officeVentRun } from './officeGas.ts';
 import { officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
@@ -95,23 +96,26 @@ export const OFFICE_BOARD_REACH = 2.3;
 /** 보드의 양 끝에서 옆으로 이만큼 벗어나도 닿는다(칸). */
 export const OFFICE_BOARD_SIDE = 0.4;
 
-/** 지금 볼 수 있는 보드인지: 붙을 수 있는 북쪽 벽에 붙어 있고, 그 벽이 나를 가려 내려가 있지 않다. */
-function shownBoard(grid: OfficeGrid, item: OfficeWallItem, me: { x: number; z: number }): boolean {
+/**
+ * 지금 볼 수 있는 보드인지: 붙을 수 있는 북쪽 벽에 붙어 있고, 그 벽이 나를 가려 내려가 있지 않다.
+ * eye 는 카메라의 자리 — 벽이 어디까지 가리는지는 시점에 따라 다르다(officeWallHides). 아래의 함수들도 같은 값을 받는다.
+ */
+function shownBoard(grid: OfficeGrid, item: OfficeWallItem, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
   if (!isOfficeBoardKind(item.kind) || item.side !== 'N') return false;
   const run = officeWallItemRun(grid, item);
-  return !!run && !officeWallHides(run, me);
+  return !!run && !officeWallHides(run, me, eye);
 }
 
 /**
  * F 가 닿는 보드: 내가 서 있는 방의 북쪽 벽에 걸려 있고, 그 앞(남쪽) OFFICE_BOARD_REACH 안에 서 있어야 한다.
  * 여러 개가 닿으면 내가 그 앞에 서 있는 것(보드의 폭 안), 다음으로 옆으로 덜 벗어난 것. 벽 너머의 방에 걸린 보드는 닿지 않는다.
  */
-export function officeBoardInReach(grid: OfficeGrid, items: readonly OfficeWallItem[], me: { x: number; z: number }): OfficeWallItem | null {
+export function officeBoardInReach(grid: OfficeGrid, items: readonly OfficeWallItem[], me: { x: number; z: number }, eye?: OfficeEye | null): OfficeWallItem | null {
   const cx = Math.floor(me.x), cz = Math.floor(me.z), room = officeRoomAt(grid, cx, cz);
   if (room < 0) return null;
   let best: OfficeWallItem | null = null, bestOff = Infinity, bestMid = Infinity;
   for (const item of items) {
-    if (!shownBoard(grid, item, me)) continue;
+    if (!shownBoard(grid, item, me, eye)) continue;
     const run = officeWallItemRun(grid, item);
     if (!run || run.room !== room) continue;
     const depth = me.z - item.line;
@@ -131,13 +135,13 @@ export function officeBoardInReach(grid: OfficeGrid, items: readonly OfficeWallI
  * 마우스가 가리키는 보드(보드의 판을 가리켜야 한다 — 벽 발치의 바닥은 걷는 자리다). 카메라에 더 가까운 서 있는 벽이
  * 그 앞을 가리고 있으면 null. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
  */
-export function officeBoardAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }): OfficeWallItem | null {
+export function officeBoardAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }, eye?: OfficeEye | null): OfficeWallItem | null {
   const ray = aim.ray;
   if (!ray || Math.abs(ray.dz) < 1e-6) return null;
   const at = (line: number) => { const t = (line - ray.oz) / ray.dz; return { t, x: ray.ox + t * ray.dx, y: ray.oy + t * ray.dy }; };
   let best: OfficeWallItem | null = null, bestT = Infinity;
   for (const item of items) {
-    if (!shownBoard(grid, item, me)) continue;
+    if (!shownBoard(grid, item, me, eye)) continue;
     const hit = at(item.line);
     if (hit.t <= 0 || hit.t >= bestT || hit.x < item.from || hit.x > item.to || hit.y < item.y0 || hit.y > item.y1) continue;
     best = item; bestT = hit.t;
@@ -145,7 +149,7 @@ export function officeBoardAimed(grid: OfficeGrid, items: readonly OfficeWallIte
   if (!best) return null;
   // 카메라는 남쪽에 있다: 보드보다 남쪽(line 이 큰)의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
   for (const run of grid.walls) {
-    if (run.side !== 'N' || run.line <= best.line || officeWallHides(run, me)) continue;
+    if (run.side !== 'N' || run.line <= best.line || officeWallHides(run, me, eye)) continue;
     const hit = at(run.line);
     if (hit.t > 0 && hit.t < bestT && hit.x >= run.from && hit.x <= run.to && hit.y >= 0 && hit.y <= OFFICE_WALL_HEIGHT) return null;
   }
@@ -205,7 +209,7 @@ export function officeNearerOnWall(me: { x: number; z: number }, board: OfficeWa
  * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 것, 카메라에 더 가까운 서 있는 가로 벽에
  * 가려진 것은 null. 남쪽 벽에서는 턱 위의 유리 띠를 가리킨다. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
  */
-export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }): OfficeWallItem | null {
+export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }, eye?: OfficeEye | null): OfficeWallItem | null {
   const ray = aim.ray;
   if (!ray) return null;
   let best: OfficeWallItem | null = null, bestT = Infinity;
@@ -213,7 +217,7 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
     const run = officeVentRun(grid, item);
     if (!run) continue;
     const flat = alongX(item.side);
-    if (item.side === 'N' && officeWallHides(run, me)) continue;
+    if (item.side === 'N' && officeWallHides(run, me, eye)) continue;
     const d = flat ? ray.dz : ray.dx;
     if (Math.abs(d) < 1e-6) continue;
     const t = (item.line - (flat ? ray.oz : ray.ox)) / d;
@@ -227,7 +231,7 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
   // 카메라는 남쪽에 있다: 그보다 남쪽의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
   if (Math.abs(ray.dz) < 1e-6) return best;
   for (const run of grid.walls) {
-    if (run.side !== 'N' || officeWallHides(run, me)) continue;
+    if (run.side !== 'N' || officeWallHides(run, me, eye)) continue;
     const t = (run.line - ray.oz) / ray.dz;
     if (t <= 0 || t >= bestT - 1e-6) continue;
     const x = ray.ox + t * ray.dx, y = ray.oy + t * ray.dy;
