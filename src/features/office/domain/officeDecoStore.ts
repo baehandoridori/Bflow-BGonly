@@ -361,6 +361,13 @@ export class OfficeDecoStore {
     this.commit(officeDecoPatchProp(deco, prop.id, { x: drag.x, z: drag.z }), { message: `옮겼어요: ${placeName(prop.kind)}` });
   }
 
+  /** 끌기가 중간에 끊겼다(창이 바뀌었거나 입력이 취소됨): 옮기지 않고 원래 자리에 둔다. */
+  pointerCancel(): void {
+    if (!this.drag) return;
+    this.drag = null;
+    this.emitWatch();
+  }
+
   /** 지금 끄는 중인 가구와 끌려간 자리. */
   getDrag(): { id: string; x: number; z: number } | null {
     return this.drag ? { id: this.drag.id, x: this.drag.x, z: this.drag.z } : null;

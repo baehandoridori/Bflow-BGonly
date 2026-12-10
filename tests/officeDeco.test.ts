@@ -214,20 +214,26 @@ test('undo and redo remember the furniture and the room colours as one', () => {
   assert.equal(officeHistoryUndo(long, -1)!.state, OFFICE_HISTORY_LIMIT + 4);
 });
 
-test('a layout read from a file is made drawable: unknown kinds and pieces off the floor are skipped, and my seat must be a chair', () => {
+test('a layout read from a file: pieces off the floor are dropped, my seat must be a chair, and an unknown kind is kept but never drawn or in the way', () => {
   const layout: OfficeLayout = {
     ...empty,
     props: [prop('desk', 4, 4, 0, 'a'), prop('hammock', 6, 6, 0, 'b'), prop('chair', 4.5, 5, 0, 'c'), prop('sofa', 15, 3, 0, 'd'), prop('toString', 1, 1, 0, 'e'), prop('rug', 20, 20, 0, 'f')],
   };
   const clean = sanitizeOfficeDeco({ layout, mySeat: 'c' });
-  assert.deepEqual(clean.layout.props.map((item) => item.id), ['a', 'c']);
+  // the hammock and the piece with an inherited name are of no kind this version knows: kept in the list, so that saving
+  // again does not delete what a newer version placed
+  assert.deepEqual(clean.layout.props.map((item) => item.id), ['a', 'b', 'c', 'e']);
   assert.equal(clean.mySeat, 'c');
+  // ...and skipped by everything that draws, blocks, picks or checks room: they are not there as far as the room goes
+  assert.equal(officePickProp(clean.layout.props, 6.5, 6.5), null);
+  assert.equal(officePropFits(grid, clean.layout.props, prop('desk', 6, 6)), true, 'a desk goes right where the hammock is');
+  assert.deepEqual(officeSeats(clean.layout.props).map((seat) => seat.id), ['c']);
   assert.equal(clean.layout.rooms, layout.rooms);
   assert.equal(layout.props.length, 6, 'the value read is left alone');
-  // my seat that is a desk, a piece that was skipped, or nothing at all: no seat
+  // my seat that is a desk, a piece of an unknown kind, or nothing at all: no seat
   for (const mySeat of ['a', 'b', 'nobody']) assert.equal(sanitizeOfficeDeco({ layout, mySeat }).mySeat, null, mySeat);
   assert.equal(sanitizeOfficeDeco({ layout, mySeat: null }).mySeat, null);
-  // what is kept blocks the way; what was skipped does not
+  // only the pieces of a known kind block the way
   assert.equal(officeFurnitureSolids(clean.layout.props).length, 2);
   // nothing to fix: the very same value comes back
   const fine = { layout: { ...empty, props: [prop('desk', 4, 4, 0, 'a')] }, mySeat: null };

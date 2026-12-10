@@ -319,7 +319,8 @@ export class OfficeScene {
     for (const prop of props) {
       const template = officeFurniture(prop.kind);
       if (!template) continue;
-      const group = buildOfficeProp(this.kit, prop, template.upright ? this.propActors : this.propWorld, template.solid === null ? flats++ * 0.0006 : 0);
+      // 띄우는 높이는 격자(GRID_Y)보다 낮게 묶는다: 러그가 아주 많아도 바닥에서 떠 보이지 않는다.
+      const group = buildOfficeProp(this.kit, prop, template.upright ? this.propActors : this.propWorld, template.solid === null ? Math.min(flats++, 20) * 0.0006 : 0);
       if (group) this.propGroups.set(prop.id, group);
     }
   }

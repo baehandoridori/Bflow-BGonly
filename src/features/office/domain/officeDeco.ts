@@ -220,12 +220,15 @@ export function officeDefaultDeco(): OfficeDeco {
 }
 
 /**
- * 읽어 온 배치를 이 버전이 그릴 수 있게 고른다: 모르는 가구 종류와 바닥 밖에 놓인 가구는 건너뛰고,
- * 내 자리가 의자가 아니면 비운다. 고칠 것이 없으면 받은 값을 그대로 돌려준다.
+ * 읽어 온 배치를 이 버전이 쓸 수 있게 고른다: 바닥 밖에 놓인 가구는 빼고, 내 자리가 의자가 아니면 비운다.
+ * 고칠 것이 없으면 받은 값을 그대로 돌려준다.
+ *
+ * 이 버전이 모르는 종류의 가구는 목록에 그대로 둔다 — 그리기·충돌·고르기가 모두 건너뛰어 보이지도 막지도 않지만,
+ * 다시 저장할 때 파일에서 사라지지 않는다(새 버전에서 놓은 가구가 옛 버전을 한 번 거쳤다고 지워지면 안 된다).
  */
 export function sanitizeOfficeDeco(deco: OfficeDeco): OfficeDeco {
   const grid = buildOfficeGrid(deco.layout);
-  const props = deco.layout.props.filter((prop) => officeFurniture(prop.kind) !== null && officePropOnFloor(grid, prop));
+  const props = deco.layout.props.filter((prop) => officeFurniture(prop.kind) === null || officePropOnFloor(grid, prop));
   const seatOk = deco.mySeat !== null && props.some((prop) => prop.id === deco.mySeat && officeFurniture(prop.kind)?.seat === true);
   const mySeat = seatOk ? deco.mySeat : null;
   if (props.length === deco.layout.props.length && mySeat === deco.mySeat) return deco;

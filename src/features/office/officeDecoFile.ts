@@ -28,7 +28,8 @@ export const OFFICE_DECO_NOTES = {
 } as const;
 
 /**
- * 저장해 둔 배치를 읽는다. 없거나 모양이 틀리면 코드에 든 처음 배치. 모르는 가구 종류와 바닥 밖의 가구는 건너뛴다.
+ * 저장해 둔 배치를 읽는다. 없거나 모양이 틀리면 코드에 든 처음 배치. 바닥 밖의 가구는 뺀다. 모르는 가구 종류는
+ * 그리지 않을 뿐 목록에 남겨 둔다(sanitizeOfficeDeco).
  */
 export async function loadOfficeDeco(bridge: OfficeLayoutBridge | null | undefined): Promise<OfficeDecoLoaded> {
   if (!bridge?.officeLayoutGet || !bridge.officeLayoutPut) return { deco: officeDefaultDeco(), writable: false, note: OFFICE_DECO_NOTES.unavailable };

@@ -423,13 +423,15 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   const kept = await loadOfficeDeco(bridgeOf(async () => one));
   assert.deepEqual(kept.deco, { layout: one.layout, mySeat: null });
   assert.equal(kept.writable, true);
-  // a kind this version does not know, a piece off the floor, a seat that is no chair: skipped, the rest kept
+  // a piece off the floor is dropped and a seat that is no chair is cleared; a kind this version does not know stays in the
+  // list (it is not drawn), so the next save does not delete it
   const mixed = saved({
     layout: withProps([{ id: 'a', kind: 'hammock', x: 1, z: 1, rot: 0 }, { id: 'b', kind: 'desk', x: 4, z: 4, rot: 0 }, { id: 'c', kind: 'sofa', x: 15, z: 4, rot: 0 }, { id: 'd', kind: 'chair', x: 4.5, z: 5, rot: 0 }]),
     mySeat: 'b',
   });
   const cleaned = await loadOfficeDeco(bridgeOf(async () => mixed));
-  assert.deepEqual(cleaned.deco.layout.props.map((prop) => prop.id), ['b', 'd']);
+  assert.deepEqual(cleaned.deco.layout.props.map((prop) => prop.id), ['a', 'b', 'd']);
+  assert.deepEqual(officeDecoToSaved(cleaned.deco).layout.props[0], { id: 'a', kind: 'hammock', x: 1, z: 1, rot: 0 });
   assert.equal(cleaned.deco.mySeat, null);
   assert.equal((await loadOfficeDeco(bridgeOf(async () => ({ ...mixed, mySeat: 'd' })))).deco.mySeat, 'd');
   // an answer of the wrong shape (the bridge is checked again on this side): the first layout

@@ -225,7 +225,7 @@ export class OfficeStage {
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
-    canvas.addEventListener('pointercancel', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
@@ -287,7 +287,7 @@ export class OfficeStage {
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     canvas.removeEventListener('pointermove', this.onPointerMove);
     canvas.removeEventListener('pointerup', this.onPointerUp);
-    canvas.removeEventListener('pointercancel', this.onPointerUp);
+    canvas.removeEventListener('pointercancel', this.onPointerCancel);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
@@ -586,6 +586,11 @@ export class OfficeStage {
 
   private readonly onPointerUp = (): void => {
     this.deco.pointerUp();
+  };
+
+  /** 끌기가 끊겼을 때는 놓지 않는다(가던 자리에 놓이면 의도하지 않은 이동이 저장된다). */
+  private readonly onPointerCancel = (): void => {
+    this.deco.pointerCancel();
   };
 
   private readonly onPointerLeave = (): void => {

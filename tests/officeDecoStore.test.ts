@@ -153,6 +153,15 @@ test('a placed piece is picked by pressing it, dragged by half cells, and put ba
   assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 });
   assert.equal(saved.length, 1);
   assert.match(store.getState().edit.message, /원래 자리/);
+  // a drag that is cut off (the input was cancelled) moves nothing
+  store.pointerDown({ x: 5, z: 6 });
+  store.pointerMove({ x: 5, z: 8.5 });
+  assert.deepEqual(store.getDrag(), { id: 'a', x: 4.5, z: 8 });
+  store.pointerCancel();
+  assert.equal(store.getDrag(), null);
+  assert.equal(store.getSelection()!.dragging, false);
+  assert.deepEqual(props(store)[0], { id: 'a', kind: 'desk', x: 4.5, z: 5.5, rot: 0 });
+  assert.equal(saved.length, 1);
   // a press and release without moving is a pick, not an edit
   store.pointerDown({ x: 9, z: 4.5 });
   store.pointerUp();
