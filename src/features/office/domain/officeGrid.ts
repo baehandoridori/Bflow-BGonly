@@ -61,8 +61,11 @@ function edgeKey(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w'>, cx: number, cz: numb
   return ((cz - grid.z0) * (grid.w + 1) + (cx - grid.x0)) * 2 + (vertical ? 1 : 0);
 }
 
-/** 맞닿은 두 칸 사이를 몸이 걸칠 수 있는지: 같은 방이거나, 문으로 뚫린 경계다. */
-function edgePassable(grid: OfficeGrid, cx: number, cz: number, vertical: boolean): boolean {
+/**
+ * 맞닿은 두 칸 사이를 몸이 걸칠 수 있는지: 같은 방이거나, 문으로 뚫린 경계다. 가스도 같은 규칙으로 번진다(domain/officeGas.ts).
+ * vertical 이면 칸 (cx-1, cz) 와 (cx, cz) 사이, 아니면 (cx, cz-1) 과 (cx, cz) 사이다.
+ */
+export function officeEdgePassable(grid: OfficeGrid, cx: number, cz: number, vertical: boolean): boolean {
   const a = vertical ? officeRoomAt(grid, cx - 1, cz) : officeRoomAt(grid, cx, cz - 1);
   const b = officeRoomAt(grid, cx, cz);
   if (a < 0 || b < 0) return false;
@@ -81,8 +84,8 @@ export function officeHits(grid: OfficeGrid, x: number, z: number, radius = OFFI
   // 북쪽으로는 조금 더 내다본다. 그 칸이 같은 방으로 이어져 있으면 닿은 것이 아니다.
   const czPad = Math.floor(z - radius - OFFICE_NORTH_PAD + eps);
   for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (officeRoomAt(grid, cx, cz) < 0) return true;
-  for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0 + 1; cx <= cx1; cx++) if (!edgePassable(grid, cx, cz, true)) return true;
-  for (let cz = czPad + 1; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (!edgePassable(grid, cx, cz, false)) return true;
+  for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0 + 1; cx <= cx1; cx++) if (!officeEdgePassable(grid, cx, cz, true)) return true;
+  for (let cz = czPad + 1; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (!officeEdgePassable(grid, cx, cz, false)) return true;
   for (const s of grid.solids) if (x > s.x0 - radius && x < s.x1 + radius && z > s.z0 - radius && z < s.z1 + radius) return true;
   return false;
 }
