@@ -60,8 +60,8 @@ export const WHITEBOARD_CURSOR_MIN_MOVE = 2;
  * 커서를 방에 알릴지 정한다.
  * - sent: 방이 마지막으로 들은 내 커서(없으면 null), others: 방에 있는 다른 사람 수, next: 지금 커서(그림판 밖이면 null).
  * - 돌려주는 값: undefined = 보내지 않는다, null = '커서 없음'을 보낸다, {x,y} = 그 자리를 보낸다(정수로 반올림).
- * 방에 나뿐이면 보내지 않는다. 다만 예전에 보낸 자리가 남아 있으면 한 번 지워 둔다 — 나중에 들어온 사람에게 멈춘 커서가 보이지 않게.
- * 다른 사람이 들어오면 다음 움직임부터 보낸다.
+ * 방에 나뿐이면 보내지 않는다. 다만 예전에 보낸 자리가 남아 있으면 한 번 지워 둔다 — 나중에 들어온 사람에게 옛 자리의 커서가 보이지 않게.
+ * 다른 사람이 들어온 뒤에 물으면 지금 자리를 보낸다(언제 묻는지는 아래 createWhiteboardCursorSender).
  */
 export function whiteboardCursorUpdate(sent: WhiteboardCursor | null, others: number, next: WhiteboardCursor | null): WhiteboardCursor | null | undefined {
   if (next === null || !(others > 0)) return sent === null ? undefined : null;
@@ -69,6 +69,45 @@ export function whiteboardCursorUpdate(sent: WhiteboardCursor | null, others: nu
   const x = Math.round(next.x), y = Math.round(next.y);
   if (sent !== null && Math.hypot(x - sent.x, y - sent.y) < WHITEBOARD_CURSOR_MIN_MOVE) return undefined;
   return { x, y };
+}
+
+/**
+ * 방의 사람이 바뀐 뒤(들어옴 · 나감 · 다시 붙음) 이만큼 기다렸다가 커서를 다시 묻는다.
+ * SDK 는 누가 들어오면 '그 순간의 내 상태'(혼자였다면 커서 없음)를 그 사람에게 따로 보내는데, 보낼 것을 0.1초 단위로 묶는다.
+ * 그 묶음보다 먼저 물으면 내 커서가 같은 묶음의 앞쪽에 실려, 들어온 사람은 '커서 없음'을 나중에 받는다. 그래서 그 묶음이 나간 뒤에 묻는다.
+ */
+export const WHITEBOARD_CURSOR_GREET_MS = 150;
+
+/** 커서 알림을 맡는 작은 기계: 내 마우스 자리와 방이 마지막으로 들은 자리를 들고 있다. */
+export interface WhiteboardCursorSender {
+  /** 지금 내 마우스 자리를 적어 둔다(그림판 밖이면 null). 보내지는 않는다. */
+  at(next: WhiteboardCursor | null): void;
+  /** 적어 둔 자리를 위의 규칙대로 방에 알린다. others = 방에 있는 다른 사람 수. */
+  tell(others: number): void;
+}
+
+/**
+ * 마우스가 움직이면 at → tell, 방의 사람이 바뀌면 tell 만 부른다.
+ * 혼자일 때는 보내지 않지만 자리는 적어 두므로, 누가 들어오면 그림판 위에 멈춰 있는 내 커서를 움직이지 않아도 알린다
+ * (배포판은 멈춘 커서도 들어온 사람에게 보인다 — 혼자일 때 보내지 않게 하면서 그것이 사라졌었다).
+ * 마지막 사람이 나가면 방이 듣고 있던 자리를 한 번 지운다.
+ */
+export function createWhiteboardCursorSender(send: (cursor: WhiteboardCursor | null) => void): WhiteboardCursorSender {
+  /** 방이 마지막으로 들은 내 커서(없으면 null). */
+  let sent: WhiteboardCursor | null = null;
+  /** 지금 내 마우스 자리(그림판 밖이면 null). */
+  let latest: WhiteboardCursor | null = null;
+  return {
+    at(next) {
+      latest = next;
+    },
+    tell(others) {
+      const cursor = whiteboardCursorUpdate(sent, others, latest);
+      if (cursor === undefined) return;
+      sent = cursor;
+      send(cursor);
+    },
+  };
 }
 
 // ─── 새로 긋는 선의 점 줄이기(방으로 보낼 때만) ──────────────
