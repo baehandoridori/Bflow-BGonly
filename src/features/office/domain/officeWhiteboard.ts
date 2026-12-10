@@ -13,7 +13,11 @@
  * - 지우개는 '지우개 자국'을 더하지 않는다. 닿은 획을 잘라 남은 토막으로 바꾼다(officeWbErase) — 다 지운 획은 보드에서 사라지고,
  *   옮기거나 되돌려도 지운 곳이 되살아나지 않는다. 옛 버전에게는 그냥 짧아진 브러시 획이다. 옛 버전이 남긴 지우개 자국
  *   (tool: 'eraser', 그 레이어에서 먼저 그린 획을 파낸다)은 그대로 그린다. 그런 자국에 파인 획을 옮기거나 되살릴 때는 파인 곳을
- *   뺀 토막으로 바꿔 낸다(officeWbLift) — 새로 더하는 획은 목록의 끝에 붙어, 그러지 않으면 파였던 곳이 다시 보인다.
+ *   뺀 토막으로 바꿔 낸다(officeWbLift) — 새로 더하는 획은 그 자국들보다 뒤에 놓여, 그러지 않으면 파였던 곳이 다시 보인다.
+ * - 겹친 순서: 획은 목록의 순서대로 그려진다(뒤의 것이 위). 파일에 쓰는 보드(2번부터, 그리고 열쇠 없이 여는 1번)에서는 자른 토막 ·
+ *   옮긴 획 · 되살린 획을 원래 획의 자리에 넣는다(officeWbApply 의 inPlace, officeWbSeats) — 띠 위에 쓴 글씨가 띠를 조금 지웠다고
+ *   띠 밑으로 내려가지 않고, 되돌리면 그림이 전과 같다. 같이 그리는 1번 보드는 순서를 같이 그리기 서비스가 정한다(새로 온 획이 맨 위,
+ *   다리가 그 순서로 목록을 다시 채운다). 그래서 거기서는 지금까지처럼 끝에 붙는다 — 자리를 보내려면 획에 새 칸이 있어야 한다.
  *
  * 종이와 잉크:
  * - 사무실의 화이트보드는 흰 종이가 기본이다. 설정에서 바탕색을 직접 고른 적이 있으면 그 색을 따른다(officeWhiteboardPaper).
@@ -537,20 +541,87 @@ export function officeWbErase(
 
 // ─── 되돌리기 ─────────────────────────────────────────────────
 
-/** 한 번의 일: 이 획들을 빼고 이 획들을 더했다(그리기 = 더하기만, 지우기 = 빼기만, 옮기기 = 둘 다). */
-export interface OfficeWbOp { removed: WhiteboardStroke[]; added: WhiteboardStroke[] }
+/**
+ * 한 번의 일: 이 획들을 빼고 이 획들을 더했다(그리기 = 더하기만, 지우기 = 빼기만, 옮기기 = 둘 다).
+ * before 는 되살릴 획의 제자리다: '더할 획의 id → 그 획 바로 뒤에 있던 획의 id'(officeWbSeats). 제자리에 넣는 보드에서만 본다.
+ * 이 기록은 패널을 연 동안 메모리에만 있다 — 파일에도 같이 그리기에도 나가지 않는다.
+ */
+export interface OfficeWbOp { removed: WhiteboardStroke[]; added: WhiteboardStroke[]; before?: ReadonlyMap<string, string> }
+
+/** 한 획에서 나온 것들(토막 · 옮긴 것 · 되살린 것)이 함께 지니는 것: 레이어 · 그린 사람 · 시각 · 색 · 굵기 · 도구(pieceOf · officeWbMoved). */
+function kinOf(stroke: WhiteboardStroke): string {
+  return `${stroke.layerId}\n${stroke.userId}\n${stroke.timestamp}\n${stroke.color}\n${stroke.width}\n${stroke.tool}`;
+}
+
+/**
+ * 더할 획들을 제자리에 넣은 목록. 자리는 (1) 적어 둔 뒤 이웃(before)의 앞, (2) 이번에 빠지는 한 핏줄의 획(토막의 원래 획 · 옮기기 전의 획)이
+ * 있던 곳, (3) 둘 다 없으면 끝이다. 그 레이어에 옛 지우개 자국이 남아 있으면 마지막 자국의 뒤로 민다 — 자국은 제 앞의 획을 파내므로,
+ * 그 앞에 넣으면 옮겨 온 획이 자국에 다시 파인다(더하는 획은 이미 '보이는 모양'이다 — officeWbLift). 모두 끝에 붙을 것이면 null.
+ */
+function placedInList(
+  strokes: readonly WhiteboardStroke[], drop: ReadonlySet<string>, fresh: readonly WhiteboardStroke[], before?: ReadonlyMap<string, string>,
+): WhiteboardStroke[] | null {
+  const end = strokes.length;
+  const at = new Map<string, number>(), kin = new Map<string, number>(), floor = new Map<string, number>();
+  strokes.forEach((stroke, index) => {
+    at.set(stroke.id, index);
+    if (drop.has(stroke.id)) {
+      const key = kinOf(stroke);
+      if (!kin.has(key)) kin.set(key, index);
+    } else if (stroke.tool === 'eraser') floor.set(stroke.layerId, index + 1);
+  });
+  const seats = new Map<number, WhiteboardStroke[]>();
+  for (const stroke of fresh) {
+    const neighbour = before?.get(stroke.id);
+    const want = (neighbour === undefined ? undefined : at.get(neighbour)) ?? kin.get(kinOf(stroke)) ?? end;
+    const seat = Math.max(want, floor.get(stroke.layerId) ?? 0);
+    const list = seats.get(seat);
+    if (list) list.push(stroke); else seats.set(seat, [stroke]);
+  }
+  if (seats.size === 1 && seats.has(end)) return null;
+  const out: WhiteboardStroke[] = [];
+  for (let i = 0; i <= end; i++) {
+    const here = seats.get(i);
+    if (here) out.push(...here);
+    if (i < end && !drop.has(strokes[i].id)) out.push(strokes[i]);
+  }
+  return out;
+}
 
 /**
  * 지금의 획 목록에 한 번의 일을 적용한다. id 로만 본다 — 그사이 다른 사람이 지운 획은 건너뛰고, 이미 있는 획은 다시 더하지 않는다.
- * 더하는 획은 목록의 끝에 붙는다(다른 사람의 화면에서도 새로 온 획은 끝에 붙는다). 바뀐 것이 없으면 받은 목록을 그대로 돌려준다.
+ * 바뀐 것이 없으면 받은 목록을 그대로 돌려준다.
+ * 더하는 획은 목록의 끝에 붙는다(같이 그리는 보드: 다른 사람의 화면에서도 새로 온 획은 끝에 붙고, 순서는 그쪽이 정한다).
+ * inPlace 를 켜면(파일에 쓰는 보드 — 목록의 순서가 그대로 저장되고 그려진다) 자른 토막 · 옮긴 획 · 되살린 획이 원래 획의 자리에
+ * 들어간다. 그래야 굵은 띠 위에 쓴 글씨가, 띠를 조금 지웠다고 띠 밑으로 내려가지 않는다. 새로 그린 획은 어느 쪽이든 끝(맨 위)이다.
  */
-export function officeWbApply(strokes: WhiteboardStroke[], op: OfficeWbOp): WhiteboardStroke[] {
+export function officeWbApply(strokes: WhiteboardStroke[], op: OfficeWbOp, inPlace = false): WhiteboardStroke[] {
   const drop = new Set(op.removed.map((stroke) => stroke.id));
   const kept = drop.size > 0 ? strokes.filter((stroke) => !drop.has(stroke.id)) : strokes;
   const have = new Set(kept.map((stroke) => stroke.id));
   const fresh = op.added.filter((stroke) => !have.has(stroke.id));
   if (fresh.length === 0) return kept.length === strokes.length ? strokes : kept;
-  return [...kept, ...fresh];
+  return (inPlace ? placedInList(strokes, drop, fresh, op.before) : null) ?? [...kept, ...fresh];
+}
+
+/**
+ * 빼는 획마다 제자리를 적는다: 그 획 바로 뒤에 남는 획의 id(뒤에 남는 획이 없으면 적지 않는다 — 끝이 제자리다).
+ * 토막으로 되살아날 획(swaps — officeWbLiftSwaps)은 토막마다 적는다. 되돌리는 일의 before 로 쓴다.
+ */
+export function officeWbSeats(
+  strokes: readonly WhiteboardStroke[], removed: readonly WhiteboardStroke[], swaps?: ReadonlyMap<string, WhiteboardStroke[]>,
+): Map<string, string> {
+  const seats = new Map<string, string>();
+  if (removed.length === 0) return seats;
+  const drop = new Set(removed.map((stroke) => stroke.id));
+  let next: string | undefined;
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const stroke = strokes[i];
+    if (!drop.has(stroke.id)) { next = stroke.id; continue; }
+    if (next === undefined) continue;
+    for (const part of swaps?.get(stroke.id) ?? [stroke]) seats.set(part.id, next);
+  }
+  return seats;
 }
 
 export function officeWbInvert(op: OfficeWbOp): OfficeWbOp {
@@ -576,7 +647,8 @@ export function officeWbHistoryPush(history: OfficeWbHistory, op: OfficeWbOp, ba
 /**
  * 기록 속의 획을 바꿔 적는다: 어떤 획이 되살아날 때 토막들(새 id)로 나오게 됐다면, 앞선 일들이 그 획을 '더했다'고 적어 둔 자리
  * (op.added)와 '되돌릴 때 뺀다'고 적어 둔 자리(back.removed)를 그 토막들로 바꾼다. 바꾸지 않으면 앞선 일을 되돌릴 때
- * 이미 없는 옛 id 를 빼려다 토막들이 보드에 남는다. 바뀐 것이 없으면 받은 기록 그대로.
+ * 이미 없는 옛 id 를 빼려다 토막들이 보드에 남는다. 되살릴 자리(back.before)가 그 획을 뒤 이웃으로 가리키고 있으면 첫 토막으로
+ * 바꿔 적는다. 바뀐 것이 없으면 받은 기록 그대로.
  */
 export function officeWbHistorySwap(history: OfficeWbHistory, swaps: ReadonlyMap<string, WhiteboardStroke[]>): OfficeWbHistory {
   if (swaps.size === 0) return history;
@@ -584,10 +656,22 @@ export function officeWbHistorySwap(history: OfficeWbHistory, swaps: ReadonlyMap
     if (!list.some((stroke) => swaps.has(stroke.id))) return list;
     return list.flatMap((stroke) => swaps.get(stroke.id) ?? [stroke]);
   };
+  // 되살릴 자리로 적어 둔 뒤 이웃(back.before)이 토막으로 바뀌었으면 그 첫 토막을 가리키게 한다(토막이 하나도 없으면 자리를 지운다 — 끝으로 간다).
+  const swapSeats = (before: ReadonlyMap<string, string> | undefined): ReadonlyMap<string, string> | undefined => {
+    if (!before) return before;
+    let next: Map<string, string> | null = null;
+    for (const [id, neighbour] of before) {
+      const parts = swaps.get(neighbour);
+      if (!parts) continue;
+      if (!next) next = new Map(before);
+      if (parts.length > 0) next.set(id, parts[0].id); else next.delete(id);
+    }
+    return next ?? before;
+  };
   const swapStep = (step: OfficeWbStep): OfficeWbStep => {
-    const added = swapList(step.op.added), removed = swapList(step.back.removed);
-    if (added === step.op.added && removed === step.back.removed) return step;
-    return { op: { removed: step.op.removed, added }, back: { removed, added: step.back.added } };
+    const added = swapList(step.op.added), removed = swapList(step.back.removed), before = swapSeats(step.back.before);
+    if (added === step.op.added && removed === step.back.removed && before === step.back.before) return step;
+    return { op: { ...step.op, added }, back: before ? { ...step.back, removed, before } : { ...step.back, removed } };
   };
   const undo = history.undo.map(swapStep), redo = history.redo.map(swapStep);
   const same = (a: OfficeWbStep[], b: OfficeWbStep[]) => a.every((step, i) => step === b[i]);

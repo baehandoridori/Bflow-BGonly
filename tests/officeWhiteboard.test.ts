@@ -6,7 +6,7 @@ import {
   OFFICE_WB_PEN_WIDTHS, OFFICE_WB_SHAPES, OFFICE_WB_WIDTH, OFFICE_WB_ZOOM_MAX, OFFICE_WB_ZOOM_MIN, OFFICE_WHITEBOARD_PAPER, isOfficeWbShape, officeContrast,
   officeDefaultPen, officeInkOn, officeInkSwatches, officeSameColor, officeShownInk, officeWbApply, officeWbBounds, officeWbConstrain, officeWbCut, officeWbErase,
   officeWbFinishFreehand, officeWbFit, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistorySwap, officeWbHistoryUndo, officeWbHit, officeWbInRect, officeWbInvert,
-  officeWbKey, officeWbLift, officeWbLiftSwaps, officeWbMoved, officeWbPick, officeWbPresent, officeWbRectOf, officeWbSelectable, officeWbShapePoints, officeWbSimplify,
+  officeWbKey, officeWbLift, officeWbLiftSwaps, officeWbMoved, officeWbPick, officeWbPresent, officeWbRectOf, officeWbSeats, officeWbSelectable, officeWbShapePoints, officeWbSimplify,
   officeWbSmooth, officeWbStepWidth,
   officeWbStroke, officeWbToPage, officeWbZoomAt, officeWhiteboardPaper,
 } from '../src/features/office/domain/officeWhiteboard.ts';
@@ -511,7 +511,7 @@ test('drawing with others: a stroke somebody removed while I dragged it is not m
   // the panel does not write down as "taken off by me" a stroke that was already gone
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
   assert.match(panel, /const gone = officeWbPresent\(now, op\.removed\);\n\s*const done: OfficeWbOp = gone === op\.removed \? op : \{ removed: gone, added: op\.added \};\n\s*if \(done\.removed\.length === 0 && done\.added\.length === 0\) return;/);
-  assert.match(panel, /engineRef\.current\.mutateStrokes\(\(list\) => officeWbApply\(list, done\)\);\n\s*historyRef\.current = officeWbHistoryPush\(historyRef\.current, done, back\);/);
+  assert.match(panel, /engineRef\.current\.mutateStrokes\(\(list\) => officeWbApply\(list, done, inPlace\)\);\n\s*historyRef\.current = officeWbHistoryPush\(historyRef\.current, done, back\);/);
 });
 
 test('a stroke I drew, dug out by an older version\'s eraser, then erased by me: undoing twice leaves none of it on the board', () => {
@@ -565,6 +565,128 @@ test('a stroke I drew, dug out by an older version\'s eraser, then erased by me:
   // the panel rewrites the steps before it writes the new one
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
   assert.match(panel, /const \{ lifted, swaps \} = officeWbLiftSwaps\(now, done\.removed, createUuid\);\n\s*restored = lifted;\n[^\n]*\n\s*historyRef\.current = officeWbHistorySwap\(historyRef\.current, swaps\);/);
+});
+
+// ─── the stacking order ────────────────────────────────────────
+
+test('a board kept in a file: pieces, moved strokes and strokes brought back sit where the stroke was — the writing stays on top of the band', () => {
+  const id = (item: WhiteboardStroke) => item.id;
+  // a thick band, writing across it, and something drawn later (three moments, as strokes drawn by hand always are)
+  const band = stroke('band', [[0, 0], [200, 0]], { width: 40, color: '#FDCB6E', timestamp: 1 });
+  const text = stroke('text', [[20, -5], [180, 5]], { timestamp: 2 });
+  const later = stroke('later', [[0, 50], [10, 50]], { timestamp: 3 });
+  const list = [band, text, later];
+
+  // rubbing out the right end of the band
+  const erase = officeWbErase(list, 'layer-1', [{ x: 190, y: 0 }], 10, ids('p'));
+  assert.deepEqual(erase.removed, [band]);
+  assert.deepEqual(erase.added.map(id), ['p1']);
+  // the board drawn on together: the piece goes to the end, as every newly arrived stroke does there
+  assert.deepEqual(officeWbApply(list, erase).map(id), ['text', 'later', 'p1']);
+  // a board in a file: the piece is where the band was — it does not come up over the writing
+  const erased = officeWbApply(list, erase, true);
+  assert.deepEqual(erased.map(id), ['p1', 'text', 'later']);
+  // undo: the band is back under the writing (the list is what it was), redo: the piece again in that place
+  const seats = officeWbSeats(list, erase.removed);
+  assert.deepEqual([...seats], [['band', 'text']]);
+  let history = officeWbHistoryPush(EMPTY_OFFICE_WB_HISTORY, erase, { removed: erase.added, added: erase.removed, before: seats });
+  let step = officeWbHistoryUndo(history);
+  history = step.history;
+  const undone = officeWbApply(erased, step.apply as OfficeWbOp, true);
+  assert.deepEqual(undone, list);
+  assert.deepEqual(officeWbApply(erased, step.apply as OfficeWbOp).map(id), ['text', 'later', 'band'], 'without the seat it would land on top');
+  step = officeWbHistoryRedo(history);
+  assert.deepEqual(officeWbApply(undone, step.apply as OfficeWbOp, true).map(id), ['p1', 'text', 'later']);
+
+  // cut in two (the eraser nicks the band's edge, clear of the writing): both pieces in the band's place, in their order
+  const middle = officeWbErase(list, 'layer-1', [{ x: 100, y: 22 }], 10, ids('q'));
+  assert.deepEqual(middle.removed, [band]);
+  assert.deepEqual(officeWbApply(list, middle, true).map(id), ['q1', 'q2', 'text', 'later']);
+  // two strokes cut by one rub: each one's pieces in that stroke's own place
+  const both = officeWbErase(list, 'layer-1', [{ x: 100, y: -30 }, { x: 100, y: 30 }], 4, ids('r'));
+  assert.deepEqual(both.removed.map(id), ['band', 'text']);
+  assert.deepEqual(officeWbApply(list, both, true).map((item) => [item.id, item.timestamp]), [['r1', 1], ['r2', 1], ['r3', 2], ['r4', 2], ['later', 3]]);
+
+  // moving the band: the copy (a new id) keeps the band's place; undo puts the band itself back there
+  const moved = officeWbMoved([band], 5, 5, ids('m'));
+  const move: OfficeWbOp = { removed: [band], added: moved };
+  const afterMove = officeWbApply(list, move, true);
+  assert.deepEqual(afterMove.map(id), ['m1', 'text', 'later']);
+  assert.deepEqual(officeWbApply(afterMove, { removed: moved, added: [band], before: officeWbSeats(list, [band]) }, true), list);
+
+  // taking strokes off and bringing them back: each returns in front of the stroke that came after it
+  const off: OfficeWbOp = { removed: [band, text], added: [] };
+  const offSeats = officeWbSeats(list, off.removed);
+  assert.deepEqual([...offSeats].sort(), [['band', 'later'], ['text', 'later']]);
+  assert.deepEqual(officeWbApply(officeWbApply(list, off, true), { removed: [], added: [band, text], before: offSeats }, true), list);
+  // the last stroke has nothing after it: no seat is written, and it returns to the end
+  assert.equal(officeWbSeats(list, [later]).size, 0);
+  assert.deepEqual(officeWbApply([band, text], { removed: [], added: [later], before: new Map() }, true), list);
+  // a seat whose neighbour is gone meanwhile: the stroke still comes back (at the end), nothing is lost
+  assert.deepEqual(officeWbApply([text], { removed: [], added: [band], before: new Map([['band', 'not-here']]) }, true).map(id), ['text', 'band']);
+
+  // a new stroke is always on top, and a step that changes nothing still hands back the very same list
+  const fresh = stroke('fresh', [[1, 1], [2, 2]], { timestamp: 4 });
+  assert.deepEqual(officeWbApply(list, { removed: [], added: [fresh] }, true).map(id), ['band', 'text', 'later', 'fresh']);
+  assert.equal(officeWbApply(list, { removed: [], added: [] }, true), list);
+  assert.equal(officeWbApply(list, { removed: [fresh], added: [band] }, true), list);
+
+  // a stroke that comes back as pieces (dug out by an old eraser mark): every piece gets the seat
+  const mark = stroke('mark', [[50, -30], [50, 30]], { tool: 'eraser', width: 20, timestamp: 5 });
+  const dug = officeWbLiftSwaps([band, text, mark], [band], ids('f'));
+  assert.deepEqual([...officeWbSeats([band, text, mark], [band], dug.swaps)], [['f1', 'text'], ['f2', 'text']]);
+});
+
+test('a board kept in a file, with an eraser mark of an older version on it: what is put back goes after the mark, never where the mark would dig into it again', () => {
+  const id = (item: WhiteboardStroke) => item.id;
+  const line = stroke('line', [[0, 0], [100, 0]], { timestamp: 1 });
+  const mark = stroke('mark', [[50, -30], [50, 30]], { tool: 'eraser', width: 20, timestamp: 2 });
+  const top = stroke('top', [[0, 20], [100, 20]], { timestamp: 3 });
+  const elsewhere = stroke('elsewhere', [[0, 0], [100, 0]], { layerId: 'layer-2', timestamp: 4 });
+  const list = [line, mark, top, elsewhere];
+  // the line is moved across the mark: what is moved is the line as it looked (two pieces), and it lands after the mark —
+  // in the line's own place the mark would punch a new hole into it
+  const moved = officeWbMoved(officeWbLift(list, [line], ids('l')), 0, 10, ids('m'));
+  assert.equal(moved.length, 2);
+  const after = officeWbApply(list, { removed: [line], added: moved }, true);
+  assert.deepEqual(after.map(id), ['mark', 'm1', 'm2', 'top', 'elsewhere'], 'after the mark, still under what was drawn later');
+  // a mark on another layer pushes nothing
+  const other = stroke('other', [[0, 0], [9, 9]], { layerId: 'layer-2', timestamp: 6 });
+  const copy = officeWbMoved([elsewhere], 1, 1, ids('e'));
+  assert.deepEqual(officeWbApply([elsewhere, mark, other], { removed: [elsewhere], added: copy }, true).map(id), ['e1', 'mark', 'other']);
+  // the mark itself is never moved or dropped by any of this
+  assert.ok(after.includes(mark));
+});
+
+test('the stacking order: only boards kept in a file are placed in place; rewriting a step keeps its seats', () => {
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
+  // the board drawn on together is ordered by the service (the bridge refills the list in its order) — there the steps append, as before
+  assert.ok(panel.includes('const inPlace = !live;'));
+  assert.ok(panel.includes('seats = officeWbSeats(now, done.removed, swaps);'));
+  assert.ok(panel.includes('{ removed: done.added, added: restored, before: seats }'));
+  // nothing of this is saved or sent: the seats live on the step, and a step is never part of the board
+  assert.ok(!source('src/components/widgets/whiteboard/LiveWhiteboardSync.tsx').includes('before'));
+  assert.ok(!source('src/types/whiteboard.ts').includes('before'));
+
+  // officeWbHistorySwap rewrites ids in earlier steps — the seats written on those steps stay
+  const a = stroke('a', [[0, 0], [10, 0]], { timestamp: 1 }), b = stroke('b', [[0, 5], [10, 5]], { timestamp: 2 });
+  const parts = [stroke('a1', [[0, 0], [4, 0]], { timestamp: 1 }), stroke('a2', [[6, 0], [10, 0]], { timestamp: 1 })];
+  const seats = new Map([['b', 'a']]);
+  const first = officeWbHistoryPush(EMPTY_OFFICE_WB_HISTORY, { removed: [a], added: [b] }, { removed: [b], added: [a], before: seats });
+  const history = officeWbHistoryPush(first, { removed: [], added: [stroke('c', [[1, 1], [2, 2]], { timestamp: 3 })] });
+  const swapped = officeWbHistorySwap(history, new Map([['b', parts]]));
+  assert.deepEqual(swapped.undo[0].op.added.map((item) => item.id), ['a1', 'a2']);
+  assert.deepEqual(swapped.undo[0].back.removed.map((item) => item.id), ['a1', 'a2']);
+  assert.equal(swapped.undo[0].back.before, seats, 'the seat written on the rewritten step is kept');
+  assert.equal(swapped.undo[1], history.undo[1], 'a step that names none of the rewritten strokes is the same step');
+  // a seat that points at a stroke which will come back as pieces now points at the first piece (and is dropped when no piece is left)
+  const pointed = officeWbHistorySwap(history, new Map([['a', parts]]));
+  assert.deepEqual([...(pointed.undo[0].back.before ?? [])], [['b', 'a1']]);
+  assert.deepEqual(pointed.undo[0].back.added.map((item) => item.id), ['a'], 'what the step brings back is not renamed');
+  assert.deepEqual([...(officeWbHistorySwap(history, new Map([['a', []]])).undo[0].back.before ?? [])], []);
+  assert.equal(history.undo[0].back.before, seats, 'the step that was handed in is not changed');
+  // with the neighbour back as its pieces, the stroke is put in front of the first of them
+  assert.deepEqual(officeWbApply([parts[0], parts[1]], { removed: [], added: [b], before: pointed.undo[0].back.before }, true).map((item) => item.id), ['b', 'a1', 'a2']);
 });
 
 // ─── keys ──────────────────────────────────────────────────────
@@ -732,8 +854,8 @@ test('the panel, the wall board and the photo are drawn by the same painter, on 
 test('clearing the board asks first and can be undone; changes go through the newest list so nobody\'s fresh stroke is dropped', () => {
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
   // every change is 'take these off, put these on' applied to the list as it is at that moment
-  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, done));'));
-  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, apply));'));
+  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, done, inPlace));'));
+  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, apply, inPlace));'));
   for (const old of ['engine.undo', 'engine.redo', 'engine.clearAll', '.setStrokes(']) assert.ok(!panel.includes(old), old);
   // clear all: through the same step (so Ctrl+Z brings it back), behind a question on the bar
   assert.ok(panel.includes('commit({ removed: all, added: [] }, undefined, all);'));
