@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  OFFICE_MOVE_CODES, OFFICE_UNFOCUSED_FPS, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace, officeKeyDirection,
+  OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
+  officeEditKey, officeKeyDirection,
 } from '../src/features/office/domain/officeInput.ts';
 
 test('movement keys are read by their position on the keyboard, so WASD works while typing Korean', () => {
@@ -68,4 +69,34 @@ test('the stage follows the load rules through the shared helpers, not timers of
     'this.lowTarget?.dispose()', 'this.renderer.dispose()', 'this.renderer.forceContextLoss()', 'canvas.remove()']) {
     assert.equal(stage.includes(line), true, line);
   }
+});
+
+test('decorating keys: Ctrl+Z and Ctrl+Y, R, Delete and Esc — by key position, and no other chord', () => {
+  assert.equal(officeEditKey({ code: 'KeyZ', ctrlKey: true }), 'undo');
+  assert.equal(officeEditKey({ code: 'KeyZ', metaKey: true }), 'undo');
+  assert.equal(officeEditKey({ code: 'KeyY', ctrlKey: true }), 'redo');
+  assert.equal(officeEditKey({ code: 'KeyZ', ctrlKey: true, shiftKey: true }), 'redo');
+  assert.equal(officeEditKey({ code: 'KeyR' }), 'rotate');
+  assert.equal(officeEditKey({ code: 'Delete' }), 'remove');
+  assert.equal(officeEditKey({ code: 'Backspace' }), 'remove');
+  assert.equal(officeEditKey({ code: 'Escape' }), 'cancel');
+  // Ctrl+R reloads the app and Ctrl+E is the dashboard's edit mode: never taken
+  for (const event of [{ code: 'KeyR', ctrlKey: true }, { code: 'KeyE', ctrlKey: true }, { code: 'KeyR', altKey: true }, { code: 'Delete', ctrlKey: true }, { code: 'KeyZ', ctrlKey: true, altKey: true }, { code: 'KeyY', altKey: true }]) {
+    assert.equal(officeEditKey(event), null, JSON.stringify(event));
+  }
+  // plain Z and Y, the movement keys and F are not decorating keys
+  for (const code of ['KeyZ', 'KeyY', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'KeyF', 'Enter', 'Space', 'Tab', '']) assert.equal(officeEditKey({ code }), null, code);
+  // the stage asks only while decorating, after the typing check and before the app-shortcut check lets Ctrl chords through
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /if \(isOfficeTypingTarget\(document\.activeElement as HTMLElement \| null\)\) return;\r?\n\s*if \(this\.deco\.getState\(\)\.edit\.on && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
+});
+
+test('F sits and stands: within reach of my seat, and a held key counts once', () => {
+  assert.equal(OFFICE_SEAT_REACH, 1.35);
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /if \(event\.code === 'KeyF'\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.interact\(\);/);
+  assert.match(stage, /Math\.hypot\(this\.walker\.x - seat\.x, this\.walker\.z - seat\.z\) < OFFICE_SEAT_REACH/);
+  // seated, the walk is not stepped (the chair's own cell blocks the way) and nothing keeps the loop running
+  assert.match(stage, /if \(!seated\) stepOfficeWalker\(this\.walker, this\.grid, input, dt\);/);
+  assert.match(stage, /this\.busy = \(!seated && \(officeWalkerBusy\(this\.walker\) \|\| input\.x !== 0 \|\| input\.z !== 0\)\) \|\| !eased\.settled \|\| marking;/);
 });

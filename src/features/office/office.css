@@ -1,5 +1,7 @@
 /* 사무실 화면. 본문 영역을 가장자리까지 채운다. 색은 Bflow 토큰만 쓴다(도트 세계의 색은 그림이라 따로다). */
-.office-view { position:absolute; inset:0; overflow:hidden; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+.office-view { position:absolute; inset:0; overflow:hidden; display:flex; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+/* 무대가 놓이는 자리. 꾸미기 패널이 열리면 그만큼 좁아진다(무대는 크기 변화를 스스로 따라간다). */
+.office-main { position:relative; flex:1 1 auto; min-width:0; }
 .office-stage { position:absolute; inset:0; outline:0; background:rgb(var(--color-bg-primary)); }
 .office-stage:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
 /* 도트는 화면의 실제 점에 정수 배로 맞춰 그린다. 어긋나는 배율에서도 번지지 않게 한다. */
@@ -8,6 +10,10 @@
 .office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
 .office-chip { top:12px; left:12px; }
+/* F 로 할 수 있는 일 한 줄. 할 일이 없으면 자리를 차지하지 않는다. */
+.office-prompt { position:absolute; left:12px; bottom:44px; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-accent)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
+.office-prompt:empty { display:none; }
 /* 안내는 왼쪽 아래에 둔다 — 가운데 아래는 앱의 알림(토스트)이 뜨는 자리다. */
 .office-hint { left:12px; bottom:12px; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-primary)); }
 
@@ -17,3 +23,37 @@
 .office-problem p { margin:0; }
 .office-problem button { padding:6px 14px; border:1px solid rgb(var(--color-accent)); border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px; cursor:pointer; }
 .office-problem button:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+
+/* ── 꾸미기 ── 단추와 패널. 색 견본 단추의 바탕색만 가구·방의 색 그대로이고(인라인), 나머지는 토큰이다. */
+.office-deco-toggle { position:absolute; top:12px; right:12px; padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
+.office-deco-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+
+.office-deco { flex:0 0 300px; width:300px; box-sizing:border-box; overflow-y:auto; display:flex; flex-direction:column; gap:16px; padding:14px 12px;
+  border-left:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.5; }
+.office-deco h2 { margin:0 0 8px; font-size:12px; font-weight:600; color:rgb(var(--color-text-secondary)); }
+.office-deco p { margin:8px 0 0; }
+.office-deco-help { color:rgb(var(--color-text-secondary)); }
+.office-deco-msg { min-height:18px; color:rgb(var(--color-text-primary)); }
+.office-deco-note { padding:6px 8px; border:1px solid rgb(var(--color-length-down)); border-radius:8px; color:rgb(var(--color-text-primary)); }
+.office-deco-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
+.office-deco-item { display:flex; flex-direction:column; align-items:flex-start; gap:1px; min-width:0; padding:6px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-deco-item b { font-weight:600; }
+.office-deco-item span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-deco-item[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-deco-box { display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-deco-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.office-deco-btn { padding:5px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; cursor:pointer; }
+.office-deco-btn:disabled { opacity:0.45; cursor:default; }
+.office-deco-colors { display:grid; grid-template-columns:32px minmax(0, 1fr) auto; align-items:center; gap:6px; margin-top:6px; }
+.office-deco-colors > span { color:rgb(var(--color-text-secondary)); }
+.office-deco-sw { width:20px; height:20px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer; }
+.office-deco-sw[aria-pressed="true"] { outline:2px solid rgb(var(--color-text-primary)); outline-offset:1px; }
+.office-deco-pick { width:28px; height:24px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); cursor:pointer; }
+.office-deco-select { width:100%; padding:4px 6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; }
+.office-deco-keys { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:4px 10px; margin:0; }
+.office-deco-keys dt { color:rgb(var(--color-text-secondary)); }
+.office-deco-keys dd { margin:0; }
+.office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
+.office-deco-toggle:focus-visible, .office-deco button:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }

@@ -1,15 +1,24 @@
 /**
- * 사무실 화면 — 도트 캐릭터로 걸어 다니는 2.5D 사무실(1단계 PR 1-1: 무대 뼈대).
+ * 사무실 화면 — 도트 캐릭터로 걸어 다니는 2.5D 사무실(1단계).
  * 아직 한솔 계정에만 보인다(featureFlag.ts 의 canAccessOffice). 그리기와 입력은 render/OfficeStage.ts 가 맡고,
- * 이 파일은 무대를 세우고 치우는 일과 안내 글만 한다.
+ * 배치와 꾸미기 상태는 domain/officeDecoStore.ts 가 쥔다. 이 파일은 저장해 둔 배치를 읽어 그 둘을 세우고 치우는 일,
+ * 바뀐 배치를 이 PC 에 저장하는 일, 안내 글과 꾸미기 단추만 한다.
+ *
+ * 꾸미기(가구 놓기·방 색)는 canEditOffice 를 거친다: 단추가 그 계정에만 보이고, store 도 그 값으로만 켜진다.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { canEditOffice } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
-import { DEFAULT_OFFICE_LAYOUT } from '@/shared/officeLayout';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { OfficeDecoStore } from './domain/officeDecoStore';
+import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import { OfficeStage } from './render/OfficeStage';
+import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import './office.css';
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
+
+const noStore = () => () => undefined;
 
 export default function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -17,15 +26,41 @@ export default function OfficeView() {
   const { reduce } = useMotionPref();
   const reduceRef = useRef(reduce);
   reduceRef.current = reduce;
+  const currentUser = useAuthStore((state) => state.currentUser);
+  const userId = currentUser?.id ?? '';
+  const canEdit = canEditOffice(currentUser);
+  const [store, setStore] = useState<OfficeDecoStore | null>(null);
+  const [note, setNote] = useState('');
+  const [prompt, setPrompt] = useState('');
   const [problem, setProblem] = useState<OfficeProblem>('none');
   const [attempt, setAttempt] = useState(0);
+  const editing = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().edit.on : false));
+
+  // 저장해 둔 배치를 먼저 읽는다(없거나 모양이 틀리면 코드에 든 처음 배치). 계정이 바뀌면 다시 읽는다.
+  useEffect(() => {
+    let alive = true;
+    setStore(null);
+    const bridge = window.electronAPI;
+    void loadOfficeDeco(bridge).then((loaded) => {
+      if (!alive) return;
+      setNote(loaded.note);
+      // 바꿀 때마다 바로 저장한다(화면 먼저, 저장은 뒤따라). 실패하면 알리고, 다음에 바꿀 때 통째로 다시 저장한다.
+      const onCommit = loaded.writable
+        ? (deco: Parameters<typeof saveOfficeDeco>[1]) => {
+          saveOfficeDeco(bridge, deco).then(() => { if (alive) setNote(''); }, () => { if (alive) setNote(OFFICE_DECO_NOTES.saveFailed); });
+        }
+        : undefined;
+      setStore(new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit }));
+    });
+    return () => { alive = false; };
+  }, [userId, canEdit]);
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return undefined;
+    if (!host || !store) return undefined;
     let stage: OfficeStage | null = null;
     try {
-      stage = new OfficeStage(host, { layout: DEFAULT_OFFICE_LAYOUT, reduceMotion: reduceRef.current, onContextLost: () => setProblem('lost') });
+      stage = new OfficeStage(host, { deco: store, reduceMotion: reduceRef.current, onContextLost: () => setProblem('lost'), onPrompt: setPrompt });
       setProblem('none');
     } catch {
       setProblem('unsupported');
@@ -34,8 +69,9 @@ export default function OfficeView() {
     return () => {
       stageRef.current = null;
       stage?.dispose();
+      setPrompt('');
     };
-  }, [attempt]);
+  }, [attempt, store]);
 
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
@@ -43,25 +79,38 @@ export default function OfficeView() {
 
   return (
     <section className="office-view" aria-label="사무실">
-      <div
-        ref={hostRef}
-        className="office-stage"
-        role="application"
-        tabIndex={0}
-        aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다."
-      />
-      <p className="office-chip">임시 그림</p>
-      {problem === 'none' && <p className="office-hint">WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 갑니다</p>}
-      {problem !== 'none' && (
-        <div className="office-problem" role="alert">
-          <p>
-            {problem === 'unsupported'
-              ? '이 PC에서는 사무실 화면을 그릴 수 없어요. 그래픽 기능이 꺼져 있는지 확인해 주세요.'
-              : '그래픽 연결이 끊겨 사무실 화면이 멈췄어요.'}
+      <div className="office-main">
+        <div
+          ref={hostRef}
+          className="office-stage"
+          role="application"
+          tabIndex={0}
+          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 내 자리 가까이에서 F를 누르면 앉습니다."
+        />
+        <p className="office-chip">임시 그림</p>
+        {canEdit && store && problem === 'none' && (
+          <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={() => store.setOn(!editing)}>
+            {editing ? '꾸미기 끝내기' : '꾸미기'}
+          </button>
+        )}
+        {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
+        {problem === 'none' && (
+          <p className="office-hint">
+            {editing ? '가구를 고르고 바닥을 누르면 놓입니다 · 놓인 가구는 끌어서 옮깁니다' : 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 갑니다'}
           </p>
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>다시 열기</button>
-        </div>
-      )}
+        )}
+        {problem !== 'none' && (
+          <div className="office-problem" role="alert">
+            <p>
+              {problem === 'unsupported'
+                ? '이 PC에서는 사무실 화면을 그릴 수 없어요. 그래픽 기능이 꺼져 있는지 확인해 주세요.'
+                : '그래픽 연결이 끊겨 사무실 화면이 멈췄어요.'}
+            </p>
+            <button type="button" onClick={() => setAttempt((n) => n + 1)}>다시 열기</button>
+          </div>
+        )}
+      </div>
+      {canEdit && store && editing && <OfficeDecoPanel store={store} note={note} />}
     </section>
   );
 }
