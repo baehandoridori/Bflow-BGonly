@@ -381,3 +381,29 @@ test('OA-8: the preview keeps the pictures as one more value per account, with t
   assert.match(bridge, /officeArtGet: async \(\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); const saved = readPreviewOfficeArt\(window\.localStorage, actor\.id\); assertCurrent\(\); return saved; \},/);
   assert.match(bridge, /officeArtPut: async \(saved\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); assertCurrent\(\); writePreviewOfficeArt\(window\.localStorage, actor\.id, saved\); \},/);
 });
+
+test('my fart colour rides in the same file: kept when chosen, absent until then, refused when it is not a colour', () => {
+  // the file: no gas field until a colour is chosen; a bad one spoils the file like any other field
+  assert.equal('gas' in parseOfficeSavedArt(file())!, false);
+  assert.deepEqual(parseOfficeSavedArt(file({ gas: '#f0a6c8' })), file({ gas: '#f0a6c8' }));
+  for (const gas of ['#F0A6C8', 'pink', '#f0a6c', '', 7, null]) assert.equal(parseOfficeSavedArt({ ...file(), gas }), null, String(gas));
+  assert.equal(officeSavedArtProblem(file({ gas: '#f0a6c8' })), null);
+  assert.equal(officeArtLibraryFromSaved(file({ gas: '#86cfe6' })).gas, '#86cfe6');
+  assert.equal('gas' in officeArtLibraryFromSaved(file()), false);
+  // the store: choosing saves once, choosing the same again does not, and the watcher hears it
+  const saved: OfficeArtLibrary[] = [], changes: unknown[] = [];
+  const store = new OfficeArtStore({ initial: emptyOfficeArtLibrary(), onCommit: (library) => saved.push(library) });
+  store.watch((change) => changes.push(change));
+  assert.equal(store.getState().gas, null);
+  assert.equal(store.setGasColor('#a29bfe'), true);
+  assert.equal(store.setGasColor('#a29bfe'), true);
+  assert.equal(store.setGasColor('purple'), false);
+  assert.equal(store.setGasColor('#A29BFE'), false);
+  assert.deepEqual([store.getState().gas, saved.length, changes], ['#a29bfe', 1, [{ type: 'gas' }]]);
+  assert.deepEqual(officeArtLibraryToSaved(saved[0]), file({ gas: '#a29bfe' }));
+  // read back the next day, and carried along when something else is saved
+  const next = new OfficeArtStore({ initial: officeArtLibraryFromSaved(parseOfficeSavedArt(officeArtLibraryToSaved(saved[0]))!), onCommit: (library) => saved.push(library) });
+  assert.equal(next.getState().gas, '#a29bfe');
+  next.noteColor('#123456');
+  assert.equal(saved.at(-1)!.gas, '#a29bfe');
+});

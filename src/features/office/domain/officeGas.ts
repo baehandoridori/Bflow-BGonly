@@ -20,7 +20,7 @@
  */
 import type { OfficeFacing, OfficeWallItem } from '../../../shared/officeLayout.ts';
 import { officeEdgePassable } from './officeGrid.ts';
-import type { OfficeGrid } from './officeGrid.ts';
+import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
 import { officeWallItemRun } from './officeRooms.ts';
 
 /** 한 칸을 가로세로 이만큼으로 나눈다. */
@@ -97,6 +97,16 @@ export function parseOfficeFart(value: unknown): OfficeFart | null {
   return { x, z, dir, color, amount };
 }
 
+/**
+ * 환기구가 되는 벽붙이인지: 바깥벽에 제대로 붙어 있는 창문·테라스 문. 그렇다면 붙어 있는 벽 구간을, 아니면 null 을 준다.
+ * F·누르기의 규칙(domain/officeInteract.ts)도 이 함수로 고른다 — 여닫을 수 있는 것과 실제로 환기되는 것이 늘 같다.
+ */
+export function officeVentRun(grid: OfficeGrid, item: OfficeWallItem): OfficeWallRun | null {
+  if (item.kind !== 'window' && item.kind !== 'terrace') return null;
+  const run = officeWallItemRun(grid, item);
+  return run && run.other < 0 ? run : null;
+}
+
 /** 여닫는 곳 하나(바깥벽에 붙은 창문·테라스 문). */
 export interface OfficeGasVent {
   /** 벽붙이의 id. */
@@ -116,15 +126,17 @@ export interface OfficeAir {
   pct: number;
   /** 그 방과 공기가 통하는 범위에 열린 창문·테라스 문이 있는지. */
   venting: boolean;
+  /** 그 범위에 여닫을 창문·테라스 문이 하나라도 있는지(없으면 '열어 보세요'라고 권하지 않는다). */
+  ventable: boolean;
   /** 화면이 뿌예지는 정도(0~OFFICE_HAZE_MAX, 소수 둘째 자리까지). */
   haze: number;
 }
 
-const CLEAN_AIR: OfficeAir = { air: 0, level: 0, pct: 0, venting: false, haze: 0 };
+const CLEAN_AIR: OfficeAir = { air: 0, level: 0, pct: 0, venting: false, ventable: false, haze: 0 };
 
 interface Vent extends OfficeGasVent { comp: number; cells: Int32Array; bit: number }
 interface Emit { k: number; dx: number; dz: number; c: readonly [number, number, number]; left: number; rate: number; t: number }
-interface Bundle { cells: number; live: boolean; emits: number; open: number }
+interface Bundle { cells: number; live: boolean; emits: number; vents: number; open: number }
 
 function hexRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
@@ -224,7 +236,7 @@ export class OfficeGas {
         if (z + 1 < d && cellBundle[q + w] < 0 && officeEdgePassable(grid, cx, cz + 1, false)) { cellBundle[q + w] = id; stack.push(q + w); }
         if (z > 0 && cellBundle[q - w] < 0 && officeEdgePassable(grid, cx, cz, false)) { cellBundle[q - w] = id; stack.push(q - w); }
       }
-      this.bundles.push({ cells: size * R * R, live: false, emits: 0, open: 0 });
+      this.bundles.push({ cells: size * R * R, live: false, emits: 0, vents: 0, open: 0 });
     }
 
     // 2) 가스 칸마다 방·묶음·이웃 칸. 큰 칸 안쪽의 이웃은 늘 이어져 있고, 큰 칸의 경계를 넘는 이웃은 걷는 규칙을 따른다.
@@ -260,9 +272,8 @@ export class OfficeGas {
 
     // 3) 환기구: 바깥벽에 붙은 창문·테라스 문만. 그 벽에 닿은 방 안쪽의 가스 칸들이 '빠져나가는 칸'이다.
     for (const item of wallItems) {
-      if (item.kind !== 'window' && item.kind !== 'terrace') continue;
-      const run = officeWallItemRun(grid, item);
-      if (!run || run.other >= 0) continue;
+      const run = officeVentRun(grid, item);
+      if (!run || (item.kind !== 'window' && item.kind !== 'terrace')) continue;
       const alongX = item.side === 'N' || item.side === 'S';
       const start = Math.floor((item.from - (alongX ? grid.x0 : grid.z0)) * R + 1e-6), end = Math.ceil((item.to - (alongX ? grid.x0 : grid.z0)) * R - 1e-6) - 1;
       const line = (item.line - (alongX ? grid.z0 : grid.x0)) * R - (item.side === 'S' || item.side === 'E' ? 1 : 0);
@@ -274,6 +285,7 @@ export class OfficeGas {
         if (this.room[k] === run.room) found.push(k);
       }
       if (!found.length) continue;
+      this.bundles[this.comp[found[0]]].vents += 1;
       this.ventList.push({
         id: item.id, kind: item.kind, room: run.room, open: before ? before.ventOpen(item.id) : false, comp: this.comp[found[0]], cells: Int32Array.from(found),
         bit: item.side === 'N' ? OUT_N : item.side === 'S' ? OUT_S : item.side === 'W' ? OUT_W : OUT_E,
@@ -376,16 +388,24 @@ export class OfficeGas {
       this.acc -= OFFICE_GAS_STEP;
       if (this.count > 0) { this.step(OFFICE_GAS_STEP); steps += 1; }
     }
-    // 격자 계산을 멈춘 뒤에 남은 바탕 농도: 천천히, 열어 두었으면 빠르게 옅어진다.
+    this.settle(dt);
+    if (this.count > 0 && !this.reduce) this.time += dt;
+    return steps;
+  }
+
+  /**
+   * 격자 계산을 멈춘 뒤에 남은 바탕 농도를 seconds 만큼 옅게 한다: 천천히, 열어 두었으면 빠르게. tick 이 스스로 부른다.
+   * 반복 그리기가 쉬던 동안(tick 을 부르지 못한 시간)은 깨어났을 때 그 시간만큼 따로 불러 채운다.
+   */
+  settle(seconds: number): void {
+    if (!(seconds > 0)) return;
     for (let room = 0; room < this.bg.length; room++) {
       if (this.bg[room] <= 0) continue;
       const bundle = this.bundles[this.roomComp[room]];
-      this.bg[room] *= Math.exp(-dt / OFFICE_GAS_FADE_SECONDS - dt * OFFICE_VENT_FLOW * bundle.open / bundle.cells);
+      this.bg[room] *= Math.exp(-seconds / OFFICE_GAS_FADE_SECONDS - seconds * OFFICE_VENT_FLOW * bundle.open / bundle.cells);
       // 격자가 도는 동안에는 옅은 칸에서 넘어온 양이 조금씩 쌓이는 중이라 버리지 않는다.
       if (this.bg[room] < BG_FLOOR && !bundle.live) this.bg[room] = 0;
     }
-    if (this.count > 0 && !this.reduce) this.time += dt;
-    return steps;
   }
 
   /** 격자 계산 한 번(1/30초). 살아 있는 묶음의 칸만 돈다. */
@@ -564,7 +584,7 @@ export class OfficeGas {
     const room = this.room[k], air = this.airOfRoom(room);
     return {
       air, level: officeAirLevel(air), pct: Math.round(Math.min(100, air / OFFICE_AIR_AT[2] * 100)),
-      venting: this.bundles[this.comp[k]].open > 0,
+      venting: this.bundles[this.comp[k]].open > 0, ventable: this.bundles[this.comp[k]].vents > 0,
       haze: Math.round(Math.min(OFFICE_HAZE_MAX, Math.max(0, (air - 0.03) * 5)) * 100) / 100,
     };
   }

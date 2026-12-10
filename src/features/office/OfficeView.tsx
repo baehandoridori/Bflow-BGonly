@@ -39,6 +39,7 @@ import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoF
 import { OfficeStage } from './render/OfficeStage';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
+import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
@@ -54,7 +55,7 @@ type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenR
 const noStore = () => () => undefined;
 const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
 const noNotice = () => NOTICE_LOADING;
-const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기';
+const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기 · G 방구 · 창문은 눌러서 여닫기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
 /** 기존 화이트보드의 바탕색 기본값(WhiteboardCanvas 와 같다). */
 const WHITEBOARD_BG = '#1A1D27';
@@ -299,6 +300,8 @@ export default function OfficeView() {
   const boards = useMemo<OfficeBoardContent>(() => ({ whiteboards, whiteboardBg, month, notice: noticeFace }), [whiteboards, whiteboardBg, month, noticeFace]);
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
+  // 내가 선 방의 공기(화면 위의 표시). 자주 바뀌므로 state 가 아니라 작은 신호에 담아 그 표시만 다시 그린다.
+  const airSignal = useMemo(() => createOfficeAirSignal(), []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -311,6 +314,7 @@ export default function OfficeView() {
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
         onClose: () => setOpen(null),
         onNotice: say,
+        onAir: airSignal.set,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -322,8 +326,9 @@ export default function OfficeView() {
       stageRef.current = null;
       stage?.dispose();
       setPrompt('');
+      airSignal.set(null);
     };
-  }, [attempt, store, art, say]);
+  }, [attempt, store, art, say, airSignal]);
 
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
@@ -355,8 +360,10 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다."
+          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
         />
+        {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
+        {problem === 'none' && <OfficeAirHud signal={airSignal} />}
         <p className="office-chip">임시 그림</p>
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
@@ -371,6 +378,10 @@ export default function OfficeView() {
           )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~4 와 같다). 꾸미는 동안에는 감춘다. */}
+        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. */}
+        {quickShown && (
+          <button type="button" className="office-quick-btn office-toot" onClick={() => stageRef.current?.fart()}><kbd>G</kbd>방구</button>
+        )}
         {quickShown && (
           <nav className="office-quick" aria-label="바로 열기">
             {OFFICE_QUICK_TARGETS.map((entry) => (

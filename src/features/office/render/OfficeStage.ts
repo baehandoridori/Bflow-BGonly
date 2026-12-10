@@ -24,6 +24,12 @@
  * 보드와 내 자리: F·숫자키·보드 누르기가 무엇을 여는지는 domain/officeInteract.ts 가 정하고, 무대는 '열어 달라'고 알리기만 한다
  * (onOpenBoard·onOpenDesk — 패널을 띄우는 것은 OfficeView). 무엇이 열려 있는지는 setOpen 으로 듣고, 그동안에는 키를 받지 않는다.
  * 보드의 그림은 render/officeBoardPaint.ts 가 캔버스에 그린다. 내용이 바뀌면 setBoards 로 받아 그 판만 다시 그린다.
+ *
+ * 방구와 환기: 가스의 계산은 domain/officeGas.ts 의 OfficeGas 가 한다(방 모양이 바뀌면 새로 만든다 — syncDeco). 무대는 한 장마다
+ * 흐른 시간을 넘기고(tick), 그림을 옮기고(scene.syncGas), 내가 선 방의 공기가 달라지면 알린다(onAir — 화면 위의 공기 표시).
+ * G 와 '방구' 단추는 fart(), 창문·테라스 문은 앞에서 F 또는 누르기(toggleVent). 가스만 남아 있을 때는 계산이 돈 장에만 다시 그린다
+ * (초당 30장). 구름이 사라진 뒤에도 내가 선 방의 공기가 '상쾌함'이 될 때까지는 반복을 세우지 않는다 — 그리지는 않고 숫자만 줄여
+ * 공기 표시를 따라가게 한다. 반복이 쉬던 동안 흐른 시간은 다음 장에서 한꺼번에 반영한다(gas.settle). 타이머는 쓰지 않는다.
  */
 import {
   Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
@@ -47,9 +53,14 @@ import {
 import type { OfficeBounds } from '../domain/officeCamera';
 import { officeNearestFree } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
+import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
+import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
-import { officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeQuickBoard, officeQuickTarget } from '../domain/officeInteract';
+import {
+  officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
+  officeVentAimed, officeVentInReach, officeVentName,
+} from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
@@ -92,6 +103,8 @@ export interface OfficeStageOptions {
   onClose?: () => void;
   /** 한 줄 알림(그 보드가 벽에 없어요 등). */
   onNotice?: (text: string) => void;
+  /** 내가 서 있는 방의 공기가 달라졌다(단계, 환기 중인지, 화면이 뿌예지는 정도). */
+  onAir?: (air: OfficeAir) => void;
 }
 
 /** 점검용 손잡이(개발 실행에서만 window.__bflowOffice 로 열린다). */
@@ -110,6 +123,11 @@ export interface OfficeDevHandle {
     open: OfficeOpenKind | null; boards: number;
     /** 공지 게시판의 판에 그린 것: 상태, 메모지 수, 새 메모 수. */
     notice: { status: string; notes: number; fresh: number };
+    /**
+     * 가스: 격자 계산이 도는지와 계산하는 칸 수, 내가 선 방의 공기(단계·퍼센트·환기 중), 열려 있는 창문·테라스 문,
+     * 계산 한 번에 걸린 시간의 평균(ms)과 그 횟수, 내 발밑의 농도, 내 방구 색.
+     */
+    gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -129,6 +147,10 @@ export interface OfficeDevHandle {
   boardRect(id: string): OfficeScreenRect | null;
   /** 숫자키·가장자리 단추처럼 바로 연다. */
   quick(target: OfficeQuickTarget): boolean;
+  /** G 를 누른 것처럼 방구를 뀐다. */
+  fart(): boolean;
+  /** 그 창문·테라스 문(벽붙이 id)을 여닫는다. */
+  toggleVent(id: string): boolean;
 }
 
 declare global {
@@ -201,6 +223,26 @@ export class OfficeStage {
   private themeObserver: MutationObserver | null = null;
   private offActivity: (() => void) | null = null;
   private devHandle: OfficeDevHandle | null = null;
+  /** 가스의 계산. 방 모양이 바뀌면 새로 만든다(syncDeco). */
+  private gas: OfficeGas | null = null;
+  /** 걸어 다니며 가스를 휘젓는 사람들(1단계에는 나 하나). */
+  private movers: Array<{ x: number; z: number }> = [];
+  /** 마지막으로 뀐 때(performance.now). */
+  private lastFart = -Infinity;
+  /** 뀔 때 들썩이는 남은 시간(초). */
+  private hop = 0;
+  /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
+  private bubble: HTMLDivElement | null = null;
+  private sayLeft = 0;
+  private coughT = 0;
+  private shownAir: OfficeAir | null = null;
+  /** 가스에 마지막으로 시간을 넘긴 때(performance.now). 반복이 쉬던 시간을 다음 장에서 채우는 데 쓴다. */
+  private gasClock = 0;
+  /** 다음 장은 꼭 그린다(무언가 바뀌었다). 가스만 남아 있을 때는 계산이 돈 장에만 그리므로 따로 적어 둔다. */
+  private mustDraw = true;
+  private wasActive = false;
+  private gasMs = 0;
+  private gasSteps = 0;
   private readonly raycaster = new Raycaster();
   private readonly floor = new Plane(new Vector3(0, 1, 0), 0);
   private readonly pointer = new Vector2();
@@ -215,17 +257,26 @@ export class OfficeStage {
     canvas.setAttribute('aria-hidden', 'true');
     host.appendChild(canvas);
     this.canvas = canvas;
+    // 내 머리 위의 말풍선. 꾸밈이라 읽어 주지 않는다(공기의 단계는 화면 위의 표시가 알린다).
+    const bubble = document.createElement('div');
+    bubble.className = 'office-bubble';
+    bubble.setAttribute('aria-hidden', 'true');
+    bubble.hidden = true;
+    host.appendChild(bubble);
+    this.bubble = bubble;
     let renderer: WebGLRenderer;
     try {
       // 저전력 그래픽을 먼저 고른다 — AE·Moho 가 쓰는 그래픽카드를 차지하지 않게.
       renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
     } catch (error) {
       canvas.remove();
+      bubble.remove();
       throw error;
     }
     if (renderer.getContext().isContextLost()) {
       renderer.dispose();
       canvas.remove();
+      bubble.remove();
       throw new Error('WebGL context is not available.');
     }
     this.renderer = renderer;
@@ -251,7 +302,8 @@ export class OfficeStage {
       uniforms: { map: { value: this.lowTarget.texture } },
       vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: 'uniform sampler2D map; varying vec2 vUv;\nvoid main() { gl_FragColor = texture2D(map, vUv); }',
-      transparent: true, depthTest: false, depthWrite: false,
+      // 그림판에서 투명한 곳(보드 자리의 구멍, 그 위에 걸친 반투명한 가스)의 색은 이미 투명도가 곱해져 있다.
+      transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
     });
     const blit = new Mesh(this.blitGeometry, this.blitMaterial);
     blit.frustumCulled = false;
@@ -265,6 +317,7 @@ export class OfficeStage {
       return face.texture;
     });
     this.walker = createOfficeWalker(this.deco.getState().deco.layout.spawn);
+    this.movers = [this.walker];
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
     const drawn = this.art.getState();
     for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
@@ -293,7 +346,7 @@ export class OfficeStage {
     } catch {
       this.resizeObserver.observe(host);
     }
-    this.themeObserver = new MutationObserver(() => { this.refreshClearColor(); this.loop?.invalidate(); });
+    this.themeObserver = new MutationObserver(() => { this.refreshClearColor(); this.mustDraw = true; this.loop?.invalidate(); });
     this.themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-mode', 'class', 'style'] });
     this.offActivity = subscribeBackgroundActivity(this.onActivity);
     this.resize();
@@ -311,6 +364,7 @@ export class OfficeStage {
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
           open: this.open, boards: this.faces.size,
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
+          gas: this.gasStats(),
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -326,6 +380,8 @@ export class OfficeStage {
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
         boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
         quick: (target) => this.quick(target),
+        fart: () => this.fart(),
+        toggleVent: (id) => this.toggleVent(id),
       };
       window.__bflowOffice = this.devHandle;
     }
@@ -333,6 +389,75 @@ export class OfficeStage {
 
   setReduceMotion(reduce: boolean): void {
     this.reduce = reduce;
+    // 움직임 '최소'에서는 가스가 흐르지 않고 제자리에서 옅게 번지기만 한다.
+    if (this.gas) this.gas.reduce = reduce;
+    if (!this.disposed) this.wake();
+  }
+
+  /** 방구를 뀐다(G 와 '방구' 단추). 누를 때마다 한 번이고, 0.8초 안에 다시 누른 것은 넘긴다. 뀌었으면 true. */
+  fart(): boolean {
+    const gas = this.gas;
+    if (this.disposed || this.lost || this.open || this.deco.getState().edit.on || !gas) return false;
+    const now = performance.now();
+    if (now - this.lastFart < OFFICE_FART_COOLDOWN * 1000) return false;
+    if (!gas.fart(officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR))) return false;
+    this.lastFart = now;
+    if (!this.reduce) this.hop = 0.2;
+    this.say('뿡~');
+    this.wake();
+    return true;
+  }
+
+  /** 창문·테라스 문을 여닫는다(앞에서 F, 또는 누르기). 환기구가 아니면 false. */
+  private toggleVent(id: string): boolean {
+    const gas = this.gas, scene = this.scene;
+    if (!gas || !scene || this.disposed) return false;
+    const open = !gas.ventOpen(id);
+    if (!gas.setVentOpen(id, open)) return false;
+    scene.setVentOpen(id, open);
+    this.pushAir();
+    this.wake();
+    return true;
+  }
+
+  /** 내 머리 위에 잠깐 뜨는 말풍선. */
+  private say(text: string): void {
+    if (!this.bubble) return;
+    this.bubble.textContent = text;
+    this.sayLeft = 1.4;
+    this.wake();
+  }
+
+  /** 말풍선을 내 캐릭터 머리 위에 놓는다(카메라를 맞춘 뒤에 부른다). 시간이 다 되면 감춘다. */
+  private placeBubble(dt: number, lift: number): void {
+    const bubble = this.bubble;
+    if (!bubble || (this.sayLeft <= 0 && bubble.hidden)) return;
+    this.sayLeft -= dt;
+    const at = this.sayLeft > 0 ? this.project(this.walker.x, (this.seatId ? 1.55 : 1.75) + lift, this.walker.z) : null;
+    if (!at) { bubble.hidden = true; this.sayLeft = 0; return; }
+    const rect = this.host.getBoundingClientRect();
+    bubble.style.transform = `translate(${Math.round(at.x - rect.left)}px, ${Math.round(at.y - rect.top)}px) translate(-50%, -100%)`;
+    bubble.hidden = false;
+  }
+
+  /** 내가 선 방의 공기가 앞서 알린 것과 달라졌으면 알린다. */
+  private pushAir(): void {
+    const gas = this.gas;
+    if (!gas) return;
+    const air = gas.airAt(this.walker.x, this.walker.z), shown = this.shownAir;
+    if (shown && shown.level === air.level && shown.pct === air.pct && shown.venting === air.venting && shown.ventable === air.ventable && shown.haze === air.haze) return;
+    this.shownAir = air;
+    this.options.onAir?.(air);
+  }
+
+  private gasStats(): ReturnType<OfficeDevHandle['stats']>['gas'] {
+    const gas = this.gas, air = gas ? gas.airAt(this.walker.x, this.walker.z) : null;
+    return {
+      live: !!gas?.live, cells: gas?.activeCells ?? 0, level: air?.level ?? 0, pct: air?.pct ?? 0, venting: !!air?.venting,
+      open: gas ? gas.vents().filter((vent) => vent.open).map((vent) => vent.id) : [],
+      stepMs: this.gasSteps ? this.gasMs / this.gasSteps : 0, steps: this.gasSteps,
+      here: gas ? gas.densityAt(this.walker.x, this.walker.z) : 0, color: this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR,
+    };
   }
 
   /** 사무실 위에 무엇이 열렸는지(닫혔으면 null). 열려 있는 동안 무대는 키를 받지 않는다(F 로 보드 패널 닫기만). */
@@ -391,6 +516,9 @@ export class OfficeStage {
     this.offArt?.();
     this.offArt = null;
     this.deco.setStanders(() => []);
+    this.gas = null;
+    this.bubble?.remove();
+    this.bubble = null;
     this.resizeObserver?.disconnect();
     this.themeObserver?.disconnect();
     window.removeEventListener('keydown', this.onKeyDown);
@@ -425,6 +553,7 @@ export class OfficeStage {
   /** 멈춰 있던 반복 그리기를 깨운다(키를 눌렀거나 갈 곳이 생겼을 때). */
   private wake(): void {
     this.busy = true;
+    this.mustDraw = true;
     this.loop?.setStill(false);
   }
 
@@ -451,7 +580,17 @@ export class OfficeStage {
       const resized = !before || bounds.x0 !== this.bounds.x0 || bounds.z0 !== this.bounds.z0 || bounds.x1 !== this.bounds.x1 || bounds.z1 !== this.bounds.z1;
       this.bounds = bounds;
       // 방을 다시 지으면 보드의 판도 새로 만든다(옛 판의 그림은 장면이 치운다).
-      if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) { this.faces.clear(); scene.setRoom(this.grid, layout); }
+      if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) {
+        this.faces.clear();
+        scene.setRoom(this.grid, layout);
+        // 가스의 격자도 방 모양을 따라 새로 만든다. 열어 둔 창문·테라스 문과 방마다의 공기는 이어받고, 구름의 모양은 버린다.
+        const gas = new OfficeGas(this.grid, layout.wallItems, this.gas ?? undefined);
+        gas.reduce = this.reduce;
+        this.gas = gas;
+        scene.setGas(gas);
+        for (const vent of gas.vents()) if (vent.open) scene.setVentOpen(vent.id, true);
+        this.shownAir = null;
+      }
       if (!before || before.props !== layout.props) { scene.setProps(layout.props); rebuilt = true; }
       this.shownLayout = layout;
       // 찍어 둔 길은 옛 배치로 찾은 것이다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
@@ -499,6 +638,9 @@ export class OfficeStage {
     } else if (change.type === 'art') {
       const piece = this.art.piece(change.id);
       if (piece) scene.setArt(piece.id, piece.pixels);
+    } else if (change.type === 'gas') {
+      // 방구 색: 다음에 뀔 때부터 그 색이다. 다시 그릴 것이 없다.
+      return;
     } else {
       // 지운 그림: 그림을 치우고, 그 그림을 쓰던 미리 보기와 가구를 다시 짓는다(없는 그림으로 놓은 것은 지어지지 않는다).
       scene.dropArt(change.id);
@@ -556,9 +698,13 @@ export class OfficeStage {
   private fAction(): OfficeFAction | null {
     const state = this.deco.getState(), deco = state.deco, editing = state.edit.on, seated = this.seatId !== null;
     const board = seated || editing ? null : officeBoardInReach(this.grid, deco.layout.wallItems, this.walker);
+    const vent = seated || editing ? null : officeVentInReach(this.grid, deco.layout.wallItems, this.walker);
+    // 보드와 창문·테라스 문이 둘 다 닿으면 옆으로 더 가까운 것 하나만.
+    const pick = officeNearerOnWall(this.walker, board, vent);
     return officeFAction({
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
-      facing: this.walker.dir, board: board ? board.id : null, person: null, nearMySeat: !seated && !!this.nearMySeat(),
+      facing: this.walker.dir, board: pick === 'board' && board ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
+      person: null, nearMySeat: !seated && !!this.nearMySeat(),
     });
   }
 
@@ -570,6 +716,7 @@ export class OfficeStage {
     else if (action.type === 'stand') this.standUp();
     else if (action.type === 'desk') this.openDesk(false);
     else if (action.type === 'board') { const item = this.boardItem(action.id); if (item) this.openBoard(item); }
+    else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
   }
 
@@ -644,6 +791,7 @@ export class OfficeStage {
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
     // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 그래도 한 걸음(0.36칸)이
     // 몸의 폭(0.54칸)보다 짧아 벽을 건너뛰지 않는다.
+    this.mustDraw = true;
     this.loop = createFrameLoop(this.onFrame, { still: false, maxFps: pace.maxFps, maxDtMs: 100 });
   }
 
@@ -655,10 +803,32 @@ export class OfficeStage {
     const input = officeKeyDirection(this.keys), seated = this.seatId !== null;
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
-    this.scene.placePerson(this.me, this.walker, seated);
+    // 방구를 뀔 때 살짝 들썩인다.
+    if (this.hop > 0) this.hop = Math.max(0, this.hop - dt);
+    const lift = this.hop > 0 ? Math.sin(this.hop * 5 * Math.PI) * 0.14 : 0;
+    this.scene.placePerson(this.me, this.walker, seated, lift);
+    // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
+    const gas = this.gas;
+    let gasChanged = false;
+    if (gas) {
+      const began = performance.now(), slept = (began - this.gasClock) / 1000 - dt, steps = gas.tick(dt, this.movers);
+      if (steps > 0) { this.gasMs += performance.now() - began; this.gasSteps += steps; }
+      // 반복 그리기가 쉬던 동안에도 공기에 남은 것은 옅어졌어야 한다: 그 시간을 지금 채운다.
+      if (this.gasClock > 0 && slept > 0.25) gas.settle(slept);
+      this.gasClock = began;
+      gasChanged = this.scene.syncGas(this.reduce);
+      this.pushAir();
+      // 짙은 가스 속에 서 있으면 가끔 기침한다.
+      if (gas.live) {
+        this.coughT += dt;
+        if (this.coughT >= 0.7) { this.coughT = 0; if (!this.open && gas.densityAt(this.walker.x, this.walker.z) > OFFICE_COUGH_AT) this.say('콜록'); }
+      }
+    }
     // 화면 아래 한 줄: 지금 F 를 누르면 되는 일. 무엇이 열려 있는 동안에는 비운다(패널이 스스로 알린다).
     const action = this.open ? null : this.fAction(), boardItem = action?.type === 'board' ? this.boardItem(action.id) : null;
-    const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title } : {});
+    const ventItem = action?.type === 'vent' ? this.boardItem(action.id) : null;
+    const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
+      : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) } : {});
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
     const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
     const target = officeCameraFocus(bounds, this.walker, halfHeight, aspect);
@@ -676,8 +846,13 @@ export class OfficeStage {
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce);
-    this.draw();
-    this.busy = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || marking || dropping;
+    this.placeBubble(dt, lift);
+    const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || marking || dropping || this.hop > 0;
+    // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
+    if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
+    this.wasActive = active;
+    // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
+    this.busy = active || (!!gas && gas.live) || this.sayLeft > 0 || (this.shownAir?.level ?? 0) > 0;
     this.loop?.setStill(!this.busy);
     return true;
   };
@@ -801,6 +976,12 @@ export class OfficeStage {
       if (!event.repeat) this.interact();
       return;
     }
+    // G: 방구. 누를 때마다 한 번이다(누르고 있어도 이어서 나오지 않는다). 꾸미는 동안에는 받지 않는다.
+    if (event.code === 'KeyG' && !editing) {
+      event.preventDefault();
+      if (!event.repeat) this.fart();
+      return;
+    }
     // 숫자키 1~4: 보드와 내 자리 화면을 바로 연다(꾸미는 동안에는 받지 않는다).
     const quick = editing ? null : officeQuickTarget(event);
     if (quick) {
@@ -856,18 +1037,21 @@ export class OfficeStage {
       if (this.deco.pointerDown(point)) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }
       return;
     }
-    // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 그 밖의 자리는 걸어간다.
-    const board = this.open ? null : officeBoardAimed(this.grid, this.deco.getState().deco.layout.wallItems, point, this.walker);
+    // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 그 밖의 자리는 걸어간다.
+    const items = this.deco.getState().deco.layout.wallItems;
+    const board = this.open ? null : officeBoardAimed(this.grid, items, point, this.walker);
     if (board) { this.openBoard(board); return; }
+    const vent = this.open ? null : officeVentAimed(this.grid, items, point, this.walker);
+    if (vent) { this.toggleVent(vent.id); return; }
     if (this.seatId) this.standUp();
     this.walkTo(point.x, point.z);
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (this.deco.getState().edit.on) { this.canvas.style.cursor = ''; this.deco.pointerMove(this.floorPoint(event)); return; }
-    // 누르면 열리는 보드 위에서는 손 모양으로 바꾼다.
-    const point = this.open ? null : this.floorPoint(event);
-    const over = !!point && !!officeBoardAimed(this.grid, this.deco.getState().deco.layout.wallItems, point, this.walker);
+    // 누르면 열리는 보드, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
+    const point = this.open ? null : this.floorPoint(event), items = this.deco.getState().deco.layout.wallItems;
+    const over = !!point && (!!officeBoardAimed(this.grid, items, point, this.walker) || !!officeVentAimed(this.grid, items, point, this.walker));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 

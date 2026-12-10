@@ -309,3 +309,20 @@ test('when the rooms are rebuilt, what was open stays open and each room keeps i
   assert.equal(next.airAt(3, 6).air, 0, 'the new room starts clean');
   assert.equal(next.airAt(3, 2.5).level, 3);
 });
+
+test('time that passed while nobody was counting is made up in one go: the leftover air fades the same either way', () => {
+  const make = () => { const gas = firstRoom(); gas.fart(officeFart(ME, '#b5d568')); for (let i = 0; i < steps(60) && (i < 10 || gas.live); i++) gas.tick(OFFICE_GAS_STEP); return gas; };
+  const ticked = make(), settled = make(), aired = make();
+  assert.equal(ticked.live, false);
+  const before = ticked.airAt(ME.x, ME.z).air;
+  assert.ok(before > 0);
+  for (let i = 0; i < 90; i++) ticked.tick(1);
+  settled.settle(90);
+  assert.ok(Math.abs(ticked.airAt(ME.x, ME.z).air - settled.airAt(ME.x, ME.z).air) < 1e-12);
+  assert.ok(settled.airAt(ME.x, ME.z).air < before * 0.6 && settled.airAt(ME.x, ME.z).air > before * 0.5, 'a minute and a half shut: a little over half is left');
+  // with a window open the leftover goes much faster
+  aired.setVentOpen('window-1', true);
+  aired.settle(90);
+  assert.equal(aired.airAt(ME.x, ME.z).air, 0);
+  for (const bad of [0, -5, Number.NaN]) { settled.settle(bad); assert.ok(settled.airAt(ME.x, ME.z).air > 0); }
+});

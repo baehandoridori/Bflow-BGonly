@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { DataTexture, LinearSRGBColorSpace, NearestFilter, NoColorSpace, RepeatWrapping } from 'three';
-import type { BufferGeometry, Material, Mesh, Object3D, Texture } from 'three';
+import { DataTexture, LinearFilter, LinearSRGBColorSpace, NearestFilter, NoColorSpace, RepeatWrapping } from 'three';
+import type { BufferGeometry, Material, Mesh, Object3D, ShaderMaterial, Texture } from 'three';
 import { DEFAULT_OFFICE_LAYOUT, OFFICE_WALL_HEIGHT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../src/shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS } from '../src/features/office/domain/officeCamera.ts';
 import { OFFICE_SEAT_SET, officePlaceShape } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_FURNITURE_KINDS } from '../src/features/office/domain/officeFurniture.ts';
+import { OfficeGas, officeFart } from '../src/features/office/domain/officeGas.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
@@ -587,4 +588,108 @@ test('my character redrawn: the twelve walking pictures are made again from the 
   assert.equal((textures.U0.image.data as Uint8Array)[corner + 3], 0);
   scene.dispose();
   scene.setPersonArt(person, art);
+});
+
+test('gas: two flat layers over the floor, fed by the calculation\'s own bytes, shown only while there is a cloud', () => {
+  const scene = new OfficeScene(painter);
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  scene.setRoom(grid, DEFAULT_OFFICE_LAYOUT);
+  const plain = visibleMeshes(scene).length;
+  assert.equal(scene.syncGas(false), false, 'nothing to draw before the stage hands over a gas');
+  const gas = new OfficeGas(grid, DEFAULT_OFFICE_LAYOUT.wallItems);
+  scene.setGas(gas);
+  const layersOf = () => { const found: Mesh[] = []; scene.world.traverse((object) => { const mesh = object as Mesh; if (mesh.isMesh && (mesh.material as ShaderMaterial).uniforms?.lift) found.push(mesh); }); return found; };
+  const layers = layersOf(), materials = layers.map((mesh) => mesh.material as ShaderMaterial);
+  // knee height and head height; the upper one shows only where the gas is thick; drawn after the floor marks, before the decorating boxes
+  assert.deepEqual(layers.map((mesh, index) => [mesh.position.y, materials[index].uniforms.lift.value, mesh.renderOrder]), [[0.5, 0, 3], [1, 0.3, 4]]);
+  for (const material of materials) assert.deepEqual([material.transparent, material.depthWrite, material.depthTest], [true, false, true]);
+  assert.equal(layers[0].geometry, layers[1].geometry);
+  assert.deepEqual(Array.from(layers[0].geometry.getAttribute('position').array), [0, 0, 0, 16, 0, 0, 0, 0, 11, 16, 0, 11], 'spread over the whole office');
+  assert.deepEqual(Array.from(layers[0].geometry.getAttribute('uv').array), [0, 0, 1, 0, 0, 1, 1, 1], 'the first row of the picture is the north edge');
+  const texture = materials[0].uniforms.map.value as DataTexture;
+  assert.equal(materials[1].uniforms.map.value, texture);
+  assert.equal(texture.image.data, gas.pixels, 'the very bytes the calculation writes');
+  assert.deepEqual([texture.image.width, texture.image.height, texture.magFilter, texture.minFilter, texture.colorSpace, texture.flipY], [64, 44, LinearFilter, LinearFilter, NoColorSpace, false]);
+  // clean air: hidden, nothing to redraw
+  assert.equal(visibleMeshes(scene).length, plain);
+  assert.equal(scene.syncGas(false), false);
+  // a cloud: shown, and the picture is sent again each time the calculation ran — not in between
+  gas.fart(officeFart({ x: 7.5, z: 6.5, dir: 'U' }, '#b5d568'));
+  assert.equal(gas.tick(0.04), 1);
+  const version = texture.version;
+  assert.equal(scene.syncGas(false), true);
+  assert.equal(visibleMeshes(scene).length, plain + 2);
+  assert.equal(texture.version, version + 1);
+  assert.equal(scene.syncGas(false), false);
+  assert.equal(gas.tick(0.01), 0);
+  assert.equal(scene.syncGas(false), false);
+  assert.equal(texture.version, version + 1);
+  // the shimmer clock comes from the gas; with motion set to minimal the layers are told to stay calm (no shimmer, fainter)
+  assert.ok(materials[0].uniforms.time.value > 0);
+  assert.deepEqual(materials.map((material) => material.uniforms.calm.value), [0, 0]);
+  scene.syncGas(true);
+  assert.deepEqual(materials.map((material) => material.uniforms.calm.value), [1, 1]);
+  for (const material of materials) {
+    assert.match(material.fragmentShader, /if \(d < 0\.16\) discard;/, 'too thin to see is not drawn');
+    assert.match(material.fragmentShader, /mod\(floor\(gl_FragCoord\.x\) \+ floor\(gl_FragCoord\.y\), 2\.0\) < 1\.0\) discard;/, 'a dotted edge');
+    assert.match(material.fragmentShader, /float al = d < 0\.33 \? 0\.2 : \(d < 0\.56 \? 0\.36 : 0\.52\);/, 'three bands');
+    assert.match(material.fragmentShader, /n \* \(1\.0 - calm\)/);
+  }
+  // a rebuilt room brings a new gas: the old layers are disposed and replaced; leaving disposes the last ones
+  const first = watch([layers[0].geometry, texture, ...materials]);
+  scene.setGas(new OfficeGas(grid, DEFAULT_OFFICE_LAYOUT.wallItems));
+  assert.equal(first.disposed, 4);
+  assert.equal(visibleMeshes(scene).length, plain);
+  const next = layersOf(), second = watch([next[0].geometry, (next[0].material as ShaderMaterial).uniforms.map.value as DataTexture, next[0].material as ShaderMaterial, next[1].material as ShaderMaterial]);
+  assert.equal(next.length, 2);
+  scene.dispose();
+  assert.equal(second.disposed, 4);
+  scene.setGas(gas);
+  assert.equal(layersOf().length, 0, 'nothing is built after leaving');
+});
+
+test('a window and the terrace door have a shut picture and an open one, swapped in place; a fart lifts the body for a moment', () => {
+  for (const kind of ['window', 'terrace'] as const) {
+    const shut = officeVentPixels(kind, '#cfc8ba', 1.4, 2.4), open = officeVentPixels(kind, '#cfc8ba', 1.4, 2.4, true);
+    assert.deepEqual([open.w, open.h], [shut.w, shut.h]);
+    assert.notDeepEqual(open.data, shut.data);
+    assert.deepEqual(officeVentPixels(kind, '#cfc8ba', 1.4, 2.4, false).data, shut.data);
+    // the open one shows the sky
+    const sky = (px: typeof open) => { let n = 0; for (let i = 0; i < px.data.length; i += 4) if (px.data[i] === 0xdf && px.data[i + 1] === 0xf3 && px.data[i + 2] === 0xfb) n += 1; return n; };
+    assert.ok(sky(open) > 100 && sky(shut) === 0, kind);
+  }
+  const scene = new OfficeScene(painter);
+  const layout = twoRooms([{ id: 'window-s', kind: 'window', side: 'S', line: 15, from: 4, to: 6, y0: 1.05, y1: 2.4 }, { id: 'window-w', kind: 'window', side: 'W', line: 0, from: 4, to: 6, y0: 1.05, y1: 2.4 }]);
+  const grid = buildOfficeGrid(layout);
+  scene.setRoom(grid, layout);
+  const count = visibleMeshes(scene).length;
+  /** each mesh's picture (or, for a strip painted with flat colours, its materials) */
+  const looks = () => visibleMeshes(scene).map((mesh) => (Array.isArray(mesh.material) ? mesh.material.map((material) => material.uuid).join() : (mesh.material as unknown as { map?: Texture | null }).map?.uuid ?? ''));
+  const changed = (a: string[], b: string[]) => a.filter((look, index) => look !== b[index]).length;
+  const shut = looks();
+  for (const id of ['window-1', 'terrace-1', 'window-w', 'window-s']) {
+    assert.equal(scene.setVentOpen(id, true), true, id);
+    assert.equal(changed(looks(), shut), 1, `${id}: one picture changed`);
+    assert.equal(scene.setVentOpen(id, false), true);
+    assert.deepEqual(looks(), shut, `${id}: and back`);
+  }
+  assert.equal(visibleMeshes(scene).length, count, 'nothing is added or removed');
+  // boards, doors and things that are not there are not windows
+  for (const id of ['whiteboard-1', 'door-1', 'nothing']) assert.equal(scene.setVentOpen(id, true), false, id);
+  // both pictures belong to the room: a rebuilt room starts shut again with new pictures, and the old ones are disposed
+  scene.setVentOpen('window-1', true);
+  const open = looks(), held = watch([...resources(scene)].filter((thing) => (thing as Texture).isTexture && !painted.includes(thing as DataTexture)));
+  scene.setRoom(grid, layout);
+  assert.equal(held.disposed, held.total);
+  const fresh = looks();
+  assert.ok(changed(fresh, open) >= 4, 'new pictures all round');
+  assert.equal(scene.setVentOpen('window-1', true), true);
+  assert.equal(changed(looks(), fresh), 1, 'the rebuilt room started shut');
+  // the little hop: the body is lifted, the shadow stays on the floor
+  const person = scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTE)), walker = createOfficeWalker({ x: 5, z: 5, dir: 'D' });
+  scene.placePerson(person, walker, false, 0.14);
+  assert.deepEqual([person.mesh.position.y, person.shadow.position.y], [0.14, 0.02]);
+  scene.placePerson(person, walker);
+  assert.equal(person.mesh.position.y, 0);
+  scene.dispose();
 });

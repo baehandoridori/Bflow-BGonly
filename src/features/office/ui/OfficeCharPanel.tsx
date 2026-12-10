@@ -6,10 +6,13 @@
  * 무대가 그것을 듣고 사무실의 내 캐릭터를 다시 그린다. 한 획이 끝날 때마다 이 PC 에 저장된다.
  *
  * 뼈대 뒷판: 기본 캐릭터의 같은 포즈를 그림판 뒤에 흐리게 비춘다(비우고 새로 그릴 때 몸의 자리를 잡는 용도).
+ *
+ * 내 방구 색도 여기서 고른다(G 를 누르면 나오는 가스의 색). 내 캐릭터와 같은 파일에 저장된다.
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import type { OfficeArtStore } from '../domain/officeArtStore';
+import { OFFICE_GAS_COLORS, OFFICE_GAS_DEFAULT_COLOR } from '../domain/officeGas';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { OFFICE_DEFAULT_PALETTE, buildOfficeFrames, officeArtFromPalette } from '../domain/officeSprite';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
@@ -38,6 +41,38 @@ function WalkPreview({ art, pose, reduce }: { art: OfficeArtStore; pose: OfficeF
         ? ([0, 1, 2] as const).map((frame) => <OfficePixelThumb key={frame} pixels={frames[`${pose}${frame}`]} rev={rev} scale={2} className="office-px-walk" />)
         : POSES.map(({ key }) => <OfficePixelThumb key={key} pixels={frames[`${key}${WALK_ORDER[step]}`]} rev={rev} scale={2} className="office-px-walk" />)}
     </div>
+  );
+}
+
+/** 색을 직접 고르는 칸. 고르는 창을 닫을 때 한 번만 넘긴다(끄는 동안의 색마다 저장하지 않게). */
+function GasColorPick({ value, onDone }: { value: string; onDone: (hex: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const input = ref.current;
+    if (!input) return undefined;
+    const onChange = () => { setDraft(null); done.current(input.value); };
+    input.addEventListener('change', onChange);
+    return () => input.removeEventListener('change', onChange);
+  }, []);
+  return <input ref={ref} type="color" className="office-deco-pick" value={draft ?? value} aria-label="방구 색 직접 고르기" onChange={(event) => setDraft(event.currentTarget.value)} />;
+}
+
+function GasColorSection({ art }: { art: OfficeArtStore }) {
+  const gas = useSyncExternalStore(art.subscribe, () => art.getState().gas) ?? OFFICE_GAS_DEFAULT_COLOR;
+  return (
+    <section aria-labelledby="office-char-gas">
+      <h2 id="office-char-gas">내 방구 색</h2>
+      <div className="office-deco-row" role="group" aria-label="내 방구 색">
+        {OFFICE_GAS_COLORS.map((hex, index) => (
+          <button key={hex} type="button" className="office-deco-sw" style={{ background: hex }} aria-label={`방구 색 ${index + 1}`} aria-pressed={gas === hex} onClick={() => art.setGasColor(hex)} />
+        ))}
+        <GasColorPick value={gas} onDone={(hex) => art.setGasColor(hex)} />
+      </div>
+      <p className="office-deco-help">G를 누르면 이 색 가스가 나옵니다. 색을 바꿔 가며 뀌면 섞입니다. 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.</p>
+    </section>
   );
 }
 
@@ -80,6 +115,8 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
         <WalkPreview art={art} pose={pose} reduce={reduce} />
         <p className="office-deco-help">걷는 그림은 서 있는 그림 네 장에서 저절로 만들어집니다. 그리는 즉시 사무실의 내 캐릭터가 바뀝니다.</p>
       </section>
+
+      <GasColorSection art={art} />
 
       <section aria-labelledby="office-char-keep">
         <h2 id="office-char-keep">보관</h2>
