@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFICE_TEXEL, OFFICE_WALL_HEIGHT } from '../src/shared/officeLayout.ts';
 import {
-  OFFICE_CAMERA_FOV_DEG, OFFICE_CAMERA_TILT_DEG, OFFICE_DOT_SCALE_MAX, OFFICE_DOT_SCALE_MIN, easeOfficeFocus, officeCameraFocus, officeCameraPose,
-  officeDeviceDotScale, officeDotScale, officeLowResView,
+  OFFICE_CAMERA_FOV_DEG, OFFICE_CAMERA_TILT_DEG, OFFICE_DOT_SCALE_MAX, OFFICE_DOT_SCALE_MIN, OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH,
+  OFFICE_WALL_HIDE_SIDE, OFFICE_ZOOM_MINIFY_MAX, easeOfficeFocus, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
+  officeExpandBounds, officeLowResView, officeViewFits, officeWallHides, officeZoomMaxStep, officeZoomView,
 } from '../src/features/office/domain/officeCamera.ts';
 
 const room = { x0: 0, z0: 0, x1: 16, z1: 11 };
@@ -113,4 +114,50 @@ test('the camera looks down at 50 degrees, and its near and far limits hug the s
   assert.equal(flat.fov, 2);
   assert.ok(flat.near > 0.5 && flat.far > flat.near);
   assert.equal(officeCameraPose(focus, half, room, 90, 26).stretch, 3, 'looking straight down the stretch is capped');
+});
+
+test('a big office: the camera follows the character both ways and stops at the office\'s edges', () => {
+  const big = { x0: -20, z0: -10, x1: 44, z1: 54 };
+  const half = 332 / 64, aspect = 608 / 332, depth = half / Math.sin(50 * Math.PI / 180), back = OFFICE_WALL_HEIGHT / Math.tan(50 * Math.PI / 180);
+  assert.deepEqual(officeCameraFocus(big, { x: 3.3, z: 20.7 }, half, aspect), { x: 3.3, z: 20.7 });
+  const corner = officeCameraFocus(big, { x: -19.5, z: 53.5 }, half, aspect);
+  near(corner.x, -20.6 + half * aspect); near(corner.z, 54.6 - depth);
+  const other = officeCameraFocus(big, { x: 43.5, z: -9.5 }, half, aspect);
+  near(other.x, 44.6 - half * aspect); near(other.z, -10 - back - 0.4 + depth);
+  assert.equal(officeViewFits(big, half, aspect), false);
+  assert.equal(officeViewFits(room, half, aspect), false, 'the first room at the app\'s size: its depth does not fit');
+  assert.equal(officeViewFits(room, half * 2, aspect), true);
+  assert.deepEqual(officeExpandBounds(room, 6), { x0: -6, z0: -6, x1: 22, z1: 17 });
+});
+
+test('stepping back while decorating: thinner dots first, then the same picture over twice and four times the ground', () => {
+  assert.equal(OFFICE_ZOOM_MINIFY_MAX, 4);
+  assert.deepEqual(officeZoomView(3, 0), { scale: 3, minify: 1 });
+  assert.deepEqual(officeZoomView(3, 1), { scale: 2, minify: 1 });
+  assert.deepEqual(officeZoomView(3, 2), { scale: 1, minify: 1 });
+  assert.deepEqual(officeZoomView(3, 3), { scale: 1, minify: 2 });
+  assert.deepEqual(officeZoomView(3, 4), { scale: 1, minify: 4 });
+  assert.equal(officeZoomMaxStep(3), 4);
+  assert.deepEqual(officeZoomView(3, 9), { scale: 1, minify: 4 }, 'no further');
+  assert.deepEqual(officeZoomView(1, 1), { scale: 1, minify: 2 });
+  assert.equal(officeZoomMaxStep(1), 2);
+  for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY]) assert.deepEqual(officeZoomView(2, bad), { scale: 2, minify: 1 });
+  assert.deepEqual(officeZoomView(2.9, 1.9), { scale: 1, minify: 1 }, 'whole steps of whole dots');
+});
+
+test('where wall hiding is decided: an east–west wall hides my character while it stands just behind (north of) it', () => {
+  // the wall is as tall as it is; seen from 50 degrees it covers the floor behind it for height / tan(50°)
+  near(OFFICE_WALL_HIDE_REACH, OFFICE_WALL_HEIGHT / Math.tan(50 * Math.PI / 180));
+  assert.ok(OFFICE_WALL_HIDE_REACH > 2.5 && OFFICE_WALL_HIDE_REACH < 2.53);
+  assert.equal(OFFICE_WALL_DROP_SECONDS, 0.18, 'the app\'s "base" motion speed');
+  const wall = { line: 11, from: 2, to: 8 };
+  assert.equal(officeWallHides(wall, { x: 5, z: 10.7 }), true);
+  assert.equal(officeWallHides(wall, { x: 5, z: 11 - OFFICE_WALL_HIDE_REACH + 0.01 }), true);
+  assert.equal(officeWallHides(wall, { x: 5, z: 11 - OFFICE_WALL_HIDE_REACH - 0.01 }), false, 'far enough behind to be seen over it');
+  assert.equal(officeWallHides(wall, { x: 5, z: 11.3 }), false, 'in front of it');
+  assert.equal(officeWallHides(wall, { x: 5, z: 11 }), false, 'in the doorway itself');
+  // a little past either end still counts (the body has a width)
+  assert.equal(officeWallHides(wall, { x: 2 - OFFICE_WALL_HIDE_SIDE + 0.01, z: 10 }), true);
+  assert.equal(officeWallHides(wall, { x: 2 - OFFICE_WALL_HIDE_SIDE - 0.01, z: 10 }), false);
+  assert.equal(officeWallHides(wall, { x: 8 + OFFICE_WALL_HIDE_SIDE + 0.01, z: 10 }), false);
 });

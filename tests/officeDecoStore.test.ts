@@ -4,8 +4,9 @@ import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, office
 import type { OfficeLayout } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
-import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
-import { officeHits } from '../src/features/office/domain/officeGrid.ts';
+import { OFFICE_TOOL_HINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { officeHits, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
+import { OFFICE_FLOOR_REFUSAL } from '../src/features/office/domain/officeRooms.ts';
 
 // The one place that holds the decorating state: the layout, its undo history and the decorating mode. The stage and the panel
 // both read it; here it is driven the way they drive it (floor points for the mouse, the panel's functions for its buttons).
@@ -41,7 +42,7 @@ test('decorating opens only for an account that may decorate', () => {
   assert.equal(mine.getState().edit.on, true);
   mine.choose('desk');
   mine.setOn(false);
-  assert.deepEqual(mine.getState().edit, { on: false, place: '', rot: 0, tint: undefined, selectedId: null, message: '' });
+  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, roomIndex: 0, message: '' });
   assert.equal(mine.getPlaceShape(), null);
 });
 
@@ -328,4 +329,209 @@ test('the value the panel reads is a new object exactly when something it shows 
   off();
   store.choose('');
   assert.equal(late, 0);
+});
+
+// ─── rooms: the floor tool, the eraser, the wall tool ───
+
+const rooms = (store: OfficeDecoStore) => store.getState().deco.layout.rooms;
+const wallItems = (store: OfficeDecoStore) => store.getState().deco.layout.wallItems;
+const said = (store: OfficeDecoStore) => store.getState().edit.message;
+const dragOver = (store: OfficeDecoStore, ax: number, az: number, bx: number, bz: number) => {
+  const held = store.pointerDown({ x: ax, z: az });
+  store.pointerMove({ x: bx, z: bz });
+  return held;
+};
+
+test('the floor tool: a rectangle dragged on bare ground is a new room, from inside a room it widens that room, a press picks the room', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.setTool('floor');
+  assert.deepEqual([store.getState().edit.tool, said(store)], ['floor', OFFICE_TOOL_HINTS.floor]);
+  assert.equal(store.getFloorArea(), null, 'no pointer on the ground yet');
+  store.pointerMove({ x: 3.4, z: 12.2 });
+  assert.deepEqual(store.getFloorArea(), { box: { x0: 3, z0: 12, x1: 4, z1: 13 }, ok: true, erase: false, dragging: false }, 'the cell under the pointer');
+  // a new room south of the first one
+  assert.equal(dragOver(store, 3.4, 11.2, 8.9, 14.5), true, 'a drag: the stage holds the pointer');
+  assert.deepEqual(store.getFloorArea(), { box: { x0: 3, z0: 11, x1: 9, z1: 15 }, ok: true, erase: false, dragging: true });
+  assert.equal(store.isDragging(), true);
+  assert.equal(saved.length, 0, 'nothing is saved while dragging');
+  store.pointerUp();
+  assert.equal(store.isDragging(), false);
+  assert.deepEqual(rooms(store).map((room) => room.rects), [[{ x: 0, z: 0, w: 16, d: 11 }], [{ x: 3, z: 11, w: 6, d: 4 }]]);
+  assert.equal(saved.length, 1);
+  assert.equal(said(store), '새 방을 만들었어요: 방 2(24칸).');
+  assert.equal(store.getState().edit.roomIndex, 1, 'the panel shows the new room\'s colours');
+  assert.equal(officeHits(store.getGrid(), 5.5, 11), true, 'the wall between the rooms stands at once');
+  assert.equal(officeSavedLayoutProblem({ version: 1, layout: saved[0].layout, mySeat: saved[0].mySeat }), null);
+  // from inside the first room out to the east: that room is widened, only by the bare cells
+  dragOver(store, 15.5, 3.5, 18.5, 5.5); store.pointerUp();
+  assert.equal(rooms(store).length, 2);
+  assert.equal(officeRoomAt(store.getGrid(), 18, 4), 0);
+  assert.equal(said(store), '넓혔어요: 사무실(9칸).');
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 2]);
+  // a press without a drag: inside a room it picks that room; on bare ground it lays nothing
+  dragOver(store, 4.5, 12.5, 4.6, 12.6); store.pointerUp();
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [1, 2]);
+  assert.match(said(store), /^골랐어요: 방 2\./);
+  dragOver(store, 25.5, 12.5, 25.6, 12.6); store.pointerUp();
+  assert.equal(rooms(store).length, 2);
+  assert.match(said(store), /^빈 곳에서는 끌어서/);
+  // a rectangle with nothing to lay is shown red and refused with the reason
+  dragOver(store, 2.5, 2.5, 6.5, 6.5);
+  assert.equal(store.getFloorArea()?.ok, false);
+  store.pointerUp();
+  assert.deepEqual([said(store), saved.length], [OFFICE_FLOOR_REFUSAL.covered, 2]);
+  // each edit is one step back, and each step back is saved
+  store.undo();
+  assert.equal(officeRoomAt(store.getGrid(), 18, 4), -1);
+  store.undo();
+  assert.equal(rooms(store).length, 1);
+  assert.deepEqual([store.getState().edit.roomIndex, saved.length], [0, 4], 'the picked room no longer exists: back to the first');
+  assert.equal(saved[3].layout, empty);
+  store.redo();
+  assert.equal(rooms(store).length, 2);
+});
+
+test('the eraser: not under a person; the furniture and wall things on lifted floor go in the same step, and one undo brings all back', () => {
+  const { store, saved } = open(officeDefaultDeco());
+  store.setStanders(() => [{ x: 7.5, z: 8.5 }]);
+  store.setOn(true);
+  store.setTool('erase');
+  dragOver(store, 6.5, 7.5, 8.5, 9.5);
+  assert.deepEqual(store.getFloorArea(), { box: { x0: 6, z0: 7, x1: 9, z1: 10 }, ok: false, erase: true, dragging: true });
+  store.pointerUp();
+  assert.deepEqual([said(store), saved.length], [OFFICE_FLOOR_REFUSAL.stander, 0]);
+  // the north-west corner: a bookshelf, a plant, desks… and the terrace door on that stretch of wall
+  const before = store.getState().deco;
+  dragOver(store, 0.5, 0.5, 3.5, 5.5);
+  assert.equal(store.getFloorArea()?.ok, true);
+  store.pointerUp();
+  const after = store.getState().deco;
+  assert.deepEqual(after.layout.rooms[0].rects, [{ x: 4, z: 0, w: 12, d: 6 }, { x: 0, z: 6, w: 16, d: 5 }]);
+  assert.ok(after.layout.props.length < before.layout.props.length);
+  assert.equal(wallItems(store).some((item) => item.id === 'terrace-1'), false);
+  const gone = before.layout.props.length - after.layout.props.length;
+  assert.equal(said(store), `바닥 24칸을 걷어 냈어요(가구 ${gone}개, 벽에 붙인 것 1개도 함께). 되돌리기로 취소할 수 있어요.`);
+  assert.equal(saved.length, 1);
+  assert.equal(officeHits(store.getGrid(), 2.5, 2.5), true, 'no floor, no standing');
+  store.undo();
+  assert.equal(store.getState().deco, before, 'everything at once');
+  // every bit of floor cannot go
+  dragOver(store, -3.5, -3.5, 30.5, 30.5); store.pointerUp();
+  assert.equal(said(store), OFFICE_FLOOR_REFUSAL.stander);
+  store.setStanders(() => []);
+  dragOver(store, -3.5, -3.5, 30.5, 30.5); store.pointerUp();
+  assert.equal(said(store), OFFICE_FLOOR_REFUSAL.last);
+  assert.equal(store.getState().deco, before);
+});
+
+test('the wall tool: choose, point at a wall, press; what is on a wall is picked, dragged along walls and taken off', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.setTool('floor');
+  dragOver(store, 2.5, 11.5, 7.5, 14.5); store.pointerUp();
+  store.setTool('wall');
+  assert.equal(store.getWallTarget(), null);
+  store.chooseWall('door');
+  assert.deepEqual([store.getState().edit.wallKind, said(store)], ['door', '붙일 벽을 누르세요: 문']);
+  store.pointerMove({ x: 5.5, z: 5.5 });
+  assert.equal(store.getWallTarget(), null, 'the middle of the floor is no wall');
+  store.pointerMove({ x: 5.4, z: 11.3 });
+  assert.deepEqual(store.getWallTarget(), { side: 'N', line: 11, from: 5, to: 6, y0: 0, y1: 2.2, ok: true });
+  assert.equal(officeHits(store.getGrid(), 5.5, 11), true);
+  assert.equal(store.pointerDown({ x: 5.4, z: 11.3 }), false, 'placing is not a drag');
+  assert.deepEqual(wallItems(store).at(-1), { id: 'door-1', kind: 'door', side: 'N', line: 11, from: 5, to: 6, y0: 0, y1: 2.2 });
+  assert.equal(officeHits(store.getGrid(), 5.5, 11), false, 'the way through is open at once');
+  assert.equal(saved.length, 2);
+  assert.equal(store.getState().edit.wallKind, 'door', 'still in hand, for the next one');
+  // the same place again, an outer wall, no wall at all: refused with the reason, nothing saved
+  assert.equal(store.getWallTarget()?.ok, false);
+  store.pointerDown({ x: 5.4, z: 11.3 });
+  assert.equal(said(store), '여기에는 붙일 수 없어요. 벽에 붙은 다른 것과 겹쳐요.');
+  store.pointerDown({ x: 5.4, z: 0.3 });
+  assert.equal(said(store), '문은 방과 방 사이의 벽에 붙여요.');
+  store.chooseWall('window');
+  store.pointerDown({ x: 4.4, z: 11.3 });
+  assert.equal(said(store), '창문은 바깥벽에 붙여요.');
+  store.pointerDown({ x: 0.3, z: 5.2 });
+  assert.deepEqual(wallItems(store).at(-1), { id: 'window-2', kind: 'window', side: 'W', line: 0, from: 4, to: 6, y0: 1.05, y1: 2.4 });
+  assert.equal(saved.length, 3);
+  // Esc puts the kind down; then a press picks what is there and a drag moves it — a door by whole cells
+  assert.equal(store.cancel(), true);
+  assert.equal(store.getState().edit.wallKind, '');
+  assert.equal(store.pointerDown({ x: 5.5, z: 11.3 }), true, 'a drag');
+  assert.equal(store.getState().edit.wallId, 'door-1');
+  assert.deepEqual(store.getWallTarget(), { side: 'N', line: 11, from: 5, to: 6, y0: 0, y1: 2.2, ok: true });
+  store.pointerMove({ x: 3.3, z: 11.4 });
+  assert.deepEqual(store.getWallTarget(), { side: 'N', line: 11, from: 3, to: 4, y0: 0, y1: 2.2, ok: true });
+  store.pointerMove({ x: 8.5, z: 5.5 });
+  assert.equal(store.getWallTarget()?.from, 3, 'off every wall it waits where it last fitted');
+  assert.equal(saved.length, 3);
+  store.pointerUp();
+  assert.deepEqual([wallItems(store).find((item) => item.id === 'door-1')?.from, saved.length, said(store)], [3, 4, '옮겼어요: 문']);
+  assert.deepEqual([officeHits(store.getGrid(), 5.5, 11), officeHits(store.getGrid(), 3.5, 11)], [true, false]);
+  // a press and release without moving changes nothing
+  store.pointerDown({ x: 3.5, z: 11.3 }); store.pointerUp();
+  assert.equal(saved.length, 4);
+  // the window dragged onto the board on the north wall: it cannot stay there, so it goes back
+  assert.equal(store.pointerDown({ x: 0.3, z: 5 }), true);
+  assert.equal(store.getState().edit.wallId, 'window-2');
+  store.pointerMove({ x: 7, z: 0.3 });
+  assert.equal(store.getWallTarget()?.ok, false);
+  store.pointerUp();
+  assert.deepEqual([wallItems(store).at(-1)?.side, saved.length, said(store)], ['W', 4, '붙일 수 없는 자리라 원래 자리로 돌렸어요.']);
+  // Delete takes the picked one off; undo puts it back
+  store.removeSelected();
+  assert.deepEqual([wallItems(store).some((item) => item.id === 'window-2'), store.getState().edit.wallId, saved.length], [false, null, 5]);
+  assert.equal(said(store), '뗐어요: 창문. 되돌리기로 취소할 수 있어요.');
+  store.undo();
+  assert.equal(wallItems(store).some((item) => item.id === 'window-2'), true);
+  // pressing bare wall drops the pick
+  store.pointerDown({ x: 3.5, z: 11.3 });
+  store.pointerUp();
+  assert.equal(store.getState().edit.wallId, 'door-1');
+  store.pointerDown({ x: 12.5, z: 5.5 });
+  assert.equal(store.getState().edit.wallId, null);
+});
+
+test('one tool at a time: switching puts down what was in hand, and a drag that is cut off or cancelled changes nothing', () => {
+  const { store, saved } = open();
+  store.setOn(true);
+  store.choose('desk');
+  store.setTool('floor');
+  assert.deepEqual([store.getState().edit.place, store.getPlaceShape()], ['', null]);
+  // the other tools' buttons and keys do nothing here
+  store.choose('desk'); store.rotate(); store.chooseWall('door');
+  assert.deepEqual([store.getState().edit.place, store.getState().edit.wallKind], ['', '']);
+  store.pointerMove({ x: 5.5, z: 5.5 });
+  assert.equal(store.getPlacement(), null);
+  assert.equal(store.getWallTarget(), null);
+  // a drag cut off (the window lost the pointer): nothing is laid
+  dragOver(store, 2.5, 11.5, 7.5, 14.5);
+  store.pointerCancel();
+  assert.deepEqual([store.isDragging(), rooms(store).length, saved.length], [false, 1, 0]);
+  store.pointerUp();
+  assert.equal(rooms(store).length, 1);
+  // Esc during a drag drops the drag
+  dragOver(store, 2.5, 11.5, 7.5, 14.5);
+  assert.equal(store.cancel(), true);
+  store.pointerUp();
+  assert.deepEqual([store.isDragging(), rooms(store).length, saved.length], [false, 1, 0]);
+  assert.equal(store.cancel(), false, 'nothing left to drop');
+  // switching tools mid-drag drops it too
+  dragOver(store, 2.5, 11.5, 7.5, 14.5);
+  store.setTool('wall');
+  store.pointerUp();
+  assert.equal(rooms(store).length, 1);
+  store.chooseWall('notice');
+  store.setTool('prop');
+  assert.deepEqual([store.getState().edit.wallKind, store.getFloorArea(), store.getWallTarget()], ['', null, null]);
+  // the panel's room picker
+  store.pickRoom(3); store.pickRoom(-1); store.pickRoom(0.5);
+  assert.equal(store.getState().edit.roomIndex, 0);
+  // leaving decorating puts everything down
+  store.setTool('erase');
+  store.setOn(false);
+  assert.equal(store.getState().edit.tool, 'prop');
+  assert.equal(store.getFloorArea(), null);
 });
