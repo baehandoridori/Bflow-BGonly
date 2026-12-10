@@ -347,3 +347,31 @@ test('the stage: G farts once per press and never while something is open or whi
   // the time the loop slept is made up on the next frame, without a timer of the stage's own
   assert.match(stage, /if \(this\.gasClock > 0 && slept > 0\.25\) gas\.settle\(slept\);/);
 });
+
+test('the air on screen: a small sign that follows the stage without redrawing the whole view, in theme colours, never in the way of the mouse', () => {
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  const hud = readFileSync(new URL('../src/features/office/ui/OfficeAirHud.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/features/office/office.css', import.meta.url), 'utf8');
+  // the stage's air goes into a small signal, not into the view's own state; leaving the stage clears it
+  assert.match(view, /const airSignal = useMemo\(\(\) => createOfficeAirSignal\(\), \[\]\);/);
+  assert.match(view, /onAir: airSignal\.set,/);
+  assert.match(view, /airSignal\.set\(null\);/);
+  assert.match(view, /\{problem === 'none' && <OfficeAirHud signal=\{airSignal\} \/>\}/);
+  assert.match(hud, /const air = useSyncExternalStore\(signal\.subscribe, signal\.get\);/);
+  // the button does what G does, through the stage's one fart()
+  assert.match(view, /className="office-quick-btn office-toot" onClick=\{\(\) => stageRef\.current\?\.fart\(\)\}><kbd>G<\/kbd>방구<\/button>/);
+  // what is read out is the words: the level, 'airing', and the hint when it is foul and something can be opened
+  assert.match(hud, /<div className="office-air" role="status" data-level=\{air\.level\}>/);
+  assert.match(hud, /const tip = air\.level >= 2 && !air\.venting && air\.ventable;/);
+  assert.match(hud, /<div className="office-haze" aria-hidden="true" style=\{\{ opacity: air\.haze \}\} \/>/);
+  assert.match(hud, /<span className="office-air-bar" aria-hidden="true">/);
+  // the new rules: theme tokens only, nothing catches the mouse over the floor, and the bar has a real width (the app's engine
+  // does not count flex-basis when it sizes the pill)
+  const from = css.indexOf('/* ── 방구와 환기 ──'), to = css.indexOf("/* 움직임 '최소'·OS 동작 줄이기", from);
+  assert.ok(from > 0 && to > from);
+  const rules = css.slice(from, to);
+  assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d/);
+  for (const name of ['office-air', 'office-haze', 'office-bubble']) assert.match(rules, new RegExp(`\\.${name} \\{[^}]*pointer-events:none;`), name);
+  assert.match(rules, /\.office-air-bar \{ width:64px;/);
+  assert.match(css.slice(to), /\.office-haze, \.office-air-bar > i \{ transition:none; \}/, "with motion set to minimal the haze and the bar do not slide");
+});
