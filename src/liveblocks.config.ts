@@ -46,5 +46,6 @@ declare global {
 }
 
 // ─── 공개 키 ────────────────────────────────────────────────
-// Liveblocks 공개 키 (공개 키이므로 보안 문제 없음)
+// Liveblocks 공개 열쇠. 비밀 열쇠가 아닐 뿐, 이 열쇠를 아는 사람은 방 이름만 알면 그 방에 들어와 보고 그리고 지울 수 있다
+// (앱 묶음과 이 저장소에 그대로 들어 있다). 신분을 확인하는 서버를 두기 전까지는 '남이 못 들어오는 방'이 아니다.
 export const LIVEBLOCKS_PUBLIC_KEY = 'pk_dev_OuH8jZKYDqeobUMETieHXlEUaeoXLKvas1zU_BnZ9tn0efDC6Un8Nd5NgTs0yqC0';
