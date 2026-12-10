@@ -534,6 +534,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeBoardSnapshotSave: (board: number, png: Uint8Array) => ipcRenderer.invoke('office-board:snapshot-save', board, png, canonicalSessionEpoch),
   officeBoardSnapshotList: () => ipcRenderer.invoke('office-board:snapshot-list', canonicalSessionEpoch),
   officeBoardSnapshotRead: (name: string) => ipcRenderer.invoke('office-board:snapshot-read', name, canonicalSessionEpoch),
+  // 사무실 공지 게시판의 메모지(서버). 누구인지는 메인의 세션이 정한다 — 신원 인자를 받지 않는다.
+  officeNotesList: () => ipcRenderer.invoke('office-notes:list', canonicalSessionEpoch),
+  officeNotesAdd: (id: string, draft: unknown, x: number, y: number) => ipcRenderer.invoke('office-notes:add', id, draft, x, y, canonicalSessionEpoch),
+  officeNotesUpdate: (id: string, expectedVersion: number, draft: unknown) => ipcRenderer.invoke('office-notes:update', id, expectedVersion, draft, canonicalSessionEpoch),
+  officeNotesMove: (id: string, x: number, y: number) => ipcRenderer.invoke('office-notes:move', id, x, y, canonicalSessionEpoch),
+  officeNotesSetPinned: (id: string, pinned: boolean) => ipcRenderer.invoke('office-notes:set-pinned', id, pinned, canonicalSessionEpoch),
+  officeNotesDelete: (id: string) => ipcRenderer.invoke('office-notes:delete', id, canonicalSessionEpoch),
+  onOfficeNotesChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('office-notes:changed', listener);
+    return () => ipcRenderer.removeListener('office-notes:changed', listener);
+  },
   onBackgroundChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('background:changed', listener);

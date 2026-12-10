@@ -30,6 +30,8 @@ import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
 import { createOfficeArtFileStore, createOfficeLayoutStore, registerOfficeArtIpc, registerOfficeLayoutIpc } from './officeLayoutStore';
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
+import { registerOfficeNotesIpc } from './officeNotesIpc';
+import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -2680,6 +2682,10 @@ registerGanttIpc({
 setThreadTodoSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
 registerThreadTodoIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAllWindows('thread-todos:changed', {}) });
 
+// 사무실 공지 게시판(사무실 PR 1-6)도 같은 세션 토큰 경계 — 화면은 메모지의 내용·자리만 보내고, 바뀌면 내용 없는 신호만 받는다.
+setOfficeNotesSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
+registerOfficeNotesIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAllWindows('office-notes:changed', {}) });
+
 // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 세션 토큰 경계 — 렌더러는 커서·댓글 id 만 보내고 '내 줄'만 받는다.
 setCommentNotificationSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
 registerCommentNotificationIpc({ getSessionOriginOrThrow });
@@ -3491,6 +3497,7 @@ function startSupabaseRealtime() {
       broadcastToAllWindows('calendar:changed', { action: 'UPDATE' });
     },
     onThreadTodosChange: () => broadcastToAllWindows('thread-todos:changed', {}),
+    onOfficeNotesChange: () => broadcastToAllWindows('office-notes:changed', {}),
     // 알림은 본 창만 만든다(위젯 창은 댓글 캐시만 고친다) — 본 창에만 '내 줄을 다시 읽어라'.
     onCommentNotificationsChange: () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('comment-notifications:changed');

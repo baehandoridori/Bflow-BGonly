@@ -1080,6 +1080,14 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeBoardSnapshotSave: (board: number, png: Uint8Array) => Promise<import('../shared/officeBoards').OfficeSnapshotInfo>;
   officeBoardSnapshotList: () => Promise<import('../shared/officeBoards').OfficeSnapshotInfo[]>;
   officeBoardSnapshotRead: (name: string) => Promise<Uint8Array>;
+  /** 사무실 공지 게시판의 메모지(서버의 office_notes). 줄의 모양은 src/shared/officeNotes.ts 한 벌(서버 to_jsonb 그대로). */
+  officeNotesList: () => Promise<import('../shared/officeNotes').OfficeNoteRow[]>;
+  officeNotesAdd: (id: string, draft: import('../shared/officeNotes').OfficeNoteDraft, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesUpdate: (id: string, expectedVersion: number, draft: import('../shared/officeNotes').OfficeNoteDraft) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesMove: (id: string, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesSetPinned: (id: string, pinned: boolean) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesDelete: (id: string) => Promise<{ ok: boolean; deleted: boolean }>;
+  onOfficeNotesChanged: (callback: () => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;
