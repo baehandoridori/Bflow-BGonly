@@ -1,0 +1,32 @@
+/**
+ * 미리보기용 가짜 — 메인이 계정별 파일에 쓰는 사무실 배치(electron/officeLayoutStore.ts)를, 계정마다 브라우저 저장소의 값 하나로 흉내 낸다.
+ * 같은 규칙을 지킨다: 저장하기 전에 모양을 검사하고, 읽을 때 모양이 틀리면 없는 것으로 본다(틀린 값은 옆 이름으로 옮겨 둔다).
+ * 진짜 앱은 이 파일을 쓰지 않는다(브라우저 저장소에 배치를 두지 않는다).
+ */
+import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
+import type { OfficeSavedLayout } from '../shared/officeLayout.ts';
+
+export const OFFICE_PREVIEW_KEY = 'bflow:preview:office-layout:';
+
+type PreviewStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+const keyOf = (userId: string) => OFFICE_PREVIEW_KEY + encodeURIComponent(userId);
+
+/** 저장해 둔 배치. 없거나 모양이 틀리면 null. */
+export function readPreviewOfficeLayout(storage: PreviewStorage, userId: string): OfficeSavedLayout | null {
+  const key = keyOf(userId), text = storage.getItem(key);
+  if (text === null) return null;
+  let saved: OfficeSavedLayout | null = null;
+  try { saved = parseOfficeSavedLayout(JSON.parse(text)); } catch { /* 깨진 글 */ }
+  if (saved) return saved;
+  storage.setItem(`${key}.broken`, text);
+  storage.removeItem(key);
+  return null;
+}
+
+/** 배치를 저장한다. 모양이 틀리면 던지고 아무것도 쓰지 않는다. */
+export function writePreviewOfficeLayout(storage: PreviewStorage, userId: string, value: unknown): void {
+  const problem = officeSavedLayoutProblem(value);
+  if (problem) throw new Error(problem);
+  storage.setItem(keyOf(userId), JSON.stringify(parseOfficeSavedLayout(value)));
+}

@@ -523,6 +523,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   backgroundEditorsSet: (userId: string, editor: boolean) => ipcRenderer.invoke('background-editors:set', userId, editor, canonicalSessionEpoch),
   backgroundKeptList: () => ipcRenderer.invoke('background-kept:list', canonicalSessionEpoch),
   backgroundKeptPut: (mapId: string, entry: unknown) => ipcRenderer.invoke('background-kept:put', mapId, entry, canonicalSessionEpoch),
+  // 사무실 배치(이 PC 의 계정별 파일). 계정은 메인의 세션이 정한다.
+  officeLayoutGet: () => ipcRenderer.invoke('office-layout:get', canonicalSessionEpoch),
+  officeLayoutPut: (saved: unknown) => ipcRenderer.invoke('office-layout:put', saved, canonicalSessionEpoch),
   onBackgroundChanged: (callback: () => void) => {
     const listener = () => callback();
     ipcRenderer.on('background:changed', listener);

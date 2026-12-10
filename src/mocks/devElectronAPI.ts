@@ -21,6 +21,7 @@ import type { CommentNotificationComment } from '../shared/commentNotification';
 import { createBackgroundPreviewGateway, notifyBackgroundPreview, subscribeBackgroundPreview } from '../features/backgrounds/previewGateway';
 import { KEPT_EDITS, KEPT_EDITS_REFUSAL, keptEntriesOf, keptEntryProblem } from '../shared/backgroundKeptEdits';
 import type { KeptMapEdit } from '../shared/backgroundKeptEdits';
+import { readPreviewOfficeLayout, writePreviewOfficeLayout } from './officePreviewStore';
 import { MOCK_EPISODES, MOCK_COMPOSITING_STATES, type MockCompositingRow } from './compositingMockSeed';
 import {
   buildDevPreviewCommentReadStates,
@@ -175,6 +176,15 @@ function readPreviewBackgroundEditors(): string[] {
 /** The edit right of the server: an admin, or a user on the list. */
 function previewCanEditBackground(user: PreviewUser): boolean {
   return user.role === 'admin' || readPreviewBackgroundEditors().includes(user.id);
+}
+
+/** 사무실 배치의 미리보기 세션: 메인처럼 로그인한 계정을 정하고, 기다리는 사이 계정이 바뀌었으면 답을 버린다. */
+function requireOfficePreviewSession() {
+  const actor = requireMockCalendarUser(), epoch = previewCanonicalEpoch;
+  const assertCurrent = () => {
+    if (actor.id !== previewCanonicalUserId || epoch !== previewCanonicalEpoch) throw new Error('로그인 세션이 변경되었습니다. 다시 시도해 주세요.');
+  };
+  return { actor, assertCurrent };
 }
 
 /** The unsaved map edits the preview keeps (v1.140.0): main's file of one account, mirrored in one localStorage value per account. */
@@ -4163,6 +4173,9 @@ export function installDevElectronAPI(): void {
     backgroundReadClipboardFile: async () => { requireBackgroundPreviewSession(); const filePath = (window as DevPreviewWindow).__bflowMockBackgroundAdd?.clipboardFile; return filePath ? { filePath } : null; },
     backgroundKeptList: async () => { const { actor, assertCurrent } = requireBackgroundPreviewSession(); const entries = keptEntriesOf(readPreviewKept(actor.id)); assertCurrent(); return entries; },
     backgroundKeptPut: async (mapId, entry) => { const { actor, assertCurrent } = requireBackgroundPreviewSession(); assertCurrent(); writePreviewKept(actor.id, mapId, entry); },
+    // 사무실 배치: 메인의 계정별 파일을 계정별 localStorage 값 하나로 흉내 낸다(officePreviewStore.ts).
+    officeLayoutGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeLayout(window.localStorage, actor.id); assertCurrent(); return saved; },
+    officeLayoutPut: async (saved) => { const { actor, assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeLayout(window.localStorage, actor.id, saved); },
     backgroundPickImages: async () => { const hook = (window as DevPreviewWindow).__bflowMockBackgroundAdd; return hook?.pick ? hook.pick() : /\bElectron\//.test(navigator.userAgent) ? [] : undefined; },
     ganttExecute: async (request) => {
       const { gateway, options } = requireGanttPreviewSession();

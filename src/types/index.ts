@@ -1068,6 +1068,9 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** The unsaved map edits this PC keeps for the signed-in account (v1.140.0): the main session names the account. */
   backgroundKeptList: () => Promise<Record<string, import('../shared/backgroundKeptEdits').KeptMapEdit>>;
   backgroundKeptPut: (mapId: string, entry: import('../shared/backgroundKeptEdits').KeptMapEdit | null) => Promise<void>;
+  /** 사무실 배치(1단계): 로그인한 계정의 이 PC 파일. 저장한 것이 없으면 null. 계정은 메인의 세션이 정한다. */
+  officeLayoutGet: () => Promise<import('../shared/officeLayout').OfficeSavedLayout | null>;
+  officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout) => Promise<void>;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;
