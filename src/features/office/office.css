@@ -39,6 +39,9 @@
 .office-deco-item { display:flex; flex-direction:column; align-items:flex-start; gap:1px; min-width:0; padding:6px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
 .office-deco-item b { font-weight:600; }
+.office-deco-tools { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.office-deco-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.office-deco-list b { font-weight:600; }
 .office-deco-item span { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-deco-item[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
 .office-deco-box { display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
