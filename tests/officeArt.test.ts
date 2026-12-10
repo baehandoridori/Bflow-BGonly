@@ -350,7 +350,9 @@ test('OA-7: main keeps the pictures in their own file per account, through the s
   // wired into the app: registered beside the layout's, waited for before quitting, and exposed with the page's epoch
   const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(main, /const officeArts = createOfficeArtFileStore\(getDataPath\(\)\);\nregisterOfficeArtIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts \}\);/);
-  assert.match(main, /await officeLayouts\.flush\(\);\n\s+await officeArts\.flush\(\);/);
+  // the two files are waited for together — one after the other could hold the quit for two seconds each
+  assert.match(main, /await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\)\]\);/);
+  assert.doesNotMatch(main, /await officeLayouts\.flush\(\);|await officeArts\.flush\(\);/);
   const preload = readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
   assert.match(preload, /officeArtGet: \(\) => ipcRenderer\.invoke\('office-art:get', canonicalSessionEpoch\),/);
   assert.match(preload, /officeArtPut: \(saved: unknown\) => ipcRenderer\.invoke\('office-art:put', saved, canonicalSessionEpoch\),/);

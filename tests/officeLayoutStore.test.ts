@@ -332,7 +332,7 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   // main: one store in the app's data folder, its channels behind the session, and the flush as the last step before the update is applied
   const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
   assert.match(main, /const officeLayouts = createOfficeLayoutStore\(getDataPath\(\)\);\r?\nregisterOfficeLayoutIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, store: officeLayouts \}\);/);
-  assert.match(main, /await finishKeptEditsBeforeExit\([^\n]*\r?\n[^\n]*\r?\n\s*await officeLayouts\.flush\(\);/);
+  assert.match(main, /await finishKeptEditsBeforeExit\([^\n]*\r?\n[^\n]*\r?\n\s*await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\)\]\);/);
   // the page reaches them only through the preload, with the epoch it was opened under and no account of its own
   const preload = readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
   assert.match(preload, /officeLayoutGet: \(\) => ipcRenderer\.invoke\('office-layout:get', canonicalSessionEpoch\)/);
