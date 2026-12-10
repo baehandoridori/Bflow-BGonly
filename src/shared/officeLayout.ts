@@ -2,11 +2,12 @@
  * 사무실 배치 자료의 모양 — 메인(저장)과 화면(그리기)이 같이 쓴다. three 도 DOM 도 모른다.
  *
  * 좌표: 한 칸 = 가로세로 1 = 도트 32점. x 는 동쪽(오른쪽), z 는 남쪽(카메라 쪽)으로 커진다. 칸 (cx, cz) 는
- * x∈[cx, cx+1], z∈[cz, cz+1] 을 차지한다.
+ * x∈[cx, cx+1], z∈[cz, cz+1] 을 차지한다. 처음 방의 북서쪽 모서리가 (0, 0) 이고, 서쪽·북쪽으로 넓히면 음수가 된다.
  *
  * - 방: 네모 여러 개를 이어 붙인 바닥 + 바닥색·벽색. 벽은 자료에 없다 — 바닥의 가장자리와 방과 방의 경계에서
  *   계산으로 선다(domain/officeGrid.ts).
  * - 벽에 붙이는 것: 문·테라스 문·창문·보드. 어느 벽 선(line)의 어디부터 어디까지(from~to)인지로 적는다.
+ *   어디에 붙을 수 있는지(문은 방 사이 벽, 창문·테라스 문은 바깥벽, 보드는 북쪽 벽)는 domain/officeRooms.ts 가 정한다.
  * - 가구: 종류 이름과 자리만 담는다. 차지하는 칸과 그림은 가구 템플릿(features/office/domain/officeFurniture.ts)이 정한다.
  *
  * 파일에서 읽은 값은 남이 만든 데이터처럼 parseOfficeLayout 으로 검사한 뒤에만 쓴다.
@@ -19,12 +20,18 @@ export const OFFICE_TEXEL = 32;
 /** 벽 높이(칸). */
 export const OFFICE_WALL_HEIGHT = 3;
 export const OFFICE_LAYOUT_VERSION = 1;
-/** 사무실 전체의 가로세로 한계(칸). */
+/** 사무실 전체의 가로세로 한계(칸). 모든 방을 두르는 네모가 이보다 클 수 없다. */
 export const OFFICE_MAX_EXTENT = 64;
+/**
+ * 칸 좌표의 절댓값 한계. 사무실은 처음 방(0, 0)에서 서쪽·북쪽으로도 넓힐 수 있어 좌표가 음수가 된다.
+ * 넓히고 걷어 내기를 되풀이해도 이 밖으로는 나가지 못한다.
+ */
+export const OFFICE_MAX_COORD = 1024;
 
-const MAX_ROOMS = 64;
-const MAX_RECTS_PER_ROOM = 32;
-const MAX_WALL_ITEMS = 256;
+export const OFFICE_MAX_ROOMS = 64;
+/** 방 하나를 이루는 네모의 수. 넘으면 배치 모양 검사에서 떨어지므로, 공간 편집에서도 여기서 멈춘다. */
+export const OFFICE_MAX_RECTS_PER_ROOM = 32;
+export const OFFICE_MAX_WALL_ITEMS = 256;
 /** 가구는 이만큼까지. 넘으면 배치 모양 검사에서 떨어져 저장되지 않으므로, 꾸미기에서도 여기서 멈춘다. */
 export const OFFICE_MAX_PROPS = 1024;
 const MAX_ID_LENGTH = 48;
@@ -130,18 +137,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH;
 }
+/** 칸의 자리(정수). 음수도 된다. */
 function isCell(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= OFFICE_MAX_EXTENT;
+  return typeof value === 'number' && Number.isInteger(value) && Math.abs(value) <= OFFICE_MAX_COORD;
 }
+/** 네모의 가로·세로 칸 수. */
+function isExtent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= OFFICE_MAX_EXTENT;
+}
+/** 바닥 위의 자리(소수 가능, 음수도 된다). */
 function isSpan(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= OFFICE_MAX_EXTENT;
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= OFFICE_MAX_COORD + OFFICE_MAX_EXTENT;
+}
+/** 바닥에서의 높이. */
+function isHeight(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= OFFICE_WALL_HEIGHT;
 }
 
 function parseRect(value: unknown): OfficeRect | null {
   if (!isRecord(value)) return null;
   const { x, z, w, d } = value;
-  if (!isCell(x) || !isCell(z) || !isCell(w) || !isCell(d) || w < 1 || d < 1) return null;
-  if (x + w > OFFICE_MAX_EXTENT || z + d > OFFICE_MAX_EXTENT) return null;
+  if (!isCell(x) || !isCell(z) || !isExtent(w) || !isExtent(d)) return null;
   return { x, z, w, d };
 }
 
@@ -150,7 +166,7 @@ function parseRoom(value: unknown): OfficeRoom | null {
   const { id, name, rects, floor, wall } = value;
   if (!isId(id) || typeof name !== 'string' || name.length > MAX_ID_LENGTH) return null;
   if (!isOfficeHexColor(floor) || !isOfficeHexColor(wall)) return null;
-  if (!Array.isArray(rects) || rects.length < 1 || rects.length > MAX_RECTS_PER_ROOM) return null;
+  if (!Array.isArray(rects) || rects.length < 1 || rects.length > OFFICE_MAX_RECTS_PER_ROOM) return null;
   const parsed: OfficeRect[] = [];
   for (const rect of rects) {
     const next = parseRect(rect);
@@ -166,7 +182,7 @@ function parseWallItem(value: unknown): OfficeWallItem | null {
   if (!isId(id) || typeof kind !== 'string' || !(OFFICE_WALL_ITEM_KINDS as readonly string[]).includes(kind)) return null;
   if (typeof side !== 'string' || !SIDES.includes(side) || !isCell(line)) return null;
   if (!isSpan(from) || !isSpan(to) || to <= from) return null;
-  if (!isSpan(y0) || !isSpan(y1) || y1 <= y0 || y1 > OFFICE_WALL_HEIGHT) return null;
+  if (!isHeight(y0) || !isHeight(y1) || y1 <= y0) return null;
   return { id, kind: kind as OfficeWallItemKind, side: side as OfficeWallSide, line, from, to, y0, y1 };
 }
 
@@ -197,10 +213,16 @@ function parseList<T>(value: unknown, max: number, parse: (item: unknown) => T |
  */
 export function parseOfficeLayout(value: unknown): OfficeLayout | null {
   if (!isRecord(value) || value.version !== OFFICE_LAYOUT_VERSION) return null;
-  const rooms = parseList(value.rooms, MAX_ROOMS, parseRoom, (room) => room.id);
-  const wallItems = parseList(value.wallItems, MAX_WALL_ITEMS, parseWallItem, (item) => item.id);
+  const rooms = parseList(value.rooms, OFFICE_MAX_ROOMS, parseRoom, (room) => room.id);
+  const wallItems = parseList(value.wallItems, OFFICE_MAX_WALL_ITEMS, parseWallItem, (item) => item.id);
   const props = parseList(value.props, OFFICE_MAX_PROPS, parseProp, (prop) => prop.id);
   if (!rooms || rooms.length < 1 || !wallItems || !props) return null;
+  // 모든 방을 두르는 네모가 한계를 넘으면 받지 않는다(칸 지도의 크기가 여기서 정해진다).
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const room of rooms) for (const r of room.rects) {
+    minX = Math.min(minX, r.x); minZ = Math.min(minZ, r.z); maxX = Math.max(maxX, r.x + r.w); maxZ = Math.max(maxZ, r.z + r.d);
+  }
+  if (maxX - minX > OFFICE_MAX_EXTENT || maxZ - minZ > OFFICE_MAX_EXTENT) return null;
   const spawn = value.spawn;
   if (!isRecord(spawn) || !isSpan(spawn.x) || !isSpan(spawn.z)) return null;
   if (typeof spawn.dir !== 'string' || !FACINGS.includes(spawn.dir)) return null;

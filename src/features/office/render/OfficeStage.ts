@@ -13,7 +13,10 @@
  * 규칙(어떤 키를 받고 언제 무시하는지)은 domain/officeInput.ts 에 있다.
  *
  * 배치와 꾸미기 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥔다. 무대는 그것을 지켜보다가(watch) 바뀐 것만
- * 다시 짓고(syncDeco) 한 장 그린다. 꾸미기 모드에서는 마우스가 걷기 대신 가구를 놓고 고르고 끈다.
+ * 다시 짓고(syncDeco) 한 장 그린다. 꾸미기 모드에서는 마우스가 걷기 대신 가구를 놓고 고르고 끌거나, 바닥을 깔고 걷어 내거나,
+ * 벽에 문·창문·보드를 붙인다. 꾸미는 동안에만 휠로 물러나 사무실 전체를 본다(onWheel).
+ *
+ * 벽 가림: 한 장마다 scene.stepWalls 에 내 자리를 넘긴다 — 나를 가리는 가로 벽이 낮은 턱으로 내려간다.
  */
 import {
   CanvasTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
@@ -29,7 +32,10 @@ import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
-import { easeOfficeFocus, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale, officeLowResView } from '../domain/officeCamera';
+import {
+  easeOfficeFocus, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale, officeExpandBounds, officeLowResView,
+  officeViewFits, officeZoomMaxStep, officeZoomView,
+} from '../domain/officeCamera';
 import type { OfficeBounds } from '../domain/officeCamera';
 import { officeNearestFree } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
@@ -37,8 +43,9 @@ import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTyp
 import type { OfficeDrawPace } from '../domain/officeInput';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
+import type { OfficeAim } from '../domain/officeRooms';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../domain/officeSprite';
-import { OfficeScene } from './OfficeScene';
+import { OFFICE_GROUND_MARGIN, OfficeScene } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 
@@ -61,6 +68,8 @@ export interface OfficeDevHandle {
     geometries: number; textures: number; live: number;
     /** 놓인 가구 수, 앉아 있는지, 꾸미기 모드인지, F 안내 글. */
     props: number; seated: boolean; editing: boolean; prompt: string;
+    /** 방의 수, 내려가 있는 가로 벽의 수, 휠로 물러난 단계와 그때의 축소 배수. */
+    rooms: number; wallsDown: number; zoom: number; minify: number;
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -70,6 +79,10 @@ export interface OfficeDevHandle {
   toClient(x: number, z: number): { x: number; y: number } | null;
   /** 꾸미기 상태를 쥔 곳. */
   deco: OfficeDecoStore;
+  /** 휠을 n 칸 굴린 것처럼 물러나거나(+) 다가간다(-). 꾸미기 모드에서만 먹는다. */
+  zoomBy(steps: number): void;
+  /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
+  setWallDrop(on: boolean): void;
 }
 
 declare global {
@@ -80,7 +93,11 @@ declare global {
   }
 }
 
-interface StageView { scale: number; lowW: number; lowH: number; offsetX: number; offsetY: number }
+/** minify: 1배 도트에서 더 물러났을 때 같은 그림판에 몇 배 넓은 범위를 담는지(평소 1). */
+interface StageView { scale: number; minify: number; lowW: number; lowH: number; offsetX: number; offsetY: number }
+
+/** 휠을 이만큼 굴리면 한 단계다(보통 마우스의 한 칸이 100). */
+const WHEEL_STEP = 60;
 
 let liveStages = 0;
 
@@ -142,6 +159,9 @@ export class OfficeStage {
   private view: StageView | null = null;
   private deviceW = 0;
   private deviceH = 0;
+  /** 꾸미는 동안 휠로 물러난 단계(0 = 평소). 꾸미기를 끄면 0 으로 돌아간다. */
+  private zoomStep = 0;
+  private wheelSum = 0;
   private clearColor = officeColor(0x0f1117);
   private loop: FrameLoop | null = null;
   private pace: OfficeDrawPace = { draw: false, maxFps: undefined };
@@ -227,6 +247,7 @@ export class OfficeStage {
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
     try {
@@ -249,6 +270,7 @@ export class OfficeStage {
           me: { x: this.walker.x, z: this.walker.z, dir: this.walker.dir, moving: this.walker.moving }, busy: this.busy, pace: this.pace,
           geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, live: liveStages,
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
+          rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -259,6 +281,8 @@ export class OfficeStage {
         },
         toClient: (x, z) => this.toClient(x, z),
         deco: this.deco,
+        zoomBy: (steps) => this.zoomBy(steps),
+        setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
       };
       window.__bflowOffice = this.devHandle;
     }
@@ -289,6 +313,7 @@ export class OfficeStage {
     canvas.removeEventListener('pointerup', this.onPointerUp);
     canvas.removeEventListener('pointercancel', this.onPointerCancel);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
+    canvas.removeEventListener('wheel', this.onWheel);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.keys.clear();
@@ -343,9 +368,15 @@ export class OfficeStage {
       this.walker.path = []; this.walker.goal = null;
       this.syncSeat();
       // 방의 크기가 달라지면 도트 굵기도 다시 고른다.
-      if (before && resized) { this.deviceW = 0; this.deviceH = 0; this.resize(); }
+      if (before && resized) this.applyView();
     }
+    const tool = state.edit.tool, flooring = state.edit.on && (tool === 'floor' || tool === 'erase');
     scene.setGridVisible(state.edit.on);
+    scene.setGroundVisible(flooring);
+    // 꾸미는 동안에는 방 사이의 가로 벽을 내려 둔다(가려진 바닥에도 놓을 수 있게). 벽에 붙일 때는 벽면이 보여야 하니 세운다.
+    scene.setWallsAllDown(state.edit.on && tool !== 'wall');
+    // 꾸미기를 끄면 물러났던 화면도 제자리로 돌아온다.
+    if (!state.edit.on && this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
     const shape = this.deco.getPlaceShape();
     if (shape !== this.shownShape) { scene.setGhost(shape ? shape.parts : null); this.shownShape = shape; }
     const placement = this.deco.getPlacement(), selection = this.deco.getSelection();
@@ -359,7 +390,13 @@ export class OfficeStage {
       if (!rebuilt) scene.setProps(layout.props);
       this.shownDrag = null;
     }
-    scene.setHighlight(placement ? placement.box : selection ? selection.box : null, placement ? placement.ok : selection ? selection.ok : true);
+    // 바닥 도구가 잡은 네모: 깔 자리는 놓을 수 있는 색, 걷어 낼 자리와 깔 수 없는 자리는 빨갛게.
+    const area = this.deco.getFloorArea(), wallTarget = this.deco.getWallTarget();
+    scene.setHighlight(
+      placement ? placement.box : selection ? selection.box : area ? area.box : null,
+      placement ? placement.ok : selection ? selection.ok : area ? area.ok && !area.erase : true,
+    );
+    scene.setWallMark(wallTarget, wallTarget ? wallTarget.ok : true);
     this.wake();
   };
 
@@ -448,12 +485,12 @@ export class OfficeStage {
     this.scene.placePerson(this.me, this.walker, seated);
     const prompt = seated ? 'F 일어나기' : this.nearMySeat() ? 'F 내 자리에 앉기' : '';
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
-    const aspect = this.view.lowW / this.view.lowH, halfHeight = this.view.lowH / (2 * OFFICE_TEXEL);
-    const target = officeCameraFocus(this.bounds, this.walker, halfHeight, aspect);
+    const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
+    const target = officeCameraFocus(bounds, this.walker, halfHeight, aspect);
     const eased = this.snapCamera ? { ...target, settled: true } : easeOfficeFocus(this.focus, target, dt, this.reduce);
     this.snapCamera = false;
     this.focus = { x: eased.x, z: eased.z };
-    const pose = officeCameraPose(this.focus, halfHeight, this.bounds);
+    const pose = officeCameraPose(this.focus, halfHeight, bounds);
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     camera.fov = pose.fov; camera.aspect = aspect; camera.near = pose.near; camera.far = pose.far;
@@ -462,8 +499,10 @@ export class OfficeStage {
     camera.updateMatrixWorld();
     this.scene.stretch.value = pose.stretch;
     const marking = this.scene.stepMark(dt, this.reduce);
+    // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
+    const dropping = this.scene.stepWalls(this.walker, dt, this.reduce);
     this.draw();
-    this.busy = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || marking;
+    this.busy = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || marking || dropping;
     this.loop?.setStill(!this.busy);
     return true;
   };
@@ -489,10 +528,25 @@ export class OfficeStage {
     const deviceH = exact ? Math.round(exact.blockSize) : Math.round(this.host.clientHeight * ratio);
     if (deviceW === this.deviceW && deviceH === this.deviceH) return;
     this.deviceW = deviceW; this.deviceH = deviceH;
-    if (deviceW === 0 || deviceH === 0) { this.view = null; return; }
+    this.applyView();
+  }
+
+  /** 평소의 도트 굵기(화면의 실제 점 몇 개가 도트 하나인지). 사무실 전체가 들어오는 가장 굵은 정수 배다. */
+  private baseScale(): number {
+    const ratio = window.devicePixelRatio || 1;
     // 도트 굵기는 화면 배율을 뺀 크기로 고르고(맛보기와 같은 크기로 보인다), 화면의 실제 점의 정수 배로 옮긴다.
-    const scale = officeDeviceDotScale(officeDotScale(deviceW / ratio, deviceH / ratio, this.bounds), ratio);
-    const view = { scale, ...officeLowResView(deviceW, deviceH, scale) };
+    return officeDeviceDotScale(officeDotScale(this.deviceW / ratio, this.deviceH / ratio, this.bounds), ratio);
+  }
+
+  /** 지금의 화면 크기·사무실 크기·물러난 단계에 맞춰 그림판과 옮겨 그릴 자리를 다시 잡는다. */
+  private applyView(): void {
+    if (this.disposed) return;
+    const { deviceW, deviceH } = this;
+    if (deviceW === 0 || deviceH === 0) { this.view = null; return; }
+    const base = this.baseScale();
+    this.zoomStep = Math.min(this.zoomStep, officeZoomMaxStep(base));
+    const zoom = officeZoomView(base, this.zoomStep), scale = zoom.scale;
+    const view = { scale, minify: zoom.minify, ...officeLowResView(deviceW, deviceH, scale) };
     this.view = view;
     this.renderer.setSize(deviceW, deviceH, false);
     // 그림판을 정수 배로 옮겨 그릴 자리. 화면이 배수로 나누어떨어지지 않으면 가장자리가 조금 화면 밖으로 나간다.
@@ -501,6 +555,39 @@ export class OfficeStage {
     this.wake();
     this.loop?.invalidate();
   }
+
+  /** 화면 세로의 절반이 담는 높이(칸). */
+  private viewHalfHeight(view: StageView): number {
+    return view.lowH / (2 * OFFICE_TEXEL) * view.minify;
+  }
+
+  /** 카메라가 담을 범위: 바닥을 깔거나 걷어 내는 동안은 사무실 바깥의 빈 땅(격자가 보이는 데)까지. */
+  private cameraBounds(): OfficeBounds {
+    const edit = this.deco.getState().edit;
+    return edit.on && (edit.tool === 'floor' || edit.tool === 'erase') ? officeExpandBounds(this.bounds, OFFICE_GROUND_MARGIN) : this.bounds;
+  }
+
+  /** 휠 한 칸만큼 물러나거나(+) 다가간다(-). 사무실이 이미 통째로 보이면 더 물러나지 않는다. */
+  private zoomBy(steps: number): void {
+    const view = this.view;
+    if (!view || !this.deco.getState().edit.on || !Number.isFinite(steps) || steps === 0) return;
+    if (steps > 0 && officeViewFits(this.cameraBounds(), this.viewHalfHeight(view), view.lowW / view.lowH)) return;
+    const next = Math.min(officeZoomMaxStep(this.baseScale()), Math.max(0, this.zoomStep + Math.sign(steps)));
+    if (next === this.zoomStep) return;
+    this.zoomStep = next;
+    this.applyView();
+  }
+
+  private readonly onWheel = (event: WheelEvent): void => {
+    if (!this.deco.getState().edit.on) return;
+    // 꾸미는 동안의 휠은 화면을 물러나게 한다(본문이 스크롤되지 않게).
+    event.preventDefault();
+    this.wheelSum += event.deltaY;
+    if (Math.abs(this.wheelSum) < WHEEL_STEP) return;
+    const steps = Math.sign(this.wheelSum);
+    this.wheelSum = 0;
+    this.zoomBy(steps);
+  };
 
   private refreshClearColor(): void {
     // 방 바깥은 앱 배경색 그대로(밝은 화면에서도). 읽지 못하면 앞의 색을 둔다.
@@ -553,8 +640,8 @@ export class OfficeStage {
     if (this.keys.delete(event.code)) this.wake();
   };
 
-  /** 마우스가 가리키는 바닥의 자리. 바닥을 가리키지 않으면 null. */
-  private floorPoint(event: PointerEvent): { x: number; z: number } | null {
+  /** 마우스가 가리키는 바닥의 자리와, 마우스에서 뻗은 선(벽면을 가리키는지 볼 때 쓴다). 바닥을 가리키지 않으면 null. */
+  private floorPoint(event: PointerEvent): OfficeAim | null {
     if (!this.view || this.lost) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -563,8 +650,9 @@ export class OfficeStage {
     const px = (event.clientX - rect.left) * this.deviceW / rect.width, py = (rect.bottom - event.clientY) * this.deviceH / rect.height;
     this.pointer.set((px - offsetX) / (lowW * scale) * 2 - 1, (py - offsetY) / (lowH * scale) * 2 - 1);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    if (!this.raycaster.ray.intersectPlane(this.floor, this.hit)) return null;
-    return { x: this.hit.x, z: this.hit.z };
+    const ray = this.raycaster.ray;
+    if (!ray.intersectPlane(this.floor, this.hit)) return null;
+    return { x: this.hit.x, z: this.hit.z, ray: { ox: ray.origin.x, oy: ray.origin.y, oz: ray.origin.z, dx: ray.direction.x, dy: ray.direction.y, dz: ray.direction.z } };
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -572,7 +660,7 @@ export class OfficeStage {
     const point = this.floorPoint(event);
     if (!point) return;
     if (this.deco.getState().edit.on) {
-      // 가구를 끌기 시작했으면 캔버스 밖으로 나가도 끝까지 따라오게 붙잡는다.
+      // 가구·바닥 네모·벽붙이를 끌기 시작했으면 캔버스 밖으로 나가도 끝까지 따라오게 붙잡는다.
       if (this.deco.pointerDown(point)) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }
       return;
     }
@@ -588,13 +676,13 @@ export class OfficeStage {
     this.deco.pointerUp();
   };
 
-  /** 끌기가 끊겼을 때는 놓지 않는다(가던 자리에 놓이면 의도하지 않은 이동이 저장된다). */
+  /** 끌기가 끊겼을 때는 놓지도 깔지도 않는다(가던 자리에 놓이면 의도하지 않은 편집이 저장된다). */
   private readonly onPointerCancel = (): void => {
     this.deco.pointerCancel();
   };
 
   private readonly onPointerLeave = (): void => {
-    if (this.deco.getState().edit.on && !this.deco.getDrag()) this.deco.pointerMove(null);
+    if (this.deco.getState().edit.on && !this.deco.isDragging()) this.deco.pointerMove(null);
   };
 
   private readonly onContextLost = (event: Event): void => {

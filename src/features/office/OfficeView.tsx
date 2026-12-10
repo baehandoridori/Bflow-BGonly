@@ -4,13 +4,13 @@
  * 배치와 꾸미기 상태는 domain/officeDecoStore.ts 가 쥔다. 이 파일은 저장해 둔 배치를 읽어 그 둘을 세우고 치우는 일,
  * 바뀐 배치를 이 PC 에 저장하는 일, 안내 글과 꾸미기 단추만 한다.
  *
- * 꾸미기(가구 놓기·방 색)는 canEditOffice 를 거친다: 단추가 그 계정에만 보이고, store 도 그 값으로만 켜진다.
+ * 꾸미기(가구 놓기·방 만들기·벽에 붙이기·방 색)는 canEditOffice 를 거친다: 단추가 그 계정에만 보이고, store 도 그 값으로만 켜진다.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { canEditOffice } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { OfficeDecoStore } from './domain/officeDecoStore';
+import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import { OfficeStage } from './render/OfficeStage';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
@@ -20,7 +20,6 @@ type OfficeProblem = 'none' | 'unsupported' | 'lost';
 
 const noStore = () => () => undefined;
 const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 갑니다';
-const DECO_HINT = '가구를 고르고 바닥을 누르면 놓입니다 · 놓인 가구는 끌어서 옮깁니다';
 
 export default function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -100,7 +99,7 @@ export default function OfficeView() {
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
         {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
         {problem === 'none' && (editing
-          ? <p className="office-hint" role="status">{edit?.message || DECO_HINT}</p>
+          ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
           : <p className="office-hint">{WALK_HINT}</p>)}
         {problem !== 'none' && (
           <div className="office-problem" role="alert">

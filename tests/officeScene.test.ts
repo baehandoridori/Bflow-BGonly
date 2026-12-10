@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DataTexture, LinearSRGBColorSpace, NearestFilter, NoColorSpace, RepeatWrapping } from 'three';
 import type { BufferGeometry, Material, Mesh, Object3D, Texture } from 'three';
-import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
-import type { OfficeProp } from '../src/shared/officeLayout.ts';
+import { DEFAULT_OFFICE_LAYOUT, OFFICE_WALL_HEIGHT } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../src/shared/officeLayout.ts';
+import { OFFICE_WALL_DROP_SECONDS } from '../src/features/office/domain/officeCamera.ts';
 import { OFFICE_SEAT_SET, officePlaceShape } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_FURNITURE_KINDS } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
@@ -12,7 +13,7 @@ import { createOfficeWalker } from '../src/features/office/domain/officeMove.ts'
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../src/features/office/domain/officeRoomArt.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
-import { OfficeScene, officePixelTexture } from '../src/features/office/render/OfficeScene.ts';
+import { OFFICE_CURB_HEIGHT, OfficeScene, officePixelTexture } from '../src/features/office/render/OfficeScene.ts';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from '../src/features/office/render/officeColor.ts';
 
 const hex2 = (v: number) => Math.round(v * 255).toString(16).padStart(2, '0');
@@ -110,9 +111,10 @@ test('the first room: floor, walls on three sides, two openings with sun, three 
   let worldMeshes = 0, sharpMeshes = 0;
   scene.world.traverse((object) => { if ((object as Mesh).isMesh) worldMeshes += 1; });
   scene.sharp.traverse((object) => { if ((object as Mesh).isMesh) sharpMeshes += 1; });
-  // base + floor + the decorating grid over it + 3 walls (no south wall) + 2 openings and their sun patches + 3 board frames and holes
-  // + the destination mark + the decorating highlight
-  assert.equal(worldMeshes, 1 + 1 + 1 + 3 + 4 + 6 + 1 + 1);
+  // floor + the decorating grid over it + the grid over the bare ground around it
+  // + the north wall (standing, and its low kerb for when it drops) + west + east + the south kerb and the base under it
+  // + 2 openings and their sun patches + 3 board frames and holes + the destination mark + the two decorating highlights
+  assert.equal(worldMeshes, 1 + 1 + 1 + 2 + 1 + 1 + 2 + 4 + 6 + 1 + 2);
   assert.equal(sharpMeshes, 6, 'a rim and a picture per board');
   assert.equal(painted.length, 3, 'whiteboard, notice board, calendar');
   // the punched hole and the sharp picture share one shape, so they cannot drift apart
@@ -338,5 +340,152 @@ test('seated: the body is lowered onto the chair and the shadow under the feet i
   scene.placePerson(person, walker);
   assert.deepEqual(person.mesh.position.toArray(), [9, 0, 6.5]);
   assert.equal(person.shadow.visible, true);
+  scene.dispose();
+});
+
+// ─── several rooms: walls that drop, doors, things on walls ───
+
+/** The first room, a second room south of it (x 2–8, z 11–15), a door and a notice board on the wall between them. */
+const twoRooms = (more: OfficeWallItem[] = []): OfficeLayout => ({
+  ...DEFAULT_OFFICE_LAYOUT,
+  props: [],
+  rooms: [...DEFAULT_OFFICE_LAYOUT.rooms, { id: 'room-2', name: '방 2', rects: [{ x: 2, z: 11, w: 6, d: 4 }], floor: '#b08b63', wall: '#ece7dc' }],
+  wallItems: [
+    ...DEFAULT_OFFICE_LAYOUT.wallItems,
+    { id: 'door-1', kind: 'door', side: 'N', line: 11, from: 4, to: 5, y0: 0, y1: 2.2 },
+    { id: 'notice-2', kind: 'notice', side: 'N', line: 11, from: 5.5, to: 7.5, y0: 1, y1: 2.5 },
+    ...more,
+  ],
+});
+const shown = (object: Object3D) => { let on = true; for (let node: Object3D | null = object; node; node = node.parent) on = on && node.visible; return on; };
+const visibleMeshes = (scene: OfficeScene) => { const found: Mesh[] = []; for (const root of [scene.world, scene.sharp]) root.traverse((object) => { if ((object as Mesh).isMesh && shown(object)) found.push(object as Mesh); }); return found; };
+
+test('the wall between two rooms hides what stands behind it, so it drops to a kerb while my character is there and comes back after', () => {
+  const scene = new OfficeScene(painter);
+  const layout = twoRooms(), grid = buildOfficeGrid(layout);
+  scene.setRoom(grid, layout);
+  // far from the wall: it stands, with the door's frame and the board on it
+  assert.equal(scene.stepWalls({ x: 5, z: 5 }, 1 / 60, false), false);
+  assert.equal(scene.wallsDown(), 0);
+  const standing = visibleMeshes(scene);
+  const tall = (list: Mesh[]) => list.filter((mesh) => mesh.position.z === 11 && mesh.geometry.type === 'BoxGeometry' && (mesh.geometry as unknown as { parameters: { height: number } }).parameters.height === OFFICE_WALL_HEIGHT);
+  const kerbs = (list: Mesh[]) => list.filter((mesh) => mesh.position.z === 11 && mesh.geometry.type === 'BoxGeometry' && (mesh.geometry as unknown as { parameters: { height: number } }).parameters.height === OFFICE_CURB_HEIGHT);
+  assert.equal(tall(standing).length, 2, 'the wall on either side of the door');
+  assert.equal(kerbs(standing).length, 0);
+  const boardParts = standing.filter((mesh) => Math.abs(mesh.position.x - 6.5) < 1e-9 && mesh.position.z > 11 && mesh.position.z < 11.3);
+  assert.equal(boardParts.length, 4, 'frame, hole, rim, picture');
+  // walking up behind it (north of it, within the stretch it covers on screen): it slides down — the loop must keep drawing
+  const behind = { x: 5, z: 10.3 };
+  assert.equal(scene.stepWalls(behind, OFFICE_WALL_DROP_SECONDS / 3, false), true);
+  assert.equal(scene.wallsDown(), 1);
+  const sliding = visibleMeshes(scene);
+  assert.equal(tall(sliding).length, 2, 'still the tall wall, squashed');
+  const group = tall(sliding)[0].parent!;
+  assert.ok(group.scale.y < 1 && group.scale.y > OFFICE_CURB_HEIGHT / OFFICE_WALL_HEIGHT);
+  assert.equal(sliding.includes(boardParts[0]), false, 'what hangs on it is put away as soon as it moves');
+  assert.equal(scene.stepWalls(behind, OFFICE_WALL_DROP_SECONDS / 3, false), true);
+  assert.equal(scene.stepWalls(behind, OFFICE_WALL_DROP_SECONDS / 3 + 1e-6, false), false, 'down after about 0.18 s');
+  const down = visibleMeshes(scene);
+  assert.deepEqual([tall(down).length, kerbs(down).length], [0, 2]);
+  assert.equal(scene.stepWalls(behind, 1 / 60, false), false, 'nothing more to draw');
+  // the outer north wall of the first room never drops for somebody standing in front of it
+  assert.equal(down.filter((mesh) => mesh.geometry.type === 'BoxGeometry' && Math.abs(mesh.position.y - OFFICE_WALL_HEIGHT / 2) < 1e-9 && mesh.position.z < 0).length, 1);
+  // in front of the wall (south of it), far behind it, or beside its end: back up
+  for (const me of [{ x: 5, z: 12 }, { x: 5, z: 7 }, { x: 10, z: 10.3 }]) {
+    assert.equal(scene.stepWalls(behind, 1, false), false);
+    assert.equal(scene.wallsDown(), 1);
+    assert.equal(scene.stepWalls(me, OFFICE_WALL_DROP_SECONDS / 2, false), true, JSON.stringify(me));
+    assert.equal(scene.stepWalls(me, OFFICE_WALL_DROP_SECONDS, false), false);
+    assert.equal(scene.wallsDown(), 0);
+  }
+  assert.equal(visibleMeshes(scene).length, standing.length);
+  assert.equal(shown(boardParts[0]), true);
+  // reduced motion: one step, no sliding
+  assert.equal(scene.stepWalls(behind, 1 / 60, true), false);
+  assert.deepEqual([tall(visibleMeshes(scene)).length, kerbs(visibleMeshes(scene)).length], [0, 2]);
+  // a rebuilt room starts in the state it should be in, without sliding from "up"
+  scene.setRoom(grid, layout);
+  assert.equal(scene.stepWalls(behind, 1 / 60, false), false);
+  assert.equal(scene.wallsDown(), 1);
+  // decorating lowers every wall between rooms (not the outer ones); switching the drop off stands them all up
+  scene.setWallsAllDown(true);
+  scene.stepWalls({ x: 5, z: 3 }, 1, false);
+  assert.equal(scene.wallsDown(), 1);
+  scene.setWallsAllDown(false);
+  scene.stepWalls({ x: 5, z: 3 }, 1, false);
+  assert.equal(scene.wallsDown(), 0);
+  scene.setWallDropEnabled(false);
+  scene.stepWalls(behind, 1, false);
+  assert.equal(scene.wallsDown(), 0);
+  const seen = watch(resources(scene));
+  scene.dispose();
+  assert.equal(seen.disposed, seen.total);
+});
+
+test('things on walls are drawn only where they may be, on every side; sunlight stays on the room\'s own floor', () => {
+  const scene = new OfficeScene(painter);
+  const sunny = (list: Mesh[]) => list.filter((mesh) => (mesh.material as Material).transparent && (mesh.material as Material).opacity === 0.1);
+  const base = twoRooms(), plain = (() => { scene.setRoom(buildOfficeGrid(base), base); return visibleMeshes(scene).length; })();
+  assert.equal(sunny(visibleMeshes(scene)).length, 2, 'the first room\'s terrace door and window');
+  // a window on the west wall, the east wall and the south kerb: a picture (and sun) each; on the kerb a strip of glass, no sun
+  const sides = twoRooms([
+    { id: 'window-w', kind: 'window', side: 'W', line: 0, from: 4, to: 6, y0: 1.05, y1: 2.4 },
+    { id: 'window-e', kind: 'window', side: 'E', line: 16, from: 4, to: 6, y0: 1.05, y1: 2.4 },
+    { id: 'window-s', kind: 'window', side: 'S', line: 15, from: 4, to: 6, y0: 1.05, y1: 2.4 },
+  ]);
+  scene.setRoom(buildOfficeGrid(sides), sides);
+  assert.equal(visibleMeshes(scene).length, plain + 2 + 2 + 1);
+  assert.equal(sunny(visibleMeshes(scene)).length, 4);
+  // written where they may not be (a window on the wall between rooms, a board on a side wall, a door on an outer wall): not drawn,
+  // and the outer wall is not opened
+  const wrong = twoRooms([
+    { id: 'window-x', kind: 'window', side: 'N', line: 11, from: 2, to: 4, y0: 1.05, y1: 2.4 },
+    { id: 'calendar-x', kind: 'calendar', side: 'W', line: 0, from: 4, to: 5.5, y0: 1, y1: 2.5 },
+    { id: 'door-x', kind: 'door', side: 'W', line: 0, from: 7, to: 8, y0: 0, y1: 2.2 },
+  ]);
+  scene.setRoom(buildOfficeGrid(wrong), wrong);
+  assert.equal(visibleMeshes(scene).length, plain);
+  // a shallow room: the patch of sun from its north window stops where its floor stops; one cell deep there is no room for any
+  const shallow = (depth: number): OfficeLayout => ({
+    ...DEFAULT_OFFICE_LAYOUT, props: [], wallItems: [{ id: 'window-1', kind: 'window', side: 'N', line: 20, from: 1, to: 3, y0: 1.05, y1: 2.4 }],
+    rooms: [...DEFAULT_OFFICE_LAYOUT.rooms, { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 20, w: 4, d: depth }], floor: '#b08b63', wall: '#ece7dc' }],
+  });
+  const reach = (depth: number) => {
+    const layout = shallow(depth);
+    scene.setRoom(buildOfficeGrid(layout), layout);
+    return sunny(visibleMeshes(scene)).map((mesh) => mesh.position.z + (mesh.geometry as unknown as { parameters: { height: number } }).parameters.height / 2);
+  };
+  assert.deepEqual(reach(6), [23.5]);
+  assert.deepEqual(reach(2), [22]);
+  assert.deepEqual(reach(1), []);
+  scene.dispose();
+});
+
+test('more decorating overlays: the grid over the bare ground while laying floor, and the mark on a wall', () => {
+  const scene = new OfficeScene(painter);
+  const layout = twoRooms();
+  scene.setRoom(buildOfficeGrid(layout), layout);
+  const idle = visibleMeshes(scene).length;
+  scene.setGroundVisible(true);
+  assert.equal(visibleMeshes(scene).length, idle + 1);
+  scene.setRoom(buildOfficeGrid(layout), layout);
+  assert.equal(visibleMeshes(scene).length, idle + 1, 'it stays on when the room is rebuilt');
+  scene.setGroundVisible(false);
+  assert.equal(visibleMeshes(scene).length, idle);
+  const mark = () => {
+    const mesh = visibleMeshes(scene).find((item) => item.renderOrder === 6)!;
+    const colour = (mesh.material as unknown as { color: { r: number; g: number; b: number } }).color;
+    return { hex: '#' + hex2(colour.r) + hex2(colour.g) + hex2(colour.b), at: mesh.position.toArray(), along: [mesh.scale.x, mesh.scale.z].map((v) => Math.round(v * 100) / 100), tall: Math.round(mesh.scale.y * 100) / 100 };
+  };
+  // a door on a wall that runs east–west, a window on one that runs north–south, a window on the low south kerb
+  scene.setWallMark({ side: 'N', line: 11, from: 4, to: 5, y0: 0, y1: 2.2 }, true);
+  assert.deepEqual(mark(), { hex: '#a29bfe', at: [4.5, 1.1, 11], along: [1, 0.7], tall: 2.2 });
+  scene.setWallMark({ side: 'W', line: 0, from: 4, to: 6, y0: 1.05, y1: 2.4 }, false);
+  assert.deepEqual(mark(), { hex: '#e0675a', at: [0, 1.725, 5], along: [0.7, 2], tall: 1.35 });
+  scene.setWallMark({ side: 'S', line: 15, from: 4, to: 6, y0: 1.05, y1: 2.4 }, true);
+  assert.deepEqual([mark().at[1], mark().tall], [0.25, 0.5], 'on the kerb, at the kerb\'s height');
+  assert.equal(visibleMeshes(scene).length, idle + 1);
+  scene.setWallMark(null);
+  assert.equal(visibleMeshes(scene).length, idle);
   scene.dispose();
 });

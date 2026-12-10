@@ -32,6 +32,8 @@ test('a file is read like somebody else\'s data: anything off is refused whole, 
     ['version', (l) => { l.version = 2; }],
     ['no rooms', (l) => { l.rooms = []; }],
     ['rect outside the limit', (l) => { l.rooms[0].rects[0].w = OFFICE_MAX_EXTENT + 1; }],
+    ['rooms that together span more than the limit', (l) => { l.rooms.push({ id: 'far', name: 'far', rects: [{ x: OFFICE_MAX_EXTENT, z: 0, w: 1, d: 1 }], floor: '#8a6f5a', wall: '#cfc8ba' }); }],
+    ['a cell absurdly far away', (l) => { l.rooms[0].rects[0].x = 1e9; }],
     ['fractional cell', (l) => { l.rooms[0].rects[0].x = 0.5; }],
     ['empty rect', (l) => { l.rooms[0].rects[0].d = 0; }],
     ['colour that is not a hex', (l) => { l.rooms[0].floor = 'url(javascript:alert(1))'; }],
@@ -54,4 +56,18 @@ test('a file is read like somebody else\'s data: anything off is refused whole, 
   const extra = clone();
   extra.evil = '<script>'; extra.rooms[0].onload = 'x'; extra.spawn.extra = 1;
   assert.deepEqual(parseOfficeLayout(extra), DEFAULT_OFFICE_LAYOUT);
+});
+
+test('the office may grow to the west and north of where it started: cells below zero are fine, the whole stays within 64 by 64', () => {
+  const grown = clone();
+  grown.rooms.push({ id: 'room-2', name: '방 2', rects: [{ x: -48, z: -53, w: 48, d: 53 }], floor: '#8a6f5a', wall: '#cfc8ba' });
+  grown.wallItems.push({ id: 'door-1', kind: 'door', side: 'W', line: 0, from: -3, to: -2, y0: 0, y1: 2.2 });
+  grown.props.push({ id: 'p-99', kind: 'plant', x: -40.5, z: -20, rot: 0 });
+  grown.spawn = { x: -10.5, z: -10.5, dir: 'D' };
+  const read = parseOfficeLayout(grown);
+  assert.ok(read, '64 wide (-48…16) and 64 deep (-53…11)');
+  assert.deepEqual(read.rooms[1].rects, [{ x: -48, z: -53, w: 48, d: 53 }]);
+  assert.deepEqual(read.spawn, { x: -10.5, z: -10.5, dir: 'D' });
+  grown.rooms[1].rects[0].x = -49; grown.rooms[1].rects[0].w = 49;
+  assert.equal(parseOfficeLayout(grown), null, 'one cell wider');
 });
