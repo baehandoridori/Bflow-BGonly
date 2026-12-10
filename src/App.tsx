@@ -18,6 +18,7 @@ import {
   loadDashboardView,
   loadEpisodeView,
   loadGanttView,
+  loadOfficeView,
   loadRetakeHubView,
   loadScenesView,
   loadScheduleView,
@@ -41,6 +42,7 @@ const RetakeHubView = lazy(loadRetakeHubView); // 리테이크 허브 5단계 �
 const CharacterBoardView = lazy(loadCharacterBoardView); // 캐릭터 현황판
 const BackgroundLibraryView = lazy(loadBackgroundLibraryView); // 배경 라이브러리
 const BaeGyeongView = lazy(loadBaeGyeongView); // BAE경 (AI 배경 작업실)
+const OfficeView = lazy(loadOfficeView); // 사무실 대시보드 (2.5D 도트 사무실)
 const PlaygroundView = lazy(() => import('@/views/PlaygroundView'));
 const SettingsView = lazy(() => loadSettingsView().then(m => ({ default: m.SettingsView })));
 import { SpotlightSearch } from '@/components/spotlight/SpotlightSearch';
@@ -3123,6 +3125,8 @@ export default function App() {
           return <BackgroundLibraryView />;
         case 'bae-gyeong':
           return <BaeGyeongView />;
+        case 'office':
+          return <OfficeView />;
         case 'playground':
           return <PlaygroundView authorizedHansol={canAccessPlayground(currentUser)} />;
         case 'settings':

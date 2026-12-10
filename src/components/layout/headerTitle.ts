@@ -11,6 +11,7 @@ const VIEW_TITLES: Partial<Record<ViewMode, string>> = {
   settings: '설정',
   'background-library': '배경 라이브러리',
   'bae-gyeong': 'BAE경',
+  office: '사무실',
 };
 
 export function resolveHeaderTitle(

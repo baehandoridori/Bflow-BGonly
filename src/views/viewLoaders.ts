@@ -21,6 +21,7 @@ export const loadRetakeHubView = () => import('@/views/RetakeHubView');
 export const loadCharacterBoardView = () => import('@/views/CharacterBoardView');
 export const loadBackgroundLibraryView = () => import('@/features/backgrounds/BackgroundLibraryView');
 export const loadBaeGyeongView = () => import('@/features/bae-gyeong/BaeGyeongView');
+export const loadOfficeView = () => import('@/features/office/OfficeView');
 export const loadSettingsView = () => import('@/views/SettingsView');
 
 const VIEW_LOADERS: Partial<Record<ViewMode, () => Promise<unknown>>> = {
@@ -38,6 +39,7 @@ const VIEW_LOADERS: Partial<Record<ViewMode, () => Promise<unknown>>> = {
   'character-board': loadCharacterBoardView,
   'background-library': loadBackgroundLibraryView,
   'bae-gyeong': loadBaeGyeongView,
+  office: loadOfficeView,
   settings: loadSettingsView,
 };
 
