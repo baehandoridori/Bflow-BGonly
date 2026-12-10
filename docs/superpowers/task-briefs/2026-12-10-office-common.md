@@ -230,3 +230,15 @@ PR이 끝날 때마다 아래에 덧붙인다(15줄 안으로): 만든 파일과
 - 움직임 '최소': `gas.reduce`(흐름·휘젓기 없이 제자리에서 번짐) + 그림의 `calm`(일렁임 없음, 더 옅게) + 들썩임 없음.
 - 화면 확인: 개발 손잡이 `fart()` · `toggleVent(id)` · `stats().gas {live, cells, level, pct, venting, open, stepMs, steps, here, color}` · `boardRect('window-1'|'terrace-1')`(벽 물건이면 다 된다). `place(x, z)` 는 막힌 칸이면 가까운 빈 칸으로 옮겨진다 — 놓은 뒤 `stats().me` 를 읽는다.
 - 잰 값: 16×11 방(가스 칸 2,816) 가득일 때 계산 한 번 앱에서 평균 0.56~0.60ms(맛보기 0.55ms), node 에서 닫힘 0.6 · 환기 0.85ms. 함정: 앱의 엔진은 알약 너비를 잴 때 `flex-basis` 를 세지 않는다 — 폭이 정해진 자식은 `width` 로 준다.
+
+### 2차 PR 2-1 붙여 깐 바닥과 보이지 않는 벽 (`사무실/21-바닥-이어붙이기`)
+- **원인**: 빈 땅에서 끌어 깐 네모는 늘 새 방이 됐고, 방 사이에는 벽이 저절로 선다. 꾸미는 동안에는 그 벽이 낮은 턱으로 내려가 바닥이 이어져 보이는데 걸음은 막혔다. **저장 파일의 모양은 그대로다(버전 1) — 읽을 때 방을 합치지 않는다.**
+- **바닥 깔기** `officeFloorPaint(deco, rect, fromRoom, { mode: 'join'|'new', start })`(`domain/officeRooms.ts`): 기본 `join` — 닿거나 겹치는 방이 넓어진다(벽 없음), 어디에도 안 닿으면 새 방. 두 방에 닿으면 끌기 시작한 칸에 가까운 방(같으면 더 길게 닿는 방 → 앞 번호)에 붙고 다른 방과는 벽이 남는다(결과의 `walled`). `new` 는 예전처럼 벽으로 나뉜 방. store: `edit.floorMode` · `setFloorMode(mode)`(꾸미기를 다시 켜면 `join`), 깔린 바닥 옆 빈칸 하나는 누르기만 해도 붙는다.
+- **방 합치기** `officeRoomsMerge(deco, keep, absorb)` · `officeRoomNeighbors(rooms, i)` · store `mergeRoom(other)`(고른 방 `edit.roomIndex` 로 옆방을 들인다): 이름·색은 고른 방 것, 사라지는 벽의 문·보드는 지우고 가구·시작 자리·내 자리는 그대로, 되돌리기 한 단계. 거절 문구 `OFFICE_MERGE_REFUSAL`. 패널의 '방' 묶음에 '○○ 합치기' 단추(맞닿은 방마다 하나).
+- **벽 평면도** `domain/officeWalls.ts`(새 파일, 순수): `officeWallPlan(grid, wallItems)` → `{ pieces: OfficeWallPiece[], posts: OfficeWallPost[] }` — 벽 조각이 어디에 서는지·만나는 자리(모서리·T자·네 방이 만나는 점·한 칸 튀어나온 곳)에서 누가 모서리를 채우는지·문 구멍. `officeWallAt(plan, x, z)`. 두께 `OFFICE_WALL_THICKNESS` 0.3. **장면(`OfficeScene.setRoom`)은 이 평면도대로만 상자를 세운다 — 벽 모양을 바꾸려면 여기를 고친다.**
+- **문은 규칙 하나**: `officeDoorRun(walls, door)`(`officeGrid.ts`)을 걷기(`officeEdgePassable`)·그리기(평면도)·가스가 같이 쓴다. `officeWallRunAt` 은 벽붙이가 붙은 구간. **벽 모서리** `officeWallCorner(grid, vx, vz)`: 가로 벽과 세로 벽이 만나는 꼭짓점은 양쪽이 다 문이어도 몸이 지나가지 못한다(`officeHits`, 대각선 한 걸음 `officeCanStep`).
+- **꾸미는 동안의 표시**: 내려 둔 방 사이 벽 위에 보라색 띠(`DIVIDER_MARK`, 문 자리는 비움) — 막는 것은 늘 보인다. `setWallsAllDown(true)` 일 때만 보인다.
+- **가스** `new OfficeGas(grid, wallItems, before)`: 방이 넓어지거나 합쳐지면 양은 그대로 두고 새 모양에 나눈다(넓어진 만큼 옅어짐, 새 칸은 깨끗). 이어 붙인 바닥은 같은 공기, 남은 벽은 막고 문은 통한다.
+- **고정한 약속(테스트)**: `tests/helpers/officeInvariants.ts` 의 `checkOffice(deco)` — (가) 걸음을 막는 변에는 벽이 그려진다 (나) 벽이 그려진 자리는 못 지나간다 (다) 벽 조각이 겹치거나 떠 있지 않다 (라) 저장→읽기가 같다 (마) 방·칸·벽붙이가 서로 맞는다. 방·벽을 건드리는 PR 은 새 모양을 이 함수에 넣어 본다. `tests/officeFloorFuzz.test.ts` 는 store 로 무작위 편집 12씨앗×90걸음마다 이 검사를 돌리고, 실패하면 씨앗과 순서를 찍는다(`OFFICE_FUZZ_SEED=n OFFICE_FUZZ_STEPS=n node --test ./tests/officeFloorFuzz.test.ts` 로 다시). 한솔의 실제 배치는 `tests/fixtures/office/layout-split-rooms-2026-12.json`(고치지 않는다 — 옛 파일 읽기의 기준).
+- 함정: `officeWallSnap` 의 반올림이 `-0` 을 내면 저장한 것과 읽은 것이 달라 보인다(`+ 0` 으로 막음). 벽 검사는 띠의 한가운데가 아니라 ±0.04 에서 잰다(맞닿은 조각의 이음매). 화면 밖 창에서 바닥을 누를 때는 그 자리가 화면 안인지 먼저 본다(`toClient` 의 y 가 화면 높이면 안 눌린다).
+- **미룬 것**: 사무실이 화면보다 깊을 때 남쪽 끝(마지막 반 칸쯤)에 선 캐릭터가 화면 아래에 걸린다 — `officeCameraFocus` 가 원근을 빼고 깊이를 계산해서다(1-1 부터, 첫 방에서도 같다). 카메라 PR 에서 `officeViewSpan` 의 남쪽·북쪽 깊이를 따로 계산하면 된다.

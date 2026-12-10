@@ -12,6 +12,7 @@ import { OfficeGas, officeFart } from '../src/features/office/domain/officeGas.t
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
+import { officeFloorPaint } from '../src/features/office/domain/officeRooms.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../src/features/office/domain/officeRoomArt.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { OFFICE_CURB_HEIGHT, OfficeScene, officePixelTexture } from '../src/features/office/render/OfficeScene.ts';
@@ -427,6 +428,84 @@ test('the wall between two rooms hides what stands behind it, so it drops to a k
   scene.setWallDropEnabled(false);
   scene.stepWalls(behind, 1, false);
   assert.equal(scene.wallsDown(), 0);
+  const seen = watch(resources(scene));
+  scene.dispose();
+  assert.equal(seen.disposed, seen.total);
+});
+
+test('floor joined to a room: nothing stands, drops or is marked where the two meet; a wall that is left between rooms is marked while decorating', () => {
+  const scene = new OfficeScene(painter);
+  const joined = officeFloorPaint({ layout: { ...DEFAULT_OFFICE_LAYOUT, props: [] }, mySeat: null }, { x: 2, z: 11, w: 6, d: 4 }, -1, { start: { x: 2, z: 11 } });
+  assert.equal(joined.ok, true);
+  if (!joined.ok) return;
+  scene.setRoom(buildOfficeGrid(joined.deco.layout), joined.deco.layout);
+  const span = (mesh: Mesh) => {
+    const size = (mesh.geometry as unknown as { parameters: { width: number; depth?: number; height: number } }).parameters, flat = mesh.geometry.type === 'PlaneGeometry';
+    const half = (flat ? size.height : size.depth ?? 0) / 2;
+    return { x0: mesh.position.x - size.width / 2, x1: mesh.position.x + size.width / 2, z0: mesh.position.z - half, z1: mesh.position.z + half };
+  };
+  /** every mesh above the floor that reaches over the seam (x 2–8 on the line z = 11), shown or not */
+  const overSeam = () => {
+    const found: Mesh[] = [];
+    scene.world.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || mesh.position.y <= 0.01 || (mesh.geometry.type !== 'BoxGeometry' && mesh.geometry.type !== 'PlaneGeometry')) return;
+      const at = span(mesh);
+      if (at.x0 < 7.8 && at.x1 > 2.2 && at.z0 < 11.2 && at.z1 > 10.8) found.push(mesh);
+    });
+    return found;
+  };
+  assert.deepEqual(overSeam(), [], 'no wall, no kerb, no mark: one floor');
+  // nothing to lower either: standing right above the seam, while walking or while decorating
+  assert.equal(scene.stepWalls({ x: 5, z: 10.3 }, 1, false), false);
+  assert.equal(scene.wallsDown(), 0);
+  scene.setWallsAllDown(true);
+  scene.stepWalls({ x: 5, z: 10.3 }, 1, false);
+  assert.equal(scene.wallsDown(), 0);
+  scene.setWallsAllDown(false);
+
+  // a room laid as a "new room" east of the joined part: its north wall (x 8–12 on z = 11) is a wall between rooms
+  const walled = officeFloorPaint(joined.deco, { x: 8, z: 11, w: 4, d: 4 }, -1, { mode: 'new' });
+  assert.equal(walled.ok, true);
+  if (!walled.ok) return;
+  const layout = walled.deco.layout, grid = buildOfficeGrid(layout);
+  scene.setRoom(grid, layout);
+  const marks = () => {
+    const found: Mesh[] = [];
+    scene.world.traverse((object) => { const mesh = object as Mesh; if (mesh.isMesh && mesh.geometry.type === 'PlaneGeometry' && Math.abs(mesh.position.y - (OFFICE_CURB_HEIGHT + 0.006)) < 1e-9) found.push(mesh); });
+    return found;
+  };
+  const [mark, ...more] = marks();
+  assert.deepEqual(more, []);
+  // it lies on the top of the lowered wall, from the corner where the wall turns (7.85) to the outer wall (12)
+  assert.deepEqual([span(mark).x0, span(mark).x1, mark.position.z].map((n) => +n.toFixed(6)), [7.85, 12, 11]);
+  const color = (mark.material as unknown as { color: { r: number; g: number; b: number } }).color;
+  assert.equal(`#${hex2(color.r)}${hex2(color.g)}${hex2(color.b)}`, '#6c5ce7', 'the accent colour: not a colour any wall or floor is');
+  assert.deepEqual(overSeam(), [], 'the joined part is still open');
+  // walking: the wall stands; behind it, it drops to a kerb — the mark is for decorating only
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [0, false]);
+  scene.stepWalls({ x: 5, z: 10.3 }, 1, false);
+  assert.equal(scene.wallsDown(), 0, 'above the joined part there is no wall to drop');
+  scene.stepWalls({ x: 10, z: 10.3 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [1, false]);
+  // decorating: every wall between rooms is lowered, and each lowered wall carries its mark
+  scene.setWallsAllDown(true);
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [1, true]);
+  // the wall tool stands them up again (things are hung on standing walls): no mark
+  scene.setWallsAllDown(false);
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [0, false]);
+  // a room rebuilt in the middle of decorating (every edit rebuilds it) comes back marked
+  scene.setWallsAllDown(true);
+  scene.setRoom(grid, layout);
+  scene.stepWalls({ x: 5, z: 5 }, 1 / 60, false);
+  assert.deepEqual(marks().map(shown), [true]);
+  // a door in such a wall: the mark stops either side of the doorway
+  const withDoor: OfficeLayout = { ...layout, wallItems: [...layout.wallItems, { id: 'door-1', kind: 'door', side: 'N', line: 11, from: 9, to: 10, y0: 0, y1: 2.2 }] };
+  scene.setRoom(buildOfficeGrid(withDoor), withDoor);
+  assert.deepEqual(marks().map((mesh) => [span(mesh).x0, span(mesh).x1].map((n) => +n.toFixed(6))), [[7.85, 9], [10, 12]]);
   const seen = watch(resources(scene));
   scene.dispose();
   assert.equal(seen.disposed, seen.total);

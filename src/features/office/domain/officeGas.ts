@@ -213,7 +213,10 @@ export class OfficeGas {
   private movers: ReadonlyArray<{ x: number; z: number }> = [];
   private acc = 0;
 
-  /** before 를 주면 방 모양이 바뀐 것이다: 열어 둔 곳과 방마다의 공기는 이어받고, 구름의 모양은 버린다. */
+  /**
+   * before 를 주면 방 모양이 바뀐 것이다: 열어 둔 곳은 이어받고, 구름의 모양은 버리고, 공기는 칸을 따라 물려받는다
+   * (가스의 양이 그대로 — 방을 합치면 두 방의 가스를 더해 넓이로 나눈 값이 된다).
+   */
   constructor(grid: OfficeGrid, wallItems: readonly OfficeWallItem[], before?: OfficeGas) {
     const R = OFFICE_GAS_CELLS, w = grid.w, d = grid.d, nx = w * R, nz = d * R, n = nx * nz;
     this.x0 = grid.x0; this.z0 = grid.z0; this.w = w; this.d = d; this.nx = nx; this.nz = nz; this.n = n;
@@ -308,8 +311,29 @@ export class OfficeGas {
     this.applyVents();
     if (before) {
       this.reduce = before.reduce;
-      for (let zone = 0; zone < zones; zone++) this.bg[zone] = before.airOfRoomId(this.roomIds[this.zoneRoom[zone]]);
+      // 방 모양이 바뀌어도 가스의 양은 그대로다: 칸마다 '앞서 그 칸이 들어 있던 방의 공기'를 물려받고, 새 조각의 넓이로 고르게 편다.
+      //  - 그대로인 방은 공기가 그대로다. 넓힌 방은 그만큼 옅어지고, 합친 방은 두 방의 가스를 더해 넓이로 나눈 값이 된다.
+      //  - 새로 깐 칸은 맑은 공기에서 시작한다.
+      const sums = new Float64Array(zones), counts = new Int32Array(zones), airs = new Map<number, number>();
+      for (let c = 0; c < w * d; c++) {
+        const zone = cellZone[c];
+        if (zone < 0) continue;
+        counts[zone] += 1;
+        const x = c % w, old = before.roomOfCell(grid.x0 + x, grid.z0 + (c - x) / w);
+        if (old < 0) continue;
+        let air = airs.get(old);
+        if (air === undefined) { air = before.airOfRoom(old); airs.set(old, air); }
+        sums[zone] += air;
+      }
+      for (let zone = 0; zone < zones; zone++) this.bg[zone] = counts[zone] > 0 ? sums[zone] / counts[zone] : 0;
     }
+  }
+
+  /** 그 칸(큰 칸)이 든 방의 번호. 바닥이 아니면 -1. */
+  private roomOfCell(cx: number, cz: number): number {
+    const x = cx - this.x0, z = cz - this.z0;
+    if (x < 0 || z < 0 || x >= this.w || z >= this.d) return -1;
+    return this.room[z * OFFICE_GAS_CELLS * this.nx + x * OFFICE_GAS_CELLS];
   }
 
   /** 격자 계산이 돌고 있는지(보일 만큼 짙은 가스가 어딘가에 있다). */
