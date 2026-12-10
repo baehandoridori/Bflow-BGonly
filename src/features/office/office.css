@@ -1,0 +1,19 @@
+/* 사무실 화면. 본문 영역을 가장자리까지 채운다. 색은 Bflow 토큰만 쓴다(도트 세계의 색은 그림이라 따로다). */
+.office-view { position:absolute; inset:0; overflow:hidden; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+.office-stage { position:absolute; inset:0; outline:0; background:rgb(var(--color-bg-primary)); }
+.office-stage:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
+/* 도트는 화면의 실제 점에 정수 배로 맞춰 그린다. 어긋나는 배율에서도 번지지 않게 한다. */
+.office-canvas { display:block; width:100%; height:100%; outline:0; touch-action:none; user-select:none; cursor:default; image-rendering:pixelated; }
+
+.office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
+.office-chip { top:12px; left:12px; }
+/* 안내는 왼쪽 아래에 둔다 — 가운데 아래는 앱의 알림(토스트)이 뜨는 자리다. */
+.office-hint { left:12px; bottom:12px; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-primary)); }
+
+.office-problem { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); display:flex; flex-direction:column; align-items:center; gap:12px;
+  max-width:min(420px, calc(100% - 32px)); padding:20px 24px; border:1px solid rgb(var(--color-bg-border)); border-radius:12px;
+  background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:14px; line-height:1.6; text-align:center; }
+.office-problem p { margin:0; }
+.office-problem button { padding:6px 14px; border:1px solid rgb(var(--color-accent)); border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px; cursor:pointer; }
+.office-problem button:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
