@@ -18,8 +18,18 @@ export function officeViewFromPrefs(prefs: { officeView?: unknown } | null | und
   return parseOfficeViewAngle(prefs?.officeView);
 }
 
-/** 시점을 적는다. 썼으면 true. 다른 설정은 그대로 둔다(읽지 못했으면 시점만 든 설정을 쓴다 — 다른 개인 설정을 적는 길과 같다). */
-export async function saveOfficeView<P extends object>(bridge: OfficePrefsBridge<P>, angle: OfficeViewAngle): Promise<boolean> {
-  const existing = await bridge.load();
-  return bridge.save({ ...(existing ?? {}), officeView: { tilt: angle.tilt, fov: angle.fov } } as P);
+/**
+ * 시점을 적는다. 썼으면 true. 다른 설정은 그대로 둔다.
+ * existed: 사무실에 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 이번에 읽히지 않으면(잠깐의 읽기 실패) 적지 않고 false 를
+ * 돌려준다 — 시점은 막대를 움직일 때마다 적는 값이라, 그때 시점만 든 설정으로 덮어쓰면 다른 개인 설정이 모두 사라진다.
+ * 파일이 처음부터 없던 PC 에서는 시점만 든 설정을 새로 쓴다. 읽기 · 쓰기가 던져도 false 다.
+ */
+export async function saveOfficeView<P extends object>(bridge: OfficePrefsBridge<P>, angle: OfficeViewAngle, existed = false): Promise<boolean> {
+  try {
+    const existing = await bridge.load();
+    if (!existing && existed) return false;
+    return await bridge.save({ ...(existing ?? {}), officeView: { tilt: angle.tilt, fov: angle.fov } } as P);
+  } catch {
+    return false;
+  }
 }

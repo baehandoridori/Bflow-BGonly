@@ -145,6 +145,34 @@ test('the view is kept in this PC\'s preferences, beside the other settings: sav
   }
 });
 
+test('saving the view never wipes the other settings: a preferences file that was there and cannot be read this once is left alone', async () => {
+  // The file was there when the office opened, and this once it cannot be read (a hiccup of the disk): nothing is written —
+  // a file with the view alone would wipe every other setting. On a PC that never had the file, the view alone is written.
+  const kept = { theme: 'light', officeStartAtDesk: true };
+  let disk: Record<string, unknown> | null = { ...kept }, readable = true, writes = 0;
+  const flaky = {
+    load: async () => (readable && disk ? { ...disk } : null),
+    save: async (prefs: Record<string, unknown>) => { writes++; disk = prefs; return true; },
+  };
+  readable = false;
+  assert.equal(await saveOfficeView(flaky, { tilt: 62, fov: 0 }, true), false);
+  assert.equal(writes, 0);
+  assert.deepEqual(disk, kept, 'the other settings are still there');
+  readable = true;
+  assert.equal(await saveOfficeView(flaky, { tilt: 62, fov: 0 }, true), true);
+  assert.deepEqual(disk, { ...kept, officeView: { tilt: 62, fov: 0 } });
+  disk = null;
+  assert.equal(await saveOfficeView(flaky, { tilt: 44, fov: 12 }, false), true);
+  assert.deepEqual(disk, { officeView: { tilt: 44, fov: 12 } });
+  // a read or a write that throws is a failed save, not an unhandled error
+  assert.equal(await saveOfficeView({ load: async () => { throw new Error('EIO'); }, save: flaky.save }, { tilt: 44, fov: 12 }, true), false);
+  assert.equal(await saveOfficeView({ load: flaky.load, save: async () => { throw new Error('EPERM'); } }, { tilt: 44, fov: 12 }, true), false);
+  // the screen passes what it saw when the office opened, and from then on knows the file is there
+  const view = read('src/features/office/OfficeView.tsx');
+  assert.match(view, /saveOfficeView\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)\.then\(\(ok\) => \{/);
+  assert.match(view, /if \(ok\) prefsExisted\.current = true;/);
+});
+
 test('three\'s own camera, set up the way the stage sets it: a cell goes to the screen and the press on it comes back to the same cell, at the ends of both dials', () => {
   const room = { x0: 0, z0: 0, x1: 16, z1: 11 }, floor = new Plane(new Vector3(0, 1, 0), 0), raycaster = new Raycaster(), hit = new Vector3();
   for (const [tilt, fov] of [[50, 26], [62, 0], [40, 46], [30, 0], [30, 60], [80, 0], [80, 60]]) {
@@ -241,7 +269,7 @@ test('the view belongs to the viewer: it is not in the room layout, and the prev
   assert.match(settings, /officeStartAtDesk\?: boolean;[\s\S]{0,400}?officeView\?: \{ tilt: number; fov: number \};/);
   const view = read('src/features/office/OfficeView.tsx');
   assert.match(view, /const angle = officeViewFromPrefs\(prefs\);/);
-  assert.match(view, /saveOfficeView\(\{ load: loadPreferences, save: savePreferences \}, next\)/);
+  assert.match(view, /saveOfficeView\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)/);
   assert.doesNotMatch(read('src/features/office/officeViewPrefs.ts'), /localStorage|supabase|electronAPI/i);
   const mock = read('src/mocks/devElectronAPI.ts');
   assert.match(mock, /readSettings: async \(fileName: string\) => localStore\[fileName\] \?\? null,/);

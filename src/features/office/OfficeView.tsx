@@ -199,9 +199,11 @@ export default function OfficeView() {
     const next = viewUnsaved.current;
     viewUnsaved.current = null;
     if (!next) return;
-    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못하면 알린다 — 보고 있는 시점은 그대로 둔다
-    // (한참 맞춘 화면을 되돌리면 더 헷갈린다).
-    void saveOfficeView({ load: loadPreferences, save: savePreferences }, next).then((ok) => {
+    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다(있던 파일이 이번에 읽히지 않으면 적지 않는다 — 다른 설정을
+    // 지우지 않게). 쓰지 못하면 알린다 — 보고 있는 시점은 그대로 둔다(한참 맞춘 화면을 되돌리면 더 헷갈린다).
+    void saveOfficeView({ load: loadPreferences, save: savePreferences }, next, prefsExisted.current).then((ok) => {
+      // 처음 쓴 PC 라면 이제 파일이 있다.
+      if (ok) prefsExisted.current = true;
       if (!ok) say('시점을 저장하지 못했어요. 다음에 열면 예전 시점으로 보여요.');
     });
   }, [say]);
