@@ -31,6 +31,8 @@ const SHARED_CALENDAR_REALTIME_TABLES: readonly SharedCalendarRealtimeTable[] = 
 export interface RealtimeCallbacks {
   onGanttChange?: () => void;
   onThreadTodosChange?: () => void;
+  /** 사무실 공지 게시판(office_notes): 메모지가 바뀌었을 수 있다 — 내용 없는 신호. */
+  onOfficeNotesChange?: () => void;
   /** 씬 댓글 서버 알림(PR 6): 내 줄이 생겼을 수 있다 — 내용 없는 신호. */
   onCommentNotificationsChange?: () => void;
   onVacationChange?: () => void;
@@ -216,6 +218,8 @@ function createChannel(callbacks: RealtimeCallbacks): RealtimeChannel {
   });
   // 팀 할 일(comment_thread_todos)도 같은 방식 — 트리거가 내용 없는 신호만 보내고 앱이 래퍼로 다시 읽는다 (피드백 58).
   built.on('broadcast', { event: 'thread-todos-changed' }, () => callbacks.onThreadTodosChange?.());
+  // 사무실 공지 게시판(office_notes)도 같은 방식 — 트리거가 내용 없는 신호만 보내고 앱이 래퍼로 다시 읽는다(사무실 PR 1-6).
+  built.on('broadcast', { event: 'office-notes-changed' }, () => callbacks.onOfficeNotesChange?.());
   // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 방식 — 댓글 트리거가 알림 줄을 만들면 내용 없는 신호만 보내고,
   //   앱은 세션 래퍼로 '내 줄'을 다시 읽는다(받는 사람 id 도 싣지 않는다).
   built.on('broadcast', { event: 'comment-notifications-changed' }, () => callbacks.onCommentNotificationsChange?.());
@@ -293,6 +297,8 @@ function reconnect(callbacks: RealtimeCallbacks, isRetry: boolean): void {
     // 팀 할 일 신호는 내용 없는 broadcast 라 연결이 끊긴 동안 온 것은 다시 오지 않는다(피드백 58, 코덱스 1차).
     //   재연결에 성공한 첫 join 에서 '바뀌었을 수 있다' 고 한 번 알려 열린 섹션이 다시 읽게 한다(섹션 300ms 디바운스 그대로).
     if (reconnected) callbacks.onThreadTodosChange?.();
+    // 공지 게시판 신호도 끊긴 동안 온 것은 사라진다 — 같은 경계에서 한 번 다시 읽게 한다(서버 적용 전이면 화면이 듣지 않는다).
+    if (reconnected) callbacks.onOfficeNotesChange?.();
     // 씬 댓글 서버 알림 신호도 끊긴 동안 온 것은 사라진다 — 같은 경계에서 내 줄을 한 번 다시 읽게 한다.
     if (reconnected) callbacks.onCommentNotificationsChange?.();
     // 휴가 신호도 내용 없는 broadcast 라 끊긴 동안 온 것은 사라진다 — 같은 경계에서 한 번 다시 읽게 한다.
