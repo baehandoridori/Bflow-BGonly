@@ -289,6 +289,38 @@ test('a save never touches another writer\'s temporary file, and a failed save l
   }
 });
 
+test('reopening a board waits for the save that closing it started', async () => {
+  const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
+  const fsp = await import('node:fs/promises');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-board-r-'));
+  try {
+    // a slow shared drive: the save's last step waits until we let it go
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let slow = false;
+    const files = createOfficeBoardFiles(() => folder, { ...fsp, rename: async (from, to) => { if (slow) await gate; return fsp.rename(from, to); } });
+    await files.write(2, board([{ id: 'old', points: [] }]));
+    slow = true;
+    const saving = files.write(2, board([{ id: 'old', points: [] }, { id: 'new', points: [] }]));
+    let answered = false;
+    const reading = files.read(2).then((value) => { answered = true; return value as ReturnType<typeof board>; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(answered, false, 'the read waits behind the save');
+    release();
+    await saving;
+    assert.deepEqual((await reading).strokes.map((stroke) => stroke.id), ['old', 'new'], 'and sees what was just saved');
+    // a failed save does not hold later reads back
+    slow = false;
+    const stuck = createOfficeBoardFiles(() => folder, { ...fsp, rename: async () => { throw new Error('busy'); } });
+    const failed = stuck.write(2, board());
+    const after = stuck.read(2);
+    await assert.rejects(() => failed, /busy/);
+    assert.equal(((await after) as ReturnType<typeof board>).strokes.length, 2);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('the folder is asked for each time, so a shared drive that connects later is used from then on', async () => {
   const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
   const one = mkdtempSync(join(tmpdir(), 'bflow-office-board-a-')), two = mkdtempSync(join(tmpdir(), 'bflow-office-board-b-'));

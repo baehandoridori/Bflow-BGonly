@@ -31,7 +31,11 @@ const SNAPSHOT_REFUSAL = '보관함에 없는 그림이에요.';
 export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoardFs = fs, now: () => Date = () => new Date()): OfficeBoardFiles {
   let tail: Promise<unknown> = Promise.resolve();
   let serial = 0;
-  /** 쓰기는 한 줄로 세운다(같은 파일을 두 번 잇달아 저장해도 뒤의 것이 남는다). 하나가 실패해도 다음 것은 이어진다. */
+  /**
+   * 쓰기는 한 줄로 세운다(같은 파일을 두 번 잇달아 저장해도 뒤의 것이 남는다). 하나가 실패해도 다음 것은 이어진다.
+   * 보드를 읽는 것도 이 줄에 선다 — 닫으면서 저장한 것이 끝나기 전에 다시 열면, 줄 밖에서 읽은 옛 그림을 '지금 모습'으로 알고
+   * 다음 획을 그 위에 저장해 방금 저장한 그림을 덮는다(느린 공유 드라이브에서).
+   */
   function inLine<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work, work);
     tail = result.catch(() => undefined);
@@ -43,7 +47,7 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
   };
   const snapshotFolder = () => path.join(getFolder(), OFFICE_SNAPSHOT_FOLDER);
   return {
-    read: async (board) => {
+    read: (board) => inLine(async () => {
       const file = boardFile(board);
       let text: string;
       try {
@@ -53,7 +57,7 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
         throw error;
       }
       return JSON.parse(text) as unknown;
-    },
+    }),
     write: (board, data) => inLine(async () => {
       const file = boardFile(board), problem = officeWhiteboardDataProblem(data);
       if (problem) throw new Error(problem);
