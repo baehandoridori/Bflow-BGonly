@@ -1,6 +1,10 @@
 /**
- * 벽의 화이트보드를 열었을 때의 패널. 기존 공유 화이트보드의 부품(그림판·도구·레이어·같이 그리기 다리)을 그대로 쓴다 —
- * 기존 화이트보드(components/widgets/whiteboard)는 고치지 않는다.
+ * 벽의 화이트보드를 열었을 때의 패널.
+ *
+ * 그림의 자료와 같이 그리기는 기존 공유 화이트보드의 것을 그대로 쓴다(useWhiteboardEngine 의 획 · 레이어, LiveWhiteboardSync,
+ * CursorsOverlay) — 팀 대시보드의 화이트보드 위젯과 같은 그림이기 때문이다. 그리는 화면은 사무실의 것이다:
+ * 흰 종이 한 장을 화면에 맞춰 보여 주는 그림판(OfficeWhiteboardCanvas)과 그 위의 얇은 도구 막대(OfficeWhiteboardBar).
+ * 규칙(종이와 잉크 · 도형 · 고르기 · 되돌리기 · 단축키)은 domain/officeWhiteboard.ts 에 있다.
  *
  * 두 가지로 열린다(shared/officeBoards.ts 의 officeWhiteboardMode):
  *  - live: 1번 보드. 기존 공유 화이트보드와 같은 방에서 같이 그린다. 닫을 때 지금 모습을 공유 폴더의 파일에 남긴다
@@ -10,37 +14,53 @@
  *  - 같이 그리기 열쇠가 없는 실행에서 1번 보드는 보기만 한다(기존 화이트보드도 그때는 공유 탭을 열지 않는다). 거기서 파일에 쓰면
  *    팀이 같이 그린 그림의 미리보기를 혼자 그린 것으로 덮게 된다.
  *
+ * 보내는 양: 획은 손을 뗄 때 한 번, 다듬은 점으로 내놓는다(그리는 동안에는 아무것도 저장하지 않는다 — 기존과 같다).
+ * 지우개는 자국을 더하는 대신 닿은 획을 잘라 바꾼다 — 다 지운 획은 보드에서 빠진다.
+ * 되돌리기는 이 패널을 연 동안 내가 한 일을 거꾸로 한다(그리기 · 지우기 · 옮기기 · 모두 지우기).
+ *
  * '사진 찍기'는 지금 모습을 PNG 로 복사하거나 내 PC 에 저장하고, '보관함에 저장'은 그 순간을 공유 폴더의 보관함에 남긴다.
  * 보관함은 최근 것부터 목록으로 보여 준다(지우는 기능은 없다).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 import { LiveList, LiveMap, LiveObject } from '@liveblocks/client';
 import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useStatus, useUpdateMyPresence } from '@liveblocks/react';
 import { CursorsOverlay, useCursorUpdater } from '@/components/widgets/whiteboard/CursorsOverlay';
 import { LiveWhiteboardSync } from '@/components/widgets/whiteboard/LiveWhiteboardSync';
-import { WhiteboardCanvas } from '@/components/widgets/whiteboard/WhiteboardCanvas';
-import { WhiteboardLayerPanel } from '@/components/widgets/whiteboard/WhiteboardLayerPanel';
-import { WhiteboardToolbar } from '@/components/widgets/whiteboard/WhiteboardToolbar';
 import { useWhiteboardEngine } from '@/components/widgets/whiteboard/useWhiteboardEngine';
 import type { WhiteboardEngine } from '@/components/widgets/whiteboard/useWhiteboardEngine';
 import { LIVEBLOCKS_PUBLIC_KEY } from '@/liveblocks.config';
 import { createDefaultWhiteboardData } from '@/services/whiteboardService';
 import { officeBoardTitle, officeSnapshotFileName, officeWhiteboardDataProblem, officeWhiteboardRoomId } from '@/shared/officeBoards';
 import type { OfficeSnapshotInfo, OfficeWhiteboardMode } from '@/shared/officeBoards';
-import type { WhiteboardData } from '@/types/whiteboard';
+import type { WhiteboardData, WhiteboardStroke } from '@/types/whiteboard';
+import { createUuid } from '@/utils/createUuid';
+import { isOfficeTextEntry } from '../domain/officeInput';
+import {
+  EMPTY_OFFICE_WB_HISTORY, OFFICE_LEGACY_PEN, OFFICE_WB_PAGE, officeDefaultPen, officeWbApply, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistoryUndo,
+  officeWbKey, officeWbLift, officeWbSelectable, officeWbStepWidth,
+} from '../domain/officeWhiteboard';
+import type { OfficeWbHistory, OfficeWbOp, OfficeWbTool, OfficeWbView } from '../domain/officeWhiteboard';
 import type { OfficeScreenRect } from '../render/OfficeStage';
 import { renderOfficeWhiteboardPng } from '../render/officeBoardPaint';
 import { OfficeBoardPanel } from './OfficeBoardPanel';
+import { OfficeWhiteboardBar } from './OfficeWhiteboardBar';
+import type { OfficeWbMenu } from './OfficeWhiteboardBar';
+import { OfficeWhiteboardCanvas } from './OfficeWhiteboardCanvas';
+import type { OfficeWhiteboardCanvasHandle, OfficeWhiteboardCanvasProps } from './OfficeWhiteboardCanvas';
 
 /** 그린 뒤 이만큼 쉬면 저장한다(file 방식). */
 const SAVE_DELAY_MS = 800;
+/** 방금 한 일을 알리는 글이 머무는 시간. */
+const SAY_MS = 5000;
+const NO_SELECTION: ReadonlySet<string> = new Set();
 
 export interface OfficeWhiteboardProps {
   /** 보드 번호(1 = 기존 공유 화이트보드). */
   number: number;
   title: string;
   mode: OfficeWhiteboardMode;
-  /** 화이트보드의 바탕색(기존 화이트보드의 설정). 사진에도 이 색이 깔린다. */
+  /** 종이의 색(흰 종이가 기본, 설정에서 고른 색이 있으면 그 색). 사진에도 이 색이 깔린다. */
   bg: string;
   userId: string;
   userName: string;
@@ -55,7 +75,7 @@ type SaveState = 'loading' | 'saved' | 'saving' | 'error' | 'broken';
 
 function dataOf(engine: WhiteboardEngine): WhiteboardData {
   const s = engine.state;
-  return { version: 1, layers: s.layers, strokes: s.strokes, canvasWidth: 1920, canvasHeight: 1080, lastModified: Date.now() };
+  return { version: 1, layers: s.layers, strokes: s.strokes, canvasWidth: OFFICE_WB_PAGE.w, canvasHeight: OFFICE_WB_PAGE.h, lastModified: Date.now() };
 }
 
 /** PNG 바이트를 화면에서 쓸 수 있는 주소로 바꾼다. 다 쓰면 URL.revokeObjectURL 로 치운다. */
@@ -86,7 +106,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const saveRef = useRef(save);
   saveRef.current = save;
   const [say, setSay] = useState('');
-  const [shotOpen, setShotOpen] = useState(false);
+  const [menu, setMenu] = useState<OfficeWbMenu>(null);
   const [archive, setArchive] = useState<OfficeSnapshotInfo[] | null>(null);
   const [archiveNote, setArchiveNote] = useState('');
   const [picked, setPicked] = useState<{ info: OfficeSnapshotInfo; url: string; png: Uint8Array } | null>(null);
@@ -153,26 +173,150 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     }
   }, [bridge, live, number, write]);
 
-  // ── 키: 기존 화이트보드와 같다(되돌리기·붓·지우개·굵기). 키의 위치로 읽어 한글 입력 상태에서도 먹는다. ──
+  // ── 도구: 펜과 지우개는 굵기를 따로 기억한다. 펜의 색은 기존 화이트보드의 자리(engine.state.color)에 둔다 — 같이 그리는
+  //    사람에게 보이는 '지금 쓰는 색'이 거기서 나간다. ──
+  const [tool, setToolState] = useState<OfficeWbTool>('pen');
+  const [penWidth, setPenWidth] = useState(4);
+  const [eraserWidth, setEraserWidth] = useState(28);
+  const [selection, setSelection] = useState<ReadonlySet<string>>(NO_SELECTION);
+  const [view, setView] = useState<OfficeWbView | null>(null);
+  const canvasRef = useRef<OfficeWhiteboardCanvasHandle>(null);
+  const locked = live ? false : !ready;
+  const color = engine.state.color;
+  const width = tool === 'eraser' ? eraserWidth : penWidth;
+
+  // 처음 잡히는 펜: 이 종이에서 또렷한 색(흰 종이에서는 기존 기본 펜 값 그대로 — 어두운 잉크로 보인다).
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null, tag = target?.tagName;
-      if (event.defaultPrevented || event.altKey || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
-      const eng = engineRef.current;
-      if (event.ctrlKey || event.metaKey) {
-        if (event.code === 'KeyZ') { event.preventDefault(); if (event.shiftKey) eng.redo(userId); else eng.undo(userId); }
-        else if (event.code === 'KeyY' && !event.shiftKey) { event.preventDefault(); eng.redo(userId); }
-        return;
-      }
-      if (event.shiftKey) return;
-      if (event.code === 'KeyB') eng.setTool('brush');
-      else if (event.code === 'KeyE') eng.setTool('eraser');
-      else if (event.code === 'BracketLeft') eng.setBrushWidth(eng.state.brushWidth - 2);
-      else if (event.code === 'BracketRight') eng.setBrushWidth(eng.state.brushWidth + 2);
-    };
+    const pen = officeDefaultPen(bg);
+    if (pen !== OFFICE_LEGACY_PEN) engineRef.current.setColor(pen);
+    // 열 때 한 번만 정한다(그 뒤에는 고른 색을 지킨다).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const setTool = useCallback((next: OfficeWbTool) => {
+    canvasRef.current?.cancel();
+    setToolState(next);
+    // 같이 그리는 사람에게 보내는 '지금 쓰는 도구'는 기존의 두 가지뿐이다.
+    engineRef.current.setTool(next === 'eraser' ? 'eraser' : 'brush');
+    if (next !== 'select') setSelection(NO_SELECTION);
+  }, []);
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+  const setColor = useCallback((next: string) => {
+    engineRef.current.setColor(next);
+    // 색을 고르면 그릴 생각이다: 지우개나 고르기 중이었다면 펜으로.
+    if (toolRef.current === 'eraser' || toolRef.current === 'select') setTool('pen');
+  }, [setTool]);
+  const setWidth = useCallback((next: number) => {
+    if (tool === 'eraser') setEraserWidth(next); else setPenWidth(next);
+  }, [tool]);
+
+  // ── 한 일과 되돌리기 ──
+  const historyRef = useRef<OfficeWbHistory>(EMPTY_OFFICE_WB_HISTORY);
+  const [, setHistoryRev] = useState(0);
+  const commit = useCallback((op: OfficeWbOp, select?: string[], restore?: WhiteboardStroke[]) => {
+    if (op.removed.length === 0 && op.added.length === 0) return;
+    // 되돌릴 때 되살릴 것은 '지금 보이는 모양'이다(옛 지우개 자국에 파인 곳은 빼고 — domain 의 officeWbLift).
+    const back: OfficeWbOp = { removed: op.added, added: restore ?? officeWbLift(engineRef.current.state.strokes, op.removed, createUuid) };
+    engineRef.current.mutateStrokes((list) => officeWbApply(list, op));
+    historyRef.current = officeWbHistoryPush(historyRef.current, op, back);
+    if (select) setSelection(new Set(select));
+    setHistoryRev((n) => n + 1);
+  }, []);
+  const stepHistory = useCallback((back: boolean) => {
+    canvasRef.current?.cancel();
+    const { history, apply } = back ? officeWbHistoryUndo(historyRef.current) : officeWbHistoryRedo(historyRef.current);
+    if (!apply) return;
+    historyRef.current = history;
+    engineRef.current.mutateStrokes((list) => officeWbApply(list, apply));
+    setSelection(NO_SELECTION);
+    setHistoryRev((n) => n + 1);
+  }, []);
+  const undo = useCallback(() => stepHistory(true), [stepHistory]);
+  // 레이어를 지우면 그 레이어의 획도 함께 사라진다(기존 화이트보드와 같다 — 되돌릴 수 없다). 그 획을 되살리는 기록이 남지 않게 기록을 비운다.
+  const removeLayer = useCallback((id: string) => {
+    canvasRef.current?.cancel();
+    historyRef.current = EMPTY_OFFICE_WB_HISTORY;
+    setSelection(NO_SELECTION);
+    engineRef.current.removeLayer(id);
+    setHistoryRev((n) => n + 1);
+  }, []);
+  const redo = useCallback(() => stepHistory(false), [stepHistory]);
+
+  // 고른 획 가운데 지금도 보드에 있는 것만(다른 사람이 지웠거나 되돌린 것은 빠진다).
+  const chosen = useMemo<ReadonlySet<string>>(() => {
+    if (selection.size === 0) return NO_SELECTION;
+    const ids = strokes.filter((stroke) => selection.has(stroke.id)).map((stroke) => stroke.id);
+    return ids.length === selection.size ? selection : new Set(ids);
+  }, [selection, strokes]);
+  const removeSelected = useCallback(() => {
+    const list = engineRef.current.state.strokes.filter((stroke) => chosen.has(stroke.id));
+    setSelection(NO_SELECTION);
+    commit({ removed: list, added: [] });
+  }, [chosen, commit]);
+  const clearAll = useCallback(() => {
+    setSelection(NO_SELECTION);
+    // 통째로 지운 것은 통째로 되살린다(순서도 옛 지우개 자국도 그대로).
+    const all = engineRef.current.state.strokes;
+    commit({ removed: all, added: [] }, undefined, all);
+    setSay('모두 지웠어요. 되돌리기(Ctrl+Z)로 되살릴 수 있어요.');
+  }, [commit]);
+  const selectAll = useCallback(() => {
+    const s = engineRef.current.state;
+    setToolState('select');
+    engineRef.current.setTool('brush');
+    setSelection(new Set(officeWbSelectable(s.strokes, s.layers).map((stroke) => stroke.id)));
+  }, []);
+
+  // ── 키: 글자를 치는 칸에서는 받지 않는다. 보기만 하는 중에는 화면 키만. ──
+  const keyRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keyRef.current = (event) => {
+    if (event.defaultPrevented || isOfficeTextEntry(event.target as HTMLElement | null)) return;
+    const key = officeWbKey(event);
+    if (!key) return;
+    if (key.type === 'zoom') { event.preventDefault(); canvasRef.current?.zoomBy(key.step); return; }
+    if (key.type === 'fit') { event.preventDefault(); canvasRef.current?.fit(); return; }
+    if (locked) return;
+    // 고른 것이 없을 때의 Delete · Backspace 는 아무 일도 하지 않는다(기본 동작도 그대로 둔다).
+    if (key.type === 'remove' && chosen.size === 0) return;
+    event.preventDefault();
+    if (key.type === 'tool') setTool(key.tool);
+    else if (key.type === 'undo') undo();
+    else if (key.type === 'redo') redo();
+    else if (key.type === 'remove') removeSelected();
+    else if (key.type === 'select-all') selectAll();
+    else if (key.type === 'width') setWidth(officeWbStepWidth(width, key.step, tool === 'eraser' ? 'eraser' : 'brush'));
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => keyRef.current(event);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [userId]);
+  }, []);
+
+  // ── 열어 둔 작은 창(사진 찍기 · 모두 지우기 · 레이어)은 바깥을 누르면 닫힌다. ──
+  useEffect(() => {
+    if (!menu) return undefined;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest?.('[data-wb-menu]')) setMenu(null);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [menu]);
+  // Esc 는 안쪽 것부터: 작은 창 → 하던 것(그리던 도형 · 옮기기) → 고른 것 → 패널.
+  const onEscape = useCallback((): boolean => {
+    if (menu) { setMenu(null); return true; }
+    if (canvasRef.current?.cancel()) return true;
+    if (chosen.size > 0) { setSelection(NO_SELECTION); return true; }
+    return false;
+  }, [chosen, menu]);
+
+  // 방금 한 일을 알리는 글은 잠시 뒤에 지금 상태로 돌아간다.
+  useEffect(() => {
+    if (!say) return undefined;
+    const timer = window.setTimeout(() => setSay(''), SAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [say]);
 
   // ── 사진 찍기와 보관함 ──
   const png = useCallback(() => renderOfficeWhiteboardPng(dataOf(engineRef.current), bg), [bg]);
@@ -182,13 +326,13 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const copyPng = useCallback((bytes: Uint8Array) => {
     bridge.clipboardWriteImage(bytes).then((ok) => setSay(ok ? '사진을 복사했어요. 붙여 넣을 수 있어요.' : '복사하지 못했어요.'), () => setSay('복사하지 못했어요.'));
   }, [bridge]);
-  const shotCopy = () => { setShotOpen(false); try { copyPng(png()); } catch { setSay('사진을 만들지 못했어요.'); } };
+  const shotCopy = () => { setMenu(null); try { copyPng(png()); } catch { setSay('사진을 만들지 못했어요.'); } };
   const shotSave = () => {
-    setShotOpen(false);
+    setMenu(null);
     try { const name = officeSnapshotFileName(number, new Date()); savePngToPc(png(), name); setSay(`내 PC에 저장했어요: ${name}`); } catch { setSay('사진을 만들지 못했어요.'); }
   };
   const keep = () => {
-    setShotOpen(false);
+    setMenu(null);
     let bytes: Uint8Array;
     try { bytes = png(); } catch { setSay('사진을 만들지 못했어요.'); return; }
     bridge.officeBoardSnapshotSave(number, bytes).then((info) => {
@@ -197,7 +341,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     }, () => setSay('보관함에 남기지 못했어요. 공유 폴더에 닿는지 확인해 주세요.'));
   };
   const toggleArchive = () => {
-    setShotOpen(false);
+    setMenu(null);
     if (archive) { setArchive(null); setPicked(null); return; }
     setArchive([]);
     refreshArchive();
@@ -216,6 +360,13 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     : viewOnly && loaded ? '이 실행에서는 같이 그리기를 쓸 수 없어 보기만 해요'
     : save === 'loading' ? '여는 중…' : save === 'broken' ? '이 보드의 파일을 읽지 못해 그릴 수 없어요' : save === 'saving' ? '저장 중…' : save === 'error' ? '저장하지 못했어요' : '저장됨';
   const canShoot = live || loaded;
+  const shotOpen = menu === 'shot';
+  const strokeCount = useCallback((layerId: string) => engineRef.current.state.strokes.reduce((n, stroke) => n + (stroke.layerId === layerId ? 1 : 0), 0), []);
+
+  const canvas: OfficeWhiteboardCanvasProps = {
+    strokes, layers, activeLayerId: engine.state.activeLayerId, bg, tool, color, width, eraserWidth, userId, userName,
+    selection: chosen, onSelect: (ids) => setSelection(ids.length ? new Set(ids) : NO_SELECTION), onCommit: commit, onView: setView, onNotice: setSay,
+  };
 
   return (
     <OfficeBoardPanel
@@ -223,12 +374,13 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
       from={from}
       reduce={reduce}
       onClose={onClose}
+      onEscape={onEscape}
       size="wide"
-      status={<>{say || stateText}{!say && !live && number > 1 && save !== 'broken' ? ' · 이 보드는 같이 그리기 없이 저장만 돼요' : ''}{` · ${Math.round(engine.state.zoom * 100)}%`}</>}
+      status={<>{say || stateText}{!say && !live && number > 1 && save !== 'broken' ? ' · 이 보드는 같이 그리기 없이 저장만 돼요' : ''}</>}
       actions={(
         <>
-          <span className="office-wb-shot">
-            <button type="button" className="office-deco-btn" aria-expanded={shotOpen} aria-disabled={!canShoot} onClick={() => { if (canShoot) setShotOpen(!shotOpen); }}>사진 찍기</button>
+          <span className="office-wb-shot" data-wb-menu>
+            <button type="button" className="office-deco-btn" aria-expanded={shotOpen} aria-disabled={!canShoot} onClick={() => { if (canShoot) setMenu(shotOpen ? null : 'shot'); }}>사진 찍기</button>
             {shotOpen && (
               <span className="office-wb-menu" role="group" aria-label="사진 찍기">
                 <button type="button" className="office-deco-btn" onClick={shotCopy}>복사</button>
@@ -241,53 +393,65 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
         </>
       )}
     >
-      <div className="office-wb">
-        <div className="office-wb-canvas">
-          {live ? (
-            <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY}>
-              <RoomProvider
-                id={officeWhiteboardRoomId(number)}
-                initialPresence={{ cursor: null, activeTool: 'brush', activeColor: '#FFFFFF', userName }}
-                initialStorage={{
-                  strokes: new LiveMap(),
-                  layers: new LiveMap([['layer-1', new LiveObject({ id: 'layer-1', name: '레이어 1', visible: true, order: 0 })]]),
-                  layerOrder: new LiveList(['layer-1']),
-                  canvasWidth: 1920,
-                  canvasHeight: 1080,
-                }}
-              >
-                <ClientSideSuspense fallback={<p className="office-wb-wait">같이 그리는 화이트보드에 연결하는 중…</p>}>
-                  <LiveArea engine={engine} userId={userId} userName={userName} />
-                </ClientSideSuspense>
-              </RoomProvider>
-            </LiveblocksProvider>
-          ) : (
-            <WhiteboardCanvas engine={engine} userId={userId} userName={userName} readOnly={!ready} />
-          )}
-          <WhiteboardToolbar
-            tool={engine.state.tool}
-            color={engine.state.color}
-            brushWidth={engine.state.brushWidth}
-            canUndo={engine.canUndo(userId)}
-            canRedo={engine.canRedo(userId)}
-            onToolChange={engine.setTool}
-            onColorChange={engine.setColor}
-            onBrushWidthChange={engine.setBrushWidth}
-            onUndo={() => engine.undo(userId)}
-            onRedo={() => engine.redo(userId)}
-            onClearAll={engine.clearAll}
-          />
-          <WhiteboardLayerPanel
-            layers={engine.state.layers}
+      <div className="office-wb" data-office-keys>
+        <div className="office-wb-main">
+          <OfficeWhiteboardBar
+            tool={tool}
+            onTool={setTool}
+            color={color}
+            bg={bg}
+            onColor={setColor}
+            width={width}
+            onWidth={setWidth}
+            canUndo={historyRef.current.undo.length > 0}
+            canRedo={historyRef.current.redo.length > 0}
+            onUndo={undo}
+            onRedo={redo}
+            selected={chosen.size}
+            onRemoveSelected={removeSelected}
+            hasStrokes={strokes.length > 0}
+            live={live}
+            onClear={clearAll}
+            zoom={view ? view.zoom : null}
+            onZoom={(step) => canvasRef.current?.zoomBy(step)}
+            onFit={() => canvasRef.current?.fit()}
+            locked={locked}
+            menu={menu}
+            onMenu={setMenu}
+            layers={layers}
             activeLayerId={engine.state.activeLayerId}
-            onSelectLayer={engine.setActiveLayer}
-            onToggleVisibility={engine.toggleLayerVisibility}
-            onAddLayer={engine.addLayer}
-            onRemoveLayer={engine.removeLayer}
-            onRenameLayer={engine.renameLayer}
-            onMoveUp={engine.moveLayerUp}
-            onMoveDown={engine.moveLayerDown}
+            strokeCount={strokeCount}
+            onLayerSelect={engine.setActiveLayer}
+            onLayerToggle={engine.toggleLayerVisibility}
+            onLayerAdd={engine.addLayer}
+            onLayerRemove={removeLayer}
+            onLayerRename={engine.renameLayer}
+            onLayerUp={engine.moveLayerUp}
+            onLayerDown={engine.moveLayerDown}
           />
+          <div className="office-wb-canvas">
+            {live ? (
+              <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY}>
+                <RoomProvider
+                  id={officeWhiteboardRoomId(number)}
+                  initialPresence={{ cursor: null, activeTool: 'brush', activeColor: '#FFFFFF', userName }}
+                  initialStorage={{
+                    strokes: new LiveMap(),
+                    layers: new LiveMap([['layer-1', new LiveObject({ id: 'layer-1', name: '레이어 1', visible: true, order: 0 })]]),
+                    layerOrder: new LiveList(['layer-1']),
+                    canvasWidth: 1920,
+                    canvasHeight: 1080,
+                  }}
+                >
+                  <ClientSideSuspense fallback={<p className="office-wb-wait">같이 그리는 화이트보드에 연결하는 중…</p>}>
+                    <LiveArea engine={engine} userId={userId} userName={userName} view={view} canvas={canvas} canvasRef={canvasRef} />
+                  </ClientSideSuspense>
+                </RoomProvider>
+              </LiveblocksProvider>
+            ) : (
+              <OfficeWhiteboardCanvas ref={canvasRef} {...canvas} readOnly={!ready} />
+            )}
+          </div>
         </div>
         {archive && (
           <aside className="office-wb-archive" aria-label="보관함">
@@ -320,8 +484,10 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   );
 }
 
-/** 같이 그리는 방 안의 그림판(기존 화이트보드의 공유 탭과 같은 조합이다). */
-function LiveArea({ engine, userId, userName }: { engine: WhiteboardEngine; userId: string; userName: string }) {
+/** 같이 그리는 방 안의 그림판(기존 화이트보드의 공유 탭과 같은 다리와 커서를 쓴다). */
+function LiveArea({ engine, userId, userName, view, canvas, canvasRef }: {
+  engine: WhiteboardEngine; userId: string; userName: string; view: OfficeWbView | null; canvas: OfficeWhiteboardCanvasProps; canvasRef: RefObject<OfficeWhiteboardCanvasHandle>;
+}) {
   const status = useStatus();
   const { updateCursor, clearCursor } = useCursorUpdater();
   const updateMyPresence = useUpdateMyPresence();
@@ -337,13 +503,12 @@ function LiveArea({ engine, userId, userName }: { engine: WhiteboardEngine; user
         </p>
       )}
       <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} />
-      <WhiteboardCanvas
-        engine={engine}
-        userId={userId}
-        userName={userName}
+      <OfficeWhiteboardCanvas
+        ref={canvasRef}
+        {...canvas}
         onCursorMove={updateCursor}
         onCursorLeave={clearCursor}
-        overlay={<CursorsOverlay zoom={engine.state.zoom} panX={engine.state.panX} panY={engine.state.panY} />}
+        overlay={view ? <CursorsOverlay zoom={view.zoom} panX={view.panX} panY={view.panY} /> : null}
       />
     </>
   );

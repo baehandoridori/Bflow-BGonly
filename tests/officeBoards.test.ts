@@ -74,7 +74,9 @@ test('the panel never writes the team\'s board from a run that cannot draw toget
   assert.match(panel, /const live = mode === 'live' && !!LIVEBLOCKS_PUBLIC_KEY;/);
   assert.match(panel, /const viewOnly = mode === 'live' && !live;/);
   assert.match(panel, /const loaded = !live && save !== 'loading' && save !== 'broken';\r?\n\s*const ready = loaded && !viewOnly;/);
-  assert.match(panel, /<WhiteboardCanvas engine=\{engine\} userId=\{userId\} userName=\{userName\} readOnly=\{!ready\} \/>/);
+  assert.match(panel, /<OfficeWhiteboardCanvas ref=\{canvasRef\} \{\.\.\.canvas\} readOnly=\{!ready\} \/>/);
+  // the tools are locked the same way (nothing can be committed before the file was read)
+  assert.match(panel, /const locked = live \? false : !ready;/);
   // the timed save waits for 'ready'; the save on closing only happens when something was changed after the read
   assert.match(panel, /useEffect\(\(\) => \{\r?\n\s*if \(!ready\) return undefined;/);
   assert.match(panel, /\} else if \(dirtyRef\.current && saveRef\.current !== 'loading' && saveRef\.current !== 'broken'\) \{/);
