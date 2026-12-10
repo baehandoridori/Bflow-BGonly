@@ -326,3 +326,48 @@ test('time that passed while nobody was counting is made up in one go: the lefto
   assert.equal(aired.airAt(ME.x, ME.z).air, 0);
   for (const bad of [0, -5, Number.NaN]) { settled.settle(bad); assert.ok(settled.airAt(ME.x, ME.z).air > 0); }
 });
+
+test('one room in two pieces (a strip of floor erased): each piece has its own air and answers only to its own window', () => {
+  // room 'a' is two islands of 5×5 with a gap of bare ground between them; each island has a window on the north wall
+  const items = [win('west', 'N', 0, 1, 3), win('east', 'N', 0, 8, 10)];
+  const rooms = [room('a', [[0, 0, 5, 5], [7, 0, 5, 5]])];
+  const foul = () => {
+    const gas = gasOf(rooms, items);
+    for (let n = 0; n < 6; n++) { gas.fart(officeFart({ x: 9.5, z: 3, dir: 'U' }, '#b5d568')); run(gas, OFFICE_FART_COOLDOWN); }
+    return gas;
+  };
+  const gas = foul();
+  // the cloud stays on its own island, and so does the air: the other piece of the same room is clean
+  assert.ok(gas.airAt(9.5, 3).level >= 2);
+  assert.deepEqual([gas.airAt(2.5, 3).air, gas.densityAt(2.5, 3)], [0, 0]);
+  assert.ok(Math.abs(gas.airOfRoom(0) - gas.airAt(9.5, 3).air / 2) < 1e-9, 'the room as a whole: the two pieces averaged by size');
+  assert.ok(Math.abs(gas.total() - gas.roomTotal(0)) < 1e-6);
+  // let it thin out until only the number is left
+  for (let i = 0; i < steps(600) && gas.live; i++) gas.step();
+  assert.equal(gas.live, false);
+  const left = gas.airAt(9.5, 3).air;
+  assert.ok(left > 0.005);
+  assert.equal(gas.airAt(2.5, 3).air, 0);
+  // the window on the other island does nothing for this one — and is not reported as airing here
+  gas.setVentOpen('west', true);
+  assert.deepEqual([gas.airAt(9.5, 3).venting, gas.airAt(2.5, 3).venting], [false, true]);
+  gas.settle(10);
+  assert.ok(Math.abs(gas.airAt(9.5, 3).air - left * Math.exp(-10 / 165)) < 1e-9, 'only the slow fade');
+  // its own window clears it
+  gas.setVentOpen('east', true);
+  assert.equal(gas.airAt(9.5, 3).venting, true);
+  gas.settle(10);
+  assert.ok(gas.airAt(9.5, 3).air < left * 0.01, 'nearly all of it in ten seconds');
+  gas.settle(10);
+  assert.equal(gas.airAt(9.5, 3).air, 0);
+  // the same while the cloud is still there: the far window leaves this island's cloud alone
+  const far = foul(), near = foul(), shut = foul();
+  far.setVentOpen('west', true); near.setVentOpen('east', true);
+  for (const each of [far, near, shut]) run(each, 6);
+  assert.ok(Math.abs(far.airAt(9.5, 3).air - shut.airAt(9.5, 3).air) < 1e-9);
+  assert.ok(near.airAt(9.5, 3).air < shut.airAt(9.5, 3).air * 0.6);
+  // rebuilt (decorating): both pieces of the room carry on from the room's air
+  const again = new OfficeGas(buildOfficeGrid(layout(rooms, items)), items, shut);
+  assert.ok(Math.abs(again.airAt(9.5, 3).air - shut.airOfRoom(0)) < 1e-9);
+  assert.ok(Math.abs(again.airAt(2.5, 3).air - shut.airOfRoom(0)) < 1e-9);
+});

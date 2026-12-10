@@ -119,7 +119,7 @@ export interface OfficeGasVent {
 
 /** 한 자리의 공기. */
 export interface OfficeAir {
-  /** 그 방의 평균 농도(바탕 농도 포함). */
+  /** 그 방의 평균 농도(바탕 농도 포함). 한 방의 바닥이 끊겨 있으면 내가 선 쪽 조각의 것이다. */
   air: number;
   level: OfficeAirLevel;
   /** 숨 못 쉼을 100 으로 본 정도(0~100, 정수). */
@@ -190,12 +190,18 @@ export class OfficeGas {
   private count = 0;
   private readonly bundles: Bundle[] = [];
   private readonly roomIds: string[];
-  private readonly roomCells: Int32Array;
-  private readonly roomComp: Int16Array;
-  /** 방마다: 격자에 있는 가스의 평균, 격자 계산을 멈춘 뒤에 남은 바탕 농도. */
+  /**
+   * 조각: 한 방 안에서 공기가 통하는 범위(방 × 묶음). 방은 보통 조각 하나지만, 바닥을 지워 방이 둘로 끊기면 조각도 둘이다 —
+   * 끊긴 쪽마다 공기와 환기를 따로 센다. zone 은 가스 칸마다의 조각 번호(바닥이 아니면 -1).
+   */
+  private readonly zone: Int16Array;
+  private readonly zoneRoom: number[] = [];
+  private readonly zoneComp: number[] = [];
+  private readonly zoneCells: Int32Array;
+  /** 조각마다: 격자에 있는 가스의 평균, 격자 계산을 멈춘 뒤에 남은 바탕 농도. */
   private readonly mean: Float64Array;
   private readonly bg: Float64Array;
-  private readonly roomSum: Float64Array;
+  private readonly zoneSum: Float64Array;
   private readonly bundleA: Float64Array;
   private readonly bundleB: Float64Array;
   private readonly keep: Float64Array;
@@ -219,6 +225,7 @@ export class OfficeGas {
     this.cells = new Int32Array(n);
     this.room = new Int16Array(n).fill(-1);
     this.comp = new Int16Array(n).fill(-1);
+    this.zone = new Int16Array(n).fill(-1);
     this.nW = new Int32Array(n); this.nE = new Int32Array(n); this.nN = new Int32Array(n); this.nS = new Int32Array(n);
 
     // 1) 문으로 이어진 방들을 한 묶음으로 묶는다(큰 칸 단위로 번져 가며 센다).
@@ -239,12 +246,20 @@ export class OfficeGas {
       this.bundles.push({ cells: size * R * R, live: false, emits: 0, vents: 0, open: 0 });
     }
 
-    // 2) 가스 칸마다 방·묶음·이웃 칸. 큰 칸 안쪽의 이웃은 늘 이어져 있고, 큰 칸의 경계를 넘는 이웃은 걷는 규칙을 따른다.
-    const rooms = grid.rooms.length;
+    // 2) 가스 칸마다 방·묶음·조각·이웃 칸. 큰 칸 안쪽의 이웃은 늘 이어져 있고, 큰 칸의 경계를 넘는 이웃은 걷는 규칙을 따른다.
     this.roomIds = grid.rooms.map((room) => room.id);
-    this.roomCells = new Int32Array(rooms);
-    this.roomComp = new Int16Array(rooms).fill(-1);
-    this.mean = new Float64Array(rooms); this.bg = new Float64Array(rooms); this.roomSum = new Float64Array(rooms);
+    const cellZone = new Int16Array(w * d).fill(-1), zoneOf = new Map<number, number>();
+    for (let c = 0; c < w * d; c++) {
+      const room = grid.cells[c];
+      if (room < 0) continue;
+      const key = room * this.bundles.length + cellBundle[c];
+      let zone = zoneOf.get(key);
+      if (zone === undefined) { zone = this.zoneRoom.length; zoneOf.set(key, zone); this.zoneRoom.push(room); this.zoneComp.push(cellBundle[c]); }
+      cellZone[c] = zone;
+    }
+    const zones = this.zoneRoom.length;
+    this.zoneCells = new Int32Array(zones);
+    this.mean = new Float64Array(zones); this.bg = new Float64Array(zones); this.zoneSum = new Float64Array(zones);
     this.bundleA = new Float64Array(this.bundles.length); this.bundleB = new Float64Array(this.bundles.length); this.keep = new Float64Array(this.bundles.length);
     for (let j = 0, k = 0; j < nz; j++) {
       const z = (j / R) | 0;
@@ -252,9 +267,8 @@ export class OfficeGas {
         const c = z * w + ((i / R) | 0), room = grid.cells[c];
         this.nW[k] = k; this.nE[k] = k; this.nN[k] = k; this.nS[k] = k;
         if (room < 0) continue;
-        this.room[k] = room; this.comp[k] = cellBundle[c];
-        this.roomCells[room] += 1;
-        if (this.roomComp[room] < 0) this.roomComp[room] = cellBundle[c];
+        this.room[k] = room; this.comp[k] = cellBundle[c]; this.zone[k] = cellZone[c];
+        this.zoneCells[cellZone[c]] += 1;
       }
     }
     for (let j = 0, k = 0; j < nz; j++) {
@@ -294,7 +308,7 @@ export class OfficeGas {
     this.applyVents();
     if (before) {
       this.reduce = before.reduce;
-      this.roomIds.forEach((id, room) => { this.bg[room] = before.airOfRoomId(id); });
+      for (let zone = 0; zone < zones; zone++) this.bg[zone] = before.airOfRoomId(this.roomIds[this.zoneRoom[zone]]);
     }
   }
 
@@ -399,12 +413,13 @@ export class OfficeGas {
    */
   settle(seconds: number): void {
     if (!(seconds > 0)) return;
-    for (let room = 0; room < this.bg.length; room++) {
-      if (this.bg[room] <= 0) continue;
-      const bundle = this.bundles[this.roomComp[room]];
-      this.bg[room] *= Math.exp(-seconds / OFFICE_GAS_FADE_SECONDS - seconds * OFFICE_VENT_FLOW * bundle.open / bundle.cells);
+    for (let zone = 0; zone < this.bg.length; zone++) {
+      if (this.bg[zone] <= 0) continue;
+      // 그 조각과 공기가 통하는 묶음에 열린 곳이 있어야 빨리 빠진다(같은 방이라도 끊긴 건너편의 창문은 소용없다).
+      const bundle = this.bundles[this.zoneComp[zone]];
+      this.bg[zone] *= Math.exp(-seconds / OFFICE_GAS_FADE_SECONDS - seconds * OFFICE_VENT_FLOW * bundle.open / bundle.cells);
       // 격자가 도는 동안에는 옅은 칸에서 넘어온 양이 조금씩 쌓이는 중이라 버리지 않는다.
-      if (this.bg[room] < BG_FLOOR && !bundle.live) this.bg[room] = 0;
+      if (this.bg[zone] < BG_FLOOR && !bundle.live) this.bg[zone] = 0;
     }
   }
 
@@ -485,18 +500,18 @@ export class OfficeGas {
       }
     }
 
-    // 5) 방마다의 합과 화면에 쓸 그림.
-    const pixels = this.pixels, room = this.room, roomSum = this.roomSum, peak = before;
-    roomSum.fill(0); peak.fill(0);
+    // 5) 조각마다의 합과 화면에 쓸 그림.
+    const pixels = this.pixels, zone = this.zone, zoneSum = this.zoneSum, zoneCells = this.zoneCells, peak = before;
+    zoneSum.fill(0); peak.fill(0);
     for (let n = 0; n < count; n++) {
       const k = cells[n], amount = a[k], o = k * 4;
       if (amount < DUST) {
         // 너무 옅어 그리지 않는 칸은 비우되, 그 양은 버리지 않고 방의 바탕 농도로 넘긴다(공기 단계에는 계속 잡힌다).
-        if (amount > 0) this.bg[room[k]] += amount / this.roomCells[room[k]];
+        if (amount > 0) this.bg[zone[k]] += amount / zoneCells[zone[k]];
         a[k] = 0; r[k] = 0; g[k] = 0; b[k] = 0; pixels[o] = 0; pixels[o + 1] = 0; pixels[o + 2] = 0; pixels[o + 3] = 0;
         continue;
       }
-      roomSum[room[k]] += amount;
+      zoneSum[zone[k]] += amount;
       if (amount > peak[comp[k]]) peak[comp[k]] = amount;
       // 옅은 쪽을 더 잘게 나누려고 제곱근으로 담는다.
       const shade = Math.sqrt(amount > 1 ? 1 : amount), scale = shade * 255 / amount;
@@ -513,14 +528,14 @@ export class OfficeGas {
       for (let n = 0; n < count; n++) {
         const k = cells[n];
         if (bundles[comp[k]].live) continue;
-        if (a[k] > 0) { this.bg[room[k]] += a[k] / this.roomCells[room[k]]; roomSum[room[k]] -= a[k]; }
+        if (a[k] > 0) { this.bg[zone[k]] += a[k] / zoneCells[zone[k]]; zoneSum[zone[k]] -= a[k]; }
         a[k] = 0; r[k] = 0; g[k] = 0; b[k] = 0; u[k] = 0; v[k] = 0;
         const o = k * 4;
         pixels[o] = 0; pixels[o + 1] = 0; pixels[o + 2] = 0; pixels[o + 3] = 0;
       }
       this.relist();
     }
-    for (let i = 0; i < roomSum.length; i++) this.mean[i] = this.roomCells[i] > 0 ? Math.max(0, roomSum[i]) / this.roomCells[i] : 0;
+    for (let i = 0; i < zoneSum.length; i++) this.mean[i] = zoneCells[i] > 0 ? Math.max(0, zoneSum[i]) / zoneCells[i] : 0;
     this.rev += 1;
   }
 
@@ -568,9 +583,16 @@ export class OfficeGas {
     }
   }
 
-  /** 방(번호)의 공기: 격자에 있는 가스의 평균 + 바탕 농도. */
+  /** 방(번호)의 공기: 격자에 있는 가스의 평균 + 바탕 농도. 방이 끊겨 조각이 여럿이면 넓이로 고르게 본 값이다. */
   airOfRoom(room: number): number {
-    return room >= 0 && room < this.mean.length ? this.mean[room] + this.bg[room] : 0;
+    const cells = this.roomCellsOf(room);
+    return cells > 0 ? this.roomTotal(room) / cells : 0;
+  }
+
+  private roomCellsOf(room: number): number {
+    let cells = 0;
+    for (let zone = 0; zone < this.zoneRoom.length; zone++) if (this.zoneRoom[zone] === room) cells += this.zoneCells[zone];
+    return cells;
   }
 
   airOfRoomId(id: string): number {
@@ -581,7 +603,7 @@ export class OfficeGas {
   airAt(x: number, z: number): OfficeAir {
     const k = this.cellAt(x, z);
     if (k < 0) return CLEAN_AIR;
-    const room = this.room[k], air = this.airOfRoom(room);
+    const zone = this.zone[k], air = this.mean[zone] + this.bg[zone];
     return {
       air, level: officeAirLevel(air), pct: Math.round(Math.min(100, air / OFFICE_AIR_AT[2] * 100)),
       venting: this.bundles[this.comp[k]].open > 0, ventable: this.bundles[this.comp[k]].vents > 0,
@@ -597,14 +619,16 @@ export class OfficeGas {
 
   /** 방(번호)에 있는 가스의 양(바탕 농도로 넘긴 것 포함). */
   roomTotal(room: number): number {
-    return room >= 0 && room < this.mean.length ? this.airOfRoom(room) * this.roomCells[room] : 0;
+    let sum = 0;
+    for (let zone = 0; zone < this.zoneRoom.length; zone++) if (this.zoneRoom[zone] === room) sum += (this.mean[zone] + this.bg[zone]) * this.zoneCells[zone];
+    return sum;
   }
 
   /** 사무실 전체에 있는 가스의 양(바탕 농도로 넘긴 것 포함, 아직 뿜지 않은 것은 빼고). */
   total(): number {
     let sum = 0;
     for (let n = 0; n < this.count; n++) sum += this.a[this.cells[n]];
-    for (let room = 0; room < this.bg.length; room++) sum += this.bg[room] * this.roomCells[room];
+    for (let zone = 0; zone < this.bg.length; zone++) sum += this.bg[zone] * this.zoneCells[zone];
     return sum;
   }
 }
