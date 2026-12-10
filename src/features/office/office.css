@@ -1,0 +1,287 @@
+/* 사무실 화면. 본문 영역을 가장자리까지 채운다. 색은 Bflow 토큰만 쓴다(도트 세계의 색은 그림이라 따로다). */
+.office-view { position:absolute; inset:0; overflow:hidden; display:flex; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+/* 무대가 놓이는 자리. 꾸미기 패널이 열리면 그만큼 좁아진다(무대는 크기 변화를 스스로 따라간다). */
+.office-main { position:relative; flex:1 1 auto; min-width:0; }
+.office-stage { position:absolute; inset:0; outline:0; background:rgb(var(--color-bg-primary)); }
+.office-stage:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
+/* 도트는 화면의 실제 점에 정수 배로 맞춰 그린다. 어긋나는 배율에서도 번지지 않게 한다. */
+.office-canvas { display:block; width:100%; height:100%; outline:0; touch-action:none; user-select:none; cursor:default; image-rendering:pixelated; }
+
+.office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
+.office-chip { top:12px; left:12px; }
+/* F 로 할 수 있는 일 한 줄. 할 일이 없으면 자리를 차지하지 않는다. */
+.office-prompt { position:absolute; left:12px; bottom:44px; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-accent)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
+.office-prompt:empty { display:none; }
+/* 안내는 왼쪽 아래에 둔다 — 가운데 아래는 앱의 알림(토스트)이 뜨는 자리다. */
+.office-hint { left:12px; bottom:12px; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-primary)); }
+
+.office-problem { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); display:flex; flex-direction:column; align-items:center; gap:12px;
+  max-width:min(420px, calc(100% - 32px)); padding:20px 24px; border:1px solid rgb(var(--color-bg-border)); border-radius:12px;
+  background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:14px; line-height:1.6; text-align:center; }
+.office-problem p { margin:0; }
+.office-problem button { padding:6px 14px; border:1px solid rgb(var(--color-accent)); border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px; cursor:pointer; }
+.office-problem button:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+
+/* ── 꾸미기 ── 단추와 패널. 색 견본 단추의 바탕색만 가구·방의 색 그대로이고(인라인), 나머지는 토큰이다. */
+.office-actions { position:absolute; top:12px; right:12px; display:flex; gap:8px; }
+.office-actions:empty { display:none; }
+.office-deco-toggle, .office-char-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
+.office-deco-toggle[aria-pressed="true"], .office-char-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+
+.office-deco { flex:0 0 300px; width:300px; box-sizing:border-box; overflow-y:auto; display:flex; flex-direction:column; gap:16px; padding:14px 12px;
+  border-left:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.5; }
+.office-deco h2 { margin:0 0 8px; font-size:12px; font-weight:600; color:rgb(var(--color-text-secondary)); }
+.office-deco p { margin:8px 0 0; }
+.office-deco-help { color:rgb(var(--color-text-secondary)); }
+.office-deco-note { padding:6px 8px; border:1px solid rgb(var(--color-length-down)); border-radius:8px; color:rgb(var(--color-text-primary)); }
+.office-deco-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
+.office-deco-item { display:flex; flex-direction:column; align-items:flex-start; gap:1px; min-width:0; padding:6px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-deco-item b { font-weight:600; }
+.office-deco-tools { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.office-deco-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.office-deco-list b { font-weight:600; }
+.office-deco-item span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-deco-item[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-deco-box { display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-deco-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.office-deco-btn { padding:5px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; cursor:pointer; }
+.office-deco-btn:disabled, .office-deco-btn[aria-disabled="true"] { opacity:0.45; cursor:default; }
+.office-deco-btn[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-deco-btn--main { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-deco-colors { display:grid; grid-template-columns:28px minmax(0, 1fr) auto; align-items:center; gap:6px; margin-top:6px; }
+.office-deco-colors .office-deco-row { flex-wrap:nowrap; gap:4px; }
+.office-deco-colors > span { color:rgb(var(--color-text-secondary)); }
+.office-deco-sw { width:20px; height:20px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer; }
+.office-deco-sw[aria-pressed="true"] { outline:2px solid rgb(var(--color-text-primary)); outline-offset:1px; }
+.office-deco-pick { width:28px; height:24px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); cursor:pointer; }
+.office-deco-select { width:100%; padding:4px 6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; }
+.office-deco-keys { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:4px 10px; margin:0; }
+.office-deco-keys dt { color:rgb(var(--color-text-secondary)); }
+.office-deco-keys dd { margin:0; }
+.office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
+.office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
+.office-px-board:focus-visible, .office-px-sv:focus-visible, .office-px-hue:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+
+/* ── 도트 편집기 ── 내 캐릭터 패널과 꾸미기의 '직접 그린 그림'이 같이 쓴다. 조절판은 토큰만, 색 견본·색 판·색상 띠의 바탕만 그 색 그대로다(인라인). */
+.office-deco--wide { flex-basis:380px; width:380px; }
+.office-px-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+.office-px-head h2 { margin:0; }
+.office-px { display:flex; flex-direction:column; gap:8px; outline:0; }
+.office-px p { margin:0; }
+.office-px-tools { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px; }
+.office-px-poses { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:4px; }
+.office-px-tool { display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0; padding:5px 2px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.3; white-space:nowrap; cursor:pointer; }
+.office-px-poses .office-px-tool { flex-direction:row; justify-content:center; }
+.office-px-tool[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-px-label { color:rgb(var(--color-text-secondary)); }
+.office-px-count { margin-left:4px; font-weight:400; }
+.office-px-size { display:grid; place-items:center; width:26px; height:26px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); cursor:pointer; }
+.office-px-size i { display:block; background:currentColor; }
+.office-px-size[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+/* 그림판: 빈 점은 바둑판 무늬로, 점 사이에는 옅은 줄. 점 하나의 크기(--office-px-cell)는 화면 점의 정수 배다. */
+.office-px-stage { display:flex; align-items:flex-start; justify-content:center; gap:6px; }
+.office-px-frame { flex:none; display:flex; justify-content:center; padding:4px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-px-board { position:relative; flex:none; overflow:hidden; outline:0; cursor:crosshair; touch-action:none; user-select:none; background-color:rgb(var(--color-bg-card));
+  background-image:linear-gradient(45deg, rgb(var(--color-bg-border) / 0.55) 25%, transparent 25%, transparent 75%, rgb(var(--color-bg-border) / 0.55) 75%),
+    linear-gradient(45deg, rgb(var(--color-bg-border) / 0.55) 25%, transparent 25%, transparent 75%, rgb(var(--color-bg-border) / 0.55) 75%);
+  background-size:calc(var(--office-px-cell) * 2) calc(var(--office-px-cell) * 2); background-position:0 0, var(--office-px-cell) var(--office-px-cell); }
+.office-px-layer { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; pointer-events:none; }
+.office-px-grid { position:absolute; inset:0; pointer-events:none; background-size:var(--office-px-cell) var(--office-px-cell);
+  background-image:linear-gradient(to right, rgb(var(--color-text-secondary) / 0.16) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--color-text-secondary) / 0.16) 1px, transparent 1px); }
+.office-px-axis { position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgb(var(--color-accent) / 0.85); pointer-events:none; }
+.office-px-sel { position:absolute; box-sizing:border-box; border:1px dashed rgb(var(--color-text-primary)); outline:1px dashed rgb(var(--color-bg-primary)); outline-offset:-2px; pointer-events:none; }
+.office-px-check { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
+.office-px-check input { margin:0; accent-color:rgb(var(--color-accent)); }
+.office-px-range { flex:1 1 80px; min-width:0; accent-color:rgb(var(--color-accent)); }
+.office-px-say { min-height:18px; color:rgb(var(--color-text-secondary)); }
+.office-px-color { display:flex; flex-direction:column; gap:6px; }
+.office-px-sv { position:relative; height:92px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:crosshair; touch-action:none; }
+.office-px-hue { position:relative; height:14px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:ew-resize; touch-action:none; }
+.office-px-knob { position:absolute; width:10px; height:10px; margin:-6px 0 0 -6px; border:2px solid rgb(var(--color-text-primary)); border-radius:50%;
+  box-shadow:0 0 0 1px rgb(var(--color-bg-primary)); pointer-events:none; }
+.office-px-hue .office-px-knob { top:50%; }
+.office-px-now { display:flex; align-items:center; gap:6px; }
+.office-px-chip { width:32px; height:22px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; }
+.office-px-hex { width:84px; padding:3px 6px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font:inherit; }
+.office-px-pal { flex:none; display:grid; grid-auto-flow:column; grid-template-rows:repeat(12, 16px); grid-auto-columns:16px; gap:4px; padding-top:5px; }
+.office-px-pal .office-deco-sw { width:16px; height:16px; border-radius:4px; }
+.office-px-done { justify-content:flex-end; margin-top:8px; }
+.office-px-walks { display:flex; justify-content:center; gap:8px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-px-walk { display:block; image-rendering:pixelated; }
+/* 직접 그린 그림의 목록 */
+.office-art-list { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; margin:0 0 8px; padding:0; list-style:none; }
+.office-art-card { display:flex; flex-direction:column; gap:4px; min-width:0; padding:6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-art-thumb { display:grid; place-items:center; height:72px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-card)); cursor:pointer; }
+.office-art-thumb canvas { display:block; image-rendering:pixelated; }
+.office-art-thumb[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-art-name { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
+.office-art-card .office-deco-note { margin:0; }
+
+/* ── 보드와 내 자리 ── 사무실 위에 뜨는 패널. 색은 토큰만(일정의 색 띠, 공지 게시판의 판과 종이만 그 색 그대로다 — 인라인). */
+/* 바로 열기 단추(숫자키 1~4). 오른쪽 아래 — 가운데 아래는 앱의 알림 자리, 왼쪽 아래는 안내 글이다. */
+.office-quick { position:absolute; right:12px; bottom:12px; display:flex; gap:6px; }
+.office-quick-btn { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; cursor:pointer; }
+.office-quick-btn:hover { border-color:rgb(var(--color-accent)); }
+.office-view kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
+.office-deco-btn--main kbd { border-color:rgb(var(--color-on-accent) / 0.5); background:transparent; color:rgb(var(--color-on-accent)); }
+
+/* 덮개와 패널. 패널은 투명도로만 나타나고, '보드에서 커지는' 움직임은 내용을 담지 않은 테두리(.office-grow)가 한다. */
+.office-over { position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:20px;
+  background:rgb(var(--color-overlay) / var(--overlay-alpha)); }
+.office-grow { position:absolute; left:0; top:0; width:0; height:0; box-sizing:border-box; border:2px solid rgb(var(--color-accent)); border-radius:12px;
+  background:rgb(var(--color-bg-card) / 0.5); opacity:0; transform-origin:0 0; pointer-events:none; z-index:1; }
+.office-grow.is-on { animation:office-grow var(--motion-slow) var(--ease-out) both; }
+@keyframes office-grow {
+  from { opacity:1; transform:translate(var(--office-grow-x), var(--office-grow-y)) scale(var(--office-grow-sx), var(--office-grow-sy)); }
+  70% { opacity:1; }
+  to { opacity:0; transform:none; }
+}
+@keyframes office-appear { from { opacity:0; } 45% { opacity:0; } to { opacity:1; } }
+.office-panel { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; max-width:100%; max-height:100%; outline:0;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:12px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary));
+  box-shadow:0 18px 48px rgb(var(--color-shadow) / var(--shadow-alpha)); overflow:hidden; animation:office-appear var(--motion-slow) var(--ease-out) both; }
+.office-panel--wide { width:min(1400px, 100%); height:100%; }
+.office-panel--mid { width:min(980px, 100%); }
+.office-panel--small { width:min(440px, 100%); }
+.office-panel-head { flex:none; display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid rgb(var(--color-bg-border)); }
+.office-panel-head h2 { flex:none; margin:0; font-size:14px; font-weight:600; }
+.office-panel-status { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-panel-actions { flex:none; display:flex; align-items:center; gap:6px; }
+.office-panel-actions:empty { display:none; }
+.office-panel-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:auto; }
+.office-panel button:focus-visible, .office-quick-btn:focus-visible, .office-desk button:focus-visible, .office-desk-head input:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-board-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:36px 28px; color:rgb(var(--color-text-secondary)); font-size:13px; line-height:1.6; text-align:center; }
+.office-board-empty p { margin:0; }
+.office-board-big { color:rgb(var(--color-text-primary)); font-size:20px; font-weight:600; }
+
+/* 화이트보드 패널: 그림판(기존 화이트보드의 부품)과, 열었을 때만 보이는 보관함. */
+.office-wb { flex:1 1 auto; min-height:0; display:flex; }
+.office-wb-canvas { position:relative; flex:1 1 auto; min-width:0; min-height:0; overflow:hidden; }
+.office-wb-wait, .office-wb-banner { margin:0; color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-wb-wait { position:absolute; inset:0; display:grid; place-items:center; }
+.office-wb-banner { position:absolute; top:0; left:0; right:0; z-index:40; padding:6px 10px; background:rgb(var(--color-bg-card) / 0.92); border-bottom:1px solid rgb(var(--color-length-down)); color:rgb(var(--color-text-primary)); text-align:center; }
+.office-wb-shot { position:relative; display:inline-flex; }
+.office-wb-menu { position:absolute; top:calc(100% + 6px); right:0; z-index:60; display:flex; gap:6px; padding:6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card)); box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha)); white-space:nowrap; }
+.office-wb-archive { flex:0 0 240px; width:240px; box-sizing:border-box; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:12px;
+  border-left:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); font-size:12px; line-height:1.5; }
+.office-wb-archive h3 { margin:0; font-size:12px; font-weight:600; }
+.office-wb-archive h3 span { margin-left:6px; color:rgb(var(--color-text-secondary)); font-weight:400; }
+.office-wb-archive p { margin:0; }
+.office-wb-picked { display:flex; flex-direction:column; gap:6px; }
+.office-wb-picked img { display:block; width:100%; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; }
+.office-wb-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.office-wb-list .office-deco-item { width:100%; }
+
+/* 일정표 패널: 이번 달(읽기 전용). */
+.office-cal { padding:12px 14px 14px; }
+.office-cal-grid { width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px; }
+.office-cal-cap { caption-side:top; padding:0 0 8px; color:rgb(var(--color-text-secondary)); text-align:left; }
+.office-cal-grid th { padding:4px 6px; color:rgb(var(--color-text-secondary)); font-weight:600; text-align:left; }
+.office-cal-grid td { height:84px; padding:4px 6px; border:1px solid rgb(var(--color-bg-border)); vertical-align:top; overflow:hidden; }
+.office-cal-grid td.is-out { opacity:0.45; }
+.office-cal-grid td.is-today { background:rgb(var(--color-accent) / 0.14); box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
+.office-cal-grid .is-sun { color:rgb(var(--color-length-down)); }
+.office-cal-day { font-weight:600; }
+.office-cal-list { display:flex; flex-direction:column; gap:2px; margin:3px 0 0; padding:0; list-style:none; }
+.office-cal-list li { display:flex; align-items:center; gap:4px; min-width:0; font-size:11px; line-height:1.35; }
+.office-cal-list li span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.office-cal-list i { flex:none; width:4px; height:12px; border-radius:2px; }
+.office-cal-more { color:rgb(var(--color-text-secondary)); }
+
+/* 내 자리 화면: 기존 대시보드를 감싼 틀. 대시보드 안에 화면에 고정된 배경 그림이 있어 이 틀에는 transform 을 걸지 않는다. */
+.office-desk-wrap { position:absolute; inset:0; z-index:20; }
+.office-desk { position:absolute; inset:0; display:flex; flex-direction:column; outline:0; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary));
+  animation:office-appear var(--motion-slow) var(--ease-out) both; }
+.office-desk-head { flex:none; display:flex; align-items:center; gap:12px; padding:8px 16px; border-bottom:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); font-size:12px; }
+.office-desk-head h2 { flex:1 1 auto; margin:0; font-size:13px; font-weight:600; color:rgb(var(--color-text-secondary)); }
+.office-desk-body { position:relative; flex:1 1 auto; min-height:0; padding:16px; overflow:hidden; }
+.office-desk-wait { margin:0; padding:24px; color:rgb(var(--color-text-secondary)); font-size:13px; text-align:center; }
+
+/* 공지 게시판 패널: 왼쪽이 코르크 판(메모지), 오른쪽이 한 장을 읽거나 쓰는 자리. 판과 종이의 색은 그림의 색이라 인라인으로 온다 — 여기는 토큰만. */
+.office-deco-btn--danger { border-color:rgb(var(--color-length-down)); color:rgb(var(--color-length-down)); }
+.office-notes-alert { color:rgb(var(--color-length-down)); }
+.office-notes { flex:1 1 auto; min-height:0; display:flex; }
+.office-notes-board { position:relative; flex:1 1 auto; min-width:0; height:clamp(320px, calc(100vh - 300px), 540px); margin:0; padding:0; list-style:none; overflow:hidden; }
+.office-notes-none { position:absolute; inset:0; width:fit-content; height:fit-content; max-width:320px; margin:auto; padding:10px 14px; border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.6; text-align:center; }
+.office-note { position:absolute; margin:0; border-radius:2px; box-shadow:0 2px 5px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-note.is-pinned { z-index:1; }
+.office-note.is-selected { z-index:2; outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-note.is-dragging { z-index:5; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-note-paper { position:relative; display:flex; flex-direction:column; align-items:stretch; gap:3px; width:100%; height:100%; box-sizing:border-box; margin:0; padding:11px 9px 6px; border:0; border-radius:2px;
+  background:transparent; color:inherit; font:inherit; font-size:12px; line-height:1.35; text-align:left; cursor:grab; overflow:hidden; touch-action:none; user-select:none; }
+.office-note.is-fixed .office-note-paper { cursor:pointer; }
+.office-note.is-dragging .office-note-paper { cursor:grabbing; }
+.office-note-title { flex:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700; }
+.office-note-text { flex:1 1 auto; min-height:0; overflow:hidden; font-size:11px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.office-note-by { flex:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px; text-align:right; opacity:0.72; }
+.office-note-pin { position:absolute; top:2px; left:50%; width:9px; height:9px; margin-left:-5px; border-radius:50%; background:rgb(var(--color-length-down)); box-shadow:0 1px 2px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-note-new { position:absolute; left:6px; bottom:5px; padding:0 5px; border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:10px; font-weight:700; line-height:1.5; }
+.office-notes-side { flex:0 0 264px; width:264px; box-sizing:border-box; display:flex; flex-direction:column; gap:8px; padding:12px; overflow-y:auto;
+  border-left:1px solid rgb(var(--color-bg-border)); font-size:12px; line-height:1.5; }
+.office-notes-side p { margin:0; }
+.office-notes-hint, .office-notes-meta { color:rgb(var(--color-text-secondary)); }
+.office-notes-meta { font-size:11px; }
+.office-notes-read, .office-notes-form { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.office-notes-sheet { padding:12px; border-radius:2px; box-shadow:0 2px 5px rgb(var(--color-shadow) / var(--shadow-alpha)); white-space:pre-wrap; overflow-wrap:anywhere; }
+.office-notes-sheet h3 { margin:0 0 6px; color:inherit; font-size:14px; font-weight:700; line-height:1.4; }
+.office-notes-acts { display:flex; flex-wrap:wrap; gap:6px; }
+.office-notes-confirm { display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid rgb(var(--color-length-down)); border-radius:8px; }
+.office-notes-field { display:flex; flex-direction:column; gap:3px; }
+.office-notes-field > span { display:flex; justify-content:space-between; color:rgb(var(--color-text-secondary)); }
+.office-notes-field small { font-size:11px; }
+.office-notes-field input, .office-notes-field textarea { width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font:inherit; font-size:12px; line-height:1.5; }
+.office-notes-field textarea { resize:vertical; min-height:96px; }
+.office-notes-field input:focus-visible, .office-notes-field textarea:focus-visible, .office-note-paper:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-notes-colors { display:flex; gap:8px; margin:0; padding:0; border:0; }
+.office-notes-colors legend { margin-bottom:4px; padding:0; color:rgb(var(--color-text-secondary)); }
+.office-notes-color { position:relative; display:block; width:26px; height:26px; }
+.office-notes-color input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.office-notes-color > span:first-of-type { display:block; width:100%; height:100%; box-sizing:border-box; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; }
+.office-notes-color input:checked + span { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-notes-color input:focus-visible + span { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-notes-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
+.office-notes-problem { min-height:1.5em; color:rgb(var(--color-length-down)); }
+
+/* ── 방구와 환기 ── 공기 표시는 위쪽 가운데(왼쪽 위는 '임시 그림', 오른쪽 위는 단추). 색은 토큰만: 단계가 오를수록 주의색 → 위험색.
+   단계는 글자(상쾌함 → 꿉꿉함 → 독함 → 숨 못 쉼)가 알리고, 막대와 테두리의 색은 거든다. */
+.office-air { position:absolute; top:12px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:8px; max-width:calc(100% - 300px); padding:4px 12px;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:999px; background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary));
+  font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; --office-air:rgb(var(--color-text-secondary)); }
+.office-air[data-level="1"] { --office-air:var(--status-adjust); }
+.office-air[data-level="2"] { --office-air:color-mix(in srgb, var(--status-adjust) 50%, rgb(var(--color-length-down))); }
+.office-air[data-level="3"] { --office-air:rgb(var(--color-length-down)); }
+.office-air:not([data-level="0"]) { border-color:var(--office-air); }
+.office-air > * { flex:none; }
+.office-air-name { color:rgb(var(--color-text-primary)); font-weight:600; }
+/* 너비를 flex-basis 가 아니라 width 로 준다: 앱의 엔진(Chromium 130)은 알약의 너비를 잴 때 flex-basis 를 세지 않아 뒤의 글이 밖으로 밀려났다. */
+.office-air-bar { width:64px; height:6px; overflow:hidden; border-radius:999px; background:rgb(var(--color-bg-border)); }
+.office-air-bar > i { display:block; width:100%; height:100%; border-radius:inherit; background:var(--office-air); transform-origin:left center; transition:transform var(--motion-base) var(--ease-out); }
+.office-air-vent { padding:0 8px; border-radius:999px; background:rgb(var(--color-accent) / 0.2); color:rgb(var(--color-text-primary)); }
+.office-air > .office-air-tip { flex:0 1 auto; min-width:0; color:rgb(var(--color-text-primary)); overflow:hidden; text-overflow:ellipsis; }
+/* 공기가 독해지면 화면에 끼는 누런 기운. 가장자리가 더 짙다. 얼마나 짙은지는 무대가 알려 준 값(인라인 opacity)이다. */
+.office-haze { position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity var(--motion-slow) linear;
+  background:radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--status-adjust) 30%, transparent), color-mix(in srgb, var(--status-adjust) 78%, transparent)); }
+/* 내 머리 위의 말풍선(뿡~, 콜록). 자리는 무대가 옮긴다. */
+.office-bubble { position:absolute; left:0; top:0; padding:2px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card) / 0.95);
+  color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; }
+.office-bubble[hidden] { display:none; }
+/* 방구 단추(G). 바로 열기 단추 바로 위. */
+.office-toot { position:absolute; right:12px; bottom:48px; }
+
+/* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
+@media (prefers-reduced-motion: reduce) {
+  .office-grow { display:none; }
+  .office-panel, .office-desk { animation:none; }
+  .office-haze, .office-air-bar > i { transition:none; }
+}

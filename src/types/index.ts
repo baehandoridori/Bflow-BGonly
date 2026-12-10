@@ -1068,6 +1068,26 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** The unsaved map edits this PC keeps for the signed-in account (v1.140.0): the main session names the account. */
   backgroundKeptList: () => Promise<Record<string, import('../shared/backgroundKeptEdits').KeptMapEdit>>;
   backgroundKeptPut: (mapId: string, entry: import('../shared/backgroundKeptEdits').KeptMapEdit | null) => Promise<void>;
+  /** 사무실 배치(1단계): 로그인한 계정의 이 PC 파일. 저장한 것이 없으면 null. 계정은 메인의 세션이 정한다. */
+  officeLayoutGet: () => Promise<import('../shared/officeLayout').OfficeSavedLayout | null>;
+  officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout) => Promise<void>;
+  officeArtGet: () => Promise<import('../shared/officeArt').OfficeSavedArt | null>;
+  officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt) => Promise<void>;
+  /** 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일(1번 = 기존 공유 화이트보드 파일). 저장한 것이 없으면 null. */
+  officeBoardRead: (board: number) => Promise<unknown | null>;
+  officeBoardWrite: (board: number, data: import('./whiteboard').WhiteboardData) => Promise<void>;
+  /** 보관함: '저장'을 누른 순간의 PNG. 목록은 최근 것부터. */
+  officeBoardSnapshotSave: (board: number, png: Uint8Array) => Promise<import('../shared/officeBoards').OfficeSnapshotInfo>;
+  officeBoardSnapshotList: () => Promise<import('../shared/officeBoards').OfficeSnapshotInfo[]>;
+  officeBoardSnapshotRead: (name: string) => Promise<Uint8Array>;
+  /** 사무실 공지 게시판의 메모지(서버의 office_notes). 줄의 모양은 src/shared/officeNotes.ts 한 벌(서버 to_jsonb 그대로). */
+  officeNotesList: () => Promise<import('../shared/officeNotes').OfficeNoteRow[]>;
+  officeNotesAdd: (id: string, draft: import('../shared/officeNotes').OfficeNoteDraft, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesUpdate: (id: string, expectedVersion: number, draft: import('../shared/officeNotes').OfficeNoteDraft) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesMove: (id: string, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesSetPinned: (id: string, pinned: boolean) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  officeNotesDelete: (id: string) => Promise<{ ok: boolean; deleted: boolean }>;
+  onOfficeNotesChanged: (callback: () => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;

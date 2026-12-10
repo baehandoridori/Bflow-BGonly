@@ -1,0 +1,460 @@
+/**
+ * 사무실 화면 — 도트 캐릭터로 걸어 다니는 2.5D 사무실(1단계).
+ * 아직 한솔 계정에만 보인다(featureFlag.ts 의 canAccessOffice). 그리기와 입력은 render/OfficeStage.ts 가 맡고,
+ * 배치와 꾸미기 상태는 domain/officeDecoStore.ts 가, 내 캐릭터 그림과 직접 그린 그림은 domain/officeArtStore.ts 가 쥔다.
+ * 이 파일은 저장해 둔 배치와 그림을 읽어 그것들을 세우고 치우는 일, 바뀐 것을 이 PC 에 저장하는 일, 안내 글과 단추만 한다.
+ *
+ * 꾸미기(가구 놓기·방 만들기·벽에 붙이기·방 색·직접 그린 그림)는 canEditOffice 를 거친다: 단추가 그 계정에만 보이고, store 도
+ * 그 값으로만 켜진다. 내 캐릭터 그리기는 사무실에 들어온 사람이면 누구나 한다(자기 캐릭터다). 두 패널은 한 번에 하나만 열린다.
+ *
+ * 보드와 내 자리: 무대가 '열어 달라'고 알리면(F · 보드 누르기 · 숫자키 · 아래 오른쪽의 단추) 여기서 패널을 띄운다 — 화이트보드는
+ * ui/OfficeWhiteboard.tsx, 공지 게시판은 ui/OfficeNoticeBoard.tsx, 일정표는 ui/OfficeBoardPanel.tsx, 내 자리 화면(기존 대시보드)은 ui/OfficeDeskFrame.tsx.
+ * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정, 공지 게시판의 메모지)도 여기서 읽어 무대에 넘긴다.
+ *
+ * 공지 게시판의 메모지는 서버에 있다(팀이 같이 본다). 사무실에 들어올 때 domain/officeNoticeBoard.ts 의 OfficeNoticeBoard 를 하나 세워
+ * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
+import { useMotionPref } from '@/hooks/useMotionPref';
+import { getEvents, loadBflowEvents } from '@/services/calendarService';
+import { loadPreferences, savePreferences } from '@/services/settingsService';
+import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
+import { officeNotesFreshCount, officeNotesLatest } from '@/shared/officeNotes';
+import { useAppStore } from '@/stores/useAppStore';
+import { useAuthStore } from '@/stores/useAuthStore';
+import { useCalendarStore } from '@/stores/useCalendarStore';
+import type { WhiteboardData } from '@/types/whiteboard';
+import { createUuid } from '@/utils/createUuid';
+import { OfficeArtStore } from './domain/officeArtStore';
+import type { OfficeArtLibrary } from './domain/officeArtStore';
+import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
+import type { OfficeMonth } from './domain/officeCalendar';
+import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
+import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
+import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
+import type { OfficeNoticeState } from './domain/officeNoticeBoard';
+import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
+import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
+import { OfficeStage } from './render/OfficeStage';
+import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
+import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
+import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
+import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
+import { OfficeCharPanel } from './ui/OfficeCharPanel';
+import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
+import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
+import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
+import './office.css';
+
+type OfficeProblem = 'none' | 'unsupported' | 'lost';
+/** 사무실 위에 열려 있는 것: 보드 패널이거나 내 자리 화면. from 은 그것이 화면에 보이던 자리(거기서부터 커진다). */
+type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null } | { type: 'desk'; from: OfficeScreenRect | null };
+
+const noStore = () => () => undefined;
+const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
+const noNotice = () => NOTICE_LOADING;
+const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기 · G 방구 · 창문은 눌러서 여닫기';
+const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
+/** 기존 화이트보드의 바탕색 기본값(WhiteboardCanvas 와 같다). */
+const WHITEBOARD_BG = '#1A1D27';
+/** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
+const BOARD_REREAD_MS = 60_000;
+const NOTICE_MS = 4000;
+/** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
+let calendarPrimedFor: string | null = null;
+
+export default function OfficeView() {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<OfficeStage | null>(null);
+  const { reduce } = useMotionPref();
+  const reduceRef = useRef(reduce);
+  reduceRef.current = reduce;
+  const currentUser = useAuthStore((state) => state.currentUser);
+  const userId = currentUser?.id ?? '';
+  const canEdit = canEditOffice(currentUser);
+  const [store, setStore] = useState<OfficeDecoStore | null>(null);
+  const [art, setArt] = useState<OfficeArtStore | null>(null);
+  const [note, setNote] = useState('');
+  const [artNote, setArtNote] = useState('');
+  const [charWanted, setCharWanted] = useState(false);
+  const [prompt, setPrompt] = useState('');
+  const [problem, setProblem] = useState<OfficeProblem>('none');
+  const [attempt, setAttempt] = useState(0);
+  const [open, setOpen] = useState<OfficeOpen | null>(null);
+  const [notice, setNotice] = useState('');
+  // 꾸미기 모드인지와, 방금 한 일을 알리는 한 줄(놓았어요, 여기에는 놓을 수 없어요…).
+  const edit = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().edit : null));
+  const editing = !!edit?.on;
+  // 내 캐릭터 패널은 꾸미는 동안에는 닫힌다(패널은 한 번에 하나).
+  const charOpen = charWanted && !editing && !!art && problem === 'none';
+  useEffect(() => { if (editing) setCharWanted(false); }, [editing]);
+
+  // 한 줄 알림(그 보드가 벽에 없어요 등). 잠시 뒤에 걷는 안내로 돌아간다.
+  const say = useCallback((text: string) => setNotice(text), []);
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = window.setTimeout(() => setNotice(''), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // 저장해 둔 배치와 그림을 먼저 읽는다(없거나 모양이 틀리면 코드에 든 처음 배치와 기본 캐릭터). 계정이 바뀌면 다시 읽는다.
+  useEffect(() => {
+    let alive = true;
+    setStore(null);
+    setArt(null);
+    setCharWanted(false);
+    setOpen(null);
+    const bridge = window.electronAPI;
+    void Promise.all([loadOfficeDeco(bridge), loadOfficeArt(bridge)]).then(([decoLoaded, artLoaded]) => {
+      if (!alive) return;
+      // 없는 그림으로 놓은 가구는 뺀다. 그림을 읽지 못한 날에는 감추기만 하고 배치 저장을 끈다.
+      const loaded = { ...officeDecoWithArt(decoLoaded, artLoaded), art: artLoaded };
+      setNote(loaded.note);
+      setArtNote(loaded.art.note);
+      // 바꿀 때마다 바로 저장한다(화면 먼저, 저장은 뒤따라). 실패하면 알리고, 다음에 바꿀 때 통째로 다시 저장한다.
+      const onCommit = loaded.writable
+        ? (deco: Parameters<typeof saveOfficeDeco>[1]) => {
+          saveOfficeDeco(bridge, deco).then(() => { if (alive) setNote(''); }, () => { if (alive) setNote(OFFICE_DECO_NOTES.saveFailed); });
+        }
+        : undefined;
+      // 그림도 한 획이 끝날 때마다 저장한다. 읽지 못한 파일은 덮어쓰지 않는다.
+      const onArtCommit = loaded.art.writable
+        ? (library: OfficeArtLibrary) => {
+          saveOfficeArt(bridge, library).then(() => { if (alive) setArtNote(''); }, () => { if (alive) setArtNote(OFFICE_ART_NOTES.saveFailed); });
+        }
+        : undefined;
+      setArt(new OfficeArtStore({ initial: loaded.art.library, writable: loaded.art.writable, onCommit: onArtCommit }));
+      setStore(new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit }));
+    });
+    return () => { alive = false; };
+  }, [userId, canEdit]);
+
+  // ── 이 PC 의 설정: 화이트보드 바탕색(기존 화이트보드의 설정 그대로)과 '사무실을 열면 내 자리 화면부터'. ──
+  const [whiteboardBg, setWhiteboardBg] = useState(WHITEBOARD_BG);
+  const [startAtDesk, setStartAtDesk] = useState(false);
+  const [prefsReady, setPrefsReady] = useState(false);
+  /** 공지 게시판을 마지막으로 열어 본 때의 가장 새 메모 시각(이 계정). 본 적이 없으면 null. */
+  const [notesSeen, setNotesSeen] = useState<string | null>(null);
+  /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
+  const prefsExisted = useRef(false);
+  const startedRef = useRef(false);
+  useEffect(() => {
+    let alive = true;
+    startedRef.current = false;
+    setPrefsReady(false);
+    setNotesSeen(null);
+    void loadPreferences().then((prefs) => {
+      if (!alive) return;
+      prefsExisted.current = prefs !== null;
+      setWhiteboardBg(prefs?.whiteboardBgColor ?? WHITEBOARD_BG);
+      setStartAtDesk(prefs?.officeStartAtDesk === true);
+      const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
+      setNotesSeen(typeof seen === 'string' ? seen : null);
+      setPrefsReady(true);
+    });
+    return () => { alive = false; };
+  }, [userId]);
+  const changeStartAtDesk = useCallback((next: boolean) => {
+    setStartAtDesk(next);
+    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못하면 되돌리고 알린다.
+    void loadPreferences().then((existing) => savePreferences({ ...(existing ?? {}), officeStartAtDesk: next })).then((ok) => {
+      if (ok) return;
+      setStartAtDesk(!next);
+      say('설정을 저장하지 못했어요.');
+    });
+  }, [say]);
+
+  // ── 벽의 화이트보드에 그릴 그림: 벽에 붙어 있는 번호들의 파일을 읽는다. 패널에서 저장하면 그 보드만 바꾼다. ──
+  const wallItems = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.wallItems : null));
+  const numbersKey = useMemo(() => {
+    const numbers = new Set<number>();
+    for (const item of wallItems ?? []) {
+      const n = item.kind === 'whiteboard' ? officeBoardNumber(item.id) : null;
+      if (n !== null) numbers.add(n);
+    }
+    return [...numbers].sort((a, b) => a - b).join(',');
+  }, [wallItems]);
+  const [whiteboards, setWhiteboards] = useState<ReadonlyMap<number, OfficeWhiteboardPicture | null>>(() => new Map());
+  /** 패널에서 저장할 때마다 오른다. 그보다 먼저 시작한 읽기는 버린다(옛 그림으로 덮지 않게). */
+  const savedStamp = useRef(0);
+  useEffect(() => {
+    if (!numbersKey) { setWhiteboards(new Map()); return undefined; }
+    let alive = true, last = 0;
+    const bridge = window.electronAPI, numbers = numbersKey.split(',').map(Number);
+    const read = () => {
+      last = Date.now();
+      const stamp = savedStamp.current;
+      void Promise.all(numbers.map((n) => bridge.officeBoardRead(n).then(
+        (data) => [n, officeWhiteboardDataProblem(data) === null ? data as OfficeWhiteboardPicture : null] as const,
+        () => [n, null] as const,
+      ))).then((entries) => {
+        if (!alive) return;
+        if (stamp !== savedStamp.current) { read(); return; }
+        setWhiteboards(new Map(entries));
+      });
+    };
+    read();
+    // 다른 PC 에서 그린 것은 창으로 돌아왔을 때 다시 읽는다(일정 간격으로 훑지 않는다).
+    const onFocus = () => { if (Date.now() - last >= BOARD_REREAD_MS) read(); };
+    window.addEventListener('focus', onFocus);
+    return () => { alive = false; window.removeEventListener('focus', onFocus); };
+  }, [numbersKey, userId]);
+  const onBoardSaved = useCallback((number: number, data: WhiteboardData) => {
+    savedStamp.current += 1;
+    setWhiteboards((before) => new Map(before).set(number, data));
+  }, []);
+
+  // ── 벽 달력: 팀이 같이 보는 캘린더의 이번 달(읽기 전용). 앱이 이미 받아 둔 일정에서 고른다. 받아 둔 것이 없는 실행(캘린더 화면이나
+  //    달력 위젯을 아직 연 적이 없다)에서만 들어올 때 한 번 받는다 — 들어올 때마다, 또는 일정 간격으로 받지 않는다. ──
+  const calendars = useCalendarStore((state) => state.calendars);
+  const [month, setMonth] = useState<OfficeMonth | null>(null);
+  const refreshMonth = useRef<() => void>(() => undefined);
+  /** 이번에 사무실에 들어와 일정 받기를 시도한 계정(실패해도 되풀이하지 않는다). */
+  const calendarTried = useRef<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => {
+      const today = officeTodayKey(new Date()), at = officeMonthOf(today);
+      if (!at) return;
+      void getEvents(officeMonthRange(at.year, at.month)).then((events) => {
+        if (!alive) return;
+        const next = officeBuildMonth(at.year, at.month, today, officeSharedEvents(events, useCalendarStore.getState().calendars));
+        // 달라진 것이 없으면 그대로 둔다(벽의 판을 다시 그리지 않게).
+        setMonth((before) => (before && JSON.stringify(before) === JSON.stringify(next) ? before : next));
+      }, () => undefined);
+    };
+    refreshMonth.current = refresh;
+    refresh();
+    if (userId) {
+      void getEvents().then((cached) => {
+        const state = { listLoaded: useCalendarStore.getState().loaded, cached: cached.length, primed: calendarPrimedFor === userId, tried: calendarTried.current === userId };
+        if (!alive || !officeCalendarNeedsLoad(state)) return undefined;
+        calendarTried.current = userId;
+        // 받는 동안 캘린더 목록이 바뀌어 이 effect 가 다시 돌 수 있다 — 다 받은 뒤에는 그때의 refresh 로 달력을 다시 짓는다.
+        return loadBflowEvents({ broadcast: false }).then((ok) => { if (ok) { calendarPrimedFor = userId; refreshMonth.current(); } });
+      }).catch(() => undefined);
+    }
+    window.addEventListener('bflow:calendar-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { alive = false; window.removeEventListener('bflow:calendar-changed', refresh); window.removeEventListener('focus', refresh); };
+  }, [calendars, userId]);
+
+  // ── 공지 게시판: 서버의 메모지를 쥔 자리를 하나 세운다(사무실에 들어올 때 한 번 읽고, 그 뒤로는 신호가 올 때만). ──
+  const userName = currentUser?.name ?? '';
+  const [noticeBoard, setNoticeBoard] = useState<OfficeNoticeBoard | null>(null);
+  useEffect(() => {
+    if (!userId) { setNoticeBoard(null); return undefined; }
+    const api = window.electronAPI;
+    const made = new OfficeNoticeBoard({
+      bridge: {
+        list: () => api.officeNotesList(), add: (id, draft, x, y) => api.officeNotesAdd(id, draft, x, y),
+        update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
+        setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
+        onChanged: (callback) => api.onOfficeNotesChanged(callback),
+        // 메인의 세션이 다른 사람으로 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 그때부터 아무것도 보내지 않게 알린다.
+        onSessionChanged: (callback) => api.onSessionChanged?.((payload) => {
+          const { user } = (payload ?? {}) as { user?: { id?: unknown } | null };
+          callback(typeof user?.id === 'string' ? user.id : null);
+        }) ?? (() => undefined),
+      },
+      user: { id: userId, name: userName }, newId: createUuid,
+    });
+    made.start();
+    setNoticeBoard(made);
+    return () => { made.dispose(); };
+  }, [userId, userName]);
+  const noticeState = useSyncExternalStore(noticeBoard ? noticeBoard.subscribe : noStore, noticeBoard ? noticeBoard.getState : noNotice);
+  const noticeOpen = open?.type === 'board' && open.board.kind === 'notice';
+  // 게시판을 열어 보고 있는 동안에는 붙어 있는 것을 다 본 것으로 친다: 남이 붙인 가장 새 메모의 시각을 이 PC 의 설정에 적어 둔다.
+  const latestNote = useMemo(() => officeNotesLatest(noticeState.notes, userId), [noticeState.notes, userId]);
+  const notesSeenRef = useRef(notesSeen);
+  notesSeenRef.current = notesSeen;
+  /** 패널을 연 순간의 '마지막으로 본 때'. 패널은 이것보다 새로운 남의 메모에 '새' 딱지를 단다(열어 둔 동안에는 바뀌지 않는다). */
+  const freshSinceRef = useRef<string | null>(null);
+  const noticeWasOpen = useRef(false);
+  if (noticeOpen && !noticeWasOpen.current) freshSinceRef.current = notesSeen;
+  noticeWasOpen.current = noticeOpen;
+  useEffect(() => {
+    if (!noticeOpen || !prefsReady || !userId || noticeState.status !== 'ready' || !latestNote) return;
+    const seen = notesSeenRef.current;
+    if (seen && Date.parse(seen) >= Date.parse(latestNote)) return;
+    setNotesSeen(latestNote);
+    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못해도 알리지 않는다(다음에 열 때 다시 적는다).
+    // 사람이 누른 일이 아니라 스스로 적는 값이라, 있던 파일이 이번에 읽히지 않았으면 적지 않는다(다른 설정을 지우지 않게).
+    void loadPreferences().then((existing) => {
+      if (!existing && prefsExisted.current) return false;
+      return savePreferences({ ...(existing ?? {}), officeNotesSeen: { ...(existing?.officeNotesSeen ?? {}), [userId]: latestNote } });
+    }).catch(() => undefined);
+  }, [noticeOpen, prefsReady, userId, noticeState.status, latestNote]);
+  const noticeFresh = useMemo(
+    () => (prefsReady && !noticeOpen ? officeNotesFreshCount(noticeState.notes, notesSeen, userId) : 0),
+    [prefsReady, noticeOpen, noticeState.notes, notesSeen, userId],
+  );
+  const noticeFace = useMemo<OfficeNoticeFace>(
+    () => ({ status: noticeState.status, notes: noticeState.notes, fresh: noticeFresh }),
+    [noticeState.status, noticeState.notes, noticeFresh],
+  );
+
+  const boards = useMemo<OfficeBoardContent>(() => ({ whiteboards, whiteboardBg, month, notice: noticeFace }), [whiteboards, whiteboardBg, month, noticeFace]);
+  const boardsRef = useRef(boards);
+  boardsRef.current = boards;
+  // 내가 선 방의 공기(화면 위의 표시). 자주 바뀌므로 state 가 아니라 작은 신호에 담아 그 표시만 다시 그린다.
+  const airSignal = useMemo(() => createOfficeAirSignal(), []);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !store || !art) return undefined;
+    let stage: OfficeStage | null = null;
+    try {
+      stage = new OfficeStage(host, {
+        deco: store, art, reduceMotion: reduceRef.current, onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
+        onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
+        onOpenDesk: (from) => setOpen({ type: 'desk', from }),
+        onClose: () => setOpen(null),
+        onNotice: say,
+        onAir: airSignal.set,
+      });
+      stage.setBoards(boardsRef.current);
+      setProblem('none');
+    } catch {
+      setProblem('unsupported');
+    }
+    stageRef.current = stage;
+    return () => {
+      stageRef.current = null;
+      stage?.dispose();
+      setPrompt('');
+      airSignal.set(null);
+    };
+  }, [attempt, store, art, say, airSignal]);
+
+  useEffect(() => {
+    stageRef.current?.setReduceMotion(reduce);
+  }, [reduce]);
+  // 아래 셋은 무대를 세운 뒤에 돈다(위의 effect 가 먼저다): 벽의 판에 그릴 내용, 무엇이 열려 있는지, 그리고 '내 자리 화면부터'.
+  useEffect(() => {
+    stageRef.current?.setBoards(boards);
+  }, [boards, attempt, store, art]);
+  const openType = open ? open.type : null;
+  useEffect(() => {
+    stageRef.current?.setOpen(openType);
+  }, [openType, attempt, store, art]);
+  useEffect(() => {
+    if (startedRef.current || !prefsReady || !stageRef.current) return;
+    startedRef.current = true;
+    if (startAtDesk) stageRef.current.quick('desk');
+  }, [prefsReady, startAtDesk, attempt, store, art]);
+
+  const close = useCallback(() => setOpen(null), []);
+  const openCalendar = useCallback(() => { setOpen(null); useAppStore.getState().setView('schedule'); }, []);
+  const board = open?.type === 'board' ? open.board : null;
+  const quickShown = !!store && !!art && problem === 'none' && !editing;
+
+  return (
+    <section className="office-view" aria-label="사무실">
+      <div className="office-main">
+        <div
+          ref={hostRef}
+          className="office-stage"
+          role="application"
+          tabIndex={0}
+          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
+        />
+        {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
+        {problem === 'none' && <OfficeAirHud signal={airSignal} />}
+        <p className="office-chip">임시 그림</p>
+        <div className="office-actions">
+          {art && store && problem === 'none' && !editing && (
+            <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => setCharWanted(!charOpen)}>
+              {charOpen ? '캐릭터 그리기 끝내기' : '내 캐릭터'}
+            </button>
+          )}
+          {canEdit && store && problem === 'none' && (
+            <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={() => store.setOn(!editing)}>
+              {editing ? '꾸미기 끝내기' : '꾸미기'}
+            </button>
+          )}
+        </div>
+        {/* 어디에 서 있든 바로 여는 단추(숫자키 1~4 와 같다). 꾸미는 동안에는 감춘다. */}
+        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. */}
+        {quickShown && (
+          <button type="button" className="office-quick-btn office-toot" onClick={() => stageRef.current?.fart()}><kbd>G</kbd>방구</button>
+        )}
+        {quickShown && (
+          <nav className="office-quick" aria-label="바로 열기">
+            {OFFICE_QUICK_TARGETS.map((entry) => (
+              <button key={entry.target} type="button" className="office-quick-btn" onClick={() => stageRef.current?.quick(entry.target)}>
+                <kbd>{entry.key}</kbd>{entry.name}
+              </button>
+            ))}
+          </nav>
+        )}
+        {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
+        {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
+        {problem === 'none' && (editing
+          ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
+          : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : WALK_HINT)}</p>)}
+        {problem !== 'none' && (
+          <div className="office-problem" role="alert">
+            <p>
+              {problem === 'unsupported'
+                ? '이 PC에서는 사무실 화면을 그릴 수 없어요. 그래픽 기능이 꺼져 있는지 확인해 주세요.'
+                : '그래픽 연결이 끊겨 사무실 화면이 멈췄어요.'}
+            </p>
+            <button type="button" onClick={() => setAttempt((n) => n + 1)}>다시 열기</button>
+          </div>
+        )}
+      </div>
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} />}
+      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
+      {board?.kind === 'whiteboard' && board.number !== null && (
+        <OfficeWhiteboard
+          key={board.id}
+          number={board.number}
+          title={board.title}
+          mode={officeWhiteboardMode(board.number, isExplicitPlaygroundPreviewMode())}
+          bg={whiteboardBg}
+          userId={userId || 'anonymous'}
+          userName={currentUser?.name ?? '익명'}
+          from={open?.from ?? null}
+          reduce={reduce}
+          onClose={close}
+          onSaved={onBoardSaved}
+        />
+      )}
+      {board?.kind === 'whiteboard' && board.number === null && (
+        <OfficeBoardPanel title={board.title} from={open?.from ?? null} reduce={reduce} onClose={close} size="small">
+          <div className="office-board-empty"><p>이 화이트보드는 번호를 읽지 못해 열 수 없어요. 꾸미기에서 떼었다가 다시 붙여 주세요.</p></div>
+        </OfficeBoardPanel>
+      )}
+      {board?.kind === 'notice' && noticeBoard && (
+        <OfficeNoticePanel
+          title={board.title}
+          board={noticeBoard}
+          user={currentUser ? { id: currentUser.id, role: currentUser.role } : null}
+          freshSince={freshSinceRef.current}
+          from={open?.from ?? null}
+          reduce={reduce}
+          onClose={close}
+        />
+      )}
+      {board?.kind === 'calendar' && (
+        <OfficeBoardPanel
+          title={month ? `일정표 · ${month.title}` : board.title}
+          from={open?.from ?? null}
+          reduce={reduce}
+          onClose={close}
+          size="mid"
+          actions={<button type="button" className="office-deco-btn office-deco-btn--main" onClick={openCalendar}>캘린더 열기</button>}
+        >
+          <OfficeCalendarBody month={month} />
+        </OfficeBoardPanel>
+      )}
+      {open?.type === 'desk' && (
+        <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} />
+      )}
+    </section>
+  );
+}

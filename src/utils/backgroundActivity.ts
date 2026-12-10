@@ -97,8 +97,11 @@ function currentWindow(): WinLike | null {
   return typeof window === 'undefined' ? null : (window as unknown as WinLike);
 }
 
-/** 지금 창 상태로 정한 목표. 창이 없는 환경에서는 '보이고 포커스 있음'으로 본다. */
-export function readBackgroundActivity(): BackgroundActivityTarget {
+/**
+ * 지금 창 상태 그대로(보이는지·포커스가 있는지·잠시 멈춤 요청). 창이 없는 환경에서는 '보이고 포커스 있음'으로 본다.
+ * '포커스가 없으면 멈춘다'가 아닌 다른 규칙(사무실: 포커스가 없으면 초당 15장)을 쓰는 화면이 읽는다.
+ */
+export function readBackgroundActivityState(): BackgroundActivityState {
   const doc = currentDocument();
   let focused = true;
   try {
@@ -106,11 +109,16 @@ export function readBackgroundActivity(): BackgroundActivityTarget {
   } catch {
     focused = true;
   }
-  return resolveBackgroundActivity({
+  return {
     visible: !doc || doc.visibilityState !== 'hidden',
     focused,
     held: isBackgroundLoopHeld(),
-  });
+  };
+}
+
+/** 지금 창 상태로 정한 목표. 창이 없는 환경에서는 '보이고 포커스 있음'으로 본다. */
+export function readBackgroundActivity(): BackgroundActivityTarget {
+  return resolveBackgroundActivity(readBackgroundActivityState());
 }
 
 let detachWindowEvents: (() => void) | null = null;

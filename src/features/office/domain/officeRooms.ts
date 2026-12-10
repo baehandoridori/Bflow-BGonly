@@ -1,0 +1,416 @@
+/**
+ * 공간 편집의 규칙 — 바닥 깔기·걷어 내기와, 벽에 붙이는 것(문·창문·테라스 문·보드)의 자리. three 도 DOM 도 없다.
+ *
+ * 바닥
+ *  - 네모를 끌어 깐다. 방 안에서 끌기 시작하면 그 방이 넓어지고(이어 붙인 네모는 한 방), 빈 곳에서 시작하면 새 방이 된다.
+ *    이미 바닥인 칸은 주인이 바뀌지 않는다.
+ *  - 걷어 내면 그 위의 가구와, 설 벽이 없어진 벽붙이도 함께 지워진다(되돌리기 한 번으로 모두 돌아온다).
+ *    사람이 서 있는 칸은 걷어 낼 수 없고, 바닥을 전부 걷어 낼 수도 없다.
+ *  - 바뀐 방의 네모는 칸에서 다시 만든다(겹치지 않는 네모 몇 개). 벽은 자료에 없다 — 칸 지도(officeGrid.ts)가 계산한다.
+ *
+ * 벽에 붙이는 것
+ *  - 문: 방과 방 사이의 벽에만. 칸에 딱 맞춰 한 칸씩 움직인다(반 칸 걸친 문은 뚫리지 않는다 — officeGrid.ts).
+ *  - 창문·테라스 문: 바깥벽에만. 반 칸씩.
+ *  - 보드(화이트보드·공지·일정표): 카메라를 마주 보는 북쪽 벽에만. 반 칸씩.
+ *  - 화이트보드는 크기가 세 가지다(작게·보통·크게 — OFFICE_WHITEBOARD_SIZES). 붙일 때 고르고, 붙인 뒤에도 바꾼다.
+ *    번호(id 의 숫자)는 비어 있는 가장 작은 수를 받는다 — 번호가 곧 그 보드의 그림이 저장되는 자리다(shared/officeBoards.ts).
+ *  - 한 벽 구간 안에 통째로 들어가야 하고, 같은 벽 선의 다른 것과 겹치지 않는다.
+ */
+import {
+  OFFICE_MAX_COORD, OFFICE_MAX_EXTENT, OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, OFFICE_WALL_HEIGHT,
+} from '../../../shared/officeLayout.ts';
+import type { OfficeRect, OfficeRoom, OfficeWallItem, OfficeWallItemKind, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import { officeNextBoardNumber } from '../../../shared/officeBoards.ts';
+import type { OfficeDeco, OfficeFloorPoint } from './officeDeco.ts';
+import { OFFICE_FLOOR_SWATCHES, OFFICE_WALL_SWATCHES, officePropOnFloor } from './officeDeco.ts';
+import { officeFurniture, officeFurnitureSolids } from './officeFurniture.ts';
+import { OFFICE_BODY_RADIUS, buildOfficeGrid, officeNearestFree, officeRoomAt } from './officeGrid.ts';
+import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
+
+const EPS = 1e-6;
+
+// ─── 바닥 ───
+
+/** 두 칸(끌기 시작한 칸과 지금 가리키는 칸)을 모서리로 하는 네모. */
+export function officeCellRect(ax: number, az: number, bx: number, bz: number): OfficeRect {
+  const x = Math.min(ax, bx), z = Math.min(az, bz);
+  return { x, z, w: Math.abs(ax - bx) + 1, d: Math.abs(az - bz) + 1 };
+}
+
+/** 칸마다 어느 방의 바닥인지 적은 판. 없으면 -1. */
+interface Canvas { x0: number; z0: number; w: number; d: number; cells: Int16Array }
+
+/** 방들이 덮은 칸. 두 방이 겹치면 목록에서 앞선 방의 것이다(칸 지도와 같은 규칙). extra 는 판에 함께 담을 네모. */
+function ownership(rooms: readonly OfficeRoom[], extra?: OfficeRect): Canvas {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  const cover = (r: OfficeRect) => { minX = Math.min(minX, r.x); minZ = Math.min(minZ, r.z); maxX = Math.max(maxX, r.x + r.w); maxZ = Math.max(maxZ, r.z + r.d); };
+  for (const room of rooms) room.rects.forEach(cover);
+  if (extra) cover(extra);
+  if (!Number.isFinite(minX)) { minX = 0; minZ = 0; maxX = 1; maxZ = 1; }
+  const w = maxX - minX, d = maxZ - minZ, cells = new Int16Array(w * d).fill(-1);
+  rooms.forEach((room, index) => {
+    for (const r of room.rects) for (let cz = r.z; cz < r.z + r.d; cz++) for (let cx = r.x; cx < r.x + r.w; cx++) {
+      const i = (cz - minZ) * w + (cx - minX);
+      if (cells[i] < 0) cells[i] = index;
+    }
+  });
+  return { x0: minX, z0: minZ, w, d, cells };
+}
+
+/**
+ * 한 방의 칸들을 겹치지 않는 네모로 나눈다: 줄마다 이어진 칸을 한 토막으로 묶고, 바로 윗줄의 같은 폭 토막과 붙인다.
+ * 네모를 끌어 만든 모양(ㄱ·ㄷ·ㅁ 꼴)은 몇 개로 끝난다.
+ */
+function rectsOf(canvas: Canvas, room: number): OfficeRect[] {
+  const done: OfficeRect[] = [];
+  let open: OfficeRect[] = [];
+  for (let z = 0; z < canvas.d; z++) {
+    const next: OfficeRect[] = [];
+    for (let x = 0; x < canvas.w; x++) {
+      if (canvas.cells[z * canvas.w + x] !== room) continue;
+      let end = x + 1;
+      while (end < canvas.w && canvas.cells[z * canvas.w + end] === room) end++;
+      const above = open.find((r) => r.x === canvas.x0 + x && r.w === end - x);
+      if (above) { above.d += 1; next.push(above); } else next.push({ x: canvas.x0 + x, z: canvas.z0 + z, w: end - x, d: 1 });
+      x = end - 1;
+    }
+    for (const r of open) if (!next.includes(r)) done.push(r);
+    open = next;
+  }
+  return [...done, ...open].sort((a, b) => a.z - b.z || a.x - b.x);
+}
+
+function isCellRect(rect: OfficeRect): boolean {
+  return [rect.x, rect.z, rect.w, rect.d].every(Number.isInteger) && rect.w >= 1 && rect.d >= 1;
+}
+
+/** 새 방의 id 와 이름에 쓸 번호: 'room-숫자' 꼴 가운데 가장 큰 수의 다음. */
+function nextRoomNumber(rooms: readonly OfficeRoom[]): number {
+  let max = 0;
+  for (const room of rooms) {
+    const match = /^room-(\d{1,9})$/.exec(room.id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return Math.max(max, rooms.length) + 1;
+}
+
+export const OFFICE_FLOOR_REFUSAL = {
+  shape: '바닥을 깔 자리를 다시 끌어 주세요.',
+  extent: `사무실은 가로세로 ${OFFICE_MAX_EXTENT}칸까지 넓힐 수 있어요.`,
+  rooms: `방은 ${OFFICE_MAX_ROOMS}개까지 만들 수 있어요.`,
+  complex: '방 모양이 너무 복잡해요. 네모를 크게 깔거나 걷어 내 모양을 단순하게 해 주세요.',
+  covered: '이미 바닥이 깔린 자리예요.',
+  bare: '걷어 낼 바닥이 없어요.',
+  stander: '사람이 서 있는 자리의 바닥은 걷어 낼 수 없어요.',
+  last: '바닥을 전부 걷어 낼 수는 없어요. 방이 하나는 있어야 해요.',
+} as const;
+
+export type OfficeFloorPaintResult =
+  | { ok: true; deco: OfficeDeco; /** 넓어졌거나 새로 생긴 방의 번호. */ room: number; created: boolean; /** 새로 깔린 칸 수. */ cells: number; /** 설 벽이 없어져 함께 사라진 벽붙이 수. */ lostItems: number }
+  | { ok: false; reason: string };
+
+/**
+ * 네모를 끌어 바닥을 깐다. fromRoom 은 끌기 시작한 칸의 방 번호(빈 곳에서 시작했으면 -1 → 새 방).
+ * 이미 바닥인 칸은 그대로 두고 빈칸만 깐다.
+ */
+export function officeFloorPaint(deco: OfficeDeco, rect: OfficeRect, fromRoom: number): OfficeFloorPaintResult {
+  const layout = deco.layout, rooms = layout.rooms;
+  if (!isCellRect(rect)) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.shape };
+  // 판을 만들기 전에 크기부터 본다(아주 먼 데를 가리킨 네모로 큰 판을 잡지 않게).
+  let x0 = rect.x, z0 = rect.z, x1 = rect.x + rect.w, z1 = rect.z + rect.d;
+  for (const room of rooms) for (const r of room.rects) { x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
+  if (x1 - x0 > OFFICE_MAX_EXTENT || z1 - z0 > OFFICE_MAX_EXTENT) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
+  if (Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > OFFICE_MAX_COORD) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
+  const canvas = ownership(rooms, rect);
+  const created = fromRoom < 0 || fromRoom >= rooms.length, target = created ? rooms.length : fromRoom;
+  if (created && rooms.length >= OFFICE_MAX_ROOMS) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.rooms };
+  let cells = 0;
+  for (let cz = rect.z; cz < rect.z + rect.d; cz++) for (let cx = rect.x; cx < rect.x + rect.w; cx++) {
+    const i = (cz - canvas.z0) * canvas.w + (cx - canvas.x0);
+    if (canvas.cells[i] < 0) { canvas.cells[i] = target; cells += 1; }
+  }
+  if (cells === 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.covered };
+  const rects = rectsOf(canvas, target);
+  if (rects.length > OFFICE_MAX_RECTS_PER_ROOM) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.complex };
+  let next: OfficeRoom[];
+  if (created) {
+    const n = nextRoomNumber(rooms);
+    // 새 방은 옆방과 다른 견본색으로 시작한다(어디까지가 어느 방인지 바로 보이게). 색은 뒤에 바꿀 수 있다.
+    const floor = OFFICE_FLOOR_SWATCHES[rooms.length % OFFICE_FLOOR_SWATCHES.length], wall = OFFICE_WALL_SWATCHES[rooms.length % OFFICE_WALL_SWATCHES.length];
+    next = [...rooms, { id: `room-${n}`, name: `방 ${n}`, rects, floor, wall }];
+  } else {
+    next = rooms.map((room, index) => (index === target ? { ...room, rects } : room));
+  }
+  // 바깥벽이 방 사이 벽으로 바뀌면 거기 붙어 있던 창문은 설 자리를 잃는다.
+  const kept = officePruneWallItems(buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), layout.wallItems);
+  return {
+    ok: true, room: target, created, cells, lostItems: layout.wallItems.length - kept.length,
+    deco: { ...deco, layout: { ...layout, rooms: next, wallItems: kept } },
+  };
+}
+
+export type OfficeFloorEraseResult =
+  | { ok: true; deco: OfficeDeco; /** 걷어 낸 칸 수. */ cells: number; /** 함께 지워진 가구·벽붙이·방의 수. */ lostProps: number; lostItems: number; lostRooms: number }
+  | { ok: false; reason: string };
+
+/**
+ * 네모 안의 바닥을 걷어 낸다. 그 위의 가구, 설 벽이 없어진 벽붙이, 칸이 하나도 남지 않은 방이 함께 지워진다.
+ * standers 는 서 있는 사람들의 자리 — 그 사람의 몸이 걸친 칸은 걷어 낼 수 없다.
+ */
+export function officeFloorErase(deco: OfficeDeco, rect: OfficeRect, standers: readonly OfficeFloorPoint[] = []): OfficeFloorEraseResult {
+  const layout = deco.layout, rooms = layout.rooms;
+  if (!isCellRect(rect)) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.shape };
+  const canvas = ownership(rooms), touched = new Set<number>();
+  const inRect = (cx: number, cz: number) => cx >= rect.x && cx < rect.x + rect.w && cz >= rect.z && cz < rect.z + rect.d;
+  const at = (cx: number, cz: number) => (cx < canvas.x0 || cz < canvas.z0 || cx >= canvas.x0 + canvas.w || cz >= canvas.z0 + canvas.d ? -1 : canvas.cells[(cz - canvas.z0) * canvas.w + (cx - canvas.x0)]);
+  for (const p of standers) {
+    const r = OFFICE_BODY_RADIUS;
+    for (let cz = Math.floor(p.z - r); cz <= Math.floor(p.z + r); cz++) for (let cx = Math.floor(p.x - r); cx <= Math.floor(p.x + r); cx++) {
+      if (inRect(cx, cz) && at(cx, cz) >= 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.stander };
+    }
+  }
+  let cells = 0;
+  for (let cz = Math.max(rect.z, canvas.z0); cz < Math.min(rect.z + rect.d, canvas.z0 + canvas.d); cz++) {
+    for (let cx = Math.max(rect.x, canvas.x0); cx < Math.min(rect.x + rect.w, canvas.x0 + canvas.w); cx++) {
+      const i = (cz - canvas.z0) * canvas.w + (cx - canvas.x0);
+      if (canvas.cells[i] < 0) continue;
+      touched.add(canvas.cells[i]); canvas.cells[i] = -1; cells += 1;
+    }
+  }
+  if (cells === 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.bare };
+  const next: OfficeRoom[] = [];
+  for (const [index, room] of rooms.entries()) {
+    if (!touched.has(index)) { next.push(room); continue; }
+    const rects = rectsOf(canvas, index);
+    if (rects.length > OFFICE_MAX_RECTS_PER_ROOM) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.complex };
+    if (rects.length) next.push({ ...room, rects });
+  }
+  if (next.length === 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.last };
+  const bare = buildOfficeGrid({ rooms: next, wallItems: layout.wallItems });
+  // 이 버전이 모르는 종류의 가구는 건드리지 않는다(sanitizeOfficeDeco 와 같은 까닭).
+  const props = layout.props.filter((prop) => officeFurniture(prop.kind) === null || officePropOnFloor(bare, prop));
+  const wallItems = officePruneWallItems(bare, layout.wallItems);
+  const mySeat = deco.mySeat !== null && props.some((prop) => prop.id === deco.mySeat) ? deco.mySeat : null;
+  // 처음 서는 자리의 바닥이 없어졌으면 가장 가까운 설 수 있는 칸으로 옮긴다.
+  let spawn = layout.spawn;
+  if (officeRoomAt(bare, Math.floor(spawn.x), Math.floor(spawn.z)) < 0) {
+    const grid = buildOfficeGrid({ rooms: next, wallItems }, officeFurnitureSolids(props));
+    const free = officeNearestFree(grid, spawn.x, spawn.z) ?? officeNearestFree(bare, spawn.x, spawn.z);
+    if (free) spawn = { ...spawn, x: free.x, z: free.z };
+  }
+  return {
+    ok: true, cells, lostProps: layout.props.length - props.length, lostItems: layout.wallItems.length - wallItems.length, lostRooms: rooms.length - next.length,
+    deco: { layout: { ...layout, rooms: next, wallItems, props, spawn }, mySeat },
+  };
+}
+
+// ─── 벽에 붙이는 것 ───
+
+export interface OfficeWallItemShape {
+  name: string;
+  /** 새로 놓을 때의 폭(칸)과 높이. 이미 놓인 것은 자기 폭을 그대로 지킨다. */
+  width: number;
+  y0: number;
+  y1: number;
+  /** 벽을 따라 맞춰지는 간격(칸). 문은 한 칸, 나머지는 반 칸. */
+  step: number;
+}
+
+export const OFFICE_WALL_ITEM_SHAPES: Readonly<Record<OfficeWallItemKind, OfficeWallItemShape>> = {
+  door: { name: '문', width: 1, y0: 0, y1: 2.2, step: 1 },
+  terrace: { name: '테라스 문', width: 1.5, y0: 0, y1: 2.4, step: 0.5 },
+  window: { name: '창문', width: 2, y0: 1.05, y1: 2.4, step: 0.5 },
+  whiteboard: { name: '화이트보드', width: 5, y0: 0.6, y1: 2.8, step: 0.5 },
+  notice: { name: '공지 게시판', width: 2, y0: 1, y1: 2.5, step: 0.5 },
+  calendar: { name: '일정표', width: 1.5, y0: 1, y1: 2.5, step: 0.5 },
+};
+
+/** 화이트보드의 크기 세 가지(칸). 보통(가로 5 · 세로 2.2)이 새로 붙일 때의 기본이다. */
+export const OFFICE_WHITEBOARD_SIZES = {
+  small: { name: '작게', width: 3.5, y0: 0.9, y1: 2.6 },
+  normal: { name: '보통', width: 5, y0: 0.6, y1: 2.8 },
+  large: { name: '크게', width: 7, y0: 0.4, y1: 2.9 },
+} as const;
+export type OfficeWhiteboardSize = keyof typeof OFFICE_WHITEBOARD_SIZES;
+export const OFFICE_WHITEBOARD_SIZE_KEYS: readonly OfficeWhiteboardSize[] = ['small', 'normal', 'large'];
+
+/** 새로 붙일 것의 폭과 높이. 화이트보드는 고른 크기를 따른다. */
+export function officeWallItemShape(kind: OfficeWallItemKind, size: OfficeWhiteboardSize = 'normal'): Pick<OfficeWallItemShape, 'width' | 'y0' | 'y1'> {
+  return kind === 'whiteboard' ? OFFICE_WHITEBOARD_SIZES[size] : OFFICE_WALL_ITEM_SHAPES[kind];
+}
+
+/** 붙어 있는 화이트보드가 세 크기 가운데 어느 것에 가장 가까운지(예전 배치의 3.6칸 보드는 '작게'). */
+export function officeWhiteboardSizeOf(item: Pick<OfficeWallItem, 'from' | 'to'>): OfficeWhiteboardSize {
+  const width = item.to - item.from;
+  let best: OfficeWhiteboardSize = 'normal', bestOff = Infinity;
+  for (const key of OFFICE_WHITEBOARD_SIZE_KEYS) {
+    const off = Math.abs(OFFICE_WHITEBOARD_SIZES[key].width - width);
+    if (off < bestOff) { best = key; bestOff = off; }
+  }
+  return best;
+}
+
+/** 벽 위의 자리 하나. line 은 N·S 벽이면 z, W·E 벽이면 x. from~to 는 벽을 따라 잰 구간. */
+export interface OfficeWallSpot { side: OfficeWallSide; line: number; from: number; to: number }
+
+const horizontal = (side: OfficeWallSide) => side === 'N' || side === 'S';
+
+/** 이 종류가 이 벽 구간에 붙을 수 있는지(자리는 보지 않는다). */
+function kindAllowedOn(kind: OfficeWallItemKind, run: OfficeWallRun): boolean {
+  if (kind === 'door') return run.other >= 0;
+  if (kind === 'window' || kind === 'terrace') return run.other < 0;
+  return run.side === 'N';
+}
+
+/**
+ * 이것이 붙어 있는 벽 구간. 붙을 수 없는 자리면 null — 벽이 없거나, 한 구간을 벗어나거나, 종류에 맞지 않는 벽이다.
+ * 문은 칸에 딱 맞아야 한다.
+ */
+export function officeWallItemRun(grid: OfficeGrid, item: Pick<OfficeWallItem, 'kind' | 'side' | 'line' | 'from' | 'to'>): OfficeWallRun | null {
+  if (!(item.to > item.from)) return null;
+  for (const run of grid.walls) {
+    if (run.side !== item.side || run.line !== item.line || item.from < run.from - EPS || item.to > run.to + EPS) continue;
+    if (!kindAllowedOn(item.kind, run)) return null;
+    if (item.kind === 'door' && (Math.abs(item.from - Math.round(item.from)) > EPS || Math.abs(item.to - Math.round(item.to)) > EPS)) return null;
+    return run;
+  }
+  return null;
+}
+
+/** 같은 벽 선 위에서 겹치는지. 방 사이 벽은 양쪽 방에서 다르게 적히므로(N↔S, W↔E) 방향이 아니라 가로·세로로 견준다. */
+function spotsOverlap(a: OfficeWallSpot, b: OfficeWallSpot): boolean {
+  return horizontal(a.side) === horizontal(b.side) && a.line === b.line && a.from < b.to - EPS && a.to > b.from + EPS;
+}
+
+/** 이 자리에 붙일 수 있는지: 맞는 벽 위이고, 다른 것과 겹치지 않는다. skipId 는 옮기는 중인 자기 자신. */
+export function officeWallItemFits(grid: OfficeGrid, items: readonly OfficeWallItem[], item: Pick<OfficeWallItem, 'kind' | 'side' | 'line' | 'from' | 'to'>, skipId?: string): boolean {
+  if (!officeWallItemRun(grid, item)) return false;
+  return !items.some((other) => other.id !== skipId && spotsOverlap(item, other));
+}
+
+/** 벽이 바뀐 뒤에도 붙어 있을 수 있는 것만 남긴다. 빠지는 것이 없으면 받은 목록을 그대로 돌려준다. */
+export function officePruneWallItems(grid: OfficeGrid, items: readonly OfficeWallItem[]): OfficeWallItem[] {
+  const kept = items.filter((item) => officeWallItemRun(grid, item) !== null);
+  return kept.length === items.length ? (items as OfficeWallItem[]) : kept;
+}
+
+/** 마우스에서 뻗은 선: 카메라의 자리(o)와 방향(d). */
+export interface OfficeRay { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
+/** 마우스가 가리키는 곳: 바닥의 자리와, (있으면) 벽면을 가리키는지 볼 선. */
+export interface OfficeAim extends OfficeFloorPoint { ray?: OfficeRay }
+
+/** 벽 발치에서 이만큼 안의 바닥을 가리키면 그 벽을 가리킨 것으로 본다(칸). */
+const WALL_REACH = 0.75;
+/** 벽 구간의 양 끝에서 이만큼 벗어나도 그 벽으로 본다(칸). */
+const WALL_SLACK = 0.5;
+
+/**
+ * 마우스가 이 벽 자리를 가리키는지. 가리키면 벽을 따라 잰 자리와 점수(작을수록 먼저)를 준다.
+ * 카메라를 마주 보는 벽(N)은 벽면을 가리켜도 된다 — 그때는 카메라에 가까운 벽이 먼저다(앞의 벽이 뒤의 벽을 가린다).
+ * 그 밖에는 벽 발치의 바닥을 가리켜야 한다. 북쪽 벽의 발치는 그 벽의 남쪽(방 안쪽)뿐이다 — 벽 뒤의 바닥은 다른 방이다.
+ */
+function aimOn(spot: OfficeWallSpot, y0: number, y1: number, aim: OfficeAim): { along: number; score: number } | null {
+  const lo = spot.from - WALL_SLACK, hi = spot.to + WALL_SLACK;
+  if (!horizontal(spot.side)) {
+    const off = Math.abs(aim.x - spot.line);
+    return off <= WALL_REACH && aim.z >= lo && aim.z <= hi ? { along: aim.z, score: off } : null;
+  }
+  const ray = aim.ray;
+  if (spot.side === 'N' && ray && Math.abs(ray.dz) > EPS) {
+    const t = (spot.line - ray.oz) / ray.dz, y = ray.oy + t * ray.dy, x = ray.ox + t * ray.dx;
+    if (t > 0 && y >= y0 && y <= y1 && x >= lo && x <= hi) return { along: x, score: t - 1e6 };
+  }
+  const off = Math.abs(aim.z - spot.line);
+  if (spot.side === 'N' && aim.z < spot.line - 0.05) return null;
+  return off <= WALL_REACH && aim.x >= lo && aim.x <= hi ? { along: aim.x, score: off } : null;
+}
+
+/**
+ * 마우스가 가리키는 벽에서, 폭 width 의 kind 가 놓일 자리(간격에 맞추고 벽 구간 안으로 당긴다).
+ * 그 종류가 붙을 수 있는 벽을 가리키지 않으면 null. 다른 것과 겹치는지는 officeWallItemFits 로 따로 본다.
+ */
+export function officeWallSnap(grid: OfficeGrid, kind: OfficeWallItemKind, width: number, aim: OfficeAim): OfficeWallSpot | null {
+  const step = OFFICE_WALL_ITEM_SHAPES[kind].step;
+  let best: OfficeWallSpot | null = null, bestScore = Infinity;
+  for (const run of grid.walls) {
+    if (!kindAllowedOn(kind, run) || run.to - run.from < width - EPS) continue;
+    // 방 사이 벽은 양쪽 방에 한 번씩 들어 있다. 문은 한쪽(N·W)으로만 적는다.
+    if (kind === 'door' && (run.side === 'S' || run.side === 'E')) continue;
+    const hit = aimOn(run, 0, OFFICE_WALL_HEIGHT, aim);
+    if (!hit || hit.score >= bestScore) continue;
+    const from = Math.min(run.to - width, Math.max(run.from, Math.round((hit.along - width / 2) / step) * step));
+    best = { side: run.side, line: run.line, from, to: from + width }; bestScore = hit.score;
+  }
+  return best;
+}
+
+/** 마우스가 가리키는 벽붙이. 없으면 null. */
+export function officePickWallItem(items: readonly OfficeWallItem[], aim: OfficeAim): OfficeWallItem | null {
+  let best: OfficeWallItem | null = null, bestScore = Infinity;
+  for (const item of items) {
+    const hit = aimOn({ ...item, from: item.from + WALL_SLACK, to: item.to - WALL_SLACK }, item.y0, item.y1, aim);
+    if (hit && hit.score < bestScore) { best = item; bestScore = hit.score; }
+  }
+  return best;
+}
+
+/**
+ * 새 벽붙이의 id: '<종류>-숫자' 꼴 가운데 가장 큰 수의 다음.
+ * 화이트보드만 다르다 — 비어 있는 가장 작은 번호를 받는다(번호가 그 보드의 그림이 저장되는 자리라서, 1번을 뗐다가
+ * 다시 붙이면 기존 공유 화이트보드로 돌아온다). 99개가 다 찼으면 가장 큰 수의 다음으로 간다(그 보드는 열리지 않는다).
+ */
+function nextWallItemId(items: readonly OfficeWallItem[], kind: OfficeWallItemKind): string {
+  if (kind === 'whiteboard') {
+    const free = officeNextBoardNumber(items.map((item) => item.id), 'whiteboard');
+    if (free !== null) return `whiteboard-${free}`;
+  }
+  let max = 0;
+  for (const item of items) {
+    const match = /^([a-z]+)-(\d{1,9})$/.exec(item.id);
+    if (match && match[1] === kind) max = Math.max(max, Number(match[2]));
+  }
+  let n = max + 1;
+  while (items.some((item) => item.id === `${kind}-${n}`)) n += 1;
+  return `${kind}-${n}`;
+}
+
+function withWallItems(deco: OfficeDeco, wallItems: OfficeWallItem[]): OfficeDeco {
+  return { ...deco, layout: { ...deco.layout, wallItems } };
+}
+
+/** 벽에 하나를 붙인다. 높이는 종류가(화이트보드는 고른 크기가) 정한다. 새로 붙인 id 도 돌려준다. */
+export function officeWallItemAdd(deco: OfficeDeco, kind: OfficeWallItemKind, spot: OfficeWallSpot, size: OfficeWhiteboardSize = 'normal'): { deco: OfficeDeco; id: string } {
+  const shape = officeWallItemShape(kind, size), id = nextWallItemId(deco.layout.wallItems, kind);
+  const item: OfficeWallItem = { id, kind, side: spot.side, line: spot.line, from: spot.from, to: spot.to, y0: shape.y0, y1: shape.y1 };
+  return { deco: withWallItems(deco, [...deco.layout.wallItems, item]), id };
+}
+
+/** 벽붙이 하나를 다른 자리로 옮긴다. 없는 id 거나 자리가 같으면 그대로 돌려준다. */
+export function officeWallItemMove(deco: OfficeDeco, id: string, spot: OfficeWallSpot): OfficeDeco {
+  const found = deco.layout.wallItems.find((item) => item.id === id);
+  if (!found || (found.side === spot.side && found.line === spot.line && found.from === spot.from && found.to === spot.to)) return deco;
+  return withWallItems(deco, deco.layout.wallItems.map((item) => (item.id === id ? { ...item, side: spot.side, line: spot.line, from: spot.from, to: spot.to } : item)));
+}
+
+/**
+ * 붙어 있는 화이트보드의 크기를 바꾼다(가운데를 지키되 반 칸 간격에 맞추고, 벽 구간 안으로 당긴다).
+ * 그 벽에 들어가지 않거나 옆의 것과 겹치면 null. 이미 그 크기면 받은 것을 그대로 돌려준다.
+ */
+export function officeWhiteboardResize(grid: OfficeGrid, deco: OfficeDeco, id: string, size: OfficeWhiteboardSize): OfficeDeco | null {
+  const item = deco.layout.wallItems.find((found) => found.id === id);
+  if (!item || item.kind !== 'whiteboard') return null;
+  const run = officeWallItemRun(grid, item), shape = OFFICE_WHITEBOARD_SIZES[size];
+  if (!run || run.to - run.from < shape.width - EPS) return null;
+  const step = OFFICE_WALL_ITEM_SHAPES.whiteboard.step, mid = (item.from + item.to) / 2;
+  const from = Math.min(run.to - shape.width, Math.max(run.from, Math.round((mid - shape.width / 2) / step) * step));
+  const next: OfficeWallItem = { ...item, from, to: from + shape.width, y0: shape.y0, y1: shape.y1 };
+  if (next.from === item.from && next.to === item.to && next.y0 === item.y0 && next.y1 === item.y1) return deco;
+  if (!officeWallItemFits(grid, deco.layout.wallItems, next, item.id)) return null;
+  return withWallItems(deco, deco.layout.wallItems.map((found) => (found.id === id ? next : found)));
+}
+
+/** 벽붙이 하나를 뗀다. */
+export function officeWallItemRemove(deco: OfficeDeco, id: string): OfficeDeco {
+  if (!deco.layout.wallItems.some((item) => item.id === id)) return deco;
+  return withWallItems(deco, deco.layout.wallItems.filter((item) => item.id !== id));
+}

@@ -1,0 +1,105 @@
+/**
+ * 입력과 그리기 속도의 규칙 — 판단만 한다(이벤트를 붙이는 일은 render/OfficeStage.ts).
+ *
+ * - 이동키는 키의 위치(event.code)로 읽는다. 한글 입력 상태에서도 WASD 가 먹는다.
+ * - 글자를 치는 칸이나 방향키를 직접 쓰는 조절 칸에 포커스가 있으면 이동키를 받지 않는다. Tab 은 건드리지 않는다.
+ * - 그리기: 창이 안 보이면 멈춘다. 보이지만 다른 프로그램에서 일하는 중이면 초당 15장. 그 밖에는 모니터에 맞춘다.
+ */
+
+/** 이동키 → 방향 [x, z]. z 는 남쪽(화면 아래)이 +. */
+export const OFFICE_MOVE_CODES: Readonly<Record<string, readonly [number, number]>> = {
+  KeyW: [0, -1], ArrowUp: [0, -1],
+  KeyS: [0, 1], ArrowDown: [0, 1],
+  KeyA: [-1, 0], ArrowLeft: [-1, 0],
+  KeyD: [1, 0], ArrowRight: [1, 0],
+};
+
+export function isOfficeMoveCode(code: string): boolean {
+  return Object.prototype.hasOwnProperty.call(OFFICE_MOVE_CODES, code);
+}
+
+/** 누르고 있는 키들에서 걸을 방향을 정한다. 마주 보는 키를 함께 누르면 그 축은 0. */
+export function officeKeyDirection(held: Iterable<string>): { x: number; z: number } {
+  let x = 0, z = 0;
+  for (const code of held) {
+    // 이동키가 아닌 이름('toString' 같은 물려받은 이름 포함)은 세지 않는다.
+    if (!isOfficeMoveCode(code)) continue;
+    const move = OFFICE_MOVE_CODES[code];
+    x += move[0]; z += move[1];
+  }
+  return { x: Math.sign(x), z: Math.sign(z) };
+}
+
+/** Ctrl·Alt·Meta 와 함께 누른 키는 앱 단축키(Ctrl+S 등)다. 이동으로 받지 않는다. */
+export function isOfficeShortcutChord(event: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): boolean {
+  return !!(event.ctrlKey || event.metaKey || event.altKey);
+}
+
+/** 내 자리(의자의 가운데)에서 이만큼 안에 서 있으면 F 로 앉을 수 있다(칸). */
+export const OFFICE_SEAT_REACH = 1.35;
+
+/** 꾸미기 모드에서 받는 키. */
+export type OfficeEditKey = 'undo' | 'redo' | 'rotate' | 'remove' | 'cancel';
+
+/**
+ * 꾸미기 모드의 키: Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, R 돌리기, Delete·Backspace 지우기, Esc 그만두기.
+ * 그 밖의 Ctrl·Alt 조합(Ctrl+R 새로 고침 등)은 받지 않는다. 키의 위치(event.code)로 읽는다.
+ */
+export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeEditKey | null {
+  const ctrl = !!(event.ctrlKey || event.metaKey);
+  if (event.altKey) return null;
+  if (ctrl) {
+    if (event.code === 'KeyZ') return event.shiftKey ? 'redo' : 'undo';
+    return event.code === 'KeyY' && !event.shiftKey ? 'redo' : null;
+  }
+  if (event.code === 'KeyR') return 'rotate';
+  if (event.code === 'Delete' || event.code === 'Backspace') return 'remove';
+  return event.code === 'Escape' ? 'cancel' : null;
+}
+
+type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
+
+/** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭, 그리고 도트 편집기처럼 data-office-keys 를 단 곳). */
+const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"],[data-office-keys]';
+
+/** 지금 포커스가 있는 곳이 키를 직접 쓰는 칸인지. 그렇다면 이동키를 무시한다. */
+export function isOfficeTypingTarget(element: FocusLike): boolean {
+  if (!element) return false;
+  const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable === true) return true;
+  try {
+    return typeof element.closest === 'function' && !!element.closest(KEY_OWNERS);
+  } catch {
+    return false;
+  }
+}
+
+/** 글자를 치지 않는 입력 칸(체크 칸·단추·막대 같은 것). 여기에 포커스가 있어도 F 와 Esc 는 패널의 것이다. */
+const NOT_TEXT_INPUTS: readonly string[] = ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'];
+
+/**
+ * 글자를 치는 칸인지(글자 칸·고르는 칸·고칠 수 있는 글). 패널이 열려 있는 동안 F 를 닫기로, Esc 를 돌아가기로 받아도 되는지 볼 때 쓴다.
+ * 체크 칸이나 단추 꼴의 입력 칸은 글자를 받지 않으니 세지 않는다(체크를 누른 뒤 Esc 가 먹지 않으면 안 된다).
+ */
+export function isOfficeTextEntry(element: FocusLike): boolean {
+  if (!element) return false;
+  const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : '';
+  if (tag === 'INPUT') return !NOT_TEXT_INPUTS.includes(typeof element.type === 'string' ? element.type.toLowerCase() : '');
+  return tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable === true;
+}
+
+/** 창이 다른 프로그램 뒤에 있을 때의 초당 장 수. */
+export const OFFICE_UNFOCUSED_FPS = 15;
+
+export interface OfficeDrawPace {
+  /** 그려도 되는지. false 면 반복 그리기를 아예 세운다. */
+  draw: boolean;
+  /** 초당 장 수 상한. 없으면 모니터에 맞춘다. */
+  maxFps: number | undefined;
+}
+
+/** 창 상태에서 그리기 속도를 정한다. */
+export function officeDrawPace(state: { visible: boolean; focused: boolean }): OfficeDrawPace {
+  if (!state.visible) return { draw: false, maxFps: undefined };
+  return { draw: true, maxFps: state.focused ? undefined : OFFICE_UNFOCUSED_FPS };
+}

@@ -188,6 +188,10 @@ export interface UserPreferences {
 
   // 화이트보드 배경색
   whiteboardBgColor?: string;  // 기본값 '#FFFFFF'
+  /** 사무실: 켜면 사무실 화면을 열 때 내 자리 화면(대시보드)부터 띄운다. */
+  officeStartAtDesk?: boolean;
+  /** 사무실 공지 게시판: 계정 id → 마지막으로 게시판을 열어 본 때의 가장 새 메모 시각. 그 뒤에 남이 붙인 메모를 '새 메모'로 센다. */
+  officeNotesSeen?: Record<string, string>;
 
   // 설정 사이드바: 접힌 그룹 ID 목록
   settingsCollapsedGroups?: string[];

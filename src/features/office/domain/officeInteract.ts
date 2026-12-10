@@ -1,0 +1,269 @@
+/**
+ * F 와 숫자키의 규칙 — 판단만 한다(무엇을 열고 닫는지는 render/OfficeStage.ts 와 OfficeView.tsx 가 한다).
+ *
+ * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기(2단계) → 앉아 있으면 내 자리 화면 또는 일어나기 → 사람 또는 벽의 것
+ * (보드 보기, 창문·테라스 문 여닫기) → 자리에 앉기.
+ * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
+ *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 1단계에는 다른 사람이 없어 person 이 늘 null 이다.
+ * - 보드와 창문·테라스 문이 둘 다 닿으면 옆으로 더 가까운 것 하나만 잡는다(officeNearerOnWall).
+ * - 내 자리에 앉아 있으면 F 는 내 자리 화면(기존 대시보드)을 연다. 일어나는 것은 이동키나 바닥 누르기다.
+ *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
+ * - 내 자리 화면이 열려 있는 동안에는 F 가 아무 일도 하지 않는다 — 대시보드의 위젯이 글자 키를 스스로 쓴다. Esc 와 단추로 돌아온다.
+ *
+ * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
+ */
+import { OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
+import type { OfficeFacing, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import { isOfficeBoardKind, officeBoardNumber } from '../../../shared/officeBoards.ts';
+import type { OfficeBoardKind } from '../../../shared/officeBoards.ts';
+import { officeWallHides } from './officeCamera.ts';
+import { officeVentRun } from './officeGas.ts';
+import { officeRoomAt } from './officeGrid.ts';
+import type { OfficeGrid } from './officeGrid.ts';
+import { officeWallItemRun } from './officeRooms.ts';
+import type { OfficeAim } from './officeRooms.ts';
+
+/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면. */
+export type OfficeOpenKind = 'board' | 'desk';
+
+export interface OfficeFState {
+  open: OfficeOpenKind | null;
+  /** 2단계: 손을 잡고 있거나(hand) 들고 있다(carry). 1단계에는 늘 null. */
+  holding: 'hand' | 'carry' | null;
+  seated: boolean;
+  /** 앉아 있는 의자가 내 자리인지. */
+  seatIsMine: boolean;
+  /** 보고 있는 쪽. U 가 북쪽(벽 쪽)이다. */
+  facing: OfficeFacing;
+  /** F 가 닿는 보드(벽붙이 id). 없으면 null. */
+  board: string | null;
+  /** F 가 닿는 창문·테라스 문과 그것이 붙은 벽의 방향. 없으면 null. 보드와 둘 다 닿을 때는 더 가까운 쪽만 넣는다. */
+  vent: { id: string; side: OfficeWallSide } | null;
+  /** 2단계: F 가 닿는 사람(계정 id). 1단계에는 늘 null. */
+  person: string | null;
+  /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
+  nearMySeat: boolean;
+}
+
+export type OfficeFAction =
+  | { type: 'close' }
+  | { type: 'release' }
+  | { type: 'throw' }
+  | { type: 'stand' }
+  | { type: 'desk' }
+  | { type: 'board'; id: string }
+  | { type: 'vent'; id: string }
+  | { type: 'person'; id: string }
+  | { type: 'sit' };
+
+/** 그 벽을 마주 보는 쪽. */
+const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
+
+/** 지금 F 를 누르면 무엇이 되는지. 할 일이 없으면 null. */
+export function officeFAction(state: OfficeFState): OfficeFAction | null {
+  if (state.open === 'board') return { type: 'close' };
+  if (state.open === 'desk') return null;
+  if (state.holding === 'hand') return { type: 'release' };
+  if (state.holding === 'carry') return { type: 'throw' };
+  if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
+  if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
+  if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
+  if (state.person) return { type: 'person', id: state.person };
+  return state.nearMySeat ? { type: 'sit' } : null;
+}
+
+/** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
+export function officeFPrompt(action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean } = {}): string {
+  if (!action) return '';
+  switch (action.type) {
+    case 'close': return 'F 닫기';
+    case 'release': return 'F 손 놓기';
+    case 'throw': return 'F 던지기';
+    case 'stand': return 'F 일어나기';
+    case 'desk': return 'F 내 자리 화면 열기 · 움직이면 일어납니다';
+    case 'board': return `F ${names.board ?? '보드'} 보기`;
+    case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
+    case 'person': return `F ${names.person ?? '동료'}`;
+    case 'sit': return 'F 내 자리에 앉기';
+  }
+}
+
+// ─── 보드에 닿는지 ───
+
+/** 벽에서 남쪽으로 이만큼 안에 서 있으면 F 가 그 벽의 보드에 닿는다(칸). */
+export const OFFICE_BOARD_REACH = 2.3;
+/** 보드의 양 끝에서 옆으로 이만큼 벗어나도 닿는다(칸). */
+export const OFFICE_BOARD_SIDE = 0.4;
+
+/** 지금 볼 수 있는 보드인지: 붙을 수 있는 북쪽 벽에 붙어 있고, 그 벽이 나를 가려 내려가 있지 않다. */
+function shownBoard(grid: OfficeGrid, item: OfficeWallItem, me: { x: number; z: number }): boolean {
+  if (!isOfficeBoardKind(item.kind) || item.side !== 'N') return false;
+  const run = officeWallItemRun(grid, item);
+  return !!run && !officeWallHides(run, me);
+}
+
+/**
+ * F 가 닿는 보드: 내가 서 있는 방의 북쪽 벽에 걸려 있고, 그 앞(남쪽) OFFICE_BOARD_REACH 안에 서 있어야 한다.
+ * 여러 개가 닿으면 내가 그 앞에 서 있는 것(보드의 폭 안), 다음으로 옆으로 덜 벗어난 것. 벽 너머의 방에 걸린 보드는 닿지 않는다.
+ */
+export function officeBoardInReach(grid: OfficeGrid, items: readonly OfficeWallItem[], me: { x: number; z: number }): OfficeWallItem | null {
+  const cx = Math.floor(me.x), cz = Math.floor(me.z), room = officeRoomAt(grid, cx, cz);
+  if (room < 0) return null;
+  let best: OfficeWallItem | null = null, bestOff = Infinity, bestMid = Infinity;
+  for (const item of items) {
+    if (!shownBoard(grid, item, me)) continue;
+    const run = officeWallItemRun(grid, item);
+    if (!run || run.room !== room) continue;
+    const depth = me.z - item.line;
+    if (depth < 0 || depth > OFFICE_BOARD_REACH || me.x < item.from - OFFICE_BOARD_SIDE || me.x > item.to + OFFICE_BOARD_SIDE) continue;
+    // 벽까지의 칸이 모두 같은 방이어야 한다(오목한 방에서 빈 땅 너머의 벽을 잡지 않게).
+    let clear = true;
+    for (let z = item.line; z < cz; z++) if (officeRoomAt(grid, cx, z) !== room) { clear = false; break; }
+    if (!clear) continue;
+    // 보드의 폭에서 옆으로 벗어난 거리(그 앞에 서 있으면 0). 같으면 가운데가 가까운 쪽.
+    const off = Math.max(0, item.from - me.x, me.x - item.to), mid = Math.abs(me.x - (item.from + item.to) / 2);
+    if (off < bestOff - 1e-9 || (Math.abs(off - bestOff) <= 1e-9 && mid < bestMid)) { best = item; bestOff = off; bestMid = mid; }
+  }
+  return best;
+}
+
+/**
+ * 마우스가 가리키는 보드(보드의 판을 가리켜야 한다 — 벽 발치의 바닥은 걷는 자리다). 카메라에 더 가까운 서 있는 벽이
+ * 그 앞을 가리고 있으면 null. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
+ */
+export function officeBoardAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }): OfficeWallItem | null {
+  const ray = aim.ray;
+  if (!ray || Math.abs(ray.dz) < 1e-6) return null;
+  const at = (line: number) => { const t = (line - ray.oz) / ray.dz; return { t, x: ray.ox + t * ray.dx, y: ray.oy + t * ray.dy }; };
+  let best: OfficeWallItem | null = null, bestT = Infinity;
+  for (const item of items) {
+    if (!shownBoard(grid, item, me)) continue;
+    const hit = at(item.line);
+    if (hit.t <= 0 || hit.t >= bestT || hit.x < item.from || hit.x > item.to || hit.y < item.y0 || hit.y > item.y1) continue;
+    best = item; bestT = hit.t;
+  }
+  if (!best) return null;
+  // 카메라는 남쪽에 있다: 보드보다 남쪽(line 이 큰)의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
+  for (const run of grid.walls) {
+    if (run.side !== 'N' || run.line <= best.line || officeWallHides(run, me)) continue;
+    const hit = at(run.line);
+    if (hit.t > 0 && hit.t < bestT && hit.x >= run.from && hit.x <= run.to && hit.y >= 0 && hit.y <= OFFICE_WALL_HEIGHT) return null;
+  }
+  return best;
+}
+
+// ─── 창문·테라스 문에 닿는지 ───
+
+/** 벽에서 방 안쪽으로 이만큼 안에 서 있으면 F 가 그 벽의 창문·테라스 문에 닿는다(칸). */
+export const OFFICE_VENT_REACH = 1.9;
+/** 양 끝에서 옆으로 이만큼 벗어나도 닿는다(칸). */
+export const OFFICE_VENT_SIDE = 0.5;
+/** 남쪽 턱 위의 유리 띠를 가리킬 때 받아 주는 높이(칸). */
+const SOUTH_STRIP_TOP = 0.6;
+
+export function officeVentName(kind: OfficeWallItem['kind']): string {
+  return kind === 'terrace' ? '테라스 문' : '창문';
+}
+
+const alongX = (side: OfficeWallSide) => side === 'N' || side === 'S';
+
+/**
+ * F 가 닿는 창문·테라스 문: 내가 서 있는 방의 바깥벽에 붙어 있고, 그 벽에서 방 안쪽으로 OFFICE_VENT_REACH 안에 서 있어야 한다.
+ * 네 방향의 벽 모두 같다. 여러 개가 닿으면 내가 그 앞에 서 있는 것, 다음으로 옆으로 덜 벗어난 것.
+ */
+export function officeVentInReach(grid: OfficeGrid, items: readonly OfficeWallItem[], me: { x: number; z: number }): OfficeWallItem | null {
+  const cx = Math.floor(me.x), cz = Math.floor(me.z), room = officeRoomAt(grid, cx, cz);
+  if (room < 0) return null;
+  let best: OfficeWallItem | null = null, bestOff = Infinity, bestMid = Infinity;
+  for (const item of items) {
+    const run = officeVentRun(grid, item);
+    if (!run || run.room !== room) continue;
+    const flat = alongX(item.side), near = item.side === 'N' || item.side === 'W';
+    const across = flat ? me.z : me.x, along = flat ? me.x : me.z;
+    const depth = near ? across - item.line : item.line - across;
+    if (depth < 0 || depth > OFFICE_VENT_REACH || along < item.from - OFFICE_VENT_SIDE || along > item.to + OFFICE_VENT_SIDE) continue;
+    // 벽까지의 칸이 모두 같은 방이어야 한다(오목한 방에서 빈 땅 너머의 벽을 잡지 않게).
+    const mine = flat ? cz : cx, edge = near ? item.line : item.line - 1;
+    let clear = true;
+    for (let c = Math.min(mine, edge); c <= Math.max(mine, edge); c++) if (officeRoomAt(grid, flat ? cx : c, flat ? c : cz) !== room) { clear = false; break; }
+    if (!clear) continue;
+    const off = Math.max(0, item.from - along, along - item.to), mid = Math.abs(along - (item.from + item.to) / 2);
+    if (off < bestOff - 1e-9 || (Math.abs(off - bestOff) <= 1e-9 && mid < bestMid)) { best = item; bestOff = off; bestMid = mid; }
+  }
+  return best;
+}
+
+/** 보드와 창문·테라스 문이 둘 다 닿을 때 F 가 잡는 쪽: 그 가운데까지 옆으로 더 가까운 것. 같으면 보드. */
+export function officeNearerOnWall(me: { x: number; z: number }, board: OfficeWallItem | null, vent: OfficeWallItem | null): 'board' | 'vent' | null {
+  if (!board) return vent ? 'vent' : null;
+  if (!vent) return 'board';
+  const mid = (item: OfficeWallItem) => Math.abs((alongX(item.side) ? me.x : me.z) - (item.from + item.to) / 2);
+  return mid(vent) < mid(board) ? 'vent' : 'board';
+}
+
+/**
+ * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 것, 카메라에 더 가까운 서 있는 가로 벽에
+ * 가려진 것은 null. 남쪽 벽에서는 턱 위의 유리 띠를 가리킨다. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
+ */
+export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }): OfficeWallItem | null {
+  const ray = aim.ray;
+  if (!ray) return null;
+  let best: OfficeWallItem | null = null, bestT = Infinity;
+  for (const item of items) {
+    const run = officeVentRun(grid, item);
+    if (!run) continue;
+    const flat = alongX(item.side);
+    if (item.side === 'N' && officeWallHides(run, me)) continue;
+    const d = flat ? ray.dz : ray.dx;
+    if (Math.abs(d) < 1e-6) continue;
+    const t = (item.line - (flat ? ray.oz : ray.ox)) / d;
+    if (t <= 0 || t >= bestT) continue;
+    const along = flat ? ray.ox + t * ray.dx : ray.oz + t * ray.dz, y = ray.oy + t * ray.dy;
+    const y0 = item.side === 'S' ? 0 : item.y0, y1 = item.side === 'S' ? SOUTH_STRIP_TOP : item.y1;
+    if (along < item.from || along > item.to || y < y0 || y > y1) continue;
+    best = item; bestT = t;
+  }
+  if (!best) return null;
+  // 카메라는 남쪽에 있다: 그보다 남쪽의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
+  if (Math.abs(ray.dz) < 1e-6) return best;
+  for (const run of grid.walls) {
+    if (run.side !== 'N' || officeWallHides(run, me)) continue;
+    const t = (run.line - ray.oz) / ray.dz;
+    if (t <= 0 || t >= bestT - 1e-6) continue;
+    const x = ray.ox + t * ray.dx, y = ray.oy + t * ray.dy;
+    if (x >= run.from && x <= run.to && y >= 0 && y <= OFFICE_WALL_HEIGHT) return null;
+  }
+  return best;
+}
+
+// ─── 숫자키와 가장자리 단추 ───
+
+export type OfficeQuickTarget = OfficeBoardKind | 'desk';
+
+export const OFFICE_QUICK_TARGETS: ReadonlyArray<{ key: string; target: OfficeQuickTarget; name: string }> = [
+  { key: '1', target: 'whiteboard', name: '화이트보드' },
+  { key: '2', target: 'notice', name: '공지 게시판' },
+  { key: '3', target: 'calendar', name: '일정표' },
+  { key: '4', target: 'desk', name: '내 자리 화면' },
+];
+
+/** 숫자키(글자판 위의 숫자와 숫자판) → 바로 열 것. Ctrl·Alt·Shift 와 함께 누른 것은 받지 않는다. 키의 위치(event.code)로 읽는다. */
+export function officeQuickTarget(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeQuickTarget | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  const match = /^(?:Digit|Numpad)([1-4])$/.exec(event.code);
+  return match ? OFFICE_QUICK_TARGETS[Number(match[1]) - 1].target : null;
+}
+
+/**
+ * 숫자키와 단추가 여는 보드: 그 종류 가운데 번호가 가장 작은 것(화이트보드라면 1번 = 기존 공유 화이트보드).
+ * 벽에 붙어 있지 못한 것(벽이 없어진 자리)은 세지 않는다. 없으면 null.
+ */
+export function officeQuickBoard(grid: OfficeGrid, items: readonly OfficeWallItem[], kind: OfficeBoardKind): OfficeWallItem | null {
+  let best: OfficeWallItem | null = null, bestN = Infinity;
+  for (const item of items) {
+    if (item.kind !== kind || item.side !== 'N' || !officeWallItemRun(grid, item)) continue;
+    const n = officeBoardNumber(item.id, kind) ?? 1000;
+    if (n < bestN) { best = item; bestN = n; }
+  }
+  return best;
+}
