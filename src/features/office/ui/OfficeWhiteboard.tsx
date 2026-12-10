@@ -236,7 +236,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     // 그사이 다른 사람이 지운 획은 '내가 뺀 것'에 넣지 않는다 — 넣으면 되돌릴 때 내가 지우지 않은 그림이 되살아난다.
     const now = engineRef.current.state.strokes;
     const gone = officeWbPresent(now, op.removed);
-    const done: OfficeWbOp = gone === op.removed ? op : { removed: gone, added: op.added };
+    const done: OfficeWbOp = gone === op.removed ? op : { ...op, removed: gone };
     if (done.removed.length === 0 && done.added.length === 0) return;
     // 되돌릴 때 되살릴 것은 '지금 보이는 모양'이다(옛 지우개 자국에 파인 곳은 빼고 — domain 의 officeWbLift).
     let restored = restore;
@@ -246,7 +246,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
       restored = lifted;
       // 토막(새 id)으로 되살아날 획을 앞선 기록이 옛 id 로 기억하고 있으면, 그 자리도 토막들로 바꿔 적는다.
       historyRef.current = officeWbHistorySwap(historyRef.current, swaps);
-      // 되살릴 때 돌아갈 자리(그 획 바로 뒤에 남는 획)를 적어 둔다 — 통째로 지운 것은 순서 그대로 되살리므로 적지 않는다.
+      // 되살릴 때 돌아갈 자리(그 획 바로 뒤에 남는 획, 없으면 '끝')를 적어 둔다 — 통째로 지운 것은 순서 그대로 되살리므로 적지 않는다.
       if (inPlace) seats = officeWbSeats(now, done.removed, swaps);
     }
     const back: OfficeWbOp = seats && seats.size > 0 ? { removed: done.added, added: restored, before: seats } : { removed: done.added, added: restored };
