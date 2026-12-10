@@ -2606,7 +2606,13 @@ registerOfficeLayoutIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeLa
 const officeArts = createOfficeArtFileStore(getDataPath());
 registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts });
 // 사무실 벽의 화이트보드: 기존 공유 화이트보드 파일과 같은 폴더(보드 번호마다 파일 하나)와 그 안의 보관함(PNG).
-registerOfficeBoardIpc({ ipc: ipcMain, getSessionOriginOrThrow, files: createOfficeBoardFiles(getSharedWhiteboardDir) });
+// 넷째 인자: 그 폴더가 공유 드라이브 쪽인지 — getSharedWhiteboardDir 가 공유 드라이브를 고를 때 돌려주는 바로 그 값과 견준다.
+// 드라이브가 안 붙어 이 PC 의 shared-whiteboard 폴더를 고른 동안에는 2번부터의 보드를 읽지도 쓰지도 않는다(electron/officeBoardFiles.ts).
+registerOfficeBoardIpc({
+  ipc: ipcMain,
+  getSessionOriginOrThrow,
+  files: createOfficeBoardFiles(getSharedWhiteboardDir, undefined, undefined, (folder) => folder === SHARED_DRIVE_BASE),
+});
 // BAE경: 세션 토큰 래퍼만 부른다. OpenAI 키는 이 프로세스의 메모리에만 있다 (계획 14의 4장).
 const baeStore = createBaeStore(supabaseClient, { tokenFor: actorId => sessionManager.getSessionTokenFor(actorId) });
 const baeKeyring = createBaeKeyring(actorId => baeStore.getKey(actorId));
@@ -5807,9 +5813,8 @@ app.on('before-quit', (e) => {
 
       // 배경 도면의 보관 파일: 창이 마저 보낸 쓰기까지 끝난 뒤에 끈다(최대 2초).
       await finishKeptEditsBeforeExit({ rendererFlush, store: backgroundKeptEdits });
-      // 사무실 배치 파일도 마저 쓴 뒤에 끈다(최대 2초).
-      await officeLayouts.flush();
-      await officeArts.flush();
+      // 사무실 배치 파일과 그림 파일도 마저 쓴 뒤에 끈다(둘을 함께 기다려 합쳐서 최대 2초 — flush 는 던지지 않는다).
+      await Promise.all([officeLayouts.flush(), officeArts.flush()]);
 
       // ★ 자동 업데이트 적용 (마지막 step)
       // "지금 업데이트"는 즉시 installer helper를 띄워 최신 버전으로 연다.

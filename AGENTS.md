@@ -175,6 +175,17 @@ Supabase(PostgreSQL + Realtime)를 단일 진실의 원천(SSOT)으로 사용. G
 - 파일 연결은 변형의 선택적 `workFilePath`와 수정본의 선택적 `sourceImagePath`로 구분한다. 기존 수정본 `filePath`는 작업파일 호환용이며 명시적인 빈 경로를 구형 값으로 되살리지 않는다. 이미지 갱신은 새 수정본을 추가하고 연결 해제는 원본·미리보기를 삭제하지 않는다.
 - `background:read-image-file`은 읽기 전후 세션/admin을 확인하고 로컬·공유 경로의 **PNG/JPG**를 20MB 이내로 받는다(`.webp` 경로는 거절한다 — 메인의 `nativeImage`가 풀지 못한다. WebP는 화면이 다시 그려 올리는 길로만 들어온다: 파일 선택, 끌어다 놓기). main의 nativeImage로 검증·1600px 이내 축소하며 투명도를 보존한다. renderer에서 100개 수정본 제한을 읽기/업로드 전에 확인하고 domain/SQL에서도 검증한다.
 
+### 사무실 경계 (v1.154.0, 1단계 — 시험 공개)
+
+- 2.5D 도트 사무실(`src/features/office/`)은 메뉴와 화면이 `src/features/playground/featureFlag.ts`의 `canAccessOffice`(한솔 계정 + 시험 계정 목록 — 지금은 비어 있다)를 거치고, 꾸미기(가구 · 방 · 벽에 붙이기 · 소품 그림)는 `canEditOffice` 를 거친다. **잠금은 화면에서만 건다**: 메인의 사무실 채널과 서버의 공지 게시판 함수는 로그인한 팀원이면 받는다(설계대로). 공개 범위를 바꿀 때는 `canAccessOffice` 만 바꾸고, 그 전에는 **팀원 화면에 보이는 변화를 만들지 않는다**(기존 '대시보드' 메뉴와 화면은 이 장치와 무관하다).
+- 배치와 내 그림은 이 PC 에만 둔다: 메인이 계정별 파일 `%APPDATA%\Bflow-BGonly\office-layout.<계정 id>.json` · `office-art.<계정 id>.json` 에 쓴다(`electron/officeLayoutStore.ts`, 채널 `office-layout:get/put` · `office-art:get/put`). 화면은 계정을 말하지 않고 메인의 세션이 정하며, 요청마다 세션 번호(epoch)를 확인한다. Supabase 로 보내지 않는다. 읽지 못한 파일은 덮어쓰지 않고, 깨진 파일은 이름을 바꿔 옆에 남긴다. 종료할 때 두 파일의 남은 쓰기를 함께 최대 2초 기다린다.
+- 화이트보드 파일(`electron/officeBoardFiles.ts`, 채널 `office-board:*`, 이름 규칙 `src/shared/officeBoards.ts`)은 기존 공유 화이트보드와 같은 폴더를 쓴다. **1번 보드** = 대시보드 화이트보드 위젯의 '공유' 탭과 같은 방(`bflow-whiteboard-shared`) · 같은 파일(`whiteboard-public.json`)이고, 공유 드라이브가 없을 때 이 PC 의 `shared-whiteboard` 폴더를 쓰는 것도 기존과 같다. **2번부터**(`whiteboard-public-<번호>.json`)는 같이 그리기 없이 저장만 하며 공유 폴더의 파일이 유일한 원본이다 — **공유 드라이브가 안 붙은 동안에는 읽기 · 쓰기 · 보관함 저장을 모두 거절한다**(이 PC 폴더의 '파일 없음'을 빈 판으로 열어 두었다가, 드라이브가 붙은 뒤 공유 파일 위에 저장하는 길을 막는다). 공유 폴더인지는 `getSharedWhiteboardDir` 가 돌려준 폴더가 `SHARED_DRIVE_BASE` 인지로 가린다. 보드 파일은 들여쓰기 없이 쓴다.
+- 보관함(`whiteboard-snapshots`)의 PNG 는 덮어쓰지 않고(이미 있으면 번호를 붙임) 앱에서 지우지 않는다. 화면이 보낸 글자를 경로에 그대로 넣지 않는다 — 보드 번호와 규칙에 맞는 이름만 받는다.
+- 공지 게시판의 정본은 `office_notes` 표다(RLS on · 정책 0개 · anon/authenticated 권한 회수). 앱은 세션 토큰을 받는 SECURITY DEFINER 래퍼 `office_notes_session_list/add/update/move/set_pinned/delete` 만 부르고(renderer → preload(요청 epoch) → `electron/officeNotesIpc.ts` → `electron/officeNotesStore.ts`, 토큰은 main 밖으로 내보내지 않는다), 붙인 사람과 관리자 판정은 서버가 한다. '다른 곳에서 먼저 바뀜'은 PT409(40001 금지). 규칙의 TypeScript 짝은 `src/shared/officeNotes.ts` — 바꿀 땐 둘 다.
+- 동기화: 표를 publication 에 넣지 않는다. statement 트리거가 내용 없는 `office-notes-changed` 신호만 보내고, main 이 모든 창에 `office-notes:changed` 를 보내면 화면이 0.3초 모아 래퍼로 다시 읽는다. 일정 간격으로 읽지 않는다. 벽의 화이트보드 그림도 사무실에 들어올 때와 창으로 돌아왔을 때(1분에 한 번까지)만 파일에서 다시 읽고, 내가 저장한 보드는 저장한 그림으로 바로 바꾼다.
+- 운영 DB 적용은 하나: `DEVLOG/migrations/2026-12-11-office-notes.sql`(2026-12-11, 20261210174018). 새 DB 에는 이 파일을 적용하고 `DEVLOG/verification/2026-12-11-office-notes-smoke.sql`(BEGIN…ROLLBACK)로 확인한다. preview 는 `src/mocks/officePreviewStore.ts` 가 같은 규칙으로 흉내 낸다.
+- 설계 · 브리프는 `docs/superpowers/` 아래 `2026-12-10-office-*`, 만든 것의 지도는 `docs/superpowers/task-briefs/2026-12-10-office-common.md` 7절.
+
 ---
 
 ## 경로

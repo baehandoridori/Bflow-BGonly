@@ -38,6 +38,7 @@ import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import { OfficeStage } from './render/OfficeStage';
+import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
 import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
@@ -58,8 +59,6 @@ const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], proble
 const noNotice = () => NOTICE_LOADING;
 const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기 · G 방구 · 창문은 눌러서 여닫기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
-/** 기존 화이트보드의 바탕색 기본값(WhiteboardCanvas 와 같다). */
-const WHITEBOARD_BG = '#1A1D27';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
@@ -132,8 +131,8 @@ export default function OfficeView() {
     return () => { alive = false; };
   }, [userId, canEdit]);
 
-  // ── 이 PC 의 설정: 화이트보드 바탕색(기존 화이트보드의 설정 그대로)과 '사무실을 열면 내 자리 화면부터'. ──
-  const [whiteboardBg, setWhiteboardBg] = useState(WHITEBOARD_BG);
+  // ── 이 PC 의 설정: 화이트보드 바탕색(흰 종이가 기본 — 설정에서 직접 고른 색이 있으면 그 색)과 '사무실을 열면 내 자리 화면부터'. ──
+  const [whiteboardBg, setWhiteboardBg] = useState(OFFICE_WHITEBOARD_PAPER);
   const [startAtDesk, setStartAtDesk] = useState(false);
   const [prefsReady, setPrefsReady] = useState(false);
   /** 공지 게시판을 마지막으로 열어 본 때의 가장 새 메모 시각(이 계정). 본 적이 없으면 null. */
@@ -149,7 +148,7 @@ export default function OfficeView() {
     void loadPreferences().then((prefs) => {
       if (!alive) return;
       prefsExisted.current = prefs !== null;
-      setWhiteboardBg(prefs?.whiteboardBgColor ?? WHITEBOARD_BG);
+      setWhiteboardBg(officeWhiteboardPaper(prefs?.whiteboardBgColor));
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
