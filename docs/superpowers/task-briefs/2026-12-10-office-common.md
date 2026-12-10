@@ -25,7 +25,7 @@
 ## 2. 세션 규칙
 
 1. 이 세션은 PR 하나만 한다. 최신 `main`에서 브리프에 적힌 이름으로 브랜치와 워크트리를 만든다. 커밋은 작게, 한글 메시지로.
-2. 화면을 바꿨으면 앱과 같은 엔진으로 본다. `npm run dev:renderer`(주소 `http://localhost:5190/?preview=1`)를 띄우고, `scripts/preview-electron.cjs`(39줄)를 본뜬 임시 스크립트로 Electron을 화면 밖 창(`show: false`, `offscreen`)으로 열어 `capturePage`로 찍는다. 임시 스크립트는 커밋하지 않는다. 한솔 PC에 보이는 창을 띄우지 않는다. 방법의 근거는 `tasks/lessons.md:834–843`, `DEVLOG/background-3d-opus-handoff-2026-10-07.md:311`.
+2. 화면을 바꿨으면 앱과 같은 엔진으로 본다. `npm run dev:renderer`를 띄우고(기본 포트는 5173이다. 환경변수 `PORT=5190`으로 띄우면 `scripts/preview-electron.cjs`의 기본 주소 `http://localhost:5190/?preview=1`과 맞는다), `scripts/preview-electron.cjs`(39줄)를 본뜬 임시 스크립트로 Electron을 화면 밖 창(`show: false`, `offscreen`)으로 열어 `capturePage`로 찍는다. 임시 스크립트는 커밋하지 않는다. 한솔 PC에 보이는 창을 띄우지 않는다. 방법의 근거는 `tasks/lessons.md:834–843`, `DEVLOG/background-3d-opus-handoff-2026-10-07.md:311`.
 3. 미리보기의 로그인 계정은 id `'1'`, 이름 `배한솔`이다(`src/mocks/devElectronAPI.ts:78`). 그래서 미리보기에서 사무실이 보인다.
 4. PR 본문은 `pr-creator` 스킬로 쓴다. 업데이트 요약과 `DEVLOG/update-notes.json`은 비개발자 톤으로, "아직 팀에는 안 보이는 준비 작업"임을 한 줄로 밝힌다. 버전은 머지 직전 `origin/main`의 `package.json`을 보고 정한다(`package-lock.json`도 함께).
 5. PR을 열면 `codex-review-loop` 스킬로 리뷰를 돌린다. 코덱스가 OK 하면 머지한다(merge commit). 한도로 못 돌면 로컬 5축 리뷰(정확성·데이터 안전·접근성·움직임·부하)를 PR에 적고 머지한다.
