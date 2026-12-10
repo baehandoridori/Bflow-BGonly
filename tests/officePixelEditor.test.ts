@@ -381,3 +381,60 @@ test('back to the default character: every pose is replaced in one step that und
   editor.replaceAll(base, '');
   same(char.layers.D, { ...drawn, data: char.layers.D.data }, 'closed: nothing is replaced');
 });
+
+test('a drag cut short — by Esc, a tool key, another pose, select-all, another press or another picture — keeps and saves what was drawn', () => {
+  const doc = blankArt(), { editor, changes } = open(doc), board = doc.layers.A;
+  const cutShort = (what: string, during: () => void, saves = 1) => {
+    const before = changes.length;
+    during();
+    const after = changes.slice(before);
+    assert.equal(after.filter(Boolean).length, saves, `${what}: saved`);
+    const at = changes.length, dots = count(board);
+    editor.pointerMove(7, 7);
+    editor.pointerUp();
+    assert.deepEqual([changes.length, count(board)], [at, dots], `${what}: the rest of the drag is not drawn, and nothing more is saved`);
+  };
+  // Esc in the middle of a pencil stroke
+  cutShort('Esc', () => { editor.pointerDown(1, 1); editor.pointerMove(3, 1); assert.equal(editor.key({ code: 'Escape' }), true); });
+  assert.equal(count(board), 3);
+  editor.undo();
+  assert.equal(count(board), 0, 'one undo step, as if the mouse had been let go');
+  editor.redo();
+  // a tool key in the middle of a stroke: the stroke ends there (it does not go on with the other tool)
+  cutShort('tool', () => { editor.pointerDown(1, 3); editor.pointerMove(2, 3); editor.setTool('erase'); });
+  assert.deepEqual([count(board), editor.getState().tool], [5, 'erase']);
+  editor.setTool('pen');
+  // select-all in the middle of a stroke
+  cutShort('select all', () => { editor.pointerDown(1, 5); editor.key({ code: 'KeyA', ctrlKey: true }); });
+  assert.deepEqual(editor.getState().selection, { x: 0, y: 0, w: 8, h: 8 });
+  editor.key({ code: 'Escape' });
+  // Esc while a chosen piece is being dragged: it stays where it was dragged to
+  editor.setTool('select');
+  editor.pointerDown(0, 0); editor.pointerMove(3, 1); editor.pointerUp();
+  const dots = count(board);
+  cutShort('Esc while moving', () => { editor.pointerDown(1, 1); editor.pointerMove(1, 2); assert.equal(editor.key({ code: 'Escape' }), true); });
+  assert.deepEqual([editor.getState().selection, count(board), hexAt(board, 1, 2), hexAt(board, 1, 1)], [null, dots, '#6c5ce7', '']);
+  // a press that arrives while a drag is still open (the letting go was missed): the first stroke is saved, then the new one starts
+  editor.setTool('pen');
+  const before = changes.length;
+  editor.pointerDown(6, 0);
+  editor.pointerDown(6, 2);
+  assert.deepEqual(changes.slice(before), [false, true, false]);
+  editor.pointerUp();
+  assert.deepEqual(changes.slice(before), [false, true, false, true]);
+
+  // my character: going to another pose in the middle of a stroke saves it; so does opening another picture
+  const char = blankChar(), mine = open(char);
+  mine.editor.pointerDown(4, 4);
+  mine.editor.setPose('U');
+  assert.deepEqual([mine.changes, hexAt(char.layers.D, 4, 4), mine.editor.getState().cur], [[false, true], '#6c5ce7', 'U']);
+  mine.editor.pointerMove(9, 9);
+  assert.equal(count(char.layers.U), 0, 'the drag does not go on into the other pose');
+  mine.editor.pointerDown(5, 5);
+  const other = blankArt();
+  mine.editor.open(other);
+  assert.deepEqual(mine.changes, [false, true, false, true]);
+  assert.equal(hexAt(char.layers.U, 5, 5), '#6c5ce7');
+  mine.editor.pointerMove(6, 6);
+  assert.equal(count(other.layers.A), 0);
+});

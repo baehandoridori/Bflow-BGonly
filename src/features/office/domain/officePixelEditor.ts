@@ -138,6 +138,8 @@ export class OfficePixelEditor {
 
   /** 그릴 그림을 연다. 되돌리기 기록과 선택은 비운다(복사해 둔 그림과 색·도구는 그대로 간다). */
   open(doc: OfficePixelDoc): void {
+    // 다른 그림을 끌던 중이었으면 그 그림에 그린 데까지 저장하고 넘어간다.
+    this.pointerUp();
     this.doc = doc;
     this.cur = Object.prototype.hasOwnProperty.call(doc.layers, doc.cur) ? doc.cur : Object.keys(doc.layers)[0] ?? '';
     this.undoStack = []; this.redoStack = []; this.sel = null; this.float = null; this.gesture = null; this.message = '';
@@ -158,6 +160,8 @@ export class OfficePixelEditor {
 
   setTool(tool: OfficePixelTool): void {
     if (tool === this.tool) return;
+    // 끌던 중에 도구 키를 눌렀으면 거기까지를 한 획으로 끝낸다(그린 데까지 남기고 저장한다).
+    this.pointerUp();
     // 선택 도구를 내려놓으면 고른 네모도 푼다(붓이 고른 네모 안에만 찍히는 것은 아니다).
     if (this.tool === 'select') this.dropSelection();
     this.tool = tool;
@@ -206,7 +210,8 @@ export class OfficePixelEditor {
   setPose(key: string): void {
     const doc = this.doc;
     if (!doc || key === this.cur || !Object.prototype.hasOwnProperty.call(doc.layers, key)) return;
-    this.dropSelection(); this.gesture = null;
+    this.pointerUp();
+    this.dropSelection();
     this.cur = key; this.rev += 1; this.message = '';
     this.emit();
   }
@@ -217,7 +222,8 @@ export class OfficePixelEditor {
   pointerDown(x: number, y: number): boolean {
     const layer = this.layer();
     if (!layer || x < 0 || y < 0 || x >= layer.w || y >= layer.h) return false;
-    this.gesture = null;
+    // 앞의 끌기가 끝났다는 소식을 못 받았으면(두 번째 손가락, 놓친 뗌) 여기서 끝낸다.
+    this.pointerUp();
     if (this.tool === 'pick') {
       const c = officeGetPixel(layer, x, y);
       if (!c || c[3] === 0) this.setTool('erase'); else this.setColor(officeRgbToHex(c[0], c[1], c[2]));
@@ -284,7 +290,11 @@ export class OfficePixelEditor {
     }
   }
 
-  /** 끌기가 중간에 끊겼다: 그린 데까지는 남긴다(되돌리기로 취소할 수 있다). */
+  /**
+   * 끌기가 중간에 끊겼다: 그린 데까지는 남긴다(되돌리기로 취소할 수 있다).
+   * 끌던 것을 버리는 자리는 모두 pointerUp 을 거친다(Esc·도구 키·포즈 바꾸기·전체 고르기·다른 그림 열기·닫기) — 그냥 잊으면
+   * 화면에는 그려져 있는데 저장은 안 된 점이 남는다. 바로 뒤에 통째로 저장하는 일(붙여넣기·뒤집기·비우기·되돌리기)은 그 저장에 함께 실린다.
+   */
   pointerCancel(): void {
     this.pointerUp();
   }
@@ -396,7 +406,8 @@ export class OfficePixelEditor {
   selectAll(): void {
     const layer = this.layer();
     if (!layer) return;
-    this.dropSelection(); this.gesture = null;
+    this.pointerUp();
+    this.dropSelection();
     this.tool = 'select';
     this.sel = { x: 0, y: 0, w: layer.w, h: layer.h };
     this.say('전체를 골랐어요. 끌거나 방향키로 옮기세요.');
@@ -425,10 +436,11 @@ export class OfficePixelEditor {
     return true;
   }
 
-  /** 선택을 푼다(Esc). 풀 것이 없으면 false. */
+  /** 선택을 푼다(Esc). 끌던 중이면 그린 데까지·옮긴 데까지 남기고 끝낸다. 풀 것이 없으면 false. */
   deselect(): boolean {
     if (!this.sel && !this.gesture) return false;
-    this.dropSelection(); this.gesture = null;
+    this.pointerUp();
+    this.dropSelection();
     this.say('');
     return true;
   }
