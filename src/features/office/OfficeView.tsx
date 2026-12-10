@@ -8,8 +8,11 @@
  * 그 값으로만 켜진다. 내 캐릭터 그리기는 사무실에 들어온 사람이면 누구나 한다(자기 캐릭터다). 두 패널은 한 번에 하나만 열린다.
  *
  * 보드와 내 자리: 무대가 '열어 달라'고 알리면(F · 보드 누르기 · 숫자키 · 아래 오른쪽의 단추) 여기서 패널을 띄운다 — 화이트보드는
- * ui/OfficeWhiteboard.tsx, 공지 게시판·일정표는 ui/OfficeBoardPanel.tsx, 내 자리 화면(기존 대시보드)은 ui/OfficeDeskFrame.tsx.
- * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정)도 여기서 읽어 무대에 넘긴다.
+ * ui/OfficeWhiteboard.tsx, 공지 게시판은 ui/OfficeNoticeBoard.tsx, 일정표는 ui/OfficeBoardPanel.tsx, 내 자리 화면(기존 대시보드)은 ui/OfficeDeskFrame.tsx.
+ * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정, 공지 게시판의 메모지)도 여기서 읽어 무대에 넘긴다.
+ *
+ * 공지 게시판의 메모지는 서버에 있다(팀이 같이 본다). 사무실에 들어올 때 domain/officeNoticeBoard.ts 의 OfficeNoticeBoard 를 하나 세워
+ * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
@@ -17,25 +20,30 @@ import { useMotionPref } from '@/hooks/useMotionPref';
 import { getEvents, loadBflowEvents } from '@/services/calendarService';
 import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
+import { officeNotesFreshCount, officeNotesLatest } from '@/shared/officeNotes';
 import { useAppStore } from '@/stores/useAppStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useCalendarStore } from '@/stores/useCalendarStore';
 import type { WhiteboardData } from '@/types/whiteboard';
+import { createUuid } from '@/utils/createUuid';
 import { OfficeArtStore } from './domain/officeArtStore';
 import type { OfficeArtLibrary } from './domain/officeArtStore';
 import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
+import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
+import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import { OfficeStage } from './render/OfficeStage';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
-import type { OfficeBoardContent, OfficeWhiteboardPicture } from './render/officeBoardPaint';
-import { OfficeBoardPanel, OfficeCalendarBody, OfficeNoticeBody } from './ui/OfficeBoardPanel';
+import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
+import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
 import './office.css';
 
@@ -44,6 +52,8 @@ type OfficeProblem = 'none' | 'unsupported' | 'lost';
 type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null } | { type: 'desk'; from: OfficeScreenRect | null };
 
 const noStore = () => () => undefined;
+const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
+const noNotice = () => NOTICE_LOADING;
 const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
 /** 기존 화이트보드의 바탕색 기본값(WhiteboardCanvas 와 같다). */
@@ -124,15 +134,23 @@ export default function OfficeView() {
   const [whiteboardBg, setWhiteboardBg] = useState(WHITEBOARD_BG);
   const [startAtDesk, setStartAtDesk] = useState(false);
   const [prefsReady, setPrefsReady] = useState(false);
+  /** 공지 게시판을 마지막으로 열어 본 때의 가장 새 메모 시각(이 계정). 본 적이 없으면 null. */
+  const [notesSeen, setNotesSeen] = useState<string | null>(null);
+  /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
+  const prefsExisted = useRef(false);
   const startedRef = useRef(false);
   useEffect(() => {
     let alive = true;
     startedRef.current = false;
     setPrefsReady(false);
+    setNotesSeen(null);
     void loadPreferences().then((prefs) => {
       if (!alive) return;
+      prefsExisted.current = prefs !== null;
       setWhiteboardBg(prefs?.whiteboardBgColor ?? WHITEBOARD_BG);
       setStartAtDesk(prefs?.officeStartAtDesk === true);
+      const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
+      setNotesSeen(typeof seen === 'string' ? seen : null);
       setPrefsReady(true);
     });
     return () => { alive = false; };
@@ -222,7 +240,58 @@ export default function OfficeView() {
     return () => { alive = false; window.removeEventListener('bflow:calendar-changed', refresh); window.removeEventListener('focus', refresh); };
   }, [calendars, userId]);
 
-  const boards = useMemo<OfficeBoardContent>(() => ({ whiteboards, whiteboardBg, month }), [whiteboards, whiteboardBg, month]);
+  // ── 공지 게시판: 서버의 메모지를 쥔 자리를 하나 세운다(사무실에 들어올 때 한 번 읽고, 그 뒤로는 신호가 올 때만). ──
+  const userName = currentUser?.name ?? '';
+  const [noticeBoard, setNoticeBoard] = useState<OfficeNoticeBoard | null>(null);
+  useEffect(() => {
+    if (!userId) { setNoticeBoard(null); return undefined; }
+    const api = window.electronAPI;
+    const made = new OfficeNoticeBoard({
+      bridge: {
+        list: () => api.officeNotesList(), add: (id, draft, x, y) => api.officeNotesAdd(id, draft, x, y),
+        update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
+        setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
+        onChanged: (callback) => api.onOfficeNotesChanged(callback),
+      },
+      user: { id: userId, name: userName }, newId: createUuid,
+    });
+    made.start();
+    setNoticeBoard(made);
+    return () => { made.dispose(); };
+  }, [userId, userName]);
+  const noticeState = useSyncExternalStore(noticeBoard ? noticeBoard.subscribe : noStore, noticeBoard ? noticeBoard.getState : noNotice);
+  const noticeOpen = open?.type === 'board' && open.board.kind === 'notice';
+  // 게시판을 열어 보고 있는 동안에는 붙어 있는 것을 다 본 것으로 친다: 가장 새 메모의 시각을 이 PC 의 설정에 적어 둔다.
+  const latestNote = useMemo(() => officeNotesLatest(noticeState.notes), [noticeState.notes]);
+  const notesSeenRef = useRef(notesSeen);
+  notesSeenRef.current = notesSeen;
+  /** 패널을 연 순간의 '마지막으로 본 때'. 패널은 이것보다 새로운 남의 메모에 '새' 딱지를 단다(열어 둔 동안에는 바뀌지 않는다). */
+  const freshSinceRef = useRef<string | null>(null);
+  const noticeWasOpen = useRef(false);
+  if (noticeOpen && !noticeWasOpen.current) freshSinceRef.current = notesSeen;
+  noticeWasOpen.current = noticeOpen;
+  useEffect(() => {
+    if (!noticeOpen || !prefsReady || !userId || noticeState.status !== 'ready' || !latestNote) return;
+    const seen = notesSeenRef.current;
+    if (seen && Date.parse(seen) >= Date.parse(latestNote)) return;
+    setNotesSeen(latestNote);
+    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못해도 알리지 않는다(다음에 열 때 다시 적는다).
+    // 사람이 누른 일이 아니라 스스로 적는 값이라, 있던 파일이 이번에 읽히지 않았으면 적지 않는다(다른 설정을 지우지 않게).
+    void loadPreferences().then((existing) => {
+      if (!existing && prefsExisted.current) return false;
+      return savePreferences({ ...(existing ?? {}), officeNotesSeen: { ...(existing?.officeNotesSeen ?? {}), [userId]: latestNote } });
+    }).catch(() => undefined);
+  }, [noticeOpen, prefsReady, userId, noticeState.status, latestNote]);
+  const noticeFresh = useMemo(
+    () => (prefsReady && !noticeOpen ? officeNotesFreshCount(noticeState.notes, notesSeen, userId) : 0),
+    [prefsReady, noticeOpen, noticeState.notes, notesSeen, userId],
+  );
+  const noticeFace = useMemo<OfficeNoticeFace>(
+    () => ({ status: noticeState.status, notes: noticeState.notes, fresh: noticeFresh }),
+    [noticeState.status, noticeState.notes, noticeFresh],
+  );
+
+  const boards = useMemo<OfficeBoardContent>(() => ({ whiteboards, whiteboardBg, month, notice: noticeFace }), [whiteboards, whiteboardBg, month, noticeFace]);
   const boardsRef = useRef(boards);
   boardsRef.current = boards;
 
@@ -344,10 +413,16 @@ export default function OfficeView() {
           <div className="office-board-empty"><p>이 화이트보드는 번호를 읽지 못해 열 수 없어요. 꾸미기에서 떼었다가 다시 붙여 주세요.</p></div>
         </OfficeBoardPanel>
       )}
-      {board?.kind === 'notice' && (
-        <OfficeBoardPanel title={board.title} from={open?.from ?? null} reduce={reduce} onClose={close} size="small">
-          <OfficeNoticeBody />
-        </OfficeBoardPanel>
+      {board?.kind === 'notice' && noticeBoard && (
+        <OfficeNoticePanel
+          title={board.title}
+          board={noticeBoard}
+          user={currentUser ? { id: currentUser.id, role: currentUser.role } : null}
+          freshSince={freshSinceRef.current}
+          from={open?.from ?? null}
+          reduce={reduce}
+          onClose={close}
+        />
       )}
       {board?.kind === 'calendar' && (
         <OfficeBoardPanel

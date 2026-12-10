@@ -1,10 +1,11 @@
 /**
- * 벽의 보드를 열었을 때 사무실 위에 뜨는 패널 — 틀(OfficeBoardPanel)과, 공지 게시판·일정표의 내용.
- * 화이트보드의 내용은 ui/OfficeWhiteboard.tsx 가 이 틀 안에 그린다.
+ * 벽의 보드를 열었을 때 사무실 위에 뜨는 패널 — 틀(OfficeBoardPanel)과, 일정표의 내용.
+ * 화이트보드의 내용은 ui/OfficeWhiteboard.tsx 가, 공지 게시판의 내용은 ui/OfficeNoticeBoard.tsx 가 이 틀 안에 그린다.
  *
  * - 패널은 그 보드가 화면에 보이던 자리에서부터 커진다(OfficeGrow — 카메라가 다가가는 것을 갈음한다. 도트 세계는 정수 배로만
  *   커져서 카메라를 매끄럽게 당길 수 없다). 움직임 '최소'·OS 동작 줄이기에서는 바로 뜬다.
  * - 닫기: Esc · 닫기 단추 · 바깥 누르기 · F(무대가 받는다 — domain/officeInteract.ts 의 순서).
+ *   패널 안에 열어 둔 것이 있으면(onEscape) Esc 는 그것부터 닫는다.
  * - 열려 있는 동안 포커스는 패널 안에 머문다(Tab 이 안에서 돈다). 닫으면 열기 전에 있던 곳으로 돌아간다.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
@@ -66,20 +67,28 @@ export interface OfficeBoardPanelProps {
   from: OfficeScreenRect | null;
   reduce: boolean;
   onClose: () => void;
-  /** 패널의 크기: 화이트보드는 화면 가득(wide), 일정표는 중간(mid), 공지는 작게(small). */
+  /** 패널의 크기: 화이트보드는 화면 가득(wide), 일정표와 공지 게시판은 중간(mid), 짧은 안내는 작게(small). */
   size: 'wide' | 'mid' | 'small';
   /** 제목 옆의 단추들. */
   actions?: ReactNode;
   /** 제목 아래 한 줄(지금 상태·방금 한 일). */
   status?: ReactNode;
+  /** Esc 를 패널 안의 것(열어 둔 쓰는 자리 등)을 닫는 데 먼저 쓴다. 썼으면 true — 그때는 패널을 닫지 않는다. */
+  onEscape?: () => boolean;
   children: ReactNode;
 }
 
-export function OfficeBoardPanel({ title, from, reduce, onClose, size, actions, status, children }: OfficeBoardPanelProps) {
+export function OfficeBoardPanel({ title, from, reduce, onClose, size, actions, status, onEscape, children }: OfficeBoardPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const escapeRef = useRef(onEscape);
+  escapeRef.current = onEscape;
   useOfficeFocusHold(panelRef);
+  // 포커스를 쥐고 있던 것이 화면에서 사라지면(닫힌 쓰는 자리의 단추, 지운 메모 등) 포커스가 문서 바닥으로 떨어진다 — 패널로 되가져온다.
+  useEffect(() => {
+    if (document.activeElement === document.body) panelRef.current?.focus({ preventScroll: true });
+  });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -90,6 +99,7 @@ export function OfficeBoardPanel({ title, from, reduce, onClose, size, actions, 
       const active = document.activeElement as HTMLElement | null;
       if (isOfficeTextEntry(active) && panelRef.current?.contains(active)) { active?.blur(); panelRef.current?.focus({ preventScroll: true }); return; }
       event.preventDefault();
+      if (escapeRef.current?.()) return;
       closeRef.current();
     };
     window.addEventListener('keydown', onKey);
@@ -108,16 +118,6 @@ export function OfficeBoardPanel({ title, from, reduce, onClose, size, actions, 
         </header>
         <div className="office-panel-body">{children}</div>
       </div>
-    </div>
-  );
-}
-
-/** 공지 게시판: 내용은 다음 PR 에서 채운다. */
-export function OfficeNoticeBody() {
-  return (
-    <div className="office-board-empty">
-      <p className="office-board-big">준비 중이에요</p>
-      <p>공지 게시판은 다음 업데이트에서 열려요. 메모지를 붙이고 그 위에 낙서할 수 있게 됩니다.</p>
     </div>
   );
 }

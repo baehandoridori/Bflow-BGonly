@@ -108,6 +108,8 @@ export interface OfficeDevHandle {
     arts: number; avatarCustom: boolean;
     /** 열려 있는 것(보드 패널·내 자리 화면), 그려 둔 보드의 수. */
     open: OfficeOpenKind | null; boards: number;
+    /** 공지 게시판의 판에 그린 것: 상태, 메모지 수, 새 메모 수. */
+    notice: { status: string; notes: number; fresh: number };
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -308,6 +310,7 @@ export class OfficeStage {
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
           open: this.open, boards: this.faces.size,
+          notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -350,8 +353,8 @@ export class OfficeStage {
     let painted = false;
     for (const face of this.faces.values()) {
       // 달라진 판만 다시 그린다(획이 많은 화이트보드를 일정이 바뀔 때마다 다시 그리지 않게).
-      if (face.kind === 'notice') continue;
-      if (face.kind === 'calendar') { if (before.month === content.month) continue; }
+      if (face.kind === 'notice') { if (before.notice === content.notice) continue; }
+      else if (face.kind === 'calendar') { if (before.month === content.month) continue; }
       else {
         const number = officeBoardNumber(face.id);
         if (before.whiteboardBg === content.whiteboardBg && (number === null || before.whiteboards.get(number) === content.whiteboards.get(number))) continue;
