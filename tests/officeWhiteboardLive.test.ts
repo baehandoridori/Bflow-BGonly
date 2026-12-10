@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  WHITEBOARD_BACKGROUND_KEEP_ALIVE_MIN_MS, WHITEBOARD_BACKGROUND_KEEP_ALIVE_MS, WHITEBOARD_CLOSE_ROOM_FULL, WHITEBOARD_POINT_TOLERANCE,
-  canSaveWhiteboardCopy, planWhiteboardLayerPush, planWhiteboardStrokePush, thinWhiteboardPoints, whiteboardBackgroundKeepAliveMs, whiteboardCursorUpdate,
-  whiteboardLiveRoomId, whiteboardRefusalText,
+  WHITEBOARD_BACKGROUND_KEEP_ALIVE_MIN_MS, WHITEBOARD_BACKGROUND_KEEP_ALIVE_MS, WHITEBOARD_CLOSE_ROOM_FULL, WHITEBOARD_CURSOR_GREET_MS, WHITEBOARD_POINT_TOLERANCE,
+  canSaveWhiteboardCopy, createWhiteboardCursorSender, planWhiteboardLayerPush, planWhiteboardStrokePush, thinWhiteboardPoints, whiteboardBackgroundKeepAliveMs,
+  whiteboardCursorUpdate, whiteboardLiveRoomId, whiteboardRefusalText,
 } from '../src/shared/whiteboardLive.ts';
-import type { WhiteboardLayerShape } from '../src/shared/whiteboardLive.ts';
+import type { WhiteboardCursor, WhiteboardLayerShape } from '../src/shared/whiteboardLive.ts';
 import { officeWhiteboardRoomId } from '../src/shared/officeBoards.ts';
 
 // Drawing together (Liveblocks): which room a run joins, when a hidden window lets go, what the cursor sends, how a new stroke is
@@ -92,8 +92,68 @@ test('the cursor: nothing is sent to an empty room, whole pixels only, and not f
   for (const bad of [{ x: NaN, y: 1 }, { x: 1, y: Infinity }]) assert.equal(whiteboardCursorUpdate(null, 2, bad), undefined);
 
   const overlay = source('src/components/widgets/whiteboard/CursorsOverlay.tsx');
-  assert.match(overlay, /whiteboardCursorUpdate\(sentRef\.current, room\.getOthers\(\)\.length, next\)/);
+  // the hook asks the rule through the sender below, every time with the number of others in the room at that moment
+  assert.doesNotMatch(overlay, /whiteboardCursorUpdate\(/);
+  assert.equal(overlay.match(/sender\.tell\(room\.getOthers\(\)\.length\)/g)?.length, 3, 'a move, leaving the board, and a change of who is in the room');
+  assert.match(source('src/shared/whiteboardLive.ts'), /const cursor = whiteboardCursorUpdate\(sent, others, latest\);/);
   assert.doesNotMatch(overlay, /60fps/, 'the old comment said the 16 ms gate limits what is sent; the SDK batches sends by 0.1 s');
+});
+
+test('the cursor: someone who comes in sees a cursor that is resting on the board, without waiting for it to move', () => {
+  // found by the independent check of 2-5: alone, nothing was sent (right) — but then the place the mouse rests at was forgotten, so a
+  // newcomer saw no cursor until the mouse moved again. The released version shows a resting cursor to whoever comes in.
+  const told: Array<WhiteboardCursor | null> = [];
+  const sender = createWhiteboardCursorSender((cursor) => told.push(cursor));
+  // alone: the mouse moves over the board and comes to rest — nothing goes out
+  for (const x of [100.2, 140.7, 180.4]) { sender.at({ x, y: 50.5 }); sender.tell(0); }
+  assert.deepEqual(told, []);
+  // someone comes in while the mouse rests: the place it rests at goes out once, with no move
+  sender.tell(1);
+  assert.deepEqual(told, [{ x: 180, y: 51 }]);
+  sender.tell(1); sender.tell(2); sender.tell(1);
+  assert.equal(told.length, 1, 'asking again says nothing new');
+  // moving on is as before: whole pixels, two pixels or more
+  sender.at({ x: 181, y: 51 }); sender.tell(1);
+  assert.equal(told.length, 1);
+  sender.at({ x: 190.4, y: 51 }); sender.tell(1);
+  assert.deepEqual(told[1], { x: 190, y: 51 });
+  // a move the 16 ms gate did not pass on is still remembered: it is what the next question sends
+  sender.at({ x: 300, y: 300 });
+  sender.tell(1);
+  assert.deepEqual(told[2], { x: 300, y: 300 });
+  // the last of the others leaves: the cursor the room knew is taken back once, then nothing while alone
+  sender.tell(0);
+  assert.deepEqual(told.slice(3), [null]);
+  sender.at({ x: 400, y: 300 }); sender.tell(0); sender.tell(0);
+  assert.equal(told.length, 4);
+  // someone comes in again: where the mouse is now, not where it was when the room last heard
+  sender.tell(1);
+  assert.deepEqual(told.slice(4), [{ x: 400, y: 300 }]);
+  // the mouse leaves the board: cleared once — and a newcomer after that is told nothing
+  sender.at(null); sender.tell(1);
+  assert.deepEqual(told.slice(5), [null]);
+  sender.tell(0); sender.tell(3);
+  assert.equal(told.length, 6);
+  // a second sender starts clean (a new room does not inherit what the old room heard)
+  const other: Array<WhiteboardCursor | null> = [];
+  const fresh = createWhiteboardCursorSender((cursor) => other.push(cursor));
+  fresh.tell(4); fresh.at(null); fresh.tell(4);
+  assert.deepEqual(other, []);
+
+  // the hook: the place is written down before the 16 ms gate, and a change of who is in the room asks again — a little later, so that
+  // the SDK's own first message to the newcomer (my presence as it was the moment they came in) has gone out before the cursor follows
+  const overlay = source('src/components/widgets/whiteboard/CursorsOverlay.tsx').replace(/\r\n/g, '\n');
+  const move = overlay.slice(overlay.indexOf('const updateCursor = useCallback('), overlay.indexOf('const clearCursor = useCallback('));
+  assert.ok(move.indexOf('sender.at({ x: canvasX, y: canvasY });') > 0 && move.indexOf('sender.at({ x: canvasX, y: canvasY });') < move.indexOf('< 16) return;'), 'written down before the gate');
+  assert.match(overlay, /room\.subscribe\('others', \(_others, event\) => \{\n\s+if \(event\.type === 'update'\) return;/, 'another cursor moving is not a change of who is here');
+  assert.match(overlay, /setTimeout\(\(\) => \{\n\s+timer = null;\n\s+sender\.tell\(room\.getOthers\(\)\.length\);\n\s+\}, WHITEBOARD_CURSOR_GREET_MS\)/);
+  assert.match(overlay, /return \(\) => \{\n\s+unsubscribe\(\);\n\s+if \(timer !== null\) clearTimeout\(timer\);\n\s+\};/, 'nothing is left waiting when the board closes');
+  assert.match(overlay, /useMemo\(\(\) => createWhiteboardCursorSender\(/, 'one sender for a room');
+  // longer than the SDK's batching (0.1 s by default — neither provider changes it)
+  assert.ok(WHITEBOARD_CURSOR_GREET_MS > 100 && WHITEBOARD_CURSOR_GREET_MS <= 300, String(WHITEBOARD_CURSOR_GREET_MS));
+  for (const path of ['src/components/widgets/whiteboard/WhiteboardModal.tsx', 'src/features/office/ui/OfficeWhiteboard.tsx']) {
+    assert.doesNotMatch(source(path), /<LiveblocksProvider[^>]*\bthrottle=/, path);
+  }
 });
 
 const flat = (points: readonly { x: number; y: number }[]) => points.map((p) => `${p.x},${p.y}`).join(' ');
