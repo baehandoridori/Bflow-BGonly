@@ -1,0 +1,94 @@
+/**
+ * 내 캐릭터 그리기 패널 — 서 있는 그림 네 장(앞·뒤·왼쪽·오른쪽)을 도트 편집기로 고친다. 걷는 그림은 그 네 장에서 계산으로
+ * 만들어지고(domain/officeSprite.ts), 아래의 걷는 미리 보기가 그것을 보여 준다.
+ *
+ * 그리는 그림판은 domain/officeArtStore.ts 가 쥔 내 캐릭터 바로 그것이다: 점을 찍으면 편집기가 store 에 알리고(touchAvatar),
+ * 무대가 그것을 듣고 사무실의 내 캐릭터를 다시 그린다. 한 획이 끝날 때마다 이 PC 에 저장된다.
+ *
+ * 뼈대 뒷판: 기본 캐릭터의 같은 포즈를 그림판 뒤에 흐리게 비춘다(비우고 새로 그릴 때 몸의 자리를 잡는 용도).
+ */
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { OfficeFacing } from '@/shared/officeLayout';
+import type { OfficeArtStore } from '../domain/officeArtStore';
+import { OfficePixelEditor } from '../domain/officePixelEditor';
+import { OFFICE_DEFAULT_PALETTE, buildOfficeFrames, officeArtFromPalette } from '../domain/officeSprite';
+import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
+
+const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
+  { key: 'D', name: '앞' }, { key: 'U', name: '뒤' }, { key: 'L', name: '왼쪽' }, { key: 'R', name: '오른쪽' },
+];
+/** 걷는 미리 보기의 장 순서(한 발, 서기, 다른 발, 서기)와 한 장의 시간. */
+const WALK_ORDER = [1, 0, 2, 0] as const, WALK_STEP_MS = 160;
+
+/** 걷는 미리 보기. 움직임을 줄였으면 지금 포즈의 세 장(서기, 한 발, 다른 발)을 나란히 세워 보여 준다. */
+function WalkPreview({ art, pose, reduce }: { art: OfficeArtStore; pose: OfficeFacing; reduce: boolean }) {
+  const { avatar, rev } = useSyncExternalStore(art.subscribe, art.getState);
+  // 그림판은 같은 객체로 남으므로 rev 가 바뀔 때 다시 만든다.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const frames = useMemo(() => buildOfficeFrames(avatar), [avatar, rev]);
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    if (reduce) return undefined;
+    const timer = window.setInterval(() => { if (!document.hidden) setStep((n) => (n + 1) % WALK_ORDER.length); }, WALK_STEP_MS);
+    return () => window.clearInterval(timer);
+  }, [reduce]);
+  return (
+    <div className="office-px-walks" role="img" aria-label={reduce ? '걷는 그림 세 장' : '네 방향으로 걷는 미리 보기'}>
+      {reduce
+        ? ([0, 1, 2] as const).map((frame) => <OfficePixelThumb key={frame} pixels={frames[`${pose}${frame}`]} rev={rev} scale={2} className="office-px-walk" />)
+        : POSES.map(({ key }) => <OfficePixelThumb key={key} pixels={frames[`${key}${WALK_ORDER[step]}`]} rev={rev} scale={2} className="office-px-walk" />)}
+    </div>
+  );
+}
+
+export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; onClose: () => void }) {
+  const editor = useMemo(() => new OfficePixelEditor({
+    onChange: (_doc, save) => art.touchAvatar(save),
+    onColorUsed: (hex) => art.noteColor(hex),
+  }), [art]);
+  useEffect(() => {
+    editor.open(art.avatarDoc('D'));
+    return () => editor.close();
+  }, [editor, art]);
+  const state = useSyncExternalStore(editor.subscribe, editor.getState);
+  const base = useMemo(() => officeArtFromPalette(OFFICE_DEFAULT_PALETTE), []);
+  const pose = (POSES.find((item) => item.key === state.cur)?.key ?? 'D') as OfficeFacing;
+
+  return (
+    <aside className="office-deco office-deco--wide" aria-label="내 캐릭터 그리기">
+      <section aria-labelledby="office-char-title">
+        <div className="office-px-head">
+          <h2 id="office-char-title">내 캐릭터</h2>
+          <button type="button" className="office-deco-btn" onClick={onClose}>닫기</button>
+        </div>
+        <OfficePixelPane
+          editor={editor}
+          art={art}
+          backdrop={base[pose]}
+          above={(
+            <div className="office-px-poses" role="group" aria-label="포즈">
+              {POSES.map((item) => (
+                <button key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key} onClick={() => editor.setPose(item.key)}>{item.name}</button>
+              ))}
+            </div>
+          )}
+        />
+      </section>
+
+      <section aria-labelledby="office-char-walk">
+        <h2 id="office-char-walk">걷는 미리 보기</h2>
+        <WalkPreview art={art} pose={pose} reduce={reduce} />
+        <p className="office-deco-help">걷는 그림은 서 있는 그림 네 장에서 저절로 만들어집니다. 그리는 즉시 사무실의 내 캐릭터가 바뀝니다.</p>
+      </section>
+
+      <section aria-labelledby="office-char-keep">
+        <h2 id="office-char-keep">보관</h2>
+        <div className="office-deco-row">
+          <button type="button" className="office-deco-btn" onClick={() => editor.replaceAll(base, '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.')}>기본 캐릭터로</button>
+        </div>
+        {note && <p className="office-deco-note" role="alert">{note}</p>}
+        <p className="office-deco-help">내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. 아직 다른 사람 화면에는 보이지 않습니다.</p>
+      </section>
+    </aside>
+  );
+}

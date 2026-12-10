@@ -5,16 +5,22 @@
  * 같은 색·같은 크기·같은 그림은 한 번만 만들어 돌려 쓴다(OfficeFurnitureKit). 장면이 사라질 때 한꺼번에 치운다.
  *
  * 가구를 더하는 법은 domain/officeFurniture.ts 머리말에 있다. 색은 officeColor() 로만 만든다(officeColor.ts).
+ *
+ * 직접 그린 그림(종류 이름이 그림의 id)은 표에 없다: setArt 로 받은 그림으로 세워 두거나(화분처럼) 바닥에 깐다(러그처럼).
+ * 그림마다 텍스처 하나를 쥐고, 편집기로 고치면 그 텍스처에 다시 담는다 — 놓아 둔 것을 다시 짓지 않아도 함께 바뀐다.
+ * 받은 적 없는 그림으로 놓은 가구는 건너뛴다.
  */
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
-import type { BufferGeometry, Material, ShaderMaterial } from 'three';
+import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'three';
+import { officeArtShape } from '../../../shared/officeArt.ts';
+import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import { officeFurniture, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
 import { officeCabinetPixels, officePlantPixels, officeRugPixels, officeScreenPixels, officeShelfPixels } from '../domain/officeFurnitureArt.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
-import { officePixelTexture, officeSpriteMaterial } from './officeTexture.ts';
+import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 interface Disposable { dispose(): void }
 
@@ -24,6 +30,8 @@ export type OfficeFace = string | { key: string; paint: () => OfficePixels };
 export interface OfficeFurnitureKitParts {
   /** 새로 만든 것을 장면에 맡긴다(장면이 사라질 때 치운다). */
   own: <T extends Disposable>(thing: T) => T;
+  /** 맡겼던 것을 지금 치운다(지운 그림의 텍스처와 재질). */
+  release: (thing: Disposable) => void;
   /** 발밑이 원점인 1×1 판(세워 둔 그림용)과 그림자. 장면이 사람과 같이 쓴다. */
   spriteGeometry: BufferGeometry;
   shadowGeometry: BufferGeometry;
@@ -39,6 +47,8 @@ export class OfficeFurnitureKit {
   private readonly boxes = new Map<string, BoxGeometry>();
   private readonly planes = new Map<string, PlaneGeometry>();
   private readonly sprites = new Map<string, ShaderMaterial>();
+  /** 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판). */
+  private readonly arts = new Map<string, { shape: OfficeArtShape; texture: DataTexture; material: Material }>();
 
   constructor(parts: OfficeFurnitureKitParts) {
     this.parts = parts;
@@ -54,6 +64,61 @@ export class OfficeFurnitureKit {
       this.paints.set(key, material);
     }
     return material;
+  }
+
+  /**
+   * 직접 그린 그림을 받는다. 처음이면 텍스처와 재질을 만들고, 이미 있으면 그 텍스처에 다시 담는다(놓아 둔 것이 함께 바뀐다).
+   * 크기가 id 에 적힌 규격과 정확히 같을 때만 받는다.
+   */
+  setArt(id: string, pixels: OfficePixels): boolean {
+    const shape = officeArtShape(id);
+    if (!shape || pixels.w !== shape.w || pixels.h !== shape.h) return false;
+    const held = this.arts.get(id);
+    if (held) return writeOfficePixelTexture(held.texture, pixels);
+    const texture = this.parts.own(officePixelTexture(pixels));
+    const material = this.parts.own(shape.kind === 'stand'
+      ? officeSpriteMaterial(texture, shape.tw, shape.th, this.parts.stretch)
+      : new MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
+    this.arts.set(id, { shape, texture, material });
+    return true;
+  }
+
+  /** 지운 그림의 텍스처와 재질을 치운다. 그 그림으로 놓은 가구는 부르는 쪽이 먼저 치운다. */
+  dropArt(id: string): void {
+    const held = this.arts.get(id);
+    if (!held) return;
+    this.arts.delete(id);
+    this.parts.release(held.material);
+    this.parts.release(held.texture);
+  }
+
+  hasArt(id: string): boolean {
+    return this.arts.has(id);
+  }
+
+  /** 직접 그린 그림을 가구처럼 짓는다: 세워 두기는 그림과 발밑 그림자, 바닥에 깔기는 납작한 판. 받은 적 없는 그림이면 false. */
+  art(parent: Group, id: string, lift: number): boolean {
+    const held = this.arts.get(id);
+    if (!held) return false;
+    const { shape, material } = held;
+    if (shape.kind === 'stand') {
+      const blob = new Mesh(this.parts.shadowGeometry, this.parts.shadowMaterial);
+      blob.rotation.x = -Math.PI / 2;
+      blob.scale.set(0.28 * shape.tw, 0.28 * shape.tw * 0.75, 1);
+      blob.position.set(0, 0.02, 0);
+      const mesh = new Mesh(this.parts.spriteGeometry, material);
+      mesh.frustumCulled = false;
+      parent.add(blob, mesh);
+      return true;
+    }
+    const key = `${shape.tw}|${shape.th}`;
+    let geometry = this.planes.get(key);
+    if (!geometry) { geometry = this.parts.own(new PlaneGeometry(shape.tw, shape.th)); this.planes.set(key, geometry); }
+    const mesh = new Mesh(geometry, material);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(0, 0.011 + lift, 0);
+    parent.add(mesh);
+    return true;
   }
 
   /** 바닥(y)에 놓인 상자. faces 는 면 번호(0 동, 1 서, 2 위, 3 아래, 4 남 = 앞, 5 북 = 뒤)로 따로 칠할 면. */
@@ -163,11 +228,12 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
 export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>, parent: Group, lift = 0): Group | null {
   const template = officeFurniture(prop.kind), size = officePropSize(prop);
   const build = Object.prototype.hasOwnProperty.call(OFFICE_FURNITURE_BUILDERS, prop.kind) ? OFFICE_FURNITURE_BUILDERS[prop.kind] : null;
-  if (!template || !size || !build) return null;
+  // 직접 그린 그림은 표에 그리는 법이 없다: 받아 둔 그림이 있을 때만 짓는다.
+  if (!template || !size || (!build && !kit.hasArt(prop.kind))) return null;
   const group = new Group();
   group.position.set(prop.x + size.w / 2, 0, prop.z + size.d / 2);
   if (!template.upright) group.rotation.y = prop.rot * Math.PI / 2;
-  build(kit, group, officePropTint(prop), lift);
+  if (build) build(kit, group, officePropTint(prop), lift); else kit.art(group, prop.kind, lift);
   parent.add(group);
   return group;
 }

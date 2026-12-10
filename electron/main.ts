@@ -28,7 +28,7 @@ import { registerBackgroundIpc } from './backgroundIpc';
 import { registerWorkFolderSuggestIpc } from './workFolderSuggestIpc';
 import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
-import { createOfficeLayoutStore, registerOfficeLayoutIpc } from './officeLayoutStore';
+import { createOfficeArtFileStore, createOfficeLayoutStore, registerOfficeArtIpc, registerOfficeLayoutIpc } from './officeLayoutStore';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -2600,6 +2600,8 @@ registerKeptEditsIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: backgroundK
 // 사무실 배치(1단계): 계정마다 앱 폴더의 파일 하나. Supabase 로 보내지 않는다.
 const officeLayouts = createOfficeLayoutStore(getDataPath());
 registerOfficeLayoutIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeLayouts });
+const officeArts = createOfficeArtFileStore(getDataPath());
+registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts });
 // BAE경: 세션 토큰 래퍼만 부른다. OpenAI 키는 이 프로세스의 메모리에만 있다 (계획 14의 4장).
 const baeStore = createBaeStore(supabaseClient, { tokenFor: actorId => sessionManager.getSessionTokenFor(actorId) });
 const baeKeyring = createBaeKeyring(actorId => baeStore.getKey(actorId));
@@ -5797,6 +5799,7 @@ app.on('before-quit', (e) => {
       await finishKeptEditsBeforeExit({ rendererFlush, store: backgroundKeptEdits });
       // 사무실 배치 파일도 마저 쓴 뒤에 끈다(최대 2초).
       await officeLayouts.flush();
+      await officeArts.flush();
 
       // ★ 자동 업데이트 적용 (마지막 step)
       // "지금 업데이트"는 즉시 installer helper를 띄워 최신 버전으로 연다.

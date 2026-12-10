@@ -199,6 +199,14 @@ export function officeDecoRemove(deco: OfficeDeco, id: string): OfficeDeco {
   return deco.mySeat === id ? { ...next, mySeat: null } : next;
 }
 
+/** 한 종류의 가구를 모두 지운다(직접 그린 그림을 지울 때 그 그림으로 놓은 것들). 없으면 그대로 돌려준다. */
+export function officeDecoRemoveKind(deco: OfficeDeco, kind: string): OfficeDeco {
+  const props = deco.layout.props.filter((prop) => prop.kind !== kind);
+  if (props.length === deco.layout.props.length) return deco;
+  const next = withProps(deco, props);
+  return deco.mySeat !== null && !props.some((prop) => prop.id === deco.mySeat) ? { ...next, mySeat: null } : next;
+}
+
 /** 방 하나의 바닥색이나 벽색을 바꾼다. 색 모양이 아니거나 없는 방이면 그대로 돌려준다. */
 export function officeDecoRoomColor(deco: OfficeDeco, roomIndex: number, part: 'floor' | 'wall', hex: string): OfficeDeco {
   const room = deco.layout.rooms[roomIndex];

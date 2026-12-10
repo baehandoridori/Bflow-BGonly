@@ -1,0 +1,274 @@
+/**
+ * 도트 편집기의 화면 — 내 캐릭터(ui/OfficeCharPanel.tsx)와 직접 그린 그림(ui/OfficeArtSection.tsx)이 같이 쓰는 하나.
+ * 도구(연필·지우개·채우기·색 뽑기·선택), 붓 굵기 셋, 좌우 대칭, 그림판, 뼈대 뒷판, 되돌리기·복사·붙여넣기·뒤집기·비우기,
+ * 색(밝기·채도 판과 색상 띠, 기본 색 24개, 내 색 12개).
+ *
+ * 상태는 domain/officePixelEditor.ts 의 OfficePixelEditor 가 쥔다. 이 파일은 보여 주고, 마우스의 자리를 그림판의 점 자리로
+ * 바꿔 넘기고, 키를 넘기기만 한다. 그림판은 캔버스 두 장(뒷판, 그림)을 점 하나가 정수 배의 화면 점이 되게 겹쳐 놓은 것이다.
+ *
+ * 키: 맨 바깥에 data-office-keys 를 달아 둔다 — 포커스가 이 안에 있으면 사무실 무대가 키를 쓰지 않는다(domain/officeInput.ts).
+ * 열릴 때 그림판에 포커스를 두고, 안쪽 어디를 눌러도 포커스가 이 안에 남게 한다.
+ * 조절판의 색은 Bflow 토큰만 쓴다(office.css). 색 견본·색 판·색상 띠의 바탕색만 그 색 그대로다(인라인).
+ */
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { OfficeArtStore } from '../domain/officeArtStore';
+import { OFFICE_BASE_COLORS } from '../domain/officePixelEditor';
+import type { OfficeBrushSize, OfficePixelEditor, OfficePixelTool } from '../domain/officePixelEditor';
+import type { OfficePixels } from '../domain/officePixels';
+
+/** 그림판이 차지할 수 있는 가장 큰 크기(화면 점). 점 하나의 크기는 여기에 들어가는 가장 큰 정수다. */
+const BOARD_MAX_W = 256, BOARD_MAX_H = 384;
+
+const TOOLS: ReadonlyArray<{ tool: OfficePixelTool; name: string; code: string; label: string }> = [
+  { tool: 'pen', name: '연필', code: 'KeyB', label: 'B' },
+  { tool: 'erase', name: '지우개', code: 'KeyE', label: 'E' },
+  { tool: 'fill', name: '채우기', code: 'KeyG', label: 'G' },
+  { tool: 'pick', name: '색 뽑기', code: 'KeyI', label: 'I' },
+  { tool: 'select', name: '선택', code: 'KeyM', label: 'M' },
+];
+const SIZES: readonly OfficeBrushSize[] = [1, 2, 3];
+
+/** 도트 그림을 캔버스에 그대로 옮긴다(점 하나가 캔버스의 점 하나). 그림이 없으면 비운다. */
+export function paintOfficeCanvas(canvas: HTMLCanvasElement | null, px: OfficePixels | null): void {
+  const ctx = canvas?.getContext('2d');
+  if (!canvas || !ctx) return;
+  if (!px) { ctx.clearRect(0, 0, canvas.width, canvas.height); return; }
+  if (canvas.width !== px.w) canvas.width = px.w;
+  if (canvas.height !== px.h) canvas.height = px.h;
+  const image = ctx.createImageData(px.w, px.h);
+  image.data.set(px.data);
+  ctx.putImageData(image, 0, 0);
+}
+
+/** 작은 도트 그림 한 장. rev 가 바뀌면 다시 그린다. 화면에서는 scale 배(정수)로 보인다. */
+export function OfficePixelThumb({ pixels, rev, scale, className }: { pixels: OfficePixels; rev: number; scale: number; className?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { paintOfficeCanvas(ref.current, pixels); }, [pixels, rev]);
+  return <canvas ref={ref} className={className} width={pixels.w} height={pixels.h} style={{ width: pixels.w * scale, height: pixels.h * scale }} aria-hidden="true" />;
+}
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+function Board({ editor, backdrop, backOn, backStrength }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number }) {
+  const state = useSyncExternalStore(editor.subscribe, editor.getState);
+  const boardRef = useRef<HTMLCanvasElement>(null), backRef = useRef<HTMLCanvasElement>(null);
+  const { w, h, selection } = state;
+  const cell = Math.max(2, Math.floor(Math.min(BOARD_MAX_W / Math.max(1, w), BOARD_MAX_H / Math.max(1, h))));
+  const shown = backOn && !!backdrop && backdrop.w === w && backdrop.h === h;
+  useEffect(() => { paintOfficeCanvas(boardRef.current, editor.layer()); }, [editor, state.rev, state.cur, w, h]);
+  useEffect(() => { paintOfficeCanvas(backRef.current, shown ? backdrop : null); }, [backdrop, shown, w, h]);
+  // 편집기가 열리면 그림판에 포커스를 둔다: 도구 키가 바로 듣고, 누르던 키가 사무실 무대(걷기·가구 지우기)로 새지 않는다.
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { hostRef.current?.focus({ preventScroll: true }); }, []);
+
+  const at = (event: ReactPointerEvent<HTMLDivElement>): [number, number] => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return [Math.floor((event.clientX - rect.left) / Math.max(1, rect.width) * w), Math.floor((event.clientY - rect.top) / Math.max(1, rect.height) * h)];
+  };
+  const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.currentTarget.focus({ preventScroll: true });
+    const [x, y] = at(event);
+    if (editor.pointerDown(x, y)) event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!(event.buttons & 1)) return;
+    const [x, y] = at(event);
+    editor.pointerMove(x, y);
+  };
+  const style = { width: w * cell, height: h * cell, '--office-px-cell': `${cell}px` } as CSSProperties;
+  return (
+    <div className="office-px-frame">
+      <div
+        ref={hostRef}
+        className="office-px-board"
+        style={style}
+        role="application"
+        tabIndex={0}
+        aria-label={`그림판 ${w}×${h}점. 마우스로 그립니다.`}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={() => editor.pointerUp()}
+        onPointerCancel={() => editor.pointerCancel()}
+        onLostPointerCapture={() => editor.pointerCancel()}
+      >
+        <canvas ref={backRef} className="office-px-layer" width={w} height={h} style={{ opacity: shown ? backStrength : 0 }} aria-hidden="true" />
+        <canvas ref={boardRef} className="office-px-layer" width={w} height={h} aria-hidden="true" />
+        <div className="office-px-grid" aria-hidden="true" />
+        {state.mirror && !state.side && <div className="office-px-axis" aria-hidden="true" />}
+        {selection && <div className="office-px-sel" style={{ left: selection.x * cell, top: selection.y * cell, width: selection.w * cell, height: selection.h * cell }} aria-hidden="true" />}
+      </div>
+    </div>
+  );
+}
+
+/** 색 값(#rrggbb)을 직접 적는 칸. Enter 나 칸을 떠날 때 맞는 값이면 그 색을 고른다. */
+function HexField({ value, onPick }: { value: string; onPick: (hex: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  const commit = () => {
+    const text = draft.trim().toLowerCase(), hex = /^#?[0-9a-f]{6}$/.test(text) ? (text.startsWith('#') ? text : `#${text}`) : '';
+    if (hex) onPick(hex); else setDraft(value);
+  };
+  return (
+    <input
+      className="office-px-hex" value={draft} aria-label="색 값(#rrggbb)" spellCheck={false} maxLength={7}
+      onChange={(event) => setDraft(event.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(event) => { if (event.code === 'Enter' || event.code === 'NumpadEnter') commit(); }}
+    />
+  );
+}
+
+function ColorBoard({ editor, hsv, color }: { editor: OfficePixelEditor; hsv: readonly [number, number, number]; color: string }) {
+  const [h, s, v] = hsv;
+  const onSv = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.type === 'pointerdown') { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); } else if (!(event.buttons & 1)) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    editor.setHsv(h, clamp01((event.clientX - rect.left) / Math.max(1, rect.width)), 1 - clamp01((event.clientY - rect.top) / Math.max(1, rect.height)));
+  };
+  const onHue = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.type === 'pointerdown') { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); } else if (!(event.buttons & 1)) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    editor.setHsv(clamp01((event.clientX - rect.left) / Math.max(1, rect.width)) * 360, s, v);
+  };
+  const svKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 0.1 : 0.02;
+    const move: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    const by = move[event.code];
+    if (!by) return;
+    event.preventDefault();
+    editor.setHsv(h, s + by[0], v + by[1]);
+  };
+  const hueKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 30 : 3;
+    const by = event.code === 'ArrowLeft' || event.code === 'ArrowDown' ? -step : event.code === 'ArrowRight' || event.code === 'ArrowUp' ? step : 0;
+    if (!by) return;
+    event.preventDefault();
+    editor.setHsv(h + by, s, v);
+  };
+  return (
+    <div className="office-px-color">
+      <div
+        className="office-px-sv" role="slider" tabIndex={0} aria-label="채도와 밝기"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(s * 100)} aria-valuetext={`채도 ${Math.round(s * 100)}%, 밝기 ${Math.round(v * 100)}%`}
+        style={{ backgroundColor: `hsl(${Math.round(h)} 100% 50%)`, backgroundImage: 'linear-gradient(to top, #000, rgba(0,0,0,0)), linear-gradient(to right, #fff, rgba(255,255,255,0))' }}
+        onPointerDown={onSv} onPointerMove={onSv} onKeyDown={svKey}
+      >
+        <i className="office-px-knob" style={{ left: `${s * 100}%`, top: `${(1 - v) * 100}%` }} />
+      </div>
+      <div
+        className="office-px-hue" role="slider" tabIndex={0} aria-label="색상" aria-valuemin={0} aria-valuemax={360} aria-valuenow={Math.round(h)}
+        style={{ backgroundImage: 'linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)' }}
+        onPointerDown={onHue} onPointerMove={onHue} onKeyDown={hueKey}
+      >
+        <i className="office-px-knob" style={{ left: `${h / 360 * 100}%` }} />
+      </div>
+      <div className="office-px-now">
+        <span className="office-px-chip" style={{ background: color }} aria-hidden="true" />
+        <HexField value={color} onPick={(hex) => editor.setColor(hex)} />
+      </div>
+    </div>
+  );
+}
+
+function Palette({ label, colors, value, onPick }: { label: string; colors: readonly string[]; value: string; onPick: (hex: string) => void }) {
+  return (
+    <div className="office-px-pal" role="group" aria-label={label}>
+      {colors.map((hex) => (
+        <button key={hex} type="button" className="office-deco-sw" style={{ background: hex }} aria-label={`${label} ${hex}`} aria-pressed={value === hex} onClick={() => onPick(hex)} />
+      ))}
+    </div>
+  );
+}
+
+export interface OfficePixelPaneProps {
+  editor: OfficePixelEditor;
+  /** '내 색'을 여기서 읽는다. */
+  art: OfficeArtStore;
+  /** 그림판 뒤에 흐리게 비출 그림(뼈대 뒷판). 없으면 그 조절이 보이지 않는다. */
+  backdrop?: OfficePixels | null;
+  /** 그림판 바로 위에 끼울 것(캐릭터의 포즈 단추). */
+  above?: ReactNode;
+}
+
+export function OfficePixelPane({ editor, art, backdrop = null, above }: OfficePixelPaneProps) {
+  const state = useSyncExternalStore(editor.subscribe, editor.getState);
+  const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
+  const [backOn, setBackOn] = useState(true);
+  const [backStrength, setBackStrength] = useState(0.35);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // 글자 칸과 조절 막대는 자기 키를 스스로 쓴다.
+    if ((event.target as HTMLElement).closest('input,select,textarea,[role="slider"]')) return;
+    if (!event.ctrlKey && !event.metaKey && !event.altKey) {
+      const tool = TOOLS.find((item) => item.code === event.code);
+      if (tool) { editor.setTool(tool.tool); event.preventDefault(); return; }
+    }
+    if (editor.key({ code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey })) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  if (!state.open) return null;
+  return (
+    // tabIndex -1: 안쪽의 글자나 빈 데를 눌러도 포커스가 이 안에 남는다(밖으로 나가면 키가 무대로 간다).
+    <div className="office-px" data-office-keys="" tabIndex={-1} onKeyDown={onKeyDown}>
+      <div className="office-px-tools" role="group" aria-label="도구">
+        {TOOLS.map((item) => (
+          <button key={item.tool} type="button" className="office-px-tool" aria-pressed={state.tool === item.tool} onClick={() => editor.setTool(item.tool)}>
+            {item.name} <kbd>{item.label}</kbd>
+          </button>
+        ))}
+      </div>
+      <div className="office-deco-row">
+        <span className="office-px-label">굵기</span>
+        {SIZES.map((size) => (
+          <button key={size} type="button" className="office-px-size" aria-label={`붓 굵기 ${size}`} aria-pressed={state.size === size} onClick={() => editor.setSize(size)}>
+            <i style={{ width: size * 3 + 1, height: size * 3 + 1 }} />
+          </button>
+        ))}
+        {state.side
+          ? <button type="button" className="office-deco-btn" aria-pressed={state.link} onClick={() => editor.toggleLink()}>반대쪽에도 같이</button>
+          : <button type="button" className="office-deco-btn" aria-pressed={state.mirror} onClick={() => editor.toggleMirror()}>좌우 대칭</button>}
+      </div>
+      {above}
+      {/* 색 견본은 그림판 바로 옆에 세로로 둔다: 그리는 동안 패널을 내리지 않고 색을 바꾼다. */}
+      <div className="office-px-stage">
+        <Board editor={editor} backdrop={backdrop} backOn={backOn} backStrength={backStrength} />
+        <Palette label="기본 색" colors={OFFICE_BASE_COLORS} value={state.color} onPick={(hex) => editor.setColor(hex)} />
+        {mine.length > 0 && <Palette label="내 색" colors={mine} value={state.color} onPick={(hex) => editor.setColor(hex)} />}
+      </div>
+      {backdrop && (
+        <div className="office-deco-row">
+          <label className="office-px-check">
+            <input type="checkbox" checked={backOn} onChange={(event) => setBackOn(event.currentTarget.checked)} /> 뼈대 뒷판
+          </label>
+          <input
+            type="range" className="office-px-range" min={10} max={80} step={5} value={Math.round(backStrength * 100)} disabled={!backOn} aria-label="뼈대 뒷판 진하기"
+            onChange={(event) => setBackStrength(Number(event.currentTarget.value) / 100)}
+          />
+        </div>
+      )}
+      <p className="office-px-say" role="status">{state.message}</p>
+      <div className="office-deco-row">
+        {/* 할 것이 없을 때도 단추를 끄지 않고 흐리게만 한다: 꺼진 단추는 포커스를 잃어, 누르던 손의 다음 키가 사무실 무대로 샌다. */}
+        <button type="button" className="office-deco-btn" aria-disabled={!state.canUndo} onClick={() => editor.undo()}>되돌리기</button>
+        <button type="button" className="office-deco-btn" aria-disabled={!state.canRedo} onClick={() => editor.redo()}>다시 하기</button>
+        <button type="button" className="office-deco-btn" onClick={() => editor.copy()}>복사</button>
+        <button type="button" className="office-deco-btn" aria-disabled={!state.canPaste} onClick={() => editor.paste()}>붙여넣기</button>
+        <button type="button" className="office-deco-btn" onClick={() => editor.flip()}>좌우 뒤집기</button>
+        <button type="button" className="office-deco-btn" onClick={() => editor.clear()}>비우기</button>
+      </div>
+      <ColorBoard editor={editor} hsv={state.hsv} color={state.color} />
+      <p className="office-deco-help">그림판 옆의 두 줄은 기본 색 24개입니다. 여기서 고른 다른 색으로 그리면 그 옆에 &lsquo;내 색&rsquo;으로 12개까지 모입니다.</p>
+      <dl className="office-deco-keys">
+        <dt>선택</dt><dd>네모를 끌어 고른 뒤, 끌거나 방향키로 옮기기</dd>
+        <dt>복사</dt><dd><kbd>Ctrl</kbd>+<kbd>C</kbd> · 붙여넣기 <kbd>Ctrl</kbd>+<kbd>V</kbd></dd>
+        <dt>되돌리기</dt><dd><kbd>Ctrl</kbd>+<kbd>Z</kbd> · 다시 하기 <kbd>Ctrl</kbd>+<kbd>Y</kbd></dd>
+      </dl>
+    </div>
+  );
+}

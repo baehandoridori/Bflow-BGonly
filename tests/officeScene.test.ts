@@ -489,3 +489,93 @@ test('more decorating overlays: the grid over the bare ground while laying floor
   assert.equal(visibleMeshes(scene).length, idle);
   scene.dispose();
 });
+
+test('a picture I drew: drawn like furniture once the scene has it, repainted in place when I edit it, and gone when I delete it', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const room = new Set(meshes(scene)), bare = room.size, added = () => meshes(scene).filter((mesh) => !room.has(mesh));
+  const standing: OfficeProp = { id: 'a', kind: 'art-s12-1', x: 4, z: 4, rot: 3 };
+  scene.setProps([standing]);
+  assert.equal(meshes(scene).length, bare, 'a picture the scene was never given is not drawn');
+  const tall = createOfficePixels(32, 64);
+  fillOfficeRect(tall, '#ff0000', 0, 0, 32, 1);                       // a red line along the top
+  assert.equal(scene.setArt('art-s12-1', createOfficePixels(32, 32)), false, 'the size must be the one the id says');
+  assert.equal(scene.setArt('desk', tall), false);
+  assert.equal(scene.setArt('art-s12-1', tall), true);
+  scene.setProps([standing, { ...standing, id: 'b', x: 8 }]);
+  const drawn = added();
+  assert.equal(drawn.length, 4, 'each: a shadow under it and the picture');
+  const sprites = drawn.filter((mesh) => (mesh.material as unknown as { uniforms?: unknown }).uniforms);
+  assert.equal(sprites.length, 2);
+  assert.equal(sprites[0].material, sprites[1].material, 'one material for every copy of the picture');
+  const uniforms = (sprites[0].material as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
+  const size = uniforms.size.value as { x: number; y: number }, texture = uniforms.map.value as DataTexture;
+  assert.deepEqual([size.x, size.y], [1, 2], 'a cell wide, two cells tall');
+  assert.equal(uniforms.stretch, scene.stretch, 'hidden behind walls the way people are');
+  assert.deepEqual([texture.image.width, texture.image.height, texture.magFilter], [32, 64, NearestFilter]);
+  const bytes = texture.image.data as Uint8Array;
+  assert.deepEqual(Array.from(bytes.slice(63 * 32 * 4, 63 * 32 * 4 + 4)), [255, 0, 0, 255], 'rows flipped for the GPU: the top line is the last row');
+  const group = sprites[0].parent!;
+  assert.deepEqual([group.position.x, group.position.z, group.rotation.y], [4.5, 4.5, 0], 'standing things are never turned');
+  // edited: the same texture, painted again — nothing is rebuilt
+  const version = texture.version;
+  fillOfficeRect(tall, '#0000ff', 0, 63, 32, 1);
+  assert.equal(scene.setArt('art-s12-1', tall), true);
+  assert.equal(uniforms.map.value, texture);
+  assert.ok(texture.version > version);
+  assert.deepEqual(Array.from(bytes.slice(0, 4)), [0, 0, 255, 255]);
+  assert.equal(meshes(scene).length, bare + 4);
+
+  // laid on the floor: a flat plane the size of its cells, turned like a rug, empty dots cut out
+  assert.equal(scene.setArt('art-f21-2', createOfficePixels(64, 32)), true);
+  scene.setProps([{ id: 'c', kind: 'art-f21-2', x: 4, z: 4, rot: 1 }]);
+  const flat = added();
+  assert.equal(flat.length, 1);
+  const material = flat[0].material as unknown as { map: DataTexture; alphaTest: number };
+  assert.deepEqual([material.map.image.width, material.map.image.height, material.alphaTest], [64, 32, 0.5]);
+  const laid = flat[0].parent!;
+  assert.deepEqual([laid.position.x, laid.position.z], [4.5, 5]);
+  assert.ok(Math.abs(laid.rotation.y - Math.PI / 2) < 1e-9);
+  assert.ok(flat[0].position.y > 0 && flat[0].position.y < 0.05, 'just above the floor');
+  // the preview of what is being placed uses the same picture
+  scene.setGhost([{ kind: 'art-f21-2', x: 0, z: 0, rot: 0 }]);
+  scene.placeGhost({ x: 2, z: 2 });
+  assert.equal(meshes(scene).length, bare + 2);
+  scene.setGhost(null);
+
+  // deleted: its texture and material are disposed at once, and pieces of it are no longer built
+  const gone = watch([texture, sprites[0].material as Material]);
+  scene.dropArt('art-s12-1');
+  assert.deepEqual([gone.disposed, gone.total], [2, 2]);
+  scene.dropArt('art-s12-1');
+  scene.setProps([standing, { id: 'c', kind: 'art-f21-2', x: 4, z: 4, rot: 0 }]);
+  assert.equal(meshes(scene).length, bare + 1, 'only the floor picture is left');
+  // leaving disposes what is still held
+  const rest = watch([material.map, flat[0].material as Material]);
+  scene.dispose();
+  assert.deepEqual([rest.disposed, rest.total], [2, 2]);
+  assert.equal(scene.setArt('art-s12-1', tall), false, 'nothing is made after leaving');
+});
+
+test('my character redrawn: the twelve walking pictures are made again from the four poses and painted into the same textures', () => {
+  const scene = new OfficeScene(painter);
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTE);
+  const person = scene.addPerson(art);
+  const textures = { ...person.textures }, versions = Object.fromEntries(Object.entries(textures).map(([key, texture]) => [key, texture.version]));
+  const before = Array.from(textures.D0.image.data as Uint8Array);
+  // a red dot at the top-left corner of the front pose
+  art.D.data.set([255, 0, 0, 255], 0);
+  scene.setPersonArt(person, art);
+  for (const [key, texture] of Object.entries(person.textures)) {
+    assert.equal(texture, textures[key as keyof typeof textures], `${key}: the same texture`);
+    assert.ok(texture.version > versions[key], `${key}: painted again`);
+  }
+  const after = Array.from(textures.D0.image.data as Uint8Array), corner = 47 * 32 * 4;
+  assert.deepEqual(after.slice(corner, corner + 4), [255, 0, 0, 255]);
+  assert.notDeepEqual(after, before);
+  // the walking pictures of that pose carry the dot too (they are made from it), and the other poses do not
+  assert.deepEqual(Array.from((textures.D1.image.data as Uint8Array).slice(corner, corner + 4)), [255, 0, 0, 255]);
+  assert.equal((textures.U0.image.data as Uint8Array)[corner + 3], 0);
+  scene.dispose();
+  scene.setPersonArt(person, art);
+});

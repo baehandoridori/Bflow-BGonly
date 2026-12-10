@@ -120,3 +120,25 @@ test('the temporary art is drawn 32 dots to a cell, to the size of the face it g
   for (let i = 3; i < grid.data.length; i += 4) { if (grid.data[i] === 0) clear += 1; else if (grid.data[i] === 128) lines += 1; }
   assert.deepEqual([lines, clear], [63, 32 * 32 - 64]);
 });
+
+test('a picture I drew is furniture too: its id says how many cells it takes; standing it blocks a slim strip, laid flat it is walked over', () => {
+  assert.equal('art-s11-1' in OFFICE_FURNITURE, false, 'not in the table: there is one per picture');
+  const stand = officeFurniture('art-s21-4')!, floor = officeFurniture('art-f21-4')!;
+  assert.deepEqual([stand.name, stand.w, stand.d, stand.solid, stand.upright, stand.colors.length], ['세운 그림', 2, 1, 'slim', true, 0]);
+  assert.deepEqual([floor.name, floor.w, floor.d, floor.solid, floor.upright, floor.colors.length], ['바닥 그림', 2, 1, null, undefined, 0]);
+  assert.equal(officeFurniture('art-s21-9'), stand, 'one template per kind and size');
+  assert.deepEqual([officeFurniture('art-s12-1')!.w, officeFurniture('art-s12-1')!.d], [1, 1], 'a tall standing picture still stands on one cell');
+  assert.deepEqual([officeFurniture('art-f12-1')!.w, officeFurniture('art-f12-1')!.d], [1, 2]);
+  for (const id of ['art-s13-1', 'art-x11-1', 'art-s11-0', 'art-', 'art']) assert.equal(officeFurniture(id), null, id);
+  // a floor picture turns like a rug; a standing one never does
+  assert.deepEqual(officePropSize(prop('art-f21-1', 0, 0, 1)), { w: 1, d: 2 });
+  assert.deepEqual(officePropSize(prop('art-s21-1', 0, 0, 0)), { w: 2, d: 1 });
+  assert.equal(officePropSolid(prop('art-f22-1', 3, 3)), null);
+  sides(officePropSolid(prop('art-s11-1', 3, 3)), [3.2, 3.3, 3.8, 3.7], 'one cell wide: a little narrower than the cell, thin front to back');
+  sides(officePropSolid(prop('art-s22-1', 3, 3)), [3.2, 3.3, 4.8, 3.7], 'two cells wide');
+  // it blocks the way like any other piece
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, officeFurnitureSolids([prop('art-s21-1', 4, 4), prop('art-f22-1', 8, 4)]));
+  assert.equal(officeHits(grid, 5, 4.5), true);
+  assert.equal(officeHits(grid, 5, 4.1, 0.05), false, 'the cell behind the strip is free');
+  assert.equal(officeHits(grid, 9, 5), false, 'a floor picture is walked over');
+});

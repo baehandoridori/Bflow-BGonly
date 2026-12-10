@@ -1,16 +1,19 @@
 /**
  * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기와 고른 가구(색·돌리기·하나 더·지우기·
- * 내 자리로), 벽에 붙일 것 고르기, 방 색, 되돌리기·다시 하기·처음 배치로.
+ * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 벽에 붙일 것 고르기, 방 색,
+ * 되돌리기·다시 하기·처음 배치로.
  * 방금 한 일을 알리는 한 줄은 무대 아래(OfficeView 의 office-hint)에 뜬다.
  * 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥐고, 이 패널은 보여 주고 단추를 그 함수로 넘기기만 한다.
  * 조절판의 색은 Bflow 토큰만 쓴다(office.css). 색 견본 단추의 바탕색만 가구·방의 색 그대로다.
  */
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
+import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES } from '../domain/officeRooms';
+import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
   { tool: 'prop', name: '가구' },
@@ -58,8 +61,11 @@ function Swatches({ label, colors, value, onPick }: { label: string; colors: rea
   );
 }
 
-export function OfficeDecoPanel({ store, note }: { store: OfficeDecoStore; note: string }) {
+export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string }) {
   const { deco, edit, canUndo, canRedo } = useSyncExternalStore(store.subscribe, store.getState);
+  // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다.
+  const [drawing, setDrawing] = useState<{ id: string; fresh: boolean } | null>(null);
+  const endDrawing = useCallback(() => setDrawing(null), []);
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
   const selected = edit.selectedId ? deco.layout.props.find((prop) => prop.id === edit.selectedId) ?? null : null;
@@ -70,6 +76,14 @@ export function OfficeDecoPanel({ store, note }: { store: OfficeDecoStore; note:
   const name = edit.place
     ? `${isSet ? '자리 세트' : template?.name ?? ''} (놓는 중)`
     : selected && template ? `${template.name}${deco.mySeat === selected.id ? ' · 내 자리' : ''}` : '없음';
+
+  if (drawing) {
+    return (
+      <aside className="office-deco office-deco--wide" aria-label="꾸미기">
+        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} note={artNote} onDone={endDrawing} />
+      </aside>
+    );
+  }
 
   return (
     <aside className="office-deco" aria-label="꾸미기">
@@ -99,11 +113,13 @@ export function OfficeDecoPanel({ store, note }: { store: OfficeDecoStore; note:
             <p className="office-deco-help">자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</p>
           </section>
 
+          <OfficeArtSection store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
+
           <section aria-labelledby="office-deco-selected">
             <h2 id="office-deco-selected">고른 가구</h2>
             <div className="office-deco-box">
               <strong>{name}</strong>
-              {template && <Swatches label="가구 색" colors={template.colors} value={tint} onPick={(hex) => store.pickTint(hex)} />}
+              {template && template.colors.length > 0 && <Swatches label="가구 색" colors={template.colors} value={tint} onPick={(hex) => store.pickTint(hex)} />}
               <div className="office-deco-row">
                 <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
                 <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>

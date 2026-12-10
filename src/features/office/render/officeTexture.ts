@@ -18,6 +18,15 @@ export function officePixelTexture(px: OfficePixels, repeat = false): DataTextur
   return texture;
 }
 
+/** 이미 만든 텍스처에 같은 크기의 그림을 다시 담는다(도트 편집기로 고친 그림). 크기가 다르면 아무 일도 없고 false. */
+export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels): boolean {
+  const { w, h } = px, row = w * 4, image = texture.image as { data: Uint8Array | null; width: number; height: number };
+  if (!image.data || image.width !== w || image.height !== h) return false;
+  for (let y = 0; y < h; y++) image.data.set(px.data.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
+  texture.needsUpdate = true;
+  return true;
+}
+
 // 도트 스프라이트: 화면을 향해 세우되, 가려짐은 '발밑에 똑바로 선 판'처럼 계산한다(그냥 세우면 뒤에 있는 의자 등받이가
 // 사람을 가린다). rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
 const SPRITE_VERTEX = [
