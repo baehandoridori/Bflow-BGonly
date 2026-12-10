@@ -7,6 +7,9 @@
  * 꾸미기(가구 놓기·방 만들기·벽에 붙이기·방 색·직접 그린 그림)는 canEditOffice 를 거친다: 단추가 그 계정에만 보이고, store 도
  * 그 값으로만 켜진다. 내 캐릭터 그리기는 사무실에 들어온 사람이면 누구나 한다(자기 캐릭터다). 두 패널은 한 번에 하나만 열린다.
  *
+ * 시점(기울기와 원근)도 사무실에 들어온 사람이면 누구나 고른다(ui/OfficeViewPanel.tsx — 오른쪽 위의 '시점'). 방의 것이 아니라
+ * 보는 사람의 것이라 배치 파일이 아니라 이 PC 의 설정(officeView)에 적는다. 패널은 내 캐릭터·꾸미기와 한 번에 하나만 열린다.
+ *
  * 보드와 내 자리: 무대가 '열어 달라'고 알리면(F · 보드 누르기 · 숫자키 · 아래 오른쪽의 단추) 여기서 패널을 띄운다 — 화이트보드는
  * ui/OfficeWhiteboard.tsx, 공지 게시판은 ui/OfficeNoticeBoard.tsx, 일정표는 ui/OfficeBoardPanel.tsx, 내 자리 화면(기존 대시보드)은 ui/OfficeDeskFrame.tsx.
  * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정, 공지 게시판의 메모지)도 여기서 읽어 무대에 넘긴다.
@@ -27,6 +30,8 @@ import { useCalendarStore } from '@/stores/useCalendarStore';
 import type { WhiteboardData } from '@/types/whiteboard';
 import { createUuid } from '@/utils/createUuid';
 import { OfficeArtStore } from './domain/officeArtStore';
+import { OFFICE_VIEW_DEFAULT } from './domain/officeCamera';
+import type { OfficeViewAngle } from './domain/officeCamera';
 import type { OfficeArtLibrary } from './domain/officeArtStore';
 import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
 import type { OfficeMonth } from './domain/officeCalendar';
@@ -36,6 +41,7 @@ import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
+import { officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
@@ -45,6 +51,7 @@ import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
 import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
+import { OfficeViewPanel } from './ui/OfficeViewPanel';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
 import './office.css';
 
@@ -62,6 +69,10 @@ const WHITEBOARD_BG = '#1A1D27';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
+/** 시점을 바꾼 뒤 이만큼 더 바꾸지 않으면 저장한다(막대를 끄는 동안 눈금마다 쓰지 않게). */
+const VIEW_SAVE_MS = 400;
+/** 이 실행에서 마지막으로 본 시점. 사무실에 다시 들어올 때, 설정을 읽기 전의 첫 장부터 그 시점으로 그린다. */
+let viewAngleKept: OfficeViewAngle | null = null;
 /** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
 let calendarPrimedFor: string | null = null;
 
@@ -79,6 +90,7 @@ export default function OfficeView() {
   const [note, setNote] = useState('');
   const [artNote, setArtNote] = useState('');
   const [charWanted, setCharWanted] = useState(false);
+  const [viewWanted, setViewWanted] = useState(false);
   const [prompt, setPrompt] = useState('');
   const [problem, setProblem] = useState<OfficeProblem>('none');
   const [attempt, setAttempt] = useState(0);
@@ -89,7 +101,9 @@ export default function OfficeView() {
   const editing = !!edit?.on;
   // 내 캐릭터 패널은 꾸미는 동안에는 닫힌다(패널은 한 번에 하나).
   const charOpen = charWanted && !editing && !!art && problem === 'none';
-  useEffect(() => { if (editing) setCharWanted(false); }, [editing]);
+  // 시점 패널도 같다.
+  const viewOpen = viewWanted && !editing && !!store && !!art && problem === 'none';
+  useEffect(() => { if (editing) { setCharWanted(false); setViewWanted(false); } }, [editing]);
 
   // 한 줄 알림(그 보드가 벽에 없어요 등). 잠시 뒤에 걷는 안내로 돌아간다.
   const say = useCallback((text: string) => setNotice(text), []);
@@ -105,6 +119,7 @@ export default function OfficeView() {
     setStore(null);
     setArt(null);
     setCharWanted(false);
+    setViewWanted(false);
     setOpen(null);
     const bridge = window.electronAPI;
     void Promise.all([loadOfficeDeco(bridge), loadOfficeArt(bridge)]).then(([decoLoaded, artLoaded]) => {
@@ -140,6 +155,13 @@ export default function OfficeView() {
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
+  // 시점(기울기와 원근). 설정을 읽기 전에는 이 실행에서 마지막으로 본 시점, 그것도 없으면 기본 시점이다.
+  const [viewAngle, setViewAngle] = useState<OfficeViewAngle>(() => viewAngleKept ?? OFFICE_VIEW_DEFAULT);
+  const viewAngleRef = useRef(viewAngle);
+  viewAngleRef.current = viewAngle;
+  /** 아직 저장하지 않은 시점과, 그것을 저장할 때를 기다리는 타이머. */
+  const viewUnsaved = useRef<OfficeViewAngle | null>(null);
+  const viewTimer = useRef<number | null>(null);
   useEffect(() => {
     let alive = true;
     startedRef.current = false;
@@ -152,6 +174,14 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
+      // 설정 파일이 읽히지 않은 날에는 이 실행에서 보던 시점을 둔다.
+      if (!viewUnsaved.current && (prefs || !viewAngleKept)) {
+        const angle = officeViewFromPrefs(prefs);
+        viewAngleKept = angle;
+        setViewAngle(angle);
+        stageRef.current?.setViewAngle(angle, true);
+      }
       setPrefsReady(true);
     });
     return () => { alive = false; };
@@ -165,6 +195,30 @@ export default function OfficeView() {
       say('설정을 저장하지 못했어요.');
     });
   }, [say]);
+  const saveViewAngle = useCallback(() => {
+    if (viewTimer.current !== null) { window.clearTimeout(viewTimer.current); viewTimer.current = null; }
+    const next = viewUnsaved.current;
+    viewUnsaved.current = null;
+    if (!next) return;
+    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못하면 알린다 — 보고 있는 시점은 그대로 둔다
+    // (한참 맞춘 화면을 되돌리면 더 헷갈린다).
+    void saveOfficeView({ load: loadPreferences, save: savePreferences }, next).then((ok) => {
+      if (!ok) say('시점을 저장하지 못했어요. 다음에 열면 예전 시점으로 보여요.');
+    });
+  }, [say]);
+  /** 시점을 바꾼다: 화면이 먼저 따라오고(instant 면 바로, 아니면 부드럽게), 저장은 손을 멈춘 뒤에 한 번 한다. */
+  const changeViewAngle = useCallback((next: OfficeViewAngle, instant: boolean) => {
+    viewAngleKept = next;
+    setViewAngle(next);
+    stageRef.current?.setViewAngle(next, instant);
+    viewUnsaved.current = next;
+    if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
+    viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
+  }, [saveViewAngle]);
+  // 사무실을 나갈 때 아직 저장하지 않은 시점이 있으면 기다리지 않고 저장한다.
+  useEffect(() => saveViewAngle, [saveViewAngle]);
+  /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
+  const focusStage = useCallback(() => hostRef.current?.focus({ preventScroll: true }), []);
 
   // ── 벽의 화이트보드에 그릴 그림: 벽에 붙어 있는 번호들의 파일을 읽는다. 패널에서 저장하면 그 보드만 바꾼다. ──
   const wallItems = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.wallItems : null));
@@ -309,7 +363,7 @@ export default function OfficeView() {
     let stage: OfficeStage | null = null;
     try {
       stage = new OfficeStage(host, {
-        deco: store, art, reduceMotion: reduceRef.current, onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
+        deco: store, art, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
         onClose: () => setOpen(null),
@@ -367,7 +421,12 @@ export default function OfficeView() {
         <p className="office-chip">임시 그림</p>
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
-            <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => setCharWanted(!charOpen)}>
+            <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={() => { setCharWanted(false); setViewWanted(!viewOpen); }}>
+              시점
+            </button>
+          )}
+          {art && store && problem === 'none' && !editing && (
+            <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => { setViewWanted(false); setCharWanted(!charOpen); }}>
               {charOpen ? '캐릭터 그리기 끝내기' : '내 캐릭터'}
             </button>
           )}
@@ -409,6 +468,7 @@ export default function OfficeView() {
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
+      {viewOpen && <OfficeViewPanel angle={viewAngle} onChange={changeViewAngle} onSettle={focusStage} onClose={() => setViewWanted(false)} />}
       {board?.kind === 'whiteboard' && board.number !== null && (
         <OfficeWhiteboard
           key={board.id}

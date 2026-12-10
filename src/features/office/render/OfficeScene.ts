@@ -34,6 +34,7 @@ import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
+import type { OfficeEye } from '../domain/officeCamera.ts';
 import { officeFurniture } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import { officeGridPixels } from '../domain/officeFurnitureArt.ts';
@@ -81,8 +82,8 @@ const GLASS = '#9fd3e6';
 const OPEN_SKY = '#dff3fb';
 /** 꾸미기 격자의 높이. 햇빛 조각(0.008)과 러그(0.011~)보다 위다. */
 const GRID_Y = 0.026;
-/** 앉은 사람을 낮추는 높이(칸). */
-const SEATED_DROP = -0.2;
+/** 앉은 사람을 낮추는 높이(칸). 말풍선도 같은 만큼 내려간다(OfficeStage). */
+export const SEATED_DROP = -0.2;
 const BOARD_FRAME = '#8a8c9a';
 const MARK_SECONDS = 0.6;
 
@@ -440,14 +441,14 @@ export class OfficeScene {
 
   /**
    * 가로 벽을 내 캐릭터 자리에 맞춰 내리거나 올린다(한 장마다 부른다). 아직 움직이는 중이면 true — 무대가 계속 그린다.
-   * instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다.
+   * instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다. eye 는 카메라의 자리 — 벽이 어디까지 가리는지는 시점에 따라 다르다.
    */
-  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean): boolean {
+  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean, eye?: OfficeEye | null): boolean {
     const snap = instant || this.wallsFresh;
     this.wallsFresh = false;
     let moving = false;
     for (const wall of this.dropWalls) {
-      const down = this.wallDropOn && (officeWallHides(wall, me) || (this.wallsAllDown && wall.interior));
+      const down = this.wallDropOn && (officeWallHides(wall, me, eye) || (this.wallsAllDown && wall.interior));
       const target = down ? 1 : 0;
       if (wall.t === target) continue;
       const step = Math.max(0, dt) / OFFICE_WALL_DROP_SECONDS;
