@@ -57,7 +57,7 @@ export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?
   return event.code === 'Escape' ? 'cancel' : null;
 }
 
-type FocusLike ={ tagName?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
+type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
 
 /** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭, 그리고 도트 편집기처럼 data-office-keys 를 단 곳). */
 const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"],[data-office-keys]';
@@ -72,6 +72,20 @@ export function isOfficeTypingTarget(element: FocusLike): boolean {
   } catch {
     return false;
   }
+}
+
+/** 글자를 치지 않는 입력 칸(체크 칸·단추·막대 같은 것). 여기에 포커스가 있어도 F 와 Esc 는 패널의 것이다. */
+const NOT_TEXT_INPUTS: readonly string[] = ['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'];
+
+/**
+ * 글자를 치는 칸인지(글자 칸·고르는 칸·고칠 수 있는 글). 패널이 열려 있는 동안 F 를 닫기로, Esc 를 돌아가기로 받아도 되는지 볼 때 쓴다.
+ * 체크 칸이나 단추 꼴의 입력 칸은 글자를 받지 않으니 세지 않는다(체크를 누른 뒤 Esc 가 먹지 않으면 안 된다).
+ */
+export function isOfficeTextEntry(element: FocusLike): boolean {
+  if (!element) return false;
+  const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : '';
+  if (tag === 'INPUT') return !NOT_TEXT_INPUTS.includes(typeof element.type === 'string' ? element.type.toLowerCase() : '');
+  return tag === 'TEXTAREA' || tag === 'SELECT' || element.isContentEditable === true;
 }
 
 /** 창이 다른 프로그램 뒤에 있을 때의 초당 장 수. */

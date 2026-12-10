@@ -123,3 +123,91 @@
 .office-art-name { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
 .office-art-card .office-deco-note { margin:0; }
+
+/* ── 보드와 내 자리 ── 사무실 위에 뜨는 패널. 색은 토큰만(일정의 색 띠만 그 일정의 색 그대로다 — 인라인). */
+/* 바로 열기 단추(숫자키 1~4). 오른쪽 아래 — 가운데 아래는 앱의 알림 자리, 왼쪽 아래는 안내 글이다. */
+.office-quick { position:absolute; right:12px; bottom:12px; display:flex; gap:6px; }
+.office-quick-btn { display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; cursor:pointer; }
+.office-quick-btn:hover { border-color:rgb(var(--color-accent)); }
+.office-view kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
+.office-deco-btn--main kbd { border-color:rgb(var(--color-on-accent) / 0.5); background:transparent; color:rgb(var(--color-on-accent)); }
+
+/* 덮개와 패널. 패널은 투명도로만 나타나고, '보드에서 커지는' 움직임은 내용을 담지 않은 테두리(.office-grow)가 한다. */
+.office-over { position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; padding:20px;
+  background:rgb(var(--color-overlay) / var(--overlay-alpha)); }
+.office-grow { position:absolute; left:0; top:0; width:0; height:0; box-sizing:border-box; border:2px solid rgb(var(--color-accent)); border-radius:12px;
+  background:rgb(var(--color-bg-card) / 0.5); opacity:0; transform-origin:0 0; pointer-events:none; z-index:1; }
+.office-grow.is-on { animation:office-grow var(--motion-slow) var(--ease-out) both; }
+@keyframes office-grow {
+  from { opacity:1; transform:translate(var(--office-grow-x), var(--office-grow-y)) scale(var(--office-grow-sx), var(--office-grow-sy)); }
+  70% { opacity:1; }
+  to { opacity:0; transform:none; }
+}
+@keyframes office-appear { from { opacity:0; } 45% { opacity:0; } to { opacity:1; } }
+.office-panel { position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; max-width:100%; max-height:100%; outline:0;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:12px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary));
+  box-shadow:0 18px 48px rgb(0 0 0 / 0.35); overflow:hidden; animation:office-appear var(--motion-slow) var(--ease-out) both; }
+.office-panel--wide { width:min(1400px, 100%); height:100%; }
+.office-panel--mid { width:min(980px, 100%); }
+.office-panel--small { width:min(440px, 100%); }
+.office-panel-head { flex:none; display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid rgb(var(--color-bg-border)); }
+.office-panel-head h2 { flex:none; margin:0; font-size:14px; font-weight:600; }
+.office-panel-status { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-panel-actions { flex:none; display:flex; align-items:center; gap:6px; }
+.office-panel-actions:empty { display:none; }
+.office-panel-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:auto; }
+.office-panel button:focus-visible, .office-quick-btn:focus-visible, .office-desk button:focus-visible, .office-desk-head input:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-board-empty { display:flex; flex-direction:column; align-items:center; gap:8px; padding:36px 28px; color:rgb(var(--color-text-secondary)); font-size:13px; line-height:1.6; text-align:center; }
+.office-board-empty p { margin:0; }
+.office-board-big { color:rgb(var(--color-text-primary)); font-size:20px; font-weight:600; }
+
+/* 화이트보드 패널: 그림판(기존 화이트보드의 부품)과, 열었을 때만 보이는 보관함. */
+.office-wb { flex:1 1 auto; min-height:0; display:flex; }
+.office-wb-canvas { position:relative; flex:1 1 auto; min-width:0; min-height:0; overflow:hidden; }
+.office-wb-wait, .office-wb-banner { margin:0; color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-wb-wait { position:absolute; inset:0; display:grid; place-items:center; }
+.office-wb-banner { position:absolute; top:0; left:0; right:0; z-index:40; padding:6px 10px; background:rgb(var(--color-bg-card) / 0.92); border-bottom:1px solid rgb(var(--color-length-down)); color:rgb(var(--color-text-primary)); text-align:center; }
+.office-wb-shot { position:relative; display:inline-flex; }
+.office-wb-menu { position:absolute; top:calc(100% + 6px); right:0; z-index:60; display:flex; gap:6px; padding:6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card)); box-shadow:0 8px 24px rgb(0 0 0 / 0.3); white-space:nowrap; }
+.office-wb-archive { flex:0 0 240px; width:240px; box-sizing:border-box; overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding:12px;
+  border-left:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); font-size:12px; line-height:1.5; }
+.office-wb-archive h3 { margin:0; font-size:12px; font-weight:600; }
+.office-wb-archive h3 span { margin-left:6px; color:rgb(var(--color-text-secondary)); font-weight:400; }
+.office-wb-archive p { margin:0; }
+.office-wb-picked { display:flex; flex-direction:column; gap:6px; }
+.office-wb-picked img { display:block; width:100%; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; }
+.office-wb-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
+.office-wb-list .office-deco-item { width:100%; }
+
+/* 일정표 패널: 이번 달(읽기 전용). */
+.office-cal { padding:12px 14px 14px; }
+.office-cal-grid { width:100%; border-collapse:collapse; table-layout:fixed; font-size:12px; }
+.office-cal-cap { caption-side:top; padding:0 0 8px; color:rgb(var(--color-text-secondary)); text-align:left; }
+.office-cal-grid th { padding:4px 6px; color:rgb(var(--color-text-secondary)); font-weight:600; text-align:left; }
+.office-cal-grid td { height:84px; padding:4px 6px; border:1px solid rgb(var(--color-bg-border)); vertical-align:top; overflow:hidden; }
+.office-cal-grid td.is-out { opacity:0.45; }
+.office-cal-grid td.is-today { background:rgb(var(--color-accent) / 0.14); box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
+.office-cal-grid .is-sun { color:rgb(var(--color-length-down)); }
+.office-cal-day { font-weight:600; }
+.office-cal-list { display:flex; flex-direction:column; gap:2px; margin:3px 0 0; padding:0; list-style:none; }
+.office-cal-list li { display:flex; align-items:center; gap:4px; min-width:0; font-size:11px; line-height:1.35; }
+.office-cal-list li span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.office-cal-list i { flex:none; width:4px; height:12px; border-radius:2px; }
+.office-cal-more { color:rgb(var(--color-text-secondary)); }
+
+/* 내 자리 화면: 기존 대시보드를 감싼 틀. 대시보드 안에 화면에 고정된 배경 그림이 있어 이 틀에는 transform 을 걸지 않는다. */
+.office-desk-wrap { position:absolute; inset:0; z-index:20; }
+.office-desk { position:absolute; inset:0; display:flex; flex-direction:column; outline:0; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary));
+  animation:office-appear var(--motion-slow) var(--ease-out) both; }
+.office-desk-head { flex:none; display:flex; align-items:center; gap:12px; padding:8px 16px; border-bottom:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); font-size:12px; }
+.office-desk-head h2 { flex:1 1 auto; margin:0; font-size:13px; font-weight:600; color:rgb(var(--color-text-secondary)); }
+.office-desk-body { position:relative; flex:1 1 auto; min-height:0; padding:16px; overflow:hidden; }
+.office-desk-wait { margin:0; padding:24px; color:rgb(var(--color-text-secondary)); font-size:13px; text-align:center; }
+
+/* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
+@media (prefers-reduced-motion: reduce) {
+  .office-grow { display:none; }
+  .office-panel, .office-desk { animation:none; }
+}

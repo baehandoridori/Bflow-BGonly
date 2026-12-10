@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeWallItem } from '../src/shared/officeLayout.ts';
 import { officeBuildMonth, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from '../src/features/office/domain/officeCalendar.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
+import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
 import {
   OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeQuickBoard, officeQuickTarget,
 } from '../src/features/office/domain/officeInteract.ts';
@@ -197,4 +199,42 @@ test('only the calendars the team shares go on the wall', () => {
   assert.deepEqual(shared.map((event) => event.id), ['a', 'b', 'h']);
   assert.deepEqual(shared.map((event) => event.time), [undefined, '14:00', undefined]);
   assert.deepEqual(officeSharedEvents(events, []), [], 'the calendar list has not been read yet');
+});
+
+test('the stage asks the rules: F through officeFAction, nothing but F-closes-the-board while something is open, number keys not while decorating', () => {
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  // F does what the rule says, and the line under the stage is the same rule's words
+  assert.match(stage, /private interact\(\): void \{\r?\n\s*const action = this\.fAction\(\);/);
+  assert.match(stage, /return officeFAction\(\{/);
+  assert.match(stage, /const prompt = officeFPrompt\(action, /);
+  // while a panel or my desk screen is open the stage takes no key at all — except F closing a board panel, and never from a text field
+  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{\r?\n\s*if \(this\.open\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(isOfficeTypingTarget\(/);
+  assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
+  // the number keys: after the typing check and the app-shortcut check, and not while decorating
+  assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);
+  assert.match(stage, /if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on\) return false;/, 'nor does the edge button open anything then');
+  // decorating: no board and no desk screen (one panel at a time) — seated, F stands up as before
+  assert.match(stage, /const board = seated \|\| editing \? null : officeBoardInReach\(/);
+  assert.match(stage, /seatIsMine: seated && !editing && this\.seatId === deco\.mySeat/);
+  // a click on a board's face opens it instead of walking; decorating clicks never reach that line
+  assert.match(stage, /const board = this\.open \? null : officeBoardAimed\([^\n]+\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
+  assert.match(stage, /\{ this\.faces\.clear\(\); scene\.setRoom\(this\.grid, layout\); \}/);
+  assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);
+});
+
+test('a text field keeps F for itself; a panel as a whole does not', () => {
+  const inside = (tagName: string, extra: Record<string, unknown> = {}) => ({ tagName, closest: (selector: string) => (selector.includes('[role="dialog"]') ? {} : null), ...extra });
+  for (const tag of ['INPUT', 'TEXTAREA', 'SELECT', 'input']) assert.equal(isOfficeTextEntry(inside(tag)), true, tag);
+  assert.equal(isOfficeTextEntry(inside('DIV', { isContentEditable: true })), true);
+  // a button or the panel itself inside a dialog: the stage's walking keys are off (typing target), but F may still close the panel
+  for (const tag of ['BUTTON', 'DIV', 'CANVAS']) {
+    assert.equal(isOfficeTextEntry(inside(tag)), false, tag);
+    assert.equal(isOfficeTypingTarget(inside(tag)), true, tag);
+  }
+  // a checkbox or a slider takes no letters: after ticking 'open this screen first', Esc must still go back
+  for (const type of ['checkbox', 'radio', 'range', 'button', 'CHECKBOX']) assert.equal(isOfficeTextEntry(inside('INPUT', { type })), false, type);
+  for (const type of ['text', 'search', 'number', 'password', '']) assert.equal(isOfficeTextEntry(inside('INPUT', { type })), true, type);
+  assert.equal(isOfficeTextEntry(null), false);
+  assert.equal(isOfficeTextEntry(undefined), false);
 });

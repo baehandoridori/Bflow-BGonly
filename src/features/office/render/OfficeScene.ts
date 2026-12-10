@@ -51,8 +51,8 @@ export { officePixelTexture };
 export interface OfficeDisposable { dispose(): void }
 
 export type OfficeBoardKind = 'whiteboard' | 'notice' | 'calendar';
-/** 보드 한 장의 그림을 만든다. width·height 는 칸 단위. 돌려준 그림은 장면이 맡아 치운다. */
-export type OfficeBoardPainter = (kind: OfficeBoardKind, width: number, height: number) => Texture;
+/** 보드 한 장의 그림을 만든다. width·height 는 칸 단위, id 는 그 벽붙이의 id(어느 보드인지). 돌려준 그림은 장면이 맡아 치운다. */
+export type OfficeBoardPainter = (kind: OfficeBoardKind, width: number, height: number, id: string) => Texture;
 
 export interface OfficePerson {
   mesh: Mesh;
@@ -416,7 +416,7 @@ export class OfficeScene {
     // 선명한 층: 구멍 가장자리의 어긋남을 가리는 한 가지 색의 두꺼운 테두리와, 그 위의 그림.
     const rim = new Mesh(own(new PlaneGeometry(w + 0.2, h + 0.2)), own(new MeshBasicMaterial({ color: officeColor(BOARD_FRAME), depthTest: false })));
     rim.position.set(cx, cy, z + 0.05);
-    const picture = new Mesh(inner, own(new MeshBasicMaterial({ map: own(this.paintBoard(kind, w, h)), depthTest: false })));
+    const picture = new Mesh(inner, own(new MeshBasicMaterial({ map: own(this.paintBoard(kind, w, h, item.id)), depthTest: false })));
     picture.position.set(cx, cy, z + 0.06); picture.renderOrder = 1;
     this.roomSharp.add(rim, picture);
     return [frame, hole, rim, picture];

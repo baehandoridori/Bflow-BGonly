@@ -25,6 +25,7 @@ import {
 } from './officeDeco.ts';
 import type { OfficeDeco, OfficeDraftProp, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
 import { officeFurniture, officeFurnitureSolids, officePropRect } from './officeFurniture.ts';
+import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/officeBoards.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
@@ -510,6 +511,8 @@ export class OfficeDecoStore {
       if (!target) { this.say(WALL_NEEDS[kind]); return false; }
       if (!target.ok) { this.say('여기에는 붙일 수 없어요. 벽에 붙은 다른 것과 겹쳐요.'); return false; }
       if (items.length >= OFFICE_MAX_WALL_ITEMS) { this.say(`벽에는 ${OFFICE_MAX_WALL_ITEMS}개까지 붙일 수 있어요.`); return false; }
+      // 화이트보드는 번호마다 저장 파일이 하나다. 번호가 다 찼으면 더 붙이지 않는다.
+      if (kind === 'whiteboard' && officeNextBoardNumber(items.map((item) => item.id)) === null) { this.say(`화이트보드는 ${OFFICE_MAX_BOARD_NUMBER}개까지 붙일 수 있어요.`); return false; }
       this.commit(officeWallItemAdd(deco, kind, target, edit.wallSize).deco, { message: `붙였어요: ${OFFICE_WALL_ITEM_SHAPES[kind].name}. 계속 붙이거나 Esc로 그만둡니다.` });
       return false;
     }

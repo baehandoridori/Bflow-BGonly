@@ -68,6 +68,22 @@ test('only the first board draws together; more boards are saved only, and the p
   assert.equal(officeWhiteboardMode(2, true), 'file');
 });
 
+test('the panel never writes the team\'s board from a run that cannot draw together, and writes nothing before the file was read', () => {
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
+  // board 1 without the live key: shown, not drawn on — saving it would put one person's drawing over the team's picture
+  assert.match(panel, /const live = mode === 'live' && !!LIVEBLOCKS_PUBLIC_KEY;/);
+  assert.match(panel, /const viewOnly = mode === 'live' && !live;/);
+  assert.match(panel, /const loaded = !live && save !== 'loading' && save !== 'broken';\r?\n\s*const ready = loaded && !viewOnly;/);
+  assert.match(panel, /<WhiteboardCanvas engine=\{engine\} userId=\{userId\} userName=\{userName\} readOnly=\{!ready\} \/>/);
+  // the timed save waits for 'ready'; the save on closing only happens when something was changed after the read
+  assert.match(panel, /useEffect\(\(\) => \{\r?\n\s*if \(!ready\) return undefined;/);
+  assert.match(panel, /\} else if \(dirtyRef\.current && saveRef\.current !== 'loading' && saveRef\.current !== 'broken'\) \{/);
+  // a file that cannot be read or does not look like a whiteboard is never replaced by an empty board
+  assert.match(panel, /if \(!data\) \{ setSave\('broken'\); return; \}/);
+  // the room is the one the rule names (board 1 = the room the app already uses)
+  assert.match(panel, /id=\{officeWhiteboardRoomId\(number\)\}/);
+});
+
 test('a new whiteboard takes the lowest free number, so board 1 comes back as board 1', () => {
   assert.equal(officeNextBoardNumber([]), 1);
   assert.equal(officeNextBoardNumber(['whiteboard-1', 'notice-1', 'whiteboard-2']), 3);

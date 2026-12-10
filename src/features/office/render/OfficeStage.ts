@@ -20,14 +20,18 @@
  *
  * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
  * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
+ *
+ * 보드와 내 자리: F·숫자키·보드 누르기가 무엇을 여는지는 domain/officeInteract.ts 가 정하고, 무대는 '열어 달라'고 알리기만 한다
+ * (onOpenBoard·onOpenDesk — 패널을 띄우는 것은 OfficeView). 무엇이 열려 있는지는 setOpen 으로 듣고, 그동안에는 키를 받지 않는다.
+ * 보드의 그림은 render/officeBoardPaint.ts 가 캔버스에 그린다. 내용이 바뀌면 setBoards 로 받아 그 판만 다시 그린다.
  */
 import {
-  CanvasTexture, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
+  Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
-import type { Texture } from 'three';
+import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_TEXEL } from '@/shared/officeLayout';
-import type { OfficeFacing, OfficeLayout } from '@/shared/officeLayout';
+import type { OfficeFacing, OfficeLayout, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -43,14 +47,31 @@ import {
 import type { OfficeBounds } from '../domain/officeCamera';
 import { officeNearestFree } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
-import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
+import { officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeQuickBoard, officeQuickTarget } from '../domain/officeInteract';
+import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import type { OfficeAim } from '../domain/officeRooms';
 import { OFFICE_GROUND_MARGIN, OfficeScene } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
+import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
+import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
+
+/** 화면 위의 네모(브라우저 좌표). 패널이 여기서부터 커진다. */
+export interface OfficeScreenRect { x: number; y: number; w: number; h: number }
+
+/** 열어 달라는 보드. */
+export interface OfficeBoardTarget {
+  /** 벽붙이의 id. */
+  id: string;
+  kind: OfficeBoardKind;
+  /** 보드 번호(화이트보드 1번 = 기존 공유 화이트보드). id 에서 읽지 못하면 null. */
+  number: number | null;
+  title: string;
+}
 
 export interface OfficeStageOptions {
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
@@ -63,6 +84,14 @@ export interface OfficeStageOptions {
   onContextLost: () => void;
   /** F 로 할 수 있는 일이 바뀌었다(화면 아래 한 줄 안내). 없으면 ''. */
   onPrompt?: (text: string) => void;
+  /** 보드를 열어 달라(앞에서 F · 보드 누르기 · 숫자키). from 은 그 보드가 화면에 보이는 자리. */
+  onOpenBoard?: (board: OfficeBoardTarget, from: OfficeScreenRect | null) => void;
+  /** 내 자리 화면을 열어 달라(내 자리에 앉아 F · 숫자키 4). from 은 내 캐릭터가 화면에 보이는 자리. */
+  onOpenDesk?: (from: OfficeScreenRect | null) => void;
+  /** 열려 있는 것을 닫아 달라(보드 패널이 열린 채로 F). */
+  onClose?: () => void;
+  /** 한 줄 알림(그 보드가 벽에 없어요 등). */
+  onNotice?: (text: string) => void;
 }
 
 /** 점검용 손잡이(개발 실행에서만 window.__bflowOffice 로 열린다). */
@@ -77,6 +106,8 @@ export interface OfficeDevHandle {
     rooms: number; wallsDown: number; zoom: number; minify: number;
     /** 직접 그린 그림의 수, 내 캐릭터를 고친 적이 있는지. */
     arts: number; avatarCustom: boolean;
+    /** 열려 있는 것(보드 패널·내 자리 화면), 그려 둔 보드의 수. */
+    open: OfficeOpenKind | null; boards: number;
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -92,6 +123,10 @@ export interface OfficeDevHandle {
   zoomBy(steps: number): void;
   /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
   setWallDrop(on: boolean): void;
+  /** 그 보드(벽붙이 id)가 화면의 어디에 보이는지(브라우저 좌표). 진짜 마우스로 보드를 누를 때 쓴다. */
+  boardRect(id: string): OfficeScreenRect | null;
+  /** 숫자키·가장자리 단추처럼 바로 연다. */
+  quick(target: OfficeQuickTarget): boolean;
 }
 
 declare global {
@@ -109,31 +144,6 @@ interface StageView { scale: number; minify: number; lowW: number; lowH: number;
 const WHEEL_STEP = 60;
 
 let liveStages = 0;
-
-/** 보드의 빈 판. 내용은 보드 PR 에서 채운다. 캔버스에 그려 화면 해상도로 선명하게 보인다. */
-function paintEmptyBoard(kind: OfficeBoardKind, width: number, height: number, anisotropy: number): Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(8, Math.round(width * 128)); canvas.height = Math.max(8, Math.round(height * 128));
-  const g = canvas.getContext('2d');
-  if (g) {
-    const w = canvas.width, h = canvas.height;
-    if (kind === 'notice') {
-      g.fillStyle = '#b98a5a'; g.fillRect(0, 0, w, h);
-      for (let i = 0; i < 260; i++) { g.fillStyle = i % 3 ? '#ad7f52' : '#c49867'; g.fillRect((i * 53) % w, (i * 97) % h, 2, 2); }
-    } else if (kind === 'calendar') {
-      g.fillStyle = '#fbfaf6'; g.fillRect(0, 0, w, h);
-    } else {
-      g.fillStyle = '#f6f5f1'; g.fillRect(0, 0, w, h);
-      g.strokeStyle = '#e6e3dc'; g.lineWidth = 1;
-      for (let x = 32; x < w; x += 32) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, h); g.stroke(); }
-      for (let y = 32; y < h; y += 32) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); g.stroke(); }
-    }
-  }
-  const texture = new CanvasTexture(canvas);
-  texture.magFilter = LinearFilter; texture.minFilter = LinearMipmapLinearFilter; texture.generateMipmaps = true;
-  texture.anisotropy = anisotropy;
-  return texture;
-}
 
 export class OfficeStage {
   private readonly host: HTMLElement;
@@ -162,6 +172,11 @@ export class OfficeStage {
   /** 앉아 있는 의자(가구 id). 서 있으면 null. */
   private seatId: string | null = null;
   private prompt = '';
+  /** 사무실 위에 열려 있는 것(보드 패널·내 자리 화면). 열려 있는 동안에는 키를 받지 않는다. */
+  private open: OfficeOpenKind | null = null;
+  /** 보드에 그릴 내용과, 지금 벽에 걸려 있는 보드들의 판(벽붙이 id → 판). */
+  private boards: OfficeBoardContent = EMPTY_OFFICE_BOARDS;
+  private readonly faces = new Map<string, OfficeBoardFace>();
   private readonly keys = new Set<string>();
   private focus = { x: 0, z: 0 };
   /** 다음 장에서 카메라를 목표에 바로 붙인다(처음 그릴 때). */
@@ -241,7 +256,12 @@ export class OfficeStage {
     this.blitScene.add(blit);
 
     const anisotropy = renderer.capabilities.getMaxAnisotropy();
-    this.scene = new OfficeScene((kind, width, height) => paintEmptyBoard(kind, width, height, anisotropy));
+    this.scene = new OfficeScene((kind, width, height, id) => {
+      const face = createOfficeBoardFace(id, kind, width, height, anisotropy);
+      paintOfficeBoardFace(face, this.boards);
+      this.faces.set(id, face);
+      return face.texture;
+    });
     this.walker = createOfficeWalker(this.deco.getState().deco.layout.spawn);
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
     const drawn = this.art.getState();
@@ -287,6 +307,7 @@ export class OfficeStage {
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
+          open: this.open, boards: this.faces.size,
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -300,6 +321,8 @@ export class OfficeStage {
         art: this.art,
         zoomBy: (steps) => this.zoomBy(steps),
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
+        boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
+        quick: (target) => this.quick(target),
       };
       window.__bflowOffice = this.devHandle;
     }
@@ -307,6 +330,49 @@ export class OfficeStage {
 
   setReduceMotion(reduce: boolean): void {
     this.reduce = reduce;
+  }
+
+  /** 사무실 위에 무엇이 열렸는지(닫혔으면 null). 열려 있는 동안 무대는 키를 받지 않는다(F 로 보드 패널 닫기만). */
+  setOpen(open: OfficeOpenKind | null): void {
+    if (this.disposed || this.open === open) return;
+    this.open = open;
+    // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
+    this.keys.clear();
+    this.canvas.style.cursor = '';
+    this.wake();
+  }
+
+  /** 보드에 그릴 내용이 바뀌었다: 벽에 걸린 판을 다시 그리고 한 장 그린다. */
+  setBoards(content: OfficeBoardContent): void {
+    if (this.disposed) return;
+    const before = this.boards;
+    this.boards = content;
+    let painted = false;
+    for (const face of this.faces.values()) {
+      // 달라진 판만 다시 그린다(획이 많은 화이트보드를 일정이 바뀔 때마다 다시 그리지 않게).
+      if (face.kind === 'notice') continue;
+      if (face.kind === 'calendar') { if (before.month === content.month) continue; }
+      else {
+        const number = officeBoardNumber(face.id);
+        if (before.whiteboardBg === content.whiteboardBg && (number === null || before.whiteboards.get(number) === content.whiteboards.get(number))) continue;
+      }
+      paintOfficeBoardFace(face, content);
+      painted = true;
+    }
+    if (painted) this.wake();
+  }
+
+  /** 숫자키와 가장자리 단추: 어디에 서 있든 그 보드나 내 자리 화면을 바로 연다. 열었으면 true. */
+  quick(target: OfficeQuickTarget): boolean {
+    if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
+    if (target === 'desk') { this.openDesk(true); return true; }
+    const item = officeQuickBoard(this.grid, this.deco.getState().deco.layout.wallItems, target);
+    if (!item) {
+      this.options.onNotice?.(`${officeBoardTitle(target)}: 벽에 붙어 있지 않아요. 꾸미기에서 벽에 붙일 수 있어요.`);
+      return false;
+    }
+    this.openBoard(item);
+    return true;
   }
 
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
@@ -338,6 +404,7 @@ export class OfficeStage {
     this.keys.clear();
     this.scene?.dispose();
     this.scene = null;
+    this.faces.clear();
     this.blitScene.clear();
     this.blitGeometry?.dispose();
     this.blitMaterial?.dispose();
@@ -380,7 +447,8 @@ export class OfficeStage {
       const bounds = { x0: this.grid.x0, z0: this.grid.z0, x1: this.grid.x0 + this.grid.w, z1: this.grid.z0 + this.grid.d };
       const resized = !before || bounds.x0 !== this.bounds.x0 || bounds.z0 !== this.bounds.z0 || bounds.x1 !== this.bounds.x1 || bounds.z1 !== this.bounds.z1;
       this.bounds = bounds;
-      if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) scene.setRoom(this.grid, layout);
+      // 방을 다시 지으면 보드의 판도 새로 만든다(옛 판의 그림은 장면이 치운다).
+      if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) { this.faces.clear(); scene.setRoom(this.grid, layout); }
       if (!before || before.props !== layout.props) { scene.setProps(layout.props); rebuilt = true; }
       this.shownLayout = layout;
       // 찍어 둔 길은 옛 배치로 찾은 것이다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
@@ -474,19 +542,83 @@ export class OfficeStage {
     this.wake();
   }
 
-  /** F: 앉아 있으면 일어나고, 내 자리 가까이에 서 있으면 앉는다. (보드·사람과의 상호작용은 뒤 PR 에서 이 앞뒤에 끼운다.) */
+  private boardItem(id: string): OfficeWallItem | null {
+    return this.deco.getState().deco.layout.wallItems.find((item) => item.id === id) ?? null;
+  }
+
+  /**
+   * 지금 F 를 누르면 무엇이 되는지(규칙은 domain/officeInteract.ts). 2단계에 손잡기·들기(holding)와 닿는 사람(person)이 여기로 들어온다.
+   * 꾸미는 동안에는 보드와 내 자리 화면을 열지 않는다(패널은 한 번에 하나) — 앉아 있으면 예전처럼 일어난다.
+   */
+  private fAction(): OfficeFAction | null {
+    const state = this.deco.getState(), deco = state.deco, editing = state.edit.on, seated = this.seatId !== null;
+    const board = seated || editing ? null : officeBoardInReach(this.grid, deco.layout.wallItems, this.walker);
+    return officeFAction({
+      open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
+      facing: this.walker.dir, board: board ? board.id : null, person: null, nearMySeat: !seated && !!this.nearMySeat(),
+    });
+  }
+
+  /** F: 지금 할 수 있는 일 하나를 한다. */
   private interact(): void {
-    if (this.seatId) { this.standUp(); return; }
-    const seat = this.nearMySeat();
-    if (seat) this.sit(seat);
+    const action = this.fAction();
+    if (!action) return;
+    if (action.type === 'close') this.options.onClose?.();
+    else if (action.type === 'stand') this.standUp();
+    else if (action.type === 'desk') this.openDesk(false);
+    else if (action.type === 'board') { const item = this.boardItem(action.id); if (item) this.openBoard(item); }
+    else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
+  }
+
+  private boardTarget(item: OfficeWallItem): OfficeBoardTarget {
+    const kind = item.kind as OfficeBoardKind, number = officeBoardNumber(item.id, kind);
+    return { id: item.id, kind, number, title: officeBoardTitle(kind, number) };
+  }
+
+  private openBoard(item: OfficeWallItem): void {
+    // 누르고 있던 이동키로 계속 걷지 않게 한다(패널이 뜨면 keyup 을 놓칠 수 있다).
+    this.keys.clear();
+    this.options.onOpenBoard?.(this.boardTarget(item), this.boardRect(item));
+  }
+
+  /** 내 자리 화면을 연다. seat 이면(숫자키·단추로 연 것) 내 자리에 앉혀 놓는다 — 닫고 돌아오면 내 자리다. */
+  private openDesk(seat: boolean): void {
+    if (seat) {
+      const mine = this.seatOf(this.deco.getState().deco.mySeat);
+      if (mine && this.seatId !== mine.id) this.sit(mine);
+    }
+    this.keys.clear();
+    this.options.onOpenDesk?.(this.seatRect());
+  }
+
+  /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). */
+  private project(x: number, y: number, z: number): { x: number; y: number } | null {
+    if (!this.view) return null;
+    const rect = this.canvas.getBoundingClientRect(), { scale, lowW, lowH, offsetX, offsetY } = this.view;
+    if (rect.width <= 0 || rect.height <= 0 || this.deviceW <= 0 || this.deviceH <= 0) return null;
+    const v = this.hit.set(x, y, z).project(this.camera);
+    const px = (v.x + 1) / 2 * lowW * scale + offsetX, py = (v.y + 1) / 2 * lowH * scale + offsetY;
+    return { x: rect.left + px * rect.width / this.deviceW, y: rect.bottom - py * rect.height / this.deviceH };
   }
 
   private toClient(x: number, z: number): { x: number; y: number } | null {
-    if (!this.view) return null;
-    const rect = this.canvas.getBoundingClientRect(), { scale, lowW, lowH, offsetX, offsetY } = this.view;
-    const v = this.hit.set(x, 0, z).project(this.camera);
-    const px = (v.x + 1) / 2 * lowW * scale + offsetX, py = (v.y + 1) / 2 * lowH * scale + offsetY;
-    return { x: rect.left + px * rect.width / this.deviceW, y: rect.bottom - py * rect.height / this.deviceH };
+    return this.project(x, 0, z);
+  }
+
+  /** 보드의 판이 화면에 보이는 자리. */
+  private boardRect(item: OfficeWallItem): OfficeScreenRect | null {
+    const a = this.project(item.from, item.y1, item.line), b = this.project(item.to, item.y0, item.line);
+    if (!a || !b) return null;
+    const rect = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    return rect.w > 1 && rect.h > 1 ? rect : null;
+  }
+
+  /** 내 캐릭터가 화면에 보이는 자리(한 칸 남짓). */
+  private seatRect(): OfficeScreenRect | null {
+    const a = this.project(this.walker.x - 0.6, 1.3, this.walker.z), b = this.project(this.walker.x + 0.6, 0.1, this.walker.z);
+    if (!a || !b) return null;
+    const rect = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    return rect.w > 1 && rect.h > 1 ? rect : null;
   }
 
   private readonly onActivity = (): void => {
@@ -521,7 +653,9 @@ export class OfficeStage {
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
     this.scene.placePerson(this.me, this.walker, seated);
-    const prompt = seated ? 'F 일어나기' : this.nearMySeat() ? 'F 내 자리에 앉기' : '';
+    // 화면 아래 한 줄: 지금 F 를 누르면 되는 일. 무엇이 열려 있는 동안에는 비운다(패널이 스스로 알린다).
+    const action = this.open ? null : this.fAction(), boardItem = action?.type === 'board' ? this.boardItem(action.id) : null;
+    const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title } : {});
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
     const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
     const target = officeCameraFocus(bounds, this.walker, halfHeight, aspect);
@@ -646,12 +780,29 @@ export class OfficeStage {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (this.open) {
+      // 열려 있는 패널과 내 자리 화면이 키를 쓴다. F 만 규칙대로 받는다(보드 패널이면 닫기) — 글자를 치는 칸에서는 받지 않는다.
+      if (event.code === 'KeyF' && !event.repeat && !isOfficeShortcutChord(event) && !event.shiftKey && !isOfficeTextEntry(document.activeElement as HTMLElement | null)
+        && this.fAction()?.type === 'close') {
+        event.preventDefault();
+        this.options.onClose?.();
+      }
+      return;
+    }
     if (isOfficeTypingTarget(document.activeElement as HTMLElement | null)) return;
-    if (this.deco.getState().edit.on && this.onEditKey(event)) { event.preventDefault(); return; }
+    const editing = this.deco.getState().edit.on;
+    if (editing && this.onEditKey(event)) { event.preventDefault(); return; }
     if (isOfficeShortcutChord(event)) return;
     if (event.code === 'KeyF') {
       event.preventDefault();
       if (!event.repeat) this.interact();
+      return;
+    }
+    // 숫자키 1~4: 보드와 내 자리 화면을 바로 연다(꾸미는 동안에는 받지 않는다).
+    const quick = editing ? null : officeQuickTarget(event);
+    if (quick) {
+      event.preventDefault();
+      if (!event.repeat) this.quick(quick);
       return;
     }
     if (!isOfficeMoveCode(event.code)) return;
@@ -702,12 +853,19 @@ export class OfficeStage {
       if (this.deco.pointerDown(point)) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }
       return;
     }
+    // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 그 밖의 자리는 걸어간다.
+    const board = this.open ? null : officeBoardAimed(this.grid, this.deco.getState().deco.layout.wallItems, point, this.walker);
+    if (board) { this.openBoard(board); return; }
     if (this.seatId) this.standUp();
     this.walkTo(point.x, point.z);
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (this.deco.getState().edit.on) this.deco.pointerMove(this.floorPoint(event));
+    if (this.deco.getState().edit.on) { this.canvas.style.cursor = ''; this.deco.pointerMove(this.floorPoint(event)); return; }
+    // 누르면 열리는 보드 위에서는 손 모양으로 바꾼다.
+    const point = this.open ? null : this.floorPoint(event);
+    const over = !!point && !!officeBoardAimed(this.grid, this.deco.getState().deco.layout.wallItems, point, this.walker);
+    this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
   private readonly onPointerUp = (): void => {
