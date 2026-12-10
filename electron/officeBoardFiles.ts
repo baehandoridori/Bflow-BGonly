@@ -10,6 +10,9 @@ import type { OfficeSnapshotInfo } from '../src/shared/officeBoards';
 //  - 보드 번호마다 파일 하나(1번 = whiteboard-public.json 그대로, 2번부터 whiteboard-public-<번호>.json).
 //  - '저장'을 누른 순간의 PNG 는 그 폴더 안 whiteboard-snapshots 에 쌓는다(지우는 기능은 없다).
 // 폴더는 부를 때마다 다시 묻는다 — 공유 드라이브가 늦게 붙어도 그때부터 그쪽을 쓴다(기존 화이트보드와 같다).
+// 2번부터의 보드는 공유 폴더의 파일이 유일한 원본이다. 공유 드라이브가 안 붙어 폴더가 이 PC 의 임시 자리로 바뀐 동안에는
+// 읽지도 쓰지도 않는다 — 거기서 '파일 없음'으로 읽은 빈 판을, 드라이브가 다시 붙은 뒤 공유 파일 위에 저장하게 되기 때문이다.
+// 1번 보드는 기존 화이트보드와 같은 파일이라 지금까지처럼 둔다.
 // 이름은 src/shared/officeBoards.ts 의 규칙으로만 만든다. 화면이 보낸 글자를 경로에 그대로 넣지 않는다.
 
 export type OfficeBoardFs = Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'mkdir' | 'readdir' | 'unlink'>;
@@ -27,8 +30,15 @@ export type OfficeBoardFiles = {
 
 const BOARD_REFUSAL = '보드 번호가 올바르지 않아요.';
 const SNAPSHOT_REFUSAL = '보관함에 없는 그림이에요.';
+const UNSHARED_REFUSAL = '공유 폴더에 닿지 않아요. 구글 드라이브가 켜졌는지 확인한 뒤 보드를 다시 열어 주세요.';
 
-export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoardFs = fs, now: () => Date = () => new Date()): OfficeBoardFiles {
+/**
+ * isSharedFolder: getFolder 가 돌려준 폴더가 팀이 같이 쓰는 공유 폴더인지(공유 드라이브가 안 붙어 고른 이 PC 의 임시 자리면 거짓).
+ * 기본값은 늘 참이다 — 폴더가 하나뿐인 실행(테스트)에서는 가릴 것이 없다.
+ */
+export function createOfficeBoardFiles(
+  getFolder: () => string, files: OfficeBoardFs = fs, now: () => Date = () => new Date(), isSharedFolder: (folder: string) => boolean = () => true,
+): OfficeBoardFiles {
   let tail: Promise<unknown> = Promise.resolve();
   let serial = 0;
   /**
@@ -41,9 +51,15 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
     tail = result.catch(() => undefined);
     return result;
   }
+  /** 이 보드가 지금 쓸 폴더. 2번부터의 보드는 공유 폴더일 때만 내준다(폴더는 한 번만 물어, 확인한 그 폴더를 쓴다). */
+  const folderFor = (board: number) => {
+    const folder = getFolder();
+    if (board > 1 && !isSharedFolder(folder)) throw new Error(UNSHARED_REFUSAL);
+    return folder;
+  };
   const boardFile = (board: unknown) => {
     if (!isOfficeBoardNumber(board)) throw new Error(BOARD_REFUSAL);
-    return path.join(getFolder(), officeWhiteboardFileName(board));
+    return path.join(folderFor(board), officeWhiteboardFileName(board));
   };
   const snapshotFolder = () => path.join(getFolder(), OFFICE_SNAPSHOT_FOLDER);
   return {
@@ -68,7 +84,9 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
       serial += 1;
       const temp = `${file}.office-${process.pid}-${now().getTime().toString(36)}-${serial}.tmp`;
       try {
-        await files.writeFile(temp, JSON.stringify(data, null, 2), { encoding: 'utf8', flag: 'wx' });
+        // 들여쓰기 없이 쓴다 — 획이 많은 보드는 들여쓰기만으로 파일이 두 배가 넘고, 그만큼 공유 드라이브가 올리고 내린다.
+        // 읽기는 JSON.parse 라 들여 쓴 예전 파일도 그대로 읽힌다.
+        await files.writeFile(temp, JSON.stringify(data), { encoding: 'utf8', flag: 'wx' });
         await files.rename(temp, file);
       } catch (error) {
         // 쓰다 만 임시 파일은 치운다(없으면 그만).
@@ -80,7 +98,9 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
       if (!isOfficeBoardNumber(board)) throw new Error(BOARD_REFUSAL);
       const problem = officeSnapshotProblem(png);
       if (problem) throw new Error(problem);
-      const folder = snapshotFolder(), when = now();
+      // 2번부터의 보드는 보관함도 공유 폴더일 때만 받는다: 덮어쓰지는 않지만(wx), 이 PC 의 임시 자리에 남긴 그림은
+      // '남겼어요'라고 나온 뒤 드라이브가 다시 붙으면 목록에서 사라지고 팀에게도 보이지 않는다.
+      const folder = path.join(folderFor(board), OFFICE_SNAPSHOT_FOLDER), when = now();
       await files.mkdir(folder, { recursive: true });
       for (let serial = 1; serial <= 99; serial++) {
         const name = officeSnapshotFileName(board, when, serial);
