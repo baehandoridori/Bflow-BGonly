@@ -98,6 +98,10 @@ test('the office grows west and north too (cells go negative), up to 64 cells ea
   assert.deepEqual(officeFloorPaint(start, rect(4, 0, OFFICE_MAX_EXTENT - 3, 1), 0), { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent });
   assert.deepEqual(officeFloorPaint(start, rect(-61, 0, 1, 1), -1), { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent });
   assert.deepEqual(officeFloorPaint(start, rect(0, 3, 1, OFFICE_MAX_EXTENT - 2), 0), { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent });
+  // a rectangle from absurdly far away is refused before anything that size is built
+  assert.deepEqual(officeFloorPaint(start, rect(0, 0, 4e9, 4e9), 0), { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent });
+  assert.deepEqual(officeFloorPaint(start, rect(-1e15, 2e15, 1, 1), -1), { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent });
+  assert.deepEqual(officeFloorErase(start, rect(-1e15, -1e15, 4e15, 4e15)), { ok: false, reason: OFFICE_FLOOR_REFUSAL.last });
   // and the file refuses a layout that is larger than that, however it was made
   const huge = JSON.parse(JSON.stringify(start.layout));
   huge.rooms.push({ id: 'far', name: 'far', rects: [{ x: 70, z: 0, w: 2, d: 2 }], floor: '#8a6f5a', wall: '#cfc8ba' });

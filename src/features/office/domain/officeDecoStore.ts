@@ -544,7 +544,7 @@ export class OfficeDecoStore {
     const result = officeFloorPaint(deco, rect, area.fromRoom);
     if (!result.ok) { this.say(result.reason); return; }
     const name = result.deco.layout.rooms[result.room].name || `방 ${result.room + 1}`;
-    const lost = result.lostItems ? ` 바깥벽이 아니게 된 자리의 창문 ${result.lostItems}개는 뗐어요.` : '';
+    const lost = result.lostItems ? ` 벽이 바뀐 자리에 붙어 있던 것 ${result.lostItems}개는 뗐어요.` : '';
     this.commit(result.deco, { roomIndex: result.room, message: `${result.created ? '새 방을 만들었어요' : '넓혔어요'}: ${name}(${result.cells}칸).${lost}` });
   }
 

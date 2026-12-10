@@ -113,9 +113,12 @@ export type OfficeFloorPaintResult =
 export function officeFloorPaint(deco: OfficeDeco, rect: OfficeRect, fromRoom: number): OfficeFloorPaintResult {
   const layout = deco.layout, rooms = layout.rooms;
   if (!isCellRect(rect)) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.shape };
+  // 판을 만들기 전에 크기부터 본다(아주 먼 데를 가리킨 네모로 큰 판을 잡지 않게).
+  let x0 = rect.x, z0 = rect.z, x1 = rect.x + rect.w, z1 = rect.z + rect.d;
+  for (const room of rooms) for (const r of room.rects) { x0 = Math.min(x0, r.x); z0 = Math.min(z0, r.z); x1 = Math.max(x1, r.x + r.w); z1 = Math.max(z1, r.z + r.d); }
+  if (x1 - x0 > OFFICE_MAX_EXTENT || z1 - z0 > OFFICE_MAX_EXTENT) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
+  if (Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > OFFICE_MAX_COORD) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
   const canvas = ownership(rooms, rect);
-  if (canvas.w > OFFICE_MAX_EXTENT || canvas.d > OFFICE_MAX_EXTENT) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
-  if (Math.max(Math.abs(canvas.x0), Math.abs(canvas.z0), Math.abs(canvas.x0 + canvas.w), Math.abs(canvas.z0 + canvas.d)) > OFFICE_MAX_COORD) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.extent };
   const created = fromRoom < 0 || fromRoom >= rooms.length, target = created ? rooms.length : fromRoom;
   if (created && rooms.length >= OFFICE_MAX_ROOMS) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.rooms };
   let cells = 0;
