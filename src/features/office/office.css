@@ -162,7 +162,7 @@
 .office-board-empty p { margin:0; }
 .office-board-big { color:rgb(var(--color-text-primary)); font-size:20px; font-weight:600; }
 
-/* 화이트보드 패널: 그림판(기존 화이트보드의 부품)과, 열었을 때만 보이는 보관함. */
+/* 화이트보드 패널: 도구 막대와 그림판, 열었을 때만 보이는 보관함. */
 .office-wb { flex:1 1 auto; min-height:0; display:flex; }
 .office-wb-canvas { position:relative; flex:1 1 auto; min-width:0; min-height:0; overflow:hidden; }
 .office-wb-wait, .office-wb-banner { margin:0; color:rgb(var(--color-text-secondary)); font-size:12px; }
@@ -180,6 +180,56 @@
 .office-wb-picked img { display:block; width:100%; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; }
 .office-wb-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
 .office-wb-list .office-deco-item { width:100%; }
+/* 그림판 위의 얇은 도구 막대와 종이. 종이와 잉크의 색은 그림의 색이라 인라인·캔버스로 온다 — 여기는 토큰만. */
+.office-wb-main { flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.office-wb-bar { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:5px 10px; border-bottom:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); }
+.office-wb-side { display:flex; flex-wrap:wrap; align-items:center; gap:4px 0; min-width:0; }
+.office-wb-side--end { margin-left:auto; }
+.office-wb-group { display:flex; align-items:center; gap:2px; padding:0 8px; }
+.office-wb-group + .office-wb-group { border-left:1px solid rgb(var(--color-bg-border)); }
+.office-wb-group:first-child { padding-left:0; }
+.office-wb-group:last-child { padding-right:0; }
+.office-wb-btn { flex:none; display:inline-flex; align-items:center; justify-content:center; gap:3px; width:30px; height:30px; padding:0; border:1px solid transparent; border-radius:6px;
+  background:transparent; color:rgb(var(--color-text-secondary)); cursor:pointer; }
+.office-wb-btn:hover { background:rgb(var(--color-bg-border) / 0.6); color:rgb(var(--color-text-primary)); }
+.office-wb-btn[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); color:rgb(var(--color-text-primary)); }
+.office-wb-btn[aria-disabled="true"], .office-wb-btn[aria-disabled="true"]:hover { background:transparent; color:rgb(var(--color-text-secondary)); opacity:0.35; cursor:default; }
+.office-wb-btn--wide { width:auto; min-width:30px; padding:0 7px; }
+.office-wb-btn--danger:hover, .office-wb-pop .office-wb-btn--danger { color:rgb(var(--color-length-down)); }
+.office-wb-text { flex:none; height:26px; margin-left:4px; padding:0 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:transparent; color:rgb(var(--color-text-primary));
+  font-size:12px; white-space:nowrap; cursor:pointer; }
+.office-wb-text:hover { border-color:rgb(var(--color-length-down)); color:rgb(var(--color-length-down)); }
+/* 색: 종이색 받침 위에 놓인 점 — 그 종이에서 보이는 그대로다. 고른 색에는 테두리 한 겹. */
+.office-wb-tray { display:inline-flex; align-items:center; gap:2px; padding:2px 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; }
+.office-wb-swatch { position:relative; flex:none; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; padding:0; border:0; border-radius:50%; background:transparent; color:inherit; cursor:pointer; }
+.office-wb-swatch i { display:block; width:14px; height:14px; border-radius:50%; }
+.office-wb-swatch[aria-pressed="true"] i, .office-wb-swatch[data-on] i { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-wb-swatch[aria-disabled="true"] { opacity:0.35; cursor:default; }
+.office-wb-swatch--custom svg { opacity:0.6; }
+.office-wb-swatch--custom:focus-within { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
+.office-wb-swatch input { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; border:0; opacity:0; cursor:pointer; }
+.office-wb-width { width:26px; }
+.office-wb-width i { display:block; border-radius:50%; background:currentColor; }
+.office-wb-num { flex:none; min-width:24px; padding:0 2px; color:rgb(var(--color-text-secondary)); font-size:11px; font-variant-numeric:tabular-nums; text-align:center; }
+.office-wb-num--zoom { min-width:40px; }
+.office-wb-count { font-size:11px; font-variant-numeric:tabular-nums; }
+.office-wb-anchor { position:relative; display:inline-flex; }
+.office-wb-pop { position:absolute; top:calc(100% + 8px); right:0; z-index:60; display:flex; flex-direction:column; gap:8px; padding:10px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card)); box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.5; }
+.office-wb-pop p { margin:0; }
+.office-wb-pop--confirm { width:236px; }
+.office-wb-pop--layers { width:252px; }
+.office-wb-pop ul { display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none; }
+.office-wb-pop li { display:flex; align-items:center; gap:1px; border-radius:6px; }
+.office-wb-pop li[data-on] { background:rgb(var(--color-accent) / 0.14); }
+.office-wb-pop li .office-wb-btn { width:26px; height:26px; }
+.office-wb-name { flex:1 1 auto; min-width:0; height:26px; padding:0 6px; border:1px solid transparent; border-radius:6px; background:transparent; color:rgb(var(--color-text-primary));
+  font:inherit; font-size:12px; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var(--color-bg-primary)); outline:0; cursor:text; }
+.office-wb-warn { color:rgb(var(--color-length-down)); }
+.office-wb-stage { position:absolute; inset:0; overflow:hidden; outline:0; background:rgb(var(--color-bg-primary)); }
+.office-wb-layer { position:absolute; inset:0; display:block; width:100%; height:100%; }
+.office-wb-ring { position:absolute; left:0; top:0; width:0; height:0; box-sizing:border-box; border:1px solid; border-radius:50%; opacity:0; pointer-events:none; }
 
 /* 일정표 패널: 이번 달(읽기 전용). */
 .office-cal { padding:12px 14px 14px; }
