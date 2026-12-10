@@ -341,13 +341,15 @@ export class OfficeScene {
           low.add(cap); caps.push(cap);
         };
         let at = piece.a;
-        for (const door of piece.doors) {
+        for (const [index, door] of piece.doors.entries()) {
           solid(at, door.from);
           const y1 = door.item.y1, posts = [frame, frame, frame, frame, frame, frame];
           // 문 위의 벽과 문틀(양옆 기둥, 윗막이). 문틀은 벽보다 조금 도드라진다.
           wallBox(up, true, door.from, door.to, across, thick, y1, H - y1, [side, side, top, frame, plain, side]);
-          wallBox(up, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
-          wallBox(up, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
+          // 문 둘을 나란히 붙여 달았으면 사이의 기둥은 세우지 않는다: 넓은 문 하나가 되고, 걸어 지나가는 길 한가운데에 기둥이 서지 않는다.
+          const before = piece.doors[index - 1], after = piece.doors[index + 1];
+          if (!(before && before.to >= door.from - 1e-6)) wallBox(up, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
+          if (!(after && after.from <= door.to + 1e-6)) wallBox(up, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
           wallBox(up, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
           sill(true, door.from, door.to, across, sillHex);
           at = door.to;

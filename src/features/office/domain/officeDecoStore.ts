@@ -33,7 +33,7 @@ import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
   OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeRoomsMerge, officeWallItemAdd, officeWallItemFits,
   officeWallItemMove, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize, officeWhiteboardSizeOf,
-  OFFICE_WHITEBOARD_SIZES,
+  OFFICE_FLOOR_REFUSAL, OFFICE_WHITEBOARD_SIZES,
 } from './officeRooms.ts';
 import type { OfficeAim, OfficeFloorMode, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
 
@@ -628,9 +628,15 @@ export class OfficeDecoStore {
     }
     const result = officeFloorPaint(deco, rect, area.fromRoom, { mode: edit.floorMode, start: { x: area.ax, z: area.az } });
     // 빈 곳을 한 번 누른 것: 깔린 바닥 옆의 빈칸이면 그 칸만 이어 붙이고, 아니면 깔지 않는다(잘못 누른 한 칸짜리 방을 막는다).
-    if (single && !(result.ok && !result.created)) { this.say(edit.floorMode === 'new' ? FLOOR_NEW_NEEDS_DRAG : FLOOR_NEEDS_DRAG); return; }
+    if (single && !(result.ok && !result.created)) {
+      // 바닥 옆의 빈칸이 맞는데 방 모양의 한도에 걸려 못 붙였으면 그 까닭을 알린다('한 번 눌러도 붙는다'는 안내는 이때 틀린 말이다).
+      const complex = !result.ok && result.reason === OFFICE_FLOOR_REFUSAL.complex;
+      this.say(complex ? OFFICE_FLOOR_REFUSAL.complex : edit.floorMode === 'new' ? FLOOR_NEW_NEEDS_DRAG : FLOOR_NEEDS_DRAG);
+      return;
+    }
     if (!result.ok) { this.say(result.reason); return; }
-    const name = roomName(result.deco, result.room);
+    // 옆방을 건너가 깐 덩어리는 그 옆방에 붙는다: 바닥을 받은 방을 모두 적는다(거의 늘 하나).
+    const name = result.joined.map((room) => roomName(result.deco, room)).join(' · ');
     const lost = result.lostItems ? ` 벽이 바뀐 자리에 붙어 있던 것 ${result.lostItems}개는 뗐어요.` : '';
     // 이어 붙였는데 다른 방과도 맞닿았다: 그쪽과는 벽이 선다는 것과, 없애는 길을 알린다(일부러 새 방으로 깔았을 때는 알리지 않는다).
     const walled = edit.floorMode === 'join' && result.walled.length

@@ -85,7 +85,11 @@ test('dragging from inside a room widens that room: joined rectangles are one ro
   assert.equal(over.cells, 2 * 3, 'only the bare cells east of room 2');
   const after = gridOf(over.deco);
   assert.equal(officeRoomAt(after, 5, 1), 1);
-  assert.equal(officeRoomAt(after, 8, 1), 0);
+  // the bare cells lie beyond room 2 and touch only room 2: they join it, with no wall (they used to become a piece of room 1
+  // that nobody in room 1 could walk to, walled off from the room they touch)
+  assert.equal(officeRoomAt(after, 8, 1), 1);
+  assert.deepEqual([over.room, over.joined, over.walled], [1, [1], []]);
+  assert.equal(officeHits(after, 7, 1.5), false, 'no wall between room 2 and the floor laid against it');
 });
 
 test('the office grows west and north too (cells go negative), up to 64 cells each way', () => {
