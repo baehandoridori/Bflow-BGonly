@@ -37,8 +37,8 @@ import type { WhiteboardData, WhiteboardStroke } from '@/types/whiteboard';
 import { createUuid } from '@/utils/createUuid';
 import { isOfficeTextEntry } from '../domain/officeInput';
 import {
-  EMPTY_OFFICE_WB_HISTORY, OFFICE_LEGACY_PEN, OFFICE_WB_PAGE, officeDefaultPen, officeWbApply, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistoryUndo,
-  officeWbKey, officeWbLift, officeWbSelectable, officeWbStepWidth,
+  EMPTY_OFFICE_WB_HISTORY, OFFICE_LEGACY_PEN, OFFICE_WB_PAGE, officeDefaultPen, officeWbApply, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistorySwap,
+  officeWbHistoryUndo, officeWbKey, officeWbLiftSwaps, officeWbPresent, officeWbSelectable, officeWbStepWidth,
 } from '../domain/officeWhiteboard';
 import type { OfficeWbHistory, OfficeWbOp, OfficeWbTool, OfficeWbView } from '../domain/officeWhiteboard';
 import type { OfficeScreenRect } from '../render/OfficeStage';
@@ -215,11 +215,22 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const historyRef = useRef<OfficeWbHistory>(EMPTY_OFFICE_WB_HISTORY);
   const [, setHistoryRev] = useState(0);
   const commit = useCallback((op: OfficeWbOp, select?: string[], restore?: WhiteboardStroke[]) => {
-    if (op.removed.length === 0 && op.added.length === 0) return;
+    // 그사이 다른 사람이 지운 획은 '내가 뺀 것'에 넣지 않는다 — 넣으면 되돌릴 때 내가 지우지 않은 그림이 되살아난다.
+    const now = engineRef.current.state.strokes;
+    const gone = officeWbPresent(now, op.removed);
+    const done: OfficeWbOp = gone === op.removed ? op : { removed: gone, added: op.added };
+    if (done.removed.length === 0 && done.added.length === 0) return;
     // 되돌릴 때 되살릴 것은 '지금 보이는 모양'이다(옛 지우개 자국에 파인 곳은 빼고 — domain 의 officeWbLift).
-    const back: OfficeWbOp = { removed: op.added, added: restore ?? officeWbLift(engineRef.current.state.strokes, op.removed, createUuid) };
-    engineRef.current.mutateStrokes((list) => officeWbApply(list, op));
-    historyRef.current = officeWbHistoryPush(historyRef.current, op, back);
+    let restored = restore;
+    if (!restored) {
+      const { lifted, swaps } = officeWbLiftSwaps(now, done.removed, createUuid);
+      restored = lifted;
+      // 토막(새 id)으로 되살아날 획을 앞선 기록이 옛 id 로 기억하고 있으면, 그 자리도 토막들로 바꿔 적는다.
+      historyRef.current = officeWbHistorySwap(historyRef.current, swaps);
+    }
+    const back: OfficeWbOp = { removed: done.added, added: restored };
+    engineRef.current.mutateStrokes((list) => officeWbApply(list, done));
+    historyRef.current = officeWbHistoryPush(historyRef.current, done, back);
     if (select) setSelection(new Set(select));
     setHistoryRev((n) => n + 1);
   }, []);

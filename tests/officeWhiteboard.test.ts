@@ -5,8 +5,9 @@ import {
   EMPTY_OFFICE_WB_HISTORY, OFFICE_INK_DARK, OFFICE_INK_LIGHT, OFFICE_LEGACY_PEN, OFFICE_WB_ERASER_WIDTHS, OFFICE_WB_HISTORY_LIMIT, OFFICE_WB_PAGE,
   OFFICE_WB_PEN_WIDTHS, OFFICE_WB_SHAPES, OFFICE_WB_WIDTH, OFFICE_WB_ZOOM_MAX, OFFICE_WB_ZOOM_MIN, OFFICE_WHITEBOARD_PAPER, isOfficeWbShape, officeContrast,
   officeDefaultPen, officeInkOn, officeInkSwatches, officeSameColor, officeShownInk, officeWbApply, officeWbBounds, officeWbConstrain, officeWbCut, officeWbErase,
-  officeWbFinishFreehand, officeWbFit, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistoryUndo, officeWbHit, officeWbInRect, officeWbInvert, officeWbKey,
-  officeWbLift, officeWbMoved, officeWbPick, officeWbRectOf, officeWbSelectable, officeWbShapePoints, officeWbSimplify, officeWbSmooth, officeWbStepWidth,
+  officeWbFinishFreehand, officeWbFit, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistorySwap, officeWbHistoryUndo, officeWbHit, officeWbInRect, officeWbInvert,
+  officeWbKey, officeWbLift, officeWbLiftSwaps, officeWbMoved, officeWbPick, officeWbPresent, officeWbRectOf, officeWbSelectable, officeWbShapePoints, officeWbSimplify,
+  officeWbSmooth, officeWbStepWidth,
   officeWbStroke, officeWbToPage, officeWbZoomAt, officeWhiteboardPaper,
 } from '../src/features/office/domain/officeWhiteboard.ts';
 import type { OfficeWbOp } from '../src/features/office/domain/officeWhiteboard.ts';
@@ -491,6 +492,81 @@ test('one step takes strokes off and puts strokes on, by id; undo and redo walk 
   assert.equal(long.undo[long.undo.length - 1].op.added[0].id, `s${OFFICE_WB_HISTORY_LIMIT + 19}`);
 });
 
+test('drawing with others: a stroke somebody removed while I dragged it is not moved, and is not brought back by my undo', () => {
+  const a = stroke('a', [[0, 0], [10, 0]]), b = stroke('b', [[0, 5], [10, 5]]), c = stroke('c', [[0, 9], [10, 9]]);
+  const dragged = [a, b];
+  // everything still there: the very same array (nothing to recompute)
+  assert.equal(officeWbPresent([a, b, c], dragged), dragged);
+  // somebody removed b (or cut it into pieces under new ids) while it was dragged: only a is still mine to move
+  assert.deepEqual(officeWbPresent([a, c, stroke('b-piece', [[0, 5], [4, 5]])], dragged), [a]);
+  assert.deepEqual(officeWbPresent([c], dragged), []);
+  assert.deepEqual(officeWbPresent([], []), []);
+
+  // the canvas asks again at the moment the pointer is released, and while the list changes under a drag
+  const canvas = source('src/features/office/ui/OfficeWhiteboardCanvas.tsx');
+  assert.match(canvas, /const alive = officeWbPresent\(all, gesture\.strokes\);\n\s*if \(commit && gesture\.moved && alive\.length > 0\) \{\n\s*const moved = officeWbMoved\(officeWbLift\(all, alive, createUuid\), gesture\.dx, gesture\.dy, createUuid\);/);
+  assert.match(canvas, /onCommit\(\{ removed: alive, added: moved \}, moved\.map\(\(stroke\) => stroke\.id\)\);/);
+  assert.match(canvas, /const alive = officeWbPresent\(strokes, gesture\.strokes\);\n\s*gesture\.strokes = alive;\n\s*gesture\.lifted = officeWbLift\(strokes, alive, createUuid\);/);
+  assert.ok(!canvas.includes('officeWbMoved(gesture.lifted'), 'what is put on the board is not the shape taken when the drag began');
+  // the panel does not write down as "taken off by me" a stroke that was already gone
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
+  assert.match(panel, /const gone = officeWbPresent\(now, op\.removed\);\n\s*const done: OfficeWbOp = gone === op\.removed \? op : \{ removed: gone, added: op\.added \};\n\s*if \(done\.removed\.length === 0 && done\.added\.length === 0\) return;/);
+  assert.match(panel, /engineRef\.current\.mutateStrokes\(\(list\) => officeWbApply\(list, done\)\);\n\s*historyRef\.current = officeWbHistoryPush\(historyRef\.current, done, back\);/);
+});
+
+test('a stroke I drew, dug out by an older version\'s eraser, then erased by me: undoing twice leaves none of it on the board', () => {
+  // 1. I draw a line.
+  const line = stroke('a', [[0, 0], [100, 0]]);
+  const draw: OfficeWbOp = { removed: [], added: [line] };
+  let history = officeWbHistoryPush(EMPTY_OFFICE_WB_HISTORY, draw);
+  let board = officeWbApply([], draw);
+  // 2. A teammate on an older version rubs an eraser mark across its middle.
+  const mark = stroke('mark', [[50, -30], [50, 30]], { tool: 'eraser', width: 20, userId: 'someone' });
+  board = [...board, mark];
+  // 3. I erase its left end. What my undo will bring back is the line as it looked: two pieces under new ids.
+  const erase = officeWbErase(board, 'layer-1', [{ x: 10, y: 0 }], 10, ids('p'));
+  const { lifted, swaps } = officeWbLiftSwaps(board, erase.removed, ids('f'));
+  assert.deepEqual(lifted.map((item) => item.id), ['f1', 'f2']);
+  assert.deepEqual([...swaps.keys()], ['a']);
+  assert.deepEqual(swaps.get('a'), lifted);
+  assert.deepEqual(officeWbLift(board, erase.removed, ids('f')), lifted, 'the plain lift is the same pieces');
+  // the earlier step remembered the line by its old id: it is rewritten to the pieces, where it added and where its undo removes
+  history = officeWbHistorySwap(history, swaps);
+  assert.deepEqual(history.undo[0].op.added.map((item) => item.id), ['f1', 'f2']);
+  assert.deepEqual(history.undo[0].back.removed.map((item) => item.id), ['f1', 'f2']);
+  history = officeWbHistoryPush(history, erase, { removed: erase.added, added: lifted });
+  board = officeWbApply(board, erase);
+  assert.deepEqual(board.map((item) => item.id), ['mark', 'p1', 'p2', 'p3']);
+
+  // undo the erase: the two pieces are back
+  let step = officeWbHistoryUndo(history);
+  history = step.history; board = officeWbApply(board, step.apply as OfficeWbOp);
+  assert.deepEqual(board.map((item) => item.id), ['mark', 'f1', 'f2']);
+  // undo the drawing: nothing of my line is left (before the rewrite the old id was looked for, and the pieces stayed)
+  step = officeWbHistoryUndo(history);
+  history = step.history; board = officeWbApply(board, step.apply as OfficeWbOp);
+  assert.deepEqual(board.map((item) => item.id), ['mark']);
+  // redo, twice: the line as it looked, then my erase again
+  step = officeWbHistoryRedo(history);
+  history = step.history; board = officeWbApply(board, step.apply as OfficeWbOp);
+  assert.deepEqual(board.map((item) => item.id), ['mark', 'f1', 'f2']);
+  step = officeWbHistoryRedo(history);
+  history = step.history; board = officeWbApply(board, step.apply as OfficeWbOp);
+  assert.deepEqual(board.map((item) => item.id), ['mark', 'p1', 'p2', 'p3']);
+
+  // nothing to rewrite: the very same history; a stroke nobody dug into has no entry
+  assert.equal(officeWbHistorySwap(history, new Map()), history);
+  assert.equal(officeWbHistorySwap(history, new Map([['not-here', [line]]])), history);
+  assert.equal(officeWbLiftSwaps([line], [line], ids('x')).swaps.size, 0);
+  // steps waiting to be redone are rewritten the same way
+  const waiting = officeWbHistoryUndo(officeWbHistoryPush(EMPTY_OFFICE_WB_HISTORY, draw)).history;
+  assert.deepEqual(officeWbHistorySwap(waiting, swaps).redo[0].op.added.map((item) => item.id), ['f1', 'f2']);
+
+  // the panel rewrites the steps before it writes the new one
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
+  assert.match(panel, /const \{ lifted, swaps \} = officeWbLiftSwaps\(now, done\.removed, createUuid\);\n\s*restored = lifted;\n[^\n]*\n\s*historyRef\.current = officeWbHistorySwap\(historyRef\.current, swaps\);/);
+});
+
 // ─── keys ──────────────────────────────────────────────────────
 
 test('the keys of the panel: tools by letter, undo, delete, widths, zoom — and nothing that belongs to the office or the app', () => {
@@ -656,7 +732,7 @@ test('the panel, the wall board and the photo are drawn by the same painter, on 
 test('clearing the board asks first and can be undone; changes go through the newest list so nobody\'s fresh stroke is dropped', () => {
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
   // every change is 'take these off, put these on' applied to the list as it is at that moment
-  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, op));'));
+  assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, done));'));
   assert.ok(panel.includes('engineRef.current.mutateStrokes((list) => officeWbApply(list, apply));'));
   for (const old of ['engine.undo', 'engine.redo', 'engine.clearAll', '.setStrokes(']) assert.ok(!panel.includes(old), old);
   // clear all: through the same step (so Ctrl+Z brings it back), behind a question on the bar

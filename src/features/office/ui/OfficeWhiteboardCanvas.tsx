@@ -22,8 +22,8 @@ import { createUuid } from '@/utils/createUuid';
 import { isOfficeTextEntry } from '../domain/officeInput';
 import {
   OFFICE_WB_PAGE, isOfficeWbShape, officeInkOn, officeShownInk, officeWbBounds, officeWbConstrain, officeWbFinishFreehand, officeWbFit,
-  officeWbErase, officeWbInRect, officeWbLift, officeWbMoved, officeWbPick, officeWbRectOf, officeWbShapePoints, officeWbSmooth, officeWbStroke, officeWbToPage,
-  officeWbZoomAt,
+  officeWbErase, officeWbInRect, officeWbLift, officeWbMoved, officeWbPick, officeWbPresent, officeWbRectOf, officeWbShapePoints, officeWbSmooth, officeWbStroke,
+  officeWbToPage, officeWbZoomAt,
 } from '../domain/officeWhiteboard';
 import type { OfficeWbOp, OfficeWbRect, OfficeWbShape, OfficeWbTool, OfficeWbView } from '../domain/officeWhiteboard';
 import { paintOfficeWbStrokes } from '../render/officeWhiteboardPaint';
@@ -335,7 +335,14 @@ export const OfficeWhiteboardCanvas = forwardRef<OfficeWhiteboardCanvasHandle, O
   const { strokes, layers, bg, selection, tool, width, readOnly } = props;
   useEffect(() => {
     settleRef.current = null;
-    if (gestureRef.current?.kind !== 'move') skipRef.current = null;
+    const gesture = gestureRef.current;
+    if (gesture?.kind === 'move') {
+      // 끄는 동안 목록이 바뀌었다(같이 그리는 사람): 그사이 지워졌거나 잘려 바뀐 획은 옮기던 것에서 빼고, 파인 곳도 다시 본다.
+      const alive = officeWbPresent(strokes, gesture.strokes);
+      gesture.strokes = alive;
+      gesture.lifted = officeWbLift(strokes, alive, createUuid);
+      if (skipRef.current) skipRef.current = new Set(alive.map((stroke) => stroke.id));
+    } else skipRef.current = null;
     invalidate(true);
   }, [strokes, layers, bg, invalidate]);
   useEffect(() => { invalidate(false); }, [selection, invalidate]);
@@ -488,11 +495,14 @@ export const OfficeWhiteboardCanvas = forwardRef<OfficeWhiteboardCanvasHandle, O
         onCommit({ removed: [], added: [stroke] });
       }
     } else if (gesture.kind === 'move') {
-      if (commit && gesture.moved && gesture.strokes.length > 0) {
-        const moved = officeWbMoved(gesture.lifted, gesture.dx, gesture.dy, createUuid);
+      // 끄는 동안 다른 사람이 지웠거나 잘라 바꾼 획은 옮기지 않는다 — 지워진 그림이 옮긴 자리에 되살아나지 않게.
+      // 옮길 모양(옛 지우개 자국에 파인 곳을 뺀 것)도 지금의 목록으로 다시 본다.
+      const alive = officeWbPresent(all, gesture.strokes);
+      if (commit && gesture.moved && alive.length > 0) {
+        const moved = officeWbMoved(officeWbLift(all, alive, createUuid), gesture.dx, gesture.dy, createUuid);
         // 옮긴 획이 목록에 들어올 때까지 위 캔버스에 그려 두고, 옛 자리의 획은 계속 빼 둔다.
         settleRef.current = { strokes: moved };
-        onCommit({ removed: gesture.strokes, added: moved }, moved.map((stroke) => stroke.id));
+        onCommit({ removed: alive, added: moved }, moved.map((stroke) => stroke.id));
       } else if (skipRef.current) { skipRef.current = null; invalidate(true); }
     } else if (gesture.kind === 'marquee' && commit) {
       const rect = officeWbRectOf(gesture.a, gesture.b);

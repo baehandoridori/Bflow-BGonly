@@ -481,15 +481,38 @@ function cutByMarks(pieces: StrokePoint[][], width: number, marks: readonly Whit
  * 지워졌던 곳이 다시 보인다. strokes 는 지금의 목록(자리를 본다), targets 는 떼어 낼 획들.
  */
 export function officeWbLift(strokes: readonly WhiteboardStroke[], targets: readonly WhiteboardStroke[], newId: () => string): WhiteboardStroke[] {
+  return officeWbLiftSwaps(strokes, targets, newId).lifted;
+}
+
+/**
+ * officeWbLift 와 같되, 토막으로 바뀐 획마다 '원래 id → 그 토막들'(swaps)을 함께 준다. 바뀌지 않은 획은 swaps 에 없다.
+ * 되돌리기 기록이 원래 id 를 기억하고 있을 때 그 자리를 토막들로 바꿔 적는 데 쓴다(officeWbHistorySwap).
+ */
+export function officeWbLiftSwaps(
+  strokes: readonly WhiteboardStroke[], targets: readonly WhiteboardStroke[], newId: () => string,
+): { lifted: WhiteboardStroke[]; swaps: Map<string, WhiteboardStroke[]> } {
   const after = eraserMarks(strokes);
-  const out: WhiteboardStroke[] = [];
+  const lifted: WhiteboardStroke[] = [], swaps = new Map<string, WhiteboardStroke[]>();
   for (const target of targets) {
     const marks = after(target), whole = [target.points];
     const pieces = marks.length > 0 ? cutByMarks(whole, target.width, marks) : whole;
-    if (pieces === whole) out.push(target);
-    else for (const points of pieces) out.push(pieceOf(target, newId(), points));
+    if (pieces === whole) { lifted.push(target); continue; }
+    const parts = pieces.map((points) => pieceOf(target, newId(), points));
+    swaps.set(target.id, parts);
+    lifted.push(...parts);
   }
-  return out;
+  return { lifted, swaps };
+}
+
+/**
+ * 이 획들 가운데 지금도 목록에 있는 것만. 끌어 옮기는 동안이나 손을 떼기 직전에 다른 사람이 지웠거나 잘라 바꾼 획은 빠진다 —
+ * 그런 획까지 옮겨 내놓으면 지워진 그림이 옮긴 자리에 되살아난다. 모두 있으면 받은 배열 그대로.
+ */
+export function officeWbPresent(strokes: readonly WhiteboardStroke[], targets: WhiteboardStroke[]): WhiteboardStroke[] {
+  const ids = new Set<string>();
+  for (const stroke of strokes) ids.add(stroke.id);
+  const alive = targets.filter((target) => ids.has(target.id));
+  return alive.length === targets.length ? targets : alive;
 }
 
 /**
@@ -548,6 +571,27 @@ export const EMPTY_OFFICE_WB_HISTORY: OfficeWbHistory = { undo: [], redo: [] };
 export function officeWbHistoryPush(history: OfficeWbHistory, op: OfficeWbOp, back: OfficeWbOp = officeWbInvert(op)): OfficeWbHistory {
   if (op.removed.length === 0 && op.added.length === 0) return history;
   return { undo: [...history.undo, { op, back }].slice(-OFFICE_WB_HISTORY_LIMIT), redo: [] };
+}
+
+/**
+ * 기록 속의 획을 바꿔 적는다: 어떤 획이 되살아날 때 토막들(새 id)로 나오게 됐다면, 앞선 일들이 그 획을 '더했다'고 적어 둔 자리
+ * (op.added)와 '되돌릴 때 뺀다'고 적어 둔 자리(back.removed)를 그 토막들로 바꾼다. 바꾸지 않으면 앞선 일을 되돌릴 때
+ * 이미 없는 옛 id 를 빼려다 토막들이 보드에 남는다. 바뀐 것이 없으면 받은 기록 그대로.
+ */
+export function officeWbHistorySwap(history: OfficeWbHistory, swaps: ReadonlyMap<string, WhiteboardStroke[]>): OfficeWbHistory {
+  if (swaps.size === 0) return history;
+  const swapList = (list: WhiteboardStroke[]): WhiteboardStroke[] => {
+    if (!list.some((stroke) => swaps.has(stroke.id))) return list;
+    return list.flatMap((stroke) => swaps.get(stroke.id) ?? [stroke]);
+  };
+  const swapStep = (step: OfficeWbStep): OfficeWbStep => {
+    const added = swapList(step.op.added), removed = swapList(step.back.removed);
+    if (added === step.op.added && removed === step.back.removed) return step;
+    return { op: { removed: step.op.removed, added }, back: { removed, added: step.back.added } };
+  };
+  const undo = history.undo.map(swapStep), redo = history.redo.map(swapStep);
+  const same = (a: OfficeWbStep[], b: OfficeWbStep[]) => a.every((step, i) => step === b[i]);
+  return same(undo, history.undo) && same(redo, history.redo) ? history : { undo, redo };
 }
 
 /** 되돌리기: 마지막 일을 꺼내, 획 목록에 적용할 것(그 일을 되돌리는 일)을 함께 돌려준다. */
