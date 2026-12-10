@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, officeSavedLayoutProblem } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout } from '../src/shared/officeLayout.ts';
-import { OFFICE_SEAT_SET, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
+import { OFFICE_SEAT_SET, officeDecoRoomIndex, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_FLOOR_MODE_HINTS, OFFICE_TOOL_HINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { officeHits, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
@@ -847,4 +848,53 @@ test('floor patterns: a kind or a tweak is one step that is saved, undone and re
   assert.equal(rooms(store).some((room) => 'pattern' in room), false);
   store.undo();
   assert.deepEqual(rooms(store)[1].pattern, { kind: 'check', second: '#303030', size: 3 });
+});
+
+test('a tile being drawn remembers its room by id: when a room before it is lifted away meanwhile, the tile still goes down on the room it was drawn for — and on none if that room is gone', () => {
+  // The tile editor takes over the panel, but the stage goes on taking the eraser and Ctrl+Z. A room's place in the list is not
+  // its name: with the first room lifted, the second is the first.
+  const initial: OfficeDeco = {
+    layout: {
+      ...empty, wallItems: [],
+      rooms: [
+        { id: 'room-3', name: '방 3', rects: [{ x: 20, z: 0, w: 2, d: 2 }], floor: '#9a9cab', wall: '#ece7dc' },
+        ...DEFAULT_OFFICE_LAYOUT.rooms,
+        { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 8, d: 3 }], floor: '#b08b63', wall: '#ece7dc' },
+      ],
+    },
+    mySeat: null,
+  };
+  const { store } = open(initial);
+  store.setOn(true);
+  const target = 'room-2', deco = () => store.getState().deco;
+  assert.equal(officeDecoRoomIndex(deco(), target), 2);
+  assert.equal(officeDecoRoomIndex(deco(), undefined), -1);
+  assert.equal(officeDecoRoomIndex(deco(), 'room-9'), -1);
+  // the small room at the head of the list is lifted away while the tile is being drawn
+  store.setTool('erase');
+  dragOver(store, 20.5, 0.5, 21.5, 1.5); store.pointerUp();
+  assert.deepEqual(rooms(store).map((room) => room.id), ['room-1', 'room-2']);
+  const at = officeDecoRoomIndex(deco(), target);
+  assert.equal(at, 1, 'the number it had now names no room at all — or, with more rooms, another one');
+  store.setRoomPattern(at, { kind: 'art', art: 'art-f11-1' });
+  assert.deepEqual(rooms(store).map((room) => [room.id, room.pattern]), [['room-1', undefined], ['room-2', { kind: 'art', art: 'art-f11-1' }]]);
+  // undo twice: the tile is off, the small room is back, and the id finds the room where it is again
+  store.undo(); store.undo();
+  assert.deepEqual(rooms(store).map((room) => room.id), ['room-3', 'room-1', 'room-2']);
+  assert.equal(officeDecoRoomIndex(deco(), target), 2);
+  // the room the tile was for is lifted away: there is no room to lay it on
+  dragOver(store, 0.5, 11.5, 7.5, 13.5); store.pointerUp();
+  assert.deepEqual(rooms(store).map((room) => room.id), ['room-3', 'room-1']);
+  assert.equal(officeDecoRoomIndex(deco(), target), -1);
+  // the screens keep to it: the floor section hands the editor the room's id, and the editor looks the room up when it lays the tile
+  const section = readFileSync(new URL('../src/features/office/ui/OfficeFloorSection.tsx', import.meta.url), 'utf8');
+  const editor = readFileSync(new URL('../src/features/office/ui/OfficeArtSection.tsx', import.meta.url), 'utf8');
+  assert.equal(section.match(/onDraw\([^)]*\)/g)?.every((call) => call.endsWith('room.id)')), true, section.match(/onDraw\([^)]*\)/g)?.join(' '));
+  assert.match(editor, /officeDecoRoomIndex\(deco, tileRoomId\)/);
+  assert.match(editor, /store\.setRoomPattern\(tileIndex, /);
+  assert.doesNotMatch(editor, /rooms\[tileRoom/);
+  // and with the room gone it neither lays the tile elsewhere nor says it is in hand to be placed (the tool may not be the furniture tool)
+  const gone = editor.indexOf('} else if (place && !blank && tile) {'), placed = editor.indexOf('store.choose(id)');
+  assert.ok(gone > 0 && gone < placed, 'the "room is gone" branch comes before the one that picks the drawing to be placed');
+  assert.doesNotMatch(editor.slice(gone, editor.indexOf('} else if (place && !blank) {', gone)), /setRoomPattern|choose\(/);
 });

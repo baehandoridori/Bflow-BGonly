@@ -64,8 +64,11 @@ export function OfficeTilePreview({ piece, floor, rev }: { piece: OfficeArtPiece
 
 export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
   store: OfficeDecoStore; art: OfficeArtStore; roomIndex: number;
-  /** 타일을 그리러 간다(fresh: 방금 만든 빈 그림). 다 그리면 이 방에 깐다. */
-  onDraw: (id: string, fresh: boolean, tileRoom: number) => void;
+  /**
+   * 타일을 그리러 간다(fresh: 방금 만든 빈 그림). 다 그리면 이 방에 깐다. 방은 번호가 아니라 id 로 넘긴다 — 그리는 동안에도
+   * 무대는 꾸미기 입력을 받아서(걷어 내기 · 되돌리기) 방의 순서가 바뀔 수 있다.
+   */
+  onDraw: (id: string, fresh: boolean, tileRoomId: string) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -94,7 +97,7 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
   const draw = (cells: 1 | 2) => {
     const piece = art.createArt('floor', cells, cells);
     if (!piece) { store.note(art.writable ? OFFICE_ART_LIMIT_NOTE : OFFICE_ART_LOCKED_NOTE); return; }
-    onDraw(piece.id, true, roomIndex);
+    onDraw(piece.id, true, room.id);
   };
   const pick = (kind: OfficeFloorPatternKind) => {
     if (kind !== 'art') { store.setRoomPattern(roomIndex, { kind }); return; }
@@ -175,7 +178,7 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
                 ))}
               </div>
               <div className="office-deco-row">
-                <button type="button" className="office-deco-btn" onClick={() => { if (pattern.art) onDraw(pattern.art, false, roomIndex); }}>고치기</button>
+                <button type="button" className="office-deco-btn" onClick={() => { if (pattern.art) onDraw(pattern.art, false, room.id); }}>고치기</button>
                 <button type="button" className="office-deco-btn" onClick={() => draw(1)}>새 타일 1칸</button>
                 <button type="button" className="office-deco-btn" onClick={() => draw(2)}>새 타일 2칸</button>
               </div>

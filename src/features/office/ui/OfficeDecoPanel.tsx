@@ -45,8 +45,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
   onSettle?: () => void;
 }) {
   const { deco, edit, canUndo, canRedo, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
-  // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoom 은 방 바닥에 깔 타일을 그리는 중일 때 그 방의 번호.
-  const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoom?: number } | null>(null);
+  // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
+  const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
   const endDrawing = useCallback(() => { setDrawing(null); onSettle(); }, [onSettle]);
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
@@ -66,7 +66,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
   if (drawing) {
     return (
       <aside className="office-deco office-deco--wide" aria-label="꾸미기">
-        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} tileRoom={drawing.tileRoom} note={artNote} onDone={endDrawing} />
+        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} tileRoomId={drawing.tileRoomId} note={artNote} onDone={endDrawing} />
       </aside>
     );
   }
@@ -233,7 +233,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
           <Swatches label="벽 색" colors={OFFICE_WALL_SWATCHES} value={room.wall} onPick={(hex) => store.setRoomColor(roomIndex, 'wall', hex)} />
           <ColorPick label="벽 색 직접 고르기" value={room.wall} onLive={(hex) => store.setRoomColor(roomIndex, 'wall', hex, true)} onDone={(hex) => store.setRoomColor(roomIndex, 'wall', hex)} />
         </div>
-        <OfficeFloorSection store={store} art={art} roomIndex={roomIndex} onDraw={(id, fresh, tileRoom) => setDrawing({ id, fresh, tileRoom })} />
+        <OfficeFloorSection store={store} art={art} roomIndex={roomIndex} onDraw={(id, fresh, tileRoomId) => setDrawing({ id, fresh, tileRoomId })} />
         {/* 벽으로 나뉜 옆방을 이 방에 합쳐 넣는다. 맞닿은 방이 있을 때만 보인다. */}
         {neighbors.length > 0 && (
           <div className="office-deco-merge">

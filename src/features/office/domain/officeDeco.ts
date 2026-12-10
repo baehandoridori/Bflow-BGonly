@@ -259,6 +259,14 @@ export function officeDecoRoomPattern(deco: OfficeDeco, roomIndex: number, patch
   return { ...deco, layout: { ...deco.layout, rooms } };
 }
 
+/**
+ * 그 id 의 방이 지금 몇 번째인지(없으면 -1). 오래 걸리는 일(타일 그리기)이 '어느 방'을 기억할 때는 번호가 아니라 id 로 기억하고
+ * 쓸 때 이것으로 찾는다 — 그사이 다른 방이 걷히거나 되돌려지면 번호는 다른 방을 가리킨다.
+ */
+export function officeDecoRoomIndex(deco: OfficeDeco, roomId: string | undefined): number {
+  return roomId === undefined ? -1 : deco.layout.rooms.findIndex((room) => room.id === roomId);
+}
+
 /** 지운 바닥 그림을 무늬로 쓰던 방을 나무 널로 돌린다(그림을 지울 때). 그런 방이 없으면 그대로 돌려준다. */
 export function officeDecoDropFloorArt(deco: OfficeDeco, artId: string): OfficeDeco {
   if (!deco.layout.rooms.some((room) => room.pattern?.art === artId)) return deco;

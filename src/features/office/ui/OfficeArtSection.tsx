@@ -11,6 +11,7 @@ import type { OfficeArtKind } from '@/shared/officeArt';
 import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
 import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeArtStore';
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
+import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
@@ -109,10 +110,11 @@ export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDe
 
 /**
  * fresh: 방금 '그리기'로 만든 그림이다(한 번도 놓인 적이 없다).
- * tileRoom: 방 바닥에 이어 깔 타일을 그리는 중이면 그 방의 번호. 이어 붙인 모습을 함께 보여 주고, 다 그리면 그 방의 바닥 무늬로 깐다.
+ * tileRoomId: 방 바닥에 이어 깔 타일을 그리는 중이면 그 방의 id. 이어 붙인 모습을 함께 보여 주고, 다 그리면 그 방의 바닥 무늬로 깐다.
+ * 번호가 아니라 id 다 — 그리는 동안에도 무대는 꾸미기 입력을 받는다(걷어 내기 · Ctrl+Z): 앞의 방이 사라지면 번호는 다른 방이 된다.
  */
-export function OfficeArtDraw({ store, art, id, fresh, tileRoom, note, onDone }: {
-  store: OfficeDecoStore; art: OfficeArtStore; id: string; fresh: boolean; tileRoom?: number; note: string; onDone: () => void;
+export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone }: {
+  store: OfficeDecoStore; art: OfficeArtStore; id: string; fresh: boolean; tileRoomId?: string; note: string; onDone: () => void;
 }) {
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchArt(id, save),
@@ -129,8 +131,8 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoom, note, onDone }:
   // 그리던 그림이 사라졌으면(다른 데서 지웠으면) 목록으로 돌아간다.
   useEffect(() => { if (!piece) onDone(); }, [piece, onDone]);
   if (!piece) return null;
-  // 타일을 깔 방(그리는 동안 방이 사라졌으면 그냥 그림으로 끝낸다).
-  const tileFor = tileRoom === undefined ? null : deco.layout.rooms[tileRoom] ?? null;
+  // 타일을 깔 방을 지금의 배치에서 id 로 찾는다. 그리는 동안 그 방이 사라졌으면(tileFor 없음) 다른 방에 깔지 않는다 — 그림은 목록에 남는다.
+  const tile = tileRoomId !== undefined, tileIndex = officeDecoRoomIndex(deco, tileRoomId), tileFor = tileIndex < 0 ? null : deco.layout.rooms[tileIndex];
 
   // 끝낼 때: 아무것도 그리지 않았고 놓은 적도 깐 적도 없는 그림은 남기지 않는다. place 면 놓을 것으로 고른다(타일이면 그 방에 깐다).
   const finish = (place: boolean) => {
@@ -142,9 +144,12 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoom, note, onDone }:
       if (!fresh) store.dropKind(id);
       art.removeArt(id);
       store.note('아무것도 그리지 않아 그림을 만들지 않았어요.');
-    } else if (place && !blank && tileFor && tileRoom !== undefined) {
-      store.setRoomPattern(tileRoom, { kind: 'art', art: id });
+    } else if (place && !blank && tileFor) {
+      store.setRoomPattern(tileIndex, { kind: 'art', art: id });
       store.note('그린 타일을 방 바닥에 깔았어요. 고치면 바닥도 함께 바뀌어요.');
+    } else if (place && !blank && tile) {
+      // 타일을 깔 방이 그리는 동안 사라졌다: 놓을 것으로 고르지도 않는다(가구 도구가 아닐 수 있다). 그림은 목록에 남아 있다.
+      store.note('타일을 깔 방이 없어졌어요. 그린 그림은 직접 그린 그림 목록에 남겨 두었어요.');
     } else if (place && !blank) {
       if (edit.place !== id) store.choose(id);
       store.note('바닥을 누르면 그림이 놓입니다. 고치면 놓아 둔 것도 함께 바뀌어요.');
@@ -155,16 +160,17 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoom, note, onDone }:
   return (
     <section aria-labelledby="office-art-draw">
       <div className="office-px-head">
-        <h2 id="office-art-draw">{tileFor ? '바닥 타일 그리기' : '그림 그리기'} · {tileFor ? `${piece.tw}×${piece.th}칸` : officeArtName(piece)}</h2>
-        <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tileFor ? '돌아가기' : '목록으로'}</button>
+        <h2 id="office-art-draw">{tile ? '바닥 타일 그리기' : '그림 그리기'} · {tile ? `${piece.tw}×${piece.th}칸` : officeArtName(piece)}</h2>
+        <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tile ? '돌아가기' : '목록으로'}</button>
       </div>
       <OfficePixelPane editor={editor} art={art} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
       <div className="office-deco-row office-px-done">
-        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{tileFor ? '다 그렸어요 · 이 방에 깔기' : '다 그렸어요 · 놓으러 가기'}</button>
+        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
       <p className="office-deco-help">
         {tileFor ? '방 바닥에 이어 깔립니다. 빈 점은 방의 바닥색으로 채워집니다.'
+          : tile ? '깔려던 방이 없어졌어요. 그림은 직접 그린 그림 목록에 남습니다.'
           : piece.kind === 'stand' ? '그림의 아래쪽 가운데가 바닥에 닿는 자리입니다.' : '위쪽이 북쪽을 보게 바닥에 깔립니다. 놓을 때 R로 돌릴 수 있어요.'} 한 획을 그릴 때마다 이 PC에 저장됩니다.
       </p>
     </section>
