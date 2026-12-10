@@ -22,9 +22,11 @@ import { createBackgroundPreviewGateway, notifyBackgroundPreview, subscribeBackg
 import { KEPT_EDITS, KEPT_EDITS_REFUSAL, keptEntriesOf, keptEntryProblem } from '../shared/backgroundKeptEdits';
 import type { KeptMapEdit } from '../shared/backgroundKeptEdits';
 import {
-  listPreviewOfficeSnapshots, readPreviewOfficeArt, readPreviewOfficeBoard, readPreviewOfficeLayout, readPreviewOfficeSnapshot, savePreviewOfficeSnapshot,
-  writePreviewOfficeArt, writePreviewOfficeBoard, writePreviewOfficeLayout,
+  createOfficeNotesPreviewStore, listPreviewOfficeSnapshots, readPreviewOfficeArt, readPreviewOfficeBoard, readPreviewOfficeLayout, readPreviewOfficeSnapshot,
+  savePreviewOfficeSnapshot, writePreviewOfficeArt, writePreviewOfficeBoard, writePreviewOfficeLayout,
 } from './officePreviewStore';
+import type { OfficeNotesPreviewStore } from './officePreviewStore';
+import { OFFICE_NOTES_NOT_READY } from '../shared/officeNotes';
 import { MOCK_EPISODES, MOCK_COMPOSITING_STATES, type MockCompositingRow } from './compositingMockSeed';
 import {
   buildDevPreviewCommentReadStates,
@@ -112,6 +114,17 @@ let previewThreadTodoStore: ThreadTodoPreviewStore | null = null;
 function threadTodoPreviewStore(): ThreadTodoPreviewStore {
   previewThreadTodoStore ??= createThreadTodoPreviewStore();
   return previewThreadTodoStore;
+}
+// 사무실 공지 게시판 — 서버의 office_notes 를 localStorage 값 하나로 흉내 낸다(officePreviewStore.ts). 새로 고쳐도, 다른 창에서도 같은 게시판이다.
+let previewOfficeNotesStore: OfficeNotesPreviewStore | null = null;
+/** '서버 적용 전'의 화면을 미리보기에서 보려면 이 값을 '1' 로 둔다(진짜 앱에서 서버에 표가 없을 때와 같은 답을 낸다). */
+const PREVIEW_OFFICE_NOTES_NOT_READY_KEY = 'bflow:preview:office-notes:not-ready';
+function officeNotesPreviewStore(): OfficeNotesPreviewStore {
+  let notReady = false;
+  try { notReady = window.localStorage.getItem(PREVIEW_OFFICE_NOTES_NOT_READY_KEY) === '1'; } catch { /* 저장소에 닿을 수 없으면 적용된 것으로 본다 */ }
+  if (notReady) throw new Error(OFFICE_NOTES_NOT_READY);
+  previewOfficeNotesStore ??= createOfficeNotesPreviewStore();
+  return previewOfficeNotesStore;
 }
 let previewRememberedUserId: string | null = null;
 let previewTodoStore: PersonalTodoPreviewStore | null = null;
@@ -4188,6 +4201,14 @@ export function installDevElectronAPI(): void {
     officeBoardSnapshotSave: async (board, png) => { const { assertCurrent } = requireOfficePreviewSession(); assertCurrent(); return savePreviewOfficeSnapshot(board, png, new Date()); },
     officeBoardSnapshotList: async () => { requireOfficePreviewSession(); return listPreviewOfficeSnapshots(); },
     officeBoardSnapshotRead: async (name) => { requireOfficePreviewSession(); return readPreviewOfficeSnapshot(name); },
+    // 사무실 공지 게시판: 누구인지는 미리보기의 로그인 계정이 정한다(메인처럼). 기다리는 사이 계정이 바뀌었으면 답을 버린다.
+    officeNotesList: async () => { const { assertCurrent } = requireOfficePreviewSession(); const rows = await officeNotesPreviewStore().list(); assertCurrent(); return rows; },
+    officeNotesAdd: async (id, draft, x, y) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().add(actor, id, draft, x, y); assertCurrent(); return row; },
+    officeNotesUpdate: async (id, expectedVersion, draft) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().update(actor, id, expectedVersion, draft); assertCurrent(); return row; },
+    officeNotesMove: async (id, x, y) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().move(actor, id, x, y); assertCurrent(); return row; },
+    officeNotesSetPinned: async (id, pinned) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().setPinned(actor, id, pinned); assertCurrent(); return row; },
+    officeNotesDelete: async (id) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const result = await officeNotesPreviewStore().remove(actor, id); assertCurrent(); return result; },
+    onOfficeNotesChanged: (callback) => { try { return officeNotesPreviewStore().subscribe(callback); } catch { return () => undefined; } },
     backgroundPickImages: async () => { const hook = (window as DevPreviewWindow).__bflowMockBackgroundAdd; return hook?.pick ? hook.pick() : /\bElectron\//.test(navigator.userAgent) ? [] : undefined; },
     ganttExecute: async (request) => {
       const { gateway, options } = requireGanttPreviewSession();
