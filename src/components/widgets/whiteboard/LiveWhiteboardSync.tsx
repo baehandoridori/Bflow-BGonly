@@ -1,15 +1,19 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LiveObject } from '@liveblocks/client';
-import { useMutation, useStorage, useUpdateMyPresence } from '@liveblocks/react';
+import type { LiveList } from '@liveblocks/client';
+import { useMutation, useRoom, useStorage, useUpdateMyPresence } from '@liveblocks/react';
 import type { WhiteboardEngine } from './useWhiteboardEngine';
 import type { LbStroke } from '@/liveblocks.config';
+import { planWhiteboardLayerPush, planWhiteboardStrokePush, thinWhiteboardPoints } from '@/shared/whiteboardLive';
+import type { WhiteboardLayerShape } from '@/shared/whiteboardLive';
 import type { WhiteboardStroke, StrokePoint, WhiteboardLayer } from '@/types/whiteboard';
 
 // ─── 변환 유틸 ──────────────────────────────────────────────
 
+/** 방에 쌓는 모양으로. 점은 여기서만 줄인다(shared/whiteboardLive.ts 의 thinWhiteboardPoints) — 그리는 동안과 개인 보드·파일은 그대로다. */
 function strokeToLb(s: WhiteboardStroke): LbStroke {
   const points: number[] = [];
-  for (const p of s.points) points.push(p.x, p.y);
+  for (const p of thinWhiteboardPoints(s.points)) points.push(p.x, p.y);
   return {
     id: s.id, points, color: s.color, width: s.width,
     layerId: s.layerId, tool: s.tool,
@@ -17,12 +21,47 @@ function strokeToLb(s: WhiteboardStroke): LbStroke {
   };
 }
 
+/** 방의 순서 목록을 target 과 같게 만든다 — 다른 자리만 옮기거나 끼우거나 뺀다(통째로 지우고 다시 쓰지 않는다). */
+function writeLayerOrder(list: LiveList<string>, target: readonly string[]): void {
+  for (let i = 0; i < target.length; i++) {
+    if (list.get(i) === target[i]) continue;
+    let from = -1;
+    for (let j = i + 1; j < list.length; j++) if (list.get(j) === target[i]) { from = j; break; }
+    if (from >= 0) list.move(from, i);
+    else list.insert(target[i], i);
+  }
+  while (list.length > target.length) list.delete(list.length - 1);
+}
+
+function idsOf(strokes: readonly WhiteboardStroke[]): Set<string> {
+  const ids = new Set<string>();
+  for (const s of strokes) ids.add(s.id);
+  return ids;
+}
+
+function layersOf(layers: readonly WhiteboardLayer[]): Map<string, WhiteboardLayer> {
+  const map = new Map<string, WhiteboardLayer>();
+  for (const l of layers) if (!map.has(l.id)) map.set(l.id, l);
+  return map;
+}
+
 // ─── Props ──────────────────────────────────────────────────
+
+/** 방에서 읽은 그림. */
+export interface LiveWhiteboardPicture {
+  strokes: WhiteboardStroke[];
+  layers: WhiteboardLayer[];
+}
 
 interface LiveWhiteboardSyncProps {
   engine: WhiteboardEngine;
   userId: string;
   userName: string;
+  /**
+   * 방의 그림을 읽을 때마다 그 그림을 알린다. 방을 떠날 때 null 로 거둔다.
+   * 닫을 때 공유 폴더에 남기는 사본은 이것으로 쓴다(그림판이 아니라 — 방의 그림이 오기 전의 그림판에는 개인 탭의 그림이 올라와 있다).
+   */
+  onRoomPicture?: (picture: LiveWhiteboardPicture | null) => void;
 }
 
 /**
@@ -31,17 +70,33 @@ interface LiveWhiteboardSyncProps {
  * 핵심 설계:
  * - useStorage 셀렉터는 반드시 **원시 문자열**만 반환 (새 객체/배열 생성 금지 → 무한 리렌더 방지)
  * - 실제 데이터 읽기는 useMutation 내에서 동기적으로 수행 (storage 직접 접근)
- * - 엔진→Liveblocks 방향은 ID diff 비교로 불필요한 푸시 자동 차단
+ * - 방 → 그림판: 방이 바뀌면 통째로 읽어 그림판에 올린다. 올릴 때마다 번호(applied)를 하나 올린다.
+ * - 그림판 → 방: '내가 한 일'만 보낸다 = 바탕과 지금 그림판의 차이(shared/whiteboardLive.ts).
+ *   바탕은, 이번에 그려진 그림판에 방의 새 그림이 들어 있으면(applied 가 올랐으면) 그 그림이고, 아니면 지난번에 본 그림판이다.
+ *   방의 그림을 올리는 것과 번호를 올리는 것은 같은 자리에서 함께 부르므로 React 가 늘 한 번에 그린다 —
+ *   내 붓질이 방의 그림보다 먼저 그려지는 순간에도 '방의 그림이 아직 안 올라왔다'는 것을 번호로 안다.
  */
-export function LiveWhiteboardSync({ engine, userId, userName }: LiveWhiteboardSyncProps) {
+export function LiveWhiteboardSync({ engine, userId, userName, onRoomPicture }: LiveWhiteboardSyncProps) {
   const engineRef = useRef(engine);
   engineRef.current = engine;
+  const onRoomPictureRef = useRef(onRoomPicture);
+  onRoomPictureRef.current = onRoomPicture;
 
+  const room = useRoom();
   const updateMyPresence = useUpdateMyPresence();
 
-  const initializedRef = useRef(false);
-  const lastSyncedStrokeIdsRef = useRef<Set<string>>(new Set());
-  const lastSyncedLayerKeyRef = useRef('');
+  /** 그림판에 올라온 방의 그림의 번호(0 = 아직 한 번도 올라오지 않았다 — 그때는 아무것도 보내지 않는다). */
+  const [applied, setApplied] = useState(0);
+  /** 방에서 읽었으나 그림판에 올라온 것을 아직 확인하지 못한 그림들(번호 → 그림). */
+  const readsRef = useRef(new Map<number, LiveWhiteboardPicture>());
+  const readCountRef = useRef(0);
+  /** 지난번에 본 그림판과 그때의 번호. */
+  const seenRef = useRef<{ applied: number; strokes: Set<string>; layers: Map<string, WhiteboardLayer> }>({ applied: 0, strokes: new Set(), layers: new Map() });
+
+  // 개발 실행: 실제로 붙은 방의 이름을 한 번 적는다(팀의 진짜 방이 아닌지 눈으로 확인할 수 있게).
+  useEffect(() => {
+    if (import.meta.env.DEV) console.info('[whiteboard] room', room.id);
+  }, [room]);
 
   // ── Presence ──
   useEffect(() => {
@@ -70,7 +125,7 @@ export function LiveWhiteboardSync({ engine, userId, userName }: LiveWhiteboardS
 
   // ── 동기적 Storage 읽기 (useMutation으로 storage 직접 접근) ──
 
-  const readRemoteData = useMutation(({ storage }) => {
+  const readRemoteData = useMutation(({ storage }): LiveWhiteboardPicture => {
     const strokes: WhiteboardStroke[] = [];
     storage.get('strokes').forEach((s) => {
       const flat = s.get('points');
@@ -105,110 +160,82 @@ export function LiveWhiteboardSync({ engine, userId, userName }: LiveWhiteboardS
     if (remoteStrokeKey === null || remoteLayerKey === null) return;
 
     const data = readRemoteData();
+    const count = ++readCountRef.current;
+    readsRef.current.set(count, data);
 
+    // 그림판에 올리는 것과 번호를 올리는 것을 함께 부른다(React 가 한 번에 그린다 — 위의 설명).
     engineRef.current.setStrokes(data.strokes);
     if (data.layers.length > 0) engineRef.current.setLayers(data.layers);
+    setApplied(count);
 
-    // 동기화 상태 갱신 — 엔진→LB 효과의 diff에서 "변경 없음"으로 판정되도록
-    lastSyncedStrokeIdsRef.current = new Set(data.strokes.map((s) => s.id));
-    lastSyncedLayerKeyRef.current = JSON.stringify(
-      data.layers.map((l) => `${l.id}:${l.name}:${l.visible}:${l.order}`).sort(),
-    );
-
-    if (!initializedRef.current) initializedRef.current = true;
+    onRoomPictureRef.current?.(data);
   }, [remoteStrokeKey, remoteLayerKey, readRemoteData]);
 
-  // ── 쓰기 Mutations ──
+  // 방을 떠나면 그 방의 그림을 거둔다.
+  useEffect(() => () => { onRoomPictureRef.current?.(null); }, []);
 
-  const pushStrokesToLb = useMutation(({ storage }, strokes: WhiteboardStroke[], toRemove: string[]) => {
+  // ── 엔진 → Liveblocks: 내가 한 일(바탕과 지금의 차이)만 보낸다 ──
+
+  const pushToLb = useMutation((
+    { storage },
+    baseStrokes: ReadonlySet<string>, strokes: readonly WhiteboardStroke[],
+    baseLayers: ReadonlyMap<string, WhiteboardLayer>, layers: readonly WhiteboardLayer[],
+  ) => {
     const strokeMap = storage.get('strokes');
-    for (const id of toRemove) strokeMap.delete(id);
-    for (const s of strokes) strokeMap.set(s.id, new LiveObject(strokeToLb(s)));
-  }, []);
-
-  const pushLayersToLb = useMutation(({ storage }, layers: WhiteboardLayer[]) => {
     const layerMap = storage.get('layers');
-    const layerOrder = storage.get('layerOrder');
 
-    const existingIds = new Set<string>();
-    layerMap.forEach((_val, key) => existingIds.add(key));
-    const newIds = new Set(layers.map((l) => l.id));
+    const layerPlan = (() => {
+      const roomLayers = new Map<string, WhiteboardLayerShape>();
+      layerMap.forEach((l, key) => roomLayers.set(key, { id: key, name: l.get('name'), visible: l.get('visible'), order: l.get('order') }));
+      return planWhiteboardLayerPush({ base: baseLayers, current: layers, room: roomLayers, roomOrder: storage.get('layerOrder').toArray() });
+    })();
+    for (const id of layerPlan.remove) {
+      layerMap.delete(id);
+      // 지운 레이어의 획도 함께 지운다.
+      const toDelete: string[] = [];
+      strokeMap.forEach((s, key) => { if (s.get('layerId') === id) toDelete.push(key); });
+      for (const key of toDelete) strokeMap.delete(key);
+    }
+    for (const l of layerPlan.add) layerMap.set(l.id, new LiveObject({ id: l.id, name: l.name, visible: l.visible, order: l.order }));
+    for (const patch of layerPlan.update) {
+      const existing = layerMap.get(patch.id);
+      if (!existing) continue;
+      if (patch.name !== undefined) existing.set('name', patch.name);
+      if (patch.visible !== undefined) existing.set('visible', patch.visible);
+      if (patch.order !== undefined) existing.set('order', patch.order);
+    }
+    if (layerPlan.order) writeLayerOrder(storage.get('layerOrder'), layerPlan.order);
 
-    // 삭제
-    for (const id of existingIds) {
-      if (!newIds.has(id)) {
-        layerMap.delete(id);
-        const strokeMap = storage.get('strokes');
-        const toDelete: string[] = [];
-        strokeMap.forEach((s, key) => {
-          if (s.get('layerId') === id) toDelete.push(key);
-        });
-        for (const key of toDelete) strokeMap.delete(key);
+    const strokePlan = planWhiteboardStrokePush({ base: baseStrokes, current: strokes, inRoom: (id) => strokeMap.has(id) });
+    for (const id of strokePlan.remove) strokeMap.delete(id);
+    for (const s of strokePlan.add) {
+      const sent = strokeToLb(s);
+      strokeMap.set(s.id, new LiveObject(sent));
+      // 개발 실행: 점을 얼마나 줄였는지 적고, 앱 엔진에서 전과 후를 겹쳐 그려 볼 수 있게 줄이기 전의 점을 몇 개 남겨 둔다.
+      if (import.meta.env.DEV) {
+        const kept = ((window as unknown as { __bflowWhiteboardSent?: unknown[] }).__bflowWhiteboardSent ??= []);
+        kept.push({ raw: s.points, sent: sent.points, width: s.width });
+        if (kept.length > 40) kept.shift();
+        console.info('[whiteboard] sent', JSON.stringify({ rawPoints: s.points.length, sentPoints: sent.points.length / 2, rawBytes: JSON.stringify(s.points.flatMap((p) => [p.x, p.y])).length, sentBytes: JSON.stringify(sent.points).length }));
       }
     }
-
-    // 추가/업데이트
-    for (const l of layers) {
-      const existing = layerMap.get(l.id);
-      if (existing) {
-        existing.set('name', l.name);
-        existing.set('visible', l.visible);
-        existing.set('order', l.order);
-      } else {
-        layerMap.set(l.id, new LiveObject({ id: l.id, name: l.name, visible: l.visible, order: l.order }));
-      }
-    }
-
-    // layerOrder 갱신
-    while (layerOrder.length > 0) layerOrder.delete(0);
-    const sorted = [...layers].sort((a, b) => a.order - b.order);
-    for (const l of sorted) layerOrder.push(l.id);
   }, []);
 
-  const clearAllLb = useMutation(({ storage }) => {
-    const strokes = storage.get('strokes');
-    const keys: string[] = [];
-    strokes.forEach((_val, key) => keys.push(key));
-    for (const key of keys) strokes.delete(key);
-  }, []);
-
-  // ── 엔진 → Liveblocks: ID diff 비교로 실제 변경분만 푸시 ──
-  // (원격 동기화로 인한 setState는 diff가 0이므로 자동 차단됨)
-
+  const { strokes, layers } = engine.state;
   useEffect(() => {
-    if (!initializedRef.current) return;
+    const seen = seenRef.current;
+    // 이번에 그려진 그림판에 방의 새 그림이 들어 있으면 그 그림이 바탕이다. 아니면 지난번에 본 그림판이 바탕이다.
+    const read = applied !== seen.applied ? readsRef.current.get(applied) : undefined;
+    for (const count of [...readsRef.current.keys()]) if (count <= applied) readsRef.current.delete(count);
+    const baseStrokes = read ? idsOf(read.strokes) : seen.strokes;
+    // 방에 레이어가 하나도 없으면 그림판의 레이어를 그대로 두므로(위), 그때의 바탕은 지난번 그림판이다.
+    const baseLayers = read && read.layers.length > 0 ? layersOf(read.layers) : seen.layers;
+    seenRef.current = { applied, strokes: idsOf(strokes), layers: layersOf(layers) };
 
-    const currentStrokes = engine.state.strokes;
-    const currentIds = new Set(currentStrokes.map((s) => s.id));
-    const lastIds = lastSyncedStrokeIdsRef.current;
-
-    const added = currentStrokes.filter((s) => !lastIds.has(s.id));
-    const removed: string[] = [];
-    for (const id of lastIds) {
-      if (!currentIds.has(id)) removed.push(id);
-    }
-
-    if (added.length === 0 && removed.length === 0) return;
-
-    if (currentStrokes.length === 0 && lastIds.size > 0) {
-      clearAllLb();
-    } else {
-      pushStrokesToLb(added, removed);
-    }
-
-    lastSyncedStrokeIdsRef.current = currentIds;
-  }, [engine.state.strokes, pushStrokesToLb, clearAllLb]);
-
-  useEffect(() => {
-    if (!initializedRef.current) return;
-
-    const layers = engine.state.layers;
-    const key = JSON.stringify(layers.map((l) => `${l.id}:${l.name}:${l.visible}:${l.order}`).sort());
-    if (key === lastSyncedLayerKeyRef.current) return;
-    lastSyncedLayerKeyRef.current = key;
-
-    pushLayersToLb(layers);
-  }, [engine.state.layers, pushLayersToLb]);
+    // 방의 그림이 그림판에 한 번도 올라오지 않았으면 아무것도 보내지 않는다(그때의 그림판은 개인 탭의 그림이다).
+    if (applied === 0) return;
+    pushToLb(baseStrokes, strokes, baseLayers, layers);
+  }, [strokes, layers, applied, pushToLb]);
 
   return null;
 }

@@ -1,5 +1,7 @@
-import { useOthersMapped, useUpdateMyPresence } from '@liveblocks/react';
+import { useOthersMapped, useRoom, useUpdateMyPresence } from '@liveblocks/react';
 import { useCallback, useRef, memo } from 'react';
+import { whiteboardCursorUpdate } from '@/shared/whiteboardLive';
+import type { WhiteboardCursor } from '@/shared/whiteboardLive';
 
 // ─── 사용자별 커서 색상 ─────────────────────────────────────
 
@@ -118,25 +120,38 @@ export function CursorsOverlay({ zoom, panX, panY }: CursorsOverlayProps) {
 /**
  * 캔버스에서 호출하여 마우스 위치를 Liveblocks Presence에 반영.
  * 마우스가 캔버스를 벗어나면 cursor: null.
+ * 무엇을 보낼지는 shared/whiteboardLive.ts 의 whiteboardCursorUpdate 가 정한다:
+ * 방에 나뿐이면 보내지 않고, 정수로 반올림하며, 2px 미만의 움직임은 건너뛴다.
  */
 export function useCursorUpdater() {
+  const room = useRoom();
   const updateMyPresence = useUpdateMyPresence();
   const lastSentRef = useRef(0);
+  /** 방이 마지막으로 들은 내 커서(없으면 null). */
+  const sentRef = useRef<WhiteboardCursor | null>(null);
+
+  const send = useCallback((next: WhiteboardCursor | null) => {
+    const cursor = whiteboardCursorUpdate(sentRef.current, room.getOthers().length, next);
+    if (cursor === undefined) return;
+    sentRef.current = cursor;
+    updateMyPresence({ cursor });
+  }, [room, updateMyPresence]);
 
   const updateCursor = useCallback(
     (canvasX: number, canvasY: number) => {
       const now = performance.now();
-      // 16ms(60fps) 스로틀링 — Presence 업데이트 빈도 제한
+      // 16ms 안에 다시 온 움직임은 건너뛴다. 이것은 계산을 아끼는 문턱일 뿐이다 —
+      // 방으로 실제로 나가는 것은 SDK 가 0.1초 단위로 묶어 보낸다(그 사이의 자리는 마지막 것만 나간다).
       if (now - lastSentRef.current < 16) return;
       lastSentRef.current = now;
-      updateMyPresence({ cursor: { x: canvasX, y: canvasY } });
+      send({ x: canvasX, y: canvasY });
     },
-    [updateMyPresence],
+    [send],
   );
 
   const clearCursor = useCallback(() => {
-    updateMyPresence({ cursor: null });
-  }, [updateMyPresence]);
+    send(null);
+  }, [send]);
 
   return { updateCursor, clearCursor };
 }

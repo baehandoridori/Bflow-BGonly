@@ -13,6 +13,7 @@ import {
 import type { OfficeWbOp } from '../src/features/office/domain/officeWhiteboard.ts';
 import { paintOfficeWbStrokes } from '../src/features/office/render/officeWhiteboardPaint.ts';
 import { officeWhiteboardDataProblem } from '../src/shared/officeBoards.ts';
+import { planWhiteboardStrokePush, thinWhiteboardPoints } from '../src/shared/whiteboardLive.ts';
 import type { StrokePoint, WhiteboardLayer, WhiteboardStroke } from '../src/types/whiteboard.ts';
 
 // The office whiteboard: white paper and the ink that shows on it, fitting the page to the panel, what a pen stroke, a shape,
@@ -263,8 +264,40 @@ test('whatever the office puts on the board is a stroke of the nine old fields â
   };`));
   assert.ok(source('src/liveblocks.config.ts').includes("  tool: 'brush' | 'eraser';"));
   // the bridge notices ids coming and going, nothing else â€” so a moved or cut stroke has to arrive under a new id
-  assert.ok(bridge.includes('const added = currentStrokes.filter((s) => !lastIds.has(s.id));'));
+  // (what it sends is decided by ids alone: shared/whiteboardLive.ts, tests/officeWhiteboardLive.test.ts)
+  assert.ok(bridge.includes('const strokePlan = planWhiteboardStrokePush({ base: baseStrokes, current: strokes, inRoom: (id) => strokeMap.has(id) });'));
+  assert.deepEqual(
+    planWhiteboardStrokePush({ base: new Set([made[0].id]), current: [{ ...made[0], points: [{ x: 9, y: 9 }] }], inRoom: () => true }),
+    { add: [], remove: [] },
+    'new points under an old id are not sent',
+  );
   assert.ok(bridge.includes('return ids.sort().join(\',\');'));
+  // on its way to the room a stroke is thinned (a point left out is within 0.1 of the line that stays). What the office makes comes
+  // through with its shape: a line keeps both ends, an arrow all five points, a box its corners, a circle stays closed and within 0.1.
+  for (const shape of OFFICE_WB_SHAPES) {
+    const points = officeWbShapePoints(shape, { x: 10, y: 10 }, { x: 300, y: 200 }, 4);
+    const sent = thinWhiteboardPoints(points);
+    assert.deepEqual(sent[0], points[0], shape);
+    assert.deepEqual(sent[sent.length - 1], points[points.length - 1], shape);
+    if (shape !== 'ellipse') assert.deepEqual(sent, points, shape);
+    else {
+      assert.ok(sent.length >= 24 && sent.length <= points.length, `ellipse keeps ${sent.length} of ${points.length}`);
+      for (const p of points) {
+        let near = Infinity;
+        for (let i = 0; i + 1 < sent.length; i++) {
+          const a = sent[i], b = sent[i + 1], dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
+          const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
+          near = Math.min(near, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t));
+        }
+        assert.ok(near <= 0.1 + 1e-9, `ellipse point ${p.x},${p.y} is ${near} away`);
+      }
+    }
+  }
+  // a pen stroke the office has already tidied loses nothing more that can be seen: every point left out is within 0.1
+  const pen = officeWbFinishFreehand(Array.from({ length: 120 }, (_, i) => ({ x: 100 + i * 3, y: 300 + 40 * Math.sin(i / 9) })), 1);
+  const penSent = thinWhiteboardPoints(pen);
+  assert.ok(penSent.length <= pen.length && penSent.length >= 2);
+  assert.deepEqual([penSent[0], penSent[penSent.length - 1]], [pen[0], pen[pen.length - 1]]);
 
   // the office canvas only ever builds brush strokes, and only when the pointer is let go
   const canvas = source('src/features/office/ui/OfficeWhiteboardCanvas.tsx');

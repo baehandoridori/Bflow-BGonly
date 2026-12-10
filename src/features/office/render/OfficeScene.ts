@@ -10,10 +10,14 @@
  * own() 에 맡긴다. 방과 함께 다시 지어야 하는 것은 setRoom 안에서 만든다.
  * DOM 을 쓰지 않아 node 테스트가 그대로 가져온다. 보드 그림(캔버스)은 밖에서 만들어 준다(paintBoard).
  *
- * 벽: 칸 지도의 벽 구간마다 상자를 세운다. 문 자리는 비우고 그 위에 문틀을 얹는다. 안이 가려지지 않게 하는 규칙이 둘이다.
+ * 벽: 벽 조각의 평면도(domain/officeWalls.ts 의 officeWallPlan)대로 상자를 세운다 — 어디에 서고, 벽끼리 만나는 자리에서
+ * 어디를 끊고 메우는지, 문 자리가 어디인지는 모두 그쪽이 정한다(걷는 규칙과 같은 칸 지도·같은 문 규칙이라, 막힌 곳에는 벽이
+ * 보이고 벽이 보이는 곳은 막혀 있다). 문 자리는 비우고 그 위에 문틀을 얹는다. 안이 가려지지 않게 하는 규칙이 둘이다.
  *  - 카메라 쪽(남쪽) 바깥벽은 낮은 턱으로만 그린다.
  *  - 가로 벽(북쪽 벽)은 내 캐릭터가 그 뒤에 가려질 자리에 서면 낮은 턱으로 내려간다(stepWalls — 언제 내려가는지는
  *    domain/officeCamera.ts 의 officeWallHides 가 정한다). 그 벽에 건 보드와 창문은 벽이 다 올라와 있을 때만 보인다.
+ *  - 꾸미는 동안에는 방 사이의 가로 벽을 모두 내려 두는데, 그때는 낮은 턱 위에 액센트색 띠를 얹는다(바닥이 이어져 보여도
+ *    거기가 벽임이 보이게).
  *
  * 가구: setProps 가 목록을 통째로 다시 짓는다(모양·재질은 OfficeFurnitureKit 이 기억해 두고 돌려 쓴다). 길을 막는 가구는
  * world 에, 세워 둔 그림(화분)은 사람과 같은 actors 에 들어간다. 꾸미기 모드의 격자·놓일 자리 미리 보기(ghost)·표시 네모
@@ -34,6 +38,7 @@ import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
+import type { OfficeEye } from '../domain/officeCamera.ts';
 import { officeFurniture } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import { officeGridPixels } from '../domain/officeFurnitureArt.ts';
@@ -45,6 +50,7 @@ import { officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
 import { officeWallItemRun } from '../domain/officeRooms.ts';
+import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
@@ -68,9 +74,11 @@ export interface OfficePerson {
   frame: string;
 }
 
-const WALL_THICKNESS = 0.3;
+const WALL_THICKNESS = OFFICE_WALL_THICKNESS;
 /** 낮은 턱의 높이(칸). 남쪽 바깥벽과, 내려간 가로 벽이 이 높이다. */
 export const OFFICE_CURB_HEIGHT = 0.35;
+/** 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠의 색(Bflow 액센트). */
+const DIVIDER_MARK = '#6c5ce7';
 /** 빈 땅의 격자를 사무실 둘레로 이만큼 더 보여 준다(칸). 그 안에 바닥을 새로 깔 수 있다. */
 export const OFFICE_GROUND_MARGIN = 6;
 /** 창과 테라스 문으로 든 햇빛이 바닥에 닿는 길이(칸). */
@@ -81,8 +89,8 @@ const GLASS = '#9fd3e6';
 const OPEN_SKY = '#dff3fb';
 /** 꾸미기 격자의 높이. 햇빛 조각(0.008)과 러그(0.011~)보다 위다. */
 const GRID_Y = 0.026;
-/** 앉은 사람을 낮추는 높이(칸). */
-const SEATED_DROP = -0.2;
+/** 앉은 사람을 낮추는 높이(칸). 말풍선도 같은 만큼 내려간다(OfficeStage). */
+export const SEATED_DROP = -0.2;
 const BOARD_FRAME = '#8a8c9a';
 const MARK_SECONDS = 0.6;
 
@@ -106,6 +114,8 @@ interface DropWall {
   low: Group;
   /** 이 벽에 건 것(보드·창문). 벽이 다 올라와 있을 때만 보인다. */
   hung: Object3D[];
+  /** 방 사이 벽의 낮은 턱 위에 얹은 띠. 꾸미는 동안에만 보인다(low 안에 들어 있어 벽이 내려갔을 때만). */
+  caps: Object3D[];
   /** 0 = 다 올라옴, 1 = 다 내려감. */
   t: number;
 }
@@ -279,9 +289,10 @@ export class OfficeScene {
       this.roomWorld.add(this.groundMesh);
     }
 
-    // ─── 벽 ───
+    // ─── 벽 ─── 어디에 세우고, 만나는 자리에서 어디를 끊고 메울지, 문 자리가 어디인지는 평면도(domain/officeWalls.ts)가 정한다.
     const t = WALL_THICKNESS, H = OFFICE_WALL_HEIGHT, CURB = OFFICE_CURB_HEIGHT;
     const bare = (cx: number, cz: number) => officeRoomAt(grid, cx, cz) < 0;
+    const plan = officeWallPlan(grid, layout.wallItems);
     const wallFront = new Map<number, MeshBasicMaterial>();
     const frontOf = (room: number) => {
       let material = wallFront.get(room);
@@ -298,70 +309,82 @@ export class OfficeScene {
       parent.add(mesh);
     };
     /** 문턱: 문 자리의 바닥에 까는 어두운 띠. 벽이 내려가도 문이 어디인지 보인다. */
-    const sill = (alongX: boolean, door: OfficeWallItem, across: number, hex: string) => {
-      const length = door.to - door.from, mesh = new Mesh(own(new PlaneGeometry(alongX ? length : t, alongX ? t : length)), paint(hex));
+    const sill = (alongX: boolean, from: number, to: number, across: number, hex: string) => {
+      const length = to - from, mesh = new Mesh(own(new PlaneGeometry(alongX ? length : t, alongX ? t : length)), paint(hex));
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(alongX ? (door.from + door.to) / 2 : across, 0.006, alongX ? across : (door.from + door.to) / 2);
+      mesh.position.set(alongX ? (from + to) / 2 : across, 0.006, alongX ? across : (from + to) / 2);
       this.roomWorld.add(mesh);
     };
-    // 문은 붙을 수 있는 자리에 있는 것만 벽을 뚫는다(칸 지도가 길을 여는 조건과 같다).
-    const doors = layout.wallItems.filter((item) => item.kind === 'door' && officeWallItemRun(grid, item) !== null);
-    const doorsOn = (run: OfficeWallRun) => doors
-      .filter((door) => horizontal(door.side) === horizontal(run.side) && door.line === run.line && door.from >= run.from - 1e-6 && door.to <= run.to + 1e-6)
-      .sort((a, b) => a.from - b.from);
     const baseSide = paint('#1c1822'), baseFaces = [baseSide, baseSide, paint('#2a2430'), baseSide, paint('#221d28'), baseSide];
+    const divider = paint(DIVIDER_MARK);
 
-    for (const run of grid.walls) {
+    for (const piece of plan.pieces) {
+      const run = piece.run, outer = piece.outer, across = piece.across, thick = piece.thick;
       const wallHex = grid.rooms[run.room].wall, tones = officeWallTones(wallHex);
       const top = paint(tones.top), side = paint(tones.side), inner = paint(tones.inner), plain = paint(wallHex), frame = paint(officeShade(wallHex, -0.5));
-      const outer = run.other < 0, sillHex = officeShade(wallHex, -0.42);
+      const sillHex = officeShade(wallHex, -0.42);
       if (run.side === 'N') {
-        // 바깥벽은 바닥 밖에 서고, 바깥 모서리에서는 옆벽 두께만큼 늘려 모서리를 메운다. 방 사이 벽은 경계선 위에 선다.
-        const across = run.line - (outer ? t / 2 : 0);
-        const extA = outer && bare(run.from - 1, run.line) && bare(run.from - 1, run.line - 1) ? t : 0;
-        const extB = outer && bare(run.to, run.line) && bare(run.to, run.line - 1) ? t : 0;
-        const up = new Group(), low = new Group();
+        // 내려갈 수 있는 가로 벽: 다 올라온 모습(up)과 낮은 턱(low)을 같은 자리에 둘 다 지어 두고 바꿔 보여 준다.
+        const up = new Group(), low = new Group(), caps: Mesh[] = [];
         low.visible = false;
         const full = [side, side, top, side, frontOf(run.room), side], curb = [side, side, top, side, plain, side];
-        let at = run.from - extA;
-        for (const door of [...doorsOn(run), null]) {
-          const end = door ? door.from : run.to + extB;
-          if (end > at + 1e-6) { wallBox(up, true, at, end, across, t, 0, H, full); wallBox(low, true, at, end, across, t, 0, CURB, curb); }
-          if (!door) break;
+        const solid = (from: number, to: number) => {
+          if (to <= from + 1e-6) return;
+          wallBox(up, true, from, to, across, thick, 0, H, full);
+          wallBox(low, true, from, to, across, thick, 0, CURB, curb);
+          if (outer) return;
+          // 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠: 낮아져도 '여기는 벽'이 한눈에 보인다.
+          const cap = new Mesh(own(new PlaneGeometry(to - from, thick)), divider);
+          cap.rotation.x = -Math.PI / 2;
+          cap.position.set((from + to) / 2, CURB + 0.006, across);
+          cap.visible = this.wallsAllDown;
+          low.add(cap); caps.push(cap);
+        };
+        let at = piece.a;
+        for (const [index, door] of piece.doors.entries()) {
+          solid(at, door.from);
+          const y1 = door.item.y1, posts = [frame, frame, frame, frame, frame, frame];
           // 문 위의 벽과 문틀(양옆 기둥, 윗막이). 문틀은 벽보다 조금 도드라진다.
-          wallBox(up, true, door.from, door.to, across, t, door.y1, H - door.y1, [side, side, top, frame, plain, side]);
-          wallBox(up, true, door.from, door.from + DOOR_FRAME, across, t + 0.06, 0, door.y1, [frame, frame, frame, frame, frame, frame]);
-          wallBox(up, true, door.to - DOOR_FRAME, door.to, across, t + 0.06, 0, door.y1, [frame, frame, frame, frame, frame, frame]);
-          wallBox(up, true, door.from, door.to, across, t + 0.06, door.y1 - DOOR_FRAME, DOOR_FRAME, [frame, frame, frame, frame, frame, frame]);
-          sill(true, door, across, sillHex);
+          wallBox(up, true, door.from, door.to, across, thick, y1, H - y1, [side, side, top, frame, plain, side]);
+          // 문 둘을 나란히 붙여 달았으면 사이의 기둥은 세우지 않는다: 넓은 문 하나가 되고, 걸어 지나가는 길 한가운데에 기둥이 서지 않는다.
+          const before = piece.doors[index - 1], after = piece.doors[index + 1];
+          if (!(before && before.to >= door.from - 1e-6)) wallBox(up, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
+          if (!(after && after.from <= door.to + 1e-6)) wallBox(up, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
+          wallBox(up, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
+          sill(true, door.from, door.to, across, sillHex);
           at = door.to;
         }
+        solid(at, piece.b);
         this.roomWorld.add(up, low);
-        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, hung: [], t: 0 });
-      } else if (run.side === 'S' && outer) {
-        // 카메라 쪽 바깥벽: 안이 가려지지 않게 낮은 턱으로만. 그 아래로 바닥 받침의 앞면이 보인다.
-        const across = run.line + t / 2;
+        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, hung: [], caps, t: 0 });
+      } else if (run.side === 'S') {
+        // 카메라 쪽 바깥벽: 안이 가려지지 않게 낮은 턱으로만. 그 아래로 바닥 받침의 앞면이 보인다(받침은 바깥 모서리까지 감싼다).
+        wallBox(this.roomWorld, true, piece.a, piece.b, across, thick, 0, CURB, [side, side, top, side, plain, side]);
         const a = run.from - (bare(run.from - 1, run.line - 1) && bare(run.from - 1, run.line) ? t : 0);
         const b = run.to + (bare(run.to, run.line - 1) && bare(run.to, run.line) ? t : 0);
-        wallBox(this.roomWorld, true, a, b, across, t, 0, CURB, [side, side, top, side, plain, side]);
         wallBox(this.roomWorld, true, a, b, across, t, -0.52, 0.5, baseFaces);
-      } else if (run.side === 'W' || (run.side === 'E' && outer)) {
+      } else {
         const west = run.side === 'W';
-        const across = run.line + (outer ? (west ? -t / 2 : t / 2) : 0);
-        // 방 사이의 세로 벽은 아주 조금 낮게: 가로 벽과 만나는 자리에서 윗면이 겹쳐 깜빡이지 않는다.
+        // 방 사이의 세로 벽은 아주 조금 낮게 둔다(가로 벽과 맞닿는 자리에서 윗면의 높이가 같아 깜빡이는 일이 없게).
         const h = outer ? H : H - 0.004;
         const far = outer ? side : paint(officeWallTones(grid.rooms[run.other].wall).inner);
         const faces = west ? [inner, far, top, side, side, side] : [side, inner, top, side, side, side];
-        let at = run.from;
-        for (const door of [...doorsOn(run), null]) {
-          const end = door ? door.from : run.to;
-          if (end > at + 1e-6) wallBox(this.roomWorld, false, at, end, across, t, 0, h, faces);
-          if (!door) break;
-          wallBox(this.roomWorld, false, door.from, door.to, across, t, door.y1, h - door.y1, [inner, far, top, frame, side, side]);
-          sill(false, door, across, sillHex);
+        let at = piece.a;
+        for (const door of piece.doors) {
+          if (door.from > at + 1e-6) wallBox(this.roomWorld, false, at, door.from, across, thick, 0, h, faces);
+          wallBox(this.roomWorld, false, door.from, door.to, across, thick, door.item.y1, h - door.item.y1, [inner, far, top, frame, side, side]);
+          sill(false, door.from, door.to, across, sillHex);
           at = door.to;
         }
+        if (piece.b > at + 1e-6) wallBox(this.roomWorld, false, at, piece.b, across, thick, 0, h, faces);
       }
+    }
+    // 어느 조각도 채우지 못한 만나는 자리(띠가 서로 다른 벽 셋·넷이 만난 꼭짓점)에는 기둥을 세운다.
+    for (const post of plan.posts) {
+      const tones = officeWallTones(grid.rooms[post.room].wall), side = paint(tones.side);
+      const mesh = new Mesh(own(new BoxGeometry(post.x1 - post.x0, H, post.z1 - post.z0)), [side, side, paint(tones.top), side, side, side]);
+      mesh.position.set((post.x0 + post.x1) / 2, H / 2, (post.z0 + post.z1) / 2);
+      this.roomWorld.add(mesh);
     }
     this.wallsFresh = true;
 
@@ -440,14 +463,14 @@ export class OfficeScene {
 
   /**
    * 가로 벽을 내 캐릭터 자리에 맞춰 내리거나 올린다(한 장마다 부른다). 아직 움직이는 중이면 true — 무대가 계속 그린다.
-   * instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다.
+   * instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다. eye 는 카메라의 자리 — 벽이 어디까지 가리는지는 시점에 따라 다르다.
    */
-  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean): boolean {
+  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean, eye?: OfficeEye | null): boolean {
     const snap = instant || this.wallsFresh;
     this.wallsFresh = false;
     let moving = false;
     for (const wall of this.dropWalls) {
-      const down = this.wallDropOn && (officeWallHides(wall, me) || (this.wallsAllDown && wall.interior));
+      const down = this.wallDropOn && (officeWallHides(wall, me, eye) || (this.wallsAllDown && wall.interior));
       const target = down ? 1 : 0;
       if (wall.t === target) continue;
       const step = Math.max(0, dt) / OFFICE_WALL_DROP_SECONDS;
@@ -463,9 +486,13 @@ export class OfficeScene {
     return moving;
   }
 
-  /** 꾸미는 동안 방 사이의 가로 벽을 모두 내려 둔다(가려진 바닥에도 가구를 놓을 수 있게). */
+  /**
+   * 꾸미는 동안 방 사이의 가로 벽을 모두 내려 둔다(가려진 바닥에도 가구를 놓을 수 있게).
+   * 내려 둔 벽은 낮은 턱 위에 띠를 얹어 보여 준다 — 바닥이 이어져 보여도 거기가 벽(지나갈 수 없는 곳)임을 알 수 있게.
+   */
   setWallsAllDown(on: boolean): void {
     this.wallsAllDown = on;
+    for (const wall of this.dropWalls) for (const cap of wall.caps) cap.visible = on;
   }
 
   /** 벽 가림 처리를 끈다(확인용 — 벽이 늘 서 있다). */

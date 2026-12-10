@@ -7,6 +7,7 @@ import {
 } from '../src/features/office/domain/officeWhiteboard.ts';
 import { paintOfficeWbStrokes } from '../src/features/office/render/officeWhiteboardPaint.ts';
 import { officeWhiteboardDataProblem } from '../src/shared/officeBoards.ts';
+import { thinWhiteboardPoints } from '../src/shared/whiteboardLive.ts';
 import type { WhiteboardLayer, WhiteboardStroke } from '../src/types/whiteboard.ts';
 import { drawStroke, drawStrokePreview, paintWhiteboard, readRemoteStrokes, strokeToLb } from './fixtures/office/whiteboardReleased.ts';
 
@@ -83,8 +84,12 @@ test('the fixture is the released code: the same lines are still in the widget t
   assert.equal(body(fixture, 'function drawStroke('), body(engine, 'function drawStroke('));
   const widget = source('src/components/widgets/whiteboard/WhiteboardWidget.tsx');
   assert.equal(body(fixture, 'function drawStrokePreview('), body(widget, 'function drawStrokePreview('));
+  // the bridge of this branch differs from the released one in one thing: it thins the points before it sends them (shared/whiteboardLive.ts).
+  // The copy stays what the released versions run — below, what this branch sends is put through the released reader and painter.
   const bridge = source('src/components/widgets/whiteboard/LiveWhiteboardSync.tsx');
-  assert.equal(body(fixture, 'function strokeToLb('), body(bridge, 'function strokeToLb('));
+  const sender = body(bridge, 'function strokeToLb(');
+  assert.ok(sender.includes('for (const p of thinWhiteboardPoints(s.points)) points.push(p.x, p.y);'));
+  assert.equal(body(fixture, 'function strokeToLb('), sender.replace('thinWhiteboardPoints(s.points)', 's.points'));
   const loop = body(bridge, "    storage.get('strokes').forEach((s) => {", '\n    });\n');
   assert.ok(loop.includes("s.get('points')") && fixture.includes(loop), 'the lines that read strokes back from the service');
   // the office wall board of v1.154.0 was replaced on this branch (it now uses the shared painter) — the copy is what that version runs
@@ -170,6 +175,38 @@ test('through the drawing-together service and back, as the released bridge send
   assert.deepEqual(back, made, 'an older version holds exactly what was drawn here');
   // and what it holds, it draws
   for (const item of back) assert.doesNotThrow(() => drawStroke(asG(new Recorder()), item));
+
+  // this branch thins the points on the way out (the one line the first test pins). What an older version then reads is still a stroke of
+  // the same nine fields that it draws as the same line: the ends stay, a dot stays a dot, and no point it dropped was more than a tenth away
+  // (with them a line as the team widget draws it on the same board: every mouse point, raw numbers — that one does get thinner)
+  const raw: WhiteboardStroke = { ...made[0], id: 'raw', points: Array.from({ length: 240 }, (_, i) => ({ x: 100 + i * 1.3333333, y: 300 + Math.sin(i / 17) * 41.777 + (i % 3) * 0.031 })) };
+  made.push(raw);
+  const thinned = made.map((item) => strokeToLb({ ...item, points: thinWhiteboardPoints(item.points) }));
+  assert.ok(thinned[thinned.length - 1].points.length / 2 < raw.points.length / 2, 'the raw line is sent with fewer points');
+  const keptThin = new Map<string, Record<string, unknown>>(thinned.map((item) => [item.id, JSON.parse(JSON.stringify(item)) as Record<string, unknown>]));
+  const backThin = readRemoteStrokes({ get: () => ({ forEach: (each: (s: { get: (key: string) => unknown }) => void) => keptThin.forEach((value) => each({ get: (key: string) => value[key] })) }) });
+  assert.equal(backThin.length, made.length);
+  const off = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
+    const t = len > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
+    return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+  };
+  backThin.forEach((item, i) => {
+    const was = made[i];
+    assert.deepEqual(Object.keys(item).sort(), NINE);
+    assert.deepEqual({ ...item, points: [] }, { ...was, points: [] }, 'everything but the points is untouched');
+    assert.equal(item.points.length >= Math.min(was.points.length, 2), true, `${was.id}: a line stays a line, a dot stays a dot`);
+    const first = item.points[0], last = item.points[item.points.length - 1], end = was.points[was.points.length - 1];
+    assert.ok(Math.hypot(first.x - was.points[0].x, first.y - was.points[0].y) < 0.08 && Math.hypot(last.x - end.x, last.y - end.y) < 0.08, `${was.id}: the ends`);
+    for (const p of was.points) {
+      let near = Infinity;
+      for (let k = 0; k < item.points.length; k++) near = Math.min(near, off(p, item.points[Math.max(0, k - 1)], item.points[k]));
+      assert.ok(near <= 0.18, `${was.id}: a point ${near.toFixed(3)} off the line that was sent`);
+    }
+    const g = new Recorder();
+    assert.doesNotThrow(() => drawStroke(asG(g), item));
+    assert.equal(g.drawn().length, 1);
+  });
 
   // nothing but strokes of those nine fields is ever handed to the board: the steps (and the seats they remember) stay in the panel
   let board: WhiteboardStroke[] = [];

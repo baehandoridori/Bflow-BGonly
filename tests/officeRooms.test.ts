@@ -18,6 +18,8 @@ import {
 
 // Room editing: floor is laid and lifted by dragging rectangles, walls are never drawn (they stand wherever floor ends or two
 // rooms meet), and a door on the wall between two rooms is the only way through.
+// Laying floor joins the room it touches by default (tests/officeFloorJoin.test.ts); the walled rooms in this file are laid
+// with the 'new room' choice.
 
 const room = (id: string, rects: Array<[number, number, number, number]>, floor = '#8a6f5a', wall = '#cfc8ba'): OfficeRoom => ({ id, name: id, rects: rects.map(([x, z, w, d]) => ({ x, z, w, d })), floor, wall });
 const deco = (rooms: OfficeRoom[], more: Partial<OfficeLayout> = {}, mySeat: string | null = null): OfficeDeco => ({
@@ -26,8 +28,8 @@ const deco = (rooms: OfficeRoom[], more: Partial<OfficeLayout> = {}, mySeat: str
 const gridOf = (d: OfficeDeco): OfficeGrid => buildOfficeGrid(d.layout, officeFurnitureSolids(d.layout.props));
 const runs = (grid: OfficeGrid, side: string) => grid.walls.filter((run: OfficeWallRun) => run.side === side).map((run) => [run.line, run.from, run.to, run.room, run.other]);
 const rect = (x: number, z: number, w: number, d: number) => ({ x, z, w, d });
-const painted = (d: OfficeDeco, r: ReturnType<typeof rect>, from: number) => {
-  const result = officeFloorPaint(d, r, from);
+const painted = (d: OfficeDeco, r: ReturnType<typeof rect>, from: number, mode: 'join' | 'new' = 'join') => {
+  const result = officeFloorPaint(d, r, from, { mode });
   assert.equal(result.ok, true, result.ok ? '' : result.reason);
   return result as Extract<typeof result, { ok: true }>;
 };
@@ -47,9 +49,9 @@ test('a dragged rectangle: the two corner cells in any order make the same recta
   assert.deepEqual(officeCellRect(-3, 4, -3, 4), { x: -3, z: 4, w: 1, d: 1 });
 });
 
-test('laying floor on bare ground makes a new room, and a wall stands by itself where the two rooms meet', () => {
+test('laying floor as a new room: a wall stands by itself where the two rooms meet', () => {
   const start = deco([room('room-1', [[0, 0, 4, 3]])]);
-  const made = painted(start, rect(0, 3, 4, 3), -1);
+  const made = painted(start, rect(0, 3, 4, 3), -1, 'new');
   assert.deepEqual([made.created, made.room, made.cells, made.lostItems], [true, 1, 12, 0]);
   const rooms = made.deco.layout.rooms;
   assert.equal(rooms[0], start.layout.rooms[0], 'the room that did not change is the same object');
@@ -78,12 +80,16 @@ test('dragging from inside a room widens that room: joined rectangles are one ro
   const rects = wide.deco.layout.rooms[0].rects;
   assert.deepEqual(rects, [{ x: 0, z: 0, w: 4, d: 1 }, { x: 0, z: 1, w: 7, d: 2 }, { x: 2, z: 3, w: 5, d: 2 }]);
   // dragging from inside one room over another never takes the other room's floor
-  const two = painted(start, rect(4, 0, 3, 3), -1).deco;
+  const two = painted(start, rect(4, 0, 3, 3), -1, 'new').deco;
   const over = painted(two, rect(2, 0, 7, 3), 0);
   assert.equal(over.cells, 2 * 3, 'only the bare cells east of room 2');
   const after = gridOf(over.deco);
   assert.equal(officeRoomAt(after, 5, 1), 1);
-  assert.equal(officeRoomAt(after, 8, 1), 0);
+  // the bare cells lie beyond room 2 and touch only room 2: they join it, with no wall (they used to become a piece of room 1
+  // that nobody in room 1 could walk to, walled off from the room they touch)
+  assert.equal(officeRoomAt(after, 8, 1), 1);
+  assert.deepEqual([over.room, over.joined, over.walled], [1, [1], []]);
+  assert.equal(officeHits(after, 7, 1.5), false, 'no wall between room 2 and the floor laid against it');
 });
 
 test('the office grows west and north too (cells go negative), up to 64 cells each way', () => {
@@ -128,7 +134,7 @@ test('laying floor is refused whole when there is nothing to lay, too many rooms
 });
 
 test('a door goes on the wall between two rooms, a whole cell at a time, and it is the way through', () => {
-  const stacked = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(0, 3, 4, 3), -1).deco;
+  const stacked = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(0, 3, 4, 3), -1, 'new').deco;
   const closed = gridOf(stacked);
   // no door: the other room cannot be reached — by a path, or by a click that asks for one
   assert.equal(findOfficePath(closed, 1.5, 1.5, 1, 4), null);
@@ -161,12 +167,12 @@ test('a door goes on the wall between two rooms, a whole cell at a time, and it 
   // half a cell off: it is not a place for a door (it would open nothing)
   assert.equal(officeWallItemRun(closed, item('door', 'N', 3, 1.5, 2.5)), null);
   // rooms side by side: the door goes on the west side of the eastern room
-  const beside = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(4, 0, 3, 3), -1).deco;
+  const beside = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(4, 0, 3, 3), -1, 'new').deco;
   assert.deepEqual(officeWallSnap(gridOf(beside), 'door', 1, { x: 4.2, z: 1.6 }), { side: 'W', line: 4, from: 1, to: 2 });
 });
 
 test('windows and terrace doors go on outer walls only; boards only on a north wall; nothing overlaps on one wall', () => {
-  const stacked = painted(deco([room('room-1', [[0, 0, 6, 3]])]), rect(0, 3, 6, 3), -1).deco;
+  const stacked = painted(deco([room('room-1', [[0, 0, 6, 3]])]), rect(0, 3, 6, 3), -1, 'new').deco;
   const grid = gridOf(stacked);
   // outer walls on all four sides take a window; the wall between the rooms does not
   assert.deepEqual(officeWallSnap(grid, 'window', 2, { x: 3.2, z: 0.3 }), { side: 'N', line: 0, from: 2, to: 4 });
@@ -196,7 +202,7 @@ test('windows and terrace doors go on outer walls only; boards only on a north w
 });
 
 test('pointing at a wall: its face counts for a wall that faces the camera, and the nearer wall wins', () => {
-  const stacked = painted(deco([room('room-1', [[0, 0, 6, 3]])]), rect(0, 3, 6, 3), -1).deco;
+  const stacked = painted(deco([room('room-1', [[0, 0, 6, 3]])]), rect(0, 3, 6, 3), -1, 'new').deco;
   const grid = gridOf(stacked);
   // a ray from the south, looking down at 50 degrees, that meets the wall between the rooms 1.5 up its face
   const tilt = 50 * Math.PI / 180, dy = -Math.sin(tilt), dz = -Math.cos(tilt);
@@ -288,14 +294,14 @@ test('floor is not lifted from under a person, not where there is none, and neve
   assert.equal(officeHits(gridOf(hole.deco), 3, 1.5), true);
 });
 
-test('laying floor against an outer wall turns it into a wall between rooms: the window there comes off, the board stays', () => {
+test('laying a new room against an outer wall turns it into a wall between rooms: the window there comes off, the board stays', () => {
   const start: OfficeDeco = { layout: { ...DEFAULT_OFFICE_LAYOUT, props: [] }, mySeat: null };
   // a room north of the first room, over the whole width
-  const north = painted(start, rect(0, -4, 16, 4), -1);
+  const north = painted(start, rect(0, -4, 16, 4), -1, 'new');
   assert.equal(north.lostItems, 2, 'the terrace door and the window');
   assert.deepEqual(north.deco.layout.wallItems.map((thing) => thing.id), ['whiteboard-1', 'notice-1', 'calendar-1']);
   // only half the width: the terrace door (x 2.6–4) is on the part that is now between rooms, the window (14.8–15.8) is not
-  const half = painted(start, rect(0, -4, 8, 4), -1);
+  const half = painted(start, rect(0, -4, 8, 4), -1, 'new');
   assert.deepEqual(half.deco.layout.wallItems.map((thing) => thing.id), ['notice-1', 'calendar-1', 'window-1'], 'the whiteboard (5–10) spans the place where the wall changes, so it comes off too');
   assert.equal(half.lostItems, 2);
 });
@@ -313,7 +319,7 @@ test('a file saved before room editing (PR 1-2) is read as it is, and keeps its 
   assert.equal(read.layout, saved.layout, 'nothing to repair');
   assert.equal(read.mySeat, 'p-17');
   // and it can be edited straight away: a second room and a door, saved in the same shape
-  const grown = painted(read, rect(16, 2, 5, 5), -1).deco;
+  const grown = painted(read, rect(16, 2, 5, 5), -1, 'new').deco;
   const door = officeWallSnap(gridOf(grown), 'door', 1, { x: 16.2, z: 4.5 })!;
   const done = officeWallItemAdd(grown, 'door', door).deco;
   const again = parseOfficeSavedLayout(JSON.parse(JSON.stringify({ version: 1, layout: done.layout, mySeat: done.mySeat })));

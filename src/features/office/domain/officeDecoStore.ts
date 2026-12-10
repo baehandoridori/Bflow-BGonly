@@ -4,7 +4,9 @@
  *
  * 도구가 넷이다(edit.tool).
  *  - prop: 가구 놓기·고르기·끌기(기본).
- *  - floor: 네모를 끌어 바닥 깔기. 방 안에서 시작하면 그 방이 넓어지고 빈 곳에서 시작하면 새 방. 방을 한 번 누르면 그 방을 고른다.
+ *  - floor: 네모를 끌어 바닥 깔기. 기본은 '이어 붙이기'(edit.floorMode 'join') — 깔린 바닥에 닿으면 그 방이 넓어지고 벽이 생기지
+ *    않는다. '새 방으로'('new')를 고르면 닿아 있어도 벽으로 나뉜 새 방이 된다. 방을 한 번 누르면 그 방을 고르고, 깔린 바닥 옆의
+ *    빈칸 하나를 누르면 그 칸만 이어 붙는다. 이미 나뉜 방은 mergeRoom 으로 합친다(되돌리기 한 단계).
  *  - erase: 네모를 끌어 바닥 걷어 내기.
  *  - wall: 벽에 붙이는 것(문·창문·테라스 문·보드) 붙이기·고르기·끌어 옮기기.
  * 규칙은 officeDeco.ts(가구)와 officeRooms.ts(바닥·벽붙이)에 있고, 여기서는 그 결과를 되돌리기에 남기고 알린다.
@@ -29,11 +31,11 @@ import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
-  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeWallItemAdd, officeWallItemFits,
+  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeRoomsMerge, officeWallItemAdd, officeWallItemFits,
   officeWallItemMove, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize, officeWhiteboardSizeOf,
-  OFFICE_WHITEBOARD_SIZES,
+  OFFICE_FLOOR_REFUSAL, OFFICE_WHITEBOARD_SIZES,
 } from './officeRooms.ts';
-import type { OfficeAim, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
+import type { OfficeAim, OfficeFloorMode, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
 
 export type OfficeEditTool = 'prop' | 'floor' | 'erase' | 'wall';
 
@@ -56,8 +58,10 @@ export interface OfficeEditState {
   wallId: string | null;
   /** 새로 붙일 화이트보드의 크기. */
   wallSize: OfficeWhiteboardSize;
-  /** 색을 바꿀 방(목록의 순서). 바닥 도구로 방을 누르면 바뀐다. */
+  /** 고른 방(목록의 순서): 색을 바꾸고, 옆방을 합쳐 넣을 방. 바닥 도구로 방을 누르면 바뀐다. */
   roomIndex: number;
+  /** 바닥을 까는 방식. join(기본): 닿은 방에 이어 붙인다. new: 닿아 있어도 새 방으로 깐다. 꾸미기를 켤 때마다 join 으로 돌아온다. */
+  floorMode: OfficeFloorMode;
   /** 한 줄 안내(무엇이 됐는지, 왜 안 됐는지). */
   message: string;
 }
@@ -104,11 +108,19 @@ interface Drag { id: string; offsetX: number; offsetZ: number; fromX: number; fr
 interface Area { ax: number; az: number; bx: number; bz: number; fromRoom: number; erase: boolean; ok: boolean }
 interface WallDrag { id: string; spot: OfficeWallSpot; ok: boolean }
 
-const IDLE_EDIT: OfficeEditState = { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, message: '' };
+const IDLE_EDIT: OfficeEditState = {
+  on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, floorMode: 'join', message: '',
+};
+
+/** 바닥 도구의 한 줄 안내(까는 방식마다). */
+export const OFFICE_FLOOR_MODE_HINTS: Readonly<Record<OfficeFloorMode, string>> = {
+  join: '네모를 끌어 바닥을 깝니다. 깔린 바닥에 닿으면 벽 없이 그 방에 이어 붙어요.',
+  new: '네모를 끌면 벽으로 나뉜 새 방이 됩니다. 깔린 바닥에 닿아 있어도요.',
+};
 
 export const OFFICE_TOOL_HINTS: Readonly<Record<OfficeEditTool, string>> = {
   prop: '가구를 고르고 바닥을 누르면 놓입니다.',
-  floor: '빈 곳에서 끌면 새 방이 되고, 방 안에서부터 끌면 그 방이 넓어집니다.',
+  floor: OFFICE_FLOOR_MODE_HINTS.join,
   erase: '끌어서 잡은 네모 안의 바닥을 걷어 냅니다. 그 위의 가구도 함께 지워집니다.',
   wall: '붙일 것을 고르고 벽을 누르세요. 붙인 것은 끌어서 옮깁니다.',
 };
@@ -122,7 +134,12 @@ const WALL_NEEDS: Readonly<Record<OfficeWallItemKind, string>> = {
   calendar: '보드는 방의 북쪽 벽(화면 위쪽 벽)에 걸어요.',
 };
 
-const FLOOR_NEEDS_DRAG = '빈 곳에서는 끌어서 네모를 잡아 주세요. 한 칸만 넓히려면 방 안에서부터 끌면 됩니다.';
+const FLOOR_NEEDS_DRAG = '빈 곳에서는 끌어서 네모를 잡아 주세요. 깔린 바닥 바로 옆의 빈칸은 한 번 눌러도 이어 붙어요.';
+const FLOOR_NEW_NEEDS_DRAG = '새 방은 끌어서 네모를 잡아 주세요.';
+
+function roomName(deco: OfficeDeco, index: number): string {
+  return deco.layout.rooms[index]?.name || `방 ${index + 1}`;
+}
 
 function placeName(place: string): string {
   return place === OFFICE_SEAT_SET ? '자리 세트' : officeFurniture(place)?.name ?? '';
@@ -261,7 +278,32 @@ export class OfficeDecoStore {
     if (!edit.on || tool === edit.tool) return;
     this.endLiveColor();
     this.dropGestures(); this.shape = null;
-    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, message: OFFICE_TOOL_HINTS[tool] });
+    const message = tool === 'floor' ? OFFICE_FLOOR_MODE_HINTS[edit.floorMode] : OFFICE_TOOL_HINTS[tool];
+    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, message });
+  }
+
+  /** 바닥을 까는 방식을 고른다: 이어 붙이기(join) 또는 새 방으로(new). */
+  setFloorMode(mode: OfficeFloorMode): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || (mode !== 'join' && mode !== 'new') || mode === edit.floorMode) return;
+    this.area = null;
+    this.put(deco, { ...edit, floorMode: mode, message: OFFICE_FLOOR_MODE_HINTS[mode] });
+  }
+
+  /**
+   * 고른 방(edit.roomIndex)에 옆방(other)을 합쳐 넣는다: 사이 벽이 없어지고 고른 방의 이름과 색을 따른다. 되돌리기 한 단계.
+   * 그 벽에 붙어 있던 문·보드는 함께 떼어진다(되돌리면 돌아온다). 맞닿아 있지 않으면 까닭만 알린다.
+   */
+  mergeRoom(other: number): void {
+    const { edit, deco } = this.state;
+    if (!edit.on) return;
+    this.endLiveColor();
+    this.dropGestures();
+    const keepName = roomName(deco, edit.roomIndex), otherName = roomName(deco, other);
+    const result = officeRoomsMerge(deco, edit.roomIndex, other);
+    if (!result.ok) { this.say(result.reason); return; }
+    const lost = result.lostItems ? ` 사이 벽에 붙어 있던 것 ${result.lostItems}개는 함께 뗐어요.` : '';
+    this.commit(result.deco, { roomIndex: result.room, selectedId: null, wallId: null, message: `합쳤어요: ${otherName} → ${keepName}. 사이 벽이 없어졌습니다.${lost} 되돌리기로 취소할 수 있어요.` });
   }
 
   /** 놓을 것을 고른다. 같은 것을 다시 고르거나 '' 를 주면 그만둔다. */
@@ -578,18 +620,29 @@ export class OfficeDecoStore {
       this.commit(result.deco, { selectedId: null, wallId: null, message: `바닥 ${result.cells}칸을 걷어 냈어요${also ? `(${also}도 함께)` : ''}. 되돌리기로 취소할 수 있어요.` });
       return;
     }
-    // 끌지 않고 눌렀다 뗐다: 방 안이면 그 방을 고른다(색을 바꿀 방). 빈 곳이면 아무것도 깔지 않는다(잘못 누른 한 칸짜리 방을 막는다).
-    if (rect.w === 1 && rect.d === 1) {
-      if (area.fromRoom < 0) { this.say(FLOOR_NEEDS_DRAG); return; }
-      const name = deco.layout.rooms[area.fromRoom]?.name || `방 ${area.fromRoom + 1}`;
-      this.put(deco, { ...edit, roomIndex: area.fromRoom, message: `골랐어요: ${name}. 여기서부터 끌면 이 방이 넓어집니다.` });
+    const single = rect.w === 1 && rect.d === 1;
+    // 끌지 않고 눌렀다 뗐다: 방 안이면 그 방을 고른다(색을 바꾸고 옆방을 합쳐 넣을 방).
+    if (single && area.fromRoom >= 0) {
+      this.put(deco, { ...edit, roomIndex: area.fromRoom, message: `골랐어요: ${roomName(deco, area.fromRoom)}. 아래 ‘방’에서 색을 바꾸거나 옆방과 합칩니다.` });
       return;
     }
-    const result = officeFloorPaint(deco, rect, area.fromRoom);
+    const result = officeFloorPaint(deco, rect, area.fromRoom, { mode: edit.floorMode, start: { x: area.ax, z: area.az } });
+    // 빈 곳을 한 번 누른 것: 깔린 바닥 옆의 빈칸이면 그 칸만 이어 붙이고, 아니면 깔지 않는다(잘못 누른 한 칸짜리 방을 막는다).
+    if (single && !(result.ok && !result.created)) {
+      // 바닥 옆의 빈칸이 맞는데 방 모양의 한도에 걸려 못 붙였으면 그 까닭을 알린다('한 번 눌러도 붙는다'는 안내는 이때 틀린 말이다).
+      const complex = !result.ok && result.reason === OFFICE_FLOOR_REFUSAL.complex;
+      this.say(complex ? OFFICE_FLOOR_REFUSAL.complex : edit.floorMode === 'new' ? FLOOR_NEW_NEEDS_DRAG : FLOOR_NEEDS_DRAG);
+      return;
+    }
     if (!result.ok) { this.say(result.reason); return; }
-    const name = result.deco.layout.rooms[result.room].name || `방 ${result.room + 1}`;
+    // 옆방을 건너가 깐 덩어리는 그 옆방에 붙는다: 바닥을 받은 방을 모두 적는다(거의 늘 하나).
+    const name = result.joined.map((room) => roomName(result.deco, room)).join(' · ');
     const lost = result.lostItems ? ` 벽이 바뀐 자리에 붙어 있던 것 ${result.lostItems}개는 뗐어요.` : '';
-    this.commit(result.deco, { roomIndex: result.room, message: `${result.created ? '새 방을 만들었어요' : '넓혔어요'}: ${name}(${result.cells}칸).${lost}` });
+    // 이어 붙였는데 다른 방과도 맞닿았다: 그쪽과는 벽이 선다는 것과, 없애는 길을 알린다(일부러 새 방으로 깔았을 때는 알리지 않는다).
+    const walled = edit.floorMode === 'join' && result.walled.length
+      ? ` ${result.walled.map((room) => roomName(result.deco, room)).join(', ')} 쪽과는 벽으로 나뉘어 있어요 — 아래 ‘방’에서 합칠 수 있습니다.` : '';
+    const what = result.created ? '새 방을 만들었어요' : area.fromRoom >= 0 ? '넓혔어요' : '이어 붙였어요';
+    this.commit(result.deco, { roomIndex: result.room, message: `${what}: ${name}(${result.cells}칸).${lost}${walled}` });
   }
 
   private wallUp(wallDrag: WallDrag): void {
@@ -629,7 +682,7 @@ export class OfficeDecoStore {
     if (!area) return;
     const deco = this.state.deco, rect = officeCellRect(area.ax, area.az, area.bx, area.bz);
     if (area.erase) area.ok = officeFloorErase(deco, rect, this.standers()).ok;
-    else area.ok = (rect.w === 1 && rect.d === 1) || officeFloorPaint(deco, rect, area.fromRoom).ok;
+    else area.ok = (rect.w === 1 && rect.d === 1) || officeFloorPaint(deco, rect, area.fromRoom, { mode: this.state.edit.floorMode, start: { x: area.ax, z: area.az } }).ok;
   }
 
   /** 화면에 보이는 '놓일 자리'가 달라졌는지 가리는 이름표. */
