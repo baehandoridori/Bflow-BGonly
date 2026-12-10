@@ -27,9 +27,9 @@
 /* ── 꾸미기 ── 단추와 패널. 색 견본 단추의 바탕색만 가구·방의 색 그대로이고(인라인), 나머지는 토큰이다. */
 .office-actions { position:absolute; top:12px; right:12px; display:flex; gap:8px; }
 .office-actions:empty { display:none; }
-.office-deco-toggle, .office-char-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+.office-deco-toggle, .office-char-toggle, .office-view-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
-.office-deco-toggle[aria-pressed="true"], .office-char-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-deco-toggle[aria-pressed="true"], .office-char-toggle[aria-pressed="true"], .office-view-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
 
 .office-deco { flex:0 0 300px; width:300px; box-sizing:border-box; overflow-y:auto; display:flex; flex-direction:column; gap:16px; padding:14px 12px;
   border-left:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.5; }
@@ -67,7 +67,7 @@
 .office-deco-keys dt { color:rgb(var(--color-text-secondary)); }
 .office-deco-keys dd { margin:0; }
 .office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
-.office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
+.office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-view-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
 .office-px-board:focus-visible, .office-px-sv:focus-visible, .office-px-hue:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 
 /* ── 도트 편집기 ── 내 캐릭터 패널과 꾸미기의 '직접 그린 그림'이 같이 쓴다. 조절판은 토큰만, 색 견본·색 판·색상 띠의 바탕만 그 색 그대로다(인라인). */
@@ -306,6 +306,24 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 .office-notes-color input:focus-visible + span { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 .office-notes-sr { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; border:0; }
 .office-notes-problem { min-height:1.5em; color:rgb(var(--color-length-down)); }
+
+/* ── 시점 ── 오른쪽 위의 '시점' 단추로 여는 패널. 틀과 단추는 꾸미기 패널의 것을 그대로 쓰고, 여기에는 줄 맞춤만 더한다. 색은 토큰만.
+   미리 정한 시점은 한 줄에 하나: 이름은 왼쪽, 값은 오른쪽(숫자의 폭을 고르게). 막대는 패널의 폭을 다 쓴다. */
+.office-view-presets { display:flex; flex-direction:column; gap:4px; }
+.office-view-preset { flex-direction:row; align-items:baseline; justify-content:space-between; gap:8px; width:100%; }
+.office-view-preset span { flex:none; font-variant-numeric:tabular-nums; }
+.office-view-dial + .office-view-dial { margin-top:14px; }
+.office-view-dial-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.office-view-dial-head output { color:rgb(var(--color-text-secondary)); font-variant-numeric:tabular-nums; }
+/* 막대: 앱의 다른 막대와 같은 모습(가는 줄, 동그란 손잡이 — 손잡이의 모양과 색은 index.css 의 것). 누를 수 있는 높이는 20px 로 넉넉히 두고,
+   보이는 줄만 가늘게 그린다. index.css 의 input[type="range"] 가 바탕을 칠하므로 선택자를 한 단 더 붙여 이긴다. */
+.office-view-dial .office-view-range { display:block; width:100%; height:20px; margin:4px 0; background:transparent; cursor:pointer; }
+.office-view-dial .office-view-range:focus-visible { outline-offset:0; }
+.office-view-dial .office-view-range::-webkit-slider-runnable-track { height:6px; border-radius:3px; background:rgb(var(--color-bg-border)); }
+.office-view-dial .office-view-range::-webkit-slider-thumb { width:12px; height:12px; margin-top:-3px; }
+.office-view-dial .office-deco-help { margin-top:0; }
+.office-view-foot { margin-top:14px; }
+.office-view-panel .office-view-note { margin:0; }
 
 /* ── 방구와 환기 ── 공기 표시는 위쪽 가운데(왼쪽 위는 '임시 그림', 오른쪽 위는 단추). 색은 토큰만: 단계가 오를수록 주의색 → 위험색.
    단계는 글자(상쾌함 → 꿉꿉함 → 독함 → 숨 못 쉼)가 알리고, 막대와 테두리의 색은 거든다. */
