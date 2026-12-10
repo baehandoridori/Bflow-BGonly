@@ -12,7 +12,7 @@ import type { OfficeSnapshotInfo } from '../src/shared/officeBoards';
 // 폴더는 부를 때마다 다시 묻는다 — 공유 드라이브가 늦게 붙어도 그때부터 그쪽을 쓴다(기존 화이트보드와 같다).
 // 이름은 src/shared/officeBoards.ts 의 규칙으로만 만든다. 화면이 보낸 글자를 경로에 그대로 넣지 않는다.
 
-export type OfficeBoardFs = Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'mkdir' | 'readdir'>;
+export type OfficeBoardFs = Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'mkdir' | 'readdir' | 'unlink'>;
 
 export type OfficeBoardFiles = {
   /** 그 번호의 보드에 저장해 둔 것. 파일이 없으면 null. 읽을 수 없거나 깨진 파일이면 던진다(빈 보드로 덮어쓰지 않게). */
@@ -30,6 +30,7 @@ const SNAPSHOT_REFUSAL = '보관함에 없는 그림이에요.';
 
 export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoardFs = fs, now: () => Date = () => new Date()): OfficeBoardFiles {
   let tail: Promise<unknown> = Promise.resolve();
+  let serial = 0;
   /** 쓰기는 한 줄로 세운다(같은 파일을 두 번 잇달아 저장해도 뒤의 것이 남는다). 하나가 실패해도 다음 것은 이어진다. */
   function inLine<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work, work);
@@ -58,9 +59,18 @@ export function createOfficeBoardFiles(getFolder: () => string, files: OfficeBoa
       if (problem) throw new Error(problem);
       await files.mkdir(path.dirname(file), { recursive: true });
       // 기존 화이트보드와 같은 방식: 임시 이름으로 쓴 뒤 제 이름으로 바꾼다(반쯤 쓴 파일이 남지 않는다).
-      const temp = `${file}.tmp`;
-      await files.writeFile(temp, JSON.stringify(data, null, 2), 'utf8');
-      await files.rename(temp, file);
+      // 임시 이름은 쓸 때마다 다르게 짓는다 — 1번 보드는 기존 화이트보드의 저장(whiteboard-public.json.tmp)과 같은 파일을 쓰고,
+      // 다른 PC 도 같은 공유 폴더에 쓴다. 이름이 같으면 서로의 임시 파일을 덮거나 옮겨 버려 깨진 파일이 남을 수 있다.
+      serial += 1;
+      const temp = `${file}.office-${process.pid}-${now().getTime().toString(36)}-${serial}.tmp`;
+      try {
+        await files.writeFile(temp, JSON.stringify(data, null, 2), { encoding: 'utf8', flag: 'wx' });
+        await files.rename(temp, file);
+      } catch (error) {
+        // 쓰다 만 임시 파일은 치운다(없으면 그만).
+        await files.unlink(temp).catch(() => undefined);
+        throw error;
+      }
     }),
     saveSnapshot: (board, png) => inLine(async () => {
       if (!isOfficeBoardNumber(board)) throw new Error(BOARD_REFUSAL);

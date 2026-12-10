@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeWallItem } from '../src/shared/officeLayout.ts';
-import { officeBuildMonth, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from '../src/features/office/domain/officeCalendar.ts';
+import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from '../src/features/office/domain/officeCalendar.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
 import {
@@ -237,4 +237,20 @@ test('a text field keeps F for itself; a panel as a whole does not', () => {
   for (const type of ['text', 'search', 'number', 'password', '']) assert.equal(isOfficeTextEntry(inside('INPUT', { type })), true, type);
   assert.equal(isOfficeTextEntry(null), false);
   assert.equal(isOfficeTextEntry(undefined), false);
+});
+
+test('the wall calendar asks the server once, only in a run that has no events yet', () => {
+  const fresh = { listLoaded: false, cached: 0, primed: false, tried: false };
+  assert.equal(officeCalendarNeedsLoad(fresh), true, 'nobody opened the calendar or its widget in this run');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, listLoaded: true }), true, 'the list was read but no event is held');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, cached: 4 }), true, 'events without the calendar list cannot be told apart');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, listLoaded: true, cached: 4 }), false, 'already held: the app keeps it current');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, primed: true }), false, 'the office already got them in this run');
+  assert.equal(officeCalendarNeedsLoad({ ...fresh, tried: true }), false, 'one try per visit — a failure is not repeated');
+  // the screen: one guarded call, no timer, and the calendar is rebuilt by whichever effect is current when the answer comes
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  assert.equal(view.match(/loadBflowEvents\(/g)?.length, 1);
+  assert.match(view, /if \(!alive \|\| !officeCalendarNeedsLoad\(state\)\) return undefined;\r?\n\s*calendarTried\.current = userId;/);
+  assert.match(view, /return loadBflowEvents\(\{ broadcast: false \}\)\.then\(\(ok\) => \{ if \(ok\) \{ calendarPrimedFor = userId; refreshMonth\.current\(\); \} \}\);/);
+  assert.doesNotMatch(view, /setInterval/);
 });

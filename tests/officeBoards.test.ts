@@ -262,6 +262,33 @@ test('main keeps one file per board in the shared whiteboard folder, and the arc
   }
 });
 
+test('a save never touches another writer\'s temporary file, and a failed save leaves none of its own', async () => {
+  const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
+  const fsp = await import('node:fs/promises');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-board-t-'));
+  try {
+    // the existing whiteboard saves board 1 through 'whiteboard-public.json.tmp' — as if it were in the middle of a save
+    writeFileSync(join(folder, 'whiteboard-public.json.tmp'), 'half written by the other save');
+    const temps: string[] = [];
+    const spy = { ...fsp, writeFile: ((file: string, ...rest: unknown[]) => { temps.push(String(file)); return (fsp.writeFile as (...args: unknown[]) => Promise<void>)(file, ...rest); }) as typeof fsp.writeFile };
+    const files = createOfficeBoardFiles(() => folder, spy);
+    await files.write(1, board([{ id: 'a', points: [] }]));
+    await files.write(1, board([{ id: 'b', points: [] }]));
+    assert.equal(readFileSync(join(folder, 'whiteboard-public.json.tmp'), 'utf8'), 'half written by the other save');
+    assert.deepEqual(readdirSync(folder).sort(), ['whiteboard-public.json', 'whiteboard-public.json.tmp']);
+    assert.equal(temps.length, 2);
+    assert.notEqual(temps[0], temps[1], 'a new temporary name for every save');
+    for (const temp of temps) assert.match(temp, /whiteboard-public\.json\.office-\d+-[0-9a-z]+-\d+\.tmp$/);
+    // the rename fails (the file is held by another program): the save is refused and its temporary file is removed
+    const stuck = createOfficeBoardFiles(() => folder, { ...fsp, rename: async () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } });
+    await assert.rejects(() => stuck.write(2, board()), /busy/);
+    assert.deepEqual(readdirSync(folder).sort(), ['whiteboard-public.json', 'whiteboard-public.json.tmp']);
+    assert.deepEqual((await files.read(1) as ReturnType<typeof board>).strokes, [{ id: 'b', points: [] }], 'the board saved before is untouched');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('the folder is asked for each time, so a shared drive that connects later is used from then on', async () => {
   const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
   const one = mkdtempSync(join(tmpdir(), 'bflow-office-board-a-')), two = mkdtempSync(join(tmpdir(), 'bflow-office-board-b-'));

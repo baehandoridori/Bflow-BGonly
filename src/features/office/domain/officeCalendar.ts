@@ -99,6 +99,18 @@ export interface OfficeCalendarSource {
 }
 
 /**
+ * 사무실에 들어왔을 때 팀 일정을 서버에서 한 번 받아야 하는지. 벽 달력은 앱이 받아 둔 일정에서 고르는데, 캘린더 화면이나 달력 위젯을
+ * 아직 연 적이 없는 실행에서는 받아 둔 것이 없다(그대로 두면 일정이 있는데도 '없음'으로 보인다). 그때만 받는다:
+ *  - 이 실행에서 사무실이 이미 받았으면(primed) 받지 않는다 — 그 뒤로는 앱의 실시간 갱신이 받아 둔 것을 맞춰 준다.
+ *  - 이번에 사무실에 들어와 이미 한 번 시도했으면(tried) 받지 않는다 — 실패해도 되풀이하지 않는다. 다음에 들어올 때 다시 본다.
+ *  - 캘린더 목록을 읽었고 받아 둔 일정이 하나라도 있으면 이미 받은 것이다.
+ */
+export function officeCalendarNeedsLoad(state: { listLoaded: boolean; cached: number; primed: boolean; tried: boolean }): boolean {
+  if (state.primed || state.tried) return false;
+  return !state.listLoaded || state.cached <= 0;
+}
+
+/**
  * 벽 달력에 올릴 일정만 고른다: 팀이 같이 보는 B flow 캘린더(공개 범위가 '팀' 또는 '구성원')의 일정.
  * 개인 캘린더, 개인 구글 일정, 휴가, 외부 구독은 올리지 않는다. 캘린더 목록을 아직 못 읽었으면(빈 목록) 아무것도 올리지 않는다.
  */

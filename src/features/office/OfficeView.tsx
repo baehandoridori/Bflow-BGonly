@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
-import { getEvents } from '@/services/calendarService';
+import { getEvents, loadBflowEvents } from '@/services/calendarService';
 import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
 import { useAppStore } from '@/stores/useAppStore';
@@ -23,7 +23,7 @@ import { useCalendarStore } from '@/stores/useCalendarStore';
 import type { WhiteboardData } from '@/types/whiteboard';
 import { OfficeArtStore } from './domain/officeArtStore';
 import type { OfficeArtLibrary } from './domain/officeArtStore';
-import { officeBuildMonth, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
+import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
@@ -51,6 +51,8 @@ const WHITEBOARD_BG = '#1A1D27';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
+/** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
+let calendarPrimedFor: string | null = null;
 
 export default function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -185,9 +187,13 @@ export default function OfficeView() {
     setWhiteboards((before) => new Map(before).set(number, data));
   }, []);
 
-  // ── 벽 달력: 팀이 같이 보는 캘린더의 이번 달(읽기 전용). 앱이 이미 받아 둔 일정에서 고른다(서버를 따로 부르지 않는다). ──
+  // ── 벽 달력: 팀이 같이 보는 캘린더의 이번 달(읽기 전용). 앱이 이미 받아 둔 일정에서 고른다. 받아 둔 것이 없는 실행(캘린더 화면이나
+  //    달력 위젯을 아직 연 적이 없다)에서만 들어올 때 한 번 받는다 — 들어올 때마다, 또는 일정 간격으로 받지 않는다. ──
   const calendars = useCalendarStore((state) => state.calendars);
   const [month, setMonth] = useState<OfficeMonth | null>(null);
+  const refreshMonth = useRef<() => void>(() => undefined);
+  /** 이번에 사무실에 들어와 일정 받기를 시도한 계정(실패해도 되풀이하지 않는다). */
+  const calendarTried = useRef<string | null>(null);
   useEffect(() => {
     let alive = true;
     const refresh = () => {
@@ -200,11 +206,21 @@ export default function OfficeView() {
         setMonth((before) => (before && JSON.stringify(before) === JSON.stringify(next) ? before : next));
       }, () => undefined);
     };
+    refreshMonth.current = refresh;
     refresh();
+    if (userId) {
+      void getEvents().then((cached) => {
+        const state = { listLoaded: useCalendarStore.getState().loaded, cached: cached.length, primed: calendarPrimedFor === userId, tried: calendarTried.current === userId };
+        if (!alive || !officeCalendarNeedsLoad(state)) return undefined;
+        calendarTried.current = userId;
+        // 받는 동안 캘린더 목록이 바뀌어 이 effect 가 다시 돌 수 있다 — 다 받은 뒤에는 그때의 refresh 로 달력을 다시 짓는다.
+        return loadBflowEvents({ broadcast: false }).then((ok) => { if (ok) { calendarPrimedFor = userId; refreshMonth.current(); } });
+      }).catch(() => undefined);
+    }
     window.addEventListener('bflow:calendar-changed', refresh);
     window.addEventListener('focus', refresh);
     return () => { alive = false; window.removeEventListener('bflow:calendar-changed', refresh); window.removeEventListener('focus', refresh); };
-  }, [calendars]);
+  }, [calendars, userId]);
 
   const boards = useMemo<OfficeBoardContent>(() => ({ whiteboards, whiteboardBg, month }), [whiteboards, whiteboardBg, month]);
   const boardsRef = useRef(boards);
