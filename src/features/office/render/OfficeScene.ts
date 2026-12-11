@@ -51,6 +51,8 @@ import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeFloorLook, officeFloorLookKey } from '../domain/officeFloorArt.ts';
 import { officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
 import { officeWallItemRun } from '../domain/officeRooms.ts';
+import { officeTurnEye, officeTurnFacing, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn.ts';
+import type { OfficeTurn } from '../domain/officeTurn.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
@@ -191,6 +193,14 @@ export class OfficeScene {
   /** 놓인 가구들이 쓰는 색 · 그림 재질의 이름과, 미리 보기가 쓰는 것. 어느 쪽도 쓰지 않는 것은 치운다(sweepPaints). */
   private readonly propPaints = new Set<string>();
   private readonly ghostPaints = new Set<string>();
+  /**
+   * 보는 방향(오른쪽으로 90도씩 돌린 횟수 — domain/officeTurn.ts). 방(바닥 · 벽 · 벽붙이)은 그 방향에서 '화면에서 본 틀'로 지어
+   * roomWorld · roomSharp 를 통째로 거꾸로 돌려 세계의 제자리에 놓는다: 어느 벽이 낮은 턱이고 어느 벽이 내려가는지, 어느 벽의
+   * 보드가 그려지는지를 정하는 아래의 코드는 늘 '카메라가 남쪽에 있다'로 읽으면 된다. 가구 · 사람 · 가스 · 표시는 세계의 자리 그대로다.
+   */
+  private turn: OfficeTurn = 0;
+  /** 카메라 쪽 바깥벽(낮은 턱)의 구간들 — 화면에서 본 틀의 값. 벽 표시가 턱 높이로 줄어드는 자리다(setWallMark). */
+  private curbs: Array<{ line: number; from: number; to: number }> = [];
   private disposed = false;
 
   constructor(paintBoard: OfficeBoardPainter) {
@@ -238,10 +248,39 @@ export class OfficeScene {
     return thing;
   }
 
-  /** 방(바닥·벽·벽에 붙인 것)을 통째로 다시 짓는다. 앞서 지은 것은 치운다. */
-  setRoom(grid: OfficeGrid, layout: Pick<OfficeLayout, 'wallItems'>): void {
+  /**
+   * 보는 방향을 바꾼다. 방은 그 방향에서 본 틀로 짓는 것이라, 바꾼 뒤에는 방을 다시 지어야 한다(setRoom — 무대가 한다).
+   * 달라졌으면 true.
+   */
+  setTurn(turn: OfficeTurn): boolean {
+    if (turn === this.turn) return false;
+    this.turn = turn;
+    // 화면에서 본 틀에서 지은 것을 세계의 제자리로: y 축으로 90도의 배수. 딱 떨어지는 값(0 · ±1)만 적어 자리가 조금도 흐트러지지 않게 한다.
+    const c = turn === 0 ? 1 : turn === 2 ? -1 : 0, s = turn === 1 ? 1 : turn === 3 ? -1 : 0;
+    for (const group of [this.roomWorld, this.roomSharp]) {
+      group.matrixAutoUpdate = false;
+      group.matrix.set(c, 0, s, 0, 0, 1, 0, 0, 0 - s, 0, c, 0, 0, 0, 0, 1);
+      group.matrixWorldNeedsUpdate = true;
+    }
+    return true;
+  }
+
+  /** 지금 방을 지어 둔 방향. */
+  viewTurn(): OfficeTurn {
+    return this.turn;
+  }
+
+  /**
+   * 방(바닥·벽·벽에 붙인 것)을 통째로 다시 짓는다. 앞서 지은 것은 치운다.
+   * 받는 것은 세계의 칸 지도와 벽붙이다. 짓는 것은 보는 방향만큼 돌려 놓은 것(grid · layout — 화면 위가 -z)이고, 방향 0 이면 받은 그대로다.
+   */
+  setRoom(world: OfficeGrid, placed: Pick<OfficeLayout, 'wallItems'>): void {
     this.clearRoom();
     if (this.disposed) return;
+    const turn = this.turn, seen = officeTurnedRoom(world, placed.wallItems, turn), grid = seen.grid, layout = { wallItems: seen.wallItems };
+    this.curbs = grid.walls.filter((run) => run.side === 'S' && run.other < 0).map((run) => ({ line: run.line, from: run.from, to: run.to }));
+    /** 화면에서 본 틀의 꼭짓점이 세계에서는 어느 칸 자리인지: 바닥 무늬는 세계의 자리에 맞춰 깐다(돌려 봐도 널의 방향이 방을 따라 돈다). */
+    const cell = (x: number, z: number): [number, number] => { const at = officeTurnPointBack(turn, x, z); return [at.x, at.z]; };
     const own = <T extends OfficeDisposable>(thing: T): T => { this.roomOwned.push(thing); return thing; };
     const flat = new Map<string, MeshBasicMaterial>();
     const paint = (hex: string) => {
@@ -264,7 +303,7 @@ export class OfficeScene {
           const base = positions.length / 3;
           positions.push(cx, 0, cz, end, 0, cz, cx, 0, cz + 1, end, 0, cz + 1);
           // 꼭짓점의 칸 자리(x, z). 무늬 그림이 몇 칸을 덮는지는 무늬마다 달라, 그림 좌표는 paintFloor 가 여기서 계산한다.
-          cells.push(cx, cz, end, cz, cx, cz + 1, end, cz + 1);
+          cells.push(...cell(cx, cz), ...cell(end, cz), ...cell(cx, cz + 1), ...cell(end, cz + 1));
           indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
           // 꾸미기 격자: 같은 네모를 바닥 바로 위에. 무늬 한 장이 한 칸이다.
           lines.push(cx, GRID_Y, cz, end, GRID_Y, cz, cx, GRID_Y, cz + 1, end, GRID_Y, cz + 1);
@@ -539,8 +578,10 @@ export class OfficeScene {
     const snap = instant || this.wallsFresh;
     this.wallsFresh = false;
     let moving = false;
+    // 벽은 화면에서 본 틀에 지어져 있다: 나와 카메라의 자리도 그 틀로 옮겨 본다(방향 0 이면 받은 값 그대로).
+    const at = this.turn === 0 ? me : officeTurnPoint(this.turn, me.x, me.z), from = eye ? officeTurnEye(this.turn, eye) : eye;
     for (const wall of this.dropWalls) {
-      const down = this.wallDropOn && (officeWallHides(wall, me, eye) || (this.wallsAllDown && wall.interior));
+      const down = this.wallDropOn && (officeWallHides(wall, at, from) || (this.wallsAllDown && wall.interior));
       const target = down ? 1 : 0;
       if (wall.t === target) continue;
       const step = Math.max(0, dt) / OFFICE_WALL_DROP_SECONDS;
@@ -604,6 +645,7 @@ export class OfficeScene {
     this.gridMesh = null;
     this.groundMesh = null;
     this.dropWalls = [];
+    this.curbs = [];
     for (const thing of this.roomOwned) thing.dispose();
     this.roomOwned = [];
   }
@@ -653,7 +695,8 @@ export class OfficeScene {
    * seated 면 의자에 앉은 모습: 몸을 조금 낮추고 발밑 그림자를 감춘다(앉은 그림은 캐릭터 PR 에서 따로 그린다).
    */
   placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false, lift = 0): void {
-    const frame = officeWalkerFrame(walker) as OfficeFrameKey;
+    // 그림은 화면에서 보이는 쪽으로 고른다: 돌려 본 화면에서 카메라를 등지고 걸으면 등이 보인다.
+    const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
       (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
@@ -733,11 +776,18 @@ export class OfficeScene {
     this.wallMark.visible = !!mark && !this.disposed;
     if (!mark) return;
     const length = mark.to - mark.from, mid = (mark.from + mark.to) / 2, thick = WALL_THICKNESS * 2 + 0.1, alongX = horizontal(mark.side);
-    // 남쪽 턱에 붙은 것은 턱 높이의 표시로 보여 준다.
-    const y0 = mark.side === 'S' ? 0 : mark.y0, y1 = mark.side === 'S' ? OFFICE_CURB_HEIGHT + 0.15 : mark.y1;
+    // 남쪽 턱(카메라 쪽 바깥벽)에 붙은 것은 턱 높이의 표시로 보여 준다. 돌려 본 화면에서는 그 방향의 카메라 쪽 턱이다.
+    const curb = this.turn === 0 ? mark.side === 'S' : this.onCurb(mark);
+    const y0 = curb ? 0 : mark.y0, y1 = curb ? OFFICE_CURB_HEIGHT + 0.15 : mark.y1;
     this.wallMark.scale.set(alongX ? length : thick, y1 - y0, alongX ? thick : length);
     this.wallMark.position.set(alongX ? mid : mark.line, (y0 + y1) / 2, alongX ? mark.line : mid);
     this.wallMarkMaterial.color.copy(officeColor(ok ? HIGHLIGHT_OK : HIGHLIGHT_BAD));
+  }
+
+  /** 이 벽 자리(세계의 값)가 지금 보는 방향에서 카메라 쪽의 낮은 턱 위인지. */
+  private onCurb(mark: OfficeWallMark): boolean {
+    const seen = officeTurnWallItem(this.turn, { side: mark.side, line: mark.line, from: mark.from, to: mark.to });
+    return seen.side === 'S' && this.curbs.some((run) => run.line === seen.line && seen.from >= run.from - 1e-6 && seen.to <= run.to + 1e-6);
   }
 
   /** 꾸미기 격자를 보이거나 감춘다. 방을 다시 지어도 그대로 간다. */
