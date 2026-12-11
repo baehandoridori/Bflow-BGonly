@@ -934,7 +934,7 @@ test('a colour drag belongs to the one thing it began on: picking another room e
   store.setTool('floor');
   assert.equal(saved.length, count + 1);
   assert.deepEqual(saved.at(-1)!.layout.rooms[1].pattern, { kind: 'check', second: '#404040' });
-  assert.deepEqual(store.getState().recentTints, [], 'room colours are not kept among the furniture colours picked by hand');
+  assert.deepEqual(store.getState().recentTints, [], 'a room colour is remembered only when the caller says it was picked by hand (tests/officeNames.test.ts)');
   // a furniture colour is being dragged when news of another thing comes — even news that changes nothing: the piece's colour is
   // saved and the panel hears of the remembered colour at once
   store.setTool('prop');

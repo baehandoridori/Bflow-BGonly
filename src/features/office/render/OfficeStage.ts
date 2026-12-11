@@ -41,7 +41,7 @@ import {
 } from 'three';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_TEXEL } from '@/shared/officeLayout';
-import type { OfficeFacing, OfficeLayout, OfficeWallItem } from '@/shared/officeLayout';
+import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -56,7 +56,7 @@ import {
   officeExpandBounds, officeLowResView, officeViewAngle, officeViewFits, officeViewSame, officeZoomMaxStep, officeZoomView,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
-import { officeNearestFree } from '../domain/officeGrid';
+import { officeNearestFree, officeRoomAt } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
@@ -69,12 +69,15 @@ import {
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
+import { officeSeatLabels } from '../domain/officeNames';
+import type { OfficeSeatLabel } from '../domain/officeNames';
 import type { OfficeAim } from '../domain/officeRooms';
 import { OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
+import { OfficeSeatLabels } from './officeSeatLabels';
 
 /** 보는 쪽으로 한 칸. 소파 · 벤치에서 일어날 때 그 앞에 선다. */
 const OFFICE_FACING_STEP: Readonly<Record<OfficeFacing, { x: number; z: number }>> = { U: { x: 0, z: -1 }, D: { x: 0, z: 1 }, L: { x: -1, z: 0 }, R: { x: 1, z: 0 } };
@@ -115,6 +118,12 @@ export interface OfficeStageOptions {
   onNotice?: (text: string) => void;
   /** 내가 서 있는 방의 공기가 달라졌다(단계, 환기 중인지, 화면이 뿌예지는 정도). */
   onAir?: (air: OfficeAir) => void;
+  /** 내가 서 있는 방이 바뀌었다(방의 순서. 바닥 밖이면 -1). 방을 다시 지은 뒤에도 한 번 알린다 — 제목 아래의 방 이름이 듣는다. */
+  onRoom?: (roomIndex: number) => void;
+  /** 내 이름. 내 자리의 이름표는 따로 적지 않으면 이 이름이다. */
+  userName?: string;
+  /** 걸어 다니는 동안에도 자리 이름표를 보일지(꾸미는 동안에는 늘 보인다). 뒤에 바꿀 때는 setSeatNames. */
+  seatNames?: boolean;
 }
 
 /** 점검용 손잡이(개발 실행에서만 window.__bflowOffice 로 열린다). */
@@ -146,6 +155,8 @@ export interface OfficeDevHandle {
     calls: number; drawMs: number;
     /** 고른 가구의 수, 화면에 그린 고른 표시 네모의 수, 캔버스에 걸린 커서. */
     picked: number; pickMarks: number; cursor: string;
+    /** 내가 서 있는 방(순서, 바닥 밖이면 -1)과, 지금 보이는 자리 이름표의 글자들. */
+    room: number; seatLabels: string[];
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -272,6 +283,15 @@ export class OfficeStage {
   private sayLeft = 0;
   private coughT = 0;
   private shownAir: OfficeAir | null = null;
+  /** 마지막으로 알린 '내가 선 방'. 방을 다시 지으면 null 로 돌려 한 번 더 알린다. */
+  private shownRoom: number | null = null;
+  /** 자리 이름표의 층(도트 세계를 화면에 옮긴 뒤에 그 위에 그린다)과, 걸어 다니는 동안에도 보일지. */
+  private seatLabels: OfficeSeatLabels | null = null;
+  private seatNamesOn: boolean;
+  /** 이름표를 고른 때의 가구 목록 · 내 자리와, 그때 고른 이름표들. */
+  private labelProps: readonly OfficeProp[] | null = null;
+  private labelSeat: string | null = null;
+  private labelList: readonly OfficeSeatLabel[] = [];
   /** 가스에 마지막으로 시간을 넘긴 때(performance.now). 반복이 쉬던 시간을 다음 장에서 채우는 데 쓴다. */
   private gasClock = 0;
   /** 다음 장은 꼭 그린다(무언가 바뀌었다). 가스만 남아 있을 때는 계산이 돈 장에만 그리므로 따로 적어 둔다. */
@@ -287,6 +307,7 @@ export class OfficeStage {
   /** WebGL 을 켤 수 없으면 던진다. 그때는 아무것도 남기지 않는다. */
   constructor(host: HTMLElement, options: OfficeStageOptions) {
     this.host = host; this.options = options; this.reduce = options.reduceMotion; this.deco = options.deco; this.art = options.art;
+    this.seatNamesOn = options.seatNames === true;
     const angle = options.viewAngle ?? OFFICE_VIEW_DEFAULT;
     this.angleGoal = officeViewAngle(angle.tilt, angle.fov);
     this.angle = { ...this.angleGoal };
@@ -355,6 +376,7 @@ export class OfficeStage {
       this.faces.set(id, face);
       return face.texture;
     });
+    this.seatLabels = new OfficeSeatLabels();
     this.walker = createOfficeWalker(this.deco.getState().deco.layout.spawn);
     this.movers = [this.walker];
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
@@ -408,6 +430,7 @@ export class OfficeStage {
           floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
           calls: this.drawCalls, drawMs: this.drawMs,
           picked: this.deco.getState().picked.length, pickMarks: this.scene?.pickMarks() ?? 0, cursor: this.canvas.style.cursor,
+          room: this.shownRoom ?? -1, seatLabels: this.seatLabels?.texts() ?? [],
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -449,6 +472,34 @@ export class OfficeStage {
     this.angleGoal = next;
     if (instant) this.snapAngle = true;
     this.wake();
+  }
+
+  /** '자리 이름 보기'를 켜고 끈다(걸어 다니는 동안의 이름표. 꾸미는 동안에는 늘 보인다). */
+  setSeatNames(on: boolean): void {
+    if (this.disposed || this.seatNamesOn === on) return;
+    this.seatNamesOn = on;
+    this.syncSeatLabels();
+  }
+
+  /** 자리 이름표를 지금의 배치 · 꾸미기 상태 · 설정에 맞춘다. 달라진 것이 있으면 한 장 다시 그린다. */
+  private syncSeatLabels(): void {
+    const labels = this.seatLabels;
+    if (!labels || this.disposed) return;
+    const { deco, edit } = this.deco.getState(), shown = edit.on || this.seatNamesOn, props = deco.layout.props;
+    // 꾸미는 동안에는 마우스를 움직일 때마다 불린다: 가구나 내 자리가 달라졌을 때만 다시 고른다.
+    if (props !== this.labelProps || deco.mySeat !== this.labelSeat) {
+      this.labelProps = props; this.labelSeat = deco.mySeat;
+      this.labelList = officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
+    }
+    if (labels.set(this.labelList, shown)) this.wake();
+  }
+
+  /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
+  private pushRoom(): void {
+    const room = officeRoomAt(this.grid, Math.floor(this.walker.x), Math.floor(this.walker.z));
+    if (room === this.shownRoom) return;
+    this.shownRoom = room;
+    this.options.onRoom?.(room);
   }
 
   /** 방구를 뀐다(G 와 '방구' 단추). 누를 때마다 한 번이고, 0.8초 안에 다시 누른 것은 넘긴다. 뀌었으면 true. */
@@ -594,6 +645,8 @@ export class OfficeStage {
     this.keys.clear();
     this.scene?.dispose();
     this.scene = null;
+    this.seatLabels?.dispose();
+    this.seatLabels = null;
     this.faces.clear();
     this.blitScene.clear();
     this.blitGeometry?.dispose();
@@ -655,6 +708,8 @@ export class OfficeStage {
       }
       if (!before || before.props !== layout.props) { scene.setProps(layout.props); rebuilt = true; }
       this.shownLayout = layout;
+      // 방의 순서 · 모양이 달라졌을 수 있다: 내가 선 방을 다음 장에서 다시 알린다.
+      this.shownRoom = null;
       // 찍어 둔 길은 옛 배치로 찾은 것이다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
       this.walker.path = []; this.walker.goal = null;
       this.syncSeat();
@@ -696,6 +751,7 @@ export class OfficeStage {
     scene.setPicks(group ? group.items.map((item) => item.box) : null, group ? group.ok : true);
     scene.setBand(this.deco.getBand());
     this.syncEditCursor();
+    this.syncSeatLabels();
     this.wake();
   };
 
@@ -913,6 +969,7 @@ export class OfficeStage {
     const input = officeKeyDirection(this.keys), seated = this.seatId !== null;
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
+    this.pushRoom();
     // 방구를 뀔 때 살짝 들썩인다.
     if (this.hop > 0) this.hop = Math.max(0, this.hop - dt);
     const lift = this.hop > 0 ? Math.sin(this.hop * 5 * Math.PI) * 0.14 : 0;
@@ -989,7 +1046,15 @@ export class OfficeStage {
     renderer.render(scene.sharp, this.camera);
     calls += renderer.info.render.calls;
     renderer.render(this.blitScene, this.blitCamera);
-    this.drawCalls = calls + renderer.info.render.calls;
+    calls += renderer.info.render.calls;
+    // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
+    const labels = this.seatLabels;
+    if (labels && labels.count > 0) {
+      labels.face(this.camera);
+      renderer.render(labels.scene, this.camera);
+      calls += renderer.info.render.calls;
+    }
+    this.drawCalls = calls;
     // 점검용: 한 장을 그리는 데 든 시간의 평균(최근 장일수록 무겁게 센다).
     const took = performance.now() - began;
     this.drawMs = this.draws ? this.drawMs * 0.9 + took * 0.1 : took;
