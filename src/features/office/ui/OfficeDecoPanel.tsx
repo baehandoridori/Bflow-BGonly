@@ -18,7 +18,10 @@ import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, offi
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
+import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
+import type { OfficeSketchPart } from '../render/officeFurnitureSketch';
 import { ColorPick, OfficeSettleContext, Swatches, officeRoveKeys } from './OfficeDecoBits';
+import { OfficePixelThumb } from './OfficePixelPane';
 import { OfficeFloorSection } from './OfficeFloorSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
@@ -33,17 +36,24 @@ const WALL_WHERE: Readonly<Record<string, string>> = {
   door: '방 사이 벽', terrace: '바깥벽', window: '바깥벽', whiteboard: '북쪽 벽', notice: '북쪽 벽', calendar: '북쪽 벽',
 };
 
-interface Choice { place: string; name: string; size: string }
+/** 고를 수 있는 것 하나: 이름, 크기, 견본 그림에 담을 가구(자리 세트는 책상과 그 앞의 의자). */
+interface Choice { place: string; name: string; size: string; parts: readonly OfficeSketchPart[] }
 
 /** 가구 목록을 묶음으로 나눈 것(사무 · 휴게 · 탕비 · 화장실 · 야외). 자리 세트는 사무의 맨 앞이다. */
 const PICK_GROUPS: ReadonlyArray<{ key: string; name: string; choices: readonly Choice[] }> = OFFICE_FURNITURE_GROUPS.map((group) => ({
   key: group.key, name: group.name,
   choices: [
-    ...(group.key === 'work' ? [{ place: OFFICE_SEAT_SET, name: '자리 세트', size: '책상+의자' }] : []),
+    ...(group.key === 'work' ? [{ place: OFFICE_SEAT_SET, name: '자리 세트', size: '책상+의자', parts: [{ kind: 'desk' }, { kind: 'chair', z: 1 }] }] : []),
     ...OFFICE_FURNITURE_KINDS.filter((kind) => OFFICE_FURNITURE[kind].group === group.key)
-      .map((kind) => ({ place: kind, name: OFFICE_FURNITURE[kind].name, size: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸` })),
+      .map((kind) => ({ place: kind, name: OFFICE_FURNITURE[kind].name, size: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸`, parts: [{ kind }] })),
   ],
 }));
+
+/** 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다. */
+function PickThumb({ parts }: { parts: readonly OfficeSketchPart[] }) {
+  const pixels = officeFurnitureSketch(parts);
+  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2} className="office-pick-thumb" /> : null;
+}
 
 /** 놓으려는 것이 든 묶음. 직접 그린 그림이면 'art'. */
 function groupOfPlace(place: string): string {
@@ -122,6 +132,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
                       <div id={bodyId} className="office-deco-grid office-pick-body" role="group" aria-label={`${item.name} 가구`} onKeyDown={(event) => officeRoveKeys(event, 3)}>
                         {item.choices.map((choice) => (
                           <button key={choice.place} type="button" className="office-deco-item" aria-pressed={edit.place === choice.place} onClick={() => store.choose(choice.place)}>
+                            <PickThumb parts={choice.parts} />
                             <b>{choice.name}</b>
                             <span>{choice.size}</span>
                           </button>

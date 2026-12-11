@@ -8,7 +8,8 @@ import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDecoAdd, officeDecoMySeat, officeDecoPropOption, officePlaceParts, officePlaceShape, sanitizeOfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_ART_GROUP, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_FURNITURE_GROUPS, officePropOption, officeSeats } from '../src/features/office/domain/officeFurniture.ts';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officePropOption, officeSeats } from '../src/features/office/domain/officeFurniture.ts';
+import { OFFICE_SKETCH_H, OFFICE_SKETCH_W, officeFurnitureSketch } from '../src/features/office/render/officeFurnitureSketch.ts';
 import { officeFAction, officeFPrompt } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 
@@ -194,6 +195,32 @@ test('the furniture groups: one open at a time, the last one remembered while th
   store.subscribe(() => { heard += 1; });
   store.openGroup('rest');
   assert.equal(heard, 1, 'the panel hears it');
+});
+
+test('the little picture of each piece in the panel is drawn the way the scene builds it: one for every kind, the colour and the option in it', () => {
+  const opaque = (px: { data: Uint8ClampedArray }) => { let n = 0; for (let i = 3; i < px.data.length; i += 4) if (px.data[i] === 255) n += 1; return n; };
+  const tones = (px: { data: Uint8ClampedArray }) => { const seen = new Set<number>(); for (let i = 0; i < px.data.length; i += 4) if (px.data[i + 3]) seen.add((px.data[i] << 16) | (px.data[i + 1] << 8) | px.data[i + 2]); return seen.size; };
+  for (const kind of OFFICE_FURNITURE_KINDS) {
+    const picture = officeFurnitureSketch([{ kind }]);
+    assert.ok(picture, kind);
+    assert.deepEqual([picture.w, picture.h], [OFFICE_SKETCH_W, OFFICE_SKETCH_H], kind);
+    // something to see, in more than its outline and one flat colour, and never a filled rectangle
+    assert.ok(opaque(picture) >= 60 && opaque(picture) < picture.w * picture.h, `${kind}: ${opaque(picture)} dots`);
+    assert.ok(tones(picture) >= 3, `${kind}: ${tones(picture)} colours`);
+    // clear of the edge on every side (the outline is inside the picture)
+    for (let x = 0; x < picture.w; x++) for (const y of [0, picture.h - 1]) if (picture.data[(y * picture.w + x) * 4 + 3]) assert.equal(picture.data[(y * picture.w + x) * 4], 0x1d, `${kind}: body at the edge`);
+    assert.equal(officeFurnitureSketch([{ kind }]), picture, 'asked again: the same picture, not painted twice');
+    assert.notDeepEqual(Array.from(officeFurnitureSketch([{ kind, tint: OFFICE_FURNITURE[kind].colors[1] }])!.data), Array.from(picture.data), `${kind}: the colour shows`);
+  }
+  // the desk's monitors show, and a seat set is a desk with a chair in front of it
+  const one = officeFurnitureSketch([{ kind: 'desk' }])!;
+  for (const screens of [0, 2, 3]) assert.notDeepEqual(Array.from(officeFurnitureSketch([{ kind: 'desk', look: { screens } }])!.data), Array.from(one.data), `${screens} monitors`);
+  assert.deepEqual(Array.from(officeFurnitureSketch([{ kind: 'desk', look: { screens: 1 } }])!.data), Array.from(one.data));
+  const set = officeFurnitureSketch([{ kind: 'desk' }, { kind: 'chair', z: 1 }])!;
+  assert.notDeepEqual(Array.from(set.data), Array.from(one.data));
+  // nothing to draw: a kind that is not furniture, a picture I drew (the panel shows those itself)
+  for (const kind of ['bed', 'art-s11-1', 'toString', '']) assert.equal(officeFurnitureSketch([{ kind }]), null, kind);
+  assert.equal(officeFurnitureSketch([]), null);
 });
 
 test('my seat may be a chair or a stool; a sofa, a bench and the rest are for whoever comes', () => {

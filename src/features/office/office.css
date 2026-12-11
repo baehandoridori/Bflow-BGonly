@@ -140,6 +140,9 @@
 .office-pick-head .office-pick-on { color:rgb(var(--color-accent)); }
 .office-pick-head[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
 .office-pick-body { margin:6px 0 4px; }
+/* 견본 그림이 위, 이름과 크기가 아래. 그림의 색만 그 가구의 색 그대로다(캔버스). */
+.office-pick-body .office-deco-item { align-items:center; padding:6px 4px; text-align:center; }
+.office-pick-thumb { display:block; flex:none; margin-bottom:2px; image-rendering:pixelated; }
 .office-pick-art { display:flex; flex-direction:column; gap:8px; margin:6px 0 4px; }
 .office-pick-art > p { margin:0; }
 /* 고른 가구의 모양 옵션(책상의 모니터 수): 이름과 고르는 단추 한 줄. */

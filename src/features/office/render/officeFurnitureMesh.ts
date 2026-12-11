@@ -402,8 +402,10 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
     kit.box(g, 0.18, 0.05, 0.18, 0, 1.46, 0, '#9cc9e6', '#7fb4d6', '#6aa3c8');
   },
   bin(kit, g, c) {
-    round(kit, g, 0.44, 0.5, 0.07, 0, 0, 0, DARK[2], officeShade(c, -0.17), officeShade(c, -0.3));
-    round(kit, g, 0.48, 0.05, 0.07, 0, 0.5, 0, DARK[2], c, officeShade(c, -0.14));
+    // 몸통과 테두리는 고른 색, 안쪽은 어둡게 뚫려 보인다.
+    round(kit, g, 0.44, 0.5, 0.07, 0, 0, 0, officeShade(c, -0.1), officeShade(c, -0.17), officeShade(c, -0.3));
+    round(kit, g, 0.48, 0.05, 0.07, 0, 0.5, 0, officeFurnitureRaise(c, 0.1), c, officeShade(c, -0.14));
+    kit.box(g, 0.28, 0.012, 0.28, 0, 0.55, 0, DARK[2], DARK[2], DARK[2]);
   },
 
   // ─── 화장실 ───
