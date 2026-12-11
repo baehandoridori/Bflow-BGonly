@@ -448,6 +448,13 @@ export class OfficeScene {
       return out;
     };
     const lookAt = (skins: readonly OfficeWallSkinSpan[], along: number) => skins.find((skin) => along > skin.from && along < skin.to) ?? null;
+    /** 나란히 붙은 문들이 이루는 넓은 문 하나의 자리. 문짝은 이 자리 앞에 사람이 오면 같이 열린다. */
+    const doorway = (doors: ReadonlyArray<{ from: number; to: number }>, index: number) => {
+      let a = index, b = index;
+      while (a > 0 && doors[a - 1].to >= doors[a].from - 1e-6) a--;
+      while (b < doors.length - 1 && doors[b + 1].from <= doors[b].to + 1e-6) b++;
+      return { from: doors[a].from, to: doors[b].to };
+    };
     const leafArt = new Map<string, { face: MeshBasicMaterial; edge: MeshBasicMaterial }>();
     /** 문짝 한 장을 문틀 사이(from~to)에 세운다. hingeAtFrom 이면 from 쪽 문틀로 접힌다. 상자지만 바닥에서 띄워 둔 그림이다(걷기는 문 자리가 정한다). */
     const leaf = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, kind: 'wood' | 'glass' | 'frost', wallHex: string, hingeAtFrom: boolean, door: { from: number; to: number }, line: number) => {
@@ -462,7 +469,15 @@ export class OfficeScene {
         leafArt.set(key, art);
       }
       const { face, edge } = art;
-      const mesh = new Mesh(own(new BoxGeometry(alongX ? length : LEAF_THICK, h, alongX ? LEAF_THICK : length)), alongX ? [edge, edge, edge, edge, face, face] : [face, face, edge, edge, edge, edge]);
+      const geometry = own(new BoxGeometry(alongX ? length : LEAF_THICK, h, alongX ? LEAF_THICK : length));
+      // 손잡이는 늘 경첩 반대쪽에 온다: 그림의 가로를 '경첩에서 벽을 따라 잰 자리'로 놓는다(앞에서 봐도 뒤에서 봐도, 나란한 문의 오른쪽 짝도).
+      const spot = geometry.getAttribute('position'), uv = geometry.getAttribute('uv'), first = alongX ? 16 : 0;
+      for (let i = first; i < first + 8; i++) {
+        const along = ((alongX ? spot.getX(i) : spot.getZ(i)) + length / 2) / length;
+        uv.setX(i, hingeAtFrom ? along : 1 - along);
+      }
+      uv.needsUpdate = true;
+      const mesh = new Mesh(geometry, alongX ? [edge, edge, edge, edge, face, face] : [face, face, edge, edge, edge, edge]);
       const off = (hingeAtFrom ? 1 : -1) * length / 2;
       mesh.position.set(alongX ? off : 0, LEAF_LIFT + h / 2, alongX ? 0 : off);
       if (kind !== 'wood') mesh.renderOrder = GLASS_ORDER;
@@ -522,7 +537,7 @@ export class OfficeScene {
           // 문짝: 나란히 붙은 문은 바깥쪽 문틀로 접힌다(가운데에서 갈라져 열리는 넓은 문).
           if (door.item.leaf) {
             leaf(host, true, door.from + (joinedBefore ? 0 : DOOR_FRAME), door.to - (joinedAfter ? 0 : DOOR_FRAME), across, railed ? RAIL : y1 - DOOR_FRAME,
-              door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), door, run.line);
+              door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
           }
           at = door.to;
         }
@@ -563,7 +578,7 @@ export class OfficeScene {
           if (door.item.leaf) {
             const before = piece.doors[index - 1], after = piece.doors[index + 1];
             const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
-            leaf(this.roomWorld, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), door, run.line);
+            leaf(this.roomWorld, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
           }
           at = door.to;
         }
@@ -591,7 +606,12 @@ export class OfficeScene {
       const made = item.kind === 'window' || item.kind === 'terrace'
         ? this.addVent(item, grid, run, front, sun, paint, own)
         : this.addBoard(item, item.kind, front, paint, own);
-      if (item.side === 'N') this.dropWalls.find((wall) => wall.line === run.line && wall.from === run.from && wall.to === run.to)?.hung.push(...made);
+      if (item.side !== 'N' || !made.length) continue;
+      const wall = this.dropWalls.find((candidate) => candidate.line === run.line && candidate.from === run.from && candidate.to === run.to);
+      if (!wall) continue;
+      wall.hung.push(...made);
+      // 맑은 유리 벽이라도 보드나 창이 붙어 있으면 그것이 뒤를 가린다: 나를 가릴 때 보통 벽처럼 내려가고, 붙은 것도 같이 숨는다.
+      wall.clear = false;
     }
   }
 

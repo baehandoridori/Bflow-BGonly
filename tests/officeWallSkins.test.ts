@@ -241,6 +241,11 @@ test('a wall that is seen through does not drop when it hides me; an opaque one 
     { dir: 'h', line: 11, from: 2, to: 8, kind: 'frost' }, { dir: 'h', line: 11, from: 2, to: 8, kind: 'glass', dim: 3 },
     { dir: 'h', line: 11, from: 2, to: 8, kind: 'glass', blind: 1 }, { dir: 'h', line: 11, from: 2, to: 4, kind: 'glass' },
   ] as OfficeWallSkin[]) { build([skin]); assert.equal(downAt(), plainDown, `${skin.kind} ${skin.dim ?? 1} ${skin.blind ?? 0} ${skin.to}: hides me, drops`); }
+  // a board hung on clear glass hides what is behind it: that wall drops like a plain one, and the board goes with it
+  const hung = twoRooms([DOOR, { id: 'notice-2', kind: 'notice', side: 'N', line: 11, from: 5.5, to: 7.5, y0: 1.0, y1: 2.5 }], [{ dir: 'h', line: 11, from: 2, to: 8, kind: 'glass' }]);
+  checkOffice(decoOf(hung));
+  scene.setRoom(buildOfficeGrid(hung), hung); scene.setWallsAllDown(false);
+  assert.equal(downAt(), plainDown, 'clear glass with a board on it hides me, drops');
   // decorating: down, glass or not — the floor behind must be reachable with the mouse
   build([{ dir: 'h', line: 11, from: 2, to: 8, kind: 'glass' }]);
   scene.setWallsAllDown(true);
@@ -288,6 +293,11 @@ test('a door leaf: drawn between the posts, folds open when somebody is near and
   scene.setRoom(buildOfficeGrid(wide), wide);
   assert.deepEqual(leaves(), [0, 0]);
   scene.stepDoors([{ x: 5, z: 11.6 }], 1 / 60, true);
+  assert.deepEqual(leaves(), [1, 1]);
+  // …and it opens as one: standing in front of either half opens both
+  scene.stepDoors(far, 1 / 60, true);
+  assert.deepEqual(leaves(), [0, 0]);
+  scene.stepDoors([{ x: 4.5, z: 11.6 }], 1 / 60, true);
   assert.deepEqual(leaves(), [1, 1]);
   // a door in a wall that runs north–south opens the same way
   const upright = twoRooms([{ id: 'door-3', kind: 'door', side: 'W', line: 8, from: 12, to: 13, y0: 0, y1: 2.2, leaf: 'frost' }]);
