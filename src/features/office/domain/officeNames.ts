@@ -36,6 +36,25 @@ export interface OfficeSeatLabel {
   text: string;
   /** 내 자리인지(다른 색으로 그린다). */
   mine: boolean;
+  /** 자리가 아니라 방에 붙이는 표시(꾸미는 동안의 '테라스')인지: 꼬리 없이, 그 자리의 바닥 바로 위에 놓는다. */
+  tag?: true;
+}
+
+/** 꾸미는 동안 무대에 띄우는 테라스 표시의 글자. 패널의 방 목록에 적는 것과 같은 말이다. */
+export const OFFICE_TERRACE_TAG = '테라스';
+
+/**
+ * 꾸미는 동안 무대에 띄울 테라스 표시: 테라스인 방마다 가장 넓은 네모의 한가운데에 하나. 방 목록에서만 알 수 있던 것을 무대에서도
+ * 알아보게 한다 — 꾸밈이 아니라 표시다(걷는 화면에는 띄우지 않는다). 테라스가 없으면 빈 목록.
+ */
+export function officeTerraceTags(rooms: readonly Pick<OfficeRoom, 'id' | 'rects' | 'kind'>[]): OfficeSeatLabel[] {
+  const tags: OfficeSeatLabel[] = [];
+  for (const room of rooms) {
+    if (room.kind !== 'terrace' || !room.rects.length) continue;
+    const rect = room.rects.reduce((best, one) => (one.w * one.d > best.w * best.d ? one : best));
+    tags.push({ id: `terrace:${room.id}`, x: rect.x + rect.w / 2, z: rect.z + rect.d / 2, text: OFFICE_TERRACE_TAG, mine: false, tag: true });
+  }
+  return tags;
 }
 
 /**

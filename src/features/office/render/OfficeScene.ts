@@ -59,17 +59,19 @@ import {
 import { officeWallItemRun } from '../domain/officeRooms.ts';
 import { OFFICE_DOOR_OPEN_REACH, OFFICE_RAIL_HEIGHT, officeWallLookClear } from '../domain/officeWallSkins.ts';
 import type { OfficeWallLook } from '../domain/officeWallSkins.ts';
+import { OFFICE_SEE_THROUGH_ALPHA, officeBodyCover, officeSeeThroughShown } from '../domain/officeSeeThrough.ts';
+import type { OfficeWallBox } from '../domain/officeSeeThrough.ts';
 import { officeTurnEye, officeTurnFacing, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnWallSkins, officeTurnedRoom } from '../domain/officeTurn.ts';
 import type { OfficeTurn } from '../domain/officeTurn.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts';
 import type { OfficeWallSkinSpan } from '../domain/officeWalls.ts';
-import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
+import { OFFICE_FRAME_KEYS, buildOfficeFrames, officeArtShown } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
-import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
+import { officePixelTexture, officeSpriteMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 export { officePixelTexture };
 
@@ -85,6 +87,8 @@ export interface OfficePerson {
   textures: Record<OfficeFrameKey, DataTexture>;
   /** 지금 걸려 있는 그림의 이름. */
   frame: string;
+  /** 벽 너머로 비춰 보이는 같은 그림(내 캐릭터만 — 없으면 null). 몸이 벽에 절반 넘게 가려졌을 때만 보인다(stepSeeThrough). */
+  through: Mesh | null;
 }
 
 const WALL_THICKNESS = OFFICE_WALL_THICKNESS;
@@ -108,6 +112,14 @@ const BOARD_FRAME = '#8a8c9a';
 const MARK_SECONDS = 0.6;
 /** 유리(벽 · 문짝)를 그리는 차례: 바닥의 그림자 · 햇빛 뒤, 가스 앞. 유리는 깊이를 적지 않으므로 차례로 앞뒤를 맞춘다. */
 const GLASS_ORDER = 2;
+/**
+ * 벽 상자(와 벽 높이의 기둥)를 그리는 차례와, 벽 너머로 비춰 보이는 내 캐릭터의 차례. 벽을 가장 먼저 그리고, 비친 몸을 그 위에
+ * 섞은 다음, 나머지(바닥 · 가구 · 사람)를 제 깊이대로 그린다 — 벽보다 앞에 놓인 가구는 비친 몸을 덮고, 가구에 가린 다리는 비치지
+ * 않는다. 불투명한 것끼리는 깊이로 가리므로 벽을 먼저 그려도 그림은 한 점도 달라지지 않는다.
+ */
+const WALL_ORDER = -2, THROUGH_ORDER = -1;
+/** 원근(화각)이 이 아래면 '원근이 거의 없는 시점'이다: 옆벽의 안쪽 면이 화면에 몇 점으로만 선다. 기본 시점은 26 이다. */
+export const OFFICE_FLAT_FOV_DEG = 6;
 /** 문짝의 두께(칸)와, 바닥에서 띄우는 높이(바닥에서 올라온 '벽 상자'가 아니다 — 걷기를 막지 않는 그림이다). */
 const LEAF_THICK = 0.06, LEAF_LIFT = 0.03;
 /** 문짝이 열리고 닫히는 데 걸리는 시간(초)과, 다 열렸을 때 남는 폭의 비율(문틀 옆에 접혀 선 모습). */
@@ -248,6 +260,13 @@ export class OfficeScene {
   private readonly wallMark: Mesh;
   private readonly wallMarkMaterial: MeshBasicMaterial;
   private dropWalls: DropWall[] = [];
+  /** 뒤가 비치지 않는 벽 조각들(세계의 칸). host 는 그 조각이 담긴 묶음 — 그 묶음이 보이고 다 서 있을 때만 센다(stepSeeThrough). */
+  private wallSolids: Array<{ host: Object3D; box: OfficeWallBox }> = [];
+  private readonly solidsNow: OfficeWallBox[] = [];
+  private seeThroughOn = true;
+  /** 원근이 거의 없는 시점에서만 보이는 것(옆벽 창의 윗면 유리 띠)과, 지금 그런 시점인지. */
+  private flatOnly: Mesh[] = [];
+  private flatView = false;
   /** 방을 막 다시 지었다: 다음 stepWalls 는 움직임 없이 바로 제자리에 놓는다. */
   private wallsFresh = false;
   private wallsAllDown = false;
@@ -496,11 +515,18 @@ export class OfficeScene {
       }
       return material;
     };
+    /** 뒤가 비치지 않는 벽 조각을 적어 둔다(화면에서 본 틀의 네모 → 세계의 칸). 내 캐릭터가 벽에 얼마나 가려졌는지 잴 때 쓴다. */
+    const markSolid = (host: Object3D, sx0: number, sx1: number, sz0: number, sz1: number, y0: number, y1: number) => {
+      const p = cell(sx0, sz0), q = cell(sx1, sz1);
+      this.wallSolids.push({ host, box: { x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0, y1, z0: Math.min(p[1], q[1]), z1: Math.max(p[1], q[1]) } });
+    };
     /** 벽을 따라 a~b 를 덮는 상자. across 는 벽 선에 수직인 쪽의 가운데 자리. */
     const wallBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, faces: Material[]) => {
       const mesh = new Mesh(own(new BoxGeometry(alongX ? b - a : thick, h, alongX ? thick : b - a)), faces);
       mesh.position.set(alongX ? (a + b) / 2 : across, y0 + h / 2, alongX ? across : (a + b) / 2);
+      mesh.renderOrder = WALL_ORDER;
       parent.add(mesh);
+      markSolid(parent, alongX ? a : across - thick / 2, alongX ? b : across + thick / 2, alongX ? across - thick / 2 : a, alongX ? across + thick / 2 : b, y0, y0 + h);
     };
     /** 문턱: 문 자리의 바닥에 까는 어두운 띠. 벽이 내려가도 문이 어디인지 보인다. */
     const sill = (alongX: boolean, from: number, to: number, across: number, hex: string) => {
@@ -752,9 +778,13 @@ export class OfficeScene {
       // 기둥은 그 꼭짓점에 닿은 방들의 공간 모두에 속한다.
       const vx = Math.round((post.x0 + post.x1) / 2), vz = Math.round((post.z0 + post.z1) / 2);
       enter(post.room, officeRoomAt(grid, vx - 1, vz - 1), officeRoomAt(grid, vx, vz - 1), officeRoomAt(grid, vx - 1, vz), officeRoomAt(grid, vx, vz));
-      const tones = officeWallTones(grid.rooms[post.room].wall), side = paint(tones.side);
-      const mesh = new Mesh(own(new BoxGeometry(post.x1 - post.x0, H, post.z1 - post.z0)), [side, side, paint(tones.top), side, side, side]);
-      mesh.position.set((post.x0 + post.x1) / 2, H / 2, (post.z0 + post.z1) / 2);
+      const wallHex = grid.rooms[post.room].wall, tones = officeWallTones(wallHex);
+      // 난간끼리(또는 난간과 낮은 턱이) 만난 자리의 기둥은 난간 높이로, 난간의 틀 색으로 세운다 — 벽 높이의 기둥이 혼자 솟지 않게.
+      const side = paint(post.rail ? officeShade(wallHex, -0.5) : tones.side), cap = paint(post.rail ? officeShade(wallHex, -0.42) : tones.top), h = post.rail ? RAIL : H;
+      const mesh = new Mesh(own(new BoxGeometry(post.x1 - post.x0, h, post.z1 - post.z0)), [side, side, cap, side, side, side]);
+      mesh.position.set((post.x0 + post.x1) / 2, h / 2, (post.z0 + post.z1) / 2);
+      // 벽 높이의 기둥은 벽과 같은 차례로 그리고, 가리는 것으로 센다. 난간 높이의 기둥은 난간처럼 둔다.
+      if (!post.rail) { mesh.renderOrder = WALL_ORDER; markSolid(this.home, post.x0, post.x1, post.z0, post.z1, 0, h); }
       this.home.add(mesh);
     }
     this.wallsFresh = true;
@@ -917,6 +947,17 @@ export class OfficeScene {
     if (north) mesh.position.set(mid, cy, item.line + front + 0.02);
     else { mesh.rotation.y = sign * Math.PI / 2; mesh.position.set(item.line + sign * 0.02, cy, mid); }
     this.home.add(mesh);
+    if (!north) {
+      // 옆벽의 창은 벽의 안쪽 면에 그린다. 원근 없이 보면 그 면이 화면에 서지 않아(1~2점) 창이 사라진다 — 그런 시점에서만 벽 윗면에
+      // 유리 띠를 얹어 창이 난 자리를 알린다(setFlatView. 남쪽 턱 위의 유리 띠와 같은 말이다). 다른 시점에서는 그리지 않는다.
+      const glass = paint(GLASS), sky = paint(OPEN_SKY);
+      const lid = new Mesh(own(new BoxGeometry(WALL_THICKNESS * 0.6, 0.04, w)), glass);
+      lid.position.set(item.line - sign * WALL_THICKNESS / 2, OFFICE_WALL_HEIGHT + 0.02, mid);
+      lid.visible = this.flatView;
+      this.flatOnly.push(lid);
+      this.home.add(lid);
+      this.vents.set(item.id, (open) => { material.map = open ? wide : shut; lid.material = open ? sky : glass; });
+    }
     // 창과 문 앞 바닥에 드는 옅은 햇빛. 벽에서 조금 떨어져 시작해 이 방의 바닥이 이어지는 데까지만 든다(빈 땅이나 옆방으로 넘치지 않게).
     const near = north && kind === 'window' ? 1.1 : 0.3;
     const a = north && kind === 'terrace' ? Math.max(run.from, mid - 0.7) : item.from, b = north && kind === 'terrace' ? Math.min(run.to, mid + 1.3) : item.to;
@@ -1018,6 +1059,22 @@ export class OfficeScene {
     return moving;
   }
 
+  /**
+   * 원근이 거의 없는 시점인지 알려 준다(무대가 매 장): 그때만 옆벽 창의 윗면 유리 띠가 보인다. 바뀌었으면 true.
+   * 기본 시점에서는 늘 꺼져 있다 — 그리는 것이 하나도 늘지 않는다.
+   */
+  setFlatView(on: boolean): boolean {
+    if (on === this.flatView) return false;
+    this.flatView = on;
+    for (const mesh of this.flatOnly) mesh.visible = on;
+    return true;
+  }
+
+  /** 벽 너머로 비춰 보이기를 끄고 켠다(점검용: 끄면 고치기 전의 그림과 같다). */
+  setSeeThroughEnabled(on: boolean): void {
+    this.seeThroughOn = on;
+  }
+
   /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림. 점검용). */
   doorsOpen(): number[] {
     return this.doorLeaves.map((door) => door.t);
@@ -1074,15 +1131,21 @@ export class OfficeScene {
     this.gridMesh = null;
     this.groundMesh = null;
     this.dropWalls = [];
+    this.wallSolids = [];
+    this.flatOnly = [];
     this.doorLeaves = [];
     this.curbs = [];
     for (const thing of this.roomOwned) thing.dispose();
     this.roomOwned = [];
   }
 
-  /** 사람 한 명을 세운다. 서 있는 그림 네 장에서 걷는 그림까지 열두 장을 만들어 둔다. */
-  addPerson(art: OfficeArt): OfficePerson {
-    const frames = buildOfficeFrames(art), textures = {} as Record<OfficeFrameKey, DataTexture>;
+  /**
+   * 사람 한 명을 세운다. 서 있는 그림 네 장에서 걷는 그림까지 열두 장을 만들어 둔다.
+   * seeThrough 면(내 캐릭터) 벽 너머로 비춰 보이는 그림도 함께 만든다 — 평소에는 감춰 둔다(그리지 않는다).
+   */
+  addPerson(art: OfficeArt, seeThrough = false): OfficePerson {
+    // 통째로 빈 방향은 기본 캐릭터의 그 방향으로 대신 그린다(그 방향을 보면 그림자만 남지 않게 — 받은 그림은 고치지 않는다).
+    const frames = buildOfficeFrames(officeArtShown(art)), textures = {} as Record<OfficeFrameKey, DataTexture>;
     for (const key of OFFICE_FRAME_KEYS) textures[key] = this.own(officePixelTexture(frames[key]));
     const material = this.own(officeSpriteMaterial(textures.D0, 1, 1.5));
     const mesh = new Mesh(this.spriteGeometry, material);
@@ -1091,13 +1154,19 @@ export class OfficeScene {
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.3 * 0.75, 1);
     this.layShadow(shadow);
     this.actors.add(shadow, mesh);
-    return { mesh, shadow, textures, frame: 'D0' };
+    let through: Mesh | null = null;
+    if (seeThrough) {
+      through = new Mesh(this.spriteGeometry, this.own(officeSpriteThroughMaterial(textures.D0, 1, 1.5, OFFICE_SEE_THROUGH_ALPHA)));
+      through.frustumCulled = false; through.renderOrder = THROUGH_ORDER; through.visible = false;
+      this.actors.add(through);
+    }
+    return { mesh, shadow, textures, frame: 'D0', through };
   }
 
   /** 사람의 그림을 바꾼다(도트 편집기로 고친 내 캐릭터). 걷는 그림 열두 장을 다시 만들어 같은 텍스처에 담는다. */
   setPersonArt(person: OfficePerson, art: OfficeArt): void {
     if (this.disposed) return;
-    const frames = buildOfficeFrames(art);
+    const frames = buildOfficeFrames(officeArtShown(art));
     for (const key of OFFICE_FRAME_KEYS) writeOfficePixelTexture(person.textures[key], frames[key]);
   }
 
@@ -1130,6 +1199,7 @@ export class OfficeScene {
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
       (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
+      if (person.through) (person.through.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
     // lift: 잠깐 들썩이는 높이(방구를 뀔 때).
@@ -1139,6 +1209,37 @@ export class OfficeScene {
     const shown = this.spaceShows(walker.x, walker.z);
     person.mesh.visible = shown;
     person.shadow.visible = shown && !seated;
+    if (person.through) { person.through.position.copy(person.mesh.position); if (!shown) person.through.visible = false; }
+  }
+
+  /**
+   * 내 캐릭터가 벽에 절반 넘게 가려졌으면 가려진 부분을 벽 위에 옅게 비춘다(한 장마다, 벽을 내리고 올린 뒤에 부른다).
+   * 화면에서 세로로 선 벽은 어느 방향에서도 내려가지 않아, 카메라가 사무실 끝에 붙들린 자리에서 그 벽 바로 뒤에 서면 몸이 묻힌다.
+   * 벽의 그림은 그대로다 — 비친 몸은 벽이 가린 점에만 섞인다(그리는 쪽이 깊이로 고른다). 난간 · 유리 · 가구는 세지 않는다.
+   * 움직임이 아니라 켜고 끄는 표시다. camera 는 이번 장의 카메라(자리와 방향이 정해진 뒤). 비춰 보이는지를 돌려준다.
+   */
+  stepSeeThrough(person: OfficePerson, camera: { matrixWorld: { elements: ArrayLike<number> } }): boolean {
+    const through = person.through;
+    if (!through) return false;
+    let on = false;
+    if (this.seeThroughOn && person.mesh.visible && this.wallSolids.length) {
+      const now = this.solidsNow;
+      now.length = 0;
+      for (const wall of this.wallSolids) {
+        // 보이지 않는 공간의 벽은 그려지지 않는다. 내려가거나 올라오는 중인 벽(묶음째 낮아진다 — scale.y)도 세지 않는다: 나를 가려서
+        // 내려가는 벽이 다 내려가기 전의 몇 장 동안 비친 몸이 깜빡 보였다 사라지지 않게. 다 내려가면 낮은 턱의 묶음으로 바뀐다.
+        let shown = true;
+        for (let node: Object3D | null = wall.host; node; node = node.parent) { if (!node.visible || node.scale.y !== 1) { shown = false; break; } }
+        if (shown) now.push(wall.box);
+      }
+      const m = camera.matrixWorld.elements, at = person.mesh.position;
+      const cover = officeBodyCover(at, {
+        right: { x: m[0], y: m[1], z: m[2] }, up: { x: m[4], y: m[5], z: m[6] }, back: { x: m[8], y: m[9], z: m[10] }, eye: { x: m[12], y: m[13], z: m[14] },
+      }, now);
+      on = officeSeeThroughShown(through.visible, cover);
+    }
+    through.visible = on;
+    return on;
   }
 
   /**
