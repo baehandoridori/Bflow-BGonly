@@ -499,7 +499,8 @@ test('the panel: a door gets its leaf and a window its shape, width and blind �
 
 test('the stage keeps drawing while a leaf folds, and rebuilds the room when a material changes', () => {
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /const leafing = this\.scene\.stepDoors\(\[this\.walker\], dt, this\.reduce\);/);
+  // (the fourth argument — me and the camera — is how a shut leaf that would hide me is opened: tests/officeWallKindsVerify.test.ts)
+  assert.match(stage, /const leafing = this\.scene\.stepDoors\(\[this\.walker\], dt, this\.reduce, \{ me: this\.walker, eye: pose\.position \}\);/);
   assert.match(stage, /before\.wallSkins !== layout\.wallSkins/);
   // while painting materials the walls stand (the wall tool never drops them), so a stroke is seen at once
   assert.match(stage, /scene\.setWallsAllDown\(state\.edit\.on && tool !== 'wall'\);/);

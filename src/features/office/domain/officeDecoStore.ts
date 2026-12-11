@@ -554,7 +554,10 @@ export class OfficeDecoStore {
     if (!edit.on || edit.tool !== 'wall' || !OFFICE_WINDOW_SHAPES[form]) return;
     const item = edit.wallKind ? null : deco.layout.wallItems.find((found) => found.id === edit.wallId && found.kind === 'window');
     if (!item) { this.put(deco, { ...edit, wallForm: form, message: `창의 모양: ${OFFICE_WINDOW_SHAPES[form].name}` }); return; }
-    if (officeWindowFormOf(item) === form) return;
+    // 같은 모양이면 할 일이 없다 — 높이도 그 모양일 때만. 옛 버전(v1.155.0)이 다시 저장한 통창은 모양 칸이 떨어지고 높이만 남아
+    // '보통'으로 읽히는데, 그때 '보통'을 누르면 보통 창의 높이로 돌아가야 한다.
+    const shape = OFFICE_WINDOW_SHAPES[form];
+    if (officeWindowFormOf(item) === form && item.y0 === shape.y0 && item.y1 === shape.y1) return;
     this.wallDrag = null;
     const next = officeWindowReshape(this.grid, deco, item.id, { form });
     if (!next || !this.itemKeepsOffRail(next, item.id)) { this.say('이 벽에서는 그 모양으로 바꿀 수 없어요. 벽이 좁거나 옆의 것과 겹쳐요.'); return; }

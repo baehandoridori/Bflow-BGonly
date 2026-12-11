@@ -310,18 +310,19 @@ export interface OfficeEye { x: number; y: number; z: number }
  * 벽이 서 있는 채로 발목이 벽 꼭대기에 가려진다. 방 사이 벽도 같은 값으로 본다(반 두께만큼 일찍 내려갈 뿐이다) — 보드를 누르는
  * 쪽(officeInteract.ts)과 그리는 쪽이 벽 구간만 보고 같은 답을 내야 해서다.
  * eye 가 없으면 기본 시점의 거리(OFFICE_WALL_HIDE_REACH)로 정한다.
+ * height 는 가리는 것의 높이다(안 주면 벽 높이). 벽보다 낮은 것 — 문짝 — 이 나를 가리는지도 같은 잣대로 잰다(render/OfficeScene.ts 의 stepDoors).
  */
-export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null, height: number = OFFICE_WALL_HEIGHT): boolean {
   const behind = wall.line - me.z;
   if (!(behind > 0)) return false;
-  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
+  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH * height / OFFICE_WALL_HEIGHT && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
   // 발에서 카메라로 가는 선이 벽 선(z = line)에 닿는 데까지의 비율. 카메라가 벽보다 북쪽이면 그 벽은 화면에 없다.
   const span = eye.z - me.z;
   if (!(span > behind)) return false;
   const along = behind / span, x = me.x + (eye.x - me.x) * along;
   // 그 선이 벽의 내 쪽 면을 지날 때의 높이(벽 속에 서 있을 수는 없지만, 그런 값이 와도 0 아래로 내려가지 않게).
   const y = eye.y * Math.max(0, behind - OFFICE_WALL_THICKNESS) / span;
-  return y <= OFFICE_WALL_HEIGHT && x >= wall.from - OFFICE_WALL_HIDE_SIDE && x <= wall.to + OFFICE_WALL_HIDE_SIDE;
+  return y <= height && x >= wall.from - OFFICE_WALL_HIDE_SIDE && x <= wall.to + OFFICE_WALL_HIDE_SIDE;
 }
 
 /** 보는 점을 목표 쪽으로 옮긴다. instant(움직임 '최소')이면 바로 붙는다. settled 면 더 움직일 것이 없다. */
