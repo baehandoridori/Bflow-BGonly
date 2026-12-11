@@ -17,7 +17,7 @@
  * 눌리는지는 모두 officeTurnedRoom 이 돌려준 칸 지도에서 정해진다(render/OfficeScene.ts 의 setRoom · stepWalls,
  * render/OfficeStage.ts 의 aimed). 방의 종류에 따라 그리지 않을 것을 더할 때도 이 틀의 칸 지도를 걸러 넘긴다.
  */
-import type { OfficeFacing, OfficeLayout, OfficeRect, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import type { OfficeFacing, OfficeLayout, OfficeRect, OfficeRoom, OfficeWallItem, OfficeWallSide, OfficeWallSkin } from '../../../shared/officeLayout.ts';
 import type { OfficeBounds, OfficeEye } from './officeCamera.ts';
 import { buildOfficeGrid } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
@@ -111,6 +111,23 @@ export function officeTurnWallItem<T extends Pick<OfficeWallItem, 'side' | 'line
   const reversed = along(1) < along(0);
   if (item.kind === 'door') side = side === 'S' ? 'N' : side === 'E' ? 'W' : side;
   return { ...item, side, line, from: along(reversed ? item.to : item.from), to: along(reversed ? item.from : item.to) };
+}
+
+/**
+ * 벽의 재질(유리 · 난간) 구간을 화면에서 본 틀로: 선 위의 두 끝을 옮기면 가로 벽이 세로 벽이 되기도 한다. 재질과 옵션은 그대로다.
+ * 방향 0 이면 받은 것을 그대로 돌려준다. 순서는 맞추지 않는다 — 벽의 평면도는 변마다 찾아 쓴다(officeWallLooks).
+ */
+export function officeTurnWallSkins(turn: OfficeTurn, skins: readonly OfficeWallSkin[] | undefined): readonly OfficeWallSkin[] | undefined {
+  if (turn === 0 || !skins) return skins;
+  return skins.map((skin) => {
+    const flat = skin.dir === 'h';
+    const a = flat ? officeTurnPoint(turn, skin.from, skin.line) : officeTurnPoint(turn, skin.line, skin.from);
+    const b = flat ? officeTurnPoint(turn, skin.to, skin.line) : officeTurnPoint(turn, skin.line, skin.to);
+    const level = a.z === b.z;
+    return level
+      ? { ...skin, dir: 'h' as const, line: a.z, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x) }
+      : { ...skin, dir: 'v' as const, line: a.x, from: Math.min(a.z, b.z), to: Math.max(a.z, b.z) };
+  });
 }
 
 /** 마우스가 가리키는 곳(바닥의 자리와 마우스에서 뻗은 선)을 화면에서 본 틀로. */

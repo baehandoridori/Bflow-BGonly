@@ -10,6 +10,7 @@ import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import { officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropSize } from './officeFurniture.ts';
+import { officePruneWallSkins } from './officeWallSkins.ts';
 
 /** 꾸미기가 다루는 한 벌: 배치(방 색 포함)와 내 자리로 정한 의자. 되돌리기는 이 한 덩어리를 기억한다. */
 export interface OfficeDeco {
@@ -508,8 +509,11 @@ export function sanitizeOfficeDeco(deco: OfficeDeco): OfficeDeco {
   const props = deco.layout.props.filter((prop) => officeFurniture(prop.kind) === null || officePropOnFloor(grid, prop));
   const seatOk = deco.mySeat !== null && props.some((prop) => prop.id === deco.mySeat && officeFurniture(prop.kind)?.seat === true);
   const mySeat = seatOk ? deco.mySeat : null;
-  if (props.length === deco.layout.props.length && mySeat === deco.mySeat) return deco;
-  return { layout: { ...deco.layout, props }, mySeat };
+  // 벽의 재질: 벽이 서 있지 않은 변의 기록은 지우고, 적는 모양을 하나로 맞춘다(domain/officeWallSkins.ts). 남는 것이 없으면 칸째 뗀다.
+  const wallSkins = officePruneWallSkins(grid, deco.layout.wallSkins);
+  if (props.length === deco.layout.props.length && mySeat === deco.mySeat && wallSkins === deco.layout.wallSkins) return deco;
+  const { wallSkins: _stale, ...bare } = deco.layout;
+  return { layout: wallSkins ? { ...bare, props, wallSkins } : { ...bare, props }, mySeat };
 }
 
 // ─── 되돌리기·다시 하기 ───

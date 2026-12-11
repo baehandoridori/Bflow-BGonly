@@ -1,7 +1,8 @@
 /**
- * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기(묶음마다 펼치는 줄과 견본 그림)와 고른 가구(모양 옵션·
+ * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽), 가구 고르기(묶음마다 펼치는 줄과 견본 그림)와 고른 가구(모양 옵션·
  * 색·자리 이름·돌리기·하나 더·지우기·내 자리로 — 여럿을 골랐으면 '가구 N개'와 색·돌리기·복제·지우기), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
- * 새 방으로), 벽에 붙일 것 고르기, 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
+ * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
+ * 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
  *
  * 모든 묶음은 같은 부품으로 놓는다(ui/OfficeDecoKit.tsx — 묶음 제목 · 옵션 줄 · 고르기 칸 · 단계 고르기 · 색 고르기 · 글자 칸 · 접는 묶음 ·
  * 안내 글). 색은 가구 · 벽 · 바닥 · 무늬가 모두 DecoColor 하나이고, 직접 고른 색은 한곳에 모인다(최근에 쓴 색 — 그림 파일의 '내 색').
@@ -16,10 +17,14 @@ import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
-import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
+import type { OfficeDecoStore, OfficeEditTool, OfficeWallMode } from '../domain/officeDecoStore';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
+import {
+  OFFICE_BLINDS, OFFICE_BLIND_NAMES, OFFICE_DOOR_LEAF_NAMES, OFFICE_DOOR_LEAF_ORDER, OFFICE_GLASS_DIMS, OFFICE_GLASS_DIM_NAMES, OFFICE_WALL_SKIN_NAMES, OFFICE_WALL_SKIN_ORDER,
+  OFFICE_WINDOW_FORM_ORDER, OFFICE_WINDOW_MAX_WIDTH, OFFICE_WINDOW_MIN_WIDTH, OFFICE_WINDOW_SHAPES, officeWallSpanLook, officeWindowFormOf,
+} from '../domain/officeWallSkins';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
@@ -34,7 +39,7 @@ const TOOLS: ReadonlyArray<DecoChoice<OfficeEditTool>> = [
   { value: 'prop', name: '가구' },
   { value: 'floor', name: '바닥 깔기' },
   { value: 'erase', name: '걷어 내기' },
-  { value: 'wall', name: '벽에 붙이기' },
+  { value: 'wall', name: '벽' },
 ];
 
 /** 벽에 붙이는 것: 어디에 붙는지 한마디씩. */
@@ -42,6 +47,19 @@ const WALL_WHERE: Readonly<Record<string, string>> = {
   door: '방 사이 벽', terrace: '바깥벽', window: '바깥벽', whiteboard: '북쪽 벽', notice: '북쪽 벽', calendar: '북쪽 벽',
 };
 const WALL_CHOICES: ReadonlyArray<DecoChoice<OfficeWallItemKind>> = OFFICE_WALL_ITEM_KINDS.map((kind) => ({ value: kind, name: OFFICE_WALL_ITEM_SHAPES[kind].name, hint: WALL_WHERE[kind] }));
+
+/** 벽 도구의 두 갈래: 붙이기(문 · 창 · 보드)와 재질(유리 · 난간). */
+const WALL_MODES: ReadonlyArray<DecoChoice<OfficeWallMode>> = [
+  { value: 'item', name: '붙이기', hint: '문 · 창 · 보드' },
+  { value: 'skin', name: '재질', hint: '유리 · 난간' },
+];
+/** 벽의 재질: 무엇이 달라지는지 한마디씩. */
+const SKIN_NOTE: Readonly<Record<string, string>> = { plain: '재질 지우기', glass: '뒤가 비쳐요', frost: '윤곽만 비쳐요', rail: '허리 높이' };
+const SKIN_CHOICES = OFFICE_WALL_SKIN_ORDER.map((kind) => ({ value: kind, name: OFFICE_WALL_SKIN_NAMES[kind], hint: SKIN_NOTE[kind] }));
+const DIM_STEPS = OFFICE_GLASS_DIMS.map((dim) => ({ value: dim, name: OFFICE_GLASS_DIM_NAMES[dim] }));
+const BLIND_STEPS = OFFICE_BLINDS.map((blind) => ({ value: blind, name: OFFICE_BLIND_NAMES[blind] }));
+const LEAF_STEPS = OFFICE_DOOR_LEAF_ORDER.map((leaf) => ({ value: leaf, name: OFFICE_DOOR_LEAF_NAMES[leaf] }));
+const FORM_STEPS = OFFICE_WINDOW_FORM_ORDER.map((form) => ({ value: form, name: OFFICE_WINDOW_SHAPES[form].name }));
 
 /** 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다. */
 function PickThumb({ parts }: { parts: readonly OfficeSketchPart[] }) {
@@ -98,6 +116,11 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   // 고른 방과 벽을 사이에 두고 맞닿은 방들(합칠 수 있는 방).
   const neighbors = useMemo(() => officeRoomNeighbors(rooms, roomIndex), [rooms, roomIndex]);
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
+  // 옵션을 보여 줄 벽붙이의 갈래: 붙이는 중이면 그 종류, 아니면 고른 것의 종류. 문과 테라스 문은 문짝, 창문은 모양 · 폭 · 블라인드.
+  const wallKindNow = edit.wallKind || wallItem?.kind || '';
+  const wallOf = wallKindNow === 'door' || wallKindNow === 'terrace' ? 'door' : wallKindNow === 'window' ? 'window' : '';
+  // 고른 벽 구간이 지금 보여 주는 재질(보통 벽이면 null).
+  const skinLook = edit.skinSpan ? officeWallSpanLook(deco.layout.wallSkins, edit.skinSpan) : null;
   const selected = edit.selectedId ? deco.layout.props.find((prop) => prop.id === edit.selectedId) ?? null : null;
   const isSet = edit.place === OFFICE_SEAT_SET;
   // 색을 고를 대상: 놓으려는 것(자리 세트면 그 책상) 또는 고른 가구.
@@ -246,7 +269,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
               ) : (
                 <ul className="office-deco-list">
                   <li>끌어 잡은 네모가 <b>벽으로 나뉜 새 방</b>이 됩니다. 깔린 바닥에 닿아 있어도 그렇습니다.</li>
-                  <li>지나다니려면 &lsquo;벽에 붙이기&rsquo;에서 문을 붙이세요.</li>
+                  <li>지나다니려면 &lsquo;벽&rsquo; 도구에서 문을 붙이세요.</li>
                   <li>나뉜 방은 아래 &lsquo;방&rsquo;에서 다시 합칠 수 있습니다.</li>
                 </ul>
               )}
@@ -264,6 +287,40 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
       )}
 
       {tool === 'wall' && (
+        <DecoGroup id="office-deco-wallmode" title="벽">
+          <DecoChoices label="벽에 할 일" cols={2} items={WALL_MODES} value={edit.wallMode} onPick={(mode) => store.setWallMode(mode)} />
+        </DecoGroup>
+      )}
+
+      {tool === 'wall' && edit.wallMode === 'skin' && (
+        <>
+          <DecoGroup id="office-deco-skin" title="벽 재질">
+            <DecoChoices label="벽 재질" cols={2} items={SKIN_CHOICES} value={edit.skinKind} onPick={(kind) => store.chooseSkin(kind)} />
+            <DecoHelp>벽을 따라 끌면 한 칸씩 칠해집니다. 유리와 난간도 벽이라 지나갈 수는 없습니다.</DecoHelp>
+          </DecoGroup>
+
+          <DecoGroup id="office-deco-skin-selected" title="고른 벽">
+            <DecoPicked name={skinLook && edit.skinSpan ? `${OFFICE_WALL_SKIN_NAMES[skinLook.kind]} ${edit.skinSpan.to - edit.skinSpan.from}칸` : '없음'}>
+              {/* 유리만: 비치는 정도와 블라인드. 난간에는 없다. */}
+              {skinLook && skinLook.kind !== 'rail' && (
+                <>
+                  <DecoRow label="비침" labelId="office-deco-skin-dim">
+                    <DecoSteps labelledBy="office-deco-skin-dim" options={DIM_STEPS} value={skinLook.dim} onPick={(dim) => store.setSkinOption({ dim })} />
+                  </DecoRow>
+                  <DecoRow label="블라인드" labelId="office-deco-skin-blind">
+                    <DecoSteps labelledBy="office-deco-skin-blind" options={BLIND_STEPS} value={skinLook.blind} onPick={(blind) => store.setSkinOption({ blind })} />
+                  </DecoRow>
+                </>
+              )}
+              <DecoActions>
+                <button type="button" className="office-deco-btn" disabled={!skinLook} onClick={() => store.removeSelected()}>보통 벽으로 <kbd>Del</kbd></button>
+              </DecoActions>
+            </DecoPicked>
+          </DecoGroup>
+        </>
+      )}
+
+      {tool === 'wall' && edit.wallMode === 'item' && (
         <>
           <DecoGroup id="office-deco-wall" title="벽에 붙일 것">
             <DecoChoices label="벽에 붙일 것" items={WALL_CHOICES} value={edit.wallKind} onPick={(kind) => store.chooseWall(kind)} />
@@ -284,6 +341,32 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                   />
                 </DecoRow>
               )}
+              {/* 문짝: 붙이는 중이면 다음에 붙일 문의 것, 붙여 둔 문을 골랐으면 그 문의 것. */}
+              {wallOf === 'door' && (
+                <DecoRow label="문짝" labelId="office-deco-wall-leaf">
+                  <DecoSteps labelledBy="office-deco-wall-leaf" options={LEAF_STEPS} value={edit.wallKind ? edit.wallLeaf : wallItem?.leaf ?? 'none'} onPick={(leaf) => store.chooseDoorLeaf(leaf)} />
+                </DecoRow>
+              )}
+              {wallOf === 'window' && (
+                <DecoRow label="모양" labelId="office-deco-wall-form">
+                  <DecoSteps labelledBy="office-deco-wall-form" options={FORM_STEPS} value={edit.wallKind ? edit.wallForm : wallItem ? officeWindowFormOf(wallItem) : 'normal'} onPick={(form) => store.chooseWindowForm(form)} />
+                </DecoRow>
+              )}
+              {/* 폭과 블라인드는 붙여 둔 창을 골랐을 때만. */}
+              {!edit.wallKind && wallItem?.kind === 'window' && (
+                <>
+                  <DecoRow label="폭">
+                    <DecoActions label="창의 폭">
+                      <button type="button" className="office-deco-btn" aria-label="한 칸 좁게" aria-disabled={wallItem.to - wallItem.from <= OFFICE_WINDOW_MIN_WIDTH} onClick={() => store.nudgeWindowWidth(-1)}>−</button>
+                      <span className="office-deco-count" aria-live="polite">{wallItem.to - wallItem.from}칸</span>
+                      <button type="button" className="office-deco-btn" aria-label="한 칸 넓게" aria-disabled={wallItem.to - wallItem.from >= OFFICE_WINDOW_MAX_WIDTH} onClick={() => store.nudgeWindowWidth(1)}>+</button>
+                    </DecoActions>
+                  </DecoRow>
+                  <DecoRow label="블라인드" labelId="office-deco-wall-blind">
+                    <DecoSteps labelledBy="office-deco-wall-blind" options={BLIND_STEPS} value={wallItem.blind ?? 0} onPick={(blind) => store.setWindowBlind(blind)} />
+                  </DecoRow>
+                </>
+              )}
               <DecoActions>
                 <button type="button" className="office-deco-btn" disabled={!wallItem} onClick={() => store.removeSelected()}>떼기 <kbd>Del</kbd></button>
               </DecoActions>
@@ -291,6 +374,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
               <DecoHelp>1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드는 번호마다 따로 저장되고, 떼어도 그림은 남습니다.</DecoHelp>
             )}
+            {wallOf === 'door' && <DecoHelp>문짝은 가까이 가면 열리고 지나가면 닫힙니다. 테라스 문은 앞에서 <kbd>F</kbd>로 여닫습니다.</DecoHelp>}
           </DecoGroup>
         </>
       )}
@@ -369,11 +453,18 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
               <dt>걷어 내기</dt><dd>네모를 끌어 잡기</dd>
             </>
           )}
-          {tool === 'wall' && (
+          {tool === 'wall' && edit.wallMode === 'item' && (
             <>
               <dt>붙이기</dt><dd>고른 뒤 벽 누르기</dd>
               <dt>옮기기</dt><dd>붙인 것을 끌기</dd>
               <dt>떼기</dt><dd><kbd>Delete</kbd></dd>
+            </>
+          )}
+          {tool === 'wall' && edit.wallMode === 'skin' && (
+            <>
+              <dt>칠하기</dt><dd>재질을 고른 뒤 벽을 따라 끌기</dd>
+              <dt>고르기</dt><dd>칠한 벽 누르기</dd>
+              <dt>지우기</dt><dd><kbd>Delete</kbd></dd>
             </>
           )}
           <dt>그만두기</dt><dd><kbd>Esc</kbd></dd>

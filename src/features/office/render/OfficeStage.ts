@@ -61,7 +61,7 @@ import {
   officeExpandBounds, officeLowResView, officeViewAngle, officeViewFits, officeViewSame, officeZoomMaxStep, officeZoomView,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
-import { officeNearestFree, officeRoomAt } from '../domain/officeGrid';
+import { officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
@@ -147,6 +147,8 @@ export interface OfficeDevHandle {
     props: number; seated: boolean; editing: boolean; prompt: string;
     /** 방의 수, 내려가 있는 가로 벽의 수, 휠로 물러난 단계와 그때의 축소 배수. */
     rooms: number; wallsDown: number; zoom: number; minify: number;
+    /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림). */
+    doors: number[];
     /** 직접 그린 그림의 수, 내 캐릭터를 고친 적이 있는지. */
     arts: number; avatarCustom: boolean;
     /** 열려 있는 것(보드 패널·내 자리 화면), 그려 둔 보드의 수. */
@@ -457,6 +459,7 @@ export class OfficeStage {
           geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, live: liveStages,
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
+          doors: this.scene?.doorsOpen() ?? [],
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
           open: this.open, boards: this.faces.size,
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
@@ -826,10 +829,11 @@ export class OfficeStage {
       const resized = !before || bounds.x0 !== this.bounds.x0 || bounds.z0 !== this.bounds.z0 || bounds.x1 !== this.bounds.x1 || bounds.z1 !== this.bounds.z1;
       this.bounds = bounds;
       // 방을 다시 지으면 보드의 판도 새로 만든다(옛 판의 그림은 장면이 치운다).
-      if (before && before.wallItems === layout.wallItems && before.rooms !== layout.rooms && officeRoomsSameShape(before.rooms, layout.rooms)) {
+      if (before && before.wallItems === layout.wallItems && before.wallSkins === layout.wallSkins && before.rooms !== layout.rooms && officeRoomsSameShape(before.rooms, layout.rooms)) {
         // 바닥의 색 · 무늬만 바뀌었다: 그 방의 바닥 그림만 바꾼다. 벽 · 보드 · 가스(구름의 모양까지)는 그대로다.
         scene.setFloorLooks(this.grid.rooms);
-      } else if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems) {
+      } else if (!before || before.rooms !== layout.rooms || before.wallItems !== layout.wallItems || before.wallSkins !== layout.wallSkins) {
+        // 벽의 재질(유리 · 난간)이 바뀌어도 벽을 다시 짓는다.
         this.faces.clear();
         scene.setRoom(this.grid, layout);
         // 가스의 격자도 방 모양을 따라 새로 만든다. 열어 둔 창문·테라스 문과 방마다의 공기는 이어받고, 구름의 모양은 버린다.
@@ -942,15 +946,15 @@ export class OfficeStage {
     if (seat) { this.walker.x = seat.x; this.walker.z = seat.z; if (seat.face) this.walker.dir = seat.face; } else this.standUp();
   }
 
-  /** 내 자리에 닿을 만큼 가까운지. */
+  /** 내 자리에 닿을 만큼 가까운지. 같은 방 안에서만 닿는다 — 벽 너머의 자리에는 앉지 않는다. */
   private nearMySeat(): OfficeSeat | null {
     const seat = this.seatOf(this.deco.getState().deco.mySeat);
-    return seat && Math.hypot(this.walker.x - seat.x, this.walker.z - seat.z) < OFFICE_SEAT_REACH ? seat : null;
+    return seat && Math.hypot(this.walker.x - seat.x, this.walker.z - seat.z) < OFFICE_SEAT_REACH && officeSameRoom(this.grid, this.walker, seat) ? seat : null;
   }
 
-  /** 닿는 소파 · 스툴 · 벤치의 자리 가운데 가장 가까운 것. */
+  /** 닿는 소파 · 스툴 · 벤치의 자리 가운데 가장 가까운 것. 내가 서 있는 방의 것만(벽에 붙여 놓은 소파에 옆방에서 앉지 않게). */
   private nearOpenSeat(): OfficeSeat | null {
-    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH);
+    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH, (seat) => !officeSameRoom(this.grid, this.walker, seat));
   }
 
   /** 앉는다. 보는 쪽이 정해진 자리(의자 · 소파 · 벤치)면 그쪽을 보고, 스툴은 보던 쪽 그대로다. */
@@ -966,14 +970,15 @@ export class OfficeStage {
   /**
    * 가장 가까운 빈칸으로 일어난다: 소파 · 벤치는 앉아서 보던 쪽 앞(방에 놓인 방향 — 시점을 돌려도 같다),
    * 의자 · 스툴은 화면의 아래쪽(돌리지 않았으면 예전처럼 남쪽)으로 일어나 화면 쪽을 본다.
-   * 자리가 이미 없어졌으면(가구를 지웠다) 화면의 아래쪽이다.
+   * 자리가 이미 없어졌으면(가구를 지웠다) 내가 있던 곳에서 화면의 아래쪽이다. 자리가 있는 방을 벗어나지 않는다 — 그 앞이 벽이면
+   * 벽 너머가 아니라 같은 방의 가까운 칸이다(officeStandSpot).
    */
   private standUp(): void {
     if (!this.seatId) return;
     const seat = this.seatOf(this.seatId), faced = seat?.open && seat.face ? seat.face : null;
     const step = faced ? OFFICE_FACING_STEP[faced] : officeTurnPointBack(this.builtTurn, 0, 1);
     this.seatId = null;
-    const walker = this.walker, free = officeNearestFree(this.grid, walker.x + step.x, walker.z + step.z);
+    const walker = this.walker, free = officeStandSpot(this.grid, seat ?? walker, step);
     if (free) { walker.x = free.x; walker.z = free.z; }
     walker.dir = faced ?? officeTurnFacingBack(this.builtTurn, 'D');
     this.wake();
@@ -1169,8 +1174,10 @@ export class OfficeStage {
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);
+    // 문짝은 내가 가까이 가면 열리고 지나가면 닫힌다(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
+    const leafing = this.scene.stepDoors([this.walker], dt, this.reduce);
     this.placeBubble(dt, lift);
-    const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || this.hop > 0;
+    const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
     const swinging = this.yaw !== this.yawGoal;
     if (swung) this.mustDraw = true;
