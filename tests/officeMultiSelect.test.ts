@@ -11,7 +11,7 @@ import {
 } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
-import { officeFurniture, officePropRect } from '../src/features/office/domain/officeFurniture.ts';
+import { officeFurniture, officePropOption, officePropRect } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { checkOffice } from './helpers/officeInvariants.ts';
@@ -565,6 +565,50 @@ test('Esc in the colour window gives a group of mixed colours its own colours ba
   assert.match(panel, /value=\{many\.tint \?\? many\.colors\[0\]\} onLive=\{\(hex\) => store\.pickTint\(hex, \{ live: true, from: many\.tint \?\? many\.colors\[0\] \}\)\}/);
 });
 
+test('the furniture of piece 3-3 goes along: a desk keeps its screens and a stool stays my seat through a move, a turn and a copy', () => {
+  // 3-3 gave a piece a shape option (look — the screens on a desk), a stool that can be my seat, and pieces that block only part of
+  // their cell (a parasol's pole). The group's work copies and patches whole pieces, so whatever a piece carries goes with it.
+  const start: OfficeDeco = {
+    layout: { ...empty, props: [{ ...P('k', 'desk', 6, 5), look: { screens: 3 } }, P('t', 'stool', 6.5, 6, 0, '#2f8f86'), P('o', 'sofa2', 9, 5), P('u', 'parasol', 4, 5)] },
+    mySeat: 't',
+  };
+  const { store, saved } = open(start);
+  const carried = () => props(store).map((prop) => [prop.kind, officePropOption(prop, 'screens'), prop.tint]);
+  store.pickAll(null);
+  assert.equal(picked(store).length, 4);
+  assert.equal(store.nudge(1, 0), true);
+  assert.deepEqual([at(store, 'k'), at(store, 'u'), saved.length], [[7, 5, 0], [5, 5, 0], 1]);
+  store.rotate();
+  assert.equal(said(store), '돌렸어요: 가구 4개');
+  assert.deepEqual(carried(), [['desk', 3, undefined], ['stool', 0, '#2f8f86'], ['sofa2', 0, undefined], ['parasol', 0, undefined]]);
+  assert.deepEqual([props(store)[0].look, store.getState().deco.mySeat], [{ screens: 3 }, 't']);
+  checkOffice(store.getState().deco);
+  store.duplicateSelected();
+  assert.equal(said(store), '복제했어요: 가구 4개. 끌거나 방향키로 함께 옮깁니다.');
+  const copies = props(store).slice(4);
+  assert.deepEqual(copies.map((prop) => [prop.kind, prop.look, prop.tint, prop.rot]), props(store).slice(0, 4).map((prop) => [prop.kind, prop.look, prop.tint, prop.rot]));
+  assert.deepEqual([picked(store), store.getState().deco.mySeat, saved.length], [copies.map((prop) => prop.id), 't', 3], 'my seat is the stool it was, not its copy');
+  checkOffice(store.getState().deco);
+  // what is written is read back the same here; the versions that are out keep every piece and drop only the option (as 3-3 pinned)
+  const read = parseOfficeSavedLayout(JSON.parse(JSON.stringify({ version: 1, layout: saved[2].layout, mySeat: saved[2].mySeat })))!;
+  assert.deepEqual(read, { version: 1, layout: saved[2].layout, mySeat: saved[2].mySeat });
+  for (const old of assertReleasedReadLayout(read, 'a copied group with the furniture of 3-3') as Array<{ layout: { props: Array<{ id: string }> }; mySeat: string | null }>) {
+    assert.deepEqual([old.layout.props.map((prop) => prop.id), old.mySeat], [props(store).map((prop) => prop.id), 't']);
+  }
+  // the option is one piece's: on the copied desk alone it changes that desk, with many picked there is nothing to set
+  store.setOption('screens', 0);
+  assert.equal(saved.length, 3);
+  press(store, middle(copies[0]));
+  store.setOption('screens', 0);
+  assert.deepEqual([props(store).filter((prop) => prop.kind === 'desk').map((prop) => officePropOption(prop, 'screens')), saved.length], [[3, 0], 4]);
+  // removing the lot with my stool in it leaves no seat of mine pointing at nothing
+  store.pickAll(null);
+  store.removeSelected();
+  assert.deepEqual([props(store), store.getState().deco.mySeat], [[], null]);
+  store.undo();
+  assert.equal(store.getState().deco.mySeat, 't');
+});
+
 test('what is picked follows the layout: undo, a fresh layout and pieces that are gone let go; the single pick works as it did', () => {
   const { store } = open();
   store.pickAll(null);
@@ -748,6 +792,14 @@ const STARTS: ReadonlyArray<{ name: string; deco: OfficeDeco }> = [
   { name: 'the saved layout with the split floor', deco: { layout: FIXTURE.layout, mySeat: FIXTURE.mySeat } },
   // (the wide standing picture does not turn: a group with it in is the one shape that a turn can push into itself)
   { name: 'two rooms with a door, and pictures I drew', deco: { layout: { ...TWO_ROOMS, props: [...TWO_ROOMS.props, P('s', 'art-s11-1', 4, 4), P('w', 'art-s21-3', 2, 4), P('f', 'art-f22-2', 5, 1), P('r', 'rug', 9, 1)] }, mySeat: 'b' } },
+  // (piece 3-3: a desk with three screens, a stool that is my seat, a sofa and a bench to sit on, pantry pieces, a parasol that blocks only its pole)
+  {
+    name: 'two rooms with the furniture of piece 3-3',
+    deco: {
+      layout: { ...TWO_ROOMS, props: [...TWO_ROOMS.props, { ...P('k', 'desk', 5, 3), look: { screens: 3 } }, P('t', 'stool', 5.5, 4), P('o', 'sofa2', 9, 1, 2, '#7a70d8'), P('g', 'fridge', 12, 1), P('n', 'bin', 11, 1), P('u', 'parasol', 9, 4), P('h', 'bench', 11, 4, 1)] },
+      mySeat: 't',
+    },
+  },
 ];
 
 interface Tally { bands: number; moves: number; refused: number; nudges: number; turns: number; copies: number; removals: number; tints: number; undos: number; largest: number }
@@ -838,6 +890,14 @@ function run(seed: number, steps: number): Tally {
       // the list and the single pick agree, and name pieces that are there
       const ids = new Set(deco.layout.props.map((prop) => prop.id));
       assert.equal(ids.size, deco.layout.props.length, 'piece ids are unique');
+      // a piece is still what it was: nothing here changes its kind or its shape option (the screens on a desk)
+      if (deco !== before) {
+        const was = new Map(before.layout.props.map((prop) => [prop.id, prop]));
+        for (const prop of deco.layout.props) {
+          const old = was.get(prop.id);
+          if (old && !history) assert.deepEqual([prop.kind, prop.look], [old.kind, old.look], `${prop.id} changed what it is`);
+        }
+      }
       for (const id of list) assert.ok(ids.has(id), `${id} is picked but gone`);
       assert.equal(new Set(list).size, list.length, 'picked once each');
       assert.equal(edit.selectedId, list.length === 1 ? list[0] : null);
