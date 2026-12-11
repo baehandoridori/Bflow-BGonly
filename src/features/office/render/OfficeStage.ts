@@ -1164,7 +1164,9 @@ export class OfficeStage {
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {
-      labels.face(this.camera);
+      // 한 칸이 화면에서 몇 점인지 알려 준다: 멀리 물러났을 때 글자가 읽히는 크기 아래로 내려가지 않게.
+      const view = this.view;
+      labels.face(this.camera, view ? OFFICE_TEXEL * view.scale / view.minify / (window.devicePixelRatio || 1) : 0);
       renderer.render(labels.scene, this.camera);
       calls += renderer.info.render.calls;
     }

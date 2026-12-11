@@ -9,7 +9,8 @@ import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, off
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
-import { officeRoomName, officeRoomTitle, officeSeatLabels } from '../src/features/office/domain/officeNames.ts';
+import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelLevels, officeSeatLabels } from '../src/features/office/domain/officeNames.ts';
+import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
 
@@ -134,6 +135,30 @@ test('a typed name is cleaned: control characters and runs of blanks become one 
   assert.equal(officeNameClean(7 as unknown as string, 12), '');
 });
 
+test('a name with nothing to see is an empty name: pasted unseen letters leave no blank title and no blank tag', () => {
+  // zero-width blank, the Hangul filler people paste as an "empty nickname", joiners and marks on their own, a tag letter, the second block of control letters
+  for (const unseen of ['​', 'ㅤ', '​‍️', ' ⁠ ­ ', '\u{e0001}', '\u0085', 'ᅟᅠ', 'ﾠ', '‮']) {
+    assert.equal(officeNameClean(unseen, 12), '', JSON.stringify(unseen));
+  }
+  assert.equal(officeNameClean('가\u0085나', 12), '가 나', 'a control letter of the second block is a blank as well');
+  assert.equal(officeNameClean('👨‍👩‍👧', 12), '👨‍👩‍👧', 'the joiners inside a picture letter stay');
+  assert.equal(officeNameClean('❤️', 12), '❤️');
+  assert.equal(officeNameClean('회의​실', 12), '회의​실', 'an unseen letter inside a name that can be read is left alone');
+  assert.equal(officeNameClean('가ㅤㅤㅤ', 2), '가ㅤ');
+  assert.equal(officeNameClean('ㅤㅤ가', 2), '', 'cut down to unseen letters only: empty');
+
+  const initial: OfficeDeco = { layout: twoRooms, mySeat: null };
+  const { store, saved } = open(initial);
+  assert.equal(store.renameRoom(1, 'ㅤ'), false, 'the room keeps its name');
+  assert.equal(store.getState().deco, initial);
+  assert.equal(store.setSeatName('p-16', '​'), false, 'no tag is made');
+  assert.equal(store.setSeatName('p-16', '민지'), true);
+  assert.equal(store.setSeatName('p-16', '​'), true, 'like an empty name, it removes the tag');
+  assert.equal('seat' in store.getState().deco.layout.props.find((prop) => prop.id === 'p-16')!, false);
+  assert.equal(saved.length, 2);
+  assert.equal(officeSeatLabels(DEFAULT_OFFICE_LAYOUT.props, 'p-17', 'ㅤ').length, 0, 'an account name nobody can see puts no tag on my seat');
+});
+
 test('renaming a room: one step that is saved and undone; an empty name keeps the old one', () => {
   const initial: OfficeDeco = { layout: twoRooms, mySeat: null };
   assert.equal(officeDecoRoomName(initial, 0, '   '), initial);
@@ -212,6 +237,44 @@ test('the room named under the title, and the tags that are shown', () => {
   // a tag on something that is not a seat (written by hand into the file) is not shown
   const desk = DEFAULT_OFFICE_LAYOUT.props.map((prop) => (prop.kind === 'desk' ? { ...prop, seat: { name: '책상' } } : prop));
   assert.deepEqual(officeSeatLabels(desk, null, ''), []);
+});
+
+test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {
+  const H = 0.34, STEP = 0.38, GAP = 0.04;
+  const box = (u: number, w: number, v = 0): OfficeSeatLabelBox => ({ u, v, w, h: H });
+  /** The tags as they end up, and whether any two of them touch. */
+  const covers = (boxes: OfficeSeatLabelBox[], levels: number[]) => boxes.some((a, i) => boxes.some((b, j) => {
+    if (j <= i) return false;
+    const av = a.v + levels[i] * STEP, bv = b.v + levels[j] * STEP;
+    return Math.abs(a.u - b.u) < (a.w + b.w) / 2 && av < bv + b.h && bv < av + a.h;
+  }));
+  // short names (three letters are about 0.6 of a cell): nothing moves — the picture of an office with short names is the old one
+  assert.deepEqual(officeSeatLabelLevels([box(0, 0.6), box(1, 0.6), box(2, 0.6)], STEP, GAP), [0, 0, 0]);
+  assert.deepEqual(officeSeatLabelLevels([box(0, 1.7), box(2, 1.7)], STEP, GAP), [0, 0], 'desks two cells apart: ten letters still fit');
+  assert.deepEqual(officeSeatLabelLevels([], STEP, GAP), []);
+  // three stools a cell apart: a short name, six letters, ten letters. Before, the third covered half of the second.
+  const stools = [box(5.5, 0.58), box(6.5, 1.13), box(7.5, 1.68)];
+  assert.equal(covers(stools, [0, 0, 0]), true, 'this is what was drawn');
+  assert.deepEqual(officeSeatLabelLevels(stools, STEP, GAP), [0, 0, 1]);
+  assert.equal(covers(stools, officeSeatLabelLevels(stools, STEP, GAP)), false);
+  // a whole row of long names goes up and down in turn
+  const row = [0, 1, 2, 3, 4, 5].map((u) => box(u, 1.68));
+  assert.deepEqual(officeSeatLabelLevels(row, STEP, GAP), [0, 1, 0, 1, 0, 1]);
+  assert.equal(covers(row, officeSeatLabelLevels(row, STEP, GAP)), false);
+  // the answer belongs to the seats, not to the order they came in
+  const shuffled = [row[3], row[0], row[5], row[2], row[4], row[1]];
+  assert.deepEqual(officeSeatLabelLevels(shuffled, STEP, GAP), [1, 0, 1, 0, 0, 1]);
+  // a tag of the row behind is where the raised one would go: one of them takes the next step, and nothing is covered
+  const twoRows = [box(0, 1.68), box(1, 1.68), box(1, 1.68, 0.4)];
+  const lifted = officeSeatLabelLevels(twoRows, STEP, GAP);
+  assert.equal(covers(twoRows, lifted), false, JSON.stringify(lifted));
+  assert.ok(lifted.every((level) => level >= 0 && level < OFFICE_SEAT_LABEL_LEVELS));
+  // every step is taken: it stays where it was (as before) instead of flying off
+  const full = [box(0, 1, 0), box(0, 1, STEP), box(0, 1, STEP * 2), box(0.5, 1, 0)];
+  assert.deepEqual(officeSeatLabelLevels(full, STEP, GAP), [0, 0, 0, 0]);
+  // seen from far away the tags are drawn bigger (so that they can still be read): three in a row then take three steps
+  const far = stools.map((b) => ({ u: b.u, v: b.v, w: b.w * 3, h: b.h * 3 }));
+  assert.deepEqual(officeSeatLabelLevels(far, STEP * 3, GAP), [0, 1, 2]);
 });
 
 // ── one list of recent colours ──

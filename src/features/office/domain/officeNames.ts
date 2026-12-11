@@ -38,6 +38,36 @@ export interface OfficeSeatLabel {
   mine: boolean;
 }
 
+/** 이름표 하나가 화면에서 차지하는 자리. 카메라의 오른쪽 · 위쪽으로 잰 칸이다: 가운데 u, 딱지의 아랫변 v, 폭 w, 높이 h. */
+export interface OfficeSeatLabelBox { u: number; v: number; w: number; h: number }
+
+/** 겹치는 이름표를 올려 놓는 단의 수(0단 = 제자리). */
+export const OFFICE_SEAT_LABEL_LEVELS = 3;
+
+/**
+ * 이름표마다 몇 단 올릴지(0 = 제자리). 붙어 있는 자리의 긴 이름은 옆자리의 이름표를 덮는다 — 왼쪽부터 차례로 놓으면서, 이미 놓인
+ * 것과 겹치면 한 단(step 칸)씩 올려 빈 데를 찾는다. 나란한 자리는 한 칸 건너 하나씩 올라가 지그재그가 된다. 어느 단에도 빈 데가
+ * 없으면 제자리에 둔다. 겹치지 않는 이름표는 건드리지 않는다(이름이 짧은 사무실의 그림은 예전과 같다).
+ * 받은 순서와 상관없이 같은 답을 낸다(자리로 줄을 세운다). gap 은 옆 이름표와 두는 틈(칸).
+ */
+export function officeSeatLabelLevels(boxes: readonly OfficeSeatLabelBox[], step: number, gap = 0.04): number[] {
+  const levels = boxes.map(() => 0), placed: Array<{ left: number; right: number; bottom: number; top: number }> = [];
+  const order = boxes.map((_, index) => index).sort((a, b) => boxes[a].u - boxes[b].u || boxes[a].v - boxes[b].v || a - b);
+  for (const index of order) {
+    const { u, v, w, h } = boxes[index], left = u - w / 2 - gap, right = u + w / 2 + gap;
+    const free = (level: number) => {
+      const bottom = v + level * step, top = bottom + h;
+      return !placed.some((other) => left < other.right && right > other.left && bottom < other.top && top > other.bottom);
+    };
+    let level = 0;
+    while (level < OFFICE_SEAT_LABEL_LEVELS && !free(level)) level += 1;
+    if (level >= OFFICE_SEAT_LABEL_LEVELS) level = 0;
+    levels[index] = level;
+    placed.push({ left, right, bottom: v + level * step, top: v + level * step + h });
+  }
+  return levels;
+}
+
 /**
  * 이름표를 띄울 자리들. 이름을 적은 의자와, 이름을 적지 않았어도 내 자리(내 이름). 내 이름이 비었으면 내 자리에도 띄우지 않는다.
  */

@@ -244,10 +244,17 @@ export const OFFICE_ROOM_NAME_INPUT = 12;
 /** 꾸미기의 자리 이름 칸이 받는 글자 수(파일은 OFFICE_SEAT_NAME_MAX 까지 받는다 — 의자 위의 작은 이름표에 들어가는 길이). */
 export const OFFICE_SEAT_NAME_INPUT = 10;
 
-/** 적어 넣은 이름을 다듬는다: 줄 바꿈 같은 조종 글자는 빈칸으로, 이어진 빈칸은 하나로, 앞뒤 빈칸은 떼고, max 글자에서 자른다. */
+/** 화면에 아무것도 그려지지 않는 글자들(폭 없는 빈칸 · 채움 글자 · 방향 표시 · 꾸밈 표시). 이름 안에 섞인 것은 그대로 둔다(그림 글자를 잇는 데 쓰인다). */
+const UNSEEN = /[­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ\u{e0000}-\u{e0fff}]/gu;
+
+/**
+ * 적어 넣은 이름을 다듬는다: 줄 바꿈 같은 조종 글자는 빈칸으로, 이어진 빈칸은 하나로, 앞뒤 빈칸은 떼고, max 글자에서 자른다.
+ * 보이는 글자가 하나도 없으면 빈 이름이다(붙여 넣은 '안 보이는 글자'만으로는 이름이 되지 않는다 — 빈 제목 · 빈 이름표를 남기지 않게).
+ */
 export function officeNameClean(value: string, max: number): string {
   if (typeof value !== 'string') return '';
-  return Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
+  const name = Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('').trim();
+  return name.replace(UNSEEN, '').trim() ? name : '';
 }
 
 /** 방의 이름을 바꾼다. 다듬고 나서 빈 이름이거나 지금 이름 그대로면(없는 방이어도) 받은 값을 그대로 돌려준다 — 빈 이름은 예전 이름으로 남는다. */
