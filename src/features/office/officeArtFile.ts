@@ -69,5 +69,6 @@ export function officeDecoWithArt(loaded: OfficeDecoLoaded, art: Pick<OfficeArtL
   if (props.length === layout.props.length && rooms === layout.rooms) return loaded;
   const deco = { ...loaded.deco, layout: { ...layout, props, rooms } };
   if (props.length === layout.props.length) return { ...loaded, deco };
-  return art.known ? { ...loaded, deco } : { deco, writable: false, note: loaded.note || OFFICE_ART_NOTES.propsHeld };
+  // 배치 저장을 끄는 날에도 그 밖에 읽은 것(내 책상에 해 둔 것)은 그대로 들고 간다 — 화면에는 보여야 한다.
+  return art.known ? { ...loaded, deco } : { ...loaded, deco, writable: false, note: loaded.note || OFFICE_ART_NOTES.propsHeld };
 }

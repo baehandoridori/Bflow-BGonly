@@ -193,3 +193,27 @@ test('released versions read a terrace room and the outdoor floors: the kind and
   assert.deepEqual(unknown.layout.rooms[1].pattern, { kind: 'deck', second: '#3a3d52' });
   assert.equal(parseOfficeSavedLayout(plain)!.layout.rooms.some((room) => 'kind' in room), false);
 });
+
+// Round 3, piece 3-5: my desk — `myDesk` beside `mySeat` in the layout file, `deskArts` beside `arts` in the art file.
+test('released versions read a layout with my desk on it and an art file with the things I drew for it: only those two fields are lost', () => {
+  const mine = { items: [{ kind: 'mug', x: 3, z: 5 }, { kind: 'pot', x: -10, z: 4 }, { kind: 'drawn-1', x: 0, z: 6 }], look: { screens: 2 } };
+  for (const [label, file] of [['the first layout', firstSaved()], ['the December layout', hansol()]] as const) {
+    const plain = parseOfficeSavedLayout(clone(file));
+    const saved = parseOfficeSavedLayout({ ...clone(file), myDesk: mine });
+    assert.ok(plain && saved);
+    assert.deepEqual(saved.myDesk, mine);
+    for (const read of assertReleasedReadLayout(saved, `${label} with my desk`)) assert.deepEqual(read, plain, 'the layout and my seat are all there');
+  }
+  // the monitor choice alone, and the most a desk can hold
+  const full = parseOfficeSavedLayout({ ...firstSaved(), myDesk: { items: Array.from({ length: 10 }, (_, n) => ({ kind: 'laptop', x: n - 5, z: -64 })), look: { screens: 0 } } });
+  assert.ok(full && full.myDesk?.items.length === 10);
+  for (const read of assertReleasedReadLayout(full, 'a full desk')) assert.deepEqual(read, parseOfficeSavedLayout(firstSaved()));
+  // the art file: twelve drawings for the desk beside a library the released version knows
+  const data = Buffer.alloc(16 * 16 * 4, 0x7f).toString('base64');
+  const base = { version: 1, avatar: null, arts: [], colors: ['#7a70d8'], gas: '#9bbf4a' };
+  const art = parseOfficeSavedArt({ ...base, deskArts: Array.from({ length: 12 }, (_, n) => ({ id: `drawn-${n + 1}`, data })) });
+  assert.ok(art && art.deskArts?.length === 12);
+  for (const read of assertReleasedReadArt(art, 'desk drawings')) assert.deepEqual(read, parseOfficeSavedArt(base), 'the avatar, the furniture drawings, the colours and the gas colour are all there');
+  // and the same name in `arts` is what they refuse — which is why it is never written there
+  assert.throws(() => assertReleasedReadArt({ ...base, arts: [{ id: 'drawn-1', data }] }), /읽지 못한다/);
+});

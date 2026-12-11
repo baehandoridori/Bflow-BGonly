@@ -225,7 +225,13 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   // space that is not shown does nothing — both before the walk (3차 3-2, tests/officeSpaces.test.ts)
   assert.match(stage, /const way = this\.open \? null : this\.wayAimed\(point\);\r?\n\s*if \(way\) \{[\s\S]{0,260}?this\.walkTo\(spot\.x, spot\.z\);\r?\n\s*return;\r?\n\s*\}/);
   // (through an ordinary door to a space that is not shown, the click walks to the front of that door; anywhere else there it does nothing)
-  assert.match(stage, /if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{\r?\n\s*const door = this\.viewSpace === null \? null : officeSpaceDoorNear\(this\.spaceDoors, this\.viewSpace, point, 0\.9, 2\.6\);\r?\n\s*if \(door\) \{ if \(this\.seatId\) this\.standUp\(\); this\.walkTo\(door\.front\.x, door\.front\.z\); \}\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(point\.x, point\.z\);/);
+  assert.match(stage, /if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{\r?\n\s*const door = this\.viewSpace === null \? null : officeSpaceDoorNear\(this\.spaceDoors, this\.viewSpace, point, 0\.9, 2\.6\);\r?\n\s*if \(door\) \{ if \(this\.seatId\) this\.standUp\(\); this\.walkTo\(door\.front\.x, door\.front\.z\); \}\r?\n\s*return;\r?\n\s*\}/);
+  // …and a click on my desk opens the my-desk panel (piece 3-5) — after the board and the window, so a board on the wall behind a desk still
+  // opens, and after the check of the space, so a desk that is not drawn (seen from the terrace) is not clicked
+  assert.match(stage, /if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}[\s\S]{0,1400}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{[\s\S]{0,400}?return;\r?\n\s*\}\r?\n\s*\/\/[^\n]*\r?\n\s*if \(this\.myDeskAimed\(point\)\) \{ this\.myDesk\(\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(point\.x, point\.z\);/);
+  // what the mouse can aim at on a wall is only what is drawn: nothing hung in a space that is not shown
+  assert.match(stage, /private seenRoom\(\): OfficeTurnedRoom \{\r?\n\s*const items = this\.aimItems\(\), kept = this\.seen;/);
+  assert.match(stage, /return !run \|\| officeSpaceShown\(view, officeSpaceOfRoom\(this\.spaces, run\.room\)\);/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
   assert.match(stage, /this\.faces\.clear\(\);[\s\S]{0,200}?scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);

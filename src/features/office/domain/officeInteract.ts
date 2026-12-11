@@ -26,8 +26,8 @@ import { officeWallItemRun } from './officeRooms.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
-/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면. */
-export type OfficeOpenKind = 'board' | 'desk';
+/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5). */
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
@@ -73,7 +73,8 @@ const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S:
 /** 지금 F 를 누르면 무엇이 되는지. 할 일이 없으면 null. */
 export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.open === 'board') return { type: 'close' };
-  if (state.open === 'desk') return null;
+  // 내 자리 화면과 내 책상 패널은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
+  if (state.open === 'desk' || state.open === 'mydesk') return null;
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
@@ -86,14 +87,17 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
-export function officeFPrompt(action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean; way?: string } = {}): string {
+export function officeFPrompt(
+  action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean } = {},
+): string {
   if (!action) return '';
   switch (action.type) {
     case 'close': return 'F 닫기';
     case 'release': return 'F 손 놓기';
     case 'throw': return 'F 던지기';
     case 'stand': return 'F 일어나기';
-    case 'desk': return 'F 내 자리 화면 열기 · 움직이면 일어납니다';
+    // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
+    case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'way': return `F ${names.way ?? '테라스'}로`;

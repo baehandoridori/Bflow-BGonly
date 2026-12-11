@@ -46,12 +46,15 @@ import {
 } from 'three';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_TEXEL } from '@/shared/officeLayout';
-import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
+import type { OfficeFacing, OfficeLayout, OfficeMyDesk, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
+import type { OfficeDeskStore } from '../domain/officeDeskStore';
+import { officeDeskAimed, officeMyDeskView } from '../domain/officeDeskTop';
+import type { OfficeMyDeskView } from '../domain/officeDeskTop';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
+import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
@@ -76,6 +79,7 @@ import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalke
 import type { OfficeWalker } from '../domain/officeMove';
 import { officeSeatLabels, officeSeatLabelsMoved } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
+import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import {
   OFFICE_PORTAL_TWIN, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor,
@@ -119,6 +123,10 @@ export interface OfficeStageOptions {
   deco: OfficeDecoStore;
   /** 내 캐릭터 그림과 직접 그린 그림. 무대는 읽고 지켜보기만 한다. */
   art: OfficeArtStore;
+  /** 내 책상에 내가 해 둔 것(소품과 모니터 수). 무대는 읽고 지켜보기만 한다. 없으면 책상 위에 아무것도 올리지 않는다. */
+  desk?: OfficeDeskStore;
+  /** 내 책상 꾸미기 패널을 열어 달라(내 책상을 눌렀다 · 오른쪽 위의 단추). */
+  onOpenMyDesk?: () => void;
   /** 설정 '움직임: 최소' 또는 OS 동작 줄이기. 카메라 이동을 바로 끝난 모습으로 바꾼다(걷는 모습은 정보라서 남긴다). */
   reduceMotion: boolean;
   /** 처음 그릴 시점(기울기와 원근). 없으면 기본 시점. 뒤에 바꿀 때는 setViewAngle. */
@@ -189,6 +197,8 @@ export interface OfficeDevHandle {
      * 공간마다의 묶음 수 · 켜진 수 · 가구 수 · 보이는 가구 수, 방을 통째로 다시 지은 횟수(공간만 바뀔 때는 늘지 않는다).
      */
     space: { count: number; here: number; view: number | null; ways: number; parts: number; shown: number; props: number; propsShown: number; builds: number };
+    /** 내 책상: 그 가구의 id(없으면 null), 보이는 모니터 수, 올려 둔 소품의 수와 장면에 지어 둔 소품의 수. */
+    myDesk: { id: string | null; screens: number; items: number; built: number };
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -200,6 +210,9 @@ export interface OfficeDevHandle {
   deco: OfficeDecoStore;
   /** 내 캐릭터 그림과 직접 그린 그림을 쥔 곳. */
   art: OfficeArtStore;
+  /** 내 책상에 해 둔 것을 쥔 곳(없으면 null)과, 내 책상 패널을 여는 길(단추를 누른 것처럼). */
+  desk: OfficeDeskStore | null;
+  myDesk(): boolean;
   /** 휠을 n 칸 굴린 것처럼 물러나거나(+) 다가간다(-). 꾸미기 모드에서만 먹는다. */
   zoomBy(steps: number): void;
   /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
@@ -252,6 +265,13 @@ export class OfficeStage {
   private offDeco: (() => void) | null = null;
   private readonly art: OfficeArtStore;
   private offArt: (() => void) | null = null;
+  private readonly desk: OfficeDeskStore | null;
+  private offDesk: (() => void) | null = null;
+  /**
+   * 장면에 지어 둔 내 책상: 그때의 가구 목록 · 내 자리 · 내 책상에 해 둔 것과, 거기서 나온 것(view — 내 책상이 없으면 null).
+   * 셋 가운데 하나라도 달라졌을 때만 다시 본다(syncMyDesk).
+   */
+  private deskShown: { props: readonly OfficeProp[]; seat: string | null; mine: OfficeMyDesk | null; view: OfficeMyDeskView | null } | null = null;
   /** 지금 화면에 지어 둔 배치·미리 보기·끄는 가구. 달라졌을 때만 다시 짓는다. */
   private shownLayout: OfficeLayout | null = null;
   private shownShape: OfficePlaceShape | null = null;
@@ -300,6 +320,8 @@ export class OfficeStage {
   private snapTurn = false;
   /** 화면에서 본 틀로 돌려 둔 방(마우스로 보드 · 창문을 가리키는지 볼 때 쓴다)과, 그것을 만든 재료. */
   private seen: { room: OfficeTurnedRoom; grid: OfficeGrid; items: readonly OfficeWallItem[] } | null = null;
+  /** 지금 보이는 공간에서 가리킬 수 있는 벽붙이(aimItems)와, 그것을 고른 재료. */
+  private aimable: { items: readonly OfficeWallItem[]; view: number; grid: OfficeGrid; list: readonly OfficeWallItem[] } | null = null;
   /** 마지막 장의 카메라 자리. 가로 벽이 어디까지 가리는지를 정한다(시점에 따라 다르다). */
   private eye: OfficeEye | null = null;
   private reduce: boolean;
@@ -379,6 +401,7 @@ export class OfficeStage {
   /** WebGL 을 켤 수 없으면 던진다. 그때는 아무것도 남기지 않는다. */
   constructor(host: HTMLElement, options: OfficeStageOptions) {
     this.host = host; this.options = options; this.reduce = options.reduceMotion; this.deco = options.deco; this.art = options.art;
+    this.desk = options.desk ?? null;
     this.seatNamesOn = options.seatNames === true;
     const angle = options.viewAngle ?? OFFICE_VIEW_DEFAULT;
     this.angleGoal = officeViewAngle(angle.tilt, angle.fov);
@@ -458,8 +481,11 @@ export class OfficeStage {
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
     const drawn = this.art.getState();
     for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
+    // 책상 위의 직접 그린 소품도 먼저 올린다(내 책상에 올려 둔 것이 처음부터 그려지게).
+    for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     this.me = this.scene.addPerson(drawn.avatar);
     this.offArt = this.art.watch(this.onArt);
+    this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
     // 서 있는 사람 위에는 가구를 놓지 않는다. 앉아 있으면 의자와 한 몸이라 세지 않는다.
     this.deco.setStanders(() => (this.seatId ? [] : [{ x: this.walker.x, z: this.walker.z }]));
     // 꾸미기를 켤 때 내가 테라스에 서 있으면 가구 고르기가 '야외'부터 열린다.
@@ -515,6 +541,10 @@ export class OfficeStage {
           picked: this.deco.getState().picked.length, pickMarks: this.scene?.pickMarks() ?? 0, cursor: this.canvas.style.cursor,
           room: this.shownRoom ?? -1, seatLabels: this.seatLabels?.texts() ?? [],
           space: { count: this.spaces.count, here: this.space, view: this.viewSpace, ways: this.ways.length, ...(this.scene?.spaceCounts() ?? { parts: 0, shown: 0, props: 0, propsShown: 0 }), builds: this.roomBuilds },
+          myDesk: {
+            id: this.deskShown?.view?.desk.id ?? null, screens: this.deskShown?.view?.screens ?? 0,
+            items: this.desk?.getState().items.length ?? 0, built: this.scene?.deskItems() ?? 0,
+          },
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
@@ -526,6 +556,8 @@ export class OfficeStage {
         toClient: (x, z, y) => this.project(x, y ?? 0, z),
         deco: this.deco,
         art: this.art,
+        desk: this.desk,
+        myDesk: () => this.myDesk(),
         zoomBy: (steps) => this.zoomBy(steps),
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
         boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
@@ -621,12 +653,28 @@ export class OfficeStage {
 
   /** 지어 둔 방향에서 본 틀로 돌린 방(칸 지도 · 벽붙이). 돌리지 않았으면 세계의 것 그대로다. */
   private seenRoom(): OfficeTurnedRoom {
-    // 짝 문(건너편 벽에 그려 주는 문)도 그려진 것이라 가리킬 수 있어야 한다.
-    const items = this.shownItems, kept = this.seen;
+    const items = this.aimItems(), kept = this.seen;
     if (kept && kept.room.turn === this.builtTurn && kept.grid === this.grid && kept.items === items) return kept.room;
     const room = officeTurnedRoom(this.grid, items, this.builtTurn);
     this.seen = { room, grid: this.grid, items };
     return room;
+  }
+
+  /**
+   * 마우스로 가리킬 수 있는 벽붙이: 그려진 것만이다. 짝 문(건너편 벽에 그려 주는 문)도 들고, 보이지 않는 공간의 벽에 걸린 것
+   * (테라스에서 본 실내의 보드 · 창, 그 반대)은 뺀다 — 그리지 않은 것이 눌리면 안 된다. 같은 재료면 같은 목록을 돌려준다.
+   */
+  private aimItems(): readonly OfficeWallItem[] {
+    const items = this.shownItems, view = this.viewSpace;
+    if (view === null) return items;
+    const kept = this.aimable;
+    if (kept && kept.items === items && kept.view === view && kept.grid === this.grid) return kept.list;
+    const list = items.filter((item) => {
+      const run = officeWallItemRun(this.grid, item);
+      return !run || officeSpaceShown(view, officeSpaceOfRoom(this.spaces, run.room));
+    });
+    this.aimable = { items, view, grid: this.grid, list };
+    return list;
   }
 
   /**
@@ -874,6 +922,25 @@ export class OfficeStage {
     return true;
   }
 
+  /**
+   * 내 책상 꾸미기 패널을 열어 달라고 알린다(오른쪽 위의 단추 · 내 책상 누르기). 내 자리가 있으면 거기에 앉혀 놓는다 — 화면이 내 책상을
+   * 비추고, 닫고 돌아오면 내 자리다. 꾸미는 동안이나 다른 것이 열려 있으면 열지 않는다. 열었으면 true.
+   */
+  myDesk(): boolean {
+    if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
+    const mine = this.seatOf(this.deco.getState().deco.mySeat);
+    if (mine && this.seatId !== mine.id) this.sit(mine);
+    this.keys.clear();
+    this.options.onOpenMyDesk?.();
+    return true;
+  }
+
+  /** 마우스가 내 책상을 가리키는지(누르면 내 책상 패널이 열린다). 내 책상이 없거나 무엇이 열려 있으면 아니다. */
+  private myDeskAimed(point: OfficeAim): boolean {
+    const view = this.deskShown?.view;
+    return !!view && !this.open && officeDeskAimed(view.desk, point);
+  }
+
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
   dispose(): void {
     if (this.disposed) return;
@@ -886,6 +953,8 @@ export class OfficeStage {
     this.offDeco = null;
     this.offArt?.();
     this.offArt = null;
+    this.offDesk?.();
+    this.offDesk = null;
     this.deco.setStanders(() => []);
     this.deco.setHere(() => null);
     this.gas = null;
@@ -974,7 +1043,7 @@ export class OfficeStage {
         for (const vent of gas.vents()) if (vent.open) scene.setVentOpen(vent.id, true);
         this.shownAir = null;
       }
-      if (!before || before.props !== layout.props) { scene.setProps(layout.props); rebuilt = true; }
+      if (!before || before.props !== layout.props) { this.applyProps(); rebuilt = true; }
       this.shownLayout = layout;
       // 방의 순서 · 모양이 달라졌을 수 있다: 내가 선 방을 다음 장에서 다시 알린다.
       this.shownRoom = null;
@@ -1010,9 +1079,11 @@ export class OfficeStage {
       if (size) scene.movePropTo(selection.prop.id, selection.prop.x + size.w / 2, selection.prop.z + size.d / 2);
       this.shownDrag = selection.prop.id;
     } else if (this.shownDrag) {
-      if (!rebuilt) scene.setProps(layout.props);
+      if (!rebuilt) this.applyProps();
       this.shownDrag = null;
     }
+    // 내 자리를 다른 의자로 정했으면(배치는 그대로다) 내 책상도 따라 바뀐다.
+    this.syncMyDesk();
     // 바닥 도구가 잡은 네모: 깔 자리는 놓을 수 있는 색, 걷어 낼 자리와 깔 수 없는 자리는 빨갛게.
     const area = this.deco.getFloorArea(), wallTarget = this.deco.getWallTarget();
     scene.setHighlight(
@@ -1029,6 +1100,45 @@ export class OfficeStage {
     const hauled = group?.dragging ? group.items
       : selection && dragSize ? [{ id: selection.prop.id, cx: selection.prop.x + dragSize.w / 2, cz: selection.prop.z + dragSize.d / 2 }] : undefined;
     this.syncSeatLabels(hauled);
+    this.wake();
+  };
+
+  /** 지금의 배치 · 내 자리 · 내 책상에 해 둔 것에서, 내 책상과 그 위에 그릴 것을 읽는다. 내 책상이 없으면 view 가 null 이다. */
+  private readMyDesk(): NonNullable<OfficeStage['deskShown']> {
+    const { layout, mySeat } = this.deco.getState().deco, mine = this.desk?.getState() ?? null;
+    return { props: layout.props, seat: mySeat, mine, view: this.desk ? officeMyDeskView(layout.props, mySeat, mine, this.grid) : null };
+  }
+
+  /**
+   * 가구를 통째로 다시 짓는다. 내 책상에는 내가 고른 모니터 수를 덮어 짓고(배치의 값은 그대로다), 그 위에 내 소품을 올린다.
+   * 책상의 묶음 안에 올리므로 책상을 돌려 놓았든 꾸미는 중에 끌든 소품이 함께 간다.
+   */
+  private applyProps(): void {
+    const scene = this.scene;
+    if (!scene) return;
+    const shown = this.readMyDesk(), view = shown.view;
+    const mine = view && JSON.stringify(view.look ?? null) !== JSON.stringify(view.desk.look ?? null) ? view : null;
+    const props = mine ? shown.props.map((prop) => (prop === mine.desk ? { ...prop, look: mine.look } : prop)) : shown.props;
+    scene.setProps(props, view ? { id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items } : null);
+    this.deskShown = shown;
+  }
+
+  /**
+   * 내 자리나 내 책상에 해 둔 것이 바뀌었다: 소품만 달라졌으면 책상 위만 다시 올리고, 내 책상이 다른 책상이 됐거나 모니터 수가
+   * 달라졌으면 가구를 다시 짓는다. 달라진 것이 없으면 아무 일도 없다(꾸미는 동안 마우스를 움직일 때마다 불린다).
+   */
+  private readonly syncMyDesk = (): void => {
+    const scene = this.scene, before = this.deskShown;
+    if (!scene || this.disposed || !this.shownLayout) return;
+    const { layout, mySeat } = this.deco.getState().deco, mine = this.desk?.getState() ?? null;
+    if (before && before.props === layout.props && before.seat === mySeat && before.mine === mine) return;
+    const next = this.readMyDesk(), view = next.view, was = before?.view ?? null;
+    if (!before || before.props !== next.props || (was?.desk.id ?? null) !== (view?.desk.id ?? null) || JSON.stringify(was?.look ?? null) !== JSON.stringify(view?.look ?? null)) {
+      this.applyProps();
+    } else {
+      scene.setDeskTop(view ? { id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items } : null);
+      this.deskShown = next;
+    }
     this.wake();
   };
 
@@ -1052,11 +1162,17 @@ export class OfficeStage {
     } else if (change.type === 'gas') {
       // 방구 색: 다음에 뀔 때부터 그 색이다. 다시 그릴 것이 없다.
       return;
+    } else if (change.type === 'deskArt') {
+      // 책상 위의 직접 그린 소품: 그 그림만 다시 올린다(처음 받은 그림이면 장면이 책상 위를 다시 짓는다).
+      const piece = this.art.deskArt(change.id);
+      if (piece) scene.setDeskArt(piece.id, piece.pixels);
+    } else if (change.type === 'deskArtRemoved') {
+      scene.dropDeskArt(change.id);
     } else {
       // 지운 그림: 그림을 치우고, 그 그림을 쓰던 미리 보기와 가구를 다시 짓는다(없는 그림으로 놓은 것은 지어지지 않는다).
       scene.dropArt(change.id);
       scene.setGhost(null); this.shownShape = null;
-      scene.setProps(this.deco.getState().deco.layout.props);
+      this.applyProps();
       this.syncDeco();
     }
     this.wake();
@@ -1314,7 +1430,8 @@ export class OfficeStage {
       : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, this.walker, 1, 1.4);
     const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
       : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) }
-        : wayTo ? { way: officeSpaceName(wayTo.toSpace) } : {}) || (walkOut ? `${officeSpaceName(walkOut.to)}로 가는 문` : '');
+        : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
+          : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {}) || (walkOut ? `${officeSpaceName(walkOut.to)}로 가는 문` : '');
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -1563,7 +1680,10 @@ export class OfficeStage {
       this.syncEditCursor();
       return;
     }
-    // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 그 밖의 자리는 걸어간다.
+    // 내 책상 패널이 열려 있는 동안에는 무대를 눌러도 걷지 않는다(패널 옆에 무대가 그대로 보인다 — 닫기 단추와 Esc 가 닫는다).
+    if (this.open === 'mydesk') return;
+    // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 내 책상을 누르면 내 책상 패널이
+    // 열린다. 그 밖의 자리는 걸어간다.
     const board = this.open ? null : this.boardAimed(point);
     if (board) { this.openBoard(board); return; }
     const vent = this.open ? null : this.ventAimed(point);
@@ -1583,6 +1703,8 @@ export class OfficeStage {
       if (door) { if (this.seatId) this.standUp(); this.walkTo(door.front.x, door.front.z); }
       return;
     }
+    // (내 책상도 보이는 공간에 있을 때만 눌린다 — 테라스에서 실내의 책상 자리를 눌러도 열리지 않는다.)
+    if (this.myDeskAimed(point)) { this.myDesk(); return; }
     if (this.seatId) this.standUp();
     this.walkTo(point.x, point.z);
   };
@@ -1596,9 +1718,10 @@ export class OfficeStage {
       if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
       return;
     }
-    // 누르면 열리는 보드, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
+    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
-    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point));
+    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point)
+      || (this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z))));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 

@@ -39,6 +39,8 @@ import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../..
 import type { OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
+import { OFFICE_DESK_ART_CELLS } from '../domain/officeDeskTop.ts';
+import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
 import { officeFurniture, officePropRect } from '../domain/officeFurniture.ts';
 import { officeSpaceAt, officeSpaceOfRoom, officeSpaceShown, officeSpaces } from '../domain/officeSpaces.ts';
 import type { OfficeSpaces } from '../domain/officeSpaces.ts';
@@ -64,6 +66,7 @@ import type { OfficeWallSkinSpan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
+import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
@@ -116,6 +119,9 @@ const DOOR_SIDE_REACH = 0.45;
 const HIGHLIGHT_OK = '#a29bfe', HIGHLIGHT_BAD = '#e0675a';
 /** 놓으려는 것(미리 보기)을 바닥에서 살짝 띄우는 높이. */
 const GHOST_LIFT = 0.02;
+
+/** 책상 위에 올릴 것: 어느 책상(가구 id)의 윗면(높이 y)에 무엇을 어디에. 자리는 그 책상의 템플릿 좌표다(domain/officeDeskTop.ts). */
+export interface OfficeDeskTop { id: string; y: number; items: readonly OfficeDeskPlaced[] }
 
 /** 벽 위의 한 자리(벽에 붙일 것의 미리 보기·고른 것 표시). */
 export interface OfficeWallMark { side: OfficeWallSide; line: number; from: number; to: number; y0: number; y1: number }
@@ -260,6 +266,11 @@ export class OfficeScene {
   /** 놓인 가구들이 쓰는 색 · 그림 재질의 이름과, 미리 보기가 쓰는 것. 어느 쪽도 쓰지 않는 것은 치운다(sweepPaints). */
   private readonly propPaints = new Set<string>();
   private readonly ghostPaints = new Set<string>();
+  /** 책상 위에 올려 둔 소품(내 책상)과, 그것을 지어 넣은 묶음 · 그것이 쓰는 재질의 이름 · 지은 소품의 수. */
+  private deskTop: OfficeDeskTop | null = null;
+  private deskGroup: Group | null = null;
+  private readonly deskPaints = new Set<string>();
+  private deskBuilt = 0;
   /**
    * 보는 방향(오른쪽으로 90도씩 돌린 횟수 — domain/officeTurn.ts). 방(바닥 · 벽 · 벽붙이)은 그 방향에서 '화면에서 본 틀'로 지어
    * roomWorld · roomSharp 를 통째로 거꾸로 돌려 세계의 제자리에 놓는다: 어느 벽이 낮은 턱이고 어느 벽이 내려가는지, 어느 벽의
@@ -1128,12 +1139,17 @@ export class OfficeScene {
     person.shadow.visible = shown && !seated;
   }
 
-  /** 가구를 통째로 다시 짓는다. 모르는 종류는 건너뛴다. 바닥 장식(러그)은 나중에 놓은 것이 위로 오게 조금씩 띄운다. */
-  setProps(props: readonly OfficeProp[]): void {
+  /**
+   * 가구를 통째로 다시 짓는다. 모르는 종류는 건너뛴다. 바닥 장식(러그)은 나중에 놓은 것이 위로 오게 조금씩 띄운다.
+   * deskTop 을 주면 책상 위의 소품도 그것으로 바꿔 올린다(null 이면 치운다). 주지 않으면 올려 둔 것을 새로 지은 책상에 다시 올린다.
+   */
+  setProps(props: readonly OfficeProp[], deskTop?: OfficeDeskTop | null): void {
     this.propWorld.clear();
     this.propActors.clear();
     this.propGroups.clear();
     this.propSpots.clear();
+    this.deskGroup = null;
+    if (deskTop !== undefined) this.deskTop = deskTop;
     if (this.disposed) return;
     let flats = 0;
     this.propPaints.clear();
@@ -1149,15 +1165,67 @@ export class OfficeScene {
       if (rect) this.propSpots.set(prop.id, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 });
     }
     this.kit.collect(null);
+    this.buildDeskTop();
     // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
     if (this.turn % 2 === 1) this.layShadows(this.propActors);
     this.sweepPaints();
     if (this.viewSpace !== null) this.applySpace();
   }
 
-  /** 놓인 가구도 미리 보기도 쓰지 않는 색 · 그림 재질을 치운다(색 고르기 창에서 끄는 동안 지나간 색들). */
+  /**
+   * 책상 위의 소품을 바꿔 올린다(내 책상 — domain/officeDeskTop.ts). 가구는 다시 짓지 않는다: 그 책상의 묶음 안에 소품의 묶음만
+   * 새로 짓는다 — 책상을 옮기거나(movePropTo) 돌려 놓아도 소품이 함께 간다. null 이면 치운다. 그 책상이 장면에 없으면 그리지 않는다.
+   */
+  setDeskTop(top: OfficeDeskTop | null): void {
+    if (this.disposed) return;
+    this.deskTop = top;
+    this.buildDeskTop();
+    this.sweepPaints();
+  }
+
+  private buildDeskTop(): void {
+    this.deskGroup?.removeFromParent();
+    this.deskGroup = null;
+    this.deskPaints.clear();
+    this.deskBuilt = 0;
+    const top = this.deskTop, host = top ? this.propGroups.get(top.id) : undefined;
+    if (!top || !host || top.items.length === 0) return;
+    const group = new Group();
+    this.kit.collect(this.deskPaints);
+    this.deskBuilt = buildOfficeDeskItems(this.kit, group, top.items, top.y);
+    this.kit.collect(null);
+    host.add(group);
+    this.deskGroup = group;
+  }
+
+  /** 책상 위에 지어 둔 소품의 수(점검용). */
+  deskItems(): number {
+    return this.deskBuilt;
+  }
+
+  /**
+   * 책상 위의 직접 그린 소품(16×16점)을 받는다(처음이거나, 편집기로 고쳤거나). 올려 둔 것이 함께 바뀐다. 처음 받은 그림이면
+   * 그 그림으로 올려 둔 소품이 이제 그려지게 책상 위를 다시 짓는다.
+   */
+  setDeskArt(id: string, pixels: OfficePixels): boolean {
+    if (this.disposed) return false;
+    const made = this.kit.setDeskArt(id, pixels, OFFICE_DESK_ART_CELLS);
+    if (made === 'new') { this.buildDeskTop(); this.sweepPaints(); }
+    return made !== null;
+  }
+
+  /** 지운 소품 그림을 치운다. 그 그림으로 올려 둔 소품부터 치운 뒤(책상 위를 다시 짓는다) 그림을 버린다. */
+  dropDeskArt(id: string): void {
+    if (this.deskTop?.items.some((item) => item.kind === id)) {
+      this.deskTop = { ...this.deskTop, items: this.deskTop.items.filter((item) => item.kind !== id) };
+      if (!this.disposed) { this.buildDeskTop(); this.sweepPaints(); }
+    }
+    this.kit.dropDeskArt(id);
+  }
+
+  /** 놓인 가구도 미리 보기도 책상 위의 소품도 쓰지 않는 색 · 그림 재질을 치운다(색 고르기 창에서 끄는 동안 지나간 색들). */
   private sweepPaints(): void {
-    this.kit.sweep((key) => this.propPaints.has(key) || this.ghostPaints.has(key));
+    this.kit.sweep((key) => this.propPaints.has(key) || this.ghostPaints.has(key) || this.deskPaints.has(key));
   }
 
   /** 가구가 쥐고 있는 색 · 그림 재질의 수(점검용). */
@@ -1294,6 +1362,9 @@ export class OfficeScene {
     this.propWorld.clear();
     this.propActors.clear();
     this.propGroups.clear();
+    this.deskGroup = null;
+    this.deskTop = null;
+    this.deskBuilt = 0;
     this.ghost.clear();
     this.world.clear();
     this.sharp.clear();

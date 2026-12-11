@@ -135,6 +135,29 @@
 .office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
 .office-art-card .office-deco-note { margin:0; }
 /*
+ * ── 내 책상 패널(ui/OfficeMyDeskPanel.tsx — 3차 3-5) ── 오른쪽 위의 단추는 시점 · 내 캐릭터 · 꾸미기와 같은 모양이다.
+ * 책상 그림 위에 소품 단추를 겹쳐 놓는다(끌어서 옮긴다). 그림의 색만 그 가구 · 소품의 색 그대로이고(캔버스), 나머지는 토큰이다.
+ * 움직임은 없다(끄는 동안 자리만 바뀐다) — 움직임 '최소'에서도 같은 모습이다.
+ */
+.office-mydesk-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
+.office-mydesk-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-mydesk-toggle:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-mydesk:focus { outline:0; }
+.office-mydesk > .office-deco-opt { margin:0; }
+.office-mydesk-board { display:grid; place-items:center; padding:16px 0 12px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); overflow:hidden; }
+.office-mydesk-board:focus { outline:0; }
+.office-mydesk-top { position:relative; flex:none; }
+.office-mydesk-desk { display:block; image-rendering:pixelated; }
+.office-mydesk-item { position:absolute; display:block; overflow:hidden; padding:0; border:0; border-radius:2px; background:none; cursor:grab; touch-action:none; }
+.office-mydesk-ink { display:block; pointer-events:none; }
+.office-mydesk-item:active { cursor:grabbing; }
+.office-mydesk-item canvas { display:block; image-rendering:pixelated; pointer-events:none; }
+.office-mydesk-item[aria-pressed="true"] { outline:1px solid rgb(var(--color-accent)); outline-offset:1px; }
+.office-mydesk-picked { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; margin-top:8px; }
+.office-mydesk-picked span { min-width:0; color:rgb(var(--color-text-primary)); font-weight:600; }
+.office-deco .office-mydesk-none { margin:0; }
+/*
  * 꾸미기의 공용 부품(ui/OfficeDecoKit.tsx). 도구마다 묶음 제목 · 줄 간격 · 견본 크기 · 고른 것 표시 · 안내 글 자리가 같다:
  * 묶음 안의 줄 사이는 8px, 옵션 줄은 왼쪽 이름 52px + 오른쪽 고르는 것, 색 견본은 20px, 안내 글은 묶음의 맨 끝.
  */
