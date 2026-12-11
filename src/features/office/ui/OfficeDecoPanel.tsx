@@ -18,6 +18,8 @@ import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
 import type { OfficeDecoStore, OfficeEditTool, OfficeWallMode } from '../domain/officeDecoStore';
+import type { OfficeDeskStore } from '../domain/officeDeskStore';
+import { officeMyDeskLook, officeMyDeskOf } from '../domain/officeDeskTop';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
@@ -95,11 +97,16 @@ const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
 const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, name: OFFICE_WHITEBOARD_SIZES[size].name }));
 
 const NO_SETTLE = () => {};
+/** 내 책상 저장소를 받지 못했을 때의 빈 구독(바뀔 것이 없다). */
+const NO_DESK_WATCH = () => NO_SETTLE;
+const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSettle = NO_SETTLE }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', onSettle = NO_SETTLE }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
+  /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
+  desk?: OfficeDeskStore | null;
   /** 내 이름. 내 자리의 이름표는 따로 적지 않으면 이 이름이다. */
   userName?: string;
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
@@ -107,6 +114,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
 }) {
   const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
+  // 내 책상에 해 둔 것(없으면 null): 내 책상의 모양 옵션은 여기서 덮어 둔 값까지 쳐서 보여 준다.
+  const myDesk = useSyncExternalStore(desk ? desk.subscribe : NO_DESK_WATCH, desk ? desk.getState : NO_DESK);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
@@ -155,7 +164,19 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   const boardPicked = edit.wallKind === 'whiteboard' || (!edit.wallKind && wallItem?.kind === 'whiteboard');
   // 놓으려는 것이 든 묶음(접혀 있어도 그 줄에 '놓는 중'이라고 보인다).
   const placing = groupOfPlace(edit.place);
-  const optionValue = (key: string) => (edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key) : selected ? officePropOption(selected, key) : 0);
+  // 고른 가구가 내 책상인가(놓는 중이 아닐 때). 내 책상은 '내 책상'에서 고른 모니터 수가 배치의 값을 덮어 그려진다.
+  const isMyDesk = !!desk && !!selected && !edit.place && officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid())?.id === selected.id;
+  // 옵션 줄에 눌려 보일 값: 내 책상이면 지금 화면에 그려진 값(내가 덮어 둔 것까지) — 줄과 책상이 서로 다른 말을 하지 않게.
+  const optionValue = (key: string) => (
+    edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key)
+      : selected ? officePropOption(isMyDesk ? { kind: selected.kind, look: officeMyDeskLook(selected, myDesk) } : selected, key) : 0
+  );
+  // 모양 옵션을 골랐다. 고른 가구가 내 책상이면 '내 책상'에서 덮어 둔 그 옵션을 지운다: 덮어 둔 채로는 여기서 무엇을 골라도
+  // 내 책상이 그대로라 고장처럼 보인다. 어디서 고르든 마지막에 고른 것이 보인다.
+  const pickOption = (key: string, value: number) => {
+    store.setOption(key, value);
+    if (desk && isMyDesk) desk.dropLook(key);
+  };
 
   if (drawing) {
     return (
@@ -200,7 +221,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
               {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
               {template?.options?.map((option) => (
                 <DecoRow key={option.key} label={option.name} labelId={`office-deco-option-${option.key}`}>
-                  <DecoSteps labelledBy={`office-deco-option-${option.key}`} options={option.choices} value={optionValue(option.key)} onPick={(value) => store.setOption(option.key, value)} />
+                  <DecoSteps labelledBy={`office-deco-option-${option.key}`} options={option.choices} value={optionValue(option.key)} onPick={(value) => pickOption(option.key, value)} />
                 </DecoRow>
               ))}
               {/* 색: 그 가구에 어울리는 견본, 아무 색이나 고르는 칸, 최근에 쓴 색. 직접 그린 그림에는 없다. */}

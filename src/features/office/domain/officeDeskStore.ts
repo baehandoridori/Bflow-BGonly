@@ -11,6 +11,7 @@
 import type { OfficeMyDesk, OfficeProp } from '../../../shared/officeLayout.ts';
 import {
   emptyOfficeMyDesk, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskMove, officeMyDeskNudge, officeMyDeskRemove, officeMyDeskWithScreens,
+  officeMyDeskWithoutLook,
 } from './officeDeskTop.ts';
 
 export interface OfficeDeskStoreOptions {
@@ -71,6 +72,14 @@ export class OfficeDeskStore {
   /** 내 책상의 모니터 수를 고른다. desk 는 지금의 내 책상(배치의 가구) — 배치의 값과 같은 것을 고르면 덮어쓴 것을 지운다. */
   setScreens(desk: Pick<OfficeProp, 'kind' | 'look'>, value: number): void {
     this.put(officeMyDeskWithScreens(this.state, desk, value), true);
+  }
+
+  /**
+   * 내가 덮어 둔 모양 옵션 하나를 지운다(꾸미기에서 내 책상의 그 옵션을 다시 골랐다 — 그 뒤로는 배치의 값이 보인다).
+   * 덮어 둔 것이 없으면 아무 일도 없다(저장도 하지 않는다).
+   */
+  dropLook(key: string): void {
+    this.put(officeMyDeskWithoutLook(this.state, key), true);
   }
 
   /** 끌던 것을 놓았다: 저장하지 않은 것이 있으면 저장한다. */
