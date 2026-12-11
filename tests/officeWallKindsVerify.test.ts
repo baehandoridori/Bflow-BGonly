@@ -190,8 +190,13 @@ test('an older version and back: what v1.155.0 saves again is read, walked and e
   assert.equal(saved.length, steps + 1, 'one step');
   next.chooseWindowForm('normal');
   assert.equal(saved.length, steps + 1, 'the same shape and height again: nothing to save');
+  const plainText = JSON.stringify(next.getState().deco);
   next.undo();
   assert.deepEqual(next.getState().deco.layout.wallItems.find((item) => item.id === made.id), tall);
+  assert.equal(JSON.stringify(next.getState().deco), JSON.stringify(back), 'undo gives back the whole layout from before the shape was chosen, to the letter — not only that window');
+  next.redo();
+  assert.equal(JSON.stringify(next.getState().deco), plainText, 'and redo the whole layout from after it');
+  next.undo();
   // and it can be made a wall of glass again (undoing lets go of what was picked: pick it again)
   next.pointerMove({ x: 0.3, z: (tall.from + tall.to) / 2 }); next.pointerDown({ x: 0.3, z: (tall.from + tall.to) / 2 }); next.pointerUp();
   next.chooseWindowForm('full');
