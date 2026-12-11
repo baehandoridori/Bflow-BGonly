@@ -5,8 +5,8 @@
  * **꾸미기 권한과 따로다**: 배치(OfficeDecoStore — canEdit 인 계정만 고친다)와 달리 여기에는 권한 값이 없다. 사무실에 들어온 사람이면
  * 누구나 자기 책상에 한 일을 고친다. 배치의 되돌리기 기록에도 들어가지 않는다(가구를 되돌려도 내 소품은 그대로다).
  *
- * 저장: 고칠 때마다 onCommit 을 부른다 — 받는 쪽(OfficeView)이 배치 파일의 myDesk 칸에 적는다. 끄는 동안(save 가 false)에는 화면만
- * 따라가고, 손을 놓을 때(commit) 한 번 저장한다.
+ * 저장: 고칠 때마다 onCommit 을 부른다 — 받는 쪽(OfficeView)이 배치 파일의 myDesk 칸에 적는다. 끄는 동안과 방향키를 눌러 둔
+ * 동안(save 가 false)에는 화면만 따라가고, 손을 놓을 때(commit) 한 번 저장한다.
  */
 import type { OfficeMyDesk, OfficeProp } from '../../../shared/officeLayout.ts';
 import {
@@ -53,9 +53,12 @@ export class OfficeDeskStore {
     this.put(officeMyDeskMove(this.state, index, x, z, screens), save);
   }
 
-  /** 소품을 눈금 몇 칸만큼 민다(방향키). */
-  nudge(index: number, dx: number, dz: number, screens: number): void {
-    this.put(officeMyDeskNudge(this.state, index, dx, dz, screens), true);
+  /**
+   * 소품을 눈금 몇 칸만큼 민다(방향키). save 가 false 면 눌러 둔 키가 되풀이되는 중이다 — 끄는 것처럼 화면만 따라가고,
+   * 키를 뗄 때(commit) 한 번 저장한다(누르고 있는 동안 배치 파일을 되풀이해 쓰지 않는다).
+   */
+  nudge(index: number, dx: number, dz: number, screens: number, save = true): void {
+    this.put(officeMyDeskNudge(this.state, index, dx, dz, screens), save);
   }
 
   remove(index: number): void {
