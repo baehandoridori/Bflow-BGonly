@@ -312,6 +312,8 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 .office-view-presets { display:flex; flex-direction:column; gap:4px; }
 .office-view-preset { flex-direction:row; align-items:baseline; justify-content:space-between; gap:8px; width:100%; }
 .office-view-preset span { flex:none; font-variant-numeric:tabular-nums; }
+/* 고른 시점의 값: 고른 줄은 바탕이 강조색으로 물들어, 옅은 글자색 그대로는 어두운 화면에서 대비가 4.3 : 1 로 모자란다. */
+.office-view-preset[aria-pressed="true"] span { color:rgb(var(--color-text-primary)); }
 .office-view-dial + .office-view-dial { margin-top:14px; }
 .office-view-dial-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 .office-view-dial-head output { color:rgb(var(--color-text-secondary)); font-variant-numeric:tabular-nums; }

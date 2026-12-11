@@ -36,8 +36,6 @@ export interface OfficeFurnitureKitParts {
   spriteGeometry: BufferGeometry;
   shadowGeometry: BufferGeometry;
   shadowMaterial: Material;
-  /** 세워 둔 그림의 가려짐 계산에 쓰는 값(장면의 stretch). */
-  stretch: { value: number };
 }
 
 /** 가구를 짓는 도구. 재질과 모양을 이름으로 기억해 두고 돌려 쓴다. */
@@ -77,7 +75,7 @@ export class OfficeFurnitureKit {
     if (held) return writeOfficePixelTexture(held.texture, pixels);
     const texture = this.parts.own(officePixelTexture(pixels));
     const material = this.parts.own(shape.kind === 'stand'
-      ? officeSpriteMaterial(texture, shape.tw, shape.th, this.parts.stretch)
+      ? officeSpriteMaterial(texture, shape.tw, shape.th)
       : new MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
     this.arts.set(id, { shape, texture, material });
     return true;
@@ -148,7 +146,7 @@ export class OfficeFurnitureKit {
   upright(parent: Group, key: string, paint: () => OfficePixels, w: number, h: number, shadow: number): void {
     let material = this.sprites.get(key);
     if (!material) {
-      material = this.parts.own(officeSpriteMaterial(this.parts.own(officePixelTexture(paint())), w, h, this.parts.stretch));
+      material = this.parts.own(officeSpriteMaterial(this.parts.own(officePixelTexture(paint())), w, h));
       this.sprites.set(key, material);
     }
     const blob = new Mesh(this.parts.shadowGeometry, this.parts.shadowMaterial);

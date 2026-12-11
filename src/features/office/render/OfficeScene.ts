@@ -129,8 +129,6 @@ export class OfficeScene {
   readonly sharp = new Scene();
   /** 사람처럼 움직이는 것들. world 안에 있다. */
   readonly actors = new Group();
-  /** 세워 둔 도트 그림의 가려짐 계산에 쓰는 값. 카메라 기울기가 바뀌면 고친다(모든 스프라이트가 같이 쓴다). */
-  readonly stretch = { value: 1.5 };
 
   private readonly paintBoard: OfficeBoardPainter;
   private readonly owned = new Set<OfficeDisposable>();
@@ -193,7 +191,7 @@ export class OfficeScene {
     this.kit = new OfficeFurnitureKit({
       own: (thing) => this.own(thing), release: (thing) => { if (this.owned.delete(thing)) thing.dispose(); },
       spriteGeometry: this.spriteGeometry, shadowGeometry: this.shadowGeometry,
-      shadowMaterial: this.shadowMaterial, stretch: this.stretch,
+      shadowMaterial: this.shadowMaterial,
     });
     this.ghost.visible = false;
     this.world.add(this.propWorld, this.ghost);
@@ -539,7 +537,7 @@ export class OfficeScene {
   addPerson(art: OfficeArt): OfficePerson {
     const frames = buildOfficeFrames(art), textures = {} as Record<OfficeFrameKey, DataTexture>;
     for (const key of OFFICE_FRAME_KEYS) textures[key] = this.own(officePixelTexture(frames[key]));
-    const material = this.own(officeSpriteMaterial(textures.D0, 1, 1.5, this.stretch));
+    const material = this.own(officeSpriteMaterial(textures.D0, 1, 1.5));
     const mesh = new Mesh(this.spriteGeometry, material);
     mesh.frustumCulled = false;
     const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
