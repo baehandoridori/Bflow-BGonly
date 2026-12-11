@@ -53,7 +53,8 @@ function aimAt(spot: Pick<OfficeWallRun, 'side' | 'line'>, along: number): { x: 
 
 interface Tally { rooms: number; merges: number; doors: number; joins: number; walled: number; lifted: number; patterns: number; tiles: number; tunes: number; tints: number }
 
-function run(seed: number, steps: number): Tally {
+/** `whole`: this run was picked to fit in the history whole — it fails if it no longer does, instead of quietly not being undone to the start */
+function run(seed: number, steps: number, whole = false): Tally {
   const rnd = dice(seed), int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const start = STARTS[seed % STARTS.length], writes: OfficeDeco[] = [], log: string[] = [];
@@ -62,6 +63,8 @@ function run(seed: number, steps: number): Tally {
   const bounds = buildOfficeGrid(start.deco.layout);
   const X0 = bounds.x0 - 3, X1 = bounds.x0 + bounds.w + 3, Z0 = bounds.z0 - 3, Z1 = bounds.z0 + bounds.d + 3;
   const tally: Tally = { rooms: 1, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0 }, looks = tally;
+  /** how many steps the history has had to keep, at most: one for a floor edit that changed something, two for a change of looks that did */
+  let held = 0;
   const said = () => store.getState().edit.message;
   const layout = () => store.getState().deco.layout;
   /** a cell to start from: mostly on or right beside floor that is there, so that things touch */
@@ -160,6 +163,7 @@ function run(seed: number, steps: number): Tally {
     assert.ok(store.getState().recentTints.length <= OFFICE_RECENT_TINTS);
     if (after !== before) {
       assert.equal(writes[writes.length - 1], after, 'every change of looks is saved once it is done');
+      held += 2;
       // however many values the colour window went through, undo is back at the layout from before in one step — two when the
       // window closed on another value than the last one it showed (that one is a step of its own) — and redo comes back
       let undos = 0;
@@ -222,6 +226,8 @@ function run(seed: number, steps: number): Tally {
     } else {
       log.push('redo'); store.redo();
     }
+    // (undo and redo — 0.91 and up — move within the history, they add nothing to it)
+    if (roll < 0.91 && store.getState().deco !== before) held += 1;
 
     // between the floor edits, the looks: a pattern, its second colour and size, a floor colour, a piece's colour, a tile I drew.
     // Its own dice, so the floor edits above are the very ones they were before there were patterns.
@@ -258,9 +264,11 @@ function run(seed: number, steps: number): Tally {
     checkOffice(store.getState().deco);
     for (let n = 0; n < steps; n++) step(n);
     // all the way back: the office it started from, and it still checks out
-    // (a floor edit is one step in the history and a change of looks at most two: a short run fits in it whole)
+    // (a floor edit is one step in the history and a change of looks at most two: a run that put no more into it than it keeps
+    // is undone whole — a longer one has lost its first steps, and where it ends up then is only checked, not compared)
     for (let n = 0; n < OFFICE_HISTORY_LIMIT + 5; n++) store.undo();
-    if (steps * 3 <= OFFICE_HISTORY_LIMIT) assert.equal(store.getState().deco, start.deco, 'undone to the start');
+    if (whole) assert.ok(held <= OFFICE_HISTORY_LIMIT, `this run was picked to fit in the history whole and it no longer does: up to ${held} steps to keep, the history keeps ${OFFICE_HISTORY_LIMIT} — pick a shorter run or another seed`);
+    if (held <= OFFICE_HISTORY_LIMIT) assert.equal(store.getState().deco, start.deco, 'undone to the start');
     checkOffice(store.getState().deco);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -286,14 +294,16 @@ test(`random floor edits and changes of looks (${SEEDS.length} seeds × ${STEPS}
 });
 
 test('on the saved layout with the split floor, a run the history can hold is undone all the way back to the office it started from', () => {
-  // The run above plays 90 steps — more than the history keeps (80) — so its 'undone to the start' check never runs, and the short
-  // run below starts from the first room. These start from the layout that was really saved (seed % 3 === 1) and stay within the history:
-  // every step is checked as above, and undoing them all must give back the very office that was loaded.
+  // The run above plays 90 steps — more than the history is sure to keep (80) — so its 'undone to the start' check does not run, and
+  // the short run below starts from the first room. These start from the layout that was really saved (seed % 3 === 1) and stay
+  // within the history: every step is checked as above, and undoing them all must give back the very office that was loaded.
+  // Since the looks came in (a change of looks is up to two steps in the history) a run of 80 floor edits no longer fits. These three
+  // do (at most 69 · 72 · 75 steps to keep), and `whole` makes a run fail — not skip the comparison — the day it stops fitting.
   assert.equal(STARTS[1 % STARTS.length].name, 'the saved layout with the split floor');
   const total = { merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0 };
-  for (const [seed, steps] of [[1, 60], [4, 80]] as const) {
-    assert.ok(steps <= 80 && seed % STARTS.length === 1);
-    const tally = run(seed, steps);
+  for (const [seed, steps] of [[1, 60], [4, 40], [7, 60]] as const) {
+    assert.ok(steps <= OFFICE_HISTORY_LIMIT && seed % STARTS.length === 1);
+    const tally = run(seed, steps, true);
     total.merges += tally.merges; total.doors += tally.doors; total.joins += tally.joins; total.walled += tally.walled; total.lifted += tally.lifted;
   }
   // the dice really changed the floor on the way (a run that only ever refused would undo to the start trivially)
