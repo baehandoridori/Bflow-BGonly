@@ -75,15 +75,15 @@ import {
   officeVentAimed, officeVentInReach, officeVentName,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
-import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
+import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import { officeSeatLabels, officeSeatLabelsMoved } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import {
-  OFFICE_PORTAL_TWIN, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor,
-  officeSpaceShown, officeSpaces,
+  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
+  officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
@@ -655,7 +655,10 @@ export class OfficeStage {
   private seenRoom(): OfficeTurnedRoom {
     const items = this.aimItems(), kept = this.seen;
     if (kept && kept.room.turn === this.builtTurn && kept.grid === this.grid && kept.items === items) return kept.room;
-    const room = officeTurnedRoom(this.grid, items, this.builtTurn);
+    const turned = officeTurnedRoom(this.grid, items, this.builtTurn), view = this.viewSpace, spaces = this.spaces;
+    // 보이지 않는 공간의 벽은 서 있지 않은 것이다: 그 벽이 마우스에서 뻗은 선을 막는다고 보지 않는다(방의 번호는 돌려도 그대로다).
+    const stands = (room: number) => room >= 0 && officeSpaceShown(view, officeSpaceOfRoom(spaces, room));
+    const room = view === null ? turned : { ...turned, grid: { ...turned.grid, walls: turned.grid.walls.filter((run) => stands(run.room) || stands(run.other)) } };
     this.seen = { room, grid: this.grid, items };
     return room;
   }
@@ -1705,8 +1708,11 @@ export class OfficeStage {
     }
     // (내 책상도 보이는 공간에 있을 때만 눌린다 — 테라스에서 실내의 책상 자리를 눌러도 열리지 않는다.)
     if (this.myDeskAimed(point)) { this.myDesk(); return; }
+    // 걸어갈 자리는 지금 보이는 공간의 칸에서만 고른다: 하늘 · 빈 땅 · 벽을 눌러도 보이지 않는 공간으로 걸어 들어가지 않는다.
+    const spot = this.viewSpace === null ? point : officeNearestFreeShown(this.grid, this.spaces, this.viewSpace, point.x, point.z, OFFICE_CLICK_REACH);
+    if (!spot) return;
     if (this.seatId) this.standUp();
-    this.walkTo(point.x, point.z);
+    this.walkTo(spot.x, spot.z);
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {

@@ -228,10 +228,14 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{\r?\n\s*const door = this\.viewSpace === null \? null : officeSpaceDoorNear\(this\.spaceDoors, this\.viewSpace, point, 0\.9, 2\.6\);\r?\n\s*if \(door\) \{ if \(this\.seatId\) this\.standUp\(\); this\.walkTo\(door\.front\.x, door\.front\.z\); \}\r?\n\s*return;\r?\n\s*\}/);
   // …and a click on my desk opens the my-desk panel (piece 3-5) — after the board and the window, so a board on the wall behind a desk still
   // opens, and after the check of the space, so a desk that is not drawn (seen from the terrace) is not clicked
-  assert.match(stage, /if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}[\s\S]{0,1400}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{[\s\S]{0,400}?return;\r?\n\s*\}\r?\n\s*\/\/[^\n]*\r?\n\s*if \(this\.myDeskAimed\(point\)\) \{ this\.myDesk\(\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(point\.x, point\.z\);/);
+  assert.match(stage, /if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}[\s\S]{0,1400}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{[\s\S]{0,400}?return;\r?\n\s*\}\r?\n\s*\/\/[^\n]*\r?\n\s*if \(this\.myDeskAimed\(point\)\) \{ this\.myDesk\(\); return; \}/);
+  // …and the walk itself goes to a cell of the space that is shown (a click on the sky does not walk indoors); with one space, to the point as before
+  assert.match(stage, /const spot = this\.viewSpace === null \? point : officeNearestFreeShown\(this\.grid, this\.spaces, this\.viewSpace, point\.x, point\.z, OFFICE_CLICK_REACH\);\r?\n\s*if \(!spot\) return;\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(spot\.x, spot\.z\);/);
   // what the mouse can aim at on a wall is only what is drawn: nothing hung in a space that is not shown
   assert.match(stage, /private seenRoom\(\): OfficeTurnedRoom \{\r?\n\s*const items = this\.aimItems\(\), kept = this\.seen;/);
   assert.match(stage, /return !run \|\| officeSpaceShown\(view, officeSpaceOfRoom\(this\.spaces, run\.room\)\);/);
+  // …and a wall of a space that is not shown does not stand in the way of the mouse either
+  assert.match(stage, /walls: turned\.grid\.walls\.filter\(\(run\) => stands\(run\.room\) \|\| stands\(run\.other\)\)/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
   assert.match(stage, /this\.faces\.clear\(\);[\s\S]{0,200}?scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);

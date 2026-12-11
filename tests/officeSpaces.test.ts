@@ -9,13 +9,13 @@ import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { officeFloorLookKey, officeRoomsSameShape } from '../src/features/office/domain/officeFloorArt.ts';
 import { OFFICE_GAS_STEP, OFFICE_SKY_FLOW, OfficeGas, officeFart } from '../src/features/office/domain/officeGas.ts';
-import { buildOfficeGrid, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
+import { buildOfficeGrid, officeNearestFree, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
 import { officeFAction, officeFPrompt } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 import { createOfficeWalker, sendOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import {
   OFFICE_INDOOR, OFFICE_PORTAL_REACH, OFFICE_PORTAL_TWIN, officePersonShown, officePortalInReach, officePortalWay, officePortals, officeSpaceAt, officeSpaceBounds,
-  officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
+  officeNearestFreeShown, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
 } from '../src/features/office/domain/officeSpaces.ts';
 import { officeTurnPoint, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
@@ -457,6 +457,25 @@ test('a door between the office and a terrace against it is shut to gas: neither
   for (let n = 0; n < 4; n++) { shared.fart(officeFart({ x: 3.5, z: 4.4, dir: 'U' }, '#b5d568')); run(shared, 0.8); }
   run(shared, 6);
   assert.ok(shared.airAt(3.5, 6).air > 0);
+});
+
+test('a click walks to a cell of the space that is shown: the sky, bare ground or a wall never sends one into the space that is not drawn', () => {
+  const touching = buildOfficeGrid(TOUCHING()), spaces = officeSpaces(touching);
+  // right at the wall between the two, a little on the terrace's side: the nearest cell of all is the terrace's…
+  assert.deepEqual(officeNearestFree(touching, 6.5, 5.1), { x: 6.5, z: 5.5 });
+  // …but from indoors it is the office's, and from the terrace the terrace's
+  assert.deepEqual(officeNearestFreeShown(touching, spaces, 0, 6.5, 5.1, 1.6), { x: 6.5, z: 4.5 });
+  assert.deepEqual(officeNearestFreeShown(touching, spaces, 1, 6.5, 4.9, 1.6), { x: 6.5, z: 5.5 });
+  // far up in the sky above the building, seen from the terrace: nothing within reach — no walk (it used to path indoors through the door)
+  assert.deepEqual(officeNearestFree(touching, 2.5, 2.5, 1.6), { x: 2.5, z: 2.5 });
+  assert.equal(officeNearestFreeShown(touching, spaces, 1, 2.5, 2.5, 1.6), null);
+  assert.equal(officeNearestFreeShown(touching, spaces, 1, -6, -6, 1.6), null);
+  // decorating, or one space: the very answer of officeNearestFree
+  for (const [x, z] of [[6.5, 5.1], [2.5, 2.5], [-0.4, 3.2], [7.9, 7.9], [20, 20]]) {
+    assert.deepEqual(officeNearestFreeShown(touching, spaces, null, x, z, 1.6), officeNearestFree(touching, x, z, 1.6), `${x},${z}`);
+  }
+  const one = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  for (const [x, z] of [[3.3, 3.3], [-0.6, 2], [8, 11.4]]) assert.deepEqual(officeNearestFreeShown(one, officeSpaces(one), 0, x, z, 1.6), officeNearestFree(one, x, z, 1.6));
 });
 
 // ─── the scene ───

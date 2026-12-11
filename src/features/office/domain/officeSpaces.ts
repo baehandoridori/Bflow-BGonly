@@ -96,6 +96,24 @@ export function officePersonShown(grid: OfficeGrid, spaces: OfficeSpaces, view: 
 }
 
 /**
+ * 눌러서 걸어갈 자리: (x, z) 에서 가장 가까운 설 수 있는 칸의 가운데 — 지금 보이는 공간(view)의 칸에서만 찾는다.
+ * officeNearestFree 는 벽도 공간도 가리지 않아, 하늘 · 빈 땅 · 벽 · 가구를 누르면 보이지 않는 공간의 칸이 잡혀 그리로 걸어 들어간다.
+ * view 가 null 이면(꾸미는 중 · 공간이 하나) officeNearestFree 와 같은 답이다. 없으면 null.
+ */
+export function officeNearestFreeShown(
+  grid: OfficeGrid, spaces: OfficeSpaces, view: number | null, x: number, z: number, maxDistance = Infinity,
+): { x: number; z: number } | null {
+  let best: { x: number; z: number } | null = null, bestDistance = maxDistance;
+  for (let cz = grid.z0; cz < grid.z0 + grid.d; cz++) for (let cx = grid.x0; cx < grid.x0 + grid.w; cx++) {
+    if (!officeCellWalkable(grid, cx, cz)) continue;
+    if (view !== null && !officeSpaceShown(view, officeSpaceOfRoom(spaces, officeRoomAt(grid, cx, cz)))) continue;
+    const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z);
+    if (distance < bestDistance) { bestDistance = distance; best = { x: cx + 0.5, z: cz + 0.5 }; }
+  }
+  return best;
+}
+
+/**
  * 그 공간의 방들을 모두 담는 가장 작은 네모(칸). 그 공간에 방이 없으면 null. 카메라가 이 안에 머문다.
  * portals · doors 를 주면 다른 공간으로 가는 문 바로 바깥의 한 칸까지 담는다 — 문이 화면 가장자리에 붙어 가려지지 않게.
  */
