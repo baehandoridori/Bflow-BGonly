@@ -27,6 +27,7 @@ import {
 import type { OfficeBounds } from '../src/features/office/domain/officeCamera.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { officeBoardAimed, officeBoardFaceZ, officeVentAimed } from '../src/features/office/domain/officeInteract.ts';
+import { officePortals, officeSpaceAt, officeSpaceBounds, officeSpaceDoors, officeSpaces } from '../src/features/office/domain/officeSpaces.ts';
 import { OFFICE_TURNS, officeTurnBounds, officeTurnEye, officeTurnPointBack, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../src/features/office/domain/officeWalls.ts';
@@ -219,6 +220,55 @@ test('the same ruler in all four directions the view can be turned (3-6): a wall
   assert.deepEqual(stood, [9668, 9938, 9668, 9938]);
   const measured = [236, 552, 128, 638];
   for (const turn of OFFICE_TURNS) assert.ok(hiddenBySide[turn] <= measured[turn], `turn ${turn}: ${hiddenBySide[turn]} places where a wall up the screen covers my feet (it was ${measured[turn]})`);
+});
+
+test('the same count with the strip below the office made a terrace (3-2): each space is framed and drawn on its own, its outer edge a railing', () => {
+  // 3-6 asked for this once the terrace was in (3-2 독립 검증, 2026-12-11). The numbers above are for the two rooms as one space. With
+  // room 2 a terrace the camera keeps to the space I stand in (officeSpaceBounds), only that space's walls are drawn — a wall between
+  // the two in both — and the terrace's outer walls are railings (low and seen through: not counted). The same ruler, the default
+  // view, a tenth of a cell apart: 174 · 142 · 115 · 266 where it was 236 · 552 · 128 · 638 — indoors 174 · 103 · 82 · 224, out on
+  // the terrace 0 · 39 · 33 · 42. Held so that it does not get worse unnoticed; walls up the screen still never drop.
+  const { layout: plain, bounds } = hansol();
+  const layout: OfficeLayout = { ...plain, rooms: plain.rooms.map((room, index) => (index === 1 ? { ...room, kind: 'terrace' as const } : room)) };
+  const grid = buildOfficeGrid(layout, []), spaces = officeSpaces(grid);
+  assert.deepEqual(spaces, { ofRoom: [0, 1], count: 2 });
+  const ways = officePortals(grid, layout.wallItems, spaces), doors = officeSpaceDoors(grid, layout.wallItems, spaces);
+  const hidden: number[][] = [], stood: number[][] = [];
+  for (const turn of OFFICE_TURNS) {
+    const seen = officeTurnedRoom(grid, layout.wallItems, turn), plan = officeWallPlan(seen.grid, seen.wallItems), box = officeTurnBounds(turn, bounds);
+    const upright = plan.pieces.filter((piece) => !piece.alongX && piece.style === 'tall');
+    const bySpace: number[] = [], spots: number[] = [];
+    for (let space = 0; space < spaces.count; space++) {
+      const frame = officeSpaceBounds(grid, spaces, space, ways, doors)!;
+      // the walls of this space, without the stretches that are railing
+      const boxes: Array<[number[], number[]]> = [];
+      for (const piece of upright) {
+        if (spaces.ofRoom[piece.run.room] !== space && (piece.run.other < 0 || spaces.ofRoom[piece.run.other] !== space)) continue;
+        let at = piece.a;
+        const solid = (to: number) => { if (to > at + 1e-9) boxes.push([[piece.across - piece.thick / 2, 0, at], [piece.across + piece.thick / 2, H, to]]); };
+        for (const skin of piece.skins) if (skin.kind === 'rail') { solid(skin.from); at = Math.max(at, skin.to); }
+        solid(piece.b);
+      }
+      let side = 0, count = 0;
+      for (let z = box.z0 + 0.05; z < box.z1; z += 0.1) for (let x = box.x0 + 0.1; x < box.x1; x += 0.2) {
+        if (officeHits(seen.grid, x, z)) continue;
+        const world = officeTurnPointBack(turn, x, z);
+        if (officeSpaceAt(grid, spaces, world.x, world.z) !== space) continue;
+        count++;
+        const eye = officeTurnEye(turn, stageCamera(frame, world, APP.half, APP.aspect, 50, 26, turn).pose.position)!;
+        if (boxes.some(([lo, hi]) => throughBox([x, 0, z], [eye.x, eye.y, eye.z], lo, hi))) side++;
+      }
+      bySpace.push(side); spots.push(count);
+    }
+    hidden.push(bySpace); stood.push(spots);
+  }
+  assert.deepEqual(stood, [[9004, 664], [9109, 829], [9004, 664], [9109, 829]], 'the same places as above, shared out between the two spaces');
+  const measured = [[174, 0], [103, 39], [82, 33], [224, 42]];
+  for (const turn of OFFICE_TURNS) for (const space of [0, 1]) {
+    assert.ok(hidden[turn][space] <= measured[turn][space], `turn ${turn}, space ${space}: ${hidden[turn][space]} places where a wall up the screen covers my feet (it was ${measured[turn][space]})`);
+  }
+  // (the ruler measures something: not far below what was measured either — a count of 0 everywhere would mean it stopped looking)
+  assert.ok(hidden.flat().reduce((sum, n) => sum + n, 0) >= 600, `${JSON.stringify(hidden)}`);
 });
 
 /** The stage's camera looking at `focus` (not following anybody: for putting a sprite anywhere on the screen). */
