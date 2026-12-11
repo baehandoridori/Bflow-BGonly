@@ -39,6 +39,56 @@ export interface OfficeSeatLabel {
 }
 
 /**
+ * 끄는 동안의 이름표: 옮겨 보이는 가구의 이름표를 그만큼(dx, dz 칸) 옮긴다 — 배치는 놓을 때에야 바뀌므로, 그동안 이름표가 옛 자리에
+ * 남지 않게. 옮길 것이 없으면 받은 목록을 그대로 돌려준다(같은 것 — 다시 그릴 일이 없다).
+ */
+export function officeSeatLabelsMoved(labels: readonly OfficeSeatLabel[], moved: ReadonlyMap<string, { dx: number; dz: number }>): readonly OfficeSeatLabel[] {
+  if (!labels.some((label) => { const by = moved.get(label.id); return !!by && (by.dx !== 0 || by.dz !== 0); })) return labels;
+  return labels.map((label) => {
+    const by = moved.get(label.id);
+    return by && (by.dx !== 0 || by.dz !== 0) ? { ...label, x: label.x + by.dx, z: label.z + by.dz } : label;
+  });
+}
+
+/**
+ * 이름표를 키울 배율. px 는 그 이름표의 글자가 지금 화면에서 몇 점으로 그려질지, min 은 읽히는 가장 작은 크기다. 작으면 min 이 되도록
+ * 키우고, 충분하면 1(그대로). 크기를 모르면(0 이하) 키우지 않는다. 폭 상한에 걸려 줄여 둔 긴 이름은 px 가 더 작아 더 크게 돌아온다.
+ */
+export function officeSeatLabelGrow(px: number, min: number): number {
+  return px > 0 && px < min ? min / px : 1;
+}
+
+/** 이름표 하나가 화면에서 차지하는 자리. 카메라의 오른쪽 · 위쪽으로 잰 칸이다: 가운데 u, 딱지의 아랫변 v, 폭 w, 높이 h. */
+export interface OfficeSeatLabelBox { u: number; v: number; w: number; h: number }
+
+/** 겹치는 이름표를 올려 놓는 단의 수(0단 = 제자리). */
+export const OFFICE_SEAT_LABEL_LEVELS = 3;
+
+/**
+ * 이름표마다 몇 단 올릴지(0 = 제자리). 붙어 있는 자리의 긴 이름은 옆자리의 이름표를 덮는다 — 왼쪽부터 차례로 놓으면서, 이미 놓인
+ * 것과 겹치면 한 단(step 칸)씩 올려 빈 데를 찾는다. 나란한 자리는 한 칸 건너 하나씩 올라가 지그재그가 된다. 어느 단에도 빈 데가
+ * 없으면 제자리에 둔다. 겹치지 않는 이름표는 건드리지 않는다(이름이 짧은 사무실의 그림은 예전과 같다).
+ * 받은 순서와 상관없이 같은 답을 낸다(자리로 줄을 세운다). gap 은 옆 이름표와 두는 틈(칸).
+ */
+export function officeSeatLabelLevels(boxes: readonly OfficeSeatLabelBox[], step: number, gap = 0.04): number[] {
+  const levels = boxes.map(() => 0), placed: Array<{ left: number; right: number; bottom: number; top: number }> = [];
+  const order = boxes.map((_, index) => index).sort((a, b) => boxes[a].u - boxes[b].u || boxes[a].v - boxes[b].v || a - b);
+  for (const index of order) {
+    const { u, v, w, h } = boxes[index], left = u - w / 2 - gap, right = u + w / 2 + gap;
+    const free = (level: number) => {
+      const bottom = v + level * step, top = bottom + h;
+      return !placed.some((other) => left < other.right && right > other.left && bottom < other.top && top > other.bottom);
+    };
+    let level = 0;
+    while (level < OFFICE_SEAT_LABEL_LEVELS && !free(level)) level += 1;
+    if (level >= OFFICE_SEAT_LABEL_LEVELS) level = 0;
+    levels[index] = level;
+    placed.push({ left, right, bottom: v + level * step, top: v + level * step + h });
+  }
+  return levels;
+}
+
+/**
  * 이름표를 띄울 자리들. 이름을 적은 의자와, 이름을 적지 않았어도 내 자리(내 이름). 내 이름이 비었으면 내 자리에도 띄우지 않는다.
  */
 export function officeSeatLabels(props: readonly OfficeProp[], mySeat: string | null, myName: string): OfficeSeatLabel[] {

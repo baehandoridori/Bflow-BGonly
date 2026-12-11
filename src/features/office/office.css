@@ -61,6 +61,8 @@
 .office-deco-btn:disabled, .office-deco-btn[aria-disabled="true"] { opacity:0.45; cursor:default; }
 .office-deco-btn[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
 .office-deco-btn--main { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+/* 창의 폭(− 3칸 +): 가운데의 숫자. */
+.office-deco-count { min-width:34px; text-align:center; font-variant-numeric:tabular-nums; }
 .office-deco-sw { width:20px; height:20px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer; }
 .office-deco-sw[aria-pressed="true"] { outline:2px solid rgb(var(--color-text-primary)); outline-offset:1px; }
 .office-deco-pick { width:28px; height:24px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); cursor:pointer; }

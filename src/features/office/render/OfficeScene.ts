@@ -51,11 +51,16 @@ import type { OfficeWalker } from '../domain/officeMove.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeFloorLook, officeFloorLookKey } from '../domain/officeFloorArt.ts';
-import { officeVentPixels, officeWallPixels, officeWallTones } from '../domain/officeRoomArt.ts';
+import {
+  OFFICE_GLASS_TINT, officeDoorLeafPixels, officeGlassAlpha, officeGlassPixels, officeRailPixels, officeVentPixels, officeWallPixels, officeWallTones,
+} from '../domain/officeRoomArt.ts';
 import { officeWallItemRun } from '../domain/officeRooms.ts';
-import { officeTurnEye, officeTurnFacing, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn.ts';
+import { OFFICE_DOOR_OPEN_REACH, OFFICE_RAIL_HEIGHT, officeWallLookClear } from '../domain/officeWallSkins.ts';
+import type { OfficeWallLook } from '../domain/officeWallSkins.ts';
+import { officeTurnEye, officeTurnFacing, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnWallSkins, officeTurnedRoom } from '../domain/officeTurn.ts';
 import type { OfficeTurn } from '../domain/officeTurn.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts';
+import type { OfficeWallSkinSpan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
@@ -99,6 +104,14 @@ const GRID_Y = 0.026;
 export const SEATED_DROP = -0.2;
 const BOARD_FRAME = '#8a8c9a';
 const MARK_SECONDS = 0.6;
+/** 유리(벽 · 문짝)를 그리는 차례: 바닥의 그림자 · 햇빛 뒤, 가스 앞. 유리는 깊이를 적지 않으므로 차례로 앞뒤를 맞춘다. */
+const GLASS_ORDER = 2;
+/** 문짝의 두께(칸)와, 바닥에서 띄우는 높이(바닥에서 올라온 '벽 상자'가 아니다 — 걷기를 막지 않는 그림이다). */
+const LEAF_THICK = 0.06, LEAF_LIFT = 0.03;
+/** 문짝이 열리고 닫히는 데 걸리는 시간(초)과, 다 열렸을 때 남는 폭의 비율(문틀 옆에 접혀 선 모습). */
+const DOOR_SECONDS = 0.2, DOOR_FOLD = 0.14;
+/** 문이 열리는 자리: 문의 양 끝에서 벽을 따라 이만큼 더(칸). */
+const DOOR_SIDE_REACH = 0.45;
 
 /** 놓을 수 있는 자리의 표시색과 놓을 수 없는 자리의 표시색. */
 const HIGHLIGHT_OK = '#a29bfe', HIGHLIGHT_BAD = '#e0675a';
@@ -125,7 +138,22 @@ interface DropWall {
   hung: Object3D[];
   /** 방 사이 벽의 낮은 턱 위에 얹은 띠. 꾸미는 동안에만 보인다(low 안에 들어 있어 벽이 내려갔을 때만). */
   caps: Object3D[];
+  /** 뒤가 그대로 보이는 벽인지(통째로 난간이거나 맑은 유리). 그런 벽은 나를 가려도 내려가지 않는다 — 유리 너머로 보인다. */
+  clear: boolean;
   /** 0 = 다 올라옴, 1 = 다 내려감. */
+  t: number;
+}
+
+/** 문짝 하나: 사람이 가까이 오면 문틀 쪽으로 접히고(열림), 멀어지면 펴진다(닫힘). 걷기와는 상관없는 그림이다. */
+interface DoorLeaf {
+  /** 경첩 자리에 놓인 묶음. 벽을 따라 줄어들며 접힌다. */
+  pivot: Group;
+  alongX: boolean;
+  /** 문 자리의 가운데(벽을 따라 잰 값)와 반 폭, 벽 선의 자리. */
+  mid: number;
+  half: number;
+  line: number;
+  /** 0 = 닫힘, 1 = 다 열림. */
   t: number;
 }
 
@@ -195,6 +223,10 @@ export class OfficeScene {
   private wallsFresh = false;
   private wallsAllDown = false;
   private wallDropOn = true;
+  /** 문짝들(방을 다시 지으면 새로 채운다). */
+  private doorLeaves: DoorLeaf[] = [];
+  /** 방을 막 다시 지었다: 다음 stepDoors 는 움직임 없이 바로 제 모습으로 놓는다(문 앞에 선 채로 꾸며도 문이 펄럭이지 않게). */
+  private doorsFresh = false;
   /** 창문·테라스 문의 그림을 열린 모습·닫힌 모습으로 바꾸는 손잡이(벽붙이 id → 바꾸기). 방을 다시 지으면 새로 채운다. */
   private readonly vents = new Map<string, (open: boolean) => void>();
   private gasLayer: OfficeGasLayer | null = null;
@@ -305,12 +337,13 @@ export class OfficeScene {
 
   /**
    * 방(바닥·벽·벽에 붙인 것)을 통째로 다시 짓는다. 앞서 지은 것은 치운다.
-   * 받는 것은 세계의 칸 지도와 벽붙이다. 짓는 것은 보는 방향만큼 돌려 놓은 것(grid · layout — 화면 위가 -z)이고, 방향 0 이면 받은 그대로다.
+   * 받는 것은 세계의 칸 지도와 벽붙이 · 벽의 재질이다. 짓는 것은 보는 방향만큼 돌려 놓은 것(grid · layout — 화면 위가 -z)이고, 방향 0 이면 받은 그대로다.
    */
-  setRoom(world: OfficeGrid, placed: Pick<OfficeLayout, 'wallItems'>): void {
+  setRoom(world: OfficeGrid, placed: Pick<OfficeLayout, 'wallItems' | 'wallSkins'>): void {
     this.clearRoom();
     if (this.disposed) return;
-    const turn = this.turn, seen = officeTurnedRoom(world, placed.wallItems, turn), grid = seen.grid, layout = { wallItems: seen.wallItems };
+    const turn = this.turn, seen = officeTurnedRoom(world, placed.wallItems, turn), grid = seen.grid;
+    const layout = { wallItems: seen.wallItems, wallSkins: officeTurnWallSkins(turn, placed.wallSkins) };
     this.curbs = grid.walls.filter((run) => run.side === 'S' && run.other < 0).map((run) => ({ line: run.line, from: run.from, to: run.to }));
     /** 화면에서 본 틀의 꼭짓점이 세계에서는 어느 칸 자리인지: 바닥 무늬는 세계의 자리에 맞춰 깐다(돌려 봐도 널의 방향이 방을 따라 돈다). */
     const cell = (x: number, z: number): [number, number] => { const at = officeTurnPointBack(turn, x, z); return [at.x, at.z]; };
@@ -387,7 +420,8 @@ export class OfficeScene {
     // ─── 벽 ─── 어디에 세우고, 만나는 자리에서 어디를 끊고 메울지, 문 자리가 어디인지는 평면도(domain/officeWalls.ts)가 정한다.
     const t = WALL_THICKNESS, H = OFFICE_WALL_HEIGHT, CURB = OFFICE_CURB_HEIGHT;
     const bare = (cx: number, cz: number) => officeRoomAt(grid, cx, cz) < 0;
-    const plan = officeWallPlan(grid, layout.wallItems);
+    const plan = officeWallPlan(grid, layout.wallItems, layout.wallSkins);
+    const RAIL = OFFICE_RAIL_HEIGHT;
     const wallFront = new Map<number, MeshBasicMaterial>();
     const frontOf = (room: number) => {
       let material = wallFront.get(room);
@@ -413,6 +447,120 @@ export class OfficeScene {
     const baseSide = paint('#1c1822'), baseFaces = [baseSide, baseSide, paint('#2a2430'), baseSide, paint('#221d28'), baseSide];
     const divider = paint(DIVIDER_MARK);
 
+    // ─── 재질(유리 · 난간) ─── 상자의 자리와 두께는 보통 벽과 같다. 달라지는 것은 큰 면(벽면)의 그림뿐이다.
+    /** 상자의 벽면 둘의 그림 좌표를 '벽을 따라 잰 자리'와 '바닥에서의 높이'로 바꾼다: 그림이 칸마다 이어지고 세로 틀이 칸 경계에 선다. */
+    const tileFaces = (geometry: BoxGeometry, alongX: boolean, mid: number, y0: number, h: number, span: number) => {
+      const position = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+      // 상자의 꼭짓점은 면마다 넷씩이다: +x, -x, +y, -y, +z, -z. 가로 벽의 벽면은 ±z, 세로 벽의 벽면은 ±x.
+      const start = alongX ? 16 : 0;
+      for (let i = start; i < start + 8; i++) uv.setXY(i, (alongX ? position.getX(i) : position.getZ(i)) + mid, (position.getY(i) + y0 + h / 2) / span);
+      uv.needsUpdate = true;
+    };
+    const panes = new Map<string, MeshBasicMaterial>();
+    /** 유리 면의 재질. 점마다 투명도가 다른 그림이라 섞어 그리고, 깊이는 적지 않는다(뒤의 것을 가리지 않는다). */
+    const paneOf = (wallHex: string, look: OfficeWallLook) => {
+      const key = `${wallHex}|${look.kind}|${look.dim}|${look.blind}`;
+      let material = panes.get(key);
+      if (!material) {
+        const pixels = officeGlassPixels(wallHex, look.kind === 'frost' ? 'frost' : 'glass', look.dim, look.blind);
+        material = own(new MeshBasicMaterial({ map: own(officePixelTexture(pixels, true)), transparent: true, depthWrite: false }));
+        panes.set(key, material);
+      }
+      return material;
+    };
+    /** 유리 벽 한 구간. 윗면과 끝은 틀의 색(그 방의 벽색에서 만든다). */
+    const glassBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, wallHex: string, look: OfficeWallLook) => {
+      const geometry = own(new BoxGeometry(alongX ? b - a : thick, h, alongX ? thick : b - a));
+      tileFaces(geometry, alongX, (a + b) / 2, y0, h, H);
+      const pane = paneOf(wallHex, look), frame = paint(officeShade(wallHex, -0.5)), cap = paint(officeShade(wallHex, -0.4));
+      const mesh = new Mesh(geometry, alongX ? [frame, frame, cap, frame, pane, pane] : [pane, pane, cap, frame, frame, frame]);
+      mesh.position.set(alongX ? (a + b) / 2 : across, y0 + h / 2, alongX ? across : (a + b) / 2);
+      mesh.renderOrder = GLASS_ORDER;
+      parent.add(mesh);
+    };
+    const rails = new Map<string, MeshBasicMaterial>();
+    /** 난간 한 구간: 허리 높이의 낮은 벽. 살 사이로 뒤가 보인다(그림의 빈 점은 그리지 않는다). 늘 서 있다(내려가지 않는다). */
+    const railBox = (alongX: boolean, a: number, b: number, across: number, thick: number, wallHex: string) => {
+      if (b <= a + 1e-6) return;
+      let bars = rails.get(wallHex);
+      if (!bars) { bars = own(new MeshBasicMaterial({ map: own(officePixelTexture(officeRailPixels(wallHex), true)), alphaTest: 0.5 })); rails.set(wallHex, bars); }
+      const geometry = own(new BoxGeometry(alongX ? b - a : thick, RAIL, alongX ? thick : b - a));
+      tileFaces(geometry, alongX, (a + b) / 2, 0, RAIL, RAIL);
+      const frame = paint(officeShade(wallHex, -0.5)), cap = paint(officeShade(wallHex, -0.42));
+      const mesh = new Mesh(geometry, alongX ? [frame, frame, cap, frame, bars, bars] : [bars, bars, cap, frame, frame, frame]);
+      mesh.position.set(alongX ? (a + b) / 2 : across, RAIL / 2, alongX ? across : (a + b) / 2);
+      this.roomWorld.add(mesh);
+    };
+    const strips = new Map<string, MeshBasicMaterial>();
+    /** 남쪽 낮은 턱 위의 유리 난간(안이 가려지지 않게 허리 높이까지만). */
+    const glassStrip = (a: number, b: number, across: number, wallHex: string, look: OfficeWallLook) => {
+      const kind = look.kind === 'frost' ? 'frost' : 'glass', key = `${kind}|${look.dim}`;
+      let pane = strips.get(key);
+      if (!pane) {
+        pane = own(new MeshBasicMaterial({ color: officeColor(OFFICE_GLASS_TINT[kind]), transparent: true, opacity: Math.min(1, officeGlassAlpha(kind, look.dim) / 255 + 0.12), depthWrite: false }));
+        strips.set(key, pane);
+      }
+      const frame = paint(officeShade(wallHex, -0.5));
+      const mesh = new Mesh(own(new BoxGeometry(b - a, RAIL - CURB, 0.1)), [frame, frame, frame, frame, pane, pane]);
+      mesh.position.set((a + b) / 2, (RAIL + CURB) / 2, across);
+      mesh.renderOrder = GLASS_ORDER;
+      this.roomWorld.add(mesh);
+    };
+    /** from~to 를 재질이 바뀌는 자리에서 자른다(재질이 없는 구간은 look 이 null). */
+    const parts = (skins: readonly OfficeWallSkinSpan[], from: number, to: number) => {
+      const out: Array<{ from: number; to: number; look: OfficeWallSkinSpan | null }> = [];
+      let at = from;
+      for (const skin of skins) {
+        const s = Math.max(skin.from, from), e = Math.min(skin.to, to);
+        if (e <= s + 1e-6) continue;
+        if (s > at + 1e-6) out.push({ from: at, to: s, look: null });
+        out.push({ from: s, to: e, look: skin });
+        at = e;
+      }
+      if (to > at + 1e-6) out.push({ from: at, to, look: null });
+      return out;
+    };
+    const lookAt = (skins: readonly OfficeWallSkinSpan[], along: number) => skins.find((skin) => along > skin.from && along < skin.to) ?? null;
+    /** 나란히 붙은 문들이 이루는 넓은 문 하나의 자리. 문짝은 이 자리 앞에 사람이 오면 같이 열린다. */
+    const doorway = (doors: ReadonlyArray<{ from: number; to: number }>, index: number) => {
+      let a = index, b = index;
+      while (a > 0 && doors[a - 1].to >= doors[a].from - 1e-6) a--;
+      while (b < doors.length - 1 && doors[b + 1].from <= doors[b].to + 1e-6) b++;
+      return { from: doors[a].from, to: doors[b].to };
+    };
+    const leafArt = new Map<string, { face: MeshBasicMaterial; edge: MeshBasicMaterial }>();
+    /** 문짝 한 장을 문틀 사이(from~to)에 세운다. hingeAtFrom 이면 from 쪽 문틀로 접힌다. 상자지만 바닥에서 띄워 둔 그림이다(걷기는 문 자리가 정한다). */
+    const leaf = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, kind: 'wood' | 'glass' | 'frost', wallHex: string, hingeAtFrom: boolean, door: { from: number; to: number }, line: number) => {
+      const length = to - from, h = top - LEAF_LIFT;
+      if (length <= 0.05 || h <= 0.1) return;
+      const key = `${wallHex}|${kind}|${length.toFixed(3)}|${h.toFixed(3)}`;
+      let art = leafArt.get(key);
+      if (!art) {
+        const map = own(officePixelTexture(officeDoorLeafPixels(wallHex, kind, length, h)));
+        const face = own(kind === 'wood' ? new MeshBasicMaterial({ map }) : new MeshBasicMaterial({ map, transparent: true, depthWrite: false }));
+        art = { face, edge: paint(kind === 'wood' ? '#74502f' : officeShade(wallHex, -0.5)) };
+        leafArt.set(key, art);
+      }
+      const { face, edge } = art;
+      const geometry = own(new BoxGeometry(alongX ? length : LEAF_THICK, h, alongX ? LEAF_THICK : length));
+      // 손잡이는 늘 경첩 반대쪽에 온다: 그림의 가로를 '경첩에서 벽을 따라 잰 자리'로 놓는다(앞에서 봐도 뒤에서 봐도, 나란한 문의 오른쪽 짝도).
+      const spot = geometry.getAttribute('position'), uv = geometry.getAttribute('uv'), first = alongX ? 16 : 0;
+      for (let i = first; i < first + 8; i++) {
+        const along = ((alongX ? spot.getX(i) : spot.getZ(i)) + length / 2) / length;
+        uv.setX(i, hingeAtFrom ? along : 1 - along);
+      }
+      uv.needsUpdate = true;
+      const mesh = new Mesh(geometry, alongX ? [edge, edge, edge, edge, face, face] : [face, face, edge, edge, edge, edge]);
+      const off = (hingeAtFrom ? 1 : -1) * length / 2;
+      mesh.position.set(alongX ? off : 0, LEAF_LIFT + h / 2, alongX ? 0 : off);
+      if (kind !== 'wood') mesh.renderOrder = GLASS_ORDER;
+      const pivot = new Group(), hinge = hingeAtFrom ? from : to;
+      pivot.position.set(alongX ? hinge : across, 0, alongX ? across : hinge);
+      pivot.add(mesh);
+      parent.add(pivot);
+      this.doorLeaves.push({ pivot, alongX, mid: (door.from + door.to) / 2, half: (door.to - door.from) / 2, line, t: 0 });
+    };
+
     for (const piece of plan.pieces) {
       const run = piece.run, outer = piece.outer, across = piece.across, thick = piece.thick;
       const wallHex = grid.rooms[run.room].wall, tones = officeWallTones(wallHex);
@@ -423,38 +571,60 @@ export class OfficeScene {
         const up = new Group(), low = new Group(), caps: Mesh[] = [];
         low.visible = false;
         const full = [side, side, top, side, frontOf(run.room), side], curb = [side, side, top, side, plain, side];
-        const solid = (from: number, to: number) => {
-          if (to <= from + 1e-6) return;
-          wallBox(up, true, from, to, across, thick, 0, H, full);
-          wallBox(low, true, from, to, across, thick, 0, CURB, curb);
-          if (outer) return;
-          // 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠: 낮아져도 '여기는 벽'이 한눈에 보인다.
-          const cap = new Mesh(own(new PlaneGeometry(to - from, thick)), divider);
-          cap.rotation.x = -Math.PI / 2;
-          cap.position.set((from + to) / 2, CURB + 0.006, across);
-          cap.visible = this.wallsAllDown;
-          low.add(cap); caps.push(cap);
+        // 뒤가 그대로 보이지 않는 구간이 하나라도 있으면 이 벽은 나를 가릴 때 내려간다.
+        let opaque = false;
+        const solid = (start: number, end: number) => {
+          for (const { from, to, look } of parts(piece.skins, start, end)) {
+            // 난간은 늘 서 있다(뒤를 가리지 않는다): 올라온 모습 · 낮은 턱 · 띠 어느 것도 따로 두지 않는다.
+            if (look?.kind === 'rail') { railBox(true, from, to, across, thick, wallHex); continue; }
+            if (look) glassBox(up, true, from, to, across, thick, 0, H, wallHex, look);
+            else wallBox(up, true, from, to, across, thick, 0, H, full);
+            if (!officeWallLookClear(look)) opaque = true;
+            wallBox(low, true, from, to, across, thick, 0, CURB, curb);
+            if (outer) continue;
+            // 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠: 낮아져도 '여기는 벽'이 한눈에 보인다.
+            const cap = new Mesh(own(new PlaneGeometry(to - from, thick)), divider);
+            cap.rotation.x = -Math.PI / 2;
+            cap.position.set((from + to) / 2, CURB + 0.006, across);
+            cap.visible = this.wallsAllDown;
+            low.add(cap); caps.push(cap);
+          }
         };
         let at = piece.a;
         for (const [index, door] of piece.doors.entries()) {
           solid(at, door.from);
-          const y1 = door.item.y1, posts = [frame, frame, frame, frame, frame, frame];
+          const look = lookAt(piece.skins, (door.from + door.to) / 2), railed = look?.kind === 'rail';
+          // 난간에 난 문은 난간 높이의 문설주만 세운다(문 위의 벽이 없다).
+          const y1 = railed ? RAIL : door.item.y1, posts = [frame, frame, frame, frame, frame, frame], host = railed ? this.roomWorld : up;
           // 문 위의 벽과 문틀(양옆 기둥, 윗막이). 문틀은 벽보다 조금 도드라진다.
-          wallBox(up, true, door.from, door.to, across, thick, y1, H - y1, [side, side, top, frame, plain, side]);
+          if (look && !railed) glassBox(up, true, door.from, door.to, across, thick, y1, H - y1, wallHex, look);
+          else if (!railed) wallBox(up, true, door.from, door.to, across, thick, y1, H - y1, [side, side, top, frame, plain, side]);
+          if (!railed && !officeWallLookClear(look)) opaque = true;
           // 문 둘을 나란히 붙여 달았으면 사이의 기둥은 세우지 않는다: 넓은 문 하나가 되고, 걸어 지나가는 길 한가운데에 기둥이 서지 않는다.
           const before = piece.doors[index - 1], after = piece.doors[index + 1];
-          if (!(before && before.to >= door.from - 1e-6)) wallBox(up, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
-          if (!(after && after.from <= door.to + 1e-6)) wallBox(up, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
-          wallBox(up, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
+          const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
+          if (!joinedBefore) wallBox(host, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
+          if (!joinedAfter) wallBox(host, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
+          if (!railed) wallBox(up, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
           sill(true, door.from, door.to, across, sillHex);
+          // 문짝: 나란히 붙은 문은 바깥쪽 문틀로 접힌다(가운데에서 갈라져 열리는 넓은 문).
+          if (door.item.leaf) {
+            leaf(host, true, door.from + (joinedBefore ? 0 : DOOR_FRAME), door.to - (joinedAfter ? 0 : DOOR_FRAME), across, railed ? RAIL : y1 - DOOR_FRAME,
+              door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
+          }
           at = door.to;
         }
         solid(at, piece.b);
         this.roomWorld.add(up, low);
-        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, hung: [], caps, t: 0 });
+        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, hung: [], caps, clear: !opaque, t: 0 });
       } else if (run.side === 'S') {
         // 카메라 쪽 바깥벽: 안이 가려지지 않게 낮은 턱으로만. 그 아래로 바닥 받침의 앞면이 보인다(받침은 바깥 모서리까지 감싼다).
-        wallBox(this.roomWorld, true, piece.a, piece.b, across, thick, 0, CURB, [side, side, top, side, plain, side]);
+        // 난간이면 난간 높이로, 유리면 턱 위에 허리 높이의 유리를 얹는다.
+        for (const { from, to, look } of parts(piece.skins, piece.a, piece.b)) {
+          if (look?.kind === 'rail') { railBox(true, from, to, across, thick, wallHex); continue; }
+          wallBox(this.roomWorld, true, from, to, across, thick, 0, CURB, [side, side, top, side, plain, side]);
+          if (look) glassStrip(from, to, across, wallHex, look);
+        }
         const a = run.from - (bare(run.from - 1, run.line - 1) && bare(run.from - 1, run.line) ? t : 0);
         const b = run.to + (bare(run.to, run.line - 1) && bare(run.to, run.line) ? t : 0);
         wallBox(this.roomWorld, true, a, b, across, t, -0.52, 0.5, baseFaces);
@@ -464,14 +634,28 @@ export class OfficeScene {
         const h = outer ? H : H - 0.004;
         const far = outer ? side : paint(officeWallTones(grid.rooms[run.other].wall).inner);
         const faces = west ? [inner, far, top, side, side, side] : [side, inner, top, side, side, side];
+        const solid = (start: number, end: number) => {
+          for (const { from, to, look } of parts(piece.skins, start, end)) {
+            if (look?.kind === 'rail') railBox(false, from, to, across, thick, wallHex);
+            else if (look) glassBox(this.roomWorld, false, from, to, across, thick, 0, h, wallHex, look);
+            else wallBox(this.roomWorld, false, from, to, across, thick, 0, h, faces);
+          }
+        };
         let at = piece.a;
-        for (const door of piece.doors) {
-          if (door.from > at + 1e-6) wallBox(this.roomWorld, false, at, door.from, across, thick, 0, h, faces);
-          wallBox(this.roomWorld, false, door.from, door.to, across, thick, door.item.y1, h - door.item.y1, [inner, far, top, frame, side, side]);
+        for (const [index, door] of piece.doors.entries()) {
+          solid(at, door.from);
+          const look = lookAt(piece.skins, (door.from + door.to) / 2), railed = look?.kind === 'rail', y1 = door.item.y1;
+          if (look && !railed) glassBox(this.roomWorld, false, door.from, door.to, across, thick, y1, h - y1, wallHex, look);
+          else if (!railed) wallBox(this.roomWorld, false, door.from, door.to, across, thick, y1, h - y1, [inner, far, top, frame, side, side]);
           sill(false, door.from, door.to, across, sillHex);
+          if (door.item.leaf) {
+            const before = piece.doors[index - 1], after = piece.doors[index + 1];
+            const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
+            leaf(this.roomWorld, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
+          }
           at = door.to;
         }
-        if (piece.b > at + 1e-6) wallBox(this.roomWorld, false, at, piece.b, across, thick, 0, h, faces);
+        solid(at, piece.b);
       }
     }
     // 어느 조각도 채우지 못한 만나는 자리(띠가 서로 다른 벽 셋·넷이 만난 꼭짓점)에는 기둥을 세운다.
@@ -482,6 +666,7 @@ export class OfficeScene {
       this.roomWorld.add(mesh);
     }
     this.wallsFresh = true;
+    this.doorsFresh = true;
 
     // 벽에 붙인 것(문은 위에서 벽과 함께 지었다). 붙을 수 없는 자리에 적힌 것은 그리지 않는다.
     const sun = own(new MeshBasicMaterial({ color: officeColor(0xfff1c4), transparent: true, opacity: 0.1, depthWrite: false }));
@@ -494,7 +679,12 @@ export class OfficeScene {
       const made = item.kind === 'window' || item.kind === 'terrace'
         ? this.addVent(item, grid, run, front, sun, paint, own)
         : this.addBoard(item, item.kind, front, paint, own);
-      if (item.side === 'N') this.dropWalls.find((wall) => wall.line === run.line && wall.from === run.from && wall.to === run.to)?.hung.push(...made);
+      if (item.side !== 'N' || !made.length) continue;
+      const wall = this.dropWalls.find((candidate) => candidate.line === run.line && candidate.from === run.from && candidate.to === run.to);
+      if (!wall) continue;
+      wall.hung.push(...made);
+      // 맑은 유리 벽이라도 보드나 창이 붙어 있으면 그것이 뒤를 가린다: 나를 가릴 때 보통 벽처럼 내려가고, 붙은 것도 같이 숨는다.
+      wall.clear = false;
     }
   }
 
@@ -558,7 +748,9 @@ export class OfficeScene {
       this.vents.set(item.id, (open) => { strip.material = open ? wide : shut; });
       return [];
     }
-    const shut = own(officePixelTexture(officeVentPixels(kind, wall, w, h))), wide = own(officePixelTexture(officeVentPixels(kind, wall, w, h, true)));
+    // 고르는 모습(창의 모양 · 블라인드, 테라스 문의 문짝). 없으면 예전 그림 그대로다.
+    const look = kind === 'window' ? { form: item.form, blind: item.blind } : { leaf: item.leaf };
+    const shut = own(officePixelTexture(officeVentPixels(kind, wall, w, h, false, look))), wide = own(officePixelTexture(officeVentPixels(kind, wall, w, h, true, look)));
     const material = own(new MeshBasicMaterial({ map: shut }));
     this.vents.set(item.id, (open) => { material.map = open ? wide : shut; });
     const mesh = new Mesh(own(new PlaneGeometry(w, h)), material);
@@ -575,7 +767,8 @@ export class OfficeScene {
       while (d < depth && officeRoomAt(grid, north ? cell : item.side === 'W' ? item.line + d : item.line - 1 - d, north ? item.line + d : cell) === run.room) d++;
       depth = Math.min(depth, d);
     }
-    if (depth - near >= 0.5) {
+    // 블라인드를 다 내린 창으로는 햇빛이 들지 않는다.
+    if (depth - near >= 0.5 && item.blind !== 2) {
       const patch = new Mesh(own(new PlaneGeometry(north ? b - a : depth - near, north ? depth - near : b - a)), sun);
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(north ? (a + b) / 2 : item.line + sign * (near + depth) / 2, 0.008, north ? item.line + (near + depth) / 2 : (a + b) / 2);
@@ -614,7 +807,8 @@ export class OfficeScene {
     // 벽은 화면에서 본 틀에 지어져 있다: 나와 카메라의 자리도 그 틀로 옮겨 본다(방향 0 이면 받은 값 그대로).
     const at = this.turn === 0 ? me : officeTurnPoint(this.turn, me.x, me.z), from = eye ? officeTurnEye(this.turn, eye) : eye;
     for (const wall of this.dropWalls) {
-      const down = this.wallDropOn && (officeWallHides(wall, at, from) || (this.wallsAllDown && wall.interior));
+      // 뒤가 그대로 보이는 벽(난간 · 맑은 유리)은 나를 가려도 내리지 않는다. 꾸미는 동안에는 재질과 상관없이 내려 둔다.
+      const down = this.wallDropOn && ((!wall.clear && officeWallHides(wall, at, from)) || (this.wallsAllDown && wall.interior));
       const target = down ? 1 : 0;
       if (wall.t === target) continue;
       const step = Math.max(0, dt) / OFFICE_WALL_DROP_SECONDS;
@@ -628,6 +822,38 @@ export class OfficeScene {
       if (wall.t !== target) moving = true;
     }
     return moving;
+  }
+
+  /**
+   * 문짝을 사람들의 자리에 맞춰 열고 닫는다(한 장마다 부른다). 문 자리 가까이에 누가 있으면 열리고, 없으면 닫힌다.
+   * 아직 움직이는 중이면 true — 무대가 계속 그린다. instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다.
+   * 걷기와는 상관없다: 문 자리는 문짝이 있든 없든 늘 지나갈 수 있다.
+   */
+  stepDoors(people: ReadonlyArray<{ x: number; z: number }>, dt: number, instant: boolean): boolean {
+    const snap = instant || this.doorsFresh;
+    this.doorsFresh = false;
+    let moving = false;
+    // 문짝은 화면에서 본 틀에 지어져 있다: 사람의 자리도 그 틀로 옮겨 본다(방향 0 이면 받은 값 그대로).
+    const turn = this.turn, seen = turn === 0 ? people : people.map((person) => officeTurnPoint(turn, person.x, person.z));
+    for (const door of this.doorLeaves) {
+      const near = seen.some((person) => {
+        const along = door.alongX ? person.x : person.z, cross = door.alongX ? person.z : person.x;
+        return Math.abs(along - door.mid) <= door.half + DOOR_SIDE_REACH && Math.abs(cross - door.line) <= OFFICE_DOOR_OPEN_REACH;
+      });
+      const target = near ? 1 : 0;
+      if (door.t === target) continue;
+      const step = Math.max(0, dt) / DOOR_SECONDS;
+      door.t = snap ? target : target > door.t ? Math.min(1, door.t + step) : Math.max(0, door.t - step);
+      const eased = door.t * (2 - door.t), fold = 1 - eased * (1 - DOOR_FOLD);
+      if (door.alongX) door.pivot.scale.x = fold; else door.pivot.scale.z = fold;
+      if (door.t !== target) moving = true;
+    }
+    return moving;
+  }
+
+  /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림. 점검용). */
+  doorsOpen(): number[] {
+    return this.doorLeaves.map((door) => door.t);
   }
 
   /**
@@ -678,6 +904,7 @@ export class OfficeScene {
     this.gridMesh = null;
     this.groundMesh = null;
     this.dropWalls = [];
+    this.doorLeaves = [];
     this.curbs = [];
     for (const thing of this.roomOwned) thing.dispose();
     this.roomOwned = [];

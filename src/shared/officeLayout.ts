@@ -84,6 +84,15 @@ export const OFFICE_WALL_ITEM_KINDS = ['door', 'terrace', 'window', 'whiteboard'
 /** door 만 걸어서 지나간다(방과 방 사이). terrace·window 는 바깥벽의 여닫는 곳, 나머지는 보드다. */
 export type OfficeWallItemKind = typeof OFFICE_WALL_ITEM_KINDS[number];
 
+/** 문짝의 종류(문 · 테라스 문). 없으면 예전 모양이다: 문은 문짝 없이 뚫린 문틀, 테라스 문은 가운데 띠가 있는 유리문. */
+export const OFFICE_DOOR_LEAVES = ['wood', 'glass', 'frost'] as const;
+export type OfficeDoorLeaf = typeof OFFICE_DOOR_LEAVES[number];
+/** 창문의 모양. 없으면 보통 창. wide 넓은 창 · full 통창(바닥 가까이부터 천장 가까이까지). 크기는 from~to · y0~y1 이 그대로 말한다. */
+export const OFFICE_WINDOW_FORMS = ['wide', 'full'] as const;
+export type OfficeWindowForm = typeof OFFICE_WINDOW_FORMS[number];
+/** 블라인드: 1 반쯤 내림 · 2 다 내림. 걷어 둔 것은 적지 않는다. */
+export type OfficeBlind = 1 | 2;
+
 export interface OfficeWallItem {
   id: string;
   kind: OfficeWallItemKind;
@@ -97,6 +106,43 @@ export interface OfficeWallItem {
   /** 바닥에서의 높이. */
   y0: number;
   y1: number;
+  /**
+   * 아래 셋은 **없어도 되는 칸**이다(3차). 이 칸을 모르는 옛 버전(v1.154.0 · v1.155.0)은 읽을 때 이 칸만 버린다 — 문짝이 없어지고
+   * 창이 보통 창의 그림으로 돌아갈 뿐 벽붙이는 그 자리 · 그 크기로 남는다. 종류(kind)에는 새 이름을 더하지 않는다.
+   */
+  /** 문짝(door · terrace 만). */
+  leaf?: OfficeDoorLeaf;
+  /** 창의 모양(window 만). */
+  form?: OfficeWindowForm;
+  /** 블라인드(window 만). */
+  blind?: OfficeBlind;
+}
+
+/** 벽의 재질(보통 벽이 아닌 것만 적는다). glass 투명 유리 · frost 젖빛 유리 · rail 난간(허리 높이의 낮은 벽). */
+export const OFFICE_WALL_SKIN_KINDS = ['glass', 'frost', 'rail'] as const;
+export type OfficeWallSkinKind = typeof OFFICE_WALL_SKIN_KINDS[number];
+/** 유리가 비치는 정도: 1 맑음 · 2 옅음 · 3 흐림 · 4 짙음(거의 안 비침). */
+export type OfficeGlassDim = 1 | 2 | 3 | 4;
+/** 재질 기록은 이만큼까지(이어진 같은 재질은 한 줄이다). */
+export const OFFICE_MAX_WALL_SKINS = 512;
+
+/**
+ * 벽 한 구간의 재질. 벽은 자료에 없으므로(칸 지도가 계산한다) '어느 선의 몇째 칸부터 몇째 칸까지'로 적는다 — 그 칸의 변에 벽이
+ * 서 있는 동안에만 뜻이 있고, 벽이 사라지면 기록도 지운다(domain/officeWallSkins.ts 의 officePruneWallSkins).
+ * 걷기 · 가스 · 벽붙이의 규칙은 재질과 상관없다(유리도 난간도 벽이다).
+ */
+export interface OfficeWallSkin {
+  /** 벽이 뻗은 방향. h 가로 벽(z = line 선 위, from~to 는 x) · v 세로 벽(x = line 선 위, from~to 는 z). */
+  dir: 'h' | 'v';
+  line: number;
+  /** 칸 단위(정수). from 칸부터 to 칸 앞까지. */
+  from: number;
+  to: number;
+  kind: OfficeWallSkinKind;
+  /** 유리(glass · frost)만: 비치는 정도. 맑음(1)은 적지 않는다. */
+  dim?: 2 | 3 | 4;
+  /** 유리(glass · frost)만: 블라인드. 걷어 둔 것은 적지 않는다. */
+  blind?: OfficeBlind;
 }
 
 /** 자리 이름표에 적을 수 있는 글자 수(파일이 받는 한도). 꾸미기의 칸은 더 짧게 받는다(domain/officeDeco.ts 의 OFFICE_SEAT_NAME_INPUT). */
@@ -152,6 +198,11 @@ export interface OfficeLayout {
   props: OfficeProp[];
   /** 처음 서 있는 자리. */
   spawn: OfficeSpawn;
+  /**
+   * 벽의 재질(3차). **없어도 되는 칸이다** — 보통 벽뿐이면 칸 자체를 적지 않아, 옛 파일은 읽고 다시 써도 글자 하나 다르지 않다.
+   * 이 칸을 모르는 옛 버전은 읽을 때 이 칸만 버린다: 유리 · 난간이 보통 벽으로 보일 뿐 방 · 가구 · 벽붙이는 그대로다.
+   */
+  wallSkins?: OfficeWallSkin[];
 }
 
 /** 맛보기의 방 하나(16×11)와 그 처음 가구. 앱에 처음 들어 있는 배치다. 저장한 것이 없으면 이것으로 시작한다. */
@@ -269,7 +320,42 @@ function parseWallItem(value: unknown): OfficeWallItem | null {
   if (typeof side !== 'string' || !SIDES.includes(side) || !isCell(line)) return null;
   if (!isSpan(from) || !isSpan(to) || to <= from) return null;
   if (!isHeight(y0) || !isHeight(y1) || y1 <= y0) return null;
-  return { id, kind: kind as OfficeWallItemKind, side: side as OfficeWallSide, line, from, to, y0, y1 };
+  const item: OfficeWallItem = { id, kind: kind as OfficeWallItemKind, side: side as OfficeWallSide, line, from, to, y0, y1 };
+  // 없어도 되는 칸: 그 종류의 것이고 아는 값일 때만 옮겨 담는다. 틀리면 그 칸만 버린다(벽붙이는 산다).
+  const { leaf, form, blind } = value;
+  if ((kind === 'door' || kind === 'terrace') && typeof leaf === 'string' && (OFFICE_DOOR_LEAVES as readonly string[]).includes(leaf)) item.leaf = leaf as OfficeDoorLeaf;
+  if (kind === 'window' && typeof form === 'string' && (OFFICE_WINDOW_FORMS as readonly string[]).includes(form)) item.form = form as OfficeWindowForm;
+  if (kind === 'window' && (blind === 1 || blind === 2)) item.blind = blind;
+  return item;
+}
+
+/**
+ * 모르는 값을 벽 재질 한 줄로 읽는다. 틀리면 null(그 줄만 버린다). 아는 칸만 정해진 순서로 옮겨 담고,
+ * 기본값(맑음 · 블라인드 걷음)과 유리가 아닌 재질의 비침 · 블라인드는 적지 않는다 — 파일에 적힌 모양이 하나뿐이게.
+ */
+export function parseOfficeWallSkin(value: unknown): OfficeWallSkin | null {
+  if (!isRecord(value)) return null;
+  const { dir, line, from, to, kind, dim, blind } = value;
+  if ((dir !== 'h' && dir !== 'v') || !isCell(line) || !isCell(from) || !isCell(to) || to <= from || to - from > OFFICE_MAX_EXTENT) return null;
+  if (typeof kind !== 'string' || !(OFFICE_WALL_SKIN_KINDS as readonly string[]).includes(kind)) return null;
+  const skin: OfficeWallSkin = { dir, line, from, to, kind: kind as OfficeWallSkinKind };
+  if (kind !== 'rail') {
+    if (dim === 2 || dim === 3 || dim === 4) skin.dim = dim;
+    if (blind === 1 || blind === 2) skin.blind = blind;
+  }
+  return skin;
+}
+
+/** 벽 재질 목록을 읽는다. 목록이 아니면 없는 것이고, 틀린 줄은 그 줄만 빠진다. 남은 것이 없으면 undefined(칸을 두지 않는다). */
+export function parseOfficeWallSkins(value: unknown): OfficeWallSkin[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OfficeWallSkin[] = [];
+  for (const item of value) {
+    const skin = parseOfficeWallSkin(item);
+    if (skin) out.push(skin);
+    if (out.length >= OFFICE_MAX_WALL_SKINS) break;
+  }
+  return out.length ? out : undefined;
 }
 
 /** 줄 바꿈 같은 조종 글자. 이름표 · 방 이름에는 들어가지 않는다. */
@@ -356,7 +442,11 @@ export function parseOfficeLayout(value: unknown): OfficeLayout | null {
   const spawn = value.spawn;
   if (!isRecord(spawn) || !isSpan(spawn.x) || !isSpan(spawn.z)) return null;
   if (typeof spawn.dir !== 'string' || !FACINGS.includes(spawn.dir)) return null;
-  return { version: OFFICE_LAYOUT_VERSION, rooms, wallItems, props, spawn: { x: spawn.x, z: spawn.z, dir: spawn.dir as OfficeFacing } };
+  const layout: OfficeLayout = { version: OFFICE_LAYOUT_VERSION, rooms, wallItems, props, spawn: { x: spawn.x, z: spawn.z, dir: spawn.dir as OfficeFacing } };
+  // 벽 재질은 없어도 되는 칸이다: 없거나 다 틀렸으면 칸 자체를 두지 않는다(예전 파일을 읽은 값이 예전과 글자 하나 다르지 않게).
+  const wallSkins = parseOfficeWallSkins(value.wallSkins);
+  if (wallSkins) layout.wallSkins = wallSkins;
+  return layout;
 }
 
 // ─── 이 PC 에 저장하는 파일 (1단계: 꾸미기는 한솔 계정만. 서버에는 2단계 시작 전에 올린다) ───
