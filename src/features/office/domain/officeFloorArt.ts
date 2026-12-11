@@ -39,6 +39,8 @@ export const OFFICE_FLOOR_PATTERNS: Readonly<Record<OfficeFloorPatternKind, Offi
   mosaic: { kind: 'mosaic', name: '작은 타일', second: '줄눈', sized: true },
   herringbone: { kind: 'herringbone', name: '헤링본', second: '이음매', sized: true },
   carpet: { kind: 'carpet', name: '카펫', second: '점', sized: true },
+  deck: { kind: 'deck', name: '데크 널', second: '틈', sized: true },
+  paver: { kind: 'paver', name: '바깥 타일', second: '줄눈', sized: true },
   art: { kind: 'art', name: '직접 그린 것', second: '', sized: false },
 };
 
@@ -71,6 +73,8 @@ export function officeFloorSecond(kind: OfficeFloorPatternKind, floor: string): 
   if (kind === 'wood' || kind === 'herringbone') return officeShade(floor, -0.2);
   if (kind === 'tile' || kind === 'mosaic') return officeShade(floor, -0.26);
   if (kind === 'carpet') return officeShade(floor, -0.14);
+  if (kind === 'deck') return officeShade(floor, -0.34);
+  if (kind === 'paver') return officeShade(floor, -0.24);
   return floor;
 }
 
@@ -186,6 +190,56 @@ function carpet(floor: string, speck: string, dot: number): OfficePixels {
   return px;
 }
 
+/**
+ * 데크 널(바깥): 긴 널을 가로로 깔고 널 사이를 2점 띄운다(틈으로 아래가 어둡게 보인다). u 는 널의 두께(점). 널 하나는 그림 한 장의
+ * 폭(4u)만큼 길고, 줄마다 이음 자리가 엇갈린다. 이음 양옆에 못 자국이 둘씩 있다.
+ */
+function deck(floor: string, gap: string, u: number): OfficePixels {
+  const n = u * 4, px = createOfficePixels(n, n), line = u >= 16 ? 2 : 1;
+  const tone = [floor, officeShade(floor, -0.05), officeShade(floor, 0.045), officeShade(floor, -0.02)];
+  // 못 자국은 틈의 색 그대로다(무늬는 방의 두 색과 바탕에서 조금 벗어난 톤만 쓴다).
+  const nail = officeHexToRgb(gap), light = officeShade(floor, 0.08);
+  const joints = [0, 2, 1, 3];
+  for (let row = 0; row < 4; row++) {
+    const y = row * u, joint = joints[row] * u;
+    fillOfficeRect(px, tone[row], 0, y, n, u);
+    // 널의 윗모서리에 밝은 줄 하나(햇빛을 받는 쪽), 아래에 틈.
+    fillOfficeRect(px, light, 0, y, n, 1);
+    fillOfficeRect(px, gap, 0, y + u - line, n, line);
+    fillOfficeRect(px, gap, joint, y, 1, u - line);
+    if (u >= 16) {
+      const inset = Math.max(2, Math.round(u / 5));
+      for (const dx of [-3, 3]) for (const dy of [inset, u - line - inset - 1]) wrapRect(px, nail, joint + dx, y + dy, 1, 1);
+    }
+  }
+  return px;
+}
+
+/**
+ * 바깥 타일: 한 변이 s 점인 거친 타일을 한 줄씩 반 장 엇갈려 깐다(그림 한 장은 2s × 2s — 타일 네 장). 줄눈은 2점이고, 타일마다
+ * 톤이 조금 다르며 표면에 잔 점이 있다(자리는 정해진 수열에서 나와 늘 같다).
+ */
+function paver(floor: string, grout: string, s: number): OfficePixels {
+  const n = s * 2, px = createOfficePixels(n, n), half = s / 2;
+  const tones = [floor, officeShade(floor, -0.045), officeShade(floor, 0.04), officeShade(floor, -0.02)].map(officeHexToRgb);
+  const line = officeHexToRgb(grout);
+  for (let row = 0; row < 2; row++) for (let k = 0; k < 2; k++) {
+    // 아랫줄은 반 장 밀려 있다(넘치는 반쪽은 반대쪽으로 돌려 그린다).
+    const x = k * s + row * half, y = row * s;
+    wrapRect(px, tones[row * 2 + k], x, y, s, s);
+  }
+  const dark = officeHexToRgb(officeShade(floor, -0.1)), bright = officeHexToRgb(officeShade(floor, 0.1));
+  let seed = 0x51ab37;
+  const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 8; };
+  const count = Math.round((n * n) / 90);
+  for (let i = 0; i < count; i++) wrapRect(px, i % 3 === 0 ? bright : dark, next() % n, next() % n, 1, 1);
+  for (let row = 0; row < 2; row++) {
+    wrapRect(px, line, 0, row * s + s - 2, n, 2);
+    for (let k = 0; k < 2; k++) wrapRect(px, line, k * s + row * half + s - 2, row * s, 2, s);
+  }
+  return px;
+}
+
 /** 직접 그린 바닥 그림: 빈 점은 바탕색으로 채운다(바닥에는 구멍이 없다). */
 function drawn(floor: string, art: OfficePixels): OfficePixels {
   const px = createOfficePixels(art.w, art.h), [r, g, b] = officeHexToRgb(floor);
@@ -204,10 +258,12 @@ const UNITS: Readonly<Record<Exclude<OfficeFloorPatternKind, 'plain' | 'art'>, r
   mosaic: [8, 16, 24],
   herringbone: [8, 16, 24],
   carpet: [1, 2, 3],
+  deck: [8, 16, 32],
+  paver: [16, 32, 48],
 };
 
 type Painter = (floor: string, second: string, unit: number) => OfficePixels;
-const PAINTERS: Readonly<Record<Exclude<OfficeFloorPatternKind, 'plain' | 'art'>, Painter>> = { wood, check, tile, mosaic, herringbone, carpet };
+const PAINTERS: Readonly<Record<Exclude<OfficeFloorPatternKind, 'plain' | 'art'>, Painter>> = { wood, check, tile, mosaic, herringbone, carpet, deck, paver };
 
 /** 무늬 종류의 목록(패널 순서). shared 의 이름 목록과 같다. */
 export const OFFICE_FLOOR_PATTERN_ORDER: readonly OfficeFloorPatternKind[] = OFFICE_FLOOR_PATTERN_KINDS;
@@ -249,9 +305,10 @@ export function officeFloorSwatch(look: Pick<OfficeFloorLook, 'pixels'>, w: numb
  * 그렇다면 무대는 방을 다시 짓지 않고 바닥 그림만 바꾼다(벽 · 보드 · 가스는 그대로). 네모는 내용이 아니라 같은 배열인지로 본다 —
  * 색 · 무늬를 바꾸는 연산은 방을 펼쳐 담아 네모 배열을 그대로 물려주고, 모양을 바꾸는 연산은 늘 새 배열을 만든다.
  */
-export function officeRoomsSameShape(a: ReadonlyArray<Pick<OfficeRoom, 'rects' | 'wall'>>, b: ReadonlyArray<Pick<OfficeRoom, 'rects' | 'wall'>>): boolean {
+export function officeRoomsSameShape(a: ReadonlyArray<Pick<OfficeRoom, 'rects' | 'wall' | 'kind'>>, b: ReadonlyArray<Pick<OfficeRoom, 'rects' | 'wall' | 'kind'>>): boolean {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && (a[i].rects !== b[i].rects || a[i].wall !== b[i].wall)) return false;
+  // 방의 종류(실내 · 테라스)가 바뀌면 벽의 기본 모습과 보이는 공간이 달라진다: 모양이 바뀐 것으로 친다.
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && (a[i].rects !== b[i].rects || a[i].wall !== b[i].wall || a[i].kind !== b[i].kind)) return false;
   return true;
 }
 

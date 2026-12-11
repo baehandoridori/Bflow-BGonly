@@ -47,8 +47,9 @@ export interface OfficeRect { x: number; z: number; w: number; d: number }
 /**
  * 바닥 무늬의 종류. wood(나무 널)가 기본이고, art 는 직접 그린 바닥 그림(그림 파일의 `art-f…` 한 장)을 이어 깐 것이다.
  * 이름을 더할 때는 domain/officeFloorArt.ts 의 그리는 법도 같이 더한다(테스트가 둘이 짝인지 본다).
+ * deck(데크 널) · paver(바깥 타일)는 3차에 더했다 — 그 이름을 모르는 옛 버전(v1.155.0 까지)은 그 방의 무늬만 버려 나무 널로 보인다.
  */
-export const OFFICE_FLOOR_PATTERN_KINDS = ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'art'] as const;
+export const OFFICE_FLOOR_PATTERN_KINDS = ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'deck', 'paver', 'art'] as const;
 export type OfficeFloorPatternKind = typeof OFFICE_FLOOR_PATTERN_KINDS[number];
 /** 무늬의 크기 단계: 1 작게 · 2 보통 · 3 크게. */
 export type OfficeFloorPatternSize = 1 | 2 | 3;
@@ -78,6 +79,19 @@ export interface OfficeRoom {
   wall: string;
   /** 바닥 무늬. 없으면 나무 널(예전 그대로). */
   pattern?: OfficeFloorPattern;
+  /**
+   * 방의 종류. **없어도 되는 칸이다** — 없으면 실내이고, 실내는 파일에 적지 않는다. 'terrace' 는 바깥(테라스)이다: 안에서는 보이지 않고
+   * 나가야 보인다(domain/officeSpaces.ts). 이 칸을 모르는 옛 버전(v1.155.0 까지)은 읽을 때 이 칸만 버린다: 그 방이 보통 방으로 보일 뿐이다.
+   */
+  kind?: OfficeRoomKind;
+}
+
+/** 파일에 적히는 방의 종류. 실내는 적지 않는다(칸이 없으면 실내). */
+export type OfficeRoomKind = 'terrace';
+
+/** 모르는 값을 방의 종류로 읽는다. 테라스가 아니면(없음 · 모르는 이름 · 글자가 아님) undefined — 칸째 두지 않는다. */
+export function parseOfficeRoomKind(value: unknown): OfficeRoomKind | undefined {
+  return value === 'terrace' ? 'terrace' : undefined;
 }
 
 export const OFFICE_WALL_ITEM_KINDS = ['door', 'terrace', 'window', 'whiteboard', 'notice', 'calendar'] as const;
@@ -310,7 +324,11 @@ function parseRoom(value: unknown): OfficeRoom | null {
   }
   // 무늬는 없어도 되는 칸이다: 없거나 틀리면 칸 자체를 두지 않는다(예전 파일을 읽은 값이 예전과 글자 하나 다르지 않게).
   const pattern = parseOfficeFloorPattern(value.pattern);
-  return pattern ? { id, name, rects: parsed, floor, wall, pattern } : { id, name, rects: parsed, floor, wall };
+  const room: OfficeRoom = pattern ? { id, name, rects: parsed, floor, wall, pattern } : { id, name, rects: parsed, floor, wall };
+  // 방의 종류도 없어도 되는 칸이다: 테라스일 때만, 늘 맨 뒤에 적는다.
+  const kind = parseOfficeRoomKind(value.kind);
+  if (kind) room.kind = kind;
+  return room;
 }
 
 function parseWallItem(value: unknown): OfficeWallItem | null {

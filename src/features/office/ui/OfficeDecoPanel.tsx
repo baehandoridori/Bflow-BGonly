@@ -96,6 +96,9 @@ const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
 
 const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, name: OFFICE_WHITEBOARD_SIZES[size].name }));
 
+/** 방의 종류: 실내(기본)와 테라스(바깥 — 나가야 보인다). */
+const ROOM_KINDS: ReadonlyArray<{ value: 'indoor' | 'terrace'; name: string }> = [{ value: 'indoor', name: '실내' }, { value: 'terrace', name: '테라스' }];
+
 const NO_SETTLE = () => {};
 /** 내 책상 저장소를 받지 못했을 때의 빈 구독(바뀔 것이 없다). */
 const NO_DESK_WATCH = () => NO_SETTLE;
@@ -122,6 +125,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   const endDrawing = useCallback(() => { setDrawing(null); onSettle(); }, [onSettle]);
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
   const roomLabel = (index: number) => rooms[index]?.name || `방 ${index + 1}`;
+  const terrace = room?.kind === 'terrace';
   // 고른 방과 벽을 사이에 두고 맞닿은 방들(합칠 수 있는 방).
   const neighbors = useMemo(() => officeRoomNeighbors(rooms, roomIndex), [rooms, roomIndex]);
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
@@ -403,13 +407,18 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
       <DecoGroup id="office-deco-room" title="방">
         {rooms.length > 1 && (
           <select className="office-deco-select" aria-label="고른 방" value={roomIndex} onChange={(event) => store.pickRoom(Number(event.currentTarget.value))}>
-            {rooms.map((item, index) => <option key={item.id} value={index}>{roomLabel(index)}</option>)}
+            {rooms.map((item, index) => <option key={item.id} value={index}>{roomLabel(index)}{item.kind === 'terrace' ? ' · 테라스' : ''}</option>)}
           </select>
         )}
         {/* 방 이름: 사무실 화면의 제목 아래에, 내가 서 있는 방의 이름으로 뜬다. 빈 이름은 예전 이름 그대로다. */}
         <DecoRow label="이름">
           <DecoText key={room.id} label="방 이름" value={roomLabel(roomIndex)} max={OFFICE_ROOM_NAME_INPUT} onCommit={(text) => store.renameRoom(roomIndex, text)} />
         </DecoRow>
+        {/* 방의 종류: 테라스는 바깥이다 — 안에서는 그 방으로 가는 문만 보이고, 나가야 방이 보인다. */}
+        <DecoRow label="종류" labelId="office-deco-room-kind">
+          <DecoSteps labelledBy="office-deco-room-kind" options={ROOM_KINDS} value={terrace ? 'terrace' : 'indoor'} onPick={(kind) => store.setRoomKind(roomIndex, kind === 'terrace')} />
+        </DecoRow>
+        {terrace && <DecoHelp>테라스는 나가야 보입니다. 실내와 떨어져 있으면 마주 보는 바깥벽에 테라스 문을 붙이세요.</DecoHelp>}
         <DecoRow label="바닥">
           <DecoColor
             label="바닥 색" swatches={OFFICE_FLOOR_SWATCHES} value={room.floor} recent={recentTints}
