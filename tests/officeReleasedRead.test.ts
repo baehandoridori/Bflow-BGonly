@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeSavedLayout } from '../src/shared/officeLayout.ts';
 import { parseOfficeSavedArt } from '../src/shared/officeArt.ts';
-import { OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT, assertReleasedReadArt, assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
+import {
+  OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT, assertReleasedReadArt, assertReleasedReadArtByVersion, assertReleasedReadLayout, assertReleasedReadLayoutByVersion,
+  officeReleasedBefore1157,
+} from './helpers/officeReleased.ts';
 
 // Versions that are already out move a saved file they cannot read to `.broken-…` and start over with the first layout.
 // So whatever this version writes, every released version must still read. New information goes in new optional fields only
@@ -15,12 +18,19 @@ const hansol = () => JSON.parse(readFileSync(new URL('./fixtures/office/layout-s
 
 // 1.156.0 (round three) is the first version that knows wall materials, door leaves, window shapes, blinds, the desk option and
 // seat name tags: it keeps them. The two versions before it drop those fields and keep everything else (`old` below).
+// 1.157.0 (the second bundle of round three) is the first that knows a room's kind, the outdoor floors, my desk and — in the
+// art file — the things drawn for the desk: it keeps them, the three versions before it drop them (`before1157` below).
 const releasedReads = assertReleasedReadLayoutByVersion;
 
-test('the frozen readers are the three layout versions and the one art version that are out', () => {
-  assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0']);
-  assert.equal(OFFICE_RELEASED_ART.length, 1);
-  assert.equal(OFFICE_RELEASED_ART[0].version, '1.154.0 · 1.155.0 · 1.156.0');
+test('the frozen readers are the four layout versions and the two art versions that are out', () => {
+  assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0', '1.157.0']);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0']);
+  // which of them know the fields of 1.157.0: the last of each list, and only that one
+  assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => officeReleasedBefore1157(reader.version)), [true, true, true, false]);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false]);
+  assert.deepEqual(releasedReads(firstSaved()).map(({ version, old, before1157 }) => [version, old, before1157]), [
+    ['1.154.0', true, true], ['1.155.0', true, true], ['1.156.0', false, true], ['1.157.0', false, false],
+  ]);
 });
 
 test('released versions read what this version saves: the first layout', () => {
@@ -35,14 +45,14 @@ test('released versions read what this version saves: the layout Hansol saved in
   for (const read of assertReleasedReadLayout(saved, 'the December layout')) assert.deepEqual(read, saved);
 });
 
-test('released versions read a floor pattern as far as they know it: 1.154.0 drops it, 1.155.0 and 1.156.0 keep it, none refuses the file', () => {
+test('released versions read a floor pattern as far as they know it: 1.154.0 drops it, 1.155.0 and the versions after it keep it, none refuses the file', () => {
   const file = firstSaved();
   (file.layout.rooms[0] as Record<string, unknown>).pattern = { kind: 'check', second: '#3a3d52', size: 3 };
   const saved = parseOfficeSavedLayout(file);
   assert.ok(saved);
   const [old, ...later] = assertReleasedReadLayout(saved, 'a checked floor') as Array<Record<string, any>>;
   assert.equal(old.layout.rooms[0].pattern, undefined);
-  assert.equal(later.length, 2);
+  assert.equal(later.length, 3);
   for (const read of later) assert.deepEqual(read.layout.rooms[0].pattern, { kind: 'check', second: '#3a3d52', size: 3 });
 });
 
@@ -176,7 +186,7 @@ test('the versions before 1.156.0 read a seat name tag by dropping it: the chair
 
 // Round 3, piece 3-2: a room's kind (`kind: 'terrace'`, a new optional field on a room) and two outdoor floor patterns
 // (`pattern.kind` 'deck' · 'paver'). The full set of cases is in tests/officeSpaces.test.ts.
-test('released versions read a terrace room and the outdoor floors: the kind and the pattern they do not know are dropped, the room stays', () => {
+test('released versions read a terrace room and the outdoor floors: the versions before 1.157.0 drop the kind and the pattern they do not know and the room stays, 1.157.0 keeps them', () => {
   const file = hansol();
   const plain = clone(file);
   Object.assign(file.layout.rooms[1], { kind: 'terrace', pattern: { kind: 'deck', second: '#3a3d52' } });
@@ -191,8 +201,11 @@ test('released versions read a terrace room and the outdoor floors: the kind and
   assert.deepEqual(saved.layout.rooms[1].pattern, { kind: 'deck', second: '#3a3d52' });
   assert.deepEqual(saved.layout.rooms[0].pattern, { kind: 'paver', size: 3 });
   assert.equal(saved.layout.wallItems.some((item) => item.id.includes('~')), false, 'nothing of the drawn other side is saved');
-  // to a released version: an ordinary room with wooden planks, seen from indoors, and a terrace door on the office wall
-  for (const read of assertReleasedReadLayout(saved, 'a terrace room with a deck')) assert.deepEqual(read, parseOfficeSavedLayout(plain));
+  // to a version before 1.157.0: an ordinary room with wooden planks, seen from indoors, and a terrace door on the office wall.
+  // 1.157.0 reads the file whole.
+  for (const { version, read, before1157 } of releasedReads(saved, 'a terrace room with a deck')) {
+    assert.deepEqual(read, before1157 ? parseOfficeSavedLayout(plain) : saved, before1157 ? `v${version}: only the kind and the outdoor floors are lost` : `v${version} keeps the terrace`);
+  }
   // a kind this version does not know is dropped alone; a room with no kind is written with no kind
   file.layout.rooms[1].kind = 'garden';
   const unknown = parseOfficeSavedLayout(file);
@@ -203,25 +216,30 @@ test('released versions read a terrace room and the outdoor floors: the kind and
 });
 
 // Round 3, piece 3-5: my desk — `myDesk` beside `mySeat` in the layout file, `deskArts` beside `arts` in the art file.
-test('released versions read a layout with my desk on it and an art file with the things I drew for it: only those two fields are lost', () => {
+test('released versions read a layout with my desk on it and an art file with the things I drew for it: the versions before 1.157.0 lose only those two fields, 1.157.0 keeps them', () => {
   const mine = { items: [{ kind: 'mug', x: 3, z: 5 }, { kind: 'pot', x: -10, z: 4 }, { kind: 'drawn-1', x: 0, z: 6 }], look: { screens: 2 } };
   for (const [label, file] of [['the first layout', firstSaved()], ['the December layout', hansol()]] as const) {
     const plain = parseOfficeSavedLayout(clone(file));
     const saved = parseOfficeSavedLayout({ ...clone(file), myDesk: mine });
     assert.ok(plain && saved);
     assert.deepEqual(saved.myDesk, mine);
-    for (const read of assertReleasedReadLayout(saved, `${label} with my desk`)) assert.deepEqual(read, plain, 'the layout and my seat are all there');
+    for (const { version, read, before1157 } of releasedReads(saved, `${label} with my desk`)) {
+      assert.deepEqual(read, before1157 ? plain : saved, before1157 ? `v${version}: the layout and my seat are all there` : `v${version} keeps my desk`);
+    }
   }
   // the monitor choice alone, and the most a desk can hold
   const full = parseOfficeSavedLayout({ ...firstSaved(), myDesk: { items: Array.from({ length: 10 }, (_, n) => ({ kind: 'laptop', x: n - 5, z: -64 })), look: { screens: 0 } } });
   assert.ok(full && full.myDesk?.items.length === 10);
-  for (const read of assertReleasedReadLayout(full, 'a full desk')) assert.deepEqual(read, parseOfficeSavedLayout(firstSaved()));
+  for (const { version, read, before1157 } of releasedReads(full, 'a full desk')) assert.deepEqual(read, before1157 ? parseOfficeSavedLayout(firstSaved()) : full, `v${version}`);
   // the art file: twelve drawings for the desk beside a library the released version knows
   const data = Buffer.alloc(16 * 16 * 4, 0x7f).toString('base64');
   const base = { version: 1, avatar: null, arts: [], colors: ['#7a70d8'], gas: '#9bbf4a' };
   const art = parseOfficeSavedArt({ ...base, deskArts: Array.from({ length: 12 }, (_, n) => ({ id: `drawn-${n + 1}`, data })) });
   assert.ok(art && art.deskArts?.length === 12);
-  for (const read of assertReleasedReadArt(art, 'desk drawings')) assert.deepEqual(read, parseOfficeSavedArt(base), 'the avatar, the furniture drawings, the colours and the gas colour are all there');
-  // and the same name in `arts` is what they refuse — which is why it is never written there
+  for (const { version, read, before1157 } of assertReleasedReadArtByVersion(art, 'desk drawings')) {
+    assert.deepEqual(read, before1157 ? parseOfficeSavedArt(base) : art, before1157 ? `v${version}: the avatar, the furniture drawings, the colours and the gas colour are all there` : `v${version} keeps the desk drawings`);
+  }
+  // and the same name in `arts` is what every one of them refuses (1.157.0 too) — which is why it is never written there
+  for (const { version, parse } of OFFICE_RELEASED_ART) assert.equal(parse({ ...base, arts: [{ id: 'drawn-1', data }] }), null, `v${version}`);
   assert.throws(() => assertReleasedReadArt({ ...base, arts: [{ id: 'drawn-1', data }] }), /읽지 못한다/);
 });

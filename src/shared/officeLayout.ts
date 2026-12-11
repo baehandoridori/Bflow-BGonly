@@ -47,7 +47,7 @@ export interface OfficeRect { x: number; z: number; w: number; d: number }
 /**
  * 바닥 무늬의 종류. wood(나무 널)가 기본이고, art 는 직접 그린 바닥 그림(그림 파일의 `art-f…` 한 장)을 이어 깐 것이다.
  * 이름을 더할 때는 domain/officeFloorArt.ts 의 그리는 법도 같이 더한다(테스트가 둘이 짝인지 본다).
- * deck(데크 널) · paver(바깥 타일)는 3차에 더했다 — 그 이름을 모르는 옛 버전(v1.155.0 까지)은 그 방의 무늬만 버려 나무 널로 보인다.
+ * deck(데크 널) · paver(바깥 타일)는 3차에 더했다 — 그 이름을 모르는 옛 버전(v1.156.0 까지)은 그 방의 무늬만 버려 나무 널로 보인다.
  */
 export const OFFICE_FLOOR_PATTERN_KINDS = ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'deck', 'paver', 'art'] as const;
 export type OfficeFloorPatternKind = typeof OFFICE_FLOOR_PATTERN_KINDS[number];
@@ -81,7 +81,7 @@ export interface OfficeRoom {
   pattern?: OfficeFloorPattern;
   /**
    * 방의 종류. **없어도 되는 칸이다** — 없으면 실내이고, 실내는 파일에 적지 않는다. 'terrace' 는 바깥(테라스)이다: 안에서는 보이지 않고
-   * 나가야 보인다(domain/officeSpaces.ts). 이 칸을 모르는 옛 버전(v1.155.0 까지)은 읽을 때 이 칸만 버린다: 그 방이 보통 방으로 보일 뿐이다.
+   * 나가야 보인다(domain/officeSpaces.ts). 이 칸을 모르는 옛 버전(v1.156.0 까지)은 읽을 때 이 칸만 버린다: 그 방이 보통 방으로 보일 뿐이다.
    */
   kind?: OfficeRoomKind;
 }
@@ -489,7 +489,7 @@ export interface OfficeMyDeskItem { kind: string; x: number; z: number }
 
 /**
  * 내 책상에 내가 해 둔 것. **없어도 되는 칸이다** — 소품이 하나도 없고 덮어쓴 옵션도 없으면 칸 자체를 두지 않는다.
- * 이 칸을 모르는 옛 버전(v1.154.0 · v1.155.0)은 읽을 때 이 칸만 버린다(배치와 내 자리는 그대로다).
+ * 이 칸을 모르는 옛 버전(v1.156.0 까지)은 읽을 때 이 칸만 버린다(배치와 내 자리는 그대로다).
  * look 은 가구의 모양 옵션과 같은 모양이고, 내 책상을 그릴 때 배치의 값 위에 덮인다(지금은 `screens` 하나).
  */
 export interface OfficeMyDesk {

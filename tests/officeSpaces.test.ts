@@ -23,7 +23,7 @@ import { officeWallLooks } from '../src/features/office/domain/officeWallSkins.t
 import { officeWallPlan } from '../src/features/office/domain/officeWalls.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { checkOffice } from './helpers/officeInvariants.ts';
-import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
+import { assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 import { createProbeScene, probeOffice, sceneWalls } from './helpers/officeSpaceProbe.ts';
 
 // 3차 3-2 — the terrace. A room can be 'outdoors' (`kind: 'terrace'`): from indoors it is not drawn (only the door to it), and out
@@ -80,7 +80,7 @@ test('a room\'s kind is one optional word: only "terrace" is kept, anything else
   }
 });
 
-test('released versions read a file with a terrace room and the outdoor floors: they drop the room\'s kind and the pattern they do not know, and nothing else', () => {
+test('released versions read a file with a terrace room and the outdoor floors: the versions before 1.157.0 drop the room\'s kind and the pattern they do not know, and nothing else (1.157.0 keeps them)', () => {
   const file = { version: 1, layout: clone(APART()), mySeat: null };
   (file.layout.rooms[1] as OfficeRoom).pattern = { kind: 'deck', second: '#3a2c20', size: 3 };
   (file.layout.rooms[0] as OfficeRoom).pattern = { kind: 'paver' };
@@ -90,8 +90,9 @@ test('released versions read a file with a terrace room and the outdoor floors: 
   assert.deepEqual(saved.layout.rooms[1].pattern, { kind: 'deck', second: '#3a2c20', size: 3 });
   const bare = clone(saved) as Record<string, any>;
   for (const one of bare.layout.rooms) { delete one.kind; delete one.pattern; }
-  // to a released version the terrace is an ordinary room with wooden planks, and the door on the south wall an ordinary terrace door
-  for (const read of assertReleasedReadLayout(saved, 'a terrace')) assert.deepEqual(read, bare);
+  // to a version before 1.157.0 the terrace is an ordinary room with wooden planks, and the door on the south wall an ordinary
+  // terrace door. 1.157.0 is the first that knows the kind and the two floors: it reads the file whole.
+  for (const { version, read, before1157 } of assertReleasedReadLayoutByVersion(saved, 'a terrace')) assert.deepEqual(read, before1157 ? bare : saved, `v${version}`);
   // the same on the layout Hansol saved, with one of his rooms turned into a terrace
   const his = hansol();
   his.layout.rooms[1].kind = 'terrace';
@@ -100,7 +101,7 @@ test('released versions read a file with a terrace room and the outdoor floors: 
   assert.ok(mine);
   const stripped = clone(mine) as Record<string, any>;
   delete stripped.layout.rooms[1].kind; delete stripped.layout.rooms[1].pattern;
-  for (const read of assertReleasedReadLayout(mine, 'the December layout with a terrace')) assert.deepEqual(read, stripped);
+  for (const { version, read, before1157 } of assertReleasedReadLayoutByVersion(mine, 'the December layout with a terrace')) assert.deepEqual(read, before1157 ? stripped : mine, `v${version}`);
   // and what a released version saves again (the kind gone) is read here as an ordinary room
   assert.equal(parseOfficeSavedLayout(stripped)?.layout.rooms[1].kind, undefined);
 });
