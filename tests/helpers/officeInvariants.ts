@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import {
-  OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, isOfficeFloorArtId, officeSavedLayoutProblem, parseOfficeFloorPattern, parseOfficeSavedLayout,
+  OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, OFFICE_MAX_WALL_SKINS, isOfficeFloorArtId, officeSavedLayoutProblem, parseOfficeFloorPattern, parseOfficeSavedLayout,
+  parseOfficeWallSkins,
 } from '../../src/shared/officeLayout.ts';
+import { officePruneWallSkins, officeWallEdgeStands, officeWallLooks, officeWallSpotOnRail } from '../../src/features/office/domain/officeWallSkins.ts';
 import { sanitizeOfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
 import { buildOfficeGrid, officeEdgePassable, officeHits, officeRoomAt } from '../../src/features/office/domain/officeGrid.ts';
@@ -73,7 +75,7 @@ export interface OfficeChecked { grid: OfficeGrid; plan: OfficeWallPlan; edges: 
 export function checkOffice(deco: OfficeDeco): OfficeChecked {
   const layout = deco.layout, rooms = layout.rooms;
   // walking is judged with no furniture in the way: this is about floors and walls
-  const grid = buildOfficeGrid(layout), plan = officeWallPlan(grid, layout.wallItems);
+  const grid = buildOfficeGrid(layout), plan = officeWallPlan(grid, layout.wallItems, layout.wallSkins);
   const roomAt = (cx: number, cz: number) => officeRoomAt(grid, cx, cz);
   const at = (x: number, z: number) => `(${+x.toFixed(3)}, ${+z.toFixed(3)})`;
 
@@ -189,7 +191,44 @@ export function checkOffice(deco: OfficeDeco): OfficeChecked {
     [grid.x0, grid.z0, grid.w, grid.d, [...grid.cells], [...grid.walkable], grid.walls, [...grid.openEdges].sort()], 'a pattern changed what is walked on');
   const barePlan = officeWallPlan(bare, layout.wallItems);
   const flat = (it: OfficeWallPlan) => [it.pieces.map((piece) => [piece.alongX, piece.across, piece.thick, piece.a, piece.b, piece.doors]), it.posts];
-  assert.deepEqual(flat(barePlan), flat(plan), 'a pattern changed the walls');
+  assert.deepEqual(flat(barePlan), flat(plan), 'a pattern or a wall material changed the walls');
+
+  // (g) a wall's material is a picture and nothing more
+  const skins = layout.wallSkins;
+  assert.notDeepEqual(skins, [], 'no materials is written as no key at all');
+  if (skins) {
+    assert.ok(skins.length <= OFFICE_MAX_WALL_SKINS);
+    // written the one way the file keeps it, and only where a wall stands
+    assert.deepEqual(parseOfficeWallSkins(JSON.parse(JSON.stringify(skins))), skins, 'a material the file would change or drop');
+    assert.equal(officePruneWallSkins(grid, skins), skins, 'a material on an edge with no wall, or not written the one way');
+    const looks = officeWallLooks(skins);
+    assert.equal(looks.size, skins.reduce((sum, skin) => sum + skin.to - skin.from, 0), 'two materials written for one edge');
+    for (const key of looks.keys()) { const [dir, line, at] = key.split(':'); assert.ok(officeWallEdgeStands(grid, dir as 'h' | 'v', Number(line), Number(at)), `a material where no wall stands: ${key}`); }
+    // nothing hangs in the air: a board, a window or a terrace door is never on a railing
+    for (const item of layout.wallItems) if (item.kind !== 'door') assert.equal(officeWallSpotOnRail(skins, item), false, `${item.id} hangs on a railing`);
+    // every painted edge is carried by exactly one piece of the plan, and the plan's spans tile each piece end to end
+    let carried = 0;
+    for (const piece of plan.pieces) {
+      let last = piece.a;
+      for (const span of piece.skins) {
+        assert.ok(span.from >= last - 1e-9 && span.to > span.from && span.to <= piece.b + 1e-9, 'a material span outside its piece or over the one before');
+        last = span.to;
+        // (a piece's first and last cell reach to the piece's own ends, which a corner may have cut short or let run on)
+        for (let cell = piece.run.from; cell < piece.run.to; cell++) if (cell + 1 > span.from + 1e-6 && cell < span.to - 1e-6) carried += 1;
+      }
+    }
+    assert.equal(carried, looks.size, 'every painted edge is drawn by one wall piece');
+    // taken off, the office is walked exactly the same (the grid never reads the materials)
+    const { wallSkins: _off, ...plainLayout } = layout;
+    const plainGrid = buildOfficeGrid(plainLayout);
+    assert.deepEqual([[...plainGrid.cells], [...plainGrid.walkable], plainGrid.walls, [...plainGrid.openEdges].sort()], [[...grid.cells], [...grid.walkable], grid.walls, [...grid.openEdges].sort()]);
+  } else for (const piece of plan.pieces) assert.deepEqual(piece.skins, []);
+  // a door's leaf, a window's shape and blind are written only on the kinds that have them
+  for (const item of layout.wallItems) {
+    if (item.kind !== 'door' && item.kind !== 'terrace') assert.equal('leaf' in item, false, `${item.id}: a leaf on something that is not a door`);
+    if (item.kind !== 'window') assert.equal('form' in item || 'blind' in item, false, `${item.id}: a window's option on something that is not a window`);
+    assert.ok(item.y0 >= 0 && item.y1 <= 3 && item.y1 > item.y0, `${item.id}: out of the wall's height`);
+  }
   return { grid, plan, edges };
 }
 

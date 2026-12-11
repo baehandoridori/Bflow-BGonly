@@ -9,7 +9,13 @@
 
 .office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
-.office-chip { top:12px; left:12px; }
+/* 왼쪽 위 한 줄: 지금 있는 방의 이름(앱 제목 '사무실'의 바로 아래)과 '임시 그림' 표시. */
+.office-top { position:absolute; top:12px; left:12px; display:flex; align-items:center; gap:8px; max-width:calc(100% - 24px); pointer-events:none; }
+.office-top > p { position:static; flex:none; }
+.office-room { margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px; background:rgb(var(--color-bg-card) / 0.92);
+  color:rgb(var(--color-text-primary)); font-size:12px; font-weight:600; line-height:1.4; user-select:none; }
+.office-room-name { display:inline-block; animation:office-room-in var(--motion-base) var(--ease-out) both; }
+@keyframes office-room-in { from { opacity:0; transform:translateY(3px); } to { opacity:1; transform:none; } }
 /* F 로 할 수 있는 일 한 줄. 할 일이 없으면 자리를 차지하지 않는다. */
 .office-prompt { position:absolute; left:12px; bottom:44px; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-accent)); border-radius:999px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
@@ -44,8 +50,7 @@
 .office-deco-tools { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 .office-deco-list { display:flex; flex-direction:column; gap:4px; margin:0; padding:0; list-style:none; }
 .office-deco-list b { font-weight:600; }
-.office-deco-list--after { margin-top:8px; }
-.office-deco-merge { display:flex; flex-direction:column; gap:6px; margin-top:12px; padding-top:10px; border-top:1px solid rgb(var(--color-bg-border)); }
+.office-deco-merge { display:flex; flex-direction:column; gap:6px; padding-top:10px; border-top:1px solid rgb(var(--color-bg-border)); }
 .office-deco-merge > span { color:rgb(var(--color-text-secondary)); }
 .office-deco-merge p { margin:0; }
 .office-deco-item span { color:rgb(var(--color-text-secondary)); font-size:11px; }
@@ -56,9 +61,8 @@
 .office-deco-btn:disabled, .office-deco-btn[aria-disabled="true"] { opacity:0.45; cursor:default; }
 .office-deco-btn[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
 .office-deco-btn--main { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
-.office-deco-colors { display:grid; grid-template-columns:28px minmax(0, 1fr) auto; align-items:center; gap:6px; margin-top:6px; }
-.office-deco-colors .office-deco-row { flex-wrap:nowrap; gap:4px; }
-.office-deco-colors > span { color:rgb(var(--color-text-secondary)); }
+/* 창의 폭(− 3칸 +): 가운데의 숫자. */
+.office-deco-count { min-width:34px; text-align:center; font-variant-numeric:tabular-nums; }
 .office-deco-sw { width:20px; height:20px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer; }
 .office-deco-sw[aria-pressed="true"] { outline:2px solid rgb(var(--color-text-primary)); outline-offset:1px; }
 .office-deco-pick { width:28px; height:24px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); cursor:pointer; }
@@ -127,28 +131,71 @@
 .office-art-name { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
 .office-art-card .office-deco-note { margin:0; }
-/* 가구 색: 견본 한 줄(좁으면 접힌다), 그 아래에 아무 색이나 고르는 칸과 최근에 쓴 색. */
-.office-deco-tint { display:flex; flex-direction:column; gap:6px; }
+/*
+ * 꾸미기의 공용 부품(ui/OfficeDecoKit.tsx). 도구마다 묶음 제목 · 줄 간격 · 견본 크기 · 고른 것 표시 · 안내 글 자리가 같다:
+ * 묶음 안의 줄 사이는 8px, 옵션 줄은 왼쪽 이름 52px + 오른쪽 고르는 것, 색 견본은 20px, 안내 글은 묶음의 맨 끝.
+ */
+.office-deco-group { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.office-deco .office-deco-group > *, .office-deco .office-deco-box > *, .office-deco .office-deco-fold-body > * { margin:0; }
+.office-deco-opt { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:start; gap:6px; }
+/* 이름이 두 글자를 넘는 곳(무늬의 둘째 색 · 시점의 '자리 이름')은 이름 칸을 넓힌다. */
+.office-deco-opt--wide { grid-template-columns:max-content minmax(0, 1fr); }
+.office-deco-fold-body .office-deco-opt { grid-template-columns:44px minmax(0, 1fr); }
+.office-view-panel .office-deco-opt { grid-template-columns:56px minmax(0, 1fr); }
+.office-deco-opt > span { color:rgb(var(--color-text-secondary)); line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.office-deco-opt-body { display:flex; flex-direction:column; gap:6px; min-width:0; }
+/* 색 고르기: 첫 줄은 견본(좁으면 접힌다)과 아무 색이나 고르는 칸, 둘째 줄은 최근에 쓴 색(직접 고른 적이 있을 때만). */
+.office-deco-color { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.office-deco-color-main { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 6px; min-width:0; }
+.office-deco-color-main > .office-deco-swatches { flex:1 1 0; min-width:0; min-height:24px; }
+.office-deco-color-main > .office-deco-pick { flex:none; }
+.office-deco-color-recent { display:flex; align-items:center; gap:6px; min-height:22px; }
+.office-deco-color-recent .office-deco-row { flex-wrap:nowrap; gap:4px; }
 .office-deco-swatches { gap:4px; }
 .office-deco-dim { color:rgb(var(--color-text-secondary)); font-size:11px; }
-/* 바닥 무늬: 평소에는 한 줄(지금 무늬의 견본과 이름), 펼치면 견본 여덟 개와 다듬기. 견본의 그림만 그 무늬 그대로다(캔버스). */
-.office-floor { margin-top:6px; }
-.office-floor-head { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:center; gap:6px; }
-.office-floor-head > span { color:rgb(var(--color-text-secondary)); }
+/* 단계 고르기: 이어 붙은 단추 한 줄. */
+.office-deco-steps { display:flex; min-width:0; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; overflow:hidden; background:rgb(var(--color-bg-card)); }
+.office-deco-step { flex:1 1 0; min-width:0; padding:4px 6px; border:0; border-left:1px solid rgb(var(--color-bg-border)); background:transparent; color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.3; cursor:pointer; }
+.office-deco-step:first-child { border-left:0; }
+.office-deco-step[aria-pressed="true"] { background:rgb(var(--color-accent) / 0.18); box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
+.office-deco .office-deco-step:focus-visible { outline-offset:-2px; }
+/* 글자 칸(방 이름 · 자리 이름). */
+.office-deco-text { display:block; min-width:0; }
+.office-deco-input { width:100%; box-sizing:border-box; height:24px; padding:0 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font:inherit; font-size:12px; }
+.office-deco-box .office-deco-input { background:rgb(var(--color-bg-card)); }
+.office-deco-input::placeholder { color:rgb(var(--color-text-secondary)); opacity:0.8; }
+/* 접는 묶음(바닥 무늬): 평소에는 한 줄(지금 고른 것의 견본과 이름), 펼치면 아래로 옵션이 나온다. 견본의 그림만 그 무늬 그대로다(캔버스). */
+.office-deco-fold { display:flex; flex-direction:column; gap:6px; min-width:0; }
+/*
+ * 펼치는 줄(가구 고르기의 사무 · 휴게 · 탕비 …): 묶음마다 한 줄(이름과 개수), 누르면 그 묶음만 펼쳐진다. 줄의 모양은 접는 묶음의 줄
+ * (.office-floor-toggle)과 같은 결이다.
+ */
+.office-deco-drawers { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.office-deco-drawer { display:flex; flex-direction:column; min-width:0; }
+.office-deco-drawer > :not(.office-deco-drawer-head) { margin:6px 0 4px; }
+.office-deco-drawer-head { display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-deco-drawer-head b { flex:1 1 auto; min-width:0; font-weight:600; }
+.office-deco-drawer-head span { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-deco-drawer-head .office-deco-drawer-on { color:rgb(var(--color-accent)); }
+.office-deco-drawer-head[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
+/* 견본 그림이 든 고르기 칸: 그림이 위, 이름과 크기가 아래. 그림의 색만 그 가구의 색 그대로다(캔버스). */
+.office-deco-grid--thumb .office-deco-item { align-items:center; padding:6px 4px; text-align:center; }
+.office-pick-thumb { display:block; flex:none; margin-bottom:2px; image-rendering:pixelated; }
+.office-pick-art { display:flex; flex-direction:column; gap:8px; }
+.office-pick-art > p { margin:0; }
 .office-floor-toggle { display:flex; align-items:center; gap:8px; min-width:0; padding:3px 8px 3px 3px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
 .office-floor-toggle canvas, .office-floor-sw canvas, .office-floor-tile canvas, .office-floor-tiled canvas { display:block; flex:none; border-radius:4px; image-rendering:pixelated; }
 .office-floor-toggle b { flex:1 1 auto; min-width:0; font-weight:600; }
 .office-floor-toggle span { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-floor-toggle[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
-.office-floor-body { display:flex; flex-direction:column; gap:8px; margin-top:6px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-deco-fold-body { display:flex; flex-direction:column; gap:8px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-deco-fold-body .office-deco-input { background:rgb(var(--color-bg-card)); }
 .office-floor-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; }
 .office-floor-sw { display:flex; flex-direction:column; align-items:center; gap:3px; min-width:0; padding:3px 0 4px; border:1px solid transparent; border-radius:6px;
   background:none; color:rgb(var(--color-text-secondary)); font-size:11px; line-height:1.3; cursor:pointer; }
 .office-floor-sw[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); color:rgb(var(--color-text-primary)); }
-.office-floor-tune, .office-floor-tiles { display:grid; grid-template-columns:60px minmax(0, 1fr); align-items:center; gap:6px; }
-.office-floor-tune > span, .office-floor-tiles > span { color:rgb(var(--color-text-secondary)); }
-.office-floor-tiles > .office-deco-row:last-child { grid-column:1 / -1; }
 .office-floor-tile { display:grid; place-items:center; width:40px; height:40px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-card)); cursor:pointer; }
 .office-floor-tile[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
 /* 타일을 그리는 동안의 '이어 붙인 모습' */
@@ -352,6 +399,14 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 .office-view-dial .office-view-range::-webkit-slider-thumb { width:12px; height:12px; margin-top:-3px; }
 .office-view-dial .office-deco-help { margin-top:0; }
 .office-view-foot { margin-top:14px; }
+/* 돌려 보기: 제목 줄 오른쪽에 작은 나침반(북쪽이 화면의 어느 쪽인지 가리키는 표시 하나)과 같은 뜻의 글, 그 아래에 단추 둘. 표시는 움직임 없이 바로 그쪽을 가리킨다. */
+.office-view-turn { flex-wrap:nowrap; }
+.office-view-turn > .office-deco-btn { flex:1; white-space:nowrap; }
+.office-view-facing { display:inline-flex; align-items:center; gap:6px; }
+.office-view-compass { flex:none; display:inline-block; width:18px; height:18px; border:1px solid rgb(var(--color-bg-border)); border-radius:50%; }
+.office-view-compass > i { display:block; width:100%; height:100%; }
+.office-view-compass > i::before { content:''; display:block; width:0; height:0; margin:1px auto 0; border:4px solid transparent; border-top-width:0; border-bottom:6px solid rgb(var(--color-accent)); }
+.office-view-north { color:rgb(var(--color-text-secondary)); font-size:12px; white-space:nowrap; }
 .office-view-panel .office-view-note { margin:0; }
 
 /* ── 방구와 환기 ── 공기 표시는 위쪽 가운데(왼쪽 위는 '임시 그림', 오른쪽 위는 단추). 색은 토큰만: 단계가 오를수록 주의색 → 위험색.
@@ -383,6 +438,6 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 /* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
 @media (prefers-reduced-motion: reduce) {
   .office-grow { display:none; }
-  .office-panel, .office-desk { animation:none; }
+  .office-panel, .office-desk, .office-room-name { animation:none; }
   .office-haze, .office-air-bar > i { transition:none; }
 }

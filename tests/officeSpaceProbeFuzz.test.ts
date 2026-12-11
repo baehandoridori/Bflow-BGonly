@@ -5,6 +5,8 @@
  *  - 난수(xorshift32)와 씨앗이 다르고, 연산의 비중이 다르다: 큰 네모 · 방 안에서 시작해 옆방을 가로지르는 끌기 · 걷어 내기 · 합치기가 많다.
  *  - 재는 자가 다르다(tests/helpers/officeSpaceProbe.ts): 벽 평면도가 아니라 장면에 실제로 선 상자를 읽고, 칸 지도도 따로 셈한다.
  *  - 편집 사이사이에 캐릭터를 실제 걷기 함수로 걷게 한다(키로 밀기 · 눌러서 가기). 한 걸음마다 몸이 벽·빈 땅에 걸치지 않아야 한다.
+ *  - 3차 3-1: 사이사이에 벽의 재질(유리 · 젖빛 유리 · 난간)을 칠하고 고친다. 유리도 난간도 '서 있는 벽'이라 아래의 검사는 그대로다 —
+ *    막힌 변마다 상자가 서 있고, 상자끼리 겹치지 않고, 몸과 가스가 넘어가지 않는다.
  *
  * 실패하면 씨앗과 그때까지의 순서를 찍는다. 다시 돌리기:
  *   OFFICE_PROBE_SEED=<씨앗> OFFICE_PROBE_STEPS=<걸음> node --test ./tests/officeSpaceProbeFuzz.test.ts
@@ -127,7 +129,7 @@ function structureProblems(deco: OfficeDeco, model: SpaceModel): string[] {
 }
 
 /** 주사위가 실제로 한 일(거절만 당한 판은 아무것도 증명하지 못한다). */
-const TALLY = { laid: 0, lifted: 0, pressed: 0, merged: 0, hung: 0, placed: 0, undone: 0, walked: 0, split: 0 };
+const TALLY = { laid: 0, lifted: 0, pressed: 0, merged: 0, hung: 0, placed: 0, undone: 0, walked: 0, split: 0, painted: 0 };
 
 function run(seed: number, steps: number): void {
   const random = randomOf(seed), int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1));
@@ -150,7 +152,50 @@ function run(seed: number, steps: number): void {
   const foot = (wall: OfficeWallRun, along: number) => (wall.side === 'N' ? { x: along, z: wall.line + 0.3 } : wall.side === 'S' ? { x: along, z: wall.line - 0.3 }
     : wall.side === 'W' ? { x: wall.line + 0.3, z: along } : { x: wall.line - 0.3, z: along });
 
+  // 재질 칠하기(3차 3-1)의 주사위는 따로 둔다: 아래의 편집은 재질이 없던 때와 같은 수를 굴린다.
+  const paint = randomOf(seed * 131 + 977), SKINS = ['glass', 'frost', 'rail', 'glass', 'rail', 'frost', 'plain'] as const;
+  /** 벽 하나를 골라 그 벽을 따라 끌어 재질을 칠하거나, 칠해 둔 벽을 눌러 골라 비침 · 블라인드를 바꾸거나 보통 벽으로 돌린다. 한 일을 글로 돌려준다. */
+  const repaint = (): string => {
+    const grid = store.getGrid(), painted = store.getState().deco.layout.wallSkins ?? [];
+    let what: string;
+    store.setTool('wall'); store.setWallMode('skin');
+    if (paint() < 0.75 || !painted.length) {
+      const wall = grid.walls[Math.floor(paint() * grid.walls.length)], kind = SKINS[Math.floor(paint() * SKINS.length)];
+      const a = wall.from + paint() * (wall.to - wall.from), b = a + (paint() * 2 - 1) * 8;
+      store.chooseSkin(kind);
+      store.pointerMove(foot(wall, a)); store.pointerDown(foot(wall, a)); store.pointerMove(foot(wall, b)); store.pointerUp();
+      what = `칠하기 ${kind} ${wall.side}${wall.line} ${a.toFixed(1)}→${b.toFixed(1)}`;
+    } else {
+      const span = painted[Math.floor(paint() * painted.length)], upright = span.dir === 'v';
+      const wall = grid.walls.find((run) => (run.side === 'W' || run.side === 'E') === upright && run.line === span.line && run.from <= span.from && run.to > span.from) as OfficeWallRun;
+      const aim = foot(wall, span.from + 0.5), roll = paint();
+      store.pointerMove(aim); store.pointerDown(aim); store.pointerUp();
+      if (roll < 0.4) store.setSkinOption({ dim: (1 + Math.floor(paint() * 4)) as 1 | 2 | 3 | 4 });
+      else if (roll < 0.8) store.setSkinOption({ blind: Math.floor(paint() * 3) as 0 | 1 | 2 });
+      else store.removeSelected();
+      what = `칠한 벽 고치기 ${span.dir}${span.line} ${span.from}~${span.to}`;
+    }
+    store.setWallMode('item');
+    return what;
+  };
+
   for (let step = 0; step < steps; step++) {
+    // 재질: 걸음 셋에 하나쯤. 바뀌었으면 저장으로 넘어갔는지 보고, 되돌리기의 그림자에 한 단계로 쌓는다(한 번 칠하기 = 한 단계).
+    if (paint() < 0.36) {
+      const was = store.getState().deco, modelWas = JSON.stringify(spaceModel(was.layout).doors.size) + JSON.stringify([...spaceModel(was.layout).owner]);
+      const what = repaint(), now = store.getState().deco;
+      log.push(`${step}: ${what}${now !== was ? '' : ' (그대로)'} — ${store.getState().edit.message}`);
+      if (now !== was) {
+        TALLY.painted += 1;
+        const problems: string[] = [];
+        if (saved !== now) problems.push('칠한 재질이 저장으로 넘어가지 않았다');
+        if (now.layout.rooms !== was.layout.rooms || now.layout.wallItems !== was.layout.wallItems || now.layout.props !== was.layout.props) problems.push('재질을 칠했는데 방 · 벽붙이 · 가구가 달라졌다');
+        const modelNow = spaceModel(now.layout);
+        if (JSON.stringify(modelNow.doors.size) + JSON.stringify([...modelNow.owner]) !== modelWas) problems.push('재질을 칠했는데 걷는 지도가 달라졌다');
+        if (problems.length) fail(step, problems);
+        timeline = [...timeline.slice(0, cursor + 1), structuredClone(now)]; cursor += 1;
+      }
+    }
     const before = store.getState().deco, modelBefore = spaceModel(before.layout), grid = store.getGrid();
     const roll = random() * 100;
     let kind = '', joined = false;
@@ -271,7 +316,7 @@ const SEEDS = process.env.OFFICE_PROBE_SEED
   ? [Number(process.env.OFFICE_PROBE_SEED)]
   : Array.from({ length: Number(process.env.OFFICE_PROBE_RUNS) || 9 }, (_, i) => 0x21c0ffee + i * 7919);
 const STEPS = Number(process.env.OFFICE_PROBE_STEPS) || 60;
-const LEAST: Partial<Record<keyof typeof TALLY, number>> = { laid: 60, lifted: 20, pressed: 15, merged: 20, hung: 20, placed: 5, undone: 15, walked: 60 };
+const LEAST: Partial<Record<keyof typeof TALLY, number>> = { laid: 60, lifted: 20, pressed: 15, merged: 20, hung: 20, placed: 5, undone: 15, walked: 60, painted: 80 };
 
 test(`무작위 편집 ${SEEDS.length}씨앗 × ${STEPS}걸음: 걸음마다 따로 셈한 지도 · 장면의 벽 상자 · 걷기 · 가스 · 저장이 서로 맞는다`, () => {
   for (const seed of SEEDS) run(seed, STEPS);

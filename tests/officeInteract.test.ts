@@ -219,7 +219,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /seatIsMine: seated && !editing && this\.seatId === deco\.mySeat/);
   // a click on a board's face opens it instead of walking; decorating clicks never reach that line
   // …and a click on a window or the terrace door opens or shuts it, also instead of walking
-  assert.match(stage, /const board = this\.open \? null : officeBoardAimed\([^\n]+\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : officeVentAimed\([^\n]+\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  // (boardAimed · ventAimed ask officeBoardAimed · officeVentAimed in the frame the room is turned to — tests/officeTurn.test.ts)
+  assert.match(stage, /const board = this\.open \? null : this\.boardAimed\(point\);\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : this\.ventAimed\(point\);\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
   assert.match(stage, /this\.faces\.clear\(\);\r?\n\s*scene\.setRoom\(this\.grid, layout\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);

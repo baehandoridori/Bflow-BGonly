@@ -16,7 +16,8 @@ import {
 } from '../domain/officeFloorArt';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import type { OfficePixels } from '../domain/officePixels';
-import { ColorPick, officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+import { officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+import { DecoActions, DecoColor, DecoFold, DecoRow, DecoSteps } from './OfficeDecoKit';
 import { OfficePixelThumb } from './OfficePixelPane';
 
 /**
@@ -25,6 +26,8 @@ import { OfficePixelThumb } from './OfficePixelPane';
  */
 const SW_W = 64, SW_H = 40;
 const SIZES: readonly OfficeFloorPatternSize[] = [1, 2, 3];
+const SIZE_STEPS = SIZES.map((size) => ({ value: size, name: OFFICE_FLOOR_SIZE_NAMES[size] }));
+const NO_SWATCHES: readonly string[] = [];
 /** 무늬 견본은 한 줄에 세 개. 위 · 아래 방향키가 한 줄씩 옮긴다(office.css 의 .office-floor-grid 와 같은 수). */
 const COLS = 3;
 
@@ -72,7 +75,7 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
-  const { deco } = useSyncExternalStore(store.subscribe, store.getState);
+  const { deco, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
   const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const settle = useOfficeSettle();
   const room = deco.layout.rooms[roomIndex];
@@ -108,84 +111,62 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
   };
 
   return (
-    <div className="office-floor">
-      <div className="office-floor-head">
-        <span id={`${id}-label`}>무늬</span>
-        <button type="button" className="office-floor-toggle" aria-expanded={open} aria-controls={`${id}-body`} aria-labelledby={`${id}-label ${id}-name`} onClick={() => setOpen(!open)}>
-          <FloorSwatch room={shown} lookup={lookup} rev={rev} w={40} h={20} />
-          <b id={`${id}-name`}>{info.name}</b>
-          <span>{open ? '접기' : '바꾸기'}</span>
-        </button>
+    <DecoFold label="무늬" name={info.name} lead={<FloorSwatch room={shown} lookup={lookup} rev={rev} w={40} h={20} />} open={open} onToggle={setOpen}>
+      <div className="office-floor-grid" role="group" aria-label="바닥 무늬" onKeyDown={(event) => officeRoveKeys(event, COLS)}>
+        {OFFICE_FLOOR_PATTERN_ORDER.map((kind) => (
+          <button
+            key={kind} type="button" className="office-floor-sw" aria-pressed={pattern.kind === kind}
+            onClick={(event) => { pick(kind); settle(event); }}
+          >
+            <FloorSwatch room={sample(kind)} lookup={lookup} rev={rev} />
+            <span>{kind === 'art' ? '직접 그리기' : OFFICE_FLOOR_PATTERNS[kind].name}</span>
+          </button>
+        ))}
       </div>
-      {open && (
-        <div id={`${id}-body`} className="office-floor-body">
-          <div className="office-floor-grid" role="group" aria-label="바닥 무늬" onKeyDown={(event) => officeRoveKeys(event, COLS)}>
-            {OFFICE_FLOOR_PATTERN_ORDER.map((kind) => (
+
+      {/* 둘째 색: 견본은 없고(바닥색에서 계산한 색이 기본), 아무 색이나 고르거나 최근에 쓴 색에서 고른다. */}
+      {info.second && (
+        <DecoRow label={info.second}>
+          <DecoColor
+            label={`${info.second} 색`} swatches={NO_SWATCHES} value={second} recent={recentTints}
+            onPick={(hex) => store.setRoomPattern(roomIndex, { second: hex })}
+            onLive={(hex) => store.setRoomPattern(roomIndex, { second: hex }, true, true)} onDone={(hex) => store.setRoomPattern(roomIndex, { second: hex }, false, true)}
+            extra={(
               <button
-                key={kind} type="button" className="office-floor-sw" aria-pressed={pattern.kind === kind}
-                onClick={(event) => { pick(kind); settle(event); }}
+                type="button" className="office-deco-btn" aria-disabled={pattern.second === undefined}
+                onClick={(event) => { if (pattern.second !== undefined) store.setRoomPattern(roomIndex, { second: null }); settle(event); }}
               >
-                <FloorSwatch room={sample(kind)} lookup={lookup} rev={rev} />
-                <span>{kind === 'art' ? '직접 그리기' : OFFICE_FLOOR_PATTERNS[kind].name}</span>
+                바닥색에 맞추기
+              </button>
+            )}
+          />
+        </DecoRow>
+      )}
+      {info.sized && (
+        <DecoRow label="크기" labelId={`${id}-size`}>
+          <DecoSteps labelledBy={`${id}-size`} options={SIZE_STEPS} value={pattern.size ?? 2} onPick={(size) => store.setRoomPattern(roomIndex, { size })} />
+        </DecoRow>
+      )}
+
+      {pattern.kind === 'art' && (
+        <DecoRow label="타일">
+          <div className="office-deco-row" role="group" aria-label="그린 타일" onKeyDown={(event) => officeRoveKeys(event)}>
+            {tiles.map((piece, index) => (
+              <button
+                key={piece.id} type="button" className="office-floor-tile" aria-pressed={pattern.art === piece.id} aria-label={`그린 타일 ${index + 1} (${piece.tw}×${piece.th}칸)`}
+                onClick={(event) => { store.setRoomPattern(roomIndex, { kind: 'art', art: piece.id }); settle(event); }}
+              >
+                <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 0.5 : 1} />
               </button>
             ))}
           </div>
-
-          {info.second && (
-            <div className="office-floor-tune">
-              <span>{info.second} 색</span>
-              <div className="office-deco-row">
-                <ColorPick
-                  label={`${info.second} 색 직접 고르기`} value={second}
-                  onLive={(hex) => store.setRoomPattern(roomIndex, { second: hex }, true)} onDone={(hex) => store.setRoomPattern(roomIndex, { second: hex })}
-                />
-                <button
-                  type="button" className="office-deco-btn" aria-disabled={pattern.second === undefined}
-                  onClick={(event) => { if (pattern.second !== undefined) store.setRoomPattern(roomIndex, { second: null }); settle(event); }}
-                >
-                  바닥색에 맞추기
-                </button>
-              </div>
-            </div>
-          )}
-          {info.sized && (
-            <div className="office-floor-tune">
-              <span id={`${id}-size`}>크기</span>
-              <div className="office-deco-row" role="group" aria-labelledby={`${id}-size`} onKeyDown={(event) => officeRoveKeys(event)}>
-                {SIZES.map((size) => (
-                  <button
-                    key={size} type="button" className="office-deco-btn" aria-pressed={(pattern.size ?? 2) === size}
-                    onClick={(event) => { store.setRoomPattern(roomIndex, { size }); settle(event); }}
-                  >
-                    {OFFICE_FLOOR_SIZE_NAMES[size]}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {pattern.kind === 'art' && (
-            <div className="office-floor-tiles">
-              <span id={`${id}-tiles`}>그린 타일</span>
-              <div className="office-deco-row" role="group" aria-labelledby={`${id}-tiles`} onKeyDown={(event) => officeRoveKeys(event)}>
-                {tiles.map((piece, index) => (
-                  <button
-                    key={piece.id} type="button" className="office-floor-tile" aria-pressed={pattern.art === piece.id} aria-label={`그린 타일 ${index + 1} (${piece.tw}×${piece.th}칸)`}
-                    onClick={(event) => { store.setRoomPattern(roomIndex, { kind: 'art', art: piece.id }); settle(event); }}
-                  >
-                    <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 0.5 : 1} />
-                  </button>
-                ))}
-              </div>
-              <div className="office-deco-row">
-                <button type="button" className="office-deco-btn" onClick={() => { if (pattern.art) onDraw(pattern.art, false, room.id); }}>고치기</button>
-                <button type="button" className="office-deco-btn" onClick={() => draw(1)}>새 타일 1칸</button>
-                <button type="button" className="office-deco-btn" onClick={() => draw(2)}>새 타일 2칸</button>
-              </div>
-            </div>
-          )}
-        </div>
+          <DecoActions>
+            <button type="button" className="office-deco-btn" onClick={() => { if (pattern.art) onDraw(pattern.art, false, room.id); }}>고치기</button>
+            <button type="button" className="office-deco-btn" onClick={() => draw(1)}>새 타일 1칸</button>
+            <button type="button" className="office-deco-btn" onClick={() => draw(2)}>새 타일 2칸</button>
+          </DecoActions>
+        </DecoRow>
       )}
-    </div>
+    </DecoFold>
   );
 }

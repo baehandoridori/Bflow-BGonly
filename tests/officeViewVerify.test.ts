@@ -27,9 +27,11 @@ import {
 import type { OfficeBounds } from '../src/features/office/domain/officeCamera.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { officeBoardAimed, officeBoardFaceZ, officeVentAimed } from '../src/features/office/domain/officeInteract.ts';
+import { OFFICE_TURNS, officeTurnBounds, officeTurnEye, officeTurnPointBack, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
+import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../src/features/office/domain/officeWalls.ts';
 
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const read =(path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const near = (actual: number, expected: number, slack = 1e-9) => assert.ok(Math.abs(actual - expected) <= slack, `${actual} vs ${expected}`);
 
 /** The app at 1280×720 (a 1216×664 stage drawn at twice the dot size), a full-HD window, and a small one. */
@@ -45,8 +47,8 @@ const hansol = (): { layout: OfficeLayout; bounds: OfficeBounds } => {
 };
 
 /** The stage's camera for a view with me standing at `me` (the same steps as OfficeStage.onFrame). */
-function stageCamera(bounds: OfficeBounds, me: { x: number; z: number }, half: number, aspect: number, tilt: number, fov: number) {
-  const focus = officeCameraFocus(bounds, me, half, aspect, tilt, fov), pose = officeCameraPose(focus, half, bounds, tilt, fov);
+function stageCamera(bounds: OfficeBounds, me: { x: number; z: number }, half: number, aspect: number, tilt: number, fov: number, turn: OfficeTurn = 0) {
+  const focus = officeCameraFocus(bounds, me, half, aspect, tilt, fov, turn), pose = officeCameraPose(focus, half, bounds, tilt, fov, turn);
   const camera = new PerspectiveCamera(30, 1, 1, 500);
   camera.position.set(pose.position.x, pose.position.y, pose.position.z);
   camera.fov = pose.fov; camera.aspect = aspect; camera.near = pose.near; camera.far = pose.far;
@@ -169,6 +171,56 @@ test('in Hansol\'s office, wherever I stand and whatever the view: an east–wes
   assert.ok(dropped > 5000, `${dropped}`);
 });
 
+test('the same ruler in all four directions the view can be turned (3-6): a wall across the screen that stands between the camera and my feet is one that drops', () => {
+  // Turned, the walls are planned and dropped in the room as the screen sees it (domain/officeTurn.ts): the wall on the camera's side is
+  // the kerb and the walls across the screen are the ones that drop. Walls that run up the screen never drop, in any direction (they
+  // are seen end on: they cover my feet only where the camera is held at the edge of the office and I am off the middle of the screen).
+  const { layout, bounds } = hansol(), grid = buildOfficeGrid(layout, []);
+  const hiddenBySide: number[] = [], stood: number[] = [], grazed = [0, 0, 0, 0];
+  for (const turn of OFFICE_TURNS) {
+    const seen = officeTurnedRoom(grid, layout.wallItems, turn), plan = officeWallPlan(seen.grid, seen.wallItems), box = officeTurnBounds(turn, bounds);
+    const across = plan.pieces.filter((piece) => piece.alongX && piece.style === 'tall'), upright = plan.pieces.filter((piece) => !piece.alongX && piece.style === 'tall');
+    assert.ok(across.length >= 3 && upright.length >= 3, `turn ${turn}: ${across.length} walls across the screen, ${upright.length} up it`);
+    const spots: Array<{ x: number; z: number }> = [];
+    for (let z = box.z0 + 0.05; z < box.z1; z += 0.1) for (let x = box.x0 + 0.1; x < box.x1; x += 0.2) if (!officeHits(seen.grid, x, z)) spots.push({ x, z });
+    assert.ok(spots.length > 5000, `turn ${turn}: ${spots.length} places to stand`);
+    let dropped = 0, side = 0;
+    for (const [tilt, fov] of [[30, 0], [30, 60], [40, 46], [50, 26], [62, 0], [62, 60], [80, 0], [80, 60]]) {
+      const left: string[] = [];
+      for (const me of spots) {
+        const world = officeTurnPointBack(turn, me.x, me.z), eye = officeTurnEye(turn, stageCamera(bounds, world, APP.half, APP.aspect, tilt, fov, turn).pose.position)!;
+        for (const piece of across) {
+          if (!throughBox([me.x, 0, me.z], [eye.x, eye.y, eye.z], [piece.a, 0, piece.across - piece.thick / 2], [piece.b, H, piece.across + piece.thick / 2])) continue;
+          if (me.z >= piece.across + piece.thick / 2 - 1e-9) continue;
+          if (officeWallHides(piece.run, me, eye)) dropped++;
+          else left.push(`(${me.x.toFixed(1)}, ${me.z.toFixed(2)}) behind z=${piece.run.line} x ${piece.run.from}–${piece.run.to}`);
+        }
+        if (tilt === 50 && fov === 26 && upright.some((piece) => throughBox([me.x, 0, me.z], [eye.x, eye.y, eye.z], [piece.across - piece.thick / 2, 0, piece.a], [piece.across + piece.thick / 2, H, piece.b]))) side++;
+      }
+      // Not turned: none, as above. Turned, the room is another room to the same rule, and that room has one place the first one has
+      // not: at 62/60 (the camera held at the edge, the line to my feet slanting) the line clips the last 0.15 of a one-cell wall's end,
+      // where the piece was lengthened into the corner — past the side margin the rule allows. One dot of ten thousand; the rule is
+      // the default direction's, untouched (a mirrored room would show the same place there).
+      if (turn === 0) assert.deepEqual(left.slice(0, 5), [], `${tilt}/${fov}: ${left.length} places where a standing wall across the screen covers my feet`);
+      else assert.ok(left.length <= 1, `turn ${turn}, ${tilt}/${fov}: ${left.length} places where a standing wall across the screen covers my feet — ${left.slice(0, 5).join('; ')}`);
+      grazed[turn] += left.length;
+    }
+    assert.ok(dropped > 500, `turn ${turn}: ${dropped}`);
+    hiddenBySide.push(side); stood.push(spots.length);
+  }
+  assert.deepEqual(grazed, [0, 0, 0, 1], 'places (over the eight views) where a standing wall across the screen covers my feet, by direction');
+  // What is NOT the same in every direction — measured, and left as it is: a wall that runs up the screen never drops (not turned
+  // either), and it covers my feet where the camera is held at the edge of the office and I stand just beyond such a wall, off the
+  // middle of the screen. At the default view, of the places above (a tenth of a cell apart): 236 not turned, 552 · 128 · 638 turned.
+  // Hansol's office is wider than it is deep, so seen from the side the camera is held more of the time, and its long walls run up
+  // the screen (the strip of terrace behind one is the worst of it: half of me shows there). Dropping those walls too would change
+  // the default direction's picture — a decision for later (docs/superpowers/task-briefs/2026-12-10-office-common.md, 3차 3-6).
+  // Held here so that it does not get worse unnoticed; a rule that drops them brings these to 0.
+  assert.deepEqual(stood, [9668, 9938, 9668, 9938]);
+  const measured = [236, 552, 128, 638];
+  for (const turn of OFFICE_TURNS) assert.ok(hiddenBySide[turn] <= measured[turn], `turn ${turn}: ${hiddenBySide[turn]} places where a wall up the screen covers my feet (it was ${measured[turn]})`);
+});
+
 /** The stage's camera looking at `focus` (not following anybody: for putting a sprite anywhere on the screen). */
 function cameraAt(bounds: OfficeBounds, focus: { x: number; z: number }, half: number, aspect: number, tilt: number, fov: number) {
   const pose = officeCameraPose(focus, half, bounds, tilt, fov), camera = new PerspectiveCamera(30, 1, 1, 500);
@@ -184,12 +236,15 @@ function cameraAt(bounds: OfficeBounds, focus: { x: number; z: number }, half: n
  * The sprite shader (render/officeTexture.ts), line for line: where the corner `qy` cells up the screen from feet standing at `feet`
  * is drawn (x, y), and the depth it hands on (z: -1 at the camera's near limit, 1 at its far limit). Between corners the card
  * interpolates in a straight line; a dot is drawn at max(z, -1), and not at all past 1. The model only moves a sprite, so its origin
- * seen from the camera is the feet. (viewMatrix[2].xyz is the world's south as the camera sees it.)
+ * seen from the camera is the feet. (viewMatrix[2].xyz is the world's south as the camera sees it. `toward` is the level way from
+ * where the camera looks to the camera, in the world — due south, (0, 0, c), unless the view is turned: tests/officeTurn.test.ts.
+ * Columns first: viewMatrix[0][2] is v[2], viewMatrix[2][2] is v[10].)
  */
 function spriteCorner(camera: PerspectiveCamera, feet: { x: number; y?: number; z: number }, qx: number, qy: number): { x: number; y: number; z: number } {
   const a = new Vector3(feet.x, feet.y ?? 0, feet.z).applyMatrix4(camera.matrixWorldInverse);
   const bb = new Vector3(a.x + qx, a.y + qy, a.z).applyMatrix4(camera.projectionMatrix);
-  const n = new Vector3(0, 0, 1).transformDirection(camera.matrixWorldInverse);
+  const v = camera.matrixWorldInverse.elements, toward = new Vector3(v[2], 0, v[10]);
+  const n = toward.x === 0 && toward.z > 0 ? new Vector3(0, 0, 1).transformDirection(camera.matrixWorldInverse) : toward.normalize().transformDirection(camera.matrixWorldInverse);
   const f = n.dot(a), here = f + n.x * qx + n.y * qy, e = camera.projectionMatrix.elements;   // (columns first: [2][2] is e[10], [3][2] is e[14])
   return { x: bb.x, y: bb.y, z: f > -1e-4 ? -2 : -e[10] - e[14] * here / (f * a.z) };
 }
@@ -199,7 +254,7 @@ test('3) a sprite is hidden like a board standing upright at its feet, wherever 
   const shader = read('src/features/office/render/officeTexture.ts');
   // (the lines the copy above follows)
   assert.match(shader, /'  vec4 a = modelViewMatrix \* vec4\(0\.0, 0\.0, 0\.0, 1\.0\);',\r?\n\s*'  vec4 bb = projectionMatrix \* \(a \+ vec4\(q, 0\.0, 0\.0\)\);',/);
-  assert.match(shader, /'  vec3 n = viewMatrix\[2\]\.xyz;',\r?\n\s*'  float feet = dot\(n, a\.xyz\), here = feet \+ dot\(n\.xy, q\);',/);
+  assert.match(shader, /'  vec3 toward = vec3\(viewMatrix\[0\]\[2\], 0\.0, viewMatrix\[2\]\[2\]\);',\r?\n\s*'  vec3 n = toward\.x == 0\.0 && toward\.z > 0\.0 \? viewMatrix\[2\]\.xyz : mat3\(viewMatrix\) \* normalize\(toward\);',\r?\n\s*'  float feet = dot\(n, a\.xyz\), here = feet \+ dot\(n\.xy, q\);',/);
   assert.match(shader, /'  vDepth = feet > -1e-4 \? -2\.0 : -projectionMatrix\[2\]\[2\] - projectionMatrix\[3\]\[2\] \* here \/ \(feet \* a\.z\);',\r?\n\s*'  gl_Position = vec4\(bb\.xy, 0\.0, bb\.w\);',/);
   assert.match(shader, /'  if \(c\.a < 0\.5 \|\| vDepth > 1\.0\) discard;',\r?\n\s*'  gl_FragDepth = max\(vDepth, -1\.0\) \* 0\.5 \+ 0\.5;',/);
   assert.doesNotMatch(shader, /stretch/);

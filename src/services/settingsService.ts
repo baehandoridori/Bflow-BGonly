@@ -193,10 +193,13 @@ export interface UserPreferences {
   /**
    * 사무실: 내가 고른 시점 — 위에서 내려다보는 기울기(도)와 원근(0 = 없음). 방의 배치가 아니라 보는 사람의 것이라 여기에 적는다.
    * 읽을 때는 parseOfficeViewAngle 을 거친다(모양이 틀리면 기본 시점, 범위 밖의 수는 끝값).
+   * turn 은 보는 방향(오른쪽으로 90도씩 돌린 횟수 1 · 2 · 3). 없어도 되는 칸이고, 돌리지 않았으면 적지 않는다.
    */
-  officeView?: { tilt: number; fov: number };
+  officeView?: { tilt: number; fov: number; turn?: 1 | 2 | 3 };
   /** 사무실 공지 게시판: 계정 id → 마지막으로 게시판을 열어 본 때의 가장 새 메모 시각. 그 뒤에 남이 붙인 메모를 '새 메모'로 센다. */
   officeNotesSeen?: Record<string, string>;
+  /** 사무실: 걸어 다니는 동안에도 자리(의자) 위에 이름표를 보일지. 없으면 끔. 보는 사람의 것이라 여기에 적는다(시점 패널의 '자리 이름 보기'). */
+  officeSeatNames?: boolean;
 
   // 설정 사이드바: 접힌 그룹 ID 목록
   settingsCollapsedGroups?: string[];

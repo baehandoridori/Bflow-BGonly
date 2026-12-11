@@ -38,11 +38,14 @@ import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRa
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
+import { officeRoomTitle } from './domain/officeNames';
 import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
-import { officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
+import type { OfficeTurn } from './domain/officeTurn';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from './officeSeatPrefs';
+import { officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
@@ -73,6 +76,8 @@ const NOTICE_MS = 4000;
 const VIEW_SAVE_MS = 400;
 /** 이 실행에서 마지막으로 본 시점. 사무실에 다시 들어올 때, 설정을 읽기 전의 첫 장부터 그 시점으로 그린다. */
 let viewAngleKept: OfficeViewAngle | null = null;
+/** 이 실행에서 마지막으로 본 방향(오른쪽으로 90도씩 돌린 횟수). */
+let viewTurnKept: OfficeTurn | null = null;
 /** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
 let calendarPrimedFor: string | null = null;
 
@@ -140,11 +145,17 @@ export default function OfficeView() {
           saveOfficeArt(bridge, library).then(() => { if (alive) setArtNote(''); }, () => { if (alive) setArtNote(OFFICE_ART_NOTES.saveFailed); });
         }
         : undefined;
-      setArt(new OfficeArtStore({ initial: loaded.art.library, writable: loaded.art.writable, onCommit: onArtCommit }));
-      setStore(new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit }));
+      const artStore = new OfficeArtStore({ initial: loaded.art.library, writable: loaded.art.writable, onCommit: onArtCommit });
+      setArt(artStore);
+      // 꾸미기에서 직접 고른 색(가구 · 벽 · 바닥 · 무늬)은 그림 파일의 '내 색'에 모은다: 도트 편집기와 한 벌이고, 껐다 켜도 남는다.
+      const decoStore = new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit });
+      decoStore.setRecent({ list: () => artStore.getState().colors, remember: (hex) => artStore.rememberColor(hex) });
+      setStore(decoStore);
     });
     return () => { alive = false; };
   }, [userId, canEdit]);
+  // 도트 편집기에서 새 색으로 그리면 '내 색'이 는다: 꾸미기의 최근에 쓴 색도 따라온다.
+  useEffect(() => (store && art ? art.subscribe(() => store.syncRecent()) : undefined), [store, art]);
 
   // ── 이 PC 의 설정: 화이트보드 바탕색(흰 종이가 기본 — 설정에서 직접 고른 색이 있으면 그 색)과 '사무실을 열면 내 자리 화면부터'. ──
   const [whiteboardBg, setWhiteboardBg] = useState(OFFICE_WHITEBOARD_PAPER);
@@ -155,12 +166,20 @@ export default function OfficeView() {
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
+  /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
+  const [seatNames, setSeatNames] = useState(false);
+  /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
+  const seatNamesTouched = useRef(false);
   // 시점(기울기와 원근). 설정을 읽기 전에는 이 실행에서 마지막으로 본 시점, 그것도 없으면 기본 시점이다.
   const [viewAngle, setViewAngle] = useState<OfficeViewAngle>(() => viewAngleKept ?? OFFICE_VIEW_DEFAULT);
   const viewAngleRef = useRef(viewAngle);
   viewAngleRef.current = viewAngle;
-  /** 아직 저장하지 않은 시점과, 그것을 저장할 때를 기다리는 타이머. */
-  const viewUnsaved = useRef<OfficeViewAngle | null>(null);
+  // 보는 방향(90도씩 네 방향). 시점과 함께 이 PC 에 기억한다.
+  const [viewTurn, setViewTurn] = useState<OfficeTurn>(() => viewTurnKept ?? 0);
+  const viewTurnRef = useRef(viewTurn);
+  viewTurnRef.current = viewTurn;
+  /** 아직 저장하지 않은 시점(과 방향)과, 그것을 저장할 때를 기다리는 타이머. */
+  const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn }) | null>(null);
   const viewTimer = useRef<number | null>(null);
   useEffect(() => {
     let alive = true;
@@ -174,6 +193,7 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      if (!seatNamesTouched.current) setSeatNames(officeSeatNamesFromPrefs(prefs));
       // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
       // 설정 파일이 읽히지 않은 날에는 이 실행에서 보던 시점을 둔다.
       if (!viewUnsaved.current && (prefs || !viewAngleKept)) {
@@ -181,6 +201,10 @@ export default function OfficeView() {
         viewAngleKept = angle;
         setViewAngle(angle);
         stageRef.current?.setViewAngle(angle, true);
+        const turn = officeTurnFromPrefs(prefs);
+        viewTurnKept = turn;
+        setViewTurn(turn);
+        stageRef.current?.setViewTurn(turn, true);
       }
       setPrefsReady(true);
     });
@@ -193,6 +217,15 @@ export default function OfficeView() {
       if (ok) return;
       setStartAtDesk(!next);
       say('설정을 저장하지 못했어요.');
+    });
+  }, [say]);
+  const changeSeatNames = useCallback((next: boolean) => {
+    seatNamesTouched.current = true;
+    setSeatNames(next);
+    // 시점과 같은 길로 적는다(있던 설정 파일이 이번에 읽히지 않으면 적지 않는다). 쓰지 못하면 알린다 — 보이는 것은 그대로 둔다.
+    void saveOfficeSeatNames({ load: loadPreferences, save: savePreferences }, next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('설정을 저장하지 못했어요. 다음에 열면 예전대로 보여요.');
     });
   }, [say]);
   const saveViewAngle = useCallback(() => {
@@ -213,10 +246,24 @@ export default function OfficeView() {
     viewAngleKept = next;
     setViewAngle(next);
     stageRef.current?.setViewAngle(next, instant);
-    viewUnsaved.current = next;
+    // (방향은 이 실행에서 마지막으로 고른 값으로: '처음으로'는 시점과 방향을 잇달아 바꾼다 — 그 사이에 화면은 아직 다시 그려지지 않았다.)
+    viewUnsaved.current = { ...next, turn: viewTurnKept ?? viewTurnRef.current };
     if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
     viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
+  /** 보는 방향이 바뀌었다(키로 돌리면 무대가 알린다): 패널의 표시가 따라가고, 저장은 시점과 함께 손을 멈춘 뒤에 한 번 한다. */
+  const keepViewTurn = useCallback((next: OfficeTurn) => {
+    viewTurnKept = next;
+    setViewTurn(next);
+    viewUnsaved.current = { ...(viewAngleKept ?? viewAngleRef.current), turn: next };
+    if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
+    viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
+  }, [saveViewAngle]);
+  /** 패널의 단추로 보는 방향을 돌린다. */
+  const changeViewTurn = useCallback((next: OfficeTurn) => {
+    stageRef.current?.setViewTurn(next);
+    keepViewTurn(next);
+  }, [keepViewTurn]);
   // 사무실을 나갈 때 아직 저장하지 않은 시점이 있으면 기다리지 않고 저장한다.
   useEffect(() => saveViewAngle, [saveViewAngle]);
   /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
@@ -358,6 +405,14 @@ export default function OfficeView() {
   boardsRef.current = boards;
   // 내가 선 방의 공기(화면 위의 표시). 자주 바뀌므로 state 가 아니라 작은 신호에 담아 그 표시만 다시 그린다.
   const airSignal = useMemo(() => createOfficeAirSignal(), []);
+  // 지금 있는 방: 무대가 '내가 선 방'이 바뀔 때 알린다. 제목('사무실') 아래에 그 방의 이름을 작은 글자로 적는다.
+  const [roomAt, setRoomAt] = useState(-1);
+  const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
+  const roomTitle = problem === 'none' && rooms ? officeRoomTitle(rooms, roomAt) : '';
+  const userNameRef = useRef(userName);
+  userNameRef.current = userName;
+  const seatNamesRef = useRef(seatNames);
+  seatNamesRef.current = seatNames;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -365,12 +420,15 @@ export default function OfficeView() {
     let stage: OfficeStage | null = null;
     try {
       stage = new OfficeStage(host, {
-        deco: store, art, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
+        deco: store, art, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
+        onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
+        onRoom: setRoomAt,
+        userName: userNameRef.current, seatNames: seatNamesRef.current,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -383,8 +441,13 @@ export default function OfficeView() {
       stage?.dispose();
       setPrompt('');
       airSignal.set(null);
+      setRoomAt(-1);
     };
-  }, [attempt, store, art, say, airSignal]);
+  }, [attempt, store, art, say, airSignal, keepViewTurn]);
+  // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
+  useEffect(() => {
+    stageRef.current?.setSeatNames(seatNames);
+  }, [seatNames]);
 
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
@@ -420,7 +483,12 @@ export default function OfficeView() {
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
-        <p className="office-chip">임시 그림</p>
+        {/* 지금 있는 방: 제목('사무실') 바로 아래의 작은 글자. 방을 옮기면 바뀐다. 화면 읽기 프로그램에는 바뀔 때 한 번 알린다. */}
+        <p className="sr-only" role="status">{roomTitle ? `지금 있는 방: ${roomTitle}` : ''}</p>
+        <div className="office-top">
+          {roomTitle && <p className="office-room" aria-hidden="true"><span key={roomTitle} className="office-room-name">{roomTitle}</span></p>}
+          <p className="office-chip">임시 그림</p>
+        </div>
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={() => { setCharWanted(false); setViewWanted(!viewOpen); }}>
@@ -468,9 +536,13 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} onSettle={focusStage} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
-      {viewOpen && <OfficeViewPanel angle={viewAngle} onChange={changeViewAngle} onSettle={focusStage} onClose={() => setViewWanted(false)} />}
+      {viewOpen && (
+        <OfficeViewPanel angle={viewAngle} turn={viewTurn} onChange={changeViewAngle} onTurn={changeViewTurn}
+          seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={() => setViewWanted(false)}
+        />
+      )}
       {board?.kind === 'whiteboard' && board.number !== null && (
         <OfficeWhiteboard
           key={board.id}

@@ -11,8 +11,13 @@
  * - 벽 가림: 가로 벽 뒤의 가려지는 자리에 내 캐릭터가 서면 그 벽이 낮은 턱으로 내려간다(officeWallHides). 어디까지 가려지는지는
  *   카메라가 있는 자리에서 내 발까지 그은 선으로 정한다 — 기울기가 낮을수록, 원근이 셀수록 벽은 더 먼 데까지 가린다.
  * - 꾸미는 동안의 물러나기: 휠 한 칸에 도트 굵기를 한 단계씩 줄이고, 1배 아래로는 2배·4배로 줄여 그린다(officeZoomView).
+ * - 보는 방향: 90도씩 네 방향으로 돌려 본다(domain/officeTurn.ts). 아래의 계산은 '카메라가 남쪽에서 북쪽을 본다'로 적혀 있고,
+ *   돌린 방향에서는 세계를 그만큼 돌려 놓은 좌표를 넣어 같은 식을 쓴다 — 보는 점(officeCameraFocus)·다 들어오는지(officeViewFits)·
+ *   카메라의 자리(officeCameraPose)는 방향을 받아 스스로 옮기고, 벽 가림(officeWallHides)은 부르는 쪽이 돌린 값을 넘긴다.
  */
 import { OFFICE_TEXEL, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
+import { officeTurn, officeTurnBounds, officeTurnPoint, officeTurnPointBack } from './officeTurn.ts';
+import type { OfficeTurn } from './officeTurn.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 
 export const OFFICE_CAMERA_TILT_DEG = 50;
@@ -238,14 +243,20 @@ function focusX(bounds: OfficeBounds, meX: number, halfWidth: number): number {
  * 남북이 다 들어오면 화면 가운데에 오게 고정하고, 넘치면 캐릭터를 따라가되 사무실의 끝에서 멈춘다. 동서도 같다 — 화면 맨 아래에
  * 보이는 바닥 줄(원근 때문에 가장 넓게 보이는 줄)이 화면에 다 들어오는지로 정한다.
  */
-export function officeCameraFocus(bounds: OfficeBounds, me: { x: number; z: number }, halfHeight: number, aspect: number, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG): { x: number; z: number } {
+export function officeCameraFocus(bounds: OfficeBounds, me: { x: number; z: number }, halfHeight: number, aspect: number, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG, turn: OfficeTurn = 0): { x: number; z: number } {
+  if (turn !== 0) {
+    // 돌린 방향: 화면에서 본 틀(화면 위 = -z)로 옮겨 같은 식으로 정하고, 세계로 되돌린다.
+    const seen = officeCameraFocus(officeTurnBounds(turn, bounds), officeTurnPoint(turn, me.x, me.z), halfHeight, aspect, tiltDeg, fovDeg);
+    return officeTurnPointBack(turn, seen.x, seen.z);
+  }
   const { southStop, northStop, restZ, halfWidthAt } = officeViewSpan(bounds, halfHeight, aspect, tiltDeg, fovDeg);
   const z = southStop <= northStop ? restZ : clamp(me.z, northStop, southStop);
   return { x: focusX(bounds, me.x, halfWidthAt(z)), z };
 }
 
 /** 사무실이 지금 화면에 통째로 들어오는지. 들어오면 더 물러날 것이 없다. */
-export function officeViewFits(bounds: OfficeBounds, halfHeight: number, aspect: number, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG): boolean {
+export function officeViewFits(bounds: OfficeBounds, halfHeight: number, aspect: number, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG, turn: OfficeTurn = 0): boolean {
+  if (turn !== 0) return officeViewFits(officeTurnBounds(turn, bounds), halfHeight, aspect, tiltDeg, fovDeg);
   const { southStop, northStop, restZ, halfWidthAt } = officeViewSpan(bounds, halfHeight, aspect, tiltDeg, fovDeg);
   return southStop <= northStop && halfWidthAt(restZ) * 2 >= bounds.x1 - bounds.x0;
 }
@@ -299,18 +310,20 @@ export interface OfficeEye { x: number; y: number; z: number }
  * 벽이 서 있는 채로 발목이 벽 꼭대기에 가려진다. 방 사이 벽도 같은 값으로 본다(반 두께만큼 일찍 내려갈 뿐이다) — 보드를 누르는
  * 쪽(officeInteract.ts)과 그리는 쪽이 벽 구간만 보고 같은 답을 내야 해서다.
  * eye 가 없으면 기본 시점의 거리(OFFICE_WALL_HIDE_REACH)로 정한다.
+ * height 는 가리는 것의 높이다(안 주면 벽 높이). 벽보다 낮은 것 — 문짝 — 이 나를 가리는지도 같은 잣대로 잰다(render/OfficeScene.ts 의 stepDoors).
  */
-export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null, height: number = OFFICE_WALL_HEIGHT): boolean {
   const behind = wall.line - me.z;
   if (!(behind > 0)) return false;
-  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
+  // (높이를 안 주면 height / OFFICE_WALL_HEIGHT 는 정확히 1 이다: 벽의 답은 예전과 한 치도 다르지 않다.)
+  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH * (height / OFFICE_WALL_HEIGHT) && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
   // 발에서 카메라로 가는 선이 벽 선(z = line)에 닿는 데까지의 비율. 카메라가 벽보다 북쪽이면 그 벽은 화면에 없다.
   const span = eye.z - me.z;
   if (!(span > behind)) return false;
   const along = behind / span, x = me.x + (eye.x - me.x) * along;
   // 그 선이 벽의 내 쪽 면을 지날 때의 높이(벽 속에 서 있을 수는 없지만, 그런 값이 와도 0 아래로 내려가지 않게).
   const y = eye.y * Math.max(0, behind - OFFICE_WALL_THICKNESS) / span;
-  return y <= OFFICE_WALL_HEIGHT && x >= wall.from - OFFICE_WALL_HIDE_SIDE && x <= wall.to + OFFICE_WALL_HIDE_SIDE;
+  return y <= height && x >= wall.from - OFFICE_WALL_HIDE_SIDE && x <= wall.to + OFFICE_WALL_HIDE_SIDE;
 }
 
 /** 보는 점을 목표 쪽으로 옮긴다. instant(움직임 '최소')이면 바로 붙는다. settled 면 더 움직일 것이 없다. */
@@ -333,8 +346,12 @@ export interface OfficeCameraPose {
 /**
  * 보는 점에서 카메라의 자리·화각·가까운 한계·먼 한계를 정한다. 원근 0 은 아주 좁은 화각(2도)으로 흉내 낸다.
  * 화면이 담는 범위가 좁을 때는 고른 원근보다 약한 화각이 나올 수 있다(optics — 카메라가 벽 높이까지 내려오지 않게).
+ *
+ * quarter 는 보는 방향(오른쪽으로 90도씩 돌린 횟수 — domain/officeTurn.ts). 0 이면 카메라가 보는 점의 남쪽에 있고(예전 그대로),
+ * 1 이면 동쪽, 2 면 북쪽, 3 이면 서쪽이다. 정수가 아닌 값은 돌아가는 도중이다(0.5 = 남동쪽).
  */
-export function officeCameraPose(focus: { x: number; z: number }, halfHeight: number, bounds: OfficeBounds, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG): OfficeCameraPose {
+export function officeCameraPose(focus: { x: number; z: number }, halfHeight: number, bounds: OfficeBounds, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG, quarter = 0): OfficeCameraPose {
+  if (quarter !== 0) return turnedPose(focus, halfHeight, bounds, tiltDeg, fovDeg, quarter);
   const { sin, cos, persp, fov } = optics(tiltDeg, fovDeg, halfHeight);
   const distance = halfHeight / persp;
   // 무대(바닥 아래 받침 ~ 벽 위 여유)에서 카메라에 가장 가까운 점과 가장 먼 점. 카메라는 x 축으로 기울지 않아 x 는 깊이와 무관하다.
@@ -344,6 +361,34 @@ export function officeCameraPose(focus: { x: number; z: number }, halfHeight: nu
   const farthest = -1.5 * sin + (bounds.z0 - 1 - focus.z) * cos;
   return {
     position: { x: focus.x, y: sin * distance, z: focus.z + cos * distance },
+    target: { x: focus.x, y: 0, z: focus.z },
+    fov,
+    near: Math.max(0.5, distance - nearest - 0.5),
+    far: distance - farthest + 0.5,
+  };
+}
+
+/** 돌린 방향의 카메라. 딱 90도씩이면 화면에서 본 틀에서 예전 식 그대로 정해 세계로 되돌리고, 돌아가는 도중이면 그 각도에서 직접 정한다. */
+function turnedPose(focus: { x: number; z: number }, halfHeight: number, bounds: OfficeBounds, tiltDeg: number, fovDeg: number, quarter: number): OfficeCameraPose {
+  if (Number.isInteger(quarter)) {
+    const turn = officeTurn(quarter);
+    if (turn === 0) return officeCameraPose(focus, halfHeight, bounds, tiltDeg, fovDeg);
+    const seen = officeTurnPoint(turn, focus.x, focus.z), pose = officeCameraPose(seen, halfHeight, officeTurnBounds(turn, bounds), tiltDeg, fovDeg);
+    const at = officeTurnPointBack(turn, pose.position.x, pose.position.z);
+    return { ...pose, position: { x: at.x, y: pose.position.y, z: at.z }, target: { x: focus.x, y: 0, z: focus.z } };
+  }
+  const { sin, cos, persp, fov } = optics(tiltDeg, fovDeg, halfHeight), distance = halfHeight / persp;
+  // 보는 점에서 카메라 쪽을 가리키는 수평 방향. 0 이면 남쪽(+z), 1 이면 동쪽(+x).
+  const angle = Number.isFinite(quarter) ? quarter * Math.PI / 2 : 0, ax = Math.sin(angle), az = Math.cos(angle);
+  // 무대의 네 귀퉁이(1칸 여유) 가운데 카메라 쪽으로 가장 나온 것과 가장 먼 것.
+  let front = -Infinity, back = Infinity;
+  for (const x of [bounds.x0 - 1, bounds.x1 + 1]) for (const z of [bounds.z0 - 1, bounds.z1 + 1]) {
+    const along = (x - focus.x) * ax + (z - focus.z) * az;
+    front = Math.max(front, along); back = Math.min(back, along);
+  }
+  const nearest = (OFFICE_WALL_HEIGHT + 2) * sin + front * cos, farthest = -1.5 * sin + back * cos;
+  return {
+    position: { x: focus.x + ax * cos * distance, y: sin * distance, z: focus.z + az * cos * distance },
     target: { x: focus.x, y: 0, z: focus.z },
     fov,
     near: Math.max(0.5, distance - nearest - 0.5),

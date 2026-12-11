@@ -39,10 +39,11 @@ export function isOfficeShortcutChord(event: { ctrlKey?: boolean; metaKey?: bool
 export const OFFICE_SEAT_REACH = 1.35;
 
 /** 꾸미기 모드에서 받는 키. */
-export type OfficeEditKey = 'undo' | 'redo' | 'rotate' | 'remove' | 'cancel';
+export type OfficeEditKey = 'undo' | 'redo' | 'rotate' | 'remove' | 'cancel' | 'all' | 'copy';
 
 /**
- * 꾸미기 모드의 키: Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, R 돌리기, Delete·Backspace 지우기, Esc 그만두기.
+ * 꾸미기 모드의 키: Ctrl+Z 되돌리기, Ctrl+Y·Ctrl+Shift+Z 다시 하기, R 돌리기, Delete·Backspace 지우기, Esc 그만두기,
+ * Ctrl+A 방의 가구 모두 고르기, Ctrl+D 고른 것 복제.
  * 그 밖의 Ctrl·Alt 조합(Ctrl+R 새로 고침 등)은 받지 않는다. 키의 위치(event.code)로 읽는다.
  */
 export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeEditKey | null {
@@ -50,11 +51,31 @@ export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?
   if (event.altKey) return null;
   if (ctrl) {
     if (event.code === 'KeyZ') return event.shiftKey ? 'redo' : 'undo';
-    return event.code === 'KeyY' && !event.shiftKey ? 'redo' : null;
+    if (event.shiftKey) return null;
+    return event.code === 'KeyY' ? 'redo' : event.code === 'KeyA' ? 'all' : event.code === 'KeyD' ? 'copy' : null;
   }
   if (event.code === 'KeyR') return 'rotate';
   if (event.code === 'Delete' || event.code === 'Backspace') return 'remove';
   return event.code === 'Escape' ? 'cancel' : null;
+}
+
+/**
+ * 꾸미기 모드에서 여럿을 고른 가구를 한 칸씩 옮기는 키: 방향키만(WASD 는 늘 걷기다). 다른 키와 함께 누른 것은 받지 않는다.
+ * 옮길 방향 [x, z] 를 돌려준다(z 는 남쪽이 +) — 화면에서 본 방향이다. 보는 방향을 돌려 두었으면 쓰는 쪽이 걷기 키와 같은 규칙으로
+ * 바닥의 방향으로 바꾼다(domain/officeTurn.ts 의 officeTurnAim).
+ */
+export function officeNudgeKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): readonly [number, number] | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
+  return event.code.startsWith('Arrow') && isOfficeMoveCode(event.code) ? OFFICE_MOVE_CODES[event.code] : null;
+}
+
+/**
+ * 보는 방향을 돌리는 키: Q 왼쪽으로, E 오른쪽으로 90도(이동키 W·A·S·D 의 양옆). 돌릴 쪽을 -1(왼쪽) · 1(오른쪽)로 준다.
+ * Ctrl·Alt·Shift 와 함께 누른 것과 누르고 있어 되풀이되는 것은 받지 않는다. 키의 위치(event.code)로 읽는다.
+ */
+export function officeTurnKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean; repeat?: boolean }): -1 | 1 | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat) return null;
+  return event.code === 'KeyQ' ? -1 : event.code === 'KeyE' ? 1 : null;
 }
 
 type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;

@@ -45,7 +45,10 @@ test('decorating opens only for an account that may decorate', () => {
   assert.equal(mine.getState().edit.on, true);
   mine.choose('desk');
   mine.setOn(false);
-  assert.deepEqual(mine.getState().edit, { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, floorMode: 'join', message: '' });
+  assert.deepEqual(mine.getState().edit, {
+    on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal',
+    wallLeaf: 'none', wallForm: 'normal', wallMode: 'item', skinKind: '', skinSpan: null, roomIndex: 0, floorMode: 'join', message: '',
+  });
   assert.equal(mine.getPlaceShape(), null);
 });
 
@@ -171,9 +174,12 @@ test('a placed piece is picked by pressing it, dragged by half cells, and put ba
   store.pointerUp();
   assert.equal(store.getState().edit.selectedId, 'b');
   assert.equal(saved.length, 1);
-  // pressing bare floor lets go of the pick
-  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), false);
+  // pressing bare floor lets go of the pick at once (and begins a band to pick several with — tests/officeMultiSelect.test.ts)
+  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), true);
   assert.equal(store.getState().edit.selectedId, null);
+  store.pointerUp();
+  assert.equal(store.isDragging(), false);
+  assert.equal(saved.length, 1);
 });
 
 test('the picked piece: turn, recolour, one more, remove — each one step that undo takes back', () => {
@@ -778,7 +784,7 @@ test('the colour window left by pressing the floor or another piece: what was dr
   // (1) the empty floor is pressed: the piece is let go and its box — the colour field with it — leaves the panel. No "closed" ever comes.
   for (const hex of ['#200000', '#400000', '#a00000']) store.pickTint(hex, { live: true });
   assert.equal(saved.length, 0);
-  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), false); store.pointerUp();
+  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), true); store.pointerUp();
   assert.equal(store.getState().edit.selectedId, null);
   assert.equal(props(store)[0].tint, '#a00000');
   assert.equal(saved.length, 1, 'saved the moment the piece is let go — not left for whatever is edited next');
@@ -931,7 +937,7 @@ test('a colour drag belongs to the one thing it began on: picking another room e
   store.setTool('floor');
   assert.equal(saved.length, count + 1);
   assert.deepEqual(saved.at(-1)!.layout.rooms[1].pattern, { kind: 'check', second: '#404040' });
-  assert.deepEqual(store.getState().recentTints, [], 'room colours are not kept among the furniture colours picked by hand');
+  assert.deepEqual(store.getState().recentTints, [], 'a room colour is remembered only when the caller says it was picked by hand (tests/officeNames.test.ts)');
   // a furniture colour is being dragged when news of another thing comes — even news that changes nothing: the piece's colour is
   // saved and the panel hears of the remembered colour at once
   store.setTool('prop');
