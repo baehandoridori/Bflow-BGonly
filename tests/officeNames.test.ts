@@ -137,26 +137,26 @@ test('a typed name is cleaned: control characters and runs of blanks become one 
 
 test('a name with nothing to see is an empty name: pasted unseen letters leave no blank title and no blank tag', () => {
   // zero-width blank, the Hangul filler people paste as an "empty nickname", joiners and marks on their own, a tag letter, the second block of control letters
-  for (const unseen of ['​', 'ㅤ', '​‍️', ' ⁠ ­ ', '\u{e0001}', '\u0085', 'ᅟᅠ', 'ﾠ', '‮']) {
+  for (const unseen of ['\u200b', '\u3164', '\u200b\u200d\ufe0f', ' \u2060 \u00ad ', '\u{e0001}', '\u0085', '\u115f\u1160', '\uffa0', '\u202e']) {
     assert.equal(officeNameClean(unseen, 12), '', JSON.stringify(unseen));
   }
   assert.equal(officeNameClean('가\u0085나', 12), '가 나', 'a control letter of the second block is a blank as well');
-  assert.equal(officeNameClean('👨‍👩‍👧', 12), '👨‍👩‍👧', 'the joiners inside a picture letter stay');
-  assert.equal(officeNameClean('❤️', 12), '❤️');
-  assert.equal(officeNameClean('회의​실', 12), '회의​실', 'an unseen letter inside a name that can be read is left alone');
-  assert.equal(officeNameClean('가ㅤㅤㅤ', 2), '가ㅤ');
-  assert.equal(officeNameClean('ㅤㅤ가', 2), '', 'cut down to unseen letters only: empty');
+  assert.equal(officeNameClean('👨\u200d👩\u200d👧', 12), '👨\u200d👩\u200d👧', 'the joiners inside a picture letter stay');
+  assert.equal(officeNameClean('\u2764\ufe0f', 12), '\u2764\ufe0f');
+  assert.equal(officeNameClean('회의\u200b실', 12), '회의\u200b실', 'an unseen letter inside a name that can be read is left alone');
+  assert.equal(officeNameClean('가\u3164\u3164\u3164', 2), '가\u3164');
+  assert.equal(officeNameClean('\u3164\u3164가', 2), '', 'cut down to unseen letters only: empty');
 
   const initial: OfficeDeco = { layout: twoRooms, mySeat: null };
   const { store, saved } = open(initial);
-  assert.equal(store.renameRoom(1, 'ㅤ'), false, 'the room keeps its name');
+  assert.equal(store.renameRoom(1, '\u3164'), false, 'the room keeps its name');
   assert.equal(store.getState().deco, initial);
-  assert.equal(store.setSeatName('p-16', '​'), false, 'no tag is made');
+  assert.equal(store.setSeatName('p-16', '\u200b'), false, 'no tag is made');
   assert.equal(store.setSeatName('p-16', '민지'), true);
-  assert.equal(store.setSeatName('p-16', '​'), true, 'like an empty name, it removes the tag');
+  assert.equal(store.setSeatName('p-16', '\u200b'), true, 'like an empty name, it removes the tag');
   assert.equal('seat' in store.getState().deco.layout.props.find((prop) => prop.id === 'p-16')!, false);
   assert.equal(saved.length, 2);
-  assert.equal(officeSeatLabels(DEFAULT_OFFICE_LAYOUT.props, 'p-17', 'ㅤ').length, 0, 'an account name nobody can see puts no tag on my seat');
+  assert.equal(officeSeatLabels(DEFAULT_OFFICE_LAYOUT.props, 'p-17', '\u3164').length, 0, 'an account name nobody can see puts no tag on my seat');
 });
 
 test('renaming a room: one step that is saved and undone; an empty name keeps the old one', () => {

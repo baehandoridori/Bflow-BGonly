@@ -245,7 +245,7 @@ export const OFFICE_ROOM_NAME_INPUT = 12;
 export const OFFICE_SEAT_NAME_INPUT = 10;
 
 /** 화면에 아무것도 그려지지 않는 글자들(폭 없는 빈칸 · 채움 글자 · 방향 표시 · 꾸밈 표시). 이름 안에 섞인 것은 그대로 둔다(그림 글자를 잇는 데 쓰인다). */
-const UNSEEN = /[­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ\u{e0000}-\u{e0fff}]/gu;
+const UNSEEN = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\u{e0000}-\u{e0fff}]/gu;
 
 /**
  * 적어 넣은 이름을 다듬는다: 줄 바꿈 같은 조종 글자는 빈칸으로, 이어진 빈칸은 하나로, 앞뒤 빈칸은 떼고, max 글자에서 자른다.
