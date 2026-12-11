@@ -40,6 +40,51 @@ test('released versions read a floor pattern as far as they know it: 1.154.0 dro
   assert.deepEqual(last.layout.rooms[0].pattern, { kind: 'check', second: '#3a3d52', size: 3 });
 });
 
+test('released versions read walls of glass and railings, door leaves, window shapes and blinds: they drop the new keys and lose nothing else', () => {
+  // 3차 3-1. What a released version shows instead: a plain wall where the glass or the railing is, a doorway with no leaf,
+  // and a plain window of the very same place and size (a wall of glass is a tall wide window to it) with no blind.
+  const strip = (saved: unknown) => {
+    const bare = clone(saved) as Record<string, any>;
+    delete bare.layout.wallSkins;
+    for (const item of bare.layout.wallItems) { delete item.leaf; delete item.form; delete item.blind; }
+    return bare;
+  };
+  const first = firstSaved() as Record<string, any>;
+  first.layout.wallSkins = [
+    { dir: 'h', line: 0, from: 0, to: 2, kind: 'glass', dim: 3, blind: 2 }, { dir: 'h', line: 11, from: 0, to: 16, kind: 'frost' },
+    { dir: 'v', line: 16, from: 2, to: 6, kind: 'rail' }, { dir: 'v', line: 0, from: 0, to: 1, kind: 'glass', blind: 1 },
+  ];
+  first.layout.wallItems.find((item: Record<string, unknown>) => item.kind === 'terrace').leaf = 'glass';
+  first.layout.wallItems.push(
+    { id: 'window-2', kind: 'window', side: 'W', line: 0, from: 2, to: 10, y0: 0.12, y1: 2.88, form: 'full', blind: 2 },
+    // the widest window there is (12 cells), and the narrowest
+    { id: 'window-3', kind: 'window', side: 'S', line: 11, from: 2, to: 14, y0: 0.8, y1: 2.5, form: 'wide', blind: 1 },
+    { id: 'window-4', kind: 'window', side: 'E', line: 16, from: 8, to: 9, y0: 1.05, y1: 2.4, blind: 2 },
+  );
+  const saved = parseOfficeSavedLayout(first);
+  assert.ok(saved);
+  // this version keeps every one of them, written as they were
+  assert.deepEqual(saved, first);
+  for (const read of assertReleasedReadLayout(saved, 'glass, a railing, a leaf, a wall of glass, blinds')) assert.deepEqual(read, strip(saved));
+
+  // on the layout that was really saved: a door with a leaf in the wall between its two rooms, that wall of glass, a railing round
+  // the room at the bottom (the terrace), the terrace door with a leaf, the window made a wall of glass with its blind half down
+  const real = hansol();
+  real.layout.wallItems.push({ id: 'door-1', kind: 'door', side: 'W', line: 5, from: 12, to: 13, y0: 0, y1: 2.2, leaf: 'wood' });
+  for (const item of real.layout.wallItems) {
+    if (item.kind === 'terrace') item.leaf = 'frost';
+    if (item.kind === 'window') Object.assign(item, { y0: 0.12, y1: 2.88, form: 'full', blind: 1 });
+  }
+  real.layout.wallSkins = [
+    { dir: 'h', line: 14, from: -1, to: 13, kind: 'rail' }, { dir: 'v', line: -1, from: 12, to: 14, kind: 'rail' },
+    { dir: 'v', line: 5, from: 12, to: 13, kind: 'glass', dim: 2 }, { dir: 'v', line: 13, from: 12, to: 14, kind: 'frost', dim: 4, blind: 2 },
+  ];
+  const realSaved = parseOfficeSavedLayout(real);
+  assert.ok(realSaved);
+  assert.deepEqual(realSaved, real);
+  for (const read of assertReleasedReadLayout(realSaved, 'the December layout with leaves and materials')) assert.deepEqual(read, strip(realSaved));
+});
+
 test('released versions read a layout with the furniture and the desk options added in round three: the pieces stay in the file, only the option is dropped', () => {
   const file = firstSaved() as Record<string, any>;
   const desk = file.layout.props.find((prop: { kind: string }) => prop.kind === 'desk');

@@ -13,9 +13,11 @@
  *    ④ 낮은 턱 ⑤ 아무도 못 채우면 기둥. 그래서 조각끼리 겹치지 않고(겹친 면이 깜빡이지 않는다) 모서리가 비지도 않는다.
  *  - 두 방이 모서리로만 닿은 자리(대각선)는 ㄱ자 둘로 따로 본다 — 바닥 귀퉁이에 기둥이 서지 않게.
  */
-import type { OfficeWallItem } from '../../../shared/officeLayout.ts';
+import type { OfficeWallItem, OfficeWallSkin } from '../../../shared/officeLayout.ts';
 import { officeDoorRun, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
+import { officeWallLookAt, officeWallLooks } from './officeWallSkins.ts';
+import type { OfficeWallLook } from './officeWallSkins.ts';
 
 /** 벽의 두께(칸). */
 export const OFFICE_WALL_THICKNESS = 0.3;
@@ -25,6 +27,9 @@ export type OfficeWallStyle = 'tall' | 'curb';
 
 /** 조각을 뚫는 문 하나: 벽을 따라 잰 구간(조각 안으로 잘라 둔 값). */
 export interface OfficeWallOpening { item: OfficeWallItem; from: number; to: number }
+
+/** 조각 가운데 보통 벽이 아닌 구간: 벽을 따라 잰 구간(조각의 끝에서는 조각의 끝까지 늘리거나 줄인 값)과 그 재질. */
+export interface OfficeWallSkinSpan extends OfficeWallLook { from: number; to: number }
 
 export interface OfficeWallPiece {
   /** 이 조각이 선 벽 구간(색·내려가기·문을 정한다). */
@@ -42,6 +47,11 @@ export interface OfficeWallPiece {
   thick: number;
   /** 이 조각을 뚫는 문(벽을 따라 순서대로, 서로 겹치지 않게). */
   doors: OfficeWallOpening[];
+  /**
+   * 보통 벽이 아닌 구간(벽을 따라 순서대로, 서로 겹치지 않게). 비어 있으면 통째로 보통 벽이다. 조각의 자리 · 두께 · 문은 재질과
+   * 상관없이 같다 — 재질은 그 상자를 무엇으로 그릴지만 정한다(장면은 여기 적힌 대로 유리 · 난간을 세운다).
+   */
+  skins: OfficeWallSkinSpan[];
 }
 
 /** 어느 조각도 채우지 못한 만나는 자리에 세우는 기둥(다 올라온 높이). */
@@ -94,8 +104,9 @@ function resolve(members: Partial<Record<Member, Edge>>): Junction | null {
   return { x0, x1, z0, z1, fill, members };
 }
 
-/** 벽 조각의 평면도. 문은 벽을 뚫는 것(officeDoorRun)만 자리를 비운다. */
-export function officeWallPlan(grid: OfficeGrid, wallItems: readonly OfficeWallItem[]): OfficeWallPlan {
+/** 벽 조각의 평면도. 문은 벽을 뚫는 것(officeDoorRun)만 자리를 비운다. wallSkins 는 벽의 재질(없으면 모두 보통 벽). */
+export function officeWallPlan(grid: OfficeGrid, wallItems: readonly OfficeWallItem[], wallSkins?: readonly OfficeWallSkin[]): OfficeWallPlan {
+  const looks = officeWallLooks(wallSkins);
   const cache = new Map<number, Junction[]>();
   const junctionsAt = (vx: number, vz: number): Junction[] => {
     const key = (vz - grid.z0) * (grid.w + 1) + (vx - grid.x0);
@@ -141,7 +152,16 @@ export function officeWallPlan(grid: OfficeGrid, wallItems: readonly OfficeWallI
       const from = Math.max(item.from, last), to = Math.min(item.to, b);
       if (to > from + EPS) { openings.push({ item, from, to }); last = to; }
     }
-    pieces.push({ run, outer, style: run.side === 'S' ? 'curb' : 'tall', alongX, a, b, across, thick: T, doors: openings });
+    // 재질: 칸마다 적힌 것을 이어진 구간으로 묶는다. 조각의 첫 칸 · 끝 칸은 조각의 끝(모서리를 채우거나 비운 자리)까지 간다.
+    const skins: OfficeWallSkinSpan[] = [];
+    if (looks.size) for (let at = run.from; at < run.to; at++) {
+      const look = officeWallLookAt(looks, alongX ? 'h' : 'v', run.line, at);
+      if (!look) continue;
+      const from = at === run.from ? a : at, to = at + 1 === run.to ? b : at + 1, open = skins[skins.length - 1];
+      if (open && open.to === from && open.kind === look.kind && open.dim === look.dim && open.blind === look.blind) open.to = to;
+      else if (to > from + EPS) skins.push({ ...look, from, to });
+    }
+    pieces.push({ run, outer, style: run.side === 'S' ? 'curb' : 'tall', alongX, a, b, across, thick: T, doors: openings, skins });
   }
 
   const posts: OfficeWallPost[] = [];
