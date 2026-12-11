@@ -7,12 +7,12 @@
  * 상태는 OfficeDecoStore 가 쥔다(setRoomPattern). OfficeTilePreview 는 타일을 그리는 동안 이어 붙인 모습을 보여 준다(OfficeArtDraw).
  */
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
-import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeRoom } from '@/shared/officeLayout';
+import type { OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeRoom } from '@/shared/officeLayout';
 import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeArtStore';
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import {
-  OFFICE_FLOOR_PATTERNS, OFFICE_FLOOR_PATTERN_ORDER, OFFICE_FLOOR_SIZE_NAMES, officeFloorLook, officeFloorPatternOf, officeFloorSecondOf, officeFloorSwatch,
+  OFFICE_FLOOR_PATTERNS, OFFICE_FLOOR_PATTERN_ORDER, OFFICE_FLOOR_SIZE_NAMES, officeFloorLook, officeFloorSecondOf, officeFloorShown, officeFloorSwatch,
 } from '../domain/officeFloorArt';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import type { OfficePixels } from '../domain/officePixels';
@@ -76,14 +76,14 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
   const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const settle = useOfficeSettle();
   const room = deco.layout.rooms[roomIndex];
-  // 깔 수 있는 타일: 바닥 그림 가운데 무엇이라도 그려진 것.
-  const tiles = useMemo(() => arts.filter((piece) => piece.kind === 'floor' && !officePixelsBlank(piece.pixels)), [arts, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const laid = room?.pattern?.kind === 'art' ? room.pattern.art : undefined;
+  // 깔 수 있는 타일: 바닥 그림 가운데 무엇이라도 그려진 것. 이 방에 깔려 있는 타일은 다 지워 비었어도 남긴다(고치기로 다시 그린다).
+  const tiles = useMemo(() => arts.filter((piece) => piece.kind === 'floor' && (piece.id === laid || !officePixelsBlank(piece.pixels))), [arts, rev, laid]); // eslint-disable-line react-hooks/exhaustive-deps
   const lookup = useMemo<ArtLookup>(() => (artId) => art.piece(artId)?.pixels ?? null, [art]);
   if (!room) return null;
 
-  const saved = officeFloorPatternOf(room);
   // 그림 무늬인데 그 그림이 없으면(지웠거나 못 읽은 날) 바닥은 나무 널로 보인다. 패널도 그렇게 보여 준다.
-  const pattern: OfficeFloorPattern = saved.kind === 'art' && !tiles.some((piece) => piece.id === saved.art) ? { kind: 'wood' } : saved;
+  const pattern = officeFloorShown(room, lookup);
   const info = OFFICE_FLOOR_PATTERNS[pattern.kind];
   const second = officeFloorSecondOf({ floor: room.floor, pattern });
   const shown: Floor = { floor: room.floor, pattern };

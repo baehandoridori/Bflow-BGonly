@@ -255,17 +255,32 @@ export function officeRoomsSameShape(a: ReadonlyArray<Pick<OfficeRoom, 'rects' |
   return true;
 }
 
+type ArtLookup = (id: string) => OfficePixels | null | undefined;
+
+/** 그림 무늬가 가리키는 그림 — 있고, 바닥 그림의 크기(칸의 배수)일 때만. 다 지워 빈 그림도 그림이다. */
+function laidPiece(pattern: OfficeFloorPattern, art?: ArtLookup): OfficePixels | null {
+  const piece = pattern.kind === 'art' && pattern.art ? art?.(pattern.art) : null;
+  return piece && piece.w > 0 && piece.h > 0 && piece.w % OFFICE_TEXEL === 0 && piece.h % OFFICE_TEXEL === 0 ? piece : null;
+}
+
+/**
+ * 꾸미기 패널이 '이 방의 무늬'로 보여 줄 것 — 바닥에 보이는 그대로다(officeFloorLook 과 같은 갈래). 그림 무늬인데 그 그림이 없으면
+ * 바닥이 나무 널이니 패널도 나무 널이고, 그림이 있으면 — 깐 뒤에 다 지워 비어 있어도 — 그림 무늬다: 바닥에는 그 빈 타일이 깔려 있다.
+ */
+export function officeFloorShown(room: Pick<OfficeRoom, 'pattern'>, art?: ArtLookup): OfficeFloorPattern {
+  const pattern = officeFloorPatternOf(room);
+  return pattern.kind === 'art' && !laidPiece(pattern, art) ? { kind: 'wood' } : pattern;
+}
+
 /**
  * 방의 바닥에 이어 깔 그림. art 는 직접 그린 그림을 id 로 찾아 주는 함수 — 그림 무늬인데 그 그림을 못 찾으면(지웠거나, 그림
  * 파일을 읽지 못한 날) 나무 널로 그린다.
  */
-export function officeFloorLook(room: Pick<OfficeRoom, 'floor' | 'pattern'>, art?: (id: string) => OfficePixels | null | undefined): OfficeFloorLook {
+export function officeFloorLook(room: Pick<OfficeRoom, 'floor' | 'pattern'>, art?: ArtLookup): OfficeFloorLook {
   const pattern = officeFloorPatternOf(room), floor = room.floor;
   if (pattern.kind === 'art') {
-    const piece = pattern.art ? art?.(pattern.art) : null;
-    if (piece && piece.w > 0 && piece.h > 0 && piece.w % OFFICE_TEXEL === 0 && piece.h % OFFICE_TEXEL === 0) {
-      return { pixels: drawn(floor, piece), cellsX: piece.w / OFFICE_TEXEL, cellsZ: piece.h / OFFICE_TEXEL, anchorZ: 0 };
-    }
+    const piece = laidPiece(pattern, art);
+    if (piece) return { pixels: drawn(floor, piece), cellsX: piece.w / OFFICE_TEXEL, cellsZ: piece.h / OFFICE_TEXEL, anchorZ: 0 };
     const pixels = wood(floor, officeFloorSecond('wood', floor), UNITS.wood[1]);
     return { pixels, cellsX: pixels.w / OFFICE_TEXEL, cellsZ: pixels.h / OFFICE_TEXEL, anchorZ: 1 };
   }

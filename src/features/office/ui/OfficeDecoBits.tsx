@@ -40,6 +40,10 @@ export function officeRoveKeys(event: ReactKeyboardEvent<HTMLElement>, cols = 0)
  * 아무 색이나 고르는 칸. 색 고르기 창에서 끄는 동안(input)은 바로바로 보여 주고, 창을 닫았을 때(change) 한 번 저장한다.
  * React 의 onChange 는 끄는 동안에도 불리므로, 닫힘은 브라우저의 change 사건을 직접 듣는다.
  * 마우스로 연 창이 닫히면 포커스를 무대에 돌려준다(위의 규칙).
+ *
+ * change 를 믿고 끝내지 않는다(앱의 엔진에서 진짜 창으로 잰 것): 창을 연 채 무대를 누르면 그 누름이 먼저 닿고 change 는 10ms 쯤
+ * 뒤에 온다 — 그사이 고른 가구가 바뀌면 이 칸은 다른 가구의 색으로 채워져 있거나 사라졌다. 창에서 Esc 를 누르면 처음 색이 input 으로
+ * 한 번 더 올 뿐 change 는 없다. 두 경우 모두 OfficeDecoStore 가 스스로 끝낸다(끄던 것이 패널에서 사라질 때 · 처음 색이 다시 올 때).
  */
 export function ColorPick({ label, value, onLive, onDone }: { label: string; value: string; onLive: (hex: string) => void; onDone: (hex: string) => void }) {
   const ref = useRef<HTMLInputElement>(null);
