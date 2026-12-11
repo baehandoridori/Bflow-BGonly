@@ -468,7 +468,7 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} onSettle={focusStage} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
       {viewOpen && <OfficeViewPanel angle={viewAngle} onChange={changeViewAngle} onSettle={focusStage} onClose={() => setViewWanted(false)} />}
       {board?.kind === 'whiteboard' && board.number !== null && (

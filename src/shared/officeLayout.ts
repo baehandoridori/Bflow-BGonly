@@ -44,6 +44,30 @@ export type OfficeWallSide = 'N' | 'S' | 'W' | 'E';
 /** 칸 단위 네모(정수). */
 export interface OfficeRect { x: number; z: number; w: number; d: number }
 
+/**
+ * 바닥 무늬의 종류. wood(나무 널)가 기본이고, art 는 직접 그린 바닥 그림(그림 파일의 `art-f…` 한 장)을 이어 깐 것이다.
+ * 이름을 더할 때는 domain/officeFloorArt.ts 의 그리는 법도 같이 더한다(테스트가 둘이 짝인지 본다).
+ */
+export const OFFICE_FLOOR_PATTERN_KINDS = ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'art'] as const;
+export type OfficeFloorPatternKind = typeof OFFICE_FLOOR_PATTERN_KINDS[number];
+/** 무늬의 크기 단계: 1 작게 · 2 보통 · 3 크게. */
+export type OfficeFloorPatternSize = 1 | 2 | 3;
+
+/**
+ * 방 하나의 바닥 무늬. 바탕색은 방의 floor 그대로다. **없어도 되는 칸이다** — 없으면 예전 그대로의 나무 널이고,
+ * 기본값(나무 널 · 보통 · 둘째 색 없음)은 파일에 적지 않는다(domain/officeDeco.ts 의 officeDecoRoomPattern).
+ * 이 칸을 모르는 옛 버전(v1.154.0)은 읽을 때 이 칸만 버린다: 무늬가 나무 널로 돌아갈 뿐 방은 그대로다.
+ */
+export interface OfficeFloorPattern {
+  kind: OfficeFloorPatternKind;
+  /** 둘째 색(#rrggbb): 체크의 다른 칸, 타일의 줄눈, 널의 이음매, 카펫의 점. 없으면 바탕색에서 계산한다. */
+  second?: string;
+  /** 크기 단계. 없으면 2(보통). */
+  size?: OfficeFloorPatternSize;
+  /** kind 가 art 일 때만: 이어 깔 바닥 그림의 id(`art-f11-2`). 그 그림이 없으면 나무 널로 그린다. */
+  art?: string;
+}
+
 export interface OfficeRoom {
   id: string;
   name: string;
@@ -52,6 +76,8 @@ export interface OfficeRoom {
   /** 바닥색·벽색(#rrggbb). 나무판의 톤 차이, 벽 아래 띠, 걸레받이 색은 여기서 계산으로 만든다. */
   floor: string;
   wall: string;
+  /** 바닥 무늬. 없으면 나무 널(예전 그대로). */
+  pattern?: OfficeFloorPattern;
 }
 
 export const OFFICE_WALL_ITEM_KINDS = ['door', 'terrace', 'window', 'whiteboard', 'notice', 'calendar'] as const;
@@ -162,6 +188,31 @@ function parseRect(value: unknown): OfficeRect | null {
   return { x, z, w, d };
 }
 
+/** 바닥 그림(바닥에 깔기)의 id. shared/officeArt.ts 의 규칙과 같다(src/shared 끼리는 서로 가져오지 않는다 — 테스트가 둘을 견준다). */
+const FLOOR_ART_ID = /^art-f[12][12]-[1-9][0-9]{0,5}$/;
+
+/** 바닥 그림의 id 인지(무늬로 이어 깔 수 있는 그림). */
+export function isOfficeFloorArtId(value: unknown): value is string {
+  return typeof value === 'string' && FLOOR_ART_ID.test(value);
+}
+
+/**
+ * 모르는 값을 바닥 무늬로 읽는다. 아는 칸만 정해진 순서로 옮겨 담는다. **틀려도 방을 버리지 않는다**: 종류를 모르거나
+ * (그림 무늬인데) 그림 id 가 아니면 무늬 없이(undefined = 나무 널), 둘째 색·크기가 이상하면 그 값만 뺀다.
+ * 기본값과 같은 무늬(나무 널 · 둘째 색 없음 · 보통)도 undefined 다 — 파일에 적힌 모양이 하나뿐이게.
+ */
+export function parseOfficeFloorPattern(value: unknown): OfficeFloorPattern | undefined {
+  if (!isRecord(value)) return undefined;
+  const { kind, second, size, art } = value;
+  if (typeof kind !== 'string' || !(OFFICE_FLOOR_PATTERN_KINDS as readonly string[]).includes(kind)) return undefined;
+  if (kind === 'art' && !isOfficeFloorArtId(art)) return undefined;
+  const pattern: OfficeFloorPattern = { kind: kind as OfficeFloorPatternKind };
+  if (isOfficeHexColor(second)) pattern.second = second;
+  if (size === 1 || size === 3) pattern.size = size;
+  if (kind === 'art') pattern.art = art as string;
+  return pattern.kind === 'wood' && pattern.second === undefined && pattern.size === undefined ? undefined : pattern;
+}
+
 function parseRoom(value: unknown): OfficeRoom | null {
   if (!isRecord(value)) return null;
   const { id, name, rects, floor, wall } = value;
@@ -174,7 +225,9 @@ function parseRoom(value: unknown): OfficeRoom | null {
     if (!next) return null;
     parsed.push(next);
   }
-  return { id, name, rects: parsed, floor, wall };
+  // 무늬는 없어도 되는 칸이다: 없거나 틀리면 칸 자체를 두지 않는다(예전 파일을 읽은 값이 예전과 글자 하나 다르지 않게).
+  const pattern = parseOfficeFloorPattern(value.pattern);
+  return pattern ? { id, name, rects: parsed, floor, wall, pattern } : { id, name, rects: parsed, floor, wall };
 }
 
 function parseWallItem(value: unknown): OfficeWallItem | null {

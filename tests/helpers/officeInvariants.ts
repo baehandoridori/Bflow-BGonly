@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, officeSavedLayoutProblem, parseOfficeSavedLayout,
+  OFFICE_MAX_RECTS_PER_ROOM, OFFICE_MAX_ROOMS, isOfficeFloorArtId, officeSavedLayoutProblem, parseOfficeFloorPattern, parseOfficeSavedLayout,
 } from '../../src/shared/officeLayout.ts';
 import { sanitizeOfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
@@ -20,6 +20,7 @@ import type { OfficeWallPlan } from '../../src/features/office/domain/officeWall
  *  (c) wall pieces never overlap, and stand only where two different rooms (or a room and bare ground) meet
  *  (d) written to a file and read back, the layout is the same
  *  (e) every room has floor and no cell belongs to two rooms; everything on a wall is on a wall that takes it
+ *  (f) a floor's pattern is kept the way the file keeps it, and with every pattern taken off the cells and the walls are the same
  */
 
 const T = OFFICE_WALL_THICKNESS;
@@ -173,6 +174,22 @@ export function checkOffice(deco: OfficeDeco): OfficeChecked {
   const regrid = buildOfficeGrid(again.layout);
   assert.deepEqual([regrid.x0, regrid.z0, regrid.w, regrid.d, [...regrid.cells], regrid.walls, [...regrid.openEdges].sort()],
     [grid.x0, grid.z0, grid.w, grid.d, [...grid.cells], grid.walls, [...grid.openEdges].sort()]);
+
+  // (f) a floor's pattern is a picture and nothing more
+  rooms.forEach((room) => {
+    if (!('pattern' in room)) return;
+    // written the one way the file keeps it: a known kind, the usual size and the plain planks never spelled out
+    assert.deepEqual(parseOfficeFloorPattern(room.pattern), room.pattern, `${room.id}: a pattern the file would change or drop`);
+    assert.notDeepEqual(room.pattern, { kind: 'wood' }, `${room.id}: plain planks are written as no pattern at all`);
+    if (room.pattern!.kind === 'art') assert.ok(isOfficeFloorArtId(room.pattern!.art), `${room.id}: tiled with something that is not a floor picture`);
+  });
+  // taken off every room, the office is walked and walled exactly the same
+  const bare = buildOfficeGrid({ rooms: rooms.map(({ pattern: _pattern, ...room }) => room), wallItems: layout.wallItems });
+  assert.deepEqual([bare.x0, bare.z0, bare.w, bare.d, [...bare.cells], [...bare.walkable], bare.walls, [...bare.openEdges].sort()],
+    [grid.x0, grid.z0, grid.w, grid.d, [...grid.cells], [...grid.walkable], grid.walls, [...grid.openEdges].sort()], 'a pattern changed what is walked on');
+  const barePlan = officeWallPlan(bare, layout.wallItems);
+  const flat = (it: OfficeWallPlan) => [it.pieces.map((piece) => [piece.alongX, piece.across, piece.thick, piece.a, piece.b, piece.doors]), it.posts];
+  assert.deepEqual(flat(barePlan), flat(plan), 'a pattern changed the walls');
   return { grid, plan, edges };
 }
 

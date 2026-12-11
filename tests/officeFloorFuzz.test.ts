@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeSavedLayout } from '../src/shared/officeLayout.ts';
 import type { OfficeWallItem, OfficeWallItemKind } from '../src/shared/officeLayout.ts';
+import { OFFICE_HISTORY_LIMIT } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
-import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OFFICE_FLOOR_PATTERN_ORDER } from '../src/features/office/domain/officeFloorArt.ts';
+import { OFFICE_FURNITURE, officePropRect, officePropTint } from '../src/features/office/domain/officeFurniture.ts';
 import { OFFICE_FART_AMOUNT, OfficeGas, officeFart } from '../src/features/office/domain/officeGas.ts';
 import { buildOfficeGrid, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
 import type { OfficeGrid, OfficeWallRun } from '../src/features/office/domain/officeGrid.ts';
@@ -48,7 +51,9 @@ function aimAt(spot: Pick<OfficeWallRun, 'side' | 'line'>, along: number): { x: 
     : spot.side === 'W' ? { x: spot.line + 0.3, z: along } : { x: spot.line - 0.3, z: along };
 }
 
-function run(seed: number, steps: number): { rooms: number; merges: number; doors: number; joins: number; walled: number; lifted: number } {
+interface Tally { rooms: number; merges: number; doors: number; joins: number; walled: number; lifted: number; patterns: number; tiles: number; tunes: number; tints: number }
+
+function run(seed: number, steps: number): Tally {
   const rnd = dice(seed), int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
   const pick = <T>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const start = STARTS[seed % STARTS.length], writes: OfficeDeco[] = [], log: string[] = [];
@@ -56,7 +61,7 @@ function run(seed: number, steps: number): { rooms: number; merges: number; door
   store.setOn(true);
   const bounds = buildOfficeGrid(start.deco.layout);
   const X0 = bounds.x0 - 3, X1 = bounds.x0 + bounds.w + 3, Z0 = bounds.z0 - 3, Z1 = bounds.z0 + bounds.d + 3;
-  const tally = { rooms: 1, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0 };
+  const tally: Tally = { rooms: 1, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0 }, looks = tally;
   const said = () => store.getState().edit.message;
   const layout = () => store.getState().deco.layout;
   /** a cell to start from: mostly on or right beside floor that is there, so that things touch */
@@ -76,6 +81,93 @@ function run(seed: number, steps: number): { rooms: number; merges: number; door
     store.pointerDown({ x: ax + 0.5, z: az + 0.5 });
     store.pointerMove({ x: bx + 0.5, z: bz + 0.5 });
     store.pointerUp();
+  };
+
+  const same = (a: unknown, b: unknown) => { try { assert.deepEqual(a, b); return true; } catch { return false; } };
+  const lookRnd = dice(seed * 7919 + 13), lookInt = (lo: number, hi: number) => lo + Math.floor(lookRnd() * (hi - lo + 1));
+  const lookPick = <T>(list: readonly T[]): T => list[Math.floor(lookRnd() * list.length)];
+  const hex = () => `#${Math.floor(lookRnd() * 0x1000000).toString(16).padStart(6, '0')}`;
+  const shape = () => { const grid = store.getGrid(); return JSON.stringify([grid.x0, grid.z0, grid.w, grid.d, [...grid.cells], [...grid.walkable], grid.walls, [...grid.openEdges].sort()]); };
+  /** One change of looks, done the way the panel does it. It may change pictures and colours, and nothing else. */
+  const look = () => {
+    const before = store.getState().deco, walked = shape(), count = before.layout.rooms.length, room = lookInt(0, count - 1), roll = lookRnd();
+    const saved = writes.length;
+    if (roll < 0.30) {
+      const kind = lookPick(OFFICE_FLOOR_PATTERN_ORDER);
+      log.push(`pattern ${kind} on room ${room}`);
+      store.setRoomPattern(room, { kind });
+      if (store.getState().deco !== before) { looks.patterns += 1; assert.equal(store.getState().deco.layout.rooms[room].pattern?.kind ?? 'wood', kind); }
+    } else if (roll < 0.42) {
+      // a tile I drew (sometimes an id that is no floor picture: refused), now and then on a room that is not there
+      const art = lookPick(['art-f11-1', 'art-f22-2', 'art-f12-3', 'art-f21-4', 'art-s11-1', 'desk', '']), at = lookRnd() < 0.9 ? room : count + lookInt(0, 2);
+      log.push(`tile ${art || '(none)'} on room ${at}`);
+      store.setRoomPattern(at, art ? { kind: 'art', art } : { kind: 'art' });
+      if (store.getState().deco !== before) { looks.tiles += 1; assert.match(art, /^art-f/); }
+    } else if (roll < 0.58) {
+      // the second colour, dragged in the colour window: shown as it goes, saved when the window closes
+      const drags = lookInt(0, 4);
+      log.push(`second colour on room ${room}, ${drags} values`);
+      let last = '';
+      for (let i = 0; i < drags; i++) { last = hex(); store.setRoomPattern(room, { second: last }, true); assert.equal(writes.length, saved, 'not saved while dragging'); }
+      const end = lookRnd() < 0.2 ? null : lookRnd() < 0.7 && last ? last : hex();
+      store.setRoomPattern(room, { second: end });
+      if (store.getState().deco !== before) looks.tunes += 1;
+    } else if (roll < 0.68) {
+      const size = lookPick([1, 2, 3] as const);
+      log.push(`size ${size} on room ${room}`);
+      store.setRoomPattern(room, { size });
+      if (store.getState().deco !== before) looks.tunes += 1;
+    } else if (roll < 0.80) {
+      const part = lookRnd() < 0.7 ? 'floor' as const : 'wall' as const, drags = lookInt(0, 3);
+      log.push(`${part} colour on room ${room}, ${drags} values`);
+      let last = hex();
+      for (let i = 0; i < drags; i++) { last = hex(); store.setRoomColor(room, part, last, true); }
+      store.setRoomColor(room, part, last);
+      // the pattern rides through a change of colour
+      assert.deepEqual(store.getState().deco.layout.rooms[room].pattern, before.layout.rooms[room].pattern);
+    } else {
+      // a piece of furniture, picked and coloured — by a swatch, or by hand through the colour window
+      const props = before.layout.props.filter((prop) => officePropRect(prop) && prop.kind !== 'rug'), prop = props.length ? lookPick(props) : null;
+      log.push(`colour ${prop ? `${prop.kind} ${prop.id}` : 'nothing'}`);
+      if (prop) {
+        const rect = officePropRect(prop)!;
+        store.setTool('prop');
+        store.pointerDown({ x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 }); store.pointerUp();
+        if (store.getState().edit.selectedId === prop.id) {
+          const byHand = lookRnd() < 0.6, drags = byHand ? lookInt(0, 4) : 0;
+          let last = byHand ? hex() : lookPick(OFFICE_FURNITURE[prop.kind].colors);
+          for (let i = 0; i < drags; i++) { last = hex(); store.pickTint(last, { live: true }); assert.equal(writes.length, saved, 'not saved while dragging'); }
+          store.pickTint(last, { custom: byHand });
+          const painted = store.getState().deco.layout.props.find((item) => item.id === prop.id)!;
+          assert.equal(officePropTint(painted), last);
+          assert.deepEqual({ ...painted, tint: undefined }, { ...prop, tint: undefined }, 'only its colour changed');
+          if (store.getState().deco !== before) looks.tints += 1;
+          if (byHand) assert.equal(store.getState().recentTints[0], last);
+        }
+      }
+    }
+    // a look is only a look: the same floor (the very same rectangles), the same walls and what hangs on them, the same cells to walk on
+    const after = store.getState().deco;
+    assert.equal(after.layout.rooms.length, count);
+    after.layout.rooms.forEach((item, index) => {
+      assert.equal(item.rects, before.layout.rooms[index].rects, `room ${index}: its floor is not the same after a change of looks`);
+      assert.deepEqual([item.id, item.name], [before.layout.rooms[index].id, before.layout.rooms[index].name]);
+    });
+    assert.equal(after.layout.wallItems, before.layout.wallItems);
+    assert.equal(after.layout.spawn, before.layout.spawn);
+    assert.equal(after.mySeat, before.mySeat);
+    assert.equal(shape(), walked, 'a change of looks changed what is walked on');
+    assert.ok(store.getState().recentTints.length <= OFFICE_RECENT_TINTS);
+    if (after !== before) {
+      assert.equal(writes[writes.length - 1], after, 'every change of looks is saved once it is done');
+      // however many values the colour window went through, undo is back at the layout from before in one step — two when the
+      // window closed on another value than the last one it showed (that one is a step of its own) — and redo comes back
+      let undos = 0;
+      while (undos < 2 && !same(store.getState().deco, before)) { store.undo(); undos += 1; }
+      assert.deepEqual(store.getState().deco, before, 'undo takes a change of looks back');
+      for (let i = 0; i < undos; i++) store.redo();
+      assert.deepEqual(store.getState().deco, after);
+    } else assert.equal(writes.length, saved, 'nothing changed, nothing saved');
   };
 
   const step = (n: number) => {
@@ -131,6 +223,10 @@ function run(seed: number, steps: number): { rooms: number; merges: number; door
       log.push('redo'); store.redo();
     }
 
+    // between the floor edits, the looks: a pattern, its second colour and size, a floor colour, a piece's colour, a tile I drew.
+    // Its own dice, so the floor edits above are the very ones they were before there were patterns.
+    if (lookRnd() < 0.55) look();
+
     const now = store.getState().deco, checked = checkOffice(now);
     tally.rooms = Math.max(tally.rooms, now.layout.rooms.length);
     // the panel's own picture of the office is the one just checked, and what is on disk is what is on screen
@@ -162,8 +258,9 @@ function run(seed: number, steps: number): { rooms: number; merges: number; door
     checkOffice(store.getState().deco);
     for (let n = 0; n < steps; n++) step(n);
     // all the way back: the office it started from, and it still checks out
-    for (let n = 0; n < steps + 5; n++) store.undo();
-    if (steps <= 80) assert.equal(store.getState().deco, start.deco, 'undone to the start');
+    // (a floor edit is one step in the history and a change of looks at most two: a short run fits in it whole)
+    for (let n = 0; n < OFFICE_HISTORY_LIMIT + 5; n++) store.undo();
+    if (steps * 3 <= OFFICE_HISTORY_LIMIT) assert.equal(store.getState().deco, start.deco, 'undone to the start');
     checkOffice(store.getState().deco);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -172,12 +269,14 @@ function run(seed: number, steps: number): { rooms: number; merges: number; door
   return tally;
 }
 
-test(`random floor edits (${SEEDS.length} seeds × ${STEPS} steps): after every one, what blocks is drawn, what is drawn blocks, and the file round-trips`, () => {
-  const total = { rooms: 0, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0 };
+test(`random floor edits and changes of looks (${SEEDS.length} seeds × ${STEPS} steps): after every one, what blocks is drawn, what is drawn blocks, a look changes nothing that is walked on, and the file round-trips`, (t) => {
+  const total: Tally = { rooms: 0, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0 };
+  t.after(() => t.diagnostic(`what the dice did: ${JSON.stringify(total)}`));
   for (const seed of SEEDS) {
     const tally = run(seed, STEPS);
     total.rooms = Math.max(total.rooms, tally.rooms);
     total.merges += tally.merges; total.doors += tally.doors; total.joins += tally.joins; total.walled += tally.walled; total.lifted += tally.lifted;
+    total.patterns += tally.patterns; total.tiles += tally.tiles; total.tunes += tally.tunes; total.tints += tally.tints;
   }
   // the dice really did all of it (a run that only ever refused would prove nothing)
   if (!process.env.OFFICE_FUZZ_SEED) {

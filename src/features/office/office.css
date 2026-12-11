@@ -127,6 +127,33 @@
 .office-art-name { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
 .office-art-card .office-deco-note { margin:0; }
+/* 가구 색: 견본 한 줄(좁으면 접힌다), 그 아래에 아무 색이나 고르는 칸과 최근에 쓴 색. */
+.office-deco-tint { display:flex; flex-direction:column; gap:6px; }
+.office-deco-swatches { gap:4px; }
+.office-deco-dim { color:rgb(var(--color-text-secondary)); font-size:11px; }
+/* 바닥 무늬: 평소에는 한 줄(지금 무늬의 견본과 이름), 펼치면 견본 여덟 개와 다듬기. 견본의 그림만 그 무늬 그대로다(캔버스). */
+.office-floor { margin-top:6px; }
+.office-floor-head { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:center; gap:6px; }
+.office-floor-head > span { color:rgb(var(--color-text-secondary)); }
+.office-floor-toggle { display:flex; align-items:center; gap:8px; min-width:0; padding:3px 8px 3px 3px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-floor-toggle canvas, .office-floor-sw canvas, .office-floor-tile canvas, .office-floor-tiled canvas { display:block; flex:none; border-radius:4px; image-rendering:pixelated; }
+.office-floor-toggle b { flex:1 1 auto; min-width:0; font-weight:600; }
+.office-floor-toggle span { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-floor-toggle[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
+.office-floor-body { display:flex; flex-direction:column; gap:8px; margin-top:6px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-floor-grid { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; }
+.office-floor-sw { display:flex; flex-direction:column; align-items:center; gap:3px; min-width:0; padding:3px 0 4px; border:1px solid transparent; border-radius:6px;
+  background:none; color:rgb(var(--color-text-secondary)); font-size:11px; line-height:1.3; cursor:pointer; }
+.office-floor-sw[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); color:rgb(var(--color-text-primary)); }
+.office-floor-tune, .office-floor-tiles { display:grid; grid-template-columns:60px minmax(0, 1fr); align-items:center; gap:6px; }
+.office-floor-tune > span, .office-floor-tiles > span { color:rgb(var(--color-text-secondary)); }
+.office-floor-tiles > .office-deco-row:last-child { grid-column:1 / -1; }
+.office-floor-tile { display:grid; place-items:center; width:40px; height:40px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-card)); cursor:pointer; }
+.office-floor-tile[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+/* 타일을 그리는 동안의 '이어 붙인 모습' */
+.office-floor-tiled { display:flex; align-items:flex-end; gap:8px; }
+.office-floor-tiled span { color:rgb(var(--color-text-secondary)); font-size:11px; }
 
 /* ── 보드와 내 자리 ── 사무실 위에 뜨는 패널. 색은 토큰만(일정의 색 띠, 공지 게시판의 판과 종이만 그 색 그대로다 — 인라인). */
 /* 바로 열기 단추(숫자키 1~4). 오른쪽 아래 — 가운데 아래는 앱의 알림 자리, 왼쪽 아래는 안내 글이다. */
@@ -312,6 +339,8 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 .office-view-presets { display:flex; flex-direction:column; gap:4px; }
 .office-view-preset { flex-direction:row; align-items:baseline; justify-content:space-between; gap:8px; width:100%; }
 .office-view-preset span { flex:none; font-variant-numeric:tabular-nums; }
+/* 고른 시점의 값: 고른 줄은 바탕이 강조색으로 물들어, 옅은 글자색 그대로는 어두운 화면에서 대비가 4.3 : 1 로 모자란다. */
+.office-view-preset[aria-pressed="true"] span { color:rgb(var(--color-text-primary)); }
 .office-view-dial + .office-view-dial { margin-top:14px; }
 .office-view-dial-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
 .office-view-dial-head output { color:rgb(var(--color-text-secondary)); font-variant-numeric:tabular-nums; }

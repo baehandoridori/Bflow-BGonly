@@ -15,7 +15,7 @@ import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'thre
 import { officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
-import { officeFurniture, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
+import { officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
 import { officeCabinetPixels, officePlantPixels, officeRugPixels, officeScreenPixels, officeShelfPixels } from '../domain/officeFurnitureArt.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeShade } from '../domain/officePixels.ts';
@@ -36,34 +36,68 @@ export interface OfficeFurnitureKitParts {
   spriteGeometry: BufferGeometry;
   shadowGeometry: BufferGeometry;
   shadowMaterial: Material;
-  /** 세워 둔 그림의 가려짐 계산에 쓰는 값(장면의 stretch). */
-  stretch: { value: number };
 }
 
 /** 가구를 짓는 도구. 재질과 모양을 이름으로 기억해 두고 돌려 쓴다. */
 export class OfficeFurnitureKit {
   private readonly parts: OfficeFurnitureKitParts;
-  private readonly paints = new Map<string, MeshBasicMaterial>();
+  /** 색 · 그림마다의 재질(그림이면 그 텍스처도). 이름은 색('#rrggbb') 또는 `map:그림 이름`. */
+  private readonly paints = new Map<string, { material: MeshBasicMaterial; texture: DataTexture | null }>();
   private readonly boxes = new Map<string, BoxGeometry>();
   private readonly planes = new Map<string, PlaneGeometry>();
-  private readonly sprites = new Map<string, ShaderMaterial>();
+  private readonly sprites = new Map<string, { material: ShaderMaterial; texture: DataTexture }>();
   /** 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판). */
   private readonly arts = new Map<string, { shape: OfficeArtShape; texture: DataTexture; material: Material }>();
+  /** 지금 짓는 묶음(가구 전체 또는 미리 보기)이 쓴 재질의 이름을 모으는 곳. */
+  private used: Set<string> | null = null;
 
   constructor(parts: OfficeFurnitureKitParts) {
     this.parts = parts;
   }
 
+  /**
+   * 이제부터 짓는 것이 쓰는 재질의 이름을 into 에 모은다(null 이면 그만 모은다). 장면이 가구 전체와 미리 보기를 따로 모아 두고,
+   * 둘 다 쓰지 않는 색은 sweep 으로 치운다 — 색 고르기 창에서 끄는 동안 지나간 색들이 쌓이지 않게.
+   */
+  collect(into: Set<string> | null): void {
+    this.used = into;
+  }
+
+  /** keep 이 아니라고 한 색 · 그림의 재질과 텍스처를 치운다. 치운 개수를 돌려준다. 모양(상자 · 판)은 가짓수가 적어 그대로 둔다. */
+  sweep(keep: (key: string) => boolean): number {
+    let dropped = 0;
+    for (const [key, held] of this.paints) {
+      if (keep(key)) continue;
+      this.paints.delete(key);
+      this.parts.release(held.material);
+      if (held.texture) this.parts.release(held.texture);
+      dropped++;
+    }
+    for (const [key, held] of this.sprites) {
+      if (keep(`sprite:${key}`)) continue;
+      this.sprites.delete(key);
+      this.parts.release(held.material);
+      this.parts.release(held.texture);
+      dropped++;
+    }
+    return dropped;
+  }
+
+  /** 쥐고 있는 색 · 그림 재질의 수(점검용). */
+  paintCount(): number {
+    return this.paints.size + this.sprites.size;
+  }
+
   private material(face: OfficeFace): MeshBasicMaterial {
     const key = typeof face === 'string' ? face : `map:${face.key}`;
-    let material = this.paints.get(key);
-    if (!material) {
-      material = this.parts.own(typeof face === 'string'
-        ? new MeshBasicMaterial({ color: officeColor(face) })
-        : new MeshBasicMaterial({ map: this.parts.own(officePixelTexture(face.paint())) }));
-      this.paints.set(key, material);
+    this.used?.add(key);
+    let held = this.paints.get(key);
+    if (!held) {
+      const texture = typeof face === 'string' ? null : this.parts.own(officePixelTexture(face.paint()));
+      held = { material: this.parts.own(new MeshBasicMaterial(texture ? { map: texture } : { color: officeColor(face as string) })), texture };
+      this.paints.set(key, held);
     }
-    return material;
+    return held.material;
   }
 
   /**
@@ -77,7 +111,7 @@ export class OfficeFurnitureKit {
     if (held) return writeOfficePixelTexture(held.texture, pixels);
     const texture = this.parts.own(officePixelTexture(pixels));
     const material = this.parts.own(shape.kind === 'stand'
-      ? officeSpriteMaterial(texture, shape.tw, shape.th, this.parts.stretch)
+      ? officeSpriteMaterial(texture, shape.tw, shape.th)
       : new MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
     this.arts.set(id, { shape, texture, material });
     return true;
@@ -146,16 +180,18 @@ export class OfficeFurnitureKit {
 
   /** 세워 둔 도트 그림(가로 w칸 × 세로 h칸)과 그 발밑의 그림자. 사람과 같은 방식으로 가려진다. */
   upright(parent: Group, key: string, paint: () => OfficePixels, w: number, h: number, shadow: number): void {
-    let material = this.sprites.get(key);
-    if (!material) {
-      material = this.parts.own(officeSpriteMaterial(this.parts.own(officePixelTexture(paint())), w, h, this.parts.stretch));
-      this.sprites.set(key, material);
+    this.used?.add(`sprite:${key}`);
+    let held = this.sprites.get(key);
+    if (!held) {
+      const texture = this.parts.own(officePixelTexture(paint()));
+      held = { material: this.parts.own(officeSpriteMaterial(texture, w, h)), texture };
+      this.sprites.set(key, held);
     }
     const blob = new Mesh(this.parts.shadowGeometry, this.parts.shadowMaterial);
     blob.rotation.x = -Math.PI / 2;
     blob.scale.set(shadow, shadow * 0.75, 1);
     blob.position.set(0, 0.02, 0);
-    const mesh = new Mesh(this.parts.spriteGeometry, material);
+    const mesh = new Mesh(this.parts.spriteGeometry, held.material);
     mesh.frustumCulled = false;
     parent.add(blob, mesh);
   }
@@ -187,7 +223,7 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
     kit.box(g, 0.5, 0.5, 0.08, 0, 0.48, 0.24, c, f, s);
   },
   sofa(kit, g, c) {
-    const f = officeShade(c, -0.22), s = officeShade(c, -0.36), hi = officeShade(c, 0.12);
+    const f = officeShade(c, -0.22), s = officeShade(c, -0.36), hi = officeFurnitureRaise(c, 0.12);
     kit.box(g, 2.9, 0.42, 0.9, 0, 0, 0, c, f, s);
     kit.box(g, 2.9, 0.5, 0.22, 0, 0.42, -0.36, hi, f, s);
     kit.box(g, 0.22, 0.2, 0.9, -1.34, 0.42, 0, hi, f, s);
@@ -210,7 +246,7 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
     kit.box(g, 0.1, 0.1, 0.04, -0.4, 1.16, 0.14, '#e0675a', '#e0675a', '#e0675a');
   },
   partition(kit, g, c) {
-    kit.box(g, 1.96, 1.25, 0.14, 0, 0, 0, officeShade(c, 0.15), c, officeShade(c, -0.2));
+    kit.box(g, 1.96, 1.25, 0.14, 0, 0, 0, officeFurnitureRaise(c, 0.15), c, officeShade(c, -0.2));
     kit.box(g, 1.9, 0.1, 0.22, 0, 0, 0, DARK[1], DARK[1], DARK[2]);
   },
   plant(kit, g, c) {
@@ -233,7 +269,8 @@ export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 
   const group = new Group();
   group.position.set(prop.x + size.w / 2, 0, prop.z + size.d / 2);
   if (!template.upright) group.rotation.y = prop.rot * Math.PI / 2;
-  if (build) build(kit, group, officePropTint(prop), lift); else kit.art(group, prop.kind, lift);
+  // 아주 어두운 색은 면이 갈리게 조금 올려 그린다(officeFurnitureInk). 저장된 색은 그대로다.
+  if (build) build(kit, group, officeFurnitureInk(officePropTint(prop)), lift); else kit.art(group, prop.kind, lift);
   parent.add(group);
   return group;
 }

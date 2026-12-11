@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_TEXEL } from '../src/shared/officeLayout.ts';
 import type { OfficeProp } from '../src/shared/officeLayout.ts';
 import {
-  OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, OFFICE_SEAT_FACES, officeFurniture, officeFurnitureSolids, officePropRect, officePropSize,
-  officePropSolid, officePropTint, officeSeats,
+  OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, OFFICE_SEAT_FACES, OFFICE_TINT_CEIL, OFFICE_TINT_FLOOR, officeFurniture, officeFurnitureInk, officeFurnitureRaise,
+  officeFurnitureSolids, officePropRect, officePropSize, officePropSolid, officePropTint, officeSeats,
 } from '../src/features/office/domain/officeFurniture.ts';
+import { officeShade } from '../src/features/office/domain/officePixels.ts';
 import { officeCabinetPixels, officeGridPixels, officePlantPixels, officeRugPixels, officeScreenPixels, officeShelfPixels } from '../src/features/office/domain/officeFurnitureArt.ts';
 import { buildOfficeGrid, officeCellWalkable, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { findOfficePath } from '../src/features/office/domain/officePath.ts';
@@ -41,6 +42,76 @@ test('nine furniture templates, each with a name, a footprint, colours and a way
   for (const unknown of ['bed', 'toString', 'constructor', '__proto__', '', 3, null, undefined]) assert.equal(officeFurniture(unknown), null, String(unknown));
   assert.equal(officePropTint({ kind: 'desk' }), '#d8b98f');
   assert.equal(officePropTint({ kind: 'desk', tint: '#55597a' }), '#55597a');
+});
+
+test('the colours to pick from: ten or so for cloth, six or more wood tones — and the first of each kind is the colour it always had', () => {
+  // a piece saved with no colour of its own is drawn in the first one: these nine must never move
+  assert.deepEqual(OFFICE_FURNITURE_KINDS.map((kind) => OFFICE_FURNITURE[kind].colors[0]),
+    ['#d8b98f', '#55597a', '#7a70d8', '#d8b98f', '#7d6858', '#d8b98f', '#bdb5a7', '#b9684a', '#4b4a6a']);
+  // every colour that could be picked before is still there to pick (a saved piece still finds its swatch pressed)
+  const before: Record<string, string[]> = {
+    desk: ['#d8b98f', '#e9e4d8', '#8a6f5a', '#55597a'], chair: ['#55597a', '#7a70d8', '#b9684a', '#2f8f86'], sofa: ['#7a70d8', '#b9684a', '#4f8a5b', '#55597a'],
+    table: ['#d8b98f', '#e9e4d8', '#8a6f5a', '#55597a'], shelf: ['#7d6858', '#d8b98f', '#55597a'], cabinet: ['#d8b98f', '#e9e4d8', '#8a6f5a'],
+    partition: ['#bdb5a7', '#7a70d8', '#4b4a6a', '#2f8f86'], plant: ['#b9684a', '#e9e4d8', '#55597a'], rug: ['#4b4a6a', '#7b5a4a', '#3c6f49', '#55597a'],
+  };
+  for (const kind of OFFICE_FURNITURE_KINDS) for (const colour of before[kind]) assert.ok(OFFICE_FURNITURE[kind].colors.includes(colour), `${kind} lost ${colour}`);
+  for (const kind of ['chair', 'sofa', 'partition', 'rug']) assert.equal(OFFICE_FURNITURE[kind].colors.length, 10, `${kind}: cloth comes in ten`);
+  for (const kind of ['desk', 'table', 'shelf', 'cabinet']) assert.equal(OFFICE_FURNITURE[kind].colors.length, 8, `${kind}: wood tones and two painted ones`);
+  assert.ok(OFFICE_FURNITURE.plant.colors.length >= 6);
+  for (const kind of OFFICE_FURNITURE_KINDS) {
+    const colours = OFFICE_FURNITURE[kind].colors;
+    assert.equal(new Set(colours).size, colours.length, `${kind}: a colour twice`);
+    for (const colour of colours) {
+      // muted, like the rest of the pixel art: nothing fluorescent (no channel at full blast next to one near nothing)…
+      const [r, g, b] = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      assert.ok(max === 0 || (max - min) / max <= 0.72, `${kind} ${colour}: too loud`);
+      assert.ok(!(max > 235 && max - min > 90), `${kind} ${colour}: too bright and too coloured at once`);
+      // …and none so dark or so light that the faces of a piece run together (these are drawn exactly as picked)
+      assert.ok(luma >= OFFICE_TINT_FLOOR && luma <= OFFICE_TINT_CEIL, `${kind} ${colour}: ${luma.toFixed(2)}`);
+      assert.equal(officeFurnitureInk(colour), colour, `${kind} ${colour} is drawn as it is`);
+      assert.equal(officeFurnitureRaise(colour, 0.12), officeShade(colour, 0.12));
+    }
+  }
+});
+
+test('a colour picked by hand may be anything: near black it is lifted a little to draw with, near white the raised faces go darker instead of lighter', () => {
+  // the faces of a piece are shades of the colour: darker ones multiply it, lighter ones add white. Black has nothing to
+  // multiply and white has nothing to add, so both ends would come out as one flat blob.
+  assert.equal(officeFurnitureInk('#000000'), '#292929', 'black is drawn a little way up — still black to the eye, but with room below it');
+  assert.equal(officeFurnitureInk('#ffffff'), '#ffffff');
+  assert.equal(officeFurnitureInk('#3a3d52'), '#3a3d52', 'the darkest swatch is left alone');
+  let last = -1;
+  for (let v = 0; v <= 80; v++) {
+    const hex = `#${v.toString(16).padStart(2, '0').repeat(3)}`, drawn = parseInt(officeFurnitureInk(hex).slice(1, 3), 16);
+    assert.ok(drawn >= v, `${hex} is never drawn darker than picked`);
+    assert.ok(drawn >= last, `${hex}: a darker pick is never drawn lighter than a lighter one (${drawn} after ${last})`);
+    last = drawn;
+    // three faces told apart: the top, the front and the side of a desk
+    const tones = [0, -0.17, -0.29, -0.4].map((k) => parseInt(officeShade(officeFurnitureInk(hex), k).slice(1, 3), 16));
+    for (let i = 1; i < tones.length; i++) assert.ok(tones[i - 1] - tones[i] >= 3, `${hex}: faces ${tones.join(', ')}`);
+  }
+  for (const odd of ['red', '', '#fff']) assert.equal(officeFurnitureInk(odd), '#292929', 'what is no colour is drawn as black would be, not thrown');
+  // a dark colour keeps its hue: navy is lifted, not greyed out
+  const navy = officeFurnitureInk('#000040');
+  assert.ok(parseInt(navy.slice(5, 7), 16) - parseInt(navy.slice(1, 3), 16) > 40, navy);
+  // raised faces (the top of a sofa's back, the top of a partition)
+  assert.equal(officeFurnitureRaise('#7a70d8', 0.12), officeShade('#7a70d8', 0.12), 'as it always was');
+  assert.equal(officeFurnitureRaise('#e9e4d8', 0.15), officeShade('#e9e4d8', 0.15), 'the lightest swatch too');
+  assert.equal(officeFurnitureRaise('#ffffff', 0.12), officeShade('#ffffff', -0.06));
+  for (const light of ['#ffffff', '#fdfdfd', '#f4f4ee', '#ffff00']) {
+    assert.notEqual(officeFurnitureRaise(light, 0.12), light, `${light}: the raised face is told from the one beside it`);
+  }
+  // the pictures painted for a piece keep their lines at both ends too (the cabinet's doors, the shelf's frame, the rug's border)
+  const tones = (px: { data: Uint8ClampedArray | Uint8Array }) => { const seen = new Set<number>(); for (let i = 0; i < px.data.length; i += 4) seen.add((px.data[i] << 16) | (px.data[i + 1] << 8) | px.data[i + 2]); return seen.size; };
+  const usual = { cabinet: tones(officeCabinetPixels('#d8b98f')), rug: tones(officeRugPixels('#4b4a6a')), shelf: tones(officeShelfPixels('#7d6858')) };
+  assert.ok(usual.cabinet >= 3 && usual.rug >= 3 && usual.shelf >= 3, JSON.stringify(usual));
+  for (const tint of ['#000000', '#101010', '#ffffff', '#ff0000', '#00ff00', '#0000ff']) {
+    const ink = officeFurnitureInk(tint);
+    assert.equal(tones(officeCabinetPixels(ink)), usual.cabinet, `cabinet in ${tint}`);
+    assert.equal(tones(officeRugPixels(ink)), usual.rug, `rug in ${tint}`);
+    assert.equal(tones(officeShelfPixels(ink)), usual.shelf, `shelf in ${tint}`);
+  }
 });
 
 test('turning a piece turns the cells it takes: 2x1 becomes 1x2 on odd turns', () => {
