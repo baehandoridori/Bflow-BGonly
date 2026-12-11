@@ -562,7 +562,12 @@ test('Esc in the colour window gives a group of mixed colours its own colours ba
   assert.deepEqual([props(odd.store).map((prop) => prop.tint), odd.saved.length], [['#200000', '#200000', '#200000', undefined], 1]);
   // the panel hands the box's colour over with every move of the drag
   const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /value=\{many\.tint \?\? many\.colors\[0\]\} onLive=\{\(hex\) => store\.pickTint\(hex, \{ live: true, from: many\.tint \?\? many\.colors\[0\] \}\)\}/);
+  // (the box shows the first swatch when the colours differ, and then no swatch is marked as the one in use)
+  assert.match(panel, /value=\{many\.tint \?\? many\.colors\[0\]\} mark=\{many\.tint\}/);
+  assert.match(panel, /onLive=\{\(hex\) => store\.pickTint\(hex, \{ live: true, from: many\.tint \?\? many\.colors\[0\] \}\)\}/);
+  const kit = readFileSync(new URL('../src/features/office/ui/OfficeDecoKit.tsx', import.meta.url), 'utf8');
+  assert.match(kit, /<Swatches label=\{label\} colors=\{swatches\} value=\{mark\} onPick=\{onPick\} wrap \/>/);
+  assert.match(kit, /<ColorPick label=\{`\$\{label\} 직접 고르기`\} value=\{value\} onLive=\{onLive\} onDone=\{onDone\} \/>/);
 });
 
 test('the furniture of piece 3-3 goes along: a desk keeps its screens and a stool stays my seat through a move, a turn and a copy', () => {
@@ -607,6 +612,35 @@ test('the furniture of piece 3-3 goes along: a desk keeps its screens and a stoo
   assert.deepEqual([props(store), store.getState().deco.mySeat], [[], null]);
   store.undo();
   assert.equal(store.getState().deco.mySeat, 't');
+});
+
+test('a seat keeps its name tag through a move, a turn and a colour; a copy of the seat starts without one', () => {
+  // Piece 3-4 lets a seat carry a name tag (and, later, its owner). They are that seat's: moved, turned and recoloured they stay.
+  // A copy is another seat — it gets neither, as "one more" of a single chair gets neither. Two seats with one owner must not come of a copy.
+  const start: OfficeDeco = {
+    layout: { ...empty, props: [P('a', 'desk', 6, 5), { ...P('b', 'chair', 6.5, 6), seat: { name: '민지', owner: 'user-7' } }, { ...P('c', 'stool', 9, 5), seat: { name: '손님' } }] },
+    mySeat: 'b',
+  };
+  const { store, saved } = open(start);
+  const tags = () => props(store).map((prop) => prop.seat);
+  store.pickAll(null);
+  assert.equal(store.nudge(1, 0), true);
+  store.rotate();
+  assert.equal(said(store), '돌렸어요: 가구 3개');
+  store.pickTint('#3a3d52');
+  assert.deepEqual([tags(), saved.length], [[undefined, { name: '민지', owner: 'user-7' }, { name: '손님' }], 3]);
+  store.duplicateSelected();
+  assert.equal(said(store), '복제했어요: 가구 3개. 끌거나 방향키로 함께 옮깁니다.');
+  assert.deepEqual(tags(), [undefined, { name: '민지', owner: 'user-7' }, { name: '손님' }, undefined, undefined, undefined]);
+  assert.equal(props(store).slice(3).some((prop) => 'seat' in prop), false, 'not even an empty field on the copies');
+  assert.deepEqual(props(store).slice(3).map((prop) => [prop.kind, prop.tint]), [['desk', '#3a3d52'], ['chair', '#3a3d52'], ['stool', '#3a3d52']]);
+  assert.equal(store.getState().deco.mySeat, 'b');
+  checkOffice(store.getState().deco);
+  // what is written is read back the same; the name is written on one seat by its id, whatever is picked
+  const read = parseOfficeSavedLayout(JSON.parse(JSON.stringify({ version: 1, layout: saved[3].layout, mySeat: saved[3].mySeat })))!;
+  assert.deepEqual(read.layout.props.map((prop) => prop.seat), tags());
+  assert.equal(store.setSeatName(props(store)[4].id, '새 자리'), true);
+  assert.deepEqual([tags()[4], tags()[1], picked(store).length], [{ name: '새 자리' }, { name: '민지', owner: 'user-7' }, 3]);
 });
 
 test('what is picked follows the layout: undo, a fresh layout and pieces that are gone let go; the single pick works as it did', () => {
