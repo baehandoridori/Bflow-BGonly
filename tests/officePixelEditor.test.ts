@@ -438,3 +438,65 @@ test('a drag cut short — by Esc, a tool key, another pose, select-all, another
   mine.editor.pointerMove(6, 6);
   assert.equal(count(other.layers.A), 0);
 });
+
+// ─── 3-8b: how a whole direction of my character could end up empty ───
+// Hansol's saved character had an empty front (the back untouched, both sides redrawn). Looked for a way the editor empties a
+// direction that was not asked for. Found one: 'clear' took the whole pose even with a rectangle selected (copy and flip keep to
+// the rectangle). The rest hold: drawing on one direction, changing direction, and saving leave the other directions alone.
+
+test('clear with a rectangle selected clears that rectangle only — it used to wipe the whole pose', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTE), front = { ...art.D, data: new Uint8ClampedArray(art.D.data) };
+  const doc: OfficePixelDoc = { kind: 'char', layers: art, cur: 'D' }, { editor, changes } = open(doc);
+  const whole = count(art.D);
+  // select the head (the top rows) and press 'clear'
+  editor.setTool('select');
+  editor.pointerDown(0, 0); editor.pointerMove(31, 11); editor.pointerUp();
+  assert.deepEqual(editor.getState().selection, { x: 0, y: 0, w: 32, h: 12 });
+  let head = 0;
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 32; x++) if (hexAt(art.D, x, y)) head++;
+  assert.ok(head > 0 && head < whole, `${head} of ${whole} dots are in the rectangle`);
+  editor.clear();
+  assert.equal(count(art.D), whole - head, 'only what was inside the rectangle is gone (before the fix: 0 left)');
+  for (let y = 12; y < 48; y++) for (let x = 0; x < 32; x++) assert.equal(hexAt(art.D, x, y), hexAt(front, x, y));
+  assert.match(editor.getState().message, /고른 부분/);
+  assert.equal(changes[changes.length - 1], true, 'saved');
+  // one step back brings the head back
+  editor.undo();
+  same(art.D, front);
+  // with nothing selected it clears the pose, as before — that pose only
+  editor.key({ code: 'Escape' });
+  assert.equal(editor.getState().selection, null);
+  const others = (['U', 'L', 'R'] as const).map((pose) => Array.from(art[pose].data));
+  editor.clear();
+  assert.equal(count(art.D), 0);
+  assert.deepEqual((['U', 'L', 'R'] as const).map((pose) => Array.from(art[pose].data)), others, 'the other directions are untouched');
+  editor.undo();
+  same(art.D, front);
+});
+
+test('drawing on one direction, changing direction and saving never empties another direction', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTE), before = { D: count(art.D), U: count(art.U), L: count(art.L), R: count(art.R) };
+  const doc: OfficePixelDoc = { kind: 'char', layers: art, cur: 'D' }, { editor } = open(doc);
+  const now = () => ({ D: count(art.D), U: count(art.U), L: count(art.L), R: count(art.R) });
+  // walk through the directions and back, drawing a stroke on each (the sides are linked: one stroke shows on both)
+  for (const pose of ['D', 'U', 'L', 'R', 'D', 'R', 'U'] as const) {
+    editor.setPose(pose);
+    assert.deepEqual(now(), before, `arriving at ${pose} changes nothing`);
+    editor.pointerDown(15, 20); editor.pointerMove(16, 20); editor.pointerUp();
+    assert.deepEqual(now(), before, `a stroke over the body on ${pose} adds or removes no dots anywhere`);
+  }
+  // select all, copy, paste on another direction, undo: nothing is left empty
+  editor.setPose('L');
+  editor.key({ code: 'KeyA', ctrlKey: true });
+  editor.copy();
+  editor.setPose('D');
+  assert.ok(count(art.L) > 0 && count(art.R) > 0 && count(art.U) > 0);
+  editor.paste();
+  assert.ok(count(art.D) > 0, 'the front is the side picture now, not empty');
+  editor.undo();
+  assert.deepEqual(now(), before);
+  // the ways a direction does become empty are the ones that say so: clear, or select-all and Delete — on that direction only
+  editor.key({ code: 'KeyA', ctrlKey: true });
+  editor.key({ code: 'Delete' });
+  assert.deepEqual(now(), { ...before, D: 0 });
+});

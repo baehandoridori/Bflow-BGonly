@@ -123,3 +123,45 @@ test('the stage sits and stands by these rules, and a piece picked with the mous
   assert.match(kit, /onKeyDown=\{\(event\) => officeRoveKeys\(event, cols\)\}/);
   assert.match(read('OfficeDecoBits.tsx'), /return \(event\) => \{ if \(event\.detail > 0\) settle\(\); \};/);
 });
+
+// ─── 3-8b: standing up lands on a cell I could walk to ───
+// Turned, 'the bottom of the screen' can be the desk's side: the nearest free cell was then a pocket shut in by furniture (Hansol's
+// office: the gap inside a ring of sofas, the cell between two rows of desks) — a place no click could walk out of.
+
+test('standing up never lands in a pocket shut in by furniture, and of two cells as near it takes the one by the seat', async () => {
+  const { findOfficePath } = await import('../src/features/office/domain/officePath.ts');
+  // a 9×7 room; a chair at (4,3) with a desk north of it, and a free cell at (4,1) walled in by cabinets on its other three sides
+  const one: OfficeLayout = { ...DEFAULT_OFFICE_LAYOUT, rooms: [{ id: 'room-1', name: '사무실', rects: [{ x: 0, z: 0, w: 9, d: 7 }], floor: '#8a6f5a', wall: '#cfc8ba' }], wallItems: [], props: [] };
+  const boxes = (list: number[][]) => list.map(([x, z, w, d]) => ({ x0: x, z0: z, x1: x + w, z1: z + d }));
+  const grid = buildOfficeGrid(one, boxes([[3, 0, 3, 1], [3, 1, 1, 1], [5, 1, 1, 1], [3, 2, 3, 1], [4, 3, 1, 1]])), seat = { x: 4.5, z: 3.5 };
+  assert.equal(officeCellWalkable(grid, 4, 1), true, 'the pocket is a free cell');
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.equal(officeCellWalkable(grid, 4 + dx, 1 + dz), false, 'shut in on every side');
+  // standing up toward the desk (the bottom of the screen when the view is turned round): the old rule took the nearest free cell
+  // in the room — the pocket two cells away
+  assert.deepEqual(officeNearestFree(grid, seat.x, seat.z - 1), { x: 4.5, z: 1.5 }, 'what the old rule picked');
+  const spot = officeStandSpot(grid, seat, { x: 0, z: -1 })!;
+  assert.notDeepEqual(spot, { x: 4.5, z: 1.5 });
+  assert.ok(Math.abs(spot.x - seat.x) <= 1 && Math.abs(spot.z - seat.z) <= 1, `beside the chair: ${spot.x}, ${spot.z}`);
+  assert.equal(officeCellWalkable(grid, Math.floor(spot.x), Math.floor(spot.z)), true);
+  // …and from there the rest of the room is a walk away (from the pocket nothing was)
+  assert.ok(findOfficePath(grid, spot.x, spot.z, 0, 6), 'a path out');
+  assert.equal(findOfficePath(grid, 4.5, 1.5, 0, 6), null, 'none out of the pocket');
+  // to the south nothing is in the way: the cell in front, as ever
+  assert.deepEqual(officeStandSpot(grid, seat, { x: 0, z: 1 }), { x: 4.5, z: 4.5 });
+  // two cells as near to 'in front': the one nearer the seat. A chair with desks two rows deep to the north and its sides shut —
+  // the cell beyond the desks and the cell behind the chair are both 2 away from the desk cell in front; I stand behind the chair.
+  const deep = buildOfficeGrid(one, boxes([[2, 1, 5, 2], [4, 3, 1, 1], [2, 3, 2, 1], [5, 3, 2, 1]]));
+  assert.deepEqual(officeStandSpot(deep, seat, { x: 0, z: -1 }), { x: 4.5, z: 4.5 }, 'behind the chair, not across the desks');
+  // Hansol's own office (December's file): standing up to the south lands where it always did wherever that was a place to walk to
+  const saved = JSON.parse(readFileSync(new URL('./fixtures/office/layout-split-rooms-2026-12.json', import.meta.url), 'utf8')) as { layout: OfficeLayout };
+  const mine = gridOf(saved.layout, saved.layout.props);
+  let same = 0;
+  for (const s of officeSeats(saved.layout.props)) {
+    const old = officeNearestFree(mine, s.x, s.z + 1), now = officeStandSpot(mine, s, { x: 0, z: 1 });
+    if (!old || !now) continue;
+    const reachable = !!findOfficePath(mine, saved.layout.spawn.x, saved.layout.spawn.z, Math.floor(old.x), Math.floor(old.z));
+    if (reachable && officeSameRoom(mine, old, s)) { assert.deepEqual(now, old, s.id); same++; }
+    assert.ok(findOfficePath(mine, saved.layout.spawn.x, saved.layout.spawn.z, Math.floor(now.x), Math.floor(now.z)), `${s.id}: I can walk away from where I stand up`);
+  }
+  assert.ok(same >= 4, `${same} seats checked against the old rule`);
+});

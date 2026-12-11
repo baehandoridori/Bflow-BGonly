@@ -77,7 +77,7 @@ import {
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
-import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat } from '../domain/officeNames';
+import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
@@ -88,7 +88,7 @@ import {
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
-import { OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
+import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
@@ -187,7 +187,7 @@ export interface OfficeDevHandle {
     /** 방마다 깔려 있는 바닥 그림의 이름표(바탕색 | 무늬 | 둘째 색 | 크기 | 그림), 가구가 쥔 색 · 그림 재질의 수. */
     floors: string[]; paints: number;
     /** 마지막 한 장의 그리는 부름 수(도트 세계 + 선명한 층 + 화면에 옮기기)와, 한 장을 그리는 데 든 시간의 평균(ms). */
-    calls: number; drawMs: number;
+    calls: number; drawMs: number; seeThrough: boolean;
     /** 고른 가구의 수, 화면에 그린 고른 표시 네모의 수, 캔버스에 걸린 커서. */
     picked: number; pickMarks: number; cursor: string;
     /** 내가 서 있는 방(순서, 바닥 밖이면 -1)과, 지금 보이는 자리 이름표의 글자들. */
@@ -217,6 +217,8 @@ export interface OfficeDevHandle {
   zoomBy(steps: number): void;
   /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
   setWallDrop(on: boolean): void;
+  /** 벽 너머로 비춰 보이기를 끄고 켠다(끄면 고치기 전의 그림). */
+  setSeeThrough(on: boolean): void;
   /** 그 보드(벽붙이 id)가 화면의 어디에 보이는지(브라우저 좌표). 진짜 마우스로 보드를 누를 때 쓴다. */
   boardRect(id: string): OfficeScreenRect | null;
   /** 숫자키·가장자리 단추처럼 바로 연다. */
@@ -352,6 +354,8 @@ export class OfficeStage {
   private lastFart = -Infinity;
   /** 뀔 때 들썩이는 남은 시간(초). */
   private hop = 0;
+  /** 내 캐릭터가 벽 너머로 비춰 보이는 중인지(점검용 — 정하는 곳은 scene.stepSeeThrough). */
+  private seeThrough = false;
   /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
   private bubble: HTMLDivElement | null = null;
   private sayLeft = 0;
@@ -386,6 +390,9 @@ export class OfficeStage {
   private labelProps: readonly OfficeProp[] | null = null;
   private labelSeat: string | null = null;
   private labelList: readonly OfficeSeatLabel[] = [];
+  /** 꾸미는 동안 무대에 띄우는 테라스 표시(방이 달라졌을 때만 다시 고른다). */
+  private tagRooms: OfficeLayout['rooms'] | null = null;
+  private tagList: readonly OfficeSeatLabel[] = [];
   /** 가스에 마지막으로 시간을 넘긴 때(performance.now). 반복이 쉬던 시간을 다음 장에서 채우는 데 쓴다. */
   private gasClock = 0;
   /** 다음 장은 꼭 그린다(무언가 바뀌었다). 가스만 남아 있을 때는 계산이 돈 장에만 그리므로 따로 적어 둔다. */
@@ -483,7 +490,7 @@ export class OfficeStage {
     for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
     // 책상 위의 직접 그린 소품도 먼저 올린다(내 책상에 올려 둔 것이 처음부터 그려지게).
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
-    this.me = this.scene.addPerson(drawn.avatar);
+    this.me = this.scene.addPerson(drawn.avatar, true);
     this.offArt = this.art.watch(this.onArt);
     this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
     // 서 있는 사람 위에는 가구를 놓지 않는다. 앉아 있으면 의자와 한 몸이라 세지 않는다.
@@ -539,7 +546,7 @@ export class OfficeStage {
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
-          calls: this.drawCalls, drawMs: this.drawMs,
+          calls: this.drawCalls, drawMs: this.drawMs, seeThrough: this.seeThrough,
           picked: this.deco.getState().picked.length, pickMarks: this.scene?.pickMarks() ?? 0, cursor: this.canvas.style.cursor,
           room: this.shownRoom ?? -1, seatLabels: this.seatLabels?.texts() ?? [],
           space: { count: this.spaces.count, here: this.space, view: this.viewSpace, ways: this.ways.length, ...(this.scene?.spaceCounts() ?? { parts: 0, shown: 0, props: 0, propsShown: 0 }), builds: this.roomBuilds },
@@ -563,6 +570,7 @@ export class OfficeStage {
         myDesk: () => this.myDesk(),
         zoomBy: (steps) => this.zoomBy(steps),
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
+        setSeeThrough: (on) => { this.scene?.setSeeThroughEnabled(on); this.wake(); },
         boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
         quick: (target) => this.quick(target),
         fart: () => this.fart(),
@@ -803,6 +811,11 @@ export class OfficeStage {
     // 보이지 않는 공간의 자리는 이름표도 그리지 않는다.
     const scene = this.scene;
     if (shown && scene && this.viewSpace !== null) list = list.filter((label) => scene.spaceShows(label.x, label.z));
+    // 꾸미는 동안에는 어느 방이 테라스인지 무대에서도 보인다(방 목록에만 적혀 있던 것 — 걷는 화면에는 띄우지 않는다).
+    if (edit.on) {
+      if (deco.layout.rooms !== this.tagRooms) { this.tagRooms = deco.layout.rooms; this.tagList = officeTerraceTags(deco.layout.rooms); }
+      if (this.tagList.length) list = [...list, ...this.tagList];
+    }
     if (labels.set(list, shown)) this.wake();
   }
 
@@ -1325,13 +1338,15 @@ export class OfficeStage {
   /**
    * 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 그 점에서 화면의 위쪽으로 더 올릴 칸 수다 — 화면을 향해 선 도트 그림
    * (사람·화분)은 시점이 어떻든 화면에서 같은 키로 보이므로, 그 그림에 맞추는 것은 세계의 높이가 아니라 이것으로 올린다.
+   * right 는 화면의 오른쪽으로 옮길 칸 수다 — 그 그림의 폭도 보는 방향과 상관없이 화면에서 잰다(세계의 x 로 벌리면 옆에서 본
+   * 방향에서는 화면의 앞뒤가 되어 폭이 0 이 된다).
    */
-  private project(x: number, y: number, z: number, up = 0): { x: number; y: number } | null {
+  private project(x: number, y: number, z: number, up = 0, right = 0): { x: number; y: number } | null {
     if (!this.view) return null;
     const rect = this.canvas.getBoundingClientRect(), { scale, lowW, lowH, offsetX, offsetY } = this.view;
     if (rect.width <= 0 || rect.height <= 0 || this.deviceW <= 0 || this.deviceH <= 0) return null;
     const v = this.hit.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
-    v.y += up;
+    v.x += right; v.y += up;
     v.applyMatrix4(this.camera.projectionMatrix);
     const px = (v.x + 1) / 2 * lowW * scale + offsetX, py = (v.y + 1) / 2 * lowH * scale + offsetY;
     return { x: rect.left + px * rect.width / this.deviceW, y: rect.bottom - py * rect.height / this.deviceH };
@@ -1357,9 +1372,12 @@ export class OfficeStage {
   /**
    * 보드의 판이 화면에 보이는 자리: 그림이 그려지는 깊이에서 네 귀퉁이를 모두 담는 네모다. 원근이 있으면 판은 사다리꼴로 보여서
    * 두 귀퉁이만으로는 한쪽이 잘린다(원근 60 에서 폭의 1/6 까지 — 패널이 판에서 자라나는 움직임이 판보다 좁은 데서 시작했다).
+   * 판의 앞면(남쪽)이 카메라 쪽을 보지 않으면 없다(null): 돌려 본 화면에서 판을 뒤에서 보고 있으면 화면에 그 판이 없다 — 숫자키로
+   * 연 창이 벽 뒤쪽의 자리(화면 끝)에서 자라지 않고 제자리에서 열린다.
    */
   private boardRect(item: OfficeWallItem): OfficeScreenRect | null {
     const z = officeBoardFaceZ(this.grid, item);
+    if (this.eye && this.eye.z <= z) return null;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [x, y] of [[item.from, item.y0], [item.from, item.y1], [item.to, item.y0], [item.to, item.y1]]) {
       const at = this.project(x, y, z);
@@ -1370,9 +1388,9 @@ export class OfficeStage {
     return rect.w > 1 && rect.h > 1 ? rect : null;
   }
 
-  /** 내 캐릭터가 화면에 보이는 자리(한 칸 남짓). */
+  /** 내 캐릭터가 화면에 보이는 자리(한 칸 남짓). 폭과 키는 화면에서 잰다 — 어느 방향에서 보든 같은 크기다. */
   private seatRect(): OfficeScreenRect | null {
-    const a = this.project(this.walker.x - 0.6, 0, this.walker.z, 0.9), b = this.project(this.walker.x + 0.6, 0, this.walker.z, 0.05);
+    const a = this.project(this.walker.x, 0, this.walker.z, 0.9, -0.6), b = this.project(this.walker.x, 0, this.walker.z, 0.05, 0.6);
     if (!a || !b) return null;
     const rect = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
     return rect.w > 1 && rect.h > 1 ? rect : null;
@@ -1480,12 +1498,16 @@ export class OfficeStage {
     camera.updateProjectionMatrix();
     camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
     camera.updateMatrixWorld();
+    // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
+    this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);
     // 문짝은 내가 가까이 가면 열리고 지나가면 닫힌다(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
     // 닫힌 나무 · 젖빛 문짝이 나를 가릴 자리에 서 있는 동안에도 열어 둔다(벽 가림과 같은 눈으로 본다).
     const leafing = this.scene.stepDoors([this.walker], dt, this.reduce, { me: this.walker, eye: pose.position });
+    // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
+    this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
     this.placeBubble(dt, lift);
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.

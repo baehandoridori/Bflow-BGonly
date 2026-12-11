@@ -55,8 +55,11 @@ export interface OfficeWallPiece {
   skins: OfficeWallSkinSpan[];
 }
 
-/** 어느 조각도 채우지 못한 만나는 자리에 세우는 기둥(다 올라온 높이). */
-export interface OfficeWallPost { x0: number; x1: number; z0: number; z1: number; /** 색을 따를 방. */ room: number }
+/**
+ * 어느 조각도 채우지 못한 만나는 자리에 세우는 기둥. 보통은 다 올라온 높이다.
+ * rail: 그 꼭짓점에서 만나는 벽 가운데 다 올라온 벽이 하나도 없고 난간이 있다(난간끼리, 또는 난간과 낮은 턱) — 기둥도 난간 높이로 세운다.
+ */
+export interface OfficeWallPost { x0: number; x1: number; z0: number; z1: number; /** 색을 따를 방. */ room: number; rail?: true }
 
 export interface OfficeWallPlan { pieces: OfficeWallPiece[]; posts: OfficeWallPost[] }
 
@@ -173,7 +176,23 @@ export function officeWallPlan(grid: OfficeGrid, wallItems: readonly OfficeWallI
     for (const junction of junctionsAt(vx, vz)) {
       if (junction.fill !== 'post') continue;
       const owner = junction.members.N ?? junction.members.S ?? junction.members.W ?? junction.members.E;
-      if (owner) posts.push({ x0: junction.x0, x1: junction.x1, z0: junction.z0, z1: junction.z1, room: owner.room });
+      if (!owner) continue;
+      const post: OfficeWallPost = { x0: junction.x0, x1: junction.x1, z0: junction.z0, z1: junction.z1, room: owner.room };
+      // 만나는 벽이 난간(과 낮은 턱)뿐이면 기둥도 난간 높이다. 꼭짓점에서 본 네 경계: 북 · 남은 세로 벽의 칸, 서 · 동은 가로 벽의 칸.
+      if (looks.size) {
+        const at: Record<Member, OfficeWallLook | null> = {
+          N: officeWallLookAt(looks, 'v', vx, vz - 1), S: officeWallLookAt(looks, 'v', vx, vz),
+          W: officeWallLookAt(looks, 'h', vz, vx - 1), E: officeWallLookAt(looks, 'h', vz, vx),
+        };
+        let rails = 0, tall = false;
+        for (const member of ['N', 'S', 'W', 'E'] as const) {
+          const edge = junction.members[member];
+          if (!edge) continue;
+          if (at[member]?.kind === 'rail') rails += 1; else if (edge.style === 'tall') tall = true;
+        }
+        if (rails > 0 && !tall) post.rail = true;
+      }
+      posts.push(post);
     }
   }
   return { pieces, posts };

@@ -97,6 +97,9 @@
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.3; white-space:nowrap; cursor:pointer; }
 .office-px-poses .office-px-tool { flex-direction:row; justify-content:center; }
 .office-px-tool[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+/* 빈 방향의 표시: 포즈 이름 옆의 작은 빈 네모(점선). 그 아래 한 줄이 무슨 뜻인지 알린다. */
+.office-px-empty { flex:none; width:7px; height:7px; margin-left:5px; border:1px dashed rgb(var(--color-text-secondary)); }
+.office-px-blank { color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; }
 .office-px-label { color:rgb(var(--color-text-secondary)); }
 .office-px-count { margin-left:4px; font-weight:400; }
 .office-px-size { display:grid; place-items:center; width:26px; height:26px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;

@@ -271,7 +271,7 @@ test('the letters of a tag never get smaller than can be read: a tag grows just 
   assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
   assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
   const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
+  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - plate\.tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {
@@ -444,8 +444,8 @@ test('the tag of the seat I sit on is raised above my head; the tags of empty se
   assert.match(stage, /private standUp\(\): void \{[\s\S]{0,700}?this\.syncSeatLabels\(\);\r?\n\s*this\.wake\(\);/);
   // the layer puts the lift into both the place and the overlap rule (a raised tag must not land on its neighbour unseen)
   const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /LABEL_UP \+ plate\.lift \+ plate\.h \* grows\[index\] \* tail/);
-  assert.match(render, /addScaledVector\(up, LABEL_UP \+ plate\.lift \+ levels\[index\] \* step \+ plate\.h \* grow \/ 2\)/);
+  assert.match(render, /plate\.up \+ plate\.lift \+ plate\.h \* grows\[index\] \* plate\.tail/);
+  assert.match(render, /addScaledVector\(up, plate\.up \+ plate\.lift \+ levels\[index\] \* step \+ plate\.h \* grow \/ 2\)/);
   assert.match(render, /if \(plate\.lift !== lift\) \{ plate\.lift = lift; changed = true; \}/);
 });
 

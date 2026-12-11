@@ -100,3 +100,44 @@ test('a finer drawing moves by proportionally more, and twelve pictures come out
   assert.equal(OFFICE_FRAME_KEYS.length, 12);
   for (const key of OFFICE_FRAME_KEYS) assert.deepEqual([frames[key].w, frames[key].h, frames[key].data.length], [32, 48, 32 * 48 * 4]);
 });
+
+// ─── 3-8b: an empty direction is drawn as the default character's ───
+// Hansol's saved character has an empty front (the back is the default, the two sides were redrawn): facing the screen, only the
+// shadow was left. The saved picture is not touched — the stage draws the default character's picture for that direction.
+
+test('an empty direction is shown as the default character\'s; the picture itself is left as it is', async () => {
+  const { officeArtShown, officeDefaultArt, officeEmptyPoses, officePoseEmpty } = await import('../src/features/office/domain/officeSprite.ts');
+  const base = officeDefaultArt();
+  assert.equal(base, officeDefaultArt(), 'made once');
+  assert.deepEqual(Array.from(base.D.data), Array.from(officeArtFromPalette(OFFICE_DEFAULT_PALETTE).D.data));
+  // every direction drawn: the very same object comes back (nothing to rebuild, not a dot different)
+  const drawn = officeArtFromPalette(officePalette({ hair: '#aa3322', top: '#226688' }));
+  assert.deepEqual(officeEmptyPoses(drawn), []);
+  assert.equal(officeArtShown(drawn), drawn);
+  // Hansol's: the front cleared, the back the default, the sides redrawn
+  const mine = { D: createOfficePixels(OFFICE_SPRITE_W, OFFICE_SPRITE_H), U: drawn.U, L: drawn.L, R: drawn.R };
+  assert.equal(officePoseEmpty(mine.D), true);
+  assert.deepEqual(officeEmptyPoses(mine), ['D']);
+  const shown = officeArtShown(mine);
+  assert.notEqual(shown, mine);
+  assert.equal(shown.D, base.D, 'the default character\'s front');
+  assert.deepEqual([shown.U, shown.L, shown.R], [mine.U, mine.L, mine.R], 'the drawn directions are the ones drawn');
+  assert.equal(mine.D.data.every((value) => value === 0), true, 'what was saved stays empty');
+  // walking and sitting come from the same four pictures: the front's three frames are the default character's
+  const frames = buildOfficeFrames(shown), baseFrames = buildOfficeFrames(base), emptyFrames = buildOfficeFrames(mine);
+  for (const key of ['D0', 'D1', 'D2'] as const) {
+    assert.deepEqual(Array.from(frames[key].data), Array.from(baseFrames[key].data), key);
+    assert.equal(emptyFrames[key].data.some((value) => value !== 0), false, `${key} was nothing but air`);
+  }
+  assert.deepEqual(Array.from(frames.L1.data), Array.from(buildOfficeFrames(drawn).L1.data));
+  // dots too faint for the stage to draw (it draws alpha of a half and over) count as empty; one solid dot does not
+  const faint = createOfficePixels(OFFICE_SPRITE_W, OFFICE_SPRITE_H);
+  faint.data.set([200, 10, 10, 100], 4 * 40);
+  assert.equal(officePoseEmpty(faint), true);
+  faint.data.set([200, 10, 10, 128], 4 * 41);
+  assert.equal(officePoseEmpty(faint), false);
+  // all four empty: the whole default character
+  const none = { D: mine.D, U: mine.D, L: mine.D, R: mine.D };
+  assert.deepEqual(officeEmptyPoses(none), ['D', 'U', 'L', 'R']);
+  assert.deepEqual(officeArtShown(none), base);
+});
