@@ -88,7 +88,6 @@ import {
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
-import { OFFICE_WAY_CUT_NOTICE, officeEntrySpot, officeWayOpen } from '../domain/officeWayBack';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
@@ -382,9 +381,6 @@ export class OfficeStage {
   private readonly skyColor = officeColor(OFFICE_SKY);
   /** 다른 공간으로 가는 문에 대고 걸은 시간(초). */
   private wayPush = 0;
-  /** 마지막으로 본 '꾸미는 중인가'와, 꾸미기를 켤 때 내가 선 자리에서 시작 자리까지 갈 수 있었는가(domain/officeWayBack.ts). */
-  private editWas = false;
-  private wayWas = false;
   /** 방을 통째로 다시 지은 횟수(점검용). */
   private roomBuilds = 0;
   /** 자리 이름표의 층(도트 세계를 화면에 옮긴 뒤에 그 위에 그린다)과, 걸어 다니는 동안에도 보일지. */
@@ -1087,13 +1083,6 @@ export class OfficeStage {
       const here = officeRoomAt(this.grid, Math.floor(this.walker.x), Math.floor(this.walker.z));
       this.space = here >= 0 ? officeSpaceOfRoom(this.spaces, here) : Math.min(this.space, this.spaces.count - 1);
     }
-    // 꾸미기를 켤 때와 끌 때 한 번씩만 본다: 켤 때는 내가 선 자리에서 시작 자리까지 갈 수 있었는데 끌 때는 갈 수 없으면(꾸미다가
-    // 길을 끊었다) 처음 들어올 때처럼 시작 자리에 선다. 꾸미는 동안에는 옮기지 않고, 켤 때부터 갈 수 없던 자리면 그대로 둔다.
-    if (state.edit.on !== this.editWas) {
-      this.editWas = state.edit.on;
-      const open = officeWayOpen(this.grid, this.ways, this.feet(), layout.spawn);
-      if (state.edit.on) this.wayWas = open; else if (this.wayWas && !open) this.toEntry();
-    }
     // 꾸미는 동안에는 모든 공간이 보이고, 끄면 내가 있는 공간만 보인다.
     this.syncSpace(false);
     const tool = state.edit.tool, flooring = state.edit.on && (tool === 'floor' || tool === 'erase');
@@ -1282,32 +1271,6 @@ export class OfficeStage {
     walker.dir = faced ?? officeTurnFacingBack(this.builtTurn, 'D');
     this.syncSeatLabels();
     this.wake();
-  }
-
-  /** 길을 볼 때의 내 자리: 앉아 있으면 일어나 설 칸(standUp 이 고르는 것과 같다), 아니면 선 자리. */
-  private feet(): { x: number; z: number } {
-    const seat = this.seatOf(this.seatId);
-    if (!seat) return this.walker;
-    const step = seat.open && seat.face ? OFFICE_FACING_STEP[seat.face] : officeTurnPointBack(this.builtTurn, 0, 1);
-    return officeStandSpot(this.grid, seat, step) ?? this.walker;
-  }
-
-  /**
-   * 꾸미다가 걸어 나갈 길이 끊겼다(domain/officeWayBack.ts): 처음 들어올 때 서는 자리에 선다 — 앉아 있었으면 일어난 것이고, 내가 있는
-   * 공간도 그 자리의 것이 된다(문을 지날 때처럼 카메라는 바로 간다). 배치에도 되돌리기 기록에도 아무것도 적지 않는다.
-   */
-  private toEntry(): void {
-    const walker = this.walker, spawn = this.deco.getState().deco.layout.spawn, spot = officeEntrySpot(this.grid, spawn);
-    this.seatId = null;
-    walker.x = spot.x; walker.z = spot.z; walker.dir = spawn.dir;
-    walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
-    this.wayPush = 0;
-    this.snapCamera = true;
-    const room = officeRoomAt(this.grid, Math.floor(spot.x), Math.floor(spot.z));
-    if (room >= 0) this.space = officeSpaceOfRoom(this.spaces, room);
-    // 내가 선 방을 다음 장에서 다시 알린다.
-    this.shownRoom = null;
-    this.options.onNotice?.(OFFICE_WAY_CUT_NOTICE);
   }
 
   private boardItem(id: string): OfficeWallItem | null {
