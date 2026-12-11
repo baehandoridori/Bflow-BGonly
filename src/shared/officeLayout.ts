@@ -451,11 +451,64 @@ export function parseOfficeLayout(value: unknown): OfficeLayout | null {
 
 // ─── 이 PC 에 저장하는 파일 (1단계: 꾸미기는 한솔 계정만. 서버에는 2단계 시작 전에 올린다) ───
 
-/** 파일 한 개의 모양: 배치 한 벌(방 색 포함)과, 이 계정이 내 자리로 정한 의자(가구 id). */
+// 내 책상(3차 3-5): 내 자리와 짝인 책상 위에 올려 둔 소품과, 그 책상에서만 덮어쓰는 모양 옵션(모니터 수).
+// 배치(layout — 나중에 서버로 올라가 모두가 같이 보는 것)가 아니라 계정의 것이라 mySeat 옆에 둔다.
+
+/** 책상 하나에 올려 둘 수 있는 소품의 수. */
+export const OFFICE_MY_DESK_MAX_ITEMS = 10;
+/** 소품의 자리 눈금(칸): 책상 가운데에서 1/16칸씩(도트 두 점). 파일에는 눈금의 수(정수)를 적는다. */
+export const OFFICE_MY_DESK_STEP = 1 / 16;
+/** 자리 값(눈금의 수)의 한도. 책상 윗면보다 넉넉하게 받는다 — 윗면 안으로 다듬는 일은 그리는 쪽이 한다(domain/officeDeskTop.ts). */
+export const OFFICE_MY_DESK_REACH = 64;
+const DESK_ITEM_KIND = /^[a-z][a-z0-9-]{0,23}$/;
+
+/**
+ * 책상 위의 소품 하나. kind 는 미리 그려 둔 소품의 이름(`mug`)이거나 직접 그린 소품의 id(`drawn-3` — 그림 파일의 deskArts).
+ * x · z 는 책상의 가운데에서 잰 자리(눈금의 수, 정수): +x 는 책상을 앞에서 볼 때 오른쪽, +z 는 앞(앉는 쪽)이다 — 책상을 돌려도,
+ * 내 자리를 다른 책상으로 옮겨도 같은 자리에 놓인다.
+ */
+export interface OfficeMyDeskItem { kind: string; x: number; z: number }
+
+/**
+ * 내 책상에 내가 해 둔 것. **없어도 되는 칸이다** — 소품이 하나도 없고 덮어쓴 옵션도 없으면 칸 자체를 두지 않는다.
+ * 이 칸을 모르는 옛 버전(v1.154.0 · v1.155.0)은 읽을 때 이 칸만 버린다(배치와 내 자리는 그대로다).
+ * look 은 가구의 모양 옵션과 같은 모양이고, 내 책상을 그릴 때 배치의 값 위에 덮인다(지금은 `screens` 하나).
+ */
+export interface OfficeMyDesk {
+  items: OfficeMyDeskItem[];
+  look?: OfficePropLook;
+}
+
+/**
+ * 모르는 값을 내 책상으로 읽는다. **틀려도 파일을 버리지 않는다**: 모양이 틀린 소품은 그것만 빼고, 한도를 넘는 것은 앞에서부터
+ * 한도까지만, 옵션은 가구의 look 과 같은 규칙으로 읽는다. 남는 것이 없으면 undefined(칸 자체를 두지 않는다).
+ * 모르는 종류의 소품은 모양이 맞으면 남긴다 — 새 버전에서 올린 소품이 이 버전을 거쳤다고 사라지지 않게(그리지 않을 뿐이다).
+ */
+export function parseOfficeMyDesk(value: unknown): OfficeMyDesk | undefined {
+  if (!isRecord(value)) return undefined;
+  const items: OfficeMyDeskItem[] = [];
+  if (Array.isArray(value.items)) for (const item of value.items) {
+    if (items.length >= OFFICE_MY_DESK_MAX_ITEMS) break;
+    if (!isRecord(item)) continue;
+    const { kind, x, z } = item;
+    if (typeof kind !== 'string' || !DESK_ITEM_KIND.test(kind)) continue;
+    if (typeof x !== 'number' || !Number.isInteger(x) || Math.abs(x) > OFFICE_MY_DESK_REACH) continue;
+    if (typeof z !== 'number' || !Number.isInteger(z) || Math.abs(z) > OFFICE_MY_DESK_REACH) continue;
+    // -0 은 파일에 0 으로 적힌다: 쓴 것과 읽은 것이 달라지지 않게 여기서 맞춘다.
+    items.push({ kind, x: x + 0, z: z + 0 });
+  }
+  const look = parseOfficePropLook(value.look);
+  if (items.length === 0 && !look) return undefined;
+  return look ? { items, look } : { items };
+}
+
+/** 파일 한 개의 모양: 배치 한 벌(방 색 포함)과, 이 계정이 내 자리로 정한 의자(가구 id), 내 책상에 해 둔 것. */
 export interface OfficeSavedLayout {
   version: typeof OFFICE_LAYOUT_VERSION;
   layout: OfficeLayout;
   mySeat: string | null;
+  /** 내 책상의 소품과 모니터 수. 없어도 되는 칸. */
+  myDesk?: OfficeMyDesk;
 }
 
 /** maxChars: 파일 한 개의 글자 수 상한. 평소 배치(가구 백 개)는 만 자가 안 된다. 칸마다 가장 긴 값으로 채운 배치만 넘는다. */
@@ -475,7 +528,9 @@ export function parseOfficeSavedLayout(value: unknown): OfficeSavedLayout | null
   if (!layout) return null;
   const mySeat = value.mySeat === null ? null : isId(value.mySeat) ? value.mySeat : undefined;
   if (mySeat === undefined) return null;
-  return { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat };
+  // 내 책상은 없어도 되는 칸이다: 없거나 틀리면 칸 자체를 두지 않는다(예전 파일을 읽은 값이 예전과 글자 하나 다르지 않게).
+  const myDesk = parseOfficeMyDesk(value.myDesk);
+  return myDesk ? { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat, myDesk } : { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat };
 }
 
 /** 저장해도 되는 값인지. 되면 null, 안 되면 까닭. */
