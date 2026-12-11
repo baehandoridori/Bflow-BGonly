@@ -8,7 +8,7 @@ import {
 import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeRoom } from '../src/shared/officeLayout.ts';
 import {
   OFFICE_FLOOR_PATTERNS, OFFICE_FLOOR_PATTERN_ORDER, OFFICE_FLOOR_SIZE_NAMES, officeFloorLook, officeFloorLookKey, officeFloorPatternOf, officeFloorSecond,
-  officeFloorSecondOf, officeFloorSwatch, officeRoomsSameShape,
+  officeFloorSecondOf, officeFloorShown, officeFloorSwatch, officeRoomsSameShape,
 } from '../src/features/office/domain/officeFloorArt.ts';
 import { createOfficePixels, fillOfficeRect, officeHexToRgb, officeShade } from '../src/features/office/domain/officePixels.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
@@ -214,6 +214,37 @@ test('a tile I drew: laid by its own size, holes filled with the room\'s colour;
     officeFloorLook(room('#8a6f5a', { kind: 'art', art: 'art-f11-1' }), () => createOfficePixels(20, 20))]) {
     assert.deepEqual([Array.from(lost.pixels.data), lost.cellsX, lost.cellsZ, lost.anchorZ], [Array.from(usual.pixels.data), usual.cellsX, usual.cellsZ, usual.anchorZ]);
   }
+});
+
+test('what the panel names as the room\'s pattern is what the floor shows: planks when the drawn tile is gone, the tile itself when it is only empty', () => {
+  const art = createOfficePixels(32, 32);
+  fillOfficeRect(art, '#e0675a', 0, 0, 16, 16);
+  const blank = createOfficePixels(32, 32);
+  const find = (id: string) => (id === 'art-f11-1' ? art : id === 'art-f11-2' ? blank : id === 'art-f11-3' ? createOfficePixels(20, 20) : null);
+  const planks = officeFloorLook(room('#8a6f5a')), same = (a: { pixels: OfficePixels }, b: { pixels: OfficePixels }) => Buffer.from(a.pixels.data).equals(Buffer.from(b.pixels.data));
+  // no pattern, and a pattern that is not a drawn tile: as saved
+  assert.deepEqual(officeFloorShown(room('#8a6f5a'), find), { kind: 'wood' });
+  assert.deepEqual(officeFloorShown(room('#8a6f5a', { kind: 'check', size: 3 }), find), { kind: 'check', size: 3 });
+  // a drawn tile that is there
+  const laid: OfficeFloorPattern = { kind: 'art', art: 'art-f11-1' };
+  assert.equal(officeFloorShown(room('#8a6f5a', laid), find), laid);
+  // gone, unreadable today, or not the size of a floor picture: the floor is planks, and so the panel says planks
+  for (const lost of [room('#8a6f5a', { kind: 'art', art: 'art-f11-9' }), room('#8a6f5a', { kind: 'art', art: 'art-f11-3' })]) {
+    assert.deepEqual(officeFloorShown(lost, find), { kind: 'wood' });
+    assert.ok(same(officeFloorLook(lost, find), planks));
+  }
+  assert.deepEqual(officeFloorShown(room('#8a6f5a', laid)), { kind: 'wood' }, 'no pictures at all');
+  // every dot rubbed out after it was laid: the empty tile is still what lies on the floor (the room's colour and nothing else) —
+  // the panel must not call that planks, and must keep the way back to drawing on it
+  const empty: OfficeFloorPattern = { kind: 'art', art: 'art-f11-2' };
+  assert.equal(officeFloorShown(room('#8a6f5a', empty), find), empty);
+  const flat = officeFloorLook(room('#8a6f5a', empty), find);
+  assert.equal(same(flat, planks), false);
+  for (let y = 0; y < flat.pixels.h; y++) for (let x = 0; x < flat.pixels.w; x++) assert.equal(at(flat.pixels, x, y), rgb('#8a6f5a'));
+  // the panel asks this function (and lists the laid tile even when it is empty, so that it can be mended)
+  const section = readFileSync(new URL('../src/features/office/ui/OfficeFloorSection.tsx', import.meta.url), 'utf8');
+  assert.match(section, /const pattern = officeFloorShown\(room, lookup\);/);
+  assert.match(section, /piece\.id === laid \|\| !officePixelsBlank\(piece\.pixels\)/);
 });
 
 test('the swatch in the panel is cut from the very picture the floor is laid with, wrapped round its edges', () => {
