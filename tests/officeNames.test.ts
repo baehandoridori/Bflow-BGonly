@@ -252,7 +252,7 @@ test('while a seat is dragged its tag goes with it: the layout itself changes on
   // the stage hands over what it shows moved (the same values it gives movePropTo)
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /this\.syncSeatLabels\(hauled\)/);
-  assert.match(stage, /const hauled = group\?\.dragging \? group\.items/);
+  // (what the layer does with that list — the plate moves, its picture is not painted again — is run in tests/officeSeatLabelLayer.test.ts)
 });
 
 test('the letters of a tag never get smaller than can be read: a tag grows just as far as it needs, a long name that was squeezed grows more', () => {
@@ -267,8 +267,7 @@ test('the letters of a tag never get smaller than can be read: a tag grows just 
   const usual = 3.02, fit = 0.45;
   assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
   assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
-  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
+  // (that the layer grows each tag by its own letters is run, not read: tests/officeSeatLabelLayer.test.ts)
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {

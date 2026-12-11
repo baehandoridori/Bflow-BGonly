@@ -128,6 +128,9 @@ export class OfficeSeatLabels {
     probe.font = font;
     // 꼬리가 달릴 곧은 아랫변이 남게, 딱지는 높이보다 조금 더 넓다.
     const width = Math.max(CANVAS_H + TAIL_HALF * 2 + 8, Math.ceil(probe.measureText(label.text).width) + PAD_X * 2);
+    // 한 번 올린 그림은 크기를 바꿀 수 없다(three 는 처음 올릴 때의 크기로 자리를 잡아 두고, 그 뒤에는 그 안에 덮어 쓰기만 한다).
+    // 이름의 길이가 달라져 폭이 바뀌면 올려 둔 것을 버려, 다음에 새 크기로 다시 올리게 한다 — 안 그러면 앞 이름이 늘어난 채로 남는다.
+    if (canvas.width !== width || canvas.height !== CANVAS_H + TAIL) plate.texture.dispose();
     // 크기를 바꾸면 캔버스가 비워지고 설정도 처음으로 돌아간다.
     canvas.width = width; canvas.height = CANVAS_H + TAIL;
     const ctx = canvas.getContext('2d');
