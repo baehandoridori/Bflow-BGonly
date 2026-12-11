@@ -59,6 +59,12 @@
 .office-deco-colors { display:grid; grid-template-columns:28px minmax(0, 1fr) auto; align-items:center; gap:6px; margin-top:6px; }
 .office-deco-colors .office-deco-row { flex-wrap:nowrap; gap:4px; }
 .office-deco-colors > span { color:rgb(var(--color-text-secondary)); }
+/* 고르는 옵션 한 줄(비침 · 블라인드 · 문짝 · 창의 모양 · 폭): 이름표와 단추들. */
+.office-deco-opt { display:grid; grid-template-columns:48px minmax(0, 1fr); align-items:center; gap:6px; }
+.office-deco-opt > span { color:rgb(var(--color-text-secondary)); }
+.office-deco-opt .office-deco-row { gap:4px; }
+.office-deco-opt .office-deco-btn { padding:4px 8px; }
+.office-deco-count { min-width:34px; text-align:center; font-variant-numeric:tabular-nums; }
 .office-deco-sw { width:20px; height:20px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer; }
 .office-deco-sw[aria-pressed="true"] { outline:2px solid rgb(var(--color-text-primary)); outline-offset:1px; }
 .office-deco-pick { width:28px; height:24px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); cursor:pointer; }

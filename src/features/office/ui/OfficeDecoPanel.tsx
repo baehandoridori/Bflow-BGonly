@@ -1,7 +1,8 @@
 /**
  * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기와 고른 가구(색·돌리기·하나 더·지우기·
  * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
- * 새 방으로), 벽에 붙일 것 고르기, 방(고른 방의 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
+ * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
+ * 방(고른 방의 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
  * 색 견본과 색 고르는 칸은 ui/OfficeDecoBits.tsx(방향키로 옮겨 다니고, 마우스로 고르면 포커스를 무대에 돌려준다 — onSettle).
  * 방금 한 일을 알리는 한 줄은 무대 아래(OfficeView 의 office-hint)에 뜬다.
  * 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥐고, 이 패널은 보여 주고 단추를 그 함수로 넘기기만 한다.
@@ -14,9 +15,13 @@ import { OFFICE_FLOOR_SWATCHES, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '..
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
+import {
+  OFFICE_BLINDS, OFFICE_BLIND_NAMES, OFFICE_DOOR_LEAF_NAMES, OFFICE_DOOR_LEAF_ORDER, OFFICE_GLASS_DIMS, OFFICE_GLASS_DIM_NAMES, OFFICE_WALL_SKIN_NAMES, OFFICE_WALL_SKIN_ORDER,
+  OFFICE_WINDOW_FORM_ORDER, OFFICE_WINDOW_MAX_WIDTH, OFFICE_WINDOW_MIN_WIDTH, OFFICE_WINDOW_SHAPES, officeWallSpanLook, officeWindowFormOf,
+} from '../domain/officeWallSkins';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
-import { ColorPick, OfficeSettleContext, Swatches } from './OfficeDecoBits';
+import { Choices, ColorPick, OfficeSettleContext, Swatches } from './OfficeDecoBits';
 import { OfficeFloorSection } from './OfficeFloorSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
@@ -30,6 +35,9 @@ const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
 const WALL_WHERE: Readonly<Record<string, string>> = {
   door: '방 사이 벽', terrace: '바깥벽', window: '바깥벽', whiteboard: '북쪽 벽', notice: '북쪽 벽', calendar: '북쪽 벽',
 };
+
+/** 벽의 재질: 무엇이 달라지는지 한마디씩. */
+const SKIN_NOTE: Readonly<Record<string, string>> = { plain: '재질 지우기', glass: '뒤가 비쳐요', frost: '윤곽만 비쳐요', rail: '허리 높이' };
 
 /** 가구 목록: 자리 세트가 먼저, 그 뒤로 템플릿 아홉 가지. */
 const CHOICES: ReadonlyArray<{ place: string; name: string; size: string }> = [
@@ -54,6 +62,11 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
   // 고른 방과 벽을 사이에 두고 맞닿은 방들(합칠 수 있는 방).
   const neighbors = useMemo(() => officeRoomNeighbors(rooms, roomIndex), [rooms, roomIndex]);
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
+  // 옵션을 보여 줄 벽붙이의 갈래: 붙이는 중이면 그 종류, 아니면 고른 것의 종류. 문과 테라스 문은 문짝, 창문은 모양 · 폭 · 블라인드.
+  const wallKindNow = edit.wallKind || wallItem?.kind || '';
+  const wallOf = wallKindNow === 'door' || wallKindNow === 'terrace' ? 'door' : wallKindNow === 'window' ? 'window' : '';
+  // 고른 벽 구간이 지금 보여 주는 재질(보통 벽이면 null).
+  const skinLook = edit.skinSpan ? officeWallSpanLook(deco.layout.wallSkins, edit.skinSpan) : null;
   const selected = edit.selectedId ? deco.layout.props.find((prop) => prop.id === edit.selectedId) ?? null : null;
   const isSet = edit.place === OFFICE_SEAT_SET;
   // 색을 고를 대상: 놓으려는 것(자리 세트면 그 책상) 또는 고른 가구.
@@ -172,6 +185,55 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
       )}
 
       {tool === 'wall' && (
+        <section aria-labelledby="office-deco-wallmode">
+          <h2 id="office-deco-wallmode">벽</h2>
+          <div className="office-deco-grid office-deco-tools" role="group" aria-label="벽에 할 일">
+            <button type="button" className="office-deco-item" aria-pressed={edit.wallMode === 'item'} onClick={() => store.setWallMode('item')}>
+              <b>붙이기</b>
+              <span>문 · 창 · 보드</span>
+            </button>
+            <button type="button" className="office-deco-item" aria-pressed={edit.wallMode === 'skin'} onClick={() => store.setWallMode('skin')}>
+              <b>재질</b>
+              <span>유리 · 난간</span>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {tool === 'wall' && edit.wallMode === 'skin' && (
+        <>
+          <section aria-labelledby="office-deco-skin">
+            <h2 id="office-deco-skin">벽 재질</h2>
+            <div className="office-deco-grid office-deco-tools">
+              {OFFICE_WALL_SKIN_ORDER.map((kind) => (
+                <button key={kind} type="button" className="office-deco-item" aria-pressed={edit.skinKind === kind} onClick={() => store.chooseSkin(kind)}>
+                  <b>{OFFICE_WALL_SKIN_NAMES[kind]}</b>
+                  <span>{SKIN_NOTE[kind]}</span>
+                </button>
+              ))}
+            </div>
+            <p className="office-deco-help">벽을 따라 끌면 한 칸씩 칠해집니다. 유리와 난간도 벽이라 지나갈 수는 없습니다.</p>
+          </section>
+
+          <section aria-labelledby="office-deco-skin-selected">
+            <h2 id="office-deco-skin-selected">고른 벽</h2>
+            <div className="office-deco-box">
+              <strong>{skinLook && edit.skinSpan ? `${OFFICE_WALL_SKIN_NAMES[skinLook.kind]} ${edit.skinSpan.to - edit.skinSpan.from}칸` : '없음'}</strong>
+              {skinLook && skinLook.kind !== 'rail' && (
+                <>
+                  <Choices label="비침" hint="유리가 비치는 정도" items={OFFICE_GLASS_DIMS} value={skinLook.dim} name={(dim) => OFFICE_GLASS_DIM_NAMES[dim]} onPick={(dim) => store.setSkinOption({ dim })} />
+                  <Choices label="블라인드" items={OFFICE_BLINDS} value={skinLook.blind} name={(blind) => OFFICE_BLIND_NAMES[blind]} onPick={(blind) => store.setSkinOption({ blind })} />
+                </>
+              )}
+              <div className="office-deco-row">
+                <button type="button" className="office-deco-btn" disabled={!skinLook} onClick={() => store.removeSelected()}>보통 벽으로 <kbd>Del</kbd></button>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {tool === 'wall' && edit.wallMode === 'item' && (
         <>
           <section aria-labelledby="office-deco-wall">
             <h2 id="office-deco-wall">벽에 붙일 것</h2>
@@ -205,6 +267,29 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
                   ))}
                 </div>
               )}
+              {/* 문짝: 붙이는 중이면 다음에 붙일 문의 것, 붙여 둔 문을 골랐으면 그 문의 것. */}
+              {wallOf === 'door' && (
+                <Choices label="문짝" items={OFFICE_DOOR_LEAF_ORDER} value={edit.wallKind ? edit.wallLeaf : wallItem?.leaf ?? 'none'}
+                  name={(leaf) => OFFICE_DOOR_LEAF_NAMES[leaf]} onPick={(leaf) => store.chooseDoorLeaf(leaf)} />
+              )}
+              {wallOf === 'window' && (
+                <Choices label="모양" hint="창의 모양" items={OFFICE_WINDOW_FORM_ORDER} value={edit.wallKind ? edit.wallForm : wallItem ? officeWindowFormOf(wallItem) : 'normal'}
+                  name={(form) => OFFICE_WINDOW_SHAPES[form].name} onPick={(form) => store.chooseWindowForm(form)} />
+              )}
+              {/* 폭과 블라인드는 붙여 둔 창을 골랐을 때만. */}
+              {!edit.wallKind && wallItem?.kind === 'window' && (
+                <>
+                  <div className="office-deco-opt">
+                    <span>폭</span>
+                    <div className="office-deco-row" role="group" aria-label="창의 폭">
+                      <button type="button" className="office-deco-btn" aria-label="한 칸 좁게" aria-disabled={wallItem.to - wallItem.from <= OFFICE_WINDOW_MIN_WIDTH} onClick={() => store.nudgeWindowWidth(-1)}>−</button>
+                      <span className="office-deco-count" aria-live="polite">{wallItem.to - wallItem.from}칸</span>
+                      <button type="button" className="office-deco-btn" aria-label="한 칸 넓게" aria-disabled={wallItem.to - wallItem.from >= OFFICE_WINDOW_MAX_WIDTH} onClick={() => store.nudgeWindowWidth(1)}>+</button>
+                    </div>
+                  </div>
+                  <Choices label="블라인드" items={OFFICE_BLINDS} value={wallItem.blind ?? 0} name={(blind) => OFFICE_BLIND_NAMES[blind]} onPick={(blind) => store.setWindowBlind(blind)} />
+                </>
+              )}
               <div className="office-deco-row">
                 <button type="button" className="office-deco-btn" disabled={!wallItem} onClick={() => store.removeSelected()}>떼기 <kbd>Del</kbd></button>
               </div>
@@ -212,6 +297,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
               <p className="office-deco-help">1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드는 번호마다 따로 저장되고, 떼어도 그림은 남습니다.</p>
             )}
+            {wallOf === 'door' && <p className="office-deco-help">문짝은 가까이 가면 열리고 지나가면 닫힙니다. 테라스 문은 앞에서 <kbd>F</kbd>로 여닫습니다.</p>}
           </section>
         </>
       )}
@@ -282,11 +368,18 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
               <dt>걷어 내기</dt><dd>네모를 끌어 잡기</dd>
             </>
           )}
-          {tool === 'wall' && (
+          {tool === 'wall' && edit.wallMode === 'item' && (
             <>
               <dt>붙이기</dt><dd>고른 뒤 벽 누르기</dd>
               <dt>옮기기</dt><dd>붙인 것을 끌기</dd>
               <dt>떼기</dt><dd><kbd>Delete</kbd></dd>
+            </>
+          )}
+          {tool === 'wall' && edit.wallMode === 'skin' && (
+            <>
+              <dt>칠하기</dt><dd>재질을 고른 뒤 벽을 따라 끌기</dd>
+              <dt>고르기</dt><dd>칠한 벽 누르기</dd>
+              <dt>지우기</dt><dd><kbd>Delete</kbd></dd>
             </>
           )}
           <dt>그만두기</dt><dd><kbd>Esc</kbd></dd>

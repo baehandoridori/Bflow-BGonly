@@ -294,7 +294,7 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
   // while the view is on its way the focus goes with it (no second, slower glide on top of the first)
   assert.match(stage, /const eased = this\.snapCamera \|\| \(turning && this\.focusSettled\) \? \{ \.\.\.target, settled: true \}/);
   // it keeps drawing only until the view has arrived
-  assert.match(stage, /\|\| !eased\.settled \|\| !turned\.settled \|\| marking \|\| dropping \|\| this\.hop > 0;/);
+  assert.match(stage, /\|\| !eased\.settled \|\| !turned\.settled \|\| marking \|\| dropping \|\| swinging \|\| this\.hop > 0;/);
   // what F reaches and what the mouse points at are judged from the camera of this frame
   assert.ok(stage.indexOf('this.eye = pose.position;') > 0 && stage.indexOf('this.eye = pose.position;') < stage.indexOf('const action = this.open ? null : this.fAction()'));
   assert.match(stage, /officeBoardInReach\(this\.grid, deco\.layout\.wallItems, this\.walker, this\.eye\)/);

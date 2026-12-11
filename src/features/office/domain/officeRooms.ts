@@ -32,6 +32,8 @@ import { OFFICE_FLOOR_SWATCHES, OFFICE_WALL_SWATCHES, officePropOnFloor } from '
 import { officeFurniture, officeFurnitureSolids } from './officeFurniture.ts';
 import { OFFICE_BODY_RADIUS, buildOfficeGrid, officeDoorRun, officeNearestFree, officeRoomAt, officeWallRunAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
+import { OFFICE_WINDOW_MAX_WIDTH, OFFICE_WINDOW_MIN_WIDTH, OFFICE_WINDOW_SHAPES, officeDecoPruneWallSkins, officeWallItemWith } from './officeWallSkins.ts';
+import type { OfficeWindowForm } from '../../../shared/officeLayout.ts';
 
 const EPS = 1e-6;
 
@@ -235,10 +237,11 @@ export function officeFloorPaint(deco: OfficeDeco, rect: OfficeRect, fromRoom: n
     next = rooms.map((room, index) => { const rects = rectsBy.get(index); return rects ? { ...room, rects } : room; });
   }
   // 바깥벽이 방 사이 벽으로 바뀌면 거기 붙어 있던 창문은 설 자리를 잃는다.
-  const kept = officePruneWallItems(buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), layout.wallItems);
+  const relaid = buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), kept = officePruneWallItems(relaid, layout.wallItems);
   return {
     ok: true, room: target, joined, created, cells, lostItems: layout.wallItems.length - kept.length, walled,
-    deco: { ...deco, layout: { ...layout, rooms: next, wallItems: kept } },
+    // 벽이 없어진 변에 적혀 있던 재질도 지운다(그 자리에 벽이 다시 생겨도 옛 재질이 되살아나지 않게).
+    deco: officeDecoPruneWallSkins({ ...deco, layout: { ...layout, rooms: next, wallItems: kept } }, relaid),
   };
 }
 
@@ -284,10 +287,11 @@ export function officeRoomsMerge(deco: OfficeDeco, keep: number, absorb: number)
     if (index === at) next.push({ ...rooms[keep], rects });
     else if (index !== keep && index !== absorb) next.push(room);
   });
-  const wallItems = officePruneWallItems(buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), layout.wallItems);
+  const relaid = buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), wallItems = officePruneWallItems(relaid, layout.wallItems);
   return {
     ok: true, room: at, cells, lostItems: layout.wallItems.length - wallItems.length,
-    deco: { ...deco, layout: { ...layout, rooms: next, wallItems } },
+    // 없어진 사이 벽의 재질도 함께 지운다.
+    deco: officeDecoPruneWallSkins({ ...deco, layout: { ...layout, rooms: next, wallItems } }, relaid),
   };
 }
 
@@ -346,7 +350,7 @@ export function officeFloorErase(deco: OfficeDeco, rect: OfficeRect, standers: r
   }
   return {
     ok: true, cells, lostProps: layout.props.length - props.length, lostItems: layout.wallItems.length - wallItems.length, lostRooms: rooms.length - next.length,
-    deco: { layout: { ...layout, rooms: next, wallItems, props, spawn }, mySeat },
+    deco: officeDecoPruneWallSkins({ layout: { ...layout, rooms: next, wallItems, props, spawn }, mySeat }, bare),
   };
 }
 
@@ -497,6 +501,64 @@ export function officePickWallItem(items: readonly OfficeWallItem[], aim: Office
   return best;
 }
 
+/** 마우스가 가리키는 벽의 한 칸(재질을 칠할 변). h 는 가로 벽(z = line), v 는 세로 벽(x = line). 벽을 가리키지 않으면 null. */
+export function officeWallEdgeAim(grid: OfficeGrid, aim: OfficeAim): { dir: 'h' | 'v'; line: number; at: number } | null {
+  // 벽 구간의 끝을 조금 벗어나도 그 벽으로 보지만(WALL_SLACK), 같은 선 위에 바로 그 자리의 벽이 있으면 그쪽이 먼저다 —
+  // 한 줄로 이어진 두 벽(바깥벽과 방 사이 벽)의 이음매 옆 칸을 가리켰을 때 옆 벽의 끝 칸이 잡히지 않게.
+  let best: { dir: 'h' | 'v'; line: number; at: number } | null = null, bestScore = Infinity, bestInside = false;
+  for (const run of grid.walls) {
+    const hit = aimOn(run, 0, OFFICE_WALL_HEIGHT, aim);
+    if (!hit) continue;
+    const inside = hit.along >= run.from && hit.along <= run.to;
+    if (best && (inside === bestInside ? hit.score >= bestScore : !inside)) continue;
+    best = { dir: horizontal(run.side) ? 'h' : 'v', line: run.line, at: Math.min(run.to - 1, Math.max(run.from, Math.floor(hit.along))) };
+    bestScore = hit.score; bestInside = inside;
+  }
+  return best;
+}
+
+/** 끄는 동안: 이 벽 선을 따라 마우스가 어디까지 갔는지(벽면을 가리키면 벽면의 자리, 아니면 바닥의 자리). */
+export function officeWallAlongAim(dir: 'h' | 'v', line: number, aim: OfficeAim): number {
+  const ray = aim.ray;
+  if (dir === 'h' && ray && Math.abs(ray.dz) > EPS) {
+    const t = (line - ray.oz) / ray.dz, y = ray.oy + t * ray.dy;
+    if (t > 0 && y >= 0 && y <= OFFICE_WALL_HEIGHT) return ray.ox + t * ray.dx;
+  }
+  return dir === 'h' ? aim.x : aim.z;
+}
+
+/**
+ * 붙어 있는 창문의 모양(보통 · 넓은 창 · 통창)이나 폭을 바꾼다. 모양을 바꾸면 그 모양의 높이와 처음 폭이 되고(벽이 짧으면 벽에
+ * 들어가는 만큼), 폭만 바꾸면 높이는 그대로다. 가운데를 지키되 반 칸 간격에 맞추고 벽 구간 안으로 당긴다.
+ * 그 벽에 들어가지 않거나 옆의 것과 겹치면 null. 달라질 것이 없으면 받은 것을 그대로 돌려준다.
+ */
+export function officeWindowReshape(grid: OfficeGrid, deco: OfficeDeco, id: string, change: { form?: OfficeWindowForm | 'normal'; width?: number }): OfficeDeco | null {
+  const item = deco.layout.wallItems.find((found) => found.id === id);
+  if (!item || item.kind !== 'window') return null;
+  const run = officeWallItemRun(grid, item);
+  if (!run) return null;
+  const step = OFFICE_WALL_ITEM_SHAPES.window.step, room = Math.floor((run.to - run.from) / step + EPS) * step;
+  const formed = change.form !== undefined ? officeWallItemWith(item, { form: change.form }) : item;
+  const asked = change.width ?? (change.form !== undefined ? Math.min(OFFICE_WINDOW_SHAPES[change.form].width, room) : item.to - item.from);
+  const width = Math.min(OFFICE_WINDOW_MAX_WIDTH, Math.max(OFFICE_WINDOW_MIN_WIDTH, asked));
+  if (room < width - EPS) return null;
+  const mid = (item.from + item.to) / 2;
+  // + 0: 반올림이 -0 을 낼 수 있다(파일에는 0 으로 적혀서, 저장한 것과 읽은 것이 달라 보인다).
+  const from = Math.min(run.to - width, Math.max(run.from, Math.round((mid - width / 2) / step) * step)) + 0;
+  const next: OfficeWallItem = formed.from === from && formed.to === from + width ? formed : { ...formed, from, to: from + width };
+  if (next === item) return deco;
+  if (!officeWallItemFits(grid, deco.layout.wallItems, next, item.id)) return null;
+  return withWallItems(deco, deco.layout.wallItems.map((found) => (found.id === id ? next : found)));
+}
+
+/** 벽붙이 하나의 고르는 옵션(문짝 · 블라인드)을 바꾼다. 없는 id 거나 달라질 것이 없으면 받은 것을 그대로 돌려준다. */
+export function officeWallItemOption(deco: OfficeDeco, id: string, patch: Parameters<typeof officeWallItemWith>[1]): OfficeDeco {
+  const item = deco.layout.wallItems.find((found) => found.id === id);
+  if (!item) return deco;
+  const next = officeWallItemWith(item, { leaf: patch.leaf, blind: patch.blind });
+  return next === item ? deco : withWallItems(deco, deco.layout.wallItems.map((found) => (found.id === id ? next : found)));
+}
+
 /**
  * 새 벽붙이의 id: '<종류>-숫자' 꼴 가운데 가장 큰 수의 다음.
  * 화이트보드만 다르다 — 비어 있는 가장 작은 번호를 받는다(번호가 그 보드의 그림이 저장되는 자리라서, 1번을 뗐다가
@@ -522,9 +584,13 @@ function withWallItems(deco: OfficeDeco, wallItems: OfficeWallItem[]): OfficeDec
 }
 
 /** 벽에 하나를 붙인다. 높이는 종류가(화이트보드는 고른 크기가) 정한다. 새로 붙인 id 도 돌려준다. */
-export function officeWallItemAdd(deco: OfficeDeco, kind: OfficeWallItemKind, spot: OfficeWallSpot, size: OfficeWhiteboardSize = 'normal'): { deco: OfficeDeco; id: string } {
+export function officeWallItemAdd(
+  deco: OfficeDeco, kind: OfficeWallItemKind, spot: OfficeWallSpot, size: OfficeWhiteboardSize = 'normal',
+  /** 고르는 옵션(문짝 · 창의 모양). 그 종류에 없는 것은 버린다. 창의 모양을 주면 높이는 그 모양의 것이다(폭은 spot 이 정한다). */
+  extra: Parameters<typeof officeWallItemWith>[1] = {},
+): { deco: OfficeDeco; id: string } {
   const shape = officeWallItemShape(kind, size), id = nextWallItemId(deco.layout.wallItems, kind);
-  const item: OfficeWallItem = { id, kind, side: spot.side, line: spot.line, from: spot.from, to: spot.to, y0: shape.y0, y1: shape.y1 };
+  const item = officeWallItemWith({ id, kind, side: spot.side, line: spot.line, from: spot.from, to: spot.to, y0: shape.y0, y1: shape.y1 }, extra);
   return { deco: withWallItems(deco, [...deco.layout.wallItems, item]), id };
 }
 

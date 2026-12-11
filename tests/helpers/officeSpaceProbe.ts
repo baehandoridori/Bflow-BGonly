@@ -25,7 +25,8 @@ import type { OfficeGrid } from '../../src/features/office/domain/officeGrid.ts'
 import { findOfficePath } from '../../src/features/office/domain/officePath.ts';
 import { OFFICE_CURB_HEIGHT, OfficeScene } from '../../src/features/office/render/OfficeScene.ts';
 
-type Rooms = Pick<OfficeLayout, 'rooms' | 'wallItems'>;
+// (wallSkins: 벽의 재질 — 유리도 난간도 '서 있는 벽'이라, 장면이 그것으로 세운 상자를 아래의 검사가 그대로 본다)
+type Rooms = Pick<OfficeLayout, 'rooms' | 'wallItems' | 'wallSkins'>;
 
 // ─── 따로 셈한 칸 지도 ───
 

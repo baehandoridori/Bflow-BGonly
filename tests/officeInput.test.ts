@@ -99,7 +99,8 @@ test('F sits and stands: within reach of my seat, and a held key counts once', (
   // seated, the walk is not stepped (the chair's own cell blocks the way) and nothing keeps the loop running
   assert.match(stage, /if \(!seated\) stepOfficeWalker\(this\.walker, this\.grid, input, dt\);/);
   // (a view angle that is still gliding to the one that was picked keeps it running as well — tests/officeViewAngle.test.ts)
-  assert.match(stage, /const active = \(!seated && \(officeWalkerBusy\(this\.walker\) \|\| input\.x !== 0 \|\| input\.z !== 0\)\) \|\| !eased\.settled \|\| !turned\.settled \|\| marking \|\| dropping \|\| this\.hop > 0;/);
+  // (…and a door leaf that is still folding open or shut — tests/officeWallSkins.test.ts)
+  assert.match(stage, /const active = \(!seated && \(officeWalkerBusy\(this\.walker\) \|\| input\.x !== 0 \|\| input\.z !== 0\)\) \|\| !eased\.settled \|\| !turned\.settled \|\| marking \|\| dropping \|\| swinging \|\| this\.hop > 0;/);
   // …besides a cloud of gas, the little speech bubble, and air that has not cleared yet (tests/officeInteract.test.ts)
   assert.match(stage, /this\.busy = active \|\| /);
   // a wall that is still sliding down or up keeps the loop running too
