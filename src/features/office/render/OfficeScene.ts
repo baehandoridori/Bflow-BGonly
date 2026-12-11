@@ -31,7 +31,7 @@
  * (방을 다시 지으면 모두 닫힌 그림으로 돌아가므로, 무대가 열려 있는 것을 다시 알려 준다).
  */
 import {
-  BoxGeometry, BufferGeometry, CircleGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
+  BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
   RingGeometry, Scene, ShaderMaterial,
 } from 'three';
 import type { DataTexture, Material, Object3D, Texture } from 'three';
@@ -169,6 +169,12 @@ export class OfficeScene {
   private readonly ghost = new Group();
   private readonly highlight: Mesh;
   private readonly highlightMaterial: MeshBasicMaterial;
+  /** 여럿을 고른 가구들을 덮는 네모들(한 물체에 모아 그린다 — 수백 개여도 그리는 부름은 하나). */
+  private readonly picks: Mesh;
+  private readonly picksMaterial: MeshBasicMaterial;
+  private picksRoom = 0;
+  /** 끌어 잡는 고르기 네모: 옅은 면과 테두리. */
+  private readonly band: Group;
   private gridMesh: Mesh | null = null;
   private gridOn = false;
   /** 바닥이 없는 땅의 격자(바닥을 깔거나 걷어 내는 동안만 보인다). */
@@ -225,6 +231,22 @@ export class OfficeScene {
     this.highlight = new Mesh(this.own(new PlaneGeometry(1, 1)), this.highlightMaterial);
     this.highlight.rotation.x = -Math.PI / 2; this.highlight.visible = false; this.highlight.renderOrder = 5;
     this.world.add(this.highlight);
+    // 여럿을 고른 가구들의 표시: 한 개를 골랐을 때와 같은 네모를 가구마다. 자리는 setPicks 가 채운다.
+    this.picksMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.38, depthWrite: false, depthTest: false, side: DoubleSide }));
+    this.picks = new Mesh(this.own(new BufferGeometry()), this.picksMaterial);
+    this.picks.visible = false; this.picks.renderOrder = 5; this.picks.frustumCulled = false;
+    this.world.add(this.picks);
+    // 고르기 네모: 옅은 면 위에 한 점 굵기의 테두리(도트 세계의 한 점).
+    const bandFill = new Mesh(this.highlight.geometry, this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.14, depthWrite: false, depthTest: false })));
+    bandFill.rotation.x = -Math.PI / 2; bandFill.renderOrder = 6;
+    const bandEdge = new LineLoop(
+      this.own(new BufferGeometry().setAttribute('position', new Float32BufferAttribute([-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5], 3))),
+      this.own(new LineBasicMaterial({ color: officeColor(HIGHLIGHT_OK), depthWrite: false, depthTest: false })),
+    );
+    bandEdge.renderOrder = 7;
+    this.band = new Group();
+    this.band.add(bandFill, bandEdge); this.band.visible = false;
+    this.world.add(this.band);
     // 벽에 붙일 것이 놓일 자리·고른 벽붙이를 덮는 반투명한 상자.
     this.wallMarkMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.45, depthWrite: false, depthTest: false }));
     this.wallMark = new Mesh(this.own(new BoxGeometry(1, 1, 1)), this.wallMarkMaterial);
@@ -726,6 +748,44 @@ export class OfficeScene {
     this.highlight.scale.set(box.x1 - box.x0, box.z1 - box.z0, 1);
     this.highlight.position.set((box.x0 + box.x1) / 2, 0.04, (box.z0 + box.z1) / 2);
     this.highlightMaterial.color.copy(officeColor(ok ? HIGHLIGHT_OK : HIGHLIGHT_BAD));
+  }
+
+  /**
+   * 여럿을 고른 가구들을 덮는 네모들. ok 가 아니면 모두 빨갛게(덩어리째 놓을 수 없는 자리). null 이거나 비었으면 감춘다.
+   * 네모가 몇 개든 한 물체다: 꼭짓점만 다시 채우고, 모자랄 때만 자리를 두 배로 늘린다.
+   */
+  setPicks(boxes: readonly OfficeSolid[] | null, ok = true): void {
+    const count = boxes?.length ?? 0;
+    this.picks.visible = count > 0 && !this.disposed;
+    if (!boxes || !this.picks.visible) return;
+    let geometry = this.picks.geometry as BufferGeometry;
+    if (count > this.picksRoom) {
+      this.picksRoom = Math.max(16, this.picksRoom * 2, count);
+      this.owned.delete(geometry); geometry.dispose();
+      geometry = this.own(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(new Float32Array(this.picksRoom * 18), 3)));
+      this.picks.geometry = geometry;
+    }
+    const position = geometry.getAttribute('position') as Float32BufferAttribute, at = position.array as Float32Array, y = 0.04;
+    boxes.forEach((box, index) => {
+      // 네모 하나 = 세모 둘(위에서 보아 앞면).
+      at.set([box.x0, y, box.z0, box.x0, y, box.z1, box.x1, y, box.z1, box.x0, y, box.z0, box.x1, y, box.z1, box.x1, y, box.z0], index * 18);
+    });
+    position.needsUpdate = true;
+    geometry.setDrawRange(0, count * 6);
+    this.picksMaterial.color.copy(officeColor(ok ? HIGHLIGHT_OK : HIGHLIGHT_BAD));
+  }
+
+  /** 고른 표시 네모의 수(점검용). */
+  pickMarks(): number {
+    return this.picks.visible ? (this.picks.geometry as BufferGeometry).drawRange.count / 6 : 0;
+  }
+
+  /** 끌어 잡는 고르기 네모(바닥의 자리). null 이면 감춘다. */
+  setBand(box: OfficeSolid | null): void {
+    this.band.visible = !!box && !this.disposed;
+    if (!box) return;
+    this.band.scale.set(box.x1 - box.x0, 1, box.z1 - box.z0);
+    this.band.position.set((box.x0 + box.x1) / 2, 0.05, (box.z0 + box.z1) / 2);
   }
 
   /** 벽 위의 한 자리를 덮는 상자(벽에 붙일 것이 놓일 자리, 고른 벽붙이). ok 가 아니면 빨갛게. null 이면 감춘다. */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
-  officeEditKey, officeKeyDirection,
+  officeEditKey, officeKeyDirection, officeNudgeKey,
 } from '../src/features/office/domain/officeInput.ts';
 
 test('movement keys are read by their position on the keyboard, so WASD works while typing Korean', () => {
@@ -86,6 +86,17 @@ test('decorating keys: Ctrl+Z and Ctrl+Y, R, Delete and Esc — by key position,
   }
   // plain Z and Y, the movement keys and F are not decorating keys
   for (const code of ['KeyZ', 'KeyY', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'KeyF', 'Enter', 'Space', 'Tab', '']) assert.equal(officeEditKey({ code }), null, code);
+  // several pieces at once: Ctrl+A picks every piece in the room, Ctrl+D copies what is picked — and not with Shift or Alt
+  assert.equal(officeEditKey({ code: 'KeyA', ctrlKey: true }), 'all');
+  assert.equal(officeEditKey({ code: 'KeyD', metaKey: true }), 'copy');
+  for (const event of [{ code: 'KeyA', ctrlKey: true, shiftKey: true }, { code: 'KeyD', ctrlKey: true, shiftKey: true }, { code: 'KeyA', ctrlKey: true, altKey: true }, { code: 'KeyY', ctrlKey: true, shiftKey: true }]) {
+    assert.equal(officeEditKey(event), null, JSON.stringify(event));
+  }
+  // the arrows move the picked pieces a cell (the stage asks only with several picked); WASD always walks
+  assert.deepEqual([officeNudgeKey({ code: 'ArrowLeft' }), officeNudgeKey({ code: 'ArrowRight' }), officeNudgeKey({ code: 'ArrowUp' }), officeNudgeKey({ code: 'ArrowDown' })], [[-1, 0], [1, 0], [0, -1], [0, 1]]);
+  for (const event of [{ code: 'KeyW' }, { code: 'KeyA' }, { code: 'KeyD' }, { code: 'Arrow' }, { code: 'ArrowLeft', shiftKey: true }, { code: 'ArrowLeft', ctrlKey: true }, { code: 'ArrowUp', altKey: true }, { code: 'ArrowUp', metaKey: true }]) {
+    assert.equal(officeNudgeKey(event), null, JSON.stringify(event));
+  }
   // the stage asks only while decorating, after the typing check and before the app-shortcut check lets Ctrl chords through
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /if \(isOfficeTypingTarget\(document\.activeElement as HTMLElement \| null\)\) return;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);

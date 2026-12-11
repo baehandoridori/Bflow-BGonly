@@ -32,7 +32,8 @@ export const OFFICE_FLOOR_SWATCHES: readonly string[] = ['#8a6f5a', '#b08b63', '
 export const OFFICE_WALL_SWATCHES: readonly string[] = ['#cfc8ba', '#ece7dc', '#b9c7c0', '#c3cbdc', '#e2c9c0', '#d9cfa8', '#8f93a6', '#4b4a6a'];
 
 export function officeSnapHalf(value: number): number {
-  return Math.round(value * 2) / 2;
+  // + 0: 반올림이 -0 을 내면 파일에는 0 으로 적혀, 저장한 것과 읽은 것이 달라 보인다.
+  return Math.round(value * 2) / 2 + 0;
 }
 
 /** 반 칸에 맞추고, 크기 size 의 것이 칸 지도 밖으로 나가지 않게 당긴다. */
@@ -163,6 +164,129 @@ export function officePartsBox(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x
   return box;
 }
 
+// ─── 여러 개를 함께 다루기 (네모로 고르기, 같이 옮기기 · 돌리기 · 복제) ───
+
+/** 네모(바닥의 자리)에 걸친 가구들. 맞닿기만 한 것은 걸친 것이 아니다. 모르는 종류는 고르지 않는다. 목록의 순서 그대로. */
+export function officePropsInBox(props: readonly OfficeProp[], box: OfficeSolid): OfficeProp[] {
+  return props.filter((prop) => {
+    const rect = officePropRect(prop);
+    return !!rect && rect.x0 < box.x1 - TOUCH && rect.x1 > box.x0 + TOUCH && rect.z0 < box.z1 - TOUCH && rect.z1 > box.z0 + TOUCH;
+  });
+}
+
+/** 그 방(칸 지도의 번호)에 놓인 가구들. room 이 -1 이면 바닥 위의 가구 전부. 모르는 종류는 고르지 않는다. */
+export function officePropsInRoom(grid: OfficeGrid, props: readonly OfficeProp[], room: number): OfficeProp[] {
+  return props.filter((prop) => {
+    const rect = officePropRect(prop);
+    if (!rect) return false;
+    const at = officeRoomAt(grid, Math.floor(rect.x0 + TOUCH), Math.floor(rect.z0 + TOUCH));
+    return room < 0 ? at >= 0 : at === room;
+  });
+}
+
+/**
+ * 덩어리가 놓일 자리를 여러 번 물어볼 때 쓰는 바탕: 칸 지도와, 덩어리 밖의 가구가 막는 네모들. 한 번 만들어 두고 자리마다 묻는다
+ * (끄는 동안 반 칸마다, 복제할 빈자리를 찾을 때 후보마다). 규칙은 officePropFits 와 같다 — tests/officeMultiSelect.test.ts 가 견준다.
+ */
+export interface OfficeFitField {
+  grid: OfficeGrid;
+  /** 덩어리 밖의, 겹치면 안 되는 가구들의 네모(러그 · 모르는 종류는 없다). */
+  blocks: OfficeSolid[];
+}
+
+/** skip 에 든 가구(옮기는 덩어리 자신)는 빼고 바탕을 만든다. */
+export function officeFitField(grid: OfficeGrid, props: readonly OfficeProp[], skip: ReadonlySet<string> = new Set()): OfficeFitField {
+  const blocks: OfficeSolid[] = [];
+  for (const prop of props) {
+    if (skip.has(prop.id)) continue;
+    const rect = officePropRect(prop);
+    if (rect && officeFurniture(prop.kind)?.solid !== null) blocks.push(rect);
+  }
+  return { grid, blocks };
+}
+
+/** 덩어리가 통째로 (dx, dz) 만큼 옮겨진 자리에 놓이는지: 하나라도 못 놓으면 전체가 못 놓는다. 덩어리 안의 가구끼리는 따지지 않는다. */
+export function officeGroupFits(field: OfficeFitField, members: readonly OfficeDraftProp[], dx = 0, dz = 0, standers: readonly OfficeFloorPoint[] = []): boolean {
+  const m = OFFICE_STANDER_MARGIN;
+  for (const member of members) {
+    const moved = dx || dz ? { ...member, x: member.x + dx, z: member.z + dz } : member;
+    const template = officeFurniture(moved.kind), rect = officePropRect(moved);
+    if (!template || !rect || !officePropOnFloor(field.grid, moved)) return false;
+    if (template.solid === null) continue;
+    for (const p of standers) if (p.x > rect.x0 - m && p.x < rect.x1 + m && p.z > rect.z0 - m && p.z < rect.z1 + m) return false;
+    for (const block of field.blocks) {
+      if (rect.x0 < block.x1 - TOUCH && rect.x1 > block.x0 + TOUCH && rect.z0 < block.z1 - TOUCH && rect.z1 > block.z0 + TOUCH) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * 덩어리를 그 가운데를 축으로 90도 돌린 모습(가구 하나를 돌릴 때와 같은 방향 — 자리 세트의 의자가 남 → 동 → 북 → 서로 간다).
+ * 가구마다 자리가 축을 돌아 옮겨지고 제 방향도 한 번 돈다. 세워 둔 그림(화분)은 자리만 옮겨진다.
+ * 축은 덩어리를 두르는 네모의 가운데다. 그 가운데가 반 칸 눈금과 어긋나는 모양(가로와 세로의 차가 반 칸의 홀수 배)이면 축을
+ * 1/4칸 옆에 둔다 — 누울 때와 설 때 반대쪽으로 두어서, 네 번 돌리면 제자리다. 놓을 수 있는지는 따지지 않는다(officeGroupFits).
+ */
+export function officeGroupTurn<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>(members: readonly T[]): T[] | null {
+  const box = officePartsBox(members);
+  if (!box) return null;
+  const w = box.x1 - box.x0, d = box.z1 - box.z0, gz = (box.z0 + box.z1) / 2;
+  let gx = (box.x0 + box.x1) / 2;
+  if (!Number.isInteger((gx - gz) * 2)) gx += w > d ? 0.25 : -0.25;
+  const turned: T[] = [];
+  for (const member of members) {
+    const template = officeFurniture(member.kind), before = officePropSize(member);
+    if (!template || !before) return null;
+    const rot = (template.upright ? member.rot : (member.rot + 1) % 4) as OfficeProp['rot'], after = officePropSize({ kind: member.kind, rot });
+    if (!after) return null;
+    // 가운데에서 본 자리 (rx, rz) → (rz, -rx): 남쪽에 있던 것이 동쪽으로 간다.
+    const rx = member.x + before.w / 2 - gx, rz = member.z + before.d / 2 - gz;
+    turned.push({ ...member, rot, x: officeSnapHalf(gx + rz - after.w / 2), z: officeSnapHalf(gz - rx - after.d / 2) });
+  }
+  return turned;
+}
+
+/**
+ * 덩어리 안의 가구끼리 겹치지 않는지(러그처럼 겹쳐도 되는 것 · 모르는 종류는 빼고). 덩어리째 옮길 때는 볼 일이 없다(서로의 사이가
+ * 그대로다). 돌릴 때만 본다 — 돌지 않는 넓은 가구(세워 둔 2칸 그림)가 섞이면 돌린 모양이 틀어져 서로 겹칠 수 있다.
+ */
+export function officeGroupApart(members: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>): boolean {
+  const rects: OfficeSolid[] = [];
+  for (const member of members) {
+    const rect = officePropRect(member);
+    if (rect && officeFurniture(member.kind)?.solid !== null) rects.push(rect);
+  }
+  for (let i = 0; i < rects.length; i++) {
+    const a = rects[i];
+    for (let j = i + 1; j < rects.length; j++) {
+      const b = rects[j];
+      if (a.x0 < b.x1 - TOUCH && a.x1 > b.x0 + TOUCH && a.z0 < b.z1 - TOUCH && a.z1 > b.z0 + TOUCH) return false;
+    }
+  }
+  return true;
+}
+
+/** 복제한 덩어리를 원래 것에서 이만큼(칸)까지 떨어진 자리에서 찾는다. 더 멀리는 찾지 않는다 — 엉뚱한 데 놓이지 않게. */
+export const OFFICE_COPY_REACH = 12;
+
+/**
+ * 덩어리를 복제해 놓을 '옆 빈자리': 원래 것에 붙여 동 · 남 · 서 · 북 차례로 보고, 없으면 반 칸씩 띄워 가며 가장 가까운 자리를 찾는다.
+ * field 는 원래 것들까지 막는 것으로 친 바탕이다(복제한 것이 원래 것과 겹치면 안 된다). 자리가 없으면 null.
+ */
+export function officeGroupCopySpot(field: OfficeFitField, members: readonly OfficeDraftProp[], standers: readonly OfficeFloorPoint[] = []): OfficeFloorPoint | null {
+  const box = officePartsBox(members);
+  if (!box) return null;
+  const w = box.x1 - box.x0, d = box.z1 - box.z0, grid = field.grid;
+  for (let gap = 0; gap <= OFFICE_COPY_REACH; gap += 0.5) {
+    for (const [dx, dz] of [[w + gap, 0], [0, d + gap], [-w - gap, 0], [0, -d - gap]] as const) {
+      // 칸 지도 밖으로 나가는 자리는 가구를 하나하나 보지 않고 넘긴다.
+      if (box.x0 + dx < grid.x0 || box.x1 + dx > grid.x0 + grid.w || box.z0 + dz < grid.z0 || box.z1 + dz > grid.z0 + grid.d) continue;
+      if (officeGroupFits(field, members, dx, dz, standers)) return { x: dx, z: dz };
+    }
+  }
+  return null;
+}
+
 // ─── 배치를 바꾸는 연산 (모두 새 값을 돌려준다) ───
 
 function withProps(deco: OfficeDeco, props: OfficeProp[]): OfficeDeco {
@@ -197,6 +321,23 @@ export function officeDecoRemove(deco: OfficeDeco, id: string): OfficeDeco {
   if (!deco.layout.props.some((prop) => prop.id === id)) return deco;
   const next = withProps(deco, deco.layout.props.filter((prop) => prop.id !== id));
   return deco.mySeat === id ? { ...next, mySeat: null } : next;
+}
+
+/** 가구 여럿의 자리·돌린 횟수·색을 한 번에 바꾼다(id → 바꿀 것). 목록의 순서는 그대로다. 해당하는 가구가 없으면 그대로 돌려준다. */
+export function officeDecoPatchProps(deco: OfficeDeco, patches: ReadonlyMap<string, Partial<Pick<OfficeProp, 'x' | 'z' | 'rot' | 'tint'>>>): OfficeDeco {
+  if (!deco.layout.props.some((prop) => patches.has(prop.id))) return deco;
+  return withProps(deco, deco.layout.props.map((prop) => {
+    const patch = patches.get(prop.id);
+    return patch ? { ...prop, ...patch } : prop;
+  }));
+}
+
+/** 가구 여럿을 한 번에 지운다. 내 자리가 그 안에 있었다면 내 자리도 없어진다. 해당하는 가구가 없으면 그대로 돌려준다. */
+export function officeDecoRemoveMany(deco: OfficeDeco, ids: ReadonlySet<string>): OfficeDeco {
+  const props = deco.layout.props.filter((prop) => !ids.has(prop.id));
+  if (props.length === deco.layout.props.length) return deco;
+  const next = withProps(deco, props);
+  return deco.mySeat !== null && ids.has(deco.mySeat) ? { ...next, mySeat: null } : next;
 }
 
 /** 한 종류의 가구를 모두 지운다(직접 그린 그림을 지울 때 그 그림으로 놓은 것들). 없으면 그대로 돌려준다. */
