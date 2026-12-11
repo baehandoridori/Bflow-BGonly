@@ -139,6 +139,9 @@ export class OfficeSeatLabels {
     const width = Math.max(CANVAS_H + TAIL_HALF * 2 + 8, Math.ceil(probe.measureText(label.text).width) + PAD_X * 2);
     // 방에 붙이는 표시는 꼬리가 없다(어느 의자를 가리키는 것이 아니다): 모서리도 덜 둥글게 해서 자리 이름표와 다르게 읽힌다.
     const tail = label.tag ? 0 : TAIL;
+    // 한 번 올린 그림은 크기를 바꿀 수 없다(three 는 처음 올릴 때의 크기로 자리를 잡아 두고, 그 뒤에는 그 안에 덮어 쓰기만 한다).
+    // 이름의 길이가 달라져 폭이 바뀌면 올려 둔 것을 버려, 다음에 새 크기로 다시 올리게 한다 — 안 그러면 앞 이름이 늘어난 채로 남는다.
+    if (canvas.width !== width || canvas.height !== CANVAS_H + tail) plate.texture.dispose();
     // 크기를 바꾸면 캔버스가 비워지고 설정도 처음으로 돌아간다.
     canvas.width = width; canvas.height = CANVAS_H + tail;
     const ctx = canvas.getContext('2d');

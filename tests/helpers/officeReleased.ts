@@ -14,17 +14,22 @@
 import assert from 'node:assert/strict';
 import { parseOfficeSavedLayout as layout1154 } from '../fixtures/office/released/officeLayout.v1154.ts';
 import { parseOfficeSavedLayout as layout1155 } from '../fixtures/office/released/officeLayout.v1155.ts';
+import { parseOfficeSavedLayout as layout1156 } from '../fixtures/office/released/officeLayout.v1156.ts';
 import { parseOfficeSavedArt as art1155 } from '../fixtures/office/released/officeArt.v1155.ts';
 
-/** 배치 파일(office-layout.<계정>.json)을 읽는 배포된 버전들. */
+/**
+ * 배치 파일(office-layout.<계정>.json)을 읽는 배포된 버전들. 1.156.0(사무실 3차)부터 벽 재질 · 문짝 · 창 모양 · 블라인드 ·
+ * 가구의 모양 옵션 · 자리 이름표를 안다 — 그 앞의 두 버전은 그 칸들을 버리고 읽는다.
+ */
 export const OFFICE_RELEASED_LAYOUT: ReadonlyArray<{ version: string; parse: (value: unknown) => unknown }> = [
   { version: '1.154.0', parse: layout1154 },
   { version: '1.155.0', parse: layout1155 },
+  { version: '1.156.0', parse: layout1156 },
 ];
 
-/** 그림 파일(office-art.<계정>.json)을 읽는 배포된 버전들. 1.154.0 과 1.155.0 은 이 파일이 글자 하나 다르지 않다. */
+/** 그림 파일(office-art.<계정>.json)을 읽는 배포된 버전들. 1.154.0 · 1.155.0 · 1.156.0 은 이 파일이 글자 하나 다르지 않다. */
 export const OFFICE_RELEASED_ART: ReadonlyArray<{ version: string; parse: (value: unknown) => unknown }> = [
-  { version: '1.154.0 · 1.155.0', parse: art1155 },
+  { version: '1.154.0 · 1.155.0 · 1.156.0', parse: art1155 },
 ];
 
 /** 파일에 적혔다가 다시 읽힌 값(undefined 인 칸은 사라진다). */
@@ -41,6 +46,15 @@ function assertRead(readers: ReadonlyArray<{ version: string; parse: (value: unk
 /** 새 버전이 저장한 배치 파일을 배포된 버전이 모두 읽는지. 읽은 값을(버전 순서대로) 돌려준다 — 남아야 할 것을 더 견줄 때 쓴다. */
 export function assertReleasedReadLayout(saved: unknown, label = ''): unknown[] {
   return assertRead(OFFICE_RELEASED_LAYOUT, saved, '배치 파일', label);
+}
+
+/**
+ * 위와 같되 버전마다 읽은 값에 '그 버전이 사무실 3차(1.156.0)의 새 칸을 모르는지'(old)를 붙여 돌려준다 — 1.154.0 · 1.155.0 은
+ * 그 칸들(wallSkins · leaf · form · blind · look · seat)을 버리고, 1.156.0 부터는 그대로 둔다.
+ */
+export function assertReleasedReadLayoutByVersion(saved: unknown, label = ''): Array<{ version: string; read: any; old: boolean }> {
+  const reads = assertReleasedReadLayout(saved, label);
+  return OFFICE_RELEASED_LAYOUT.map(({ version }, index) => ({ version, read: reads[index], old: version === '1.154.0' || version === '1.155.0' }));
 }
 
 /** 새 버전이 저장한 그림 파일을 배포된 버전이 모두 읽는지. */
