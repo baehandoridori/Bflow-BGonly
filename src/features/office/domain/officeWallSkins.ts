@@ -34,6 +34,8 @@ export const OFFICE_BLIND_NAMES: Readonly<Record<0 | OfficeBlind, string>> = { 0
 export const OFFICE_BLINDS: ReadonlyArray<0 | OfficeBlind> = [0, 1, 2];
 
 const edgeKey = (dir: 'h' | 'v', line: number, at: number) => `${dir}:${line}:${at}`;
+/** 변 하나의 이름표(officeWallLooks 가 돌려주는 표의 열쇠). */
+export const officeWallEdgeKey = edgeKey;
 const glassy = (kind: OfficeWallSkinKind) => kind === 'glass' || kind === 'frost';
 
 /** 이 변에 벽이 서는지: 변의 양쪽이 같은 방이 아니다(한쪽이 빈 땅이어도 된다. 둘 다 빈 땅이면 아니다). */

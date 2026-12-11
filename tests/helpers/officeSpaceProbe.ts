@@ -450,7 +450,8 @@ export function probeGas(model: SpaceModel, layout: Rooms, pick: number, seconds
       if (problems.length > 3) break;
     }
   }
-  if (!(inside > 0) && !(gas.airAt(spot.x, spot.z).air > 0)) problems.push(`뿜은 묶음에 가스가 남아 있지 않다: (${spot.x}, ${spot.z})`);
+  // 테라스(바깥)에서 뿜은 것은 몇 초면 다 흩어진다 — 남아 있지 않은 것이 맞다(3차 3-2).
+  if (!(inside > 0) && !(gas.airAt(spot.x, spot.z).air > 0) && !gas.airAt(spot.x, spot.z).outdoor) problems.push(`뿜은 묶음에 가스가 남아 있지 않다: (${spot.x}, ${spot.z})`);
   return problems;
 }
 

@@ -8,7 +8,7 @@
  *
  * 설정 '움직임: 최소'(calm): 일렁이지 않고, 옅게만 그린다.
  */
-import { BufferGeometry, DataTexture, Float32BufferAttribute, Group, LinearFilter, Mesh, RGBAFormat, ShaderMaterial, UnsignedByteType } from 'three';
+import { BufferGeometry, DataTexture, Float32BufferAttribute, Group, LinearFilter, Mesh, NearestFilter, RGBAFormat, ShaderMaterial, UnsignedByteType } from 'three';
 import type { OfficeGas } from '../domain/officeGas.ts';
 
 /** 두 겹의 높이(칸)와, 그 겹이 보이기 시작하는 농도를 올려 잡는 값. */
@@ -26,12 +26,14 @@ void main() {
 }`;
 
 const FRAGMENT = `uniform sampler2D map;
+uniform sampler2D mask;
 uniform float time;
 uniform float lift;
 uniform float calm;
 varying vec2 vUv;
 varying vec2 vAt;
 void main() {
+  if (texture2D(mask, vUv).a < 0.5) discard;
   vec4 t = texture2D(map, vUv);
   float n = sin(vAt.x * 2.3 + time * 0.9) * sin(vAt.y * 2.9 - time * 0.7) * 0.6 + sin((vAt.x + vAt.y) * 4.1 + time * 1.3) * 0.4;
   float d = t.a * (1.0 + 0.2 * n * (1.0 - calm)) - lift;
@@ -49,7 +51,10 @@ export class OfficeGasLayer {
   private readonly geometry: BufferGeometry;
   private readonly texture: DataTexture;
   private readonly materials: ShaderMaterial[] = [];
+  /** 큰 칸마다 '여기의 가스를 그린다'(255) · '그리지 않는다'(0). 보이지 않는 공간(실내에서 본 테라스, 그 반대)의 가스를 가린다. */
+  private readonly mask: DataTexture;
   private rev = -1;
+  private masked = false;
 
   constructor(gas: OfficeGas) {
     this.gas = gas;
@@ -65,9 +70,13 @@ export class OfficeGasLayer {
     geometry.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2));
     geometry.setIndex([0, 2, 1, 1, 2, 3]);
     this.geometry = geometry;
+    const mask = new DataTexture(new Uint8Array(gas.w * gas.d * 4).fill(255), gas.w, gas.d, RGBAFormat, UnsignedByteType);
+    mask.magFilter = NearestFilter; mask.minFilter = NearestFilter; mask.generateMipmaps = false;
+    mask.needsUpdate = true;
+    this.mask = mask;
     OFFICE_GAS_LAYERS.forEach((layer, index) => {
       const material = new ShaderMaterial({
-        uniforms: { map: { value: texture }, time: { value: 0 }, lift: { value: layer.lift }, calm: { value: 0 } },
+        uniforms: { map: { value: texture }, mask: { value: mask }, time: { value: 0 }, lift: { value: layer.lift }, calm: { value: 0 } },
         vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false,
       });
       const mesh = new Mesh(geometry, material);
@@ -88,9 +97,22 @@ export class OfficeGasLayer {
     return changed;
   }
 
+  /**
+   * 어느 칸의 가스를 그릴지 정한다. shown 은 (칸 x, 칸 z) → 그릴지. null 이면 모두 그린다(꾸미는 중, 공간이 하나뿐일 때).
+   * 가스의 계산은 그대로다 — 가려진 공간의 가스도 제 방에서 흐르고 옅어진다.
+   */
+  setMask(shown: ((cx: number, cz: number) => boolean) | null): void {
+    if (!shown && !this.masked) return;
+    const gas = this.gas, data = this.mask.image.data as Uint8Array;
+    for (let z = 0, k = 0; z < gas.d; z++) for (let x = 0; x < gas.w; x++, k += 4) data[k + 3] = !shown || shown(gas.x0 + x, gas.z0 + z) ? 255 : 0;
+    this.masked = !!shown;
+    this.mask.needsUpdate = true;
+  }
+
   dispose(): void {
     this.geometry.dispose();
     this.texture.dispose();
+    this.mask.dispose();
     for (const material of this.materials) material.dispose();
   }
 }

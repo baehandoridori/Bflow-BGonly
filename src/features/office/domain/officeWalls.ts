@@ -16,7 +16,8 @@
 import type { OfficeWallItem, OfficeWallSkin } from '../../../shared/officeLayout.ts';
 import { officeDoorRun, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
-import { officeWallLookAt, officeWallLooks } from './officeWallSkins.ts';
+import { officeWallLooksShown } from './officeSpaces.ts';
+import { officeWallLookAt } from './officeWallSkins.ts';
 import type { OfficeWallLook } from './officeWallSkins.ts';
 
 /** 벽의 두께(칸). */
@@ -104,9 +105,12 @@ function resolve(members: Partial<Record<Member, Edge>>): Junction | null {
   return { x0, x1, z0, z1, fill, members };
 }
 
-/** 벽 조각의 평면도. 문은 벽을 뚫는 것(officeDoorRun)만 자리를 비운다. wallSkins 는 벽의 재질(없으면 모두 보통 벽). */
+/**
+ * 벽 조각의 평면도. 문은 벽을 뚫는 것(officeDoorRun)만 자리를 비운다. wallSkins 는 벽의 재질(없으면 모두 보통 벽 —
+ * 테라스의 바깥 둘레만은 칠하지 않아도 난간이다: domain/officeSpaces.ts 의 officeWallLooksShown).
+ */
 export function officeWallPlan(grid: OfficeGrid, wallItems: readonly OfficeWallItem[], wallSkins?: readonly OfficeWallSkin[]): OfficeWallPlan {
-  const looks = officeWallLooks(wallSkins);
+  const looks = officeWallLooksShown(grid, wallItems, wallSkins);
   const cache = new Map<number, Junction[]>();
   const junctionsAt = (vx: number, vz: number): Junction[] => {
     const key = (vz - grid.z0) * (grid.w + 1) + (vx - grid.x0);
