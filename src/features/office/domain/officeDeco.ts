@@ -5,8 +5,8 @@
  * - 놓을 수 없는 곳: 방 밖(바닥이 없거나 두 방에 걸침), 다른 가구와 겹침, 서 있는 사람 위. 러그는 겹쳐도 된다.
  * - 배치(OfficeDeco)는 바꾸지 않는 값으로 다룬다. 연산은 늘 새 값을 돌려주고, 되돌리기는 앞의 값을 그대로 쥐고 있는다.
  */
-import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, isOfficeHexColor } from '../../../shared/officeLayout.ts';
-import type { OfficeLayout, OfficeProp } from '../../../shared/officeLayout.ts';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, isOfficeHexColor, parseOfficeFloorPattern } from '../../../shared/officeLayout.ts';
+import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp } from '../../../shared/officeLayout.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import { officeFurniture, officePropRect, officePropSize } from './officeFurniture.ts';
@@ -212,6 +212,69 @@ export function officeDecoRoomColor(deco: OfficeDeco, roomIndex: number, part: '
   const room = deco.layout.rooms[roomIndex];
   if (!room || !isOfficeHexColor(hex) || room[part] === hex) return deco;
   const rooms = deco.layout.rooms.map((item, index) => (index === roomIndex ? { ...item, [part]: hex } : item));
+  return { ...deco, layout: { ...deco.layout, rooms } };
+}
+
+/** 바닥 무늬를 바꾸는 한 번: 종류를 바꾸거나(둘째 색 · 크기는 그 무늬의 처음 값으로), 지금 무늬의 둘째 색 · 크기를 다듬는다. */
+export interface OfficeFloorPatternPatch {
+  kind?: OfficeFloorPatternKind;
+  /** null 이면 고른 색을 지우고 바탕색에서 계산한 색으로 돌아간다. */
+  second?: string | null;
+  size?: OfficeFloorPatternSize;
+  /** 직접 그린 것(kind 'art')으로 바꿀 때 이어 깔 바닥 그림의 id. */
+  art?: string;
+}
+
+function samePattern(a: OfficeFloorPattern | undefined, b: OfficeFloorPattern | undefined): boolean {
+  return (a?.kind ?? 'wood') === (b?.kind ?? 'wood') && a?.second === b?.second && (a?.size ?? 2) === (b?.size ?? 2) && a?.art === b?.art;
+}
+
+/**
+ * 방 하나의 바닥 무늬를 바꾼다. 바닥의 모양(rects) · 벽 · 가구는 건드리지 않는다 — 그림만 달라진다.
+ * 기본 무늬(나무 널 · 보통 · 둘째 색 없음)가 되면 pattern 칸을 아예 없앤다(예전 파일과 같은 모양).
+ * 받을 수 없는 값(모르는 종류, 색 모양이 아닌 둘째 색, 그림 id 가 아닌 art)이거나 달라진 것이 없으면 그대로 돌려준다.
+ */
+export function officeDecoRoomPattern(deco: OfficeDeco, roomIndex: number, patch: OfficeFloorPatternPatch): OfficeDeco {
+  const room = deco.layout.rooms[roomIndex];
+  if (!room) return deco;
+  const now = room.pattern, kind = patch.kind ?? now?.kind ?? 'wood', fresh = kind !== (now?.kind ?? 'wood');
+  if (patch.second !== undefined && patch.second !== null && !isOfficeHexColor(patch.second)) return deco;
+  if (patch.size !== undefined && patch.size !== 1 && patch.size !== 2 && patch.size !== 3) return deco;
+  const second = patch.second === null ? undefined : patch.second ?? (fresh ? undefined : now?.second);
+  const size = patch.size ?? (fresh ? undefined : now?.size);
+  const art = kind === 'art' ? patch.art ?? now?.art : undefined;
+  const wanted: Record<string, unknown> = { kind };
+  if (second !== undefined) wanted.second = second;
+  if (size !== undefined) wanted.size = size;
+  if (art !== undefined) wanted.art = art;
+  const next = parseOfficeFloorPattern(wanted);
+  // 읽기 규칙이 받지 않는 무늬(모르는 종류, 그림 없는 그림 무늬)는 적지 않는다. 기본 무늬는 undefined 로 읽힌다 — 그것은 받는다.
+  if (!next && !(kind === 'wood' && second === undefined && (size === undefined || size === 2))) return deco;
+  if (samePattern(now, next)) return deco;
+  const rooms = deco.layout.rooms.map((item, index) => {
+    if (index !== roomIndex) return item;
+    const { pattern: _dropped, ...bare } = item;
+    return next ? { ...bare, pattern: next } : bare;
+  });
+  return { ...deco, layout: { ...deco.layout, rooms } };
+}
+
+/**
+ * 그 id 의 방이 지금 몇 번째인지(없으면 -1). 오래 걸리는 일(타일 그리기)이 '어느 방'을 기억할 때는 번호가 아니라 id 로 기억하고
+ * 쓸 때 이것으로 찾는다 — 그사이 다른 방이 걷히거나 되돌려지면 번호는 다른 방을 가리킨다.
+ */
+export function officeDecoRoomIndex(deco: OfficeDeco, roomId: string | undefined): number {
+  return roomId === undefined ? -1 : deco.layout.rooms.findIndex((room) => room.id === roomId);
+}
+
+/** 지운 바닥 그림을 무늬로 쓰던 방을 나무 널로 돌린다(그림을 지울 때). 그런 방이 없으면 그대로 돌려준다. */
+export function officeDecoDropFloorArt(deco: OfficeDeco, artId: string): OfficeDeco {
+  if (!deco.layout.rooms.some((room) => room.pattern?.art === artId)) return deco;
+  const rooms = deco.layout.rooms.map((room) => {
+    if (room.pattern?.art !== artId) return room;
+    const { pattern: _dropped, ...bare } = room;
+    return bare;
+  });
   return { ...deco, layout: { ...deco.layout, rooms } };
 }
 

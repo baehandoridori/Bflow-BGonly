@@ -453,3 +453,76 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
   assert.match(view, /const onCommit = loaded\.writable\s*\?/);
 });
+
+test('OL-7: floor patterns — main\'s file, the preview\'s mirror and the screen all keep them; a file without them is written as it always was', async () => {
+  const { createOfficeLayoutStore } = await load('electron/officeLayoutStore.ts');
+  const base = DEFAULT_OFFICE_LAYOUT.rooms[0];
+  const second = { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 6, d: 3 }], floor: '#b08b63', wall: '#ece7dc' };
+  const patterned = saved({
+    layout: {
+      ...DEFAULT_OFFICE_LAYOUT, props: [{ id: 'p-1', kind: 'sofa', x: 6, z: 2, rot: 0, tint: '#123456' }], wallItems: [],
+      rooms: [{ ...base, pattern: { kind: 'tile', second: '#445566', size: 3 } }, { ...second, pattern: { kind: 'art', art: 'art-f11-2' } }],
+    },
+    mySeat: null,
+  });
+  const plain = saved({ layout: { ...patterned.layout, rooms: [base, second] }, mySeat: null });
+  // what comes in odd: that key alone is dropped, the room and everything else in the file stays
+  const odd = (pattern: unknown) => ({ ...patterned, layout: { ...patterned.layout, rooms: [{ ...base, pattern }, second] } });
+  const ODD: unknown[] = [{ kind: 'lava' }, { kind: 'art' }, { kind: 'art', art: 'art-s11-1' }, { kind: 'wood' }, { kind: 'wood', size: 2 }, 'tile', 3, null, [], { second: '#112233' }];
+  const tidy: Array<[unknown, unknown]> = [
+    [{ kind: 'check', second: 'red', size: 9, glow: true }, { kind: 'check' }],
+    [{ kind: 'tile', second: '#AABBCC' }, { kind: 'tile' }],
+    [{ kind: 'carpet', size: 2, art: 'art-f11-1' }, { kind: 'carpet' }],
+    [{ kind: 'wood', size: 1 }, { kind: 'wood', size: 1 }],
+  ];
+
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    // main: the pattern is in the line it writes, and comes back as it went in
+    const store = createOfficeLayoutStore(folder), file = join(folder, officeLayoutFileName('1'));
+    await store.put('1', patterned);
+    assert.equal(readFileSync(file, 'utf8'), JSON.stringify(patterned));
+    assert.deepEqual(await store.get('1'), patterned);
+    assert.deepEqual((await store.get('1')).layout.rooms.map((room: { pattern?: unknown }) => room.pattern), [{ kind: 'tile', second: '#445566', size: 3 }, { kind: 'art', art: 'art-f11-2' }]);
+    // a layout with no pattern is the very line a build before patterns wrote: no new key, not even an empty one
+    await store.put('1', plain);
+    assert.equal(readFileSync(file, 'utf8'), JSON.stringify(plain));
+    assert.ok(!readFileSync(file, 'utf8').includes('pattern'));
+    for (const pattern of ODD) {
+      await store.put('1', odd(pattern));
+      assert.equal(readFileSync(file, 'utf8'), JSON.stringify(plain), `written without ${JSON.stringify(pattern)}`);
+    }
+    for (const [given, kept] of tidy) {
+      await store.put('1', odd(given));
+      assert.deepEqual((await store.get('1')).layout.rooms[0], { ...base, pattern: kept }, JSON.stringify(given));
+    }
+    // a file on disk with an odd pattern in it (written by hand, or by a later build): read without it, never put aside as broken
+    writeFileSync(file, JSON.stringify(odd({ kind: 'parquet-2030', size: 7 })));
+    assert.deepEqual(await store.get('1'), plain);
+    assert.deepEqual(readdirSync(folder), [officeLayoutFileName('1')], 'the file is still the file');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+
+  // the preview's mirror: the same line, the same care
+  const values = new Map<string, string>();
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } };
+  writePreviewOfficeLayout(storage, '1', patterned);
+  assert.equal(values.get(`${OFFICE_PREVIEW_KEY}1`), JSON.stringify(patterned));
+  assert.deepEqual(readPreviewOfficeLayout(storage, '1'), patterned);
+  for (const pattern of ODD) {
+    writePreviewOfficeLayout(storage, '1', odd(pattern));
+    assert.equal(values.get(`${OFFICE_PREVIEW_KEY}1`), JSON.stringify(plain), JSON.stringify(pattern));
+  }
+  assert.deepEqual([...values.keys()], [`${OFFICE_PREVIEW_KEY}1`], 'nothing was put aside as broken');
+
+  // the screen: read through the bridge with the patterns on, and saved with them
+  const puts: unknown[] = [];
+  const bridge = { officeLayoutGet: async () => patterned, officeLayoutPut: async (value: unknown) => { puts.push(value); } };
+  const loaded = await loadOfficeDeco(bridge);
+  assert.deepEqual([loaded.deco.layout, loaded.writable], [patterned.layout, true]);
+  await saveOfficeDeco(bridge, loaded.deco);
+  assert.deepEqual(puts, [patterned]);
+  assert.equal(officeSavedLayoutProblem(patterned), null);
+  assert.equal(OFFICE_SAVED_LAYOUT.version, 1, 'the file\'s version did not move: patterns are a key a room may have');
+});

@@ -22,7 +22,7 @@ import { createUuid } from '@/utils/createUuid';
 import { isOfficeTextEntry } from '../domain/officeInput';
 import {
   OFFICE_WB_PAGE, isOfficeWbShape, officeInkOn, officeShownInk, officeWbBounds, officeWbConstrain, officeWbFinishFreehand, officeWbFit,
-  officeWbErase, officeWbInRect, officeWbLift, officeWbMoved, officeWbPick, officeWbPresent, officeWbRectOf, officeWbShapePoints, officeWbSmooth, officeWbStroke,
+  officeWbErase, officeWbInRect, officeWbLift, officeWbMove, officeWbPick, officeWbPresent, officeWbRectOf, officeWbShapePoints, officeWbSmooth, officeWbStroke,
   officeWbToPage, officeWbZoomAt,
 } from '../domain/officeWhiteboard';
 import type { OfficeWbOp, OfficeWbRect, OfficeWbShape, OfficeWbTool, OfficeWbView } from '../domain/officeWhiteboard';
@@ -499,10 +499,12 @@ export const OfficeWhiteboardCanvas = forwardRef<OfficeWhiteboardCanvasHandle, O
       // 옮길 모양(옛 지우개 자국에 파인 곳을 뺀 것)도 지금의 목록으로 다시 본다.
       const alive = officeWbPresent(all, gesture.strokes);
       if (commit && gesture.moved && alive.length > 0) {
-        const moved = officeWbMoved(officeWbLift(all, alive, createUuid), gesture.dx, gesture.dy, createUuid);
+        // 옮긴 획마다 어느 획에서 나왔는지도 함께 적힌다(파일에 쓰는 보드에서 저마다 제자리에 들어간다 — domain 의 officeWbMove).
+        const op = officeWbMove(all, alive, gesture.dx, gesture.dy, createUuid);
+        const moved = op.added;
         // 옮긴 획이 목록에 들어올 때까지 위 캔버스에 그려 두고, 옛 자리의 획은 계속 빼 둔다.
         settleRef.current = { strokes: moved };
-        onCommit({ removed: alive, added: moved }, moved.map((stroke) => stroke.id));
+        onCommit(op, moved.map((stroke) => stroke.id));
       } else if (skipRef.current) { skipRef.current = null; invalidate(true); }
     } else if (gesture.kind === 'marquee' && commit) {
       const rect = officeWbRectOf(gesture.a, gesture.b);

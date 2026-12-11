@@ -125,6 +125,8 @@ export type OfficeFloorPaintResult =
     ok: true; deco: OfficeDeco;
     /** 넓어졌거나 새로 생긴 방의 번호. */
     room: number;
+    /** 새 바닥을 받은 방들(room 이 맨 앞). 옆방을 건너가 깐 덩어리가 있을 때만 둘 이상이다. */
+    joined: number[];
     created: boolean;
     /** 새로 깔린 칸 수. */
     cells: number;
@@ -152,10 +154,27 @@ function touching(canvas: Canvas, fresh: readonly number[], start: { x: number; 
   return found;
 }
 
+/** 판 위의 칸들(번호)을 변으로 이어진 덩어리로 나눈다. */
+function patches(canvas: Canvas, cells: readonly number[]): number[][] {
+  const left = new Set(cells), groups: number[][] = [];
+  for (const seed of cells) {
+    if (!left.delete(seed)) continue;
+    const group = [seed];
+    for (let k = 0; k < group.length; k++) {
+      const i = group[k], x = i % canvas.w;
+      for (const j of [x > 0 ? i - 1 : -1, x + 1 < canvas.w ? i + 1 : -1, i - canvas.w, i + canvas.w]) if (left.delete(j)) group.push(j);
+    }
+    groups.push(group);
+  }
+  return groups;
+}
+
 /**
  * 네모를 끌어 바닥을 깐다. 이미 바닥인 칸은 그대로 두고 빈칸만 깐다. fromRoom 은 끌기 시작한 칸의 방 번호(빈 곳이면 -1).
  *  - 이어 붙이기(기본): 방 안에서 시작했으면 그 방이 넓어진다. 빈 곳에서 시작했으면 새로 깔린 칸이 변을 맞댄 방에 붙는다 —
  *    둘 이상이면 끌기 시작한 칸에서 가까운 방(같으면 더 길게 맞닿은 방, 그래도 같으면 목록에서 앞선 방). 닿은 방이 없으면 새 방.
+ *    새로 깔린 칸 가운데 그 방에 닿지 않는 덩어리(옆방을 건너가 깐 것)는 자기가 실제로 맞닿은 방에 붙는다 —
+ *    '닿게 깐 바닥은 벽 없이 그 방'이라는 약속이 덩어리마다 지켜지고, 시작한 방의 떨어진 섬이 생기지 않는다.
  *  - 새 방으로(mode: 'new'): 어디서 시작했든 새로 깔린 칸이 새 방이 된다.
  */
 export function officeFloorPaint(deco: OfficeDeco, rect: OfficeRect, fromRoom: number, options: OfficeFloorPaintOptions = {}): OfficeFloorPaintResult {
@@ -174,36 +193,51 @@ export function officeFloorPaint(deco: OfficeDeco, rect: OfficeRect, fromRoom: n
   }
   const cells = fresh.length;
   if (cells === 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.covered };
-  const touched = touching(canvas, fresh, options.start ?? { x: rect.x, z: rect.z });
-  let target = rooms.length;
-  if (options.mode !== 'new') {
-    if (fromRoom >= 0 && fromRoom < rooms.length) target = fromRoom;
-    else {
-      let best: { edges: number; distance: number } | null = null;
-      for (const [room, entry] of [...touched].sort((a, b) => a[0] - b[0])) {
-        if (!best || entry.distance < best.distance || (entry.distance === best.distance && entry.edges > best.edges)) { best = entry; target = room; }
-      }
+  const start = options.start ?? { x: rect.x, z: rect.z };
+  const touched = touching(canvas, fresh, start);
+  /** 맞닿은 방들 가운데 붙을 방: 끌기 시작한 칸에서 가까운 방(같으면 더 길게 맞닿은 방, 그래도 같으면 앞선 방). 없으면 새 방. */
+  const nearest = (found: Map<number, { edges: number; distance: number }>): number => {
+    let best: { edges: number; distance: number } | null = null, room = rooms.length;
+    for (const [index, entry] of [...found].sort((a, b) => a[0] - b[0])) {
+      if (!best || entry.distance < best.distance || (entry.distance === best.distance && entry.edges > best.edges)) { best = entry; room = index; }
     }
-  }
+    return room;
+  };
+  let target = rooms.length;
+  if (options.mode !== 'new') target = fromRoom >= 0 && fromRoom < rooms.length && touched.has(fromRoom) ? fromRoom : nearest(touched);
   const created = target === rooms.length;
   if (created && rooms.length >= OFFICE_MAX_ROOMS) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.rooms };
-  for (const i of fresh) canvas.cells[i] = target;
-  const walled = [...touched.keys()].filter((room) => room !== target).sort((a, b) => a - b);
-  const rects = rectsOf(canvas, target);
-  if (rects.length > OFFICE_MAX_RECTS_PER_ROOM) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.complex };
+  // 덩어리마다 붙을 방을 정한다. 거의 늘 target 하나다. target 에 닿지 않는 덩어리(옆방을 건너가 깐 것)만 자기가 닿은 방으로 간다 —
+  // 그것까지 target 의 것으로 두면 닿은 방과는 벽으로 갈리고 target 과는 떨어진 섬이 된다.
+  const joined = [target], walledSet = new Set<number>(), assigned: Array<{ group: readonly number[]; room: number }> = [];
+  for (const group of created ? [fresh] : patches(canvas, fresh)) {
+    const near = created ? touched : touching(canvas, group, start);
+    const room = created || near.has(target) || near.size === 0 ? target : nearest(near);
+    if (!joined.includes(room)) joined.push(room);
+    for (const other of near.keys()) if (other !== room) walledSet.add(other);
+    assigned.push({ group, room });
+  }
+  for (const { group, room } of assigned) for (const i of group) canvas.cells[i] = room;
+  const walled = [...walledSet].sort((a, b) => a - b);
+  const rectsBy = new Map<number, OfficeRect[]>();
+  for (const room of joined) {
+    const rects = rectsOf(canvas, room);
+    if (rects.length > OFFICE_MAX_RECTS_PER_ROOM) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.complex };
+    rectsBy.set(room, rects);
+  }
   let next: OfficeRoom[];
   if (created) {
     const n = nextRoomNumber(rooms);
     // 새 방은 옆방과 다른 견본색으로 시작한다(어디까지가 어느 방인지 바로 보이게). 색은 뒤에 바꿀 수 있다.
     const floor = OFFICE_FLOOR_SWATCHES[rooms.length % OFFICE_FLOOR_SWATCHES.length], wall = OFFICE_WALL_SWATCHES[rooms.length % OFFICE_WALL_SWATCHES.length];
-    next = [...rooms, { id: `room-${n}`, name: `방 ${n}`, rects, floor, wall }];
+    next = [...rooms, { id: `room-${n}`, name: `방 ${n}`, rects: rectsBy.get(target) ?? [], floor, wall }];
   } else {
-    next = rooms.map((room, index) => (index === target ? { ...room, rects } : room));
+    next = rooms.map((room, index) => { const rects = rectsBy.get(index); return rects ? { ...room, rects } : room; });
   }
   // 바깥벽이 방 사이 벽으로 바뀌면 거기 붙어 있던 창문은 설 자리를 잃는다.
   const kept = officePruneWallItems(buildOfficeGrid({ rooms: next, wallItems: layout.wallItems }), layout.wallItems);
   return {
-    ok: true, room: target, created, cells, lostItems: layout.wallItems.length - kept.length, walled,
+    ok: true, room: target, joined, created, cells, lostItems: layout.wallItems.length - kept.length, walled,
     deco: { ...deco, layout: { ...layout, rooms: next, wallItems: kept } },
   };
 }
@@ -286,6 +320,10 @@ export function officeFloorErase(deco: OfficeDeco, rect: OfficeRect, standers: r
     }
   }
   if (cells === 0) return { ok: false, reason: OFFICE_FLOOR_REFUSAL.bare };
+  // 겹쳐 적힌 옛 배치: 걷어 낸 자리를 네모로 덮고 있던 다른 방도 네모를 다시 적는다(그대로 두면 그 칸이 그 방의 바닥으로 되살아난다).
+  rooms.forEach((room, index) => {
+    if (room.rects.some((r) => r.x < rect.x + rect.w && r.x + r.w > rect.x && r.z < rect.z + rect.d && r.z + r.d > rect.z)) touched.add(index);
+  });
   const next: OfficeRoom[] = [];
   for (const [index, room] of rooms.entries()) {
     if (!touched.has(index)) { next.push(room); continue; }
