@@ -260,8 +260,8 @@ export class OfficeScene {
   private readonly wallMark: Mesh;
   private readonly wallMarkMaterial: MeshBasicMaterial;
   private dropWalls: DropWall[] = [];
-  /** 뒤가 비치지 않는 벽 조각들(세계의 칸). host 는 그 조각이 담긴 묶음 — 내려가는 벽은 그 묶음의 높이와 보임을 따른다(stepSeeThrough). */
-  private wallSolids: Array<{ host: Object3D; y0: number; y1: number; box: OfficeWallBox }> = [];
+  /** 뒤가 비치지 않는 벽 조각들(세계의 칸). host 는 그 조각이 담긴 묶음 — 그 묶음이 보이고 다 서 있을 때만 센다(stepSeeThrough). */
+  private wallSolids: Array<{ host: Object3D; box: OfficeWallBox }> = [];
   private readonly solidsNow: OfficeWallBox[] = [];
   private seeThroughOn = true;
   /** 원근이 거의 없는 시점에서만 보이는 것(옆벽 창의 윗면 유리 띠)과, 지금 그런 시점인지. */
@@ -518,7 +518,7 @@ export class OfficeScene {
     /** 뒤가 비치지 않는 벽 조각을 적어 둔다(화면에서 본 틀의 네모 → 세계의 칸). 내 캐릭터가 벽에 얼마나 가려졌는지 잴 때 쓴다. */
     const markSolid = (host: Object3D, sx0: number, sx1: number, sz0: number, sz1: number, y0: number, y1: number) => {
       const p = cell(sx0, sz0), q = cell(sx1, sz1);
-      this.wallSolids.push({ host, y0, y1, box: { x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0, y1, z0: Math.min(p[1], q[1]), z1: Math.max(p[1], q[1]) } });
+      this.wallSolids.push({ host, box: { x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0, y1, z0: Math.min(p[1], q[1]), z1: Math.max(p[1], q[1]) } });
     };
     /** 벽을 따라 a~b 를 덮는 상자. across 는 벽 선에 수직인 쪽의 가운데 자리. */
     const wallBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, faces: Material[]) => {
@@ -1226,12 +1226,11 @@ export class OfficeScene {
       const now = this.solidsNow;
       now.length = 0;
       for (const wall of this.wallSolids) {
-        // 내려가는 벽은 묶음째 낮아지고(scale.y), 다 내려가면 낮은 턱의 묶음으로 바뀐다. 보이지 않는 공간의 벽은 그려지지 않는다.
-        let scale = 1, shown = true;
-        for (let node: Object3D | null = wall.host; node; node = node.parent) { if (!node.visible) { shown = false; break; } scale *= node.scale.y; }
-        if (!shown) continue;
-        wall.box.y0 = wall.y0 * scale; wall.box.y1 = wall.y1 * scale;
-        now.push(wall.box);
+        // 보이지 않는 공간의 벽은 그려지지 않는다. 내려가거나 올라오는 중인 벽(묶음째 낮아진다 — scale.y)도 세지 않는다: 나를 가려서
+        // 내려가는 벽이 다 내려가기 전의 몇 장 동안 비친 몸이 깜빡 보였다 사라지지 않게. 다 내려가면 낮은 턱의 묶음으로 바뀐다.
+        let shown = true;
+        for (let node: Object3D | null = wall.host; node; node = node.parent) { if (!node.visible || node.scale.y !== 1) { shown = false; break; } }
+        if (shown) now.push(wall.box);
       }
       const m = camera.matrixWorld.elements, at = person.mesh.position;
       const cover = officeBodyCover(at, {

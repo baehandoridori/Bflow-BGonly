@@ -150,6 +150,7 @@ test('the scene: a wall across the screen that has dropped covers nothing, and n
   // as the stage runs it: the wall drops, and once it is down there is nothing to see through
   scene.setWallDropEnabled(true);
   assert.equal(scene.stepWalls(walker, OFFICE_WALL_DROP_SECONDS / 2, false, camera.position), true, 'sliding down');
+  assert.equal(scene.stepSeeThrough(me, camera), false, 'a wall on its way down is not counted: no ghost flashing for the few frames it takes');
   scene.stepWalls(walker, OFFICE_WALL_DROP_SECONDS, false, camera.position);
   assert.equal(scene.wallsDown(), 1);
   assert.equal(scene.stepSeeThrough(me, camera), false);
