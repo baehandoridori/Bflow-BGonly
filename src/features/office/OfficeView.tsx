@@ -570,7 +570,7 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (

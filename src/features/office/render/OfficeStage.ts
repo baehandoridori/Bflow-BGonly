@@ -46,13 +46,13 @@ import {
 } from 'three';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_TEXEL } from '@/shared/officeLayout';
-import type { OfficeFacing, OfficeLayout, OfficeMyDesk, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
+import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
-import { officeDeskAimed, officeMyDeskView } from '../domain/officeDeskTop';
-import type { OfficeMyDeskView } from '../domain/officeDeskTop';
+import { officeDeskAimed, officeMyDeskFromSame, officeMyDeskView } from '../domain/officeDeskTop';
+import type { OfficeMyDeskFrom, OfficeMyDeskView } from '../domain/officeDeskTop';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
@@ -268,10 +268,10 @@ export class OfficeStage {
   private readonly desk: OfficeDeskStore | null;
   private offDesk: (() => void) | null = null;
   /**
-   * 장면에 지어 둔 내 책상: 그때의 가구 목록 · 내 자리 · 내 책상에 해 둔 것과, 거기서 나온 것(view — 내 책상이 없으면 null).
-   * 셋 가운데 하나라도 달라졌을 때만 다시 본다(syncMyDesk).
+   * 장면에 지어 둔 내 책상: 그때의 가구 목록 · 내 자리 · 내 책상에 해 둔 것 · 칸 지도와, 거기서 나온 것(view — 내 책상이 없으면 null).
+   * 넷 가운데 하나라도 달라졌을 때만 다시 본다(syncMyDesk). 칸 지도도 센다 — 방만 합쳐지거나 나뉘어도 내 책상이 달라진다.
    */
-  private deskShown: { props: readonly OfficeProp[]; seat: string | null; mine: OfficeMyDesk | null; view: OfficeMyDeskView | null } | null = null;
+  private deskShown: (OfficeMyDeskFrom & { view: OfficeMyDeskView | null }) | null = null;
   /** 지금 화면에 지어 둔 배치·미리 보기·끄는 가구. 달라졌을 때만 다시 짓는다. */
   private shownLayout: OfficeLayout | null = null;
   private shownShape: OfficePlaceShape | null = null;
@@ -1108,8 +1108,14 @@ export class OfficeStage {
 
   /** 지금의 배치 · 내 자리 · 내 책상에 해 둔 것에서, 내 책상과 그 위에 그릴 것을 읽는다. 내 책상이 없으면 view 가 null 이다. */
   private readMyDesk(): NonNullable<OfficeStage['deskShown']> {
-    const { layout, mySeat } = this.deco.getState().deco, mine = this.desk?.getState() ?? null;
-    return { props: layout.props, seat: mySeat, mine, view: this.desk ? officeMyDeskView(layout.props, mySeat, mine, this.grid) : null };
+    const from = this.myDeskFrom();
+    return { ...from, view: this.desk ? officeMyDeskView(from.props, from.seat, from.mine, from.grid) : null };
+  }
+
+  /** 내 책상을 정하는 데 드는 지금의 넷(가구 목록 · 내 자리 · 내 책상에 해 둔 것 · 칸 지도). */
+  private myDeskFrom(): OfficeMyDeskFrom {
+    const { layout, mySeat } = this.deco.getState().deco;
+    return { props: layout.props, seat: mySeat, mine: this.desk?.getState() ?? null, grid: this.grid };
   }
 
   /**
@@ -1133,10 +1139,13 @@ export class OfficeStage {
   private readonly syncMyDesk = (): void => {
     const scene = this.scene, before = this.deskShown;
     if (!scene || this.disposed || !this.shownLayout) return;
-    const { layout, mySeat } = this.deco.getState().deco, mine = this.desk?.getState() ?? null;
-    if (before && before.props === layout.props && before.seat === mySeat && before.mine === mine) return;
+    if (officeMyDeskFromSame(before, this.myDeskFrom())) return;
     const next = this.readMyDesk(), view = next.view, was = before?.view ?? null;
-    if (!before || before.props !== next.props || (was?.desk.id ?? null) !== (view?.desk.id ?? null) || JSON.stringify(was?.look ?? null) !== JSON.stringify(view?.look ?? null)) {
+    const other = (was?.desk.id ?? null) !== (view?.desk.id ?? null);
+    // 방의 모양만 달라졌고(가구 · 내 자리 · 내 것은 그대로) 내 책상도 그 책상 그대로다: 다시 지을 것이 없다.
+    // 바닥 색을 끄는 동안에도 칸 지도는 새로 온다 — 그때마다 책상 위를 다시 짓지 않는다.
+    if (before && !other && before.props === next.props && before.seat === next.seat && before.mine === next.mine) { this.deskShown = next; return; }
+    if (!before || before.props !== next.props || other || JSON.stringify(was?.look ?? null) !== JSON.stringify(view?.look ?? null)) {
       this.applyProps();
     } else {
       scene.setDeskTop(view ? { id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items } : null);

@@ -185,6 +185,11 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
 
   // 열리면 포커스를 패널로 옮긴다(무대에 남아 있으면 Tab 의 첫 자리가 멀다). 닫히면 부르는 쪽이 무대로 돌려준다.
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
+  // 포커스를 쥐고 있던 것이 사라지면(그리기에서 돌아옴 · 지운 그림의 단추 · '그림이 없어진 소품 치우기') 포커스가 문서 바닥으로 떨어진다.
+  // 패널로 되가져온다 — 키보드로 쓰는 사람이 Tab 을 문서의 처음부터 다시 돌지 않게(보드 패널과 같은 방식).
+  useEffect(() => {
+    if (document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
+  });
   // 닫기(닫기 단추 · Esc): 끌던 것이 있으면 이 누름에서 저장하고 닫는다. **패널이 사라질 때(언마운트)에는 저장하지 않는다** —
   // 계정이 바뀌는 순간이면 앞 계정의 배치가 새 계정의 파일에 쓰일 수 있다(AGENTS.md '화면을 떠날 때 배치를 저장하는 코드를 넣지 않는다').
   // 끌기는 손을 떼거나 놓쳤을 때 저장하므로, 누름 없이 화면이 바뀌는 길에서 잃는 것은 떼기 전의 끌기 하나뿐이다.
