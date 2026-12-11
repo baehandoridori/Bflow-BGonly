@@ -37,7 +37,7 @@ import {
 import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
-import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
+import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
 import { officeFurniture } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
@@ -840,11 +840,13 @@ export class OfficeScene {
     const turn = this.turn, seen = turn === 0 ? people : people.map((person) => officeTurnPoint(turn, person.x, person.z));
     const me = !watch ? null : turn === 0 ? watch.me : officeTurnPoint(turn, watch.me.x, watch.me.z);
     const eye = watch?.eye ? officeTurnEye(turn, watch.eye) : null;
+    // 옆으로는 '문 가까이'와 같은 폭까지만 본다(벽 가림의 옆 여유는 그보다 넓다): 문 옆 칸의 유리 뒤에 서 있으면 문은 닫혀 있다.
+    const trim = OFFICE_WALL_HIDE_SIDE - DOOR_SIDE_REACH;
     for (const door of this.doorLeaves) {
       const near = seen.some((person) => {
         const along = door.alongX ? person.x : person.z, cross = door.alongX ? person.z : person.x;
         return Math.abs(along - door.mid) <= door.half + DOOR_SIDE_REACH && Math.abs(cross - door.line) <= OFFICE_DOOR_OPEN_REACH;
-      }) || (!!me && door.solid && officeWallHides({ line: door.line, from: door.mid - door.half, to: door.mid + door.half }, me, eye, door.top));
+      }) || (!!me && door.solid && officeWallHides({ line: door.line, from: door.mid - door.half + trim, to: door.mid + door.half - trim }, me, eye, door.top));
       const target = near ? 1 : 0;
       if (door.t === target) continue;
       const step = Math.max(0, dt) / DOOR_SECONDS;

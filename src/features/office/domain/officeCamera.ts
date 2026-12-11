@@ -315,7 +315,8 @@ export interface OfficeEye { x: number; y: number; z: number }
 export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null, height: number = OFFICE_WALL_HEIGHT): boolean {
   const behind = wall.line - me.z;
   if (!(behind > 0)) return false;
-  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH * height / OFFICE_WALL_HEIGHT && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
+  // (높이를 안 주면 height / OFFICE_WALL_HEIGHT 는 정확히 1 이다: 벽의 답은 예전과 한 치도 다르지 않다.)
+  if (!eye) return behind <= OFFICE_WALL_HIDE_REACH * (height / OFFICE_WALL_HEIGHT) && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
   // 발에서 카메라로 가는 선이 벽 선(z = line)에 닿는 데까지의 비율. 카메라가 벽보다 북쪽이면 그 벽은 화면에 없다.
   const span = eye.z - me.z;
   if (!(span > behind)) return false;

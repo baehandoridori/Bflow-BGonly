@@ -100,6 +100,10 @@ test('a shut leaf that would hide me opens: behind a wooden door in a clear glas
   assert.equal(scene.stepDoors([behind], 1 / 60, false, { me: behind }), false, 'open and staying open: nothing to draw');
   assert.deepEqual(doors([front], { me: front }), [0], 'in front of it I am not hidden');
   assert.deepEqual(doors([aside], { me: aside }), [0], 'behind the glass beside the door: the glass shows me');
+  // sideways it reaches as far as "near the door" does: in the middle of the cell next to the door I am behind glass
+  assert.deepEqual(doors([{ x: 5.5, z: 9.4 }], { me: { x: 5.5, z: 9.4 } }), [0]);
+  assert.deepEqual(doors([{ x: 5.3, z: 9.4 }], { me: { x: 5.3, z: 9.4 } }), [1]);
+  assert.deepEqual(doors([{ x: 3.5, z: 9.4 }], { me: { x: 3.5, z: 9.4 } }), [0]);
   assert.deepEqual(doors([deep], { me: deep }), [0], 'far enough behind, I am seen over the door');
   // it is me who must not be hidden: somebody else behind the door does not open it
   assert.deepEqual(doors([front, behind], { me: front }), [0]);
