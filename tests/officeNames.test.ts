@@ -12,7 +12,7 @@ import type { OfficeRecentColors } from '../src/features/office/domain/officeDec
 import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
-import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
+import { assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
 // The saved shapes: a room's name was always there; a seat's name tag is a new optional field on a prop (`seat`).
@@ -78,7 +78,7 @@ test('a file without the new field is written back letter for letter', () => {
   assert.equal(JSON.stringify({ version: 1, layout: store.getState().deco.layout, mySeat: store.getState().deco.mySeat }), JSON.stringify(now));
 });
 
-test('released versions read a layout with name tags: they drop the tags and keep every piece', () => {
+test('released versions read a layout with name tags: the versions before 1.156.0 drop the tags and keep every piece, 1.156.0 keeps the tags', () => {
   const { store, saved } = open();
   assert.equal(store.setSeatName('p-16', '  민지  '), true);
   assert.equal(store.setSeatName('p-17', '한솔'), true);
@@ -89,11 +89,11 @@ test('released versions read a layout with name tags: they drop the tags and kee
   assert.deepEqual(now.layout.props.find((prop) => prop.id === 'p-16')!.seat, { name: '민지' });
   const plain = clone(now) as Record<string, any>;
   for (const prop of plain.layout.props) delete prop.seat;
-  for (const read of assertReleasedReadLayout(now, 'name tags and a renamed room')) assert.deepEqual(read, plain, 'only the tags are gone');
+  for (const { version, read, old } of assertReleasedReadLayoutByVersion(now, 'name tags and a renamed room')) assert.deepEqual(read, old ? plain : now, old ? 'only the tags are gone' : `v${version} keeps the tags`);
   assert.equal(plain.layout.rooms[0].name, '작업실', 'a room name is an old field: every version keeps it');
 });
 
-test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, released versions drop both', () => {
+test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, the versions before 1.156.0 drop both', () => {
   const props = [
     // written in a scrambled order, as another writer might
     { seat: { name: '민지' }, look: { zeta: 2, alpha: 1 }, tint: '#b9684a', rot: 0, z: 3, x: 2, kind: 'stool', id: 's-1' },
@@ -121,7 +121,7 @@ test('a look (3-3) and a name tag on the same piece: one order in the file, each
   assert.deepEqual(Object.keys(file.layout.props.find((prop) => prop.id === 's-2')!), ['id', 'kind', 'x', 'z', 'rot', 'look', 'seat']);
   const plain = clone(file) as Record<string, any>;
   for (const prop of plain.layout.props) { delete prop.seat; delete prop.look; }
-  for (const old of assertReleasedReadLayout(file, 'a look and a name tag together')) assert.deepEqual(old, plain, 'both new fields are dropped, every piece stays');
+  for (const { version, read, old } of assertReleasedReadLayoutByVersion(file, 'a look and a name tag together')) assert.deepEqual(read, old ? plain : file, old ? 'both new fields are dropped, every piece stays' : `v${version} keeps both`);
 });
 
 // ── names ──
