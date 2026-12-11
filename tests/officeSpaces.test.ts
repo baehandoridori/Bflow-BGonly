@@ -75,9 +75,20 @@ test('a room\'s kind is one optional word: only "terrace" is kept, anything else
   // an indoor room is a room with no kind at all — a file from before this version, read and saved again, is the same bytes
   for (const old of [{ version: 1, layout: clone(DEFAULT_OFFICE_LAYOUT), mySeat: DEFAULT_OFFICE_MY_SEAT }, hansol()]) {
     const text = JSON.stringify(old);
-    assert.equal(JSON.stringify(parseOfficeSavedLayout(JSON.parse(text))), text);
-    assert.equal(text.includes('"kind":"terrace"') && !text.includes('"kind":"terrace","side"'), false, 'no room in an old file has a kind');
+    const read = parseOfficeSavedLayout(JSON.parse(text));
+    assert.ok(read);
+    assert.equal(JSON.stringify(read), text);
+    // and no room of what was read, nor of what is written from it, has a `kind` key at all — looked at in the result itself
+    // (a door on the wall may be of kind 'terrace' in the same file: that is a wall item, and says nothing of the rooms)
+    const written = JSON.parse(JSON.stringify(read)) as { layout: { rooms: Array<Record<string, unknown>> } };
+    assert.equal(written.layout.rooms.length, old.layout.rooms.length);
+    assert.ok(written.layout.rooms.length > 0);
+    for (const one of [...read.layout.rooms, ...written.layout.rooms]) assert.equal('kind' in one, false, `${String(one.id)}: no room read from an old file has a kind`);
   }
+  // (the check above can fail: the same look at a file that has a terrace room finds the key)
+  const withTerrace = parseOfficeSavedLayout({ version: 1, layout: file, mySeat: null });
+  assert.ok(withTerrace);
+  assert.deepEqual(withTerrace.layout.rooms.map((one) => 'kind' in one), withTerrace.layout.rooms.map((_, at) => at === 0));
 });
 
 test('released versions read a file with a terrace room and the outdoor floors: the versions before 1.157.0 drop the room\'s kind and the pattern they do not know, and nothing else (1.157.0 keeps them)', () => {
