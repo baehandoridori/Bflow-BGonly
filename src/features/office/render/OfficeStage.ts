@@ -434,6 +434,9 @@ export class OfficeStage {
     canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerCancel);
+    // 끄는 사이 창이 마우스를 놓치면(다른 창으로 갔다) '뗐다'도 '끊겼다'도 오지 않고 붙잡기를 잃었다는 것만 온다: 그때도 끌기를 그만둔다.
+    // 보통 뗄 때는 '뗐다'가 먼저 와서 끌기가 이미 끝나 있다(아무 일도 하지 않는다).
+    canvas.addEventListener('lostpointercapture', this.onPointerCancel);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
     canvas.addEventListener('webglcontextlost', this.onContextLost);
@@ -775,6 +778,7 @@ export class OfficeStage {
     canvas.removeEventListener('pointermove', this.onPointerMove);
     canvas.removeEventListener('pointerup', this.onPointerUp);
     canvas.removeEventListener('pointercancel', this.onPointerCancel);
+    canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     canvas.removeEventListener('wheel', this.onWheel);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
