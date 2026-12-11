@@ -468,7 +468,7 @@ export class OfficeDecoStore {
    * 끄는 것은 한 번에 하나다(what): 다른 것의 소식이 오면 앞의 것은 거기서 끝낸다.
    */
   private paint(next: OfficeDeco, live: boolean, edit: Partial<OfficeEditState>, what: LiveTarget): void {
-    if (this.live && this.live.key !== what.key) this.closeLive();
+    if (this.live && this.live.key !== what.key) this.endLiveColor();
     const before = this.state.deco, session = this.live;
     if (live) {
       if (!session) {

@@ -932,6 +932,20 @@ test('a colour drag belongs to the one thing it began on: picking another room e
   assert.equal(saved.length, count + 1);
   assert.deepEqual(saved.at(-1)!.layout.rooms[1].pattern, { kind: 'check', second: '#404040' });
   assert.deepEqual(store.getState().recentTints, [], 'room colours are not kept among the furniture colours picked by hand');
+  // a furniture colour is being dragged when news of another thing comes — even news that changes nothing: the piece's colour is
+  // saved and the panel hears of the remembered colour at once
+  store.setTool('prop');
+  store.choose('chair');
+  store.pointerDown({ x: 5.5, z: 5.5 });
+  store.cancel();
+  store.pointerDown({ x: 5.5, z: 5.5 }); store.pointerUp();
+  assert.ok(store.getState().edit.selectedId);
+  store.pickTint('#123456', { live: true });
+  const kept = saved.length;
+  store.setRoomColor(1, 'wall', rooms(store)[1].wall, true);
+  assert.equal(saved.length, kept + 1);
+  assert.equal(saved.at(-1)!.layout.props.at(-1)!.tint, '#123456');
+  assert.deepEqual(store.getState().recentTints, ['#123456']);
 });
 
 test('floor patterns: a kind or a tweak is one step that is saved, undone and redone; nothing that is walked on changes; a merged room keeps the pattern of the room that stays', () => {
