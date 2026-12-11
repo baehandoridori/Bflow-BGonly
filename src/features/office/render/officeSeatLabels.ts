@@ -13,7 +13,7 @@
  */
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, Scene, Vector3 } from 'three';
 import type { Camera } from 'three';
-import { officeSeatLabelGrow, officeSeatLabelLevels } from '../domain/officeNames.ts';
+import { OFFICE_SEAT_LABEL_LEVELS, OFFICE_SEAT_LABEL_LEVELS_FAR, officeSeatLabelGrow, officeSeatLabelLevels } from '../domain/officeNames.ts';
 import type { OfficeSeatLabel } from '../domain/officeNames.ts';
 import { officeColor } from './officeColor.ts';
 
@@ -52,6 +52,8 @@ interface Plate {
   /** 평소 크기(칸): 폭, 꼬리까지의 높이. */
   w: number;
   h: number;
+  /** 더 올려 띄울 높이(칸) — 누가 앉아 있는 자리. */
+  lift: number;
 }
 
 let uiFont = '';
@@ -102,13 +104,15 @@ export class OfficeSeatLabels {
         const material = new MeshBasicMaterial({ map: texture, color: officeColor('#ffffff'), transparent: true, depthTest: false, depthWrite: false });
         const mesh = new Mesh(this.geometry, material);
         mesh.frustumCulled = false;
-        plate = { mesh, material, texture, canvas, key: '', x: label.x, z: label.z, w: 1, h: 1 };
+        plate = { mesh, material, texture, canvas, key: '', x: label.x, z: label.z, w: 1, h: 1, lift: 0 };
         this.plates.set(label.id, plate);
         this.scene.add(mesh);
         changed = true;
       }
       if (plate.key !== key) { this.paint(plate, label); plate.key = key; changed = true; }
       if (plate.x !== label.x || plate.z !== label.z) { plate.x = label.x; plate.z = label.z; changed = true; }
+      const lift = label.lift ?? 0;
+      if (plate.lift !== lift) { plate.lift = lift; changed = true; }
     }
     for (const [id, plate] of this.plates) {
       if (keep.has(id)) continue;
@@ -165,18 +169,19 @@ export class OfficeSeatLabels {
     const letter = cellPx * FONT_PX / CANVAS_H;
     const grows = plates.map((plate) => officeSeatLabelGrow(letter * plate.h * (1 - tail), MIN_FONT_PX));
     // 한 단의 높이는 가장 큰 딱지(줄이지 않은 것)에 맞춘다.
-    const step = LEVEL_STEP * officeSeatLabelGrow(letter * LABEL_H, MIN_FONT_PX);
+    const far = officeSeatLabelGrow(letter * LABEL_H, MIN_FONT_PX), step = LEVEL_STEP * far;
     // 겹침은 딱지만 본다(꼬리는 뺀다). 같은 줄의 자리는 카메라에서 같은 거리라, 원근이 있어도 이 잣대가 화면의 겹침과 같다.
     const levels = officeSeatLabelLevels(plates.map((plate, index) => ({
       u: plate.x * right.x + plate.z * right.z,
-      v: plate.x * up.x + plate.z * up.z + LABEL_UP + plate.h * grows[index] * tail,
+      v: plate.x * up.x + plate.z * up.z + LABEL_UP + plate.lift + plate.h * grows[index] * tail,
       w: plate.w * grows[index],
       h: plate.h * grows[index] * (1 - tail),
-    })), step);
+      // 멀리 물러나 키워 그릴 때는 딱지가 자리보다 훨씬 커진다 — 단을 더 준다(가까이서는 예전 그대로 세 단).
+    })), step, undefined, far > 1 ? OFFICE_SEAT_LABEL_LEVELS_FAR : OFFICE_SEAT_LABEL_LEVELS);
     plates.forEach((plate, index) => {
       const grow = grows[index];
       plate.mesh.scale.set(plate.w * grow, plate.h * grow, 1);
-      plate.mesh.position.set(plate.x, 0, plate.z).addScaledVector(up, LABEL_UP + levels[index] * step + plate.h * grow / 2);
+      plate.mesh.position.set(plate.x, 0, plate.z).addScaledVector(up, LABEL_UP + plate.lift + levels[index] * step + plate.h * grow / 2);
       plate.mesh.quaternion.copy(camera.quaternion);
     });
   }

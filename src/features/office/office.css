@@ -25,6 +25,10 @@
 .office-prompt:empty { display:none; }
 /* 안내는 왼쪽 아래에 둔다 — 가운데 아래는 앱의 알림(토스트)이 뜨는 자리다. */
 .office-hint { left:12px; bottom:12px; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-primary)); }
+/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다 — 좁으면 안내가 말줄임으로 줄어든다. 줄 자체는 마우스를 막지 않는다. */
+.office-foot { position:absolute; left:12px; right:12px; bottom:12px; display:flex; align-items:flex-end; justify-content:space-between; gap:8px; pointer-events:none; }
+.office-foot > .office-hint { position:static; flex:0 1 auto; min-width:0; max-width:100%; }
+.office-foot > .office-quick { position:static; flex:none; margin-left:auto; pointer-events:auto; }
 
 .office-problem { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); display:flex; flex-direction:column; align-items:center; gap:12px;
   max-width:min(420px, calc(100% - 32px)); padding:20px 24px; border:1px solid rgb(var(--color-bg-border)); border-radius:12px;
@@ -76,6 +80,9 @@
 .office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
 .office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-view-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
 .office-px-board:focus-visible, .office-px-sv:focus-visible, .office-px-hue:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+/* 밝은 화면: 연보라 테두리는 흰 바탕에서 옅다(대비 2.4:1) — 포커스 테두리만 진한 강조색으로 바꾼다. 어두운 화면은 그대로다. */
+[data-color-mode="light"] :is(.office-stage, .office-deco-toggle, .office-char-toggle, .office-view-toggle, .office-mydesk-toggle, .office-quick-btn, .office-deco button, .office-deco input,
+  .office-deco-pick, .office-deco-select, .office-px-board, .office-px-sv, .office-px-hue):focus-visible { outline-color:rgb(var(--color-accent)); }
 
 /* ── 도트 편집기 ── 내 캐릭터 패널과 꾸미기의 '직접 그린 그림'이 같이 쓴다. 조절판은 토큰만, 색 견본·색 판·색상 띠의 바탕만 그 색 그대로다(인라인). */
 .office-deco--wide { flex-basis:380px; width:380px; }

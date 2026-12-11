@@ -187,7 +187,11 @@ interface GroupDrag {
   moved: boolean;
 }
 /** 빈 바닥에서 끌어 잡는 고르기 네모(바닥의 자리). add 면(Shift) 고른 것에 더한다. */
-interface Band { ax: number; az: number; bx: number; bz: number; add: boolean; base: readonly string[] }
+/**
+ * press: 바닥에 깔린 것(러그 · 바닥 그림) 위에서 누르기 시작했으면 그것의 id — 끌지 않고 떼면 그것을 고른다.
+ * under: 누른 자리 밑에 깔린 것들의 id(겹쳐 깔린 러그까지) — 그 위에서 시작한 네모는 이것들을 통째로 둘렀을 때만 고른다.
+ */
+interface Band { ax: number; az: number; bx: number; bz: number; add: boolean; base: readonly string[]; press?: string; under?: readonly string[] }
 
 /** 고른 것이 없을 때 돌려 쓰는 빈 목록. */
 const NO_PICKS: readonly string[] = Object.freeze([]) as readonly string[];
@@ -222,7 +226,7 @@ export const OFFICE_FLOOR_MODE_HINTS: Readonly<Record<OfficeFloorMode, string>> 
 };
 
 export const OFFICE_TOOL_HINTS: Readonly<Record<OfficeEditTool, string>> = {
-  prop: '가구를 고르고 바닥을 누르면 놓입니다. 고르지 않았을 때 빈 바닥을 끌면 놓인 가구를 여러 개 고릅니다.',
+  prop: '가구를 고르고 바닥을 누르면 놓입니다. 빈 바닥을 끌면 놓인 가구를 여러 개 고릅니다.',
   floor: OFFICE_FLOOR_MODE_HINTS.join,
   erase: '끌어서 잡은 네모 안의 바닥을 걷어 냅니다. 그 위의 가구도 함께 지워집니다.',
   wall: '붙일 것을 고르고 벽을 누르세요. 붙인 것은 끌어서 옮깁니다.',
@@ -249,6 +253,8 @@ function placeName(place: string): string {
 }
 
 const GROUP_HINT = '끌거나 방향키로 함께 옮깁니다.';
+/** 복제한 것이 화면 밖에 놓였을 때(보이는 빈자리가 없었다) 알리는 말. */
+export const OFFICE_COPY_HIDDEN_HINT = '화면 밖에 놓였어요. 마우스 휠로 물러나면 보입니다.';
 
 /**
  * 색 고르기 창에서 끄는 것 하나 — 고른 가구의 색, 방의 바닥색 · 벽색, 방 무늬의 둘째 색.
@@ -305,6 +311,7 @@ export class OfficeDecoStore {
   private groupBefore: string | null = null;
   private here: () => OfficeFloorPoint | null = () => null;
   private standers: () => readonly OfficeFloorPoint[] = () => [];
+  private seen: ((box: OfficeSolid) => boolean) | null = null;
   private readonly canEdit: boolean;
   private readonly onCommit: ((deco: OfficeDeco) => void) | undefined;
   private readonly listeners = new Set<() => void>();
@@ -343,6 +350,13 @@ export class OfficeDecoStore {
   /** 서 있는 사람들의 자리를 알려 줄 곳. 그 위에는 가구를 놓지 않고, 그 발밑의 바닥은 걷어 내지 않는다. */
   setStanders(read: () => readonly OfficeFloorPoint[]): void {
     this.standers = read;
+  }
+
+  /**
+   * 바닥의 네모가 지금 화면에 다 보이는지 알려 줄 곳(무대가 준다 — 없으면 따지지 않는다). 복제한 것을 보이는 자리에 놓는 데 쓴다.
+   */
+  setSeen(test: ((box: OfficeSolid) => boolean) | null): void {
+    this.seen = test;
   }
 
   /** 내가 있는 자리를 알려 줄 곳(앉아 있어도). 테라스에서 꾸미기를 켜면 가구 고르기가 '야외' 묶음부터 열린다. */
@@ -396,7 +410,7 @@ export class OfficeDecoStore {
     let members: readonly OfficeProp[] | null, dx = 0, dz = 0;
     if (this.band && band) {
       // 고르는 중: 네모에 걸린 것과(Shift 면 이미 고른 것까지) — 뗐을 때 골라질 것들.
-      const props = this.state.deco.layout.props, base = new Set(this.band.base), inside = new Set(officePropsInBox(props, band).map((prop) => prop.id));
+      const props = this.state.deco.layout.props, base = new Set(this.band.base), inside = new Set(this.bandInside(this.band, band));
       members = props.filter((prop) => (base.has(prop.id) || inside.has(prop.id)) && officePropRect(prop));
       if (!members.length) return null;
     } else if (this.haul) {
@@ -428,7 +442,10 @@ export class OfficeDecoStore {
     if (this.drag || this.haul) return 'move';
     if (this.band) return 'crosshair';
     if (!this.aim) return '';
-    return officePickProp(deco.layout.props, this.aim.x, this.aim.z) ? 'move' : 'crosshair';
+    const hit = officePickProp(deco.layout.props, this.aim.x, this.aim.z);
+    if (!hit) return 'crosshair';
+    // 깔린 것(러그 · 바닥 그림)은 고른 뒤에야 끌린다 — 그 전에는 그 위에서 끌면 고르기 네모다(pointerDown 과 같은 규칙).
+    return officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id) ? 'crosshair' : 'move';
   }
 
   /** 바닥 도구가 잡고 있는 네모. 끌지 않을 때는 마우스 아래의 한 칸. 바닥 도구가 아니면 null. */
@@ -846,12 +863,13 @@ export class OfficeDecoStore {
     if (members) {
       this.dropGestures();
       if (deco.layout.props.length + members.length > OFFICE_MAX_PROPS) { this.say(`가구는 ${OFFICE_MAX_PROPS}개까지 놓을 수 있어요.`); return; }
-      const spot = officeGroupCopySpot(officeFitField(this.grid, deco.layout.props), members, this.standers());
+      // 화면에 보이는 빈자리를 먼저 찾는다(가까운 자리가 화면 밖이면 놓인 줄 모른다). 보이는 데가 없으면 가까운 데 놓고 알린다.
+      const spot = officeGroupCopySpot(officeFitField(this.grid, deco.layout.props), members, this.standers(), this.seen ?? undefined);
       if (!spot) { this.say('옆에 같은 모양으로 놓을 빈자리가 없어요. 자리를 비우거나 덜 골라 주세요.'); return; }
       // 자리에 적어 둔 것(이름표 · 주인)은 그 자리의 것이라 복제한 의자에 옮기지 않는다 — '하나 더'도 종류 · 방향 · 색 · 모양만 옮긴다.
       const added = officeDecoAdd(deco, members.map(({ id: _id, seat: _seat, ...part }): OfficeDraftProp => ({ ...part, x: part.x + spot.x + 0, z: part.z + spot.z + 0 })));
       this.picks = added.ids;
-      this.commit(added.deco, { selectedId: null, message: `복제했어요: 가구 ${members.length}개. ${GROUP_HINT}` });
+      this.commit(added.deco, { selectedId: null, message: `복제했어요: 가구 ${members.length}개. ${spot.hidden ? OFFICE_COPY_HIDDEN_HINT : GROUP_HINT}` });
       return;
     }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
@@ -1181,9 +1199,17 @@ export class OfficeDecoStore {
       return false;
     }
     const add = !!mods.add, hit = officePickProp(deco.layout.props, point.x, point.z);
-    if (!hit) {
+    // 바닥에 깔린 것(러그 · 바닥 그림)은 넓어서, 그 위의 가구들을 네모로 고르려면 그 위에서 끌기 시작할 수밖에 없다:
+    // 깔린 것 위에서는 '끌면 고르기 네모, 누르기만 하면 그것을 고른다'. 이미 고른 깔린 것은 다른 가구처럼 끌어 옮긴다.
+    const laid = !!hit && !add && officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id);
+    if (!hit || laid) {
       // 빈 바닥: 고르기 네모를 시작한다. 고른 것은 예전처럼 누르는 순간 놓는다(Shift 면 그대로 두고 네모 안의 것을 더한다).
-      this.band = { ax: point.x, az: point.z, bx: point.x, bz: point.z, add, base: add ? this.picks : NO_PICKS };
+      const under = laid ? deco.layout.props.filter((prop) => {
+        if (officeFurniture(prop.kind)?.solid !== null) return false;
+        const rect = officePropRect(prop);
+        return !!rect && point.x >= rect.x0 && point.x <= rect.x1 && point.z >= rect.z0 && point.z <= rect.z1;
+      }).map((prop) => prop.id) : undefined;
+      this.band = { ax: point.x, az: point.z, bx: point.x, bz: point.z, add, base: add ? this.picks : NO_PICKS, press: laid && hit ? hit.id : undefined, under };
       if (!add && this.picks.length) this.pick(NO_PICKS); else this.emitWatch();
       return true;
     }
@@ -1334,13 +1360,34 @@ export class OfficeDecoStore {
   private bandUp(band: Band): void {
     this.band = null;
     const box = bandBox(band);
-    if (!box) { this.emitWatch(); return; }
-    const inside = officePropsInBox(this.state.deco.layout.props, box).map((prop) => prop.id);
+    if (!box) {
+      // 끌지 않고 뗐다: 깔린 것 위에서 누른 것이면 그것을 고른다(그 사이에 사라졌으면 두고). 빈 바닥이면 누른 것일 뿐이다.
+      const { deco, edit } = this.state;
+      if (band.press && edit.on && edit.tool === 'prop' && deco.layout.props.some((prop) => prop.id === band.press)) this.put(deco, { ...edit, selectedId: band.press });
+      else this.emitWatch();
+      return;
+    }
+    const inside = this.bandInside(band, box);
     const next = band.add ? [...band.base, ...inside.filter((id) => !band.base.includes(id))] : inside;
     if (!next.length) { this.pick(NO_PICKS, '네모 안에 가구가 없어요.'); return; }
     // 더할 것이 없었으면(Shift) 고른 것을 그대로 둔다.
     if (band.add && next.length === band.base.length) { this.emitWatch(); return; }
     this.pick(next, next.length > 1 ? `골랐어요: 가구 ${next.length}개. ${GROUP_HINT}` : '');
+  }
+
+  /**
+   * 고르기 네모에 걸린 가구들의 id(목록의 순서). 깔린 것 위에서 끌기 시작한 네모는 누른 자리 밑에 깔린 것(겹쳐 깔린 것까지)을 통째로
+   * 둘렀을 때만 그것도 고른다 — 그 위의 가구를 고르려던 것이지, 발밑의 러그를 고르려던 것이 아니다. 다른 데서 시작한 네모는 예전처럼
+   * 걸친 것을 모두 고른다.
+   */
+  private bandInside(band: Band, box: OfficeSolid): string[] {
+    const inside = officePropsInBox(this.state.deco.layout.props, box), under = band.under;
+    if (!under || under.length === 0) return inside.map((prop) => prop.id);
+    return inside.filter((prop) => {
+      if (!under.includes(prop.id)) return true;
+      const rect = officePropRect(prop);
+      return !!rect && rect.x0 >= box.x0 && rect.z0 >= box.z0 && rect.x1 <= box.x1 && rect.z1 <= box.z1;
+    }).map((prop) => prop.id);
   }
 
   /** 덩어리를 뗐다: 모두 놓을 수 있으면 한 번에 옮기고(되돌리기 한 단계), 하나라도 못 놓으면 모두 제자리다. */
