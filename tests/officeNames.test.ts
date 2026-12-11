@@ -9,7 +9,7 @@ import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, off
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
+import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
@@ -253,6 +253,22 @@ test('while a seat is dragged its tag goes with it: the layout itself changes on
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /this\.syncSeatLabels\(hauled\)/);
   assert.match(stage, /const hauled = group\?\.dragging \? group\.items/);
+});
+
+test('the letters of a tag never get smaller than can be read: a tag grows just as far as it needs, a long name that was squeezed grows more', () => {
+  const MIN = 9;
+  assert.equal(officeSeatLabelGrow(12.1, MIN), 1, 'the usual size: the picture is the old one');
+  assert.equal(officeSeatLabelGrow(9, MIN), 1);
+  assert.equal(officeSeatLabelGrow(0, MIN), 1, 'size not known: left alone');
+  assert.equal(officeSeatLabelGrow(-3, MIN), 1);
+  // stepped back while decorating: half, a quarter of the usual size
+  for (const px of [6.05, 3.02, 0.4]) assert.ok(Math.abs(px * officeSeatLabelGrow(px, MIN) - MIN) < 1e-9, String(px));
+  // a name squeezed to the width cap (its letters are `fit` times the usual) ends at the same size as a short one — codex found it stayed at 9 × fit
+  const usual = 3.02, fit = 0.45;
+  assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
+  assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
+  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
+  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {

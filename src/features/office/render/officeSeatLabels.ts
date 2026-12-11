@@ -13,7 +13,7 @@
  */
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, Quaternion, Scene, Vector3 } from 'three';
 import type { Camera } from 'three';
-import { officeSeatLabelLevels } from '../domain/officeNames.ts';
+import { officeSeatLabelGrow, officeSeatLabelLevels } from '../domain/officeNames.ts';
 import type { OfficeSeatLabel } from '../domain/officeNames.ts';
 import { officeColor } from './officeColor.ts';
 
@@ -69,7 +69,7 @@ export class OfficeSeatLabels {
   private readonly plates = new Map<string, Plate>();
   private readonly up = new Vector3();
   private readonly right = new Vector3();
-  /** 마지막으로 판을 세운 때의 카메라 방향과 키운 배율. 같으면 다시 세우지 않는다(판의 자리는 카메라의 자리와 상관없다). */
+  /** 마지막으로 판을 세운 때의 카메라 방향과 한 칸의 화면 크기(grown). 같으면 다시 세우지 않는다(판의 자리는 카메라의 자리와 상관없다). */
   private readonly faced = new Quaternion();
   private grown = 0;
   private stale = true;
@@ -153,25 +153,30 @@ export class OfficeSeatLabels {
    */
   face(camera: Camera, cellPx = 0): void {
     if (!this.shown || this.plates.size === 0) return;
-    const fontPx = cellPx * LABEL_H * FONT_PX / CANVAS_H, grow = fontPx > 0 && fontPx < MIN_FONT_PX ? MIN_FONT_PX / fontPx : 1;
     // 걷는 동안 카메라는 자리만 옮긴다. 방향을 다시 구하면서 생기는 끝자리의 떨림은 같은 방향으로 본다(이름표가 걷는 중에 단을 바꾸지 않게).
     const q = camera.quaternion, f = this.faced;
     const turned = Math.abs(q.x - f.x) + Math.abs(q.y - f.y) + Math.abs(q.z - f.z) + Math.abs(q.w - f.w) > 1e-6;
-    if (!this.stale && grow === this.grown && !turned) return;
-    this.stale = false; this.grown = grow; f.copy(q);
+    if (!this.stale && cellPx === this.grown && !turned) return;
+    this.stale = false; this.grown = cellPx; f.copy(q);
     const { up, right } = this, plates = [...this.plates.values()], tail = TAIL / (CANVAS_H + TAIL);
     up.set(0, 1, 0).applyQuaternion(camera.quaternion);
     right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    // 판마다 키울 배율: 그 판의 글자가 화면에서 몇 점인지로 정한다. 폭 상한에 걸려 줄여 둔 긴 이름은 글자가 더 작으니 더 키운다.
+    const letter = cellPx * FONT_PX / CANVAS_H;
+    const grows = plates.map((plate) => officeSeatLabelGrow(letter * plate.h * (1 - tail), MIN_FONT_PX));
+    // 한 단의 높이는 가장 큰 딱지(줄이지 않은 것)에 맞춘다.
+    const step = LEVEL_STEP * officeSeatLabelGrow(letter * LABEL_H, MIN_FONT_PX);
     // 겹침은 딱지만 본다(꼬리는 뺀다). 같은 줄의 자리는 카메라에서 같은 거리라, 원근이 있어도 이 잣대가 화면의 겹침과 같다.
-    const levels = officeSeatLabelLevels(plates.map((plate) => ({
+    const levels = officeSeatLabelLevels(plates.map((plate, index) => ({
       u: plate.x * right.x + plate.z * right.z,
-      v: plate.x * up.x + plate.z * up.z + LABEL_UP + plate.h * grow * tail,
-      w: plate.w * grow,
-      h: plate.h * grow * (1 - tail),
-    })), LEVEL_STEP * grow);
+      v: plate.x * up.x + plate.z * up.z + LABEL_UP + plate.h * grows[index] * tail,
+      w: plate.w * grows[index],
+      h: plate.h * grows[index] * (1 - tail),
+    })), step);
     plates.forEach((plate, index) => {
+      const grow = grows[index];
       plate.mesh.scale.set(plate.w * grow, plate.h * grow, 1);
-      plate.mesh.position.set(plate.x, 0, plate.z).addScaledVector(up, LABEL_UP + levels[index] * LEVEL_STEP * grow + plate.h * grow / 2);
+      plate.mesh.position.set(plate.x, 0, plate.z).addScaledVector(up, LABEL_UP + levels[index] * step + plate.h * grow / 2);
       plate.mesh.quaternion.copy(camera.quaternion);
     });
   }

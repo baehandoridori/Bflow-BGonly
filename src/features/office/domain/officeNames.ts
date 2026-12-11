@@ -50,6 +50,14 @@ export function officeSeatLabelsMoved(labels: readonly OfficeSeatLabel[], moved:
   });
 }
 
+/**
+ * 이름표를 키울 배율. px 는 그 이름표의 글자가 지금 화면에서 몇 점으로 그려질지, min 은 읽히는 가장 작은 크기다. 작으면 min 이 되도록
+ * 키우고, 충분하면 1(그대로). 크기를 모르면(0 이하) 키우지 않는다. 폭 상한에 걸려 줄여 둔 긴 이름은 px 가 더 작아 더 크게 돌아온다.
+ */
+export function officeSeatLabelGrow(px: number, min: number): number {
+  return px > 0 && px < min ? min / px : 1;
+}
+
 /** 이름표 하나가 화면에서 차지하는 자리. 카메라의 오른쪽 · 위쪽으로 잰 칸이다: 가운데 u, 딱지의 아랫변 v, 폭 w, 높이 h. */
 export interface OfficeSeatLabelBox { u: number; v: number; w: number; h: number }
 
