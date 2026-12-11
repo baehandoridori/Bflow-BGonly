@@ -1172,7 +1172,7 @@ export class OfficeDecoStore {
 
   /**
    * 눌렀다. 무언가를 끌기 시작했으면 true(무대가 포인터를 붙잡는다).
-   * mods.add(Shift): 가구 도구에서 누른 가구를 고른 것에 더하거나 빼고, 빈 바닥에서 끄는 네모는 고른 것에 더한다.
+   * mods.add(Shift): 가구 도구에서 누른 가구를 고른 것에 더하거나 빼고, 빈 바닥(과 아직 고르지 않은 깔린 것 위)에서 끄는 네모는 고른 것에 더한다.
    */
   pointerDown(point: OfficeAim, mods: { add?: boolean } = {}): boolean {
     if (!this.state.edit.on) return false;
@@ -1201,7 +1201,9 @@ export class OfficeDecoStore {
     const add = !!mods.add, hit = officePickProp(deco.layout.props, point.x, point.z);
     // 바닥에 깔린 것(러그 · 바닥 그림)은 넓어서, 그 위의 가구들을 네모로 고르려면 그 위에서 끌기 시작할 수밖에 없다:
     // 깔린 것 위에서는 '끌면 고르기 네모, 누르기만 하면 그것을 고른다'. 이미 고른 깔린 것은 다른 가구처럼 끌어 옮긴다.
-    const laid = !!hit && !add && officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id);
+    // Shift 도 같다: 끌면 네모 안의 것을 고른 것에 더하고, 누르기만 하면(뗄 때) 그 깔린 것을 더한다 — Shift 일 때만 네모가
+    // 안 되면 러그 위의 가구들은 네모로 더할 길이 없다. 이미 고른 깔린 것을 Shift 로 누르면 다른 가구처럼 바로 뺀다(아래).
+    const laid = !!hit && officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id);
     if (!hit || laid) {
       // 빈 바닥: 고르기 네모를 시작한다. 고른 것은 예전처럼 누르는 순간 놓는다(Shift 면 그대로 두고 네모 안의 것을 더한다).
       const under = laid ? deco.layout.props.filter((prop) => {
@@ -1363,7 +1365,12 @@ export class OfficeDecoStore {
     if (!box) {
       // 끌지 않고 뗐다: 깔린 것 위에서 누른 것이면 그것을 고른다(그 사이에 사라졌으면 두고). 빈 바닥이면 누른 것일 뿐이다.
       const { deco, edit } = this.state;
-      if (band.press && edit.on && edit.tool === 'prop' && deco.layout.props.some((prop) => prop.id === band.press)) this.put(deco, { ...edit, selectedId: band.press });
+      const pressed = band.press && edit.on && edit.tool === 'prop' && deco.layout.props.some((prop) => prop.id === band.press) ? band.press : null;
+      if (pressed && band.add) {
+        // Shift 로 눌렀다: 고른 것에 더한다(가구를 Shift 로 누른 것과 같다).
+        const next = [...band.base.filter((id) => id !== pressed), pressed];
+        this.pick(next, next.length > 1 ? `골랐어요: 가구 ${next.length}개. ${GROUP_HINT}` : '');
+      } else if (pressed) this.put(deco, { ...edit, selectedId: pressed });
       else this.emitWatch();
       return;
     }

@@ -429,7 +429,7 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   const panel = text('../src/features/office/ui/OfficeMyDeskPanel.tsx').replace(/\r\n/g, '\n'), view = text('../src/features/office/OfficeView.tsx');
   assert.doesNotMatch(panel, /=> \(\) => desk\.commit\(\)/, 'no effect whose cleanup saves');
   assert.doesNotMatch(panel, /return \(\) => \{?[^}\n]*commit\(/);
-  assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 2, 'on letting go, and on closing by the button or Esc');
+  assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 3, 'on letting go of the mouse, on letting go of an arrow key that was held (tests/officePolishVerify.test.ts), and on closing by the button or Esc');
   assert.match(panel, /const close = useCallback\(\(\) => \{\n\s*drag\.current = null;\n\s*desk\.commit\(\);\n\s*onClose\(\);\n\s*\}, \[desk, onClose\]\);/);
   // (the head row — name and 닫기 — is the kit's, the same for 내 책상 · 시점 · 내 캐릭터; Esc goes the same way)
   assert.match(panel, /const head = <DecoHead id="office-mydesk-title" title="내 책상" onClose=\{close\} \/>;/);
