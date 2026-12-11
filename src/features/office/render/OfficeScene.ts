@@ -284,7 +284,23 @@ export class OfficeScene {
       group.matrix.set(c, 0, s, 0, 0, 1, 0, 0, 0 - s, 0, c, 0, 0, 0, 0, 1);
       group.matrixWorldNeedsUpdate = true;
     }
+    this.layShadows(this.actors);
+    this.layShadows(this.ghost);
     return true;
+  }
+
+  /**
+   * 발밑 그림자(사람 · 화분 · 세워 둔 그림 · 그 미리 보기)는 화면에서 가로로 긴 타원이다. 바닥에 눕힌 것이라 옆에서 보는 방향(1 · 3)에서는
+   * 그대로 두면 좁고 깊게 보인다 — 그때는 두 축을 바꿔 눕힌다. 방향 0 · 2 에서는 지은 값 그대로다(숫자 하나 달라지지 않는다).
+   */
+  private layShadow(blob: Object3D): void {
+    const wide = Math.max(blob.scale.x, blob.scale.y), deep = Math.min(blob.scale.x, blob.scale.y);
+    if (this.turn % 2 === 1) blob.scale.set(deep, wide, 1); else blob.scale.set(wide, deep, 1);
+  }
+
+  /** root 아래의 발밑 그림자를 모두 지금 방향에 맞게 눕힌다. 그림자는 모두 같은 원 하나(shadowGeometry)를 쓴다. */
+  private layShadows(root: Object3D): void {
+    root.traverse((child) => { if ((child as Mesh).geometry === this.shadowGeometry) this.layShadow(child); });
   }
 
   /** 지금 방을 지어 둔 방향. */
@@ -681,6 +697,7 @@ export class OfficeScene {
     mesh.frustumCulled = false;
     const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.3 * 0.75, 1);
+    this.layShadow(shadow);
     this.actors.add(shadow, mesh);
     return { mesh, shadow, textures, frame: 'D0' };
   }
@@ -746,6 +763,8 @@ export class OfficeScene {
       if (group) this.propGroups.set(prop.id, group);
     }
     this.kit.collect(null);
+    // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
+    if (this.turn % 2 === 1) this.layShadows(this.propActors);
     this.sweepPaints();
   }
 
@@ -774,6 +793,7 @@ export class OfficeScene {
       this.kit.collect(this.ghostPaints);
       for (const part of parts) buildOfficeProp(this.kit, part, this.ghost, GHOST_LIFT);
       this.kit.collect(null);
+      if (this.turn % 2 === 1) this.layShadows(this.ghost);
     }
     this.sweepPaints();
   }
