@@ -51,7 +51,7 @@ import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
-import { officeDeskAimed, officeMyDeskFromSame, officeMyDeskView } from '../domain/officeDeskTop';
+import { OFFICE_MYDESK_AWAY_NOTICE, officeDeskAimed, officeMyDeskFromSame, officeMyDeskView } from '../domain/officeDeskTop';
 import type { OfficeMyDeskFrom, OfficeMyDeskView } from '../domain/officeDeskTop';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
@@ -68,7 +68,7 @@ import { officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeG
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
-import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
@@ -77,7 +77,7 @@ import {
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
-import { officeSeatLabels, officeSeatLabelsMoved, officeTerraceTags } from '../domain/officeNames';
+import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
@@ -497,6 +497,8 @@ export class OfficeStage {
     this.deco.setStanders(() => (this.seatId ? [] : [{ x: this.walker.x, z: this.walker.z }]));
     // 꾸미기를 켤 때 내가 테라스에 서 있으면 가구 고르기가 '야외'부터 열린다.
     this.deco.setHere(() => ({ x: this.walker.x, z: this.walker.z }));
+    // 복제한 것은 화면에 보이는 빈자리에 먼저 놓는다(화면 밖에 놓이면 놓인 줄 모른다).
+    this.deco.setSeen((box) => this.floorBoxSeen(box));
     this.syncDeco();
     this.offDeco = this.deco.watch(this.syncDeco);
     this.scene.placePerson(this.me, this.walker);
@@ -556,6 +558,7 @@ export class OfficeStage {
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
         place: (x, z, dir) => {
           this.seatId = null;
+          this.syncSeatLabels();
           this.walker.x = x; this.walker.z = z; this.walker.dir = dir; this.walker.path = []; this.walker.goal = null;
           this.snapCamera = true;
           this.wake();
@@ -803,6 +806,8 @@ export class OfficeStage {
       }
       list = officeSeatLabelsMoved(list, moved);
     }
+    // 내가 앉아 있는 자리의 이름표는 머리 위로 올린다(꼬리 끝이 머리에 닿지 않게).
+    list = officeSeatLabelsSat(list, this.seatId);
     // 보이지 않는 공간의 자리는 이름표도 그리지 않는다.
     const scene = this.scene;
     if (shown && scene && this.viewSpace !== null) list = list.filter((label) => scene.spaceShows(label.x, label.z));
@@ -945,7 +950,12 @@ export class OfficeStage {
   myDesk(): boolean {
     if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
     const mine = this.seatOf(this.deco.getState().deco.mySeat);
-    if (mine && this.seatId !== mine.id) this.sit(mine);
+    if (mine && this.seatId !== mine.id) {
+      // 내 자리가 지금 보이지 않는 공간에 있으면(테라스에서 눌렀다) 화면이 그 공간으로 넘어간다 — 무슨 일이 일어났는지 한 줄로 알린다.
+      const away = !!this.scene && this.viewSpace !== null && !this.scene.spaceShows(mine.x, mine.z);
+      this.sit(mine);
+      if (away) this.options.onNotice?.(OFFICE_MYDESK_AWAY_NOTICE);
+    }
     this.keys.clear();
     this.options.onOpenMyDesk?.();
     return true;
@@ -973,6 +983,7 @@ export class OfficeStage {
     this.offDesk = null;
     this.deco.setStanders(() => []);
     this.deco.setHere(() => null);
+    this.deco.setSeen(null);
     this.gas = null;
     this.bubble?.remove();
     this.bubble = null;
@@ -1240,6 +1251,7 @@ export class OfficeStage {
     walker.x = seat.x; walker.z = seat.z; walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
     if (seat.face) walker.dir = seat.face;
     this.keys.clear();
+    this.syncSeatLabels();
     this.wake();
   }
 
@@ -1257,6 +1269,7 @@ export class OfficeStage {
     const walker = this.walker, free = officeStandSpot(this.grid, seat ?? walker, step);
     if (free) { walker.x = free.x; walker.z = free.z; }
     walker.dir = faced ?? officeTurnFacingBack(this.builtTurn, 'D');
+    this.syncSeatLabels();
     this.wake();
   }
 
@@ -1341,6 +1354,19 @@ export class OfficeStage {
 
   private toClient(x: number, z: number): { x: number; y: number } | null {
     return this.project(x, 0, z);
+  }
+
+  /** 바닥의 네모가 지금 무대에 다 보이는지: 네 귀퉁이가 모두 무대 안이고, 보이는 공간(실내 · 테라스)의 것이다. 알 수 없으면 보이는 것으로 친다. */
+  private floorBoxSeen(box: { x0: number; z0: number; x1: number; z1: number }): boolean {
+    if (!this.view || this.lost || this.disposed) return true;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return true;
+    if (this.scene && this.viewSpace !== null && !this.scene.spaceShows((box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2)) return false;
+    for (const [x, z] of [[box.x0, box.z0], [box.x1, box.z0], [box.x0, box.z1], [box.x1, box.z1]]) {
+      const at = this.toClient(x, z);
+      if (!at || at.x < rect.left || at.x > rect.right || at.y < rect.top || at.y > rect.bottom) return false;
+    }
+    return true;
   }
 
   /**
@@ -1618,7 +1644,9 @@ export class OfficeStage {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (this.open) {
+    // 키의 주인은 한 가지 규칙으로 정한다(domain/officeInput.ts 의 officeKeyOwner): 열려 있는 것 → 포커스가 있는 칸 → 무대.
+    const owner = officeKeyOwner(this.open !== null, document.activeElement as HTMLElement | null);
+    if (owner === 'open') {
       // 열려 있는 패널과 내 자리 화면이 키를 쓴다. F 만 규칙대로 받는다(보드 패널이면 닫기) — 글자를 치는 칸에서는 받지 않는다.
       if (event.code === 'KeyF' && !event.repeat && !isOfficeShortcutChord(event) && !event.shiftKey && !isOfficeTextEntry(document.activeElement as HTMLElement | null)
         && this.fAction()?.type === 'close') {
@@ -1627,7 +1655,7 @@ export class OfficeStage {
       }
       return;
     }
-    if (isOfficeTypingTarget(document.activeElement as HTMLElement | null)) return;
+    if (owner !== 'stage') return;
     const editing = this.deco.getState().edit.on;
     if (editing && this.onEditKey(event)) { event.preventDefault(); return; }
     if (isOfficeShortcutChord(event)) return;
@@ -1666,16 +1694,21 @@ export class OfficeStage {
 
   /** 꾸미기 모드의 키. 받은 키면 true. */
   private onEditKey(event: KeyboardEvent): boolean {
-    const key = officeEditKey(event);
-    if (key === 'undo') this.deco.undo();
-    else if (key === 'redo') this.deco.redo();
-    else if (key === 'rotate') this.deco.rotate();
-    else if (key === 'remove') this.deco.removeSelected();
-    else if (key === 'cancel') return this.deco.cancel();
-    // Ctrl+A: 내가 선 방의 가구 전부. Ctrl+D: 고른 것을 하나 더(여럿이면 옆 빈자리에 복제). 누르고 있어도 한 번만.
-    else if (key === 'all') { if (!event.repeat) this.deco.pickAll(this.walker); }
-    else if (key === 'copy') { if (!event.repeat) this.deco.duplicateSelected(); }
-    if (key !== null) return true;
+    // 한 번 누르면 한 번만 한다: 누르고 있어 되풀이된 키는 삼키기만 한다(되돌리기 · 돌리기 · 지우기는 한 번이 저장 한 번이다).
+    const press = officeEditPress(event);
+    if (press) {
+      if (!press.act) return true;
+      const key = press.key;
+      if (key === 'undo') this.deco.undo();
+      else if (key === 'redo') this.deco.redo();
+      else if (key === 'rotate') this.deco.rotate();
+      else if (key === 'remove') this.deco.removeSelected();
+      else if (key === 'cancel') return this.deco.cancel();
+      // Ctrl+A: 내가 선 방의 가구 전부. Ctrl+D: 고른 것을 하나 더(여럿이면 옆 빈자리에 복제).
+      else if (key === 'all') this.deco.pickAll(this.walker);
+      else if (key === 'copy') this.deco.duplicateSelected();
+      return true;
+    }
     // 방향키: 여럿을 골랐으면 한 칸씩 함께 옮긴다(그때만 — 아니면 예전처럼 걷는다). 누르고 있어도 한 번에 한 칸.
     // 돌려 본 화면에서도 화면의 그쪽으로 간다(걷기 키와 같은 규칙 — 화면의 방향을 바닥의 방향으로 되돌린다).
     const nudge = officeNudgeKey(event);

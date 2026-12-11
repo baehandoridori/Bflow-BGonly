@@ -9,10 +9,13 @@ import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, off
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
+import {
+  OFFICE_SEAT_LABEL_LEVELS, OFFICE_SEAT_LABEL_LEVELS_FAR, OFFICE_SEAT_LABEL_SIT_LIFT, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels,
+  officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat,
+} from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
-import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
+import { assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
 // The saved shapes: a room's name was always there; a seat's name tag is a new optional field on a prop (`seat`).
@@ -78,7 +81,7 @@ test('a file without the new field is written back letter for letter', () => {
   assert.equal(JSON.stringify({ version: 1, layout: store.getState().deco.layout, mySeat: store.getState().deco.mySeat }), JSON.stringify(now));
 });
 
-test('released versions read a layout with name tags: they drop the tags and keep every piece', () => {
+test('released versions read a layout with name tags: the versions before 1.156.0 drop the tags and keep every piece, 1.156.0 keeps the tags', () => {
   const { store, saved } = open();
   assert.equal(store.setSeatName('p-16', '  민지  '), true);
   assert.equal(store.setSeatName('p-17', '한솔'), true);
@@ -89,11 +92,11 @@ test('released versions read a layout with name tags: they drop the tags and kee
   assert.deepEqual(now.layout.props.find((prop) => prop.id === 'p-16')!.seat, { name: '민지' });
   const plain = clone(now) as Record<string, any>;
   for (const prop of plain.layout.props) delete prop.seat;
-  for (const read of assertReleasedReadLayout(now, 'name tags and a renamed room')) assert.deepEqual(read, plain, 'only the tags are gone');
+  for (const { version, read, old } of assertReleasedReadLayoutByVersion(now, 'name tags and a renamed room')) assert.deepEqual(read, old ? plain : now, old ? 'only the tags are gone' : `v${version} keeps the tags`);
   assert.equal(plain.layout.rooms[0].name, '작업실', 'a room name is an old field: every version keeps it');
 });
 
-test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, released versions drop both', () => {
+test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, the versions before 1.156.0 drop both', () => {
   const props = [
     // written in a scrambled order, as another writer might
     { seat: { name: '민지' }, look: { zeta: 2, alpha: 1 }, tint: '#b9684a', rot: 0, z: 3, x: 2, kind: 'stool', id: 's-1' },
@@ -121,7 +124,7 @@ test('a look (3-3) and a name tag on the same piece: one order in the file, each
   assert.deepEqual(Object.keys(file.layout.props.find((prop) => prop.id === 's-2')!), ['id', 'kind', 'x', 'z', 'rot', 'look', 'seat']);
   const plain = clone(file) as Record<string, any>;
   for (const prop of plain.layout.props) { delete prop.seat; delete prop.look; }
-  for (const old of assertReleasedReadLayout(file, 'a look and a name tag together')) assert.deepEqual(old, plain, 'both new fields are dropped, every piece stays');
+  for (const { version, read, old } of assertReleasedReadLayoutByVersion(file, 'a look and a name tag together')) assert.deepEqual(read, old ? plain : file, old ? 'both new fields are dropped, every piece stays' : `v${version} keeps both`);
 });
 
 // ── names ──
@@ -252,7 +255,7 @@ test('while a seat is dragged its tag goes with it: the layout itself changes on
   // the stage hands over what it shows moved (the same values it gives movePropTo)
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /this\.syncSeatLabels\(hauled\)/);
-  assert.match(stage, /const hauled = group\?\.dragging \? group\.items/);
+  // (what the layer does with that list — the plate moves, its picture is not painted again — is run in tests/officeSeatLabelLayer.test.ts)
 });
 
 test('the letters of a tag never get smaller than can be read: a tag grows just as far as it needs, a long name that was squeezed grows more', () => {
@@ -267,8 +270,7 @@ test('the letters of a tag never get smaller than can be read: a tag grows just 
   const usual = 3.02, fit = 0.45;
   assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
   assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
-  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - plate\.tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
+  // (that the layer grows each tag by its own letters is run, not read: tests/officeSeatLabelLayer.test.ts)
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {
@@ -422,4 +424,59 @@ test('the seat-name switch is read as off unless it was saved as on, and saving 
   assert.equal(await saveOfficeSeatNames(broken, true, false), true);
   assert.deepEqual(file, { officeSeatNames: true });
   assert.equal(await saveOfficeSeatNames({ load: async () => { throw new Error('no'); }, save: async () => true }, true), false);
+});
+
+// ── tags that stay readable (round 3, piece 3-8a) ──
+
+test('the tag of the seat I sit on is raised above my head; the tags of empty seats stay where they were', () => {
+  const labels = [{ id: 'c1', x: 2.5, z: 3.5, text: '배한솔', mine: true }, { id: 'c2', x: 4.5, z: 3.5, text: '박영희', mine: false }];
+  assert.equal(officeSeatLabelsSat(labels, null), labels, 'standing: the very same list (nothing is drawn again)');
+  assert.equal(officeSeatLabelsSat(labels, 'sofa-9'), labels, 'a seat without a tag');
+  const sat = officeSeatLabelsSat(labels, 'c2');
+  assert.deepEqual(sat, [labels[0], { ...labels[1], lift: OFFICE_SEAT_LABEL_SIT_LIFT }]);
+  assert.equal(sat[0], labels[0]);
+  assert.ok(OFFICE_SEAT_LABEL_SIT_LIFT > 0.15 && OFFICE_SEAT_LABEL_SIT_LIFT <= 0.5, 'clear of the head, still by the seat');
+  // the stage raises it when I sit and lowers it when I stand (also when the test handle puts me somewhere)
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /list = officeSeatLabelsSat\(list, this\.seatId\);/);
+  assert.match(stage, /private sit\(seat: OfficeSeat\): void \{[\s\S]{0,400}?this\.syncSeatLabels\(\);\r?\n\s*this\.wake\(\);/);
+  assert.match(stage, /private standUp\(\): void \{[\s\S]{0,700}?this\.syncSeatLabels\(\);\r?\n\s*this\.wake\(\);/);
+  // the layer puts the lift into both the place and the overlap rule (a raised tag must not land on its neighbour unseen)
+  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
+  assert.match(render, /plate\.up \+ plate\.lift \+ plate\.h \* grows\[index\] \* plate\.tail/);
+  assert.match(render, /addScaledVector\(up, plate\.up \+ plate\.lift \+ levels\[index\] \* step \+ plate\.h \* grow \/ 2\)/);
+  assert.match(render, /if \(plate\.lift !== lift\) \{ plate\.lift = lift; changed = true; \}/);
+});
+
+test('long names seen from far away do not pile up: more steps while the tags are drawn bigger, and with no free step the one that covers least', () => {
+  const H = 0.34, STEP = 0.38, GAP = 0.04;
+  const box = (u: number, w: number, v = 0): OfficeSeatLabelBox => ({ u, v, w, h: H });
+  /** how much of the tags lies under another one */
+  const covered = (boxes: OfficeSeatLabelBox[], levels: number[], step: number) => {
+    let area = 0;
+    boxes.forEach((a, i) => boxes.forEach((b, j) => {
+      if (j <= i) return;
+      const av = a.v + levels[i] * step, bv = b.v + levels[j] * step;
+      const across = Math.min(a.u + a.w / 2, b.u + b.w / 2) - Math.max(a.u - a.w / 2, b.u - b.w / 2), tall = Math.min(av + a.h, bv + b.h) - Math.max(av, bv);
+      if (across > 1e-9 && tall > 1e-9) area += across * tall;
+    }));
+    return area;
+  };
+  // stepped right back, the tags are three times their size: six desks in a row, a cell apart, each name five cells wide
+  const far = [0, 1, 2, 3, 4, 5].map((u) => ({ u, v: 0, w: 1.68 * 3, h: H * 3 }));
+  const three = officeSeatLabelLevels(far, STEP * 3, GAP);
+  assert.ok(covered(far, three, STEP * 3) > 1, 'three steps: the rest lie on one another (this is what was drawn)');
+  const six = officeSeatLabelLevels(far, STEP * 3, GAP, OFFICE_SEAT_LABEL_LEVELS_FAR);
+  assert.deepEqual(six, [0, 1, 2, 3, 4, 5]);
+  assert.equal(covered(far, six, STEP * 3), 0);
+  assert.ok(OFFICE_SEAT_LABEL_LEVELS_FAR > OFFICE_SEAT_LABEL_LEVELS && OFFICE_SEAT_LABEL_LEVELS_FAR <= 8, 'a tag is never flung far from its seat');
+  // no step is free: not back to where it started whatever is there — the step where the least of it is covered
+  const crowded = [box(0, 2, 0), box(0.2, 2, STEP), box(-0.7, 2, STEP * 2), box(1, 2, 0)];
+  const levels = officeSeatLabelLevels(crowded, STEP, GAP);
+  assert.deepEqual(levels, [0, 0, 0, 2], 'the last one: under it at step 0 and 1 is a whole name, at step 2 less than half of one');
+  assert.ok(covered(crowded, levels, STEP) < covered(crowded, [0, 0, 0, 0], STEP));
+  // (when every step covers the same, it stays where it was — the older test above)
+  // the layer asks for the extra steps only while it draws the tags bigger; close up nothing changes
+  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
+  assert.match(render, /\}\)\), step, undefined, far > 1 \? OFFICE_SEAT_LABEL_LEVELS_FAR : OFFICE_SEAT_LABEL_LEVELS\);/);
 });

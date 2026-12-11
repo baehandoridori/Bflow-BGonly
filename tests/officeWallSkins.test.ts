@@ -455,10 +455,12 @@ test('the panel: a door gets its leaf and a window its shape, width and blind �
   assert.equal(saved.length, 1);
   store.chooseDoorLeaf('wood');
   assert.equal(saved.length, 1, 'the same leaf again: nothing to save');
+  const withWood = JSON.stringify(store.getState().deco);
   store.chooseDoorLeaf('none');
   assert.equal('leaf' in find('door-1'), false);
   store.undo();
   assert.equal(find('door-1').leaf, 'wood');
+  assert.equal(JSON.stringify(store.getState().deco), withWood, 'undo gives back the whole layout from before, to the letter — not only that leaf');
   // a new door comes with the leaf that was chosen for it
   store.chooseWall('door');
   store.chooseDoorLeaf('frost');
@@ -495,6 +497,58 @@ test('the panel: a door gets its leaf and a window its shape, width and blind �
   store.chooseDoorLeaf('glass');
   assert.equal(find(terrace.id).leaf, 'glass');
   checkOffice(store.getState().deco);
+});
+
+test('each of the panel\'s wall edits is one step back and one step forward for the whole layout: leaf, window shape, width, blind, material, see-through', () => {
+  // 3-8c: the checks above look at the one field that was edited. A step back must give the whole layout from before the edit, to the
+  // letter (the other windows, the furniture, the rooms, my seat), and a step forward the whole layout from after it — and each edit is
+  // exactly one step. Widening or narrowing a window and its blind had no undo check at all.
+  const start = twoRooms([DOOR, { id: 'window-9', kind: 'window', side: 'W', line: 0, from: 7, to: 9, y0: 1.05, y1: 2.4, blind: 1 }], [{ dir: 'h', line: 0, from: 2, to: 5, kind: 'frost', dim: 2 }]);
+  const first: OfficeDeco = { layout: { ...start, props: [{ id: 'p-1', kind: 'desk', x: 3, z: 3, rot: 0, look: { screens: 2 } }, { id: 'p-2', kind: 'chair', x: 3.5, z: 4, rot: 0, seat: { name: '민지' } }] }, mySeat: 'p-2' };
+  const saved: OfficeDeco[] = [];
+  const store = new OfficeDecoStore({ initial: first, canEdit: true, onCommit: (deco) => { saved.push(deco); } });
+  store.setOn(true); store.setTool('wall');
+  const whole = () => JSON.stringify(store.getState().deco);
+  const pick = (x: number, z: number) => { store.pointerMove({ x, z }); store.pointerDown({ x, z }); store.pointerUp(); };
+  /** One edit: it changes the layout, saves once, undo gives the text from before, redo the text from after. Undo lets go of what was picked, so the caller picks again. */
+  const step = (name: string, again: () => void, edit: () => void) => {
+    again();
+    const before = whole(), saves = saved.length;
+    edit();
+    const after = whole();
+    assert.notEqual(after, before, `${name}: the edit changed the layout`);
+    assert.equal(saved.length, saves + 1, `${name}: one edit, one save`);
+    store.undo();
+    assert.equal(whole(), before, `${name}: one step back is the whole layout from before`);
+    store.redo();
+    assert.equal(whole(), after, `${name}: one step forward is the whole layout from after`);
+    checkOffice(store.getState().deco);
+  };
+  const door = () => pick(4.5, 11.3), window9 = () => pick(0.3, 8);
+  step('a leaf on the door', door, () => store.chooseDoorLeaf('glass'));
+  step('another leaf', door, () => store.chooseDoorLeaf('wood'));
+  step('the leaf taken off', door, () => store.chooseDoorLeaf('none'));
+  step('a window made wide', window9, () => store.chooseWindowForm('wide'));
+  step('a window made a wall of glass', window9, () => store.chooseWindowForm('full'));
+  step('a window one cell wider', window9, () => store.nudgeWindowWidth(1));
+  step('a window one cell narrower', window9, () => store.nudgeWindowWidth(-1));
+  step('the blind pulled down', window9, () => store.setWindowBlind(2));
+  step('the blind taken off', window9, () => store.setWindowBlind(0));
+  step('a window made plain again', window9, () => store.chooseWindowForm('normal'));
+  // materials: a stroke, then its see-through and its blind
+  const paint = () => { store.setWallMode('skin'); store.chooseSkin('glass'); };
+  step('a stroke of glass', paint, () => sweep(store, 6.5, 8.5));
+  const stroke = () => { store.setWallMode('skin'); store.chooseSkin(''); pick(7.5, 11.3); };
+  step('the glass made dimmer', stroke, () => store.setSkinOption({ dim: 4 }));
+  step('a blind on the glass', stroke, () => store.setSkinOption({ blind: 1 }));
+  // all the way back: the file we started from, to the letter; all the way forward: the last one
+  const last = whole();
+  let steps = 0;
+  while (store.getState().canUndo) { store.undo(); steps += 1; }
+  assert.equal(steps, 13);
+  assert.equal(whole(), JSON.stringify(first), 'all the way back: the layout we started from, to the letter');
+  while (store.getState().canRedo) store.redo();
+  assert.equal(whole(), last);
 });
 
 test('the stage keeps drawing while a leaf folds, and rebuilds the room when a material changes', () => {

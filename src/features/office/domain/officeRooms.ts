@@ -491,25 +491,43 @@ function aimOn(spot: OfficeWallSpot, y0: number, y1: number, aim: OfficeAim): { 
  */
 export function officeWallSnap(grid: OfficeGrid, kind: OfficeWallItemKind, width: number, aim: OfficeAim): OfficeWallSpot | null {
   const step = OFFICE_WALL_ITEM_SHAPES[kind].step;
-  let best: OfficeWallSpot | null = null, bestScore = Infinity;
+  // 벽 구간의 끝을 조금 벗어나도 그 벽으로 보지만(WALL_SLACK), 가리킨 자리가 구간 안에 드는 벽이 있으면 그쪽이 먼저다 —
+  // 벽 끝 근처의 바닥을 눌렀을 때 옆 벽(한 줄로 이어진 벽, 모퉁이 너머의 벽)의 끝에 붙지 않게(officeWallEdgeAim 과 같은 규칙).
+  let best: OfficeWallSpot | null = null, bestScore = Infinity, bestInside = false;
   for (const run of grid.walls) {
     if (!kindAllowedOn(kind, run) || run.to - run.from < width - EPS) continue;
-    // 방 사이 벽은 양쪽 방에 한 번씩 들어 있다. 문은 한쪽(N·W)으로만 적는다.
-    if (kind === 'door' && (run.side === 'S' || run.side === 'E')) continue;
+    // 방 사이 벽은 양쪽 방에 한 번씩 들어 있다(N↔S, W↔E — 같은 선, 같은 구간). 문은 한쪽(N·W)으로만 적지만, 가리킬 때는 두 쪽을
+    // 다 본다: 어느 방향에서 보든 카메라를 마주 보는 쪽의 벽면을 가리키면 그 벽이다(뒤에서 본 화면에서는 S 쪽이 마주 본다).
     const hit = aimOn(run, 0, OFFICE_WALL_HEIGHT, aim);
-    if (!hit || hit.score >= bestScore) continue;
+    if (!hit) continue;
+    const inside = hit.along >= run.from - EPS && hit.along <= run.to + EPS;
+    if (best && (inside === bestInside ? hit.score >= bestScore : !inside)) continue;
     // + 0: 반올림이 -0 을 낼 수 있다(파일에는 0 으로 적혀서, 저장한 것과 읽은 것이 달라 보인다).
     const from = Math.min(run.to - width, Math.max(run.from, Math.round((hit.along - width / 2) / step) * step)) + 0;
-    best = { side: run.side, line: run.line, from, to: from + width }; bestScore = hit.score;
+    best = { side: kind === 'door' ? doorSide(run.side) : run.side, line: run.line, from, to: from + width }; bestScore = hit.score; bestInside = inside;
   }
   return best;
 }
 
-/** 마우스가 가리키는 벽붙이. 없으면 null. */
+/** 문을 적는 쪽: 방 사이 벽의 N · W 쪽(S 는 N 으로, E 는 W 로 — 같은 벽이다). */
+function doorSide(side: OfficeWallSide): OfficeWallSide {
+  return side === 'S' ? 'N' : side === 'E' ? 'W' : side;
+}
+/** 방 사이 벽을 건너편 방에서 부르는 쪽. */
+function farSide(side: OfficeWallSide): OfficeWallSide {
+  return side === 'N' ? 'S' : side === 'S' ? 'N' : side === 'W' ? 'E' : 'W';
+}
+
+/** 마우스가 가리키는 벽붙이. 없으면 null. 문은 두 방의 것이라 어느 쪽 벽면을 가리켜도 잡힌다(돌려 본 화면에서도 보이는 쪽으로). */
 export function officePickWallItem(items: readonly OfficeWallItem[], aim: OfficeAim): OfficeWallItem | null {
   let best: OfficeWallItem | null = null, bestScore = Infinity;
   for (const item of items) {
-    const hit = aimOn({ ...item, from: item.from + WALL_SLACK, to: item.to - WALL_SLACK }, item.y0, item.y1, aim);
+    const spot = { ...item, from: item.from + WALL_SLACK, to: item.to - WALL_SLACK };
+    let hit = aimOn(spot, item.y0, item.y1, aim);
+    if (item.kind === 'door') {
+      const far = aimOn({ ...spot, side: farSide(item.side) }, item.y0, item.y1, aim);
+      if (far && (!hit || far.score < hit.score)) hit = far;
+    }
     if (hit && hit.score < bestScore) { best = item; bestScore = hit.score; }
   }
   return best;

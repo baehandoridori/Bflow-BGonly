@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeSavedLayout } from '../src/shared/officeLayout.ts';
 import { parseOfficeSavedArt } from '../src/shared/officeArt.ts';
-import { OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT, assertReleasedReadArt, assertReleasedReadLayout } from './helpers/officeReleased.ts';
+import { OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT, assertReleasedReadArt, assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Versions that are already out move a saved file they cannot read to `.broken-…` and start over with the first layout.
 // So whatever this version writes, every released version must still read. New information goes in new optional fields only
@@ -13,9 +13,14 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const firstSaved = () => ({ version: 1, layout: clone(DEFAULT_OFFICE_LAYOUT), mySeat: DEFAULT_OFFICE_MY_SEAT as string | null });
 const hansol = () => JSON.parse(readFileSync(new URL('./fixtures/office/layout-split-rooms-2026-12.json', import.meta.url), 'utf8')) as Record<string, any>;
 
-test('the frozen readers are the two layout versions and the one art version that are out', () => {
-  assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0']);
+// 1.156.0 (round three) is the first version that knows wall materials, door leaves, window shapes, blinds, the desk option and
+// seat name tags: it keeps them. The two versions before it drop those fields and keep everything else (`old` below).
+const releasedReads = assertReleasedReadLayoutByVersion;
+
+test('the frozen readers are the three layout versions and the one art version that are out', () => {
+  assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0']);
   assert.equal(OFFICE_RELEASED_ART.length, 1);
+  assert.equal(OFFICE_RELEASED_ART[0].version, '1.154.0 · 1.155.0 · 1.156.0');
 });
 
 test('released versions read what this version saves: the first layout', () => {
@@ -30,17 +35,18 @@ test('released versions read what this version saves: the layout Hansol saved in
   for (const read of assertReleasedReadLayout(saved, 'the December layout')) assert.deepEqual(read, saved);
 });
 
-test('released versions read a floor pattern as far as they know it: 1.154.0 drops it, 1.155.0 keeps it, neither refuses the file', () => {
+test('released versions read a floor pattern as far as they know it: 1.154.0 drops it, 1.155.0 and 1.156.0 keep it, none refuses the file', () => {
   const file = firstSaved();
   (file.layout.rooms[0] as Record<string, unknown>).pattern = { kind: 'check', second: '#3a3d52', size: 3 };
   const saved = parseOfficeSavedLayout(file);
   assert.ok(saved);
-  const [old, last] = assertReleasedReadLayout(saved, 'a checked floor') as Array<Record<string, any>>;
+  const [old, ...later] = assertReleasedReadLayout(saved, 'a checked floor') as Array<Record<string, any>>;
   assert.equal(old.layout.rooms[0].pattern, undefined);
-  assert.deepEqual(last.layout.rooms[0].pattern, { kind: 'check', second: '#3a3d52', size: 3 });
+  assert.equal(later.length, 2);
+  for (const read of later) assert.deepEqual(read.layout.rooms[0].pattern, { kind: 'check', second: '#3a3d52', size: 3 });
 });
 
-test('released versions read walls of glass and railings, door leaves, window shapes and blinds: they drop the new keys and lose nothing else', () => {
+test('released versions read walls of glass and railings, door leaves, window shapes and blinds: the versions before 1.156.0 drop the new keys and lose nothing else, 1.156.0 keeps them', () => {
   // 3차 3-1. What a released version shows instead: a plain wall where the glass or the railing is, a doorway with no leaf,
   // and a plain window of the very same place and size (a wall of glass is a tall wide window to it) with no blind.
   const strip = (saved: unknown) => {
@@ -65,7 +71,7 @@ test('released versions read walls of glass and railings, door leaves, window sh
   assert.ok(saved);
   // this version keeps every one of them, written as they were
   assert.deepEqual(saved, first);
-  for (const read of assertReleasedReadLayout(saved, 'glass, a railing, a leaf, a wall of glass, blinds')) assert.deepEqual(read, strip(saved));
+  for (const { version, read, old } of releasedReads(saved, 'glass, a railing, a leaf, a wall of glass, blinds')) assert.deepEqual(read, old ? strip(saved) : saved, `v${version}`);
 
   // on the layout that was really saved: a door with a leaf in the wall between its two rooms, that wall of glass, a railing round
   // the room at the bottom (the terrace), the terrace door with a leaf, the window made a wall of glass with its blind half down
@@ -82,10 +88,10 @@ test('released versions read walls of glass and railings, door leaves, window sh
   const realSaved = parseOfficeSavedLayout(real);
   assert.ok(realSaved);
   assert.deepEqual(realSaved, real);
-  for (const read of assertReleasedReadLayout(realSaved, 'the December layout with leaves and materials')) assert.deepEqual(read, strip(realSaved));
+  for (const { version, read, old } of releasedReads(realSaved, 'the December layout with leaves and materials')) assert.deepEqual(read, old ? strip(realSaved) : realSaved, `v${version}`);
 });
 
-test('released versions read a layout with the furniture and the desk options added in round three: the pieces stay in the file, only the option is dropped', () => {
+test('released versions read a layout with the furniture and the desk options added in round three: the pieces stay in the file, only the option is dropped (1.156.0 keeps the option too)', () => {
   const file = firstSaved() as Record<string, any>;
   const desk = file.layout.props.find((prop: { kind: string }) => prop.kind === 'desk');
   desk.look = { screens: 3 };
@@ -100,7 +106,9 @@ test('released versions read a layout with the furniture and the desk options ad
   const saved = parseOfficeSavedLayout(file) as Record<string, any> | null;
   assert.ok(saved);
   assert.deepEqual(saved.layout.props.filter((prop: { look?: unknown }) => prop.look).map((prop: { id: string; look: unknown }) => [prop.id, prop.look]), [[desk.id, { screens: 3 }], ['p-907', { screens: 0 }]]);
-  for (const read of assertReleasedReadLayout(saved, 'new furniture and desk options') as Array<Record<string, any>>) {
+  for (const { version, read, old } of releasedReads(saved, 'new furniture and desk options')) {
+    // the version that knows the option reads the file whole
+    if (!old) { assert.deepEqual(read, saved, `v${version}`); continue; }
     // every piece is still there, in place, with its colour — a version that does not know the kind skips drawing it but keeps it
     assert.deepEqual(read.layout.props.map((prop: { id: string }) => prop.id), saved.layout.props.map((prop: { id: string }) => prop.id));
     assert.deepEqual(read.layout.props.filter((prop: { id: string }) => prop.id > 'p-900'), added.map(({ look: _look, ...rest }: Record<string, unknown>) => rest));
@@ -147,7 +155,7 @@ test('released versions read the art file this version saves, and refuse a drawi
 });
 
 // Round 3, piece 3-4: a seat's name tag — a new optional field on a prop (`seat: { name?, owner? }`).
-test('released versions read a seat name tag by dropping it: the chair stays, with its place, turn and colour', () => {
+test('the versions before 1.156.0 read a seat name tag by dropping it: the chair stays, with its place, turn and colour (1.156.0 keeps the tag)', () => {
   const file = firstSaved() as Record<string, any>;
   const plain = clone(file);
   const chair = file.layout.props.findIndex((prop: { kind: string }) => prop.kind === 'chair');
@@ -159,7 +167,7 @@ test('released versions read a seat name tag by dropping it: the chair stays, wi
   assert.ok(saved);
   assert.deepEqual(saved.layout.props[chair], { ...plain.layout.props[chair], seat: { name: '한솔' } });
   assert.deepEqual(saved.layout.props[chair + 1].seat, { name: '민지', owner: 'user-2' });
-  for (const read of assertReleasedReadLayout(saved, 'seat name tags')) assert.deepEqual(read, plain, 'only the tags are lost');
+  for (const { version, read, old } of releasedReads(saved, 'seat name tags')) assert.deepEqual(read, old ? plain : saved, old ? 'only the tags are lost' : `v${version} keeps the tags`);
   // the recent colours of the decorating panel are the art file's own colours — a field every released version reads (at most 12)
   const art = parseOfficeSavedArt({ version: 1, avatar: null, arts: [], colors: Array.from({ length: 12 }, (_, i) => `#0000${(i + 16).toString(16)}`) });
   assert.ok(art);
