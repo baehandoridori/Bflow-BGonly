@@ -137,6 +137,7 @@
 .office-deco .office-deco-group > *, .office-deco .office-deco-box > *, .office-deco .office-deco-fold-body > * { margin:0; }
 .office-deco-opt { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:start; gap:6px; }
 /* 이름이 두 글자를 넘는 곳(무늬의 둘째 색 · 시점의 '자리 이름')은 이름 칸을 넓힌다. */
+.office-deco-opt--wide { grid-template-columns:max-content minmax(0, 1fr); }
 .office-deco-fold-body .office-deco-opt { grid-template-columns:44px minmax(0, 1fr); }
 .office-view-panel .office-deco-opt { grid-template-columns:56px minmax(0, 1fr); }
 .office-deco-opt > span { color:rgb(var(--color-text-secondary)); line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -163,6 +164,24 @@
 .office-deco-input::placeholder { color:rgb(var(--color-text-secondary)); opacity:0.8; }
 /* 접는 묶음(바닥 무늬): 평소에는 한 줄(지금 고른 것의 견본과 이름), 펼치면 아래로 옵션이 나온다. 견본의 그림만 그 무늬 그대로다(캔버스). */
 .office-deco-fold { display:flex; flex-direction:column; gap:6px; min-width:0; }
+/*
+ * 펼치는 줄(가구 고르기의 사무 · 휴게 · 탕비 …): 묶음마다 한 줄(이름과 개수), 누르면 그 묶음만 펼쳐진다. 줄의 모양은 접는 묶음의 줄
+ * (.office-floor-toggle)과 같은 결이다.
+ */
+.office-deco-drawers { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.office-deco-drawer { display:flex; flex-direction:column; min-width:0; }
+.office-deco-drawer > :not(.office-deco-drawer-head) { margin:6px 0 4px; }
+.office-deco-drawer-head { display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-deco-drawer-head b { flex:1 1 auto; min-width:0; font-weight:600; }
+.office-deco-drawer-head span { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-deco-drawer-head .office-deco-drawer-on { color:rgb(var(--color-accent)); }
+.office-deco-drawer-head[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
+/* 견본 그림이 든 고르기 칸: 그림이 위, 이름과 크기가 아래. 그림의 색만 그 가구의 색 그대로다(캔버스). */
+.office-deco-grid--thumb .office-deco-item { align-items:center; padding:6px 4px; text-align:center; }
+.office-pick-thumb { display:block; flex:none; margin-bottom:2px; image-rendering:pixelated; }
+.office-pick-art { display:flex; flex-direction:column; gap:8px; }
+.office-pick-art > p { margin:0; }
 .office-floor-toggle { display:flex; align-items:center; gap:8px; min-width:0; padding:3px 8px 3px 3px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
 .office-floor-toggle canvas, .office-floor-sw canvas, .office-floor-tile canvas, .office-floor-tiled canvas { display:block; flex:none; border-radius:4px; image-rendering:pixelated; }

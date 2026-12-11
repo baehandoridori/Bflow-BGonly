@@ -92,6 +92,37 @@ test('released versions read a layout with name tags: they drop the tags and kee
   assert.equal(plain.layout.rooms[0].name, '작업실', 'a room name is an old field: every version keeps it');
 });
 
+test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, released versions drop both', () => {
+  const props = [
+    // written in a scrambled order, as another writer might
+    { seat: { name: '민지' }, look: { zeta: 2, alpha: 1 }, tint: '#b9684a', rot: 0, z: 3, x: 2, kind: 'stool', id: 's-1' },
+    { id: 'd-1', kind: 'desk', x: 5, z: 3, rot: 0, look: { screens: 2 } },
+    { id: 's-2', kind: 'stool', x: 8, z: 3, rot: 0, look: { zeta: 2 } },
+  ];
+  const read = parseOfficeSavedLayout({ ...firstSaved(), layout: { ...clone(DEFAULT_OFFICE_LAYOUT), props } });
+  assert.ok(read);
+  assert.deepEqual(Object.keys(read.layout.props[0]), ['id', 'kind', 'x', 'z', 'rot', 'tint', 'look', 'seat']);
+  assert.deepEqual(read.layout.props[0].look, { alpha: 1, zeta: 2 });
+  assert.equal(JSON.stringify(parseOfficeSavedLayout(clone(read))), JSON.stringify(read), 'read again and written again: the same letters');
+
+  // naming a seat keeps its look; clearing the name leaves the look alone
+  const { store, saved } = open({ layout: read.layout, mySeat: null });
+  assert.equal(store.setSeatName('s-2', '한솔'), true);
+  assert.deepEqual(saved.at(-1)!.layout.props.find((prop) => prop.id === 's-2'), { id: 's-2', kind: 'stool', x: 8, z: 3, rot: 0, look: { zeta: 2 }, seat: { name: '한솔' } });
+  assert.equal(store.setSeatName('s-1', ''), true);
+  assert.deepEqual(saved.at(-1)!.layout.props.find((prop) => prop.id === 's-1'), { id: 's-1', kind: 'stool', x: 2, z: 3, rot: 0, tint: '#b9684a', look: { alpha: 1, zeta: 2 } });
+  // a desk takes an option and never a name
+  assert.equal(store.setSeatName('d-1', '책상'), false);
+
+  // whatever order the edits left in memory, the file has one order
+  const file = parseOfficeSavedLayout(clone({ version: 1, layout: saved.at(-1)!.layout, mySeat: saved.at(-1)!.mySeat }));
+  assert.ok(file);
+  assert.deepEqual(Object.keys(file.layout.props.find((prop) => prop.id === 's-2')!), ['id', 'kind', 'x', 'z', 'rot', 'look', 'seat']);
+  const plain = clone(file) as Record<string, any>;
+  for (const prop of plain.layout.props) { delete prop.seat; delete prop.look; }
+  for (const old of assertReleasedReadLayout(file, 'a look and a name tag together')) assert.deepEqual(old, plain, 'both new fields are dropped, every piece stays');
+});
+
 // ── names ──
 
 test('a typed name is cleaned: control characters and runs of blanks become one blank, the ends are trimmed, the length is capped', () => {

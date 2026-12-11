@@ -1,6 +1,6 @@
 /**
- * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기와 고른 가구(색·자리 이름·돌리기·하나 더·지우기·
- * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
+ * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기(묶음마다 펼치는 줄과 견본 그림)와 고른 가구(모양 옵션·
+ * 색·자리 이름·돌리기·하나 더·지우기·내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
  * 새 방으로), 벽에 붙일 것 고르기, 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
  *
  * 모든 묶음은 같은 부품으로 놓는다(ui/OfficeDecoKit.tsx — 묶음 제목 · 옵션 줄 · 고르기 칸 · 단계 고르기 · 색 고르기 · 글자 칸 · 접는 묶음 ·
@@ -12,17 +12,22 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
 import type { OfficeWallItemKind } from '@/shared/officeLayout';
+import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
+import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
-import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
+import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
+import type { OfficeSketchPart } from '../render/officeFurnitureSketch';
 import { OfficeSettleContext } from './OfficeDecoBits';
-import { DecoActions, DecoChoices, DecoColor, DecoGroup, DecoHelp, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
+import { DecoActions, DecoChoices, DecoColor, DecoDrawer, DecoDrawers, DecoGroup, DecoHelp, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
 import type { DecoChoice } from './OfficeDecoKit';
+import { OfficePixelThumb } from './OfficePixelPane';
 import { OfficeFloorSection } from './OfficeFloorSection';
 
 const TOOLS: ReadonlyArray<DecoChoice<OfficeEditTool>> = [
@@ -38,11 +43,31 @@ const WALL_WHERE: Readonly<Record<string, string>> = {
 };
 const WALL_CHOICES: ReadonlyArray<DecoChoice<OfficeWallItemKind>> = OFFICE_WALL_ITEM_KINDS.map((kind) => ({ value: kind, name: OFFICE_WALL_ITEM_SHAPES[kind].name, hint: WALL_WHERE[kind] }));
 
-/** 가구 목록: 자리 세트가 먼저, 그 뒤로 템플릿들. */
-const CHOICES: ReadonlyArray<DecoChoice<string>> = [
-  { value: OFFICE_SEAT_SET, name: '자리 세트', hint: '책상+의자' },
-  ...OFFICE_FURNITURE_KINDS.map((kind) => ({ value: kind, name: OFFICE_FURNITURE[kind].name, hint: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸` })),
-];
+/** 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다. */
+function PickThumb({ parts }: { parts: readonly OfficeSketchPart[] }) {
+  const pixels = officeFurnitureSketch(parts);
+  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2} className="office-pick-thumb" /> : null;
+}
+
+/** 고를 수 있는 것 하나: 이름, 크기, 견본 그림(자리 세트는 책상과 그 앞의 의자). */
+const choiceOf = (place: string, name: string, size: string, parts: readonly OfficeSketchPart[]): DecoChoice<string> => ({ value: place, name, hint: size, thumb: <PickThumb parts={parts} /> });
+
+/** 가구 목록을 묶음으로 나눈 것(사무 · 휴게 · 탕비 · 화장실 · 야외). 자리 세트는 사무의 맨 앞이다. */
+const PICK_GROUPS: ReadonlyArray<{ key: string; name: string; choices: ReadonlyArray<DecoChoice<string>> }> = OFFICE_FURNITURE_GROUPS.map((group) => ({
+  key: group.key, name: group.name,
+  choices: [
+    ...(group.key === 'work' ? [choiceOf(OFFICE_SEAT_SET, '자리 세트', '책상+의자', [{ kind: 'desk' }, { kind: 'chair', z: 1 }])] : []),
+    ...OFFICE_FURNITURE_KINDS.filter((kind) => OFFICE_FURNITURE[kind].group === group.key)
+      .map((kind) => choiceOf(kind, OFFICE_FURNITURE[kind].name, `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸`, [{ kind }])),
+  ],
+}));
+
+/** 놓으려는 것이 든 묶음. 직접 그린 그림이면 'art'. */
+function groupOfPlace(place: string): string {
+  if (!place) return '';
+  if (place === OFFICE_SEAT_SET) return 'work';
+  return OFFICE_FURNITURE[place]?.group ?? OFFICE_ART_GROUP;
+}
 
 const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
   { value: 'join', name: '이어 붙이기', hint: '닿은 방에 벽 없이' },
@@ -60,7 +85,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
   onSettle?: () => void;
 }) {
-  const { deco, edit, canUndo, canRedo, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
+  const { deco, edit, canUndo, canRedo, recentTints, group } = useSyncExternalStore(store.subscribe, store.getState);
+  const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
@@ -82,6 +108,9 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   // 이름표를 적을 자리: 놓여 있는 의자를 골랐을 때.
   const seat = !edit.place && selected && template?.seat ? selected : null;
   const boardPicked = edit.wallKind === 'whiteboard' || (!edit.wallKind && wallItem?.kind === 'whiteboard');
+  // 놓으려는 것이 든 묶음(접혀 있어도 그 줄에 '놓는 중'이라고 보인다).
+  const placing = groupOfPlace(edit.place);
+  const optionValue = (key: string) => (edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key) : selected ? officePropOption(selected, key) : 0);
 
   if (drawing) {
     return (
@@ -101,14 +130,34 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
       {tool === 'prop' && (
         <>
           <DecoGroup id="office-deco-pick" title="가구 고르기">
-            <DecoChoices label="가구 고르기" items={CHOICES} value={edit.place} onPick={(place) => store.choose(place)} />
-            <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>
+            {/* 묶음은 한 번에 하나만 펼친다(펼친 줄을 다시 누르면 접힌다). 마지막에 펼친 묶음은 이 화면에 있는 동안 기억한다. */}
+            <DecoDrawers>
+              {PICK_GROUPS.map((item) => {
+                const open = group === item.key, bodyId = `office-pick-${item.key}`, on = placing === item.key && !open;
+                return (
+                  <DecoDrawer key={item.key} id={bodyId} title={item.name} open={open} onToggle={() => store.openGroup(item.key)} note={on ? '놓는 중' : item.choices.length} noteOn={on}>
+                    <DecoChoices id={bodyId} label={`${item.name} 가구`} items={item.choices} value={edit.place} onPick={(place) => store.choose(place)} />
+                  </DecoDrawer>
+                );
+              })}
+              <DecoDrawer
+                id="office-pick-art" title="직접 그린 그림" open={group === OFFICE_ART_GROUP} onToggle={() => store.openGroup(OFFICE_ART_GROUP)}
+                note={placing === OFFICE_ART_GROUP && group !== OFFICE_ART_GROUP ? '놓는 중' : `${artCount}/${OFFICE_MAX_ARTS}`} noteOn={placing === OFFICE_ART_GROUP && group !== OFFICE_ART_GROUP}
+              >
+                <OfficeArtSection id="office-pick-art" store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
+              </DecoDrawer>
+            </DecoDrawers>
+            {group === 'work' && <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>}
           </DecoGroup>
-
-          <OfficeArtSection store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
 
           <DecoGroup id="office-deco-selected" title="고른 가구">
             <DecoPicked name={name}>
+              {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
+              {template?.options?.map((option) => (
+                <DecoRow key={option.key} label={option.name} labelId={`office-deco-option-${option.key}`}>
+                  <DecoSteps labelledBy={`office-deco-option-${option.key}`} options={option.choices} value={optionValue(option.key)} onPick={(value) => store.setOption(option.key, value)} />
+                </DecoRow>
+              ))}
               {/* 색: 그 가구에 어울리는 견본, 아무 색이나 고르는 칸, 최근에 쓴 색. 직접 그린 그림에는 없다. */}
               {template && template.colors.length > 0 && tint && (
                 <DecoRow label="색">
@@ -135,6 +184,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
               </DecoActions>
             </DecoPicked>
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
+            {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
+            {selected && template?.rest && <DecoHelp>가까이 가서 <kbd>F</kbd>를 누르면 앉아요.</DecoHelp>}
           </DecoGroup>
         </>
       )}
