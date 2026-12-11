@@ -99,3 +99,21 @@ export function officeSpriteThroughMaterial(map: Texture, width: number, height:
     blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
   });
 }
+
+/** 제 몸이 적어 둔 깊이와 같은 점에 다시 그린다: 계산이 한 끗 달라도 떨어지지 않게 이만큼 앞당긴다(깊이 한 눈금의 열 배쯤). */
+const OVER_GLASS_FRAGMENT = THROUGH_FRAGMENT.replace('* 0.5 + 0.5;', '* 0.5 + 0.5 - 0.000001;');
+
+/**
+ * 유리 너머로 비춰 보이는 그림의 재질: 같은 그림을 **유리 면을 다 그린 뒤에**, 몸보다 앞에 깊이를 적은 것이 없는 점에만 fade 만큼
+ * 옅게 섞는다. 유리 면(젖빛 · 블라인드 포함)은 깊이를 적지 않아 위의 재질(GreaterDepth)로는 그 위에 비치지 않는다 — 짙은 젖빛
+ * 유리나 내린 블라인드 뒤에서는 몸이 통째로 묻혔다. 유리가 없는 점에서는 제 몸 위에 제 색을 덧칠할 뿐이라 그림이 달라지지 않고,
+ * 몸보다 앞의 가구 · 벽은 깊이로 걸러진다. 투명한 것들의 차례에서 유리 다음에 그린다(OfficeScene 의 그리는 차례).
+ */
+export function officeSpriteOverGlassMaterial(map: Texture, width: number, height: number, fade: number): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, fade: { value: fade } },
+    vertexShader: SPRITE_VERTEX, fragmentShader: OVER_GLASS_FRAGMENT,
+    transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
