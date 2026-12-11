@@ -96,6 +96,15 @@ export function officePersonShown(grid: OfficeGrid, spaces: OfficeSpaces, view: 
 }
 
 /**
+ * 칸 (cx, cz) 의 가스를 그릴지: 보는 공간(view)의 방 안일 때만. view 가 null 이면(꾸미는 중, 공간이 하나) 모두 그린다.
+ * 방이 아닌 칸(빈 땅)도 그리지 않는다 — 가스는 방 안에만 있지만 그 그림은 가스 칸 반 개(1/8칸)만큼 부드럽게 번져서, 가려진 방의
+ * 바깥 가장자리 너머 빈 땅에 가는 줄로 비친다(테라스에서 보면 하늘에 뜬 연두색 실선).
+ */
+export function officeGasCellShown(grid: OfficeGrid, spaces: OfficeSpaces, view: number | null, cx: number, cz: number): boolean {
+  return view === null || officeSpaceOfRoom(spaces, officeRoomAt(grid, cx, cz)) === view;
+}
+
+/**
  * 눌러서 걸어갈 자리: (x, z) 에서 가장 가까운 설 수 있는 칸의 가운데 — 지금 보이는 공간(view)의 칸에서만 찾는다.
  * officeNearestFree 는 벽도 공간도 가리지 않아, 하늘 · 빈 땅 · 벽 · 가구를 누르면 보이지 않는 공간의 칸이 잡혀 그리로 걸어 들어간다.
  * view 가 null 이면(꾸미는 중 · 공간이 하나) officeNearestFree 와 같은 답이다. 없으면 null.
@@ -306,19 +315,19 @@ export function officeSpaceDoors(grid: OfficeGrid, wallItems: readonly OfficeWal
 
 /**
  * at 가까이에 있는, 공간 from 에서 다른 공간으로 넘어가는 보통 문. 문에서 벽을 따라 along 칸, 벽에서 across 칸 안이어야 한다.
- * 돌려주는 것은 그 문과, 건너편 공간 · 이쪽에서 문 앞에 서는 자리. 없으면 null.
+ * 돌려주는 것은 그 문과, 건너편 공간 · 이쪽에서 문 앞에 서는 자리(front) · 문을 지나 건너편에서 문 앞에 서는 자리(beyond). 없으면 null.
  */
 export function officeSpaceDoorNear(
   doors: readonly OfficeSpaceDoor[], from: number, at: { x: number; z: number }, along: number, across: number,
-): { door: OfficeSpaceDoor; to: number; front: { x: number; z: number } } | null {
-  let best: { door: OfficeSpaceDoor; to: number; front: { x: number; z: number } } | null = null, bestDistance = Infinity;
+): { door: OfficeSpaceDoor; to: number; front: { x: number; z: number }; beyond: { x: number; z: number } } | null {
+  let best: { door: OfficeSpaceDoor; to: number; front: { x: number; z: number }; beyond: { x: number; z: number } } | null = null, bestDistance = Infinity;
   for (const door of doors) {
     const mine = door.sides.find((side) => side.space === from), other = door.sides.find((side) => side.space !== from);
     if (!mine || !other) continue;
     const off = Math.abs((door.flat ? at.x : at.z) - door.mid), away = Math.abs((door.flat ? at.z : at.x) - door.line);
     if (off > along || away > across) continue;
     const distance = Math.hypot(off, away);
-    if (distance < bestDistance) { bestDistance = distance; best = { door, to: other.space, front: mine.front }; }
+    if (distance < bestDistance) { bestDistance = distance; best = { door, to: other.space, front: mine.front, beyond: other.front }; }
   }
   return best;
 }
