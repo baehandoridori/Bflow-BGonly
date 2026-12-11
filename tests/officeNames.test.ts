@@ -1,0 +1,330 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_SEAT_NAME_MAX, parseOfficeSavedLayout, parseOfficeSeatTag } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout } from '../src/shared/officeLayout.ts';
+import { OfficeArtStore, emptyOfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
+import type { OfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
+import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, officeDecoSeatName, officeDefaultDeco, officeNameClean } from '../src/features/office/domain/officeDeco.ts';
+import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
+import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
+import { officeRoomName, officeRoomTitle, officeSeatLabels } from '../src/features/office/domain/officeNames.ts';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
+import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
+
+// Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
+// The saved shapes: a room's name was always there; a seat's name tag is a new optional field on a prop (`seat`).
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const firstSaved = () => ({ version: 1, layout: clone(DEFAULT_OFFICE_LAYOUT), mySeat: DEFAULT_OFFICE_MY_SEAT as string | null });
+const december = () => readFileSync(new URL('./fixtures/office/layout-split-rooms-2026-12.json', import.meta.url), 'utf8');
+const twoRooms: OfficeLayout = {
+  ...DEFAULT_OFFICE_LAYOUT,
+  rooms: [
+    { id: 'room-1', name: '사무실', rects: [{ x: 0, z: 0, w: 14, d: 10 }], floor: '#8a6f5a', wall: '#cfc8ba' },
+    { id: 'room-2', name: '회의실', rects: [{ x: 14, z: 0, w: 6, d: 10 }], floor: '#b08b63', wall: '#ece7dc' },
+  ],
+};
+
+function open(initial: OfficeDeco = officeDefaultDeco(), recent?: OfficeRecentColors) {
+  const saved: OfficeDeco[] = [];
+  const store = new OfficeDecoStore({ initial, canEdit: true, onCommit: (deco) => { saved.push(deco); }, recent });
+  let heard = 0;
+  store.subscribe(() => { heard += 1; });
+  store.setOn(true);
+  return { store, saved, heard: () => heard };
+}
+
+// ── the saved shape ──
+
+test('a seat tag is read strictly, and a wrong one costs only itself — never the piece of furniture', () => {
+  assert.deepEqual(parseOfficeSeatTag({ name: '한솔' }), { name: '한솔' });
+  assert.deepEqual(parseOfficeSeatTag({ name: '한솔', owner: 'user-1', extra: true }), { name: '한솔', owner: 'user-1' });
+  assert.deepEqual(parseOfficeSeatTag({ owner: 'user-1' }), { owner: 'user-1' });
+  for (const wrong of [undefined, null, 3, 'name', [], {}, { name: '' }, { name: 7 }, { name: ' 한솔' }, { name: '한솔 ' }, { name: '한\n솔' }, { name: 'x'.repeat(OFFICE_SEAT_NAME_MAX + 1) }, { owner: '' }, { owner: 5 }]) {
+    assert.equal(parseOfficeSeatTag(wrong), undefined, JSON.stringify(wrong));
+  }
+  // a wrong name next to a right owner: only the name goes
+  assert.deepEqual(parseOfficeSeatTag({ name: '', owner: 'user-1' }), { owner: 'user-1' });
+  assert.deepEqual(parseOfficeSeatTag({ name: 'x'.repeat(OFFICE_SEAT_NAME_MAX) }), { name: 'x'.repeat(OFFICE_SEAT_NAME_MAX) });
+
+  const file = firstSaved() as Record<string, any>;
+  const chair = file.layout.props.findIndex((prop: { id: string }) => prop.id === 'p-16');
+  file.layout.props[chair].seat = { name: 123 };
+  file.layout.props[chair + 1].seat = { name: '한솔' };
+  const read = parseOfficeSavedLayout(file);
+  assert.ok(read, 'the file is still read');
+  assert.equal(read.layout.props.length, DEFAULT_OFFICE_LAYOUT.props.length, 'and no piece is lost');
+  assert.equal('seat' in read.layout.props[chair], false, 'the wrong tag is simply not there');
+  assert.deepEqual(read.layout.props[chair + 1].seat, { name: '한솔' });
+  // the fields always come in the same order, the new one last
+  const tinted = parseOfficeSavedLayout({ ...firstSaved(), layout: { ...clone(DEFAULT_OFFICE_LAYOUT), props: [{ seat: { name: '가' }, tint: '#55597a', rot: 0, z: 3, x: 2, kind: 'chair', id: 'c-1' }] } });
+  assert.deepEqual(Object.keys(tinted!.layout.props[0]), ['id', 'kind', 'x', 'z', 'rot', 'tint', 'seat']);
+});
+
+test('a file without the new field is written back letter for letter', () => {
+  const first = firstSaved();
+  assert.equal(JSON.stringify(parseOfficeSavedLayout(first)), JSON.stringify(first));
+  // the layout Hansol saved in December: what this version would write is what the released version would write
+  const raw = JSON.parse(december());
+  const now = parseOfficeSavedLayout(raw);
+  assert.ok(now);
+  for (const old of assertReleasedReadLayout(raw, 'the December layout as it is on disk').slice(1)) assert.equal(JSON.stringify(now), JSON.stringify(old));
+  assert.equal(JSON.stringify(now).includes('"seat"'), false);
+  // and a round trip through the decorating store without an edit changes nothing either
+  const { store } = open({ layout: now.layout, mySeat: now.mySeat });
+  assert.equal(JSON.stringify({ version: 1, layout: store.getState().deco.layout, mySeat: store.getState().deco.mySeat }), JSON.stringify(now));
+});
+
+test('released versions read a layout with name tags: they drop the tags and keep every piece', () => {
+  const { store, saved } = open();
+  assert.equal(store.setSeatName('p-16', '  민지  '), true);
+  assert.equal(store.setSeatName('p-17', '한솔'), true);
+  store.renameRoom(0, '작업실');
+  const file = { version: 1, layout: saved.at(-1)!.layout, mySeat: saved.at(-1)!.mySeat };
+  const now = parseOfficeSavedLayout(clone(file));
+  assert.ok(now);
+  assert.deepEqual(now.layout.props.find((prop) => prop.id === 'p-16')!.seat, { name: '민지' });
+  const plain = clone(now) as Record<string, any>;
+  for (const prop of plain.layout.props) delete prop.seat;
+  for (const read of assertReleasedReadLayout(now, 'name tags and a renamed room')) assert.deepEqual(read, plain, 'only the tags are gone');
+  assert.equal(plain.layout.rooms[0].name, '작업실', 'a room name is an old field: every version keeps it');
+});
+
+test('a look (3-3) and a name tag on the same piece: one order in the file, each edit keeps the other, released versions drop both', () => {
+  const props = [
+    // written in a scrambled order, as another writer might
+    { seat: { name: '민지' }, look: { zeta: 2, alpha: 1 }, tint: '#b9684a', rot: 0, z: 3, x: 2, kind: 'stool', id: 's-1' },
+    { id: 'd-1', kind: 'desk', x: 5, z: 3, rot: 0, look: { screens: 2 } },
+    { id: 's-2', kind: 'stool', x: 8, z: 3, rot: 0, look: { zeta: 2 } },
+  ];
+  const read = parseOfficeSavedLayout({ ...firstSaved(), layout: { ...clone(DEFAULT_OFFICE_LAYOUT), props } });
+  assert.ok(read);
+  assert.deepEqual(Object.keys(read.layout.props[0]), ['id', 'kind', 'x', 'z', 'rot', 'tint', 'look', 'seat']);
+  assert.deepEqual(read.layout.props[0].look, { alpha: 1, zeta: 2 });
+  assert.equal(JSON.stringify(parseOfficeSavedLayout(clone(read))), JSON.stringify(read), 'read again and written again: the same letters');
+
+  // naming a seat keeps its look; clearing the name leaves the look alone
+  const { store, saved } = open({ layout: read.layout, mySeat: null });
+  assert.equal(store.setSeatName('s-2', '한솔'), true);
+  assert.deepEqual(saved.at(-1)!.layout.props.find((prop) => prop.id === 's-2'), { id: 's-2', kind: 'stool', x: 8, z: 3, rot: 0, look: { zeta: 2 }, seat: { name: '한솔' } });
+  assert.equal(store.setSeatName('s-1', ''), true);
+  assert.deepEqual(saved.at(-1)!.layout.props.find((prop) => prop.id === 's-1'), { id: 's-1', kind: 'stool', x: 2, z: 3, rot: 0, tint: '#b9684a', look: { alpha: 1, zeta: 2 } });
+  // a desk takes an option and never a name
+  assert.equal(store.setSeatName('d-1', '책상'), false);
+
+  // whatever order the edits left in memory, the file has one order
+  const file = parseOfficeSavedLayout(clone({ version: 1, layout: saved.at(-1)!.layout, mySeat: saved.at(-1)!.mySeat }));
+  assert.ok(file);
+  assert.deepEqual(Object.keys(file.layout.props.find((prop) => prop.id === 's-2')!), ['id', 'kind', 'x', 'z', 'rot', 'look', 'seat']);
+  const plain = clone(file) as Record<string, any>;
+  for (const prop of plain.layout.props) { delete prop.seat; delete prop.look; }
+  for (const old of assertReleasedReadLayout(file, 'a look and a name tag together')) assert.deepEqual(old, plain, 'both new fields are dropped, every piece stays');
+});
+
+// ── names ──
+
+test('a typed name is cleaned: control characters and runs of blanks become one blank, the ends are trimmed, the length is capped', () => {
+  assert.equal(officeNameClean('  회의\n\t실   2 ', 12), '회의 실 2');
+  assert.equal(officeNameClean('가나다라마바사아자차카타파하', OFFICE_ROOM_NAME_INPUT), '가나다라마바사아자차카타');
+  assert.equal(officeNameClean('😀😀😀', 2), '😀😀', 'counted by letters, not by code units');
+  assert.equal(officeNameClean('abc d', 4), 'abc', 'a blank left at the cut is trimmed');
+  assert.equal(officeNameClean('   ', 12), '');
+  assert.equal(officeNameClean(7 as unknown as string, 12), '');
+});
+
+test('renaming a room: one step that is saved and undone; an empty name keeps the old one', () => {
+  const initial: OfficeDeco = { layout: twoRooms, mySeat: null };
+  assert.equal(officeDecoRoomName(initial, 0, '   '), initial);
+  assert.equal(officeDecoRoomName(initial, 0, '사무실'), initial);
+  assert.equal(officeDecoRoomName(initial, 5, '없는 방'), initial);
+  assert.equal(officeDecoRoomName(initial, 1, ' 테라스 ').layout.rooms[1].name, '테라스');
+  assert.equal(officeDecoRoomName(initial, 1, 'x'.repeat(40)).layout.rooms[1].name.length, OFFICE_ROOM_NAME_INPUT);
+
+  const { store, saved } = open(initial);
+  assert.equal(store.renameRoom(1, ''), false);
+  assert.equal(saved.length, 0);
+  assert.equal(store.renameRoom(1, '테라스'), true);
+  assert.equal(saved.length, 1);
+  assert.equal(store.getState().deco.layout.rooms[1].name, '테라스');
+  assert.match(store.getState().edit.message, /회의실 → 테라스/);
+  assert.equal(store.getState().deco.layout.rooms[1].rects, twoRooms.rooms[1].rects, 'nothing else about the room is touched');
+  assert.equal(store.getState().deco.layout.props, twoRooms.props);
+  store.undo();
+  assert.equal(store.getState().deco, initial, 'one step');
+  store.redo();
+  assert.equal(store.getState().deco.layout.rooms[1].name, '테라스');
+  store.setOn(false);
+  assert.equal(store.renameRoom(1, '다시'), false, 'not outside decorating');
+});
+
+test('naming a seat: only a chair takes a name; an empty name removes the field; an owner written by a later version is kept', () => {
+  const initial = officeDefaultDeco();
+  const desk = initial.layout.props.find((prop) => prop.kind === 'desk')!;
+  assert.equal(officeDecoSeatName(initial, desk.id, '책상'), initial, 'a desk is not a seat');
+  assert.equal(officeDecoSeatName(initial, 'nope', '없음'), initial);
+  assert.equal(officeDecoSeatName(initial, 'p-16', ''), initial, 'nothing to remove');
+  const named = officeDecoSeatName(initial, 'p-16', 'x'.repeat(30));
+  assert.equal(named.layout.props.find((prop) => prop.id === 'p-16')!.seat!.name!.length, OFFICE_SEAT_NAME_INPUT);
+  assert.equal(officeDecoSeatName(named, 'p-16', 'x'.repeat(OFFICE_SEAT_NAME_INPUT)), named);
+  const cleared = officeDecoSeatName(named, 'p-16', '  ');
+  assert.equal('seat' in cleared.layout.props.find((prop) => prop.id === 'p-16')!, false);
+  assert.equal(JSON.stringify(cleared), JSON.stringify(initial), 'back to the very same file');
+  // an owner (stage 2) survives naming and clearing
+  const owned: OfficeDeco = { ...initial, layout: { ...initial.layout, props: initial.layout.props.map((prop) => (prop.id === 'p-16' ? { ...prop, seat: { owner: 'user-9' } } : prop)) } };
+  const both = officeDecoSeatName(owned, 'p-16', '민지');
+  assert.deepEqual(both.layout.props.find((prop) => prop.id === 'p-16')!.seat, { name: '민지', owner: 'user-9' });
+  assert.deepEqual(officeDecoSeatName(both, 'p-16', '').layout.props.find((prop) => prop.id === 'p-16')!.seat, { owner: 'user-9' });
+
+  const { store, saved } = open(initial);
+  assert.equal(store.setSeatName('p-16', '민지'), true);
+  assert.equal(saved.length, 1);
+  assert.match(store.getState().edit.message, /민지/);
+  // moving, turning and recolouring the chair keep its tag
+  store.pointerDown({ x: 9, z: 3.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'p-16');
+  store.pickTint('#55597a');
+  store.rotate();
+  assert.deepEqual(store.getState().deco.layout.props.find((prop) => prop.id === 'p-16')!.seat, { name: '민지' });
+  store.undo(); store.undo(); store.undo();
+  assert.equal(store.getState().deco, initial, 'naming was one step of its own');
+  store.setOn(false);
+  assert.equal(store.setSeatName('p-16', '민지'), false, 'not outside decorating');
+});
+
+test('the room named under the title, and the tags that are shown', () => {
+  assert.equal(officeRoomTitle(DEFAULT_OFFICE_LAYOUT.rooms, 0), '', 'one room called like the title is not written twice');
+  assert.equal(officeRoomTitle([{ name: '작업실' }], 0), '작업실');
+  assert.equal(officeRoomTitle(twoRooms.rooms, 0), '사무실', 'with more rooms than one, also the room called like the title');
+  assert.equal(officeRoomTitle(twoRooms.rooms, 1), '회의실');
+  assert.equal(officeRoomTitle(twoRooms.rooms, -1), '', 'off the floor');
+  assert.equal(officeRoomName([{ name: '사무실' }, { name: ' ' }], 1), '방 2');
+
+  const props = officeDecoSeatName(officeDefaultDeco(), 'p-16', '민지').layout.props;
+  assert.deepEqual(officeSeatLabels(props, 'p-17', '배한솔'), [
+    { id: 'p-16', x: 9, z: 3.5, text: '민지', mine: false },
+    { id: 'p-17', x: 9, z: 6.5, text: '배한솔', mine: true },
+  ]);
+  assert.deepEqual(officeSeatLabels(props, 'p-16', '배한솔').map((label) => [label.text, label.mine]), [['민지', true]], 'a name written on my seat wins over my own');
+  assert.deepEqual(officeSeatLabels(props, 'p-17', '  ').map((label) => label.text), ['민지'], 'no account name, no tag on my seat');
+  assert.deepEqual(officeSeatLabels(DEFAULT_OFFICE_LAYOUT.props, null, '배한솔'), []);
+  // a tag on something that is not a seat (written by hand into the file) is not shown
+  const desk = DEFAULT_OFFICE_LAYOUT.props.map((prop) => (prop.kind === 'desk' ? { ...prop, seat: { name: '책상' } } : prop));
+  assert.deepEqual(officeSeatLabels(desk, null, ''), []);
+});
+
+// ── one list of recent colours ──
+
+test('a colour picked by hand anywhere is offered everywhere: furniture, floor, wall and the pattern\'s second colour share one list', () => {
+  const { store, saved } = open();
+  // floor: dragged in the colour window, then closed
+  store.setRoomColor(0, 'floor', '#101010', true, true);
+  store.setRoomColor(0, 'floor', '#111111', true, true);
+  assert.deepEqual(store.getState().recentTints, [], 'not while dragging');
+  store.setRoomColor(0, 'floor', '#111111', false, true);
+  assert.deepEqual(store.getState().recentTints, ['#111111']);
+  assert.equal(saved.length, 1);
+  // wall: closed without a drag (typed in the window)
+  store.setRoomColor(0, 'wall', '#222222', false, true);
+  assert.deepEqual(store.getState().recentTints, ['#222222', '#111111']);
+  // a swatch (not by hand) is not remembered, and pressing a recent colour does not reorder the list
+  store.setRoomColor(0, 'wall', '#ece7dc');
+  store.setRoomColor(0, 'floor', '#222222');
+  assert.deepEqual(store.getState().recentTints, ['#222222', '#111111']);
+  // the late "closed" that brings the colour the room already shows, with no drag before it, is nobody's pick
+  store.setRoomColor(0, 'wall', '#ece7dc', false, true);
+  assert.deepEqual(store.getState().recentTints, ['#222222', '#111111']);
+  // the second colour of the pattern
+  store.setRoomPattern(0, { kind: 'check' });
+  store.setRoomPattern(0, { second: '#333333' }, true, true);
+  store.setRoomPattern(0, { second: '#333333' }, false, true);
+  assert.deepEqual(store.getState().recentTints, ['#333333', '#222222', '#111111']);
+  store.setRoomPattern(0, { second: '#444444' }, false, false);
+  assert.deepEqual(store.getState().recentTints.includes('#444444'), false, 'a recent swatch pressed for the second colour is not a new pick');
+  // Esc in the window (the first colour comes again): nothing is remembered, nothing saved
+  const before = saved.length;
+  store.setRoomColor(0, 'wall', '#555555', true, true);
+  store.setRoomColor(0, 'wall', '#ece7dc', true, true);
+  assert.deepEqual([saved.length, store.getState().recentTints[0]], [before, '#333333']);
+  // a drag ended by something else (another tool) is still a pick
+  store.setRoomColor(0, 'wall', '#666666', true, true);
+  store.setTool('floor');
+  assert.equal(store.getState().recentTints[0], '#666666');
+  // furniture joins the same list
+  store.setTool('prop');
+  store.pointerDown({ x: 9, z: 3.5 }); store.pointerUp();
+  store.pickTint('#777777', { custom: true });
+  assert.deepEqual(store.getState().recentTints, ['#777777', '#666666', '#333333', '#222222', '#111111']);
+  // a colour that is not #rrggbb is never remembered
+  store.setRoomColor(0, 'floor', 'red', false, true);
+  assert.equal(store.getState().recentTints.includes('red'), false);
+  assert.ok(store.getState().recentTints.length <= OFFICE_RECENT_TINTS);
+});
+
+test('the list lives in the art file\'s own colours: it is there after a restart, and a colour drawn with joins it', () => {
+  const written: OfficeArtLibrary[] = [];
+  const art = new OfficeArtStore({ initial: { ...emptyOfficeArtLibrary(), colors: ['#aaaaaa', '#bbbbbb'] }, onCommit: (library) => { written.push(library); } });
+  const recent: OfficeRecentColors = { list: () => art.getState().colors, remember: (hex) => art.rememberColor(hex) };
+  const { store, heard } = open(officeDefaultDeco(), recent);
+  art.subscribe(() => store.syncRecent());
+  assert.deepEqual(store.getState().recentTints, ['#aaaaaa', '#bbbbbb'], 'what was saved before is offered at once');
+
+  store.setRoomColor(0, 'floor', '#123456', false, true);
+  assert.deepEqual(art.getState().colors, ['#123456', '#aaaaaa', '#bbbbbb']);
+  assert.deepEqual(written.at(-1)!.colors, ['#123456', '#aaaaaa', '#bbbbbb'], 'written to the art file');
+  assert.deepEqual(store.getState().recentTints, ['#123456', '#aaaaaa', '#bbbbbb']);
+  // picking an older one again by hand moves it to the front, once
+  const count = written.length;
+  store.setRoomColor(0, 'wall', '#bbbbbb', false, true);
+  assert.deepEqual(art.getState().colors, ['#bbbbbb', '#123456', '#aaaaaa']);
+  assert.equal(written.length, count + 1);
+  art.rememberColor('#bbbbbb');
+  assert.equal(written.length, count + 1, 'already in front: nothing is written');
+  art.rememberColor('#BBBBBB'); art.rememberColor('blue');
+  assert.equal(written.length, count + 1, 'only #rrggbb in small letters');
+  // a colour used in the pixel editor shows up in the decorating panel
+  const told = heard();
+  art.noteColor('#0f0f0f');
+  assert.deepEqual(store.getState().recentTints, ['#0f0f0f', '#bbbbbb', '#123456', '#aaaaaa']);
+  assert.equal(heard(), told + 1, 'the panel hears of it once');
+  store.syncRecent();
+  assert.equal(heard(), told + 1, 'and not again when nothing changed');
+  // a restart: a new pair of stores over what was written
+  const art2 = new OfficeArtStore({ initial: clone(written.at(-1)!) });
+  const again = open(officeDefaultDeco());
+  assert.deepEqual(again.store.getState().recentTints, []);
+  // the screen hands the list over right after it makes the store (OfficeView): what is there shows at once
+  again.store.setRecent({ list: () => art2.getState().colors, remember: (hex) => art2.rememberColor(hex) });
+  assert.deepEqual(again.store.getState().recentTints, ['#0f0f0f', '#bbbbbb', '#123456', '#aaaaaa']);
+  // the file keeps twelve, the panel shows the newest six
+  for (let i = 0; i < 14; i += 1) art2.rememberColor(`#0000${(i + 16).toString(16)}`);
+  again.store.syncRecent();
+  assert.equal(art2.getState().colors.length, 12);
+  assert.deepEqual(again.store.getState().recentTints, art2.getState().colors.slice(0, OFFICE_RECENT_TINTS));
+});
+
+// ── 'show seat names' on this PC ──
+
+test('the seat-name switch is read as off unless it was saved as on, and saving it keeps every other setting', async () => {
+  assert.equal(officeSeatNamesFromPrefs(null), false);
+  assert.equal(officeSeatNamesFromPrefs({}), false);
+  assert.equal(officeSeatNamesFromPrefs({ officeSeatNames: 'yes' }), false);
+  assert.equal(officeSeatNamesFromPrefs({ officeSeatNames: true }), true);
+
+  let file: Record<string, unknown> | null = { theme: 'dark', officeView: { tilt: 50, fov: 0 } };
+  const bridge = { load: async () => file, save: async (prefs: Record<string, unknown>) => { file = prefs; return true; } };
+  assert.equal(await saveOfficeSeatNames(bridge, true, true), true);
+  assert.deepEqual(file, { theme: 'dark', officeView: { tilt: 50, fov: 0 }, officeSeatNames: true });
+  assert.equal(await saveOfficeSeatNames(bridge, false, true), true);
+  assert.equal(file!.officeSeatNames, false);
+  // the file was there when the office opened but cannot be read now: do not overwrite the other settings
+  const kept = file;
+  const broken = { load: async () => null, save: async (prefs: Record<string, unknown>) => { file = prefs; return true; } };
+  assert.equal(await saveOfficeSeatNames(broken, true, true), false);
+  assert.equal(file, kept);
+  // a PC that never had the file gets one with just this
+  assert.equal(await saveOfficeSeatNames(broken, true, false), true);
+  assert.deepEqual(file, { officeSeatNames: true });
+  assert.equal(await saveOfficeSeatNames({ load: async () => { throw new Error('no'); }, save: async () => true }, true), false);
+});
