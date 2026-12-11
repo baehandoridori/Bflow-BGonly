@@ -137,12 +137,13 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
                   </div>
                 </div>
               )}
-              {/* 여럿을 골랐을 때의 색: 색을 받는 가구에만 간다. 견본은 고른 종류들의 것을 모았다. */}
+              {/* 여럿을 골랐을 때의 색: 색을 받는 가구에만 간다. 견본은 고른 종류들의 것을 모았다. 색이 섞여 있으면 색 칸은 견본의 첫 색을
+                  보여 준다 — 창에서 Esc 를 누르면 그 색이 다시 오므로, 칸이 보여 주던 색(from)을 함께 넘겨 섞인 색 그대로 돌아가게 한다. */}
               {many && many.colors.length > 0 && (
                 <div className="office-deco-tint">
                   <Swatches label="가구 색" colors={many.colors} value={many.tint} onPick={(hex) => store.pickTint(hex)} wrap />
                   <div className="office-deco-row">
-                    <ColorPick label="가구 색 직접 고르기" value={many.tint ?? many.colors[0]} onLive={(hex) => store.pickTint(hex, { live: true })} onDone={(hex) => store.pickTint(hex, { custom: true })} />
+                    <ColorPick label="가구 색 직접 고르기" value={many.tint ?? many.colors[0]} onLive={(hex) => store.pickTint(hex, { live: true, from: many.tint ?? many.colors[0] })} onDone={(hex) => store.pickTint(hex, { custom: true })} />
                     {recentTints.length > 0
                       ? <><span className="office-deco-dim">최근</span><Swatches label="최근에 쓴 색" colors={recentTints} value={many.tint} onPick={(hex) => store.pickTint(hex)} /></>
                       : <span className="office-deco-dim">직접 고르기</span>}

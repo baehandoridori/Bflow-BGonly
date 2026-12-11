@@ -514,6 +514,57 @@ test('a colour for the group goes to the pieces that take one; dragging in the c
   assert.equal(saved.length, 4);
 });
 
+test('Esc in the colour window gives a group of mixed colours its own colours back: the window sends the colour its box showed, not theirs', () => {
+  // The box shows one colour for the group: theirs when they share one, else the first swatch. Esc sends that colour once more and no
+  // "closed". Painted on all of them it would leave a group of mixed colours in one colour — and the next press would save it.
+  const start = { layout: { ...empty, props: [P('a', 'desk', 2, 2), P('b', 'chair', 2.5, 3, 0, '#7a70d8'), P('c', 'sofa', 6, 6, 0, '#2f8f83'), P('s', 'art-s11-1', 5, 2)] }, mySeat: null };
+  const { store, saved } = open(start);
+  const tints = () => props(store).map((prop) => prop.tint), shown = '#c8a26a';
+  store.pickAll(null);
+  const before = store.getState();
+  for (const hex of ['#200000', '#400000']) store.pickTint(hex, { live: true, from: shown });
+  assert.deepEqual([tints(), store.getState().canUndo], [['#400000', '#400000', '#400000', undefined], true]);
+  // (the box follows the drag: what it shows now is not what the window opened with — only the first one is kept)
+  store.pickTint(shown, { live: true, from: '#400000' });
+  assert.deepEqual(tints(), [undefined, '#7a70d8', '#2f8f83', undefined], 'each has its own colour again — the desk has none written, as before');
+  assert.equal(store.getState().deco, before.deco, 'the very layout from before the drag');
+  assert.deepEqual([store.getState().canUndo, saved.length, store.getState().recentTints, picked(store).length], [false, 0, [], 4]);
+  // the press that follows has nothing to save, and a new drag is a new step
+  press(store, { x: 12.5, z: 8.5 });
+  assert.equal(saved.length, 0);
+  store.pickAll(null);
+  store.pickTint('#200000', { live: true, from: shown });
+  store.pickTint('#200000', { custom: true });
+  assert.deepEqual([tints(), saved.length, store.getState().canUndo], [['#200000', '#200000', '#200000', undefined], 1, true]);
+  store.undo();
+  assert.deepEqual(tints(), [undefined, '#7a70d8', '#2f8f83', undefined]);
+  // dragging back onto that colour without Esc is the same thing (as with one piece); what comes next starts over
+  store.pickAll(null);
+  store.pickTint('#200000', { live: true, from: shown });
+  store.pickTint(shown, { live: true, from: '#200000' });
+  store.pickTint('#600000', { live: true, from: shown });
+  store.pickTint(shown, { live: true, from: '#600000' });
+  assert.deepEqual([tints(), store.getState().canUndo], [[undefined, '#7a70d8', '#2f8f83', undefined], false]);
+  // a group that shares a colour: Esc was right before and still is (with or without the box's colour)
+  const one = open({ layout: { ...empty, props: [P('a', 'chair', 2, 2, 0, '#7a70d8'), P('b', 'chair', 4, 2, 0, '#7a70d8')] }, mySeat: null });
+  one.store.pickAll(null);
+  one.store.pickTint('#200000', { live: true, from: '#7a70d8' });
+  one.store.pickTint('#7a70d8', { live: true, from: '#200000' });
+  assert.deepEqual([props(one.store).map((prop) => prop.tint), one.store.getState().canUndo, one.saved.length], [['#7a70d8', '#7a70d8'], false, 0]);
+  one.store.pickTint('#200000', { live: true });
+  one.store.pickTint('#7a70d8', { live: true });
+  assert.deepEqual([props(one.store).map((prop) => prop.tint), one.store.getState().canUndo], [['#7a70d8', '#7a70d8'], false]);
+  // a colour that is no colour is not kept as the box's
+  const odd = open(start);
+  odd.store.pickAll(null);
+  odd.store.pickTint('#200000', { live: true, from: 'red' });
+  odd.store.pickTint('#200000', { custom: true });
+  assert.deepEqual([props(odd.store).map((prop) => prop.tint), odd.saved.length], [['#200000', '#200000', '#200000', undefined], 1]);
+  // the panel hands the box's colour over with every move of the drag
+  const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
+  assert.match(panel, /value=\{many\.tint \?\? many\.colors\[0\]\} onLive=\{\(hex\) => store\.pickTint\(hex, \{ live: true, from: many\.tint \?\? many\.colors\[0\] \}\)\}/);
+});
+
 test('what is picked follows the layout: undo, a fresh layout and pieces that are gone let go; the single pick works as it did', () => {
   const { store } = open();
   store.pickAll(null);

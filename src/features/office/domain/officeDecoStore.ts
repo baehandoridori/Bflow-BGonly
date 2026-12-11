@@ -213,6 +213,11 @@ interface LiveTarget {
   shown: (edit: OfficeEditState) => boolean;
   /** 직접 고르는 가구 색이면 그 색. 끝날 때 '최근에 쓴 색'에 남긴다. */
   tint?: string;
+  /**
+   * 끌기 시작할 때 색 칸이 보여 주던 색(창이 Esc 로 다시 보내는 색). 여럿을 고른 덩어리의 색이 섞여 있으면 칸은 견본의 첫 색을
+   * 보여 주는데, 그 색 하나를 모두에게 칠해서는 처음 모습이 되지 않는다 — 이 색이 다시 오면 끌기 전의 배치를 그대로 돌려준다.
+   */
+  from?: string;
 }
 
 interface LiveColor extends LiveTarget {
@@ -620,8 +625,10 @@ export class OfficeDecoStore {
    * 색 바꾸기: 놓으려는 것의 색, 또는 고른 가구의 색. 아무 #rrggbb 나 받는다(견본에 없는 색도).
    * live 는 색 고르기 창에서 끄는 동안: 바로 보여 주되 되돌리기에는 처음 한 번만 남기고, 저장은 창이 닫혔을 때(live 가 아닌 호출) 한 번 한다.
    * custom 은 '직접 고르기'로 고른 색: 창이 닫히면 최근에 쓴 색에 남긴다.
+   * from 은 그 소식이 올 때 색 칸이 보여 주던 색(여럿을 골랐을 때 패널이 넘긴다): 끌기를 시작할 때의 것만 기억해 두었다가,
+   * 그 색이 다시 오면(창에서 Esc) 색이 섞여 있던 덩어리도 끌기 전 그대로 돌려준다.
    */
-  pickTint(hex: string, options: { live?: boolean; custom?: boolean } = {}): void {
+  pickTint(hex: string, options: { live?: boolean; custom?: boolean; from?: string } = {}): void {
     const { edit, deco } = this.state;
     if (!edit.on || !isOfficeHexColor(hex)) return;
     const live = !!options.live, closed = !!options.custom && !live;
@@ -641,8 +648,13 @@ export class OfficeDecoStore {
       const same = paintable.every((member) => shownTint(member) === hex);
       if (closed && (this.live?.key === key || !same)) this.rememberTint(hex);
       const patches = new Map(paintable.filter((member) => member.tint !== hex).map((member) => [member.id, { tint: hex }]));
-      this.paint(same ? deco : officeDecoPatchProps(deco, patches), live, { message: `색을 바꿨어요: 가구 ${paintable.length}개` }, {
+      // 색 창에서 Esc: 창을 열 때 칸이 보여 주던 색이 한 번 더 온다. 섞여 있던 색은 그 색 하나로 돌아오지 않으니 끌기 전의 배치를 넘긴다
+      // (paint 가 '처음 색이 다시 왔다'로 알아보고 되돌리기 칸까지 고스란히 돌린다).
+      const session = live && this.live?.key === key ? this.live : null;
+      const undone = session && session.from !== undefined && hex === session.from ? session.base : null;
+      this.paint(undone ?? (same ? deco : officeDecoPatchProps(deco, patches)), live, { message: `색을 바꿨어요: 가구 ${paintable.length}개` }, {
         key, value: (at) => at.layout.props.filter((item) => ids.has(item.id)).map(shownTint).join('|'), shown: () => this.picks === picks, tint: live ? hex : undefined,
+        from: live && isOfficeHexColor(options.from) ? options.from : undefined,
       });
       return;
     }
