@@ -137,18 +137,53 @@ export function officeSameRoom(grid: OfficeGrid, a: { x: number; z: number }, b:
 /**
  * 자리(seat)에서 일어나 설 곳: 그 앞(step 만큼 떨어진 곳)에서 가장 가까운 설 수 있는 칸의 가운데 — 자리가 있는 방 안에서 찾는다.
  * officeNearestFree 는 벽을 가리지 않아, 벽을 보고(또는 등지고) 놓인 자리에서 일어나면 벽 너머 옆방에 서게 된다.
- * 그 방에 설 칸이 하나도 없거나(가구로 꽉 찼다) 자리가 바닥 밖이면 방을 가리지 않는다. 없으면 null.
+ *
+ * 고르는 칸은 **걸어서 닿는 칸**이다: 설 수 있는 칸을 걸어서 이어진 것끼리 묶고(길찾기와 같은 한 걸음 — 벽 · 가구를 뚫지 않는다),
+ * 그 방에 걸친 묶음 가운데 가장 큰 것(사무실의 걷는 바닥)에서만 고른다. 가구에 둘러싸여 드나들 수 없는 칸에는 서지 않는다.
+ * (돌려 본 화면에서는 '화면의 아래쪽'이 책상 쪽이어서, 책상과 벽 사이에 갇힌 칸이 가장 가까운 칸이 되곤 했다.)
+ * 똑같이 가까운 칸이 여럿이면 자리에서 가까운 칸이다. 예전에 고르던 칸이 걸어서 닿는 칸이었으면(남쪽으로 일어설 때) 같은 칸이다. 그 방에 설 칸이 하나도 없거나(가구로 꽉 찼다) 자리가 바닥 밖이면 방을 가리지 않는다. 없으면 null.
  */
 export function officeStandSpot(grid: OfficeGrid, seat: { x: number; z: number }, step: { x: number; z: number }): { x: number; z: number } | null {
   const room = officeRoomAt(grid, Math.floor(seat.x), Math.floor(seat.z)), x = seat.x + step.x, z = seat.z + step.z;
-  let best: { x: number; z: number } | null = null, bestDistance = Infinity;
-  if (room >= 0) for (let cz = grid.z0; cz < grid.z0 + grid.d; cz++) for (let cx = grid.x0; cx < grid.x0 + grid.w; cx++) {
-    if (officeRoomAt(grid, cx, cz) !== room || !officeCellWalkable(grid, cx, cz)) continue;
-    const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z);
-    if (distance < bestDistance) { bestDistance = distance; best = { x: cx + 0.5, z: cz + 0.5 }; }
+  let best: { x: number; z: number } | null = null, bestDistance = Infinity, bestFromSeat = Infinity;
+  if (room >= 0) {
+    const { x0, z0, w, d } = grid, group = new Int32Array(w * d).fill(-1);
+    // 걸어서 이어진 칸의 묶음들. 그 방에 걸친 묶음 가운데 칸이 가장 많은 것이 그 방의 걷는 바닥이다.
+    let main = -1, mainSize = 0, groups = 0;
+    for (let start = 0; start < w * d; start++) {
+      if (group[start] !== -1 || !officeCellWalkable(grid, x0 + (start % w), z0 + Math.floor(start / w))) continue;
+      const id = groups++, queue = [start];
+      let touches = false;
+      group[start] = id;
+      for (let head = 0; head < queue.length; head++) {
+        const at = queue[head], cx = x0 + (at % w), cz = z0 + Math.floor(at / w);
+        if (officeRoomAt(grid, cx, cz) === room) touches = true;
+        for (const [dx, dz] of STRAIGHT) {
+          const nx = cx + dx, nz = cz + dz;
+          if (nx < x0 || nz < z0 || nx >= x0 + w || nz >= z0 + d) continue;
+          const next = (nz - z0) * w + (nx - x0);
+          // 맞닿은 칸으로 곧게 한 걸음(officePath.ts 의 규칙): 도착 칸에 설 수 있고, 가는 중간에도 벽 · 가구에 닿지 않는다.
+          if (group[next] !== -1 || !officeCellWalkable(grid, nx, nz) || officeHits(grid, cx + 0.5 + dx / 2, cz + 0.5 + dz / 2)) continue;
+          group[next] = id;
+          queue.push(next);
+        }
+      }
+      if (touches && queue.length > mainSize) { main = id; mainSize = queue.length; }
+    }
+    if (main >= 0) for (let cz = z0; cz < z0 + d; cz++) for (let cx = x0; cx < x0 + w; cx++) {
+      if (group[(cz - z0) * w + (cx - x0)] !== main || officeRoomAt(grid, cx, cz) !== room) continue;
+      const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z), fromSeat = Math.hypot(cx + 0.5 - seat.x, cz + 0.5 - seat.z);
+      // 똑같이 가까운 칸이 둘이면 자리에서 가까운 쪽: 앞이 책상 두 줄로 막혔을 때 책상 너머가 아니라 의자 뒤에 선다.
+      if (distance < bestDistance - TIE || (distance <= bestDistance + TIE && fromSeat < bestFromSeat - TIE)) {
+        bestDistance = distance; bestFromSeat = fromSeat; best = { x: cx + 0.5, z: cz + 0.5 };
+      }
+    }
   }
   return best ?? officeNearestFree(grid, x, z);
 }
+
+const STRAIGHT: ReadonlyArray<readonly [number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const TIE = 1e-9;
 
 function wallRuns(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w' | 'd' | 'cells'>): OfficeWallRun[] {
   const at = (cx: number, cz: number): number => {
