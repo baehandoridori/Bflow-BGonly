@@ -209,7 +209,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /return officeFAction\(\{/);
   assert.match(stage, /const prompt = officeFPrompt\(action, /);
   // while a panel or my desk screen is open the stage takes no key at all — except F closing a board panel, and never from a text field
-  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{\r?\n\s*if \(this\.open\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(isOfficeTypingTarget\(/);
+  // (whose key it is — open, a field, the stage — is one rule: officeKeyOwner, tests/officeInput.test.ts)
+  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{[\s\S]{0,300}?if \(owner === 'open'\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(owner !== 'stage'\) return;/);
   assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
   // the number keys: after the typing check and the app-shortcut check, and not while decorating
   assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);

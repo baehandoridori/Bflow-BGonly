@@ -31,7 +31,7 @@ import type { OfficePixels } from '../domain/officePixels';
 import { officeDeskBrush, officeDeskItemBuilder } from '../render/officeDeskItemMesh';
 import { OFFICE_SKETCH_H, OFFICE_SKETCH_W, officeSketchParts, officeSketchShot, officeSketchSpot, officeSketchSpotBack } from '../render/officeFurnitureSketch';
 import type { OfficeSketchShot } from '../render/officeFurnitureSketch';
-import { DecoActions, DecoChoices, DecoGroup, DecoHelp, DecoRow, DecoSteps } from './OfficeDecoKit';
+import { DecoActions, DecoChoices, DecoGroup, DecoHead, DecoHelp, DecoRow, DecoSteps, useOfficePanelEsc } from './OfficeDecoKit';
 import type { DecoChoice } from './OfficeDecoKit';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
@@ -136,10 +136,9 @@ function DeskArtDraw({ desk, art, id, screens, note, onDone }: {
 
   return (
     <section aria-labelledby="office-mydesk-draw">
-      <div className="office-px-head">
-        <h2 id="office-mydesk-draw">소품 그리기 · {drawnName(id)}</h2>
+      <DecoHead id="office-mydesk-draw" title={<>소품 그리기 · {drawnName(id)}</>}>
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>돌아가기</button>
-      </div>
+      </DecoHead>
       <OfficePixelPane editor={editor} art={art} />
       <div className="office-deco-row office-px-done">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{used ? '다 그렸어요' : '다 그렸어요 · 책상에 올리기'}</button>
@@ -185,7 +184,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
 
   // 열리면 포커스를 패널로 옮긴다(무대에 남아 있으면 Tab 의 첫 자리가 멀다). 닫히면 부르는 쪽이 무대로 돌려준다.
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
-  // 포커스를 쥐고 있던 것이 사라지면(그리기에서 돌아옴 · 지운 그림의 단추 · '그림이 없어진 소품 치우기') 포커스가 문서 바닥으로 떨어진다.
+  // 포커스를 쥐고 있던 것이 사라지면(그리기에서 돌아옴 · 지운 그림의 단추 · '그림이 없어진 소품 지우기') 포커스가 문서 바닥으로 떨어진다.
   // 패널로 되가져온다 — 키보드로 쓰는 사람이 Tab 을 문서의 처음부터 다시 돌지 않게(보드 패널과 같은 방식).
   useEffect(() => {
     if (document.activeElement === document.body) rootRef.current?.focus({ preventScroll: true });
@@ -198,18 +197,8 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     desk.commit();
     onClose();
   }, [desk, onClose]);
-  // Esc: 패널을 닫는다. 그리는 동안에는 편집기의 키다(고른 네모 풀기) — 닫지 않는다.
-  const drawingRef = useRef(drawing);
-  drawingRef.current = drawing;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || drawingRef.current) return;
-      event.preventDefault();
-      close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [close]);
+  // Esc: 패널을 닫는다. 그리는 동안에는 편집기의 키다(고른 네모 풀기) — 닫지 않는다. 시점 패널과 같은 규칙이다(ui/OfficeDecoKit.tsx).
+  useOfficePanelEsc(close, !!drawing);
   // 그리기로 들어가거나 돌아올 때는 맨 위부터 보인다(같은 패널이라 내려 둔 자리가 남는다 — 그림판이나 책상 그림이 가려진다).
   useEffect(() => { if (rootRef.current) rootRef.current.scrollTop = 0; }, [drawing]);
 
@@ -281,7 +270,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     const gone = desk.dropKind(piece.id);
     art.removeDeskArt(piece.id);
     setPicked(-1);
-    setSay(`그린 소품을 지웠어요.${gone > 0 ? ` 책상에 올려 둔 ${gone}개도 함께 치웠어요.` : ''}`);
+    setSay(`그린 소품을 지웠어요.${gone > 0 ? ` 책상에 올려 둔 ${gone}개도 함께 지웠어요.` : ''}`);
   };
   const clearLost = () => {
     const have = new Set(deskArts.map((piece) => piece.id));
@@ -294,12 +283,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     if (placed >= 0) setPicked(placed);
   }, []);
 
-  const head = (
-    <div className="office-px-head">
-      <h2 id="office-mydesk-title">내 책상</h2>
-      <button type="button" className="office-deco-btn" onClick={close}>닫기</button>
-    </div>
-  );
+  const head = <DecoHead id="office-mydesk-title" title="내 책상" onClose={close} />;
 
   if (!view || !shot) {
     return (
@@ -359,14 +343,17 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         </div>
         <div className="office-mydesk-picked">
           <span>{pickedItem ? itemName(pickedItem.kind) : count > 0 ? '소품을 눌러 고르세요' : '아래에서 소품을 골라 올리세요'}</span>
-          <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>치우기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>
         </div>
-        <p id="office-mydesk-keys" className="office-deco-help">끌어서 옮깁니다. 고른 소품은 방향키로 한 눈금씩 옮기고 Delete로 치웁니다.</p>
+        <p id="office-mydesk-keys" className="office-deco-help">끌어서 옮깁니다. 고른 소품은 방향키로 한 눈금씩 옮기고 Delete로 지웁니다.</p>
       </section>
 
-      <DecoRow label="모니터" labelId="office-mydesk-screens">
-        <DecoSteps labelledBy="office-mydesk-screens" options={screenChoices} value={screens} onPick={(value) => desk.setScreens(view.desk, value)} />
-      </DecoRow>
+      {/* 책상의 모양 옵션도 다른 패널처럼 제목이 있는 묶음 안에 둔다(묶음 밖에 홀로 선 줄을 두지 않는다 — ui/OfficeDecoKit.tsx). */}
+      <DecoGroup id="office-mydesk-desk" title="책상">
+        <DecoRow label="모니터" labelId="office-mydesk-screens">
+          <DecoSteps labelledBy="office-mydesk-screens" options={screenChoices} value={screens} onPick={(value) => desk.setScreens(view.desk, value)} />
+        </DecoRow>
+      </DecoGroup>
 
       <DecoGroup id="office-mydesk-items" title={`소품 · ${count}/${OFFICE_MY_DESK_MAX_ITEMS}`}>
         <DecoChoices label="소품 올리기" cols={3} items={presets()} value="" onPick={add} />
@@ -401,7 +388,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         <DecoActions>
           {/* 못 만들 때도 단추를 끄지 않고 흐리게만 한다(꺼진 단추는 포커스를 잃는다) — 누르면 까닭을 알린다. */}
           <button type="button" className="office-deco-btn" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={makeDrawn}>새로 그리기</button>
-          {lost > 0 && <button type="button" className="office-deco-btn" onClick={clearLost}>그림이 없어진 소품 {lost}개 치우기</button>}
+          {lost > 0 && <button type="button" className="office-deco-btn" onClick={clearLost}>그림이 없어진 소품 {lost}개 지우기</button>}
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         {artNote && <p className="office-deco-note" role="alert">{artNote}</p>}

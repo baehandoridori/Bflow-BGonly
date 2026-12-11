@@ -265,10 +265,10 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </DecoActions>
               ) : (
                 <DecoActions>
-                  <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
-                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>
-                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
-                  <button type="button" className="office-deco-btn" disabled={!selected || !template?.seat || mine} onClick={() => store.makeMine()}>내 자리로</button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!template || !!template.upright} onClick={() => { if (template && !template.upright) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.duplicateSelected(); }}>하나 더</button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.removeSelected(); }}>지우기 <kbd>Del</kbd></button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected || !template?.seat || mine} onClick={() => { if (selected && template?.seat && !mine) store.makeMine(); }}>내 자리로</button>
                 </DecoActions>
               )}
             </DecoPicked>
@@ -338,7 +338,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </>
               )}
               <DecoActions>
-                <button type="button" className="office-deco-btn" disabled={!skinLook} onClick={() => store.removeSelected()}>보통 벽으로 <kbd>Del</kbd></button>
+                <button type="button" className="office-deco-btn" aria-disabled={!skinLook} onClick={() => { if (skinLook) store.removeSelected(); }}>보통 벽으로 <kbd>Del</kbd></button>
               </DecoActions>
             </DecoPicked>
           </DecoGroup>
@@ -393,7 +393,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </>
               )}
               <DecoActions>
-                <button type="button" className="office-deco-btn" disabled={!wallItem} onClick={() => store.removeSelected()}>떼기 <kbd>Del</kbd></button>
+                <button type="button" className="office-deco-btn" aria-disabled={!wallItem} onClick={() => { if (wallItem) store.removeSelected(); }}>떼기 <kbd>Del</kbd></button>
               </DecoActions>
             </DecoPicked>
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
@@ -450,8 +450,8 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
 
       <DecoGroup id="office-deco-layout" title="배치">
         <DecoActions>
-          <button type="button" className="office-deco-btn" disabled={!canUndo} onClick={() => store.undo()}>되돌리기</button>
-          <button type="button" className="office-deco-btn" disabled={!canRedo} onClick={() => store.redo()}>다시 하기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!canUndo} onClick={() => { if (canUndo) store.undo(); }}>되돌리기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!canRedo} onClick={() => { if (canRedo) store.redo(); }}>다시 하기</button>
           <button type="button" className="office-deco-btn" onClick={() => store.reset()}>처음 배치로</button>
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
@@ -494,10 +494,11 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
             <>
               <dt>칠하기</dt><dd>재질을 고른 뒤 벽을 따라 끌기</dd>
               <dt>고르기</dt><dd>칠한 벽 누르기</dd>
-              <dt>지우기</dt><dd><kbd>Delete</kbd></dd>
+              <dt>보통 벽으로</dt><dd><kbd>Delete</kbd></dd>
             </>
           )}
           <dt>그만두기</dt><dd><kbd>Esc</kbd></dd>
+          <dt>돌려 보기</dt><dd><kbd>Q</kbd> · <kbd>E</kbd></dd>
           <dt>전체 보기</dt><dd>마우스 휠로 물러나기</dd>
           <dt>되돌리기</dt><dd><kbd>Ctrl</kbd>+<kbd>Z</kbd> · 다시 하기 <kbd>Ctrl</kbd>+<kbd>Y</kbd></dd>
         </dl>

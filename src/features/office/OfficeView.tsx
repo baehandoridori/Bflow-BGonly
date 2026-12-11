@@ -42,6 +42,7 @@ import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRa
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OfficeDeskStore } from './domain/officeDeskStore';
+import { OFFICE_MYDESK_HINT, OFFICE_MYDESK_NONE_HINT, officeMyDeskOf } from './domain/officeDeskTop';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
 import { officeRoomTitle } from './domain/officeNames';
 import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
@@ -76,9 +77,10 @@ type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenR
 const noStore = () => () => undefined;
 const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
 const noNotice = () => NOTICE_LOADING;
-const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기 · G 방구 · 창문은 눌러서 여닫기';
+// 아래 안내 줄: 지금 할 수 있는 것만, 한 줄로(1280 폭에서 오른쪽의 바로 여는 단추와 나란히 놓여도 잘리지 않는 길이).
+// 방구(G)와 보드(1~4)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
+const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · Q · E로 돌려 보기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
-const MYDESK_HINT = '소품을 올리거나 옮기면 사무실의 내 책상이 바로 바뀝니다';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
@@ -291,6 +293,16 @@ export default function OfficeView() {
   useEffect(() => saveViewAngle, [saveViewAngle]);
   /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
   const focusStage = useCallback(() => hostRef.current?.focus({ preventScroll: true }), []);
+  /**
+   * 옆 패널(시점 · 내 캐릭터 · 내 책상)을 닫으면 포커스를 그것을 연 단추로 돌려준다 — 키보드로 쓰는 사람이 Tab 을 문서의 처음부터
+   * 다시 돌지 않게. 단추는 키의 주인이 아니라서(domain/officeInput.ts 의 officeKeyOwner) 거기서도 바로 WASD 로 걷는다. 단추가 없으면 무대로.
+   */
+  const focusOpener = useCallback((panel: 'view' | 'char' | 'mydesk') => {
+    const opener = hostRef.current?.parentElement?.querySelector<HTMLElement>(`.office-${panel}-toggle`);
+    if (opener) opener.focus({ preventScroll: true }); else focusStage();
+  }, [focusStage]);
+  const closeView = useCallback(() => { setViewWanted(false); focusOpener('view'); }, [focusOpener]);
+  const closeChar = useCallback(() => { setCharWanted(false); focusOpener('char'); }, [focusOpener]);
 
   // ── 벽의 화이트보드에 그릴 그림: 벽에 붙어 있는 번호들의 파일을 읽는다. 패널에서 저장하면 그 보드만 바꾼다. ──
   const wallItems = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.wallItems : null));
@@ -492,8 +504,14 @@ export default function OfficeView() {
   }, [prefsReady, startAtDesk, attempt, store, art]);
 
   const close = useCallback(() => setOpen(null), []);
-  /** 내 책상 패널을 닫고 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
-  const closeMyDesk = useCallback(() => { setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusStage(); }, [focusStage]);
+  /** 내 책상 패널을 닫고 포커스를 그것을 연 단추로 돌려준다(시점 · 내 캐릭터와 같다 — 거기서도 바로 WASD 로 걷는다). */
+  const closeMyDesk = useCallback(() => { setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusOpener('mydesk'); }, [focusOpener]);
+  // 내 책상이 있는지(내 자리와 그 앞의 책상). 없으면 패널은 까닭만 알린다 — 아래 안내 줄도 '소품을 올리면…'이라고 하지 않는다.
+  const hasMyDesk = useSyncExternalStore(store ? store.subscribe : noStore, () => {
+    if (!store) return false;
+    const { deco } = store.getState();
+    return !!officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid());
+  });
   const openCalendar = useCallback(() => { setOpen(null); useAppStore.getState().setView('schedule'); }, []);
   const board = open?.type === 'board' ? open.board : null;
   // 내 책상 패널이 열려 있는 동안에는 무대가 키와 누르기를 받지 않는다: 바로 여는 단추와 방구 단추도 감춘다.
@@ -507,7 +525,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
+          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -525,7 +543,7 @@ export default function OfficeView() {
           )}
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => { setViewWanted(false); setCharWanted(!charOpen); }}>
-              {charOpen ? '캐릭터 그리기 끝내기' : '내 캐릭터'}
+              내 캐릭터
             </button>
           )}
           {/* 내 책상: 꾸미기 권한과 따로, 사무실에 들어온 사람이면 누구나 연다(자기 책상 위만 고친다). */}
@@ -545,20 +563,23 @@ export default function OfficeView() {
         {quickShown && (
           <button type="button" className="office-quick-btn office-toot" onClick={() => stageRef.current?.fart()}><kbd>G</kbd>방구</button>
         )}
-        {quickShown && (
-          <nav className="office-quick" aria-label="바로 열기">
-            {OFFICE_QUICK_TARGETS.map((entry) => (
-              <button key={entry.target} type="button" className="office-quick-btn" onClick={() => stageRef.current?.quick(entry.target)}>
-                <kbd>{entry.key}</kbd>{entry.name}
-              </button>
-            ))}
-          </nav>
-        )}
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
-        {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
-        {problem === 'none' && (editing
-          ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
-          : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? MYDESK_HINT : WALK_HINT)}</p>)}
+        {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}
+        <div className="office-foot">
+          {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
+          {problem === 'none' && (editing
+            ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
+            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT)}</p>)}
+          {quickShown && (
+            <nav className="office-quick" aria-label="바로 열기">
+              {OFFICE_QUICK_TARGETS.map((entry) => (
+                <button key={entry.target} type="button" className="office-quick-btn" onClick={() => stageRef.current?.quick(entry.target)}>
+                  <kbd>{entry.key}</kbd>{entry.name}
+                </button>
+              ))}
+            </nav>
+          )}
+        </div>
         {problem !== 'none' && (
           <div className="office-problem" role="alert">
             <p>
@@ -571,14 +592,14 @@ export default function OfficeView() {
         )}
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
-      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
+      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={closeChar} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} onClose={closeMyDesk} />
       )}
       {viewOpen && (
         <OfficeViewPanel angle={viewAngle} turn={viewTurn} onChange={changeViewAngle} onTurn={changeViewTurn}
-          seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={() => setViewWanted(false)}
+          seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}
         />
       )}
       {board?.kind === 'whiteboard' && board.number !== null && (

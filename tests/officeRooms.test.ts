@@ -11,6 +11,7 @@ import { buildOfficeGrid, officeHits, officeRoomAt } from '../src/features/offic
 import type { OfficeGrid, OfficeWallRun } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import { findOfficePath } from '../src/features/office/domain/officePath.ts';
+import { OFFICE_TURNS, officeTurnSideBack } from '../src/features/office/domain/officeTurn.ts';
 import {
   OFFICE_FLOOR_REFUSAL, OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officePruneWallItems,
   officeWallItemAdd, officeWallItemFits, officeWallItemMove, officeWallItemRemove, officeWallItemRun, officeWallSnap,
@@ -145,7 +146,10 @@ test('a door goes on the wall between two rooms, a whole cell at a time, and it 
   const spot = officeWallSnap(closed, 'door', 1, { x: 2.3, z: 3.3 });
   assert.deepEqual(spot, { side: 'N', line: 3, from: 2, to: 3 });
   assert.deepEqual(officeWallSnap(closed, 'door', 1, { x: 4.4, z: 3.6 }), { side: 'N', line: 3, from: 3, to: 4 }, 'pulled inside the wall at its end');
-  assert.equal(officeWallSnap(closed, 'door', 1, { x: 2.3, z: 2.8 }), null, 'the floor behind a north wall belongs to the other room: it is not that wall\'s foot');
+  // the same wall from the room behind it (that room's south wall): the same door, written from the same side as ever (N) — 3-8a
+  assert.deepEqual(officeWallSnap(closed, 'door', 1, { x: 2.3, z: 2.8 }), { side: 'N', line: 3, from: 2, to: 3 });
+  // a board is not a door: the floor behind a north wall is the other room's, and a board hangs on the north wall only
+  assert.equal(officeWallSnap(closed, 'notice', 2, { x: 2.3, z: 2.8 }), null, 'the floor behind a north wall belongs to the other room: it is not that wall\'s foot');
   assert.equal(officeWallSnap(closed, 'door', 1, { x: 2.3, z: 0.2 }), null, 'an outer wall takes no door');
   assert.equal(officeWallSnap(closed, 'door', 1, { x: 2.3, z: 1.5 }), null, 'the middle of the floor is no wall');
   const added = officeWallItemAdd(stacked, 'door', spot!);
@@ -327,4 +331,60 @@ test('a file saved before room editing (PR 1-2) is read as it is, and keeps its 
   assert.equal(again?.layout.props.length, 3);
   // the first layout in the code is still the same one room
   assert.equal(officeDefaultDeco().mySeat, DEFAULT_OFFICE_MY_SEAT);
+});
+
+// ── aiming at a wall (round 3, piece 3-8a) ──
+
+test('near the end of a wall the thing goes on the wall that was pointed at, not on the one next to it', () => {
+  // two rooms side by side: their north walls are one line in two stretches (0–4 and 4–7)
+  const beside = gridOf(painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(4, 0, 3, 3), -1, 'new').deco);
+  assert.deepEqual(runs(beside, 'N').map(([line, from, to]) => [line, from, to]), [[0, 0, 4], [0, 4, 7]]);
+  // a wall is still taken half a cell past its end (a pointer that slips off the end keeps the wall)…
+  assert.deepEqual(officeWallSnap(beside, 'notice', 2, { x: 7.3, z: 0.4 }), { side: 'N', line: 0, from: 5, to: 7 });
+  // …but where the pointer is inside one stretch, that stretch has it — on either side of the seam, whichever comes first in the list
+  assert.deepEqual(officeWallSnap(beside, 'window', 2, { x: 3.8, z: 0.4 }), { side: 'N', line: 0, from: 2, to: 4 });
+  assert.deepEqual(officeWallSnap(beside, 'window', 2, { x: 4.2, z: 0.4 }), { side: 'N', line: 0, from: 4, to: 6 });
+  const flipped = { ...beside, walls: [...beside.walls].reverse() };
+  assert.deepEqual(officeWallSnap(flipped, 'window', 2, { x: 3.8, z: 0.4 }), { side: 'N', line: 0, from: 2, to: 4 });
+  assert.deepEqual(officeWallSnap(flipped, 'window', 2, { x: 4.2, z: 0.4 }), { side: 'N', line: 0, from: 4, to: 6 });
+  // the same when it is the wall's face that is pointed at (a line from the camera): both stretches are as near, the one under the pointer wins
+  const face = (x: number) => ({ x, z: -1.2, ray: { ox: x, oy: 8, oz: 8, dx: 0, dy: -7, dz: -8 } });
+  for (const walls of [beside, flipped]) {
+    assert.deepEqual(officeWallSnap(walls, 'window', 2, face(3.8)), { side: 'N', line: 0, from: 2, to: 4 });
+    assert.deepEqual(officeWallSnap(walls, 'window', 2, face(4.2)), { side: 'N', line: 0, from: 4, to: 6 });
+  }
+  // a wall that cannot take the thing is no rival: a board by the corner still goes on the north wall
+  assert.deepEqual(officeWallSnap(beside, 'notice', 2, { x: 0.2, z: 0.6 }), { side: 'N', line: 0, from: 0, to: 2 });
+});
+
+test('a door goes on the wall between two rooms by the face that is seen — from all four sides — and is written as it always was', () => {
+  const stacked = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(0, 3, 4, 3), -1, 'new').deco;
+  const beside = painted(deco([room('room-1', [[0, 0, 4, 3]])]), rect(4, 0, 3, 3), -1, 'new').deco;
+  // the camera stands on the side of the wall whose face it sees, eight cells back and eight up, and looks at the face a cell above the floor
+  const views = {
+    N: { deco: stacked, ray: { ox: 2.5, oy: 8, oz: 11, dx: 0, dy: -7, dz: -8 }, door: { side: 'N', line: 3, from: 2, to: 3 } },
+    S: { deco: stacked, ray: { ox: 2.5, oy: 8, oz: -5, dx: 0, dy: -7, dz: 8 }, door: { side: 'N', line: 3, from: 2, to: 3 } },
+    W: { deco: beside, ray: { ox: 12, oy: 8, oz: 1.5, dx: -8, dy: -7, dz: 0 }, door: { side: 'W', line: 4, from: 1, to: 2 } },
+    E: { deco: beside, ray: { ox: -4, oy: 8, oz: 1.5, dx: 8, dy: -7, dz: 0 }, door: { side: 'W', line: 4, from: 1, to: 2 } },
+  } as const;
+  for (const turn of OFFICE_TURNS) {
+    // the wall that faces the camera in this view; the floor under the pointer is behind it, in the other room, out of the wall's reach
+    const seen = views[officeTurnSideBack(turn, 'N') as keyof typeof views], ray = seen.ray, t = ray.oy / -ray.dy;
+    const aim = { x: ray.ox + ray.dx * t, z: ray.oz + ray.dz * t, ray, turn };
+    const grid = gridOf(seen.deco);
+    assert.equal(officeWallSnap(grid, 'door', 1, { x: aim.x, z: aim.z, turn }), null, 'turn ' + turn + ': the floor under the pointer alone is too far');
+    const spot = officeWallSnap(grid, 'door', 1, aim);
+    assert.deepEqual(spot, seen.door, 'turn ' + turn);
+    // what is written is the same door from the same side (N · W) — the file's shape does not change, and released versions read it
+    const added = officeWallItemAdd(seen.deco, 'door', spot!);
+    assert.deepEqual(added.deco.layout.wallItems.map((item) => [item.side, item.line, item.from, item.to]), [[seen.door.side, seen.door.line, seen.door.from, seen.door.to]]);
+    assert.ok(officeWallItemFits(grid, [], added.deco.layout.wallItems[0]));
+    // and the door that is there is picked by the face that is seen, too
+    assert.equal(officePickWallItem(added.deco.layout.wallItems, aim)?.id, 'door-1', 'turn ' + turn + ': picked');
+  }
+  // from the floor on either side of the wall, in any view (the foot of the wall is both rooms')
+  for (const turn of OFFICE_TURNS) {
+    for (const z of [2.7, 3.3]) assert.deepEqual(officeWallSnap(gridOf(stacked), 'door', 1, { x: 2.5, z, turn }), views.N.door, turn + ' ' + z);
+    for (const x of [3.7, 4.3]) assert.deepEqual(officeWallSnap(gridOf(beside), 'door', 1, { x, z: 1.5, turn }), views.W.door, turn + ' ' + x);
+  }
 });

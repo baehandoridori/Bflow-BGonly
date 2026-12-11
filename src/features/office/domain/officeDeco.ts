@@ -281,19 +281,26 @@ export const OFFICE_COPY_REACH = 12;
 /**
  * 덩어리를 복제해 놓을 '옆 빈자리': 원래 것에 붙여 동 · 남 · 서 · 북 차례로 보고, 없으면 반 칸씩 띄워 가며 가장 가까운 자리를 찾는다.
  * field 는 원래 것들까지 막는 것으로 친 바탕이다(복제한 것이 원래 것과 겹치면 안 된다). 자리가 없으면 null.
+ * seen 을 주면(그 네모가 지금 화면에 다 보이는지) 보이는 자리를 먼저 찾는다 — 가까운 빈자리가 화면 밖이면 조금 멀어도 보이는 데에
+ * 놓는다. 보이는 자리가 하나도 없을 때만 가장 가까운 자리를 주고 hidden 으로 알린다(놓인 줄 모르고 지나가지 않게 쓰는 쪽이 알린다).
  */
-export function officeGroupCopySpot(field: OfficeFitField, members: readonly OfficeDraftProp[], standers: readonly OfficeFloorPoint[] = []): OfficeFloorPoint | null {
+export function officeGroupCopySpot(
+  field: OfficeFitField, members: readonly OfficeDraftProp[], standers: readonly OfficeFloorPoint[] = [], seen?: (box: OfficeSolid) => boolean,
+): (OfficeFloorPoint & { hidden?: true }) | null {
   const box = officePartsBox(members);
   if (!box) return null;
   const w = box.x1 - box.x0, d = box.z1 - box.z0, grid = field.grid;
+  let nearest: OfficeFloorPoint | null = null;
   for (let gap = 0; gap <= OFFICE_COPY_REACH; gap += 0.5) {
     for (const [dx, dz] of [[w + gap, 0], [0, d + gap], [-w - gap, 0], [0, -d - gap]] as const) {
       // 칸 지도 밖으로 나가는 자리는 가구를 하나하나 보지 않고 넘긴다.
       if (box.x0 + dx < grid.x0 || box.x1 + dx > grid.x0 + grid.w || box.z0 + dz < grid.z0 || box.z1 + dz > grid.z0 + grid.d) continue;
-      if (officeGroupFits(field, members, dx, dz, standers)) return { x: dx, z: dz };
+      if (!officeGroupFits(field, members, dx, dz, standers)) continue;
+      if (!seen || seen({ x0: box.x0 + dx, z0: box.z0 + dz, x1: box.x1 + dx, z1: box.z1 + dz })) return { x: dx, z: dz };
+      nearest ??= { x: dx, z: dz };
     }
   }
-  return null;
+  return nearest ? { ...nearest, hidden: true } : null;
 }
 
 // ─── 배치를 바꾸는 연산 (모두 새 값을 돌려준다) ───

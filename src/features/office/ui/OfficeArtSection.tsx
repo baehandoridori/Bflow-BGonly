@@ -98,7 +98,8 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
           {SIZES.map(([tw, th], index) => (
             <button key={`${tw}${th}`} type="button" className="office-deco-btn" aria-pressed={size === index} onClick={() => setSize(index)}>{tw}×{th}</button>
           ))}
-          <button type="button" className="office-deco-btn office-deco-btn--main" disabled={!art.writable || arts.length >= OFFICE_MAX_ARTS} onClick={make}>그리기</button>
+          {/* 못 만들 때도 단추를 끄지 않고 흐리게만 한다(꺼진 단추는 포커스를 잃는다) — 누르면 까닭을 알린다. */}
+          <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!art.writable || arts.length >= OFFICE_MAX_ARTS} onClick={make}>그리기</button>
         </div>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
