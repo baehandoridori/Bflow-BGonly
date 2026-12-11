@@ -375,9 +375,11 @@ export class OfficePixelEditor {
   clear(): void {
     const layer = this.layer();
     if (!layer) return;
+    // 고른 네모가 있으면 그 부분만 비운다(복사 · 뒤집기와 같은 규칙). 예전에는 네모를 무시하고 장 전체를 비웠다 —
+    // 머리만 골라 '비우기'를 누르면 그 방향의 그림이 통째로 사라졌다.
+    if (this.sel) { this.removeSelection('고른 부분을 비웠어요. 되돌리기로 취소할 수 있어요.'); return; }
     this.gesture = null;
     this.pushUndo();
-    this.dropSelection();
     layer.data.fill(0);
     this.message = '비웠어요. 되돌리기로 취소할 수 있어요.';
     this.commit(true);

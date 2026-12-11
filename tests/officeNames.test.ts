@@ -268,7 +268,7 @@ test('the letters of a tag never get smaller than can be read: a tag grows just 
   assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
   assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
   const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
+  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - plate\.tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {

@@ -7,6 +7,10 @@
  *
  * 뼈대 뒷판: 기본 캐릭터의 같은 포즈를 그림판 뒤에 흐리게 비춘다(비우고 새로 그릴 때 몸의 자리를 잡는 용도).
  *
+ * 빈 방향: 어떤 방향의 그림이 통째로 비어 있으면 사무실은 그 방향만 기본 캐릭터로 대신 그린다(domain/officeSprite.ts 의
+ * officeArtShown — 저장된 그림은 빈 채로 둔다). 뼈대 뒷판 때문에 빈 그림판이 비어 보이지 않을 수 있어, 포즈 단추에 작은 빈 네모로
+ * 표시하고 한 줄로 알린다. 걷는 미리 보기도 사무실과 같은 그림을 보여 준다.
+ *
  * 내 방구 색도 여기서 고른다(G 를 누르면 나오는 가스의 색). 내 캐릭터와 같은 파일에 저장된다.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -14,7 +18,7 @@ import type { OfficeFacing } from '@/shared/officeLayout';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_GAS_COLORS, OFFICE_GAS_DEFAULT_COLOR } from '../domain/officeGas';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
-import { OFFICE_DEFAULT_PALETTE, buildOfficeFrames, officeArtFromPalette } from '../domain/officeSprite';
+import { buildOfficeFrames, officeArtShown, officeDefaultArt, officeEmptyPoses } from '../domain/officeSprite';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
 const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
@@ -28,7 +32,7 @@ function WalkPreview({ art, pose, reduce }: { art: OfficeArtStore; pose: OfficeF
   const { avatar, rev } = useSyncExternalStore(art.subscribe, art.getState);
   // 그림판은 같은 객체로 남으므로 rev 가 바뀔 때 다시 만든다.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const frames = useMemo(() => buildOfficeFrames(avatar), [avatar, rev]);
+  const frames = useMemo(() => buildOfficeFrames(officeArtShown(avatar)), [avatar, rev]);
   const [step, setStep] = useState(0);
   useEffect(() => {
     if (reduce) return undefined;
@@ -86,8 +90,13 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
     return () => editor.close();
   }, [editor, art]);
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
-  const base = useMemo(() => officeArtFromPalette(OFFICE_DEFAULT_PALETTE), []);
+  const base = officeDefaultArt();
   const pose = (POSES.find((item) => item.key === state.cur)?.key ?? 'D') as OfficeFacing;
+  // 그림판은 같은 객체로 남으므로 점이 바뀔 때(rev)마다 다시 센다.
+  const drawn = useSyncExternalStore(art.subscribe, art.getState);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const empty = useMemo(() => officeEmptyPoses(drawn.avatar), [drawn.avatar, drawn.rev]);
+  const emptyNames = POSES.filter((item) => empty.includes(item.key)).map((item) => item.name).join(' · ');
 
   return (
     <aside className="office-deco office-deco--wide" aria-label="내 캐릭터 그리기">
@@ -101,11 +110,22 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
           art={art}
           backdrop={base[pose]}
           above={(
-            <div className="office-px-poses" role="group" aria-label="포즈">
-              {POSES.map((item) => (
-                <button key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key} onClick={() => editor.setPose(item.key)}>{item.name}</button>
-              ))}
-            </div>
+            <>
+              <div className="office-px-poses" role="group" aria-label="포즈">
+                {POSES.map((item) => {
+                  const blank = empty.includes(item.key);
+                  return (
+                    <button
+                      key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key}
+                      aria-label={blank ? `${item.name}, 빈 그림` : undefined} title={blank ? '빈 그림' : undefined} onClick={() => editor.setPose(item.key)}
+                    >
+                      {item.name}{blank && <i className="office-px-empty" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+              {emptyNames && <p className="office-px-blank" role="status">빈 방향({emptyNames})은 사무실에서 기본 캐릭터로 보입니다.</p>}
+            </>
           )}
         />
       </section>
