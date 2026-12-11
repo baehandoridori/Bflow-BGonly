@@ -9,7 +9,7 @@ import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, off
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelLevels, officeSeatLabels } from '../src/features/office/domain/officeNames.ts';
+import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
@@ -237,6 +237,22 @@ test('the room named under the title, and the tags that are shown', () => {
   // a tag on something that is not a seat (written by hand into the file) is not shown
   const desk = DEFAULT_OFFICE_LAYOUT.props.map((prop) => (prop.kind === 'desk' ? { ...prop, seat: { name: '책상' } } : prop));
   assert.deepEqual(officeSeatLabels(desk, null, ''), []);
+});
+
+test('while a seat is dragged its tag goes with it: the layout itself changes only on the drop', () => {
+  const labels = officeSeatLabels(officeDecoSeatName(officeDefaultDeco(), 'p-16', '민지').layout.props, 'p-17', '배한솔');
+  assert.equal(officeSeatLabelsMoved(labels, new Map()), labels, 'nothing is dragged: the very same list, nothing to draw again');
+  assert.equal(officeSeatLabelsMoved(labels, new Map([['p-1', { dx: 2, dz: 0 }]])), labels, 'a dragged piece that has no tag');
+  assert.equal(officeSeatLabelsMoved(labels, new Map([['p-16', { dx: 0, dz: 0 }]])), labels, 'picked up but not moved yet');
+  // one seat, or several picked together (3-7): each tag moves as far as its seat is shown moved
+  const moved = officeSeatLabelsMoved(labels, new Map([['p-16', { dx: 1.5, dz: -0.5 }], ['p-3', { dx: 1.5, dz: -0.5 }]]));
+  assert.deepEqual(moved.map((label) => [label.id, label.x, label.z, label.text, label.mine]), [['p-16', 10.5, 3, '민지', false], ['p-17', 9, 6.5, '배한솔', true]]);
+  assert.equal(moved[1], labels[1], 'the others are left as they are');
+  assert.deepEqual(labels[0], { id: 'p-16', x: 9, z: 3.5, text: '민지', mine: false }, 'the list that was given is not changed');
+  // the stage hands over what it shows moved (the same values it gives movePropTo)
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /this\.syncSeatLabels\(hauled\)/);
+  assert.match(stage, /const hauled = group\?\.dragging \? group\.items/);
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {

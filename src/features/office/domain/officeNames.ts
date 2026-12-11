@@ -38,6 +38,18 @@ export interface OfficeSeatLabel {
   mine: boolean;
 }
 
+/**
+ * 끄는 동안의 이름표: 옮겨 보이는 가구의 이름표를 그만큼(dx, dz 칸) 옮긴다 — 배치는 놓을 때에야 바뀌므로, 그동안 이름표가 옛 자리에
+ * 남지 않게. 옮길 것이 없으면 받은 목록을 그대로 돌려준다(같은 것 — 다시 그릴 일이 없다).
+ */
+export function officeSeatLabelsMoved(labels: readonly OfficeSeatLabel[], moved: ReadonlyMap<string, { dx: number; dz: number }>): readonly OfficeSeatLabel[] {
+  if (!labels.some((label) => { const by = moved.get(label.id); return !!by && (by.dx !== 0 || by.dz !== 0); })) return labels;
+  return labels.map((label) => {
+    const by = moved.get(label.id);
+    return by && (by.dx !== 0 || by.dz !== 0) ? { ...label, x: label.x + by.dx, z: label.z + by.dz } : label;
+  });
+}
+
 /** 이름표 하나가 화면에서 차지하는 자리. 카메라의 오른쪽 · 위쪽으로 잰 칸이다: 가운데 u, 딱지의 아랫변 v, 폭 w, 높이 h. */
 export interface OfficeSeatLabelBox { u: number; v: number; w: number; h: number }
 
