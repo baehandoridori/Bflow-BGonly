@@ -171,9 +171,12 @@ test('a placed piece is picked by pressing it, dragged by half cells, and put ba
   store.pointerUp();
   assert.equal(store.getState().edit.selectedId, 'b');
   assert.equal(saved.length, 1);
-  // pressing bare floor lets go of the pick
-  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), false);
+  // pressing bare floor lets go of the pick at once (and begins a band to pick several with — tests/officeMultiSelect.test.ts)
+  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), true);
   assert.equal(store.getState().edit.selectedId, null);
+  store.pointerUp();
+  assert.equal(store.isDragging(), false);
+  assert.equal(saved.length, 1);
 });
 
 test('the picked piece: turn, recolour, one more, remove — each one step that undo takes back', () => {
@@ -778,7 +781,7 @@ test('the colour window left by pressing the floor or another piece: what was dr
   // (1) the empty floor is pressed: the piece is let go and its box — the colour field with it — leaves the panel. No "closed" ever comes.
   for (const hex of ['#200000', '#400000', '#a00000']) store.pickTint(hex, { live: true });
   assert.equal(saved.length, 0);
-  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), false); store.pointerUp();
+  assert.equal(store.pointerDown({ x: 1.5, z: 9.5 }), true); store.pointerUp();
   assert.equal(store.getState().edit.selectedId, null);
   assert.equal(props(store)[0].tint, '#a00000');
   assert.equal(saved.length, 1, 'saved the moment the piece is let go — not left for whatever is edited next');

@@ -116,22 +116,24 @@ export function DecoSteps<T extends string | number>({ label, labelledBy, option
  * 색 고르기 하나 — 가구 색 · 벽 색 · 바닥 색 · 무늬의 둘째 색이 모두 이것이다.
  * 첫 줄: 견본(있으면) + 아무 색이나 고르는 칸 + 덧붙일 단추(extra). 둘째 줄: 최근에 쓴 색(직접 고른 적이 있을 때만).
  * onPick 은 견본 · 최근 색을 누른 것(바로 한 번), onLive 는 창에서 끄는 동안, onDone 은 창이 닫혔을 때다.
+ * mark 는 견본에 '눌린 것'으로 보일 색이다. 주지 않으면 value 다. 여럿을 고른 가구의 색이 서로 다르면 null 을 준다 — 눌린 견본이
+ * 없고, 색 칸만 value(견본의 첫 색)를 보여 준다.
  */
-export function DecoColor({ label, swatches, value, recent, onPick, onLive, onDone, extra }: {
-  label: string; swatches: readonly string[]; value: string; recent: readonly string[];
+export function DecoColor({ label, swatches, value, mark = value, recent, onPick, onLive, onDone, extra }: {
+  label: string; swatches: readonly string[]; value: string; mark?: string | null; recent: readonly string[];
   onPick: (hex: string) => void; onLive: (hex: string) => void; onDone: (hex: string) => void; extra?: ReactNode;
 }) {
   return (
     <div className="office-deco-color">
       <div className="office-deco-color-main">
-        {swatches.length > 0 && <Swatches label={label} colors={swatches} value={value} onPick={onPick} wrap />}
+        {swatches.length > 0 && <Swatches label={label} colors={swatches} value={mark} onPick={onPick} wrap />}
         <ColorPick label={`${label} 직접 고르기`} value={value} onLive={onLive} onDone={onDone} />
         {extra}
       </div>
       {recent.length > 0 && (
         <div className="office-deco-color-recent">
           <span className="office-deco-dim">최근</span>
-          <Swatches label={`${label} · 최근에 쓴 색`} colors={recent} value={value} onPick={onPick} />
+          <Swatches label={`${label} · 최근에 쓴 색`} colors={recent} value={mark} onPick={onPick} />
         </div>
       )}
     </div>

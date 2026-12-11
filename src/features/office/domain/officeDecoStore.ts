@@ -3,7 +3,10 @@
  * 한곳에서 쥐고, 무대(render/OfficeStage.ts)와 패널(ui/OfficeDecoPanel.tsx)이 같이 본다. three 도 DOM 도 React 도 없다.
  *
  * 도구가 넷이다(edit.tool).
- *  - prop: 가구 놓기·고르기·끌기(기본).
+ *  - prop: 가구 놓기·고르기·끌기(기본). 놓을 것을 고르지 않았을 때는 빈 바닥을 끌어 네모 안의 가구를 여러 개 고른다
+ *    (Shift+누르기로 더하고 빼기, pickAll 로 방의 가구 전부). 여럿을 고르면 끌기 · nudge · 돌리기 · 지우기 · 복제 · 색이 덩어리째 된다.
+ *    고른 것의 목록은 getState().picked 다. edit.selectedId 는 '꼭 하나를 골랐을 때만' 그 id 다(여럿이면 null) — 가구 하나에만
+ *    해당하는 일(내 자리로, 한 개 돌리기)은 예전처럼 selectedId 만 보면 된다.
  *  - floor: 네모를 끌어 바닥 깔기. 기본은 '이어 붙이기'(edit.floorMode 'join') — 깔린 바닥에 닿으면 그 방이 넓어지고 벽이 생기지
  *    않는다. '새 방으로'('new')를 고르면 닿아 있어도 벽으로 나뉜 새 방이 된다. 방을 한 번 누르면 그 방을 고르고, 깔린 바닥 옆의
  *    빈칸 하나를 누르면 그 칸만 이어 붙는다. 이미 나뉜 방은 mergeRoom 으로 합친다(되돌리기 한 단계).
@@ -21,11 +24,12 @@
 import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, isOfficeHexColor } from '../../../shared/officeLayout.ts';
 import type { OfficeProp, OfficeWallItemKind } from '../../../shared/officeLayout.ts';
 import {
-  OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRemoveKind, officeDecoRoomColor,
-  officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin,
-  officePlaceParts, officePlaceShape, officePropFits, officeRotatedProp, officeDecoPropOption,
+  OFFICE_SEAT_SET, emptyOfficeHistory, officeGroupApart, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoPatchProps, officeDecoRemove, officeDecoRemoveKind,
+  officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
+  officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropsInBox, officePropsInRoom,
+  officeRotatedProp, officeDecoPropOption,
 } from './officeDeco.ts';
-import type { OfficeDeco, OfficeDraftProp, OfficeFloorPatternPatch, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
+import type { OfficeDeco, OfficeDraftProp, OfficeFitField, OfficeFloorPatternPatch, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
 import { OFFICE_FLOOR_PATTERNS, officeFloorPatternOf, officeFloorSecondOf } from './officeFloorArt.ts';
 import { OFFICE_FURNITURE_GROUPS, officeFurniture, officeFurnitureOption, officeFurnitureSolids, officeLookWith, officePropOption, officePropRect } from './officeFurniture.ts';
 import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/officeBoards.ts';
@@ -79,6 +83,8 @@ export interface OfficeDecoState {
    * 다시 쓰기 쉽게 패널이 견본으로 보여 준다.
    */
   recentTints: readonly string[];
+  /** 고른 가구들의 id(고른 순서). 하나만 골랐으면 [edit.selectedId], 없으면 빈 목록. 내용이 같으면 같은 배열이다. */
+  picked: readonly string[];
   /** 가구 고르기에서 펼쳐 둔 묶음(OFFICE_FURNITURE_GROUPS 의 key, 직접 그린 그림은 'art'). 모두 접었으면 ''. 이 화면에 있는 동안만 기억한다. */
   group: string;
 }
@@ -132,6 +138,20 @@ export interface OfficeSelection {
   dragging: boolean;
 }
 
+/**
+ * 여럿을 고른 덩어리(둘 이상), 또는 네모로 고르는 중에 그 안에 걸린 가구들(하나여도). 끄는 중이면 끌려간 자리의 모습이다.
+ * 하나만 고른 것은 getSelection 이 예전처럼 준다.
+ */
+export interface OfficeGroup {
+  /** 가구마다: 차지하는 네모와 그 가운데(무대가 movePropTo 로 옮길 자리). */
+  items: ReadonlyArray<{ id: string; box: OfficeSolid; cx: number; cz: number }>;
+  /** 옮긴 자리에 덩어리가 통째로 놓이는지. 하나라도 못 놓으면 false(전체가 못 놓는 표시). */
+  ok: boolean;
+  dragging: boolean;
+  /** 아직 고른 것이 아니다: 네모로 고르는 중에 미리 보여 주는 것. */
+  preview: boolean;
+}
+
 /** 바닥 도구가 지금 잡고 있는 네모(끌지 않을 때는 마우스 아래의 한 칸). */
 export interface OfficeFloorArea { box: OfficeSolid; ok: boolean; erase: boolean; dragging: boolean }
 
@@ -139,6 +159,32 @@ export interface OfficeFloorArea { box: OfficeSolid; ok: boolean; erase: boolean
 export interface OfficeWallTarget extends OfficeWallSpot { y0: number; y1: number; ok: boolean }
 
 interface Drag { id: string; offsetX: number; offsetZ: number; fromX: number; fromZ: number; x: number; z: number; ok: boolean }
+/** 여럿을 함께 끄는 중: 잡은 가구가 제 규칙대로 반 칸에 맞춰 간 만큼(dx, dz) 모두가 같이 간다. */
+interface GroupDrag {
+  /** 잡은 가구(끌기 전의 모습)와, 잡은 곳이 그 모서리에서 떨어진 만큼. */
+  grabbed: OfficeProp; offsetX: number; offsetZ: number;
+  /** 덩어리의 가구들(끌기 전의 모습)과, 덩어리 밖의 가구가 막는 자리. */
+  members: OfficeProp[]; field: OfficeFitField;
+  dx: number; dz: number; ok: boolean;
+  /** 한 번이라도 다른 자리로 갔는지. 끌지 않고 눌렀다 뗀 것은 '그 하나만 고르기'다. */
+  moved: boolean;
+}
+/** 빈 바닥에서 끌어 잡는 고르기 네모(바닥의 자리). add 면(Shift) 고른 것에 더한다. */
+interface Band { ax: number; az: number; bx: number; bz: number; add: boolean; base: readonly string[] }
+
+/** 고른 것이 없을 때 돌려 쓰는 빈 목록. */
+const NO_PICKS: readonly string[] = Object.freeze([]) as readonly string[];
+/** 고르기 네모는 누른 자리에서 이만큼(칸) 벗어나야 끌기로 친다. 그 안에서 뗀 것은 그냥 누른 것이다. */
+const BAND_SLOP = 0.2;
+
+/** 고르기 네모를 반 칸 눈금에 맞춘 것(바깥쪽으로). 아직 끌지 않았으면 null. */
+function bandBox(band: Band): OfficeSolid | null {
+  if (Math.abs(band.bx - band.ax) < BAND_SLOP && Math.abs(band.bz - band.az) < BAND_SLOP) return null;
+  return {
+    x0: Math.floor(Math.min(band.ax, band.bx) * 2) / 2 + 0, z0: Math.floor(Math.min(band.az, band.bz) * 2) / 2 + 0,
+    x1: Math.ceil(Math.max(band.ax, band.bx) * 2) / 2 + 0, z1: Math.ceil(Math.max(band.az, band.bz) * 2) / 2 + 0,
+  };
+}
 interface Area { ax: number; az: number; bx: number; bz: number; fromRoom: number; erase: boolean; ok: boolean }
 interface WallDrag { id: string; spot: OfficeWallSpot; ok: boolean }
 
@@ -153,7 +199,7 @@ export const OFFICE_FLOOR_MODE_HINTS: Readonly<Record<OfficeFloorMode, string>> 
 };
 
 export const OFFICE_TOOL_HINTS: Readonly<Record<OfficeEditTool, string>> = {
-  prop: '가구를 고르고 바닥을 누르면 놓입니다.',
+  prop: '가구를 고르고 바닥을 누르면 놓입니다. 고르지 않았을 때 빈 바닥을 끌면 놓인 가구를 여러 개 고릅니다.',
   floor: OFFICE_FLOOR_MODE_HINTS.join,
   erase: '끌어서 잡은 네모 안의 바닥을 걷어 냅니다. 그 위의 가구도 함께 지워집니다.',
   wall: '붙일 것을 고르고 벽을 누르세요. 붙인 것은 끌어서 옮깁니다.',
@@ -179,6 +225,8 @@ function placeName(place: string): string {
   return place === OFFICE_SEAT_SET ? '자리 세트' : officeFurniture(place)?.name ?? '';
 }
 
+const GROUP_HINT = '끌거나 방향키로 함께 옮깁니다.';
+
 /**
  * 색 고르기 창에서 끄는 것 하나 — 고른 가구의 색, 방의 바닥색 · 벽색, 방 무늬의 둘째 색.
  * 앱의 엔진(Electron 33)에서 창이 보내는 소식은 이렇다(진짜 창으로 쟀다): 끄는 동안 값마다 한 번씩(live), 새 색으로 닫히면
@@ -193,6 +241,11 @@ interface LiveTarget {
   shown: (edit: OfficeEditState) => boolean;
   /** 직접 고르는 색이면 그 색(가구 · 벽 · 바닥 · 무늬의 둘째 색). 끝날 때 '최근에 쓴 색'에 남긴다. */
   tint?: string;
+  /**
+   * 끌기 시작할 때 색 칸이 보여 주던 색(창이 Esc 로 다시 보내는 색). 여럿을 고른 덩어리의 색이 섞여 있으면 칸은 견본의 첫 색을
+   * 보여 주는데, 그 색 하나를 모두에게 칠해서는 처음 모습이 되지 않는다 — 이 색이 다시 오면 끌기 전의 배치를 그대로 돌려준다.
+   */
+  from?: string;
 }
 
 interface LiveColor extends LiveTarget {
@@ -208,6 +261,11 @@ export class OfficeDecoStore {
   /** 마우스가 가리키는 곳. 바닥 밖이면 null. */
   private aim: OfficeAim | null = null;
   private drag: Drag | null = null;
+  /** 여럿을 함께 끄는 중이면 그것(가구 고르기의 펼친 묶음 group 과는 다른 것이다). */
+  private haul: GroupDrag | null = null;
+  private band: Band | null = null;
+  /** 고른 가구들의 id(고른 순서). 하나면 edit.selectedId 와 같고, 여럿이면 edit.selectedId 는 null 이다 — put 이 맞춘다. */
+  private picks: readonly string[] = NO_PICKS;
   private area: Area | null = null;
   private wallDrag: WallDrag | null = null;
   private shape: OfficePlaceShape | null = null;
@@ -230,7 +288,7 @@ export class OfficeDecoStore {
     this.onCommit = options.onCommit;
     this.recent = options.recent ?? memoryRecentColors();
     this.recentTints = this.recent.list().slice(0, OFFICE_RECENT_TINTS);
-    this.state = { deco: options.initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints, group: this.group };
+    this.state = { deco: options.initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints, picked: this.picks, group: this.group };
     this.grid = OfficeDecoStore.gridOf(options.initial);
   }
 
@@ -289,6 +347,58 @@ export class OfficeDecoStore {
     return box ? { prop, box, ok: drag ? drag.ok : true, dragging: !!drag } : null;
   }
 
+  /** 여럿을 고른 것의 가구들(끌기 전의 모습). 가구 도구에서 둘 이상을 골랐을 때만. */
+  private pickedProps(): OfficeProp[] | null {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'prop' || edit.place || this.picks.length < 2) return null;
+    const ids = new Set(this.picks), members = deco.layout.props.filter((prop) => ids.has(prop.id) && officePropRect(prop));
+    return members.length > 1 ? members : null;
+  }
+
+  /**
+   * 여럿을 고른 덩어리. 끄는 중이면 끌려간 자리와 거기 통째로 놓을 수 있는지를 담는다. 네모로 고르는 중에는 그 안에 걸린 가구들을
+   * 미리 보여 준다(preview). 고른 것이 하나 이하이고 네모도 없으면 null — 하나는 getSelection 이 준다.
+   */
+  getGroup(): OfficeGroup | null {
+    const band = this.band ? bandBox(this.band) : null;
+    let members: readonly OfficeProp[] | null, dx = 0, dz = 0;
+    if (this.band && band) {
+      // 고르는 중: 네모에 걸린 것과(Shift 면 이미 고른 것까지) — 뗐을 때 골라질 것들.
+      const props = this.state.deco.layout.props, base = new Set(this.band.base), inside = new Set(officePropsInBox(props, band).map((prop) => prop.id));
+      members = props.filter((prop) => (base.has(prop.id) || inside.has(prop.id)) && officePropRect(prop));
+      if (!members.length) return null;
+    } else if (this.haul) {
+      members = this.haul.members; dx = this.haul.dx; dz = this.haul.dz;
+    } else members = this.pickedProps();
+    if (!members) return null;
+    const items: Array<{ id: string; box: OfficeSolid; cx: number; cz: number }> = [];
+    for (const member of members) {
+      const rect = officePropRect(member);
+      if (!rect) continue;
+      const box = { x0: rect.x0 + dx, z0: rect.z0 + dz, x1: rect.x1 + dx, z1: rect.z1 + dz };
+      items.push({ id: member.id, box, cx: (box.x0 + box.x1) / 2, cz: (box.z0 + box.z1) / 2 });
+    }
+    return { items, ok: this.haul ? this.haul.ok : true, dragging: !!this.haul, preview: !!band };
+  }
+
+  /** 끌어 잡고 있는 고르기 네모(반 칸 눈금에 맞춘 바닥의 자리). 끌지 않았으면 null. */
+  getBand(): OfficeSolid | null {
+    return this.band ? bandBox(this.band) : null;
+  }
+
+  /**
+   * 가구 도구에서 마우스가 할 일을 알리는 커서: 놓인 가구 위는 'move'(끌어 옮기기), 빈 바닥은 'crosshair'(끌어 여러 개 고르기).
+   * 놓을 것을 고른 동안에는 ''(미리 보기가 따라다닌다 — 누르면 놓인다). 다른 도구도 ''.
+   */
+  getCursor(): '' | 'move' | 'crosshair' {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'prop' || edit.place) return '';
+    if (this.drag || this.haul) return 'move';
+    if (this.band) return 'crosshair';
+    if (!this.aim) return '';
+    return officePickProp(deco.layout.props, this.aim.x, this.aim.z) ? 'move' : 'crosshair';
+  }
+
   /** 바닥 도구가 잡고 있는 네모. 끌지 않을 때는 마우스 아래의 한 칸. 바닥 도구가 아니면 null. */
   getFloorArea(): OfficeFloorArea | null {
     const { edit } = this.state;
@@ -320,9 +430,9 @@ export class OfficeDecoStore {
     return { ...spot, y0: item.y0, y1: item.y1, ok: drag ? drag.ok : true };
   }
 
-  /** 무엇이든 끄는 중인지(가구, 바닥 네모, 벽붙이). */
+  /** 무엇이든 끄는 중인지(가구, 가구 덩어리, 고르기 네모, 바닥 네모, 벽붙이). */
   isDragging(): boolean {
-    return !!(this.drag || this.area || this.wallDrag);
+    return !!(this.drag || this.haul || this.band || this.area || this.wallDrag);
   }
 
   // ─── 꾸미기 모드 ───
@@ -456,6 +566,8 @@ export class OfficeDecoStore {
       this.setPlace(edit.place, ((edit.rot + 1) % 4) as OfficeProp['rot'], edit.tint, edit.message, edit.look);
       return;
     }
+    const members = this.pickedProps();
+    if (members) { this.rotateGroup(members); return; }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
     const turned = officeRotatedProp(this.grid, prop);
@@ -465,6 +577,63 @@ export class OfficeDecoStore {
       return;
     }
     this.commit(officeDecoPatchProp(deco, prop.id, { rot: turned.rot, x: turned.x, z: turned.z }), { message: `돌렸어요: ${placeName(prop.kind)}` });
+  }
+
+  /** 여럿을 고른 채 R: 덩어리를 그 가운데를 축으로 90도 돌린다. 돌린 자리에 하나라도 못 놓으면 돌리지 않는다. */
+  private rotateGroup(members: OfficeProp[]): void {
+    const deco = this.state.deco;
+    if (this.isDragging()) return;
+    const turned = officeGroupTurn(members);
+    if (!turned) return;
+    const field = officeFitField(this.grid, deco.layout.props, new Set(members.map((member) => member.id)));
+    if (!officeGroupFits(field, turned, 0, 0, this.standers())) {
+      this.say('돌리면 벽이나 다른 가구에 걸려요. 자리를 옮긴 뒤 돌려 주세요.');
+      return;
+    }
+    // 돌지 않는 넓은 가구가 섞이면 돌린 모양이 틀어져 고른 것끼리 겹칠 수 있다(이미 겹쳐 있던 덩어리는 막지 않는다).
+    if (!officeGroupApart(turned) && officeGroupApart(members)) {
+      this.say('돌리면 고른 가구끼리 겹쳐요. 돌지 않는 것을 빼고 돌려 주세요.');
+      return;
+    }
+    const patches = new Map(turned.map((member) => [member.id, { x: member.x, z: member.z, rot: member.rot }]));
+    this.commit(officeDecoPatchProps(deco, patches), { message: `돌렸어요: 가구 ${members.length}개` });
+  }
+
+  /**
+   * 방향키: 여럿을 고른 덩어리를 (dx, dz) 칸만큼 옮긴다. 옮긴 자리에 하나라도 못 놓으면 옮기지 않고 까닭을 알린다.
+   * 받은 키면 true(여럿을 고르지 않았으면 false — 그때 방향키는 예전처럼 걷기다).
+   */
+  nudge(dx: number, dz: number): boolean {
+    const members = this.pickedProps();
+    if (!members) return false;
+    if (this.isDragging() || (!dx && !dz)) return true;
+    const deco = this.state.deco, field = officeFitField(this.grid, deco.layout.props, new Set(members.map((member) => member.id)));
+    if (!officeGroupFits(field, members, dx, dz, this.standers())) {
+      this.say('그쪽으로는 옮길 수 없어요. 벽이나 다른 가구, 서 있는 사람에 걸려요.');
+      return true;
+    }
+    const patches = new Map(members.map((member) => [member.id, { x: member.x + dx + 0, z: member.z + dz + 0 }]));
+    this.commit(officeDecoPatchProps(deco, patches), { message: `옮겼어요: 가구 ${members.length}개` });
+    return true;
+  }
+
+  /** Ctrl+A: 그 자리(내 캐릭터가 선 곳)가 든 방의 가구를 모두 고른다. 방 밖이면 놓인 가구 전부. 놓던 것은 내려놓는다. */
+  pickAll(at: OfficeFloorPoint | null): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'prop') return;
+    this.dropGestures();
+    const room = at ? officeRoomAt(this.grid, Math.floor(at.x), Math.floor(at.z)) : -1;
+    const ids = officePropsInRoom(this.grid, deco.layout.props, room).map((prop) => prop.id);
+    const where = room >= 0 ? roomName(deco, room) : '사무실';
+    this.shape = null;
+    this.pick(ids, ids.length ? `골랐어요: ${where}의 가구 ${ids.length}개.${ids.length > 1 ? ` ${GROUP_HINT}` : ''}` : `${where}에는 고를 가구가 없어요.`, { place: '', rot: 0, tint: undefined });
+  }
+
+  /** 고른 것을 이 목록으로 바꾼다. 하나면 예전의 '한 개 고르기'와 같다. */
+  private pick(ids: readonly string[], message?: string, also: Partial<OfficeEditState> = {}): void {
+    this.picks = ids.length ? ids : NO_PICKS;
+    const edit: OfficeEditState = { ...this.state.edit, ...also, selectedId: ids.length === 1 ? ids[0] : null };
+    this.put(this.state.deco, message === undefined ? edit : { ...edit, message });
   }
 
   /** Delete: 고른 가구를 지우거나, 고른 벽붙이를 뗀다. */
@@ -478,16 +647,41 @@ export class OfficeDecoStore {
       this.commit(officeWallItemRemove(deco, item.id), { wallId: null, message: `뗐어요: ${OFFICE_WALL_ITEM_SHAPES[item.kind].name}. 되돌리기로 취소할 수 있어요.` });
       return;
     }
+    const members = this.pickedProps();
+    if (members) {
+      // 여럿: 한 번에 지운다(되돌리기 한 단계). 내 자리 의자가 그 안에 있으면 내 자리도 없어진다.
+      this.dropGestures(); this.picks = NO_PICKS;
+      this.commit(officeDecoRemoveMany(deco, new Set(members.map((member) => member.id))), { selectedId: null, message: `지웠어요: 가구 ${members.length}개. 되돌리기로 취소할 수 있어요.` });
+      return;
+    }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
     this.drag = null;
     this.commit(officeDecoRemove(deco, prop.id), { selectedId: null, message: `지웠어요: ${placeName(prop.kind)}. 되돌리기로 취소할 수 있어요.` });
   }
 
-  /** 하나 더: 고른 가구와 같은 것을 놓을 준비를 한다. */
+  /**
+   * 하나 더: 고른 가구와 같은 것을 놓을 준비를 한다.
+   * 여럿을 골랐으면 복제: 같은 모양의 덩어리를 옆 빈자리에 바로 놓고(되돌리기 한 단계) 새로 놓인 것을 고른다. 자리가 없으면 놓지 않는다.
+   * 새 가구는 새 id 를 받는다 — 내 자리는 원래 의자 그대로다.
+   */
   duplicateSelected(): void {
-    const { edit, deco } = this.state, prop = deco.layout.props.find((item) => item.id === edit.selectedId);
-    if (!edit.on || !prop) return;
+    const { edit, deco } = this.state;
+    if (!edit.on) return;
+    const members = this.pickedProps();
+    if (members) {
+      this.dropGestures();
+      if (deco.layout.props.length + members.length > OFFICE_MAX_PROPS) { this.say(`가구는 ${OFFICE_MAX_PROPS}개까지 놓을 수 있어요.`); return; }
+      const spot = officeGroupCopySpot(officeFitField(this.grid, deco.layout.props), members, this.standers());
+      if (!spot) { this.say('옆에 같은 모양으로 놓을 빈자리가 없어요. 자리를 비우거나 덜 골라 주세요.'); return; }
+      // 자리에 적어 둔 것(이름표 · 주인)은 그 자리의 것이라 복제한 의자에 옮기지 않는다 — '하나 더'도 종류 · 방향 · 색 · 모양만 옮긴다.
+      const added = officeDecoAdd(deco, members.map(({ id: _id, seat: _seat, ...part }): OfficeDraftProp => ({ ...part, x: part.x + spot.x + 0, z: part.z + spot.z + 0 })));
+      this.picks = added.ids;
+      this.commit(added.deco, { selectedId: null, message: `복제했어요: 가구 ${members.length}개. ${GROUP_HINT}` });
+      return;
+    }
+    const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
+    if (!prop) return;
     this.drag = null;
     const rot: OfficeProp['rot'] = officeFurniture(prop.kind)?.upright ? 0 : prop.rot;
     this.setPlace(prop.kind, rot, prop.tint, `같은 것을 놓을 자리를 누르세요: ${placeName(prop.kind)}`, prop.look);
@@ -497,8 +691,10 @@ export class OfficeDecoStore {
    * 색 바꾸기: 놓으려는 것의 색, 또는 고른 가구의 색. 아무 #rrggbb 나 받는다(견본에 없는 색도).
    * live 는 색 고르기 창에서 끄는 동안: 바로 보여 주되 되돌리기에는 처음 한 번만 남기고, 저장은 창이 닫혔을 때(live 가 아닌 호출) 한 번 한다.
    * custom 은 '직접 고르기'로 고른 색: 창이 닫히면 최근에 쓴 색에 남긴다.
+   * from 은 그 소식이 올 때 색 칸이 보여 주던 색(여럿을 골랐을 때 패널이 넘긴다): 끌기를 시작할 때의 것만 기억해 두었다가,
+   * 그 색이 다시 오면(창에서 Esc) 색이 섞여 있던 덩어리도 끌기 전 그대로 돌려준다.
    */
-  pickTint(hex: string, options: { live?: boolean; custom?: boolean } = {}): void {
+  pickTint(hex: string, options: { live?: boolean; custom?: boolean; from?: string } = {}): void {
     const { edit, deco } = this.state;
     if (!edit.on || !isOfficeHexColor(hex)) return;
     const live = !!options.live, closed = !!options.custom && !live;
@@ -508,10 +704,29 @@ export class OfficeDecoStore {
       else if (closed) this.put(deco, edit);
       return;
     }
+    const shownTint = (item: OfficeProp | undefined) => (item ? item.tint ?? officeFurniture(item.kind)?.colors[0] : undefined);
+    const members = this.pickedProps();
+    if (members) {
+      // 여럿: 색을 받는 가구만 같은 색으로(직접 그린 그림은 색이 없다). 끄는 동안의 규칙은 가구 하나일 때와 같다.
+      const paintable = members.filter((member) => (officeFurniture(member.kind)?.colors.length ?? 0) > 0);
+      if (!paintable.length) return;
+      const ids = new Set(paintable.map((member) => member.id)), picks = this.picks, key = `tints:${paintable.map((member) => member.id).join(',')}`;
+      const same = paintable.every((member) => shownTint(member) === hex);
+      if (closed && (this.live?.key === key || !same)) this.rememberTint(hex);
+      const patches = new Map(paintable.filter((member) => member.tint !== hex).map((member) => [member.id, { tint: hex }]));
+      // 색 창에서 Esc: 창을 열 때 칸이 보여 주던 색이 한 번 더 온다. 섞여 있던 색은 그 색 하나로 돌아오지 않으니 끌기 전의 배치를 넘긴다
+      // (paint 가 '처음 색이 다시 왔다'로 알아보고 되돌리기 칸까지 고스란히 돌린다).
+      const session = live && this.live?.key === key ? this.live : null;
+      const undone = session && session.from !== undefined && hex === session.from ? session.base : null;
+      this.paint(undone ?? (same ? deco : officeDecoPatchProps(deco, patches)), live, { message: `색을 바꿨어요: 가구 ${paintable.length}개` }, {
+        key, value: (at) => at.layout.props.filter((item) => ids.has(item.id)).map(shownTint).join('|'), shown: () => this.picks === picks, tint: live ? hex : undefined,
+        from: live && isOfficeHexColor(options.from) ? options.from : undefined,
+      });
+      return;
+    }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
     const id = prop.id, key = `tint:${id}`;
-    const shownTint = (item: OfficeProp | undefined) => (item ? item.tint ?? officeFurniture(item.kind)?.colors[0] : undefined);
     const same = shownTint(prop) === hex;
     // '닫혔다'가 들고 온 색은 이 창에서 고른 것일 때만 최근에 쓴 색에 남긴다: 끌던 것이 이 가구이거나, 이 색으로 실제로 바뀐다.
     // (창을 연 채 다른 가구를 누르면 뒤늦은 '닫혔다'가 그 가구의 제 색을 들고 온다 — 아무도 고르지 않은 색이다.)
@@ -679,7 +894,7 @@ export class OfficeDecoStore {
     this.endLiveColor();
     const back = officeHistoryUndo(this.history, this.state.deco);
     if (!back) return;
-    this.history = back.history; this.dropGestures();
+    this.history = back.history; this.dropGestures(); this.picks = NO_PICKS;
     this.put(back.state, { ...this.state.edit, selectedId: null, wallId: null, message: '한 단계 되돌렸어요.' });
     this.onCommit?.(back.state);
   }
@@ -689,7 +904,7 @@ export class OfficeDecoStore {
     this.endLiveColor();
     const again = officeHistoryRedo(this.history, this.state.deco);
     if (!again) return;
-    this.history = again.history; this.dropGestures();
+    this.history = again.history; this.dropGestures(); this.picks = NO_PICKS;
     this.put(again.state, { ...this.state.edit, selectedId: null, wallId: null, message: '다시 적용했어요.' });
     this.onCommit?.(again.state);
   }
@@ -697,7 +912,7 @@ export class OfficeDecoStore {
   /** 처음 배치로: 코드에 든 처음 배치와 처음 색으로 돌린다(되돌릴 수 있다). */
   reset(): void {
     if (!this.state.edit.on) return;
-    this.dropGestures();
+    this.dropGestures(); this.picks = NO_PICKS;
     this.commit(officeDefaultDeco(), { selectedId: null, wallId: null, roomIndex: 0, message: '처음 배치와 처음 색으로 돌렸어요. 되돌리기로 취소할 수 있어요.' });
   }
 
@@ -730,22 +945,28 @@ export class OfficeDecoStore {
     const { edit } = this.state;
     if (!edit.on) return false;
     if (this.area || this.wallDrag) { this.area = null; this.wallDrag = null; this.emitWatch(); return true; }
+    // 고르기 네모 · 덩어리 끌기: 끌던 것만 그만둔다(고른 것은 그대로).
+    if (this.band || this.haul) { this.band = null; this.haul = null; this.emitWatch(); return true; }
     if (edit.wallKind || edit.wallId) { this.put(this.state.deco, { ...edit, wallKind: '', wallId: null, message: OFFICE_TOOL_HINTS.wall }); return true; }
     if (edit.place) { this.drag = null; this.setPlace('', 0, undefined, ''); return true; }
+    if (this.picks.length > 1) { this.pick(NO_PICKS, ''); return true; }
     if (edit.selectedId || this.drag) { this.drag = null; this.put(this.state.deco, { ...edit, selectedId: null }); return true; }
     return false;
   }
 
   /** 읽어 온 배치로 통째로 바꾼다. 되돌리기 기록은 비운다. 저장하지 않는다. */
   replace(deco: OfficeDeco): void {
-    this.history = emptyOfficeHistory(); this.dropGestures(); this.live = null;
+    this.history = emptyOfficeHistory(); this.dropGestures(); this.live = null; this.picks = NO_PICKS;
     this.put(deco, { ...this.state.edit, selectedId: null, wallId: null });
   }
 
   // ─── 마우스 (바닥의 자리로 받는다. 벽 도구는 벽면도 가리킬 수 있게 마우스에서 뻗은 선을 함께 받는다) ───
 
-  /** 눌렀다. 무언가를 끌기 시작했으면 true(무대가 포인터를 붙잡는다). */
-  pointerDown(point: OfficeAim): boolean {
+  /**
+   * 눌렀다. 무언가를 끌기 시작했으면 true(무대가 포인터를 붙잡는다).
+   * mods.add(Shift): 가구 도구에서 누른 가구를 고른 것에 더하거나 빼고, 빈 바닥에서 끄는 네모는 고른 것에 더한다.
+   */
+  pointerDown(point: OfficeAim, mods: { add?: boolean } = {}): boolean {
     const { edit, deco } = this.state;
     if (!edit.on) return false;
     this.aim = point;
@@ -766,10 +987,26 @@ export class OfficeDecoStore {
       this.commit(officeDecoAdd(deco, placement.parts).deco, { message: `놓았어요: ${placeName(edit.place)}. 계속 놓거나 Esc로 그만둡니다.` });
       return false;
     }
-    const hit = officePickProp(deco.layout.props, point.x, point.z);
+    const add = !!mods.add, hit = officePickProp(deco.layout.props, point.x, point.z);
     if (!hit) {
-      if (edit.selectedId) this.put(deco, { ...edit, selectedId: null }); else this.emitWatch();
+      // 빈 바닥: 고르기 네모를 시작한다. 고른 것은 예전처럼 누르는 순간 놓는다(Shift 면 그대로 두고 네모 안의 것을 더한다).
+      this.band = { ax: point.x, az: point.z, bx: point.x, bz: point.z, add, base: add ? this.picks : NO_PICKS };
+      if (!add && this.picks.length) this.pick(NO_PICKS); else this.emitWatch();
+      return true;
+    }
+    if (add) {
+      // Shift+누르기: 고른 것에 더하거나 뺀다. 끌기는 시작하지 않는다.
+      const next = this.picks.includes(hit.id) ? this.picks.filter((id) => id !== hit.id) : [...this.picks, hit.id];
+      this.pick(next, next.length > 1 ? `골랐어요: 가구 ${next.length}개. ${GROUP_HINT}` : '');
       return false;
+    }
+    const members = this.picks.includes(hit.id) ? this.pickedProps() : null;
+    if (members) {
+      // 여럿을 고른 것 가운데 하나를 잡았다: 덩어리째 끈다.
+      const field = officeFitField(this.grid, deco.layout.props, new Set(members.map((member) => member.id)));
+      this.haul = { grabbed: hit, offsetX: point.x - hit.x, offsetZ: point.z - hit.z, members, field, dx: 0, dz: 0, ok: true, moved: false };
+      this.emitWatch();
+      return true;
     }
     this.drag = { id: hit.id, offsetX: point.x - hit.x, offsetZ: point.z - hit.z, fromX: hit.x, fromZ: hit.z, x: hit.x, z: hit.z, ok: true };
     if (edit.selectedId !== hit.id) this.put(deco, { ...edit, selectedId: hit.id }); else this.emitWatch();
@@ -804,8 +1041,18 @@ export class OfficeDecoStore {
     if (!this.state.edit.on) return;
     const before = this.visualKey();
     this.aim = point;
-    const { deco } = this.state, drag = this.drag, area = this.area, wallDrag = this.wallDrag;
-    if (area && point) {
+    const { deco } = this.state, drag = this.drag, area = this.area, wallDrag = this.wallDrag, group = this.haul, band = this.band;
+    if (band && point) {
+      band.bx = point.x; band.bz = point.z;
+    } else if (group && point) {
+      // 잡은 가구가 제 규칙대로 맞춰 간 만큼 모두가 같이 간다. 반 칸마다 한 번만 다시 따진다.
+      const spot = officeDragSpot(this.grid, group.grabbed, point.x - group.offsetX, point.z - group.offsetZ);
+      const dx = spot ? spot.x - group.grabbed.x + 0 : group.dx, dz = spot ? spot.z - group.grabbed.z + 0 : group.dz;
+      if (dx !== group.dx || dz !== group.dz) {
+        group.dx = dx; group.dz = dz; group.moved = true;
+        group.ok = (!dx && !dz) || officeGroupFits(group.field, group.members, dx, dz, this.standers());
+      }
+    } else if (area && point) {
       const bx = Math.floor(point.x), bz = Math.floor(point.z);
       if (bx !== area.bx || bz !== area.bz) { area.bx = bx; area.bz = bz; this.judgeArea(); }
     } else if (wallDrag && point) {
@@ -828,6 +1075,8 @@ export class OfficeDecoStore {
   pointerUp(): void {
     if (this.area) { this.areaUp(this.area); return; }
     if (this.wallDrag) { this.wallUp(this.wallDrag); return; }
+    if (this.band) { this.bandUp(this.band); return; }
+    if (this.haul) { this.groupUp(this.haul); return; }
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
@@ -838,6 +1087,36 @@ export class OfficeDecoStore {
       return;
     }
     this.commit(officeDecoPatchProp(deco, prop.id, { x: drag.x, z: drag.z }), { message: `옮겼어요: ${placeName(prop.kind)}` });
+  }
+
+  /** 고르기 네모를 뗐다: 네모에 걸친 가구를 고른다(Shift 면 고른 것에 더한다). 끌지 않고 뗀 것은 누른 것일 뿐이다. */
+  private bandUp(band: Band): void {
+    this.band = null;
+    const box = bandBox(band);
+    if (!box) { this.emitWatch(); return; }
+    const inside = officePropsInBox(this.state.deco.layout.props, box).map((prop) => prop.id);
+    const next = band.add ? [...band.base, ...inside.filter((id) => !band.base.includes(id))] : inside;
+    if (!next.length) { this.pick(NO_PICKS, '네모 안에 가구가 없어요.'); return; }
+    // 더할 것이 없었으면(Shift) 고른 것을 그대로 둔다.
+    if (band.add && next.length === band.base.length) { this.emitWatch(); return; }
+    this.pick(next, next.length > 1 ? `골랐어요: 가구 ${next.length}개. ${GROUP_HINT}` : '');
+  }
+
+  /** 덩어리를 뗐다: 모두 놓을 수 있으면 한 번에 옮기고(되돌리기 한 단계), 하나라도 못 놓으면 모두 제자리다. */
+  private groupUp(group: GroupDrag): void {
+    this.haul = null;
+    const { deco, edit } = this.state;
+    // 끌지 않고 눌렀다 뗐다: 그 하나만 고른다.
+    if (!group.moved) { this.pick([group.grabbed.id]); return; }
+    if (!group.dx && !group.dz) { this.emitWatch(); return; }
+    // 끄는 사이에 가구가 사라졌으면(다른 편집) 옮기지 않는다.
+    const alive = new Set(deco.layout.props.map((prop) => prop.id));
+    if (!group.members.every((member) => alive.has(member.id)) || !officeGroupFits(group.field, group.members, group.dx, group.dz, this.standers())) {
+      this.put(deco, { ...edit, message: '놓을 수 없는 자리라 모두 원래 자리로 돌렸어요.' });
+      return;
+    }
+    const patches = new Map(group.members.map((member) => [member.id, { x: member.x + group.dx + 0, z: member.z + group.dz + 0 }]));
+    this.commit(officeDecoPatchProps(deco, patches), { message: `옮겼어요: 가구 ${group.members.length}개` });
   }
 
   private areaUp(area: Area): void {
@@ -903,7 +1182,7 @@ export class OfficeDecoStore {
   // ─── 안쪽 ───
 
   private dropGestures(): void {
-    this.drag = null; this.area = null; this.wallDrag = null;
+    this.drag = null; this.haul = null; this.band = null; this.area = null; this.wallDrag = null;
   }
 
   /** 끌어 잡은 네모로 깔거나 걷어 낼 수 있는지 미리 본다(표시 네모의 색). */
@@ -918,6 +1197,8 @@ export class OfficeDecoStore {
   /** 화면에 보이는 '놓일 자리'가 달라졌는지 가리는 이름표. */
   private visualKey(): string {
     const drag = this.drag, area = this.area, tool = this.state.edit.tool;
+    if (this.haul) return `g:${this.haul.dx}:${this.haul.dz}:${this.haul.ok}`;
+    if (this.band) { const box = bandBox(this.band); return box ? `b:${box.x0}:${box.z0}:${box.x1}:${box.z1}` : 'b'; }
     if (drag) return `d:${drag.x}:${drag.z}:${drag.ok}`;
     if (area) return `a:${area.ax}:${area.az}:${area.bx}:${area.bz}:${area.ok}`;
     if (tool === 'wall') {
@@ -945,6 +1226,7 @@ export class OfficeDecoStore {
   }
 
   private put(deco: OfficeDeco, edit: OfficeEditState): void {
+    edit = this.settlePicks(deco, edit);
     // 끄던 것이 패널에서 사라진다(색 창을 연 채 빈 바닥이나 다른 가구를 눌렀다, 다른 방을 골랐다): 그 창의 '닫혔다'는 오지 않거나
     // 다른 것의 색을 들고 온다. 끄던 색은 여기서 저장하고 끝낸다.
     if (this.live && !(edit.on && this.live.shown(edit))) this.closeLive();
@@ -955,10 +1237,34 @@ export class OfficeDecoStore {
     if (edit.look && !edit.place) { const { look: _dropped, ...rest } = edit; edit = rest; }
     this.state = {
       deco, edit: edit.roomIndex > lastRoom ? { ...edit, roomIndex: lastRoom } : edit,
-      canUndo: this.history.past.length > 0, canRedo: this.history.future.length > 0, recentTints: this.recentTints, group: this.group,
+      canUndo: this.history.past.length > 0, canRedo: this.history.future.length > 0, recentTints: this.recentTints, picked: this.picks, group: this.group,
     };
     for (const listener of [...this.listeners]) listener();
     this.emitWatch();
+  }
+
+  /**
+   * 고른 것의 목록(picks)과 edit.selectedId 를 맞춘다 — selectedId 는 꼭 하나를 골랐을 때만 그 id 다.
+   *  - selectedId 가 있다(가구 하나를 골랐다 — 예전부터의 길): 목록은 그 하나다.
+   *  - selectedId 가 없는데 목록이 하나다(예전부터의 길이 고른 것을 놓았다): 목록을 비운다.
+   *  - 여럿: 가구 도구에서 놓는 중이 아닐 때만 남고, 배치가 바뀌었으면 사라진 가구는 뺀다(하나만 남으면 그것이 selectedId 가 된다).
+   * 여럿을 다루는 쪽(pick)은 picks 를 먼저 바꾸고 selectedId 를 그에 맞춰 넘긴다.
+   */
+  private settlePicks(deco: OfficeDeco, edit: OfficeEditState): OfficeEditState {
+    const single = edit.selectedId, picks = this.picks;
+    if (single !== null) {
+      if (!(picks.length === 1 && picks[0] === single)) this.picks = [single];
+      return edit;
+    }
+    if (picks.length < 2 || !edit.on || edit.tool !== 'prop' || edit.place) {
+      this.picks = NO_PICKS;
+      return edit;
+    }
+    if (deco.layout.props === this.state.deco.layout.props) return edit;
+    const alive = new Set(deco.layout.props.map((prop) => prop.id)), kept = picks.filter((id) => alive.has(id));
+    if (kept.length === picks.length) return edit;
+    this.picks = kept.length ? kept : NO_PICKS;
+    return kept.length === 1 ? { ...edit, selectedId: kept[0] } : edit;
   }
 
   private emitWatch(): void {

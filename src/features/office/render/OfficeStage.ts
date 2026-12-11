@@ -65,7 +65,7 @@ import { officeNearestFree, officeRoomAt } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
-import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection, officeTurnKey } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
@@ -166,6 +166,8 @@ export interface OfficeDevHandle {
     floors: string[]; paints: number;
     /** 마지막 한 장의 그리는 부름 수(도트 세계 + 선명한 층 + 화면에 옮기기)와, 한 장을 그리는 데 든 시간의 평균(ms). */
     calls: number; drawMs: number;
+    /** 고른 가구의 수, 화면에 그린 고른 표시 네모의 수, 캔버스에 걸린 커서. */
+    picked: number; pickMarks: number; cursor: string;
     /** 내가 서 있는 방(순서, 바닥 밖이면 -1)과, 지금 보이는 자리 이름표의 글자들. */
     room: number; seatLabels: string[];
   };
@@ -233,6 +235,8 @@ export class OfficeStage {
   private shownLayout: OfficeLayout | null = null;
   private shownShape: OfficePlaceShape | null = null;
   private shownDrag: string | null = null;
+  /** 꾸미기(가구 도구)가 캔버스에 걸어 둔 커서. */
+  private editCursor = '';
   private grid!: OfficeGrid;
   private bounds!: OfficeBounds;
   private walker!: OfficeWalker;
@@ -461,6 +465,7 @@ export class OfficeStage {
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
           calls: this.drawCalls, drawMs: this.drawMs,
+          picked: this.deco.getState().picked.length, pickMarks: this.scene?.pickMarks() ?? 0, cursor: this.canvas.style.cursor,
           room: this.shownRoom ?? -1, seatLabels: this.seatLabels?.texts() ?? [],
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
@@ -841,10 +846,14 @@ export class OfficeStage {
     if (!state.edit.on && this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
     const shape = this.deco.getPlaceShape();
     if (shape !== this.shownShape) { scene.setGhost(shape ? shape.parts : null); this.shownShape = shape; }
-    const placement = this.deco.getPlacement(), selection = this.deco.getSelection();
+    const placement = this.deco.getPlacement(), selection = this.deco.getSelection(), group = this.deco.getGroup();
     scene.placeGhost(placement ? placement.origin : null);
     // 끄는 동안은 그 가구만 옮겨 보여 준다. 놓지 못하고 끝났으면 원래 자리로 다시 짓는다.
-    if (selection?.dragging) {
+    // 여럿을 함께 끌 때도 같은 길이다: 가구마다 자리만 옮기고, 가구 전체를 다시 짓지 않는다.
+    if (group?.dragging) {
+      for (const item of group.items) scene.movePropTo(item.id, item.cx, item.cz);
+      this.shownDrag = '*';
+    } else if (selection?.dragging) {
       const size = officePropSize(selection.prop);
       if (size) scene.movePropTo(selection.prop.id, selection.prop.x + size.w / 2, selection.prop.z + size.d / 2);
       this.shownDrag = selection.prop.id;
@@ -859,9 +868,21 @@ export class OfficeStage {
       placement ? placement.ok : selection ? selection.ok : area ? area.ok && !area.erase : true,
     );
     scene.setWallMark(wallTarget, wallTarget ? wallTarget.ok : true);
+    // 여럿을 고른 것(과 네모로 고르는 중에 걸린 것)은 가구마다 네모로, 끌어 잡는 고르기 네모는 테두리로.
+    scene.setPicks(group ? group.items.map((item) => item.box) : null, group ? group.ok : true);
+    scene.setBand(this.deco.getBand());
+    this.syncEditCursor();
     this.syncSeatLabels();
     this.wake();
   };
+
+  /** 가구 도구의 커서: 놓인 가구 위는 옮기기, 빈 바닥은 네모 고르기(십자). 꾸미기를 끄면 한 번 지운다. */
+  private syncEditCursor(): void {
+    const cursor = this.deco.getCursor();
+    if (cursor === this.editCursor) return;
+    this.editCursor = cursor;
+    this.canvas.style.cursor = cursor;
+  }
 
   /** 그림이 바뀌었다: 그 그림만 장면에 다시 올리고 한 장 그린다. */
   private readonly onArt = (change: OfficeArtChange): void => {
@@ -1318,7 +1339,16 @@ export class OfficeStage {
     else if (key === 'rotate') this.deco.rotate();
     else if (key === 'remove') this.deco.removeSelected();
     else if (key === 'cancel') return this.deco.cancel();
-    return key !== null;
+    // Ctrl+A: 내가 선 방의 가구 전부. Ctrl+D: 고른 것을 하나 더(여럿이면 옆 빈자리에 복제). 누르고 있어도 한 번만.
+    else if (key === 'all') { if (!event.repeat) this.deco.pickAll(this.walker); }
+    else if (key === 'copy') { if (!event.repeat) this.deco.duplicateSelected(); }
+    if (key !== null) return true;
+    // 방향키: 여럿을 골랐으면 한 칸씩 함께 옮긴다(그때만 — 아니면 예전처럼 걷는다). 누르고 있어도 한 번에 한 칸.
+    // 돌려 본 화면에서도 화면의 그쪽으로 간다(걷기 키와 같은 규칙 — 화면의 방향을 바닥의 방향으로 되돌린다).
+    const nudge = officeNudgeKey(event);
+    if (!nudge || this.deco.getState().picked.length < 2) return false;
+    const toward = officeTurnPointBack(this.builtTurn, nudge[0], nudge[1]);
+    return event.repeat || this.deco.nudge(toward.x, toward.z);
   }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -1349,7 +1379,9 @@ export class OfficeStage {
     if (!point) return;
     if (this.deco.getState().edit.on) {
       // 가구·바닥 네모·벽붙이를 끌기 시작했으면 캔버스 밖으로 나가도 끝까지 따라오게 붙잡는다.
-      if (this.deco.pointerDown(point)) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }
+      // Shift 를 누른 채면 고른 것에 더하거나 뺀다(가구 도구).
+      if (this.deco.pointerDown(point, { add: event.shiftKey })) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }
+      this.syncEditCursor();
       return;
     }
     // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 그 밖의 자리는 걸어간다.
@@ -1362,7 +1394,14 @@ export class OfficeStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (this.deco.getState().edit.on) { this.canvas.style.cursor = ''; this.deco.pointerMove(this.floorPoint(event)); return; }
+    if (this.deco.getState().edit.on) {
+      this.deco.pointerMove(this.floorPoint(event));
+      // 걷는 동안 걸어 둔 손 모양이 남아 있을 수 있다: 꾸미는 동안의 커서로 늘 다시 건다.
+      const cursor = this.deco.getCursor();
+      this.editCursor = cursor;
+      if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+      return;
+    }
     // 누르면 열리는 보드, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
     const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point));
@@ -1371,6 +1410,7 @@ export class OfficeStage {
 
   private readonly onPointerUp = (): void => {
     this.deco.pointerUp();
+    this.syncEditCursor();
   };
 
   /** 끌기가 끊겼을 때는 놓지도 깔지도 않는다(가던 자리에 놓이면 의도하지 않은 편집이 저장된다). */
