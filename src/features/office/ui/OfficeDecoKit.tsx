@@ -5,7 +5,7 @@
  *   <DecoGroup id="office-deco-…" title="묶음 제목">        한 묶음. 안의 줄 간격은 묶음이 정한다(8px).
  *     <DecoChoices … />                                     여러 가지 중 하나 고르기(이름 + 한마디). 2칸 또는 3칸.
  *     <DecoPicked name="고른 것의 이름">                     고른 것 하나를 다듬는 상자.
- *       <DecoRow label="색"><DecoColor … /></DecoRow>        옵션 한 줄: 왼쪽에 이름(두세 글자), 오른쪽에 고르는 것.
+ *       <DecoRow label="색"><DecoColor … /></DecoRow>        옵션 한 줄: 왼쪽에 이름(두 글자쯤), 오른쪽에 고르는 것.
  *       <DecoRow label="크기"><DecoSteps … /></DecoRow>      단계 고르기(작게 · 보통 · 크게 같은 것).
  *       <DecoRow label="이름"><DecoText … /></DecoRow>       글자 칸(Enter · 칸 밖을 누르면 적용, Esc 는 그만두기).
  *     </DecoPicked>
@@ -104,7 +104,7 @@ export function DecoSteps<T extends string | number>({ label, labelledBy, option
 
 /**
  * 색 고르기 하나 — 가구 색 · 벽 색 · 바닥 색 · 무늬의 둘째 색이 모두 이것이다.
- * 첫 줄: 견본(있으면). 둘째 줄: 아무 색이나 고르는 칸 + 덧붙일 단추(extra) + 최근에 쓴 색(직접 고른 적이 있을 때만).
+ * 첫 줄: 견본(있으면) + 아무 색이나 고르는 칸 + 덧붙일 단추(extra). 둘째 줄: 최근에 쓴 색(직접 고른 적이 있을 때만).
  * onPick 은 견본 · 최근 색을 누른 것(바로 한 번), onLive 는 창에서 끄는 동안, onDone 은 창이 닫혔을 때다.
  */
 export function DecoColor({ label, swatches, value, recent, onPick, onLive, onDone, extra }: {
@@ -113,17 +113,17 @@ export function DecoColor({ label, swatches, value, recent, onPick, onLive, onDo
 }) {
   return (
     <div className="office-deco-color">
-      {swatches.length > 0 && <Swatches label={label} colors={swatches} value={value} onPick={onPick} wrap />}
-      <div className="office-deco-color-own">
+      <div className="office-deco-color-main">
+        {swatches.length > 0 && <Swatches label={label} colors={swatches} value={value} onPick={onPick} wrap />}
         <ColorPick label={`${label} 직접 고르기`} value={value} onLive={onLive} onDone={onDone} />
         {extra}
-        {recent.length > 0 && (
-          <div className="office-deco-color-recent">
-            <span className="office-deco-dim">최근</span>
-            <Swatches label={`${label} · 최근에 쓴 색`} colors={recent} value={value} onPick={onPick} />
-          </div>
-        )}
       </div>
+      {recent.length > 0 && (
+        <div className="office-deco-color-recent">
+          <span className="office-deco-dim">최근</span>
+          <Swatches label={`${label} · 최근에 쓴 색`} colors={recent} value={value} onPick={onPick} />
+        </div>
+      )}
     </div>
   );
 }

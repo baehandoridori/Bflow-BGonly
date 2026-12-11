@@ -135,16 +135,18 @@
  */
 .office-deco-group { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .office-deco .office-deco-group > *, .office-deco .office-deco-box > *, .office-deco .office-deco-fold-body > * { margin:0; }
-.office-deco-opt { display:grid; grid-template-columns:44px minmax(0, 1fr); align-items:start; gap:6px; }
+.office-deco-opt { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:start; gap:6px; }
+/* 이름이 두 글자를 넘는 곳(무늬의 둘째 색 · 시점의 '자리 이름')은 이름 칸을 넓힌다. */
+.office-deco-fold-body .office-deco-opt { grid-template-columns:44px minmax(0, 1fr); }
 .office-view-panel .office-deco-opt { grid-template-columns:56px minmax(0, 1fr); }
 .office-deco-opt > span { color:rgb(var(--color-text-secondary)); line-height:24px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .office-deco-opt-body { display:flex; flex-direction:column; gap:6px; min-width:0; }
-/* 색 고르기: 첫 줄은 견본(좁으면 접힌다), 둘째 줄은 아무 색이나 고르는 칸과 최근에 쓴 색(자리가 모자라면 접힌다). */
+/* 색 고르기: 첫 줄은 견본(좁으면 접힌다)과 아무 색이나 고르는 칸, 둘째 줄은 최근에 쓴 색(직접 고른 적이 있을 때만). */
 .office-deco-color { display:flex; flex-direction:column; gap:4px; min-width:0; }
-.office-deco-color > .office-deco-swatches { min-height:24px; }
-.office-deco-color-own { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; }
-.office-deco-color-own > .office-deco-pick { flex:none; }
-.office-deco-color-recent { display:flex; align-items:center; gap:4px; min-height:24px; }
+.office-deco-color-main { display:flex; flex-wrap:wrap; align-items:flex-start; gap:4px 6px; min-width:0; }
+.office-deco-color-main > .office-deco-swatches { flex:1 1 0; min-width:0; min-height:24px; }
+.office-deco-color-main > .office-deco-pick { flex:none; }
+.office-deco-color-recent { display:flex; align-items:center; gap:6px; min-height:22px; }
 .office-deco-color-recent .office-deco-row { flex-wrap:nowrap; gap:4px; }
 .office-deco-swatches { gap:4px; }
 .office-deco-dim { color:rgb(var(--color-text-secondary)); font-size:11px; }

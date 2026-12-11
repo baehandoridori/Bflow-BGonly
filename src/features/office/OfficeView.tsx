@@ -386,6 +386,8 @@ export default function OfficeView() {
   const roomTitle = problem === 'none' && rooms ? officeRoomTitle(rooms, roomAt) : '';
   const userNameRef = useRef(userName);
   userNameRef.current = userName;
+  const seatNamesRef = useRef(seatNames);
+  seatNamesRef.current = seatNames;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -400,7 +402,7 @@ export default function OfficeView() {
         onNotice: say,
         onAir: airSignal.set,
         onRoom: setRoomAt,
-        userName: userNameRef.current,
+        userName: userNameRef.current, seatNames: seatNamesRef.current,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -416,10 +418,10 @@ export default function OfficeView() {
       setRoomAt(-1);
     };
   }, [attempt, store, art, say, airSignal]);
-  // 무대를 세운 뒤에 돈다: '자리 이름 보기'.
+  // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
-  }, [seatNames, attempt, store, art]);
+  }, [seatNames]);
 
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
