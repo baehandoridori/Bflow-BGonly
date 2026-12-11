@@ -45,6 +45,8 @@ export interface OfficeFState {
   person: string | null;
   /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearMySeat: boolean;
+  /** 누구나 앉는 자리(소파 · 스툴 · 벤치)에 앉을 수 있을 만큼 가까이 서 있는지. */
+  nearSeat?: boolean;
 }
 
 export type OfficeFAction =
@@ -56,7 +58,9 @@ export type OfficeFAction =
   | { type: 'board'; id: string }
   | { type: 'vent'; id: string }
   | { type: 'person'; id: string }
-  | { type: 'sit' };
+  | { type: 'sit' }
+  /** 가까운 소파 · 스툴 · 벤치에 앉는다. 내 자리가 닿으면 내 자리가 먼저다. */
+  | { type: 'rest' };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -71,7 +75,8 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
   if (state.person) return { type: 'person', id: state.person };
-  return state.nearMySeat ? { type: 'sit' } : null;
+  if (state.nearMySeat) return { type: 'sit' };
+  return state.nearSeat ? { type: 'rest' } : null;
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
@@ -87,6 +92,7 @@ export function officeFPrompt(action: OfficeFAction | null, names: { board?: str
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'person': return `F ${names.person ?? '동료'}`;
     case 'sit': return 'F 내 자리에 앉기';
+    case 'rest': return 'F 앉기';
   }
 }
 

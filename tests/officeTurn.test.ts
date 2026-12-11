@@ -188,6 +188,12 @@ test('the default direction is the camera it always was: the numbers of the defa
   assert.match(stage, /const input = this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
   assert.match(scene, /const at = this\.turn === 0 \? me : officeTurnPoint\(this\.turn, me\.x, me\.z\), from = eye \? officeTurnEye\(this\.turn, eye\) : eye;/);
   assert.match(scene, /officeWalkerFrame\(this\.turn === 0 \? walker : \{ \.\.\.walker, dir: officeTurnFacing\(this\.turn, walker\.dir\) \}\)/);
+  // standing up (with 3-3's sofas and benches): a seat that faces somewhere lets me out in front of it, wherever the camera is;
+  // a chair or a stool lets me out towards the bottom of the screen — south, as before, when the view is not turned
+  assert.match(stage, /const seat = this\.seatOf\(this\.seatId\), faced = seat\?\.open && seat\.face \? seat\.face : null;\r?\n\s*const step = faced \? OFFICE_FACING_STEP\[faced\] : officeTurnPointBack\(this\.builtTurn, 0, 1\);/);
+  assert.match(stage, /walker\.dir = faced \?\? officeTurnFacingBack\(this\.builtTurn, 'D'\);/);
+  assert.deepEqual(officeTurnPointBack(0, 0, 1), { x: 0, z: 1 });
+  assert.equal(officeTurnFacingBack(0, 'D'), 'D');
 });
 
 test('turned, the camera is the same camera seen from the turned room: up the screen is the far wall, I stay on screen, and everything is between near and far', () => {

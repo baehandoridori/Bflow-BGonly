@@ -51,7 +51,7 @@ import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officePropSize, officeSeats } from '../domain/officeFurniture';
+import { officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
@@ -82,6 +82,9 @@ import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
+
+/** 보는 쪽으로 한 칸. 소파 · 벤치에서 일어날 때 그 앞에 선다. */
+const OFFICE_FACING_STEP: Readonly<Record<OfficeFacing, { x: number; z: number }>> = { U: { x: 0, z: -1 }, D: { x: 0, z: 1 }, L: { x: -1, z: 0 }, R: { x: 1, z: 0 } };
 
 /** 화면 위의 네모(브라우저 좌표). 패널이 여기서부터 커진다. */
 export interface OfficeScreenRect { x: number; y: number; w: number; h: number }
@@ -223,8 +226,11 @@ export class OfficeStage {
   private bounds!: OfficeBounds;
   private walker!: OfficeWalker;
   private me: OfficePerson | null = null;
-  /** 앉아 있는 의자(가구 id). 서 있으면 null. */
+  /** 앉아 있는 자리(officeSeats 의 id — 의자 · 스툴은 가구 id, 소파 · 벤치는 `가구 id#번호`). 서 있으면 null. */
   private seatId: string | null = null;
+  /** 지금 배치의 앉는 자리들과, 그것을 센 가구 목록(같은 목록이면 다시 세지 않는다). */
+  private seatList: readonly OfficeSeat[] = [];
+  private seatsFrom: unknown = null;
   private prompt = '';
   /** 사무실 위에 열려 있는 것(보드 패널·내 자리 화면). 열려 있는 동안에는 키를 받지 않는다. */
   private open: OfficeOpenKind | null = null;
@@ -823,16 +829,23 @@ export class OfficeStage {
     this.wake();
   };
 
-  private seatOf(id: string | null): OfficeSeat | null {
-    if (!id) return null;
-    return officeSeats(this.deco.getState().deco.layout.props).find((seat) => seat.id === id) ?? null;
+  /** 지금 배치의 앉는 자리들(의자, 소파 · 스툴 · 벤치의 자리). 가구 목록이 바뀔 때만 다시 센다. */
+  private seats(): readonly OfficeSeat[] {
+    const props = this.deco.getState().deco.layout.props;
+    if (props !== this.seatsFrom) { this.seatsFrom = props; this.seatList = officeSeats(props); }
+    return this.seatList;
   }
 
-  /** 앉아 있는 의자가 옮겨지거나 돌려졌으면 같이 따라가고, 없어졌으면 일어난다. */
+  private seatOf(id: string | null): OfficeSeat | null {
+    if (!id) return null;
+    return this.seats().find((seat) => seat.id === id) ?? null;
+  }
+
+  /** 앉아 있는 자리가 옮겨지거나 돌려졌으면 같이 따라가고, 없어졌으면 일어난다. */
   private syncSeat(): void {
     if (!this.seatId) return;
     const seat = this.seatOf(this.seatId);
-    if (seat) { this.walker.x = seat.x; this.walker.z = seat.z; this.walker.dir = seat.face; } else this.standUp();
+    if (seat) { this.walker.x = seat.x; this.walker.z = seat.z; if (seat.face) this.walker.dir = seat.face; } else this.standUp();
   }
 
   /** 내 자리에 닿을 만큼 가까운지. */
@@ -841,22 +854,34 @@ export class OfficeStage {
     return seat && Math.hypot(this.walker.x - seat.x, this.walker.z - seat.z) < OFFICE_SEAT_REACH ? seat : null;
   }
 
+  /** 닿는 소파 · 스툴 · 벤치의 자리 가운데 가장 가까운 것. */
+  private nearOpenSeat(): OfficeSeat | null {
+    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH);
+  }
+
+  /** 앉는다. 보는 쪽이 정해진 자리(의자 · 소파 · 벤치)면 그쪽을 보고, 스툴은 보던 쪽 그대로다. */
   private sit(seat: OfficeSeat): void {
     this.seatId = seat.id;
     const walker = this.walker;
-    walker.x = seat.x; walker.z = seat.z; walker.dir = seat.face; walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
+    walker.x = seat.x; walker.z = seat.z; walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
+    if (seat.face) walker.dir = seat.face;
     this.keys.clear();
     this.wake();
   }
 
-  /** 의자 앞(화면의 아래쪽 — 돌리지 않았으면 남쪽)의 가장 가까운 빈칸으로 일어나, 화면 쪽을 본다. */
+  /**
+   * 가장 가까운 빈칸으로 일어난다: 소파 · 벤치는 앉아서 보던 쪽 앞(방에 놓인 방향 — 시점을 돌려도 같다),
+   * 의자 · 스툴은 화면의 아래쪽(돌리지 않았으면 예전처럼 남쪽)으로 일어나 화면 쪽을 본다.
+   * 자리가 이미 없어졌으면(가구를 지웠다) 화면의 아래쪽이다.
+   */
   private standUp(): void {
     if (!this.seatId) return;
+    const seat = this.seatOf(this.seatId), faced = seat?.open && seat.face ? seat.face : null;
+    const step = faced ? OFFICE_FACING_STEP[faced] : officeTurnPointBack(this.builtTurn, 0, 1);
     this.seatId = null;
-    const front = officeTurnPointBack(this.builtTurn, 0, 1);
-    const walker = this.walker, free = officeNearestFree(this.grid, walker.x + front.x, walker.z + front.z);
+    const walker = this.walker, free = officeNearestFree(this.grid, walker.x + step.x, walker.z + step.z);
     if (free) { walker.x = free.x; walker.z = free.z; }
-    walker.dir = officeTurnFacingBack(this.builtTurn, 'D');
+    walker.dir = faced ?? officeTurnFacingBack(this.builtTurn, 'D');
     this.wake();
   }
 
@@ -877,7 +902,7 @@ export class OfficeStage {
     return officeFAction({
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
-      person: null, nearMySeat: !seated && !!this.nearMySeat(),
+      person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
     });
   }
 
@@ -891,6 +916,7 @@ export class OfficeStage {
     else if (action.type === 'board') { const item = this.boardItem(action.id); if (item) this.openBoard(item); }
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
+    else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
   }
 
   private boardTarget(item: OfficeWallItem): OfficeBoardTarget {

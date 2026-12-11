@@ -281,7 +281,7 @@ export class OfficeScene {
     this.curbs = grid.walls.filter((run) => run.side === 'S' && run.other < 0).map((run) => ({ line: run.line, from: run.from, to: run.to }));
     /** 화면에서 본 틀의 꼭짓점이 세계에서는 어느 칸 자리인지: 바닥 무늬는 세계의 자리에 맞춰 깐다(돌려 봐도 널의 방향이 방을 따라 돈다). */
     const cell = (x: number, z: number): [number, number] => { const at = officeTurnPointBack(turn, x, z); return [at.x, at.z]; };
-    const own =<T extends OfficeDisposable>(thing: T): T => { this.roomOwned.push(thing); return thing; };
+    const own = <T extends OfficeDisposable>(thing: T): T => { this.roomOwned.push(thing); return thing; };
     const flat = new Map<string, MeshBasicMaterial>();
     const paint = (hex: string) => {
       let material = flat.get(hex);
@@ -743,7 +743,7 @@ export class OfficeScene {
   }
 
   /** 놓으려는 것의 미리 보기를 짓는다. parts 의 자리는 묶음의 북서쪽 모서리가 (0, 0) 이다. null 이면 치운다. */
-  setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>> | null): void {
+  setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint' | 'look'>> | null): void {
     this.ghost.clear();
     this.ghost.visible = false;
     if (this.disposed) return;
