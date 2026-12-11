@@ -115,6 +115,11 @@ test('the stage sits and stands by these rules, and a piece picked with the mous
   assert.doesNotMatch(stage, /officeNearestFree\(/, 'the stage never looks for a free cell past the walls');
   // the furniture list moves its focus with the arrow keys (officeRoveKeys); after a mouse pick the focus goes back to the stage,
   // so the arrows walk as they did before the list was grouped. A pick by keyboard (detail 0) keeps the focus in the list.
-  const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
-  assert.match(panel, /onClick=\{\(event\) => \{ store\.choose\(choice\.place\); if \(event\.detail > 0\) onSettle\(\); \}\}/);
+  // The list is the panel's shared choices (round three, 3-4): the pick and the handing back are one line there.
+  const read = (name: string) => readFileSync(new URL(`../src/features/office/ui/${name}`, import.meta.url), 'utf8');
+  assert.match(read('OfficeDecoPanel.tsx'), /<DecoChoices id=\{bodyId\} label=\{`\$\{item\.name\} 가구`\} items=\{item\.choices\} value=\{edit\.place\} onPick=\{\(place\) => store\.choose\(place\)\} \/>/);
+  const kit = read('OfficeDecoKit.tsx');
+  assert.match(kit, /className="office-deco-item" aria-pressed=\{value === item\.value\} onClick=\{\(event\) => \{ onPick\(item\.value\); settle\(event\); \}\}/);
+  assert.match(kit, /onKeyDown=\{\(event\) => officeRoveKeys\(event, cols\)\}/);
+  assert.match(read('OfficeDecoBits.tsx'), /return \(event\) => \{ if \(event\.detail > 0\) settle\(\); \};/);
 });
