@@ -21,8 +21,8 @@
  * 배치가 한 번 바뀔 때마다(가구 놓기 한 번, 끌어 옮기기 한 번, 바닥 깔기 한 번…) onCommit 을 부른다 — 저장은 그쪽이 한다.
  * 꾸미기를 켤 수 있는지는 만들 때 받은 canEdit 하나로 정한다(화면은 canEditOffice 의 값을 넘긴다).
  */
-import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, isOfficeHexColor } from '../../../shared/officeLayout.ts';
-import type { OfficeProp, OfficeWallItemKind } from '../../../shared/officeLayout.ts';
+import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, OFFICE_WALL_HEIGHT, isOfficeHexColor } from '../../../shared/officeLayout.ts';
+import type { OfficeBlind, OfficeDoorLeaf, OfficeGlassDim, OfficeProp, OfficeWallItemKind, OfficeWallSkinKind, OfficeWindowForm } from '../../../shared/officeLayout.ts';
 import {
   OFFICE_SEAT_SET, emptyOfficeHistory, officeGroupApart, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoPatchProps, officeDecoRemove, officeDecoRemoveKind,
   officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
@@ -36,13 +36,21 @@ import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
-  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeRoomsMerge, officeWallItemAdd, officeWallItemFits,
-  officeWallItemMove, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize, officeWhiteboardSizeOf,
+  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeRoomsMerge, officeWallAlongAim, officeWallEdgeAim,
+  officeWallItemAdd, officeWallItemFits, officeWallItemMove, officeWallItemOption, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize,
+  officeWhiteboardSizeOf, officeWindowReshape,
   OFFICE_FLOOR_REFUSAL, OFFICE_WHITEBOARD_SIZES,
 } from './officeRooms.ts';
 import type { OfficeAim, OfficeFloorMode, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
+import {
+  OFFICE_BLIND_NAMES, OFFICE_DOOR_LEAF_NAMES, OFFICE_GLASS_DIM_NAMES, OFFICE_WALL_SKIN_NAMES, OFFICE_WINDOW_MAX_WIDTH, OFFICE_WINDOW_MIN_WIDTH, OFFICE_WINDOW_SHAPES,
+  officeWallEdgeStands, officeWallSkinPaint, officeWallSkinStretch, officeWallSpanTo, officeWallSpotOnRail, officeWindowFormOf,
+} from './officeWallSkins.ts';
+import type { OfficeWallSpan } from './officeWallSkins.ts';
 
 export type OfficeEditTool = 'prop' | 'floor' | 'erase' | 'wall';
+/** 벽 도구의 두 갈래: 벽에 붙이기(item — 문 · 창 · 보드)와 벽의 재질 칠하기(skin). */
+export type OfficeWallMode = 'item' | 'skin';
 
 export interface OfficeEditState {
   /** 꾸미기 모드가 켜져 있는지. */
@@ -65,6 +73,15 @@ export interface OfficeEditState {
   wallId: string | null;
   /** 새로 붙일 화이트보드의 크기. */
   wallSize: OfficeWhiteboardSize;
+  /** 새로 붙일 문 · 테라스 문의 문짝과, 새로 붙일 창의 모양. */
+  wallLeaf: OfficeDoorLeaf | 'none';
+  wallForm: OfficeWindowForm | 'normal';
+  /** 벽 도구의 갈래: 붙이기(item) 또는 재질 칠하기(skin). */
+  wallMode: OfficeWallMode;
+  /** 칠하려는 재질(재질 칠하기에서). 없으면 ''(칠한 벽을 눌러 고르는 중). */
+  skinKind: OfficeWallSkinKind | 'plain' | '';
+  /** 고른 벽 구간(방금 칠했거나 눌러 고른 것): 비침 · 블라인드를 고칠 대상. */
+  skinSpan: OfficeWallSpan | null;
   /** 고른 방(목록의 순서): 색을 바꾸고, 옆방을 합쳐 넣을 방. 바닥 도구로 방을 누르면 바뀐다. */
   roomIndex: number;
   /** 바닥을 까는 방식. join(기본): 닿은 방에 이어 붙인다. new: 닿아 있어도 새 방으로 깐다. 꾸미기를 켤 때마다 join 으로 돌아온다. */
@@ -187,10 +204,16 @@ function bandBox(band: Band): OfficeSolid | null {
 }
 interface Area { ax: number; az: number; bx: number; bz: number; fromRoom: number; erase: boolean; ok: boolean }
 interface WallDrag { id: string; spot: OfficeWallSpot; ok: boolean }
+/** 재질을 칠하려고 벽을 따라 끄는 중: 누른 변과 지금까지 잡힌 구간. */
+interface SkinDrag { start: { dir: 'h' | 'v'; line: number; at: number }; span: OfficeWallSpan }
 
 const IDLE_EDIT: OfficeEditState = {
-  on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, floorMode: 'join', message: '',
+  on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal',
+  wallLeaf: 'none', wallForm: 'normal', wallMode: 'item', skinKind: '', skinSpan: null, roomIndex: 0, floorMode: 'join', message: '',
 };
+
+/** 재질 칠하기의 한 줄 안내. */
+export const OFFICE_SKIN_HINT = '재질을 고르고 벽을 따라 끌면 칠해집니다. 칠한 벽을 누르면 비침과 블라인드를 고칩니다.';
 
 /** 바닥 도구의 한 줄 안내(까는 방식마다). */
 export const OFFICE_FLOOR_MODE_HINTS: Readonly<Record<OfficeFloorMode, string>> = {
@@ -268,6 +291,7 @@ export class OfficeDecoStore {
   private picks: readonly string[] = NO_PICKS;
   private area: Area | null = null;
   private wallDrag: WallDrag | null = null;
+  private skinDrag: SkinDrag | null = null;
   private shape: OfficePlaceShape | null = null;
   /** 색 고르기 창에서 끄는 중인 것(없으면 null): 화면에는 바로 보이지만 저장과 되돌리기 기록은 한 번만 남긴다. */
   private live: LiveColor | null = null;
@@ -417,11 +441,18 @@ export class OfficeDecoStore {
   getWallTarget(): OfficeWallTarget | null {
     const { edit, deco } = this.state;
     if (!edit.on || edit.tool !== 'wall') return null;
+    if (edit.wallMode === 'skin') {
+      // 재질 칠하기: 끄는 중인 구간 > (재질을 쥐었으면) 마우스 아래의 한 칸 > 고른 구간 > 마우스 아래의 한 칸.
+      const hover = this.aim ? officeWallEdgeAim(this.grid, this.aim) : null;
+      const hovered = hover ? { dir: hover.dir, line: hover.line, from: hover.at, to: hover.at + 1 } : null;
+      const span = this.skinDrag ? this.skinDrag.span : edit.skinKind && hovered ? hovered : edit.skinSpan ?? hovered;
+      return span ? this.spanTarget(span) : null;
+    }
     if (edit.wallKind) {
       if (!this.aim) return null;
-      const shape = officeWallItemShape(edit.wallKind, edit.wallSize), spot = officeWallSnap(this.grid, edit.wallKind, shape.width, this.aim);
+      const shape = this.wallShape(edit), spot = officeWallSnap(this.grid, edit.wallKind, shape.width, this.aim);
       if (!spot) return null;
-      return { ...spot, y0: shape.y0, y1: shape.y1, ok: officeWallItemFits(this.grid, deco.layout.wallItems, { kind: edit.wallKind, ...spot }) };
+      return { ...spot, y0: shape.y0, y1: shape.y1, ok: this.wallFits(edit.wallKind, spot) };
     }
     const item = deco.layout.wallItems.find((found) => found.id === edit.wallId);
     if (!item) return null;
@@ -430,9 +461,26 @@ export class OfficeDecoStore {
     return { ...spot, y0: item.y0, y1: item.y1, ok: drag ? drag.ok : true };
   }
 
-  /** 무엇이든 끄는 중인지(가구, 가구 덩어리, 고르기 네모, 바닥 네모, 벽붙이). */
+  /** 새로 붙일 것의 폭과 높이: 창문은 고른 모양(보통 · 넓은 창 · 통창)을, 화이트보드는 고른 크기를 따른다. */
+  private wallShape(edit: OfficeEditState): { width: number; y0: number; y1: number } {
+    return edit.wallKind === 'window' ? OFFICE_WINDOW_SHAPES[edit.wallForm] : officeWallItemShape(edit.wallKind || 'door', edit.wallSize);
+  }
+
+  /** 이 자리에 붙일 수 있는지: 맞는 벽 위이고 다른 것과 겹치지 않으며, 난간이 아니다(문은 난간에도 낸다). */
+  private wallFits(kind: OfficeWallItemKind, spot: OfficeWallSpot, skipId?: string): boolean {
+    const layout = this.state.deco.layout;
+    return officeWallItemFits(this.grid, layout.wallItems, { kind, ...spot }, skipId) && !(kind !== 'door' && officeWallSpotOnRail(layout.wallSkins, spot));
+  }
+
+  /** 벽 구간 하나를 벽 위의 표시로: 남쪽 낮은 턱이면 턱 높이로 보여 준다. */
+  private spanTarget(span: OfficeWallSpan): OfficeWallTarget {
+    const curb = span.dir === 'h' && officeRoomAt(this.grid, span.from, span.line) < 0 && officeRoomAt(this.grid, span.from, span.line - 1) >= 0;
+    return { side: span.dir === 'v' ? 'W' : curb ? 'S' : 'N', line: span.line, from: span.from, to: span.to, y0: 0, y1: OFFICE_WALL_HEIGHT, ok: true };
+  }
+
+  /** 무엇이든 끄는 중인지(가구, 가구 덩어리, 고르기 네모, 바닥 네모, 벽붙이, 재질 칠하기). */
   isDragging(): boolean {
-    return !!(this.drag || this.haul || this.band || this.area || this.wallDrag);
+    return !!(this.drag || this.haul || this.band || this.area || this.wallDrag || this.skinDrag);
   }
 
   // ─── 꾸미기 모드 ───
@@ -452,8 +500,96 @@ export class OfficeDecoStore {
     if (!edit.on || tool === edit.tool) return;
     this.endLiveColor();
     this.dropGestures(); this.shape = null;
-    const message = tool === 'floor' ? OFFICE_FLOOR_MODE_HINTS[edit.floorMode] : OFFICE_TOOL_HINTS[tool];
-    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, message });
+    const message = tool === 'floor' ? OFFICE_FLOOR_MODE_HINTS[edit.floorMode] : tool === 'wall' && edit.wallMode === 'skin' ? OFFICE_SKIN_HINT : OFFICE_TOOL_HINTS[tool];
+    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, skinKind: '', skinSpan: null, message });
+  }
+
+  /** 벽 도구의 갈래를 바꾼다: 벽에 붙이기(item) 또는 재질 칠하기(skin). 붙이던 것 · 고른 것은 내려놓는다. */
+  setWallMode(mode: OfficeWallMode): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || (mode !== 'item' && mode !== 'skin') || mode === edit.wallMode) return;
+    this.wallDrag = null; this.skinDrag = null;
+    this.put(deco, { ...edit, wallMode: mode, wallKind: '', wallId: null, skinKind: '', skinSpan: null, message: mode === 'skin' ? OFFICE_SKIN_HINT : OFFICE_TOOL_HINTS.wall });
+  }
+
+  /** 칠할 재질을 고른다. 같은 것을 다시 고르거나 '' 를 주면 내려놓는다(칠한 벽을 눌러 고르는 쪽으로 돌아간다). */
+  chooseSkin(kind: OfficeWallSkinKind | 'plain' | ''): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || edit.wallMode !== 'skin') return;
+    const next = kind === edit.skinKind ? '' : kind;
+    if (next && !OFFICE_WALL_SKIN_NAMES[next]) return;
+    this.skinDrag = null;
+    this.put(deco, { ...edit, skinKind: next, skinSpan: null, message: next ? `벽을 따라 끌어 칠하세요: ${OFFICE_WALL_SKIN_NAMES[next]}` : OFFICE_SKIN_HINT });
+  }
+
+  /** 고른 벽 구간의 유리 옵션을 고친다: 비침(dim 1~4) 또는 블라인드(0 걷음 · 1 반 · 2 내림). 되돌리기 한 단계. 유리가 아닌 칸은 그대로다. */
+  setSkinOption(patch: { dim?: OfficeGlassDim; blind?: 0 | OfficeBlind }): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || !edit.skinSpan) return;
+    const result = officeWallSkinPaint(deco, this.grid, edit.skinSpan, { dim: patch.dim, blind: patch.blind });
+    if (!result.ok || result.changed === 0) return;
+    const message = patch.dim !== undefined ? `비침을 바꿨어요: ${OFFICE_GLASS_DIM_NAMES[patch.dim]}` : `블라인드: ${OFFICE_BLIND_NAMES[patch.blind ?? 0]}`;
+    this.commit(result.deco, { message });
+  }
+
+  /**
+   * 문짝을 고른다(문짝 없음 · 나무 · 유리 · 젖빛). 붙여 둔 문 · 테라스 문을 골라 둔 채면 그 문의 문짝을 바꾸고(되돌리기 한 단계),
+   * 그 밖에는 다음에 붙일 문의 문짝을 정한다.
+   */
+  chooseDoorLeaf(leaf: OfficeDoorLeaf | 'none'): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || !OFFICE_DOOR_LEAF_NAMES[leaf]) return;
+    const item = edit.wallKind ? null : deco.layout.wallItems.find((found) => found.id === edit.wallId && (found.kind === 'door' || found.kind === 'terrace'));
+    if (!item) { this.put(deco, { ...edit, wallLeaf: leaf, message: `문짝: ${OFFICE_DOOR_LEAF_NAMES[leaf]}` }); return; }
+    const next = officeWallItemOption(deco, item.id, { leaf });
+    if (next !== deco) this.commit(next, { wallLeaf: leaf, message: `문짝을 바꿨어요: ${OFFICE_DOOR_LEAF_NAMES[leaf]}` });
+  }
+
+  /**
+   * 창의 모양을 고른다(보통 · 넓은 창 · 통창). 붙여 둔 창문을 골라 둔 채면 그 창을 바꾸고(되돌리기 한 단계 — 높이와 폭이 그 모양의
+   * 처음 값이 된다), 그 밖에는 다음에 붙일 창의 모양을 정한다.
+   */
+  chooseWindowForm(form: OfficeWindowForm | 'normal'): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || !OFFICE_WINDOW_SHAPES[form]) return;
+    const item = edit.wallKind ? null : deco.layout.wallItems.find((found) => found.id === edit.wallId && found.kind === 'window');
+    if (!item) { this.put(deco, { ...edit, wallForm: form, message: `창의 모양: ${OFFICE_WINDOW_SHAPES[form].name}` }); return; }
+    if (officeWindowFormOf(item) === form) return;
+    this.wallDrag = null;
+    const next = officeWindowReshape(this.grid, deco, item.id, { form });
+    if (!next || !this.itemKeepsOffRail(next, item.id)) { this.say('이 벽에서는 그 모양으로 바꿀 수 없어요. 벽이 좁거나 옆의 것과 겹쳐요.'); return; }
+    this.commit(next, { wallForm: form, message: `창의 모양을 바꿨어요: ${OFFICE_WINDOW_SHAPES[form].name}` });
+  }
+
+  /** 고른 창문의 폭을 한 칸 넓히거나(1) 좁힌다(-1). 가운데를 지키고, 벽 안에서만. 되돌리기 한 단계. */
+  nudgeWindowWidth(delta: 1 | -1): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || edit.wallKind) return;
+    const item = deco.layout.wallItems.find((found) => found.id === edit.wallId && found.kind === 'window');
+    if (!item) return;
+    const width = item.to - item.from + delta;
+    if (width < OFFICE_WINDOW_MIN_WIDTH - 1e-6) { this.say(`창은 ${OFFICE_WINDOW_MIN_WIDTH}칸보다 좁힐 수 없어요.`); return; }
+    if (width > OFFICE_WINDOW_MAX_WIDTH + 1e-6) { this.say(`창은 ${OFFICE_WINDOW_MAX_WIDTH}칸까지 넓힐 수 있어요.`); return; }
+    this.wallDrag = null;
+    const next = officeWindowReshape(this.grid, deco, item.id, { width });
+    if (!next || !this.itemKeepsOffRail(next, item.id)) { this.say('더 넓힐 수 없어요. 벽이 끝나거나 옆의 것과 겹쳐요.'); return; }
+    if (next !== deco) this.commit(next, { message: `창의 폭: ${width}칸` });
+  }
+
+  /** 크기나 모양을 바꾼 벽붙이가 난간에 걸치지 않는지. */
+  private itemKeepsOffRail(next: OfficeDeco, id: string): boolean {
+    const item = next.layout.wallItems.find((found) => found.id === id);
+    return !item || !officeWallSpotOnRail(next.layout.wallSkins, item);
+  }
+
+  /** 고른 창문의 블라인드를 바꾼다(0 걷음 · 1 반 · 2 내림). 되돌리기 한 단계. */
+  setWindowBlind(blind: 0 | OfficeBlind): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || edit.tool !== 'wall' || edit.wallKind) return;
+    const item = deco.layout.wallItems.find((found) => found.id === edit.wallId && found.kind === 'window');
+    if (!item) return;
+    const next = officeWallItemOption(deco, item.id, { blind });
+    if (next !== deco) this.commit(next, { message: `블라인드: ${OFFICE_BLIND_NAMES[blind]}` });
   }
 
   /** 바닥을 까는 방식을 고른다: 이어 붙이기(join) 또는 새 방으로(new). */
@@ -530,8 +666,11 @@ export class OfficeDecoStore {
     if (!edit.on || edit.tool !== 'wall') return;
     const next = kind === edit.wallKind ? '' : kind;
     if (next && !OFFICE_WALL_ITEM_SHAPES[next]) return;
-    this.wallDrag = null;
-    this.put(this.state.deco, { ...edit, wallKind: next, wallId: null, message: next ? `붙일 벽을 누르세요: ${OFFICE_WALL_ITEM_SHAPES[next].name}` : OFFICE_TOOL_HINTS.wall });
+    this.wallDrag = null; this.skinDrag = null;
+    this.put(this.state.deco, {
+      ...edit, wallMode: 'item', skinKind: '', skinSpan: null, wallKind: next, wallId: null,
+      message: next ? `붙일 벽을 누르세요: ${OFFICE_WALL_ITEM_SHAPES[next].name}` : OFFICE_TOOL_HINTS.wall,
+    });
   }
 
   /**
@@ -546,7 +685,7 @@ export class OfficeDecoStore {
     if (officeWhiteboardSizeOf(item) === size) return;
     this.wallDrag = null;
     const next = officeWhiteboardResize(this.grid, deco, item.id, size);
-    if (!next) { this.say('이 벽에서는 그 크기로 바꿀 수 없어요. 벽이 좁거나 옆의 것과 겹쳐요.'); return; }
+    if (!next || !this.itemKeepsOffRail(next, item.id)) { this.say('이 벽에서는 그 크기로 바꿀 수 없어요. 벽이 좁거나 옆의 것과 겹쳐요.'); return; }
     this.commit(next, { wallSize: size, message: `화이트보드 크기를 바꿨어요: ${OFFICE_WHITEBOARD_SIZES[size].name}` });
   }
 
@@ -640,6 +779,14 @@ export class OfficeDecoStore {
   removeSelected(): void {
     const { edit, deco } = this.state;
     if (!edit.on) return;
+    if (edit.tool === 'wall' && edit.wallMode === 'skin') {
+      // 재질 칠하기에서 Delete: 고른 구간을 보통 벽으로 돌린다.
+      if (!edit.skinSpan) return;
+      this.skinDrag = null;
+      const result = officeWallSkinPaint(deco, this.grid, edit.skinSpan, { kind: 'plain' });
+      if (result.ok && result.changed > 0) this.commit(result.deco, { skinSpan: null, message: '보통 벽으로 돌렸어요. 되돌리기로 취소할 수 있어요.' });
+      return;
+    }
     if (edit.tool === 'wall') {
       const item = deco.layout.wallItems.find((found) => found.id === edit.wallId);
       if (!item) return;
@@ -895,7 +1042,7 @@ export class OfficeDecoStore {
     const back = officeHistoryUndo(this.history, this.state.deco);
     if (!back) return;
     this.history = back.history; this.dropGestures(); this.picks = NO_PICKS;
-    this.put(back.state, { ...this.state.edit, selectedId: null, wallId: null, message: '한 단계 되돌렸어요.' });
+    this.put(back.state, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '한 단계 되돌렸어요.' });
     this.onCommit?.(back.state);
   }
 
@@ -905,7 +1052,7 @@ export class OfficeDecoStore {
     const again = officeHistoryRedo(this.history, this.state.deco);
     if (!again) return;
     this.history = again.history; this.dropGestures(); this.picks = NO_PICKS;
-    this.put(again.state, { ...this.state.edit, selectedId: null, wallId: null, message: '다시 적용했어요.' });
+    this.put(again.state, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '다시 적용했어요.' });
     this.onCommit?.(again.state);
   }
 
@@ -944,9 +1091,10 @@ export class OfficeDecoStore {
   cancel(): boolean {
     const { edit } = this.state;
     if (!edit.on) return false;
-    if (this.area || this.wallDrag) { this.area = null; this.wallDrag = null; this.emitWatch(); return true; }
+    if (this.area || this.wallDrag || this.skinDrag) { this.area = null; this.wallDrag = null; this.skinDrag = null; this.emitWatch(); return true; }
     // 고르기 네모 · 덩어리 끌기: 끌던 것만 그만둔다(고른 것은 그대로).
     if (this.band || this.haul) { this.band = null; this.haul = null; this.emitWatch(); return true; }
+    if (edit.skinKind || edit.skinSpan) { this.put(this.state.deco, { ...edit, skinKind: '', skinSpan: null, message: OFFICE_SKIN_HINT }); return true; }
     if (edit.wallKind || edit.wallId) { this.put(this.state.deco, { ...edit, wallKind: '', wallId: null, message: OFFICE_TOOL_HINTS.wall }); return true; }
     if (edit.place) { this.drag = null; this.setPlace('', 0, undefined, ''); return true; }
     if (this.picks.length > 1) { this.pick(NO_PICKS, ''); return true; }
@@ -957,7 +1105,7 @@ export class OfficeDecoStore {
   /** 읽어 온 배치로 통째로 바꾼다. 되돌리기 기록은 비운다. 저장하지 않는다. */
   replace(deco: OfficeDeco): void {
     this.history = emptyOfficeHistory(); this.dropGestures(); this.live = null; this.picks = NO_PICKS;
-    this.put(deco, { ...this.state.edit, selectedId: null, wallId: null });
+    this.put(deco, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null });
   }
 
   // ─── 마우스 (바닥의 자리로 받는다. 벽 도구는 벽면도 가리킬 수 있게 마우스에서 뻗은 선을 함께 받는다) ───
@@ -1013,16 +1161,60 @@ export class OfficeDecoStore {
     return true;
   }
 
+  /** 재질 칠하기에서 눌렀다: 재질을 쥐었으면 그 변에서 끌기 시작하고, 아니면 그 변이 든 구간을 고른다. */
+  private skinDown(point: OfficeAim): boolean {
+    const { edit, deco } = this.state, edge = officeWallEdgeAim(this.grid, point);
+    if (!edge) {
+      if (edit.skinSpan) this.put(deco, { ...edit, skinSpan: null, message: OFFICE_SKIN_HINT }); else this.say('벽을 눌러 주세요. 벽면이나 벽 바로 앞의 바닥을 가리키면 됩니다.');
+      return false;
+    }
+    if (edit.skinKind) {
+      this.skinDrag = { start: edge, span: { dir: edge.dir, line: edge.line, from: edge.at, to: edge.at + 1 } };
+      this.emitWatch();
+      return true;
+    }
+    this.pickSkinAt(edge);
+    return false;
+  }
+
+  /** 이 변이 든, 같은 재질이 이어진 구간을 고른다. 보통 벽이면 고른 것을 비우고 알린다. */
+  private pickSkinAt(edge: { dir: 'h' | 'v'; line: number; at: number }, said?: string): void {
+    const { edit, deco } = this.state, stretch = officeWallSkinStretch(deco.layout.wallSkins, edge.dir, edge.line, edge.at);
+    if (!stretch) { this.put(deco, { ...edit, skinSpan: null, message: said ?? '보통 벽이에요. 재질을 고르고 벽을 따라 끌면 칠해집니다.' }); return; }
+    const span: OfficeWallSpan = { dir: stretch.dir, line: stretch.line, from: stretch.from, to: stretch.to };
+    const tune = stretch.kind === 'rail' ? 'Delete로 보통 벽으로 돌립니다.' : '아래에서 비침과 블라인드를 고칩니다.';
+    this.put(deco, { ...edit, skinSpan: span, message: said ?? `골랐어요: ${OFFICE_WALL_SKIN_NAMES[stretch.kind]} ${stretch.to - stretch.from}칸. ${tune}` });
+  }
+
+  private skinUp(drag: SkinDrag): void {
+    this.skinDrag = null;
+    const { edit, deco } = this.state, kind = edit.skinKind;
+    if (!kind) { this.emitWatch(); return; }
+    const result = officeWallSkinPaint(deco, this.grid, drag.span, { kind });
+    if (!result.ok) { this.say(result.reason); return; }
+    const name = OFFICE_WALL_SKIN_NAMES[kind];
+    const kept = result.kept ? ` 보드나 창이 걸린 ${result.kept}칸은 그대로 뒀어요(난간에는 걸 수 없어요).` : '';
+    // 이미 그 재질이다: 누른 구간을 골라 옵션을 고칠 수 있게 한다.
+    if (result.changed === 0) { this.pickSkinAt(drag.start, kept ? `바꾸지 않았어요.${kept}` : undefined); return; }
+    const tune = kind === 'glass' || kind === 'frost' ? ' 아래에서 비침과 블라인드를 고칩니다.' : '';
+    this.commit(result.deco, { skinSpan: kind === 'plain' ? null : drag.span, message: `칠했어요: ${name} ${result.changed}칸.${kept}${tune}` });
+  }
+
   private wallDown(point: OfficeAim): boolean {
     const { edit, deco } = this.state, items = deco.layout.wallItems;
+    if (edit.wallMode === 'skin') return this.skinDown(point);
     if (edit.wallKind) {
       const kind = edit.wallKind, target = this.getWallTarget();
       if (!target) { this.say(WALL_NEEDS[kind]); return false; }
-      if (!target.ok) { this.say('여기에는 붙일 수 없어요. 벽에 붙은 다른 것과 겹쳐요.'); return false; }
+      if (!target.ok) {
+        this.say(kind !== 'door' && officeWallSpotOnRail(deco.layout.wallSkins, target) ? '난간에는 걸 수 없어요. 재질을 바꾸거나 다른 벽에 붙여 주세요.' : '여기에는 붙일 수 없어요. 벽에 붙은 다른 것과 겹쳐요.');
+        return false;
+      }
       if (items.length >= OFFICE_MAX_WALL_ITEMS) { this.say(`벽에는 ${OFFICE_MAX_WALL_ITEMS}개까지 붙일 수 있어요.`); return false; }
       // 화이트보드는 번호마다 저장 파일이 하나다. 번호가 다 찼으면 더 붙이지 않는다.
       if (kind === 'whiteboard' && officeNextBoardNumber(items.map((item) => item.id)) === null) { this.say(`화이트보드는 ${OFFICE_MAX_BOARD_NUMBER}개까지 붙일 수 있어요.`); return false; }
-      this.commit(officeWallItemAdd(deco, kind, target, edit.wallSize).deco, { message: `붙였어요: ${OFFICE_WALL_ITEM_SHAPES[kind].name}. 계속 붙이거나 Esc로 그만둡니다.` });
+      const added = officeWallItemAdd(deco, kind, target, edit.wallSize, { leaf: edit.wallLeaf, form: edit.wallForm });
+      this.commit(added.deco, { message: `붙였어요: ${OFFICE_WALL_ITEM_SHAPES[kind].name}. 계속 붙이거나 Esc로 그만둡니다.` });
       return false;
     }
     const hit = officePickWallItem(items, point);
@@ -1041,7 +1233,7 @@ export class OfficeDecoStore {
     if (!this.state.edit.on) return;
     const before = this.visualKey();
     this.aim = point;
-    const { deco } = this.state, drag = this.drag, area = this.area, wallDrag = this.wallDrag, group = this.haul, band = this.band;
+    const { deco } = this.state, drag = this.drag, area = this.area, wallDrag = this.wallDrag, skinDrag = this.skinDrag, group = this.haul, band = this.band;
     if (band && point) {
       band.bx = point.x; band.bz = point.z;
     } else if (group && point) {
@@ -1055,11 +1247,14 @@ export class OfficeDecoStore {
     } else if (area && point) {
       const bx = Math.floor(point.x), bz = Math.floor(point.z);
       if (bx !== area.bx || bz !== area.bz) { area.bx = bx; area.bz = bz; this.judgeArea(); }
+    } else if (skinDrag && point) {
+      // 누른 벽 선을 따라, 벽이 끊기는 데까지만 늘어난다.
+      skinDrag.span = officeWallSpanTo(this.grid, skinDrag.start, officeWallAlongAim(skinDrag.start.dir, skinDrag.start.line, point));
     } else if (wallDrag && point) {
       const item = deco.layout.wallItems.find((found) => found.id === wallDrag.id);
       // 가리키는 벽이 없으면 마지막으로 맞춰진 자리에 둔다.
       const spot = item ? officeWallSnap(this.grid, item.kind, item.to - item.from, point) : null;
-      if (item && spot) { wallDrag.spot = spot; wallDrag.ok = officeWallItemFits(this.grid, deco.layout.wallItems, { kind: item.kind, ...spot }, item.id); }
+      if (item && spot) { wallDrag.spot = spot; wallDrag.ok = this.wallFits(item.kind, spot, item.id); }
     } else if (drag && point) {
       const prop = deco.layout.props.find((item) => item.id === drag.id);
       const spot = prop ? officeDragSpot(this.grid, prop, point.x - drag.offsetX, point.z - drag.offsetZ) : null;
@@ -1074,6 +1269,7 @@ export class OfficeDecoStore {
   /** 마우스를 뗐다: 끌던 것을 그 자리에 놓는다. 놓을 수 없으면 원래대로 두고 까닭을 알린다. */
   pointerUp(): void {
     if (this.area) { this.areaUp(this.area); return; }
+    if (this.skinDrag) { this.skinUp(this.skinDrag); return; }
     if (this.wallDrag) { this.wallUp(this.wallDrag); return; }
     if (this.band) { this.bandUp(this.band); return; }
     if (this.haul) { this.groupUp(this.haul); return; }
@@ -1160,7 +1356,7 @@ export class OfficeDecoStore {
     if (!item) { this.emitWatch(); return; }
     const next = officeWallItemMove(deco, item.id, wallDrag.spot);
     if (next === deco) { this.emitWatch(); return; }
-    if (!officeWallItemFits(this.grid, deco.layout.wallItems, { kind: item.kind, ...wallDrag.spot }, item.id)) {
+    if (!this.wallFits(item.kind, wallDrag.spot, item.id)) {
       this.put(deco, { ...edit, message: '붙일 수 없는 자리라 원래 자리로 돌렸어요.' });
       return;
     }
@@ -1182,7 +1378,7 @@ export class OfficeDecoStore {
   // ─── 안쪽 ───
 
   private dropGestures(): void {
-    this.drag = null; this.haul = null; this.band = null; this.area = null; this.wallDrag = null;
+    this.drag = null; this.haul = null; this.band = null; this.area = null; this.wallDrag = null; this.skinDrag = null;
   }
 
   /** 끌어 잡은 네모로 깔거나 걷어 낼 수 있는지 미리 본다(표시 네모의 색). */
@@ -1230,7 +1426,12 @@ export class OfficeDecoStore {
     // 끄던 것이 패널에서 사라진다(색 창을 연 채 빈 바닥이나 다른 가구를 눌렀다, 다른 방을 골랐다): 그 창의 '닫혔다'는 오지 않거나
     // 다른 것의 색을 들고 온다. 끄던 색은 여기서 저장하고 끝낸다.
     if (this.live && !(edit.on && this.live.shown(edit))) this.closeLive();
-    if (deco.layout !== this.state.deco.layout) this.grid = OfficeDecoStore.gridOf(deco);
+    if (deco.layout !== this.state.deco.layout) {
+      this.grid = OfficeDecoStore.gridOf(deco);
+      // 고른 벽 구간의 벽이 없어졌으면(방을 합쳤다, 바닥을 걷어 냈다) 고른 것을 놓는다.
+      const span = edit.skinSpan;
+      if (span) for (let at = span.from; at < span.to; at++) if (!officeWallEdgeStands(this.grid, span.dir, span.line, at)) { edit = { ...edit, skinSpan: null }; break; }
+    }
     // 방이 줄었으면(걷어 내기, 되돌리기) 고른 방을 남은 방 안으로 당긴다.
     const lastRoom = Math.max(0, deco.layout.rooms.length - 1);
     // 놓던 것을 내려놓으면(도구를 바꿨다, 그 그림을 지웠다) 그것의 모양 옵션도 내려놓는다.

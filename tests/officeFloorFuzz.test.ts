@@ -15,8 +15,8 @@ import { officeRoomNeighbors } from '../src/features/office/domain/officeRooms.t
 import { checkOffice, officeReach } from './helpers/officeInvariants.ts';
 
 // Hundreds of floor edits in a row, picked by a seeded dice and done the way the decorating panel does them — lay (joined or as
-// a new room), lift, press one cell, merge, put a door on and take it off, hang and unhang things, undo, redo — and after every
-// single one the whole office is checked (tests/helpers/officeInvariants.ts): nothing blocks unseen, nothing drawn is walked
+// a new room), lift, press one cell, merge, put a door on and take it off, hang and unhang things, paint a wall's material (glass,
+// frosted glass, a railing) and tune it, undo, redo — and after every single one the whole office is checked (tests/helpers/officeInvariants.ts): nothing blocks unseen, nothing drawn is walked
 // through, the file round-trips, no room is left without floor.
 //
 // When it fails it prints the seed and every step up to the failure. To run one seed again:
@@ -51,7 +51,9 @@ function aimAt(spot: Pick<OfficeWallRun, 'side' | 'line'>, along: number): { x: 
     : spot.side === 'W' ? { x: spot.line + 0.3, z: along } : { x: spot.line - 0.3, z: along };
 }
 
-interface Tally { rooms: number; merges: number; doors: number; joins: number; walled: number; lifted: number; patterns: number; tiles: number; tunes: number; tints: number }
+interface Tally { rooms: number; merges: number; doors: number; joins: number; walled: number; lifted: number; patterns: number; tiles: number; tunes: number; tints: number; skins: number; glazes: number }
+/** how often a step also paints a wall's material (or tunes a painted wall) */
+const SKIN_RATE = 0.3;
 
 /** `whole`: this run was picked to fit in the history whole — it fails if it no longer does, instead of quietly not being undone to the start */
 function run(seed: number, steps: number, whole = false): Tally {
@@ -62,7 +64,7 @@ function run(seed: number, steps: number, whole = false): Tally {
   store.setOn(true);
   const bounds = buildOfficeGrid(start.deco.layout);
   const X0 = bounds.x0 - 3, X1 = bounds.x0 + bounds.w + 3, Z0 = bounds.z0 - 3, Z1 = bounds.z0 + bounds.d + 3;
-  const tally: Tally = { rooms: 1, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0 }, looks = tally;
+  const tally: Tally = { rooms: 1, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0, skins: 0, glazes: 0 }, looks = tally;
   /** how many steps the history has had to keep, at most: one for a floor edit that changed something, two for a change of looks that did */
   let held = 0;
   const said = () => store.getState().edit.message;
@@ -174,6 +176,54 @@ function run(seed: number, steps: number, whole = false): Tally {
     } else assert.equal(writes.length, saved, 'nothing changed, nothing saved');
   };
 
+  const skinRnd = dice(seed * 104729 + 71), skinInt = (lo: number, hi: number) => lo + Math.floor(skinRnd() * (hi - lo + 1));
+  const skinPick = <T>(list: readonly T[]): T => list[Math.floor(skinRnd() * list.length)];
+  /**
+   * One stroke of wall material — glass, frosted glass, a railing, or back to plain — dragged along a wall the way the panel does it,
+   * or a painted wall picked and tuned (how see-through, the blind) or made plain again. A material is a picture and nothing more.
+   */
+  const skin = () => {
+    const before = store.getState().deco, walked = shape(), saved = writes.length, grid = store.getGrid(), painted = before.layout.wallSkins ?? [];
+    const roll = skinRnd();
+    store.setTool('wall'); store.setWallMode('skin');
+    if (roll < 0.7 || painted.length === 0) {
+      const kind = skinPick(['glass', 'frost', 'rail', 'glass', 'frost', 'rail', 'plain'] as const), wall = skinPick(grid.walls);
+      const a = wall.from + skinRnd() * (wall.to - wall.from), b = a + (skinRnd() * 2 - 1) * skinInt(0, 7);
+      log.push(`paint ${kind} along ${wall.side} ${wall.line}, ${a.toFixed(2)} > ${b.toFixed(2)}`);
+      store.chooseSkin(kind);
+      store.pointerMove(aimAt(wall, a)); store.pointerDown(aimAt(wall, a)); store.pointerMove(aimAt(wall, b)); store.pointerUp();
+      if (/^칠했어요/.test(said())) looks.skins += 1;
+    } else {
+      const span = skinPick(painted), upright = span.dir === 'v';
+      const wall = grid.walls.find((run) => (run.side === 'W' || run.side === 'E') === upright && run.line === span.line && run.from <= span.from && run.to > span.from)!;
+      const aim = aimAt(wall, span.from + 0.5), what = skinRnd();
+      store.pointerMove(aim); store.pointerDown(aim); store.pointerUp();
+      assert.deepEqual(store.getState().edit.skinSpan, { dir: span.dir, line: span.line, from: span.from, to: span.to }, 'a painted wall is picked by pressing it');
+      if (what < 0.4) { const dim = skinPick([1, 2, 3, 4] as const); log.push(`see-through ${dim} on ${span.dir} ${span.line} ${span.from}~${span.to}`); store.setSkinOption({ dim }); }
+      else if (what < 0.8) { const blind = skinPick([0, 1, 2] as const); log.push(`blind ${blind} on ${span.dir} ${span.line} ${span.from}~${span.to}`); store.setSkinOption({ blind }); }
+      else { log.push(`plain again: ${span.dir} ${span.line} ${span.from}~${span.to}`); store.removeSelected(); }
+      if (store.getState().deco !== before) looks.glazes += 1;
+    }
+    store.setWallMode('item');
+    // only the materials changed: the very same rooms, things on the walls and furniture, the same cells to walk on
+    const after = store.getState().deco;
+    assert.equal(after.layout.rooms, before.layout.rooms);
+    assert.equal(after.layout.wallItems, before.layout.wallItems);
+    assert.equal(after.layout.props, before.layout.props);
+    assert.equal(after.mySeat, before.mySeat);
+    assert.equal(shape(), walked, 'a wall material changed what is walked on');
+    assert.equal(store.isDragging(), false);
+    if (after !== before) {
+      assert.equal(writes.length, saved + 1, 'one stroke, one save');
+      assert.equal(writes[writes.length - 1], after);
+      held += 1;
+      store.undo();
+      assert.deepEqual(store.getState().deco, before, 'one stroke, one step back');
+      store.redo();
+      assert.deepEqual(store.getState().deco, after);
+    } else assert.equal(writes.length, saved, 'nothing changed, nothing saved');
+  };
+
   const step = (n: number) => {
     const roll = rnd(), before = store.getState().deco, grid = store.getGrid();
     if (roll < 0.26) {
@@ -232,6 +282,8 @@ function run(seed: number, steps: number, whole = false): Tally {
     // between the floor edits, the looks: a pattern, its second colour and size, a floor colour, a piece's colour, a tile I drew.
     // Its own dice, so the floor edits above are the very ones they were before there were patterns.
     if (lookRnd() < 0.55) look();
+    // and the walls' materials. Again a dice of its own: the floor edits and the looks roll the very numbers they rolled before.
+    if (skinRnd() < SKIN_RATE) skin();
 
     const now = store.getState().deco, checked = checkOffice(now);
     tally.rooms = Math.max(tally.rooms, now.layout.rooms.length);
@@ -278,13 +330,14 @@ function run(seed: number, steps: number, whole = false): Tally {
 }
 
 test(`random floor edits and changes of looks (${SEEDS.length} seeds × ${STEPS} steps): after every one, what blocks is drawn, what is drawn blocks, a look changes nothing that is walked on, and the file round-trips`, (t) => {
-  const total: Tally = { rooms: 0, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0 };
+  const total: Tally = { rooms: 0, merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0, patterns: 0, tiles: 0, tunes: 0, tints: 0, skins: 0, glazes: 0 };
   t.after(() => t.diagnostic(`what the dice did: ${JSON.stringify(total)}`));
   for (const seed of SEEDS) {
     const tally = run(seed, STEPS);
     total.rooms = Math.max(total.rooms, tally.rooms);
     total.merges += tally.merges; total.doors += tally.doors; total.joins += tally.joins; total.walled += tally.walled; total.lifted += tally.lifted;
     total.patterns += tally.patterns; total.tiles += tally.tiles; total.tunes += tally.tunes; total.tints += tally.tints;
+    total.skins += tally.skins; total.glazes += tally.glazes;
   }
   // the dice really did all of it (a run that only ever refused would prove nothing)
   if (!process.env.OFFICE_FUZZ_SEED) {
@@ -297,11 +350,12 @@ test('on the saved layout with the split floor, a run the history can hold is un
   // The run above plays 90 steps — more than the history is sure to keep (80) — so its 'undone to the start' check does not run, and
   // the short run below starts from the first room. These start from the layout that was really saved (seed % 3 === 1) and stay
   // within the history: every step is checked as above, and undoing them all must give back the very office that was loaded.
-  // Since the looks came in (a change of looks is up to two steps in the history) a run of 80 floor edits no longer fits. These three
-  // do (at most 69 · 72 · 75 steps to keep), and `whole` makes a run fail — not skip the comparison — the day it stops fitting.
+  // Since the looks came in (a change of looks is up to two steps in the history) a run of 80 floor edits no longer fits, and since the
+  // walls' materials came in (3차 3-1: a stroke is one more step) the runs were picked again, shorter and more of them. These five
+  // fit, and `whole` makes a run fail — not skip the comparison — the day it stops fitting.
   assert.equal(STARTS[1 % STARTS.length].name, 'the saved layout with the split floor');
   const total = { merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0 };
-  for (const [seed, steps] of [[1, 60], [4, 40], [7, 60]] as const) {
+  for (const [seed, steps] of [[1, 60], [4, 35], [7, 50], [10, 35], [13, 35]] as const) {
     assert.ok(steps <= OFFICE_HISTORY_LIMIT && seed % STARTS.length === 1);
     const tally = run(seed, steps, true);
     total.merges += tally.merges; total.doors += tally.doors; total.joins += tally.joins; total.walled += tally.walled; total.lifted += tally.lifted;
