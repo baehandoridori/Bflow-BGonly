@@ -221,20 +221,29 @@ test('개발 표지는 개발 실행에서만 읽는 열쇠이고, 방 이름은
   assert.match(liveRun, /return \{ dev: import\.meta\.env\.DEV === true, preview: isExplicitPlaygroundPreviewMode\(\) \};/);
 
   // 소스의 다른 곳에는 그 글자도, 그 열쇠의 이름도 없다(배포 모드 묶음에 남을 길이 없다)
-  const holders: string[] = [];
+  const holders: string[] = [], callers: string[] = [];
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (/\.(ts|tsx|js|jsx|css|html)$/.test(entry.name)) {
-        const text = readFileSync(full, 'utf8');
-        if (text.includes(DEV_BUNDLE_MARKER) || text.includes('OFFICE_LIVE_IN_PREVIEW_TEST_KEY')) holders.push(path.relative(repoRoot, full).replace(/\\/g, '/'));
+        const text = readFileSync(full, 'utf8'), name = path.relative(repoRoot, full).replace(/\\/g, '/');
+        if (text.includes(DEV_BUNDLE_MARKER) || text.includes('OFFICE_LIVE_IN_PREVIEW_TEST_KEY')) holders.push(name);
+        if (/\bofficeLiveInPreview\(\)/.test(text) && name !== 'src/components/widgets/whiteboard/liveRun.ts') callers.push(name);
       }
     }
   };
   walk(path.join(repoRoot, 'src'));
   walk(path.join(repoRoot, 'electron'));
   assert.deepEqual(holders, ['src/components/widgets/whiteboard/liveRun.ts']);
+
+  // 그 열쇠를 읽는 함수를 화면이 실제로 불러야 한다. 부르는 곳이 없으면 묶는 도구가 개발 모드에서도 함수와 글자를 통째로 지워
+  // 개발 모드 묶음에 표지가 남지 않고, 그 묶음이 '배포 모드'로 읽힌다(이 확인이 조용히 꺼진다).
+  // 부르는 곳을 옮기면 여기를 따라 고치고, 없애려면 표지를 개발 모드에서만 남는 다른 글자로 바꾼다.
+  assert.ok(callers.includes('src/features/office/OfficeView.tsx'), `officeLiveInPreview() 를 부르는 곳: ${callers.join(', ') || '없음'}`);
+  const officeView = readFileSync(path.join(repoRoot, 'src', 'features', 'office', 'OfficeView.tsx'), 'utf8');
+  assert.ok(officeView.includes("import { officeLiveInPreview } from '@/components/widgets/whiteboard/liveRun';"));
+  assert.match(officeView, /mode=\{officeWhiteboardMode\(board\.number, isExplicitPlaygroundPreviewMode\(\) && !officeLiveInPreview\(\)\)\}/);
 });
 
 test('package.json — 두 빌드 모두 기본(배포) 모드로 묶고, 이 테스트가 배포 빌드의 테스트 묶음에 들어 있다', () => {
