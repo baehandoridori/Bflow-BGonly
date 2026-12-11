@@ -185,6 +185,14 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
 
   // 열리면 포커스를 패널로 옮긴다(무대에 남아 있으면 Tab 의 첫 자리가 멀다). 닫히면 부르는 쪽이 무대로 돌려준다.
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
+  // 닫기(닫기 단추 · Esc): 끌던 것이 있으면 이 누름에서 저장하고 닫는다. **패널이 사라질 때(언마운트)에는 저장하지 않는다** —
+  // 계정이 바뀌는 순간이면 앞 계정의 배치가 새 계정의 파일에 쓰일 수 있다(AGENTS.md '화면을 떠날 때 배치를 저장하는 코드를 넣지 않는다').
+  // 끌기는 손을 떼거나 놓쳤을 때 저장하므로, 누름 없이 화면이 바뀌는 길에서 잃는 것은 떼기 전의 끌기 하나뿐이다.
+  const close = useCallback(() => {
+    drag.current = null;
+    desk.commit();
+    onClose();
+  }, [desk, onClose]);
   // Esc: 패널을 닫는다. 그리는 동안에는 편집기의 키다(고른 네모 풀기) — 닫지 않는다.
   const drawingRef = useRef(drawing);
   drawingRef.current = drawing;
@@ -192,15 +200,13 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || drawingRef.current) return;
       event.preventDefault();
-      onClose();
+      close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [close]);
   // 그리기로 들어가거나 돌아올 때는 맨 위부터 보인다(같은 패널이라 내려 둔 자리가 남는다 — 그림판이나 책상 그림이 가려진다).
   useEffect(() => { if (rootRef.current) rootRef.current.scrollTop = 0; }, [drawing]);
-  // 패널을 떠날 때 끌던 것이 있으면 저장한다.
-  useEffect(() => () => desk.commit(), [desk]);
 
   const screens = view?.screens ?? 0;
   const shot = view ? deskShot(view.desk.tint, view.look) : null;
@@ -286,7 +292,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   const head = (
     <div className="office-px-head">
       <h2 id="office-mydesk-title">내 책상</h2>
-      <button type="button" className="office-deco-btn" onClick={onClose}>닫기</button>
+      <button type="button" className="office-deco-btn" onClick={close}>닫기</button>
     </div>
   );
 
@@ -335,7 +341,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
                   key={`${item.index}:${item.kind}`} type="button" className="office-mydesk-item"
                   style={{ left, top, zIndex: 100 + Math.round(item.z / OFFICE_MY_DESK_STEP), ...(ink ? { width: ink.w * dot, height: ink.h * dot } : null) }}
                   aria-label={itemName(item.kind)} aria-pressed={picked === item.index} aria-describedby="office-mydesk-keys"
-                  onPointerDown={(event) => onItemDown(event, item.index)} onPointerMove={onItemMove} onPointerUp={onItemUp} onPointerCancel={onItemUp}
+                  onPointerDown={(event) => onItemDown(event, item.index)} onPointerMove={onItemMove} onPointerUp={onItemUp} onPointerCancel={onItemUp} onLostPointerCapture={onItemUp}
                   onFocus={() => setPicked(item.index)} onKeyDown={(event) => onItemKey(event, item.index)}
                 >
                   {own

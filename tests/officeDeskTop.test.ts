@@ -424,6 +424,25 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true }), 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다');
 });
 
+test('leaving the panel never saves: a drag is saved when the hand lets go or the panel is closed by a press — not when the panel goes away', () => {
+  // AGENTS.md: no saving of the layout file on leaving a screen — at an account change the old account's layout could land in the new one's file.
+  const panel = text('../src/features/office/ui/OfficeMyDeskPanel.tsx').replace(/\r\n/g, '\n'), view = text('../src/features/office/OfficeView.tsx');
+  assert.doesNotMatch(panel, /=> \(\) => desk\.commit\(\)/, 'no effect whose cleanup saves');
+  assert.doesNotMatch(panel, /return \(\) => \{?[^}\n]*commit\(/);
+  assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 2, 'on letting go, and on closing by the button or Esc');
+  assert.match(panel, /const close = useCallback\(\(\) => \{\n\s*drag\.current = null;\n\s*desk\.commit\(\);\n\s*onClose\(\);\n\s*\}, \[desk, onClose\]\);/);
+  assert.match(panel, /<button type="button" className="office-deco-btn" onClick=\{close\}>닫기<\/button>/);
+  assert.match(panel, /onPointerUp=\{onItemUp\} onPointerCancel=\{onItemUp\} onLostPointerCapture=\{onItemUp\}/, 'a drag that is taken away is saved as far as it went');
+  assert.doesNotMatch(view, /desk\.commit\(|deskStore\.commit\(/, 'the screen itself saves nothing of the desk on its own');
+  // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
+  const kept: OfficeMyDesk[] = [];
+  const store = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 0 }] }, onCommit: (mine) => kept.push(mine) });
+  store.move(0, 5, 2, 0, false);
+  assert.deepEqual([store.getState().items[0], kept.length], [{ kind: 'mug', x: 5, z: 2 }, 0]);
+  store.commit();
+  assert.deepEqual(kept, [{ items: [{ kind: 'mug', x: 5, z: 2 }] }]);
+});
+
 test('the layout file: `myDesk` beside `mySeat`, written only when there is something, read leniently, and an old file comes out as it went in', () => {
   const base = { version: 1, layout: DEFAULT_OFFICE_LAYOUT, mySeat: DEFAULT_OFFICE_MY_SEAT };
   // read leniently: a wrong thing drops only itself
