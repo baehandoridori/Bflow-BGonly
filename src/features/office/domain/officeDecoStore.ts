@@ -1115,8 +1115,11 @@ export class OfficeDecoStore {
    * mods.add(Shift): 가구 도구에서 누른 가구를 고른 것에 더하거나 빼고, 빈 바닥에서 끄는 네모는 고른 것에 더한다.
    */
   pointerDown(point: OfficeAim, mods: { add?: boolean } = {}): boolean {
+    if (!this.state.edit.on) return false;
+    // 앞의 끌기가 끝나지 않은 채 다시 눌렸다('뗐다'가 오지 않았다 — 끄는 사이 창이 마우스를 놓쳤다, 손가락이 둘이다): 앞의 것은 놓지 않고
+    // 끝낸다(pointerCancel 과 같다). 끌기가 둘 겹치면 뗄 때 하나만 끝나고, 남은 덩어리가 단추 없이 마우스를 따라다니다 엉뚱한 데 놓인다.
+    this.pointerCancel();
     const { edit, deco } = this.state;
-    if (!edit.on) return false;
     this.aim = point;
     if (edit.tool === 'floor' || edit.tool === 'erase') {
       const cx = Math.floor(point.x), cz = Math.floor(point.z);
@@ -1423,6 +1426,9 @@ export class OfficeDecoStore {
 
   private put(deco: OfficeDeco, edit: OfficeEditState): void {
     edit = this.settlePicks(deco, edit);
+    // '끌거나 방향키로 함께 옮깁니다'는 여럿을 골라 둔 동안에만 맞는 말이다. 고른 것이 하나 이하가 되면(빈 바닥이나 덩어리 밖의 가구를
+    // 눌렀다, 고른 것 하나만 눌렀다 뗐다) 그 줄을 지운다 — 방향키는 다시 걷기다. 방금 한 일을 알리는 줄(옮겼어요 · 색을 바꿨어요)은 그대로다.
+    if (this.picks.length < 2 && edit.message.endsWith(GROUP_HINT)) edit = { ...edit, message: '' };
     // 끄던 것이 패널에서 사라진다(색 창을 연 채 빈 바닥이나 다른 가구를 눌렀다, 다른 방을 골랐다): 그 창의 '닫혔다'는 오지 않거나
     // 다른 것의 색을 들고 온다. 끄던 색은 여기서 저장하고 끝낸다.
     if (this.live && !(edit.on && this.live.shown(edit))) this.closeLive();

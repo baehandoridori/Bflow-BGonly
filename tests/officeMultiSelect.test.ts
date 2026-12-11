@@ -983,3 +983,122 @@ test('many picks, moves, turns, copies and removals in a row: the office holds a
   for (const key of ['bands', 'moves', 'refused', 'nudges', 'turns', 'copies', 'removals', 'tints', 'undos'] as const) assert.ok(total[key] >= 5, `${key}: ${total[key]}`);
   assert.ok(total.largest >= 10, `the largest group: ${total.largest}`);
 });
+
+// ─── the line under the stage once the group is let go (found by the independent check of 3-7) ───
+
+test('"끌거나 방향키로 함께 옮깁니다" is said only while several are picked: letting go of the group takes the line away', () => {
+  const TOGETHER = /함께 옮깁니다\.$/;
+  const { store, saved } = open();
+  /** the two desks, picked the way a person does it: a press, then Shift+press */
+  const pair = (): void => {
+    press(store, { x: 12.5, z: 8.5 });
+    press(store, { x: 3, z: 2.5 });
+    press(store, { x: 7, z: 2.5 }, true);
+    assert.deepEqual(picked(store), ['a', 'c']);
+    assert.equal(said(store), '골랐어요: 가구 2개. 끌거나 방향키로 함께 옮깁니다.');
+  };
+  // a press on bare floor: nothing is picked, the arrows walk again — the line must not go on saying they move furniture.
+  // It is gone on the press already (that is when the picks go), not only on the release.
+  pair();
+  store.pointerDown({ x: 12.5, z: 8.5 });
+  assert.deepEqual([picked(store), said(store)], [[], '']);
+  store.pointerUp();
+  assert.deepEqual([picked(store), said(store)], [[], '']);
+  // one of the picked, pressed and let go without a drag: that one alone
+  pair();
+  press(store, { x: 3, z: 2.5 });
+  assert.deepEqual([picked(store), store.getState().edit.selectedId, said(store)], [['a'], 'a', '']);
+  // a piece outside the group: that one alone, from the press on
+  pair();
+  store.pointerDown({ x: 10.5, z: 2.5 });
+  assert.deepEqual([picked(store), store.getState().edit.selectedId, said(store)], [['d'], 'd', '']);
+  store.pointerUp();
+  // the same line after everything in the room (Ctrl+A) and after a copy
+  store.pickAll({ x: 4.5, z: 4.5 });
+  assert.match(said(store), TOGETHER);
+  press(store, { x: 12.5, z: 8.5 });
+  assert.deepEqual([picked(store), said(store)], [[], '']);
+  pair();
+  store.duplicateSelected();
+  assert.equal(said(store), '복제했어요: 가구 2개. 끌거나 방향키로 함께 옮깁니다.');
+  assert.equal(picked(store).length, 2);
+  press(store, { x: 12.5, z: 8.5 });
+  assert.deepEqual([picked(store), said(store)], [[], '']);
+  // while two or more stay picked the line stays: Shift+press on bare floor changes nothing, a drag out and back neither
+  pair();
+  press(store, { x: 12.5, z: 8.5 }, true);
+  assert.deepEqual([picked(store).length, TOGETHER.test(said(store))], [2, true]);
+  store.pointerDown({ x: 3, z: 2.5 });
+  store.pointerMove({ x: 5, z: 2.5 });
+  store.pointerMove({ x: 3, z: 2.5 });
+  store.pointerUp();
+  assert.deepEqual([picked(store).length, TOGETHER.test(said(store))], [2, true]);
+  // what was done stays said: the line about a move is still true after the group is let go
+  store.nudge(0, -1);
+  assert.equal(said(store), '옮겼어요: 가구 2개');
+  press(store, { x: 12.5, z: 8.5 });
+  assert.deepEqual([picked(store), said(store)], [[], '옮겼어요: 가구 2개']);
+  // only the copy and the move were edits
+  assert.equal(saved.length, 2);
+});
+
+// ─── a press while a drag is still open (the release never came: the window lost the mouse mid-drag, or a second finger) ───
+
+test('a new press ends the drag that was still open, without dropping it there: two drags never overlap, nothing is left following the mouse', () => {
+  const { store, saved } = open();
+  const still = (why: string): void => {
+    assert.deepEqual([store.isDragging(), store.getBand(), store.getGroup()?.dragging ?? false, store.getDrag()], [false, null, false, null], why);
+  };
+  // the two desks are being hauled south when the next press comes — on bare floor (that press starts a band)
+  press(store, { x: 3, z: 2.5 });
+  press(store, { x: 7, z: 2.5 }, true);
+  store.pointerDown({ x: 3, z: 2.5 });
+  store.pointerMove({ x: 3, z: 5.5 });
+  assert.deepEqual([store.getGroup()!.dragging, store.getGroup()!.items[0].box.z0], [true, 5]);
+  assert.equal(store.pointerDown({ x: 12.5, z: 8.5 }), true);
+  assert.equal(store.getGroup(), null, 'the haul is over on the press: the pieces are shown where they stand');
+  store.pointerMove({ x: 12.6, z: 8.6 });
+  store.pointerUp();
+  still('one release ends everything');
+  // the mouse moves on with no button held: nothing goes with it, and nothing was moved
+  store.pointerMove({ x: 5, z: 8 });
+  store.pointerUp();
+  assert.deepEqual([props(store), saved.length, store.getState().canUndo], [PIECES, 0, false]);
+  // a band left open, then a press on a piece: that piece's drag alone
+  store.pointerDown({ x: 12, z: 4 });
+  store.pointerMove({ x: 14, z: 5.5 });
+  assert.deepEqual(store.getBand(), { x0: 12, z0: 4, x1: 14, z1: 5.5 });
+  assert.equal(store.pointerDown({ x: 10.5, z: 2.5 }), true);
+  assert.deepEqual([store.getBand(), store.getDrag()], [null, { id: 'd', x: 10, z: 2 }]);
+  store.pointerMove({ x: 11.5, z: 2.5 });
+  store.pointerUp();
+  still('the plant was dragged a cell east and dropped');
+  assert.deepEqual([at(store, 'd'), saved.length, said(store)], [[11, 2, 0], 1, '옮겼어요: 화분']);
+  // one piece left mid-drag, then a press on bare floor: it is not dropped where the mouse had taken it
+  store.pointerDown({ x: 11.5, z: 2.5 });
+  store.pointerMove({ x: 13.5, z: 6.5 });
+  assert.deepEqual(store.getDrag(), { id: 'd', x: 13, z: 6 });
+  store.pointerDown({ x: 12.5, z: 8.5 });
+  assert.equal(store.getDrag(), null);
+  store.pointerUp();
+  still('the press on bare floor let go of it');
+  assert.deepEqual([at(store, 'd'), saved.length, picked(store)], [[11, 2, 0], 1, []]);
+  // The window loses the mouse in the middle of a drag: the engine (Electron 33) sends neither a release nor a cancel, only
+  // "capture lost". The stage ends the drag on that as well — after an ordinary release it comes second and finds nothing to end.
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /canvas\.addEventListener\('lostpointercapture', this\.onPointerCancel\);/);
+  assert.match(stage, /canvas\.removeEventListener\('lostpointercapture', this\.onPointerCancel\);/);
+  assert.match(stage, /private readonly onPointerCancel = \(\): void => \{\r?\n\s*this\.deco\.pointerCancel\(\);/);
+  press(store, { x: 3, z: 2.5 });
+  press(store, { x: 7, z: 2.5 }, true);
+  store.pointerDown({ x: 3, z: 2.5 });
+  store.pointerMove({ x: 3, z: 5.5 });
+  store.pointerCancel();
+  still('capture lost: the haul is over');
+  store.pointerMove({ x: 9, z: 8 });
+  assert.deepEqual([at(store, 'a'), at(store, 'c'), picked(store), saved.length], [[2, 2, 0], [6, 2, 0], ['a', 'c'], 1], 'nothing moved, the two are still picked');
+  // after an ordinary release the same call changes nothing: the move stays
+  drag(store, { x: 3, z: 2.5 }, { x: 3, z: 5.5 });
+  store.pointerCancel();
+  assert.deepEqual([at(store, 'a'), at(store, 'c'), saved.length, said(store)], [[2, 5, 0], [6, 5, 0], 2, '옮겼어요: 가구 2개']);
+});
