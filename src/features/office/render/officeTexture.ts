@@ -28,9 +28,16 @@ export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels):
 }
 
 // 도트 스프라이트: 화면을 향해 세우되, 가려짐은 '발밑에 똑바로 선 판'처럼 계산한다(그냥 세우면 뒤에 있는 의자 등받이가
-// 사람을 가린다). rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
+// 사람을 가린다). 점마다 '그 점을 지나는 시선이 그 판과 만나는 자리'의 깊이를 쓴다. 원근이 있으면 그 자리의 높이는 화면의 어디에
+// 서 있느냐에 따라 다르다(화면 아래쪽일수록 높다) — 기울기 하나로 정한 높이를 쓰면 화면 아래쪽에서는 바로 뒤에 있는 벽에 허리가
+// 묻혔다(시점 62/60 에서 그림의 1/5). 판의 깊이(-1~1)는 화면에서 곧게 변한다(here 에 비례): 귀퉁이의 값을 넘기면 그 사이는 정확하다.
+// 판이 카메라의 가까운 한계보다 앞에 나오는 점은 그 한계에 그린다(무엇보다도 앞 — 그 시선에서 판보다 앞에 있는 것은 없다).
+// 먼 한계를 넘는 점(발밑보다 아래로 내려간 판)은 그리지 않는다. 카메라는 늘 북쪽을 보므로 판은 남쪽(z)을 향해 선다: feet 는
+// 판이 카메라 발밑에서 북쪽으로 떨어진 거리(음수가 북쪽)다. 가장 가파른 시점의 화면 맨 아랫줄에서는 발이 카메라 발밑이거나 그
+// 남쪽(화면 밖)에 놓일 수 있다 — 그 판은 어떤 시선과도 만나지 않으므로 통째로 맨 앞에 그린다(그보다 남쪽에 보이는 것은 없다).
+// rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
 const SPRITE_VERTEX = [
-  'uniform vec2 size; uniform float stretch; uniform float rot; varying vec2 vUv;',
+  'uniform vec2 size; uniform float rot; varying vec2 vUv; varying float vDepth;',
   'void main() {',
   '  vUv = uv;',
   '  vec2 q = vec2(position.x * size.x, (position.y - 0.5) * size.y);',
@@ -38,19 +45,29 @@ const SPRITE_VERTEX = [
   '  q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) + vec2(0.0, 0.5 * size.y);',
   '  vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
   '  vec4 bb = projectionMatrix * (a + vec4(q, 0.0, 0.0));',
-  '  vec4 up = projectionMatrix * viewMatrix * modelMatrix * vec4(q.x, q.y * stretch, 0.0, 1.0);',
-  '  gl_Position = vec4(bb.xy, up.z / up.w * bb.w, bb.w);',
+  '  vec3 n = viewMatrix[2].xyz;',
+  '  float feet = dot(n, a.xyz), here = feet + dot(n.xy, q);',
+  '  vDepth = feet > -1e-4 ? -2.0 : -projectionMatrix[2][2] - projectionMatrix[3][2] * here / (feet * a.z);',
+  '  gl_Position = vec4(bb.xy, 0.0, bb.w);',
   '}',
 ].join('\n');
-const SPRITE_FRAGMENT = 'uniform sampler2D map; varying vec2 vUv;\nvoid main() { vec4 c = texture2D(map, vUv); if (c.a < 0.5) discard; gl_FragColor = c; }';
+const SPRITE_FRAGMENT = [
+  'uniform sampler2D map; varying vec2 vUv; varying float vDepth;',
+  'void main() {',
+  '  vec4 c = texture2D(map, vUv);',
+  '  if (c.a < 0.5 || vDepth > 1.0) discard;',
+  '  gl_FragDepth = max(vDepth, -1.0) * 0.5 + 0.5;',
+  '  gl_FragColor = c;',
+  '}',
+].join('\n');
 
 /**
- * 세워 둔 도트 그림의 재질. width·height 는 칸 단위. stretch 는 장면이 쥔 값을 그대로 넘긴다(카메라 기울기가 바뀌면
- * 모든 스프라이트가 함께 따라간다). 발밑이 원점인 1×1 판(OfficeScene 의 spriteGeometry)에 건다.
+ * 세워 둔 도트 그림의 재질. width·height 는 칸 단위. 가려짐은 카메라가 어디에 있든 그리는 쪽이 스스로 맞춘다(장면에서 받을 값이
+ * 없다). 발밑이 원점인 1×1 판(OfficeScene 의 spriteGeometry)에 건다.
  */
-export function officeSpriteMaterial(map: Texture, width: number, height: number, stretch: { value: number }): ShaderMaterial {
+export function officeSpriteMaterial(map: Texture, width: number, height: number): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, stretch, rot: { value: 0 } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 } },
     vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
   });
 }

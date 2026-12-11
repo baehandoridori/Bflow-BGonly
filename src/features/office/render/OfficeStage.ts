@@ -63,7 +63,7 @@ import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
-  officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
+  officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
   officeVentAimed, officeVentInReach, officeVentName,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
@@ -811,11 +811,19 @@ export class OfficeStage {
     return this.project(x, 0, z);
   }
 
-  /** 보드의 판이 화면에 보이는 자리. */
+  /**
+   * 보드의 판이 화면에 보이는 자리: 그림이 그려지는 깊이에서 네 귀퉁이를 모두 담는 네모다. 원근이 있으면 판은 사다리꼴로 보여서
+   * 두 귀퉁이만으로는 한쪽이 잘린다(원근 60 에서 폭의 1/6 까지 — 패널이 판에서 자라나는 움직임이 판보다 좁은 데서 시작했다).
+   */
   private boardRect(item: OfficeWallItem): OfficeScreenRect | null {
-    const a = this.project(item.from, item.y1, item.line), b = this.project(item.to, item.y0, item.line);
-    if (!a || !b) return null;
-    const rect = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+    const z = officeBoardFaceZ(this.grid, item);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of [[item.from, item.y0], [item.from, item.y1], [item.to, item.y0], [item.to, item.y1]]) {
+      const at = this.project(x, y, z);
+      if (!at) return null;
+      x0 = Math.min(x0, at.x); y0 = Math.min(y0, at.y); x1 = Math.max(x1, at.x); y1 = Math.max(y1, at.y);
+    }
+    const rect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     return rect.w > 1 && rect.h > 1 ? rect : null;
   }
 
@@ -907,7 +915,6 @@ export class OfficeStage {
     camera.updateProjectionMatrix();
     camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
     camera.updateMatrixWorld();
-    this.scene.stretch.value = pose.stretch;
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);

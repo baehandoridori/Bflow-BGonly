@@ -13,6 +13,7 @@
  * - 꾸미는 동안의 물러나기: 휠 한 칸에 도트 굵기를 한 단계씩 줄이고, 1배 아래로는 2배·4배로 줄여 그린다(officeZoomView).
  */
 import { OFFICE_TEXEL, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
+import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 
 export const OFFICE_CAMERA_TILT_DEG = 50;
 export const OFFICE_CAMERA_FOV_DEG = 26;
@@ -141,11 +142,21 @@ export function officeLowResView(deviceWidth: number, deviceHeight: number, scal
  * 원근이 셀수록 카메라는 가까이 온다(보는 점까지의 거리 = halfHeight ÷ persp). 화면이 담는 범위가 좁은데(작은 창, 굵은 도트)
  * 원근까지 세면 카메라가 벽 높이까지 내려와 가까운 벽이 잘리고 그 속이 보인다. 그래서 카메라가 바닥에서 CAMERA_HEIGHT_MIN 보다
  * 낮아지지 않는 데까지만 원근을 준다 — 그 너머로는 원근 막대를 올려도 화면이 같다.
+ *
+ * 위에서 내려다볼수록도 원근을 덜 준다: 기울기에 화각의 절반을 더한 것이 90도를 넘으면 화면 아래쪽에 카메라의 발밑보다 남쪽 바닥이
+ * 들어온다. 그 바닥은 북쪽에서 돌아보는 셈이라 거기 선 벽이 보는 사람 쪽(화면 아래)으로 누워 그 앞에 선 사람을 덮고(그 벽은
+ * 내려가지도 않는다 — officeWallHides 는 카메라가 남쪽에 있다고 본다), 화면 위쪽으로 세워 그리는 사람·화분과도 앞뒤가 어긋난다.
+ * 그래서 화면의 맨 아래 줄이 카메라의 바로 밑을 넘지 않는 데까지만 준다(tan(화각 ÷ 2) ≤ cos ÷ sin): 기울기 60 까지는 원근 막대의
+ * 끝(60)까지 그대로이고, 70 에서 40, 80 에서 20 까지다.
  */
 function optics(tiltDeg: number, fovDeg: number, halfHeight: number): { sin: number; cos: number; persp: number; fov: number } {
   const tilt = tiltDeg * Math.PI / 180, sin = Math.sin(tilt), cos = Math.cos(tilt);
-  const asked = Math.max(fovDeg, FOV_FLOOR_DEG), wide = Math.tan(asked * Math.PI / 360), limit = halfHeight * sin / CAMERA_HEIGHT_MIN;
-  return wide <= limit || !(limit > 0) ? { sin, cos, persp: wide, fov: asked } : { sin, cos, persp: limit, fov: Math.atan(limit) * 360 / Math.PI };
+  const asked = Math.max(fovDeg, FOV_FLOOR_DEG), wide = Math.tan(asked * Math.PI / 360);
+  const height = halfHeight * sin / CAMERA_HEIGHT_MIN, floor = Math.tan(FOV_FLOOR_DEG * Math.PI / 360);
+  // 발밑 한계는 흉내의 바닥(2도)보다 좁아지지 않는다(똑바로 위에서 보는 값이 들어와도 카메라가 끝없이 멀어지지 않게).
+  const under = sin > 1e-9 ? Math.max(cos / sin, floor) : Infinity;
+  const limit = height > 0 ? Math.min(height, under) : under;
+  return wide <= limit ? { sin, cos, persp: wide, fov: asked } : { sin, cos, persp: limit, fov: Math.atan(limit) * 360 / Math.PI };
 }
 
 /**
@@ -281,18 +292,24 @@ export interface OfficeEye { x: number; y: number; z: number }
  * 벽 가림을 정하는 자리: 이 가로 벽(z = line 선 위, x 는 from~to)이 내 캐릭터를 가리는지.
  * 가리면 그 벽을 낮은 턱으로 내린다(render/OfficeScene.ts 의 stepWalls).
  *
- * eye(카메라의 자리)가 있으면 거기서 내 발까지 그은 선이 벽면을 지나는지로 정한다: 발이 가려지면 가려진 것이다(발이 보이면 몸은
+ * eye(카메라의 자리)가 있으면 거기서 내 발까지 그은 선이 벽을 지나는지로 정한다: 발이 가려지면 가려진 것이다(발이 보이면 몸은
  * 그보다 위에 보인다). 기울기가 낮거나 원근이 세면 벽은 더 먼 데까지 가리고, 화면의 먼 쪽(북쪽)에 있는 벽일수록 그렇다.
+ * 벽에는 두께가 있어서 발을 먼저 가리는 것은 벽의 내 쪽(북쪽) 윗모서리다 — 그 모서리는 벽 선에서 많아야 벽 두께만큼 북쪽에
+ * 있다(바깥벽은 선의 북쪽에 통째로, 방 사이 벽은 선 위에 반씩 선다). 높이는 거기서 잰다: 선에서 재면 그 두께만큼의 구간에서
+ * 벽이 서 있는 채로 발목이 벽 꼭대기에 가려진다. 방 사이 벽도 같은 값으로 본다(반 두께만큼 일찍 내려갈 뿐이다) — 보드를 누르는
+ * 쪽(officeInteract.ts)과 그리는 쪽이 벽 구간만 보고 같은 답을 내야 해서다.
  * eye 가 없으면 기본 시점의 거리(OFFICE_WALL_HIDE_REACH)로 정한다.
  */
 export function officeWallHides(wall: { line: number; from: number; to: number }, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
   const behind = wall.line - me.z;
   if (!(behind > 0)) return false;
   if (!eye) return behind <= OFFICE_WALL_HIDE_REACH && me.x >= wall.from - OFFICE_WALL_HIDE_SIDE && me.x <= wall.to + OFFICE_WALL_HIDE_SIDE;
-  // 발에서 카메라로 가는 선이 벽면(z = line)에 닿는 데까지의 비율. 카메라가 벽보다 북쪽이면 그 벽은 화면에 없다.
+  // 발에서 카메라로 가는 선이 벽 선(z = line)에 닿는 데까지의 비율. 카메라가 벽보다 북쪽이면 그 벽은 화면에 없다.
   const span = eye.z - me.z;
   if (!(span > behind)) return false;
-  const along = behind / span, y = eye.y * along, x = me.x + (eye.x - me.x) * along;
+  const along = behind / span, x = me.x + (eye.x - me.x) * along;
+  // 그 선이 벽의 내 쪽 면을 지날 때의 높이(벽 속에 서 있을 수는 없지만, 그런 값이 와도 0 아래로 내려가지 않게).
+  const y = eye.y * Math.max(0, behind - OFFICE_WALL_THICKNESS) / span;
   return y <= OFFICE_WALL_HEIGHT && x >= wall.from - OFFICE_WALL_HIDE_SIDE && x <= wall.to + OFFICE_WALL_HIDE_SIDE;
 }
 
@@ -311,8 +328,6 @@ export interface OfficeCameraPose {
   fov: number;
   near: number;
   far: number;
-  /** 세워 둔 도트 그림의 가려짐을 '발밑에 똑바로 선 판'으로 계산할 때 쓰는 늘림 값. */
-  stretch: number;
 }
 
 /**
@@ -323,6 +338,8 @@ export function officeCameraPose(focus: { x: number; z: number }, halfHeight: nu
   const { sin, cos, persp, fov } = optics(tiltDeg, fovDeg, halfHeight);
   const distance = halfHeight / persp;
   // 무대(바닥 아래 받침 ~ 벽 위 여유)에서 카메라에 가장 가까운 점과 가장 먼 점. 카메라는 x 축으로 기울지 않아 x 는 깊이와 무관하다.
+  // (세워 둔 그림의 가려짐은 발밑에 똑바로 선 판으로 계산한다 — 위에서 내려다볼수록 그 판은 키가 커져 이 한계보다 앞으로 나올 수
+  // 있다. 그런 점은 그리는 쪽이 가까운 한계에 그린다: render/officeTexture.ts.)
   const nearest = (OFFICE_WALL_HEIGHT + 2) * sin + (bounds.z1 + 1 - focus.z) * cos;
   const farthest = -1.5 * sin + (bounds.z0 - 1 - focus.z) * cos;
   return {
@@ -331,6 +348,5 @@ export function officeCameraPose(focus: { x: number; z: number }, halfHeight: nu
     fov,
     near: Math.max(0.5, distance - nearest - 0.5),
     far: distance - farthest + 0.5,
-    stretch: Math.min(3, 1 / Math.max(0.01, cos)),
   };
 }
