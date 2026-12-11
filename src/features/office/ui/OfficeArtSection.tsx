@@ -15,6 +15,7 @@ import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
+import { DecoGroup, DecoHelp } from './OfficeDecoKit';
 import { OfficeTilePreview } from './OfficeFloorSection';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
@@ -58,8 +59,7 @@ export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDe
   };
 
   return (
-    <section aria-labelledby="office-art-title">
-      <h2 id="office-art-title">직접 그린 그림 <span className="office-px-count">{arts.length}/{OFFICE_MAX_ARTS}</span></h2>
+    <DecoGroup id="office-art-title" title={<>직접 그린 그림 <span className="office-px-count">{arts.length}/{OFFICE_MAX_ARTS}</span></>}>
       {arts.length > 0 && (
         <ul className="office-art-list">
           {arts.map((piece) => {
@@ -101,10 +101,10 @@ export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDe
         </div>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
-      <p className="office-deco-help">
+      <DecoHelp>
         세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
-      </p>
-    </section>
+      </DecoHelp>
+    </DecoGroup>
   );
 }
 

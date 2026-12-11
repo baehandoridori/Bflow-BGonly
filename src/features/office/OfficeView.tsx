@@ -38,10 +38,12 @@ import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRa
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
+import { officeRoomTitle } from './domain/officeNames';
 import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from './officeSeatPrefs';
 import { officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
@@ -140,11 +142,17 @@ export default function OfficeView() {
           saveOfficeArt(bridge, library).then(() => { if (alive) setArtNote(''); }, () => { if (alive) setArtNote(OFFICE_ART_NOTES.saveFailed); });
         }
         : undefined;
-      setArt(new OfficeArtStore({ initial: loaded.art.library, writable: loaded.art.writable, onCommit: onArtCommit }));
-      setStore(new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit }));
+      const artStore = new OfficeArtStore({ initial: loaded.art.library, writable: loaded.art.writable, onCommit: onArtCommit });
+      setArt(artStore);
+      // 꾸미기에서 직접 고른 색(가구 · 벽 · 바닥 · 무늬)은 그림 파일의 '내 색'에 모은다: 도트 편집기와 한 벌이고, 껐다 켜도 남는다.
+      const decoStore = new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit });
+      decoStore.setRecent({ list: () => artStore.getState().colors, remember: (hex) => artStore.rememberColor(hex) });
+      setStore(decoStore);
     });
     return () => { alive = false; };
   }, [userId, canEdit]);
+  // 도트 편집기에서 새 색으로 그리면 '내 색'이 는다: 꾸미기의 최근에 쓴 색도 따라온다.
+  useEffect(() => (store && art ? art.subscribe(() => store.syncRecent()) : undefined), [store, art]);
 
   // ── 이 PC 의 설정: 화이트보드 바탕색(흰 종이가 기본 — 설정에서 직접 고른 색이 있으면 그 색)과 '사무실을 열면 내 자리 화면부터'. ──
   const [whiteboardBg, setWhiteboardBg] = useState(OFFICE_WHITEBOARD_PAPER);
@@ -155,6 +163,10 @@ export default function OfficeView() {
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
+  /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
+  const [seatNames, setSeatNames] = useState(false);
+  /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
+  const seatNamesTouched = useRef(false);
   // 시점(기울기와 원근). 설정을 읽기 전에는 이 실행에서 마지막으로 본 시점, 그것도 없으면 기본 시점이다.
   const [viewAngle, setViewAngle] = useState<OfficeViewAngle>(() => viewAngleKept ?? OFFICE_VIEW_DEFAULT);
   const viewAngleRef = useRef(viewAngle);
@@ -174,6 +186,7 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      if (!seatNamesTouched.current) setSeatNames(officeSeatNamesFromPrefs(prefs));
       // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
       // 설정 파일이 읽히지 않은 날에는 이 실행에서 보던 시점을 둔다.
       if (!viewUnsaved.current && (prefs || !viewAngleKept)) {
@@ -193,6 +206,15 @@ export default function OfficeView() {
       if (ok) return;
       setStartAtDesk(!next);
       say('설정을 저장하지 못했어요.');
+    });
+  }, [say]);
+  const changeSeatNames = useCallback((next: boolean) => {
+    seatNamesTouched.current = true;
+    setSeatNames(next);
+    // 시점과 같은 길로 적는다(있던 설정 파일이 이번에 읽히지 않으면 적지 않는다). 쓰지 못하면 알린다 — 보이는 것은 그대로 둔다.
+    void saveOfficeSeatNames({ load: loadPreferences, save: savePreferences }, next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('설정을 저장하지 못했어요. 다음에 열면 예전대로 보여요.');
     });
   }, [say]);
   const saveViewAngle = useCallback(() => {
@@ -358,6 +380,12 @@ export default function OfficeView() {
   boardsRef.current = boards;
   // 내가 선 방의 공기(화면 위의 표시). 자주 바뀌므로 state 가 아니라 작은 신호에 담아 그 표시만 다시 그린다.
   const airSignal = useMemo(() => createOfficeAirSignal(), []);
+  // 지금 있는 방: 무대가 '내가 선 방'이 바뀔 때 알린다. 제목('사무실') 아래에 그 방의 이름을 작은 글자로 적는다.
+  const [roomAt, setRoomAt] = useState(-1);
+  const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
+  const roomTitle = problem === 'none' && rooms ? officeRoomTitle(rooms, roomAt) : '';
+  const userNameRef = useRef(userName);
+  userNameRef.current = userName;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -371,6 +399,8 @@ export default function OfficeView() {
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
+        onRoom: setRoomAt,
+        userName: userNameRef.current,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -383,8 +413,13 @@ export default function OfficeView() {
       stage?.dispose();
       setPrompt('');
       airSignal.set(null);
+      setRoomAt(-1);
     };
   }, [attempt, store, art, say, airSignal]);
+  // 무대를 세운 뒤에 돈다: '자리 이름 보기'.
+  useEffect(() => {
+    stageRef.current?.setSeatNames(seatNames);
+  }, [seatNames, attempt, store, art]);
 
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
@@ -420,7 +455,12 @@ export default function OfficeView() {
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
-        <p className="office-chip">임시 그림</p>
+        {/* 지금 있는 방: 제목('사무실') 바로 아래의 작은 글자. 방을 옮기면 바뀐다. 화면 읽기 프로그램에는 바뀔 때 한 번 알린다. */}
+        <p className="sr-only" role="status">{roomTitle ? `지금 있는 방: ${roomTitle}` : ''}</p>
+        <div className="office-top">
+          {roomTitle && <p className="office-room" aria-hidden="true"><span key={roomTitle} className="office-room-name">{roomTitle}</span></p>}
+          <p className="office-chip">임시 그림</p>
+        </div>
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={() => { setCharWanted(false); setViewWanted(!viewOpen); }}>
@@ -468,9 +508,11 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} onSettle={focusStage} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
-      {viewOpen && <OfficeViewPanel angle={viewAngle} onChange={changeViewAngle} onSettle={focusStage} onClose={() => setViewWanted(false)} />}
+      {viewOpen && (
+        <OfficeViewPanel angle={viewAngle} onChange={changeViewAngle} seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={() => setViewWanted(false)} />
+      )}
       {board?.kind === 'whiteboard' && board.number !== null && (
         <OfficeWhiteboard
           key={board.id}

@@ -72,3 +72,23 @@ test('released versions read the art file this version saves, and refuse a drawi
   const unknownId = { ...clone(empty), arts: [{ id: 'art-d11-1', data: '' }] };
   assert.throws(() => assertReleasedReadArt(unknownId), /읽지 못한다/);
 });
+
+// Round 3, piece 3-4: a seat's name tag — a new optional field on a prop (`seat: { name?, owner? }`).
+test('released versions read a seat name tag by dropping it: the chair stays, with its place, turn and colour', () => {
+  const file = firstSaved() as Record<string, any>;
+  const plain = clone(file);
+  const chair = file.layout.props.findIndex((prop: { kind: string }) => prop.kind === 'chair');
+  file.layout.props[chair].tint = '#55597a';
+  plain.layout.props[chair].tint = '#55597a';
+  file.layout.props[chair].seat = { name: '한솔' };
+  file.layout.props[chair + 1].seat = { name: '민지', owner: 'user-2' };
+  const saved = parseOfficeSavedLayout(file);
+  assert.ok(saved);
+  assert.deepEqual(saved.layout.props[chair], { ...plain.layout.props[chair], seat: { name: '한솔' } });
+  assert.deepEqual(saved.layout.props[chair + 1].seat, { name: '민지', owner: 'user-2' });
+  for (const read of assertReleasedReadLayout(saved, 'seat name tags')) assert.deepEqual(read, plain, 'only the tags are lost');
+  // the recent colours of the decorating panel are the art file's own colours — a field every released version reads (at most 12)
+  const art = parseOfficeSavedArt({ version: 1, avatar: null, arts: [], colors: Array.from({ length: 12 }, (_, i) => `#0000${(i + 16).toString(16)}`) });
+  assert.ok(art);
+  for (const read of assertReleasedReadArt(art, 'twelve own colours')) assert.deepEqual(read, art);
+});

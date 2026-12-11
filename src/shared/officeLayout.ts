@@ -99,6 +99,21 @@ export interface OfficeWallItem {
   y1: number;
 }
 
+/** 자리 이름표에 적을 수 있는 글자 수(파일이 받는 한도). 꾸미기의 칸은 더 짧게 받는다(domain/officeDeco.ts 의 OFFICE_SEAT_NAME_INPUT). */
+export const OFFICE_SEAT_NAME_MAX = 24;
+
+/**
+ * 자리(의자)에 적어 둔 것. **없어도 되는 칸이다** — 이 칸을 모르는 옛 버전(v1.154.0 · v1.155.0)은 읽을 때 이 칸만 버린다
+ * (가구는 그대로다). 지금 쓰는 것은 이름표의 글자(name)뿐이다. owner 는 2단계에서 자리의 주인(계정 id)을 적을 자리로,
+ * 이 버전은 쓰지 않지만 적혀 있으면 읽고 다시 쓸 때 지키기만 한다. 둘 다 없으면 칸 자체를 두지 않는다.
+ */
+export interface OfficeSeatTag {
+  /** 이름표에 적은 글자. 없으면 이름표가 없다(내 자리는 내 이름이 뜬다). */
+  name?: string;
+  /** 자리의 주인(계정 id). 2단계의 자리 — 지금은 아무도 적지 않는다. */
+  owner?: string;
+}
+
 export interface OfficeProp {
   id: string;
   /** 가구 템플릿 이름. */
@@ -109,6 +124,8 @@ export interface OfficeProp {
   rot: 0 | 1 | 2 | 3;
   /** 고른 색(#rrggbb). 없으면 템플릿 기본색. */
   tint?: string;
+  /** 자리에 적어 둔 것(이름표). 없어도 되는 칸. */
+  seat?: OfficeSeatTag;
 }
 
 export interface OfficeSpawn { x: number; z: number; dir: OfficeFacing }
@@ -240,13 +257,35 @@ function parseWallItem(value: unknown): OfficeWallItem | null {
   return { id, kind: kind as OfficeWallItemKind, side: side as OfficeWallSide, line, from, to, y0, y1 };
 }
 
+/** 줄 바꿈 같은 조종 글자. 이름표 · 방 이름에는 들어가지 않는다. */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * 모르는 값을 자리에 적어 둔 것으로 읽는다. 아는 칸만 정해진 순서로 옮겨 담는다. **틀려도 가구를 버리지 않는다**: 이름이 글자가
+ * 아니거나 비었거나 너무 길거나 조종 글자가 들었으면 이름만, 주인이 id 모양이 아니면 주인만 뺀다. 남은 것이 없으면 undefined.
+ */
+export function parseOfficeSeatTag(value: unknown): OfficeSeatTag | undefined {
+  if (!isRecord(value)) return undefined;
+  const { name, owner } = value, tag: OfficeSeatTag = {};
+  if (typeof name === 'string' && name.length > 0 && name.length <= OFFICE_SEAT_NAME_MAX && name.trim() === name && !CONTROL_CHARS.test(name)) tag.name = name;
+  if (isId(owner) && !CONTROL_CHARS.test(owner)) tag.owner = owner;
+  return tag.name === undefined && tag.owner === undefined ? undefined : tag;
+}
+
 function parseProp(value: unknown): OfficeProp | null {
   if (!isRecord(value)) return null;
   const { id, kind, x, z, rot, tint } = value;
   if (!isId(id) || !isId(kind) || !isSpan(x) || !isSpan(z)) return null;
   if (rot !== 0 && rot !== 1 && rot !== 2 && rot !== 3) return null;
-  if (tint === undefined) return { id, kind, x, z, rot };
-  return isOfficeHexColor(tint) ? { id, kind, x, z, rot, tint } : null;
+  // 칸의 순서는 늘 같다(id · kind · x · z · rot · tint · 없어도 되는 칸들) — 예전 파일을 읽고 다시 쓴 글이 글자 하나 다르지 않게.
+  let prop: OfficeProp;
+  if (tint === undefined) prop = { id, kind, x, z, rot };
+  else if (isOfficeHexColor(tint)) prop = { id, kind, x, z, rot, tint };
+  else return null;
+  // 자리에 적어 둔 것은 없어도 되는 칸이다: 없거나 틀리면 칸 자체를 두지 않는다.
+  const seat = parseOfficeSeatTag(value.seat);
+  if (seat) prop.seat = seat;
+  return prop;
 }
 
 function parseList<T>(value: unknown, max: number, parse: (item: unknown) => T | null, idOf: (item: T) => string): T[] | null {
