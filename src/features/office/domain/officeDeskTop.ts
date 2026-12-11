@@ -153,6 +153,17 @@ export function officeMyDeskWithScreens(mine: OfficeMyDesk, desk: Pick<OfficePro
   return { items: mine.items, look };
 }
 
+/**
+ * 내가 덮어 둔 모양 옵션 하나를 지운다(그 뒤로는 배치의 값을 따라간다). 덮어 둔 것이 없으면 받은 것을 그대로 돌려준다.
+ * 꾸미기에서 내 책상의 그 옵션을 다시 고를 때 쓴다 — 어디서 고르든 마지막에 고른 것이 보이게.
+ */
+export function officeMyDeskWithoutLook(mine: OfficeMyDesk, key: string): OfficeMyDesk {
+  if (!mine.look || !Object.prototype.hasOwnProperty.call(mine.look, key)) return mine;
+  const look: Record<string, number> = {};
+  for (const name of Object.keys(mine.look).sort()) if (name !== key) look[name] = mine.look[name];
+  return Object.keys(look).length > 0 ? { items: mine.items, look } : { items: mine.items };
+}
+
 // ─── 소품의 자리 ───
 
 /** 윗면의 가장자리에서 이만큼은 비운다(칸). */
@@ -288,4 +299,16 @@ export function officeMyDeskView(props: readonly OfficeProp[], mySeat: string | 
   if (!desk) return null;
   const look = officeMyDeskLook(desk, mine), screens = officePropOption({ kind: desk.kind, look }, SCREENS);
   return { desk, look, screens, items: officeDeskPlaced(mine, screens) };
+}
+
+/** 내 책상을 정하는 데 든 것 넷: 가구 목록 · 내 자리 · 내 책상에 해 둔 것 · 칸 지도(방의 모양 — 벽 너머의 책상은 내 것이 아니다). */
+export interface OfficeMyDeskFrom { props: readonly OfficeProp[]; seat: string | null; mine: OfficeMyDesk | null; grid: OfficeGrid | null }
+
+/**
+ * 지어 둔 내 책상이 아직 맞는지: 그때 든 것 넷이 모두 그대로일 때만 그렇다. **칸 지도도 센다** — 가구는 하나도 안 바뀌었는데
+ * 방만 합쳐지거나 나뉘어도(꾸미기의 '방 합치기'와 그 되돌리기) 벽 너머의 책상이 내 책상이 되거나 내 책상이 아니게 된다.
+ * 넷은 바뀔 때마다 새 객체로 오므로 같은 객체인지로 견준다(무대가 마우스를 움직일 때마다 부른다 — 내용을 훑지 않는다).
+ */
+export function officeMyDeskFromSame(before: OfficeMyDeskFrom | null | undefined, now: OfficeMyDeskFrom): boolean {
+  return !!before && before.props === now.props && before.seat === now.seat && before.mine === now.mine && before.grid === now.grid;
 }
