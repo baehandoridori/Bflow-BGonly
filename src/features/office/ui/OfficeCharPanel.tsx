@@ -9,7 +9,8 @@
  *
  * 빈 방향: 어떤 방향의 그림이 통째로 비어 있으면 사무실은 그 방향만 기본 캐릭터로 대신 그린다(domain/officeSprite.ts 의
  * officeArtShown — 저장된 그림은 빈 채로 둔다). 뼈대 뒷판 때문에 빈 그림판이 비어 보이지 않을 수 있어, 포즈 단추에 작은 빈 네모로
- * 표시하고 한 줄로 알린다. 걷는 미리 보기도 사무실과 같은 그림을 보여 준다.
+ * 표시하고 한 줄로 알린다. 그 한 줄은 그림판 아래의 알림 줄에 띄운다(편집기가 할 말이 없을 때) — 그림판 위에 두면 빈 방향에 첫 점을
+ * 찍는 순간 줄이 사라지면서 그림판이 밀려 올라가, 긋던 획이 세 점 아래로 꺾였다. 걷는 미리 보기도 사무실과 같은 그림을 보여 준다.
  *
  * 내 방구 색도 여기서 고른다(G 를 누르면 나오는 가스의 색). 내 캐릭터와 같은 파일에 저장된다.
  */
@@ -109,23 +110,21 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
           editor={editor}
           art={art}
           backdrop={base[pose]}
+          hint={emptyNames ? `빈 방향(${emptyNames})은 사무실에서 기본 캐릭터로 보입니다.` : ''}
           above={(
-            <>
-              <div className="office-px-poses" role="group" aria-label="포즈">
-                {POSES.map((item) => {
-                  const blank = empty.includes(item.key);
-                  return (
-                    <button
-                      key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key}
-                      aria-label={blank ? `${item.name}, 빈 그림` : undefined} title={blank ? '빈 그림' : undefined} onClick={() => editor.setPose(item.key)}
-                    >
-                      {item.name}{blank && <i className="office-px-empty" aria-hidden="true" />}
-                    </button>
-                  );
-                })}
-              </div>
-              {emptyNames && <p className="office-px-blank" role="status">빈 방향({emptyNames})은 사무실에서 기본 캐릭터로 보입니다.</p>}
-            </>
+            <div className="office-px-poses" role="group" aria-label="포즈">
+              {POSES.map((item) => {
+                const blank = empty.includes(item.key);
+                return (
+                  <button
+                    key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key}
+                    aria-label={blank ? `${item.name}, 빈 그림` : undefined} title={blank ? '빈 그림' : undefined} onClick={() => editor.setPose(item.key)}
+                  >
+                    {item.name}{blank && <i className="office-px-empty" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
           )}
         />
       </section>

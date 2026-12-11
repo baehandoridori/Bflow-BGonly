@@ -189,11 +189,16 @@ export interface OfficePixelPaneProps {
   art: OfficeArtStore;
   /** 그림판 뒤에 흐리게 비출 그림(뼈대 뒷판). 없으면 그 조절이 보이지 않는다. */
   backdrop?: OfficePixels | null;
-  /** 그림판 바로 위에 끼울 것(캐릭터의 포즈 단추). */
+  /**
+   * 그림판 바로 위에 끼울 것(캐릭터의 포즈 단추). 그림에 따라 나타났다 사라지는 것은 여기에 두지 않는다 — 그림판이 그 높이만큼
+   * 밀려, 긋던 획이 어긋난다(빈 포즈에 첫 점을 찍는 순간 안내 한 줄이 사라져 그림판이 25px 올라갔다).
+   */
   above?: ReactNode;
+  /** 편집기가 할 말이 없을 때 알림 줄(그림판 아래 — 자리가 늘 잡혀 있다)에 띄울 한 줄. */
+  hint?: string;
 }
 
-export function OfficePixelPane({ editor, art, backdrop = null, above }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '' }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
@@ -252,7 +257,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, above }: OfficeP
           />
         </div>
       )}
-      <p className="office-px-say" role="status">{state.message}</p>
+      <p className="office-px-say" role="status">{state.message || hint}</p>
       <div className="office-deco-row">
         {/* 할 것이 없을 때도 단추를 끄지 않고 흐리게만 한다: 꺼진 단추는 포커스를 잃어, 누르던 손의 다음 키가 사무실 무대로 샌다. */}
         <button type="button" className="office-deco-btn" aria-disabled={!state.canUndo} onClick={() => editor.undo()}>되돌리기</button>
