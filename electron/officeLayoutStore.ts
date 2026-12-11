@@ -24,17 +24,25 @@ export type OfficeArtFileStore = OfficeFileStore<OfficeSavedArt>;
 type OfficeFileRules<T> = { fileName(userId: string): string; parse(value: unknown): T | null; problem(value: unknown): string | null };
 
 /**
- * 옛 버전이 덮어쓰기 전의 한 벌(v1.156.0~). 이미 배포된 v1.154.0 · v1.155.0 은 모르는 칸(벽 재질 · 문짝 · 창 모양 · 블라인드 · 모니터 수 ·
- * 자리 이름표)을 버리고 읽고, 그 앱에서 꾸미기를 한 번만 저장해도 그 칸들이 빠진 채로 본 파일을 통째로 다시 쓴다. 그 버전들은 고칠 수 없어 여기서 남긴다.
- *  - 저장할 때마다 방금 쓴 글을 본 파일 옆의 사본(<본 파일>.last-v1156)에도 둔다. 옛 버전은 이 사본을 모른다.
- *  - 저장하기 직전에 본 파일이 그 사본과 글자가 다르면(이 규칙을 모르는 무언가가 그 사이에 본 파일을 고쳐 썼거나 치웠다) 사본을
- *    <본 파일>.kept-<시각>-<번호> 로 옮겨 둔다. 가장 새 것 다섯 개만 남긴다. 되살리기는 손으로: 앱을 끄고 그 파일을 본 파일 이름으로 바꾼다.
+ * 덮어쓰기 전의 한 벌(v1.156.0~). 본 파일은 늘 통째로 다시 쓰이는데 버전마다 아는 칸이 다르다: 어느 버전이든 모르는 칸은 버리고 읽어,
+ * 그 앱에서 꾸미기를 한 번만 저장해도 그 칸들이 빠진 글이 본 파일을 덮는다(알림 없음). 이미 나간 버전은 고칠 수 없어 여기서 남긴다. 규칙은 둘이다.
+ *  A. 옛 버전이 이 버전의 글을 덮어쓴 경우 — 저장할 때마다 방금 쓴 글을 본 파일 옆의 사본(<본 파일>.last)에도 둔다(옛 버전은 사본을 모른다).
+ *     저장하기 직전에 본 파일이 그 사본과 글자가 다르면(사본을 모르는 무언가가 그 사이에 본 파일을 고쳐 썼다) 사본을
+ *     <본 파일>.kept-<시각>-<번호> 로 옮겨 둔다. 본 파일을 읽지 못했으면 다르다고 보고 옮기고, 본 파일이 없으면 덮어쓸 것이 없으니 옮기지 않는다.
+ *  B. 이 버전이 모르는 것이 든 글을 이 버전이 덮어쓰는 경우(더 새 버전이 저장한 파일) — 저장하기 직전에 본 파일의 글을 이 버전의 읽기 → 쓰기로
+ *     다시 만들어 보고(본 파일을 쓸 때와 같은 JSON.stringify), 글자가 다르면 = 이 버전이 그대로 되만들 수 없는 것이 들어 있으면 그 글을
+ *     <본 파일>.kept-<시각>-<번호> 로 한 벌 복사해 둔다(본 파일은 건드리지 않는다). 본 파일이 없거나 이 버전이 읽지 못하는 글이면 하지 않는다
+ *     (.broken 규칙의 몫이다). 바로 앞에 남긴 것과 글자가 같으면 또 남기지 않는다.
+ *     이 규칙은 '이 버전이 쓴 글은 이 버전이 읽고 다시 써도 글자가 같다'에 기댄다 — tests/officeLayoutStore.test.ts 의 OL-8h 가 쥐고 있다.
+ * 옮겨 둔 것은 A · B 를 함께 세어 가장 새 것 다섯 개만 남긴다. 되살리기는 손으로: 앱을 끄고 그 파일을 본 파일 이름으로 바꾼다.
+ * **사본은 잃을 것이 없을 때만 새 글로 바꾼다**: 옮겨 두려다 실패했거나 · 사본을 읽지 못했거나 · 본 파일이 없거나 · 규칙 B 의 복사가 실패했는데
+ * 그 글이 사본에 있으면, 이번 저장에서는 사본을 그대로 둔다(온전한 한 벌이 사본에 남아 다음 저장이 다시 옮겨 본다).
  * 사본 쪽은 전부 '되면 하고 안 되면 넘어간다': 제 파일 함수(keep)로 한 번씩만 해 보고(잠김을 기다리지 않는다) 실패는 본 저장에 닿지 않는다.
  * 읽기만 해서는 아무것도 만들지 않는다. 이름은 계정의 파일 이름 뒤에 붙으므로 다른 계정 · 다른 파일(.tmp · .broken-…)과 겹치지 않는다.
- * 저장 형식에 없어도 되는 새 칸을 더하는 버전은 사본 이름의 끝(v1156)을 제 버전으로 바꾼다 — 그래야 이 버전이 그 칸을 버리고 쓴 것을 알아챈다.
+ * 사본 이름은 버전과 무관하다 — 저장 형식에 새 칸을 더하는 버전이 따로 할 일은 없다(더 새 버전의 글은 규칙 B 가 남긴다).
  */
 export type OfficeKeepFiles = Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'readdir' | 'unlink'>;
-export const OFFICE_KEEP = { last: '.last-v1156', aside: '.kept-', max: 5 } as const;
+export const OFFICE_KEEP = { last: '.last', aside: '.kept-', max: 5 } as const;
 
 export function createOfficeLayoutStore(folder: string, files: OfficeLayoutFiles = fs, now: () => number = Date.now, keep: OfficeKeepFiles = fs): OfficeLayoutStore {
   return createOfficeFileStore(folder, { fileName: officeLayoutFileName, parse: parseOfficeSavedLayout, problem: officeSavedLayoutProblem }, files, now, keep);
@@ -84,26 +92,71 @@ function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, fil
     await waitOutLock(async () => { const handle = await files.open(temp, 'w'); try { await handle.writeFile(text, 'utf8'); await handle.sync(); } finally { await handle.close(); } });
     await waitOutLock(() => files.rename(temp, file));
   }
-  /** 사본 쪽에서 읽은 글. 없거나 읽지 못하면 null. */
-  async function keptText(file: string): Promise<string | null> {
-    try { return await keep.readFile(file, 'utf8'); } catch { return null; }
+  /** 사본 쪽에서 읽은 글. 파일이 없으면 null, 있는데 읽지 못했으면 undefined(무엇이 들었는지 모른다). */
+  async function keptText(file: string): Promise<string | null | undefined> {
+    try { return await keep.readFile(file, 'utf8'); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? null : undefined; }
   }
-  /** 저장 직전: 본 파일이 이 버전이 마지막으로 쓴 사본과 다르면 그 사본을 시각을 붙인 이름으로 옮겨 두고, 다섯 개를 넘는 옛것을 지운다. 던지지 않는다. */
-  async function setAsideIfChanged(file: string): Promise<void> {
+  /** 이 버전이 읽고 다시 쓴 글(본 파일을 쓸 때와 같은 직렬화). 이 버전이 읽지 못하는 글이면 null. */
+  function rewritten(text: string): string | null {
+    try { const saved = rules.parse(JSON.parse(text)); return saved ? JSON.stringify(saved) : null; } catch { return null; }
+  }
+  /** 이 파일의 옮겨 둔 것들(<본 파일>.kept-<시각>-<번호>), 새것부터. 그 모양이 아닌 이름(손으로 만든 것)은 세지 않는다. */
+  async function asides(file: string): Promise<string[]> {
+    const head = `${path.basename(file)}${OFFICE_KEEP.aside}`, mine: Array<{ name: string; at: number; serial: number }> = [];
+    for (const name of await keep.readdir(folder)) {
+      const stamp = name.startsWith(head) ? /^(\d+)-(\d+)$/.exec(name.slice(head.length)) : null;
+      if (stamp) mine.push({ name, at: Number(stamp[1]), serial: Number(stamp[2]) });
+    }
+    return mine.sort((a, b) => b.at - a.at || b.serial - a.serial).map((entry) => path.join(folder, entry.name));
+  }
+  /**
+   * 저장 직전(규칙 A · B): 덮어쓰이면 사라질 글을 시각을 붙인 이름으로 남기고, 다섯 개를 넘는 옛것을 지운다. 던지지 않는다.
+   * 돌려주는 값은 '저장 뒤에 사본을 새 글로 바꿔도 되는지'다 — 사본에만 남은 글이 있으면 false(사본을 그대로 둔다).
+   */
+  async function keepBeforeWrite(file: string): Promise<boolean> {
+    const last = `${file}${OFFICE_KEEP.last}`, asideName = () => `${file}${OFFICE_KEEP.aside}${now()}-${++kept}`;
+    let free = false, held = false, moved = '', added = false, text: string | null | undefined;
+    // A: 사본이 없으면 잃을 것이 없다. 본 파일과 같으면 그대로 둔다. 다르면(본 파일을 읽지 못한 것도) 사본을 옮겨 둔다.
+    //    사본을 읽지 못했거나 · 본 파일이 없거나 · 옮기지 못했으면 free 는 false 로 남는다.
     try {
-      const last = `${file}${OFFICE_KEEP.last}`, copy = await keptText(last);
-      if (copy === null || copy === await keptText(file)) return;
-      await keep.rename(last, `${file}${OFFICE_KEEP.aside}${now()}-${++kept}`);
-      const head = `${path.basename(file)}${OFFICE_KEEP.aside}`, mine: Array<{ name: string; at: number; serial: number }> = [];
-      for (const name of await keep.readdir(folder)) {
-        const stamp = name.startsWith(head) ? /^(\d+)-(\d+)$/.exec(name.slice(head.length)) : null;
-        if (stamp) mine.push({ name, at: Number(stamp[1]), serial: Number(stamp[2]) });
+      const copy = await keptText(last);
+      text = await keptText(file);
+      held = typeof copy === 'string' && copy === text;
+      if (copy === null || held) free = true;
+      else if (copy !== undefined && text !== null) {
+        const to = asideName();
+        await keep.rename(last, to);
+        free = added = true;
+        moved = to;
       }
-      mine.sort((a, b) => b.at - a.at || b.serial - a.serial);
-      for (const old of mine.slice(OFFICE_KEEP.max)) { try { await keep.unlink(path.join(folder, old.name)); } catch { /* 다음에 다시 지운다 */ } }
-    } catch { /* 사본은 되면 하고 안 되면 넘어간다 */ }
+    } catch { /* 옮기지 못했다: 사본이 그대로 남아 다음 저장이 다시 옮겨 본다 */ }
+    // B: 본 파일에 이 버전이 그대로 되만들 수 없는 것이 들어 있으면 그 글을 한 벌 복사해 둔다.
+    const mine = typeof text === 'string' ? rewritten(text) : null;
+    if (typeof text === 'string' && mine !== null && mine !== text) {
+      const temp = `${file}${OFFICE_KEEP.aside}new.tmp`;
+      try {
+        // 바로 앞에 남긴 것과 견준다(규칙 A 가 방금 옮긴 사본은 본 파일과 글자가 다른 것이라 건너뛴다). 견줄 수 없으면 남긴다.
+        let newest: string | null | undefined;
+        try { const before = (await asides(file)).filter((name) => name !== moved); newest = before.length ? await keptText(before[0]) : null; } catch { /* 목록을 읽지 못했다 */ }
+        if (newest !== text) {
+          await keep.writeFile(temp, text, 'utf8');
+          await keep.rename(temp, asideName());
+          added = true;
+        }
+      } catch {
+        // 복사하지 못했다. 그 글이 사본에 있으면 사본을 그대로 둔다(다음 저장에서 규칙 A 가 옮긴다).
+        if (held) free = false;
+        try { await keep.unlink(temp); } catch { /* 없거나 못 지웠다 — 다음 복사가 덮어쓴다 */ }
+      }
+    }
+    // 솎아 내기의 실패는 따로 삼킨다 — 남기기는 이미 끝났다.
+    if (added) {
+      try { for (const old of (await asides(file)).slice(OFFICE_KEEP.max)) { try { await keep.unlink(old); } catch { /* 다음에 다시 지운다 */ } } } catch { /* 다음에 다시 솎는다 */ }
+    }
+    return free;
   }
-  /** 저장 직후: 방금 본 파일에 쓴 글을 사본에도 둔다(임시 이름으로 쓴 뒤 바꾼다 — 쓰다 만 사본이 남지 않게). 던지지 않는다. */
+  /** 저장 직후(사본을 바꿔도 될 때만): 방금 본 파일에 쓴 글을 사본에도 둔다(임시 이름으로 쓴 뒤 바꾼다 — 쓰다 만 사본이 남지 않게). 던지지 않는다. */
   async function keepLast(file: string, text: string): Promise<void> {
     try {
       const last = `${file}${OFFICE_KEEP.last}`;
@@ -117,10 +170,10 @@ function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, fil
       const problem = rules.problem(value);
       if (problem) throw new Error(problem);
       const file = fileOf(userId), saved = rules.parse(value) as T;
-      await setAsideIfChanged(file);
+      const copyIsFree = await keepBeforeWrite(file);
       // 아는 칸만 옮겨 담은 값을 쓴다. 화면이 보낸 모르는 칸은 파일에 들어가지 않는다.
       await write(file, saved);
-      await keepLast(file, JSON.stringify(saved));
+      if (copyIsFree) await keepLast(file, JSON.stringify(saved));
     }),
     flush: async (maxMs = 2000) => {
       let timer: ReturnType<typeof setTimeout> | undefined;

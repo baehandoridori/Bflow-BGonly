@@ -10,10 +10,11 @@ import {
   parseOfficeSavedLayout,
 } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeSavedLayout } from '../src/shared/officeLayout.ts';
-import { officeArtFileName } from '../src/shared/officeArt.ts';
+import { officeArtFileName, officeBytesToBase64, parseOfficeSavedArt } from '../src/shared/officeArt.ts';
+import type { OfficeSavedArt } from '../src/shared/officeArt.ts';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, officeDecoToSaved, saveOfficeDeco } from '../src/features/office/officeDecoFile.ts';
 import { OFFICE_PREVIEW_KEY, readPreviewOfficeLayout, writePreviewOfficeLayout } from '../src/mocks/officePreviewStore.ts';
-import { OFFICE_RELEASED_LAYOUT } from './helpers/officeReleased.ts';
+import { OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT } from './helpers/officeReleased.ts';
 
 // The office layout this PC keeps (phase 1): the checks and the file name of the shared module; the store of main in a
 // temporary folder (never the app's own folder), on the real file functions wrapped so that each call is written down and can
@@ -64,8 +65,8 @@ function wrapped(log: unknown[][], fail: Fail = {}) {
   };
 }
 const named = (log: unknown[][]) => log.map(([name]) => name);
-/** Beside each file main keeps the last line this version wrote (OL-8); what it sets aside carries a time. */
-const KEEP_LAST = '.last-v1156', KEEP_ASIDE = '.kept-';
+/** Beside each file main keeps the last line it wrote (OL-8), under a name no version has in it; what it sets aside carries a time. */
+const KEEP_LAST = '.last', KEEP_ASIDE = '.kept-';
 const lastOf = (name: string) => `${name}${KEEP_LAST}`;
 
 test('OL-1: the shared module — the shape of the file, what may be written, and one file per account', () => {
@@ -532,10 +533,15 @@ test('OL-7: floor patterns — main\'s file, the preview\'s mirror and the scree
   assert.equal(OFFICE_SAVED_LAYOUT.version, 1, 'the file\'s version did not move: patterns are a key a room may have');
 });
 
-// OL-8 (v1.156.0): the copy main keeps of what it wrote last, and what it sets aside when something else has saved over the file.
-// The versions that are out (1.154.0, 1.155.0) drop the fields they do not know — wall materials, door leaves, window shapes,
-// blinds, desk options, seat names — and write the whole file back the first time anything is moved in them. They cannot be
-// changed any more, so this version leaves the last whole file in the folder where it can be put back by hand.
+// OL-8 (v1.156.0): what main leaves in the folder before a save writes over something that cannot be made again.
+// The file is always written whole, and every version drops the fields it does not know when it reads. Two rules:
+//  A (OL-8a to 8e) — an older version saved over what this one wrote. The versions that are out (1.154.0, 1.155.0) drop wall
+//    materials, door leaves, window shapes, blinds, desk options and seat names, and write the whole file back the first time
+//    anything is moved in them. So main keeps a copy of the last line it wrote beside the file (<file>.last), and sets that copy
+//    aside (<file>.kept-<time>-<count>) when the file is no longer the copy.
+//  B (OL-8f to 8h) — this version is about to save over a line with something in it that it does not know (a later version
+//    wrote it). If reading the file and writing it again, as this version does, does not give the very same text, the text is
+//    copied to <file>.kept-… first. The name of the copy has no version in it, and no version has to remember to change it.
 const NEW_FIELDS = ['wallSkins', 'look', 'seat', 'leaf', 'form', 'blind'];
 const asideIn = (folder: string, name: string) => readdirSync(folder).filter((entry) => entry.startsWith(`${name}${KEEP_ASIDE}`)).sort();
 const moved = (x: number) => saved({ layout: withProps([{ id: 'p-1', kind: 'desk', x, z: 4, rot: 0 }]), mySeat: null });
@@ -671,7 +677,10 @@ test('OL-8b: a released version saves over the file — the whole line from befo
       rmSync(folder, { recursive: true, force: true });
     }
   }
-  // something else broke the file: the read moves it aside as it always did, and the save that follows keeps the last whole line
+  // something else broke the file: the read moves it aside as it always did, and then there is no file. The save that follows
+  // has nothing to save over, so it moves nothing — and it leaves the copy alone, which still holds the last whole line.
+  // (A file that is not there is told from one that differs: the whole line goes aside one save later, and is in the folder
+  // all the while.)
   const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
   try {
     const name = officeLayoutFileName('1'), file = join(folder, name);
@@ -681,8 +690,20 @@ test('OL-8b: a released version saves over the file — the whole line from befo
     writeFileSync(file, '{"version":1,"layout":');
     assert.equal(await store.get('1'), null);
     await store.put('1', one);
+    assert.deepEqual(readdirSync(folder).sort(), [name, `${name}.broken-1765450000000-1`, lastOf(name)].sort());
+    assert.equal(readFileSync(file, 'utf8'), JSON.stringify(one));
+    assert.equal(readFileSync(`${file}${KEEP_LAST}`, 'utf8'), JSON.stringify(whole), 'the copy is left as it was');
+    // the next save finds a file that is not the copy: the whole line goes aside, and the copy follows the file again
+    await store.put('1', two);
     assert.deepEqual(readdirSync(folder).sort(), [name, `${name}.broken-1765450000000-1`, `${name}${KEEP_ASIDE}1765450000000-1`, lastOf(name)].sort());
     assert.equal(readFileSync(join(folder, `${name}${KEEP_ASIDE}1765450000000-1`), 'utf8'), JSON.stringify(whole));
+    assert.equal(readFileSync(`${file}${KEEP_LAST}`, 'utf8'), JSON.stringify(two));
+    // the file taken away by hand (no read in between): the same — nothing is moved, the copy is left, and the save goes through
+    rmSync(file);
+    await store.put('1', one);
+    assert.equal(asideIn(folder, name).length, 1);
+    assert.equal(readFileSync(`${file}${KEEP_LAST}`, 'utf8'), JSON.stringify(two));
+    assert.equal(readFileSync(file, 'utf8'), JSON.stringify(one));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -751,15 +772,16 @@ test('OL-8d: whatever fails on the copy\'s side, the save itself goes through, b
     ];
     await createOfficeLayoutStore(folder).put('1', moved(1));
     releasedAppSaves(file, '1.155.0');
-    // setting the copy aside is refused (and so is giving the new copy its name): the save is not
+    // setting the copy aside is refused (every rename of the copy's side is): the save is not. The move is tried once, with no
+    // waiting, and since it did not go through no new copy is started — the copy stays at the last one that was made (OL-8e)
     {
       const log: unknown[][] = [], tried: string[][] = [];
       const store = createOfficeLayoutStore(folder, wrapped(log), () => 1765450000000, keeping((step) => step === 'rename', tried));
       await store.put('1', moved(2));
       assert.deepEqual(log, steps(JSON.stringify(moved(2))));
       assert.equal(readFileSync(file, 'utf8'), JSON.stringify(moved(2)));
-      assert.deepEqual(tried.filter(([step]) => step === 'rename').map(([, from]) => from), [`${file}${KEEP_LAST}`, `${file}${KEEP_LAST}.tmp`], 'each tried once, with no waiting');
-      assert.deepEqual(asideIn(folder, name), []);
+      assert.deepEqual(tried.filter(([step]) => step !== 'readFile'), [['rename', `${file}${KEEP_LAST}`, `${file}${KEEP_ASIDE}1765450000000-1`]]);
+      assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name)]);
       assert.equal(readFileSync(`${file}${KEEP_LAST}`, 'utf8'), JSON.stringify(moved(1)), 'the copy stays at the last one that was made');
     }
     // every call of the copy's side is refused, or throws before it starts: the same
@@ -791,5 +813,358 @@ test('OL-8d: whatever fails on the copy\'s side, the save itself goes through, b
     assert.deepEqual(asideIn(folder, name).map((entry) => readFileSync(join(folder, entry), 'utf8')), [6, 7, 8, 9, 10].map((round) => JSON.stringify(moved(round))));
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+/** The six steps of a save of main's own, in order (OL-2a). Nothing of the copy's side is among them. */
+const saveSteps = (folder: string, file: string, text: string) => [
+  ['mkdir', folder, { recursive: true }], ['open', `${file}.tmp`, 'w'], ['writeFile', text, 'utf8'], ['sync'], ['close'], ['rename', `${file}.tmp`, file],
+];
+const LATER_KEYS = ['"myDesk"', '"kind":"veranda"', '"glow"'];
+/**
+ * The line a later version would write: all that is in `base`, and three things this version does not know — a key at the
+ * top (my desk), one on a room (what kind of room it is) and one on a piece. This version reads it, without the three.
+ */
+function laterLine(base: OfficeSavedLayout, mark = 1): string {
+  const file = JSON.parse(JSON.stringify(base)) as Record<string, any>;
+  file.myDesk = { items: [{ id: `d-${mark}`, kind: 'mug', x: 3, y: 2 }] };
+  file.layout.rooms[0].kind = 'veranda';
+  file.layout.props[0].glow = mark;
+  const text = JSON.stringify(file);
+  for (const key of LATER_KEYS) assert.ok(text.includes(key), key);
+  assert.deepEqual(parseOfficeSavedLayout(JSON.parse(text)), base, 'this version reads it, and drops the three');
+  return text;
+}
+const dots = (bytes: number, at: number) => { const data = new Uint8Array(bytes); data[at] = 200; data[at + 3] = 255; return officeBytesToBase64(data); };
+/** A pictures' file with all it can hold: the four poses, two drawn pictures, my colours, my gas colour. */
+const pictures = (): OfficeSavedArt => ({
+  version: 1, avatar: { D: dots(6144, 0), U: dots(6144, 4), L: dots(6144, 8), R: dots(6144, 12) },
+  arts: [{ id: 'art-s11-1', data: dots(4096, 0) }, { id: 'art-f22-3', data: dots(16384, 8) }], colors: ['#123456', '#abcdef'], gas: '#55aa33',
+});
+
+test('OL-8e: a copy that could not be set aside is not written over — the whole line waits in it for a save that can move it', async () => {
+  const { createOfficeLayoutStore } = await load('electron/officeLayoutStore.ts');
+  // Another program holds the copy for a moment. Either the one rename that would set it aside is refused, or the copy cannot
+  // even be read (held, not missing: what is in it is not known, so it is not taken for 'no copy'). Nothing else is refused —
+  // writing the new copy would go through, and would leave no whole line anywhere in the folder.
+  const refusals: Array<[string, (last: string) => (step: KeepStep, args: string[]) => boolean]> = [
+    ['the move is refused', (last) => (step, args) => step === 'rename' && args[0] === last],
+    ['the copy cannot be read', (last) => (step, args) => step === 'readFile' && args[0] === last],
+    ['neither the copy nor the file can be read', () => (step) => step === 'readFile'],
+  ];
+  for (const [what, refuse] of refusals) {
+    const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+    try {
+      const name = officeLayoutFileName('1'), file = join(folder, name), last = `${file}${KEEP_LAST}`;
+      let clock = 1765450000000;
+      const whole = decorated();
+      await createOfficeLayoutStore(folder).put('1', whole);
+      const before = readFileSync(file, 'utf8');
+      const stripped = releasedAppSaves(file, '1.155.0');
+      for (const key of NEW_FIELDS) assert.ok(before.includes(`"${key}"`) && !stripped.includes(`"${key}"`), key);
+      // this version saves: the save goes through by its six steps, and the copy's side stops where it was refused
+      const log: unknown[][] = [], tried: string[][] = [];
+      const held = createOfficeLayoutStore(folder, wrapped(log), () => clock, keeping(refuse(last), tried));
+      const next = { ...(JSON.parse(stripped) as OfficeSavedLayout), mySeat: DEFAULT_OFFICE_MY_SEAT };
+      await held.put('1', next);
+      assert.deepEqual(log, saveSteps(folder, file, JSON.stringify(next)), what);
+      assert.equal(readFileSync(file, 'utf8'), JSON.stringify(next), what);
+      assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name)], what);
+      assert.equal(readFileSync(last, 'utf8'), before, `${what}: the whole line is still in the folder`);
+      assert.deepEqual(tried.filter(([step]) => step === 'writeFile' || step === 'unlink'), [], `${what}: no new copy was started`);
+      assert.equal(tried.filter(([step]) => step === 'rename').length, what === 'the move is refused' ? 1 : 0, `${what}: one try, no waiting`);
+      // a second save while it is still held: the same
+      await held.put('1', { ...next, mySeat: null });
+      assert.equal(readFileSync(last, 'utf8'), before, what);
+      assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name)], what);
+      // the folder answers again: the next save sets the whole line aside, and only then starts a new copy
+      clock += 60_000;
+      await createOfficeLayoutStore(folder, fs, () => clock).put('1', next);
+      const aside = `${name}${KEEP_ASIDE}${clock}-1`;
+      assert.deepEqual(readdirSync(folder).sort(), [name, aside, lastOf(name)].sort(), what);
+      assert.equal(readFileSync(join(folder, aside), 'utf8'), before, what);
+      assert.deepEqual(parseOfficeSavedLayout(JSON.parse(readFileSync(join(folder, aside), 'utf8'))), whole, what);
+      assert.equal(readFileSync(last, 'utf8'), JSON.stringify(next), what);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+  // the other way round: the copy can be read and the file cannot (held for a moment — it is there). Whether they differ is
+  // not known, so the copy is set aside to be safe: a line too many in the folder rather than one too few
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const name = officeLayoutFileName('1'), file = join(folder, name), last = `${file}${KEEP_LAST}`;
+    await createOfficeLayoutStore(folder).put('1', moved(1));
+    const log: unknown[][] = [];
+    await createOfficeLayoutStore(folder, wrapped(log), () => 1765450000000, keeping((step, args) => step === 'readFile' && args[0] === file)).put('1', moved(2));
+    assert.deepEqual(log, saveSteps(folder, file, JSON.stringify(moved(2))));
+    const aside = `${name}${KEEP_ASIDE}1765450000000-1`;
+    assert.deepEqual(readdirSync(folder).sort(), [name, aside, lastOf(name)].sort());
+    assert.equal(readFileSync(join(folder, aside), 'utf8'), JSON.stringify(moved(1)));
+    assert.deepEqual([readFileSync(file, 'utf8'), readFileSync(last, 'utf8')], [JSON.stringify(moved(2)), JSON.stringify(moved(2))]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-8f: a line with something in it this version does not know is copied aside before it is saved over — once, and never by reading', async () => {
+  const { createOfficeLayoutStore, createOfficeArtFileStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const name = officeLayoutFileName('1'), file = join(folder, name), last = `${file}${KEEP_LAST}`;
+    let clock = 1765450000000;
+    const store = createOfficeLayoutStore(folder, fs, () => clock);
+    const texts = () => asideIn(folder, name).map((entry) => readFileSync(join(folder, entry), 'utf8'));
+    // a later version wrote the file, and its copy beside it (it keeps one as this version does). The copy is the file, so
+    // rule A sees nothing: the name of the copy says nothing of versions
+    const whole = decorated(), later = laterLine(whole);
+    writeFileSync(file, later);
+    writeFileSync(last, later);
+    // reading: what this version does not know is left out of what it hands on, and nothing in the folder moves
+    for (let n = 0; n < 3; n++) assert.deepEqual(await store.get('1'), whole);
+    assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name)]);
+    assert.deepEqual([readFileSync(file, 'utf8'), readFileSync(last, 'utf8')], [later, later]);
+    // the first save: the later version's line is copied aside as it stood, and the save itself is the same six steps
+    const log: unknown[][] = [], next = { ...whole, mySeat: null };
+    await createOfficeLayoutStore(folder, wrapped(log), () => clock).put('1', next);
+    assert.deepEqual(log, saveSteps(folder, file, JSON.stringify(next)));
+    const aside = `${name}${KEEP_ASIDE}${clock}-1`;
+    assert.deepEqual(readdirSync(folder).sort(), [name, aside, lastOf(name)].sort());
+    assert.equal(readFileSync(join(folder, aside), 'utf8'), later, 'the very text, with what this version cannot write');
+    assert.equal(readFileSync(file, 'utf8'), JSON.stringify(next));
+    assert.equal(readFileSync(last, 'utf8'), JSON.stringify(next));
+    for (const key of LATER_KEYS) assert.ok(!readFileSync(file, 'utf8').includes(key), `${key} is not in what this version wrote`);
+    // from here on the file is a line this version wrote, and that it can write again: nothing more is set aside
+    for (let round = 1; round <= 4; round++) {
+      clock += 60_000;
+      await store.put('1', { ...next, mySeat: round % 2 ? 'p-906' : null });
+      for (let n = 0; n < 2; n++) await store.get('1');
+    }
+    assert.deepEqual(asideIn(folder, name), [aside]);
+    // put back by hand (the app closed), the later version finds each of its three again
+    const back = JSON.parse(texts()[0]);
+    assert.deepEqual([back.myDesk.items[0].kind, back.layout.rooms[0].kind, back.layout.props[0].glow], ['mug', 'veranda', 1]);
+    // the later version saves once more, and this version after it: that line too, under a later name
+    const second = laterLine(whole, 2);
+    writeFileSync(file, second);
+    writeFileSync(last, second);
+    clock += 60_000;
+    await store.put('1', next);
+    assert.deepEqual(texts(), [later, second]);
+    // a line that reads the same but is not written the way this version writes (spaced out by hand) cannot be made again
+    // letter for letter either: it is set aside once as well
+    const spaced = JSON.stringify(next, null, 2);
+    writeFileSync(file, spaced);
+    writeFileSync(last, spaced);
+    clock += 60_000;
+    await store.put('1', next);
+    assert.deepEqual(texts(), [later, second, spaced]);
+    // what this version cannot read at all is not for this rule to keep (reading puts such a file aside as broken — OL-2b)
+    for (const text of ['{"version":1,"layout":', JSON.stringify({ ...next, version: 2, myDesk: {} }), JSON.stringify({ ...next, layout: { ...next.layout, rooms: [] } }), '']) {
+      writeFileSync(file, text);
+      writeFileSync(last, text);
+      clock += 60_000;
+      await store.put('1', next);
+      assert.deepEqual(texts(), [later, second, spaced], text.slice(0, 30));
+      assert.equal(readFileSync(file, 'utf8'), JSON.stringify(next));
+    }
+    assert.deepEqual(readdirSync(folder).filter((entry) => entry.endsWith('.tmp') || entry.includes('.broken-')), []);
+
+    // the pictures' file by the same rule: a key at the top this version does not know (pictures for my desk)
+    const arts = createOfficeArtFileStore(folder, fs, () => clock);
+    const artName = officeArtFileName('1'), artFile = join(folder, artName);
+    const mine = pictures(), laterArt = JSON.stringify({ ...mine, deskArts: [{ id: 'desk-1', data: 'AAAA' }] });
+    writeFileSync(artFile, laterArt);
+    writeFileSync(`${artFile}${KEEP_LAST}`, laterArt);
+    assert.deepEqual(await arts.get('1'), mine);
+    assert.deepEqual(asideIn(folder, artName), [], 'reading sets nothing aside');
+    await arts.put('1', { ...mine, colors: ['#000000'] });
+    assert.deepEqual(asideIn(folder, artName), [`${artName}${KEEP_ASIDE}${clock}-1`]);
+    assert.equal(readFileSync(join(folder, asideIn(folder, artName)[0]), 'utf8'), laterArt);
+    assert.equal(readFileSync(`${artFile}${KEEP_LAST}`, 'utf8'), JSON.stringify({ ...mine, colors: ['#000000'] }));
+    for (let n = 0; n < 2; n++) await arts.put('1', mine);
+    assert.equal(asideIn(folder, artName).length, 1);
+    assert.equal(asideIn(folder, name).length, 3, 'the layout\'s are counted by themselves');
+    assert.deepEqual(readdirSync(folder).filter((entry) => entry.endsWith('.tmp')), []);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-8g: both rules in one save set two different lines aside, each once; the five are counted together; and the copy\'s side cannot fail the save', async () => {
+  const { createOfficeLayoutStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const name = officeLayoutFileName('1'), file = join(folder, name), last = `${file}${KEEP_LAST}`;
+    let clock = 1765450000000;
+    const store = createOfficeLayoutStore(folder, fs, () => clock);
+    const texts = () => asideIn(folder, name).map((entry) => readFileSync(join(folder, entry), 'utf8'));
+    const mine = (round: number) => JSON.stringify(moved(round)), theirs = (round: number) => laterLine(moved(round + 50), round);
+    // a build that knows more and keeps no copy (a development run of a later branch) saves over the file, and this version
+    // saves next. The copy is not the file (rule A), and the file is not a line this version could write (rule B): the copy
+    // is moved aside first, then the file's line is copied after it
+    await store.put('1', moved(0));
+    for (let round = 1; round <= 3; round++) {
+      writeFileSync(file, theirs(round));
+      clock += 60_000;
+      await store.put('1', moved(round));
+      assert.deepEqual([readFileSync(file, 'utf8'), readFileSync(last, 'utf8')], [mine(round), mine(round)]);
+      if (round > 1) continue;
+      assert.deepEqual(asideIn(folder, name), [`${name}${KEEP_ASIDE}${clock}-1`, `${name}${KEEP_ASIDE}${clock}-2`]);
+      assert.deepEqual(texts(), [mine(0), theirs(1)], 'what this version wrote last, then what was saved over it');
+    }
+    // six were set aside in all: the five newest stay, whichever rule put them there
+    assert.deepEqual(texts(), [theirs(1), mine(1), theirs(2), mine(2), theirs(3)]);
+    // the newest line set aside is copied back over the file by hand (copied, so the folder has it twice), and this version
+    // saves: its own last line goes aside (rule A), and the line that is aside already is not set aside a second time (rule B)
+    writeFileSync(file, theirs(3));
+    clock += 60_000;
+    await store.put('1', moved(4));
+    assert.deepEqual(texts(), [mine(1), theirs(2), mine(2), theirs(3), mine(3)]);
+    // a later version wrote the file and its copy; this version sets the line aside and then its own write fails. The tries
+    // that follow find the line aside already: it does not fill the five by being copied each time
+    const later = laterLine(decorated(), 9);
+    writeFileSync(file, later);
+    writeFileSync(last, later);
+    clock += 60_000;
+    const failing = createOfficeLayoutStore(folder, wrapped([], { sync: () => new Error('the disk did not answer') }), () => clock);
+    for (let tries = 0; tries < 3; tries++) await assert.rejects(failing.put('1', moved(5)), /the disk did not answer/);
+    assert.deepEqual(texts(), [theirs(2), mine(2), theirs(3), mine(3), later]);
+    assert.deepEqual([readFileSync(file, 'utf8'), readFileSync(last, 'utf8')], [later, later], 'neither was written');
+    await store.put('1', moved(5));
+    assert.deepEqual(texts(), [theirs(2), mine(2), theirs(3), mine(3), later]);
+    assert.deepEqual([readFileSync(file, 'utf8'), readFileSync(last, 'utf8')], [mine(5), mine(5)]);
+
+    // nothing on the copy's side can fail the save or add to its six steps — and a line that could not be set aside is not
+    // lost for it: the copy, which holds the same line, is left as it is, and the next save that can sets it aside (rule A)
+    const refusals: Array<[string, (step: KeepStep, args: string[]) => boolean]> = [
+      ['every call is refused', () => true],
+      ['the line cannot be copied', (step) => step === 'writeFile'],
+      ['the copied line cannot be given its name', (step, args) => step === 'rename' && args[0].endsWith(`${KEEP_ASIDE}new.tmp`)],
+      ['the folder cannot be listed', (step) => step === 'readdir'],
+    ];
+    for (const [index, [what, refuse]] of refusals.entries()) {
+      const line = laterLine(decorated(), 10 + index), before = asideIn(folder, name);
+      writeFileSync(file, line);
+      writeFileSync(last, line);
+      clock += 60_000;
+      const log: unknown[][] = [];
+      await createOfficeLayoutStore(folder, wrapped(log), () => clock, keeping(refuse)).put('1', moved(6));
+      assert.deepEqual(log, saveSteps(folder, file, mine(6)), what);
+      assert.equal(readFileSync(file, 'utf8'), mine(6), what);
+      assert.deepEqual(readdirSync(folder).filter((entry) => entry.endsWith('.tmp')), [], what);
+      const listed = what !== 'the folder cannot be listed';
+      if (listed) {
+        assert.deepEqual(asideIn(folder, name), before, what);
+        assert.equal(readFileSync(last, 'utf8'), line, `${what}: the copy still holds the line`);
+      } else {
+        // not being able to look at what is aside already is no reason not to keep the line: it is copied (the sixth for
+        // now — the thinning could not list the folder either, and catches up the next time something is set aside)
+        assert.equal(asideIn(folder, name).length, 6, what);
+        assert.equal(readFileSync(last, 'utf8'), mine(6), what);
+      }
+      clock += 60_000;
+      await createOfficeLayoutStore(folder, fs, () => clock).put('1', moved(7));
+      assert.equal(texts().filter((text) => text === line).length, 1, `${what}: the line is in the folder, once`);
+      assert.equal(asideIn(folder, name).length, listed ? 5 : 6, what);
+      assert.equal(readFileSync(last, 'utf8'), mine(7), what);
+    }
+    // the sixth goes the next time a line is set aside
+    releasedAppSaves(file, '1.155.0');
+    clock += 60_000;
+    await store.put('1', moved(8));
+    assert.equal(asideIn(folder, name).length, 5);
+    assert.equal(texts().at(-1), mine(7));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-8h: what this version writes it reads and writes again letter for letter — its own saves, and a released version\'s, set nothing aside', async () => {
+  const { createOfficeLayoutStore, createOfficeArtFileStore } = await load('electron/officeLayoutStore.ts');
+  // Rule B leans on this. If a line this version wrote did not come back the same, every save would set one aside and the
+  // five would fill with lines nobody needs, pushing out the one that is needed.
+  const again = (parse: (value: unknown) => unknown, text: string) => JSON.stringify(parse(JSON.parse(text)));
+  const base = DEFAULT_OFFICE_LAYOUT.rooms[0];
+  const patterned = saved({
+    layout: {
+      ...DEFAULT_OFFICE_LAYOUT,
+      rooms: [{ ...base, pattern: { kind: 'tile', second: '#445566', size: 3 } }, { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 6, d: 3 }], floor: '#b08b63', wall: '#ece7dc', pattern: { kind: 'art', art: 'art-f11-2' } }],
+    },
+    mySeat: null,
+  });
+  // numbers and letters that are awkward to write down: minus zero, long fractions, the smallest number, quotes, a line break,
+  // a face, half of a pair; options in no order
+  const awkward = saved({
+    layout: {
+      ...DEFAULT_OFFICE_LAYOUT, rooms: [{ ...base, name: 'a"b\\c\n 😀\ud800' }], spawn: { x: 5e-324, z: 1 / 3, dir: 'D' },
+      props: [{ id: 'p-1', kind: 'desk', x: -0, z: 0.1 + 0.2, rot: 0, look: { zeta: 1, alpha: 2 } }, { id: 'p-2', kind: 'hammock', x: 1e-7, z: -1087.999999999, rot: 3, tint: '#0a0b0c', seat: { name: '한 솔' } }],
+    },
+    mySeat: 'p-2',
+  });
+  // the saved layout that is in the repository (the office as it stood in December): the file itself is such a line
+  const december = readFileSync(new URL('./fixtures/office/layout-split-rooms-2026-12.json', import.meta.url), 'utf8');
+  assert.equal(again(parseOfficeSavedLayout, december), december);
+  const layouts: Array<[string, string]> = [['the layout saved in December', december]];
+  for (const [what, value] of [['the first layout', saved()], ['every field of round three', decorated()], ['floor patterns', patterned], ['awkward values', awkward]] as const) {
+    const written = again(parseOfficeSavedLayout, JSON.stringify(value));
+    if (what !== 'awkward values') assert.equal(written, JSON.stringify(value), `${what}: nothing is lost in the writing`);
+    layouts.push([what, written]);
+  }
+  for (const [what, text] of layouts) {
+    assert.equal(again(parseOfficeSavedLayout, text), text, `${what}: read and written again, the very text`);
+    // what each released version writes from it is such a line too: the first save after an older version adds nothing by rule B
+    for (const { version, parse } of OFFICE_RELEASED_LAYOUT) {
+      const theirs = again(parse, text);
+      assert.notEqual(theirs, 'null', `${what}: v${version} reads it`);
+      assert.equal(again(parseOfficeSavedLayout, theirs), theirs, `${what}, as v${version} writes it`);
+    }
+  }
+  const artLines = [JSON.stringify({ version: 1, avatar: null, arts: [], colors: [] }), JSON.stringify(pictures())];
+  for (const text of artLines) {
+    assert.equal(again(parseOfficeSavedArt, text), text);
+    for (const { version, parse } of OFFICE_RELEASED_ART) {
+      const theirs = again(parse, text);
+      assert.notEqual(theirs, 'null', `v${version} reads the pictures`);
+      assert.equal(again(parseOfficeSavedArt, theirs), theirs, `pictures, as v${version} writes them`);
+    }
+  }
+
+  // through the store, on real files: ten saves of a layout with every field of round three and of a full pictures' file, each
+  // by a store made anew (the app started again) — the folder never holds more than the two files and their copies
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const name = officeLayoutFileName('1'), artName = officeArtFileName('1');
+    for (let round = 0; round < 10; round++) {
+      const whole = decorated(), art = pictures();
+      whole.layout.props[0].x = round % 3; // moved, moved again, put back — and the same line twice over
+      art.colors = art.colors.slice(0, 1 + (round % 2));
+      await createOfficeLayoutStore(folder).put('1', round % 4 === 3 ? decorated() : whole);
+      await createOfficeArtFileStore(folder).put('1', art);
+      assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name), artName, lastOf(artName)].sort(), `save ${round + 1}`);
+    }
+    assert.equal(again(parseOfficeSavedLayout, readFileSync(join(folder, name), 'utf8')), readFileSync(join(folder, name), 'utf8'));
+    assert.equal(again(parseOfficeSavedArt, readFileSync(join(folder, artName), 'utf8')), readFileSync(join(folder, artName), 'utf8'));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  // a PC on the day it is updated: the file as each released version wrote it, and no copy beside it. Reading, the first
+  // save and the second set nothing aside (the line a released version writes is one this version writes the same)
+  for (const { version, parse } of OFFICE_RELEASED_LAYOUT) for (const [what, text] of layouts) {
+    const fresh = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+    try {
+      const name = officeLayoutFileName('1'), file = join(fresh, name), theirs = again(parse, text);
+      writeFileSync(file, theirs);
+      const store = createOfficeLayoutStore(fresh), read = await store.get('1') as OfficeSavedLayout;
+      assert.equal(JSON.stringify(read), theirs, `${what} (v${version})`);
+      assert.deepEqual(readdirSync(fresh), [name], `${what} (v${version}): reading`);
+      for (const mySeat of [null, read.mySeat]) {
+        await store.put('1', { ...read, mySeat });
+        assert.deepEqual(readdirSync(fresh).sort(), [name, lastOf(name)], `${what} (v${version}): saving`);
+      }
+      assert.equal(readFileSync(file, 'utf8'), theirs, `${what} (v${version}): saved back as it was`);
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
   }
 });

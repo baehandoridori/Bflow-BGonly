@@ -324,7 +324,7 @@ test('OA-7: main keeps the pictures in their own file per account, through the s
     const layouts = createOfficeLayoutStore(folder);
     assert.equal(await layouts.get('1'), null);
     // (beside each file: the copy main keeps of what it wrote last — tests/officeLayoutStore.test.ts OL-8)
-    assert.deepEqual(readdirSync(folder).sort(), ['1', '2'].flatMap((id) => [officeArtFileName(id), `${officeArtFileName(id)}.last-v1156`]).sort());
+    assert.deepEqual(readdirSync(folder).sort(), ['1', '2'].flatMap((id) => [officeArtFileName(id), `${officeArtFileName(id)}.last`]).sort());
     // refused before anything is written
     await assert.rejects(store.put('1', { ...one, version: 2 }), /모양/);
     await assert.rejects(store.put('1', file({ arts: [{ id: 'art-s11-1', data: 'AAAA' }] })), /모양/);
@@ -332,7 +332,7 @@ test('OA-7: main keeps the pictures in their own file per account, through the s
     // a file of the wrong shape is put aside, and the default character is used
     writeFileSync(fileOf('2'), '{"version":1,"avatar":null,"arts":[{"id":"desk"}],"colors":[]}');
     assert.equal(await store.get('2'), null);
-    const names = readdirSync(folder).filter((name) => !name.endsWith('.last-v1156')).sort();
+    const names = readdirSync(folder).filter((name) => !name.endsWith('.last')).sort();
     assert.equal(names.length, 2);
     assert.ok(names.some((name) => name.startsWith(`${officeArtFileName('2')}.broken-`)), names.join(' '));
     await store.flush();
