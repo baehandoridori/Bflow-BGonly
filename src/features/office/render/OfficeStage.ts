@@ -747,12 +747,12 @@ export class OfficeStage {
   }
 
   /**
-   * 다른 공간으로 가는 문을 지난다(문 앞에서 F, 문에 대고 걷기): 건너편 문 앞에 서고, 보는 공간이 바뀐다.
-   * 닿는 문이 없거나 건너편에 설 자리가 없으면 false.
+   * 다른 공간으로 가는 문을 지난다(문 앞에서 F, 문에 대고 걷기, 문 앞에서 그 문 누르기): 건너편 문 앞에 서고, 보는 공간이 바뀐다.
+   * 닿는 문이 없거나 건너편에 설 자리가 없으면 false. only 를 주면 그 문(벽붙이 id)만 본다 — 누른 문이 아닌 옆 문으로 지나가지 않게.
    */
-  private passWay(): boolean {
+  private passWay(only?: string): boolean {
     if (this.disposed || this.seatId !== null || this.deco.getState().edit.on) return false;
-    const way = officePortalInReach(this.grid, this.ways, this.walker);
+    const way = officePortalInReach(this.grid, only === undefined ? this.ways : this.ways.filter((item) => item.id === only), this.walker);
     if (!way) return false;
     const walker = this.walker;
     walker.x = way.to.x; walker.z = way.to.z; walker.dir = way.dir;
@@ -1254,9 +1254,12 @@ export class OfficeStage {
     const pick = officeNearerOnWall(this.walker, board, vent);
     // 다른 공간으로 가는 문 앞이면 F 는 그 문을 지난다.
     const way = seated || editing || !this.ways.length ? null : officePortalInReach(this.grid, this.ways, this.walker);
+    // 보드도 닿을 때는 같은 규칙으로 견준다: 그 문의 가운데가 옆으로 더 가까우면 문이다(보드 옆 벽에 낸 문 앞에 서면 문, 보드 앞에
+    // 서면 보드 — 그 문이 여닫는 문이었을 때와 같다).
+    const doorFirst = !!way && pick === 'board' && officeNearerOnWall(this.walker, board, way.portal.door) === 'vent';
     return officeFAction({
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
-      facing: this.walker.dir, board: pick === 'board' && board ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
+      facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
       way: way ? way.portal.id : null,
     });
@@ -1691,19 +1694,25 @@ export class OfficeStage {
     if (board) { this.openBoard(board); return; }
     const vent = this.open ? null : this.ventAimed(point);
     if (vent) { this.toggleVent(vent.id); return; }
-    // 다른 공간으로 가는 문을 누르면 그 문 앞까지 걸어간다(지나가는 것은 F 나 문에 대고 걷기).
+    // 다른 공간으로 가는 문을 누르면 그 문 앞까지 걸어간다. 이미 그 문 앞(F 가 닿는 데)에 서 있으면 지나간다 — 마우스만으로도 넘어간다.
     const way = this.open ? null : this.wayAimed(point);
     if (way) {
+      if (this.passWay(way.id)) return;
       const spot = officeSpaceShown(this.viewSpace, way.space) ? way.near : way.far;
       if (this.seatId) this.standUp();
       this.walkTo(spot.x, spot.z);
       return;
     }
     // 보이지 않는 공간의 바닥은 누를 수 없다(실내에서 본 테라스의 자리, 그 반대). 그 공간으로 난 문(문 너머로 보이는 자리)을 누른
-    // 것이면 문 앞까지 걸어간다.
+    // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 '…로 가는 문'이라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
     if (this.scene && !this.scene.spaceShows(point.x, point.z)) {
-      const door = this.viewSpace === null ? null : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, point, 0.9, 2.6);
-      if (door) { if (this.seatId) this.standUp(); this.walkTo(door.front.x, door.front.z); }
+      const view = this.viewSpace, door = view === null ? null : officeSpaceDoorNear(this.spaceDoors, view, point, 0.9, 2.6);
+      if (door && view !== null) {
+        const beside = officeSpaceDoorNear(this.spaceDoors, view, this.walker, 1, 1.4)?.door === door.door;
+        const spot = beside ? door.beyond : door.front;
+        if (this.seatId) this.standUp();
+        this.walkTo(spot.x, spot.z);
+      }
       return;
     }
     // (내 책상도 보이는 공간에 있을 때만 눌린다 — 테라스에서 실내의 책상 자리를 눌러도 열리지 않는다.)

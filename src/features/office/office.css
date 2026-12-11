@@ -6,9 +6,10 @@
 .office-stage:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
 /* 도트는 화면의 실제 점에 정수 배로 맞춰 그린다. 어긋나는 배율에서도 번지지 않게 한다. */
 .office-canvas { display:block; width:100%; height:100%; outline:0; touch-action:none; user-select:none; cursor:default; image-rendering:pixelated; }
-/* 실내 ↔ 테라스로 넘어간 순간: 새 장면이 옅었다가 또렷해진다(0.2초). 무대가 문을 지날 때마다 다시 건다. */
+/* 실내 ↔ 테라스로 넘어간 순간: 새 장면이 옅었다가 또렷해진다(0.2초). 무대가 문을 지날 때마다 다시 건다.
+   아주 빈 장에서 시작하지 않는다 — 문턱에서 앞뒤로 오가거나 F 를 빠르게 거듭 눌러도 화면이 통째로 꺼졌다 켜지지 않게. */
 .office-canvas.office-space-in { animation:office-space-in 200ms var(--ease-out) both; }
-@keyframes office-space-in { from { opacity:0; } to { opacity:1; } }
+@keyframes office-space-in { from { opacity:0.4; } to { opacity:1; } }
 
 .office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
