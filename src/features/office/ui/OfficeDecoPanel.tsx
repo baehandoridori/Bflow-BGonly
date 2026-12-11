@@ -130,8 +130,9 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
                     </button>
                     {open && (
                       <div id={bodyId} className="office-deco-grid office-pick-body" role="group" aria-label={`${item.name} 가구`} onKeyDown={(event) => officeRoveKeys(event, 3)}>
+                        {/* 마우스로 고르면 포커스를 무대에 돌려준다(OfficeDecoBits 의 규칙) — 고른 채 방향키로 걸을 수 있게. 포커스가 남으면 방향키가 이 목록 안에서만 돈다. */}
                         {item.choices.map((choice) => (
-                          <button key={choice.place} type="button" className="office-deco-item" aria-pressed={edit.place === choice.place} onClick={() => store.choose(choice.place)}>
+                          <button key={choice.place} type="button" className="office-deco-item" aria-pressed={edit.place === choice.place} onClick={(event) => { store.choose(choice.place); if (event.detail > 0) onSettle(); }}>
                             <PickThumb parts={choice.parts} />
                             <b>{choice.name}</b>
                             <span>{choice.size}</span>

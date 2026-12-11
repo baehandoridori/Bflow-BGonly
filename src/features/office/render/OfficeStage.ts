@@ -56,7 +56,7 @@ import {
   officeExpandBounds, officeLowResView, officeViewAngle, officeViewFits, officeViewSame, officeZoomMaxStep, officeZoomView,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
-import { officeNearestFree } from '../domain/officeGrid';
+import { officeSameRoom, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
@@ -727,15 +727,15 @@ export class OfficeStage {
     if (seat) { this.walker.x = seat.x; this.walker.z = seat.z; if (seat.face) this.walker.dir = seat.face; } else this.standUp();
   }
 
-  /** 내 자리에 닿을 만큼 가까운지. */
+  /** 내 자리에 닿을 만큼 가까운지. 같은 방 안에서만 닿는다 — 벽 너머의 자리에는 앉지 않는다. */
   private nearMySeat(): OfficeSeat | null {
     const seat = this.seatOf(this.deco.getState().deco.mySeat);
-    return seat && Math.hypot(this.walker.x - seat.x, this.walker.z - seat.z) < OFFICE_SEAT_REACH ? seat : null;
+    return seat && Math.hypot(this.walker.x - seat.x, this.walker.z - seat.z) < OFFICE_SEAT_REACH && officeSameRoom(this.grid, this.walker, seat) ? seat : null;
   }
 
-  /** 닿는 소파 · 스툴 · 벤치의 자리 가운데 가장 가까운 것. */
+  /** 닿는 소파 · 스툴 · 벤치의 자리 가운데 가장 가까운 것. 내가 서 있는 방의 것만(벽에 붙여 놓은 소파에 옆방에서 앉지 않게). */
   private nearOpenSeat(): OfficeSeat | null {
-    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH);
+    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH, (seat) => !officeSameRoom(this.grid, this.walker, seat));
   }
 
   /** 앉는다. 보는 쪽이 정해진 자리(의자 · 소파 · 벤치)면 그쪽을 보고, 스툴은 보던 쪽 그대로다. */
@@ -750,13 +750,14 @@ export class OfficeStage {
 
   /**
    * 가장 가까운 빈칸으로 일어난다: 의자는 예전처럼 그 앞(남쪽), 소파 · 벤치는 앉아서 보던 쪽 앞.
-   * 자리가 이미 없어졌으면(가구를 지웠다) 남쪽이다.
+   * 자리가 이미 없어졌으면(가구를 지웠다) 내가 있던 곳의 남쪽이다. 자리가 있는 방을 벗어나지 않는다 — 그 앞이 벽이면
+   * 벽 너머가 아니라 같은 방의 가까운 칸이다(officeStandSpot).
    */
   private standUp(): void {
     if (!this.seatId) return;
     const seat = this.seatOf(this.seatId), step = seat?.open && seat.face ? OFFICE_FACING_STEP[seat.face] : OFFICE_FACING_STEP.D;
     this.seatId = null;
-    const walker = this.walker, free = officeNearestFree(this.grid, walker.x + step.x, walker.z + step.z);
+    const walker = this.walker, free = officeStandSpot(this.grid, seat ?? walker, step);
     if (free) { walker.x = free.x; walker.z = free.z; }
     walker.dir = seat?.open && seat.face ? seat.face : 'D';
     this.wake();
