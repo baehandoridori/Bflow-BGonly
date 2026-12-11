@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { checkReleaseVacationToken } = require('./vacation-token.cjs');
 const { checkInstallerSize } = require('./installer-size.cjs');
+const { checkBundleMode } = require('./bundle-mode.cjs');
 
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf-8'));
@@ -128,6 +129,19 @@ if (!allowMissingInstaller) {
   }
   console.log('[generate-manifest] 앱 묶음 확인 — 화면 폴더에 빌드 산출물이 섞이지 않음');
 }
+
+/**
+ * 화면 묶음이 개발 모드로 만들어졌으면 manifest 를 쓰지 않는다 (scripts/bundle-mode.cjs, v1.155.0).
+ * 같이 그리는 화이트보드의 방 이름이 묶을 때의 모드로 갈린다 — 개발 모드 묶음이 팀 PC 로 나가면 그 PC 들이 시험용 방(-dev)에 붙어
+ * 팀이 둘로 갈린다. 개발용 manifest(--allow-missing-installer, build:vite)에서도 본다: build:vite 도 배포와 같은 모드로 묶어야 한다.
+ */
+const bundleModeCheck = checkBundleMode({ distDir });
+if (!bundleModeCheck.ok) {
+  console.error(`[generate-manifest] ${bundleModeCheck.message}`);
+  console.error('[generate-manifest] 배포용 manifest를 만들지 않았습니다.');
+  process.exit(1);
+}
+console.log(`[generate-manifest] ${bundleModeCheck.message}`);
 
 const releaseNotesPath = path.join(root, 'DEVLOG', 'update-notes.json');
 function normalizeReleaseNoteItem(item) {

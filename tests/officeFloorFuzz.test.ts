@@ -186,6 +186,21 @@ test(`random floor edits (${SEEDS.length} seeds × ${STEPS} steps): after every 
   }
 });
 
+test('on the saved layout with the split floor, a run the history can hold is undone all the way back to the office it started from', () => {
+  // The run above plays 90 steps — more than the history keeps (80) — so its 'undone to the start' check never runs, and the short
+  // run below starts from the first room. These start from the layout that was really saved (seed % 3 === 1) and stay within the history:
+  // every step is checked as above, and undoing them all must give back the very office that was loaded.
+  assert.equal(STARTS[1 % STARTS.length].name, 'the saved layout with the split floor');
+  const total = { merges: 0, doors: 0, joins: 0, walled: 0, lifted: 0 };
+  for (const [seed, steps] of [[1, 60], [4, 80]] as const) {
+    assert.ok(steps <= 80 && seed % STARTS.length === 1);
+    const tally = run(seed, steps);
+    total.merges += tally.merges; total.doors += tally.doors; total.joins += tally.joins; total.walled += tally.walled; total.lifted += tally.lifted;
+  }
+  // the dice really changed the floor on the way (a run that only ever refused would undo to the start trivially)
+  for (const [what, count] of Object.entries(total)) assert.ok(count >= 5, `${what}: ${count}`);
+});
+
 test('the same seed plays the same steps', () => {
   const a = dice(42), b = dice(42), c = dice(43);
   const first = [a(), a(), a()];

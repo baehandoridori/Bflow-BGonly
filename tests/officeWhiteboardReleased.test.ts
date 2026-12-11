@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_WB_SHAPES, officeDefaultPen, officeWbApply, officeWbErase, officeWbFinishFreehand, officeWbLift, officeWbMoved, officeWbSeats, officeWbSelectable,
@@ -94,6 +95,17 @@ test('the fixture is the released code: the same lines are still in the widget t
   assert.ok(loop.includes("s.get('points')") && fixture.includes(loop), 'the lines that read strokes back from the service');
   // the office wall board of v1.154.0 was replaced on this branch (it now uses the shared painter) — the copy is what that version runs
   assert.ok(fixture.includes("lg.globalCompositeOperation = eraser ? 'destination-out' : 'source-over';"));
+});
+
+test('the fixture has not been edited since it was copied: its bytes are the ones that were compared with the released source', () => {
+  // The test above holds the copy to this branch's files. For what no longer exists on this branch (the office wall board of v1.154.0)
+  // and for anything a later change might touch in both places at once, the whole file is pinned instead. When this hash was taken
+  // (2026-12-11) every piece of the copy — drawStroke, drawStrokePreview, strokeToLb, the lines that read strokes back, paintWhiteboard
+  // and its three helpers and its picture type — was compared with `git show c16537d7:<path>` (origin/main, v1.154.0) and found equal,
+  // apart from the word `export`. Line ends are counted as LF. A new released version to test against gets a new fixture file beside this one.
+  const fixture = source('tests/fixtures/office/whiteboardReleased.ts');
+  assert.equal(fixture.includes('\r'), false);
+  assert.equal(createHash('sha256').update(fixture, 'utf8').digest('hex'), '20966f8cebef2bbc5dcf76d1fd78ff4aa109773b8ad2ed85d5eb4f9e967f9d35');
 });
 
 test('the released drawing code draws every stroke the office makes — as a plain line, without an error', () => {

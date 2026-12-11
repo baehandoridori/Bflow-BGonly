@@ -185,6 +185,22 @@ Supabase(PostgreSQL + Realtime)를 단일 진실의 원천(SSOT)으로 사용. G
 - 동기화: 표를 publication 에 넣지 않는다. statement 트리거가 내용 없는 `office-notes-changed` 신호만 보내고, main 이 모든 창에 `office-notes:changed` 를 보내면 화면이 0.3초 모아 래퍼로 다시 읽는다. 일정 간격으로 읽지 않는다. 벽의 화이트보드 그림도 사무실에 들어올 때와 창으로 돌아왔을 때(1분에 한 번까지)만 파일에서 다시 읽고, 내가 저장한 보드는 저장한 그림으로 바로 바꾼다.
 - 운영 DB 적용은 하나: `DEVLOG/migrations/2026-12-11-office-notes.sql`(2026-12-11, 20261210174018). 새 DB 에는 이 파일을 적용하고 `DEVLOG/verification/2026-12-11-office-notes-smoke.sql`(BEGIN…ROLLBACK)로 확인한다. preview 는 `src/mocks/officePreviewStore.ts` 가 같은 규칙으로 흉내 낸다.
 - 설계 · 브리프는 `docs/superpowers/` 아래 `2026-12-10-office-*`, 만든 것의 지도는 `docs/superpowers/task-briefs/2026-12-10-office-common.md` 7절.
+- **2차(v1.155.0)에서 더한 경계.** 바닥: 깔린 바닥에 닿게 깔면 벽 없이 그 방에 이어 붙고(`domain/officeRooms.ts` 의 `officeFloorPaint`, 방식 `join` 이 기본 · `new` 는 벽으로 나뉜 새 방), 이미 나뉜 방은 `officeRoomsMerge` 로 합친다. 벽: 어디에 어떤 조각을 세울지는 `domain/officeWalls.ts` 의 `officeWallPlan` 하나가 정하고 그리는 쪽(`render/OfficeScene.ts`)은 그 평면도만 본다(걷는 규칙과 같은 칸 지도에서 나온다 — 벽을 그리는 쪽에서 따로 계산하지 않는다).
+- 시점(기울기 · 원근)은 방의 것이 아니라 보는 사람의 것이다: 배치 파일이 아니라 개인 설정(`preferences.json` 의 `officeView`, `src/features/office/officeViewPrefs.ts`)에 두고, 설정 파일은 통째로 쓰므로 읽어서 시점만 바꿔 쓴다.
+- 사무실 화이트보드는 자기 그림판(`ui/OfficeWhiteboard*.tsx`, 규칙 `domain/officeWhiteboard.ts`, 그리기 `render/officeWhiteboardPaint.ts`)을 쓴다. 흰 종이가 기본이고(바탕색은 보는 사람의 설정), **파일과 방에 쌓는 획의 모양은 팀 위젯과 같다**: 도형은 브러시 획의 점들로 풀어 저장하고, 지우개는 닿은 획을 잘라 남은 토막으로 바꾸며, 새 종류나 새 칸을 넣지 않는다(옛 버전이 그대로 그린다 — `tests/officeWhiteboardReleased.test.ts` 가 v1.154.0 의 그리기로 고정). 저장만 하는 보드(2번부터)는 그린 뒤 2.5초를 기다려 쓰되, 앱이 꺼질 때(종료 전 쓰기 채널 `onBeforeQuitFlush`)와 패널 밖을 누를 때(로그아웃하러 갈 때)는 기다리지 않고 바로 쓴다.
+
+### 화이트보드 같이 그리기 경계 (v1.155.0)
+
+대시보드 화이트보드 위젯의 '공유' 탭과 사무실 1번 보드가 같은 방(Liveblocks)을 쓴다. 팀 PC 에는 옛 버전이 섞여 같은 방에 붙는다.
+
+- **배포판의 방 이름(`bflow-whiteboard-shared`)과 방에 쌓는 획의 아홉 칸(`id · points · color · width · layerId · tool · userId · userName · timestamp`, `points` 는 x · y 를 번갈아 적은 숫자 배열)은 바꾸지 않는다.** 한 글자라도 달라지면 팀이 둘로 갈리거나 옛 버전이 그림을 못 그린다.
+- 규칙은 `src/shared/whiteboardLive.ts` 하나에 순수 함수로 모여 있다(값 테스트 `tests/officeWhiteboardLive.test.ts`): 방 이름, 숨은 창 끊기, 커서 · 선 덜 보내기, 무엇을 방에 보낼지, 사본을 써도 되는지. 화면 쪽(`liveRun.ts` · `LiveWhiteboardSync.tsx`)은 이 규칙을 SDK 에 잇기만 한다.
+- 개발 · 미리보기 실행은 방 이름 뒤에 `-dev` 를 붙인 시험용 방에 붙는다. **같이 그리기 시험은 `-dev` 방에서만 한다**(붙기 전에 방 이름을 확인한다 — 팀의 진짜 방에 시험 그림을 그리거나 지우지 않는다). 개발 실행은 공유 폴더의 사본도 쓰지 않는다.
+- 숨은 창(트레이 · 최소화 · 가려짐)은 5분 뒤 스스로 끊고 다시 보이면 붙는다(요금이 '함께 붙어 있는 시간'으로 매겨진다). 고정 간격으로 방을 다시 읽거나 숨은 창을 붙여 두는 길을 넣지 않는다.
+- 다리(`LiveWhiteboardSync.tsx`)는 **내가 바꾼 것만** 방에 보낸다(`planWhiteboardStrokePush` · `planWhiteboardLayerPush` — 내가 더한 것 · 내가 지운 것). 방의 목록과 내 판을 통째로 견줘 '내 판에 없는 것'을 지우지 않는다(막 도착한 남의 선이 지워진다).
+- 닫을 때 공유 폴더에 남기는 사본(대시보드 미리보기)은 **지금 방에 붙어 있고, 붙은 뒤로 방의 그림을 받은 상태에서만** 방의 그림으로 쓴다(`stepWhiteboardCopyGate` · `whiteboardCopyPicture` · `canSaveWhiteboardCopy`). 끊기면 거두고 다시 붙어 다시 받으면 되살린다. 그 창에 올라와 있던 그림(개인 탭 그림, 끊긴 채 그은 낙서, 숨기 전의 옛 그림)으로 쓰지 않는다.
+- 팀 위젯의 화면(`WhiteboardCanvas` · `WhiteboardToolbar` · `WhiteboardLayerPanel` · `WhiteboardWidget`)은 사무실 작업으로 바꾸지 않는다 — 사무실의 새 도구는 사무실 자기 그림판에만 둔다.
+- **배포 묶음의 모드를 확인한다**: 방 이름이 묶을 때의 모드로 갈리므로, 화면 묶음이 개발 모드로 만들어졌으면 `generate-manifest.js` 가 `manifest.json` 을 쓰지 않는다(`scripts/bundle-mode.cjs`, `tests/bundleModeBuild.test.ts` — 개발 모드에서만 묶음에 남는 글자를 찾는다. 이 확인을 끄거나 우회하지 않는다).
 
 ---
 

@@ -9,8 +9,9 @@
  * 두 가지로 열린다(shared/officeBoards.ts 의 officeWhiteboardMode):
  *  - live: 1번 보드. 기존 공유 화이트보드와 같은 방에서 같이 그린다. 닫을 때 방의 그림을 공유 폴더의 파일에 남긴다
  *    (벽의 판과 대시보드 위젯의 미리보기가 그 파일을 읽는다 — 기존 화이트보드가 닫힐 때 하는 일과 같다).
- *    방의 그림을 한 번이라도 받은 뒤에만 남긴다(shared/whiteboardLive.ts 의 canSaveWhiteboardCopy).
+ *    방에 붙어 방의 그림을 받은 상태에서만 남긴다(shared/whiteboardLive.ts 의 사본 문과 canSaveWhiteboardCopy — 끊겼다가 다시 받기 전에는 남기지 않는다).
  *  - file: 2번부터의 보드(와 미리보기 실행의 모든 보드). 같이 그리기 없이 저장만 한다: 열 때 파일을 읽고, 그리면 잠시 뒤와 닫을 때 쓴다.
+ *    잠시를 기다리는 동안 앱이 꺼지거나(지금 업데이트 포함) 패널 밖을 누르면(로그아웃하러 갈 때) 기다리지 않고 바로 쓴다.
  *    두 사람이 같은 보드를 동시에 그리면 나중에 저장한 쪽이 남는다.
  *  - 같이 그리기 열쇠가 없는 실행에서 1번 보드는 보기만 한다(기존 화이트보드도 그때는 공유 탭을 열지 않는다). 거기서 파일에 쓰면
  *    팀이 같이 그린 그림의 미리보기를 혼자 그린 것으로 덮게 된다.
@@ -22,7 +23,7 @@
  * '사진 찍기'는 지금 모습을 PNG 로 복사하거나 내 PC 에 저장하고, '보관함에 저장'은 그 순간을 공유 폴더의 보관함에 남긴다.
  * 보관함은 최근 것부터 목록으로 보여 준다(지우는 기능은 없다).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { LiveList, LiveMap, LiveObject } from '@liveblocks/client';
 import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useErrorListener, useStatus, useUpdateMyPresence } from '@liveblocks/react';
@@ -124,9 +125,12 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   /** 마지막으로 읽거나 쓴 모습. 지금과 다르면 저장할 것이 있다. */
   const cleanRef = useRef<{ strokes: unknown; layers: unknown } | null>(null);
   const dirtyRef = useRef(false);
-  /** live 방식: 방에서 마지막으로 읽은 그림. 방의 그림을 한 번이라도 받은 뒤에만 있다. */
+  /**
+   * live 방식: 지금 사본으로 써도 되는 방의 그림. 방에 붙어 있고 이번에 붙은 뒤로 방의 그림을 받은 동안에만 있다
+   * (끊기면 다리가 null 로 거둔다 — 숨었다 돌아온 창이 다시 받기 전에 닫혀도 숨기 전의 그림을 쓰지 않는다).
+   */
   const roomPictureRef = useRef<LiveWhiteboardPicture | null>(null);
-  const onRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { if (picture) roomPictureRef.current = picture; }, []);
+  const onRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);
 
   // ── file 방식: 열 때 읽는다. 읽지 못하거나 깨진 파일이면 그리지 못하게 막는다(빈 보드로 덮어쓰지 않게). ──
   useEffect(() => {
@@ -154,6 +158,11 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
       throw error;
     });
   }, [bridge, number]);
+  /** file 방식: 아직 쓰지 않은 것이 있으면 지금 쓴다(없으면 아무 일도 하지 않는다). 그린 뒤 잠시 뒤 · 앱 종료 전 · 패널 밖을 누를 때 부른다. */
+  const flush = useCallback((): Promise<void> => {
+    if (live || !dirtyRef.current || saveRef.current === 'loading' || saveRef.current === 'broken') return Promise.resolve();
+    return write().then(() => setSave('saved'), () => setSave('error'));
+  }, [live, write]);
 
   // ── file 방식: 그리면 잠시 뒤에 저장한다. ──
   const loaded = !live && save !== 'loading' && save !== 'broken';
@@ -169,13 +178,34 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
     if (cleanRef.current.strokes === strokes && cleanRef.current.layers === layers) return undefined;
     dirtyRef.current = true;
     setSave('saving');
-    const timer = window.setTimeout(() => { write().then(() => setSave('saved'), () => setSave('error')); }, SAVE_DELAY_MS);
+    const timer = window.setTimeout(() => { void flush(); }, SAVE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [strokes, layers, ready, write]);
+  }, [strokes, layers, ready, flush]);
+
+  // ── file 방식: 2.5초를 기다리는 동안 앱이 꺼지거나 로그아웃하면 방금 그린 것이 파일에 가지 못한다 — 그 전에 쓴다. ──
+  // 앱 종료(트레이 '종료' · '지금 업데이트'): 메인이 종료를 잠시(최대 3초) 미루고 화면들이 저장을 마치기를 기다려 주는 길에 건다.
+  // 로그아웃: 패널은 로그아웃이 끝난 뒤에 닫히는데, 그때는 메인의 로그인 세션이 이미 끝나 닫힐 때의 쓰기를 받아 주지 않는다.
+  // 그래서 패널 밖을 누르는 순간 쓴다 — 사용자 메뉴는 패널 밖에 있고(키보드의 Tab 은 패널 안에서만 돈다), 이 쓰기는 로그아웃보다
+  // 먼저 메인에 닿는다(메인은 받을 때 세션을 확인하고, 받은 쓰기는 끝까지 쓴다).
+  useEffect(() => {
+    if (live) return undefined;
+    const offQuit = bridge.onBeforeQuitFlush?.(() => flush());
+    const onDown = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement | null)?.closest?.('.office-panel')) void flush();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => {
+      offQuit?.();
+      document.removeEventListener('pointerdown', onDown, true);
+    };
+  }, [bridge, live, flush]);
 
   // ── 닫힐 때: 아직 쓰지 않은 것을 쓴다. live 는 방의 그림을 공유 폴더의 파일에 남긴다. ──
-  // 그림판이 아니라 방에서 읽은 그림을 쓴다: 방에 붙지 못한 채(자리가 다 참 · 인터넷 끊김 · 연결 중에 닫기) 닫으면 아무것도 쓰지 않는다.
-  useEffect(() => () => {
+  // 그림판이 아니라 방에서 읽은 그림을 쓴다: 방에 붙지 못한 채(자리가 다 참 · 인터넷 끊김 · 연결 중에 닫기) 닫거나,
+  // 끊겼다가 방의 그림을 다시 받기 전에 닫으면 아무것도 쓰지 않는다.
+  // 화면을 치우는 단계(useLayoutEffect 의 정리)에서 돈다: 다리는 방을 떠나며 그림을 거두는데(useEffect 의 정리 — 그보다 늘 나중이다),
+  // 그 전에 집어야 한다.
+  useLayoutEffect(() => () => {
     if (live) {
       const room = roomPictureRef.current;
       if (room && canSaveWhiteboardCopy(room, whiteboardLiveRun())) {

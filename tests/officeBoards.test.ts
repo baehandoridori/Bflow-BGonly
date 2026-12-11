@@ -10,6 +10,7 @@ import {
   officeWhiteboardDataProblem, officeWhiteboardFileName, officeWhiteboardMode, officeWhiteboardRoomId, parseOfficeSnapshotName,
 } from '../src/shared/officeBoards.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import { createQuitFlushRegistry } from '../electron/rendererQuitFlush.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
@@ -85,6 +86,55 @@ test('the panel never writes the team\'s board from a run that cannot draw toget
   // the room is the one the rule names (board 1 = the room the app already uses)
   assert.match(panel, /id=\{liveWhiteboardRoomId\(officeWhiteboardRoomId\(number\)\)\}/);
   // a development or preview run joins a room of its own ('-dev') — tests/officeWhiteboardLive.test.ts
+});
+
+test('a board that is saved only is also written before the app quits and when the pointer goes down outside the panel, not only 2.5 s after the last stroke', async () => {
+  // found by the review before the release: a stroke drawn less than 2.5 s before 'update now', quitting from the tray or logging out
+  // never reached the file.
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx').replace(/\r\n/g, '\n');
+  // one rule for 'write now, if something is unwritten': never the live board, never before the file was read, never over a broken file
+  assert.match(panel, /const flush = useCallback\(\(\): Promise<void> => \{\n\s*if \(live \|\| !dirtyRef\.current \|\| saveRef\.current === 'loading' \|\| saveRef\.current === 'broken'\) return Promise\.resolve\(\);\n\s*return write\(\)\.then\(\(\) => setSave\('saved'\), \(\) => setSave\('error'\)\);\n\s*\}, \[live, write\]\);/);
+  // the timed save goes through it too — what was already written early is not written a second time 2.5 s later
+  assert.ok(panel.includes('const timer = window.setTimeout(() => { void flush(); }, SAVE_DELAY_MS);'));
+  assert.equal(panel.match(/SAVE_DELAY_MS\)/g)?.length, 1);
+
+  const hook = panel.slice(panel.indexOf('const offQuit = '), panel.indexOf('// ── 닫힐 때'));
+  assert.match(panel, /useEffect\(\(\) => \{\n\s*if \(live\) return undefined;\n\s*const offQuit = /, 'only a board that is saved to a file');
+  // quitting ('update now' too): registered on the channel main waits on before it quits, and taken off when the panel closes
+  assert.ok(hook.includes('const offQuit = bridge.onBeforeQuitFlush?.(() => flush());'));
+  // logging out: the panel is taken down after main's session has ended, and the write on closing is refused then — so it is written
+  // the moment the pointer goes down outside the panel (the user menu is outside it; Tab stays inside the panel)
+  assert.ok(hook.includes("if (!(event.target as HTMLElement | null)?.closest?.('.office-panel')) void flush();"));
+  assert.ok(hook.includes("document.addEventListener('pointerdown', onDown, true);"), 'in the capture phase: before anything can stop it');
+  assert.match(hook, /return \(\) => \{\n\s*offQuit\?\.\(\);\n\s*document\.removeEventListener\('pointerdown', onDown, true\);\n\s*\};\n\s*\}, \[bridge, live, flush\]\);/);
+  // what that relies on: the panel's own element carries the class, the user menu ends main's session before the screen changes,
+  // and main checks the session once, when a write arrives — a write that arrived before the logout is finished
+  assert.match(source('src/features/office/ui/OfficeBoardPanel.tsx'), /className=\{`office-panel office-panel--\$\{size\}`\} role="dialog"/);
+  assert.match(source('src/components/auth/UserMenu.tsx'), /await logout\(\);\r?\n\s*setCurrentUser\(null\);/);
+  assert.ok(source('electron/officeBoardFiles.ts').includes("deps.ipc.handle('office-board:write', async (_event, board, data, requestEpoch) => { check(requestEpoch); await deps.files.write(board, data); });"));
+
+  // the channel itself (the same registry the app's preload uses): quitting waits for the write, a failed write does not hold it up,
+  // and a panel that has closed is no longer asked
+  const registry = createQuitFlushRegistry();
+  let asked = 0, finish: () => void = () => undefined;
+  const off = registry.add(() => { asked += 1; return new Promise<void>((done) => { finish = done; }); });
+  const offFailing = registry.add(() => Promise.reject(new Error('the shared drive is away')));
+  let quit = false;
+  const run = registry.run().then(() => { quit = true; });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual([asked, quit], [1, false], 'still writing: the app waits');
+  finish();
+  await run;
+  assert.equal(quit, true);
+  off(); offFailing();
+  await registry.run();
+  assert.equal(asked, 1, 'taken off');
+
+  // the preview's pretend bridge has the channel as well (it gives back the function that takes the listener off), so the panel opens there
+  const mock = source('src/mocks/devElectronAPI.ts');
+  assert.match(mock, /const noop = \(\) => \(\) => \{\};/);
+  assert.match(mock, /\bonBeforeQuitFlush: noop,/);
+  assert.match(source('src/types/index.ts'), /onBeforeQuitFlush\?: \(callback: \(\) => Promise<void> \| void\) => \(\) => void;/);
 });
 
 test('a new whiteboard takes the lowest free number, so board 1 comes back as board 1', () => {

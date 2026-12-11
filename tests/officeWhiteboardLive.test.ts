@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   WHITEBOARD_BACKGROUND_KEEP_ALIVE_MIN_MS, WHITEBOARD_BACKGROUND_KEEP_ALIVE_MS, WHITEBOARD_CLOSE_ROOM_FULL, WHITEBOARD_CURSOR_GREET_MS, WHITEBOARD_POINT_TOLERANCE,
-  canSaveWhiteboardCopy, createWhiteboardCursorSender, planWhiteboardLayerPush, planWhiteboardStrokePush, thinWhiteboardPoints, whiteboardBackgroundKeepAliveMs,
-  whiteboardCursorUpdate, whiteboardLiveRoomId, whiteboardRefusalText,
+  canSaveWhiteboardCopy, createWhiteboardCursorSender, planWhiteboardLayerPush, planWhiteboardStrokePush, startWhiteboardCopyGate, stepWhiteboardCopyGate,
+  thinWhiteboardPoints, whiteboardBackgroundKeepAliveMs, whiteboardCopyPicture, whiteboardCursorUpdate, whiteboardLiveRoomId, whiteboardRefusalText,
 } from '../src/shared/whiteboardLive.ts';
-import type { WhiteboardCursor, WhiteboardLayerShape } from '../src/shared/whiteboardLive.ts';
+import type { WhiteboardCopyEvent, WhiteboardCopyGate, WhiteboardCursor, WhiteboardLayerShape } from '../src/shared/whiteboardLive.ts';
 import { officeWhiteboardRoomId } from '../src/shared/officeBoards.ts';
 
 // Drawing together (Liveblocks): which room a run joins, when a hidden window lets go, what the cursor sends, how a new stroke is
@@ -367,9 +367,118 @@ test('the bridge knows which of the room\'s pictures the drawn board holds, and 
   assert.equal(sync.match(/strokeMap\.set\(/g)?.length, 1);
 });
 
-test('closing writes the shared copy only after the room\'s picture has arrived at least once, and never an empty board', () => {
+type CopyPicture = { strokes: Array<{ id: string }>; layers: Array<{ id: string }> };
+const copyPicture = (...strokeIds: string[]): CopyPicture => ({ strokes: strokeIds.map((id) => ({ id })), layers: [{ id: 'layer-1' }] });
+const status = (value: string): WhiteboardCopyEvent<CopyPicture> => ({ type: 'status', status: value });
+const walk = (gate: WhiteboardCopyGate<CopyPicture>, ...events: Array<WhiteboardCopyEvent<CopyPicture>>) => events.reduce((at, event) => stepWhiteboardCopyGate(at, event), gate);
+/** what closing at this moment would write as the released app: the picture, or null for nothing */
+const written = (gate: WhiteboardCopyGate<CopyPicture>): CopyPicture | null => {
+  const picture = whiteboardCopyPicture(gate);
+  return canSaveWhiteboardCopy(picture, RELEASED) ? picture : null;
+};
+
+test('the copy is the room\'s picture only while joined and received since joining: taken back when the connection drops, given again once the room has come down again', () => {
+  // found by the review before the release: a hidden window lets go after five minutes and joins again when it is shown; for the second or
+  // two until the room has come down again it still holds the picture from before it was hidden. Closed in that moment, it wrote that
+  // old picture over the copy everyone's preview reads.
+  const before = copyPicture('a'), same = copyPicture('a'), changed = copyPicture('a', 'theirs');
+
+  // before the first connection: nothing, whatever the board shows
+  let gate = startWhiteboardCopyGate<CopyPicture>();
+  assert.equal(written(gate), null);
+  for (const early of ['initial', 'connecting']) { gate = walk(gate, status(early)); assert.equal(written(gate), null, early); }
+  // joined, but the room has not come down yet (closing right after 'connected')
+  gate = walk(gate, status('connected'));
+  assert.equal(written(gate), null, 'joined, not received');
+  // received: the picture read at that moment
+  gate = walk(gate, { type: 'received', picture: before });
+  assert.equal(written(gate), before, 'received');
+  // while joined, every later read of the room is the copy
+  const later = copyPicture('a', 'b');
+  assert.equal(written(walk(gate, { type: 'read', picture: later })), later);
+  // the same status told again changes nothing (the very same gate comes back)
+  assert.equal(walk(gate, status('connected')), gate);
+
+  // the connection drops (a hidden window after five minutes: the SDK says 'reconnecting'): taken back at once
+  const dropped = walk(gate, status('reconnecting'));
+  assert.equal(written(dropped), null, 'disconnected');
+  assert.equal(dropped.picture, before, 'the old picture is still held — it is just not given out');
+  // what I scribble while cut off is read from my own copy of the room — not a copy to write
+  assert.equal(written(walk(dropped, { type: 'read', picture: copyPicture('a', 'offline') })), null);
+  // shown again: joining ('reconnecting' still), then joined — but the room has not come down again. This is the gap.
+  const rejoined = walk(dropped, status('reconnecting'), status('connected'));
+  assert.equal(written(rejoined), null, 'joined again, not received again');
+  // the room comes down again and nothing had changed in it: given again (it must not wait for a change that never comes)
+  assert.equal(written(walk(rejoined, { type: 'received', picture: same })), same, 'received again, nothing changed');
+  // … or something had changed: the new picture, never the one from before
+  assert.equal(written(walk(rejoined, { type: 'received', picture: changed })), changed, 'received again, changed');
+  assert.notEqual(written(walk(rejoined, { type: 'received', picture: changed })), before);
+  // every drop asks for the room again, however short
+  const flap = walk(rejoined, { type: 'received', picture: changed }, status('reconnecting'), status('connected'));
+  assert.equal(written(flap), null);
+  assert.equal(written(walk(flap, { type: 'received', picture: changed })), changed);
+  // 'disconnected' (given up, or refused) takes it back too
+  assert.equal(written(walk(gate, status('disconnected'))), null);
+
+  // refused (the room is full — 4005): the SDK goes from 'connecting' to 'disconnected' and never says 'connected'. Nothing is written,
+  // whatever is drawn on that board, and a 'received' that could not have happened does not open the gate either
+  assert.equal(WHITEBOARD_CLOSE_ROOM_FULL, 4005);
+  let refused = walk(startWhiteboardCopyGate<CopyPicture>(), status('connecting'), status('disconnected'));
+  assert.equal(written(refused), null, 'refused');
+  refused = walk(refused, { type: 'read', picture: copyPicture('doodle') }, { type: 'received', picture: copyPicture('doodle') });
+  assert.equal(written(refused), null, 'refused, then drawn on');
+  // an empty room that was received is still not written (the rule below), and a development run never writes
+  const empty = walk(startWhiteboardCopyGate<CopyPicture>(), status('connected'), { type: 'received', picture: { strokes: [], layers: [{ id: 'layer-1' }] } });
+  assert.deepEqual(whiteboardCopyPicture(empty), { strokes: [], layers: [{ id: 'layer-1' }] });
+  assert.equal(written(empty), null);
+  assert.equal(canSaveWhiteboardCopy(whiteboardCopyPicture(gate), { dev: true, preview: false }), false);
+  // a step never changes the gate it was given
+  const frozen = Object.freeze({ ...gate });
+  for (const event of [status('reconnecting'), { type: 'received', picture: same } as const, { type: 'read', picture: same } as const]) stepWhiteboardCopyGate(frozen, event);
+  assert.deepEqual(frozen, gate);
+});
+
+test('the bridge steps that gate from what the SDK tells it and hands the result to both boards; closing writes what was handed over', () => {
+  const sync = source('src/components/widgets/whiteboard/LiveWhiteboardSync.tsx').replace(/\r\n/g, '\n');
+  // one gate for a room; the listener is told only when what may be written changes
+  assert.ok(sync.includes('const copyGateRef = useRef<WhiteboardCopyGate<LiveWhiteboardPicture>>(startWhiteboardCopyGate());'));
+  assert.match(sync, /const held = whiteboardCopyPicture\(copyGateRef\.current\);\n\s*copyGateRef\.current = stepWhiteboardCopyGate\(copyGateRef\.current, event\);\n\s*const now = whiteboardCopyPicture\(copyGateRef\.current\);\n\s*if \(now !== held\) onRoomPictureRef\.current\?\.\(now\);/);
+  // the three things it is told: the connection's status (now, and every change), the room having come down (read on the spot — before
+  // React has drawn anything), and every later read of the room
+  const gate = sync.slice(sync.indexOf('const quietly = '), sync.indexOf('// ── 엔진 → Liveblocks'));
+  assert.ok(gate.includes("quietly(() => ({ type: 'status', status: room.getStatus() }));"));
+  assert.ok(gate.includes("const offStatus = room.events.status.subscribe((status) => quietly(() => ({ type: 'status', status })));"));
+  assert.ok(gate.includes("const offReceived = room.events.storageDidLoad.subscribe(() => quietly(() => ({ type: 'received', picture: readRemoteData() })));"));
+  assert.ok(sync.includes("tellCopy({ type: 'read', picture: data });"));
+  // called from inside the SDK's own notifying: an error must not get out
+  assert.ok(gate.includes('try { tellCopy(event()); } catch {'));
+  // leaving the room (the tab, the panel, or a new room object) takes the picture back and starts the gate over
+  assert.match(gate, /return \(\) => \{\n\s*offStatus\(\);\n\s*offReceived\(\);\n[^\n]*\n\s*copyGateRef\.current = startWhiteboardCopyGate\(\);\n\s*onRoomPictureRef\.current\?\.\(null\);\n\s*\};\n\s*\}, \[room, readRemoteData, tellCopy\]\);/);
+  assert.equal(sync.match(/onRoomPictureRef\.current\?\.\(/g)?.length, 2, 'the listener hears from the gate and from leaving — nowhere else');
+  // the gate only listens and reads: nothing in it goes to the room
+  assert.doesNotMatch(gate, /pushToLb|strokeMap|layerMap|\.set\(|\.delete\(|updateMyPresence/);
+
+  // the widget: the handler keeps exactly what it is handed (null included), and it is handed to the bridge
+  const modal = source('src/components/widgets/whiteboard/WhiteboardModal.tsx');
+  assert.ok(modal.includes('const handleRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);'));
+  assert.equal(modal.match(/onRoomPicture=\{handleRoomPicture\}/g)?.length, 1);
+  assert.ok(modal.includes('<LiveWhiteboardSync engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />'));
+  assert.equal(modal.match(/roomPictureRef\.current/g)?.length, 2, 'set by the handler, read on closing');
+  // the office board: the same — it used to keep the last picture when handed null, which is the gap itself
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx').replace(/\r\n/g, '\n');
+  assert.ok(panel.includes('const onRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);'));
+  assert.doesNotMatch(panel, /if \(picture\) roomPictureRef\.current = picture;/);
+  assert.match(panel, /<LiveArea [^\n]* onRoomPicture=\{onRoomPicture\} \/>/);
+  assert.ok(panel.includes('<LiveWhiteboardSync engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />'));
+  // … and it picks the picture up while the screen is being taken down (a layout clean-up), which is always before the bridge's own
+  // clean-up hands it null for leaving the room
+  assert.match(panel, /useLayoutEffect\(\(\) => \(\) => \{\n\s*if \(live\) \{\n\s*const room = roomPictureRef\.current;\n\s*if \(room && canSaveWhiteboardCopy\(room, whiteboardLiveRun\(\)\)\) \{/);
+  assert.match(sync, /useEffect\(\(\) => \{\n\s*const quietly = /, 'the bridge leaves in an ordinary effect clean-up');
+});
+
+test('closing writes the shared copy only from a room that is joined and has been received, and never an empty board', () => {
   const picture = { strokes: [{ id: 's' }], layers: [{ id: 'layer-1' }] };
-  assert.equal(canSaveWhiteboardCopy(null, RELEASED), false, 'never joined: full room, quota used up, offline, closed while connecting');
+  assert.equal(canSaveWhiteboardCopy(null, RELEASED), false, 'not joined, or not received since joining: full room, quota used up, offline, closed while connecting, just back from hidden');
   assert.equal(canSaveWhiteboardCopy(undefined, RELEASED), false);
   assert.equal(canSaveWhiteboardCopy({ strokes: [], layers: [{ id: 'layer-1' }] }, RELEASED), false, 'the copy is also what is left after a mistaken clear-all');
   assert.equal(canSaveWhiteboardCopy({ strokes: [{ id: 's' }], layers: [] }, RELEASED), false, 'a picture with no layer is drawn as an empty board by whoever reads the file');
@@ -391,10 +500,8 @@ test('closing writes the shared copy only after the room\'s picture has arrived 
   // the office board: the same
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
   assert.match(panel, /if \(live\) \{\r?\n\s*const room = roomPictureRef\.current;\r?\n\s*if \(room && canSaveWhiteboardCopy\(room, whiteboardLiveRun\(\)\)\) \{/);
-  // the bridge reports the picture each time it reads the room, and takes it back when the room is left
-  const sync = source('src/components/widgets/whiteboard/LiveWhiteboardSync.tsx');
-  assert.match(sync, /onRoomPictureRef\.current\?\.\(data\);/);
-  assert.match(sync, /useEffect\(\(\) => \(\) => \{ onRoomPictureRef\.current\?\.\(null\); \}, \[\]\);/);
+  assert.equal(panel.match(/canSaveWhiteboardCopy\(/g)?.length, 1, 'one place in the office panel writes the copy');
+  // which picture that is — the room's, and only while joined and received — is the gate above
 });
 
 test('a refused connection: a full room is named, anything else keeps the old words', () => {

@@ -328,9 +328,57 @@ export function planWhiteboardLayerPush<L extends WhiteboardLayerShape>(input: W
 // ─── 닫을 때 공유 폴더에 남기는 사본 ─────────────────────────
 
 /**
- * 닫을 때 공유 폴더의 사본 파일을 써도 되는가. room = 방에서 마지막으로 읽은 그림(한 번도 받지 못했으면 null).
- * 방의 그림을 한 번이라도 받은 뒤에만 쓴다 — 방에 붙지 못한 창(정원 초과 · 사용량 소진 · 인터넷 끊김 · 연결 중에 바로 닫기)이
- * 그 창에 올라와 있던 그림(개인 탭 그림이나 끊긴 채 그은 낙서)으로 모두의 미리보기를 덮어쓰지 않게.
+ * 사본으로 써도 되는 '방의 그림'을 가리는 문. 다리(LiveWhiteboardSync)가 방의 소식마다 한 걸음씩 옮긴다(stepWhiteboardCopyGate).
+ * 방의 그림은 '지금 방에 붙어 있고, 이번에 붙은 뒤로 방의 그림을 받은' 동안에만 사본으로 쓸 수 있다.
+ * 끊기면(다시 붙는 중에도) 거두고, 다시 붙어 방의 그림을 다시 받으면 되살린다 — 끊긴 사이 방이 그대로였어도 되살린다
+ * (SDK 는 다시 붙을 때마다 방의 그림을 통째로 다시 받고 그것을 알린다).
+ * 숨겨 둔 창은 5분 뒤 끊겼다가 돌아오면 다시 붙는데, 다시 받기까지의 1~2초 동안 그 창이 쥔 그림은 숨기 전의 것이다.
+ * 그때 닫으면 그 옛 그림으로 모두의 미리보기를 덮게 되므로 그동안에는 내주지 않는다.
+ */
+export interface WhiteboardCopyGate<P> {
+  /** 지금 방에 붙어 있는가(SDK 의 상태가 'connected'). */
+  connected: boolean;
+  /** 이번에 붙은 뒤로 방의 그림을 받았는가. */
+  received: boolean;
+  /** 방에서 마지막으로 읽은 그림(한 번도 읽지 못했으면 null). */
+  picture: P | null;
+}
+
+/** 방에 들어서기 전의 문: 붙지 않았고 받은 것도 없다. */
+export function startWhiteboardCopyGate<P>(): WhiteboardCopyGate<P> {
+  return { connected: false, received: false, picture: null };
+}
+
+export type WhiteboardCopyEvent<P> =
+  /** SDK 가 알린 연결 상태. 'connected' 만 붙은 것이다('connecting' · 'reconnecting' · 'disconnected' 는 아니다 — 거절당한 창은 'disconnected' 에 머문다). */
+  | { type: 'status'; status: string }
+  /** 방의 그림을 통째로 받았다(처음 붙었을 때와 다시 붙을 때마다, 방이 그대로였어도). picture = 그 자리에서 방을 읽은 그림. */
+  | { type: 'received'; picture: P }
+  /** 방이 바뀌어 다시 읽었다. */
+  | { type: 'read'; picture: P };
+
+/** 문을 한 걸음 옮긴다. 달라진 것이 없으면 받은 문을 그대로 돌려준다. */
+export function stepWhiteboardCopyGate<P>(gate: WhiteboardCopyGate<P>, event: WhiteboardCopyEvent<P>): WhiteboardCopyGate<P> {
+  if (event.type === 'status') {
+    const connected = event.status === 'connected';
+    // 끊겼거나 새로 붙었다: 어느 쪽이든 방의 그림을 다시 받아야 한다.
+    return connected === gate.connected ? gate : { connected, received: false, picture: gate.picture };
+  }
+  // 붙어 있지 않을 때 온 것은 세지 않는다(SDK 는 붙은 뒤에만 방의 그림을 받는다 — 순서가 어긋나도 문은 닫힌 채다).
+  if (event.type === 'received') return gate.connected ? { connected: true, received: true, picture: event.picture } : gate;
+  return { ...gate, picture: event.picture };
+}
+
+/** 지금 사본으로 써도 되는 방의 그림. 없으면 null(붙기 전 · 끊김 · 다시 붙었지만 아직 못 받음 · 거절당함). */
+export function whiteboardCopyPicture<P>(gate: WhiteboardCopyGate<P>): P | null {
+  return gate.connected && gate.received ? gate.picture : null;
+}
+
+/**
+ * 닫을 때 공유 폴더의 사본 파일을 써도 되는가. room = 지금 사본으로 써도 되는 방의 그림(위의 whiteboardCopyPicture, 없으면 null).
+ * 방에 붙어 방의 그림을 받은 상태에서만 쓴다 — 방에 붙지 못한 창(정원 초과 · 사용량 소진 · 인터넷 끊김 · 연결 중에 바로 닫기)이
+ * 그 창에 올라와 있던 그림(개인 탭 그림이나 끊긴 채 그은 낙서)으로 모두의 미리보기를 덮어쓰지 않게,
+ * 숨었다 돌아온 창이 숨기 전의 그림으로 덮어쓰지 않게.
  * 빈 판은 쓰지 않는다(사본은 '전체 삭제' 실수 뒤에 남는 마지막 모습이기도 하다). 레이어가 하나도 없는 그림도 쓰지 않는다
  * (읽는 쪽은 레이어마다 획을 그리므로 그런 파일은 빈 판으로 보인다).
  * 개발 실행은 쓰지 않는다: 붙는 방은 시험용 방('-dev')인데 사본 파일은 팀이 같이 보는 진짜 공유 폴더에 있다 — 시험 그림으로 팀의 미리보기를

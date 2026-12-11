@@ -73,7 +73,10 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
   const tabRef = useRef(tab);
   tabRef.current = tab;
 
-  /** 방에서 마지막으로 읽은 그림. 공유 탭이 방의 그림을 한 번이라도 받은 뒤에만 있다(탭을 떠나면 비운다). */
+  /**
+   * 지금 사본으로 써도 되는 방의 그림. 공유 탭이 방에 붙어 있고, 이번에 붙은 뒤로 방의 그림을 받은 동안에만 있다
+   * (끊기거나 탭을 떠나면 다리가 null 로 비운다 — 숨었다 돌아온 창이 방의 그림을 다시 받기 전에 닫혀도 숨기 전의 그림을 쓰지 않는다).
+   */
   const roomPictureRef = useRef<LiveWhiteboardPicture | null>(null);
   const handleRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);
 
@@ -81,6 +84,7 @@ export function WhiteboardModal({ isOpen, onClose, initialTab = 'local' }: White
     // 공유 탭에서 닫힐 때 방의 그림을 공유 드라이브에 저장 (프리뷰 갱신용).
     // 그림판이 아니라 방에서 읽은 그림을 쓴다 — 방에 붙지 못한 창(정원 초과 · 사용량 소진 · 인터넷 끊김 · 연결 중에 닫기)의
     // 그림판에는 개인 탭의 그림이 올라와 있고, 그것으로 모두의 미리보기를 덮어쓰면 안 된다.
+    // 끊겼다가 방의 그림을 다시 받기 전(숨겨 둔 창이 막 돌아온 1~2초)에도 쓰지 않는다 — 그때 쥔 그림은 끊기기 전의 것이다.
     const room = tabRef.current === 'public' ? roomPictureRef.current : null;
     if (room && canSaveWhiteboardCopy(room, whiteboardLiveRun())) {
       const data: WhiteboardData = {

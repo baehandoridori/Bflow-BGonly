@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LiveObject } from '@liveblocks/client';
 import type { LiveList } from '@liveblocks/client';
 import { useMutation, useRoom, useStorage, useUpdateMyPresence } from '@liveblocks/react';
 import type { WhiteboardEngine } from './useWhiteboardEngine';
 import type { LbStroke } from '@/liveblocks.config';
-import { planWhiteboardLayerPush, planWhiteboardStrokePush, thinWhiteboardPoints } from '@/shared/whiteboardLive';
-import type { WhiteboardLayerShape } from '@/shared/whiteboardLive';
+import {
+  planWhiteboardLayerPush, planWhiteboardStrokePush, startWhiteboardCopyGate, stepWhiteboardCopyGate, thinWhiteboardPoints, whiteboardCopyPicture,
+} from '@/shared/whiteboardLive';
+import type { WhiteboardCopyEvent, WhiteboardCopyGate, WhiteboardLayerShape } from '@/shared/whiteboardLive';
 import type { WhiteboardStroke, StrokePoint, WhiteboardLayer } from '@/types/whiteboard';
 
 // ─── 변환 유틸 ──────────────────────────────────────────────
@@ -58,7 +60,8 @@ interface LiveWhiteboardSyncProps {
   userId: string;
   userName: string;
   /**
-   * 방의 그림을 읽을 때마다 그 그림을 알린다. 방을 떠날 때 null 로 거둔다.
+   * 지금 사본으로 써도 되는 방의 그림을 알린다: 방에 붙어 있고, 이번에 붙은 뒤로 방의 그림을 받은 동안에만 그림이고 그 밖에는 null 이다
+   * (붙기 전 · 끊김 · 다시 붙는 중 · 다시 붙었지만 아직 못 받음 · 거절당함 · 방을 떠남 — 규칙은 shared/whiteboardLive.ts 의 사본 문).
    * 닫을 때 공유 폴더에 남기는 사본은 이것으로 쓴다(그림판이 아니라 — 방의 그림이 오기 전의 그림판에는 개인 탭의 그림이 올라와 있다).
    */
   onRoomPicture?: (picture: LiveWhiteboardPicture | null) => void;
@@ -92,6 +95,14 @@ export function LiveWhiteboardSync({ engine, userId, userName, onRoomPicture }: 
   const readCountRef = useRef(0);
   /** 지난번에 본 그림판과 그때의 번호. */
   const seenRef = useRef<{ applied: number; strokes: Set<string>; layers: Map<string, WhiteboardLayer> }>({ applied: 0, strokes: new Set(), layers: new Map() });
+  /** 사본으로 써도 되는 방의 그림을 가리는 문(shared/whiteboardLive.ts). 내주는 그림이 달라질 때만 알린다. */
+  const copyGateRef = useRef<WhiteboardCopyGate<LiveWhiteboardPicture>>(startWhiteboardCopyGate());
+  const tellCopy = useCallback((event: WhiteboardCopyEvent<LiveWhiteboardPicture>) => {
+    const held = whiteboardCopyPicture(copyGateRef.current);
+    copyGateRef.current = stepWhiteboardCopyGate(copyGateRef.current, event);
+    const now = whiteboardCopyPicture(copyGateRef.current);
+    if (now !== held) onRoomPictureRef.current?.(now);
+  }, []);
 
   // 개발 실행: 실제로 붙은 방의 이름을 한 번 적는다(팀의 진짜 방이 아닌지 눈으로 확인할 수 있게).
   useEffect(() => {
@@ -168,11 +179,28 @@ export function LiveWhiteboardSync({ engine, userId, userName, onRoomPicture }: 
     if (data.layers.length > 0) engineRef.current.setLayers(data.layers);
     setApplied(count);
 
-    onRoomPictureRef.current?.(data);
-  }, [remoteStrokeKey, remoteLayerKey, readRemoteData]);
+    tellCopy({ type: 'read', picture: data });
+  }, [remoteStrokeKey, remoteLayerKey, readRemoteData, tellCopy]);
 
-  // 방을 떠나면 그 방의 그림을 거둔다.
-  useEffect(() => () => { onRoomPictureRef.current?.(null); }, []);
+  // ── 사본으로 써도 되는 방의 그림: 방에 붙어 있고, 이번에 붙은 뒤로 방의 그림을 받은 동안에만 ──
+  // SDK 는 처음 붙었을 때와 다시 붙을 때마다 방의 그림을 통째로 다시 받고 storageDidLoad 로 알린다(끊긴 사이 방이 그대로였어도 알린다).
+  // 그 자리에서 바로 방을 읽는다 — 방이 바뀌었더라도 위의 읽기가 다시 돌기 전에 닫는 창이 끊기기 전의 그림을 쓰지 않게.
+  // 여기서 방으로 보내는 것은 없다(읽기만 한다). SDK 가 알리는 도중에 불리므로 오류를 밖으로 내지 않는다.
+  useEffect(() => {
+    const quietly = (event: () => WhiteboardCopyEvent<LiveWhiteboardPicture>) => {
+      try { tellCopy(event()); } catch { /* 문은 닫힌 채로 둔다 — 다음에 방의 그림을 받을 때 다시 연다 */ }
+    };
+    quietly(() => ({ type: 'status', status: room.getStatus() }));
+    const offStatus = room.events.status.subscribe((status) => quietly(() => ({ type: 'status', status })));
+    const offReceived = room.events.storageDidLoad.subscribe(() => quietly(() => ({ type: 'received', picture: readRemoteData() })));
+    return () => {
+      offStatus();
+      offReceived();
+      // 방을 떠나면 그 방의 그림을 거둔다.
+      copyGateRef.current = startWhiteboardCopyGate();
+      onRoomPictureRef.current?.(null);
+    };
+  }, [room, readRemoteData, tellCopy]);
 
   // ── 엔진 → Liveblocks: 내가 한 일(바탕과 지금의 차이)만 보낸다 ──
 
