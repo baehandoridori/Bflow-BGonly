@@ -722,7 +722,7 @@ export class OfficeScene {
   }
 
   /** 놓으려는 것의 미리 보기를 짓는다. parts 의 자리는 묶음의 북서쪽 모서리가 (0, 0) 이다. null 이면 치운다. */
-  setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>> | null): void {
+  setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint' | 'look'>> | null): void {
     this.ghost.clear();
     this.ghost.visible = false;
     if (this.disposed) return;

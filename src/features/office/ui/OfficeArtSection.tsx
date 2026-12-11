@@ -29,7 +29,7 @@ export function officeArtName(piece: Pick<OfficeArtPiece, 'kind' | 'tw' | 'th'>)
   return `${piece.kind === 'stand' ? '세운 그림' : '바닥 그림'} ${piece.tw}×${piece.th}칸`;
 }
 
-export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDecoStore; art: OfficeArtStore; note: string; onDraw: (id: string, fresh: boolean) => void }) {
+export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string; store: OfficeDecoStore; art: OfficeArtStore; note: string; onDraw: (id: string, fresh: boolean) => void }) {
   const { deco, edit } = useSyncExternalStore(store.subscribe, store.getState);
   const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const [kind, setKind] = useState<OfficeArtKind>('stand');
@@ -57,9 +57,9 @@ export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDe
     store.note(`그림을 지웠어요.${count > 0 ? ` 놓아 둔 ${count}개도 함께 지웠어요.` : ''}${floors > 0 ? ' 이 그림을 깐 방의 바닥은 나무 널로 돌아갔어요.' : ''}`);
   };
 
+  // 가구 고르기의 묶음 하나로 들어간다(ui/OfficeDecoPanel.tsx 가 '직접 그린 그림' 줄을 펼쳤을 때) — 제목은 그 줄이 맡는다.
   return (
-    <section aria-labelledby="office-art-title">
-      <h2 id="office-art-title">직접 그린 그림 <span className="office-px-count">{arts.length}/{OFFICE_MAX_ARTS}</span></h2>
+    <div id={id} className="office-pick-art" role="group" aria-label="직접 그린 그림">
       {arts.length > 0 && (
         <ul className="office-art-list">
           {arts.map((piece) => {
@@ -104,7 +104,7 @@ export function OfficeArtSection({ store, art, note, onDraw }: { store: OfficeDe
       <p className="office-deco-help">
         세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
       </p>
-    </section>
+    </div>
   );
 }
 
