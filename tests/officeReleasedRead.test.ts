@@ -165,3 +165,31 @@ test('released versions read a seat name tag by dropping it: the chair stays, wi
   assert.ok(art);
   for (const read of assertReleasedReadArt(art, 'twelve own colours')) assert.deepEqual(read, art);
 });
+
+// Round 3, piece 3-2: a room's kind (`kind: 'terrace'`, a new optional field on a room) and two outdoor floor patterns
+// (`pattern.kind` 'deck' · 'paver'). The full set of cases is in tests/officeSpaces.test.ts.
+test('released versions read a terrace room and the outdoor floors: the kind and the pattern they do not know are dropped, the room stays', () => {
+  const file = hansol();
+  const plain = clone(file);
+  Object.assign(file.layout.rooms[1], { kind: 'terrace', pattern: { kind: 'deck', second: '#3a3d52' } });
+  Object.assign(file.layout.rooms[0], { pattern: { kind: 'paver', size: 3 } });
+  // the one door that joins two rooms a few cells apart is an ordinary terrace door in the file (its other side is only drawn)
+  const door = { id: 'terrace-2', kind: 'terrace', side: 'S', line: 11, from: 6, to: 7.5, y0: 0, y1: 2.4 };
+  file.layout.wallItems.push(door);
+  plain.layout.wallItems.push(door);
+  const saved = parseOfficeSavedLayout(file);
+  assert.ok(saved);
+  assert.equal(saved.layout.rooms[1].kind, 'terrace');
+  assert.deepEqual(saved.layout.rooms[1].pattern, { kind: 'deck', second: '#3a3d52' });
+  assert.deepEqual(saved.layout.rooms[0].pattern, { kind: 'paver', size: 3 });
+  assert.equal(saved.layout.wallItems.some((item) => item.id.includes('~')), false, 'nothing of the drawn other side is saved');
+  // to a released version: an ordinary room with wooden planks, seen from indoors, and a terrace door on the office wall
+  for (const read of assertReleasedReadLayout(saved, 'a terrace room with a deck')) assert.deepEqual(read, parseOfficeSavedLayout(plain));
+  // a kind this version does not know is dropped alone; a room with no kind is written with no kind
+  file.layout.rooms[1].kind = 'garden';
+  const unknown = parseOfficeSavedLayout(file);
+  assert.ok(unknown);
+  assert.equal('kind' in unknown.layout.rooms[1], false);
+  assert.deepEqual(unknown.layout.rooms[1].pattern, { kind: 'deck', second: '#3a3d52' });
+  assert.equal(parseOfficeSavedLayout(plain)!.layout.rooms.some((room) => 'kind' in room), false);
+});

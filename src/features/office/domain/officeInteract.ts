@@ -9,6 +9,7 @@
  * - 내 자리에 앉아 있으면 F 는 내 자리 화면(기존 대시보드)을 연다. 일어나는 것은 이동키나 바닥 누르기다.
  *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
  * - 내 자리 화면이 열려 있는 동안에는 F 가 아무 일도 하지 않는다 — 대시보드의 위젯이 글자 키를 스스로 쓴다. Esc 와 단추로 돌아온다.
+ * - 다른 공간(테라스 ↔ 실내)으로 가는 문 앞이면 F 는 그 문을 지난다(way — domain/officeSpaces.ts). 그런 문은 여닫는 환기구가 아니다.
  *
  * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
  */
@@ -47,6 +48,8 @@ export interface OfficeFState {
   nearMySeat: boolean;
   /** 누구나 앉는 자리(소파 · 스툴 · 벤치)에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearSeat?: boolean;
+  /** F 가 닿는, 다른 공간으로 가는 문(벽붙이 id). 없으면 null. */
+  way?: string | null;
 }
 
 export type OfficeFAction =
@@ -57,6 +60,8 @@ export type OfficeFAction =
   | { type: 'desk' }
   | { type: 'board'; id: string }
   | { type: 'vent'; id: string }
+  /** 다른 공간(테라스 ↔ 실내)으로 가는 문을 지난다. */
+  | { type: 'way'; id: string }
   | { type: 'person'; id: string }
   | { type: 'sit' }
   /** 가까운 소파 · 스툴 · 벤치에 앉는다. 내 자리가 닿으면 내 자리가 먼저다. */
@@ -73,6 +78,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
   if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
+  if (state.way && !state.person) return { type: 'way', id: state.way };
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
   if (state.person) return { type: 'person', id: state.person };
   if (state.nearMySeat) return { type: 'sit' };
@@ -80,7 +86,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
-export function officeFPrompt(action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean } = {}): string {
+export function officeFPrompt(action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean; way?: string } = {}): string {
   if (!action) return '';
   switch (action.type) {
     case 'close': return 'F 닫기';
@@ -90,6 +96,7 @@ export function officeFPrompt(action: OfficeFAction | null, names: { board?: str
     case 'desk': return 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
+    case 'way': return `F ${names.way ?? '테라스'}로`;
     case 'person': return `F ${names.person ?? '동료'}`;
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';

@@ -220,9 +220,14 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   // a click on a board's face opens it instead of walking; decorating clicks never reach that line
   // …and a click on a window or the terrace door opens or shuts it, also instead of walking
   // (boardAimed · ventAimed ask officeBoardAimed · officeVentAimed in the frame the room is turned to — tests/officeTurn.test.ts)
-  assert.match(stage, /const board = this\.open \? null : this\.boardAimed\(point\);\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : this\.ventAimed\(point\);\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  assert.match(stage, /const board = this\.open \? null : this\.boardAimed\(point\);\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : this\.ventAimed\(point\);\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}/);
+  // …a click on a door that leads to another space (the terrace) walks to the front of that door, and a click on the floor of a
+  // space that is not shown does nothing — both before the walk (3차 3-2, tests/officeSpaces.test.ts)
+  assert.match(stage, /const way = this\.open \? null : this\.wayAimed\(point\);\r?\n\s*if \(way\) \{[\s\S]{0,260}?this\.walkTo\(spot\.x, spot\.z\);\r?\n\s*return;\r?\n\s*\}/);
+  // (through an ordinary door to a space that is not shown, the click walks to the front of that door; anywhere else there it does nothing)
+  assert.match(stage, /if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{\r?\n\s*const door = this\.viewSpace === null \? null : officeSpaceDoorNear\(this\.spaceDoors, this\.viewSpace, point, 0\.9, 2\.6\);\r?\n\s*if \(door\) \{ if \(this\.seatId\) this\.standUp\(\); this\.walkTo\(door\.front\.x, door\.front\.z\); \}\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(point\.x, point\.z\);/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
-  assert.match(stage, /this\.faces\.clear\(\);\r?\n\s*scene\.setRoom\(this\.grid, layout\);/);
+  assert.match(stage, /this\.faces\.clear\(\);[\s\S]{0,200}?scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);
 });
 
@@ -341,7 +346,9 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.equal(stage.match(/gas\.fart\(/g)?.length, 1);
   assert.equal(stage.match(/this\.fart\(\)/g)?.length, 2);
   // a new gas grid whenever the rooms or what is on the walls change, taking over what was open
-  assert.match(stage, /scene\.setRoom\(this\.grid, layout\);[\s\S]{0,300}?new OfficeGas\(this\.grid, layout\.wallItems, this\.gas \?\? undefined\);/);
+  // (a door that leads to another space is not a vent: the gas is given the wall items without it — 3차 3-2)
+  assert.match(stage, /scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);[\s\S]{0,400}?new OfficeGas\(this\.grid, this\.ventItems, this\.gas \?\? undefined\);/);
+  assert.match(stage, /this\.ventItems = doors\.size \? items\.filter\(\(item\) => !doors\.has\(item\.id\)\) : items;/);
   // while only gas moves, a frame is drawn only when the calculation ran; the loop rests once the cloud is gone
   assert.match(stage, /if \(this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged\) \{ this\.mustDraw = false; this\.draw\(\); \}/);
   assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| this\.sayLeft > 0 \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);

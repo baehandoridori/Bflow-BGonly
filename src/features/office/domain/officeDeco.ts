@@ -6,7 +6,7 @@
  * - 배치(OfficeDeco)는 바꾸지 않는 값으로 다룬다. 연산은 늘 새 값을 돌려주고, 되돌리기는 앞의 값을 그대로 쥐고 있는다.
  */
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, isOfficeHexColor, parseOfficeFloorPattern } from '../../../shared/officeLayout.ts';
-import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp } from '../../../shared/officeLayout.ts';
+import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp, OfficeRoom, OfficeRoomKind } from '../../../shared/officeLayout.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import { officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropSize } from './officeFurniture.ts';
@@ -458,11 +458,32 @@ export function officeDecoRoomPattern(deco: OfficeDeco, roomIndex: number, patch
   // 읽기 규칙이 받지 않는 무늬(모르는 종류, 그림 없는 그림 무늬)는 적지 않는다. 기본 무늬는 undefined 로 읽힌다 — 그것은 받는다.
   if (!next && !(kind === 'wood' && second === undefined && (size === undefined || size === 2))) return deco;
   if (samePattern(now, next)) return deco;
-  const rooms = deco.layout.rooms.map((item, index) => {
-    if (index !== roomIndex) return item;
-    const { pattern: _dropped, ...bare } = item;
-    return next ? { ...bare, pattern: next } : bare;
-  });
+  const rooms = deco.layout.rooms.map((item, index) => (index === roomIndex ? roomWith(item, next, item.kind) : item));
+  return { ...deco, layout: { ...deco.layout, rooms } };
+}
+
+/** 방을 파일에 적는 순서 그대로 다시 담는다: 무늬와 종류는 있을 때만, 늘 무늬 → 종류 순서로. 네모(rects)는 같은 배열 그대로다. */
+function roomWith(room: OfficeRoom, pattern: OfficeFloorPattern | undefined, kind: OfficeRoomKind | undefined): OfficeRoom {
+  const { pattern: _pattern, kind: _kind, ...bare } = room;
+  return { ...bare, ...(pattern ? { pattern } : {}), ...(kind ? { kind } : {}) };
+}
+
+/** 그 방이 테라스(바깥)인지. */
+export function officeDecoRoomIsTerrace(deco: OfficeDeco, roomIndex: number): boolean {
+  return deco.layout.rooms[roomIndex]?.kind === 'terrace';
+}
+
+/**
+ * 방의 종류를 바꾼다: 테라스(바깥)로, 또는 실내로. 없는 방이거나 이미 그 종류면 받은 값을 그대로 돌려준다.
+ * 방의 모양 · 색 · 가구 · 벽에 붙인 것 · 칠한 벽은 건드리지 않는다. 바닥 무늬만 — 고른 적이 없을 때(나무 널 그대로) 데크 널을 깔고,
+ * 실내로 되돌릴 때 그 데크 널 그대로면(둘째 색 · 크기를 다듬지 않았다) 걷는다. 고른 무늬는 어느 쪽으로 바꿔도 그대로다.
+ */
+export function officeDecoRoomKind(deco: OfficeDeco, roomIndex: number, terrace: boolean): OfficeDeco {
+  const room = deco.layout.rooms[roomIndex];
+  if (!room || (room.kind === 'terrace') === terrace) return deco;
+  const laid = room.pattern, plainDeck = laid?.kind === 'deck' && laid.second === undefined && laid.size === undefined;
+  const pattern: OfficeFloorPattern | undefined = terrace ? laid ?? { kind: 'deck' } : plainDeck ? undefined : laid;
+  const rooms = deco.layout.rooms.map((item, index) => (index === roomIndex ? roomWith(item, pattern, terrace ? 'terrace' : undefined) : item));
   return { ...deco, layout: { ...deco.layout, rooms } };
 }
 

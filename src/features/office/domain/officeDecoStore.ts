@@ -25,7 +25,7 @@ import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, OFFICE_WALL_HEIGHT, isOfficeHe
 import type { OfficeBlind, OfficeDoorLeaf, OfficeGlassDim, OfficeProp, OfficeWallItemKind, OfficeWallSkinKind, OfficeWindowForm } from '../../../shared/officeLayout.ts';
 import {
   OFFICE_SEAT_SET, emptyOfficeHistory, officeGroupApart, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoPatchProps, officeDecoRemove, officeDecoRemoveKind,
-  officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
+  officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomKind, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
   officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropsInBox, officePropsInRoom,
   officeRotatedProp, officeDecoPropOption,
 } from './officeDeco.ts';
@@ -301,6 +301,9 @@ export class OfficeDecoStore {
   private remembering = false;
   /** 가구 고르기에서 펼쳐 둔 묶음. 꾸미기를 껐다 켜도 남는다(이 화면에 있는 동안) — 파일에 적지 않는다. */
   private group: string = OFFICE_FURNITURE_GROUPS[0].key;
+  /** 테라스에서 꾸미기를 켜 '야외' 묶음을 대신 펼쳐 줬을 때, 그 전에 펼쳐 두었던 묶음(실내에서 다시 켜면 돌려놓는다). 아니면 null. */
+  private groupBefore: string | null = null;
+  private here: () => OfficeFloorPoint | null = () => null;
   private standers: () => readonly OfficeFloorPoint[] = () => [];
   private readonly canEdit: boolean;
   private readonly onCommit: ((deco: OfficeDeco) => void) | undefined;
@@ -340,6 +343,11 @@ export class OfficeDecoStore {
   /** 서 있는 사람들의 자리를 알려 줄 곳. 그 위에는 가구를 놓지 않고, 그 발밑의 바닥은 걷어 내지 않는다. */
   setStanders(read: () => readonly OfficeFloorPoint[]): void {
     this.standers = read;
+  }
+
+  /** 내가 있는 자리를 알려 줄 곳(앉아 있어도). 테라스에서 꾸미기를 켜면 가구 고르기가 '야외' 묶음부터 열린다. */
+  setHere(read: () => OfficeFloorPoint | null): void {
+    this.here = read;
   }
 
   /** 놓으려는 것의 모양(마우스가 어디에 있든). 놓는 중이 아니면 null. 고른 것·돌림·색이 같으면 같은 객체다. */
@@ -491,7 +499,23 @@ export class OfficeDecoStore {
     if (on === this.state.edit.on) return;
     this.endLiveColor();
     this.dropGestures(); this.aim = null; this.shape = null;
+    if (on) this.suggestGroup();
     this.put(this.state.deco, { ...IDLE_EDIT, on, message: on ? OFFICE_TOOL_HINTS.prop : '' });
+  }
+
+  /**
+   * 꾸미기를 켤 때: 테라스에 서 있으면 가구 고르기의 '야외' 묶음을 펼쳐 둔다(재떨이 · 벤치 · 파라솔이 거기 있다). 실내에서 다시 켜면
+   * 그 전에 펼쳐 두었던 묶음으로 돌려놓는다 — 그사이 직접 다른 묶음을 펼쳤으면 그대로 둔다.
+   */
+  private suggestGroup(): void {
+    const at = this.here(), room = at ? officeRoomAt(this.grid, Math.floor(at.x), Math.floor(at.z)) : -1;
+    const terrace = this.state.deco.layout.rooms[room]?.kind === 'terrace';
+    if (terrace) {
+      if (this.group !== 'outdoor') { this.groupBefore = this.group; this.group = 'outdoor'; }
+    } else if (this.groupBefore !== null) {
+      if (this.group === 'outdoor') this.group = this.groupBefore;
+      this.groupBefore = null;
+    }
   }
 
   /** 도구를 바꾼다. 놓던 것·고른 것은 내려놓는다. */
@@ -635,7 +659,7 @@ export class OfficeDecoStore {
   openGroup(key: string): void {
     const next = key === this.group ? '' : key;
     if (next !== '' && next !== OFFICE_ART_GROUP && !OFFICE_FURNITURE_GROUPS.some((group) => group.key === next)) return;
-    this.group = next;
+    this.group = next; this.groupBefore = null;
     this.put(this.state.deco, this.state.edit);
   }
 
@@ -973,6 +997,21 @@ export class OfficeDecoStore {
     const next = officeDecoRoomName(deco, roomIndex, name);
     if (next === deco) return false;
     this.commit(next, { message: `방 이름을 바꿨어요: ${roomName(deco, roomIndex)} → ${roomName(next, roomIndex)}` });
+    return true;
+  }
+
+  /**
+   * 방의 종류를 바꾼다: 테라스(바깥)로, 또는 실내로. 방의 모양 · 색 · 가구는 그대로다(무늬를 고른 적이 없으면 데크 널만 깔린다).
+   * 되돌리기 한 단계. 바꿨으면 true.
+   */
+  setRoomKind(roomIndex: number, terrace: boolean): boolean {
+    const { edit, deco } = this.state;
+    if (!edit.on) return false;
+    const next = officeDecoRoomKind(deco, roomIndex, terrace);
+    if (next === deco) return false;
+    this.commit(next, { message: terrace
+      ? `${roomName(deco, roomIndex)}: 테라스로 바꿨어요. 밖으로 나가야 보입니다.`
+      : `${roomName(deco, roomIndex)}: 실내로 바꿨어요.` });
     return true;
   }
 
