@@ -11,7 +11,7 @@ import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { officeDoorLeafPixels, officeGlassAlpha, officeGlassPixels, officeRailPixels, officeVentPixels } from '../src/features/office/domain/officeRoomArt.ts';
-import { officeFloorErase, officeRoomsMerge, officeWallItemAdd, officeWindowReshape } from '../src/features/office/domain/officeRooms.ts';
+import { officeFloorErase, officeRoomsMerge, officeWallAlongAim, officeWallItemAdd, officeWindowReshape } from '../src/features/office/domain/officeRooms.ts';
 import {
   OFFICE_RAIL_HEIGHT, OFFICE_WALL_SKIN_REFUSAL, OFFICE_WINDOW_SHAPES, officePruneWallSkins, officeWallItemWith, officeWallLookClear, officeWallSkinPaint,
   officeWallSpanTo,
@@ -503,6 +503,21 @@ test('the stage keeps drawing while a leaf folds, and rebuilds the room when a m
   assert.match(stage, /before\.wallSkins !== layout\.wallSkins/);
   // while painting materials the walls stand (the wall tool never drops them), so a stroke is seen at once
   assert.match(stage, /scene\.setWallsAllDown\(state\.edit\.on && tool !== 'wall'\);/);
+});
+
+test('turned views: dragging a stroke along the wall that faces the camera follows the wall face, as the press does', () => {
+  // seen from the east (turn 1) a wall along z (x = 5) faces the camera: the pointer's line meets it at height 1.5, z = 7,
+  // while the floor under the pointer is at z ≈ 6.29 — the stroke must reach the cell on the wall face
+  const ray = { ox: 20, oy: 12, oz: 12, dx: -15, dy: -10.5, dz: -5 }, k = 12 / 10.5;
+  const floor = { x: 20 - 15 * k, z: 12 - 5 * k };
+  assert.ok(Math.abs(officeWallAlongAim('v', 5, { ...floor, ray, turn: 1 }) - 7) < 1e-9);
+  // the same pointer, not turned: a wall along z is a side wall, measured on the floor as before
+  assert.equal(officeWallAlongAim('v', 5, { ...floor, ray }), floor.z);
+  // turned, a wall along x is a side wall: the floor again
+  assert.ok(Math.abs(officeWallAlongAim('h', 3, { ...floor, ray, turn: 1 }) - floor.x) < 1e-9);
+  // not turned, the wall along x that faces the camera is met on its face (unchanged)
+  const north = { ox: 6, oy: 12, oz: 20, dx: 1, dy: -10.5, dz: -15 };
+  assert.ok(Math.abs(officeWallAlongAim('h', 5, { x: 6 + 12 / 10.5, z: 20 - 15 * (12 / 10.5), ray: north }) - 7) < 1e-9);
 });
 
 test('turned views: the materials turn with the room — glass and a railing are built in each of the four directions, and a leaf opens for somebody at the door', () => {

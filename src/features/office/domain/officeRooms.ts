@@ -531,8 +531,19 @@ export function officeWallEdgeAim(grid: OfficeGrid, aim: OfficeAim): { dir: 'h' 
   return best;
 }
 
-/** 끄는 동안: 이 벽 선을 따라 마우스가 어디까지 갔는지(벽면을 가리키면 벽면의 자리, 아니면 바닥의 자리). */
+/**
+ * 끄는 동안: 이 벽 선을 따라 마우스가 어디까지 갔는지(벽면을 가리키면 벽면의 자리, 아니면 바닥의 자리).
+ * 돌려 본 화면(aim.turn)에서는 누를 때(aimOn)와 같이 벽 선과 가리키는 곳을 화면에서 본 틀로 옮겨 본다 — 그 방향에서 카메라를
+ * 마주 보는 벽이면 벽면의 자리다. 돌려주는 값은 세계에서 그 벽을 따라 잰 값이다.
+ */
 export function officeWallAlongAim(dir: 'h' | 'v', line: number, aim: OfficeAim): number {
+  const turn = aim.turn ?? 0;
+  if (turn !== 0) {
+    const seen = officeTurnWallItem(turn, { side: dir === 'h' ? 'N' as const : 'W' as const, line, from: 0, to: 1 }), flat = horizontal(seen.side);
+    const along = officeWallAlongAim(flat ? 'h' : 'v', seen.line, officeTurnAim(turn, aim));
+    const back = flat ? officeTurnPointBack(turn, along, seen.line) : officeTurnPointBack(turn, seen.line, along);
+    return dir === 'h' ? back.x : back.z;
+  }
   const ray = aim.ray;
   if (dir === 'h' && ray && Math.abs(ray.dz) > EPS) {
     const t = (line - ray.oz) / ray.dz, y = ray.oy + t * ray.dy;
