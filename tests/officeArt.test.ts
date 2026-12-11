@@ -11,7 +11,7 @@ import {
 } from '../src/shared/officeArt.ts';
 import type { OfficeSavedArt } from '../src/shared/officeArt.ts';
 import { DEFAULT_OFFICE_LAYOUT, OFFICE_TEXEL, officeLayoutFileName } from '../src/shared/officeLayout.ts';
-import type { OfficeProp } from '../src/shared/officeLayout.ts';
+import type { OfficeProp, OfficeRoom } from '../src/shared/officeLayout.ts';
 import {
   OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE, OfficeArtStore, emptyOfficeArtLibrary, officeArtLibraryFromSaved, officeArtLibraryToSaved,
 } from '../src/features/office/domain/officeArtStore.ts';
@@ -272,6 +272,30 @@ test('OA-6: the screen reads the pictures as someone else\'s data, never writes 
   assert.deepEqual([held.writable, held.note], [false, OFFICE_ART_NOTES.propsHeld]);
   assert.equal(officeDecoWithArt({ ...deco, note: 'x' }, unread).note, 'x', 'an earlier note is kept');
   assert.equal(officeDecoWithArt({ ...whole, deco: { ...whole.deco, layout: DEFAULT_OFFICE_LAYOUT } }, unread).writable, true, 'no drawn pieces placed: the layout is saved as ever');
+
+  // a floor tiled with a picture: the room goes back to planks when the picture is gone, and keeps its tiles while it is there
+  const tileId = 'art-f11-7';
+  const withTile: OfficeArtLibrary = { ...kept.library, arts: [...kept.library.arts, { id: tileId, kind: 'floor', tw: 1, th: 1, pixels: { w: 32, h: 32, data: new Uint8ClampedArray(32 * 32 * 4) } }] };
+  const second: OfficeRoom = { id: 'room-2', name: '방 2', rects: [{ x: 0, z: 11, w: 6, d: 3 }], floor: '#b08b63', wall: '#ece7dc', pattern: { kind: 'check', size: 3 } };
+  const tiledRoom: OfficeRoom = { ...DEFAULT_OFFICE_LAYOUT.rooms[0], pattern: { kind: 'art', art: tileId } };
+  const tiled = { deco: { layout: { ...DEFAULT_OFFICE_LAYOUT, props: props.slice(0, 1), wallItems: [], rooms: [tiledRoom, second] }, mySeat: null }, writable: true, note: '' };
+  assert.equal(officeDecoWithArt(tiled, { library: withTile, known: true }), tiled, 'the picture is there: nothing to mend');
+  const untiled = officeDecoWithArt(tiled, kept);
+  assert.equal('pattern' in untiled.deco.layout.rooms[0], false, 'no picture, no tiles: planks, as the file would have it');
+  assert.deepEqual(untiled.deco.layout.rooms[0], DEFAULT_OFFICE_LAYOUT.rooms[0]);
+  assert.equal(untiled.deco.layout.rooms[1], second, 'a pattern that needs no picture is not touched');
+  assert.deepEqual([untiled.deco.layout.props.map((prop) => prop.id), untiled.writable, untiled.note], [['a'], true, '']);
+  // the pictures could not be read today: the tiles are not drawn (the scene falls back to planks), but the pattern stays in the
+  // layout so that it is there again tomorrow — and since nothing was hidden, the layout may still be saved
+  const waiting = officeDecoWithArt(tiled, unread);
+  assert.equal(waiting, tiled);
+  assert.deepEqual(waiting.deco.layout.rooms[0].pattern, { kind: 'art', art: tileId });
+  // both at once: a piece of a lost picture and a floor of one
+  const lostBoth = { ...tiled, deco: { ...tiled.deco, layout: { ...tiled.deco.layout, props } } };
+  const mended = officeDecoWithArt(lostBoth, kept);
+  assert.deepEqual([mended.deco.layout.props.map((prop) => prop.id), 'pattern' in mended.deco.layout.rooms[0], mended.writable], [['a', 'b', 'd'], false, true]);
+  const heldBoth = officeDecoWithArt(lostBoth, unread);
+  assert.deepEqual([heldBoth.deco.layout.props.map((prop) => prop.id), heldBoth.deco.layout.rooms[0].pattern, heldBoth.writable], [['a', 'd'], { kind: 'art', art: tileId }, false]);
 
   // the view reads both before it opens, and saves pictures only when their read said it may
   const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');

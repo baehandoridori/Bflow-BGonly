@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeWallItem } from '../src/shared/officeLayout.ts';
+import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
+import { officeFloorPaint, officeRoomsMerge } from '../src/features/office/domain/officeRooms.ts';
 import {
   OFFICE_AIR_AT, OFFICE_AIR_NAMES, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_FART_MAX_AMOUNT, OFFICE_GAS_CELLS, OFFICE_GAS_COLORS,
   OFFICE_GAS_DEFAULT_COLOR, OFFICE_GAS_STEP, OFFICE_HAZE_MAX, OfficeGas, officeAirLevel, officeFart, parseOfficeFart,
@@ -370,4 +372,104 @@ test('one room in two pieces (a strip of floor erased): each piece has its own a
   const again = new OfficeGas(buildOfficeGrid(layout(rooms, items)), items, shut);
   assert.ok(Math.abs(again.airAt(9.5, 3).air - shut.airOfRoom(0)) < 1e-9);
   assert.ok(Math.abs(again.airAt(2.5, 3).air - shut.airOfRoom(0)) < 1e-9);
+});
+
+// ─── rooms that change shape: floor joined on, rooms merged (tests/officeFloorJoin.test.ts has the rules for the floor itself) ───
+
+const decoOf = (rooms: OfficeLayout['rooms'], wallItems: OfficeWallItem[] = []): OfficeDeco => ({ layout: { version: 1, rooms, wallItems, props: [], spawn: { x: 0.5, z: 0.5, dir: 'D' } }, mySeat: null });
+const rebuilt = (deco: OfficeDeco, before?: OfficeGas) => new OfficeGas(buildOfficeGrid(deco.layout), deco.layout.wallItems, before);
+/** room a foul, room b clean */
+function foulA(): OfficeGas {
+  const gas = gasOf(TWO);
+  for (let n = 0; n < 6; n++) { gas.fart(officeFart({ x: 3, z: 2.5, dir: 'U' }, '#b5d568')); run(gas, OFFICE_FART_COOLDOWN); }
+  return gas;
+}
+const close = (a: number, b: number, why = '') => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b)), `${why} ${a} against ${b}`);
+
+test('rooms merged or floor joined on while the air is foul: no gas is lost and none is made — it is spread over the new shape', () => {
+  const old = foulA(), airA = old.airAt(3, 2.5).air, total = old.total();
+  assert.ok(airA > 0.1);
+  assert.equal(old.airAt(9, 2.5).air, 0);
+  // merged into one room: twice the floor, so half the air — the same on both sides of where the wall was
+  const merged = officeRoomsMerge(decoOf(TWO), 0, 1);
+  assert.equal(merged.ok, true);
+  if (!merged.ok) return;
+  const one = rebuilt(merged.deco, old);
+  close(one.airAt(3, 2.5).air, airA / 2, 'west');
+  close(one.airAt(9, 2.5).air, airA / 2, 'east');
+  close(one.total(), total, 'the amount');
+  // merged the other way round (b keeps its name): the same air — it is the floor that counts, not whose name is kept
+  const other = officeRoomsMerge(decoOf(TWO), 1, 0);
+  assert.equal(other.ok, true);
+  if (other.ok) { close(rebuilt(other.deco, old).airAt(3, 2.5).air, airA / 2); close(rebuilt(other.deco, old).total(), total); }
+  // floor joined onto the foul room (as much again, south of it): it thins out by that much; the room next door is untouched
+  const joined = officeFloorPaint(decoOf(TWO), { x: 0, z: 5, w: 6, d: 5 }, -1);
+  assert.equal(joined.ok && !joined.created, true);
+  if (!joined.ok) return;
+  const grown = rebuilt(joined.deco, old);
+  close(grown.airAt(3, 2.5).air, airA / 2);
+  close(grown.airAt(3, 7.5).air, airA / 2, 'the new part is the same room: the same air');
+  assert.equal(grown.airAt(9, 2.5).air, 0);
+  close(grown.total(), total);
+  // the same floor laid as a room of its own: the foul room keeps its air, the new room starts clean
+  const apart = officeFloorPaint(decoOf(TWO), { x: 0, z: 5, w: 6, d: 5 }, -1, { mode: 'new' });
+  assert.equal(apart.ok && apart.created, true);
+  if (!apart.ok) return;
+  const walled = rebuilt(apart.deco, old);
+  close(walled.airAt(3, 2.5).air, airA);
+  assert.equal(walled.airAt(3, 7.5).air, 0);
+  close(walled.total(), total);
+  // and merging that clean room in afterwards: half again
+  const later = officeRoomsMerge(apart.deco, 0, 2);
+  assert.equal(later.ok, true);
+  if (later.ok) { close(rebuilt(later.deco, walled).airAt(3, 7.5).air, airA / 2); close(rebuilt(later.deco, walled).total(), total); }
+  // a foul room merged into a clean one three times its size: a quarter
+  const big = [TWO[0], room('b', [[6, 0, 18, 5]])], bigOld = new OfficeGas(buildOfficeGrid(layout(big)), [], old);
+  close(bigOld.airAt(3, 2.5).air, airA);
+  const all = officeRoomsMerge(decoOf(big), 1, 0);
+  assert.equal(all.ok, true);
+  if (all.ok) close(rebuilt(all.deco, bigOld).airAt(20, 2.5).air, airA / 4);
+});
+
+test('joined floor is one body of air with the room it joined; the wall to the room it did not join still stops gas, and a door there lets it through', () => {
+  // a 6×5, b 6×5 east of it; floor joined south of a, reaching under b as well (x 0–12, z 5–8): it joins a, and a wall stands to b
+  const joined = officeFloorPaint(decoOf(TWO), { x: 0, z: 5, w: 12, d: 3 }, -1, { start: { x: 0, z: 5 } });
+  assert.equal(joined.ok, true);
+  if (!joined.ok) return;
+  assert.deepEqual([joined.room, joined.walled], [0, [1]]);
+  // let out in the joined part, a step south of where a ends and a step west of where b's wall begins
+  const from = { x: 5, z: 6, dir: 'U' as const };
+  /** how much of the cloud is over this stretch of floor (cells) */
+  const over = (gas: OfficeGas, x0: number, z0: number, x1: number, z1: number) => {
+    let sum = 0;
+    for (let z = z0 + 0.5 / OFFICE_GAS_CELLS; z < z1; z += 1 / OFFICE_GAS_CELLS) for (let x = x0 + 0.5 / OFFICE_GAS_CELLS; x < x1; x += 1 / OFFICE_GAS_CELLS) sum += gas.densityAt(x, z);
+    return sum;
+  };
+  const shut = rebuilt(joined.deco);
+  for (let n = 0; n < 8; n++) { shut.fart(officeFart(from, '#86cfe6')); run(shut, OFFICE_FART_COOLDOWN); }
+  run(shut, 4);
+  // it drifts up into the old part of a (the same room: nothing stands on the seam) …
+  assert.ok(over(shut, 0, 4, 6, 5) > 0.5, `across the seam: ${over(shut, 0, 4, 6, 5)}`);
+  close(shut.airAt(3, 2.5).air, shut.airAt(9, 6.5).air, 'one room, one air');
+  assert.ok(shut.airAt(3, 2.5).air > 0);
+  // … and b, just as near, stays perfectly clean behind its wall
+  assert.equal(shut.roomTotal(1), 0);
+  assert.equal(over(shut, 6, 0, 12, 5), 0);
+  assert.equal(shut.airAt(9, 2.5).air, 0);
+  assert.equal(shut.activeCells, (6 * 5 + 12 * 3) * OFFICE_GAS_CELLS * OFFICE_GAS_CELLS, 'only the room with gas is calculated');
+  // a door in that wall (z = 5, the first cell under b): now b gets some, less than the room it came from
+  const withDoor: OfficeDeco = { ...joined.deco, layout: { ...joined.deco.layout, wallItems: [door('N', 5, 6, 7)] } };
+  const open = rebuilt(withDoor);
+  for (let n = 0; n < 8; n++) { open.fart(officeFart(from, '#86cfe6')); run(open, OFFICE_FART_COOLDOWN); }
+  run(open, 4);
+  assert.ok(over(open, 6, 4, 7, 5) > 0, 'through the door, into the cell behind it');
+  assert.ok(open.roomTotal(1) > 0.5, `room b has some: ${open.roomTotal(1)}`);
+  assert.ok(open.airAt(9, 2.5).air > 0 && open.airAt(9, 2.5).air < open.airAt(9, 6.5).air);
+  // merged: the wall is gone altogether, the door with it, and the three parts are one air
+  const merged = officeRoomsMerge(withDoor, 0, 1);
+  assert.equal(merged.ok && merged.lostItems, 1);
+  if (!merged.ok) return;
+  const one = rebuilt(merged.deco, open);
+  close(one.total(), open.total());
+  close(one.airAt(9, 2.5).air, one.airAt(3, 7).air);
 });

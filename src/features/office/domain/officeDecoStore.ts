@@ -4,7 +4,9 @@
  *
  * 도구가 넷이다(edit.tool).
  *  - prop: 가구 놓기·고르기·끌기(기본).
- *  - floor: 네모를 끌어 바닥 깔기. 방 안에서 시작하면 그 방이 넓어지고 빈 곳에서 시작하면 새 방. 방을 한 번 누르면 그 방을 고른다.
+ *  - floor: 네모를 끌어 바닥 깔기. 기본은 '이어 붙이기'(edit.floorMode 'join') — 깔린 바닥에 닿으면 그 방이 넓어지고 벽이 생기지
+ *    않는다. '새 방으로'('new')를 고르면 닿아 있어도 벽으로 나뉜 새 방이 된다. 방을 한 번 누르면 그 방을 고르고, 깔린 바닥 옆의
+ *    빈칸 하나를 누르면 그 칸만 이어 붙는다. 이미 나뉜 방은 mergeRoom 으로 합친다(되돌리기 한 단계).
  *  - erase: 네모를 끌어 바닥 걷어 내기.
  *  - wall: 벽에 붙이는 것(문·창문·테라스 문·보드) 붙이기·고르기·끌어 옮기기.
  * 규칙은 officeDeco.ts(가구)와 officeRooms.ts(바닥·벽붙이)에 있고, 여기서는 그 결과를 되돌리기에 남기고 알린다.
@@ -16,24 +18,25 @@
  * 배치가 한 번 바뀔 때마다(가구 놓기 한 번, 끌어 옮기기 한 번, 바닥 깔기 한 번…) onCommit 을 부른다 — 저장은 그쪽이 한다.
  * 꾸미기를 켤 수 있는지는 만들 때 받은 canEdit 하나로 정한다(화면은 canEditOffice 의 값을 넘긴다).
  */
-import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS } from '../../../shared/officeLayout.ts';
+import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, isOfficeHexColor } from '../../../shared/officeLayout.ts';
 import type { OfficeProp, OfficeWallItemKind } from '../../../shared/officeLayout.ts';
 import {
-  OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRemoveKind, officeDecoRoomColor,
-  officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin,
+  OFFICE_SEAT_SET, emptyOfficeHistory, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoRemove, officeDecoRemoveKind, officeDecoRoomColor,
+  officeDecoRoomPattern, officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin,
   officePlaceParts, officePlaceShape, officePropFits, officeRotatedProp,
 } from './officeDeco.ts';
-import type { OfficeDeco, OfficeDraftProp, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
+import type { OfficeDeco, OfficeDraftProp, OfficeFloorPatternPatch, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
+import { OFFICE_FLOOR_PATTERNS, officeFloorPatternOf, officeFloorSecondOf } from './officeFloorArt.ts';
 import { officeFurniture, officeFurnitureSolids, officePropRect } from './officeFurniture.ts';
 import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/officeBoards.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import {
-  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeWallItemAdd, officeWallItemFits,
+  OFFICE_WALL_ITEM_SHAPES, officeCellRect, officeFloorErase, officeFloorPaint, officePickWallItem, officeRoomsMerge, officeWallItemAdd, officeWallItemFits,
   officeWallItemMove, officeWallItemRemove, officeWallItemShape, officeWallSnap, officeWhiteboardResize, officeWhiteboardSizeOf,
-  OFFICE_WHITEBOARD_SIZES,
+  OFFICE_FLOOR_REFUSAL, OFFICE_WHITEBOARD_SIZES,
 } from './officeRooms.ts';
-import type { OfficeAim, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
+import type { OfficeAim, OfficeFloorMode, OfficeWallSpot, OfficeWhiteboardSize } from './officeRooms.ts';
 
 export type OfficeEditTool = 'prop' | 'floor' | 'erase' | 'wall';
 
@@ -56,8 +59,10 @@ export interface OfficeEditState {
   wallId: string | null;
   /** 새로 붙일 화이트보드의 크기. */
   wallSize: OfficeWhiteboardSize;
-  /** 색을 바꿀 방(목록의 순서). 바닥 도구로 방을 누르면 바뀐다. */
+  /** 고른 방(목록의 순서): 색을 바꾸고, 옆방을 합쳐 넣을 방. 바닥 도구로 방을 누르면 바뀐다. */
   roomIndex: number;
+  /** 바닥을 까는 방식. join(기본): 닿은 방에 이어 붙인다. new: 닿아 있어도 새 방으로 깐다. 꾸미기를 켤 때마다 join 으로 돌아온다. */
+  floorMode: OfficeFloorMode;
   /** 한 줄 안내(무엇이 됐는지, 왜 안 됐는지). */
   message: string;
 }
@@ -67,7 +72,12 @@ export interface OfficeDecoState {
   edit: OfficeEditState;
   canUndo: boolean;
   canRedo: boolean;
+  /** '직접 고르기'로 고른 가구 색(가장 최근 것이 앞). 다른 가구에 다시 쓰기 쉽게 패널이 견본으로 보여 준다. */
+  recentTints: readonly string[];
 }
+
+/** 최근에 쓴 색은 이만큼까지 남긴다. */
+export const OFFICE_RECENT_TINTS = 6;
 
 export interface OfficeDecoStoreOptions {
   initial: OfficeDeco;
@@ -104,11 +114,19 @@ interface Drag { id: string; offsetX: number; offsetZ: number; fromX: number; fr
 interface Area { ax: number; az: number; bx: number; bz: number; fromRoom: number; erase: boolean; ok: boolean }
 interface WallDrag { id: string; spot: OfficeWallSpot; ok: boolean }
 
-const IDLE_EDIT: OfficeEditState = { on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, message: '' };
+const IDLE_EDIT: OfficeEditState = {
+  on: false, tool: 'prop', place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, wallSize: 'normal', roomIndex: 0, floorMode: 'join', message: '',
+};
+
+/** 바닥 도구의 한 줄 안내(까는 방식마다). */
+export const OFFICE_FLOOR_MODE_HINTS: Readonly<Record<OfficeFloorMode, string>> = {
+  join: '네모를 끌어 바닥을 깝니다. 깔린 바닥에 닿으면 벽 없이 그 방에 이어 붙어요.',
+  new: '네모를 끌면 벽으로 나뉜 새 방이 됩니다. 깔린 바닥에 닿아 있어도요.',
+};
 
 export const OFFICE_TOOL_HINTS: Readonly<Record<OfficeEditTool, string>> = {
   prop: '가구를 고르고 바닥을 누르면 놓입니다.',
-  floor: '빈 곳에서 끌면 새 방이 되고, 방 안에서부터 끌면 그 방이 넓어집니다.',
+  floor: OFFICE_FLOOR_MODE_HINTS.join,
   erase: '끌어서 잡은 네모 안의 바닥을 걷어 냅니다. 그 위의 가구도 함께 지워집니다.',
   wall: '붙일 것을 고르고 벽을 누르세요. 붙인 것은 끌어서 옮깁니다.',
 };
@@ -122,10 +140,37 @@ const WALL_NEEDS: Readonly<Record<OfficeWallItemKind, string>> = {
   calendar: '보드는 방의 북쪽 벽(화면 위쪽 벽)에 걸어요.',
 };
 
-const FLOOR_NEEDS_DRAG = '빈 곳에서는 끌어서 네모를 잡아 주세요. 한 칸만 넓히려면 방 안에서부터 끌면 됩니다.';
+const FLOOR_NEEDS_DRAG = '빈 곳에서는 끌어서 네모를 잡아 주세요. 깔린 바닥 바로 옆의 빈칸은 한 번 눌러도 이어 붙어요.';
+const FLOOR_NEW_NEEDS_DRAG = '새 방은 끌어서 네모를 잡아 주세요.';
+
+function roomName(deco: OfficeDeco, index: number): string {
+  return deco.layout.rooms[index]?.name || `방 ${index + 1}`;
+}
 
 function placeName(place: string): string {
   return place === OFFICE_SEAT_SET ? '자리 세트' : officeFurniture(place)?.name ?? '';
+}
+
+/**
+ * 색 고르기 창에서 끄는 것 하나 — 고른 가구의 색, 방의 바닥색 · 벽색, 방 무늬의 둘째 색.
+ * 앱의 엔진(Electron 33)에서 창이 보내는 소식은 이렇다(진짜 창으로 쟀다): 끄는 동안 값마다 한 번씩(live), 새 색으로 닫히면
+ * '닫혔다' 한 번 — 창을 닫은 그 누름이 무대에 닿고 나서 10ms 쯤 뒤에 온다. Esc 는 처음 색을 한 번 더 보낼 뿐 '닫혔다'가 없다.
+ */
+interface LiveTarget {
+  /** 무엇을 끄는가. 다른 것을 끌기 시작하면 앞의 것은 거기서 끝난다. */
+  key: string;
+  /** 그것이 지금 보이는 색(가구는 제 색이 없으면 기본 색, 둘째 색은 고른 것이 없으면 바닥색에서 계산한 색). */
+  value: (deco: OfficeDeco) => string | undefined;
+  /** 패널이 아직 그것을 보여 주는가(그 가구를 고른 채인가, 그 방을 고른 채인가). 아니면 '닫혔다'는 오지 않거나 다른 것의 색을 들고 온다. */
+  shown: (edit: OfficeEditState) => boolean;
+  /** 직접 고르는 가구 색이면 그 색. 끝날 때 '최근에 쓴 색'에 남긴다. */
+  tint?: string;
+}
+
+interface LiveColor extends LiveTarget {
+  /** 끌기 전의 배치와 되돌리기 기록. 처음 색이 다시 오면(Esc) 이것으로 고스란히 돌아간다. */
+  base: OfficeDeco;
+  back: OfficeHistory<OfficeDeco>;
 }
 
 export class OfficeDecoStore {
@@ -138,8 +183,10 @@ export class OfficeDecoStore {
   private area: Area | null = null;
   private wallDrag: WallDrag | null = null;
   private shape: OfficePlaceShape | null = null;
-  /** 색 고르기 창에서 끄는 중: 화면에는 바로 보이지만 저장과 되돌리기 기록은 한 번만 남긴다. */
-  private liveColor = false;
+  /** 색 고르기 창에서 끄는 중인 것(없으면 null): 화면에는 바로 보이지만 저장과 되돌리기 기록은 한 번만 남긴다. */
+  private live: LiveColor | null = null;
+  /** '직접 고르기'로 고른 가구 색(가장 최근 것이 앞). 이 화면에 있는 동안만 기억한다 — 파일에 적지 않는다. */
+  private recentTints: readonly string[] = [];
   private standers: () => readonly OfficeFloorPoint[] = () => [];
   private readonly canEdit: boolean;
   private readonly onCommit: ((deco: OfficeDeco) => void) | undefined;
@@ -149,7 +196,7 @@ export class OfficeDecoStore {
   constructor(options: OfficeDecoStoreOptions) {
     this.canEdit = options.canEdit;
     this.onCommit = options.onCommit;
-    this.state = { deco: options.initial, edit: IDLE_EDIT, canUndo: false, canRedo: false };
+    this.state = { deco: options.initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints };
     this.grid = OfficeDecoStore.gridOf(options.initial);
   }
 
@@ -261,7 +308,32 @@ export class OfficeDecoStore {
     if (!edit.on || tool === edit.tool) return;
     this.endLiveColor();
     this.dropGestures(); this.shape = null;
-    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, message: OFFICE_TOOL_HINTS[tool] });
+    const message = tool === 'floor' ? OFFICE_FLOOR_MODE_HINTS[edit.floorMode] : OFFICE_TOOL_HINTS[tool];
+    this.put(this.state.deco, { ...edit, tool, place: '', rot: 0, tint: undefined, selectedId: null, wallKind: '', wallId: null, message });
+  }
+
+  /** 바닥을 까는 방식을 고른다: 이어 붙이기(join) 또는 새 방으로(new). */
+  setFloorMode(mode: OfficeFloorMode): void {
+    const { edit, deco } = this.state;
+    if (!edit.on || (mode !== 'join' && mode !== 'new') || mode === edit.floorMode) return;
+    this.area = null;
+    this.put(deco, { ...edit, floorMode: mode, message: OFFICE_FLOOR_MODE_HINTS[mode] });
+  }
+
+  /**
+   * 고른 방(edit.roomIndex)에 옆방(other)을 합쳐 넣는다: 사이 벽이 없어지고 고른 방의 이름과 색을 따른다. 되돌리기 한 단계.
+   * 그 벽에 붙어 있던 문·보드는 함께 떼어진다(되돌리면 돌아온다). 맞닿아 있지 않으면 까닭만 알린다.
+   */
+  mergeRoom(other: number): void {
+    const { edit, deco } = this.state;
+    if (!edit.on) return;
+    this.endLiveColor();
+    this.dropGestures();
+    const keepName = roomName(deco, edit.roomIndex), otherName = roomName(deco, other);
+    const result = officeRoomsMerge(deco, edit.roomIndex, other);
+    if (!result.ok) { this.say(result.reason); return; }
+    const lost = result.lostItems ? ` 사이 벽에 붙어 있던 것 ${result.lostItems}개는 함께 뗐어요.` : '';
+    this.commit(result.deco, { roomIndex: result.room, selectedId: null, wallId: null, message: `합쳤어요: ${otherName} → ${keepName}. 사이 벽이 없어졌습니다.${lost} 되돌리기로 취소할 수 있어요.` });
   }
 
   /** 놓을 것을 고른다. 같은 것을 다시 고르거나 '' 를 주면 그만둔다. */
@@ -357,14 +429,73 @@ export class OfficeDecoStore {
     this.setPlace(prop.kind, rot, prop.tint, `같은 것을 놓을 자리를 누르세요: ${placeName(prop.kind)}`);
   }
 
-  /** 색 바꾸기: 놓으려는 것의 색, 또는 고른 가구의 색. */
-  pickTint(hex: string): void {
+  /**
+   * 색 바꾸기: 놓으려는 것의 색, 또는 고른 가구의 색. 아무 #rrggbb 나 받는다(견본에 없는 색도).
+   * live 는 색 고르기 창에서 끄는 동안: 바로 보여 주되 되돌리기에는 처음 한 번만 남기고, 저장은 창이 닫혔을 때(live 가 아닌 호출) 한 번 한다.
+   * custom 은 '직접 고르기'로 고른 색: 창이 닫히면 최근에 쓴 색에 남긴다.
+   */
+  pickTint(hex: string, options: { live?: boolean; custom?: boolean } = {}): void {
     const { edit, deco } = this.state;
-    if (!edit.on) return;
-    if (edit.place) { this.setPlace(edit.place, edit.rot, hex, edit.message); return; }
+    if (!edit.on || !isOfficeHexColor(hex)) return;
+    const live = !!options.live, closed = !!options.custom && !live;
+    if (edit.place) {
+      if (closed) this.rememberTint(hex);
+      if (edit.tint !== hex) this.setPlace(edit.place, edit.rot, hex, edit.message);
+      else if (closed) this.put(deco, edit);
+      return;
+    }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
-    if (!prop || (prop.tint ?? officeFurniture(prop.kind)?.colors[0]) === hex) return;
-    this.commit(officeDecoPatchProp(deco, prop.id, { tint: hex }), { message: `색을 바꿨어요: ${placeName(prop.kind)}` });
+    if (!prop) return;
+    const id = prop.id, key = `tint:${id}`;
+    const shownTint = (item: OfficeProp | undefined) => (item ? item.tint ?? officeFurniture(item.kind)?.colors[0] : undefined);
+    const same = shownTint(prop) === hex;
+    // '닫혔다'가 들고 온 색은 이 창에서 고른 것일 때만 최근에 쓴 색에 남긴다: 끌던 것이 이 가구이거나, 이 색으로 실제로 바뀐다.
+    // (창을 연 채 다른 가구를 누르면 뒤늦은 '닫혔다'가 그 가구의 제 색을 들고 온다 — 아무도 고르지 않은 색이다.)
+    if (closed && (this.live?.key === key || !same)) this.rememberTint(hex);
+    this.paint(same ? deco : officeDecoPatchProp(deco, id, { tint: hex }), live, { message: `색을 바꿨어요: ${placeName(prop.kind)}` }, {
+      key, value: (at) => shownTint(at.layout.props.find((item) => item.id === id)), shown: (now) => now.selectedId === id, tint: live ? hex : undefined,
+    });
+  }
+
+  /** 직접 고른 색을 최근에 쓴 색의 맨 앞에 둔다(같은 색은 한 번만, OFFICE_RECENT_TINTS 개까지). 이 화면에 있는 동안만 기억한다. */
+  private rememberTint(hex: string): void {
+    this.recentTints = [hex, ...this.recentTints.filter((item) => item !== hex)].slice(0, OFFICE_RECENT_TINTS);
+  }
+
+  /**
+   * 색 · 무늬처럼 '끄는 동안 바로 보이는' 바꾸기 한 번. live 면 화면만 바꾸고(되돌리기에는 처음 한 번만), 아니면 끝낸다:
+   * 끄는 동안 보여 준 마지막 값 그대로면 저장만 하고(되돌리기에는 이미 한 단계로 남아 있다), 다른 값이면 따로 한 단계다.
+   * 끄는 것은 한 번에 하나다(what): 다른 것의 소식이 오면 앞의 것은 거기서 끝낸다.
+   */
+  private paint(next: OfficeDeco, live: boolean, edit: Partial<OfficeEditState>, what: LiveTarget): void {
+    if (this.live && this.live.key !== what.key) this.endLiveColor();
+    const before = this.state.deco, session = this.live;
+    if (live) {
+      if (!session) {
+        // 지금 보이는 색 그대로면 끌기가 아니다(계산해서 보여 주던 색을 그 방 · 그 가구의 제 색으로 적어 넣지 않는다).
+        if (next === before || what.value(next) === what.value(before)) return;
+        this.live = { ...what, base: before, back: this.history };
+        this.history = officeHistoryPush(this.history, before);
+        this.put(next, this.state.edit);
+        return;
+      }
+      session.tint = what.tint;
+      // 처음 색이 다시 왔다(창에서 Esc): 끌기 전으로 고스란히 돌린다 — 되돌리기 칸도, 적어 넣은 색도 남기지 않는다. 저장한 적이 없으니 저장도 없다.
+      if (what.value(next) === what.value(session.base)) {
+        this.live = null; this.history = session.back;
+        this.put(session.base, this.state.edit);
+        return;
+      }
+      if (next !== before) this.put(next, this.state.edit);
+      return;
+    }
+    const changed = next !== before;
+    if (session) {
+      this.live = null;
+      if (!changed) { this.put(before, { ...this.state.edit, ...edit }); this.onCommit?.(before); return; }
+    }
+    if (changed) this.commit(next, edit);
+    else if (this.recentTints !== this.state.recentTints) this.put(before, this.state.edit);
   }
 
   /** 고른 의자를 내 자리로 정한다. */
@@ -381,27 +512,51 @@ export class OfficeDecoStore {
    */
   setRoomColor(roomIndex: number, part: 'floor' | 'wall', hex: string, live = false): void {
     if (!this.state.edit.on) return;
-    const before = this.state.deco, next = officeDecoRoomColor(before, roomIndex, part, hex), changed = next !== before;
-    if (live) {
-      if (!changed) return;
-      if (!this.liveColor) { this.history = officeHistoryPush(this.history, before); this.liveColor = true; }
-      this.put(next, this.state.edit);
-      return;
-    }
-    if (this.liveColor) {
-      // 색 고르기 창이 닫혔다: 끄는 동안 보여 준 마지막 색 그대로면 저장만 한다(되돌리기에는 이미 한 단계로 남아 있다).
-      this.liveColor = false;
-      if (!changed) { this.onCommit?.(this.state.deco); return; }
-    }
-    // 다른 색이면(견본을 눌렀거나, 창을 연 채 다른 칸을 바꿨거나) 따로 한 단계다.
-    if (changed) this.commit(next, {});
+    this.paint(officeDecoRoomColor(this.state.deco, roomIndex, part, hex), live, {}, {
+      key: `${part}:${roomIndex}`, value: (at) => at.layout.rooms[roomIndex]?.[part], shown: this.samePickedRoom(),
+    });
   }
 
-  /** 색 고르기 창이 닫혔다: 끄는 동안 바뀐 색을 저장한다. */
+  /** 패널이 지금 고른 방을 그대로 보여 주는 동안 참(방의 색 고르기는 고른 방의 것이다). */
+  private samePickedRoom(): (edit: OfficeEditState) => boolean {
+    const picked = this.state.edit.roomIndex;
+    return (edit) => edit.roomIndex === picked;
+  }
+
+  /**
+   * 방의 바닥 무늬를 바꾼다: 종류를 고르거나(kind — 직접 그린 것이면 art 에 그 그림의 id), 둘째 색 · 크기를 다듬는다.
+   * 바닥의 모양 · 벽 · 가구는 그대로다(그림만 바뀐다). live 는 둘째 색을 색 고르기 창에서 끄는 동안 — setRoomColor 와 같다.
+   */
+  setRoomPattern(roomIndex: number, patch: OfficeFloorPatternPatch, live = false): void {
+    if (!this.state.edit.on) return;
+    const deco = this.state.deco, now = deco.layout.rooms[roomIndex];
+    // 둘째 색만 고르는데 그 방이 이미 보여 주는 색이다: 바꿀 것이 없다(바닥색에서 계산한 색을 그 방의 제 색으로 적어 넣지 않는다).
+    const tune = typeof patch.second === 'string' && patch.kind === undefined && patch.size === undefined;
+    const next = tune && !live && now && officeFloorSecondOf(now) === patch.second ? deco : officeDecoRoomPattern(deco, roomIndex, patch), room = next.layout.rooms[roomIndex];
+    this.paint(next, live, patch.kind && room ? { message: `바닥 무늬를 바꿨어요: ${roomName(next, roomIndex)} · ${OFFICE_FLOOR_PATTERNS[room.pattern?.kind ?? 'wood'].name}` } : {}, {
+      key: `pattern:${roomIndex}`, shown: this.samePickedRoom(),
+      value: (at) => {
+        const item = at.layout.rooms[roomIndex], pattern = item && officeFloorPatternOf(item);
+        return item && pattern ? `${pattern.kind}|${officeFloorSecondOf(item)}|${pattern.size ?? 2}|${pattern.art ?? ''}` : undefined;
+      },
+    });
+  }
+
+  /**
+   * 끄던 색을 거기서 끝낸다(꾸미기를 끝낼 때, 도구를 바꿀 때, 다른 편집이 시작될 때): 끄는 동안 바뀐 색을 저장하고, 직접 고르던
+   * 가구 색이면 최근에 쓴 색에 남긴다. 끄던 것이 없으면 아무 일도 없다.
+   */
   endLiveColor(): void {
-    if (!this.liveColor) return;
-    this.liveColor = false;
+    if (this.closeLive() && this.recentTints !== this.state.recentTints) this.put(this.state.deco, this.state.edit);
+  }
+
+  private closeLive(): boolean {
+    const session = this.live;
+    if (!session) return false;
+    this.live = null;
+    if (session.tint) this.rememberTint(session.tint);
     this.onCommit?.(this.state.deco);
+    return true;
   }
 
   undo(): void {
@@ -440,11 +595,13 @@ export class OfficeDecoStore {
     if (!edit.on) return 0;
     this.endLiveColor();
     this.dropGestures();
-    const next = officeDecoRemoveKind(deco, kind), removed = deco.layout.props.length - next.layout.props.length;
+    const cleared = officeDecoRemoveKind(deco, kind), removed = deco.layout.props.length - cleared.layout.props.length;
+    // 그 그림을 바닥 무늬로 이어 깐 방은 나무 널로 돌아간다(없는 그림을 가리키는 무늬를 파일에 남기지 않는다).
+    const next = officeDecoDropFloorArt(cleared, kind);
     this.history = emptyOfficeHistory();
     if (edit.place === kind) this.shape = null;
     this.put(next, { ...edit, place: edit.place === kind ? '' : edit.place, rot: edit.place === kind ? 0 : edit.rot, selectedId: null });
-    if (removed > 0) this.onCommit?.(next);
+    if (next !== deco) this.onCommit?.(next);
     return removed;
   }
 
@@ -466,7 +623,7 @@ export class OfficeDecoStore {
 
   /** 읽어 온 배치로 통째로 바꾼다. 되돌리기 기록은 비운다. 저장하지 않는다. */
   replace(deco: OfficeDeco): void {
-    this.history = emptyOfficeHistory(); this.dropGestures(); this.liveColor = false;
+    this.history = emptyOfficeHistory(); this.dropGestures(); this.live = null;
     this.put(deco, { ...this.state.edit, selectedId: null, wallId: null });
   }
 
@@ -578,18 +735,29 @@ export class OfficeDecoStore {
       this.commit(result.deco, { selectedId: null, wallId: null, message: `바닥 ${result.cells}칸을 걷어 냈어요${also ? `(${also}도 함께)` : ''}. 되돌리기로 취소할 수 있어요.` });
       return;
     }
-    // 끌지 않고 눌렀다 뗐다: 방 안이면 그 방을 고른다(색을 바꿀 방). 빈 곳이면 아무것도 깔지 않는다(잘못 누른 한 칸짜리 방을 막는다).
-    if (rect.w === 1 && rect.d === 1) {
-      if (area.fromRoom < 0) { this.say(FLOOR_NEEDS_DRAG); return; }
-      const name = deco.layout.rooms[area.fromRoom]?.name || `방 ${area.fromRoom + 1}`;
-      this.put(deco, { ...edit, roomIndex: area.fromRoom, message: `골랐어요: ${name}. 여기서부터 끌면 이 방이 넓어집니다.` });
+    const single = rect.w === 1 && rect.d === 1;
+    // 끌지 않고 눌렀다 뗐다: 방 안이면 그 방을 고른다(색을 바꾸고 옆방을 합쳐 넣을 방).
+    if (single && area.fromRoom >= 0) {
+      this.put(deco, { ...edit, roomIndex: area.fromRoom, message: `골랐어요: ${roomName(deco, area.fromRoom)}. 아래 ‘방’에서 색을 바꾸거나 옆방과 합칩니다.` });
       return;
     }
-    const result = officeFloorPaint(deco, rect, area.fromRoom);
+    const result = officeFloorPaint(deco, rect, area.fromRoom, { mode: edit.floorMode, start: { x: area.ax, z: area.az } });
+    // 빈 곳을 한 번 누른 것: 깔린 바닥 옆의 빈칸이면 그 칸만 이어 붙이고, 아니면 깔지 않는다(잘못 누른 한 칸짜리 방을 막는다).
+    if (single && !(result.ok && !result.created)) {
+      // 바닥 옆의 빈칸이 맞는데 방 모양의 한도에 걸려 못 붙였으면 그 까닭을 알린다('한 번 눌러도 붙는다'는 안내는 이때 틀린 말이다).
+      const complex = !result.ok && result.reason === OFFICE_FLOOR_REFUSAL.complex;
+      this.say(complex ? OFFICE_FLOOR_REFUSAL.complex : edit.floorMode === 'new' ? FLOOR_NEW_NEEDS_DRAG : FLOOR_NEEDS_DRAG);
+      return;
+    }
     if (!result.ok) { this.say(result.reason); return; }
-    const name = result.deco.layout.rooms[result.room].name || `방 ${result.room + 1}`;
+    // 옆방을 건너가 깐 덩어리는 그 옆방에 붙는다: 바닥을 받은 방을 모두 적는다(거의 늘 하나).
+    const name = result.joined.map((room) => roomName(result.deco, room)).join(' · ');
     const lost = result.lostItems ? ` 벽이 바뀐 자리에 붙어 있던 것 ${result.lostItems}개는 뗐어요.` : '';
-    this.commit(result.deco, { roomIndex: result.room, message: `${result.created ? '새 방을 만들었어요' : '넓혔어요'}: ${name}(${result.cells}칸).${lost}` });
+    // 이어 붙였는데 다른 방과도 맞닿았다: 그쪽과는 벽이 선다는 것과, 없애는 길을 알린다(일부러 새 방으로 깔았을 때는 알리지 않는다).
+    const walled = edit.floorMode === 'join' && result.walled.length
+      ? ` ${result.walled.map((room) => roomName(result.deco, room)).join(', ')} 쪽과는 벽으로 나뉘어 있어요 — 아래 ‘방’에서 합칠 수 있습니다.` : '';
+    const what = result.created ? '새 방을 만들었어요' : area.fromRoom >= 0 ? '넓혔어요' : '이어 붙였어요';
+    this.commit(result.deco, { roomIndex: result.room, message: `${what}: ${name}(${result.cells}칸).${lost}${walled}` });
   }
 
   private wallUp(wallDrag: WallDrag): void {
@@ -629,7 +797,7 @@ export class OfficeDecoStore {
     if (!area) return;
     const deco = this.state.deco, rect = officeCellRect(area.ax, area.az, area.bx, area.bz);
     if (area.erase) area.ok = officeFloorErase(deco, rect, this.standers()).ok;
-    else area.ok = (rect.w === 1 && rect.d === 1) || officeFloorPaint(deco, rect, area.fromRoom).ok;
+    else area.ok = (rect.w === 1 && rect.d === 1) || officeFloorPaint(deco, rect, area.fromRoom, { mode: this.state.edit.floorMode, start: { x: area.ax, z: area.az } }).ok;
   }
 
   /** 화면에 보이는 '놓일 자리'가 달라졌는지 가리는 이름표. */
@@ -662,10 +830,16 @@ export class OfficeDecoStore {
   }
 
   private put(deco: OfficeDeco, edit: OfficeEditState): void {
+    // 끄던 것이 패널에서 사라진다(색 창을 연 채 빈 바닥이나 다른 가구를 눌렀다, 다른 방을 골랐다): 그 창의 '닫혔다'는 오지 않거나
+    // 다른 것의 색을 들고 온다. 끄던 색은 여기서 저장하고 끝낸다.
+    if (this.live && !(edit.on && this.live.shown(edit))) this.closeLive();
     if (deco.layout !== this.state.deco.layout) this.grid = OfficeDecoStore.gridOf(deco);
     // 방이 줄었으면(걷어 내기, 되돌리기) 고른 방을 남은 방 안으로 당긴다.
     const lastRoom = Math.max(0, deco.layout.rooms.length - 1);
-    this.state = { deco, edit: edit.roomIndex > lastRoom ? { ...edit, roomIndex: lastRoom } : edit, canUndo: this.history.past.length > 0, canRedo: this.history.future.length > 0 };
+    this.state = {
+      deco, edit: edit.roomIndex > lastRoom ? { ...edit, roomIndex: lastRoom } : edit,
+      canUndo: this.history.past.length > 0, canRedo: this.history.future.length > 0, recentTints: this.recentTints,
+    };
     for (const listener of [...this.listeners]) listener();
     this.emitWatch();
   }

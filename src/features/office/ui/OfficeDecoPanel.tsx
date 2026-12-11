@@ -1,20 +1,23 @@
 /**
  * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기와 고른 가구(색·돌리기·하나 더·지우기·
- * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 벽에 붙일 것 고르기, 방 색,
- * 되돌리기·다시 하기·처음 배치로.
+ * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
+ * 새 방으로), 벽에 붙일 것 고르기, 방(고른 방의 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
+ * 색 견본과 색 고르는 칸은 ui/OfficeDecoBits.tsx(방향키로 옮겨 다니고, 마우스로 고르면 포커스를 무대에 돌려준다 — onSettle).
  * 방금 한 일을 알리는 한 줄은 무대 아래(OfficeView 의 office-hint)에 뜬다.
  * 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥐고, 이 패널은 보여 주고 단추를 그 함수로 넘기기만 한다.
  * 조절판의 색은 Bflow 토큰만 쓴다(office.css). 색 견본 단추의 바탕색만 가구·방의 색 그대로다.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
-import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeWhiteboardSizeOf } from '../domain/officeRooms';
+import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
+import { ColorPick, OfficeSettleContext, Swatches } from './OfficeDecoBits';
+import { OfficeFloorSection } from './OfficeFloorSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
   { tool: 'prop', name: '가구' },
@@ -34,40 +37,22 @@ const CHOICES: ReadonlyArray<{ place: string; name: string; size: string }> = [
   ...OFFICE_FURNITURE_KINDS.map((kind) => ({ place: kind, name: OFFICE_FURNITURE[kind].name, size: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸` })),
 ];
 
-/**
- * 아무 색이나 고르는 칸. 색 고르기 창에서 끄는 동안(input)은 바로바로 보여 주고, 창을 닫았을 때(change) 한 번 저장한다.
- * React 의 onChange 는 끄는 동안에도 불리므로, 닫힘은 브라우저의 change 사건을 직접 듣는다.
- */
-function ColorPick({ label, value, onLive, onDone }: { label: string; value: string; onLive: (hex: string) => void; onDone: (hex: string) => void }) {
-  const ref = useRef<HTMLInputElement>(null);
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    const input = ref.current;
-    if (!input) return undefined;
-    const onChange = () => done.current(input.value);
-    input.addEventListener('change', onChange);
-    return () => input.removeEventListener('change', onChange);
-  }, []);
-  return <input ref={ref} type="color" className="office-deco-pick" value={value} aria-label={label} onChange={(event) => onLive(event.currentTarget.value)} />;
-}
+const NO_SETTLE = () => {};
 
-function Swatches({ label, colors, value, onPick }: { label: string; colors: readonly string[]; value: string | null; onPick: (hex: string) => void }) {
-  return (
-    <div className="office-deco-row" role="group" aria-label={label}>
-      {colors.map((hex, index) => (
-        <button key={hex} type="button" className="office-deco-sw" style={{ background: hex }} aria-label={`${label} ${index + 1}`} aria-pressed={value === hex} onClick={() => onPick(hex)} />
-      ))}
-    </div>
-  );
-}
-
-export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string }) {
-  const { deco, edit, canUndo, canRedo } = useSyncExternalStore(store.subscribe, store.getState);
-  // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다.
-  const [drawing, setDrawing] = useState<{ id: string; fresh: boolean } | null>(null);
-  const endDrawing = useCallback(() => setDrawing(null), []);
+export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTLE }: {
+  store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
+  /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
+  onSettle?: () => void;
+}) {
+  const { deco, edit, canUndo, canRedo, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
+  // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
+  const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
+  // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
+  const endDrawing = useCallback(() => { setDrawing(null); onSettle(); }, [onSettle]);
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
+  const roomLabel = (index: number) => rooms[index]?.name || `방 ${index + 1}`;
+  // 고른 방과 벽을 사이에 두고 맞닿은 방들(합칠 수 있는 방).
+  const neighbors = useMemo(() => officeRoomNeighbors(rooms, roomIndex), [rooms, roomIndex]);
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
   const selected = edit.selectedId ? deco.layout.props.find((prop) => prop.id === edit.selectedId) ?? null : null;
   const isSet = edit.place === OFFICE_SEAT_SET;
@@ -81,12 +66,13 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
   if (drawing) {
     return (
       <aside className="office-deco office-deco--wide" aria-label="꾸미기">
-        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} note={artNote} onDone={endDrawing} />
+        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} tileRoomId={drawing.tileRoomId} note={artNote} onDone={endDrawing} />
       </aside>
     );
   }
 
   return (
+    <OfficeSettleContext.Provider value={onSettle}>
     <aside className="office-deco" aria-label="꾸미기">
       <section aria-labelledby="office-deco-tool">
         <h2 id="office-deco-tool">도구</h2>
@@ -120,7 +106,18 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
             <h2 id="office-deco-selected">고른 가구</h2>
             <div className="office-deco-box">
               <strong>{name}</strong>
-              {template && template.colors.length > 0 && <Swatches label="가구 색" colors={template.colors} value={tint} onPick={(hex) => store.pickTint(hex)} />}
+              {/* 색: 그 가구에 어울리는 견본, 아무 색이나 고르는 칸, 직접 고른 적이 있으면 최근에 쓴 색. 직접 그린 그림에는 없다. */}
+              {template && template.colors.length > 0 && tint && (
+                <div className="office-deco-tint">
+                  <Swatches label="가구 색" colors={template.colors} value={tint} onPick={(hex) => store.pickTint(hex)} wrap />
+                  <div className="office-deco-row">
+                    <ColorPick label="가구 색 직접 고르기" value={tint} onLive={(hex) => store.pickTint(hex, { live: true })} onDone={(hex) => store.pickTint(hex, { custom: true })} />
+                    {recentTints.length > 0
+                      ? <><span className="office-deco-dim">최근</span><Swatches label="최근에 쓴 색" colors={recentTints} value={tint} onPick={(hex) => store.pickTint(hex)} /></>
+                      : <span className="office-deco-dim">직접 고르기</span>}
+                  </div>
+                </div>
+              )}
               <div className="office-deco-row">
                 <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
                 <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>
@@ -136,12 +133,33 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
         <section aria-labelledby="office-deco-floor">
           <h2 id="office-deco-floor">{tool === 'floor' ? '바닥 깔기' : '바닥 걷어 내기'}</h2>
           {tool === 'floor' ? (
-            <ul className="office-deco-list">
-              <li>빈 곳에서 네모를 끌면 <b>새 방</b>이 됩니다.</li>
-              <li>방 안에서부터 끌면 <b>그 방이 넓어집니다</b>.</li>
-              <li>방과 방 사이에는 벽이 저절로 섭니다. 지나다니려면 &lsquo;벽에 붙이기&rsquo;에서 문을 붙이세요.</li>
-              <li>방을 한 번 누르면 아래 &lsquo;방 색&rsquo;에서 그 방의 색을 바꿉니다.</li>
-            </ul>
+            <>
+              <div className="office-deco-grid office-deco-tools" role="group" aria-label="바닥을 까는 방식">
+                <button type="button" className="office-deco-item" aria-pressed={edit.floorMode === 'join'} onClick={() => store.setFloorMode('join')}>
+                  <b>이어 붙이기</b>
+                  <span>닿은 방에 벽 없이</span>
+                </button>
+                <button type="button" className="office-deco-item" aria-pressed={edit.floorMode === 'new'} onClick={() => store.setFloorMode('new')}>
+                  <b>새 방으로</b>
+                  <span>벽으로 나뉜 방</span>
+                </button>
+              </div>
+              {edit.floorMode === 'join' ? (
+                <ul className="office-deco-list office-deco-list--after">
+                  <li>깔린 바닥에 닿게(겹쳐도 됩니다) 네모를 끌면 <b>그 방이 넓어집니다</b>. 사이에 벽이 생기지 않습니다.</li>
+                  <li>어느 바닥에도 닿지 않으면 <b>새 방</b>이 됩니다.</li>
+                  <li>두 방에 함께 닿으면 끌기 시작한 쪽 방에 붙고, 다른 방과는 벽이 남습니다.</li>
+                  <li>깔린 바닥 바로 옆의 빈칸은 한 번만 눌러도 이어 붙습니다.</li>
+                </ul>
+              ) : (
+                <ul className="office-deco-list office-deco-list--after">
+                  <li>끌어 잡은 네모가 <b>벽으로 나뉜 새 방</b>이 됩니다. 깔린 바닥에 닿아 있어도 그렇습니다.</li>
+                  <li>지나다니려면 &lsquo;벽에 붙이기&rsquo;에서 문을 붙이세요.</li>
+                  <li>나뉜 방은 아래 &lsquo;방&rsquo;에서 다시 합칠 수 있습니다.</li>
+                </ul>
+              )}
+              <p className="office-deco-help">방을 한 번 누르면 그 방이 골라집니다. 꾸미는 동안 바닥 위의 보라색 띠는 방과 방 사이의 벽입니다(낮춰 둔 것).</p>
+            </>
           ) : (
             <ul className="office-deco-list">
               <li>네모를 끌어 잡은 만큼 바닥을 걷어 냅니다.</li>
@@ -199,10 +217,10 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
       )}
 
       <section aria-labelledby="office-deco-room">
-        <h2 id="office-deco-room">방 색</h2>
+        <h2 id="office-deco-room">방</h2>
         {rooms.length > 1 && (
-          <select className="office-deco-select" aria-label="색을 바꿀 방" value={roomIndex} onChange={(event) => store.pickRoom(Number(event.currentTarget.value))}>
-            {rooms.map((item, index) => <option key={item.id} value={index}>{item.name || `방 ${index + 1}`}</option>)}
+          <select className="office-deco-select" aria-label="고른 방" value={roomIndex} onChange={(event) => store.pickRoom(Number(event.currentTarget.value))}>
+            {rooms.map((item, index) => <option key={item.id} value={index}>{roomLabel(index)}</option>)}
           </select>
         )}
         <div className="office-deco-colors">
@@ -215,6 +233,19 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
           <Swatches label="벽 색" colors={OFFICE_WALL_SWATCHES} value={room.wall} onPick={(hex) => store.setRoomColor(roomIndex, 'wall', hex)} />
           <ColorPick label="벽 색 직접 고르기" value={room.wall} onLive={(hex) => store.setRoomColor(roomIndex, 'wall', hex, true)} onDone={(hex) => store.setRoomColor(roomIndex, 'wall', hex)} />
         </div>
+        <OfficeFloorSection store={store} art={art} roomIndex={roomIndex} onDraw={(id, fresh, tileRoomId) => setDrawing({ id, fresh, tileRoomId })} />
+        {/* 벽으로 나뉜 옆방을 이 방에 합쳐 넣는다. 맞닿은 방이 있을 때만 보인다. */}
+        {neighbors.length > 0 && (
+          <div className="office-deco-merge">
+            <span id="office-deco-merge">옆방과 합치기</span>
+            <div className="office-deco-row" role="group" aria-labelledby="office-deco-merge">
+              {neighbors.map((index) => (
+                <button key={rooms[index].id} type="button" className="office-deco-btn" onClick={() => store.mergeRoom(index)}>{roomLabel(index)} 합치기</button>
+              ))}
+            </div>
+            <p className="office-deco-help">사이 벽이 없어지고 &lsquo;{roomLabel(roomIndex)}&rsquo;의 이름과 색을 따릅니다. 그 벽에 붙인 문과 보드는 함께 떼어집니다.</p>
+          </div>
+        )}
       </section>
 
       <section aria-labelledby="office-deco-layout">
@@ -225,7 +256,7 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
           <button type="button" className="office-deco-btn" onClick={() => store.reset()}>처음 배치로</button>
         </div>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
-        <p className="office-deco-help">방 모양, 배치, 방 색은 바꿀 때마다 이 PC에 저장됩니다.</p>
+        <p className="office-deco-help">방 모양, 배치, 방 색과 바닥 무늬는 바꿀 때마다 이 PC에 저장됩니다.</p>
       </section>
 
       <section aria-labelledby="office-deco-keys">
@@ -241,8 +272,8 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
           )}
           {tool === 'floor' && (
             <>
-              <dt>새 방</dt><dd>빈 곳에서 네모 끌기</dd>
-              <dt>넓히기</dt><dd>방 안에서부터 끌기</dd>
+              <dt>깔기</dt><dd>네모 끌기</dd>
+              <dt>한 칸만</dt><dd>깔린 바닥 옆 빈칸 누르기</dd>
               <dt>방 고르기</dt><dd>방을 한 번 누르기</dd>
             </>
           )}
@@ -264,5 +295,6 @@ export function OfficeDecoPanel({ store, art, note, artNote }: { store: OfficeDe
         </dl>
       </section>
     </aside>
+    </OfficeSettleContext.Provider>
   );
 }

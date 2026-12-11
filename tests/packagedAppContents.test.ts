@@ -164,7 +164,7 @@ function write(file: string, text: string): void {
 function makeRelease(leaked: string[] = []): string {
   const root = mkdtempSync(path.join(os.tmpdir(), 'bflow-packaged-app-'));
   tempDirs.push(root);
-  for (const name of ['generate-manifest.js', 'vacation-token.cjs', 'installer-size.cjs']) {
+  for (const name of ['generate-manifest.js', 'vacation-token.cjs', 'installer-size.cjs', 'bundle-mode.cjs']) {
     mkdirSync(path.join(root, 'scripts'), { recursive: true });
     copyFileSync(path.join(repoRoot, 'scripts', name), path.join(root, 'scripts', name));
   }

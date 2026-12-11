@@ -14,6 +14,7 @@
 import { officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeFacing, OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeSolid } from './officeGrid.ts';
+import { officeShade } from './officePixels.ts';
 
 /**
  * 길을 막는 모양. 'full' 차지한 칸 전부, 'thin' 가운데의 얇은 띠(칸막이), 'slim' 세워 둔 그림의 발밑, 숫자는 가운데에서
@@ -36,19 +37,64 @@ export interface OfficeFurnitureTemplate {
   colors: readonly string[];
 }
 
-const WOOD = ['#d8b98f', '#e9e4d8', '#8a6f5a', '#55597a'] as const;
+/**
+ * 고를 수 있는 색. **종류마다 첫 색이 기본색이다** — 색을 고르지 않은 가구(tint 없음)가 그 색으로 그려지니 첫 색은 바꾸지 않는다.
+ * 그 뒤의 색은 견본일 뿐이다: 여기에 없는 색도 '직접 고르기'로 고르면 tint 에 그대로 적힌다(#rrggbb 면 무엇이든).
+ * 도트 그림과 어울리게 채도를 낮춘 색으로 골랐다. 나무 가구는 나무 톤과 칠한 색 둘, 천 가구는 열 가지.
+ */
+const WOOD = ['#d8b98f', '#e9e4d8', '#8a6f5a', '#55597a', '#c49a6c', '#a9744f', '#6b4a36', '#3a3d52'] as const;
+/** 천 가구에 더하는 색: 파랑 · 겨자 · 장미 · 먹색, 그리고 종류마다 빠진 것. */
+const CLOTH = ['#3f6f9a', '#c9a24a', '#b25a6e', '#3a3d52'] as const;
 
 export const OFFICE_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>> = {
   desk: { kind: 'desk', name: '책상', w: 2, d: 1, solid: 'full', colors: WOOD },
-  chair: { kind: 'chair', name: '의자', w: 1, d: 1, solid: 0.3, seat: true, colors: ['#55597a', '#7a70d8', '#b9684a', '#2f8f86'] },
-  sofa: { kind: 'sofa', name: '소파', w: 3, d: 1, solid: 'full', colors: ['#7a70d8', '#b9684a', '#4f8a5b', '#55597a'] },
+  chair: { kind: 'chair', name: '의자', w: 1, d: 1, solid: 0.3, seat: true, colors: ['#55597a', '#7a70d8', '#b9684a', '#2f8f86', '#4f8a5b', '#bdb5a7', ...CLOTH] },
+  sofa: { kind: 'sofa', name: '소파', w: 3, d: 1, solid: 'full', colors: ['#7a70d8', '#b9684a', '#4f8a5b', '#55597a', '#2f8f86', '#bdb5a7', ...CLOTH] },
   table: { kind: 'table', name: '탁자', w: 1, d: 1, solid: 0.45, colors: WOOD },
-  shelf: { kind: 'shelf', name: '책장', w: 2, d: 1, solid: 'full', colors: ['#7d6858', '#d8b98f', '#55597a'] },
-  cabinet: { kind: 'cabinet', name: '수납장', w: 2, d: 1, solid: 'full', colors: ['#d8b98f', '#e9e4d8', '#8a6f5a'] },
-  partition: { kind: 'partition', name: '칸막이', w: 2, d: 1, solid: 'thin', colors: ['#bdb5a7', '#7a70d8', '#4b4a6a', '#2f8f86'] },
-  plant: { kind: 'plant', name: '화분', w: 1, d: 1, solid: 0.3, upright: true, colors: ['#b9684a', '#e9e4d8', '#55597a'] },
-  rug: { kind: 'rug', name: '러그', w: 4, d: 4, solid: null, colors: ['#4b4a6a', '#7b5a4a', '#3c6f49', '#55597a'] },
+  shelf: { kind: 'shelf', name: '책장', w: 2, d: 1, solid: 'full', colors: ['#7d6858', '#d8b98f', '#55597a', '#e9e4d8', '#c49a6c', '#a9744f', '#6b4a36', '#3a3d52'] },
+  cabinet: { kind: 'cabinet', name: '수납장', w: 2, d: 1, solid: 'full', colors: ['#d8b98f', '#e9e4d8', '#8a6f5a', '#c49a6c', '#a9744f', '#6b4a36', '#55597a', '#3a3d52'] },
+  partition: { kind: 'partition', name: '칸막이', w: 2, d: 1, solid: 'thin', colors: ['#bdb5a7', '#7a70d8', '#4b4a6a', '#2f8f86', '#4f8a5b', '#b9684a', ...CLOTH] },
+  plant: { kind: 'plant', name: '화분', w: 1, d: 1, solid: 0.3, upright: true, colors: ['#b9684a', '#e9e4d8', '#55597a', '#c9a24a', '#3f6f9a', '#8a6f5a', '#3a3d52'] },
+  // 러그는 그림이 고른 색보다 어둡게 깔린다(바닥 장식이라). 견본은 그만큼 눌러 둔 색이다.
+  rug: { kind: 'rug', name: '러그', w: 4, d: 4, solid: null, colors: ['#4b4a6a', '#7b5a4a', '#3c6f49', '#55597a', '#34597a', '#2b7069', '#8a6a2f', '#8f4a3c', '#84485a', '#a89f90'] },
 };
+
+/** 색의 밝기(0~1). */
+function tintLuma(hex: string): number {
+  const n = /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0;
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+
+/** 이보다 어두운 색은 그릴 때 조금 올린다(OFFICE_TINT_FLOOR). 견본의 색은 모두 이보다 밝다. */
+export const OFFICE_TINT_FLOOR = 0.2;
+/** 검정을 그릴 때의 밝기. 여기서 OFFICE_TINT_FLOOR 까지 곧게 이어진다: 더 어둡게 고른 색은 더 어둡게 그려진다. */
+const OFFICE_TINT_BLACK = 0.16;
+
+/**
+ * 가구를 그릴 때 쓰는 색. 가구의 옆면 · 앞면은 고른 색을 어둡게 해서 만드는데, 아주 어두운 색(검정에 가까운 색)은 더 어두워질
+ * 데가 없어 면이 한 덩어리로 뭉친다. 그런 색만 흰색 쪽으로 조금 올려 그린다 — 윗면 · 앞면 · 옆면이 갈리고, 여전히 검게 보인다.
+ * 저장하는 색(tint)은 고른 그대로다. 밝기가 OFFICE_TINT_FLOOR 이상이면 받은 색을 그대로 돌려준다(견본은 모두 그렇다).
+ */
+export function officeFurnitureInk(hex: string): string {
+  const luma = tintLuma(hex);
+  if (luma >= OFFICE_TINT_FLOOR) return hex;
+  // 그릴 밝기: 검정은 OFFICE_TINT_BLACK, 문턱에서는 제 밝기(이어진다). 그 밝기가 되도록 흰색을 섞는다.
+  const target = OFFICE_TINT_BLACK + luma * (1 - OFFICE_TINT_BLACK / OFFICE_TINT_FLOOR);
+  const k = (target - luma) / (1 - luma), n = /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0;
+  const lift = (v: number) => Math.round(v + (255 - v) * k);
+  return '#' + ((1 << 24) | (lift(n >> 16) << 16) | (lift((n >> 8) & 255) << 8) | lift(n & 255)).toString(16).slice(1);
+}
+
+/** 이보다 밝은 색은 더 밝아질 데가 거의 없다(OFFICE_TINT_CEIL). 견본의 색은 모두 이보다 어둡다. */
+export const OFFICE_TINT_CEIL = 0.92;
+
+/**
+ * 고른 색보다 '조금 밝은 면'의 색(소파의 등받이 윗면, 칸막이의 윗면). 흰색에 가까운 색은 더 밝아질 데가 없어 그 면이 옆의 면과
+ * 붙어 보인다: 그럴 때는 반만큼 어둡게 내어 면을 가른다. 밝기가 OFFICE_TINT_CEIL 이하면 예전 그대로 밝게 낸다.
+ */
+export function officeFurnitureRaise(hex: string, k: number): string {
+  return tintLuma(hex) > OFFICE_TINT_CEIL ? officeShade(hex, -k / 2) : officeShade(hex, k);
+}
 
 /** 꾸미기 목록에 보이는 순서. */
 export const OFFICE_FURNITURE_KINDS: readonly string[] = ['desk', 'chair', 'sofa', 'table', 'shelf', 'cabinet', 'partition', 'plant', 'rug'];

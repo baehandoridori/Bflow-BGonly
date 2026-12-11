@@ -190,6 +190,11 @@ export interface UserPreferences {
   whiteboardBgColor?: string;  // 기본값 '#FFFFFF'
   /** 사무실: 켜면 사무실 화면을 열 때 내 자리 화면(대시보드)부터 띄운다. */
   officeStartAtDesk?: boolean;
+  /**
+   * 사무실: 내가 고른 시점 — 위에서 내려다보는 기울기(도)와 원근(0 = 없음). 방의 배치가 아니라 보는 사람의 것이라 여기에 적는다.
+   * 읽을 때는 parseOfficeViewAngle 을 거친다(모양이 틀리면 기본 시점, 범위 밖의 수는 끝값).
+   */
+  officeView?: { tilt: number; fov: number };
   /** 사무실 공지 게시판: 계정 id → 마지막으로 게시판을 열어 본 때의 가장 새 메모 시각. 그 뒤에 남이 붙인 메모를 '새 메모'로 센다. */
   officeNotesSeen?: Record<string, string>;
 

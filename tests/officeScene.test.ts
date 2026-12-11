@@ -7,11 +7,13 @@ import { DEFAULT_OFFICE_LAYOUT, OFFICE_WALL_HEIGHT } from '../src/shared/officeL
 import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../src/shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS } from '../src/features/office/domain/officeCamera.ts';
 import { OFFICE_SEAT_SET, officePlaceShape } from '../src/features/office/domain/officeDeco.ts';
+import { officeFloorLook } from '../src/features/office/domain/officeFloorArt.ts';
 import { OFFICE_FURNITURE_KINDS } from '../src/features/office/domain/officeFurniture.ts';
 import { OfficeGas, officeFart } from '../src/features/office/domain/officeGas.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
+import { officeFloorPaint } from '../src/features/office/domain/officeRooms.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../src/features/office/domain/officeRoomArt.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { OFFICE_CURB_HEIGHT, OfficeScene, officePixelTexture } from '../src/features/office/render/OfficeScene.ts';
@@ -194,9 +196,10 @@ test('a person: twelve pictures, switched as it walks; the shadow stays under th
   assert.equal(uniforms.map.value, person.textures.L1);
   scene.placePerson(person, { ...walker, moving: true, walkT: 0.3, dir: 'D' });
   assert.equal(uniforms.map.value, person.textures.D2);
-  // one size for the drawing (a cell wide, a cell and a half tall), one shared value for the occlusion stretch
+  // one size for the drawing (a cell wide, a cell and a half tall); how it is hidden takes nothing from the scene (the sprite shader
+  // works it out from the camera, per corner — tests/officeViewVerify.test.ts)
   assert.deepEqual((uniforms.size.value as { x: number; y: number }).x + ',' + (uniforms.size.value as { x: number; y: number }).y, '1,1.5');
-  assert.equal(uniforms.stretch, scene.stretch);
+  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
   scene.dispose();
 });
 
@@ -432,6 +435,84 @@ test('the wall between two rooms hides what stands behind it, so it drops to a k
   assert.equal(seen.disposed, seen.total);
 });
 
+test('floor joined to a room: nothing stands, drops or is marked where the two meet; a wall that is left between rooms is marked while decorating', () => {
+  const scene = new OfficeScene(painter);
+  const joined = officeFloorPaint({ layout: { ...DEFAULT_OFFICE_LAYOUT, props: [] }, mySeat: null }, { x: 2, z: 11, w: 6, d: 4 }, -1, { start: { x: 2, z: 11 } });
+  assert.equal(joined.ok, true);
+  if (!joined.ok) return;
+  scene.setRoom(buildOfficeGrid(joined.deco.layout), joined.deco.layout);
+  const span = (mesh: Mesh) => {
+    const size = (mesh.geometry as unknown as { parameters: { width: number; depth?: number; height: number } }).parameters, flat = mesh.geometry.type === 'PlaneGeometry';
+    const half = (flat ? size.height : size.depth ?? 0) / 2;
+    return { x0: mesh.position.x - size.width / 2, x1: mesh.position.x + size.width / 2, z0: mesh.position.z - half, z1: mesh.position.z + half };
+  };
+  /** every mesh above the floor that reaches over the seam (x 2–8 on the line z = 11), shown or not */
+  const overSeam = () => {
+    const found: Mesh[] = [];
+    scene.world.traverse((object) => {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || mesh.position.y <= 0.01 || (mesh.geometry.type !== 'BoxGeometry' && mesh.geometry.type !== 'PlaneGeometry')) return;
+      const at = span(mesh);
+      if (at.x0 < 7.8 && at.x1 > 2.2 && at.z0 < 11.2 && at.z1 > 10.8) found.push(mesh);
+    });
+    return found;
+  };
+  assert.deepEqual(overSeam(), [], 'no wall, no kerb, no mark: one floor');
+  // nothing to lower either: standing right above the seam, while walking or while decorating
+  assert.equal(scene.stepWalls({ x: 5, z: 10.3 }, 1, false), false);
+  assert.equal(scene.wallsDown(), 0);
+  scene.setWallsAllDown(true);
+  scene.stepWalls({ x: 5, z: 10.3 }, 1, false);
+  assert.equal(scene.wallsDown(), 0);
+  scene.setWallsAllDown(false);
+
+  // a room laid as a "new room" east of the joined part: its north wall (x 8–12 on z = 11) is a wall between rooms
+  const walled = officeFloorPaint(joined.deco, { x: 8, z: 11, w: 4, d: 4 }, -1, { mode: 'new' });
+  assert.equal(walled.ok, true);
+  if (!walled.ok) return;
+  const layout = walled.deco.layout, grid = buildOfficeGrid(layout);
+  scene.setRoom(grid, layout);
+  const marks = () => {
+    const found: Mesh[] = [];
+    scene.world.traverse((object) => { const mesh = object as Mesh; if (mesh.isMesh && mesh.geometry.type === 'PlaneGeometry' && Math.abs(mesh.position.y - (OFFICE_CURB_HEIGHT + 0.006)) < 1e-9) found.push(mesh); });
+    return found;
+  };
+  const [mark, ...more] = marks();
+  assert.deepEqual(more, []);
+  // it lies on the top of the lowered wall, from the corner where the wall turns (7.85) to the outer wall (12)
+  assert.deepEqual([span(mark).x0, span(mark).x1, mark.position.z].map((n) => +n.toFixed(6)), [7.85, 12, 11]);
+  const color = (mark.material as unknown as { color: { r: number; g: number; b: number } }).color;
+  assert.equal(`#${hex2(color.r)}${hex2(color.g)}${hex2(color.b)}`, '#6c5ce7', 'the accent colour: not a colour any wall or floor is');
+  assert.deepEqual(overSeam(), [], 'the joined part is still open');
+  // walking: the wall stands; behind it, it drops to a kerb — the mark is for decorating only
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [0, false]);
+  scene.stepWalls({ x: 5, z: 10.3 }, 1, false);
+  assert.equal(scene.wallsDown(), 0, 'above the joined part there is no wall to drop');
+  scene.stepWalls({ x: 10, z: 10.3 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [1, false]);
+  // decorating: every wall between rooms is lowered, and each lowered wall carries its mark
+  scene.setWallsAllDown(true);
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [1, true]);
+  // the wall tool stands them up again (things are hung on standing walls): no mark
+  scene.setWallsAllDown(false);
+  scene.stepWalls({ x: 5, z: 5 }, 1, false);
+  assert.deepEqual([scene.wallsDown(), shown(mark)], [0, false]);
+  // a room rebuilt in the middle of decorating (every edit rebuilds it) comes back marked
+  scene.setWallsAllDown(true);
+  scene.setRoom(grid, layout);
+  scene.stepWalls({ x: 5, z: 5 }, 1 / 60, false);
+  assert.deepEqual(marks().map(shown), [true]);
+  // a door in such a wall: the mark stops either side of the doorway
+  const withDoor: OfficeLayout = { ...layout, wallItems: [...layout.wallItems, { id: 'door-1', kind: 'door', side: 'N', line: 11, from: 9, to: 10, y0: 0, y1: 2.2 }] };
+  scene.setRoom(buildOfficeGrid(withDoor), withDoor);
+  assert.deepEqual(marks().map((mesh) => [span(mesh).x0, span(mesh).x1].map((n) => +n.toFixed(6))), [[7.85, 9], [10, 12]]);
+  const seen = watch(resources(scene));
+  scene.dispose();
+  assert.equal(seen.disposed, seen.total);
+});
+
 test('things on walls are drawn only where they may be, on every side; sunlight stays on the room\'s own floor', () => {
   const scene = new OfficeScene(painter);
   const sunny = (list: Mesh[]) => list.filter((mesh) => (mesh.material as Material).transparent && (mesh.material as Material).opacity === 0.1);
@@ -521,7 +602,8 @@ test('a picture I drew: drawn like furniture once the scene has it, repainted in
   const uniforms = (sprites[0].material as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
   const size = uniforms.size.value as { x: number; y: number }, texture = uniforms.map.value as DataTexture;
   assert.deepEqual([size.x, size.y], [1, 2], 'a cell wide, two cells tall');
-  assert.equal(uniforms.stretch, scene.stretch, 'hidden behind walls the way people are');
+  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
+  assert.match((sprites[0].material as unknown as { vertexShader: string }).vertexShader, /float feet = dot\(n, a\.xyz\), here = feet \+ dot\(n\.xy, q\);/, 'hidden behind walls the way people are: a board standing at its feet');
   assert.deepEqual([texture.image.width, texture.image.height, texture.magFilter], [32, 64, NearestFilter]);
   const bytes = texture.image.data as Uint8Array;
   assert.deepEqual(Array.from(bytes.slice(63 * 32 * 4, 63 * 32 * 4 + 4)), [255, 0, 0, 255], 'rows flipped for the GPU: the top line is the last row');
@@ -692,4 +774,212 @@ test('a window and the terrace door have a shut picture and an open one, swapped
   scene.placePerson(person, walker);
   assert.equal(person.mesh.position.y, 0);
   scene.dispose();
+});
+
+// ─── floor patterns and furniture colours ───
+
+/** the first room and a second one south of it, with a door between */
+const pair = twoRooms();
+
+/** The floors, in the order of the rooms: flat at y = 0, laid with a picture that repeats. */
+function floorsOf(scene: OfficeScene): Mesh[] {
+  return meshes(scene).filter((mesh) => {
+    const map = (mesh.material as unknown as { map?: DataTexture | null }).map, position = mesh.geometry.getAttribute('position');
+    if (Array.isArray(mesh.material) || !map || map.wrapS !== RepeatWrapping || mesh.geometry.type !== 'BufferGeometry' || !position) return false;
+    for (let i = 0; i < position.count; i++) if (position.getY(i) !== 0) return false;
+    return true;
+  });
+}
+const mapOf = (mesh: Mesh) => (mesh.material as unknown as { map: DataTexture }).map;
+const bytesOf = (texture: DataTexture) => Array.from(texture.image.data as Uint8Array);
+const bytesFor = (px: { w: number; h: number; data: Uint8ClampedArray | Uint8Array }) => { const made = officePixelTexture(px as never, true), bytes = bytesOf(made); made.dispose(); return bytes; };
+/** every corner of a floor: where it is on the ground and where in the picture */
+function corners(mesh: Mesh): Array<[number, number, number, number]> {
+  const position = mesh.geometry.getAttribute('position'), uv = mesh.geometry.getAttribute('uv'), list: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < position.count; i++) list.push([position.getX(i), position.getZ(i), uv.getX(i), uv.getY(i)]);
+  return list;
+}
+
+test('a floor with no pattern is laid exactly as before: the old planks, two cells a tile, at the same place in the picture', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(pair), pair);
+  const floors = floorsOf(scene);
+  assert.equal(floors.length, 2, 'one floor a room');
+  pair.rooms.forEach((room, index) => {
+    const map = mapOf(floors[index]);
+    assert.deepEqual([map.image.width, map.image.height, map.magFilter, map.minFilter, map.wrapS, map.wrapT, map.colorSpace], [64, 64, NearestFilter, NearestFilter, RepeatWrapping, RepeatWrapping, NoColorSpace]);
+    assert.deepEqual(bytesOf(map), bytesFor(officeFloorPixels(room.floor)), `${room.id}: the old picture, dot for dot`);
+    // the old rule, written out: u = x / 2, v = (1 - z) / 2
+    for (const [x, z, u, v] of corners(floors[index])) assert.deepEqual([u, v], [x / OFFICE_FLOOR_TILE_CELLS, (1 - z) / OFFICE_FLOOR_TILE_CELLS], `${room.id} at ${x},${z}`);
+  });
+  assert.deepEqual(scene.floorLooks(), ['#8a6f5a', '#b08b63']);
+  scene.dispose();
+});
+
+test('a new colour or pattern repaints that one floor: one picture a room, the old one disposed, nothing else in the room rebuilt', () => {
+  painted.length = 0;
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(pair), pair);
+  const boards = painted.length, all = meshes(scene), held = resources(scene);
+  const [first, second] = floorsOf(scene), firstMap = mapOf(first), planks = mapOf(second);
+  // a check of the usual size is a picture of the same size: painted into the same texture, nothing made, nothing thrown away
+  const check = pair.rooms.map((room, index) => (index === 1 ? { ...room, pattern: { kind: 'check' as const } } : room));
+  const seen = watch([planks]);
+  assert.equal(scene.setFloorLooks(check), 1, 'one floor changed');
+  assert.equal(mapOf(second), planks);
+  assert.equal(seen.disposed, 0);
+  assert.deepEqual(bytesOf(planks), bytesFor(officeFloorLook(check[1]).pixels));
+  for (const [x, z, u, v] of corners(second)) assert.deepEqual([u, v], [x / 2, (0 - z) / 2], 'a check starts on a cell line');
+  assert.deepEqual(scene.floorLooks(), ['#8a6f5a', '#b08b63|check||2|']);
+  // the same again: nothing to do
+  const version = planks.version;
+  assert.equal(scene.setFloorLooks(check), 0);
+  assert.equal(planks.version, version);
+  // big tiles are a bigger picture: a new texture, the old one disposed there and then, the corners moved to three cells a tile
+  const tiles = pair.rooms.map((room, index) => (index === 1 ? { ...room, pattern: { kind: 'tile' as const, size: 3 as const } } : room));
+  assert.equal(scene.setFloorLooks(tiles), 1);
+  const big = mapOf(second);
+  assert.notEqual(big, planks);
+  assert.equal(seen.disposed, 1, 'the old picture is disposed');
+  assert.deepEqual([big.image.width, big.image.height, big.magFilter, big.minFilter, big.wrapS, big.wrapT, big.generateMipmaps, big.colorSpace], [96, 96, NearestFilter, NearestFilter, RepeatWrapping, RepeatWrapping, false, NoColorSpace]);
+  assert.deepEqual(bytesOf(big), bytesFor(officeFloorLook(tiles[1]).pixels));
+  for (const [x, z, u, v] of corners(second)) assert.deepEqual([u, v], [Math.fround(x / 3), Math.fround((0 - z) / 3)]);
+  // only that floor's picture changed: the same meshes, the same geometries, the other room's picture untouched, no board painted again
+  assert.deepEqual(meshes(scene), all);
+  assert.equal(mapOf(first), firstMap);
+  assert.deepEqual(bytesOf(firstMap), bytesFor(officeFloorPixels('#8a6f5a')));
+  assert.equal(painted.length, boards);
+  const now = resources(scene);
+  assert.equal(now.size, held.size, 'as many things held as before');
+  assert.deepEqual([...now].filter((thing) => !held.has(thing)), [big]);
+  // a colour alone goes the same way
+  assert.equal(scene.setFloorLooks(tiles.map((room, index) => (index === 0 ? { ...room, floor: '#4b5d7a' } : room))), 1);
+  assert.equal(mapOf(first), firstMap, 'same size: the same texture');
+  assert.deepEqual(bytesOf(firstMap), bytesFor(officeFloorPixels('#4b5d7a')));
+  // through every pattern and size and back, time after time: never more than one picture a floor
+  const kinds = ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet'] as const, made = new Set<DataTexture>();
+  let gone = 0;
+  const note = () => { for (const floor of floorsOf(scene)) { const map = mapOf(floor); if (!made.has(map)) { made.add(map); map.addEventListener('dispose', () => { gone += 1; }); } } };
+  note();
+  for (let round = 0; round < 3; round++) for (const kind of kinds) for (const size of [1, 2, 3] as const) {
+    scene.setFloorLooks(pair.rooms.map((room) => ({ ...room, pattern: { kind, size } })));
+    note();
+    assert.equal(resources(scene).size, held.size, `${kind} ${size}`);
+    assert.equal(made.size - gone, 2, `${kind} ${size}: two floors, two pictures alive`);
+  }
+  assert.equal(floorsOf(scene).length, 2);
+  assert.ok(made.size > 30, `${made.size} pictures were made on the way`);
+  // a rebuilt room starts from the layout's own patterns, and the pictures of the old room go with it
+  const patterned = { ...pair, rooms: tiles };
+  scene.setRoom(buildOfficeGrid(patterned), patterned);
+  assert.equal(gone, made.size, 'every floor picture made on the way is gone');
+  assert.deepEqual(bytesOf(mapOf(floorsOf(scene)[1])), bytesFor(officeFloorLook(tiles[1]).pixels));
+  assert.deepEqual(scene.floorLooks(), ['#8a6f5a', '#b08b63|tile||3|']);
+  const last = watch(resources(scene));
+  scene.dispose();
+  assert.equal(last.disposed, last.total);
+  assert.equal(scene.setFloorLooks(check), 0, 'nothing after leaving');
+});
+
+test('a tile I drew is laid over the whole floor, repainted in place as I draw, and gives way to planks when the picture is deleted', () => {
+  const scene = new OfficeScene(painter);
+  const tiled = { ...pair, rooms: pair.rooms.map((room, index) => (index === 1 ? { ...room, pattern: { kind: 'art' as const, art: 'art-f11-1' } } : room)) };
+  scene.setRoom(buildOfficeGrid(tiled), tiled);
+  const floor = floorsOf(scene)[1];
+  // the picture has not come yet: planks for now
+  assert.deepEqual(bytesOf(mapOf(floor)), bytesFor(officeFloorPixels('#b08b63')));
+  const art = createOfficePixels(32, 32);
+  fillOfficeRect(art, '#e0675a', 0, 0, 16, 16);
+  assert.equal(scene.setArt('art-f11-1', art), true);
+  const laid = mapOf(floor);
+  assert.deepEqual([laid.image.width, laid.image.height, laid.wrapS], [32, 32, RepeatWrapping]);
+  assert.deepEqual(bytesOf(laid), bytesFor(officeFloorLook(tiled.rooms[1], () => art).pixels), 'my picture, its empty dots in the room\'s colour');
+  for (const [x, z, u, v] of corners(floor)) assert.deepEqual([u, v], [x, 0 - z], 'one cell a tile');
+  // the other floor is not a tile of it
+  assert.deepEqual(bytesOf(mapOf(floorsOf(scene)[0])), bytesFor(officeFloorPixels('#8a6f5a')));
+  // a stroke more: the same texture, painted again
+  const version = laid.version;
+  fillOfficeRect(art, '#2aa198', 16, 16, 16, 16);
+  assert.equal(scene.setArt('art-f11-1', art), true);
+  assert.equal(mapOf(floor), laid);
+  assert.ok(laid.version > version);
+  assert.deepEqual(bytesOf(laid), bytesFor(officeFloorLook(tiled.rooms[1], () => art).pixels));
+  // the same picture can lie on the floor as a rug of its own at the same time
+  const bare = meshes(scene).length;
+  scene.setProps([{ id: 'r', kind: 'art-f11-1', x: 3, z: 12, rot: 0 }]);
+  assert.equal(meshes(scene).length, bare + 1);
+  scene.setProps([]);
+  // deleted: planks again, the tile's texture disposed
+  const gone = watch([laid]);
+  scene.dropArt('art-f11-1');
+  assert.equal(gone.disposed, 1);
+  assert.deepEqual(bytesOf(mapOf(floor)), bytesFor(officeFloorPixels('#b08b63')));
+  for (const [x, z, u, v] of corners(floor)) assert.deepEqual([u, v], [x / 2, (1 - z) / 2]);
+  const rest = watch(resources(scene));
+  scene.dispose();
+  assert.equal(rest.disposed, rest.total);
+});
+
+test('furniture colours: dragging through a hundred colours leaves only the ones in use; black and white pieces still show their faces', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const kinds = OFFICE_FURNITURE_KINDS.map((kind, index): OfficeProp => ({ id: `p-${index}`, kind, x: 1 + index, z: 4, rot: 0 }));
+  scene.setProps(kinds);
+  const settled = scene.furniturePaints(), held = resources(scene).size;
+  // the colour window, dragged: every value on the way is a rebuilt list
+  const seen = new Set<Material | Texture>();
+  let disposed = 0;
+  for (let n = 0; n < 100; n++) {
+    const tint = `#${(0x400000 + n * 0x010203).toString(16)}`;
+    scene.setProps(kinds.map((prop) => ({ ...prop, tint })));
+    for (const thing of resources(scene)) {
+      if (!((thing as Material).isMaterial || (thing as Texture).isTexture) || seen.has(thing as Material | Texture)) continue;
+      seen.add(thing as Material | Texture);
+      (thing as Material).addEventListener('dispose', () => { disposed += 1; });
+    }
+    assert.ok(scene.furniturePaints() <= settled, `${scene.furniturePaints()} colours and pictures held after ${n + 1} colours (${settled} to begin with)`);
+  }
+  assert.ok(seen.size > 300, `${seen.size} things were made for colours passed through`);
+  // back to the first colours: as many things as at the start, and everything made on the way that is not on screen is disposed
+  scene.setProps(kinds);
+  assert.equal(scene.furniturePaints(), settled);
+  assert.equal(resources(scene).size, held);
+  const still = resources(scene);
+  assert.equal(disposed, [...seen].filter((thing) => !still.has(thing)).length, 'each colour passed through was disposed when it left the screen');
+  assert.ok(disposed > 300);
+  // what the preview is drawn with is kept while it is shown, whatever the list does
+  scene.setGhost([{ kind: 'sofa', x: 0, z: 0, rot: 0, tint: '#123456' }]);
+  scene.placeGhost({ x: 2, z: 8 });
+  const withGhost = scene.furniturePaints();
+  assert.ok(withGhost > settled);
+  scene.setProps(kinds.map((prop) => ({ ...prop, tint: '#654321' })));
+  scene.setProps(kinds);
+  assert.equal(scene.furniturePaints(), withGhost, 'the preview keeps its colours');
+  scene.setGhost(null);
+  assert.equal(scene.furniturePaints(), settled);
+
+  // the faces of a piece: as many different colours on a black one or a white one (or the loudest red) as on the usual one
+  const faces = (prop: OfficeProp) => {
+    scene.setProps([]);
+    const before = new Set(meshes(scene));
+    scene.setProps([prop]);
+    const colours = new Set<string>();
+    for (const mesh of meshes(scene)) {
+      if (before.has(mesh)) continue;
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        const flat = material as unknown as { color?: { r: number; g: number; b: number }; map?: Texture | null };
+        if (flat.color && !flat.map) colours.add(hex2(flat.color.r) + hex2(flat.color.g) + hex2(flat.color.b));
+      }
+    }
+    return colours.size;
+  };
+  for (const kind of ['desk', 'chair', 'sofa', 'table', 'partition']) {
+    const usual = faces({ id: 'x', kind, x: 4, z: 4, rot: 0 });
+    assert.ok(usual >= 3, `${kind}: ${usual} face colours`);
+    for (const tint of ['#000000', '#0a0a0a', '#ffffff', '#fdfdfd', '#ff0000', '#00ff00', '#0000ff', '#ffff00']) {
+      assert.equal(faces({ id: 'x', kind, x: 4, z: 4, rot: 0, tint }), usual, `${kind} in ${tint}: a face has run into the one beside it`);
+    }
+  }
+  scene.dispose();
+  assert.equal(disposed, seen.size, 'and leaving disposes the rest');
 });

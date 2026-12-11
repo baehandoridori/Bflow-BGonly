@@ -41,6 +41,11 @@ export interface WhiteboardEngine {
   // 스트로크 관리
   addStroke: (stroke: WhiteboardStroke) => void;
   setStrokes: (strokes: WhiteboardStroke[]) => void;
+  /**
+   * 지금의 획 목록을 받아 새 목록을 돌려주는 함수로 바꾼다(사무실 화이트보드가 쓴다).
+   * setStrokes 와 달리 '가장 새 목록'에서 출발하므로, 방금 도착한 다른 사람의 획을 옛 목록으로 덮어 지우지 않는다.
+   */
+  mutateStrokes: (change: (strokes: WhiteboardStroke[]) => WhiteboardStroke[]) => void;
   setLayers: (layers: WhiteboardLayer[]) => void;
   clearAll: () => void;
   // Undo/Redo
@@ -233,8 +238,17 @@ export function useWhiteboardEngine(): WhiteboardEngine {
     setState((s) => ({ ...s, strokes }));
   }, []);
 
+  const mutateStrokes = useCallback((change: (strokes: WhiteboardStroke[]) => WhiteboardStroke[]) => {
+    setState((s) => {
+      const strokes = change(s.strokes);
+      return strokes === s.strokes ? s : { ...s, strokes };
+    });
+  }, []);
+
+  // 방의 레이어가 내려올 때마다(획 하나가 오갈 때마다) 불린다. 고른 레이어가 그대로 있으면 그대로 두고,
+  // 없어졌을 때만 첫 레이어로 옮긴다 — 예전에는 늘 첫 레이어로 되돌려, 고른 레이어가 한 획마다 풀렸다.
   const setLayers = useCallback((layers: WhiteboardLayer[]) => {
-    setState((s) => ({ ...s, layers, activeLayerId: layers[0]?.id ?? s.activeLayerId }));
+    setState((s) => ({ ...s, layers, activeLayerId: layers.some((l) => l.id === s.activeLayerId) ? s.activeLayerId : (layers[0]?.id ?? s.activeLayerId) }));
   }, []);
 
   const clearAll = useCallback(() => {
@@ -420,6 +434,7 @@ export function useWhiteboardEngine(): WhiteboardEngine {
     moveLayerDown,
     addStroke,
     setStrokes,
+    mutateStrokes,
     setLayers,
     clearAll,
     undo,

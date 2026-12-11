@@ -14,13 +14,17 @@ function canStepStraight(grid: OfficeGrid, cx: number, cz: number, dx: number, d
   return officeCellWalkable(grid, cx + dx, cz + dz) && !officeHits(grid, cx + 0.5 + dx / 2, cz + 0.5 + dz / 2);
 }
 
-/** 한 걸음. 대각선은 양옆의 두 칸을 모두 지나갈 수 있을 때만 — 벽 모서리나 가구 귀퉁이를 뚫고 가지 않는다. */
+/**
+ * 한 걸음. 대각선은 양옆의 두 칸을 모두 지나갈 수 있고 그 사이의 꼭짓점에도 설 수 있을 때만 —
+ * 벽 모서리(문 둘이 만난 자리의 기둥도)나 가구 귀퉁이를 뚫고 가지 않는다.
+ */
 export function officeCanStep(grid: OfficeGrid, cx: number, cz: number, dx: number, dz: number): boolean {
   if (!officeCellWalkable(grid, cx, cz)) return false;
   if (!dx || !dz) return canStepStraight(grid, cx, cz, dx, dz);
   return officeCellWalkable(grid, cx + dx, cz + dz)
     && canStepStraight(grid, cx, cz, dx, 0) && canStepStraight(grid, cx, cz, 0, dz)
-    && canStepStraight(grid, cx + dx, cz, 0, dz) && canStepStraight(grid, cx, cz + dz, dx, 0);
+    && canStepStraight(grid, cx + dx, cz, 0, dz) && canStepStraight(grid, cx, cz + dz, dx, 0)
+    && !officeHits(grid, cx + 0.5 + dx / 2, cz + 0.5 + dz / 2);
 }
 
 /**

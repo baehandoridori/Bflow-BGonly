@@ -2,7 +2,8 @@
  * 벽의 보드에 내용을 그린다 — 캔버스에 그려 선명한 층(scene.sharp)의 그림으로 쓴다. 도트로 줄이지 않고 화면 해상도로 보이므로
  * 멀리서도 글자가 또렷하다(설계 5.6 · 6.2).
  *
- * - 화이트보드: 그 번호의 보드에 저장된 획을 판에 맞춰 줄여 그린다. 바탕색은 기존 화이트보드의 바탕색 설정을 따른다.
+ * - 화이트보드: 그 번호의 보드에 저장된 획을 판에 맞춰 줄여 그린다(render/officeWhiteboardPaint.ts — 패널의 그림판과 같은 함수).
+ *   바탕은 흰 종이가 기본이고, 설정에서 바탕색을 고른 적이 있으면 그 색이다.
  * - 공지 게시판: 코르크 판에 붙은 메모지들(종이 색·제목·글의 첫 줄·고정 압정)과, 새 메모가 있으면 오른쪽 위의 알림 딱지.
  *   서버에 아직 적용되지 않았으면 '서버 적용 전' 쪽지 한 장.
  * - 일정표: 이번 달 달력(읽기 전용). 날마다 일정이 있으면 색 띠.
@@ -15,19 +16,16 @@ import type { OfficeBoardKind } from '@/shared/officeBoards';
 import { OFFICE_NOTE_INK, OFFICE_NOTICE_CORK, officeNotePaper } from '@/shared/officeNotes';
 import type { OfficeNoteRow } from '@/shared/officeNotes';
 import type { OfficeMonth } from '../domain/officeCalendar';
+import { OFFICE_WB_PAGE, OFFICE_WHITEBOARD_PAPER, officeInkOn } from '../domain/officeWhiteboard.ts';
+import { paintOfficeWbStrokes } from './officeWhiteboardPaint.ts';
+import type { OfficeWhiteboardPicture } from './officeWhiteboardPaint.ts';
+
+export type { OfficeWhiteboardPicture } from './officeWhiteboardPaint.ts';
 
 /** 보드 한 칸(1×1)을 그리는 점의 수. 가장 굵은 도트 배율(6배 = 한 칸 192점)에서도 모자라지 않는다. */
 const DOTS_PER_CELL = 192;
 /** 캔버스 한 변의 상한(점). */
 const MAX_SIDE = 1536;
-
-/** 화이트보드 한 장에서 읽는 것(types/whiteboard.ts 의 WhiteboardData 와 같은 모양이다. 파일에서 온 값이라 느슨하게 받는다). */
-export interface OfficeWhiteboardPicture {
-  layers?: ReadonlyArray<{ id?: unknown; visible?: unknown; order?: unknown }>;
-  strokes?: ReadonlyArray<{ points?: unknown; color?: unknown; width?: unknown; layerId?: unknown; tool?: unknown }>;
-  canvasWidth?: unknown;
-  canvasHeight?: unknown;
-}
 
 /** 공지 게시판의 판에 그릴 것. status 는 domain/officeNoticeBoard.ts 의 것과 같다. */
 export interface OfficeNoticeFace {
@@ -44,7 +42,7 @@ export const EMPTY_OFFICE_NOTICE: OfficeNoticeFace = { status: 'loading', notes:
 export interface OfficeBoardContent {
   /** 보드 번호 → 그 보드의 그림. 없거나 아직 못 읽었으면 빈 판. */
   whiteboards: ReadonlyMap<number, OfficeWhiteboardPicture | null>;
-  /** 화이트보드의 바탕색(기존 화이트보드의 설정). */
+  /** 화이트보드의 바탕색(흰 종이가 기본, 설정에서 고른 색이 있으면 그 색 — domain/officeWhiteboard.ts 의 officeWhiteboardPaper). */
   whiteboardBg: string;
   /** 일정표에 그릴 이번 달. 아직 없으면 null. */
   month: OfficeMonth | null;
@@ -52,7 +50,7 @@ export interface OfficeBoardContent {
   notice: OfficeNoticeFace;
 }
 
-export const EMPTY_OFFICE_BOARDS: OfficeBoardContent = { whiteboards: new Map(), whiteboardBg: '#1A1D27', month: null, notice: EMPTY_OFFICE_NOTICE };
+export const EMPTY_OFFICE_BOARDS: OfficeBoardContent = { whiteboards: new Map(), whiteboardBg: OFFICE_WHITEBOARD_PAPER, month: null, notice: EMPTY_OFFICE_NOTICE };
 
 export interface OfficeBoardFace {
   id: string;
@@ -81,14 +79,6 @@ function fontFamily(): string {
   return uiFont;
 }
 
-/** 색의 밝기(0~1). 읽지 못하면 어두운 것으로 본다. */
-function luminance(color: string): number {
-  const hex = /^#([0-9a-f]{6})$/i.exec(color.trim());
-  if (!hex) return 0;
-  const n = parseInt(hex[1], 16);
-  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-}
-
 function fitText(g: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   if (g.measureText(text).width <= maxWidth) return text;
   let cut = text;
@@ -98,54 +88,35 @@ function fitText(g: CanvasRenderingContext2D, text: string, maxWidth: number): s
 
 function paintWhiteboard(g: CanvasRenderingContext2D, w: number, h: number, title: string, picture: OfficeWhiteboardPicture | null, bg: string): void {
   g.fillStyle = bg; g.fillRect(0, 0, w, h);
-  const light = luminance(bg) > 0.55, ink = light ? 'rgba(20,22,30,' : 'rgba(255,255,255,';
+  // 이름표와 안내 글은 이 종이에서 보이는 잉크로(흰 종이면 어두운 글씨).
+  const ink = officeInkOn(bg);
   const strokes = picture && Array.isArray(picture.strokes) ? picture.strokes : [];
   if (strokes.length > 0) {
     // 레이어마다 따로 그린 뒤 얹는다(기존 화이트보드와 같다) — 지우개 획은 제 레이어만 지우고, 바탕색과 아래 레이어는 남는다.
     const layer = document.createElement('canvas');
     layer.width = w; layer.height = h;
     const lg = layer.getContext('2d');
-    if (lg) {
-      const cw = typeof picture?.canvasWidth === 'number' && picture.canvasWidth > 0 ? picture.canvasWidth : 1920;
-      const ch = typeof picture?.canvasHeight === 'number' && picture.canvasHeight > 0 ? picture.canvasHeight : 1080;
-      const scale = Math.min(w / cw, h / ch);
-      const layers = Array.isArray(picture?.layers) ? [...picture.layers].sort((a, b) => Number(a.order) - Number(b.order)) : [];
-      const order = layers.length ? layers.filter((item) => item.visible !== false).map((item) => item.id) : [undefined];
-      for (const layerId of order) {
-        lg.setTransform(1, 0, 0, 1, 0, 0);
-        lg.globalCompositeOperation = 'source-over';
-        lg.clearRect(0, 0, w, h);
-        lg.translate((w - cw * scale) / 2, (h - ch * scale) / 2); lg.scale(scale, scale);
-        lg.lineCap = 'round'; lg.lineJoin = 'round';
-        for (const stroke of strokes) {
-          if (layerId !== undefined && stroke.layerId !== layerId) continue;
-          const points = Array.isArray(stroke.points) ? stroke.points as Array<{ x?: unknown; y?: unknown }> : [];
-          const width = typeof stroke.width === 'number' && stroke.width > 0 ? stroke.width : 4;
-          if (points.length === 0 || typeof points[0]?.x !== 'number' || typeof points[0]?.y !== 'number') continue;
-          const eraser = stroke.tool === 'eraser', color = typeof stroke.color === 'string' ? stroke.color : '#ffffff';
-          lg.globalCompositeOperation = eraser ? 'destination-out' : 'source-over';
-          lg.strokeStyle = eraser ? '#000000' : color; lg.fillStyle = eraser ? '#000000' : color;
-          // 멀리서도 선이 사라지지 않게 가장 가는 선도 판의 점 하나 반은 되게 한다.
-          lg.lineWidth = Math.max(width, 1.5 / scale);
-          lg.beginPath();
-          if (points.length === 1) { lg.arc(points[0].x as number, points[0].y as number, lg.lineWidth / 2, 0, Math.PI * 2); lg.fill(); continue; }
-          lg.moveTo(points[0].x as number, points[0].y as number);
-          for (let i = 1; i < points.length; i++) { const p = points[i]; if (typeof p?.x === 'number' && typeof p?.y === 'number') lg.lineTo(p.x, p.y); }
-          lg.stroke();
-        }
-        g.drawImage(layer, 0, 0);
-      }
-    }
+    const cw = typeof picture?.canvasWidth === 'number' && picture.canvasWidth > 0 ? picture.canvasWidth : OFFICE_WB_PAGE.w;
+    const ch = typeof picture?.canvasHeight === 'number' && picture.canvasHeight > 0 ? picture.canvasHeight : OFFICE_WB_PAGE.h;
+    const scale = Math.min(w / cw, h / ch);
+    paintOfficeWbStrokes(g, lg ? { canvas: layer, g: lg } : null, picture, {
+      bg, scale, dx: (w - cw * scale) / 2, dy: (h - ch * scale) / 2, pageW: cw, pageH: ch,
+      // 멀리서도 선이 사라지지 않게 가장 가는 선도 판의 점 하나 반은 되게 한다.
+      minWidth: 1.5 / scale,
+    });
   } else {
-    g.fillStyle = `${ink}0.38)`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.globalAlpha = 0.38; g.fillStyle = ink; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.font = `500 ${Math.round(h * 0.075)}px ${fontFamily()}`;
     g.fillText('아직 빈 보드예요 · 눌러서 그리기', w / 2, h / 2);
   }
   // 왼쪽 위의 이름표.
-  const size = Math.max(14, Math.round(h * 0.07));
-  g.font = `700 ${size}px ${fontFamily()}`; g.textAlign = 'left'; g.textBaseline = 'top';
-  g.fillStyle = `${ink}0.72)`;
-  g.fillText(title, size * 0.7, size * 0.6);
+  if (title) {
+    const size = Math.max(14, Math.round(h * 0.07));
+    g.font = `700 ${size}px ${fontFamily()}`; g.textAlign = 'left'; g.textBaseline = 'top';
+    g.globalAlpha = 0.72; g.fillStyle = ink;
+    g.fillText(title, size * 0.7, size * 0.6);
+  }
+  g.globalAlpha = 1;
 }
 
 /** 판 위의 메모지 한 장의 크기(판의 가로·세로에 대한 비). 패널의 메모지(ui/OfficeNoticeBoard.tsx)와 비슷한 비율이다. */
@@ -271,8 +242,8 @@ export function paintOfficeBoardFace(face: OfficeBoardFace, content: OfficeBoard
 
 /** 보관함과 '사진 찍기'에 쓰는 한 장: 화이트보드의 논리 크기(1920×1080) 그대로, 바탕색 위에 획을 그린다. 이름표는 넣지 않는다. */
 export function renderOfficeWhiteboardPng(picture: OfficeWhiteboardPicture, bg: string): Uint8Array {
-  const cw = typeof picture.canvasWidth === 'number' && picture.canvasWidth > 0 ? picture.canvasWidth : 1920;
-  const ch = typeof picture.canvasHeight === 'number' && picture.canvasHeight > 0 ? picture.canvasHeight : 1080;
+  const cw = typeof picture.canvasWidth === 'number' && picture.canvasWidth > 0 ? picture.canvasWidth : OFFICE_WB_PAGE.w;
+  const ch = typeof picture.canvasHeight === 'number' && picture.canvasHeight > 0 ? picture.canvasHeight : OFFICE_WB_PAGE.h;
   const canvas = document.createElement('canvas');
   canvas.width = cw; canvas.height = ch;
   const g = canvas.getContext('2d');

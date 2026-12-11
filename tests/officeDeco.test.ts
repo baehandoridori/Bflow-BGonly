@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT } from '../src/shared/officeLayout.ts';
+import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeLayout } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import {
-  OFFICE_FLOOR_SWATCHES, OFFICE_HISTORY_LIMIT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES, emptyOfficeHistory, officeDecoAdd, officeDecoMySeat,
-  officeDecoPatchProp, officeDecoRemove, officeDecoRoomColor, officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo,
+  OFFICE_FLOOR_SWATCHES, OFFICE_HISTORY_LIMIT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES, emptyOfficeHistory, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat,
+  officeDecoPatchProp, officeDecoRemove, officeDecoRoomColor, officeDecoRoomPattern, officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo,
   officeHistoryUndo, officePartsBox, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropOnFloor,
   officeRotatedProp, officeSnapHalf, sanitizeOfficeDeco,
 } from '../src/features/office/domain/officeDeco.ts';
@@ -238,4 +238,64 @@ test('a layout read from a file: pieces off the floor are dropped, my seat must 
   // nothing to fix: the very same value comes back
   const fine = { layout: { ...empty, props: [prop('desk', 4, 4, 0, 'a')] }, mySeat: null };
   assert.equal(sanitizeOfficeDeco(fine), fine);
+});
+
+test('a room\'s floor pattern: a kind, a second colour, a size — the picture alone changes; the shape, the walls and the furniture are the very same objects', () => {
+  const start: OfficeDeco = { layout: { ...twoRooms, props: [prop('desk', 1, 1, 0, 'a')] }, mySeat: null };
+  const checked = officeDecoRoomPattern(start, 1, { kind: 'check' });
+  assert.deepEqual(checked.layout.rooms[1].pattern, { kind: 'check' });
+  assert.equal(checked.layout.rooms[0], start.layout.rooms[0], 'the other room is not touched');
+  assert.equal(checked.layout.rooms[1].rects, start.layout.rooms[1].rects, 'the floor\'s shape is the same array');
+  assert.deepEqual({ ...checked.layout.rooms[1], pattern: undefined }, { ...start.layout.rooms[1], pattern: undefined });
+  assert.equal(checked.layout.props, start.layout.props);
+  assert.equal(checked.layout.wallItems, start.layout.wallItems);
+  assert.equal(checked.layout.spawn, start.layout.spawn);
+  assert.equal('pattern' in start.layout.rooms[1], false, 'the old value is left as it was');
+  // what is walked on is the same: the cell map does not know about patterns
+  const a = buildOfficeGrid(start.layout), b = buildOfficeGrid(checked.layout);
+  assert.deepEqual([[...b.cells], b.walls, [...b.openEdges]], [[...a.cells], a.walls, [...a.openEdges]]);
+  // tuning keeps the kind; the usual size is not written down
+  const tuned = officeDecoRoomPattern(officeDecoRoomPattern(checked, 1, { second: '#112233' }), 1, { size: 3 });
+  assert.deepEqual(tuned.layout.rooms[1].pattern, { kind: 'check', second: '#112233', size: 3 });
+  assert.deepEqual(officeDecoRoomPattern(tuned, 1, { size: 2 }).layout.rooms[1].pattern, { kind: 'check', second: '#112233' });
+  assert.deepEqual(officeDecoRoomPattern(tuned, 1, { second: null }).layout.rooms[1].pattern, { kind: 'check', size: 3 }, 'back to the colour worked out from the base');
+  // another kind starts from its own first look: the second colour and the size are not carried over
+  assert.deepEqual(officeDecoRoomPattern(tuned, 1, { kind: 'tile' }).layout.rooms[1].pattern, { kind: 'tile' });
+  assert.deepEqual(officeDecoRoomPattern(tuned, 1, { kind: 'tile', size: 1 }).layout.rooms[1].pattern, { kind: 'tile', size: 1 });
+  assert.equal(officeDecoRoomPattern(tuned, 1, { kind: 'check' }), tuned, 'the same kind again changes nothing');
+  // back to plain planks: the key is gone, the room is the room it was before patterns
+  const bare = officeDecoRoomPattern(tuned, 1, { kind: 'wood' });
+  assert.equal('pattern' in bare.layout.rooms[1], false);
+  assert.deepEqual(bare.layout.rooms[1], start.layout.rooms[1]);
+  // planks can be tuned too, and then they are written
+  assert.deepEqual(officeDecoRoomPattern(start, 0, { size: 3 }).layout.rooms[0].pattern, { kind: 'wood', size: 3 });
+  assert.deepEqual(officeDecoRoomPattern(start, 0, { second: '#112233' }).layout.rooms[0].pattern, { kind: 'wood', second: '#112233' });
+  // a tile I drew: by the id of a picture laid flat, and only by such an id
+  const drawn = officeDecoRoomPattern(start, 0, { kind: 'art', art: 'art-f11-3' });
+  assert.deepEqual(drawn.layout.rooms[0].pattern, { kind: 'art', art: 'art-f11-3' });
+  assert.deepEqual(officeDecoRoomPattern(drawn, 0, { kind: 'art', art: 'art-f22-4' }).layout.rooms[0].pattern, { kind: 'art', art: 'art-f22-4' });
+  assert.deepEqual(officeDecoRoomPattern(drawn, 0, { kind: 'carpet' }).layout.rooms[0].pattern, { kind: 'carpet' }, 'the picture is not carried to another kind');
+  // no change, or nothing that could be written: the very same value comes back
+  for (const patch of [{}, { kind: 'wood' as const }, { size: 2 as const }, { second: null }, { kind: 'art' as const }, { kind: 'art' as const, art: 'art-s11-1' }, { kind: 'art' as const, art: 'desk' },
+    { kind: 'lava' as never }, { second: 'red' }, { second: '#ABCDEF' }, { size: 4 as never }]) assert.equal(officeDecoRoomPattern(start, 0, patch), start, JSON.stringify(patch));
+  assert.equal(officeDecoRoomPattern(start, 2, { kind: 'check' }), start, 'a room that is not there');
+  assert.equal(officeDecoRoomPattern(checked, 1, { kind: 'check' }), checked);
+  // a change of colour leaves the pattern, a change of pattern leaves the colours
+  const recoloured = officeDecoRoomColor(tuned, 1, 'floor', '#c9a27a');
+  assert.deepEqual(recoloured.layout.rooms[1].pattern, { kind: 'check', second: '#112233', size: 3 });
+  assert.deepEqual([tuned.layout.rooms[1].floor, tuned.layout.rooms[1].wall], ['#4b5d7a', '#ece7dc']);
+  // nothing here needs mending when read back, and the file takes it
+  assert.equal(sanitizeOfficeDeco(tuned), tuned);
+  assert.deepEqual(parseOfficeLayout(JSON.parse(JSON.stringify(tuned.layout))), tuned.layout);
+
+  // the picture is deleted: every room tiled with it is back to planks, the others keep theirs
+  const both = officeDecoRoomPattern(drawn, 1, { kind: 'art', art: 'art-f11-3' });
+  assert.deepEqual(both.layout.rooms.map((item) => item.pattern?.art), ['art-f11-3', 'art-f11-3']);
+  const dropped = officeDecoDropFloorArt(officeDecoRoomPattern(both, 1, { kind: 'art', art: 'art-f22-4' }), 'art-f11-3');
+  assert.equal('pattern' in dropped.layout.rooms[0], false);
+  assert.deepEqual(dropped.layout.rooms[1].pattern, { kind: 'art', art: 'art-f22-4' });
+  assert.equal(dropped.layout.rooms[0].rects, both.layout.rooms[0].rects);
+  assert.equal(officeDecoDropFloorArt(dropped, 'art-f11-3'), dropped, 'nothing left to drop');
+  assert.equal(officeDecoDropFloorArt(tuned, 'art-f11-3'), tuned);
+  assert.deepEqual(officeDecoDropFloorArt(both, 'art-f11-3').layout.rooms, start.layout.rooms, 'both rooms as they were before patterns');
 });

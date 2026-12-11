@@ -1,5 +1,7 @@
-import { useOthersMapped, useUpdateMyPresence } from '@liveblocks/react';
-import { useCallback, useRef, memo } from 'react';
+import { useOthersMapped, useRoom, useUpdateMyPresence } from '@liveblocks/react';
+import { useCallback, useEffect, useMemo, useRef, memo } from 'react';
+import { WHITEBOARD_CURSOR_GREET_MS, createWhiteboardCursorSender } from '@/shared/whiteboardLive';
+import type { WhiteboardCursor } from '@/shared/whiteboardLive';
 
 // ─── 사용자별 커서 색상 ─────────────────────────────────────
 
@@ -118,25 +120,55 @@ export function CursorsOverlay({ zoom, panX, panY }: CursorsOverlayProps) {
 /**
  * 캔버스에서 호출하여 마우스 위치를 Liveblocks Presence에 반영.
  * 마우스가 캔버스를 벗어나면 cursor: null.
+ * 무엇을 보낼지는 shared/whiteboardLive.ts 의 규칙이 정한다(createWhiteboardCursorSender → whiteboardCursorUpdate):
+ * 방에 나뿐이면 보내지 않고, 정수로 반올림하며, 2px 미만의 움직임은 건너뛴다.
+ * 누가 들어오면 그림판 위에 멈춰 있는 내 커서도(움직이지 않아도) 알린다.
  */
 export function useCursorUpdater() {
+  const room = useRoom();
   const updateMyPresence = useUpdateMyPresence();
   const lastSentRef = useRef(0);
+  const updateMyPresenceRef = useRef(updateMyPresence);
+  updateMyPresenceRef.current = updateMyPresence;
+  /** 내 마우스 자리와 방이 마지막으로 들은 자리를 들고 있다(방이 바뀌면 새로 만든다). */
+  const sender = useMemo(() => createWhiteboardCursorSender((cursor: WhiteboardCursor | null) => updateMyPresenceRef.current({ cursor })), [room]);
+
+  // 방의 사람이 바뀌면(들어옴 · 나감 · 다시 붙음) 조금 뒤에 다시 묻는다 — 들어온 사람에게 멈춰 있는 내 커서를 알리고, 혼자가 되면 거둔다.
+  // 조금 기다리는 까닭은 WHITEBOARD_CURSOR_GREET_MS 의 주석에 있다. 남의 커서가 움직인 것(update)은 사람이 바뀐 것이 아니다.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = room.subscribe('others', (_others, event) => {
+      if (event.type === 'update') return;
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        sender.tell(room.getOthers().length);
+      }, WHITEBOARD_CURSOR_GREET_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [room, sender]);
 
   const updateCursor = useCallback(
     (canvasX: number, canvasY: number) => {
+      // 자리는 늘 적어 둔다(아래 문턱에 걸린 움직임도 — 멈춘 자리가 한 걸음 전의 것이 되지 않게).
+      sender.at({ x: canvasX, y: canvasY });
       const now = performance.now();
-      // 16ms(60fps) 스로틀링 — Presence 업데이트 빈도 제한
+      // 16ms 안에 다시 온 움직임은 건너뛴다. 이것은 계산을 아끼는 문턱일 뿐이다 —
+      // 방으로 실제로 나가는 것은 SDK 가 0.1초 단위로 묶어 보낸다(그 사이의 자리는 마지막 것만 나간다).
       if (now - lastSentRef.current < 16) return;
       lastSentRef.current = now;
-      updateMyPresence({ cursor: { x: canvasX, y: canvasY } });
+      sender.tell(room.getOthers().length);
     },
-    [updateMyPresence],
+    [room, sender],
   );
 
   const clearCursor = useCallback(() => {
-    updateMyPresence({ cursor: null });
-  }, [updateMyPresence]);
+    sender.at(null);
+    sender.tell(room.getOthers().length);
+  }, [room, sender]);
 
   return { updateCursor, clearCursor };
 }

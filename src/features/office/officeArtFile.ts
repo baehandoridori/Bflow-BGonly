@@ -4,6 +4,7 @@
  */
 import { officeArtShape, parseOfficeSavedArt } from '../../shared/officeArt.ts';
 import type { OfficeSavedArt } from '../../shared/officeArt.ts';
+import type { OfficeRoom } from '../../shared/officeLayout.ts';
 import { emptyOfficeArtLibrary, officeArtLibraryFromSaved, officeArtLibraryToSaved } from './domain/officeArtStore.ts';
 import type { OfficeArtLibrary } from './domain/officeArtStore.ts';
 import type { OfficeDecoLoaded } from './officeDecoFile.ts';
@@ -59,7 +60,14 @@ export async function saveOfficeArt(bridge: OfficeArtBridge | null | undefined, 
 export function officeDecoWithArt(loaded: OfficeDecoLoaded, art: Pick<OfficeArtLoaded, 'library' | 'known'>): OfficeDecoLoaded {
   const have = new Set(art.library.arts.map((piece) => piece.id)), layout = loaded.deco.layout;
   const props = layout.props.filter((prop) => !officeArtShape(prop.kind) || have.has(prop.kind));
-  if (props.length === layout.props.length) return loaded;
-  const deco = { ...loaded.deco, layout: { ...layout, props } };
+  // 없는 그림을 바닥 무늬로 깐 방은 나무 널로 돌린다 — 그림을 확인한 날에만. 읽지 못한 날에는 장면이 나무 널로 그리기만 하고
+  // (officeFloorLook) 무늬는 그대로 둔다: 가구와 달리 무늬는 감출 것이 없어 배치 저장을 끌 까닭이 없다.
+  const lost = (room: OfficeRoom) => room.pattern?.kind === 'art' && !have.has(room.pattern.art ?? '');
+  const rooms = art.known && layout.rooms.some(lost)
+    ? layout.rooms.map((room) => { if (!lost(room)) return room; const { pattern: _gone, ...rest } = room; return rest; })
+    : layout.rooms;
+  if (props.length === layout.props.length && rooms === layout.rooms) return loaded;
+  const deco = { ...loaded.deco, layout: { ...layout, props, rooms } };
+  if (props.length === layout.props.length) return { ...loaded, deco };
   return art.known ? { ...loaded, deco } : { deco, writable: false, note: loaded.note || OFFICE_ART_NOTES.propsHeld };
 }

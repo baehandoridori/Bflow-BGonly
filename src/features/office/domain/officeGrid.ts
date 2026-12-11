@@ -3,10 +3,11 @@
  *
  * - 바닥: 방의 네모들이 덮은 칸. 두 방이 겹치면 목록에서 앞선 방의 것이다.
  * - 벽: 직접 그리지 않는다. 바닥 칸과 '같은 방이 아닌 칸'(바닥 없음 또는 다른 방) 사이의 칸 경계에 선다.
- * - 문(door)이 칸 경계 하나를 통째로 덮고 양쪽이 모두 바닥이면 그 경계는 뚫린다.
+ * - 문(door)은 방과 방 사이의 벽 구간 하나 안에, 칸에 딱 맞게 놓였을 때만 그 칸 경계들을 뚫는다(officeDoorRun).
+ *   그리는 쪽(domain/officeWalls.ts → render/OfficeScene.ts)도 같은 함수로 문 자리를 비운다 — 보이는 것과 지나가는 것이 한 규칙이다.
  * - 가구처럼 길을 막는 것은 네모(solid) 목록으로 받는다(이 PR 에서는 비어 있다).
  */
-import type { OfficeLayout, OfficeRoom, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import type { OfficeLayout, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 
 /** 캐릭터 몸의 반지름(칸). 벽·가구와 이만큼 떨어진다. */
 export const OFFICE_BODY_RADIUS = 0.27;
@@ -73,6 +74,15 @@ export function officeEdgePassable(grid: OfficeGrid, cx: number, cz: number, ver
 }
 
 /**
+ * 칸의 꼭짓점 (vx, vz) 에서 가로 벽과 세로 벽이 만나는지 — 벽이 꺾이거나 서로 닿는 모서리다. 문으로 뚫린 벽도 벽으로 센다.
+ * 그런 모서리에는 벽 조각이나 기둥이 서 있어서(domain/officeWalls.ts), 양쪽 벽이 모두 문이어도 모서리를 가로질러 갈 수는 없다.
+ */
+export function officeWallCorner(grid: OfficeGrid, vx: number, vz: number): boolean {
+  const nw = officeRoomAt(grid, vx - 1, vz - 1), ne = officeRoomAt(grid, vx, vz - 1), sw = officeRoomAt(grid, vx - 1, vz), se = officeRoomAt(grid, vx, vz);
+  return (nw !== sw || ne !== se) && (nw !== ne || sw !== se);
+}
+
+/**
  * 이 자리에 몸(반지름 radius 의 네모)을 두면 벽·바닥 없는 곳·가구에 닿는지.
  * 가장자리에 딱 붙은 것은 닿은 것이 아니다(벽에서 정확히 radius 만큼 떨어진 자리는 설 수 있다).
  */
@@ -86,6 +96,8 @@ export function officeHits(grid: OfficeGrid, x: number, z: number, radius = OFFI
   for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (officeRoomAt(grid, cx, cz) < 0) return true;
   for (let cz = czBody; cz <= cz1; cz++) for (let cx = cx0 + 1; cx <= cx1; cx++) if (!officeEdgePassable(grid, cx, cz, true)) return true;
   for (let cz = czPad + 1; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) if (!officeEdgePassable(grid, cx, cz, false)) return true;
+  // 몸 안에 든 벽 모서리: 맞닿은 벽이 모두 문으로 뚫려 있을 때만 여기까지 온다(문 둘이 모서리에서 만난 자리의 기둥).
+  for (let vz = czBody + 1; vz <= cz1; vz++) for (let vx = cx0 + 1; vx <= cx1; vx++) if (officeWallCorner(grid, vx, vz)) return true;
   for (const s of grid.solids) if (x > s.x0 - radius && x < s.x1 + radius && z > s.z0 - radius && z < s.z1 + radius) return true;
   return false;
 }
@@ -143,6 +155,28 @@ function wallRuns(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w' | 'd' | 'cells'>): Of
   return runs;
 }
 
+const RUN_EPS = 1e-6;
+
+/** 이 자리(side·line·from~to)를 통째로 담은 벽 구간. 없으면 null. */
+export function officeWallRunAt(walls: readonly OfficeWallRun[], spot: Pick<OfficeWallItem, 'side' | 'line' | 'from' | 'to'>): OfficeWallRun | null {
+  if (!(spot.to > spot.from)) return null;
+  for (const run of walls) {
+    if (run.side === spot.side && run.line === spot.line && spot.from >= run.from - RUN_EPS && spot.to <= run.to + RUN_EPS) return run;
+  }
+  return null;
+}
+
+/**
+ * 이 문이 뚫는 벽 구간: 방과 방 사이의 구간 하나 안에 통째로 들어가고, 칸에 딱 맞아야 한다. 아니면 null(뚫지 않는다).
+ * 걷는 길(openEdges)과 그리는 벽의 문 자리가 둘 다 이 함수 하나로 정해진다.
+ */
+export function officeDoorRun(walls: readonly OfficeWallRun[], door: Pick<OfficeWallItem, 'side' | 'line' | 'from' | 'to'>): OfficeWallRun | null {
+  const run = officeWallRunAt(walls, door);
+  if (!run || run.other < 0) return null;
+  if (Math.abs(door.from - Math.round(door.from)) > RUN_EPS || Math.abs(door.to - Math.round(door.to)) > RUN_EPS) return null;
+  return run;
+}
+
 /** 배치 자료에서 칸 지도를 만든다. 바닥이 하나도 없으면 1×1 의 빈 지도가 된다. */
 export function buildOfficeGrid(layout: Pick<OfficeLayout, 'rooms' | 'wallItems'>, solids: readonly OfficeSolid[] = []): OfficeGrid {
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
@@ -159,19 +193,17 @@ export function buildOfficeGrid(layout: Pick<OfficeLayout, 'rooms' | 'wallItems'
     }
   });
   const base = { x0, z0, w, d, cells };
-  const at = (cx: number, cz: number): number => (cx < x0 || cz < z0 || cx >= x0 + w || cz >= z0 + d ? -1 : cells[(cz - z0) * w + (cx - x0)]);
+  const walls = wallRuns(base);
   const openEdges = new Set<number>();
   for (const item of layout.wallItems) {
-    if (item.kind !== 'door') continue;
+    // 벽을 뚫는 문만 길을 연다: 방 사이의 벽 구간 하나 안에, 칸에 딱 맞게 놓인 문(그리는 쪽과 같은 규칙).
+    if (item.kind !== 'door' || !officeDoorRun(walls, item)) continue;
     const vertical = item.side === 'W' || item.side === 'E';
-    // 문이 통째로 덮은 칸 경계만 뚫린다. 반 칸만 걸친 경계는 벽으로 남는다.
-    for (let i = Math.ceil(item.from - 1e-9); i + 1 <= item.to + 1e-9; i++) {
-      const cx = vertical ? item.line : i, cz = vertical ? i : item.line;
-      const a = vertical ? at(cx - 1, cz) : at(cx, cz - 1), b = at(cx, cz);
-      if (a >= 0 && b >= 0 && a !== b) openEdges.add(edgeKey(base, cx, cz, vertical));
+    for (let i = Math.round(item.from); i + 1 <= Math.round(item.to); i++) {
+      openEdges.add(edgeKey(base, vertical ? item.line : i, vertical ? i : item.line, vertical));
     }
   }
-  const grid: OfficeGrid = { ...base, rooms: layout.rooms, walls: wallRuns(base), solids, openEdges, walkable: new Uint8Array(w * d) };
+  const grid: OfficeGrid = { ...base, rooms: layout.rooms, walls, solids, openEdges, walkable: new Uint8Array(w * d) };
   for (let cz = z0; cz < z0 + d; cz++) for (let cx = x0; cx < x0 + w; cx++) {
     if (!officeHits(grid, cx + 0.5, cz + 0.5)) grid.walkable[(cz - z0) * w + (cx - x0)] = 1;
   }
