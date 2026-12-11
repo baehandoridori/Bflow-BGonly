@@ -266,7 +266,7 @@ test('the view belongs to the viewer: it is not in the room layout, and the prev
   }
   // it is a preference like 'open at my desk', read and written through the same two functions (the preview's bridge mirrors them)
   const settings = read('src/services/settingsService.ts');
-  assert.match(settings, /officeStartAtDesk\?: boolean;[\s\S]{0,400}?officeView\?: \{ tilt: number; fov: number \};/);
+  assert.match(settings, /officeStartAtDesk\?: boolean;[\s\S]{0,500}?officeView\?: \{ tilt: number; fov: number; turn\?: 1 \| 2 \| 3 \};/);
   const view = read('src/features/office/OfficeView.tsx');
   assert.match(view, /const angle = officeViewFromPrefs\(prefs\);/);
   assert.match(view, /saveOfficeView\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)/);
@@ -287,9 +287,10 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
   assert.match(stage, /if \(officeViewSame\(next, this\.angleGoal\) && !\(instant && !officeViewSame\(next, this\.angle\)\)\) return;/);
   // each frame: towards the picked view (at once when a dial is dragged or motion is reduced), and the camera, the fit and the wall hiding all use it
   assert.match(stage, /const turned = this\.snapAngle \? \{ \.\.\.this\.angleGoal, settled: true \} : easeOfficeViewAngle\(this\.angle, this\.angleGoal, dt, this\.reduce\);/);
-  assert.match(stage, /officeCameraFocus\(bounds, this\.walker, halfHeight, aspect, turned\.tilt, turned\.fov\)/);
-  assert.match(stage, /officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov\)/);
-  assert.match(stage, /officeViewFits\(this\.cameraBounds\(\), this\.viewHalfHeight\(view\), view\.lowW \/ view\.lowH, this\.angleGoal\.tilt, this\.angleGoal\.fov\)/);
+  // (the last value of each is the way the view is turned — tests/officeTurn.test.ts; not turned, they are the same numbers as before)
+  assert.match(stage, /officeCameraFocus\(bounds, this\.walker, halfHeight, aspect, turned\.tilt, turned\.fov, officeTurn\(quarter\)\)/);
+  assert.match(stage, /officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov, this\.yaw\)/);
+  assert.match(stage, /officeViewFits\(this\.cameraBounds\(\), this\.viewHalfHeight\(view\), view\.lowW \/ view\.lowH, this\.angleGoal\.tilt, this\.angleGoal\.fov, this\.turn\)/);
   assert.match(stage, /this\.scene\.stepWalls\(this\.walker, dt, this\.reduce, pose\.position\)/);
   // while the view is on its way the focus goes with it (no second, slower glide on top of the first)
   assert.match(stage, /const eased = this\.snapCamera \|\| \(turning && this\.focusSettled\) \? \{ \.\.\.target, settled: true \}/);
@@ -298,8 +299,11 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
   // what F reaches and what the mouse points at are judged from the camera of this frame
   assert.ok(stage.indexOf('this.eye = pose.position;') > 0 && stage.indexOf('this.eye = pose.position;') < stage.indexOf('const action = this.open ? null : this.fAction()'));
   assert.match(stage, /officeBoardInReach\(this\.grid, deco\.layout\.wallItems, this\.walker, this\.eye\)/);
-  assert.equal((stage.match(/officeBoardAimed\(this\.grid, items, point, this\.walker, this\.eye\)/g) ?? []).length, 2);
-  assert.equal((stage.match(/officeVentAimed\(this\.grid, items, point, this\.walker, this\.eye\)/g) ?? []).length, 2);
+  // (the mouse is judged in the frame the walls were built in — the room as it is turned on screen; not turned, that is the room itself)
+  assert.match(stage, /officeBoardAimed\(seen\.grid, seen\.wallItems, officeTurnAim\(turn, point\), officeTurnPoint\(turn, this\.walker\.x, this\.walker\.z\), officeTurnEye\(turn, this\.eye\)\)/);
+  assert.match(stage, /officeVentAimed\(seen\.grid, seen\.wallItems, officeTurnAim\(turn, point\), officeTurnPoint\(turn, this\.walker\.x, this\.walker\.z\), officeTurnEye\(turn, this\.eye\)\)/);
+  assert.equal((stage.match(/this\.boardAimed\(point\)/g) ?? []).length, 2);
+  assert.equal((stage.match(/this\.ventAimed\(point\)/g) ?? []).length, 2);
   // pressing reads the floor through the very camera that drew the frame — right at any tilt and perspective
   assert.match(stage, /this\.raycaster\.setFromCamera\(this\.pointer, this\.camera\);/);
 });

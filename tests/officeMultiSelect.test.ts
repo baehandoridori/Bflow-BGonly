@@ -13,6 +13,7 @@ import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { officeFurniture, officePropOption, officePropRect } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
+import { OFFICE_TURNS, officeTurnPoint, officeTurnPointBack } from '../src/features/office/domain/officeTurn.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { checkOffice } from './helpers/officeInvariants.ts';
 import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
@@ -791,7 +792,18 @@ test('the stage: Shift goes with the press, a dragged group is moved piece by pi
   // Ctrl+A is the room my character stands in; a held key counts once; the arrows are taken only with several picked
   assert.match(stage, /key === 'all'\) \{ if \(!event\.repeat\) this\.deco\.pickAll\(this\.walker\); \}/);
   assert.match(stage, /key === 'copy'\) \{ if \(!event\.repeat\) this\.deco\.duplicateSelected\(\); \}/);
-  assert.match(stage, /if \(!nudge \|\| this\.deco\.getState\(\)\.picked\.length < 2\) return false;\r?\n\s*return event\.repeat \|\| this\.deco\.nudge\(nudge\[0\], nudge\[1\]\);/);
+  // (with the view turned — piece 3-6 — an arrow moves the lot toward that side of the screen, by the rule the walking keys use)
+  assert.match(stage, /if \(!nudge \|\| this\.deco\.getState\(\)\.picked\.length < 2\) return false;\r?\n\s*const toward = officeTurnPointBack\(this\.builtTurn, nudge\[0\], nudge\[1\]\);\r?\n\s*return event\.repeat \|\| this\.deco\.nudge\(toward\.x, toward\.z\);/);
+  assert.match(stage, /const input = this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
+  for (const turn of OFFICE_TURNS) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const toward = officeTurnPointBack(turn, dx, dz);
+      // a whole cell along one axis, never -0 (a -0 would be written to the file as 0 and read back unequal)
+      assert.equal(Math.abs(toward.x) + Math.abs(toward.z), 1);
+      assert.equal(Object.is(toward.x, -0) || Object.is(toward.z, -0), false);
+      assert.deepEqual(officeTurnPoint(turn, toward.x, toward.z), { x: dx, z: dz }, 'seen on the turned screen it is the side the key names');
+    }
+  }
   // the panel reads the count from the store, and offers the group's own buttons
   const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
   assert.match(panel, /`가구 \$\{many\.count\}개`/);
