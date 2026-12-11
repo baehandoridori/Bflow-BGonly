@@ -1142,11 +1142,14 @@ test('on a rug: a drag is the band, a press picks the rug, and a rug that is pic
   press(store, { x: 12.5, z: 1.5 });
   drag(store, { x: 4.6, z: 8 }, { x: 5.6, z: 9 });
   assert.deepEqual(picked(store), ['e']);
-  // Shift on the rug is as before: it adds or takes the rug, and starts nothing
+  // Shift + press on the rug adds the rug, as it adds any piece (with a drag it is a band that adds — tests/officePolishVerify.test.ts)
   press(store, { x: 12.5, z: 1.5 });
   press(store, { x: 2.5, z: 2.5 });
-  assert.equal(press(store, onRug, true), false);
+  assert.equal(press(store, onRug, true), true);
   assert.deepEqual(picked(store), ['a', 'e']);
+  // and Shift + press on the rug that is picked takes it out, at once
+  assert.equal(press(store, onRug, true), false);
+  assert.deepEqual(picked(store), ['a']);
   // a piece standing on the rug is still that piece: it is picked and dragged, no band
   press(store, { x: 12.5, z: 1.5 });
   store.pointerMove({ x: 8.5, z: 9.5 });

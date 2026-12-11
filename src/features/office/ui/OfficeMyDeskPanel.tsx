@@ -248,8 +248,14 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const step = event.shiftKey ? BIG_NUDGE : 1;
     const by = event.key === 'ArrowLeft' ? [-step, 0] : event.key === 'ArrowRight' ? [step, 0] : event.key === 'ArrowUp' ? [0, -step] : event.key === 'ArrowDown' ? [0, step] : null;
-    if (by) { desk.nudge(index, by[0], by[1], screens); event.preventDefault(); return; }
+    // 눌러 둔 방향키: 소품은 계속 밀리지만 저장은 키를 뗄 때 한 번 한다(끄는 것과 같다 — 누르는 동안 배치 파일을 되풀이해 쓰지 않는다).
+    if (by) { desk.nudge(index, by[0], by[1], screens, !event.repeat); event.preventDefault(); return; }
     if (event.key === 'Delete' || event.key === 'Backspace') { removeAt(index); event.preventDefault(); }
+  };
+  // 방향키를 뗐다: 눌러 둔 동안 밀린 것을 저장한다. 패널에서 받는다 — 누른 채 Tab 으로 다른 칸에 가서 떼어도 여기로 온다.
+  // (떼는 것도 누름이다. 누름 없이 패널이 사라질 때에는 저장하지 않는다 — 위 close 의 설명.)
+  const onPanelKeyUp = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key.startsWith('Arrow')) desk.commit();
   };
 
   const pickDrawn = (piece: OfficeDeskArtPiece) => {
@@ -311,7 +317,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
 
   const artDots = (CELL * OFFICE_DESK_ART_CELLS);
   return (
-    <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상">
+    <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상" onKeyUp={onPanelKeyUp}>
       <section aria-labelledby="office-mydesk-title">
         {head}
         <div ref={boardRef} className="office-mydesk-board" role="group" aria-label="책상 위" tabIndex={-1}>
