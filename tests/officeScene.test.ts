@@ -126,7 +126,8 @@ test('the first room: floor, walls on three sides, two openings with sun, three 
   // floor + the decorating grid over it + the grid over the bare ground around it
   // + the north wall (standing, and its low kerb for when it drops) + west + east + the south kerb and the base under it
   // + 2 openings and their sun patches + 3 board frames and holes + the destination mark + the two decorating highlights
-  assert.equal(worldMeshes, 1 + 1 + 1 + 2 + 1 + 1 + 2 + 4 + 6 + 1 + 2);
+  // + the marks over several picked pieces (one mesh however many) and the fill of the band that picks them
+  assert.equal(worldMeshes, 1 + 1 + 1 + 2 + 1 + 1 + 2 + 4 + 6 + 1 + 2 + 2);
   assert.equal(sharpMeshes, 6, 'a rim and a picture per board');
   assert.equal(painted.length, 3, 'whiteboard, notice board, calendar');
   // the punched hole and the sharp picture share one shape, so they cannot drift apart

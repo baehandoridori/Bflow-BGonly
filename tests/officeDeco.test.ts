@@ -26,7 +26,8 @@ const twoRooms: OfficeLayout = {
 };
 
 test('pieces snap to half a cell', () => {
-  assert.deepEqual([0, 0.2, 0.25, 0.3, 0.74, 0.75, 3.49, -0.2].map(officeSnapHalf), [0, 0, 0.5, 0.5, 0.5, 1, 3.5, -0]);
+  // never -0: the file writes it as 0, and what was saved would not read back the same
+  assert.deepEqual([0, 0.2, 0.25, 0.3, 0.74, 0.75, 3.49, -0.2, -0.3].map(officeSnapHalf), [0, 0, 0.5, 0.5, 0.5, 1, 3.5, 0, -0.5]);
 });
 
 test('where a piece may go: on the floor of one room, clear of other pieces and of people standing; a rug may overlap anything', () => {

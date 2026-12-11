@@ -1,6 +1,6 @@
 /**
  * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽), 가구 고르기(묶음마다 펼치는 줄과 견본 그림)와 고른 가구(모양 옵션·
- * 색·자리 이름·돌리기·하나 더·지우기·내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
+ * 색·자리 이름·돌리기·하나 더·지우기·내 자리로 — 여럿을 골랐으면 '가구 N개'와 색·돌리기·복제·지우기), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
  * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
  * 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
  *
@@ -10,7 +10,7 @@
  * 상태는 domain/officeDecoStore.ts 의 OfficeDecoStore 가 쥐고, 이 패널은 보여 주고 단추를 그 함수로 넘기기만 한다.
  * 조절판의 색은 Bflow 토큰만 쓴다(office.css). 색 견본 단추의 바탕색만 가구·방의 색 그대로다.
  */
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
 import type { OfficeWallItemKind } from '@/shared/officeLayout';
 import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
@@ -95,6 +95,8 @@ const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
 const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, name: OFFICE_WHITEBOARD_SIZES[size].name }));
 
 const NO_SETTLE = () => {};
+/** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
+const SELECTED_ID = 'office-deco-selected';
 
 export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSettle = NO_SETTLE }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
@@ -103,7 +105,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
   onSettle?: () => void;
 }) {
-  const { deco, edit, canUndo, canRedo, recentTints, group } = useSyncExternalStore(store.subscribe, store.getState);
+  const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
@@ -124,9 +126,29 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   // 색을 고를 대상: 놓으려는 것(자리 세트면 그 책상) 또는 고른 가구.
   const template = edit.place ? officeFurniture(isSet ? 'desk' : edit.place) : selected ? officeFurniture(selected.kind) : null;
   const tint = !template ? null : edit.place ? edit.tint ?? template.colors[0] : selected ? officePropTint(selected) : null;
+  // 여럿을 고른 것(둘 이상): 개수, 색을 받는 가구들의 견본(종류마다의 견본을 겹치지 않게 모은 것), 모두 같은 색이면 그 색.
+  const many = useMemo(() => {
+    if (edit.place || picked.length < 2) return null;
+    const ids = new Set(picked), colors: string[] = [], tints = new Set<string>();
+    let count = 0;
+    for (const prop of deco.layout.props) {
+      const kind = ids.has(prop.id) ? officeFurniture(prop.kind) : null;
+      if (!kind) continue;
+      count += 1;
+      if (!kind.colors.length) continue;
+      tints.add(officePropTint(prop));
+      for (const hex of kind.colors) if (!colors.includes(hex)) colors.push(hex);
+    }
+    return count > 1 ? { count, colors, tint: tints.size === 1 ? [...tints][0] : null } : null;
+  }, [deco.layout.props, picked, edit.place]);
+  // 여럿을 고르면 '고른 가구' 묶음(개수 · 색 · 돌리기 · 복제 · 지우기)이 보이는 데까지만 패널을 내린다. 움직임 없이 바로.
+  // (가구 고르기의 묶음을 여럿 펼쳐 두면 그 묶음이 화면 아래로 밀려나 있다.)
+  const isMany = !!many;
+  useEffect(() => { if (isMany) document.getElementById(SELECTED_ID)?.parentElement?.scrollIntoView({ block: 'nearest' }); }, [isMany]);
   const mine = !!selected && deco.mySeat === selected.id;
   const name = edit.place
     ? `${isSet ? '자리 세트' : template?.name ?? ''} (놓는 중)`
+    : many ? `가구 ${many.count}개`
     : selected && template ? `${template.name}${mine ? ' · 내 자리' : ''}` : '없음';
   // 이름표를 적을 자리: 놓여 있는 의자를 골랐을 때.
   const seat = !edit.place && selected && template?.seat ? selected : null;
@@ -173,7 +195,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
             {group === 'work' && <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>}
           </DecoGroup>
 
-          <DecoGroup id="office-deco-selected" title="고른 가구">
+          <DecoGroup id={SELECTED_ID} title="고른 가구">
             <DecoPicked name={name}>
               {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
               {template?.options?.map((option) => (
@@ -190,6 +212,17 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                   />
                 </DecoRow>
               )}
+              {/* 여럿을 골랐을 때의 색: 색을 받는 가구에만 간다. 견본은 고른 종류들의 것을 모았다. 색이 섞여 있으면 눌린 견본이 없고(mark),
+                  색 칸은 견본의 첫 색을 보여 준다 — 창에서 Esc 를 누르면 그 색이 다시 오므로, 칸이 보여 주던 색(from)을 함께 넘겨 섞인 색
+                  그대로 돌아가게 한다. */}
+              {many && many.colors.length > 0 && (
+                <DecoRow label="색">
+                  <DecoColor
+                    label="가구 색" swatches={many.colors} value={many.tint ?? many.colors[0]} mark={many.tint} recent={recentTints}
+                    onPick={(hex) => store.pickTint(hex)} onLive={(hex) => store.pickTint(hex, { live: true, from: many.tint ?? many.colors[0] })} onDone={(hex) => store.pickTint(hex, { custom: true })}
+                  />
+                </DecoRow>
+              )}
               {/* 자리 이름: 의자마다 이름표를 적는다. 내 자리는 적지 않아도 내 이름이 뜬다. */}
               {seat && (
                 <DecoRow label="이름">
@@ -199,12 +232,20 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                   />
                 </DecoRow>
               )}
-              <DecoActions>
-                <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
-                <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>
-                <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
-                <button type="button" className="office-deco-btn" disabled={!selected || !template?.seat || mine} onClick={() => store.makeMine()}>내 자리로</button>
-              </DecoActions>
+              {many ? (
+                <DecoActions>
+                  <button type="button" className="office-deco-btn" onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
+                  <button type="button" className="office-deco-btn" onClick={() => store.duplicateSelected()}>복제 <kbd>Ctrl</kbd>+<kbd>D</kbd></button>
+                  <button type="button" className="office-deco-btn" onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
+                </DecoActions>
+              ) : (
+                <DecoActions>
+                  <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
+                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>
+                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
+                  <button type="button" className="office-deco-btn" disabled={!selected || !template?.seat || mine} onClick={() => store.makeMine()}>내 자리로</button>
+                </DecoActions>
+              )}
             </DecoPicked>
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
             {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
@@ -393,6 +434,9 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
             <>
               <dt>놓기</dt><dd>가구를 고른 뒤 바닥 누르기</dd>
               <dt>옮기기</dt><dd>놓인 가구를 끌기. 반 칸씩 맞춰집니다</dd>
+              <dt>여러 개</dt><dd>빈 바닥 끌기 · <kbd>Shift</kbd>+누르기 · <kbd>Ctrl</kbd>+<kbd>A</kbd></dd>
+              <dt>함께 옮기기</dt><dd>고른 것 끌기 · 방향키</dd>
+              <dt>복제</dt><dd><kbd>Ctrl</kbd>+<kbd>D</kbd></dd>
               <dt>돌리기</dt><dd><kbd>R</kbd></dd>
               <dt>지우기</dt><dd><kbd>Delete</kbd></dd>
             </>
