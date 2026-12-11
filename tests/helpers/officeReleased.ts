@@ -15,22 +15,38 @@ import assert from 'node:assert/strict';
 import { parseOfficeSavedLayout as layout1154 } from '../fixtures/office/released/officeLayout.v1154.ts';
 import { parseOfficeSavedLayout as layout1155 } from '../fixtures/office/released/officeLayout.v1155.ts';
 import { parseOfficeSavedLayout as layout1156 } from '../fixtures/office/released/officeLayout.v1156.ts';
+import { parseOfficeSavedLayout as layout1157 } from '../fixtures/office/released/officeLayout.v1157.ts';
 import { parseOfficeSavedArt as art1155 } from '../fixtures/office/released/officeArt.v1155.ts';
+import { parseOfficeSavedArt as art1157 } from '../fixtures/office/released/officeArt.v1157.ts';
 
 /**
  * 배치 파일(office-layout.<계정>.json)을 읽는 배포된 버전들. 1.156.0(사무실 3차)부터 벽 재질 · 문짝 · 창 모양 · 블라인드 ·
  * 가구의 모양 옵션 · 자리 이름표를 안다 — 그 앞의 두 버전은 그 칸들을 버리고 읽는다.
+ * 1.157.0(3차 둘째 묶음)부터는 방의 종류(`kind: 'terrace'`) · 바깥 바닥 무늬(`deck` · `paver`) · 내 책상(`myDesk`)도 안다 —
+ * 그 앞의 세 버전은 그 칸들을 버리고 읽는다(아래의 officeReleasedBefore1157).
  */
 export const OFFICE_RELEASED_LAYOUT: ReadonlyArray<{ version: string; parse: (value: unknown) => unknown }> = [
   { version: '1.154.0', parse: layout1154 },
   { version: '1.155.0', parse: layout1155 },
   { version: '1.156.0', parse: layout1156 },
+  { version: '1.157.0', parse: layout1157 },
 ];
 
-/** 그림 파일(office-art.<계정>.json)을 읽는 배포된 버전들. 1.154.0 · 1.155.0 · 1.156.0 은 이 파일이 글자 하나 다르지 않다. */
+/**
+ * 그림 파일(office-art.<계정>.json)을 읽는 배포된 버전들. 1.154.0 · 1.155.0 · 1.156.0 은 이 파일이 글자 하나 다르지 않다.
+ * 1.157.0 부터는 책상 위에 올리는 직접 그린 소품(`deskArts`)을 안다 — 그 앞의 버전들은 그 칸을 버리고 읽는다.
+ */
 export const OFFICE_RELEASED_ART: ReadonlyArray<{ version: string; parse: (value: unknown) => unknown }> = [
   { version: '1.154.0 · 1.155.0 · 1.156.0', parse: art1155 },
+  { version: '1.157.0', parse: art1157 },
 ];
+
+const BEFORE_1157 = ['1.154.0', '1.155.0', '1.156.0'];
+/**
+ * 그 버전이 1.157.0 의 새 칸 — 배치 파일의 방의 종류 · 바깥 바닥 무늬 · 내 책상, 그림 파일의 deskArts — 을 모르는지.
+ * 위 두 목록의 version 글자를 그대로 넣는다(그림 파일의 '1.154.0 · 1.155.0 · 1.156.0' 도 된다).
+ */
+export const officeReleasedBefore1157 = (version: string): boolean => BEFORE_1157.some((old) => version.includes(old));
 
 /** 파일에 적혔다가 다시 읽힌 값(undefined 인 칸은 사라진다). */
 const throughFile = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
@@ -51,13 +67,22 @@ export function assertReleasedReadLayout(saved: unknown, label = ''): unknown[] 
 /**
  * 위와 같되 버전마다 읽은 값에 '그 버전이 사무실 3차(1.156.0)의 새 칸을 모르는지'(old)를 붙여 돌려준다 — 1.154.0 · 1.155.0 은
  * 그 칸들(wallSkins · leaf · form · blind · look · seat)을 버리고, 1.156.0 부터는 그대로 둔다.
+ * before1157 은 '1.157.0 의 새 칸(방의 종류 · deck · paver · myDesk)을 모르는지'다 — 1.154.0 · 1.155.0 · 1.156.0 이 그렇다.
  */
-export function assertReleasedReadLayoutByVersion(saved: unknown, label = ''): Array<{ version: string; read: any; old: boolean }> {
+export function assertReleasedReadLayoutByVersion(saved: unknown, label = ''): Array<{ version: string; read: any; old: boolean; before1157: boolean }> {
   const reads = assertReleasedReadLayout(saved, label);
-  return OFFICE_RELEASED_LAYOUT.map(({ version }, index) => ({ version, read: reads[index], old: version === '1.154.0' || version === '1.155.0' }));
+  return OFFICE_RELEASED_LAYOUT.map(({ version }, index) => ({
+    version, read: reads[index], old: version === '1.154.0' || version === '1.155.0', before1157: officeReleasedBefore1157(version),
+  }));
 }
 
 /** 새 버전이 저장한 그림 파일을 배포된 버전이 모두 읽는지. */
 export function assertReleasedReadArt(saved: unknown, label = ''): unknown[] {
   return assertRead(OFFICE_RELEASED_ART, saved, '그림 파일', label);
+}
+
+/** 위와 같되 버전마다 읽은 값에 '그 버전이 1.157.0 의 새 칸(deskArts)을 모르는지'(before1157)를 붙여 돌려준다. */
+export function assertReleasedReadArtByVersion(saved: unknown, label = ''): Array<{ version: string; read: any; before1157: boolean }> {
+  const reads = assertReleasedReadArt(saved, label);
+  return OFFICE_RELEASED_ART.map(({ version }, index) => ({ version, read: reads[index], before1157: officeReleasedBefore1157(version) }));
 }

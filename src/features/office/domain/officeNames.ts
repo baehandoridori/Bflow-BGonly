@@ -36,6 +36,39 @@ export interface OfficeSeatLabel {
   text: string;
   /** 내 자리인지(다른 색으로 그린다). */
   mine: boolean;
+  /** 평소보다 더 올려 띄울 높이(칸) — 누가 앉아 있는 자리(officeSeatLabelsSat). 없으면 0. */
+  lift?: number;
+  /** 자리가 아니라 방에 붙이는 표시(꾸미는 동안의 '테라스')인지: 꼬리 없이, 그 자리의 바닥 바로 위에 놓는다. */
+  tag?: true;
+}
+
+/** 누가 앉아 있는 자리의 이름표를 더 올리는 높이(칸): 꼬리 끝이 앉은 사람의 머리에 닿지 않게(의자 · 스툴 어디서나, 어느 시점에서나). */
+export const OFFICE_SEAT_LABEL_SIT_LIFT = 0.3;
+
+/**
+ * 내가 앉아 있는 자리(sat)의 이름표만 올린다. 그런 자리가 없으면 받은 목록을 그대로 돌려준다(같은 것 — 다시 그릴 일이 없다).
+ * 빈 의자의 이름표는 등받이 바로 위 그대로다.
+ */
+export function officeSeatLabelsSat(labels: readonly OfficeSeatLabel[], sat: string | null): readonly OfficeSeatLabel[] {
+  if (sat === null || !labels.some((label) => label.id === sat)) return labels;
+  return labels.map((label) => (label.id === sat ? { ...label, lift: OFFICE_SEAT_LABEL_SIT_LIFT } : label));
+}
+
+/** 꾸미는 동안 무대에 띄우는 테라스 표시의 글자. 패널의 방 목록에 적는 것과 같은 말이다. */
+export const OFFICE_TERRACE_TAG = '테라스';
+
+/**
+ * 꾸미는 동안 무대에 띄울 테라스 표시: 테라스인 방마다 가장 넓은 네모의 한가운데에 하나. 방 목록에서만 알 수 있던 것을 무대에서도
+ * 알아보게 한다 — 꾸밈이 아니라 표시다(걷는 화면에는 띄우지 않는다). 테라스가 없으면 빈 목록.
+ */
+export function officeTerraceTags(rooms: readonly Pick<OfficeRoom, 'id' | 'rects' | 'kind'>[]): OfficeSeatLabel[] {
+  const tags: OfficeSeatLabel[] = [];
+  for (const room of rooms) {
+    if (room.kind !== 'terrace' || !room.rects.length) continue;
+    const rect = room.rects.reduce((best, one) => (one.w * one.d > best.w * best.d ? one : best));
+    tags.push({ id: `terrace:${room.id}`, x: rect.x + rect.w / 2, z: rect.z + rect.d / 2, text: OFFICE_TERRACE_TAG, mine: false, tag: true });
+  }
+  return tags;
 }
 
 /**
@@ -63,25 +96,36 @@ export interface OfficeSeatLabelBox { u: number; v: number; w: number; h: number
 
 /** 겹치는 이름표를 올려 놓는 단의 수(0단 = 제자리). */
 export const OFFICE_SEAT_LABEL_LEVELS = 3;
+/** 멀리 물러나 이름표를 키워 그릴 때의 단의 수: 딱지가 자리보다 훨씬 커져 세 단으로는 모자란다(붙어 있는 긴 이름들이 뭉친다). */
+export const OFFICE_SEAT_LABEL_LEVELS_FAR = 6;
 
 /**
  * 이름표마다 몇 단 올릴지(0 = 제자리). 붙어 있는 자리의 긴 이름은 옆자리의 이름표를 덮는다 — 왼쪽부터 차례로 놓으면서, 이미 놓인
  * 것과 겹치면 한 단(step 칸)씩 올려 빈 데를 찾는다. 나란한 자리는 한 칸 건너 하나씩 올라가 지그재그가 된다. 어느 단에도 빈 데가
- * 없으면 제자리에 둔다. 겹치지 않는 이름표는 건드리지 않는다(이름이 짧은 사무실의 그림은 예전과 같다).
- * 받은 순서와 상관없이 같은 답을 낸다(자리로 줄을 세운다). gap 은 옆 이름표와 두는 틈(칸).
+ * 없으면 가장 덜 덮이는 단에 둔다(같으면 낮은 단 — 모두 같으면 제자리). 겹치지 않는 이름표는 건드리지 않는다(이름이 짧은 사무실의 그림은 예전과 같다).
+ * 받은 순서와 상관없이 같은 답을 낸다(자리로 줄을 세운다). gap 은 옆 이름표와 두는 틈(칸), max 는 단의 수(멀리서 키워 그릴 때는 더 많이).
  */
-export function officeSeatLabelLevels(boxes: readonly OfficeSeatLabelBox[], step: number, gap = 0.04): number[] {
+export function officeSeatLabelLevels(boxes: readonly OfficeSeatLabelBox[], step: number, gap = 0.04, max = OFFICE_SEAT_LABEL_LEVELS): number[] {
   const levels = boxes.map(() => 0), placed: Array<{ left: number; right: number; bottom: number; top: number }> = [];
   const order = boxes.map((_, index) => index).sort((a, b) => boxes[a].u - boxes[b].u || boxes[a].v - boxes[b].v || a - b);
   for (const index of order) {
     const { u, v, w, h } = boxes[index], left = u - w / 2 - gap, right = u + w / 2 + gap;
-    const free = (level: number) => {
+    /** 그 단에 놓으면 이미 놓인 것들과 겹치는 넓이(0 = 빈 데). */
+    const covered = (level: number) => {
       const bottom = v + level * step, top = bottom + h;
-      return !placed.some((other) => left < other.right && right > other.left && bottom < other.top && top > other.bottom);
+      let area = 0;
+      for (const other of placed) {
+        const across = Math.min(right, other.right) - Math.max(left, other.left), tall = Math.min(top, other.top) - Math.max(bottom, other.bottom);
+        if (across > 0 && tall > 0) area += across * tall;
+      }
+      return area;
     };
-    let level = 0;
-    while (level < OFFICE_SEAT_LABEL_LEVELS && !free(level)) level += 1;
-    if (level >= OFFICE_SEAT_LABEL_LEVELS) level = 0;
+    let level = 0, least = Infinity;
+    for (let at = 0; at < max; at++) {
+      const area = covered(at);
+      if (area < least - 1e-9) { least = area; level = at; }
+      if (area === 0) break;
+    }
     levels[index] = level;
     placed.push({ left, right, bottom: v + level * step, top: v + level * step + h });
   }

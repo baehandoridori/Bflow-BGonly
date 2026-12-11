@@ -6,6 +6,10 @@
 .office-stage:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
 /* 도트는 화면의 실제 점에 정수 배로 맞춰 그린다. 어긋나는 배율에서도 번지지 않게 한다. */
 .office-canvas { display:block; width:100%; height:100%; outline:0; touch-action:none; user-select:none; cursor:default; image-rendering:pixelated; }
+/* 실내 ↔ 테라스로 넘어간 순간: 새 장면이 옅었다가 또렷해진다(0.2초). 무대가 문을 지날 때마다 다시 건다.
+   아주 빈 장에서 시작하지 않는다 — 문턱에서 앞뒤로 오가거나 F 를 빠르게 거듭 눌러도 화면이 통째로 꺼졌다 켜지지 않게. */
+.office-canvas.office-space-in { animation:office-space-in 200ms var(--ease-out) both; }
+@keyframes office-space-in { from { opacity:0.4; } to { opacity:1; } }
 
 .office-chip, .office-hint { position:absolute; margin:0; padding:4px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.4; pointer-events:none; user-select:none; }
@@ -22,6 +26,10 @@
 .office-prompt:empty { display:none; }
 /* 안내는 왼쪽 아래에 둔다 — 가운데 아래는 앱의 알림(토스트)이 뜨는 자리다. */
 .office-hint { left:12px; bottom:12px; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-primary)); }
+/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다 — 좁으면 안내가 말줄임으로 줄어든다. 줄 자체는 마우스를 막지 않는다. */
+.office-foot { position:absolute; left:12px; right:12px; bottom:12px; display:flex; align-items:flex-end; justify-content:space-between; gap:8px; pointer-events:none; }
+.office-foot > .office-hint { position:static; flex:0 1 auto; min-width:0; max-width:100%; }
+.office-foot > .office-quick { position:static; flex:none; margin-left:auto; pointer-events:auto; }
 
 .office-problem { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); display:flex; flex-direction:column; align-items:center; gap:12px;
   max-width:min(420px, calc(100% - 32px)); padding:20px 24px; border:1px solid rgb(var(--color-bg-border)); border-radius:12px;
@@ -73,6 +81,9 @@
 .office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
 .office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-view-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
 .office-px-board:focus-visible, .office-px-sv:focus-visible, .office-px-hue:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+/* 밝은 화면: 연보라 테두리는 흰 바탕에서 옅다(대비 2.4:1) — 포커스 테두리만 진한 강조색으로 바꾼다. 어두운 화면은 그대로다. */
+[data-color-mode="light"] :is(.office-stage, .office-deco-toggle, .office-char-toggle, .office-view-toggle, .office-mydesk-toggle, .office-quick-btn, .office-deco button, .office-deco input,
+  .office-deco-pick, .office-deco-select, .office-px-board, .office-px-sv, .office-px-hue):focus-visible { outline-color:rgb(var(--color-accent)); }
 
 /* ── 도트 편집기 ── 내 캐릭터 패널과 꾸미기의 '직접 그린 그림'이 같이 쓴다. 조절판은 토큰만, 색 견본·색 판·색상 띠의 바탕만 그 색 그대로다(인라인). */
 .office-deco--wide { flex-basis:380px; width:380px; }
@@ -86,6 +97,8 @@
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.3; white-space:nowrap; cursor:pointer; }
 .office-px-poses .office-px-tool { flex-direction:row; justify-content:center; }
 .office-px-tool[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+/* 빈 방향의 표시: 포즈 이름 옆의 작은 빈 네모(점선). 무슨 뜻인지는 그림판 아래의 알림 줄(.office-px-say)이 알린다. */
+.office-px-empty { flex:none; width:7px; height:7px; margin-left:5px; border:1px dashed rgb(var(--color-text-secondary)); }
 .office-px-label { color:rgb(var(--color-text-secondary)); }
 .office-px-count { margin-left:4px; font-weight:400; }
 .office-px-size { display:grid; place-items:center; width:26px; height:26px; padding:0; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
@@ -131,6 +144,29 @@
 .office-art-name { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-art-card .office-deco-btn { padding:3px 6px; font-size:11px; }
 .office-art-card .office-deco-note { margin:0; }
+/*
+ * ── 내 책상 패널(ui/OfficeMyDeskPanel.tsx — 3차 3-5) ── 오른쪽 위의 단추는 시점 · 내 캐릭터 · 꾸미기와 같은 모양이다.
+ * 책상 그림 위에 소품 단추를 겹쳐 놓는다(끌어서 옮긴다). 그림의 색만 그 가구 · 소품의 색 그대로이고(캔버스), 나머지는 토큰이다.
+ * 움직임은 없다(끄는 동안 자리만 바뀐다) — 움직임 '최소'에서도 같은 모습이다.
+ */
+.office-mydesk-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
+.office-mydesk-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-mydesk-toggle:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-mydesk:focus { outline:0; }
+.office-mydesk > .office-deco-opt { margin:0; }
+.office-mydesk-board { display:grid; place-items:center; padding:16px 0 12px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); overflow:hidden; }
+.office-mydesk-board:focus { outline:0; }
+.office-mydesk-top { position:relative; flex:none; }
+.office-mydesk-desk { display:block; image-rendering:pixelated; }
+.office-mydesk-item { position:absolute; display:block; overflow:hidden; padding:0; border:0; border-radius:2px; background:none; cursor:grab; touch-action:none; }
+.office-mydesk-ink { display:block; pointer-events:none; }
+.office-mydesk-item:active { cursor:grabbing; }
+.office-mydesk-item canvas { display:block; image-rendering:pixelated; pointer-events:none; }
+.office-mydesk-item[aria-pressed="true"] { outline:1px solid rgb(var(--color-accent)); outline-offset:1px; }
+.office-mydesk-picked { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; margin-top:8px; }
+.office-mydesk-picked span { min-width:0; color:rgb(var(--color-text-primary)); font-weight:600; }
+.office-deco .office-mydesk-none { margin:0; }
 /*
  * 꾸미기의 공용 부품(ui/OfficeDecoKit.tsx). 도구마다 묶음 제목 · 줄 간격 · 견본 크기 · 고른 것 표시 · 안내 글 자리가 같다:
  * 묶음 안의 줄 사이는 8px, 옵션 줄은 왼쪽 이름 52px + 오른쪽 고르는 것, 색 견본은 20px, 안내 글은 묶음의 맨 끝.
@@ -438,6 +474,6 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 /* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
 @media (prefers-reduced-motion: reduce) {
   .office-grow { display:none; }
-  .office-panel, .office-desk, .office-room-name { animation:none; }
+  .office-panel, .office-desk, .office-room-name, .office-canvas.office-space-in { animation:none; }
   .office-haze, .office-air-bar > i { transition:none; }
 }

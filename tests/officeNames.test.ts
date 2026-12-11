@@ -9,9 +9,12 @@ import { OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, officeDecoRoomName, off
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_SEAT_LABEL_LEVELS, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels, officeSeatLabels, officeSeatLabelsMoved } from '../src/features/office/domain/officeNames.ts';
+import {
+  OFFICE_SEAT_LABEL_LEVELS, OFFICE_SEAT_LABEL_LEVELS_FAR, OFFICE_SEAT_LABEL_SIT_LIFT, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels,
+  officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat,
+} from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
-import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
@@ -252,7 +255,7 @@ test('while a seat is dragged its tag goes with it: the layout itself changes on
   // the stage hands over what it shows moved (the same values it gives movePropTo)
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /this\.syncSeatLabels\(hauled\)/);
-  assert.match(stage, /const hauled = group\?\.dragging \? group\.items/);
+  // (what the layer does with that list — the plate moves, its picture is not painted again — is run in tests/officeSeatLabelLayer.test.ts)
 });
 
 test('the letters of a tag never get smaller than can be read: a tag grows just as far as it needs, a long name that was squeezed grows more', () => {
@@ -267,8 +270,7 @@ test('the letters of a tag never get smaller than can be read: a tag grows just 
   const usual = 3.02, fit = 0.45;
   assert.ok(Math.abs(usual * fit * officeSeatLabelGrow(usual * fit, MIN) - usual * officeSeatLabelGrow(usual, MIN)) < 1e-9);
   assert.ok(officeSeatLabelGrow(12.1 * fit, MIN) > 1, 'and at the usual size it is brought up to what can be read');
-  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
-  assert.match(render, /officeSeatLabelGrow\(letter \* plate\.h \* \(1 - tail\), MIN_FONT_PX\)/, 'each tag by its own letters');
+  // (that the layer grows each tag by its own letters is run, not read: tests/officeSeatLabelLayer.test.ts)
 });
 
 test('tags of seats side by side do not cover each other: the one that would is raised a step, the rest stay where they were', () => {
@@ -422,4 +424,95 @@ test('the seat-name switch is read as off unless it was saved as on, and saving 
   assert.equal(await saveOfficeSeatNames(broken, true, false), true);
   assert.deepEqual(file, { officeSeatNames: true });
   assert.equal(await saveOfficeSeatNames({ load: async () => { throw new Error('no'); }, save: async () => true }, true), false);
+});
+
+test('"open the office at my desk screen" is saved by the same rule: a settings file that was there and cannot be read now is not overwritten', async () => {
+  // What was there (found before 1.157.0 went out): the switch on my desk screen wrote `{ ...(read ?? {}), officeStartAtDesk }` —
+  // and the read gives null for a file that is not there AND for one that could not be read this once. After one failed read the
+  // whole settings file of the app (theme, motion, the office view …) became this one value.
+  const before = { theme: 'dark', motionLevel: 'lite', officeView: { tilt: 50, fov: 0 }, officeSeatNames: true };
+  let file: Record<string, unknown> | null = { ...before };
+  let saves = 0;
+  const save = async (prefs: Record<string, unknown>) => { file = prefs; saves += 1; return true; };
+  // the file is read: only this value changes
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save }, true, true), true);
+  assert.deepEqual(file, { ...before, officeStartAtDesk: true });
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save }, false, true), true);
+  assert.deepEqual(file, { ...before, officeStartAtDesk: false });
+  // the file was read when the office opened, and this once it is not: nothing is written, and the caller is told
+  const kept = file;
+  saves = 0;
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => null, save }, true, true), false);
+  assert.deepEqual([file, saves], [kept, 0], 'the other settings are still there');
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => { throw new Error('no'); }, save }, true, true), false);
+  assert.equal(saves, 0);
+  // a PC that never had the file gets one with just this; a write that fails says so
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => null, save }, true, false), true);
+  assert.deepEqual(file, { officeStartAtDesk: true });
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => false }, false, true), false);
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => { throw new Error('no'); } }, false, true), false);
+  // the screen writes it through that function with what it saw when the office opened, like the view and the seat names — and
+  // nowhere does it write the settings from a bare read (`existing ?? {}` with nothing asked first)
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(view, /void saveOfficeStartAtDesk\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)\.then\(\(ok\) => \{\n[^\n]*\n\s*if \(ok\) \{ prefsExisted\.current = true; return; \}\n\s*setStartAtDesk\(!next\);\n\s*say\('설정을 저장하지 못했어요\.'\);/);
+  assert.doesNotMatch(view, /loadPreferences\(\)\.then\(\(existing\) => savePreferences\(/);
+  const lines = view.split('\n');
+  const writes = lines.map((line, at) => ({ line, at })).filter(({ line }) => /savePreferences\(\{/.test(line));
+  assert.equal(writes.length, 1, 'the one write the screen still does itself (the notes it has seen)');
+  for (const { line, at } of writes) assert.equal(lines[at - 1].trim(), 'if (!existing && prefsExisted.current) return false;', `guarded on the line above: ${line.trim()}`);
+});
+
+// ── tags that stay readable (round 3, piece 3-8a) ──
+
+test('the tag of the seat I sit on is raised above my head; the tags of empty seats stay where they were', () => {
+  const labels = [{ id: 'c1', x: 2.5, z: 3.5, text: '배한솔', mine: true }, { id: 'c2', x: 4.5, z: 3.5, text: '박영희', mine: false }];
+  assert.equal(officeSeatLabelsSat(labels, null), labels, 'standing: the very same list (nothing is drawn again)');
+  assert.equal(officeSeatLabelsSat(labels, 'sofa-9'), labels, 'a seat without a tag');
+  const sat = officeSeatLabelsSat(labels, 'c2');
+  assert.deepEqual(sat, [labels[0], { ...labels[1], lift: OFFICE_SEAT_LABEL_SIT_LIFT }]);
+  assert.equal(sat[0], labels[0]);
+  assert.ok(OFFICE_SEAT_LABEL_SIT_LIFT > 0.15 && OFFICE_SEAT_LABEL_SIT_LIFT <= 0.5, 'clear of the head, still by the seat');
+  // the stage raises it when I sit and lowers it when I stand (also when the test handle puts me somewhere)
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /list = officeSeatLabelsSat\(list, this\.seatId\);/);
+  assert.match(stage, /private sit\(seat: OfficeSeat\): void \{[\s\S]{0,400}?this\.syncSeatLabels\(\);\r?\n\s*this\.wake\(\);/);
+  assert.match(stage, /private standUp\(\): void \{[\s\S]{0,700}?this\.syncSeatLabels\(\);\r?\n\s*this\.wake\(\);/);
+  // the layer puts the lift into both the place and the overlap rule (a raised tag must not land on its neighbour unseen)
+  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
+  assert.match(render, /plate\.up \+ plate\.lift \+ plate\.h \* grows\[index\] \* plate\.tail/);
+  assert.match(render, /addScaledVector\(up, plate\.up \+ plate\.lift \+ levels\[index\] \* step \+ plate\.h \* grow \/ 2\)/);
+  assert.match(render, /if \(plate\.lift !== lift\) \{ plate\.lift = lift; changed = true; \}/);
+});
+
+test('long names seen from far away do not pile up: more steps while the tags are drawn bigger, and with no free step the one that covers least', () => {
+  const H = 0.34, STEP = 0.38, GAP = 0.04;
+  const box = (u: number, w: number, v = 0): OfficeSeatLabelBox => ({ u, v, w, h: H });
+  /** how much of the tags lies under another one */
+  const covered = (boxes: OfficeSeatLabelBox[], levels: number[], step: number) => {
+    let area = 0;
+    boxes.forEach((a, i) => boxes.forEach((b, j) => {
+      if (j <= i) return;
+      const av = a.v + levels[i] * step, bv = b.v + levels[j] * step;
+      const across = Math.min(a.u + a.w / 2, b.u + b.w / 2) - Math.max(a.u - a.w / 2, b.u - b.w / 2), tall = Math.min(av + a.h, bv + b.h) - Math.max(av, bv);
+      if (across > 1e-9 && tall > 1e-9) area += across * tall;
+    }));
+    return area;
+  };
+  // stepped right back, the tags are three times their size: six desks in a row, a cell apart, each name five cells wide
+  const far = [0, 1, 2, 3, 4, 5].map((u) => ({ u, v: 0, w: 1.68 * 3, h: H * 3 }));
+  const three = officeSeatLabelLevels(far, STEP * 3, GAP);
+  assert.ok(covered(far, three, STEP * 3) > 1, 'three steps: the rest lie on one another (this is what was drawn)');
+  const six = officeSeatLabelLevels(far, STEP * 3, GAP, OFFICE_SEAT_LABEL_LEVELS_FAR);
+  assert.deepEqual(six, [0, 1, 2, 3, 4, 5]);
+  assert.equal(covered(far, six, STEP * 3), 0);
+  assert.ok(OFFICE_SEAT_LABEL_LEVELS_FAR > OFFICE_SEAT_LABEL_LEVELS && OFFICE_SEAT_LABEL_LEVELS_FAR <= 8, 'a tag is never flung far from its seat');
+  // no step is free: not back to where it started whatever is there — the step where the least of it is covered
+  const crowded = [box(0, 2, 0), box(0.2, 2, STEP), box(-0.7, 2, STEP * 2), box(1, 2, 0)];
+  const levels = officeSeatLabelLevels(crowded, STEP, GAP);
+  assert.deepEqual(levels, [0, 0, 0, 2], 'the last one: under it at step 0 and 1 is a whole name, at step 2 less than half of one');
+  assert.ok(covered(crowded, levels, STEP) < covered(crowded, [0, 0, 0, 0], STEP));
+  // (when every step covers the same, it stays where it was — the older test above)
+  // the layer asks for the extra steps only while it draws the tags bigger; close up nothing changes
+  const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
+  assert.match(render, /\}\)\), step, undefined, far > 1 \? OFFICE_SEAT_LABEL_LEVELS_FAR : OFFICE_SEAT_LABEL_LEVELS\);/);
 });

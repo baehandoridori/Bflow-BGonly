@@ -14,6 +14,7 @@ import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.t
 import { officeFurniture, officePropOption, officePropRect } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { OFFICE_TURNS, officeTurnPoint, officeTurnPointBack } from '../src/features/office/domain/officeTurn.ts';
+import { OFFICE_COPY_HIDDEN_HINT } from '../src/features/office/domain/officeDecoStore.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { checkOffice } from './helpers/officeInvariants.ts';
 import { assertReleasedReadLayout } from './helpers/officeReleased.ts';
@@ -786,12 +787,14 @@ test('the stage: Shift goes with the press, a dragged group is moved piece by pi
   assert.match(stage, /this\.deco\.pointerDown\(point, \{ add: event\.shiftKey \}\)/);
   // while the group is dragged: each piece's own group is moved — setProps (which rebuilds every piece) is only for when the drag ends without a move
   assert.match(stage, /if \(group\?\.dragging\) \{\r?\n\s*for \(const item of group\.items\) scene\.movePropTo\(item\.id, item\.cx, item\.cz\);\r?\n\s*this\.shownDrag = '\*';\r?\n\s*\} else if \(selection\?\.dragging\) \{/);
-  assert.match(stage, /\} else if \(this\.shownDrag\) \{\r?\n\s*if \(!rebuilt\) scene\.setProps\(layout\.props\);/);
+  // (applyProps is the stage's one way to setProps since piece 3-5: it lays my desk's own things over the layout's furniture)
+  assert.match(stage, /\} else if \(this\.shownDrag\) \{\r?\n\s*if \(!rebuilt\) this\.applyProps\(\);/);
+  assert.equal((stage.match(/scene\.setProps\(/g) ?? []).length, 1, 'and nothing else rebuilds the furniture');
   assert.match(stage, /scene\.setPicks\(group \? group\.items\.map\(\(item\) => item\.box\) : null, group \? group\.ok : true\);/);
   assert.match(stage, /scene\.setBand\(this\.deco\.getBand\(\)\);/);
   // Ctrl+A is the room my character stands in; a held key counts once; the arrows are taken only with several picked
-  assert.match(stage, /key === 'all'\) \{ if \(!event\.repeat\) this\.deco\.pickAll\(this\.walker\); \}/);
-  assert.match(stage, /key === 'copy'\) \{ if \(!event\.repeat\) this\.deco\.duplicateSelected\(\); \}/);
+  // (a held key counts once for every decorating key — officeEditPress, tests/officeInput.test.ts)
+  assert.match(stage, /if \(!press\.act\) return true;[\s\S]{0,700}?else if \(key === 'all'\) this\.deco\.pickAll\(this\.walker\);\r?\n\s*else if \(key === 'copy'\) this\.deco\.duplicateSelected\(\);/);
   // (with the view turned — piece 3-6 — an arrow moves the lot toward that side of the screen, by the rule the walking keys use)
   assert.match(stage, /if \(!nudge \|\| this\.deco\.getState\(\)\.picked\.length < 2\) return false;\r?\n\s*const toward = officeTurnPointBack\(this\.builtTurn, nudge\[0\], nudge\[1\]\);\r?\n\s*return event\.repeat \|\| this\.deco\.nudge\(toward\.x, toward\.z\);/);
   assert.match(stage, /const input = this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
@@ -1101,4 +1104,115 @@ test('a new press ends the drag that was still open, without dropping it there: 
   drag(store, { x: 3, z: 2.5 }, { x: 3, z: 5.5 });
   store.pointerCancel();
   assert.deepEqual([at(store, 'a'), at(store, 'c'), saved.length, said(store)], [[2, 5, 0], [6, 5, 0], 2, '옮겼어요: 가구 2개']);
+});
+
+// ── on something laid on the floor (round 3, piece 3-8a) ──
+
+test('on a rug: a drag is the band, a press picks the rug, and a rug that is picked is dragged like any piece', () => {
+  // a rug (5–9 × 6–10) with a table and a plant standing on it
+  const { store, saved } = open({ layout: { ...empty, props: [...PIECES, P('t', 'table', 6, 7), P('p', 'plant', 8, 9)] }, mySeat: null });
+  const onRug = { x: 5.8, z: 6.8 };
+  store.pointerMove(onRug);
+  assert.equal(store.getCursor(), 'crosshair', 'a band can start here');
+  // a drag that starts on the rug: the band — the pieces on the rug are picked, the rug under them is not, and nothing has moved
+  assert.equal(store.pointerDown(onRug), true);
+  assert.equal(store.getBand(), null);
+  store.pointerMove({ x: 8.8, z: 9.8 });
+  assert.deepEqual(store.getBand(), { x0: 5.5, z0: 6.5, x1: 9, z1: 10 });
+  assert.deepEqual(store.getGroup()!.items.map((item) => item.id), ['t', 'p'], 'the preview is what will be picked');
+  store.pointerUp();
+  assert.deepEqual([picked(store), at(store, 'e'), saved.length], [['t', 'p'], [5, 6, 0], 0]);
+  // a press without a drag: the rug itself, picked the way one piece is
+  assert.equal(press(store, onRug), true);
+  assert.deepEqual([picked(store), store.getState().edit.selectedId], [['e'], 'e']);
+  assert.equal(store.getSelection()!.prop.id, 'e');
+  // now it is picked: the cursor says it moves, and a drag moves it (one step, one save)
+  store.pointerMove(onRug);
+  assert.equal(store.getCursor(), 'move');
+  drag(store, onRug, { x: 6.8, z: 6.8 });
+  assert.deepEqual([at(store, 'e'), saved.length, store.getBand()], [[6, 6, 0], 1, null]);
+  store.undo();
+  assert.deepEqual(at(store, 'e'), [5, 6, 0]);
+  // a band from the rug that goes right round it takes the rug as well (what the eye sees inside the band)
+  press(store, { x: 12.5, z: 1.5 });
+  assert.deepEqual(picked(store), []);
+  drag(store, { x: 5.4, z: 9.6 }, { x: 9.4, z: 5.6 });
+  assert.deepEqual(picked(store), ['e', 't', 'p']);
+  // a band that starts on bare floor is as it was in piece 3-7: whatever it overlaps, the rug too
+  press(store, { x: 12.5, z: 1.5 });
+  drag(store, { x: 4.6, z: 8 }, { x: 5.6, z: 9 });
+  assert.deepEqual(picked(store), ['e']);
+  // Shift + press on the rug adds the rug, as it adds any piece (with a drag it is a band that adds — tests/officePolishVerify.test.ts)
+  press(store, { x: 12.5, z: 1.5 });
+  press(store, { x: 2.5, z: 2.5 });
+  assert.equal(press(store, onRug, true), true);
+  assert.deepEqual(picked(store), ['a', 'e']);
+  // and Shift + press on the rug that is picked takes it out, at once
+  assert.equal(press(store, onRug, true), false);
+  assert.deepEqual(picked(store), ['a']);
+  // a piece standing on the rug is still that piece: it is picked and dragged, no band
+  press(store, { x: 12.5, z: 1.5 });
+  store.pointerMove({ x: 8.5, z: 9.5 });
+  assert.equal(store.getCursor(), 'move');
+  press(store, { x: 8.5, z: 9.5 });
+  assert.deepEqual(picked(store), ['p']);
+  // none of the picking was an edit
+  assert.deepEqual([saved.length, store.isDragging()], [2, false]);
+  checkOffice(store.getState().deco);
+});
+
+test('where two rugs lie over each other, a band that starts there takes neither of them', () => {
+  // rug e (5–9 × 6–10) and rug f (6–10 × 7–11) overlap; a plant stands where both lie
+  const { store, saved } = open({ layout: { ...empty, props: [...PIECES, P('f', 'rug', 6, 7), P('p', 'plant', 8, 9)] }, mySeat: null });
+  drag(store, { x: 6.8, z: 7.8 }, { x: 8.8, z: 9.8 });
+  assert.deepEqual([picked(store), saved.length], [['p'], 0], 'only what stands there — not the rug on top, not the one under it');
+  // a band from the same place that goes right round one of them takes that one
+  press(store, { x: 12.5, z: 1.5 });
+  drag(store, { x: 6.4, z: 7.4 }, { x: 10.4, z: 10.9 });
+  assert.equal(picked(store).includes('f'), true, 'f (6–10 × 7–11) is all inside the band');
+  assert.equal(picked(store).includes('e'), false, 'e is only partly inside');
+  checkOffice(store.getState().deco);
+});
+
+test('a copy of a group lands where it can be seen: the nearest free place on the screen first — and if there is none, it says so', () => {
+  const grid = buildOfficeGrid(empty);
+  const group = [P('a', 'desk', 2, 2), P('b', 'chair', 2.5, 3)];
+  const field = officeFitField(grid, group);
+  // nothing known about the screen: as before (east, touching)
+  assert.deepEqual(officeGroupCopySpot(field, group), { x: 2, z: 0 });
+  assert.deepEqual(officeGroupCopySpot(field, group, [], () => true), { x: 2, z: 0 }, 'all of it on the screen: the same place');
+  // the screen ends at x = 5: east would be half off it — south is the nearest place that is all on the screen
+  const leftOf = (edge: number) => (box: { x0: number; z0: number; x1: number; z1: number }) => box.x1 <= edge;
+  assert.deepEqual(officeGroupCopySpot(field, group, [], leftOf(5)), { x: 0, z: 2 });
+  // only a strip on the far side of the room is on the screen: further, but seen
+  const strip = (box: { x0: number; z0: number; x1: number; z1: number }) => box.x0 >= 9;
+  const far = officeGroupCopySpot(field, group, [], strip)!;
+  assert.deepEqual([far.x, far.z, far.hidden], [7, 0, undefined]);
+  // nowhere on the screen: the nearest place as before, marked
+  assert.deepEqual(officeGroupCopySpot(field, group, [], () => false), { x: 2, z: 0, hidden: true });
+  // the store: the stage tells it what is on the screen, and the line under the stage says when the copy is not
+  const { store, saved } = open();
+  drag(store, { x: 1.2, z: 1.3 }, { x: 4.4, z: 4.2 });
+  assert.deepEqual(picked(store), ['a', 'b']);
+  store.setSeen(leftOf(5));
+  store.duplicateSelected();
+  assert.deepEqual([props(store).slice(-2).map((prop) => [prop.kind, prop.x, prop.z]), said(store)], [[['desk', 2, 4], ['chair', 2.5, 5]], '복제했어요: 가구 2개. 끌거나 방향키로 함께 옮깁니다.']);
+  store.undo();
+  drag(store, { x: 1.2, z: 1.3 }, { x: 4.4, z: 4.2 });
+  store.setSeen(() => false);
+  store.duplicateSelected();
+  assert.deepEqual([props(store).slice(-2).map((prop) => [prop.kind, prop.x, prop.z]), said(store)], [[['desk', 4, 2], ['chair', 4.5, 3]], '복제했어요: 가구 2개. ' + OFFICE_COPY_HIDDEN_HINT]);
+  assert.equal(OFFICE_COPY_HIDDEN_HINT, '화면 밖에 놓였어요. 마우스 휠로 물러나면 보입니다.');
+  // the stage leaves, the question goes with it: as before
+  store.undo();
+  drag(store, { x: 1.2, z: 1.3 }, { x: 4.4, z: 4.2 });
+  store.setSeen(null);
+  store.duplicateSelected();
+  assert.equal(said(store), '복제했어요: 가구 2개. 끌거나 방향키로 함께 옮깁니다.');
+  assert.equal(saved.length, 5, 'three copies and two undos — each one step');
+  // the stage answers with what it draws: a place in a space that is not shown, or past the edge of the canvas, is not seen
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /this\.deco\.setSeen\(\(box\) => this\.floorBoxSeen\(box\)\);/);
+  assert.match(stage, /this\.deco\.setSeen\(null\);/);
+  assert.match(stage, /private floorBoxSeen\(box: \{ x0: number; z0: number; x1: number; z1: number \}\): boolean \{[\s\S]{0,700}?spaceShows\(/);
 });

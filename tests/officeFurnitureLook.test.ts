@@ -8,7 +8,7 @@ import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDecoAdd, officeDecoMySeat, officeDecoPropOption, officePlaceParts, officePlaceShape, sanitizeOfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { OFFICE_ART_GROUP, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
-import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officePropOption, officeSeats } from '../src/features/office/domain/officeFurniture.ts';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeNearestOpenSeat, officePropOption, officeSeats } from '../src/features/office/domain/officeFurniture.ts';
 import { OFFICE_SKETCH_H, OFFICE_SKETCH_W, officeFurnitureSketch } from '../src/features/office/render/officeFurnitureSketch.ts';
 import { officeFAction, officeFPrompt } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
@@ -135,17 +135,20 @@ test('the panel drives it: monitors for the desk being placed, for a placed desk
   // a placed desk: pick it, choose — one step, one save
   store.pointerDown({ x: 8.5, z: 5 }); store.pointerUp();
   assert.equal(store.getState().edit.selectedId, props(store)[1].id);
-  const before = saved.length;
+  const before = saved.length, whole = () => JSON.stringify(store.getState().deco), wholeBefore = whole();
   store.setOption('screens', 0);
   assert.deepEqual(props(store)[1].look, { screens: 0 });
   assert.equal(saved.length, before + 1);
   assert.equal(store.getState().edit.message, '모니터: 없음');
   store.setOption('screens', 0);
   assert.equal(saved.length, before + 1, 'the same again is nothing');
+  const wholeAfter = whole();
   store.undo();
   assert.equal('look' in props(store)[1], false, 'undo takes the option back');
+  assert.equal(whole(), wholeBefore, 'undo gives back the whole layout from before the choice, to the letter — not only that option');
   store.redo();
   assert.deepEqual(props(store)[1].look, { screens: 0 });
+  assert.equal(whole(), wholeAfter, 'and redo the whole layout from after it');
   // "one more" of a desk with two monitors is a desk with two monitors
   store.pointerDown({ x: 4.5, z: 5 }); store.pointerUp();
   store.setOption('screens', 2);
@@ -264,7 +267,23 @@ test('F by a sofa, a stool or a bench sits down — after everything F already d
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /nearSeat: !seated && !!this\.nearOpenSeat\(\)/);
   assert.match(stage, /action\.type === 'rest'\) \{ const seat = this\.nearOpenSeat\(\); if \(seat\) this\.sit\(seat\); \}/);
-  // (in the room I stand in — tests/officeSeatRoom.test.ts)
-  assert.match(stage, /officeNearestOpenSeat\(this\.seats\(\), this\.walker\.x, this\.walker\.z, OFFICE_SEAT_REACH, /);
-  assert.match(stage, /if \(seat\.face\) walker\.dir = seat\.face;/, 'a stool leaves me facing the way I was');
+  // which one is "the nearest": only seats anyone may take, only within reach, the closer of two, and never one that is passed over
+  // (the stage passes over seats behind a wall — tests/officeSeatRoom.test.ts)
+  const around: OfficeProp[] = [
+    { id: 'sofa', kind: 'sofa', x: 2, z: 2, rot: 0 }, { id: 'stool', kind: 'stool', x: 6, z: 2, rot: 3 },
+    { id: 'bench', kind: 'bench', x: 2, z: 8, rot: 1 }, { id: 'chair', kind: 'chair', x: 5, z: 3, rot: 2 },
+  ];
+  const seats = officeSeats(around), nearest = (x: number, z: number, skip?: (seat: { id: string }) => boolean) => officeNearestOpenSeat(seats, x, z, 1.2, skip)?.id ?? null;
+  assert.equal(nearest(6.5, 3.4), 'stool');
+  assert.equal(nearest(5.7, 3.1), 'stool', 'a chair is nobody\'s to sit on with F — the stool beside it is taken, not the chair I stand by');
+  assert.equal(nearest(5.5, 5.5), null, 'out of reach');
+  assert.equal(nearest(6.5, 3.4, (seat) => seat.id === 'stool'), null, 'a seat that is passed over is not sat on');
+  const onSofa = seats.filter((seat) => seat.id.startsWith('sofa#'));
+  assert.equal(nearest(onSofa[1].x + 0.1, onSofa[1].z + 0.9), onSofa[1].id, 'the closer of the sofa\'s seats');
+  // where sitting leaves me facing: a sofa and a bench turn me to their front (and follow the way they were turned);
+  // a stool gives no direction at all — the stage turns me only when the seat says so, so on a stool I keep facing the way I was
+  assert.deepEqual(seats.filter((seat) => seat.id === 'stool').map((seat) => ['face' in seat, seat.open]), [[false, true]], 'a stool, whichever way it was turned, has no front');
+  assert.deepEqual([...new Set(onSofa.map((seat) => seat.face))], ['D'], 'every seat of a sofa faces its front');
+  assert.deepEqual([...new Set(seats.filter((seat) => seat.id.startsWith('bench#')).map((seat) => seat.face))], ['R'], 'a bench turned once faces the way it was turned');
+  assert.deepEqual([...new Set(officeSeats([{ id: 's', kind: 'sofa', x: 2, z: 2, rot: 2 }]).map((seat) => seat.face))], ['U']);
 });

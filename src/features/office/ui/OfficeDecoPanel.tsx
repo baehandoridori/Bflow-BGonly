@@ -18,6 +18,8 @@ import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
 import type { OfficeDecoStore, OfficeEditTool, OfficeWallMode } from '../domain/officeDecoStore';
+import type { OfficeDeskStore } from '../domain/officeDeskStore';
+import { officeMyDeskLook, officeMyDeskOf } from '../domain/officeDeskTop';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
@@ -94,12 +96,20 @@ const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
 
 const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, name: OFFICE_WHITEBOARD_SIZES[size].name }));
 
+/** 방의 종류: 실내(기본)와 테라스(바깥 — 나가야 보인다). */
+const ROOM_KINDS: ReadonlyArray<{ value: 'indoor' | 'terrace'; name: string }> = [{ value: 'indoor', name: '실내' }, { value: 'terrace', name: '테라스' }];
+
 const NO_SETTLE = () => {};
+/** 내 책상 저장소를 받지 못했을 때의 빈 구독(바뀔 것이 없다). */
+const NO_DESK_WATCH = () => NO_SETTLE;
+const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSettle = NO_SETTLE }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', onSettle = NO_SETTLE }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
+  /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
+  desk?: OfficeDeskStore | null;
   /** 내 이름. 내 자리의 이름표는 따로 적지 않으면 이 이름이다. */
   userName?: string;
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
@@ -107,12 +117,15 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
 }) {
   const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
+  // 내 책상에 해 둔 것(없으면 null): 내 책상의 모양 옵션은 여기서 덮어 둔 값까지 쳐서 보여 준다.
+  const myDesk = useSyncExternalStore(desk ? desk.subscribe : NO_DESK_WATCH, desk ? desk.getState : NO_DESK);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
   const endDrawing = useCallback(() => { setDrawing(null); onSettle(); }, [onSettle]);
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
   const roomLabel = (index: number) => rooms[index]?.name || `방 ${index + 1}`;
+  const terrace = room?.kind === 'terrace';
   // 고른 방과 벽을 사이에 두고 맞닿은 방들(합칠 수 있는 방).
   const neighbors = useMemo(() => officeRoomNeighbors(rooms, roomIndex), [rooms, roomIndex]);
   const tool = edit.tool, wallItem = edit.wallId ? deco.layout.wallItems.find((item) => item.id === edit.wallId) ?? null : null;
@@ -155,7 +168,19 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
   const boardPicked = edit.wallKind === 'whiteboard' || (!edit.wallKind && wallItem?.kind === 'whiteboard');
   // 놓으려는 것이 든 묶음(접혀 있어도 그 줄에 '놓는 중'이라고 보인다).
   const placing = groupOfPlace(edit.place);
-  const optionValue = (key: string) => (edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key) : selected ? officePropOption(selected, key) : 0);
+  // 고른 가구가 내 책상인가(놓는 중이 아닐 때). 내 책상은 '내 책상'에서 고른 모니터 수가 배치의 값을 덮어 그려진다.
+  const isMyDesk = !!desk && !!selected && !edit.place && officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid())?.id === selected.id;
+  // 옵션 줄에 눌려 보일 값: 내 책상이면 지금 화면에 그려진 값(내가 덮어 둔 것까지) — 줄과 책상이 서로 다른 말을 하지 않게.
+  const optionValue = (key: string) => (
+    edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key)
+      : selected ? officePropOption(isMyDesk ? { kind: selected.kind, look: officeMyDeskLook(selected, myDesk) } : selected, key) : 0
+  );
+  // 모양 옵션을 골랐다. 고른 가구가 내 책상이면 '내 책상'에서 덮어 둔 그 옵션을 지운다: 덮어 둔 채로는 여기서 무엇을 골라도
+  // 내 책상이 그대로라 고장처럼 보인다. 어디서 고르든 마지막에 고른 것이 보인다.
+  const pickOption = (key: string, value: number) => {
+    store.setOption(key, value);
+    if (desk && isMyDesk) desk.dropLook(key);
+  };
 
   if (drawing) {
     return (
@@ -200,7 +225,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
               {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
               {template?.options?.map((option) => (
                 <DecoRow key={option.key} label={option.name} labelId={`office-deco-option-${option.key}`}>
-                  <DecoSteps labelledBy={`office-deco-option-${option.key}`} options={option.choices} value={optionValue(option.key)} onPick={(value) => store.setOption(option.key, value)} />
+                  <DecoSteps labelledBy={`office-deco-option-${option.key}`} options={option.choices} value={optionValue(option.key)} onPick={(value) => pickOption(option.key, value)} />
                 </DecoRow>
               ))}
               {/* 색: 그 가구에 어울리는 견본, 아무 색이나 고르는 칸, 최근에 쓴 색. 직접 그린 그림에는 없다. */}
@@ -240,10 +265,10 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                 </DecoActions>
               ) : (
                 <DecoActions>
-                  <button type="button" className="office-deco-btn" disabled={!template || !!template.upright} onClick={() => store.rotate()}>돌리기 <kbd>R</kbd></button>
-                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.duplicateSelected()}>하나 더</button>
-                  <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
-                  <button type="button" className="office-deco-btn" disabled={!selected || !template?.seat || mine} onClick={() => store.makeMine()}>내 자리로</button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!template || !!template.upright} onClick={() => { if (template && !template.upright) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.duplicateSelected(); }}>하나 더</button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.removeSelected(); }}>지우기 <kbd>Del</kbd></button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!selected || !template?.seat || mine} onClick={() => { if (selected && template?.seat && !mine) store.makeMine(); }}>내 자리로</button>
                 </DecoActions>
               )}
             </DecoPicked>
@@ -313,7 +338,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                 </>
               )}
               <DecoActions>
-                <button type="button" className="office-deco-btn" disabled={!skinLook} onClick={() => store.removeSelected()}>보통 벽으로 <kbd>Del</kbd></button>
+                <button type="button" className="office-deco-btn" aria-disabled={!skinLook} onClick={() => { if (skinLook) store.removeSelected(); }}>보통 벽으로 <kbd>Del</kbd></button>
               </DecoActions>
             </DecoPicked>
           </DecoGroup>
@@ -368,7 +393,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
                 </>
               )}
               <DecoActions>
-                <button type="button" className="office-deco-btn" disabled={!wallItem} onClick={() => store.removeSelected()}>떼기 <kbd>Del</kbd></button>
+                <button type="button" className="office-deco-btn" aria-disabled={!wallItem} onClick={() => { if (wallItem) store.removeSelected(); }}>떼기 <kbd>Del</kbd></button>
               </DecoActions>
             </DecoPicked>
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
@@ -382,13 +407,18 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
       <DecoGroup id="office-deco-room" title="방">
         {rooms.length > 1 && (
           <select className="office-deco-select" aria-label="고른 방" value={roomIndex} onChange={(event) => store.pickRoom(Number(event.currentTarget.value))}>
-            {rooms.map((item, index) => <option key={item.id} value={index}>{roomLabel(index)}</option>)}
+            {rooms.map((item, index) => <option key={item.id} value={index}>{roomLabel(index)}{item.kind === 'terrace' ? ' · 테라스' : ''}</option>)}
           </select>
         )}
         {/* 방 이름: 사무실 화면의 제목 아래에, 내가 서 있는 방의 이름으로 뜬다. 빈 이름은 예전 이름 그대로다. */}
         <DecoRow label="이름">
           <DecoText key={room.id} label="방 이름" value={roomLabel(roomIndex)} max={OFFICE_ROOM_NAME_INPUT} onCommit={(text) => store.renameRoom(roomIndex, text)} />
         </DecoRow>
+        {/* 방의 종류: 테라스는 바깥이다 — 안에서는 그 방으로 가는 문만 보이고, 나가야 방이 보인다. */}
+        <DecoRow label="종류" labelId="office-deco-room-kind">
+          <DecoSteps labelledBy="office-deco-room-kind" options={ROOM_KINDS} value={terrace ? 'terrace' : 'indoor'} onPick={(kind) => store.setRoomKind(roomIndex, kind === 'terrace')} />
+        </DecoRow>
+        {terrace && <DecoHelp>테라스는 나가야 보입니다. 실내와 떨어져 있으면 마주 보는 바깥벽에 테라스 문을 붙이세요.</DecoHelp>}
         <DecoRow label="바닥">
           <DecoColor
             label="바닥 색" swatches={OFFICE_FLOOR_SWATCHES} value={room.floor} recent={recentTints}
@@ -420,8 +450,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
 
       <DecoGroup id="office-deco-layout" title="배치">
         <DecoActions>
-          <button type="button" className="office-deco-btn" disabled={!canUndo} onClick={() => store.undo()}>되돌리기</button>
-          <button type="button" className="office-deco-btn" disabled={!canRedo} onClick={() => store.redo()}>다시 하기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!canUndo} onClick={() => { if (canUndo) store.undo(); }}>되돌리기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!canRedo} onClick={() => { if (canRedo) store.redo(); }}>다시 하기</button>
           <button type="button" className="office-deco-btn" onClick={() => store.reset()}>처음 배치로</button>
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
@@ -464,10 +494,11 @@ export function OfficeDecoPanel({ store, art, note, artNote, userName = '', onSe
             <>
               <dt>칠하기</dt><dd>재질을 고른 뒤 벽을 따라 끌기</dd>
               <dt>고르기</dt><dd>칠한 벽 누르기</dd>
-              <dt>지우기</dt><dd><kbd>Delete</kbd></dd>
+              <dt>보통 벽으로</dt><dd><kbd>Delete</kbd></dd>
             </>
           )}
           <dt>그만두기</dt><dd><kbd>Esc</kbd></dd>
+          <dt>돌려 보기</dt><dd><kbd>Q</kbd> · <kbd>E</kbd></dd>
           <dt>전체 보기</dt><dd>마우스 휠로 물러나기</dd>
           <dt>되돌리기</dt><dd><kbd>Ctrl</kbd>+<kbd>Z</kbd> · 다시 하기 <kbd>Ctrl</kbd>+<kbd>Y</kbd></dd>
         </dl>

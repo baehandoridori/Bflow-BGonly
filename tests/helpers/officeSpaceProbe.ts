@@ -169,6 +169,8 @@ export function createProbeScene(): OfficeScene {
 /** 장면의 방 묶음에서 지금 보이는 벽 상자와 띠를 읽는다(보드 틀·창문 띠·바닥 받침처럼 바닥에서 올라오지 않은 것은 뺀다). */
 export function sceneWalls(scene: OfficeScene): SceneWalls {
   const boxes: WallBox[] = [], caps: FlatRect[] = [];
+  // 한 상자를 두 번 건 것(뒤가 그대로 보이지 않는 유리 벽: 틀과 유리 면을 따로 그린다 — 그리는 면이 겹치지 않는다)은 상자 하나로 센다.
+  const hung = new Set<string>();
   const visit = (node: Object3D, scaleY: number): void => {
     if (!node.visible) return;
     const mesh = node as Mesh;
@@ -177,7 +179,9 @@ export function sceneWalls(scene: OfficeScene): SceneWalls {
       if (mesh.geometry.type === 'BoxGeometry') {
         const { width, height, depth } = (mesh.geometry as BoxGeometry).parameters;
         const y0 = (p.y - height / 2) * scaleY, y1 = (p.y + height / 2) * scaleY;
-        if (y0 <= 0.01 && y1 >= SEEN_FROM) boxes.push({ x0: p.x - width / 2, x1: p.x + width / 2, z0: p.z - depth / 2, z1: p.z + depth / 2, y0, y1 });
+        const key = `${mesh.geometry.uuid}|${mesh.parent?.uuid}|${p.x}|${p.y}|${p.z}`, twice = hung.has(key);
+        hung.add(key);
+        if (!twice && y0 <= 0.01 && y1 >= SEEN_FROM) boxes.push({ x0: p.x - width / 2, x1: p.x + width / 2, z0: p.z - depth / 2, z1: p.z + depth / 2, y0, y1 });
       } else if (mesh.geometry.type === 'PlaneGeometry' && Math.abs(mesh.rotation.x + Math.PI / 2) < 1e-6 && Math.abs(p.y - (OFFICE_CURB_HEIGHT + 0.006)) < 1e-6) {
         const { width, height } = (mesh.geometry as PlaneGeometry).parameters;
         caps.push({ x0: p.x - width / 2, x1: p.x + width / 2, z0: p.z - height / 2, z1: p.z + height / 2 });
@@ -450,7 +454,8 @@ export function probeGas(model: SpaceModel, layout: Rooms, pick: number, seconds
       if (problems.length > 3) break;
     }
   }
-  if (!(inside > 0) && !(gas.airAt(spot.x, spot.z).air > 0)) problems.push(`뿜은 묶음에 가스가 남아 있지 않다: (${spot.x}, ${spot.z})`);
+  // 테라스(바깥)에서 뿜은 것은 몇 초면 다 흩어진다 — 남아 있지 않은 것이 맞다(3차 3-2).
+  if (!(inside > 0) && !(gas.airAt(spot.x, spot.z).air > 0) && !gas.airAt(spot.x, spot.z).outdoor) problems.push(`뿜은 묶음에 가스가 남아 있지 않다: (${spot.x}, ${spot.z})`);
   return problems;
 }
 

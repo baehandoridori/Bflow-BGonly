@@ -209,7 +209,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /return officeFAction\(\{/);
   assert.match(stage, /const prompt = officeFPrompt\(action, /);
   // while a panel or my desk screen is open the stage takes no key at all — except F closing a board panel, and never from a text field
-  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{\r?\n\s*if \(this\.open\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(isOfficeTypingTarget\(/);
+  // (whose key it is — open, a field, the stage — is one rule: officeKeyOwner, tests/officeInput.test.ts)
+  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{[\s\S]{0,300}?if \(owner === 'open'\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(owner !== 'stage'\) return;/);
   assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
   // the number keys: after the typing check and the app-shortcut check, and not while decorating
   assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);
@@ -220,9 +221,26 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   // a click on a board's face opens it instead of walking; decorating clicks never reach that line
   // …and a click on a window or the terrace door opens or shuts it, also instead of walking
   // (boardAimed · ventAimed ask officeBoardAimed · officeVentAimed in the frame the room is turned to — tests/officeTurn.test.ts)
-  assert.match(stage, /const board = this\.open \? null : this\.boardAimed\(point\);\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : this\.ventAimed\(point\);\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}\r?\n\s*if \(this\.seatId\) this\.standUp\(\);/);
+  assert.match(stage, /const board = this\.open \? null : this\.boardAimed\(point\);\r?\n\s*if \(board\) \{ this\.openBoard\(board\); return; \}\r?\n\s*const vent = this\.open \? null : this\.ventAimed\(point\);\r?\n\s*if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}/);
+  // …a click on a door that leads to another space (the terrace) walks to the front of that door, and a click on the floor of a
+  // space that is not shown does nothing — both before the walk (3차 3-2, tests/officeSpaces.test.ts)
+  // (from the front of that door — where F reaches — the same click goes through it: the mouse alone can cross. Only the door that was clicked.)
+  assert.match(stage, /const way = this\.open \? null : this\.wayAimed\(point\);\r?\n\s*if \(way\) \{\r?\n\s*if \(this\.passWay\(way\.id\)\) return;[\s\S]{0,220}?this\.walkTo\(spot\.x, spot\.z\);\r?\n\s*return;\r?\n\s*\}/);
+  // (through an ordinary door to a space that is not shown, the click walks to the front of that door — and from beside that door, where the
+  // line under the stage names it, on through it to the front on the other side; anywhere else there it does nothing)
+  assert.match(stage, /if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{\r?\n\s*const view = this\.viewSpace, door = view === null \? null : officeSpaceDoorNear\(this\.spaceDoors, view, point, 0\.9, 2\.6\);\r?\n\s*if \(door && view !== null\) \{\r?\n\s*const beside = officeSpaceDoorNear\(this\.spaceDoors, view, this\.walker, 1, 1\.4\)\?\.door === door\.door;\r?\n\s*const spot = beside \? door\.beyond : door\.front;\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(spot\.x, spot\.z\);\r?\n\s*\}\r?\n\s*return;\r?\n\s*\}/);
+  // …and a click on my desk opens the my-desk panel (piece 3-5) — after the board and the window, so a board on the wall behind a desk still
+  // opens, and after the check of the space, so a desk that is not drawn (seen from the terrace) is not clicked
+  assert.match(stage, /if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}[\s\S]{0,1600}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{[\s\S]{0,600}?return;\r?\n\s*\}\r?\n\s*\/\/[^\n]*\r?\n\s*if \(this\.myDeskAimed\(point\)\) \{ this\.myDesk\(\); return; \}/);
+  // …and the walk itself goes to a cell of the space that is shown (a click on the sky does not walk indoors); with one space, to the point as before
+  assert.match(stage, /const spot = this\.viewSpace === null \? point : officeNearestFreeShown\(this\.grid, this\.spaces, this\.viewSpace, point\.x, point\.z, OFFICE_CLICK_REACH\);\r?\n\s*if \(!spot\) return;\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(spot\.x, spot\.z\);/);
+  // what the mouse can aim at on a wall is only what is drawn: nothing hung in a space that is not shown
+  assert.match(stage, /private seenRoom\(\): OfficeTurnedRoom \{\r?\n\s*const items = this\.aimItems\(\), kept = this\.seen;/);
+  assert.match(stage, /return !run \|\| officeSpaceShown\(view, officeSpaceOfRoom\(this\.spaces, run\.room\)\);/);
+  // …and a wall of a space that is not shown does not stand in the way of the mouse either
+  assert.match(stage, /walls: turned\.grid\.walls\.filter\(\(run\) => stands\(run\.room\) \|\| stands\(run\.other\)\)/);
   // the boards' pictures are made anew when the room is rebuilt, and only the changed ones are painted again
-  assert.match(stage, /this\.faces\.clear\(\);\r?\n\s*scene\.setRoom\(this\.grid, layout\);/);
+  assert.match(stage, /this\.faces\.clear\(\);[\s\S]{0,200}?scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);/);
   assert.match(stage, /if \(face\.kind === 'calendar'\) \{ if \(before\.month === content\.month\) continue; \}/);
 });
 
@@ -341,7 +359,9 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.equal(stage.match(/gas\.fart\(/g)?.length, 1);
   assert.equal(stage.match(/this\.fart\(\)/g)?.length, 2);
   // a new gas grid whenever the rooms or what is on the walls change, taking over what was open
-  assert.match(stage, /scene\.setRoom\(this\.grid, layout\);[\s\S]{0,300}?new OfficeGas\(this\.grid, layout\.wallItems, this\.gas \?\? undefined\);/);
+  // (a door that leads to another space is not a vent: the gas is given the wall items without it — 3차 3-2)
+  assert.match(stage, /scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);[\s\S]{0,400}?new OfficeGas\(this\.grid, this\.ventItems, this\.gas \?\? undefined\);/);
+  assert.match(stage, /this\.ventItems = doors\.size \? items\.filter\(\(item\) => !doors\.has\(item\.id\)\) : items;/);
   // while only gas moves, a frame is drawn only when the calculation ran; the loop rests once the cloud is gone
   assert.match(stage, /if \(this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged\) \{ this\.mustDraw = false; this\.draw\(\); \}/);
   assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| this\.sayLeft > 0 \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);

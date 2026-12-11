@@ -112,6 +112,50 @@ export interface OfficeSavedArtPiece {
   data: string;
 }
 
+// 책상 위에 올리는 직접 그린 소품(3차 3-5): 16×16점의 작은 그림. 가구처럼 놓는 그림(arts)과 따로 둔다 — arts 에 새 모양의
+// id 를 넣으면 옛 버전(v1.156.0 까지)이 그림 파일을 통째로 거절한다. 이 칸은 옛 버전이 읽을 때 버릴 뿐이다.
+
+/** 직접 그린 소품 한 장의 가로 · 세로 점 수(책상 위에서 반 칸 × 반 칸으로 선다). */
+export const OFFICE_DESK_ART_SIZE = 16;
+/** 직접 그린 소품은 이만큼까지. */
+export const OFFICE_MAX_DESK_ARTS = 12;
+const DESK_ART_ID = /^drawn-([1-9][0-9]{0,3})$/;
+
+/** 직접 그린 소품의 id(`drawn-3`)에서 번호를 읽는다. 그 모양이 아니면 null. 내 책상의 소품(kind)이 이 id 를 쓴다. */
+export function officeDeskArtNumber(id: unknown): number | null {
+  const match = typeof id === 'string' ? DESK_ART_ID.exec(id) : null;
+  return match ? Number(match[1]) : null;
+}
+
+/** 번호로 직접 그린 소품의 id 를 만든다. 받을 수 없는 번호면 null. */
+export function officeDeskArtId(n: number): string | null {
+  const id = `drawn-${n}`;
+  return officeDeskArtNumber(id) === n ? id : null;
+}
+
+export interface OfficeSavedDeskArt {
+  /** `drawn-번호`. 내 책상의 소품이 이 이름을 kind 로 쓴다. */
+  id: string;
+  /** 점 자료(16 × 16 × 4바이트)의 base64. */
+  data: string;
+}
+
+/**
+ * 모르는 값을 직접 그린 소품 목록으로 읽는다. **틀려도 파일을 버리지 않는다**: 모양이 틀린 것(id · 글자 수 · 겹친 id)은 그것만 빼고,
+ * 한도를 넘는 것은 앞에서부터 한도까지만. 남는 것이 없으면 undefined(칸 자체를 두지 않는다).
+ */
+export function parseOfficeDeskArts(value: unknown): OfficeSavedDeskArt[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OfficeSavedDeskArt[] = [], seen = new Set<string>(), bytes = OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4;
+  for (const item of value) {
+    if (out.length >= OFFICE_MAX_DESK_ARTS) break;
+    if (!isRecord(item) || officeDeskArtNumber(item.id) === null || seen.has(item.id as string) || !isOfficeBase64Of(item.data, bytes)) continue;
+    seen.add(item.id as string);
+    out.push({ id: item.id as string, data: item.data });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export interface OfficeSavedArt {
   version: typeof OFFICE_ART_VERSION;
   /** 내 캐릭터의 서 있는 그림 네 장. 한 번도 고치지 않았으면 null(기본 캐릭터). */
@@ -121,6 +165,8 @@ export interface OfficeSavedArt {
   colors: string[];
   /** 내 방구 색(#rrggbb). 고른 적이 없으면 이 칸이 없다(기본 색). */
   gas?: string;
+  /** 책상 위에 올리는 직접 그린 소품. 하나도 없으면 이 칸이 없다. */
+  deskArts?: OfficeSavedDeskArt[];
 }
 
 /** maxChars: 파일 한 개의 글자 수 상한. 2×2칸 그림 60장과 캐릭터를 꽉 채우면 135만 자쯤이다. */
@@ -165,9 +211,16 @@ export function parseOfficeSavedArt(value: unknown): OfficeSavedArt | null {
     if (typeof hex !== 'string' || !HEX.test(hex) || colors.includes(hex)) return null;
     colors.push(hex);
   }
-  if (value.gas === undefined) return { version: OFFICE_SAVED_ART.version, avatar, arts, colors };
-  if (typeof value.gas !== 'string' || !HEX.test(value.gas)) return null;
-  return { version: OFFICE_SAVED_ART.version, avatar, arts, colors, gas: value.gas };
+  // 칸의 순서는 늘 같다(version · avatar · arts · colors · gas · deskArts). 없어도 되는 칸은 없으면 두지 않는다 — 예전 파일을
+  // 읽고 다시 쓴 글이 글자 하나 다르지 않게.
+  const saved: OfficeSavedArt = { version: OFFICE_SAVED_ART.version, avatar, arts, colors };
+  if (value.gas !== undefined) {
+    if (typeof value.gas !== 'string' || !HEX.test(value.gas)) return null;
+    saved.gas = value.gas;
+  }
+  const deskArts = parseOfficeDeskArts(value.deskArts);
+  if (deskArts) saved.deskArts = deskArts;
+  return saved;
 }
 
 /** 저장해도 되는 값인지. 되면 null, 안 되면 까닭. */

@@ -7,6 +7,7 @@ import { officePruneWallSkins, officeWallEdgeStands, officeWallLooks, officeWall
 import { sanitizeOfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../../src/features/office/domain/officeDeco.ts';
 import { buildOfficeGrid, officeEdgePassable, officeHits, officeRoomAt } from '../../src/features/office/domain/officeGrid.ts';
+import { officeWallLooksShown } from '../../src/features/office/domain/officeSpaces.ts';
 import type { OfficeGrid } from '../../src/features/office/domain/officeGrid.ts';
 import { officeWallItemFits, officeWallItemRun } from '../../src/features/office/domain/officeRooms.ts';
 import { OFFICE_WALL_THICKNESS, officeWallAt, officeWallPlan } from '../../src/features/office/domain/officeWalls.ts';
@@ -206,23 +207,38 @@ export function checkOffice(deco: OfficeDeco): OfficeChecked {
     for (const key of looks.keys()) { const [dir, line, at] = key.split(':'); assert.ok(officeWallEdgeStands(grid, dir as 'h' | 'v', Number(line), Number(at)), `a material where no wall stands: ${key}`); }
     // nothing hangs in the air: a board, a window or a terrace door is never on a railing
     for (const item of layout.wallItems) if (item.kind !== 'door') assert.equal(officeWallSpotOnRail(skins, item), false, `${item.id} hangs on a railing`);
-    // every painted edge is carried by exactly one piece of the plan, and the plan's spans tile each piece end to end
-    let carried = 0;
-    for (const piece of plan.pieces) {
-      let last = piece.a;
-      for (const span of piece.skins) {
-        assert.ok(span.from >= last - 1e-9 && span.to > span.from && span.to <= piece.b + 1e-9, 'a material span outside its piece or over the one before');
-        last = span.to;
-        // (a piece's first and last cell reach to the piece's own ends, which a corner may have cut short or let run on)
-        for (let cell = piece.run.from; cell < piece.run.to; cell++) if (cell + 1 > span.from + 1e-6 && cell < span.to - 1e-6) carried += 1;
-      }
-    }
-    assert.equal(carried, looks.size, 'every painted edge is drawn by one wall piece');
     // taken off, the office is walked exactly the same (the grid never reads the materials)
     const { wallSkins: _off, ...plainLayout } = layout;
     const plainGrid = buildOfficeGrid(plainLayout);
     assert.deepEqual([[...plainGrid.cells], [...plainGrid.walkable], plainGrid.walls, [...plainGrid.openEdges].sort()], [[...grid.cells], [...grid.walkable], grid.walls, [...grid.openEdges].sort()]);
-  } else for (const piece of plan.pieces) assert.deepEqual(piece.skins, []);
+  }
+  // what is drawn is what was painted — plus, on a terrace's outer edge where nothing was painted and nothing hangs, a railing
+  // (3차 3-2: a default look that is never written to the file). Indoors nothing is added.
+  const painted = officeWallLooks(skins), shown = officeWallLooksShown(grid, layout.wallItems, skins);
+  for (const [key, look] of painted) assert.deepEqual(shown.get(key), look, `a painted edge is shown as something else: ${key}`);
+  for (const [key, look] of shown) {
+    if (painted.has(key)) continue;
+    const [dir, line, at] = key.split(':'), flatEdge = dir === 'h';
+    assert.deepEqual(look, { kind: 'rail', dim: 1, blind: 0 }, `an edge nobody painted is shown as ${look.kind}: ${key}`);
+    const run = grid.walls.find((one) => (one.side === 'N' || one.side === 'S') === flatEdge && one.line === Number(line) && one.from <= Number(at) && one.to > Number(at));
+    assert.ok(run && run.other < 0 && layout.rooms[run.room].kind === 'terrace', `a railing nobody painted, not on a terrace's outer edge: ${key}`);
+    for (const item of layout.wallItems) {
+      assert.ok((item.side === 'N' || item.side === 'S') !== flatEdge || item.line !== Number(line) || item.to <= Number(at) + 1e-9 || item.from >= Number(at) + 1 - 1e-9, `${item.id} hangs on a terrace's railing`);
+    }
+  }
+  if (!layout.rooms.some((one) => one.kind === 'terrace')) assert.equal(shown.size, painted.size);
+  // every edge that is shown as a material is carried by exactly one piece of the plan, and the plan's spans tile each piece end to end
+  let carried = 0;
+  for (const piece of plan.pieces) {
+    let last = piece.a;
+    for (const span of piece.skins) {
+      assert.ok(span.from >= last - 1e-9 && span.to > span.from && span.to <= piece.b + 1e-9, 'a material span outside its piece or over the one before');
+      last = span.to;
+      // (a piece's first and last cell reach to the piece's own ends, which a corner may have cut short or let run on)
+      for (let cell = piece.run.from; cell < piece.run.to; cell++) if (cell + 1 > span.from + 1e-6 && cell < span.to - 1e-6) carried += 1;
+    }
+  }
+  assert.equal(carried, shown.size, 'every edge with a material is drawn by one wall piece');
   // a door's leaf, a window's shape and blind are written only on the kinds that have them
   for (const item of layout.wallItems) {
     if (item.kind !== 'door' && item.kind !== 'terrace') assert.equal('leaf' in item, false, `${item.id}: a leaf on something that is not a door`);

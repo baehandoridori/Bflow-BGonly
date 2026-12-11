@@ -351,7 +351,8 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   assert.doesNotMatch(storeSource, /supabase|fetch\(|https?:/i);
   const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
   assert.match(view, /loadOfficeDeco\(bridge\)/);
-  assert.match(view, /saveOfficeDeco\(bridge, deco\)/);
+  // (the layout and what I did to my desk — piece 3-5 — are one file: both are sent together, through the same bridge)
+  assert.match(view, /saveOfficeDeco\(bridge, deco, mine\)/);
   assert.doesNotMatch(view, /localStorage|supabase/i);
 });
 
@@ -556,6 +557,36 @@ function decorated(): OfficeSavedLayout {
   file.layout.props.find((prop: { kind: string }) => prop.kind === 'chair').seat = { name: '한솔' };
   file.layout.props.push({ id: 'p-906', kind: 'stool', x: 9, z: 1, rot: 3 });
   file.mySeat = 'p-906';
+  const parsed = parseOfficeSavedLayout(file);
+  assert.deepEqual(parsed, file, 'this version keeps every one of them');
+  return parsed!;
+}
+
+/**
+ * My desk as this version writes it (1.157.0): several things with their places at the two ends of the range and a monitor
+ * choice; all a desk can hold; the monitor choice alone (no thing on the desk — `items` is written empty); things alone.
+ */
+const DESKS: ReadonlyArray<NonNullable<OfficeSavedLayout['myDesk']>> = [
+  { items: [{ kind: 'mug', x: 64, z: -64 }, { kind: 'drawn-12', x: -64, z: 64 }, { kind: 'pot', x: 0, z: 0 }, { kind: 'later-thing-2', x: -1, z: 1 }], look: { screens: 2 } },
+  { items: Array.from({ length: 10 }, (_, n) => ({ kind: n % 2 ? 'laptop' : `drawn-${n + 1}`, x: n * 7 - 32, z: 5 - n })), look: { alpha: 99, screens: 0 } },
+  { items: [], look: { screens: 3 } },
+  { items: [{ kind: 'lamp', x: -3, z: 4 }] },
+];
+
+/**
+ * `decorated()` with every field the second half of round three added (1.157.0): a room that is a terrace on a deck, another a
+ * few cells away, the outdoor tiles, a terrace door between, and my desk.
+ */
+function outdoors(desk: OfficeSavedLayout['myDesk'] | null = DESKS[0]): OfficeSavedLayout {
+  const file = JSON.parse(JSON.stringify(decorated())) as Record<string, any>;
+  file.layout.rooms[0].pattern = { kind: 'paver', second: '#445566', size: 3 };
+  file.layout.rooms.push(
+    { id: 'room-2', name: '테라스', rects: [{ x: 0, z: 11, w: 16, d: 3 }], floor: '#8a7a6a', wall: '#cfc8ba', pattern: { kind: 'deck' }, kind: 'terrace' },
+    { id: 'room-3', name: '옥상', rects: [{ x: 20, z: -2, w: 4, d: 4 }, { x: 24, z: 0, w: 2, d: 2 }], floor: '#777777', wall: '#cfc8ba', kind: 'terrace' },
+  );
+  file.layout.wallItems.push({ id: 'terrace-2', kind: 'terrace', side: 'S', line: 11, from: 6, to: 7.5, y0: 0, y1: 2.4, leaf: 'frost' });
+  file.layout.wallSkins.push({ dir: 'h', line: 14, from: 0, to: 16, kind: 'rail' });
+  if (desk) file.myDesk = JSON.parse(JSON.stringify(desk));
   const parsed = parseOfficeSavedLayout(file);
   assert.deepEqual(parsed, file, 'this version keeps every one of them');
   return parsed!;
@@ -820,14 +851,16 @@ test('OL-8d: whatever fails on the copy\'s side, the save itself goes through, b
 const saveSteps = (folder: string, file: string, text: string) => [
   ['mkdir', folder, { recursive: true }], ['open', `${file}.tmp`, 'w'], ['writeFile', text, 'utf8'], ['sync'], ['close'], ['rename', `${file}.tmp`, file],
 ];
-const LATER_KEYS = ['"myDesk"', '"kind":"veranda"', '"glow"'];
+const LATER_KEYS = ['"laterThing"', '"kind":"veranda"', '"glow"'];
 /**
  * The line a later version would write: all that is in `base`, and three things this version does not know — a key at the
- * top (my desk), one on a room (what kind of room it is) and one on a piece. This version reads it, without the three.
+ * top, a kind of room (this version knows the key since 1.157.0, and no kind but 'terrace') and a key on a piece. This version
+ * reads it, without the three. None of them is a field this version has: my desk (`myDesk`) and a terrace are its own now, and
+ * a line with those in it is one it writes again letter for letter (OL-8h).
  */
 function laterLine(base: OfficeSavedLayout, mark = 1): string {
   const file = JSON.parse(JSON.stringify(base)) as Record<string, any>;
-  file.myDesk = { items: [{ id: `d-${mark}`, kind: 'mug', x: 3, y: 2 }] };
+  file.laterThing = { items: [{ id: `d-${mark}`, kind: 'mug', x: 3, y: 2 }] };
   file.layout.rooms[0].kind = 'veranda';
   file.layout.props[0].glow = mark;
   const text = JSON.stringify(file);
@@ -840,6 +873,10 @@ const dots = (bytes: number, at: number) => { const data = new Uint8Array(bytes)
 const pictures = (): OfficeSavedArt => ({
   version: 1, avatar: { D: dots(6144, 0), U: dots(6144, 4), L: dots(6144, 8), R: dots(6144, 12) },
   arts: [{ id: 'art-s11-1', data: dots(4096, 0) }, { id: 'art-f22-3', data: dots(16384, 8) }], colors: ['#123456', '#abcdef'], gas: '#55aa33',
+});
+/** The same file with the small pictures drawn for my desk in it (1.157.0): `count` of them — twelve is all it can hold. */
+const deskPictures = (count = 12): OfficeSavedArt => ({
+  ...pictures(), deskArts: Array.from({ length: count }, (_, n) => ({ id: `drawn-${n === 11 ? 9999 : n + 1}`, data: dots(1024, n * 4) })),
 });
 
 test('OL-8e: a copy that could not be set aside is not written over — the whole line waits in it for a save that can move it', async () => {
@@ -943,7 +980,7 @@ test('OL-8f: a line with something in it this version does not know is copied as
     assert.deepEqual(asideIn(folder, name), [aside]);
     // put back by hand (the app closed), the later version finds each of its three again
     const back = JSON.parse(texts()[0]);
-    assert.deepEqual([back.myDesk.items[0].kind, back.layout.rooms[0].kind, back.layout.props[0].glow], ['mug', 'veranda', 1]);
+    assert.deepEqual([back.laterThing.items[0].kind, back.layout.rooms[0].kind, back.layout.props[0].glow], ['mug', 'veranda', 1]);
     // the later version saves once more, and this version after it: that line too, under a later name
     const second = laterLine(whole, 2);
     writeFileSync(file, second);
@@ -960,7 +997,7 @@ test('OL-8f: a line with something in it this version does not know is copied as
     await store.put('1', next);
     assert.deepEqual(texts(), [later, second, spaced]);
     // what this version cannot read at all is not for this rule to keep (reading puts such a file aside as broken — OL-2b)
-    for (const text of ['{"version":1,"layout":', JSON.stringify({ ...next, version: 2, myDesk: {} }), JSON.stringify({ ...next, layout: { ...next.layout, rooms: [] } }), '']) {
+    for (const text of ['{"version":1,"layout":', JSON.stringify({ ...next, version: 2, laterThing: {} }), JSON.stringify({ ...next, layout: { ...next.layout, rooms: [] } }), '']) {
       writeFileSync(file, text);
       writeFileSync(last, text);
       clock += 60_000;
@@ -970,10 +1007,12 @@ test('OL-8f: a line with something in it this version does not know is copied as
     }
     assert.deepEqual(readdirSync(folder).filter((entry) => entry.endsWith('.tmp') || entry.includes('.broken-')), []);
 
-    // the pictures' file by the same rule: a key at the top this version does not know (pictures for my desk)
+    // the pictures' file by the same rule: a key at the top this version does not know (pictures of a kind a later version
+    // has — not the pictures for my desk, `deskArts`, which are this version's own)
     const arts = createOfficeArtFileStore(folder, fs, () => clock);
     const artName = officeArtFileName('1'), artFile = join(folder, artName);
-    const mine = pictures(), laterArt = JSON.stringify({ ...mine, deskArts: [{ id: 'desk-1', data: 'AAAA' }] });
+    const mine = pictures(), laterArt = JSON.stringify({ ...mine, laterPictures: [{ id: 'later-1', data: 'AAAA' }] });
+    assert.ok(laterArt.includes('"laterPictures"') && !JSON.stringify(parseOfficeSavedArt(JSON.parse(laterArt))).includes('laterPictures'));
     writeFileSync(artFile, laterArt);
     writeFileSync(`${artFile}${KEEP_LAST}`, laterArt);
     assert.deepEqual(await arts.get('1'), mine);
@@ -1105,12 +1144,39 @@ test('OL-8h: what this version writes it reads and writes again letter for lette
   // the saved layout that is in the repository (the office as it stood in December): the file itself is such a line
   const december = readFileSync(new URL('./fixtures/office/layout-split-rooms-2026-12.json', import.meta.url), 'utf8');
   assert.equal(again(parseOfficeSavedLayout, december), december);
+  // the second half of round three (1.157.0): a room that is a terrace, the outdoor floors and my desk — every shape of desk
+  // this version writes, on the first layout and on the December one with one of its rooms made a terrace
+  const decemberOutdoors = JSON.parse(december) as Record<string, any>;
+  Object.assign(decemberOutdoors.layout.rooms[1], { pattern: { kind: 'deck', second: '#3a3d52' }, kind: 'terrace' });
+  decemberOutdoors.myDesk = DESKS[0];
+  // what a screen may hand over and is not written as it came: places that are minus zero, things of the wrong shape and an
+  // eleventh thing, options in no order and one out of range; a desk with nothing on it and no option (no desk is written);
+  // a room with its keys in another order, a kind of room this version does not know, a floor with a size and a picture it has no use for
+  const awkwardDesk = { ...outdoors(), myDesk: { look: { zeta: 1, alpha: 2, bad: 100 }, items: [{ z: -0, x: -0, kind: 'mug', id: 'x' }, { kind: 'Mug', x: 1, z: 1 }, { kind: 'pot', x: 65, z: 0 }, { kind: 'pot', x: 1.5, z: 0 }, ...DESKS[1].items] } };
+  const emptyDesk = { ...outdoors(), myDesk: { items: [] } };
+  const awkwardRooms = JSON.parse(JSON.stringify(outdoors())) as Record<string, any>;
+  const { id, name: roomName, rects, floor, wall } = awkwardRooms.layout.rooms[1];
+  awkwardRooms.layout.rooms[1] = { kind: 'terrace', pattern: { art: 'art-f11-2', size: 2, second: '#112233', kind: 'paver' }, wall, floor, rects, name: roomName, id };
+  awkwardRooms.layout.rooms[2].kind = 'garden';
   const layouts: Array<[string, string]> = [['the layout saved in December', december]];
-  for (const [what, value] of [['the first layout', saved()], ['every field of round three', decorated()], ['floor patterns', patterned], ['awkward values', awkward]] as const) {
+  // the values under a name in `loose` are not written as they came (the others are, letter for letter)
+  const loose = new Set(['awkward values', 'an awkward desk', 'a desk with nothing on it', 'awkward rooms']);
+  for (const [what, value] of [
+    ['the first layout', saved()], ['every field of round three', decorated()], ['floor patterns', patterned], ['awkward values', awkward],
+    ['a terrace, the outdoor floors and my desk', outdoors()], ['all a desk can hold', outdoors(DESKS[1])], ['the monitor choice alone', outdoors(DESKS[2])],
+    ['things on the desk and no choice', outdoors(DESKS[3])], ['a terrace and no desk', outdoors(null)], ['my desk on the first layout', saved({ myDesk: DESKS[0] })],
+    ['the December layout with a terrace and my desk', decemberOutdoors], ['an awkward desk', awkwardDesk], ['a desk with nothing on it', emptyDesk], ['awkward rooms', awkwardRooms],
+  ] as Array<[string, unknown]>) {
     const written = again(parseOfficeSavedLayout, JSON.stringify(value));
-    if (what !== 'awkward values') assert.equal(written, JSON.stringify(value), `${what}: nothing is lost in the writing`);
+    assert.notEqual(written, 'null', `${what}: this version reads it`);
+    if (!loose.has(what)) assert.equal(written, JSON.stringify(value), `${what}: nothing is lost in the writing`);
     layouts.push([what, written]);
   }
+  const lineOf = (what: string) => layouts.find(([name]) => name === what)![1];
+  assert.equal(lineOf('a desk with nothing on it'), lineOf('a terrace and no desk'), 'a desk with nothing on it is no desk in the file');
+  assert.ok(lineOf('an awkward desk').includes('"myDesk":{"items":[{"kind":"mug","x":0,"z":0},') && lineOf('an awkward desk').endsWith('"look":{"alpha":2,"zeta":1}}}'));
+  assert.equal((JSON.parse(lineOf('an awkward desk')) as OfficeSavedLayout).myDesk!.items.length, 10);
+  assert.ok(lineOf('awkward rooms').includes('"pattern":{"kind":"paver","second":"#112233"},"kind":"terrace"}') && !lineOf('awkward rooms').includes('garden'));
   for (const [what, text] of layouts) {
     assert.equal(again(parseOfficeSavedLayout, text), text, `${what}: read and written again, the very text`);
     // what each released version writes from it is such a line too: the first save after an older version adds nothing by rule B
@@ -1120,7 +1186,23 @@ test('OL-8h: what this version writes it reads and writes again letter for lette
       assert.equal(again(parseOfficeSavedLayout, theirs), theirs, `${what}, as v${version} writes it`);
     }
   }
-  const artLines = [JSON.stringify({ version: 1, avatar: null, arts: [], colors: [] }), JSON.stringify(pictures())];
+  // the pictures' file: an empty one, a full one, and the pictures drawn for my desk (1.157.0) — one, all twelve, and a list
+  // that is not written as it came (one twice, one of the wrong size, one with no such name, a thirteenth)
+  const small = dots(1024, 0);
+  const looseDeskArts = { ...pictures(), deskArts: [{ data: small, id: 'drawn-3' }, { id: 'drawn-3', data: dots(1024, 4) }, { id: 'drawn-4', data: 'AAAA' }, { id: 'desk-1', data: small }, { id: 'drawn-20', data: small }, ...deskPictures().deskArts!] };
+  const artLines: string[] = [];
+  for (const [what, value] of [
+    ['an empty file', { version: 1, avatar: null, arts: [], colors: [] }], ['a full file', pictures()], ['one picture for my desk', deskPictures(1)],
+    ['twelve pictures for my desk', deskPictures()], ['pictures for my desk and nothing else', { version: 1, avatar: null, arts: [], colors: [], deskArts: deskPictures(2).deskArts }],
+    ['an empty list of them', { ...pictures(), deskArts: [] }], ['a list not written as it came', looseDeskArts],
+  ] as Array<[string, unknown]>) {
+    const written = again(parseOfficeSavedArt, JSON.stringify(value));
+    assert.notEqual(written, 'null', `${what}: this version reads it`);
+    if (what !== 'an empty list of them' && what !== 'a list not written as it came') assert.equal(written, JSON.stringify(value), `${what}: nothing is lost in the writing`);
+    artLines.push(written);
+  }
+  assert.equal(artLines[5], artLines[1], 'an empty list is no list in the file');
+  assert.deepEqual((JSON.parse(artLines[6]) as OfficeSavedArt).deskArts!.map((art) => art.id), ['drawn-3', 'drawn-20', 'drawn-1', 'drawn-2', ...Array.from({ length: 8 }, (_, n) => `drawn-${n + 4}`)]);
   for (const text of artLines) {
     assert.equal(again(parseOfficeSavedArt, text), text);
     for (const { version, parse } of OFFICE_RELEASED_ART) {
@@ -1130,39 +1212,76 @@ test('OL-8h: what this version writes it reads and writes again letter for lette
     }
   }
 
-  // through the store, on real files: ten saves of a layout with every field of round three and of a full pictures' file, each
-  // by a store made anew (the app started again) — the folder never holds more than the two files and their copies
+  // through the store, on real files: ten saves of a layout with every field of round three (a terrace and my desk among
+  // them) and of a pictures' file with the pictures for my desk, each a value made anew and saved by a store made anew (the
+  // app started again) — the folder never holds more than the two files and their copies
   const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
   try {
     const name = officeLayoutFileName('1'), artName = officeArtFileName('1');
-    for (let round = 0; round < 10; round++) {
-      const whole = decorated(), art = pictures();
-      whole.layout.props[0].x = round % 3; // moved, moved again, put back — and the same line twice over
+    // the same line twice over; each shape of desk; the desk cleared, then none; the terrace gone; and back
+    const rounds: Array<() => unknown> = [
+      () => outdoors(), () => outdoors(), () => outdoors(DESKS[1]), () => outdoors(DESKS[2]), () => outdoors(DESKS[3]),
+      () => ({ ...outdoors(), myDesk: { items: [] } }), () => outdoors(null), () => decorated(), () => ({ ...outdoors(), myDesk: awkwardDesk.myDesk }), () => outdoors(),
+    ];
+    assert.equal(rounds.length, 10);
+    for (const [round, make] of rounds.entries()) {
+      const whole = make() as OfficeSavedLayout, drawn = [12, 12, 1, 0, 5][round % 5], art = drawn ? deskPictures(drawn) : pictures();
+      whole.layout.props[0].x = round % 3; // moved, moved again, put back
       art.colors = art.colors.slice(0, 1 + (round % 2));
-      await createOfficeLayoutStore(folder).put('1', round % 4 === 3 ? decorated() : whole);
+      await createOfficeLayoutStore(folder).put('1', whole);
       await createOfficeArtFileStore(folder).put('1', art);
       assert.deepEqual(readdirSync(folder).sort(), [name, lastOf(name), artName, lastOf(artName)].sort(), `save ${round + 1}`);
+      assert.deepEqual([asideIn(folder, name), asideIn(folder, artName)], [[], []], `save ${round + 1}: nothing set aside`);
+      if (round < 5) assert.ok(readFileSync(join(folder, name), 'utf8').includes('"kind":"terrace"},') && readFileSync(join(folder, name), 'utf8').includes('"myDesk":{"items":['), `save ${round + 1}: the new fields are in the file`);
+      if (drawn) assert.equal((JSON.parse(readFileSync(join(folder, artName), 'utf8')) as OfficeSavedArt).deskArts!.length, drawn, `save ${round + 1}`);
     }
     assert.equal(again(parseOfficeSavedLayout, readFileSync(join(folder, name), 'utf8')), readFileSync(join(folder, name), 'utf8'));
     assert.equal(again(parseOfficeSavedArt, readFileSync(join(folder, artName), 'utf8')), readFileSync(join(folder, artName), 'utf8'));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
-  // a PC on the day it is updated: the file as each released version wrote it, and no copy beside it. Reading, the first
-  // save and the second set nothing aside (the line a released version writes is one this version writes the same)
-  for (const { version, parse } of OFFICE_RELEASED_LAYOUT) for (const [what, text] of layouts) {
+  // a PC on the day it is updated: the file as each released version wrote it — with no copy beside it (1.154.0 and 1.155.0
+  // keep none), and with the copy the versions from 1.156.0 on keep. Reading, the first save and the second set nothing aside
+  // (the line a released version writes is one this version writes the same)
+  for (const { version, parse } of OFFICE_RELEASED_LAYOUT) for (const [what, text] of layouts) for (const copy of [false, true]) {
     const fresh = mkdtempSync(join(tmpdir(), 'bflow-office-'));
     try {
-      const name = officeLayoutFileName('1'), file = join(fresh, name), theirs = again(parse, text);
+      const name = officeLayoutFileName('1'), file = join(fresh, name), theirs = again(parse, text), label = `${what} (v${version}${copy ? ', with its copy' : ''})`;
       writeFileSync(file, theirs);
+      if (copy) writeFileSync(`${file}${KEEP_LAST}`, theirs);
       const store = createOfficeLayoutStore(fresh), read = await store.get('1') as OfficeSavedLayout;
-      assert.equal(JSON.stringify(read), theirs, `${what} (v${version})`);
-      assert.deepEqual(readdirSync(fresh), [name], `${what} (v${version}): reading`);
+      assert.equal(JSON.stringify(read), theirs, label);
+      assert.deepEqual(readdirSync(fresh).sort(), copy ? [name, lastOf(name)] : [name], `${label}: reading`);
       for (const mySeat of [null, read.mySeat]) {
         await store.put('1', { ...read, mySeat });
-        assert.deepEqual(readdirSync(fresh).sort(), [name, lastOf(name)], `${what} (v${version}): saving`);
+        assert.deepEqual(readdirSync(fresh).sort(), [name, lastOf(name)], `${label}: saving`);
       }
-      assert.equal(readFileSync(file, 'utf8'), theirs, `${what} (v${version}): saved back as it was`);
+      assert.equal(readFileSync(file, 'utf8'), theirs, `${label}: saved back as it was`);
+      // and the first thing this version adds to it — a terrace, my desk — is saved with nothing set aside either
+      const added = JSON.parse(theirs) as Record<string, any>;
+      added.layout.rooms[0].kind = 'terrace';
+      added.myDesk = DESKS[0];
+      for (let n = 0; n < 2; n++) await createOfficeLayoutStore(fresh).put('1', JSON.parse(JSON.stringify(added)));
+      assert.deepEqual(readdirSync(fresh).sort(), [name, lastOf(name)], `${label}: a terrace and my desk added`);
+      assert.ok(readFileSync(file, 'utf8').endsWith(`,"myDesk":${JSON.stringify(DESKS[0])}}`), label);
+    } finally {
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  }
+  // the pictures' file the same way
+  for (const { version, parse } of OFFICE_RELEASED_ART) for (const [index, text] of artLines.entries()) for (const copy of [false, true]) {
+    const fresh = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+    try {
+      const name = officeArtFileName('1'), file = join(fresh, name), theirs = again(parse, text), label = `pictures ${index + 1} (v${version}${copy ? ', with its copy' : ''})`;
+      writeFileSync(file, theirs);
+      if (copy) writeFileSync(`${file}${KEEP_LAST}`, theirs);
+      const read = await createOfficeArtFileStore(fresh).get('1') as OfficeSavedArt;
+      assert.equal(JSON.stringify(read), theirs, label);
+      for (let n = 0; n < 2; n++) await createOfficeArtFileStore(fresh).put('1', JSON.parse(theirs));
+      await createOfficeArtFileStore(fresh).put('1', { ...read, deskArts: deskPictures(3).deskArts });
+      await createOfficeArtFileStore(fresh).put('1', { ...read, deskArts: deskPictures(4).deskArts });
+      assert.deepEqual(readdirSync(fresh).sort(), [name, lastOf(name)], `${label}: saved as it was, then with pictures for my desk`);
+      assert.equal((JSON.parse(readFileSync(file, 'utf8')) as OfficeSavedArt).deskArts!.length, 4, label);
     } finally {
       rmSync(fresh, { recursive: true, force: true });
     }

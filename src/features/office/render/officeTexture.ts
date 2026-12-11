@@ -2,7 +2,7 @@
  * 도트 그림을 three 의 그림(텍스처)과 '세워 둔 그림' 재질로 바꾸는 도우미. 장면(OfficeScene)과 가구(officeFurnitureMesh)가 같이 쓴다.
  * 색 변환은 넣지 않는다(officeColor.ts 의 규칙). DOM 이 없다.
  */
-import { DataTexture, NearestFilter, RepeatWrapping, ShaderMaterial, Vector2 } from 'three';
+import { CustomBlending, DataTexture, GreaterDepth, NearestFilter, OneFactor, OneMinusSrcAlphaFactor, RepeatWrapping, ShaderMaterial, SrcAlphaFactor, Vector2, ZeroFactor } from 'three';
 import type { Texture } from 'three';
 import type { OfficePixels } from '../domain/officePixels.ts';
 
@@ -72,5 +72,48 @@ export function officeSpriteMaterial(map: Texture, width: number, height: number
   return new ShaderMaterial({
     uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 } },
     vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
+  });
+}
+
+const THROUGH_FRAGMENT = [
+  'uniform sampler2D map; uniform float fade; varying vec2 vUv; varying float vDepth;',
+  'void main() {',
+  '  vec4 c = texture2D(map, vUv);',
+  '  if (c.a < 0.5 || vDepth > 1.0) discard;',
+  '  gl_FragDepth = max(vDepth, -1.0) * 0.5 + 0.5;',
+  '  gl_FragColor = vec4(c.rgb, fade);',
+  '}',
+].join('\n');
+
+/**
+ * 벽 너머로 비춰 보이는 그림의 재질: 같은 세워 둔 그림을, **이미 그려진 것보다 뒤에 있는 점에만**(GreaterDepth) fade 만큼 옅게 섞는다.
+ * 깊이는 적지 않는다. 벽을 먼저 그리고 이것을 그 다음에 그리면(OfficeScene 의 그리는 차례) 벽에 가려진 부분만 벽 위에 비친다 —
+ * 그 뒤에 그리는 가구는 제 깊이대로 덮는다. 투명한 것들의 차례가 아니라 불투명한 것들 사이에서 그려야 해서 transparent 는 끄고
+ * 섞기만 켠다(그림판의 투명도는 건드리지 않는다: 벽이 그려진 점은 이미 1 이다).
+ */
+export function officeSpriteThroughMaterial(map: Texture, width: number, height: number, fade: number): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, fade: { value: fade } },
+    vertexShader: SPRITE_VERTEX, fragmentShader: THROUGH_FRAGMENT,
+    depthFunc: GreaterDepth, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
+
+/** 제 몸이 적어 둔 깊이와 같은 점에 다시 그린다: 계산이 한 끗 달라도 떨어지지 않게 이만큼 앞당긴다(깊이 한 눈금의 열 배쯤). */
+const OVER_GLASS_FRAGMENT = THROUGH_FRAGMENT.replace('* 0.5 + 0.5;', '* 0.5 + 0.5 - 0.000001;');
+
+/**
+ * 유리 너머로 비춰 보이는 그림의 재질: 같은 그림을 **유리 면을 다 그린 뒤에**, 몸보다 앞에 깊이를 적은 것이 없는 점에만 fade 만큼
+ * 옅게 섞는다. 유리 면(젖빛 · 블라인드 포함)은 깊이를 적지 않아 위의 재질(GreaterDepth)로는 그 위에 비치지 않는다 — 짙은 젖빛
+ * 유리나 내린 블라인드 뒤에서는 몸이 통째로 묻혔다. 유리가 없는 점에서는 제 몸 위에 제 색을 덧칠할 뿐이라 그림이 달라지지 않고,
+ * 몸보다 앞의 가구 · 벽은 깊이로 걸러진다. 투명한 것들의 차례에서 유리 다음에 그린다(OfficeScene 의 그리는 차례).
+ */
+export function officeSpriteOverGlassMaterial(map: Texture, width: number, height: number, fade: number): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, fade: { value: fade } },
+    vertexShader: SPRITE_VERTEX, fragmentShader: OVER_GLASS_FRAGMENT,
+    transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
   });
 }

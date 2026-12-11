@@ -21,7 +21,7 @@ import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels } from '../src/features/offi
 
 const FLOORS = ['#8a6f5a', '#c9a27a', '#4b5d7a', '#e9e4d8', '#23252f'];
 const SIZES: readonly OfficeFloorPatternSize[] = [1, 2, 3];
-const DRAWN: readonly OfficeFloorPatternKind[] = ['wood', 'check', 'tile', 'mosaic', 'herringbone', 'carpet'];
+const DRAWN: readonly OfficeFloorPatternKind[] = ['wood', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'deck', 'paver'];
 const room = (floor: string, pattern?: OfficeFloorPattern): Pick<OfficeRoom, 'floor' | 'pattern'> => (pattern ? { floor, pattern } : { floor });
 const at = (px: OfficePixels, x: number, y: number) => {
   const i = ((((y % px.h) + px.h) % px.h) * px.w + (((x % px.w) + px.w) % px.w)) * 4;
@@ -66,11 +66,11 @@ test('a room with no pattern is painted exactly as before: the same planks, the 
   assert.deepEqual(officeFloorPatternOf({}), { kind: 'wood' });
 });
 
-test('the list of patterns: eight kinds in the panel\'s order, each with a name; the table and the shared list go together', () => {
-  assert.deepEqual([...OFFICE_FLOOR_PATTERN_KINDS], ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'art']);
+test('the list of patterns: ten kinds in the panel\'s order (the two outdoor ones before the drawn one), each with a name; the table and the shared list go together', () => {
+  assert.deepEqual([...OFFICE_FLOOR_PATTERN_KINDS], ['wood', 'plain', 'check', 'tile', 'mosaic', 'herringbone', 'carpet', 'deck', 'paver', 'art']);
   assert.deepEqual(OFFICE_FLOOR_PATTERN_ORDER, OFFICE_FLOOR_PATTERN_KINDS);
   assert.deepEqual(Object.keys(OFFICE_FLOOR_PATTERNS).sort(), [...OFFICE_FLOOR_PATTERN_KINDS].sort());
-  assert.deepEqual(OFFICE_FLOOR_PATTERN_KINDS.map((kind) => OFFICE_FLOOR_PATTERNS[kind].name), ['나무 널', '민무늬', '체크', '큰 타일', '작은 타일', '헤링본', '카펫', '직접 그린 것']);
+  assert.deepEqual(OFFICE_FLOOR_PATTERN_KINDS.map((kind) => OFFICE_FLOOR_PATTERNS[kind].name), ['나무 널', '민무늬', '체크', '큰 타일', '작은 타일', '헤링본', '카펫', '데크 널', '바깥 타일', '직접 그린 것']);
   for (const kind of OFFICE_FLOOR_PATTERN_KINDS) assert.equal(OFFICE_FLOOR_PATTERNS[kind].kind, kind);
   // what can be tuned: a second colour and a size for everything that has lines or spots; nothing for the plain floor or a drawn tile
   assert.deepEqual(OFFICE_FLOOR_PATTERN_KINDS.filter((kind) => !OFFICE_FLOOR_PATTERNS[kind].second), ['plain', 'art']);

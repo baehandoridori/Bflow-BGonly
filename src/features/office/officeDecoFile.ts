@@ -3,9 +3,10 @@
  * 파일에서 온 값은 남이 만든 데이터처럼 다시 검사한다. three·DOM·React 가 없다.
  */
 import { OFFICE_SAVED_LAYOUT, parseOfficeSavedLayout } from '../../shared/officeLayout.ts';
-import type { OfficeSavedLayout } from '../../shared/officeLayout.ts';
+import type { OfficeMyDesk, OfficeSavedLayout } from '../../shared/officeLayout.ts';
 import { officeDefaultDeco, sanitizeOfficeDeco } from './domain/officeDeco.ts';
 import type { OfficeDeco } from './domain/officeDeco.ts';
+import { officeMyDeskSaved } from './domain/officeDeskTop.ts';
 
 /** window.electronAPI 가운데 이 파일이 쓰는 둘. 예전 실행 파일에는 없을 수 있다. */
 export interface OfficeLayoutBridge {
@@ -19,6 +20,8 @@ export interface OfficeDecoLoaded {
   writable: boolean;
   /** 사람에게 알릴 말. 없으면 ''. */
   note: string;
+  /** 내 책상에 내가 해 둔 것(소품과 모니터 수 — 3차 3-5). 배치가 아니라 계정의 것이라 꾸미기의 되돌리기에 들지 않는다. 없으면 빠진다. */
+  myDesk?: OfficeMyDesk;
 }
 
 export const OFFICE_DECO_NOTES = {
@@ -41,15 +44,22 @@ export async function loadOfficeDeco(bridge: OfficeLayoutBridge | null | undefin
   }
   const saved = stored === null || stored === undefined ? null : parseOfficeSavedLayout(stored);
   if (!saved) return { deco: officeDefaultDeco(), writable: true, note: '' };
-  return { deco: sanitizeOfficeDeco({ layout: saved.layout, mySeat: saved.mySeat }), writable: true, note: '' };
+  const deco = sanitizeOfficeDeco({ layout: saved.layout, mySeat: saved.mySeat });
+  return saved.myDesk ? { deco, writable: true, note: '', myDesk: saved.myDesk } : { deco, writable: true, note: '' };
 }
 
-export function officeDecoToSaved(deco: OfficeDeco): OfficeSavedLayout {
-  return { version: OFFICE_SAVED_LAYOUT.version, layout: deco.layout, mySeat: deco.mySeat };
+/**
+ * 파일에 적을 모양. 내 책상에 해 둔 것(mine)은 적을 것이 있을 때만 `myDesk` 칸으로 붙는다 — 아무것도 안 한 계정의 파일은
+ * 예전과 한 글자도 다르지 않다. 배치를 저장할 때마다 함께 넘긴다(넘기지 않으면 파일에서 빠진다).
+ */
+export function officeDecoToSaved(deco: OfficeDeco, mine?: OfficeMyDesk | null): OfficeSavedLayout {
+  const myDesk = mine ? officeMyDeskSaved(mine) : undefined;
+  return myDesk ? { version: OFFICE_SAVED_LAYOUT.version, layout: deco.layout, mySeat: deco.mySeat, myDesk }
+    : { version: OFFICE_SAVED_LAYOUT.version, layout: deco.layout, mySeat: deco.mySeat };
 }
 
-/** 배치를 저장한다. 실패하면 던진다. */
-export async function saveOfficeDeco(bridge: OfficeLayoutBridge | null | undefined, deco: OfficeDeco): Promise<void> {
+/** 배치(와 내 책상에 해 둔 것)를 저장한다. 실패하면 던진다. */
+export async function saveOfficeDeco(bridge: OfficeLayoutBridge | null | undefined, deco: OfficeDeco, mine?: OfficeMyDesk | null): Promise<void> {
   if (!bridge?.officeLayoutPut) throw new Error(OFFICE_DECO_NOTES.unavailable);
-  await bridge.officeLayoutPut(officeDecoToSaved(deco));
+  await bridge.officeLayoutPut(officeDecoToSaved(deco, mine));
 }

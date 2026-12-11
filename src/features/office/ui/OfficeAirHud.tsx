@@ -32,6 +32,8 @@ export function OfficeAirHud({ signal }: { signal: OfficeAirSignal }) {
   if (!air) return null;
   // 여닫을 창문·테라스 문이 없는 방에서는 열어 보라고 하지 않는다.
   const tip = air.level >= 2 && !air.venting && air.ventable;
+  // 테라스(바깥)는 늘 환기 중이다: '환기 중' 대신 바깥이라고만 알린다.
+  const vent = air.outdoor ? '바깥' : air.venting ? '환기 중' : '';
   return (
     <>
       <div className="office-haze" aria-hidden="true" style={{ opacity: air.haze }} />
@@ -39,7 +41,7 @@ export function OfficeAirHud({ signal }: { signal: OfficeAirSignal }) {
         <span className="office-air-label">공기</span>
         <b className="office-air-name">{OFFICE_AIR_NAMES[air.level]}</b>
         <span className="office-air-bar" aria-hidden="true"><i style={{ transform: `scaleX(${air.pct / 100})` }} /></span>
-        {air.venting && <span className="office-air-vent">환기 중</span>}
+        {vent && <span className="office-air-vent">{vent}</span>}
         {tip && <span className="office-air-tip">창문이나 테라스 문을 열어 보세요</span>}
       </div>
     </>

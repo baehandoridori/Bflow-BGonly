@@ -62,6 +62,43 @@ export function officeArtFromPalette(palette: OfficePalette): OfficeArt {
   return { D: drawStanding(palette, 'D'), U: drawStanding(palette, 'U'), R: right, L: mirrorOfficePixels(right) };
 }
 
+export const OFFICE_FACINGS: readonly OfficeFacing[] = ['D', 'U', 'L', 'R'];
+
+/** 무대는 투명도가 절반을 넘는 점만 그린다(render/officeTexture.ts 의 스프라이트). 그런 점이 하나도 없는 그림이 '빈 그림'이다. */
+const SHOWN_ALPHA = 128;
+
+/** 그 방향의 그림이 비었는지: 무대에 그려질 점이 하나도 없다. */
+export function officePoseEmpty(pixels: OfficePixels): boolean {
+  for (let i = 3; i < pixels.data.length; i += 4) if (pixels.data[i] >= SHOWN_ALPHA) return false;
+  return true;
+}
+
+/** 빈 방향들(없으면 빈 목록). 그리기 패널이 방향 단추에 표시한다. */
+export function officeEmptyPoses(art: OfficeArt): OfficeFacing[] {
+  return OFFICE_FACINGS.filter((dir) => officePoseEmpty(art[dir]));
+}
+
+let defaultArt: OfficeArt | null = null;
+/** 기본 캐릭터의 서 있는 그림 네 장(한 번 만들어 돌려 쓴다 — 고치지 않는다). */
+export function officeDefaultArt(): OfficeArt {
+  return defaultArt ??= officeArtFromPalette(OFFICE_DEFAULT_PALETTE);
+}
+
+/**
+ * 무대에 그릴 그림: 어떤 방향의 그림이 통째로 비어 있으면 그 방향만 기본 캐릭터의 같은 방향 그림으로 대신한다.
+ * 걷는 그림 · 앉은 모습은 이 네 장에서 나오므로 같은 규칙을 따른다. 받은 그림은 고치지 않는다(저장된 그림은 빈 채로 남는다) —
+ * 그릴 때만 대신한다. 빈 방향이 없으면 받은 그 객체를 그대로 돌려준다.
+ */
+export function officeArtShown(art: OfficeArt, base: OfficeArt = officeDefaultArt()): OfficeArt {
+  let shown: OfficeArt | null = null;
+  for (const dir of OFFICE_FACINGS) {
+    if (!officePoseEmpty(art[dir])) continue;
+    shown ??= { ...art };
+    shown[dir] = base[dir];
+  }
+  return shown ?? art;
+}
+
 /**
  * 걷는 그림 한 장을 만든다. frame 0 은 서 있는 그림 그대로다.
  * 앞·뒤는 한쪽 다리를 조금 들어 올리고(1 은 왼쪽, 2 는 오른쪽), 옆은 두 다리를 앞뒤로 벌린다. 점 수가 늘면 움직이는 폭도 같이 는다.

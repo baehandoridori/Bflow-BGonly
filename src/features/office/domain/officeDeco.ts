@@ -6,7 +6,7 @@
  * - 배치(OfficeDeco)는 바꾸지 않는 값으로 다룬다. 연산은 늘 새 값을 돌려주고, 되돌리기는 앞의 값을 그대로 쥐고 있는다.
  */
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, isOfficeHexColor, parseOfficeFloorPattern } from '../../../shared/officeLayout.ts';
-import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp } from '../../../shared/officeLayout.ts';
+import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp, OfficeRoom, OfficeRoomKind } from '../../../shared/officeLayout.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
 import { officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropSize } from './officeFurniture.ts';
@@ -281,19 +281,26 @@ export const OFFICE_COPY_REACH = 12;
 /**
  * 덩어리를 복제해 놓을 '옆 빈자리': 원래 것에 붙여 동 · 남 · 서 · 북 차례로 보고, 없으면 반 칸씩 띄워 가며 가장 가까운 자리를 찾는다.
  * field 는 원래 것들까지 막는 것으로 친 바탕이다(복제한 것이 원래 것과 겹치면 안 된다). 자리가 없으면 null.
+ * seen 을 주면(그 네모가 지금 화면에 다 보이는지) 보이는 자리를 먼저 찾는다 — 가까운 빈자리가 화면 밖이면 조금 멀어도 보이는 데에
+ * 놓는다. 보이는 자리가 하나도 없을 때만 가장 가까운 자리를 주고 hidden 으로 알린다(놓인 줄 모르고 지나가지 않게 쓰는 쪽이 알린다).
  */
-export function officeGroupCopySpot(field: OfficeFitField, members: readonly OfficeDraftProp[], standers: readonly OfficeFloorPoint[] = []): OfficeFloorPoint | null {
+export function officeGroupCopySpot(
+  field: OfficeFitField, members: readonly OfficeDraftProp[], standers: readonly OfficeFloorPoint[] = [], seen?: (box: OfficeSolid) => boolean,
+): (OfficeFloorPoint & { hidden?: true }) | null {
   const box = officePartsBox(members);
   if (!box) return null;
   const w = box.x1 - box.x0, d = box.z1 - box.z0, grid = field.grid;
+  let nearest: OfficeFloorPoint | null = null;
   for (let gap = 0; gap <= OFFICE_COPY_REACH; gap += 0.5) {
     for (const [dx, dz] of [[w + gap, 0], [0, d + gap], [-w - gap, 0], [0, -d - gap]] as const) {
       // 칸 지도 밖으로 나가는 자리는 가구를 하나하나 보지 않고 넘긴다.
       if (box.x0 + dx < grid.x0 || box.x1 + dx > grid.x0 + grid.w || box.z0 + dz < grid.z0 || box.z1 + dz > grid.z0 + grid.d) continue;
-      if (officeGroupFits(field, members, dx, dz, standers)) return { x: dx, z: dz };
+      if (!officeGroupFits(field, members, dx, dz, standers)) continue;
+      if (!seen || seen({ x0: box.x0 + dx, z0: box.z0 + dz, x1: box.x1 + dx, z1: box.z1 + dz })) return { x: dx, z: dz };
+      nearest ??= { x: dx, z: dz };
     }
   }
-  return null;
+  return nearest ? { ...nearest, hidden: true } : null;
 }
 
 // ─── 배치를 바꾸는 연산 (모두 새 값을 돌려준다) ───
@@ -458,11 +465,32 @@ export function officeDecoRoomPattern(deco: OfficeDeco, roomIndex: number, patch
   // 읽기 규칙이 받지 않는 무늬(모르는 종류, 그림 없는 그림 무늬)는 적지 않는다. 기본 무늬는 undefined 로 읽힌다 — 그것은 받는다.
   if (!next && !(kind === 'wood' && second === undefined && (size === undefined || size === 2))) return deco;
   if (samePattern(now, next)) return deco;
-  const rooms = deco.layout.rooms.map((item, index) => {
-    if (index !== roomIndex) return item;
-    const { pattern: _dropped, ...bare } = item;
-    return next ? { ...bare, pattern: next } : bare;
-  });
+  const rooms = deco.layout.rooms.map((item, index) => (index === roomIndex ? roomWith(item, next, item.kind) : item));
+  return { ...deco, layout: { ...deco.layout, rooms } };
+}
+
+/** 방을 파일에 적는 순서 그대로 다시 담는다: 무늬와 종류는 있을 때만, 늘 무늬 → 종류 순서로. 네모(rects)는 같은 배열 그대로다. */
+function roomWith(room: OfficeRoom, pattern: OfficeFloorPattern | undefined, kind: OfficeRoomKind | undefined): OfficeRoom {
+  const { pattern: _pattern, kind: _kind, ...bare } = room;
+  return { ...bare, ...(pattern ? { pattern } : {}), ...(kind ? { kind } : {}) };
+}
+
+/** 그 방이 테라스(바깥)인지. */
+export function officeDecoRoomIsTerrace(deco: OfficeDeco, roomIndex: number): boolean {
+  return deco.layout.rooms[roomIndex]?.kind === 'terrace';
+}
+
+/**
+ * 방의 종류를 바꾼다: 테라스(바깥)로, 또는 실내로. 없는 방이거나 이미 그 종류면 받은 값을 그대로 돌려준다.
+ * 방의 모양 · 색 · 가구 · 벽에 붙인 것 · 칠한 벽은 건드리지 않는다. 바닥 무늬만 — 고른 적이 없을 때(나무 널 그대로) 데크 널을 깔고,
+ * 실내로 되돌릴 때 그 데크 널 그대로면(둘째 색 · 크기를 다듬지 않았다) 걷는다. 고른 무늬는 어느 쪽으로 바꿔도 그대로다.
+ */
+export function officeDecoRoomKind(deco: OfficeDeco, roomIndex: number, terrace: boolean): OfficeDeco {
+  const room = deco.layout.rooms[roomIndex];
+  if (!room || (room.kind === 'terrace') === terrace) return deco;
+  const laid = room.pattern, plainDeck = laid?.kind === 'deck' && laid.second === undefined && laid.size === undefined;
+  const pattern: OfficeFloorPattern | undefined = terrace ? laid ?? { kind: 'deck' } : plainDeck ? undefined : laid;
+  const rooms = deco.layout.rooms.map((item, index) => (index === roomIndex ? roomWith(item, pattern, terrace ? 'terrace' : undefined) : item));
   return { ...deco, layout: { ...deco.layout, rooms } };
 }
 

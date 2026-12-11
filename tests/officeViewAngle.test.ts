@@ -253,10 +253,11 @@ test('a person is a sprite that faces the screen — as tall on the screen at an
   const stage = read('src/features/office/render/OfficeStage.ts'), texture = read('src/features/office/render/officeTexture.ts');
   // the sprite is drawn from its feet up the screen; what sits on it is placed the same way
   assert.match(texture, /vec4 bb = projectionMatrix \* \(a \+ vec4\(q, 0\.0, 0\.0\)\);/);
-  assert.match(stage, /private project\(x: number, y: number, z: number, up = 0\)[\s\S]{0,400}?applyMatrix4\(this\.camera\.matrixWorldInverse\);\r?\n\s*v\.y \+= up;\r?\n\s*v\.applyMatrix4\(this\.camera\.projectionMatrix\);/);
+  assert.match(stage, /private project\(x: number, y: number, z: number, up = 0, right = 0\)[\s\S]{0,400}?applyMatrix4\(this\.camera\.matrixWorldInverse\);\r?\n\s*v\.x \+= right; v\.y \+= up;\r?\n\s*v\.applyMatrix4\(this\.camera\.projectionMatrix\);/);
   assert.match(stage, /const BUBBLE_UP = 1\.4;/);
   assert.match(stage, /this\.project\(this\.walker\.x, \(this\.seatId \? SEATED_DROP : 0\) \+ lift, this\.walker\.z, BUBBLE_UP\)/);
-  assert.match(stage, /const a = this\.project\(this\.walker\.x - 0\.6, 0, this\.walker\.z, 0\.9\), b = this\.project\(this\.walker\.x \+ 0\.6, 0, this\.walker\.z, 0\.05\);/);
+  // (3-8b) a cell wide in the screen's own left–right, not along the world's x: seen from the side that had no width
+  assert.match(stage, /const a = this\.project\(this\.walker\.x, 0, this\.walker\.z, 0\.9, -0\.6\), b = this\.project\(this\.walker\.x, 0, this\.walker\.z, 0\.05, 0\.6\);/);
 });
 
 test('the view belongs to the viewer: it is not in the room layout, and the preview goes the same way', () => {
@@ -311,9 +312,9 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
 test('the panel: one click away in the office, dials that own their keys, saved after the hand stops, and plain theme colours', () => {
   const view = read('src/features/office/OfficeView.tsx'), panel = read('src/features/office/ui/OfficeViewPanel.tsx'), css = read('src/features/office/office.css');
   // a button beside 'my character', for everyone who is in the office; hidden while decorating, and one panel at a time
-  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ setCharWanted\(false\); setViewWanted\(!viewOpen\); \}\}>/);
+  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); setCharWanted\(false\); setViewWanted\(!viewOpen\); \}\}>/);
   assert.match(view, /const viewOpen = viewWanted && !editing && !!store && !!art && problem === 'none';/);
-  assert.match(view, /onClick=\{\(\) => \{ setViewWanted\(false\); setCharWanted\(!charOpen\); \}\}/);
+  assert.match(view, /onClick=\{\(\) => \{ keepMyDesk\(\); setViewWanted\(false\); setCharWanted\(!charOpen\); \}\}/);
   assert.match(view, /if \(editing\) \{ setCharWanted\(false\); setViewWanted\(false\); \}/);
   assert.equal((view.match(/<OfficeViewPanel /g) ?? []).length, 1);
   // the screen first, the file after the hand stops (not on every mark of a drag), and at once when leaving
