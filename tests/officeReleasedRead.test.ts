@@ -85,6 +85,34 @@ test('released versions read walls of glass and railings, door leaves, window sh
   for (const read of assertReleasedReadLayout(realSaved, 'the December layout with leaves and materials')) assert.deepEqual(read, strip(realSaved));
 });
 
+test('released versions read a layout with the furniture and the desk options added in round three: the pieces stay in the file, only the option is dropped', () => {
+  const file = firstSaved() as Record<string, any>;
+  const desk = file.layout.props.find((prop: { kind: string }) => prop.kind === 'desk');
+  desk.look = { screens: 3 };
+  const added = [
+    { id: 'p-901', kind: 'fridge', x: 1, z: 1, rot: 0 }, { id: 'p-902', kind: 'showcase', x: 2, z: 1, rot: 0, tint: '#a8453c' },
+    { id: 'p-903', kind: 'sink', x: 3, z: 1, rot: 2 }, { id: 'p-904', kind: 'toilet', x: 6, z: 1, rot: 1 }, { id: 'p-905', kind: 'parasol', x: 7.5, z: 1, rot: 0 },
+    { id: 'p-906', kind: 'stool', x: 9, z: 1, rot: 3 }, { id: 'p-907', kind: 'desk', x: 11, z: 1, rot: 1, tint: '#55597a', look: { screens: 0 } },
+  ];
+  file.layout.props.push(...added);
+  // my seat may now be a stool
+  file.mySeat = 'p-906';
+  const saved = parseOfficeSavedLayout(file) as Record<string, any> | null;
+  assert.ok(saved);
+  assert.deepEqual(saved.layout.props.filter((prop: { look?: unknown }) => prop.look).map((prop: { id: string; look: unknown }) => [prop.id, prop.look]), [[desk.id, { screens: 3 }], ['p-907', { screens: 0 }]]);
+  for (const read of assertReleasedReadLayout(saved, 'new furniture and desk options') as Array<Record<string, any>>) {
+    // every piece is still there, in place, with its colour — a version that does not know the kind skips drawing it but keeps it
+    assert.deepEqual(read.layout.props.map((prop: { id: string }) => prop.id), saved.layout.props.map((prop: { id: string }) => prop.id));
+    assert.deepEqual(read.layout.props.filter((prop: { id: string }) => prop.id > 'p-900'), added.map(({ look: _look, ...rest }: Record<string, unknown>) => rest));
+    assert.equal(read.layout.props.some((prop: Record<string, unknown>) => 'look' in prop), false, 'the option alone is dropped: the desk goes back to one monitor');
+    assert.equal(read.mySeat, 'p-906');
+    // and nothing else moved
+    const bare = clone(saved);
+    for (const prop of bare.layout.props) delete prop.look;
+    assert.deepEqual(read, bare);
+  }
+});
+
 test('a field no released version knows is dropped by them and nothing else is lost', () => {
   const plain = firstSaved();
   const file = clone(plain) as Record<string, any>;

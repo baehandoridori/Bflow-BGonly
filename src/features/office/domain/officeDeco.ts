@@ -9,7 +9,7 @@ import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, isOfficeHexColor, parseO
 import type { OfficeFloorPattern, OfficeFloorPatternKind, OfficeFloorPatternSize, OfficeLayout, OfficeProp } from '../../../shared/officeLayout.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
-import { officeFurniture, officePropRect, officePropSize } from './officeFurniture.ts';
+import { officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropSize } from './officeFurniture.ts';
 import { officePruneWallSkins } from './officeWallSkins.ts';
 
 /** 꾸미기가 다루는 한 벌: 배치(방 색 포함)와 내 자리로 정한 의자. 되돌리기는 이 한 덩어리를 기억한다. */
@@ -94,17 +94,25 @@ export interface OfficePlaceShape {
   d: number;
 }
 
-/** place 는 가구 종류 이름 또는 OFFICE_SEAT_SET. tint 는 고른 색(자리 세트에서는 책상의 색). 모르는 이름이면 null. */
-export function officePlaceShape(place: string, rot: OfficeProp['rot'], tint?: string): OfficePlaceShape | null {
+/**
+ * place 는 가구 종류 이름 또는 OFFICE_SEAT_SET. tint 는 고른 색, look 은 고른 모양 옵션(둘 다 자리 세트에서는 책상의 것).
+ * 모르는 이름이면 null. 색 · 옵션을 고르지 않았으면 그 칸을 두지 않는다(예전에 놓던 것과 같은 모양).
+ */
+export function officePlaceShape(place: string, rot: OfficeProp['rot'], tint?: string, look?: OfficeProp['look']): OfficePlaceShape | null {
+  const dress = (part: OfficeDraftProp): OfficeDraftProp => {
+    if (tint) part.tint = tint;
+    if (look && Object.keys(look).length > 0) part.look = look;
+    return part;
+  };
   if (place === OFFICE_SEAT_SET) {
-    const parts = SEAT_SET[rot].map(([kind, x, z]): OfficeDraftProp => (kind === 'desk' && tint ? { kind, x, z, rot, tint } : { kind, x, z, rot }));
+    const parts = SEAT_SET[rot].map(([kind, x, z]): OfficeDraftProp => (kind === 'desk' ? dress({ kind, x, z, rot }) : { kind, x, z, rot }));
     return { parts, w: 2, d: 2 };
   }
   const template = officeFurniture(place);
   if (!template) return null;
   const turned: OfficeProp['rot'] = template.upright ? 0 : rot, size = officePropSize({ kind: place, rot: turned });
   if (!size) return null;
-  return { parts: [tint ? { kind: place, x: 0, z: 0, rot: turned, tint } : { kind: place, x: 0, z: 0, rot: turned }], w: size.w, d: size.d };
+  return { parts: [dress({ kind: place, x: 0, z: 0, rot: turned })], w: size.w, d: size.d };
 }
 
 /** 가리킨 바닥 자리에 묶음의 가운데가 오도록, 반 칸에 맞춘 북서쪽 모서리. */
@@ -193,6 +201,22 @@ export function officeDecoPatchProp(deco: OfficeDeco, id: string, patch: Partial
   return withProps(deco, deco.layout.props.map((prop) => (prop.id === id ? { ...prop, ...patch } : prop)));
 }
 
+/**
+ * 가구 하나의 모양 옵션을 고른다(책상의 모니터 수). 기본값과 같은 값은 적지 않고, 남는 옵션이 없으면 look 칸을 아예 없앤다
+ * (옵션이 생기기 전의 파일과 같은 모양). 없는 가구 · 그 가구가 받지 않는 옵션 · 고를 수 없는 값 · 이미 그 값이면 그대로 돌려준다.
+ */
+export function officeDecoPropOption(deco: OfficeDeco, id: string, key: string, value: number): OfficeDeco {
+  const prop = deco.layout.props.find((item) => item.id === id);
+  if (!prop || !officeFurnitureOption(prop.kind, key) || officePropOption(prop, key) === value) return deco;
+  const look = officeLookWith(prop.kind, prop.look, key, value);
+  if (look === prop.look) return deco;
+  return withProps(deco, deco.layout.props.map((item) => {
+    if (item.id !== id) return item;
+    const { look: _dropped, ...bare } = item;
+    return look ? { ...bare, look } : bare;
+  }));
+}
+
 /** 가구를 지운다. 내 자리였다면 내 자리도 없어진다. */
 export function officeDecoRemove(deco: OfficeDeco, id: string): OfficeDeco {
   if (!deco.layout.props.some((prop) => prop.id === id)) return deco;
@@ -279,7 +303,7 @@ export function officeDecoDropFloorArt(deco: OfficeDeco, artId: string): OfficeD
   return { ...deco, layout: { ...deco.layout, rooms } };
 }
 
-/** 의자를 내 자리로 정한다. 의자가 아니면 그대로 돌려준다. */
+/** 의자(나 스툴)를 내 자리로 정한다. 내 자리로 정할 수 없는 가구면 그대로 돌려준다. */
 export function officeDecoMySeat(deco: OfficeDeco, id: string): OfficeDeco {
   const prop = deco.layout.props.find((item) => item.id === id);
   if (!prop || !officeFurniture(prop.kind)?.seat || deco.mySeat === id) return deco;

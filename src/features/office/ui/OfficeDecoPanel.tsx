@@ -10,10 +10,12 @@
  */
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
+import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
+import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
 import type { OfficeDecoStore, OfficeEditTool } from '../domain/officeDecoStore';
-import { OFFICE_FURNITURE, OFFICE_FURNITURE_KINDS, officeFurniture, officePropTint } from '../domain/officeFurniture';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import {
   OFFICE_BLINDS, OFFICE_BLIND_NAMES, OFFICE_DOOR_LEAF_NAMES, OFFICE_DOOR_LEAF_ORDER, OFFICE_GLASS_DIMS, OFFICE_GLASS_DIM_NAMES, OFFICE_WALL_SKIN_NAMES, OFFICE_WALL_SKIN_ORDER,
@@ -21,7 +23,10 @@ import {
 } from '../domain/officeWallSkins';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
-import { Choices, ColorPick, OfficeSettleContext, Swatches } from './OfficeDecoBits';
+import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
+import type { OfficeSketchPart } from '../render/officeFurnitureSketch';
+import { Choices, ColorPick, OfficeSettleContext, Swatches, officeRoveKeys } from './OfficeDecoBits';
+import { OfficePixelThumb } from './OfficePixelPane';
 import { OfficeFloorSection } from './OfficeFloorSection';
 
 const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
@@ -39,11 +44,31 @@ const WALL_WHERE: Readonly<Record<string, string>> = {
 /** 벽의 재질: 무엇이 달라지는지 한마디씩. */
 const SKIN_NOTE: Readonly<Record<string, string>> = { plain: '재질 지우기', glass: '뒤가 비쳐요', frost: '윤곽만 비쳐요', rail: '허리 높이' };
 
-/** 가구 목록: 자리 세트가 먼저, 그 뒤로 템플릿 아홉 가지. */
-const CHOICES: ReadonlyArray<{ place: string; name: string; size: string }> = [
-  { place: OFFICE_SEAT_SET, name: '자리 세트', size: '책상+의자' },
-  ...OFFICE_FURNITURE_KINDS.map((kind) => ({ place: kind, name: OFFICE_FURNITURE[kind].name, size: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸` })),
-];
+/** 고를 수 있는 것 하나: 이름, 크기, 견본 그림에 담을 가구(자리 세트는 책상과 그 앞의 의자). */
+interface Choice { place: string; name: string; size: string; parts: readonly OfficeSketchPart[] }
+
+/** 가구 목록을 묶음으로 나눈 것(사무 · 휴게 · 탕비 · 화장실 · 야외). 자리 세트는 사무의 맨 앞이다. */
+const PICK_GROUPS: ReadonlyArray<{ key: string; name: string; choices: readonly Choice[] }> = OFFICE_FURNITURE_GROUPS.map((group) => ({
+  key: group.key, name: group.name,
+  choices: [
+    ...(group.key === 'work' ? [{ place: OFFICE_SEAT_SET, name: '자리 세트', size: '책상+의자', parts: [{ kind: 'desk' }, { kind: 'chair', z: 1 }] }] : []),
+    ...OFFICE_FURNITURE_KINDS.filter((kind) => OFFICE_FURNITURE[kind].group === group.key)
+      .map((kind) => ({ place: kind, name: OFFICE_FURNITURE[kind].name, size: `${OFFICE_FURNITURE[kind].w}×${OFFICE_FURNITURE[kind].d}칸`, parts: [{ kind }] })),
+  ],
+}));
+
+/** 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다. */
+function PickThumb({ parts }: { parts: readonly OfficeSketchPart[] }) {
+  const pixels = officeFurnitureSketch(parts);
+  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2} className="office-pick-thumb" /> : null;
+}
+
+/** 놓으려는 것이 든 묶음. 직접 그린 그림이면 'art'. */
+function groupOfPlace(place: string): string {
+  if (!place) return '';
+  if (place === OFFICE_SEAT_SET) return 'work';
+  return OFFICE_FURNITURE[place]?.group ?? OFFICE_ART_GROUP;
+}
 
 const NO_SETTLE = () => {};
 
@@ -52,7 +77,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
   onSettle?: () => void;
 }) {
-  const { deco, edit, canUndo, canRedo, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
+  const { deco, edit, canUndo, canRedo, recentTints, group } = useSyncExternalStore(store.subscribe, store.getState);
+  const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
@@ -75,6 +101,9 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
   const name = edit.place
     ? `${isSet ? '자리 세트' : template?.name ?? ''} (놓는 중)`
     : selected && template ? `${template.name}${deco.mySeat === selected.id ? ' · 내 자리' : ''}` : '없음';
+  // 놓으려는 것이 든 묶음(접혀 있어도 그 줄에 '놓는 중'이라고 보인다).
+  const placing = groupOfPlace(edit.place);
+  const optionValue = (key: string) => (edit.place ? officePropOption({ kind: isSet ? 'desk' : edit.place, look: edit.look }, key) : selected ? officePropOption(selected, key) : 0);
 
   if (drawing) {
     return (
@@ -100,25 +129,60 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
 
       {tool === 'prop' && (
         <>
-          <section aria-labelledby="office-deco-pick">
-            <h2 id="office-deco-pick">가구 고르기</h2>
-            <div className="office-deco-grid">
-              {CHOICES.map((choice) => (
-                <button key={choice.place} type="button" className="office-deco-item" aria-pressed={edit.place === choice.place} onClick={() => store.choose(choice.place)}>
-                  <b>{choice.name}</b>
-                  <span>{choice.size}</span>
+          <section aria-labelledby="office-deco-pick-title">
+            <h2 id="office-deco-pick-title">가구 고르기</h2>
+            {/* 묶음은 한 번에 하나만 펼친다(펼친 줄을 다시 누르면 접힌다). 마지막에 펼친 묶음은 이 화면에 있는 동안 기억한다. */}
+            <div className="office-pick">
+              {PICK_GROUPS.map((item) => {
+                const open = group === item.key, bodyId = `office-pick-${item.key}`;
+                return (
+                  <div key={item.key} className="office-pick-group">
+                    <button type="button" className="office-pick-head" aria-expanded={open} aria-controls={bodyId} onClick={() => store.openGroup(item.key)}>
+                      <b>{item.name}</b>
+                      {placing === item.key && !open ? <span className="office-pick-on">놓는 중</span> : <span>{item.choices.length}</span>}
+                    </button>
+                    {open && (
+                      <div id={bodyId} className="office-deco-grid office-pick-body" role="group" aria-label={`${item.name} 가구`} onKeyDown={(event) => officeRoveKeys(event, 3)}>
+                        {item.choices.map((choice) => (
+                          <button key={choice.place} type="button" className="office-deco-item" aria-pressed={edit.place === choice.place} onClick={() => store.choose(choice.place)}>
+                            <PickThumb parts={choice.parts} />
+                            <b>{choice.name}</b>
+                            <span>{choice.size}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="office-pick-group">
+                <button type="button" className="office-pick-head" aria-expanded={group === OFFICE_ART_GROUP} aria-controls="office-pick-art" onClick={() => store.openGroup(OFFICE_ART_GROUP)}>
+                  <b>직접 그린 그림</b>
+                  {placing === OFFICE_ART_GROUP && group !== OFFICE_ART_GROUP ? <span className="office-pick-on">놓는 중</span> : <span>{artCount}/{OFFICE_MAX_ARTS}</span>}
                 </button>
-              ))}
+                {group === OFFICE_ART_GROUP && <OfficeArtSection id="office-pick-art" store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />}
+              </div>
             </div>
-            <p className="office-deco-help">자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</p>
+            {group === 'work' && <p className="office-deco-help">자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</p>}
           </section>
-
-          <OfficeArtSection store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
 
           <section aria-labelledby="office-deco-selected">
             <h2 id="office-deco-selected">고른 가구</h2>
             <div className="office-deco-box">
               <strong>{name}</strong>
+              {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
+              {template?.options?.map((option) => (
+                <div key={option.key} className="office-deco-option">
+                  <span id={`office-deco-option-${option.key}`}>{option.name}</span>
+                  <div className="office-deco-row" role="group" aria-labelledby={`office-deco-option-${option.key}`}>
+                    {option.choices.map((choice) => (
+                      <button key={choice.value} type="button" className="office-deco-btn" aria-pressed={optionValue(option.key) === choice.value} onClick={() => store.setOption(option.key, choice.value)}>
+                        {choice.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
               {/* 색: 그 가구에 어울리는 견본, 아무 색이나 고르는 칸, 직접 고른 적이 있으면 최근에 쓴 색. 직접 그린 그림에는 없다. */}
               {template && template.colors.length > 0 && tint && (
                 <div className="office-deco-tint">
@@ -137,6 +201,8 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
                 <button type="button" className="office-deco-btn" disabled={!selected} onClick={() => store.removeSelected()}>지우기 <kbd>Del</kbd></button>
                 <button type="button" className="office-deco-btn" disabled={!selected || !template?.seat || deco.mySeat === selected.id} onClick={() => store.makeMine()}>내 자리로</button>
               </div>
+              {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
+              {selected && template?.rest && <span className="office-deco-dim">가까이 가서 <kbd>F</kbd>를 누르면 앉아요.</span>}
             </div>
           </section>
         </>

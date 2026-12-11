@@ -155,7 +155,22 @@ export interface OfficeProp {
   rot: 0 | 1 | 2 | 3;
   /** 고른 색(#rrggbb). 없으면 템플릿 기본색. */
   tint?: string;
+  /** 모양 옵션(책상의 모니터 수 같은 것). 없으면 그 가구의 기본 모습. 기본값과 같은 옵션은 적지 않는다. */
+  look?: OfficePropLook;
 }
+
+/**
+ * 가구의 모양 옵션: 옵션 이름 → 고른 값(0~99 의 정수). **없어도 되는 칸이다** — 없으면 그 가구의 예전 모습 그대로다.
+ * 어떤 가구가 어떤 옵션을 받는지와 기본값은 가구 템플릿이 정한다(features/office/domain/officeFurniture.ts 의 options).
+ * 여기서는 모양만 본다: 이 버전이 모르는 이름도 모양이 맞으면 남긴다(새 버전에서 고른 옵션이 이 버전을 거쳤다고 사라지지 않게).
+ * 이 칸을 모르는 옛 버전(v1.154.0 · v1.155.0)은 읽을 때 이 칸만 버린다: 가구는 그대로 있고 기본 모습으로 돌아간다.
+ */
+export type OfficePropLook = Readonly<Record<string, number>>;
+/** 가구 하나가 지닐 수 있는 옵션의 수. */
+export const OFFICE_MAX_LOOK_KEYS = 8;
+/** 옵션 값의 위 한도. */
+export const OFFICE_MAX_LOOK_VALUE = 99;
+const LOOK_KEY = /^[a-z][a-z0-9]{0,15}$/;
 
 export interface OfficeSpawn { x: number; z: number; dir: OfficeFacing }
 
@@ -326,13 +341,38 @@ export function parseOfficeWallSkins(value: unknown): OfficeWallSkin[] | undefin
   return out.length ? out : undefined;
 }
 
+/**
+ * 모르는 값을 모양 옵션으로 읽는다. **틀려도 가구를 버리지 않는다**: 이름이나 값이 이상한 옵션은 그것만 빼고, 남는 것이 없으면
+ * 칸 자체를 두지 않는다(undefined). 이름은 가나다순으로 적는다 — 파일에 적힌 모양이 하나뿐이게.
+ */
+export function parseOfficePropLook(value: unknown): Record<string, number> | undefined {
+  if (!isRecord(value)) return undefined;
+  const look: Record<string, number> = {};
+  let count = 0;
+  for (const key of Object.keys(value).sort()) {
+    const picked = value[key];
+    if (!LOOK_KEY.test(key) || typeof picked !== 'number' || !Number.isInteger(picked) || picked < 0 || picked > OFFICE_MAX_LOOK_VALUE) continue;
+    if (count >= OFFICE_MAX_LOOK_KEYS) break;
+    look[key] = picked;
+    count += 1;
+  }
+  return count > 0 ? look : undefined;
+}
+
 function parseProp(value: unknown): OfficeProp | null {
   if (!isRecord(value)) return null;
   const { id, kind, x, z, rot, tint } = value;
   if (!isId(id) || !isId(kind) || !isSpan(x) || !isSpan(z)) return null;
   if (rot !== 0 && rot !== 1 && rot !== 2 && rot !== 3) return null;
-  if (tint === undefined) return { id, kind, x, z, rot };
-  return isOfficeHexColor(tint) ? { id, kind, x, z, rot, tint } : null;
+  const prop: OfficeProp = { id, kind, x, z, rot };
+  if (tint !== undefined) {
+    if (!isOfficeHexColor(tint)) return null;
+    prop.tint = tint;
+  }
+  // 모양 옵션은 없어도 되는 칸이다: 없거나 틀리면 칸 자체를 두지 않는다(예전 파일을 읽은 값이 예전과 글자 하나 다르지 않게).
+  const look = parseOfficePropLook(value.look);
+  if (look) prop.look = look;
+  return prop;
 }
 
 function parseList<T>(value: unknown, max: number, parse: (item: unknown) => T | null, idOf: (item: T) => string): T[] | null {
