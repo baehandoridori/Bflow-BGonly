@@ -431,3 +431,14 @@ PR이 끝날 때마다 아래에 덧붙인다(15줄 안으로): 만든 파일과
   - 가구 300개(40×22 방, 한 칸짜리 240 + 넓은 것 60): 그리는 부름 1,744 · 걷는 동안 한 장 4.2ms · 텍스처 66 · 하나를 바꿔 전부 다시 짓기 9ms.
   - 고르기 패널: 키보드만으로(Space 로 펴기 → Tab → 방향키 · Home · End → Enter → Esc → Shift+Tab → Enter 로 접기, 그동안 사람은 걷지 않는다), 낮은 창(1000×520)에서 묶음을 바꿔 펴도 누른 줄이 화면에 남는다, 밝은 화면, 휠은 패널만 굴린다.
 - **알고도 둔 것**: 가구가 내 위에 놓여 밀려날 때(`stepOfficeWalker`)는 여전히 벽을 가리지 않고 가장 가까운 칸으로 간다(v1.155.0 과 같다). 파라솔의 천은 제 칸보다 0.45칸 넓어 옆 칸의 것을 덮어 그린다.
+
+### 3차 3-5 내 책상 소품 (`사무실/35-내-책상`)
+- **내 책상 = 내 자리(의자)가 바라보는 쪽에 닿은 책상**(반 칸 떨어진 것까지, 같은 방). 책상 id 를 적어 두지 않는다 — `officeMyDeskOf(props, mySeat, grid?)`(`domain/officeDeskTop.ts`). 스툴은 북 · 동 · 남 · 서 순으로 닿은 책상. 그래서 내 자리를 옮기면 소품이 새 책상으로 따라가고, 내 책상을 복제한 것(3-7)에는 아무것도 없고, 책상이나 의자를 지우면 소품은 파일에 남은 채 그려지지 않는다(되돌리면 다시 보인다).
+- **저장 칸 둘(둘 다 없어도 되는 새 칸, 버전 1 그대로)**: 배치 파일 `myDesk: { items: [{ kind, x, z }], look?: { screens } }`(`mySeat` 옆. x · z 는 책상 가운데에서 잰 **1/16칸 눈금의 정수**, +z 가 앞, |값| ≤ 64, 소품 ≤ 10, 비면 적지 않는다) · 그림 파일 `deskArts: [{ id: 'drawn-N', data }]`(16×16 RGBA base64, ≤ 12, `arts` 에는 절대 넣지 않는다). 파서 `parseOfficeMyDesk` · `parseOfficeDeskArts` 는 틀린 것만 버린다. v1.154.0 · v1.155.0 은 두 칸을 버리고 읽고, 그 버전에서 저장하면 사라진다(`tests/officeReleasedRead.test.ts`).
+- 소품 11가지(`OFFICE_DESK_ITEMS` — 머그컵 · 텀블러 · 작은 화분 · 책 더미 · 스탠드 · 액자 · 노트북 · 피규어 · 탁상 달력 · 휴지 · 간식)는 점 단위 상자로 짓는다(`render/officeDeskItemMesh.ts` `OFFICE_DESK_ITEM_BUILDERS`, 표와 짝). 직접 그린 것은 반 칸짜리 세운 그림(`OfficeFurnitureKit.setDeskArt/deskArt`). 장면은 책상의 그룹 안에 짓는다(`OfficeScene.setDeskTop` · `setProps(props, deskTop?)`) — 책상 네 방향 · 시점 네 방향 · 끌어 옮기기에 그대로 붙어 있다.
+- **모니터가 있으면 그 뒤(z < −0.19)에는 놓지 못한다**. 적어 둔 자리는 바꾸지 않고 그릴 때만 앞으로 당긴다(`officeDeskItemSteps`). 소품끼리는 겹쳐도 된다(깊이로 가린다). 걷기 · 방구 · 앉기에는 영향이 없다(그림뿐).
+- **내 모니터 수**는 `myDesk.look.screens` 가 배치의 책상 옵션을 덮는다(`officeMyDeskLook`, 무대의 `applyProps` 가 `scene.setProps(` 를 부르는 한 곳). 배치와 같은 값을 고르면 내 것을 지운다.
+- **여는 길은 꾸미기 권한과 따로다**: 오른쪽 위 '내 책상' 단추 · 내 책상을 누르기(`OfficeStage.myDesk()` — 내 자리에 앉히고 연다) · 앉아 있을 때의 안내 줄. `OfficeDeskStore` 에는 권한 값이 없다. 패널(`ui/OfficeMyDeskPanel.tsx`)이 열린 동안 무대는 키도 누름도 받지 않는다(`open === 'mydesk'`), Esc · 닫기로 닫는다. 내 자리나 책상이 없으면 패널이 까닭만 알린다.
+- 배치와 내 책상은 한 파일이라 **어느 쪽이 바뀌어도 둘을 함께 쓴다**: `saveOfficeDeco(bridge, deco, mine)` · `officeDecoToSaved(deco, mine?)`. 배치만 저장하는 새 길을 만들면 `myDesk` 가 지워진다.
+- 패널의 책상 그림은 가구 견본과 같은 길로 찍는다(`officeSketchShot` · `officeSketchSpot` · `officeSketchSpotBack`, `render/officeFurnitureSketch.ts`). 테스트 `tests/officeDeskTop.test.ts`(17) · `tests/officeDeskScene.test.ts`(3), 고정 자료 `tests/fixtures/office/layout-desks-2026-12-11.json`(한솔의 12-11 배치). 캡처 `docs/superpowers/mockups/office-r3/3-5-*.jpg`.
+- **서버로 올릴 때의 모양(뒤 단계)**: 계정마다 한 줄 — 소품 `{ kind, x, z }` ≤ 10(kind 는 표의 이름이거나 `drawn-N`), 모니터 수 0~3, 직접 그린 그림은 16×16 RGBA(1,024바이트) ≤ 12장. 남의 책상은 그 사람의 `mySeat` 로 찾는다(지금은 내 것만 그린다).

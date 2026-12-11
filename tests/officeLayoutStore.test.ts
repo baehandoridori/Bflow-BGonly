@@ -345,7 +345,8 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   assert.doesNotMatch(storeSource, /supabase|fetch\(|https?:/i);
   const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
   assert.match(view, /loadOfficeDeco\(bridge\)/);
-  assert.match(view, /saveOfficeDeco\(bridge, deco\)/);
+  // (the layout and what I did to my desk — piece 3-5 — are one file: both are sent together, through the same bridge)
+  assert.match(view, /saveOfficeDeco\(bridge, deco, mine\)/);
   assert.doesNotMatch(view, /localStorage|supabase/i);
 });
 

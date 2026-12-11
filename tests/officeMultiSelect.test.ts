@@ -786,7 +786,9 @@ test('the stage: Shift goes with the press, a dragged group is moved piece by pi
   assert.match(stage, /this\.deco\.pointerDown\(point, \{ add: event\.shiftKey \}\)/);
   // while the group is dragged: each piece's own group is moved — setProps (which rebuilds every piece) is only for when the drag ends without a move
   assert.match(stage, /if \(group\?\.dragging\) \{\r?\n\s*for \(const item of group\.items\) scene\.movePropTo\(item\.id, item\.cx, item\.cz\);\r?\n\s*this\.shownDrag = '\*';\r?\n\s*\} else if \(selection\?\.dragging\) \{/);
-  assert.match(stage, /\} else if \(this\.shownDrag\) \{\r?\n\s*if \(!rebuilt\) scene\.setProps\(layout\.props\);/);
+  // (applyProps is the stage's one way to setProps since piece 3-5: it lays my desk's own things over the layout's furniture)
+  assert.match(stage, /\} else if \(this\.shownDrag\) \{\r?\n\s*if \(!rebuilt\) this\.applyProps\(\);/);
+  assert.equal((stage.match(/scene\.setProps\(/g) ?? []).length, 1, 'and nothing else rebuilds the furniture');
   assert.match(stage, /scene\.setPicks\(group \? group\.items\.map\(\(item\) => item\.box\) : null, group \? group\.ok : true\);/);
   assert.match(stage, /scene\.setBand\(this\.deco\.getBand\(\)\);/);
   // Ctrl+A is the room my character stands in; a held key counts once; the arrows are taken only with several picked

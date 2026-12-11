@@ -1,0 +1,90 @@
+/**
+ * 내 책상에 내가 해 둔 것(소품과 모니터 수)을 쥔 자리 — 패널(ui/OfficeMyDeskPanel.tsx)이 고치고 무대(render/OfficeStage.ts)가 그린다.
+ * three·DOM·React 가 없다. 규칙은 domain/officeDeskTop.ts 의 순수 함수가 정한다.
+ *
+ * **꾸미기 권한과 따로다**: 배치(OfficeDecoStore — canEdit 인 계정만 고친다)와 달리 여기에는 권한 값이 없다. 사무실에 들어온 사람이면
+ * 누구나 자기 책상에 한 일을 고친다. 배치의 되돌리기 기록에도 들어가지 않는다(가구를 되돌려도 내 소품은 그대로다).
+ *
+ * 저장: 고칠 때마다 onCommit 을 부른다 — 받는 쪽(OfficeView)이 배치 파일의 myDesk 칸에 적는다. 끄는 동안(save 가 false)에는 화면만
+ * 따라가고, 손을 놓을 때(commit) 한 번 저장한다.
+ */
+import type { OfficeMyDesk, OfficeProp } from '../../../shared/officeLayout.ts';
+import {
+  emptyOfficeMyDesk, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskMove, officeMyDeskNudge, officeMyDeskRemove, officeMyDeskWithScreens,
+} from './officeDeskTop.ts';
+
+export interface OfficeDeskStoreOptions {
+  /** 저장해 둔 것(없으면 빈 책상). */
+  initial?: OfficeMyDesk | null;
+  /** 내 책상에 한 일이 바뀌었다. 저장할 수 없는 날에는 주지 않는다(바꾼 것은 화면을 떠나면 사라진다). */
+  onCommit?: (mine: OfficeMyDesk) => void;
+}
+
+export class OfficeDeskStore {
+  private state: OfficeMyDesk;
+  /** 마지막으로 저장하라고 넘긴 값. 끄는 동안 바뀐 것이 있는지 commit 이 이것과 견준다. */
+  private kept: OfficeMyDesk;
+  private readonly onCommit: ((mine: OfficeMyDesk) => void) | undefined;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(options: OfficeDeskStoreOptions = {}) {
+    this.state = options.initial ?? emptyOfficeMyDesk();
+    this.kept = this.state;
+    this.onCommit = options.onCommit;
+  }
+
+  readonly getState = (): OfficeMyDesk => this.state;
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  /** 소품을 하나 올린다. 올린 소품의 순서를 돌려준다. 한도에 닿았거나 모르는 종류면 -1. */
+  add(kind: string, screens: number): number {
+    const next = officeMyDeskAdd(this.state, kind, screens);
+    if (!next) return -1;
+    this.put(next, true);
+    return next.items.length - 1;
+  }
+
+  /** 소품을 옮긴다(눈금의 자리). save 가 false 면 끄는 중이다 — 화면만 따라가고 저장은 commit 이 한다. */
+  move(index: number, x: number, z: number, screens: number, save = true): void {
+    this.put(officeMyDeskMove(this.state, index, x, z, screens), save);
+  }
+
+  /** 소품을 눈금 몇 칸만큼 민다(방향키). */
+  nudge(index: number, dx: number, dz: number, screens: number): void {
+    this.put(officeMyDeskNudge(this.state, index, dx, dz, screens), true);
+  }
+
+  remove(index: number): void {
+    this.put(officeMyDeskRemove(this.state, index), true);
+  }
+
+  /** 그 종류의 소품을 모두 치운다(직접 그린 소품의 그림을 지울 때). 치운 개수를 돌려준다. */
+  dropKind(kind: string): number {
+    const before = this.state.items.length, next = officeMyDeskDropKind(this.state, kind);
+    this.put(next, true);
+    return before - next.items.length;
+  }
+
+  /** 내 책상의 모니터 수를 고른다. desk 는 지금의 내 책상(배치의 가구) — 배치의 값과 같은 것을 고르면 덮어쓴 것을 지운다. */
+  setScreens(desk: Pick<OfficeProp, 'kind' | 'look'>, value: number): void {
+    this.put(officeMyDeskWithScreens(this.state, desk, value), true);
+  }
+
+  /** 끌던 것을 놓았다: 저장하지 않은 것이 있으면 저장한다. */
+  commit(): void {
+    if (this.state === this.kept) return;
+    this.kept = this.state;
+    this.onCommit?.(this.state);
+  }
+
+  private put(next: OfficeMyDesk, save: boolean): void {
+    if (next !== this.state) {
+      this.state = next;
+      for (const listener of [...this.listeners]) listener();
+    }
+    if (save) this.commit();
+  }
+}

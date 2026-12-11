@@ -11,8 +11,8 @@
  * 종류 이름(kind)으로 쓴다. 그림을 지울 때 놓아 둔 가구를 함께 지우는 일은 부르는 쪽이 한다(OfficeDecoStore.dropKind).
  */
 import {
-  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, OFFICE_MAX_MY_COLORS, OFFICE_SAVED_ART, officeArtId, officeArtShape,
-  officeBase64ToBytes, officeBytesToBase64,
+  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_DESK_ART_SIZE, OFFICE_MAX_ARTS, OFFICE_MAX_DESK_ARTS, OFFICE_MAX_MY_COLORS, OFFICE_SAVED_ART,
+  officeArtId, officeArtShape, officeBase64ToBytes, officeBytesToBase64, officeDeskArtId, officeDeskArtNumber,
 } from '../../../shared/officeArt.ts';
 import type { OfficeArtKind, OfficeSavedArt, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
 import { createOfficePixels } from './officePixels.ts';
@@ -31,6 +31,13 @@ export interface OfficeArtPiece {
   pixels: OfficePixels;
 }
 
+/** 책상 위에 올리는 직접 그린 소품 한 장(16×16점). 내 책상의 소품이 id 를 종류 이름으로 쓴다(domain/officeDeskTop.ts). */
+export interface OfficeDeskArtPiece {
+  /** `drawn-번호`. */
+  id: string;
+  pixels: OfficePixels;
+}
+
 /** 파일 한 개에 담기는 것을 그릴 수 있는 모양으로 푼 것. avatar 가 null 이면 한 번도 고치지 않은 기본 캐릭터다. */
 export interface OfficeArtLibrary {
   avatar: OfficeArt | null;
@@ -38,6 +45,8 @@ export interface OfficeArtLibrary {
   colors: string[];
   /** 내 방구 색(#rrggbb). 고른 적이 없으면 없다(기본 색). */
   gas?: string;
+  /** 책상 위에 올리는 직접 그린 소품. 하나도 없으면 없다. */
+  deskArts?: OfficeDeskArtPiece[];
 }
 
 export function emptyOfficeArtLibrary(): OfficeArtLibrary {
@@ -62,7 +71,15 @@ export function officeArtLibraryFromSaved(saved: OfficeSavedArt): OfficeArtLibra
     const shape = officeArtShape(item.id), data = shape ? officeBase64ToBytes(item.data, shape.w * shape.h * 4) : null;
     if (shape && data) arts.push({ id: item.id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: { w: shape.w, h: shape.h, data } });
   }
-  return saved.gas ? { avatar, arts, colors: [...saved.colors], gas: saved.gas } : { avatar, arts, colors: [...saved.colors] };
+  const library: OfficeArtLibrary = { avatar, arts, colors: [...saved.colors] };
+  if (saved.gas) library.gas = saved.gas;
+  const deskArts: OfficeDeskArtPiece[] = [];
+  for (const item of saved.deskArts ?? []) {
+    const data = officeDeskArtNumber(item.id) === null ? null : officeBase64ToBytes(item.data, OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4);
+    if (data) deskArts.push({ id: item.id, pixels: { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data } });
+  }
+  if (deskArts.length > 0) library.deskArts = deskArts;
+  return library;
 }
 
 export function officeArtLibraryToSaved(library: OfficeArtLibrary): OfficeSavedArt {
@@ -76,10 +93,15 @@ export function officeArtLibraryToSaved(library: OfficeArtLibrary): OfficeSavedA
     arts: library.arts.map((piece) => ({ id: piece.id, data: officeBytesToBase64(piece.pixels.data) })),
     colors: [...library.colors],
     ...(library.gas ? { gas: library.gas } : {}),
+    // 없어도 되는 칸: 직접 그린 소품이 하나도 없으면 두지 않는다(예전 파일을 다시 쓴 글이 글자 하나 다르지 않게).
+    ...(library.deskArts && library.deskArts.length > 0 ? { deskArts: library.deskArts.map((piece) => ({ id: piece.id, data: officeBytesToBase64(piece.pixels.data) })) } : {}),
   };
 }
 
-export type OfficeArtChange = { type: 'avatar' } | { type: 'art'; id: string } | { type: 'removed'; id: string } | { type: 'gas' };
+export type OfficeArtChange =
+  | { type: 'avatar' } | { type: 'art'; id: string } | { type: 'removed'; id: string } | { type: 'gas' }
+  /** 책상 위의 직접 그린 소품: 점이 바뀌었거나 새로 생겼다 / 지워졌다. */
+  | { type: 'deskArt'; id: string } | { type: 'deskArtRemoved'; id: string };
 
 export interface OfficeArtState {
   /** 내 캐릭터의 서 있는 그림 네 장. 고친 적이 없으면 기본 캐릭터다. */
@@ -90,6 +112,8 @@ export interface OfficeArtState {
   colors: readonly string[];
   /** 내 방구 색(#rrggbb). 고른 적이 없으면 null(기본 색). */
   gas: string | null;
+  /** 책상 위에 올리는 직접 그린 소품. */
+  deskArts: readonly OfficeDeskArtPiece[];
   /** 그림의 점이 바뀔 때마다 하나씩 는다(작은 그림 목록을 다시 그릴 때를 안다). */
   rev: number;
 }
@@ -107,6 +131,7 @@ export interface OfficeArtStoreOptions {
 
 export const OFFICE_ART_LIMIT_NOTE = `그림은 ${OFFICE_MAX_ARTS}개까지 만들 수 있어요.`;
 export const OFFICE_ART_LOCKED_NOTE = '지금은 그림을 저장할 수 없어 새 그림을 만들지 않아요.';
+export const OFFICE_DESK_ART_LIMIT_NOTE = `직접 그린 소품은 ${OFFICE_MAX_DESK_ARTS}개까지 만들 수 있어요.`;
 
 export class OfficeArtStore {
   private state: OfficeArtState;
@@ -119,10 +144,11 @@ export class OfficeArtStore {
   constructor(options: OfficeArtStoreOptions) {
     this.onCommit = options.onCommit;
     this.writable = options.writable !== false;
-    const { avatar, arts, colors, gas } = options.initial;
+    const { avatar, arts, colors, gas, deskArts } = options.initial;
     this.state = {
       avatar: avatar ?? officeArtFromPalette(OFFICE_DEFAULT_PALETTE), custom: avatar !== null,
-      arts: arts.slice(0, OFFICE_MAX_ARTS), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), gas: gas ?? null, rev: 0,
+      arts: arts.slice(0, OFFICE_MAX_ARTS), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), gas: gas ?? null,
+      deskArts: (deskArts ?? []).slice(0, OFFICE_MAX_DESK_ARTS), rev: 0,
     };
   }
 
@@ -138,8 +164,11 @@ export class OfficeArtStore {
 
   /** 지금 가진 것을 파일에 담을 모양으로. 고치지 않은 기본 캐릭터는 담지 않는다. */
   library(): OfficeArtLibrary {
-    const { avatar, custom, arts, colors, gas } = this.state;
-    return gas ? { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors], gas } : { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors] };
+    const { avatar, custom, arts, colors, gas, deskArts } = this.state;
+    const library: OfficeArtLibrary = { avatar: custom ? avatar : null, arts: [...arts], colors: [...colors] };
+    if (gas) library.gas = gas;
+    if (deskArts.length > 0) library.deskArts = [...deskArts];
+    return library;
   }
 
   piece(id: string): OfficeArtPiece | null {
@@ -185,6 +214,44 @@ export class OfficeArtStore {
   removeArt(id: string): boolean {
     if (!this.piece(id)) return false;
     this.put({ ...this.state, arts: this.state.arts.filter((item) => item.id !== id), rev: this.state.rev + 1 }, { type: 'removed', id }, true);
+    return true;
+  }
+
+  // ─── 책상 위의 직접 그린 소품(16×16점) ───
+
+  deskArt(id: string): OfficeDeskArtPiece | null {
+    return this.state.deskArts.find((item) => item.id === id) ?? null;
+  }
+
+  /** 편집기에 넘길 직접 그린 소품. 없는 id 면 null. */
+  deskArtDoc(id: string): OfficePixelDoc | null {
+    const piece = this.deskArt(id);
+    return piece ? { kind: 'art', layers: { A: piece.pixels }, cur: 'A' } : null;
+  }
+
+  /** 편집기가 직접 그린 소품의 점을 바꿨다. save 면 한 획이 끝난 것이다. */
+  touchDeskArt(id: string, save: boolean): void {
+    if (!this.deskArt(id)) return;
+    this.put({ ...this.state, rev: this.state.rev + 1 }, { type: 'deskArt', id }, save);
+  }
+
+  /** 빈 소품 그림을 하나 만든다. 한도에 닿았거나 저장할 수 없는 날이면 null. 번호는 지금 있는 것 가운데 가장 큰 번호의 다음이다. */
+  createDeskArt(): OfficeDeskArtPiece | null {
+    const { deskArts } = this.state;
+    if (!this.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS) return null;
+    let n = 1;
+    for (const item of deskArts) n = Math.max(n, (officeDeskArtNumber(item.id) ?? 0) + 1);
+    const id = officeDeskArtId(n);
+    if (!id) return null;
+    const piece: OfficeDeskArtPiece = { id, pixels: createOfficePixels(OFFICE_DESK_ART_SIZE, OFFICE_DESK_ART_SIZE) };
+    this.put({ ...this.state, deskArts: [...deskArts, piece], rev: this.state.rev + 1 }, { type: 'deskArt', id }, true);
+    return piece;
+  }
+
+  /** 소품 그림을 지운다. 책상에 올려 둔 것은 부르는 쪽이 먼저 치운다(OfficeDeskStore.dropKind). 없는 id 면 false. */
+  removeDeskArt(id: string): boolean {
+    if (!this.deskArt(id)) return false;
+    this.put({ ...this.state, deskArts: this.state.deskArts.filter((item) => item.id !== id), rev: this.state.rev + 1 }, { type: 'deskArtRemoved', id }, true);
     return true;
   }
 

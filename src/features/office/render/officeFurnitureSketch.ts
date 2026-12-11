@@ -3,6 +3,9 @@
  * 장면과 같은 그리는 법(officeFurnitureMesh.ts 의 OFFICE_FURNITURE_BUILDERS)에 '받아 적는 붓'을 넘겨 상자들을 받고, 남쪽 위에서
  * 내려다본 모습(윗면과 앞면)으로 옮긴다. 가구를 더하거나 모양을 고치면 견본도 따라 바뀐다 — 따로 그려 둘 것이 없다.
  * 여기서는 메시도 DOM 도 만들지 않는다 — 점을 채운 그림(OfficePixels)만 돌려준다.
+ *
+ * 같은 붓으로 다른 것도 찍는다(officeSketchShot): 내 책상 패널의 책상 그림과 책상 위 소품(ui/OfficeMyDeskPanel.tsx)이 그렇다.
+ * 그쪽은 한 칸의 점 수를 정해 두고 찍고(cell), 그림 안에서 원점이 어디에 놓였는지(ox · oy)를 받아 소품을 책상 위에 겹쳐 놓는다.
  */
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import { officeFurniture, officeFurnitureInk, officePropOption, officePropTint } from '../domain/officeFurniture.ts';
@@ -32,9 +35,10 @@ interface Quad {
   face: OfficeFace;
 }
 
-interface Origin { x: number; z: number }
+/** 받아 적는 붓이 받는 '묶음': 그 가구의 가운데가 놓인 자리(칸). */
+export interface OfficeSketchAt { x: number; z: number }
 
-function record(quads: Quad[]): OfficeFurniturePen<Origin> {
+function record(quads: Quad[]): OfficeFurniturePen<OfficeSketchAt> {
   return {
     box(at, w, h, d, x, y, z, top, front, _side, faces) {
       const x0 = at.x + x - w / 2, x1 = at.x + x + w / 2, zb = at.z + z - d / 2, zf = at.z + z + d / 2;
@@ -60,18 +64,53 @@ export function officeFurnitureSketch(parts: readonly OfficeSketchPart[], w = OF
   const name = `${w}x${h}|${parts.map((part) => `${part.kind}@${part.x ?? 0},${part.z ?? 0}:${part.tint ?? ''}:${part.look ? JSON.stringify(part.look) : ''}`).join('+')}`;
   const held = cache.get(name);
   if (held !== undefined) return held;
-  const made = paint(parts, w, h);
+  const made = officeSketchShot((pen) => officeSketchParts(pen, parts), { w, h, maxCell: MAX_CELL })?.pixels ?? null;
   cache.set(name, made);
   return made;
 }
 
-function paint(parts: readonly OfficeSketchPart[], w: number, h: number): OfficePixels | null {
-  const quads: Quad[] = [];
+/** 가구(들)를 붓으로 그린다. 모르는 종류나 그리는 법이 없는 것은 건너뛴다. */
+export function officeSketchParts(pen: OfficeFurniturePen<OfficeSketchAt>, parts: readonly OfficeSketchPart[]): void {
   for (const part of parts) {
     const build = officeFurniture(part.kind) ? OFFICE_FURNITURE_BUILDERS[part.kind] : undefined;
     if (!build) continue;
-    build<Origin>(record(quads), { x: part.x ?? 0, z: part.z ?? 0 }, officeFurnitureInk(officePropTint(part)), 0, (key) => officePropOption(part, key));
+    build<OfficeSketchAt>(pen, { x: part.x ?? 0, z: part.z ?? 0 }, officeFurnitureInk(officePropTint(part)), 0, (key) => officePropOption(part, key));
   }
+}
+
+/**
+ * 견본을 찍는 법.
+ *  - 맞춰 찍기({ w, h, maxCell }): 그린 것 전체가 w × h 점 안에 들어오게 맞춘다. 한 칸이 maxCell 점을 넘지 않는다.
+ *  - 정해 찍기({ cell }): 한 칸을 cell 점으로 그대로 찍는다. 그림의 크기는 그린 것에 맞춘다(테두리 한 점씩 더). frame 을 주면
+ *    그린 것 대신 그 범위(화면의 칸 — officeSketchSpot 의 값)를 찍는다: 모니터 수가 달라도 책상 그림의 크기가 같게.
+ */
+export type OfficeSketchLens = { w: number; h: number; maxCell: number } | { cell: number; frame?: { x0: number; y0: number; x1: number; y1: number } };
+
+export interface OfficeSketchShot {
+  pixels: OfficePixels;
+  /** 그림 안에서 원점(x 0 · z 0 · 높이 0)이 놓인 점(왼쪽 위에서 잰 점 수 — 소수일 수 있다). */
+  ox: number;
+  oy: number;
+  /** 한 칸의 점 수. */
+  cell: number;
+  /** 찍은 범위(화면의 칸 — officeSketchSpot 의 값). 다른 것을 같은 크기로 찍을 때 frame 으로 넘긴다. */
+  frame: { x0: number; y0: number; x1: number; y1: number };
+}
+
+/** 세계의 한 점(칸)이 견본에서 어디인지(칸 — 가로는 그대로, 세로는 깊이와 높이를 기울기대로 줄여 더한 값. 아래가 +). */
+export function officeSketchSpot(x: number, y: number, z: number): { x: number; y: number } {
+  return { x, y: z * KZ - y * KY };
+}
+
+/** 견본의 한 점(officeSketchSpot 의 값)이 높이 y 의 평면에서 어디인지(칸). 책상 그림 위에서 끈 자리를 윗면의 자리로 되돌릴 때 쓴다. */
+export function officeSketchSpotBack(sx: number, sy: number, y: number): { x: number; z: number } {
+  return { x: sx, z: (sy + y * KY) / KZ };
+}
+
+/** draw 가 붓으로 그린 것을 한 장으로 찍는다. 그린 것이 없으면 null. 같은 그림을 다시 찍지 않으려면 부르는 쪽이 기억해 둔다. */
+export function officeSketchShot(draw: (pen: OfficeFurniturePen<OfficeSketchAt>) => void, lens: OfficeSketchLens): OfficeSketchShot | null {
+  const quads: Quad[] = [];
+  draw(record(quads));
   if (quads.length === 0) return null;
   // 화면에서의 자리(칸): 가로는 x 그대로, 세로는 깊이와 높이를 기울기대로 줄여 더한다. 세워 둔 그림은 높이를 줄이지 않는다(늘 화면을 본다).
   const up = (quad: Quad, y: number) => (quad.type === 'sprite' ? y : y * KY);
@@ -80,9 +119,18 @@ function paint(parts: readonly OfficeSketchPart[], w: number, h: number): Office
     minX = Math.min(minX, quad.x0); maxX = Math.max(maxX, quad.x1);
     minY = Math.min(minY, quad.z0 * KZ - up(quad, quad.y1)); maxY = Math.max(maxY, quad.z1 * KZ - up(quad, quad.y0));
   }
-  // 테두리 한 점씩을 남기고 맞춘다.
-  const cell = Math.min(MAX_CELL, (w - 2) / Math.max(0.01, maxX - minX), (h - 2) / Math.max(0.01, maxY - minY));
-  const offX = (w - (maxX - minX) * cell) / 2, offY = (h - (maxY - minY) * cell) / 2;
+  let w: number, h: number, cell: number, offX: number, offY: number;
+  if ('cell' in lens) {
+    cell = lens.cell;
+    if (lens.frame) { minX = lens.frame.x0; maxX = lens.frame.x1; minY = lens.frame.y0; maxY = lens.frame.y1; }
+    w = Math.max(1, Math.ceil((maxX - minX) * cell - 1e-6)) + 2; h = Math.max(1, Math.ceil((maxY - minY) * cell - 1e-6)) + 2;
+    offX = 1; offY = 1;
+  } else {
+    w = lens.w; h = lens.h;
+    // 테두리 한 점씩을 남기고 맞춘다.
+    cell = Math.min(lens.maxCell, (w - 2) / Math.max(0.01, maxX - minX), (h - 2) / Math.max(0.01, maxY - minY));
+    offX = (w - (maxX - minX) * cell) / 2; offY = (h - (maxY - minY) * cell) / 2;
+  }
   // 한 점보다 가는 것(파라솔의 기둥, 탁자의 다리, 얇은 상판)이 점 사이로 빠지지 않게 한 점 굵기로 넓힌다.
   const dot = 1 / cell;
   for (const quad of quads) {
@@ -122,5 +170,5 @@ function paint(parts: readonly OfficeSketchPart[], w: number, h: number): Office
     if (colour) { const i = (py * w + px) * 4; art.data[i] = colour[0]; art.data[i + 1] = colour[1]; art.data[i + 2] = colour[2]; art.data[i + 3] = 255; }
   }
   outlineOfficePixels(art);
-  return art;
+  return { pixels: art, ox: offX - minX * cell, oy: offY - minY * cell, cell, frame: { x0: minX, y0: minY, x1: maxX, y1: maxY } };
 }

@@ -10,6 +10,10 @@
  * 시점(기울기와 원근)도 사무실에 들어온 사람이면 누구나 고른다(ui/OfficeViewPanel.tsx — 오른쪽 위의 '시점'). 방의 것이 아니라
  * 보는 사람의 것이라 배치 파일이 아니라 이 PC 의 설정(officeView)에 적는다. 패널은 내 캐릭터·꾸미기와 한 번에 하나만 열린다.
  *
+ * 내 책상(ui/OfficeMyDeskPanel.tsx — 오른쪽 위의 '내 책상', 또는 내 책상을 누르기)도 **꾸미기 권한과 따로** 누구나 연다: 고치는 것은
+ * 자기 책상 위의 소품과 모니터 수뿐이다(domain/officeDeskStore.ts — 권한 값을 받지 않는다). 배치 파일의 myDesk 칸에 함께 적는다.
+ * 무대 옆에 서는 패널이지만 열려 있는 동안 무대는 키와 누르기를 받지 않는다(open 의 'mydesk' — 보드 · 내 자리 화면과 한 번에 하나).
+ *
  * 보드와 내 자리: 무대가 '열어 달라'고 알리면(F · 보드 누르기 · 숫자키 · 아래 오른쪽의 단추) 여기서 패널을 띄운다 — 화이트보드는
  * ui/OfficeWhiteboard.tsx, 공지 게시판은 ui/OfficeNoticeBoard.tsx, 일정표는 ui/OfficeBoardPanel.tsx, 내 자리 화면(기존 대시보드)은 ui/OfficeDeskFrame.tsx.
  * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정, 공지 게시판의 메모지)도 여기서 읽어 무대에 넘긴다.
@@ -37,6 +41,7 @@ import type { OfficeArtLibrary } from './domain/officeArtStore';
 import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRange, officeSharedEvents, officeTodayKey } from './domain/officeCalendar';
 import type { OfficeMonth } from './domain/officeCalendar';
 import { OFFICE_TOOL_HINTS, OfficeDecoStore } from './domain/officeDecoStore';
+import { OfficeDeskStore } from './domain/officeDeskStore';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
 import { officeRoomTitle } from './domain/officeNames';
 import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
@@ -55,20 +60,25 @@ import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeMyDeskPanel } from './ui/OfficeMyDeskPanel';
 import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
 import { OfficeViewPanel } from './ui/OfficeViewPanel';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
 import './office.css';
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
-/** 사무실 위에 열려 있는 것: 보드 패널이거나 내 자리 화면. from 은 그것이 화면에 보이던 자리(거기서부터 커진다). */
-type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null } | { type: 'desk'; from: OfficeScreenRect | null };
+/**
+ * 사무실 위에 열려 있는 것: 보드 패널이거나 내 자리 화면, 또는 내 책상 패널(무대 옆에 선다 — 커지는 움직임이 없어 from 은 늘 null).
+ * from 은 그것이 화면에 보이던 자리(거기서부터 커진다).
+ */
+type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null } | { type: 'desk'; from: OfficeScreenRect | null } | { type: 'mydesk'; from: null };
 
 const noStore = () => () => undefined;
 const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
 const noNotice = () => NOTICE_LOADING;
 const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · 보드는 눌러서 열기 · G 방구 · 창문은 눌러서 여닫기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
+const MYDESK_HINT = '소품을 올리거나 옮기면 사무실의 내 책상이 바로 바뀝니다';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
@@ -92,6 +102,8 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
+  // 내 책상에 내가 해 둔 것(소품과 모니터 수). 꾸미기 권한과 따로다 — 사무실에 들어온 사람이면 누구나 자기 책상을 고친다.
+  const [desk, setDesk] = useState<OfficeDeskStore | null>(null);
   const [note, setNote] = useState('');
   const [artNote, setArtNote] = useState('');
   const [charWanted, setCharWanted] = useState(false);
@@ -109,6 +121,11 @@ export default function OfficeView() {
   // 시점 패널도 같다.
   const viewOpen = viewWanted && !editing && !!store && !!art && problem === 'none';
   useEffect(() => { if (editing) { setCharWanted(false); setViewWanted(false); } }, [editing]);
+  // 내 책상 패널도 옆 패널이라 한 번에 하나다: 꾸미기를 켜거나 시점 · 내 캐릭터를 열면 닫힌다(여는 쪽은 아래의 openMyDesk 가 둘을 닫는다).
+  const deskOpen = open?.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';
+  useEffect(() => {
+    if (editing || charWanted || viewWanted) setOpen((before) => (before?.type === 'mydesk' ? null : before));
+  }, [editing, charWanted, viewWanted]);
 
   // 한 줄 알림(그 보드가 벽에 없어요 등). 잠시 뒤에 걷는 안내로 돌아간다.
   const say = useCallback((text: string) => setNotice(text), []);
@@ -123,6 +140,7 @@ export default function OfficeView() {
     let alive = true;
     setStore(null);
     setArt(null);
+    setDesk(null);
     setCharWanted(false);
     setViewWanted(false);
     setOpen(null);
@@ -134,11 +152,15 @@ export default function OfficeView() {
       setNote(loaded.note);
       setArtNote(loaded.art.note);
       // 바꿀 때마다 바로 저장한다(화면 먼저, 저장은 뒤따라). 실패하면 알리고, 다음에 바꿀 때 통째로 다시 저장한다.
-      const onCommit = loaded.writable
-        ? (deco: Parameters<typeof saveOfficeDeco>[1]) => {
-          saveOfficeDeco(bridge, deco).then(() => { if (alive) setNote(''); }, () => { if (alive) setNote(OFFICE_DECO_NOTES.saveFailed); });
-        }
-        : undefined;
+      // 배치와 내 책상은 한 파일이다: 어느 쪽이 바뀌든 둘의 지금 값을 함께 적는다. 내 책상은 꾸미기 권한을 보지 않는다.
+      const save = (deco: Parameters<typeof saveOfficeDeco>[1], mine: Parameters<typeof saveOfficeDeco>[2]) => {
+        saveOfficeDeco(bridge, deco, mine).then(() => { if (alive) setNote(''); }, () => { if (alive) setNote(OFFICE_DECO_NOTES.saveFailed); });
+      };
+      const deskStore = new OfficeDeskStore({
+        initial: loaded.myDesk,
+        onCommit: loaded.writable ? (mine) => { save(decoStore.getState().deco, mine); } : undefined,
+      });
+      const onCommit = loaded.writable ? (deco: Parameters<typeof saveOfficeDeco>[1]) => { save(deco, deskStore.getState()); } : undefined;
       // 그림도 한 획이 끝날 때마다 저장한다. 읽지 못한 파일은 덮어쓰지 않는다.
       const onArtCommit = loaded.art.writable
         ? (library: OfficeArtLibrary) => {
@@ -150,6 +172,7 @@ export default function OfficeView() {
       // 꾸미기에서 직접 고른 색(가구 · 벽 · 바닥 · 무늬)은 그림 파일의 '내 색'에 모은다: 도트 편집기와 한 벌이고, 껐다 켜도 남는다.
       const decoStore = new OfficeDecoStore({ initial: loaded.deco, canEdit, onCommit });
       decoStore.setRecent({ list: () => artStore.getState().colors, remember: (hex) => artStore.rememberColor(hex) });
+      setDesk(deskStore);
       setStore(decoStore);
     });
     return () => { alive = false; };
@@ -416,14 +439,16 @@ export default function OfficeView() {
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !store || !art) return undefined;
+    if (!host || !store || !art || !desk) return undefined;
     let stage: OfficeStage | null = null;
     try {
       stage = new OfficeStage(host, {
-        deco: store, art, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
+        deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
+        // 내 책상 패널: 옆 패널은 한 번에 하나라 시점 · 내 캐릭터를 닫고 연다.
+        onOpenMyDesk: () => { setCharWanted(false); setViewWanted(false); setOpen({ type: 'mydesk', from: null }); },
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
@@ -443,7 +468,7 @@ export default function OfficeView() {
       airSignal.set(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, say, airSignal, keepViewTurn]);
+  }, [attempt, store, art, desk, say, airSignal, keepViewTurn]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -467,9 +492,12 @@ export default function OfficeView() {
   }, [prefsReady, startAtDesk, attempt, store, art]);
 
   const close = useCallback(() => setOpen(null), []);
+  /** 내 책상 패널을 닫고 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
+  const closeMyDesk = useCallback(() => { setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusStage(); }, [focusStage]);
   const openCalendar = useCallback(() => { setOpen(null); useAppStore.getState().setView('schedule'); }, []);
   const board = open?.type === 'board' ? open.board : null;
-  const quickShown = !!store && !!art && problem === 'none' && !editing;
+  // 내 책상 패널이 열려 있는 동안에는 무대가 키와 누르기를 받지 않는다: 바로 여는 단추와 방구 단추도 감춘다.
+  const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
 
   return (
     <section className="office-view" aria-label="사무실">
@@ -500,6 +528,12 @@ export default function OfficeView() {
               {charOpen ? '캐릭터 그리기 끝내기' : '내 캐릭터'}
             </button>
           )}
+          {/* 내 책상: 꾸미기 권한과 따로, 사무실에 들어온 사람이면 누구나 연다(자기 책상 위만 고친다). */}
+          {art && store && desk && problem === 'none' && !editing && (
+            <button type="button" className="office-mydesk-toggle" aria-pressed={deskOpen} onClick={() => { if (deskOpen) closeMyDesk(); else stageRef.current?.myDesk(); }}>
+              내 책상
+            </button>
+          )}
           {canEdit && store && problem === 'none' && (
             <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={() => store.setOn(!editing)}>
               {editing ? '꾸미기 끝내기' : '꾸미기'}
@@ -524,7 +558,7 @@ export default function OfficeView() {
         {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
         {problem === 'none' && (editing
           ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
-          : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : WALK_HINT)}</p>)}
+          : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? MYDESK_HINT : WALK_HINT)}</p>)}
         {problem !== 'none' && (
           <div className="office-problem" role="alert">
             <p>
@@ -538,6 +572,10 @@ export default function OfficeView() {
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={() => setCharWanted(false)} />}
+      {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
+      {deskOpen && store && art && desk && (
+        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} onClose={closeMyDesk} />
+      )}
       {viewOpen && (
         <OfficeViewPanel angle={viewAngle} turn={viewTurn} onChange={changeViewAngle} onTurn={changeViewTurn}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={() => setViewWanted(false)}
