@@ -72,26 +72,6 @@ export function ColorPick({ label, value, onLive, onDone }: { label: string; val
   );
 }
 
-/**
- * 몇 가지 가운데 하나를 고르는 한 줄(이름표 + 단추들 — 비침 · 블라인드 · 문짝 · 창의 모양). 방향키로 옮겨 다니고,
- * 마우스로 고르면 포커스를 무대에 돌려준다(위의 규칙). hint 는 묶음의 읽어 주는 이름(없으면 label).
- */
-export function Choices<T extends string | number>({ label, hint, items, value, name, onPick }: {
-  label: string; hint?: string; items: readonly T[]; value: T; name: (item: T) => string; onPick: (item: T) => void;
-}) {
-  const settle = useOfficeSettle();
-  return (
-    <div className="office-deco-opt">
-      <span>{label}</span>
-      <div className="office-deco-row" role="group" aria-label={hint ?? label} onKeyDown={(event) => officeRoveKeys(event)}>
-        {items.map((item) => (
-          <button key={String(item)} type="button" className="office-deco-btn" aria-pressed={value === item} onClick={(event) => { onPick(item); settle(event); }}>{name(item)}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /** 색 견본 한 줄(wrap 이면 여러 줄로 접힌다). 누르면 그 색. 방향키로 옮겨 다닌다. */
 export function Swatches({ label, colors, value, onPick, wrap = false }: { label: string; colors: readonly string[]; value: string | null; onPick: (hex: string) => void; wrap?: boolean }) {
   const settle = useOfficeSettle();

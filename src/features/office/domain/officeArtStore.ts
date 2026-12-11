@@ -196,6 +196,17 @@ export class OfficeArtStore {
     this.onCommit?.(this.library());
   }
 
+  /**
+   * 꾸미기에서 '직접 고르기'로 고른 색(가구 · 벽 · 바닥 · 무늬의 둘째 색): '내 색'의 맨 앞으로 옮긴다 — 가장 최근에 고른 것이 앞이다.
+   * 이미 맨 앞이면 아무 일도 없다(저장도 하지 않는다). 도트 편집기의 내 색과 한 벌이라, 여기서 고른 색을 그림에도 쓸 수 있다.
+   */
+  rememberColor(hex: string): void {
+    if (!/^#[0-9a-f]{6}$/.test(hex) || this.state.colors[0] === hex) return;
+    this.state = { ...this.state, colors: [hex, ...this.state.colors.filter((item) => item !== hex)].slice(0, OFFICE_MAX_MY_COLORS) };
+    for (const listener of [...this.listeners]) listener();
+    this.onCommit?.(this.library());
+  }
+
   /** 내 방구 색을 고른다(#rrggbb). 그림 파일에 함께 저장된다 — 저장할 수 없는 날에는 이번에만 쓴다. */
   setGasColor(hex: string): boolean {
     if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
