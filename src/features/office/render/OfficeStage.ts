@@ -74,7 +74,7 @@ import {
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
-import { officeSeatLabels } from '../domain/officeNames';
+import { officeSeatLabels, officeSeatLabelsMoved } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import type { OfficeAim } from '../domain/officeRooms';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
@@ -608,8 +608,11 @@ export class OfficeStage {
     this.syncSeatLabels();
   }
 
-  /** 자리 이름표를 지금의 배치 · 꾸미기 상태 · 설정에 맞춘다. 달라진 것이 있으면 한 장 다시 그린다. */
-  private syncSeatLabels(): void {
+  /**
+   * 자리 이름표를 지금의 배치 · 꾸미기 상태 · 설정에 맞춘다. 달라진 것이 있으면 한 장 다시 그린다.
+   * hauled 는 지금 끌어 옮겨 보이는 가구들의 가운데(syncDeco 가 movePropTo 에 준 값) — 배치는 놓을 때 바뀌므로, 끄는 동안의 이름표는 이것을 따라간다.
+   */
+  private syncSeatLabels(hauled?: ReadonlyArray<{ id: string; cx: number; cz: number }>): void {
     const labels = this.seatLabels;
     if (!labels || this.disposed) return;
     const { deco, edit } = this.deco.getState(), shown = edit.on || this.seatNamesOn, props = deco.layout.props;
@@ -618,7 +621,17 @@ export class OfficeStage {
       this.labelProps = props; this.labelSeat = deco.mySeat;
       this.labelList = officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
     }
-    if (labels.set(this.labelList, shown)) this.wake();
+    let list = this.labelList;
+    if (shown && hauled && hauled.length > 0 && list.length > 0) {
+      const moved = new Map<string, { dx: number; dz: number }>();
+      for (const item of hauled) {
+        if (!list.some((label) => label.id === item.id)) continue;
+        const prop = props.find((one) => one.id === item.id), size = prop ? officePropSize(prop) : null;
+        if (prop && size) moved.set(item.id, { dx: item.cx - (prop.x + size.w / 2), dz: item.cz - (prop.z + size.d / 2) });
+      }
+      list = officeSeatLabelsMoved(list, moved);
+    }
+    if (labels.set(list, shown)) this.wake();
   }
 
   /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
@@ -880,7 +893,11 @@ export class OfficeStage {
     scene.setPicks(group ? group.items.map((item) => item.box) : null, group ? group.ok : true);
     scene.setBand(this.deco.getBand());
     this.syncEditCursor();
-    this.syncSeatLabels();
+    // 끄는 동안의 이름표는 옮겨 보이는 가구를 따라간다(위에서 movePropTo 에 준 것과 같은 가운데).
+    const dragSize = !group?.dragging && selection?.dragging ? officePropSize(selection.prop) : null;
+    const hauled = group?.dragging ? group.items
+      : selection && dragSize ? [{ id: selection.prop.id, cx: selection.prop.x + dragSize.w / 2, cz: selection.prop.z + dragSize.d / 2 }] : undefined;
+    this.syncSeatLabels(hauled);
     this.wake();
   };
 
@@ -1196,7 +1213,9 @@ export class OfficeStage {
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {
-      labels.face(this.camera);
+      // 한 칸이 화면에서 몇 점인지 알려 준다: 멀리 물러났을 때 글자가 읽히는 크기 아래로 내려가지 않게.
+      const view = this.view;
+      labels.face(this.camera, view ? OFFICE_TEXEL * view.scale / view.minify / (window.devicePixelRatio || 1) : 0);
       renderer.render(labels.scene, this.camera);
       calls += renderer.info.render.calls;
     }
