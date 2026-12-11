@@ -16,6 +16,8 @@ import { createOfficePixels, fillOfficeRect } from '../src/features/office/domai
 import { officeFloorPaint } from '../src/features/office/domain/officeRooms.ts';
 import { OFFICE_FLOOR_TILE_CELLS, officeFloorPixels, officeVentPixels, officeWallPixels, officeWallTones } from '../src/features/office/domain/officeRoomArt.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
+import { officeTurnPointBack } from '../src/features/office/domain/officeTurn.ts';
+import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import { OFFICE_CURB_HEIGHT, OfficeScene, officePixelTexture } from '../src/features/office/render/OfficeScene.ts';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from '../src/features/office/render/officeColor.ts';
 
@@ -983,4 +985,53 @@ test('furniture colours: dragging through a hundred colours leaves only the ones
   }
   scene.dispose();
   assert.equal(disposed, seen.size, 'and leaving disposes the rest');
+});
+
+test('foot shadows lie wide across the screen whichever way the view is turned: people, plants, and the thing about to be put down', () => {
+  const scene = new OfficeScene(painter);
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTE);
+  const plants: OfficeProp[] = [{ id: 'a', kind: 'plant', x: 2, z: 2, rot: 0 }, { id: 'b', kind: 'tree', x: 4, z: 2, rot: 1 }];
+  const blobs = () => {
+    const found: Mesh[] = [];
+    scene.world.traverse((object) => { if ((object as Mesh).isMesh && (object as Mesh).geometry.type === 'CircleGeometry') found.push(object as Mesh); });
+    return found;
+  };
+  // The circle lies on the floor: its own x is the floor's x and its own y is the floor's z. Seen from the side (turned once or three
+  // times) the floor's z is what runs across the screen, so that is where the long axis has to be.
+  const check = (turn: OfficeTurn, count: number, label: string) => {
+    const across = Math.abs(officeTurnPointBack(turn, 1, 0).x) === 1 ? 'x' : 'y', into = across === 'x' ? 'y' : 'x', found = blobs();
+    assert.equal(found.length, count, `${label}: every shadow is there`);
+    for (const blob of found) {
+      assert.ok([0.3, 0.42].includes(blob.scale[across]), `${label}: as wide across the screen as it was made (${blob.scale[across]})`);
+      assert.equal(blob.scale[into], blob.scale[across] * 0.75, `${label}: and three quarters of that into the screen`);
+      assert.equal(blob.scale.z, 1);
+    }
+  };
+  scene.addPerson(art);
+  scene.setProps(plants);
+  scene.setGhost([{ kind: 'plant', x: 0, z: 0, rot: 0 }]);
+  check(0, 4, 'not turned');
+  assert.deepEqual(blobs().map((blob) => [blob.scale.x, blob.scale.y]).sort((one, other) => one[0] - other[0]), [[0.3, 0.3 * 0.75], [0.3, 0.3 * 0.75], [0.3, 0.3 * 0.75], [0.42, 0.42 * 0.75]], 'the numbers they always had');
+  for (const turn of [1, 2, 3, 0, 3, 1, 0] as OfficeTurn[]) {
+    scene.setTurn(turn);
+    check(turn, 4, `turned to ${turn}`);
+  }
+  assert.deepEqual(blobs().map((blob) => [blob.scale.x, blob.scale.y]).sort((one, other) => one[0] - other[0]), [[0.3, 0.3 * 0.75], [0.3, 0.3 * 0.75], [0.3, 0.3 * 0.75], [0.42, 0.42 * 0.75]], 'and back: exactly the numbers they had');
+  // made while the view is turned: someone who comes in, furniture rebuilt, another thing picked to put down
+  scene.setTurn(1);
+  scene.addPerson(art);
+  check(1, 5, 'someone came in while turned');
+  scene.setProps([...plants, { id: 'c', kind: 'plant', x: 6, z: 2, rot: 0 }]);
+  check(1, 6, 'furniture rebuilt while turned');
+  scene.setGhost([{ kind: 'tree', x: 0, z: 0, rot: 0 }, { kind: 'plant', x: 1, z: 0, rot: 0 }]);
+  check(1, 7, 'another thing to put down while turned');
+  scene.setTurn(2);
+  check(2, 7, 'turned to the back');
+  scene.setProps(plants);
+  scene.setGhost(null);
+  check(2, 4, 'rebuilt at the back');
+  scene.setTurn(3);
+  check(3, 4, 'turned to the other side');
+  scene.dispose();
 });
