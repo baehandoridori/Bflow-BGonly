@@ -37,7 +37,7 @@ import {
 import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
-import { OFFICE_WALL_DROP_SECONDS, officeWallHides } from '../domain/officeCamera.ts';
+import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
 import { OFFICE_DESK_ART_CELLS } from '../domain/officeDeskTop.ts';
 import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
@@ -153,6 +153,12 @@ interface DoorLeaf {
   mid: number;
   half: number;
   line: number;
+  /**
+   * 닫혀 있으면 뒤에 선 나를 가리는 문짝인지(카메라를 마주 보는 벽의 나무 · 젖빛 문짝)와, 그 문의 위 끝 높이.
+   * 그런 문짝은 가까이 가지 않아도 나를 가리는 동안 열어 둔다 — 맑은 유리 벽은 나를 가려도 내려가지 않아서, 닫힌 문짝 뒤에 서면 몸이 묻힌다.
+   */
+  solid: boolean;
+  top: number;
   /** 0 = 닫힘, 1 = 다 열림. */
   t: number;
 }
@@ -327,7 +333,23 @@ export class OfficeScene {
       group.matrix.set(c, 0, s, 0, 0, 1, 0, 0, 0 - s, 0, c, 0, 0, 0, 0, 1);
       group.matrixWorldNeedsUpdate = true;
     }
+    this.layShadows(this.actors);
+    this.layShadows(this.ghost);
     return true;
+  }
+
+  /**
+   * 발밑 그림자(사람 · 화분 · 세워 둔 그림 · 그 미리 보기)는 화면에서 가로로 긴 타원이다. 바닥에 눕힌 것이라 옆에서 보는 방향(1 · 3)에서는
+   * 그대로 두면 좁고 깊게 보인다 — 그때는 두 축을 바꿔 눕힌다. 방향 0 · 2 에서는 지은 값 그대로다(숫자 하나 달라지지 않는다).
+   */
+  private layShadow(blob: Object3D): void {
+    const wide = Math.max(blob.scale.x, blob.scale.y), deep = Math.min(blob.scale.x, blob.scale.y);
+    if (this.turn % 2 === 1) blob.scale.set(deep, wide, 1); else blob.scale.set(wide, deep, 1);
+  }
+
+  /** root 아래의 발밑 그림자를 모두 지금 방향에 맞게 눕힌다. 그림자는 모두 같은 원 하나(shadowGeometry)를 쓴다. */
+  private layShadows(root: Object3D): void {
+    root.traverse((child) => { if ((child as Mesh).geometry === this.shadowGeometry) this.layShadow(child); });
   }
 
   /** 지금 방을 지어 둔 방향. */
@@ -529,10 +551,16 @@ export class OfficeScene {
       return { from: doors[a].from, to: doors[b].to };
     };
     const leafArt = new Map<string, { face: MeshBasicMaterial; edge: MeshBasicMaterial }>();
-    /** 문짝 한 장을 문틀 사이(from~to)에 세운다. hingeAtFrom 이면 from 쪽 문틀로 접힌다. 상자지만 바닥에서 띄워 둔 그림이다(걷기는 문 자리가 정한다). */
-    const leaf = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, kind: 'wood' | 'glass' | 'frost', wallHex: string, hingeAtFrom: boolean, door: { from: number; to: number }, line: number) => {
+    /**
+     * 문짝 한 장을 문틀 사이(from~to)에 세운다. 상자지만 바닥에서 띄워 둔 그림이다(걷기는 문 자리가 정한다).
+     * 접히는 곳은 그 문이 든 넓은 문(door — 나란히 붙은 문들)의 **가까운 바깥 문틀**이다(inset 은 문틀 기둥의 폭). 문이 셋 이상
+     * 나란하면 가운데 문짝도 제 자리의 끝이 아니라 바깥 문틀로 가서 옆 문짝 곁에 겹쳐 선다 — 제 끝으로 접으면 열린 문짝이
+     * 지나다니는 길 한가운데에 서고 사람이 그것을 뚫고 지나간다. 문이 하나 · 둘이면 예전과 같은 자리다.
+     */
+    const leaf = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, kind: 'wood' | 'glass' | 'frost', wallHex: string, door: { from: number; to: number }, inset: number, line: number) => {
       const length = to - from, h = top - LEAF_LIFT;
       if (length <= 0.05 || h <= 0.1) return;
+      const hingeAtFrom = (from + to) / 2 <= (door.from + door.to) / 2 + 1e-6;
       const key = `${wallHex}|${kind}|${length.toFixed(3)}|${h.toFixed(3)}`;
       let art = leafArt.get(key);
       if (!art) {
@@ -551,14 +579,15 @@ export class OfficeScene {
       }
       uv.needsUpdate = true;
       const mesh = new Mesh(geometry, alongX ? [edge, edge, edge, edge, face, face] : [face, face, edge, edge, edge, edge]);
-      const off = (hingeAtFrom ? 1 : -1) * length / 2;
+      // 경첩은 넓은 문의 바깥 문틀이고, 문짝은 거기서 제 자리만큼 떨어져 있다: 묶음을 벽을 따라 줄이면 문틀 쪽으로 차례로 겹친다.
+      const hinge = hingeAtFrom ? door.from + inset : door.to - inset, off = (from + to) / 2 - hinge;
       mesh.position.set(alongX ? off : 0, LEAF_LIFT + h / 2, alongX ? 0 : off);
       if (kind !== 'wood') mesh.renderOrder = GLASS_ORDER;
-      const pivot = new Group(), hinge = hingeAtFrom ? from : to;
+      const pivot = new Group();
       pivot.position.set(alongX ? hinge : across, 0, alongX ? across : hinge);
       pivot.add(mesh);
       parent.add(pivot);
-      this.doorLeaves.push({ pivot, alongX, mid: (door.from + door.to) / 2, half: (door.to - door.from) / 2, line, t: 0 });
+      this.doorLeaves.push({ pivot, alongX, mid: (door.from + door.to) / 2, half: (door.to - door.from) / 2, line, solid: alongX && kind !== 'glass', top, t: 0 });
     };
 
     for (const piece of plan.pieces) {
@@ -607,10 +636,10 @@ export class OfficeScene {
           if (!joinedAfter) wallBox(host, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
           if (!railed) wallBox(up, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
           sill(true, door.from, door.to, across, sillHex);
-          // 문짝: 나란히 붙은 문은 바깥쪽 문틀로 접힌다(가운데에서 갈라져 열리는 넓은 문).
+          // 문짝: 나란히 붙은 문은 바깥쪽 문틀로 접힌다(가운데에서 갈라져 열리는 넓은 문 — 셋 이상이면 가운데 문짝도 바깥 문틀로).
           if (door.item.leaf) {
             leaf(host, true, door.from + (joinedBefore ? 0 : DOOR_FRAME), door.to - (joinedAfter ? 0 : DOOR_FRAME), across, railed ? RAIL : y1 - DOOR_FRAME,
-              door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
+              door.item.leaf, wallHex, doorway(piece.doors, index), DOOR_FRAME, run.line);
           }
           at = door.to;
         }
@@ -648,11 +677,8 @@ export class OfficeScene {
           if (look && !railed) glassBox(this.roomWorld, false, door.from, door.to, across, thick, y1, h - y1, wallHex, look);
           else if (!railed) wallBox(this.roomWorld, false, door.from, door.to, across, thick, y1, h - y1, [inner, far, top, frame, side, side]);
           sill(false, door.from, door.to, across, sillHex);
-          if (door.item.leaf) {
-            const before = piece.doors[index - 1], after = piece.doors[index + 1];
-            const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
-            leaf(this.roomWorld, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, !(joinedBefore && !joinedAfter), doorway(piece.doors, index), run.line);
-          }
+          // (세로 벽의 문에는 문틀 기둥이 없다: 문짝은 문 자리의 끝에서 끝까지, 접히는 곳은 넓은 문의 바깥 끝이다.)
+          if (door.item.leaf) leaf(this.roomWorld, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, doorway(piece.doors, index), 0, run.line);
           at = door.to;
         }
         solid(at, piece.b);
@@ -828,18 +854,26 @@ export class OfficeScene {
    * 문짝을 사람들의 자리에 맞춰 열고 닫는다(한 장마다 부른다). 문 자리 가까이에 누가 있으면 열리고, 없으면 닫힌다.
    * 아직 움직이는 중이면 true — 무대가 계속 그린다. instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다.
    * 걷기와는 상관없다: 문 자리는 문짝이 있든 없든 늘 지나갈 수 있다.
+   *
+   * watch(내 자리와 카메라의 자리)를 주면, 뒤가 비치지 않는 문짝(나무 · 젖빛)은 **닫힌 채로 나를 가릴 자리에 내가 서 있는 동안에도** 연다.
+   * 보통 벽은 나를 가리면 문짝째 내려가지만 맑은 유리 벽은 서 있어서(stepWalls), 그 벽의 닫힌 문짝 뒤에 서면 몸이 문짝에 묻힌다.
+   * 가리는지는 벽과 같은 잣대(officeWallHides)를 문의 높이로 잰다 — 시점을 바꿔도 돌려 봐도 같은 답이다.
    */
-  stepDoors(people: ReadonlyArray<{ x: number; z: number }>, dt: number, instant: boolean): boolean {
+  stepDoors(people: ReadonlyArray<{ x: number; z: number }>, dt: number, instant: boolean, watch?: { me: { x: number; z: number }; eye?: OfficeEye | null }): boolean {
     const snap = instant || this.doorsFresh;
     this.doorsFresh = false;
     let moving = false;
     // 문짝은 화면에서 본 틀에 지어져 있다: 사람의 자리도 그 틀로 옮겨 본다(방향 0 이면 받은 값 그대로).
     const turn = this.turn, seen = turn === 0 ? people : people.map((person) => officeTurnPoint(turn, person.x, person.z));
+    const me = !watch ? null : turn === 0 ? watch.me : officeTurnPoint(turn, watch.me.x, watch.me.z);
+    const eye = watch?.eye ? officeTurnEye(turn, watch.eye) : null;
+    // 옆으로는 '문 가까이'와 같은 폭까지만 본다(벽 가림의 옆 여유는 그보다 넓다): 문 옆 칸의 유리 뒤에 서 있으면 문은 닫혀 있다.
+    const trim = OFFICE_WALL_HIDE_SIDE - DOOR_SIDE_REACH;
     for (const door of this.doorLeaves) {
       const near = seen.some((person) => {
         const along = door.alongX ? person.x : person.z, cross = door.alongX ? person.z : person.x;
         return Math.abs(along - door.mid) <= door.half + DOOR_SIDE_REACH && Math.abs(cross - door.line) <= OFFICE_DOOR_OPEN_REACH;
-      });
+      }) || (!!me && door.solid && officeWallHides({ line: door.line, from: door.mid - door.half + trim, to: door.mid + door.half - trim }, me, eye, door.top));
       const target = near ? 1 : 0;
       if (door.t === target) continue;
       const step = Math.max(0, dt) / DOOR_SECONDS;
@@ -919,6 +953,7 @@ export class OfficeScene {
     mesh.frustumCulled = false;
     const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.3 * 0.75, 1);
+    this.layShadow(shadow);
     this.actors.add(shadow, mesh);
     return { mesh, shadow, textures, frame: 'D0' };
   }
@@ -990,6 +1025,8 @@ export class OfficeScene {
     }
     this.kit.collect(null);
     this.buildDeskTop();
+    // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
+    if (this.turn % 2 === 1) this.layShadows(this.propActors);
     this.sweepPaints();
   }
 
@@ -1069,6 +1106,7 @@ export class OfficeScene {
       this.kit.collect(this.ghostPaints);
       for (const part of parts) buildOfficeProp(this.kit, part, this.ghost, GHOST_LIFT);
       this.kit.collect(null);
+      if (this.turn % 2 === 1) this.layShadows(this.ghost);
     }
     this.sweepPaints();
   }
