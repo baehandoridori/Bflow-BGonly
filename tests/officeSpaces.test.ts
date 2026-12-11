@@ -558,6 +558,38 @@ test('the wall between the office and a terrace against it is the building\'s wa
   scene.dispose();
 });
 
+test('glass between the office and a terrace does not show the side that is not drawn: a dark panel stands in it, except while decorating', () => {
+  const glass: OfficeLayout = { ...TOUCHING(), wallSkins: [{ dir: 'h', line: 5, from: 5, to: 8, kind: 'glass' }] };
+  assert.deepEqual(parseOfficeLayout(clone(glass))?.wallSkins, glass.wallSkins);
+  // thin boxes on the wall line: the one in the doorway, and one behind the glass
+  const panels = (scene: ReturnType<typeof createProbeScene>) => sceneWalls(scene).boxes
+    .filter((box) => Math.abs((box.z0 + box.z1) / 2 - 5) < 0.2 && box.z1 - box.z0 <= 0.05)
+    .map((box) => [Number(box.x0.toFixed(2)), Number(box.x1.toFixed(2))]).sort((a, b) => a[0] - b[0]);
+  for (const layout of [TOUCHING(), glass]) {
+    const scene = createProbeScene();
+    scene.setRoom(buildOfficeGrid(layout), layout);
+    assert.deepEqual(panels(scene), [], 'nobody chose a space (decorating): both sides are drawn, nothing is covered');
+    for (const view of [0, 1]) {
+      scene.setSpace(view);
+      const seen = panels(scene);
+      assert.equal(seen.length, layout === glass ? 2 : 1, `view ${view}`);
+      assert.ok(seen[0][0] >= 3 && seen[0][1] <= 4, 'the doorway');
+      if (layout === glass) assert.deepEqual(seen[1], [5, 8], 'the whole run of glass');
+    }
+    scene.setSpace(null);
+    assert.deepEqual(panels(scene), []);
+    scene.dispose();
+  }
+  // glass on a wall inside one space (two indoor rooms) is as it was: see-through, nothing behind it
+  const indoor = { ...glass, rooms: glass.rooms.map((one) => ({ ...one })) };
+  delete (indoor.rooms[1] as OfficeRoom).kind;
+  const scene = createProbeScene();
+  scene.setRoom(buildOfficeGrid(indoor), indoor);
+  scene.setSpace(0);
+  assert.deepEqual(panels(scene), []);
+  scene.dispose();
+});
+
 // ─── the whole-office checks ───
 
 test('the office with a terrace passes every whole-office check: apart, touching, and one of Hansol\'s rooms turned into one', () => {

@@ -623,10 +623,14 @@ export class OfficeScene {
     };
 
     const veilPaint = paint('#15121a');
-    /** 두 공간 사이의 문 자리를 가리는 어두운 판: 문 너머(그리지 않는 공간)가 하늘이나 빈 바탕으로 비쳐 보이지 않게. */
-    const veil = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number) => {
-      const mesh = new Mesh(own(new BoxGeometry(alongX ? to - from : 0.02, top, alongX ? 0.02 : to - from)), veilPaint);
-      mesh.position.set(alongX ? (from + to) / 2 : across, top / 2, alongX ? across : (from + to) / 2);
+    /**
+     * 두 공간 사이의 문 자리 · 유리 벽을 가리는 어두운 판(y0~top): 그 너머(그리지 않는 공간)가 하늘이나 빈 바탕으로 비쳐 보이지 않게.
+     * 꾸미는 동안에는 두 공간을 다 그리므로 감춘다(applySpace).
+     */
+    const veil = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, y0 = 0) => {
+      if (to - from <= 0.02 || top - y0 <= 0.02) return;
+      const mesh = new Mesh(own(new BoxGeometry(alongX ? to - from : 0.02, top - y0, alongX ? 0.02 : to - from)), veilPaint);
+      mesh.position.set(alongX ? (from + to) / 2 : across, (y0 + top) / 2, alongX ? across : (from + to) / 2);
       mesh.visible = this.viewSpace !== null;
       parent.add(mesh); this.veils.push(mesh);
     };
@@ -652,6 +656,8 @@ export class OfficeScene {
             if (look) glassBox(up, true, from, to, across, thick, 0, H, wallHex, look);
             else wallBox(up, true, from, to, across, thick, 0, H, full);
             if (!officeWallLookClear(look)) opaque = true;
+            // 두 공간 사이의 유리는 건너편을 그리지 않으니 비치지 않는다: 어두운 판을 대고, 보통 벽처럼 나를 가리면 내려간다.
+            if (between && look) { veil(up, true, from, to, across, H); opaque = true; }
             wallBox(low, true, from, to, across, thick, 0, CURB, curb);
             if (outer) continue;
             // 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠: 낮아져도 '여기는 벽'이 한눈에 보인다.
@@ -672,6 +678,7 @@ export class OfficeScene {
           if (look && !railed) glassBox(up, true, door.from, door.to, across, thick, y1, H - y1, wallHex, look);
           else if (!railed) wallBox(up, true, door.from, door.to, across, thick, y1, H - y1, [side, side, top, frame, plain, side]);
           if (!railed && !officeWallLookClear(look)) opaque = true;
+          if (between && look && !railed) { veil(up, true, door.from, door.to, across, H, y1); opaque = true; }
           // 문 둘을 나란히 붙여 달았으면 사이의 기둥은 세우지 않는다: 넓은 문 하나가 되고, 걸어 지나가는 길 한가운데에 기둥이 서지 않는다.
           const before = piece.doors[index - 1], after = piece.doors[index + 1];
           const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
@@ -710,7 +717,7 @@ export class OfficeScene {
         const solid = (start: number, end: number) => {
           for (const { from, to, look } of parts(piece.skins, start, end)) {
             if (look?.kind === 'rail') railBox(false, from, to, across, thick, wallHex);
-            else if (look) glassBox(this.home, false, from, to, across, thick, 0, h, wallHex, look);
+            else if (look) { glassBox(this.home, false, from, to, across, thick, 0, h, wallHex, look); if (between) veil(this.home, false, from, to, across, h); }
             else wallBox(this.home, false, from, to, across, thick, 0, h, faces);
           }
         };
@@ -720,7 +727,7 @@ export class OfficeScene {
           const look = lookAt(piece.skins, (door.from + door.to) / 2), railed = look?.kind === 'rail', y1 = door.item.y1;
           if (look && !railed) glassBox(this.home, false, door.from, door.to, across, thick, y1, h - y1, wallHex, look);
           else if (!railed) wallBox(this.home, false, door.from, door.to, across, thick, y1, h - y1, [inner, far, top, frame, side, side]);
-          if (between && !railed) veil(this.home, false, door.from, door.to, across, y1);
+          if (between && !railed) veil(this.home, false, door.from, door.to, across, look ? h : y1);
           sill(false, door.from, door.to, across, sillHex);
           // (세로 벽의 문에는 문틀 기둥이 없다: 문짝은 문 자리의 끝에서 끝까지, 접히는 곳은 넓은 문의 바깥 끝이다.)
           if (door.item.leaf) leaf(this.home, false, door.from, door.to, across, railed ? RAIL : y1, door.item.leaf, wallHex, doorway(piece.doors, index), 0, run.line);
