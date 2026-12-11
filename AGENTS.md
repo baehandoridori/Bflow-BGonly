@@ -188,6 +188,9 @@ Supabase(PostgreSQL + Realtime)를 단일 진실의 원천(SSOT)으로 사용. G
 - **2차(v1.155.0)에서 더한 경계.** 바닥: 깔린 바닥에 닿게 깔면 벽 없이 그 방에 이어 붙고(`domain/officeRooms.ts` 의 `officeFloorPaint`, 방식 `join` 이 기본 · `new` 는 벽으로 나뉜 새 방), 이미 나뉜 방은 `officeRoomsMerge` 로 합친다. 벽: 어디에 어떤 조각을 세울지는 `domain/officeWalls.ts` 의 `officeWallPlan` 하나가 정하고 그리는 쪽(`render/OfficeScene.ts`)은 그 평면도만 본다(걷는 규칙과 같은 칸 지도에서 나온다 — 벽을 그리는 쪽에서 따로 계산하지 않는다).
 - 시점(기울기 · 원근)은 방의 것이 아니라 보는 사람의 것이다: 배치 파일이 아니라 개인 설정(`preferences.json` 의 `officeView`, `src/features/office/officeViewPrefs.ts`)에 두고, 설정 파일은 통째로 쓰므로 읽어서 시점만 바꿔 쓴다.
 - 사무실 화이트보드는 자기 그림판(`ui/OfficeWhiteboard*.tsx`, 규칙 `domain/officeWhiteboard.ts`, 그리기 `render/officeWhiteboardPaint.ts`)을 쓴다. 흰 종이가 기본이고(바탕색은 보는 사람의 설정), **파일과 방에 쌓는 획의 모양은 팀 위젯과 같다**: 도형은 브러시 획의 점들로 풀어 저장하고, 지우개는 닿은 획을 잘라 남은 토막으로 바꾸며, 새 종류나 새 칸을 넣지 않는다(옛 버전이 그대로 그린다 — `tests/officeWhiteboardReleased.test.ts` 가 v1.154.0 의 그리기로 고정). 저장만 하는 보드(2번부터)는 그린 뒤 2.5초를 기다려 쓰되, 앱이 꺼질 때(종료 전 쓰기 채널 `onBeforeQuitFlush`)와 패널 밖을 누를 때(로그아웃하러 갈 때)는 기다리지 않고 바로 쓴다.
+- 가구 색 · 바닥 무늬: 방마다의 바닥 무늬는 방 정보의 **없어도 되는 칸** `pattern` 으로만 둔다(`src/shared/officeLayout.ts` 의 `OfficeRoom.pattern`, 읽기 `parseOfficeFloorPattern`). **저장 형식 번호(`OFFICE_LAYOUT_VERSION` 1)는 올리지 않는다** — 기본값(나무 널 · 보통 · 둘째 색 없음)은 파일에 적지 않아 옛 파일은 읽고 다시 써도 그대로이고, 이상한 값이면 그 칸만 버리고 방은 살리며, 이 칸을 모르는 v1.154.0 도 그 칸만 버린다. 직접 그린 타일은 새 형식이 아니라 기존 '바닥 그림'(`art-f…`)을 방에 이어 까는 것이다(`pattern { kind: 'art', art }`). 가구 색(`tint`)은 고른 색 그대로 저장하고 그릴 때만 다듬으며, 가구 종류의 첫 색은 색을 안 고른 가구의 색이라 바꾸지 않는다.
+- 열어 둔 동안에도 무대가 꾸미기 입력을 받는 화면(타일 그리기처럼 오래 걸리는 것)이 방을 기억할 때는 **번호가 아니라 id** 로 기억한다 — 그사이 걷어 내기 · 되돌리기로 방의 순서가 바뀌면 번호는 다른 방을 가리킨다(`OfficeArtDraw` 의 `tileRoomId`).
+- **화면을 떠날 때 배치를 저장하는 코드를 넣지 않는다**: 계정이 바뀌는 순간이면 앞 계정의 배치가 새 계정의 파일에 쓰일 수 있다. 색 창에서 끌던 색은 가게(`OfficeDecoStore`)가 끄던 것이 패널에서 사라지는 순간(다른 가구 · 빈 바닥 · 다른 방) 스스로 저장한다. 누름 없이 화면이 바뀌는 길에서는 저장되지 않는 것을 알고 둔다.
 
 ### 화이트보드 같이 그리기 경계 (v1.155.0)
 
