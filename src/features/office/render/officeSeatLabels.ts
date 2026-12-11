@@ -154,8 +154,11 @@ export class OfficeSeatLabels {
   face(camera: Camera, cellPx = 0): void {
     if (!this.shown || this.plates.size === 0) return;
     const fontPx = cellPx * LABEL_H * FONT_PX / CANVAS_H, grow = fontPx > 0 && fontPx < MIN_FONT_PX ? MIN_FONT_PX / fontPx : 1;
-    if (!this.stale && grow === this.grown && this.faced.equals(camera.quaternion)) return;
-    this.stale = false; this.grown = grow; this.faced.copy(camera.quaternion);
+    // 걷는 동안 카메라는 자리만 옮긴다. 방향을 다시 구하면서 생기는 끝자리의 떨림은 같은 방향으로 본다(이름표가 걷는 중에 단을 바꾸지 않게).
+    const q = camera.quaternion, f = this.faced;
+    const turned = Math.abs(q.x - f.x) + Math.abs(q.y - f.y) + Math.abs(q.z - f.z) + Math.abs(q.w - f.w) > 1e-6;
+    if (!this.stale && grow === this.grown && !turned) return;
+    this.stale = false; this.grown = grow; f.copy(q);
     const { up, right } = this, plates = [...this.plates.values()], tail = TAIL / (CANVAS_H + TAIL);
     up.set(0, 1, 0).applyQuaternion(camera.quaternion);
     right.set(1, 0, 0).applyQuaternion(camera.quaternion);
