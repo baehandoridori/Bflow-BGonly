@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import type { Object3D } from 'three';
+import type { DataTexture, Object3D } from 'three';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeLayout, parseOfficeRoomKind, parseOfficeSavedLayout } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeRoom, OfficeWallItem } from '../src/shared/officeLayout.ts';
 import { officeDecoRoomColor, officeDecoRoomIsTerrace, officeDecoRoomKind, officeDecoRoomPattern } from '../src/features/office/domain/officeDeco.ts';
@@ -10,11 +10,11 @@ import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.t
 import { officeFloorLookKey, officeRoomsSameShape } from '../src/features/office/domain/officeFloorArt.ts';
 import { OFFICE_GAS_STEP, OFFICE_SKY_FLOW, OfficeGas, officeFart } from '../src/features/office/domain/officeGas.ts';
 import { buildOfficeGrid, officeNearestFree, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
-import { officeFAction, officeFPrompt } from '../src/features/office/domain/officeInteract.ts';
+import { officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
-import { createOfficeWalker, sendOfficeWalker } from '../src/features/office/domain/officeMove.ts';
+import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import {
-  OFFICE_INDOOR, OFFICE_PORTAL_REACH, OFFICE_PORTAL_TWIN, officePersonShown, officePortalInReach, officePortalWay, officePortals, officeSpaceAt, officeSpaceBounds,
+  OFFICE_INDOOR, OFFICE_PORTAL_REACH, OFFICE_PORTAL_TWIN, officeGasCellShown, officePersonShown, officePortalInReach, officePortalWay, officePortals, officeSpaceAt, officeSpaceBounds,
   officeNearestFreeShown, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
 } from '../src/features/office/domain/officeSpaces.ts';
 import { officeTurnPoint, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
@@ -346,8 +346,8 @@ test('walking: nothing about the terrace changes where one can walk — a gap is
   const doors = officeSpaceDoors(touching, TOUCHING().wallItems);
   assert.deepEqual(doors, [{ id: 'door-1', flat: true, line: 5, mid: 3.5, sides: [{ space: 1, front: { x: 3.5, z: 5.5 } }, { space: 0, front: { x: 3.5, z: 4.5 } }] }]);
   // near it the line under the stage can say where it leads; a click through it (the floor behind it is not shown) walks to its front
-  assert.deepEqual(officeSpaceDoorNear(doors, 0, { x: 3.2, z: 4.1 }, 1, 1.4), { door: doors[0], to: 1, front: { x: 3.5, z: 4.5 } });
-  assert.deepEqual(officeSpaceDoorNear(doors, 1, { x: 3.9, z: 6.2 }, 1, 1.4), { door: doors[0], to: 0, front: { x: 3.5, z: 5.5 } });
+  assert.deepEqual(officeSpaceDoorNear(doors, 0, { x: 3.2, z: 4.1 }, 1, 1.4), { door: doors[0], to: 1, front: { x: 3.5, z: 4.5 }, beyond: { x: 3.5, z: 5.5 } });
+  assert.deepEqual(officeSpaceDoorNear(doors, 1, { x: 3.9, z: 6.2 }, 1, 1.4), { door: doors[0], to: 0, front: { x: 3.5, z: 5.5 }, beyond: { x: 3.5, z: 4.5 } });
   assert.equal(officeSpaceDoorNear(doors, 0, { x: 6, z: 4.5 }, 1, 1.4), null, 'too far along the wall');
   assert.equal(officeSpaceDoorNear(doors, 0, { x: 3.5, z: 2 }, 1, 1.4), null, 'too far from the wall');
   assert.equal(officeSpaceDoorNear(doors, 2, { x: 3.5, z: 4.5 }, 1, 1.4), null, 'not a door of that space');
@@ -379,11 +379,12 @@ test('F in front of a door to another space goes through it; the line under the 
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /const way = seated \|\| editing \|\| !this\.ways\.length \? null : officePortalInReach\(this\.grid, this\.ways, this\.walker\);/);
   assert.match(stage, /else if \(action\.type === 'way'\) this\.passWay\(\);/);
-  assert.match(stage, /private passWay\(\): boolean \{[\s\S]{0,700}?walker\.x = way\.to\.x; walker\.z = way\.to\.z; walker\.dir = way\.dir;[\s\S]{0,300}?this\.pushRoom\(\);/);
+  assert.match(stage, /private passWay\(only\?: string\): boolean \{[\s\S]{0,900}?walker\.x = way\.to\.x; walker\.z = way\.to\.z; walker\.dir = way\.dir;[\s\S]{0,300}?this\.pushRoom\(\);/);
   assert.match(stage, /this\.wayPush = way && toward > 0 \? this\.wayPush \+ dt : 0;\r?\n\s*if \(this\.wayPush >= OFFICE_WAY_PUSH_SECONDS\) this\.passWay\(\);/);
   // the space follows the room one stands in; the scene is told to show it — and setRoom is not called for that
   assert.match(stage, /if \(space !== this\.space\) \{ this\.space = space; this\.syncSpace\(true\); \}/);
-  const sync = stage.slice(stage.indexOf('private syncSpace(fade: boolean): void {'), stage.indexOf('private passWay(): boolean {'));
+  const sync = stage.slice(stage.indexOf('private syncSpace(fade: boolean): void {'), stage.indexOf('private passWay(only?: string): boolean {'));
+  assert.ok(sync.length > 200 && sync.length < 3000, 'the slice is that one method');
   assert.match(sync, /this\.scene\?\.setSpace\(view\);/);
   assert.equal(/setRoom\(|setProps\(|new OfficeGas\(/.test(sync), false, 'switching spaces builds nothing');
   assert.match(sync, /const view = this\.deco\.getState\(\)\.edit\.on \|\| this\.spaces\.count < 2 \? null : this\.space;/, 'decorating shows everything');
@@ -395,6 +396,59 @@ test('F in front of a door to another space goes through it; the line under the 
   const css = readFileSync(new URL('../src/features/office/office.css', import.meta.url), 'utf8');
   assert.match(css, /\.office-canvas\.office-space-in \{ animation:office-space-in 200ms var\(--ease-out\) both; \}/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,300}?\.office-canvas\.office-space-in \{ animation:none; \}|@media \(prefers-reduced-motion: reduce\) \{[\s\S]{0,300}?\.office-canvas\.office-space-in[^{]*\{ animation:none; \}/);
+});
+
+// 3-2 독립 검증에서 찾은 것 셋(2026-12-11): 마우스만으로는 공간을 넘을 수 없었고, 보드 곁의 문 앞에서는 F 가 보드를 열었고, 넘어가는
+// 순간마다 무대가 한 장 통째로 비었다.
+test('the mouse alone can cross to another space; a board near that door does not take F from it; the fade never starts from an empty stage', () => {
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  // an ordinary door between touching spaces: standing beside it, the click through the doorway leads to the front on the other side — and
+  // the walk gets there. (From further off the same click still only walks to the front on this side.)
+  const touching = buildOfficeGrid(TOUCHING()), spaces = officeSpaces(touching), doors = officeSpaceDoors(touching, TOUCHING().wallItems);
+  for (const from of [0, 1]) {
+    const front = from === 0 ? { x: 3.5, z: 4.5 } : { x: 3.5, z: 5.5 }, clicked = from === 0 ? { x: 3.7, z: 6.4 } : { x: 3.3, z: 3.6 };
+    const aimed = officeSpaceDoorNear(doors, from, clicked, 0.9, 2.6);
+    assert.ok(aimed, 'the click through the doorway finds the door');
+    assert.deepEqual(aimed.front, front);
+    assert.equal(officeSpaceDoorNear(doors, from, front, 1, 1.4)?.door, aimed.door, 'standing at its front is standing beside it');
+    assert.equal(officeSpaceAt(touching, spaces, aimed.beyond.x, aimed.beyond.z), aimed.to, 'beyond is the front on the other side');
+    const walker = createOfficeWalker({ ...front, dir: 'D' });
+    assert.ok(sendOfficeWalker(walker, touching, aimed.beyond.x, aimed.beyond.z));
+    for (let i = 0; i < 600 && officeWalkerBusy(walker); i++) stepOfficeWalker(walker, touching, { x: 0, z: 0 }, 1 / 60);
+    assert.equal(officeSpaceAt(touching, spaces, walker.x, walker.z), aimed.to, 'the walk ends in the other space');
+  }
+  assert.equal(officeSpaceDoorNear(doors, 0, { x: 3.5, z: 2.5 }, 1, 1.4), null, 'two cells from the wall is not beside the door');
+  assert.match(stage, /const beside = officeSpaceDoorNear\(this\.spaceDoors, view, this\.walker, 1, 1\.4\)\?\.door === door\.door;\r?\n\s*const spot = beside \? door\.beyond : door\.front;/);
+  // a door across a gap: from its front (where F reaches) a click on it passes — and only through the door that was clicked
+  const two = layoutOf(APART().rooms, [terraceDoor('terrace-1', 'S', 6, 4), terraceDoor('terrace-2', 'S', 6, 6)]);
+  const apart = buildOfficeGrid(two), ways = officePortals(apart, two.wallItems), between = { x: 5.6, z: 5.5 };
+  assert.deepEqual(ways.map((way) => way.id), ['terrace-1', 'terrace-2']);
+  assert.equal(officePortalInReach(apart, ways, between)?.portal.id, 'terrace-1', 'F takes the nearer of the two');
+  const clicked = officePortalInReach(apart, ways.filter((way) => way.id === 'terrace-2'), between);
+  assert.deepEqual([clicked?.portal.id, clicked?.toSpace, clicked?.to], ['terrace-2', 1, { x: 6.5, z: 7.5 }]);
+  assert.equal(officePortalInReach(apart, ways.filter((way) => way.id === 'terrace-2'), { x: 4.5, z: 5.5 }), null, 'out of that door\'s reach: the click walks to its front first');
+  assert.match(stage, /if \(way\) \{\r?\n\s*if \(this\.passWay\(way\.id\)\) return;/);
+  assert.match(stage, /const way = officePortalInReach\(this\.grid, only === undefined \? this\.ways : this\.ways\.filter\(\(item\) => item\.id === only\), this\.walker\);/);
+  // F with a board in reach as well: the nearer of the two along its own wall, as when that door was only a door to open — a board hung
+  // up to the corner no longer takes F from the door in the wall beside it
+  const corner = (board: OfficeWallItem) => layoutOf([room('in', [[0, 0, 10, 4]]), room('roof', [[12, 0, 4, 4]], TERRACE)], [board, terraceDoor('terrace-1', 'E', 10, 1)]);
+  const wide = corner({ id: 'whiteboard-1', kind: 'whiteboard', side: 'N', line: 0, from: 4.5, to: 9.5, y0: 0.6, y1: 2.8 });
+  const wideGrid = buildOfficeGrid(wide), [roof] = officePortals(wideGrid, wide.wallItems), atDoor = { x: 9.5, z: 1.5 };
+  assert.deepEqual([roof.id, roof.near], ['terrace-1', { x: 9.5, z: 1.75 }]);
+  const board = officeBoardInReach(wideGrid, wide.wallItems, atDoor);
+  assert.deepEqual([board?.id, officePortalInReach(wideGrid, [roof], atDoor)?.portal.id], ['whiteboard-1', 'terrace-1'], 'in front of the door both are in reach');
+  assert.equal(officeNearerOnWall(atDoor, board, roof.door), 'vent', 'the door is the nearer one: F goes through it');
+  assert.equal(officePortalInReach(wideGrid, [roof], { x: 7, z: 1.5 }), null, 'under the middle of the board only the board is in reach');
+  const small = corner({ id: 'calendar-1', kind: 'calendar', side: 'N', line: 0, from: 8, to: 9.5, y0: 1, y1: 2.5 });
+  const smallGrid = buildOfficeGrid(small), [beside] = officePortals(smallGrid, small.wallItems), atBoard = { x: 9, z: 0.6 };
+  const calendar = officeBoardInReach(smallGrid, small.wallItems, atBoard);
+  assert.deepEqual([calendar?.id, officePortalInReach(smallGrid, [beside], atBoard)?.portal.id], ['calendar-1', 'terrace-1']);
+  assert.equal(officeNearerOnWall(atBoard, calendar, beside.door), 'board', 'right under a small board next to the door it is still the board');
+  assert.match(stage, /const doorFirst = !!way && pick === 'board' && officeNearerOnWall\(this\.walker, board, way\.portal\.door\) === 'vent';/);
+  assert.match(stage, /board: pick === 'board' && board && !doorFirst \? board\.id : null,/);
+  // the fade starts from a dimmed picture, not an empty one: back and forth over a threshold does not blink the whole stage off
+  const css = readFileSync(new URL('../src/features/office/office.css', import.meta.url), 'utf8');
+  assert.match(css, /@keyframes office-space-in \{ from \{ opacity:0\.4; \} to \{ opacity:1; \} \}/);
 });
 
 // ─── the air ───
@@ -457,6 +511,51 @@ test('a door between the office and a terrace against it is shut to gas: neither
   for (let n = 0; n < 4; n++) { shared.fart(officeFart({ x: 3.5, z: 4.4, dir: 'U' }, '#b5d568')); run(shared, 0.8); }
   run(shared, 6);
   assert.ok(shared.airAt(3.5, 6).air > 0);
+});
+
+// 3-2 독립 검증(2026-12-11): 테라스에서 보면 실내의 구름이 사무실의 먼 벽 너머 하늘에 가는 연두색 줄로 떠 있었다. 가스의 그림은
+// 가스 칸 반 개만큼 번지는데, 가려진 방 바깥의 빈 땅은 '그리는 칸'이었다.
+test('the cloud of a space that is not shown is drawn nowhere — not on the bare ground past its outer edge either', () => {
+  // an office, a terrace against it, and a roof terrace apart that reaches one row further north: that row north of the office is bare
+  // ground inside the gas's grid, right behind the office's north wall
+  const layout = layoutOf(
+    [room('in', [[0, 0, 10, 4]]), room('out', [[0, 4, 10, 3]], TERRACE), room('roof', [[12, -1, 4, 4]], TERRACE)],
+    [{ id: 'door-1', kind: 'door', side: 'N', line: 4, from: 4, to: 5, y0: 0, y1: 2.2 }],
+  );
+  const grid = buildOfficeGrid(layout), spaces = officeSpaces(grid), gas = new OfficeGas(grid, layout.wallItems);
+  assert.deepEqual(spaces, { ofRoom: [0, 1, 2], count: 3 });
+  assert.ok(officeRoomAt(grid, 4, -1) < 0 && gas.z0 <= -1 && gas.x0 <= 0, 'bare ground north of the office, inside the grid the cloud is drawn on');
+  // the cloud does get there: a few farts by the north wall, and the picture's first row inside the room is full of it
+  for (let n = 0; n < 3; n++) { gas.fart(officeFart({ x: 4.5, z: 1.2, dir: 'D' }, '#b5d568')); run(gas, 0.5); }
+  assert.ok(gas.densityAt(4.5, 0.1) > 0.16, `${gas.densityAt(4.5, 0.1)} at the foot of the north wall`);
+  // the rule: only cells of a room of the space that is shown
+  const cells: Array<[number, number]> = [[4, 1], [4, 5], [13, 0], [4, -1], [10, 2], [11, 5]];
+  assert.deepEqual(cells.map(([cx, cz]) => officeGasCellShown(grid, spaces, 0, cx, cz)), [true, false, false, false, false, false]);
+  assert.deepEqual(cells.map(([cx, cz]) => officeGasCellShown(grid, spaces, 1, cx, cz)), [false, true, false, false, false, false]);
+  assert.deepEqual(cells.map(([cx, cz]) => officeGasCellShown(grid, spaces, 2, cx, cz)), [false, false, true, false, false, false]);
+  assert.deepEqual(cells.map(([cx, cz]) => officeGasCellShown(grid, spaces, null, cx, cz)), [true, true, true, true, true, true], 'decorating, or one space: all of it, as before');
+  // …and the scene's mask is that rule, cell for cell
+  const scene = createProbeScene();
+  scene.setRoom(grid, layout);
+  scene.setGas(gas);
+  const mask = (scene as unknown as { gasLayer: { mask: DataTexture } }).gasLayer.mask;
+  const drawn = (cx: number, cz: number) => (mask.image.data as Uint8Array)[((cz - gas.z0) * gas.w + (cx - gas.x0)) * 4 + 3] === 255;
+  assert.equal(drawn(4, -1), true, 'with nothing hidden the whole picture is drawn');
+  for (const view of [0, 1, 2]) {
+    scene.setSpace(view);
+    let wrong = 0, on = 0;
+    for (let cz = gas.z0; cz < gas.z0 + gas.d; cz++) for (let cx = gas.x0; cx < gas.x0 + gas.w; cx++) {
+      const room = officeRoomAt(grid, cx, cz), want = room >= 0 && spaces.ofRoom[room] === view;
+      if (drawn(cx, cz) !== want) wrong++;
+      if (want) on++;
+    }
+    assert.equal(wrong, 0, `view ${view}`);
+    assert.equal(on, [40, 30, 16][view], `view ${view}: the cells of its rooms`);
+    assert.equal(drawn(4, -1), false, `view ${view}: the bare ground behind the office's north wall`);
+  }
+  scene.setSpace(null);
+  assert.equal(drawn(4, -1) && drawn(4, 1) && drawn(4, 5), true, 'decorating: everything again');
+  scene.dispose();
 });
 
 test('a click walks to a cell of the space that is shown: the sky, bare ground or a wall never sends one into the space that is not drawn', () => {
