@@ -1179,7 +1179,8 @@ export class OfficeStage {
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);
     // 문짝은 내가 가까이 가면 열리고 지나가면 닫힌다(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
-    const leafing = this.scene.stepDoors([this.walker], dt, this.reduce);
+    // 닫힌 나무 · 젖빛 문짝이 나를 가릴 자리에 서 있는 동안에도 열어 둔다(벽 가림과 같은 눈으로 본다).
+    const leafing = this.scene.stepDoors([this.walker], dt, this.reduce, { me: this.walker, eye: pose.position });
     this.placeBubble(dt, lift);
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
