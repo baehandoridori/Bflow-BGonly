@@ -34,6 +34,8 @@ import { OFFICE_BODY_RADIUS, buildOfficeGrid, officeDoorRun, officeNearestFree, 
 import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
 import { OFFICE_WINDOW_MAX_WIDTH, OFFICE_WINDOW_MIN_WIDTH, OFFICE_WINDOW_SHAPES, officeDecoPruneWallSkins, officeWallItemWith } from './officeWallSkins.ts';
 import type { OfficeWindowForm } from '../../../shared/officeLayout.ts';
+import { officeTurnAim, officeTurnPointBack, officeTurnWallItem } from './officeTurn.ts';
+import type { OfficeTurn } from './officeTurn.ts';
 
 const EPS = 1e-6;
 
@@ -442,8 +444,11 @@ export function officePruneWallItems(grid: OfficeGrid, items: readonly OfficeWal
 
 /** 마우스에서 뻗은 선: 카메라의 자리(o)와 방향(d). */
 export interface OfficeRay { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }
-/** 마우스가 가리키는 곳: 바닥의 자리와, (있으면) 벽면을 가리키는지 볼 선. */
-export interface OfficeAim extends OfficeFloorPoint { ray?: OfficeRay }
+/**
+ * 마우스가 가리키는 곳: 바닥의 자리와, (있으면) 벽면을 가리키는지 볼 선. 모두 세계의 값이다.
+ * turn 은 보는 방향(domain/officeTurn.ts — 없으면 0): 어느 벽이 카메라를 마주 보는지(벽면을 가리켜도 되는지)가 여기서 정해진다.
+ */
+export interface OfficeAim extends OfficeFloorPoint { ray?: OfficeRay; turn?: OfficeTurn }
 
 /** 벽 발치에서 이만큼 안의 바닥을 가리키면 그 벽을 가리킨 것으로 본다(칸). */
 const WALL_REACH = 0.75;
@@ -454,8 +459,17 @@ const WALL_SLACK = 0.5;
  * 마우스가 이 벽 자리를 가리키는지. 가리키면 벽을 따라 잰 자리와 점수(작을수록 먼저)를 준다.
  * 카메라를 마주 보는 벽(N)은 벽면을 가리켜도 된다 — 그때는 카메라에 가까운 벽이 먼저다(앞의 벽이 뒤의 벽을 가린다).
  * 그 밖에는 벽 발치의 바닥을 가리켜야 한다. 북쪽 벽의 발치는 그 벽의 남쪽(방 안쪽)뿐이다 — 벽 뒤의 바닥은 다른 방이다.
+ * 돌려 본 화면(aim.turn)에서는 벽 자리와 가리키는 곳을 화면에서 본 틀로 옮겨 같은 규칙으로 본다: 그 방향에서 카메라를 마주 보는
+ * 벽이 'N' 이다. 돌려주는 자리는 세계에서 그 벽을 따라 잰 값이다.
  */
 function aimOn(spot: OfficeWallSpot, y0: number, y1: number, aim: OfficeAim): { along: number; score: number } | null {
+  const turn = aim.turn ?? 0;
+  if (turn !== 0) {
+    const seen = officeTurnWallItem(turn, spot), hit = aimOn(seen, y0, y1, officeTurnAim(turn, aim));
+    if (!hit) return null;
+    const back = horizontal(seen.side) ? officeTurnPointBack(turn, hit.along, seen.line) : officeTurnPointBack(turn, seen.line, hit.along);
+    return { along: horizontal(spot.side) ? back.x : back.z, score: hit.score };
+  }
   const lo = spot.from - WALL_SLACK, hi = spot.to + WALL_SLACK;
   if (!horizontal(spot.side)) {
     const off = Math.abs(aim.x - spot.line);

@@ -57,6 +57,15 @@ export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?
   return event.code === 'Escape' ? 'cancel' : null;
 }
 
+/**
+ * 보는 방향을 돌리는 키: Q 왼쪽으로, E 오른쪽으로 90도(이동키 W·A·S·D 의 양옆). 돌릴 쪽을 -1(왼쪽) · 1(오른쪽)로 준다.
+ * Ctrl·Alt·Shift 와 함께 누른 것과 누르고 있어 되풀이되는 것은 받지 않는다. 키의 위치(event.code)로 읽는다.
+ */
+export function officeTurnKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean; repeat?: boolean }): -1 | 1 | null {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.repeat) return null;
+  return event.code === 'KeyQ' ? -1 : event.code === 'KeyE' ? 1 : null;
+}
+
 type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
 
 /** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭, 그리고 도트 편집기처럼 data-office-keys 를 단 곳). */

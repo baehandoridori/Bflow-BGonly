@@ -16,6 +16,7 @@ import {
   OFFICE_RAIL_HEIGHT, OFFICE_WALL_SKIN_REFUSAL, OFFICE_WINDOW_SHAPES, officePruneWallSkins, officeWallItemWith, officeWallLookClear, officeWallSkinPaint,
   officeWallSpanTo,
 } from '../src/features/office/domain/officeWallSkins.ts';
+import { officeTurnWallSkins } from '../src/features/office/domain/officeTurn.ts';
 import { officeWallPlan } from '../src/features/office/domain/officeWalls.ts';
 import { OFFICE_CURB_HEIGHT } from '../src/features/office/render/OfficeScene.ts';
 import { checkOffice } from './helpers/officeInvariants.ts';
@@ -498,8 +499,37 @@ test('the panel: a door gets its leaf and a window its shape, width and blind â€
 
 test('the stage keeps drawing while a leaf folds, and rebuilds the room when a material changes', () => {
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /const swinging = this\.scene\.stepDoors\(\[this\.walker\], dt, this\.reduce\);/);
+  assert.match(stage, /const leafing = this\.scene\.stepDoors\(\[this\.walker\], dt, this\.reduce\);/);
   assert.match(stage, /before\.wallSkins !== layout\.wallSkins/);
   // while painting materials the walls stand (the wall tool never drops them), so a stroke is seen at once
   assert.match(stage, /scene\.setWallsAllDown\(state\.edit\.on && tool !== 'wall'\);/);
+});
+
+test('turned views: the materials turn with the room â€” glass and a railing are built in each of the four directions, and a leaf opens for somebody at the door', () => {
+  const skins: OfficeWallSkin[] = [{ dir: 'h', line: 11, from: 2, to: 8, kind: 'glass' }, { dir: 'v', line: 2, from: 11, to: 15, kind: 'rail' }];
+  // a quarter turn makes a wall along x a wall along z; the material and its options stay; not turned is the very same list
+  assert.equal(officeTurnWallSkins(0, skins), skins);
+  assert.equal(officeTurnWallSkins(2, undefined), undefined);
+  assert.deepEqual(officeTurnWallSkins(1, skins), [{ dir: 'v', line: -11, from: 2, to: 8, kind: 'glass' }, { dir: 'h', line: 2, from: -15, to: -11, kind: 'rail' }]);
+  let round: readonly OfficeWallSkin[] | undefined = [{ ...skins[0], dim: 3, blind: 1 }, skins[1]];
+  for (let i = 0; i < 4; i++) round = officeTurnWallSkins(1, round);
+  assert.deepEqual(round, [{ ...skins[0], dim: 3, blind: 1 }, skins[1]]);
+  const layout = twoRooms([{ ...DOOR, leaf: 'wood' }], skins), grid = buildOfficeGrid(layout);
+  const scene = createProbeScene();
+  for (const turn of [0, 1, 2, 3] as const) {
+    scene.setTurn(turn);
+    scene.setRoom(grid, layout);
+    scene.stepWalls({ x: 1e6, z: 1e6 }, 1, true);
+    const all = seen(scene.world.children[0]).filter((mesh) => mesh.geometry.type === 'BoxGeometry');
+    const panes = all.filter((mesh) => materials(mesh).some((material) => material.transparent && !material.depthWrite) && Math.abs(height(mesh) - OFFICE_WALL_HEIGHT) < 0.01);
+    assert.ok(panes.length >= 2, `turn ${turn}: the glass wall stands at full height on both sides of the door (${panes.length})`);
+    const rails = all.filter((mesh) => Math.abs(height(mesh) - OFFICE_RAIL_HEIGHT) < 1e-9 && materials(mesh).some((material) => material.alphaTest === 0.5));
+    assert.equal(rails.length, 1, `turn ${turn}: the railing`);
+    // people are where they are in the world, whichever way the room is seen
+    assert.deepEqual(scene.doorsOpen(), [0]);
+    scene.stepDoors([{ x: 4.5, z: 10.4 }], 1 / 60, true);
+    assert.deepEqual(scene.doorsOpen(), [1], `turn ${turn}: somebody at the door`);
+    scene.stepDoors([{ x: 7.5, z: 10.4 }], 1 / 60, true);
+    assert.deepEqual(scene.doorsOpen(), [0], `turn ${turn}: beside it, not at it`);
+  }
 });
