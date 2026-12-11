@@ -1,5 +1,5 @@
 /**
- * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기), 가구 고르기와 고른 가구(색·돌리기·하나 더·지우기·
+ * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽), 가구 고르기와 고른 가구(색·돌리기·하나 더·지우기·
  * 내 자리로), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
  * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
  * 방(고른 방의 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
@@ -28,7 +28,7 @@ const TOOLS: ReadonlyArray<{ tool: OfficeEditTool; name: string }> = [
   { tool: 'prop', name: '가구' },
   { tool: 'floor', name: '바닥 깔기' },
   { tool: 'erase', name: '걷어 내기' },
-  { tool: 'wall', name: '벽에 붙이기' },
+  { tool: 'wall', name: '벽' },
 ];
 
 /** 벽에 붙이는 것: 어디에 붙는지 한마디씩. */
@@ -167,7 +167,7 @@ export function OfficeDecoPanel({ store, art, note, artNote, onSettle = NO_SETTL
               ) : (
                 <ul className="office-deco-list office-deco-list--after">
                   <li>끌어 잡은 네모가 <b>벽으로 나뉜 새 방</b>이 됩니다. 깔린 바닥에 닿아 있어도 그렇습니다.</li>
-                  <li>지나다니려면 &lsquo;벽에 붙이기&rsquo;에서 문을 붙이세요.</li>
+                  <li>지나다니려면 &lsquo;벽&rsquo; 도구에서 문을 붙이세요.</li>
                   <li>나뉜 방은 아래 &lsquo;방&rsquo;에서 다시 합칠 수 있습니다.</li>
                 </ul>
               )}

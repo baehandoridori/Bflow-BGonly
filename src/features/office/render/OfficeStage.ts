@@ -124,6 +124,8 @@ export interface OfficeDevHandle {
     props: number; seated: boolean; editing: boolean; prompt: string;
     /** 방의 수, 내려가 있는 가로 벽의 수, 휠로 물러난 단계와 그때의 축소 배수. */
     rooms: number; wallsDown: number; zoom: number; minify: number;
+    /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림). */
+    doors: number[];
     /** 직접 그린 그림의 수, 내 캐릭터를 고친 적이 있는지. */
     arts: number; avatarCustom: boolean;
     /** 열려 있는 것(보드 패널·내 자리 화면), 그려 둔 보드의 수. */
@@ -390,6 +392,7 @@ export class OfficeStage {
           geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, live: liveStages,
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
+          doors: this.scene?.doorsOpen() ?? [],
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
           open: this.open, boards: this.faces.size,
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
