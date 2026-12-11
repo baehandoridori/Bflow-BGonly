@@ -22,6 +22,11 @@
  * 부드럽게 옮겨 가고, 막대를 끄는 동안과 움직임 '최소'에서는 바로 붙는다. 옮겨 가는 동안에만 그리고, 끝나면 쉰다.
  * 누른 자리 읽기(floorPoint)와 화면 위의 자리(project)는 지금의 카메라를 그대로 쓰므로 어느 시점에서나 맞는다.
  *
+ * 보는 방향: 90도씩 네 방향으로 돌려 본다(setViewTurn, 키는 Q · E — 규칙은 domain/officeTurn.ts). 카메라만 돌고 세계의 좌표는
+ * 그대로다: 그리는 각도(yaw, 90도 = 1)가 고른 방향(yawGoal)으로 0.26초 동안 가고('최소'면 바로), 반을 넘는 순간 벽을 그 방향의
+ * 것으로 다시 짓는다(buildTurn — 낮은 턱 · 내려가는 벽 · 보이는 보드가 방향마다 다르다). 이동 키는 화면 기준이고, 마우스로 보드 ·
+ * 창문 · 벽을 가리키는 계산은 '화면에서 본 틀'로 옮겨서 한다(boardAimed · ventAimed · floorPoint 의 aim.turn).
+ *
  * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
  * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
  *
@@ -60,7 +65,7 @@ import { officeNearestFree } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
-import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, isOfficeTypingTarget, officeDrawPace, officeEditKey, officeKeyDirection, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
@@ -70,6 +75,8 @@ import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import type { OfficeAim } from '../domain/officeRooms';
+import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
+import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
@@ -98,6 +105,10 @@ export interface OfficeStageOptions {
   reduceMotion: boolean;
   /** 처음 그릴 시점(기울기와 원근). 없으면 기본 시점. 뒤에 바꿀 때는 setViewAngle. */
   viewAngle?: OfficeViewAngle;
+  /** 처음 그릴 방향(오른쪽으로 90도씩 돌린 횟수). 없으면 돌리지 않은 방향. 뒤에 바꿀 때는 setViewTurn. */
+  viewTurn?: OfficeTurn;
+  /** 키(Q · E)로 보는 방향을 돌렸다. 고른 방향을 알린다(패널의 표시와 저장). */
+  onViewTurn?: (turn: OfficeTurn) => void;
   /** 그래픽 연결이 끊겨 더 그릴 수 없게 됐을 때. */
   onContextLost: () => void;
   /** F 로 할 수 있는 일이 바뀌었다(화면 아래 한 줄 안내). 없으면 ''. */
@@ -137,6 +148,8 @@ export interface OfficeDevHandle {
     gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
     /** 지금 그리는 시점(기울기 · 원근)과, 고른 시점으로 옮겨 가는 중인지. */
     angle: { tilt: number; fov: number; moving: boolean };
+    /** 보는 방향: 고른 방향, 벽을 지어 둔 방향, 지금 그리는 각도(90도 = 1), 돌아가는 중인지. */
+    turn: { turn: OfficeTurn; built: OfficeTurn; yaw: number; moving: boolean };
     /** 방마다 깔려 있는 바닥 그림의 이름표(바탕색 | 무늬 | 둘째 색 | 크기 | 그림), 가구가 쥔 색 · 그림 재질의 수. */
     floors: string[]; paints: number;
     /** 마지막 한 장의 그리는 부름 수(도트 세계 + 선명한 층 + 화면에 옮기기)와, 한 장을 그리는 데 든 시간의 평균(ms). */
@@ -146,8 +159,8 @@ export interface OfficeDevHandle {
   walkTo(x: number, z: number): boolean;
   /** 사람을 바로 옮겨 놓는다. */
   place(x: number, z: number, dir: OfficeFacing): void;
-  /** 바닥의 (x, z) 가 화면의 어디인지(브라우저 좌표). 진짜 마우스로 그 자리를 누를 때 쓴다. */
-  toClient(x: number, z: number): { x: number; y: number } | null;
+  /** 바닥의 (x, z) 가 화면의 어디인지(브라우저 좌표). 진짜 마우스로 그 자리를 누를 때 쓴다. y 를 주면 그 높이의 점(벽에 붙은 것). */
+  toClient(x: number, z: number, y?: number): { x: number; y: number } | null;
   /** 꾸미기 상태를 쥔 곳. */
   deco: OfficeDecoStore;
   /** 내 캐릭터 그림과 직접 그린 그림을 쥔 곳. */
@@ -164,6 +177,8 @@ export interface OfficeDevHandle {
   fart(): boolean;
   /** 그 창문·테라스 문(벽붙이 id)을 여닫는다. */
   toggleVent(id: string): boolean;
+  /** 보는 방향을 고른다(패널의 단추를 누른 것처럼 — 표시와 저장도 따라간다). instant 면 돌아가는 움직임 없이 바로. */
+  turnTo(turn: number, instant?: boolean): void;
 }
 
 declare global {
@@ -227,6 +242,22 @@ export class OfficeStage {
   private angle: OfficeViewAngle;
   /** 다음 장에서 시점을 고른 값에 바로 붙인다(막대를 끄는 중). */
   private snapAngle = false;
+  /**
+   * 보는 방향(domain/officeTurn.ts). turn 은 고른 방향, yaw 는 지금 그리는 각도(90도 = 1 — 돌아가는 동안 정수가 아니다),
+   * yawGoal 은 yaw 가 가는 곳(turn 과 같은 방향이고, 가까운 쪽으로 돌도록 4 의 배수만큼 다를 수 있다).
+   * builtTurn 은 벽을 지어 둔 방향 — 돌아가는 한가운데(45도)에서 가까운 쪽으로 바꿔 짓는다. 키 · 누르기 · 벽 가림은 이 방향으로 읽는다.
+   */
+  private turn: OfficeTurn = 0;
+  private yaw = 0;
+  private yawGoal = 0;
+  private builtTurn: OfficeTurn = 0;
+  /** 돌기 시작한 각도와, 거기서부터 흐른 정도(0~1). */
+  private swingFrom = 0;
+  private swingT = 1;
+  /** 다음 장에서 고른 방향에 바로 붙인다. */
+  private snapTurn = false;
+  /** 화면에서 본 틀로 돌려 둔 방(마우스로 보드 · 창문을 가리키는지 볼 때 쓴다)과, 그것을 만든 재료. */
+  private seen: { room: OfficeTurnedRoom; grid: OfficeGrid; items: readonly OfficeWallItem[] } | null = null;
   /** 마지막 장의 카메라 자리. 가로 벽이 어디까지 가리는지를 정한다(시점에 따라 다르다). */
   private eye: OfficeEye | null = null;
   private reduce: boolean;
@@ -280,6 +311,8 @@ export class OfficeStage {
     const angle = options.viewAngle ?? OFFICE_VIEW_DEFAULT;
     this.angleGoal = officeViewAngle(angle.tilt, angle.fov);
     this.angle = { ...this.angleGoal };
+    this.turn = officeTurn(options.viewTurn ?? 0);
+    this.yaw = this.yawGoal = this.builtTurn = this.turn;
     // 시작할 때마다 새 캔버스: 치울 때 일부러 끊은 그래픽 연결은 다시 쓸 수 없다.
     const canvas = document.createElement('canvas');
     canvas.className = 'office-canvas';
@@ -345,6 +378,8 @@ export class OfficeStage {
       this.faces.set(id, face);
       return face.texture;
     });
+    // 처음부터 고른 방향으로 짓는다(방은 아래의 syncDeco 가 짓는다).
+    this.scene.setTurn(this.turn);
     this.walker = createOfficeWalker(this.deco.getState().deco.layout.spawn);
     this.movers = [this.walker];
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
@@ -395,6 +430,7 @@ export class OfficeStage {
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
           gas: this.gasStats(),
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
+          turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
           calls: this.drawCalls, drawMs: this.drawMs,
         }),
@@ -405,7 +441,7 @@ export class OfficeStage {
           this.snapCamera = true;
           this.wake();
         },
-        toClient: (x, z) => this.toClient(x, z),
+        toClient: (x, z, y) => this.project(x, y ?? 0, z),
         deco: this.deco,
         art: this.art,
         zoomBy: (steps) => this.zoomBy(steps),
@@ -414,6 +450,7 @@ export class OfficeStage {
         quick: (target) => this.quick(target),
         fart: () => this.fart(),
         toggleVent: (id) => this.toggleVent(id),
+        turnTo: (turn, instant) => { const next = officeTurn(turn); this.setViewTurn(next, instant); this.options.onViewTurn?.(next); },
       };
       window.__bflowOffice = this.devHandle;
     }
@@ -438,6 +475,90 @@ export class OfficeStage {
     this.angleGoal = next;
     if (instant) this.snapAngle = true;
     this.wake();
+  }
+
+  /**
+   * 보는 방향을 고른다(오른쪽으로 90도씩 돌린 횟수). 가까운 쪽으로 부드럽게 돌아가고, instant 이거나 움직임 '최소'면 바로다.
+   * 돌아가는 중에 또 고르면 거기서부터 새 방향으로 이어 돈다.
+   */
+  setViewTurn(turn: OfficeTurn, instant = false): void {
+    if (this.disposed) return;
+    const next = officeTurn(turn);
+    if (next !== this.turn) {
+      // 가까운 쪽으로: 3(왼쪽)에서 0 으로는 오른쪽으로 한 번이다.
+      let step = next - this.turn;
+      if (step === 3) step = -1; else if (step === -3) step = 1;
+      this.turn = next;
+      this.yawGoal += step;
+      this.swingFrom = this.yaw; this.swingT = 0;
+    } else if (!(instant && this.yaw !== this.yawGoal)) return;
+    if (instant) this.snapTurn = true;
+    this.wake();
+  }
+
+  /** 보는 방향을 왼쪽(-1) · 오른쪽(1)으로 90도 돌리고, 고른 방향을 알린다(키로 돌렸을 때). */
+  private turnBy(step: -1 | 1): void {
+    const next = officeTurn(this.turn + step);
+    this.setViewTurn(next);
+    this.options.onViewTurn?.(next);
+  }
+
+  /**
+   * 한 장만큼 돌린다. 지어 둔 벽이 지금 각도에서 가까운 방향의 것이 아니면 다시 짓는다 — 낮은 턱이 되는 벽과 내려가는 벽이 그
+   * 방향의 것으로 바뀐다(돌아가는 한가운데라 눈에 덜 띈다). 이번 장에 각도가 달라졌으면 true.
+   */
+  private stepTurn(dt: number): boolean {
+    const before = this.yaw;
+    if (this.yaw !== this.yawGoal) {
+      this.swingT = this.snapTurn || this.reduce ? 1 : Math.min(1, this.swingT + Math.max(0, dt) / OFFICE_TURN_SECONDS);
+      // 처음에 빠르고 끝에 느리게.
+      this.yaw = this.swingT >= 1 ? this.yawGoal : this.swingFrom + (this.yawGoal - this.swingFrom) * (1 - (1 - this.swingT) ** 3);
+      // 다 돌았으면 0~3 으로 접어 둔다(여러 바퀴를 돌아도 값이 커지지 않게).
+      if (this.yaw === this.yawGoal) this.yaw = this.yawGoal = this.turn;
+    }
+    this.snapTurn = false;
+    const near = officeTurn(Math.round(this.yaw));
+    if (near !== this.builtTurn) this.buildTurn(near);
+    return this.yaw !== before;
+  }
+
+  /** 벽과 벽붙이를 이 방향에서 본 틀로 다시 짓는다. 가구 · 사람 · 가스는 세계의 자리 그대로라 건드리지 않는다. */
+  private buildTurn(turn: OfficeTurn): void {
+    const scene = this.scene;
+    this.builtTurn = turn;
+    if (!scene || !scene.setTurn(turn)) return;
+    // 방을 다시 지으면 보드의 판도 새로 만든다(syncDeco 와 같다). 열어 둔 창문 · 테라스 문은 열린 모습으로.
+    this.faces.clear();
+    scene.setRoom(this.grid, this.deco.getState().deco.layout);
+    if (this.gas) for (const vent of this.gas.vents()) if (vent.open) scene.setVentOpen(vent.id, true);
+    // 꾸미는 중이면 내려 둔 벽의 띠와 벽 표시(턱 높이인지)도 새 방향에 맞춘다.
+    this.syncDeco();
+  }
+
+  /** 지어 둔 방향에서 본 틀로 돌린 방(칸 지도 · 벽붙이). 돌리지 않았으면 세계의 것 그대로다. */
+  private seenRoom(): OfficeTurnedRoom {
+    const items = this.deco.getState().deco.layout.wallItems, kept = this.seen;
+    if (kept && kept.room.turn === this.builtTurn && kept.grid === this.grid && kept.items === items) return kept.room;
+    const room = officeTurnedRoom(this.grid, items, this.builtTurn);
+    this.seen = { room, grid: this.grid, items };
+    return room;
+  }
+
+  /**
+   * 마우스가 가리키는 보드. 화면에서 본 틀로 옮겨 본다(규칙은 domain/officeInteract.ts — 카메라가 남쪽에 있다고 읽는다):
+   * 지금 방향에서 정면으로 보이는 벽의 보드만 잡힌다(뒤나 옆에서 보는 벽의 보드는 그려지지 않는다).
+   */
+  private boardAimed(point: OfficeAim): OfficeWallItem | null {
+    const turn = this.builtTurn, seen = this.seenRoom();
+    const hit = officeBoardAimed(seen.grid, seen.wallItems, officeTurnAim(turn, point), officeTurnPoint(turn, this.walker.x, this.walker.z), officeTurnEye(turn, this.eye));
+    return hit ? this.boardItem(hit.id) : null;
+  }
+
+  /** 마우스가 가리키는 창문 · 테라스 문. 그려진 모습(벽면의 그림 · 옆벽의 그림 · 카메라 쪽 턱 위의 띠)이 방향마다 달라 같은 틀에서 본다. */
+  private ventAimed(point: OfficeAim): OfficeWallItem | null {
+    const turn = this.builtTurn, seen = this.seenRoom();
+    const hit = officeVentAimed(seen.grid, seen.wallItems, officeTurnAim(turn, point), officeTurnPoint(turn, this.walker.x, this.walker.z), officeTurnEye(turn, this.eye));
+    return hit ? this.boardItem(hit.id) : null;
   }
 
   /** 방구를 뀐다(G 와 '방구' 단추). 누를 때마다 한 번이고, 0.8초 안에 다시 누른 것은 넘긴다. 뀌었으면 true. */
@@ -728,13 +849,14 @@ export class OfficeStage {
     this.wake();
   }
 
-  /** 의자 앞(남쪽)의 가장 가까운 빈칸으로 일어난다. */
+  /** 의자 앞(화면의 아래쪽 — 돌리지 않았으면 남쪽)의 가장 가까운 빈칸으로 일어나, 화면 쪽을 본다. */
   private standUp(): void {
     if (!this.seatId) return;
     this.seatId = null;
-    const walker = this.walker, free = officeNearestFree(this.grid, walker.x, walker.z + 1);
+    const front = officeTurnPointBack(this.builtTurn, 0, 1);
+    const walker = this.walker, free = officeNearestFree(this.grid, walker.x + front.x, walker.z + front.z);
     if (free) { walker.x = free.x; walker.z = free.z; }
-    walker.dir = 'D';
+    walker.dir = officeTurnFacingBack(this.builtTurn, 'D');
     this.wake();
   }
 
@@ -864,7 +986,11 @@ export class OfficeStage {
     // 크기가 아직 0(가려진 탭)이면 그리지 않는다. 크기가 생기면 resize 가 다시 그리게 한다.
     if (!this.view) { this.loop?.setStill(true); return true; }
     const dt = info.dtMs / 1000;
-    const input = officeKeyDirection(this.keys), seated = this.seatId !== null;
+    // 보는 방향: 고른 방향으로 돌아간다(움직임 '최소'면 바로).
+    const swung = this.stepTurn(dt);
+    // 이동키는 화면 기준이다(위 키 = 화면 위): 돌려 본 화면에서는 그만큼 돌려 세계의 방향으로 바꾼다.
+    const pressed = officeKeyDirection(this.keys), seated = this.seatId !== null;
+    const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
     // 방구를 뀔 때 살짝 들썩인다.
@@ -890,17 +1016,21 @@ export class OfficeStage {
     }
     // 시점: 고른 시점으로 옮겨 간다(미리 정한 시점은 부드럽게, 막대를 끄는 중이거나 움직임 '최소'면 바로).
     const turned = this.snapAngle ? { ...this.angleGoal, settled: true } : easeOfficeViewAngle(this.angle, this.angleGoal, dt, this.reduce);
-    const turning = !officeViewSame(turned, this.angle);
+    const turning = !officeViewSame(turned, this.angle) || swung;
     this.snapAngle = false;
     this.angle = { tilt: turned.tilt, fov: turned.fov };
     const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
-    const target = officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov);
+    // 보는 점: 딱 떨어진 방향이면 그 방향의 것, 돌아가는 도중이면 앞뒤 두 방향의 것 사이.
+    const quarter = Math.floor(this.yaw), part = this.yaw - quarter;
+    const settledAt = officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter));
+    const ahead = part === 0 ? settledAt : officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1));
+    const target = part === 0 ? settledAt : { x: settledAt.x + (ahead.x - settledAt.x) * part, z: settledAt.z + (ahead.z - settledAt.z) * part };
     // 시점이 달라진 장에는 보는 점을 바로 붙인다 — 둘이 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다.
     const eased = this.snapCamera || (turning && this.focusSettled) ? { ...target, settled: true } : easeOfficeFocus(this.focus, target, dt, this.reduce);
     this.snapCamera = false;
     this.focus = { x: eased.x, z: eased.z };
     this.focusSettled = eased.settled;
-    const pose = officeCameraPose(this.focus, halfHeight, bounds, turned.tilt, turned.fov);
+    const pose = officeCameraPose(this.focus, halfHeight, bounds, turned.tilt, turned.fov, this.yaw);
     this.eye = pose.position;
     // 화면 아래 한 줄: 지금 F 를 누르면 되는 일. 무엇이 열려 있는 동안에는 비운다(패널이 스스로 알린다).
     // 카메라의 자리를 정한 뒤에 본다 — 가려져 내려간 벽의 보드는 닿지 않는데, 어느 벽이 가리는지는 시점에 따라 다르다.
@@ -920,11 +1050,15 @@ export class OfficeStage {
     const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);
     this.placeBubble(dt, lift);
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || this.hop > 0;
+    // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
+    const swinging = this.yaw !== this.yawGoal;
+    if (swung) this.mustDraw = true;
     // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
     // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
     this.busy = active || (!!gas && gas.live) || this.sayLeft > 0 || (this.shownAir?.level ?? 0) > 0;
+    if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
   };
@@ -1000,7 +1134,7 @@ export class OfficeStage {
   private zoomBy(steps: number): void {
     const view = this.view;
     if (!view || !this.deco.getState().edit.on || !Number.isFinite(steps) || steps === 0) return;
-    if (steps > 0 && officeViewFits(this.cameraBounds(), this.viewHalfHeight(view), view.lowW / view.lowH, this.angleGoal.tilt, this.angleGoal.fov)) return;
+    if (steps > 0 && officeViewFits(this.cameraBounds(), this.viewHalfHeight(view), view.lowW / view.lowH, this.angleGoal.tilt, this.angleGoal.fov, this.turn)) return;
     const next = Math.min(officeZoomMaxStep(this.baseScale()), Math.max(0, this.zoomStep + Math.sign(steps)));
     if (next === this.zoomStep) return;
     this.zoomStep = next;
@@ -1068,6 +1202,12 @@ export class OfficeStage {
       if (!event.repeat) this.quick(quick);
       return;
     }
+    // Q · E: 보는 방향을 왼쪽 · 오른쪽으로 90도 돌린다(앉아 있어도, 꾸미는 동안에도). 누르고 있어도 한 번이다.
+    if (event.code === 'KeyQ' || event.code === 'KeyE') {
+      const swing = officeTurnKey(event);
+      if (swing !== null) { event.preventDefault(); this.turnBy(swing); }
+      return;
+    }
     if (!isOfficeMoveCode(event.code)) return;
     // 방향키로 본문이 스크롤되지 않게. Tab 과 그 밖의 키는 건드리지 않는다.
     event.preventDefault();
@@ -1104,7 +1244,10 @@ export class OfficeStage {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const ray = this.raycaster.ray;
     if (!ray.intersectPlane(this.floor, this.hit)) return null;
-    return { x: this.hit.x, z: this.hit.z, ray: { ox: ray.origin.x, oy: ray.origin.y, oz: ray.origin.z, dx: ray.direction.x, dy: ray.direction.y, dz: ray.direction.z } };
+    const aim: OfficeAim = { x: this.hit.x, z: this.hit.z, ray: { ox: ray.origin.x, oy: ray.origin.y, oz: ray.origin.z, dx: ray.direction.x, dy: ray.direction.y, dz: ray.direction.z } };
+    // 돌려 본 화면에서는 어느 벽이 카메라를 마주 보는지가 다르다(벽붙이를 벽면으로 겨냥할 때 — domain/officeRooms.ts 의 aimOn).
+    if (this.builtTurn !== 0) aim.turn = this.builtTurn;
+    return aim;
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -1117,10 +1260,9 @@ export class OfficeStage {
       return;
     }
     // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 그 밖의 자리는 걸어간다.
-    const items = this.deco.getState().deco.layout.wallItems;
-    const board = this.open ? null : officeBoardAimed(this.grid, items, point, this.walker, this.eye);
+    const board = this.open ? null : this.boardAimed(point);
     if (board) { this.openBoard(board); return; }
-    const vent = this.open ? null : officeVentAimed(this.grid, items, point, this.walker, this.eye);
+    const vent = this.open ? null : this.ventAimed(point);
     if (vent) { this.toggleVent(vent.id); return; }
     if (this.seatId) this.standUp();
     this.walkTo(point.x, point.z);
@@ -1129,8 +1271,8 @@ export class OfficeStage {
   private readonly onPointerMove = (event: PointerEvent): void => {
     if (this.deco.getState().edit.on) { this.canvas.style.cursor = ''; this.deco.pointerMove(this.floorPoint(event)); return; }
     // 누르면 열리는 보드, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
-    const point = this.open ? null : this.floorPoint(event), items = this.deco.getState().deco.layout.wallItems;
-    const over = !!point && (!!officeBoardAimed(this.grid, items, point, this.walker, this.eye) || !!officeVentAimed(this.grid, items, point, this.walker, this.eye));
+    const point = this.open ? null : this.floorPoint(event);
+    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 

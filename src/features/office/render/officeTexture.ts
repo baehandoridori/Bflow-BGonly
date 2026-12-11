@@ -35,6 +35,8 @@ export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels):
 // 먼 한계를 넘는 점(발밑보다 아래로 내려간 판)은 그리지 않는다. 카메라는 늘 북쪽을 보므로 판은 남쪽(z)을 향해 선다: feet 는
 // 판이 카메라 발밑에서 북쪽으로 떨어진 거리(음수가 북쪽)다. 가장 가파른 시점의 화면 맨 아랫줄에서는 발이 카메라 발밑이거나 그
 // 남쪽(화면 밖)에 놓일 수 있다 — 그 판은 어떤 시선과도 만나지 않으므로 통째로 맨 앞에 그린다(그보다 남쪽에 보이는 것은 없다).
+// 보는 방향을 돌리면(domain/officeTurn.ts) 판은 그 방향의 카메라 쪽을 향해 선다: toward 는 카메라가 보는 점에서 카메라 쪽을
+// 가리키는 수평 방향(세계의 값)이다. 돌리지 않은 화면(카메라가 정확히 남쪽)에서는 예전 식 그대로다 — 한 점도 달라지지 않게.
 // rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
 const SPRITE_VERTEX = [
   'uniform vec2 size; uniform float rot; varying vec2 vUv; varying float vDepth;',
@@ -45,7 +47,8 @@ const SPRITE_VERTEX = [
   '  q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) + vec2(0.0, 0.5 * size.y);',
   '  vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
   '  vec4 bb = projectionMatrix * (a + vec4(q, 0.0, 0.0));',
-  '  vec3 n = viewMatrix[2].xyz;',
+  '  vec3 toward = vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]);',
+  '  vec3 n = toward.x == 0.0 && toward.z > 0.0 ? viewMatrix[2].xyz : mat3(viewMatrix) * normalize(toward);',
   '  float feet = dot(n, a.xyz), here = feet + dot(n.xy, q);',
   '  vDepth = feet > -1e-4 ? -2.0 : -projectionMatrix[2][2] - projectionMatrix[3][2] * here / (feet * a.z);',
   '  gl_Position = vec4(bb.xy, 0.0, bb.w);',
