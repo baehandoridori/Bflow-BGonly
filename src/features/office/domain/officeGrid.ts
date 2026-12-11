@@ -128,6 +128,28 @@ export function officeNearestFree(grid: OfficeGrid, x: number, z: number, maxDis
   return best;
 }
 
+/** 두 곳이 같은 방 안인지. 어느 쪽이든 바닥 밖이면 아니다. 자리에 앉을 때 쓴다 — 벽 너머의 자리는 가까워도 닿지 않는다. */
+export function officeSameRoom(grid: OfficeGrid, a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+  const room = officeRoomAt(grid, Math.floor(a.x), Math.floor(a.z));
+  return room >= 0 && room === officeRoomAt(grid, Math.floor(b.x), Math.floor(b.z));
+}
+
+/**
+ * 자리(seat)에서 일어나 설 곳: 그 앞(step 만큼 떨어진 곳)에서 가장 가까운 설 수 있는 칸의 가운데 — 자리가 있는 방 안에서 찾는다.
+ * officeNearestFree 는 벽을 가리지 않아, 벽을 보고(또는 등지고) 놓인 자리에서 일어나면 벽 너머 옆방에 서게 된다.
+ * 그 방에 설 칸이 하나도 없거나(가구로 꽉 찼다) 자리가 바닥 밖이면 방을 가리지 않는다. 없으면 null.
+ */
+export function officeStandSpot(grid: OfficeGrid, seat: { x: number; z: number }, step: { x: number; z: number }): { x: number; z: number } | null {
+  const room = officeRoomAt(grid, Math.floor(seat.x), Math.floor(seat.z)), x = seat.x + step.x, z = seat.z + step.z;
+  let best: { x: number; z: number } | null = null, bestDistance = Infinity;
+  if (room >= 0) for (let cz = grid.z0; cz < grid.z0 + grid.d; cz++) for (let cx = grid.x0; cx < grid.x0 + grid.w; cx++) {
+    if (officeRoomAt(grid, cx, cz) !== room || !officeCellWalkable(grid, cx, cz)) continue;
+    const distance = Math.hypot(cx + 0.5 - x, cz + 0.5 - z);
+    if (distance < bestDistance) { bestDistance = distance; best = { x: cx + 0.5, z: cz + 0.5 }; }
+  }
+  return best ?? officeNearestFree(grid, x, z);
+}
+
 function wallRuns(grid: Pick<OfficeGrid, 'x0' | 'z0' | 'w' | 'd' | 'cells'>): OfficeWallRun[] {
   const at = (cx: number, cz: number): number => {
     const x = cx - grid.x0, z = cz - grid.z0;

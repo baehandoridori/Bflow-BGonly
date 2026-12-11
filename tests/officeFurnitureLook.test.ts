@@ -264,6 +264,7 @@ test('F by a sofa, a stool or a bench sits down — after everything F already d
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /nearSeat: !seated && !!this\.nearOpenSeat\(\)/);
   assert.match(stage, /action\.type === 'rest'\) \{ const seat = this\.nearOpenSeat\(\); if \(seat\) this\.sit\(seat\); \}/);
-  assert.match(stage, /officeNearestOpenSeat\(this\.seats\(\), this\.walker\.x, this\.walker\.z, OFFICE_SEAT_REACH\)/);
+  // (in the room I stand in — tests/officeSeatRoom.test.ts)
+  assert.match(stage, /officeNearestOpenSeat\(this\.seats\(\), this\.walker\.x, this\.walker\.z, OFFICE_SEAT_REACH, /);
   assert.match(stage, /if \(seat\.face\) walker\.dir = seat\.face;/, 'a stool leaves me facing the way I was');
 });
