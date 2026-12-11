@@ -15,6 +15,8 @@ import { OFFICE_VIEW_DEFAULT, OFFICE_VIEW_FOV, OFFICE_VIEW_PRESETS, OFFICE_VIEW_
 import type { OfficeViewAngle } from '../domain/officeCamera';
 import { OFFICE_TURN_NORTH, officeTurn } from '../domain/officeTurn';
 import type { OfficeTurn } from '../domain/officeTurn';
+import { OfficeSettleContext } from './OfficeDecoBits';
+import { DecoGroup, DecoHelp, DecoRow, DecoSteps } from './OfficeDecoKit';
 
 interface OfficeViewPanelProps {
   angle: OfficeViewAngle;
@@ -23,17 +25,22 @@ interface OfficeViewPanelProps {
   /** instant: 막대를 끄는 중이라 바로 그 시점으로(true), 아니면 부드럽게 옮겨 간다. */
   onChange: (next: OfficeViewAngle, instant: boolean) => void;
   onTurn: (next: OfficeTurn) => void;
+  /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지. 이것도 내 화면의 것이라 이 PC 에 저장된다. */
+  seatNames: boolean;
+  onSeatNames: (on: boolean) => void;
   /** 마우스로 막대를 끌고 놓았다. */
   onSettle: () => void;
   onClose: () => void;
 }
+
+const SEAT_NAME_STEPS = [{ value: 1, name: '켬' }, { value: 0, name: '끔' }] as const;
 
 /** 원근의 값을 읽는 글. 0 은 '없음'. */
 export function officeFovLabel(fov: number): string {
   return fov <= 0 ? '없음' : String(fov);
 }
 
-export function OfficeViewPanel({ angle, turn, onChange, onTurn, onSettle, onClose }: OfficeViewPanelProps) {
+export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSeatNames, onSettle, onClose }: OfficeViewPanelProps) {
   const id = useId(), picked = officeViewPresetOf(angle), isDefault = officeViewSame(angle, OFFICE_VIEW_DEFAULT) && turn === 0;
   return (
     <aside className="office-deco office-view-panel" aria-label="시점">
@@ -102,6 +109,15 @@ export function OfficeViewPanel({ angle, turn, onChange, onTurn, onSettle, onClo
           </button>
         </div>
       </section>
+      {/* 보기 옵션: 자리 이름표. 꾸미기 패널과 같은 부품이다(ui/OfficeDecoKit.tsx). 마우스로 고르면 포커스를 무대에 돌려준다. */}
+      <OfficeSettleContext.Provider value={onSettle}>
+        <DecoGroup id={`${id}-show`} title="보기">
+          <DecoRow label="자리 이름" labelId={`${id}-seat`}>
+            <DecoSteps labelledBy={`${id}-seat`} options={SEAT_NAME_STEPS} value={seatNames ? 1 : 0} onPick={(value) => onSeatNames(value === 1)} />
+          </DecoRow>
+          <DecoHelp>켜면 걸어 다닐 때도 의자 위에 자리 이름표가 보입니다. 이름은 꾸미기에서 의자를 골라 적습니다.</DecoHelp>
+        </DecoGroup>
+      </OfficeSettleContext.Provider>
       <p className="office-deco-help office-view-note">내 화면에만 적용되고, 이 PC에 저장됩니다.</p>
     </aside>
   );

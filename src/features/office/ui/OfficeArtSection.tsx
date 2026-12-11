@@ -15,6 +15,7 @@ import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
+import { DecoHelp } from './OfficeDecoKit';
 import { OfficeTilePreview } from './OfficeFloorSection';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
@@ -101,9 +102,9 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
         </div>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
-      <p className="office-deco-help">
+      <DecoHelp>
         세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
-      </p>
+      </DecoHelp>
     </div>
   );
 }
