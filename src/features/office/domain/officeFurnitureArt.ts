@@ -8,19 +8,42 @@ import type { OfficePixels } from './officePixels.ts';
 
 const px = (cells: number) => Math.max(1, Math.round(cells * OFFICE_TEXEL));
 
-/** 책상 위 모니터의 화면(0.86 × 0.52칸). */
-export function officeScreenPixels(): OfficePixels {
-  const w = px(0.86), h = px(0.52), art = createOfficePixels(w, h);
+/**
+ * 책상 위 모니터의 화면. 기본은 0.86 × 0.52칸(모니터 하나 · 둘), 셋일 때는 0.6 × 0.44칸으로 좁게 그린다.
+ * show 는 화면에 띄운 것: 0 문서(모니터가 하나뿐이던 때의 그림 그대로), 1 어두운 편집기, 2 막대 그림표.
+ */
+export function officeScreenPixels(cellsW = 0.86, cellsH = 0.52, show = 0): OfficePixels {
+  const w = px(cellsW), h = px(cellsH), art = createOfficePixels(w, h);
   fillOfficeRect(art, '#23252f', 0, 0, w, h);
+  if (show === 1) {
+    fillOfficeRect(art, '#2b2d3a', 1, 1, w - 2, h - 2);
+    fillOfficeRect(art, '#3a3d52', 1, 1, w - 2, 2);
+    const inks = ['#a29bfe', '#74b9ff', '#fdcb6e', '#00b894', '#e8e8ee'];
+    for (let row = 0, y = 4; y < h - 2; row++, y += 2) {
+      const indent = 3 + (row % 3) * 2;
+      fillOfficeRect(art, inks[row % inks.length], indent, y, Math.max(3, Math.min(w - indent - 3, 5 + (row * 7) % 9)), 1);
+    }
+    return art;
+  }
+  if (show === 2) {
+    fillOfficeRect(art, '#f4f1ea', 1, 1, w - 2, h - 2);
+    fillOfficeRect(art, '#d9d3c7', 3, h - 4, w - 6, 1);
+    const bars = ['#6c5ce7', '#00b894', '#fdcb6e', '#74b9ff', '#e0675a'];
+    for (let i = 0, x = 4; x + 2 < w - 3; i++, x += 3) {
+      const tall = 2 + (i * 5) % (h - 8);
+      fillOfficeRect(art, bars[i % bars.length], x, h - 4 - tall, 2, tall);
+    }
+    return art;
+  }
   fillOfficeRect(art, '#86cfe6', 1, 1, w - 2, h - 2);
   fillOfficeRect(art, '#a8deef', 1, 1, w - 2, 1);
-  // 창 제목 줄, 글 세 줄, 강조 단추.
-  fillOfficeRect(art, '#e8f6fb', 3, 3, 11, 2);
-  fillOfficeRect(art, '#5fb3d1', 3, 7, 15, 1);
-  fillOfficeRect(art, '#5fb3d1', 3, 9, 11, 1);
-  fillOfficeRect(art, '#5fb3d1', 3, 11, 13, 1);
-  fillOfficeRect(art, '#6c5ce7', w - 9, h - 7, 6, 4);
-  fillOfficeRect(art, '#8f83f0', w - 9, h - 7, 6, 1);
+  // 창 제목 줄, 글 세 줄, 강조 단추. 좁은 화면에서는 줄을 화면 안으로 줄이고 단추는 뺀다.
+  const line = (y: number, length: number) => fillOfficeRect(art, y < 5 ? '#e8f6fb' : '#5fb3d1', 3, y, Math.min(length, w - 6), y < 5 ? 2 : 1);
+  line(3, 11); line(7, 15); line(9, 11); line(11, 13);
+  if (w >= 24) {
+    fillOfficeRect(art, '#6c5ce7', w - 9, h - 7, 6, 4);
+    fillOfficeRect(art, '#8f83f0', w - 9, h - 7, 6, 1);
+  }
   return art;
 }
 
@@ -115,6 +138,260 @@ export function officePlantPixels(pot: string): OfficePixels {
   fillOfficeRect(art, officeShade(pot, 0.14), 10, 36, 2, 7);
   fillOfficeRect(art, pot, 10, 44, 12, 2);
   fillOfficeRect(art, officeShade(pot, -0.24), 10, 45, 12, 1);
+  outlineOfficePixels(art);
+  return art;
+}
+
+// ─── 3차에 더한 가구의 그림 ───
+// 쇠 · 유리 · 돌처럼 고른 색을 따르지 않는 부분의 색.
+const STEEL = '#c9ccd4', STEEL_DARK = '#8a8e9c', INK = '#2b2d3a', INK_DEEP = '#1c1e27', WHITE = '#f1efe9', GLASS = '#dff1f6';
+
+/** 문 · 서랍의 테두리 한 줄. */
+function frameOfficeRect(art: OfficePixels, hex: string, x: number, y: number, w: number, h: number): void {
+  fillOfficeRect(art, hex, x, y, w, 1); fillOfficeRect(art, hex, x, y + h - 1, w, 1);
+  fillOfficeRect(art, hex, x, y, 1, h); fillOfficeRect(art, hex, x + w - 1, y, 1, h);
+}
+
+/** 서랍장 앞면(0.86 × 0.62칸): 서랍 세 단과 손잡이. 수납장과 같은 톤이다. */
+export function officeDrawerPixels(tint: string): OfficePixels {
+  const w = px(0.86), h = px(0.62), art = createOfficePixels(w, h);
+  const face = officeShade(tint, -0.36), line = officeShade(tint, -0.52), edge = officeShade(tint, -0.26), knob = officeShade(tint, 0.3);
+  fillOfficeRect(art, face, 0, 0, w, h);
+  fillOfficeRect(art, edge, 0, 0, w, 1);
+  fillOfficeRect(art, line, 0, h - 2, w, 2);
+  for (let i = 0; i < 3; i++) {
+    frameOfficeRect(art, line, 2, 1 + i * 6, w - 4, 5);
+    fillOfficeRect(art, knob, (w >> 1) - 2, 3 + i * 6, 4, 1);
+  }
+  return art;
+}
+
+/** 조리대 · 싱크대 · 세면대 아래 장의 앞면(가로 cellsW칸 × 높이 cellsH칸): 문 doors 짝과 손잡이. 수납장과 같은 톤이다. */
+export function officeCounterPixels(tint: string, cellsW: number, cellsH: number, doors: number): OfficePixels {
+  const w = px(cellsW), h = px(cellsH), art = createOfficePixels(w, h);
+  const face = officeShade(tint, -0.36), line = officeShade(tint, -0.52), edge = officeShade(tint, -0.26), knob = officeShade(tint, 0.3);
+  fillOfficeRect(art, face, 0, 0, w, h);
+  fillOfficeRect(art, edge, 0, 0, w, 1);
+  fillOfficeRect(art, line, 0, h - 2, w, 2);
+  const doorW = Math.floor((w - 2) / doors);
+  for (let i = 0; i < doors; i++) {
+    const x0 = 1 + i * doorW;
+    if (i > 0) fillOfficeRect(art, line, x0, 1, 1, h - 3);
+    frameOfficeRect(art, line, x0 + 2, 3, doorW - 3, h - 7);
+    // 손잡이는 맞닿은 문끼리 마주 보게.
+    fillOfficeRect(art, knob, i % 2 === 0 ? x0 + doorW - 4 : x0 + 4, (h >> 1) - 2, 1, 4);
+  }
+  return art;
+}
+
+/** 복합기 아래쪽 앞면(0.8 × 0.55칸): 용지함 두 단. */
+export function officePrinterPixels(tint: string): OfficePixels {
+  const w = px(0.8), h = px(0.55), art = createOfficePixels(w, h);
+  const face = officeShade(tint, -0.17), line = officeShade(tint, -0.42), grip = officeShade(tint, -0.3);
+  fillOfficeRect(art, face, 0, 0, w, h);
+  fillOfficeRect(art, line, 0, h - 1, w, 1);
+  for (const y of [2, 9]) {
+    frameOfficeRect(art, line, 2, y, w - 4, 6);
+    fillOfficeRect(art, grip, (w >> 1) - 3, y + 2, 6, 2);
+  }
+  return art;
+}
+
+/** 냉장고 앞면(0.86 × 1.9칸): 위는 냉동실, 아래는 냉장실. 몸통만 고른 색이고 손잡이와 받침은 쇠 · 먹색이다. */
+export function officeFridgePixels(tint: string): OfficePixels {
+  const w = px(0.86), h = px(1.9), art = createOfficePixels(w, h);
+  const face = officeShade(tint, -0.14), line = officeShade(tint, -0.42), dim = officeShade(tint, -0.24), lip = officeShade(tint, -0.04);
+  fillOfficeRect(art, face, 0, 0, w, h);
+  fillOfficeRect(art, lip, 0, 0, w, 1);
+  fillOfficeRect(art, dim, w - 2, 1, 2, h - 4);
+  fillOfficeRect(art, line, 0, 0, 1, h); fillOfficeRect(art, line, w - 1, 0, 1, h);
+  // 문 사이의 틈과 받침.
+  fillOfficeRect(art, line, 1, 19, w - 2, 1);
+  fillOfficeRect(art, lip, 1, 20, w - 4, 1);
+  fillOfficeRect(art, INK, 0, h - 3, w, 3);
+  fillOfficeRect(art, INK_DEEP, 3, h - 2, w - 6, 1);
+  // 손잡이 둘과 작은 표시등.
+  for (const [y, len] of [[8, 8], [23, 16]]) {
+    fillOfficeRect(art, STEEL_DARK, w - 6, y, 2, len);
+    fillOfficeRect(art, STEEL, w - 6, y, 1, len);
+  }
+  fillOfficeRect(art, STEEL_DARK, 4, 5, 4, 1);
+  fillOfficeRect(art, '#74b9ff', 4, 7, 1, 1);
+  return art;
+}
+
+const DRINKS = ['#e0675a', '#2aa198', '#e0a340', '#4a6fb5', '#6c5ce7', '#f4f1ea', '#3c6f49'];
+
+/** 음료 냉장고 앞면(0.86 × 1.9칸): 유리문 안에 음료가 단마다 줄지어 보인다. 틀만 고른 색이다. */
+export function officeShowcasePixels(tint: string): OfficePixels {
+  const w = px(0.86), h = px(1.9), art = createOfficePixels(w, h);
+  const frame = officeShade(tint, -0.14), line = officeShade(tint, -0.42), lip = officeShade(tint, 0.1);
+  fillOfficeRect(art, frame, 0, 0, w, h);
+  fillOfficeRect(art, lip, 0, 0, w, 1);
+  fillOfficeRect(art, line, 0, 0, 1, h); fillOfficeRect(art, line, w - 1, 0, 1, h);
+  // 위의 간판과 아래의 바람 구멍.
+  fillOfficeRect(art, WHITE, 5, 3, w - 10, 4);
+  fillOfficeRect(art, '#e0675a', 7, 4, 5, 2); fillOfficeRect(art, '#74b9ff', 14, 4, 7, 2);
+  fillOfficeRect(art, INK, 0, h - 6, w, 6);
+  for (let x = 3; x < w - 3; x += 2) fillOfficeRect(art, INK_DEEP, x, h - 4, 1, 2);
+  // 유리 안: 불 켜진 안쪽, 단 다섯, 단마다 캔과 병.
+  const gx = 3, gy = 10, gw = w - 6, gh = h - 18;
+  fillOfficeRect(art, line, gx - 1, gy - 1, gw + 2, gh + 2);
+  fillOfficeRect(art, GLASS, gx, gy, gw, gh);
+  const rows = 5, rowH = Math.floor(gh / rows);
+  for (let row = 0; row < rows; row++) {
+    const floor = gy + (row + 1) * rowH - 1;
+    fillOfficeRect(art, '#9db4bd', gx, floor, gw, 1);
+    for (let x = gx + 1, i = row * 3; x + 3 <= gx + gw; x += 4, i++) {
+      const colour = DRINKS[(i * 2 + row) % DRINKS.length], tall = row % 2 === 0 ? 5 : 6;
+      fillOfficeRect(art, colour, x, floor - tall, 3, tall);
+      fillOfficeRect(art, officeShade(colour, 0.3), x, floor - tall, 3, 1);
+      fillOfficeRect(art, officeShade(colour, -0.3), x + 2, floor - tall + 1, 1, tall - 1);
+      // 병은 목이 있다.
+      if (row % 2 === 1) fillOfficeRect(art, officeShade(colour, -0.15), x + 1, floor - tall - 1, 1, 1);
+    }
+  }
+  // 유리에 비친 빛 한 줄과 손잡이.
+  fillOfficeRect(art, '#f4fbfd', gx + 1, gy + 1, 1, gh - 3);
+  fillOfficeRect(art, STEEL_DARK, w - 3, gy + 12, 2, 14);
+  return art;
+}
+
+/** 전자레인지 앞면(0.7 × 0.4칸): 어두운 창과 오른쪽의 누름판. */
+export function officeMicrowavePixels(): OfficePixels {
+  const w = px(0.7), h = px(0.4), art = createOfficePixels(w, h);
+  fillOfficeRect(art, '#d9d6cf', 0, 0, w, h);
+  fillOfficeRect(art, '#a3a098', 0, h - 1, w, 1);
+  fillOfficeRect(art, INK_DEEP, 2, 2, 13, h - 4);
+  fillOfficeRect(art, '#3a3d52', 3, 3, 11, h - 6);
+  fillOfficeRect(art, '#55597a', 4, 4, 3, 1); fillOfficeRect(art, '#55597a', 4, 5, 1, 2);
+  fillOfficeRect(art, '#86cfe6', 16, 2, 4, 2);
+  fillOfficeRect(art, '#a3a098', 16, 5, 4, 1); fillOfficeRect(art, '#a3a098', 16, 7, 4, 1);
+  fillOfficeRect(art, STEEL_DARK, 17, 9, 2, 2);
+  return art;
+}
+
+/** 커피 머신 앞면(0.4 × 0.5칸): 화면과 단추, 추출구 아래의 잔. */
+export function officeCoffeePixels(): OfficePixels {
+  const w = px(0.4), h = px(0.5), art = createOfficePixels(w, h);
+  fillOfficeRect(art, INK, 0, 0, w, h);
+  fillOfficeRect(art, '#3a3d52', 0, 0, w, 2);
+  fillOfficeRect(art, '#86cfe6', 2, 3, 5, 2);
+  fillOfficeRect(art, '#e0675a', 9, 3, 2, 2);
+  fillOfficeRect(art, INK_DEEP, 2, 8, w - 4, 6);
+  fillOfficeRect(art, STEEL, 3, 7, w - 6, 2);
+  fillOfficeRect(art, STEEL_DARK, 4, 9, 1, 1); fillOfficeRect(art, STEEL_DARK, 8, 9, 1, 1);
+  fillOfficeRect(art, WHITE, 5, 11, 3, 3);
+  fillOfficeRect(art, '#7b5a4a', 5, 11, 3, 1);
+  fillOfficeRect(art, STEEL_DARK, 1, h - 2, w - 2, 1);
+  return art;
+}
+
+/** 정수기 앞면(0.44 × 1.1칸): 물 나오는 자리(찬물 · 더운물)와 아래 문. 몸통만 고른 색이다. */
+export function officeWaterPixels(tint: string): OfficePixels {
+  const w = px(0.44), h = px(1.1), art = createOfficePixels(w, h);
+  const face = officeShade(tint, -0.14), line = officeShade(tint, -0.42), lip = officeShade(tint, -0.04);
+  fillOfficeRect(art, face, 0, 0, w, h);
+  fillOfficeRect(art, lip, 0, 0, w, 1);
+  fillOfficeRect(art, line, 0, 0, 1, h); fillOfficeRect(art, line, w - 1, 0, 1, h);
+  fillOfficeRect(art, INK, 2, 4, w - 4, 9);
+  fillOfficeRect(art, '#4a8fd0', 4, 5, 2, 3); fillOfficeRect(art, '#e0675a', w - 6, 5, 2, 3);
+  fillOfficeRect(art, STEEL, 2, 12, w - 4, 1);
+  frameOfficeRect(art, line, 2, 16, w - 4, h - 20);
+  fillOfficeRect(art, INK, 0, h - 2, w, 2);
+  return art;
+}
+
+/** 변기의 윗면(0.5 × 0.66칸, 위쪽이 물탱크 쪽): 앉는 테와 안쪽의 물. */
+export function officeToiletSeatPixels(tint: string): OfficePixels {
+  const w = px(0.5), h = px(0.66), art = createOfficePixels(w, h);
+  const rim = officeShade(tint, -0.24), bowl = officeShade(tint, -0.4);
+  fillOfficeRect(art, tint, 0, 0, w, h);
+  frameOfficeRect(art, rim, 0, 0, w, h);
+  // 안쪽: 모서리를 깎은 둥근 구멍과 물.
+  fillOfficeRect(art, bowl, 5, 4, w - 10, h - 8);
+  fillOfficeRect(art, bowl, 4, 6, w - 8, h - 12);
+  fillOfficeRect(art, '#9cc9e6', 6, 6, w - 12, h - 12);
+  fillOfficeRect(art, '#9cc9e6', 5, 8, w - 10, h - 16);
+  fillOfficeRect(art, '#c3e0f0', 6, 7, 2, 1);
+  return art;
+}
+
+/** 세면대의 윗면(0.9 × 0.66칸, 위쪽이 거울 쪽): 흰 도기와 둥근 대야, 물 빠지는 구멍. */
+export function officeBasinPixels(): OfficePixels {
+  const w = px(0.9), h = px(0.66), art = createOfficePixels(w, h);
+  fillOfficeRect(art, WHITE, 0, 0, w, h);
+  frameOfficeRect(art, '#c4c1b9', 0, 0, w, h);
+  fillOfficeRect(art, '#c9d2d8', 6, 5, w - 12, h - 8);
+  fillOfficeRect(art, '#c9d2d8', 5, 7, w - 10, h - 12);
+  fillOfficeRect(art, '#dfe6ea', 7, 6, w - 14, h - 11);
+  fillOfficeRect(art, STEEL_DARK, (w >> 1) - 1, (h >> 1) + 1, 2, 2);
+  return art;
+}
+
+/** 세면대 거울(0.7 × 0.8칸): 쇠 테와 빛이 비낀 유리. */
+export function officeMirrorPixels(): OfficePixels {
+  const w = px(0.7), h = px(0.8), art = createOfficePixels(w, h);
+  fillOfficeRect(art, STEEL_DARK, 0, 0, w, h);
+  fillOfficeRect(art, '#cfe6ee', 1, 1, w - 2, h - 2);
+  fillOfficeRect(art, '#b4d3de', 1, h - 6, w - 2, 5);
+  // 비스듬한 빛 두 줄.
+  for (let i = 0; i < 9; i++) {
+    fillOfficeRect(art, '#eef8fb', 4 + i, 12 - i, 2, 1);
+    if (i < 6) fillOfficeRect(art, '#eef8fb', 10 + i, 14 - i, 1, 1);
+  }
+  return art;
+}
+
+/** 파라솔 지붕의 윗면(가로세로 cells칸): 고른 색과 흰 천이 여덟 쪽으로 번갈아 가고, 가장자리에 한 줄. */
+export function officeParasolPixels(tint: string, cells: number): OfficePixels {
+  const n = px(cells), art = createOfficePixels(n, n), mid = (n - 1) / 2;
+  const cloth = [tint, WHITE], seam = [officeShade(tint, -0.2), '#d3d0c8'];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const dx = x - mid, dy = y - mid;
+    // 여덟 쪽: 가로 · 세로 · 대각선으로 나뉜다.
+    const wedge = (dx >= 0 ? 1 : 0) + (dy >= 0 ? 2 : 0) + (Math.abs(dx) >= Math.abs(dy) ? 4 : 0);
+    const which = [0, 1, 1, 0, 1, 0, 0, 1][wedge];
+    const edge = x === 0 || y === 0 || x === n - 1 || y === n - 1;
+    fillOfficeRect(art, edge ? seam[which] : cloth[which], x, y, 1, 1);
+  }
+  return art;
+}
+
+/** 큰 화분의 나무(가로 1.5칸 × 세로 2.5칸의 세워 둔 그림). pot 은 화분의 색. */
+export function officeTreePixels(pot: string): OfficePixels {
+  const w = px(1.5), h = px(2.5), art = createOfficePixels(w, h);
+  const deep = '#3c6f49', mid = '#4f8a5b', light = '#63a56e', shine = '#86c08c', bark = '#7b5a4a';
+  /** 모서리를 둥글게 깎은 덩어리. */
+  const blob = (colour: string, x: number, y: number, bw: number, bh: number) => {
+    fillOfficeRect(art, colour, x + 4, y, bw - 8, bh);
+    fillOfficeRect(art, colour, x + 2, y + 1, bw - 4, bh - 2);
+    fillOfficeRect(art, colour, x + 1, y + 2, bw - 2, bh - 4);
+    fillOfficeRect(art, colour, x, y + 4, bw, bh - 8);
+  };
+  blob(deep, 11, 2, 26, 16);
+  blob(mid, 4, 9, 40, 22);
+  blob(deep, 2, 22, 20, 17);
+  blob(deep, 27, 24, 19, 15);
+  blob(mid, 12, 27, 24, 15);
+  blob(light, 16, 6, 15, 11);
+  blob(light, 27, 16, 11, 8);
+  blob(light, 8, 18, 9, 7);
+  fillOfficeRect(art, shine, 18, 8, 5, 1); fillOfficeRect(art, shine, 18, 9, 1, 3);
+  fillOfficeRect(art, shine, 29, 17, 3, 1); fillOfficeRect(art, shine, 9, 19, 3, 1);
+  fillOfficeRect(art, light, 6, 28, 4, 1); fillOfficeRect(art, light, 33, 29, 4, 1); fillOfficeRect(art, light, 18, 33, 5, 1);
+  fillOfficeRect(art, deep, 14, 24, 6, 1); fillOfficeRect(art, deep, 30, 13, 1, 4); fillOfficeRect(art, deep, 23, 37, 8, 1);
+  // 줄기와 큰 화분.
+  fillOfficeRect(art, bark, 22, 40, 4, 22);
+  fillOfficeRect(art, officeShade(bark, -0.25), 25, 40, 1, 22);
+  fillOfficeRect(art, bark, 19, 44, 3, 2); fillOfficeRect(art, bark, 26, 48, 3, 2);
+  fillOfficeRect(art, pot, 12, 60, 24, 4);
+  fillOfficeRect(art, officeShade(pot, 0.2), 12, 60, 24, 1);
+  fillOfficeRect(art, pot, 14, 64, 20, 12);
+  fillOfficeRect(art, officeShade(pot, -0.14), 30, 64, 4, 12);
+  fillOfficeRect(art, officeShade(pot, 0.14), 16, 65, 2, 10);
+  fillOfficeRect(art, pot, 15, 76, 18, 2);
+  fillOfficeRect(art, officeShade(pot, -0.24), 15, 77, 18, 1);
   outlineOfficePixels(art);
   return art;
 }

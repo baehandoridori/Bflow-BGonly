@@ -15,8 +15,12 @@ import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'thre
 import { officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
-import { officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
-import { officeCabinetPixels, officePlantPixels, officeRugPixels, officeScreenPixels, officeShelfPixels } from '../domain/officeFurnitureArt.ts';
+import { officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropOption, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
+import {
+  officeBasinPixels, officeCabinetPixels, officeCoffeePixels, officeCounterPixels, officeDrawerPixels, officeFridgePixels, officeMicrowavePixels, officeMirrorPixels,
+  officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
+  officeTreePixels, officeWaterPixels,
+} from '../domain/officeFurnitureArt.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
@@ -38,7 +42,7 @@ export interface OfficeFurnitureKitParts {
   shadowMaterial: Material;
 }
 
-/** 가구를 짓는 도구. 재질과 모양을 이름으로 기억해 두고 돌려 쓴다. */
+/** 가구를 짓는 도구. 재질과 모양을 이름으로 기억해 두고 돌려 쓴다. 가구를 그리는 법(OfficeFurniturePen)의 붓이다. */
 export class OfficeFurnitureKit {
   private readonly parts: OfficeFurnitureKitParts;
   /** 색 · 그림마다의 재질(그림이면 그 텍스처도). 이름은 색('#rrggbb') 또는 `map:그림 이름`. */
@@ -198,20 +202,71 @@ export class OfficeFurnitureKit {
 }
 
 const DARK = ['#3a3d52', '#2b2d3a', '#1c1e27'] as const;
+/** 고른 색을 따르지 않는 것의 색(윗면 · 앞면 · 옆면): 쇠, 흰 것(도기 · 잔), 조리대의 돌 상판. */
+const STEEL = ['#c9ccd4', '#a9adba', '#8a8e9c'] as const;
+const WHITE = ['#f1efe9', '#dcd9d1', '#c4c1b9'] as const;
+const STONE = ['#d9d6cf', '#bcb9b1', '#a3a098'] as const;
 
-/** 가구 하나를 자기 자리의 가운데(바닥)를 원점으로 짓는다. tint 는 고른 색, lift 는 바닥 장식을 살짝 띄우는 높이. */
-export type OfficeFurnitureBuilder = (kit: OfficeFurnitureKit, group: Group, tint: string, lift: number) => void;
+/**
+ * 가구를 짓는 데 쓰는 붓 셋. 장면은 OfficeFurnitureKit(three 의 메시를 만든다)을, 꾸미기 패널의 견본 그림은
+ * render/officeFurnitureSketch.ts 의 붓(상자를 받아 적어 작은 도트 그림으로 옮긴다)을 넘긴다 — 같은 그리는 법으로 둘 다 나온다.
+ */
+export interface OfficeFurniturePen<G> {
+  box(parent: G, w: number, h: number, d: number, x: number, y: number, z: number, top: OfficeFace, front: OfficeFace, side: OfficeFace, faces?: Readonly<Record<number, OfficeFace>>): void;
+  flat(parent: G, w: number, d: number, y: number, face: OfficeFace): void;
+  upright(parent: G, key: string, paint: () => OfficePixels, w: number, h: number, shadow: number): void;
+}
+
+/**
+ * 가구 하나를 자기 자리의 가운데(바닥)를 원점으로 짓는다. tint 는 고른 색, lift 는 바닥 장식을 살짝 띄우는 높이,
+ * opt 는 그 가구의 모양 옵션 값(domain/officeFurniture.ts 의 officePropOption — 책상의 `screens`).
+ * 모두 상자에 면마다 색 · 그림을 입혀 짓는다: 어느 쪽에서 봐도 뒷면 · 옆면이 있다(시점을 돌려도 된다).
+ */
+export type OfficeFurnitureBuilder = <G>(kit: OfficeFurniturePen<G>, group: G, tint: string, lift: number, opt: (key: string) => number) => void;
+
+/** 둥근 것을 상자 둘을 열십자로 겹쳐 흉내 낸다(스툴의 방석 · 쓰레기통 · 둥근 탁자). 가로 · 세로 w, 깎인 쪽은 w − 2·cut. */
+function round<G>(kit: OfficeFurniturePen<G>, g: G, w: number, h: number, cut: number, x: number, y: number, z: number, top: OfficeFace, front: OfficeFace, side: OfficeFace): void {
+  kit.box(g, w, h, w - cut * 2, x, y, z, top, front, side);
+  kit.box(g, w - cut * 2, h, w, x, y, z, top, front, side);
+}
+
+/** 조리대 한 칸: 아래 장(고른 색, 문 한 짝)과 돌 상판. 전자레인지 · 커피 머신이 그 위에 놓인다. */
+function counter<G>(kit: OfficeFurniturePen<G>, g: G, c: string): void {
+  kit.box(g, 0.9, 0.8, 0.8, 0, 0, -0.05, c, { key: `counter:0.9:0.8:1:${c}`, paint: () => officeCounterPixels(c, 0.9, 0.8, 1) }, officeShade(c, -0.48));
+  kit.box(g, 0.94, 0.06, 0.88, 0, 0.8, -0.03, STONE[0], STONE[1], STONE[2]);
+}
+
+/** 책상 위 모니터 한 대: 받침, 목, 화면(가로 w칸 × 세로 h칸, show 는 띄운 화면). 모니터가 하나뿐이던 때의 것과 같은 치수다. */
+function monitor<G>(kit: OfficeFurniturePen<G>, g: G, x: number, w: number, h: number, show: number): void {
+  kit.box(g, Math.min(0.26, w * 0.4), 0.04, 0.18, x, 0.77, -0.3, DARK[1], DARK[1], DARK[2]);
+  kit.box(g, 0.06, 0.16, 0.05, x, 0.81, -0.3, DARK[1], DARK[1], DARK[2]);
+  kit.box(g, w, h, 0.05, x, 0.95, -0.3, DARK[0], { key: `screen:${w}:${h}:${show}`, paint: () => officeScreenPixels(w, h, show) }, DARK[2], { 5: DARK[1] });
+}
 
 export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureBuilder>> = {
-  desk(kit, g, c) {
+  desk(kit, g, c, _lift, opt) {
     const f = officeShade(c, -0.17), s = officeShade(c, -0.29), l = officeShade(c, -0.4);
     kit.box(g, 1.92, 0.07, 0.94, 0, 0.7, 0, c, f, s);
     kit.box(g, 0.07, 0.7, 0.86, -0.9, 0, 0, s, f, l);
     kit.box(g, 0.07, 0.7, 0.86, 0.9, 0, 0, s, f, l);
-    // 모니터(받침, 목, 화면)와 키보드, 마우스.
-    kit.box(g, 0.26, 0.04, 0.18, 0, 0.77, -0.3, DARK[1], DARK[1], DARK[2]);
-    kit.box(g, 0.06, 0.16, 0.05, 0, 0.81, -0.3, DARK[1], DARK[1], DARK[2]);
-    kit.box(g, 0.86, 0.52, 0.05, 0, 0.95, -0.3, DARK[0], { key: 'screen', paint: officeScreenPixels }, DARK[2], { 5: DARK[1] });
+    const screens = opt('screens');
+    // 모니터가 없는 책상은 윗면을 비워 둔다(키보드 · 마우스도 없다).
+    if (screens <= 0) return;
+    if (screens === 1) {
+      // 모니터(받침, 목, 화면). 옵션이 생기기 전의 책상과 상자 하나 다르지 않다(tests/officeFurniture.test.ts 가 고정).
+      kit.box(g, 0.26, 0.04, 0.18, 0, 0.77, -0.3, DARK[1], DARK[1], DARK[2]);
+      kit.box(g, 0.06, 0.16, 0.05, 0, 0.81, -0.3, DARK[1], DARK[1], DARK[2]);
+      kit.box(g, 0.86, 0.52, 0.05, 0, 0.95, -0.3, DARK[0], { key: 'screen', paint: officeScreenPixels }, DARK[2], { 5: DARK[1] });
+    } else if (screens === 2) {
+      monitor(kit, g, -0.45, 0.86, 0.52, 0);
+      monitor(kit, g, 0.45, 0.86, 0.52, 1);
+    } else {
+      // 셋은 좁은 화면으로 책상 폭(1.92칸) 안에 나란히 세운다.
+      monitor(kit, g, -0.62, 0.6, 0.44, 2);
+      monitor(kit, g, 0, 0.6, 0.44, 0);
+      monitor(kit, g, 0.62, 0.6, 0.44, 1);
+    }
+    // 키보드, 마우스.
     kit.box(g, 0.5, 0.03, 0.16, 0, 0.77, 0.14, '#e4ded2', '#bdb5a7', '#a39b8e');
     kit.box(g, 0.08, 0.03, 0.12, 0.4, 0.77, 0.15, '#e4ded2', '#bdb5a7', '#a39b8e');
   },
@@ -255,13 +310,167 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
   rug(kit, g, c, lift) {
     kit.flat(g, 4, 4, 0.011 + lift, { key: `rug:${c}`, paint: () => officeRugPixels(c) });
   },
+
+  // ─── 휴게 ───
+  sofa2(kit, g, c) {
+    const f = officeShade(c, -0.22), s = officeShade(c, -0.36), hi = officeFurnitureRaise(c, 0.12);
+    kit.box(g, 1.9, 0.42, 0.9, 0, 0, 0, c, f, s);
+    kit.box(g, 1.9, 0.5, 0.22, 0, 0.42, -0.36, hi, f, s);
+    kit.box(g, 0.22, 0.2, 0.9, -0.84, 0.42, 0, hi, f, s);
+    kit.box(g, 0.22, 0.2, 0.9, 0.84, 0.42, 0, hi, f, s);
+    kit.box(g, 0.03, 0.012, 0.66, 0, 0.42, 0.1, s, s, s);
+  },
+  armchair(kit, g, c) {
+    const f = officeShade(c, -0.22), s = officeShade(c, -0.36), hi = officeFurnitureRaise(c, 0.12);
+    kit.box(g, 0.9, 0.42, 0.9, 0, 0, 0, c, f, s);
+    kit.box(g, 0.9, 0.5, 0.22, 0, 0.42, -0.34, hi, f, s);
+    kit.box(g, 0.16, 0.2, 0.68, -0.37, 0.42, 0.11, hi, f, s);
+    kit.box(g, 0.16, 0.2, 0.68, 0.37, 0.42, 0.11, hi, f, s);
+  },
+  stool(kit, g, c) {
+    // 쇠 받침과 기둥, 둥근 방석(고른 색).
+    round(kit, g, 0.36, 0.04, 0.06, 0, 0, 0, DARK[0], DARK[1], DARK[2]);
+    kit.box(g, 0.07, 0.42, 0.07, 0, 0.04, 0, DARK[1], DARK[1], DARK[2]);
+    round(kit, g, 0.46, 0.1, 0.08, 0, 0.46, 0, c, officeShade(c, -0.2), officeShade(c, -0.32));
+  },
+  lowtable(kit, g, c) {
+    const f = officeShade(c, -0.17), s = officeShade(c, -0.29), l = officeShade(c, -0.4);
+    kit.box(g, 1.7, 0.06, 0.7, 0, 0.3, 0, c, f, s);
+    kit.box(g, 1.5, 0.03, 0.5, 0, 0.1, 0, s, l, l);
+    for (const x of [-0.78, 0.78]) for (const z of [-0.28, 0.28]) kit.box(g, 0.08, 0.3, 0.08, x, 0, z, l, officeShade(c, -0.45), officeShade(c, -0.5));
+  },
+  bartable(kit, g, c) {
+    kit.box(g, 1.9, 0.07, 0.6, 0, 0.97, 0, c, officeShade(c, -0.17), officeShade(c, -0.29));
+    for (const x of [-0.66, 0.66]) {
+      kit.box(g, 0.44, 0.04, 0.44, x, 0, 0, DARK[0], DARK[1], DARK[2]);
+      kit.box(g, 0.09, 0.93, 0.09, x, 0.04, 0, DARK[1], DARK[1], DARK[2]);
+    }
+    // 발을 올리는 가로대.
+    kit.box(g, 1.32, 0.04, 0.05, 0, 0.26, 0, DARK[0], DARK[1], DARK[2]);
+  },
+
+  // ─── 사무 ───
+  drawer(kit, g, c) {
+    kit.box(g, 0.86, 0.62, 0.84, 0, 0, 0, c, { key: `drawer:${c}`, paint: () => officeDrawerPixels(c) }, officeShade(c, -0.48));
+  },
+  printer(kit, g, c) {
+    // 몸통만 고른 색이다: 용지함, 종이가 나오는 틈, 읽는 판과 덮개, 누름판.
+    const f = officeShade(c, -0.17), s = officeShade(c, -0.3), hi = officeFurnitureRaise(c, 0.1);
+    kit.box(g, 0.8, 0.55, 0.72, 0, 0, 0, c, { key: `printer:${c}`, paint: () => officePrinterPixels(c) }, s);
+    kit.box(g, 0.7, 0.1, 0.62, 0, 0.55, 0, DARK[1], DARK[2], DARK[2]);
+    kit.box(g, 0.4, 0.02, 0.3, -0.08, 0.56, 0.22, WHITE[0], WHITE[1], WHITE[2]);
+    kit.box(g, 0.8, 0.2, 0.72, 0, 0.65, 0, c, f, s);
+    kit.box(g, 0.7, 0.06, 0.46, 0, 0.85, -0.1, hi, f, s);
+    kit.box(g, 0.28, 0.05, 0.14, 0.22, 0.85, 0.27, DARK[0], DARK[1], DARK[2]);
+    kit.box(g, 0.12, 0.062, 0.08, 0.2, 0.85, 0.27, '#86cfe6', '#5fb3d1', '#5fb3d1');
+  },
+
+  // ─── 탕비 ───
+  fridge(kit, g, c) {
+    kit.box(g, 0.86, 1.9, 0.8, 0, 0, -0.02, officeShade(c, -0.06), { key: `fridge:${c}`, paint: () => officeFridgePixels(c) }, officeShade(c, -0.26), { 5: officeShade(c, -0.34) });
+  },
+  showcase(kit, g, c) {
+    kit.box(g, 0.86, 1.9, 0.8, 0, 0, -0.02, officeShade(c, -0.06), { key: `showcase:${c}`, paint: () => officeShowcasePixels(c) }, officeShade(c, -0.26), { 5: officeShade(c, -0.34) });
+  },
+  sink(kit, g, c) {
+    kit.box(g, 1.9, 0.8, 0.8, 0, 0, -0.05, c, { key: `counter:1.9:0.8:3:${c}`, paint: () => officeCounterPixels(c, 1.9, 0.8, 3) }, officeShade(c, -0.48));
+    kit.box(g, 1.94, 0.06, 0.88, 0, 0.8, -0.03, STONE[0], STONE[1], STONE[2]);
+    // 개수대(쇠 테와 안쪽), 수전, 오른쪽의 도마와 잔.
+    kit.box(g, 0.86, 0.012, 0.56, -0.42, 0.86, 0.02, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.74, 0.024, 0.44, -0.42, 0.86, 0.02, '#6f7482', '#6f7482', '#6f7482');
+    kit.box(g, 0.06, 0.3, 0.06, -0.42, 0.86, -0.34, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.06, 0.05, 0.22, -0.42, 1.11, -0.26, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.5, 0.03, 0.34, 0.5, 0.86, 0.04, '#c49a6c', '#a9744f', '#8f6444');
+    kit.box(g, 0.11, 0.13, 0.11, 0.8, 0.86, -0.28, WHITE[0], WHITE[1], WHITE[2]);
+  },
+  microwave(kit, g, c) {
+    counter(kit, g, c);
+    kit.box(g, 0.7, 0.4, 0.5, 0, 0.86, -0.1, STONE[0], { key: 'microwave', paint: officeMicrowavePixels }, STONE[2]);
+  },
+  coffee(kit, g, c) {
+    counter(kit, g, c);
+    // 커피 머신, 물받이, 쌓아 둔 잔.
+    kit.box(g, 0.4, 0.5, 0.4, -0.18, 0.86, -0.14, DARK[0], { key: 'coffee', paint: officeCoffeePixels }, DARK[2]);
+    kit.box(g, 0.36, 0.03, 0.16, -0.18, 0.86, 0.14, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.12, 0.16, 0.12, 0.26, 0.86, -0.12, WHITE[0], WHITE[1], WHITE[2]);
+    kit.box(g, 0.1, 0.1, 0.1, 0.28, 0.86, 0.14, '#c49a6c', '#a9744f', '#8f6444');
+  },
+  water(kit, g, c) {
+    // 몸통(고른 색)과 위에 얹은 물통.
+    kit.box(g, 0.44, 1.1, 0.44, 0, 0, 0, officeFurnitureRaise(c, 0.08), { key: `water:${c}`, paint: () => officeWaterPixels(c) }, officeShade(c, -0.26));
+    kit.box(g, 0.3, 0.36, 0.3, 0, 1.1, 0, '#c3e0f0', '#9cc9e6', '#7fb4d6');
+    kit.box(g, 0.18, 0.05, 0.18, 0, 1.46, 0, '#9cc9e6', '#7fb4d6', '#6aa3c8');
+  },
+  bin(kit, g, c) {
+    round(kit, g, 0.44, 0.5, 0.07, 0, 0, 0, DARK[2], officeShade(c, -0.17), officeShade(c, -0.3));
+    round(kit, g, 0.48, 0.05, 0.07, 0, 0.5, 0, DARK[2], c, officeShade(c, -0.14));
+  },
+
+  // ─── 화장실 ───
+  toilet(kit, g, c) {
+    // 도기만 고른 색이다: 받침, 앉는 자리(안쪽의 물이 보인다), 물탱크와 쇠 단추.
+    const f = officeShade(c, -0.14), s = officeShade(c, -0.26);
+    kit.box(g, 0.36, 0.3, 0.5, 0, 0, 0.08, s, officeShade(c, -0.22), officeShade(c, -0.34));
+    kit.box(g, 0.5, 0.12, 0.66, 0, 0.3, 0.1, { key: `toilet:${c}`, paint: () => officeToiletSeatPixels(c) }, f, s);
+    kit.box(g, 0.62, 0.52, 0.24, 0, 0.36, -0.34, c, f, s);
+    kit.box(g, 0.66, 0.05, 0.28, 0, 0.88, -0.34, officeFurnitureRaise(c, 0.06), f, s);
+    kit.box(g, 0.1, 0.02, 0.08, 0, 0.93, -0.34, STEEL[0], STEEL[1], STEEL[2]);
+  },
+  washbasin(kit, g, c) {
+    // 아래 장(고른 색), 흰 대야와 수전, 뒤에 세운 거울.
+    kit.box(g, 0.86, 0.74, 0.6, 0, 0, -0.12, c, { key: `counter:0.86:0.74:2:${c}`, paint: () => officeCounterPixels(c, 0.86, 0.74, 2) }, officeShade(c, -0.48));
+    kit.box(g, 0.9, 0.1, 0.66, 0, 0.74, -0.1, { key: 'basin', paint: officeBasinPixels }, WHITE[1], WHITE[2]);
+    kit.box(g, 0.06, 0.18, 0.06, 0, 0.84, -0.36, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.06, 0.04, 0.16, 0, 0.98, -0.29, STEEL[0], STEEL[1], STEEL[2]);
+    kit.box(g, 0.74, 0.36, 0.04, 0, 0.84, -0.44, officeShade(c, -0.2), officeShade(c, -0.36), officeShade(c, -0.48));
+    kit.box(g, 0.7, 0.8, 0.05, 0, 1.2, -0.44, STEEL[1], { key: 'mirror', paint: officeMirrorPixels }, STEEL[2], { 5: DARK[1] });
+  },
+
+  // ─── 야외 ───
+  bench(kit, g, c) {
+    // 나무 널(고른 색)과 쇠 다리. 앉는 널 셋, 등받이 널 둘.
+    const f = officeShade(c, -0.2), s = officeShade(c, -0.32);
+    for (const x of [-0.82, 0.82]) {
+      kit.box(g, 0.06, 0.38, 0.62, x, 0, 0.04, DARK[0], DARK[1], DARK[2]);
+      kit.box(g, 0.06, 0.52, 0.06, x, 0.38, -0.27, DARK[0], DARK[1], DARK[2]);
+    }
+    for (const z of [-0.12, 0.08, 0.28]) kit.box(g, 1.84, 0.05, 0.17, 0, 0.38, z, c, f, s);
+    for (const y of [0.56, 0.76]) kit.box(g, 1.84, 0.14, 0.05, 0, y, -0.22, officeFurnitureRaise(c, 0.1), f, s);
+  },
+  patiotable(kit, g, c) {
+    round(kit, g, 0.5, 0.04, 0.1, 0, 0, 0, DARK[0], DARK[1], DARK[2]);
+    kit.box(g, 0.08, 0.64, 0.08, 0, 0.04, 0, DARK[1], DARK[1], DARK[2]);
+    round(kit, g, 0.88, 0.05, 0.14, 0, 0.68, 0, c, officeShade(c, -0.17), officeShade(c, -0.29));
+  },
+  parasol(kit, g, c) {
+    // 무거운 받침과 기둥은 쇠, 지붕만 고른 색(흰 천과 번갈아). 지붕은 세 단으로 좁아지며 솟는다.
+    const f = officeShade(c, -0.2), s = officeShade(c, -0.32);
+    round(kit, g, 0.46, 0.08, 0.08, 0, 0, 0, DARK[0], DARK[1], DARK[2]);
+    kit.box(g, 0.07, 2.12, 0.07, 0, 0.08, 0, STEEL[0], STEEL[1], STEEL[2]);
+    for (const [size, y, h] of [[1.9, 2.1, 0.08], [1.3, 2.18, 0.1], [0.66, 2.28, 0.1]] as const) {
+      kit.box(g, size, h, size, 0, y, 0, { key: `parasol:${size}:${c}`, paint: () => officeParasolPixels(c, size) }, f, s);
+    }
+    kit.box(g, 0.1, 0.08, 0.1, 0, 2.38, 0, STEEL[0], STEEL[1], STEEL[2]);
+  },
+  ashtray(kit, g, c) {
+    // 받침 · 기둥 · 그릇(고른 색), 그릇 안의 모래와 꽁초 하나.
+    const f = officeShade(c, -0.17), s = officeShade(c, -0.3);
+    round(kit, g, 0.3, 0.03, 0.05, 0, 0, 0, s, s, officeShade(c, -0.4));
+    kit.box(g, 0.06, 0.68, 0.06, 0, 0.03, 0, f, f, s);
+    round(kit, g, 0.34, 0.1, 0.06, 0, 0.71, 0, '#bdb5a7', f, s);
+    kit.box(g, 0.08, 0.015, 0.03, 0.03, 0.81, 0.02, WHITE[0], WHITE[1], WHITE[2]);
+    kit.box(g, 0.02, 0.015, 0.03, 0.08, 0.81, 0.02, '#e0a340', '#e0a340', '#e0a340');
+  },
+  tree(kit, g, c) {
+    kit.upright(g, `tree:${c}`, () => officeTreePixels(c), 1.5, 2.5, 0.42);
+  },
 };
 
 /**
  * 가구 하나를 지어 parent 에 넣는다. 모르는 종류면 아무것도 넣지 않고 null.
  * lift 는 바닥 장식(러그)을 나중에 놓은 것일수록 조금 더 띄우는 높이다 — 같은 높이면 겹친 곳이 깜빡인다.
  */
-export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint'>, parent: Group, lift = 0): Group | null {
+export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint' | 'look'>, parent: Group, lift = 0): Group | null {
   const template = officeFurniture(prop.kind), size = officePropSize(prop);
   const build = Object.prototype.hasOwnProperty.call(OFFICE_FURNITURE_BUILDERS, prop.kind) ? OFFICE_FURNITURE_BUILDERS[prop.kind] : null;
   // 직접 그린 그림은 표에 그리는 법이 없다: 받아 둔 그림이 있을 때만 짓는다.
@@ -270,7 +479,7 @@ export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 
   group.position.set(prop.x + size.w / 2, 0, prop.z + size.d / 2);
   if (!template.upright) group.rotation.y = prop.rot * Math.PI / 2;
   // 아주 어두운 색은 면이 갈리게 조금 올려 그린다(officeFurnitureInk). 저장된 색은 그대로다.
-  if (build) build(kit, group, officeFurnitureInk(officePropTint(prop)), lift); else kit.art(group, prop.kind, lift);
+  if (build) build<Group>(kit, group, officeFurnitureInk(officePropTint(prop)), lift, (key) => officePropOption(prop, key)); else kit.art(group, prop.kind, lift);
   parent.add(group);
   return group;
 }

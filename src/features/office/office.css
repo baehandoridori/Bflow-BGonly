@@ -131,6 +131,21 @@
 .office-deco-tint { display:flex; flex-direction:column; gap:6px; }
 .office-deco-swatches { gap:4px; }
 .office-deco-dim { color:rgb(var(--color-text-secondary)); font-size:11px; }
+/* 가구 고르기: 묶음마다 한 줄(이름과 개수), 누르면 그 묶음만 펼쳐진다. 줄의 모양은 바닥 무늬 줄(.office-floor-toggle)과 같은 결이다. */
+.office-pick { display:flex; flex-direction:column; gap:4px; }
+.office-pick-head { display:flex; align-items:center; gap:8px; width:100%; box-sizing:border-box; padding:5px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; text-align:left; cursor:pointer; }
+.office-pick-head b { flex:1 1 auto; min-width:0; font-weight:600; }
+.office-pick-head span { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-pick-head .office-pick-on { color:rgb(var(--color-accent)); }
+.office-pick-head[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
+.office-pick-body { margin:6px 0 4px; }
+.office-pick-art { display:flex; flex-direction:column; gap:8px; margin:6px 0 4px; }
+.office-pick-art > p { margin:0; }
+/* 고른 가구의 모양 옵션(책상의 모니터 수): 이름과 고르는 단추 한 줄. */
+.office-deco-option { display:grid; grid-template-columns:44px minmax(0, 1fr); align-items:center; gap:6px; }
+.office-deco-option > span { color:rgb(var(--color-text-secondary)); }
+.office-deco-option .office-deco-btn { padding:4px 8px; }
 /* 바닥 무늬: 평소에는 한 줄(지금 무늬의 견본과 이름), 펼치면 견본 여덟 개와 다듬기. 견본의 그림만 그 무늬 그대로다(캔버스). */
 .office-floor { margin-top:6px; }
 .office-floor-head { display:grid; grid-template-columns:28px minmax(0, 1fr); align-items:center; gap:6px; }
