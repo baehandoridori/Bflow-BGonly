@@ -20,10 +20,51 @@
  * recentTints). 직접 고르는 창의 닫힘 · 그만두기 · 저장 규칙은 ColorPick 과 OfficeDecoStore 가 쥔다(ui/OfficeDecoBits.tsx).
  * 포커스의 규칙도 그대로다: 마우스로 고르면 포커스를 무대에 돌려주고, 키보드로 고르는 동안에는 방향키로 옮겨 다닌다.
  * 색은 토큰만(office.css). 견본의 바탕만 그 색 그대로다.
+ *
+ * 옆 패널 넷(꾸미기 · 내 책상 · 시점 · 내 캐릭터)이 같은 결이게 하는 약속(3차 3-8a):
+ *  - 맨 위 줄은 DecoHead(이름 + 닫기), 그 아래는 DecoGroup 들. 묶음 밖에 홀로 선 옵션 줄을 두지 않는다.
+ *  - 놓인 것을 없애는 말은 '지우기' 하나다(벽에 붙인 것만 '떼기', 바닥은 '걷어 내기' — 붙이기 · 깔기의 짝이다). '치우기' · '삭제'는 쓰지 않는다.
+ *  - 쓸 수 없는 단추는 disabled 가 아니라 aria-disabled 다(꺼진 단추는 포커스를 문서 바닥으로 떨어뜨린다) — 누르면 아무 일도 없다.
+ *  - 닫으면 포커스는 그것을 연 단추로 돌아간다(OfficeView). Esc 는 useOfficePanelEsc.
  */
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ColorPick, OfficeSettleContext, Swatches, officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+
+/**
+ * 옆 패널(내 책상 · 시점 · 내 캐릭터)의 맨 위 줄: 왼쪽에 이름, 오른쪽에 닫기. 묶음의 제목 옆에 한마디를 둘 때도 쓴다(children —
+ * 그때는 onClose 를 주지 않는다). 꾸미기 패널은 이 줄이 없다 — 오른쪽 위의 '꾸미기 끝내기'가 닫는다.
+ */
+export function DecoHead({ id, title, onClose, children }: { id: string; title: ReactNode; onClose?: () => void; children?: ReactNode }) {
+  return (
+    <div className="office-px-head">
+      <h2 id={id}>{title}</h2>
+      {children}
+      {onClose && <button type="button" className="office-deco-btn" onClick={onClose}>닫기</button>}
+    </div>
+  );
+}
+
+/**
+ * 옆 패널의 Esc — 가장 안쪽 것이 먼저 쓴다: 안에서 Esc 를 쓴 것(글자 칸의 고치기 그만두기 등)이 preventDefault 로 알리면 닫지 않고,
+ * 아무도 쓰지 않은 Esc 가 패널을 닫는다. 누르고 있어 되풀이된 것은 세지 않는다(한 번 누르면 하나만 닫힌다).
+ * off: 듣지 않는다 — 그림판이 열려 있는 동안(Esc 는 고른 네모를 푸는 키다. 그리다 누른 Esc 에 패널이 사라지지 않게).
+ * 같은 까닭으로 내 캐릭터 패널과 꾸미기는 Esc 로 닫히지 않는다(꾸미기의 Esc 는 끌던 것 → 쥔 것 → 고른 것을 차례로 그만둔다).
+ */
+export function useOfficePanelEsc(onClose: () => void, off = false): void {
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (off) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return;
+      event.preventDefault();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [off]);
+}
 
 /** 한 묶음: 제목과 그 아래의 줄들. */
 export function DecoGroup({ id, title, children }: { id: string; title: ReactNode; children: ReactNode }) {

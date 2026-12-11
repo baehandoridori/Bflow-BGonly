@@ -16,7 +16,7 @@ import type { OfficeViewAngle } from '../domain/officeCamera';
 import { OFFICE_TURN_NORTH, officeTurn } from '../domain/officeTurn';
 import type { OfficeTurn } from '../domain/officeTurn';
 import { OfficeSettleContext } from './OfficeDecoBits';
-import { DecoGroup, DecoHelp, DecoRow, DecoSteps } from './OfficeDecoKit';
+import { DecoGroup, DecoHead, DecoHelp, DecoRow, DecoSteps, useOfficePanelEsc } from './OfficeDecoKit';
 
 interface OfficeViewPanelProps {
   angle: OfficeViewAngle;
@@ -31,6 +31,8 @@ interface OfficeViewPanelProps {
   /** 마우스로 막대를 끌고 놓았다. */
   onSettle: () => void;
   onClose: () => void;
+  /** 보드 · 내 자리 화면이 위에 열려 있다 — 그동안의 Esc 는 그것의 것이다. */
+  covered?: boolean;
 }
 
 const SEAT_NAME_STEPS = [{ value: 1, name: '켬' }, { value: 0, name: '끔' }] as const;
@@ -40,15 +42,15 @@ export function officeFovLabel(fov: number): string {
   return fov <= 0 ? '없음' : String(fov);
 }
 
-export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSeatNames, onSettle, onClose }: OfficeViewPanelProps) {
+export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSeatNames, onSettle, onClose, covered = false }: OfficeViewPanelProps) {
   const id = useId(), picked = officeViewPresetOf(angle), isDefault = officeViewSame(angle, OFFICE_VIEW_DEFAULT) && turn === 0;
+  // Esc 로 닫는다(막대나 단추에 포커스가 있어도 — 이 패널 안에는 Esc 를 따로 쓰는 것이 없다). 보드나 내 자리 화면이 위에 열려 있는
+  // 동안에는 듣지 않는다: Esc 는 가장 안쪽 것부터 닫는다(그것이 닫힌 뒤의 Esc 가 이 패널을 닫는다).
+  useOfficePanelEsc(onClose, covered);
   return (
     <aside className="office-deco office-view-panel" aria-label="시점">
       <section aria-labelledby={`${id}-presets`}>
-        <div className="office-px-head">
-          <h2 id={`${id}-presets`}>시점</h2>
-          <button type="button" className="office-deco-btn" onClick={onClose}>닫기</button>
-        </div>
+        <DecoHead id={`${id}-presets`} title="시점" onClose={onClose} />
         <div className="office-view-presets">
           {OFFICE_VIEW_PRESETS.map((preset) => (
             <button
@@ -62,13 +64,12 @@ export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSe
         </div>
       </section>
       <section aria-labelledby={`${id}-turn`}>
-        <div className="office-px-head">
-          <h2 id={`${id}-turn`}>돌려 보기</h2>
+        <DecoHead id={`${id}-turn`} title="돌려 보기">
           <span className="office-view-facing">
             <span className="office-view-compass" aria-hidden="true"><i style={{ transform: `rotate(${turn * 90}deg)` }} /></span>
             <span className="office-view-north" role="status">북쪽이 {OFFICE_TURN_NORTH[turn]}</span>
           </span>
-        </div>
+        </DecoHead>
         <div className="office-deco-row office-view-turn">
           <button type="button" className="office-deco-btn" aria-keyshortcuts="Q" onClick={() => onTurn(officeTurn(turn - 1))}>왼쪽으로 <kbd>Q</kbd></button>
           <button type="button" className="office-deco-btn" aria-keyshortcuts="E" onClick={() => onTurn(officeTurn(turn + 1))}>오른쪽으로 <kbd>E</kbd></button>

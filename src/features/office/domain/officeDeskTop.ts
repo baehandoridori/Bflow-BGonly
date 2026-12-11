@@ -25,6 +25,12 @@ import type { OfficeGrid } from './officeGrid.ts';
 /** 내 책상이 될 수 있는 가구. */
 export const OFFICE_MY_DESK_KIND = 'desk';
 
+/** '내 책상'을 눌렀는데 내 자리가 지금 보이지 않는 공간에 있을 때(테라스에서 눌렀다): 화면이 그리로 넘어간 까닭을 알리는 한 줄. */
+export const OFFICE_MYDESK_AWAY_NOTICE = '내 자리로 돌아와 앉았어요.';
+/** 내 책상 패널이 열려 있는 동안의 아래 안내 줄: 내 책상이 있을 때와 없을 때(그때는 소품을 올릴 수 없다 — 할 수 있는 것만 적는다). */
+export const OFFICE_MYDESK_HINT = '소품을 올리거나 옮기면 사무실의 내 책상이 바로 바뀝니다';
+export const OFFICE_MYDESK_NONE_HINT = '내 자리와 그 앞의 책상이 있어야 꾸밀 수 있어요';
+
 export interface OfficeDeskItemTemplate {
   kind: string;
   name: string;

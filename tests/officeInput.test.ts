@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
-  officeEditKey, officeKeyDirection, officeNudgeKey,
+  officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey,
 } from '../src/features/office/domain/officeInput.ts';
+import { officeQuickTarget } from '../src/features/office/domain/officeInteract.ts';
 
 test('movement keys are read by their position on the keyboard, so WASD works while typing Korean', () => {
   assert.deepEqual(Object.keys(OFFICE_MOVE_CODES).sort(), ['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'KeyA', 'KeyD', 'KeyS', 'KeyW']);
@@ -99,7 +100,54 @@ test('decorating keys: Ctrl+Z and Ctrl+Y, R, Delete and Esc — by key position,
   }
   // the stage asks only while decorating, after the typing check and before the app-shortcut check lets Ctrl chords through
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /if \(isOfficeTypingTarget\(document\.activeElement as HTMLElement \| null\)\) return;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
+  assert.match(stage, /if \(owner !== 'stage'\) return;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
+});
+
+test('who gets a key — one rule: what is open, then a field that uses keys itself, then the stage; a plain button never keeps a key from the stage', () => {
+  const element = (tagName: string, match = '') => ({ tagName, closest: (selector: string) => (match && selector.includes(match) ? {} : null) });
+  // something is open (a board, my desk screen, the my-desk panel): the keys are its own, wherever the focus is
+  for (const focused of [element('BUTTON'), element('INPUT'), element('BODY'), null]) assert.equal(officeKeyOwner(true, focused), 'open');
+  // a field that uses arrows or letters itself keeps them
+  for (const focused of [element('INPUT'), element('TEXTAREA'), element('SELECT'), element('DIV', 'radiogroup'), element('DIV', 'slider'), element('DIV', 'data-office-keys')]) {
+    assert.equal(officeKeyOwner(false, focused), 'field', JSON.stringify(focused.tagName));
+  }
+  // everything else is the stage's: a button that was just pressed or tabbed to (a tool, 'undo', the panel's opener), a link, the page, nothing
+  for (const focused of [element('BUTTON'), element('A'), element('DIV'), element('BODY'), null, undefined]) assert.equal(officeKeyOwner(false, focused), 'stage');
+  // …which is safe because the stage takes none of the keys a button answers to: Enter and Space press the button and do nothing else, Tab moves on
+  for (const code of ['Enter', 'NumpadEnter', 'Space', 'Tab']) {
+    assert.equal(isOfficeMoveCode(code), false, code);
+    assert.equal(officeEditKey({ code }), null, code);
+    assert.equal(officeNudgeKey({ code }), null, code);
+    assert.equal(officeTurnKey({ code }), null, code);
+    assert.equal(officeQuickTarget({ code }), null, code);
+    assert.ok(code !== 'KeyF' && code !== 'KeyG');
+  }
+  // the stage asks this rule and nothing else about the focus
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /const owner = officeKeyOwner\(this\.open !== null, document\.activeElement as HTMLElement \| null\);\r?\n\s*if \(owner === 'open'\) \{/);
+  assert.doesNotMatch(stage, /isOfficeTypingTarget\(/, 'no second answer to "whose key is it"');
+});
+
+test('a held decorating key acts once: undo, redo, turn, remove, cancel, pick all and copy are one press — one step, one save', () => {
+  const presses = [
+    [{ code: 'KeyZ', ctrlKey: true }, 'undo'], [{ code: 'KeyY', ctrlKey: true }, 'redo'], [{ code: 'KeyZ', ctrlKey: true, shiftKey: true }, 'redo'],
+    [{ code: 'KeyR' }, 'rotate'], [{ code: 'Delete' }, 'remove'], [{ code: 'Backspace' }, 'remove'], [{ code: 'Escape' }, 'cancel'],
+    [{ code: 'KeyA', ctrlKey: true }, 'all'], [{ code: 'KeyD', ctrlKey: true }, 'copy'],
+  ] as const;
+  for (const [event, key] of presses) {
+    assert.deepEqual(officeEditPress(event), { key, act: true }, key);
+    assert.deepEqual(officeEditPress({ ...event, repeat: false }), { key, act: true }, key);
+    // held down: still this key (so it is swallowed — it must not fall through and walk, or reload the app), but nothing is done again
+    assert.deepEqual(officeEditPress({ ...event, repeat: true }), { key, act: false }, key + ' held');
+  }
+  for (const event of [{ code: 'KeyW' }, { code: 'KeyR', ctrlKey: true }, { code: 'Enter' }, { code: 'KeyZ', repeat: true }]) assert.equal(officeEditPress(event), null, JSON.stringify(event));
+  // the stage does what the press says — and has no other way from a key to these seven
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /const press = officeEditPress\(event\);\r?\n\s*if \(press\) \{\r?\n\s*if \(!press\.act\) return true;/);
+  assert.doesNotMatch(stage, /officeEditKey\(/);
+  for (const call of ['this.deco.undo()', 'this.deco.redo()', 'this.deco.rotate()', 'this.deco.removeSelected()', 'this.deco.duplicateSelected()']) {
+    assert.equal(stage.split(call).length - 1, 1, call + ' — only from the one press');
+  }
 });
 
 test('F sits and stands: within reach of my seat, and a held key counts once', () => {

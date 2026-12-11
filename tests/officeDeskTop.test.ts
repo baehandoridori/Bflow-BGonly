@@ -431,7 +431,10 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.doesNotMatch(panel, /return \(\) => \{?[^}\n]*commit\(/);
   assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 2, 'on letting go, and on closing by the button or Esc');
   assert.match(panel, /const close = useCallback\(\(\) => \{\n\s*drag\.current = null;\n\s*desk\.commit\(\);\n\s*onClose\(\);\n\s*\}, \[desk, onClose\]\);/);
-  assert.match(panel, /<button type="button" className="office-deco-btn" onClick=\{close\}>닫기<\/button>/);
+  // (the head row — name and 닫기 — is the kit's, the same for 내 책상 · 시점 · 내 캐릭터; Esc goes the same way)
+  assert.match(panel, /const head = <DecoHead id="office-mydesk-title" title="내 책상" onClose=\{close\} \/>;/);
+  assert.match(panel, /useOfficePanelEsc\(close, !!drawing\);/);
+  assert.match(text('../src/features/office/ui/OfficeDecoKit.tsx'), /\{onClose && <button type="button" className="office-deco-btn" onClick=\{onClose\}>닫기<\/button>\}/);
   assert.match(panel, /onPointerUp=\{onItemUp\} onPointerCancel=\{onItemUp\} onLostPointerCapture=\{onItemUp\}/, 'a drag that is taken away is saved as far as it went');
   assert.doesNotMatch(view, /desk\.commit\(|deskStore\.commit\(/, 'the screen itself saves nothing of the desk on its own');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so

@@ -60,6 +60,16 @@ export function officeEditKey(event: { code: string; ctrlKey?: boolean; metaKey?
 }
 
 /**
+ * 꾸미기 키는 한 번 누르면 한 번만 한다. 누르고 있어 되풀이된 것(repeat)은 삼키기만 하고 일은 하지 않는다(act: false) —
+ * 되돌리기 · 돌리기 · 지우기는 한 번이 저장 한 번(파일 쓰기 한 번)이라, 키를 누르고 있는 동안 되풀이하면 안 된다.
+ * 꾸미기 키가 아니면 null.
+ */
+export function officeEditPress(event: Parameters<typeof officeEditKey>[0] & { repeat?: boolean }): { key: OfficeEditKey; act: boolean } | null {
+  const key = officeEditKey(event);
+  return key ? { key, act: !event.repeat } : null;
+}
+
+/**
  * 꾸미기 모드에서 여럿을 고른 가구를 한 칸씩 옮기는 키: 방향키만(WASD 는 늘 걷기다). 다른 키와 함께 누른 것은 받지 않는다.
  * 옮길 방향 [x, z] 를 돌려준다(z 는 남쪽이 +) — 화면에서 본 방향이다. 보는 방향을 돌려 두었으면 쓰는 쪽이 걷기 키와 같은 규칙으로
  * 바닥의 방향으로 바꾼다(domain/officeTurn.ts 의 officeTurnAim).
@@ -93,6 +103,20 @@ export function isOfficeTypingTarget(element: FocusLike): boolean {
   } catch {
     return false;
   }
+}
+
+/** 키 하나의 주인: 열려 있는 것(보드 · 내 자리 화면 · 내 책상 패널), 포커스가 있는 칸, 아니면 무대. */
+export type OfficeKeyOwner = 'open' | 'field' | 'stage';
+
+/**
+ * 키를 누가 받는가 — 규칙은 이것 하나다(무대의 keydown 이 맨 먼저 이것을 본다):
+ *  1) 사무실 위에 무엇이 열려 있으면 그것의 것이다(무대는 보드를 닫는 F 만 본다).
+ *  2) 포커스가 키를 스스로 쓰는 칸(글 칸 · 고르는 칸 · 막대 · 방향키로 고르는 묶음 · data-office-keys) 안에 있으면 그 칸의 것이다.
+ *  3) 그 밖에는 무대의 것이다 — 포커스가 무대에 있든, 패널의 보통 단추에 있든, 아무 데도 없든. 단추는 Enter · Space 만 쓰고
+ *     무대는 그 둘을 쓰지 않으므로, 단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다.
+ */
+export function officeKeyOwner(open: boolean, focused: FocusLike): OfficeKeyOwner {
+  return open ? 'open' : isOfficeTypingTarget(focused) ? 'field' : 'stage';
 }
 
 /** 글자를 치지 않는 입력 칸(체크 칸·단추·막대 같은 것). 여기에 포커스가 있어도 F 와 Esc 는 패널의 것이다. */

@@ -19,6 +19,7 @@ import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_GAS_COLORS, OFFICE_GAS_DEFAULT_COLOR } from '../domain/officeGas';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { buildOfficeFrames, officeArtShown, officeDefaultArt, officeEmptyPoses } from '../domain/officeSprite';
+import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
 const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
@@ -67,16 +68,15 @@ function GasColorPick({ value, onDone }: { value: string; onDone: (hex: string) 
 function GasColorSection({ art }: { art: OfficeArtStore }) {
   const gas = useSyncExternalStore(art.subscribe, () => art.getState().gas) ?? OFFICE_GAS_DEFAULT_COLOR;
   return (
-    <section aria-labelledby="office-char-gas">
-      <h2 id="office-char-gas">내 방구 색</h2>
-      <div className="office-deco-row" role="group" aria-label="내 방구 색">
+    <DecoGroup id="office-char-gas" title="내 방구 색">
+      <DecoActions label="내 방구 색">
         {OFFICE_GAS_COLORS.map((hex, index) => (
           <button key={hex} type="button" className="office-deco-sw" style={{ background: hex }} aria-label={`방구 색 ${index + 1}`} aria-pressed={gas === hex} onClick={() => art.setGasColor(hex)} />
         ))}
         <GasColorPick value={gas} onDone={(hex) => art.setGasColor(hex)} />
-      </div>
-      <p className="office-deco-help">G를 누르면 이 색 가스가 나옵니다. 색을 바꿔 가며 뀌면 섞입니다. 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.</p>
-    </section>
+      </DecoActions>
+      <DecoHelp>G를 누르면 이 색 가스가 나옵니다. 색을 바꿔 가며 뀌면 섞입니다. 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.</DecoHelp>
+    </DecoGroup>
   );
 }
 
@@ -101,10 +101,7 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
   return (
     <aside className="office-deco office-deco--wide" aria-label="내 캐릭터 그리기">
       <section aria-labelledby="office-char-title">
-        <div className="office-px-head">
-          <h2 id="office-char-title">내 캐릭터</h2>
-          <button type="button" className="office-deco-btn" onClick={onClose}>닫기</button>
-        </div>
+        <DecoHead id="office-char-title" title="내 캐릭터" onClose={onClose} />
         <OfficePixelPane
           editor={editor}
           art={art}
@@ -130,22 +127,20 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
         />
       </section>
 
-      <section aria-labelledby="office-char-walk">
-        <h2 id="office-char-walk">걷는 미리 보기</h2>
+      <DecoGroup id="office-char-walk" title="걷는 미리 보기">
         <WalkPreview art={art} pose={pose} reduce={reduce} />
-        <p className="office-deco-help">걷는 그림은 서 있는 그림 네 장에서 저절로 만들어집니다. 그리는 즉시 사무실의 내 캐릭터가 바뀝니다.</p>
-      </section>
+        <DecoHelp>걷는 그림은 서 있는 그림 네 장에서 저절로 만들어집니다. 그리는 즉시 사무실의 내 캐릭터가 바뀝니다.</DecoHelp>
+      </DecoGroup>
 
       <GasColorSection art={art} />
 
-      <section aria-labelledby="office-char-keep">
-        <h2 id="office-char-keep">보관</h2>
-        <div className="office-deco-row">
+      <DecoGroup id="office-char-keep" title="보관">
+        <DecoActions>
           <button type="button" className="office-deco-btn" onClick={() => editor.replaceAll(base, '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.')}>기본 캐릭터로</button>
-        </div>
+        </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
-        <p className="office-deco-help">내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. 아직 다른 사람 화면에는 보이지 않습니다.</p>
-      </section>
+        <DecoHelp>내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. 아직 다른 사람 화면에는 보이지 않습니다.</DecoHelp>
+      </DecoGroup>
     </aside>
   );
 }
