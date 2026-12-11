@@ -42,7 +42,7 @@ import type { OfficeEye } from '../domain/officeCamera.ts';
 import { OFFICE_DESK_ART_CELLS } from '../domain/officeDeskTop.ts';
 import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
 import { officeFurniture, officePropRect } from '../domain/officeFurniture.ts';
-import { officeSpaceAt, officeSpaceOfRoom, officeSpaceShown, officeSpaces } from '../domain/officeSpaces.ts';
+import { officeGasCellShown, officeSpaceAt, officeSpaceOfRoom, officeSpaceShown, officeSpaces } from '../domain/officeSpaces.ts';
 import type { OfficeSpaces } from '../domain/officeSpaces.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import { officeGridPixels } from '../domain/officeFurnitureArt.ts';
@@ -823,7 +823,9 @@ export class OfficeScene {
       const spot = this.propSpots.get(id);
       group.visible = !spot || this.spaceShows(spot.x, spot.z);
     }
-    this.gasLayer?.setMask(view === null || !this.roomGrid ? null : (cx, cz) => this.spaceShows(cx + 0.5, cz + 0.5));
+    // 가스는 보는 공간의 방 안의 것만 그린다 — 빈 땅의 칸도 가린다(가려진 방의 구름이 가장자리 너머로 번져 비치지 않게).
+    const grid = this.roomGrid, spaces = this.spaces;
+    this.gasLayer?.setMask(view === null || !grid ? null : (cx, cz) => officeGasCellShown(grid, spaces, view, cx, cz));
   }
 
   /**
