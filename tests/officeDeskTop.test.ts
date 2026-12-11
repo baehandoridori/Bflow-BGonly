@@ -436,7 +436,17 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.match(panel, /useOfficePanelEsc\(close, !!drawing\);/);
   assert.match(text('../src/features/office/ui/OfficeDecoKit.tsx'), /\{onClose && <button type="button" className="office-deco-btn" onClick=\{onClose\}>닫기<\/button>\}/);
   assert.match(panel, /onPointerUp=\{onItemUp\} onPointerCancel=\{onItemUp\} onLostPointerCapture=\{onItemUp\}/, 'a drag that is taken away is saved as far as it went');
-  assert.doesNotMatch(view, /desk\.commit\(|deskStore\.commit\(/, 'the screen itself saves nothing of the desk on its own');
+  // the screen (OfficeView) saves the desk from a press only — the presses that take the panel down (the next test) — and never on
+  // its own: the whole file has one call of commit, in one function, and that function is reached from the lines of a press and from
+  // nowhere else (an effect, a cleanup or a timer that called it would be a line that is neither of the two kinds below)
+  const bare = view.replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.deepEqual(bare.match(/[\w.?]*\bcommit\(/g), ['desk?.commit('], 'one call of commit in the whole screen');
+  const reach = bare.split('\n').filter((line) => /keepMyDesk|closeMyDesk/.test(line));
+  const made = reach.filter((line) => /^\s*const (keepMyDesk|closeMyDesk) = useCallback\(/.test(line));
+  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(\) => \{ (keepMyDesk\(\);|if \(deskOpen\) closeMyDesk\(\);) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 5, 7], 'two functions, four buttons and the panel\'s own 닫기 · Esc — nothing else reaches the save');
+  for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
+  assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
   const kept: OfficeMyDesk[] = [];
   const store = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 0 }] }, onCommit: (mine) => kept.push(mine) });
@@ -444,6 +454,44 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.deepEqual([store.getState().items[0], kept.length], [{ kind: 'mug', x: 5, z: 2 }, 0]);
   store.commit();
   assert.deepEqual(kept, [{ items: [{ kind: 'mug', x: 5, z: 2 }] }]);
+});
+
+test('a press that takes my desk panel down saves first: an arrow key still held when a button above the stage is pressed loses nothing', () => {
+  // What happened (found before 1.157.0 went out): an arrow key held on a thing of my desk moves it on the screen at every repeat and
+  // the file is written when the key is let go — in the panel. With the key still down, a press on 내 책상 · 시점 · 내 캐릭터 · 꾸미기 above
+  // the stage took the panel away before the key came up: the release never reached it, and the last steps were on the screen only.
+  const kept: OfficeMyDesk[] = [];
+  const store = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 0 }] }, onCommit: (mine) => kept.push(mine) });
+  store.nudge(0, 1, 0, 0);
+  for (let step = 0; step < 6; step++) store.nudge(0, 1, 0, 0, false);
+  assert.deepEqual([store.getState().items[0], kept], [{ kind: 'mug', x: 7, z: 0 }, [{ items: [{ kind: 'mug', x: 1, z: 0 }] }]], 'the file is six steps behind the screen');
+  // every press that takes the panel down begins with the one line that saves — the same thing letting the key go does
+  const view = text('../src/features/office/OfficeView.tsx').replace(/\r\n/g, '\n').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const keep = /const keepMyDesk = useCallback\(\(\) => \{ ([^\n]*?) \}, \[desk\]\);/.exec(view)?.[1];
+  assert.equal(keep, 'desk?.commit();');
+  // (the body of that function, run on this store: what the press does)
+  const press = new Function('desk', keep!) as (desk: OfficeDeskStore | null) => void;
+  press(store);
+  assert.deepEqual([kept.length, kept[1]], [2, { items: [{ kind: 'mug', x: 7, z: 0 }] }], 'the press wrote where the thing ended');
+  press(store);
+  assert.equal(kept.length, 2, 'nothing unsaved: nothing written — the panel\'s own 닫기 and Esc saved already, so they write once');
+  assert.doesNotThrow(() => press(null), 'before the desk is read there is nothing to save');
+  // 내 책상 (its own button closes it), and the three that open something else — 꾸미기 hides the panel by `editing`, 시점 and 내 캐릭터
+  // by the effect that lets one panel stand at a time. In each the save is the first thing the press does.
+  assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(/);
+  assert.match(view, /className="office-mydesk-toggle" aria-pressed=\{deskOpen\} onClick=\{\(\) => \{ if \(deskOpen\) closeMyDesk\(\); else stageRef\.current\?\.myDesk\(\); \}\}>/);
+  assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(\) => \{ keepMyDesk\(\); store\.setOn\(!editing\); \}\}>/);
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 4);
+  // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
+  // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
+  assert.match(view, /if \(editing \|\| charWanted \|\| viewWanted\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);
+  assert.match(view, /setDesk\(null\);/);
+  // and the stage does not take it down: while it is open the stage takes no key and no press, and F has nothing to do
+  const stage = text('../src/features/office/render/OfficeStage.ts');
+  assert.match(stage, /if \(this\.open === 'mydesk'\) return;/);
+  assert.equal(officeFAction({ holding: null, seated: false, seatIsMine: false, facing: 'U', board: null, vent: null, person: null, nearMySeat: false, open: 'mydesk' }), null);
 });
 
 test('the layout file: `myDesk` beside `mySeat`, written only when there is something, read leniently, and an old file comes out as it went in', () => {

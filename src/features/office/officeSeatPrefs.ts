@@ -3,6 +3,7 @@
  * 것이라 배치 파일이 아니라 개인 설정(preferences.json 의 officeSeatNames)에 둔다 — 시점(officeViewPrefs.ts)과 같은 길이다.
  *
  * 설정 파일은 통째로 쓰므로, 적을 때는 지금 적힌 것을 읽어 이 값만 바꿔 쓴다 — 다른 설정을 지우지 않는다.
+ * 내 자리 화면의 '사무실을 열면 내 자리 화면부터'(officeStartAtDesk)도 여기서 같은 규칙으로 적는다.
  */
 import type { OfficePrefsBridge } from './officeViewPrefs.ts';
 
@@ -21,6 +22,21 @@ export async function saveOfficeSeatNames<P extends object>(bridge: OfficePrefsB
     const existing = await bridge.load();
     if (!existing && existed) return false;
     return await bridge.save({ ...(existing ?? {}), officeSeatNames: on } as P);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * '사무실을 열면 내 자리 화면부터'(preferences.json 의 officeStartAtDesk)를 적는다. 썼으면 true. 다른 설정은 그대로 둔다.
+ * 위의 saveOfficeSeatNames 와 같은 규칙이다 — existed: 읽혔던 파일이 이번에 읽히지 않으면 적지 않고 false 를 돌려준다
+ * (이 값만 든 설정으로 덮어쓰면 앱 전체가 쓰는 다른 개인 설정이 모두 사라진다). 읽기 · 쓰기가 던져도 false 다.
+ */
+export async function saveOfficeStartAtDesk<P extends object>(bridge: OfficePrefsBridge<P>, on: boolean, existed = false): Promise<boolean> {
+  try {
+    const existing = await bridge.load();
+    if (!existing && existed) return false;
+    return await bridge.save({ ...(existing ?? {}), officeStartAtDesk: on } as P);
   } catch {
     return false;
   }

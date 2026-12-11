@@ -312,9 +312,9 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
 test('the panel: one click away in the office, dials that own their keys, saved after the hand stops, and plain theme colours', () => {
   const view = read('src/features/office/OfficeView.tsx'), panel = read('src/features/office/ui/OfficeViewPanel.tsx'), css = read('src/features/office/office.css');
   // a button beside 'my character', for everyone who is in the office; hidden while decorating, and one panel at a time
-  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ setCharWanted\(false\); setViewWanted\(!viewOpen\); \}\}>/);
+  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); setCharWanted\(false\); setViewWanted\(!viewOpen\); \}\}>/);
   assert.match(view, /const viewOpen = viewWanted && !editing && !!store && !!art && problem === 'none';/);
-  assert.match(view, /onClick=\{\(\) => \{ setViewWanted\(false\); setCharWanted\(!charOpen\); \}\}/);
+  assert.match(view, /onClick=\{\(\) => \{ keepMyDesk\(\); setViewWanted\(false\); setCharWanted\(!charOpen\); \}\}/);
   assert.match(view, /if \(editing\) \{ setCharWanted\(false\); setViewWanted\(false\); \}/);
   assert.equal((view.match(/<OfficeViewPanel /g) ?? []).length, 1);
   // the screen first, the file after the hand stops (not on every mark of a drag), and at once when leaving

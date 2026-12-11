@@ -14,7 +14,7 @@ import {
   officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat,
 } from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
-import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from '../src/features/office/officeSeatPrefs.ts';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
@@ -424,6 +424,42 @@ test('the seat-name switch is read as off unless it was saved as on, and saving 
   assert.equal(await saveOfficeSeatNames(broken, true, false), true);
   assert.deepEqual(file, { officeSeatNames: true });
   assert.equal(await saveOfficeSeatNames({ load: async () => { throw new Error('no'); }, save: async () => true }, true), false);
+});
+
+test('"open the office at my desk screen" is saved by the same rule: a settings file that was there and cannot be read now is not overwritten', async () => {
+  // What was there (found before 1.157.0 went out): the switch on my desk screen wrote `{ ...(read ?? {}), officeStartAtDesk }` —
+  // and the read gives null for a file that is not there AND for one that could not be read this once. After one failed read the
+  // whole settings file of the app (theme, motion, the office view …) became this one value.
+  const before = { theme: 'dark', motionLevel: 'lite', officeView: { tilt: 50, fov: 0 }, officeSeatNames: true };
+  let file: Record<string, unknown> | null = { ...before };
+  let saves = 0;
+  const save = async (prefs: Record<string, unknown>) => { file = prefs; saves += 1; return true; };
+  // the file is read: only this value changes
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save }, true, true), true);
+  assert.deepEqual(file, { ...before, officeStartAtDesk: true });
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save }, false, true), true);
+  assert.deepEqual(file, { ...before, officeStartAtDesk: false });
+  // the file was read when the office opened, and this once it is not: nothing is written, and the caller is told
+  const kept = file;
+  saves = 0;
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => null, save }, true, true), false);
+  assert.deepEqual([file, saves], [kept, 0], 'the other settings are still there');
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => { throw new Error('no'); }, save }, true, true), false);
+  assert.equal(saves, 0);
+  // a PC that never had the file gets one with just this; a write that fails says so
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => null, save }, true, false), true);
+  assert.deepEqual(file, { officeStartAtDesk: true });
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => false }, false, true), false);
+  assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => { throw new Error('no'); } }, false, true), false);
+  // the screen writes it through that function with what it saw when the office opened, like the view and the seat names — and
+  // nowhere does it write the settings from a bare read (`existing ?? {}` with nothing asked first)
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(view, /void saveOfficeStartAtDesk\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)\.then\(\(ok\) => \{\n[^\n]*\n\s*if \(ok\) \{ prefsExisted\.current = true; return; \}\n\s*setStartAtDesk\(!next\);\n\s*say\('설정을 저장하지 못했어요\.'\);/);
+  assert.doesNotMatch(view, /loadPreferences\(\)\.then\(\(existing\) => savePreferences\(/);
+  const lines = view.split('\n');
+  const writes = lines.map((line, at) => ({ line, at })).filter(({ line }) => /savePreferences\(\{/.test(line));
+  assert.equal(writes.length, 1, 'the one write the screen still does itself (the notes it has seen)');
+  for (const { line, at } of writes) assert.equal(lines[at - 1].trim(), 'if (!existing && prefsExisted.current) return false;', `guarded on the line above: ${line.trim()}`);
 });
 
 // ── tags that stay readable (round 3, piece 3-8a) ──

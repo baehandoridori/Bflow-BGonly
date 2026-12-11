@@ -91,7 +91,8 @@ test('Esc closes the innermost thing, one at a time; closing a panel gives the f
   assert.match(view, /const focusOpener = useCallback\(\(panel: 'view' \| 'char' \| 'mydesk'\) => \{\n\s*const opener = hostRef\.current\?\.parentElement\?\.querySelector<HTMLElement>\(`\.office-\$\{panel\}-toggle`\);\n\s*if \(opener\) opener\.focus\(\{ preventScroll: true \}\); else focusStage\(\);/);
   assert.match(view, /const closeView = useCallback\(\(\) => \{ setViewWanted\(false\); focusOpener\('view'\); \}, \[focusOpener\]\);/);
   assert.match(view, /const closeChar = useCallback\(\(\) => \{ setCharWanted\(false\); focusOpener\('char'\); \}, \[focusOpener\]\);/);
-  assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\); focusOpener\('mydesk'\); \}, \[focusOpener\]\);/);
+  // (내 책상 first saves what a held arrow key left unsaved — tests/officeDeskTop.test.ts, 'a press that takes my desk panel down')
+  assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\); focusOpener\('mydesk'\); \}, \[keepMyDesk, focusOpener\]\);/);
   assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} onClose=\{closeChar\} \/>/);
   for (const name of ['view', 'char', 'mydesk']) assert.equal(view.split(`className="office-${name}-toggle"`).length - 1, 1, `${name}: one opener to go back to`);
 });

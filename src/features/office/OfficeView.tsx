@@ -50,7 +50,7 @@ import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import type { OfficeTurn } from './domain/officeTurn';
-import { officeSeatNamesFromPrefs, saveOfficeSeatNames } from './officeSeatPrefs';
+import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
 import { officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
@@ -237,9 +237,11 @@ export default function OfficeView() {
   }, [userId]);
   const changeStartAtDesk = useCallback((next: boolean) => {
     setStartAtDesk(next);
-    // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못하면 되돌리고 알린다.
-    void loadPreferences().then((existing) => savePreferences({ ...(existing ?? {}), officeStartAtDesk: next })).then((ok) => {
-      if (ok) return;
+    // 시점 · 자리 이름과 같은 길로 적는다(있던 설정 파일이 이번에 읽히지 않으면 적지 않는다 — 이 값만 든 설정으로 덮어쓰면 다른 개인
+    // 설정이 모두 사라진다). 쓰지 못하면 되돌리고 알린다.
+    void saveOfficeStartAtDesk({ load: loadPreferences, save: savePreferences }, next, prefsExisted.current).then((ok) => {
+      // 처음 쓴 PC 라면 이제 파일이 있다.
+      if (ok) { prefsExisted.current = true; return; }
       setStartAtDesk(!next);
       say('설정을 저장하지 못했어요.');
     });
@@ -504,8 +506,14 @@ export default function OfficeView() {
   }, [prefsReady, startAtDesk, attempt, store, art]);
 
   const close = useCallback(() => setOpen(null), []);
+  /**
+   * 내 책상 패널을 내리게 되는 누름(위쪽의 내 책상 · 시점 · 내 캐릭터 · 꾸미기 단추)의 맨 앞에서 부른다. 방향키를 누른 채 그 단추를 누르면
+   * 키를 떼는 것이 패널에 닿지 않아, 되풀이로 민 눈금이 화면에만 남는다 — 이 누름에서 저장한다(저장하지 않은 것이 없으면 아무 일도 없다).
+   * **누름에서만 부른다**: effect 나 화면이 사라질 때는 부르지 않는다(계정이 바뀐 뒤 다른 계정의 파일에 쓰지 않게 — AGENTS.md '사무실 경계').
+   */
+  const keepMyDesk = useCallback(() => { desk?.commit(); }, [desk]);
   /** 내 책상 패널을 닫고 포커스를 그것을 연 단추로 돌려준다(시점 · 내 캐릭터와 같다 — 거기서도 바로 WASD 로 걷는다). */
-  const closeMyDesk = useCallback(() => { setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusOpener('mydesk'); }, [focusOpener]);
+  const closeMyDesk = useCallback(() => { keepMyDesk(); setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusOpener('mydesk'); }, [keepMyDesk, focusOpener]);
   // 내 책상이 있는지(내 자리와 그 앞의 책상). 없으면 패널은 까닭만 알린다 — 아래 안내 줄도 '소품을 올리면…'이라고 하지 않는다.
   const hasMyDesk = useSyncExternalStore(store ? store.subscribe : noStore, () => {
     if (!store) return false;
@@ -537,12 +545,12 @@ export default function OfficeView() {
         </div>
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
-            <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={() => { setCharWanted(false); setViewWanted(!viewOpen); }}>
+            <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={() => { keepMyDesk(); setCharWanted(false); setViewWanted(!viewOpen); }}>
               시점
             </button>
           )}
           {art && store && problem === 'none' && !editing && (
-            <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => { setViewWanted(false); setCharWanted(!charOpen); }}>
+            <button type="button" className="office-char-toggle" aria-pressed={charOpen} onClick={() => { keepMyDesk(); setViewWanted(false); setCharWanted(!charOpen); }}>
               내 캐릭터
             </button>
           )}
@@ -553,7 +561,7 @@ export default function OfficeView() {
             </button>
           )}
           {canEdit && store && problem === 'none' && (
-            <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={() => store.setOn(!editing)}>
+            <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={() => { keepMyDesk(); store.setOn(!editing); }}>
               {editing ? '꾸미기 끝내기' : '꾸미기'}
             </button>
           )}
