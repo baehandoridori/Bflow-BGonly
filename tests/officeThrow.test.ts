@@ -8,7 +8,7 @@ import { officeDeedDirection, parseOfficeDeed } from '../src/shared/officeDeed.t
 import type { OfficeLiveDeed, OfficeThrowNear } from '../src/shared/officeDeed.ts';
 import { officeFurnitureSolids } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid, officeCellWalkable, officeHits } from '../src/features/office/domain/officeGrid.ts';
-import { OFFICE_THROW, officeThrow, officeThrowAt } from '../src/features/office/domain/officeThrow.ts';
+import { OFFICE_THROW, OFFICE_THROW_THING, officeThrow, officeThrowAt } from '../src/features/office/domain/officeThrow.ts';
 
 type Throw = Extract<OfficeLiveDeed, { k: 't' }>;
 const HALL: Pick<OfficeLayout, 'rooms' | 'wallItems'> = { rooms: [{ id: 'r', name: '강당', rects: [{ x: 0, z: 0, w: 30, d: 20 }], floor: '#8a6f5a', wall: '#cfc8ba' }], wallItems: [] };
@@ -89,4 +89,14 @@ test('난수와 sin · cos 같은 것을 쓰지 않는다(PC 마다 달라질 �
   const source = readFileSync('src/features/office/domain/officeThrow.ts', 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
   assert.deepEqual([...new Set([...source.matchAll(/Math\.(\w+)/g)].map((one) => one[1]))].sort(), ['floor', 'max', 'min', 'round', 'sqrt']);
   assert.ok(officeDeedDirection([3, 4]));
+});
+
+test('물건의 성질(v1.162.0)은 따로 준 값이다: 안 주면 사람 던지기와 글자까지 같고, 물건은 더 짧게 날고 화면을 흔들지 않는다', () => {
+  for (const one of [deed(5, 10, [1, 0], [['b', 8, 10, 0], ['c', 10, 10, 1]]), deed(26, 10, [0.6, 0.8])]) {
+    assert.equal(JSON.stringify(officeThrow(hall, 'a', one)), JSON.stringify(officeThrow(hall, 'a', one, OFFICE_THROW)));
+  }
+  const man = officeThrow(hall, 'a', deed(5, 10, [1, 0])).tracks[0], thing = officeThrow(hall, 'a', deed(5, 10, [1, 0]), OFFICE_THROW_THING).tracks[0];
+  assert.ok(thing.end.x - 5 > 4 && thing.end.x < man.end.x, `${thing.end.x} < ${man.end.x}`);
+  const hit = officeThrow(hall, 'a', deed(5, 10, [1, 0], [['b', 8, 10, 1]]), OFFICE_THROW_THING);
+  assert.deepEqual([hit.tracks.length, hit.sounds.filter(({ u }) => u === 'b').map(({ what }) => what)], [1, ['shake']], '맞은 사람은 밀리지 않고 휘청만 한다');
 });

@@ -39,14 +39,14 @@
  */
 import {
   BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
-  RingGeometry, Scene, ShaderMaterial,
+  Quaternion, RingGeometry, Scene, ShaderMaterial, Vector3,
 } from 'three';
 import type { DataTexture, Material, Object3D, Texture, Vector2 } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
-import { OFFICE_DESK_ART_CELLS } from '../domain/officeDeskTop.ts';
+import { OFFICE_DESK_ART_CELLS, officeDeskArtKind } from '../domain/officeDeskTop.ts';
 import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
 import { officeFurniture, officePropRect } from '../domain/officeFurniture.ts';
 import { officeGasCellShown, officeSpaceAt, officeSpaceOfRoom, officeSpaceShown, officeSpaces } from '../domain/officeSpaces.ts';
@@ -177,6 +177,13 @@ export interface OfficeDeskTop {
 
 /** 책상 하나의 위에 지어 둔 것: 올릴 것과, 그것을 지어 넣은 묶음 · 그것이 쓰는 재질의 이름 · 지은 소품의 수 · 그 가운데 또렷한 층의 것. */
 interface DeskBuilt { top: OfficeDeskTop; group: Group | null; readonly paints: Set<string>; built: number; fine: number }
+
+/** 책상을 떠나 있는 소품 하나: 이름(무대가 정한다) · 종류(책상 소품의 열쇠) · 발밑의 자리(세계의 칸)와 높이 · 화면에서 돈 각. */
+export interface OfficeLooseItem { readonly id: string; readonly kind: string; readonly x: number; readonly y: number; readonly z: number; readonly roll: number }
+interface LooseBuilt { readonly kind: string; readonly group: Group; readonly paints: Set<string>; fine: boolean; at: OfficeLooseItem }
+/** 구르는 소품이 도는 축의 높이(칸): 작은 소품들의 한가운데쯤. */
+const LOOSE_MIDDLE = 0.11;
+const LOOSE_AXIS = new Vector3(), LOOSE_FACE = new Quaternion();
 
 /** 올릴 것이 같은지(같은 높이에 같은 소품이 같은 자리에, 걸린 것도 같은 것). 같으면 그 책상은 다시 짓지 않는다. */
 const sameDeskTop = (a: OfficeDeskTop, b: OfficeDeskTop) => a === b || (a.y === b.y && a.screens === b.screens && a.sign === b.sign
@@ -354,6 +361,9 @@ export class OfficeScene {
   private readonly ghostPaints = new Set<string>();
   /** 책상 위에 올려 둔 소품: 책상의 가구 id → 그 책상의 한 벌(내 책상과 남의 책상들). */
   private readonly desks = new Map<string, DeskBuilt>();
+  /** 책상을 떠난 소품들(들려 있거나 · 날거나 · 바닥에 있다). 이름 → 묶음 하나에 소품 하나. */
+  private readonly loose = new Map<string, LooseBuilt>();
+  private readonly looseWorld = new Group();
   /**
    * 보는 방향(오른쪽으로 90도씩 돌린 횟수 — domain/officeTurn.ts). 방(바닥 · 벽 · 벽붙이)은 그 방향에서 '화면에서 본 틀'로 지어
    * roomWorld · roomSharp 를 통째로 거꾸로 돌려 세계의 제자리에 놓는다: 어느 벽이 낮은 턱이고 어느 벽이 내려가는지, 어느 벽의
@@ -389,7 +399,7 @@ export class OfficeScene {
       shadowMaterial: this.shadowMaterial, fine: this.fine,
     });
     this.ghost.visible = false;
-    this.world.add(this.propWorld, this.ghost);
+    this.world.add(this.propWorld, this.looseWorld, this.ghost);
     this.actors.add(this.propActors);
     // 꾸미기 모드에서 고른 가구·놓일 자리를 덮는 반투명한 네모. 늘 맨 위에 보인다.
     this.highlightMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.38, depthWrite: false, depthTest: false }));
@@ -441,6 +451,7 @@ export class OfficeScene {
     }
     this.layShadows(this.actors);
     this.layShadows(this.ghost);
+    for (const one of this.loose.values()) this.placeLoose(one, one.at);
     return true;
   }
 
@@ -956,6 +967,7 @@ export class OfficeScene {
       const spot = this.propSpots.get(id);
       group.visible = !spot || this.spaceShows(spot.x, spot.z);
     }
+    for (const one of this.loose.values()) one.group.visible = this.spaceShows(one.at.x, one.at.z);
     // 가스는 보는 공간의 방 안의 것만 그린다 — 빈 땅의 칸도 가린다(가려진 방의 구름이 가장자리 너머로 번져 비치지 않게).
     const grid = this.roomGrid, spaces = this.spaces;
     this.gasLayer?.setMask(view === null || !grid ? null : (cx, cz) => officeGasCellShown(grid, spaces, view, cx, cz));
@@ -1496,7 +1508,75 @@ export class OfficeScene {
   /** 또렷한 층에 그릴 소품이 하나라도 보이는지(보이지 않는 공간의 책상은 세지 않는다). 없으면 무대는 그 층의 일을 모두 건너뛴다. */
   fineShown(): boolean {
     for (const [id, desk] of this.desks) if (desk.fine > 0 && this.propGroups.get(id)?.visible) return true;
+    for (const one of this.loose.values()) if (one.fine && one.group.visible) return true;
     return false;
+  }
+
+  /**
+   * 책상을 떠나 있는 소품들을 이 목록에 맞춘다(무대가 나가 있는 것이 있는 동안 한 장마다 부른다). 책상 위와 같은 그리는 법 · 같은 층이라, 들려
+   * 있어도 날아가도 바닥에 있어도 똑같이 또렷하다. 새로 온 것만 짓고 나머지는 옮기기만 한다. kind 는 책상 소품의 열쇠와 같다(남이 그린 것은
+   * `사람 id/drawn-N`), roll 은 화면에서 돈 각(왼쪽이 +). 앞 장과 달라진 것이 있으면 true.
+   */
+  setLoose(list: readonly OfficeLooseItem[]): boolean {
+    if (this.disposed || (list.length === 0 && this.loose.size === 0)) return false;
+    const ids = new Set(list.map((one) => one.id));
+    let changed = false, built = false;
+    for (const [id, one] of this.loose) {
+      if (ids.has(id)) continue;
+      one.group.removeFromParent();
+      this.loose.delete(id);
+      changed = built = true;
+    }
+    for (const at of list) {
+      let one = this.loose.get(at.id);
+      if (!one || one.kind !== at.kind) {
+        one?.group.removeFromParent();
+        one = { kind: at.kind, group: new Group(), paints: new Set(), fine: false, at };
+        this.looseWorld.add(one.group);
+        this.loose.set(at.id, one);
+        this.buildLoose(one);
+        changed = built = true;
+      } else if (one.at.x === at.x && one.at.y === at.y && one.at.z === at.z && one.at.roll === at.roll) continue;
+      this.placeLoose(one, at);
+      changed = true;
+    }
+    if (built) this.sweepPaints();
+    return changed;
+  }
+
+  /** 나가 있는 소품의 자리(점검용). shown 은 보이는 공간에 있는지, built 는 그려졌는지(그림을 아직 못 받았으면 거짓), fine 은 또렷한 층인지. */
+  looseItems(): Array<OfficeLooseItem & { shown: boolean; built: boolean; fine: boolean }> {
+    return [...this.loose.values()].map(({ at, group, fine }) => ({ ...at, shown: group.visible, built: group.children.length > 0, fine }));
+  }
+
+  private buildLoose(one: LooseBuilt): void {
+    one.group.clear();
+    one.paints.clear();
+    this.kit.collect(one.paints);
+    buildOfficeDeskItems(this.kit, one.group, [{ kind: one.kind, x: 0, z: 0, index: 0 }], 0);
+    this.kit.collect(null);
+    one.fine = one.group.children.some((child) => child.layers.isEnabled(OFFICE_FINE_LAYER));
+    // 그린 소품은 늘 화면을 보는 그림이라 묶음을 돌려도 돌지 않는다: 재질의 rot 으로 돌린다. 같은 그림을 쓰는 책상 위의 것은 돌지 않게, 이것을
+    // 그리는 동안만 바꿨다가 되돌린다.
+    for (const child of one.group.children) {
+      const rot = ((child as Mesh).material as ShaderMaterial).uniforms?.rot as { value: number } | undefined;
+      if (!rot) continue;
+      const turn = (value: () => number) => () => { const next = value(); if (rot.value !== next) { rot.value = next; ((child as Mesh).material as ShaderMaterial).uniformsNeedUpdate = true; } };
+      child.onBeforeRender = turn(() => one.at.roll);
+      child.onAfterRender = turn(() => 0);
+    }
+  }
+
+  private placeLoose(one: LooseBuilt, at: OfficeLooseItem): void {
+    const { group } = one, drawn = officeDeskArtKind(one.kind) !== null, roll = drawn ? 0 : at.roll;
+    one.at = at;
+    // 상자로 지은 것은 묶음을 화면의 면에서 돌린다. 발밑이 원점이라, 몸의 가운데(LOOSE_MIDDLE)를 축으로 돌도록 자리를 같이 옮긴다.
+    const across = officeTurnPointBack(this.turn, 1, 0), toward = officeTurnPointBack(this.turn, 0, 1), slide = LOOSE_MIDDLE * Math.sin(roll);
+    group.position.set(at.x + across.x * slide, at.y + LOOSE_MIDDLE * (1 - Math.cos(roll)), at.z + across.z * slide);
+    // 책상에 놓였을 때처럼 화면을 보고 선다.
+    group.quaternion.setFromAxisAngle(LOOSE_AXIS.set(toward.x, 0, toward.z), roll);
+    group.quaternion.multiply(LOOSE_FACE.setFromAxisAngle(LOOSE_AXIS.set(0, 1, 0), Math.atan2(toward.x, toward.z)));
+    group.visible = this.spaceShows(at.x, at.z);
   }
 
   /** 책상 위에 지어 둔 소품의 수(점검용): 책상들의 합. 책상의 가구 id 를 주면 그 책상의 것만. */
@@ -1517,6 +1597,7 @@ export class OfficeScene {
     const made = this.kit.setDeskArt(id, pixels, OFFICE_DESK_ART_CELLS);
     if (made === 'new') {
       for (const desk of this.desks.values()) if (desk.top.items.some((item) => item.kind === id)) this.buildDeskTop(desk);
+      for (const one of this.loose.values()) if (one.kind === id) this.buildLoose(one);
       this.sweepPaints();
     }
     return made !== null;
@@ -1530,12 +1611,13 @@ export class OfficeScene {
       this.buildDeskTop(desk);
       this.sweepPaints();
     }
+    for (const one of this.loose.values()) if (one.kind === id) { one.group.clear(); one.fine = false; }
     this.kit.dropDeskArt(id);
   }
 
   /** 놓인 가구도 미리 보기도 책상 위의 소품도 쓰지 않는 색 · 그림 재질을 치운다(색 고르기 창에서 끄는 동안 지나간 색들). */
   private sweepPaints(): void {
-    const desks = [...this.desks.values()];
+    const desks = [...this.desks.values(), ...this.loose.values()];
     this.kit.sweep((key) => this.propPaints.has(key) || this.ghostPaints.has(key) || desks.some((desk) => desk.paints.has(key)));
   }
 
@@ -1674,6 +1756,8 @@ export class OfficeScene {
     this.propActors.clear();
     this.propGroups.clear();
     this.desks.clear();
+    this.loose.clear();
+    this.looseWorld.clear();
     this.ghost.clear();
     this.world.clear();
     this.sharp.clear();

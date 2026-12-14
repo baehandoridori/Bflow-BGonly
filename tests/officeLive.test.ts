@@ -634,3 +634,20 @@ test('상한은 설계의 숫자 그대로다', () => {
     [30_000, 24_000, 8, 12, 240, 2, 40, 12, 100, 200, 40],
   );
 });
+
+timed('하루 몫을 다 쓴 뒤의 물건: 집었다고 벌써 알린 것의 끝(놓기 · 던지기 · 제자리) 하나만 나가고, 새로 집는 것은 나가지 않는다', () => {
+  const of = ['ann', 'mug', 1, 2] as const, up = { v: 1, k: 'o', of, a: 'up', t: 0 } as unknown as OfficeLiveDeed;
+  const ends = [{ v: 1, k: 'o', of, a: 'put', x: 1, z: 2 }, { v: 1, k: 'o', of, a: 'toss', x: 1, z: 2, i: [1, 0], near: [], e: [4, 2] }, { v: 1, k: 'o', of, a: 'home' }] as unknown as OfficeLiveDeed[];
+  for (const end of ends) {
+    const app = open({ [name(1)]: hello('ann') });
+    app.live.deed(up);
+    app.usage.billed = OFFICE_LIVE.budget;
+    app.live.deed(end); app.live.deed(end); app.live.deed(up); app.live.deed(end);
+    tick(5000);
+    assert.deepEqual(app.sent.map((one) => (one as unknown as { a: string }).a), ['up', (end as unknown as { a: string }).a], '남의 화면에 든 채로 남지 않는다');
+  }
+  const spent = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.budget } });
+  for (const one of [up, ...ends]) spent.live.deed(one);
+  tick(5000);
+  assert.deepEqual(spent.sent, [], '알린 적 없는 것의 끝은 남들에게 없는 일이다(바닥의 자리는 서버 목록이 전한다)');
+});
