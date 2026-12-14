@@ -77,7 +77,7 @@ import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTex
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
-  officeVentAimed, officeVentInReach, officeVentName,
+  officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
@@ -412,6 +412,8 @@ export class OfficeStage {
   private readonly skyColor = officeColor(OFFICE_SKY);
   /** 다른 공간으로 가는 문에 대고 걸은 시간(초). */
   private wayPush = 0;
+  /** 이동키로 걸어서 다른 공간으로 넘은 뒤, 그 문의 F 를 쉬는 남은 시간(초 — domain/officeInteract.ts 의 officeWalkedThroughLeft). */
+  private walkedThrough = 0;
   /** 방을 통째로 다시 지은 횟수(점검용). */
   private roomBuilds = 0;
   /** 자리 이름표의 층(도트 세계를 화면에 옮긴 뒤에 그 위에 그린다)과, 걸어 다니는 동안에도 보일지. */
@@ -1358,7 +1360,7 @@ export class OfficeStage {
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
-      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null,
+      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
     });
   }
 
@@ -1513,7 +1515,10 @@ export class OfficeStage {
       this.wayPush = way && toward > 0 ? this.wayPush + dt : 0;
       if (this.wayPush >= OFFICE_WAY_PUSH_SECONDS) this.passWay();
     } else if (this.wayPush !== 0) this.wayPush = 0;
+    const cameFrom = this.space;
     this.pushRoom();
+    // 이동키로 걸어서 다른 공간으로 막 넘었으면, 그 키를 놓지 않는 동안 잠깐은 조금 늦게 누른 F 가 도로 들여보내지 않는다(안내 글도 쉰다).
+    this.walkedThrough = officeWalkedThroughLeft(this.walkedThrough, this.space !== cameFrom, !seated && (input.x !== 0 || input.z !== 0), dt);
     // 방구를 뀔 때 살짝 들썩인다.
     if (this.hop > 0) this.hop = Math.max(0, this.hop - dt);
     const lift = this.hop > 0 ? Math.sin(this.hop * 5 * Math.PI) * 0.14 : 0;
