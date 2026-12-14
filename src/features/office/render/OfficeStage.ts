@@ -1230,8 +1230,8 @@ export class OfficeStage {
       this.shownLayout = layout;
       // 방의 순서 · 모양이 달라졌을 수 있다: 내가 선 방을 다음 장에서 다시 알린다.
       this.shownRoom = null;
-      // 찍어 둔 길은 옛 배치로 찾은 것이다. 걷는 중에 다른 사람이 꾸민 배치가 들어왔으면 가던 곳까지 새 배치로 다시 찾아 이어 걷고, 갈 길이
-      // 없으면 멈춘다. 내가 꾸미는 중이면 멈춘다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
+      // 찍어 둔 길은 옛 배치로 찾은 것이다. 걷는 중에 다른 사람이 꾸민 배치가 들어왔으면 가던 곳까지 새 배치로 다시 찾아 이어 걷고, 그 자리에
+      // 무엇이 놓였거나 갈 길이 없으면 멈춘다. 내가 꾸미는 중이면 멈춘다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
       if (state.edit.on) { this.walker.path = []; this.walker.goal = null; } else rerouteOfficeWalker(this.walker, this.grid);
       this.syncSeat();
       // 방의 크기가 달라지면 도트 굵기도 다시 고른다.
@@ -1343,6 +1343,8 @@ export class OfficeStage {
     if (before && !other && before.props === next.props && before.seat === next.seat && before.mine === next.mine) { this.deskShown = next; return; }
     if (!before || before.props !== next.props || other || JSON.stringify(was?.look ?? null) !== JSON.stringify(view?.look ?? null)) {
       this.applyProps();
+      // 끌던 가구가 있으면 손에 다시 올린다(syncOtherDesks 와 같다).
+      if (this.shownDrag) this.syncDeco();
     } else {
       this.layDeskTops(view, this.othersShown?.views ?? []);
       this.deskShown = next;

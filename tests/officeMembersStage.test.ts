@@ -168,6 +168,29 @@ test('someone changes their monitors while I drag a piece of furniture: the furn
   run.deco.cancel();
 });
 
+test('my own monitors change (from elsewhere) while I drag a piece of furniture, my desk or another: what I hold stays in my hand', async () => {
+  for (const [held, from] of [['p-8', { x: 3, z: 5.5 }], ['p-11', null]] as const) {
+    const mine = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 4 }] } });
+    const deco = new OfficeDecoStore({ initial: { layout: TWO, mySeat: 'p-17' }, canEdit: true });
+    const run = await runOfficeStage({ deco, desk: mine, members: [member('u2', drew(RED))] });
+    const prop = TWO.props.find((one) => one.id === held)!, grab = from ?? { x: prop.x + 1, z: prop.z + 0.5 };
+    const place = () => { const { x, z } = (sceneOf(run) as unknown as { propGroups: Map<string, { position: { x: number; z: number } }> }).propGroups.get(held)!.position; return [x, z]; };
+    const home = place();
+    deco.setOn(true);
+    deco.pointerDown(grab);
+    deco.pointerMove({ x: grab.x - 2, z: grab.z + 3 });
+    run.frames(5);
+    const hand = place(), built = builds(run);
+    assert.notDeepEqual(hand, home, `${held} is in my hand`);
+    mine.setScreens(TWO.props.find((one) => one.id === 'p-11')!, 3);
+    assert.deepEqual([built(), place(), run.dev.stats().myDesk], [1, hand, { id: 'p-11', screens: 3, items: 1, built: 1 }]);
+    assert.deepEqual(desks(run), [['u2', 'p-8', 1, 1]], 'and the other desk has its things');
+    // put down where it cannot stand, or not at all, it is back where it was
+    deco.cancel();
+    assert.deepEqual(place(), home);
+  }
+});
+
 // ─── The way there, when the layout changes while I walk ───
 
 const at = (run: OfficeStageRun) => { const { x, z, moving } = run.dev.stats().me; return { x, z, moving }; };
@@ -200,6 +223,27 @@ test('the layout changes while I walk: I go on to the same place by a new way, a
   run.deco.replace({ layout: right, mySeat: null });
   run.frames(60);
   assert.deepEqual(at(run), { ...here, moving: false });
+});
+
+test('something is put on the cell I walk to: I stop, on the side of the wall I am on', async () => {
+  const room = (id: string, z: number, d: number, more: object = {}) => ({ id, name: id, rects: [{ x: 0, z, w: 8, d }], floor: '#8a6f5a', wall: '#cfc8ba', ...more });
+  const plant = (n: number, x: number, z: number): OfficeProp => ({ id: `new-${n}`, kind: 'plant', x, z, rot: 0 });
+  // the terrace right under the office, a door between them in the middle
+  const layout: OfficeLayout = { version: 1, rooms: [room('in', 0, 5), room('out', 5, 3, { kind: 'terrace' })], props: [], spawn: { x: 2.5, z: 2.5, dir: 'U' },
+    wallItems: [{ id: 'door', kind: 'door', side: 'N', line: 5, from: 3, to: 4, y0: 0, y1: 2.2 }] };
+  for (const [z, space, props] of [[5.5, 1, [plant(1, 0, 5)]], [4.5, 0, [plant(1, 0, 4), plant(2, 0, 3), plant(3, 1, 4)]]] as const) {
+    const run = await runOfficeStage({ reduceMotion: true }, layout);
+    run.dev.place(6.5, z, 'L');
+    run.frames(30);
+    assert.equal(run.dev.stats().space.here, space);
+    assert.equal(run.dev.walkTo(0.5, z), true);
+    run.frames(30);
+    const here = at(run);
+    assert.equal(here.moving, true);
+    run.deco.replace({ layout: { ...layout, props: [...props] }, mySeat: null });
+    run.frames(240);
+    assert.deepEqual([at(run), run.dev.stats().space.here, run.dev.stats().space.view], [{ ...here, moving: false }, space, space]);
+  }
 });
 
 test('while I decorate my own change stops me, as it always has; put under something I step out of it and stay', async () => {
