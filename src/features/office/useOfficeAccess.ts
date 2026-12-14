@@ -2,8 +2,8 @@
  * 로그인한 계정이 사무실에 들어올 수 있는지를 알아 officeGrant.ts 에 넣는다. 본 창에서 하나만 돈다(App.tsx) — 새 창과 위젯 창은 묻지 않는다.
  *
  *  - 계정이 정해지면 **먼저 비우고** 메인에 한 번 묻는다. 그 뒤로는 메인이 '바뀌었다'고 알려 줄 때만 고친다. 되풀이해 묻는 타이머는 없다.
- *  - 물음이 실패하면(연결 안 됨 · 다시 로그인해야 함 · 서버에 아직 없음) 허락하지 않는다. 화면은 사무실이 없는 지금과 똑같고, 알리지도
- *    로그를 남기지도 않는다. 연결이 돌아온 뒤 다시 묻는 것은 메인의 일이다.
+ *  - 물음이 실패하면(연결 안 됨 · 다시 로그인해야 함 · 서버에 아직 없음 · 어긋난 답) 허락하지 않는다. 화면은 사무실이 없는 지금과 똑같고,
+ *    알리지도 로그를 남기지도 않는다. 연결이 돌아온 뒤 다시 묻는 것은 메인의 일이다.
  *  - 늦게 온 앞 계정의 답은 버린다.
  *  - 한솔 계정은 이 답과 관계없이 늘 열려 있다(canAccessOffice). 그래도 묻는다 — '같이 있기' 패널과 함께 보는 사무실이 이 답을 쓴다.
  *  - 답이 왔다고 화면을 옮기지 않는다: 기본 시작 화면을 사무실로 정해 둔 사람도 대시보드로 열리고, 메뉴에 사무실이 생길 뿐이다.
@@ -42,8 +42,14 @@ export function useOfficeAccess(currentUser: PlaygroundIdentity): void {
       clearTimeout(timer);
       timer = setTimeout(() => { if (!canAccessOffice(user.current)) toast(OFFICE_CLOSED_NOTE); }, CLOSED_NOTE_MS);
     };
+    const ask = async () => {
+      try {
+        const answer = await bridge.officeAccessGet?.();
+        if (answer?.ok) take(answer.value);
+      } catch { /* 던진 것도 어긋난 답도 실패한 물음이다. 여기서 끝내지 않으면 명단 밖 사람의 화면에 전역 오류 띠(index.html)가 뜬다. */ }
+    };
     const off = bridge.onOfficeAccessChanged?.(take);
-    bridge.officeAccessGet().then((answer) => { if (answer.ok) take(answer.value); }, () => undefined);
+    void ask();
     return () => { alive = false; clearTimeout(timer); off?.(); };
   }, [userId]);
 }

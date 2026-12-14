@@ -9,6 +9,7 @@
  *  - OfficeSettleContext 로 감싸면 마우스로 고른 뒤 포커스가 무대로 돌아간다(시점 패널과 같은 규칙).
  *
  * 체크는 누르자마자 바뀌고, 저장이 안 되면 되돌리고 그 사람 아래에 한 줄로 알린다. 한 사람을 저장하는 동안에도 다른 사람은 누를 수 있다.
+ * 보내는 것은 누른 차례대로 하나씩이다(OfficePicks) — 거는 쪽은 줄을 세우지 않고 부르는 대로 보내면 된다.
  *
  * 겉모습은 시점 패널과 같은 부품이다(office.css 의 .office-deco …). 새로 필요한 규칙은 보이는 사람의 줄뿐이다:
  *   .office-together-list { display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none; }
@@ -24,7 +25,7 @@
  *   .office-deco .office-deco-group > .office-together-state { display:flex; align-items:center; gap:8px; min-height:24px; }
  * 여는 단추의 클래스는 office-together-toggle 이다(.office-view-toggle 과 같은 모양, 포커스 테두리 두 줄에도 함께 적는다).
  */
-import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeWhy } from '@/shared/officeTogether';
 import { useOfficeSettle } from './OfficeDecoBits';
@@ -118,10 +119,13 @@ type OfficePicksMap = Readonly<Record<string, OfficePick>>;
 /**
  * 누른 것을 먼저 보이고, 저장이 안 되면 받은 값으로 되돌린다. 칸마다 따로다: 한 칸이 저장되는 동안 그 칸만 다시 눌리지 않는다.
  * 저장된 값은 새 답(access)이 올 때까지 그대로 보인다 — 잇달아 고를 때 먼저 온 답에 뒤의 사람이 빠져 있어도 체크가 깜빡이지 않는다.
+ * 보내는 것은 누른 차례대로 하나씩이다. 답은 명단 전체라, 겹쳐 보내면 늦게 온 옛 답(뒤의 사람이 빠진 명단)이 저장된 체크를 풀어 보인다.
  */
 export class OfficePicks {
   private state: OfficePicksMap = {};
   private listeners = new Set<() => void>();
+  /** 앞서 누른 것들의 저장이 모두 끝나는 때. */
+  private line: Promise<unknown> = Promise.resolve();
 
   getState = (): OfficePicksMap => this.state;
   subscribe = (listener: () => void): (() => void) => {
@@ -133,7 +137,10 @@ export class OfficePicks {
   async pick(key: string, on: boolean, save: () => Promise<OfficeAnswer<OfficeAccess>>): Promise<void> {
     if (this.state[key]?.busy) return;
     this.put({ ...this.state, [key]: { on, busy: true, fail: '' } });
-    const fail = await save().then((answer) => (answer.ok ? '' : officeTogetherFail(answer)), () => officeTogetherFail(null));
+    // 던지거나 값 없이 끝난 저장도 '안 됨'이다 — 칸이 저장 중인 채로 잠기지 않고, 뒤에 선 것도 막히지 않는다.
+    const done = this.line.then(save).then((answer) => (answer.ok ? '' : officeTogetherFail(answer))).catch(() => officeTogetherFail(null));
+    this.line = done;
+    const fail = await done;
     this.put({ ...this.state, [key]: { on: fail ? null : on, busy: false, fail } });
   }
 
@@ -157,6 +164,8 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   const picked = useSyncExternalStore(picks.subscribe, picks.getState, picks.getState);
   useEffect(() => picks.fresh(), [picks, access]);
   useOfficePanelEsc(onClose, covered);
+  /** 이름을 누르면 브라우저가 칸을 대신 누르는데, 그 누름은 키보드의 것처럼 온다(detail 0). 마우스로 시작했는지를 줄에서 적어 둔다. */
+  const byMouse = useRef(false);
 
   /** 주인의 답을 받은 적이 있는가. 없으면 누가 보이는지도, 올린 적이 있는지도 모른다. */
   const known = access.allowed && access.owner;
@@ -213,10 +222,11 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
                 const key = `see:${person.id}`, pick = picked[key], on = pick?.on ?? access.people.includes(person.id), busy = !!pick?.busy;
                 return (
                   <li key={person.id}>
-                    <label className="office-together-person" aria-busy={busy}>
+                    <label className="office-together-person" aria-busy={busy} onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
                       <input
                         type="checkbox" checked={on} aria-disabled={busy} aria-describedby={pick?.fail ? `${id}-${person.id}` : undefined}
-                        onChange={() => { void picks.pick(key, !on, () => onViewer(person.id, !on)); }} onClick={settle}
+                        onChange={() => { void picks.pick(key, !on, () => onViewer(person.id, !on)); }}
+                        onClick={() => { settle({ detail: byMouse.current ? 1 : 0 }); byMouse.current = false; }}
                       />
                       <span className="office-together-name">{person.name}{person.mark && <small>{person.mark}</small>}</span>
                       <span className="office-together-seat">{seated.has(person.id) ? '자리 있음' : '자리 없음'}</span>

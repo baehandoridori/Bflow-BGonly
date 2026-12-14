@@ -20,8 +20,9 @@ export function getOfficeGrant(): OfficeGrant | null {
   return grant;
 }
 
-/** 답을 넣는다(비우려면 null). 같은 내용이면 쥐고 있던 객체를 그대로 두고 알리지 않는다. */
+/** 답을 넣는다(비우려면 null). 같은 내용이면 쥐고 있던 객체를 그대로 두고 알리지 않는다. 모양이 어긋난 답은 안 온 것과 같다. */
 export function setOfficeGrant(next: OfficeGrant | null): void {
+  if (next && !isAccess(next.access)) return;
   if (sameGrant(grant, next)) return;
   grant = next;
   const id = next?.access.allowed ? next.userId : '';
@@ -40,6 +41,12 @@ export function subscribeOfficeGrant(listener: () => void): () => void {
  */
 export function officeTrialUserIds(): readonly string[] {
   return ids;
+}
+
+/** 타입은 실행 중에는 없다. 어긋난 답을 쥐면 그다음에 온 바른 답까지 견주다가 멈추므로, 여기서 쓰는 두 칸을 보고 받는다. */
+function isAccess(value: unknown): value is OfficeAccess {
+  const access = value as Partial<OfficeAccess> | null | undefined;
+  return typeof access?.allowed === 'boolean' && Array.isArray(access.people);
 }
 
 function sameGrant(a: OfficeGrant | null, b: OfficeGrant | null): boolean {

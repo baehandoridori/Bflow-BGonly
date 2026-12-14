@@ -125,6 +125,24 @@ test('같은 답이면 알리지 않고 같은 객체다: 지켜보는 화면이
   assert.equal(told, before, '그만 듣는다고 한 뒤에는 알리지 않는다');
 });
 
+test('모양이 어긋난 답은 쥐지 않는다: 알고 있던 것이 그대로고, 그다음 바른 답이 제대로 들어간다', (t) => {
+  setOfficeGrant(null);
+  let told = 0;
+  const off = subscribeOfficeGrant(() => { told += 1; });
+  t.after(() => { off(); setOfficeGrant(null); });
+  const wrong = [undefined, null, '네', 1, {}, { allowed: true }, { allowed: 'true', people: [] }, { people: [] }];
+  for (const access of wrong) assert.doesNotThrow(() => setOfficeGrant({ userId: guest.id, access: access as never }), JSON.stringify(access));
+  assert.deepEqual([getOfficeGrant(), officeTrialUserIds(), told], [null, [], 0]);
+  setOfficeGrant({ userId: guest.id, access: openAccess() });
+  assert.equal(canAccessOffice(guest, false), true);
+  const kept = getOfficeGrant();
+  for (const access of wrong) setOfficeGrant({ userId: guest.id, access: access as never });
+  assert.equal(getOfficeGrant(), kept);
+  assert.equal(told, 1);
+  setOfficeGrant({ userId: guest.id, access: OFFICE_ACCESS_CLOSED });
+  assert.equal(canAccessOffice(guest, false), false);
+});
+
 test('문의 글자: 시험 계정은 코드에 적힌 목록이 아니라 답에서 오고, 메뉴와 화면은 그 답이 바뀔 때 다시 그린다', () => {
   const src = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
   const flag = src('features/playground/featureFlag.ts'), sidebar = src('components/layout/Sidebar.tsx'), app = src('App.tsx'), grant = src('features/office/officeGrant.ts');
@@ -272,6 +290,40 @@ test('훅: 물음이 실패하거나(여섯 까닭 · 던짐) 다리가 없으�
   assert.deepEqual([hook.toasts, hook.noise], [[], []]);
 });
 
+test('훅: 다리가 어긋난 값으로 답하거나 바로 던져도 닫힌 채 조용하고(전역 오류 띠 없음), 그다음 바른 답은 들어간다', async (t) => {
+  const hook = await accessHook(t);
+  const loose: unknown[] = [];
+  const caught = (error: unknown) => { loose.push(error); };
+  process.on('unhandledRejection', caught);
+  t.after(() => { process.off('unhandledRejection', caught); });
+  const odd: [string, () => unknown][] = [
+    ['값 없음', async () => undefined], ['null', async () => null], ['글자', async () => '네'],
+    ['value 가 null', async () => ({ ok: true, value: null })], ['value 없음', async () => ({ ok: true })],
+    ['value 가 글자', async () => ({ ok: true, value: '네' })], ['빈 value', async () => ({ ok: true, value: {} })], ['명단 없는 허락', async () => ({ ok: true, value: { allowed: true } })],
+    ['Promise 가 아님', () => ({ ok: true, value: null })], ['바로 던짐', () => { throw new TypeError('다리가 어긋났다'); }],
+  ];
+  for (const [name, get] of odd) {
+    hook.render(null);
+    hook.window.electronAPI!.officeAccessGet = get as never;
+    hook.render(guest);
+    await hook.settle();
+    assert.equal(hook.getOfficeGrant(), null, name);
+    assert.equal(hook.heard.size, 1, name);
+    // 메인이 알려 주는 값도 어긋나면 버린다 — 바른 답이 오면 열린다
+    for (const wrong of [undefined, null, '네', {}, { allowed: true }]) hook.send(wrong as never);
+    assert.equal(hook.getOfficeGrant(), null, name);
+    hook.send(openAccess());
+    assert.equal(hook.canAccessOffice(guest, false), true, name);
+  }
+  // 사무실을 보는 중에 어긋난 값이 와도 화면은 그대로다
+  hook.screen.currentView = 'office';
+  for (const wrong of [undefined, null, '네', {}, { allowed: true }]) hook.send(wrong as never);
+  hook.tick(1000);
+  assert.equal(hook.canAccessOffice(guest, false), true);
+  await hook.settle();
+  assert.deepEqual([loose, hook.toasts, hook.noise], [[], [], []]);
+});
+
 test('훅: 사무실을 보다가 명단에서 빠지면 한 번 알린다 — 다른 화면 · 로그아웃 · 한솔 계정에는 알리지 않는다', async (t) => {
   const hook = await accessHook(t);
   const note = '지금은 사무실을 볼 수 없어요. 꾸민 책상은 그대로 남아 있어요.';
@@ -323,15 +375,21 @@ type PanelModule = {
   officeTogetherFail(answer: { why: OfficeWhy; message: string } | null): string;
   officeSavedAtText(savedAt: string | null): string;
   officeTogetherPeople(users: { id: string; name: string }[], me: string): { id: string; name: string; mark: string }[];
+  OfficeSettleContext: React.Context<() => void>;
 };
 let panelModule: Promise<PanelModule> | null = null;
+/** 마지막으로 그린 label 과 input 의 props. 브라우저가 부르는 차례대로 손으로 불러 본다. */
+const drawn: { type: 'label' | 'input'; props: any }[] = [];
 function loadPanel(): Promise<PanelModule> {
   return panelModule ??= build({
-    entryPoints: ['src/features/office/ui/OfficeTogetherPanel.tsx'], bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic',
+    stdin: { contents: "export * from './src/features/office/ui/OfficeTogetherPanel'; export { OfficeSettleContext } from './src/features/office/ui/OfficeDecoBits';", resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic',
     external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
   }).then((result) => {
-    const module = { exports: {} as PanelModule };
-    new Function('require', 'module', 'exports', result.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports);
+    const module = { exports: {} as PanelModule }, real = createRequire(import.meta.url), runtime = real('react/jsx-runtime');
+    const watch = (make: (...args: any[]) => unknown) => (type: any, props: any, ...rest: unknown[]) => { if (type === 'label' || type === 'input') drawn.push({ type, props }); return make(type, props, ...rest); };
+    const watched = { ...runtime, jsx: watch(runtime.jsx), jsxs: watch(runtime.jsxs) };
+    new Function('require', 'module', 'exports', result.outputFiles[0].text)((id: string) => (id === 'react/jsx-runtime' ? watched : real(id)), module, module.exports);
     return module.exports;
   });
 }
@@ -339,15 +397,18 @@ function loadPanel(): Promise<PanelModule> {
 const savedLocal = new Date(2026, 11, 14, 15, 20).toISOString();
 const ownerAccess = (more: Partial<OfficeAccess> = {}) => openAccess({ owner: true, version: 0, savedAt: null, people: [hansol.id], ...more });
 const sceneOf = (more: Partial<OfficeSceneStatus> = {}): OfficeSceneStatus => ({ save: 'none', savedAt: null, version: 0, upload: 'ready', note: '', ...more });
-async function panelHtml(more: Partial<OfficeTogetherPanelProps> = {}): Promise<string> {
-  const { OfficeTogetherPanel } = await loadPanel();
+async function panelHtml(more: Partial<OfficeTogetherPanelProps> = {}, onSettle = () => {}): Promise<string> {
+  const { OfficeTogetherPanel, OfficeSettleContext } = await loadPanel();
   const answer = async (): Promise<OfficeAnswer<OfficeAccess>> => ({ ok: true, value: ownerAccess() });
-  return renderToStaticMarkup(React.createElement(OfficeTogetherPanel as React.FC<OfficeTogetherPanelProps>, {
+  drawn.length = 0;
+  return renderToStaticMarkup(React.createElement(OfficeSettleContext.Provider, { value: onSettle }, React.createElement(OfficeTogetherPanel as React.FC<OfficeTogetherPanelProps>, {
     access: ownerAccess(), why: null, scene: sceneOf(), here: { rooms: 9, props: 71, wallItems: 19, arts: 1 },
     users: [hansol, guest, outsider], me: hansol.id, seated: new Set([guest.id]), showLive: true,
     onUpload() {}, onRetry() {}, onViewer: answer, onLive: answer, onClose() {}, ...more,
-  }));
+  })));
 }
+/** 줄 서 있는 저장이 나갈 틈. */
+const settled = () => new Promise<void>((resolve) => { setImmediate(resolve); });
 const plain = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 const button = (html: string, name: string) => html.match(new RegExp(`<button[^>]*>${name}</button>`))?.[0] ?? '';
 const UPLOAD_TEXT = '이 PC의 사무실(방 9 · 가구 71 · 벽에 붙인 것 19 · 그림 1)을 올려요. 올린 뒤에는 보이는 사람 모두가 이 사무실을 봐요.';
@@ -473,11 +534,15 @@ test('고르기: 누르자마자 바뀌고, 안 되면 되돌리고 까닭을 �
   assert.equal(told, 1);
   await picks.pick('a', false, save('a 또'));
   const b = picks.pick('b', true, save('b'));
-  assert.deepEqual(sent, ['a', 'b'], '같은 사람은 한 번, 다른 사람은 기다리지 않는다');
+  assert.deepEqual(picks.getState().b, { on: true, busy: true, fail: '' }, '다른 사람의 체크는 앞의 저장을 기다리지 않는다');
+  await settled();
+  assert.deepEqual(sent, ['a'], '보내는 것은 하나씩이다. 같은 사람은 한 번뿐');
   // 먼저 온 새 답(명단에 아직 b 가 없을 수 있다)은 저장하는 중인 칸을 건드리지 않는다
   held.a({ ok: true, value: ownerAccess() });
   await a;
   assert.deepEqual(picks.getState().a, { on: true, busy: false, fail: '' }, '새 답이 올 때까지 고른 대로 보인다');
+  await settled();
+  assert.deepEqual(sent, ['a', 'b'], '앞의 답이 온 뒤에 다음 것이 나간다');
   picks.fresh();
   assert.deepEqual(Object.keys(picks.getState()), ['b']);
   // 안 되면 받은 값으로(null) 되돌리고 까닭을 남긴다. 까닭은 다른 사람의 답이 와도 남고, 다시 누르면 사라진다
@@ -493,6 +558,61 @@ test('고르기: 누르자마자 바뀌고, 안 되면 되돌리고 까닭을 �
   // 까닭마다 글이 있고, 서버와 앱이 말한 글은 그대로다
   assert.equal(officeTogetherFail({ why: 'held', message: '개발용 앱에서는 저장하지 않아요.' }), '개발용 앱에서는 저장하지 않아요.');
   for (const why of ['not-ready', 'sign-in', 'denied', 'conflict', 'refused', 'offline', 'held'] as OfficeWhy[]) assert.ok(officeTogetherFail({ why, message: '' }).length > 5, why);
+});
+
+test('고르기: 잇달아 고른 셋의 답이 늦고 빠르기가 달라도, 저장된 사람의 체크가 풀려 보이지 않는다', async () => {
+  const { OfficePicks } = await loadPanel();
+  const picks = new OfficePicks();
+  const server = new Set<string>([hansol.id]);
+  let access = ownerAccess(), sending = 0, most = 0;
+  // 서버는 처리한 순간의 명단으로 답하고, 답이 닿는 데 걸리는 시간은 저마다 다르다(첫 답이 가장 늦다). 온 답은 access 에 넣고 화면이 따른다.
+  const save = (who: string, ms: number) => async (): Promise<OfficeAnswer<OfficeAccess>> => {
+    most = Math.max(most, ++sending);
+    server.add(who);
+    const value = ownerAccess({ people: [...server] });
+    await new Promise((resolve) => { setTimeout(resolve, ms); });
+    sending -= 1;
+    access = value;
+    picks.fresh();
+    return { ok: true, value };
+  };
+  const shown = () => ['a', 'b', 'c'].map((who) => picks.getState()[who]?.on ?? access.people.includes(who));
+  const all = [picks.pick('a', true, save('a', 45)), picks.pick('b', true, save('b', 25)), picks.pick('c', true, save('c', 5))];
+  assert.deepEqual(shown(), [true, true, true], '누른 순간');
+  const seen: boolean[][] = [];
+  picks.subscribe(() => { seen.push(shown()); });
+  await Promise.all(all);
+  assert.deepEqual(access.people, [hansol.id, 'a', 'b', 'c'], '마지막에 온 답에 셋이 다 있다');
+  picks.fresh();
+  assert.deepEqual(shown(), [true, true, true]);
+  assert.ok(seen.length > 0 && seen.every((row) => row.every(Boolean)), '가운데에도 풀려 보인 적이 없다');
+  assert.equal(most, 1, '서버에는 한 번에 하나');
+});
+
+test('고르기: 저장이 바로 던지거나 값 없이 끝나도 칸이 잠기지 않고, 그 자리에 한 줄을 남기고, 뒤의 고르기가 막히지 않는다', async () => {
+  const { OfficePicks, officeTogetherFail } = await loadPanel();
+  const picks = new OfficePicks();
+  const odd: (() => unknown)[] = [() => { throw new TypeError('다리가 없다'); }, () => undefined, async () => undefined, async () => null, async () => { throw new Error('끊김'); }];
+  const all = odd.map((save, i) => picks.pick(`odd${i}`, true, save as never));
+  let saved = false;
+  const last = picks.pick('last', true, async () => { saved = true; return { ok: true, value: ownerAccess() }; });
+  await Promise.all([...all, last]);
+  for (const i of odd.keys()) assert.deepEqual(picks.getState()[`odd${i}`], { on: null, busy: false, fail: officeTogetherFail(null) }, String(i));
+  assert.deepEqual([saved, picks.getState().last], [true, { on: true, busy: false, fail: '' }]);
+});
+
+test('마우스로 이름을 눌러도 포커스가 무대로 돌아가고, 키보드로 고르면 그 칸에 남는다', async () => {
+  let settled = 0;
+  await panelHtml({}, () => { settled += 1; });
+  const [label, other] = drawn.filter(({ type }) => type === 'label').map(({ props }) => props), [input, otherInput] = drawn.filter(({ type }) => type === 'input').map(({ props }) => props);
+  const from = (act: () => void) => { const before = settled; act(); return settled - before; };
+  // 이름을 누르면 브라우저는 label 에 pointerdown 을, 칸에는 detail 이 0 인 click 을 보낸다
+  assert.equal(from(() => { label.onPointerDown(); input.onClick({ detail: 0 }); }), 1, '이름');
+  assert.equal(from(() => { label.onPointerDown(); input.onClick({ detail: 1 }); }), 1, '칸');
+  assert.equal(from(() => { input.onClick({ detail: 0 }); }), 0, '앞의 마우스가 다음 고르기에 남지 않는다');
+  assert.equal(from(() => { label.onKeyDown(); input.onClick({ detail: 0 }); }), 0, '빈칸');
+  // 이름을 누른 채 밖에서 떼면 click 이 없다 → 그다음 다른 사람에서 누른 빈칸은 키보드다
+  assert.equal(from(() => { label.onPointerDown(); other.onKeyDown(); otherInput.onClick({ detail: 0 }); }), 0, '누르다 만 뒤의 빈칸');
 });
 
 test('사람 목록: 나를 빼고 이름순, 이름이 같은 사람에게만 아이디 앞 네 글자. 때는 이 PC 의 시각이다', async () => {
