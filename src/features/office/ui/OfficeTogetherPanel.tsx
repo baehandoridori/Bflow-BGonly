@@ -53,6 +53,8 @@ export interface OfficeTogetherPanelProps {
   onTitle?(userId: string, title: OfficeTitle | null): void;
   /** 시험 숫자. 없으면 그 자리를 그리지 않는다. */
   meter?: ReactNode;
+  /** 맨 아래의 '시험용 인물' 묶음(ui/OfficeDummyBox.tsx). 올리기 전에도 · 같이 있기가 꺼져 있어도 쓴다. */
+  dummies?: ReactNode;
   /** 걷는 모습과 채팅이 아직 없는 묶음에서는 거짓이다(켜고 끄는 줄을 감춘다). */
   showLive: boolean;
   onClose(): void;
@@ -163,7 +165,7 @@ export class OfficePicks {
 
 // ─── 패널 ───
 
-export function OfficeTogetherPanel({ access, why, scene, here, users, me, seated, onUpload, onRetry, onViewer, onLive, titles, onTitle, meter, showLive, onClose, covered = false }: OfficeTogetherPanelProps) {
+export function OfficeTogetherPanel({ access, why, scene, here, users, me, seated, onUpload, onRetry, onViewer, onLive, titles, onTitle, meter, dummies, showLive, onClose, covered = false }: OfficeTogetherPanelProps) {
   const id = useId(), settle = useOfficeSettle();
   const [picks] = useState(() => new OfficePicks());
   const picked = useSyncExternalStore(picks.subscribe, picks.getState, picks.getState);
@@ -288,6 +290,8 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
       )}
 
       {meter}
+
+      {dummies}
     </aside>
   );
 }

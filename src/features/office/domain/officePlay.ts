@@ -217,8 +217,9 @@ export class OfficePlay implements OfficePlayApi {
       if (again[0] === i[0] && again[1] === i[1]) break;
       i = again;
     }
+    // 시험용 인물(dummy)은 이 화면에만 있다: 진짜 사람을 던질 때는 진짜 사람만, 시험용 인물을 던질 때는 시험용 인물만 싣는다.
     const near = [...people.values()]
-      .filter((one) => one.u !== me.u && one.u !== tie.held && this.ties.get(one.u)?.a !== 'lift')
+      .filter((one) => one.u !== me.u && one.u !== tie.held && this.ties.get(one.u)?.a !== 'lift' && !!one.dummy === !!people.get(tie.held)?.dummy)
       .map((one) => ({ one, at: this.poses.get(one.u) ?? one }))
       .map(({ one, at }) => ({ one, at, far: apart(at, me) }))
       .filter(({ far }) => far <= OFFICE_PLAY.near)

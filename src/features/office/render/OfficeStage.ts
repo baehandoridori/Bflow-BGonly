@@ -79,6 +79,8 @@ import {
   officePersonDeskSame, officePropsWithDesks,
 } from '../domain/officeDeskTop';
 import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherDeskView, OfficeOtherDesksFrom } from '../domain/officeDeskTop';
+import { isOfficeDummy, officeDummyName } from '../domain/officeDummies';
+import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
@@ -1046,6 +1048,19 @@ export class OfficeStage {
     this.stir();
   }
 
+  /** 시험용 인물들의 이름과 모습(domain/officeDummies.ts). 명단과 따로라 책상 · 자리 이름표 · 사람 수에는 들지 않는다. 걷고 노는 것은 applyLive 로 온다. */
+  setDummies(shown: readonly OfficeShownPerson[]): void {
+    if (this.disposed || !this.people) return;
+    this.people.syncDummies(shown);
+    this.stir();
+  }
+
+  /** 시험용 인물들이 보는 무대의 지금: 모두의 걷기 계산의 자리(첫째가 나)와 놀이의 모습. */
+  dummyWorld(): OfficeDummyWorld | null {
+    const { people, play, grid } = this;
+    return this.disposed || !people || !play ? null : { grid, turn: this.builtTurn, people: this.playPeople(), mine: play.mine(), poseOf: (u) => play.poseOf(u), told: (s) => people.told(s) };
+  }
+
   /**
    * 통로의 소식 하나(누가 보고 있나 · 움직였다 · 앱을 켜 두었다 · 통로가 끊겼다). 서버의 신호(signal)는 무대의 일이 아니다. 무대를 새로 만들면
    * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online, 그리고 열려 있던 창문들({ k: 'n' })을 다시 넣어 준다.
@@ -1073,13 +1088,16 @@ export class OfficeStage {
       if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); }
     }
     if (event.t !== 'here') return;
+    // 시험용 인물은 통로의 사람이 아니다: 세지 않고, 이어져 있지 않은 동안 그들만 나타난 것은 듣지 않은 것과 같다.
+    const people = event.people.filter((one) => !isOfficeDummy(one.u));
+    if (people.length === 0 && event.people.length > 0 && this.lineSince === null) return;
     const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
-    this.lineHere = new Set(event.people.map((one) => one.s));
+    this.lineHere = new Set(people.map((one) => one.s));
     // 내가 피우는 담배는 나만 안다: 새로 온 사람에게 남은 시간을 한 번 알린다(창문과 달리 저마다 제 것을).
     const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now());
-    if (burns > 0 && event.people.some((one) => one.u !== this.myId && !before.has(one.s))) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
-    if (!settled || !this.ventsTouched || !this.gas || event.people.every((one) => before.has(one.s))) return;
-    if (event.people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
+    if (burns > 0 && people.some((one) => one.u !== this.myId && !before.has(one.s))) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
+    if (!settled || !this.ventsTouched || !this.gas || people.every((one) => before.has(one.s))) return;
+    if (people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
     this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
   }
 
@@ -1202,7 +1220,7 @@ export class OfficeStage {
 
   /** 이름표에 적을 이름: 밖에서 준 팀원 목록(nameOf)이 먼저, 없으면 내 이름과 명단의 이름. */
   private readonly nameOf = (id: string): string | null | undefined =>
-    this.options.nameOf?.(id) ?? (id === this.myId ? this.options.userName : this.members.find((one) => one.id === id)?.name);
+    this.options.nameOf?.(id) ?? (id === this.myId ? this.options.userName : this.members.find((one) => one.id === id)?.name ?? officeDummyName(id));
 
   /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
   private pushRoom(): void {
@@ -2453,7 +2471,7 @@ export class OfficeStage {
   private playFollows(event: OfficeLiveEvent, changed: boolean, before: readonly string[]): void {
     const play = this.play;
     if (!play) return;
-    if (event.t === 'here') { if (this.people?.present().some(({ u }) => !before.includes(u))) play.greet(); }
+    if (event.t === 'here') { if (this.people?.present().some(({ u, dummy }) => !dummy && !before.includes(u))) play.greet(); }
     else if (event.t === 'move') { const at = changed ? this.people?.linked(event.s) : null; if (at) play.moved(at.u, at.spot, event.move.k === 'g' || event.move.k === 'p'); }
     else if (event.t === 'status' && !event.on) { this.closeActs(); play.clear(); }
   }

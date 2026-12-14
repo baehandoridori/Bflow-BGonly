@@ -80,6 +80,7 @@ import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeSettleContext } from './ui/OfficeDecoBits';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeDummyBox } from './ui/OfficeDummyBox';
 import { OfficeMeter } from './ui/OfficeMeter';
 import { OfficeMyDeskPanel } from './ui/OfficeMyDeskPanel';
 import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
@@ -884,6 +885,7 @@ export default function OfficeView() {
             here={{ rooms: layoutShown.rooms.length, props: layoutShown.props.length, wallItems: layoutShown.wallItems.length, arts: art.getState().arts.length }}
             onUpload={() => sync?.upload()} onRetry={() => { void askAccess(); sync?.retry(); }} onViewer={changeViewer} onLive={changeLive}
             titles={canTitle ? titles : null} onTitle={changeTitle}
+            dummies={<OfficeDummyBox dummies={live.dummies} />}
             showLive meter={scene.version > 0 ? <OfficeMeter users={users} /> : undefined} onClose={closeTogether} covered={open !== null}
           />
         </OfficeSettleContext.Provider>
