@@ -427,6 +427,10 @@ test('패널 — 연결이 안 된 날: 모르는 것을 아는 척하지 않는
   assert.match(kept, /type="checkbox"[^>]* checked=""/);
   assert.ok(plain(kept).includes('지금은 켜져 있는지 알 수 없어요'));
   assert.equal(button(kept, '켬') + button(kept, '끔'), '');
+  // 밀린 저장이 함께 있어도 '다시'는 하나다
+  const stuck = await panelHtml({ access: ownerAccess({ version: 4, savedAt: savedLocal }), why: 'offline', scene: sceneOf({ version: 4, save: 'stuck', upload: 'done' }) });
+  assert.ok(plain(stuck).includes('아직 못 올렸어요'));
+  assert.equal((stuck.match(/>다시<\/button>/g) ?? []).length, 1);
   // 서버 글이 아직 없을 때와 답을 기다리는 동안
   const early = await panelHtml({ access: OFFICE_ACCESS_CLOSED, why: 'not-ready' });
   assert.ok(plain(early).includes('지금은 이 PC에서 혼자 쓰는 사무실이에요'));

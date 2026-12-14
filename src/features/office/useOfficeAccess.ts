@@ -38,7 +38,7 @@ export function useOfficeAccess(currentUser: PlaygroundIdentity): void {
       // 화면은 답을 넣는 순간 대시보드로 바뀐다 — 사무실을 보고 있었는지는 그 전에 본다.
       const watching = canAccessOffice(user.current) && useAppStore.getState().currentView === 'office';
       setOfficeGrant({ userId, access });
-      if (!watching || canAccessOffice(user.current)) return;
+      if (!watching) return;
       clearTimeout(timer);
       timer = setTimeout(() => { if (!canAccessOffice(user.current)) toast(OFFICE_CLOSED_NOTE); }, CLOSED_NOTE_MS);
     };

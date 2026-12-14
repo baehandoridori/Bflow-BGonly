@@ -165,7 +165,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   const uploaded = access.version > 0 || scene.version > 0;
   const savedAt = uploaded ? officeSavedAtText(scene.savedAt ?? access.savedAt) : '';
   const uploadNote = locked ? '' : UPLOAD_NOTE[scene.upload];
-  const canUpload = known && !locked && scene.upload === 'ready' && scene.save !== 'sending';
+  const canUpload = !locked && scene.upload === 'ready' && scene.save !== 'sending';
   const people = officeTogetherPeople(users, me);
 
   return (
@@ -190,7 +190,8 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
           : SAVE_STATE[scene.save] && (
             <div className="office-together-state">
               <span role="status">{SAVE_STATE[scene.save]}</span>
-              {scene.save === 'stuck' && <button type="button" className="office-deco-btn" onClick={onRetry}>다시</button>}
+              {/* 연결이 안 된 날에는 아래의 '다시' 하나로 충분하다(같은 단추다). */}
+              {scene.save === 'stuck' && !AGAIN.includes(why) && <button type="button" className="office-deco-btn" onClick={onRetry}>다시</button>}
             </div>
           ))}
         {scene.note && <p className="office-deco-note">{scene.note}</p>}
