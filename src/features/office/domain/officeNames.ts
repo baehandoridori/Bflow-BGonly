@@ -161,6 +161,9 @@ export function officeSeatLabelsFor(props: readonly OfficeProp[], me: string, na
 }
 
 /** 오늘 휴가인 사람의 자리 이름표에 ' · 휴가'를 붙인다(leave: 계정 → 팻말의 글). 붙일 것이 없으면 받은 목록 그대로(같은 것). */
-export function officeSeatLabelsLeave(labels: readonly OfficeSeatLabel[], _props: readonly OfficeProp[], _leave: ReadonlyMap<string, string>): readonly OfficeSeatLabel[] {
-  return labels;
+export function officeSeatLabelsLeave(labels: readonly OfficeSeatLabel[], props: readonly OfficeProp[], leave: ReadonlyMap<string, string>): readonly OfficeSeatLabel[] {
+  if (leave.size === 0) return labels;
+  const signs = new Map(props.flatMap((prop) => { const sign = prop.seat?.owner === undefined ? undefined : leave.get(prop.seat.owner); return sign ? [[prop.id, sign] as const] : []; }));
+  if (!labels.some((label) => signs.has(label.id))) return labels;
+  return labels.map((label) => { const sign = signs.get(label.id); return sign ? { ...label, text: `${label.text} · ${sign}` } : label; });
 }

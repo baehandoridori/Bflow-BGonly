@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import { OFFICE_OWNER_USER_ID, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync } from '../src/shared/officeTogether.ts';
-import { deskFineCases, titleCases, togetherArt, togetherCases, togetherFineArt, togetherLayout } from './fixtures/office/together-cases.ts';
+import { OFFICE_OWNER_USER_ID, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync } from '../src/shared/officeTogether.ts';
+import { deskFineCases, deskFunCases, titleCases, togetherArt, togetherCases, togetherDoodle, togetherFineArt, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherSignal, TogetherStep, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const runtime = process.env.BFLOW_PGLITE_MODULE;
@@ -18,6 +18,7 @@ const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const migration = file('DEVLOG/migrations/2026-12-14-office-together.sql');
 const titles = { migration: file('DEVLOG/migrations/2026-12-15-office-titles.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-titles-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-titles-rollback.sql') };
 const deskFine = { migration: file('DEVLOG/migrations/2026-12-15-office-desk-fine.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-desk-fine-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-desk-fine-rollback.sql') };
+const deskFun = { migration: file('DEVLOG/migrations/2026-12-16-office-desk-fun.sql'), smoke: file('DEVLOG/verification/2026-12-16-office-desk-fun-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-16-office-desk-fun-rollback.sql') };
 const smoke = file('DEVLOG/verification/2026-12-14-office-together-smoke.sql');
 const rollback = file('DEVLOG/verification/2026-12-14-office-together-rollback.sql');
 const notes = file('DEVLOG/migrations/2026-12-11-office-notes.sql');
@@ -86,7 +87,7 @@ async function handsOn(db: any) {
     await owned('DELETE FROM realtime.messages');
     return rows.map((row) => {
       assert.deepEqual(Object.keys(row.payload).sort(), ['op', 'table']);
-      assert.match(`${row.payload.table} ${row.payload.op}`, /^office_(viewers|settings|layout|people|chat|titles) (INSERT|UPDATE|DELETE)$/);
+      assert.match(`${row.payload.table} ${row.payload.op}`, /^office_(viewers|settings|layout|people|chat|titles|doodles|stickies) (INSERT|UPDATE|DELETE)$/);
       assert.equal(row.private, false);
       const what = /^office-(access|scene|chat)-changed$/.exec(row.event)?.[1] as TogetherSignal;
       assert.equal(row.topic, what === 'access' ? 'bflow-realtime' : `bflow-office-${room}`, row.event);
@@ -104,12 +105,14 @@ function readBack(name: string, answer: any): void {
     // 칭호 칸이 없는 답(2026-12-15 의 글을 적용하기 전)은 null 로 읽힌다: 앱은 칭호를 아예 보이지 않는다. 낙서 · 쪽지 · 나간 물건의 칸도 같다.
     assert.deepEqual(readOfficeSync(answer), { ...answer, titles: answer.titles ?? null, doodles: answer.doodles ?? null, stickies: answer.stickies ?? null, loose: answer.loose ?? null, ...(answer.scene.version ? {} : { scene: { version: 0, format: 0, savedAt: null, mine: false } }) });
   } else if (name === 'scene_save') assert.deepEqual(readOfficeSceneSaved(answer), answer);
+  else if (name === 'sticky_add') assert.deepEqual(readOfficeSticky(answer), answer);
   else if (name === 'chat_send') assert.deepEqual(readOfficeChatLine(answer), answer);
   else if (name === 'chat_read') assert.deepEqual(readOfficeChatPage(answer), answer);
 }
 
-async function runTogetherCases(t: { test(name: string, run: () => Promise<void>): Promise<unknown> }, hands: Awaited<ReturnType<typeof handsOn>>, chapters = togetherCases(people)) {
+async function runTogetherCases(t: { test(name: string, run: () => Promise<void>): Promise<unknown> }, hands: Awaited<ReturnType<typeof handsOn>>, chapters = togetherCases(people), wait?: (ms: number) => Promise<void>) {
   const run = async (step: TogetherStep) => {
+    if ('wait' in step && wait) { await wait(step.wait); return; }
     if ('wait' in step) { await hands.owned("UPDATE office_chat SET created_at = created_at - $1 * interval '1 millisecond'", [step.wait]); return; }
     let args = step.args?.() ?? [];
     // scene_save 는 표에 OfficeSceneSave 하나로 적혀 있다. 부르는 차례는 서버 글의 인자 차례다.
@@ -433,6 +436,94 @@ test('실제 실행: 또렷한 소품의 서버 글 — me_save 하나만 달라
     await again.exec(deskFine.migration);
     await runTogetherCases(t, await handsOn(again));
   } finally { await again.close(); }
+});
+
+test('실제 실행: 책상에서 놀기의 서버 글 — 더한 것은 적어 둔 것뿐 · 있던 것은 sync 하나만 달라지고 · 표는 잠겨 있고 · 규칙의 표를 앞 표까지 통과한다', { skip: !runtime }, async (t) => {
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    await db.exec(titles.migration);
+    const before = await snapshot(db);
+    await db.exec(deskFun.migration);
+    const once = await snapshot(db);
+    await db.exec(deskFun.migration);
+    assert.deepEqual(await snapshot(db), once, '두 번 돌려도 같다');
+    const added = once.filter((what) => !before.includes(what)), gone = before.filter((what) => !once.includes(what));
+    assert.deepEqual(gone.map((what) => /^function (\w+)\(/.exec(what)?.[1]), ['office_session_sync'], '있던 것 가운데 달라진 것은 이 함수 하나다');
+    const wrappers = ['office_session_doodle_save', 'office_session_loose_set', 'office_session_sticky_add', 'office_session_sticky_remove', 'office_session_sync'], inner = ['office_doodles_page', 'office_loose_all', 'office_stickies_page'];
+    assert.deepEqual([names(added, 'table'), names(added, 'function'), names(added, 'trigger'), names(added, 'policy'), names(added, 'publication')],
+      [['office_doodles', 'office_loose', 'office_stickies'], [...wrappers, ...inner].sort(), ['office_doodles_notify', 'office_stickies_notify'], [], []]);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      if (role !== 'service_role') {
+        const rights = (await db.query("SELECT x.t, r.p FROM unnest(array['office_doodles','office_stickies','office_loose']) x(t), unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) r(p) WHERE has_table_privilege($1::name, 'public.' || x.t, r.p)", [role])).rows;
+        assert.deepEqual(rights, [], role);
+      }
+      const may = (await db.query("SELECT p.proname AS name FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY($2) AND has_function_privilege($1::name, p.oid, 'EXECUTE') ORDER BY 1", [role, [...wrappers, ...inner]])).rows;
+      assert.deepEqual(may.map((row: { name: string }) => row.name), wrappers, role);
+    }
+    assert.deepEqual((await db.query("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname IN ('office_doodles', 'office_stickies', 'office_loose') AND relrowsecurity ORDER BY 1")).rows.length, 3);
+    const hands = await handsOn(db);
+    // 흐른 시간: 쪽지의 때와 물건의 날을 그만큼 앞으로 당긴다(손으로 고친 신호는 버린다).
+    await runTogetherCases(t, hands, deskFunCases(people), async (ms) => {
+      await hands.owned("UPDATE office_stickies SET created_at = created_at - $1 * interval '1 millisecond'", [ms]);
+      await hands.owned('UPDATE office_loose SET day = day - $1::int', [Math.floor(ms / 86_400_000)]);
+      await hands.signals();
+    });
+    // 한도는 표도 안다. 대시보드에서 한 줄로 고쳐도 앱이 따라온다. 지운 계정의 낙서는 답에서 빠진다.
+    for (const broken of ["UPDATE office_doodles SET data = 'AAAA'", 'UPDATE office_doodles SET version = 0', "UPDATE office_stickies SET body = ''", "UPDATE office_stickies SET color = 'red'", "INSERT INTO office_loose(owner_id, kind, x, z, at_x, at_z, day, moved_by) VALUES ('a', 'mug', 1, 2, 1089, 0, now(), 'a')"]) await assert.rejects(hands.owned(broken), { code: '23514' }, broken);
+    await hands.owned('UPDATE office_doodles SET data = NULL, version = version + 1');
+    assert.deepEqual(await hands.signals(), ['scene']);
+    await hands.call('doodle_save', 'owner', 'alice', 0, togetherDoodle('A'));
+    await hands.owned("DELETE FROM users WHERE id = 'alice'");
+    assert.deepEqual(Object.keys((await hands.call('sync', 'owner', { doodles: {} })).doodles.now), [OFFICE_OWNER_USER_ID]);
+  } finally { await db.close(); }
+  // 앞 글 셋의 규칙도 이 글 위에서 하나도 달라지지 않는다.
+  for (const chapters of [togetherCases(people), titleCases(people), deskFineCases(people)]) {
+    const again = await boot();
+    try {
+      for (const { migration: text } of [{ migration }, titles, deskFine, deskFun]) await again.exec(text);
+      await runTogetherCases(t, await handsOn(again), chapters);
+    } finally { await again.close(); }
+  }
+});
+
+test('실제 실행: 책상에서 놀기의 확인 글은 예행과 적용 뒤 모두 통과하며 아무것도 남기지 않고, 되돌리기 글은 칭호까지의 모습 그대로 돌려놓는다', { skip: !runtime }, async () => {
+  const passed = { message: /^OFFICE DESK FUN SMOKE OK/ };
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    await assert.rejects(db.exec(deskFun.migration + '\n' + deskFun.smoke), (error: Error) => !passed.message.test(error.message), '칭호의 글이 먼저다');
+    await db.exec(titles.migration);
+    await db.exec(deskFine.migration);
+    const bare = await snapshot(db);
+    const data = async (more: string[] = []) => JSON.stringify(await Promise.all(['office_layout', 'office_people', 'office_viewers', 'office_settings', 'office_titles', 'users', 'app_sessions', 'realtime.messages', ...more].map(async (table) => (await db.query('SELECT * FROM ' + table)).rows)));
+    let before = await data();
+    await assert.rejects(db.exec(deskFun.migration + '\n' + deskFun.smoke), passed);
+    assert.deepEqual([await snapshot(db), await data()], [bare, before], '예행은 아무것도 남기지 않는다');
+    await assert.rejects(db.exec(deskFun.smoke), (error: Error) => !passed.message.test(error.message), '서버 글이 없으면 통과하지 못한다');
+    await db.exec(deskFun.migration);
+    const { call } = await handsOn(db), mine = ['office_doodles', 'office_stickies', 'office_loose'];
+    await call('scene_save', 'owner', 0, randomUUID(), null, 1, togetherLayout(1), null, null);
+    await call('doodle_save', 'owner', OFFICE_OWNER_USER_ID, 0, togetherDoodle('A'));
+    await call('sticky_add', 'owner', OFFICE_OWNER_USER_ID, randomUUID(), '지난 것', 'pink');
+    await call('loose_set', 'owner', OFFICE_OWNER_USER_ID, 'mug', 1, 2, 3, 4);
+    await db.exec("RESET ROLE; UPDATE office_stickies SET created_at = now() - interval '20 days'");
+    before = await data(mine);
+    await assert.rejects(db.exec(deskFun.smoke), passed, '진짜 줄과 지난 쪽지가 있어도');
+    assert.equal(await data(mine), before);
+    // 앞 글 둘 가운데 하나만 다시 돌려도 칸 셋이 사라지고(머리말의 순서), 이 글을 다시 돌리면 그대로 돌아온다.
+    const ask = { doodles: {}, stickies: {}, loose: true };
+    for (const text of [migration, titles.migration]) {
+      await db.exec(text);
+      assert.equal('doodles' in (await call('sync', 'owner', ask)), false);
+      for (const next of [titles, deskFine, deskFun]) await db.exec(next.migration);
+      const now = await call('sync', 'owner', ask);
+      assert.deepEqual([now.doodles.now, now.loose], [{ [OFFICE_OWNER_USER_ID]: 1 }, [[OFFICE_OWNER_USER_ID, 'mug', 1, 2, 3, 4]]]);
+    }
+    for (let turn = 0; turn < 2; turn++) { await db.exec(deskFun.rollback); assert.deepEqual(await snapshot(db), bare); }
+    await db.exec(titles.rollback);
+    await db.exec(rollback);
+  } finally { await db.close(); }
 });
 
 test('실제 실행: 되돌리기 글은 이번에 만든 것만 지우고, 열려 있는 앱에 알리며, 두 번 돌려도 되고, 다시 적용할 수 있다', { skip: !runtime }, async () => {

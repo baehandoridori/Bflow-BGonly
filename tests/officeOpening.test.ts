@@ -62,6 +62,25 @@ test('the owner opens from the files of this PC, however slow or broken the serv
   }
 });
 
+test('the desk-fun calls (doodle, sticky, loose thing) reach the bridge with the account the screen knows, and a program without them just cannot do them', async () => {
+  for (const there of [true, false]) {
+    const here = pc(null, { version: 1, label: 'shared' }), got: unknown[][] = [], paper = { id: 'n1', by: 'guest-1', text: 'hi', color: 'pink', at: '2026-12-16T00:00:00.000Z' };
+    here.at.server = async (have) => { const answer = here.answer(have); return !answer.ok ? answer : { ok: true, value: { ...answer.value, doodles: { now: {}, changed: {} }, stickies: { now: {}, changed: {} }, loose: [] } }; };
+    const bridge: OfficeBridge = !there ? here.bridge : {
+      ...here.bridge,
+      officeDoodleSave: async (...args) => { got.push(['doodle', ...args]); return { ok: true, value: { version: 1, at: null } }; }, officeStickyAdd: async (...args) => { got.push(['add', ...args]); return { ok: true, value: paper }; },
+      officeStickyRemove: async (...args) => { got.push(['remove', ...args]); return { ok: true, value: { id: args[0] } }; }, officeLooseSet: async (...args) => { got.push(['loose', ...args]); return { ok: true, value: { ok: true } }; },
+    };
+    const opened = await openOffice(guest(bridge)), sync = opened.sync!;
+    await settle();
+    const said = [await sync.eraseDoodle('owner-1'), await sync.stick('owner-1', 'hi', 'pink'), await sync.unstick('n1'), await sync.setLoose(['owner-1', 'mug', 1, 2], { x: 3, z: 4 })];
+    assert.deepEqual(said.map((text) => text === ''), [there, there, there, there]);
+    assert.deepEqual(got, there ? [['doodle', 'owner-1', 0, null, 'guest-1'], ['add', 'owner-1', got[1]?.[2], 'hi', 'pink', 'guest-1'], ['remove', 'n1', 'guest-1'], ['loose', ['owner-1', 'mug', 1, 2], { x: 3, z: 4 }, 'guest-1']] : []);
+    opened.dispose();
+    await settle();
+  }
+});
+
 test('without the together bridge or a saving app the owner has the office of before: same calls in the same order, nothing else', async () => {
   for (const more of [{ access: null }, { access: { ...ACCESS, canSave: false } }, { access: ACCESS, plain: true }]) {
     const here = pc(decoratedOffice('mine')), notes: string[] = [];

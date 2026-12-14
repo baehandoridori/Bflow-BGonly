@@ -12,16 +12,20 @@
  *  - 책상과 캐릭터는 한 줄이다: 내 것이 맞춘 것과 다르면 보내고, 같은데 서버의 번호가 다르면 받는다.
  *  - 되풀이 타이머가 없다. 못 보낸 것은 다음에 바꿀 때 · retry() · signal() 에만 다시 보낸다.
  *  - 떠난 실행은 남은 것을 마저 보내지만, 같은 계정으로 다시 열면 그때부터는 새 실행만 보낸다(OfficeSyncLines).
+ *  - 낙서 · 쪽지 · 나가 있는 물건(v1.162.0)은 파일에도 맞춤 표에도 적지 않는다. 쥔 번호와 다른 것만 받고, 다시 들어올 때도 사본(copy)으로 이어 쥔다.
  *
  * 부르는 쪽이 지킬 것: sceneChanged · deskChanged · avatarChanged 는 **파일에 쓴 뒤에** 부른다(달라진 것이 없으면 아무 일도 없으니 셋을 함께
  * 불러도 된다). 배치나 그림 파일을 읽지 못한 날(opened.writable · known 이 거짓)의 applyScene · applyMe 는 화면만 바꾸고 파일은 쓰지 않는다
  * (그날 화면에 올라가는 것은 화면이 그 파일에 쓰지 않는 것뿐이다).
  */
-import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts } from '../../../shared/officeArt.ts';
+import {
+  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtShape, officeDeskArtNumber, officeDoodlePack, officeDoodleUnpack, parseOfficeDeskArts,
+} from '../../../shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
 import type { OfficeThingKey } from '../../../shared/officeDeed.ts';
 import { OFFICE_SAVED_LAYOUT, parseOfficeLayout, parseOfficeMyDesk } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeSavedLayout } from '../../../shared/officeLayout.ts';
+import { officeKoreanDay } from '../../../shared/officeLive.ts';
 import { OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, emptyOfficeSyncFile, officeMark } from '../../../shared/officeTogether.ts';
 import type {
   OfficeAnswer, OfficeChatPage, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeSyncAnswer,
@@ -29,6 +33,8 @@ import type {
 } from '../../../shared/officeTogether.ts';
 import { createUuid } from '../../../utils/createUuid.ts';
 import { officeDecoDropFloorArt, officeDecoRemoveKind, officeDecoSeated, officeDefaultDeco, officeSeatOf, sanitizeOfficeDeco } from './officeDeco.ts';
+import { officeDeskFewColors } from './officeDeskPicture.ts';
+import { officeDoodleCopy, officeDoodleMerge } from './officeDoodle.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { officeTitlesKept } from './officeTitles.ts';
@@ -42,6 +48,11 @@ export interface OfficeSceneBridge {
   saveMe(part: 'desk' | 'avatar', value: unknown): Promise<OfficeAnswer<{ version: number }>>;
   /** 칭호 하나를 정하거나(null 이면) 뗀다. 답은 칭호 전부다. 예전 실행 파일에는 없다. */
   saveTitle?(userId: string, title: OfficeTitle | null): Promise<OfficeAnswer<Record<string, OfficeTitle>>>;
+  // 아래 넷도 예전 실행 파일에는 없다. owner 는 그 책상의 주인이다.
+  saveDoodle?(owner: string, expected: number, data: string | null): Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  addSticky?(owner: string, id: string, text: string, color: string): Promise<OfficeAnswer<OfficeSticky>>;
+  removeSticky?(id: string): Promise<OfficeAnswer<{ id: string }>>;
+  setLoose?(of: OfficeThingKey, at: { x: number; z: number } | null): Promise<OfficeAnswer<{ ok: true }>>;
   /** 맞춤 표. 파일이 없거나 깨졌으면 null, **읽지 못했으면 던진다**(그때는 아무것도 보내지도 적지도 않는다). */
   readFile(): Promise<OfficeSyncFile | null>;
   writeFile(file: OfficeSyncFile): Promise<void>;
@@ -102,8 +113,12 @@ export interface OfficeSceneCopy {
   people: ReadonlyMap<string, OfficeScenePerson>;
   /** 마지막으로 본 칭호. 앱이 켜져 있는 동안의 이 사본에만 있다(파일의 모양은 그대로다). */
   titles: OfficeTitles | null;
-  /** 안쪽에서 이어 쓰는 값. 밖에서 보지 않는다. unsent: desk 는 아직 서버에 못 간 것이다. */
-  inner: { body: OfficeServerBody | null; deskVersion: number; unsent: boolean; numbers: Record<string, [number, number]>; later: boolean };
+  /** 낙서 · 쪽지 · 나가 있는 물건도 같다. 이어받지 않으면 사무실을 드나들 때마다 낙서(한 장에 13KB)를 모두 다시 받는다. */
+  doodles: OfficeSceneSyncState['doodles'];
+  stickies: OfficeSceneSyncState['stickies'];
+  loose: OfficeSceneSyncState['loose'];
+  /** 안쪽에서 이어 쓰는 값. 밖에서 보지 않는다. unsent: desk 는 아직 서버에 못 간 것이다. stickyMarks: 쥔 쪽지의 표식. day: loose 를 받은 날(한국). */
+  inner: { body: OfficeServerBody | null; deskVersion: number; unsent: boolean; numbers: Record<string, [number, number]>; later: boolean; stickyMarks: Record<string, string>; day: string };
 }
 
 /**
@@ -172,10 +187,10 @@ export const OFFICE_SYNC_NOTES = {
   errandFailed: '저장하지 못했어요. 지금은 할 수 없어요.',
 } as const;
 
-/** 칭호가 저장되지 않은 까닭 한 줄. 서버나 앱이 까닭을 말한 것은 그 글 그대로다. */
-function titleFail(answer: Exclude<OfficeAnswer<unknown>, { ok: true }>): string {
-  if (answer.why === 'refused' || answer.why === 'held') return answer.message || OFFICE_SYNC_NOTES.titleFailed;
-  return answer.why === 'sign-in' ? OFFICE_SYNC_NOTES.titleSignIn : answer.why === 'offline' ? OFFICE_SYNC_NOTES.titleOffline : OFFICE_SYNC_NOTES.titleFailed;
+/** 칭호('title')나 낙서 · 쪽지 · 물건('errand')이 저장되지 않은 까닭 한 줄. 서버나 앱이 까닭을 말한 것은 그 글 그대로다. */
+function saveFail(what: 'title' | 'errand', answer: Exclude<OfficeAnswer<unknown>, { ok: true }>): string {
+  if (answer.why === 'refused' || answer.why === 'held' || answer.why === 'conflict') return answer.message || OFFICE_SYNC_NOTES[`${what}Failed`];
+  return OFFICE_SYNC_NOTES[`${what}${answer.why === 'sign-in' ? 'SignIn' : answer.why === 'offline' ? 'Offline' : 'Failed'}`];
 }
 
 // ─── 읽기와 표식 ───
@@ -310,6 +325,11 @@ const CLOCK: OfficeSyncClock = {
 /** 충돌이 잇달아 날 때 사람의 손 없이 다시 해 보는 횟수. */
 const MAX_CONFLICTS = 2;
 
+/** 달라진 것이 없으면 앞의 모음 그대로(같은 객체라야 무대가 다시 짓지 않는다). */
+function sameOr<T>(before: ReadonlyMap<string, T> | null, next: ReadonlyMap<string, T>): ReadonlyMap<string, T> {
+  return before && before.size === next.size && [...next].every(([id, one]) => before.get(id) === one) ? before : next;
+}
+
 async function safely<T>(run: () => Promise<OfficeAnswer<T>>): Promise<OfficeAnswer<T>> {
   try { return await run(); } catch { return { ok: false, why: 'offline', message: '' }; }
 }
@@ -385,6 +405,15 @@ export class OfficeSceneSync {
   private readonly wishes: { userId: string; title: OfficeTitle | null; done(failed: string): void }[] = [];
   private titles: OfficeTitles | null = null;
 
+  /** 낙서 · 쪽지 · 나가 있는 물건(null 이면 이 서버에 없다)과 쥔 쪽지의 표식. 서버에 적을 일은 errands 에 차례대로 선다. */
+  private doodles: ReadonlyMap<string, OfficeDoodle> | null = null;
+  private stickies: ReadonlyMap<string, readonly OfficeSticky[]> | null = null;
+  private stickyMarks: Record<string, string> = {};
+  private loose: readonly OfficeLooseRow[] | null = null;
+  /** loose 가 어느 날의 것인지(한국). */
+  private looseDay = '';
+  private readonly errands: (() => Promise<void>)[] = [];
+
   private readonly notes = { scene: '', desk: '', avatar: '' };
   private chatAfter: number | undefined;
   private choice: 'here' | 'there' | null = null;
@@ -418,6 +447,12 @@ export class OfficeSceneSync {
     if (copy && copy.me === options.me) {
       this.people = copy.people; this.later = copy.inner.later;
       this.toldTitles = this.titles = this.off() ? null : copy.titles;
+      if (!this.off()) {
+        this.doodles = copy.doodles; this.stickies = copy.stickies; this.stickyMarks = { ...copy.inner.stickyMarks };
+        // 물건은 날이 바뀌면 제자리다: 어제의 자리를 잠깐이라도 보이지 않는다.
+        this.looseDay = officeKoreanDay(this.clock.now());
+        this.loose = copy.loose && copy.inner.day !== this.looseDay ? [] : copy.loose;
+      }
       for (const [id, person] of copy.people) this.cache.set(id, person);
       // 명단 밖이던 사람의 번호는 잇지 않는다(본문을 쥐고 있지 않다).
       this.numbers = Object.fromEntries(Object.entries(copy.inner.numbers).filter(([id]) => this.cache.has(id)));
@@ -552,14 +587,55 @@ export class OfficeSceneSync {
   // ─── 낙서 · 쪽지 · 나간 물건(v1.162.0) ─── 모두 저장이 끝나면 풀리는 약속이고, 됐으면 빈 글 · 안 됐으면 보일 한 줄을 준다.
 
   /** owner 의 모니터에 건다. base 는 그리기 시작할 때 걸려 있던 것. 그사이 남이 걸었으면 내가 바꾼 점만 얹어 걸고 그 사람을 over 로 알린다. */
-  drawDoodle(_owner: string, _mine: OfficePixels, _base: { version: number; pixels: OfficePixels | null }): Promise<{ failed: string; over: string | null }> {
-    return Promise.resolve({ failed: OFFICE_SYNC_NOTES.errandFailed, over: null });
+  drawDoodle(owner: string, mine: OfficePixels, base: { version: number; pixels: OfficePixels | null }): Promise<{ failed: string; over: string | null }> {
+    const save = this.bridge.saveDoodle, drawn = officeDoodleCopy(mine), no = { failed: OFFICE_SYNC_NOTES.errandFailed as string, over: null };
+    if (!save || !this.doodles || !this.mayWrite()) return Promise.resolve(no);
+    return this.errand(async () => {
+      for (let again = false; ; again = true) {
+        const now = this.doodles?.get(owner) ?? null, version = now?.version ?? 0, moved = version !== base.version;
+        const next = moved ? officeDoodleMerge(base.pixels, drawn, now?.pixels ?? null) : drawn, data = officeDoodlePack(next) ?? officeDoodlePack(officeDeskFewColors(next));
+        if (data === null) return no;
+        const answer = await safely(() => save(owner, version, data));
+        if (answer.ok) {
+          // 본문까지 바로 쥔다: 이 저장이 부른 다시 읽기가 방금 보낸 것을 또 받지 않게.
+          this.hangDoodle(owner, { version: answer.value.version, by: this.me, at: answer.value.at ?? '', pixels: officeDoodleUnpack(data) });
+          return { failed: '', over: moved && now?.pixels && now.by !== this.me ? now.by : null };
+        }
+        if (answer.why === 'conflict' && !again && await this.sync()) continue;
+        // 답을 잃었으면 저장은 됐을 수 있다: 서버의 것을 한 번 다시 읽는다.
+        if (answer.why === 'offline') this.signal();
+        return { failed: saveFail('errand', answer), over: null };
+      }
+    }, no);
   }
-  eraseDoodle(_owner: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
-  stick(_owner: string, _text: string, _color: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
-  unstick(_id: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+  /** 지금 보이는 낙서를 지운다. 그사이 남이 새로 그렸으면 지우지 않고 그렇게 알린다. */
+  eraseDoodle(owner: string): Promise<string> {
+    const save = this.bridge.saveDoodle, seen = this.doodles?.get(owner)?.version ?? 0;
+    if (!save || !this.doodles || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    return this.jot(() => save(owner, seen, null), ({ version, at }) => this.hangDoodle(owner, { version, by: this.me, at: at ?? '', pixels: null }));
+  }
+  stick(owner: string, text: string, color: string): Promise<string> {
+    const add = this.bridge.addSticky, id = this.newId();
+    if (!add || !this.stickies || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    return this.jot(() => add(owner, id, text, color), (paper) => this.paste(owner, [...(this.stickies?.get(owner) ?? []).filter((one) => one.id !== paper.id), paper]));
+  }
+  unstick(id: string): Promise<string> {
+    const remove = this.bridge.removeSticky;
+    if (!remove || !this.stickies || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    return this.jot(() => remove(id), () => {
+      for (const [owner, papers] of this.stickies ?? []) if (papers.some((one) => one.id === id)) this.paste(owner, papers.filter((one) => one.id !== id));
+    });
+  }
   /** 물건의 바닥 자리를 적는다. at 이 null 이면 제자리로 돌아갔다. */
-  setLoose(_of: OfficeThingKey, _at: { x: number; z: number } | null): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+  setLoose(of: OfficeThingKey, at: { x: number; z: number } | null): Promise<string> {
+    const set = this.bridge.setLoose;
+    if (!set || !this.loose || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    const cents = (value: number) => Math.round(value * 100) / 100 + 0;
+    return this.jot(() => set(of, at), () => {
+      const others = (this.loose ?? []).filter((row) => of.some((part, n) => row[n] !== part));
+      this.loose = at ? [...others, [...of, cents(at.x), cents(at.z)]] : others;
+    });
+  }
 
   /** 꾸미기를 끝냈다: 모으던 것을 바로 보내고, 미뤄 둔 판정을 다시 한다. */
   editingEnded(): void {
@@ -584,7 +660,11 @@ export class OfficeSceneSync {
     return {
       me: this.me, scene: body && this.drawn(body),
       desk: this.owner ? null : unsent !== undefined ? readOfficeDesk(unsent) : readOfficeDesk((this.last?.me ?? this.host.me()).desk),
-      people: this.people, titles: this.titles, inner: { body, deskVersion: unsent === undefined ? this.deskVersion : 0, unsent: unsent !== undefined, numbers: { ...this.numbers }, later: this.later },
+      people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
+      inner: {
+        body, deskVersion: unsent === undefined ? this.deskVersion : 0, unsent: unsent !== undefined, numbers: { ...this.numbers }, later: this.later,
+        stickyMarks: { ...this.stickyMarks }, day: this.looseDay,
+      },
     };
   }
 
@@ -667,7 +747,7 @@ export class OfficeSceneSync {
   private look(): OfficeSceneSyncState {
     const version = this.server?.version ?? this.file.scene?.version ?? 0, note = this.notes.scene || this.notes.desk || this.notes.avatar;
     const base = {
-      phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: null, stickies: null, loose: null,
+      phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
       version, savedAt: this.server?.savedAt ?? null, note,
     };
     if (!this.owner) return { ...base, save: 'none', upload: 'off' };
@@ -719,6 +799,8 @@ export class OfficeSceneSync {
     for (;;) {
       // 칭호는 파일에도 맞춤 표에도 없다: 다시 연 실행이 이어받지 못하니, 정한 실행이 떠난 뒤에도 끝까지 보낸다.
       if (this.wishes.length > 0) { await this.postTitle(); this.publish(); continue; }
+      // 낙서 · 쪽지 · 물건도 같다. 읽기와 같은 줄이라 옛 답이 방금 적은 것을 덮지 않는다.
+      if (this.errands.length > 0) { await this.errands.shift()!(); continue; }
       if (this.over()) return;
       const now = this.clock.now(), ripe = (due: number | null): boolean => due !== null && due <= now;
       if (!this.disposed && this.choice) await this.chosen();
@@ -804,6 +886,10 @@ export class OfficeSceneSync {
     const unsure = !this.fineSeen && !!mine?.arts?.some((art) => !art.fine);
     have.people[this.me] = [this.owner || desk.unsent !== undefined ? (mine !== undefined && !unsure ? desk.version : 0) : shown, this.mine('avatar') ? avatar.version : 0];
     if (this.chatAfter !== undefined) have.chat = this.chatAfter;
+    // 쥔 것이 없어도 빈 칸을 싣는다 — 칸이 있어야 온다. 옛 서버는 모르는 칸을 보지 않는다.
+    have.doodles = Object.fromEntries([...(this.doodles ?? [])].map(([id, { version }]) => [id, version]));
+    have.stickies = { ...this.stickyMarks };
+    have.loose = true;
     if (nothing) return { have, data };
     if (this.body) {
       have.scene = this.body.version;
@@ -850,7 +936,7 @@ export class OfficeSceneSync {
   private async read(nothing: boolean): Promise<boolean> {
     const { have, data } = this.held(nothing), answer = await safely(() => this.bridge.sync(have));
     if (this.disposed || !answer.ok) return false;
-    const { scene, arts, people, access, chat, titles } = answer.value;
+    const { scene, arts, people, access, chat, titles, doodles, stickies, loose } = answer.value;
     this.unsure = false; this.before = null;
     this.server = { version: scene.version, format: scene.format, savedAt: scene.savedAt, mine: scene.mine };
     if (scene.version === 0) this.body = null;
@@ -864,6 +950,10 @@ export class OfficeSceneSync {
     this.meet(people, access.people);
     this.toldTitles = titles ? new Map(Object.entries(titles)) : null;
     this.dress();
+    this.keepDoodles(doodles ?? null);
+    this.keepStickies(stickies ?? null);
+    if (JSON.stringify(loose ?? null) !== JSON.stringify(this.loose)) this.loose = loose ?? null;
+    this.looseDay = officeKoreanDay(this.clock.now());
     if (chat) { this.chatAfter = undefined; this.onChat?.(chat); }
     return true;
   }
@@ -919,7 +1009,68 @@ export class OfficeSceneSync {
     // 답을 잃었다: 저장은 됐을 수 있으니 서버의 것을 한 번 다시 읽는다.
     if (!answer.ok && answer.why === 'offline') this.signal();
     this.publish();
-    wish.done(answer.ok ? '' : titleFail(answer));
+    wish.done(answer.ok ? '' : saveFail('title', answer));
+  }
+
+  // ─── 낙서 · 쪽지 · 나가 있는 물건 ───
+
+  /** 낙서: 본문이 온 것은 풀어 쥐고, 안 온 것은 쥔 것의 번호가 같을 때만 그대로 둔다. **풀 수 없는 글도 번호는 적는다** — 안 적으면 맞출 때마다 13KB 를 다시 받는다. */
+  private keepDoodles(sent: NonNullable<OfficeSyncAnswer['doodles']> | null): void {
+    if (!sent) { this.doodles = null; return; }
+    const next = new Map<string, OfficeDoodle>();
+    for (const [id, version] of Object.entries(sent.now)) {
+      const held = this.doodles?.get(id);
+      if (owns(sent.changed, id)) next.set(id, { version, by: sent.changed[id].by, at: sent.changed[id].at, pixels: officeDoodleUnpack(sent.changed[id].data) });
+      else if (held?.version === version) next.set(id, held);
+    }
+    this.doodles = sameOr(this.doodles, next);
+  }
+  /** 쪽지: 표식이 달라진 책상의 것만 온다. 온 것이 쥔 것과 같은 내용이면 쥔 것을 그대로 둔다. */
+  private keepStickies(sent: NonNullable<OfficeSyncAnswer['stickies']> | null): void {
+    if (!sent) { this.stickies = null; this.stickyMarks = {}; return; }
+    const next = new Map<string, readonly OfficeSticky[]>(), marks: Record<string, string> = {};
+    for (const [id, mark] of Object.entries(sent.now)) {
+      const held = this.stickies?.get(id), came = owns(sent.changed, id) ? sent.changed[id] : null, papers = came ?? (this.stickyMarks[id] === mark ? held : undefined);
+      if (!papers) continue;
+      next.set(id, held && came && JSON.stringify(held) === JSON.stringify(came) ? held : papers);
+      marks[id] = mark;
+    }
+    this.stickies = sameOr(this.stickies, next); this.stickyMarks = marks;
+  }
+  private hangDoodle(owner: string, doodle: OfficeDoodle): void {
+    if (this.doodles && this.doodles.get(owner)?.version !== doodle.version) this.doodles = new Map(this.doodles).set(owner, doodle);
+  }
+  /** 한 책상의 쪽지를 바꾼다. 표식은 서버가 세므로 비워 둔다 — 다음 읽기에 그 책상의 것만 다시 받는다(몇백 바이트). */
+  private paste(owner: string, papers: readonly OfficeSticky[]): void {
+    if (!this.stickies) return;
+    const next = new Map(this.stickies);
+    if (papers.length > 0) next.set(owner, papers); else next.delete(owner);
+    this.stickies = next;
+    delete this.stickyMarks[owner];
+  }
+
+  private mayWrite(): boolean { return this.running() && this.canSave; }
+  /** 서버에 적는 일 하나를 줄에 세운다. 떠난 뒤에도 끝까지 간다(화면에 알리지는 않는다). */
+  private errand<T>(run: () => Promise<T>, broken: T): Promise<T> {
+    return new Promise((done) => {
+      this.errands.push(async () => {
+        let said = broken;
+        try { said = await run(); } catch { /* 안 된 것이다 */ }
+        this.publish();
+        done(said);
+      });
+      this.pump();
+    });
+  }
+  /** 한 번 적고, 됐으면 쥔 것을 고친다. 됐으면 빈 글, 안 됐으면 까닭 한 줄. */
+  private jot<T>(save: () => Promise<OfficeAnswer<T>>, apply: (value: T) => void): Promise<string> {
+    return this.errand(async () => {
+      const answer = await safely(save);
+      if (answer.ok) { apply(answer.value); return ''; }
+      // 답을 잃었거나(저장은 됐을 수 있다) 그사이 바뀌었다: 서버의 것을 한 번 다시 읽는다.
+      if (answer.why === 'offline' || answer.why === 'conflict') this.signal();
+      return saveFail('errand', answer);
+    }, OFFICE_SYNC_NOTES.errandFailed);
   }
 
   // ─── 손님의 배치 ───

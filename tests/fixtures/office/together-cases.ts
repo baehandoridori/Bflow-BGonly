@@ -23,7 +23,7 @@ export type TogetherStep =
   | { what: string; wait: number }
   | {
     what: string;
-    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'chat_send' | 'chat_read';
+    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'doodle_save' | 'sticky_add' | 'sticky_remove' | 'loose_set' | 'chat_send' | 'chat_read';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -135,6 +135,119 @@ export function deskFineCases(people: TogetherPeople): TogetherChapter[] {
       step('또렷한 그림이 없는 책상의 한도는 예전 그대로다', { ...plain, look: { note: 'y'.repeat(24_000) } }),
       { what: '주인도 자기 것을 둔다 · 남의 것은 그대로', call: 'me_save', who: 'owner', args: () => ['desk', both], signals: ['scene'], see: (a) => assert.deepEqual(a, { version: 1 }) },
       { what: '둘의 책상', call: 'sync', who: 'alice', args: () => [{}], see: (a) => assert.deepEqual(a.people.desks, { [alice.id]: plain, [owner.id]: both }) },
+    ],
+  }];
+}
+
+/** 한 글자로 채운 낙서(128×72점 16색의 글 13,308자). */
+export const togetherDoodle = (letter: string) => letter.repeat(13_308);
+
+/**
+ * 책상에서 놀기(DEVLOG/migrations/2026-12-16-office-desk-fun.sql): 낙서 · 쪽지 · 나가 있는 물건. 앞 표와 따로, 빈 서버에서 첫 장부터 차례로 돈다.
+ * 인자는 서버 글의 차례 그대로다(loose_set 은 [주인, 종류, 적힌 x, 적힌 z, 바닥 x, 바닥 z]). wait 는 쪽지의 때와 물건의 날도 그만큼 당긴다(하루 단위로만 쓴다).
+ */
+export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice, bob, admin } = people, DAY = 86_400_000, id = Array.from({ length: 16 }, () => randomUUID()), all = { doodles: {}, stickies: {}, loose: true };
+  const [A, B, C] = ['A', 'B', 'C'].map(togetherDoodle), kept: Record<string, any> = {};
+  type Call = Extract<TogetherStep, { call: string }>;
+  const go = (call: Call['call'], what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = {}): TogetherStep => ({ what, call, who, args: () => args, ...rest });
+  const draw = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Call>) => go('doodle_save', what, who, args, rest);
+  const add = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = { signals: ['scene'] }) => go('sticky_add', what, who, args, rest);
+  const off = (what: string, who: TogetherWho, paper: string, rest: Partial<Call> = { signals: ['scene'] }) => go('sticky_remove', what, who, [paper], { see: (a) => assert.deepEqual(a, { id: paper }), ...rest });
+  const put = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = { see: (a) => assert.deepEqual(a, { ok: true }) }) => go('loose_set', what, who, args, rest);
+  const version = (want: number) => (a: any) => { assert.deepEqual(Object.keys(a).sort(), ['at', 'version']); assert.equal(a.version, want); assert.equal(typeof a.at, want ? 'string' : 'object'); };
+  const saved = (want: number): Partial<Call> => ({ signals: ['scene'], see: version(want) });
+  const loose = (what: string, want: unknown[]): TogetherStep => go('sync', what, 'bob', [{ loose: true }], { see: (a) => assert.deepEqual([a.loose, a.doodles, a.stickies], [want, null, null]) });
+  const texts = (want: Record<string, string[]>) => (a: any) => assert.deepEqual(Object.fromEntries(Object.entries(a.stickies.changed).map(([desk, papers]) => [desk, (papers as any[]).map((paper) => paper.text)])), want);
+  const outside = (who: 'stranger' | 'admin'): TogetherStep[] => {
+    const fails: TogetherFail = who === 'admin' ? DENIED : { code: '42501', says: '' }, what = who === 'admin' ? '명단 밖의 관리자' : '틀린 토큰';
+    return [draw(`${what}: 그리기`, who, [alice.id, 0, A], { fails }), draw(`${what}: 지우기`, who, [bob.id, 1, null], { fails }), add(`${what}: 붙이기`, who, [alice.id, id[0], '몰래', 'pink'], { fails }),
+      off(`${what}: 떼기`, who, id[0], { fails }), put(`${what}: 옮기기`, who, [alice.id, 'mug', 1, 2, 3, 4], { fails })];
+  };
+  const NOT_THERE = refused('사무실에 들어올 수 있는 사람의 모니터에만 그릴 수 있어요.'), BAD = refused('저장할 낙서의 모양이 올바르지 않아요.'), FIRST: TogetherFail = { code: 'PT409', says: '그사이 다른 사람이 먼저 그렸어요.' };
+  const NOT_YOURS = refused('낙서는 자리 주인과 그린 사람만 지울 수 있어요.');
+  const NO_DESK = refused('사무실에 들어올 수 있는 사람의 책상에만 붙일 수 있어요.'), LONG = refused('쪽지는 80자까지 쓸 수 있어요.'), COLOR = refused('쪽지의 색이 올바르지 않아요.');
+  const FULL = refused('이 책상에는 쪽지를 6장까지 붙일 수 있어요.'), TWO = refused('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.'), NOT_MINE = refused('쪽지는 받은 사람과 붙인 사람만 뗄 수 있어요.');
+  const NO_THING = refused('지금은 그 물건을 옮길 수 없어요.'), SPOT = refused('물건의 자리가 올바르지 않아요.');
+  return [{
+    title: '낙서: 누구의 모니터에나 그리고 · 지우기는 자리 주인 · 그린 사람 · 사무실의 주인만 · 번호가 어긋나면 먼저 그린 쪽이 남는다',
+    steps: [
+      go('scene_save', '배치를 올린다', 'owner', [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }], { signals: ['access'] }),
+      go('viewer_set', '앨리스를 고른다', 'owner', [alice.id, true], { signals: ['access'] }), go('viewer_set', '밥을 고른다', 'owner', [bob.id, true], { signals: ['access'] }),
+      go('sync', '묻지 않은 앱에는 셋 다 null', 'alice', [{}], { see: (a) => assert.deepEqual([a.doodles, a.stickies, a.loose], [null, null, null]) }),
+      go('sync', '물으면 빈 것', 'alice', [all], { see: (a) => assert.deepEqual([a.doodles, a.stickies, a.loose], [{ now: {}, changed: {} }, { now: {}, changed: {} }, []]) }),
+      ...outside('stranger'), ...outside('admin'),
+      draw('없는 것을 지운다: 이미 그렇다', 'alice', [owner.id, 0, null], { see: version(0) }),
+      draw('남의 모니터에 그린다', 'alice', [bob.id, 0, A], saved(1)),
+      draw('답을 잃고 같은 것을 다시 보낸다: 신호 없음', 'alice', [bob.id, 0, A], { see: version(1) }),
+      draw('본 번호가 다르면 덮지 않는다', 'owner', [bob.id, 0, B], { fails: FIRST }), draw('지우기도 같다', 'bob', [bob.id, 0, null], { fails: FIRST }),
+      draw('본 번호가 맞으면 덮어 그린다', 'bob', [bob.id, 1, B], saved(2)),
+      draw('자리 주인도 그린 사람도 아니면 못 지운다(22023 — 42501 이면 앱이 사무실을 닫는다)', 'alice', [bob.id, 2, null], { fails: NOT_YOURS }),
+      draw('다시 그리고', 'alice', [bob.id, 2, C], saved(3)), draw('그린 사람이 지운다(번호는 는다)', 'alice', [bob.id, 3, null], saved(4)),
+      draw('이미 지운 것을 또 지운다: 신호 없음', 'bob', [bob.id, 4, null], { see: version(4) }),
+      draw('남이 그리고', 'alice', [bob.id, 4, A], saved(5)), draw('자리 주인이 지운다', 'bob', [bob.id, 5, null], saved(6)),
+      draw('남이 그리고', 'alice', [bob.id, 6, A], saved(7)), draw('사무실의 주인이 지운다', 'owner', [bob.id, 7, null], saved(8)),
+      draw('한 자가 모자란 글', 'alice', [bob.id, 8, A.slice(1)], { fails: BAD }), draw('base64 가 아닌 글자', 'alice', [bob.id, 8, '!' + A.slice(1)], { fails: BAD }),
+      draw('줄바꿈이 섞인 글', 'alice', [bob.id, 8, A.slice(1) + '\n'], { fails: BAD }), draw('번호가 없다', 'alice', [bob.id, null, A], { fails: BAD }), draw('0보다 작은 번호', 'alice', [bob.id, -1, A], { fails: BAD }),
+      draw('명단 밖의 사람의 모니터', 'owner', [admin.id, 0, A], { fails: NOT_THERE }), draw('없는 사람의 모니터', 'alice', ['nobody', 0, A], { fails: NOT_THERE }), draw('누구의 것인지 없음', 'alice', [null, 0, A], { fails: NOT_THERE }),
+      draw('주인의 모니터에도 그린다', 'bob', [owner.id, 0, B], saved(1)),
+      go('sync', '처음 받는다: 전부', 'alice', [all], {
+        see: (a) => {
+          assert.deepEqual(a.doodles.now, { [bob.id]: 8, [owner.id]: 1 });
+          assert.deepEqual([a.doodles.changed[bob.id].data, a.doodles.changed[bob.id].by, a.doodles.changed[owner.id].data, a.doodles.changed[owner.id].by], [null, owner.id, B, bob.id]);
+        },
+      }),
+      go('sync', '가진 번호와 같은 것은 오지 않고, 다른 것만 온다', 'alice', [{ doodles: { [bob.id]: 8, [owner.id]: 9 } }], { see: (a) => assert.deepEqual([a.doodles.now, Object.keys(a.doodles.changed), a.stickies], [{ [bob.id]: 8, [owner.id]: 1 }, [owner.id], null]) }),
+    ],
+  }, {
+    title: '쪽지: 누구의 책상에나 · 한 책상에 여섯 장, 남의 책상에는 두 장 · 떼기는 받은 사람 · 붙인 사람 · 사무실의 주인 · 열나흘 뒤에는 보이지 않는다',
+    steps: [
+      add('다듬어 붙는다', 'alice', [bob.id, id[0], ' 커피\r\n\t고마워요​ ', 'pink'], { signals: ['scene'], see: (a) => { const { at, ...rest } = a; assert.equal(typeof at, 'string'); assert.deepEqual(rest, { id: id[0], by: alice.id, text: '커피 고마워요', color: 'pink' }); } }),
+      add('같은 번호로 다시: 이미 붙은 그 한 장', 'alice', [bob.id, id[0], '다른 글', 'blue'], { see: (a) => assert.equal(a.text, '커피 고마워요') }),
+      add('남이 그 번호를 쓴다', 'owner', [alice.id, id[0], '가로채기', 'blue'], { fails: refused('쪽지를 붙일 수 없어요.') }),
+      add('둘째 장 · 여든 자(이모지도 한 자)', 'alice', [bob.id, id[1], '\u{1F369}'.repeat(80), 'yellow']),
+      add('남의 책상에 셋째 장', 'alice', [bob.id, id[2], '셋', 'yellow'], { fails: TWO }),
+      ...[3, 4, 5, 6].map((n) => add(`자기 책상에는 자리가 찰 때까지 ${n}`, 'bob', [bob.id, id[n], `할 일 ${n}`, 'green'])),
+      add('일곱째 장은 자기 책상에도 못 붙인다', 'bob', [bob.id, id[7], '일곱', 'green'], { fails: FULL }), add('사무실의 주인도 그렇다', 'owner', [bob.id, id[7], '일곱', 'green'], { fails: FULL }),
+      add('여든한 자', 'alice', [owner.id, id[7], '가'.repeat(81), 'pink'], { fails: LONG }), add('보이지 않는 글자뿐', 'alice', [owner.id, id[7], ' ​\n', 'pink'], { fails: LONG }),
+      add('글이 없다', 'alice', [owner.id, id[7], null, 'pink'], { fails: LONG }), add('번호가 없다', 'alice', [owner.id, null, '번호', 'pink'], { fails: LONG }),
+      add('없는 색', 'alice', [owner.id, id[7], '색', 'red'], { fails: COLOR }), add('색이 없다', 'alice', [owner.id, id[7], '색', null], { fails: COLOR }),
+      add('명단 밖의 책상', 'owner', [admin.id, id[7], '밖', 'pink'], { fails: NO_DESK }), add('누구의 책상인지 없음', 'alice', [null, id[7], '밖', 'pink'], { fails: NO_DESK }),
+      add('주인의 책상에 붙인다', 'bob', [owner.id, id[8], '고생하셨어요', 'blue']),
+      off('남의 책상의 남의 쪽지는 못 뗀다', 'alice', id[8], { fails: NOT_MINE }),
+      off('붙인 사람이 뗀다', 'alice', id[1]), off('받은 사람이 뗀다', 'bob', id[0]), off('사무실의 주인이 뗀다', 'owner', id[3]),
+      off('이미 없는 것을 뗀다: 신호 없음', 'alice', id[0], {}),
+      go('sync', '처음 받는다: 책상마다 붙인 차례로', 'alice', [all], { see: (a) => { kept.marks = a.stickies.now; texts({ [bob.id]: ['할 일 4', '할 일 5', '할 일 6'], [owner.id]: ['고생하셨어요'] })(a); assert.deepEqual(Object.keys(a.stickies.now).sort(), [bob.id, owner.id].sort()); } }),
+      { what: '표식이 같으면 오지 않는다', call: 'sync', who: 'alice', args: () => [{ stickies: kept.marks }], see: (a) => { assert.deepEqual(a.stickies, { now: kept.marks, changed: {} }); assert.equal(a.doodles, null); } },
+      add('한 책상만 바뀐다', 'alice', [owner.id, id[9], '저도요', 'purple']),
+      { what: '표식이 달라진 책상의 것만 온다', call: 'sync', who: 'alice', args: () => [{ stickies: kept.marks }], see: texts({ [owner.id]: ['고생하셨어요', '저도요'] }) },
+      { what: '열사흘', wait: 13 * DAY },
+      go('sync', '아직 있다', 'bob', [all], { see: (a) => assert.equal(Object.keys(a.stickies.now).length, 2) }),
+      add('열사흘째에 새로 붙인 것', 'owner', [alice.id, id[10], '새것', 'pink']),
+      { what: '하루 더', wait: DAY },
+      go('sync', '열나흘이 지난 것은 보이지 않는다', 'bob', [all], { see: texts({ [alice.id]: ['새것'] }) }),
+      add('붙일 때 지난 것을 치운다(치우는 신호가 하나 더)', 'alice', [bob.id, id[11], '다시', 'pink'], { signals: ['scene', 'scene'] }),
+      add('지난 것이 없으면 신호는 하나다', 'alice', [bob.id, id[12], '둘', 'pink']),
+    ],
+  }, {
+    title: '물건: 누구의 것이나 옮기고 · 신호가 없으며 · 오늘(한국)만 남는다 · 명단에서 빠진 사람의 것은 아무것도 안 보인다',
+    steps: [
+      put('남의 머그컵을 바닥에 둔다', 'alice', [bob.id, 'mug', 1, 2, 10.126, -3.5]), loose('소수 둘째 자리까지 적힌다', [[bob.id, 'mug', 1, 2, 10.13, -3.5]]),
+      put('다른 사람이 또 옮긴다', 'owner', [bob.id, 'mug', 1, 2, 11, -0.001]), loose('한 줄이다', [[bob.id, 'mug', 1, 2, 11, 0]]),
+      put('같은 종류의 다른 물건', 'bob', [bob.id, 'mug', -3, 2, 5, 5]), loose('옮긴 차례로', [[bob.id, 'mug', 1, 2, 11, 0], [bob.id, 'mug', -3, 2, 5, 5]]),
+      put('책상에 다시 둔다', 'alice', [bob.id, 'mug', 1, 2, null, null]), put('이미 제자리다', 'alice', [bob.id, 'mug', 1, 2, null, null]), loose('하나만 남는다', [[bob.id, 'mug', -3, 2, 5, 5]]),
+      ...([['자리가 반쪽이다', ['mug', 1, 2, 3, null]], ['방 밖의 자리', ['mug', 1, 2, 1089, 0]], ['적힌 자리가 벗어났다', ['mug', 65, 2, 3, 4]], ['종류의 이름이 아니다', ['머그', 1, 2, 3, 4]], ['긴 이름', ['a'.repeat(25), 1, 2, 3, 4]], ['종류가 없다', [null, 1, 2, 3, 4]], ['적힌 자리가 없다', ['mug', null, 2, 3, 4]]] as [string, unknown[]][])
+        .map(([what, rest]) => put(what, 'alice', [bob.id, ...rest], { fails: SPOT })),
+      put('명단 밖의 사람의 것', 'alice', [admin.id, 'mug', 1, 2, 3, 4], { fails: NO_THING }), put('누구의 것인지 없음', 'alice', [null, 'mug', 1, 2, 3, 4], { fails: NO_THING }),
+      ...Array.from({ length: 39 }, (_, n) => put(`마흔까지 ${n}`, 'alice', [alice.id, 'plant', n, 0, n, 1])),
+      put('마흔한 번째는 못 둔다', 'alice', [alice.id, 'plant', 39, 0, 3, 4], { fails: refused('오늘은 바닥에 더 둘 수 없어요.') }),
+      put('이미 나가 있는 것은 옮긴다', 'bob', [bob.id, 'mug', -3, 2, 6, 6]),
+      { what: '날이 바뀐다', wait: DAY }, loose('모두 제자리다', []),
+      put('오늘의 첫 물건', 'bob', [bob.id, 'mug', 1, 2, 7, 7]), loose('오늘 것만', [[bob.id, 'mug', 1, 2, 7, 7]]),
+      go('viewer_set', '밥을 뺀다', 'owner', [bob.id, false], { signals: ['access'] }),
+      draw('빠진 사람의 모니터', 'alice', [bob.id, 8, A], { fails: NOT_THERE }), add('빠진 사람의 책상', 'alice', [bob.id, id[13], '어디', 'pink'], { fails: NO_DESK }), put('빠진 사람의 물건', 'alice', [bob.id, 'mug', 1, 2, 3, 4], { fails: NO_THING }),
+      draw('빠진 사람은 그리지 못한다', 'bob', [alice.id, 0, A], { fails: DENIED }),
+      go('sync', '빠진 사람의 낙서와 쪽지는 오지 않는다', 'alice', [all], { see: (a) => assert.deepEqual([Object.keys(a.doodles.now), Object.keys(a.stickies.now)], [[owner.id], [alice.id]]) }),
     ],
   }];
 }

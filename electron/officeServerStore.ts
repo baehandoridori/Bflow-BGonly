@@ -1,7 +1,8 @@
 /**
- * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟과 칭호(officeTitleSet)를 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
+ * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟과 칭호(officeTitleSet), 책상에서 놀기 넷(낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건)을
+ * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
- * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
+ * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
@@ -9,13 +10,14 @@
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
 import { supabase } from './supabase';
-import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
-  OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeTitleClean, readOfficeAccess, readOfficeChatLine, readOfficeChatPage,
-  readOfficeSceneSaved, readOfficeSync, readOfficeTitles,
+  OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeStickyClean, officeTitleClean, readOfficeAccess, readOfficeChatLine,
+  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync, readOfficeTitles,
   type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
-  type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
+  type OfficeSticky, type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
 } from '../src/shared/officeTogether';
 
 type RpcError = { code?: string; message?: string };
@@ -57,6 +59,9 @@ export const OFFICE_SERVER_SAYS = {
   avatar: '저장할 캐릭터의 모양이 올바르지 않아요.',
   chat: '채팅은 200자까지 쓸 수 있어요.',
   title: '칭호의 모양이 올바르지 않아요.',
+  doodle: '저장할 낙서의 모양이 올바르지 않아요.',
+  sticky: '쪽지는 80자까지 쓸 수 있어요.',
+  loose: '물건의 자리가 올바르지 않아요.',
 } as const;
 
 let sessionResolver: OfficeServerSessionResolver = { tokenFor() { throw new Error(OFFICE_SERVER_SAYS.signIn); } };
@@ -149,6 +154,32 @@ export function createOfficeServerStore(
         (data) => (isRecord(data) ? readOfficeTitles(data.titles) : null));
     },
 
+    // 아래 넷은 남의 것에 쓰는 일이다(owner 는 그 책상의 주인). 누가 할 수 있는지는 서버가 정한다. 아직 없는 서버면 not-ready.
+    /** 모니터의 낙서를 건다(data). null 이면 지운다. expected 는 앱이 본 번호(없으면 0). */
+    doodleSave(actorId: string, owner: unknown, expected: unknown, data: unknown): Promise<OfficeAnswer<{ version: number; at: string | null }>> {
+      if (!isPerson(owner) || !isCount(expected) || expected > INT_MAX || !(data === null || isOfficeDoodle(data))) return refused(OFFICE_SERVER_SAYS.doodle);
+      return ask(actorId, 'person', 'office_session_doodle_save', { p_user_id: owner, p_expected: expected, p_data: data },
+        (saved) => (isRecord(saved) && isCount(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null));
+    },
+    /** 쪽지 한 장을 붙인다. id 는 앱이 만든 번호다 — 같은 번호로 다시 보내도 한 장이다. */
+    stickyAdd(actorId: string, owner: unknown, id: unknown, text: unknown, color: unknown): Promise<OfficeAnswer<OfficeSticky>> {
+      const body = typeof text === 'string' ? officeStickyClean(text) : '';
+      if (!isPerson(owner) || !isUuid(id) || body === '' || typeof color !== 'string' || !/^[a-z]{1,16}$/.test(color)) return refused(OFFICE_SERVER_SAYS.sticky);
+      return ask(actorId, 'person', 'office_session_sticky_add', { p_user_id: owner, p_id: id, p_body: body, p_color: color }, readOfficeSticky);
+    },
+    stickyRemove(actorId: string, id: unknown): Promise<OfficeAnswer<{ id: string }>> {
+      if (!isUuid(id)) return refused(OFFICE_SERVER_SAYS.request);
+      return ask(actorId, 'person', 'office_session_sticky_remove', { p_id: id }, (data) => (isRecord(data) ? { id } : null));
+    },
+    /** 책상 위 물건(of)이 나가 있는 바닥의 자리. null 이면 제자리로 돌아갔다. */
+    looseSet(actorId: string, of: unknown, at: unknown): Promise<OfficeAnswer<{ ok: true }>> {
+      const key = officeThingKeyOf(of);
+      if (!key || !(at === null || (isRecord(at) && Number.isFinite(at.x) && Number.isFinite(at.z)))) return refused(OFFICE_SERVER_SAYS.loose);
+      const [owner, kind, x, z] = key, spot = at as { x: number; z: number } | null;
+      return ask(actorId, 'person', 'office_session_loose_set', { p_owner_id: owner, p_kind: kind, p_x: x, p_z: z, p_at_x: spot?.x ?? null, p_at_z: spot?.z ?? null },
+        (data) => (isRecord(data) ? { ok: true as const } : null));
+    },
+
     chatSend(actorId: string, clientId: unknown, body: unknown): Promise<OfficeAnswer<OfficeChatLine>> {
       if (!isUuid(clientId)) return refused(OFFICE_SERVER_SAYS.request);
       const text = typeof body === 'string' ? officeChatClean(body) : '';
@@ -178,6 +209,10 @@ function syncHave(have: Record<string, unknown>): OfficeSyncHave {
   };
   // 이 칸이 있을 때만 채팅이 함께 온다.
   if (isCount(have.chat)) clean.chat = have.chat;
+  // 아래 셋도 칸이 있을 때만 온다(가진 것이 없으면 빈 칸이 온다). 여기서 빠뜨리면 낙서 · 쪽지 · 물건이 말없이 안 온다.
+  if (isRecord(have.doodles)) clean.doodles = Object.fromEntries(Object.entries(have.doodles).filter((entry): entry is [string, number] => isCount(entry[1])));
+  if (isRecord(have.stickies)) clean.stickies = Object.fromEntries(Object.entries(have.stickies).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length <= 64));
+  if (have.loose === true) clean.loose = true;
   return clean;
 }
 
@@ -226,6 +261,10 @@ function personAvatar(value: unknown): Record<string, unknown> | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+/** 계정 id 의 모양. */
+function isPerson(value: unknown): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 200;
 }
 function isCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
