@@ -97,7 +97,7 @@ import {
   officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
-import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
+import { OFFICE_CLICK_REACH, OFFICE_RUN_SPEED, OFFICE_WALK_SPEED, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, walkOffice } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import { officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
@@ -398,6 +398,8 @@ export class OfficeStage {
   private boards: OfficeBoardContent = EMPTY_OFFICE_BOARDS;
   private readonly faces = new Map<string, OfficeBoardFace>();
   private readonly keys = new Set<string>();
+  /** Shift 를 누르고 있다(달린다). 키와 누르기의 event.shiftKey 로 그때그때 맞추고, 이동키를 비우는 자리에서 함께 비운다(dropKeys). */
+  private running = false;
   private focus = { x: 0, z: 0 };
   /** 다음 장에서 카메라를 목표에 바로 붙인다(처음 그릴 때). */
   private snapCamera = true;
@@ -1223,7 +1225,7 @@ export class OfficeStage {
     if (open !== null) this.endViewDrag();
     this.open = open;
     // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
-    this.keys.clear();
+    this.dropKeys();
     this.canvas.style.cursor = '';
     this.wake();
   }
@@ -1274,7 +1276,7 @@ export class OfficeStage {
       this.sit(mine);
       if (away) this.options.onNotice?.(OFFICE_MYDESK_AWAY_NOTICE);
     }
-    this.keys.clear();
+    this.dropKeys();
     this.options.onOpenMyDesk?.();
     return true;
   }
@@ -1327,7 +1329,7 @@ export class OfficeStage {
     this.listenViewMouse(false);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
-    this.keys.clear();
+    this.dropKeys();
     this.people?.dispose();
     this.people = null;
     this.scene?.dispose();
@@ -1360,6 +1362,12 @@ export class OfficeStage {
   private stir(): void {
     this.busy = true;
     this.loop?.setStill(false);
+  }
+
+  /** 누르고 있던 이동키와 Shift 를 놓은 것으로 친다(keyup 을 받지 못할 수 있는 자리에서 부른다). */
+  private dropKeys(): void {
+    this.keys.clear();
+    this.running = false;
   }
 
   private walkTo(x: number, z: number): boolean {
@@ -1627,7 +1635,7 @@ export class OfficeStage {
     const walker = this.walker;
     walker.x = seat.x; walker.z = seat.z; walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
     if (seat.face) walker.dir = seat.face;
-    this.keys.clear();
+    this.dropKeys();
     this.syncSeatLabels();
     this.wake();
   }
@@ -1693,7 +1701,7 @@ export class OfficeStage {
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'way') this.passWay();
     // 걸어서 넘는 문 곁: 그 문을 지나 건너편 문 앞까지 걷는다(문 너머를 누른 것과 같은 길).
-    // 걸어가며 눌렀으면 누르고 있던 이동키를 비운다 — 남겨 두면 바로 다음 장에서 그 키가 길을 버려 F 가 아무 일도 하지 않는다.
+    // 걸어가며 눌렀으면 누르고 있던 이동키를 비운다 — 남겨 두면 바로 다음 장에서 그 키가 길을 버려 F 가 아무 일도 하지 않는다(Shift 는 그대로 — 달려서 지난다).
     else if (action.type === 'walk') { const door = this.doorBeside(); if (door && this.walkTo(door.beyond.x, door.beyond.z)) this.keys.clear(); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
@@ -1706,7 +1714,7 @@ export class OfficeStage {
 
   private openBoard(item: OfficeWallItem): void {
     // 누르고 있던 이동키로 계속 걷지 않게 한다(패널이 뜨면 keyup 을 놓칠 수 있다).
-    this.keys.clear();
+    this.dropKeys();
     this.options.onOpenBoard?.(this.boardTarget(item), this.boardRect(item));
   }
 
@@ -1716,7 +1724,7 @@ export class OfficeStage {
       const mine = this.seatOf(this.deco.getState().deco.mySeat);
       if (mine && this.seatId !== mine.id) this.sit(mine);
     }
-    this.keys.clear();
+    this.dropKeys();
     this.options.onOpenDesk?.(this.seatRect());
   }
 
@@ -1783,7 +1791,7 @@ export class OfficeStage {
 
   private readonly onActivity = (): void => {
     // 다른 프로그램으로 넘어가면 keyup 을 받지 못한다. 눌린 채로 남지 않게 비운다.
-    if (!readBackgroundActivityState().focused && this.keys.size) { this.keys.clear(); this.wake(); }
+    if (!readBackgroundActivityState().focused && (this.keys.size || this.running)) { this.dropKeys(); this.wake(); }
     this.applyPace();
   };
 
@@ -1799,8 +1807,8 @@ export class OfficeStage {
     this.loop = null;
     if (!pace.draw) { this.people?.hushAll(); return; }
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
-    // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 그래도 한 걸음(0.36칸)이
-    // 몸의 폭(0.54칸)보다 짧아 벽을 건너뛰지 않는다.
+    // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 달리면 그동안 0.63칸을 가서 몸의 폭
+    // (0.54칸)보다 길다: 벽을 건너뛰지 않게 짧은 걸음으로 나눠 걷는다(walkOffice).
     this.mustDraw = true;
     this.loop = createFrameLoop(this.onFrame, { still: false, maxFps: pace.maxFps, maxDtMs: 100 });
   }
@@ -1818,7 +1826,9 @@ export class OfficeStage {
     const pressed = officeKeyDirection(this.keys), seated = this.seatId !== null;
     const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
-    if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
+    // 이동키로 걷든 바닥을 눌러 걷든 Shift 를 누르고 있는 동안에는 달린다.
+    this.walker.speed = this.running ? OFFICE_RUN_SPEED : OFFICE_WALK_SPEED;
+    if (!seated) walkOffice(this.walker, this.grid, input, dt);
     // 걸으면 고른 것을 화면에 남겨 두던 것을 놓는다: 다시 나를 따라온다.
     if (input.x !== 0 || input.z !== 0) this.kept = null;
     // 다른 공간으로 가는 문에 대고 잠깐 걸으면 F 없이도 지나간다(키로 걸을 때 — 문 앞에 서기만 해서는 지나가지 않는다).
@@ -2302,6 +2312,8 @@ export class OfficeStage {
   private readonly onFocusOut = (): void => { if (document.hasFocus()) this.focusPick.leave(); };
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    // 달리기는 키마다 Shift 로 맞춘다 — 아래의 무대 차례에서만 켠다(글자 칸의 Shift 가 아니다).
+    this.running = false;
     // 키의 주인은 한 가지 규칙으로 정한다(domain/officeInput.ts 의 officeKeyOwner): 열려 있는 것 → 포커스가 있는 칸 → 무대.
     const owner = officeKeyOwner(this.open !== null, document.activeElement as HTMLElement | null);
     if (owner === 'open') {
@@ -2314,6 +2326,7 @@ export class OfficeStage {
       return;
     }
     if (owner !== 'stage') return;
+    this.running = event.shiftKey;
     const editing = this.deco.getState().edit.on;
     if (editing && this.onEditKey(event)) { event.preventDefault(); return; }
     if (isOfficeShortcutChord(event)) return;
@@ -2341,7 +2354,7 @@ export class OfficeStage {
       if (this.options.onChatKey() === false) return;
       event.preventDefault();
       // 포커스가 칸으로 넘어가면 누르고 있던 이동키의 keyup 을 놓칠 수 있다.
-      this.keys.clear();
+      this.dropKeys();
       return;
     }
     // Q · E: 보는 방향을 왼쪽 · 오른쪽으로 90도 돌린다(앉아 있어도, 꾸미는 동안에도). 누르고 있어도 한 번이다.
@@ -2385,6 +2398,7 @@ export class OfficeStage {
   }
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
+    if (!event.shiftKey) this.running = false;
     if (this.keys.delete(event.code)) this.wake();
   };
 
@@ -2408,6 +2422,8 @@ export class OfficeStage {
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
+    // 누르는 순간의 Shift 로도 맞춘다: 칸에 있다가 Shift 를 누른 채 바닥을 누르면 달려간다.
+    this.running = !!event.shiftKey;
     const point = this.floorPoint(event);
     if (!point) return;
     if (this.deco.getState().edit.on) {

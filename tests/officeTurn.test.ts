@@ -317,11 +317,12 @@ test('decorating: a thing goes on the wall the mouse points at, and the thing un
   assert.match(stage, /if \(this\.builtTurn !== 0\) aim\.turn = this\.builtTurn;/);
 });
 
-test('Q and E turn the view: once per press, never with a modifier, and never while the key repeats', () => {
+test('Q and E turn the view: once per press, never with a modifier (but Shift, which is running), and never while the key repeats', () => {
   const key = (code: string, more: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat', boolean>> = {}) =>
     officeTurnKey({ code, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, ...more } as never);
   assert.deepEqual([key('KeyQ'), key('KeyE'), key('KeyW'), key('KeyR'), key('ArrowLeft')], [-1, 1, null, null, null]);
-  for (const held of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey', 'repeat'] as const) assert.deepEqual([key('KeyQ', { [held]: true }), key('KeyE', { [held]: true })], [null, null], held);
+  for (const held of ['ctrlKey', 'metaKey', 'altKey', 'repeat'] as const) assert.deepEqual([key('KeyQ', { [held]: true }), key('KeyE', { [held]: true })], [null, null], held);
+  assert.deepEqual([key('KeyQ', { shiftKey: true }), key('KeyE', { shiftKey: true })], [-1, 1]);
   const stage = read('src/features/office/render/OfficeStage.ts');
   // the stage: after the keys that already had a meaning, before the move keys; not while a panel is open or a field is typed in (the
   // lines above it return first)
