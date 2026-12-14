@@ -227,8 +227,8 @@ test('마이그레이션은 새것을 더하기만 한다: 지우는 문장이 �
   assert.match(head, /--\s+DROP TABLE IF EXISTS public\.office_notes;/);
   for (const [name, args] of Object.entries(WRAPPERS)) assert.ok(head.includes(`DROP FUNCTION IF EXISTS public.${name}(${args});`), name);
   assert.ok(head.includes('DROP FUNCTION IF EXISTS public.office_notes_notify_change();'));
-  // 이 이름으로 시작하는 마이그레이션은 이 파일 하나다(다른 서버 표를 같이 만들지 않는다).
-  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)), ['2026-12-11-office-notes.sql']);
+  // 사무실의 마이그레이션은 이 파일과 2단계 '같이 있기'(tests/officeTogetherMigration.test.ts) 둘뿐이다(다른 서버 표를 같이 만들지 않는다).
+  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)).sort(), ['2026-12-11-office-notes.sql', '2026-12-14-office-together.sql']);
 });
 
 test('확인용 SQL: 한 묶음 · ROLLBACK · anon 직접 접근 거부 · 권한 표', () => {
