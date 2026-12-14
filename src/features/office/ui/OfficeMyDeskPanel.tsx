@@ -213,7 +213,7 @@ export interface OfficeMyDeskPanelProps {
   onClose: () => void;
 }
 
-export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onDrawing, spotLine, onClose }: OfficeMyDeskPanelProps) {
+export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onDrawing, spotLine, things, onGrab, onCallBack, onClose }: OfficeMyDeskPanelProps) {
   const { layout, mySeat } = useSyncExternalStore(deco.subscribe, () => deco.getState().deco);
   const mine = useSyncExternalStore(desk.subscribe, desk.getState);
   const { deskArts, rev } = useSyncExternalStore(art.subscribe, art.getState);
@@ -272,7 +272,15 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     setMadeSay('');
     if (index >= 0) setPicked(index);
   };
+  // 책상 위 물건의 이름에서 주인 칸을 비운 것(내 것이라는 뜻 — OfficeStage.grabThing). 지금 적힌 자리로 만들어, 막 올리거나 옮긴 것도 맞는다.
+  const thingId = (index: number) => { const item = mine.items[index]; return item ? `|${item.kind}|${item.x}|${item.z}` : ''; };
+  /** 그 소품이 밖에 나가 있으면 그 한마디, 책상에 있으면 ''. */
+  const outOf = (index: number) => { const id = thingId(index); return things?.find((one) => one.index === index && one.id.endsWith(id))?.out ?? ''; };
+  const pickedOut = pickedItem ? outOf(pickedItem.index) : '';
+  /** 지우기 앞에서: 밖에 나가 있는 것은 먼저 제자리로 부른다(남의 화면에 주인 없는 물건이 남지 않게). */
+  const callKind = (kind: string) => { mine.items.forEach((item, index) => { if (item.kind === kind && outOf(index)) onCallBack?.(thingId(index)); }); };
   const removeAt = (index: number) => {
+    if (outOf(index)) onCallBack?.(thingId(index));
     desk.remove(index);
     setPicked(-1);
     setSay('');
@@ -284,6 +292,8 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     if (event.button !== 0) return;
     const at = mine.items[index] ? officeDeskItemSteps(mine.items[index], screens) : null;
     if (!at) return;
+    // 밖에 나가 있는 동안에는 고르기만 된다: 자리를 옮기면 나가 있는 것과 짝이 맞지 않는다.
+    if (outOf(index)) { setPicked(index); return; }
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { pointer: event.pointerId, index, px: event.clientX, py: event.clientY, x: at.x, z: at.z };
     setPicked(index);
@@ -305,6 +315,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     const step = event.shiftKey ? BIG_NUDGE : 1;
     const by = event.key === 'ArrowLeft' ? [-step, 0] : event.key === 'ArrowRight' ? [step, 0] : event.key === 'ArrowUp' ? [0, -step] : event.key === 'ArrowDown' ? [0, step] : null;
     // 눌러 둔 방향키: 소품은 계속 밀리지만 저장은 키를 뗄 때 한 번 한다(끄는 것과 같다 — 누르는 동안 배치 파일을 되풀이해 쓰지 않는다).
+    if (by && outOf(index)) { event.preventDefault(); return; }
     if (by) { desk.nudge(index, by[0], by[1], screens, !event.repeat); event.preventDefault(); return; }
     if (event.key === 'Delete' || event.key === 'Backspace') { removeAt(index); event.preventDefault(); }
   };
@@ -376,9 +387,11 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
       void putPictures(files);
     },
   };
+  const removeButton = <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>;
   const removeDrawn = (piece: OfficeDeskArtPiece) => {
     if (doomed !== piece.id) { setDoomed(piece.id); return; }
     setDoomed('');
+    callKind(piece.id);
     const gone = desk.dropKind(piece.id);
     art.removeDeskArt(piece.id);
     setPicked(-1);
@@ -387,7 +400,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   };
   const clearLost = () => {
     const have = new Set(deskArts.map((piece) => piece.id));
-    for (const kind of new Set(mine.items.map((item) => item.kind))) if (officeDeskArtNumber(kind) !== null && !have.has(kind)) desk.dropKind(kind);
+    for (const kind of new Set(mine.items.map((item) => item.kind))) if (officeDeskArtNumber(kind) !== null && !have.has(kind)) { callKind(kind); desk.dropKind(kind); }
     setPicked(-1);
   };
   const doneDrawing = useCallback((text: string, placed: number) => {
@@ -437,13 +450,14 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
               const own = itemShot(item.kind), piece = own ? null : deskArts.find((entry) => entry.id === item.kind) ?? null;
               if (!own && !piece) return null;
               // 직접 그린 소품은 칠한 데만 잡힌다: 빈 데까지 단추면 옆의 작은 소품을 가려 고르지 못한다.
+              const out = outOf(item.index);
               const dot = piece ? SCALE * artDots / piece.pixels.w : 0, ink = piece ? inkBox(piece.pixels) : null;
               const left = Math.round(own ? fx - own.ox : fx - artDots / 2) * SCALE + (ink ? ink.x * dot : 0), top = Math.round(own ? fy - own.oy : fy - artDots) * SCALE + (ink ? ink.y * dot : 0);
               return (
                 <button
                   key={`${item.index}:${item.kind}`} type="button" className="office-mydesk-item"
-                  style={{ left, top, zIndex: 100 + Math.round(item.z / OFFICE_MY_DESK_STEP), ...(ink ? { width: ink.w * dot, height: ink.h * dot } : null) }}
-                  aria-label={nameOf(item.kind)} aria-pressed={picked === item.index} aria-describedby="office-mydesk-keys"
+                  style={{ left, top, zIndex: 100 + Math.round(item.z / OFFICE_MY_DESK_STEP), ...(ink ? { width: ink.w * dot, height: ink.h * dot } : null), ...(out ? { opacity: 0.3, cursor: 'pointer' } : null) }}
+                  aria-label={out ? `${nameOf(item.kind)}, 밖에 나가 있음` : nameOf(item.kind)} aria-pressed={picked === item.index} aria-describedby="office-mydesk-keys"
                   onPointerDown={(event) => onItemDown(event, item.index)} onPointerMove={onItemMove} onPointerUp={onItemUp} onPointerCancel={onItemUp} onLostPointerCapture={onItemUp}
                   onFocus={() => setPicked(item.index)} onKeyDown={(event) => onItemKey(event, item.index)}
                 >
@@ -456,8 +470,15 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
           </div>
         </div>
         <div className="office-mydesk-picked">
-          <span>{pickedItem ? nameOf(pickedItem.kind) : count > 0 ? '소품을 눌러 고르세요' : '아래에서 소품을 골라 올리세요'}</span>
-          <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>
+          <span>{pickedItem ? `${nameOf(pickedItem.kind)}${pickedOut ? ` — 밖에 나가 있음 · ${pickedOut}` : ''}` : count > 0 ? '소품을 눌러 고르세요' : '아래에서 소품을 골라 올리세요'}</span>
+          {things && pickedItem && onGrab && onCallBack ? (
+            <div className="office-deco-row" style={{ flex: 'none' }}>
+              {pickedOut
+                ? <button type="button" className="office-deco-btn" onClick={() => onCallBack(thingId(pickedItem.index))}>제자리로 부르기</button>
+                : <button type="button" className="office-deco-btn" onClick={() => { drag.current = null; desk.commit(); onGrab(thingId(pickedItem.index)); }}>들고 나가기</button>}
+              {removeButton}
+            </div>
+          ) : removeButton}
         </div>
         <p id="office-mydesk-keys" className="office-deco-help">끌어서 옮깁니다. 고른 소품은 방향키로 한 눈금씩 옮기고 Delete로 지웁니다.</p>
       </section>

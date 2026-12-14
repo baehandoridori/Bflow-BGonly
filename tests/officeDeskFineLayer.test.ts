@@ -131,3 +131,29 @@ test('what can cover a desk thing without writing depth is drawn once more over 
   assert.equal(scene.fineShown(), true);
   scene.dispose();
 });
+
+test('a thing off its desk is built the same way on the same layer, moves without being built again, and lets its picture go once it is home', () => {
+  const scene = sceneOf(DEFAULT_OFFICE_LAYOUT, []);
+  assert.deepEqual([scene.setLoose([]), scene.fineShown()], [false, false], 'nothing out: nothing to do');
+  for (const size of [64, 128]) scene.setDeskArt(`u2/drawn-${size}`, square(size, '#ff0000'));
+  const at = (id: string, kind: string, x = 3, y = 0, roll = 0) => ({ id, kind, x, y, z: 3, roll }), list = (x = 3, y = 0, roll = 0) => [at('p', 'pot', x, y, roll), at('m', 'mug', x, y, roll), at('s', 'u2/drawn-64', x, y, roll), at('l', 'u2/drawn-128', x, y, roll)];
+  assert.equal(scene.setLoose(list()), true);
+  const things = fineOf(scene), built = new Set(things);
+  assert.ok(scene.looseItems().every((one) => one.built && one.fine && one.shown) && things.length >= 4 && scene.fineShown());
+  for (const one of things) assert.equal(one.layers.isEnabled(0), false, 'the dotted world does not see it');
+  assert.equal(scene.setLoose(list()), false, 'the same again: not a frame for it');
+  assert.equal(scene.setLoose(list(4, 0.4, 1)), true);
+  assert.ok(fineOf(scene).every((one) => built.has(one)), 'moved, not built');
+  // a drawing turns by its material, and only while this one is drawn: another of the same picture on a desk stands straight
+  const drawn = things.find((one) => (one.material as ShaderMaterial).uniforms?.size)!, rot = (drawn.material as ShaderMaterial).uniforms.rot;
+  const draw = (name: 'onBeforeRender' | 'onAfterRender') => (drawn[name] as () => void)();
+  assert.equal(rot.value, 0); draw('onBeforeRender'); assert.equal(rot.value, 1); draw('onAfterRender'); assert.equal(rot.value, 0);
+  let gone = 0;
+  for (const material of new Set(things.map((one) => one.material as Material))) material.addEventListener('dispose', () => { gone++; });
+  const kinds = new Set(things.map((one) => one.material)).size;
+  assert.equal(scene.setLoose([]), true);
+  assert.deepEqual([fineOf(scene).length, scene.fineShown(), scene.looseItems()], [0, false, []]);
+  for (const size of [64, 128]) scene.dropDeskArt(`u2/drawn-${size}`);
+  assert.equal(gone, kinds, 'every picture is let go');
+  scene.dispose();
+});

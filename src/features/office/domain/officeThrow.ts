@@ -27,6 +27,10 @@ export const OFFICE_THROW = {
   shake: 1, again: 0.46,
 } as const;
 
+export type OfficeThrowTune = Readonly<Record<keyof typeof OFFICE_THROW, number>>;
+/** 책상 위 물건(domain/officeThings.ts): 사람보다 느리고 작다. 벽에 부딪혀도 곁의 사람을 휘청하게 하지 않는다 — 직접 맞은 사람만 휘청한다. */
+export const OFFICE_THROW_THING: OfficeThrowTune = { ...OFFICE_THROW, speed: 8, air: 0.45, body: 0.45, shake: 0 };
+
 /** 한 사람의 궤적. from 부터 움직이고(연쇄로 맞은 때) to 에 멈춘다 — 둘 다 던진 순간에서 센 초. 그 뒤로 누워 있는 것은 읽는 쪽이 센다. */
 export interface OfficeThrowTrack {
   readonly u: string;
@@ -71,9 +75,10 @@ function unstuck(grid: OfficeGrid, x: number, z: number): { x: number; z: number
 
 /**
  * 던지기 하나. by 는 던진 사람(부딪히는 사람에서 뺀다), deed 는 **방송으로 나간 그 값**이다 — 던진 사람도 반올림된 이 값으로 계산해야 모두와 같다.
+ * tune 은 던지는 것의 성질이다: 주지 않으면 사람, 책상 위 물건은 OFFICE_THROW_THING.
  */
-export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>): OfficeThrowResult {
-  const { step, hand, body: reach } = OFFICE_THROW, [ix, iz] = deed.i, sounds: OfficeThrowSound[] = [], order: Body[] = [];
+export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, tune: OfficeThrowTune = OFFICE_THROW): OfficeThrowResult {
+  const { step, hand, body: reach } = tune, [ix, iz] = deed.i, sounds: OfficeThrowSound[] = [], order: Body[] = [];
   const body = (u: string, x: number, z: number, fixed: boolean): Body => ({
     u, x, z, vx: 0, vz: 0, fixed, rolling: false, thrown: false, thud: false, done: false, air: 0, roll: 0, from: -1, to: -1, path: [], shaken: -1,
   });
@@ -94,7 +99,7 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
     one.rolling = true; one.thud = false; one.done = false;
   };
   const shake = (one: Body, now: number) => {
-    if (one.shaken >= 0 && now - one.shaken < OFFICE_THROW.again) return;
+    if (one.shaken >= 0 && now - one.shaken < tune.again) return;
     one.shaken = now;
     sounds.push({ at: now, u: one.u, what: 'shake' });
   };
@@ -102,22 +107,22 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
     if (!one.thud) { one.thud = true; sounds.push({ at: now, u: one.u, what: 'thud' }); }
     for (const other of bodies) {
       const dx = other.x - one.x, dz = other.z - one.z;
-      if (other.fixed && dx * dx + dz * dz < OFFICE_THROW.shake * OFFICE_THROW.shake) shake(other, now);
+      if (other.fixed && dx * dx + dz * dz < tune.shake * tune.shake) shake(other, now);
     }
   };
 
-  thrown.thrown = true; thrown.air = OFFICE_THROW.air;
-  thrown.vx = ix * OFFICE_THROW.speed; thrown.vz = iz * OFFICE_THROW.speed;
+  thrown.thrown = true; thrown.air = tune.air;
+  thrown.vx = ix * tune.speed; thrown.vz = iz * tune.speed;
   knock(thrown, 0);
 
-  const last = Math.round(OFFICE_THROW.longest / step);
+  const last = Math.round(tune.longest / step);
   for (let n = 0; n < last && bodies.some((one) => one.rolling); n++) {
     const now = n * step;
     for (const one of bodies) {
       if (!one.rolling) continue;
       let x = one.x + one.vx * step, z = one.z + one.vz * step;
-      if (officeHits(grid, x, one.z)) { one.vx = -one.vx * OFFICE_THROW.wall; x = one.x; thud(one, now); }
-      if (officeHits(grid, x, z)) { one.vz = -one.vz * OFFICE_THROW.wall; z = one.z; thud(one, now); }
+      if (officeHits(grid, x, one.z)) { one.vx = -one.vx * tune.wall; x = one.x; thud(one, now); }
+      if (officeHits(grid, x, z)) { one.vz = -one.vz * tune.wall; z = one.z; thud(one, now); }
       one.x = x; one.z = z;
       for (const other of bodies) {
         if (other === one) continue;
@@ -125,7 +130,7 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
         if (d >= reach || d < 1e-4) continue;
         const ux = dx / d, uz = dz / d, closing = (one.vx - other.vx) * ux + (one.vz - other.vz) * uz;
         if (closing > 0) {
-          const force = (other.fixed ? OFFICE_THROW.fixed : OFFICE_THROW.push) * closing;
+          const force = (other.fixed ? tune.fixed : tune.push) * closing;
           one.vx -= force * ux; one.vz -= force * uz;
           if (other.fixed) shake(other, now);
           else {
@@ -138,11 +143,11 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
         if (!officeHits(grid, one.x - ux * push, one.z - uz * push)) { one.x -= ux * push; one.z -= uz * push; }
         if (other.rolling && !officeHits(grid, other.x + ux * push, other.z + uz * push)) { other.x += ux * push; other.z += uz * push; }
       }
-      const keep = one.air > 0 ? OFFICE_THROW.dragAir : OFFICE_THROW.dragGround;
+      const keep = one.air > 0 ? tune.dragAir : tune.dragGround;
       one.vx *= keep; one.vz *= keep; one.air -= step;
       const speed = Math.sqrt(one.vx * one.vx + one.vz * one.vz);
-      one.roll += speed * step * OFFICE_THROW.spin;
-      if (one.air <= 0 && speed < OFFICE_THROW.rest) { one.rolling = false; one.vx = 0; one.vz = 0; }
+      one.roll += speed * step * tune.spin;
+      if (one.air <= 0 && speed < tune.rest) { one.rolling = false; one.vx = 0; one.vz = 0; }
     }
     // 이 걸음이 끝난 자리를 적는다(다음 사람이 밀어 옮긴 것까지).
     for (const one of order) {

@@ -433,3 +433,13 @@ test('하이파이브: 둘이 마주 보고 뛰고 짝! 하고 끝난다. 다시
   assert.equal(c.play.mine().state, 'none');
   assert.ok(c.people.get('c')!.x >= lying.x - 0.01 && !officeHits(grid, c.people.get('c')!.x, c.people.get('c')!.z));
 });
+
+test('날아온 물건에 맞으면(bump) 그 자리에서 휘청하고 한마디 할 뿐이다. 장난을 받지 않는 사람 · 놀이 중인 사람 · 없는 사람에게는 아무 일도 없다', () => {
+  const pc = new Pc('a', [person('a', 5, 5), person('b', 7, 5), person('c', 9, 5, { plays: false })], []);
+  for (const u of ['b', 'c', 'nobody']) pc.play.bump(u, '아야!');
+  assert.deepEqual(pc.said, ['b:아야!']);
+  pc.play.step(1 / 60, false);
+  assert.ok(pc.play.poseOf('b') !== null && pc.play.poseOf('c') === null);
+  for (let i = 0; i < 120; i++) pc.play.step(1 / 60, false);
+  assert.deepEqual([pc.play.poseOf('b'), pc.play.step(1 / 60, false), pc.placed], [null, { busy: false, changed: false }, []]);
+});

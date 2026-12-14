@@ -4,6 +4,7 @@
  *
  * stageOptions 와 attach 는 늘 같은 참조라야 한다(달라지면 무대를 다시 세운다 — 본은 useOfficeLive.tsx).
  */
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OfficeAccess } from '@/shared/officeTogether';
 import type { OfficeSceneSync, OfficeSceneSyncState } from './domain/officeSceneSync';
 import type { OfficeDeskThing } from './domain/officeSpot';
@@ -18,7 +19,7 @@ export interface OfficeThingsHook {
   on: boolean;
   /** 그 사람 책상의 물건들(나가 있는 것도 든다). */
   onDesk(person: string): readonly OfficeDeskThing[];
-  /** 열린 창을 닫고 그 물건을 집는다. */
+  /** 열린 창을 닫고 그 물건을 집는다. 주인 칸을 비운 이름('|종류|x|z')은 내 것이다(내 책상 패널). */
   grab(id: string): void;
   /** 밖에 나가 있는 내 물건을 제자리로 부른다. */
   callBack(id: string): void;
@@ -35,10 +36,41 @@ export interface OfficeThingsInput {
   say(text: string): void;
 }
 
-const OFF: OfficeThingsHook = {
-  stageOptions: {}, attach: () => undefined, on: false, onDesk: () => [], grab: () => undefined, callBack: () => undefined,
-};
+const DAY_MS = 86_400_000, KOREA_MS = 9 * 3_600_000;
+const UNSAVED = '저장하지 못했어요. 다시 들어오면 제자리에 있을 수 있어요.';
 
-export function useOfficeThings(_input: OfficeThingsInput): OfficeThingsHook {
-  return OFF;   // 조각 ③
+export function useOfficeThings(input: OfficeThingsInput): OfficeThingsHook {
+  const now = useRef(input), stage = useRef<OfficeStage | null>(null);
+  now.current = input;
+  // 나가 있는 것이나 내가 든 것이 달라졌다: 열려 있는 창과 내 책상 패널이 다시 읽는다(onDesk).
+  const [rev, setRev] = useState(0);
+  const loose = input.state?.loose ?? null, may = input.access?.canSave === true, on = loose !== null && may;
+  const parts = useRef<Omit<OfficeThingsHook, 'on'> | null>(null);
+  parts.current ??= {
+    stageOptions: {
+      onLoose: (of, at) => {
+        const { sync, say } = now.current;
+        void sync?.setLoose(of, at).then((failed) => { if (failed) say(UNSAVED); });
+      },
+      onThings: () => setRev((before) => before + 1),
+    },
+    attach: (next) => {
+      const { state, access } = now.current;
+      stage.current = next;
+      next?.setLoose(state?.loose ?? null, access?.canSave === true);
+    },
+    onDesk: (person) => stage.current?.thingsOn(person) ?? [],
+    grab: (id) => { now.current.close(); stage.current?.grabThing(id); },
+    callBack: (id) => stage.current?.callThing(id),
+  };
+  useEffect(() => { stage.current?.setLoose(loose, may); }, [loose, may]);
+  // 다음 날(한국)이면 바닥의 물건은 모두 제자리다. 바닥에 있는 동안에만 다음 자정까지 한 번짜리 시계를 둔다.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = () => { timer = stage.current?.checkThingDay() ? setTimeout(look, DAY_MS - (Date.now() + KOREA_MS) % DAY_MS + 200) : undefined; };
+    look();
+    return () => clearTimeout(timer);
+  }, [rev, loose]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- rev: 내용(onDesk 의 답)이 달라지면 새 값이다
+  return useMemo(() => ({ ...parts.current!, on }), [on, rev]);
 }
