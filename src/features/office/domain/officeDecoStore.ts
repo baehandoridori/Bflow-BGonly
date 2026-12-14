@@ -137,6 +137,8 @@ export interface OfficeDecoStoreOptions {
   canEdit: boolean;
   /** 배치가 바뀌었다(편집 한 번이 끝날 때마다). */
   onCommit?: (deco: OfficeDeco) => void;
+  /** 참을 주는 동안에는 꾸미기가 켜지지 않는다(받은 배치를 이 PC 의 파일에 쓰는 짧은 사이 — 켜자마자 화면이 통째로 바뀌지 않게). */
+  held?: () => boolean;
   /** 직접 고른 색을 기억해 두는 곳. 없으면 화면에 있는 동안만 기억한다. */
   recent?: OfficeRecentColors;
   /**
@@ -329,6 +331,7 @@ export class OfficeDecoStore {
   private standers: () => readonly OfficeFloorPoint[] = () => [];
   private seen: ((box: OfficeSolid) => boolean) | null = null;
   private readonly canEdit: boolean;
+  private readonly held: (() => boolean) | undefined;
   private readonly me: string | undefined;
   /** '처음 배치로'가 돌아갈 곳. 내 계정을 알면 그 배치의 내 자리에 주인이 채워진 것이다. */
   private readonly home: OfficeDeco;
@@ -338,6 +341,7 @@ export class OfficeDecoStore {
 
   constructor(options: OfficeDecoStoreOptions) {
     this.canEdit = options.canEdit;
+    this.held = options.held;
     this.me = options.me;
     this.onCommit = options.onCommit;
     const first = officeDefaultDeco(), given = options.initial;
@@ -565,7 +569,7 @@ export class OfficeDecoStore {
 
   /** 꾸미기를 켜고 끈다. 꾸밀 수 없는 계정이면 켜지지 않는다. */
   setOn(on: boolean): void {
-    if (on && !this.canEdit) return;
+    if (on && (!this.canEdit || this.held?.())) return;
     if (on === this.state.edit.on) return;
     this.endLiveColor();
     this.dropGestures(); this.aim = null; this.shape = null;

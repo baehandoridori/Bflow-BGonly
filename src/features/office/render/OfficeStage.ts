@@ -97,7 +97,7 @@ import {
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
-import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
+import { officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { OfficeMoveReporter } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
@@ -222,6 +222,8 @@ export interface OfficeStageOptions {
   /** 처음부터 있는 명단의 사람들과 내 계정 id. 뒤에 바꿀 때는 setMembers · setMyId. 없으면 혼자 보는 사무실이다. */
   members?: readonly OfficeMember[];
   myId?: string;
+  /** 계정 id 의 이름(팀원 목록에서). 명단 밖의 사람도 의자의 주인일 수 있어 따로 묻는다. 모르는 계정이면 null — 그 자리에는 이름표가 없다. */
+  nameOf?: (userId: string) => string | null | undefined;
 }
 
 /** 점검용 손잡이(개발 실행에서만 window.__bflowOffice 로 열린다). */
@@ -1028,8 +1030,8 @@ export class OfficeStage {
     // 꾸미는 동안에는 마우스를 움직일 때마다 불린다: 가구나 내 자리가 달라졌을 때만 다시 고른다.
     if (props !== this.labelProps || deco.mySeat !== this.labelSeat) {
       this.labelProps = props; this.labelSeat = deco.mySeat;
-      // A7: 여기서 officeSeatLabelsFor(props, this.myId, nameOf) 로 바꾼다(주인의 이름). 명단이나 내 id 가 바뀌어도 이 줄에 다시 온다(syncMembers).
-      this.labelList = officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
+      // 내 id 를 받았으면(같이 보는 사무실) 자리마다 주인의 이름이다. 명단이나 내 id 가 바뀌어도 이 줄에 다시 온다(syncMembers).
+      this.labelList = this.myId ? officeSeatLabelsFor(props, this.myId, this.nameOf) : officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
     }
     let list = this.labelList;
     if (shown && hauled && hauled.length > 0 && list.length > 0) {
@@ -1056,6 +1058,10 @@ export class OfficeStage {
     }
     if (labels.set(list, shown)) this.wake();
   }
+
+  /** 이름표에 적을 이름: 밖에서 준 팀원 목록(nameOf)이 먼저, 없으면 내 이름과 명단의 이름. */
+  private readonly nameOf = (id: string): string | null | undefined =>
+    this.options.nameOf?.(id) ?? (id === this.myId ? this.options.userName : this.members.find((one) => one.id === id)?.name);
 
   /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
   private pushRoom(): void {

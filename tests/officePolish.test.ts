@@ -74,7 +74,7 @@ test('a button that cannot be used now is dimmed, not switched off: it keeps the
   assert.match(read('src/features/office/office.css'), /\.office-deco-btn:disabled, \.office-deco-btn\[aria-disabled="true"\] \{ opacity:0\.45; cursor:default; \}/);
 });
 
-test('Esc closes the innermost thing, one at a time; closing a panel gives the focus back to the button that opened it', () => {
+test('Esc closes the innermost thing, one at a time; closing a panel opened with the keyboard gives the focus back to the button that opened it, one opened with the mouse gives it to the office', () => {
   const kit = read('src/features/office/ui/OfficeDecoKit.tsx'), view = read('src/features/office/OfficeView.tsx');
   // the panels' Esc: not one that something inside has used, not a held key, and not while it is switched off
   assert.match(kit, /export function useOfficePanelEsc\(onClose: \(\) => void, off = false\): void \{/);
@@ -87,14 +87,20 @@ test('Esc closes the innermost thing, one at a time; closing a panel gives the f
   // 내 캐릭터 is a dot editor all the time, and 꾸미기's Esc lets go of what is held or picked: neither closes on Esc
   assert.doesNotMatch(panel('OfficeCharPanel'), /useOfficePanelEsc|'Escape'/);
   assert.doesNotMatch(panel('OfficeDecoPanel'), /useOfficePanelEsc/);
-  // closing: back to the opener (a button is not a key owner — WASD walks from there at once; tests/officeInput.test.ts)
-  assert.match(view, /const focusOpener = useCallback\(\(panel: 'view' \| 'char' \| 'mydesk'\) => \{\n\s*const opener = hostRef\.current\?\.parentElement\?\.querySelector<HTMLElement>\(`\.office-\$\{panel\}-toggle`\);\n\s*if \(opener\) opener\.focus\(\{ preventScroll: true \}\); else focusStage\(\);/);
-  assert.match(view, /const closeView = useCallback\(\(\) => \{ setViewWanted\(false\); focusOpener\('view'\); \}, \[focusOpener\]\);/);
-  assert.match(view, /const closeChar = useCallback\(\(\) => \{ setCharWanted\(false\); focusOpener\('char'\); \}, \[focusOpener\]\);/);
+  // closing what the keyboard opened: back to the opener (a button is not a key owner — WASD walks from there at once; tests/officeInput.test.ts).
+  // What the mouse opened: to the office itself — Enter on a button left in focus would press that button again (phase 2: Enter is for talking)
+  assert.match(view, /const focusOpener = useCallback\(\(panel: OfficeSide \| 'mydesk'\) => \{\n\s*if \(!openedByKeys\.current\) \{ focusStage\(\); return; \}\n\s*const opener = hostRef\.current\?\.parentElement\?\.querySelector<HTMLElement>\(`\.office-\$\{panel\}-toggle`\);\n\s*if \(opener\) opener\.focus\(\{ preventScroll: true \}\); else focusStage\(\);/);
+  assert.match(view, /const pressed = useCallback\(\(event: \{ detail: number \}\) => \{\n\s*openedByKeys\.current = event\.detail === 0;\n\s*if \(event\.detail > 0\) focusStage\(\);\n\s*\}, \[focusStage\]\);/);
+  assert.match(view, /const closeSide = useCallback\(\(panel: OfficeSide\) => \{ setSide\(\(before\) => \(before === panel \? null : before\)\); focusOpener\(panel\); \}, \[focusOpener\]\);/);
+  for (const [name, panelName] of [['View', 'view'], ['Char', 'char'], ['Together', 'together']]) assert.ok(view.includes(`const close${name} = useCallback(() => closeSide('${panelName}'), [closeSide]);`), name);
+  // every button over the office says how it was pressed
+  const buttons = view.match(/<button [^\n]*className="office-(?:(?:view|char|mydesk|together|deco)-toggle|quick-btn[^"]*)"[^\n]*/g) ?? [];
+  assert.equal(buttons.length, 7);
+  for (const button of buttons) assert.match(button, /onClick=\{\(event\) => \{[^\n]*pressed\(event\);/, button);
   // (내 책상 first saves what a held arrow key left unsaved — tests/officeDeskTop.test.ts, 'a press that takes my desk panel down')
   assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\); focusOpener\('mydesk'\); \}, \[keepMyDesk, focusOpener\]\);/);
-  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} onClose=\{closeChar\} \/>/);
-  for (const name of ['view', 'char', 'mydesk']) assert.equal(view.split(`className="office-${name}-toggle"`).length - 1, 1, `${name}: one opener to go back to`);
+  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} shared=\{shared\} onClose=\{closeChar\} \/>/);
+  for (const name of ['view', 'char', 'mydesk', 'together']) assert.equal(view.split(`className="office-${name}-toggle"`).length - 1, 1, `${name}: one opener to go back to`);
 });
 
 test('the line under the stage: only what can be done now, short enough for one line beside the quick buttons', () => {

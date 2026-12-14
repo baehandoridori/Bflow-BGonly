@@ -297,14 +297,15 @@ test('OA-6: the screen reads the pictures as someone else\'s data, never writes 
   const heldBoth = officeDecoWithArt(lostBoth, unread);
   assert.deepEqual([heldBoth.deco.layout.props.map((prop) => prop.id), heldBoth.deco.layout.rooms[0].pattern, heldBoth.writable], [['a', 'd'], { kind: 'art', art: tileId }, false]);
 
-  // the view reads both before it opens, and saves pictures only when their read said it may
-  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
-  assert.match(view, /loadOfficeArt\(bridge\)/);
-  assert.match(view, /officeDecoWithArt\(/);
-  assert.match(view, /saveOfficeArt\(bridge, library\)/);
-  assert.match(view, /loaded\.art\.writable\s*\?/);
-  assert.match(view, /new OfficeArtStore\(\{ initial: loaded\.art\.library, writable: loaded\.art\.writable, onCommit: onArtCommit \}\)/);
-  assert.doesNotMatch(view, /localStorage|supabase/i);
+  // opening reads both first, and saves pictures only when their read said it may (officeOpening.ts — the view only opens and closes it)
+  const opening = readFileSync(new URL('../src/features/office/officeOpening.ts', import.meta.url), 'utf8');
+  assert.match(opening, /loadOfficeArt\(bridge\)/);
+  assert.match(opening, /officeDecoWithArt\(loaded, artLoaded\)/);
+  assert.match(opening, /saveOfficeArt\(bridge, art\.library\(\), as\)/);
+  assert.match(opening, /const writable: Record<Part, boolean> = \{ layout: !!mine\?\.writable, art: artLoaded\.writable \};/);
+  assert.match(opening, /if \(!writable\[part\]\) \{ tell\(\); return; \}/);
+  assert.match(opening, /new OfficeArtStore\(\{ initial: artLoaded\.library, writable: artLoaded\.writable, onCommit: \(\) => commit\('art'\) \}\)/);
+  for (const source of [opening, readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8')]) assert.doesNotMatch(source, /localStorage|supabase/i);
 });
 
 test('OA-7: main keeps the pictures in their own file per account, through the same store and two channels of their own', async () => {
