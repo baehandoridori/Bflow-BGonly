@@ -34,7 +34,7 @@ function clock() {
 
 /** My screen: the stage, the line and the dummies between them, joined as useOfficeLive.tsx joins them. `sent` is all that leaves for the line. */
 async function office(where: [number, number, 'D' | 'U' | 'L' | 'R'] = [6, 8.5, 'D'], plays = true) {
-  const time = clock(), sent = { moves: [] as OfficeLiveMove[], deeds: [] as OfficeLiveDeed[], watches: 0 }, told: OfficeLiveDeed[] = [], notes: string[] = [], prompts: string[] = [], heard: OfficeLiveEvent[] = [];
+  const time = clock(), sent = { moves: [] as OfficeLiveMove[], deeds: [] as OfficeLiveDeed[], watches: 0 }, told: OfficeLiveDeed[] = [], notes: string[] = [], prompts: string[] = [], heard: OfficeLiveEvent[] = [], menus: OfficeActMenuState[] = [];
   let seed = 7, menu: OfficeActMenuState | null = null;
   const dummies = new OfficeDummies({ timers: time, random: () => (seed = (seed * 16807) % 2147483647) / 2147483647 });
   const link = new OfficeLiveLink({
@@ -47,7 +47,7 @@ async function office(where: [number, number, 'D' | 'U' | 'L' | 'R'] = [6, 8.5, 
     const run = await runOfficeStage({
       myId: 'u1', members: TEAM, userName: '배한솔', nameOf: (id) => TEAM.find((one) => one.id === id)?.name, plays,
       onMove: (move) => { dummies.moved(move); link.moved(move); }, onDeed: (deed) => { told.push(deed); if (!dummies.deed(deed)) link.deed(deed); },
-      onNotice: (text) => notes.push(text), onPrompt: (text) => prompts.push(text), onActMenu: (next) => { menu = next; },
+      onNotice: (text) => notes.push(text), onPrompt: (text) => prompts.push(text), onActMenu: (next) => { menu = next; if (next) menus.push(next); },
       onSpeechAway: (id, text) => { if (!dummies.spokeAway(id)) link.spokeAway(id, text); },
     });
     run.dev.place(...where); run.frames(2);
@@ -78,7 +78,7 @@ async function office(where: [number, number, 'D' | 'U' | 'L' | 'R'] = [6, 8.5, 
     link.hear({ t: 'here', people: Object.entries(real).map(([u, [x, z]]) => ({ s: u.padEnd(8, '0'), u, at: { v: 1, x, z, k: 's', d: 'D' }, j: 1 })) });
   };
   const swap = async () => { link.attach(null); dummies.attach(null); seat.run.stage.dispose(); seat.run = await build(); link.attach(dummies.attach(seat.run.stage)); };
-  return { seat, dummies, link, time, sent, told, notes, prompts, heard, pass, stats, one, press, ask, connect, swap, get menu() { return menu; } };
+  return { seat, dummies, link, time, sent, told, notes, prompts, heard, menus, pass, stats, one, press, ask, connect, swap, get menu() { return menu; } };
 }
 const apart = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -216,6 +216,29 @@ test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 �
   assert.ok(at.seat.run.texts('office-person-say').some(({ text }) => text === '안녕하세요, 시험용 인물이에요.'));
   assert.deepEqual(at.sent.deeds, []);
   assert.deepEqual(at.link.away.getState(), []);
+});
+
+test('담배와 칭호가 함께: 시킨 사람이 피우며 연기를 내고 들면 꺼진다. 내가 피우는 중에 불러도 통로로는 나가지 않고 진짜로 온 사람에게만 알린다. 이름 앞과 F 메뉴에 시험용이라고 뜬다', async () => {
+  const at = await office(), kinds = () => at.sent.deeds.map((deed) => (deed.k === 'k' ? `k${deed.t > 0 ? Math.round(deed.t) : 0}` : deed.k));
+  at.connect({ u2: [10.5, 8.5] }); at.dummies.setRoam(false); at.dummies.setCount(1); at.pass(0.5);
+  at.dummies.order('smoke'); at.pass(1.5);
+  assert.deepEqual([at.stats().smoke.others, at.stats().smoke.mine, at.stats().gas.live], [[D1], false, true]);
+  assert.ok(at.seat.run.texts('office-person-say').some(({ text, shown }) => shown && text === '후우~'));
+  assert.ok(at.seat.run.texts('office-person-name').some(({ text, shown }) => shown && text === '시험용더미 1'));
+  assert.deepEqual(kinds(), []);
+  at.press('KeyC'); at.pass(2);
+  at.dummies.setCount(3); at.pass(0.5);
+  assert.deepEqual(kinds(), ['k40'], '부른 사람은 새로 온 사람이 아니다');
+  at.connect({ u3: [9.5, 8.5] }); at.pass(0.2);
+  assert.deepEqual(kinds(), ['k40', 'k38']);
+  at.ask(D1, 'lift'); at.pass(0.6);
+  assert.deepEqual(at.menus.at(-1)?.title, { text: '시험용', tone: 5 });
+  assert.deepEqual([at.stats().play.state, at.stats().smoke.others, at.stats().smoke.mine], ['carry', [], true], '들린 사람의 것만 꺼진다');
+  at.press('Escape'); at.pass(0.3);
+  at.dummies.order('throw');
+  for (let i = 0; i < 60 && at.stats().play.state !== 'carried'; i++) at.pass(0.1);
+  at.pass(0.1);
+  assert.deepEqual([at.stats().play.state, at.stats().smoke.mine, kinds()], ['carried', false, ['k40', 'k38', 'k0']], '내가 들리면 내 것이 꺼지고, 남들도 안다');
 });
 
 test('장난 받지 않기를 켜 두었거나 앉아 있으면 거절되고, 까닭이 패널에 한 줄로 남는다', async () => {

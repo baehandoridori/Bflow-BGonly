@@ -79,7 +79,7 @@ import {
   officePersonDeskSame, officePropsWithDesks,
 } from '../domain/officeDeskTop';
 import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherDeskView, OfficeOtherDesksFrom } from '../domain/officeDeskTop';
-import { isOfficeDummy, officeDummyName } from '../domain/officeDummies';
+import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
 import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
@@ -2544,7 +2544,7 @@ export class OfficeStage {
   private meet(u: string): void {
     const acts = this.actsFor(u);
     if (acts.length === 1) this.askFor(acts[0], u);
-    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: this.members.find((one) => one.id === u)?.title ?? null, acts, at: 0 });
+    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: (isOfficeDummy(u) ? officeDummyPerson(u) : this.members.find((one) => one.id === u))?.title ?? null, acts, at: 0 });
   }
 
   private askFor(a: OfficeDeedAsk, u: string): void {
