@@ -64,6 +64,7 @@ import {
 } from 'three';
 import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
+import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
@@ -92,7 +93,7 @@ import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeC
 import { officeFocusShowing } from '../domain/officeCamera';
 import { officeCellWalkable, officeRoomAt, officeSameRoom, officeSegmentHits, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
-import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
+import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
@@ -125,7 +126,7 @@ import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
-import { OfficePeople, officeHeadUp } from './officePeople';
+import { OFFICE_HOP_SECONDS, OFFICE_QUIP_SECONDS, OfficePeople, officeHeadUp, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
@@ -224,13 +225,13 @@ export interface OfficeStageOptions {
   enterAt?: OfficeSpawn;
   /** 내가 하는 일이 달라졌다(방향을 바꿨다 · 저기로 간다 · 섰다 · 앉았다 · 문을 지났다). 서 있거나 벽에 대고 걷는 동안에는 부르지 않는다. */
   onMove?: (move: OfficeLiveMove) => void;
+  /** 내가 한 번 하는 일(방구를 뀌었다 · 창문을 여닫았다 · 새로 온 사람에게 지금 열린 창문들을 알린다 · 장난). 같이 보는 사람들의 화면에도 일어나게 알린다. 주지 않으면 사람끼리 하는 일이 없다. */
+  onDeed?: (deed: OfficeLiveDeed) => void;
   /**
    * Enter: 채팅 칸을 열어 달라. 주지 않으면 Enter 를 건드리지 않는다. false 를 돌려주면(같이 있기가 꺼져 있다) 주지 않은 것과 같다 —
    * 무대를 새로 만들지 않고도 켜고 끌 수 있게.
    */
   onChatKey?: () => boolean | void;
-  /** 사람끼리 하는 일 하나를 모두에게 알린다. 주지 않으면 사람끼리 하는 일이 없다(혼자 보는 사무실). */
-  onDeed?: (deed: OfficeLiveDeed) => void;
   /** 장난을 받는지(손잡기 · 들기 · 던져진 사람에게 밀리기). 없으면 받는다. 뒤에 바꿀 때는 setPlays. */
   plays?: boolean;
   /** 사람에게 하는 일의 메뉴가 열렸다 · 달라졌다 · 닫혔다(null). 키는 무대가 받고, 누르기는 act 로 돌려준다(ui/OfficeActMenu.tsx). */
@@ -352,6 +353,10 @@ interface StageView { scale: number; minify: number; lowW: number; lowH: number;
 
 /** 휠을 이만큼 굴리면 한 단계다(보통 마우스의 한 칸이 100). */
 const WHEEL_STEP = 60;
+/** 남의 방구는 한 사람마다 이 시간에 한 번까지만 듣는다(ms). */
+const OFFICE_HEARD_FART_MS = 500;
+/** 통로에 붙고 이만큼은 '새로 온 사람'을 가리지 않는다(ms): 먼저 와 있던 사람들이 하나씩 보이기 시작하는 동안이다. */
+const OFFICE_NEWCOMER_MS = 3000;
 
 /** 사람끼리 하는 일이 없는 한 장. */
 const NO_PLAY: { busy: boolean; changed: boolean } = { busy: false, changed: false };
@@ -483,6 +488,13 @@ export class OfficeStage {
   private lastFart = -Infinity;
   /** 뀔 때 들썩이는 남은 시간(초). */
   private hop = 0;
+  /** 남의 방구를 마지막으로 들은 때(계정 id → performance.now). */
+  private readonly heardFarts = new Map<string, number>();
+  /** 이번에 누가(나도) 창문 · 테라스 문을 한 번이라도 만졌다. 처음 모습(모두 닫힘) 그대로면 새로 온 사람에게 알릴 것도 없다. */
+  private ventsTouched = false;
+  /** 통로에 붙은 때(떨어져 있으면 null)와, 마지막으로 들은 '지금 보고 있는 사람들'의 접속 이름. 누가 새로 왔는지를 안다(greetNew). */
+  private lineSince: number | null = null;
+  private lineHere: ReadonlySet<string> = new Set();
   /** 내 캐릭터가 벽 너머로 비춰 보이는 중인지(점검용 — 정하는 곳은 scene.stepSeeThrough). */
   private seeThrough = false;
   /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
@@ -1004,16 +1016,66 @@ export class OfficeStage {
 
   /**
    * 통로의 소식 하나(누가 보고 있나 · 움직였다 · 앱을 켜 두었다 · 통로가 끊겼다). 서버의 신호(signal)는 무대의 일이 아니다. 무대를 새로 만들면
-   * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online 을 다시 넣어 준다.
+   * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online, 그리고 열려 있던 창문들({ k: 'n' })을 다시 넣어 준다.
    */
   applyLive(event: OfficeLiveEvent): void {
-    if (this.disposed || !this.people) return;
-    // (합칠 때: 1번의 hearDeed 가 이 갈래를 받고, 사람끼리 하는 일 a · y · l · t 는 그 안에서 playDeed 로 넘긴다.)
-    const heard = event as OfficeLiveEvent | { t: 'deed'; u: string; deed: OfficeLiveDeed };
-    if (heard.t === 'deed') { this.playDeed(heard.u, heard.deed); return; }
-    const before = event.t === 'here' ? this.people.present().map(({ u }) => u) : [], changed = this.people.apply(event);
+    if (this.disposed) return;
+    if (event.t === 'deed') { this.hearDeed(event.u, event.deed); return; }
+    this.greetNew(event);
+    const { people } = this;
+    if (!people) return;
+    const before = event.t === 'here' ? people.present().map(({ u }) => u) : [], changed = people.apply(event);
     if (changed) this.stir();
     this.playFollows(event, changed, before);
+  }
+
+  /**
+   * 새로 온 사람에게 지금 열려 있는 창문 · 테라스 문을 한 번 알린다. 모두가 알리면 사람 수만큼 나가므로, 그 전부터 있던 사람들(나도) 가운데
+   * 계정 id 가 가장 앞인 한 사람만이다. 장난을 받는다고 올린 사람(j)만 센다 — 옛 앱은 알릴 줄 모른다. 저마다 따로 정하므로 드물게 둘이 같은
+   * 것을 알릴 수 있지만, 전부를 그대로 다시 맞추는 것이라 괜찮다. 내가 막 들어온 동안에는 하지 않는다: 먼저 와 있던 사람들이 내게는 새로 온
+   * 사람으로 보이고, 끊겨 있던 사이의 일은 내가 모른다(그들이 알려 준다).
+   */
+  private greetNew(event: OfficeLiveEvent): void {
+    if (event.t === 'status') {
+      if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); }
+    }
+    if (event.t !== 'here') return;
+    const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
+    this.lineHere = new Set(event.people.map((one) => one.s));
+    if (!settled || !this.ventsTouched || !this.gas || event.people.every((one) => before.has(one.s))) return;
+    if (event.people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
+    this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
+  }
+
+  /** 남이 한 번 한 일(u 는 그 사람의 계정 id). 여기서 다시 알리지 않는다. */
+  private hearDeed(u: string, deed: OfficeLiveDeed): void {
+    if (deed.k === 'f') this.hearFart(u, deed);
+    else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
+    else if (deed.k === 'n') this.hearVents((id) => deed.w.includes(id));
+    else this.playDeed(u, deed);
+  }
+
+  /** 남의 방구: 그 사람의 색으로 구름이 나오고, 머리 위에 '뿡~'이 뜨며 들썩인다. 창이 가려져 있으면(그리지 않는다) 넘긴다 — 돌아왔을 때 한꺼번에 나오지 않게. */
+  private hearFart(u: string, deed: Extract<OfficeLiveDeed, { k: 'f' }>): void {
+    const fart = parseOfficeFart({ x: deed.x, z: deed.z, dir: deed.d, color: deed.h, amount: OFFICE_FART_AMOUNT }), now = performance.now();
+    if (!fart || !this.gas || !this.loop || now - (this.heardFarts.get(u) ?? -Infinity) < OFFICE_HEARD_FART_MS) return;
+    this.heardFarts.set(u, now);
+    if (!this.gas.fart(fart)) return;
+    this.people?.quip(u, '뿡~');
+    if (!this.reduce) this.people?.hop(u);
+    this.stir();
+  }
+
+  /** 남이 만진 창문 · 테라스 문을 내 화면에도 맞춘다. want 는 id 마다 열려야 하는지(null 이면 그대로). 내 사무실에 없는 것은 저절로 빠진다. */
+  private hearVents(want: (id: string) => boolean | null): void {
+    const gas = this.gas, scene = this.scene;
+    if (!gas || !scene) return;
+    this.ventsTouched = true;
+    const turned = gas.vents().filter((vent) => { const open = want(vent.id); return open !== null && open !== vent.open; }).map((vent) => [vent.id, !vent.open] as const);
+    if (turned.length === 0) return;
+    for (const [id, open] of turned) { gas.setVentOpen(id, open); scene.setVentOpen(id, open); }
+    this.pushAir();
+    this.wake();
   }
 
   /**
@@ -1124,11 +1186,13 @@ export class OfficeStage {
     if (this.disposed || this.lost || this.open || this.deco.getState().edit.on || !gas) return false;
     const now = performance.now();
     if (now - this.lastFart < OFFICE_FART_COOLDOWN * 1000) return false;
-    if (!gas.fart(officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR))) return false;
+    const fart = officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR);
+    if (!gas.fart(fart)) return false;
     this.lastFart = now;
-    if (!this.reduce) this.hop = 0.2;
+    if (!this.reduce) this.hop = OFFICE_HOP_SECONDS;
     this.say('뿡~');
     this.wake();
+    this.options.onDeed?.({ v: 1, k: 'f', x: fart.x, z: fart.z, d: fart.dir, h: fart.color });
     return true;
   }
 
@@ -1139,8 +1203,10 @@ export class OfficeStage {
     const open = !gas.ventOpen(id);
     if (!gas.setVentOpen(id, open)) return false;
     scene.setVentOpen(id, open);
+    this.ventsTouched = true;
     this.pushAir();
     this.wake();
+    this.options.onDeed?.({ v: 1, k: 'w', p: id, o: open ? 1 : 0 });
     return true;
   }
 
@@ -1149,7 +1215,7 @@ export class OfficeStage {
     // 내가 한 말(채팅)이 떠 있으면 그것이 먼저다.
     if (!this.bubble || this.people?.speaking(this.myId)) return;
     this.bubble.textContent = text;
-    this.sayLeft = 1.4;
+    this.sayLeft = OFFICE_QUIP_SECONDS;
     this.wake();
   }
 
@@ -1825,12 +1891,11 @@ export class OfficeStage {
     if (told) this.options.onMove?.(told);
     // 방구를 뀔 때 살짝 들썩인다.
     if (this.hop > 0) this.hop = Math.max(0, this.hop - dt);
-    const hop = this.hop > 0 ? Math.sin(this.hop * 5 * Math.PI) * 0.14 : 0;
     // 남들도 같은 계산으로 걷는다. 모두의 걸음이 정해진 뒤에 사람끼리 하는 일을 진행시킨다(든 사람의 새 자리에서 들린 사람의 자리가 나온다).
     // 누가 앉거나 일어났으면 그 자리의 이름표도 따라간다(가구를 끌던 중이면 이름표도 손에 있는 채로).
     let playing = NO_PLAY;
     const others = this.people?.step(dt, () => { playing = this.stepPlay(dt); });
-    const mine = this.myPose, lift = hop + (mine?.lift ?? 0);
+    const mine = this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
     if (others?.seats) { if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
@@ -2298,7 +2363,7 @@ export class OfficeStage {
         free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on,
       },
       send: (deed) => this.options.onDeed?.(deed),
-      say: (u, text) => { if (u === this.myId) this.say(text); else if (this.loop && this.people?.mutter(u, text)) this.stir(); },
+      say: (u, text) => { if (u === this.myId) this.say(text); else if (this.loop) { this.people?.quip(u, text); this.stir(); } },
       note: ({ kind, u }) => this.options.onNotice?.(officePlayNoteText(kind, this.nameOf(u) ?? '', this.asked)),
       place: (u, spot) => {
         if (u !== this.myId) { this.people?.place(u, spot); this.wake(); return; }

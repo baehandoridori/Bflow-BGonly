@@ -781,7 +781,8 @@ test('패널의 모습: 빈 모습 · 이어 말하면 이름 한 번 · 못 보
   const html = (lines: OfficeChatEntry[]) => renderToStaticMarkup(React.createElement(OfficeChatPanel as unknown as React.FC<Record<string, unknown>>, { state: stateOf(lines), me: { id: 'me' }, onSend: () => true, onRetry: nothing, onClose: nothing }));
   const empty = html([]);
   assert.match(empty, /오늘 나눈 말이 없어요\. 걸어 다니다 Enter 를 누르면 말할 수 있어요\./);
-  assert.match(empty, /채팅은 오늘이 지나면 사라져요\./);
+  assert.match(empty, /오늘이 지나면 사라져요\.</);
+  assert.doesNotMatch(empty, /내 화면에만/, '방구와 창문 여닫기도 모두에게 보인다(v1.160.0)');
   assert.match(empty, /role="log"/);
 
   const talk = html([

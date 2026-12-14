@@ -15,7 +15,7 @@
  * 말풍선은 '뿡~'의 것(.office-bubble)에 클래스 하나를 더한 것이다. 네 줄을 넘으면 … 으로 줄인다(그래서 글을 span 에 담는다).
  * 자리는 여기서 transform 으로 옮긴다: left · top · transform 을 쓰는 규칙과 움직임(animation · transition)을 이 셋에 걸지 않는다.
  * 사람끼리 하는 일(들기 · 던지기 …)이 도는 동안에는 걷기 계산 위에 그 모습(OfficePose — poseOf)을 얹어 그린다. 이름 · 말풍선 · 문을 여는 자리도
- * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 mutter 다.
+ * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 quip 이다.
  * 둘 다 읽어 주지 않는다(aria-hidden) — 이름은 움직일 때마다 바뀌는 표시이고, 말은 채팅 목록이 읽어 준다.
  */
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
@@ -64,8 +64,10 @@ export interface OfficePeopleStep { moving: boolean; changed: boolean; seats: bo
 
 /** 말풍선이 떠 있는 시간(초). */
 export const OFFICE_SAY_SECONDS = 5;
-/** 놀이의 짧은 말이 떠 있는 시간(초 — '뿡~'과 같다). */
-export const OFFICE_MUTTER_SECONDS = 1.4;
+/** 짧은 말('뿡~')이 떠 있는 시간과, 들썩이는 시간(초). 나도 남도 같다. */
+export const OFFICE_QUIP_SECONDS = 1.4, OFFICE_HOP_SECONDS = 0.2;
+/** 들썩이는 높이(칸). left 는 남은 시간. */
+export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left / OFFICE_HOP_SECONDS * Math.PI) * 0.14 : 0);
 /** 이름 · 말풍선의 아래 끝이 발에서 화면의 위쪽으로 몇 칸인지(머리 바로 위 — '뿡~'과 같다), 화면 안에 있는지 보는 점(얼굴). */
 const HEAD_UP = 1.4, FACE_UP = 0.9;
 /** 누운 몸의 위 끝: 몸의 가운데(발에서 0.75칸)를 축으로 돌므로 서 있을 때보다 낮다. 구르는 동안 글이 덜컹거리지 않게 값 하나로 둔다. */
@@ -89,8 +91,11 @@ interface Stood {
   /** 그려 둔 모습(보이지 않으면 ''). 같으면 다시 그리지 않는다. */
   look: string;
   name: Tag | null;
+  /** 들썩이는 남은 시간(초). */
+  hop: number;
 }
-interface Speech { el: HTMLElement; /** 채팅으로 한 말(놀이의 짧은 말이 아니다). */ chat: boolean; left: number; w: number; h: number; at: string }
+/** short: 잠깐 뜨는 짧은 말이다(채팅이 먼저다). */
+interface Speech { el: HTMLElement; short: boolean; left: number; w: number; h: number; at: string }
 
 const sameMove = (a: OfficeLiveMove, b: OfficeLiveMove) => JSON.stringify(a) === JSON.stringify(b);
 const sameArt = (a: OfficeArt | null, b: OfficeArt | null) => a === b || (!!a && !!b && OFFICE_FACINGS.every((dir) => {
@@ -143,7 +148,7 @@ export class OfficePeople {
       const next = new Map<string, Link>();
       for (const person of event.people) {
         const { s, u, at } = person, known = this.links.get(s), link = known?.remote.u === u ? known : { remote: createOfficeRemote({ s, u }, at), order: 0, plays: false };
-        link.plays = (person as typeof person & { j?: 1 }).j === 1;
+        link.plays = person.j === 1;
         // 이미 아는 접속의 '지금'은 움직임으로도 왔던 것이다: 같은 것을 다시 따르면 걷던 사람이 출발한 자리로 돌아간다.
         if (link !== known) this.follow(link, at);
         else if (!sameMove(link.remote.told, at)) { this.follow(link, at); link.order = ++this.order; }
@@ -241,7 +246,7 @@ export class OfficePeople {
       let one = this.stood.get(id);
       gone.delete(id);
       if (!one) {
-        one = { as, person: scene.addPerson(avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id))), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null };
+        one = { as, person: scene.addPerson(avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id))), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null, hop: 0 };
         this.stood.set(id, one);
       } else if (!sameArt(one.art, avatar)) {
         scene.setPersonArt(one.person, avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id)));
@@ -250,8 +255,10 @@ export class OfficePeople {
       one.as = as; one.art = avatar; one.x = at.x; one.z = at.z; one.lift = pose?.lift ?? 0; one.roll = pose?.roll ?? 0;
       one.seat = remote ? remote.seat : own!.id; one.seated = one.seat !== null;
       if (as === 'seat') sat.set(own!.id, 'seat');
-      scene.placePerson(one.person, at, one.seated, one.lift, one.roll);
-      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${one.lift} ${one.roll}` : '';
+      if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
+      const lift = one.lift + officeHopLift(one.hop);
+      scene.placePerson(one.person, at, one.seated, lift, one.roll);
+      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
     for (const id of gone) { if (this.stood.get(id)!.look) changed = true; this.drop(id); }
@@ -307,20 +314,32 @@ export class OfficePeople {
    * 그 사람의 머리 위에 말풍선을 띄운다(5초 동안, 같은 사람이 또 말하면 바꿔 끼운다). 나도 된다. 그 사람이 지금 화면에 보이지 않으면
    * (화면 밖 · 다른 공간 · 무대에 없음) 띄우지 않고 false.
    */
-  say(id: string, text: string): boolean { return this.speak(id, text, true); }
-
-  /** 놀이의 짧은 말('쿵' · '으아아')을 남의 머리 위에 잠깐 띄운다. 그 사람이 채팅으로 한 말이 떠 있으면 그것이 먼저다. */
-  mutter(id: string, text: string): boolean { return !this.speaking(id) && this.speak(id, text, false); }
-
-  private speak(id: string, text: string, chat: boolean): boolean {
+  say(id: string, text: string): boolean {
     this.hush(id);
+    return this.speak(id, text, false);
+  }
+
+  /** 남의 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
+  quip(id: string, text: string): void {
+    if (this.speaking(id)) return;
+    this.hush(id);
+    this.speak(id, text, true);
+  }
+
+  /** 그 사람을 한 번 들썩인다(서 있지 않으면 아무 일도 없다). */
+  hop(id: string): void {
+    const one = this.stood.get(id);
+    if (one) one.hop = OFFICE_HOP_SECONDS;
+  }
+
+  private speak(id: string, text: string, short: boolean): boolean {
     if (!this.headOf(id, this.options.host.getBoundingClientRect())) return false;
     const el = document.createElement('div'), line = document.createElement('span');
     el.className = 'office-bubble office-person-say';
     line.textContent = text;
     el.appendChild(line);
     this.texts().says.appendChild(el);
-    this.speeches.set(id, { el, chat, left: chat ? OFFICE_SAY_SECONDS : OFFICE_MUTTER_SECONDS, w: el.offsetWidth || 0, h: el.offsetHeight || 0, at: '' });
+    this.speeches.set(id, { el, short, left: short ? OFFICE_QUIP_SECONDS : OFFICE_SAY_SECONDS, w: el.offsetWidth || 0, h: el.offsetHeight || 0, at: '' });
     // 다음 장을 기다리면 무대의 왼쪽 위에 잠깐 비친다(창이 뒤에 있으면 장이 드물게 온다).
     this.layTags(0);
     return true;
@@ -329,8 +348,8 @@ export class OfficePeople {
   /** 떠 있는 말풍선을 모두 내린다(창이 가려졌다). */
   hushAll(): void { for (const id of [...this.speeches.keys()]) this.hush(id); }
 
-  /** 그 사람이 채팅으로 한 말이 떠 있는지. */
-  speaking(id: string): boolean { return this.speeches.get(id)?.chat === true; }
+  /** 그 사람이 한 말(채팅)의 말풍선이 떠 있는지. 짧은 말은 세지 않는다. */
+  speaking(id: string): boolean { return this.speeches.get(id)?.short === false; }
 
   /** 이름과 말풍선을 이번 장의 카메라에 맞춰 놓는다. 말풍선이 하나라도 떠 있으면 true — 시간이 흘러야 내려간다. */
   layTags(dt: number): boolean {

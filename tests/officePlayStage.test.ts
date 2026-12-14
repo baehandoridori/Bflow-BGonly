@@ -29,7 +29,7 @@ async function team(where: Where, more: Partial<OfficeStageOptions> = {}, old: r
     end.run.dev.place(...where[u]); end.run.frames(2);
     ends.push(end);
   }
-  const introduce = () => { for (const end of ends) end.run.stage.applyLive({ t: 'here', people: ends.filter((one) => one !== end).map((one) => ({ s: one.u.padEnd(8, '0'), u: one.u, at: one.run.stage.liveSpot(), ...(one.plays && !old.includes(one.u) ? { j: 1 } : {}) })) } as OfficeLiveEvent); };
+  const introduce = () => { for (const end of ends) end.run.stage.applyLive({ t: 'here', people: ends.filter((one) => one !== end).map((one) => ({ s: one.u.padEnd(8, '0'), u: one.u, at: one.run.stage.liveSpot(), ...(one.plays && !old.includes(one.u) ? { j: 1 as const } : {}) })) }); };
   const copy = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
   const pass = (frames: number) => {
     for (let i = 0; i < frames; i++) {
@@ -37,7 +37,7 @@ async function team(where: Where, more: Partial<OfficeStageOptions> = {}, old: r
       for (const end of ends) {
         const moves = end.moves.splice(0).map((move) => parseOfficeMove(copy(move))!), deeds = end.deeds.splice(0).map((deed) => parseOfficeDeed(copy(deed))!);
         for (const other of ends) if (other !== end) {
-          for (const deed of deeds) other.run.stage.applyLive({ t: 'deed', u: end.u, deed } as unknown as OfficeLiveEvent);
+          for (const deed of deeds) other.run.stage.applyLive({ t: 'deed', u: end.u, deed });
           for (const move of moves) other.run.stage.applyLive({ t: 'move', s: end.u.padEnd(8, '0'), move });
         }
       }

@@ -117,7 +117,7 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, d
         {behind && <button type="button" className="office-deco-btn office-chat-new" onClick={() => { toBottom(); log.current?.focus({ preventScroll: true }); }}>새 글 ↓</button>}
       </div>
       <OfficeChatField inputRef={input} draft={text} onDraft={setText} onEnter={enter} placeholder="할 말을 쓰고 Enter" />
-      <DecoHelp>채팅은 오늘이 지나면 사라져요.</DecoHelp>
+      <DecoHelp>오늘이 지나면 사라져요.</DecoHelp>
       {/* 마우스로 바꿨는지도 알린다: 그러면 포커스를 무대로 돌려 이어서 걸을 수 있게 한다(다른 옆 패널의 단추와 같다). */}
       {onNoPlay && (
         <label className="office-play-off" onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
