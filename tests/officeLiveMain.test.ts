@@ -93,7 +93,7 @@ function fakeClient() {
   return client;
 }
 
-/** 앤도 보고 있다 — 보는 사람이 없으면 움직임은 나가지 않는다. */
+/** 앤도 보고 있다 — 보는 사람이 없으면 움직임도 한 번짜리 일도 나가지 않는다. */
 const meet = (channel: any) => channel.here({ ...channel.presenceState(), aaaaaaaa: [{ v: 1, u: 'ann', x: 1, z: 1, d: 'D' }] });
 
 /** 이미 풀린 약속들을 모두 흘려보낸다. 시계는 가짜여도 setImmediate 는 진짜다. */
@@ -222,6 +222,7 @@ timed('붙기 전과 뗀 뒤에는 하나도 보내지 않는다(SDK 는 붙지 
 
 timed('한 번짜리 일: 움직임과 같은 방송으로 차례대로 나가고, 남의 것은 계정 id 와 함께 화면으로 간다 · 가려진 뒤 20초 안의 것까지 보낸다', async () => {
   const app = await open(), channel = await app.enter(), s = channel.config.config.presence.key;
+  meet(channel);
   for (const x of [1, 2]) app.live.deed(fart(x), 4);
   app.live.deed(fart(3), 5);
   assert.deepEqual(channel.sent, [1, 2].map((x) => ({ type: 'broadcast', event: 'm', payload: { ...fart(x), s } })));
@@ -244,6 +245,7 @@ timed('장난 받기: 프레즌스의 j 로 올리고, 보는 동안 바꾸면 �
   channel.up();
   await settle();
   assert.deepEqual(channel.tracked.map(({ j }) => j), [1]);
+  meet(channel);
   app.live.move(go(7), 4);
   app.look(null, false);
   app.look(null, false);

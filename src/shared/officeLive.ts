@@ -137,6 +137,7 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 그리고 있으므로, 같은 만큼 늦으면 그 화면이 그리던 자리와 꼭 맞는다. 늘 gather 를 다 기다리면 모퉁이를 지나쳤다가 뒤로 미끄러진다.
  * 다섯이 17분 노는 시뮬레이션에서 보낸 수가 36% 줄고, 뒤로 밀리는 것과 순간이동은 모으기 전보다 늘지 않았다(달리기 세 판에 13 → 12번).
  * 250 이면 달리는 사람의 어긋남이 순간이동(OFFICE_REMOTE.jump)이 되기 시작한다(57번).
+ * 한 번짜리 일은 모으지 않는다. 그 앞에 모으던 움직임이 있으면 그것부터 나간다 — 든 사람 · 던진 사람이 서 있던 자리를 모두가 먼저 알아야 한다.
  */
 export const OFFICE_LIVE = {
   spread: 200, gap: [100, 2000], slowGap: 500, walking: 3000,
@@ -205,8 +206,8 @@ export class OfficeLiveRoom {
   private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; movedAt: number; gate: Gate }>();
   /** 내가 장난을 받는다(프레즌스의 j). */
   private plays = false;
-  /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. */
-  private deeds: { deed: OfficeLiveDeed; at: number }[] = [];
+  /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. before 는 그때 모으고 있던 움직임 — 이 일보다 먼저 나가야 한다. */
+  private deeds: { deed: OfficeLiveDeed; at: number; before: OfficeLiveMove | null }[] = [];
   private deeding: ReturnType<typeof setTimeout> | null = null;
   private state: unknown = null;
   private sending: ReturnType<typeof setTimeout> | null = null;
@@ -278,7 +279,7 @@ export class OfficeLiveRoom {
   deed(value: unknown): void {
     const deed = parseOfficeDeed(value);
     if (!deed || this.s === null || !this.seen || this.deeds.length >= OFFICE_LIVE.deeds) return;
-    this.deeds.push({ deed, at: this.time() });
+    this.deeds.push({ deed, at: this.time(), before: this.wanted });
     if (this.deeding === null) this.flushDeeds();
   }
 
@@ -363,7 +364,9 @@ export class OfficeLiveRoom {
     this.wanted = this.at;
     if (this.sending === null) this.later(this.walking ? Math.min(OFFICE_LIVE.gather, this.late + OFFICE_LIVE.drift) : OFFICE_LIVE.gather);
   }
-  private flush(): void {
+  /** early: 뒤에 한 번짜리 일이 서 있다 → 모으기와 간격(①)을 기다리지 않는다. 하루 몫(②)과 단단한 상한(④)은 그대로다. */
+  private flush(early = false): void {
+    if (this.sending !== null) clearTimeout(this.sending);
     this.sending = null;
     const move = this.wanted;
     if (this.s === null || !move) return;
@@ -372,7 +375,8 @@ export class OfficeLiveRoom {
     const at = this.time(), still = move.k === 's' || move.k === 'c';
     // ② 하루 몫을 다 썼다: 걷는 중으로 알려 둔 나를 세우는 것 하나만 더 나간다.
     if (this.pace() === 'spent' && !(still && this.walking)) { this.wanted = null; this.report(); return; }
-    const wait = this.lastOut + this.gap(at) - at;
+    // 상한에 막혀 줄에 선 한 번짜리 일이 있으면 그것이 먼저다(빠져나온 뒤에 걷는다).
+    const wait = early ? 0 : Math.max(this.lastOut + this.gap(at) - at, this.deeds.length > 0 ? OFFICE_LIVE.deedAgain : 0);
     if (wait > 0) return this.later(wait);
     if (!this.allowed(at)) return this.later(1000);
     this.wanted = null;
@@ -390,13 +394,17 @@ export class OfficeLiveRoom {
   /**
    * 줄에 선 한 번짜리 일들을 차례대로 보낸다. 걷기의 간격(①)은 기다리지 않고 하루 몫(②)과 단단한 상한(④) 안에서만이다. '놓았다'만은 하루 몫을
    * 다 쓴 뒤에도 나간다(걷기의 멈춤처럼) — 내려놓은 사람이 남의 화면에서 들린 채로 남지 않게.
+   * 움직임처럼 나 말고 보는 사람이 없으면 보내지 않는다. 창문(w · n)만은 내 다른 PC 에게도 보낸다(까닭은 message 에).
    */
   private flushDeeds(): void {
     this.deeding = null;
     for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
-      const at = this.time();
+      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n';
+      if ((vents ? this.links.size : this.others().length) === 0) { this.deeds.shift(); continue; }
       if (this.pace() === 'spent' && next.deed.k !== 'l') { this.deeds.shift(); this.report(); continue; }
       if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
+      // 이 일보다 먼저 달라진 내 자리를 아직 모으고 있다. 그사이 또 달라졌으면 그것은 이 일의 뒤에 간다.
+      if (this.wanted && this.wanted === next.before) this.flush(true);
       if (!this.allowed(at)) { this.deeding = setTimeout(() => this.flushDeeds(), OFFICE_LIVE.deedAgain); return; }
       this.deeds.shift();
       this.emit(next.deed, this.s);

@@ -486,12 +486,69 @@ timed('장난 받기(j): 켜면 프레즌스에 싣고, 남의 것이 달라져�
 timed('한 번짜리 일은 합치지 않고 차례대로 나간다: 걷기의 간격을 기다리지 않고, 접속 이름을 실어, 함께 센다', () => {
   const app = open({ [name(1)]: hello('ann') });
   app.live.send(go(1));
-  app.live.send(go(2)); // 간격(0.1초)을 기다린다
+  tick(OFFICE_LIVE.gather);
+  app.live.send(go(2)); // 간격(0.1초)과 모으기를 기다리는 중이다
   for (const deed of [fart(1.234), vent('window-1'), vent('window-1', 0), { ...fart(2), h: '빨강' }, { v: 1, k: 'z' }, null]) app.live.deed(deed);
-  assert.deepEqual(app.sent, [go(1), { ...fart(1.23) }, vent('window-1'), vent('window-1', 0)].map((one) => ({ ...one, s: name(0) })));
-  tick(100);
-  assert.deepEqual(app.sent.at(-1), { ...go(2), s: name(0) }, '걷기는 걷기대로 나간다');
-  assert.deepEqual([app.usage.sent, app.usage.billed], [5, 10]);
+  assert.deepEqual(app.sent, [go(1), go(2), { ...fart(1.23) }, vent('window-1'), vent('window-1', 0)].map((one) => ({ ...one, s: name(0) })), '모으던 걷기가 먼저, 그다음 차례대로');
+  app.live.send(stand(3));
+  tick(1000);
+  assert.deepEqual(app.sent.slice(5), [{ ...stand(3), s: name(0) }], '걷기는 걷기대로 나간다 — 먼저 나간 것이 또 나가지 않는다');
+  assert.deepEqual([app.usage.sent, app.usage.billed], [6, 12]);
+});
+
+timed('한 번짜리 일보다 먼저 달라진 자리는 그 일보다 먼저, 나중에 달라진 것은 뒤에 나간다 — 들기 · 던지기 · 빠져나오기의 자리가 맞게', () => {
+  const app = open({ [name(1)]: hello('ann') }), out = () => app.sent.map(({ x, k }) => (k as string === 'l' || k as string === 'a' ? k : [x, k]));
+  const ask = { v: 1, k: 'a', a: 'lift', to: 'ann' }, off = { v: 1, k: 'l', to: 'ann' };
+  // 걸어와 서자마자 들자고 했다: 선 자리를 먼저 알아야 닿는 거리로 본다
+  app.live.send(go(1)); tick(30);
+  app.live.send(stand(2)); tick(10);
+  app.live.deed(ask);
+  assert.deepEqual(out(), [[2, 's'], 'a']);
+  // 들렸다가 빠져나와 걷는다: 놓았다가 먼저다
+  tick(1000);
+  app.live.deed(off);
+  app.live.send(go(3));
+  tick(1000);
+  assert.deepEqual(out().slice(2), ['l', [3, 'g']]);
+  // 상한에 막혀 둘 다 기다려도 차례는 그대로다
+  const full = open({ [name(1)]: hello('ann') });
+  for (let x = 0; x < 12; x++) full.live.deed(fart(x));
+  full.live.send(stand(20));
+  full.live.deed(off);
+  full.live.send(go(21));
+  tick(1500);
+  assert.deepEqual(full.sent.slice(12).map(({ k }) => k), ['l', 'g'], '막힌 사이에 겹친 걷기는 마지막 하나, 놓은 뒤다');
+  for (let x = 0; x < 12; x++) full.live.deed(fart(x));
+  const from = full.sent.length;
+  full.live.send(stand(30));
+  full.live.deed(off);
+  tick(1500);
+  assert.deepEqual(full.sent.slice(from).map(({ k }) => k).filter((k) => k as string !== 'f'), ['s', 'l']);
+});
+
+timed('나 말고 보는 사람이 없으면 한 번짜리 일도 보내지 않는다 — 창문만은 내 다른 PC 에 보내고, 새로 온 사람에게는 열린 목록이 간다', () => {
+  const all = [fart(1), { v: 1, k: 'a', a: 'hi', to: 'ann' }, { v: 1, k: 'l', to: 'ann' }, vent('window-1'), { v: 1, k: 'n', w: ['window-1'] }], kinds = () => app.sent.map(({ k }) => k as string);
+  const app = open();
+  for (const deed of all) app.live.deed(deed);
+  app.presence({ [name(2)]: hello('stranger') });
+  for (const deed of all) app.live.deed(deed);
+  tick(5000);
+  assert.deepEqual([kinds(), app.usage.billed], [[], 0], '아무도 없다');
+  app.presence({ [name(1)]: hello('me') });
+  for (const deed of all) app.live.deed(deed);
+  tick(5000);
+  assert.deepEqual([kinds(), app.usage.billed], [['w', 'n'], 4], '이 PC 에만 열린 채로 남으면 새로 온 사람에게 옛 목록을 알린다');
+  // 새로 온 사람이 있다고 듣는 그 자리에서 알려도 나간다(무대의 greetNew)
+  const late = open();
+  late.events.push = (event: OfficeLiveEvent) => { if (event.t === 'here' && event.people.length) late.live.deed({ v: 1, k: 'n', w: ['door-1'] }); return 0; };
+  late.presence({ [name(3)]: hello('ann', { j: 1 }) });
+  assert.deepEqual(late.sent, [{ v: 1, k: 'n', w: ['door-1'], s: name(0) }]);
+  // 줄에서 기다리는 사이에 모두 떠났으면 버린다
+  for (let x = 0; x < 18; x++) late.live.deed(fart(x));
+  const before = late.sent.length;
+  late.presence({});
+  tick(5000);
+  assert.equal(late.sent.length, before);
 });
 
 timed('한 번짜리 일의 상한: 막히면 짧게 다시 해 보고, 줄은 여섯까지, 2초가 지난 것은 버린다 · 하루 몫을 다 쓰면 보내지 않는다', () => {
@@ -525,14 +582,14 @@ timed('한 번짜리 일: 내 이름이 보이기 전과 떨어진 뒤에는 보
   live.deed(fart(1));
   live.enter(name(0));
   live.deed(fart(2));
-  live.presence({ [name(0)]: [live.hello()] });
+  live.presence({ [name(0)]: [live.hello()], [name(1)]: [hello('ann')] });
   tick(1000);
   assert.deepEqual(sent, [], '보낼 수 없던 때의 일은 나중에 나가지 않는다');
   for (let x = 0; x < 18; x++) live.deed(fart(x));
   assert.equal(sent.length, 12);
   live.leave();
   live.enter(name(9));
-  live.presence({ [name(9)]: [live.hello()] });
+  live.presence({ [name(9)]: [live.hello()], [name(1)]: [hello('ann')] });
   tick(5000);
   assert.equal(sent.length, 12);
 });
