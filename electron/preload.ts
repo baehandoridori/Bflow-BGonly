@@ -525,9 +525,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   backgroundKeptPut: (mapId: string, entry: unknown) => ipcRenderer.invoke('background-kept:put', mapId, entry, canonicalSessionEpoch),
   // 사무실 배치(이 PC 의 계정별 파일). 계정은 메인의 세션이 정한다.
   officeLayoutGet: () => ipcRenderer.invoke('office-layout:get', canonicalSessionEpoch),
-  officeLayoutPut: (saved: unknown) => ipcRenderer.invoke('office-layout:put', saved, canonicalSessionEpoch),
+  // as 는 '누구의 것'인지 어긋나면 버리는 표다(2단계부터 — 없으면 예전 그대로).
+  officeLayoutPut: (saved: unknown, as?: string) => ipcRenderer.invoke('office-layout:put', saved, canonicalSessionEpoch, as),
   officeArtGet: () => ipcRenderer.invoke('office-art:get', canonicalSessionEpoch),
-  officeArtPut: (saved: unknown) => ipcRenderer.invoke('office-art:put', saved, canonicalSessionEpoch),
+  officeArtPut: (saved: unknown, as?: string) => ipcRenderer.invoke('office-art:put', saved, canonicalSessionEpoch, as),
   // 사무실 벽의 화이트보드(공유 폴더의 번호별 파일)와 보관함(PNG).
   officeBoardRead: (board: number) => ipcRenderer.invoke('office-board:read', board, canonicalSessionEpoch),
   officeBoardWrite: (board: number, data: unknown) => ipcRenderer.invoke('office-board:write', board, data, canonicalSessionEpoch),
@@ -545,6 +546,34 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = () => callback();
     ipcRenderer.on('office-notes:changed', listener);
     return () => ipcRenderer.removeListener('office-notes:changed', listener);
+  },
+  // 사무실 '같이 있기'(2단계). 메인은 던지지 않고 안 된 까닭을 값으로 답한다. 누구인지는 메인의 세션이 정하고, as 는 어긋나면 버리는 표다.
+  officeAccessGet: (refresh?: boolean) => ipcRenderer.invoke('office-access:get', refresh === true, canonicalSessionEpoch),
+  officeAccessSetViewer: (userId: string, on: boolean) => ipcRenderer.invoke('office-access:set-viewer', userId, on, canonicalSessionEpoch),
+  officeAccessSetLive: (on: boolean) => ipcRenderer.invoke('office-access:set-live', on, canonicalSessionEpoch),
+  onOfficeAccessChanged: (callback: (access: import('../src/shared/officeTogether').OfficeAccess) => void) => {
+    const listener = (_event: unknown, access: import('../src/shared/officeTogether').OfficeAccess) => callback(access);
+    ipcRenderer.on('office-access:changed', listener);
+    return () => ipcRenderer.removeListener('office-access:changed', listener);
+  },
+  officeSceneSync: (have: unknown, as: string) => ipcRenderer.invoke('office-scene:sync', have, as, canonicalSessionEpoch),
+  officeSceneSave: (save: unknown, as: string) => ipcRenderer.invoke('office-scene:save', save, as, canonicalSessionEpoch),
+  officeMeSave: (part: 'desk' | 'avatar', value: unknown, as: string) => ipcRenderer.invoke('office-me:save', part, value, as, canonicalSessionEpoch),
+  officeChatSend: (clientId: string, body: string, as: string) => ipcRenderer.invoke('office-chat:send', clientId, body, as, canonicalSessionEpoch),
+  officeChatRead: (after: number, as: string) => ipcRenderer.invoke('office-chat:read', after, as, canonicalSessionEpoch),
+  officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
+  officeSyncFilePut: (file: unknown, as: string) => ipcRenderer.invoke('office-sync-file:put', file, as, canonicalSessionEpoch),
+  officeLayoutKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-layout:keep', saved, as, canonicalSessionEpoch),
+  officeArtKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-art:keep', saved, as, canonicalSessionEpoch),
+  officeLayoutSavedAt: (as: string) => ipcRenderer.invoke('office-layout:saved-at', as, canonicalSessionEpoch),
+  // 실시간의 다리는 이름만 먼저 놓는다 — 받는 채널은 B1 이 등록한다(그전에 부르면 invoke 는 거절된다. 화면은 그때까지 부르지 않는다).
+  officeLiveWatch: (on: boolean, at: unknown) => ipcRenderer.invoke('office-live:watch', on, at, canonicalSessionEpoch),
+  officeLiveMove: (move: unknown) => ipcRenderer.send('office-live:move', move, canonicalSessionEpoch),
+  officeLiveMeter: () => ipcRenderer.invoke('office-live:meter', canonicalSessionEpoch),
+  onOfficeLive: (callback: (event: import('../src/shared/officeLive').OfficeLiveEvent) => void) => {
+    const listener = (_event: unknown, live: import('../src/shared/officeLive').OfficeLiveEvent) => callback(live);
+    ipcRenderer.on('office-live:event', listener);
+    return () => ipcRenderer.removeListener('office-live:event', listener);
   },
   onBackgroundChanged: (callback: () => void) => {
     const listener = () => callback();
