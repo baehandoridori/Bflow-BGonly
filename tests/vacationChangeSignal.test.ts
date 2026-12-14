@@ -108,6 +108,7 @@ const CONSUMERS = [
   'src/components/widgets/CalendarWidget.tsx',
   'src/components/widgets/VacationWidget.tsx',
   'src/components/settings/ProfileSection.tsx',
+  'src/features/office/useOfficeLeave.ts',
 ];
 
 for (const file of CONSUMERS) {

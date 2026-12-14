@@ -8,7 +8,7 @@ import test, { mock } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { OFFICE_ACCESS_CLOSED, OFFICE_OWNER_USER_ID } from '../src/shared/officeTogether.ts';
-import { togetherArt, togetherAvatar, togetherDeskArt, togetherLayout } from './fixtures/office/together-cases.ts';
+import { togetherArt, togetherAvatar, togetherDeskArt, togetherDoodle, togetherLayout } from './fixtures/office/together-cases.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const modules = new Map<string, Promise<any>>();
@@ -46,6 +46,8 @@ const sceneSave = (over: Record<string, unknown> = {}) => ({ expected: 3, reques
 const good: Record<string, unknown> = {
   office_session_access: accessRow(), office_session_viewer_set: accessRow({ owner: true }), office_session_live_set: accessRow({ owner: true }), office_session_sync: syncRow(),
   office_session_scene_save: { version: 4, savedAt: '2026-12-14T03:00:00+00:00', arts: { 'art-s11-1': 4 } }, office_session_me_save: { version: 2 }, office_session_title_set: { titles: {} },
+  office_session_doodle_save: { version: 3, at: '2026-12-16T03:00:00+00:00' }, office_session_sticky_add: { id: ID, by: 'alice', text: '커피 고마워요', color: 'pink', at: '2026-12-16T03:00:00+00:00' },
+  office_session_sticky_remove: { id: ID }, office_session_loose_set: { ok: true },
   office_session_chat_send: chatLine, office_session_chat_read: { day: '2026-12-14', lines: [chatLine] },
 };
 type Call = { name: string; args: Record<string, unknown>; signal: AbortSignal };
@@ -231,6 +233,38 @@ test('서버 통로: 칭호는 다듬어서 글과 색으로 보내고(떼면 �
   assert.equal(server.calls.length, 3);
 });
 
+test('서버 통로: 낙서 · 쪽지 · 물건 — 서버 글의 이름과 인자 그대로 부르고, 모양이 어긋난 것은 보내지 않는다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), drawn = togetherDoodle('A'), token = { p_session_token: tokenOf('alice') };
+  for (const data of [drawn, null]) assert.deepEqual(await store.doodleSave('alice', 'bob', 2, data), { ok: true, value: good.office_session_doodle_save });
+  assert.deepEqual(await store.stickyAdd('alice', 'bob', ID, '  커피\n고마워요 ', 'pink'), { ok: true, value: good.office_session_sticky_add });
+  assert.deepEqual(await store.stickyRemove('alice', ID), { ok: true, value: { id: ID } });
+  for (const at of [{ x: 3.5, z: -4, extra: 1 }, null]) assert.deepEqual(await store.looseSet('alice', ['bob', 'mug', 1, 2], at), { ok: true, value: { ok: true } });
+  assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args]), [
+    ['office_session_doodle_save', { ...token, p_user_id: 'bob', p_expected: 2, p_data: drawn }], ['office_session_doodle_save', { ...token, p_user_id: 'bob', p_expected: 2, p_data: null }],
+    ['office_session_sticky_add', { ...token, p_user_id: 'bob', p_id: ID, p_body: '커피 고마워요', p_color: 'pink' }], ['office_session_sticky_remove', { ...token, p_id: ID }],
+    ['office_session_loose_set', { ...token, p_owner_id: 'bob', p_kind: 'mug', p_x: 1, p_z: 2, p_at_x: 3.5, p_at_z: -4 }], ['office_session_loose_set', { ...token, p_owner_id: 'bob', p_kind: 'mug', p_x: 1, p_z: 2, p_at_x: null, p_at_z: null }],
+  ]);
+  const sql = read('DEVLOG/migrations/2026-12-16-office-desk-fun.sql');
+  for (const { name, args } of server.calls) assert.deepEqual(Object.keys(args), new RegExp(`FUNCTION public\\.${name}\\(([^)]*)\\)`).exec(sql)?.[1].match(/p_\w+/g), name);
+  const sent = server.calls.length, bad: Promise<any>[] = [
+    ...[['', 0, drawn], [7, 0, drawn], ['bob', -1, drawn], ['bob', 1.5, drawn], ['bob', null, drawn], ['bob', 0, undefined], ['bob', 0, 'AAAA'], ['bob', 0, drawn.slice(1) + '\n']].map(([who, expected, data]) => store.doodleSave('alice', who, expected, data)),
+    ...[['', ID, '글', 'pink'], ['bob', 'x', '글', 'pink'], ['bob', ID, ' \n', 'pink'], ['bob', ID, 7, 'pink'], ['bob', ID, '글', 'Pink'], ['bob', ID, '글', undefined]].map(([who, id, text, color]) => store.stickyAdd('alice', who, id, text, color)),
+    ...['x', null, 7].map((id) => store.stickyRemove('alice', id)),
+    ...[[null, null], [['bob', 'mug', 1], null], [['bob', '머그', 1, 2], null], [['bob', 'mug', 1.5, 2], null], [['bob', 'mug', 1, 2], undefined], [['bob', 'mug', 1, 2], { x: 1 }], [['bob', 'mug', 1, 2], { x: Infinity, z: 1 }]].map(([of, at]) => store.looseSet('alice', of, at)),
+  ];
+  for (const [n, answer] of (await Promise.all(bad)).entries()) { assert.equal(answer.why, 'refused', `${n}`); assert.match(answer.message, /[가-힣]/, `${n}`); }
+  assert.equal(server.calls.length, sent);
+});
+
+test('서버 통로: 맞출 때 낙서의 번호 · 쪽지의 표식 · 물건의 물음은 그대로 가고, 모양이 어긋난 줄만 빠진다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), plain = { scene: 0, pending: [], arts: {}, people: {} };
+  await store.sync('alice', { ...plain, doodles: { bob: 3, odd: '3', less: -1 }, stickies: { bob: 'abc123', odd: 3, long: 'x'.repeat(65) }, loose: true });
+  await store.sync('alice', { ...plain, doodles: {}, stickies: {}, loose: 'yes' });
+  assert.deepEqual(server.calls.map((call: any) => call.args.p_have), [{ ...plain, doodles: { bob: 3 }, stickies: { bob: 'abc123' }, loose: true }, { ...plain, doodles: {}, stickies: {} }]);
+});
+
 // ─── 채널 ───
 
 /** 예약된 것 말고 이미 풀린 약속들을 모두 흘려보낸다. 시계는 가짜여도 setImmediate 는 진짜다. */
@@ -267,11 +301,16 @@ const { room: _room, ...seen } = accessRow();
 /** 화면이 보는 출입. */
 const view = (over: Record<string, unknown> = {}) => ({ ...seen, canSave: true, ...over });
 const READS = 40;
+/** 책상에서 놀기의 부르기 넷. */
+const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, as: unknown) => [
+  app.call('office-doodle:save', 'bob', 0, null, as, 4), app.call('office-sticky:add', 'bob', ID, '글', 'pink', as, 4), app.call('office-sticky:remove', ID, as, 4), app.call('office-loose:set', ['bob', 'mug', 1, 2], null, as, 4),
+];
 
-channelTest('채널: 아홉 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 열세 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-me:save', 'office-scene:save', 'office-scene:sync', 'office-title:set',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
+    'office-sticky:add', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);
   assert.deepEqual(first, { ok: true, value: view() });
@@ -296,6 +335,7 @@ channelTest('채널: 다른 화면(epoch)이나 다른 사람(as)의 요청은 �
     const calls = [
       app.call('office-scene:sync', {}, as, 4), app.call('office-scene:save', sceneSave(), as, 4), app.call('office-me:save', 'desk', null, as, 4),
       app.call('office-chat:send', ID, '안녕', as, 4), app.call('office-chat:read', 0, as, 4), app.call('office-title:set', 'alice', null, as, 4),
+      ...fun(app, as),
     ];
     for (const answer of await Promise.all(calls)) assert.equal(answer.why, 'held', String(as));
   }
@@ -785,14 +825,26 @@ channelTest('칭호의 서버 글이 아직 없는 서버: 칭호만 안 되고(
   assert.deepEqual([app.main.access().access.allowed, app.sent.length], [true, told]);
 });
 
-channelTest('개발 실행: 서버에 쓰는 여섯은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
+channelTest('책상에서 놀기의 서버 글이 아직 없는 서버: 그 넷만 안 되고(not-ready), 사무실은 열린 채다 · 남이 먼저 그렸으면 conflict 다', async () => {
+  const app = await open();
+  await app.get();
+  app.server.answer = ({ name }: any) => (/doodle|sticky|loose/.test(name) ? fail('PGRST202') : undefined);
+  const told = app.sent.length;
+  assert.deepEqual((await Promise.all(fun(app, 'alice'))).map((answer) => answer.why), ['not-ready', 'not-ready', 'not-ready', 'not-ready']);
+  assert.deepEqual([app.main.access().access.allowed, app.sent.length], [true, told]);
+  app.server.answer = ({ name }: any) => (name === 'office_session_doodle_save' ? fail('PT409', '그사이 다른 사람이 먼저 그렸어요.') : undefined);
+  const [drawn, ...rest] = await Promise.all(fun(app, 'alice'));
+  assert.deepEqual([drawn.why, drawn.message, rest.every((answer) => answer.ok)], ['conflict', '그사이 다른 사람이 먼저 그렸어요.', true]);
+});
+
+channelTest('개발 실행: 서버에 쓰는 열은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
   const app = await open({ packaged: false });
   assert.deepEqual(await app.get(), { ok: true, value: view({ canSave: false }) });
   assert.equal((await app.sync()).value.access.canSave, false);
   const reads = app.server.calls.length;
   const writes = [
     app.call('office-access:set-viewer', 'bob', true, 4), app.call('office-access:set-live', true, 4), app.save(), app.call('office-me:save', 'desk', null, 'alice', 4), app.say(),
-    app.call('office-title:set', 'alice', { text: '방구대장', tone: 0 }, 'alice', 4),
+    app.call('office-title:set', 'alice', { text: '방구대장', tone: 0 }, 'alice', 4), ...fun(app, 'alice'),
   ];
   for (const answer of await Promise.all(writes)) {
     assert.equal(answer.why, 'held');
@@ -816,6 +868,7 @@ channelTest('어떤 답 · 알림 · 로그에도 토큰과 방 이름이 실리
     for (const work of [
       () => app.get(true), () => app.call('office-access:set-viewer', 'bob', true, 4), () => app.call('office-access:set-live', true, 4), () => app.sync({ chat: 0 }), app.save,
       () => app.call('office-me:save', 'avatar', togetherAvatar('A'), 'alice', 4), () => app.call('office-title:set', 'alice', null, 'alice', 4), app.say, app.read,
+      () => Promise.all(fun(app, 'alice')),
     ]) answers.push(await work());
     await pass(60_000);
   };
@@ -823,7 +876,7 @@ channelTest('어떤 답 · 알림 · 로그에도 토큰과 방 이름이 실리
   for (const code of ['', '42501', 'PGRST202', 'PT409', '22023', '22P02']) { app.server.answer = () => fail(code, '서버의 말'); await all(); }
   app.server.answer = () => { throw new Error(`fetch failed ${tokenOf('alice')} ${ROOM}`); };
   await all();
-  assert.equal(answers.length, 72);
+  assert.equal(answers.length, 80);
   assert.ok(app.server.calls.every((call) => call.args.p_session_token === tokenOf('alice')));
   const out = JSON.stringify([answers, app.sent, logs]);
   assert.ok(app.sent.length > 0 && out.includes('"allowed":true'), '볼 것이 있는 글이다');
@@ -898,6 +951,8 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     ['officeSceneSync', [{ scene: 1 }, 'alice'], ['office-scene:sync', { scene: 1 }, 'alice']], ['officeSceneSave', [save, 'alice'], ['office-scene:save', save, 'alice']],
     ['officeMeSave', ['desk', desk, 'alice'], ['office-me:save', 'desk', desk, 'alice']],
     ['officeTitleSet', ['bob', title, 'alice'], ['office-title:set', 'bob', title, 'alice']], ['officeChatSend', [ID, '안녕', 'alice'], ['office-chat:send', ID, '안녕', 'alice']],
+    ['officeDoodleSave', ['bob', 2, null, 'alice'], ['office-doodle:save', 'bob', 2, null, 'alice']], ['officeStickyAdd', ['bob', ID, '안녕', 'pink', 'alice'], ['office-sticky:add', 'bob', ID, '안녕', 'pink', 'alice']],
+    ['officeStickyRemove', [ID, 'alice'], ['office-sticky:remove', ID, 'alice']], ['officeLooseSet', [['bob', 'mug', 1, 2], { x: 3, z: 4 }, 'alice'], ['office-loose:set', ['bob', 'mug', 1, 2], { x: 3, z: 4 }, 'alice']],
     ['officeChatRead', [3, 'alice'], ['office-chat:read', 3, 'alice']], ['officeSyncFileGet', ['alice'], ['office-sync-file:get', 'alice']],
     ['officeSyncFilePut', [file, 'alice'], ['office-sync-file:put', file, 'alice']], ['officeLayoutKeep', [null, 'alice'], ['office-layout:keep', null, 'alice']],
     ['officeArtKeep', [null, 'alice'], ['office-art:keep', null, 'alice']], ['officeLayoutSavedAt', ['alice'], ['office-layout:saved-at', 'alice']],

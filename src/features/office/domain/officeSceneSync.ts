@@ -117,7 +117,7 @@ export interface OfficeSceneCopy {
   doodles: OfficeSceneSyncState['doodles'];
   stickies: OfficeSceneSyncState['stickies'];
   loose: OfficeSceneSyncState['loose'];
-  /** 안쪽에서 이어 쓰는 값. 밖에서 보지 않는다. unsent: desk 는 아직 서버에 못 간 것이다. stickyMarks: 쥔 쪽지의 표식. day: 떠난 날(한국). */
+  /** 안쪽에서 이어 쓰는 값. 밖에서 보지 않는다. unsent: desk 는 아직 서버에 못 간 것이다. stickyMarks: 쥔 쪽지의 표식. day: loose 를 받은 날(한국). */
   inner: { body: OfficeServerBody | null; deskVersion: number; unsent: boolean; numbers: Record<string, [number, number]>; later: boolean; stickyMarks: Record<string, string>; day: string };
 }
 
@@ -410,6 +410,8 @@ export class OfficeSceneSync {
   private stickies: ReadonlyMap<string, readonly OfficeSticky[]> | null = null;
   private stickyMarks: Record<string, string> = {};
   private loose: readonly OfficeLooseRow[] | null = null;
+  /** loose 가 어느 날의 것인지(한국). */
+  private looseDay = '';
   private readonly errands: (() => Promise<void>)[] = [];
 
   private readonly notes = { scene: '', desk: '', avatar: '' };
@@ -448,7 +450,8 @@ export class OfficeSceneSync {
       if (!this.off()) {
         this.doodles = copy.doodles; this.stickies = copy.stickies; this.stickyMarks = { ...copy.inner.stickyMarks };
         // 물건은 날이 바뀌면 제자리다: 어제의 자리를 잠깐이라도 보이지 않는다.
-        this.loose = copy.loose && copy.inner.day !== officeKoreanDay(this.clock.now()) ? [] : copy.loose;
+        this.looseDay = officeKoreanDay(this.clock.now());
+        this.loose = copy.loose && copy.inner.day !== this.looseDay ? [] : copy.loose;
       }
       for (const [id, person] of copy.people) this.cache.set(id, person);
       // 명단 밖이던 사람의 번호는 잇지 않는다(본문을 쥐고 있지 않다).
@@ -660,7 +663,7 @@ export class OfficeSceneSync {
       people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
       inner: {
         body, deskVersion: unsent === undefined ? this.deskVersion : 0, unsent: unsent !== undefined, numbers: { ...this.numbers }, later: this.later,
-        stickyMarks: { ...this.stickyMarks }, day: officeKoreanDay(this.clock.now()),
+        stickyMarks: { ...this.stickyMarks }, day: this.looseDay,
       },
     };
   }
@@ -950,6 +953,7 @@ export class OfficeSceneSync {
     this.keepDoodles(doodles ?? null);
     this.keepStickies(stickies ?? null);
     if (JSON.stringify(loose ?? null) !== JSON.stringify(this.loose)) this.loose = loose ?? null;
+    this.looseDay = officeKoreanDay(this.clock.now());
     if (chat) { this.chatAfter = undefined; this.onChat?.(chat); }
     return true;
   }
