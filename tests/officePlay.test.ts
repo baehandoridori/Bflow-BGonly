@@ -368,6 +368,44 @@ test('달려 지나가던 사람: 남의 화면에서는 맞았어도 내 화면
   for (const pc of [a, b]) assert.deepEqual([pc.play.poseOf('c'), pc.people.get('c')!.z], [null, 13.4]);
 });
 
+test('걷다가 맞은 사람: 맞기 바로 전에 걷던 소식이 늦게 와도 그대로 넘어져 있다. 3칸 넘게 비켜 간 사람과 한참 뒤에 걷는 사람의 소식은 바로 듣는다', () => {
+  for (const [far, wait, down] of [[1.4, 0, true], [2.9, 0.4, true], [3.2, 0, false], [1.4, 0.8, false]] as const) {
+    const { pcs: [a, , c], pass, lift } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10));
+    lift(0, 1);
+    pass(0.4);
+    a.play.throwTo(1, 0);
+    for (let n = 0; n < 20 && a.play.poseOf('c') === null; n++) pass(1 / 15);
+    if (wait) pass(wait);
+    a.hear({ from: 'c', move: { x: 9 + far, z: 10, dir: 'R' }, going: true });
+    assert.equal(a.play.poseOf('c') !== null, down, `${far}칸, ${wait}초 뒤`);
+    if (!down) continue;
+    pass(4);
+    const [seen, own] = [a, c].map((pc) => pc.people.get('c')!);
+    assert.ok(Math.hypot(seen.x - own.x, seen.z - own.z) < 0.011 && !seen.moving, `${seen.x} ${own.x}`);
+  }
+});
+
+test('하루 몫을 다 쓴 사람의 던지기: 통로가 던지기를 놓기로 바꾸고 그 자리에서 되돌려 주면, 던진 사람의 화면에서도 곁에 내려선다', () => {
+  const { pcs, words, pass, lift } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10)), [a, b] = pcs;
+  lift(0, 1);
+  pass(0.4);
+  const push = words.push.bind(words);
+  words.push = (word) => {   // officeLive.ts 의 flushDeeds 가 하는 일
+    if (!('deed' in word) || word.deed.k !== 't') return push(word);
+    a.hear({ from: 'b', deed: { v: 1, k: 'l', to: 'a' } });
+    return push({ from: 'a', deed: { v: 1, k: 'l', to: 'b' } });
+  };
+  assert.equal(a.play.throwTo(1, 0), true);
+  pass(4);
+  const own = b.people.get('b')!;
+  assert.ok(Math.hypot(own.x - 5, own.z - 10) < 1);
+  for (const pc of pcs) {
+    const seen = pc.people.get('b')!;
+    assert.deepEqual([pc.play.poseOf('b'), pc.play.mine().state], [null, 'none']);
+    assert.ok(Math.hypot(seen.x - own.x, seen.z - own.z) < 0.011, `${pc.me}: ${seen.x} ${seen.z}`);
+  }
+});
+
 test('하이파이브: 둘이 마주 보고 뛰고 짝! 하고 끝난다. 다시 던져져 휘말리면 새 궤적이 이어받는다', () => {
   const { pcs: [a, b, c], pass, post, lift } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10));
   assert.equal(a.play.ask('five', 'b'), true);

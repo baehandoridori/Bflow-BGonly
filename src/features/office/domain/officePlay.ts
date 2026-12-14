@@ -29,8 +29,11 @@ export const OFFICE_PLAY = {
   carry: 1.3, lie: -0.25, down: 1,
   /** 손잡은 사람: 뒤 · 옆으로 떨어진 거리, 따라붙는 빠르기(초당 몫), 벌어져도 되는 거리, 이보다 멀면 바로 옮긴다(칸). */
   behind: 0.78, beside: 0.72, follow: 10, slack: 0.4, leap: 2.5,
-  /** 앞서 하던 일의 소식이 늦게 온 것으로 치는 시간(초)과 거리(칸). */
-  late: 0.3, lateNear: 0.75,
+  /**
+   * 앞서 하던 일의 소식이 늦게 온 것으로 치는 시간(초)과 거리(칸). lateHit 은 맞기 바로 전에 걷던 소식이다: 움직임은 모았다 나가고(OFFICE_LIVE.gather)
+   * 하루 몫이 얼마 안 남으면 0.5초에 한 번만 나가므로(slowGap) 그만큼 더 늦을 수 있다.
+   */
+  late: 0.3, lateNear: 0.75, lateHit: 0.6,
   /** 자리와 자세가 바뀔 때 이어 주는 시간, 하이파이브의 시간(초)과 높이(칸), 휘청이 가라앉는 빠르기(초당). */
   settle: 0.15, five: 0.45, hop: 0.3, calm: 1.3,
 } as const;
@@ -161,8 +164,10 @@ export class OfficePlay implements OfficePlayApi {
     const tie = this.ties.get(u), fall = this.falls.get(u);
     if (tie && going && tie.age > OFFICE_PLAY.late) this.ties.delete(u);   // 벌써 빠져나와 걷고 있다(들리기 바로 앞의 소식은 아니다)
     if (fall) {
-      // 맞기 전에 하던 일의 소식이 이제야 온 것: 아직 구르는 중이고, 말한 자리가 맞은 자리 곁이다.
-      const { track, flight } = fall, stale = flight.age < track.to && apart(spot, { x: track.path[0], z: track.path[1] }) < OFFICE_PLAY.lateNear;
+      // 맞기 전에 하던 일의 소식이 이제야 온 것: 아직 구르는 중이고, 말한 자리가 맞은 자리 곁이다. 막 맞은 사람이 걷는다는 소식은 맞은 자리에서
+      // farthest 안이면 다 그렇다 — 그보다 멀리 비켜 간 사람만 안 넘어지고 제 자리를 알린다(knocked).
+      const { track, flight } = fall, far = apart(spot, { x: track.path[0], z: track.path[1] });
+      const stale = (flight.age < track.to && far < OFFICE_PLAY.lateNear) || (going && !track.thrown && flight.age - track.from < OFFICE_PLAY.lateHit && far <= OFFICE_PLAY.farthest);
       if (!stale && going) this.falls.delete(u);   // 그 사람의 PC 에서는 벌써 일어나 걷는다
       else if (!stale) fall.told = { x: spot.x, z: spot.z, dir: spot.dir };
     }
@@ -223,10 +228,10 @@ export class OfficePlay implements OfficePlayApi {
     // 내보낸 그 값(반올림된 것)으로 나도 계산한다.
     const deed = parseOfficeDeed({ v: 1, k: 't', to: tie.held, x: me.x, z: me.z, i, near });
     if (deed?.k !== 't') return false;
-    send(deed);
     this.resting = OFFICE_PLAY.rest;
-    if (!me.moving) this.face(me, { x: me.x + i[0], z: me.z + i[1] });
     this.launch(me.u, deed, people);
+    send(deed);   // 던진 뒤에 알린다: 하루 몫을 다 썼으면 통로가 '빠져나왔다'로 되돌려 준다(officeLive.ts 의 flushDeeds)
+    if (!me.moving) this.face(me, { x: me.x + i[0], z: me.z + i[1] });
     this.refresh();
     return true;
   }

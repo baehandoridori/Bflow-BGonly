@@ -575,6 +575,18 @@ timed('한 번짜리 일의 상한: 막히면 짧게 다시 해 보고, 줄은 �
   assert.deepEqual(spent.sent.map(({ k }) => k), ['l'], '놓았다는 것만은 나간다 — 내려놓은 사람이 남의 화면에 들린 채로 남지 않게');
 });
 
+timed("하루 몫을 다 쓴 뒤의 던지기: '놓았다'로 바꿔 내보내고, 내 화면에는 그 사람이 빠져나왔다고 알린다", () => {
+  const thrown: OfficeLiveDeed = { v: 1, k: 't', to: 'ann', x: 1, z: 2, i: [1, 0], near: [['bob', 3, 2, 0]] }, all = { [name(1)]: hello('ann'), [name(2)]: hello('bob') };
+  const spent = open(all, { usage: { billed: OFFICE_LIVE.budget } });
+  for (const deed of [fart(1), thrown, fart(2)]) spent.live.deed(deed);
+  tick(5000);
+  assert.deepEqual(spent.sent, [{ v: 1, k: 'l', to: 'ann', s: name(0) }], '버리면 던져진 사람이 남의 화면에 계속 들려 있다');
+  assert.deepEqual(spent.of('deed'), [{ t: 'deed', u: 'ann', deed: { v: 1, k: 'l', to: 'me' } }], '그대로 두면 내 화면에서만 날아가 엉뚱한 자리에 남는다');
+  const enough = open(all);
+  enough.live.deed(thrown);
+  assert.deepEqual([enough.sent, enough.of('deed')], [[{ ...thrown, s: name(0) }], []]);
+});
+
 timed('한 번짜리 일: 내 이름이 보이기 전과 떨어진 뒤에는 보내지 않고, 떠나면 줄을 비운다', () => {
   const sent: unknown[] = [], usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0 };
   const live = new OfficeLiveRoom({ me: 'me', usage, event: () => {}, out: (payload) => sent.push(payload) });
