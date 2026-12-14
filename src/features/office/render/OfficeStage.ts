@@ -89,7 +89,7 @@ import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherD
 import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
 import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
+import { officeFurniture, officeNearestOpenSeat, officePropRect, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
@@ -127,6 +127,7 @@ import {
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
+import { OFFICE_SPOT_REACH } from '../domain/officeSpot';
 import type { OfficeDeskSpot, OfficeDeskThing } from '../domain/officeSpot';
 import type { OfficeArt } from '../domain/officeSprite';
 import { officeTitleSame } from '../domain/officeTitles';
@@ -1980,7 +1981,7 @@ export class OfficeStage {
     const mine = this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
     const things = this.stepThings(), burning = this.stepSmoke();
-    if (others?.seats) { if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
+    if (others?.seats) { this.yieldSeat(); if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
     const gas = this.gas;
     let gasChanged = false;
@@ -3085,16 +3086,57 @@ export class OfficeStage {
     return tops;
   }
 
-  /** 마우스가 가리키는 남의 책상의 주인. 보이는 공간의 것만. */
-  private spotAimed(_point: OfficeAim): string | null { return null; }
-  /** F 가 닿는 남의 책상의 주인. */
-  private spotInReach(): string | null { return null; }
+  /** 마우스가 가리키는 책상의 주인: 남의 책상은 늘, 내 책상은 낙서나 쪽지가 있을 때만(없으면 예전처럼 내 책상 패널이 열린다). 보이는 공간의 것만. */
+  private spotAimed(point: OfficeAim): string | null {
+    const { spots, scene } = this;
+    if (!spots || !this.options.onOpenSpot || this.deco.getState().edit.on || (scene && !scene.spaceShows(point.x, point.z))) return null;
+    const mine = this.deskShown?.view, left = spots.get(this.myId);
+    if (mine && officeDeskAimed(mine.desk, point)) return left && (left.doodle || left.papers.length > 0) ? this.myId : null;
+    return this.othersShown?.views.find((view) => officeDeskAimed(view.desk, point))?.person ?? null;
+  }
+
+  /** F 가 닿는 남의 책상의 주인: 같은 방에서, 책상의 가장자리까지 OFFICE_SPOT_REACH 안에 있는 것 가운데 가장 가까운 것. */
+  private spotInReach(): string | null {
+    if (!this.spots || !this.options.onOpenSpot) return null;
+    const { walker } = this;
+    let best: string | null = null, near = OFFICE_SPOT_REACH;
+    for (const { desk, person } of this.othersShown?.views ?? []) {
+      const rect = officePropRect(desk);
+      if (!rect) continue;
+      const far = Math.hypot(Math.max(rect.x0 - walker.x, walker.x - rect.x1, 0), Math.max(rect.z0 - walker.z, walker.z - rect.z1, 0));
+      if (far < near && officeSameRoom(this.grid, walker, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 })) { best = person; near = far; }
+    }
+    return best;
+  }
+
   /** 그 책상의 창을 열어 달라고 한다. 열 수 있으면 true. */
-  private openSpot(_person: string): boolean { return false; }
-  /** 그 사람의 의자가 비었으면 거기에 앉는다. 앉았으면 true. */
-  sitAt(_person: string): boolean { return false; }
-  /** 통로의 소식이 올 때마다: 내가 앉아 있는 남의 자리에 주인이 왔으면 비켜 준다. */
-  private yieldSeat(): void { /* 조각 ② */ }
+  private openSpot(person: string): boolean {
+    if (this.disposed || !this.options.onOpenSpot || this.open || this.deco.getState().edit.on || this.heldState()) return false;
+    this.dropKeys();
+    this.options.onOpenSpot(person);
+    return true;
+  }
+
+  /** 그 사람의 의자가 비었으면 거기에 앉는다(내 의자는 남이 앉아 있어도 앉는다 — 그 사람이 비켜 준다). 앉았으면(이미 앉아 있어도) true. 책상 하나의 창이 낙서를 시작할 때 부른다. */
+  sitAt(person: string): boolean {
+    if (this.disposed || this.deco.getState().edit.on || this.heldState()) return false;
+    const seat = this.seatOf(this.deco.getState().deco.layout.props.find((prop) => prop.seat?.owner === person)?.id ?? null);
+    if (!seat) return false;
+    if (this.seatId === seat.id) return true;
+    if (person !== this.myId && this.people?.seatsTaken().has(seat.id)) return false;
+    this.sit(seat);
+    return true;
+  }
+
+  /** 누가 앉거나 일어났을 때마다: 내가 앉아 있는 남의 자리에 주인이 왔으면 비켜 준다. 주인이 없는 자리는 먼저 앉은 사람의 것이다. */
+  private yieldSeat(): void {
+    if (!this.seatId || !this.people?.seatsTaken().has(this.seatId)) return;
+    const owner = this.deco.getState().deco.layout.props.find((prop) => prop.id === this.seatId)?.seat?.owner;
+    if (owner !== undefined && owner !== this.myId) this.standUp();
+  }
+
+  /** '내 색'을 쥔 곳: 책상 하나의 창의 그림판이 내 캐릭터 · 내 그림의 그림판과 같은 색 열두 개를 쓴다. */
+  palette(): OfficeArtStore { return this.art; }
 
   // ─── 책상 위 물건 들기 · 던지기(v1.162.0 — 셈은 domain/officeThings.ts) ───
 

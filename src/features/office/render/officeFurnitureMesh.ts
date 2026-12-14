@@ -10,7 +10,7 @@
  * 그림마다 텍스처 하나를 쥐고, 편집기로 고치면 그 텍스처에 다시 담는다 — 놓아 둔 것을 다시 짓지 않아도 함께 바뀐다.
  * 받은 적 없는 그림으로 놓은 가구는 건너뛴다.
  */
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
+import { BoxGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
 import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'three';
 import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
@@ -63,6 +63,8 @@ export class OfficeFurnitureKit {
   private readonly deskArts = new Map<string, { size: number; texture: DataTexture; material: ShaderMaterial }>();
   /** 미리 그려 둔 책상 소품: 종류 → 상자들을 모은 형상 하나와 그 재질 · 그림(officeDeskModel). 같은 종류는 나눠 쓴다. */
   private readonly models = new Map<string, { geometry: BufferGeometry; texture: DataTexture; material: ShaderMaterial }>();
+  /** 앞을 보게 세운 또렷한 그림(모니터의 낙서 · 휴가 팻말): 열쇠 → 텍스처와 재질(picture). */
+  private readonly pictures = new Map<string, { texture: DataTexture; material: ShaderMaterial }>();
   /** 또렷한 세운 그림의 판(처음 쓸 때 만든다). */
   private fineFace: PlaneGeometry | null = null;
   /** 지금 짓는 묶음(가구 전체 또는 미리 보기)이 쓴 재질의 이름을 모으는 곳. */
@@ -103,12 +105,19 @@ export class OfficeFurnitureKit {
       for (const thing of [held.material, held.texture, held.geometry]) this.parts.release(thing);
       dropped++;
     }
+    for (const [key, held] of this.pictures) {
+      if (keep(`picture:${key}`)) continue;
+      this.pictures.delete(key);
+      this.parts.release(held.material);
+      this.parts.release(held.texture);
+      dropped++;
+    }
     return dropped;
   }
 
   /** 쥐고 있는 색 · 그림 재질의 수(점검용). */
   paintCount(): number {
-    return this.paints.size + this.sprites.size + this.models.size;
+    return this.paints.size + this.sprites.size + this.models.size + this.pictures.size;
   }
 
   private material(face: OfficeFace): MeshBasicMaterial {
@@ -237,6 +246,25 @@ export class OfficeFurnitureKit {
       this.models.set(kind, held);
     }
     this.fine(parent, held.geometry, held.material, x, y, z);
+  }
+
+  /** 또렷한 그림 한 장을 (x, y, z) 에 앞(+z)을 보게 세운다(가운데가 그 자리). key 가 같으면 같은 그림이다. 빈 점은 미리 채워서 준다 — 이 재질은 투명도를 보지 않는다. */
+  picture(parent: Group, key: string, pixels: () => OfficePixels, x: number, y: number, z: number, w: number, h: number): void {
+    this.used?.add(`picture:${key}`);
+    let held = this.pictures.get(key);
+    if (!held) {
+      const texture = this.parts.own(officeFineTexture(pixels()));
+      held = { texture, material: this.parts.own(officeDeskModelMaterial(texture, this.parts.fine)) };
+      this.pictures.set(key, held);
+    }
+    const size = `picture|${w}|${h}`;
+    let geometry = this.planes.get(size);
+    if (!geometry) {
+      geometry = this.parts.own(new PlaneGeometry(w, h));
+      geometry.setAttribute('tint', new Float32BufferAttribute(new Array<number>(12).fill(1), 3));
+      this.planes.set(size, geometry);
+    }
+    this.fine(parent, geometry, held.material, x, y, z);
   }
 
   /** 또렷한 층의 물체 하나. 도트 세계를 그리는 카메라에는 보이지 않는다. */
