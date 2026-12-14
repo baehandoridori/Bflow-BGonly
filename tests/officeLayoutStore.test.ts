@@ -345,7 +345,7 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   assert.match(preload, /officeLayoutPut: \(saved: unknown\) => ipcRenderer\.invoke\('office-layout:put', saved, canonicalSessionEpoch\)/);
   const types = readFileSync(new URL('../src/types/index.ts', import.meta.url), 'utf8');
   assert.match(types, /officeLayoutGet: \(\) => Promise<import\('\.\.\/shared\/officeLayout'\)\.OfficeSavedLayout \| null>;/);
-  assert.match(types, /officeLayoutPut: \(saved: import\('\.\.\/shared\/officeLayout'\)\.OfficeSavedLayout\) => Promise<void>;/);
+  assert.match(types, /officeLayoutPut: \(saved: import\('\.\.\/shared\/officeLayout'\)\.OfficeSavedLayout, as\?: string\) => Promise<void>;/);
   // the layout stays on this PC: main's store knows no server, and the screen saves through the bridge alone
   const storeSource = readFileSync(new URL('../electron/officeLayoutStore.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(storeSource, /supabase|fetch\(|https?:/i);

@@ -20,6 +20,20 @@ import type {
   IcsSubscriptionEvents,
   IcsSubscriptionUpdateInput,
 } from '../shared/icsApiContract';
+import type { OfficeSavedArt } from '../shared/officeArt';
+import type { OfficeSavedLayout } from '../shared/officeLayout';
+import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveMove } from '../shared/officeLive';
+import type {
+  OfficeAccess,
+  OfficeAnswer,
+  OfficeChatLine,
+  OfficeChatPage,
+  OfficeSceneSave,
+  OfficeSceneSaved,
+  OfficeSyncAnswer,
+  OfficeSyncFile,
+  OfficeSyncHave,
+} from '../shared/officeTogether';
 
 // ─── 부서 (Department) ──────────────────────
 
@@ -1068,11 +1082,14 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** The unsaved map edits this PC keeps for the signed-in account (v1.140.0): the main session names the account. */
   backgroundKeptList: () => Promise<Record<string, import('../shared/backgroundKeptEdits').KeptMapEdit>>;
   backgroundKeptPut: (mapId: string, entry: import('../shared/backgroundKeptEdits').KeptMapEdit | null) => Promise<void>;
-  /** 사무실 배치(1단계): 로그인한 계정의 이 PC 파일. 저장한 것이 없으면 null. 계정은 메인의 세션이 정한다. */
+  /**
+   * 사무실 배치(1단계): 로그인한 계정의 이 PC 파일. 저장한 것이 없으면 null. 계정은 메인의 세션이 정한다.
+   * put 의 as(없어도 된다)는 화면이 아는 계정 id — '누구인가'의 주장이 아니라, 메인의 세션과 다르면 쓰지 않고 실패로 답하는 표다.
+   */
   officeLayoutGet: () => Promise<import('../shared/officeLayout').OfficeSavedLayout | null>;
-  officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout) => Promise<void>;
+  officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout, as?: string) => Promise<void>;
   officeArtGet: () => Promise<import('../shared/officeArt').OfficeSavedArt | null>;
-  officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt) => Promise<void>;
+  officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt, as?: string) => Promise<void>;
   /** 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일(1번 = 기존 공유 화이트보드 파일). 저장한 것이 없으면 null. */
   officeBoardRead: (board: number) => Promise<unknown | null>;
   officeBoardWrite: (board: number, data: import('./whiteboard').WhiteboardData) => Promise<void>;
@@ -1088,6 +1105,33 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeNotesSetPinned: (id: string, pinned: boolean) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesDelete: (id: string) => Promise<{ ok: boolean; deleted: boolean }>;
   onOfficeNotesChanged: (callback: () => void) => () => void;
+  /**
+   * 사무실 '같이 있기'(2단계). 모두 없을 수 있다(옛 실행 파일) — 없으면 지금처럼 혼자 쓰는 사무실이다. 모양은 src/shared/officeTogether.ts ·
+   * officeLive.ts. 메인은 던지지 않고 OfficeAnswer 로 답하고, 토큰과 방 이름은 메인 밖으로 나오지 않는다. as 는 위의 put 과 같은 표다.
+   */
+  officeAccessGet?: (refresh?: boolean) => Promise<OfficeAnswer<OfficeAccess>>;
+  officeAccessSetViewer?: (userId: string, on: boolean) => Promise<OfficeAnswer<OfficeAccess>>;
+  officeAccessSetLive?: (on: boolean) => Promise<OfficeAnswer<OfficeAccess>>;
+  onOfficeAccessChanged?: (callback: (access: OfficeAccess) => void) => () => void;
+  officeSceneSync?: (have: OfficeSyncHave, as: string) => Promise<OfficeAnswer<OfficeSyncAnswer>>;
+  officeSceneSave?: (save: OfficeSceneSave, as: string) => Promise<OfficeAnswer<OfficeSceneSaved>>;
+  officeMeSave?: (part: 'desk' | 'avatar', value: unknown, as: string) => Promise<OfficeAnswer<{ version: number }>>;
+  /** 저장된 줄 하나로 답한다. clientId 는 화면이 만든 번호(UUID) — 같은 번호로 다시 보내도 한 줄이다. */
+  officeChatSend?: (clientId: string, body: string, as: string) => Promise<OfficeAnswer<OfficeChatLine>>;
+  officeChatRead?: (after: number, as: string) => Promise<OfficeAnswer<OfficeChatPage>>;
+  /** 맞춤 표(이 PC 의 office-sync 파일). 받은 값은 readOfficeSyncFile 로 읽는다. */
+  officeSyncFileGet?: (as: string) => Promise<unknown>;
+  officeSyncFilePut?: (file: OfficeSyncFile, as: string) => Promise<void>;
+  /** 고르지 않은 쪽을 이 PC 에 따로 남긴다. null 이면 지금 본 파일을 그대로 복사한다. 다 남긴 뒤에만 참. */
+  officeLayoutKeep?: (saved: OfficeSavedLayout | null, as: string) => Promise<boolean>;
+  officeArtKeep?: (saved: OfficeSavedArt | null, as: string) => Promise<boolean>;
+  /** 이 PC 의 배치 파일을 고친 때(ISO). 없으면 null. */
+  officeLayoutSavedAt?: (as: string) => Promise<string | null>;
+  /** 걷기 방송: 사무실 화면을 보는 동안 켠다. at 은 지금 자리. */
+  officeLiveWatch?: (on: boolean, at: OfficeLiveMove | null) => Promise<void>;
+  officeLiveMove?: (move: OfficeLiveMove) => void;
+  officeLiveMeter?: () => Promise<OfficeLiveMeter | null>;
+  onOfficeLive?: (callback: (event: OfficeLiveEvent) => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;

@@ -383,7 +383,7 @@ test('OA-7: main keeps the pictures in their own file per account, through the s
   assert.match(preload, /officeArtPut: \(saved: unknown\) => ipcRenderer\.invoke\('office-art:put', saved, canonicalSessionEpoch\),/);
   const types = readFileSync(new URL('../src/types/index.ts', import.meta.url), 'utf8');
   assert.match(types, /officeArtGet: \(\) => Promise<import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt \| null>;/);
-  assert.match(types, /officeArtPut: \(saved: import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt\) => Promise<void>;/);
+  assert.match(types, /officeArtPut: \(saved: import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt, as\?: string\) => Promise<void>;/);
   // nothing of it leaves this PC
   const source = readFileSync(new URL('../electron/officeLayoutStore.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /supabase|fetch\(|https?:/i);
