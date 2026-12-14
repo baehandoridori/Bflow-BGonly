@@ -49,7 +49,8 @@ export function useOfficeFocusHold(ref: RefObject<HTMLElement | null>): void {
   }, [ref]);
 }
 
-function keepTabInside(event: KeyboardEvent, panel: HTMLElement | null): void {
+/** Tab 이 패널 안에서 돌게 한다('어느 사무실을 쓸까요'도 같은 규칙을 쓴다 — ui/OfficeWhichDialog.tsx). */
+export function keepTabInside(event: KeyboardEvent, panel: HTMLElement | null): void {
   if (!panel) return;
   const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE))
     .filter((el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true' && el.getClientRects().length > 0);

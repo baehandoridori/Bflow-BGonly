@@ -418,7 +418,7 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   for (const bridge of [null, undefined, {}, { officeLayoutGet: async () => null }]) {
     const loaded = await loadOfficeDeco(bridge);
     assert.equal(loaded.deco.layout, DEFAULT_OFFICE_LAYOUT);
-    assert.deepEqual([loaded.writable, loaded.note], [false, OFFICE_DECO_NOTES.unavailable]);
+    assert.deepEqual([loaded.writable, loaded.note, loaded.stored], [false, OFFICE_DECO_NOTES.unavailable, false]);
   }
   const bridgeOf = (get: () => Promise<unknown>) => {
     const puts: unknown[] = [];
@@ -427,10 +427,12 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   // nothing saved: the first layout with its first seat, and changes will be saved
   const fresh = await loadOfficeDeco(bridgeOf(async () => null));
   assert.deepEqual([fresh.deco.layout, fresh.deco.mySeat, fresh.writable, fresh.note], [DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, true, '']);
+  assert.equal(fresh.stored, false, 'the office on the screen is the first one, not one that was read');
   // what was saved comes back; a seat that was cleared stays cleared
   const kept = await loadOfficeDeco(bridgeOf(async () => one));
   assert.deepEqual(kept.deco, { layout: one.layout, mySeat: null });
-  assert.equal(kept.writable, true);
+  assert.deepEqual([kept.writable, kept.stored], [true, true]);
+  assert.equal((await loadOfficeDeco(bridgeOf(async () => ({ ...one, myDesk: { items: [{ kind: 'mug', x: 0, z: 0 }] } })))).stored, true);
   // a piece off the floor is dropped and a seat that is no chair is cleared; a kind this version does not know stays in the
   // list (it is not drawn), so the next save does not delete it
   const mixed = saved({
@@ -445,11 +447,11 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   // an answer of the wrong shape (the bridge is checked again on this side): the first layout
   for (const answer of [{ ...one, version: 2 }, 'x', 3, { layout: one.layout }]) {
     const loaded = await loadOfficeDeco(bridgeOf(async () => answer));
-    assert.deepEqual([loaded.deco.layout, loaded.writable], [DEFAULT_OFFICE_LAYOUT, true]);
+    assert.deepEqual([loaded.deco.layout, loaded.writable, loaded.stored], [DEFAULT_OFFICE_LAYOUT, true, false]);
   }
   // the file could not be read: the first layout is shown, and saving is off so the unread file is not replaced by it
   const unread = await loadOfficeDeco(bridgeOf(async () => { throw new Error('EBUSY'); }));
-  assert.deepEqual([unread.deco.layout, unread.writable, unread.note], [DEFAULT_OFFICE_LAYOUT, false, OFFICE_DECO_NOTES.unreadable]);
+  assert.deepEqual([unread.deco.layout, unread.writable, unread.note, unread.stored], [DEFAULT_OFFICE_LAYOUT, false, OFFICE_DECO_NOTES.unreadable, false]);
   // saving: the layout and my seat under the version, through the bridge; a refusal is passed on
   const bridge = bridgeOf(async () => null);
   await saveOfficeDeco(bridge, { layout: one.layout, mySeat: null });
@@ -1287,6 +1289,14 @@ test('OL-8h: what this version writes it reads and writes again letter for lette
       rmSync(fresh, { recursive: true, force: true });
     }
   }
+});
+
+test('OL-6b: a layout is saved under the name of the account it belongs to, when the screen gives it', async () => {
+  const calls: unknown[][] = [], bridge = { officeLayoutGet: async () => null, officeLayoutPut: async (...args: unknown[]) => { calls.push(args); } };
+  const deco = { layout: DEFAULT_OFFICE_LAYOUT, mySeat: null };
+  await saveOfficeDeco(bridge, deco);
+  await saveOfficeDeco(bridge, deco, null, 'u-1');
+  assert.deepEqual(calls.map((args) => args.slice(1)), [[], ['u-1']], 'without it the call is the one it always was');
 });
 
 // ─── 'Being together' (phase 2): the side that was not chosen, and the table of what this PC has matched with the server ───

@@ -11,10 +11,10 @@ import { OFFICE_RECENT_TINTS, OfficeDecoStore } from '../src/features/office/dom
 import type { OfficeRecentColors } from '../src/features/office/domain/officeDecoStore.ts';
 import {
   OFFICE_SEAT_LABEL_LEVELS, OFFICE_SEAT_LABEL_LEVELS_FAR, OFFICE_SEAT_LABEL_SIT_LIFT, officeRoomName, officeRoomTitle, officeSeatLabelGrow, officeSeatLabelLevels,
-  officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat,
+  officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsMoved, officeSeatLabelsSat,
 } from '../src/features/office/domain/officeNames.ts';
 import type { OfficeSeatLabelBox } from '../src/features/office/domain/officeNames.ts';
-import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from '../src/features/office/officeSeatPrefs.ts';
+import { officeSeatNamesFromPrefs, officeSeatNamesShown, saveOfficeSeatNames, saveOfficeStartAtDesk } from '../src/features/office/officeSeatPrefs.ts';
 import { assertReleasedReadLayout, assertReleasedReadLayoutByVersion } from './helpers/officeReleased.ts';
 
 // Round 3, piece 3-4: one colour picker with one list of recent colours, room names, and name tags on seats.
@@ -511,4 +511,23 @@ test('long names seen from far away do not pile up: more steps while the tags ar
   // the layer asks for the extra steps only while it draws the tags bigger; close up nothing changes
   const render = readFileSync(new URL('../src/features/office/render/officeSeatLabels.ts', import.meta.url), 'utf8');
   assert.match(render, /\}\)\), step, undefined, far > 1 \? OFFICE_SEAT_LABEL_LEVELS_FAR : OFFICE_SEAT_LABEL_LEVELS\);/);
+});
+
+test('seen together: a seat shows its owner\'s name, a written name comes first, and an account that is gone shows nothing', () => {
+  const seat = (id: string, x: number, tag?: { name?: string; owner?: string }) => ({ id, kind: 'chair', x, z: 2, rot: 0 as const, ...(tag ? { seat: tag } : {}) });
+  const props = [seat('a', 0, { owner: 'u-1' }), seat('b', 2, { owner: 'u-2' }), seat('c', 4, { name: '회의용', owner: 'u-3' }), seat('d', 6, { name: '손님 자리' }), seat('e', 8, { owner: 'gone' }), seat('f', 10)];
+  const names: Record<string, string> = { 'u-1': ' 김가나 ', 'u-2': '이다라', 'u-3': '박마바' };
+  const labels = officeSeatLabelsFor(props, 'u-2', (id) => names[id]);
+  assert.deepEqual(labels.map(({ id, text, mine }) => [id, text, mine]), [['a', '김가나', false], ['b', '이다라', true], ['c', '회의용', false], ['d', '손님 자리', false]]);
+  // where a tag stands is where it always stood
+  const alone = officeSeatLabels(props, 'b', '이다라');
+  assert.deepEqual(labels.find((label) => label.id === 'b'), alone.find((label) => label.id === 'b'));
+  assert.deepEqual(officeSeatLabelsFor(props, 'nobody', () => null).map((label) => [label.id, label.mine]), [['c', false], ['d', false]]);
+  const long = officeSeatLabelsFor([seat('a', 0, { owner: 'u' })], 'u', () => '가'.repeat(80))[0].text;
+  assert.equal([...long].length, OFFICE_SEAT_NAME_MAX, 'cut like a written one');
+});
+
+test('seat names are off for the owner and on for a guest until they choose for themselves', () => {
+  for (const unset of [null, undefined, {}, { officeSeatNames: 'yes' }]) assert.deepEqual([officeSeatNamesShown(unset, true), officeSeatNamesShown(unset, false)], [false, true]);
+  for (const owner of [true, false]) assert.deepEqual([true, false].map((officeSeatNames) => officeSeatNamesShown({ officeSeatNames }, owner)), [true, false]);
 });

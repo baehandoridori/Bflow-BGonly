@@ -768,3 +768,20 @@ test('the picture of the desk in the panel: taken with the furniture\'s own way 
   }
   assert.equal(officeSketchShot(() => undefined, { cell: 64 }), null);
 });
+
+test('a desk that came from another PC replaces mine on the screen and is not "saved" back', () => {
+  const kept: OfficeMyDesk[] = [], store = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 0 }] }, onCommit: (mine) => kept.push(mine) });
+  let heard = 0;
+  store.subscribe(() => { heard += 1; });
+  // a drag that was under way ends: letting go saves nothing over what came
+  store.move(0, 3, 3, 1, false);
+  const came: OfficeMyDesk = { items: [{ kind: 'pot', x: 2, z: 1 }], look: { screens: 0 } };
+  heard = 0;
+  store.receive(came);
+  assert.deepEqual([store.getState(), heard, kept.length], [came, 1, 0]);
+  store.commit();
+  assert.equal(kept.length, 0);
+  // the next thing I do stands on what came
+  store.add('mug', 1);
+  assert.deepEqual([kept.length, kept[0].items.map((item) => item.kind), kept[0].look], [1, ['pot', 'mug'], { screens: 0 }]);
+});
