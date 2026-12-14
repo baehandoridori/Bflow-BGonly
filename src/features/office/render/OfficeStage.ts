@@ -81,6 +81,7 @@ import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTer
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
+import { officeDoorTop } from '../domain/officeWallSkins';
 import {
   OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
@@ -88,7 +89,6 @@ import {
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
-import { officeDoorTop } from '../domain/officeWallSkins';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
