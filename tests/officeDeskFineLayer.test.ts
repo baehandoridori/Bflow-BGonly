@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DataTexture } from 'three';
+import { CustomBlending, DataTexture, OneFactor, ZeroFactor } from 'three';
 import type { Material, Mesh, ShaderMaterial } from 'three';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
@@ -96,6 +96,8 @@ test('a drawing goes between sixteen, sixty-four and a hundred and twenty-eight 
     assert.equal(more.length, 0);
     assert.equal(map.image.width, size);
     assert.deepEqual([one.layers.isEnabled(OFFICE_FINE_LAYER), one.layers.isEnabled(0), scene.fineShown()], [size !== 16, size === 16, size !== 16], `${size} dots`);
+    // the see-through edge of a fine picture covers fewer samples; it does not make the canvas itself see-through (the page would shine in)
+    if (size !== 16) { const { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha } = one.material as Material; assert.deepEqual([blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha], [CustomBlending, OneFactor, ZeroFactor, ZeroFactor, OneFactor]); }
     assert.equal(gone, was ? 2 : 0);
     // painted again at the same size: in place
     const version = map.version;

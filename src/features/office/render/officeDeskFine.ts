@@ -16,8 +16,8 @@
  * 꼭짓점에, 붙이는 그림은 한 장에 모아 담는다.
  */
 import {
-  AlwaysStencilFunc, BoxGeometry, BufferGeometry, DataTexture, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, PlaneGeometry, ReplaceStencilOp,
-  ShaderMaterial, Sphere, Vector2, Vector3,
+  AlwaysStencilFunc, BoxGeometry, BufferGeometry, CustomBlending, DataTexture, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, OneFactor, PlaneGeometry,
+  ReplaceStencilOp, ShaderMaterial, Sphere, Vector2, Vector3, ZeroFactor,
 } from 'three';
 import type { Texture } from 'three';
 import { createOfficePixels } from '../domain/officePixels.ts';
@@ -123,11 +123,15 @@ export function officeDeskModelMaterial(map: Texture, view: OfficeFineView): Sha
   });
 }
 
-/** 또렷한 세운 그림의 재질(width · height 는 칸). officeFineFace 의 판에 건다. */
+/**
+ * 또렷한 세운 그림의 재질(width · height 는 칸). officeFineFace 의 판에 건다. 투명도는 점의 덮인 정도(alphaToCoverage)로만 쓰고 화면에는 적지
+ * 않는다(화면의 것을 그대로 둔다): 적으면 옅은 가장자리로 캔버스 뒤의 앱 바탕색이 비쳐, 밝은 화면에서 그림 둘레에 흰 테가 생긴다.
+ */
 export function officeFineArtMaterial(map: Texture, width: number, height: number, view: OfficeFineView): ShaderMaterial {
   return new ShaderMaterial({
     uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, low: view.low, lens: view.lens, hard: view.hard },
-    vertexShader: ART_VERTEX, fragmentShader: ART_FRAGMENT, alphaToCoverage: true, ...STAMP,
+    vertexShader: ART_VERTEX, fragmentShader: ART_FRAGMENT, alphaToCoverage: true,
+    blending: CustomBlending, blendSrc: OneFactor, blendDst: ZeroFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, ...STAMP,
   });
 }
 
