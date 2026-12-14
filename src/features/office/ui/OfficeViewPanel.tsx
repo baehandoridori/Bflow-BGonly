@@ -9,12 +9,16 @@
  * 돌려 보기: 왼쪽 · 오른쪽으로 90도씩 네 방향(domain/officeTurn.ts). 무대에서는 Q · E 키다. 작은 나침반의 표시가 북쪽이 화면의
  * 어느 쪽인지 가리키고, 같은 것을 글로도 적는다(읽어 주는 것은 글이다). 표시는 움직이지 않고 바로 그쪽을 가리킨다 — 도는 것은
  * 사무실이다. '처음으로'는 시점과 방향을 함께 되돌린다.
+ *
+ * 마우스로도 같은 값을 바꾼다(무대에서 오른쪽 단추로 끌기 · 휠 · 가운데 단추 — domain/officeViewMouse.ts): 그때도 이 패널의 숫자 ·
+ * 나침반 · 고른 줄이 바로 따라간다(OfficeView 가 같은 angle · turn 을 내려 준다). 쓰는 법은 '돌려 보기' 아래 한 줄로 적는다.
  */
 import { useId } from 'react';
 import { OFFICE_VIEW_DEFAULT, OFFICE_VIEW_FOV, OFFICE_VIEW_PRESETS, OFFICE_VIEW_TILT, officeViewPresetOf, officeViewSame } from '../domain/officeCamera';
 import type { OfficeViewAngle } from '../domain/officeCamera';
 import { OFFICE_TURN_NORTH, officeTurn } from '../domain/officeTurn';
 import type { OfficeTurn } from '../domain/officeTurn';
+import { OFFICE_VIEW_MOUSE_HELP } from '../domain/officeViewMouse';
 import { OfficeSettleContext } from './OfficeDecoBits';
 import { DecoGroup, DecoHead, DecoHelp, DecoRow, DecoSteps, useOfficePanelEsc } from './OfficeDecoKit';
 
@@ -74,6 +78,7 @@ export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSe
           <button type="button" className="office-deco-btn" aria-keyshortcuts="Q" onClick={() => onTurn(officeTurn(turn - 1))}>왼쪽으로 <kbd>Q</kbd></button>
           <button type="button" className="office-deco-btn" aria-keyshortcuts="E" onClick={() => onTurn(officeTurn(turn + 1))}>오른쪽으로 <kbd>E</kbd></button>
         </div>
+        <p className="office-deco-help">{OFFICE_VIEW_MOUSE_HELP}</p>
       </section>
       <section aria-labelledby={`${id}-dials`}>
         <h2 id={`${id}-dials`}>직접 맞추기</h2>

@@ -27,6 +27,10 @@
  * 것으로 다시 짓는다(buildTurn — 낮은 턱 · 내려가는 벽 · 보이는 보드가 방향마다 다르다). 이동 키는 화면 기준이고, 마우스로 보드 ·
  * 창문 · 벽을 가리키는 계산은 '화면에서 본 틀'로 옮겨서 한다(boardAimed · ventAimed · floorPoint 의 aim.turn).
  *
+ * 마우스로 시점 조작(규칙은 domain/officeViewMouse.ts, 코드는 아래의 '마우스 시점' 묶음 한곳): 오른쪽 단추로 끌면 방향이 손을 따라 돌고
+ * (위아래는 기울기) 손을 떼면 가장 가까운 네 방향에 가서 선다. 휠은 원근(꾸미는 동안에는 예전처럼 물러나기), 가운데 단추는 '처음으로'.
+ * 끄는 동안의 어중간한 각도는 Q · E 로 돌 때와 같은 길(yaw)로 그린다 — 움직임 '최소'에서는 그리지 않고 90도씩 바로 넘어간다.
+ *
  * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
  * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
  *
@@ -88,6 +92,7 @@ import {
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
+import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheel, officeViewWheelStep } from '../domain/officeViewMouse';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
@@ -135,6 +140,13 @@ export interface OfficeStageOptions {
   viewTurn?: OfficeTurn;
   /** 키(Q · E)로 보는 방향을 돌렸다. 고른 방향을 알린다(패널의 표시와 저장). */
   onViewTurn?: (turn: OfficeTurn) => void;
+  /**
+   * 마우스로 시점을 바꿨다(오른쪽 단추로 끌기 · 휠). 고른 시점과 방향을 알린다(패널의 표시와 저장).
+   * held 면 아직 끄는 중이다 — 표시만 따라가고, 저장은 손을 뗀 뒤(held 가 거짓인 알림)에 한다.
+   */
+  onViewMouse?: (angle: OfficeViewAngle, turn: OfficeTurn, held: boolean) => void;
+  /** 무대에서 가운데 단추를 눌렀다: 시점을 처음으로 돌려 달라(시점 패널의 '처음으로'와 같은 길). */
+  onViewReset?: () => void;
   /** 그래픽 연결이 끊겨 더 그릴 수 없게 됐을 때. */
   onContextLost: () => void;
   /** F 로 할 수 있는 일이 바뀌었다(화면 아래 한 줄 안내). 없으면 ''. */
@@ -515,6 +527,8 @@ export class OfficeStage {
     canvas.addEventListener('lostpointercapture', this.onPointerCancel);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    // 마우스로 시점 조작(오른쪽 단추로 끌기 · 가운데 단추 — 아래의 '마우스 시점' 묶음). 휠은 onWheel 이 꾸미는 중이 아닐 때 넘긴다.
+    this.listenViewMouse(true);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
     try {
@@ -609,6 +623,8 @@ export class OfficeStage {
    */
   setViewTurn(turn: OfficeTurn, instant = false): void {
     if (this.disposed) return;
+    // 마우스로 끌어 돌리던 중이면 그 끌기를 먼저 끝낸다(가까운 방향에 선 것으로 치고, 거기서부터 고른 방향으로 간다).
+    this.endViewDrag();
     const next = officeTurn(turn);
     if (next !== this.turn) {
       // 가까운 쪽으로: 3(왼쪽)에서 0 으로는 오른쪽으로 한 번이다.
@@ -643,6 +659,8 @@ export class OfficeStage {
       if (this.yaw === this.yawGoal) this.yaw = this.yawGoal = this.turn;
     }
     this.snapTurn = false;
+    // 마우스로 끄는 동안에는 고른 방향의 벽을 둔다(문턱을 조금 더 지나야 넘어간다 — 문턱 위에서 손이 떨려도 벽을 거듭 짓지 않는다).
+    if (this.viewDragging()) { if (this.turn !== this.builtTurn) this.buildTurn(this.turn); return this.yaw !== before; }
     const near = officeTurn(Math.round(this.yaw));
     if (near !== this.builtTurn) this.buildTurn(near);
     return this.yaw !== before;
@@ -903,6 +921,8 @@ export class OfficeStage {
   /** 사무실 위에 무엇이 열렸는지(닫혔으면 null). 열려 있는 동안 무대는 키를 받지 않는다(F 로 보드 패널 닫기만). */
   setOpen(open: OfficeOpenKind | null): void {
     if (this.disposed || this.open === open) return;
+    // 마우스로 시점을 끌던 중에 무엇이 열리면 그 끌기는 여기서 끝낸다(가까운 방향에 선다).
+    if (open !== null) this.endViewDrag();
     this.open = open;
     // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
     this.keys.clear();
@@ -999,6 +1019,7 @@ export class OfficeStage {
     canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     canvas.removeEventListener('wheel', this.onWheel);
+    this.listenViewMouse(false);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.keys.clear();
@@ -1615,7 +1636,8 @@ export class OfficeStage {
   }
 
   private readonly onWheel = (event: WheelEvent): void => {
-    if (!this.deco.getState().edit.on) return;
+    // 걸어 다니는 동안의 휠은 시점의 것이다(가까이 · 멀리 — 아래의 '마우스 시점' 묶음). 꾸미는 동안에는 예전처럼 물러나기다.
+    if (!this.deco.getState().edit.on) { this.onViewWheel(event); return; }
     // 꾸미는 동안의 휠은 화면을 물러나게 한다(본문이 스크롤되지 않게).
     event.preventDefault();
     this.wheelSum += event.deltaY;
@@ -1623,6 +1645,174 @@ export class OfficeStage {
     const steps = Math.sign(this.wheelSum);
     this.wheelSum = 0;
     this.zoomBy(steps);
+  };
+
+  // ─── 마우스 시점: 오른쪽 단추로 끌어 돌리기 · 기울이기, 휠로 가까이 · 멀리, 가운데 단추로 처음 시점(규칙은 domain/officeViewMouse.ts) ───
+
+  /**
+   * 오른쪽 단추를 누르고 있는 동안의 것(단추를 뗄 때까지 둔다): 누른 자리(x · y)와 그때의 각도 · 기울기(yaw · tilt), 문턱을 넘어 정말
+   * 끈 것인지(moved), 단추는 아직 눌려 있지만 끌기는 이미 끝냈는지(done — 끄는 사이 키로 방향을 골랐거나 무엇이 열렸다), 끄는 동안 값을
+   * 알린 적이 있는지(told), 시작할 때 고른 방향과 시점(turn0 · angle0 — 달라진 것이 없으면 끝낼 때 알리지 않는다), 어중간한 각도를
+   * 그리는지(free — 움직임 '최소'면 거짓: 90도씩 바로 넘어간다).
+   */
+  private viewDrag: {
+    id: number; x: number; y: number; yaw: number; tilt: number; moved: boolean; done: boolean; told: boolean;
+    turn0: OfficeTurn; angle0: OfficeViewAngle; free: boolean;
+  } | null = null;
+  /** 휠을 모은 값(한 칸이 될 때까지). */
+  private viewWheel = 0;
+  /** 끈 뒤에 오른쪽 단추를 뗀 때(performance.now). 바로 뒤에 오는 오른쪽 메뉴를 띄우지 않는 데 쓴다. */
+  private viewMenuAt = -Infinity;
+
+  /** 지금 마우스로 시점을 끌고 있는가(문턱을 넘겼고 아직 끝내지 않았다). */
+  private viewDragging(): boolean {
+    const drag = this.viewDrag;
+    return !!drag && drag.moved && !drag.done;
+  }
+
+  /** 마우스 시점의 듣는 자리를 붙이고(on) 뗀다. 끌기는 캔버스가 붙잡으므로 캔버스 밖 · 창 밖에서 떼도 끝난다. */
+  private listenViewMouse(on: boolean): void {
+    const canvas = this.canvas;
+    if (on) {
+      canvas.addEventListener('pointerdown', this.onViewDown);
+      canvas.addEventListener('pointermove', this.onViewMove);
+      canvas.addEventListener('pointerup', this.onViewUp);
+      canvas.addEventListener('pointercancel', this.onViewUp);
+      // 끄는 사이 창이 마우스를 놓치면 붙잡기를 잃었다는 것만 온다: 그때도 끌기를 끝낸다(가까운 방향에 선다).
+      canvas.addEventListener('lostpointercapture', this.onViewUp);
+      canvas.addEventListener('mousedown', this.onViewPress);
+      // 끌다가 캔버스 밖(패널 위)에서 떼면 오른쪽 메뉴는 그 밑의 것에서 뜬다: 창에서 먼저 듣는다.
+      window.addEventListener('contextmenu', this.onViewMenu, true);
+      return;
+    }
+    this.viewDrag = null;
+    canvas.removeEventListener('pointerdown', this.onViewDown);
+    canvas.removeEventListener('pointermove', this.onViewMove);
+    canvas.removeEventListener('pointerup', this.onViewUp);
+    canvas.removeEventListener('pointercancel', this.onViewUp);
+    canvas.removeEventListener('lostpointercapture', this.onViewUp);
+    canvas.removeEventListener('mousedown', this.onViewPress);
+    window.removeEventListener('contextmenu', this.onViewMenu, true);
+  }
+
+  /** 오른쪽 단추를 눌렀다: 끌기를 준비한다. 문턱을 넘겨 끌기 전에는 아무것도 바꾸지 않는다(그냥 눌렀다 떼면 예전과 같다). */
+  private readonly onViewDown = (event: PointerEvent): void => {
+    if (event.button !== 2 || this.viewDrag || this.lost || !this.view) return;
+    // 무엇이 열려 있거나 글자를 치는 칸에 포커스가 있으면 받지 않는다(이 누름으로 포커스는 무대로 온다 — 다음부터 받는다).
+    if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) return;
+    // 움직임 '최소'가 아니면 지금 그리던 각도에서 이어 잡는다(Q · E 로 돌던 중이어도 그 자리에서).
+    const free = !this.reduce;
+    this.viewDrag = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, yaw: free ? this.yaw : this.turn, tilt: this.angleGoal.tilt,
+      moved: false, done: false, told: false, turn0: this.turn, angle0: this.angleGoal, free,
+    };
+    try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ }
+  };
+
+  private readonly onViewMove = (event: PointerEvent): void => {
+    const drag = this.viewDrag;
+    if (!drag || event.pointerId !== drag.id) return;
+    // 오른쪽 단추가 이미 떨어져 있으면(다른 단추와 함께 눌렀다가 먼저 뗐다) 뗀 것이다.
+    if (!(event.buttons & 2)) { this.dropViewDrag(); return; }
+    // 이미 끝낸 끌기는 단추를 뗄 때까지 아무 일도 하지 않는다. 그사이 무엇이 열렸으면 끌기를 끝낸다.
+    if (drag.done) return;
+    if (this.open !== null) { this.endViewDrag(); return; }
+    let at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, drag.moved);
+    if (!at.moved) return;
+    if (!drag.moved) {
+      // 문턱을 넘은 이때부터 끈 것이다. 누른 뒤로 Q · E 의 돌기나 시점이 더 옮겨 갔으면 지금의 값에서 잡는다(뒤로 튀지 않게).
+      drag.moved = true;
+      drag.yaw = drag.free ? this.yaw : this.turn;
+      drag.tilt = this.angleGoal.tilt;
+      at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, true);
+      this.canvas.style.cursor = 'grabbing';
+    }
+    const turn = officeViewDragTurn(this.turn, at.yaw), tilted = at.tilt !== this.angleGoal.tilt, changed = tilted || turn !== this.turn;
+    // 방향: 평소에는 손을 따라 어중간한 각도까지 그대로 그리고, 움직임 '최소'에서는 고른 방향으로 바로 넘어간다(그 사이를 그리지 않는다).
+    this.turn = turn;
+    this.yaw = this.yawGoal = drag.free ? at.yaw : turn;
+    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다.
+    this.snapCamera = true;
+    // 기울기: 막대를 끄는 것과 같다(다음 장에 바로 그 기울기).
+    if (tilted) { this.angleGoal = officeViewAngle(at.tilt, this.angleGoal.fov); this.snapAngle = true; }
+    this.wake();
+    // 패널의 표시가 따라오게 알린다(저장은 손을 뗀 뒤에).
+    if (changed) { drag.told = true; this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, true); }
+  };
+
+  private readonly onViewUp = (event: PointerEvent): void => {
+    if (this.viewDrag && event.pointerId === this.viewDrag.id) this.dropViewDrag();
+  };
+
+  /** 오른쪽 단추를 뗐다(또는 끄는 사이 붙잡기를 잃었다): 끌기를 끝내고 치운다. 끈 것이었으면 바로 뒤의 오른쪽 메뉴를 띄우지 않는다. */
+  private dropViewDrag(): void {
+    const drag = this.viewDrag;
+    if (!drag) return;
+    this.endViewDrag();
+    this.viewDrag = null;
+    try { if (this.canvas.hasPointerCapture(drag.id)) this.canvas.releasePointerCapture(drag.id); } catch { /* 이미 놓였다 */ }
+    if (drag.moved) this.viewMenuAt = performance.now();
+  }
+
+  /**
+   * 끌기를 끝낸다(손을 뗐다 · 끊겼다 · 끄는 사이 다른 길로 방향을 골랐다 · 무엇이 열렸다): 네 방향 가운데 가장 가까운 쪽에 가서 서고
+   * (움직임 '최소'면 이미 서 있다), 바뀐 것이 있으면 고른 시점과 방향을 알린다(저장은 이때 한 번 — OfficeView 가 한다).
+   * 끌지 않은 누름이면 아무 일도 하지 않는다(그 뒤에 끌면 그때부터 끈다).
+   */
+  private endViewDrag(): void {
+    const drag = this.viewDrag;
+    if (!drag || !drag.moved || drag.done) return;
+    drag.done = true;
+    this.canvas.style.cursor = this.deco.getState().edit.on ? this.editCursor : '';
+    if (drag.free) {
+      const end = officeViewDragEnd(this.turn, this.yawGoal);
+      this.turn = end.turn;
+      this.snapTurn = false;
+      // 가까운 방향으로 부드럽게 간다(stepTurn 이 Q · E 와 같은 빠르기로 옮기고, 다 가면 0~3 으로 접는다). 이미 그 각도면 접기만 한다.
+      if (this.yaw === end.yaw) this.yaw = this.yawGoal = end.turn;
+      else { this.yawGoal = end.yaw; this.swingFrom = this.yaw; this.swingT = 0; }
+    }
+    this.wake();
+    if (drag.told || this.turn !== drag.turn0 || !officeViewSame(this.angleGoal, drag.angle0)) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, false);
+  }
+
+  /** 걸어 다니는 동안의 휠: 위로 굴리면 가까이, 아래로 굴리면 멀리 — 고른 시점의 원근을 옮긴다(끝에 닿으면 멈춘다). */
+  private onViewWheel(event: WheelEvent): void {
+    const view = this.view;
+    // Ctrl+휠(화면 확대)은 건드리지 않는다. 끄는 중이거나 받을 때가 아니면(무엇이 열려 있다 · 글자를 치는 칸에 포커스) 아무 일도 하지 않는다.
+    if (!view || this.lost || event.ctrlKey || event.metaKey || this.viewDragging()) return;
+    if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) return;
+    // 본문이 스크롤되지 않게.
+    event.preventDefault();
+    const step = officeViewWheelStep(this.viewWheel, event.deltaY);
+    this.viewWheel = step.rest;
+    if (step.near === 0) return;
+    // 지금의 기울기 · 화면 크기에서 그 원근이 실제로 그려지는 화각: 화면이 달라지지 않는 구간에서는 헛돌지 않는다.
+    const halfHeight = this.viewHalfHeight(view), bounds = this.cameraBounds(), tilt = this.angleGoal.tilt;
+    const next = officeViewWheel(this.angleGoal, step.near, (fov) => officeCameraPose(this.focus, halfHeight, bounds, tilt, fov).fov);
+    if (officeViewSame(next, this.angleGoal)) return;
+    // 미리 정한 시점을 고른 것처럼 부드럽게 옮겨 간다(움직임 '최소'면 바로).
+    this.setViewAngle(next);
+    this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, false);
+  }
+
+  /**
+   * 가운데 단추: 시점을 처음으로 돌려 달라고 알린다(시점 패널의 '처음으로'와 같은 길 — OfficeView 가 한다). 누르면 켜지는 자동 스크롤
+   * (끌어서 넘기는 화살표)은 기본 동작을 막아 끈다. 그러면 포커스도 오지 않으므로 무대로 직접 가져온다(다른 단추로 무대를 누른 것과 같게).
+   */
+  private readonly onViewPress = (event: MouseEvent): void => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
+    this.host.focus({ preventScroll: true });
+    if (free && !this.viewDrag && !this.lost) this.options.onViewReset?.();
+  };
+
+  /** 오른쪽 단추로 끌고 난 바로 뒤의 오른쪽 메뉴는 띄우지 않는다. 끌지 않은 누름의 것은 그대로 둔다. */
+  private readonly onViewMenu = (event: Event): void => {
+    if (performance.now() - this.viewMenuAt > OFFICE_VIEW_MENU_MS) return;
+    this.viewMenuAt = -Infinity;
+    event.preventDefault();
   };
 
   private refreshClearColor(): void {
@@ -1789,6 +1979,8 @@ export class OfficeStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    // 오른쪽 단추로 시점을 끄는 동안에는 가리키기(미리 보기 · 손 모양)를 쉰다 — 끌기는 '마우스 시점' 묶음이 듣는다.
+    if (this.viewDragging()) return;
     if (this.deco.getState().edit.on) {
       this.deco.pointerMove(this.floorPoint(event));
       // 걷는 동안 걸어 둔 손 모양이 남아 있을 수 있다: 꾸미는 동안의 커서로 늘 다시 건다.

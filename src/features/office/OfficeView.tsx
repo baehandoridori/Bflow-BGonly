@@ -50,6 +50,7 @@ import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
 import type { OfficeTurn } from './domain/officeTurn';
+import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
 import { officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
@@ -291,6 +292,25 @@ export default function OfficeView() {
     stageRef.current?.setViewTurn(next);
     keepViewTurn(next);
   }, [keepViewTurn]);
+  /**
+   * 마우스로 시점을 바꿨다(무대가 알린다 — 오른쪽 단추로 끌기 · 휠): 패널의 표시가 바로 따라가고, 저장은 시점과 같은 길로 한 번 한다.
+   * 끄는 동안(held)에는 적지 않고, 손을 뗀 뒤(휠은 굴리기를 멈춘 뒤) VIEW_SAVE_MS 가 지나면 적는다.
+   */
+  const keepViewMouse = useCallback((angle: OfficeViewAngle, turn: OfficeTurn, held: boolean) => {
+    viewAngleKept = angle;
+    setViewAngle(angle);
+    viewTurnKept = turn;
+    setViewTurn(turn);
+    viewUnsaved.current = { ...angle, turn };
+    if (viewTimer.current !== null) { window.clearTimeout(viewTimer.current); viewTimer.current = null; }
+    if (!held) viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
+  }, [saveViewAngle]);
+  /** 시점을 처음으로(무대의 가운데 단추): 시점 패널의 '처음으로'와 같은 값을 같은 길로 — 기본 시점으로 부드럽게, 방향도 처음 방향으로. */
+  const resetView = useCallback(() => {
+    const back = officeViewReset(viewAngleKept ?? viewAngleRef.current, viewTurnKept ?? viewTurnRef.current);
+    if (back.angle) changeViewAngle(back.angle, false);
+    if (back.turn !== null) changeViewTurn(back.turn);
+  }, [changeViewAngle, changeViewTurn]);
   // 사무실을 나갈 때 아직 저장하지 않은 시점이 있으면 기다리지 않고 저장한다.
   useEffect(() => saveViewAngle, [saveViewAngle]);
   /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
@@ -458,6 +478,8 @@ export default function OfficeView() {
     try {
       stage = new OfficeStage(host, {
         deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
+        // 마우스로 시점 조작: 오른쪽 단추로 끌기 · 휠은 값을 알려 오고, 가운데 단추는 '처음으로'를 청한다.
+        onViewMouse: keepViewMouse, onViewReset: resetView,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
@@ -482,7 +504,7 @@ export default function OfficeView() {
       airSignal.set(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, keepViewTurn]);
+  }, [attempt, store, art, desk, say, airSignal, keepViewTurn, keepViewMouse, resetView]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
