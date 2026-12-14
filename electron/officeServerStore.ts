@@ -29,6 +29,8 @@ export interface OfficeServerSessionResolver {
 export type OfficeAsker = 'auto' | 'person' | 'must';
 /** 요청 문(officeServerIpc.ts 의 createOfficeRequestGate). 보내도 되면 null, 아니면 화면에 보일 까닭. lane 은 스스로 읽는 것의 줄 이름. */
 export type OfficeRequestEnter = (who: OfficeAsker, lane: string) => Promise<string | null>;
+/** 배치와 책상을 읽는 줄 둘. open 은 받아 둔 배치가 없는 첫 읽기 — 손님은 이것이 막히면 사무실이 아예 열리지 않는다. again 은 이미 연 것을 다시 읽는 것이다. */
+export const OFFICE_SYNC_LANE = { open: 'office_session_sync:open', again: 'office_session_sync' } as const;
 /** 안 된 답. */
 export type OfficeNo = Extract<OfficeAnswer<never>, { ok: false }>;
 export function officeNo(why: OfficeWhy, message: string): OfficeNo {
@@ -86,11 +88,11 @@ export function createOfficeServerStore(
    * 한 번 부른다. read 가 null 이면 답의 모양이 어긋난 것이다 — 서버에는 닿았으니 offline 이 아니고(실시간을 끄지 않는다), 보일 글도 없는
    * 조용한 실패다(refused · 빈 글). 받는 쪽은 기억해 둔 것을 지우지 않는다.
    */
-  async function ask<T>(actorId: string, who: OfficeAsker, name: string, args: Record<string, unknown>, read: (data: unknown) => T | null): Promise<OfficeAnswer<T>> {
+  async function ask<T>(actorId: string, who: OfficeAsker, name: string, args: Record<string, unknown>, read: (data: unknown) => T | null, lane = name): Promise<OfficeAnswer<T>> {
     const tokenNow = () => { try { return session.tokenFor(actorId); } catch { return null; } };
     if (tokenNow() === null) return officeNo('sign-in', OFFICE_SERVER_SAYS.signIn); // 토큰이 없으면 문 앞에서 기다릴 것도 없다
     try {
-      const held = await enter(who, name);
+      const held = await enter(who, lane);
       if (held !== null) return officeNo('held', held);
       const token = tokenNow(); // 문 앞에서 기다리는 사이 계정이 바뀌었을 수 있다
       if (token === null) return officeNo('sign-in', OFFICE_SERVER_SAYS.signIn);
@@ -122,7 +124,8 @@ export function createOfficeServerStore(
 
     sync(actorId: string, have: unknown): Promise<OfficeAnswer<NonNullable<ReturnType<typeof readOfficeSync>>>> {
       if (!isRecord(have)) return refused(OFFICE_SERVER_SAYS.request);
-      return ask(actorId, 'auto', 'office_session_sync', { p_have: syncHave(have) }, readOfficeSync);
+      const clean = syncHave(have);
+      return ask(actorId, 'auto', 'office_session_sync', { p_have: clean }, readOfficeSync, clean.scene === 0 ? OFFICE_SYNC_LANE.open : OFFICE_SYNC_LANE.again);
     },
     sceneSave(actorId: string, save: unknown): Promise<OfficeAnswer<OfficeSceneSaved>> {
       const args = sceneArgs(save);

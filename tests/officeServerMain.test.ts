@@ -700,8 +700,8 @@ channelTest('요청 문: 배치를 다시 읽는 일은 하루 2,400번에서 �
   let count = { day: '2026-12-14', requests: 2398 };
   const app = await open({ load: () => count, save: (next: typeof count) => { count = next; } });
   await app.get();
-  assert.equal((await app.sync()).ok, true, '2,400번째');
-  const held = await app.sync();
+  assert.equal((await app.sync({ scene: 3 })).ok, true, '2,400번째');
+  const held = await app.sync({ scene: 3 });
   assert.deepEqual([held.why, count.requests], ['held', 2400]);
   assert.match(held.message, /오늘/);
   assert.equal((await app.read()).ok, true);
@@ -712,6 +712,22 @@ channelTest('요청 문: 배치를 다시 읽는 일은 하루 2,400번에서 �
   assert.equal((await app.save()).ok, true);
   assert.equal((await app.say()).ok, true);
   assert.equal((await app.call('office-me:save', 'desk', null, 'alice', 4)).ok, true, '내 책상과 캐릭터도');
+});
+
+channelTest('요청 문: 받아 둔 배치가 없는 첫 읽기(손님이 사무실을 여는 것)는 2,400번을 넘은 날에도 3,000번까지 나간다 — 막으면 그날은 사무실이 열리지 않는다', async () => {
+  let count = { day: '2026-12-14', requests: 2400 };
+  const app = await open({ load: () => count, save: (next: typeof count) => { count = next; } });
+  await app.get();
+  assert.equal((await app.sync({ scene: 0 })).ok, true);
+  assert.equal((await app.sync({ scene: 3 })).why, 'held', '연 뒤의 다시 읽기는 그대로 멈춘다');
+  // 1분의 문 앞에서 기다린 첫 읽기도, 문이 열리면 나간다
+  for (let i = 2; i < READS; i++) await app.read();
+  const waiting = app.sync({ scene: 0 });
+  await pass(60_000);
+  assert.equal((await waiting).ok, true);
+  assert.deepEqual(app.server.names().filter((name: string) => name === 'sync').length, 2);
+  count = { ...count, requests: 3000 };
+  assert.equal((await app.sync({ scene: 0 })).why, 'held', '하루 3,000번은 첫 읽기도 넘지 못한다');
 });
 
 channelTest('요청 문: 하루를 다 쓴 채 처음 물으면 닫힘이지만 기억하지 않는다 — 다음 날 물으면 열린다', async () => {

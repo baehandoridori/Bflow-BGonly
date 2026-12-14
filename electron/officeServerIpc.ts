@@ -11,7 +11,7 @@ import { ipcMain } from 'electron';
 import { officeKoreanDay } from '../src/shared/officeLive';
 import { OFFICE_ACCESS_CLOSED, type OfficeAccess, type OfficeAccessAnswer, type OfficeAnswer, type OfficeSyncAnswer } from '../src/shared/officeTogether';
 import {
-  OFFICE_SERVER_SAYS, createOfficeServerStore, isOfficeNo, officeNo,
+  OFFICE_SERVER_SAYS, OFFICE_SYNC_LANE, createOfficeServerStore, isOfficeNo, officeNo,
   type OfficeAsker, type OfficeNo, type OfficeServerRpcClient, type OfficeServerSessionResolver,
 } from './officeServerStore';
 
@@ -32,15 +32,15 @@ export const OFFICE_SERVER_HELD = {
 
 /**
  * 이 PC 의 사무실 요청의 한도. 고장 난 반복이 서버를 두드리는 것을 막는 마지막 문이다 — 평소에는 닿지 않는다.
- * scene 은 배치와 책상을 다시 읽는 일(office_session_sync)이 스스로 멈추는 수다: 가장 잦은 것이 이것이라, 먼저 멈춰 채팅 읽기의 몫을 남긴다.
+ * scene 은 이미 연 배치와 책상을 다시 읽는 일(OFFICE_SYNC_LANE.again)이 스스로 멈추는 수다: 가장 잦은 것이 이것이라, 먼저 멈춰 채팅 읽기의 몫을 남긴다.
+ * 받아 둔 배치가 없는 첫 읽기는 day 까지 둔다 — 여기서 막으면 손님의 사무실이 그날은 열리지 않아, 남긴 몫도 쓸 수 없다.
  */
 export const OFFICE_REQUESTS = { minute: 40, day: 3000, scene: 2400 } as const;
-const SCENE_LANE = 'office_session_sync';
 export interface OfficeRequestDay { day: string; requests: number }
 
 /**
  * 분당 40 · 하루 3,000(한국 날짜). 앱이 스스로 읽는 것(auto)이 분당을 넘으면 줄(lane)마다 마지막 하나만 기다렸다가 문이 열릴 때 한 번 나가고,
- * 하루를 넘으면 그날은 멈춘다(배치 다시 읽기는 2,400 에서 먼저). 사람이 한 일(person)은 기다리게 하지 않고 바로 답한다(분당만 걸린다). must 는 세기만 하고 막지 않는다.
+ * 하루를 넘으면 그날은 멈춘다(이미 연 배치를 다시 읽는 일은 2,400 에서 먼저). 사람이 한 일(person)은 기다리게 하지 않고 바로 답한다(분당만 걸린다). must 는 세기만 하고 막지 않는다.
  * 하루의 수는 load · save 로 잇는다(officeUsageFile.ts). 잇지 않으면 이 실행 동안의 기억이다.
  */
 export function createOfficeRequestGate(deps: { now?: () => number; load?: () => OfficeRequestDay | null; save?: (count: OfficeRequestDay) => void } = {}) {
@@ -53,7 +53,7 @@ export function createOfficeRequestGate(deps: { now?: () => number; load?: () =>
   let sent: number[] = [], timer: ReturnType<typeof setTimeout> | null = null;
 
   const used = (day: string) => { const count = load(); return count?.day === day ? count.requests : 0; };
-  const dayIsFull = (lane: string) => used(officeKoreanDay(now())) >= (lane === SCENE_LANE ? OFFICE_REQUESTS.scene : OFFICE_REQUESTS.day);
+  const dayIsFull = (lane: string) => used(officeKoreanDay(now())) >= (lane === OFFICE_SYNC_LANE.again ? OFFICE_REQUESTS.scene : OFFICE_REQUESTS.day);
   function minuteIsFull(): boolean {
     const at = now();
     sent = sent.filter((then) => then <= at && at - then < 60_000); // 시계가 거꾸로 갔으면 앞날의 것은 버린다
