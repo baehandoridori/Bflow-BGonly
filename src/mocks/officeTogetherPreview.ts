@@ -1,0 +1,576 @@
+/**
+ * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 두 부분이다.
+ * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟을 같은 규칙과 같은 글로 흉내 낸다.
+ * 2) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
+ *
+ * 서버의 것은 localStorage 값 하나라 같은 브라우저의 창들이 나눠 본다(창마다 다른 계정으로 로그인하면 두 사람이다).
+ * 쓰기는 Web Locks 로 창끼리 줄을 세우고, 바뀌면 BroadcastChannel 로 무엇이 바뀌었는지만 알린다(내용은 싣지 않는다).
+ * 규칙을 바꿀 때는 서버 글 → tests/fixtures/office/together-cases.ts → 이 파일 차례로 고친다(같은 표를 둘 다 통과해야 한다).
+ * 진짜 앱은 이 파일을 쓰지 않는다. node --test 가 바로 읽으므로 실행 시 import 는 상대 경로와 확장자로만 한다.
+ */
+import type { ElectronAPI } from '@/types';
+import { OFFICE_ACCESS_CLOSED, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync, readOfficeSyncFile } from '../shared/officeTogether.ts';
+import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeWhy } from '../shared/officeTogether.ts';
+import { officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
+import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
+import { createUuid } from '../utils/createUuid.ts';
+import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY } from './officePreviewStore.ts';
+
+export const OFFICE_TOGETHER_PREVIEW_KEY = 'bflow:preview:office-together:v1';
+export const OFFICE_TOGETHER_PREVIEW_LOCK = 'bflow:preview:office-together';
+export const OFFICE_TOGETHER_PREVIEW_CHANNEL = 'bflow:preview:office-together:changed';
+/** 미리보기의 주인(배한솔). featureFlag.ts 의 PLAYGROUND_PREVIEW_HANSOL_USER_ID 와 같다. */
+export const OFFICE_TOGETHER_PREVIEW_OWNER = '1';
+
+// ─── 1) 서버 ───
+
+export type OfficeTogetherSignal = 'access' | 'scene' | 'chat';
+type PreviewStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
+export interface OfficeTogetherLocks { request<T>(name: string, callback: () => Promise<T>): Promise<T> }
+export interface OfficeTogetherChannel {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+}
+export interface OfficeTogetherPreviewOptions {
+  /** 지금 있는 사용자(서버의 users). 이름은 채팅에 적힌다. */
+  users: () => readonly { id: string; name: string }[];
+  owner?: string;
+  storage?: () => PreviewStorage;
+  locks?: OfficeTogetherLocks | null;
+  openChannel?: () => OfficeTogetherChannel | null;
+  now?: () => number;
+}
+
+interface ChatRow { id: number; clientId: string; userId: string; name: string; body: string; at: string }
+interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown }
+/** 서버의 표 여섯을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
+interface Tables {
+  live: boolean; room: string; viewers: string[];
+  layout: { version: number; requestId: string; format: number; layout: unknown; savedAt: string } | null;
+  arts: Record<string, { version: number; data: string }>;
+  people: Record<string, PersonRow>;
+  chat: ChatRow[]; nextChat: number;
+}
+
+/** 서버의 RAISE EXCEPTION. 던지면 그 부르기가 고친 것은 하나도 남지 않는다. */
+class Refusal extends Error {
+  readonly why: OfficeWhy;
+  constructor(why: OfficeWhy, message: string) { super(message); this.why = why; }
+}
+const refuse = (message: string): never => { throw new Refusal('refused', message); };
+const no = (why: OfficeWhy, message: string) => ({ ok: false, why, message }) as const;
+
+const DENIED = '지금은 사무실을 볼 수 없어요.';
+const SIGN_IN = '로그인 세션이 필요합니다. 다시 로그인해 주세요.';
+const CONFLICT = '다른 곳에서 먼저 바뀌었어요.';
+const BAD_SCENE = '저장할 사무실 배치의 모양이 올바르지 않아요.';
+const BAD_ART = '저장할 그림의 모양이 올바르지 않아요.';
+const BAD_DESK = '저장할 책상의 모양이 올바르지 않아요.';
+const BAD_CHAT = '채팅은 200자까지 쓸 수 있어요.';
+const LIVE_OFF = '지금은 같이 있기가 꺼져 있어요.';
+const UNREACHABLE = '미리보기의 저장 공간에 닿지 못했어요.';
+const FULL = '미리보기의 저장 공간(브라우저 5MB)이 가득 차서 저장하지 못했어요.';
+
+const POSES = ['D', 'U', 'L', 'R'] as const;
+const DAY = 86_400_000, SEOUL = 9 * 3_600_000;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+/** 정수 칸에 들어가는 수. 소수나 너무 큰 수는 서버가 부르기를 통째로 거절한다(22P02 · 22003). */
+const isInteger = (value: unknown): value is number => Number.isInteger(value) && Math.abs(value as number) < 2 ** 31;
+/** UUID 칸에 들어갔다 나온 값(소문자). UUID 가 아니면 null. */
+const uuid = (value: unknown): string | null => (typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value.toLowerCase() : null);
+/** JSONB 에 들어갔다 나온 값: 없는 칸(undefined)은 사라진다. */
+const stored = (value: unknown): unknown => JSON.parse(JSON.stringify(value) ?? 'null');
+/** JSONB 의 = : 칸의 순서는 보지 않고 배열의 순서는 본다. */
+const inOrder = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => (isRecord(item) ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item)) ?? '';
+const sameJson = (a: unknown, b: unknown): boolean => inOrder(a) === inOrder(b);
+/** octet_length(값::text). PostgreSQL 은 JSONB 를 글로 적을 때 쉼표와 쌍점 뒤에 한 칸을 둔다. */
+function jsonbBytes(value: unknown): number {
+  const spaces = (item: unknown): number => {
+    if (typeof item !== 'object' || item === null) return 0;
+    const inside = Object.values(item), commas = Math.max(0, inside.length - 1);
+    return inside.reduce((sum: number, one) => sum + spaces(one), commas + (Array.isArray(item) ? 0 : inside.length));
+  };
+  return new TextEncoder().encode(JSON.stringify(value)).length + spaces(value);
+}
+
+function isTables(value: unknown): value is Tables {
+  return isRecord(value) && typeof value.live === 'boolean' && typeof value.room === 'string' && Array.isArray(value.viewers)
+    && (value.layout === null || isRecord(value.layout)) && isRecord(value.arts) && isRecord(value.people) && Array.isArray(value.chat) && isInteger(value.nextChat);
+}
+
+/**
+ * 가짜 서버. 첫 인자 me 는 로그인한 계정의 id 이고(진짜는 세션 토큰), 로그인이 없으면 null 이다.
+ * 답의 value 는 **서버가 주는 JSON 그대로**다 — 출입의 답에 방 이름(room)이 들어 있으니, 화면에 줄 때는 다리가 뺀다.
+ */
+export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOptions) {
+  const owner = options.owner ?? OFFICE_TOGETHER_PREVIEW_OWNER, now = options.now ?? Date.now;
+  const storage = options.storage ?? (() => window.localStorage);
+  const openChannel = options.openChannel ?? (() => {
+    if (typeof BroadcastChannel === 'undefined') return null;
+    const opened = new BroadcastChannel(OFFICE_TOGETHER_PREVIEW_CHANNEL) as BroadcastChannel & { unref?: () => void };
+    opened.unref?.();
+    return opened as unknown as OfficeTogetherChannel;
+  });
+  const listeners = new Set<(what: OfficeTogetherSignal) => void>();
+  let channel: OfficeTogetherChannel | null | undefined, tail: Promise<unknown> = Promise.resolve();
+
+  const tell = (what: OfficeTogetherSignal) => { for (const listener of [...listeners]) listener(what); };
+  /** 창마다 채널 하나: 보낸 채널에는 자기 글이 돌아오지 않으므로 '누가 보냈나'를 싣지 않아도 두 번 들리지 않는다. */
+  function wire(): OfficeTogetherChannel | null {
+    if (channel !== undefined) return channel;
+    channel = openChannel();
+    channel?.addEventListener('message', ({ data }) => {
+      const what = isRecord(data) ? data.what : null;
+      if (what === 'access' || what === 'scene' || what === 'chat') tell(what);
+    });
+    return channel;
+  }
+  function inLine<T>(run: () => Promise<T>): Promise<T> {
+    const locks = options.locks === undefined ? (typeof navigator !== 'undefined' && navigator.locks) || null : options.locks;
+    if (locks) return locks.request(OFFICE_TOGETHER_PREVIEW_LOCK, run);
+    const turn = tail.then(run);
+    tail = turn.catch(() => undefined);
+    return turn;
+  }
+  const newRoom = () => createUuid().replace(/-/g, '');
+
+  function open(): Tables {
+    const text = storage().getItem(OFFICE_TOGETHER_PREVIEW_KEY);
+    if (text !== null) {
+      try { const value: unknown = JSON.parse(text); if (isTables(value)) return value; } catch { /* 깨진 글 */ }
+      storage().setItem(`${OFFICE_TOGETHER_PREVIEW_KEY}.broken`, text);
+    }
+    return { live: true, room: newRoom(), viewers: [], layout: null, arts: {}, people: {}, chat: [], nextChat: 1 };
+  }
+
+  /** 부르기 하나 = 트랜잭션 하나: 줄을 서서 읽고, 고친 것을 글 하나로 한 번에 적고, 적힌 뒤에만 알린다. */
+  async function call<T>(run: (tables: Tables, signal: (what: OfficeTogetherSignal) => void) => T): Promise<OfficeAnswer<T>> {
+    const signals: OfficeTogetherSignal[] = [];
+    const answer = await inLine(async (): Promise<OfficeAnswer<T>> => {
+      let tables: Tables;
+      try { tables = open(); } catch { return no('offline', UNREACHABLE); }
+      let value: T;
+      try { value = run(tables, (what) => signals.push(what)); } catch (error) {
+        signals.length = 0;
+        if (error instanceof Refusal) return no(error.why, error.message);
+        throw error;
+      }
+      const next = JSON.stringify(tables);
+      if (next !== storage().getItem(OFFICE_TOGETHER_PREVIEW_KEY)) {
+        try { storage().setItem(OFFICE_TOGETHER_PREVIEW_KEY, next); } catch { signals.length = 0; return no('refused', FULL); }
+      }
+      return { ok: true, value };
+    });
+    for (const what of signals) { wire()?.postMessage({ what }); tell(what); }
+    return answer;
+  }
+
+  // ── 안쪽 함수: 서버 글의 office_can_enter · office_access_of · office_person · office_chat_page ──
+
+  const isUser = (id: string) => options.users().some((user) => user.id === id);
+  const canEnter = (tables: Tables, id: string) => id === owner || (tables.viewers.includes(id) && tables.layout !== null);
+  function accessOf(tables: Tables, me: string) {
+    if (!canEnter(tables, me)) return { allowed: false };
+    return {
+      allowed: true, owner: me === owner, live: tables.live, room: tables.room, version: tables.layout?.version ?? 0, savedAt: tables.layout?.savedAt ?? null,
+      people: options.users().map((user) => user.id).filter((id) => id === owner || tables.viewers.includes(id)).sort(),
+    };
+  }
+  /** 로그인이 없거나, 계정이 지워져 세션도 함께 끝난 사람. */
+  function signedIn(me: string | null): string {
+    if (me === null || !isUser(me)) throw new Refusal('sign-in', SIGN_IN);
+    return me;
+  }
+  function person(tables: Tables, caller: string | null, ownerOnly = false): string {
+    const me = signedIn(caller);
+    if (!canEnter(tables, me)) throw new Refusal('denied', DENIED);
+    if (ownerOnly && me !== owner) throw new Refusal('denied', '사무실의 주인만 할 수 있어요.');
+    return me;
+  }
+  function chatPage(tables: Tables, after: number) {
+    const day = Math.floor((now() + SEOUL) / DAY);
+    tables.chat = tables.chat.filter((line) => Date.parse(line.at) >= day * DAY - SEOUL);
+    return { day: new Date(day * DAY).toISOString().slice(0, 10), lines: tables.chat.filter((line) => line.id > after).slice(-200) };
+  }
+  const artVersions = (tables: Tables) => Object.fromEntries(Object.entries(tables.arts).map(([id, art]) => [id, art.version]));
+
+  // ── 래퍼 여덟 ──
+
+  return {
+    /** 내가 사무실을 볼 수 있나. 로그인한 누구나 부르고, 명단 밖이면 {"allowed": false} 뿐이다. */
+    access: (me: string | null): Promise<OfficeAnswer<unknown>> => call((tables) => accessOf(tables, signedIn(me))),
+
+    viewerSet: (me: string | null, id: unknown, on: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me, true);
+      if (typeof id !== 'string' || typeof on !== 'boolean' || id === owner) return refuse('고를 사람이 올바르지 않아요.');
+      const there = tables.viewers.includes(id);
+      if (on && !there) {
+        if (!isUser(id)) return refuse('없는 사용자예요.');
+        tables.viewers.push(id);
+        signal('access');
+      } else if (!on && there) {
+        tables.viewers = tables.viewers.filter((viewer) => viewer !== id);
+        tables.room = newRoom();
+        signal('access');
+      }
+      return accessOf(tables, caller);
+    }),
+
+    liveSet: (me: string | null, on: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me, true);
+      if (typeof on !== 'boolean') return refuse('켤지 끌지가 올바르지 않아요.');
+      if (tables.live !== on) { tables.live = on; signal('access'); }
+      if (!on) tables.chat = [];
+      return accessOf(tables, caller);
+    }),
+
+    sync: (me: string | null, have: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      const caller = person(tables, me), asked = stored(have ?? {});
+      if (!isRecord(asked) || jsonbBytes(asked) > 40_000) return refuse('사무실 읽기 요청이 올바르지 않아요.');
+      const { layout } = tables, arts = isRecord(asked.arts) ? asked.arts : {}, people = isRecord(asked.people) ? asked.people : {};
+      const rows = Object.entries(tables.people).filter(([id]) => isUser(id));
+      const changed = (part: 'desk' | 'avatar') => Object.fromEntries(rows.filter(([id, row]) => {
+        const mine = people[id], version = row[`${part}Version`];
+        return version > 0 && (Array.isArray(mine) ? mine[part === 'desk' ? 0 : 1] : undefined) !== version;
+      }).map(([id, row]) => [id, row[part]]));
+      return {
+        access: accessOf(tables, caller),
+        scene: layout ? {
+          version: layout.version, format: layout.format, savedAt: layout.savedAt, mine: Array.isArray(asked.pending) && asked.pending.includes(layout.requestId),
+          ...(asked.scene !== layout.version && { layout: layout.layout }),
+        } : { version: 0 },
+        arts: { now: artVersions(tables), changed: Object.keys(tables.arts).sort().filter((id) => arts[id] !== tables.arts[id].version).map((id) => ({ id, data: tables.arts[id].data })) },
+        people: { now: Object.fromEntries(rows.map(([id, row]) => [id, [row.deskVersion, row.avatarVersion]])), desks: changed('desk'), avatars: changed('avatar') },
+        chat: tables.live && typeof asked.chat === 'number' ? chatPage(tables, asked.chat) : null,
+      };
+    }),
+
+    sceneSave: (me: string | null, save: OfficeSceneSave): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      person(tables, me, true);
+      const { expected, format } = save, requestId = uuid(save.requestId), unanswered = (save.unanswered ?? []).map(uuid), layout = stored(save.layout), arts = stored(save.arts ?? []), cur = tables.layout;
+      if (!isInteger(expected) || expected < 0 || !requestId || unanswered.includes(null) || unanswered.length > 20 || !isInteger(format) || format < 1
+        || !isRecord(layout) || jsonbBytes(layout) > 400_000 || layout.version !== 1 || !Array.isArray(layout.rooms) || layout.rooms.length < 1
+        || !Array.isArray(layout.props) || !Array.isArray(layout.wallItems) || !Array.isArray(arts)) return refuse(BAD_SCENE);
+      if (cur?.requestId !== requestId) {
+        if ((cur?.version ?? 0) !== expected && !(cur && unanswered.includes(cur.requestId))) throw new Refusal('conflict', CONFLICT);
+        if (cur && cur.format > format) return refuse('더 새로운 버전에서 저장한 사무실이에요. 앱을 업데이트한 뒤에 꾸며 주세요.');
+        const version = (cur?.version ?? 0) + 1;
+        let changed = !cur || cur.format !== format || !sameJson(cur.layout, layout) || unanswered.length > 0;
+        for (const art of arts) {
+          const { id, data } = isRecord(art) ? art : { id: null, data: null };
+          if (typeof id !== 'string' || !/^art-[sf][12][12]-[1-9][0-9]{0,5}$/.test(id) || typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+            || data.length !== Math.ceil(Number(id[5]) * Number(id[6]) * 4096 / 3) * 4) return refuse(BAD_ART);
+          if (tables.arts[id]?.data !== data) { tables.arts[id] = { version, data }; changed = true; }
+        }
+        for (const id of Object.keys(tables.arts)) if (save.drop?.includes(id)) { delete tables.arts[id]; changed = true; }
+        if (Object.keys(tables.arts).length > 60) return refuse('그림은 60개까지 만들 수 있어요.');
+        if (changed) {
+          tables.layout = { version, requestId, format, layout, savedAt: new Date(now()).toISOString() };
+          signal(cur ? 'scene' : 'access');
+        }
+      }
+      return { version: tables.layout!.version, savedAt: tables.layout!.savedAt, arts: artVersions(tables) };
+    }),
+
+    meSave: (me: string | null, part: unknown, value: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me);
+      let next = stored(value ?? null);
+      if ((part !== 'desk' && part !== 'avatar') || (next !== null && !isRecord(next))) return refuse('저장할 내용의 모양이 올바르지 않아요.');
+      if (part === 'desk' && next) {
+        const { items, arts = [] } = next;
+        if (jsonbBytes(next) > 24_000 || !Array.isArray(items) || items.length > 10 || !Array.isArray(arts) || arts.length > 12
+          || arts.some((art) => !isRecord(art) || !/^drawn-[1-9][0-9]{0,3}$/.test(String(art.id)) || typeof art.data !== 'string' || art.data.length !== 1368)) return refuse(BAD_DESK);
+      } else if (part === 'avatar' && next) {
+        const avatar = next;
+        if (POSES.some((pose) => typeof avatar[pose] !== 'string' || !/^[A-Za-z0-9+/]{8192}$/.test(avatar[pose] as string))) return refuse('저장할 캐릭터의 모양이 올바르지 않아요.');
+        next = Object.fromEntries(POSES.map((pose) => [pose, avatar[pose]]));
+      }
+      const row = tables.people[caller] ??= { deskVersion: 0, desk: null, avatarVersion: 0, avatar: null }, number = `${part}Version` as const;
+      if (row[number] === 0 || !sameJson(row[part], next)) { row[number]++; row[part] = next; signal('scene'); }
+      return { version: row[number] };
+    }),
+
+    chatSend: (me: string | null, clientId: unknown, body: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me), id = uuid(clientId);
+      const text = typeof body === 'string' ? body.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim() : '';
+      if (!id || text === '' || [...text].length > 200) return refuse(BAD_CHAT);
+      if (!tables.live) return refuse(LIVE_OFF);
+      const sent = tables.chat.find((line) => line.clientId === id);
+      if (sent) return sent.userId === caller ? sent : refuse('채팅을 보낼 수 없어요.');
+      if (tables.chat.filter((line) => line.userId === caller && Date.parse(line.at) > now() - 10_000).length >= 5) return refuse('조금만 천천히 말해 주세요.');
+      const line: ChatRow = { id: tables.nextChat++, clientId: id, userId: caller, name: options.users().find((user) => user.id === caller)!.name, body: text, at: new Date(now()).toISOString() };
+      tables.chat.push(line);
+      signal('chat');
+      return line;
+    }),
+
+    chatRead: (me: string | null, after: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      person(tables, me);
+      return tables.live ? chatPage(tables, typeof after === 'number' ? after : 0) : refuse(LIVE_OFF);
+    }),
+
+    /** 다른 창의 것도 내 것도 듣는다(진짜 앱도 자기가 저장한 신호를 되받는다). 그만 듣는 함수를 돌려준다. */
+    subscribe(listener: (what: OfficeTogetherSignal) => void): () => void {
+      wire();
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    /** 시험용: 지금 적혀 있는 것. 아직 아무도 부르지 않았으면 null. */
+    state(): unknown {
+      const text = storage().getItem(OFFICE_TOGETHER_PREVIEW_KEY);
+      return text === null ? null : JSON.parse(text) as unknown;
+    },
+    /** 시험용: 아무것도 없는 서버로 되돌리고 모든 창에 출입이 바뀌었다고 알린다. */
+    async reset(): Promise<void> {
+      await inLine(async () => storage().removeItem(OFFICE_TOGETHER_PREVIEW_KEY));
+      wire()?.postMessage({ what: 'access' });
+      tell('access');
+    },
+  };
+}
+export type OfficeTogetherPreview = ReturnType<typeof createOfficeTogetherPreview>;
+
+// ─── 2) 메인 ───
+
+/** 계정마다 값 하나: 맞춤 표(office-sync.<계정>.json), 그리고 배치를 마지막으로 쓴 때(진짜는 파일의 고친 때다). */
+export const OFFICE_SYNC_PREVIEW_KEY = 'bflow:preview:office-sync:';
+export const OFFICE_SAVED_AT_PREVIEW_KEY = 'bflow:preview:office-layout-saved-at:';
+/** 배치를 방금 썼다(officeLayoutPut 이 부른다). 적지 못하면 옛 시각을 지운다 — 배치는 이미 저장됐으니 실패로 알리지 않는다. */
+export function stampPreviewOfficeSavedAt(storage: Pick<Storage, 'setItem' | 'removeItem'>, userId: string, when: Date): void {
+  const key = OFFICE_SAVED_AT_PREVIEW_KEY + encodeURIComponent(userId);
+  try { storage.setItem(key, when.toISOString()); } catch { storage.removeItem(key); }
+}
+/** 남긴 것의 이름은 `<본 값의 이름>:other:<시각 ms>-<번호>` 이고 세 벌까지다(진짜는 `<본 파일>.other-<시각 ms>-<번호>`). */
+const KEEP_OTHER = 3;
+
+const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.';
+const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
+const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
+
+type ServerCall = 'access' | 'viewerSet' | 'liveSet' | 'sync' | 'sceneSave' | 'meSave' | 'chatSend' | 'chatRead';
+const CALLS: readonly ServerCall[] = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'chatSend', 'chatRead'];
+const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead'];
+
+/** 로그인한 계정. assertCurrent 는 그 로그인이 끝났으면 던진다. */
+export interface OfficePreviewSession { actor: { id: string }; assertCurrent(): void }
+export interface OfficeTogetherBridgeOptions {
+  server: OfficeTogetherPreview;
+  /** devElectronAPI.ts 의 requireOfficePreviewSession: 로그인이 없거나 as 가 그 계정이 아니면 던진다. */
+  session: (as?: string) => OfficePreviewSession;
+  storage?: () => PreviewStorage;
+  now?: () => number;
+}
+export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
+  | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave'
+  | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'>>;
+/**
+ * 콘솔과 화면 밖 창의 손잡이(window.__bflowMockOffice). 켜고 끄는 것은 **이 창에만**, 다음 부르기부터 듣고, 새로 고치면 풀린다.
+ * (officeAccessGet() 은 기억이 있으면 부르지 않는다 — 출입을 다시 묻게 하려면 officeAccessGet(true).)
+ */
+export interface OfficeTogetherHandle {
+  /** 다음 저장(배치 · 내 것 · 채팅 · 명단 · 켜고 끄기)은 되지만 답은 offline 이다. 이름을 주면 그 저장의 답만 잃는다. */
+  loseNextAnswer(what?: Exclude<ServerCall, 'access' | 'sync' | 'chatRead'>): void;
+  /** 인터넷이 끊김: 부르기는 offline, 신호도 안 온다. 끄면 다시 붙은 것처럼 출입을 한 번 다시 묻는다. */
+  offline(on: boolean): void;
+  /** 서버 글이 아직 적용되지 않은 서버. */
+  notReady(on: boolean): void;
+  /** 명단에서 빠진 사람처럼 답한다(가짜 서버의 명단은 그대로다). */
+  deny(on: boolean): void;
+  /** 로그인이 끝난 사람처럼 답한다(sign-in). */
+  signOut(on: boolean): void;
+  /** 가짜 서버에 적혀 있는 것 그대로. */
+  state(): unknown;
+  /** 이 창이 서버를 부른 횟수(끊겨서 실패한 부르기도 센다). 기억으로 답한 것은 세지 않는다. */
+  calls(): Record<ServerCall, number>;
+  /** 가짜 서버를 비우고, 이 창의 손잡이와 횟수를 처음으로. 이 PC 의 파일 몫(배치 · 그림 · 맞춤 표)은 두고 간다. */
+  reset(): Promise<void>;
+}
+
+/** 메인이 하는 일의 흉내. 화면에 주는 답에는 방 이름이 없다. officeLive* 는 아직 없다(화면은 없으면 꺼진 것으로 본다). */
+export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions): { api: OfficeTogetherBridgeApi; handle: OfficeTogetherHandle } {
+  const { server } = options, storage = options.storage ?? (() => window.localStorage), now = options.now ?? Date.now;
+  const counts = Object.fromEntries(CALLS.map((name) => [name, 0])) as Record<ServerCall, number>;
+  const fault = { offline: false, notReady: false, deny: false, signOut: false };
+  let lose: ServerCall | 'any' | null = null;
+
+  const isCurrent = (session: OfficePreviewSession) => { try { session.assertCurrent(); return true; } catch { return false; } };
+  const sessionNow = () => { try { return options.session(); } catch { return null; } };
+
+  /** 서버를 한 번 부른다. 손잡이가 켜져 있으면 그 사정대로 답한다. */
+  async function ask(name: ServerCall, run: () => Promise<OfficeAnswer<unknown>>): Promise<OfficeAnswer<unknown>> {
+    counts[name]++;
+    if (fault.offline) return no('offline', OFFLINE);
+    if (fault.notReady) return no('not-ready', NOT_READY);
+    if (fault.signOut) return no('sign-in', SIGN_IN);
+    if (fault.deny) return name === 'access' ? { ok: true, value: { allowed: false } } : no('denied', DENIED);
+    const answer = await run();
+    if (lose !== name && (lose !== 'any' || READS.includes(name))) return answer;
+    lose = null;
+    return no('offline', OFFLINE);
+  }
+
+  // ── 출입의 기억: 로그인 하나에 답 하나(안 된 까닭도 기억한다). 신호가 올 때와 시킬 때만 다시 묻는다 ──
+
+  type No = Extract<OfficeAnswer<unknown>, { ok: false }>;
+  /** said 서버가 마지막으로 한 말 · failure 그 말이 없는 까닭 · reached 마지막 부르기가 서버에 닿았나 · shown 화면이 아는 출입(글). */
+  interface Memory { session: OfficePreviewSession; said: OfficeAccess | null; failure: No | null; reached: boolean; shown: string }
+  const changed = new Set<(access: OfficeAccess) => void>();
+  let memory: Memory | null = null, asking: { session: OfficePreviewSession; answer: Promise<No | null> } | null = null, again = false, listening = false;
+
+  function remembered(session: OfficePreviewSession): Memory {
+    if (!memory || !isCurrent(memory.session)) memory = { session, said: null, failure: null, reached: false, shown: JSON.stringify(OFFICE_ACCESS_CLOSED) };
+    return memory;
+  }
+  /** 화면에 주는 출입. 서버에 닿지 못하는 동안 '볼 수 있나'는 마지막 말 그대로이고 실시간만 꺼진다. */
+  const accessNow = ({ said, reached }: Memory): OfficeAccess => (said ? { ...said, live: said.live && reached } : OFFICE_ACCESS_CLOSED);
+  const answerNow = (at: Memory): OfficeAnswer<OfficeAccess> => (at.said ? { ok: true, value: accessNow(at) } : at.failure ?? no('offline', OFFLINE));
+  /** 방 이름(room)은 메인만 쥔다. canSave 는 메인이 채우는 칸이고 미리보기에서는 늘 저장할 수 있다. */
+  const forScreen = ({ allowed, owner, live, version, savedAt, people }: OfficeAccessAnswer): OfficeAccess => ({ allowed, owner, live, canSave: allowed, version, savedAt, people });
+  /** 부르기 하나에서 알게 된 것을 적고, 화면이 알던 출입과 달라졌으면 알린다. access 는 답에 출입이 실려 온 때만 준다. */
+  function learn(session: OfficePreviewSession, got: OfficeAnswer<unknown>, access: OfficeAccess | null = null): OfficeAccess {
+    const at = remembered(session);
+    if (access) { at.said = access; at.failure = null; }
+    if (got.ok || got.why === 'conflict') at.reached = true;
+    else if (got.why === 'offline') at.reached = false;
+    else if (got.why === 'not-ready' || got.why === 'sign-in') { at.said = null; at.failure = got; }
+    const now = accessNow(at), text = JSON.stringify(now);
+    if (text !== at.shown) { at.shown = text; for (const listener of [...changed]) listener(now); }
+    return now;
+  }
+  /** 출입을 묻고 기억에 적는다. 안 됐으면 그 까닭. 같은 때의 물음은 하나로 합친다. */
+  function askAccess(session: OfficePreviewSession): Promise<No | null> {
+    if (asking && isCurrent(asking.session)) return asking.answer;
+    const answer = (async () => {
+      const got = await ask('access', () => server.access(session.actor.id));
+      if (!isCurrent(session)) return no('held', HELD);
+      learn(session, got, got.ok ? forScreen(readOfficeAccess(got.value)) : null);
+      if (got.ok) return null;
+      const at = remembered(session);
+      if (!at.said) at.failure = got;
+      return got;
+    })().finally(() => {
+      if (asking?.answer === answer) asking = null;
+      if (again) { again = false; refresh(); }
+    });
+    asking = { session, answer };
+    return answer;
+  }
+  function refresh(): void {
+    const session = sessionNow();
+    if (!session) return;
+    if (asking && isCurrent(asking.session)) again = true; // 나가 있는 물음의 답은 신호보다 먼저의 것일 수 있다
+    else void askAccess(session);
+  }
+  /** 신호는 화면이 처음 물을 때부터 듣는다(묻지 않는 새 창은 아무것도 부르지 않는다). */
+  function listen(): void {
+    if (listening) return;
+    listening = true;
+    server.subscribe((what) => { if (what === 'access' && !fault.offline) refresh(); });
+  }
+
+  /**
+   * 출입이 아닌 부르기 하나: 로그인과 as 를 보고 → 부르고 → 끝난 뒤 로그인을 다시 본다.
+   * as 는 '누구인가'의 주장이 아니라 어긋나면 버리는 표다. 누구인지는 늘 세션이 정한다.
+   */
+  async function through<T>(name: ServerCall, as: string | null, run: (me: string) => Promise<OfficeAnswer<unknown>>, read: (value: unknown, session: OfficePreviewSession) => T | null): Promise<OfficeAnswer<T>> {
+    const session = sessionNow();
+    if (!session) return no('sign-in', SIGN_IN);
+    if (as !== null && as !== session.actor.id) return no('held', HELD);
+    const answer = await ask(name, () => run(session.actor.id));
+    if (!isCurrent(session)) return no('held', HELD);
+    if (answer.ok) {
+      const value = read(answer.value, session);
+      learn(session, answer);
+      return value === null ? no('refused', '') : { ok: true, value };
+    }
+    learn(session, answer);
+    // 명단에서 빠졌는지 로그인이 끝났는지는 출입을 한 번 다시 물어 가린다.
+    return (answer.why === 'denied' && await askAccess(session)) || answer;
+  }
+  const readAccess = (value: unknown, session: OfficePreviewSession) => learn(session, { ok: true, value }, forScreen(readOfficeAccess(value)));
+
+  // ── 이 PC 의 파일 몫 ──
+
+  const keyFor = (key: string, as: string) => key + encodeURIComponent(options.session(as).actor.id);
+  /** 고르지 않은 쪽을 남긴다. text 가 null 이면 남길 것이 없다(잃을 것도 없으므로 참). 새것을 다 적은 뒤에만 옛것을 지운다. */
+  function keepOther(key: string, text: string | null): boolean {
+    if (text === null) return true;
+    const prefix = `${key}:other:`, box = storage(), at = now();
+    const order = (name: string) => name.slice(prefix.length).split('-').map(Number);
+    const others = () => Array.from({ length: box.length }, (_, index) => box.key(index) ?? '').filter((name) => name.startsWith(prefix))
+      .sort((a, b) => order(b)[0] - order(a)[0] || order(b)[1] - order(a)[1]);
+    // 바로 앞에 남긴 것과 글자가 같으면 또 남기지 않는다(같은 것이 세 자리를 다 채우지 않게).
+    const [newest] = others();
+    if (newest && box.getItem(newest) === text) return true;
+    let number = 1;
+    while (box.getItem(`${prefix}${at}-${number}`) !== null) number++;
+    try { box.setItem(`${prefix}${at}-${number}`, text); } catch { return false; }
+    for (const old of others().slice(KEEP_OTHER)) box.removeItem(old);
+    return true;
+  }
+  async function keepFile(key: string, as: string, value: unknown, problem: (value: unknown) => string | null, parse: (value: unknown) => unknown): Promise<boolean> {
+    let name: string;
+    try { name = keyFor(key, as); } catch { return false; }
+    if (value !== null && problem(value)) return false;
+    return keepOther(name, value === null ? storage().getItem(name) : JSON.stringify(parse(value)));
+  }
+
+  const api: OfficeTogetherBridgeApi = {
+    officeAccessGet: async (refreshNow) => {
+      listen();
+      const session = sessionNow();
+      if (!session) return no('sign-in', SIGN_IN);
+      const at = remembered(session);
+      if (refreshNow || (!at.said && !at.failure)) {
+        const failed = await askAccess(session);
+        if (failed?.why === 'held') return failed;
+      }
+      return answerNow(remembered(session));
+    },
+    officeAccessSetViewer: (userId, on) => through('viewerSet', null, (me) => server.viewerSet(me, userId, on), readAccess),
+    officeAccessSetLive: (on) => through('liveSet', null, (me) => server.liveSet(me, on), readAccess),
+    onOfficeAccessChanged: (callback) => { listen(); changed.add(callback); return () => { changed.delete(callback); }; },
+    officeSceneSync: async (have: OfficeSyncHave, as) => {
+      const answer = await through('sync', as, (me) => server.sync(me, have), (value, session) => {
+        const read = readOfficeSync(value);
+        return read && { ...read, access: learn(session, { ok: true, value }, forScreen(read.access)) };
+      });
+      return answer.ok && !answer.value.access.allowed ? no('denied', DENIED) : answer;
+    },
+    officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
+    officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
+    officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
+    officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),
+
+    officeSyncFileGet: async (as) => {
+      const text = storage().getItem(keyFor(OFFICE_SYNC_PREVIEW_KEY, as));
+      try { return text === null ? null : JSON.parse(text) as unknown; } catch { return null; }
+    },
+    officeSyncFilePut: async (file, as) => {
+      const key = keyFor(OFFICE_SYNC_PREVIEW_KEY, as), read = readOfficeSyncFile(file);
+      if (!read) throw new Error('맞춤 표의 모양이 올바르지 않아요.');
+      storage().setItem(key, JSON.stringify(read));
+    },
+    officeLayoutKeep: (saved, as) => keepFile(OFFICE_PREVIEW_KEY, as, saved, officeSavedLayoutProblem, parseOfficeSavedLayout),
+    officeArtKeep: (saved, as) => keepFile(OFFICE_ART_PREVIEW_KEY, as, saved, officeSavedArtProblem, parseOfficeSavedArt),
+    officeLayoutSavedAt: async (as) => (storage().getItem(keyFor(OFFICE_PREVIEW_KEY, as)) === null ? null : storage().getItem(keyFor(OFFICE_SAVED_AT_PREVIEW_KEY, as))),
+  };
+
+  const handle: OfficeTogetherHandle = {
+    loseNextAnswer: (what) => { lose = what ?? 'any'; },
+    offline: (on) => { const back = fault.offline && !on; fault.offline = on; if (back && listening) refresh(); },
+    notReady: (on) => { fault.notReady = on; },
+    deny: (on) => { fault.deny = on; },
+    signOut: (on) => { fault.signOut = on; },
+    state: () => server.state(),
+    calls: () => ({ ...counts }),
+    reset: async () => {
+      Object.assign(fault, { offline: false, notReady: false, deny: false, signOut: false });
+      lose = null;
+      await server.reset();
+      for (const name of CALLS) counts[name] = 0;
+    },
+  };
+  return { api, handle };
+}

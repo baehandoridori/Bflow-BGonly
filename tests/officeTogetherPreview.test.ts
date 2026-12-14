@@ -1,0 +1,460 @@
+/**
+ * 사무실 '같이 있기'의 미리보기 가짜(src/mocks/officeTogetherPreview.ts).
+ * - 가짜 서버: 진짜 서버 글과 **같은 표**(tests/fixtures/office/together-cases.ts)를 하나도 빠짐없이 통과하는지, 두 창이 같은 순간에 저장하면 하나만 이기는지,
+ *   저장 공간이 가득 차면 조용히 잃지 않고 알리는지.
+ * - 가짜 메인(다리): 방 이름이 화면으로 가지 않는지, 출입을 기억하는지, 실패를 어떻게 읽는지, 이 PC 의 파일 몫과 시험 손잡이.
+ * 창은 저장소 · 잠금 · 채널을 나눠 쓰는 두 인스턴스로 흉내 낸다.
+ */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { build } from 'esbuild';
+import {
+  OFFICE_SAVED_AT_PREVIEW_KEY, OFFICE_SYNC_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_CHANNEL, OFFICE_TOGETHER_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_LOCK,
+  createOfficeTogetherBridge, createOfficeTogetherPreview, stampPreviewOfficeSavedAt,
+} from '../src/mocks/officeTogetherPreview.ts';
+import type { OfficeTogetherPreview, OfficeTogetherSignal } from '../src/mocks/officeTogetherPreview.ts';
+import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY, writePreviewOfficeArt, writePreviewOfficeLayout } from '../src/mocks/officePreviewStore.ts';
+import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
+import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
+import { togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import type { TogetherPeople, TogetherWho } from './fixtures/office/together-cases.ts';
+
+const people: TogetherPeople = { owner: { id: '1', name: '배한솔' }, alice: { id: '2', name: '장삐쭈' }, bob: { id: '3', name: '허혜원' }, admin: { id: '4', name: '다른 관리자' } };
+
+/** 같은 브라우저의 창들이 나눠 쓰는 것: 저장소(한도를 좁힐 수 있다) · 잠금 · 채널 · 시계 · 사용자. */
+function browser() {
+  const values = new Map<string, string>(), posted: unknown[] = [], channels = new Set<{ hear?: (event: { data: unknown }) => void }>(), locked: string[] = [];
+  let tail: Promise<unknown> = Promise.resolve();
+  const world = {
+    values, posted, locked, room: Infinity, broken: false, clock: Date.UTC(2026, 11, 14, 3), users: Object.values(people),
+    storage: {
+      get length() { return values.size; },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      getItem: (key: string) => { if (world.broken) throw new Error('SecurityError'); return values.get(key) ?? null; },
+      setItem: (key: string, value: string) => {
+        const used = [...values].reduce((sum, [name, text]) => sum + (name === key ? 0 : name.length + text.length), 0);
+        if (used + key.length + value.length > world.room) throw new DOMException('', 'QuotaExceededError');
+        values.set(key, value);
+      },
+      removeItem: (key: string) => { values.delete(key); },
+    },
+    locks: { request<T>(name: string, run: () => Promise<T>): Promise<T> { locked.push(name); const turn = tail.then(run); tail = turn.catch(() => undefined); return turn; } },
+    openChannel: () => {
+      const self: { hear?: (event: { data: unknown }) => void } = {};
+      channels.add(self);
+      return {
+        postMessage(message: unknown) { posted.push(message); for (const other of channels) if (other !== self) other.hear?.({ data: structuredClone(message) }); },
+        addEventListener(_type: 'message', hear: (event: { data: unknown }) => void) { self.hear = hear; },
+      };
+    },
+    server: () => createOfficeTogetherPreview({ users: () => world.users, storage: () => world.storage, locks: world.locks, openChannel: world.openChannel, now: () => world.clock }),
+    /** 창 하나: 로그인한 계정과 다리. 로그인을 바꾸면 앞의 세션은 끝난다. */
+    window(id: string | null) {
+      let me = id, epoch = 0;
+      const changes: OfficeAccess[] = [];
+      const { api, handle } = createOfficeTogetherBridge({
+        server: world.server(), storage: () => world.storage, now: () => world.clock,
+        session: (as) => {
+          if (me === null) throw new Error('로그인이 필요합니다.');
+          if (as !== undefined && as !== me) throw new Error('다른 계정');
+          const mine = epoch;
+          return { actor: { id: me }, assertCurrent() { if (mine !== epoch) throw new Error('세션이 바뀌었다'); } };
+        },
+      });
+      return { api, handle, changes, listen: () => api.onOfficeAccessChanged((access) => changes.push(access)), login(next: string | null) { me = next; epoch++; } };
+    },
+  };
+  return world;
+}
+const value = <T>(answer: OfficeAnswer<T>): T => { assert.equal(answer.ok, true, JSON.stringify(answer)); return (answer as { value: T }).value; };
+const why = (answer: OfficeAnswer<unknown>) => (answer.ok ? 'ok' : answer.why);
+const save = (over: Partial<OfficeSceneSave> = {}): OfficeSceneSave => ({ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [], ...over });
+/** 빈 그림 파일(officeArt.ts 의 OfficeSavedArt). */
+const art = { version: 1 as const, avatar: null, arts: [], colors: [] };
+const settle = async () => { for (let turn = 0; turn < 30; turn++) await Promise.resolve(); };
+
+// ─── 가짜 서버 ───
+
+test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답 · 거절의 글 · 신호, 그리고 다른 창이 듣는 것까지', async (t) => {
+  const world = browser(), server = world.server(), other = world.server();
+  const heard: OfficeTogetherSignal[] = [], there: OfficeTogetherSignal[] = [];
+  server.subscribe((what) => heard.push(what));
+  other.subscribe((what) => there.push(what));
+  const names = { access: 'access', viewer_set: 'viewerSet', live_set: 'liveSet', sync: 'sync', scene_save: 'sceneSave', me_save: 'meSave', chat_send: 'chatSend', chat_read: 'chatRead' } as const;
+  const idOf = (who: TogetherWho) => (who === 'stranger' ? null : people[who].id);
+  const reasons = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' } as const;
+  let calls = 0;
+  for (const chapter of togetherCases(people)) {
+    await t.test(chapter.title, async () => {
+      for (const step of chapter.steps) {
+        try {
+          if ('wait' in step) { world.clock += step.wait; continue; }
+          calls++;
+          const answer = await (server[names[step.call]] as (me: string | null, ...args: unknown[]) => Promise<OfficeAnswer<unknown>>)(idOf(step.who), ...(step.args?.() ?? []));
+          if (step.fails) {
+            assert.equal(why(answer), step.who === 'stranger' ? 'sign-in' : reasons[step.fails.code]);
+            if (step.fails.says) assert.equal((answer as { message: string }).message, step.fails.says);
+          } else step.see?.(value(answer));
+          assert.deepEqual(heard.splice(0), step.signals ?? [], '신호');
+          assert.deepEqual(there.splice(0), step.signals ?? [], '다른 창이 들은 신호');
+        } catch (error) { throw new Error(`[${step.what}] ${(error as Error).message}`, { cause: error }); }
+      }
+    });
+  }
+  assert.ok(calls > 100, `표의 부르기 ${calls}번`);
+  assert.equal(world.locked.length, calls, '부르기마다 잠금 하나');
+  assert.deepEqual([...new Set(world.locked)], [OFFICE_TOGETHER_PREVIEW_LOCK]);
+  assert.ok(world.posted.length > 20);
+  for (const message of world.posted) assert.match(JSON.stringify(message), /^\{"what":"(access|scene|chat)"\}$/, '신호에는 무엇이 바뀌었는지만 있다');
+  assert.deepEqual([...world.values.keys()], [OFFICE_TOGETHER_PREVIEW_KEY], '값은 하나뿐이다');
+});
+
+test('두 창이 같은 순간에 저장하면 하나만 이기고 다른 하나는 conflict — 진 쪽의 배치도 그림도 남지 않는다', async () => {
+  const world = browser(), a = world.server(), b = world.server();
+  await a.sceneSave('1', save());
+  for (let round = 1; round <= 5; round++) {
+    const answers = await Promise.all([
+      a.sceneSave('1', save({ expected: round, layout: togetherLayout(10 + round), arts: [togetherArt(`art-f11-${round}`, 'A')] })),
+      b.sceneSave('1', save({ expected: round, layout: togetherLayout(20 + round), arts: [togetherArt(`art-f11-${50 + round}`, 'B')] })),
+    ]);
+    assert.deepEqual(answers.map(why).sort(), ['conflict', 'ok']);
+    const now = value(await a.sync('1', {})) as { scene: { version: number; layout: unknown }; arts: { now: Record<string, number> } };
+    const won = answers[0].ok ? [10 + round, `art-f11-${round}`] as const : [20 + round, `art-f11-${50 + round}`] as const;
+    assert.deepEqual([now.scene.version, now.scene.layout], [round + 1, togetherLayout(won[0])]);
+    assert.equal(Object.keys(now.arts.now).length, round);
+    assert.equal(now.arts.now[won[1]], round + 1);
+  }
+  // 두 사람이 같은 순간에 자기 책상을 저장하면 둘 다 남는다(한 값을 나눠 써도 서로 덮지 않는다).
+  await a.viewerSet('1', '2', true);
+  await Promise.all([a.meSave('1', 'desk', { items: [{ kind: 'mug', x: 0, z: 0 }] }), b.meSave('2', 'desk', { items: [] })]);
+  assert.deepEqual((value(await a.sync('1', {})) as { people: { now: unknown } }).people.now, { 1: [1, 0], 2: [1, 0] });
+});
+
+test('저장 공간이 가득 차면 그 사실을 말하고 아무것도 바꾸지 않는다 · 자리가 나면 그대로 이어진다', async () => {
+  const world = browser(), server = world.server(), signals: string[] = [];
+  await server.sceneSave('1', save());
+  server.subscribe((what) => signals.push(what));
+  const before = world.values.get(OFFICE_TOGETHER_PREVIEW_KEY);
+  world.room = 8_000;
+  const next = save({ expected: 1, layout: togetherLayout(2), arts: [togetherArt('art-s22-1', 'A')] });
+  assert.deepEqual(await server.sceneSave('1', next), { ok: false, why: 'refused', message: '미리보기의 저장 공간(브라우저 5MB)이 가득 차서 저장하지 못했어요.' });
+  assert.equal(world.values.get(OFFICE_TOGETHER_PREVIEW_KEY), before);
+  assert.deepEqual([signals, world.posted.filter((message) => (message as { what: string }).what === 'scene')], [[], []]);
+  world.room = Infinity;
+  assert.equal((value(await server.sceneSave('1', next)) as { version: number }).version, 2);
+  assert.deepEqual(signals, ['scene']);
+});
+
+test('저장소에 닿지 못하면 offline · 깨진 값은 지우지 않고 옆으로 옮긴다', async () => {
+  const world = browser(), server = world.server();
+  world.broken = true;
+  assert.equal(why(await server.access('1')), 'offline');
+  world.broken = false;
+  for (const text of ['{"live":tru', '[]', '{"live":true}']) {
+    world.values.clear();
+    world.values.set(OFFICE_TOGETHER_PREVIEW_KEY, text);
+    assert.equal((value(await server.access('1')) as { version: number }).version, 0);
+    assert.equal(world.values.get(`${OFFICE_TOGETHER_PREVIEW_KEY}.broken`), text);
+  }
+});
+
+test('크기는 서버처럼 잰다: JSONB 를 글로 적은 바이트(쉼표와 쌍점 뒤의 한 칸까지) 400,000 · 24,000 · 40,000 에서 갈린다', async () => {
+  const world = browser(), server = world.server();
+  // {"version": 1, "rooms": [{}], "props": [], "wallItems": [], "note": "…"} 는 글자를 빼고 71바이트다. '가' 는 3바이트.
+  const layout = (bytes: number) => ({ version: 1, rooms: [{}], props: [], wallItems: [], note: '가'.repeat(100_000) + 'y'.repeat(bytes - 300_000 - 71) });
+  assert.equal(why(await server.sceneSave('1', save({ layout: layout(400_001) }))), 'refused');
+  assert.equal(why(await server.sceneSave('1', save({ layout: layout(400_000) }))), 'ok');
+  // {"items": [], "note": "…"} 는 25바이트
+  assert.equal(why(await server.meSave('1', 'desk', { items: [], note: 'y'.repeat(24_000 - 24) })), 'refused');
+  assert.equal(why(await server.meSave('1', 'desk', { items: [], note: 'y'.repeat(24_000 - 25) })), 'ok');
+  // {"x": "…"} 는 9바이트
+  assert.equal(why(await server.sync('1', { x: 'y'.repeat(40_000 - 8) })), 'refused');
+  assert.equal(why(await server.sync('1', { x: 'y'.repeat(40_000 - 9) })), 'ok');
+});
+
+test('번호 자리가 UUID 나 정수가 아니면 거절한다(서버의 22P02 · 22003) · 대문자 UUID 는 소문자와 같은 번호다', async () => {
+  const world = browser(), server = world.server(), id = randomUUID();
+  for (const wrong of [save({ requestId: 'r1' }), save({ unanswered: ['r1'] }), save({ expected: 0.5 }), save({ format: 2 ** 31 })]) {
+    assert.deepEqual(await server.sceneSave('1', wrong), { ok: false, why: 'refused', message: '저장할 사무실 배치의 모양이 올바르지 않아요.' });
+  }
+  assert.equal(why(await server.sceneSave('1', save({ requestId: id.toUpperCase() }))), 'ok');
+  assert.equal((value(await server.sync('1', { pending: [id] })) as { scene: { mine: boolean } }).scene.mine, true);
+  assert.equal((value(await server.sceneSave('1', save({ requestId: id, layout: togetherLayout(5) }))) as { version: number }).version, 1);
+  assert.equal(why(await server.chatSend('1', 'c1', '안녕')), 'refused');
+});
+
+test('계정이 지워진 사람은 명단에도 책상에도 나오지 않는다 · 한국의 자정에서 하루가 바뀐다', async () => {
+  const world = browser(), server = world.server();
+  await server.sceneSave('1', save());
+  await server.viewerSet('1', '2', true);
+  await server.meSave('2', 'desk', { items: [] });
+  world.users = world.users.filter((user) => user.id !== '2');
+  const now = value(await server.sync('1', {})) as { access: OfficeAccess; people: unknown };
+  assert.deepEqual([now.access.people, now.people], [['1'], { now: {}, desks: {}, avatars: {} }]);
+  assert.equal(why(await server.access('2')), 'sign-in', '계정이 지워지면 그 세션도 끝난다');
+
+  world.clock = Date.UTC(2026, 11, 14, 14, 59, 59); // 서울 12월 14일 23:59:59
+  await server.chatSend('1', randomUUID(), '어제의 글');
+  assert.deepEqual((({ day, lines }) => [day, lines.length])(value(await server.chatRead('1', 0)) as { day: string; lines: unknown[] }), ['2026-12-14', 1]);
+  world.clock += 1_000;
+  assert.deepEqual(value(await server.chatRead('1', 0)), { day: '2026-12-15', lines: [] });
+});
+
+// ─── 다리 ───
+
+test('다리: 화면에 주는 답에는 방 이름이 없고 canSave 가 들어 있다 · 명단 밖은 닫힘이다', async () => {
+  const world = browser(), a = world.window('1'), b = world.window('2');
+  a.listen();
+  const opened = value(await a.api.officeAccessGet());
+  assert.deepEqual(opened, { allowed: true, owner: true, live: true, canSave: true, version: 0, savedAt: null, people: ['1'] });
+  assert.deepEqual(value(await b.api.officeAccessGet()), { allowed: false, owner: false, live: false, canSave: false, version: 0, savedAt: null, people: [] });
+  value(await a.api.officeSceneSave(save(), '1'));
+  const added = value(await a.api.officeAccessSetViewer('2', true));
+  assert.deepEqual([added.people, added.version], [['1', '2'], 1]);
+  const answers: unknown[] = [opened, added, await a.api.officeAccessSetLive(true), await a.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {}, chat: 0 }, '1'),
+    await b.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'), await b.api.officeAccessGet(true), ...a.changes];
+  const { room } = a.handle.state() as { room: string };
+  assert.match(room, /^[0-9a-f]{32}$/);
+  for (const answer of answers) assert.ok(!JSON.stringify(answer).includes(room) && !/"room"/.test(JSON.stringify(answer)), JSON.stringify(answer).slice(0, 200));
+  const read = value(await b.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'));
+  assert.deepEqual([read.access.canSave, read.access.owner, read.scene.layout], [true, false, togetherLayout(1)]);
+});
+
+test('다리: 고르면 그 사람의 창이 새로 읽지 않고 알게 되고, 빼면 닫힌다 · 출입은 기억으로 답한다', async () => {
+  const world = browser(), a = world.window('1'), b = world.window('2'), c = world.window('3');
+  for (const page of [a, b, c]) { page.listen(); await page.api.officeAccessGet(); }
+  await b.api.officeAccessGet();
+  await b.api.officeAccessGet();
+  assert.equal(b.handle.calls().access, 1, '기억이 있으면 서버에 묻지 않는다');
+  await a.api.officeAccessSetViewer('2', true);
+  await settle();
+  assert.deepEqual(b.changes, [], '첫 배치 전에는 고른 사람에게도 닫혀 있다');
+  await a.api.officeSceneSave(save(), '1');
+  await settle();
+  assert.deepEqual(b.changes.map((access) => [access.allowed, access.people]), [[true, ['1', '2']]]);
+  assert.equal(value(await b.api.officeAccessGet()).allowed, true, '신호로 고친 기억');
+  await a.api.officeAccessSetViewer('2', false);
+  await settle();
+  assert.deepEqual(b.changes.map((access) => access.allowed), [true, false]);
+  assert.equal(why(await b.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2')), 'denied');
+  assert.deepEqual(c.changes, [], '명단 밖의 사람에게는 아무 일도 없다');
+  const { access, ...rest } = c.handle.calls();
+  assert.ok(access >= 1);
+  assert.deepEqual(new Set(Object.values(rest)), new Set([0]), '명단 밖의 사람은 출입만 묻는다');
+});
+
+test('다리: 로그인이 없으면 sign-in, as 가 다르면 보내지 않고 held, 기다리는 사이 계정이 바뀌면 답을 버린다', async () => {
+  const world = browser(), page = world.window(null);
+  assert.equal(why(await page.api.officeAccessGet()), 'sign-in');
+  assert.equal(why(await page.api.officeChatRead(0, '1')), 'sign-in');
+  page.login('1');
+  value(await page.api.officeAccessGet());
+  for (const answer of [
+    await page.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'), await page.api.officeSceneSave(save(), '2'),
+    await page.api.officeMeSave('desk', { items: [] }, '2'), await page.api.officeChatSend(randomUUID(), 'x', '2'), await page.api.officeChatRead(0, '2'),
+  ]) assert.equal(why(answer), 'held');
+  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, chatSend: 0, chatRead: 0 });
+  const late = page.api.officeSceneSave(save(), '1');
+  page.login('2');
+  assert.equal(why(await late), 'held', '서버에는 저장됐어도 답은 새 계정의 화면에 가지 않는다');
+  assert.equal(value(await page.api.officeAccessGet()).allowed, false, '앞 계정의 기억을 쓰지 않는다');
+});
+
+test('손잡이 loseNextAnswer: 저장은 되고 답만 잃는다 → 잃은 번호를 실어 보내면 충돌 없이 이어진다', async () => {
+  const world = browser(), page = world.window('1');
+  value(await page.api.officeSceneSave(save(), '1'));
+  page.handle.loseNextAnswer();
+  assert.deepEqual([why(await page.api.officeChatRead(0, '1')), why(await page.api.officeAccessGet(true))], ['ok', 'ok'], '읽기의 답은 잃지 않고 다음 저장을 기다린다');
+  const lost = save({ expected: 1, layout: togetherLayout(2) });
+  assert.equal(why(await page.api.officeSceneSave(lost, '1')), 'offline');
+  assert.equal((page.handle.state() as { layout: { version: number } }).layout.version, 2, '서버에는 닿았다');
+  assert.equal(value(await page.api.officeSceneSync({ scene: 1, pending: [lost.requestId], arts: {}, people: {} }, '1')).scene.mine, true);
+  assert.equal(why(await page.api.officeSceneSave(save({ expected: 1, layout: togetherLayout(3) }), '1')), 'conflict', '잃은 번호를 싣지 않으면 남의 것과 가릴 수 없다');
+  assert.equal(value(await page.api.officeSceneSave(save({ expected: 1, unanswered: [lost.requestId], layout: togetherLayout(3) }), '1')).version, 3);
+  // 이름을 주면 그 저장의 답만 잃는다. 읽기는 잃지 않는다.
+  page.handle.loseNextAnswer('sceneSave');
+  assert.equal(why(await page.api.officeMeSave('desk', { items: [] }, '1')), 'ok');
+  assert.equal(why(await page.api.officeSceneSync({ scene: 3, pending: [], arts: {}, people: {} }, '1')), 'ok');
+  assert.equal(why(await page.api.officeSceneSave(save({ expected: 3, layout: togetherLayout(4) }), '1')), 'offline');
+  assert.equal(why(await page.api.officeSceneSave(save({ expected: 4, layout: togetherLayout(5) }), '1')), 'ok');
+});
+
+test('손잡이 offline: 볼 수 있나는 마지막 답 그대로, 실시간만 꺼진다 · 신호도 안 온다 · 다시 붙으면 한 번 묻는다', async () => {
+  const world = browser(), a = world.window('1'), b = world.window('2');
+  value(await a.api.officeSceneSave(save(), '1'));
+  value(await a.api.officeAccessSetViewer('2', true));
+  b.listen();
+  value(await b.api.officeAccessGet());
+  b.handle.offline(true);
+  assert.equal(why(await b.api.officeChatRead(0, '2')), 'offline');
+  assert.deepEqual((({ allowed, live }) => [allowed, live])(value(await b.api.officeAccessGet(true))), [true, false]);
+  const asked = b.handle.calls().access;
+  await a.api.officeAccessSetViewer('2', false);
+  await settle();
+  assert.equal(b.handle.calls().access, asked, '끊긴 동안에는 신호가 오지 않는다');
+  b.handle.offline(false);
+  await settle();
+  assert.deepEqual([b.handle.calls().access, value(await b.api.officeAccessGet()).allowed], [asked + 1, false]);
+  // 처음 물음부터 끊겨 있으면 닫힘이다(못 물은 까닭도 기억한다 — 화면이 열릴 때마다 다시 두드리지 않는다).
+  const c = world.window('1');
+  c.listen();
+  c.handle.offline(true);
+  for (let turn = 0; turn < 3; turn++) assert.equal(why(await c.api.officeAccessGet()), 'offline');
+  assert.deepEqual([c.handle.calls().access, c.changes], [1, []]);
+});
+
+test('다리: 저장의 답 하나를 잃으면 실시간이 잠깐 꺼지고, 무엇이든 다시 닿으면 켜진다', async () => {
+  const world = browser(), page = world.window('1');
+  value(await page.api.officeSceneSave(save(), '1'));
+  page.listen();
+  value(await page.api.officeAccessGet());
+  page.changes.length = 0;
+  page.handle.loseNextAnswer();
+  assert.equal(why(await page.api.officeMeSave('desk', { items: [] }, '1')), 'offline');
+  assert.equal(why(await page.api.officeSceneSave(save({ expected: 9, layout: togetherLayout(2) }), '1')), 'conflict', '충돌도 서버에 닿은 답이다');
+  assert.deepEqual(page.changes.map(({ allowed, live }) => [allowed, live]), [[true, false], [true, true]]);
+});
+
+test('손잡이 notReady · deny · signOut: 그 까닭으로 답하고 화면에는 닫힘을 알린다 · 풀면 돌아온다', async () => {
+  for (const [knob, reason] of [['notReady', 'not-ready'], ['deny', 'denied'], ['signOut', 'sign-in']] as const) {
+    const world = browser(), a = world.window('1'), b = world.window('2');
+    value(await a.api.officeSceneSave(save(), '1'));
+    value(await a.api.officeAccessSetViewer('2', true));
+    b.listen();
+    value(await b.api.officeAccessGet());
+    b.handle[knob](true);
+    assert.equal(why(await b.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2')), reason);
+    assert.deepEqual(b.changes.map((access) => access.allowed), [true, false], knob);
+    assert.equal(b.handle.calls().access, knob === 'deny' ? 2 : 1, '빠졌는지는 출입을 한 번 다시 물어 가린다');
+    assert.equal(why(await a.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '1')), 'ok', '다른 창은 그대로다');
+    const asked = b.handle.calls().access, kept = await b.api.officeAccessGet();
+    assert.deepEqual([why(kept), b.handle.calls().access], [knob === 'deny' ? 'ok' : reason, asked], '까닭을 기억으로 답한다');
+    b.handle[knob](false);
+    assert.equal(value(await b.api.officeAccessGet(true)).allowed, true);
+  }
+});
+
+test('손잡이 reset: 서버가 처음으로 돌아가고 다른 창도 안다 · 이 PC 의 파일 몫은 남는다', async () => {
+  const world = browser(), a = world.window('1'), b = world.window('2');
+  value(await a.api.officeSceneSave(save(), '1'));
+  value(await a.api.officeAccessSetViewer('2', true));
+  b.listen();
+  value(await b.api.officeAccessGet());
+  await a.api.officeSyncFilePut(emptyOfficeSyncFile(), '1');
+  a.handle.offline(true);
+  await a.handle.reset();
+  await settle();
+  assert.equal(b.changes.at(-1)?.allowed, false);
+  assert.equal(value(await a.api.officeAccessGet(true)).version, 0, '끊김도 풀렸다');
+  assert.ok(world.values.has(`${OFFICE_SYNC_PREVIEW_KEY}1`));
+  assert.equal(a.handle.calls().sceneSave, 0);
+});
+
+test('이 PC 의 파일 몫: 맞춤 표는 계정마다 하나 · 깨졌으면 null · as 가 다르면 읽지도 쓰지도 않는다', async () => {
+  const world = browser(), page = world.window('1'), file = { ...emptyOfficeSyncFile(), scene: { version: 3, mark: 'm' } };
+  assert.equal(await page.api.officeSyncFileGet('1'), null);
+  await page.api.officeSyncFilePut(file, '1');
+  assert.deepEqual(await page.api.officeSyncFileGet('1'), file);
+  assert.deepEqual([...world.values.keys()], [`${OFFICE_SYNC_PREVIEW_KEY}1`]);
+  await assert.rejects(page.api.officeSyncFileGet('2'));
+  await assert.rejects(page.api.officeSyncFilePut(file, '2'));
+  await assert.rejects(page.api.officeSyncFilePut({ version: 2 } as never, '1'), /모양/);
+  world.values.set(`${OFFICE_SYNC_PREVIEW_KEY}1`, '{"version":');
+  assert.equal(await page.api.officeSyncFileGet('1'), null);
+});
+
+test('남기기: 본 값의 글을 그대로(null) 또는 받은 값을 같은 형식으로, 가장 새 세 벌까지 · 못 남기면 거짓이고 옛것을 지우지 않는다', async () => {
+  const world = browser(), page = world.window('1'), key = `${OFFICE_PREVIEW_KEY}1`, others = () => [...world.values.keys()].filter((name) => name.includes(':other:')).sort();
+  const saved = { version: 1 as const, layout: togetherLayout(1), mySeat: null } as never;
+  assert.equal(await page.api.officeLayoutKeep(null, '1'), true, '남길 것이 없으면 잃을 것도 없다');
+  assert.deepEqual(others(), []);
+  writePreviewOfficeLayout(world.storage, '1', saved);
+  const text = world.values.get(key)!;
+  assert.equal(await page.api.officeLayoutKeep(null, '1'), true);
+  assert.equal(world.values.get(`${key}:other:${world.clock}-1`), text, '글자까지 같은 사본');
+  assert.equal(await page.api.officeLayoutKeep({ version: 1, layout: togetherLayout(2), mySeat: null, token: 'x' } as never, '1'), true);
+  assert.deepEqual(JSON.parse(world.values.get(`${key}:other:${world.clock}-2`)!), { version: 1, layout: togetherLayout(2), mySeat: null }, '같은 순간이면 번호가 오르고, 모르는 칸은 싣지 않는다');
+  world.clock += 5;
+  for (let turn = 0; turn < 4; turn++) assert.equal(await page.api.officeLayoutKeep(null, '1'), true, '바로 앞에 남긴 것과 같으면 또 남기지 않는다');
+  assert.deepEqual(others(), [`${key}:other:${world.clock - 5}-1`, `${key}:other:${world.clock - 5}-2`, `${key}:other:${world.clock}-1`]);
+  world.clock += 5; await page.api.officeLayoutKeep({ version: 1, layout: togetherLayout(3), mySeat: null } as never, '1');
+  assert.deepEqual(others(), [`${key}:other:${world.clock - 10}-2`, `${key}:other:${world.clock - 5}-1`, `${key}:other:${world.clock}-1`], '가장 새 세 벌');
+  assert.equal(world.values.get(key), text, '본 값은 그대로다');
+  assert.equal(await page.api.officeLayoutKeep({ version: 2 } as never, '1'), false);
+  assert.equal(await page.api.officeLayoutKeep(null, '2'), false, '다른 계정');
+  world.room = 0;
+  world.clock += 5;
+  const before = others();
+  assert.equal(await page.api.officeLayoutKeep(null, '1'), false);
+  assert.deepEqual(others(), before);
+  world.room = Infinity;
+  // 그림도 같은 규칙이고, 배치의 세 벌과 서로 세지 않는다.
+  writePreviewOfficeArt(world.storage, '1', art);
+  assert.equal(await page.api.officeArtKeep(null, '1'), true);
+  assert.deepEqual([others().length, world.values.get(`${OFFICE_ART_PREVIEW_KEY}1:other:${world.clock}-1`)], [4, world.values.get(`${OFFICE_ART_PREVIEW_KEY}1`)]);
+});
+
+test('배치를 고친 때: 쓸 때마다 적고, 배치가 없으면 null 이다 · 적지 못하면 옛 시각을 남기지 않는다', async () => {
+  const world = browser(), page = world.window('1'), when = new Date(world.clock);
+  stampPreviewOfficeSavedAt(world.storage, '1', when);
+  assert.equal(await page.api.officeLayoutSavedAt('1'), null);
+  world.values.set(`${OFFICE_PREVIEW_KEY}1`, '{}');
+  assert.equal(await page.api.officeLayoutSavedAt('1'), when.toISOString());
+  await assert.rejects(page.api.officeLayoutSavedAt('2'));
+  world.room = 0;
+  stampPreviewOfficeSavedAt(world.storage, '1', new Date(world.clock + 1));
+  assert.deepEqual([world.values.has(`${OFFICE_SAVED_AT_PREVIEW_KEY}1`), await page.api.officeLayoutSavedAt('1')], [false, null]);
+});
+
+// ─── 미리보기의 electronAPI ───
+
+test('미리보기에 걸려 있다: 창 둘에 두 계정으로 로그인하면 두 사람이고, 설치만으로는 저장소도 채널도 건드리지 않는다', async () => {
+  const bundle = await build({ entryPoints: ['src/mocks/devElectronAPI.ts'], bundle: true, format: 'cjs', platform: 'browser', target: 'es2022', write: false });
+  type Api = OfficeTogetherPreview & Record<string, (...args: any[]) => Promise<any>>;
+  const world = browser(), opened: string[] = [];
+  class Channel {
+    private end = world.openChannel();
+    constructor(name: string) { opened.push(name); }
+    postMessage(message: unknown) { this.end.postMessage(message); }
+    addEventListener(type: 'message', hear: (event: { data: unknown }) => void) { this.end.addEventListener(type, hear); }
+  }
+  const open = () => {
+    const window = { electronAPI: undefined as Api | undefined, location: { protocol: 'http:' }, localStorage: world.storage, __bflowMockOffice: undefined as { state(): unknown; calls(): Record<string, number> } | undefined };
+    const document = { documentElement: { dataset: {} }, createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillStyle: '', font: '', fillRect() {}, fillText() {}, drawImage() {} }), toDataURL: () => 'data:image/webp;base64,UklGRg==' }) };
+    const module = { exports: {} as { installDevElectronAPI(): void } };
+    new Function('module', 'exports', 'window', 'document', 'navigator', 'Image', 'BroadcastChannel', 'fetch', bundle.outputFiles[0].text)(
+      module, module.exports, window, document, { locks: world.locks }, undefined, Channel, () => { throw new Error('No external requests in preview'); },
+    );
+    module.exports.installDevElectronAPI();
+    return window as { electronAPI: Api; __bflowMockOffice: { state(): unknown; calls(): Record<string, number> } };
+  };
+  const a = open(), b = open();
+  assert.deepEqual([...world.values.keys()].filter((key) => key.includes('office')), []);
+  assert.equal(opened.includes(OFFICE_TOGETHER_PREVIEW_CHANNEL), false);
+  await a.electronAPI.loginCanonicalSession({ name: '배한솔', password: '1234', rememberMe: false });
+  await b.electronAPI.loginCanonicalSession({ name: '장삐쭈', password: '1234', rememberMe: false });
+  const heard: OfficeAccess[] = [];
+  (b.electronAPI.onOfficeAccessChanged as unknown as (callback: (access: OfficeAccess) => void) => void)((access) => heard.push(access));
+  assert.deepEqual([value(await a.electronAPI.officeAccessGet()).owner, value(await b.electronAPI.officeAccessGet()).allowed], [true, false]);
+  value(await a.electronAPI.officeSceneSave(save(), '1'));
+  value(await a.electronAPI.officeAccessSetViewer('2', true));
+  await settle();
+  assert.deepEqual(heard.map((access) => access.allowed), [true]);
+  value(await b.electronAPI.officeMeSave('avatar', togetherAvatar('A'), '2'));
+  assert.deepEqual(value(await a.electronAPI.officeSceneSync({ scene: 1, pending: [], arts: {}, people: {} }, '1')).people.now, { 2: [0, 1] });
+  assert.equal(value(await b.electronAPI.officeChatSend(randomUUID(), '안녕하세요', '2')).name, '장삐쭈');
+  // 이미 있던 put 둘도 as 를 받는다: 다르면 쓰지 않고, 없으면 예전 그대로다.
+  const layout = { version: 1, layout: togetherLayout(1), mySeat: null };
+  await assert.rejects(a.electronAPI.officeLayoutPut(layout, '2'), /계정/);
+  await assert.rejects(a.electronAPI.officeArtPut(art, '2'), /계정/);
+  assert.equal(await a.electronAPI.officeLayoutSavedAt('1'), null);
+  await a.electronAPI.officeLayoutPut(layout, '1');
+  assert.ok(Math.abs(Date.parse(await a.electronAPI.officeLayoutSavedAt('1')) - Date.now()) < 60_000);
+  await a.electronAPI.officeLayoutPut(layout);
+  await a.electronAPI.officeArtPut(art);
+  assert.ok((a.__bflowMockOffice.state() as { layout: unknown }).layout);
+  assert.deepEqual([a.__bflowMockOffice.calls().sceneSave, b.__bflowMockOffice.calls().sceneSave], [1, 0], '횟수는 창마다다');
+  // 실시간은 다음 묶음(B1)이 넣는다. 화면은 없으면 꺼진 것으로 본다.
+  assert.deepEqual(Object.keys(a.electronAPI).filter((name) => /officeLive/i.test(name)), []);
+});
