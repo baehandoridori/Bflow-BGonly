@@ -27,6 +27,10 @@
  * 것으로 다시 짓는다(buildTurn — 낮은 턱 · 내려가는 벽 · 보이는 보드가 방향마다 다르다). 이동 키는 화면 기준이고, 마우스로 보드 ·
  * 창문 · 벽을 가리키는 계산은 '화면에서 본 틀'로 옮겨서 한다(boardAimed · ventAimed · floorPoint 의 aim.turn).
  *
+ * 마우스로 시점 조작(규칙은 domain/officeViewMouse.ts, 코드는 아래의 '마우스 시점' 묶음 한곳): 오른쪽 단추로 끌면 방향이 손을 따라 돌고
+ * (위아래는 기울기) 손을 떼면 가장 가까운 네 방향에 가서 선다. 휠은 거리(꾸미는 동안에는 예전처럼 물러나기), 가운데 단추는 '처음으로'.
+ * 끄는 동안의 어중간한 각도는 Q · E 로 돌 때와 같은 길(yaw)로 그린다 — 움직임 '최소'에서는 그리지 않고 90도씩 바로 넘어간다.
+ *
  * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
  * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
  *
@@ -60,10 +64,11 @@ import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/util
 import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
 import {
-  OFFICE_VIEW_DEFAULT, easeOfficeFocus, easeOfficeViewAngle, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
-  officeExpandBounds, officeLowResView, officeViewAngle, officeViewFits, officeViewSame, officeZoomMaxStep, officeZoomView,
+  OFFICE_DOT_SCALE_MAX, OFFICE_VIEW_DEFAULT, easeOfficeFocus, easeOfficeNear, easeOfficeViewAngle, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
+  officeExpandBounds, officeLowResView, officeNearRange, officeNearStep, officeNearView, officeViewAngle, officeViewFits, officeViewSame, parseOfficeNear,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
+import { officeFocusShowing } from '../domain/officeCamera';
 import { officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
@@ -71,7 +76,7 @@ import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
-  officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
+  officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
   officeVentAimed, officeVentInReach, officeVentName,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
@@ -81,13 +86,15 @@ import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTer
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
+import { officeDoorTop } from '../domain/officeWallSkins';
 import {
-  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
+  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
-import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
+import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
+import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
@@ -133,8 +140,22 @@ export interface OfficeStageOptions {
   viewAngle?: OfficeViewAngle;
   /** 처음 그릴 방향(오른쪽으로 90도씩 돌린 횟수). 없으면 돌리지 않은 방향. 뒤에 바꿀 때는 setViewTurn. */
   viewTurn?: OfficeTurn;
+  /** 처음 그릴 거리(기본에서 가까이 + · 멀리 - 간 단계). 없으면 기본 거리. 뒤에 바꿀 때는 setViewNear. */
+  viewNear?: number;
   /** 키(Q · E)로 보는 방향을 돌렸다. 고른 방향을 알린다(패널의 표시와 저장). */
   onViewTurn?: (turn: OfficeTurn) => void;
+  /**
+   * 마우스로 시점을 바꿨다(오른쪽 단추로 끌기 · 휠 — 시점 패널의 거리 단추도 이 길로 온다). 고른 시점 · 방향 · 거리를 알린다(패널의
+   * 표시와 저장). held 면 아직 끄는 중이다 — 표시만 따라가고, 저장은 손을 뗀 뒤(held 가 거짓인 알림)에 한다.
+   */
+  onViewMouse?: (angle: OfficeViewAngle, turn: OfficeTurn, near: number, held: boolean) => void;
+  /**
+   * 이 화면에서 실제로 먹는 거리가 달라졌다: 고른 거리를 갈 수 있는 끝으로 자른 값이다(그 끝은 창의 크기와 모니터에 따라 다르다).
+   * 처음 그릴 때 한 번 알리고, 그 뒤로는 달라질 때만 알린다. 시점 패널에 적는 글이 쓴다 — 저장하는 것은 고른 거리다.
+   */
+  onViewNear?: (near: number) => void;
+  /** 무대에서 가운데 단추를 눌렀다: 시점을 처음으로 돌려 달라(시점 패널의 '처음으로'와 같은 길). */
+  onViewReset?: () => void;
   /** 그래픽 연결이 끊겨 더 그릴 수 없게 됐을 때. */
   onContextLost: () => void;
   /** F 로 할 수 있는 일이 바뀌었다(화면 아래 한 줄 안내). 없으면 ''. */
@@ -184,6 +205,8 @@ export interface OfficeDevHandle {
     angle: { tilt: number; fov: number; moving: boolean };
     /** 보는 방향: 고른 방향, 벽을 지어 둔 방향, 지금 그리는 각도(90도 = 1), 돌아가는 중인지. */
     turn: { turn: OfficeTurn; built: OfficeTurn; yaw: number; moving: boolean };
+    /** 거리: 고른 단계와, 새 거리로 옮겨 가는 중인지. */
+    near: { near: number; moving: boolean };
     /** 방마다 깔려 있는 바닥 그림의 이름표(바탕색 | 무늬 | 둘째 색 | 크기 | 그림), 가구가 쥔 색 · 그림 재질의 수. */
     floors: string[]; paints: number;
     /** 마지막 한 장의 그리는 부름 수(도트 세계 + 선명한 층 + 화면에 옮기기)와, 한 장을 그리는 데 든 시간의 평균(ms). */
@@ -301,6 +324,12 @@ export class OfficeStage {
   private snapCamera = true;
   /** 보는 점이 목표에 붙어 있는지(걷는 나를 따라가는 중이 아닌지). */
   private focusSettled = true;
+  /**
+   * 화면에 남겨 두는 것: 꾸미다가 옆 패널의 폭을 바꿨을 때(무대의 크기가 바뀐 때) 보이고 있던 '고른 것'의 자리. 있는 동안 보는 점은
+   * 캐릭터를 따라가되 이것이 화면에 남는 만큼만 비킨다. 그 뒤에 다른 것을 고르거나 놓아도 그대로다(화면이 저 혼자 밀리지 않는다).
+   * 걷기 시작하거나 꾸미기를 끄면 놓고, 다시 캐릭터만 따라간다.
+   */
+  private kept: OfficeBounds | null = null;
   /** 고른 시점과, 지금 그리는 시점. 미리 정한 시점을 고르면 그리는 시점이 고른 시점으로 옮겨 간다. */
   private angleGoal: OfficeViewAngle;
   private angle: OfficeViewAngle;
@@ -368,6 +397,8 @@ export class OfficeStage {
   private ways: readonly OfficePortal[] = [];
   /** 맞닿은 두 공간 사이의 보통 문(걸어서 넘는다 — 안내 글과 '문을 누르면 문 앞으로'에 쓴다). */
   private spaceDoors: readonly OfficeSpaceDoor[] = [];
+  /** 그 문들의 벽붙이(세계의 자리, y1 은 그려진 높이 — 난간의 쪽문은 낮다). 마우스가 서 있는 문을 가리키는지 볼 때 쓴다. */
+  private spaceDoorItems: readonly OfficeWallItem[] = [];
   /** 장면이 그리는 벽붙이(배치의 것 + 건너편 벽에 그려 주는 짝 문)와, 그 가운데 다른 공간으로 가는 문의 id 들. */
   private shownItems: readonly OfficeWallItem[] = [];
   private wayIds: ReadonlySet<string> = new Set();
@@ -415,6 +446,7 @@ export class OfficeStage {
     this.angle = { ...this.angleGoal };
     this.turn = officeTurn(options.viewTurn ?? 0);
     this.yaw = this.yawGoal = this.builtTurn = this.turn;
+    this.viewNear = parseOfficeNear(options.viewNear);
     // 시작할 때마다 새 캔버스: 치울 때 일부러 끊은 그래픽 연결은 다시 쓸 수 없다.
     const canvas = document.createElement('canvas');
     canvas.className = 'office-canvas';
@@ -515,6 +547,8 @@ export class OfficeStage {
     canvas.addEventListener('lostpointercapture', this.onPointerCancel);
     canvas.addEventListener('pointerleave', this.onPointerLeave);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    // 마우스로 시점 조작(오른쪽 단추로 끌기 · 가운데 단추 — 아래의 '마우스 시점' 묶음). 휠은 onWheel 이 꾸미는 중이 아닐 때 넘긴다.
+    this.listenViewMouse(true);
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.resizeObserver = new ResizeObserver((entries) => this.resize(entries[0]));
     try {
@@ -545,6 +579,7 @@ export class OfficeStage {
           gas: this.gasStats(),
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
+          near: { near: this.viewNear, moving: this.nearSpan !== 1 },
           floors: this.scene?.floorLooks() ?? [], paints: this.scene?.furniturePaints() ?? 0,
           calls: this.drawCalls, drawMs: this.drawMs, seeThrough: this.seeThrough,
           picked: this.deco.getState().picked.length, pickMarks: this.scene?.pickMarks() ?? 0, cursor: this.canvas.style.cursor,
@@ -609,6 +644,8 @@ export class OfficeStage {
    */
   setViewTurn(turn: OfficeTurn, instant = false): void {
     if (this.disposed) return;
+    // 마우스로 끌어 돌리던 중이면 그 끌기를 먼저 끝낸다(가까운 방향에 선 것으로 치고, 거기서부터 고른 방향으로 간다).
+    this.endViewDrag();
     const next = officeTurn(turn);
     if (next !== this.turn) {
       // 가까운 쪽으로: 3(왼쪽)에서 0 으로는 오른쪽으로 한 번이다.
@@ -643,6 +680,8 @@ export class OfficeStage {
       if (this.yaw === this.yawGoal) this.yaw = this.yawGoal = this.turn;
     }
     this.snapTurn = false;
+    // 마우스로 끄는 동안에는 고른 방향의 벽을 둔다(문턱을 조금 더 지나야 넘어간다 — 문턱 위에서 손이 떨려도 벽을 거듭 짓지 않는다).
+    if (this.viewDragging()) { if (this.turn !== this.builtTurn) this.buildTurn(this.turn); return this.yaw !== before; }
     const near = officeTurn(Math.round(this.yaw));
     if (near !== this.builtTurn) this.buildTurn(near);
     return this.yaw !== before;
@@ -720,13 +759,27 @@ export class OfficeStage {
   }
 
   /**
+   * 마우스가 가리키는, 맞닿은 다른 공간으로 난 문(걸어서 넘는 문). 서 있는 문을 가리키면 그 문이다 — 문틀 사이로 비쳐 보이는 바닥이
+   * 어느 방의 것인지는 보지 않는다(officeDoorAimed). front 는 내 쪽에서 그 문 앞에 서는 자리. 지금 보이는 공간의 문이 아니면 null.
+   */
+  private spaceDoorAimed(point: OfficeAim): { door: OfficeSpaceDoor; front: { x: number; z: number } } | null {
+    const view = this.viewSpace;
+    if (view === null || !this.spaceDoors.length) return null;
+    const turn = this.builtTurn, seen = this.seenRoom();
+    const hit = officeDoorAimed(seen.grid, this.spaceDoorItems.map((item) => officeTurnWallItem(turn, item)), officeTurnAim(turn, point), officeTurnPoint(turn, this.walker.x, this.walker.z), officeTurnEye(turn, this.eye));
+    const door = hit && this.spaceDoors.find((item) => item.id === hit.id), mine = door && door.sides.find((side) => side.space === view);
+    return door && mine ? { door, front: mine.front } : null;
+  }
+
+  /**
    * 배치의 방 · 벽붙이에서 공간과 그 사이의 문을 다시 센다(syncDeco 가 방을 짓기 전에 부른다).
    * 짝 문은 장면에만 넘기고(배치에는 없다), 다른 공간으로 가는 문은 환기구에서 뺀다.
    */
-  private syncSpaces(items: readonly OfficeWallItem[]): void {
+  private syncSpaces(items: readonly OfficeWallItem[], skins: OfficeLayout['wallSkins']): void {
     this.spaces = officeSpaces(this.grid);
     this.ways = officePortals(this.grid, items, this.spaces);
     this.spaceDoors = officeSpaceDoors(this.grid, items, this.spaces);
+    this.spaceDoorItems = items.filter((item) => this.spaceDoors.some((door) => door.id === item.id)).map((item) => ({ ...item, y1: officeDoorTop(item, skins) }));
     const twins = this.ways.flatMap((way) => (way.twin ? [way.twin] : [])), doors = new Set(this.ways.map((way) => way.id));
     this.shownItems = twins.length ? [...items, ...twins] : items;
     this.ventItems = doors.size ? items.filter((item) => !doors.has(item.id)) : items;
@@ -903,6 +956,8 @@ export class OfficeStage {
   /** 사무실 위에 무엇이 열렸는지(닫혔으면 null). 열려 있는 동안 무대는 키를 받지 않는다(F 로 보드 패널 닫기만). */
   setOpen(open: OfficeOpenKind | null): void {
     if (this.disposed || this.open === open) return;
+    // 마우스로 시점을 끌던 중에 무엇이 열리면 그 끌기는 여기서 끝낸다(가까운 방향에 선다).
+    if (open !== null) this.endViewDrag();
     this.open = open;
     // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
     this.keys.clear();
@@ -967,6 +1022,11 @@ export class OfficeStage {
     return !!view && !this.open && officeDeskAimed(view.desk, point);
   }
 
+  /** 마우스가 가리키는 내 책상이 지금 보이는 공간의 것인지(테라스에서 본 실내의 책상 자리는 아니다). */
+  private myDeskSeen(point: OfficeAim): boolean {
+    return this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z));
+  }
+
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
   dispose(): void {
     if (this.disposed) return;
@@ -999,6 +1059,7 @@ export class OfficeStage {
     canvas.removeEventListener('lostpointercapture', this.onPointerCancel);
     canvas.removeEventListener('pointerleave', this.onPointerLeave);
     canvas.removeEventListener('wheel', this.onWheel);
+    this.listenViewMouse(false);
     // 아래에서 그래픽 연결을 일부러 끊는다. 그 전에 떼어서, 화면을 떠나는 것이 '끊김'으로 보고되지 않게 한다.
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.keys.clear();
@@ -1058,7 +1119,7 @@ export class OfficeStage {
         // 벽의 재질(유리 · 난간)이 바뀌어도 벽을 다시 짓는다.
         this.faces.clear();
         // 공간(실내 · 테라스)과 그 사이의 문을 다시 센다: 건너편 벽의 짝 문은 장면에만 넘긴다(배치에는 없다).
-        this.syncSpaces(layout.wallItems);
+        this.syncSpaces(layout.wallItems, layout.wallSkins);
         scene.setRoom(this.grid, { wallItems: this.shownItems, wallSkins: layout.wallSkins }, this.wayIds);
         this.roomBuilds += 1;
         // 가스의 격자도 방 모양을 따라 새로 만든다. 열어 둔 창문·테라스 문과 방마다의 공기는 이어받고, 구름의 모양은 버린다.
@@ -1092,6 +1153,7 @@ export class OfficeStage {
     scene.setWallsAllDown(state.edit.on && tool !== 'wall');
     // 꾸미기를 끄면 물러났던 화면도 제자리로 돌아온다.
     if (!state.edit.on && this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
+    if (!state.edit.on) this.kept = null;
     const shape = this.deco.getPlaceShape();
     if (shape !== this.shownShape) { scene.setGhost(shape ? shape.parts : null); this.shownShape = shape; }
     const placement = this.deco.getPlacement(), selection = this.deco.getSelection(), group = this.deco.getGroup();
@@ -1296,8 +1358,13 @@ export class OfficeStage {
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
-      way: way ? way.portal.id : null,
+      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null,
     });
+  }
+
+  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(걸어서 넘는 문 — 가구로 막힌 문은 아니다). 꾸미는 중이거나 공간이 하나뿐이면 없다. */
+  private doorBeside(): ReturnType<typeof officeSpaceDoorBeside> {
+    return this.viewSpace === null || !this.spaceDoors.length ? null : officeSpaceDoorBeside(this.grid, this.spaceDoors, this.viewSpace, this.walker);
   }
 
   /** F: 지금 할 수 있는 일 하나를 한다. */
@@ -1310,6 +1377,8 @@ export class OfficeStage {
     else if (action.type === 'board') { const item = this.boardItem(action.id); if (item) this.openBoard(item); }
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'way') this.passWay();
+    // 걸어서 넘는 문 곁: 그 문을 지나 건너편 문 앞까지 걷는다(문 너머를 누른 것과 같은 길).
+    else if (action.type === 'walk') { const door = this.doorBeside(); if (door) this.walkTo(door.beyond.x, door.beyond.z); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
   }
@@ -1427,11 +1496,15 @@ export class OfficeStage {
     const dt = info.dtMs / 1000;
     // 보는 방향: 고른 방향으로 돌아간다(움직임 '최소'면 바로).
     const swung = this.stepTurn(dt);
+    // 거리: 새 거리로 옮겨 간다(움직임 '최소'면 바로). 아래에서 시점이 바뀐 것과 같게 다룬다(보는 점이 함께 간다).
+    const nearing = this.stepNear(dt);
     // 이동키는 화면 기준이다(위 키 = 화면 위): 돌려 본 화면에서는 그만큼 돌려 세계의 방향으로 바꾼다.
     const pressed = officeKeyDirection(this.keys), seated = this.seatId !== null;
     const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
+    // 걸으면 고른 것을 화면에 남겨 두던 것을 놓는다: 다시 나를 따라온다.
+    if (input.x !== 0 || input.z !== 0) this.kept = null;
     // 다른 공간으로 가는 문에 대고 잠깐 걸으면 F 없이도 지나간다(키로 걸을 때 — 문 앞에 서기만 해서는 지나가지 않는다).
     if (!seated && this.ways.length > 0 && (input.x !== 0 || input.z !== 0) && !this.open && !this.deco.getState().edit.on) {
       const way = officePortalInReach(this.grid, this.ways, this.walker, OFFICE_WAY_PUSH_REACH);
@@ -1463,14 +1536,16 @@ export class OfficeStage {
     }
     // 시점: 고른 시점으로 옮겨 간다(미리 정한 시점은 부드럽게, 막대를 끄는 중이거나 움직임 '최소'면 바로).
     const turned = this.snapAngle ? { ...this.angleGoal, settled: true } : easeOfficeViewAngle(this.angle, this.angleGoal, dt, this.reduce);
-    const turning = !officeViewSame(turned, this.angle) || swung;
+    const turning = !officeViewSame(turned, this.angle) || swung || nearing;
     this.snapAngle = false;
     this.angle = { tilt: turned.tilt, fov: turned.fov };
-    const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
+    const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view) * this.nearSpan, bounds = this.cameraBounds();
     // 보는 점: 딱 떨어진 방향이면 그 방향의 것, 돌아가는 도중이면 앞뒤 두 방향의 것 사이.
     const quarter = Math.floor(this.yaw), part = this.yaw - quarter;
-    const settledAt = officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter));
-    const ahead = part === 0 ? settledAt : officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1));
+    // 남겨 둘 것(kept)이 있으면 그것이 화면에 들어오는 만큼만 비킨다.
+    const kept = this.kept, showing = (at: { x: number; z: number }, way: number) => (kept ? officeFocusShowing(at, kept, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(way)) : at);
+    const settledAt = showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter)), quarter);
+    const ahead = part === 0 ? settledAt : showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1)), quarter + 1);
     const target = part === 0 ? settledAt : { x: settledAt.x + (ahead.x - settledAt.x) * part, z: settledAt.z + (ahead.z - settledAt.z) * part };
     // 시점이 달라진 장에는 보는 점을 바로 붙인다 — 둘이 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다.
     const eased = this.snapCamera || (turning && this.focusSettled) ? { ...target, settled: true } : easeOfficeFocus(this.focus, target, dt, this.reduce);
@@ -1484,13 +1559,13 @@ export class OfficeStage {
     const action = this.open ? null : this.fAction(), boardItem = action?.type === 'board' ? this.boardItem(action.id) : null;
     const ventItem = action?.type === 'vent' ? this.boardItem(action.id) : null;
     const wayTo = action?.type === 'way' ? officePortalInReach(this.grid, this.ways, this.walker) : null;
-    // F 로 할 일이 없을 때, 다른 공간으로 걸어 나가는 문 가까이면 어디로 가는 문인지 알려 준다(걸어서 지난다 — F 가 아니다).
-    const walkOut = action || this.open || seated || this.viewSpace === null || !this.spaceDoors.length ? null
-      : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, this.walker, 1, 1.4);
+    // 달리 할 일이 없을 때, 맞닿은 다른 공간으로 난 문 곁이면 F 는 그 문을 걸어서 지난다(walk): 어디로 가는지 알려 준다.
+    const walkOut = action?.type === 'walk' ? this.doorBeside() : null;
     const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
       : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) }
         : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
-          : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {}) || (walkOut ? `${officeSpaceName(walkOut.to)}로 가는 문` : '');
+          : walkOut ? { way: officeSpaceName(walkOut.to) }
+            : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {});
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -1513,11 +1588,14 @@ export class OfficeStage {
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
     const swinging = this.yaw !== this.yawGoal;
     if (swung) this.mustDraw = true;
+    // 새 거리로 옮겨 가는 동안도 같다.
+    if (nearing) this.mustDraw = true;
     // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
     // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
     this.busy = active || (!!gas && gas.live) || this.sayLeft > 0 || (this.shownAir?.level ?? 0) > 0;
+    if (this.nearSpan !== 1) this.busy = true;
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
@@ -1544,7 +1622,7 @@ export class OfficeStage {
     if (labels && labels.count > 0) {
       // 한 칸이 화면에서 몇 점인지 알려 준다: 멀리 물러났을 때 글자가 읽히는 크기 아래로 내려가지 않게.
       const view = this.view;
-      labels.face(this.camera, view ? OFFICE_TEXEL * view.scale / view.minify / (window.devicePixelRatio || 1) : 0);
+      labels.face(this.camera, view ? OFFICE_TEXEL * view.scale / (view.minify * this.nearSpan) / (window.devicePixelRatio || 1) : 0);
       renderer.render(labels.scene, this.camera);
       calls += renderer.info.render.calls;
     }
@@ -1561,8 +1639,26 @@ export class OfficeStage {
     const deviceW = exact ? Math.round(exact.inlineSize) : Math.round(this.host.clientWidth * ratio);
     const deviceH = exact ? Math.round(exact.blockSize) : Math.round(this.host.clientHeight * ratio);
     if (deviceW === this.deviceW && deviceH === this.deviceH) return;
+    this.keepPicked();
     this.deviceW = deviceW; this.deviceH = deviceH;
     this.applyView();
+    // 그림판의 크기를 바꾸면 그려 둔 것이 지워진다. 반복의 다음 장을 기다리면 빈 장이 한 번 화면에 나간다 — 옆 패널의 폭을 끄는 동안에는
+    // 장마다 깜빡인다. 그래서 크기가 바뀐 바로 그 자리에서 한 장 그린다(시간은 흐르지 않는다 — 걷기 · 문 · 가스는 반복이 움직인다).
+    if (this.loop) this.onFrame(performance.now(), { dtMs: 0, realDtMs: 0, time: 0, scale: 0 });
+  }
+
+  /**
+   * 무대의 크기가 바뀌기 바로 전에: 고른 것이 지금 보이고 있으면 새 크기에서도 화면에 남게 적어 둔다(kept). 보이지 않던 것은 데려오지
+   * 않는다 — 걸어서 떠나온 가구 쪽으로 화면이 튀지 않게. 마지막으로 그린 카메라로 본다(네 귀퉁이나 한가운데가 보이면 보이는 것이다).
+   */
+  private keepPicked(): void {
+    const box = this.view ? this.deco.getPickedBox() : null;
+    if (box) {
+      const spots = [[box.x0, box.z0], [box.x1, box.z0], [box.x0, box.z1], [box.x1, box.z1], [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2]];
+      if (spots.some(([x, z]) => { const at = this.hit.set(x, 0, z).project(this.camera); return Math.abs(at.x) <= 1 && Math.abs(at.y) <= 1; })) this.kept = box;
+    }
+    // 폭이 바뀐 바로 그 장부터 제자리다: 패널의 폭이 미끄러지지 않으니 화면도 미끄러지지 않는다(늦게 따라가면 그동안 패널 밑에 있다).
+    if (this.kept) this.snapCamera = true;
   }
 
   /** 평소의 도트 굵기(화면의 실제 점 몇 개가 도트 하나인지). 사무실 전체가 들어오는 가장 굵은 정수 배다. */
@@ -1577,9 +1673,10 @@ export class OfficeStage {
     if (this.disposed) return;
     const { deviceW, deviceH } = this;
     if (deviceW === 0 || deviceH === 0) { this.view = null; return; }
-    const base = this.baseScale();
-    this.zoomStep = Math.min(this.zoomStep, officeZoomMaxStep(base));
-    const zoom = officeZoomView(base, this.zoomStep), scale = zoom.scale;
+    const limits = this.zoomLimits();
+    if (limits.near !== this.nearTold) { this.nearTold = limits.near; this.options.onViewNear?.(limits.near); }
+    this.zoomStep = Math.max(limits.min, Math.min(this.zoomStep, limits.max));
+    const zoom = officeNearView(limits.base, limits.near - this.zoomStep), scale = zoom.scale;
     const view = { scale, minify: zoom.minify, ...officeLowResView(deviceW, deviceH, scale) };
     this.view = view;
     this.renderer.setSize(deviceW, deviceH, false);
@@ -1607,15 +1704,16 @@ export class OfficeStage {
   private zoomBy(steps: number): void {
     const view = this.view;
     if (!view || !this.deco.getState().edit.on || !Number.isFinite(steps) || steps === 0) return;
-    if (steps > 0 && officeViewFits(this.cameraBounds(), this.viewHalfHeight(view), view.lowW / view.lowH, this.angleGoal.tilt, this.angleGoal.fov, this.turn)) return;
-    const next = Math.min(officeZoomMaxStep(this.baseScale()), Math.max(0, this.zoomStep + Math.sign(steps)));
+    if (steps > 0 && this.viewFits(view)) return;
+    const limits = this.zoomLimits(), next = Math.min(limits.max, Math.max(limits.min, this.zoomStep + Math.sign(steps)));
     if (next === this.zoomStep) return;
     this.zoomStep = next;
     this.applyView();
   }
 
   private readonly onWheel = (event: WheelEvent): void => {
-    if (!this.deco.getState().edit.on) return;
+    // 걸어 다니는 동안의 휠은 시점의 거리다(아래의 '마우스 시점' 묶음). 꾸미는 동안에는 예전처럼 물러나기다(저장하지 않는다).
+    if (!this.deco.getState().edit.on) { this.onViewWheel(event); return; }
     // 꾸미는 동안의 휠은 화면을 물러나게 한다(본문이 스크롤되지 않게).
     event.preventDefault();
     this.wheelSum += event.deltaY;
@@ -1623,6 +1721,227 @@ export class OfficeStage {
     const steps = Math.sign(this.wheelSum);
     this.wheelSum = 0;
     this.zoomBy(steps);
+  };
+
+  // ─── 마우스 시점: 오른쪽 단추로 끌어 돌리기 · 기울이기, 휠로 가까이 · 멀리, 가운데 단추로 처음 시점(규칙은 domain/officeViewMouse.ts) ───
+
+  /** 고른 거리(기본에서 가까이 + · 멀리 - 간 단계 — domain/officeCamera.ts 의 '거리'). 꾸미는 동안의 물러나기(zoomStep)는 여기서부터 센다. */
+  private viewNear = 0;
+  /** 마지막으로 알린 '먹는 거리'(onViewNear). 아직 알린 적이 없으면 null. */
+  private nearTold: number | null = null;
+  /** 거리를 바꾼 뒤 옮겨 가는 중인 정도: 지금 화면이 담는 범위 ÷ 새 거리가 담는 범위. 다 왔으면 1. */
+  private nearSpan = 1;
+
+  /**
+   * 이 화면의 기본 도트 굵기(base), 지금 먹는 거리(near — 고른 거리를 갈 수 있는 끝으로 자른 것), 꾸미는 동안 물러날 수 있는 두 끝.
+   * 물러나기는 고른 거리에서 시작한다: 기본 거리면 예전과 같고(0 부터), 멀리 보다가 꾸미기를 켰으면 기본 거리까지는 다가갈 수 있다.
+   */
+  private zoomLimits(): { base: number; near: number; min: number; max: number } {
+    const base = this.baseScale(), range = this.nearRange(base), near = officeNearStep(this.viewNear, 0, range, false);
+    return { base, near, min: Math.min(0, near), max: near - range.min };
+  }
+
+  /** 이 화면에서 갈 수 있는 거리의 두 끝(휠과 시점 패널이 같이 쓴다). 가장 가까운 끝은 가장 굵은 도트다. */
+  private nearRange(base: number): { min: number; max: number } {
+    return officeNearRange(base, officeDeviceDotScale(OFFICE_DOT_SCALE_MAX, window.devicePixelRatio || 1));
+  }
+
+  /** 지금 보이는 공간이 이 거리에서 화면에 통째로 들어오는지. 들어오면 더 멀어질 것이 없다. */
+  private viewFits(view: StageView): boolean {
+    return officeViewFits(this.cameraBounds(), this.viewHalfHeight(view), view.lowW / view.lowH, this.angleGoal.tilt, this.angleGoal.fov, this.turn);
+  }
+
+  /** 거리를 고른다('처음으로' · 설정에서 읽은 값 · 휠과 패널의 한 단계). 부드럽게 옮겨 가고, instant 이거나 움직임 '최소'면 바로다. */
+  setViewNear(near: number, instant = false): void {
+    const next = parseOfficeNear(near), before = this.view;
+    if (this.disposed || next === this.viewNear) return;
+    // 지금 화면이 담고 있는 범위(도트 하나의 굵기로 잰다)에서 새 거리의 범위로 옮겨 간다 — 옮겨 가는 중이었으면 거기서부터.
+    const seen = before ? before.minify * this.nearSpan / before.scale : 0;
+    this.viewNear = next;
+    this.applyView();
+    const view = this.view;
+    this.nearSpan = view && seen > 0 && !instant && !this.reduce ? seen * view.scale / view.minify : 1;
+  }
+
+  /** 한 단계 가까이(1) · 멀리(-1) 가고 알린다 — 휠 한 칸과 시점 패널의 단추가 같은 길이다. 끝에 닿아 있으면 아무 일도 하지 않는다. */
+  nearBy(step: -1 | 1): void {
+    const view = this.view;
+    if (!view || this.lost || this.disposed) return;
+    const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), this.viewFits(view));
+    if (next === near) return;
+    this.setViewNear(next);
+    this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
+  }
+
+  /** 한 장만큼 새 거리로 옮겨 간다. 이번 장에 담는 범위가 달라졌으면 true. */
+  private stepNear(dt: number): boolean {
+    if (this.nearSpan === 1) return false;
+    this.nearSpan = easeOfficeNear(this.nearSpan, dt, this.reduce);
+    return true;
+  }
+
+  /**
+   * 오른쪽 단추를 누르고 있는 동안의 것(단추를 뗄 때까지 둔다): 누른 자리(x · y)와 그때의 각도 · 기울기(yaw · tilt), 문턱을 넘어 정말
+   * 끈 것인지(moved), 단추는 아직 눌려 있지만 끌기는 이미 끝냈는지(done — 끄는 사이 키로 방향을 골랐거나 무엇이 열렸다 · 글자를 치는 칸이
+   * 포커스를 놓지 않아 받지 않기로 했다), 끄는 동안 값을 알린 적이 있는지(told), 시작할 때 고른 방향과 시점(turn0 · angle0 — 달라진
+   * 것이 없으면 끝낼 때 알리지 않는다), 어중간한 각도를 그리는지(free — 움직임 '최소'면 거짓: 90도씩 바로 넘어간다).
+   */
+  private viewDrag: {
+    id: number; x: number; y: number; yaw: number; tilt: number; moved: boolean; done: boolean; told: boolean;
+    turn0: OfficeTurn; angle0: OfficeViewAngle; free: boolean;
+  } | null = null;
+  /** 휠을 모은 값(한 칸이 될 때까지). */
+  private viewWheel = 0;
+  /** 끈 뒤에 오른쪽 단추를 뗀 때(performance.now). 바로 뒤에 오는 오른쪽 메뉴를 띄우지 않는 데 쓴다. */
+  private viewMenuAt = -Infinity;
+
+  /** 지금 마우스로 시점을 끌고 있는가(문턱을 넘겼고 아직 끝내지 않았다). */
+  private viewDragging(): boolean {
+    const drag = this.viewDrag;
+    return !!drag && drag.moved && !drag.done;
+  }
+
+  /** 마우스 시점의 듣는 자리를 붙이고(on) 뗀다. 끌기는 캔버스가 붙잡으므로 캔버스 밖 · 창 밖에서 떼도 끝난다. */
+  private listenViewMouse(on: boolean): void {
+    const canvas = this.canvas;
+    if (on) {
+      canvas.addEventListener('pointerdown', this.onViewDown);
+      canvas.addEventListener('pointermove', this.onViewMove);
+      canvas.addEventListener('pointerup', this.onViewUp);
+      canvas.addEventListener('pointercancel', this.onViewUp);
+      // 끄는 사이 창이 마우스를 놓치면 붙잡기를 잃었다는 것만 온다: 그때도 끌기를 끝낸다(가까운 방향에 선다).
+      canvas.addEventListener('lostpointercapture', this.onViewUp);
+      canvas.addEventListener('mousedown', this.onViewPress);
+      // 끌다가 캔버스 밖(패널 위)에서 떼면 오른쪽 메뉴는 그 밑의 것에서 뜬다: 창에서 먼저 듣는다.
+      window.addEventListener('contextmenu', this.onViewMenu, true);
+      return;
+    }
+    this.viewDrag = null;
+    canvas.removeEventListener('pointerdown', this.onViewDown);
+    canvas.removeEventListener('pointermove', this.onViewMove);
+    canvas.removeEventListener('pointerup', this.onViewUp);
+    canvas.removeEventListener('pointercancel', this.onViewUp);
+    canvas.removeEventListener('lostpointercapture', this.onViewUp);
+    canvas.removeEventListener('mousedown', this.onViewPress);
+    window.removeEventListener('contextmenu', this.onViewMenu, true);
+  }
+
+  /** 오른쪽 단추를 눌렀다: 끌기를 준비한다. 문턱을 넘겨 끌기 전에는 아무것도 바꾸지 않는다(그냥 눌렀다 떼면 예전과 같다). */
+  private readonly onViewDown = (event: PointerEvent): void => {
+    // 무엇이 열려 있으면 받지 않는다. 글자를 치는 칸은 여기서 보지 않는다: 포커스는 이 누름이 끝나야 무대로 온다(문턱을 넘을 때 본다).
+    if (event.button !== 2 || this.viewDrag || this.lost || !this.view || this.open !== null) return;
+    // 움직임 '최소'가 아니면 지금 그리던 각도에서 이어 잡는다(Q · E 로 돌던 중이어도 그 자리에서).
+    const free = !this.reduce;
+    this.viewDrag = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, yaw: free ? this.yaw : this.turn, tilt: this.angleGoal.tilt,
+      moved: false, done: false, told: false, turn0: this.turn, angle0: this.angleGoal, free,
+    };
+    try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ }
+  };
+
+  private readonly onViewMove = (event: PointerEvent): void => {
+    const drag = this.viewDrag;
+    if (!drag || event.pointerId !== drag.id) return;
+    // 오른쪽 단추가 이미 떨어져 있으면(다른 단추와 함께 눌렀다가 먼저 뗐다) 뗀 것이다.
+    if (!(event.buttons & 2)) { this.dropViewDrag(); return; }
+    // 이미 끝낸 끌기는 단추를 뗄 때까지 아무 일도 하지 않는다. 그사이 무엇이 열렸으면 끌기를 끝낸다.
+    if (drag.done) return;
+    if (this.open !== null) { this.endViewDrag(); return; }
+    let at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, drag.moved);
+    if (!at.moved) return;
+    if (!drag.moved) {
+      // 누른 뒤에도 글자를 치는 칸이 포커스를 쥐고 있으면 이 누름은 끌기가 아니다(단추를 뗄 때까지).
+      if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) { drag.done = true; return; }
+      // 문턱을 넘은 이때부터 끈 것이다. 누른 뒤로 Q · E 의 돌기나 시점이 더 옮겨 갔으면 지금의 값에서 잡는다(뒤로 튀지 않게).
+      drag.moved = true;
+      drag.yaw = drag.free ? this.yaw : this.turn;
+      drag.tilt = this.angleGoal.tilt;
+      at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, true);
+      this.canvas.style.cursor = 'grabbing';
+    }
+    const turn = officeViewDragTurn(this.turn, at.yaw), tilted = at.tilt !== this.angleGoal.tilt, changed = tilted || turn !== this.turn;
+    // 방향: 평소에는 손을 따라 어중간한 각도까지 그대로 그리고, 움직임 '최소'에서는 고른 방향으로 바로 넘어간다(그 사이를 그리지 않는다).
+    this.turn = turn;
+    this.yaw = this.yawGoal = drag.free ? at.yaw : turn;
+    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다.
+    this.snapCamera = true;
+    // 기울기: 막대를 끄는 것과 같다(다음 장에 바로 그 기울기).
+    if (tilted) { this.angleGoal = officeViewAngle(at.tilt, this.angleGoal.fov); this.snapAngle = true; }
+    this.wake();
+    // 패널의 표시가 따라오게 알린다(저장은 손을 뗀 뒤에).
+    if (changed) { drag.told = true; this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, true); }
+  };
+
+  private readonly onViewUp = (event: PointerEvent): void => {
+    if (this.viewDrag && event.pointerId === this.viewDrag.id) this.dropViewDrag();
+  };
+
+  /** 오른쪽 단추를 뗐다(또는 끄는 사이 붙잡기를 잃었다): 끌기를 끝내고 치운다. 끈 것이었으면 바로 뒤의 오른쪽 메뉴를 띄우지 않는다. */
+  private dropViewDrag(): void {
+    const drag = this.viewDrag;
+    if (!drag) return;
+    this.endViewDrag();
+    this.viewDrag = null;
+    try { if (this.canvas.hasPointerCapture(drag.id)) this.canvas.releasePointerCapture(drag.id); } catch { /* 이미 놓였다 */ }
+    if (drag.moved) this.viewMenuAt = performance.now();
+  }
+
+  /**
+   * 끌기를 끝낸다(손을 뗐다 · 끊겼다 · 끄는 사이 다른 길로 방향을 골랐다 · 무엇이 열렸다): 네 방향 가운데 가장 가까운 쪽에 가서 서고
+   * (움직임 '최소'면 이미 서 있다), 바뀐 것이 있으면 고른 시점과 방향을 알린다(저장은 이때 한 번 — OfficeView 가 한다).
+   * 끌지 않은 누름이면 아무 일도 하지 않는다(그 뒤에 끌면 그때부터 끈다).
+   */
+  private endViewDrag(): void {
+    const drag = this.viewDrag;
+    if (!drag || !drag.moved || drag.done) return;
+    drag.done = true;
+    this.canvas.style.cursor = this.deco.getState().edit.on ? this.editCursor : '';
+    if (drag.free) {
+      const end = officeViewDragEnd(this.yawGoal);
+      this.turn = end.turn;
+      this.snapTurn = false;
+      // 가까운 방향으로 부드럽게 간다(stepTurn 이 Q · E 와 같은 빠르기로 옮기고, 다 가면 0~3 으로 접는다). 이미 그 각도면 접기만 한다.
+      if (this.yaw === end.yaw) this.yaw = this.yawGoal = end.turn;
+      else { this.yawGoal = end.yaw; this.swingFrom = this.yaw; this.swingT = 0; }
+    }
+    this.wake();
+    if (drag.told || this.turn !== drag.turn0 || !officeViewSame(this.angleGoal, drag.angle0)) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
+  }
+
+  /** 걸어 다니는 동안의 휠: 위로 굴리면 가까이, 아래로 굴리면 멀리(끝에 닿으면 멈춘다). */
+  private onViewWheel(event: WheelEvent): void {
+    // Ctrl+휠(화면 확대)은 건드리지 않는다. 받을 때가 아니면(무엇이 열려 있다 · 글자를 치는 칸에 포커스) 아무 일도 하지 않는다.
+    if (event.ctrlKey || event.metaKey || !officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) return;
+    // 본문이 스크롤되지 않게. 오른쪽 단추로 끄는 동안의 휠은 삼키기만 한다(끌다가 거리까지 바뀌지 않게).
+    event.preventDefault();
+    if (this.viewDragging()) return;
+    const step = officeViewWheelStep(this.viewWheel, event.deltaY);
+    this.viewWheel = step.rest;
+    if (step.near !== 0) this.nearBy(step.near);
+  }
+
+  /**
+   * 가운데 단추: 시점을 처음으로 돌려 달라고 알린다(시점 패널의 '처음으로'와 같은 길 — OfficeView 가 한다). 누르면 켜지는 자동 스크롤
+   * (끌어서 넘기는 화살표)은 기본 동작을 막아 끈다. 그러면 포커스도 오지 않으므로 무대로 직접 가져온다(다른 단추로 무대를 누른 것과 같게) —
+   * 받아도 되는지는 그 뒤에 본다(글자를 치던 칸은 이 누름으로 떠났다).
+   */
+  private readonly onViewPress = (event: MouseEvent): void => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    this.host.focus({ preventScroll: true });
+    const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
+    // 다른 단추를 누른 채 함께 눌린 것은 세지 않는다(가구를 끌거나 시점을 끄는 도중에 화면이 되돌아가지 않게).
+    if (!free || this.viewDrag || this.lost || (event.buttons & ~4)) return;
+    // 꾸미는 동안 휠로 물러나 있었으면 그것도 처음으로(저장하는 값이 아니라 여기서 바로 되돌린다).
+    if (this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
+    this.options.onViewReset?.();
+  };
+
+  /** 오른쪽 단추로 끌고 난 바로 뒤의 오른쪽 메뉴는 띄우지 않는다. 끌지 않은 누름의 것은 그대로 둔다. */
+  private readonly onViewMenu = (event: Event): void => {
+    if (performance.now() - this.viewMenuAt > OFFICE_VIEW_MENU_MS) return;
+    this.viewMenuAt = -Infinity;
+    event.preventDefault();
   };
 
   private refreshClearColor(): void {
@@ -1767,8 +2086,18 @@ export class OfficeStage {
       this.walkTo(spot.x, spot.z);
       return;
     }
+    // 걸어서 넘는 문(맞닿은 다른 공간으로 난 보통 문)을 누른 것도 같다: 그 문 앞까지 걷고, 이미 그 문 곁에 서 있으면(F 가 'F 테라스로'라고
+    // 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다. 문틀 사이로 보이는 바닥이 어디인지보다 먼저 본다 — 낮춘 벽에 서 있는 문 너머로는
+    // 내가 선 방의 바닥이 보인다. 문틀 사이로 보이는 내 책상은 그대로 책상이다.
+    const standing = this.open || this.myDeskSeen(point) ? null : this.spaceDoorAimed(point);
+    if (standing) {
+      const beside = this.doorBeside(), spot = beside?.door === standing.door ? beside.beyond : standing.front;
+      if (this.seatId) this.standUp();
+      this.walkTo(spot.x, spot.z);
+      return;
+    }
     // 보이지 않는 공간의 바닥은 누를 수 없다(실내에서 본 테라스의 자리, 그 반대). 그 공간으로 난 문(문 너머로 보이는 자리)을 누른
-    // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 '…로 가는 문'이라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
+    // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 'F 테라스로'라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
     if (this.scene && !this.scene.spaceShows(point.x, point.z)) {
       const view = this.viewSpace, door = view === null ? null : officeSpaceDoorNear(this.spaceDoors, view, point, 0.9, 2.6);
       if (door && view !== null) {
@@ -1789,6 +2118,8 @@ export class OfficeStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    // 오른쪽 단추로 시점을 끄는 동안에는 가리키기(미리 보기 · 손 모양)를 쉰다 — 끌기는 '마우스 시점' 묶음이 듣는다.
+    if (this.viewDragging()) return;
     if (this.deco.getState().edit.on) {
       this.deco.pointerMove(this.floorPoint(event));
       // 걷는 동안 걸어 둔 손 모양이 남아 있을 수 있다: 꾸미는 동안의 커서로 늘 다시 건다.
@@ -1797,10 +2128,10 @@ export class OfficeStage {
       if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
       return;
     }
-    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
+    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
     const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point)
-      || (this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z))));
+      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 

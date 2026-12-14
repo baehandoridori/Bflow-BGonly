@@ -375,8 +375,10 @@ test('the view panel: two buttons that turn, where north is in words and as a ma
   // the words are what a screen reader hears when it changes; the mark is for the eye only
   assert.match(panel, /<span className="office-view-north" role="status">북쪽이 \{OFFICE_TURN_NORTH\[turn\]\}<\/span>/);
   assert.match(panel, /<span className="office-view-compass" aria-hidden="true"><i style=\{\{ transform: `rotate\(\$\{turn \* 90\}deg\)` \}\} \/><\/span>/);
-  assert.match(panel, /isDefault = officeViewSame\(angle, OFFICE_VIEW_DEFAULT\) && turn === 0;/);
-  assert.match(panel, /if \(turn !== 0\) onTurn\(0\);/);
+  // (the button is the stage's middle button too: one function that brings the angle, the direction and the distance back — tests/officeViewMouse.test.ts)
+  assert.match(panel, /isDefault = officeViewSame\(angle, OFFICE_VIEW_DEFAULT\) && turn === 0 && near === 0;/);
+  assert.match(panel, /onClick=\{onReset\}>처음으로<\/button>/);
+  assert.match(read('src/features/office/OfficeView.tsx'), /if \(back\.turn !== null\) changeViewTurn\(back\.turn\);/);
   // the app's own colours (they follow the light and the dark theme), and the row does not wrap in the narrow panel
   assert.match(css, /\.office-view-compass \{[^}]*border:1px solid rgb\(var\(--color-bg-border\)\)/);
   assert.match(css, /\.office-view-compass > i::before \{[^}]*rgb\(var\(--color-accent\)\)/);

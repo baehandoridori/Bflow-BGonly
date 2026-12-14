@@ -14,7 +14,7 @@
  * 걷는 규칙 · 벽이 서는 자리 · 칸 지도는 방의 종류를 모른다(테라스도 방이다). 달라지는 것은 보이는 것과 공기뿐이다.
  */
 import type { OfficeRoom, OfficeWallItem, OfficeWallSide, OfficeWallSkin } from '../../../shared/officeLayout.ts';
-import { officeCellWalkable, officeDoorRun, officeRoomAt, officeWallRunAt } from './officeGrid.ts';
+import { officeCellWalkable, officeDoorRun, officeRoomAt, officeSameRoom, officeWallRunAt } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 import { officeWallEdgeKey, officeWallLooks } from './officeWallSkins.ts';
 import type { OfficeWallLook } from './officeWallSkins.ts';
@@ -330,6 +330,23 @@ export function officeSpaceDoorNear(
     if (distance < bestDistance) { bestDistance = distance; best = { door, to: other.space, front: mine.front, beyond: other.front }; }
   }
   return best;
+}
+
+/** 걸어서 넘는 문의 '곁': 문의 가운데에서 벽을 따라 이만큼, 벽에서 이만큼 안(칸). */
+export const OFFICE_SPACE_DOOR_ALONG = 1;
+export const OFFICE_SPACE_DOOR_ACROSS = 1.4;
+
+/**
+ * F 로 걸어서 지날 수 있는 문: 곁에 서 있고, 내가 선 방에 난 문이고, 문 양쪽의 바로 앞 칸이 비어 있는 것 가운데 가장 가까운 것.
+ * 가구로 막아 둔 문이나 벽 건너 옆방의 문은 F 를 눌러도 나갈 수 없으므로 'F 테라스로'라고 알리지 않는다.
+ */
+export function officeSpaceDoorBeside(grid: OfficeGrid, doors: readonly OfficeSpaceDoor[], from: number, at: { x: number; z: number }): ReturnType<typeof officeSpaceDoorNear> {
+  return officeSpaceDoorNear(doors.filter((door) => {
+    const mine = door.sides.find((side) => side.space === from);
+    if (!mine || !officeSameRoom(grid, at, mine.front)) return false;
+    // 문 자리의 가운데 칸(폭이 짝수면 가운데에 닿은 두 칸 가운데 하나라도)이 양쪽 모두 비어 있어야 한다.
+    return [-EPS, EPS].some((off) => door.sides.every(({ front }) => officeCellWalkable(grid, Math.floor(front.x + (door.flat ? off : 0)), Math.floor(front.z + (door.flat ? 0 : off)))));
+  }), from, at, OFFICE_SPACE_DOOR_ALONG, OFFICE_SPACE_DOOR_ACROSS);
 }
 
 /** 그 공간으로 가는 길의 이름: 바깥이면 '테라스', 실내면 '실내'. 안내 글('F 테라스로')에 쓴다. */

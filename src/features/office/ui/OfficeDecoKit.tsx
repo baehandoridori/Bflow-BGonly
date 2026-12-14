@@ -29,11 +29,13 @@
  */
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ColorPick, OfficeSettleContext, Swatches, officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+import { ColorPick, OfficeSettleContext, Swatches, officeGridCols, officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+import { useOfficePanelFit } from './OfficePanelSize';
 
 /**
  * 옆 패널(내 책상 · 시점 · 내 캐릭터)의 맨 위 줄: 왼쪽에 이름, 오른쪽에 닫기. 묶음의 제목 옆에 한마디를 둘 때도 쓴다(children —
- * 그때는 onClose 를 주지 않는다). 꾸미기 패널은 이 줄이 없다 — 오른쪽 위의 '꾸미기 끝내기'가 닫는다.
+ * 그때는 onClose 를 주지 않는다). 꾸미기 패널의 이 줄에는 닫기가 없다(오른쪽 위의 '꾸미기 끝내기'가 닫는다) — 이름 옆에
+ * '크게 보기' 단추가 선다(children — ui/OfficePanelSize.tsx 의 OfficePanelSizeButton. 다른 패널에 붙일 때도 여기에 넣는다).
  */
 export function DecoHead({ id, title, onClose, children }: { id: string; title: ReactNode; onClose?: () => void; children?: ReactNode }) {
   return (
@@ -118,14 +120,23 @@ export interface DecoChoice<T extends string> {
   thumb?: ReactNode;
 }
 
-/** 여러 가지 중 하나 고르기(이름 + 한마디가 든 칸들, 견본 그림이 있으면 그 위에). 방향키로 옮겨 다닌다. */
+/**
+ * 여러 가지 중 하나 고르기(이름 + 한마디가 든 칸들, 견본 그림이 있으면 그 위에). 방향키로 옮겨 다닌다.
+ * 패널을 크게 볼 때(ui/OfficePanelSize.tsx): 3칸짜리는 칸이 커지고 폭이 되는 만큼 한 줄에 더 놓이며(office.css), 2칸짜리 가운데
+ * 네 개짜리(도구 · 벽 재질)는 폭이 되면 한 줄에 넷이 놓인다. 위 · 아래 방향키는 그때 놓인 열 수만큼 옮긴다.
+ */
 export function DecoChoices<T extends string>({ id, label, cols = 3, items, value, onPick }: {
   id?: string; label: string; cols?: 2 | 3; items: ReadonlyArray<DecoChoice<T>>; value: T | ''; onPick: (value: T) => void;
 }) {
   const settle = useOfficeSettle();
+  const fit = useOfficePanelFit();
   const thumbs = items.some((item) => item.thumb !== undefined);
+  const four = cols === 2 && items.length === 4 && fit.four;
   return (
-    <div id={id} className={`office-deco-grid${cols === 2 ? ' office-deco-tools' : ''}${thumbs ? ' office-deco-grid--thumb' : ''}`} role="group" aria-label={label} onKeyDown={(event) => officeRoveKeys(event, cols)}>
+    <div
+      id={id} className={`office-deco-grid${cols === 2 ? ' office-deco-tools' : ''}${four ? ' office-deco-tools--four' : ''}${thumbs ? ' office-deco-grid--thumb' : ''}`}
+      role="group" aria-label={label} onKeyDown={(event) => officeRoveKeys(event, officeGridCols(event.currentTarget, cols))}
+    >
       {items.map((item) => (
         <button key={item.value} type="button" className="office-deco-item" aria-pressed={value === item.value} onClick={(event) => { onPick(item.value); settle(event); }}>
           {item.thumb}
