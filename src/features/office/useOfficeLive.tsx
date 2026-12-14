@@ -1,9 +1,9 @@
 /**
  * 사무실 화면의 '같이 있기' — 남의 움직임과 채팅. 잇는 일과 차례는 domain/officeLiveLink.ts 가 하고, 여기는 그것을 화면의 값에 맞추고 단추 · 채팅 칸 ·
- * 화면 밖의 말 · 옆 패널을 그린다. OfficeView 가 한 번 부른다.
+ * 왼쪽 위의 채팅 내역(ui/OfficeChatLog.tsx) · 화면 밖의 말 · 옆 패널을 그린다. OfficeView 가 한 번 부른다.
  *
  * 켜져 있다(on)는 것은 출입의 답에서 live 가 참이고 이 실행 파일에 다리가 있다는 뜻이다. 아니면 아무 일도 하지 않는다: 단추도 칸도 없고 Enter 도
- * 예전 그대로다. 무대에 주는 셋(stageOptions)과 attach 는 늘 같은 참조라, 켜고 끄거나 글을 받는 일로 무대를 다시 세우지 않는다.
+ * 예전 그대로다. 무대에 주는 넷(stageOptions)과 attach 는 늘 같은 참조라, 켜고 끄거나 글을 받는 일로 무대를 다시 세우지 않는다.
  *
  * 포커스: 아래 칸을 닫으면 바로 무대로. 옆 패널은 마우스로 열었으면 닫을 때 무대로, 키보드로 열었으면 '채팅' 단추로.
  */
@@ -18,6 +18,7 @@ import { OfficeLiveLink } from './domain/officeLiveLink';
 import type { OfficeSceneSync } from './domain/officeSceneSync';
 import type { OfficeStage, OfficeStageOptions } from './render/OfficeStage';
 import { OfficeChatInput } from './ui/OfficeChatInput';
+import { OfficeChatLog, useOfficeChatLogOn } from './ui/OfficeChatLog';
 import { OfficeChatPanel } from './ui/OfficeChatPanel';
 import './office-live.css';
 
@@ -42,13 +43,16 @@ export interface OfficeLiveOptions {
   say(text: string): void;
   /** 보드 · 내 자리 화면이 열려 있다. */
   covered: boolean;
+  /** 장난을 받는다(인사만이 아니라 하이파이브 · 손잡기 · 들기까지). '장난 받지 않기'의 반대다. */
+  plays: boolean;
+  setPlays(next: boolean): void;
 }
 
 export interface OfficeLive {
   /** 같이 있기가 켜져 있다(걷기 안내 줄 뒤에 ' · Enter로 말하기'). */
   on: boolean;
   /** 늘 같은 참조. */
-  stageOptions: Pick<OfficeStageOptions, 'onMove' | 'onChatKey' | 'onSpeechAway'>;
+  stageOptions: Pick<OfficeStageOptions, 'onMove' | 'onDeed' | 'onChatKey' | 'onSpeechAway'>;
   /** 늘 같은 참조. 무대를 세운 바로 뒤와 치우기 바로 앞에 부른다. */
   attach(stage: OfficeStage | null): void;
   /** 붙을 때까지 최대 1.5초 기다렸다가 채팅 번호를 준다(OfficeSceneSync.start 에 싣는다). 꺼져 있으면 곧바로 undefined. */
@@ -57,7 +61,7 @@ export interface OfficeLive {
   receiveChat(page: OfficeChatPage): void;
   /** 오른쪽 위 단추 줄의 '채팅'. 꺼져 있거나 꾸미는 중이면 null. */
   button: ReactNode;
-  /** .office-main 안 맨 끝: 채팅 칸과 화면 밖의 말. */
+  /** .office-main 안 맨 끝: 채팅 내역 · 채팅 칸 · 화면 밖의 말. */
   overlay: ReactNode;
   /** 옆 패널 자리. 열려 있을 때만. */
   panel: ReactNode;
@@ -72,9 +76,9 @@ const noAway = () => NO_AWAY;
 /** 옛 실행 파일에는 다리가 없다. */
 function bridgeOf() {
   const api = typeof window === 'undefined' ? undefined : window.electronAPI;
-  const { officeLiveWatch, officeLiveMove, onOfficeLive, officeChatSend, officeChatRead } = api ?? {};
+  const { officeLiveWatch, officeLiveMove, officeLiveDeed, onOfficeLive, officeChatSend, officeChatRead } = api ?? {};
   return officeLiveWatch && officeLiveMove && onOfficeLive && officeChatSend && officeChatRead
-    ? { officeLiveWatch, officeLiveMove, onOfficeLive, officeChatSend, officeChatRead } : null;
+    ? { officeLiveWatch, officeLiveMove, officeLiveDeed, onOfficeLive, officeChatSend, officeChatRead } : null;
 }
 
 /**
@@ -95,7 +99,7 @@ function backToStage(focusStage: () => void): void {
 }
 
 export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
-  const { access, me, users, ready, editing, chatWanted, covered } = options;
+  const { access, me, users, ready, editing, chatWanted, covered, plays } = options;
   const now = useRef(options);
   now.current = options;
   const on = !!me.id && access?.allowed === true && access.live && bridgeOf() !== null;
@@ -104,8 +108,8 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   const stage = useRef<OfficeStage | null>(null);
   const linkRef = useRef<OfficeLiveLink | null>(null);
   const [link, setLink] = useState<OfficeLiveLink | null>(null);
-  const liveNow = useRef({ live: on, lost, ready, owner });
-  liveNow.current = { live: on, lost, ready, owner };
+  const liveNow = useRef({ live: on, lost, ready, owner, plays });
+  liveNow.current = { live: on, lost, ready, owner, plays };
   // 계정마다 하나. 다리가 없으면 세우지 않는다.
   useEffect(() => {
     const bridge = bridgeOf(), id = me.id;
@@ -113,8 +117,9 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
     const made = new OfficeLiveLink({
       bridge: {
         // 알리지 못해도(메인이 거절) 화면에 할 일은 없다: 남이 안 보일 뿐이고, 그 안내는 link 가 한다.
-        watch: (watching, at) => { bridge.officeLiveWatch(watching, at).catch(() => undefined); },
+        watch: (watching, at, plays) => { bridge.officeLiveWatch(watching, at, plays).catch(() => undefined); },
         move: (move) => bridge.officeLiveMove(move),
+        deed: (deed) => bridge.officeLiveDeed?.(deed),
         send: (clientId, body) => bridge.officeChatSend(clientId, body, id),
         read: (after) => bridge.officeChatRead(after, id),
       },
@@ -138,7 +143,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
       setLink((before) => (before === made ? null : before));
     };
   }, [me.id]);
-  useEffect(() => { link?.settle({ live: on, lost, ready, owner }); }, [link, on, lost, ready, owner]);
+  useEffect(() => { link?.settle({ live: on, lost, ready, owner, plays }); }, [link, on, lost, ready, owner, plays]);
 
   const chat = useSyncExternalStore(link ? link.book.subscribe : noStore, link ? link.book.getState : noChat, noChat);
   const away = useSyncExternalStore(link ? link.away.subscribe : noStore, link ? link.away.getState : noAway, noAway);
@@ -175,11 +180,16 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   };
   const send = (text: string) => link?.book.send(text) ?? false;
 
+  // 왼쪽 위의 내역: 같은 말이 목록에 다 보이는 옆 패널 · 꾸미는 중 · 보드와 내 자리 화면 아래에서는 감춘다.
+  const [logOn, setLogOn] = useOfficeChatLogOn(me.id, on, options.say);
+  const logShown = logOn === true && !chatOpen && !editing && !covered && state.lines.length > 0;
+
   const note = officeChatNote(state), fresh = !chatOpen && (note ? ', 못 보낸 채팅 있음' : state.unread > 0 ? ', 새 채팅 있음' : '');
 
   const stageOptions = useRef<OfficeLive['stageOptions'] | null>(null);
   stageOptions.current ??= {
     onMove: (move) => linkRef.current?.moved(move),
+    onDeed: (deed) => linkRef.current?.deed(deed),
     onChatKey: () => {
       if (!linkRef.current || !liveNow.current.live) return false;
       setInputWanted(true);
@@ -203,15 +213,17 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
     ) : null,
     overlay: on && ready ? (
       <>
-        {/* 말풍선과 같은 것이라 읽어 주지 않는다(말은 채팅 목록이 읽어 준다). */}
-        {away.length > 0 && <ul className="office-chat-away" aria-hidden="true">{away.map((line) => <li key={line.key}><b>{line.name}</b>: {line.body}</li>)}</ul>}
+        <OfficeChatLog lines={state.lines} me={me} shown={logShown} />
+        {/* 말풍선과 같은 것이라 읽어 주지 않는다(말은 채팅 목록이 읽어 준다). 왼쪽 위의 내역이 보이는 동안에는 같은 말이 거기 있다. */}
+        {!logShown && away.length > 0 && <ul className="office-chat-away" aria-hidden="true">{away.map((line) => <li key={line.key}><b>{line.name}</b>: {line.body}</li>)}</ul>}
         {inputOpen && <OfficeChatInput draft={draft} onDraft={setDraft} onSend={send} onClose={() => { setInputWanted(false); backToStage(now.current.focusStage); }} note={note} />}
       </>
     ) : null,
     panel: chatOpen && link ? (
       <OfficeChatPanel
         state={state} me={me} draft={draft} onDraft={setDraft} onSend={send} covered={covered} onClose={closePanel}
-        onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)}
+        noPlay={!options.plays} onNoPlay={(off, byMouse) => { now.current.setPlays(!off); if (byMouse) now.current.focusStage(); }}
+        onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)} logOn={logOn !== false} onLogOn={setLogOn}
       />
     ) : null,
   };

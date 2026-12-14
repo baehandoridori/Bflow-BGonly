@@ -1,10 +1,11 @@
 /**
  * F 와 숫자키의 규칙 — 판단만 한다(무엇을 열고 닫는지는 render/OfficeStage.ts 와 OfficeView.tsx 가 한다).
  *
- * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기(2단계) → 앉아 있으면 내 자리 화면 또는 일어나기 → 사람 또는 벽의 것
+ * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기 → 앉아 있으면 내 자리 화면 또는 일어나기 → 사람 또는 벽의 것
  * (보드 보기, 창문·테라스 문 여닫기) → 자리에 앉기.
  * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
- *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 1단계에는 다른 사람이 없어 person 이 늘 null 이다.
+ *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 같이 있기가 꺼져 있으면 person 은 늘 null 이다.
+ * - 내가 들렸거나 손에 이끌려 가거나 굴러가는 중이면(held) 다른 일은 하지 않는다. 손을 잡힌 쪽의 F 는 손 놓기다.
  * - 보드와 창문·테라스 문이 둘 다 닿으면 옆으로 더 가까운 것 하나만 잡는다(officeNearerOnWall).
  * - 내 자리에 앉아 있으면 F 는 내 자리 화면(기존 대시보드)을 연다. 일어나는 것은 이동키나 바닥 누르기다.
  *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
@@ -20,6 +21,8 @@ import { OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { isOfficeBoardKind, officeBoardNumber } from '../../../shared/officeBoards.ts';
 import type { OfficeBoardKind } from '../../../shared/officeBoards.ts';
+import type { OfficeDeedAsk } from '../../../shared/officeDeed.ts';
+import type { OfficePlayNote } from './officePlayTypes.ts';
 import { officeWallHides } from './officeCamera.ts';
 import type { OfficeEye } from './officeCamera.ts';
 import { officeVentRun } from './officeGas.ts';
@@ -34,8 +37,10 @@ export type OfficeOpenKind = 'board' | 'desk' | 'mydesk';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
-  /** 2단계: 손을 잡고 있거나(hand) 들고 있다(carry). 1단계에는 늘 null. */
+  /** 손을 잡고 있거나(hand) 들고 있다(carry). */
   holding: 'hand' | 'carry' | null;
+  /** 남이 나를 들었거나(carried) 내 손을 이끈다(led), 또는 날아가거나 누워 있다(tumble). */
+  held?: 'carried' | 'led' | 'tumble' | null;
   seated: boolean;
   /** 앉아 있는 의자가 내 자리인지. */
   seatIsMine: boolean;
@@ -45,7 +50,7 @@ export interface OfficeFState {
   board: string | null;
   /** F 가 닿는 창문·테라스 문과 그것이 붙은 벽의 방향. 없으면 null. 보드와 둘 다 닿을 때는 더 가까운 쪽만 넣는다. */
   vent: { id: string; side: OfficeWallSide } | null;
-  /** 2단계: F 가 닿는 사람(계정 id). 1단계에는 늘 null. */
+  /** F 가 닿는 사람(계정 id). 없으면 null. */
   person: string | null;
   /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearMySeat: boolean;
@@ -84,6 +89,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.open === 'board') return { type: 'close' };
   // 내 자리 화면과 내 책상 패널은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
   if (state.open === 'desk' || state.open === 'mydesk') return null;
+  if (state.held) return state.held === 'led' ? { type: 'release' } : null;
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
@@ -114,24 +120,61 @@ export function officeWalkedThroughLeft(left: number, crossed: boolean, walking:
   return crossed ? OFFICE_WALKED_THROUGH_SECONDS : Math.max(0, left - dt);
 }
 
-/** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
+/** 사람에게 하는 일의 이름(메뉴의 글). */
+export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '인사', five: '하이파이브', hand: '손잡기', lift: '들기' };
+
+/** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것. */
 export function officeFPrompt(
-  action: OfficeFAction | null, names: { board?: string; person?: string; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean } = {},
+  action: OfficeFAction | null, names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean } = {},
 ): string {
   if (!action) return '';
   switch (action.type) {
     case 'close': return 'F 닫기';
     case 'release': return 'F 손 놓기';
-    case 'throw': return 'F 던지기';
+    case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
     // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
     case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;
-    case 'person': return `F ${names.person ?? '동료'}`;
+    case 'person': {
+      const who = `F ${names.person ?? '동료'} 님`, acts = names.acts ?? [];
+      // 하이파이브는 메뉴에만 적는다(한 줄에 다 늘어놓으면 길다).
+      return acts.length > 1 ? `${who}과 ${acts.filter((act) => act !== 'five').map((act) => OFFICE_ACT_NAMES[act]).join(' · ')}` : `${who}에게 인사`;
+    }
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';
+  }
+}
+
+// ─── 사람에게 하는 일의 메뉴 ───
+
+/** 메뉴가 열린 동안의 키: 고르기(차례) · 위아래 · 정하기 · 닫기. 메뉴의 키가 아니면 null(이동키면 메뉴를 닫고 걷는다 — OfficeStage). */
+export type OfficeActKey = number | 'up' | 'down' | 'enter' | 'close' | null;
+
+/** 숫자키 1~4 는 메뉴의 차례다(그동안 보드를 바로 여는 숫자키보다 먼저). 다른 키와 함께 누른 것은 받지 않는다. 키의 위치로 읽는다. */
+export function officeActKey(event: { code: string; keyCode?: number; isComposing?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeActKey {
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  const digit = /^(?:Digit|Numpad)([1-4])$/.exec(event.code);
+  if (digit) return Number(digit[1]) - 1;
+  switch (event.code) {
+    case 'ArrowUp': return 'up';
+    case 'ArrowDown': return 'down';
+    case 'Enter': case 'NumpadEnter': return event.isComposing || event.keyCode === 229 ? null : 'enter';
+    case 'Escape': case 'KeyF': return 'close';
+    default: return null;
+  }
+}
+
+/** 남이 나에게 한 일, 또는 내가 하자던 것(asked)이 안 된 것을 아래 안내 줄에 알리는 한 줄. */
+export function officePlayNoteText(kind: OfficePlayNote['kind'], name: string, asked: OfficeDeedAsk = 'lift'): string {
+  const who = `${name || '동료'} 님`;
+  switch (kind) {
+    case 'hi': return `${who}이 인사했어요`;
+    case 'lifted': return `${who}이 들었어요. 움직이면 빠져나와요`;
+    case 'led': return `${who}이 손을 잡았어요. 움직이면 놓아요`;
+    case 'no': return asked === 'hand' ? `지금은 ${who}의 손을 잡을 수 없어요` : asked === 'lift' ? `지금은 ${who}을 들 수 없어요` : `지금은 ${who}에게 할 수 없어요`;
   }
 }
 

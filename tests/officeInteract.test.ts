@@ -7,8 +7,8 @@ import { officeBuildMonth, officeCalendarNeedsLoad, officeMonthOf, officeMonthRa
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
 import {
-  OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, OFFICE_VENT_REACH, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall,
-  officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName,
+  OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, OFFICE_VENT_REACH, officeActKey, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall,
+  officePlayNoteText, officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName,
 } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 
@@ -54,8 +54,24 @@ test('the one line under the stage says what F will do', () => {
   assert.equal(officeFPrompt({ type: 'sit' }), 'F 내 자리에 앉기');
   assert.equal(officeFPrompt({ type: 'stand' }), 'F 일어나기');
   assert.match(officeFPrompt({ type: 'desk' }), /^F 내 자리 화면 열기/);
-  assert.equal(officeFPrompt({ type: 'person', id: 'u2' }, { person: '김동료' }), 'F 김동료');
+  assert.equal(officeFPrompt({ type: 'person', id: 'u2' }, { person: '이혜민', acts: ['hi', 'five', 'hand', 'lift'] }), 'F 이혜민 님과 인사 · 손잡기 · 들기');
+  assert.equal(officeFPrompt({ type: 'person', id: 'u2' }, { person: '이혜민', acts: ['hi'] }), 'F 이혜민 님에게 인사', 'somebody sitting down, or on the old version');
+  assert.equal(officeFPrompt({ type: 'throw' }), 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기');
   for (const type of ['close', 'release', 'throw'] as const) assert.match(officeFPrompt({ type }), /^F /);
+});
+
+test('while somebody has me, F does nothing but let go of the hand that leads me; the menu has its own keys, and what happened is told in one line', () => {
+  for (const held of ['carried', 'tumble'] as const) assert.equal(f({ held, board: 'whiteboard-1', nearMySeat: true }), null, held);
+  assert.deepEqual(f({ held: 'led', board: 'whiteboard-1' }), { type: 'release' });
+  assert.deepEqual(f({ open: 'board', held: 'led' }), { type: 'close' });
+  const key = (code: string, more = {}) => officeActKey({ code, ...more });
+  assert.deepEqual(['Digit1', 'Numpad4', 'Digit5', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'KeyF', 'KeyW'].map((code) => key(code)), [0, 3, null, 'up', 'down', 'enter', 'close', 'close', null]);
+  assert.deepEqual([key('Digit1', { ctrlKey: true }), key('Enter', { isComposing: true }), key('Enter', { keyCode: 229 })], [null, null, null]);
+  assert.deepEqual((['hi', 'lifted', 'led'] as const).map((kind) => officePlayNoteText(kind, '이혜민')),
+    ['이혜민 님이 인사했어요', '이혜민 님이 들었어요. 움직이면 빠져나와요', '이혜민 님이 손을 잡았어요. 움직이면 놓아요']);
+  assert.deepEqual((['lift', 'hand', 'five'] as const).map((asked) => officePlayNoteText('no', '이혜민', asked)),
+    ['지금은 이혜민 님을 들 수 없어요', '지금은 이혜민 님의 손을 잡을 수 없어요', '지금은 이혜민 님에게 할 수 없어요']);
+  assert.equal(officePlayNoteText('hi', ''), '동료 님이 인사했어요');
 });
 
 const board = (id: string, kind: OfficeWallItem['kind'], line: number, from: number, to: number, y0 = 1, y1 = 2.5): OfficeWallItem => ({ id, kind, side: 'N', line, from, to, y0, y1 });
@@ -355,8 +371,8 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.match(stage, /if \(isOfficeShortcutChord\(event\)\) return;[\s\S]{0,400}?if \(event\.code === 'KeyG' && !editing\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.fart\(\);/);
   assert.match(stage, /fart\(\): boolean \{\r?\n\s*const gas = this\.gas;\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on \|\| !gas\) return false;/);
   assert.match(stage, /if \(now - this\.lastFart < OFFICE_FART_COOLDOWN \* 1000\) return false;/);
-  // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle
-  assert.equal(stage.match(/gas\.fart\(/g)?.length, 1);
+  // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle — and, for somebody else's, the line (hearFart)
+  assert.equal(stage.match(/gas\.fart\(/g)?.length, 2);
   assert.equal(stage.match(/this\.fart\(\)/g)?.length, 2);
   // a new gas grid whenever the rooms or what is on the walls change, taking over what was open
   // (a door that leads to another space is not a vent: the gas is given the wall items without it — 3차 3-2)

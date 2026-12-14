@@ -111,7 +111,7 @@ test('화면에 건 줄: 위의 차례대로 잇고, 무대에는 세운 바로 
   assert.match(bare, /beforeSync: async \(\) => \{ await null; return alive \? liveRef\.current\?\.joined\(\) : undefined; \},\n\s*onChat: \(page\) => \{ if \(alive\) liveRef\.current\?\.receiveChat\(page\); \},/);
   assert.equal(bare.split('useOfficeLive({').length - 1, 1);
   assert.ok(bare.indexOf('useOfficeLive({') < bare.indexOf('new OfficeStage(host'), '무대를 세우는 effect 보다 앞에서 부른다');
-  assert.match(bare, /const live = useOfficeLive\(\{\n\s*access, me: \{ id: userId, name: userName \}, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,\n\s*chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open\.type !== 'mydesk',\n\s*\}\);/);
+  assert.match(bare, /const live = useOfficeLive\(\{\n\s*access, me: \{ id: userId, name: userName \}, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,\n\s*chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open\.type !== 'mydesk',\n\s*plays, setPlays: changePlays,\n\s*\}\);/);
   assert.match(bare, /\n\s*\.\.\.stageOptions,\n\s*\}\);/);
   assert.match(bare, /stageRef\.current = stage;\n\s*attach\(stage\);\n\s*return \(\) => \{\n\s*attach\(null\);\n\s*stageRef\.current = null;\n\s*stage\?\.dispose\(\);/);
   // 창이 가려지면 훅이 알아서 떠난다(들고 나기의 규칙은 officeLiveHook 테스트)
@@ -127,6 +127,7 @@ test('누구에게 무엇이: 꾸미기 · 같이 있기 · 계기는 주인에�
   const panel = /\{togetherOpen && art && layoutShown && \([\s\S]*?<\/OfficeSettleContext\.Provider>\n\s*\)\}/.exec(bare)?.[0] ?? '';
   assert.match(panel, /showLive meter=\{scene\.version > 0 \? <OfficeMeter users=\{users\} \/> : undefined\}/);
   assert.equal(bare.split('<OfficeMeter').length - 1, 1, '계기는 그 패널 안에만');
+  assert.match(text('ui/OfficeMeter.tsx'), /name="움직임으로 쓴 하루 몫"[^\n]*\n\s*note="요금이 나가는 선이 아니에요\.[^"]*안전선이에요\.[^"]*다 쓰면 오늘은 내 움직임만 다른 사람에게 안 보이고, 내일 다시 보여요\."/, '하루 몫이 요금의 선으로 읽히지 않게');
   // 채팅 단추 · 칸 · 목록은 훅이 켜져 있을 때만 준다(officeLiveHook 테스트). 화면은 자리만 내준다
   for (const part of ['{live.button}', '{live.overlay}', '{live.panel}']) assert.equal(bare.split(part).length - 1, 1, part);
   assert.match(bare, /\{live\.overlay\}\n\s*<\/div>\n/, '.office-main 의 맨 끝');

@@ -674,7 +674,7 @@ channelTest('요청 문: 하루 3,000번(한국 날짜)을 넘으면 스스로 �
   let count: { day: string; requests: number } | null = { day: '2026-12-14', requests: 2998 };
   const app = await open({ load: () => count, save: (next: { day: string; requests: number }) => { count = next; } });
   await app.get();
-  assert.equal((await app.sync()).ok, true);
+  assert.equal((await app.read()).ok, true);
   assert.deepEqual(count, { day: '2026-12-14', requests: 3000 });
   const spent = await app.sync();
   assert.equal(spent.why, 'held');
@@ -694,6 +694,40 @@ channelTest('요청 문: 하루 3,000번(한국 날짜)을 넘으면 스스로 �
   await pass(1);
   assert.equal((await app.read()).ok, true);
   assert.deepEqual(count, { day: '2026-12-15', requests: 1 });
+});
+
+channelTest('요청 문: 배치를 다시 읽는 일은 하루 2,400번에서 먼저 멈춘다 — 채팅 읽기와 출입은 3,000번까지, 저장과 말하기는 그 뒤에도 나간다', async () => {
+  let count = { day: '2026-12-14', requests: 2398 };
+  const app = await open({ load: () => count, save: (next: typeof count) => { count = next; } });
+  await app.get();
+  assert.equal((await app.sync({ scene: 3 })).ok, true, '2,400번째');
+  const held = await app.sync({ scene: 3 });
+  assert.deepEqual([held.why, count.requests], ['held', 2400]);
+  assert.match(held.message, /오늘/);
+  assert.equal((await app.read()).ok, true);
+  assert.equal((await app.get()).value.allowed, true);
+  count = { ...count, requests: 2999 };
+  assert.equal((await app.read()).ok, true, '3,000번째');
+  assert.equal((await app.read()).why, 'held');
+  assert.equal((await app.save()).ok, true);
+  assert.equal((await app.say()).ok, true);
+  assert.equal((await app.call('office-me:save', 'desk', null, 'alice', 4)).ok, true, '내 책상과 캐릭터도');
+});
+
+channelTest('요청 문: 받아 둔 배치가 없는 첫 읽기(손님이 사무실을 여는 것)는 2,400번을 넘은 날에도 3,000번까지 나간다 — 막으면 그날은 사무실이 열리지 않는다', async () => {
+  let count = { day: '2026-12-14', requests: 2400 };
+  const app = await open({ load: () => count, save: (next: typeof count) => { count = next; } });
+  await app.get();
+  assert.equal((await app.sync({ scene: 0 })).ok, true);
+  assert.equal((await app.sync({ scene: 3 })).why, 'held', '연 뒤의 다시 읽기는 그대로 멈춘다');
+  // 1분의 문 앞에서 기다린 첫 읽기도, 문이 열리면 나간다
+  for (let i = 2; i < READS; i++) await app.read();
+  const waiting = app.sync({ scene: 0 });
+  await pass(60_000);
+  assert.equal((await waiting).ok, true);
+  assert.deepEqual(app.server.names().filter((name: string) => name === 'sync').length, 2);
+  count = { ...count, requests: 3000 };
+  assert.equal((await app.sync({ scene: 0 })).why, 'held', '하루 3,000번은 첫 읽기도 넘지 못한다');
 });
 
 channelTest('요청 문: 하루를 다 쓴 채 처음 물으면 닫힘이지만 기억하지 않는다 — 다음 날 물으면 열린다', async () => {
@@ -841,7 +875,7 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     ['officeChatRead', [3, 'alice'], ['office-chat:read', 3, 'alice']], ['officeSyncFileGet', ['alice'], ['office-sync-file:get', 'alice']],
     ['officeSyncFilePut', [file, 'alice'], ['office-sync-file:put', file, 'alice']], ['officeLayoutKeep', [null, 'alice'], ['office-layout:keep', null, 'alice']],
     ['officeArtKeep', [null, 'alice'], ['office-art:keep', null, 'alice']], ['officeLayoutSavedAt', ['alice'], ['office-layout:saved-at', 'alice']],
-    ['officeLiveWatch', [true, null], ['office-live:watch', true, null]], ['officeLiveMeter', [], ['office-live:meter']],
+    ['officeLiveWatch', [true, null], ['office-live:watch', true, null, false]], ['officeLiveWatch', [true, null, true], ['office-live:watch', true, null, true]], ['officeLiveMeter', [], ['office-live:meter']],
   ];
   for (const [name, args, expected] of table) {
     await api[name](...args);
@@ -849,6 +883,8 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
   }
   api.officeLiveMove(move);
   assert.deepEqual(sent.at(-1), ['office-live:move', move, 0], '움직임은 답을 기다리지 않는다');
+  api.officeLiveDeed(move);
+  assert.deepEqual(sent.at(-1), ['office-live:deed', move, 0]);
   // 예전부터 있던 저장 둘은 epoch 뒤에 as 를 더 싣는다(안 주면 없는 것이다)
   for (const name of ['officeLayoutPut', 'officeArtPut']) {
     const channel = name === 'officeLayoutPut' ? 'office-layout:put' : 'office-art:put';

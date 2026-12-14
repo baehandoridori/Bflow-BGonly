@@ -100,7 +100,7 @@ test('decorating keys: Ctrl+Z and Ctrl+Y, R, Delete and Esc — by key position,
   }
   // the stage asks only while decorating, after the typing check and before the app-shortcut check lets Ctrl chords through
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /if \(owner !== 'stage'\) return;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
+  assert.match(stage, /if \(owner !== 'stage'\) return;\r?\n\s*this\.running = event\.shiftKey;\r?\n\s*const editing = this\.deco\.getState\(\)\.edit\.on;\r?\n\s*if \(editing && this\.onEditKey\(event\)\) \{ event\.preventDefault\(\); return; \}\r?\n\s*if \(isOfficeShortcutChord\(event\)\) return;/);
 });
 
 test('who gets a key — one rule: what is open, then a field that uses keys itself, then the stage; a plain button never keeps a key from the stage', () => {
@@ -197,7 +197,7 @@ test('F sits and stands: within reach of my seat, and a held key counts once', (
   assert.match(stage, /if \(event\.code === 'KeyF'\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.interact\(\);/);
   assert.match(stage, /Math\.hypot\(this\.walker\.x - seat\.x, this\.walker\.z - seat\.z\) < OFFICE_SEAT_REACH/);
   // seated, the walk is not stepped (the chair's own cell blocks the way) and nothing keeps the loop running
-  assert.match(stage, /if \(!seated\) stepOfficeWalker\(this\.walker, this\.grid, input, dt\);/);
+  assert.match(stage, /if \(!seated && !held\) walkOffice\(this\.walker, this\.grid, input, dt\);/);
   // (a view angle that is still gliding to the one that was picked keeps it running as well — tests/officeViewAngle.test.ts)
   // (…and a door leaf that is still folding open or shut — tests/officeWallSkins.test.ts)
   assert.match(stage, /const active = \(!seated && \(officeWalkerBusy\(this\.walker\) \|\| input\.x !== 0 \|\| input\.z !== 0\)\) \|\| !eased\.settled \|\| !turned\.settled \|\| marking \|\| dropping \|\| leafing \|\| this\.hop > 0;/);

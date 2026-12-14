@@ -1,0 +1,213 @@
+// 사무실 장난: 진짜 무대 셋을 화면 없이 돌려(tests/helpers/officeStageHarness.ts) 서로의 소식을 주고받게 한다 — 한 사람의 키와 누르기가 다른 두
+// 사람의 화면에서 같은 모습이 되는지를 본다. 계산은 domain/officePlay.ts · officeThrow.ts 의 시험이, 그림은 앱 엔진의 여러 창 확인이 본다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
+import { parseOfficeDeed } from '../src/shared/officeDeed.ts';
+import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import { parseOfficeMove } from '../src/shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
+import { officeNoPlayFromPrefs, saveOfficeNoPlay } from '../src/features/office/officePlayPrefs.ts';
+import type { OfficeActMenuState, OfficeMember, OfficeStageOptions } from '../src/features/office/render/OfficeStage.ts';
+
+const member = (id: string, name: string): OfficeMember => ({ id, name, desk: null, avatar: null });
+const TEAM = [member('u1', '배한솔'), member('u2', '장삐쭈'), member('u3', '허혜원')];
+interface End { u: string; run: OfficeStageRun; moves: OfficeLiveMove[]; walked: OfficeLiveMove[]; deeds: OfficeLiveDeed[]; told: OfficeLiveDeed[]; notes: string[]; prompts: string[]; menu: OfficeActMenuState | null; plays: boolean }
+type Where = Record<string, [x: number, z: number, dir: 'D' | 'U' | 'L' | 'R']>;
+
+/** Stages of these people side by side: what one tells reaches the others in the next frame, read again the way the line reads it. */
+async function team(where: Where, more: Partial<OfficeStageOptions> = {}, old: readonly string[] = []) {
+  const ends: End[] = [];
+  for (const u of Object.keys(where)) {
+    const end = { u, moves: [], walked: [], deeds: [], told: [], notes: [], prompts: [], menu: null, plays: true } as unknown as End;
+    end.run = await runOfficeStage({
+      myId: u, members: TEAM, nameOf: (id) => TEAM.find((one) => one.id === id)?.name, onMove: (move) => { end.moves.push(move); end.walked.push(move); }, onDeed: (deed) => { end.deeds.push(deed); end.told.push(deed); },
+      onNotice: (text) => end.notes.push(text), onPrompt: (text) => end.prompts.push(text), onActMenu: (menu) => { end.menu = menu; }, ...more,
+    }, DEFAULT_OFFICE_LAYOUT);
+    end.run.dev.place(...where[u]); end.run.frames(2);
+    ends.push(end);
+  }
+  const introduce = () => { for (const end of ends) end.run.stage.applyLive({ t: 'here', people: ends.filter((one) => one !== end).map((one) => ({ s: one.u.padEnd(8, '0'), u: one.u, at: one.run.stage.liveSpot(), ...(one.plays && !old.includes(one.u) ? { j: 1 as const } : {}) })) }); };
+  const copy = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
+  const pass = (frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      for (const end of ends) end.run.frames(1);
+      for (const end of ends) {
+        const moves = end.moves.splice(0).map((move) => parseOfficeMove(copy(move))!), deeds = end.deeds.splice(0).map((deed) => parseOfficeDeed(copy(deed))!);
+        for (const other of ends) if (other !== end) {
+          for (const deed of deeds) other.run.stage.applyLive({ t: 'deed', u: end.u, deed });
+          for (const move of moves) other.run.stage.applyLive({ t: 'move', s: end.u.padEnd(8, '0'), move });
+        }
+      }
+    }
+  };
+  introduce(); pass(5);
+  const press = (end: End, code: string) => { const sent = end.run.key('keydown', { code }); end.run.key('keyup', { code }); return sent; };
+  return { ends, pass, press, introduce };
+}
+const play = (end: End) => end.run.dev.stats().play;
+const me = (end: End) => end.run.dev.stats().me;
+const other = (end: End, u: string) => end.run.dev.stats().people.find(({ id }) => id === u)!;
+const near = (a: { x: number; z: number }, b: { x: number; z: number }, by = 0.1) => Math.hypot(a.x - b.x, a.z - b.z) <= by;
+
+test('F beside somebody opens the menu, 4 lifts them, they go where I walk, F throws: the three screens end alike and rest', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 8.5, 'D'] }), [a, b, c] = ends;
+  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님과 인사 · 손잡기 · 들기');
+  press(a, 'KeyF'); pass(2);
+  assert.deepEqual([a.menu?.u, a.menu?.name, a.menu?.acts, a.menu?.at], ['u2', '장삐쭈', ['hi', 'five', 'hand', 'lift'], 0]);
+  // the number keys are the menu's now: no board opens
+  press(a, 'Digit4'); pass(10);
+  assert.deepEqual([a.menu, play(a).state, play(b).state, play(b).who], [null, 'carry', 'carried', 'u1']);
+  assert.deepEqual([b.notes.at(-1), b.prompts.at(-1), a.prompts.at(-1)], ['배한솔 님이 들었어요. 움직이면 빠져나와요', '움직이면 빠져나와요', 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기']);
+  a.run.key('keydown', { code: 'KeyD' }); pass(50); a.run.key('keyup', { code: 'KeyD' }); pass(30);
+  for (const end of ends) {
+    const held = end === b ? me(b) : other(end, 'u2'), by = end === a ? me(a) : other(end, 'u1');
+    assert.ok(near(held, by) && by.x > 5, `${end.u}: ${held.x} over ${by.x}`);
+  }
+  assert.ok(other(c, 'u2').lift > 1 && other(c, 'u2').roll > 1 && play(b).pose!.lift > 1);
+  // held, but not a doll: F opens nothing, the number keys neither
+  press(b, 'KeyF'); press(b, 'Digit1'); pass(1);
+  assert.equal(b.run.dev.stats().play.state, 'carried');
+  press(a, 'KeyF'); pass(8);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'tumble']);
+  assert.equal(a.told.at(-1)?.k, 't');
+  pass(420);
+  for (const end of ends) {
+    assert.equal(end.run.asks(), false, `${end.u} rests`);
+    assert.equal(play(end).state, 'none');
+    const at = (u: string) => (end.u === u ? me(end) : other(end, u));
+    for (const [u, own] of [['u1', a], ['u2', b], ['u3', c]] as const) assert.ok(near(at(u), me(own)), `${end.u} sees ${u} at ${at(u).x} ${at(u).z}, not ${me(own).x} ${me(own).z}`);
+    assert.deepEqual(end.run.dev.stats().people.map(({ lift, roll }) => [lift, roll]), [[0, 0], [0, 0]]);
+  }
+  assert.ok(me(b).x > me(a).x + 1, 'thrown the way I faced');
+});
+
+test('a move key gets me out — a fresh one, not the one I was already holding — and I walk on from there on every screen', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 8.5, 'D'] }), [a, b, c] = ends;
+  b.run.key('keydown', { code: 'KeyS' }); pass(1);
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
+  assert.equal(play(b).state, 'carried');
+  b.run.key('keydown', { code: 'KeyS', repeat: true }); pass(2);
+  assert.equal(play(b).state, 'carried', 'the key I was holding when they took me');
+  b.run.key('keyup', { code: 'KeyS' });
+  b.run.key('keydown', { code: 'KeyD' }); pass(30);
+  assert.deepEqual([play(a).state, play(b).state, me(b).x > 4.8], ['none', 'none', true]);
+  b.run.key('keyup', { code: 'KeyD' }); pass(120);
+  for (const end of [a, c]) assert.ok(near(other(end, 'u2'), me(b)), `${end.u}: ${other(end, 'u2').x}, not ${me(b).x}`);
+  // put down with Esc without a step: the spot is told even though I never moved myself
+  press(a, 'KeyF'); pass(2);
+  if (!a.menu) { b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(5); press(a, 'KeyF'); pass(2); }
+  press(a, 'Digit4'); pass(12);
+  assert.equal(play(a).state, 'carry');
+  assert.equal(press(a, 'Escape').defaultPrevented, true); pass(60);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  for (const end of [a, c]) assert.ok(near(other(end, 'u2'), me(b), 0.05));
+});
+
+test('the menu: arrows and Enter, Esc, F again, walking off and a partner who leaves close it; a press on the person opens it, a floor press throws that way', async () => {
+  const { ends, pass, press, introduce } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }), [a, b] = ends;
+  const open = () => { press(a, 'KeyF'); pass(1); assert.ok(a.menu); };
+  for (const code of ['Escape', 'KeyF']) { open(); press(a, code); pass(1); assert.equal(a.menu, null, code); }
+  open(); a.run.key('keydown', { code: 'KeyA' }); pass(1); assert.equal(a.menu, null); a.run.key('keyup', { code: 'KeyA' }); pass(30);
+  open(); press(a, 'ArrowUp'); assert.equal(a.menu?.at, 3, 'round the top'); press(a, 'ArrowDown'); press(a, 'ArrowDown'); press(a, 'ArrowDown'); press(a, 'Enter'); pass(10);
+  assert.deepEqual([play(a).state, play(b).state, b.notes.at(-1)], ['hand', 'led', '배한솔 님이 손을 잡았어요. 움직이면 놓아요']);
+  assert.equal(a.prompts.at(-1), 'F 손 놓기');
+  press(a, 'KeyF'); pass(30);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  // a press on the person: beside me it is the menu (pressed again, it closes), far off I walk up to them
+  const aim = () => { const at = (a.run.stage as unknown as { project(x: number, y: number, z: number, up: number): { x: number; y: number } }).project(other(a, 'u2').x, 0, other(a, 'u2').z, 0.7); a.run.press({ x: at.x, y: at.y, button: 0 }); };
+  b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+  aim(); pass(1); assert.equal(a.menu?.u, 'u2'); aim(); pass(1); assert.equal(a.menu, null);
+  b.run.dev.place(me(a).x + 4, me(a).z, 'L'); pass(20);
+  aim(); pass(120); assert.ok(a.menu === null && near(me(a), me(b), 1.25) && !near(me(a), me(b), 0.4), 'beside them');
+  // somebody who goes takes the menu along
+  open(); a.run.stage.applyLive({ t: 'here', people: [] }); pass(1); assert.equal(a.menu, null);
+  introduce(); pass(5);
+  // decorating, a panel, sitting: what I hold is let go first
+  open(); press(a, 'Digit4'); pass(10); assert.equal(play(a).state, 'carry');
+  a.run.stage.setOpen('board'); pass(5); assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  a.run.stage.setOpen(null); pass(30);
+  for (const how of ['decorating', 'the window is covered'] as const) {
+    b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+    open(); press(a, 'Digit4'); pass(10); assert.equal(play(a).state, 'carry', how);
+    if (how === 'decorating') { a.run.deco.setOn(true); pass(5); } else { await a.run.hide(true); pass(5); }
+    assert.deepEqual([play(a).state, play(b).state, a.told.at(-1)?.k], ['none', 'none', 'l'], how);
+    if (how === 'decorating') a.run.deco.setOn(false); else await a.run.hide(false);
+    pass(30);
+  }
+  // a press on the floor throws there — in the world, whichever way the view is turned
+  b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+  a.run.stage.setViewTurn(1); pass(120);
+  open(); press(a, 'Digit4'); pass(20); assert.equal(play(a).state, 'carry');
+  a.run.press({ x: 640, y: 120, button: 0 }); pass(2);
+  const thrown = a.told.at(-1)!;
+  assert.ok(thrown.k === 't' && thrown.i[0] !== 0, 'up on the screen');
+  assert.ok(Math.abs(thrown.i[0]) > Math.abs(thrown.i[1]), `turned a quarter, up the screen runs along x: ${thrown.k === 't' ? thrown.i.join(' ') : ''}`);
+  const stood = { ...me(a) };
+  pass(60); assert.ok(near(me(a), stood, 0.01), 'and the press is not a walk');
+});
+
+test('somebody on the old version, or who takes no jokes, or sits: only a greeting, done at once; alone there is nobody to ask', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }, {}, ['u2']), [a, b] = ends;
+  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님에게 인사');
+  press(a, 'KeyF'); pass(3);
+  assert.deepEqual([a.menu, a.told.at(-1), b.notes.at(-1)], [null, { v: 1, k: 'a', a: 'hi', to: 'u2' }, '배한솔 님이 인사했어요']);
+  const alone = await runOfficeStage({ myId: 'u1', members: TEAM }, DEFAULT_OFFICE_LAYOUT);
+  alone.frames(5);
+  assert.deepEqual([alone.dev.stats().play.state, alone.dev.stats().play.menu, alone.asks()], ['none', null, false]);
+});
+
+test('walking when somebody thrown hits me: nothing is told while I roll — the others would take it for where I got up — and one spot when I stand', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [9.5, 8.5, 'L'] }), [a, b, c] = ends;
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(12);
+  assert.equal(play(b).state, 'carried');
+  c.run.key('keydown', { code: 'KeyA' }); pass(3);
+  press(a, 'KeyF');
+  for (let i = 0; i < 90 && play(c).state !== 'tumble'; i++) pass(1);
+  assert.equal(play(c).state, 'tumble');
+  const told = c.walked.length;
+  assert.equal(c.walked.at(-1)?.k, 'g', 'still the walk I was on');
+  for (let i = 0; i < 400 && play(c).state === 'tumble'; i++) { pass(1); if (play(c).state === 'tumble') assert.equal(c.walked.length, told); }
+  c.run.key('keyup', { code: 'KeyA' }); pass(60);
+  assert.ok(c.walked.length > told);
+  for (const end of [a, b]) assert.ok(near(other(end, 'u3'), me(c)), end.u);
+});
+
+test('a throw while my window is covered is not played back when I return: they stand where they really are', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 10.5, 'D'] }), [a, b, c] = ends;
+  await c.run.hide(true); pass(2);
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(12);
+  assert.equal(play(a).state, 'carry');
+  press(a, 'KeyF'); pass(260);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  await c.run.hide(false); pass(3);
+  const seen = other(c, 'u2');
+  assert.deepEqual([seen.lift, seen.roll], [0, 0]);
+  pass(30);
+  assert.ok(near(other(c, 'u2'), me(b)) && me(b).x > 5.5);
+});
+
+test('"no jokes" while I am carried sets me down at once, and is kept for each account by itself', async () => {
+  const { ends, pass, press, introduce } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }), [a, b] = ends;
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
+  assert.equal(play(b).state, 'carried');
+  b.run.stage.setPlays(false); pass(5);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  // and whom I carry myself
+  b.run.stage.setPlays(true); introduce(); b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
+  assert.equal(play(a).state, 'carry');
+  a.run.stage.setPlays(false);
+  assert.deepEqual([play(a).state, a.told.at(-1)?.k], ['none', 'l']);
+  let file: object | null = { whiteboardBgColor: '#fff', officeNoPlay: { u9: true } };
+  const bridge = { load: async () => file as Record<string, unknown> | null, save: async (next: object) => { file = next; return true; } };
+  assert.equal(await saveOfficeNoPlay(bridge, 'u1', true, true), true);
+  assert.deepEqual(file, { whiteboardBgColor: '#fff', officeNoPlay: { u9: true, u1: true } });
+  assert.deepEqual([officeNoPlayFromPrefs(file, 'u1'), officeNoPlayFromPrefs(file, 'u2'), officeNoPlayFromPrefs(null, 'u1'), officeNoPlayFromPrefs({ officeNoPlay: [true] }, '0')], [true, false, false, false]);
+  await saveOfficeNoPlay(bridge, 'u1', false, true);
+  assert.deepEqual(file, { whiteboardBgColor: '#fff', officeNoPlay: { u9: true } });
+  file = null;
+  assert.equal(await saveOfficeNoPlay(bridge, 'u1', true, true), false, 'a file that was there and did not read this once is left alone');
+});

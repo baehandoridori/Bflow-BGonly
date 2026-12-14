@@ -88,6 +88,8 @@ export type OfficeBoardPainter = (kind: OfficeBoardKind, width: number, height: 
 export interface OfficePerson {
   mesh: Mesh;
   shadow: Mesh;
+  /** 지금 그림자의 크기(바닥에 서 있으면 1). */
+  shade: number;
   textures: Record<OfficeFrameKey, DataTexture>;
   /** 지금 걸려 있는 그림의 이름. */
   frame: string;
@@ -96,6 +98,11 @@ export interface OfficePerson {
   /** 유리 면 너머로 비춰 보이는 같은 그림(through 와 함께 켜지고 꺼진다). 유리 면은 깊이를 적지 않아 따로 그린다. */
   throughGlass: Mesh | null;
 }
+
+/** 발밑 그림자의 크기(칸): 화면에서 가로로 긴 타원. */
+const SHADOW_WIDE = 0.3, SHADOW_DEEP = 0.3 * 0.75;
+/** 뜬 높이에 따른 그림자의 크기: 들썩이는 정도(0.2칸)까지는 그대로, 그 위로는 조금씩 작아진다. */
+const officeLiftShade = (lift: number) => (lift > 0.2 ? Math.max(0.45, 1 - (lift - 0.2) * 0.35) : 1);
 
 const WALL_THICKNESS = OFFICE_WALL_THICKNESS;
 /** 낮은 턱의 높이(칸). 남쪽 바깥벽과, 내려간 가로 벽이 이 높이다. */
@@ -1216,7 +1223,7 @@ export class OfficeScene {
     const mesh = new Mesh(this.spriteGeometry, material);
     mesh.frustumCulled = false;
     const shadow = new Mesh(this.shadowGeometry, this.shadowMaterial);
-    shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.3 * 0.75, 1);
+    shadow.rotation.x = -Math.PI / 2; shadow.scale.set(SHADOW_WIDE, SHADOW_DEEP, 1);
     this.layShadow(shadow);
     this.actors.add(shadow, mesh);
     let through: Mesh | null = null, throughGlass: Mesh | null = null;
@@ -1227,7 +1234,7 @@ export class OfficeScene {
       throughGlass.frustumCulled = false; throughGlass.renderOrder = THROUGH_GLASS_ORDER; throughGlass.visible = false;
       this.actors.add(through, throughGlass);
     }
-    return { mesh, shadow, textures, frame: 'D0', through, throughGlass };
+    return { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass };
   }
 
   /** 사람의 그림을 바꾼다(도트 편집기로 고친 내 캐릭터). 걷는 그림 열두 장을 다시 만들어 같은 텍스처에 담는다. */
@@ -1268,8 +1275,10 @@ export class OfficeScene {
   /**
    * 사람을 계산된 자리에 놓고, 보는 쪽과 걷는 장면에 맞는 그림으로 바꾼다.
    * seated 면 의자에 앉은 모습: 몸을 조금 낮추고 발밑 그림자를 감춘다(앉은 그림은 캐릭터 PR 에서 따로 그린다).
+   * lift 는 바닥에서 뜬 높이(방구를 뀔 때의 들썩임 · 들림 · 날아감), roll 은 그림을 화면에서 돌리는 각(라디안 — 몸의 가운데를 축으로
+   * 눕히고 굴린다). 그림자는 바닥에 남고, 높이 뜰수록 작아진다.
    */
-  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false, lift = 0): void {
+  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false, lift = 0, roll = 0): void {
     // 그림은 화면에서 보이는 쪽으로 고른다: 돌려 본 화면에서 카메라를 등지고 걸으면 등이 보인다.
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
@@ -1277,9 +1286,15 @@ export class OfficeScene {
       for (const ghost of [person.through, person.throughGlass]) if (ghost) (ghost.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
-    // lift: 잠깐 들썩이는 높이(방구를 뀔 때).
+    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) (body.material as ShaderMaterial).uniforms.rot.value = roll;
     person.mesh.position.set(walker.x, (seated ? SEATED_DROP : 0) + lift, walker.z);
     person.shadow.position.set(walker.x, 0.02, walker.z);
+    const shade = officeLiftShade(lift);
+    if (shade !== person.shade) {
+      person.shade = shade;
+      person.shadow.scale.set(SHADOW_WIDE * shade, SHADOW_DEEP * shade, 1);
+      this.layShadow(person.shadow);
+    }
     // 사람을 그릴지는 한 곳에서 정한다: 지금 보는 공간(실내 · 테라스)에 서 있는 사람만 그린다(domain/officeSpaces.ts 의 officeSpaceShown).
     const shown = this.spaceShows(walker.x, walker.z);
     person.mesh.visible = shown;

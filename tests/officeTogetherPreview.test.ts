@@ -487,6 +487,7 @@ together('두 창이 서로를 본다: 올려 둔 자리 · 움직임 · 나감 
   assert.deepEqual(last(a.live, 'online'), { t: 'online', ids: ['2'] }, '명단 밖은 빠진다');
   a.api.officeLiveMove(go(3));
   a.api.officeLiveMove({ ...go(4), v: 2 } as never);
+  await pass(300);
   assert.deepEqual(b.live.at(-1), { t: 'move', s: (last(b.live, 'here')!.people[0]).s, move: go(3) });
   await pass(20_000);
   assert.equal(seen(b.live).length, 1, '가만히 있어도 사라지지 않는다');
@@ -495,14 +496,31 @@ together('두 창이 서로를 본다: 올려 둔 자리 · 움직임 · 나감 
   // 다시 오면 그 사이 움직인 자리를 알려 준다
   await b.api.officeLiveWatch(true, at(2));
   assert.deepEqual(seen(b.live), [['1', 1]]);
-  await pass(700);
+  await pass(900);
   assert.deepEqual(b.live.at(-1), { t: 'move', s: (last(b.live, 'here')!.people[0]).s, move: go(3) });
   const meter = (await a.api.officeLiveMeter())!;
-  assert.deepEqual([meter.on, meter.here, meter.sent, meter.billed, meter.budget, meter.requestBudget], [true, ['1', '2'], 2, 4, 10_000, 3000]);
+  assert.deepEqual([meter.on, meter.here, meter.sent, meter.billed, meter.budget, meter.requestBudget], [true, ['1', '2'], 2, 4, 30_000, 3000]);
   assert.equal(meter.requests, Object.values(a.handle.calls()).reduce((sum, n) => sum + n, 0));
   assert.deepEqual([...world.rooms.keys()].map((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)), [true]);
   const room = [...world.rooms.keys()][0].slice(OFFICE_LIVE_PREVIEW_CHANNEL.length);
   assert.equal(JSON.stringify([a.live, b.live, meter]).includes(room), false, '화면으로 가는 것에 방 이름이 없다');
+});
+
+together('한 번짜리 일과 장난 받기: 남의 방구 · 창문이 계정 id 와 함께 오고, 장난 받기를 바꾸면 상대가 안다', async (world, a, b, pass) => {
+  const fart = { v: 1, k: 'f', x: 1.5, z: 2, d: 'L', h: '#f0a6c8' } as const, plays = (live: OfficeLiveEvent[]) => last(live, 'here')!.people.map((one) => one.j);
+  a.api.officeLiveDeed(fart);
+  a.api.officeLiveDeed({ v: 1, k: 'w', p: 'window-1', o: 1 });
+  a.api.officeLiveDeed({ ...fart, h: 'pink' } as never);
+  assert.deepEqual(b.live.filter((event) => event.t === 'deed'), [{ t: 'deed', u: '1', deed: fart }, { t: 'deed', u: '1', deed: { v: 1, k: 'w', p: 'window-1', o: 1 } }]);
+  assert.equal(a.live.some((event) => event.t === 'deed'), false, '내 것은 내게 돌아오지 않는다');
+  assert.deepEqual(plays(b.live), [undefined]);
+  await a.api.officeLiveWatch(true, null, true);
+  assert.deepEqual([plays(b.live), seen(b.live)], [[1], [['1', 1]]]);
+  const told = b.live.filter((event) => event.t === 'here').length;
+  await pass(3000);
+  assert.equal(b.live.filter((event) => event.t === 'here').length, told, '살아 있다는 말이 되풀이되어도 다시 알리지 않는다');
+  await a.api.officeLiveWatch(true, null, false);
+  assert.deepEqual(plays(b.live), [undefined]);
 });
 
 together('신호 · 명단에서 빠짐 · 끄고 켜기: 옛 방에서 나와 새 방으로 옮긴다', async (world, a, b) => {

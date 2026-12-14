@@ -110,7 +110,7 @@ test('whichever message is lost, the next one puts the other side right; one tha
   assert.ok(sent.length >= 15, String(sent.length));
   // (looked at while I walk: the other side may be two of its frames, 0.12, before or behind)
   for (let drop = 0; drop < sent.length - 1; drop++) {
-    const right = sent[drop + 1].at + OFFICE_REMOTE.settle + 4 / 60;
+    const right = sent[drop + 1].at + OFFICE_REMOTE.settle + 5 / 60;
     let checked = false;
     play(MINUTE, Math.min(60, right + 0.1), { drop, look(at, me, remote) {
       if (checked || at < right) return;
@@ -196,14 +196,14 @@ test('where I stand, asked for: always standing or sitting, never walking — an
 });
 const seatSpot = (id: string) => { const seat = seats.find((one) => one.id === id)!; return { x: Math.round(seat.x * 100) / 100, z: Math.round(seat.z * 100) / 100 }; };
 
-test('a correction is made up for in 0.15 s; further than a cell and a half it is a jump', () => {
+test('a correction is made up for in 0.2 s; further than a cell and a half it is a jump', () => {
   const remote = remoteAt(still(7.5, 8.5));
   applyOfficeMove(remote, still(8.5, 8.5, 'R'), grid, seats);
   assert.deepEqual([officeRemoteAt(remote).x, officeRemoteAt(remote).dir], [7.5, 'R'], 'not moved yet');
   assert.equal(stepOfficeRemote(remote, grid, 0.05), true, 'still on its way: the stage has to stay awake');
   const half = officeRemoteAt(remote);
-  assert.ok(half.x > 7.8 && half.x < 7.9 && half.moving && half.walkT === 0.05, JSON.stringify(half));
-  assert.equal(pass(remote, 0.11), false);
+  assert.ok(half.x > 7.7 && half.x < 7.8 && half.moving && half.walkT === 0.05, JSON.stringify(half));
+  assert.equal(pass(remote, 0.16), false);
   assert.deepEqual(officeRemoteAt(remote), { x: 8.5, z: 8.5, dir: 'R', moving: false, walkT: 0 });
   applyOfficeMove(remote, still(8.5 - OFFICE_REMOTE.jump - 0.01, 8.5), grid, seats);
   assert.equal(officeRemoteAt(remote).x, 8.5 - OFFICE_REMOTE.jump - 0.01, 'there at once');

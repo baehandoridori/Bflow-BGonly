@@ -1,0 +1,19 @@
+/*
+ * 사무실의 '사람끼리 하는 일' — 상대의 머리 곁에 뜨는 메뉴(ui/OfficeActMenu.tsx)와 '장난 받지 않기' 줄(ui/OfficeChatPanel.tsx).
+ * 사무실의 말풍선(office.css 의 .office-bubble)과 바로 여는 단추(.office-quick-btn)의 결이다. 색은 토큰만이고 움직임은 없다: 자리는 장마다
+ * transform 으로 옮긴다(여기에 transform · animation · transition 을 걸지 않는다).
+ */
+.office-act { position:absolute; left:0; top:0; z-index:4; box-sizing:border-box; min-width:128px; max-width:200px; display:flex; flex-direction:column; gap:2px; padding:6px;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card) / 0.97); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; user-select:none; }
+.office-act-who { margin:0; padding:0 6px 2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-act-row { display:flex; align-items:center; gap:8px; padding:4px 6px; border:1px solid transparent; border-radius:6px; background:none; color:inherit; font:inherit; text-align:left; white-space:nowrap; cursor:pointer; }
+.office-act-row[data-on] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.16); }
+.office-act-row kbd { flex:none; min-width:16px; box-sizing:border-box; padding:0 4px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; line-height:15px; text-align:center; }
+.office-act-row[data-on] kbd { border-color:rgb(var(--color-accent)); color:rgb(var(--color-text-primary)); }
+
+/* ── 오늘 채팅 패널의 맨 아래 ── */
+.office-play-off { flex:none; display:flex; align-items:center; gap:6px; margin:0; color:rgb(var(--color-text-primary)); cursor:pointer; }
+.office-play-off input { flex:none; margin:0; accent-color:rgb(var(--color-accent)); }
+.office-play-off input:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-play-off span { color:rgb(var(--color-text-secondary)); }
+[data-color-mode="light"] .office-play-off input:focus-visible { outline-color:rgb(var(--color-accent)); }

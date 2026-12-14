@@ -22,6 +22,7 @@ import type {
 } from '../shared/icsApiContract';
 import type { OfficeSavedArt } from '../shared/officeArt';
 import type { OfficeSavedLayout } from '../shared/officeLayout';
+import type { OfficeLiveDeed } from '../shared/officeDeed';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveMove } from '../shared/officeLive';
 import type {
   OfficeAccess,
@@ -1127,9 +1128,11 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeArtKeep?: (saved: OfficeSavedArt | null, as: string) => Promise<boolean>;
   /** 이 PC 의 배치 파일을 고친 때(ISO). 없으면 null. */
   officeLayoutSavedAt?: (as: string) => Promise<string | null>;
-  /** 걷기 방송: 사무실 화면을 보는 동안 켠다. at 은 지금 자리. */
-  officeLiveWatch?: (on: boolean, at: OfficeLiveMove | null) => Promise<void>;
+  /** 걷기 방송: 사무실 화면을 보는 동안 켠다. at 은 지금 자리, plays 는 장난을 받는지(보는 동안 달라지면 at 없이 다시 부른다). */
+  officeLiveWatch?: (on: boolean, at: OfficeLiveMove | null, plays?: boolean) => Promise<void>;
   officeLiveMove?: (move: OfficeLiveMove) => void;
+  /** 한 번짜리 일(방구 · 창문 여닫기 · 장난)을 같이 보는 사람들에게 알린다. */
+  officeLiveDeed?: (deed: OfficeLiveDeed) => void;
   officeLiveMeter?: () => Promise<OfficeLiveMeter | null>;
   onOfficeLive?: (callback: (event: OfficeLiveEvent) => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;

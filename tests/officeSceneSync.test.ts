@@ -7,6 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { OFFICE_SYNC_NOTES, decideOfficeScene } from '../src/features/office/domain/officeSceneSync.ts';
 import type { OfficeSceneCase, OfficeSceneVerdict } from '../src/features/office/domain/officeSceneSync.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
@@ -20,6 +21,8 @@ import type { App, ServerCall } from './helpers/officeTogetherWorld.ts';
 
 const OWNER = 'owner-1', GUEST = 'guest-1';
 const SECOND = 1_000, MINUTE = 60 * SECOND;
+/** A desk or a character goes up this long after the last change. */
+const DESK_WAIT = 4 * SECOND;
 const read = <T>(text: string | null): T => JSON.parse(text!) as T;
 const diskLabel = (pc: Pc): string => labelOf(read<OfficeSavedLayout>(pc.disk.layout).layout);
 const keptLabels = (pc: Pc): string[] => pc.disk.others.layout.map((text) => labelOf(read<OfficeSavedLayout>(text).layout));
@@ -265,6 +268,27 @@ test('ten signals are one read, and a signal that arrives while saving is read a
   await world.pass(SECOND);
   assert.equal(pc.count('sync'), before + 2);
   assert.deepEqual([app.label(), app.state().save, app.state().ask, pc.count('scene_save'), pc.wrote.filter((what) => what === 'layout').length], ['two', 'saved', null, 2, 1]);
+});
+
+test('signals that keep coming are one read every five seconds: the first at once, the last one never lost', async () => {
+  const { world, pc, app } = await together(), before = pc.count('sync'), read = () => pc.count('sync') - before;
+  app.sync.signal();
+  await world.pass(300);
+  assert.equal(read(), 1, 'the first one is as quick as ever');
+  for (let n = 0; n < 99; n++) { app.sync.signal(); await world.pass(100); } // 9.9 s of signals
+  assert.equal(read(), 2);
+  await world.pass(5 * SECOND);
+  assert.equal(read(), 3, 'what came after the last read is read too');
+  await world.pass(MINUTE);
+  assert.equal(read(), 3, 'and nothing by itself');
+  app.sync.signal();
+  await world.pass(300);
+  assert.equal(read(), 4, 'after a quiet while the next one is quick again');
+  // a clock set back an hour does not make it deaf for an hour
+  world.clock.time -= 60 * MINUTE;
+  app.sync.signal();
+  await world.pass(5 * SECOND);
+  assert.equal(read(), 5);
 });
 
 test('the app dies while receiving: whichever file was the last one, the next opening loses nothing', async () => {
@@ -822,7 +846,7 @@ test('left while something else was being saved: what the run before still held 
   const { world, pc, app } = await together();
   pc.next('me_save', 'stall');
   await putOn(app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   await app.edit('two');
   pc.next('sync', 'stall');
   const again = await pc.open();
@@ -843,7 +867,7 @@ test('opened and closed before it could read the server: what was being sent bef
     const { world, pc, app } = await together();
     pc.next('me_save', 'stall');
     await putOn(app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await app.edit('two');
     pc.next('sync', 'stall');
     const glance = await pc.open();
@@ -916,14 +940,18 @@ test('a guest gets the office from the server and never touches the layout file'
   await world.pass(10 * SECOND);
   const { pc, app } = await guestOf(world);
   assert.deepEqual([app.state().phase, app.label(), app.layout().rooms[0].pattern?.art, app.state().upload, app.state().save], ['ready', 'one', art, 'off', 'none']);
+  // the gate in main lets the first read through later than the re-reads, and knows it by this number
+  const held = () => (pc.sent('sync').at(-1)![0] as { scene: number }).scene;
+  assert.equal(held(), 0);
   assert.deepEqual([...app.state().people.keys()], [OWNER]);
   assert.deepEqual(app.state().people.get(OWNER)!.desk!.items.length, 2);
   await saved(owner, 'two');
   app.sync.signal();
   await world.pass(SECOND);
   assert.equal(app.label(), 'two');
+  assert.ok(held() > 0, 'a re-read says what it already has');
   await putOn(app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   assert.deepEqual(deskOf(world, GUEST), ['mug']);
   // even a guest who somehow edits sends nothing
   app.sync.sceneChanged(); app.sync.upload(); app.sync.choose('here'); app.sync.editingEnded();
@@ -957,7 +985,7 @@ test('a guest without an office yet, or without a line: it says failed, and the 
 test('the second visit of a guest starts from the copy in memory: only numbers travel', async () => {
   const { world, app: owner } = await together(), { pc, app } = await guestOf(world);
   await putOn(app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   const copy = app.sync.copy();
   app.close();
   let again = await pc.open({ copy });
@@ -973,12 +1001,12 @@ test('the second visit of a guest starts from the copy in memory: only numbers t
   assert.deepEqual([(other.sent('sync')[0][0] as { scene: number }).scene, theirs.label(), theirs.state().people.has('guest-2')], [0, 'two', false]);
 });
 
-test('a desk is sent two seconds after the last change, and an unsent one survives the app', async () => {
+test('a desk is sent four seconds after the last change, and an unsent one survives the app', async () => {
   const { world } = await together(), { pc, app } = await guestOf(world);
   await putOn(app, MUG);
-  await world.pass(1_500);
+  await world.pass(3_500);
   await putOn(app, MUG, POT);
-  await world.pass(1_999);
+  await world.pass(3_999);
   assert.equal(pc.count('me_save'), 0);
   await world.pass(1);
   assert.deepEqual([pc.count('me_save'), deskOf(world, GUEST)], [1, ['mug', 'pot']]);
@@ -993,14 +1021,47 @@ test('a desk is sent two seconds after the last change, and an unsent one surviv
   assert.deepEqual([onDesk(again), deskOf(world, GUEST), 'unsent' in pc.syncFile().desk], [['pot'], ['pot'], false]);
   // cleared: an empty desk is also news
   await putOn(again);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   assert.deepEqual([world.fake.people.get(GUEST)!.desk, pc.count('me_save')], [null, 4]);
+});
+
+test('a desk that never rests goes up every twenty seconds at the latest, and the last hand is the one that stays', async () => {
+  const { world } = await together(), { pc, app } = await guestOf(world);
+  const at = async (x: number): Promise<void> => { await putOn(app, { ...MUG, x }); await world.pass(2 * SECOND); };
+  for (let x = 0; x < 10; x++) await at(x);
+  assert.equal(pc.count('me_save'), 1, 'twenty seconds after the first of them');
+  for (let x = 10; x < 20; x++) await at(x);
+  assert.equal(pc.count('me_save'), 2, 'twenty more from the first one after that');
+  await at(20);
+  await world.pass(DESK_WAIT);
+  assert.equal(pc.count('me_save'), 3);
+  assert.equal((world.fake.people.get(GUEST)!.desk as { items: { x: number }[] }).items[0].x, 20);
+});
+
+test('a panel closed, the window covered, the office left, the app told to quit: what was gathered goes at once', async () => {
+  const { world } = await together(), { pc, app } = await guestOf(world);
+  await putOn(app, MUG);
+  const gone = app.sync.flush();
+  assert.ok(gone instanceof Promise, 'the one who quits waits for this');
+  await gone;
+  assert.deepEqual([pc.count('me_save'), deskOf(world, GUEST)], [1, ['mug']], 'no time has passed');
+  await app.sync.flush();
+  assert.equal(pc.count('me_save'), 1, 'nothing gathered, nothing sent');
+  await putOn(app, POT);
+  app.close();
+  await world.settle();
+  assert.deepEqual([pc.count('me_save'), deskOf(world, GUEST)], [2, ['pot']]);
+  assert.equal(app.sync.flush(), undefined, 'and after that there is nothing to wait for');
+  // the screen calls it: either panel, the window, and the quit that waits for the screens
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /useEffect\(\(\) => \{ void sync\?\.flush\(\); \}, \[shown, deskOpen, charOpen, sync\]\);/);
+  assert.match(view, /useEffect\(\(\) => window\.electronAPI\?\.onBeforeQuitFlush\?\.\(\(\) => sync\?\.flush\(\)\), \[sync\]\);/);
 });
 
 test('the same guest on two PCs: the desk follows, but an unsent one is not overwritten', async () => {
   const { world } = await together(), a = await guestOf(world), b = await guestOf(world);
   await putOn(a.app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   b.app.sync.signal();
   await world.pass(SECOND);
   assert.deepEqual(onDesk(b.app), ['mug']);
@@ -1018,9 +1079,9 @@ test('a desk save that lands late is corrected once', async () => {
   const { world } = await together(), { pc, app } = await guestOf(world);
   pc.next('me_save', 'late');
   await putOn(app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   await putOn(app, POT);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   assert.deepEqual(deskOf(world, GUEST), ['pot']);
   await world.land();
   assert.deepEqual(deskOf(world, GUEST), ['mug'], 'the old one covered the new one');
@@ -1053,14 +1114,14 @@ test('a slow save, the office left and opened again, and changed again: the run 
     await world.settle();
     pc.next('me_save', slow);
     await put(guest?.app ?? ownerApp, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await put(guest?.app ?? ownerApp, 2);
     const before = pc.app!;
     before.close();
     const gone = sent().length, again = await pc.open({ copy: before.sync.copy() });
     assert.equal(here(again), 2, where);
     await put(again, 3);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     assert.equal(there(), 3, where);
     await pc.release();
     await world.pass(10 * SECOND);
@@ -1083,7 +1144,7 @@ test('the answer to a save comes at any moment while the office is being opened 
     await world.settle();
     pc.next('me_save', 'hold');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     app.close();
     pc.offline = true;
     const copy = app.sync.copy(), moments = async (): Promise<void> => { for (let n = 0; n < Math.abs(ticks); n++) await Promise.resolve(); };
@@ -1092,7 +1153,7 @@ test('the answer to a save comes at any moment while the office is being opened 
     if (ticks >= 0) { await moments(); void pc.release(); }
     const again = await opening;
     await put(again, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     again.close();
     pc.offline = false;
     const last = await pc.open({ copy: again.sync.copy() });
@@ -1108,12 +1169,12 @@ test('opened again and left again while an old save is still out: the run before
     await world.settle();
     pc.next('me_save', 'hold');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await put(app, 2);
     app.close();
     const again = await pc.open({ copy: app.sync.copy() });
     await put(again, 3);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     again.close();
     const gone = sent().length;
     await pc.release();
@@ -1130,9 +1191,9 @@ test('a desk save without an answer lands after the office was opened again: cor
     const { world, pc: ownerPc, app: ownerApp } = await together(), guest = owns ? null : await guestOf(world), pc = guest?.pc ?? ownerPc, app = guest?.app ?? ownerApp;
     pc.next('me_save', 'late');
     await putOn(app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await putOn(app, POT);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     app.close();
     const again = await pc.open({ copy: app.sync.copy() });
     await world.land();
@@ -1156,14 +1217,14 @@ test('which of my saves are still out: each is known when it lands, however the 
     const { world, pc, app, put, here, there, again } = await start();
     pc.next('me_save', 'late');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await put(app, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await world.land();
     assert.equal(there(), 1);
     pc.next('me_save', 'drop', 'drop');
     app.sync.signal();
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     const last = await again();
     last.sync.signal();
     await world.pass(MINUTE);
@@ -1174,13 +1235,13 @@ test('which of my saves are still out: each is known when it lands, however the 
     const { world, pc, app, put, here, there, again } = await start();
     pc.next('me_save', 'stall', 'hold');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await again();
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     const last = await again();
     await pc.release(1);
     await put(last, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     assert.equal(there(), 2);
     await pc.release();
     await world.pass(MINUTE);
@@ -1190,16 +1251,16 @@ test('which of my saves are still out: each is known when it lands, however the 
   {
     const { world, pc, app, put, here, there } = await start();
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     pc.next('me_save', 'late', 'late');
     await put(app, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     app.sync.signal();
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await put(app, 3);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await world.land();
     assert.equal(there(), 1);
     app.sync.signal();
@@ -1211,11 +1272,11 @@ test('which of my saves are still out: each is known when it lands, however the 
     const { world, pc, app, put, here, there, again } = await start();
     pc.next('me_save', 'stall');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     const last = await again();
     for (let n = 5; n < 8; n++) world.fake.call(OWNER, 'me_save', 'desk', { items: [{ ...MUG, x: n }] });
     await put(last, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     assert.equal(there(), 2);
     await pc.release();
     await world.pass(MINUTE);
@@ -1227,10 +1288,10 @@ test('which of my saves are still out: each is known when it lands, however the 
     world.fake.call = function (who, what, ...args) { return what === 'me_save' && (args[1] as Desk).items[0].x === 1 ? { ok: false, why: 'refused', message: '안 돼요.' } : call.call(this, who, what, ...args); };
     pc.next('me_save', 'hold');
     await put(app, 1);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     const last = await again();
     await put(last, 2);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await pc.release();
     const saves = sent().length;
     await put(last, 3);
@@ -1245,11 +1306,11 @@ test('an answer that came after the office was opened again is settled: the same
     const { world } = await together(), a = await guestOf(world), b = await guestOf(world);
     a.pc.next('me_save', slow);
     await putOn(a.app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     a.app.close();
     const again = await a.pc.open({ copy: a.app.sync.copy() });
     await putOn(again, POT);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     await a.pc.release();
     await world.pass(5 * SECOND);
     assert.deepEqual([deskOf(world, GUEST), onDesk(again)], [['pot'], ['pot']], slow);
@@ -1257,7 +1318,7 @@ test('an answer that came after the office was opened again is settled: the same
     b.app.sync.signal();
     await world.pass(SECOND);
     await putOn(b.app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     again.sync.signal();
     await world.pass(5 * SECOND);
     assert.deepEqual([onDesk(again), deskOf(world, GUEST), a.pc.count('me_save')], [['mug'], ['mug'], saves], slow);
@@ -1268,7 +1329,7 @@ test('a guest without the copy never sends the empty desk of a screen that has n
   const { world } = await together(), { pc, app } = await guestOf(world);
   pc.next('me_save', 'lose');
   await putOn(app, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   let again = await pc.open();
   again = await pc.open();
   await world.pass(MINUTE);
@@ -1276,9 +1337,9 @@ test('a guest without the copy never sends the empty desk of a screen that has n
   // the old save covers the new one while nothing here knows the new one any more: the desk there is taken as it is
   pc.next('me_save', 'late');
   await putOn(again, POT);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   await putOn(again, MUG, MUG);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   again.close();
   await world.land();
   again = await pc.open();
@@ -1306,10 +1367,10 @@ test('a guest whose table cannot be read, or not be written while the line is do
   {
     const { world } = await together(), { pc, app } = await guestOf(world);
     await putOn(app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     pc.offline = true;
     await putOn(app, POT);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     app.close();
     pc.failSync = 'read';
     const again = await pc.open({ copy: app.sync.copy() });
@@ -1327,11 +1388,11 @@ test('a guest whose table cannot be read, or not be written while the line is do
     const app = await pc.open();
     pc.offline = true;
     await putOn(app, MUG);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     assert.equal(app.state().note, OFFICE_SYNC_NOTES.deskNotNoted);
     pc.failSync = null;
     await putOn(app, POT);
-    await world.pass(2 * SECOND);
+    await world.pass(DESK_WAIT);
     assert.equal(app.state().note, '');
   }
   // the next visit has no line either, but can write again: from then on the desk is in the table, and survives the app
@@ -1361,7 +1422,7 @@ test('a copy that says "not sent yet" is old news when the run that left sent it
   b.app.sync.signal();
   await world.pass(SECOND);
   await putOn(b.app, POT);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   const again = await a.pc.open({ copy });
   await world.pass(MINUTE);
   assert.deepEqual([onDesk(again), deskOf(world, GUEST), a.pc.count('me_save')], [['pot'], ['pot'], 1]);
@@ -1423,7 +1484,7 @@ test('the owner\'s desk waits for the first upload, follows between his PCs, and
   const b = await another(world);
   assert.deepEqual(onDesk(b.app), ['mug']);
   await putOn(b.app, POT, POT);
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   app.sync.signal();
   await world.pass(SECOND);
   assert.deepEqual([onDesk(app), read<OfficeSavedLayout>(pc.disk.layout).myDesk!.items.length], [['pot', 'pot'], 2]);
@@ -1441,7 +1502,7 @@ test('a character is sent when drawn, taken when there is none here, and never e
   assert.equal(pc.sent('me_save').some(([part]) => part === 'avatar'), false, 'no character was drawn, none is sent');
   app.art.receive({ avatar: togetherAvatar('A') });
   app.sync.avatarChanged();
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   assert.deepEqual(world.fake.people.get(OWNER)!.avatar, togetherAvatar('A'));
   const b = await another(world);
   assert.deepEqual(read<OfficeSavedArt>(b.pc.disk.art).avatar, togetherAvatar('A'));
@@ -1457,21 +1518,21 @@ test('the others: only people on the list, unreadable things as nothing, and the
   await putOn(g.app, MUG);
   g.app.art.receive({ deskArts: [togetherDeskArt('drawn-1', 'A')] });
   g.app.sync.deskChanged();
-  await world.pass(2 * SECOND);
+  await world.pass(DESK_WAIT);
   app.sync.signal();
   await world.pass(SECOND);
   const people = app.state().people;
   assert.deepEqual([[...people.keys()], people.get(GUEST)!.desk!.items[0].kind, people.get(GUEST)!.desk!.arts!.length, people.get(GUEST)!.avatar], [[GUEST], 'mug', 1, null]);
   app.sync.signal();
-  await world.pass(SECOND);
+  await world.pass(5 * SECOND);
   assert.equal(app.state().people, people);
   world.fake.people.set(GUEST, { desk: { items: 'nonsense' }, deskVersion: 9, avatar: { D: 'x' }, avatarVersion: 9 });
   app.sync.signal();
-  await world.pass(SECOND);
+  await world.pass(5 * SECOND);
   assert.deepEqual(app.state().people.get(GUEST), { desk: null, avatar: null });
   world.fake.viewers.delete(GUEST);
   app.sync.signal();
-  await world.pass(SECOND);
+  await world.pass(5 * SECOND);
   assert.deepEqual([...app.state().people.keys()], [], 'taken off the list, gone from the office');
 });
 

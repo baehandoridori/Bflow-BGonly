@@ -10,8 +10,16 @@ import type { OfficePoint } from './officePath.ts';
 
 /** 걷는 빠르기(초당 칸). */
 export const OFFICE_WALK_SPEED = 3.6;
-/** 걷는 그림이 넘어가는 빠르기(초당 장). */
+/** 달리는 빠르기(초당 칸) — Shift 를 누르고 있는 동안. */
+export const OFFICE_RUN_SPEED = 6.3;
+/** 걷는 그림이 넘어가는 빠르기(초당 장). 달리면 빠르기만큼 빨리 넘어간다(walkT). */
 export const OFFICE_WALK_FRAMES_PER_SECOND = 8;
+/**
+ * 걷는 계산을 나누는 시간(초). 한 장이 길어도(초당 15장 · 버벅임) 이만큼씩 나눠 걷는다: 달리면 한 장(0.1초)에 0.63칸을 가서 몸의 폭
+ * (0.54칸)보다 길고, 한 번에 옮기면 얇은 벽과 울타리를 건너뛴다. 벽에 얼마나 다가가 서는지도 이 길이에 달려 있어, 나와 남의 화면이
+ * 같은 길이를 쓴다(officeRemote.ts).
+ */
+export const OFFICE_STRIDE = 1 / 60;
 /** 바닥을 눌렀을 때, 누른 자리에서 이만큼 안에 설 수 있는 칸이 없으면 가지 않는다(칸). */
 export const OFFICE_CLICK_REACH = 1.6;
 
@@ -20,12 +28,13 @@ export interface OfficeWalker {
   z: number;
   dir: OfficeFacing;
   moving: boolean;
-  /** 걷기 시작한 뒤 흐른 시간(초). 멈추면 0. */
+  /** 걷기 시작한 뒤 흐른 시간(초 — 달리는 동안에는 빠르기만큼 빨리 흐른다). 멈추면 0. */
   walkT: number;
   /** 앞으로 거쳐 갈 자리들. */
   path: OfficePoint[];
   /** 지금 향하는 자리. */
   goal: OfficePoint | null;
+  /** 지금의 빠르기(초당 칸): 걷기 아니면 달리기. 언제 바꿔도 다음 걸음부터 그 빠르기다. */
   speed: number;
 }
 
@@ -58,7 +67,7 @@ function follow(walker: OfficeWalker, dt: number): boolean {
 }
 
 /**
- * dt 초만큼 진행한다. 키 입력이 있으면 찍어 둔 길은 버린다.
+ * dt 초만큼 한 걸음에 진행한다(긴 시간은 walkOffice 가 나눠 부른다). 키 입력이 있으면 찍어 둔 길은 버린다.
  * 서 있는 자리가 막혀 있으면(가구가 내 위에 놓였을 때) 가장 가까운 빈 칸으로 빠져나온다.
  */
 export function stepOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, input: OfficeMoveInput, dt: number): void {
@@ -78,7 +87,19 @@ export function stepOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, input: 
   } else {
     walker.moving = follow(walker, dt);
   }
-  walker.walkT = walker.moving ? walker.walkT + dt : 0;
+  walker.walkT = walker.moving ? walker.walkT + dt * walker.speed / OFFICE_WALK_SPEED : 0;
+}
+
+/**
+ * 한 장의 시간(dt 초)만큼 걷는다: OFFICE_STRIDE 를 넘지 않는 같은 길이의 걸음으로 나눈다(한 장이 조금 늦은 것은 한 걸음이다 — 끝에
+ * 짧은 자투리를 남기지 않는다). 다 왔으면 거기서 그친다.
+ */
+export function walkOffice(walker: OfficeWalker, grid: OfficeGrid, input: OfficeMoveInput, dt: number): void {
+  const steps = Math.max(1, Math.ceil(dt / OFFICE_STRIDE - 0.1));
+  for (let i = 0; i < steps; i++) {
+    stepOfficeWalker(walker, grid, input, dt / steps);
+    if (!walker.moving) return;
+  }
 }
 
 /** 지금 보여 줄 그림의 이름: 보는 쪽 + 장면(0 서 있음, 1·2 걷는 중). 걷는 동안 1 → 0 → 2 → 0 으로 돈다. */
