@@ -1,0 +1,82 @@
+/**
+ * 사람끼리 하는 일(인사 · 하이파이브 · 손잡기 · 들기 · 던지기)의 모양 — 계산(domain/officePlay.ts)과 무대(render/OfficeStage.ts)가 같이 쓴다.
+ * 걷기 계산 위에 얹는다: 놀이 중인 사람은 poseOf 의 모습으로, 나머지는 걷기 계산 그대로 그린다.
+ */
+import type { OfficeFacing } from '../../../shared/officeLayout.ts';
+import type { OfficeDeedAsk, OfficeLiveDeed } from '../../../shared/officeDeed.ts';
+import type { OfficeGrid } from './officeGrid.ts';
+
+/** 사무실에 걸어 들어와 있는 한 사람(나 포함). 앱만 켜 둔 사람은 넣지 않는다. 자리는 걷기 계산의 것이다(놀이의 모습이 아니라). */
+export interface OfficePlayPerson {
+  u: string;
+  x: number; z: number; dir: OfficeFacing; moving: boolean; walkT: number;
+  seated: boolean;
+  /** 장난을 받는다: 새 버전이고 '장난 받지 않기'를 켜지 않았다. 아니면 인사만 되고, 던져진 사람에게는 가구와 같다. */
+  plays: boolean;
+}
+
+/** 무대의 지금. 부를 때마다 새로 묻는다. */
+export interface OfficePlayWorld {
+  me(): string;
+  grid(): OfficeGrid;
+  people(): readonly OfficePlayPerson[];
+  /** 내가 지금 놀이에 들어가도 되는가: 서 있고, 열어 둔 패널이 없고, 꾸미는 중이 아니다. */
+  free(): boolean;
+}
+
+/** 안내 줄에 한 줄로 알릴 일. no 지금은 안 된다(답이 없다) · hi 나에게 인사했다 · lifted 나를 들었다 · led 내 손을 잡았다. */
+export interface OfficePlayNote { kind: 'no' | 'hi' | 'lifted' | 'led'; u: string }
+
+export interface OfficePlayOptions {
+  world: OfficePlayWorld;
+  /** 모두에게 알린다(통로로). */
+  send(deed: OfficeLiveDeed): void;
+  /** 머리 위의 짧은 말('으아아' · '쿵' · '짝!' · '안녕하세요'). */
+  say(u: string, text: string): void;
+  note(note: OfficePlayNote): void;
+  /**
+   * 그 사람이 놀이에서 풀려나 여기에 섰다. 나면 걷기 계산의 나를 세우고 모두에게 알린다(다음 장의 움직임 소식). 남이면 걷기 계산의 그 사람을
+   * 그 자리로 옮기기만 한다 — 그 사람의 PC 가 보내는 다음 소식이 올 때까지 옛 자리로 튀지 않게.
+   */
+  place(u: string, spot: { x: number; z: number; dir: OfficeFacing }): void;
+}
+
+/** 놀이 중인 사람의 모습. */
+export interface OfficePose {
+  x: number; z: number; dir: OfficeFacing; moving: boolean; walkT: number;
+  /** 바닥에서 뜬 높이(칸). 누우면 조금 음수다. */
+  lift: number;
+  /** 그림을 화면에서 돌리는 각(라디안). 0 이면 서 있다. */
+  roll: number;
+}
+
+/**
+ * 내가 지금 무엇을 하는 중인지. ask 답을 기다린다 · carry 들고 있다 · hand 손을 이끈다 · carried 들렸다 · led 손에 이끌려 간다 ·
+ * tumble 날아가거나 구르거나 누워 있다. carried · led · tumble 이면 무대는 걷기 계산을 멈추고 나를 poseOf(me) 의 자리에 둔다.
+ */
+export type OfficeMyPlay = 'none' | 'ask' | 'carry' | 'hand' | 'carried' | 'led' | 'tumble';
+
+export interface OfficePlayApi {
+  /** 남의 일 하나(a · y · l · t 만 본다). from 은 보낸 사람의 계정 id. */
+  hear(from: string, deed: OfficeLiveDeed): void;
+  /** 남의 움직임 소식이 왔다. going 은 걷는 중(g · p)인지. 들려 있다고 알던 사람이 걷고 있으면 이미 빠져나온 것이다. */
+  moved(u: string, spot: { x: number; z: number; dir: OfficeFacing }, going: boolean): void;
+  /** F 로 닿는 사람: 가까이 있고(1.25칸) 놀이 중이 아닌 사람 가운데 가장 가까운 하나. 앉은 사람도 된다(인사). 내가 앉았거나 놀이 중이면 null. */
+  target(): string | null;
+  /** 그 사람에게 지금 할 수 있는 것(메뉴의 차례 그대로). */
+  acts(u: string): readonly OfficeDeedAsk[];
+  /** 메뉴에서 골랐다. 할 수 없으면 false. */
+  ask(a: OfficeDeedAsk, to: string): boolean;
+  /** 들고 있는 사람을 그쪽(세계의 방향)으로 던진다. 들고 있지 않거나 아직 쉬는 중이면 false. */
+  throwTo(dx: number, dz: number): boolean;
+  /** 놓는다 · 빠져나온다(carry · hand · carried · led · ask). 그럴 것이 없으면 false. */
+  letGo(): boolean;
+  /** 한 장. reduce 는 움직임 '최소'. busy 는 시간이 흘러야 한다, changed 는 그려야 한다. */
+  step(dt: number, reduce: boolean): { busy: boolean; changed: boolean };
+  mine(): { state: OfficeMyPlay; who: string | null };
+  poseOf(u: string): OfficePose | null;
+  /** 새로 들어온 사람이 있다: 내가 들려 있거나 이끌려 가는 중이면 그 사실을 한 번 더 알린다. */
+  greet(): void;
+  /** 통로가 끊겼거나 창이 가려졌거나 사무실을 떠난다: 모두 제자리에 내려놓는다(보낼 수 있으면 놓았다고 알린다). */
+  clear(): void;
+}
