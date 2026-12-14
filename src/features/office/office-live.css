@@ -1,0 +1,61 @@
+/*
+ * 사무실의 '같이 있기' — 무대 위의 남의 이름과 말풍선, 채팅 칸, 오늘 채팅 패널, 화면 밖의 말(useOfficeLive.tsx 가 가져온다).
+ * 이 파일은 office.css 보다 먼저 실릴 수 있다: office.css 의 규칙을 덮는 것은 두 클래스로 적는다.
+ * 색은 토큰만이고 움직임은 없다: 이름과 말풍선은 무대가 장마다 transform 으로 옮긴다(여기에 transform · animation · transition 을 걸지 않는다).
+ */
+
+/* ── 무대 위의 글(render/officePeople.ts) ── 말풍선의 바탕은 office.css 의 .office-bubble 이다. */
+.office-people { position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none; }
+.office-person-name { position:absolute; left:0; top:0; max-width:160px; padding:0 6px; border-radius:6px; overflow:hidden; text-overflow:ellipsis;
+  background:rgb(var(--color-bg-card) / 0.82); color:rgb(var(--color-text-primary)); font-size:11px; line-height:16px; white-space:nowrap; }
+.office-person-name[hidden] { display:none; }
+.office-bubble.office-person-say { width:max-content; max-width:240px; white-space:normal; overflow-wrap:anywhere; }
+.office-person-say > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
+
+/* ── '채팅' 단추 ── 오른쪽 위의 다른 단추(시점 · 내 캐릭터)와 같은 모양. 점: 안 본 글이나 못 보낸 말이 있다. */
+.office-chat-toggle { position:relative; padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
+.office-chat-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-chat-toggle:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-chat-dot { position:absolute; top:-4px; right:-4px; width:10px; height:10px; box-sizing:border-box; border:2px solid rgb(var(--color-bg-card)); border-radius:50%; background:rgb(var(--color-length-down)); }
+
+/* 채팅 칸을 닫고 돌아온 무대에는 포커스 테두리를 그리지 않는다(useOfficeLive.tsx 의 backToStage). */
+.office-stage[data-talked]:focus-visible { outline:0; }
+
+/* ── 채팅 칸 ── 화면 아래 가운데(ui/OfficeChatInput.tsx). 맨 아래 안내 줄과 F 안내 · 방구 단추보다 위. */
+.office-chat-input { position:absolute; left:50%; bottom:84px; z-index:5; width:min(440px, calc(100% - 24px)); box-sizing:border-box; transform:translateX(-50%);
+  display:flex; flex-direction:column; gap:6px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.5; }
+.office-chat-field { flex:none; display:flex; align-items:center; gap:8px; }
+.office-chat-field .office-deco-input { flex:1 1 auto; min-width:0; height:30px; font-size:13px; }
+.office-chat-left { flex:none; color:rgb(var(--color-text-secondary)); font-size:11px; font-variant-numeric:tabular-nums; }
+.office-chat-note { margin:0; padding:0 2px; color:rgb(var(--color-text-secondary)); }
+
+/* ── 오늘 채팅 패널 ── 목록만 스크롤된다(ui/OfficeChatPanel.tsx). */
+.office-deco.office-chat-panel { overflow:hidden; gap:10px; }
+.office-chat-panel > .office-px-head { flex:none; margin:0; }
+.office-chat-panel > .office-deco-help { flex:none; margin:0; }
+.office-chat-list { position:relative; flex:1 1 auto; min-height:0; }
+.office-chat-log { height:100%; box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); outline:0; }
+.office-chat-log:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
+.office-chat-input input:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:0; }
+.office-chat-empty { color:rgb(var(--color-text-secondary)); word-break:keep-all; }
+.office-chat-line { display:grid; grid-template-columns:34px minmax(0, 1fr); gap:6px; margin-top:2px; overflow-wrap:anywhere; }
+.office-chat-line--named { margin-top:10px; }
+.office-chat-line--named:first-child { margin-top:0; }
+.office-chat-line time { color:rgb(var(--color-text-secondary)); font-size:11px; line-height:18px; font-variant-numeric:tabular-nums; }
+.office-chat-name { display:block; font-weight:600; }
+.office-chat-line--mine .office-chat-name { color:rgb(var(--color-accent-sub)); }
+.office-chat-line--sending .office-chat-text { opacity:0.55; }
+.office-chat-fail { display:block; color:rgb(var(--color-length-down)); font-size:11px; }
+.office-chat-retry { padding:0; border:0; background:none; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+.office-deco-btn.office-chat-new { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); border-color:rgb(var(--color-accent)); }
+
+/* ── 화면 밖의 말 ── 아래 왼쪽, F 안내 위에 '이름: 글'로 세 줄까지. 가운데의 채팅 칸과 겹치지 않는 폭이다. */
+.office-chat-away { position:absolute; left:12px; bottom:84px; display:flex; flex-direction:column; align-items:flex-start; gap:4px; max-width:clamp(160px, calc(50% - 240px), 380px); margin:0; padding:0; list-style:none; pointer-events:none; }
+.office-chat-away li { max-width:100%; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:3px 10px; border:1px solid rgb(var(--color-bg-border)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.95); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; }
+.office-chat-away b { font-weight:600; }
+
+/* 밝은 화면: 연보라는 흰 바탕에서 옅다 — 포커스 테두리와 내 이름을 진한 강조색으로. */
+[data-color-mode="light"] :is(.office-chat-toggle, .office-chat-log, .office-chat-input input):focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .office-chat-line--mine .office-chat-name { color:rgb(var(--color-accent)); }

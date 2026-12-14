@@ -741,7 +741,7 @@ test('포커스가 아래 칸의 밖으로 나가면(Tab · 위에 뜬 창) 닫�
 test("패널의 '다시'를 누르면 그 말만 다시 보낸다", async () => {
   const { OfficeChatPanel } = await loadUi(true);
   const log: string[] = [], failed = entry(0, 'me', '못 간 말', { state: 'failed' });
-  const panel = OfficeChatPanel({ state: stateOf([entry(1, 'bob', '말'), failed]), me: { id: 'me' }, onSend: () => true, onRetry: (id: string) => log.push(id), onClose: () => log.push('close') });
+  const panel = OfficeChatPanel({ state: stateOf([entry(1, 'bob', '말'), failed]), me: { id: 'me' }, onSend: () => true, onRetry: (id: string) => log.push(id), onDrop: (id: string) => log.push(`drop ${id}`), onClose: () => log.push('close') });
   (find(panel, 'button', 'office-chat-retry')?.props.onClick as () => void)();
   assert.deepEqual(log, [failed.clientId]);
 });
@@ -794,8 +794,8 @@ test('패널의 모습: 빈 모습 · 이어 말하면 이름 한 번 · 못 보
   assert.match(talk, /<time dateTime="2026-12-14T05:01:00\.000Z">14:01<\/time><div><b class="office-chat-name">밥<\/b><span class="office-chat-text">&lt;b&gt;굵게&lt;\/b&gt; https:\/\/example\.com<\/span>/i, '시각 · 이름 · 글, 꾸밈 글도 글자 그대로');
   assert.doesNotMatch(talk, /<a /);
   assert.equal(talk.match(/office-chat-line--sending/g)?.length, 1);
-  assert.match(talk, /못 보냄 · <button[^>]*>다시<\/button> · 조금만 천천히 말해 주세요\./);
-  assert.equal(talk.match(/office-chat-retry/g)?.length, 1, '다시는 못 보낸 줄에만');
+  assert.match(talk, /못 보냄 · <button[^>]*>다시<\/button> · <button[^>]*>지우기<\/button> · 조금만 천천히 말해 주세요\./);
+  assert.equal(talk.match(/office-chat-retry/g)?.length, 2, '다시와 지우기는 못 보낸 줄에만');
 });
 
 test('화면의 말은 채팅이다, 되풀이 타이머로 읽지 않는다', () => {

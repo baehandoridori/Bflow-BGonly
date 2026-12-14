@@ -5,7 +5,7 @@
  * 한 장마다 무대가 부르는 차례: step(걷고 세운다) → 카메라 → walkers(문을 열 사람들) → layTags(이름 · 말풍선을 그 자리에 놓는다).
  * 아무도 없으면 어느 것도 하는 일이 없고, 화면에 더한 것도 없다(글의 층은 처음 쓸 때 만든다).
  *
- * 글(이름 · 말풍선)은 도트 그림이 아니라 무대 위의 HTML 이다. 겉모습은 office.css 가 맡는다 — 필요한 규칙(B4 가 넣는다):
+ * 글(이름 · 말풍선)은 도트 그림이 아니라 무대 위의 HTML 이다. 겉모습은 office-live.css 가 맡는다:
  *   .office-people      { position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none; }
  *   .office-person-name { position:absolute; left:0; top:0; max-width:160px; padding:0 6px; border-radius:6px; overflow:hidden; text-overflow:ellipsis;
  *                         background:rgb(var(--color-bg-card) / 0.82); color:rgb(var(--color-text-primary)); font-size:11px; line-height:16px; white-space:nowrap; }
