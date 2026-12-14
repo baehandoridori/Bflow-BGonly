@@ -7,6 +7,8 @@
  * - 채팅의 차례: 책을 켠다 → 첫 쪽(옛글이라 말풍선 없이) → 그다음에야 새 글 신호. 통로에 붙을 때마다 그사이에 놓친 것을 한 번 다시 읽는다
  *   (배치는 sync.signal(), 채팅은 여기서). 첫 쪽이 맞추기의 답에 실려 오기로 했으면(joined) 그것을 기다리고, 오지 않으면 스스로 읽는다.
  * - 안내 한 줄은 같은 것을 되풀이하지 않는다. 통로가 왜 떨어졌는지는 여기까지 오지 않는다: 오래 안 붙으면 '앱을 다시 켜면 다시 이어져요'라고 적는다.
+ * - 말 하나가 시간 안에 닿지 못해도 메인은 같이 있기를 끈다(lost). 꺼진 화면에서는 아무도 서버에 묻지 않으므로, 여기서 두드려 보지 않으면
+ *   앱을 껐다 켤 때까지 꺼진 채다 → 보고 있는 동안 채팅을 세 번까지(back) 읽어 본다. 닿으면 메인이 다시 켠다.
  * - 되풀이 타이머가 없다(모두 한 번짜리다).
  */
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
@@ -23,9 +25,9 @@ export const OFFICE_LIVE_NOTES = {
 /**
  * join 맞추기가 붙기를 기다리는 시간 · page 맞추기의 답에 첫 쪽이 실려 오기를 기다리는 시간 · late 들어왔는데 아직 안 붙었으면 알리는 때
  * (떼고 10초를 쉬었다 다시 붙는 것까지는 조용히 기다린다) · stay 이만큼 안 붙었으면 스스로 돌아오지 않는 것으로 본다(메인은 10 · 30 · 60초 뒤 세 번
- * 붙어 보고 쉰다) · steady 이만큼 붙어 있었으면 다음에 끊길 때 다시 알린다.
+ * 붙어 보고 쉰다) · steady 이만큼 붙어 있었으면 다음에 끊길 때 다시 알린다 · back 서버에 닿지 못해 꺼진 뒤 다시 두드려 보기까지.
  */
-export const OFFICE_LIVE_LINK = { join: 1500, page: 4000, late: 15_000, stay: 180_000, steady: 60_000 } as const;
+export const OFFICE_LIVE_LINK = { join: 1500, page: 4000, late: 15_000, stay: 180_000, steady: 60_000, back: [5_000, 30_000, 120_000] } as const;
 
 export interface OfficeLiveLinkBridge extends OfficeChatBridge {
   watch(on: boolean, at: OfficeLiveMove | null): void;
@@ -49,8 +51,11 @@ export interface OfficeLiveLinkOptions {
   newId: () => string;
   timers?: OfficeChatTimers;
 }
-/** 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다. */
-export interface OfficeLiveNow { live: boolean; ready: boolean; visible: boolean; owner: boolean }
+/**
+ * 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다.
+ * lost: 주인이 끈 것이 아니라 서버에 닿지 못해 꺼져 있다(출입의 offline 표).
+ */
+export interface OfficeLiveNow { live: boolean; lost?: boolean; ready: boolean; visible: boolean; owner: boolean }
 
 const REAL_TIMERS: OfficeChatTimers = {
   set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), now: () => Date.now(),
@@ -82,6 +87,10 @@ export class OfficeLiveLink {
   private round = 0;
   private pageTimer: unknown = null;
   private offTimer: unknown = null;
+  /** 켜진 때 · 서버를 두드려 본 횟수. */
+  private liveAt = 0;
+  private tries = 0;
+  private backTimer: unknown = null;
   private toldOff = false;
   private toldStay = false;
   /** 방금 말한 사람의 이름(서버의 줄에 적힌 것): 사람 목록에 없을 때만 쓴다. */
@@ -104,9 +113,10 @@ export class OfficeLiveLink {
     if (this.disposed) return;
     const was = this.now.live;
     this.now = { ...this.now, ...next };
-    if (this.now.live && !was) this.book.setOn(true);
+    if (this.now.live && !was) { this.liveAt = this.timers.now(); this.book.setOn(true); }
     if (!this.now.live && was) this.close();
     this.aim();
+    this.seek();
   }
 
   /** 무대를 세운 바로 뒤(stage)와 치우기 바로 앞(null). */
@@ -180,6 +190,7 @@ export class OfficeLiveLink {
     this.attach(null);
     this.now = { ...this.now, live: false };
     this.stopTimers();
+    this.stopBack();
     for (const waiter of [...this.waiters]) waiter.done(undefined);
     this.away.clear();
     this.book.dispose();
@@ -200,6 +211,8 @@ export class OfficeLiveLink {
   /** 같이 있기가 꺼졌다(주인이 끔 · 서버에 닿지 못함): 남들이 사라지고 채팅이 빈다. */
   private close(): void {
     this.round += 1;
+    // 켜지자마자 또 꺼지기를 되풀이하면 두드려 보는 횟수를 이어서 센다.
+    if (this.timers.now() - this.liveAt >= OFFICE_LIVE_LINK.steady) this.tries = 0;
     const shown = this.up;
     this.up = false;
     this.here = this.online = null;
@@ -210,6 +223,28 @@ export class OfficeLiveLink {
     this.away.clear();
     this.book.setOn(false);
     if (shown && this.watching) this.tellOff();
+  }
+
+  /** 서버에 닿지 못해 꺼졌고 보고 있다: 조금 뒤 한 번 두드려 본다. 닿으면 메인이 출입을 다시 알려 켜진다. 창을 가렸다 오면 처음부터 다시 센다. */
+  private seek(): void {
+    const { live, lost, ready, visible } = this.now;
+    if (live || !lost || !ready || !visible) {
+      this.stopBack();
+      if (!visible) this.tries = 0;
+      return;
+    }
+    const wait = OFFICE_LIVE_LINK.back[this.tries];
+    if (this.backTimer !== null || wait === undefined) return;
+    this.backTimer = this.timers.set(() => {
+      this.backTimer = null;
+      this.tries += 1;
+      const again = () => { if (!this.disposed) this.seek(); };
+      this.options.bridge.read(this.book.last()).then(again, again);
+    }, wait);
+  }
+  private stopBack(): void {
+    if (this.backTimer !== null) this.timers.clear(this.backTimer);
+    this.backTimer = null;
   }
 
   // ── 통로의 상태와 안내 ──

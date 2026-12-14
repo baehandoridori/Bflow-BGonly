@@ -99,13 +99,13 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   const now = useRef(options);
   now.current = options;
   const on = !!me.id && access?.allowed === true && access.live && bridgeOf() !== null;
-  const owner = access?.owner === true;
+  const owner = access?.owner === true, lost = access?.offline === true;
 
   const stage = useRef<OfficeStage | null>(null);
   const linkRef = useRef<OfficeLiveLink | null>(null);
   const [link, setLink] = useState<OfficeLiveLink | null>(null);
-  const liveNow = useRef({ live: on, ready, owner });
-  liveNow.current = { live: on, ready, owner };
+  const liveNow = useRef({ live: on, lost, ready, owner });
+  liveNow.current = { live: on, lost, ready, owner };
   // 계정마다 하나. 다리가 없으면 세우지 않는다.
   useEffect(() => {
     const bridge = bridgeOf(), id = me.id;
@@ -138,7 +138,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
       setLink((before) => (before === made ? null : before));
     };
   }, [me.id]);
-  useEffect(() => { link?.settle({ live: on, ready, owner }); }, [link, on, ready, owner]);
+  useEffect(() => { link?.settle({ live: on, lost, ready, owner }); }, [link, on, lost, ready, owner]);
 
   const chat = useSyncExternalStore(link ? link.book.subscribe : noStore, link ? link.book.getState : noChat, noChat);
   const away = useSyncExternalStore(link ? link.away.subscribe : noStore, link ? link.away.getState : noAway, noAway);

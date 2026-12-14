@@ -229,6 +229,44 @@ test('꺼지면 남들과 앉은 사람이 무대에서 사라지고 목록이 �
   assert.deepEqual([world.bodies(), stage.said], [['옛말'], []]);
 });
 
+test('서버에 닿지 못해 꺼졌으면 보고 있는 동안 세 번까지 두드려 본다: 주인이 끈 것 · 가려진 창에서는 두드리지 않고, 되풀이하지 않는다', async () => {
+  const world = fixture(), { link, server, reads, timers } = world;
+  await world.enter();
+  reads.length = 0;
+  link.settle({ live: false, lost: false });
+  await timers.pass(600_000);
+  assert.deepEqual(reads, [], '주인이 껐다');
+  link.settle({ live: true });
+  server.down = true;
+  link.settle({ live: false, lost: true });
+  await timers.pass(OFFICE_LIVE_LINK.back[0] - 1);
+  assert.equal(reads.length, 0);
+  await timers.pass(1);
+  assert.equal(reads.length, 1);
+  link.settle({ visible: false });
+  await timers.pass(600_000);
+  assert.equal(reads.length, 1, '가려진 동안');
+  link.settle({ visible: true });
+  await timers.pass(600_000);
+  assert.equal(reads.length, 4);
+  assert.equal(timers.waiting.size, 0);
+  // 닿아서 켜졌다가 곧 다시 꺼지면 이어서 세고, 1분 넘게 켜져 있었으면 처음부터 센다.
+  link.settle({ live: true, lost: false });
+  await timers.pass(10_000);
+  link.settle({ live: false, lost: true });
+  reads.length = 0;
+  await timers.pass(600_000);
+  assert.equal(reads.length, 0);
+  link.settle({ live: true, lost: false });
+  await timers.pass(OFFICE_LIVE_LINK.steady);
+  reads.length = 0;
+  link.settle({ live: false, lost: true });
+  await timers.pass(OFFICE_LIVE_LINK.back[0]);
+  assert.equal(reads.length, 1);
+  link.dispose();
+  assert.equal(timers.waiting.size, 0);
+});
+
 test('안내: 끊기면 한 번, 오래 안 붙으면 앱을 다시 켜라고 한 번. 짧게 붙었다 끊기기를 되풀이해도 되풀이하지 않고, 가려서 떠난 것은 말하지 않는다', async () => {
   const world = fixture(), { link, timers, said } = world;
   await world.enter();
