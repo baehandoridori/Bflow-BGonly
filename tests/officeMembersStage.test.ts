@@ -128,6 +128,19 @@ test('my desk is mine: somebody else at it is not drawn over me, and I among the
   assert.deepEqual(desks(run), [['u2', 'p-8', 1, 1], ['u1', 'p-11', 1, 3]]);
 });
 
+test('the tags over the seats: each owner\'s name, someone who is not among the people too; without my id, the tags there were', async () => {
+  const layout = seats({ 'p-17': 'u1', 'p-14': 'u2', 'p-15': 'u7', 'p-12': 'gone' }), names: Record<string, string> = { u7: '명단 밖' };
+  const run = await runOfficeStage({ seatNames: true, userName: '나' }, layout), shown = () => [...run.dev.stats().seatLabels].sort();
+  assert.deepEqual(shown(), [], 'alone: an owner written on a chair says nothing');
+  run.stage.setMyId('u1');
+  run.stage.setMembers([member('u2', null)]);
+  assert.deepEqual(shown(), ['나', '이름 u2']);
+  run.stage.setMembers([member('u2', null, { name: '새 이름' })]);
+  assert.deepEqual(shown(), ['나', '새 이름']);
+  const told = await runOfficeStage({ seatNames: true, userName: '나', myId: 'u1', members: [member('u2', null)], nameOf: (id) => names[id] }, layout);
+  assert.deepEqual([...told.dev.stats().seatLabels].sort(), ['나', '명단 밖', '이름 u2']);
+});
+
 test('a desk received badly written loses only what is wrong', async () => {
   const run = await runOfficeStage({ members: [member('u2', {
     items: [{ kind: 'mug', x: 0, z: 4 }, { kind: 'mug', x: 0.5, z: 4 }, { kind: 'drawn-1', x: 6, z: 4 }, { kind: 'drawn-2', x: -6, z: 4 }, { kind: 'hammock', x: 0, z: 0 }],

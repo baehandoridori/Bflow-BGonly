@@ -350,11 +350,12 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   // the layout stays on this PC: main's store knows no server, and the screen saves through the bridge alone
   const storeSource = readFileSync(new URL('../electron/officeLayoutStore.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(storeSource, /supabase|fetch\(|https?:/i);
-  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
-  assert.match(view, /loadOfficeDeco\(bridge\)/);
+  // (reading and saving moved from the view into officeOpening.ts — phase 2)
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8'), opening = readFileSync(new URL('../src/features/office/officeOpening.ts', import.meta.url), 'utf8');
+  assert.match(opening, /loadOfficeDeco\(bridge\)/);
   // (the layout and what I did to my desk — piece 3-5 — are one file: both are sent together, through the same bridge)
-  assert.match(view, /saveOfficeDeco\(bridge, deco, mine\)/);
-  assert.doesNotMatch(view, /localStorage|supabase/i);
+  assert.match(opening, /saveOfficeDeco\(bridge, deco\.getState\(\)\.deco, desk\.getState\(\), as\)/);
+  assert.doesNotMatch(view + opening, /localStorage|supabase/i);
 });
 
 test('OL-5: the mirror of the preview — the login, one value per account, the same checks, and a value of the wrong shape put aside', async () => {
@@ -459,9 +460,10 @@ test('OL-6: the screen reads what was saved as someone else\'s data, and never w
   assert.deepEqual(officeDecoToSaved({ layout: DEFAULT_OFFICE_LAYOUT, mySeat: 'p-12' }), saved({ mySeat: 'p-12' }));
   await assert.rejects(saveOfficeDeco({ officeLayoutGet: async () => null, officeLayoutPut: async () => { throw new Error('the disk is full'); } }, kept.deco), /the disk is full/);
   await assert.rejects(saveOfficeDeco(null, kept.deco));
-  // the view saves only when the read said it may
-  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
-  assert.match(view, /const onCommit = loaded\.writable\s*\?/);
+  // what is opened saves only when the read said it may (tests/officeOpening.test.ts opens it)
+  const opening = readFileSync(new URL('../src/features/office/officeOpening.ts', import.meta.url), 'utf8');
+  assert.match(opening, /const writable: Record<Part, boolean> = \{ layout: !!mine\?\.writable, art: artLoaded\.writable \};/);
+  assert.match(opening, /if \(!writable\[part\]\) \{ tell\(\); return; \}/);
 });
 
 test('OL-7: floor patterns — main\'s file, the preview\'s mirror and the screen all keep them; a file without them is written as it always was', async () => {

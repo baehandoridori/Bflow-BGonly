@@ -11,17 +11,11 @@
 import { useEffect, useId, useRef } from 'react';
 import type { OfficeSceneAsk } from '../domain/officeSceneSync';
 import { keepTabInside, useOfficeFocusHold } from './OfficeBoardPanel';
-
-/** '12월 14일 15:20'. 때를 모르거나 읽을 수 없으면 ''. */
-export function officeWhichTime(at: string | null): string {
-  const date = at ? new Date(at) : null;
-  if (!date || Number.isNaN(date.getTime())) return '';
-  return `${date.getMonth() + 1}월 ${date.getDate()}일 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
+import { officeSavedAtText } from './OfficeTogetherPanel';
 
 /** 한 쪽의 설명: '가구 73 · 12월 14일 15:20에 고침'. 때를 모르면 가구의 수만. */
 export function officeWhichDetail(side: OfficeSceneAsk['here'], done: '고침' | '저장'): string {
-  const at = officeWhichTime(side.savedAt);
+  const at = officeSavedAtText(side.savedAt);
   return `가구 ${side.props}${at && ` · ${at}에 ${done}`}`;
 }
 

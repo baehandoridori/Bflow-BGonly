@@ -300,6 +300,8 @@ export class OfficeSceneSync {
   private own = true;
   /** 이 PC 의 표식: 열었을 때 · 마지막으로 본 것 · 마지막으로 '파일에 썼다'고 들은 것(파일에 쓰는 동안 판정이 먼저 볼 수 있다). */
   private openedMark = '';
+  /** seen() 으로 먼저 적어 두었다(start 가 쓰고 지운다). */
+  private noted = false;
   private lastMark = '';
   private toldMark = '';
   private readonly artMarks = new Map<string, { data: string; mark: string }>();
@@ -377,6 +379,16 @@ export class OfficeSceneSync {
 
   // ─── 밖에서 부르는 것 ───
 
+  /**
+   * 지금 화면에 있는 것을 '열었을 때의 것'으로 적어 둔다. start 가 스스로 하는 일이고, **열고 나서 한참 뒤에 start 할 때만** 먼저 부른다(붙기를
+   * 기다린다 · 출입의 답이 늦다). 부르지 않으면 그사이 사람이 바꾼 것까지 '열었을 때의 것'이 되어, 이 앱이 고친 파일을 모르는 파일로 안다.
+   */
+  seen(): void {
+    if (this.noted || this.starting || this.off()) return;
+    this.noted = true;
+    this.note();
+  }
+
   /** 맞춤 표를 읽고 서버와 한 번 맞춘다. 받은 것을 화면에 넣은 뒤 끝난다(못 보낸 것을 올리는 일은 기다리지 않는다). 실패해도 던지지 않는다. */
   start(chatAfter?: number): Promise<void> {
     if (this.starting && this.phase !== 'failed') return this.starting;
@@ -385,11 +397,13 @@ export class OfficeSceneSync {
     // 개발 실행의 주인: 이 PC 의 파일로만 쓴다. 서버에 묻지도, 맞춤 표를 건드리지도 않는다.
     if (this.off()) { this.phase = 'ready'; this.publish(); this.starting = Promise.resolve(); return this.starting; }
     if (this.line.run !== this) { this.before = this.line.run; this.line.run = this; }
-    if (this.owner && !this.openedMark) this.openedMark = this.lastMark = this.toldMark = this.here().mark;
-    this.parts.desk.seen = this.markOf('desk'); this.parts.avatar.seen = this.markOf('avatar');
+    const early = this.noted;
+    if (!early) this.note();
+    this.noted = false;
     this.phase = this.shown > 0 ? 'ready' : 'loading';
     this.starting = new Promise((resolve) => { this.started = resolve; });
     this.syncDue = this.clock.now();
+    if (early) { this.sceneChanged(); this.deskChanged(); this.avatarChanged(); }
     this.publish();
     this.pump();
     return this.starting;
@@ -494,6 +508,11 @@ export class OfficeSceneSync {
   }
 
   // ─── 지금의 값 ───
+
+  private note(): void {
+    if (this.owner && !this.openedMark) this.openedMark = this.lastMark = this.toldMark = this.here().mark;
+    this.parts.desk.seen = this.markOf('desk'); this.parts.avatar.seen = this.markOf('avatar');
+  }
 
   /** 아무것도 하지 않는 실행(개발 실행의 주인). */
   private off(): boolean { return this.owner && !this.canSave; }

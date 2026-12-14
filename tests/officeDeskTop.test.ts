@@ -480,11 +480,15 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onClose=\{closeMyDesk\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
-  assert.match(view, /new OfficeDeskStore\(\{\r?\n\s*initial: loaded\.myDesk,\r?\n\s*onCommit: loaded\.writable \? \(mine\) => \{ save\(decoStore\.getState\(\)\.deco, mine\); \} : undefined,\r?\n\s*\}\)/);
+  // (made where the office is opened: the owner's saves into the layout file, a guest's goes to the shared office)
+  const opening = text('../src/features/office/officeOpening.ts');
+  assert.match(opening, /new OfficeDeskStore\(\{ initial: mine\.myDesk, onCommit: \(\) => commit\('layout'\) \}\)/);
+  assert.match(opening, /new OfficeDeskStore\(\{ initial: givenDesk, onCommit: \(\) => \{ if \(!disposed\) sync\?\.deskChanged\(\); \} \}\)/);
+  assert.doesNotMatch(opening, /new OfficeDeskStore\([^\n]*canEdit/);
   assert.doesNotMatch(store.replace(/\/\*[\s\S]*?\*\//g, ''), /canEdit|featureFlag/);
   // the stage opens it for whoever asks: not while decorating, not while something else is open — and no permission in it
   assert.match(stage, /myDesk\(\): boolean \{\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on\) return false;/);
@@ -535,8 +539,11 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.deepEqual(bare.match(/[\w.?]*\bcommit\(/g), ['desk?.commit('], 'one call of commit in the whole screen');
   const reach = bare.split('\n').filter((line) => /keepMyDesk|closeMyDesk/.test(line));
   const made = reach.filter((line) => /^\s*const (keepMyDesk|closeMyDesk) = useCallback\(/.test(line));
-  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(\) => \{ (keepMyDesk\(\);|if \(deskOpen\) closeMyDesk\(\);) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 5, 7], 'two functions, four buttons and the panel\'s own 닫기 · Esc — nothing else reaches the save');
+  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(event\) => \{ (keepMyDesk\(\);|if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \}) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
+  // (and the opener of 채팅, which the chat button alone calls: its first line, and its list of what it uses)
+  const chat = /const setChatWanted = useCallback\(\(next: boolean, byKeyboard: boolean\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk, closeSide\]\);/.exec(bare)?.[0] ?? '';
+  assert.equal(chat.split('keepMyDesk').length - 1, 2);
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 10], 'two functions, five buttons, the panel\'s own 닫기 · Esc, and 채팅 — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -571,14 +578,15 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   // 내 책상 (its own button closes it), and the three that open something else — 꾸미기 hides the panel by `editing`, 시점 and 내 캐릭터
   // by the effect that lets one panel stand at a time. In each the save is the first thing the press does.
   assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(/);
-  assert.match(view, /className="office-mydesk-toggle" aria-pressed=\{deskOpen\} onClick=\{\(\) => \{ if \(deskOpen\) closeMyDesk\(\); else stageRef\.current\?\.myDesk\(\); \}\}>/);
-  assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
-  assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
-  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(\) => \{ keepMyDesk\(\); store\.setOn\(!editing\); \}\}>/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 4);
+  assert.match(view, /className="office-mydesk-toggle" aria-pressed=\{deskOpen\} onClick=\{\(event\) => \{ if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \} else \{ stageRef\.current\?\.myDesk\(\); pressed\(event\); \} \}\}>/);
+  assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-together-toggle" aria-pressed=\{togetherOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); store\.setOn\(!editing\); \}\}>/);
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 6, 'the five above and the opener of 채팅');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
-  assert.match(view, /if \(editing \|\| charWanted \|\| viewWanted\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);
+  assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);
   assert.match(view, /setDesk\(null\);/);
   // and the stage does not take it down: while it is open the stage takes no key and no press, and F has nothing to do
   const stage = text('../src/features/office/render/OfficeStage.ts');
