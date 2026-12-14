@@ -19,6 +19,8 @@ interface FakeElement {
   tagName: string; style: Record<string, string>; hidden: boolean; className: string; clientWidth: number; clientHeight: number; captured: number | null;
   addEventListener(type: string, listener: Listener, options?: unknown): void; removeEventListener(type: string, listener: Listener): void;
   fire(type: string, event?: object): { defaultPrevented: boolean };
+  /** What is still listened to here. */
+  heard(): string[];
   [name: string]: unknown;
 }
 export interface OfficePress { x: number; y: number; button?: number; buttons?: number }
@@ -40,7 +42,8 @@ function element(tag: string): FakeElement {
       for (const listener of [...(listeners.get(type) ?? [])]) listener(sent as never);
       return sent;
     },
-    setAttribute() {}, appendChild() {}, remove() {}, getContext: () => paper(),
+    heard: () => [...listeners].filter(([, list]) => list.length > 0).map(([type]) => type),
+    setAttribute() {}, appendChild() {}, remove() {}, classList: { add() {}, remove() {} }, getContext: () => paper(),
     getBoundingClientRect: () => ({ left: 0, top: 0, right: WIDTH, bottom: HEIGHT, width: WIDTH, height: HEIGHT }),
     setPointerCapture(this: FakeElement, id: number) { this.captured = id; }, hasPointerCapture(this: FakeElement, id: number) { return this.captured === id; },
     releasePointerCapture(this: FakeElement) { this.captured = null; },
@@ -56,6 +59,8 @@ const stageScript = () => bundled ??= build({
 
 export interface OfficeStageRun {
   stage: OfficeStage; deco: OfficeDecoStore; dev: OfficeDevHandle; canvas: FakeElement;
+  /** The window itself: what the stage hears there rather than on its canvas (the keys, the right-click menu) is fired here. */
+  glass: FakeElement;
   /** What the stage told the screen, in order: [name, ...values]. */
   told: unknown[][];
   /** The page: who holds the focus. Pressing the stage moves it there unless `keepsFocus` is set. */
@@ -69,7 +74,8 @@ export interface OfficeStageRun {
   press(at: OfficePress): void; move(at: OfficePress): void; release(at: OfficePress): void;
   /** The right button, held from a to b in steps and not let go. */
   sweep(from: OfficePress, to: OfficePress, steps?: number): void;
-  wheel(deltaY: number): void;
+  /** A turn of the wheel, with the buttons that are down meanwhile (4: the wheel itself is pressed). True: the page was kept from scrolling. */
+  wheel(deltaY: number, buttons?: number): boolean;
 }
 
 export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, layout: OfficeLayout = DEFAULT_OFFICE_LAYOUT): Promise<OfficeStageRun> {
@@ -108,7 +114,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
   const canvas = made.find((one) => one.tagName === 'CANVAS') as FakeElement;
   const pointer = (at: OfficePress) => ({ pointerId: 1, clientX: at.x, clientY: at.y, button: at.button ?? -1, buttons: at.buttons ?? 0 });
   const run: OfficeStageRun = {
-    stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, told, page,
+    stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, glass, told, page,
     frames(count) { for (let i = 0; i < count && asked; i++) { const { call } = asked; asked = null; now += 1000 / 60; call(now); } },
     asks: () => asked !== null,
     resize(width, height) { page.width = width; page.height = height; fit(host); fit(canvas); onResize?.(); },
@@ -120,7 +126,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
       run.press({ ...from, button: 2, buttons: 2 });
       for (let i = 1; i <= steps; i++) { run.move({ x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps, buttons: 2 }); run.frames(1); }
     },
-    wheel(deltaY) { canvas.fire('wheel', { deltaY, ctrlKey: false, metaKey: false }); },
+    wheel: (deltaY, buttons = 0) => canvas.fire('wheel', { deltaY, buttons, ctrlKey: false, metaKey: false }).defaultPrevented,
   };
   run.frames(120);
   return run;

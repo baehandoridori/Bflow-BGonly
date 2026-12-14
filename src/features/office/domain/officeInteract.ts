@@ -12,6 +12,7 @@
  * - 다른 공간(테라스 ↔ 실내)으로 가는 문 앞이면 F 는 그 문을 지난다(way — domain/officeSpaces.ts). 그런 문은 여닫는 환기구가 아니다.
  * - 맞닿은 다른 공간으로 난 보통 문 곁이면(걸어서 넘는 문 — door) F 는 그 문을 지나 건너편 문 앞까지 걷는다(walk). 달리 할 일이
  *   없을 때만이다: 보드 · 창문 · 앉을 자리가 닿으면 그쪽이 먼저다(그 문은 걸어서도 넘는다).
+ * - 이동키로 걸어서 그 문을 막 넘은 참이면(walkedThrough) 그 문은 잠깐 할 일이 아니다 — 조금 늦게 누른 F 가 도로 들여보내지 않게.
  *
  * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
  */
@@ -54,6 +55,8 @@ export interface OfficeFState {
   way?: string | null;
   /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(벽붙이 id — domain/officeSpaces.ts 의 officeSpaceDoorNear). 없으면 null. */
   door?: string | null;
+  /** 이동키를 누른 채 걸어서 다른 공간으로 막 넘어온 참인지(officeWalkedThroughLeft). 그동안 door 는 할 일이 아니다. */
+  walkedThrough?: boolean;
 }
 
 export type OfficeFAction =
@@ -91,7 +94,22 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.nearMySeat) return { type: 'sit' };
   if (state.nearSeat) return { type: 'rest' };
   // 맨 끝: 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
-  return state.door ? { type: 'walk', id: state.door } : null;
+  return state.door && !state.walkedThrough ? { type: 'walk', id: state.door } : null;
+}
+
+/**
+ * 이동키로 걸어서 문을 넘은 뒤 이만큼(초)은, 그 키를 놓지 않는 동안 F 가 방금 넘은 문을 도로 넘지 않는다.
+ * 곧장 걸으면 0.4초, 비스듬히 걸으면 0.55초면 그 문의 곁(F 가 닿는 데)을 벗어난다 — 걸어 나가는 동안을 넉넉히 덮는 값이다.
+ */
+export const OFFICE_WALKED_THROUGH_SECONDS = 0.9;
+
+/**
+ * 그 남은 시간(초). 한 장마다 한 번 부른다: crossed 는 이번 장에 걸어서 다른 공간으로 넘었는지, walking 은 이동키로 걷고 있는지.
+ * 키를 놓으면 바로 0 이다. F · 누르기가 만든 길로 건너간 것은 이동키로 걷는 중이 아니라 여기에 들지 않는다 — 그때의 F 는 돌아오는 F 다.
+ */
+export function officeWalkedThroughLeft(left: number, crossed: boolean, walking: boolean, dt: number): number {
+  if (!walking) return 0;
+  return crossed ? OFFICE_WALKED_THROUGH_SECONDS : Math.max(0, left - dt);
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */

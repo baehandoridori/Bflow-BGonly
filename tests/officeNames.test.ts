@@ -452,14 +452,10 @@ test('"open the office at my desk screen" is saved by the same rule: a settings 
   assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => false }, false, true), false);
   assert.equal(await saveOfficeStartAtDesk({ load: async () => file, save: async () => { throw new Error('no'); } }, false, true), false);
   // the screen writes it through that function with what it saw when the office opened, like the view and the seat names — and
-  // nowhere does it write the settings from a bare read (`existing ?? {}` with nothing asked first)
+  // nowhere does it write the settings by itself (the notes it has seen go the same way — tests/officePrefsWrite.test.ts)
   const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(view, /void saveOfficeStartAtDesk\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)\.then\(\(ok\) => \{\n[^\n]*\n\s*if \(ok\) \{ prefsExisted\.current = true; return; \}\n\s*setStartAtDesk\(!next\);\n\s*say\('설정을 저장하지 못했어요\.'\);/);
-  assert.doesNotMatch(view, /loadPreferences\(\)\.then\(\(existing\) => savePreferences\(/);
-  const lines = view.split('\n');
-  const writes = lines.map((line, at) => ({ line, at })).filter(({ line }) => /savePreferences\(\{/.test(line));
-  assert.equal(writes.length, 1, 'the one write the screen still does itself (the notes it has seen)');
-  for (const { line, at } of writes) assert.equal(lines[at - 1].trim(), 'if (!existing && prefsExisted.current) return false;', `guarded on the line above: ${line.trim()}`);
+  assert.doesNotMatch(view, /savePreferences\(/);
 });
 
 // ── tags that stay readable (round 3, piece 3-8a) ──
