@@ -87,6 +87,14 @@ export function officePanelWidth(size: OfficePanelSize, viewWidth: number, spec:
   return Math.max(spec.base, Math.min(max, Math.max(spec.wideMin, width)));
 }
 
+/** 손잡이를 누른 자리에서 이 거리(화면 점) 안의 움직임은 끌기로 치지 않는다 — 두 번 누르다 손이 흔들려도 기억한 폭이 그대로다. */
+export const OFFICE_PANEL_GRIP_SLOP = 3;
+
+/** 누른 자리에서 dx 만큼 움직였을 때 끌고 있는 것인가. 한 번 끌기가 됐으면(already) 누른 자리로 되돌아와도 끌기다. */
+export function officePanelGripMoved(dx: number, already = false): boolean {
+  return already || Math.abs(dx) > OFFICE_PANEL_GRIP_SLOP;
+}
+
 /**
  * 손잡이를 끌어 닿은 폭(끌기 시작한 폭 + 왼쪽으로 끈 거리)을 패널이 가질 폭으로. 보통 폭과 wideMin 의 한가운데보다 좁으면 보통 폭,
  * 넓으면 wideMin 부터 창이 주는 데까지다. 크게 볼 수 없는 창에서는 늘 보통 폭이다.

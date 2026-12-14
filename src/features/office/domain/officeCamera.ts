@@ -7,6 +7,7 @@
  *   (막대를 끄는 동안 그림판의 크기가 바뀌지 않게).
  * - 보는 점: 방이 화면에 다 들어오면 가운데에 고정하고, 넘칠 때만 캐릭터를 따라간다. 원근이 있으면 가까운(남쪽) 바닥은 크게,
  *   먼(북쪽) 바닥은 작게 보이므로 화면이 바닥에서 덮는 범위를 원근까지 넣어 계산한다(officeScreenPoint 가 그 식이다).
+ *   꾸미다가 옆 패널을 넓혀 무대가 좁아졌을 때는, 보이던 '고른 가구'가 화면에 남는 만큼만 그 점을 비킨다(officeFocusShowing).
  * - 가까운·먼 한계는 무대에 바짝 붙인다 — 낮은 해상도 그림판의 깊이 정밀도를 벽과 보드에 몰아 쓴다.
  * - 벽 가림: 가로 벽 뒤의 가려지는 자리에 내 캐릭터가 서면 그 벽이 낮은 턱으로 내려간다(officeWallHides). 어디까지 가려지는지는
  *   카메라가 있는 자리에서 내 발까지 그은 선으로 정한다 — 기울기가 낮을수록, 원근이 셀수록 벽은 더 먼 데까지 가린다.
@@ -252,6 +253,35 @@ export function officeCameraFocus(bounds: OfficeBounds, me: { x: number; z: numb
   const { southStop, northStop, restZ, halfWidthAt } = officeViewSpan(bounds, halfHeight, aspect, tiltDeg, fovDeg);
   const z = southStop <= northStop ? restZ : clamp(me.z, northStop, southStop);
   return { x: focusX(bounds, me.x, halfWidthAt(z)), z };
+}
+
+/**
+ * value 를 두 끝(a · b) 사이로 들인다. 벌써 안이면 그대로다. 들일 때는 들어온 만큼(많아야 SIDE_MARGIN) 더 안으로 들여 끝에 딱 붙지 않게
+ * 한다 — 벗어난 만큼에 이어져 커지는 값이라, 창의 폭을 끄는 동안 화면이 튀지 않고 폭을 되돌리면 처음 자리로 돌아온다.
+ */
+function bringWithin(value: number, a: number, b: number): number {
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  if (value < lo) return Math.min(hi, lo + Math.min(SIDE_MARGIN, lo - value));
+  return value > hi ? Math.max(lo, hi - Math.min(SIDE_MARGIN, value - hi)) : value;
+}
+
+/**
+ * 보는 점을, 바닥의 네모(box — 고른 가구의 자리)가 화면에 다 들어오는 만큼만 옮긴다. 벌써 다 들어와 있으면 그대로 돌려준다.
+ * 옆 패널이 넓어져 무대가 좁아졌을 때 고른 것이 패널 밑으로 사라지지 않게 하는 데 쓴다(render/OfficeStage.ts 의 kept).
+ * 화면보다 큰 네모는 다 담을 수 없다: 그때는 화면이 그 네모로 채워지는 데까지만 옮긴다.
+ */
+export function officeFocusShowing(focus: { x: number; z: number }, box: OfficeBounds, halfHeight: number, aspect: number, tiltDeg = OFFICE_CAMERA_TILT_DEG, fovDeg = OFFICE_CAMERA_FOV_DEG, turn: OfficeTurn = 0): { x: number; z: number } {
+  if (turn !== 0) {
+    const seen = officeFocusShowing(officeTurnPoint(turn, focus.x, focus.z), officeTurnBounds(turn, box), halfHeight, aspect, tiltDeg, fovDeg);
+    return officeTurnPointBack(turn, seen.x, seen.z);
+  }
+  const { sin, cos, persp } = optics(tiltDeg, fovDeg, halfHeight);
+  // 남북: 네모의 남쪽 끝이 화면 아래 끝에, 북쪽 끝이 화면 위 끝에 걸리는 두 자리 사이.
+  const southReach = halfHeight / (sin + persp * cos), northReach = halfHeight / Math.max(sin - persp * cos, 1e-4);
+  const z = bringWithin(focus.z, box.z1 - southReach, box.z0 + northReach);
+  // 동서: 원근 때문에 화면이 가장 좁게 담는 줄(네모의 보이는 남쪽 끝)에서 잰다.
+  const halfWidth = (halfHeight - Math.min(box.z1 - z, southReach) * cos * persp) * aspect;
+  return { x: bringWithin(focus.x, box.x1 - halfWidth, box.x0 + halfWidth), z };
 }
 
 /** 사무실이 지금 화면에 통째로 들어오는지. 들어오면 더 물러날 것이 없다. */

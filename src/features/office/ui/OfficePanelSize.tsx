@@ -21,7 +21,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import {
-  OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelSizeDragged, officePanelSizeToggled, officePanelWidth,
+  OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelGripMoved, officePanelSizeDragged, officePanelSizeToggled, officePanelWidth,
 } from '../domain/officePanelSize';
 import type { OfficePanelFit, OfficePanelSize, OfficePanelSpec } from '../domain/officePanelSize';
 
@@ -84,7 +84,7 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
   }, []);
   // 끌고 있는 폭(null 이면 끌고 있지 않다).
   const [dragWidth, setDragWidth] = useState<number | null>(null);
-  const drag = useRef<{ x: number; from: number; to: number } | null>(null);
+  const drag = useRef<{ x: number; from: number; to: number; moved: boolean } | null>(null);
   const canWiden = officePanelCanWiden(viewWidth, spec);
   const shown = officePanelWidth(size, viewWidth, spec);
   const width = dragWidth ?? shown;
@@ -125,7 +125,7 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
       if (event.button !== 0 || !canWiden) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       holdView();
-      drag.current = { x: event.clientX, from: shown, to: shown };
+      drag.current = { x: event.clientX, from: shown, to: shown, moved: false };
       setDragWidth(shown);
     },
     // 글자가 골라지거나 포커스가 옮겨 가지 않게. 포인터 사건에서 막지 않는다 — 그러면 mousedown 이 아예 오지 않아, 손잡이에 떠 있던
@@ -136,6 +136,9 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
       if (!held) return;
       // 왼쪽 단추가 벌써 떨어져 있다(놓는 것을 듣지 못했거나 다른 단추와 함께 눌렀다): 지금 폭에서 끝낸다 — 누르지 않았는데 따라다니지 않게.
       if ((event.buttons & 1) === 0) { finish(true); return; }
+      // 누르다 손이 조금 흔들린 것은 끌기가 아니다(두 번 눌러 보통 크기로 갈 때마다 기억한 폭이 조금씩 달라지지 않게).
+      if (!officePanelGripMoved(event.clientX - held.x, held.moved)) return;
+      held.moved = true;
       // 패널은 오른쪽에 붙어 있다: 왼쪽으로 끈 만큼 넓어진다. (마우스 움직임은 한 장에 한 번 온다 — 따로 모으지 않는다.)
       held.to = officePanelDragWidth(held.from + (held.x - event.clientX), viewWidth, spec);
       setDragWidth(held.to);

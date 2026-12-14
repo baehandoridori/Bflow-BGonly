@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
+import { officeCameraFocus, officeFocusShowing, officeScreenPoint } from '../src/features/office/domain/officeCamera.ts';
+import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import {
-  OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, OFFICE_PANEL_CAP, OFFICE_PANEL_FOUR_MIN, OFFICE_PANEL_SIZE_DEFAULT,
-  officePanelBoardUnder, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelMaxWidth, officePanelSizeDragged, officePanelSizeToggled, officePanelThumbScale,
+  OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, OFFICE_PANEL_CAP, OFFICE_PANEL_FOUR_MIN, OFFICE_PANEL_GRIP_SLOP, OFFICE_PANEL_SIZE_DEFAULT,
+  officePanelBoardUnder, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelGripMoved, officePanelMaxWidth, officePanelSizeDragged, officePanelSizeToggled, officePanelThumbScale,
   officePanelWidth, parseOfficePanelSize,
 } from '../src/features/office/domain/officePanelSize.ts';
+import { officeTurnBounds, officeTurnPoint } from '../src/features/office/domain/officeTurn.ts';
+import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import { officePanelSizeFromPrefs, saveOfficePanelSize } from '../src/features/office/officePanelPrefs.ts';
 
 // Round 4, piece 4-3: the decorating panel on the right can be seen bigger — one button in its head ('normal ↔ big') and a grip on
@@ -108,6 +114,19 @@ test('dragging the grip: below halfway to the narrowest big it snaps to normal, 
   assert.equal(officePanelDragWidth(389, 1216, OFFICE_DECO_DRAW_PANEL), 380);
   assert.equal(officePanelDragWidth(390, 1216, OFFICE_DECO_DRAW_PANEL), 400);
   assert.equal(officePanelDragWidth(200, 1216, OFFICE_DECO_DRAW_PANEL), 380);
+});
+
+test('a press on the grip that shakes by a pixel or two is not a drag: the remembered width stays what it was', () => {
+  assert.equal(OFFICE_PANEL_GRIP_SLOP, 3);
+  for (const dx of [0, 1, -1, 2, -2, 3, -3]) assert.equal(officePanelGripMoved(dx), false, `${dx}`);
+  for (const dx of [4, -4, 60, -300]) assert.equal(officePanelGripMoved(dx), true, `${dx}`);
+  // once it is a drag, coming back to where it was pressed is still a drag (the width follows the hand back, exactly)
+  for (const dx of [0, 1, -2]) assert.equal(officePanelGripMoved(dx, true), true);
+  // the grip asks before it moves anything, and remembers the answer for the rest of that press
+  const part = read('../src/features/office/ui/OfficePanelSize.tsx');
+  const move = /onPointerMove: \(event\) => \{([\s\S]*?)\n    \},/.exec(part)?.[1] ?? '';
+  assert.match(move, /if \(!officePanelGripMoved\(event\.clientX - held\.x, held\.moved\)\) return;\n\s*held\.moved = true;\n[\s\S]*held\.to = officePanelDragWidth\(held\.from \+ \(held\.x - event\.clientX\), viewWidth, spec\);/);
+  assert.match(part, /drag\.current = \{ x: event\.clientX, from: shown, to: shown, moved: false \};/);
 });
 
 test('letting go of the grip and pressing the button: a drag to normal keeps the remembered big width, the button only flips big on and off', () => {
@@ -340,6 +359,125 @@ test('the stage is drawn again right where its size changed: dragging the panel 
   assert.match(resize, /if \(deviceW === this\.deviceW && deviceH === this\.deviceH\) return;[\s\S]*this\.applyView\(\);[\s\S]*if \(this\.loop\) this\.onFrame\(performance\.now\(\), \{ dtMs: 0, realDtMs: 0, time: 0, scale: 0 \}\);\s*$/);
 });
 
+// ── the picked piece stays on the stage while the panel grows ──
+
+const ROOM = { x0: 0, z0: 0, x1: 16, z1: 11 };
+/** Half the height of the stage in cells, and its shape, for a stage of this size (screen dots) drawn at 2x. */
+const stageOf = (w: number, h = 664) => ({ half: h / 2 / 64, aspect: w / h });
+type Box = { x0: number; z0: number; x1: number; z1: number };
+/** The four corners of a box on the floor as the screen shows them (-1..1 is on the screen), looking at `focus` with the view turned. */
+function corners(focus: { x: number; z: number }, box: Box, half: number, aspect: number, tilt = 50, fov = 26, turn: OfficeTurn = 0) {
+  const seen = officeTurnBounds(turn, box), at = officeTurnPoint(turn, focus.x, focus.z);
+  return [[seen.x0, seen.z0], [seen.x1, seen.z0], [seen.x0, seen.z1], [seen.x1, seen.z1]]
+    .map(([x, z]) => officeScreenPoint({ dx: x - at.x, y: 0, dz: z - at.z }, half, aspect, tilt, fov) ?? { u: 9, v: 9 });
+}
+const onStage = (points: Array<{ u: number; v: number }>) => points.every((point) => Math.abs(point.u) <= 1 + 1e-9 && Math.abs(point.v) <= 1 + 1e-9);
+
+test('a picked chair at the right edge of the stage: when the panel takes part of the stage, the view moves over just enough to keep it', () => {
+  // what was found: a 1280 window, the character in the middle of the room, a chair near the right end — with the panel at 608 the chair was gone
+  const me = { x: 7.5, z: 8.5 }, chair: Box = { x0: 13.5, z0: 5.5, x1: 14.5, z1: 6.5 };
+  const look = (panel: number) => { const { half, aspect } = stageOf(1216 - panel); return { half, aspect, base: officeCameraFocus(ROOM, me, half, aspect) }; };
+  const normal = look(300), big = look(480), most = look(608);
+  assert.ok(onStage(corners(normal.base, chair, normal.half, normal.aspect)), 'it was on the stage at the normal width');
+  for (const view of [big, most]) {
+    assert.equal(onStage(corners(view.base, chair, view.half, view.aspect)), false, 'following only the character loses it');
+    const at = officeFocusShowing(view.base, chair, view.half, view.aspect);
+    assert.ok(onStage(corners(at, chair, view.half, view.aspect)));
+    assert.equal(at.z, view.base.z, 'only sideways');
+    // no further than needed: its far edge ends up 0.6 of a cell inside the stage, and the character is still there
+    const right = Math.max(...corners(at, chair, view.half, view.aspect).map((point) => point.u)), cell = corners(at, { ...chair, x1: chair.x1 + 0.6 }, view.half, view.aspect)[3].u;
+    assert.ok(right < 1 && Math.abs(cell - 1) < 1e-9, `${right} ${cell}`);
+    assert.ok(onStage(corners(at, { x0: me.x - 0.3, z0: me.z - 0.3, x1: me.x + 0.3, z1: me.z + 0.3 }, view.half, view.aspect)));
+  }
+  // it is on the stage already: nothing moves (so going back to the normal width goes back to the very same view)
+  assert.deepEqual(officeFocusShowing(normal.base, chair, normal.half, normal.aspect), normal.base);
+  // dragging the width: the view never jumps — a dot of panel moves it by a dot at the most
+  let last = officeFocusShowing(normal.base, chair, normal.half, normal.aspect);
+  for (let panel = 301; panel <= 720; panel += 1) {
+    const view = look(panel), at = officeFocusShowing(view.base, chair, view.half, view.aspect);
+    assert.ok(at.x >= last.x - 1e-9 && at.x - last.x <= 1.1 / 64, `panel ${panel}: ${last.x} → ${at.x}`);
+    assert.ok(onStage(corners(at, chair, view.half, view.aspect)), `panel ${panel}`);
+    last = at;
+  }
+});
+
+test('the picked piece is kept from whichever way the office is looked at, at any tilt; a pick bigger than the stage does not drag the view past itself', () => {
+  for (const turn of [0, 1, 2, 3] as OfficeTurn[]) {
+    for (const [tilt, fov] of [[50, 26], [62, 0], [40, 46], [30, 60], [80, 20]]) {
+      for (const panel of [300, 480, 608, 720]) {
+        const { half, aspect } = stageOf(1216 - panel);
+        for (const me of [{ x: 1, z: 1 }, { x: 8, z: 5 }, { x: 15, z: 10 }]) {
+          const base = officeCameraFocus(ROOM, me, half, aspect, tilt, fov, turn);
+          for (const box of [{ x0: 15, z0: 0, x1: 16, z1: 1 }, { x0: 0, z0: 10, x1: 2, z1: 11 }, { x0: 7, z0: 4, x1: 9, z1: 5 }, { x0: 16, z0: 3, x1: 16, z1: 5 }]) {
+            const at = officeFocusShowing(base, box, half, aspect, tilt, fov, turn), label = JSON.stringify({ turn, tilt, fov, panel, me, box });
+            assert.ok(onStage(corners(at, box, half, aspect, tilt, fov, turn)), label);
+            if (onStage(corners(base, box, half, aspect, tilt, fov, turn))) assert.ok(Math.hypot(at.x - base.x, at.z - base.z) < 1e-9, `${label} moved for nothing`);
+          }
+        }
+      }
+    }
+  }
+  // everything in the room picked (Ctrl+A) on a stage that shows only part of it: any view inside the pick is fine, so nothing moves
+  const { half, aspect } = stageOf(608), base = officeCameraFocus(ROOM, { x: 8, z: 6 }, half, aspect);
+  assert.deepEqual(officeFocusShowing(base, ROOM, half, aspect), base);
+});
+
+test('what counts as picked: one piece, the box around several, a wall piece, a painted stretch of wall — not the thing being placed, and nothing when decorating is off', () => {
+  const P = (id: string, kind: string, x: number, z: number): OfficeProp => ({ id, kind, x, z, rot: 0 });
+  const layout: OfficeLayout = { ...DEFAULT_OFFICE_LAYOUT, props: [P('a', 'desk', 2, 2), P('b', 'chair', 2.5, 3), P('c', 'chair', 12, 8)] };
+  const store = new OfficeDecoStore({ initial: { layout, mySeat: null }, canEdit: true });
+  assert.equal(store.getPickedBox(), null);
+  store.setOn(true);
+  assert.equal(store.getPickedBox(), null, 'nothing picked yet');
+  const press = (x: number, z: number, add = false) => { store.pointerDown({ x, z }, { add }); store.pointerUp(); };
+  press(12.5, 8.5);
+  assert.deepEqual(store.getPickedBox(), { x0: 12, z0: 8, x1: 13, z1: 9 });
+  press(3, 2.5, true);
+  assert.equal(store.getState().picked.length, 2);
+  assert.deepEqual(store.getPickedBox(), { x0: 2, z0: 2, x1: 13, z1: 9 });
+  // about to put a chair down: what follows the mouse is not picked
+  store.choose('chair');
+  store.pointerMove({ x: 6, z: 6 });
+  assert.equal(store.getPickedBox(), null);
+  // the wall tool: the wall piece that is picked (a line on the floor), not the wall under the mouse
+  store.setTool('wall');
+  store.pointerMove({ x: 1.5, z: 0.1 });
+  assert.equal(store.getPickedBox(), null);
+  const item = layout.wallItems.find((found) => found.side === 'N')!, middle = (item.from + item.to) / 2;
+  press(middle, item.line + 0.1);
+  assert.equal(store.getState().edit.wallId, item.id);
+  assert.deepEqual(store.getPickedBox(), { x0: item.from, z0: item.line, x1: item.to, z1: item.line });
+  // a stretch of wall that was just painted (the west wall: a line the other way)
+  store.setWallMode('skin');
+  assert.equal(store.getPickedBox(), null);
+  store.chooseSkin('glass');
+  store.pointerDown({ x: 0.3, z: 3.5 }); store.pointerMove({ x: 0.3, z: 6.5 });
+  store.pointerUp();
+  const span = store.getState().edit.skinSpan!;
+  assert.deepEqual([span.dir, span.line, span.from, span.to], ['v', 0, 3, 7]);
+  assert.deepEqual(store.getPickedBox(), { x0: 0, z0: 3, x1: 0, z1: 7 });
+  store.setOn(false);
+  assert.equal(store.getPickedBox(), null);
+});
+
+test('the stage keeps the picked piece in view when its own size changes, and goes back to following the character on the first step', () => {
+  const stage = read('../src/features/office/render/OfficeStage.ts');
+  // judged from the last picture drawn, before the new size is taken over — and drawn in the new place in the same turn (no slide)
+  assert.match(stage, /if \(deviceW === this\.deviceW && deviceH === this\.deviceH\) return;\n\s*this\.keepPicked\(\);\n\s*this\.deviceW = deviceW; this\.deviceH = deviceH;\n\s*this\.applyView\(\);/);
+  const keep = /private keepPicked\(\): void \{([\s\S]*?)\n  \}\n/.exec(stage)?.[1] ?? '';
+  assert.match(keep, /const box = this\.view \? this\.deco\.getPickedBox\(\) : null;/);
+  assert.match(keep, /project\(this\.camera\); return Math\.abs\(at\.x\) <= 1 && Math\.abs\(at\.y\) <= 1; \}\)\) this\.kept = box;/, 'only a piece that is seen now');
+  assert.match(keep, /if \(this\.kept\) this\.snapCamera = true;\s*$/);
+  // both ways a view is worked out (settled, and half way through a turn) keep it, and only while there is something to keep
+  assert.match(stage, /const kept = this\.kept, showing = \([^)]*\) => \(kept \? officeFocusShowing\(at, kept, halfHeight, aspect, turned\.tilt, turned\.fov, officeTurn\(way\)\) : at\);/);
+  assert.match(stage, /const settledAt = showing\(officeCameraFocus\([^\n]*officeTurn\(quarter\)\), quarter\);/);
+  assert.match(stage, /const ahead = part === 0 \? settledAt : showing\(officeCameraFocus\([^\n]*officeTurn\(quarter \+ 1\)\), quarter \+ 1\);/);
+  // let go: walking, or done decorating
+  assert.match(stage, /if \(input\.x !== 0 \|\| input\.z !== 0\) this\.kept = null;/);
+  assert.match(stage, /if \(!state\.edit\.on\) this\.kept = null;/);
+  assert.equal(stage.match(/this\.kept = /g)?.length, 3, 'nothing else sets it or drops it: picking something else does not move the view');
+});
+
 test('the styles: the width changes without any motion, the grip shows the resize cursor, and the big layout re-flows cells instead of leaving empty space', () => {
   const block = sizeBlock();
   // width is a layout property — it is never animated, whatever the motion setting
@@ -365,6 +503,15 @@ test('the styles: the width changes without any motion, the grip shows the resiz
   assert.match(all, new RegExp(`\\.office-deco \\{ flex:0 0 ${OFFICE_DECO_PANEL.base}px; width:${OFFICE_DECO_PANEL.base}px;`));
   assert.match(all, new RegExp(`\\.office-deco--wide \\{ flex-basis:${OFFICE_DECO_DRAW_PANEL.base}px; width:${OFFICE_DECO_DRAW_PANEL.base}px; \\}`));
   assert.match(read('../src/features/office/ui/OfficePixelPane.tsx'), new RegExp(`const BOARD_MAX_W = ${OFFICE_PANEL_BOARD.w}, BOARD_MAX_H = ${OFFICE_PANEL_BOARD.h};`));
+});
+
+test('the drawing board really is drawn at the size it is handed: the size goes all the way down to the dot', () => {
+  const pane = read('../src/features/office/ui/OfficePixelPane.tsx');
+  // handed in (the old size when nothing is) → passed to the board → the size of one dot
+  assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = BOARD_MAX \}: OfficePixelPaneProps\)/);
+  assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} \/>/);
+  assert.equal(pane.match(/<Board /g)?.length, 1);
+  assert.match(pane, /const cell = Math\.max\(2, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, w\), max\.h \/ Math\.max\(1, h\)\)\)\);/);
 });
 
 test('sample pictures and arrow keys follow the big layout: whole-step scales, and up · down move by the columns really laid out', () => {

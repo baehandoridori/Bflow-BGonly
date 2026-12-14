@@ -64,6 +64,7 @@ import {
   officeExpandBounds, officeLowResView, officeViewAngle, officeViewFits, officeViewSame, officeZoomMaxStep, officeZoomView,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
+import { officeFocusShowing } from '../domain/officeCamera';
 import { officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
@@ -301,6 +302,12 @@ export class OfficeStage {
   private snapCamera = true;
   /** 보는 점이 목표에 붙어 있는지(걷는 나를 따라가는 중이 아닌지). */
   private focusSettled = true;
+  /**
+   * 화면에 남겨 두는 것: 꾸미다가 옆 패널의 폭을 바꿨을 때(무대의 크기가 바뀐 때) 보이고 있던 '고른 것'의 자리. 있는 동안 보는 점은
+   * 캐릭터를 따라가되 이것이 화면에 남는 만큼만 비킨다. 그 뒤에 다른 것을 고르거나 놓아도 그대로다(화면이 저 혼자 밀리지 않는다).
+   * 걷기 시작하거나 꾸미기를 끄면 놓고, 다시 캐릭터만 따라간다.
+   */
+  private kept: OfficeBounds | null = null;
   /** 고른 시점과, 지금 그리는 시점. 미리 정한 시점을 고르면 그리는 시점이 고른 시점으로 옮겨 간다. */
   private angleGoal: OfficeViewAngle;
   private angle: OfficeViewAngle;
@@ -1092,6 +1099,7 @@ export class OfficeStage {
     scene.setWallsAllDown(state.edit.on && tool !== 'wall');
     // 꾸미기를 끄면 물러났던 화면도 제자리로 돌아온다.
     if (!state.edit.on && this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
+    if (!state.edit.on) this.kept = null;
     const shape = this.deco.getPlaceShape();
     if (shape !== this.shownShape) { scene.setGhost(shape ? shape.parts : null); this.shownShape = shape; }
     const placement = this.deco.getPlacement(), selection = this.deco.getSelection(), group = this.deco.getGroup();
@@ -1432,6 +1440,8 @@ export class OfficeStage {
     const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated) stepOfficeWalker(this.walker, this.grid, input, dt);
+    // 걸으면 고른 것을 화면에 남겨 두던 것을 놓는다: 다시 나를 따라온다.
+    if (input.x !== 0 || input.z !== 0) this.kept = null;
     // 다른 공간으로 가는 문에 대고 잠깐 걸으면 F 없이도 지나간다(키로 걸을 때 — 문 앞에 서기만 해서는 지나가지 않는다).
     if (!seated && this.ways.length > 0 && (input.x !== 0 || input.z !== 0) && !this.open && !this.deco.getState().edit.on) {
       const way = officePortalInReach(this.grid, this.ways, this.walker, OFFICE_WAY_PUSH_REACH);
@@ -1469,8 +1479,10 @@ export class OfficeStage {
     const aspect = this.view.lowW / this.view.lowH, halfHeight = this.viewHalfHeight(this.view), bounds = this.cameraBounds();
     // 보는 점: 딱 떨어진 방향이면 그 방향의 것, 돌아가는 도중이면 앞뒤 두 방향의 것 사이.
     const quarter = Math.floor(this.yaw), part = this.yaw - quarter;
-    const settledAt = officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter));
-    const ahead = part === 0 ? settledAt : officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1));
+    // 남겨 둘 것(kept)이 있으면 그것이 화면에 들어오는 만큼만 비킨다.
+    const kept = this.kept, showing = (at: { x: number; z: number }, way: number) => (kept ? officeFocusShowing(at, kept, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(way)) : at);
+    const settledAt = showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter)), quarter);
+    const ahead = part === 0 ? settledAt : showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1)), quarter + 1);
     const target = part === 0 ? settledAt : { x: settledAt.x + (ahead.x - settledAt.x) * part, z: settledAt.z + (ahead.z - settledAt.z) * part };
     // 시점이 달라진 장에는 보는 점을 바로 붙인다 — 둘이 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다.
     const eased = this.snapCamera || (turning && this.focusSettled) ? { ...target, settled: true } : easeOfficeFocus(this.focus, target, dt, this.reduce);
@@ -1561,11 +1573,26 @@ export class OfficeStage {
     const deviceW = exact ? Math.round(exact.inlineSize) : Math.round(this.host.clientWidth * ratio);
     const deviceH = exact ? Math.round(exact.blockSize) : Math.round(this.host.clientHeight * ratio);
     if (deviceW === this.deviceW && deviceH === this.deviceH) return;
+    this.keepPicked();
     this.deviceW = deviceW; this.deviceH = deviceH;
     this.applyView();
     // 그림판의 크기를 바꾸면 그려 둔 것이 지워진다. 반복의 다음 장을 기다리면 빈 장이 한 번 화면에 나간다 — 옆 패널의 폭을 끄는 동안에는
     // 장마다 깜빡인다. 그래서 크기가 바뀐 바로 그 자리에서 한 장 그린다(시간은 흐르지 않는다 — 걷기 · 문 · 가스는 반복이 움직인다).
     if (this.loop) this.onFrame(performance.now(), { dtMs: 0, realDtMs: 0, time: 0, scale: 0 });
+  }
+
+  /**
+   * 무대의 크기가 바뀌기 바로 전에: 고른 것이 지금 보이고 있으면 새 크기에서도 화면에 남게 적어 둔다(kept). 보이지 않던 것은 데려오지
+   * 않는다 — 걸어서 떠나온 가구 쪽으로 화면이 튀지 않게. 마지막으로 그린 카메라로 본다(네 귀퉁이나 한가운데가 보이면 보이는 것이다).
+   */
+  private keepPicked(): void {
+    const box = this.view ? this.deco.getPickedBox() : null;
+    if (box) {
+      const spots = [[box.x0, box.z0], [box.x1, box.z0], [box.x0, box.z1], [box.x1, box.z1], [(box.x0 + box.x1) / 2, (box.z0 + box.z1) / 2]];
+      if (spots.some(([x, z]) => { const at = this.hit.set(x, 0, z).project(this.camera); return Math.abs(at.x) <= 1 && Math.abs(at.y) <= 1; })) this.kept = box;
+    }
+    // 폭이 바뀐 바로 그 장부터 제자리다: 패널의 폭이 미끄러지지 않으니 화면도 미끄러지지 않는다(늦게 따라가면 그동안 패널 밑에 있다).
+    if (this.kept) this.snapCamera = true;
   }
 
   /** 평소의 도트 굵기(화면의 실제 점 몇 개가 도트 하나인지). 사무실 전체가 들어오는 가장 굵은 정수 배다. */
