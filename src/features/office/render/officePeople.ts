@@ -133,6 +133,9 @@ export class OfficePeople {
     } else if (event.t === 'move') {
       const link = this.links.get(event.s);
       if (!link) return false;
+      // 새 사람이 들어오면 통로가 저마다의 마지막 소식을 모두에게 한 번 더 보낸다. 이미 하고 있는 일이라 다시 따르지 않는다(걷던 사람이
+      // 출발한 자리로 돌아간다) — 아직 그러고 있다는 말로만 듣는다. 움직인 것도 아니니 접속의 차례도 그대로다.
+      if (sameMove(link.remote.told, event.move)) { link.remote.quiet = 0; return false; }
       this.follow(link, event.move);
       link.order = ++this.order;
     } else if (event.t === 'online') this.online = new Set(event.ids);
