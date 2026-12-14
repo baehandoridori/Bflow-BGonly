@@ -541,6 +541,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   // seated at my seat, the line under the stage says the desk can be pressed — only when there is one
   assert.equal(officeFPrompt({ type: 'desk' }), 'F 내 자리 화면 열기 · 움직이면 일어납니다');
   assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true }), 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다');
+  assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true, left: true }), 'F 내 자리 화면 열기 · 책상을 누르면 온 것 보기 · 움직이면 일어납니다', '낙서나 쪽지가 걸려 있으면 누를 때 열리는 것이 다르다');
 });
 
 test('leaving the panel never saves: a drag is saved when the hand lets go or the panel is closed by a press — not when the panel goes away', () => {

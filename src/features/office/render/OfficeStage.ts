@@ -2042,7 +2042,7 @@ export class OfficeStage {
             : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id) }
               : action?.type === 'thing' ? { thing: this.thingName(action.id) }
                 : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
-                  : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {});
+                  : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() } : {});
     const line = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : held === 'carried' ? '움직이면 빠져나와요' : prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
@@ -3103,9 +3103,15 @@ export class OfficeStage {
   private spotAimed(point: OfficeAim): string | null {
     const { spots, scene } = this;
     if (!spots || !this.options.onOpenSpot || this.deco.getState().edit.on || (scene && !scene.spaceShows(point.x, point.z))) return null;
-    const mine = this.deskShown?.view, left = spots.get(this.myId);
-    if (mine && officeDeskAimed(mine.desk, point)) return left && (left.doodle || left.papers.length > 0) ? this.myId : null;
+    const mine = this.deskShown?.view;
+    if (mine && officeDeskAimed(mine.desk, point)) return this.leftOnMine() ? this.myId : null;
     return this.othersShown?.views.find((view) => officeDeskAimed(view.desk, point))?.person ?? null;
+  }
+
+  /** 내 책상에 낙서나 쪽지가 걸려 있는가(그러면 내 책상을 눌렀을 때 온 것이 열린다). */
+  private leftOnMine(): boolean {
+    const left = this.options.onOpenSpot ? this.spots?.get(this.myId) : undefined;
+    return !!left && (!!left.doodle || left.papers.length > 0);
   }
 
   /** F 가 닿는 남의 책상의 주인: 같은 방에서, 책상의 가장자리까지 OFFICE_SPOT_REACH 안에 있는 것 가운데 가장 가까운 것. */

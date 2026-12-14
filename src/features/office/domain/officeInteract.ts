@@ -143,11 +143,12 @@ export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '
 
 /**
  * 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것.
- * thing 은 물건을 부르는 말('배한솔 님의 머그컵' · '내 머그컵'), desk 는 책상 주인의 이름.
+ * thing 은 물건을 부르는 말('배한솔 님의 머그컵' · '내 머그컵'), desk 는 책상 주인의 이름, left 는 내 책상에 낙서나 쪽지가 걸려 있는지(그러면 책상을
+ * 눌렀을 때 꾸미기가 아니라 온 것이 열린다).
  */
 export function officeFPrompt(
   action: OfficeFAction | null,
-  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; thing?: string; desk?: string } = {},
+  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string } = {},
 ): string {
   if (!action) return '';
   switch (action.type) {
@@ -156,7 +157,7 @@ export function officeFPrompt(
     case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
     // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
-    case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
+    case 'desk': return names.myDesk ? `F 내 자리 화면 열기 · 책상을 누르면 ${names.left ? '온 것 보기' : '책상 꾸미기'} · 움직이면 일어납니다` : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;
