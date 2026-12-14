@@ -16,8 +16,10 @@ import {
 } from '../domain/officeFloorArt';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import type { OfficePixels } from '../domain/officePixels';
-import { officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
+import { officePanelThumbScale } from '../domain/officePanelSize';
+import { officeGridCols, officeRoveKeys, useOfficeSettle } from './OfficeDecoBits';
 import { DecoActions, DecoColor, DecoFold, DecoRow, DecoSteps } from './OfficeDecoKit';
+import { useOfficePanelFit } from './OfficePanelSize';
 import { OfficePixelThumb } from './OfficePixelPane';
 
 /**
@@ -28,14 +30,17 @@ const SW_W = 64, SW_H = 40;
 const SIZES: readonly OfficeFloorPatternSize[] = [1, 2, 3];
 const SIZE_STEPS = SIZES.map((size) => ({ value: size, name: OFFICE_FLOOR_SIZE_NAMES[size] }));
 const NO_SWATCHES: readonly string[] = [];
-/** 무늬 견본은 한 줄에 세 개. 위 · 아래 방향키가 한 줄씩 옮긴다(office.css 의 .office-floor-grid 와 같은 수). */
+/**
+ * 무늬 견본은 한 줄에 세 개. 위 · 아래 방향키가 한 줄씩 옮긴다(office.css 의 .office-floor-grid 와 같은 수).
+ * 패널을 크게 볼 때는 견본이 두 배로 커지고 들어가는 만큼 놓인다 — 그때의 열 수는 놓인 것에서 읽는다(officeGridCols).
+ */
 const COLS = 3;
 
 type Floor = Pick<OfficeRoom, 'floor' | 'pattern'>;
 type ArtLookup = (id: string) => OfficePixels | null;
 
-/** 바닥에 깔릴 그림의 견본. rev 는 직접 그린 그림이 고쳐질 때마다 오른다. */
-function FloorSwatch({ room, lookup, rev, w = SW_W, h = SW_H }: { room: Floor; lookup: ArtLookup; rev: number; w?: number; h?: number }) {
+/** 바닥에 깔릴 그림의 견본. rev 는 직접 그린 그림이 고쳐질 때마다 오른다. scale 은 화면에서 보일 배율(정수 — 패널을 크게 볼 때 2). */
+function FloorSwatch({ room, lookup, rev, w = SW_W, h = SW_H, scale = 1 }: { room: Floor; lookup: ArtLookup; rev: number; w?: number; h?: number; scale?: number }) {
   const { floor, pattern } = room;
   const pixels = useMemo(() => {
     // 그림의 모서리(네 장이 만나는 곳)를 견본의 한가운데에 둔다: 어떤 크기로 다듬어도 줄눈 · 칸의 경계가 견본 안에 보인다.
@@ -43,15 +48,20 @@ function FloorSwatch({ room, lookup, rev, w = SW_W, h = SW_H }: { room: Floor; l
     // rev: 그림판은 같은 것을 고쳐 쓰므로 판이 바뀐 것은 번호로 안다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [floor, pattern?.kind, pattern?.second, pattern?.size, pattern?.art, lookup, rev, w, h]);
-  return <OfficePixelThumb pixels={pixels} rev={rev} scale={1} />;
+  return <OfficePixelThumb pixels={pixels} rev={rev} scale={scale} />;
 }
+
+/** '이어 붙인 모습'에 가로세로로 몇 장씩 놓을지: 작은 타일은 3, 큰 타일은 2. */
+const tileTimes = (pixels: OfficePixels) => (Math.max(pixels.w, pixels.h) > 32 ? 2 : 3);
+/** '이어 붙인 모습'이 그림판 위에서 차지하는 높이(그림판과의 사이 8px 까지, 화면 점). */
+export const officeTilePreviewHeight = (pixels: OfficePixels) => pixels.h * tileTimes(pixels) + 8;
 
 /**
  * 타일을 그리는 동안: 그 그림을 가로세로로 이어 붙인 모습(작은 타일은 3×3, 큰 타일은 2×2). 빈 점은 방의 바닥색으로 채워 보인다 —
  * 바닥에 깔리는 그대로다. 이음매가 맞는지 그리면서 본다.
  */
 export function OfficeTilePreview({ piece, floor, rev }: { piece: OfficeArtPiece; floor: string; rev: number }) {
-  const times = Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 2 : 3;
+  const times = tileTimes(piece.pixels);
   const pixels = useMemo(() => {
     const look = officeFloorLook({ floor, pattern: { kind: 'art', art: piece.id } }, () => piece.pixels);
     return officeFloorSwatch(look, piece.pixels.w * times, piece.pixels.h * times);
@@ -78,6 +88,7 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
   const { deco, recentTints } = useSyncExternalStore(store.subscribe, store.getState);
   const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const settle = useOfficeSettle();
+  const { roomy } = useOfficePanelFit();
   const room = deco.layout.rooms[roomIndex];
   const laid = room?.pattern?.kind === 'art' ? room.pattern.art : undefined;
   // 깔 수 있는 타일: 바닥 그림 가운데 무엇이라도 그려진 것. 이 방에 깔려 있는 타일은 다 지워 비었어도 남긴다(고치기로 다시 그린다).
@@ -112,13 +123,13 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
 
   return (
     <DecoFold label="무늬" name={info.name} lead={<FloorSwatch room={shown} lookup={lookup} rev={rev} w={40} h={20} />} open={open} onToggle={setOpen}>
-      <div className="office-floor-grid" role="group" aria-label="바닥 무늬" onKeyDown={(event) => officeRoveKeys(event, COLS)}>
+      <div className="office-floor-grid" role="group" aria-label="바닥 무늬" onKeyDown={(event) => officeRoveKeys(event, officeGridCols(event.currentTarget, COLS))}>
         {OFFICE_FLOOR_PATTERN_ORDER.map((kind) => (
           <button
             key={kind} type="button" className="office-floor-sw" aria-pressed={pattern.kind === kind}
             onClick={(event) => { pick(kind); settle(event); }}
           >
-            <FloorSwatch room={sample(kind)} lookup={lookup} rev={rev} />
+            <FloorSwatch room={sample(kind)} lookup={lookup} rev={rev} scale={officePanelThumbScale(1, roomy)} />
             <span>{kind === 'art' ? '직접 그리기' : OFFICE_FLOOR_PATTERNS[kind].name}</span>
           </button>
         ))}
@@ -156,7 +167,7 @@ export function OfficeFloorSection({ store, art, roomIndex, onDraw }: {
                 key={piece.id} type="button" className="office-floor-tile" aria-pressed={pattern.art === piece.id} aria-label={`그린 타일 ${index + 1} (${piece.tw}×${piece.th}칸)`}
                 onClick={(event) => { store.setRoomPattern(roomIndex, { kind: 'art', art: piece.id }); settle(event); }}
               >
-                <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 0.5 : 1} />
+                <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={officePanelThumbScale(Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 0.5 : 1, roomy)} />
               </button>
             ))}
           </div>

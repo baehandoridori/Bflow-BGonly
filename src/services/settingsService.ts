@@ -201,6 +201,11 @@ export interface UserPreferences {
   officeNotesSeen?: Record<string, string>;
   /** 사무실: 걸어 다니는 동안에도 자리(의자) 위에 이름표를 보일지. 없으면 끔. 보는 사람의 것이라 여기에 적는다(시점 패널의 '자리 이름 보기'). */
   officeSeatNames?: boolean;
+  /**
+   * 사무실: 옆 패널을 크게 보는 중인지와 그때의 폭(화면 점). 패널 이름마다 한 칸이다(지금은 꾸미기 `deco` 하나). 없어도 되는 칸이고,
+   * 크기를 바꾼 적이 없으면 적지 않는다. 읽을 때는 parseOfficePanelSize 를 거친다(모양이 틀리면 보통 크기, 범위 밖의 폭은 끝값).
+   */
+  officePanelSize?: { deco?: { wide: boolean; width: number } };
 
   // 설정 사이드바: 접힌 그룹 ID 목록
   settingsCollapsedGroups?: string[];

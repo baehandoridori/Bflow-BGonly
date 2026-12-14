@@ -49,6 +49,9 @@ import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
+import { OFFICE_PANEL_SIZE_DEFAULT } from './domain/officePanelSize';
+import type { OfficePanelSize } from './domain/officePanelSize';
+import { officePanelSizeFromPrefs, saveOfficePanelSize } from './officePanelPrefs';
 import type { OfficeTurn } from './domain/officeTurn';
 import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
@@ -194,6 +197,9 @@ export default function OfficeView() {
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
+  /** 꾸미기 패널의 크기('크게 보기'와 그때의 폭 — ui/OfficePanelSize.tsx). 이 PC 에 기억한다. 직접 바꾼 뒤에는 늦게 읽힌 설정으로 덮지 않는다. */
+  const [decoSize, setDecoSize] = useState<OfficePanelSize>(OFFICE_PANEL_SIZE_DEFAULT);
+  const decoSizeTouched = useRef(false);
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
   const [seatNames, setSeatNames] = useState(false);
   /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
@@ -227,6 +233,7 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      if (!decoSizeTouched.current) setDecoSize(officePanelSizeFromPrefs(prefs));
       if (!seatNamesTouched.current) setSeatNames(officeSeatNamesFromPrefs(prefs));
       // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
       // 설정 파일이 읽히지 않은 날에는 이 실행에서 보던 시점을 둔다.
@@ -257,6 +264,16 @@ export default function OfficeView() {
       if (ok) { prefsExisted.current = true; return; }
       setStartAtDesk(!next);
       say('설정을 저장하지 못했어요.');
+    });
+  }, [say]);
+  /** 꾸미기 패널의 크기를 바꿨다(단추 · 손잡이를 끌고 놓음 — 끄는 동안에는 오지 않는다): 화면이 먼저 따라오고, 이 PC 에 한 번 적는다. */
+  const changeDecoSize = useCallback((next: OfficePanelSize) => {
+    decoSizeTouched.current = true;
+    setDecoSize(next);
+    // 시점 · 자리 이름과 같은 길로 적는다(있던 설정 파일이 이번에 읽히지 않으면 적지 않는다). 쓰지 못하면 알린다 — 보이는 것은 그대로 둔다.
+    void saveOfficePanelSize({ load: loadPreferences, save: savePreferences }, 'deco', next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('패널 크기를 저장하지 못했어요. 다음에 열면 예전 크기로 보여요.');
     });
   }, [say]);
   const changeSeatNames = useCallback((next: boolean) => {
@@ -614,9 +631,9 @@ export default function OfficeView() {
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
         {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}
         <div className="office-foot">
-          {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
+          {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). 저장하지 못했다는 알림은 그보다 먼저 보인다(잠깐). */}
           {problem === 'none' && (editing
-            ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
+            ? <p className="office-hint" role="status">{notice || edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
             : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT)}</p>)}
           {quickShown && (
             <nav className="office-quick" aria-label="바로 열기">
@@ -639,7 +656,7 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={closeChar} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (

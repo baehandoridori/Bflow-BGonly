@@ -427,6 +427,30 @@ export class OfficeDecoStore {
     return { items, ok: this.haul ? this.haul.ok : true, dragging: !!this.haul, preview: !!band };
   }
 
+  /**
+   * 고른 것이 차지하는 바닥의 네모: 가구(여럿이면 모두를 담는 네모), 벽 도구에서는 고른 벽붙이 · 고른 벽 구간(벽 선 위라 한쪽 폭이 0 이다).
+   * 고른 것이 없으면 null. 마우스를 따라다니는 미리 보기와 아직 끌고 있는 고르기 네모는 고른 것이 아니다.
+   */
+  getPickedBox(): OfficeSolid | null {
+    const { edit, deco } = this.state;
+    if (!edit.on) return null;
+    if (edit.tool === 'wall') {
+      const item = deco.layout.wallItems.find((found) => found.id === edit.wallId), span = item ?? edit.skinSpan;
+      if (!span) return null;
+      const across = item ? item.side === 'N' || item.side === 'S' : edit.skinSpan?.dir === 'h';
+      return across ? { x0: span.from, z0: span.line, x1: span.to, z1: span.line } : { x0: span.line, z0: span.from, x1: span.line, z1: span.to };
+    }
+    const one = this.getSelection();
+    if (one) return one.box;
+    const group = this.band ? null : this.getGroup();
+    if (!group?.items.length) return null;
+    const boxes = group.items.map((item) => item.box);
+    return {
+      x0: Math.min(...boxes.map((box) => box.x0)), z0: Math.min(...boxes.map((box) => box.z0)),
+      x1: Math.max(...boxes.map((box) => box.x1)), z1: Math.max(...boxes.map((box) => box.z1)),
+    };
+  }
+
   /** 끌어 잡고 있는 고르기 네모(반 칸 눈금에 맞춘 바닥의 자리). 끌지 않았으면 null. */
   getBand(): OfficeSolid | null {
     return this.band ? bandBox(this.band) : null;

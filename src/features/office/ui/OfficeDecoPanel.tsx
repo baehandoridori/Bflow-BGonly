@@ -3,6 +3,8 @@
  * 색·자리 이름·돌리기·하나 더·지우기·내 자리로 — 여럿을 골랐으면 '가구 N개'와 색·돌리기·복제·지우기), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
  * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
  * 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
+ * 맨 위 줄에는 이름과 '크게 보기'가 있다: 패널을 크게 보거나(글자 · 칸 · 견본 그림이 함께 커진다) 왼쪽 가장자리를 끌어 폭을 맞춘다
+ * (ui/OfficePanelSize.tsx — 고른 크기는 이 PC 에 기억한다).
  *
  * 모든 묶음은 같은 부품으로 놓는다(ui/OfficeDecoKit.tsx — 묶음 제목 · 옵션 줄 · 고르기 칸 · 단계 고르기 · 색 고르기 · 글자 칸 · 접는 묶음 ·
  * 안내 글). 색은 가구 · 벽 · 바닥 · 무늬가 모두 DecoColor 하나이고, 직접 고른 색은 한곳에 모인다(최근에 쓴 색 — 그림 파일의 '내 색').
@@ -19,6 +21,8 @@ import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, 
 import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
 import type { OfficeDecoStore, OfficeEditTool, OfficeWallMode } from '../domain/officeDecoStore';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
+import { OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_SIZE_DEFAULT, officePanelThumbScale } from '../domain/officePanelSize';
+import type { OfficePanelSize } from '../domain/officePanelSize';
 import { officeMyDeskLook, officeMyDeskOf } from '../domain/officeDeskTop';
 import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
@@ -32,10 +36,11 @@ import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
 import type { OfficeSketchPart } from '../render/officeFurnitureSketch';
 import { OfficeSettleContext } from './OfficeDecoBits';
-import { DecoActions, DecoChoices, DecoColor, DecoDrawer, DecoDrawers, DecoGroup, DecoHelp, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
+import { DecoActions, DecoChoices, DecoColor, DecoDrawer, DecoDrawers, DecoGroup, DecoHead, DecoHelp, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
 import type { DecoChoice } from './OfficeDecoKit';
 import { OfficePixelThumb } from './OfficePixelPane';
 import { OfficeFloorSection } from './OfficeFloorSection';
+import { OfficePanelFitContext, OfficePanelGrip, OfficePanelSizeButton, useOfficePanelFit, useOfficePanelSizing } from './OfficePanelSize';
 
 const TOOLS: ReadonlyArray<DecoChoice<OfficeEditTool>> = [
   { value: 'prop', name: '가구' },
@@ -63,10 +68,14 @@ const BLIND_STEPS = OFFICE_BLINDS.map((blind) => ({ value: blind, name: OFFICE_B
 const LEAF_STEPS = OFFICE_DOOR_LEAF_ORDER.map((leaf) => ({ value: leaf, name: OFFICE_DOOR_LEAF_NAMES[leaf] }));
 const FORM_STEPS = OFFICE_WINDOW_FORM_ORDER.map((form) => ({ value: form, name: OFFICE_WINDOW_SHAPES[form].name }));
 
-/** 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다. */
+/**
+ * 가구의 견본 그림(작은 도트 그림). 장면과 같은 그리는 법으로 그린다(render/officeFurnitureSketch.ts) — 색은 그 가구의 기본 색이다.
+ * 보통은 두 배, 패널을 크게 볼 때는 세 배로 보인다(정수 배 — 점이 고르게 커진다).
+ */
 function PickThumb({ parts }: { parts: readonly OfficeSketchPart[] }) {
+  const { roomy } = useOfficePanelFit();
   const pixels = officeFurnitureSketch(parts);
-  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2} className="office-pick-thumb" /> : null;
+  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={officePanelThumbScale(2, roomy)} className="office-pick-thumb" /> : null;
 }
 
 /** 고를 수 있는 것 하나: 이름, 크기, 견본 그림(자리 세트는 책상과 그 앞의 의자). */
@@ -100,13 +109,14 @@ const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, na
 const ROOM_KINDS: ReadonlyArray<{ value: 'indoor' | 'terrace'; name: string }> = [{ value: 'indoor', name: '실내' }, { value: 'terrace', name: '테라스' }];
 
 const NO_SETTLE = () => {};
+const NO_SIZE = () => {};
 /** 내 책상 저장소를 받지 못했을 때의 빈 구독(바뀔 것이 없다). */
 const NO_DESK_WATCH = () => NO_SETTLE;
 const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', onSettle = NO_SETTLE }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
   /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
   desk?: OfficeDeskStore | null;
@@ -114,6 +124,9 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   userName?: string;
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
   onSettle?: () => void;
+  /** 패널의 크기(크게 보는 중인지와 그때의 폭 — 이 PC 에 기억해 둔 것)와, 사람이 그것을 바꿨을 때 알릴 곳. */
+  size?: OfficePanelSize;
+  onSize?: (next: OfficePanelSize) => void;
 }) {
   const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
@@ -123,6 +136,8 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
   const endDrawing = useCallback(() => { setDrawing(null); onSettle(); }, [onSettle]);
+  // 패널의 폭: '크게 보기'와 왼쪽 가장자리의 손잡이. 그리는 동안에는 보통 폭이 더 넓다(도트 편집기).
+  const sizing = useOfficePanelSizing({ size, onSize, spec: drawing ? OFFICE_DECO_DRAW_PANEL : OFFICE_DECO_PANEL });
   const rooms = deco.layout.rooms, roomIndex = Math.min(edit.roomIndex, rooms.length - 1), room = rooms[roomIndex];
   const roomLabel = (index: number) => rooms[index]?.name || `방 ${index + 1}`;
   const terrace = room?.kind === 'terrace';
@@ -184,15 +199,24 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
 
   if (drawing) {
     return (
-      <aside className="office-deco office-deco--wide" aria-label="꾸미기">
-        <OfficeArtDraw store={store} art={art} id={drawing.id} fresh={drawing.fresh} tileRoomId={drawing.tileRoomId} note={artNote} onDone={endDrawing} />
-      </aside>
+      <OfficePanelFitContext.Provider value={sizing.fit}>
+        <OfficePanelGrip sizing={sizing} />
+        <aside className={sizing.className('office-deco office-deco--wide')} style={sizing.style} aria-label="꾸미기">
+          <OfficeArtDraw
+            store={store} art={art} id={drawing.id} fresh={drawing.fresh} tileRoomId={drawing.tileRoomId} note={artNote} onDone={endDrawing}
+            tools={<OfficePanelSizeButton sizing={sizing} />}
+          />
+        </aside>
+      </OfficePanelFitContext.Provider>
     );
   }
 
   return (
     <OfficeSettleContext.Provider value={onSettle}>
-    <aside className="office-deco" aria-label="꾸미기">
+    <OfficePanelFitContext.Provider value={sizing.fit}>
+    <OfficePanelGrip sizing={sizing} />
+    <aside className={sizing.className('office-deco')} style={sizing.style} aria-label="꾸미기">
+      <DecoHead id="office-deco-title" title="꾸미기"><OfficePanelSizeButton sizing={sizing} /></DecoHead>
       <DecoGroup id="office-deco-tool" title="도구">
         <DecoChoices label="도구" cols={2} items={TOOLS} value={tool} onPick={(next) => store.setTool(next)} />
       </DecoGroup>
@@ -497,6 +521,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
               <dt>보통 벽으로</dt><dd><kbd>Delete</kbd></dd>
             </>
           )}
+          <dt>패널 크기</dt><dd>&lsquo;크게 보기&rsquo; · 왼쪽 가장자리 끌기</dd>
           <dt>그만두기</dt><dd><kbd>Esc</kbd></dd>
           <dt>돌려 보기</dt><dd><kbd>Q</kbd> · <kbd>E</kbd></dd>
           <dt>전체 보기</dt><dd>마우스 휠로 물러나기</dd>
@@ -504,6 +529,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
         </dl>
       </DecoGroup>
     </aside>
+    </OfficePanelFitContext.Provider>
     </OfficeSettleContext.Provider>
   );
 }
