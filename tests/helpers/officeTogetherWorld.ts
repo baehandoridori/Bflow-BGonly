@@ -23,7 +23,7 @@ import { OfficeArtStore, officeArtLibraryToSaved } from '../../src/features/offi
 import { OfficeDecoStore } from '../../src/features/office/domain/officeDecoStore.ts';
 import { OfficeDeskStore } from '../../src/features/office/domain/officeDeskStore.ts';
 import { OfficeSceneSync } from '../../src/features/office/domain/officeSceneSync.ts';
-import type { OfficeSceneBridge, OfficeSceneCopy, OfficeSceneHost, OfficeSyncClock } from '../../src/features/office/domain/officeSceneSync.ts';
+import type { OfficeSceneBridge, OfficeSceneCopy, OfficeSceneHost, OfficeSyncClock, OfficeSyncLines } from '../../src/features/office/domain/officeSceneSync.ts';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -255,15 +255,19 @@ export class Pc {
   /** Runs once, right after an office that came is on the screen: a hand quicker than the work that follows. */
   quickHand: (() => void) | null = null;
   app: App | null = null;
+  /** What the runs of the office share while the app stays on: forgotten when it dies. */
+  lines: OfficeSyncLines = new Map();
   private readonly faults: Record<ServerCall, Fault[]> = { sync: [], scene_save: [], me_save: [] };
   private readonly held: (() => void)[] = [];
+  private opened: App[] = [];
 
   constructor(world: World, me: string = world.owner) { this.world = world; this.me = me; }
   get isOwner(): boolean { return this.me === this.world.owner; }
 
   next(what: ServerCall, ...faults: Fault[]): void { this.faults[what].push(...faults); }
   heal(): void { for (const list of Object.values(this.faults)) list.length = 0; }
-  async release(): Promise<void> { for (const go of this.held.splice(0)) go(); await this.world.settle(); }
+  /** What was held back goes on: all of it, or count of them from the first one named. */
+  async release(first = 0, count = this.held.length): Promise<void> { for (const go of this.held.splice(first, count)) go(); await this.world.settle(); }
   count(what: ServerCall): number { return this.calls.filter((call) => call.what === what).length; }
   sent(what: ServerCall): unknown[][] { return this.calls.filter((call) => call.what === what).map((call) => call.args); }
   syncFile(): OfficeSyncFile { assert.ok(this.disk.sync, 'the sync table is written'); return JSON.parse(this.disk.sync) as OfficeSyncFile; }
@@ -309,15 +313,17 @@ export class Pc {
   }
 
   async open(options: OpenOptions = {}): Promise<App> {
+    if (this.app?.dead) this.kill();
     this.app?.close();
     const app = new App(this, options);
+    this.opened.push(app);
     this.app = app;
     await app.open();
     await this.world.settle();
     return app;
   }
   /** The power goes: whatever was on its way to the disk or the server stops where it is. */
-  kill(): void { if (this.app) { this.app.dead = true; this.app = null; } }
+  kill(): void { for (const app of this.opened) app.dead = true; this.opened = []; this.app = null; this.lines = new Map(); }
 }
 
 export interface OpenOptions { canSave?: boolean; copy?: OfficeSceneCopy | null; start?: boolean }
@@ -426,7 +432,7 @@ export class App {
     const save = (run: () => Promise<void>) => { this.writes = this.writes.then(run).then(told, () => undefined); };
     const artLoaded = await loadOfficeArt(files);
     const onArt = () => { if (artLoaded.writable) save(() => (owner ? saveOfficeArt(files, this.art.library()) : files.officeArtPut({ ...officeArtLibraryToSaved(this.art.library()), arts: [] }))); else told(); };
-    const common = { bridge: this.bridge(), me: pc.me, owner, canSave: options.canSave !== false, clock: pc.world.clock, copy: options.copy ?? null, newId: () => randomUUID() };
+    const common = { bridge: this.bridge(), me: pc.me, owner, canSave: options.canSave !== false, clock: pc.world.clock, copy: options.copy ?? null, newId: () => randomUUID(), lines: pc.lines };
     this.art = new OfficeArtStore({ initial: artLoaded.library, writable: artLoaded.writable, onCommit: onArt });
     if (owner) {
       const loaded = officeDecoWithArt(await loadOfficeDeco(files), artLoaded);
@@ -521,6 +527,68 @@ export function decoratedOffice(label = ''): OfficeSavedLayout {
 
 // ─── random days ───
 
+function diceOf(seed: number) {
+  let state = seed * 2_654_435_761 >>> 0;
+  const random = (): number => { state = state + 0x6d2b79f5 >>> 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4_294_967_296; };
+  return { random, pick: <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)] };
+}
+
+/** What lies on my desk and the first dot of my character, as one line of text. */
+const mineOf = (desk: unknown, shade: number): string => `${((desk as OfficePersonDesk | null)?.items ?? []).map(({ kind, x, z }) => `${kind} ${x},${z}`).join()} / ${shade}`;
+
+/**
+ * The owner and a guest, one PC each, change their own desks and characters while the saves are lost, late, slow or held, and leave the office and
+ * come back in between (the app stays on). Nobody else changes them: whatever the hand did last must be there in the end — on the screen, in the
+ * files of the owner and on the server.
+ */
+export async function randomDesks(seed: number, steps: number): Promise<{ hands: number; visits: number; faults: number }> {
+  const { random, pick } = diceOf(seed), world = new World('owner-1'), owner = new Pc(world), guest = new Pc(world, 'guest-1'), all = [owner, guest];
+  const counts = { hands: 0, visits: 0, faults: 0 }, log: string[] = [], last = new Map<Pc, string>();
+  owner.disk.layout = JSON.stringify({ ...decoratedOffice('start'), myDesk: { items: [{ kind: 'mug', x: 0, z: 0 }] } });
+  (await owner.open()).sync.upload();
+  await world.settle();
+  world.fake.viewers.add(guest.me);
+  (await guest.open()).desk.add('mug', 1);
+  await world.settle();
+  world.server.onSignal = () => { for (const pc of all) if (pc.app && !pc.offline && random() < 0.7) pc.app.sync.signal(); };
+  const shown = (app: App): string => mineOf(app.desk.getState(), app.art.getState().avatar.D.data[0]);
+  for (const pc of all) last.set(pc, shown(pc.app!));
+  for (let step = 1; step <= steps; step++) {
+    const pc = pick(all), app = pc.app!, dice = random();
+    if (dice < 0.35) {
+      counts.hands++;
+      if (random() < 0.7) app.desk.move(0, step % 17 - 8, step % 5, 1); else { app.art.getState().avatar.D.data[0] = step; app.art.touchAvatar(true); }
+      last.set(pc, shown(app)); log.push(`${pc.me}: ${last.get(pc)}`);
+      await world.settle();
+    } else if (dice < 0.55) { const ms = pick([300, 2_000, 5_000]); log.push(`${ms}ms pass`); await world.pass(ms); } else if (dice < 0.72) {
+      const fault = pick(['lose', 'drop', 'late', 'hold', 'stall'] as const), what = pick(['me_save', 'me_save', 'me_save', 'sync'] as const);
+      counts.faults++; log.push(`${pc.me}: the next ${what} will ${fault}`); pc.next(what, what === 'sync' && fault !== 'stall' ? 'drop' : fault);
+    } else if (dice < 0.78) { log.push('what was late lands'); await world.land(); } else if (dice < 0.84) { log.push(`${pc.me}: held answers come`); await pc.release(0, 1); } else if (dice < 0.97) {
+      counts.visits++; log.push(`${pc.me} leaves and comes back`);
+      app.close();
+      // (a guest whose first read is held back waits outside: let it in)
+      const back = pc.open({ copy: app.sync.copy() });
+      for (let n = 0; n < 20; n++) await new Promise((resolve) => setImmediate(resolve));
+      if (!pc.isOwner) await pc.release();
+      await back;
+    } else { pc.offline = !pc.offline; log.push(`${pc.me} ${pc.offline ? 'offline' : 'online'}`); if (!pc.offline) app.sync.signal(); }
+  }
+  for (const pc of all) { pc.offline = false; pc.heal(); await pc.release(); }
+  await world.land();
+  for (let round = 0; round < 3; round++) { for (const pc of all) pc.app!.sync.retry(); await world.pass(60_000); }
+  for (const pc of all) {
+    const { desk, avatar } = world.fake.people.get(pc.me)!, first = (text: unknown): number => Buffer.from(String(text), 'base64')[0];
+    const drawn = avatar ? first((avatar as OfficeSavedAvatar).D) : pc.app!.art.getState().avatar.D.data[0], where = `seed ${seed}, ${pc.me}\n${log.join('\n')}`;
+    assert.equal(shown(pc.app!), last.get(pc), `on the screen: ${where}`);
+    assert.equal(mineOf(desk, drawn), last.get(pc), `on the server: ${where}`);
+    if (pc.isOwner) assert.equal(mineOf((JSON.parse(pc.disk.layout!) as OfficeSavedLayout).myDesk, pc.disk.art && (JSON.parse(pc.disk.art) as OfficeSavedArt).avatar ? first((JSON.parse(pc.disk.art) as OfficeSavedArt).avatar!.D) : drawn), last.get(pc), `in the files: ${where}`);
+  }
+  const calls = all.map((pc) => pc.calls.length);
+  await world.pass(3_600_000);
+  assert.deepEqual(all.map((pc) => pc.calls.length), calls, `quiet in the end, seed ${seed}`);
+  return counts;
+}
+
 /**
  * Two PCs of the owner and one guest do anything in any order: edit, draw, undo, wait, lose an answer, send a save late, hear a signal, close,
  * lose power between two files, open the file with an older version, go offline, answer the question or put it off.
@@ -530,9 +598,7 @@ export function decoratedOffice(label = ''): OfficeSavedLayout {
  * and the questions answered, all of them see the same office and nothing is sent any more.
  */
 export async function randomDays(seed: number, steps: number, server?: (clock: WorldClock) => OfficeServer, has?: (world: World) => Promise<{ label: string; drawings: string[] }>) {
-  let state = seed * 2_654_435_761 >>> 0;
-  const random = (): number => { state = state + 0x6d2b79f5 >>> 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4_294_967_296; };
-  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
+  const { random, pick } = diceOf(seed);
   const world = new World('owner-1', server), pcs = [new Pc(world), new Pc(world)], counts = { edits: 0, asks: 0, kept: 0, taken: 0, lost: 0, steps: 0 };
   const there = has ?? (async () => ({ label: labelOf(world.fake.row?.layout ?? { props: [] }), drawings: [...world.fake.arts.values()].map(({ data }) => data) }));
   const madeOn = new Map<string, string>(), undone = new Set<string>(), chosen = new Set<string>(), drawn = new Map<string, string>(), log: string[] = [];
