@@ -52,7 +52,7 @@ export function OfficeMeter({ users }: { users: readonly { id: string; name: str
               <Line name="받은 신호">{count(meter.received)}번</Line>
               <Line
                 name="움직임으로 쓴 하루 몫" of={[meter.billed, meter.budget]}
-                note="요금이 나가는 선이 아니에요. 앱이 고장 나도 너무 많이 쓰지 않게 스스로 정해 둔 안전선이에요. 다 써도 요금은 그대로이고, 내 움직임만 내일까지 안 보여요."
+                note="요금이 나가는 선이 아니에요. 앱이 고장 나도 너무 많이 쓰지 않게 스스로 정해 둔 안전선이에요. 다 쓰면 오늘은 내 움직임만 다른 사람에게 안 보이고, 내일 다시 보여요."
               />
               <Line name="서버에 부른 횟수" of={[meter.requests, meter.requestBudget]} />
             </dl>

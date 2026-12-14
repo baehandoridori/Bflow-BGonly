@@ -127,7 +127,7 @@ test('누구에게 무엇이: 꾸미기 · 같이 있기 · 계기는 주인에�
   const panel = /\{togetherOpen && art && layoutShown && \([\s\S]*?<\/OfficeSettleContext\.Provider>\n\s*\)\}/.exec(bare)?.[0] ?? '';
   assert.match(panel, /showLive meter=\{scene\.version > 0 \? <OfficeMeter users=\{users\} \/> : undefined\}/);
   assert.equal(bare.split('<OfficeMeter').length - 1, 1, '계기는 그 패널 안에만');
-  assert.match(text('ui/OfficeMeter.tsx'), /name="움직임으로 쓴 하루 몫"[^\n]*\n\s*note="요금이 나가는 선이 아니에요\.[^"]*안전선이에요\.[^"]*내 움직임만 내일까지 안 보여요\."/, '하루 몫이 요금의 선으로 읽히지 않게');
+  assert.match(text('ui/OfficeMeter.tsx'), /name="움직임으로 쓴 하루 몫"[^\n]*\n\s*note="요금이 나가는 선이 아니에요\.[^"]*안전선이에요\.[^"]*다 쓰면 오늘은 내 움직임만 다른 사람에게 안 보이고, 내일 다시 보여요\."/, '하루 몫이 요금의 선으로 읽히지 않게');
   // 채팅 단추 · 칸 · 목록은 훅이 켜져 있을 때만 준다(officeLiveHook 테스트). 화면은 자리만 내준다
   for (const part of ['{live.button}', '{live.overlay}', '{live.panel}']) assert.equal(bare.split(part).length - 1, 1, part);
   assert.match(bare, /\{live\.overlay\}\n\s*<\/div>\n/, '.office-main 의 맨 끝');
