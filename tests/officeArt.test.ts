@@ -406,7 +406,7 @@ test('OA-8: the preview keeps the pictures as one more value per account, with t
   // the preview's bridge reads and writes them for the account that is logged in
   const bridge = readFileSync(new URL('../src/mocks/devElectronAPI.ts', import.meta.url), 'utf8');
   assert.match(bridge, /officeArtGet: async \(\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); const saved = readPreviewOfficeArt\(window\.localStorage, actor\.id\); assertCurrent\(\); return saved; \},/);
-  assert.match(bridge, /officeArtPut: async \(saved\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); assertCurrent\(\); writePreviewOfficeArt\(window\.localStorage, actor\.id, saved\); \},/);
+  assert.match(bridge, /officeArtPut: async \(saved, as\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(as\); assertCurrent\(\); writePreviewOfficeArt\(window\.localStorage, actor\.id, saved\); \},/);
 });
 
 test('my fart colour rides in the same file: kept when chosen, absent until then, refused when it is not a colour', () => {
