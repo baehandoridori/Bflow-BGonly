@@ -43,7 +43,7 @@ function element(tag: string): FakeElement {
       return sent;
     },
     heard: () => [...listeners].filter(([, list]) => list.length > 0).map(([type]) => type),
-    setAttribute() {}, appendChild() {}, remove() {}, getContext: () => paper(),
+    setAttribute() {}, appendChild() {}, remove() {}, classList: { add() {}, remove() {} }, getContext: () => paper(),
     getBoundingClientRect: () => ({ left: 0, top: 0, right: WIDTH, bottom: HEIGHT, width: WIDTH, height: HEIGHT }),
     setPointerCapture(this: FakeElement, id: number) { this.captured = id; }, hasPointerCapture(this: FakeElement, id: number) { return this.captured === id; },
     releasePointerCapture(this: FakeElement) { this.captured = null; },

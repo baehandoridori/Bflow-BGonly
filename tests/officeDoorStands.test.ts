@@ -16,6 +16,8 @@ import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import { OFFICE_RAIL_HEIGHT, officeDoorTop } from '../src/features/office/domain/officeWallSkins.ts';
 import type { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { createProbeScene } from './helpers/officeSpaceProbe.ts';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 
 // 4차 4-2: a wall that hides me is lowered to a kerb — the door in it (frame and leaf) keeps standing.
 // Before, the frame and the leaf hung in the group that is lowered, so the door went away with the wall and only a gap in the kerb was left.
@@ -326,9 +328,65 @@ test('F beside an ordinary door to the space next door (office ↔ terrace) walk
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /private doorBeside\(\): ReturnType<typeof officeSpaceDoorBeside> \{\r?\n\s*return this\.viewSpace === null \|\| !this\.spaceDoors\.length \? null : officeSpaceDoorBeside\(this\.grid, this\.spaceDoors, this\.viewSpace, this\.walker\);/);
   assert.match(stage, /way: way \? way\.portal\.id : null, door: this\.doorBeside\(\)\?\.door\.id \?\? null,/);
-  assert.match(stage, /else if \(action\.type === 'walk'\) \{ const door = this\.doorBeside\(\); if \(door\) this\.walkTo\(door\.beyond\.x, door\.beyond\.z\); \}/);
+  assert.match(stage, /else if \(action\.type === 'walk'\) \{ const door = this\.doorBeside\(\); if \(door && this\.walkTo\(door\.beyond\.x, door\.beyond\.z\)\) this\.keys\.clear\(\); \}/);
   assert.match(stage, /const walkOut = action\?\.type === 'walk' \? this\.doorBeside\(\) : null;[\s\S]{0,420}?: walkOut \? \{ way: officeSpaceName\(walkOut\.to\) \}/);
   assert.doesNotMatch(stage, /로 가는 문`/);
+});
+
+/** A key, as the window hears it. */
+const key = (run: OfficeStageRun, type: 'keydown' | 'keyup', code: string) => run.glass.fire(type, { code, key: code, repeat: false, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false });
+
+test('F beside the door with a move key still down walks through it all the same: the held key does not throw the way away, and nothing stays pressed', async () => {
+  // before: the way was made, and the very next frame the held key dropped it — the line said 'F 테라스로' and F did nothing
+  const cases = [
+    { label: 'S into the wall beside the door', from: { x: 3.3, z: 5 }, held: ['KeyS'], frames: 20, out: 1 },
+    { label: 'past it along the wall, D', from: { x: 1, z: 5.6 }, held: ['KeyD'], frames: 20, out: 1 },
+    { label: 'past it along the wall, A', from: { x: 4, z: 5.6 }, held: ['KeyA'], frames: 20, out: 1 },
+    { label: 'two keys, into the corner of the frame', from: { x: 1.2, z: 5 }, held: ['KeyS', 'ArrowRight'], frames: 10, out: 1 },
+    { label: 'from the terrace, W into the wall', from: { x: 3.4, z: 6.9 }, held: ['KeyW'], frames: 15, out: 0 },
+  ];
+  for (const { label, from, held, frames, out } of cases) {
+    let prompt = '';
+    const run = await runOfficeStage({ onPrompt: (text) => { prompt = text; } }, office('glass')), me = () => run.dev.stats().me;
+    run.dev.place(from.x, from.z, 'D');
+    run.frames(80);
+    for (const code of held) key(run, 'keydown', code);
+    run.frames(frames);
+    assert.deepEqual([prompt, run.dev.stats().space.here], [out ? 'F 테라스로' : 'F 실내로', 1 - out], label);
+    // F, and the hand stays on the move keys until long after I am through
+    key(run, 'keydown', 'KeyF');
+    key(run, 'keyup', 'KeyF');
+    run.frames(150);
+    assert.deepEqual([me().x, me().z, run.dev.stats().space.here], [2.5, out ? 6.5 : 5.5, out], `${label}: at the front on the other side`);
+    // let go of, the keys are free again: nothing walks on by itself, and the next press walks
+    for (const code of held) key(run, 'keyup', code);
+    run.frames(30);
+    assert.deepEqual([me().x, me().z, me().moving], [2.5, out ? 6.5 : 5.5, false], label);
+    key(run, 'keydown', 'KeyD');
+    run.frames(10);
+    assert.ok(me().x > 2.9, `${label}: ${me().x}`);
+    key(run, 'keyup', 'KeyD');
+    run.frames(30);
+    assert.equal(me().moving, false);
+  }
+});
+
+test('F that finds no way through the door takes nothing away: the held key goes on walking', async () => {
+  // squeezed in beside a bin on the terrace, with a cabinet inside right before the next cell: the door is near and free, but my own cell is not
+  const props = [{ id: 'p-1', kind: 'cabinet', x: 3.5, z: 4.5, rot: 3 }, { id: 'p-2', kind: 'bin', x: 2, z: 7, rot: 2 }] as OfficeLayout['props'];
+  const walked = async (press: boolean) => {
+    const run = await runOfficeStage({}, { ...office('glass'), props });
+    run.dev.place(3.191, 7.11, 'R');
+    run.frames(80);
+    key(run, 'keydown', 'KeyD');
+    run.frames(2);
+    if (press) key(run, 'keydown', 'KeyF');
+    run.frames(20);
+    return run.dev.stats().me.x;
+  };
+  const plain = await walked(false);
+  assert.ok(plain > 4, String(plain));
+  assert.equal(await walked(true), plain);
 });
 
 test('the door F offers is one that can be walked through: not a blocked one, not one of the room behind a wall', () => {

@@ -1378,7 +1378,8 @@ export class OfficeStage {
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'way') this.passWay();
     // 걸어서 넘는 문 곁: 그 문을 지나 건너편 문 앞까지 걷는다(문 너머를 누른 것과 같은 길).
-    else if (action.type === 'walk') { const door = this.doorBeside(); if (door) this.walkTo(door.beyond.x, door.beyond.z); }
+    // 걸어가며 눌렀으면 누르고 있던 이동키를 비운다 — 남겨 두면 바로 다음 장에서 그 키가 길을 버려 F 가 아무 일도 하지 않는다.
+    else if (action.type === 'walk') { const door = this.doorBeside(); if (door && this.walkTo(door.beyond.x, door.beyond.z)) this.keys.clear(); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
   }
