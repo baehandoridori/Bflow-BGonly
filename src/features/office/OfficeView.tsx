@@ -210,6 +210,8 @@ export default function OfficeView() {
   const [viewNear, setViewNear] = useState(() => viewNearKept ?? 0);
   const viewNearRef = useRef(viewNear);
   viewNearRef.current = viewNear;
+  // 이 화면에서 실제로 먹는 거리(무대가 알린다 — 고른 거리가 갈 수 있는 끝을 넘으면 그 끝). 시점 패널에 적는 글만 이것을 쓴다.
+  const [viewNearShown, setViewNearShown] = useState(viewNear);
   /** 아직 저장하지 않은 시점(과 방향 · 거리)과, 그것을 저장할 때를 기다리는 타이머. */
   const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn; near: number }) | null>(null);
   const viewTimer = useRef<number | null>(null);
@@ -495,7 +497,7 @@ export default function OfficeView() {
       stage = new OfficeStage(host, {
         deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
         // 마우스로 시점 조작: 오른쪽 단추로 끌기 · 휠은 값을 알려 오고, 가운데 단추는 '처음으로'를 청한다.
-        viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewReset: resetView,
+        viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewNear: setViewNearShown, onViewReset: resetView,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
@@ -644,7 +646,7 @@ export default function OfficeView() {
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} onClose={closeMyDesk} />
       )}
       {viewOpen && (
-        <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
+        <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} nearShown={viewNearShown} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}
         />
       )}

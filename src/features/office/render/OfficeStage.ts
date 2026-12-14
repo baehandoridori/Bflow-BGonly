@@ -147,6 +147,11 @@ export interface OfficeStageOptions {
    * 표시와 저장). held 면 아직 끄는 중이다 — 표시만 따라가고, 저장은 손을 뗀 뒤(held 가 거짓인 알림)에 한다.
    */
   onViewMouse?: (angle: OfficeViewAngle, turn: OfficeTurn, near: number, held: boolean) => void;
+  /**
+   * 이 화면에서 실제로 먹는 거리가 달라졌다: 고른 거리를 갈 수 있는 끝으로 자른 값이다(그 끝은 창의 크기와 모니터에 따라 다르다).
+   * 처음 그릴 때 한 번 알리고, 그 뒤로는 달라질 때만 알린다. 시점 패널에 적는 글이 쓴다 — 저장하는 것은 고른 거리다.
+   */
+  onViewNear?: (near: number) => void;
   /** 무대에서 가운데 단추를 눌렀다: 시점을 처음으로 돌려 달라(시점 패널의 '처음으로'와 같은 길). */
   onViewReset?: () => void;
   /** 그래픽 연결이 끊겨 더 그릴 수 없게 됐을 때. */
@@ -1610,6 +1615,7 @@ export class OfficeStage {
     const { deviceW, deviceH } = this;
     if (deviceW === 0 || deviceH === 0) { this.view = null; return; }
     const limits = this.zoomLimits();
+    if (limits.near !== this.nearTold) { this.nearTold = limits.near; this.options.onViewNear?.(limits.near); }
     this.zoomStep = Math.max(limits.min, Math.min(this.zoomStep, limits.max));
     const zoom = officeNearView(limits.base, limits.near - this.zoomStep), scale = zoom.scale;
     const view = { scale, minify: zoom.minify, ...officeLowResView(deviceW, deviceH, scale) };
@@ -1662,6 +1668,8 @@ export class OfficeStage {
 
   /** 고른 거리(기본에서 가까이 + · 멀리 - 간 단계 — domain/officeCamera.ts 의 '거리'). 꾸미는 동안의 물러나기(zoomStep)는 여기서부터 센다. */
   private viewNear = 0;
+  /** 마지막으로 알린 '먹는 거리'(onViewNear). 아직 알린 적이 없으면 null. */
+  private nearTold: number | null = null;
   /** 거리를 바꾼 뒤 옮겨 가는 중인 정도: 지금 화면이 담는 범위 ÷ 새 거리가 담는 범위. 다 왔으면 1. */
   private nearSpan = 1;
 
@@ -1715,9 +1723,9 @@ export class OfficeStage {
 
   /**
    * 오른쪽 단추를 누르고 있는 동안의 것(단추를 뗄 때까지 둔다): 누른 자리(x · y)와 그때의 각도 · 기울기(yaw · tilt), 문턱을 넘어 정말
-   * 끈 것인지(moved), 단추는 아직 눌려 있지만 끌기는 이미 끝냈는지(done — 끄는 사이 키로 방향을 골랐거나 무엇이 열렸다), 끄는 동안 값을
-   * 알린 적이 있는지(told), 시작할 때 고른 방향과 시점(turn0 · angle0 — 달라진 것이 없으면 끝낼 때 알리지 않는다), 어중간한 각도를
-   * 그리는지(free — 움직임 '최소'면 거짓: 90도씩 바로 넘어간다).
+   * 끈 것인지(moved), 단추는 아직 눌려 있지만 끌기는 이미 끝냈는지(done — 끄는 사이 키로 방향을 골랐거나 무엇이 열렸다 · 글자를 치는 칸이
+   * 포커스를 놓지 않아 받지 않기로 했다), 끄는 동안 값을 알린 적이 있는지(told), 시작할 때 고른 방향과 시점(turn0 · angle0 — 달라진
+   * 것이 없으면 끝낼 때 알리지 않는다), 어중간한 각도를 그리는지(free — 움직임 '최소'면 거짓: 90도씩 바로 넘어간다).
    */
   private viewDrag: {
     id: number; x: number; y: number; yaw: number; tilt: number; moved: boolean; done: boolean; told: boolean;
@@ -1761,9 +1769,8 @@ export class OfficeStage {
 
   /** 오른쪽 단추를 눌렀다: 끌기를 준비한다. 문턱을 넘겨 끌기 전에는 아무것도 바꾸지 않는다(그냥 눌렀다 떼면 예전과 같다). */
   private readonly onViewDown = (event: PointerEvent): void => {
-    if (event.button !== 2 || this.viewDrag || this.lost || !this.view) return;
-    // 무엇이 열려 있거나 글자를 치는 칸에 포커스가 있으면 받지 않는다(이 누름으로 포커스는 무대로 온다 — 다음부터 받는다).
-    if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) return;
+    // 무엇이 열려 있으면 받지 않는다. 글자를 치는 칸은 여기서 보지 않는다: 포커스는 이 누름이 끝나야 무대로 온다(문턱을 넘을 때 본다).
+    if (event.button !== 2 || this.viewDrag || this.lost || !this.view || this.open !== null) return;
     // 움직임 '최소'가 아니면 지금 그리던 각도에서 이어 잡는다(Q · E 로 돌던 중이어도 그 자리에서).
     const free = !this.reduce;
     this.viewDrag = {
@@ -1784,6 +1791,8 @@ export class OfficeStage {
     let at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, drag.moved);
     if (!at.moved) return;
     if (!drag.moved) {
+      // 누른 뒤에도 글자를 치는 칸이 포커스를 쥐고 있으면 이 누름은 끌기가 아니다(단추를 뗄 때까지).
+      if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) { drag.done = true; return; }
       // 문턱을 넘은 이때부터 끈 것이다. 누른 뒤로 Q · E 의 돌기나 시점이 더 옮겨 갔으면 지금의 값에서 잡는다(뒤로 튀지 않게).
       drag.moved = true;
       drag.yaw = drag.free ? this.yaw : this.turn;
@@ -1854,13 +1863,14 @@ export class OfficeStage {
 
   /**
    * 가운데 단추: 시점을 처음으로 돌려 달라고 알린다(시점 패널의 '처음으로'와 같은 길 — OfficeView 가 한다). 누르면 켜지는 자동 스크롤
-   * (끌어서 넘기는 화살표)은 기본 동작을 막아 끈다. 그러면 포커스도 오지 않으므로 무대로 직접 가져온다(다른 단추로 무대를 누른 것과 같게).
+   * (끌어서 넘기는 화살표)은 기본 동작을 막아 끈다. 그러면 포커스도 오지 않으므로 무대로 직접 가져온다(다른 단추로 무대를 누른 것과 같게) —
+   * 받아도 되는지는 그 뒤에 본다(글자를 치던 칸은 이 누름으로 떠났다).
    */
   private readonly onViewPress = (event: MouseEvent): void => {
     if (event.button !== 1) return;
     event.preventDefault();
-    const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
     this.host.focus({ preventScroll: true });
+    const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
     // 다른 단추를 누른 채 함께 눌린 것은 세지 않는다(가구를 끌거나 시점을 끄는 도중에 화면이 되돌아가지 않게).
     if (!free || this.viewDrag || this.lost || (event.buttons & ~4)) return;
     // 꾸미는 동안 휠로 물러나 있었으면 그것도 처음으로(저장하는 값이 아니라 여기서 바로 되돌린다).

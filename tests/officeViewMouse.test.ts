@@ -9,6 +9,7 @@ import {
   OFFICE_VIEW_DRAG_HOLD, OFFICE_VIEW_DRAG_START, OFFICE_VIEW_DRAG_TILT_PX, OFFICE_VIEW_DRAG_TILT_SLACK, OFFICE_VIEW_DRAG_TURN_PX, OFFICE_VIEW_DRAG_TURN_SLACK, OFFICE_VIEW_MOUSE_HELP,
   OFFICE_VIEW_WHEEL_STEP, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewReset, officeViewWheelStep,
 } from '../src/features/office/domain/officeViewMouse.ts';
+import { officeKeyOwner } from '../src/features/office/domain/officeInput.ts';
 import { officeNearFromPrefs, officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from '../src/features/office/officeViewPrefs.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -167,6 +168,10 @@ test('the stage\'s mouse is off while something is open over it and while words 
   assert.equal(officeViewMouseFree(false, { tagName: 'DIV', isContentEditable: true }), false);
   assert.equal(officeViewMouseFree(false, { tagName: 'INPUT', type: 'range' }), true);
   assert.equal(officeViewMouseFree(false, { tagName: 'BUTTON' }), true);
+  // a closed list holds the focus after something was picked in it, but nothing is being typed (its keys are still its own)
+  assert.equal(officeViewMouseFree(false, { tagName: 'SELECT' }), true);
+  assert.equal(officeKeyOwner(false, { tagName: 'SELECT' }), 'field');
+  assert.equal(officeViewMouseFree(true, { tagName: 'SELECT' }), false);
 });
 
 test('the distance is kept with the view on this PC: absent when it is the first one, and a wrong value costs only itself', async () => {
@@ -196,8 +201,10 @@ test('the stage: only the right button drags, only the canvas hears it, and a dr
   const stage = read('src/features/office/render/OfficeStage.ts');
   const body = (name: string) => { const at = stage.indexOf(name); assert.ok(at > 0, name); return stage.slice(at, stage.indexOf('\n  }', at)); };
   const down = body('private readonly onViewDown ='), move = body('private readonly onViewMove ='), end = body('private endViewDrag(): void {'), drop = body('private dropViewDrag(): void {');
-  assert.match(down, /if \(event\.button !== 2 \|\| this\.viewDrag \|\| this\.lost \|\| !this\.view\) return;/);
-  assert.ok(down.indexOf('officeViewMouseFree(this.open !== null') > 0 && down.indexOf('officeViewMouseFree(this.open !== null') < down.indexOf('this.viewDrag = {'));
+  assert.match(down, /if \(event\.button !== 2 \|\| this\.viewDrag \|\| this\.lost \|\| !this\.view \|\| this\.open !== null\) return;/);
+  // (who has the focus is asked once the hand has moved: the press itself brings it to the stage — tests/officeViewMouseStage.test.ts)
+  assert.doesNotMatch(down, /officeViewMouseFree/);
+  assert.ok(move.indexOf('if (!drag.moved) {') > 0 && move.indexOf('officeViewMouseFree(this.open !== null') > move.indexOf('if (!drag.moved) {') && move.indexOf('officeViewMouseFree(this.open !== null') < move.indexOf('drag.moved = true;'));
   assert.match(down, /this\.canvas\.setPointerCapture\(event\.pointerId\)/, 'let go outside the window, it still ends');
   // the button is already up (let go where it was not heard): the drag is over. One that was ended stays ended until the button is up.
   assert.ok(move.indexOf('if (!(event.buttons & 2)) { this.dropViewDrag(); return; }') > 0);

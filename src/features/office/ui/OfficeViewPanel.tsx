@@ -31,6 +31,8 @@ interface OfficeViewPanelProps {
   turn: OfficeTurn;
   /** 거리(기본에서 가까이 + · 멀리 - 간 단계). */
   near: number;
+  /** 이 화면에서 실제로 먹는 거리 — 적는 글은 이것이다. 고른 거리가 이 화면에서 갈 수 있는 끝을 넘을 때만 near 와 다르다. */
+  nearShown: number;
   /** instant: 막대를 끄는 중이라 바로 그 시점으로(true), 아니면 부드럽게 옮겨 간다. */
   onChange: (next: OfficeViewAngle, instant: boolean) => void;
   onTurn: (next: OfficeTurn) => void;
@@ -60,7 +62,7 @@ export function officeNearLabel(near: number): string {
   return near === 0 ? '기본' : near > 0 ? `가까이 ${near}단계` : `멀리 ${-near}단계`;
 }
 
-export function OfficeViewPanel({ angle, turn, near, onChange, onTurn, onNear, onReset, seatNames, onSeatNames, onSettle, onClose, covered = false }: OfficeViewPanelProps) {
+export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn, onNear, onReset, seatNames, onSeatNames, onSettle, onClose, covered = false }: OfficeViewPanelProps) {
   const id = useId(), picked = officeViewPresetOf(angle), isDefault = officeViewSame(angle, OFFICE_VIEW_DEFAULT) && turn === 0 && near === 0;
   // Esc 로 닫는다(막대나 단추에 포커스가 있어도 — 이 패널 안에는 Esc 를 따로 쓰는 것이 없다). 보드나 내 자리 화면이 위에 열려 있는
   // 동안에는 듣지 않는다: Esc 는 가장 안쪽 것부터 닫는다(그것이 닫힌 뒤의 Esc 가 이 패널을 닫는다).
@@ -95,7 +97,7 @@ export function OfficeViewPanel({ angle, turn, near, onChange, onTurn, onNear, o
       </section>
       <section aria-labelledby={`${id}-near`}>
         <DecoHead id={`${id}-near`} title="거리">
-          <span className="office-view-north" role="status">{officeNearLabel(near)}</span>
+          <span className="office-view-north" role="status">{officeNearLabel(nearShown)}</span>
         </DecoHead>
         <div className="office-deco-row office-view-turn">
           <button type="button" className="office-deco-btn" onClick={() => onNear(-1)}>멀리</button>

@@ -115,9 +115,14 @@ export function officeViewReset(angle: OfficeViewAngle, turn: OfficeTurn, near: 
 /**
  * 무대 위의 마우스 시점 조작(오른쪽 끌기 · 휠 · 가운데 단추)을 받아도 되는가 — 키의 주인 규칙(domain/officeInput.ts 의 officeKeyOwner)과
  * 같은 생각이다: 사무실 위에 무엇이 열려 있으면(보드 · 내 자리 화면 · 내 책상 패널) 받지 않고, 글자를 치는 칸에 포커스가 있어도 받지
- * 않는다(무대를 한 번 눌러 그 칸을 벗어난 뒤에 받는다). 막대 · 단추처럼 글자를 치지 않는 칸은 막지 않는다 — 시점 막대를 키보드로
- * 맞추다가 바로 마우스로 돌릴 수 있다. 패널과 창 위에서는 애초에 무대에 닿지 않는다(무대의 캔버스에만 붙인다).
+ * 않는다. 막대 · 단추 · 목록에서 고르는 칸처럼 글자를 치지 않는 칸은 막지 않는다 — 시점 막대를 키보드로 맞추다가, 꾸미기에서 방을
+ * 고르다가 바로 마우스로 돌릴 수 있다(키는 다르다: 고르는 칸의 방향키 · 글자키는 그 칸의 것이다).
+ * 패널과 창 위에서는 애초에 무대에 닿지 않는다(무대의 캔버스에만 붙인다).
+ *
+ * 언제 묻는가: 무대를 누르면 포커스가 무대로 온다(치던 글은 그때 칸을 떠나며 적용된다). 그래서 누르는 것 — 오른쪽 끌기와 가운데 단추 — 은
+ * 포커스가 온 **뒤에** 묻는다(끌기는 문턱을 넘을 때). 누르기 전의 칸으로 물으면 칸을 만진 바로 뒤의 첫 끌기가 조용히 버려진다.
+ * 휠은 포커스를 옮기지 않으므로 굴릴 때 그대로 묻는다: 글자를 치는 동안에는 받지 않는다.
  */
 export function officeViewMouseFree(open: boolean, focused: Parameters<typeof isOfficeTextEntry>[0]): boolean {
-  return !open && !isOfficeTextEntry(focused);
+  return !open && (!isOfficeTextEntry(focused) || focused?.tagName?.toUpperCase() === 'SELECT');
 }

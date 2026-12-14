@@ -1,0 +1,127 @@
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+import * as three from 'three';
+import { DEFAULT_OFFICE_LAYOUT } from '../../src/shared/officeLayout.ts';
+import type { OfficeLayout } from '../../src/shared/officeLayout.ts';
+import { OfficeArtStore, emptyOfficeArtLibrary } from '../../src/features/office/domain/officeArtStore.ts';
+import { OfficeDecoStore } from '../../src/features/office/domain/officeDecoStore.ts';
+import type { OfficeDevHandle, OfficeStage, OfficeStageOptions } from '../../src/features/office/render/OfficeStage.ts';
+
+/**
+ * The real stage (render/OfficeStage.ts) without a screen: the file itself, bundled, with a renderer that draws nothing, a page made of
+ * plain objects and a clock the test moves by hand. What is checked is what the stage does — events in, values and calls out — so a line
+ * that ties two parts together cannot go missing unnoticed. Pictures are not checked here (that is done in the app's own engine).
+ */
+
+type Listener = (event: never) => void;
+interface FakeElement {
+  tagName: string; style: Record<string, string>; hidden: boolean; className: string; clientWidth: number; clientHeight: number; captured: number | null;
+  addEventListener(type: string, listener: Listener, options?: unknown): void; removeEventListener(type: string, listener: Listener): void;
+  fire(type: string, event?: object): { defaultPrevented: boolean };
+  [name: string]: unknown;
+}
+export interface OfficePress { x: number; y: number; button?: number; buttons?: number }
+
+const WIDTH = 1280, HEIGHT = 720;
+/** A drawing context on which every call is allowed and nothing happens. */
+const paper = (): unknown => new Proxy({}, { get: (own: Record<string, unknown>, name: string) => name in own ? own[name] : name === 'measureText' ? (text: string) => ({ width: text.length * 8 })
+  : name === 'getImageData' || name === 'createImageData' ? (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) })
+  : name === 'createLinearGradient' || name === 'createPattern' ? () => ({ addColorStop() {} }) : () => undefined, set: (own: Record<string, unknown>, name: string, value) => { own[name] = value; return true; } });
+
+function element(tag: string): FakeElement {
+  const listeners = new Map<string, Listener[]>();
+  return {
+    tagName: tag.toUpperCase(), style: {}, hidden: false, className: '', clientWidth: WIDTH, clientHeight: HEIGHT, width: 1, height: 1, captured: null,
+    addEventListener(type, listener) { const list = listeners.get(type) ?? []; if (!list.includes(listener)) list.push(listener); listeners.set(type, list); },
+    removeEventListener(type, listener) { listeners.set(type, (listeners.get(type) ?? []).filter((one) => one !== listener)); },
+    fire(type, event = {}) {
+      const sent = { type, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...event };
+      for (const listener of [...(listeners.get(type) ?? [])]) listener(sent as never);
+      return sent;
+    },
+    setAttribute() {}, appendChild() {}, remove() {}, getContext: () => paper(),
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: WIDTH, bottom: HEIGHT, width: WIDTH, height: HEIGHT }),
+    setPointerCapture(this: FakeElement, id: number) { this.captured = id; }, hasPointerCapture(this: FakeElement, id: number) { return this.captured === id; },
+    releasePointerCapture(this: FakeElement) { this.captured = null; },
+  };
+}
+
+let bundled: Promise<string> | null = null;
+/** The stage's own file as one script (three stays outside, so that only its renderer is stood in for). Built once. */
+const stageScript = () => bundled ??= build({
+  entryPoints: [fileURLToPath(new URL('../../src/features/office/render/OfficeStage.ts', import.meta.url))],
+  bundle: true, format: 'cjs', platform: 'neutral', write: false, external: ['three'], define: { 'import.meta.env.DEV': 'true' },
+}).then((result) => result.outputFiles[0].text);
+
+export interface OfficeStageRun {
+  stage: OfficeStage; deco: OfficeDecoStore; dev: OfficeDevHandle; canvas: FakeElement;
+  /** What the stage told the screen, in order: [name, ...values]. */
+  told: unknown[][];
+  /** The page: who holds the focus. Pressing the stage moves it there unless `keepsFocus` is set. */
+  page: { focused: { tagName: string; type?: string; isContentEditable?: boolean } | null; keepsFocus: boolean; width: number; height: number };
+  /** Lets this many frames pass (a sixtieth of a second each). A frame the stage did not ask for does not come. */
+  frames(count: number): void;
+  /** Is another frame asked for? (false: the stage rests) */
+  asks(): boolean;
+  /** The window got another size. */
+  resize(width: number, height: number): void;
+  press(at: OfficePress): void; move(at: OfficePress): void; release(at: OfficePress): void;
+  /** The right button, held from a to b in steps and not let go. */
+  sweep(from: OfficePress, to: OfficePress, steps?: number): void;
+  wheel(deltaY: number): void;
+}
+
+export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, layout: OfficeLayout = DEFAULT_OFFICE_LAYOUT): Promise<OfficeStageRun> {
+  const require = createRequire(import.meta.url);
+  const page: OfficeStageRun['page'] = { focused: null, keepsFocus: false, width: WIDTH, height: HEIGHT };
+  const told: OfficeStageRun['told'] = [], made: FakeElement[] = [];
+  const host = element('div'), glass = element('window'), root = element('html');
+  Object.assign(host, { focus: () => { if (!page.keepsFocus) page.focused = host; } });
+  const fit = (to: FakeElement) => { to.clientWidth = page.width; to.clientHeight = page.height; to.getBoundingClientRect = () => ({ left: 0, top: 0, right: page.width, bottom: page.height, width: page.width, height: page.height }); };
+  const fakeDocument = {
+    createElement: (tag: string) => { const one = element(tag); made.push(one); return one; }, documentElement: root, body: element('body'),
+    get activeElement() { return page.focused; }, visibilityState: 'visible', hidden: false, hasFocus: () => true, addEventListener() {}, removeEventListener() {},
+  };
+  let now = 1000, handle = 0, onResize: (() => void) | null = null;
+  let asked: { id: number; call: (at: number) => void } | null = null;
+  class FakeRenderer {
+    autoClear = true; outputColorSpace = ''; capabilities = { getMaxAnisotropy: () => 1 }; info = { memory: { geometries: 0, textures: 0 }, render: { calls: 1 } };
+    getContext() { return { isContextLost: () => false, getFramebufferAttachmentParameter: () => 24 }; }
+    setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} setClearColor() {} clear() {} render() {} dispose() {} forceContextLoss() {}
+  }
+  Object.assign(glass, { devicePixelRatio: 1 });
+  const module = { exports: {} as { OfficeStage: typeof OfficeStage } };
+  const scope: Record<string, unknown> = {
+    module, exports: module.exports, require: (name: string) => name === 'three' ? { ...three, WebGLRenderer: FakeRenderer } : require(name), window: glass, document: fakeDocument,
+    ResizeObserver: class { constructor(call: (entries: unknown[]) => void) { onResize = () => call([]); } observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    getComputedStyle: () => ({ backgroundColor: 'rgb(15, 17, 23)', fontFamily: 'sans-serif' }), performance: { now: () => now },
+    requestAnimationFrame: (call: (at: number) => void) => { asked = { id: ++handle, call }; return handle; }, cancelAnimationFrame: (id: number) => { if (asked?.id === id) asked = null; },
+  };
+  new Function(...Object.keys(scope), await stageScript())(...Object.values(scope));
+  const deco = new OfficeDecoStore({ initial: { layout, mySeat: null }, canEdit: true }), tell = (name: string) => (...values: unknown[]) => { told.push([name, ...values]); };
+  const stage = new module.exports.OfficeStage(host as unknown as HTMLElement, {
+    deco, art: new OfficeArtStore({ initial: emptyOfficeArtLibrary() }), reduceMotion: false, onContextLost: () => {},
+    onViewMouse: tell('mouse'), onViewReset: tell('reset'), onViewNear: tell('near'), onViewTurn: tell('turn'), ...options,
+  });
+  const canvas = made.find((one) => one.tagName === 'CANVAS') as FakeElement;
+  const pointer = (at: OfficePress) => ({ pointerId: 1, clientX: at.x, clientY: at.y, button: at.button ?? -1, buttons: at.buttons ?? 0 });
+  const run: OfficeStageRun = {
+    stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, told, page,
+    frames(count) { for (let i = 0; i < count && asked; i++) { const { call } = asked; asked = null; now += 1000 / 60; call(now); } },
+    asks: () => asked !== null,
+    resize(width, height) { page.width = width; page.height = height; fit(host); fit(canvas); onResize?.(); },
+    // as the browser does it: pointerdown, then mousedown, then (unless that was prevented) the focus goes to what was pressed
+    press(at) { canvas.fire('pointerdown', pointer(at)); if (!canvas.fire('mousedown', pointer(at)).defaultPrevented) (host.focus as () => void)(); },
+    move(at) { canvas.fire('pointermove', pointer(at)); },
+    release(at) { canvas.fire('pointerup', pointer(at)); },
+    sweep(from, to, steps = 10) {
+      run.press({ ...from, button: 2, buttons: 2 });
+      for (let i = 1; i <= steps; i++) { run.move({ x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps, buttons: 2 }); run.frames(1); }
+    },
+    wheel(deltaY) { canvas.fire('wheel', { deltaY, ctrlKey: false, metaKey: false }); },
+  };
+  run.frames(120);
+  return run;
+}
