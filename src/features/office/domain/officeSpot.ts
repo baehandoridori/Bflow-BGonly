@@ -20,8 +20,8 @@ export interface OfficeDeskThing { id: string; index: number; kind: string; name
 
 /** 꺼진 화면의 색: 낙서의 빈 점, 휴가로 꺼진 모니터, 창의 그림판 바탕. */
 export const OFFICE_SCREEN_DARK = '#141824';
-/** F 가 닿는 남의 책상: 책상의 가장자리까지(칸). */
-export const OFFICE_SPOT_REACH = 0.9;
+/** F 가 닿는 남의 책상: 책상의 가장자리까지(칸). 물건에 손이 닿는 거리(OFFICE_THINGS.reach)와 같다 — 반 칸에 걸친 책상은 곁의 칸 가운데가 꼭 한 칸이라, 더 짧으면 바닥을 눌러 곁에 가도 닿지 않는다. */
+export const OFFICE_SPOT_REACH = 1.1;
 
 type Doodles = ReadonlyMap<string, OfficeDoodle>;
 type Stickies = ReadonlyMap<string, readonly OfficeSticky[]>;

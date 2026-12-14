@@ -222,6 +222,10 @@ test('물건: 놓고 옮기고 제자리로 — 상태에 바로 적히고, 서�
   assert.deepEqual(me.state().loose, [[MATE, 'mug', -3, 2, 1, 1], [MATE, 'mug', 1, 2, 7, 7]]);
   await me.sync.setLoose([MATE, 'mug', -3, 2], null);
   assert.deepEqual(me.state().loose, [[MATE, 'mug', 1, 2, 7, 7]]);
+  // 자정을 넘긴 뒤 처음 놓았다: 어제의 자리를 이어 쥐지 않는다(무대가 제자리로 돌린 것이 바닥에 다시 나타난다).
+  at.clock.time += 86_400_000;
+  await me.sync.setLoose([MATE, 'pot', 4, 2], { x: 3, z: 3 });
+  assert.deepEqual(me.state().loose, [[MATE, 'pot', 4, 2, 3, 3]]);
   me.sync.dispose();
 });
 

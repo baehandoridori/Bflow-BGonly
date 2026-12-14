@@ -632,7 +632,9 @@ export class OfficeSceneSync {
     if (!set || !this.loose || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
     const cents = (value: number) => Math.round(value * 100) / 100 + 0;
     return this.jot(() => set(of, at), () => {
-      const others = (this.loose ?? []).filter((row) => of.some((part, n) => row[n] !== part));
+      // 자정을 넘겨 처음 적는 것이면 쥔 목록은 어제의 것이다: 이어 쥐면 제자리로 간 물건이 바닥에 다시 나타난다.
+      const day = officeKoreanDay(this.clock.now()), others = day !== this.looseDay ? [] : (this.loose ?? []).filter((row) => of.some((part, n) => row[n] !== part));
+      this.looseDay = day;
       this.loose = at ? [...others, [...of, cents(at.x), cents(at.z)]] : others;
     });
   }
