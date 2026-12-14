@@ -49,9 +49,14 @@ import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoFile';
+import { OFFICE_PANEL_SIZE_DEFAULT } from './domain/officePanelSize';
+import type { OfficePanelSize } from './domain/officePanelSize';
+import { officePanelSizeFromPrefs, saveOfficePanelSize } from './officePanelPrefs';
+import { saveOfficeNotesSeen } from './officePrefsWrite';
 import type { OfficeTurn } from './domain/officeTurn';
+import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
-import { officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
+import { officeNearFromPrefs, officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
@@ -90,6 +95,8 @@ const VIEW_SAVE_MS = 400;
 let viewAngleKept: OfficeViewAngle | null = null;
 /** 이 실행에서 마지막으로 본 방향(오른쪽으로 90도씩 돌린 횟수). */
 let viewTurnKept: OfficeTurn | null = null;
+/** 이 실행에서 마지막으로 본 거리(기본에서 가까이 + · 멀리 - 간 단계). */
+let viewNearKept: number | null = null;
 /** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
 let calendarPrimedFor: string | null = null;
 
@@ -191,6 +198,9 @@ export default function OfficeView() {
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
+  /** 꾸미기 패널의 크기('크게 보기'와 그때의 폭 — ui/OfficePanelSize.tsx). 이 PC 에 기억한다. 직접 바꾼 뒤에는 늦게 읽힌 설정으로 덮지 않는다. */
+  const [decoSize, setDecoSize] = useState<OfficePanelSize>(OFFICE_PANEL_SIZE_DEFAULT);
+  const decoSizeTouched = useRef(false);
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
   const [seatNames, setSeatNames] = useState(false);
   /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
@@ -203,8 +213,14 @@ export default function OfficeView() {
   const [viewTurn, setViewTurn] = useState<OfficeTurn>(() => viewTurnKept ?? 0);
   const viewTurnRef = useRef(viewTurn);
   viewTurnRef.current = viewTurn;
-  /** 아직 저장하지 않은 시점(과 방향)과, 그것을 저장할 때를 기다리는 타이머. */
-  const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn }) | null>(null);
+  // 거리(기본에서 가까이 + · 멀리 - 간 단계). 시점 · 방향과 함께 이 PC 에 기억한다.
+  const [viewNear, setViewNear] = useState(() => viewNearKept ?? 0);
+  const viewNearRef = useRef(viewNear);
+  viewNearRef.current = viewNear;
+  // 이 화면에서 실제로 먹는 거리(무대가 알린다 — 고른 거리가 갈 수 있는 끝을 넘으면 그 끝). 시점 패널에 적는 글만 이것을 쓴다.
+  const [viewNearShown, setViewNearShown] = useState(viewNear);
+  /** 아직 저장하지 않은 시점(과 방향 · 거리)과, 그것을 저장할 때를 기다리는 타이머. */
+  const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn; near: number }) | null>(null);
   const viewTimer = useRef<number | null>(null);
   useEffect(() => {
     let alive = true;
@@ -218,6 +234,7 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      if (!decoSizeTouched.current) setDecoSize(officePanelSizeFromPrefs(prefs));
       if (!seatNamesTouched.current) setSeatNames(officeSeatNamesFromPrefs(prefs));
       // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
       // 설정 파일이 읽히지 않은 날에는 이 실행에서 보던 시점을 둔다.
@@ -230,6 +247,10 @@ export default function OfficeView() {
         viewTurnKept = turn;
         setViewTurn(turn);
         stageRef.current?.setViewTurn(turn, true);
+        const near = officeNearFromPrefs(prefs);
+        viewNearKept = near;
+        setViewNear(near);
+        stageRef.current?.setViewNear(near, true);
       }
       setPrefsReady(true);
     });
@@ -244,6 +265,16 @@ export default function OfficeView() {
       if (ok) { prefsExisted.current = true; return; }
       setStartAtDesk(!next);
       say('설정을 저장하지 못했어요.');
+    });
+  }, [say]);
+  /** 꾸미기 패널의 크기를 바꿨다(단추 · 손잡이를 끌고 놓음 — 끄는 동안에는 오지 않는다): 화면이 먼저 따라오고, 이 PC 에 한 번 적는다. */
+  const changeDecoSize = useCallback((next: OfficePanelSize) => {
+    decoSizeTouched.current = true;
+    setDecoSize(next);
+    // 시점 · 자리 이름과 같은 길로 적는다(있던 설정 파일이 이번에 읽히지 않으면 적지 않는다). 쓰지 못하면 알린다 — 보이는 것은 그대로 둔다.
+    void saveOfficePanelSize({ load: loadPreferences, save: savePreferences }, 'deco', next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('패널 크기를 저장하지 못했어요. 다음에 열면 예전 크기로 보여요.');
     });
   }, [say]);
   const changeSeatNames = useCallback((next: boolean) => {
@@ -274,7 +305,7 @@ export default function OfficeView() {
     setViewAngle(next);
     stageRef.current?.setViewAngle(next, instant);
     // (방향은 이 실행에서 마지막으로 고른 값으로: '처음으로'는 시점과 방향을 잇달아 바꾼다 — 그 사이에 화면은 아직 다시 그려지지 않았다.)
-    viewUnsaved.current = { ...next, turn: viewTurnKept ?? viewTurnRef.current };
+    viewUnsaved.current = { ...next, turn: viewTurnKept ?? viewTurnRef.current, near: viewNearKept ?? viewNearRef.current };
     if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
     viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
@@ -282,7 +313,7 @@ export default function OfficeView() {
   const keepViewTurn = useCallback((next: OfficeTurn) => {
     viewTurnKept = next;
     setViewTurn(next);
-    viewUnsaved.current = { ...(viewAngleKept ?? viewAngleRef.current), turn: next };
+    viewUnsaved.current = { ...(viewAngleKept ?? viewAngleRef.current), turn: next, near: viewNearKept ?? viewNearRef.current };
     if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
     viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
@@ -291,6 +322,31 @@ export default function OfficeView() {
     stageRef.current?.setViewTurn(next);
     keepViewTurn(next);
   }, [keepViewTurn]);
+  /**
+   * 마우스로 시점을 바꿨다(무대가 알린다 — 오른쪽 단추로 끌기 · 휠 · 패널의 거리 단추): 패널의 표시가 바로 따라가고, 저장은 시점과
+   * 같은 길로 한 번 한다. 끄는 동안(held)에는 적지 않고, 손을 뗀 뒤(휠은 굴리기를 멈춘 뒤) VIEW_SAVE_MS 가 지나면 적는다.
+   */
+  const keepViewMouse = useCallback((angle: OfficeViewAngle, turn: OfficeTurn, near: number, held: boolean) => {
+    viewAngleKept = angle;
+    setViewAngle(angle);
+    viewTurnKept = turn;
+    setViewTurn(turn);
+    viewNearKept = near;
+    setViewNear(near);
+    viewUnsaved.current = { ...angle, turn, near };
+    if (viewTimer.current !== null) { window.clearTimeout(viewTimer.current); viewTimer.current = null; }
+    if (!held) viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
+  }, [saveViewAngle]);
+  /** 시점 패널의 거리 단추: 휠 한 칸과 같은 길이다(무대가 옮기고 keepViewMouse 로 알려 온다). */
+  const stepViewNear = useCallback((step: -1 | 1) => stageRef.current?.nearBy(step), []);
+  /** 시점을 처음으로(시점 패널의 '처음으로' · 무대의 가운데 단추가 같은 길이다): 기본 시점으로 부드럽게, 방향과 거리도 처음으로. */
+  const resetView = useCallback(() => {
+    const angle = viewAngleKept ?? viewAngleRef.current, turn = viewTurnKept ?? viewTurnRef.current;
+    const back = officeViewReset(angle, turn, viewNearKept ?? viewNearRef.current);
+    if (back.angle) changeViewAngle(back.angle, false);
+    if (back.turn !== null) changeViewTurn(back.turn);
+    if (back.near !== null) { stageRef.current?.setViewNear(back.near); keepViewMouse(back.angle ?? angle, back.turn ?? turn, back.near, false); }
+  }, [changeViewAngle, changeViewTurn, keepViewMouse]);
   // 사무실을 나갈 때 아직 저장하지 않은 시점이 있으면 기다리지 않고 저장한다.
   useEffect(() => saveViewAngle, [saveViewAngle]);
   /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
@@ -423,10 +479,7 @@ export default function OfficeView() {
     setNotesSeen(latestNote);
     // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못해도 알리지 않는다(다음에 열 때 다시 적는다).
     // 사람이 누른 일이 아니라 스스로 적는 값이라, 있던 파일이 이번에 읽히지 않았으면 적지 않는다(다른 설정을 지우지 않게).
-    void loadPreferences().then((existing) => {
-      if (!existing && prefsExisted.current) return false;
-      return savePreferences({ ...(existing ?? {}), officeNotesSeen: { ...(existing?.officeNotesSeen ?? {}), [userId]: latestNote } });
-    }).catch(() => undefined);
+    void saveOfficeNotesSeen({ load: loadPreferences, save: savePreferences }, userId, latestNote, prefsExisted.current);
   }, [noticeOpen, prefsReady, userId, noticeState.status, latestNote]);
   const noticeFresh = useMemo(
     () => (prefsReady && !noticeOpen ? officeNotesFreshCount(noticeState.notes, notesSeen, userId) : 0),
@@ -458,6 +511,8 @@ export default function OfficeView() {
     try {
       stage = new OfficeStage(host, {
         deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
+        // 마우스로 시점 조작: 오른쪽 단추로 끌기 · 휠은 값을 알려 오고, 가운데 단추는 '처음으로'를 청한다.
+        viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewNear: setViewNearShown, onViewReset: resetView,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
@@ -482,7 +537,7 @@ export default function OfficeView() {
       airSignal.set(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, keepViewTurn]);
+  }, [attempt, store, art, desk, say, airSignal, keepViewTurn, keepViewMouse, resetView]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -574,9 +629,9 @@ export default function OfficeView() {
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
         {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}
         <div className="office-foot">
-          {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). */}
+          {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). 저장하지 못했다는 알림은 그보다 먼저 보인다(잠깐). */}
           {problem === 'none' && (editing
-            ? <p className="office-hint" role="status">{edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
+            ? <p className="office-hint" role="status">{notice || edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
             : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT)}</p>)}
           {quickShown && (
             <nav className="office-quick" aria-label="바로 열기">
@@ -599,14 +654,14 @@ export default function OfficeView() {
           </div>
         )}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} onClose={closeChar} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} onClose={closeMyDesk} />
       )}
       {viewOpen && (
-        <OfficeViewPanel angle={viewAngle} turn={viewTurn} onChange={changeViewAngle} onTurn={changeViewTurn}
+        <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} nearShown={viewNearShown} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}
         />
       )}

@@ -10,6 +10,9 @@
  *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
  * - 내 자리 화면이 열려 있는 동안에는 F 가 아무 일도 하지 않는다 — 대시보드의 위젯이 글자 키를 스스로 쓴다. Esc 와 단추로 돌아온다.
  * - 다른 공간(테라스 ↔ 실내)으로 가는 문 앞이면 F 는 그 문을 지난다(way — domain/officeSpaces.ts). 그런 문은 여닫는 환기구가 아니다.
+ * - 맞닿은 다른 공간으로 난 보통 문 곁이면(걸어서 넘는 문 — door) F 는 그 문을 지나 건너편 문 앞까지 걷는다(walk). 달리 할 일이
+ *   없을 때만이다: 보드 · 창문 · 앉을 자리가 닿으면 그쪽이 먼저다(그 문은 걸어서도 넘는다).
+ * - 이동키로 걸어서 그 문을 막 넘은 참이면(walkedThrough) 그 문은 잠깐 할 일이 아니다 — 조금 늦게 누른 F 가 도로 들여보내지 않게.
  *
  * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
  */
@@ -50,6 +53,10 @@ export interface OfficeFState {
   nearSeat?: boolean;
   /** F 가 닿는, 다른 공간으로 가는 문(벽붙이 id). 없으면 null. */
   way?: string | null;
+  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(벽붙이 id — domain/officeSpaces.ts 의 officeSpaceDoorNear). 없으면 null. */
+  door?: string | null;
+  /** 이동키를 누른 채 걸어서 다른 공간으로 막 넘어온 참인지(officeWalkedThroughLeft). 그동안 door 는 할 일이 아니다. */
+  walkedThrough?: boolean;
 }
 
 export type OfficeFAction =
@@ -65,7 +72,9 @@ export type OfficeFAction =
   | { type: 'person'; id: string }
   | { type: 'sit' }
   /** 가까운 소파 · 스툴 · 벤치에 앉는다. 내 자리가 닿으면 내 자리가 먼저다. */
-  | { type: 'rest' };
+  | { type: 'rest' }
+  /** 맞닿은 다른 공간(테라스 ↔ 실내)으로 난 보통 문을 걸어서 지난다. 달리 할 일이 없을 때만. */
+  | { type: 'walk'; id: string };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -83,7 +92,24 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
   if (state.person) return { type: 'person', id: state.person };
   if (state.nearMySeat) return { type: 'sit' };
-  return state.nearSeat ? { type: 'rest' } : null;
+  if (state.nearSeat) return { type: 'rest' };
+  // 맨 끝: 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
+  return state.door && !state.walkedThrough ? { type: 'walk', id: state.door } : null;
+}
+
+/**
+ * 이동키로 걸어서 문을 넘은 뒤 이만큼(초)은, 그 키를 놓지 않는 동안 F 가 방금 넘은 문을 도로 넘지 않는다.
+ * 곧장 걸으면 0.4초, 비스듬히 걸으면 0.55초면 그 문의 곁(F 가 닿는 데)을 벗어난다 — 걸어 나가는 동안을 넉넉히 덮는 값이다.
+ */
+export const OFFICE_WALKED_THROUGH_SECONDS = 0.9;
+
+/**
+ * 그 남은 시간(초). 한 장마다 한 번 부른다: crossed 는 이번 장에 걸어서 다른 공간으로 넘었는지, walking 은 이동키로 걷고 있는지.
+ * 키를 놓으면 바로 0 이다. F · 누르기가 만든 길로 건너간 것은 이동키로 걷는 중이 아니라 여기에 들지 않는다 — 그때의 F 는 돌아오는 F 다.
+ */
+export function officeWalkedThroughLeft(left: number, crossed: boolean, walking: boolean, dt: number): number {
+  if (!walking) return 0;
+  return crossed ? OFFICE_WALKED_THROUGH_SECONDS : Math.max(0, left - dt);
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
@@ -100,7 +126,7 @@ export function officeFPrompt(
     case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
-    case 'way': return `F ${names.way ?? '테라스'}로`;
+    case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;
     case 'person': return `F ${names.person ?? '동료'}`;
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';
@@ -220,6 +246,15 @@ export function officeVentName(kind: OfficeWallItem['kind']): string {
 const alongX = (side: OfficeWallSide) => side === 'N' || side === 'S';
 
 /**
+ * 북쪽 벽의 테라스 문(벽면의 그림)이 내 캐릭터를 가리는지 — 벽과 같은 잣대(officeWallHides)를 그 문의 폭과 높이로 잰다.
+ * **문은 벽이 내려가도 서 있다**: 벽이 나를 가려 내려가도 테라스 문은 남고, 그 문이 나를 가릴 자리에 서 있는 동안만 벽과 함께 숨는다.
+ * 그리는 쪽(render/OfficeScene.ts 의 stepWalls)과 누르는 쪽(officeVentAimed)이 이 함수 하나로 정한다 — 보이는 문은 눌리고, 숨은 문은 안 눌린다.
+ */
+export function officeTerraceDoorHides(item: Pick<OfficeWallItem, 'line' | 'from' | 'to' | 'y1'>, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+  return officeWallHides({ line: item.line, from: item.from, to: item.to }, me, eye, item.y1);
+}
+
+/**
  * F 가 닿는 창문·테라스 문: 내가 서 있는 방의 바깥벽에 붙어 있고, 그 벽에서 방 안쪽으로 OFFICE_VENT_REACH 안에 서 있어야 한다.
  * 네 방향의 벽 모두 같다. 여러 개가 닿으면 내가 그 앞에 서 있는 것, 다음으로 옆으로 덜 벗어난 것.
  */
@@ -254,7 +289,8 @@ export function officeNearerOnWall(me: { x: number; z: number }, board: OfficeWa
 }
 
 /**
- * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 것, 카메라에 더 가까운 서 있는 가로 벽에
+ * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 창문(테라스 문은 내려간 벽에도 서 있다 —
+ * 그 문이 나를 가릴 때만 숨는다: officeTerraceDoorHides), 카메라에 더 가까운 서 있는 가로 벽에
  * 가려진 것은 null. 남쪽 벽에서는 턱 위의 유리 띠를 가리킨다. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
  *
  * 남쪽 턱의 띠는 벽 선이 아니라 그 너머(남쪽)의 턱 위에 얹혀 있다. 벽 선에 세운 면만으로 재면 기본 시점에서만 그림과 맞는다 —
@@ -269,7 +305,8 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
     const run = officeVentRun(grid, item);
     if (!run) continue;
     const flat = alongX(item.side);
-    if (item.side === 'N' && officeWallHides(run, me, eye)) continue;
+    // 나를 가려 내려간 벽의 창문은 벽과 함께 숨는다. 테라스 문은 서 있다 — 그 문이 나를 가릴 때만 함께 숨는다(그리는 쪽과 같은 잣대).
+    if (item.side === 'N' && officeWallHides(run, me, eye) && (item.kind !== 'terrace' || officeTerraceDoorHides(item, me, eye))) continue;
     const south = item.side === 'S', d = flat ? ray.dz : ray.dx;
     let t = Infinity;
     if (Math.abs(d) >= 1e-6) {
@@ -282,17 +319,46 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
     if (t >= bestT) continue;
     best = item; bestT = t;
   }
-  if (!best) return null;
-  // 카메라는 남쪽에 있다: 그보다 남쪽의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
-  if (Math.abs(ray.dz) < 1e-6) return best;
+  return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;
+}
+
+/** 서 있는 가로 벽(나를 가려 내려간 벽은 빼고)이 선을 자리 limit 보다 먼저 막는지. 카메라는 남쪽에 있다 — 그러면 그 뒤의 것은 가려진 것이다. */
+function standingWallBefore(grid: OfficeGrid, ray: OfficeRay, limit: number, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+  if (Math.abs(ray.dz) < 1e-6) return false;
   for (const run of grid.walls) {
     if (run.side !== 'N' || officeWallHides(run, me, eye)) continue;
     const t = (run.line - ray.oz) / ray.dz;
-    if (t <= 0 || t >= bestT - 1e-6) continue;
+    if (t <= 0 || t >= limit - 1e-6) continue;
     const x = ray.ox + t * ray.dx, y = ray.oy + t * ray.dy;
-    if (x >= run.from && x <= run.to && y >= 0 && y <= OFFICE_WALL_HEIGHT) return null;
+    if (x >= run.from && x <= run.to && y >= 0 && y <= OFFICE_WALL_HEIGHT) return true;
   }
-  return best;
+  return false;
+}
+
+// ─── 걸어서 넘는 문을 누르기 ───
+
+/** 문틀이 벽의 앞뒤로 나온 만큼(칸) — 그리는 쪽(render/OfficeScene.ts 의 문틀 기둥 · 윗막이)과 같은 값이다. */
+const DOOR_FRAME_OUT = 0.03;
+
+/**
+ * 마우스가 가리키는 보통 문: 선이 문틀이 선 자리(폭 · 높이 · 벽 두께)를 지나면 그 문이다. 여럿이면 카메라에 가까운 것, 더 가까운 서 있는
+ * 가로 벽에 가려졌으면 null. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
+ * **문 너머로 비쳐 보이는 바닥이 어디인지는 보지 않는다** — 낮춘 벽에 서 있는 문은 문틀 사이로 내가 선 방의 바닥이 보이고, 옆에서 본
+ * 문은 문 옆의 바닥이 보인다. 바닥으로만 정하면 문을 눌렀는데 방 안의 그 바닥으로 걷거나 아무 일도 없다.
+ * doors 의 y1 은 그려진 문의 높이다(난간의 문은 officeDoorTop).
+ */
+export function officeDoorAimed(grid: OfficeGrid, doors: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }, eye?: OfficeEye | null): OfficeWallItem | null {
+  const ray = aim.ray;
+  if (!ray) return null;
+  const out = OFFICE_WALL_THICKNESS / 2 + DOOR_FRAME_OUT;
+  let best: OfficeWallItem | null = null, bestT = Infinity;
+  for (const door of doors) {
+    const t = alongX(door.side)
+      ? rayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
+      : rayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
+    if (t < bestT) { best = door; bestT = t; }
+  }
+  return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;
 }
 
 // ─── 숫자키와 가장자리 단추 ───

@@ -7,16 +7,19 @@
  * 가구를 먼저 지우고(dropKind) 그림을 지운다 — 지우기는 두 번 눌러야 하고, 첫 번째에 놓아 둔 것도 사라진다고 알린다.
  */
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
 import type { OfficeArtKind } from '@/shared/officeArt';
 import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
 import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeArtStore';
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
 import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
+import { officePanelBoardUnder, officePanelThumbScale } from '../domain/officePanelSize';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { DecoHelp } from './OfficeDecoKit';
-import { OfficeTilePreview } from './OfficeFloorSection';
+import { OfficeTilePreview, officeTilePreviewHeight } from './OfficeFloorSection';
+import { useOfficePanelFit } from './OfficePanelSize';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
 const KINDS: ReadonlyArray<{ kind: OfficeArtKind; name: string; what: string }> = [
@@ -37,6 +40,8 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
   const [size, setSize] = useState(0);
   // 지우기를 한 번 누른 그림. 한 번 더 누르면 지운다. 다른 데로 가면 풀린다.
   const [doomed, setDoomed] = useState('');
+  // 패널을 크게 볼 때는 그림이 한 단계 큰 정수 배로 보인다.
+  const { roomy } = useOfficePanelFit();
   const placed = (id: string) => deco.layout.props.reduce((n, prop) => n + (prop.kind === id ? 1 : 0), 0);
   // 이 그림을 바닥 무늬로 이어 깐 방의 수.
   const tiled = (id: string) => deco.layout.rooms.reduce((n, room) => n + (room.pattern?.kind === 'art' && room.pattern.art === id ? 1 : 0), 0);
@@ -68,7 +73,7 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
             return (
               <li key={piece.id} className="office-art-card">
                 <button type="button" className="office-art-thumb" aria-pressed={edit.place === piece.id} aria-label={`${name} 놓기`} onClick={() => pick(piece)}>
-                  <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 1 : 2} />
+                  <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={officePanelThumbScale(Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 1 : 2, roomy)} />
                 </button>
                 <span className="office-art-name">{name}{count > 0 ? ` · ${count}개 놓임` : ''}{floors > 0 ? ' · 방 바닥 무늬' : ''}</span>
                 <div className="office-deco-row">
@@ -114,10 +119,12 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
  * fresh: 방금 '그리기'로 만든 그림이다(한 번도 놓인 적이 없다).
  * tileRoomId: 방 바닥에 이어 깔 타일을 그리는 중이면 그 방의 id. 이어 붙인 모습을 함께 보여 주고, 다 그리면 그 방의 바닥 무늬로 깐다.
  * 번호가 아니라 id 다 — 그리는 동안에도 무대는 꾸미기 입력을 받는다(걷어 내기 · Ctrl+Z): 앞의 방이 사라지면 번호는 다른 방이 된다.
+ * tools: 맨 위 줄의 '목록으로' 앞에 둘 것(패널의 '크게 보기' 단추). 패널을 크게 보면 그림판도 그 폭에 맞춰 커진다(점 하나가 더 큰 정수 배).
  */
-export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone }: {
-  store: OfficeDecoStore; art: OfficeArtStore; id: string; fresh: boolean; tileRoomId?: string; note: string; onDone: () => void;
+export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone, tools }: {
+  store: OfficeDecoStore; art: OfficeArtStore; id: string; fresh: boolean; tileRoomId?: string; note: string; onDone: () => void; tools?: ReactNode;
 }) {
+  const { board } = useOfficePanelFit();
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchArt(id, save),
     onColorUsed: (hex) => art.noteColor(hex),
@@ -163,9 +170,10 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone 
     <section aria-labelledby="office-art-draw">
       <div className="office-px-head">
         <h2 id="office-art-draw">{tile ? '바닥 타일 그리기' : '그림 그리기'} · {tile ? `${piece.tw}×${piece.th}칸` : officeArtName(piece)}</h2>
+        {tools}
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tile ? '돌아가기' : '목록으로'}</button>
       </div>
-      <OfficePixelPane editor={editor} art={art} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
+      <OfficePixelPane editor={editor} art={art} boardMax={officePanelBoardUnder(board, tileFor ? officeTilePreviewHeight(piece.pixels) : 0)} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
       <div className="office-deco-row office-px-done">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
       </div>

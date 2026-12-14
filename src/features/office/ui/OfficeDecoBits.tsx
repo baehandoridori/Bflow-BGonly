@@ -37,6 +37,15 @@ export function officeRoveKeys(event: ReactKeyboardEvent<HTMLElement>, cols = 0)
 }
 
 /**
+ * 격자(display:grid)에 지금 놓인 열의 수. 패널을 크게 볼 때는 칸이 들어가는 만큼 놓여(office.css 의 auto-fill) 폭에 따라 달라진다 —
+ * 위 · 아래 방향키가 한 줄씩 옮기려면 그때의 열 수를 알아야 한다. 읽지 못하면 fallback(보통 크기일 때의 열 수).
+ */
+export function officeGridCols(grid: Element, fallback: number): number {
+  const tracks = getComputedStyle(grid).gridTemplateColumns.split(' ').filter((track) => track.endsWith('px')).length;
+  return tracks > 0 ? tracks : fallback;
+}
+
+/**
  * 아무 색이나 고르는 칸. 색 고르기 창에서 끄는 동안(input)은 바로바로 보여 주고, 창을 닫았을 때(change) 한 번 저장한다.
  * React 의 onChange 는 끄는 동안에도 불리므로, 닫힘은 브라우저의 change 사건을 직접 듣는다.
  * 마우스로 연 창이 닫히면 포커스를 무대에 돌려준다(위의 규칙).

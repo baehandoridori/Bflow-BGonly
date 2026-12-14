@@ -237,6 +237,57 @@
 /* 타일을 그리는 동안의 '이어 붙인 모습' */
 .office-floor-tiled { display:flex; align-items:flex-end; gap:8px; }
 .office-floor-tiled span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+/*
+ * ── 패널 크게 보기(ui/OfficePanelSize.tsx — 4차 4-3) ── 지금은 꾸미기 패널이 쓴다. 폭은 인라인으로 오고(보통 폭이면 위의 폭 그대로),
+ * 크게 보는 동안에는 .office-deco--roomy 가 붙는다: 글자가 한 단계(12 → 13, 11 → 12) 커지고, 색 견본과 단추가 커지며, 고르기 칸은
+ * 커진 견본 그림(정수 배 — 배율은 부품이 정한다)에 맞춰 들어가는 만큼 다시 놓인다. 빈 곳만 늘어나지 않게 하는 것이 이 묶음의 일이다.
+ * 폭이 바뀔 때의 움직임은 없다(폭은 레이아웃 속성이다 — 움직임 설정이 무엇이든 바로 바뀐다). 색은 토큰만.
+ * 선택자는 모두 .office-deco--roomy 아래에 두어 위의 규칙(클래스 하나 · 둘)을 이긴다. 여기 없는 것은 보통 크기와 같다.
+ */
+/* 손잡이: aside 바로 앞에 선 폭 없는 칸. 띠는 패널의 왼쪽 가장자리를 덮는다(패널 안쪽으로 6px, 바깥으로 2px). 올리면 가장자리에 줄이 선다. */
+.office-panel-grip { position:relative; z-index:2; flex:none; width:0; }
+.office-panel-grip[data-off] { display:none; }
+.office-panel-grip-bar { position:absolute; top:0; bottom:0; left:-2px; width:8px; cursor:col-resize; touch-action:none; }
+.office-panel-grip-bar::after { content:''; position:absolute; top:0; bottom:0; left:2px; width:2px; background:rgb(var(--color-accent)); opacity:0; }
+.office-panel-grip-bar:hover::after, .office-panel-grip[data-dragging] .office-panel-grip-bar::after { opacity:1; }
+/* 머리 줄의 '크게 보기': 이름은 왼쪽, 단추는 오른쪽 끝에 모인다(그림을 그리는 동안에는 '목록으로'의 바로 앞). */
+.office-px-head > .office-panel-size { flex:none; margin-left:auto; }
+.office-deco--roomy { gap:18px; padding:16px 14px; font-size:13px; }
+.office-deco--roomy h2 { font-size:13px; }
+.office-deco--roomy :is(.office-deco-item, .office-deco-btn, .office-deco-step, .office-deco-select, .office-deco-input, .office-deco-drawer-head, .office-floor-toggle, .office-px-tool, .office-px-hex) { font-size:13px; }
+.office-deco--roomy :is(.office-deco-item span, .office-deco-dim, .office-deco-drawer-head span, .office-floor-toggle span, .office-floor-sw, .office-art-name, .office-floor-tiled span) { font-size:12px; }
+.office-deco.office-deco--roomy kbd { font-size:12px; }
+.office-deco--roomy .office-deco-btn { padding:6px 12px; }
+.office-deco--roomy .office-art-card .office-deco-btn { padding:4px 8px; font-size:12px; }
+.office-deco--roomy .office-deco-step { padding:5px 8px; }
+.office-deco--roomy .office-deco-select { padding:5px 8px; }
+.office-deco--roomy .office-deco-input { height:28px; }
+.office-deco--roomy .office-deco-drawer-head { padding:7px 10px; }
+.office-deco--roomy .office-deco-opt { grid-template-columns:32px minmax(0, 1fr); gap:8px; }
+.office-deco--roomy .office-deco-opt--wide { grid-template-columns:max-content minmax(0, 1fr); }
+.office-deco--roomy .office-deco-fold-body .office-deco-opt { grid-template-columns:48px minmax(0, 1fr); }
+.office-deco--roomy .office-deco-opt > span { line-height:28px; }
+/* 색 견본 20 → 26, 아무 색이나 고르는 칸도 같은 높이로. 도트 편집기의 색 견본은 16 → 20. */
+.office-deco--roomy .office-deco-sw { width:26px; height:26px; border-radius:7px; }
+.office-deco--roomy .office-deco-pick { width:36px; height:28px; }
+.office-deco--roomy .office-deco-swatches { gap:5px; }
+.office-deco--roomy .office-deco-color-main > .office-deco-swatches { min-height:28px; }
+.office-deco--roomy .office-px-pal { grid-template-rows:repeat(12, 20px); grid-auto-columns:20px; }
+.office-deco--roomy .office-px-pal .office-deco-sw { width:20px; height:20px; border-radius:5px; }
+/* 고르기 칸: 3칸짜리는 칸이 112px 보다 좁아지지 않는 만큼 놓인다(가구 견본은 세 배 — 90×78). 2칸짜리는 그대로 둘, 네 개짜리는 폭이 되면 한 줄에 넷(부품이 정한다). */
+.office-deco--roomy .office-deco-grid { grid-template-columns:repeat(auto-fill, minmax(112px, 1fr)); gap:8px; }
+.office-deco--roomy .office-deco-tools { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+.office-deco--roomy .office-deco-tools--four { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+.office-deco--roomy .office-deco-item { padding:8px 10px; }
+.office-deco--roomy .office-deco-grid--thumb .office-deco-item { padding:8px 6px; }
+.office-deco--roomy .office-pick-thumb { margin-bottom:4px; }
+/* 직접 그린 그림: 그림이 한 단계 큰 정수 배로 보이고, 카드는 그 그림이 들어가는 폭(150px)부터 들어가는 만큼. */
+.office-deco--roomy .office-art-list { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; }
+.office-deco--roomy .office-art-thumb { height:auto; min-height:108px; padding:6px 0; }
+/* 바닥 무늬: 견본이 두 배(128×80)로 보이고, 그것이 들어가는 폭부터 들어가는 만큼. 그린 타일의 칸도 두 배. */
+.office-deco--roomy .office-floor-grid { grid-template-columns:repeat(auto-fill, minmax(132px, 1fr)); gap:6px; }
+.office-deco--roomy .office-floor-sw { gap:4px; padding:4px 0 5px; }
+.office-deco--roomy .office-floor-tile { width:68px; height:68px; }
 
 /* ── 보드와 내 자리 ── 사무실 위에 뜨는 패널. 색은 토큰만(일정의 색 띠, 공지 게시판의 판과 종이만 그 색 그대로다 — 인라인). */
 /* 바로 열기 단추(숫자키 1~4). 오른쪽 아래 — 가운데 아래는 앱의 알림 자리, 왼쪽 아래는 안내 글이다. */
