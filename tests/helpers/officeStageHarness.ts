@@ -67,7 +67,9 @@ export interface OfficeStageRun {
   /** What the stage told the screen, in order: [name, ...values]. */
   told: unknown[][];
   /** The page: who holds the focus. Pressing the stage moves it there unless `keepsFocus` is set. */
-  page: { focused: { tagName: string; type?: string; isContentEditable?: boolean; closest?(selector: string): unknown; matches?(selector: string): boolean } | null; keepsFocus: boolean; width: number; height: number };
+  page: { focused: { tagName: string; type?: string; isContentEditable?: boolean; closest?(selector: string): unknown; matches?(selector: string): boolean } | null; keepsFocus: boolean; width: number; height: number;
+    /** How wide one letter of page text is and how tall its line (null: text takes no room). */
+    letters: { w: number; h: number } | null };
   /** Lets this many frames pass (a sixtieth of a second each). A frame the stage did not ask for does not come. */
   frames(count: number): void;
   /** Is another frame asked for? (false: the stage rests) */
@@ -91,13 +93,19 @@ export interface OfficeStageRun {
 
 export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, layout: OfficeLayout = DEFAULT_OFFICE_LAYOUT): Promise<OfficeStageRun> {
   const require = createRequire(import.meta.url);
-  const page: OfficeStageRun['page'] = { focused: null, keepsFocus: false, width: WIDTH, height: HEIGHT };
+  const page: OfficeStageRun['page'] = { focused: null, keepsFocus: false, width: WIDTH, height: HEIGHT, letters: null };
   const told: OfficeStageRun['told'] = [], made: FakeElement[] = [];
   const host = element('div'), glass = element('window'), root = element('html'), doc = element('document');
   Object.assign(host, { focus: () => { if (!page.keepsFocus) page.focused = host; } });
   const fit = (to: FakeElement) => { to.clientWidth = page.width; to.clientHeight = page.height; to.getBoundingClientRect = () => ({ left: 0, top: 0, right: page.width, bottom: page.height, width: page.width, height: page.height }); };
+  const words = (one: FakeElement): string => one.textContent + one.kids.map(words).join('');
   const fakeDocument = {
-    createElement: (tag: string) => { const one = element(tag); made.push(one); return one; }, documentElement: root, body: element('body'),
+    createElement: (tag: string) => {
+      const one = element(tag);
+      Object.defineProperties(one, { offsetWidth: { get: () => words(one).length * (page.letters?.w ?? 0) }, offsetHeight: { get: () => page.letters?.h ?? 0 } });
+      made.push(one);
+      return one;
+    }, documentElement: root, body: element('body'),
     get activeElement() { return page.focused; }, visibilityState: 'visible', hidden: false, hasFocus: () => true, addEventListener: doc.addEventListener, removeEventListener: doc.removeEventListener,
   };
   let now = 1000, handle = 0, onResize: (() => void) | null = null;
@@ -142,7 +150,6 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     focus(to) { if (page.focused) glass.fire('focusout', { target: page.focused }); page.focused = to; if (to) glass.fire('focusin', { target: to }); },
     async hide(hidden) { fakeDocument.visibilityState = hidden ? 'hidden' : 'visible'; fakeDocument.hidden = hidden; doc.fire('visibilitychange'); await new Promise((done) => setTimeout(done, 5)); },
     texts(className) {
-      const words = (one: FakeElement): string => one.textContent + one.kids.map(words).join('');
       return made.filter((one) => !one.gone && one.className.split(' ').includes(className)).map((one) => ({ text: words(one), shown: !one.hidden, at: one.style.transform ?? '' }));
     },
   };

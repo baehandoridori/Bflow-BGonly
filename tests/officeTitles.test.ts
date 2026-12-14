@@ -183,6 +183,48 @@ test('내 머리 위: 칭호를 정했을 때만 이름표가 뜨고, 걸으면 
   run.stage.dispose();
 });
 
+/** 떠 있는 글들의 네모(글자 하나 12 x 20). */
+const boxes = (run: OfficeStageRun, className: string) => run.texts(className).filter((one) => one.shown).map(({ text, at }) => {
+  const [, x, y] = /^translate\((-?\d+)px, (-?\d+)px\)/.exec(at)!.map(Number);
+  return { text, x, y, w: text.length * 12, h: 20 };
+});
+const covered = (run: OfficeStageRun) => {
+  const all = [...boxes(run, 'office-person-name'), ...boxes(run, 'office-bubble')];
+  return all.flatMap((a, i) => all.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && a.y > b.y - b.h && a.y - a.h < b.y).map((b) => `${a.text} x ${b.text}`));
+};
+
+test('긴 칭호 곁의 말: 내 짧은 말도 앞사람의 말도 이름표를 덮지 않고, 말이 떴다고 이름표가 움직이지 않는다', async () => {
+  const LONG: OfficeTitle = { text: '커피 중독자 모임 회장', tone: 1 };
+  const run = await runOfficeStage({ myId: 'u1', members: [member('u2', '장삐쭈', LONG), member('u3', '허혜원')], nameOf: (id) => (id === 'u1' ? '배한솔' : null) }, DEFAULT_OFFICE_LAYOUT);
+  run.page.letters = { w: 12, h: 20 };
+  run.dev.place(6.2, 8.5, 'R');
+  const stand = (...at: Array<[u: string, x: number, z: number]>) => { run.stage.applyLive({ t: 'here', people: at.map(([u, x, z]) => ({ s: u.padEnd(8, '0'), u, at: { v: 1, x, z, k: 's', d: 'D' } })) }); run.frames(60); };
+  const say = (text: string) => boxes(run, 'office-bubble').find((one) => one.text === text);
+  // 칭호가 없는 나 · 칭호를 단 나
+  for (const mine of [null, FART]) {
+    run.stage.setMyTitle(mine);
+    stand(['u2', 7.2, 8.5]);
+    assert.equal(run.stage.fart(), true);
+    run.frames(3);
+    assert.ok(say('뿡~'));
+    assert.deepEqual(covered(run), []);
+    run.frames(600);
+  }
+  // 앞에 선 허혜원이 말하고, 대각선 뒤에 긴 칭호가 있다
+  run.stage.setMyTitle(null);
+  run.dev.place(12, 8.5, 'L');
+  stand(['u2', 6.6, 7.9], ['u3', 5.8, 8.5]);
+  const still = boxes(run, 'office-person-name');
+  run.stage.sayOf('u3', '점심 뭐 먹어요?'); run.frames(2);
+  assert.deepEqual([covered(run), boxes(run, 'office-person-name')], [[], still]);
+  // 뒤에 선 사람만 말하면 제 이름표 바로 위다: 있지도 않은 자리를 비워 두지 않는다
+  run.frames(600);
+  run.stage.sayOf('u2', '저도요'); run.frames(2);
+  const own = boxes(run, 'office-person-name').find((one) => one.text.endsWith('장삐쭈'))!;
+  assert.equal(own.y - own.h - say('저도요')!.y, 4);
+  run.stage.dispose();
+});
+
 // ─── 서버 글과 옛 앱 ───
 
 const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');

@@ -549,7 +549,7 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
   background:radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--status-adjust) 30%, transparent), color-mix(in srgb, var(--status-adjust) 78%, transparent)); }
 /* 담배 연기가 절반을 넘는 방: 같은 자리의 기운이 회색이다. */
 .office-haze--smoke { background:radial-gradient(ellipse at 50% 55%, rgb(var(--color-text-secondary) / 0.3), rgb(var(--color-text-secondary) / 0.78)); }
-/* 내 머리 위의 말풍선(뿡~, 콜록). 자리는 무대가 옮긴다. */
+/* 머리 위의 말풍선(채팅 · 뿡~ · 콜록 — render/officePeople.ts). 자리는 무대가 옮긴다. */
 .office-bubble { position:absolute; left:0; top:0; padding:2px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card) / 0.95);
   color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; }
 .office-bubble[hidden] { display:none; }

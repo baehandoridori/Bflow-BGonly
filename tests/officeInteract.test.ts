@@ -380,7 +380,7 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.match(stage, /this\.ventItems = doors\.size \? items\.filter\(\(item\) => !doors\.has\(item\.id\)\) : items;/);
   // while only gas moves, a frame is drawn only when the calculation ran; the loop rests once the cloud is gone
   assert.match(stage, /if \(this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged\) \{ this\.mustDraw = false; this\.draw\(\); \}/);
-  assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| this\.sayLeft > 0 \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);
+  assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);
   // the time the loop slept is made up on the next frame, without a timer of the stage's own
   assert.match(stage, /if \(this\.gasClock > 0 && slept > 0\.25\) gas\.settle\(slept\);/);
 });

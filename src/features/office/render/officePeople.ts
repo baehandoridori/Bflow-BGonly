@@ -51,7 +51,7 @@ export interface OfficePeopleAround {
   me: string;
   sitting: string | null;
   walker: Pick<OfficeWalker, 'x' | 'z'>;
-  /** 내가 놀이 중이면 그 모습(뜬 높이와 누운 각). */
+  /** 내가 뜬 높이(놀이 · 들썩임)와 누운 각. */
   pose?: Pick<OfficePose, 'lift' | 'roll'> | null;
 }
 
@@ -80,7 +80,7 @@ export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left
 const HEAD_UP = 1.4, FACE_UP = 0.9;
 /** 몸이 도는 축(발에서 몸의 가운데까지)과 몸 너비의 절반(칸). */
 const MIDDLE_UP = 0.75, HALF_WIDE = 0.37;
-/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지(내 말풍선도 같은 값을 쓴다 — OfficeStage). 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
+/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지. 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
 export const officeHeadUp = (roll = 0): number => (roll === 0 ? HEAD_UP : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
 /** 글끼리, 글과 무대 가장자리 사이의 틈(px). */
 const GAP = 4;
@@ -114,21 +114,23 @@ const sameArt = (a: OfficeArt | null, b: OfficeArt | null) => a === b || (!!a &&
   return one === other || (one.w === other.w && one.h === other.h && one.data.every((value, i) => value === other.data[i]));
 }));
 
+/** 글 하나가 차지하는 네모: x 가운데 · y 아래 끝(화면의 점)과 크기. */
+interface TextBox { x: number; y: number; w: number; h: number }
+
 /**
- * 겹치는 말풍선을 위로 쌓는다. 받는 것은 저마다의 자리(x 가운데 · y 아래 끝, 화면의 점)와 크기, 주는 것은 새 아래 끝이다. 화면에서 더
- * 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이 그 위로 올라간다.
+ * 겹치는 글을 위로 쌓는다. 주는 것은 저마다의 새 아래 끝이다. 화면에서 더 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이
+ * 그 위로 올라간다. still 은 벌써 놓여 움직이지 않는 것들(말풍선에게는 이름표)이다: 모두가 그것을 비킨다.
  */
-export function officeStackSpeeches(boxes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
-  const bottoms = boxes.map((box) => box.y), placed: number[] = [];
+export function officeStackSpeeches(boxes: readonly TextBox[], still: readonly TextBox[] = []): number[] {
+  const bottoms = boxes.map((box) => box.y), placed = [...still];
   for (const at of boxes.map((_, i) => i).sort((a, b) => boxes[b].y - boxes[a].y)) {
-    const box = boxes[at];
+    const { x, w, h } = boxes[at];
     for (;;) {
-      const under = placed.find((other) => Math.abs(boxes[other].x - box.x) < (boxes[other].w + box.w) / 2
-        && bottoms[at] > bottoms[other] - boxes[other].h - GAP && bottoms[at] - box.h < bottoms[other] + GAP);
-      if (under === undefined) break;
-      bottoms[at] = bottoms[under] - boxes[under].h - GAP;
+      const under = placed.find((other) => Math.abs(other.x - x) < (other.w + w) / 2 && bottoms[at] > other.y - other.h - GAP && bottoms[at] - h < other.y + GAP);
+      if (!under) break;
+      bottoms[at] = under.y - under.h - GAP;
     }
-    placed.push(at);
+    placed.push({ x, y: bottoms[at], w, h });
   }
   return bottoms;
 }
@@ -150,8 +152,8 @@ export class OfficePeople {
   /** 남이 앉아 있는 자리(id → 어떻게 그린 사람인지). */
   private sat: ReadonlyMap<string, 'walk' | 'seat'> = new Map();
   private layer: { root: HTMLElement; names: HTMLElement; says: HTMLElement } | null = null;
-  /** 내 머리 위의 이름표(칭호를 정했을 때만). up 은 곁의 이름표에 밀려 올라간 만큼(px). */
-  private mine: { text: string; title: OfficeTitle; name: Tag | null; up: number } | null = null;
+  /** 내 머리 위의 이름표(칭호를 정했을 때만). */
+  private mine: { text: string; title: OfficeTitle; name: Tag | null } | null = null;
 
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
@@ -163,12 +165,9 @@ export class OfficePeople {
   /** 내 이름과 칭호. 칭호가 있을 때만 준다 — null 이면 지금까지처럼 내 머리 위에는 아무것도 없다. */
   self(mine: { name: string; title: OfficeTitle } | null): void {
     const name = this.mine?.name ?? null;
-    this.mine = mine && { text: mine.name, title: mine.title, name, up: 0 };
+    this.mine = mine && { text: mine.name, title: mine.title, name };
     if (!mine) name?.el.remove();
   }
-
-  /** 내 이름표가 머리 위에서 차지하는 높이(px). 떠 있지 않으면 0 — 내 말풍선('뿡~')을 그만큼 올린다. */
-  selfHeight(): number { return officeTagRoom(this.mine?.name) + (this.mine?.up ?? 0); }
 
   /** 통로의 소식 하나. 보이는 것이 달라질 수 있는 소식이면 true. */
   apply(event: OfficeLiveEvent): boolean {
@@ -355,7 +354,7 @@ export class OfficePeople {
     return this.speak(id, text, false);
   }
 
-  /** 남의 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
+  /** 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 나도 된다. 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
   quip(id: string, text: string): void {
     if (this.speaking(id)) return;
     this.hush(id);
@@ -436,20 +435,18 @@ export class OfficePeople {
       if (!head || !name.text) { put(name, ''); return []; }
       return [{ id, name, x: head.x, y: head.y, w: name.w, h: name.h }];
     });
-    // 칭호가 붙은 이름표는 길어서 곁에 선 사람의 것을 덮는다: 하나라도 있으면 말풍선과 같은 규칙으로 겹치는 것을 위로 쌓고, 말풍선도 그 위로
-    // 비킨다. 칭호가 하나도 없으면 예전 그대로 머리 바로 위다.
+    // 칭호가 붙은 이름표는 길어서 곁에 선 사람의 것을 덮는다: 하나라도 있으면 말풍선과 같은 규칙으로 겹치는 것을 위로 쌓고, 말풍선은 그렇게 놓인
+    // 이름표들을 비킨다(말풍선이 떴다고 이름표가 움직이지는 않는다). 칭호가 하나도 없으면 예전 그대로 머리 바로 위다.
     const piles = shown.some(({ name }) => name.mark);
-    (piles ? officeStackSpeeches(shown) : shown.map(({ y }) => y)).forEach((y, i) => {
-      put(shown[i].name, place(shown[i].x, y));
-      if (shown[i].name === mine?.name) mine.up = shown[i].y - y;
-    });
+    if (piles) officeStackSpeeches(shown).forEach((y, i) => { shown[i].y = y; });
+    for (const { name, x, y } of shown) put(name, place(x, y));
     const up = [...this.speeches].flatMap(([id, speech]) => {
       const head = heads.get(id), half = speech.w / 2 + GAP;
       if (!head) { put(speech, ''); return []; }
-      const name = id === me ? mine?.name : this.stood.get(id)?.name;
-      return [{ speech, x: Math.max(half, Math.min(rect.width - half, head.x)), y: head.y - officeTagRoom(name), w: speech.w, h: speech.h }];
+      const tag = shown.find((one) => one.id === id);
+      return [{ speech, x: Math.max(half, Math.min(rect.width - half, head.x)), y: (tag ?? head).y - officeTagRoom(tag), w: speech.w, h: speech.h }];
     });
-    officeStackSpeeches(piles ? [...shown, ...up] : up).slice(piles ? shown.length : 0).forEach((y, i) => put(up[i].speech, place(up[i].x, Math.max(y, up[i].h + GAP))));
+    officeStackSpeeches(up, piles ? shown : []).forEach((y, i) => put(up[i].speech, place(up[i].x, Math.max(y, up[i].h + GAP))));
     return this.speeches.size > 0;
   }
 

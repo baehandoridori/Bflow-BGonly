@@ -180,6 +180,23 @@ test('한 번짜리 일: 내 것은 붙어 있는 동안 통로로, 남의 것�
   assert.deepEqual(deeds, []);
 });
 
+test('담배를 문 채 사무실을 떠나면 통로가 놓이기 전에 껐다고 한 번 알린다. 벌써 껐거나 다 탔거나 문 적이 없으면 알리지 않는다', async () => {
+  const smoke = (t: number): OfficeLiveDeed => ({ v: 1, k: 'k', t });
+  const leave = async (...before: Array<OfficeLiveDeed | number>) => {
+    const { enter, link, timers, deeds } = fixture();
+    await enter();
+    for (const one of before) { if (typeof one === 'number') await timers.pass(one); else link.deed(one); }
+    deeds.length = 0;
+    link.dispose();
+    link.deed(smoke(0)); // 무대는 그다음에 치워진다
+    return deeds;
+  };
+  assert.deepEqual(await leave(smoke(40), 10_000), [smoke(0)]);
+  assert.deepEqual(await leave(smoke(40), smoke(0)), []);
+  assert.deepEqual(await leave(smoke(40), 40_000), []);
+  assert.deepEqual(await leave(), []);
+});
+
 test('열린 창문: 무대를 새로 세우면 지금 열려 있는 것들을 한 번에 넣어 준다. 아무도 만진 적이 없으면 넣지 않는다', async () => {
   const world = fixture();
   await world.enter();

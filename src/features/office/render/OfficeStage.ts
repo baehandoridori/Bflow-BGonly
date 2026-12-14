@@ -125,12 +125,12 @@ import { officeTitleSame } from '../domain/officeTitles';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
-import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
+import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene } from './OfficeScene';
 import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
-import { OFFICE_HOP_SECONDS, OFFICE_QUIP_SECONDS, OfficePeople, officeHeadUp, officeHopLift } from './officePeople';
+import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
@@ -513,9 +513,7 @@ export class OfficeStage {
   private lineHere: ReadonlySet<string> = new Set();
   /** 내 캐릭터가 벽 너머로 비춰 보이는 중인지(점검용 — 정하는 곳은 scene.stepSeeThrough). */
   private seeThrough = false;
-  /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
-  private bubble: HTMLDivElement | null = null;
-  private sayLeft = 0;
+  /** 짙은 가스 속에서 다음 기침까지 잰 시간(초). */
   private coughT = 0;
   private shownAir: OfficeAir | null = null;
   /** 마지막으로 알린 '내가 선 방'. 방을 다시 지으면 null 로 돌려 한 번 더 알린다. */
@@ -585,26 +583,17 @@ export class OfficeStage {
     canvas.setAttribute('aria-hidden', 'true');
     host.appendChild(canvas);
     this.canvas = canvas;
-    // 내 머리 위의 말풍선. 꾸밈이라 읽어 주지 않는다(공기의 단계는 화면 위의 표시가 알린다).
-    const bubble = document.createElement('div');
-    bubble.className = 'office-bubble';
-    bubble.setAttribute('aria-hidden', 'true');
-    bubble.hidden = true;
-    host.appendChild(bubble);
-    this.bubble = bubble;
     let renderer: WebGLRenderer;
     try {
       // 저전력 그래픽을 먼저 고른다 — AE·Moho 가 쓰는 그래픽카드를 차지하지 않게.
       renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
     } catch (error) {
       canvas.remove();
-      bubble.remove();
       throw error;
     }
     if (renderer.getContext().isContextLost()) {
       renderer.dispose();
       canvas.remove();
-      bubble.remove();
       throw new Error('WebGL context is not available.');
     }
     this.renderer = renderer;
@@ -651,7 +640,7 @@ export class OfficeStage {
     this.movers = [this.walker];
     this.people = new OfficePeople({
       scene: this.scene, host,
-      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.myPose }),
+      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: { lift: officeHopLift(this.hop) + (this.myPose?.lift ?? 0), roll: this.myPose?.roll ?? 0 } }),
       project: (x, y, z, up) => this.project(x, y, z, up),
       poseOf: (id) => this.play?.poseOf(id) ?? null,
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
@@ -1139,11 +1128,8 @@ export class OfficeStage {
    */
   sayOf(userId: string, text: string): void {
     if (this.disposed || !this.people || !this.loop) return;
-    if (this.people.say(userId, text)) {
-      // 내 말은 '뿡~' 자리에 뜬다.
-      if (userId === this.myId) this.sayLeft = 0;
-      this.stir();
-    } else if (userId !== this.myId) this.options.onSpeechAway?.(userId, text);
+    if (this.people.say(userId, text)) this.stir();
+    else if (userId !== this.myId) this.options.onSpeechAway?.(userId, text);
   }
 
   /**
@@ -1265,28 +1251,11 @@ export class OfficeStage {
     return true;
   }
 
-  /** 내 머리 위에 잠깐 뜨는 말풍선. */
+  /** 내 머리 위에 잠깐 뜨는 말('뿡~' · '콜록' · '후우~'). 남의 것과 같은 층에 놓여 곁의 이름표 · 말풍선을 비킨다. 그리지 않는 동안에는 띄우지 않는다. */
   private say(text: string): void {
-    // 내가 한 말(채팅)이 떠 있으면 그것이 먼저다.
-    if (!this.bubble || this.people?.speaking(this.myId)) return;
-    this.bubble.textContent = text;
-    this.sayLeft = OFFICE_QUIP_SECONDS;
+    if (!this.loop) return;
+    this.people?.quip(this.myId, text);
     this.wake();
-  }
-
-  /** 말풍선을 내 캐릭터 머리 위에 놓는다(카메라를 맞춘 뒤에 부른다). 시간이 다 되면 감춘다. */
-  private placeBubble(dt: number, lift: number): void {
-    const bubble = this.bubble;
-    if (!bubble || (this.sayLeft <= 0 && bubble.hidden)) return;
-    this.sayLeft -= dt;
-    // 사람은 화면을 향해 선 그림이라 시점이 어떻든 화면에서 같은 키다. 풍선은 발에서 화면의 위쪽으로 그 키만큼 올린다
-    // (세계의 높이로 올리면 위에서 내려다볼 때 발치로 내려오고, 옆에서 볼 때는 머리 위로 뜬다).
-    const at = this.sayLeft > 0 ? this.project(this.walker.x, (this.seatId ? SEATED_DROP : 0) + lift, this.walker.z, officeHeadUp(this.myPose?.roll)) : null;
-    if (!at) { bubble.hidden = true; this.sayLeft = 0; return; }
-    const rect = this.host.getBoundingClientRect();
-    // 내 이름표(칭호를 정했을 때만)가 떠 있으면 그 위에 놓는다.
-    bubble.style.transform = `translate(${Math.round(at.x - rect.left)}px, ${Math.round(at.y - rect.top) - (this.people?.selfHeight() ?? 0)}px) translate(-50%, -100%)`;
-    bubble.hidden = false;
   }
 
   /** 내가 선 방의 공기가 앞서 알린 것과 달라졌으면 알린다. */
@@ -1408,8 +1377,6 @@ export class OfficeStage {
     this.deco.setHere(() => null);
     this.deco.setSeen(null);
     this.gas = null;
-    this.bubble?.remove();
-    this.bubble = null;
     this.resizeObserver?.disconnect();
     this.themeObserver?.disconnect();
     window.removeEventListener('keydown', this.onKeyDown);
@@ -2032,7 +1999,6 @@ export class OfficeStage {
     const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? [])], dt, this.reduce, { me: this.walker, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
-    this.placeBubble(dt, lift);
     const talking = !!this.people?.layTags(dt);
     this.stepActs();
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
@@ -2047,7 +2013,7 @@ export class OfficeStage {
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
     // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
-    this.busy = active || (!!gas && gas.live) || this.sayLeft > 0 || (this.shownAir?.level ?? 0) > 0;
+    this.busy = active || (!!gas && gas.live) || (this.shownAir?.level ?? 0) > 0;
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
     if (others?.moving || talking || playing.busy) this.busy = true;
