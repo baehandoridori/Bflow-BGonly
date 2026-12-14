@@ -103,6 +103,7 @@ const SYNC = {
   arts: { now: { 'art-s11-1': 2, 'art-f11-2': 3 }, changed: [{ id: 'art-f11-2', data: 'AAAA' }] },
   people: { now: { alice: [2, 1], owner: [0, 4] }, desks: { alice: null }, avatars: { owner: { D: 'x' } } },
   chat: { day: '2026-12-14', lines: [{ id: 7, clientId: 'c', userId: 'alice', name: '앨리스', body: '안녕', at: ACCESS.savedAt }] },
+  titles: { alice: { text: '방구대장', tone: 1 } },
 };
 
 test('읽기의 답: 그대로 읽히고, 번호만 온 답에는 배치 칸이 없으며, 배치가 아직 없으면 번호 0 이다', () => {
@@ -111,6 +112,7 @@ test('읽기의 답: 그대로 읽히고, 번호만 온 답에는 배치 칸이 
   const same = readOfficeSync({ ...SYNC, scene: bare, chat: null })!;
   assert.deepEqual([same.scene, same.chat], [bare, null]);
   assert.equal('layout' in same.scene, false, "'배치가 안 왔다'와 '배치가 비었다'를 가를 수 있어야 한다");
+  assert.equal(readOfficeSync({ ...SYNC, titles: undefined })!.titles, null, '칭호 칸이 없는 답(옛 서버)');
   // 배치 안의 잘못은 여기서 판단하지 않는다: 온 그대로 두고 쓰는 쪽이 검사한다(null 도 '왔다').
   assert.equal('layout' in readOfficeSync({ ...SYNC, scene: { ...bare, layout: null } })!.scene, true);
   assert.deepEqual(readOfficeSync({ ...SYNC, scene: { version: 0 } })!.scene, { version: 0, format: 0, savedAt: null, mine: false });
@@ -211,12 +213,12 @@ test('맞춤 표: 빈 표는 부를 때마다 새것이고, 파일 이름은 배
 test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일에는 없다) · 계정 표(as)는 늘 맨 뒤의 인자다', () => {
   const types = source('src/types/index.ts'), bridge = types.slice(types.indexOf('officeLayoutGet: ('), types.indexOf('backgroundPickImages?:'));
   const members = new Map([...bridge.matchAll(/^ {2}(\w+)(\??): \((.*?)\) => /gm)].map((match) => [match[1], { optional: match[2] === '?', args: match[3] }]));
-  const together = ['officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeChatSend', 'officeChatRead',
+  const together = ['officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeTitleSet', 'officeChatSend', 'officeChatRead',
     'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive'];
   assert.deepEqual([...members].filter(([, { optional }]) => optional).map(([name]) => name).sort(), [...together].sort());
   // 화면이 아는 계정을 함께 보내는 것들. 1단계의 두 저장은 없어도 되고(as?), 새것은 꼭 보낸다.
   const signed = [...members].filter(([, { args }]) => /\bas\??: string$/.test(args)).map(([name, { args }]) => `${name}${/\bas\?/.test(args) ? '?' : ''}`).sort();
-  assert.deepEqual(signed, ['officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeMeSave', 'officeSceneSave', 'officeSceneSync', 'officeSyncFileGet', 'officeSyncFilePut']);
+  assert.deepEqual(signed, ['officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeMeSave', 'officeSceneSave', 'officeSceneSync', 'officeSyncFileGet', 'officeSyncFilePut', 'officeTitleSet']);
 });
 
 test('공용 규격은 서로의 규격 말고는 가져오지 않고(메인 · 화면 · 미리보기가 같이 쓴다) 어디에서나 있는 것만 쓴다', () => {

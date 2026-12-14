@@ -10,12 +10,13 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { OFFICE_OWNER_USER_ID, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync } from '../src/shared/officeTogether.ts';
-import { togetherArt, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { titleCases, togetherArt, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherSignal, TogetherStep, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const runtime = process.env.BFLOW_PGLITE_MODULE;
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const migration = file('DEVLOG/migrations/2026-12-14-office-together.sql');
+const titles = { migration: file('DEVLOG/migrations/2026-12-15-office-titles.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-titles-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-titles-rollback.sql') };
 const smoke = file('DEVLOG/verification/2026-12-14-office-together-smoke.sql');
 const rollback = file('DEVLOG/verification/2026-12-14-office-together-rollback.sql');
 const notes = file('DEVLOG/migrations/2026-12-11-office-notes.sql');
@@ -84,7 +85,7 @@ async function handsOn(db: any) {
     await owned('DELETE FROM realtime.messages');
     return rows.map((row) => {
       assert.deepEqual(Object.keys(row.payload).sort(), ['op', 'table']);
-      assert.match(`${row.payload.table} ${row.payload.op}`, /^office_(viewers|settings|layout|people|chat) (INSERT|UPDATE|DELETE)$/);
+      assert.match(`${row.payload.table} ${row.payload.op}`, /^office_(viewers|settings|layout|people|chat|titles) (INSERT|UPDATE|DELETE)$/);
       assert.equal(row.private, false);
       const what = /^office-(access|scene|chat)-changed$/.exec(row.event)?.[1] as TogetherSignal;
       assert.equal(row.topic, what === 'access' ? 'bflow-realtime' : `bflow-office-${room}`, row.event);
@@ -99,13 +100,14 @@ function readBack(name: string, answer: any): void {
   if (name === 'access' || name === 'viewer_set' || name === 'live_set') {
     assert.deepEqual(readOfficeAccess(answer), answer.allowed ? answer : { allowed: false, owner: false, live: false, version: 0, savedAt: null, people: [], room: '' });
   } else if (name === 'sync') {
-    assert.deepEqual(readOfficeSync(answer), answer.scene.version ? answer : { ...answer, scene: { version: 0, format: 0, savedAt: null, mine: false } });
+    // 칭호 칸이 없는 답(2026-12-15 의 글을 적용하기 전)은 null 로 읽힌다: 앱은 칭호를 아예 보이지 않는다.
+    assert.deepEqual(readOfficeSync(answer), { ...answer, titles: answer.titles ?? null, ...(answer.scene.version ? {} : { scene: { version: 0, format: 0, savedAt: null, mine: false } }) });
   } else if (name === 'scene_save') assert.deepEqual(readOfficeSceneSaved(answer), answer);
   else if (name === 'chat_send') assert.deepEqual(readOfficeChatLine(answer), answer);
   else if (name === 'chat_read') assert.deepEqual(readOfficeChatPage(answer), answer);
 }
 
-async function runTogetherCases(t: { test(name: string, run: () => Promise<void>): Promise<unknown> }, hands: Awaited<ReturnType<typeof handsOn>>) {
+async function runTogetherCases(t: { test(name: string, run: () => Promise<void>): Promise<unknown> }, hands: Awaited<ReturnType<typeof handsOn>>, chapters = togetherCases(people)) {
   const run = async (step: TogetherStep) => {
     if ('wait' in step) { await hands.owned("UPDATE office_chat SET created_at = created_at - $1 * interval '1 millisecond'", [step.wait]); return; }
     let args = step.args?.() ?? [];
@@ -121,7 +123,7 @@ async function runTogetherCases(t: { test(name: string, run: () => Promise<void>
     }
     assert.deepEqual(await hands.signals(), step.signals ?? []);
   };
-  for (const chapter of togetherCases(people)) {
+  for (const chapter of chapters) {
     await t.test(chapter.title, async () => {
       for (const step of chapter.steps) {
         try { await run(step); } catch (error) { throw new Error(`[${step.what}] ${(error as Error).message}`, { cause: error }); }
@@ -324,6 +326,76 @@ test('실제 실행: 확인 글 — 예행(서버 글에 붙여 한 묶음)과 �
     // 확인 글은 실제로 어긋난 것을 잡는다: 명단 밖의 사람에게 열어 두면 실패한다.
     await db.exec("CREATE OR REPLACE FUNCTION public.office_can_enter(p_user_id TEXT) RETURNS BOOLEAN LANGUAGE sql STABLE AS 'SELECT true'");
     await assert.rejects(db.exec(smoke), { message: /^SMOKE: 명단 밖의 답이 다르다/ });
+  } finally { await db.close(); }
+});
+
+test('실제 실행: 칭호의 서버 글 — 더한 것은 적어 둔 것뿐 · 있던 것은 sync 하나만 달라지고 · 규칙의 표를 앞 표까지 통과한다', { skip: !runtime }, async (t) => {
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    const before = await snapshot(db);
+    await db.exec(titles.migration);
+    const once = await snapshot(db), kept = new Set(before);
+    await db.exec(titles.migration);
+    assert.deepEqual(await snapshot(db), once, '두 번 돌려도 같다');
+    const added = once.filter((what) => !kept.has(what)), gone = before.filter((what) => !once.includes(what));
+    assert.deepEqual(gone.map((what) => /^function (\w+)\(/.exec(what)?.[1]), ['office_session_sync'], '있던 것 가운데 달라진 것은 이 함수 하나다');
+    assert.deepEqual([names(added, 'table'), names(added, 'function'), names(added, 'trigger'), names(added, 'policy'), names(added, 'publication')],
+      [['office_titles'], ['office_session_sync', 'office_session_title_set', 'office_titles_all'], ['office_titles_notify'], [], []]);
+    assert.equal((await db.query("SELECT relrowsecurity AS on FROM pg_class WHERE oid = 'public.office_titles'::regclass")).rows[0].on, true);
+    for (const role of ['anon', 'authenticated']) {
+      const rights = (await db.query("SELECT r.p FROM unnest(array['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER','MAINTAIN']) r(p) WHERE has_table_privilege($1::name, 'public.office_titles', r.p)", [role])).rows;
+      assert.deepEqual(rights, [], role);
+    }
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const may = (await db.query("SELECT has_function_privilege($1::name, 'public.office_session_title_set(text,text,text,integer)', 'EXECUTE') AS set, has_function_privilege($1::name, 'public.office_session_sync(text,jsonb)', 'EXECUTE') AS sync, has_function_privilege($1::name, 'public.office_titles_all()', 'EXECUTE') AS inner", [role])).rows[0];
+      assert.deepEqual(may, { set: true, sync: true, inner: false }, role);
+    }
+    const hands = await handsOn(db);
+    await runTogetherCases(t, hands, titleCases(people));
+    // 대시보드에서 한 줄로 고쳐도 앱이 따라온다. 지운 계정의 칭호는 답에서 빠진다.
+    await hands.owned("INSERT INTO office_titles(user_id, title, tone, set_by) VALUES ('alice', '손으로', 3, 'x'), ('bob', '손으로', 3, 'x')");
+    assert.deepEqual(await hands.signals(), ['scene']);
+    await hands.owned("DELETE FROM users WHERE id = 'bob'");
+    assert.deepEqual((await hands.call('sync', 'owner', {})).titles, { alice: { text: '손으로', tone: 3 } });
+    for (const broken of ["UPDATE office_titles SET title = ''", "UPDATE office_titles SET title = repeat('가', 13)", 'UPDATE office_titles SET tone = 6']) await assert.rejects(hands.owned(broken), { code: '23514' }, broken);
+  } finally { await db.close(); }
+  // 앞 글의 규칙도 칭호의 글 위에서 하나도 달라지지 않는다.
+  const again = await boot();
+  try {
+    await again.exec(migration);
+    await again.exec(titles.migration);
+    await runTogetherCases(t, await handsOn(again));
+  } finally { await again.close(); }
+});
+
+test('실제 실행: 칭호의 확인 글은 예행과 적용 뒤 모두 통과하며 아무것도 남기지 않고, 되돌리기 글은 앞 글의 모습 그대로 돌려놓는다', { skip: !runtime }, async () => {
+  const passed = { message: /^OFFICE TITLES SMOKE OK/ };
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    const bare = await snapshot(db);
+    const data = async () => JSON.stringify(await Promise.all(['office_layout', 'office_people', 'office_viewers', 'office_settings', 'users', 'app_sessions', 'realtime.messages'].map(async (table) => (await db.query(`SELECT * FROM ${table}`)).rows)));
+    let before = await data();
+    await assert.rejects(db.exec(`${titles.migration}\n${titles.smoke}`), passed);
+    assert.deepEqual([await snapshot(db), await data()], [bare, before], '예행은 아무것도 남기지 않는다');
+    await assert.rejects(db.exec(titles.smoke), (error: Error) => !passed.message.test(error.message));
+    await db.exec(titles.migration);
+    const { call } = await handsOn(db);
+    await call('scene_save', 'owner', 0, randomUUID(), null, 1, togetherLayout(1), null, null);
+    await call('title_set', 'owner', OFFICE_OWNER_USER_ID, '마감의 신', 4);
+    await db.exec('RESET ROLE');
+    before = await data();
+    await assert.rejects(db.exec(titles.smoke), passed);
+    assert.equal(await data(), before);
+    assert.deepEqual((await db.query('SELECT user_id, title, tone FROM office_titles')).rows, [{ user_id: OFFICE_OWNER_USER_ID, title: '마감의 신', tone: 4 }]);
+    // 앞 글만 다시 돌리면 칭호 칸이 사라지고(머리말의 순서), 이 글을 다시 돌리면 그대로 돌아온다.
+    await db.exec(migration);
+    assert.equal('titles' in (await call('sync', 'owner', {})), false);
+    await db.exec(titles.migration);
+    assert.deepEqual((await call('sync', 'owner', {})).titles, { [OFFICE_OWNER_USER_ID]: { text: '마감의 신', tone: 4 } });
+    for (let turn = 0; turn < 2; turn++) { await db.exec(titles.rollback); assert.deepEqual(await snapshot(db), bare); }
+    await db.exec(rollback);
   } finally { await db.close(); }
 });
 

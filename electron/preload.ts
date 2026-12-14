@@ -559,6 +559,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeSceneSync: (have: unknown, as: string) => ipcRenderer.invoke('office-scene:sync', have, as, canonicalSessionEpoch),
   officeSceneSave: (save: unknown, as: string) => ipcRenderer.invoke('office-scene:save', save, as, canonicalSessionEpoch),
   officeMeSave: (part: 'desk' | 'avatar', value: unknown, as: string) => ipcRenderer.invoke('office-me:save', part, value, as, canonicalSessionEpoch),
+  officeTitleSet: (userId: string, title: unknown, as: string) => ipcRenderer.invoke('office-title:set', userId, title, as, canonicalSessionEpoch),
   officeChatSend: (clientId: string, body: string, as: string) => ipcRenderer.invoke('office-chat:send', clientId, body, as, canonicalSessionEpoch),
   officeChatRead: (after: number, as: string) => ipcRenderer.invoke('office-chat:read', after, as, canonicalSessionEpoch),
   officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
