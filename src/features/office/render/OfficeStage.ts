@@ -90,7 +90,7 @@ import {
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
 import { officeFocusShowing } from '../domain/officeCamera';
-import { officeCellWalkable, officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeGrid';
+import { officeCellWalkable, officeRoomAt, officeSameRoom, officeSegmentHits, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
@@ -101,11 +101,11 @@ import {
   officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
-import { OFFICE_CLICK_REACH, createOfficeWalker, officeFacingFrom, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
+import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import { officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
-import { OfficePlay } from '../domain/officePlay';
+import { OFFICE_PLAY, OfficePlay } from '../domain/officePlay';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes';
 import { OfficeMoveReporter } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
@@ -165,8 +165,8 @@ export interface OfficeMember {
 /** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
 export interface OfficeActMenuState { u: string; name: string; acts: readonly OfficeDeedAsk[]; at: number }
 
-/** 사람에게 닿는 거리(칸 — domain/officePlay.ts 의 target 과 같다)와, 열어 둔 메뉴가 닫히는 거리. */
-const OFFICE_ACT_REACH = 1.25, OFFICE_ACT_LEAVE = 1.6;
+/** 사람에게 닿는 거리(칸)와, 열어 둔 메뉴가 닫히는 거리. */
+const OFFICE_ACT_REACH = OFFICE_PLAY.reach, OFFICE_ACT_LEAVE = OFFICE_PLAY.menuReach;
 /** 놀이의 자리가 한 장에 이만큼(칸) 넘게 옮겨지면(나를 든 사람이 다른 공간으로 가는 문을 지났다) 카메라도 바로 건너간다. */
 const OFFICE_HELD_LEAP = 3;
 
@@ -1191,7 +1191,8 @@ export class OfficeStage {
   setOpen(open: OfficeOpenKind | null): void {
     if (this.disposed || this.open === open) return;
     // 마우스로 시점을 끌던 중에 무엇이 열리면 그 끌기는 여기서 끝낸다(가까운 방향에 선다).
-    if (open !== null) { this.endViewDrag(); this.quitPlay(); }
+    if (open !== null) this.quitPlay();
+    if (open !== null) this.endViewDrag();
     this.open = open;
     // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
     this.keys.clear();
@@ -1221,7 +1222,8 @@ export class OfficeStage {
 
   /** 숫자키와 가장자리 단추: 어디에 서 있든 그 보드나 내 자리 화면을 바로 연다. 열었으면 true. */
   quick(target: OfficeQuickTarget): boolean {
-    if (this.disposed || this.lost || this.open || this.heldState() || this.deco.getState().edit.on) return false;
+    if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
+    if (this.heldState()) return false;
     if (target === 'desk') { this.openDesk(true); return true; }
     const item = officeQuickBoard(this.grid, this.deco.getState().deco.layout.wallItems, target);
     if (!item) {
@@ -1237,7 +1239,8 @@ export class OfficeStage {
    * 비추고, 닫고 돌아오면 내 자리다. 꾸미는 동안이나 다른 것이 열려 있으면 열지 않는다. 열었으면 true.
    */
   myDesk(): boolean {
-    if (this.disposed || this.lost || this.open || this.heldState() || this.deco.getState().edit.on) return false;
+    if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
+    if (this.heldState()) return false;
     const mine = this.seatOf(this.deco.getState().deco.mySeat);
     if (mine && this.seatId !== mine.id) {
       // 내 자리가 지금 보이지 않는 공간에 있으면(테라스에서 눌렀다) 화면이 그 공간으로 넘어간다 — 무슨 일이 일어났는지 한 줄로 알린다.
@@ -1796,10 +1799,10 @@ export class OfficeStage {
     // 거리: 새 거리로 옮겨 간다(움직임 '최소'면 바로). 아래에서 시점이 바뀐 것과 같게 다룬다(보는 점이 함께 간다).
     const nearing = this.stepNear(dt);
     // 이동키는 화면 기준이다(위 키 = 화면 위): 돌려 본 화면에서는 그만큼 돌려 세계의 방향으로 바꾼다.
-    const pressed = officeKeyDirection(this.keys), seated = this.seatId !== null;
-    // 남이 나를 들었거나 손을 이끌거나 내가 굴러가는 중이면 걷지 않는다(자리는 놀이의 계산이 정한다 — 아래의 stepPlay).
-    const held = this.holdStill();
-    const input = held ? { x: 0, z: 0 } : this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
+    // 남이 나를 들었거나 손을 이끌거나 내가 굴러가는 중이면(held) 걷지 않는다: 자리는 놀이의 계산이 정한다(아래의 stepPlay).
+    const held = this.holdStill(), seated = this.seatId !== null;
+    const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
+    const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     if (!seated && !held) stepOfficeWalker(this.walker, this.grid, input, dt);
     // 걸으면 고른 것을 화면에 남겨 두던 것을 놓는다: 다시 나를 따라온다.
@@ -1874,14 +1877,14 @@ export class OfficeStage {
     const wayTo = action?.type === 'way' ? officePortalInReach(this.grid, this.ways, this.walker) : null;
     // 달리 할 일이 없을 때, 맞닿은 다른 공간으로 난 문 곁이면 F 는 그 문을 걸어서 지난다(walk): 어디로 가는지 알려 준다.
     const walkOut = action?.type === 'walk' ? this.doorBeside() : null;
-    const said = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
+    const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
       : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) }
         : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
           : walkOut ? { way: officeSpaceName(walkOut.to) }
             : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id) }
               : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {});
-    const prompt = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : held === 'carried' ? '움직이면 빠져나와요' : said;
-    if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
+    const line = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : held === 'carried' ? '움직이면 빠져나와요' : prompt;
+    if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     camera.fov = pose.fov; camera.aspect = aspect; camera.near = pose.near; camera.far = pose.far;
@@ -2385,16 +2388,17 @@ export class OfficeStage {
     return this.options.onDeed ? this.play?.acts(u) ?? [] : [];
   }
 
-  /** 그 사람이 손 닿는 데 있는지: 화면에 보이고, 같은 방이고(벽 너머가 아니다), 가깝다. */
+  /** 그 사람이 손 닿는 데 있는지: 화면에 보이고, 가깝고, 벽 너머가 아니다(앉은 사람은 의자가 길을 막고 있어 같은 방이면 된다). */
   private within(u: string, reach: number): boolean {
     const at = this.people?.shownAt(u);
-    return !!at && Math.hypot(at.x - this.walker.x, at.z - this.walker.z) <= reach && officeSameRoom(this.grid, this.walker, at);
+    const { x, z } = this.walker;
+    return !!at && Math.hypot(at.x - x, at.z - z) <= reach && (officeSameRoom(this.grid, this.walker, at) || !officeSegmentHits(this.grid, x, z, at.x, at.z));
   }
 
   /** F 가 닿는 사람. */
   private personInReach(): string | null {
     const u = this.options.onDeed ? this.play?.target() ?? null : null;
-    return u !== null && this.within(u, OFFICE_ACT_REACH + 0.01) && this.actsFor(u).length > 0 ? u : null;
+    return u !== null && this.people?.shownAt(u) && this.actsFor(u).length > 0 ? u : null;
   }
 
   /** 사람에게 F 를 눌렀다(또는 곁의 사람을 눌렀다): 할 일이 하나면 바로 하고, 여럿이면 메뉴를 연다. */
@@ -2406,21 +2410,16 @@ export class OfficeStage {
 
   private askFor(a: OfficeDeedAsk, u: string): void {
     this.closeActs();
-    const at = this.people?.shownAt(u), walker = this.walker;
     this.asked = a;
-    if (!this.play?.ask(a, u)) { this.options.onNotice?.(officePlayNoteText('no', this.nameOf(u) ?? '', a)); return; }
-    // 상대를 보고 선다(이동키를 누르고 있으면 걷던 대로 걷는다). 돌아선 것은 다음 장의 움직임 소식이 된다.
-    if (at && !this.keys.size && !this.heldState()) { walker.path = []; walker.goal = null; walker.dir = officeFacingFrom(at.x - walker.x, at.z - walker.z); }
+    // 상대를 보고 서는 것도 놀이의 계산이 한다(place). 돌아선 것은 다음 장의 움직임 소식이 된다.
+    if (!this.play?.ask(a, u)) this.options.onNotice?.(officePlayNoteText('no', this.nameOf(u) ?? '', a));
     this.wake();
   }
 
   /** 들고 있는 사람을 세계의 그쪽으로 던진다. 너무 가까운 데를 가리켰으면 보고 있는 쪽이다. */
   private throwTo(dx: number, dz: number): void {
-    const near = Math.hypot(dx, dz) < 0.2, to = near ? OFFICE_FACING_STEP[this.walker.dir] : { x: dx, z: dz };
-    if (!this.play?.throwTo(to.x, to.z)) return;
-    if (!near) this.walker.dir = officeFacingFrom(to.x, to.z);
-    this.walker.path = []; this.walker.goal = null;
-    this.wake();
+    const to = Math.hypot(dx, dz) < 0.2 ? OFFICE_FACING_STEP[this.walker.dir] : { x: dx, z: dz };
+    if (this.play?.throwTo(to.x, to.z)) this.wake();
   }
 
   private showActs(menu: OfficeActMenuState | null): void {
@@ -2737,8 +2736,8 @@ export class OfficeStage {
     }
     // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
-    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point)
-      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point) || !!this.personAimed(event));
+    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point) || !!this.personAimed(event)
+      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
