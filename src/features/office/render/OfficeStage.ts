@@ -1712,6 +1712,8 @@ export class OfficeStage {
   }
 
   private readonly onWheel = (event: WheelEvent): void => {
+    // 가운데 단추(휠)를 누르는 동안 휠이 같이 구른 것은 굴린 것이 아니다: 세면 '처음으로'가 한 칸 어긋난 거리에 선다. 본문 스크롤만 막는다.
+    if (event.buttons & 4) { event.preventDefault(); return; }
     // 걸어 다니는 동안의 휠은 시점의 거리다(아래의 '마우스 시점' 묶음). 꾸미는 동안에는 예전처럼 물러나기다(저장하지 않는다).
     if (!this.deco.getState().edit.on) { this.onViewWheel(event); return; }
     // 꾸미는 동안의 휠은 화면을 물러나게 한다(본문이 스크롤되지 않게).
@@ -1863,8 +1865,9 @@ export class OfficeStage {
     // 방향: 평소에는 손을 따라 어중간한 각도까지 그대로 그리고, 움직임 '최소'에서는 고른 방향으로 바로 넘어간다(그 사이를 그리지 않는다).
     this.turn = turn;
     this.yaw = this.yawGoal = drag.free ? at.yaw : turn;
-    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다.
-    this.snapCamera = true;
+    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다(막대 · 휠과 같다 —
+    // 마우스가 움직인 장에만 붙이면 나머지 장과 번갈아 어긋나 화면이 떤다).
+    if (this.focusSettled) this.snapCamera = true;
     // 기울기: 막대를 끄는 것과 같다(다음 장에 바로 그 기울기).
     if (tilted) { this.angleGoal = officeViewAngle(at.tilt, this.angleGoal.fov); this.snapAngle = true; }
     this.wake();
