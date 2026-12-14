@@ -211,7 +211,7 @@ test('several desks at once: only the desk whose things changed is built again, 
   assert.deepEqual([scene.deskItems(), scene.deskItems('a'), scene.deskItems('b'), scene.deskItems('none')], [3, 2, 1, 0]);
   const on1 = meshes(scene).filter((mesh) => !bare.has(mesh)), isOnB = (mesh: Mesh) => worldOf(scene, mesh).x > 7;
   const ofA = on1.filter((mesh) => !isOnB(mesh)), ofB = on1.filter(isOnB);
-  assert.deepEqual([ofA.length, ofB.length], [2, 1], 'a mug is two boxes, a pot three');
+  assert.deepEqual([ofA.length, ofB.length], [2, 1], 'one piece each, a mug and a pot');
   // b's one thing moves: a keeps the very same meshes, and so does every piece of furniture
   scene.setDeskTops([{ id: 'a', y: TOP, items: on('mug', 'pot') }, { id: 'b', y: TOP, items: on('mug', 'mug') }]);
   const after = new Set(meshes(scene));
