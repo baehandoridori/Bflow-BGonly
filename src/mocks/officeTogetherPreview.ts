@@ -1,6 +1,7 @@
 /**
  * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 세 부분이다.
- * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟과 칭호(2026-12-15-office-titles.sql)를 같은 규칙과 같은 글로 흉내 낸다.
+ * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟과 칭호(2026-12-15-office-titles.sql),
+ *    책상에서 놀기 넷(2026-12-16-office-desk-fun.sql — 낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건)을 같은 규칙과 같은 글로 흉내 낸다.
  * 2) createPreviewLive: 실시간 채널. 진짜와 같은 OfficeLiveRoom 에 BroadcastChannel 을 끼운다 — 예산과 받는 쪽 검사까지 진짜와 같다.
  * 3) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
  *
@@ -10,11 +11,14 @@
  * 진짜 앱은 이 파일을 쓰지 않는다. node --test 가 바로 읽으므로 실행 시 import 는 상대 경로와 확장자로만 한다.
  */
 import type { ElectronAPI } from '@/types';
-import { OFFICE_ACCESS_CLOSED, OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync, readOfficeSyncFile, readOfficeTitles } from '../shared/officeTogether.ts';
+import {
+  OFFICE_ACCESS_CLOSED, OFFICE_STICKY, OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, officeMark, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync,
+  readOfficeSyncFile, readOfficeTitles,
+} from '../shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
-import { officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
+import { OFFICE_DOODLE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
-import { OfficeLiveRoom, officeUsageToday } from '../shared/officeLive.ts';
+import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
 import { createUuid } from '../utils/createUuid.ts';
 import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY } from './officePreviewStore.ts';
@@ -47,7 +51,9 @@ export interface OfficeTogetherPreviewOptions {
 
 interface ChatRow { id: number; clientId: string; userId: string; name: string; body: string; at: string }
 interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown }
-/** 서버의 표 여섯을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
+interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string }
+interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at: [x: number, z: number]; day: string }
+/** 서버의 표들을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
 interface Tables {
   live: boolean; room: string; viewers: string[];
   layout: { version: number; requestId: string; format: number; layout: unknown; savedAt: string } | null;
@@ -56,6 +62,10 @@ interface Tables {
   chat: ChatRow[]; nextChat: number;
   /** 칭호(표 office_titles). 이 칸이 생기기 전에 적힌 글에는 없다. */
   titles?: Record<string, OfficeTitle>;
+  /** 낙서 · 쪽지 · 나가 있는 물건(표 office_doodles · office_stickies · office_loose). 이 칸들이 생기기 전에 적힌 글에는 없다. */
+  doodles?: Record<string, { version: number; data: string | null; by: string; at: string }>;
+  stickies?: StickyRow[];
+  loose?: LooseRow[];
 }
 
 /** 서버의 RAISE EXCEPTION. 던지면 그 부르기가 고친 것은 하나도 남지 않는다. */
@@ -79,6 +89,9 @@ const FULL = '미리보기의 저장 공간(브라우저 5MB)이 가득 차서 �
 
 const POSES = ['D', 'U', 'L', 'R'] as const;
 const DAY = 86_400_000, SEOUL = 9 * 3_600_000;
+const STICKY_COLORS = ['yellow', 'pink', 'green', 'blue', 'purple'];
+/** 짧은 글(칭호 · 쪽지)의 다듬기. 서버 글의 글자 목록과 같다. */
+const tidy = (text: unknown): string => String(text ?? '').replace(/[\u0001-\u0020\u007F-\u00A0\u1680\u2000-\u200C\u200E\u200F\u2028-\u202F\u205F-\u2069\u3000\uFEFF]+/g, ' ').trim();
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 정수 칸에 들어가는 수. 소수나 너무 큰 수는 서버가 부르기를 통째로 거절한다(22P02 · 22003). */
@@ -200,9 +213,28 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     return { day: new Date(day * DAY).toISOString().slice(0, 10), lines: tables.chat.filter((line) => line.id > after).slice(-200) };
   }
   const titlesOf = (tables: Tables) => Object.fromEntries(Object.entries(tables.titles ?? {}).filter(([id]) => isUser(id)));
+  /** 사람(계정) → 값의 모음에서, 지금 들어올 수 있는 사람의 것만. */
+  const ofPeople = <T>(rows: Record<string, T>, people: readonly string[]) => Object.entries(rows).filter(([id]) => people.includes(id));
+  function doodlesPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
+    const rows = ofPeople(tables.doodles ?? {}, people);
+    return {
+      now: Object.fromEntries(rows.map(([id, row]) => [id, row.version])),
+      changed: Object.fromEntries(rows.filter(([id, row]) => have[id] !== row.version).map(([id, { by, at, data }]) => [id, { by, at, data }])),
+    };
+  }
+  const freshSticky = (row: StickyRow) => Date.parse(row.at) > now() - OFFICE_STICKY.days * DAY;
+  const stickySent = ({ id, by, body, color, at }: StickyRow) => ({ id, by, text: body, color, at });
+  function stickiesPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
+    const desks: Record<string, StickyRow[]> = {};
+    for (const row of tables.stickies ?? []) if (freshSticky(row)) (desks[row.desk] ??= []).push(row);
+    // 표식의 글자는 서버의 것(md5)과 다르다. 앱은 같은지만 본다.
+    const rows = ofPeople(desks, people).map(([id, papers]) => [id, officeMark(papers.map((paper) => paper.id)), papers] as const);
+    return { now: Object.fromEntries(rows.map(([id, mark]) => [id, mark])), changed: Object.fromEntries(rows.filter(([id, mark]) => have[id] !== mark).map(([id, , papers]) => [id, papers.map(stickySent)])) };
+  }
+  const looseToday = (tables: Tables) => (tables.loose ?? []).filter((row) => row.day === officeKoreanDay(now()));
   const artVersions = (tables: Tables) => Object.fromEntries(Object.entries(tables.arts).map(([id, art]) => [id, art.version]));
 
-  // ── 래퍼 여덟과 칭호 하나 ──
+  // ── 래퍼 여덟과 칭호 하나, 책상에서 놀기 넷 ──
 
   return {
     /** 내가 사무실을 볼 수 있나. 로그인한 누구나 부르고, 명단 밖이면 {"allowed": false} 뿐이다. */
@@ -241,8 +273,9 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
         const mine = people[id], version = row[`${part}Version`];
         return version > 0 && (Array.isArray(mine) ? mine[part === 'desk' ? 0 : 1] : undefined) !== version;
       }).map(([id, row]) => [id, row[part]]));
+      const access = accessOf(tables, caller), inside = access.people ?? [];
       return {
-        access: accessOf(tables, caller),
+        access,
         scene: layout ? {
           version: layout.version, format: layout.format, savedAt: layout.savedAt, mine: Array.isArray(asked.pending) && asked.pending.includes(layout.requestId),
           ...(asked.scene !== layout.version && { layout: layout.layout }),
@@ -251,6 +284,9 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
         people: { now: Object.fromEntries(rows.map(([id, row]) => [id, [row.deskVersion, row.avatarVersion]])), desks: changed('desk'), avatars: changed('avatar') },
         chat: tables.live && typeof asked.chat === 'number' ? chatPage(tables, asked.chat) : null,
         titles: titlesOf(tables),
+        doodles: isRecord(asked.doodles) ? doodlesPage(tables, inside, asked.doodles) : null,
+        stickies: isRecord(asked.stickies) ? stickiesPage(tables, inside, asked.stickies) : null,
+        loose: asked.loose === true ? looseToday(tables).map(({ of, at }) => [...of, ...at]) : null,
       };
     }),
 
@@ -306,12 +342,66 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       const caller = person(tables, me);
       if (id !== caller && caller !== owner) return refuse('칭호는 자기 것만 정할 수 있어요.');
       if (typeof id !== 'string' || !isUser(id) || !canEnter(tables, id)) return refuse('사무실에 들어올 수 있는 사람의 칭호만 정할 수 있어요.');
-      const text = String(title ?? '').replace(/[\u0001-\u0020\u007F-\u00A0\u1680\u2000-\u200C\u200E\u200F\u2028-\u202F\u205F-\u2069\u3000\uFEFF]+/g, ' ').trim(), titles = tables.titles ??= {}, now = titles[id];
+      const text = tidy(title), titles = tables.titles ??= {}, now = titles[id];
       if ([...text].length > OFFICE_TITLE_MAX) return refuse('칭호는 12자까지 쓸 수 있어요.');
       if (text && !(isInteger(tone) && tone >= 0 && tone < OFFICE_TITLE_TONES)) return refuse('칭호의 색이 올바르지 않아요.');
       if (!text) { if (now) { delete titles[id]; signal('scene'); } }
       else if (now?.text !== text || now.tone !== tone) { titles[id] = { text, tone: tone as number }; signal('scene'); }
       return { titles: titlesOf(tables) };
+    }),
+
+    /** data 가 null 이면 지운다. 이미 그 내용이면 아무것도 쓰지 않는다. */
+    doodleSave: (me: string | null, id: unknown, expected: unknown, data: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me);
+      if (typeof id !== 'string' || !isUser(id) || !canEnter(tables, id)) return refuse('사무실에 들어올 수 있는 사람의 모니터에만 그릴 수 있어요.');
+      if (!isInteger(expected) || expected < 0 || !(data === null || (typeof data === 'string' && data.length === OFFICE_DOODLE_CHARS && /^[A-Za-z0-9+/]+$/.test(data)))) return refuse('저장할 낙서의 모양이 올바르지 않아요.');
+      const doodles = tables.doodles ??= {}, at = doodles[id];
+      if ((at?.data ?? null) === data) return { version: at?.version ?? 0, at: at?.at ?? null };
+      if ((at?.version ?? 0) !== expected) throw new Refusal('conflict', '그사이 다른 사람이 먼저 그렸어요.');
+      if (data === null && ![id, at?.by, owner].includes(caller)) return refuse('낙서는 자리 주인과 그린 사람만 지울 수 있어요.');
+      const next = doodles[id] = { version: expected + 1, data, by: caller, at: new Date(now()).toISOString() };
+      signal('scene');
+      return { version: next.version, at: next.at };
+    }),
+
+    stickyAdd: (me: string | null, desk: unknown, paper: unknown, body: unknown, color: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me), id = uuid(paper), text = tidy(body);
+      if (typeof desk !== 'string' || !isUser(desk) || !canEnter(tables, desk)) return refuse('사무실에 들어올 수 있는 사람의 책상에만 붙일 수 있어요.');
+      if (!id || text === '' || [...text].length > OFFICE_STICKY.text) return refuse('쪽지는 80자까지 쓸 수 있어요.');
+      if (typeof color !== 'string' || !STICKY_COLORS.includes(color)) return refuse('쪽지의 색이 올바르지 않아요.');
+      const rows = tables.stickies ??= [], sent = rows.find((row) => row.id === id);
+      if (sent) return sent.by === caller ? stickySent(sent) : refuse('쪽지를 붙일 수 없어요.');
+      if (rows.some((row) => !freshSticky(row))) { tables.stickies = rows.filter(freshSticky); signal('scene'); } // 지난 것을 치우는 문장도 신호를 하나 낸다
+      const there = tables.stickies.filter((row) => row.desk === desk);
+      if (there.length >= OFFICE_STICKY.desk) return refuse('이 책상에는 쪽지를 6장까지 붙일 수 있어요.');
+      if (caller !== desk && there.filter((row) => row.by === caller).length >= OFFICE_STICKY.each) return refuse('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.');
+      const row: StickyRow = { id, desk, body: text, color, by: caller, at: new Date(now()).toISOString() };
+      tables.stickies.push(row);
+      signal('scene');
+      return stickySent(row);
+    }),
+
+    stickyRemove: (me: string | null, paper: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me), id = uuid(paper), row = (tables.stickies ?? []).find((one) => one.id === id);
+      if (row) {
+        if (![row.desk, row.by, owner].includes(caller)) return refuse('쪽지는 받은 사람과 붙인 사람만 뗄 수 있어요.');
+        tables.stickies = tables.stickies!.filter((one) => one !== row);
+        signal('scene');
+      }
+      return { id };
+    }),
+
+    /** 물건의 바닥 자리. 둘 다 null 이면 제자리다. 신호는 없다 — 보고 있는 사람에게는 실시간 통로가 알린다. */
+    looseSet: (me: string | null, of: unknown, kind: unknown, x: unknown, z: unknown, atX: unknown, atZ: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      person(tables, me);
+      if (typeof of !== 'string' || !isUser(of) || !canEnter(tables, of)) return refuse('지금은 그 물건을 옮길 수 없어요.');
+      const step = (value: unknown): value is number => isInteger(value) && Math.abs(value) <= 64, spot = (value: unknown): value is number => Number.isFinite(value) && Math.abs(value as number) <= 1088;
+      if (typeof kind !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(kind) || !step(x) || !step(z) || !((atX === null && atZ === null) || (spot(atX) && spot(atZ)))) return refuse('물건의 자리가 올바르지 않아요.');
+      const is = (row: LooseRow) => row.of[0] === of && row.of[1] === kind && row.of[2] === x && row.of[3] === z, today = looseToday(tables), others = today.filter((row) => !is(row));
+      if (atX !== null && others.length === today.length && today.length >= 40) return refuse('오늘은 바닥에 더 둘 수 없어요.');
+      const round = (value: unknown) => Math.round((value as number) * 100) / 100 + 0;
+      tables.loose = atX === null ? others : [...others, { of: [of, kind, x, z], at: [round(atX), round(atZ)], day: officeKoreanDay(now()) }];
+      return { ok: true };
     }),
 
     chatSend: (me: string | null, clientId: unknown, body: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
@@ -489,8 +579,8 @@ const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어
 const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
-type ServerCall = 'access' | 'viewerSet' | 'liveSet' | 'sync' | 'sceneSave' | 'meSave' | 'titleSet' | 'chatSend' | 'chatRead';
-const CALLS: readonly ServerCall[] = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'chatSend', 'chatRead'];
+const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead'] as const;
+type ServerCall = (typeof CALLS)[number];
 const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead'];
 
 /** 로그인한 계정. assertCurrent 는 그 로그인이 끝났으면 던진다. */
@@ -508,6 +598,7 @@ export interface OfficeTogetherBridgeOptions {
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
+  | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
@@ -515,7 +606,7 @@ export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
  * (officeAccessGet() 은 기억이 있으면 부르지 않는다 — 출입을 다시 묻게 하려면 officeAccessGet(true).)
  */
 export interface OfficeTogetherHandle {
-  /** 다음 저장(배치 · 내 것 · 채팅 · 명단 · 켜고 끄기)은 되지만 답은 offline 이다. 이름을 주면 그 저장의 답만 잃는다. */
+  /** 다음 저장(배치 · 내 것 · 낙서 · 쪽지 · 물건 · 채팅 · 명단 · 켜고 끄기)은 되지만 답은 offline 이다. 이름을 주면 그 저장의 답만 잃는다. */
   loseNextAnswer(what?: Exclude<ServerCall, 'access' | 'sync' | 'chatRead'>): void;
   /** 인터넷이 끊김: 부르기는 offline, 신호도 안 온다. 끄면 다시 붙은 것처럼 출입을 한 번 다시 묻는다. */
   offline(on: boolean): void;
@@ -715,6 +806,11 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeTitleSet: (userId, title, as) => through('titleSet', as, (me) => server.titleSet(me, userId, title?.text ?? null, title?.tone ?? null), (saved) => (isRecord(saved) ? readOfficeTitles(saved.titles) : null)),
+    officeDoodleSave: (owner, expected, data, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data),
+      (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null)),
+    officeStickyAdd: (owner, id, text, color, as) => through('stickyAdd', as, (me) => server.stickyAdd(me, owner, id, text, color), readOfficeSticky),
+    officeStickyRemove: (id, as) => through('stickyRemove', as, (me) => server.stickyRemove(me, id), () => ({ id })),
+    officeLooseSet: ([owner, kind, x, z], at, as) => through('looseSet', as, (me) => server.looseSet(me, owner, kind, x, z, at?.x ?? null, at?.z ?? null), () => ({ ok: true as const })),
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),
 

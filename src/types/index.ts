@@ -1119,6 +1119,13 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeMeSave?: (part: 'desk' | 'avatar', value: unknown, as: string) => Promise<OfficeAnswer<{ version: number }>>;
   /** 이름 앞에 붙는 칭호를 정하거나(title) 뗀다(null). 자기 것은 자기가, 남의 것은 주인만. 답은 칭호 전부(계정 → 칭호)다. 옛 서버면 not-ready. */
   officeTitleSet?: (userId: string, title: import('../shared/officeTogether').OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, import('../shared/officeTogether').OfficeTitle>>>;
+  /** 누군가(owner)의 모니터에 낙서를 건다. data 는 officeDoodlePack 의 글이고 null 이면 지운다. expected 는 본 번호(없으면 0). 아래 넷도 옛 서버면 not-ready. */
+  officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  /** 누군가의 책상에 쪽지 한 장을 붙인다. id 는 화면이 만든 번호(UUID). */
+  officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
+  officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
+  /** 책상 위 물건이 나가 있는 바닥의 자리를 적는다(null 이면 제자리로 돌아갔다). */
+  officeLooseSet?: (of: import('../shared/officeDeed').OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
   /** 저장된 줄 하나로 답한다. clientId 는 화면이 만든 번호(UUID) — 같은 번호로 다시 보내도 한 줄이다. */
   officeChatSend?: (clientId: string, body: string, as: string) => Promise<OfficeAnswer<OfficeChatLine>>;
   officeChatRead?: (after: number, as: string) => Promise<OfficeAnswer<OfficeChatPage>>;
