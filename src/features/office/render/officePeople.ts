@@ -70,10 +70,10 @@ export const OFFICE_QUIP_SECONDS = 1.4, OFFICE_HOP_SECONDS = 0.2;
 export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left / OFFICE_HOP_SECONDS * Math.PI) * 0.14 : 0);
 /** 이름 · 말풍선의 아래 끝이 발에서 화면의 위쪽으로 몇 칸인지(머리 바로 위 — '뿡~'과 같다), 화면 안에 있는지 보는 점(얼굴). */
 const HEAD_UP = 1.4, FACE_UP = 0.9;
-/** 누운 몸의 위 끝: 몸의 가운데(발에서 0.75칸)를 축으로 돌므로 서 있을 때보다 낮다. 구르는 동안 글이 덜컹거리지 않게 값 하나로 둔다. */
-const LYING_UP = 1.12;
-/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지(내 말풍선도 같은 값을 쓴다 — OfficeStage). */
-export const officeHeadUp = (roll = 0): number => (Math.abs(roll) > 0.9 ? LYING_UP : HEAD_UP);
+/** 몸이 도는 축(발에서 몸의 가운데까지)과 몸 너비의 절반(칸). */
+const MIDDLE_UP = 0.75, HALF_WIDE = 0.37;
+/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지(내 말풍선도 같은 값을 쓴다 — OfficeStage). 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
+export const officeHeadUp = (roll = 0): number => (roll === 0 ? HEAD_UP : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
 /** 글끼리, 글과 무대 가장자리 사이의 틈(px). */
 const GAP = 4;
 

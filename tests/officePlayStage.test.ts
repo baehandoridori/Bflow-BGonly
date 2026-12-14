@@ -129,6 +129,14 @@ test('the menu: arrows and Enter, Esc, F again, walking off and a partner who le
   open(); press(a, 'Digit4'); pass(10); assert.equal(play(a).state, 'carry');
   a.run.stage.setOpen('board'); pass(5); assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
   a.run.stage.setOpen(null); pass(30);
+  for (const how of ['decorating', 'the window is covered'] as const) {
+    b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+    open(); press(a, 'Digit4'); pass(10); assert.equal(play(a).state, 'carry', how);
+    if (how === 'decorating') { a.run.deco.setOn(true); pass(5); } else { await a.run.hide(true); pass(5); }
+    assert.deepEqual([play(a).state, play(b).state, a.told.at(-1)?.k], ['none', 'none', 'l'], how);
+    if (how === 'decorating') a.run.deco.setOn(false); else await a.run.hide(false);
+    pass(30);
+  }
   // a press on the floor throws there — in the world, whichever way the view is turned
   b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
   a.run.stage.setViewTurn(1); pass(120);
