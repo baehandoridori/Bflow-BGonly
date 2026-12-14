@@ -37,9 +37,9 @@ import {
   BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
   RingGeometry, Scene, ShaderMaterial,
 } from 'three';
-import type { DataTexture, Material, Object3D, Texture } from 'three';
+import type { DataTexture, Material, Object3D, Texture, Vector2 } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
-import type { OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
+import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
 import type { OfficeEye } from '../domain/officeCamera.ts';
 import { OFFICE_DESK_ART_CELLS } from '../domain/officeDeskTop.ts';
@@ -75,6 +75,8 @@ import { officeColor } from './officeColor.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
+import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
+import type { OfficeMouths } from './officeCigarette.ts';
 import { officePixelTexture, officeSpriteMaterial, officeSpriteOverGlassMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 export { officePixelTexture };
@@ -97,6 +99,9 @@ export interface OfficePerson {
   through: Mesh | null;
   /** 유리 면 너머로 비춰 보이는 같은 그림(through 와 함께 켜지고 꺼진다). 유리 면은 깊이를 적지 않아 따로 그린다. */
   throughGlass: Mesh | null;
+  /** 입의 자리(그림에서 읽은 것)와, 입에 문 담배(피우는 동안만 — smokePerson). */
+  mouths: OfficeMouths;
+  cigarette: Mesh | null;
 }
 
 /** 발밑 그림자의 크기(칸): 화면에서 가로로 긴 타원. */
@@ -313,6 +318,8 @@ export class OfficeScene {
   /** 창문·테라스 문의 그림을 열린 모습·닫힌 모습으로 바꾸는 손잡이(벽붙이 id → 바꾸기). 방을 다시 지으면 새로 채운다. */
   private readonly vents = new Map<string, (open: boolean) => void>();
   private gasLayer: OfficeGasLayer | null = null;
+  /** 담배의 그림(보는 쪽마다 한 장 — 누가 처음 피울 때 만들고, 모두가 같이 쓴다). */
+  private readonly cigarettes = new Map<OfficeFacing, DataTexture>();
   /** 방마다의 바닥(방을 다시 지으면 새로 채운다). 바닥의 색 · 무늬만 바뀌면 setFloorLooks 가 그림만 바꾼다. */
   private floors: RoomFloor[] = [];
   /** 받아 둔 바닥 그림(직접 그린 것, 바닥에 깔기). 방의 무늬로 이어 깔 때 쓴다 — 편집기가 고치는 바로 그 그림판이다. */
@@ -1234,7 +1241,7 @@ export class OfficeScene {
       throughGlass.frustumCulled = false; throughGlass.renderOrder = THROUGH_GLASS_ORDER; throughGlass.visible = false;
       this.actors.add(through, throughGlass);
     }
-    return { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass };
+    return { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
   }
 
   /** 사람의 그림을 바꾼다(도트 편집기로 고친 내 캐릭터). 걷는 그림 열두 장을 다시 만들어 같은 텍스처에 담는다. */
@@ -1242,10 +1249,12 @@ export class OfficeScene {
     if (this.disposed) return;
     const frames = buildOfficeFrames(officeArtShown(art));
     for (const key of OFFICE_FRAME_KEYS) writeOfficePixelTexture(person.textures[key], frames[key]);
+    person.mouths = officeMouths(officeArtShown(art));
   }
 
   /** 세워 둔 사람을 치운다: 장면에서 빼고, 그 사람의 그림 열두 장과 재질을 돌려준다(모두가 같이 쓰는 판과 그림자의 재질은 그대로다). */
   removePerson(person: OfficePerson): void {
+    this.smokePerson(person, null);
     const ghosts = [person.mesh, person.through, person.throughGlass].filter((mesh): mesh is Mesh => mesh !== null);
     this.actors.remove(person.shadow, ...ghosts);
     const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...ghosts.map((mesh) => mesh.material as ShaderMaterial)];
@@ -1300,6 +1309,37 @@ export class OfficeScene {
     person.mesh.visible = shown;
     person.shadow.visible = shown && !seated;
     for (const ghost of [person.through, person.throughGlass]) if (ghost) { ghost.position.copy(person.mesh.position); if (!shown) ghost.visible = false; }
+  }
+
+  /**
+   * 그 사람의 입에 담배를 물린다(placePerson 뒤에 부른다 — 그때의 자리 · 보는 쪽 · 기울기를 따라간다). ember 는 불씨의 밝기(0~1, 음수면 꺼진 재),
+   * null 이면 치운다. 물고 있지 않은 사람에게 null 은 아무 일도 아니다.
+   */
+  smokePerson(person: OfficePerson, ember: number | null): void {
+    if (ember === null || this.disposed) {
+      const gone = person.cigarette;
+      if (!gone) return;
+      person.cigarette = null;
+      this.actors.remove(gone);
+      const worn = gone.material as ShaderMaterial;
+      if (this.owned.delete(worn)) worn.dispose();
+      return;
+    }
+    const dir = person.frame[0] as OfficeFacing;
+    let map = this.cigarettes.get(dir);
+    if (!map) { map = this.own(officePixelTexture(officeCigarettePixels(dir))); this.cigarettes.set(dir, map); }
+    let mesh = person.cigarette;
+    if (!mesh) {
+      mesh = new Mesh(this.spriteGeometry, this.own(officeCigaretteMaterial(map)));
+      mesh.frustumCulled = false;
+      person.cigarette = mesh;
+      this.actors.add(mesh);
+    }
+    const { uniforms } = mesh.material as ShaderMaterial, shift = officeCigaretteShift(person.mouths[dir]);
+    uniforms.map.value = map; uniforms.ember.value = ember; uniforms.rot.value = (person.mesh.material as ShaderMaterial).uniforms.rot.value;
+    (uniforms.shift.value as Vector2).set(shift.x, shift.y);
+    mesh.position.copy(person.mesh.position);
+    mesh.visible = person.mesh.visible;
   }
 
   /**

@@ -547,12 +547,15 @@ input.office-wb-name { border-color:rgb(var(--color-accent)); background:rgb(var
 /* 공기가 독해지면 화면에 끼는 누런 기운. 가장자리가 더 짙다. 얼마나 짙은지는 무대가 알려 준 값(인라인 opacity)이다. */
 .office-haze { position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity var(--motion-slow) linear;
   background:radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--status-adjust) 30%, transparent), color-mix(in srgb, var(--status-adjust) 78%, transparent)); }
+/* 담배 연기가 절반을 넘는 방: 같은 자리의 기운이 회색이다. */
+.office-haze--smoke { background:radial-gradient(ellipse at 50% 55%, rgb(var(--color-text-secondary) / 0.3), rgb(var(--color-text-secondary) / 0.78)); }
 /* 내 머리 위의 말풍선(뿡~, 콜록). 자리는 무대가 옮긴다. */
 .office-bubble { position:absolute; left:0; top:0; padding:2px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:10px; background:rgb(var(--color-bg-card) / 0.95);
   color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; white-space:nowrap; pointer-events:none; user-select:none; }
 .office-bubble[hidden] { display:none; }
-/* 방구 단추(G). 바로 열기 단추 바로 위. */
-.office-toot { position:absolute; right:12px; bottom:48px; }
+/* 방구 단추(G)와 담배 단추(C). 바로 열기 단추 바로 위에 나란히. 피우는 동안 담배 단추는 눌린 모습이다. */
+.office-toots { position:absolute; right:12px; bottom:48px; display:flex; gap:6px; }
+.office-smoke[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:color-mix(in srgb, rgb(var(--color-accent)) 18%, rgb(var(--color-bg-card) / 0.92)); }
 
 /* 움직임 '최소'·OS 동작 줄이기: 바로 뜬다(빌드 때 '최소' 짝이 만들어진다). */
 @media (prefers-reduced-motion: reduce) {

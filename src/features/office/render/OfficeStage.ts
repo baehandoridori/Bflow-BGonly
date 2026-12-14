@@ -95,6 +95,7 @@ import { officeCellWalkable, officeRoomAt, officeSameRoom, officeSegmentHits, of
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
+import { OFFICE_SMOKE, OFFICE_SMOKE_ME, OfficeSmokers } from '../domain/officeSmoke';
 import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
@@ -219,6 +220,8 @@ export interface OfficeStageOptions {
   onNotice?: (text: string) => void;
   /** 내가 서 있는 방의 공기가 달라졌다(단계, 환기 중인지, 화면이 뿌예지는 정도). */
   onAir?: (air: OfficeAir) => void;
+  /** 내가 담배를 물었다(true) · 껐거나 다 피웠다(false). */
+  onSmoke?: (on: boolean) => void;
   /** 내가 서 있는 방이 바뀌었다(방의 순서. 바닥 밖이면 -1). 방을 다시 지은 뒤에도 한 번 알린다 — 제목 아래의 방 이름이 듣는다. */
   onRoom?: (roomIndex: number) => void;
   /** 처음 설 자리(손님이 들어오는 자리 — domain/officeRemote.ts 의 officeEntrySpot). 없으면 배치의 시작 자리. */
@@ -274,6 +277,8 @@ export interface OfficeDevHandle {
      * 계산 한 번에 걸린 시간의 평균(ms)과 그 횟수, 내 발밑의 농도, 내 방구 색.
      */
     gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
+    /** 담배: 내가 피우는 중인지, 피우는 남들, 내가 선 방의 공기에서 담배 연기가 절반을 넘는지. */
+    smoke: { mine: boolean; others: string[]; air: boolean };
     /** 지금 그리는 시점(기울기 · 원근)과, 고른 시점으로 옮겨 가는 중인지. */
     angle: { tilt: number; fov: number; moving: boolean };
     /** 보는 방향: 고른 방향, 벽을 지어 둔 방향, 지금 그리는 각도(90도 = 1), 돌아가는 중인지. */
@@ -332,6 +337,8 @@ export interface OfficeDevHandle {
   quick(target: OfficeQuickTarget): boolean;
   /** G 를 누른 것처럼 방구를 뀐다. */
   fart(): boolean;
+  /** C 를 누른 것처럼 담배를 물거나 끈다. */
+  smoke(): boolean;
   /** 그 창문·테라스 문(벽붙이 id)을 여닫는다. */
   toggleVent(id: string): boolean;
   /** 다른 공간으로 가는 문 앞에서 F 를 누른 것처럼 지나간다. 닿는 문이 없으면 false. */
@@ -640,6 +647,7 @@ export class OfficeStage {
       around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.myPose }),
       project: (x, y, z, up) => this.project(x, y, z, up),
       poseOf: (id) => this.play?.poseOf(id) ?? null,
+      emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
     });
     this.startPlay();
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
@@ -711,6 +719,7 @@ export class OfficeStage {
           open: this.open, boards: this.faces.size,
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
           gas: this.gasStats(),
+          smoke: { mine: this.smoking, others: this.smokers.others(performance.now()), air: !!this.gas?.airAt(this.walker.x, this.walker.z).smoky },
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           near: { near: this.viewNear, moving: this.nearSpan !== 1 },
@@ -752,6 +761,7 @@ export class OfficeStage {
         boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
         quick: (target) => this.quick(target),
         fart: () => this.fart(),
+        smoke: () => this.smoke(),
         toggleVent: (id) => this.toggleVent(id),
         passWay: () => this.passWay(),
         turnTo: (turn, instant) => { const next = officeTurn(turn); this.setViewTurn(next, instant); this.options.onViewTurn?.(next); },
@@ -1027,6 +1037,7 @@ export class OfficeStage {
     const { people } = this;
     if (!people) return;
     const before = event.t === 'here' ? people.present().map(({ u }) => u) : [], changed = people.apply(event);
+    if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
     if (changed) this.stir();
     this.playFollows(event, changed, before);
   }
@@ -1044,6 +1055,9 @@ export class OfficeStage {
     if (event.t !== 'here') return;
     const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
     this.lineHere = new Set(event.people.map((one) => one.s));
+    // 내가 피우는 담배는 나만 안다: 새로 온 사람에게 남은 시간을 한 번 알린다(창문과 달리 저마다 제 것을).
+    const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now());
+    if (burns > 0 && event.people.some((one) => one.u !== this.myId && !before.has(one.s))) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
     if (!settled || !this.ventsTouched || !this.gas || event.people.every((one) => before.has(one.s))) return;
     if (event.people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
     this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
@@ -1052,6 +1066,7 @@ export class OfficeStage {
   /** 남이 한 번 한 일(u 는 그 사람의 계정 id). 여기서 다시 알리지 않는다. */
   private hearDeed(u: string, deed: OfficeLiveDeed): void {
     if (deed.k === 'f') this.hearFart(u, deed);
+    else if (deed.k === 'k') this.hearSmoke(u, deed.t);
     else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
     else if (deed.k === 'n') this.hearVents((id) => deed.w.includes(id));
     else this.playDeed(u, deed);
@@ -1240,7 +1255,7 @@ export class OfficeStage {
     const gas = this.gas;
     if (!gas) return;
     const air = gas.airAt(this.walker.x, this.walker.z), shown = this.shownAir;
-    if (shown && shown.level === air.level && shown.pct === air.pct && shown.venting === air.venting && shown.ventable === air.ventable && shown.haze === air.haze) return;
+    if (shown && shown.level === air.level && shown.pct === air.pct && shown.venting === air.venting && shown.ventable === air.ventable && shown.haze === air.haze && shown.smoky === air.smoky) return;
     this.shownAir = air;
     this.options.onAir?.(air);
   }
@@ -1335,6 +1350,7 @@ export class OfficeStage {
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
   dispose(): void {
     if (this.disposed) return;
+    this.putOut();
     this.closeActs();
     this.play?.clear();
     this.play = null;
@@ -1855,7 +1871,7 @@ export class OfficeStage {
     this.pace = pace;
     this.loop?.dispose();
     this.loop = null;
-    if (!pace.draw) { this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
+    if (!pace.draw) { this.putOut(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
     // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 달리면 그동안 0.63칸을 가서 몸의 폭
     // (0.54칸)보다 길다: 벽을 건너뛰지 않게 짧은 걸음으로 나눠 걷는다(walkOffice).
@@ -1907,6 +1923,7 @@ export class OfficeStage {
     const others = this.people?.step(dt, () => { playing = this.stepPlay(dt); });
     const mine = this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
+    const burning = this.stepSmoke();
     if (others?.seats) { if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
     const gas = this.gas;
@@ -1995,6 +2012,8 @@ export class OfficeStage {
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
     if (others?.moving || talking || playing.busy) this.busy = true;
+    // 누가 담배를 피우는 동안에도: 다음 모금의 때가 와야 한다.
+    if (burning) this.busy = true;
     // 이번 장에 놀이에서 풀려났으면 다음 장에 자리를 알린다(위의 mustTell).
     if (this.mustTell) this.busy = true;
     // 걸어서 막 넘은 문의 F 를 쉬는 시간도 흘러야 한다(키를 떼고 서 있어도). 쉬면 남은 시간이 멈춰 안내도 F 도 돌아오지 않는다.
@@ -2431,6 +2450,8 @@ export class OfficeStage {
    */
   private holdStill(): ReturnType<OfficeStage['heldState']> {
     const held = this.heldState(), walker = this.walker;
+    // 들리거나 구르면 담배가 꺼진다(손에 이끌려 가는 동안에는 그대로다).
+    if (held === 'carried' || held === 'tumble') this.putOut();
     if (held && !this.wasHeld) {
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
@@ -2613,6 +2634,65 @@ export class OfficeStage {
     spots.some(({ x, z }) => this.walkTo(x, z));
   }
 
+  // ─── 담배(박자는 domain/officeSmoke.ts, 연기는 domain/officeGas.ts 의 puff, 그림은 render/officeCigarette.ts) ───
+
+  private readonly smokers = new OfficeSmokers();
+  /** 내가 피우는 중인지(onSmoke 로 알린 값) · 마지막으로 불을 붙인 때 · 그려 둔 내 불씨. */
+  private smoking = false;
+  private lastLit = -Infinity;
+  private myEmber: number | null = null;
+
+  /** 담배를 문다(C 와 '담배' 단추). 피우는 중이면 끈다. 걷기 · 앉기 · 말하기는 그대로 된다. 달라진 것이 있으면 true. */
+  smoke(): boolean {
+    if (this.disposed || this.lost || this.open || !this.loop || this.deco.getState().edit.on) return false;
+    if (this.putOut()) return true;
+    const held = this.heldState(), now = performance.now();
+    if (held === 'carried' || held === 'tumble' || now - this.lastLit < OFFICE_SMOKE.again) return false;
+    this.lastLit = now;
+    this.smokers.light(OFFICE_SMOKE_ME, OFFICE_DEED.smoke, now);
+    this.smoking = true;
+    this.options.onSmoke?.(true);
+    this.options.onDeed?.({ v: 1, k: 'k', t: OFFICE_DEED.smoke });
+    this.wake();
+    return true;
+  }
+
+  /** 피우던 것을 일찍 끈다(C 를 다시 · 들렸다 · 굴렀다 · 창이 가려졌다 · 사무실을 떠난다). 다 피워 저절로 꺼질 때는 알리지 않는다 — 남들도 시간을 안다. */
+  private putOut(): boolean {
+    if (!this.smokers.out(OFFICE_SMOKE_ME, performance.now())) return false;
+    this.smoking = false;
+    this.options.onSmoke?.(false);
+    this.options.onDeed?.({ v: 1, k: 'k', t: 0 });
+    this.wake();
+    return true;
+  }
+
+  /** 남이 담배를 물었다(seconds 초 동안) · 껐다(0). 창이 가려져 있어도 적어 둔다: 돌아왔을 때 아직 피우고 있으면 그대로 보인다. */
+  private hearSmoke(u: string, seconds: number): void {
+    if (u === this.myId || !this.people?.knows(u)) return;
+    if (seconds > 0) this.smokers.light(u, seconds, performance.now()); else this.smokers.out(u, performance.now());
+    this.stir();
+  }
+
+  /** 한 장: 들린 남의 담배를 끄고, 내뿜을 때가 된 사람의 연기를 내고, 내 불씨를 그린다. 누가 물고 있으면 true. */
+  private stepSmoke(): boolean {
+    const now = performance.now(), { smokers } = this;
+    for (const u of smokers.others(now)) { const pose = this.play?.poseOf(u); if (pose && (pose.lift > 0.5 || Math.abs(pose.roll) > 1)) smokers.out(u, now); }
+    const held = smokers.step(now, (u, first) => this.puff(u, first));
+    if (this.smoking && !smokers.burning(OFFICE_SMOKE_ME, now)) { this.smoking = false; this.options.onSmoke?.(false); }
+    const ember = smokers.ember(OFFICE_SMOKE_ME, now, this.reduce);
+    if (ember !== this.myEmber) { this.myEmber = ember; this.mustDraw = true; }
+    if (this.me) this.scene?.smokePerson(this.me, ember);
+    return held;
+  }
+
+  /** 한 모금을 내뿜는다: 지금 서 있는 자리에서 보는 쪽으로. 첫 모금에만 머리 위에 '후우~'가 뜬다. */
+  private puff(u: string, first: boolean): void {
+    const mine = u === OFFICE_SMOKE_ME, at = mine ? this.walker : this.play?.poseOf(u) ?? this.people?.present().find((one) => one.u === u);
+    if (!at || !this.gas?.puff(at) || !first) return;
+    if (mine) this.say('후우~'); else this.people?.quip(u, '후우~');
+  }
+
   private refreshClearColor(): void {
     // 방 바깥은 앱 배경색 그대로(밝은 화면에서도). 읽지 못하면 앞의 색을 둔다.
     try {
@@ -2664,6 +2744,12 @@ export class OfficeStage {
     if (event.code === 'KeyG' && !editing) {
       event.preventDefault();
       if (!event.repeat) this.fart();
+      return;
+    }
+    // C: 담배를 물고, 한 번 더 누르면 끈다. G 와 같은 문을 지난다(Ctrl+C 는 위에서 걸러진다).
+    if (event.code === 'KeyC' && !editing) {
+      event.preventDefault();
+      if (!event.repeat) this.smoke();
       return;
     }
     // 숫자키 1~4: 보드와 내 자리 화면을 바로 연다(꾸미는 동안에는 받지 않는다).
