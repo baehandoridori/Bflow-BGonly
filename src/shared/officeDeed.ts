@@ -1,5 +1,5 @@
 /**
- * 사무실 '같이 있기'의 **한 번짜리 일**(방구 · 담배 · 창문 여닫기 · 인사 · 손잡기 · 들기 · 던지기)의 규격 — 메인(통로)과 화면이 같이 쓴다.
+ * 사무실 '같이 있기'의 **한 번짜리 일**(방구 · 담배 · 창문 여닫기 · 인사 · 손잡기 · 들기 · 던지기 · 책상 위 물건)의 규격 — 메인(통로)과 화면이 같이 쓴다.
  *
  * 움직임(officeLive.ts 의 OfficeLiveMove)은 '지금 전부'라 겹치면 마지막 하나만 보내도 되지만, 이것은 하나하나가 일이라 합치지 않는다.
  * 같은 방송 `m` 에 새 k 로 싣는다: v1.159.0 까지의 앱은 모르는 k 를 조용히 버린다(v 는 올리지 않는다). 쓰는 글자는 움직임의 g · p · s · c 와 겹치지 않는다.
@@ -13,6 +13,9 @@ export type OfficeDeedAsk = 'hi' | 'five' | 'hand' | 'lift';
 /** 던질 때 둘레에 있던 사람 하나: 계정 id, 자리, 1 이면 밀리지 않는다(앉아 있거나 장난을 받지 않는다). */
 export type OfficeThrowNear = [u: string, x: number, z: number, fixed: 0 | 1];
 
+/** 책상 위 물건 하나의 이름: 주인의 계정 id · 종류 · 책상에 적힌 자리(눈금, 정수). 서버의 office_loose 와 같다. */
+export type OfficeThingKey = [u: string, kind: string, x: number, z: number];
+
 /** 좌표는 소수 둘째 자리, 방향 i 는 길이 1(소수 셋째 자리). */
 export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
@@ -22,10 +25,18 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'a'; a: OfficeDeedAsk; to: string }                         // to 에게 하자고 한다(인사 · 하이파이브는 이것으로 끝)
   | { k: 'y'; a: 'hand' | 'lift'; to: string; ok: 0 | 1 }            // to 가 하자던 것에 답한다. 1 이면 이때부터 to 가 나를 들었다(내 손을 잡았다)
   | { k: 'l'; to: string }                                           // 놓았다 · 빠져나왔다(to 는 상대)
-  | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[] });   // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
+  | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[] }     // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
+  // 책상 위 물건(v1.162.0). 새로 온 사람에게는 든 것만 한 번 더 알린다 — 바닥에 있는 것은 서버의 목록으로 온다.
+  | { k: 'o'; of: OfficeThingKey; a: 'up'; t: number }               // 집었다. t 는 든 지 몇 초(정수, 막 집었으면 0)
+  | { k: 'o'; of: OfficeThingKey; a: 'put'; x: number; z: number }   // 바닥에 내려놓았다
+  | { k: 'o'; of: OfficeThingKey; a: 'toss'; x: number; z: number; i: [number, number]; near: OfficeThrowNear[]; e: [number, number] }   // x · z 에서 i 쪽으로 던졌다. e 는 멈출 자리
+  | { k: 'o'; of: OfficeThingKey; a: 'home' });                      // 제자리(주인의 책상)로 돌아갔다
 
-/** 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초). */
-export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60 } as const;
+/**
+ * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
+ * 시간(초 — 하루), 같은 물건을 거의 같이 집었을 때(집은 때의 차이가 이 초 안) 누가 든 것인지를 계정 id 로 가리는 틈.
+ */
+export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60, thingHold: 86_400, thingTie: 2 } as const;
 
 const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/;
 const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] = ['hi', 'five', 'hand', 'lift'];
@@ -33,7 +44,16 @@ const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown, chars: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= chars;
 const isBit = (value: unknown): value is 0 | 1 => value === 0 || value === 1;
+const THING_KIND = /^[a-z][a-z0-9-]{0,23}$/, THING_REACH = 64;
+const isStep = (value: unknown): value is number => Number.isInteger(value) && Math.abs(value as number) <= THING_REACH;
 const spot = (value: unknown): number | null => (typeof value === 'number' && Math.abs(value) <= EDGE ? Math.round(value * 100) / 100 + 0 : null);
+
+/** 물건의 이름을 읽는다. 어긋나면 null. */
+export function officeThingKeyOf(value: unknown): OfficeThingKey | null {
+  if (!Array.isArray(value) || value.length !== 4) return null;
+  const [u, kind, x, z] = value as unknown[];
+  return isText(u, ID_CHARS) && typeof kind === 'string' && THING_KIND.test(kind) && isStep(x) && isStep(z) ? [u, kind, x + 0, z + 0] : null;
+}
 
 /** 방향 하나를 길이 1 로. 0 에 가깝거나 숫자가 아니면 null. */
 export function officeDeedDirection(value: unknown): [number, number] | null {
@@ -77,6 +97,17 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
     case 't': {
       const x = spot(value.x), z = spot(value.z), i = officeDeedDirection(value.i), near = nearOf(value.near);
       return isText(value.to, ID_CHARS) && x !== null && z !== null && i && near ? { v, k: 't', to: value.to, x, z, i, near } : null;
+    }
+    case 'o': {
+      const of = officeThingKeyOf(value.of);
+      if (!of) return null;
+      if (value.a === 'home') return { v, k: 'o', of, a: 'home' };
+      if (value.a === 'up') return Number.isInteger(value.t) && (value.t as number) >= 0 && (value.t as number) <= OFFICE_DEED.thingHold ? { v, k: 'o', of, a: 'up', t: value.t as number } : null;
+      const x = spot(value.x), z = spot(value.z);
+      if (x === null || z === null) return null;
+      if (value.a === 'put') return { v, k: 'o', of, a: 'put', x, z };
+      const i = officeDeedDirection(value.i), near = nearOf(value.near), e = Array.isArray(value.e) && value.e.length === 2 ? [spot(value.e[0]), spot(value.e[1])] : null;
+      return value.a === 'toss' && i && near && e && e[0] !== null && e[1] !== null ? { v, k: 'o', of, a: 'toss', x, z, i, near, e: [e[0], e[1]] } : null;
     }
     default: return null;
   }

@@ -94,6 +94,7 @@ export class OfficePlay implements OfficePlayApi {
   // ─── 들어오는 것 ───
 
   hear(from: string, deed: OfficeLiveDeed): void {
+    // 방구 · 담배 · 창문 · 책상 위 물건은 무대가 따로 듣는다.
     if (deed.k !== 'a' && deed.k !== 'y' && deed.k !== 'l' && deed.k !== 't') return;
     const people = this.people(), me = this.options.world.me();
     if (from === me || deed.to === from) return;

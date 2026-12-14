@@ -16,7 +16,7 @@
  * 누르기를 받지 않는다(OfficeStage.setOpen('mydesk')). Esc 는 패널을 닫는다(그리는 동안에는 편집기의 것이다).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, OFFICE_MAX_DESK_ARTS, officeDeskArtNumber } from '@/shared/officeArt';
 import { OFFICE_MY_DESK_MAX_ITEMS, OFFICE_MY_DESK_STEP } from '@/shared/officeLayout';
 import type { OfficeProp } from '@/shared/officeLayout';
@@ -30,6 +30,7 @@ import { officeFurniture, officeFurnitureOption } from '../domain/officeFurnitur
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import type { OfficePixels } from '../domain/officePixels';
+import type { OfficeDeskThing } from '../domain/officeSpot';
 import { OFFICE_DESK_PICTURE_TYPES, readOfficeDeskPicture } from '../officeDeskPictureFile';
 import { officeDeskBrush, officeDeskItemBuilder } from '../render/officeDeskItemMesh';
 import { OFFICE_SKETCH_H, OFFICE_SKETCH_W, officeSketchParts, officeSketchShot, officeSketchSpot, officeSketchSpotBack } from '../render/officeFurnitureSketch';
@@ -202,10 +203,17 @@ export interface OfficeMyDeskPanelProps {
   shared?: boolean;
   /** 소품을 그리기 시작했다(참) · 그리기를 마쳤거나 패널이 사라졌다(거짓). 그동안 서버로 보내는 것을 모은다(OfficeSceneSync.holdDesk). */
   onDrawing?: (on: boolean) => void;
+  /** 내 책상에 걸린 낙서와 쪽지를 알리는 한 줄(useOfficeSpot 의 deskLine). 아무것도 없으면 null — 예전과 똑같은 패널이다. */
+  spotLine?: ReactNode;
+  /** 내 책상의 물건들(나가 있는 것도 든다 — OfficeStage.thingsOn). 없으면 들고 나가는 기능이 없다. */
+  things?: readonly OfficeDeskThing[];
+  /** 그 물건을 들고 나간다(패널이 닫힌다) · 밖에 나가 있는 것을 제자리로 부른다. id 는 OfficeDeskThing 의 것. */
+  onGrab?: (id: string) => void;
+  onCallBack?: (id: string) => void;
   onClose: () => void;
 }
 
-export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onDrawing, onClose }: OfficeMyDeskPanelProps) {
+export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onDrawing, spotLine, onClose }: OfficeMyDeskPanelProps) {
   const { layout, mySeat } = useSyncExternalStore(deco.subscribe, () => deco.getState().deco);
   const mine = useSyncExternalStore(desk.subscribe, desk.getState);
   const { deskArts, rev } = useSyncExternalStore(art.subscribe, art.getState);
@@ -419,6 +427,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상" onKeyUp={onPanelKeyUp} {...dropZone}>
       <section aria-labelledby="office-mydesk-title">
         {head}
+        {spotLine}
         <div ref={boardRef} className="office-mydesk-board" role="group" aria-label="책상 위" tabIndex={-1}>
           <div className="office-mydesk-top" style={{ width: shot.pixels.w * SCALE, height: shot.pixels.h * SCALE }}>
             <OfficePixelThumb pixels={shot.pixels} rev={0} scale={SCALE} className="office-mydesk-desk" />

@@ -78,6 +78,7 @@ import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
 import { OFFICE_FINE_LAYER, OFFICE_OVER_LAYER, createOfficeFineView } from './officeDeskFine.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
+import { buildOfficeSpot } from './officeSpotMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
@@ -158,14 +159,28 @@ const HIGHLIGHT_OK = '#a29bfe', HIGHLIGHT_BAD = '#e0675a';
 /** 놓으려는 것(미리 보기)을 바닥에서 살짝 띄우는 높이. */
 const GHOST_LIFT = 0.02;
 
-/** 책상 위에 올릴 것: 어느 책상(가구 id)의 윗면(높이 y)에 무엇을 어디에. 자리는 그 책상의 템플릿 좌표다(domain/officeDeskTop.ts). */
-export interface OfficeDeskTop { id: string; y: number; items: readonly OfficeDeskPlaced[] }
+/**
+ * 책상 위에 올릴 것: 어느 책상(가구 id)의 윗면(높이 y)에 무엇을 어디에. 자리는 그 책상의 템플릿 좌표다(domain/officeDeskTop.ts).
+ * 아래 넷은 그 책상에 걸린 것이다(v1.162.0 — 짓는 곳은 render/officeSpotMesh.ts). 없으면 예전과 똑같이 짓는다.
+ */
+export interface OfficeDeskTop {
+  id: string; y: number; items: readonly OfficeDeskPlaced[];
+  /** 그려진 모니터의 수(아래 셋의 자리를 정한다 — domain/officeFurniture.ts 의 officeScreenSpots). */
+  screens?: number;
+  /** 모니터의 낙서. 열쇠가 같으면 같은 그림이다. */
+  doodle?: { key: string; pixels: OfficePixels } | null;
+  /** 붙은 쪽지들의 색(차례대로). */
+  papers?: readonly string[];
+  /** 휴가 팻말의 글. 있으면 모니터가 꺼진 모습이다. */
+  sign?: string;
+}
 
 /** 책상 하나의 위에 지어 둔 것: 올릴 것과, 그것을 지어 넣은 묶음 · 그것이 쓰는 재질의 이름 · 지은 소품의 수 · 그 가운데 또렷한 층의 것. */
 interface DeskBuilt { top: OfficeDeskTop; group: Group | null; readonly paints: Set<string>; built: number; fine: number }
 
-/** 올릴 것이 같은지(같은 높이에 같은 소품이 같은 자리에). 같으면 그 책상은 다시 짓지 않는다. */
-const sameDeskTop = (a: OfficeDeskTop, b: OfficeDeskTop) => a === b || (a.y === b.y && a.items.length === b.items.length
+/** 올릴 것이 같은지(같은 높이에 같은 소품이 같은 자리에, 걸린 것도 같은 것). 같으면 그 책상은 다시 짓지 않는다. */
+const sameDeskTop = (a: OfficeDeskTop, b: OfficeDeskTop) => a === b || (a.y === b.y && a.screens === b.screens && a.sign === b.sign
+  && (a.doodle?.key ?? '') === (b.doodle?.key ?? '') && (a.papers ?? []).join() === (b.papers ?? []).join() && a.items.length === b.items.length
   && a.items.every((item, at) => item.kind === b.items[at].kind && item.x === b.items[at].x && item.z === b.items[at].z));
 
 /** 벽 위의 한 자리(벽에 붙일 것의 미리 보기·고른 것 표시). */
@@ -1467,10 +1482,11 @@ export class OfficeScene {
     desk.paints.clear();
     desk.built = desk.fine = 0;
     const { top } = desk, host = this.propGroups.get(top.id);
-    if (!host || top.items.length === 0) return;
+    if (!host || (top.items.length === 0 && !top.doodle && !top.papers?.length && !top.sign)) return;
     const group = new Group();
     this.kit.collect(desk.paints);
     desk.built = buildOfficeDeskItems(this.kit, group, top.items, top.y);
+    buildOfficeSpot(this.kit, group, top);
     this.kit.collect(null);
     for (const child of group.children) if (child.layers.isEnabled(OFFICE_FINE_LAYER)) desk.fine++;
     host.add(group);

@@ -104,6 +104,8 @@ const SYNC = {
   people: { now: { alice: [2, 1], owner: [0, 4] }, desks: { alice: null }, avatars: { owner: { D: 'x' } } },
   chat: { day: '2026-12-14', lines: [{ id: 7, clientId: 'c', userId: 'alice', name: '앨리스', body: '안녕', at: ACCESS.savedAt }] },
   titles: { alice: { text: '방구대장', tone: 1 } },
+  // v1.162.0 의 칸 셋. 없는 답(옛 서버)은 null 이다 — 자세한 읽기는 tests/officeDeskFunShared.test.ts.
+  doodles: null, stickies: null, loose: null,
 };
 
 test('읽기의 답: 그대로 읽히고, 번호만 온 답에는 배치 칸이 없으며, 배치가 아직 없으면 번호 0 이다', () => {

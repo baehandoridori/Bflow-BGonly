@@ -503,7 +503,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\}\r?\n\s*spotLine=\{spot\.deskLine\} things=\{things\.on \? things\.onDesk\(userId\) : undefined\} onGrab=\{things\.grab\} onCallBack=\{things\.callBack\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
@@ -566,7 +566,10 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   // (and the opener of 채팅, which the chat button alone calls: its first line, and its list of what it uses)
   const chat = /const setChatWanted = useCallback\(\(next: boolean, byKeyboard: boolean\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk, closeSide\]\);/.exec(bare)?.[0] ?? '';
   assert.equal(chat.split('keepMyDesk').length - 1, 2);
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 10], 'two functions, five buttons, the panel\'s own 닫기 · Esc, and 채팅 — nothing else reaches the save');
+  // (and the opener of one desk's window — 낙서 · 쪽지 · 물건 — which a press on a desk or F reaches: the same two lines)
+  const spot = /const openSpot = useCallback\(\(person: string\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk\]\);/.exec(bare)?.[0] ?? '';
+  assert.equal(spot.split('keepMyDesk').length - 1, 2);
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 12], 'two functions, five buttons, the panel\'s own 닫기 · Esc, 채팅, and one desk\'s window — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -606,7 +609,7 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-together-toggle" aria-pressed=\{togetherOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); store\.setOn\(!editing\); \}\}>/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 6, 'the five above and the opener of 채팅');
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 7, 'the five above, the opener of 채팅 and the opener of one desk\'s window');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
   assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);

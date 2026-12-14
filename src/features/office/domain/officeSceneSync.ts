@@ -19,15 +19,18 @@
  */
 import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts } from '../../../shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
+import type { OfficeThingKey } from '../../../shared/officeDeed.ts';
 import { OFFICE_SAVED_LAYOUT, parseOfficeLayout, parseOfficeMyDesk } from '../../../shared/officeLayout.ts';
 import type { OfficeLayout, OfficeSavedLayout } from '../../../shared/officeLayout.ts';
 import { OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, emptyOfficeSyncFile, officeMark } from '../../../shared/officeTogether.ts';
 import type {
-  OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave,
-  OfficeTitle,
+  OfficeAnswer, OfficeChatPage, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeSyncAnswer,
+  OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../../shared/officeTogether.ts';
 import { createUuid } from '../../../utils/createUuid.ts';
 import { officeDecoDropFloorArt, officeDecoRemoveKind, officeDecoSeated, officeDefaultDeco, officeSeatOf, sanitizeOfficeDeco } from './officeDeco.ts';
+import type { OfficeDoodle } from './officeDoodle.ts';
+import type { OfficePixels } from './officePixels.ts';
 import { officeTitlesKept } from './officeTitles.ts';
 import type { OfficeTitles } from './officeTitles.ts';
 
@@ -75,6 +78,13 @@ export interface OfficeSceneSyncState extends OfficeSceneStatus {
    * 보이지 않는다. 방금 정한 것은 저장되기 전부터 들어 있다.
    */
   titles: OfficeTitles | null;
+  // 아래 셋은 null 이면 이 서버에 그 기능이 없다(옛 서버 · 아직 모른다). 달라진 것이 없으면 같은 객체다.
+  /** 모니터의 낙서(책상의 주인 → 낙서). 지운 것도 번호와 함께 들어 있다(pixels 가 null). */
+  doodles: ReadonlyMap<string, OfficeDoodle> | null;
+  /** 책상에 붙은 쪽지(책상의 주인 → 붙인 차례대로). */
+  stickies: ReadonlyMap<string, readonly OfficeSticky[]> | null;
+  /** 밖에 나가 있는 물건 전부(오늘 것만). */
+  loose: readonly OfficeLooseRow[] | null;
 }
 
 export interface OfficeSyncClock { now(): number; setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void }
@@ -157,6 +167,9 @@ export const OFFICE_SYNC_NOTES = {
   titleSignIn: '다시 로그인해야 칭호를 바꿀 수 있어요.',
   titleOffline: '연결이 안 돼 칭호를 바꾸지 못했어요. 잠시 뒤에 다시 해 주세요.',
   titleFailed: '칭호를 바꾸지 못했어요. 지금은 바꿀 수 없어요.',
+  errandSignIn: '다시 로그인해야 저장할 수 있어요.',
+  errandOffline: '연결이 안 돼 저장하지 못했어요. 잠시 뒤에 다시 해 주세요.',
+  errandFailed: '저장하지 못했어요. 지금은 할 수 없어요.',
 } as const;
 
 /** 칭호가 저장되지 않은 까닭 한 줄. 서버나 앱이 까닭을 말한 것은 그 글 그대로다. */
@@ -536,6 +549,18 @@ export class OfficeSceneSync {
     });
   }
 
+  // ─── 낙서 · 쪽지 · 나간 물건(v1.162.0) ─── 모두 저장이 끝나면 풀리는 약속이고, 됐으면 빈 글 · 안 됐으면 보일 한 줄을 준다.
+
+  /** owner 의 모니터에 건다. base 는 그리기 시작할 때 걸려 있던 것. 그사이 남이 걸었으면 내가 바꾼 점만 얹어 걸고 그 사람을 over 로 알린다. */
+  drawDoodle(_owner: string, _mine: OfficePixels, _base: { version: number; pixels: OfficePixels | null }): Promise<{ failed: string; over: string | null }> {
+    return Promise.resolve({ failed: OFFICE_SYNC_NOTES.errandFailed, over: null });
+  }
+  eraseDoodle(_owner: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+  stick(_owner: string, _text: string, _color: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+  unstick(_id: string): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+  /** 물건의 바닥 자리를 적는다. at 이 null 이면 제자리로 돌아갔다. */
+  setLoose(_of: OfficeThingKey, _at: { x: number; z: number } | null): Promise<string> { return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed); }
+
   /** 꾸미기를 끝냈다: 모으던 것을 바로 보내고, 미뤄 둔 판정을 다시 한다. */
   editingEnded(): void {
     if (!this.running()) return;
@@ -641,7 +666,10 @@ export class OfficeSceneSync {
 
   private look(): OfficeSceneSyncState {
     const version = this.server?.version ?? this.file.scene?.version ?? 0, note = this.notes.scene || this.notes.desk || this.notes.avatar;
-    const base = { phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, version, savedAt: this.server?.savedAt ?? null, note };
+    const base = {
+      phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: null, stickies: null, loose: null,
+      version, savedAt: this.server?.savedAt ?? null, note,
+    };
     if (!this.owner) return { ...base, save: 'none', upload: 'off' };
     if (!this.canSave) return { ...base, save: 'none', upload: 'off' };
     let save: OfficeSceneStatus['save'], upload: OfficeSceneStatus['upload'];

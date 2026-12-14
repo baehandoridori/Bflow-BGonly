@@ -101,8 +101,8 @@ function readBack(name: string, answer: any): void {
   if (name === 'access' || name === 'viewer_set' || name === 'live_set') {
     assert.deepEqual(readOfficeAccess(answer), answer.allowed ? answer : { allowed: false, owner: false, live: false, version: 0, savedAt: null, people: [], room: '' });
   } else if (name === 'sync') {
-    // 칭호 칸이 없는 답(2026-12-15 의 글을 적용하기 전)은 null 로 읽힌다: 앱은 칭호를 아예 보이지 않는다.
-    assert.deepEqual(readOfficeSync(answer), { ...answer, titles: answer.titles ?? null, ...(answer.scene.version ? {} : { scene: { version: 0, format: 0, savedAt: null, mine: false } }) });
+    // 칭호 칸이 없는 답(2026-12-15 의 글을 적용하기 전)은 null 로 읽힌다: 앱은 칭호를 아예 보이지 않는다. 낙서 · 쪽지 · 나간 물건의 칸도 같다.
+    assert.deepEqual(readOfficeSync(answer), { ...answer, titles: answer.titles ?? null, doodles: answer.doodles ?? null, stickies: answer.stickies ?? null, loose: answer.loose ?? null, ...(answer.scene.version ? {} : { scene: { version: 0, format: 0, savedAt: null, mine: false } }) });
   } else if (name === 'scene_save') assert.deepEqual(readOfficeSceneSaved(answer), answer);
   else if (name === 'chat_send') assert.deepEqual(readOfficeChatLine(answer), answer);
   else if (name === 'chat_read') assert.deepEqual(readOfficeChatPage(answer), answer);

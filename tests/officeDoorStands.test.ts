@@ -601,5 +601,5 @@ test('the stage asks for the door before it reads the click as floor: to its fro
   assert.match(stage, /this\.spaceDoorItems = items\.filter\(\(item\) => this\.spaceDoors\.some\(\(door\) => door\.id === item\.id\)\)\.map\(\(item\) => \(\{ \.\.\.item, y1: officeDoorTop\(item, skins\) \}\)\);/);
   assert.match(stage, /this\.syncSpaces\(layout\.wallItems, layout\.wallSkins\);/);
   // the hand over it
-  assert.match(stage, /\|\| this\.myDeskSeen\(point\) \|\| !!this\.spaceDoorAimed\(point\)\);/);
+  assert.match(stage, /\|\| this\.myDeskSeen\(point\) \|\| !!this\.spaceDoorAimed\(point\) \|\| this\.spotAimed\(point\) !== null \|\| this\.thingAimed\(point\) !== null\);/);
 });

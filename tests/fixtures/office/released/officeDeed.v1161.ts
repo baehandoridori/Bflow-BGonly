@@ -1,0 +1,83 @@
+/**
+ * 사무실 '같이 있기'의 **한 번짜리 일**(방구 · 담배 · 창문 여닫기 · 인사 · 손잡기 · 들기 · 던지기)의 규격 — 메인(통로)과 화면이 같이 쓴다.
+ *
+ * 움직임(officeLive.ts 의 OfficeLiveMove)은 '지금 전부'라 겹치면 마지막 하나만 보내도 되지만, 이것은 하나하나가 일이라 합치지 않는다.
+ * 같은 방송 `m` 에 새 k 로 싣는다: v1.159.0 까지의 앱은 모르는 k 를 조용히 버린다(v 는 올리지 않는다). 쓰는 글자는 움직임의 g · p · s · c 와 겹치지 않는다.
+ * 사람은 계정 id 로 가리킨다(보낸 사람은 방송에 붙는 접속 이름 s 로 안다 — 받는 쪽 통로가 계정 id 로 바꿔 준다). 이름 · 글은 싣지 않는다.
+ */
+import type { OfficeDir } from './officeLive.ts';
+
+/** 하자고 하는 것: 인사 · 하이파이브 · 손잡기 · 들기. */
+export type OfficeDeedAsk = 'hi' | 'five' | 'hand' | 'lift';
+
+/** 던질 때 둘레에 있던 사람 하나: 계정 id, 자리, 1 이면 밀리지 않는다(앉아 있거나 장난을 받지 않는다). */
+export type OfficeThrowNear = [u: string, x: number, z: number, fixed: 0 | 1];
+
+/** 좌표는 소수 둘째 자리, 방향 i 는 길이 1(소수 셋째 자리). */
+export type OfficeLiveDeed = { v: 1 } & (
+  | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
+  | { k: 'k'; t: number }                                            // 담배: 지금부터 t 초 동안 피운다(정수). 0 이면 껐다. 새로 온 사람에게는 남은 초로 한 번 더 알린다
+  | { k: 'w'; p: string; o: 0 | 1 }                                  // 창문 · 테라스 문(벽붙이 id)을 열었다(1) · 닫았다(0)
+  | { k: 'n'; w: string[] }                                          // 새로 온 사람에게: 지금 열려 있는 창문 · 테라스 문 전부
+  | { k: 'a'; a: OfficeDeedAsk; to: string }                         // to 에게 하자고 한다(인사 · 하이파이브는 이것으로 끝)
+  | { k: 'y'; a: 'hand' | 'lift'; to: string; ok: 0 | 1 }            // to 가 하자던 것에 답한다. 1 이면 이때부터 to 가 나를 들었다(내 손을 잡았다)
+  | { k: 'l'; to: string }                                           // 놓았다 · 빠져나왔다(to 는 상대)
+  | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[] });   // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
+
+/** 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초). */
+export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60 } as const;
+
+const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/;
+const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] = ['hi', 'five', 'hand', 'lift'];
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown, chars: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= chars;
+const isBit = (value: unknown): value is 0 | 1 => value === 0 || value === 1;
+const spot = (value: unknown): number | null => (typeof value === 'number' && Math.abs(value) <= EDGE ? Math.round(value * 100) / 100 + 0 : null);
+
+/** 방향 하나를 길이 1 로. 0 에 가깝거나 숫자가 아니면 null. */
+export function officeDeedDirection(value: unknown): [number, number] | null {
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [x, z] = value as unknown[];
+  if (typeof x !== 'number' || typeof z !== 'number') return null;
+  const far = Math.sqrt(x * x + z * z);
+  if (!(far > 0.01) || !Number.isFinite(far)) return null;
+  return [Math.round(x / far * 1000) / 1000 + 0, Math.round(z / far * 1000) / 1000 + 0];
+}
+
+function nearOf(value: unknown): OfficeThrowNear[] | null {
+  if (!Array.isArray(value) || value.length > OFFICE_DEED.near) return null;
+  const near: OfficeThrowNear[] = [];
+  for (const one of value as unknown[]) {
+    if (!Array.isArray(one) || one.length !== 4) return null;
+    const [u, x, z, fixed] = one as unknown[], at = [spot(x), spot(z)];
+    if (!isText(u, ID_CHARS) || at[0] === null || at[1] === null || !isBit(fixed) || near.some((other) => other[0] === u)) return null;
+    near.push([u, at[0], at[1], fixed]);
+  }
+  return near;
+}
+
+/** 한 번짜리 일 하나를 읽는다: 아는 칸만 남긴 새 값, 하나라도 어긋나면 null. 나가는 것과 들어오는 것에 같이 쓴다. */
+export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
+  if (!isRecord(value) || value.v !== 1) return null;
+  const v = 1 as const;
+  switch (value.k) {
+    case 'f': {
+      const x = spot(value.x), z = spot(value.z);
+      return x !== null && z !== null && DIRS.includes(value.d) && typeof value.h === 'string' && HEX.test(value.h)
+        ? { v, k: 'f', x, z, d: value.d as OfficeDir, h: value.h } : null;
+    }
+    case 'k': return Number.isInteger(value.t) && (value.t as number) >= 0 && (value.t as number) <= OFFICE_DEED.smokeMax ? { v, k: 'k', t: value.t as number } : null;
+    case 'w': return isText(value.p, ITEM_CHARS) && isBit(value.o) ? { v, k: 'w', p: value.p, o: value.o } : null;
+    case 'n': return Array.isArray(value.w) && value.w.length <= OFFICE_DEED.vents && value.w.every((one) => isText(one, ITEM_CHARS))
+      ? { v, k: 'n', w: [...value.w as string[]] } : null;
+    case 'a': return ASKS.includes(value.a) && isText(value.to, ID_CHARS) ? { v, k: 'a', a: value.a as OfficeDeedAsk, to: value.to } : null;
+    case 'y': return (value.a === 'hand' || value.a === 'lift') && isText(value.to, ID_CHARS) && isBit(value.ok) ? { v, k: 'y', a: value.a, to: value.to, ok: value.ok } : null;
+    case 'l': return isText(value.to, ID_CHARS) ? { v, k: 'l', to: value.to } : null;
+    case 't': {
+      const x = spot(value.x), z = spot(value.z), i = officeDeedDirection(value.i), near = nearOf(value.near);
+      return isText(value.to, ID_CHARS) && x !== null && z !== null && i && near ? { v, k: 't', to: value.to, x, z, i, near } : null;
+    }
+    default: return null;
+  }
+}

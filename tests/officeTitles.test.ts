@@ -252,7 +252,9 @@ test('서버 글: 맞추기의 답에는 칭호 칸 하나만 더했고, 되돌�
 
 test('배포된 v1.160.0 은 새 답에서 모르는 칸만 버리고 나머지를 그대로 읽는다', () => {
   const answer = JSON.parse(JSON.stringify({ ...answerWith({ [ME]: FART }), access: { allowed: true, owner: false, people: [MATE, ME], live: true, version: 1, savedAt: null } }));
-  const { titles, ...rest } = readOfficeSync(answer)!;
+  // (낙서 · 쪽지 · 나간 물건은 v1.162.0 의 칸이다 — 없는 답이면 null 로 읽힌다)
+  const { titles, doodles, stickies, loose, ...rest } = readOfficeSync(answer)!;
+  assert.deepEqual([doodles, stickies, loose], [null, null, null]);
   assert.deepEqual(titles, { [ME]: FART });
   assert.deepEqual(readReleasedSync(answer), rest);
 });
