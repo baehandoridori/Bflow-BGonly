@@ -32,8 +32,10 @@ import { createOfficeArtFileStore, createOfficeLayoutStore, createOfficeSyncFile
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
 import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
-import { registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
+import { createOfficeLiveChannel, leaveOfficeWithWindow, registerOfficeLiveIpc, type OfficeLiveChannel } from './officeLiveChannel';
+import { OFFICE_REQUESTS, registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
 import { setOfficeServerSessionTokenResolver } from './officeServerStore';
+import { createOfficeUsageStore } from './officeUsageFile';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -896,6 +898,8 @@ function createWindow(): void {
   mainWindow.on('leave-full-screen', scheduleSaveMainWindowBounds);
 
   bindDeepLinkWindow(mainWindow);
+  const officeWindow = mainWindow;
+  leaveOfficeWithWindow(officeWindow, () => mainWindow === officeWindow, () => officeLive?.gone());
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
     mainWindow.webContents.openDevTools();
@@ -1511,6 +1515,8 @@ let compositingStatesRealtimeCleanup: (() => void) | null = null;
 let editingPresence: EditingPresenceHandle | null = null;
 // 사무실 '같이 있기'(2단계): 출입의 기억을 쥔 손잡이. 아래(공지 게시판 등록 뒤)에서 채운다.
 let officeServer: OfficeServerHandle | null = null;
+// 그 실시간 채널(사무실을 보고 있을 때만 붙는다).
+let officeLive: OfficeLiveChannel | null = null;
 let sceneWorkLinkCache: SupabaseSceneWorkLink[] = [];
 // 마지막 병합 프레즌스 스냅샷 — 새 렌더러/창이 마운트 시 replay로 현재 편집자를 즉시 반영.
 let lastPresenceSnapshot: PresenceSnapshotBundle = {};
@@ -1566,9 +1572,8 @@ function setCanonicalActivityUser(user: { id: string; name: string } | null): vo
   // 다음 폴에서 새 신원으로 재track(공유 로그인 PC에서 "재로그인했는데 편집중 표시 안 됨" 방지).
   if (identityChanged) {
     try { editingPresence?.reset(); } catch { /* ignore */ }
-    // 사무실의 출입은 계정마다 다르다 — 앞 사람의 답이 다음 사람에게 남지 않게 버린다.
+    // 사무실의 출입은 계정마다 다르다 — 앞 사람의 답이 다음 사람에게 남지 않게 버린다(사무실 채널도 이 자리에서 바로 떨어진다).
     officeServer?.forget();
-    // B1: 여기서 사무실 채널을 바로 뗀다(계정 바뀜 · 로그아웃).
   }
   // 로그인 전환: 오늘 출석 포인트 적립을 시도한다(비-canonical·중복은 서비스가 조용히 무시).
   // 원래 세션 확립 흐름을 막지 않도록 fire-and-forget, 비throw.
@@ -2702,13 +2707,33 @@ registerThreadTodoIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAll
 setOfficeNotesSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
 registerOfficeNotesIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAllWindows('office-notes:changed', {}) });
 
+// 이 PC 가 오늘 사무실 때문에 쓴 수(office-usage.<계정>.json). 아래의 요청 문과 실시간 채널이 같은 수를 고친다.
+const officeUsage = createOfficeUsageStore(getDataPath());
 // 사무실 '같이 있기'(2단계)도 같은 세션 토큰 경계 — 토큰과 방 이름은 메인 밖으로 나가지 않고, 개발 실행은 서버에 쓰지 않는다.
 setOfficeServerSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
 officeServer = registerOfficeServerIpc({
   getSessionOriginOrThrow,
   packaged: app.isPackaged,
+  ...officeUsage.gate(() => getSessionOriginOrThrow().userId),
   send: (access) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-access:changed', access); },
-  // B1: 여기에 onRoomChange 를 이어 사무실 채널을 붙이고 뗀다(send 는 방 이름만 바뀌면 불리지 않는다).
+  onRoomChange: (now) => officeLive?.room(now),
+});
+// 그 실시간 채널: 사무실을 보고 있고 같이 있기가 켜져 있을 때만 붙고, 본 채널이 흔들리면 먼저 빠진다(electron/officeLiveChannel.ts).
+officeLive = createOfficeLiveChannel({
+  client: supabaseClient,
+  access: () => officeServer?.access() ?? null,
+  refresh: async () => officeServer?.refresh() ?? false,
+  usage: officeUsage,
+  requestBudget: OFFICE_REQUESTS.day,
+  event: (event) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-live:event', event); },
+  dev: !app.isPackaged,
+});
+registerOfficeLiveIpc({
+  ipc: ipcMain, live: officeLive, getSessionOriginOrThrow,
+  fromScreen: (event) => {
+    const { sender, senderFrame } = event as Electron.IpcMainEvent;
+    return !!mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents && senderFrame === sender.mainFrame;
+  },
 });
 
 // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 세션 토큰 경계 — 렌더러는 커서·댓글 id 만 보내고 '내 줄'만 받는다.
@@ -3535,10 +3560,13 @@ function startSupabaseRealtime() {
       broadcastSupabaseEvent('scene_work_links', payload);
       sceneWorkLinkRefresh.schedule();
     },
-    onPresenceSync: (state) => receivePresence(
-      state as Record<string, EditingPresencePayload[]>,
-      broadcastSupabasePresence,
-    ),
+    onPresenceSync: (state) => {
+      receivePresence(
+        state as Record<string, EditingPresencePayload[]>,
+        broadcastSupabasePresence,
+      );
+      officeLive?.mainPresence(state);
+    },
     onActivityInsert: (payload) => {
       // 활동 기록은 INSERT 만 추적, 모든 윈도우에 전파
       const row = payload.new;
@@ -3563,6 +3591,7 @@ function startSupabaseRealtime() {
       for (const win of widgetWindows.values()) {
         if (!win.isDestroyed()) win.webContents.send('supabase:status', status, metadata);
       }
+      officeLive?.mainStatus(status); // 본 채널이 끊기면 사무실 채널이 먼저 빠진다
       rebuildTrayMenu();
     },
   });
@@ -5220,7 +5249,6 @@ function bindDeepLinkWindow(win: BrowserWindow): void {
   const contents = win.webContents;
   contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (mainWindow === win && isMainFrame && !isInPlace) resetDeepLinkRenderer();
-    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(화면을 새로 읽음).
   });
   contents.on('dom-ready', () => {
     if (mainWindow !== win || win.isDestroyed()) return;
@@ -5231,11 +5259,9 @@ function bindDeepLinkWindow(win: BrowserWindow): void {
   });
   contents.on('render-process-gone', () => {
     if (mainWindow === win) resetDeepLinkRenderer();
-    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(화면 프로세스가 죽음).
   });
   win.on('closed', () => {
     if (mainWindow === win) resetDeepLinkRenderer();
-    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(창이 사라짐).
   });
 }
 
@@ -5753,7 +5779,7 @@ app.on('before-quit', (e) => {
   try { characterBoardRealtimeCleanup?.(); characterBoardRealtimeCleanup = null; } catch { /* ignore */ }
   try { compositingStatesRealtimeCleanup?.(); compositingStatesRealtimeCleanup = null; } catch { /* ignore */ }
   stopEditingPresenceService();
-  // B1: 본 채널을 내리기 전에 사무실 채널을 뗀다(앱 종료).
+  officeLive?.dispose();
   teardownRealtime();
 
   // 위젯 위치 즉시 저장 (closed 이벤트보다 먼저 실행)
