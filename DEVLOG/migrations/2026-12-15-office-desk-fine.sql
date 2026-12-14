@@ -15,6 +15,7 @@
 --   **앞 파일(2026-12-14-office-together.sql)을 다시 실행하면 이 파일도 다시 실행한다** — 앞 파일이 책상의 한도를 24,000 으로 되돌린다
 --   (이미 저장된 또렷한 그림은 그대로 남고 읽히지만, 큰 책상의 다음 저장이 거절된다).
 -- 서버 글이 먼저, 앱 배포가 나중이다. 이 글이 없는 서버에서 새 앱의 큰 책상은 크기로 거절되고, 앱은 이 PC 에만 저장된 채 그 까닭을 알린다.
+-- 운영 적용: 2026-12-15, 20261214183329(office_desk_fine) — 설명 줄을 뺀 같은 글.
 -- 확인: DEVLOG/verification/2026-12-15-office-desk-fine-smoke.sql
 -- 되돌리기: DEVLOG/verification/2026-12-15-office-desk-fine-rollback.sql
 

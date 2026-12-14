@@ -17,6 +17,7 @@
 --   **앞 파일(2026-12-14-office-together.sql)을 다시 실행하면 이 파일도 다시 실행한다** — 앞 파일이 office_session_sync 를 칭호 칸이 없는 것으로 되돌린다
 --   (칭호는 표에 남아 있고, 앱에서는 칭호가 보이지 않게 될 뿐이다).
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 이 글이 없는 서버에서 칭호 칸을 아예 보이지 않는다.
+-- 운영 적용: 2026-12-15, 20261214182405(office_titles) — 설명 줄을 뺀 같은 글.
 -- 확인: DEVLOG/verification/2026-12-15-office-titles-smoke.sql
 -- 되돌리기: DEVLOG/verification/2026-12-15-office-titles-rollback.sql (앞 파일을 되돌리려면 이것부터 되돌린다 — 트리거가 앞 파일의 함수를 쓴다).
 
