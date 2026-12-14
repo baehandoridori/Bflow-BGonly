@@ -5,6 +5,8 @@
  *   1. 도트 세계(scene.world)를 낮은 해상도 그림판에 그린다(깊이 24비트).
  *   2. 화면에 선명한 층(scene.sharp, 보드)을 먼저 그린다.
  *   3. 그 위에 그림판을 정수 배로 뚝뚝 끊어 키워 덮는다. 보드 자리는 그림판에 구멍이 나 있어 선명한 층이 비친다.
+ *   4. 책상 소품을 화면에 바로 그리고, 그 위에만 유리 · 가스를 한 번 더 덮는다(drawFine — 규칙은 render/officeDeskFine.ts). 소품이 없으면
+ *      건너뛴다.
  *
  * 부하 규칙(설계 6.2): 창이 안 보이면 반복 그리기를 세운다. 움직이는 것이 없으면 다시 그리지 않는다.
  * 창이 보이지만 다른 프로그램에서 일하는 중이면 초당 15장으로 낮춘다.
@@ -59,10 +61,10 @@
  * 공기 표시를 따라가게 한다. 반복이 쉬던 동안 흐른 시간은 다음 장에서 한꺼번에 반영한다(gas.settle). 타이머는 쓰지 않는다.
  */
 import {
-  Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
+  DepthTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
-import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
+import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, officeDeskFineUnpack, parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
@@ -130,6 +132,7 @@ import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
+import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
 import { OFFICE_HOP_SECONDS, OFFICE_QUIP_SECONDS, OfficePeople, officeHeadUp, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
@@ -405,7 +408,7 @@ export class OfficeStage {
   private myId = '';
   /** 그 사람들이 책상에 해 둔 것(읽어 둔 것). 명단을 받을 때만 새 목록이 된다 — 무대는 같은 목록인지로 견준다. */
   private deskPeople: readonly OfficeDeskPerson[] = [];
-  /** 장면에 올려 둔 남의 그린 소품: 열쇠(officeDeskArtKey) → 받은 그림의 글. 글이 달라진 그림만 다시 푼다. */
+  /** 장면에 올려 둔 남의 그린 소품: 열쇠(officeDeskArtKey) → 받은 그림의 글(또렷한 그림이 있으면 그것, 없으면 16점). 글이 달라진 그림만 다시 푼다. */
   private readonly memberArts = new Map<string, string>();
   /** 장면에 지어 둔 남들의 책상과, 그때 든 것(사람들 · 가구 목록 · 내 책상 · 칸 지도). 하나라도 달라졌을 때만 다시 본다(syncOtherDesks). */
   private othersShown: (OfficeOtherDesksFrom & { views: readonly OfficeOtherDeskView[] }) | null = null;
@@ -595,7 +598,8 @@ export class OfficeStage {
     let renderer: WebGLRenderer;
     try {
       // 저전력 그래픽을 먼저 고른다 — AE·Moho 가 쓰는 그래픽카드를 차지하지 않게.
-      renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
+      // 스텐실은 책상 소품을 그린 점을 표시하는 데 쓴다(drawFine).
+      renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'low-power' });
     } catch (error) {
       canvas.remove();
       bubble.remove();
@@ -624,7 +628,8 @@ export class OfficeStage {
     // 화면의 실제 점 단위로 직접 다룬다(도트를 정수 배로 맞추기 위해).
     renderer.setPixelRatio(1);
     // 깊이는 24비트(three 0.186 의 기본). 16비트면 벽과 보드가 겹쳐 줄무늬로 깜빡인다.
-    this.lowTarget = new WebGLRenderTarget(4, 4, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false });
+    // 깊이는 그림으로 남긴다(같은 24비트): 책상 소품을 화면에 그릴 때 무엇이 앞에 있는지 읽는다.
+    this.lowTarget = new WebGLRenderTarget(4, 4, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false, depthTexture: new DepthTexture(4, 4) });
     this.blitGeometry = new PlaneGeometry(2, 2);
     this.blitMaterial = new ShaderMaterial({
       uniforms: { map: { value: this.lowTarget.texture } },
@@ -644,6 +649,8 @@ export class OfficeStage {
       this.faces.set(id, face);
       return face.texture;
     });
+    this.scene.fine.low.value = this.lowTarget.depthTexture;
+    this.scene.fine.hard.value = renderer.getContext().getContextAttributes()?.antialias ? 0.03 : 0.5;
     // 처음부터 고른 방향으로 짓는다(방은 아래의 syncDeco 가 짓는다).
     this.scene.setTurn(this.turn);
     this.seatLabels = new OfficeSeatLabels();
@@ -1167,11 +1174,13 @@ export class OfficeStage {
     this.deskPeople = others.map(({ id, desk }) => ({ id, mine: parseOfficeMyDesk(desk) ?? null }));
     // 이름이나 크기가 틀린 그림은 그 낱장만 버린다(그 그림으로 올린 소품은 그려지지 않는다).
     for (const { id, desk } of others) for (const art of parseOfficeDeskArts(desk?.arts) ?? []) {
-      const key = officeDeskArtKey(id, art.id);
-      if (this.memberArts.get(key) !== art.data) {
+      const key = officeDeskArtKey(id, art.id), text = art.fine ?? art.data;
+      if (this.memberArts.get(key) !== text) {
+        // 또렷한 그림이 있으면 그것을, 없거나 풀리지 않으면 16점 그림을 올린다.
         const data = officeBase64ToBytes(art.data, OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4);
-        if (!data || !scene.setDeskArt(key, { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data })) continue;
-        this.memberArts.set(key, art.data);
+        const pixels = officeDeskFineUnpack(art.fine) ?? (data && { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data });
+        if (!pixels || !scene.setDeskArt(key, pixels)) continue;
+        this.memberArts.set(key, text);
       }
       arts.add(key);
     }
@@ -2078,6 +2087,7 @@ export class OfficeStage {
     calls += renderer.info.render.calls;
     renderer.render(this.blitScene, this.blitCamera);
     calls += renderer.info.render.calls;
+    if (scene.fineShown()) calls += this.drawFine(renderer, scene);
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {
@@ -2092,6 +2102,39 @@ export class OfficeStage {
     const took = performance.now() - began;
     this.drawMs = this.draws ? this.drawMs * 0.9 + took * 0.1 : took;
     this.draws += 1;
+  }
+
+  /**
+   * 책상 소품을 화면의 실제 점 그대로 그리고(앞을 가리는 것은 그림판의 깊이로 안다), 소품이 그려진 점에만 유리 · 가스 · 꾸미기 표시를 한 번
+   * 더 덮는다(render/officeDeskFine.ts). 카메라도 장면도 도트 세계의 것 그대로이고, 보는 층만 바꾼다. 그리는 부름의 수를 돌려준다.
+   */
+  private drawFine(renderer: WebGLRenderer, scene: OfficeScene): number {
+    const { world } = scene, { layers } = this.camera, { stencil } = renderer.state.buffers, gl = renderer.getContext();
+    // 자리는 도트 세계를 그릴 때 이미 계산했다.
+    world.matrixWorldAutoUpdate = false;
+    try {
+      layers.set(OFFICE_FINE_LAYER);
+      renderer.render(world, this.camera);
+      const calls = renderer.info.render.calls;
+      // 소품이 화면 밖이면 덮을 것도 없다.
+      if (calls === 0 || !gl.getContextAttributes()?.stencil) return calls;
+      layers.set(OFFICE_OVER_LAYER);
+      scene.fine.dots.value.copy(scene.fine.lens.value);
+      stencil.setTest(true);
+      stencil.setMask(0);
+      stencil.setFunc(gl.EQUAL, OFFICE_FINE_MARK, 0xff);
+      stencil.setOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      // 잠가 두면 재질이 스텐실 시험을 끄지 못한다.
+      stencil.setLocked(true);
+      renderer.render(world, this.camera);
+      return calls + renderer.info.render.calls;
+    } finally {
+      stencil.setLocked(false);
+      stencil.setTest(false);
+      layers.set(0);
+      scene.fine.dots.value.set(0, 0, 1);
+      world.matrixWorldAutoUpdate = true;
+    }
   }
 
   private resize(entry?: ResizeObserverEntry): void {
@@ -2144,6 +2187,7 @@ export class OfficeStage {
     // 그림판을 정수 배로 옮겨 그릴 자리. 화면이 배수로 나누어떨어지지 않으면 가장자리가 조금 화면 밖으로 나간다.
     this.renderer.setViewport(view.offsetX, view.offsetY, view.lowW * scale, view.lowH * scale);
     this.lowTarget?.setSize(view.lowW, view.lowH);
+    this.scene?.fine.lens.value.set(view.offsetX, view.offsetY, scale);
     this.wake();
     this.loop?.invalidate();
   }

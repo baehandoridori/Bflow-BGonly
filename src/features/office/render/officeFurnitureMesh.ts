@@ -12,7 +12,7 @@
  */
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
 import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'three';
-import { OFFICE_DESK_ART_SIZE, officeArtShape } from '../../../shared/officeArt.ts';
+import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import { officeDeskArtKind } from '../domain/officeDeskTop.ts';
@@ -25,6 +25,10 @@ import {
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
+import {
+  OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, writeOfficeFineTexture,
+} from './officeDeskFine.ts';
+import type { OfficeFineView } from './officeDeskFine.ts';
 import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 interface Disposable { dispose(): void }
@@ -41,6 +45,8 @@ export interface OfficeFurnitureKitParts {
   spriteGeometry: BufferGeometry;
   shadowGeometry: BufferGeometry;
   shadowMaterial: Material;
+  /** 책상 소품의 또렷한 층이 같이 보는 값(officeDeskFine.ts). */
+  fine: OfficeFineView;
 }
 
 /** 가구를 짓는 도구. 재질과 모양을 이름으로 기억해 두고 돌려 쓴다. 가구를 그리는 법(OfficeFurniturePen)의 붓이다. */
@@ -54,7 +60,11 @@ export class OfficeFurnitureKit {
   /** 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판). */
   private readonly arts = new Map<string, { shape: OfficeArtShape; texture: DataTexture; material: Material }>();
   /** 책상 위의 직접 그린 소품: 열쇠(내 것은 `drawn-번호`, 남의 것은 `사람 id/drawn-번호` — officeDeskArtKey) → 텍스처와 재질(늘 화면을 보는 작은 그림). */
-  private readonly deskArts = new Map<string, { texture: DataTexture; material: ShaderMaterial }>();
+  private readonly deskArts = new Map<string, { size: number; texture: DataTexture; material: ShaderMaterial }>();
+  /** 미리 그려 둔 책상 소품: 종류 → 상자들을 모은 형상 하나와 그 재질 · 그림(officeDeskModel). 같은 종류는 나눠 쓴다. */
+  private readonly models = new Map<string, { geometry: BufferGeometry; texture: DataTexture; material: ShaderMaterial }>();
+  /** 또렷한 세운 그림의 판(처음 쓸 때 만든다). */
+  private fineFace: PlaneGeometry | null = null;
   /** 지금 짓는 묶음(가구 전체 또는 미리 보기)이 쓴 재질의 이름을 모으는 곳. */
   private used: Set<string> | null = null;
 
@@ -87,12 +97,18 @@ export class OfficeFurnitureKit {
       this.parts.release(held.texture);
       dropped++;
     }
+    for (const [key, held] of this.models) {
+      if (keep(`model:${key}`)) continue;
+      this.models.delete(key);
+      for (const thing of [held.material, held.texture, held.geometry]) this.parts.release(thing);
+      dropped++;
+    }
     return dropped;
   }
 
   /** 쥐고 있는 색 · 그림 재질의 수(점검용). */
   paintCount(): number {
-    return this.paints.size + this.sprites.size;
+    return this.paints.size + this.sprites.size + this.models.size;
   }
 
   private material(face: OfficeFace): MeshBasicMaterial {
@@ -163,16 +179,21 @@ export class OfficeFurnitureKit {
   }
 
   /**
-   * 책상 위의 직접 그린 소품(16×16점)을 받는다. cells 는 그 그림이 서는 크기(칸 — 가로 · 세로 같다). 처음이면 텍스처와 재질을 만들고
-   * ('new'), 이미 있으면 그 텍스처에 다시 담는다('same' — 올려 둔 것이 함께 바뀐다). 이름이나 크기가 규격과 다르면 받지 않는다(null).
+   * 책상 위의 직접 그린 소품(한 변이 16 · 64 · 128점인 정사각형)을 받는다. cells 는 그 그림이 서는 크기(칸 — 가로 · 세로 같고, 점이 몇 개든
+   * 같다). 처음이거나 점의 수가 달라졌으면 텍스처와 재질을 새로 만들고('new' — 올려 둔 것은 부르는 쪽이 다시 짓는다), 같은 크기면 그
+   * 텍스처에 다시 담는다('same' — 올려 둔 것이 함께 바뀐다). 이름이나 크기가 규격과 다르면 받지 않는다(null — 앞의 그림이 남는다).
+   * 16점은 도트 세계에, 64 · 128점은 또렷한 층에 그린다(officeDeskFine.ts).
    * id 는 열쇠다(officeDeskArtKey) — 두 사람의 `drawn-1` 은 서로 다른 그림이다.
    */
   setDeskArt(id: string, pixels: OfficePixels, cells: number): 'new' | 'same' | null {
-    if (officeDeskArtKind(id) === null || pixels.w !== OFFICE_DESK_ART_SIZE || pixels.h !== OFFICE_DESK_ART_SIZE) return null;
+    const size = pixels.w, fine = size === OFFICE_DESK_FINE_DRAW || size === OFFICE_DESK_FINE_PHOTO;
+    if (officeDeskArtKind(id) === null || pixels.h !== size || (size !== OFFICE_DESK_ART_SIZE && !fine)) return null;
     const held = this.deskArts.get(id);
-    if (held) return writeOfficePixelTexture(held.texture, pixels) ? 'same' : null;
-    const texture = this.parts.own(officePixelTexture(pixels));
-    this.deskArts.set(id, { texture, material: this.parts.own(officeSpriteMaterial(texture, cells, cells)) });
+    if (held?.size === size) return (fine ? writeOfficeFineTexture : writeOfficePixelTexture)(held.texture, pixels) ? 'same' : null;
+    if (held) this.dropDeskArt(id);
+    const texture = this.parts.own(fine ? officeFineTexture(pixels) : officePixelTexture(pixels));
+    const material = this.parts.own(fine ? officeFineArtMaterial(texture, cells, cells, this.parts.fine) : officeSpriteMaterial(texture, cells, cells));
+    this.deskArts.set(id, { size, texture, material });
     return 'new';
   }
 
@@ -192,11 +213,38 @@ export class OfficeFurnitureKit {
   deskArt(parent: Group, id: string, x: number, y: number, z: number): boolean {
     const held = this.deskArts.get(id);
     if (!held) return false;
+    if (held.size !== OFFICE_DESK_ART_SIZE) {
+      this.fine(parent, this.fineFace ??= this.parts.own(officeFineFace()), held.material, x, y, z);
+      return true;
+    }
     const mesh = new Mesh(this.parts.spriteGeometry, held.material);
     mesh.frustumCulled = false;
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return true;
+  }
+
+  /**
+   * 미리 그려 둔 책상 소품 하나를 (x, y, z) 에 놓는다(그 묶음의 좌표 — 소품의 발밑 가운데). draw 는 원점에 놓인 그 소품의 상자들을 붓으로
+   * 그린다. 종류마다 한 번만 불려 형상 하나 · 그림 한 장으로 모이고, 같은 종류는 그것을 나눠 쓴다.
+   */
+  deskModel(parent: Group, kind: string, draw: (pen: OfficeFurniturePen<null>) => void, x: number, y: number, z: number): void {
+    this.used?.add(`model:${kind}`);
+    let held = this.models.get(kind);
+    if (!held) {
+      const { geometry, atlas } = officeDeskModel(draw), texture = this.parts.own(officeFineTexture(atlas));
+      held = { geometry: this.parts.own(geometry), texture, material: this.parts.own(officeDeskModelMaterial(texture, this.parts.fine)) };
+      this.models.set(kind, held);
+    }
+    this.fine(parent, held.geometry, held.material, x, y, z);
+  }
+
+  /** 또렷한 층의 물체 하나. 도트 세계를 그리는 카메라에는 보이지 않는다. */
+  private fine(parent: Group, geometry: BufferGeometry, material: Material, x: number, y: number, z: number): void {
+    const mesh = new Mesh(geometry, material);
+    mesh.layers.set(OFFICE_FINE_LAYER);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
   }
 
   /** 바닥(y)에 놓인 상자. faces 는 면 번호(0 동, 1 서, 2 위, 3 아래, 4 남 = 앞, 5 북 = 뒤)로 따로 칠할 면. */
