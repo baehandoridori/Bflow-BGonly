@@ -355,8 +355,8 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.match(stage, /if \(isOfficeShortcutChord\(event\)\) return;[\s\S]{0,400}?if \(event\.code === 'KeyG' && !editing\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.fart\(\);/);
   assert.match(stage, /fart\(\): boolean \{\r?\n\s*const gas = this\.gas;\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on \|\| !gas\) return false;/);
   assert.match(stage, /if \(now - this\.lastFart < OFFICE_FART_COOLDOWN \* 1000\) return false;/);
-  // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle
-  assert.equal(stage.match(/gas\.fart\(/g)?.length, 1);
+  // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle — and, for somebody else's, the line (hearFart)
+  assert.equal(stage.match(/gas\.fart\(/g)?.length, 2);
   assert.equal(stage.match(/this\.fart\(\)/g)?.length, 2);
   // a new gas grid whenever the rooms or what is on the walls change, taking over what was open
   // (a door that leads to another space is not a vent: the gas is given the wall items without it — 3차 3-2)

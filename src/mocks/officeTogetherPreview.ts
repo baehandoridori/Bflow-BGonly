@@ -360,7 +360,7 @@ interface PreviewLiveOptions {
  * 바로 다시 붙는다 — 그 때들은 tests/officeLiveMain.test.ts 가 지킨다. 본 채널도 없다.
  */
 function createPreviewLive(options: PreviewLiveOptions) {
-  interface Link { userId: string; room: string; s: string; hello: unknown; channel: OfficeTogetherChannel; here: Map<string, { hello: unknown; at: number }>; beat: ReturnType<typeof setInterval> }
+  interface Link { userId: string; room: string; s: string; hello: unknown; /** 지금의 프레즌스를 통로에 넣는다. */ share(): void; channel: OfficeTogetherChannel; here: Map<string, { hello: unknown; at: number }>; beat: ReturnType<typeof setInterval> }
   let watcher: string | null = null, mine: { userId: string; live: OfficeLiveRoom } | null = null, link: Link | null = null;
   let cut: ReturnType<typeof setTimeout> | null = null, toldOnline = '';
 
@@ -384,7 +384,7 @@ function createPreviewLive(options: PreviewLiveOptions) {
     const channel = options.openChannel(OFFICE_LIVE_PREVIEW_CHANNEL + room), live = liveOf(userId), s = createUuid().slice(0, 8);
     if (!channel) return;
     live.enter(s);
-    const at: Link = { userId, room, s, hello: live.hello(), channel, here: new Map(), beat: setInterval(() => {
+    const at: Link = { userId, room, s, hello: live.hello(), share: () => share(), channel, here: new Map(), beat: setInterval(() => {
       channel.postMessage({ t: 'in', s, hello: at.hello });
       const before = at.here.size;
       for (const [name, { at: seen }] of at.here) if (options.now() - seen > ALIVE.lost) at.here.delete(name);
@@ -396,11 +396,11 @@ function createPreviewLive(options: PreviewLiveOptions) {
       if (link !== at || !isRecord(data)) return;
       if (data.t === 'm') return live.message(data.payload);
       if (typeof data.s !== 'string') return;
-      const known = at.here.has(data.s);
+      const known = at.here.get(data.s);
       if (data.t === 'in') {
         at.here.set(data.s, { hello: data.hello, at: options.now() });
-        if (known) return;
-        channel.postMessage({ t: 'in', s, hello: at.hello }); // 새로 온 창에게 내가 있음을 알린다
+        if (known && JSON.stringify(known.hello) === JSON.stringify(data.hello)) return;
+        if (!known) channel.postMessage({ t: 'in', s, hello: at.hello }); // 새로 온 창에게 내가 있음을 알린다
       } else if (data.t !== 'out' || !at.here.delete(data.s)) return;
       share();
     });
@@ -426,15 +426,22 @@ function createPreviewLive(options: PreviewLiveOptions) {
   }
   return {
     settle: () => settle(),
-    watch(userId: string | null, at: unknown): void {
+    watch(userId: string | null, at: unknown, plays = false): void {
       if (watcher !== null) liveOf(watcher).send(at);
       watcher = userId;
       if (userId === null) { leave(); return; }
       liveOf(userId).send(at);
+      const changed = liveOf(userId).setPlays(plays), before = link;
       settle(true);
+      if (changed && link && link === before) { // 붙어 있는 채로 '장난 받기'를 바꿨다: 프레즌스에 다시 올린다
+        link.hello = liveOf(userId).hello();
+        link.channel.postMessage({ t: 'in', s: link.s, hello: link.hello });
+        link.share();
+      }
       liveOf(userId).tell();
     },
     move(userId: string, move: unknown): void { if (userId === watcher) liveOf(userId).send(move); },
+    deed(userId: string, deed: unknown): void { if (userId === watcher) liveOf(userId).deed(deed); },
     signal(what: 'scene' | 'chat'): void { if (link) mine?.live.signal(what); },
     /** 요청의 하루 한도는 메인의 값(officeServerIpc.ts 의 OFFICE_REQUESTS.day)과 같다. */
     meter: (userId: string): OfficeLiveMeter => ({ ...liveOf(userId).meter(), requestBudget: 3000 }),
@@ -483,7 +490,7 @@ export interface OfficeTogetherBridgeOptions {
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
-  | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveMeter' | 'onOfficeLive'>>;
+  | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
  * 콘솔과 화면 밖 창의 손잡이(window.__bflowMockOffice). 켜고 끄는 것은 **이 창에만**, 다음 부르기부터 듣고, 새로 고치면 풀린다.
  * (officeAccessGet() 은 기억이 있으면 부르지 않는다 — 출입을 다시 묻게 하려면 officeAccessGet(true).)
@@ -691,8 +698,9 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),
 
-    officeLiveWatch: async (on, at) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at); },
+    officeLiveWatch: async (on, at, plays) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at, plays); },
     officeLiveMove: (move) => { const session = sessionNow(); if (session) live.move(session.actor.id, move); },
+    officeLiveDeed: (deed) => { const session = sessionNow(); if (session) live.deed(session.actor.id, deed); },
     officeLiveMeter: async () => { const session = sessionNow(); return session && live.meter(session.actor.id); },
     onOfficeLive: (callback) => { hearers.add(callback); return () => { hearers.delete(callback); }; },
 

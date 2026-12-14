@@ -644,6 +644,7 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
+    plays: true,
   });
   liveRef.current = live;
   // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.

@@ -111,7 +111,7 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, d
         {behind && <button type="button" className="office-deco-btn office-chat-new" onClick={() => { toBottom(); log.current?.focus({ preventScroll: true }); }}>새 글 ↓</button>}
       </div>
       <OfficeChatField inputRef={input} draft={text} onDraft={setText} onEnter={enter} placeholder="할 말을 쓰고 Enter" />
-      <DecoHelp>오늘이 지나면 사라져요. 방구와 창문 여닫기는 아직 내 화면에만 보여요.</DecoHelp>
+      <DecoHelp>오늘이 지나면 사라져요.</DecoHelp>
     </aside>
   );
 }

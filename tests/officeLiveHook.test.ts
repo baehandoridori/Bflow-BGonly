@@ -11,6 +11,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OFFICE_LIVE_LINK, OFFICE_LIVE_NOTES, OfficeLiveLink } from '../src/features/office/domain/officeLiveLink.ts';
 import type { OfficeLive, OfficeLiveOptions } from '../src/features/office/useOfficeLive.tsx';
+import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
 import type { OfficeChatLine, OfficeChatPage } from '../src/shared/officeTogether.ts';
 
@@ -62,13 +63,14 @@ function fakeStage(spot: OfficeLiveMove, link: () => OfficeLiveLink | null, seen
 let accounts = 0;
 function fixture(options: { seen?: (id: string) => boolean; names?: Record<string, string> } = {}) {
   const timers = fakeTimers(), me = { id: `me-${++accounts}`, name: '한솔' };
-  const watched: Array<[boolean, number | undefined]> = [], moved: number[] = [], said: string[] = [], reads: number[] = [];
+  const watched: Array<[boolean, number | undefined]> = [], plays: Array<boolean | undefined> = [], deeds: OfficeLiveDeed[] = [], moved: number[] = [], said: string[] = [], reads: number[] = [];
   const server = { rows: [] as OfficeChatLine[], down: false, serial: 0 };
   let scenes = 0;
   const link: OfficeLiveLink = new OfficeLiveLink({
     bridge: {
-      watch: (on, spot) => { watched.push([on, spot?.x]); },
+      watch: (on, spot, does) => { watched.push([on, spot?.x]); plays.push(does); },
       move: (move) => { moved.push(move.x); },
+      deed: (deed) => { deeds.push(deed); },
       send: async (clientId, body) => {
         if (server.down) return { ok: false, why: 'offline', message: '' };
         const row = { ...line(server.rows.length + 1, me.id, body), clientId };
@@ -85,7 +87,7 @@ function fixture(options: { seen?: (id: string) => boolean; names?: Record<strin
   });
   const stage = fakeStage(at(3), () => link, options.seen);
   return {
-    link, stage, timers, watched, moved, said, reads, server, me,
+    link, stage, timers, watched, plays, deeds, moved, said, reads, server, me,
     get scenes() { return scenes; },
     /** 무대까지 서고 통로에 붙었다. */
     async enter() {
@@ -149,6 +151,45 @@ test('소식은 저마다의 자리로: 사람은 무대 · 배치의 신호는 
   link.attach(null);
   link.attach(fresh);
   assert.deepEqual(fresh.heard, [{ t: 'here', people: [{ s: 's-bob', u: 'bob', at: at(9) }, { s: 's-kim', u: 'kim', at: at(1) }] }, { t: 'online', ids: ['lee'] }]);
+});
+
+test('한 번짜리 일: 내 것은 붙어 있는 동안 통로로, 남의 것은 무대로. 장난 받기를 바꾸면 자리 없이 다시 알린다', async () => {
+  const world = fixture(), { link, stage, watched, plays, deeds } = world, fart: OfficeLiveDeed = { v: 1, k: 'f', x: 1, z: 2, d: 'D', h: '#b5d568' };
+  link.deed(fart);
+  assert.deepEqual(deeds, [], '꺼져 있다');
+  await world.enter();
+  link.deed(fart);
+  link.settle({ visible: false });
+  link.deed({ v: 1, k: 'l', to: 'bob' });
+  assert.deepEqual(deeds.map(({ k }) => k), ['f', 'l'], '창을 가리면서 내려놓은 것까지 — 붙어 있는지는 메인이 본다');
+  link.settle({ visible: true });
+  stage.heard.length = 0;
+  link.hear({ t: 'deed', u: 'bob', deed: fart });
+  assert.deepEqual(stage.heard, [{ t: 'deed', u: 'bob', deed: fart }]);
+  const before = watched.length;
+  link.settle({ plays: true });
+  link.settle({ plays: true });
+  link.settle({ visible: false });
+  link.settle({ plays: false });
+  link.settle({ visible: true });
+  assert.deepEqual(watched.slice(before), [[true, undefined], [false, 3], [true, 3]]);
+  assert.deepEqual(plays.slice(before), [true, true, false]);
+  link.settle({ live: false });
+  deeds.length = 0;
+  link.deed(fart);
+  assert.deepEqual(deeds, []);
+});
+
+test('열린 창문: 무대를 새로 세우면 지금 열려 있는 것들을 한 번에 넣어 준다. 아무도 만진 적이 없으면 넣지 않는다', async () => {
+  const world = fixture();
+  await world.enter();
+  const { link } = world, again = () => { const fresh = fakeStage(at(0), () => link); link.attach(null); link.attach(fresh); return fresh.heard.filter((event) => event.t === 'deed'); };
+  assert.deepEqual(again(), []);
+  link.hear({ t: 'deed', u: 'bob', deed: { v: 1, k: 'n', w: ['window-1', 'terrace-1'] } });
+  link.deed({ v: 1, k: 'w', p: 'window-2', o: 1 });
+  link.attach(null);
+  link.hear({ t: 'deed', u: 'bob', deed: { v: 1, k: 'w', p: 'window-1', o: 0 } }); // 무대가 없는 사이에 닫았다
+  assert.deepEqual(again(), [{ t: 'deed', u: world.me.id, deed: { v: 1, k: 'n', w: ['terrace-1', 'window-2'] } }]);
 });
 
 test('채팅의 차례: 첫 쪽이 오기 전의 신호는 모아 두었다가, 첫 쪽(옛글 · 말풍선 없음) 뒤에 읽는다', async () => {
@@ -390,7 +431,7 @@ async function hook() {
     const Probe = () => {
       live = module.exports.useOfficeLive({
         access: { allowed: true, owner: true, live: true, canSave: true, version: 1, savedAt: null, people: ['me'] }, me: { id: 'me', name: '한솔' }, users: [], sync: null,
-        ready: true, editing: false, chatWanted: false, setChatWanted: nothing, focusStage: nothing, say: nothing, covered: false, ...over,
+        ready: true, editing: false, chatWanted: false, setChatWanted: nothing, focusStage: nothing, say: nothing, covered: false, plays: true, ...over,
       });
       return React.createElement(React.Fragment, null, live.button, live.overlay, live.panel);
     };
@@ -403,7 +444,7 @@ test('훅: 켜져 있을 때만 단추가 있고 Enter 를 쓴다. 꺼짐 · 명
   const open = render({}, bridge);
   assert.equal(open.live.on, true);
   assert.match(open.html, /^<button type="button" class="office-chat-toggle" aria-pressed="false">채팅<\/button>$/);
-  assert.deepEqual(Object.keys(open.live.stageOptions).sort(), ['onChatKey', 'onMove', 'onSpeechAway']);
+  assert.deepEqual(Object.keys(open.live.stageOptions).sort(), ['onChatKey', 'onDeed', 'onMove', 'onSpeechAway']);
   for (const [what, over, api] of [
     ['꺼짐', { access: { ...access, live: false } }, bridge], ['명단 밖', { access: { ...access, allowed: false } }, bridge], ['답이 없음', { access: null }, bridge],
     ['옛 실행 파일', {}, {}], ['다리 없음', {}, undefined], ['로그인 전', { me: { id: '', name: '' } }, bridge],
