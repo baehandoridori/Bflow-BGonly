@@ -203,6 +203,8 @@ export interface UserPreferences {
   officeSeatNames?: boolean;
   /** 사무실: '장난 받지 않기'를 켠 계정(계정 id → true). 없으면 받는다(officePlayPrefs.ts). */
   officeNoPlay?: Record<string, boolean>;
+  /** 사무실: 최근 채팅을 왼쪽 위에도 보일지(계정 id → 켬). 이 계정의 칸이 없으면 켬. '채팅' 패널의 '화면에도 보이기'. */
+  officeChatLog?: Record<string, boolean>;
   /**
    * 사무실: 옆 패널을 크게 보는 중인지와 그때의 폭(화면 점). 패널 이름마다 한 칸이다(지금은 꾸미기 `deco` 하나). 없어도 되는 칸이고,
    * 크기를 바꾼 적이 없으면 적지 않는다. 읽을 때는 parseOfficePanelSize 를 거친다(모양이 틀리면 보통 크기, 범위 밖의 폭은 끝값).

@@ -47,9 +47,14 @@ export interface OfficeChatPanelProps {
   /** '장난 받지 않기'가 켜져 있는지와 바꾸기. 주지 않으면 그 줄이 없다. */
   noPlay?: boolean;
   onNoPlay?: (on: boolean, byMouse: boolean) => void;
+  /** 왼쪽 위의 내역(ui/OfficeChatLog.tsx)도 켜 두었나 — 머리 줄의 '화면에도 보이기'. onLogOn 을 주지 않으면 그 칸이 없다. */
+  logOn?: boolean;
+  onLogOn?: (next: boolean) => void;
 }
 
-export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false, noPlay = false, onNoPlay }: OfficeChatPanelProps) {
+export function OfficeChatPanel({
+  state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false, noPlay = false, onNoPlay, logOn = true, onLogOn,
+}: OfficeChatPanelProps) {
   const { lines } = state, id = useId();
   const [ownDraft, setOwnDraft] = useState('');
   const text = draft ?? ownDraft, setText = onDraft ?? setOwnDraft;
@@ -82,7 +87,10 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, d
   };
   return (
     <aside className="office-deco office-chat-panel" aria-label="오늘 채팅">
-      <DecoHead id={`${id}-head`} title="오늘 채팅" onClose={onClose} />
+      <DecoHead id={`${id}-head`} title="오늘 채팅" onClose={onClose}>
+        {/* 마우스로 눌러도 포커스를 가져오지 않는다: 쓰던 글도, 걷기도 그대로 이어진다. */}
+        {onLogOn && <button type="button" className="office-deco-btn office-chat-onscreen" aria-pressed={logOn} onMouseDown={(event) => event.preventDefault()} onClick={() => onLogOn(!logOn)}>화면에도 보이기</button>}
+      </DecoHead>
       <div className="office-chat-list">
         <div
           ref={log} className="office-chat-log select-text" role="log" aria-labelledby={`${id}-head`} tabIndex={0}
