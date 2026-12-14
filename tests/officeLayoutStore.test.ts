@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdtempSync, rmSync, readdirSync, readFileSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ import {
 import type { OfficeLayout, OfficeSavedLayout } from '../src/shared/officeLayout.ts';
 import { officeArtFileName, officeBytesToBase64, parseOfficeSavedArt } from '../src/shared/officeArt.ts';
 import type { OfficeSavedArt } from '../src/shared/officeArt.ts';
+import { emptyOfficeSyncFile, officeSyncFileName } from '../src/shared/officeTogether.ts';
 import { OFFICE_DECO_NOTES, loadOfficeDeco, officeDecoToSaved, saveOfficeDeco } from '../src/features/office/officeDecoFile.ts';
 import { OFFICE_PREVIEW_KEY, readPreviewOfficeLayout, writePreviewOfficeLayout } from '../src/mocks/officePreviewStore.ts';
 import { OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT } from './helpers/officeReleased.ts';
@@ -338,11 +339,11 @@ test('OL-4: before quitting — what main still writes is waited for, two second
   // main: one store in the app's data folder, its channels behind the session, and the flush as the last step before the update is applied
   const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8');
   assert.match(main, /const officeLayouts = createOfficeLayoutStore\(getDataPath\(\)\);\r?\nregisterOfficeLayoutIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, store: officeLayouts \}\);/);
-  assert.match(main, /await finishKeptEditsBeforeExit\([^\n]*\r?\n[^\n]*\r?\n\s*await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\)\]\);/);
+  assert.match(main, /await finishKeptEditsBeforeExit\([^\n]*\r?\n[^\n]*\r?\n\s*await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\), officeSyncs\.flush\(\)\]\);/);
   // the page reaches them only through the preload, with the epoch it was opened under and no account of its own
   const preload = readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
   assert.match(preload, /officeLayoutGet: \(\) => ipcRenderer\.invoke\('office-layout:get', canonicalSessionEpoch\)/);
-  assert.match(preload, /officeLayoutPut: \(saved: unknown\) => ipcRenderer\.invoke\('office-layout:put', saved, canonicalSessionEpoch\)/);
+  assert.match(preload, /officeLayoutPut: \(saved: unknown, as\?: string\) => ipcRenderer\.invoke\('office-layout:put', saved, canonicalSessionEpoch, as\)/);
   const types = readFileSync(new URL('../src/types/index.ts', import.meta.url), 'utf8');
   assert.match(types, /officeLayoutGet: \(\) => Promise<import\('\.\.\/shared\/officeLayout'\)\.OfficeSavedLayout \| null>;/);
   assert.match(types, /officeLayoutPut: \(saved: import\('\.\.\/shared\/officeLayout'\)\.OfficeSavedLayout, as\?: string\) => Promise<void>;/);
@@ -1296,4 +1297,209 @@ test('OL-6b: a layout is saved under the name of the account it belongs to, when
   await saveOfficeDeco(bridge, deco);
   await saveOfficeDeco(bridge, deco, null, 'u-1');
   assert.deepEqual(calls.map((args) => args.slice(1)), [[], ['u-1']], 'without it the call is the one it always was');
+});
+
+// ─── 'Being together' (phase 2): the side that was not chosen, and the table of what this PC has matched with the server ───
+
+const OTHER_ASIDE = '.other-';
+const othersIn = (folder: string, name: string) => readdirSync(folder).filter((entry) => entry.startsWith(`${name}${OTHER_ASIDE}`)).sort();
+
+test('OL-9a: the side not chosen is kept beside the file — the file as it is, or the value as the file would be written', async () => {
+  const { createOfficeLayoutStore, createOfficeArtFileStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const clock = 1765450000000, name = officeLayoutFileName('1'), file = join(folder, name);
+    const store = createOfficeLayoutStore(folder, fs, () => clock), arts = createOfficeArtFileStore(folder, fs, () => clock);
+    // no file: nothing would be lost, and nothing is written
+    assert.equal(await store.keepOther('1', null), true);
+    assert.deepEqual(readdirSync(folder), []);
+    // the file as it is, to the letter — a newer version's key and all (this version's reading would drop it)
+    const line = `${JSON.stringify(one).slice(0, -1)},"later":{"a":1}}\n`;
+    writeFileSync(file, line);
+    assert.equal(await store.keepOther('1', null), true);
+    assert.deepEqual(othersIn(folder, name), [`${name}${OTHER_ASIDE}${clock}-1`]);
+    assert.equal(readFileSync(join(folder, othersIn(folder, name)[0]), 'utf8'), line);
+    assert.equal(readFileSync(file, 'utf8'), line, 'the file itself is left as it was');
+    // a value from the server: checked, and written as the file would be — with the keys this version knows
+    assert.equal(await store.keepOther('1', { ...two, token: 'x' }), true);
+    assert.equal(readFileSync(join(folder, `${name}${OTHER_ASIDE}${clock}-2`), 'utf8'), JSON.stringify(two));
+    for (const wrong of [undefined, {}, { ...two, version: 2 }, 'x']) assert.equal(await store.keepOther('1', wrong), false);
+    assert.equal(othersIn(folder, name).length, 2);
+    // the same thing again is there already
+    assert.equal(await store.keepOther('1', two), true);
+    assert.equal(othersIn(folder, name).length, 2);
+    // a save already sent is waited for, so what is kept is what the file holds after it
+    const saving = store.put('1', one), keeping_ = store.keepOther('1', null);
+    await saving;
+    assert.equal(await keeping_, true);
+    assert.equal(readFileSync(join(folder, `${name}${OTHER_ASIDE}${clock}-3`), 'utf8'), JSON.stringify(one));
+    // the pictures' file by the same rule, under its own name
+    const art = { version: 1, avatar: null, arts: [], colors: ['#123456'] };
+    assert.equal(await arts.keepOther('1', art), true);
+    assert.equal(await arts.keepOther('1', one), false, 'a layout is no pictures file');
+    assert.deepEqual(othersIn(folder, officeArtFileName('1')).map((entry) => readFileSync(join(folder, entry), 'utf8')), [JSON.stringify(art)]);
+    assert.deepEqual(readdirSync(folder).filter((entry) => entry.endsWith('.tmp')), []);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-9b: the three newest are kept — and neither they nor the five set aside count or remove the other', async () => {
+  const { createOfficeLayoutStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    let clock = 1765450000000;
+    const store = createOfficeLayoutStore(folder, fs, () => clock), name = officeLayoutFileName('1'), file = join(folder, name);
+    for (let round = 1; round <= 6; round++) {
+      await store.put('1', moved(round));
+      releasedAppSaves(file, '1.155.0');
+      clock += 60_000;
+    }
+    await store.put('1', moved(7));
+    const kept = asideIn(folder, name), stranger = join(folder, `${name}${OTHER_ASIDE}mine`);
+    assert.equal(kept.length, 5);
+    writeFileSync(stranger, 'by hand');
+    assert.equal(await store.keepOther('11', moved(99)), true);
+    for (let round = 11; round <= 15; round++) { clock += 60_000; assert.equal(await store.keepOther('1', moved(round)), true); }
+    const others = othersIn(folder, name).filter((entry) => !entry.endsWith('mine'));
+    assert.deepEqual(others.map((entry) => readFileSync(join(folder, entry), 'utf8')), [13, 14, 15].map((round) => JSON.stringify(moved(round))));
+    assert.deepEqual(asideIn(folder, name), kept, 'the five set aside are still there');
+    assert.equal(readFileSync(stranger, 'utf8'), 'by hand', 'a name that is not one of main\'s is left');
+    assert.equal(othersIn(folder, officeLayoutFileName('11')).length, 1, 'another account has its own three');
+    // and the other way round: more set aside, the three stay
+    releasedAppSaves(file, '1.155.0');
+    clock += 60_000;
+    await store.put('1', moved(8));
+    assert.equal(asideIn(folder, name).length, 5);
+    assert.notDeepEqual(asideIn(folder, name), kept);
+    assert.deepEqual(othersIn(folder, name).filter((entry) => !entry.endsWith('mine')), others);
+    // a clock set back: the one just kept is not the one that goes
+    clock = 1;
+    assert.equal(await store.keepOther('1', moved(16)), true);
+    const after = othersIn(folder, name).filter((entry) => !entry.endsWith('mine')).map((entry) => readFileSync(join(folder, entry), 'utf8'));
+    assert.equal(after.length, 3);
+    assert.ok(after.includes(JSON.stringify(moved(16))));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-9c: whatever stops the keeping answers false, and leaves the file and the older ones as they were', async () => {
+  const { createOfficeLayoutStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const name = officeLayoutFileName('1'), file = join(folder, name);
+    await createOfficeLayoutStore(folder).put('1', one);
+    assert.equal(await createOfficeLayoutStore(folder, fs, () => 5).keepOther('1', two), true);
+    const before = readdirSync(folder).sort();
+    const refusals: Fail[] = [
+      { open: () => locked('ENOSPC') }, { writeFile: () => locked('ENOSPC') }, { sync: () => locked('EIO') }, { rename: () => locked('EPERM') }, { mkdir: () => locked('EACCES') },
+      { readFile: () => locked('EBUSY') },
+    ];
+    for (const fail of refusals) {
+      const store = createOfficeLayoutStore(folder, wrapped([], fail));
+      assert.equal(await store.keepOther('1', null), false, Object.keys(fail)[0]);
+      assert.deepEqual(readdirSync(folder).sort(), before, Object.keys(fail)[0]);
+      assert.equal(readFileSync(file, 'utf8'), JSON.stringify(one));
+    }
+    // held for a moment only: waited out
+    assert.equal(await createOfficeLayoutStore(folder, wrapped([], { rename: (count) => (count === 1 ? locked('EPERM') : undefined) })).keepOther('1', null), true);
+    assert.equal(othersIn(folder, name).length, 2);
+    // the older ones cannot be listed or removed: what was kept is kept, so the answer is still true
+    for (const step of ['readdir', 'unlink'] as const) {
+      const store = createOfficeLayoutStore(folder, fs, Date.now, keeping((name_) => name_ === step));
+      for (let n = 0; n < 3; n++) assert.equal(await store.keepOther('1', moved(20 + n)), true, step);
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-9d: the table of what is matched — one file per account, written whole, with no copies; a broken one is quietly none', async () => {
+  const { createOfficeSyncFileStore } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const store = createOfficeSyncFileStore(folder), name = officeSyncFileName('1'), file = join(folder, name);
+    const table = { ...emptyOfficeSyncFile(), scene: { version: 3, mark: 'aa' }, local: 'bb', pending: ['11111111-2222-4333-8444-555555555555'], desk: { version: 1, mark: 'cc', unsent: { items: [{ kind: 'mug', x: 1, z: 0 }] } } };
+    assert.equal(await store.get('1'), null);
+    await store.put('1', table);
+    await store.put('1', { ...table, local: 'dd', extra: 1 });
+    assert.deepEqual(await store.get('1'), { ...table, local: 'dd' });
+    assert.equal(await store.get('2'), null, 'another account has its own');
+    assert.deepEqual(readdirSync(folder), [name], 'no .last, nothing set aside, and no .tmp left');
+    for (const broken of ['{"version":1', 'null', '{"version":2}', '']) {
+      writeFileSync(file, broken);
+      assert.equal(await store.get('1'), null, broken);
+      assert.deepEqual(readdirSync(folder), [name], 'left where it is');
+    }
+    await store.put('1', table);
+    assert.deepEqual([await store.get('1'), readdirSync(folder)], [table, [name]], 'and written over');
+    await assert.rejects(store.put('1', { version: 2 }), /맞춤 표/);
+    assert.deepEqual(await store.get('1'), table);
+    // written whole: under another name first, down to the disk, then renamed — and one that cannot be read is not taken for none
+    const log: unknown[][] = [];
+    await createOfficeSyncFileStore(folder, wrapped(log)).put('1', table);
+    assert.deepEqual(named(log), ['mkdir', 'open', 'writeFile', 'sync', 'close', 'rename']);
+    await assert.rejects(createOfficeSyncFileStore(folder, wrapped([], { readFile: () => locked('EBUSY') })).get('1'), /EBUSY/);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('OL-9e: the channels — whose it is must match the session; a save that does not say so is as it always was', async () => {
+  const { createOfficeLayoutStore, createOfficeArtFileStore, createOfficeSyncFileStore, registerOfficeLayoutIpc, registerOfficeArtIpc, registerOfficeTogetherFilesIpc } = await load('electron/officeLayoutStore.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-'));
+  try {
+    const handlers = new Map<string, (...args: unknown[]) => Promise<any>>(), session: { origin: { userId: string; epoch: number } | null } = { origin: { userId: '1', epoch: 3 } };
+    const ipc = { handle: (name: string, handler: (...args: unknown[]) => Promise<any>) => { assert.equal(handlers.has(name), false); handlers.set(name, handler); } };
+    const getSessionOriginOrThrow = () => { if (!session.origin) throw new Error('로그인이 필요합니다'); return session.origin; };
+    const layouts = createOfficeLayoutStore(folder), arts = createOfficeArtFileStore(folder), syncs = createOfficeSyncFileStore(folder);
+    registerOfficeLayoutIpc({ ipc, getSessionOriginOrThrow, store: layouts });
+    registerOfficeArtIpc({ ipc, getSessionOriginOrThrow, store: arts });
+    registerOfficeTogetherFilesIpc({ ipc, getSessionOriginOrThrow, layouts, arts, syncs });
+    assert.deepEqual([...handlers.keys()].slice(4), ['office-sync-file:get', 'office-sync-file:put', 'office-layout:keep', 'office-art:keep', 'office-layout:saved-at']);
+    const call = (name: string, ...args: unknown[]) => handlers.get(name)!(undefined, ...args);
+    const art = { version: 1, avatar: null, arts: [], colors: ['#123456'] }, table = emptyOfficeSyncFile();
+    // the two saves: without an `as` as before, with the session's own it goes through, with anyone else's nothing is written
+    await call('office-layout:put', one, 3);
+    await call('office-art:put', art, 3);
+    for (const as of ['2', '', null, 1]) {
+      await assert.rejects(call('office-layout:put', two, 3, as), /세션/, String(as));
+      await assert.rejects(call('office-art:put', { ...art, colors: [] }, 3, as), /세션/, String(as));
+    }
+    assert.deepEqual([await call('office-layout:get', 3), await call('office-art:get', 3)], [one, art]);
+    await call('office-layout:put', two, 3, '1');
+    await call('office-art:put', { ...art, colors: [] }, 3, '1');
+    assert.deepEqual([await call('office-layout:get', 3), (await call('office-art:get', 3)).colors], [two, []]);
+    // the new ones always say whose, and the epoch comes last
+    assert.equal(await call('office-sync-file:get', '1', 3), null);
+    await call('office-sync-file:put', table, '1', 3);
+    assert.deepEqual(await call('office-sync-file:get', '1', 3), table);
+    assert.equal(await call('office-layout:saved-at', '1', 3), statSync(join(folder, officeLayoutFileName('1'))).mtime.toISOString());
+    assert.deepEqual([await call('office-layout:keep', null, '1', 3), await call('office-art:keep', art, '1', 3)], [true, true]);
+    const before = readdirSync(folder).sort();
+    for (const [as, epoch] of [['2', 3], [undefined, 3], ['1', 2], ['1', undefined]] as const) {
+      await assert.rejects(call('office-sync-file:get', as, epoch), /세션/);
+      await assert.rejects(call('office-sync-file:put', { ...table, local: 'x' }, as, epoch), /세션/);
+      await assert.rejects(call('office-layout:saved-at', as, epoch), /세션/);
+      assert.equal(await call('office-layout:keep', one, as, epoch), false, 'not kept, so the page does not write over anything');
+      assert.equal(await call('office-art:keep', null, as, epoch), false);
+    }
+    session.origin = null;
+    assert.equal(await call('office-layout:keep', one, '1', 3), false);
+    assert.deepEqual(readdirSync(folder).sort(), before);
+    // an answer whose session changed while the file was read is dropped
+    for (const channel of ['office-sync-file:get', 'office-layout:saved-at']) {
+      session.origin = { userId: '1', epoch: 3 };
+      const reading = call(channel, '1', 3);
+      session.origin = { userId: '2', epoch: 4 };
+      await assert.rejects(reading, /폐기/, channel);
+    }
+    // no file of this account: no time
+    assert.equal(await call('office-layout:saved-at', '2', 4), null);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(main, /const officeSyncs = createOfficeSyncFileStore\(getDataPath\(\)\);\nregisterOfficeTogetherFilesIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs \}\);/);
 });

@@ -4,6 +4,8 @@ import { officeArtFileName, officeSavedArtProblem, parseOfficeSavedArt } from '.
 import type { OfficeSavedArt } from '../src/shared/officeArt';
 import { officeLayoutFileName, officeSavedLayoutProblem, parseOfficeSavedLayout } from '../src/shared/officeLayout';
 import type { OfficeSavedLayout } from '../src/shared/officeLayout';
+import { officeSyncFileName, readOfficeSyncFile } from '../src/shared/officeTogether';
+import type { OfficeSyncFile } from '../src/shared/officeTogether';
 
 // 사무실 배치(1단계): 계정마다 앱 폴더의 JSON 파일 하나(office-layout.<계정>.json). 읽고 쓰는 일은 여기서만, 한 번에 하나씩 한다.
 // 화면은 계정을 말하지 않는다 — 채널이 메인의 세션에서 계정을 정한다. 이 PC 밖으로 나가지 않는다(서버에는 2단계 시작 전에 올린다).
@@ -17,11 +19,25 @@ type OfficeFileStore<T> = {
   /** 아직 끝나지 않은 쓰기를 기다린다(기본 최대 2초). 던지지 않는다. */
   flush(maxMs?: number): Promise<void>;
 };
-export type OfficeLayoutStore = OfficeFileStore<OfficeSavedLayout>;
-export type OfficeArtFileStore = OfficeFileStore<OfficeSavedArt>;
+/** '같이 있기'(2단계)가 한솔의 두 파일에만 더 쓰는 것. */
+type OfficeOtherStore = {
+  /**
+   * 고르지 않은 쪽을 <본 파일>.other-<시각 ms>-<번호> 로 한 벌 남긴다. null 이면 지금 본 파일의 글을 그대로(없으면 잃을 것도 없으니 true),
+   * 값이면 검사한 뒤 본 파일과 같은 형식으로. **다 쓴 뒤에만 true 다** — 거짓이면 부르는 쪽은 아무것도 덮지 않는다. 던지지 않는다.
+   */
+  keepOther(userId: string, value: unknown): Promise<boolean>;
+  /** 본 파일을 고친 때(ISO). 없거나 알 수 없으면 null. */
+  savedAt(userId: string): Promise<string | null>;
+};
+export type OfficeLayoutStore = OfficeFileStore<OfficeSavedLayout> & OfficeOtherStore;
+export type OfficeArtFileStore = OfficeFileStore<OfficeSavedArt> & OfficeOtherStore;
+export type OfficeSyncFileStore = OfficeFileStore<OfficeSyncFile>;
 
-/** 파일 한 가지의 규칙: 계정의 파일 이름, 모르는 값을 읽는 법(틀리면 null), 저장해도 되는지(안 되면 까닭). */
-type OfficeFileRules<T> = { fileName(userId: string): string; parse(value: unknown): T | null; problem(value: unknown): string | null };
+/**
+ * 파일 한 가지의 규칙: 계정의 파일 이름, 모르는 값을 읽는 법(틀리면 null), 저장해도 되는지(안 되면 까닭).
+ * plain 은 잃어도 다시 만들 수 있는 파일이다: 덮어쓰기 전의 한 벌(.last · .kept-)을 두지 않고, 깨졌으면 옮겨 두지 않고 조용히 null.
+ */
+type OfficeFileRules<T> = { fileName(userId: string): string; parse(value: unknown): T | null; problem(value: unknown): string | null; plain?: boolean };
 
 /**
  * 덮어쓰기 전의 한 벌(v1.156.0~). 본 파일은 늘 통째로 다시 쓰이는데 버전마다 아는 칸이 다르다: 어느 버전이든 모르는 칸은 버리고 읽어,
@@ -43,6 +59,8 @@ type OfficeFileRules<T> = { fileName(userId: string): string; parse(value: unkno
  */
 export type OfficeKeepFiles = Pick<typeof import('node:fs/promises'), 'readFile' | 'writeFile' | 'rename' | 'readdir' | 'unlink'>;
 export const OFFICE_KEEP = { last: '.last', aside: '.kept-', max: 5 } as const;
+/** '어느 사무실을 쓸까요'에서 고르지 않은 쪽(2단계). .kept- 와 자리를 나눠 쓰지 않는다 — 서로 세지도 지우지도 않는다. 되살리는 법은 같다. */
+export const OFFICE_OTHER = { aside: '.other-', max: 3 } as const;
 
 export function createOfficeLayoutStore(folder: string, files: OfficeLayoutFiles = fs, now: () => number = Date.now, keep: OfficeKeepFiles = fs): OfficeLayoutStore {
   return createOfficeFileStore(folder, { fileName: officeLayoutFileName, parse: parseOfficeSavedLayout, problem: officeSavedLayoutProblem }, files, now, keep);
@@ -53,8 +71,14 @@ export function createOfficeArtFileStore(folder: string, files: OfficeLayoutFile
   return createOfficeFileStore(folder, { fileName: officeArtFileName, parse: parseOfficeSavedArt, problem: officeSavedArtProblem }, files, now, keep);
 }
 
-function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, files: OfficeLayoutFiles, now: () => number, keep: OfficeKeepFiles): OfficeFileStore<T> {
-  let tail: Promise<unknown> = Promise.resolve(), aside = 0, kept = 0;
+/** 맞춤 표(office-sync.<계정>.json): 이 PC 의 사무실이 서버의 어느 것과 맞춰져 있나. 잃으면 한 번 더 물을 뿐이라 사본을 두지 않는다. */
+export function createOfficeSyncFileStore(folder: string, files: OfficeLayoutFiles = fs): OfficeSyncFileStore {
+  const problem = (value: unknown) => (readOfficeSyncFile(value) ? null : '맞춤 표의 모양이 올바르지 않아요.');
+  return createOfficeFileStore(folder, { fileName: officeSyncFileName, parse: readOfficeSyncFile, problem, plain: true }, files, Date.now, fs);
+}
+
+function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, files: OfficeLayoutFiles, now: () => number, keep: OfficeKeepFiles): OfficeFileStore<T> & OfficeOtherStore {
+  let tail: Promise<unknown> = Promise.resolve(), aside = 0, kept = 0, others = 0;
   /** 모든 계정의 읽기와 쓰기를 한 줄로 세운다. 하나가 실패해도 다음 것은 이어진다. */
   function run<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work, work);
@@ -64,31 +88,31 @@ function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, fil
   function fileOf(userId: string): string {
     return path.join(folder, rules.fileName(userId));
   }
-  /**
-   * 파일이 없으면 null. 깨졌거나 모양이 틀린 파일(다른 버전 포함)은 버리되, 지우지 않고 제 이름을 붙여 옆으로 옮겨 둔 뒤 null.
-   * 읽을 수 없는 파일(잠김이 풀리지 않음, 폴더가 그 자리에 있음)은 던진다 — 없는 것으로 읽어 새 파일로 덮어쓰지 않게.
-   */
-  async function read(file: string): Promise<T | null> {
-    let text: string;
+  /** 본 파일의 글. 파일이 없으면 null. 읽을 수 없는 파일(잠김이 풀리지 않음, 폴더가 그 자리에 있음)은 던진다 — 없는 것으로 읽어 새 파일로 덮어쓰지 않게. */
+  async function readText(file: string): Promise<string | null> {
     try {
-      text = await waitOutLock(() => files.readFile(file, 'utf8'));
+      return await waitOutLock(() => files.readFile(file, 'utf8'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
       throw error;
     }
+  }
+  /** 파일이 없으면 null. 깨졌거나 모양이 틀린 파일(다른 버전 포함)은 버리되, 지우지 않고 제 이름을 붙여 옆으로 옮겨 둔 뒤 null. */
+  async function read(file: string): Promise<T | null> {
+    const text = await readText(file);
+    if (text === null) return null;
     let stored: unknown = null, saved: T | null = null;
     try {
       stored = JSON.parse(text);
       saved = rules.parse(stored);
     } catch { /* 깨진 글 */ }
-    if (saved) return saved;
+    if (saved || rules.plain) return saved;
     await waitOutLock(() => files.rename(file, `${file}.broken-${now()}-${++aside}`));
     return null;
   }
   /** 통째로: 임시 이름으로 디스크까지 내린 뒤에야 제 이름으로 바꾼다(전원이 나가도 반쯤 쓴 파일이 남지 않는다). */
-  async function write(file: string, saved: T): Promise<void> {
+  async function write(file: string, text: string, temp = `${file}.tmp`): Promise<void> {
     await files.mkdir(folder, { recursive: true });
-    const temp = `${file}.tmp`, text = JSON.stringify(saved);
     await waitOutLock(async () => { const handle = await files.open(temp, 'w'); try { await handle.writeFile(text, 'utf8'); await handle.sync(); } finally { await handle.close(); } });
     await waitOutLock(() => files.rename(temp, file));
   }
@@ -101,9 +125,9 @@ function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, fil
   function rewritten(text: string): string | null {
     try { const saved = rules.parse(JSON.parse(text)); return saved ? JSON.stringify(saved) : null; } catch { return null; }
   }
-  /** 이 파일의 옮겨 둔 것들(<본 파일>.kept-<시각>-<번호>), 새것부터. 그 모양이 아닌 이름(손으로 만든 것)은 세지 않는다. */
-  async function asides(file: string): Promise<string[]> {
-    const head = `${path.basename(file)}${OFFICE_KEEP.aside}`, mine: Array<{ name: string; at: number; serial: number }> = [];
+  /** 이 파일의 옮겨 둔 것들(<본 파일>.kept-<시각>-<번호>, mark 를 주면 그 이름의 것), 새것부터. 그 모양이 아닌 이름(손으로 만든 것)은 세지 않는다. */
+  async function asides(file: string, mark: string = OFFICE_KEEP.aside): Promise<string[]> {
+    const head = `${path.basename(file)}${mark}`, mine: Array<{ name: string; at: number; serial: number }> = [];
     for (const name of await keep.readdir(folder)) {
       const stamp = name.startsWith(head) ? /^(\d+)-(\d+)$/.exec(name.slice(head.length)) : null;
       if (stamp) mine.push({ name, at: Number(stamp[1]), serial: Number(stamp[2]) });
@@ -169,11 +193,35 @@ function createOfficeFileStore<T>(folder: string, rules: OfficeFileRules<T>, fil
     put: (userId, value) => run(async () => {
       const problem = rules.problem(value);
       if (problem) throw new Error(problem);
-      const file = fileOf(userId), saved = rules.parse(value) as T;
-      const copyIsFree = await keepBeforeWrite(file);
       // 아는 칸만 옮겨 담은 값을 쓴다. 화면이 보낸 모르는 칸은 파일에 들어가지 않는다.
-      await write(file, saved);
-      if (copyIsFree) await keepLast(file, JSON.stringify(saved));
+      const file = fileOf(userId), text = JSON.stringify(rules.parse(value) as T);
+      const copyIsFree = !rules.plain && await keepBeforeWrite(file);
+      await write(file, text);
+      if (copyIsFree) await keepLast(file, text);
+    }),
+    keepOther: (userId, value) => run(async () => {
+      const file = fileOf(userId), temp = `${file}${OFFICE_OTHER.aside}new.tmp`;
+      let to: string;
+      try {
+        if (value !== null && rules.problem(value)) return false;
+        const text = value === null ? await readText(file) : JSON.stringify(rules.parse(value) as T);
+        if (text === null) return true;
+        // 바로 앞에 남긴 것과 글자가 같으면 또 남기지 않는다(같은 것이 세 자리를 다 채우지 않게). 견줄 수 없으면 남긴다.
+        let newest: string | null | undefined;
+        try { const [before] = await asides(file, OFFICE_OTHER.aside); if (before) newest = await keptText(before); } catch { /* 목록을 읽지 못했다 */ }
+        if (newest === text) return true;
+        to = `${file}${OFFICE_OTHER.aside}${now()}-${++others}`;
+        await write(to, text, temp);
+      } catch {
+        try { await keep.unlink(temp); } catch { /* 없거나 못 지웠다 — 다음 복사가 덮어쓴다 */ }
+        return false;
+      }
+      // 솎아 내기의 실패는 따로 삼킨다 — 남기기는 이미 끝났다. 방금 남긴 것은 시계가 거꾸로 갔어도 지우지 않는다.
+      try { for (const old of (await asides(file, OFFICE_OTHER.aside)).filter((name) => name !== to).slice(OFFICE_OTHER.max - 1)) { try { await keep.unlink(old); } catch { /* 다음에 다시 지운다 */ } } } catch { /* 다음에 다시 솎는다 */ }
+      return true;
+    }),
+    savedAt: (userId) => run(async () => {
+      try { return (await fs.stat(fileOf(userId))).mtime.toISOString(); } catch { return null; }
     }),
     flush: async (maxMs = 2000) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -192,13 +240,11 @@ async function waitOutLock<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-export type OfficeLayoutIpcDependencies = {
-  ipc: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void };
-  getSessionOriginOrThrow(): { userId: string; epoch: number };
-  store: OfficeLayoutStore;
-};
-
-export type OfficeArtIpcDependencies = Omit<OfficeLayoutIpcDependencies, 'store'> & { store: OfficeArtFileStore };
+type OfficeFileSession = { getSessionOriginOrThrow(): { userId: string; epoch: number } };
+type OfficeFileIpc = OfficeFileSession & { ipc: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void } };
+export type OfficeLayoutIpcDependencies = OfficeFileIpc & { store: OfficeFileStore<OfficeSavedLayout> };
+export type OfficeArtIpcDependencies = OfficeFileIpc & { store: OfficeFileStore<OfficeSavedArt> };
+export type OfficeTogetherFilesIpcDependencies = OfficeFileIpc & { layouts: OfficeLayoutStore; arts: OfficeArtFileStore; syncs: OfficeSyncFileStore };
 
 export function registerOfficeLayoutIpc(deps: OfficeLayoutIpcDependencies): void {
   registerOfficeFileIpc('office-layout', '사무실 배치', deps);
@@ -209,19 +255,54 @@ export function registerOfficeArtIpc(deps: OfficeArtIpcDependencies): void {
   registerOfficeFileIpc('office-art', '사무실 그림', deps);
 }
 
-function registerOfficeFileIpc(name: string, label: string, deps: Omit<OfficeLayoutIpcDependencies, 'store'> & { store: OfficeFileStore<unknown> }): void {
-  function originFor(requestEpoch: unknown) {
-    const origin = { ...deps.getSessionOriginOrThrow() };
-    if (!Number.isSafeInteger(requestEpoch) || requestEpoch !== origin.epoch) throw new Error('로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.');
-    return origin;
-  }
+/**
+ * 지금 세션의 계정. 요청한 화면의 epoch 가 다르면 던진다. as 는 화면이 말하는 '누구의 것'이다 — 신원의 주장이 아니라 **어긋나면 버리는 표**라
+ * (누구인지는 늘 메인의 세션이 정한다) 세션의 계정과 다르면 역시 던진다.
+ */
+function originFor(deps: OfficeFileSession, requestEpoch: unknown) {
+  const origin = { ...deps.getSessionOriginOrThrow() };
+  if (!Number.isSafeInteger(requestEpoch) || requestEpoch !== origin.epoch) throw new Error('로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.');
+  return origin;
+}
+function originAs(deps: OfficeFileSession, requestEpoch: unknown, as: unknown) {
+  const origin = originFor(deps, requestEpoch);
+  if (as !== origin.userId) throw new Error('로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.');
+  return origin;
+}
+function sameSession(deps: OfficeFileSession, origin: { userId: string; epoch: number }, label: string): void {
+  const now = deps.getSessionOriginOrThrow();
+  if (now.userId !== origin.userId || now.epoch !== origin.epoch) throw new Error(`로그인 세션이 변경되어 ${label} 응답을 폐기했습니다.`);
+}
+
+function registerOfficeFileIpc(name: string, label: string, deps: OfficeFileIpc & { store: OfficeFileStore<unknown> }): void {
   deps.ipc.handle(`${name}:get`, async (_event, requestEpoch) => {
-    const origin = originFor(requestEpoch);
+    const origin = originFor(deps, requestEpoch);
     const saved = await deps.store.get(origin.userId);
-    const now = deps.getSessionOriginOrThrow();
-    if (now.userId !== origin.userId || now.epoch !== origin.epoch) throw new Error(`로그인 세션이 변경되어 ${label} 응답을 폐기했습니다.`);
+    sameSession(deps, origin, label);
     return saved;
   });
   // 기다리기 전에 저장소를 먼저 부른다: 잇달아 보낸 저장이 보낸 순서대로 쓰인다(마지막에 보낸 것이 남는다).
-  deps.ipc.handle(`${name}:put`, async (_event, value, requestEpoch) => { const origin = originFor(requestEpoch); await deps.store.put(origin.userId, value); });
+  // 맨 뒤의 as 는 2단계부터의 화면만 보낸다(없으면 예전 그대로).
+  deps.ipc.handle(`${name}:put`, async (_event, value, requestEpoch, as) => { const origin = as === undefined ? originFor(deps, requestEpoch) : originAs(deps, requestEpoch, as); await deps.store.put(origin.userId, value); });
+}
+
+/** '같이 있기'(2단계)가 이 PC 의 파일에 하는 일: 맞춤 표 읽고 쓰기 · 고르지 않은 쪽 남기기 · 배치 파일을 고친 때. 서버와는 말하지 않는다. */
+export function registerOfficeTogetherFilesIpc(deps: OfficeTogetherFilesIpcDependencies): void {
+  deps.ipc.handle('office-sync-file:get', async (_event, as, requestEpoch) => {
+    const origin = originAs(deps, requestEpoch, as);
+    const file = await deps.syncs.get(origin.userId);
+    sameSession(deps, origin, '사무실 맞춤 표');
+    return file;
+  });
+  deps.ipc.handle('office-sync-file:put', async (_event, file, as, requestEpoch) => { const origin = originAs(deps, requestEpoch, as); await deps.syncs.put(origin.userId, file); });
+  // 남기지 못한 것은 까닭이 무엇이든 거짓이다(세션이 바뀐 것도) — 부르는 쪽이 덮지 않게.
+  for (const [channel, store] of [['office-layout:keep', deps.layouts], ['office-art:keep', deps.arts]] as const) {
+    deps.ipc.handle(channel, async (_event, saved, as, requestEpoch) => { try { return await store.keepOther(originAs(deps, requestEpoch, as).userId, saved); } catch { return false; } });
+  }
+  deps.ipc.handle('office-layout:saved-at', async (_event, as, requestEpoch) => {
+    const origin = originAs(deps, requestEpoch, as);
+    const at = await deps.layouts.savedAt(origin.userId);
+    sameSession(deps, origin, '사무실 배치');
+    return at;
+  });
 }
