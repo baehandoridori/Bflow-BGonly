@@ -18,7 +18,7 @@ import type { OfficeAnswer, OfficeChatLine, OfficeChatPage } from '../src/shared
 const DAY = '2026-12-14', AT = `${DAY}T05:03:00.000Z`;
 const settle = async () => { for (let i = 0; i < 12; i += 1) await Promise.resolve(); };
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-let accounts = 0;
+let accounts = 0, lineSerial = 0;
 
 /** 손으로 돌리는 시계. */
 function fakeTimers() {
@@ -46,23 +46,31 @@ function fakeTimers() {
   };
 }
 
-/** 책 하나와 그 서버. 계정은 시험마다 새것이다(본 데까지의 기억은 실행 내내 남는다). manual 이면 답을 release 로 놓아 준다. */
-function fixture(options: { manual?: boolean; me?: string } = {}) {
-  const me = { id: options.me ?? `me-${++accounts}`, name: '한솔' }, timers = fakeTimers();
-  const rows: OfficeChatLine[] = [], calls: string[] = [], said: string[] = [], held: (() => void)[] = [];
-  let day = DAY, serial = 0, lineSerial = 0;
-  const world = { failSend: null as OfficeAnswer<OfficeChatLine> | 'throw' | 'lost' | null, failRead: false };
+/**
+ * 책 하나와 그 서버. 계정은 시험마다 새것이다(본 데까지의 기억과 못 보낸 말은 실행 내내 남는다). manual 이면 답을 release 로 놓아 준다.
+ * after: 그 책의 사무실을 나갔다가 같은 계정으로 다시 들어와 새로 세운 책(서버는 그대로다).
+ */
+function fixture(options: { manual?: boolean; after?: { me: { id: string }; rows: OfficeChatLine[] } } = {}) {
+  const me = { id: options.after?.me.id ?? `me-${++accounts}`, name: '한솔' }, timers = fakeTimers();
+  const rows: OfficeChatLine[] = options.after?.rows ?? [], calls: string[] = [], said: string[] = [], held: (() => void)[] = [];
+  let day = DAY, serial = rows.length;
+  const world = { failSend: null as OfficeAnswer<OfficeChatLine> | 'throw' | 'lost' | null, failRead: false, brokenStage: false };
   const write = (user: { id: string; name: string }, clientId: string, body: string): OfficeChatLine => {
     const found = rows.find((row) => row.clientId === clientId);
     if (found) return found;
-    const row = { id: ++serial, clientId, userId: user.id, name: user.name, body, at: AT };
+    serial = Math.max(serial, ...rows.map((line) => line.id)) + 1;
+    const row = { id: serial, clientId, userId: user.id, name: user.name, body, at: AT };
     rows.push(row);
     return row;
   };
   const gate = () => (options.manual ? new Promise<void>((resolve) => { held.push(resolve); }) : Promise.resolve());
   const page = (after = 0): OfficeChatPage => ({ day, lines: rows.filter((row) => row.id > after) });
   const book = new OfficeChatBook({
-    me, timers, newId: () => uuid(++lineSerial), onSay: (line) => said.push(`${line.name}: ${line.body}`),
+    me, timers, newId: () => uuid(++lineSerial),
+    onSay: (line) => {
+      if (world.brokenStage) throw new Error('말풍선을 못 만듦');
+      said.push(`${line.name}: ${line.body}`);
+    },
     bridge: {
       async send(clientId, body) {
         calls.push(`send ${body}`);
@@ -334,6 +342,37 @@ test('날짜가 바뀌면 목록을 비우고 새 것만 둔다: 못 보낸 말�
   assert.deepEqual([f.texts(), f.book.getState().day], [['3 오늘 말', 'failed 못 보낸 말'], '2026-12-15']);
 });
 
+test('자정 직전에 한 내 말의 답이 새날의 첫 쪽보다 늦게 오면 어제 글이라 목록에 남기지 않는다', async () => {
+  const f = fixture({ manual: true });
+  f.enter();
+  f.book.send('자정 직전의 말');
+  await settle();
+  f.rows[0].at = `${DAY}T14:59:59.900Z`; // 한국 시각 23:59:59
+  f.turnDay('2026-12-15');
+  f.bob('새날의 첫 말');
+  f.book.receive(f.page(f.book.last()));
+  assert.deepEqual(f.texts(), ['2 새날의 첫 말', 'sending 자정 직전의 말']);
+  await f.release();
+  assert.deepEqual([f.texts(), f.book.getState().day], [['2 새날의 첫 말'], '2026-12-15']);
+  assert.deepEqual(fixture({ after: f }).texts(), [], '못 보낸 말로 되살아나지도 않는다');
+
+  const late = fixture({ manual: true });
+  late.enter();
+  late.turnDay('2026-12-15');
+  late.bob('새날의 첫 말');
+  late.rows[0].at = `${DAY}T15:00:00.000Z`; // 한국 시각 00:00:00
+  late.book.receive(late.page());
+  late.book.send('자정 뒤의 말');
+  await settle();
+  late.rows[1].at = `${DAY}T15:00:01.000Z`;
+  await late.release();
+  late.book.send('때를 읽을 수 없는 말');
+  await settle();
+  late.rows[2].at = '';
+  await late.release();
+  assert.deepEqual(late.texts(), ['1 새날의 첫 말', '2 자정 뒤의 말', '3 때를 읽을 수 없는 말']);
+});
+
 test('첫 쪽이 오기 전에 한 말은 첫 쪽을 받아도 사라지지 않는다', async () => {
   const f = fixture();
   const before = f.page(); // 내 말이 적히기 전에 읽은 답
@@ -371,8 +410,8 @@ test('사무실을 나갔다 와도 이미 본 글에는 점이 다시 찍히지
   const first = fixture();
   first.bob('본 말'); first.enter();
   first.book.setOpen(true); first.book.dispose();
-  const again = fixture({ me: first.me.id });
-  again.bob('본 말'); again.bob('나간 사이의 말'); again.enter();
+  const again = fixture({ after: first });
+  again.bob('나간 사이의 말'); again.enter();
   assert.equal(again.book.getState().unread, 1);
   const someone = fixture();
   someone.bob('본 말'); someone.bob('나간 사이의 말'); someone.enter();
@@ -446,6 +485,116 @@ test('치운 뒤에는 알리지도 읽지도 않지만, 이미 한 말은 마�
   assert.deepEqual([f.calls, f.notices(), f.timers.waiting.size, f.said], [['send 하나', 'send 둘'], notices, 0, ['한솔: 하나', '한솔: 둘']]);
 });
 
+test('못 보낸 말이 있는 채 사무실을 나갔다 와도 그 말은 까닭과 함께 남아 있고, 같은 번호로 다시 간다(계정마다 따로)', async () => {
+  const first = fixture();
+  first.enter();
+  first.world.failSend = { ok: false, why: 'refused', message: '조금만 천천히 말해 주세요.' };
+  first.book.send('빠른 말');
+  await settle();
+  first.world.failSend = 'throw'; first.book.send('끊긴 말');
+  await settle();
+  const [line] = first.book.getState().lines;
+  first.book.dispose();
+
+  const again = fixture({ after: first });
+  assert.deepEqual(again.texts(), ['failed 빠른 말', 'failed 끊긴 말'], '첫 쪽을 받기 전부터');
+  assert.equal(again.book.getState().lines[0].note, '조금만 천천히 말해 주세요.');
+  assert.match(officeChatNote(again.book.getState()), /^못 보낸 채팅이 있어요/);
+  again.bob('나간 사이의 말'); again.enter();
+  assert.deepEqual(again.texts(), ['1 나간 사이의 말', 'failed 빠른 말', 'failed 끊긴 말']);
+  again.book.retry(line.clientId);
+  await settle();
+  assert.deepEqual([again.texts(), again.rows[1].clientId], [['1 나간 사이의 말', '2 빠른 말', 'failed 끊긴 말'], line.clientId]);
+  assert.deepEqual([again.said, again.calls], [[], ['send 빠른 말']], '새로 들어와서 옛말의 말풍선을 띄우거나 저절로 다시 보내지 않는다');
+  again.book.dispose();
+
+  assert.deepEqual(fixture({ after: first }).texts(), ['failed 끊긴 말'], '보내진 말은 빠진다');
+  assert.deepEqual(fixture().texts(), [], '다른 계정에는 보이지 않는다');
+});
+
+test('말하고 바로 나간 말: 닿지 못했으면 다시 들어왔을 때 못 보냄이고, 갔으면 남지 않는다', async () => {
+  const lost = fixture({ manual: true });
+  lost.world.failSend = 'throw'; lost.book.send('나가면서 한 말');
+  await settle();
+  lost.book.dispose();
+  await lost.release();
+  assert.deepEqual(fixture({ after: lost }).texts(), ['failed 나가면서 한 말']);
+
+  const sent = fixture({ manual: true });
+  sent.book.send('나가면서 한 말');
+  await settle();
+  sent.book.dispose();
+  await sent.release();
+  const again = fixture({ after: sent });
+  assert.deepEqual(again.texts(), []);
+  again.enter();
+  assert.deepEqual(again.texts(), ['1 나가면서 한 말']);
+});
+
+test('나가면서 한 말의 답이 다시 들어온 뒤에 와도: 벌써 읽어 온 말은 못 보냄으로 되살아나지 않고, 새 책의 못 보낸 말도 그대로다', async () => {
+  const first = fixture({ manual: true });
+  first.world.failSend = 'lost'; first.book.send('서버에는 적힌 말');
+  await settle();
+  first.book.dispose();
+  const again = fixture({ after: first });
+  assert.deepEqual(again.texts(), ['failed 서버에는 적힌 말'], '답을 들을 책이 떠났으니 다시 보낼 수 있게 둔다');
+  again.enter();
+  assert.deepEqual(again.texts(), ['1 서버에는 적힌 말']);
+  again.world.failSend = 'throw'; again.book.send('새 책에서 못 보낸 말');
+  await settle();
+  await first.release(); // 옛 책의 늦은 실패
+  again.book.dispose();
+  assert.deepEqual(fixture({ after: first }).texts(), ['failed 새 책에서 못 보낸 말']);
+});
+
+test('나가면서 한 말을 새 책에서 다시 보내도 한 줄이고, 옛 책의 답이 먼저 와도 보내는 중으로 굳지 않는다', async () => {
+  const first = fixture({ manual: true });
+  first.book.send('한 말');
+  await settle();
+  first.book.dispose();
+  const again = fixture({ manual: true, after: first });
+  again.book.retry(again.book.getState().lines[0].clientId);
+  await settle();
+  await first.release();
+  assert.deepEqual(again.texts(), ['sending 한 말']);
+  await again.release();
+  assert.deepEqual([again.texts(), again.rows.length], [['1 한 말'], 1]);
+});
+
+test('말풍선이나 화면이 고장 나도 채팅은 멈추지 않는다: 말은 서버로 가고, 뒤의 말도 이어지고, 읽기도 이어진다', async (t) => {
+  const told = t.mock.method(console, 'error', () => undefined);
+  const f = fixture();
+  f.enter();
+  f.world.brokenStage = true;
+  assert.equal(f.book.send('하나'), true, '칸은 보낸 것으로 알고 닫힌다');
+  await settle();
+  assert.deepEqual([f.texts(), f.calls], [['1 하나'], ['send 하나']]);
+  // 남의 말 둘의 말풍선이 모두 고장 나도 다음 신호에 또 읽는다.
+  f.bob('가'); f.bob('나'); f.book.signal();
+  await f.timers.pass(OFFICE_CHAT_SIGNAL_MS);
+  assert.equal(told.mock.callCount(), 3, '조용히 묻지 않는다: 고장마다 기록이 남는다');
+  f.world.brokenStage = false;
+  let broken = true;
+  const heard: string[] = [];
+  f.book.subscribe(() => { if (broken) throw new Error('화면'); });
+  f.book.subscribe(() => heard.push(f.texts().at(-1) ?? ''));
+  f.book.send('둘');
+  await settle();
+  f.world.failSend = 'throw'; f.book.send('셋');
+  await settle();
+  f.world.failSend = null;
+  f.book.retry(f.book.getState().lines.at(-1)!.clientId);
+  await settle();
+  broken = false;
+  f.book.send('넷');
+  await settle();
+  assert.deepEqual(f.texts(), ['1 하나', '2 가', '3 나', '4 둘', '5 셋', '6 넷']);
+  assert.deepEqual([heard[0], heard.at(-1)], ['sending 둘', '6 넷'], '고장 난 하나 때문에 다른 화면이 못 듣지 않는다');
+  f.bob('다'); f.book.signal();
+  await f.timers.pass(OFFICE_CHAT_SIGNAL_MS);
+  assert.deepEqual([f.texts().at(-1), f.said.at(-1), f.calls.filter((call) => call.startsWith('read'))], ['7 다', '밥: 다', ['read 0', 'read 3']]);
+});
+
 test('달라진 것이 있을 때만 새 상태다(화면이 같은 값을 다시 그리지 않게)', () => {
   const f = fixture();
   f.bob('말'); f.enter();
@@ -510,13 +659,13 @@ async function loadUi(stub: boolean): Promise<Ui> {
   new Function('require', 'module', 'exports', await bundle)((id: string) => (id === 'react' ? react : require(id)), module, module.exports);
   return module.exports;
 }
-/** 그려진 것에서 이 칸을 찾는다(함수로 된 부품은 불러서 안까지 본다). */
-function find(node: unknown, tag: string): Node | null {
-  if (Array.isArray(node)) { for (const child of node) { const found = find(child, tag); if (found) return found; } return null; }
+/** 그려진 것에서 이 칸을 찾는다(함수로 된 부품은 불러서 안까지 본다). className 을 주면 그 이름이 붙은 것만. */
+function find(node: unknown, tag: string, className?: string): Node | null {
+  if (Array.isArray(node)) { for (const child of node) { const found = find(child, tag, className); if (found) return found; } return null; }
   if (!React.isValidElement(node)) return null;
   const element = node as Node;
-  if (element.type === tag) return element;
-  return typeof element.type === 'function' ? find((element.type as (props: unknown) => unknown)(element.props), tag) : find(element.props.children, tag);
+  if (element.type === tag && (!className || element.props.className === className)) return element;
+  return find(typeof element.type === 'function' ? (element.type as (props: unknown) => unknown)(element.props) : element.props.children, tag, className);
 }
 /** 칸에서 키를 누른다. 돌려주는 것: 그 사건이 막혔는지. */
 function press(input: Node, key: string, value: string, over: { keyCode?: number; isComposing?: boolean; repeat?: boolean } = {}) {
@@ -551,6 +700,50 @@ test('아래 칸의 Enter: 보내고 비우고 닫는다 · 빈 칸은 닫기만
   assert.deepEqual(log.splice(0), ['send(꺼진 뒤의 말)'], '못 보내는 때에는 글을 지우지 않는다');
   assert.deepEqual(press(input, 'Escape', '안녕'), { stopped: true, prevented: true }, 'Esc 가 다른 것까지 닫지 않는다');
   assert.deepEqual(log.splice(0), ['close'], 'Esc 는 글을 남긴다');
+});
+
+test('이모지를 골라 다른 글로 바꿔도 200자까지다: 넘친 만큼 방금 넣은 글의 끝에서 빼고 뒤의 글은 그대로 둔다', async () => {
+  const { OfficeChatField } = await loadUi(true);
+  const drafts: string[] = [];
+  const input = find(OfficeChatField({ draft: `${'🙂'.repeat(100)}뒤`, onDraft: (text: string) => drafts.push(text), onEnter: nothing, placeholder: '' }), 'input') as Node;
+  /** 칸의 글이 이렇게 바뀌었다. at 은 글자를 넣은 뒤의 커서(브라우저의 셈). */
+  const change = (value: string, at: number, isComposing = false) => {
+    const field = { value, selectionStart: at, setRangeText(text: string, from: number, to: number) { this.value = this.value.slice(0, from) + text + this.value.slice(to); } };
+    (input.props.onChange as (event: unknown) => void)({ currentTarget: field, nativeEvent: { isComposing } });
+    return drafts.at(-1);
+  };
+  assert.equal(change(`${'가'.repeat(250)}뒤`, 250), `${'가'.repeat(199)}뒤`);
+  assert.equal(change(`앞${'🙂'.repeat(210)}뒤`, 421), `앞${'🙂'.repeat(198)}뒤`, '이모지를 반으로 가르지 않는다');
+  assert.equal(change('가'.repeat(200), 200), '가'.repeat(200));
+  assert.equal(change('가'.repeat(201), 201, true), '가'.repeat(201), '한글을 짜는 중에는 건드리지 않는다(맺을 때 브라우저가 자른다)');
+});
+
+test('포커스가 아래 칸의 밖으로 나가면(Tab · 위에 뜬 창) 닫고, 벌써 간 자리에서 포커스를 빼앗지 않는다', async () => {
+  const { OfficeChatInput } = await loadUi(true);
+  const log: string[] = [];
+  let blur: (to: unknown) => void = () => undefined;
+  const field = { name: '칸' }, stage = { name: '무대' };
+  const box = OfficeChatInput({
+    draft: '쓰던 글', note: '', onDraft: (text: string) => log.push(`draft(${text})`), onSend: () => true,
+    // 쓰는 쪽은 닫으면서 포커스를 무대로 돌린다: 그때도 칸은 포커스를 잃는다.
+    onClose: () => { log.push('close'); blur(stage); },
+  });
+  blur = (to) => (box.props.onBlur as (event: unknown) => void)({ relatedTarget: to, currentTarget: { contains: (other: unknown) => other === field } });
+  blur(null);
+  blur(field);
+  assert.deepEqual(log, [], '창 자체가 포커스를 잃은 때(갈 곳이 없다)와 상자 안에서 옮긴 때는 그대로');
+  press(find(box, 'input') as Node, 'Escape', '쓰던 글');
+  assert.deepEqual(log.splice(0), ['close'], 'Esc 로 닫으며 무대로 옮긴 포커스에 또 닫지 않는다');
+  blur({ focus: () => log.push('간 자리에 포커스') });
+  assert.deepEqual(log, ['close', '간 자리에 포커스'], '한 번만 닫고, 글은 남긴다');
+});
+
+test("패널의 '다시'를 누르면 그 말만 다시 보낸다", async () => {
+  const { OfficeChatPanel } = await loadUi(true);
+  const log: string[] = [], failed = entry(0, 'me', '못 간 말', { state: 'failed' });
+  const panel = OfficeChatPanel({ state: stateOf([entry(1, 'bob', '말'), failed]), me: { id: 'me' }, onSend: () => true, onRetry: (id: string) => log.push(id), onClose: () => log.push('close') });
+  (find(panel, 'button', 'office-chat-retry')?.props.onClick as () => void)();
+  assert.deepEqual(log, [failed.clientId]);
 });
 
 test('패널의 칸: Enter 는 보내고 열린 채로, Esc 는 패널의 규칙에 맡기되 한글을 짜는 중의 Esc 는 넘기지 않는다', async () => {

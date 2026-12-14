@@ -10,10 +10,16 @@
  * - **'어디까지 읽었나'(last)는 읽어 온 쪽(receive)만 올린다.** 내 말의 답에 든 번호로 올리면, 바로 앞 번호의 남의 말을 아직 읽지
  *   않았을 때 그 줄을 영영 건너뛴다.
  * - 읽는 때: 들어올 때의 sync(밖에서 receive 로 준다), 새 글 신호(0.3초 모아 한 번), 못 읽은 것이 남은 채 패널을 열 때. 되풀이해서 읽지 않는다.
- * - 안 본 수는 이 실행의 기억이다. 서버에도 파일에도 '읽음'을 적지 않는다.
+ * - 안 본 수와 못 보낸 말은 이 실행의 기억이다(사무실을 나갔다 와도 이어지고, 앱을 끄면 사라진다). 서버에도 파일에도 적지 않는다.
  *
- * 쓰는 쪽이 지킬 것: 같이 있기가 꺼지면 setOn(false), 다시 켜지면 **setOn(true) 를 먼저** 부르고 새로 받은 것을 준다 — 꺼진 동안 받은 것은
- * 버린다(서버는 끌 때 오늘 채팅을 모두 지운다). 채널이 끊겼다 다시 붙어 밀린 글을 받을 때도 first 로 주면 옛말이 말풍선으로 뜨지 않는다.
+ * 쓰는 쪽이 지킬 것
+ * - 같이 있기가 꺼지면 setOn(false), 다시 켜지면 **setOn(true) 를 먼저** 부르고 새로 받은 것을 준다 — 꺼진 동안 받은 것은 버린다(서버는 끌 때
+ *   오늘 채팅을 모두 지운다).
+ * - 들어왔을 때와 다시 켜졌을 때는 **첫 쪽을 준 다음에 신호를 준다**(빈 목록이어도 receive(page, true)). 신호로 읽은 것이 첫 쪽이 되면 그
+ *   신호를 일으킨 말이 예전 글로 여겨져 말풍선 없이 목록에만 들어간다.
+ * - 채널이 끊겼다 다시 붙어 밀린 글을 받을 때도 first 로 주면 옛말이 말풍선으로 뜨지 않는다.
+ * - '채팅' 단추의 점은 안 본 수뿐 아니라 못 보낸 말이 있을 때도(officeChatNote 가 빈 글이 아닐 때) 켠다. 아래 칸은 보내자마자 닫혀서, 그것이
+ *   없으면 못 보낸 줄 모른다.
  */
 import { officeChatClean } from '../../../shared/officeTogether.ts';
 import type { OfficeAnswer, OfficeChatLine, OfficeChatPage } from '../../../shared/officeTogether.ts';
@@ -52,7 +58,18 @@ export interface OfficeChatBookOptions {
  */
 const seenInRun = new Map<string, number>();
 
+/**
+ * 이 실행에서 아직 안 보내진 내 말(계정 id → 줄의 번호 → 줄, 말한 차례대로). 같은 까닭으로 책 밖에 둔다: 못 보낸 말이 있는 채, 또는 말하고
+ * 바로 사무실을 나가도 쓴 말을 잃지 않는다.
+ */
+const unsentInRun = new Map<string, Map<string, OfficeChatEntry>>();
+
 const isSent = (line: OfficeChatEntry) => line.state === 'sent';
+
+/** 듣는 쪽(화면 · 무대의 말풍선)을 부른다. 거기서 난 고장이 보내기와 읽기를 멈추지 않게 여기서 끝낸다. */
+function tell(run: () => void): void {
+  try { run(); } catch (error) { console.error('[office-chat]', error); }
+}
 
 /** 보내진 줄은 번호대로, 안 보내진 내 말은 말한 차례대로 그 뒤에. 넘치면 옛 줄부터 뺀다(안 보내진 말은 빼지 않는다). */
 function arrange(lines: readonly OfficeChatEntry[]): readonly OfficeChatEntry[] {
@@ -63,7 +80,9 @@ function arrange(lines: readonly OfficeChatEntry[]): readonly OfficeChatEntry[] 
 export class OfficeChatBook {
   private readonly options: OfficeChatBookOptions;
   private readonly timers: OfficeChatTimers;
-  private lines: readonly OfficeChatEntry[] = [];
+  /** 이 계정의 안 보내진 말(unsentInRun 의 한 묶음). 앞서 치워진 책도 마저 보내며 같은 것을 고친다. */
+  private readonly unsent: Map<string, OfficeChatEntry>;
+  private lines: readonly OfficeChatEntry[];
   private day = '';
   private on = true;
   private open = false;
@@ -80,12 +99,17 @@ export class OfficeChatBook {
   /** 앞의 말을 다 보낸 때. 다음 말은 이것을 기다렸다 보낸다. */
   private tail: Promise<void> = Promise.resolve();
   private disposed = false;
-  private state: OfficeChatState = { day: '', lines: [], unread: 0, on: true };
+  private state: OfficeChatState;
   private readonly listeners = new Set<() => void>();
 
   constructor(options: OfficeChatBookOptions) {
+    const { id: me } = options.me;
     this.options = options;
     this.timers = options.timers ?? REAL_TIMERS;
+    this.unsent = unsentInRun.get(me) ?? new Map();
+    unsentInRun.set(me, this.unsent);
+    this.lines = this.unsentAsFailed();
+    this.state = { day: '', lines: this.lines, unread: 0, on: true };
   }
 
   getState = (): OfficeChatState => this.state;
@@ -108,12 +132,13 @@ export class OfficeChatBook {
     for (const line of page.lines) {
       if (!quiet && line.userId !== me && line.id > this.after && !book.has(line.clientId)) said.push(line);
       book.set(line.clientId, { ...line, state: 'sent' });
+      this.unsent.delete(line.clientId);
     }
     this.after = page.lines.reduce((top, line) => Math.max(top, line.id), this.after);
     this.day = page.day;
     this.lines = arrange([...book.values()]);
     this.publish();
-    for (const line of said) this.options.onSay(line);
+    for (const line of said) tell(() => this.options.onSay(line));
   }
 
   /** 새 글이 있다는 신호(내용 없음). 0.3초 모아 한 번 읽고, 읽는 중에 왔으면 끝난 뒤 한 번 더 읽는다. */
@@ -146,10 +171,12 @@ export class OfficeChatBook {
     if (!body || this.disposed || !this.on) return false;
     const { me, newId, onSay } = this.options;
     const line: OfficeChatLine = { id: 0, clientId: newId(), userId: me.id, name: me.name, body, at: new Date(this.timers.now()).toISOString() };
-    this.lines = arrange([...this.lines, { ...line, state: 'sending' }]);
+    const entry: OfficeChatEntry = { ...line, state: 'sending' };
+    this.unsent.set(line.clientId, entry);
+    this.lines = arrange([...this.lines, entry]);
     this.publish();
-    onSay(line);
     this.post(line.clientId, body);
+    tell(() => onSay(line));
     return true;
   }
 
@@ -162,8 +189,8 @@ export class OfficeChatBook {
   }
 
   /**
-   * 앞의 말이 끝난 뒤에 보낸다. 책이 치워져도(사무실을 나가도) 이미 한 말은 마저 보낸다 — 누구의 말인지는 bridge 가 싣는 계정 표(as)를
-   * 메인이 견주므로, 그사이 계정이 바뀌었으면 거기서 버려진다.
+   * 앞의 말이 끝난 뒤에 보낸다. 책이 치워져도(사무실을 나가도) 이미 한 말은 마저 보내고, 그것이 안 갔으면 다음 책에 '못 보냄'으로 남는다 —
+   * 누구의 말인지는 bridge 가 싣는 계정 표(as)를 메인이 견주므로, 그사이 계정이 바뀌었으면 거기서 버려진다.
    */
   private post(clientId: string, body: string): void {
     const { round } = this;
@@ -175,7 +202,12 @@ export class OfficeChatBook {
       const line = this.lines.find((entry) => entry.clientId === clientId);
       // 답보다 신호가 먼저 와서 벌써 적혔으면 그것이 맞다(답만 잃은 것도 여기서 걸린다).
       if (round !== this.round || !line || isSent(line)) return;
-      if (answer.ok) { this.replace(clientId, { ...answer.value, clientId, state: 'sent' }); return; }
+      if (answer.ok) {
+        // 자정 직전에 적힌 말의 답이 새날의 첫 쪽보다 늦게 왔으면 어제 글이다: 서버의 오늘 채팅에 없는 줄을 남기지 않는다.
+        const day = koreanTime(answer.value.at).slice(0, 10);
+        this.replace(clientId, day && day < this.day ? null : { ...answer.value, clientId, state: 'sent' });
+        return;
+      }
       const told = answer.why === 'refused' || answer.why === 'held' ? answer.message : '';
       this.replace(clientId, { ...line, state: 'failed', note: told || undefined });
     });
@@ -201,7 +233,7 @@ export class OfficeChatBook {
       this.stopTimer();
       this.again = false;
       this.missed = false;
-      this.lines = this.lines.filter((line) => !isSent(line)).map((line) => ({ ...line, state: 'failed' as const }));
+      this.lines = this.unsentAsFailed();
       this.day = '';
       this.after = 0;
     }
@@ -219,8 +251,19 @@ export class OfficeChatBook {
     this.timer = null;
   }
 
-  private replace(clientId: string, next: OfficeChatEntry): void {
-    this.lines = arrange(this.lines.map((line) => (line.clientId === clientId ? next : line)));
+  /**
+   * 안 보내진 말을 '못 보냄'으로. 보내는 중이던 것도 그렇게 본다: 그 답은 이 책이 듣지 못한다(앞의 책이 물었거나, 꺼지기 전에 물었다).
+   * 정말은 갔으면 다음에 읽어 온 쪽이 보내진 줄로 바꾼다.
+   */
+  private unsentAsFailed(): readonly OfficeChatEntry[] {
+    return [...this.unsent.values()].map((line) => ({ ...line, state: 'failed' as const }));
+  }
+
+  /** 한 줄을 바꿔 끼운다. null 이면 뺀다. */
+  private replace(clientId: string, next: OfficeChatEntry | null): void {
+    // 벌써 보내진 줄로 읽어 온 말이면(새 책이 먼저 읽었다) 치워진 책의 늦은 실패로 되살리지 않는다.
+    if (!next || isSent(next)) this.unsent.delete(clientId); else if (this.unsent.has(clientId)) this.unsent.set(clientId, next);
+    this.lines = arrange(this.lines.flatMap((line) => (line.clientId === clientId ? next ?? [] : line)));
     this.publish();
   }
 
@@ -230,7 +273,7 @@ export class OfficeChatBook {
     if (this.open) seenInRun.set(me, Math.max(seenInRun.get(me) ?? 0, this.after));
     const seen = seenInRun.get(me) ?? 0, lines = this.on ? this.lines : [];
     this.state = { day: this.day, lines, unread: this.open ? 0 : lines.filter((line) => line.userId !== me && line.id > seen).length, on: this.on };
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of [...this.listeners]) tell(listener);
   }
 }
 
@@ -303,8 +346,13 @@ export function officeChatNote(state: OfficeChatState): string {
   return last ? `${last.note ? `${last.note} ` : ''}못 보낸 채팅이 있어요. '채팅'을 열면 다시 보낼 수 있어요.` : '';
 }
 
-/** 말한 때를 HH:MM 으로(한국 시각 — '오늘'을 세는 서버의 날짜와 같은 시계). 읽을 수 없으면 빈 글. */
-export function officeChatTime(at: string): string {
+/** 말한 때를 한국 시각의 `2026-12-14T15:07:…` 꼴로('오늘'을 세는 서버의 날짜와 같은 시계). 읽을 수 없으면 빈 글. */
+function koreanTime(at: string): string {
   const ms = Date.parse(at);
-  return Number.isFinite(ms) ? new Date(ms + 9 * 3600_000).toISOString().slice(11, 16) : '';
+  return Number.isFinite(ms) ? new Date(ms + 9 * 3600_000).toISOString() : '';
+}
+
+/** 말한 때를 HH:MM 으로(한국 시각). 읽을 수 없으면 빈 글. */
+export function officeChatTime(at: string): string {
+  return koreanTime(at).slice(11, 16);
 }
