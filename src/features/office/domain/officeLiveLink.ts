@@ -3,7 +3,8 @@
  *
  * - 들고 나기: 무대가 섰고(ready) 창이 보이고(visible) 같이 있기가 켜져 있으면(live) 본다고 알리고, 하나라도 아니면 그만 본다고 알린다. 둘 다 지금
  *   선 자리를 함께 넘긴다(걷다가 가려져도 남의 화면에서 벽에 대고 걷지 않게). 가려진 뒤 20초 기다리기와 다시 붙어 보기는 메인의 일이다.
- * - 무대를 새로 세우면(그래픽 연결이 끊겼다 돌아옴) 그때까지 온 '누가 있나'를 다시 넣어 준다.
+ * - 무대를 새로 세우면(그래픽 연결이 끊겼다 돌아옴) 그때까지 온 '누가 있나'와, 지금 열려 있는 창문들을 다시 넣어 준다.
+ * - 한 번짜리 일(방구 · 창문 · 장난): 무대의 것은 통로로, 남의 것은 무대로 그대로 넘긴다. 창문만 열린 목록을 여기서도 적어 둔다.
  * - 채팅의 차례: 책을 켠다 → 첫 쪽(옛글이라 말풍선 없이) → 그다음에야 새 글 신호. 통로에 붙을 때마다 그사이에 놓친 것을 한 번 다시 읽는다
  *   (배치는 sync.signal(), 채팅은 여기서). 첫 쪽이 맞추기의 답에 실려 오기로 했으면(joined) 그것을 기다리고, 오지 않으면 스스로 읽는다.
  * - 안내 한 줄은 같은 것을 되풀이하지 않는다. 통로가 왜 떨어졌는지는 여기까지 오지 않는다: 오래 안 붙으면 '앱을 다시 켜면 다시 이어져요'라고 적는다.
@@ -12,6 +13,7 @@
  *   이어지는지를 한 번 알린다(그 뒤에도 화면이 출입을 다시 묻는 때가 있다 — officeOpening.ts 의 reaskOffice 와, 창으로 돌아왔을 때).
  * - 되풀이 타이머가 없다(모두 한 번짜리다).
  */
+import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
 import type { OfficeChatPage } from '../../../shared/officeTogether.ts';
 import { OfficeAwaySpeech, OfficeChatBook } from './officeChat.ts';
@@ -32,8 +34,11 @@ export const OFFICE_LIVE_NOTES = {
 export const OFFICE_LIVE_LINK = { join: 1500, page: 4000, late: 15_000, stay: 180_000, steady: 60_000, back: [5_000, 30_000, 120_000] } as const;
 
 export interface OfficeLiveLinkBridge extends OfficeChatBridge {
-  watch(on: boolean, at: OfficeLiveMove | null): void;
+  /** plays 는 장난을 받는지. 보는 동안 그것만 달라졌으면 자리 없이(null) 다시 부른다. */
+  watch(on: boolean, at: OfficeLiveMove | null, plays?: boolean): void;
   move(move: OfficeLiveMove): void;
+  /** 옛 실행 파일의 다리에는 없다. */
+  deed?(deed: OfficeLiveDeed): void;
 }
 /** 무대에서 쓰는 것(render/OfficeStage.ts). */
 export interface OfficeLiveLinkStage {
@@ -55,9 +60,9 @@ export interface OfficeLiveLinkOptions {
 }
 /**
  * 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다.
- * lost: 주인이 끈 것이 아니라 서버에 닿지 못해 꺼져 있다(출입의 offline 표).
+ * lost: 주인이 끈 것이 아니라 서버에 닿지 못해 꺼져 있다(출입의 offline 표). plays: 장난을 받는다.
  */
-export interface OfficeLiveNow { live: boolean; lost?: boolean; ready: boolean; visible: boolean; owner: boolean }
+export interface OfficeLiveNow { live: boolean; lost?: boolean; ready: boolean; visible: boolean; owner: boolean; plays?: boolean }
 
 const REAL_TIMERS: OfficeChatTimers = {
   set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), now: () => Date.now(),
@@ -72,6 +77,10 @@ export class OfficeLiveLink {
   private stage: OfficeLiveLinkStage | null = null;
   private now: OfficeLiveNow = { live: false, ready: false, visible: true, owner: false };
   private watching = false;
+  /** 통로에 마지막으로 알린 '장난을 받는다'. */
+  private toldPlays = false;
+  /** 지금 열려 있는 창문 · 테라스 문. 아무도 만진 적이 없으면 null(새 무대에 넣을 것도 없다). */
+  private vents: ReadonlySet<string> | null = null;
   /** 무대를 치우기 앞에 물어 둔 자리. */
   private at: OfficeLiveMove | null = null;
   /** 통로에 붙어 있다 · 그때 · 하루 몫. */
@@ -130,7 +139,10 @@ export class OfficeLiveLink {
     this.stage = null;
     this.aim();
     this.stage = stage;
-    if (stage && this.now.live) for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
+    if (stage && this.now.live) {
+      for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
+      if (this.vents) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'n', w: [...this.vents] } });
+    }
     this.aim();
   }
 
@@ -147,13 +159,28 @@ export class OfficeLiveLink {
     else if (event.t === 'online') this.online = event;
     else if (event.t === 'move' && this.here) {
       this.here = { t: 'here', people: this.here.people.map((one) => (one.s === event.s ? { ...one, at: event.move } : one)) };
-    } else if (event.t === 'status' && !event.on) this.here = null;
+    } else if (event.t === 'deed') this.noteVents(event.deed);
+    else if (event.t === 'status' && !event.on) this.here = null;
     this.stage?.applyLive(event);
     if (event.t === 'status') this.status(event.on, event.pace);
   }
 
   /** 내가 하는 일이 달라졌다(무대의 onMove). */
   moved(move: OfficeLiveMove): void { if (this.watching) this.options.bridge.move(move); }
+
+  /** 내가 한 번 한 일(무대의 onDeed). 창을 가리는 바로 그때의 것(들고 있던 사람을 내려놓았다)까지 보낸다 — 붙어 있는지는 메인이 본다. */
+  deed(deed: OfficeLiveDeed): void {
+    this.noteVents(deed);
+    if (this.now.live && (this.watching || this.up)) this.options.bridge.deed?.(deed);
+  }
+  private noteVents(deed: OfficeLiveDeed): void {
+    if (deed.k === 'n') this.vents = new Set(deed.w);
+    else if (deed.k === 'w') {
+      const open = new Set(this.vents);
+      if (deed.o) open.add(deed.p); else open.delete(deed.p);
+      this.vents = open;
+    }
+  }
 
   /** 화면 밖에 있는 사람의 말(무대의 onSpeechAway). */
   spokeAway(userId: string, text: string): void {
@@ -203,10 +230,13 @@ export class OfficeLiveLink {
   // ── 들고 나기 ──
 
   private aim(): void {
-    const { live, ready, visible } = this.now, want = live && ready && visible && !!this.stage;
-    if (want === this.watching) return;
+    const { live, ready, visible, plays = false } = this.now, want = live && ready && visible && !!this.stage, again = want === this.watching;
+    if (again && (!want || plays === this.toldPlays)) return;
+    this.toldPlays = plays;
+    // 보는 동안 장난 받기만 달라졌다: 자리는 싣지 않는다(걷는 중에 선 자리로 알리면 남의 화면에서 멈칫한다).
+    if (again) { this.options.bridge.watch(true, null, plays); return; }
     this.watching = want;
-    this.options.bridge.watch(want, this.stage?.liveSpot() ?? this.at);
+    this.options.bridge.watch(want, this.stage?.liveSpot() ?? this.at, plays);
     this.stopOff();
     if (want && !this.up) this.offTimer = this.timers.set(() => this.late(), OFFICE_LIVE_LINK.late);
   }

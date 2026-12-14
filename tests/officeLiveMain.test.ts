@@ -15,6 +15,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const START = Date.parse('2026-12-14T03:00:00Z'); // 한국 시각 낮 12시
 const ROOM = 'f00df00df00df00df00df00df00df00d', ROOM2 = 'beefbeefbeefbeefbeefbeefbeefbeef';
 const AT = { v: 1, x: 3, z: 4, k: 's', d: 'D' }, go = (x: number) => ({ v: 1, x, z: 0, k: 'g', i: [1, 0] });
+const fart = (x: number) => ({ v: 1, k: 'f', x, z: 0, d: 'D', h: '#b5d568' });
 
 /** 네 파일을 한 묶음으로 읽는다 — 프레즌스 호출의 수는 realtime.ts 와 officeLiveChannel.ts 가 같은 것을 세어야 한다. 부를 때마다 새것이다. */
 let bundle: Promise<string> | null = null, nonce = 0;
@@ -118,7 +119,7 @@ async function open(options: { main?: boolean; dev?: boolean; folder?: string } 
     asked: [] as number[], answer: () => true as boolean,
     live: undefined as any,
     of: (t: string) => events.filter((event) => event.t === t),
-    look: (at: unknown = AT) => app.live.watch({ userId: 'me', epoch: 4 }, at),
+    look: (at: unknown = AT, plays?: boolean) => app.live.watch({ userId: 'me', epoch: 4 }, at, plays),
     /** 사무실을 열고 채널까지 붙은 모습. */
     async enter() { app.look(); client.last().up(); await settle(); return client.last(); },
     change(next: Partial<Now['access']> & { room?: string } | null) {
@@ -211,6 +212,38 @@ timed('붙기 전과 뗀 뒤에는 하나도 보내지 않는다(SDK 는 붙지 
   await pass(5000);
   assert.equal(channel.http.length, 0);
   assert.deepEqual(channel.sent.map(({ payload }) => payload.x), [9]);
+});
+
+timed('한 번짜리 일: 움직임과 같은 방송으로 차례대로 나가고, 남의 것은 계정 id 와 함께 화면으로 간다 · 가려진 뒤 20초 안의 것까지 보낸다', async () => {
+  const app = await open(), channel = await app.enter(), s = channel.config.config.presence.key;
+  for (const x of [1, 2]) app.live.deed(fart(x), 4);
+  app.live.deed(fart(3), 5);
+  assert.deepEqual(channel.sent, [1, 2].map((x) => ({ type: 'broadcast', event: 'm', payload: { ...fart(x), s } })));
+  channel.here({ ...channel.presenceState(), aaaaaaaa: [{ v: 1, u: 'ann', x: 1, z: 1, d: 'D', j: 1 }] });
+  assert.equal(app.of('here').at(-1).people[0].j, 1);
+  channel.hear('broadcast', 'm', { payload: { v: 1, k: 'w', p: 'window-1', o: 1, s: 'aaaaaaaa' } });
+  assert.deepEqual(app.events.at(-1), { t: 'deed', u: 'ann', deed: { v: 1, k: 'w', p: 'window-1', o: 1 } });
+  app.live.watch(null, AT);
+  app.live.deed({ v: 1, k: 'l', to: 'ann' }, 4);
+  assert.equal(channel.sent.at(-1).payload.k, 'l', '창을 내리면서 놓은 것');
+  await pass(20_000);
+  app.live.deed(fart(4), 4);
+  assert.deepEqual([channel.state, channel.sent.length, channel.http.length], ['closed', 3, 0]);
+});
+
+timed('장난 받기: 프레즌스의 j 로 올리고, 보는 동안 바꾸면 그 채널에 한 번 더 올린다 — 떼었다 붙이지 않는다', async () => {
+  const app = await open();
+  app.look(AT, true);
+  const channel = app.client.last();
+  channel.up();
+  await settle();
+  assert.deepEqual(channel.tracked.map(({ j }) => j), [1]);
+  app.live.move(go(7), 4);
+  app.look(null, false);
+  app.look(null, false);
+  await settle();
+  assert.deepEqual(channel.tracked.map(({ j, x }) => [j, x]), [[1, 3], [undefined, 7]], '지금 자리로, 달라졌을 때만');
+  assert.deepEqual([app.client.log, channel.sent.length], [['channel'], 1], '자리 없이 다시 불러도 걷던 것이 멈추지 않는다');
 });
 
 timed('선이 조용히 죽어 소켓이 닫히는 중이면, 채널이 아직 붙은 것으로 보여도 보내지 않는다 — 다시 붙을 때 그때의 자리로 올린다', async () => {
@@ -651,17 +684,22 @@ timed('채널 셋: 본 창의 지금 로그인만 듣는다 · 그만 보는 것
     ipc: { handle: put, on: put }, live: app.live, fromScreen: (event: unknown) => event === 'main',
     getSessionOriginOrThrow: () => { if (!session) throw new Error('없음'); return session; },
   });
-  assert.deepEqual([...handlers.keys()].sort(), ['office-live:meter', 'office-live:move', 'office-live:watch']);
+  assert.deepEqual([...handlers.keys()].sort(), ['office-live:deed', 'office-live:meter', 'office-live:move', 'office-live:watch']);
   const call = (channel: string, ...args: unknown[]) => handlers.get(`office-live:${channel}`)!(...args);
-  for (const args of [['popup', true, AT, 4], ['main', true, AT, 3], ['main', true, AT, undefined], ['main', 'yes', AT, 4]]) await call('watch', ...args);
+  for (const args of [['popup', true, AT, true, 4], ['main', true, AT, true, 3], ['main', true, AT, true, undefined], ['main', 'yes', AT, true, 4]]) await call('watch', ...args);
   session = null;
-  await call('watch', 'main', true, AT, 4);
+  await call('watch', 'main', true, AT, true, 4);
   assert.deepEqual([app.client.log, app.events], [[], []]);
   session = { userId: 'me', epoch: 4 };
-  await call('watch', 'main', true, AT, 4);
+  await call('watch', 'main', true, AT, 'yes', 4);
   const channel = app.client.last();
   channel.up();
   await settle();
+  assert.equal('j' in channel.tracked[0], false, '참이 아닌 것은 장난을 받지 않는 것이다');
+  call('deed', 'popup', fart(1), 4);
+  call('deed', 'main', fart(2), 3);
+  call('deed', 'main', { v: 1, junk: true }, 4);
+  assert.equal(channel.sent.length, 0);
   call('move', 'popup', go(1), 4);
   call('move', 'main', go(2), 3);
   call('move', 'main', { v: 1, junk: true }, 4);
@@ -671,7 +709,7 @@ timed('채널 셋: 본 창의 지금 로그인만 듣는다 · 그만 보는 것
   assert.equal(await call('meter', 'popup', 4), null);
   assert.deepEqual(await call('meter', 'main', 4), { on: true, pace: 'normal', here: ['me'], day: '2026-12-14', sent: 1, received: 0, billed: 1, budget: 10_000, requests: 0, requestBudget: 3000 });
   session = { userId: 'other', epoch: 5 };
-  await call('watch', 'main', false, null, 4);
+  await call('watch', 'main', false, null, false, 4);
   await pass(20_000);
   assert.equal(channel.state, 'closed');
 });

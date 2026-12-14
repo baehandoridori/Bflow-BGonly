@@ -212,16 +212,19 @@ test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일�
   const types = source('src/types/index.ts'), bridge = types.slice(types.indexOf('officeLayoutGet: ('), types.indexOf('backgroundPickImages?:'));
   const members = new Map([...bridge.matchAll(/^ {2}(\w+)(\??): \((.*?)\) => /gm)].map((match) => [match[1], { optional: match[2] === '?', args: match[3] }]));
   const together = ['officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeChatSend', 'officeChatRead',
-    'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveMeter', 'onOfficeLive'];
+    'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive'];
   assert.deepEqual([...members].filter(([, { optional }]) => optional).map(([name]) => name).sort(), [...together].sort());
   // 화면이 아는 계정을 함께 보내는 것들. 1단계의 두 저장은 없어도 되고(as?), 새것은 꼭 보낸다.
   const signed = [...members].filter(([, { args }]) => /\bas\??: string$/.test(args)).map(([name, { args }]) => `${name}${/\bas\?/.test(args) ? '?' : ''}`).sort();
   assert.deepEqual(signed, ['officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeMeSave', 'officeSceneSave', 'officeSceneSync', 'officeSyncFileGet', 'officeSyncFilePut']);
 });
 
-test('공용 규격은 아무것도 가져오지 않고(메인 · 화면 · 미리보기가 같이 쓴다) 어디에서나 있는 것만 쓴다', () => {
-  for (const path of ['src/shared/officeTogether.ts', 'src/shared/officeLive.ts']) {
-    const code = source(path).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+test('공용 규격은 서로의 규격 말고는 가져오지 않고(메인 · 화면 · 미리보기가 같이 쓴다) 어디에서나 있는 것만 쓴다', () => {
+  // 실행할 때 가져오는 것은 통로(officeLive) → 한 번짜리 일(officeDeed) 하나다. 거꾸로는 모양(type)만 — 돌고 돌지 않는다.
+  const known = { 'src/shared/officeTogether.ts': [], 'src/shared/officeLive.ts': ["import { parseOfficeDeed } from './officeDeed.ts';", "import type { OfficeLiveDeed } from './officeDeed.ts';"], 'src/shared/officeDeed.ts': ["import type { OfficeDir } from './officeLive.ts';"] };
+  for (const [path, imports] of Object.entries(known)) {
+    let code = source(path).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+    for (const line of imports) { assert.equal(code.split(line).length, 2, `${path}: ${line}`); code = code.replace(line, ''); }
     assert.doesNotMatch(code, /\bimport\b|\brequire\(|\bexport\s+\*?\s*(?:\{[^}]*\}\s*)?from\b/, path);
     assert.doesNotMatch(code, /\bBuffer\b|\bprocess\.|\bwindow\b|\bdocument\b|crypto\.subtle|createHash/, path);
   }

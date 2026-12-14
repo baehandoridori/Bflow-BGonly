@@ -61,6 +61,8 @@ import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, parseOfficeDeskArts } from '
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
+import { OFFICE_DEED } from '@/shared/officeDeed';
+import type { OfficeLiveDeed } from '@/shared/officeDeed';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
 import type { OfficePersonDesk } from '@/shared/officeTogether';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
@@ -86,7 +88,7 @@ import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeC
 import { officeFocusShowing } from '../domain/officeCamera';
 import { officeRoomAt, officeSameRoom, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
-import { OFFICE_COUGH_AT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart } from '../domain/officeGas';
+import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
@@ -117,7 +119,7 @@ import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
-import { OfficePeople } from './officePeople';
+import { OFFICE_HOP_SECONDS, OFFICE_QUIP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
@@ -208,6 +210,8 @@ export interface OfficeStageOptions {
   enterAt?: OfficeSpawn;
   /** 내가 하는 일이 달라졌다(방향을 바꿨다 · 저기로 간다 · 섰다 · 앉았다 · 문을 지났다). 서 있거나 벽에 대고 걷는 동안에는 부르지 않는다. */
   onMove?: (move: OfficeLiveMove) => void;
+  /** 내가 한 번 하는 일(방구를 뀌었다 · 창문을 여닫았다 · 새로 온 사람에게 지금 열린 창문들을 알린다 · 장난). 같이 보는 사람들의 화면에도 일어나게 알린다. */
+  onDeed?: (deed: OfficeLiveDeed) => void;
   /**
    * Enter: 채팅 칸을 열어 달라. 주지 않으면 Enter 를 건드리지 않는다. false 를 돌려주면(같이 있기가 꺼져 있다) 주지 않은 것과 같다 —
    * 무대를 새로 만들지 않고도 켜고 끌 수 있게.
@@ -328,6 +332,10 @@ interface StageView { scale: number; minify: number; lowW: number; lowH: number;
 const WHEEL_STEP = 60;
 /** 말풍선의 아래 끝이 사람 그림의 발에서 화면의 위쪽으로 몇 칸인지(머리 바로 위). */
 const BUBBLE_UP = 1.4;
+/** 남의 방구는 한 사람마다 이 시간에 한 번까지만 듣는다(ms). */
+const OFFICE_HEARD_FART_MS = 500;
+/** 통로에 붙고 이만큼은 '새로 온 사람'을 가리지 않는다(ms): 먼저 와 있던 사람들이 하나씩 보이기 시작하는 동안이다. */
+const OFFICE_NEWCOMER_MS = 3000;
 
 let liveStages = 0;
 
@@ -454,6 +462,13 @@ export class OfficeStage {
   private lastFart = -Infinity;
   /** 뀔 때 들썩이는 남은 시간(초). */
   private hop = 0;
+  /** 남의 방구를 마지막으로 들은 때(계정 id → performance.now). */
+  private readonly heardFarts = new Map<string, number>();
+  /** 이번에 누가(나도) 창문 · 테라스 문을 한 번이라도 만졌다. 처음 모습(모두 닫힘) 그대로면 새로 온 사람에게 알릴 것도 없다. */
+  private ventsTouched = false;
+  /** 통로에 붙은 때(떨어져 있으면 null)와, 마지막으로 들은 '지금 보고 있는 사람들'의 접속 이름. 누가 새로 왔는지를 안다(greetNew). */
+  private lineSince: number | null = null;
+  private lineHere: ReadonlySet<string> = new Set();
   /** 내 캐릭터가 벽 너머로 비춰 보이는 중인지(점검용 — 정하는 곳은 scene.stepSeeThrough). */
   private seeThrough = false;
   /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
@@ -971,10 +986,62 @@ export class OfficeStage {
 
   /**
    * 통로의 소식 하나(누가 보고 있나 · 움직였다 · 앱을 켜 두었다 · 통로가 끊겼다). 서버의 신호(signal)는 무대의 일이 아니다. 무대를 새로 만들면
-   * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online 을 다시 넣어 준다.
+   * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online, 그리고 열려 있던 창문들({ k: 'n' })을 다시 넣어 준다.
    */
   applyLive(event: OfficeLiveEvent): void {
-    if (!this.disposed && this.people?.apply(event)) this.stir();
+    if (this.disposed) return;
+    if (event.t === 'deed') { this.hearDeed(event.u, event.deed); return; }
+    this.greetNew(event);
+    if (this.people?.apply(event)) this.stir();
+  }
+
+  /**
+   * 새로 온 사람에게 지금 열려 있는 창문 · 테라스 문을 한 번 알린다. 모두가 알리면 사람 수만큼 나가므로, 그 전부터 있던 사람들(나도) 가운데
+   * 계정 id 가 가장 앞인 한 사람만이다. 장난을 받는다고 올린 사람(j)만 센다 — 옛 앱은 알릴 줄 모른다. 저마다 따로 정하므로 드물게 둘이 같은
+   * 것을 알릴 수 있지만, 전부를 그대로 다시 맞추는 것이라 괜찮다. 내가 막 들어온 동안에는 하지 않는다: 먼저 와 있던 사람들이 내게는 새로 온
+   * 사람으로 보이고, 끊겨 있던 사이의 일은 내가 모른다(그들이 알려 준다).
+   */
+  private greetNew(event: OfficeLiveEvent): void {
+    if (event.t === 'status') {
+      if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); }
+    }
+    if (event.t !== 'here') return;
+    const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
+    this.lineHere = new Set(event.people.map((one) => one.s));
+    if (!settled || !this.ventsTouched || !this.gas || event.people.every((one) => before.has(one.s))) return;
+    if (event.people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
+    this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
+  }
+
+  /** 남이 한 번 한 일(u 는 그 사람의 계정 id). 여기서 다시 알리지 않는다. */
+  private hearDeed(u: string, deed: OfficeLiveDeed): void {
+    if (deed.k === 'f') this.hearFart(u, deed);
+    else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
+    else if (deed.k === 'n') this.hearVents((id) => deed.w.includes(id));
+    // 남은 넷(a · y · l · t)은 장난의 일이다.
+  }
+
+  /** 남의 방구: 그 사람의 색으로 구름이 나오고, 머리 위에 '뿡~'이 뜨며 들썩인다. 창이 가려져 있으면(그리지 않는다) 넘긴다 — 돌아왔을 때 한꺼번에 나오지 않게. */
+  private hearFart(u: string, deed: Extract<OfficeLiveDeed, { k: 'f' }>): void {
+    const fart = parseOfficeFart({ x: deed.x, z: deed.z, dir: deed.d, color: deed.h, amount: OFFICE_FART_AMOUNT }), now = performance.now();
+    if (!fart || !this.gas || !this.loop || now - (this.heardFarts.get(u) ?? -Infinity) < OFFICE_HEARD_FART_MS) return;
+    this.heardFarts.set(u, now);
+    if (!this.gas.fart(fart)) return;
+    this.people?.quip(u, '뿡~');
+    if (!this.reduce) this.people?.hop(u);
+    this.stir();
+  }
+
+  /** 남이 만진 창문 · 테라스 문을 내 화면에도 맞춘다. want 는 id 마다 열려야 하는지(null 이면 그대로). 내 사무실에 없는 것은 저절로 빠진다. */
+  private hearVents(want: (id: string) => boolean | null): void {
+    const gas = this.gas, scene = this.scene;
+    if (!gas || !scene) return;
+    this.ventsTouched = true;
+    const turned = gas.vents().filter((vent) => { const open = want(vent.id); return open !== null && open !== vent.open; }).map((vent) => [vent.id, !vent.open] as const);
+    if (turned.length === 0) return;
+    for (const [id, open] of turned) { gas.setVentOpen(id, open); scene.setVentOpen(id, open); }
+    this.pushAir();
+    this.wake();
   }
 
   /**
@@ -1082,11 +1149,13 @@ export class OfficeStage {
     if (this.disposed || this.lost || this.open || this.deco.getState().edit.on || !gas) return false;
     const now = performance.now();
     if (now - this.lastFart < OFFICE_FART_COOLDOWN * 1000) return false;
-    if (!gas.fart(officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR))) return false;
+    const fart = officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR);
+    if (!gas.fart(fart)) return false;
     this.lastFart = now;
-    if (!this.reduce) this.hop = 0.2;
+    if (!this.reduce) this.hop = OFFICE_HOP_SECONDS;
     this.say('뿡~');
     this.wake();
+    this.options.onDeed?.({ v: 1, k: 'f', x: fart.x, z: fart.z, d: fart.dir, h: fart.color });
     return true;
   }
 
@@ -1097,8 +1166,10 @@ export class OfficeStage {
     const open = !gas.ventOpen(id);
     if (!gas.setVentOpen(id, open)) return false;
     scene.setVentOpen(id, open);
+    this.ventsTouched = true;
     this.pushAir();
     this.wake();
+    this.options.onDeed?.({ v: 1, k: 'w', p: id, o: open ? 1 : 0 });
     return true;
   }
 
@@ -1107,7 +1178,7 @@ export class OfficeStage {
     // 내가 한 말(채팅)이 떠 있으면 그것이 먼저다.
     if (!this.bubble || this.people?.speaking(this.myId)) return;
     this.bubble.textContent = text;
-    this.sayLeft = 1.4;
+    this.sayLeft = OFFICE_QUIP_SECONDS;
     this.wake();
   }
 
@@ -1766,7 +1837,7 @@ export class OfficeStage {
     if (told) this.options.onMove?.(told);
     // 방구를 뀔 때 살짝 들썩인다.
     if (this.hop > 0) this.hop = Math.max(0, this.hop - dt);
-    const lift = this.hop > 0 ? Math.sin(this.hop * 5 * Math.PI) * 0.14 : 0;
+    const lift = officeHopLift(this.hop);
     this.scene.placePerson(this.me, this.walker, seated, lift);
     // 남들도 같은 계산으로 걷는다. 누가 앉거나 일어났으면 그 자리의 이름표도 따라간다(가구를 끌던 중이면 이름표도 손에 있는 채로).
     const others = this.people?.step(dt);

@@ -8,6 +8,8 @@ import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import { OfficeLiveRoom, parseOfficeMove } from '../src/shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMove, OfficeLiveRoomOptions } from '../src/shared/officeLive.ts';
+import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
+import { OFFICE_FART_AMOUNT } from '../src/features/office/domain/officeGas.ts';
 import { officeArtFromPalette, officeDefaultArt, officeDefaultPaletteFor } from '../src/features/office/domain/officeSprite.ts';
 import { officeTurnPointBack } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeSeatLabel } from '../src/features/office/domain/officeNames.ts';
@@ -402,6 +404,111 @@ test('a bubble stands over the speaker for five seconds, a newer one takes its p
   run.stage.sayOf(ME, '앗'); run.frames(1);
   assert.deepEqual(up(), ['앗'], 'what I say takes its place');
   assert.deepEqual(away, []);
+});
+
+// ─── once-only things: a fart, a window ───
+
+const did = (u: string, deed: OfficeLiveDeed): OfficeLiveEvent => ({ t: 'deed', u, deed });
+const fartAt = (x: number, z: number, h = '#f0a6c8'): OfficeLiveDeed => ({ v: 1, k: 'f', x, z, d: 'D', h });
+const opened = (run: OfficeStageRun) => run.dev.stats().gas.open;
+const bubbles = (run: OfficeStageRun) => run.texts('office-bubble').filter(({ shown }) => shown).map(({ text }) => text);
+const gasOf = (run: OfficeStageRun) => (run.stage as unknown as { gas: { fart(fart: object): boolean } }).gas;
+
+test('a fart is told once, in my colour and from where I stand, and comes out the same on the other screen; not every cloud they claim is let in', async () => {
+  const mine: OfficeLiveDeed[] = [], a = await start({ onDeed: (deed) => mine.push(deed) }), b = await start({ myId: 'u2' });
+  a.dev.place(5.123, 8.456, 'L');
+  assert.equal(a.stage.fart(), true);
+  a.stage.fart();
+  assert.deepEqual(mine, [{ v: 1, k: 'f', x: 5.123, z: 8.456, d: 'L', h: '#b5d568' }], 'the second press within 0.8 seconds is nothing at all');
+  const got: object[] = [], gas = gasOf(b), fart = gas.fart.bind(gas);
+  gas.fart = (one) => { got.push(one); return fart(one); };
+  tell(b, here(['a', ME, still(5, 8)]));
+  rest(b);
+  tell(b, did(ME, fartAt(5, 8)));
+  assert.deepEqual(got, [{ x: 5, z: 8, dir: 'D', color: '#f0a6c8', amount: OFFICE_FART_AMOUNT }], 'in their colour, not mine');
+  assert.deepEqual([b.dev.stats().gas.live, bubbles(b)], [true, ['뿡~']]);
+  const person = sceneOf(b).actors.children, up = () => Math.max(...person.map((one) => one.position.y));
+  b.frames(5);
+  assert.ok(up() > 0.1, 'a little hop');
+  b.frames(20);
+  assert.ok(up() < 0.05);
+  // the word is gone after a moment, and what they say goes before it
+  b.frames(90);
+  assert.deepEqual(bubbles(b), []);
+  b.stage.sayOf(ME, '미안');
+  tell(b, did(ME, fartAt(5, 8)));
+  assert.deepEqual([bubbles(b), got.length], [['미안'], 2]);
+  for (let i = 0; i < 10; i++) tell(b, did(ME, fartAt(5, 8)));
+  assert.equal(got.length, 2, 'twice a second at most, from each of them');
+  tell(b, did('u3', fartAt(9, 8.5)));
+  assert.equal(got.length, 3);
+});
+
+test('a fart from one who is not here, with motion off, or while the window is hidden: no hop, nothing saved up for later', async () => {
+  const run = await start({ reduceMotion: true });
+  tell(run, here(['a', 'u2', still(5, 8)]));
+  tell(run, did('u2', fartAt(5, 8)));
+  run.frames(5);
+  assert.deepEqual([bubbles(run), Math.max(...sceneOf(run).actors.children.map((one) => one.position.y)) < 0.05], [['뿡~'], true]);
+  const other = await start();
+  tell(other, did('u2', fartAt(5, 8)));
+  assert.deepEqual([other.dev.stats().gas.live, bubbles(other)], [true, []], 'the cloud is there, with nobody to say the word');
+  const hidden = await start();
+  tell(hidden, here(['a', 'u2', still(5, 8)]));
+  await hidden.hide(true);
+  hidden.stage.applyLive(did('u2', fartAt(5, 8)));
+  await hidden.hide(false); hidden.frames(5);
+  assert.deepEqual([hidden.dev.stats().gas.live, bubbles(hidden)], [false, []]);
+});
+
+test('a window opened on one screen opens on the other, and is not told back; one this office does not have is passed over', async () => {
+  const mine: OfficeLiveDeed[] = [], a = await start({ onDeed: (deed) => mine.push(deed) }), back: OfficeLiveDeed[] = [], b = await start({ myId: 'u2', onDeed: (deed) => back.push(deed) });
+  tell(b, here(['a', ME, still(5, 8)]));
+  assert.equal(a.dev.toggleVent('window-1'), true);
+  assert.equal(a.dev.toggleVent('no-such'), false);
+  assert.deepEqual(mine, [{ v: 1, k: 'w', p: 'window-1', o: 1 }]);
+  tell(b, did(ME, mine[0]));
+  assert.deepEqual(opened(b), ['window-1']);
+  rest(b);
+  const { draws } = b.dev.stats();
+  tell(b, did(ME, mine[0]), did(ME, { v: 1, k: 'w', p: 'no-such', o: 1 }));
+  b.frames(30);
+  assert.deepEqual([opened(b), b.dev.stats().draws], [['window-1'], draws], 'already so: nothing is drawn again');
+  tell(b, did(ME, { v: 1, k: 'n', w: ['terrace-1', 'no-such'] }));
+  assert.deepEqual(opened(b), ['terrace-1'], 'the whole of what is open: the rest is shut');
+  a.dev.toggleVent('window-1');
+  assert.deepEqual([mine.at(-1), back], [{ v: 1, k: 'w', p: 'window-1', o: 0 }, []]);
+});
+
+test('whoever comes in later is told which windows are open: by one of those already here, once, and only if somebody has touched a window', async () => {
+  const plays = (event: OfficeLiveEvent): OfficeLiveEvent => (event.t === 'here' ? { ...event, people: event.people.map((one) => ({ ...one, j: 1 as const })) } : event);
+  const at = still(5, 8), on: OfficeLiveEvent = { t: 'status', on: true, pace: 'normal' }, said: OfficeLiveDeed[] = [];
+  const run = await start({ onDeed: (deed) => said.push(deed) }), vents = () => said.splice(0).filter((deed) => deed.k === 'n');
+  // (the clock here only moves while the stage is awake: a word over my head keeps it so)
+  const wait = (one: OfficeStageRun, me: string) => { one.stage.sayOf(me, '...'); one.frames(240); };
+  tell(run, on, plays(here(['a', 'u2', at])));
+  wait(run, ME);
+  tell(run, plays(here(['a', 'u2', at], ['b', 'u3', at])));
+  assert.deepEqual(vents(), [], 'nobody has touched one');
+  run.dev.toggleVent('window-1');
+  said.length = 0;
+  tell(run, plays(here(['a', 'u2', at])));
+  assert.deepEqual(vents(), [], 'somebody left');
+  tell(run, plays(here(['a', 'u2', at], ['c', 'u3', at])));
+  assert.deepEqual(vents(), [{ v: 1, k: 'n', w: ['window-1'] }]);
+  tell(run, plays(here(['a', 'u2', at], ['c', 'u3', at])));
+  assert.deepEqual(vents(), []);
+  // not the first of those here: the first one does it — but an old app cannot (no j), so then it is me
+  const last: OfficeLiveDeed[] = [], other = await start({ myId: 'u3', onDeed: (deed) => last.push(deed) });
+  tell(other, on, plays(here(['a', ME, at])), did(ME, { v: 1, k: 'n', w: ['window-1'] }));
+  wait(other, 'u3');
+  tell(other, plays(here(['a', ME, at], ['b', 'u2', at])));
+  assert.deepEqual(last, []);
+  tell(other, here(['a', ME, at]), here(['a', ME, at], ['c', 'u2', at]));
+  assert.deepEqual(last, [{ v: 1, k: 'n', w: ['window-1'] }]);
+  // back on the line after a break: those who stayed are not newcomers, they know better than I do
+  tell(other, { t: 'status', on: false, pace: 'normal' }, on, plays(here(['x', 'u2', at])), plays(here(['x', 'u2', at], ['y', ME, at])));
+  assert.equal(last.length, 1);
 });
 
 test('a speaker who cannot be seen — on the terrace, past the edge of the screen, not here at all — is handed on instead; I never am', async () => {

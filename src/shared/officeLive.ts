@@ -1,11 +1,15 @@
 /**
- * 사무실의 실시간 통로(걷기 방송과 프레즌스)의 규격 — 메인(채널)과 화면(그리기)이 같이 쓴다. 다른 파일을 가져오지 않는다.
+ * 사무실의 실시간 통로(걷기 방송과 프레즌스)의 규격 — 메인(채널)과 화면(그리기)이 같이 쓴다. 가져오는 것은 한 번짜리 일의 규격(officeDeed.ts) 하나다.
  * 위는 모양, 아래는 규칙이다: 받은 것을 읽는 법, 하루의 수, 그리고 무엇을 언제 보내고 받은 것 가운데 무엇을 화면에 줄지(OfficeLiveRoom).
  *
  * - 채널은 `bflow-office-<방 이름>` 이고 사무실을 보고 있는 앱만 붙는다. 누가 보고 있나는 프레즌스, 움직임은 방송 `m` 이다.
+ * - 한 번짜리 일(방구 · 창문 여닫기 · 장난)도 같은 방송 `m` 에 새 k 로 싣는다. 움직임은 겹치면 마지막 하나만 나가지만, 이것은 합치지 않고 차례대로 나간다.
  * - 계정 id 는 프레즌스(hello)에만 싣고, 움직임에는 이번 접속의 이름 s 만 싣는다. 이름 · 글 · 편집 중인 씬은 어디에도 싣지 않는다.
  * - 남의 상태를 대신 말하는 묶음 메시지는 두지 않는다(거짓 메시지 하나로 모두를 멈춰 세울 수 없게).
  */
+// @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(electron 쪽 검사만 막는다. 화면 쪽 검사에서는 오류가 아니라 expect-error 를 쓸 수 없다).
+import { parseOfficeDeed } from './officeDeed.ts';
+import type { OfficeLiveDeed } from './officeDeed.ts';
 
 /** 메시지의 버전. 다르면 서로 안 보일 뿐이다 — 종류를 더할 때는 올리지 않고 새 k 를 쓴다. */
 export const OFFICE_LIVE_V = 1;
@@ -13,8 +17,8 @@ export const OFFICE_LIVE_V = 1;
 /** 보는 쪽. D 앞(남) · U 뒤(북) · L 왼쪽(서) · R 오른쪽(동) — officeLayout.ts 의 OfficeFacing 과 같다. */
 export type OfficeDir = 'D' | 'U' | 'L' | 'R';
 
-/** 프레즌스에 한 번 올리는 것: 누구이고(u = 계정 id) 지금 어디에 있나. c 는 앉은 자리 id. */
-export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: OfficeDir; c?: string }
+/** 프레즌스에 한 번 올리는 것: 누구이고(u = 계정 id) 지금 어디에 있나. c 는 앉은 자리 id, j 는 장난을 받는다(v1.160.0 부터이고 설정이 켜져 있다). */
+export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: OfficeDir; c?: string; j?: 1 }
 
 /** 한 사람의 '지금 전부'. 앞의 것을 놓쳐도 이것 하나로 맞는다. 좌표는 소수 둘째 자리까지. 방송에는 { ...move, s } 로 나간다. */
 export type OfficeLiveMove = { v: 1; x: number; z: number } & (
@@ -23,14 +27,15 @@ export type OfficeLiveMove = { v: 1; x: number; z: number } & (
   | { k: 's'; d: OfficeDir }                   // 섰다
   | { k: 'c'; d: OfficeDir; p: string });      // 앉았다(p = 앉는 자리 id)
 
-/** 지금 사무실을 보고 있는 사람 하나. s 는 이번 접속의 이름(영문 · 숫자 8자), u 는 계정 id. 같은 사람이 두 PC 로 들어오면 둘이다. */
-export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove }
+/** 지금 사무실을 보고 있는 사람 하나. s 는 이번 접속의 이름(영문 · 숫자 8자), u 는 계정 id. 같은 사람이 두 PC 로 들어오면 둘이다. j 는 장난을 받는다. */
+export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?: 1 }
 
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
   | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
   | { t: 'here'; people: OfficeLivePerson[] }                  // 나를 뺀 전부. 프레즌스나 명단이 바뀔 때마다
   | { t: 'move'; s: string; move: OfficeLiveMove }
+  | { t: 'deed'; u: string; deed: OfficeLiveDeed }             // 남의 한 번짜리 일(u 는 보낸 사람의 계정 id)
   | { t: 'signal'; what: 'scene' | 'chat' }                    // 내용 없는 서버 신호 — 받은 쪽이 다시 읽는다
   | { t: 'online'; ids: string[] };                            // 앱을 켜 둔 사람(명단과 겹치는 계정 id)
 
@@ -99,12 +104,12 @@ export function parseOfficeMove(value: unknown): OfficeLiveMove | null {
   return value.k === 'c' && isSeat(value.p) ? { ...at, k: 'c', d: value.d, p: value.p } : null;
 }
 
-/** 프레즌스에 올라온 '누구이고 어디에'. 어긋나면 null. 명단에 있는 사람인지는 통로가 따로 본다. */
+/** 프레즌스에 올라온 '누구이고 어디에'. 어긋나면 null. 명단에 있는 사람인지는 통로가 따로 본다. j 는 1 이 아니면 없는 것으로 읽는다(사람까지 버리지 않는다). */
 export function parseOfficeHello(value: unknown): OfficeLiveHello | null {
   if (!isRecord(value) || value.v !== OFFICE_LIVE_V || typeof value.u !== 'string' || !value.u || !isDir(value.d)) return null;
   const x = spot(value.x), z = spot(value.z);
   if (x === null || z === null || (value.c !== undefined && !isSeat(value.c))) return null;
-  return { v: OFFICE_LIVE_V, u: value.u, x, z, d: value.d, ...(value.c === undefined ? {} : { c: value.c as string }) };
+  return { v: OFFICE_LIVE_V, u: value.u, x, z, d: value.d, ...(value.c === undefined ? {} : { c: value.c as string }), ...(value.j === 1 ? { j: 1 as const } : {}) };
 }
 
 const whereIs = ({ x, z, d, c }: OfficeLiveHello): OfficeLiveMove => (c === undefined ? { v: 1, x, z, k: 's', d } : { v: 1, x, z, k: 'c', d, p: c });
@@ -130,6 +135,8 @@ export const OFFICE_LIVE = {
   second: 8, burst: 12, minute: 240,
   /** 새로 온 사람에게 내 '지금'을 알릴 때 흩는 시간. */
   greet: 600,
+  /** 한 번짜리 일의 줄: 여섯까지 세우고, 문(④)에 막히면 이만큼 뒤에 다시 해 보고, 이만큼 묵은 것은 버린다(늦게 나가면 엉뚱한 때의 일이 된다). */
+  deeds: 6, deedAgain: 125, deedOld: 2000,
   /** 받는 쪽: 한 사람의 접속, 전체 접속(나 포함), 한 접속이 1초에, 모두 합쳐 1초에. */
   perUser: 2, links: 40, heard: 12, heardAll: 100,
 } as const;
@@ -156,7 +163,7 @@ export interface OfficeLiveRoomOptions {
   /** 오늘의 수. 부르는 쪽이 쥐고 있는 그 객체를 고친다. */
   usage: OfficeLiveUsage;
   /** 방송 m 으로 내보낸다. 붙어 있을 때만 불린다. */
-  out(payload: OfficeLiveMove & { s: string }): void;
+  out(payload: (OfficeLiveMove | OfficeLiveDeed) & { s: string }): void;
   /** 화면으로. */
   event(event: OfficeLiveEvent): void;
   /** 오늘의 수가 늘었다(파일에 적을 때를 정하는 쪽이 듣는다). */
@@ -185,7 +192,12 @@ export class OfficeLiveRoom {
   private seen = false;
   private walking = false;
   /** 나 말고 붙어 있는 접속들(내 다른 PC 도 든다 — 세기만 하고 화면에는 주지 않는다). */
-  private links = new Map<string, { u: string; at: OfficeLiveMove; movedAt: number; gate: Gate }>();
+  private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; movedAt: number; gate: Gate }>();
+  /** 내가 장난을 받는다(프레즌스의 j). */
+  private plays = false;
+  /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. */
+  private deeds: { deed: OfficeLiveDeed; at: number }[] = [];
+  private deeding: ReturnType<typeof setTimeout> | null = null;
   private state: unknown = null;
   private sending: ReturnType<typeof setTimeout> | null = null;
   private greeting: ReturnType<typeof setTimeout> | null = null;
@@ -212,16 +224,23 @@ export class OfficeLiveRoom {
 
   /** 프레즌스에 올릴 것: 나와 지금 자리. */
   hello(): OfficeLiveHello {
-    const { x, z } = this.at, hello: OfficeLiveHello = { v: OFFICE_LIVE_V, u: this.options.me, x, z, d: facing(this.at), ...(this.at.k === 'c' ? { c: this.at.p } : {}) };
+    const { x, z } = this.at, hello: OfficeLiveHello = { v: OFFICE_LIVE_V, u: this.options.me, x, z, d: facing(this.at), ...(this.at.k === 'c' ? { c: this.at.p } : {}), ...(this.plays ? { j: 1 as const } : {}) };
     this.placed = whereIs(hello);
     return hello;
   }
 
+  /** 장난을 받을지. 달라졌으면 true — 붙어 있으면 부른 쪽이 hello() 를 프레즌스에 다시 올린다. */
+  setPlays(on: boolean): boolean {
+    if (this.plays === on) return false;
+    this.plays = on;
+    return true;
+  }
+
   /** 채널에서 떨어졌다. 다른 사람들은 화면에서 사라진다. 내 자리와 예산은 그대로 둔다. */
   leave(): void {
-    if (this.sending !== null) clearTimeout(this.sending);
-    if (this.greeting !== null) clearTimeout(this.greeting);
-    this.sending = this.greeting = null;
+    for (const timer of [this.sending, this.greeting, this.deeding]) if (timer !== null) clearTimeout(timer);
+    this.sending = this.greeting = this.deeding = null;
+    this.deeds = [];
     if (this.s === null) return;
     const others = this.others().length > 0;
     this.s = this.placed = this.wanted = this.state = null;
@@ -241,6 +260,14 @@ export class OfficeLiveRoom {
     this.push();
   }
 
+  /** 한 번짜리 일 하나를 알린다. 붙어 있고 내 이름이 프레즌스에 보일 때만이고, 모양이 어긋난 것과 줄이 찬 뒤의 것은 버린다. */
+  deed(value: unknown): void {
+    const deed = parseOfficeDeed(value);
+    if (!deed || this.s === null || !this.seen || this.deeds.length >= OFFICE_LIVE.deeds) return;
+    this.deeds.push({ deed, at: this.time() });
+    if (this.deeding === null) this.flushDeeds();
+  }
+
   /** 프레즌스가 달라졌다(presenceState() 그대로: 접속 이름 → 올린 것들). */
   presence(raw: unknown): void {
     this.state = raw;
@@ -255,11 +282,12 @@ export class OfficeLiveRoom {
     const at = this.time(), link = this.links.get(raw.s);
     // 아는 접속인지 → 그 접속의 몫 → 모두의 몫. 모두의 몫을 먼저 보면 쏟아지는 접속 하나가 다른 사람들의 움직임까지 막는다.
     if (!link || !link.gate.take(at) || !this.heard.take(at) || !isSmall(raw)) return;
-    const move = parseOfficeMove(raw);
+    const move = parseOfficeMove(raw), deed = move ? null : parseOfficeDeed(raw), mine = link.u === this.options.me;
+    if (deed && !mine) this.options.event({ t: 'deed', u: link.u, deed });
     if (!move) return;
     link.at = move;
     link.movedAt = at;
-    if (link.u !== this.options.me) this.options.event({ t: 'move', s: raw.s, move });
+    if (!mine) this.options.event({ t: 'move', s: raw.s, move });
   }
 
   /** 서버의 내용 없는 신호가 왔다. */
@@ -333,11 +361,26 @@ export class OfficeLiveRoom {
     this.wanted = null;
     this.lastOut = at;
     this.walking = !still;
-    this.count((usage) => { usage.sent += 1; usage.billed += 1 + this.links.size; });
-    this.options.out({ ...move, s: this.s });
-    this.report();
+    this.emit(move, this.s);
   }
   private later(ms: number): void { this.sending = setTimeout(() => this.flush(), ms); }
+  private emit(payload: OfficeLiveMove | OfficeLiveDeed, s: string): void {
+    this.count((usage) => { usage.sent += 1; usage.billed += 1 + this.links.size; });
+    this.options.out({ ...payload, s });
+    this.report();
+  }
+  /** 줄에 선 한 번짜리 일들을 차례대로 보낸다. 걷기의 간격(①)은 기다리지 않고 하루 몫(②)과 단단한 상한(④) 안에서만이다. */
+  private flushDeeds(): void {
+    this.deeding = null;
+    for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
+      const at = this.time();
+      if (this.pace() === 'spent') { this.deeds = []; this.report(); return; }
+      if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
+      if (!this.allowed(at)) { this.deeding = setTimeout(() => this.flushDeeds(), OFFICE_LIVE.deedAgain); return; }
+      this.deeds.shift();
+      this.emit(next.deed, this.s);
+    }
+  }
 
   // ── 안쪽: 누가 있나 ──
 
@@ -345,6 +388,8 @@ export class OfficeLiveRoom {
   private sort(): void {
     if (this.s === null) return;
     const state = isRecord(this.state) ? this.state : {}, before = this.links, next: typeof before = new Map(), count = new Map([[this.options.me, 1]]);
+    // 화면에 알릴 것이 달라졌나: 누가 있나와, 저마다 장난을 받나.
+    const keys = (links: typeof before) => [...links].filter(([, link]) => link.u !== this.options.me).map(([s, link]) => s + (link.j ?? '')).sort().join(), was = keys(before);
     let met = false;
     for (const [s, metas] of Object.entries(state).sort(([a], [b]) => Number(before.has(b)) - Number(before.has(a)))) {
       if (s === this.s || !NAME.test(s) || !Array.isArray(metas)) continue;
@@ -353,12 +398,12 @@ export class OfficeLiveRoom {
       count.set(hello.u, mine + 1);
       const known = before.get(s);
       met ||= !known && hello.u !== this.options.me;
-      next.set(s, known?.u === hello.u ? known : { u: hello.u, at: whereIs(hello), movedAt: -Infinity, gate: new Gate(OFFICE_LIVE.heard, 1000) });
+      const link = known?.u === hello.u ? known : { u: hello.u, at: whereIs(hello), movedAt: -Infinity, gate: new Gate(OFFICE_LIVE.heard, 1000) };
+      link.j = hello.j;
+      next.set(s, link);
     }
-    const keys = (links: typeof before) => [...links].filter(([, link]) => link.u !== this.options.me).map(([s]) => s).sort().join();
-    const changed = keys(before) !== keys(next);
     this.links = next;
-    if (changed) this.tellHere();
+    if (was !== keys(next)) this.tellHere();
     const shown = !this.seen && this.s in state && this.placed !== null;
     if (shown) this.seen = true;
     // 새로 온 사람(과 이제야 나를 보게 된 사람들)은 올려 둔 자리만 안다 → 그 뒤로 움직였을 때만 조금 흩어 한 번 알린다.
@@ -367,7 +412,7 @@ export class OfficeLiveRoom {
     }
   }
   private others(): OfficeLivePerson[] {
-    return [...this.links].filter(([, { u }]) => u !== this.options.me).map(([s, { u, at }]) => ({ s, u, at }));
+    return [...this.links].filter(([, { u }]) => u !== this.options.me).map(([s, { u, at, j }]) => ({ s, u, at, ...(j ? { j } : {}) }));
   }
   private tellHere(): void { this.options.event({ t: 'here', people: this.others() }); }
   private report(): void {

@@ -133,7 +133,7 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
     }
   }
 
-  /** 누구이고 어디에 있는지를 프레즌스에 올린다. 붙을 때 한 번이고, 안 되면 10초 뒤 한 번만 더 해 본다. */
+  /** 누구이고 어디에 있는지를 프레즌스에 올린다. 붙을 때와 '장난 받기'를 바꿨을 때 한 번이고, 안 되면 10초 뒤 한 번만 더 해 본다. */
   function place(mine: Link, live: OfficeLiveRoom, again = true): void {
     const later = (ms: number, more: boolean) => { mine.timer = setTimeout(() => place(mine, live, more), ms); };
     const calls = recentPresenceCalls();
@@ -211,8 +211,11 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
   }
 
   return {
-    /** 사무실 화면이 보이기 시작했다(from 은 지금 로그인) · 가려지거나 떠났다(null). at 은 지금 자리 — 걷다가 가려졌으면 선 자리를 남기고 간다. */
-    watch(from: Mark | null, at?: unknown): void {
+    /**
+     * 사무실 화면이 보이기 시작했다(from 은 지금 로그인) · 가려지거나 떠났다(null). at 은 지금 자리 — 걷다가 가려졌으면 선 자리를 남기고 간다.
+     * plays 는 장난을 받는지: 보는 동안 달라지면 화면이 at 없이 다시 부르고, 붙어 있으면 프레즌스에 다시 올린다.
+     */
+    watch(from: Mark | null, at?: unknown, plays = false): void {
       if (closed) return;
       if (!from) {
         if (watcher) liveOf(watcher.userId).send(at);
@@ -225,13 +228,20 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
       watcher = { userId: from.userId, epoch: from.epoch };
       listening = true;
       liveOf(from.userId).send(at);
+      const changed = liveOf(from.userId).setPlays(plays);
       settle();
+      if (changed && link && link.upAt !== null) { link.timer = stop(link.timer); place(link, liveOf(from.userId)); }
       liveOf(from.userId).tell();
       tellOnline(undefined, true);
     },
     /** 내 움직임. 보고 있는 화면의 것만 받는다. */
     move(value: unknown, epoch: unknown): void {
       if (watcher && watcher.epoch === epoch) liveOf(watcher.userId).send(value);
+    },
+    /** 내가 한 번 한 일. 가려진 뒤에도 채널이 남아 있는 동안(20초)은 받는다 — 창을 내리면서 들고 있던 사람을 내려놓은 것까지는 알린다. */
+    deed(value: unknown, epoch: unknown): void {
+      const from = watcher ?? link;
+      if (from && from.epoch === epoch) liveOf(from.userId).deed(value);
     },
     meter(userId: string): OfficeLiveMeter {
       return { ...liveOf(userId).meter(), requestBudget: deps.requestBudget };
@@ -297,24 +307,25 @@ export interface OfficeLiveIpcDependencies {
     handle(channel: string, handler: (event: unknown, ...args: unknown[]) => unknown): void;
     on(channel: string, listener: (event: unknown, ...args: unknown[]) => void): void;
   };
-  live: Pick<OfficeLiveChannel, 'watch' | 'move' | 'meter'>;
+  live: Pick<OfficeLiveChannel, 'watch' | 'move' | 'deed' | 'meter'>;
   getSessionOriginOrThrow(): Mark;
   /** 본 창의 화면이 부른 것인가(새 창 · 안에 낀 화면은 아니다). */
   fromScreen(event: unknown): boolean;
 }
 
-/** watch · meter 는 답하고 move 는 답하지 않는다. 요청한 화면의 epoch 가 지금 로그인과 다르면 아무것도 하지 않는다. 사건(office-live:event)은 deps.event 로 나간다. */
+/** watch · meter 는 답하고 move · deed 는 답하지 않는다. 요청한 화면의 epoch 가 지금 로그인과 다르면 아무것도 하지 않는다. 사건(office-live:event)은 deps.event 로 나간다. */
 export function registerOfficeLiveIpc({ ipc, live, getSessionOriginOrThrow, fromScreen }: OfficeLiveIpcDependencies): void {
   function sessionOf(event: unknown, epoch: unknown): Mark | null {
     if (!fromScreen(event)) return null;
     try { const from = getSessionOriginOrThrow(); return from.epoch === epoch ? from : null; } catch { return null; }
   }
-  ipc.handle('office-live:watch', async (event, on, at, epoch) => {
+  ipc.handle('office-live:watch', async (event, on, at, plays, epoch) => {
     if (on !== true) { if (fromScreen(event)) live.watch(null, at); return; } // 그만 보는 것은 로그인이 바뀐 뒤에도 듣는다
     const from = sessionOf(event, epoch);
-    if (from) live.watch(from, at);
+    if (from) live.watch(from, at, plays === true);
   });
   ipc.on('office-live:move', (event, move, epoch) => { if (fromScreen(event)) live.move(move, epoch); });
+  ipc.on('office-live:deed', (event, deed, epoch) => { if (fromScreen(event)) live.deed(deed, epoch); });
   ipc.handle('office-live:meter', async (event, epoch) => {
     const from = sessionOf(event, epoch);
     return from && live.meter(from.userId);
