@@ -154,9 +154,11 @@ interface DropWall {
   to: number;
   /** 방과 방 사이의 벽인지(꾸미는 동안 한꺼번에 내리는 것은 이것뿐이다). */
   interior: boolean;
-  /** 다 올라온 벽(문틀 포함)과 낮은 턱. */
+  /** 다 올라온 벽과 낮은 턱. 이 벽에 난 문의 문틀과 문짝은 어느 쪽에도 들지 않는다(벽이 내려가도 서 있다). */
   up: Group;
   low: Group;
+  /** 이 벽에 난 문의 문틀(기둥 · 윗막이 — 세계의 칸). 벽이 내려가 있는 동안 이것에 가려진 내 몸은 조금이라도 비춘다(stepSeeThrough). */
+  frames: readonly OfficeWallBox[];
   /** 이 벽에 건 것(보드·창문). 벽이 다 올라와 있을 때만 보인다. */
   hung: Object3D[];
   /**
@@ -183,7 +185,7 @@ interface DoorLeaf {
   line: number;
   /**
    * 닫혀 있으면 뒤에 선 나를 가리는 문짝인지(카메라를 마주 보는 벽의 나무 · 젖빛 문짝)와, 그 문의 위 끝 높이.
-   * 그런 문짝은 가까이 가지 않아도 나를 가리는 동안 열어 둔다 — 맑은 유리 벽은 나를 가려도 내려가지 않아서, 닫힌 문짝 뒤에 서면 몸이 묻힌다.
+   * 그런 문짝은 가까이 가지 않아도 나를 가리는 동안 열어 둔다 — 문짝은 벽이 내려가도 서 있어서, 닫힌 문짝 뒤에 서면 몸이 묻힌다.
    */
   solid: boolean;
   top: number;
@@ -535,17 +537,19 @@ export class OfficeScene {
       return material;
     };
     /** 뒤가 비치지 않는 벽 조각을 적어 둔다(화면에서 본 틀의 네모 → 세계의 칸). 내 캐릭터가 벽에 얼마나 가려졌는지 잴 때 쓴다. */
-    const markSolid = (host: Object3D, sx0: number, sx1: number, sz0: number, sz1: number, y0: number, y1: number) => {
+    const markSolid = (host: Object3D, sx0: number, sx1: number, sz0: number, sz1: number, y0: number, y1: number): OfficeWallBox => {
       const p = cell(sx0, sz0), q = cell(sx1, sz1);
-      this.wallSolids.push({ host, box: { x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0, y1, z0: Math.min(p[1], q[1]), z1: Math.max(p[1], q[1]) } });
+      const box = { x0: Math.min(p[0], q[0]), x1: Math.max(p[0], q[0]), y0, y1, z0: Math.min(p[1], q[1]), z1: Math.max(p[1], q[1]) };
+      this.wallSolids.push({ host, box });
+      return box;
     };
-    /** 벽을 따라 a~b 를 덮는 상자. across 는 벽 선에 수직인 쪽의 가운데 자리. */
+    /** 벽을 따라 a~b 를 덮는 상자. across 는 벽 선에 수직인 쪽의 가운데 자리. 그 상자의 자리(세계의 칸)를 돌려준다. */
     const wallBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, faces: Material[]) => {
       const mesh = new Mesh(own(new BoxGeometry(alongX ? b - a : thick, h, alongX ? thick : b - a)), faces);
       mesh.position.set(alongX ? (a + b) / 2 : across, y0 + h / 2, alongX ? across : (a + b) / 2);
       mesh.renderOrder = WALL_ORDER;
       parent.add(mesh);
-      markSolid(parent, alongX ? a : across - thick / 2, alongX ? b : across + thick / 2, alongX ? across - thick / 2 : a, alongX ? across + thick / 2 : b, y0, y0 + h);
+      return markSolid(parent, alongX ? a : across - thick / 2, alongX ? b : across + thick / 2, alongX ? across - thick / 2 : a, alongX ? across + thick / 2 : b, y0, y0 + h);
     };
     /** 문턱: 문 자리의 바닥에 까는 어두운 띠. 벽이 내려가도 문이 어디인지 보인다. */
     const sill = (alongX: boolean, from: number, to: number, across: number, hex: string) => {
@@ -714,7 +718,7 @@ export class OfficeScene {
       const sillHex = officeShade(wallHex, -0.42);
       if (run.side === 'N') {
         // 내려갈 수 있는 가로 벽: 다 올라온 모습(up)과 낮은 턱(low)을 같은 자리에 둘 다 지어 두고 바꿔 보여 준다.
-        const up = new Group(), low = new Group(), caps: Mesh[] = [];
+        const up = new Group(), low = new Group(), caps: Mesh[] = [], frames: OfficeWallBox[] = [];
         low.visible = false;
         const full = [side, side, top, side, frontOf(run.room), side], curb = [side, side, top, side, plain, side];
         // 뒤가 그대로 보이지 않는 구간이 하나라도 있으면 이 벽은 나를 가릴 때 내려간다.
@@ -755,9 +759,17 @@ export class OfficeScene {
           // 문 둘을 나란히 붙여 달았으면 사이의 기둥은 세우지 않는다: 넓은 문 하나가 되고, 걸어 지나가는 길 한가운데에 기둥이 서지 않는다.
           const before = piece.doors[index - 1], after = piece.doors[index + 1];
           const joinedBefore = !!before && before.to >= door.from - 1e-6, joinedAfter = !!after && after.from <= door.to + 1e-6;
-          if (!joinedBefore) wallBox(host, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts);
-          if (!joinedAfter) wallBox(host, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts);
-          if (!railed) wallBox(host, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts);
+          if (!joinedBefore) frames.push(wallBox(host, true, door.from, door.from + DOOR_FRAME, across, thick + 0.06, 0, y1, posts));
+          if (!joinedAfter) frames.push(wallBox(host, true, door.to - DOOR_FRAME, door.to, across, thick + 0.06, 0, y1, posts));
+          if (!railed) {
+            frames.push(wallBox(host, true, door.from, door.to, across, thick + 0.06, y1 - DOOR_FRAME, DOOR_FRAME, posts));
+            // 벽이 내려가면 윗막이의 윗면이 드러난다(서 있을 때는 문 위의 벽이 덮는다): 앞면보다 밝게 칠해 서 있는 문틀로 읽히게 한다.
+            const lid = new Mesh(own(new PlaneGeometry(door.to - door.from, thick + 0.06)), paint(officeShade(wallHex, -0.36)));
+            lid.rotation.x = -Math.PI / 2;
+            lid.position.set((door.from + door.to) / 2, y1 + 0.004, across);
+            lid.renderOrder = WALL_ORDER;
+            low.add(lid);
+          }
           if (between && !railed) veil(up, true, door.from + DOOR_FRAME, door.to - DOOR_FRAME, across, y1 - DOOR_FRAME);
           sill(true, door.from, door.to, across, sillHex);
           // 문짝: 나란히 붙은 문은 바깥쪽 문틀로 접힌다(가운데에서 갈라져 열리는 넓은 문 — 셋 이상이면 가운데 문짝도 바깥 문틀로).
@@ -769,7 +781,7 @@ export class OfficeScene {
         }
         solid(at, piece.b);
         this.home.add(up, low);
-        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, hung: [], doors: [], caps, clear: !opaque, t: 0 });
+        this.dropWalls.push({ line: run.line, from: run.from, to: run.to, interior: !outer, up, low, frames, hung: [], doors: [], caps, clear: !opaque, t: 0 });
       } else if (run.side === 'S') {
         // 카메라 쪽 바깥벽: 안이 가려지지 않게 낮은 턱으로만. 그 아래로 바닥 받침의 앞면이 보인다(받침은 바깥 모서리까지 감싼다).
         // 난간이면 난간 높이로, 유리면 턱 위에 허리 높이의 유리를 얹는다.
@@ -1077,7 +1089,7 @@ export class OfficeScene {
    * 걷기와는 상관없다: 문 자리는 문짝이 있든 없든 늘 지나갈 수 있다.
    *
    * watch(내 자리와 카메라의 자리)를 주면, 뒤가 비치지 않는 문짝(나무 · 젖빛)은 **닫힌 채로 나를 가릴 자리에 내가 서 있는 동안에도** 연다.
-   * 보통 벽은 나를 가리면 문짝째 내려가지만 맑은 유리 벽은 서 있어서(stepWalls), 그 벽의 닫힌 문짝 뒤에 서면 몸이 문짝에 묻힌다.
+   * 벽은 나를 가리면 내려가지만 문짝은 서 있어서(맑은 유리 벽은 벽째 서 있다 — stepWalls), 닫힌 문짝 뒤에 서면 몸이 문짝에 묻힌다.
    * 가리는지는 벽과 같은 잣대(officeWallHides)를 문의 높이로 잰다 — 시점을 바꿔도 돌려 봐도 같은 답이다.
    */
   stepDoors(people: ReadonlyArray<{ x: number; z: number }>, dt: number, instant: boolean, watch?: { me: { x: number; z: number }; eye?: OfficeEye | null }): boolean {
@@ -1268,6 +1280,8 @@ export class OfficeScene {
    * 화면에서 세로로 선 벽은 어느 방향에서도 내려가지 않아, 카메라가 사무실 끝에 붙들린 자리에서 그 벽 바로 뒤에 서면 몸이 묻힌다.
    * 벽의 그림은 그대로다 — 비친 몸은 벽이 가린 점에만 섞인다(그리는 쪽이 깊이로 고른다). 뒤가 그대로 보이지 않는 유리(젖빛 ·
    * 짙은 투명 · 블라인드)도 벽으로 센다 — 유리 면 위에는 throughGlass 가 비춘다. 난간 · 맑은 유리 · 가구는 세지 않는다.
+   * **내려간 벽에 서 있는 문의 문틀**은 조금만 가려도 비춘다: 벽은 나를 보이려고 내려갔는데 윗막이가 얼굴이나 허리를 가로지른다
+   * (몸의 3분의 1쯤 — 절반이 안 돼 위의 잣대로는 묻힌 채로 남는다).
    * 움직임이 아니라 켜고 끄는 표시다. camera 는 이번 장의 카메라(자리와 방향이 정해진 뒤). 비춰 보이는지를 돌려준다.
    */
   stepSeeThrough(person: OfficePerson, camera: { matrixWorld: { elements: ArrayLike<number> } }): boolean {
@@ -1277,18 +1291,22 @@ export class OfficeScene {
     if (this.seeThroughOn && person.mesh.visible && this.wallSolids.length) {
       const now = this.solidsNow;
       now.length = 0;
-      for (const wall of this.wallSolids) {
-        // 보이지 않는 공간의 벽은 그려지지 않는다. 내려가거나 올라오는 중인 벽(묶음째 낮아진다 — scale.y)도 세지 않는다: 나를 가려서
-        // 내려가는 벽이 다 내려가기 전의 몇 장 동안 비친 몸이 깜빡 보였다 사라지지 않게. 다 내려가면 낮은 턱의 묶음으로 바뀐다.
-        let shown = true;
-        for (let node: Object3D | null = wall.host; node; node = node.parent) { if (!node.visible || node.scale.y !== 1) { shown = false; break; } }
-        if (shown) now.push(wall.box);
-      }
-      const m = camera.matrixWorld.elements, at = person.mesh.position;
-      const cover = officeBodyCover(at, {
+      // 보이지 않는 공간의 벽은 그려지지 않는다. 내려가거나 올라오는 중인 벽(묶음째 낮아진다 — scale.y)도 세지 않는다: 나를 가려서
+      // 내려가는 벽이 다 내려가기 전의 몇 장 동안 비친 몸이 깜빡 보였다 사라지지 않게. 다 내려가면 낮은 턱의 묶음으로 바뀐다.
+      const stands = (host: Object3D) => {
+        for (let node: Object3D | null = host; node; node = node.parent) if (!node.visible || node.scale.y !== 1) return false;
+        return true;
+      };
+      for (const wall of this.wallSolids) if (stands(wall.host)) now.push(wall.box);
+      const m = camera.matrixWorld.elements, at = person.mesh.position, sight = {
         right: { x: m[0], y: m[1], z: m[2] }, up: { x: m[4], y: m[5], z: m[6] }, back: { x: m[8], y: m[9], z: m[10] }, eye: { x: m[12], y: m[13], z: m[14] },
-      }, now);
-      on = officeSeeThroughShown(through.visible, cover);
+      };
+      on = officeSeeThroughShown(through.visible, officeBodyCover(at, sight, now));
+      // 낮은 턱의 묶음이 보이면 그 벽은 다 내려가 있다: 거기 서 있는 문틀이 몸의 한 점이라도 가리면 비춘다.
+      for (const wall of this.dropWalls) {
+        if (on) break;
+        on = wall.frames.length > 0 && stands(wall.low) && officeBodyCover(at, sight, wall.frames) > 0;
+      }
     }
     through.visible = on;
     if (person.throughGlass) person.throughGlass.visible = on;

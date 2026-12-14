@@ -82,7 +82,7 @@ import type { OfficeSeatLabel } from '../domain/officeNames';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import {
-  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
+  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
@@ -1300,9 +1300,9 @@ export class OfficeStage {
     });
   }
 
-  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(걸어서 넘는 문). 꾸미는 중이거나 공간이 하나뿐이면 없다. */
-  private doorBeside(): ReturnType<typeof officeSpaceDoorNear> {
-    return this.viewSpace === null || !this.spaceDoors.length ? null : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, this.walker, 1, 1.4);
+  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(걸어서 넘는 문 — 가구로 막힌 문은 아니다). 꾸미는 중이거나 공간이 하나뿐이면 없다. */
+  private doorBeside(): ReturnType<typeof officeSpaceDoorBeside> {
+    return this.viewSpace === null || !this.spaceDoors.length ? null : officeSpaceDoorBeside(this.grid, this.spaceDoors, this.viewSpace, this.walker);
   }
 
   /** F: 지금 할 수 있는 일 하나를 한다. */
@@ -1775,7 +1775,7 @@ export class OfficeStage {
       return;
     }
     // 보이지 않는 공간의 바닥은 누를 수 없다(실내에서 본 테라스의 자리, 그 반대). 그 공간으로 난 문(문 너머로 보이는 자리)을 누른
-    // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 '…로 가는 문'이라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
+    // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 'F 테라스로'라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
     if (this.scene && !this.scene.spaceShows(point.x, point.z)) {
       const view = this.viewSpace, door = view === null ? null : officeSpaceDoorNear(this.spaceDoors, view, point, 0.9, 2.6);
       if (door && view !== null) {

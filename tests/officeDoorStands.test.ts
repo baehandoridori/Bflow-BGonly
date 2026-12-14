@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Box3 } from 'three';
+import { Box3, PerspectiveCamera } from 'three';
 import type { BoxGeometry, Mesh, Object3D } from 'three';
 import type { OfficeLayout, OfficeWallItem, OfficeWallSkin } from '../src/shared/officeLayout.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { officeFAction, officeFPrompt, officeTerraceDoorHides, officeVentAimed } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
+import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH } from '../src/features/office/domain/officeCamera.ts';
+import { officeSpaceDoorBeside, officeSpaceDoors } from '../src/features/office/domain/officeSpaces.ts';
+import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { createProbeScene } from './helpers/officeSpaceProbe.ts';
@@ -169,6 +172,69 @@ test('while decorating, the walls between rooms are lowered: their doors stand w
   scene.dispose();
 });
 
+// ─── the frame that stands in a lowered wall, and me behind it ───
+
+/** The stage's camera: south of the place and above it, looking down at it (turn 2: from the north). */
+function cameraOn(x: number, z: number, turn: OfficeTurn): PerspectiveCamera {
+  const camera = new PerspectiveCamera(26, 1.8, 1, 200);
+  camera.position.set(x, 16, z + (turn === 0 ? 14 : -14));
+  camera.lookAt(x, 0, z);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+test('the lintel that stands across me in a lowered wall lets me show through, however little it covers — and only there', () => {
+  for (const turn of [0, 2] as OfficeTurn[]) {
+    const layout = office('glass'), scene = createProbeScene(), label = `turn ${turn}`, away = turn === 0 ? -1 : 1;
+    scene.setTurn(turn);
+    scene.setRoom(buildOfficeGrid(layout), layout);
+    scene.setSpace(turn === 0 ? 0 : 1);
+    const me = scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTE), true);
+    /** Standing `back` cells behind the wall, at x: the wall settled, then whether I am shown through. */
+    const seen = (x: number, back: number): boolean => {
+      const walker = { x, z: 6 + away * back, dir: 'D' as const, moving: false, walkT: 0 }, camera = cameraOn(x, walker.z, turn);
+      scene.placePerson(me, walker);
+      step(scene, walker);
+      assert.equal(scene.wallsDown(), 1, `${label}: lowered at x ${x}, ${back} behind`);
+      return scene.stepSeeThrough(me, camera);
+    };
+    assert.equal(seen(2.5, 0.8), true, `${label}: in front of the door the lintel crosses me`);
+    assert.equal(me.through!.visible, true, label);
+    assert.equal(seen(4.8, 0.8), false, `${label}: beside the door only the kerb is before me`);
+    assert.equal(me.through!.visible, false, label);
+    assert.equal(seen(2.5, 0.8), true, `${label}: back at the door`);
+    // the wall on its way down: nothing is shown through for those few frames (the rule the walls have)
+    scene.stepWalls(FAR, 1, true);
+    const at = { x: 2.5, z: 6 + away * 0.8 }, camera = cameraOn(at.x, at.z, turn);
+    assert.equal(scene.stepWalls(at, OFFICE_WALL_DROP_SECONDS / 2, false), true, `${label}: sliding`);
+    scene.placePerson(me, { ...at, dir: 'D', moving: false, walkT: 0 });
+    scene.stepSeeThrough(me, camera);
+    const sliding = me.through!.visible;
+    scene.stepWalls(at, OFFICE_WALL_DROP_SECONDS, false);
+    assert.deepEqual([sliding, scene.stepSeeThrough(me, camera)], [false, true], label);
+    // in front of a standing wall nobody is covered
+    const front = { x: 2.5, z: 6 - away * 0.8 };
+    scene.setSpace(null);
+    scene.placePerson(me, { ...front, dir: 'D', moving: false, walkT: 0 });
+    step(scene, front);
+    assert.equal(scene.wallsDown(), 0, label);
+    assert.equal(scene.stepSeeThrough(me, cameraOn(front.x, front.z, turn)), false, `${label}: in front of the door`);
+    scene.dispose();
+  }
+});
+
+test('a lowered wall shows the top of its lintel in a lighter shade; while the wall stands it has none', () => {
+  const layout = office('wood'), scene = createProbeScene();
+  scene.setRoom(buildOfficeGrid(layout), layout);
+  const lids = () => shown(scene).filter((plane) => plane.flat && near(plane.y[0], plane.y[1]) && plane.y[0] > 2.2 && plane.y[0] < 2.21 && near(plane.x[0], 2) && near(plane.x[1], 3)).length;
+  step(scene, FAR);
+  assert.equal(lids(), 0);
+  step(scene, { x: 4.8, z: 5.2 });
+  assert.equal(scene.wallsDown(), 1);
+  assert.equal(lids(), 1);
+  scene.dispose();
+});
+
 // ─── the terrace door (a picture on the face of an outer wall) ───
 
 /**
@@ -218,12 +284,14 @@ test('a terrace door on a wall that is lowered for me keeps standing — unless 
   assert.deepEqual(drawn(), [false, true, false], 'the window goes with the wall, the door that does not hide me stands, the door that would hide me goes');
   // what the mouse opens is what is drawn
   assert.deepEqual([WINDOW, DOOR_AWAY, DOOR_BY].map((item) => aimed(item, behind)), [null, 'terrace-1', null]);
-  // a step along the wall and the second door no longer hides me: it is drawn again although the wall stays down (nothing of the wall moves)
-  const along = { x: 3.65, z: 3.4 }, lowered = scene.wallsDown();
-  assert.deepEqual([DOOR_AWAY, DOOR_BY].map((item) => officeTerraceDoorHides(item, along)), [false, false]);
-  assert.equal(scene.stepWalls(along, 1 / 60, false), false, 'a picture switched on, not a movement');
-  assert.ok(scene.wallsDown() >= 1 && scene.wallsDown() <= lowered);
-  assert.equal(pictureDrawn(scene, DOOR_AWAY), true);
+  // further back the wall still hides me but the door, lower than the wall, no longer does: it is drawn again although no wall moves
+  const back = { x: 3.4, z: 4 - OFFICE_WALL_HIDE_REACH * 0.9 };
+  assert.equal(officeHits(grid, back.x, back.z), false, 'a place one can stand');
+  assert.deepEqual([DOOR_AWAY, DOOR_BY].map((item) => officeTerraceDoorHides(item, back)), [false, false]);
+  assert.equal(scene.stepWalls(back, 1 / 60, false), false, 'a picture switched on, not a movement');
+  assert.equal(scene.wallsDown(), 2, 'both walls are still lowered');
+  assert.deepEqual(drawn(), [false, true, true]);
+  assert.equal(aimed(DOOR_BY, back), 'terrace-2');
   // back in front: all as it was
   scene.stepWalls(front, 1, true);
   assert.deepEqual(drawn(), [true, true, true]);
@@ -250,12 +318,45 @@ test('F beside an ordinary door to the space next door (office ↔ terrace) walk
   // without such a door nothing changes
   assert.equal(officeFAction({ ...idle, door: null }), null);
   assert.equal(officeFAction(idle), null, 'a state from before this field');
-  // the stage: the door beside me is found by the rule the click uses, F walks to the front on the other side, and the line no longer
+  // the stage: the door beside me is found by one rule (for F and for the line), F walks to the front on the other side, and the line no longer
   // names a door that F does nothing at
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /private doorBeside\(\): ReturnType<typeof officeSpaceDoorNear> \{\r?\n\s*return this\.viewSpace === null \|\| !this\.spaceDoors\.length \? null : officeSpaceDoorNear\(this\.spaceDoors, this\.viewSpace, this\.walker, 1, 1\.4\);/);
+  assert.match(stage, /private doorBeside\(\): ReturnType<typeof officeSpaceDoorBeside> \{\r?\n\s*return this\.viewSpace === null \|\| !this\.spaceDoors\.length \? null : officeSpaceDoorBeside\(this\.grid, this\.spaceDoors, this\.viewSpace, this\.walker\);/);
   assert.match(stage, /way: way \? way\.portal\.id : null, door: this\.doorBeside\(\)\?\.door\.id \?\? null,/);
   assert.match(stage, /else if \(action\.type === 'walk'\) \{ const door = this\.doorBeside\(\); if \(door\) this\.walkTo\(door\.beyond\.x, door\.beyond\.z\); \}/);
   assert.match(stage, /const walkOut = action\?\.type === 'walk' \? this\.doorBeside\(\) : null;[\s\S]{0,420}?: walkOut \? \{ way: officeSpaceName\(walkOut\.to\) \}/);
   assert.doesNotMatch(stage, /로 가는 문`/);
+});
+
+test('the door F offers is one that can be walked through: not a blocked one, not one of the room behind a wall', () => {
+  const layout = office('glass'), at = { x: 2.5, z: 5.5 }, out = { x: 2.5, z: 6.5 };
+  const beside = (plan: OfficeLayout, from: number, me: { x: number; z: number }, solids: Parameters<typeof buildOfficeGrid>[1] = []) => {
+    const grid = buildOfficeGrid(plan, solids);
+    return officeSpaceDoorBeside(grid, officeSpaceDoors(grid, plan.wallItems), from, me);
+  };
+  // from the office to the terrace and back: the front on the other side
+  assert.deepEqual([beside(layout, 0, at)?.door.id, beside(layout, 0, at)?.to, beside(layout, 0, at)?.beyond], ['door-1', 1, out]);
+  assert.deepEqual([beside(layout, 1, out)?.door.id, beside(layout, 1, out)?.to, beside(layout, 1, out)?.beyond], ['door-1', 0, at]);
+  // too far along the wall, too far from it
+  assert.equal(beside(layout, 0, { x: 3.8, z: 5.5 }), null);
+  assert.equal(beside(layout, 0, { x: 2.5, z: 4.4 }), null);
+  // something stands right before the door, on either side of it
+  assert.equal(beside(layout, 0, at, [{ x0: 2, z0: 6, x1: 3, z1: 7 }]), null, 'blocked outside');
+  assert.equal(beside(layout, 0, { x: 1.9, z: 5.5 }, [{ x0: 2, z0: 5, x1: 3, z1: 6 }]), null, 'blocked inside');
+  assert.equal(beside(layout, 0, at, [{ x0: 4, z0: 6, x1: 5, z1: 7 }])?.door.id, 'door-1', 'a thing elsewhere does not matter');
+  // a door two cells wide with one of them blocked is still a way out
+  const wide: OfficeLayout = { ...layout, wallItems: [{ ...layout.wallItems[0], to: 4 } as OfficeWallItem] };
+  assert.equal(beside(wide, 0, { x: 3, z: 5.5 }, [{ x0: 2, z0: 6, x1: 3, z1: 7 }])?.door.id, 'door-1');
+  assert.equal(beside(wide, 0, { x: 3, z: 5.5 }, [{ x0: 2, z0: 6, x1: 4, z1: 7 }]), null);
+  // two rooms side by side: the door to the terrace is in the left one. In the right one, the wall between them is in the way
+  const pair: OfficeLayout = {
+    ...layout,
+    rooms: [
+      { id: 'room-1', name: '왼쪽', rects: [{ x: 0, z: 0, w: 3, d: 6 }], ...ROOM },
+      { id: 'room-3', name: '오른쪽', rects: [{ x: 3, z: 0, w: 3, d: 6 }], ...ROOM },
+      layout.rooms[1],
+    ],
+  };
+  assert.equal(beside(pair, 0, { x: 2.4, z: 5.5 })?.door.id, 'door-1');
+  assert.equal(beside(pair, 0, { x: 3.45, z: 5.5 }), null, 'the neighbour room');
 });
