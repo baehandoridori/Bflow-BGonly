@@ -2708,6 +2708,7 @@ officeServer = registerOfficeServerIpc({
   getSessionOriginOrThrow,
   packaged: app.isPackaged,
   send: (access) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-access:changed', access); },
+  // B1: 여기에 onRoomChange 를 이어 사무실 채널을 붙이고 뗀다(send 는 방 이름만 바뀌면 불리지 않는다).
 });
 
 // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 세션 토큰 경계 — 렌더러는 커서·댓글 id 만 보내고 '내 줄'만 받는다.

@@ -17,6 +17,8 @@ import {
 /** 어느 로그인의 것인가. 계정이 바뀔 때마다 epoch 가 오른다(sessionManager.ts). */
 interface OfficeSessionMark { userId: string; epoch: number }
 const sameMark = (a: OfficeSessionMark | null, b: OfficeSessionMark | null): boolean => a !== null && b !== null && a.userId === b.userId && a.epoch === b.epoch;
+/** 메인만 보는 지금의 출입: 누구이고 무엇을 볼 수 있고 어느 방인가. 방 이름이 들어 있다 — 화면으로 보내지 않는다. */
+export type OfficeRoomNow = OfficeSessionMark & { access: OfficeAccess; room: string };
 
 export const OFFICE_SERVER_HELD = {
   session: '로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.',
@@ -40,8 +42,10 @@ export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_0
  */
 export function createOfficeRequestGate(deps: { now?: () => number; load?: () => OfficeRequestDay | null; save?: (count: OfficeRequestDay) => void } = {}) {
   const now = deps.now ?? Date.now;
+  // 마지막으로 안 하루의 수. 파일을 잇는 쪽이 던져도 이것으로 계속 돈다 — 그대로 던지면 문 앞에서 기다리던 읽기가 영영 풀리지 않는다.
   let memory: OfficeRequestDay | null = null;
-  const load = deps.load ?? (() => memory), save = deps.save ?? ((count: OfficeRequestDay) => { memory = count; });
+  const load = () => { try { if (deps.load) memory = deps.load(); } catch { /* 안 수 그대로 */ } return memory; };
+  const save = (count: OfficeRequestDay) => { memory = count; try { deps.save?.(count); } catch { /* 이 실행 동안은 기억으로 */ } };
   const waiting = new Map<string, (held: string | null) => void>();
   let sent: number[] = [], timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -102,6 +106,11 @@ export function createOfficeAccessKeeper(deps: {
   ask(userId: string, who: OfficeAsker): Promise<OfficeAnswer<OfficeAccessAnswer>>;
   /** 화면이 알고 있는 것과 달라졌을 때만 부른다. */
   send(access: OfficeAccess, mark: OfficeSessionMark): void;
+  /**
+   * 메인의 실시간 통로가 듣는다: 방 이름 · 같이 있기 · 명단 · 사람 가운데 하나라도 달라졌을 때마다. 닫혔으면 null(채널을 떠난다).
+   * send 로는 알 수 없는 것이 있다 — 한 사람을 뺐다가 바로 다시 넣으면 명단은 처음과 같고 **방 이름만** 바뀌며, 화면은 그것을 모른다.
+   */
+  onRoomChange?(now: OfficeRoomNow | null): void;
   canSave?: boolean;
   now?: () => number;
   random?: () => number;
@@ -113,7 +122,8 @@ export function createOfficeAccessKeeper(deps: {
   let said: OfficeAccessAnswer | null = null, failure: OfficeNo | null = null;
   /** 지금 서버에 닿고 있나. 거짓이면 live 는 끔이다. */
   let reached = false;
-  let shown = closed;
+  /** 화면이 알고 있는 것과, 실시간 통로가 알고 있는 것. */
+  let shown = closed, joined = 'null';
   // 부른 차례. 늦게 온 옛 답이 새 답을 덮지 않게 한다.
   let turns = 0, saidAt = 0, reachedAt = 0;
   let flying: { mark: OfficeSessionMark; who: OfficeAsker; done: Promise<OfficeAnswer<OfficeAccessAnswer>> } | null = null;
@@ -125,7 +135,13 @@ export function createOfficeAccessKeeper(deps: {
     const { owner, live, version, savedAt, people } = said;
     return { allowed: true, owner, live: live && reached, canSave: deps.canSave === true, version, savedAt, people };
   }
+  function current(): OfficeRoomNow | null {
+    return mark && said?.allowed ? { ...mark, access: access(), room: said.room } : null;
+  }
   function tell(): void {
+    // 배치의 번호와 저장한 때는 채널과 상관없다 → 저장할 때마다 부르지 않게 견주는 것에서 뺀다.
+    const here = current(), place = JSON.stringify(here && [here.userId, here.epoch, here.room, here.access.live, here.access.people]);
+    if (place !== joined) { joined = place; deps.onRoomChange?.(here); }
     const next = access(), text = JSON.stringify(next);
     if (!mark || text === shown) return;
     shown = text;
@@ -184,6 +200,7 @@ export function createOfficeAccessKeeper(deps: {
     shown = closed;
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    tell(); // 주인이 없으니 화면에는 가지 않는다. 실시간 통로만 '떠나라'(null)를 듣는다.
   }
   function start(from: OfficeSessionMark): void {
     forget();
@@ -223,10 +240,8 @@ export function createOfficeAccessKeeper(deps: {
       if (!mark || timer !== null) return;
       timer = setTimeout(fire, OFFICE_ACCESS_SIGNAL.after + random() * OFFICE_ACCESS_SIGNAL.spread);
     },
-    /** 메인이 쓰는 것(실시간 통로가 본다). 방 이름이 들어 있다 — 화면으로 보내지 않는다. 닫혔으면 null. */
-    current(): (OfficeSessionMark & { access: OfficeAccess; room: string }) | null {
-      return mark && said?.allowed ? { ...mark, access: access(), room: said.room } : null;
-    },
+    /** 메인이 쓰는 것(실시간 통로가 본다). 닫혔으면 null. */
+    current,
   };
 }
 
@@ -236,6 +251,8 @@ export interface OfficeServerIpcDependencies {
   getSessionOriginOrThrow(): OfficeSessionMark;
   /** 본 창으로 보내는 office-access:changed. */
   send(access: OfficeAccess): void;
+  /** 방 · 같이 있기 · 명단 · 사람이 달라졌다(닫혔으면 null). 실시간 통로가 채널을 붙이고 떼는 자리 — send 는 방 이름만 바뀌면 불리지 않는다. */
+  onRoomChange?(now: OfficeRoomNow | null): void;
   /** app.isPackaged. 거짓(개발 실행)이면 서버에 쓰지 않는다 — 개발용 앱도 진짜 운영 DB 에 붙는다. */
   packaged: boolean;
   env?: Record<string, string | undefined>;
@@ -268,6 +285,8 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
     ask: (userId, who) => store.access(userId, who),
     // 계정이 막 바뀐 사이의 답이 다음 사람의 화면에 닿지 않게 한다.
     send: (access, mark) => { if (sameMark(session(), mark)) deps.send(access); },
+    // 방도 같다(앞 사람의 방은 '떠나라'로 읽는다). 채널이 말썽이어도 출입의 답은 그대로 간다.
+    onRoomChange: (now) => { try { deps.onRoomChange?.(sameMark(session(), now) ? now : null); } catch { /* 실시간만 빠진다 */ } },
     canSave: canWrite, now: deps.now, random: deps.random,
   });
 

@@ -226,10 +226,11 @@ async function pass(ms: number) { mock.timers.tick(ms); await settle(); }
 async function open(options: Record<string, unknown> = {}) {
   const { registerOfficeServerIpc } = await load('electron/officeServerIpc.ts');
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START });
-  const server = fakeServer(), sent: any[] = [], handlers = new Map<string, (...args: unknown[]) => Promise<any>>();
+  const server = fakeServer(), sent: any[] = [], rooms: any[] = [], handlers = new Map<string, (...args: unknown[]) => Promise<any>>();
   const app = {
     session: { userId: 'alice', epoch: 4 } as { userId: string; epoch: number } | null,
-    server, sent, handlers,
+    /** sent 는 본 창이, rooms 는 메인의 실시간 통로가 들은 것. */
+    server, sent, rooms, handlers,
     call: (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args),
     get: (refresh = false) => app.call('office-access:get', refresh, app.session?.epoch),
     sync: (have: unknown = {}) => app.call('office-scene:sync', have, app.session?.userId, app.session?.epoch),
@@ -242,7 +243,7 @@ async function open(options: Record<string, unknown> = {}) {
     ipc: { handle: (channel: string, handler: (...args: unknown[]) => Promise<any>) => { handlers.set(channel, handler); } },
     client: server.client, session: { tokenFor: tokenOf }, random: () => 0.5, packaged: true, env: {},
     getSessionOriginOrThrow: () => { if (!app.session) throw new Error('세션 없음'); return app.session; },
-    send: (access: unknown) => sent.push(access), ...options,
+    send: (access: unknown) => sent.push(access), onRoomChange: (now: unknown) => rooms.push(now), ...options,
   });
   return app;
 }
@@ -493,6 +494,66 @@ channelTest('출입의 기억: 처음 물음이 실패하면 닫힘이고, 실�
   assert.deepEqual(app.sent, [view()]);
 });
 
+channelTest('방이 바뀜: 사람을 뺐다가 바로 다시 넣으면 화면에는 달라진 것이 없어도 메인에는 새 방을 알린다', async () => {
+  const app = await open(), next = 'beef'.repeat(8);
+  assert.deepEqual(app.rooms, [], '묻기 전에는 알릴 것이 없다');
+  await app.get();
+  assert.deepEqual(app.rooms, [{ userId: 'alice', epoch: 4, access: view(), room: ROOM }]);
+  // 신호를 모으는 1~3초 사이에 뺐다가 다시 넣었다: 명단은 처음과 같고 방 이름만 다르다
+  app.server.answer = () => ok(accessRow({ room: next }));
+  app.main.signal();
+  await pass(2000);
+  assert.deepEqual(app.rooms.map((now) => now.room), [ROOM, next]);
+  assert.deepEqual(app.rooms[1], app.main.access());
+  // 다른 함수의 답에 실려 온 출입으로 알아도 같다
+  app.server.answer = () => ok(syncRow(accessRow({ room: ROOM })));
+  await app.sync();
+  app.server.answer = () => ok(accessRow({ room: next }));
+  await app.call('office-access:set-viewer', 'bob', true, 4);
+  assert.deepEqual(app.rooms.map((now) => now.room), [ROOM, next, ROOM, next]);
+  assert.deepEqual(app.sent, [view()], '화면이 보는 것은 그대로라 또 알리지 않는다');
+});
+
+channelTest('방이 바뀜: 같이 있기 · 명단 · 닫힘 · 계정도 알리고, 닫혔으면 null 이다. 채널과 상관없는 것으로는 부르지 않는다', async () => {
+  const app = await open();
+  const told = () => app.rooms.splice(0).map((now) => now && [now.access.live, now.access.people.length, now.room]);
+  const after = async (answer: Reply) => { app.server.answer = () => answer; await app.get(true); return told(); };
+  assert.deepEqual(await after(ok(accessRow())), [[true, 2, ROOM]]);
+  assert.deepEqual(await after(ok(accessRow({ version: 9, savedAt: '2026-12-14T03:00:00+00:00' }))), [], '배치가 저장될 때마다 채널이 들썩이지 않는다');
+  assert.equal(app.sent.length, 2, '화면은 새 번호를 듣는다');
+  assert.deepEqual(await after(fail('')), [[false, 2, ROOM]], '닿지 못하면 같이 있기가 꺼진다');
+  assert.deepEqual(await after(fail('')), []);
+  assert.deepEqual(await after(ok(accessRow())), [[true, 2, ROOM]]);
+  assert.deepEqual(await after(ok(accessRow({ people: [OFFICE_OWNER_USER_ID, 'alice', 'bob'] }))), [[true, 3, ROOM]]);
+  assert.deepEqual(await after(ok({ allowed: false })), [null]);
+  assert.deepEqual(await after(fail('PGRST202')), [], '닫힌 채로는 또 알리지 않는다');
+  assert.deepEqual(await after(ok(accessRow())), [[true, 2, ROOM]]);
+  const heard = app.sent.length;
+  app.main.forget(); // 계정이 바뀌었다: 화면은 epoch 로 스스로 알지만 채널은 바로 떠나야 한다
+  assert.deepEqual(told(), [null]);
+  app.main.forget();
+  assert.deepEqual(told(), []);
+  assert.equal(app.sent.length, heard);
+});
+
+channelTest('방이 바뀜: 세션이 옮겨 간 뒤에 온 앞 사람의 답으로는 방을 알려 주지 않고, 듣는 쪽이 던져도 출입의 답은 그대로 간다', async () => {
+  const app = await open();
+  let open_: (reply: Reply) => void = () => {};
+  app.server.answer = () => new Promise((done) => { open_ = done; });
+  const old = app.get();
+  await settle();
+  app.session = { userId: 'bob', epoch: 5 };
+  open_(ok(accessRow()));
+  assert.equal((await old).why, 'held');
+  assert.deepEqual(app.rooms.filter((now) => now !== null), []);
+  mock.timers.reset();
+  const broken = await open({ onRoomChange: () => { throw new Error('채널이 말썽'); } });
+  assert.deepEqual(await broken.get(), { ok: true, value: view() });
+  assert.deepEqual(broken.sent, [view()]);
+  broken.main.forget();
+  assert.equal(broken.main.access(), null);
+});
+
 channelTest('다른 함수의 42501: 출입을 한 번만 다시 물어 denied 와 sign-in 을 가린다', async () => {
   const app = await open();
   await app.get();
@@ -616,6 +677,30 @@ channelTest('요청 문: 하루를 다 쓴 채 처음 물으면 닫힘이지만 
   assert.deepEqual(await app.get(), { ok: true, value: view() });
 });
 
+test('요청 문: 파일을 잇기 전에는 이 실행 동안의 기억으로 하루를 센다', async () => {
+  const { createOfficeRequestGate } = await load('electron/officeServerIpc.ts');
+  let at = START;
+  const gate = createOfficeRequestGate({ now: () => at });
+  for (let i = 0; i < 3000; i++) { at += 1500; assert.equal(await gate.enter('auto', 'sync'), null, `${i + 1}번째`); }
+  assert.match(await gate.enter('auto', 'sync'), /오늘/);
+});
+
+channelTest('요청 문: 하루의 수를 잇는 파일이 말썽이어도(던져도) 마지막으로 안 수로 계속 돌고, 기다리던 읽기도 풀린다', async () => {
+  let broken = false, count = { day: '2026-12-14', requests: 2950 };
+  const trouble = () => { if (broken) throw new Error('파일을 못 읽음'); };
+  const app = await open({ load: () => { trouble(); return count; }, save: (next: typeof count) => { trouble(); count = next; } });
+  await app.get();
+  for (let i = 1; i < READS; i++) await app.read();
+  const waiting = app.read();
+  broken = true;
+  await pass(60_000);
+  assert.equal((await waiting).ok, true);
+  for (let i = 0; i < 9; i++) assert.equal((await app.read()).ok, true);
+  assert.match((await app.read()).message, /오늘/, '던지는 동안에도 하루 3,000 에서 멈춘다');
+  assert.equal(app.server.calls.length, 50);
+  assert.equal(count.requests, 2990, '파일에 적힌 것은 그대로다');
+});
+
 channelTest('개발 실행: 서버에 쓰는 다섯은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
   const app = await open({ packaged: false });
   assert.deepEqual(await app.get(), { ok: true, value: view({ canSave: false }) });
@@ -714,8 +799,8 @@ test('배선: main 은 토큰 해석기와 채널과 신호를 잇고, 계정이
   assert.match(main, /onOfficeAccessChange: \(\) => officeServer\?\.signal\(\),/);
   assert.match(main, /if \(identityChanged\) \{\n\s*try \{ editingPresence\?\.reset\(\); \} catch \{[^\n]*\n[^\n]*\n\s*officeServer\?\.forget\(\);/);
   assert.doesNotMatch(main, /ipcMain\.handle\('office-(access|scene|me|chat|sync-file|live):/);
-  // 실시간 통로(B1)가 이어 쓸 자리: 계정 바뀜 · 새로 읽기 · 화면 죽음 · 창 사라짐 · 앱 종료
-  assert.equal((main.match(/\/\/ B1: /g) ?? []).length, 5);
+  // 실시간 통로(B1)가 이어 쓸 자리: 방이 바뀜(onRoomChange) · 계정 바뀜 · 새로 읽기 · 화면 죽음 · 창 사라짐 · 앱 종료
+  assert.equal((main.match(/\/\/ B1: /g) ?? []).length, 6);
   for (const file of ['electron/officeServerStore.ts', 'electron/officeServerIpc.ts']) assert.doesNotMatch(read(file), /setInterval|console\./, file);
 });
 
