@@ -267,7 +267,7 @@ test('the view belongs to the viewer: it is not in the room layout, and the prev
   }
   // it is a preference like 'open at my desk', read and written through the same two functions (the preview's bridge mirrors them)
   const settings = read('src/services/settingsService.ts');
-  assert.match(settings, /officeStartAtDesk\?: boolean;[\s\S]{0,500}?officeView\?: \{ tilt: number; fov: number; turn\?: 1 \| 2 \| 3 \};/);
+  assert.match(settings, /officeStartAtDesk\?: boolean;[\s\S]{0,500}?officeView\?: \{ tilt: number; fov: number; turn\?: 1 \| 2 \| 3; near\?: number \};/);
   const view = read('src/features/office/OfficeView.tsx');
   assert.match(view, /const angle = officeViewFromPrefs\(prefs\);/);
   assert.match(view, /saveOfficeView\(\{ load: loadPreferences, save: savePreferences \}, next, prefsExisted\.current\)/);
@@ -332,7 +332,9 @@ test('the panel: one click away in the office, dials that own their keys, saved 
   assert.equal((panel.match(/\}, true\)\} onPointerUp=\{onSettle\}/g) ?? []).length, 2);
   assert.match(panel, /onClick=\{\(\) => onChange\(\{ tilt: preset\.tilt, fov: preset\.fov \}, false\)\}/);
   assert.match(panel, /aria-pressed=\{picked === preset\.id\}/);
-  assert.match(panel, /aria-disabled=\{isDefault\}[\s\S]{0,120}?if \(!isDefault\) onChange\(\{ \.\.\.OFFICE_VIEW_DEFAULT \}, false\);/);
+  // ('back to the first' is one function with the stage's middle button; what is already there is left alone — officeViewReset gives null for it)
+  assert.match(panel, /aria-disabled=\{isDefault\} onClick=\{onReset\}/);
+  assert.match(view, /if \(back\.angle\) changeViewAngle\(back\.angle, false\);/);
   assert.doesNotMatch(panel, / disabled[=\s>]/, 'a button that cannot be used stays reachable (aria-disabled)');
   // its own rules: theme tokens only, and none of the heavy effects
   const from = css.indexOf('/* ── 시점 ──'), to = css.indexOf('/* ── 방구와 환기 ──', from);

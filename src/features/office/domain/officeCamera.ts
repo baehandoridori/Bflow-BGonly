@@ -11,6 +11,7 @@
  * - 벽 가림: 가로 벽 뒤의 가려지는 자리에 내 캐릭터가 서면 그 벽이 낮은 턱으로 내려간다(officeWallHides). 어디까지 가려지는지는
  *   카메라가 있는 자리에서 내 발까지 그은 선으로 정한다 — 기울기가 낮을수록, 원근이 셀수록 벽은 더 먼 데까지 가린다.
  * - 꾸미는 동안의 물러나기: 휠 한 칸에 도트 굵기를 한 단계씩 줄이고, 1배 아래로는 2배·4배로 줄여 그린다(officeZoomView).
+ * - 거리: 걷는 동안의 휠은 보는 사람의 거리를 바꾼다 — 같은 단계로 멀어지고, 도트를 한 단계씩 굵게 해 가까워진다(officeNearView).
  * - 보는 방향: 90도씩 네 방향으로 돌려 본다(domain/officeTurn.ts). 아래의 계산은 '카메라가 남쪽에서 북쪽을 본다'로 적혀 있고,
  *   돌린 방향에서는 세계를 그만큼 돌려 놓은 좌표를 넣어 같은 식을 쓴다 — 보는 점(officeCameraFocus)·다 들어오는지(officeViewFits)·
  *   카메라의 자리(officeCameraPose)는 방향을 받아 스스로 옮기고, 벽 가림(officeWallHides)은 부르는 쪽이 돌린 값을 넘긴다.
@@ -283,6 +284,56 @@ export function officeZoomView(deviceScale: number, step: number): { scale: numb
   const base = Math.max(1, Math.floor(deviceScale)), s = clamp(Math.floor(Number.isFinite(step) ? step : 0), 0, officeZoomMaxStep(base));
   const extra = s - (base - 1);
   return { scale: Math.max(1, base - s), minify: extra > 0 ? 2 ** extra : 1 };
+}
+
+// ─── 거리(보는 사람이 고른다 — 걷는 동안의 휠, 시점 패널의 '거리') ───
+
+/**
+ * 거리(near): 기본 거리에서 몇 단계 가까이(+) · 멀리(-) 갔는지의 정수. 0 이면 예전 그대로다(화면에 맞춰 자동으로 고른 도트 굵기).
+ * 한 단계 가까이 가면 도트 하나가 화면의 실제 점 하나만큼 굵어지고, 멀리 가면 officeZoomView 와 같은 단계로 가늘어진다 — 1배까지는 도트가
+ * 정수 배라 고르고, 그보다 멀면 2배 · 4배로 줄여 그린다(도트가 고르지 않다 — 꾸미는 동안의 물러나기와 같다).
+ * 원근(fov)과는 다른 것이다: 원근은 가까운 것과 먼 것의 크기 차이라 내 캐릭터의 크기는 그대로이고, 거리는 모든 것이 함께 커지고 작아진다.
+ * 기울기 · 원근처럼 보는 사람의 것이라 이 PC 의 설정에 적는다(officeViewPrefs.ts).
+ *
+ * 아래는 저장해 두는 거리의 한도다(이 밖의 값은 잘못 적힌 것이다). 실제로 갈 수 있는 끝은 화면마다 다르다(officeNearRange).
+ */
+export const OFFICE_NEAR_LIMIT = 24;
+
+/** 저장해 둔 거리를 읽는다. 한도 안의 정수가 아니면(없음 · 글자 · 소수 · 너무 큰 수) 기본 거리. */
+export function parseOfficeNear(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value !== 0 && Math.abs(value) <= OFFICE_NEAR_LIMIT ? value : 0;
+}
+
+/** 이 화면에서 갈 수 있는 거리의 두 끝. base 는 기본 거리의 도트 굵기, thickest 는 가장 굵은 도트(둘 다 화면의 실제 점 수). */
+export function officeNearRange(base: number, thickest: number): { min: number; max: number } {
+  return { min: 0 - officeZoomMaxStep(base), max: Math.max(0, Math.floor(thickest) - Math.max(1, Math.floor(base))) };
+}
+
+/** 이 거리에서의 도트 굵기와 축소 배수. 0 이면 officeZoomView(base, 0) 과 같다. */
+export function officeNearView(base: number, near: number): { scale: number; minify: number } {
+  return near > 0 ? { scale: Math.max(1, Math.floor(base)) + Math.floor(near), minify: 1 } : officeZoomView(base, 0 - near);
+}
+
+/**
+ * 한 단계 가까이(step > 0) · 멀리(step < 0) 간 거리. 끝에 닿으면 멈추고, 사무실이 이미 화면에 다 보이면(fits) 더 멀어지지 않는다.
+ * 저장해 둔 거리가 지금 화면에서 갈 수 있는 끝을 넘으면(작은 창 · 다른 모니터) 보이는 끝에서부터 센다.
+ */
+export function officeNearStep(near: number, step: number, range: { min: number; max: number }, fits: boolean): number {
+  const at = clamp(near, range.min, range.max);
+  return step < 0 && fits ? at : clamp(at + Math.sign(step), range.min, range.max);
+}
+
+/** 거리를 바꾼 뒤 새 거리로 옮겨 가는 빠르기(1초에 남은 만큼의 몇 배를 좁히는지 — 0.2초 남짓에 다 간다). */
+const NEAR_RATE = 14;
+
+/**
+ * 거리를 바꾸면 도트 굵기는 바로 새 값이 되고(정수 배), 화면이 담는 범위는 옛 범위에서 새 범위로 옮겨 간다. span 은 지금 담는 범위 ÷
+ * 새 거리가 담는 범위: 1 보다 크면 아직 덜 다가갔고 작으면 덜 물러났다. 다 왔으면 1 이다. instant(움직임 '최소')면 바로 1.
+ */
+export function easeOfficeNear(span: number, dt: number, instant: boolean): number {
+  if (instant || !(span > 0) || !Number.isFinite(span)) return 1;
+  const next = span ** (1 - Math.min(1, Math.max(0, dt) * NEAR_RATE));
+  return Math.abs(Math.log(next)) < 0.004 ? 1 : next;
 }
 
 /** 가로 벽이 낮은 턱으로 내려가고 다시 올라오는 데 걸리는 시간(초). 앱의 '보통' 빠르기(180ms)와 같다. */
