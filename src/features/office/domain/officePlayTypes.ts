@@ -39,6 +39,8 @@ export interface OfficePlayOptions {
    * 그 자리로 옮기기만 한다 — 그 사람의 PC 가 보내는 다음 소식이 올 때까지 옛 자리로 튀지 않게.
    */
   place(u: string, spot: { x: number; z: number; dir: OfficeFacing }): void;
+  /** 걷던 것은 그대로 두고 내 지금 자리를 모두에게 한 번 알린다(날아온 사람을 나는 비켜 갔는데 남의 화면에서는 맞았을 수 있다). */
+  tell(): void;
 }
 
 /** 놀이 중인 사람의 모습. */

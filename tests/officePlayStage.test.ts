@@ -14,16 +14,16 @@ import type { OfficeActMenuState, OfficeMember, OfficeStageOptions } from '../sr
 
 const member = (id: string, name: string): OfficeMember => ({ id, name, desk: null, avatar: null });
 const TEAM = [member('u1', '배한솔'), member('u2', '장삐쭈'), member('u3', '허혜원')];
-interface End { u: string; run: OfficeStageRun; moves: OfficeLiveMove[]; deeds: OfficeLiveDeed[]; told: OfficeLiveDeed[]; notes: string[]; prompts: string[]; menu: OfficeActMenuState | null; plays: boolean }
+interface End { u: string; run: OfficeStageRun; moves: OfficeLiveMove[]; walked: OfficeLiveMove[]; deeds: OfficeLiveDeed[]; told: OfficeLiveDeed[]; notes: string[]; prompts: string[]; menu: OfficeActMenuState | null; plays: boolean }
 type Where = Record<string, [x: number, z: number, dir: 'D' | 'U' | 'L' | 'R']>;
 
 /** Stages of these people side by side: what one tells reaches the others in the next frame, read again the way the line reads it. */
 async function team(where: Where, more: Partial<OfficeStageOptions> = {}, old: readonly string[] = []) {
   const ends: End[] = [];
   for (const u of Object.keys(where)) {
-    const end = { u, moves: [], deeds: [], told: [], notes: [], prompts: [], menu: null, plays: true } as unknown as End;
+    const end = { u, moves: [], walked: [], deeds: [], told: [], notes: [], prompts: [], menu: null, plays: true } as unknown as End;
     end.run = await runOfficeStage({
-      myId: u, members: TEAM, nameOf: (id) => TEAM.find((one) => one.id === id)?.name, onMove: (move) => { end.moves.push(move); }, onDeed: (deed) => { end.deeds.push(deed); end.told.push(deed); },
+      myId: u, members: TEAM, nameOf: (id) => TEAM.find((one) => one.id === id)?.name, onMove: (move) => { end.moves.push(move); end.walked.push(move); }, onDeed: (deed) => { end.deeds.push(deed); end.told.push(deed); },
       onNotice: (text) => end.notes.push(text), onPrompt: (text) => end.prompts.push(text), onActMenu: (menu) => { end.menu = menu; }, ...more,
     }, DEFAULT_OFFICE_LAYOUT);
     end.run.dev.place(...where[u]); end.run.frames(2);
@@ -159,12 +159,48 @@ test('somebody on the old version, or who takes no jokes, or sits: only a greeti
   assert.deepEqual([alone.dev.stats().play.state, alone.dev.stats().play.menu, alone.asks()], ['none', null, false]);
 });
 
+test('walking when somebody thrown hits me: nothing is told while I roll — the others would take it for where I got up — and one spot when I stand', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [9.5, 8.5, 'L'] }), [a, b, c] = ends;
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(12);
+  assert.equal(play(b).state, 'carried');
+  c.run.key('keydown', { code: 'KeyA' }); pass(3);
+  press(a, 'KeyF');
+  for (let i = 0; i < 90 && play(c).state !== 'tumble'; i++) pass(1);
+  assert.equal(play(c).state, 'tumble');
+  const told = c.walked.length;
+  assert.equal(c.walked.at(-1)?.k, 'g', 'still the walk I was on');
+  for (let i = 0; i < 400 && play(c).state === 'tumble'; i++) { pass(1); if (play(c).state === 'tumble') assert.equal(c.walked.length, told); }
+  c.run.key('keyup', { code: 'KeyA' }); pass(60);
+  assert.ok(c.walked.length > told);
+  for (const end of [a, b]) assert.ok(near(other(end, 'u3'), me(c)), end.u);
+});
+
+test('a throw while my window is covered is not played back when I return: they stand where they really are', async () => {
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 10.5, 'D'] }), [a, b, c] = ends;
+  await c.run.hide(true); pass(2);
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(12);
+  assert.equal(play(a).state, 'carry');
+  press(a, 'KeyF'); pass(260);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  await c.run.hide(false); pass(3);
+  const seen = other(c, 'u2');
+  assert.deepEqual([seen.lift, seen.roll], [0, 0]);
+  pass(30);
+  assert.ok(near(other(c, 'u2'), me(b)) && me(b).x > 5.5);
+});
+
 test('"no jokes" while I am carried sets me down at once, and is kept for each account by itself', async () => {
-  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }), [a, b] = ends;
+  const { ends, pass, press, introduce } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }), [a, b] = ends;
   press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
   assert.equal(play(b).state, 'carried');
   b.run.stage.setPlays(false); pass(5);
   assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  // and whom I carry myself
+  b.run.stage.setPlays(true); introduce(); b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+  press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
+  assert.equal(play(a).state, 'carry');
+  a.run.stage.setPlays(false);
+  assert.deepEqual([play(a).state, a.told.at(-1)?.k], ['none', 'l']);
   let file: object | null = { whiteboardBgColor: '#fff', officeNoPlay: { u9: true } };
   const bridge = { load: async () => file as Record<string, unknown> | null, save: async (next: object) => { file = next; return true; } };
   assert.equal(await saveOfficeNoPlay(bridge, 'u1', true, true), true);

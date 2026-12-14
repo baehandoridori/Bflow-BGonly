@@ -285,7 +285,8 @@ export class OfficeLiveRoom {
     // 아는 접속인지 → 그 접속의 몫 → 모두의 몫. 모두의 몫을 먼저 보면 쏟아지는 접속 하나가 다른 사람들의 움직임까지 막는다.
     if (!link || !link.gate.take(at) || !this.heard.take(at) || !isSmall(raw)) return;
     const move = parseOfficeMove(raw), deed = move ? null : parseOfficeDeed(raw), mine = link.u === this.options.me;
-    if (deed && !mine) this.options.event({ t: 'deed', u: link.u, deed });
+    // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.
+    if (deed && (!mine || deed.k === 'w' || deed.k === 'n')) this.options.event({ t: 'deed', u: link.u, deed });
     if (!move) return;
     link.at = move;
     link.movedAt = at;
@@ -371,12 +372,15 @@ export class OfficeLiveRoom {
     this.options.out({ ...payload, s });
     this.report();
   }
-  /** 줄에 선 한 번짜리 일들을 차례대로 보낸다. 걷기의 간격(①)은 기다리지 않고 하루 몫(②)과 단단한 상한(④) 안에서만이다. */
+  /**
+   * 줄에 선 한 번짜리 일들을 차례대로 보낸다. 걷기의 간격(①)은 기다리지 않고 하루 몫(②)과 단단한 상한(④) 안에서만이다. '놓았다'만은 하루 몫을
+   * 다 쓴 뒤에도 나간다(걷기의 멈춤처럼) — 내려놓은 사람이 남의 화면에서 들린 채로 남지 않게.
+   */
   private flushDeeds(): void {
     this.deeding = null;
     for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
       const at = this.time();
-      if (this.pace() === 'spent') { this.deeds = []; this.report(); return; }
+      if (this.pace() === 'spent' && next.deed.k !== 'l') { this.deeds.shift(); this.report(); continue; }
       if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
       if (!this.allowed(at)) { this.deeding = setTimeout(() => this.flushDeeds(), OFFICE_LIVE.deedAgain); return; }
       this.deeds.shift();

@@ -22,8 +22,11 @@ import { OfficeLiveRoom, officeSteadyClock, type OfficeLiveEvent, type OfficeLiv
 import type { OfficeRoomNow } from './officeServerIpc';
 import type { OfficeUsageStore } from './officeUsageFile';
 
-/** hide 가려진 뒤 떼기까지 · rest 뗀 뒤 다시 붙기까지 · again 오류 뒤 다시 붙어 보는 때 · proven 이만큼 붙어 있었으면 오류를 처음부터 센다 · steady 본 채널이 버틸 시간. */
-export const OFFICE_LIVE_WAIT = { hide: 20_000, rest: 10_000, again: [10_000, 30_000, 60_000], proven: 300_000, steady: 60_000, track: 10_000 } as const;
+/**
+ * hide 가려진 뒤 떼기까지 · rest 뗀 뒤 다시 붙기까지 · again 오류 뒤 다시 붙어 보는 때 · proven 이만큼 붙어 있었으면 오류를 처음부터 센다 ·
+ * steady 본 채널이 버틸 시간 · plays '장난 받기'를 바꾼 뒤 프레즌스에 다시 올리기까지(잇따라 바꾸면 마지막 것 한 번만).
+ */
+export const OFFICE_LIVE_WAIT = { hide: 20_000, rest: 10_000, again: [10_000, 30_000, 60_000], proven: 300_000, steady: 60_000, track: 10_000, plays: 1_500 } as const;
 
 // ─── 프레즌스 호출 세기 ───
 
@@ -230,7 +233,11 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
       liveOf(from.userId).send(at);
       const changed = liveOf(from.userId).setPlays(plays);
       settle();
-      if (changed && link && link.upAt !== null) { link.timer = stop(link.timer); place(link, liveOf(from.userId)); }
+      if (changed && link && link.upAt !== null) {
+        const mine = link, live = liveOf(from.userId);
+        stop(mine.timer);
+        mine.timer = setTimeout(() => place(mine, live), OFFICE_LIVE_WAIT.plays);
+      }
       liveOf(from.userId).tell();
       tellOnline(undefined, true);
     },

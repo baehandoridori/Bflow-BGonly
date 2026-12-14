@@ -49,7 +49,8 @@ interface Tie {
   a: 'hand' | 'lift'; holder: string; held: string; age: number;
   at: Stand & { moving: boolean; walkT: number }; last: Stand; slip: Spot; settled: boolean;
 }
-interface Flight { age: number; result: OfficeThrowResult; until: number; started: number; heard: number }
+/** by 는 던진 사람과 그때 서 있던 자리. */
+interface Flight { by: Stand & { u: string }; age: number; result: OfficeThrowResult; until: number; started: number; heard: number }
 /** 넘어지는(날아가는) 사람. slip 은 화면에 있던 자리와 궤적의 첫 자리의 차이, told 는 그사이 온 그 사람의 소식. */
 interface Fall { flight: Flight; track: OfficeThrowTrack; dir: OfficeFacing; slip: Spot; told: Stand | null }
 
@@ -66,6 +67,8 @@ const same = (a: OfficePose | undefined, b: OfficePose): boolean => !!a && a.x =
 export class OfficePlay implements OfficePlayApi {
   private readonly options: OfficePlayOptions;
   private pending: { a: 'hand' | 'lift'; to: string; left: number } | null = null;
+  /** 기다리다 만 사람: 그 사람의 승낙이 이제야 오면 바로 놓아 준다. */
+  private gaveUp: string | null = null;
   private resting = 0;
   /** 들린(이끌려 가는) 사람마다 하나. */
   private readonly ties = new Map<string, Tie>();
@@ -97,8 +100,10 @@ export class OfficePlay implements OfficePlayApi {
     if (deed.k === 'a') this.asked(from, deed.a, deed.to, people);
     else if (deed.k === 'y') this.answered(from, deed, people);
     else if (deed.k === 'l') {
-      const tie = this.tieOf(from);
+      const tie = this.tieOf(from), fall = this.falls.get(from);
       if (tie && (tie.holder === deed.to || tie.held === deed.to)) this.part(tie, people, from === tie.holder);
+      // 던지는 소식과 빠져나온 소식이 엇갈렸다: 들렸던 사람의 PC 에서는 던져진 적이 없다.
+      else if (!tie && fall?.track.thrown && fall.flight.by.u === deed.to) this.unthrow(fall.flight, people);
     } else {
       const tie = this.ties.get(deed.to), by = people.get(from)!;
       if (tie?.a !== 'lift' || tie.holder !== from) return;
@@ -123,6 +128,8 @@ export class OfficePlay implements OfficePlayApi {
     }
     if (to !== me) return;
     const tie = this.ties.get(me), again = tie?.holder === from && tie.a === a;   // 답이 가지 못해 다시 물었다
+    // 내가 PC 두 대로 보고 있으면 남에게는 한쪽의 나만 보인다. 멀리 있는 쪽은 답하지 않는다 — 곁에 있는 쪽이 답한다.
+    if (!again && apart(by, one) > OFFICE_PLAY.farthest) return;
     const ok = again || (one.plays && by.plays && !one.seated && !by.seated && world.free() && !this.pending && !this.playing(me) && !this.playing(from)
       && this.reaches(by, one, OFFICE_PLAY.farthest));
     send({ v: 1, k: 'y', a, to: from, ok: ok ? 1 : 0 });
@@ -136,8 +143,9 @@ export class OfficePlay implements OfficePlayApi {
       const asked = this.pending?.to === from && this.pending.a === a;
       if (asked) this.pending = null;
       if (!ok) { if (asked) note({ kind: 'no', u: from }); return; }
-      // 기다리다 만 뒤에 온 답이거나 청한 적이 없다: 바로 놓는다.
-      if (!asked || this.playing(to)) { send({ v: 1, k: 'l', to: from }); return; }
+      if (!asked && this.gaveUp !== from) return;   // 이 PC 가 청한 적이 없다: 내 다른 PC 의 일이니 끼어들지 않는다
+      // 기다리다 만 뒤에 온 답이거나 그사이 다른 놀이를 시작했다: 바로 놓는다.
+      if (!asked || this.playing(to)) { this.gaveUp = null; send({ v: 1, k: 'l', to: from }); return; }
     }
     if (ok && people.get(from)!.plays && people.get(to)!.plays) this.tie(a, to, from, people);
   }
@@ -189,7 +197,7 @@ export class OfficePlay implements OfficePlayApi {
     this.face(me, one);
     if (a === 'hi') say(me.u, SAYS.hi);
     else if (a === 'five') this.five(me.u, to);
-    else this.pending = { a, to, left: OFFICE_PLAY.wait };
+    else { this.gaveUp = null; this.pending = { a, to, left: OFFICE_PLAY.wait }; }
     this.refresh();
     return true;
   }
@@ -342,7 +350,7 @@ export class OfficePlay implements OfficePlayApi {
   }
 
   private unask(): void {
-    if (this.pending) this.options.send({ v: 1, k: 'l', to: this.pending.to });
+    if (this.pending) { this.gaveUp = this.pending.to; this.options.send({ v: 1, k: 'l', to: this.pending.to }); }
     this.pending = null;
   }
 
@@ -362,7 +370,7 @@ export class OfficePlay implements OfficePlayApi {
   }
 
   /** 떼어 놓는다: 들렸던 사람은 든 사람 곁의 가까운 빈자리에, 이끌려 가던 사람은 선 자리에 선다. */
-  private part(tie: Tie, people: People, bye = false): void {
+  private part(tie: Pick<Tie, 'a' | 'held' | 'last'> & { at: Stand }, people: People, bye = false): void {
     const { world, say, place } = this.options, grid = world.grid(), { at, last } = tie, held = people.get(tie.held);
     this.ties.delete(tie.held);
     if (!held || held.seated) return;
@@ -395,8 +403,8 @@ export class OfficePlay implements OfficePlayApi {
   }
 
   private launch(by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, people: People): void {
-    const result = officeThrow(this.options.world.grid(), by, deed);
-    const flight: Flight = { age: 0, result, started: 1, heard: 0, until: Math.max(...result.tracks.map((one) => one.to)) + OFFICE_PLAY.down };
+    const result = officeThrow(this.options.world.grid(), by, deed), { x, z, dir } = people.get(by)!;
+    const flight: Flight = { by: { u: by, x, z, dir }, age: 0, result, started: 1, heard: 0, until: Math.max(...result.tracks.map((one) => one.to)) + OFFICE_PLAY.down };
     this.flights.push(flight);
     const shown = this.poses.get(deed.to) ?? people.get(deed.to)!, track = result.tracks[0];
     this.ties.delete(deed.to);
@@ -404,12 +412,26 @@ export class OfficePlay implements OfficePlayApi {
     this.options.say(deed.to, SAYS.thrown);
   }
 
-  /** 연쇄로 맞았다. 그사이 앉았거나 들렸거나 멀리 가 버린 사람은 넘어지지 않는다(그 사람의 다음 소식이 자리를 맞춘다). */
+  /** 던지기를 없던 일로 한다: 던져진 사람은 던진 사람 곁에, 벌써 맞아 구르던 사람은 그 자리에 선다. */
+  private unthrow(flight: Flight, people: People): void {
+    this.flights = this.flights.filter((one) => one !== flight);
+    for (const [u, { flight: of, track, dir }] of [...this.falls]) {
+      if (of !== flight) continue;
+      this.falls.delete(u);
+      if (track.thrown) this.part({ a: 'lift', held: u, at: flight.by, last: flight.by }, people);
+      else if (people.get(u)?.seated === false) { const { x, z } = officeThrowAt(track, flight.age); this.options.place(u, { x, z, dir }); }
+    }
+  }
+
+  /**
+   * 연쇄로 맞았다. 그사이 앉았거나 들렸거나 멀리 비켜 간 사람은 넘어지지 않는다(그 사람의 다음 소식이 자리를 맞춘다). 달리는 사람은 화면마다 자리가
+   * 조금씩 달라 남의 화면에서는 맞았을 수 있다 — 비켜 간 것이 나면 지금 자리를 바로 알린다.
+   */
   private knocked(flight: Flight, track: OfficeThrowTrack, people: People): void {
     const one = people.get(track.u);
     if (!one || one.seated || !one.plays || this.ties.get(track.u)?.a === 'lift') return;
     const shown = this.poses.get(track.u) ?? one, slip = { x: shown.x - track.path[0], z: shown.z - track.path[1] };
-    if (Math.hypot(slip.x, slip.z) > OFFICE_PLAY.farthest) return;
+    if (Math.hypot(slip.x, slip.z) > OFFICE_PLAY.farthest) { if (track.u === this.options.world.me()) this.options.tell(); return; }
     for (let tie = this.tieOf(track.u); tie; tie = this.tieOf(track.u)) {   // 들고 있던 사람은 놓치고, 손은 떨어진다
       if (tie.held === track.u) this.ties.delete(track.u);
       else this.part(tie, people);

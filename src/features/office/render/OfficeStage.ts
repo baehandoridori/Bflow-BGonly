@@ -2383,6 +2383,7 @@ export class OfficeStage {
         this.mustTell = true;
         this.wake();
       },
+      tell: () => { this.mustTell = true; this.wake(); },
     });
   }
 
@@ -2391,18 +2392,20 @@ export class OfficeStage {
     return [{ u: this.myId, x, z, dir, moving, walkT, seated: this.seatId !== null, plays: this.plays }, ...(this.people?.present() ?? [])];
   }
 
-  /** '장난 받지 않기'를 켜고 끈다(on 이 참이면 받는다). 받지 않기로 하면 들려 있거나 이끌려 가던 것도 바로 풀린다. */
+  /** '장난 받지 않기'를 켜고 끈다(on 이 참이면 받는다). 받지 않기로 하면 하고 있던 것(들려 있기 · 들기 · 손잡기)도 바로 풀린다. */
   setPlays(on: boolean): void {
     if (this.disposed || this.plays === on) return;
     this.plays = on;
-    const held = this.heldState();
-    if (!on && (held === 'carried' || held === 'led')) this.play?.letGo();
+    if (!on) { this.quitPlay(); this.wake(); }
   }
 
-  /** 남이 하는 일 하나(a · y · l · t). u 는 보낸 사람의 계정 id. 그 밖의 것(방구 · 창문)은 여기로 오지 않는다. */
+  /**
+   * 남이 하는 일 하나(a · y · l · t). u 는 보낸 사람의 계정 id. 그 밖의 것(방구 · 창문)은 여기로 오지 않는다. 창이 가려져 있으면(그리지 않는다)
+   * 던지기의 시간이 흐르지 않으므로 '놓았다'로만 듣는다 — 돌아왔을 때 지난 던지기가 처음부터 다시 돌지 않게. 멈춘 자리는 저마다의 움직임 소식이 알린다.
+   */
   playDeed(u: string, deed: OfficeLiveDeed): void {
     if (this.disposed || !this.play || u === this.myId) return;
-    this.play.hear(u, deed);
+    this.play.hear(u, deed.k === 't' && !this.loop ? { v: 1, k: 'l', to: deed.to } : deed);
     this.stir();
   }
 
@@ -2423,7 +2426,8 @@ export class OfficeStage {
 
   /**
    * 한 장의 맨 앞에서: 들려 있는지. 막 들렸으면 걷던 것을 멈추고 누르고 있던 이동키와 Shift 를 비운다(걷다가 들린 순간 그 키로 바로 빠져나오지 않게) —
-   * 걷는다고 알려 둔 채였으면 여기서 섰다고 한 번 알린다(들려 있는 동안에는 자리를 알리지 않는다).
+   * 걷는다고 알려 둔 채였으면 여기서 섰다고 한 번 알린다(들려 있는 동안에는 자리를 알리지 않는다). 맞아서 넘어지는 때에는 알리지 않는다: 남의
+   * 화면에서는 벌써 구르는 중이라 일어난 뒤의 자리로 듣는다 — 일어난 자리를 그때 알린다(mustTell).
    */
   private holdStill(): ReturnType<OfficeStage['heldState']> {
     const held = this.heldState(), walker = this.walker;
@@ -2431,7 +2435,7 @@ export class OfficeStage {
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
       this.closeActs();
-      const stood = this.options.onMove ? this.reporter.update({ walker, input: { x: 0, z: 0 }, seat: this.seatId }, performance.now()) : null;
+      const stood = this.options.onMove && held !== 'tumble' ? this.reporter.update({ walker, input: { x: 0, z: 0 }, seat: this.seatId }, performance.now()) : null;
       if (stood) this.options.onMove?.(stood);
     }
     this.wasHeld = !!held;

@@ -42,6 +42,7 @@ class Pc {
         // 나면 선 자리를 모두에게 알린다(무대의 다음 장이 보내는 움직임 소식, 소수 둘째 자리).
         if (u === me) out.push({ from: me, move: { x: Math.round(spot.x * 100) / 100, z: Math.round(spot.z * 100) / 100, dir: spot.dir }, going: false });
       },
+      tell: () => { const { x, z, dir, moving } = this.people.get(me)!; out.push({ from: me, move: { x, z, dir }, going: moving }); },
     });
   }
   hear(word: Word): void {
@@ -307,8 +308,64 @@ test('가짜 소식: 남이 나를 들었다고 하거나, 들고 있지 않은 
   assert.equal(b.play.mine().state, 'carried');
   assert.equal(b.play.letGo(), true);
   assert.deepEqual([b.play.mine().state, b.play.poseOf('b'), a.play.mine().state], ['none', null, 'none']);
-  fake('c', { k: 'y', a: 'lift', to: 'b', ok: 1 });   // 청한 적이 없는 승낙은 바로 놓는다
-  assert.deepEqual([b.play.mine().state, words.at(-1)], ['none', { from: 'b', deed: { v: 1, k: 'l', to: 'c' } }]);
+  const told = words.length;
+  fake('c', { k: 'y', a: 'lift', to: 'b', ok: 1 });   // 이 PC 가 청한 적이 없는 승낙에는 아무 말도 하지 않는다(내 다른 PC 의 일일 수 있다)
+  assert.deepEqual([b.play.mine().state, words.length], ['none', told]);
+});
+
+test('한 사람이 PC 두 대로 보고 있어도: 드는 사람의 다른 PC 는 놓아 버리지 않고, 들리는 사람의 먼 PC 는 거절하지 않는다', () => {
+  // a2 · b2 는 같은 계정의 다른 PC 다. 자기 계정의 소식은 듣지 않고, 저마다의 나는 멀리 서 있다.
+  const people = [person('a', 5, 10), person('b', 6, 10)], words: Word[] = [];
+  const [a, a2, b2, b] = ['a', 'a', 'b', 'b'].map((me) => new Pc(me, people, words));
+  a2.people.get('a')!.x = b2.people.get('b')!.x = 15;
+  const post = () => { for (const word of words.splice(0)) for (const pc of [a, a2, b2, b]) pc.hear(word); };
+  for (const how of ['lift', 'hand'] as const) {
+    assert.equal(a.play.ask(how, 'b'), true);
+    post(); post(); post();
+    assert.deepEqual([a, a2, b2, b].map((pc) => pc.play.mine().state), [how === 'lift' ? 'carry' : 'hand', 'none', 'none', how === 'lift' ? 'carried' : 'led']);
+    assert.deepEqual(a.notes, []);
+    a.play.letGo(); post();
+  }
+});
+
+test('던지는 순간 들린 사람이 빠져나오면: 엇갈려 온 놓았다는 소식이 던지기를 없던 일로 하고, 모두의 화면에서 그 사람은 든 사람 곁에 선다', () => {
+  for (const late of [0, 0.5]) {   // 바로 엇갈렸을 때와, 둘레 사람이 벌써 맞은 뒤에야 왔을 때
+    const { pcs: [a, b, c], words, pass, lift } = room(person('a', 5, 10), person('b', 6, 10), person('c', 7.6, 10));
+    lift(0, 1);
+    pass(0.4);
+    const from = words.length;
+    assert.equal(a.play.throwTo(1, 0), true);
+    const thrown = words[from];
+    assert.equal(b.play.letGo(), true);
+    const out = words.slice(from + 1);
+    words.length = from;   // 통로 대신 엇갈린 차례로 손수 건넨다
+    b.hear(thrown); c.hear(thrown);
+    for (let t = 0; t < late; t += 1 / 60) for (const pc of [a, b, c]) pc.play.step(1 / 60, false);
+    if (late) assert.deepEqual([c.play.mine().state, b.play.mine().state], ['tumble', 'none']);
+    for (const word of out) { a.hear(word); c.hear(word); }
+    const { x, z } = b.people.get('b')!;
+    assert.ok(Math.hypot(x - 5, z - 10) < 1);
+    for (let t = 0; t < 4; t += 1 / 60) for (const pc of [a, b, c]) pc.play.step(1 / 60, false);
+    for (const pc of [a, c]) {
+      const one = pc.people.get('b')!;
+      assert.ok(Math.hypot(one.x - x, one.z - z) < 0.011, `${pc.me}: ${one.x} ${one.z}`);
+      assert.deepEqual([pc.play.poseOf('b'), pc.play.mine().state], [null, 'none']);
+    }
+    const stood = c.placed.filter(({ u }) => u === 'c').at(-1);
+    assert.equal(!!stood, late > 0, '맞아 구르던 사람은 그 자리에 서서 알린다');
+    if (stood) assert.ok(Math.hypot(stood.x - a.people.get('c')!.x, stood.z - a.people.get('c')!.z) < 0.3);
+  }
+});
+
+test('달려 지나가던 사람: 남의 화면에서는 맞았어도 내 화면에서 비켜 갔으면 넘어지지 않고, 지금 자리를 바로 알려 모두가 맞는다', () => {
+  const { pcs: [a, b, c], pass, lift } = room(person('a', 5, 10), person('b', 6, 10), person('c', 8, 10));
+  lift(0, 1);
+  pass(0.4);
+  Object.assign(c.people.get('c')!, { z: 13.4, moving: true });   // 소식이 건너가는 사이 달려갔다
+  assert.equal(a.play.throwTo(1, 0), true);
+  pass(1);
+  assert.equal(c.play.mine().state, 'none');
+  for (const pc of [a, b]) assert.deepEqual([pc.play.poseOf('c'), pc.people.get('c')!.z], [null, 13.4]);
 });
 
 test('하이파이브: 둘이 마주 보고 뛰고 짝! 하고 끝난다. 다시 던져져 휘말리면 새 궤적이 이어받는다', () => {
@@ -332,7 +389,7 @@ test('하이파이브: 둘이 마주 보고 뛰고 짝! 하고 끝난다. 다시
   assert.equal(c.play.mine().state, 'tumble');
   const lying = a.play.poseOf('c')!;
   const tie = { v: 1, k: 'y', a: 'lift', to: 'a', ok: 1 } as const;
-  for (const pc of [a, c]) pc.play.hear('b', tie);   // a 는 청한 적이 없어 놓는다 — c 의 화면에서만 들렸다가
+  for (const pc of [a, c]) pc.play.hear('b', tie);   // a 는 청한 적이 없어 듣지 않는다 — c 의 화면에서만 들렸다가
   c.play.hear('a', { v: 1, k: 't', to: 'b', x: 5, z: 10, i: [1, 0], near: [['c', lying.x, lying.z, 0]] });
   for (let t = 0; t < 4; t += 1 / 60) c.play.step(1 / 60, false);
   assert.equal(c.play.mine().state, 'none');

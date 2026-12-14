@@ -454,6 +454,8 @@ timed('한 번짜리 일의 상한: 막히면 짧게 다시 해 보고, 줄은 �
   spent.live.deed(fart(1));
   tick(5000);
   assert.equal(spent.sent.length, 0);
+  for (const deed of [fart(2), { v: 1, k: 'l', to: 'ann' }, fart(3)]) spent.live.deed(deed);
+  assert.deepEqual(spent.sent.map(({ k }) => k), ['l'], '놓았다는 것만은 나간다 — 내려놓은 사람이 남의 화면에 들린 채로 남지 않게');
 });
 
 timed('한 번짜리 일: 내 이름이 보이기 전과 떨어진 뒤에는 보내지 않고, 떠나면 줄을 비운다', () => {
@@ -486,9 +488,15 @@ timed('받은 한 번짜리 일: 아는 접속의 바른 것만, 보낸 사람�
     app.live.message(raw);
     assert.equal(app.of('deed').length, 1, what);
   }
+  // 내 다른 PC 의 창문만은 듣는다: 이 PC 에만 닫힌 채로 남으면 새로 온 사람에게 옛 목록을 알린다
+  for (const deed of [vent('window-1'), { v: 1, k: 'n', w: ['window-1'] }]) {
+    app.live.message({ ...deed, s: name(2) });
+    assert.deepEqual(app.of('deed').pop(), { t: 'deed', u: 'me', deed });
+  }
   tick(1000);
+  const before = app.of('deed').length;
   for (let x = 0; x < 30; x++) app.live.message({ ...(x % 2 ? go(x) : fart(x)), s: name(1) });
-  assert.equal(app.of('deed').length - 1 + app.of('move').length, 12);
+  assert.equal(app.of('deed').length - before + app.of('move').length, 12);
 });
 
 test('상한은 설계의 숫자 그대로다', () => {

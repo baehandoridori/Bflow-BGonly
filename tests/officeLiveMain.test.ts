@@ -241,8 +241,11 @@ timed('장난 받기: 프레즌스의 j 로 올리고, 보는 동안 바꾸면 �
   app.live.move(go(7), 4);
   app.look(null, false);
   app.look(null, false);
-  await settle();
+  await pass(app.module.OFFICE_LIVE_WAIT.plays);
   assert.deepEqual(channel.tracked.map(({ j, x }) => [j, x]), [[1, 3], [undefined, 7]], '지금 자리로, 달라졌을 때만');
+  for (const on of [true, false, true, false, true]) { app.look(null, on); await pass(300); }
+  await pass(30_000);
+  assert.deepEqual(channel.tracked.map(({ j }) => j), [1, undefined, 1], '잇따라 바꾸면 마지막 것 한 번만 — 프레즌스의 몫(30초에 5번)은 본 기능과 나눠 쓴다');
   assert.deepEqual([app.client.log, channel.sent.length], [['channel'], 1], '자리 없이 다시 불러도 걷던 것이 멈추지 않는다');
 });
 
