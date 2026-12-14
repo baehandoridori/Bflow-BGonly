@@ -44,7 +44,9 @@ function colourOn(run: OfficeStageRun, deskId: string): number[] | null {
   const group = (sceneOf(run) as unknown as { propGroups: Map<string, { traverse(visit: (object: Mesh) => void): void }> }).propGroups.get(deskId);
   let found: number[] | null = null;
   group?.traverse((mesh) => {
-    const map = (mesh.material as unknown as { uniforms?: Record<string, { value: unknown }> } | undefined)?.uniforms?.map?.value as DataTexture | undefined;
+    // a standing picture has a size; the things made of boxes have only their own picture
+    const uniforms = (mesh.material as unknown as { uniforms?: Record<string, { value: unknown }> } | undefined)?.uniforms;
+    const map = uniforms?.size ? uniforms.map?.value as DataTexture | undefined : undefined;
     if (map?.image.width === 16) found = Array.from((map.image.data as Uint8Array).slice(0, 3));
   });
   return found;
@@ -85,7 +87,7 @@ test('one thing of one person changes: no furniture is built, and the other desk
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5))]);
   const after = meshes(run), fresh = after.filter((mesh) => !before.has(mesh));
   assert.equal(built(), 0);
-  assert.deepEqual([fresh.length, after.length], [2, before.size], 'the two boxes of that one mug');
+  assert.deepEqual([fresh.length, after.length], [1, before.size], 'that one mug');
   assert.equal(fresh.every((mesh) => mesh.parent?.parent === (sceneOf(run) as unknown as { propGroups: Map<string, unknown> }).propGroups.get('p-9')), true);
   // monitors are part of the desk itself
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5, { screens: 3 }))]);

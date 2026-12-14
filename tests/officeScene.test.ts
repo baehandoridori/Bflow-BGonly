@@ -735,7 +735,7 @@ test('gas: two flat layers over the floor, fed by the calculation\'s own bytes, 
   assert.deepEqual(materials.map((material) => material.uniforms.calm.value), [1, 1]);
   for (const material of materials) {
     assert.match(material.fragmentShader, /if \(d < 0\.16\) discard;/, 'too thin to see is not drawn');
-    assert.match(material.fragmentShader, /mod\(floor\(gl_FragCoord\.x\) \+ floor\(gl_FragCoord\.y\), 2\.0\) < 1\.0\) discard;/, 'a dotted edge');
+    assert.match(material.fragmentShader, /floor\(\(gl_FragCoord\.xy - dots\.xy\) \/ dots\.z\);\s*if \(d < 0\.2 && mod\(at\.x \+ at\.y, 2\.0\) < 1\.0\) discard;/, 'a dotted edge, a dot being a dot of the office wherever it is drawn');
     assert.match(material.fragmentShader, /float al = d < 0\.33 \? 0\.2 : \(d < 0\.56 \? 0\.36 : 0\.52\);/, 'three bands');
     assert.match(material.fragmentShader, /n \* \(1\.0 - calm\)/);
   }
