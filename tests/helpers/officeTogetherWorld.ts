@@ -535,10 +535,17 @@ export async function randomDays(seed: number, steps: number, server?: (clock: W
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
   const world = new World('owner-1', server), pcs = [new Pc(world), new Pc(world)], counts = { edits: 0, asks: 0, kept: 0, taken: 0, lost: 0, steps: 0 };
   const there = has ?? (async () => ({ label: labelOf(world.fake.row?.layout ?? { props: [] }), drawings: [...world.fake.arts.values()].map(({ data }) => data) }));
-  const madeOn = new Map<string, string>(), undone = new Set<string>(), drawn = new Map<string, string>(), log: string[] = [];
+  const madeOn = new Map<string, string>(), undone = new Set<string>(), chosen = new Set<string>(), drawn = new Map<string, string>(), log: string[] = [];
   // some days both PCs are busy, some days one of them mostly looks on
   const main = 0.5 + random() * 0.45;
   let number = 0;
+  // the owner answers the question. What he picks he wants, also when it holds an edit that was undone on the other PC
+  const answer = async (app: App, which: 'here' | 'there' | 'later'): Promise<void> => {
+    counts.asks++;
+    if (which !== 'later') chosen.add(which === 'here' ? app.label() : (await there(world)).label);
+    app.sync.choose(which);
+    await world.settle();
+  };
   pcs[0].disk.layout = JSON.stringify(decoratedOffice('start'));
   madeOn.set('start', '');
   (await pcs[0].open()).sync.upload();
@@ -614,9 +621,8 @@ export async function randomDays(seed: number, steps: number, server?: (clock: W
     } else if (dice < 0.96) { pc.failKeep = pc.failKeep ? null : pick(['layout', 'art'] as const); log.push(`${which}: putting aside ${pc.failKeep ? 'fails' : 'works'}`); } else { log.push(`${which}: again`); app.sync.retry(); await world.settle(); }
     if (pc.app && !pc.app.dead && pc.app.state().ask && random() < 0.5) {
       const choice = pick(['here', 'there', 'later'] as const);
-      counts.asks++; log.push(`${which} answers ${choice}`);
-      pc.app.sync.choose(choice);
-      await world.settle();
+      log.push(`${which} answers ${choice}`);
+      await answer(pc.app, choice);
     }
     // offices that changed without anybody's hand on them
     counts.taken += Math.max(0, pcs.filter((one, n) => before[n] !== null && one.app && !one.app.dead && one.app.label() !== before[n]).length - hands);
@@ -629,13 +635,13 @@ export async function randomDays(seed: number, steps: number, server?: (clock: W
   for (let round = 0; round < 6; round++) for (const pc of all) {
     pc.app!.sync.retry();
     await world.pass(60_000);
-    if (pc.app!.state().ask) { counts.asks++; pc.app!.sync.choose(round % 2 ? 'there' : 'here'); await world.settle(); }
+    if (pc.app!.state().ask) await answer(pc.app!, round % 2 ? 'there' : 'here');
     for (const one of all) one.app!.sync.signal();
     await world.pass(60_000);
     await nothingLost();
   }
   const { label } = await there(world), where = `seed ${seed}\n${log.join('\n')}`, saves = pcs.map((pc) => pc.count('scene_save'));
-  assert.equal(undone.has(label), false, `${label} was undone and came back, ${where}`);
+  assert.ok(!undone.has(label) || chosen.has(label), `${label} was undone and came back by itself, ${where}`);
   for (const pc of all) {
     assert.deepEqual([pc.app!.label(), pc.app!.state().ask, pc.app!.state().phase], [label, null, 'ready'], where);
     if (pc.isOwner) { assert.equal(labelOf((JSON.parse(pc.disk.layout!) as OfficeSavedLayout).layout), label, where); assert.equal(pc.app!.state().save, 'saved', where); }
