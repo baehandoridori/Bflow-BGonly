@@ -15,10 +15,11 @@
  *  - 끄는 동안에는 화면의 폭만 바꾸고, 손을 뗄 때 한 번 알린다(onSize — 설정 파일은 그때 한 번 쓴다).
  *  - 손잡이는 마우스 왼쪽 단추만 쓴다(오른쪽 · 가운데 단추와 휠은 건드리지 않는다). 포커스를 받지 않는다 — 키보드로는 단추로 바꾼다.
  *  - 단추를 마우스로 눌러도 포커스가 옮겨 가지 않는다: 무대에서 걷던 키 · 그림판의 키가 그대로 듣는다.
- *  - 타이머가 없다. 창(사무실 화면)의 폭이 바뀔 때만 가장 넓은 폭을 다시 잰다.
+ *  - 내려 둔 채 폭을 바꿔도 보던 것이 그 높이에 남는다.
+ *  - 타이머가 없다. 창(사무실 화면)의 크기가 바뀔 때만 가장 넓은 폭을 다시 잰다.
  */
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import {
   OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelSizeDragged, officePanelSizeToggled, officePanelWidth,
 } from '../domain/officePanelSize';
@@ -51,6 +52,7 @@ export interface OfficePanelSizing {
   gripRef: RefObject<HTMLDivElement>;
   grip: {
     onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onMouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
     onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onPointerUp: () => void;
     onPointerCancel: () => void;
@@ -67,14 +69,16 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
   spec?: OfficePanelSpec;
 }): OfficePanelSizing {
   const gripRef = useRef<HTMLDivElement>(null);
-  // 사무실 화면(패널과 무대가 나란히 선 줄)의 가로. 재기 전에는 0 — 그때는 상한만 본다.
+  // 사무실 화면(패널과 무대가 나란히 선 줄)의 가로 · 세로. 재기 전에는 0 — 그때는 상한만 본다.
   const [viewWidth, setViewWidth] = useState(0);
+  const [viewHeight, setViewHeight] = useState(0);
   useLayoutEffect(() => {
     const view = gripRef.current?.parentElement;
     if (!view) return undefined;
-    setViewWidth(view.clientWidth);
-    // 창이나 사이드바가 바뀔 때만 온다(패널을 끄는 동안에는 이 줄의 폭이 그대로라 오지 않는다).
-    const observer = new ResizeObserver(() => setViewWidth(view.clientWidth));
+    const measure = () => { setViewWidth(view.clientWidth); setViewHeight(view.clientHeight); };
+    measure();
+    // 창이나 사이드바가 바뀔 때만 온다(패널을 끄는 동안에는 이 줄의 크기가 그대로라 오지 않는다).
+    const observer = new ResizeObserver(measure);
     observer.observe(view);
     return () => observer.disconnect();
   }, []);
@@ -85,13 +89,33 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
   const shown = officePanelWidth(size, viewWidth, spec);
   const width = dragWidth ?? shown;
   const wide = width > spec.base;
-  const fit = useMemo(() => officePanelFit(width, spec), [width, spec]);
+  const fit = useMemo(() => officePanelFit(width, spec, viewHeight), [width, spec, viewHeight]);
+
+  // 패널을 내려 둔 채 폭이 바뀌면 위쪽 목록이 다시 놓이면서 보던 것이 밀려난다(브라우저의 자리 지키기는 폭이 바뀐 상자에서는 쉰다).
+  // 그래서 바꾸기 전에 맨 위에 보이던 것을 붙잡아 두고, 폭이 바뀔 때마다 그것을 같은 높이에 되돌려 놓는다. 맨 위까지 올라가 있으면 그대로 맨 위다.
+  const anchor = useRef<{ el: Element; top: number } | null>(null);
+  const holdView = useCallback(() => {
+    anchor.current = null;
+    const panel = gripRef.current?.nextElementSibling;
+    if (!panel || panel.scrollTop === 0) return;
+    const edge = panel.getBoundingClientRect(), at = document.elementFromPoint(edge.left + 40, edge.top + 16);
+    const el = at && at !== panel && panel.contains(at) ? at : Array.from(panel.children).find((child) => child.getBoundingClientRect().bottom > edge.top + 16);
+    if (el) anchor.current = { el, top: el.getBoundingClientRect().top };
+  }, []);
+  useLayoutEffect(() => {
+    const held = anchor.current, panel = gripRef.current?.nextElementSibling;
+    if (!held || !panel) return;
+    panel.scrollTop += held.el.getBoundingClientRect().top - held.top;
+    if (!drag.current) anchor.current = null;
+  }, [width]);
 
   const finish = useCallback((commit: boolean) => {
     const held = drag.current;
     if (!held) return;
     drag.current = null;
     setDragWidth(null);
+    // 끌던 폭 그대로 놓았으면 더 바뀔 것이 없다. 끊겨서 돌아가는 것이면 한 번 더 자리를 맞춘다.
+    if (commit || held.to === held.from) anchor.current = null;
     if (commit && held.to !== held.from) onSize(officePanelSizeDragged(size, held.to, spec));
   }, [onSize, size, spec]);
 
@@ -99,15 +123,19 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
     onPointerDown: (event) => {
       // 왼쪽 단추만. 오른쪽 · 가운데 단추는 무대의 시점 조작이 쓴다 — 여기서 먹지 않는다.
       if (event.button !== 0 || !canWiden) return;
-      // 글자가 골라지거나 포커스가 옮겨 가지 않게.
-      event.preventDefault();
       event.currentTarget.setPointerCapture(event.pointerId);
+      holdView();
       drag.current = { x: event.clientX, from: shown, to: shown };
       setDragWidth(shown);
     },
+    // 글자가 골라지거나 포커스가 옮겨 가지 않게. 포인터 사건에서 막지 않는다 — 그러면 mousedown 이 아예 오지 않아, 손잡이에 떠 있던
+    // 앱의 말풍선(누르면 닫힌다)이 끄는 내내 패널 위에 남는다.
+    onMouseDown: (event) => event.preventDefault(),
     onPointerMove: (event) => {
       const held = drag.current;
       if (!held) return;
+      // 왼쪽 단추가 벌써 떨어져 있다(놓는 것을 듣지 못했거나 다른 단추와 함께 눌렀다): 지금 폭에서 끝낸다 — 누르지 않았는데 따라다니지 않게.
+      if ((event.buttons & 1) === 0) { finish(true); return; }
       // 패널은 오른쪽에 붙어 있다: 왼쪽으로 끈 만큼 넓어진다. (마우스 움직임은 한 장에 한 번 온다 — 따로 모으지 않는다.)
       held.to = officePanelDragWidth(held.from + (held.x - event.clientX), viewWidth, spec);
       setDragWidth(held.to);
@@ -116,10 +144,10 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
     // 끌다가 끊기면(창이 가려짐 등) 끌기 전의 폭으로 돌아간다. 놓은 뒤에 오는 '붙잡기 풀림'은 이미 끝난 뒤라 아무 일도 없다.
     onPointerCancel: () => finish(false),
     onLostPointerCapture: () => finish(false),
-    onDoubleClick: () => { if (shown > spec.base) onSize({ wide: false, width: size.width }); },
-  }), [canWiden, shown, viewWidth, spec, finish, onSize, size.width]);
+    onDoubleClick: () => { if (shown > spec.base) { holdView(); onSize({ wide: false, width: size.width }); } },
+  }), [canWiden, shown, viewWidth, spec, finish, holdView, onSize, size.width]);
 
-  const toggle = useCallback(() => { if (canWiden) onSize(officePanelSizeToggled({ wide, width: size.width })); }, [canWiden, onSize, wide, size.width]);
+  const toggle = useCallback(() => { if (canWiden) { holdView(); onSize(officePanelSizeToggled({ wide, width: size.width })); } }, [canWiden, holdView, onSize, wide, size.width]);
   const style = useMemo<CSSProperties | undefined>(() => (width === spec.base ? undefined : { flexBasis: width, width }), [width, spec.base]);
   const className = useCallback((base: string) => (fit.roomy ? `${base} office-deco--roomy` : base), [fit.roomy]);
 

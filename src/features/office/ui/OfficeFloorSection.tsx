@@ -51,12 +51,17 @@ function FloorSwatch({ room, lookup, rev, w = SW_W, h = SW_H, scale = 1 }: { roo
   return <OfficePixelThumb pixels={pixels} rev={rev} scale={scale} />;
 }
 
+/** '이어 붙인 모습'에 가로세로로 몇 장씩 놓을지: 작은 타일은 3, 큰 타일은 2. */
+const tileTimes = (pixels: OfficePixels) => (Math.max(pixels.w, pixels.h) > 32 ? 2 : 3);
+/** '이어 붙인 모습'이 그림판 위에서 차지하는 높이(그림판과의 사이 8px 까지, 화면 점). */
+export const officeTilePreviewHeight = (pixels: OfficePixels) => pixels.h * tileTimes(pixels) + 8;
+
 /**
  * 타일을 그리는 동안: 그 그림을 가로세로로 이어 붙인 모습(작은 타일은 3×3, 큰 타일은 2×2). 빈 점은 방의 바닥색으로 채워 보인다 —
  * 바닥에 깔리는 그대로다. 이음매가 맞는지 그리면서 본다.
  */
 export function OfficeTilePreview({ piece, floor, rev }: { piece: OfficeArtPiece; floor: string; rev: number }) {
-  const times = Math.max(piece.pixels.w, piece.pixels.h) > 32 ? 2 : 3;
+  const times = tileTimes(piece.pixels);
   const pixels = useMemo(() => {
     const look = officeFloorLook({ floor, pattern: { kind: 'art', art: piece.id } }, () => piece.pixels);
     return officeFloorSwatch(look, piece.pixels.w * times, piece.pixels.h * times);

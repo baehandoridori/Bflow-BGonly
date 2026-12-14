@@ -14,11 +14,11 @@ import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeA
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
 import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
-import { officePanelThumbScale } from '../domain/officePanelSize';
+import { officePanelBoardUnder, officePanelThumbScale } from '../domain/officePanelSize';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { DecoHelp } from './OfficeDecoKit';
-import { OfficeTilePreview } from './OfficeFloorSection';
+import { OfficeTilePreview, officeTilePreviewHeight } from './OfficeFloorSection';
 import { useOfficePanelFit } from './OfficePanelSize';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
@@ -173,7 +173,7 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
         {tools}
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tile ? '돌아가기' : '목록으로'}</button>
       </div>
-      <OfficePixelPane editor={editor} art={art} boardMax={board} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
+      <OfficePixelPane editor={editor} art={art} boardMax={officePanelBoardUnder(board, tileFor ? officeTilePreviewHeight(piece.pixels) : 0)} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
       <div className="office-deco-row office-px-done">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
       </div>

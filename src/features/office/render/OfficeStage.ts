@@ -1563,6 +1563,9 @@ export class OfficeStage {
     if (deviceW === this.deviceW && deviceH === this.deviceH) return;
     this.deviceW = deviceW; this.deviceH = deviceH;
     this.applyView();
+    // 그림판의 크기를 바꾸면 그려 둔 것이 지워진다. 반복의 다음 장을 기다리면 빈 장이 한 번 화면에 나간다 — 옆 패널의 폭을 끄는 동안에는
+    // 장마다 깜빡인다. 그래서 크기가 바뀐 바로 그 자리에서 한 장 그린다(시간은 흐르지 않는다 — 걷기 · 문 · 가스는 반복이 움직인다).
+    if (this.loop) this.onFrame(performance.now(), { dtMs: 0, realDtMs: 0, time: 0, scale: 0 });
   }
 
   /** 평소의 도트 굵기(화면의 실제 점 몇 개가 도트 하나인지). 사무실 전체가 들어오는 가장 굵은 정수 배다. */

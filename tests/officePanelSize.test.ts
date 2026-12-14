@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_BOARD, OFFICE_PANEL_CAP, OFFICE_PANEL_FOUR_MIN, OFFICE_PANEL_SIZE_DEFAULT,
-  officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelMaxWidth, officePanelSizeDragged, officePanelSizeToggled, officePanelThumbScale,
+  officePanelBoardUnder, officePanelCanWiden, officePanelDragWidth, officePanelFit, officePanelMaxWidth, officePanelSizeDragged, officePanelSizeToggled, officePanelThumbScale,
   officePanelWidth, parseOfficePanelSize,
 } from '../src/features/office/domain/officePanelSize.ts';
 import { officePanelSizeFromPrefs, saveOfficePanelSize } from '../src/features/office/officePanelPrefs.ts';
@@ -144,6 +144,26 @@ test('big is not just wider: wider than normal always means the roomy layout, wi
   assert.equal(officePanelFit(400, OFFICE_DECO_DRAW_PANEL).roomy, true);
 });
 
+test('the bigger drawing board stays within the window: it grows as far as the screen height leaves room, and is never smaller than the normal board', () => {
+  // a 720 window: the office screen is 664 high, so a 560 panel does not push the board below the fold
+  assert.deepEqual(officePanelFit(560, OFFICE_DECO_DRAW_PANEL, 664).board, { w: 424, h: 494 });
+  // a tall window: the cap again
+  assert.deepEqual(officePanelFit(560, OFFICE_DECO_DRAW_PANEL, 1024).board, { w: 424, h: 528 });
+  // a low window, and a height that is not known yet or broken
+  assert.deepEqual(officePanelFit(560, OFFICE_DECO_DRAW_PANEL, 480).board, { w: 424, h: 384 });
+  for (const unknown of [0, -10, NaN, Infinity]) assert.deepEqual(officePanelFit(560, OFFICE_DECO_DRAW_PANEL, unknown).board, { w: 424, h: 528 }, String(unknown));
+  // while a floor tile is drawn, its laid-out preview stands above the board: the board gives way by that much, never below the normal height
+  const board = officePanelFit(600, OFFICE_DECO_DRAW_PANEL, 664).board;
+  assert.deepEqual(board, { w: 464, h: 494 });
+  assert.deepEqual(officePanelBoardUnder(board, 104), { w: 464, h: 390 });
+  assert.deepEqual(officePanelBoardUnder(board, 400), { w: 464, h: 384 });
+  assert.equal(officePanelBoardUnder(board, 0), board);
+  assert.deepEqual(officePanelBoardUnder(OFFICE_PANEL_BOARD, 104), { w: 256, h: 384 }, 'the normal size is as it was');
+  // the normal size does not look at the height
+  assert.deepEqual(officePanelFit(300, OFFICE_DECO_PANEL, 400).board, { w: 256, h: 384 });
+  assert.match(read('../src/features/office/ui/OfficePanelSize.tsx'), /officePanelFit\(width, spec, viewHeight\), \[width, spec, viewHeight\]/);
+});
+
 test('sample pictures grow by whole steps so the dots stay even: 2x → 3x, 1x → 2x, a picture shown at half size → 1x', () => {
   assert.equal(officePanelThumbScale(2, false), 2);
   assert.equal(officePanelThumbScale(1, false), 1);
@@ -222,6 +242,33 @@ test('saving the panel size does not overwrite a settings file that was there an
   assert.deepEqual(file, { theme: 'dark', officePanelSize: { deco: { wide: true, width: 444 } } });
 });
 
+test('two quick changes are written one after the other: the last one is what stays, even when the first write is slow', async () => {
+  const before = { theme: 'dark', officeSeatNames: true };
+  let file: Record<string, unknown> = { ...before };
+  const order: string[] = [];
+  const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  let slow = 30;
+  const bridge = {
+    load: async () => { order.push('load'); return file; },
+    // the first write takes longer than the second
+    save: async (prefs: Record<string, unknown>) => { const wait = slow; slow = 0; await later(wait); file = prefs; order.push('save'); return true; },
+  };
+  // the button pressed twice: big, and back to normal before the first write is done
+  const answers = await Promise.all([
+    saveOfficePanelSize(bridge, 'deco', { wide: true, width: 480 }, true),
+    saveOfficePanelSize(bridge, 'deco', { wide: false, width: 480 }, true),
+  ]);
+  assert.deepEqual(answers, [true, true]);
+  assert.deepEqual(file, before, 'the panel was left at normal, so nothing says big');
+  assert.deepEqual(order, ['load', 'save', 'load', 'save']);
+  // a write that fails does not hold up the next one
+  slow = 0;
+  const broken = { load: async () => { throw new Error('no'); }, save: bridge.save };
+  const [bad, good] = await Promise.all([saveOfficePanelSize(broken, 'deco', { wide: true, width: 500 }, true), saveOfficePanelSize(bridge, 'deco', { wide: true, width: 520 }, true)]);
+  assert.deepEqual([bad, good], [false, true]);
+  assert.deepEqual(file, { ...before, officePanelSize: { deco: { wide: true, width: 520 } } });
+});
+
 // ── wired into the screen ──
 
 test('the decorating panel has a head with the "see it bigger" button and a grip on its left edge, in both of its faces', () => {
@@ -236,7 +283,7 @@ test('the decorating panel has a head with the "see it bigger" button and a grip
   assert.match(panel, /useOfficePanelSizing\(\{ size, onSize, spec: drawing \? OFFICE_DECO_DRAW_PANEL : OFFICE_DECO_PANEL \}\)/);
   const artSection = read('../src/features/office/ui/OfficeArtSection.tsx');
   assert.match(artSection, /<\/h2>\n\s*\{tools\}\n\s*<button type="button" className="office-deco-btn" onClick=\{\(\) => finish\(false\)\}>/);
-  assert.match(artSection, /<OfficePixelPane editor=\{editor\} art=\{art\} boardMax=\{board\} /);
+  assert.match(artSection, /<OfficePixelPane editor=\{editor\} art=\{art\} boardMax=\{officePanelBoardUnder\(board, tileFor \? officeTilePreviewHeight\(piece\.pixels\) : 0\)\} /);
   // the keys list says how
   assert.match(panel, /<dt>패널 크기<\/dt><dd>&lsquo;크게 보기&rsquo; · 왼쪽 가장자리 끌기<\/dd>/);
   // the screen hands the remembered size in, and hears a change once
@@ -244,6 +291,8 @@ test('the decorating panel has a head with the "see it bigger" button and a grip
   assert.match(view, /<OfficeDecoPanel store=\{store\}[^\n]* size=\{decoSize\} onSize=\{changeDecoSize\} \/>\}/);
   assert.match(view, /if \(!decoSizeTouched\.current\) setDecoSize\(officePanelSizeFromPrefs\(prefs\)\);/);
   assert.match(view, /void saveOfficePanelSize\(\{ load: loadPreferences, save: savePreferences \}, 'deco', next, prefsExisted\.current\)\.then\(\(ok\) => \{\n\s*if \(ok\) prefsExisted\.current = true;\n\s*else say\('패널 크기를 저장하지 못했어요\. 다음에 열면 예전 크기로 보여요\.'\);/);
+  // a size that could not be written is said where the eye is while decorating: the notice goes before the line about the last thing done
+  assert.match(view, /\(editing\n\s*\? <p className="office-hint" role="status">\{notice \|\| edit\?\.message \|\| OFFICE_TOOL_HINTS\[/);
   // the settings file knows the entry
   assert.match(read('../src/services/settingsService.ts'), /officePanelSize\?: \{ deco\?: \{ wide: boolean; width: number \} \};/);
 });
@@ -253,6 +302,13 @@ test('the grip takes the left mouse button only, tells the screen once on releas
   // right and middle buttons and the wheel belong to the stage's view controls: the grip does not start on them
   assert.match(part, /onPointerDown: \(event\) => \{\n[^\n]*\n\s*if \(event\.button !== 0 \|\| !canWiden\) return;/);
   assert.doesNotMatch(part, /onWheel|onContextMenu|onAuxClick/);
+  // the press itself is not swallowed (the app's tooltip closes on mousedown — it would hang over the panel for the whole drag); the focus is held on mousedown
+  const down = /onPointerDown: \(event\) => \{([\s\S]*?)\n    \},/.exec(part)?.[1] ?? '';
+  assert.match(down, /setPointerCapture\(event\.pointerId\)/);
+  assert.doesNotMatch(down, /preventDefault/);
+  assert.match(part, /onMouseDown: \(event\) => event\.preventDefault\(\),/);
+  // the left button is already up (the release was missed): the drag ends instead of following the mouse
+  assert.match(part, /if \(\(event\.buttons & 1\) === 0\) \{ finish\(true\); return; \}\n[\s\S]*?held\.to = officePanelDragWidth\(/);
   // while dragging only the width on screen changes; the one call out is on release, and only when the width really changed
   const move = /onPointerMove: \(event\) => \{([\s\S]*?)\n    \},/.exec(part)?.[1] ?? '';
   assert.match(move, /setDragWidth\(held\.to\);/);
@@ -260,7 +316,10 @@ test('the grip takes the left mouse button only, tells the screen once on releas
   assert.match(part, /if \(commit && held\.to !== held\.from\) onSize\(officePanelSizeDragged\(size, held\.to, spec\)\);/);
   assert.match(part, /onPointerUp: \(\) => finish\(true\),/);
   assert.match(part, /onPointerCancel: \(\) => finish\(false\),/);
-  assert.match(part, /onDoubleClick: \(\) => \{ if \(shown > spec\.base\) onSize\(\{ wide: false, width: size\.width \}\); \},/);
+  assert.match(part, /onDoubleClick: \(\) => \{ if \(shown > spec\.base\) \{ holdView\(\); onSize\(\{ wide: false, width: size\.width \}\); \} \},/);
+  // what was at the top of a scrolled panel stays at the same height while the lists above it re-flow (grip, double click and button alike)
+  assert.equal(part.match(/holdView\(\);/g)?.length, 3);
+  assert.match(part, /panel\.scrollTop \+= held\.el\.getBoundingClientRect\(\)\.top - held\.top;\n[^\n]*\n\s*\}, \[width\]\);/);
   // no timers, no frame loop: the width is measured again only when the office screen is resized
   assert.doesNotMatch(part, /setTimeout|setInterval|requestAnimationFrame/);
   assert.equal(part.match(/new ResizeObserver\(/g)?.length, 1);
@@ -272,6 +331,13 @@ test('the grip takes the left mouse button only, tells the screen once on releas
   assert.match(button, />\n\s*크게 보기\n\s*<\/button>/);
   // the grip is for the mouse; the button does the same for the keyboard and screen readers
   assert.match(part, /className="office-panel-grip" [^\n]*aria-hidden="true">/);
+});
+
+test('the stage is drawn again right where its size changed: dragging the panel does not blink an empty stage', () => {
+  // resizing the canvas wipes it; waiting for the next turn of the loop would put one empty picture on the screen for every step of the drag
+  const stage = read('../src/features/office/render/OfficeStage.ts');
+  const resize = /private resize\(entry\?: ResizeObserverEntry\): void \{([\s\S]*?)\n  \}\n/.exec(stage)?.[1] ?? '';
+  assert.match(resize, /if \(deviceW === this\.deviceW && deviceH === this\.deviceH\) return;[\s\S]*this\.applyView\(\);[\s\S]*if \(this\.loop\) this\.onFrame\(performance\.now\(\), \{ dtMs: 0, realDtMs: 0, time: 0, scale: 0 \}\);\s*$/);
 });
 
 test('the styles: the width changes without any motion, the grip shows the resize cursor, and the big layout re-flows cells instead of leaving empty space', () => {

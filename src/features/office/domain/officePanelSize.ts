@@ -53,6 +53,8 @@ export const OFFICE_PANEL_BOARD = { w: 256, h: 384 } as const;
 /** 크게 볼 때 그림판 옆으로 빠지는 폭: 패널의 안쪽 여백 · 스크롤 막대 · 그림판 테두리 · 색 견본 두 묶음. */
 const BOARD_SIDE = 136;
 const BOARD_MAX_W = 560, BOARD_MAX_H = 528;
+/** 그림판의 위(머리 줄 · 도구 · 굵기 줄)와 아래 테두리가 차지하는 높이. 크게 볼 때 그림판은 사무실 화면의 세로에서 이만큼을 뺀 데까지 커진다. */
+const BOARD_ABOVE = 170;
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
@@ -105,13 +107,19 @@ export function officePanelSizeToggled(size: OfficePanelSize): OfficePanelSize {
   return { wide: !size.wide, width: size.width };
 }
 
-/** 그 폭으로 보일 때 안의 것들이 어떻게 놓일지. */
-export function officePanelFit(width: number, spec: OfficePanelSpec = OFFICE_DECO_PANEL): OfficePanelFit {
+/** 그 폭으로 보일 때 안의 것들이 어떻게 놓일지. viewHeight 는 사무실 화면의 세로(모르면 0 — 그림판의 상한만 본다). */
+export function officePanelFit(width: number, spec: OfficePanelSpec = OFFICE_DECO_PANEL, viewHeight = 0): OfficePanelFit {
   const roomy = finite(width) && width > spec.base;
   if (!roomy) return { roomy: false, four: false, board: OFFICE_PANEL_BOARD };
   const w = Math.max(OFFICE_PANEL_BOARD.w, Math.min(BOARD_MAX_W, Math.round(width) - BOARD_SIDE));
-  // 그림판의 세로는 가로와 같은 비율로 늘되, 창을 넘지 않게 묶는다.
-  return { roomy: true, four: width >= OFFICE_PANEL_FOUR_MIN, board: { w, h: Math.max(OFFICE_PANEL_BOARD.h, Math.min(BOARD_MAX_H, Math.round(w * 1.5))) } };
+  // 그림판의 세로는 가로와 같은 비율로 늘되, 패널을 내리지 않고 그림판이 다 보이는 데까지다(보통일 때보다 작아지지는 않는다).
+  const tall = finite(viewHeight) && viewHeight > 0 ? Math.min(BOARD_MAX_H, Math.floor(viewHeight) - BOARD_ABOVE) : BOARD_MAX_H;
+  return { roomy: true, four: width >= OFFICE_PANEL_FOUR_MIN, board: { w, h: Math.max(OFFICE_PANEL_BOARD.h, Math.min(tall, Math.round(w * 1.5))) } };
+}
+
+/** 그림판 위에 무엇이 더 놓일 때(타일을 그리는 동안의 '이어 붙인 모습') 그 높이만큼 줄인 그림판의 크기. 보통일 때의 세로보다 낮아지지는 않는다. */
+export function officePanelBoardUnder(board: { w: number; h: number }, above: number): { w: number; h: number } {
+  return above > 0 ? { w: board.w, h: Math.max(OFFICE_PANEL_BOARD.h, board.h - Math.ceil(above)) } : board;
 }
 
 /**
