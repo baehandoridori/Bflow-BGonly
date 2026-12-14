@@ -3,6 +3,8 @@
  *
  * - 이동키는 키의 위치(event.code)로 읽는다. 한글 입력 상태에서도 WASD 가 먹는다.
  * - 글자를 치는 칸이나 방향키를 직접 쓰는 조절 칸에 포커스가 있으면 이동키를 받지 않는다. Tab 은 건드리지 않는다.
+ * - Enter 는 채팅(같이 있기가 켜져 있을 때만, isOfficeChatKey)이다. 단, 키보드로 고른 단추 · 링크에 포커스가 있으면 그 단추의 것이다.
+ *   Space 는 무대가 쓰지 않는다(늘 단추의 것이다).
  * - 그리기: 창이 안 보이면 멈춘다. 보이지만 다른 프로그램에서 일하는 중이면 초당 15장. 그 밖에는 모니터에 맞춘다.
  */
 
@@ -88,7 +90,7 @@ export function officeTurnKey(event: { code: string; ctrlKey?: boolean; metaKey?
   return event.code === 'KeyQ' ? -1 : event.code === 'KeyE' ? 1 : null;
 }
 
-type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown } | null | undefined;
+type FocusLike ={ tagName?: string; type?: string; isContentEditable?: boolean; closest?: (selector: string) => unknown; matches?: (selector: string) => boolean } | null | undefined;
 
 /** 방향키나 글자키를 스스로 쓰는 칸들(글자 칸, 고르는 칸, 조절 막대, 목록·메뉴·탭, 그리고 도트 편집기처럼 data-office-keys 를 단 곳). */
 const KEY_OWNERS = 'input,textarea,select,[contenteditable=""],[contenteditable="true"],[role="textbox"],[role="combobox"],[role="searchbox"],[role="spinbutton"],[role="slider"],[role="listbox"],[role="menu"],[role="menubar"],[role="tablist"],[role="radiogroup"],[role="tree"],[role="grid"],dialog,[role="dialog"],[data-office-keys]';
@@ -112,11 +114,54 @@ export type OfficeKeyOwner = 'open' | 'field' | 'stage';
  * 키를 누가 받는가 — 규칙은 이것 하나다(무대의 keydown 이 맨 먼저 이것을 본다):
  *  1) 사무실 위에 무엇이 열려 있으면 그것의 것이다(무대는 보드를 닫는 F 만 본다).
  *  2) 포커스가 키를 스스로 쓰는 칸(글 칸 · 고르는 칸 · 막대 · 방향키로 고르는 묶음 · data-office-keys) 안에 있으면 그 칸의 것이다.
- *  3) 그 밖에는 무대의 것이다 — 포커스가 무대에 있든, 패널의 보통 단추에 있든, 아무 데도 없든. 단추는 Enter · Space 만 쓰고
- *     무대는 그 둘을 쓰지 않으므로, 단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다.
+ *  3) 그 밖에는 무대의 것이다 — 포커스가 무대에 있든, 패널의 보통 단추에 있든, 아무 데도 없든. 단추가 쓰는 키는 Enter · Space 뿐이라,
+ *     단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다. 무대는 그 둘 가운데 Space 는
+ *     쓰지 않고, Enter 는 포커스가 '키보드로 고른' 단추에 있지 않을 때만 쓴다(isOfficeChatKey).
  */
 export function officeKeyOwner(open: boolean, focused: FocusLike): OfficeKeyOwner {
   return open ? 'open' : isOfficeTypingTarget(focused) ? 'field' : 'stage';
+}
+
+/** 누르면 일을 하는 것들: Enter 가 그것을 누른다. */
+const PRESSED_BY_ENTER = 'button,a,summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]';
+
+/**
+ * 채팅을 여는 Enter 인지(무대가 키의 주인이고 꾸미는 중이 아닐 때 묻는다). 한글을 조합하는 중의 Enter · 누르고 있어 되풀이된 것 · 다른
+ * 키와 함께 누른 것은 아니다. 포커스가 **키보드로 고른**(byKeyboard — OfficeFocusPick) 단추 · 링크에 있으면 그 단추의 Enter 다(Tab 으로
+ * '시점'에 가서 Enter 로 연다). 마우스로 누른 뒤 포커스가 남아 있을 뿐인 단추는 세지 않는다 — 그 단추가 Enter 에 또 눌리지 않게 무대가 가져온다.
+ */
+export function isOfficeChatKey(
+  event: { code: string; keyCode?: number; isComposing?: boolean; repeat?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean },
+  focused: FocusLike, byKeyboard: boolean,
+): boolean {
+  if (event.code !== 'Enter' && event.code !== 'NumpadEnter') return false;
+  if (event.isComposing || event.keyCode === 229 || event.repeat || event.shiftKey || isOfficeShortcutChord(event)) return false;
+  return !byKeyboard || !focused?.closest?.(PRESSED_BY_ENTER);
+}
+
+/**
+ * 지금의 포커스를 키보드로 골랐는지. 브라우저의 :focus-visible 을 **포커스가 들어온 순간에** 물어 적어 둔다: 마우스로 누른 단추에 포커스가
+ * 남은 채 아무 키나 누르면 크로미움은 그 키가 오기도 전에 :focus-visible 이라고 말을 바꾼다(앱의 엔진 130 에서 확인 — 누르자마자 친 Enter
+ * 에도). 키가 온 뒤에 물으면 모두 키보드로 고른 것이 된다. 알 수 없으면 키보드로 고른 것으로 친다(고른 단추가 먹지 않는 것보다 낫다).
+ */
+export class OfficeFocusPick {
+  private at: FocusLike = null;
+  private picked = false;
+
+  /** 포커스가 여기로 들어왔다. 이미 있던 곳이면(다른 프로그램에 갔다 오면 같은 곳에 다시 들어온다) 처음에 적은 것 그대로다. */
+  enter(target: FocusLike): void {
+    if (target === this.at) return;
+    this.at = target;
+    try { this.picked = target?.matches?.(':focus-visible') !== false; } catch { this.picked = true; }
+  }
+
+  /** 포커스가 나갔다(창을 떠난 것이 아니라 이 화면 안에서). */
+  leave(): void { this.at = null; }
+
+  byKeyboard(focused: FocusLike): boolean {
+    this.enter(focused);
+    return this.picked;
+  }
 }
 
 /** 글자를 치지 않는 입력 칸(체크 칸·단추·막대 같은 것). 여기에 포커스가 있어도 F 와 Esc 는 패널의 것이다. */
