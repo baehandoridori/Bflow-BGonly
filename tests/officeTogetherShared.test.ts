@@ -4,6 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_ACCESS_CLOSED, OFFICE_CHAT_MAX, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, emptyOfficeSyncFile, officeChatClean, officeMark, officeSyncFileName,
@@ -165,8 +166,10 @@ test('채팅 글: 줄바꿈과 조종 글자는 한 칸 · 이모지도 한 자�
 
 // ─── 이 PC 의 맞춤 표 ───
 
+/** 저장 요청의 번호(UUID) 본보기. */
+const requestId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const FILE = {
-  version: 1, scene: { version: 3, mark: 'aa' }, local: 'bb', pending: ['r1', 'r2'], arts: { 'art-s11-1': [2, 'cc'] },
+  version: 1, scene: { version: 3, mark: 'aa' }, local: 'bb', pending: [requestId(1), requestId(2)], arts: { 'art-s11-1': [2, 'cc'] },
   desk: { version: 1, mark: 'dd', unsent: { items: [{ kind: 'mug', x: 1, z: 2 }], look: { screens: 2 } } }, avatar: { version: 2, mark: 'ee' },
 };
 
@@ -182,7 +185,13 @@ test('맞춤 표: 적은 그대로 읽히고, 한 칸이 상해도 나머지 —
   for (const desk of [{ version: 1, mark: 'dd' }, { version: 1, mark: 'dd', unsent: 'x' }]) assert.deepEqual(readOfficeSyncFile({ ...FILE, desk })!.desk, { version: 1, mark: 'dd' });
   // 어긋난 줄만 빠진다. 답을 못 받은 번호는 새 것 스무 개까지다(서버도 그만큼만 받는다).
   assert.deepEqual(readOfficeSyncFile({ ...FILE, arts: { ...FILE.arts, a: [1], b: ['1', 'x'], c: [1, 2], d: null } })!.arts, FILE.arts);
-  assert.deepEqual(readOfficeSyncFile({ ...FILE, pending: [null, ...Array.from({ length: 25 }, (_, n) => `r${n}`)] })!.pending, Array.from({ length: OFFICE_SYNC_PENDING_MAX }, (_, n) => `r${n + 5}`));
+  assert.deepEqual(readOfficeSyncFile({ ...FILE, pending: [null, ...Array.from({ length: 25 }, (_, n) => requestId(n))] })!.pending, Array.from({ length: OFFICE_SYNC_PENDING_MAX }, (_, n) => requestId(n + 5)));
+  // 앱이 적는 모양(소문자 UUID)이 아닌 번호는 버린다: 하나라도 섞이면 서버가 저장을 통째로 거절하고(22P02), 저장이 되어야 비는 목록이라 영영 못 올린다.
+  const broken = ['', 'r1', requestId(3).slice(1), `${requestId(3)}0`, ` ${requestId(3)}`, `${requestId(3)}\n`, requestId(3).replace(/-/g, ''), randomUUID().replace(/^./, 'G'), '00000000-0000-4000-8000-00000000000A'];
+  const real = randomUUID();
+  assert.deepEqual(readOfficeSyncFile({ ...FILE, pending: [...broken, real] })!.pending, [real]);
+  // 버린 줄이 스무 자리를 차지하지 않는다.
+  assert.deepEqual(readOfficeSyncFile({ ...FILE, pending: [real, ...Array(OFFICE_SYNC_PENDING_MAX).fill('r1')] })!.pending, [real]);
 });
 
 test('맞춤 표: 빈 표는 부를 때마다 새것이고, 파일 이름은 배치 파일과 같은 규칙이다', () => {

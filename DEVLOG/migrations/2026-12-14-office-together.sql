@@ -261,8 +261,9 @@ BEGIN
   IF jsonb_typeof(v_have) <> 'object' OR octet_length(v_have::TEXT) > 40000 THEN
     RAISE EXCEPTION '사무실 읽기 요청이 올바르지 않아요.' USING ERRCODE = '22023';
   END IF;
+  -- 배치 줄을 쥔 채 읽는다: 문장마다 새 순간을 보므로, 그사이 저장이 끼어들면 '옛 배치와 새 그림 목록'이 한 답에 실린다(저장은 같은 줄을 FOR UPDATE 로 쥔다).
+  SELECT * INTO l FROM public.office_layout WHERE id = 1 FOR SHARE;
   v_access := public.office_access_of(v_user);
-  SELECT * INTO l FROM public.office_layout WHERE id = 1;
   IF l.version IS NULL THEN v_scene := jsonb_build_object('version', 0);
   ELSE
     v_scene := jsonb_build_object('version', l.version, 'format', l.format, 'savedAt', l.updated_at,
@@ -294,7 +295,9 @@ END $$;
 -- p_request_id: 이번 요청의 번호(앱이 만든 UUID). 같은 번호가 다시 오면 다시 쓰지 않고 지금 번호로 답한다.
 -- p_unanswered: 앞서 보냈는데 답을 못 받은 요청들. 서버의 마지막 저장이 그중 하나면 '내가 쓴 것 위에 이어 쓰는 것'이라 받아들인다.
 -- 둘 다 아니면 PT409 — 다른 PC 에서 먼저 바뀐 것이다(늦게 도착한 옛 요청도 여기서 걸린다).
--- p_arts: 새로 그렸거나 고친 그림만 [{"id","data"}]. p_drop: 지운 그림의 id. 달라진 것이 없으면 번호도 신호도 그대로다.
+-- p_arts: 새로 그렸거나 고친 그림만 [{"id","data"}]. p_drop: 지운 그림의 id.
+-- 달라진 것이 없으면 번호도 신호도 그대로다. 단 p_unanswered 가 있으면 같은 내용이어도 번호를 올린다: 아직 길에 있는 그 요청이 나중에 닿아도
+-- 옛 번호가 되어 PT409 로 걸린다(번호를 그대로 두면 받아들여져, 그사이 되돌린 편집이 묻지 않고 살아난다).
 CREATE OR REPLACE FUNCTION public.office_session_scene_save(
   p_session_token TEXT, p_expected_version INTEGER, p_request_id UUID, p_unanswered UUID[], p_format INTEGER, p_layout JSONB, p_arts JSONB, p_drop TEXT[])
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -321,7 +324,7 @@ BEGIN
       RAISE EXCEPTION '더 새로운 버전에서 저장한 사무실이에요. 앱을 업데이트한 뒤에 꾸며 주세요.' USING ERRCODE = '22023';
     END IF;
     v_next := COALESCE(cur.version, 0) + 1;
-    v_changed := cur.version IS NULL OR cur.format <> p_format OR cur.layout <> p_layout;
+    v_changed := cur.version IS NULL OR cur.format <> p_format OR cur.layout <> p_layout OR COALESCE(array_length(p_unanswered, 1), 0) > 0;
 
     FOR v_art IN SELECT value FROM jsonb_array_elements(v_arts) LOOP
       v_id := v_art->>'id'; v_data := v_art->>'data';

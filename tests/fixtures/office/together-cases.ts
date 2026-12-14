@@ -130,6 +130,7 @@ export function togetherCases(people: TogetherPeople): TogetherChapter[] {
         { what: '방이 하나도 없는 배치', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[11], expected: 6, format: 2, layout: { ...togetherLayout(3), rooms: [] } }), fails: BAD_SCENE },
         { what: '형식 번호가 다른 배치', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[11], expected: 6, format: 2, layout: { ...togetherLayout(3), version: 2 } }), fails: BAD_SCENE },
         { what: '답을 못 받은 요청이 스물을 넘는다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[11], expected: 6, format: 2, unanswered: Array.from({ length: 21 }, () => randomUUID()) }), fails: BAD_SCENE },
+        { what: '400,000바이트를 넘는 배치', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[11], expected: 6, format: 2, layout: { ...togetherLayout(3), note: 'y'.repeat(400_000) } }), fails: BAD_SCENE },
         { what: '거절된 저장은 아무것도 바꾸지 않았다', call: 'access', who: 'owner', see: (a) => assert.equal(a.version, 6) },
       ],
     },
@@ -169,6 +170,7 @@ export function togetherCases(people: TogetherPeople): TogetherChapter[] {
         { what: '소품 열하나', call: 'me_save', who: 'alice', args: () => ['desk', { items: Array.from({ length: 11 }, () => ({ kind: 'mug', x: 0, z: 0 })) }], fails: BAD_DESK },
         { what: '크기가 다른 소품 그림', call: 'me_save', who: 'alice', args: () => ['desk', { items: [], arts: [{ id: 'drawn-1', data: 'A'.repeat(1364) }] }], fails: BAD_DESK },
         { what: '소품 목록이 없는 책상', call: 'me_save', who: 'alice', args: () => ['desk', { look: {} }], fails: BAD_DESK },
+        { what: '24,000바이트를 넘는 책상', call: 'me_save', who: 'alice', args: () => ['desk', { items: [], look: { note: 'y'.repeat(24_000) } }], fails: BAD_DESK },
         { what: '한 장이 모자란 캐릭터', call: 'me_save', who: 'alice', args: () => ['avatar', { ...togetherAvatar('A'), R: 'A' }], fails: BAD_AVATAR },
         { what: '모르는 칸에 저장', call: 'me_save', who: 'alice', args: () => ['seat', {}], fails: refused('저장할 내용의 모양이 올바르지 않아요.') },
         { what: '주인이 읽는다: 바뀐 사람의 본문', call: 'sync', who: 'owner', args: () => [{ scene: 6, pending: [], arts: { [A]: 5 }, people: {} }], see: (a) => {
@@ -252,6 +254,21 @@ export function togetherCases(people: TogetherPeople): TogetherChapter[] {
         { what: '예순한 장째', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[13], expected: 7, layout: togetherLayout(2), format: 2, arts: [art('art-f11-60', 'A')] }), fails: refused('그림은 60개까지 만들 수 있어요.') },
         { what: '하나 지우며 하나 더하기', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[13], expected: 7, layout: togetherLayout(2), format: 2, arts: [art('art-f11-60', 'A')], drop: [A] }), signals: ['scene'],
           see: (a) => assert.deepEqual([a.version, Object.keys(a.arts).length, a.arts['art-f11-60'], A in a.arts], [8, 60, 8, false]) },
+      ],
+    },
+    {
+      // 저장이 길에서 늦는 사이에 되돌리기를 눌러 서버와 같은 내용을 다시 보내는 길이다. 그 답이 '바뀐 것 없음'으로 끝나면
+      // 늦은 저장의 expected 가 아직 맞는 번호라서, 되돌린 편집이 묻지 않고 살아난다.
+      title: '답을 못 받은 저장이 남아 있으면 같은 내용이어도 번호가 오른다: 늦게 도착한 그 저장은 늘 PT409',
+      steps: [
+        { what: '저장 하나(r14)가 길에서 늦는 사이에 되돌려서 서버와 같은 내용을 보낸다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[15], expected: 8, unanswered: [r[14]], layout: togetherLayout(2), format: 2 }), signals: ['scene'],
+          see: (a) => assert.deepEqual([a.version, a.arts['art-f11-60']], [9, 8], '그림의 번호는 그대로다') },
+        { what: 'r14 가 이제 도착한다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[14], expected: 8, layout: togetherLayout(5), format: 2 }), fails: CONFLICT },
+        { what: '답만 잃은 저장(r16): 서버에는 닿았다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[16], expected: 9, layout: togetherLayout(3), format: 2 }), signals: ['scene'], see: (a) => assert.equal(a.version, 10) },
+        { what: 'r16 위에 이어 쓰는 저장(r17)이 늦는 사이에 r16 과 같은 내용을 또 보낸다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[18], expected: 9, unanswered: [r[16], r[17]], layout: togetherLayout(3), format: 2 }), signals: ['scene'], see: (a) => assert.equal(a.version, 11) },
+        { what: 'r17 이 이제 도착한다', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[17], expected: 9, unanswered: [r[16]], layout: togetherLayout(4), format: 2 }), fails: CONFLICT },
+        { what: '답을 다 받은 뒤의 같은 내용: 다시 번호도 신호도 그대로', call: 'scene_save', who: 'owner', args: () => save({ requestId: r[19], expected: 11, layout: togetherLayout(3), format: 2 }), see: (a) => assert.equal(a.version, 11) },
+        { what: '되돌린 배치가 남아 있다', call: 'sync', who: 'owner', args: () => [{ scene: 8, pending: [], arts: {}, people: {} }], see: (a) => assert.deepEqual([a.scene.version, a.scene.layout], [11, togetherLayout(3)]) },
       ],
     },
   ];

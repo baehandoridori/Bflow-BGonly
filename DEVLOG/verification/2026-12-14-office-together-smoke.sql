@@ -8,6 +8,10 @@
 -- 되돌려지므로 신호도 나가지 않는다. 실행한 뒤 'idle in transaction' 이 0 인지 본다:
 --   SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%';
 
+-- 기다리는 한도는 DO 앞에 둔다: 이미 돌고 있는 문장 안에서 바꾼 statement_timeout 은 그 문장에 걸리지 않는다.
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '45s';
+
 DO $smoke$
 DECLARE
   owner_id TEXT := 'fcc4b438-2696-4e88-a03f-d6f34e73e08f';
@@ -16,11 +20,9 @@ DECLARE
   t_owner TEXT; t_a TEXT; t_b TEXT;
   base INTEGER; v1 INTEGER; room1 TEXT; room2 TEXT; r1 UUID := gen_random_uuid(); r2 UUID := gen_random_uuid(); c1 UUID := gen_random_uuid();
   art TEXT := repeat('A', 5462) || '=='; pose TEXT := repeat('A', 8192);
-  res JSONB; bad TEXT; code TEXT; call TEXT;
+  arts JSONB; res JSONB; bad TEXT; code TEXT; call TEXT;
   lay JSONB := '{"version":1,"rooms":[{"id":"r1"}],"props":[],"wallItems":[],"spawn":{"x":1,"z":1,"dir":"D"}}'::JSONB;
 BEGIN
-  SET LOCAL lock_timeout = '3s';
-  SET LOCAL statement_timeout = '45s';
   a_id := 'smoke-a-' || tag; b_id := 'smoke-b-' || tag;
   t_owner := replace(gen_random_uuid()::TEXT || gen_random_uuid()::TEXT, '-', '');
   t_a := replace(gen_random_uuid()::TEXT || gen_random_uuid()::TEXT, '-', '');
@@ -35,6 +37,8 @@ BEGIN
     SELECT encode(sha256(convert_to(x.t, 'UTF8')), 'hex'), x.u, now() + interval '5 minutes' FROM (VALUES (t_owner, owner_id), (t_a, a_id), (t_b, b_id)) x(t, u);
   SELECT COALESCE((SELECT l.version FROM public.office_layout l WHERE l.id = 1), 0) INTO base;
   IF base > 0 THEN SELECT l.layout || jsonb_build_object('smoke', tag) INTO lay FROM public.office_layout l WHERE l.id = 1; END IF;
+  -- 시험 그림 한 장. 그림 칸(60장)이 이미 찼으면 싣지 않는다.
+  IF (SELECT count(*) FROM public.office_arts) < 60 THEN arts := jsonb_build_array(jsonb_build_object('id', 'art-s11-999999', 'data', art)); END IF;
 
   SET LOCAL ROLE anon;
   IF current_user <> 'anon' THEN RAISE EXCEPTION 'SMOKE: anon 이 아니다'; END IF;
@@ -68,9 +72,9 @@ BEGIN
   res := public.office_session_viewer_set(t_owner, a_id, true); room1 := res->>'room';
   IF NOT res->'people' ? a_id THEN RAISE EXCEPTION 'SMOKE: 명단에 안 들어갔다'; END IF;
   IF base = 0 AND (public.office_session_access(t_a)->>'allowed')::BOOLEAN THEN RAISE EXCEPTION 'SMOKE: 첫 배치 전에 손님에게 열렸다'; END IF;
-  res := public.office_session_scene_save(t_owner, base, r1, NULL, GREATEST(1, COALESCE((public.office_session_sync(t_owner, '{}')->'scene'->>'format')::INTEGER, 1)), lay, jsonb_build_array(jsonb_build_object('id', 'art-s11-999999', 'data', art)), NULL);
+  res := public.office_session_scene_save(t_owner, base, r1, NULL, GREATEST(1, COALESCE((public.office_session_sync(t_owner, '{}')->'scene'->>'format')::INTEGER, 1)), lay, arts, NULL);
   v1 := (res->>'version')::INTEGER;
-  IF v1 <> base + 1 OR NOT res->'arts' ? 'art-s11-999999' THEN RAISE EXCEPTION 'SMOKE: 첫 저장이 다르다 %', res->'version'; END IF;
+  IF v1 <> base + 1 OR (res->'arts' ? 'art-s11-999999') <> (arts IS NOT NULL) THEN RAISE EXCEPTION 'SMOKE: 첫 저장이 다르다 %', res->'version'; END IF;
   -- 같은 요청이 또 와도 한 번, 답을 못 받은 뒤의 이어 쓰기는 통하고, 늦은 옛 요청은 충돌이다.
   IF (public.office_session_scene_save(t_owner, base, r1, NULL, 99, lay, NULL, NULL)->>'version')::INTEGER <> v1 THEN RAISE EXCEPTION 'SMOKE: 같은 요청이 두 번 쓰였다'; END IF;
   res := public.office_session_scene_save(t_owner, base, r2, ARRAY[r1], 99, lay || '{"smoke2":1}', NULL, ARRAY['art-s11-999999']);

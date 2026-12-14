@@ -132,6 +132,7 @@ export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
 /**
  * 배치 저장. expected 는 마지막으로 맞춘 번호(없으면 0), requestId 는 이번 요청의 번호(UUID), unanswered 는 앞서 보냈는데 답을 못 받은
  * 요청들이다. arts 는 새로 그렸거나 고친 그림만, drop 은 지운 그림의 id.
+ * 내용이 서버와 같으면 번호도 신호도 그대로지만, unanswered 가 있으면 같은 내용이어도 번호가 오른다(늦게 도착할 그 요청이 충돌로 걸리게).
  */
 export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: { id: string; data: string }[]; drop: string[] }
 /** arts: 저장한 뒤 서버에 있는 그림 전부의 번호(바뀐 때의 배치 번호). */
@@ -215,7 +216,7 @@ export interface OfficeSyncFile {
   scene: { version: number; mark: string } | null;
   /** 이 앱이 마지막으로 배치 · 그림 파일에 쓴 내용의 표식. 지금 파일과 다르면 다른 것(옛 버전 · 개발용 앱 · 사람의 손)이 고쳐 쓴 것이다. */
   local: string | null;
-  /** 보냈는데 답을 못 받은 저장의 번호(새 것이 뒤, 20개까지). */
+  /** 보냈는데 답을 못 받은 저장의 번호(UUID, 새 것이 뒤, 20개까지). 저장이 성공했을 때만 비운다. */
   pending: string[];
   /** 맞춘 그림: id → [서버 번호, 표식]. */
   arts: Record<string, [number, string]>;
@@ -238,7 +239,7 @@ export function readOfficeSyncFile(value: unknown): OfficeSyncFile | null {
   const file = emptyOfficeSyncFile(), desk = isRecord(value.desk) ? value.desk : {};
   file.scene = readSynced(value.scene);
   if (typeof value.local === 'string') file.local = value.local;
-  if (Array.isArray(value.pending)) file.pending = value.pending.filter((id): id is string => typeof id === 'string').slice(-OFFICE_SYNC_PENDING_MAX);
+  if (Array.isArray(value.pending)) file.pending = value.pending.filter(isRequestId).slice(-OFFICE_SYNC_PENDING_MAX);
   if (isRecord(value.arts)) file.arts = Object.fromEntries(Object.entries(value.arts).filter(isSyncedArt).map(([id, [version, mark]]) => [id, [version, mark]]));
   file.desk = readSynced(desk) ?? file.desk;
   const unsent = desk.unsent === null ? null : readOfficePersonDesk(desk.unsent) ?? undefined;
@@ -267,6 +268,10 @@ function isCount(value: unknown): value is number {
 }
 function isCountPair(value: unknown): value is [number, number] {
   return Array.isArray(value) && value.length === 2 && value.every(isCount);
+}
+/** 저장 요청의 번호: crypto.randomUUID() 가 만드는 소문자 UUID. 다른 글자가 하나라도 섞이면 서버가 저장을 통째로 거절한다(22P02). */
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 }
 function isPiece(value: unknown): value is { id: string; data: string } {
   return isRecord(value) && typeof value.id === 'string' && typeof value.data === 'string';

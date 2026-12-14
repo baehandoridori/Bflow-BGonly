@@ -239,6 +239,52 @@ test('실제 실행: 신호가 실패해도 저장은 남고, 표의 제약도 �
   } finally { await db.close(); }
 });
 
+test('실제 실행: 겹침을 막는 잠금을 실제로 쥔다 — 읽기와 배치 저장은 배치 줄, 책상은 내 줄, 채팅은 설정 줄과 채팅의 줄 세우기', { skip: !runtime }, async () => {
+  // 접속이 하나라 두 사람이 겹치는 모습은 볼 수 없다. 대신 거래를 열어 둔 채 부르고, 그 거래가 무엇을 쥐었는지 본다.
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    const { owned, call } = await handsOn(db);
+    await call('scene_save', 'owner', 0, randomUUID(), null, 1, togetherLayout(1), null, null);
+    await call('me_save', 'owner', 'desk', { items: [] });
+    const held = async (run: () => Promise<unknown>) => {
+      await db.exec('BEGIN');
+      try {
+        await run();
+        return (await owned(`SELECT (SELECT xmax = pg_current_xact_id()::xid FROM office_layout) AS layout, (SELECT xmax = pg_current_xact_id()::xid FROM office_people) AS desk,
+          (SELECT xmax = pg_current_xact_id()::xid FROM office_settings) AS settings, (SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory') AS advisory`))[0];
+      } finally { await db.exec('ROLLBACK'); }
+    };
+    const none = { layout: false, desk: false, settings: false, advisory: 0 };
+    assert.deepEqual(await held(() => call('access', 'owner')), none, '출입을 묻는 것은 아무것도 쥐지 않는다');
+    assert.deepEqual(await held(() => call('sync', 'owner', {})), { ...none, layout: true });
+    // 저장 둘은 바뀐 것이 없는 저장으로 본다: 줄을 고쳐서가 아니라 먼저 쥐어서 남은 자국이어야 한다.
+    assert.deepEqual(await held(() => call('scene_save', 'owner', 1, randomUUID(), null, 1, togetherLayout(1), null, null)), { ...none, layout: true });
+    assert.deepEqual(await held(() => call('me_save', 'owner', 'desk', { items: [] })), { ...none, desk: true });
+    assert.deepEqual(await held(() => call('chat_send', 'owner', randomUUID(), '줄')), { ...none, settings: true, advisory: 1 });
+  } finally { await db.close(); }
+});
+
+test('실제 실행: 채팅의 하루는 서울의 자정에 바뀌고(접속의 시간대와 상관없이), 한 번에 가장 새 200줄까지 온다', { skip: !runtime }, async () => {
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    const { owned, call } = await handsOn(db);
+    const bodies = async () => (await call('chat_read', 'owner', 0)).lines.map((line: { body: string }) => line.body);
+    for (const zone of ['UTC', 'Asia/Seoul', 'America/New_York']) {
+      await db.exec(`SET timezone = '${zone}'`);
+      await owned(`INSERT INTO office_chat(client_id, user_id, user_name, body, created_at)
+        SELECT gen_random_uuid(), 'alice', '앨리스', x.body, (now() AT TIME ZONE 'Asia/Seoul')::date::timestamp AT TIME ZONE 'Asia/Seoul' - x.before
+        FROM (VALUES ('어제의 끝', interval '1 microsecond'), ('오늘의 첫', interval '0')) x(body, before)`);
+      assert.deepEqual(await bodies(), ['오늘의 첫'], zone);
+      await owned('DELETE FROM office_chat');
+    }
+    assert.equal((await call('chat_read', 'owner', 0)).day, new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date()));
+    await owned("INSERT INTO office_chat(client_id, user_id, user_name, body) SELECT gen_random_uuid(), 'alice', '앨리스', '줄 ' || n FROM generate_series(1, 250) n");
+    assert.deepEqual(await bodies(), Array.from({ length: 200 }, (_, n) => `줄 ${n + 51}`));
+  } finally { await db.close(); }
+});
+
 test('실제 실행: 확인 글 — 예행(서버 글에 붙여 한 묶음)과 적용 뒤 모두 끝까지 가고, 아무것도 남기거나 바꾸지 않는다', { skip: !runtime }, async () => {
   const passed = { message: /^OFFICE SMOKE OK/ };
   const db = await boot();
@@ -266,6 +312,11 @@ test('실제 실행: 확인 글 — 예행(서버 글에 붙여 한 묶음)과 �
     await assert.rejects(db.exec(smoke), passed);
     assert.equal(await data(), before);
     await db.exec('UPDATE office_settings SET live = false');
+    before = await data();
+    await assert.rejects(db.exec(smoke), passed);
+    assert.equal(await data(), before);
+    // 그림이 예순 장 찬 사무실에서도 끝까지 간다(시험 그림을 더할 자리가 없다).
+    await db.query('INSERT INTO office_arts(id, version, data) SELECT $1 || n, 1, $2 FROM generate_series(1, 59) n', ['art-s11-', togetherArt('art-s11-1', 'A').data]);
     before = await data();
     await assert.rejects(db.exec(smoke), passed);
     assert.equal(await data(), before);

@@ -102,6 +102,7 @@ test('서버 글의 사람과 숫자가 앱의 것과 같다: 주인 · 채팅 �
   assert.ok(sql.includes(`CHECK (length(body) BETWEEN 1 AND ${OFFICE_CHAT_MAX})`) && sql.includes(`length(v_body) > ${OFFICE_CHAT_MAX} THEN`) && sql.includes(`채팅은 ${OFFICE_CHAT_MAX}자까지`));
   assert.ok(sql.includes(`COALESCE(array_length(p_unanswered, 1), 0) > ${OFFICE_SYNC_PENDING_MAX}`));
   assert.ok(sql.includes(`(SELECT count(*) FROM public.office_arts) > ${OFFICE_MAX_ARTS} THEN`) && sql.includes(`그림은 ${OFFICE_MAX_ARTS}개까지`));
+  assert.ok(smoke.includes(`IF (SELECT count(*) FROM public.office_arts) < ${OFFICE_MAX_ARTS} THEN arts := `), '확인 글은 자리가 있으면 시험 그림을 싣는다');
   assert.ok(sql.includes(`p_layout->'version' IS DISTINCT FROM '${OFFICE_LAYOUT_VERSION}'::JSONB`));
   assert.ok(sql.includes(`jsonb_array_length(v_value->'items') > ${OFFICE_MY_DESK_MAX_ITEMS}`));
   assert.ok(sql.includes(`jsonb_array_length(v_value->'arts') > ${OFFICE_MAX_DESK_ARTS}`));
@@ -114,6 +115,31 @@ test('서버 글의 사람과 숫자가 앱의 것과 같다: 주인 · 채팅 �
   for (const [tw, th] of [[1, 1], [1, 2], [2, 1], [2, 2]]) assert.equal(Math.ceil(tw * th * 4096 / 3) * 4, size(`art-s${tw}${th}-1`));
   assert.match(sql, /ceil\(substr\(v_id, 6, 1\)::INTEGER \* substr\(v_id, 7, 1\)::INTEGER \* 4096 \/ 3\.0\)::INTEGER \* 4/);
   assert.equal(sql.split("'^art-[sf][12][12]-[1-9][0-9]{0,5}$'").length - 1, 2);
+});
+
+test('서버 글의 잠금과 한도: 겹침은 실행해 볼 수 없으므로 글자로 쥔다 — 하나라도 빠지면 여기서 실패한다', () => {
+  assert.match(sql.trimStart(), /^SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '45s';\n/);
+  // 읽기: 배치 줄을 먼저 쥐고 나서 출입 · 그림 · 사람을 읽는다. 그사이 저장이 끼어들어 '옛 배치와 새 그림'이 한 답에 실리지 않게.
+  const sync = functionBody('office_session_sync'), lock = sync.indexOf('SELECT * INTO l FROM public.office_layout WHERE id = 1 FOR SHARE;');
+  assert.ok(lock > 0);
+  for (const later of ['public.office_access_of(', 'public.office_arts', 'public.office_people']) assert.ok(sync.indexOf(later) > lock, later);
+  assert.equal(sync.split('public.office_layout ').length - 1, 1, '배치는 한 번만 읽는다');
+  // 저장 둘과 채팅: 견주기 전에 줄을 쥔다.
+  const before = (name: string, first: string, then: string) => {
+    const body = functionBody(name);
+    assert.ok(body.includes(first), `${name}: ${first}`);
+    assert.ok(body.indexOf(first) < body.indexOf(then), `${name}: ${then}`);
+  };
+  before('office_session_scene_save', 'SELECT * INTO cur FROM public.office_layout WHERE id = 1 FOR UPDATE;', 'IF cur.request_id IS DISTINCT FROM p_request_id');
+  before('office_session_me_save', 'SELECT * INTO p FROM public.office_people t WHERE t.user_id = v_user FOR UPDATE;', 'IF p.desk_version > 0');
+  before('office_session_chat_send', 'FROM public.office_settings s WHERE s.id = 1 FOR SHARE)', 'pg_advisory_xact_lock(');
+  before('office_session_chat_send', "PERFORM pg_advisory_xact_lock(hashtext('public.office_chat'));", 'FROM public.office_chat WHERE client_id');
+  // 크기와 줄 수, 그리고 하루의 경계(서울의 자정).
+  assert.ok(functionBody('office_session_scene_save').includes('octet_length(p_layout::TEXT) > 400000'));
+  assert.ok(functionBody('office_session_me_save').includes('octet_length(v_value::TEXT) > 24000'));
+  assert.ok(functionBody('office_session_sync').includes('octet_length(v_have::TEXT) > 40000'));
+  assert.ok(functionBody('office_chat_page').includes('ORDER BY c.id DESC LIMIT 200)'));
+  assert.ok(functionBody('office_chat_page').includes("WHERE created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul';"));
 });
 
 test('되돌리기 글은 마이그레이션 폴더에 없고, 서버 글이 만든 것만 빠짐없이 지운다', () => {
@@ -140,6 +166,9 @@ test('세 글이 서로의 이름을 맞게 적고, 확인 글에는 명시한 B
     // 거래를 여닫는 문장이 없다: 한 묶음으로 실행되고, 실패하면 통째로 되돌려진다(BEGIN; 은 오류 때 잠금을 쥔 채 남는다).
     assert.doesNotMatch(code(text), /\bBEGIN\s*(?:;|TRANSACTION|WORK)|\bSTART\s+TRANSACTION\b|\bCOMMIT\b|\bROLLBACK\b/i);
   }
+  // 기다리는 한도는 DO 앞에 건다: 이미 돌고 있는 문장 안에서 바꾼 statement_timeout 은 그 문장에 걸리지 않는다.
+  assert.match(code(smoke).trimStart(), /^SET LOCAL lock_timeout = '3s';\nSET LOCAL statement_timeout = '45s';\s+DO \$smoke\$\n/);
+  assert.equal((code(smoke).match(/_timeout\b/g) ?? []).length, 2);
   assert.match(smoke, /SET LOCAL ROLE anon;/);
   assert.match(code(smoke).trimEnd(), /RAISE EXCEPTION 'OFFICE SMOKE OK [^']*', long_id;\s*END \$smoke\$;$/);
   assert.doesNotMatch(code(smoke), /EXCEPTION WHEN OTHERS THEN NULL/i);
