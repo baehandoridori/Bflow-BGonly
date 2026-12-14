@@ -1,0 +1,229 @@
+/**
+ * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟을 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
+ * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
+ * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
+ *
+ * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
+ * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
+ * - 다시 부르는 반복은 없다. 다른 함수의 42501(명단에서 빠졌는지, 로그인이 끝났는지)을 가리는 일은 부르는 쪽(officeServerIpc.ts)이 한다.
+ * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
+ */
+import { supabase } from './supabase';
+import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
+import {
+  OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, officeChatClean, readOfficeAccess, readOfficeChatLine, readOfficeChatPage,
+  readOfficeSceneSaved, readOfficeSync,
+  type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
+  type OfficeSyncHave, type OfficeWhy,
+} from '../src/shared/officeTogether';
+
+type RpcError = { code?: string; message?: string };
+export interface OfficeServerRpcClient {
+  rpc(name: string, args: Record<string, unknown>): { abortSignal(signal: AbortSignal): PromiseLike<{ data: unknown; error: RpcError | null }> };
+}
+export interface OfficeServerSessionResolver {
+  tokenFor(actorId: string): string;
+}
+/** 왜 부르나. auto 앱이 스스로 읽는 것 · person 사람이 한 일(저장 · 보내기 · '다시') · must 문과 상관없이 한 번 물어야 하는 것. */
+export type OfficeAsker = 'auto' | 'person' | 'must';
+/** 요청 문(officeServerIpc.ts 의 createOfficeRequestGate). 보내도 되면 null, 아니면 화면에 보일 까닭. lane 은 스스로 읽는 것의 줄 이름. */
+export type OfficeRequestEnter = (who: OfficeAsker, lane: string) => Promise<string | null>;
+/** 안 된 답. */
+export type OfficeNo = Extract<OfficeAnswer<never>, { ok: false }>;
+export function officeNo(why: OfficeWhy, message: string): OfficeNo {
+  return { ok: false, why, message };
+}
+/** 안 된 답인가. 메인의 타입 검사는 엄격하지 않아 answer.ok 만으로는 갈라지지 않는다. */
+export function isOfficeNo(answer: object): answer is OfficeNo {
+  return (answer as { ok?: unknown }).ok === false;
+}
+
+export const OFFICE_SERVER_TIMEOUT_MS = 15_000;
+/** 서버의 까닭을 그대로 쓰지 않는 자리의 글. 서버가 사람이 읽을 글로 답하는 것(22023 · PT409 · 명단)은 그 글을 그대로 넘긴다. */
+export const OFFICE_SERVER_SAYS = {
+  notReady: '서버에 같이 있기 자리가 아직 준비되지 않았어요.',
+  signIn: '로그인 세션이 필요합니다. 다시 로그인해 주세요.',
+  denied: '지금은 사무실을 볼 수 없어요.',
+  conflict: '다른 곳에서 먼저 바뀌었어요.',
+  offline: '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.',
+  request: '보내려던 내용의 모양이 올바르지 않아요.',
+  viewer: '고를 사람이 올바르지 않아요.',
+  live: '켤지 끌지가 올바르지 않아요.',
+  art: '저장할 그림의 모양이 올바르지 않아요.',
+  desk: '저장할 책상의 모양이 올바르지 않아요.',
+  avatar: '저장할 캐릭터의 모양이 올바르지 않아요.',
+  chat: '채팅은 200자까지 쓸 수 있어요.',
+} as const;
+
+let sessionResolver: OfficeServerSessionResolver = { tokenFor() { throw new Error(OFFICE_SERVER_SAYS.signIn); } };
+/** main 이 SessionManager 를 이은 뒤 한 번 부른다. 테스트는 createOfficeServerStore 에 직접 넣는다. */
+export function setOfficeServerSessionTokenResolver(resolver: OfficeServerSessionResolver): void {
+  sessionResolver = resolver;
+}
+
+/**
+ * 서버의 오류 번호 → 까닭. 모르는 번호(잠깐의 서버 사정 · 통신 실패)는 offline 이다 — '볼 수 없다'로 읽으면 잠깐의 일로 화면이 닫힌다.
+ * 42501 은 출입 함수에서는 로그인이 끝났다는 뜻 하나지만, 다른 함수에서는 명단에서 빠진 것일 수도 있다.
+ */
+function refusal(error: RpcError, access: boolean): OfficeNo {
+  const code = error.code ?? '', says = error.message ?? '';
+  if (['42P01', 'PGRST205', '42883', 'PGRST202'].includes(code)) return officeNo('not-ready', OFFICE_SERVER_SAYS.notReady);
+  if (code === '42501') return access ? officeNo('sign-in', OFFICE_SERVER_SAYS.signIn) : officeNo('denied', says || OFFICE_SERVER_SAYS.denied);
+  if (code === 'PT409') return officeNo('conflict', says || OFFICE_SERVER_SAYS.conflict);
+  if (code === '22023') return officeNo('refused', says || OFFICE_SERVER_SAYS.request);
+  // 값의 모양이 어긋났다는 나머지 번호(22P02 · 22003 · 23514 …). 서버의 글이 영어라 우리 글로 바꾼다.
+  if (/^2[23]/.test(code)) return officeNo('refused', OFFICE_SERVER_SAYS.request);
+  return officeNo('offline', OFFICE_SERVER_SAYS.offline);
+}
+
+export function createOfficeServerStore(
+  client: OfficeServerRpcClient = supabase,
+  session: OfficeServerSessionResolver = { tokenFor: (actorId) => sessionResolver.tokenFor(actorId) },
+  enter: OfficeRequestEnter = async () => null,
+) {
+  /**
+   * 한 번 부른다. read 가 null 이면 답의 모양이 어긋난 것이다 — 서버에는 닿았으니 offline 이 아니고(실시간을 끄지 않는다), 보일 글도 없는
+   * 조용한 실패다(refused · 빈 글). 받는 쪽은 기억해 둔 것을 지우지 않는다.
+   */
+  async function ask<T>(actorId: string, who: OfficeAsker, name: string, args: Record<string, unknown>, read: (data: unknown) => T | null): Promise<OfficeAnswer<T>> {
+    const tokenNow = () => { try { return session.tokenFor(actorId); } catch { return null; } };
+    if (tokenNow() === null) return officeNo('sign-in', OFFICE_SERVER_SAYS.signIn); // 토큰이 없으면 문 앞에서 기다릴 것도 없다
+    try {
+      const held = await enter(who, name);
+      if (held !== null) return officeNo('held', held);
+      const token = tokenNow(); // 문 앞에서 기다리는 사이 계정이 바뀌었을 수 있다
+      if (token === null) return officeNo('sign-in', OFFICE_SERVER_SAYS.signIn);
+      const { data, error } = await client.rpc(name, { p_session_token: token, ...args }).abortSignal(AbortSignal.timeout(OFFICE_SERVER_TIMEOUT_MS));
+      if (error) return refusal(error, name === 'office_session_access');
+      const value = read(data);
+      return value === null ? officeNo('refused', '') : { ok: true, value };
+    } catch {
+      return officeNo('offline', OFFICE_SERVER_SAYS.offline);
+    }
+  }
+  const refused = async (message: string): Promise<OfficeNo> => officeNo('refused', message);
+  /** 주인만 부르는 둘의 답은 늘 '들어올 수 있음'이다. 아니면 모양이 어긋난 답이다(그것으로 주인의 사무실을 닫지 않는다). */
+  const ownerAccess = (data: unknown): OfficeAccessAnswer | null => { const access = readOfficeAccess(data); return access.allowed ? access : null; };
+
+  return {
+    /** 내가 사무실을 볼 수 있나. 로그인한 누구나 부른다. */
+    access: (actorId: string, who: OfficeAsker = 'auto'): Promise<OfficeAnswer<OfficeAccessAnswer>> =>
+      ask(actorId, who, 'office_session_access', {}, readOfficeAccess),
+
+    viewerSet(actorId: string, userId: unknown, on: unknown): Promise<OfficeAnswer<OfficeAccessAnswer>> {
+      if (typeof userId !== 'string' || userId.length < 1 || userId.length > 200 || userId === OFFICE_OWNER_USER_ID || typeof on !== 'boolean') return refused(OFFICE_SERVER_SAYS.viewer);
+      return ask(actorId, 'person', 'office_session_viewer_set', { p_user_id: userId, p_on: on }, ownerAccess);
+    },
+    liveSet(actorId: string, on: unknown): Promise<OfficeAnswer<OfficeAccessAnswer>> {
+      if (typeof on !== 'boolean') return refused(OFFICE_SERVER_SAYS.live);
+      return ask(actorId, 'person', 'office_session_live_set', { p_on: on }, ownerAccess);
+    },
+
+    sync(actorId: string, have: unknown): Promise<OfficeAnswer<NonNullable<ReturnType<typeof readOfficeSync>>>> {
+      if (!isRecord(have)) return refused(OFFICE_SERVER_SAYS.request);
+      return ask(actorId, 'auto', 'office_session_sync', { p_have: syncHave(have) }, readOfficeSync);
+    },
+    sceneSave(actorId: string, save: unknown): Promise<OfficeAnswer<OfficeSceneSaved>> {
+      const args = sceneArgs(save);
+      return typeof args === 'string' ? refused(args) : ask(actorId, 'person', 'office_session_scene_save', args, readOfficeSceneSaved);
+    },
+
+    /** 내 책상 위('desk')나 내 캐릭터('avatar'). null 은 '처음 모습으로'. */
+    meSave(actorId: string, part: unknown, value: unknown): Promise<OfficeAnswer<{ version: number }>> {
+      if (part !== 'desk' && part !== 'avatar') return refused(OFFICE_SERVER_SAYS.request);
+      const clean = value === null ? null : part === 'desk' ? personDesk(value) : personAvatar(value);
+      if (value !== null && clean === null) return refused(OFFICE_SERVER_SAYS[part]);
+      return ask(actorId, 'person', 'office_session_me_save', { p_part: part, p_value: clean }, (data) => (isRecord(data) && isCount(data.version) ? { version: data.version } : null));
+    },
+
+    chatSend(actorId: string, clientId: unknown, body: unknown): Promise<OfficeAnswer<OfficeChatLine>> {
+      if (!isUuid(clientId)) return refused(OFFICE_SERVER_SAYS.request);
+      const text = typeof body === 'string' ? officeChatClean(body) : '';
+      if (text === '') return refused(OFFICE_SERVER_SAYS.chat);
+      return ask(actorId, 'person', 'office_session_chat_send', { p_client_id: clientId, p_body: text }, readOfficeChatLine);
+    },
+    chatRead(actorId: string, after: unknown): Promise<OfficeAnswer<OfficeChatPage>> {
+      if (!isCount(after)) return refused(OFFICE_SERVER_SAYS.request);
+      return ask(actorId, 'auto', 'office_session_chat_read', { p_after: after }, readOfficeChatPage);
+    },
+  };
+}
+export type OfficeServerStore = ReturnType<typeof createOfficeServerStore>;
+
+// ─── 보내기 전의 검사 ───
+
+/** Postgres 의 INTEGER 자리에 들어가는 가장 큰 수. */
+const INT_MAX = 2_147_483_647;
+
+/** '이미 가진 것'의 번호. 어긋난 줄은 뺀다 — 없는 것으로 읽혀 본문이 다시 올 뿐이다. */
+function syncHave(have: Record<string, unknown>): OfficeSyncHave {
+  const clean: OfficeSyncHave = {
+    scene: isCount(have.scene) ? have.scene : 0,
+    pending: Array.isArray(have.pending) ? have.pending.filter(isUuid).slice(-OFFICE_SYNC_PENDING_MAX) : [],
+    arts: isRecord(have.arts) ? Object.fromEntries(Object.entries(have.arts).filter((entry): entry is [string, number] => isCount(entry[1]))) : {},
+    people: isRecord(have.people) ? Object.fromEntries(Object.entries(have.people).filter((entry): entry is [string, [number, number]] => isCountPair(entry[1]))) : {},
+  };
+  // 이 칸이 있을 때만 채팅이 함께 온다.
+  if (isCount(have.chat)) clean.chat = have.chat;
+  return clean;
+}
+
+/** 저장 요청을 함수의 인자로. 배치는 이 버전의 읽기로 다시 읽은 것만 보낸다. 보낼 수 없으면 까닭(글). */
+function sceneArgs(save: unknown): Record<string, unknown> | string {
+  if (!isRecord(save)) return OFFICE_SERVER_SAYS.request;
+  const { expected, requestId, unanswered, format, arts, drop } = save;
+  if (!isCount(expected) || expected > INT_MAX || !isUuid(requestId) || format !== OFFICE_SCENE_FORMAT) return OFFICE_SERVER_SAYS.request;
+  if (!Array.isArray(unanswered) || unanswered.length > OFFICE_SYNC_PENDING_MAX || !unanswered.every(isUuid)) return OFFICE_SERVER_SAYS.request;
+  const layout = parseOfficeLayout(save.layout);
+  if (!layout) return OFFICE_SAVED_LAYOUT_REFUSAL.shape;
+  const problem = officeSavedLayoutProblem({ version: OFFICE_LAYOUT_VERSION, layout, mySeat: null });
+  if (problem) return problem;
+  if (!Array.isArray(arts) || arts.length > OFFICE_MAX_ARTS || !arts.every(isArtPiece)) return OFFICE_SERVER_SAYS.art;
+  if (!Array.isArray(drop) || !drop.every((id) => officeArtShape(id) !== null)) return OFFICE_SERVER_SAYS.art;
+  return {
+    p_expected_version: expected, p_request_id: requestId, p_unanswered: unanswered, p_format: format, p_layout: layout,
+    p_arts: arts.map(({ id, data }) => ({ id, data })), p_drop: drop,
+  };
+}
+
+/**
+ * 내 책상 위. 낱낱의 규칙은 파일의 것(officeLayout.ts · officeArt.ts)과 같고, 하나라도 빠지면 보내지 않는다(null) — 조용히 뺀 것을 보내면
+ * 이 PC 의 책상과 서버의 책상이 말없이 달라진다.
+ */
+function personDesk(value: unknown): OfficePersonDesk | null {
+  if (!isRecord(value) || !Array.isArray(value.items)) return null;
+  const items = parseOfficeMyDesk({ items: value.items })?.items ?? [], look = parseOfficePropLook(value.look), arts = parseOfficeDeskArts(value.arts) ?? [];
+  if (items.length !== value.items.length || !sameSize(value.look, look) || !sameSize(value.arts, arts)) return null;
+  return { items, ...(look ? { look } : {}), ...(arts.length > 0 ? { arts } : {}) };
+}
+/** 없어도 되는 칸이 읽는 동안 줄지 않았나. 없는 칸과 빈 칸은 같다. */
+function sameSize(from: unknown, read: object | undefined): boolean {
+  if (from !== undefined && (typeof from !== 'object' || from === null)) return false;
+  return Object.keys(from ?? {}).length === Object.keys(read ?? {}).length;
+}
+
+/** 내 캐릭터의 서 있는 그림 네 장. 하나라도 어긋나면 null. */
+function personAvatar(value: unknown): Record<string, unknown> | null {
+  const bytes = OFFICE_AVATAR_W * OFFICE_AVATAR_H * 4;
+  if (!isRecord(value) || !OFFICE_AVATAR_POSES.every((pose) => isOfficeBase64Of(value[pose], bytes))) return null;
+  return Object.fromEntries(OFFICE_AVATAR_POSES.map((pose) => [pose, value[pose]]));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+function isCountPair(value: unknown): value is [number, number] {
+  return Array.isArray(value) && value.length === 2 && value.every(isCount);
+}
+/** 앱이 만드는 번호(crypto.randomUUID): 소문자 UUID. */
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+}
+function isArtPiece(value: unknown): value is { id: string; data: string } {
+  const shape = isRecord(value) ? officeArtShape(value.id) : null;
+  return shape !== null && isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4);
+}

@@ -28,10 +28,12 @@ import { registerBackgroundIpc } from './backgroundIpc';
 import { registerWorkFolderSuggestIpc } from './workFolderSuggestIpc';
 import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
-import { createOfficeArtFileStore, createOfficeLayoutStore, registerOfficeArtIpc, registerOfficeLayoutIpc } from './officeLayoutStore';
+import { createOfficeArtFileStore, createOfficeLayoutStore, createOfficeSyncFileStore, registerOfficeArtIpc, registerOfficeLayoutIpc, registerOfficeTogetherFilesIpc } from './officeLayoutStore';
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
 import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
+import { registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
+import { setOfficeServerSessionTokenResolver } from './officeServerStore';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -1507,6 +1509,8 @@ let characterBoardRealtimeCleanup: (() => void) | null = null;
 let compositingStatesRealtimeCleanup: (() => void) | null = null;
 // 실시간 편집 프레즌스 서비스 핸들 + 전체 씬 작업링크 캐시.
 let editingPresence: EditingPresenceHandle | null = null;
+// 사무실 '같이 있기'(2단계): 출입의 기억을 쥔 손잡이. 아래(공지 게시판 등록 뒤)에서 채운다.
+let officeServer: OfficeServerHandle | null = null;
 let sceneWorkLinkCache: SupabaseSceneWorkLink[] = [];
 // 마지막 병합 프레즌스 스냅샷 — 새 렌더러/창이 마운트 시 replay로 현재 편집자를 즉시 반영.
 let lastPresenceSnapshot: PresenceSnapshotBundle = {};
@@ -1562,6 +1566,9 @@ function setCanonicalActivityUser(user: { id: string; name: string } | null): vo
   // 다음 폴에서 새 신원으로 재track(공유 로그인 PC에서 "재로그인했는데 편집중 표시 안 됨" 방지).
   if (identityChanged) {
     try { editingPresence?.reset(); } catch { /* ignore */ }
+    // 사무실의 출입은 계정마다 다르다 — 앞 사람의 답이 다음 사람에게 남지 않게 버린다.
+    officeServer?.forget();
+    // B1: 여기서 사무실 채널을 바로 뗀다(계정 바뀜 · 로그아웃).
   }
   // 로그인 전환: 오늘 출석 포인트 적립을 시도한다(비-canonical·중복은 서비스가 조용히 무시).
   // 원래 세션 확립 흐름을 막지 않도록 fire-and-forget, 비throw.
@@ -2605,6 +2612,9 @@ const officeLayouts = createOfficeLayoutStore(getDataPath());
 registerOfficeLayoutIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeLayouts });
 const officeArts = createOfficeArtFileStore(getDataPath());
 registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts });
+// '같이 있기'(2단계)의 맞춤 표(office-sync.<계정>.json)와, 고르지 않은 쪽을 이 PC 에 남기는 길.
+const officeSyncs = createOfficeSyncFileStore(getDataPath());
+registerOfficeTogetherFilesIpc({ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs });
 // 사무실 벽의 화이트보드: 기존 공유 화이트보드 파일과 같은 폴더(보드 번호마다 파일 하나)와 그 안의 보관함(PNG).
 // 넷째 인자: 그 폴더가 공유 드라이브 쪽인지 — getSharedWhiteboardDir 가 공유 드라이브를 고를 때 돌려주는 바로 그 값과 견준다.
 // 드라이브가 안 붙어 이 PC 의 shared-whiteboard 폴더를 고른 동안에는 2번부터의 보드를 읽지도 쓰지도 않는다(electron/officeBoardFiles.ts).
@@ -2691,6 +2701,15 @@ registerThreadTodoIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAll
 // 사무실 공지 게시판(사무실 PR 1-6)도 같은 세션 토큰 경계 — 화면은 메모지의 내용·자리만 보내고, 바뀌면 내용 없는 신호만 받는다.
 setOfficeNotesSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
 registerOfficeNotesIpc({ getSessionOriginOrThrow, onChanged: () => broadcastToAllWindows('office-notes:changed', {}) });
+
+// 사무실 '같이 있기'(2단계)도 같은 세션 토큰 경계 — 토큰과 방 이름은 메인 밖으로 나가지 않고, 개발 실행은 서버에 쓰지 않는다.
+setOfficeServerSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
+officeServer = registerOfficeServerIpc({
+  getSessionOriginOrThrow,
+  packaged: app.isPackaged,
+  send: (access) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-access:changed', access); },
+  // B1: 여기에 onRoomChange 를 이어 사무실 채널을 붙이고 뗀다(send 는 방 이름만 바뀌면 불리지 않는다).
+});
 
 // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 세션 토큰 경계 — 렌더러는 커서·댓글 id 만 보내고 '내 줄'만 받는다.
 setCommentNotificationSessionTokenResolver({ tokenFor: (actorId) => sessionManager.getSessionTokenFor(actorId) });
@@ -3504,6 +3523,8 @@ function startSupabaseRealtime() {
     },
     onThreadTodosChange: () => broadcastToAllWindows('thread-todos:changed', {}),
     onOfficeNotesChange: () => broadcastToAllWindows('office-notes:changed', {}),
+    // 누가 사무실을 볼 수 있는지 · 같이 있기를 켰는지가 바뀌었을 수 있다 → 1~3초 모아 내 출입을 한 번 다시 묻는다.
+    onOfficeAccessChange: () => officeServer?.signal(),
     // 알림은 본 창만 만든다(위젯 창은 댓글 캐시만 고친다) — 본 창에만 '내 줄을 다시 읽어라'.
     onCommentNotificationsChange: () => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('comment-notifications:changed');
@@ -5199,6 +5220,7 @@ function bindDeepLinkWindow(win: BrowserWindow): void {
   const contents = win.webContents;
   contents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (mainWindow === win && isMainFrame && !isInPlace) resetDeepLinkRenderer();
+    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(화면을 새로 읽음).
   });
   contents.on('dom-ready', () => {
     if (mainWindow !== win || win.isDestroyed()) return;
@@ -5209,9 +5231,11 @@ function bindDeepLinkWindow(win: BrowserWindow): void {
   });
   contents.on('render-process-gone', () => {
     if (mainWindow === win) resetDeepLinkRenderer();
+    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(화면 프로세스가 죽음).
   });
   win.on('closed', () => {
     if (mainWindow === win) resetDeepLinkRenderer();
+    // B1: 같은 조건에서 사무실 채널을 바로 뗀다(창이 사라짐).
   });
 }
 
@@ -5729,6 +5753,7 @@ app.on('before-quit', (e) => {
   try { characterBoardRealtimeCleanup?.(); characterBoardRealtimeCleanup = null; } catch { /* ignore */ }
   try { compositingStatesRealtimeCleanup?.(); compositingStatesRealtimeCleanup = null; } catch { /* ignore */ }
   stopEditingPresenceService();
+  // B1: 본 채널을 내리기 전에 사무실 채널을 뗀다(앱 종료).
   teardownRealtime();
 
   // 위젯 위치 즉시 저장 (closed 이벤트보다 먼저 실행)
@@ -5813,8 +5838,8 @@ app.on('before-quit', (e) => {
 
       // 배경 도면의 보관 파일: 창이 마저 보낸 쓰기까지 끝난 뒤에 끈다(최대 2초).
       await finishKeptEditsBeforeExit({ rendererFlush, store: backgroundKeptEdits });
-      // 사무실 배치 파일과 그림 파일도 마저 쓴 뒤에 끈다(둘을 함께 기다려 합쳐서 최대 2초 — flush 는 던지지 않는다).
-      await Promise.all([officeLayouts.flush(), officeArts.flush()]);
+      // 사무실 배치 파일과 그림 파일, 맞춤 표도 마저 쓴 뒤에 끈다(셋을 함께 기다려 합쳐서 최대 2초 — flush 는 던지지 않는다).
+      await Promise.all([officeLayouts.flush(), officeArts.flush(), officeSyncs.flush()]);
 
       // ★ 자동 업데이트 적용 (마지막 step)
       // "지금 업데이트"는 즉시 installer helper를 띄워 최신 버전으로 연다.
