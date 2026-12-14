@@ -4,7 +4,7 @@
  *
  * - 서버에 닿는 길은 넘겨받은 bridge 뿐이다(window.electronAPI.officeChat* — IPC → 메인 → 세션 토큰 함수).
  * - 보내기: 내 말은 바로 목록과 말풍선(onSay)에 뜨고, 서버의 답이 오면 clientId 로 바꿔 끼운다. 못 보낸 말은 'failed' 로 남아 사람이
- *   '다시'를 누르면 같은 clientId 로 다시 간다(서버는 같은 번호를 두 번 쓰지 않는다). 잇달아 한 말은 앞의 답이 온 뒤에 다음 것을
+ *   '다시'를 누르면 같은 clientId 로 다시 가고 '지우기'를 누르면 이 목록에서 빠진다(서버는 같은 번호를 두 번 쓰지 않는다). 잇달아 한 말은 앞의 답이 온 뒤에 다음 것을
  *   보낸다 — 한꺼번에 보내면 길에서 앞뒤가 바뀐다.
  * - 받기: 줄은 서버의 번호로 서고, 같은 clientId 는 한 줄이다(답보다 신호가 먼저 와서 내 줄이 두 번 와도).
  * - **'어디까지 읽었나'(last)는 읽어 온 쪽(receive)만 올린다.** 내 말의 답에 든 번호로 올리면, 바로 앞 번호의 남의 말을 아직 읽지
@@ -186,6 +186,11 @@ export class OfficeChatBook {
     if (!line || line.state !== 'failed' || this.disposed || !this.on) return;
     this.replace(clientId, { ...line, state: 'sending', note: undefined });
     this.post(clientId, line.body);
+  }
+
+  /** 못 보낸 말을 그만 둔다: 이 PC 의 목록에서만 빠진다(서버에는 아무것도 보내지 않는다 — 정말은 갔던 말이면 다음에 읽을 때 보내진 줄로 돌아온다). */
+  drop(clientId: string): void {
+    if (this.lines.find((entry) => entry.clientId === clientId)?.state === 'failed') this.replace(clientId, null);
   }
 
   /**

@@ -12,7 +12,7 @@
  * - 닫은 뒤 포커스를 어디에 둘지는 쓰는 쪽이 정한다(onClose 안에서 바로 무대로 — 나중에 옮기면 Tab 으로 간 단추나 위에 뜬 창에서 포커스를
  *   빼앗는다).
  *
- * 겉모습(office.css): .office-deco-input · .office-deco-help 는 있는 것을 쓴다.
+ * 겉모습(office-live.css): .office-deco-input · .office-deco-help 는 있는 것을 쓴다.
  *   .office-chat-input   아래 가운데에 뜨는 상자(absolute, bottom 84px — 안내 줄 · F 안내 · 방구 단추의 위). 폭은 min(440px, 화면). 카드 바탕 · 테두리.
  *                        안의 input:focus-visible 테두리는 .office-deco 밖이라 따로 준다(다른 칸과 같은 강조색, 밝은 화면은 진한 쪽).
  *   .office-chat-field   글자 칸과 남은 수의 한 줄(flex, 가운데 정렬).

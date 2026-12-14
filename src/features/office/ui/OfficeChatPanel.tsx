@@ -1,13 +1,13 @@
 /**
  * 오늘 채팅 — 오른쪽 옆 패널. 오늘 나눈 말을 시각 · 이름 · 글로 늘어놓고, 맨 아래에 같은 채팅 칸을 둔다(ui/OfficeChatInput.tsx).
- * 줄과 서버는 domain/officeChat.ts 의 OfficeChatBook 이 쥔다: 이 패널은 그 상태를 그리고, 보내기와 '다시'를 넘길 뿐이다.
+ * 줄과 서버는 domain/officeChat.ts 의 OfficeChatBook 이 쥔다: 이 패널은 그 상태를 그리고, 보내기 · '다시' · '지우기'를 넘길 뿐이다.
  *
  * - 글은 글자로만 그린다(주소를 눌러지게 하거나 꾸밈 글을 풀지 않는다).
  * - 맨 아래를 보고 있을 때만 새 글을 따라 내려간다. 위를 읽는 중이면 그대로 두고 '새 글 ↓' 을 띄운다. 이 패널에서 내가 말하면 내려간다.
  * - 열려도 포커스를 가져오지 않는다(열어 둔 채 걸을 수 있게 — 시점 패널과 같다). Esc 는 useOfficePanelEsc: 칸의 글을 짜는 중이 아니면 닫는다.
  * - 목록에 포커스를 두면 PageUp · PageDown · Home · End 로 훑는다(방향키는 무대의 걷기다 — domain/officeInput.ts 의 officeKeyOwner).
  *
- * 겉모습(office.css): 틀은 .office-deco(옆 패널), 머리 줄 · 단추 · 안내 글은 ui/OfficeDecoKit.tsx 의 것.
+ * 겉모습(office-live.css): 틀은 .office-deco(옆 패널), 머리 줄 · 단추 · 안내 글은 ui/OfficeDecoKit.tsx 의 것.
  *   .office-chat-panel   패널이 스크롤되지 않고(overflow:hidden) 목록만 스크롤된다.
  *   .office-chat-list    목록의 자리(relative, 남는 높이를 다 쓴다 — flex:1 1 auto, min-height:0).
  *   .office-chat-log     스크롤되는 목록(height:100%, overflow-y:auto). 글자를 긁어 복사할 수 있게 하는 것은 전역의 .select-text 가 한다.
@@ -15,7 +15,7 @@
  *   .office-chat-line    한 줄: 두 칸(왼쪽 시각 34px, 오른쪽 이름과 글). --named 는 말하는 사람이 바뀐 줄(위를 띄운다),
  *                        --mine 은 내 말(이름을 강조색으로), --sending 은 보내는 중(흐리게). 긴 낱말은 줄을 바꾼다(overflow-wrap:anywhere).
  *   .office-chat-name    이름(한 줄을 혼자 쓴다). .office-chat-text 글. .office-chat-line time 은 작은 숫자.
- *   .office-chat-fail    '못 보냄 · 다시'와 까닭(경고색). .office-chat-retry 는 그 안의 글자 단추(밑줄).
+ *   .office-chat-fail    '못 보냄 · 다시 · 지우기'와 까닭(경고색). .office-chat-retry 는 그 안의 글자 단추 둘(밑줄).
  *   .office-chat-new     '새 글 ↓' 단추(absolute, 목록의 아래 가운데).
  * 움직임은 없다(스크롤은 바로 옮긴다).
  */
@@ -35,6 +35,8 @@ export interface OfficeChatPanelProps {
   /** 보낸다. 보내지 못하는 때면 거짓 — 그때는 글을 칸에 그대로 둔다. */
   onSend: (text: string) => boolean;
   onRetry: (clientId: string) => void;
+  /** 못 보낸 말을 목록에서 지운다(이 PC 에서만). */
+  onDrop: (clientId: string) => void;
   onClose: () => void;
   /** 쓰던 글을 밖에서 쥐고 싶을 때(아래 가운데의 칸과 한 글을 나눠 쓰고, 패널을 닫아도 남는다). 주지 않으면 패널이 열려 있는 동안만 쥔다. */
   draft?: string;
@@ -43,7 +45,7 @@ export interface OfficeChatPanelProps {
   covered?: boolean;
 }
 
-export function OfficeChatPanel({ state, me, onSend, onRetry, onClose, draft, onDraft, covered = false }: OfficeChatPanelProps) {
+export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false }: OfficeChatPanelProps) {
   const { lines } = state, id = useId();
   const [ownDraft, setOwnDraft] = useState('');
   const text = draft ?? ownDraft, setText = onDraft ?? setOwnDraft;
@@ -97,6 +99,7 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onClose, draft, on
                   {line.state === 'failed' && (
                     <span className="office-chat-fail">
                       못 보냄 · <button type="button" className="office-chat-retry" aria-label="다시 보내기" onClick={() => { onRetry(line.clientId); input.current?.focus({ preventScroll: true }); }}>다시</button>
+                      {' · '}<button type="button" className="office-chat-retry" aria-label="못 보낸 말 지우기" onClick={() => { onDrop(line.clientId); input.current?.focus({ preventScroll: true }); }}>지우기</button>
                       {line.note && ` · ${line.note}`}
                     </span>
                   )}

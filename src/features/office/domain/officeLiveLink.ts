@@ -1,0 +1,294 @@
+/**
+ * '같이 있기'가 켜진 동안 통로(메인) · 무대 · 채팅 책 · 맞추기를 잇는 자리. React 도 three 도 DOM 도 모른다 — 화면은 useOfficeLive.tsx 가 그린다.
+ *
+ * - 들고 나기: 무대가 섰고(ready) 창이 보이고(visible) 같이 있기가 켜져 있으면(live) 본다고 알리고, 하나라도 아니면 그만 본다고 알린다. 둘 다 지금
+ *   선 자리를 함께 넘긴다(걷다가 가려져도 남의 화면에서 벽에 대고 걷지 않게). 가려진 뒤 20초 기다리기와 다시 붙어 보기는 메인의 일이다.
+ * - 무대를 새로 세우면(그래픽 연결이 끊겼다 돌아옴) 그때까지 온 '누가 있나'를 다시 넣어 준다.
+ * - 채팅의 차례: 책을 켠다 → 첫 쪽(옛글이라 말풍선 없이) → 그다음에야 새 글 신호. 통로에 붙을 때마다 그사이에 놓친 것을 한 번 다시 읽는다
+ *   (배치는 sync.signal(), 채팅은 여기서). 첫 쪽이 맞추기의 답에 실려 오기로 했으면(joined) 그것을 기다리고, 오지 않으면 스스로 읽는다.
+ * - 안내 한 줄은 같은 것을 되풀이하지 않는다. 통로가 왜 떨어졌는지는 여기까지 오지 않는다: 오래 안 붙으면 '앱을 다시 켜면 다시 이어져요'라고 적는다.
+ * - 되풀이 타이머가 없다(모두 한 번짜리다).
+ */
+import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
+import type { OfficeChatPage } from '../../../shared/officeTogether.ts';
+import { OfficeAwaySpeech, OfficeChatBook } from './officeChat.ts';
+import type { OfficeChatBridge, OfficeChatTimers } from './officeChat.ts';
+
+export const OFFICE_LIVE_NOTES = {
+  off: '지금은 다른 사람이 안 보여요.',
+  stayOff: '지금은 다른 사람이 안 보여요. 앱을 다시 켜면 다시 이어져요.',
+  spent: '오늘은 내 움직임이 다른 사람에게 안 보여요.',
+} as const;
+
+/**
+ * join 맞추기가 붙기를 기다리는 시간 · page 맞추기의 답에 첫 쪽이 실려 오기를 기다리는 시간 · late 들어왔는데 아직 안 붙었으면 알리는 때
+ * (떼고 10초를 쉬었다 다시 붙는 것까지는 조용히 기다린다) · stay 이만큼 안 붙었으면 스스로 돌아오지 않는 것으로 본다(메인은 10 · 30 · 60초 뒤 세 번
+ * 붙어 보고 쉰다) · steady 이만큼 붙어 있었으면 다음에 끊길 때 다시 알린다.
+ */
+export const OFFICE_LIVE_LINK = { join: 1500, page: 4000, late: 15_000, stay: 180_000, steady: 60_000 } as const;
+
+export interface OfficeLiveLinkBridge extends OfficeChatBridge {
+  watch(on: boolean, at: OfficeLiveMove | null): void;
+  move(move: OfficeLiveMove): void;
+}
+/** 무대에서 쓰는 것(render/OfficeStage.ts). */
+export interface OfficeLiveLinkStage {
+  applyLive(event: OfficeLiveEvent): void;
+  sayOf(userId: string, text: string): void;
+  liveSpot(): OfficeLiveMove;
+}
+export interface OfficeLiveLinkOptions {
+  bridge: OfficeLiveLinkBridge;
+  me: { id: string; name: string };
+  /** 지금 이름. 모르면 빈 글. */
+  nameOf(userId: string): string;
+  /** 아래 안내 줄의 한 줄 알림. */
+  say(text: string): void;
+  /** 배치가 바뀌었을 수 있다(서버의 신호 · 다시 붙음). */
+  sceneSignal(): void;
+  newId: () => string;
+  timers?: OfficeChatTimers;
+}
+/** 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다. */
+export interface OfficeLiveNow { live: boolean; ready: boolean; visible: boolean; owner: boolean }
+
+const REAL_TIMERS: OfficeChatTimers = {
+  set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), now: () => Date.now(),
+};
+const NOBODY: OfficeLiveEvent[] = [{ t: 'status', on: false, pace: 'normal' }, { t: 'online', ids: [] }];
+
+export class OfficeLiveLink {
+  readonly book: OfficeChatBook;
+  readonly away: OfficeAwaySpeech;
+  private readonly options: OfficeLiveLinkOptions;
+  private readonly timers: OfficeChatTimers;
+  private stage: OfficeLiveLinkStage | null = null;
+  private now: OfficeLiveNow = { live: false, ready: false, visible: true, owner: false };
+  private watching = false;
+  /** 무대를 치우기 앞에 물어 둔 자리. */
+  private at: OfficeLiveMove | null = null;
+  /** 통로에 붙어 있다 · 그때 · 하루 몫. */
+  private up = false;
+  private upAt = 0;
+  private pace: 'normal' | 'slow' | 'spent' = 'normal';
+  /** 마지막 '누가 보고 있나'(움직임까지 반영한 지금 자리)와 '앱을 켜 둔 사람'. */
+  private here: Extract<OfficeLiveEvent, { t: 'here' }> | null = null;
+  private online: Extract<OfficeLiveEvent, { t: 'online' }> | null = null;
+  private waiters: Array<{ done(after: number | undefined): void; timer: unknown }> = [];
+  /** 첫 쪽을 받았다(그 뒤로는 신호를 바로 책에 준다) / 그 전에 온 신호가 있다. */
+  private primed = false;
+  private held = false;
+  /** 같이 있기가 꺼질 때마다 오른다: 그 전에 물은 채팅의 답은 버린다. */
+  private round = 0;
+  private pageTimer: unknown = null;
+  private offTimer: unknown = null;
+  private toldOff = false;
+  private toldStay = false;
+  /** 방금 말한 사람의 이름(서버의 줄에 적힌 것): 사람 목록에 없을 때만 쓴다. */
+  private speaker = '';
+  private disposed = false;
+
+  constructor(options: OfficeLiveLinkOptions) {
+    this.options = options;
+    this.timers = options.timers ?? REAL_TIMERS;
+    this.away = new OfficeAwaySpeech(this.timers);
+    this.book = new OfficeChatBook({
+      bridge: options.bridge, me: options.me, newId: options.newId, timers: this.timers,
+      onSay: (line) => { this.speaker = line.name; this.stage?.sayOf(line.userId, line.body); },
+    });
+    this.book.setOn(false);
+  }
+
+  /** 화면이 아는 것이 달라졌다. 같은 값이면 아무 일도 없다. */
+  settle(next: Partial<OfficeLiveNow>): void {
+    if (this.disposed) return;
+    const was = this.now.live;
+    this.now = { ...this.now, ...next };
+    if (this.now.live && !was) this.book.setOn(true);
+    if (!this.now.live && was) this.close();
+    this.aim();
+  }
+
+  /** 무대를 세운 바로 뒤(stage)와 치우기 바로 앞(null). */
+  attach(stage: OfficeLiveLinkStage | null): void {
+    if (this.disposed || stage === this.stage) return;
+    if (this.stage) this.at = this.stage.liveSpot();
+    // 자리는 치우기 전의 무대에게 물었다: 새 무대의 시작 자리를 알리지 않는다.
+    this.stage = null;
+    this.aim();
+    this.stage = stage;
+    if (stage && this.now.live) for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
+    this.aim();
+  }
+
+  /** 통로의 소식 하나(window.electronAPI.onOfficeLive). */
+  hear(event: OfficeLiveEvent): void {
+    if (this.disposed || !this.now.live) return;
+    if (event.t === 'signal') {
+      if (event.what === 'scene') this.options.sceneSignal();
+      else if (this.primed) this.book.signal();
+      else this.held = true;
+      return;
+    }
+    if (event.t === 'here') this.here = event;
+    else if (event.t === 'online') this.online = event;
+    else if (event.t === 'move' && this.here) {
+      this.here = { t: 'here', people: this.here.people.map((one) => (one.s === event.s ? { ...one, at: event.move } : one)) };
+    } else if (event.t === 'status' && !event.on) this.here = null;
+    this.stage?.applyLive(event);
+    if (event.t === 'status') this.status(event.on, event.pace);
+  }
+
+  /** 내가 하는 일이 달라졌다(무대의 onMove). */
+  moved(move: OfficeLiveMove): void { if (this.watching) this.options.bridge.move(move); }
+
+  /** 화면 밖에 있는 사람의 말(무대의 onSpeechAway). */
+  spokeAway(userId: string, text: string): void {
+    if (this.now.live) this.away.say(this.options.nameOf(userId) || this.speaker, text);
+  }
+
+  /**
+   * 붙을 때까지 최대 1.5초 기다렸다가 채팅을 어디까지 읽었는지를 준다 — 맞추기의 첫 물음이 실어 보내고, 답의 첫 쪽은 receiveChat 으로 온다.
+   * 꺼져 있으면 곧바로 undefined. 손님은 사무실을 받아야 무대가 서고, 무대가 서야 붙는다: 기다리지 않고 바로 묻고, 붙을 때 한 번 더 맞춘다.
+   */
+  joined(): Promise<number | undefined> {
+    if (this.disposed || !this.now.live) return Promise.resolve(undefined);
+    if (this.up || (!this.watching && !this.now.owner)) return Promise.resolve(this.book.last());
+    return new Promise((resolve) => {
+      const waiter = {
+        done: (after: number | undefined) => {
+          this.timers.clear(waiter.timer);
+          this.waiters = this.waiters.filter((one) => one !== waiter);
+          resolve(after);
+        },
+        timer: this.timers.set(() => waiter.done(this.now.live ? this.book.last() : undefined), OFFICE_LIVE_LINK.join),
+      };
+      this.waiters.push(waiter);
+    });
+  }
+
+  /** 맞추기의 답에 실려 온 채팅. 말풍선은 띄우지 않는다(말하던 때가 지난 글이다). */
+  receiveChat(page: OfficeChatPage): void {
+    if (this.disposed || !this.now.live) return;
+    this.book.receive(page, true);
+    this.prime();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    // 무대를 먼저 치웠으면 그때의 자리(at)를, 아니면 지금 선 자리를 남기고 간다.
+    this.attach(null);
+    this.now = { ...this.now, live: false };
+    this.stopTimers();
+    for (const waiter of [...this.waiters]) waiter.done(undefined);
+    this.away.clear();
+    this.book.dispose();
+    this.disposed = true;
+  }
+
+  // ── 들고 나기 ──
+
+  private aim(): void {
+    const { live, ready, visible } = this.now, want = live && ready && visible && !!this.stage;
+    if (want === this.watching) return;
+    this.watching = want;
+    this.options.bridge.watch(want, this.stage?.liveSpot() ?? this.at);
+    this.stopOff();
+    if (want && !this.up) this.offTimer = this.timers.set(() => this.late(), OFFICE_LIVE_LINK.late);
+  }
+
+  /** 같이 있기가 꺼졌다(주인이 끔 · 서버에 닿지 못함): 남들이 사라지고 채팅이 빈다. */
+  private close(): void {
+    this.round += 1;
+    const shown = this.up;
+    this.up = false;
+    this.here = this.online = null;
+    for (const event of NOBODY) this.stage?.applyLive(event);
+    for (const waiter of [...this.waiters]) waiter.done(undefined);
+    this.stopTimers();
+    this.primed = this.held = false;
+    this.away.clear();
+    this.book.setOn(false);
+    if (shown && this.watching) this.tellOff();
+  }
+
+  // ── 통로의 상태와 안내 ──
+
+  private status(on: boolean, pace: 'normal' | 'slow' | 'spent'): void {
+    const was = this.up;
+    this.up = on;
+    if (on && !was) {
+      this.upAt = this.timers.now();
+      this.toldStay = false;
+      this.stopOff();
+      this.arrived();
+    }
+    if (!on && was && this.watching) {
+      this.tellOff();
+      this.offTimer = this.timers.set(() => this.stayed(), OFFICE_LIVE_LINK.stay);
+    }
+    if (pace === 'spent' && this.pace !== 'spent' && on) this.options.say(OFFICE_LIVE_NOTES.spent);
+    if (on) this.pace = pace;
+  }
+  /** 붙었다 떨어졌다를 짧게 되풀이하는 동안에는 한 번만 알린다. */
+  private tellOff(): void {
+    if (this.toldOff && this.timers.now() - this.upAt < OFFICE_LIVE_LINK.steady) return;
+    this.toldOff = true;
+    this.options.say(OFFICE_LIVE_NOTES.off);
+  }
+  private late(): void {
+    this.offTimer = this.timers.set(() => this.stayed(), OFFICE_LIVE_LINK.stay - OFFICE_LIVE_LINK.late);
+    if (!this.toldOff) { this.toldOff = true; this.options.say(OFFICE_LIVE_NOTES.off); }
+  }
+  private stayed(): void {
+    this.offTimer = null;
+    if (this.toldStay) return;
+    this.toldStay = true;
+    this.options.say(OFFICE_LIVE_NOTES.stayOff);
+  }
+  private stopOff(): void {
+    if (this.offTimer !== null) this.timers.clear(this.offTimer);
+    this.offTimer = null;
+  }
+
+  // ── 채팅의 차례 ──
+
+  /** 붙었다. 맞추기가 기다리고 있었으면 그 답에 첫 쪽이 온다. 아니면 붙기 전에 놓친 것을 한 번 다시 읽는다. */
+  private arrived(): void {
+    if (this.waiters.length > 0) {
+      for (const waiter of [...this.waiters]) waiter.done(this.book.last());
+      this.stopPage();
+      this.pageTimer = this.timers.set(() => { this.pageTimer = null; if (!this.primed) void this.catchUp(); }, OFFICE_LIVE_LINK.page);
+      return;
+    }
+    this.options.sceneSignal();
+    void this.catchUp();
+  }
+
+  private async catchUp(): Promise<void> {
+    const { round } = this;
+    let page: OfficeChatPage | null = null;
+    this.primed = false;
+    try {
+      const answer = await this.options.bridge.read(this.book.last());
+      if (answer.ok) page = answer.value;
+    } catch { /* 닿지 못한 것과 같다: 다음 신호에 다시 읽는다 */ }
+    if (this.disposed || round !== this.round) return;
+    if (page) this.book.receive(page, true);
+    this.prime();
+  }
+
+  private prime(): void {
+    this.primed = true;
+    this.stopPage();
+    if (!this.held) return;
+    this.held = false;
+    this.book.signal();
+  }
+
+  private stopPage(): void {
+    if (this.pageTimer !== null) this.timers.clear(this.pageTimer);
+    this.pageTimer = null;
+  }
+  private stopTimers(): void { this.stopOff(); this.stopPage(); }
+}
