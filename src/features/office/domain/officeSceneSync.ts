@@ -134,6 +134,8 @@ export const OFFICE_SCENE_WAIT_MAX_MS = 30_000;
 /** 책상 · 캐릭터: 마지막 손질 뒤 보내기까지 / 손질이 이어져도 보내는 때. 저장 한 번이 보고 있는 모두의 다시 읽기를 부른다. */
 export const OFFICE_ME_WAIT_MS = 4_000;
 export const OFFICE_ME_WAIT_MAX_MS = 20_000;
+/** '내 책상' 창이 열려 있는 동안에는 책상을 이만큼 모아 보낸다(창을 닫으면 바로). 저장 한 번이 그림까지 통째로 보는 사람 모두에게 내려간다. */
+export const OFFICE_DESK_OPEN_WAIT_MS = 120_000;
 /** 신호를 모으는 시간 / 신호 때문에 다시 읽는 사이의 가장 짧은 시간. 첫 신호는 바로(0.3초), 이어지는 신호는 모아서 5초에 한 번까지다. */
 export const OFFICE_SIGNAL_WAIT_MS = 300;
 export const OFFICE_SIGNAL_EACH_MS = 5_000;
@@ -355,6 +357,10 @@ export class OfficeSceneSync {
   private readonly parts: Record<MePart, PartState>;
   /** 소품을 그리는 중이다(holdDesk): 그동안 책상을 보낼 때는 '아직 모른다'(Infinity)로 둔다. */
   private drawing = false;
+  /** '내 책상' 창이 열려 있다(deskOpen). */
+  private arranging = false;
+  /** 이 실행에서 서버의 내 책상을 본문으로 한 번 견줘 봤다 — 또렷한 그림이 거기에만 남아 있을 수 있다(held). */
+  private fineSeen = false;
   /** 손님: 화면에 있는 책상이 맞춘 번호의 것이다(본문을 다시 받지 않아도 된다). */
   private deskVersion = 0;
   private readonly cache = new Map<string, OfficeScenePerson>();
@@ -515,6 +521,8 @@ export class OfficeSceneSync {
     const { desk } = this.parts;
     if (on) { if (desk.due !== null) desk.due = Infinity; } else if (desk.due === Infinity) { desk.due = this.clock.now(); this.pump(); }
   }
+  /** '내 책상' 창이 열렸다(참) · 닫혔다(거짓). 열려 있는 동안 옮긴 것은 모아 보낸다. 닫을 때 남은 것을 보내는 일은 부르는 쪽의 flush 다. */
+  deskOpen(on: boolean): void { this.arranging = on; }
   avatarChanged(): void { this.meChanged('avatar'); }
 
   /** 칭호를 정하거나(null 이면) 뗀다. 화면이 먼저 바뀌고, 저장이 안 되면 되돌린 뒤 까닭 한 줄을 준다(됐으면 빈 글). 누구의 것을 정할 수 있는지는 서버가 정한다. */
@@ -763,8 +771,10 @@ export class OfficeSceneSync {
     const have: OfficeSyncHave = { scene: 0, pending: [...this.file.pending], arts: {}, people: { ...this.numbers } }, data = new Map<string, string>();
     const { desk, avatar } = this.file;
     // 손님의 화면에 맞춘 책상이 그대로 있지 않으면(그린 소품의 그림을 잃었다) 본문을 다시 받는다.
-    const shown = this.markOf('desk') === desk.mark ? this.deskVersion : 0;
-    have.people[this.me] = [this.owner || desk.unsent !== undefined ? (this.mine('desk') ? desk.version : 0) : shown, this.mine('avatar') ? avatar.version : 0];
+    const shown = this.markOf('desk') === desk.mark ? this.deskVersion : 0, mine = this.mine('desk')?.value as OfficePersonDesk | null | undefined;
+    // 또렷한 그림을 모르는 버전이 맞췄거나 다시 쓴 책상은 번호가 같아도 서버의 것과 다를 수 있다: 16점뿐인 그림이 있으면 한 번은 본문을 받아 견준다.
+    const unsure = !this.fineSeen && !!mine?.arts?.some((art) => !art.fine);
+    have.people[this.me] = [this.owner || desk.unsent !== undefined ? (mine !== undefined && !unsure ? desk.version : 0) : shown, this.mine('avatar') ? avatar.version : 0];
     if (this.chatAfter !== undefined) have.chat = this.chatAfter;
     if (nothing) return { have, data };
     if (this.body) {
@@ -799,6 +809,7 @@ export class OfficeSceneSync {
     }
     if (!this.disposed && ok) for (const part of PARTS) await this.judgeMe(part);
     this.bodies = {};
+    if (ok) this.fineSeen = true;
     this.phase = this.owner || this.shown > 0 ? 'ready' : 'failed';
     this.publish();
     this.started?.(); this.started = null;
@@ -1147,7 +1158,8 @@ export class OfficeSceneSync {
     if (this.canSave && this.readable()) {
       const now = this.clock.now();
       state.since ??= now;
-      state.due = part === 'desk' && this.drawing ? Infinity : Math.min(now + OFFICE_ME_WAIT_MS, state.since + OFFICE_ME_WAIT_MAX_MS);
+      if (part === 'desk' && this.drawing) state.due = Infinity;
+      else state.due = part === 'desk' && this.arranging ? state.since + OFFICE_DESK_OPEN_WAIT_MS : Math.min(now + OFFICE_ME_WAIT_MS, state.since + OFFICE_ME_WAIT_MAX_MS);
     }
     this.publish();
     this.arm();
@@ -1187,8 +1199,22 @@ export class OfficeSceneSync {
         return;
       }
     }
-    // 안 보낸 것은 받은 것으로 덮지 않는다. 맞춘 적이 없으면 이 실행에서 바꾼 것만 안 보낸 것이다(서버에 있으면 서버 것).
-    if (mine && (unsent || (synced.version > 0 ? mine.mark !== synced.mark : state.touched))) { ready(); return; }
+    // 안 보낸 것은 받은 것으로 덮지 않는다. 맞춘 적이 없으면 이 실행에서 바꾼 것만 안 보낸 것이다(서버에 있으면 서버 것). 맞춘 것과 다른 데가
+    // 지켜 둔 또렷한 그림뿐이면(takeMe) 그것은 안 보낸 손질이 아니다: 그새 바뀐 서버의 것을 받고, 그림은 거기서 다시 지킨다.
+    const onlyFine = has && part === 'desk' && !!mine && mine.mark !== synced.mark && officeMark(withoutFine(mine.value as OfficePersonDesk | null)) === synced.mark;
+    if (mine && !onlyFine && (unsent || (synced.version > 0 ? mine.mark !== synced.mark : state.touched))) {
+      // 또렷한 그림을 모르는 버전이 이 PC 의 파일이나 못 보낸 책상을 다시 썼다: 서버에 남은 또렷한 그림을 이어 붙인 뒤에 본다.
+      const whole = part === 'desk' ? withFine(mine.value as OfficePersonDesk | null, value as OfficePersonDesk | null) : null;
+      if (whole && whole !== mine.value) {
+        const now = officeMark(whole);
+        // 잃은 것이 또렷한 그림뿐이었다: 손질한 것이 없으니 서버의 것을 받으면 된다.
+        if (now === mark || now === synced.mark) { await this.takeMe(part, value, mark); return; }
+        if (!(await this.applyMe(part, whole)) || this.disposed) return;
+        if (!this.owner) { this.file.desk.unsent = whole; void this.persist(); }
+      }
+      ready();
+      return;
+    }
     // 파일을 읽지 못한 날 화면에서만 바꾼 것도 덮지 않는다.
     if (!mine && (part === 'desk' && !this.owner ? unsent : state.touched)) return;
     if (!this.readable() && !this.lends(part)) return;
@@ -1211,7 +1237,18 @@ export class OfficeSceneSync {
         if (!(await this.keep(files))) { if (!this.disposed) this.notes[part] = OFFICE_SYNC_NOTES.keepFailed; return; }
         if (this.disposed || this.markOf(part) !== was) return;
       }
-      if (!(await this.applyMe(part, value)) || this.disposed) return;
+      // 같은 계정의 예전 버전이 저장한 책상에는 또렷한 그림이 없다: 같은 그림이면 이 PC 의 또렷한 것을 지키고, 받은 것 위에 얹은 '아직 못 보낸 것'으로
+      // 적어 다시 보낸다. 보낼 수 없는 날이면 받은 그대로 둔다.
+      const whole = part === 'desk' && this.canSave && this.readable() ? withFine(value as OfficePersonDesk | null, before as OfficePersonDesk | null) : value;
+      if (!(await this.applyMe(part, whole)) || this.disposed) return;
+      if (whole !== value) {
+        const { desk } = this.parts;
+        this.file.desk = { version: desk.server, mark, ...(this.owner ? {} : { unsent: whole as OfficePersonDesk }) };
+        this.notes.desk = '';
+        void this.persist();
+        if (desk.refused !== officeMark(whole)) desk.due ??= this.drawing ? Infinity : this.clock.now();
+        return;
+      }
     }
     await this.agree(part, mark);
   }
@@ -1300,6 +1337,26 @@ function landed(list: OfficeUnanswered[], mark: string): boolean {
   const same = list.filter((one) => one.mark === mark);
   if (!same.some(({ flying }) => flying)) takeOut(list, same[0]);
   return same.length > 0;
+}
+
+/**
+ * 또렷한 그림(fine)을 잃은 책상에 from 의 것을 되돌려 붙인다. 잃은 것이 없으면 desk 그대로다. 이름과 16점 그림이 글자까지 같을 때만이다 — 이 버전은
+ * 또렷한 그림을 떼는 일이 없으니, 16점이 같은데 또렷한 것만 없으면 그것을 모르는 버전이 다시 쓴 것이고, 그 버전에서 고친 그림은 16점이 다르다.
+ */
+function withFine(desk: OfficePersonDesk | null, from: OfficePersonDesk | null): OfficePersonDesk | null {
+  const had = new Map(from?.arts?.map((art) => [art.id, art]));
+  let back = false;
+  const arts = desk?.arts?.map((art) => {
+    const { data, fine } = had.get(art.id) ?? {};
+    if (art.fine || !fine || data !== art.data) return art;
+    back = true;
+    return { ...art, fine };
+  });
+  return desk && back ? { ...desk, arts } : desk;
+}
+/** 또렷한 그림을 뗀 책상 — 그것을 모르는 버전이 저장하는 모양이다. */
+function withoutFine(desk: OfficePersonDesk | null): OfficePersonDesk | null {
+  return desk?.arts ? { ...desk, arts: desk.arts.map(({ id, data }) => ({ id, data })) } : desk;
 }
 
 /** 책상에 올린 직접 그린 소품의 그림이 모두 함께 있다. */

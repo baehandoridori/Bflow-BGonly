@@ -8,11 +8,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { officeBytesToBase64, officeDeskFinePack, officeDeskFineSize, officeDeskFineSmall, officeDeskFineUnpack, parseOfficeSavedArt } from '../src/shared/officeArt.ts';
 import { OFFICE_MY_DESK_MAX_ITEMS } from '../src/shared/officeLayout.ts';
-import { readOfficePersonDesk, readOfficeSync } from '../src/shared/officeTogether.ts';
+import { officeMark, readOfficePersonDesk, readOfficeSync } from '../src/shared/officeTogether.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary, officeArtLibraryFromSaved, officeArtLibraryToSaved, officeDeskArtPixels } from '../src/features/office/domain/officeArtStore.ts';
 import type { OfficeArtChange } from '../src/features/office/domain/officeArtStore.ts';
-import { officeDeskDenser, officeDeskFewColors, officeDeskPicture } from '../src/features/office/domain/officeDeskPicture.ts';
+import { officeDeskDenser, officeDeskFewColors, officeDeskPicture, officeDeskPicturesSay } from '../src/features/office/domain/officeDeskPicture.ts';
 import { officePersonDeskSame } from '../src/features/office/domain/officeDeskTop.ts';
+import { readOfficeDesk } from '../src/features/office/domain/officeSceneSync.ts';
 import { OfficePixelEditor } from '../src/features/office/domain/officePixelEditor.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
@@ -248,6 +249,121 @@ test('한도가 예전 그대로인 서버가 큰 책상을 거절하면: 이 PC
   assert.deepEqual([pc.count('me_save'), world.fake.people.get(GUEST)?.desk ?? null], [1, null]);
   assert.match(app.state().note, /책상/);
   assert.equal(JSON.parse(pc.disk.art!).deskArts.length, 1);
+});
+
+// ─── 같은 사람이 v1.160.0 과 섞어 쓸 때(그 버전은 또렷한 그림을 읽지도 적지도 않는다) ───
+
+type SavedDesk = { items: { kind: string; x: number; z: number }[]; arts?: { id: string; data: string; fine?: string }[]; unsent?: never };
+const plain = <T extends { arts?: { id: string; data: string }[] }>(desk: T): T => ({ ...desk, ...(desk.arts ? { arts: desk.arts.map(({ id, data }) => ({ id, data })) } : {}) });
+const deskAt = (world: World, who: string) => world.fake.people.get(who)!.desk as SavedDesk;
+const wide = (app: App) => app.art.getState().deskArts.map((piece) => piece.pixels.w);
+/** 64점 소품 하나를 책상에 올린 주인(또는 손님). */
+async function drawnOn(who: string) {
+  const { world, home, owner, pc, app } = await office(), me = who === OWNER ? owner : app, box = who === OWNER ? home : pc;
+  const piece = me.art.createDeskArt()!;
+  await stroke(me, piece.id, 20);
+  me.desk.add(piece.id, 1);
+  await world.pass(60_000);
+  assert.ok(fineOf(world, who));
+  return { world, me, box, piece, fine: fineOf(world, who)! };
+}
+/** 이 PC 의 파일을 v1.160.0 이 다시 쓴 모양으로. synced 면 맞춤 표도 그 버전이 서버와 맞춘 대로(그 버전이 읽은 책상의 표식). */
+function olderApp(box: Pc, desk: SavedDesk, synced: boolean, unsent?: SavedDesk) {
+  const art = JSON.parse(box.disk.art!);
+  box.disk.art = JSON.stringify({ ...art, deskArts: plain({ arts: art.deskArts }).arts });
+  if (synced) box.disk.sync = JSON.stringify({ ...box.syncFile(), desk: { version: box.syncFile().desk.version, mark: officeMark(readOfficeDesk(plain(desk))), ...(unsent ? { unsent: plain(unsent) } : {}) } });
+}
+
+test('v1.160.0 으로 한 번 연 PC 를 올리면 또렷한 그림을 다시 받고, 소품을 올려도 서버의 그림이 그대로다', async () => {
+  for (const synced of [true, false]) {
+    const { world, me, box, fine } = await drawnOn(OWNER);
+    me.close();
+    await world.settle();
+    olderApp(box, deskAt(world, OWNER), synced);
+    box.kill();
+    const sent = box.count('me_save'), back = await box.open();
+    await world.pass(60_000);
+    assert.deepEqual([wide(back), box.count('me_save'), fineOf(world, OWNER)], [[64], sent, fine], synced ? '그 버전이 맞춘 PC' : '그림 파일만 다시 쓴 PC');
+    assert.equal(JSON.parse(box.disk.art!).deskArts[0].fine, fine, '파일에도 돌아왔다');
+    back.desk.add('mug', 1);
+    await world.pass(60_000);
+    assert.deepEqual([deskAt(world, OWNER).items.at(-1)!.kind, fineOf(world, OWNER)], ['mug', fine]);
+    // 본문을 다시 받는 것은 한 번뿐이다.
+    back.sync.signal();
+    await world.pass(60_000);
+    assert.equal((box.sent('sync').at(-1)![0] as { people: Record<string, number[]> }).people[OWNER][0], world.fake.people.get(OWNER)!.deskVersion);
+  }
+});
+
+test('v1.160.0 이 남긴 손님의 못 보낸 책상도 또렷한 그림을 되찾아 간다', async () => {
+  const { world, me, box, fine } = await drawnOn(GUEST), desk = deskAt(world, GUEST);
+  me.close();
+  await world.settle();
+  olderApp(box, desk, true, { ...desk, items: [...desk.items, { kind: 'mug', x: 8, z: 3 }] });
+  box.kill();
+  const back = await box.open();
+  await world.pass(60_000);
+  assert.deepEqual([wide(back), deskAt(world, GUEST).items.map((item) => item.kind), fineOf(world, GUEST)], [[64], ['drawn-1', 'mug'], fine]);
+  assert.equal(box.syncFile().desk.unsent, undefined);
+});
+
+test('다른 PC 의 v1.160.0 이 책상을 고쳐도 또렷한 그림은 남고 옮긴 것은 따라간다 — 그 버전에서 다시 그린 그림은 그것이 이긴다', async () => {
+  for (const who of [OWNER, GUEST]) {
+    const { world, me, box, fine } = await drawnOn(who), sent = box.count('me_save');
+    const older = (change: (desk: SavedDesk) => SavedDesk) => world.fake.call(who, 'me_save', 'desk', change(plain(deskAt(world, who))));
+    older((desk) => ({ ...desk, items: [...desk.items, { kind: 'mug', x: 8, z: 3 }] }));
+    assert.equal(fineOf(world, who), undefined);
+    me.sync.signal();
+    await world.pass(60_000);
+    const again = () => [wide(me), me.desk.getState().items.at(-1)!.kind, deskAt(world, who).items.at(-1)!.kind, fineOf(world, who), box.count('me_save') - sent];
+    assert.deepEqual(again(), [[64], 'mug', 'mug', fine, 1], who);
+    me.sync.signal();
+    await world.pass(10 * 60_000);
+    assert.deepEqual(again(), [[64], 'mug', 'mug', fine, 1], `${who}: 되풀이해 보내지 않는다`);
+    // 되돌려 보내던 것이 끊긴 사이에 그 버전에서 또 옮겼다: 나중에 옮긴 것을 덮지 않는다.
+    older((desk) => ({ ...desk, items: desk.items.slice(0, 1) }));
+    box.next('me_save', 'drop');
+    me.sync.signal();
+    await world.pass(60_000);
+    older((desk) => ({ ...desk, items: [...desk.items, { kind: 'pot', x: 8, z: 3 }] }));
+    me.sync.signal();
+    await world.pass(60_000);
+    assert.deepEqual(again().slice(0, 4), [[64], 'pot', 'pot', fine], who);
+    // 그 버전에서 그림을 고쳤다(16점이 달라졌다).
+    const data = officeBytesToBase64(new Uint8ClampedArray(1024).fill(200));
+    older((desk) => ({ ...desk, arts: [{ id: 'drawn-1', data }] }));
+    me.sync.signal();
+    await world.pass(60_000);
+    assert.deepEqual([wide(me), deskAt(world, who).arts], [[16], [{ id: 'drawn-1', data }]], who);
+  }
+});
+
+test("'내 책상' 창이 열려 있는 동안 옮긴 것은 2분에 한 번만 보내고, 닫으면 바로 보낸다", async () => {
+  const { world, me, box, piece } = await drawnOn(OWNER), sent = box.count('me_save');
+  const shove = async (times: number) => { for (let n = 0; n < times; n++) { me.desk.nudge(me.desk.getState().items.length - 1, n % 14 < 7 ? 1 : -1, 0, 1); await world.pass(3_000); } };
+  me.sync.deskOpen(true);
+  await shove(99); // 5분
+  assert.equal(box.count('me_save') - sent, 2);
+  assert.ok(JSON.parse(box.disk.layout!).myDesk.items.some((item: { kind: string }) => item.kind === piece.id), '이 PC 에는 바로 저장된다');
+  me.sync.deskOpen(false);
+  void me.sync.flush();
+  await world.settle();
+  assert.equal(box.count('me_save') - sent, 3, '닫으면 남은 것을 보낸다');
+  await shove(1);
+  await world.pass(1_500);
+  assert.equal(box.count('me_save') - sent, 4, '닫혀 있으면 예전처럼 4초 뒤다');
+  assert.match(read('src/features/office/OfficeView.tsx'), /useEffect\(\(\) => \{ void sync\?\.flush\(\); \}, \[shown, deskOpen, charOpen, sync\]\);\n[^\n]*\n  useEffect\(\(\) => \{ sync\?\.deskOpen\(deskOpen\); \}, \[deskOpen, sync\]\);/);
+});
+
+test('그림 여러 장 가운데 넣을 수 없는 것은 건너뛰고 몇 장이 왜 빠졌는지 말한다 · 저장할 수 없는 날에는 더 촘촘하게를 내놓지 않는다', () => {
+  const why = '읽을 수 없는 그림 파일이에요. 다른 그림을 넣어 주세요.', said = '넣은 그림 4 — 책상에 올렸어요.', bad = (...names: string[]) => names.map((name) => ({ name, why }));
+  assert.equal(officeDeskPicturesSay(said, [], 3), said);
+  assert.equal(officeDeskPicturesSay('', bad('a.png'), 1), why);
+  assert.equal(officeDeskPicturesSay(said, bad('b.png'), 4), `${said} 4장 가운데 1장은 넣지 못했어요: b.png — ${why}`);
+  assert.equal(officeDeskPicturesSay('', bad('a.png', 'b.txt', 'c.png', 'd.png', 'e.png'), 5), '5장 가운데 5장은 넣지 못했어요: a.png, b.txt, c.png 외 2장');
+  const panel = read('src/features/office/ui/OfficeMyDeskPanel.tsx');
+  assert.match(panel, /if \(typeof made === 'string'\) \{ bad\.push\(\{ name: file\.name, why: made \}\); continue; \}/);
+  assert.match(panel, /\{art\.writable && piece\.pixels\.w === OFFICE_DESK_ART_SIZE && \(\n\s*<div className="office-mydesk-denser">/);
 });
 
 // ─── 서버 글 ───

@@ -23,7 +23,7 @@ import type { OfficeProp } from '@/shared/officeLayout';
 import { OFFICE_ART_LOCKED_NOTE, OFFICE_DESK_ART_LIMIT_NOTE } from '../domain/officeArtStore';
 import type { OfficeArtStore, OfficeDeskArtPiece } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
-import { officeDeskDenser } from '../domain/officeDeskPicture';
+import { officeDeskDenser, officeDeskPicturesSay } from '../domain/officeDeskPicture';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import { OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_MY_DESK_KIND, officeDeskItemSteps, officeMyDeskView } from '../domain/officeDeskTop';
 import { officeFurniture, officeFurnitureOption } from '../domain/officeFurniture';
@@ -164,7 +164,8 @@ function DeskArtDraw({ desk, art, id, screens, note, shared, onDone }: {
       <DecoHead id="office-mydesk-draw" title={<>소품 그리기 · {drawnName(id)}</>}>
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>돌아가기</button>
       </DecoHead>
-      {piece.pixels.w === OFFICE_DESK_ART_SIZE && (
+      {/* 그림을 저장할 수 없는 날에는 그림판을 바꿀 수 없다(replaceDeskArt): 누르면 닫힌 채 남으니 내놓지 않는다. */}
+      {art.writable && piece.pixels.w === OFFICE_DESK_ART_SIZE && (
         <div className="office-mydesk-denser">
           <button type="button" className="office-deco-btn" aria-pressed={sure} onClick={denser} onBlur={() => setSure(false)}>{sure ? '한 번 더 누르면 바꿔요' : '더 촘촘하게(64점)'}</button>
           {sure && <p className="office-deco-note" role="alert">지금 그림을 네 배로 늘려 64점 판에서 이어 그려요. 16점으로 되돌릴 수 없어요.</p>}
@@ -317,24 +318,27 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     setSay(''); setMadeSay('');
     setDrawing(piece.id);
   };
-  /** 그림 파일들을 넣는다(into 를 주면 그 소품을 이 그림으로 바꾼다). 넣은 것은 책상에 하나씩 올린다. */
+  /** 그림 파일들을 넣는다(into 를 주면 그 소품을 이 그림으로 바꾼다). 넣은 것은 책상에 하나씩 올린다. 넣을 수 없는 파일은 건너뛰고 끝에 알린다. */
   const putPictures = async (files: readonly File[], into = '') => {
-    for (const file of into ? files.slice(0, 1) : files) {
-      if (!art.writable) { setMadeSay(OFFICE_ART_LOCKED_NOTE); return; }
-      if (!into && art.getState().deskArts.length >= OFFICE_MAX_DESK_ARTS) { setMadeSay(OFFICE_DESK_ART_LIMIT_NOTE); return; }
+    const list = into ? files.slice(0, 1) : files, bad: { name: string; why: string }[] = [];
+    let said = '';
+    for (const file of list) {
+      if (!art.writable) { said = OFFICE_ART_LOCKED_NOTE; break; }
+      if (!into && art.getState().deskArts.length >= OFFICE_MAX_DESK_ARTS) { said = OFFICE_DESK_ART_LIMIT_NOTE; break; }
       setSay(''); setMadeSay('그림을 읽고 있어요.');
       const made = await readOfficeDeskPicture(file);
       // 읽는 사이 패널을 닫았다: 넣지 않는다.
       if (!rootRef.current) return;
-      if (typeof made === 'string') { setMadeSay(made); return; }
-      if (into) { setMadeSay(art.replaceDeskArt(into, made) ? `${drawnName(into, art.deskArt(into))}의 그림을 바꿨어요.` : ''); return; }
+      if (typeof made === 'string') { bad.push({ name: file.name, why: made }); continue; }
+      if (into) { said = art.replaceDeskArt(into, made) ? `${drawnName(into, art.deskArt(into))}의 그림을 바꿨어요.` : ''; break; }
       const piece = art.createDeskArt(made);
-      if (!piece) { setMadeSay(OFFICE_DESK_ART_LIMIT_NOTE); return; }
+      if (!piece) { said = OFFICE_DESK_ART_LIMIT_NOTE; break; }
       desk.dropKind(piece.id);
       const index = desk.add(piece.id, screens), name = drawnName(piece.id, piece);
       if (index >= 0) setPicked(index);
-      setMadeSay(index >= 0 ? `${name} — 책상에 올렸어요.` : `${name} — 목록에만 두었어요. ${LIMIT_NOTE}`);
+      said = index >= 0 ? `${name} — 책상에 올렸어요.` : `${name} — 목록에만 두었어요. ${LIMIT_NOTE}`;
     }
+    setMadeSay(officeDeskPicturesSay(said, bad, list.length));
   };
   const choosePicture = (into: string) => { swap.current = into; fileRef.current?.click(); };
   // 붙여넣기(Ctrl+V): 포커스가 이 패널 안에 있을 때만. 글 칸의 붙여넣기는 막지 않고, 그리는 동안에는 편집기의 것이다.
@@ -499,7 +503,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         {madeSay && <p className="office-deco-note" role="alert">{madeSay}</p>}
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         {artNote && <p className="office-deco-note" role="alert">{artNote}</p>}
-        <DecoHelp>64×64점으로 그리거나 그림 파일을 넣어 책상에 세워 둡니다. 그림은 여기에 끌어다 놓거나 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여 넣어도 됩니다. {shared ? '내 책상은 같이 보는 사람들에게도 보입니다.' : '내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
+        <DecoHelp>64×64점으로 그리거나 그림 파일을 넣어 책상에 세워 둡니다. 그림은 여기에 끌어다 놓거나 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여 넣어도 됩니다. {shared ? '내 책상은 같이 보는 사람들에게도 보입니다. 바꾼 것은 이 창을 닫으면 보입니다.' : '내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
       </DecoGroup>
     </aside>
   );

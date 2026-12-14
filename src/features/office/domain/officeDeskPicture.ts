@@ -138,6 +138,16 @@ export function officeDeskPicture(from: OfficePicture): OfficePixels | null {
   return officeDeskFewColors(out);
 }
 
+/**
+ * 그림 파일 count 장을 넣은 뒤 알릴 한 줄. said 는 넣은 것에 대한 말(하나도 못 넣었으면 빈 글), bad 는 넣지 못한 파일들이다. 한 장만 넣으려 했으면
+ * 까닭만, 여러 장이면 몇 장이 왜 빠졌는지 파일 이름과 함께 말한다.
+ */
+export function officeDeskPicturesSay(said: string, bad: readonly { name: string; why: string }[], count: number): string {
+  if (bad.length === 0 || count === 1) return bad[0]?.why ?? said;
+  const names = bad.slice(0, 3).map(({ name }) => name).join(', ') + (bad.length > 3 ? ` 외 ${bad.length - 3}장` : '');
+  return `${said} ${count}장 가운데 ${bad.length}장은 넣지 못했어요: ${names}${bad.length === 1 ? ` — ${bad[0].why}` : ''}`.trim();
+}
+
 /** 16점 소품을 네 배로 늘린 64점 그림(점 하나가 네모 넷 × 넷이 된다 — 모습은 그대로다). */
 export function officeDeskDenser(px: OfficePixels): OfficePixels {
   const size = OFFICE_DESK_FINE_DRAW, out = createOfficePixels(size, size);

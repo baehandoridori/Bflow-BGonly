@@ -489,6 +489,8 @@ export default function OfficeView() {
   // 모으던 것을 바로 보내는 때: 창이 가려졌을 때, 내 책상 · 내 캐릭터 패널을 닫았을 때, 꾸미기를 끝냈을 때(미뤄 둔 판정도 그때 한다),
   // 앱을 끌 때(트레이 '종료' · '지금 업데이트' — 메인이 최대 3초 기다려 준다). 패널을 열 때에도 부르지만 모으던 것이 없으면 아무 일도 없다.
   useEffect(() => { void sync?.flush(); }, [shown, deskOpen, charOpen, sync]);
+  // '내 책상' 창이 열려 있는 동안 옮긴 것은 모아 보낸다: 저장 한 번에 그림까지 통째로 보는 사람 모두에게 내려간다. 닫으면 바로 위의 줄이 보낸다.
+  useEffect(() => { sync?.deskOpen(deskOpen); }, [deskOpen, sync]);
   // 소품을 그리는 동안에는 이 PC 에만 저장하고, 그리기를 마치면 보낸다.
   const holdDesk = useCallback((on: boolean) => sync?.holdDesk(on), [sync]);
   useEffect(() => window.electronAPI?.onBeforeQuitFlush?.(() => sync?.flush()), [sync]);
