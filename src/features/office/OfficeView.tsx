@@ -639,6 +639,8 @@ export default function OfficeView() {
   const airSignal = useMemo(() => createOfficeAirSignal(), []);
   // 사람에게 하는 일의 메뉴(같이 있기). 무대가 열고 닫고 옮긴다.
   const actSignal = useMemo(() => createOfficeActSignal(), []);
+  // 내가 담배를 피우는 중인지(담배 단추의 눌린 모습). 무대가 물 때와 끌 때 한 번씩 알린다.
+  const [smoking, setSmoking] = useState(false);
   // 지금 있는 방: 무대가 '내가 선 방'이 바뀔 때 알린다. 제목('사무실') 아래에 그 방의 이름을 작은 글자로 적는다.
   const [roomAt, setRoomAt] = useState(-1);
   const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
@@ -691,6 +693,7 @@ export default function OfficeView() {
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
+        onSmoke: setSmoking,
         plays: playsRef.current, onActMenu: actSignal.setMenu, onActAt: actSignal.setAt,
         onRoom: setRoomAt,
         userName: userNameRef.current, seatNames: seatNamesRef.current,
@@ -775,7 +778,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -817,9 +820,12 @@ export default function OfficeView() {
           )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~4 와 같다). 꾸미는 동안에는 감춘다. */}
-        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. */}
+        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}
         {quickShown && (
-          <button type="button" className="office-quick-btn office-toot" onClick={(event) => { pressed(event); stageRef.current?.fart(); }}><kbd>G</kbd>방구</button>
+          <div className="office-toots">
+            <button type="button" className="office-quick-btn office-toot" onClick={(event) => { pressed(event); stageRef.current?.fart(); }}><kbd>G</kbd>방구</button>
+            <button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>
+          </div>
         )}
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
         {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}

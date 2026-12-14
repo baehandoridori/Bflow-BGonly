@@ -1,0 +1,141 @@
+// 담배: 진짜 무대를 화면 없이 돌려(tests/helpers/officeStageHarness.ts) 무는 키와 문, 서로 알리는 것, 새로 온 사람, 들리면 꺼지는 것을 본다.
+// 박자와 연기의 계산은 tests/officeSmoke.test.ts 가, 그림은 앱 엔진의 화면 밖 창이 본다.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
+import type { OfficeLiveEvent } from '../src/shared/officeLive.ts';
+import type { OfficeMember, OfficeStageOptions } from '../src/features/office/render/OfficeStage.ts';
+
+const member = (id: string, name: string): OfficeMember => ({ id, name, desk: null, avatar: null });
+const TEAM = [member('u1', '배한솔'), member('u2', '장삐쭈'), member('u3', '허혜원')];
+interface Side { run: OfficeStageRun; said: OfficeLiveDeed[]; on: boolean[] }
+async function side(u: string, at: [number, number, 'D' | 'U' | 'L' | 'R'], more: Partial<OfficeStageOptions> = {}): Promise<Side> {
+  const said: OfficeLiveDeed[] = [], on: boolean[] = [];
+  const run = await runOfficeStage({ myId: u, members: TEAM, onDeed: (deed) => said.push(deed), onSmoke: (now) => on.push(now), ...more }, DEFAULT_OFFICE_LAYOUT);
+  run.dev.place(...at); run.frames(2);
+  return { run, said, on };
+}
+const here = (...people: Array<[s: string, u: string, x: number, z: number]>): OfficeLiveEvent => ({ t: 'here', people: people.map(([s, u, x, z]) => ({ s: s.padEnd(8, '0'), u, at: { v: 1, x, z, k: 's', d: 'R' }, j: 1 })) });
+const smoke = (t: number): OfficeLiveDeed => ({ v: 1, k: 'k', t });
+const tell = (one: Side, ...events: OfficeLiveEvent[]) => { for (const event of events) one.run.stage.applyLive(event); one.run.frames(1); };
+const press = (one: Side, code: string, more = {}) => one.run.key('keydown', { code, ...more });
+const stats = (one: Side) => one.run.dev.stats();
+const bubbles = (one: Side) => one.run.texts('office-person-say').filter(({ shown }) => shown).map(({ text }) => text);
+
+test('C lights it and C puts it out, told once each way; walking goes on; a key held, with Ctrl, typed or pressed while decorating is none of it', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  for (const more of [{ ctrlKey: true }, { metaKey: true }]) assert.equal(press(me, 'KeyC', more).defaultPrevented, false);
+  assert.deepEqual([me.said, me.run.asks()], [[], false]);
+  assert.equal(press(me, 'KeyC').defaultPrevented, true);
+  press(me, 'KeyC', { repeat: true });
+  me.run.frames(30);
+  assert.deepEqual([me.said, me.on, stats(me).smoke.mine], [[smoke(40)], [true], true]);
+  // lighting up does not take the hands or the feet
+  const from = stats(me).me.x;
+  press(me, 'KeyD'); me.run.frames(30); me.run.key('keyup', { code: 'KeyD' });
+  assert.ok(stats(me).me.x > from + 1);
+  assert.equal(me.run.dev.fart(), true);
+  me.run.frames(60);
+  press(me, 'KeyC');
+  assert.deepEqual([me.said.filter(({ k }) => k === 'k'), me.on], [[smoke(40), smoke(0)], [true, false]]);
+  me.run.frames(120);
+  assert.equal(stats(me).smoke.mine, false);
+  // not while decorating (what is lit burns on), not while a board is open
+  me.said.length = 0;
+  me.run.deco.setOn(true); press(me, 'KeyC'); assert.equal(me.run.dev.smoke(), false);
+  assert.deepEqual(me.said, []);
+});
+
+test('left alone it goes out by itself after forty seconds, and nobody is told: the others know the time; then the stage may rest', async () => {
+  const me = await side('u1', [5, 8.5, 'R']), head = () => me.run.texts('office-bubble').some(({ text, shown }) => shown && text === '후우~');
+  press(me, 'KeyC');
+  me.run.frames(60); assert.equal(head(), false, 'it is being drawn on');
+  me.run.frames(20); assert.equal(head(), true);
+  let seen = 0;
+  for (let i = 80; i < 60 * 39.8; i++) { me.run.frames(1); if (i > 60 * 4 && head()) seen += 1; assert.equal(me.run.asks(), true); }
+  assert.deepEqual([seen, stats(me).smoke.mine, stats(me).smoke.air], [0, true, true], 'the word comes once');
+  me.run.frames(60);
+  assert.deepEqual([stats(me).smoke.mine, me.said, me.on], [false, [smoke(40)], [true, false]]);
+  // the default office, shut: eleven puffs make the air stuffy — the smoky kind
+  assert.equal(stats(me).gas.level, 1);
+});
+
+test('somebody else lights up: they puff where they stand, say it once, and stop when told, when they leave, and when the line is gone', async () => {
+  const me = await side('u1', [4, 8.5, 'R']), deed = (t: number): OfficeLiveEvent => ({ t: 'deed', u: 'u2', deed: smoke(t) });
+  tell(me, deed(40));
+  assert.deepEqual(stats(me).smoke.others, [], 'not somebody I do not see');
+  tell(me, here(['b', 'u2', 9, 8.5]), deed(40));
+  assert.deepEqual(stats(me).smoke.others, ['u2']);
+  me.run.frames(75);
+  assert.deepEqual(bubbles(me), ['후우~']);
+  me.run.frames(30);
+  const gas = (me.run.stage as unknown as { gas: { densityAt(x: number, z: number): number } }).gas;
+  assert.ok(gas.densityAt(9.6, 8.5) > gas.densityAt(8.4, 8.5) * 3 && gas.densityAt(4.6, 8.5) === 0, 'ahead of them, not of me');
+  // told again: the end moves, the word does not come again
+  tell(me, deed(30)); me.run.frames(60 * 4);
+  assert.deepEqual([bubbles(me), stats(me).smoke.others], [[], ['u2']]);
+  tell(me, deed(0));
+  assert.deepEqual(stats(me).smoke.others, []);
+  for (const gone of [here(), { t: 'status', on: false, pace: 'normal' } as const]) {
+    tell(me, here(['b', 'u2', 9, 8.5]), deed(40));
+    assert.deepEqual(stats(me).smoke.others, ['u2']);
+    tell(me, gone);
+    assert.deepEqual(stats(me).smoke.others, []);
+  }
+  assert.deepEqual(me.said, [], 'what I hear I do not pass on');
+  // somebody told half way: no word over their head, and it ends on time
+  tell(me, here(['b', 'u2', 9, 8.5]), deed(12)); me.run.frames(60 * 11);
+  assert.deepEqual([bubbles(me), stats(me).smoke.others], [[], ['u2']]);
+  me.run.frames(90);
+  assert.deepEqual(stats(me).smoke.others, []);
+});
+
+test('whoever comes in while I smoke is told how long it still burns — once, by me, and not when somebody leaves', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  tell(me, { t: 'status', on: true, pace: 'normal' }, here(['b', 'u2', 9, 8.5]));
+  press(me, 'KeyC'); me.run.frames(60 * 15);
+  me.said.length = 0;
+  tell(me, here(['b', 'u2', 9, 8.5], ['c', 'u3', 3, 8.5]));
+  assert.deepEqual(me.said.splice(0), [smoke(25)]);
+  tell(me, here(['b', 'u2', 9, 8.5], ['c', 'u3', 3, 8.5]), here(['c', 'u3', 3, 8.5]));
+  assert.deepEqual(me.said, []);
+  press(me, 'KeyC'); me.said.length = 0;
+  tell(me, here(['c', 'u3', 3, 8.5], ['d', 'u2', 9, 8.5]));
+  assert.deepEqual(me.said, []);
+});
+
+test('picked up, it goes out — mine and is told, theirs on my screen; hidden or gone from the office too', async () => {
+  const me = await side('u1', [5, 8.5, 'L']), lift: OfficeLiveDeed = { v: 1, k: 'a', a: 'lift', to: 'u1' };
+  tell(me, here(['b', 'u2', 4, 8.5]), { t: 'deed', u: 'u2', deed: smoke(40) });
+  press(me, 'KeyC'); me.run.frames(60);
+  tell(me, { t: 'deed', u: 'u2', deed: lift }); me.run.frames(5);
+  assert.deepEqual([stats(me).play.state, stats(me).smoke, me.on, me.said.filter(({ k }) => k === 'k')], ['carried', { mine: false, others: ['u2'], air: false }, [true, false], [smoke(40), smoke(0)]]);
+  press(me, 'KeyC'); me.run.frames(5);
+  assert.equal(stats(me).smoke.mine, false, 'no hands free');
+  // somebody carried past me
+  const third = await side('u3', [8, 8.5, 'L']);
+  tell(third, here(['b', 'u2', 4, 8.5], ['a', 'u1', 5, 8.5]), { t: 'deed', u: 'u1', deed: smoke(40) }, { t: 'deed', u: 'u2', deed: lift }, { t: 'deed', u: 'u1', deed: { v: 1, k: 'y', a: 'lift', to: 'u2', ok: 1 } });
+  third.run.frames(40);
+  assert.deepEqual(stats(third).smoke.others, []);
+  // the window goes away, the office goes away
+  const hidden = await side('u1', [5, 8.5, 'L']);
+  press(hidden, 'KeyC'); hidden.run.frames(10); await hidden.run.hide(true);
+  assert.deepEqual([hidden.said, hidden.on], [[smoke(40), smoke(0)], [true, false]]);
+  const left = await side('u1', [5, 8.5, 'L']);
+  press(left, 'KeyC'); left.run.frames(10); left.run.stage.dispose();
+  assert.deepEqual([left.said, left.on], [[smoke(40), smoke(0)], [true, false]]);
+});
+
+test('the button beside the fart one, the names and the grey on the screen', () => {
+  const read = (name: string) => fs.readFileSync(new URL(`../src/features/office/${name}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const view = read('OfficeView.tsx'), hud = read('ui/OfficeAirHud.tsx'), css = read('office.css');
+  assert.ok(view.includes(`<button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>`));
+  assert.ok(view.includes('onSmoke: setSmoking,'));
+  assert.ok(hud.includes('(air.smoky ? OFFICE_SMOKE_AIR_NAMES : OFFICE_AIR_NAMES)[air.level]'));
+  assert.match(css, /\.office-haze--smoke \{ background:[^}]*--color-text-secondary[^}]*\}/);
+  assert.match(css, /\.office-smoke\[aria-pressed="true"\] \{ border-color:rgb\(var\(--color-accent\)\);/);
+});

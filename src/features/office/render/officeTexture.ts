@@ -38,7 +38,7 @@ export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels):
 // 보는 방향을 돌리면(domain/officeTurn.ts) 판은 그 방향의 카메라 쪽을 향해 선다: toward 는 카메라가 보는 점에서 카메라 쪽을
 // 가리키는 수평 방향(세계의 값)이다. 돌리지 않은 화면(카메라가 정확히 남쪽)에서는 예전 식 그대로다 — 한 점도 달라지지 않게.
 // rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
-const SPRITE_VERTEX = [
+export const OFFICE_SPRITE_VERTEX = [
   'uniform vec2 size; uniform float rot; varying vec2 vUv; varying float vDepth;',
   'void main() {',
   '  vUv = uv;',
@@ -54,6 +54,7 @@ const SPRITE_VERTEX = [
   '  gl_Position = vec4(bb.xy, 0.0, bb.w);',
   '}',
 ].join('\n');
+const SPRITE_VERTEX = OFFICE_SPRITE_VERTEX;
 const SPRITE_FRAGMENT = [
   'uniform sampler2D map; varying vec2 vUv; varying float vDepth;',
   'void main() {',

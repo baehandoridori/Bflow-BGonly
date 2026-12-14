@@ -54,11 +54,13 @@ export interface OfficePeopleAround {
 }
 
 export interface OfficePeopleOptions {
-  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson'>;
+  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'smokePerson'>;
   host: HTMLElement;
   around(): OfficePeopleAround;
   /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
   poseOf?(id: string): OfficePose | null;
+  /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
+  emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
   project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
 }
@@ -202,6 +204,9 @@ export class OfficePeople {
     });
   }
 
+  /** 그 사람이 사무실을 보고 있는지(이름을 아직 몰라도 된다). */
+  knows(id: string): boolean { return [...this.links.values()].some(({ remote }) => remote.u === id); }
+
   /** 그 접속의 사람(계정 id)과 걷기 계산의 자리. 모르는 접속이면 null. */
   linked(s: string): { u: string; spot: { x: number; z: number; dir: OfficePlayPerson['dir'] } } | null {
     const remote = this.links.get(s)?.remote;
@@ -262,7 +267,9 @@ export class OfficePeople {
       if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
       const lift = one.lift + officeHopLift(one.hop);
       scene.placePerson(one.person, at, one.seated, lift, one.roll);
-      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll}` : '';
+      const ember = remote ? this.options.emberOf?.(id) ?? null : null;
+      scene.smokePerson(one.person, ember);
+      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
     for (const id of gone) { if (this.stood.get(id)!.look) changed = true; this.drop(id); }

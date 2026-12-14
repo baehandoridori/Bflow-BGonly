@@ -14,6 +14,9 @@
  *  - 테라스(바깥 — domain/officeSpaces.ts)는 늘 환기 중이다: 그 묶음의 가스는 OFFICE_SKY_FLOW 로 금세 흩어진다. 실내와 테라스 사이의
  *    문으로는 가스가 넘나들지 않는다(서로 보이지 않는 공간이라, 넘어간 가스는 어디에도 그려지지 않는다).
  *
+ * 담배 연기(puff)도 같은 가스다: 앞으로, 방구보다 부드럽게 나오고 늘 회색이다. 묶음마다 그 가운데 담배의 몫을 숫자 하나로 적어 두었다가 절반을
+ * 넘으면 공기의 단계 이름을 담배의 것으로 부른다(OfficeAir.smoky). 옅어지는 빠르기가 같으므로 몫은 뿜을 때만 달라진다.
+ *
  * 부하: 보일 만큼 짙은 곳이 없는 묶음은 격자 계산을 멈추고, 남은 양을 방마다 '바탕 농도' 숫자 하나로 넘긴다.
  * 계산 간격은 1/30초 고정이다(tick 이 흐른 시간을 모아서 돌린다).
  *
@@ -47,10 +50,16 @@ export const OFFICE_GAS_FADE_SECONDS = 165;
 /** 공기 단계가 바뀌는 농도: 꿉꿉함, 독함, 숨 못 쉼. */
 export const OFFICE_AIR_AT = [0.012, 0.035, 0.08] as const;
 export const OFFICE_AIR_NAMES = ['상쾌함', '꿉꿉함', '독함', '숨 못 쉼'] as const;
+/** 담배 연기가 절반을 넘는 방의 단계 이름. */
+export const OFFICE_SMOKE_AIR_NAMES = ['상쾌함', '매캐함', '자욱함', '숨 못 쉼'] as const;
 export type OfficeAirLevel = 0 | 1 | 2 | 3;
 /** 고르라고 내놓는 방구 색. 첫 색이 기본이다. */
 export const OFFICE_GAS_COLORS = ['#b5d568', '#fdcb6e', '#f0a6c8', '#a29bfe', '#86cfe6', '#f0b27a'] as const;
 export const OFFICE_GAS_DEFAULT_COLOR: string = OFFICE_GAS_COLORS[0];
+/** 담배 한 모금의 연기: 양(한 대에 열한 모금 — 방구 네 번쯤), 나오는 데 걸리는 시간(초), 색. */
+export const OFFICE_PUFF_AMOUNT = 4.4;
+export const OFFICE_PUFF_SECONDS = 0.7;
+export const OFFICE_SMOKE_COLOR = '#d3d6dc';
 /** 서 있는 자리의 가스가 이보다 짙으면 기침한다. */
 export const OFFICE_COUGH_AT = 0.11;
 /** 한 묶음에 이보다 짙은 칸이 하나도 없으면 보이지 않는다 — 그 묶음의 격자 계산을 멈춘다. */
@@ -137,13 +146,20 @@ export interface OfficeAir {
   haze: number;
   /** 바깥(테라스)에 서 있을 때만 true: 늘 환기 중이고, 여닫을 것이 없어도 된다. 실내에서는 칸이 없다. */
   outdoor?: true;
+  /** 이 방의 공기에서 담배 연기가 절반을 넘을 때만 true: 단계를 담배의 이름으로 부르고, 화면의 기운도 회색이다. */
+  smoky?: true;
 }
 
 const CLEAN_AIR: OfficeAir = { air: 0, level: 0, pct: 0, venting: false, ventable: false, haze: 0 };
 
 interface Vent extends OfficeGasVent { comp: number; cells: Int32Array; bit: number }
-interface Emit { k: number; dx: number; dz: number; c: readonly [number, number, number]; left: number; rate: number; t: number }
-interface Bundle { cells: number; live: boolean; emits: number; vents: number; open: number; /** 바깥(테라스)의 묶음이면 1, 아니면 0. */ sky: number }
+/** push · burst: 공기를 미는 빠르기(초당 가스 칸)와, 처음에 더 세게 미는 만큼. secs: 나오는 시간. smoke: 담배 연기면 1, 방구면 0. */
+interface Emit { k: number; dx: number; dz: number; c: readonly [number, number, number]; left: number; rate: number; t: number; secs: number; push: number; burst: number; smoke: 0 | 1 }
+interface Bundle {
+  cells: number; live: boolean; emits: number; vents: number; open: number; /** 바깥(테라스)의 묶음이면 1, 아니면 0. */ sky: number;
+  /** 이 묶음의 가스 가운데 담배 연기의 몫(0~1)과, 이번 계산에서 벌써 뿜은 양(다음 계산부터는 mean 에 든다). */
+  smoke: number; fresh: number;
+}
 
 function hexRgb(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
@@ -262,7 +278,7 @@ export class OfficeGas {
         if (z + 1 < d && cellBundle[q + w] < 0 && passable(cx, cz + 1, false)) { cellBundle[q + w] = id; stack.push(q + w); }
         if (z > 0 && cellBundle[q - w] < 0 && passable(cx, cz, false)) { cellBundle[q - w] = id; stack.push(q - w); }
       }
-      this.bundles.push({ cells: size * R * R, live: false, emits: 0, vents: 0, open: 0, sky: officeSpaceOutdoor(officeSpaceOfRoom(spaces, grid.cells[c])) ? 1 : 0 });
+      this.bundles.push({ cells: size * R * R, live: false, emits: 0, vents: 0, open: 0, sky: officeSpaceOutdoor(officeSpaceOfRoom(spaces, grid.cells[c])) ? 1 : 0, smoke: 0, fresh: 0 });
     }
 
     // 2) 가스 칸마다 방·묶음·조각·이웃 칸. 큰 칸 안쪽의 이웃은 늘 이어져 있고, 큰 칸의 경계를 넘는 이웃은 걷는 규칙을 따른다.
@@ -330,7 +346,9 @@ export class OfficeGas {
       // 방 모양이 바뀌어도 가스의 양은 그대로다: 칸마다 '앞서 그 칸이 들어 있던 방의 공기'를 물려받고, 새 조각의 넓이로 고르게 편다.
       //  - 그대로인 방은 공기가 그대로다. 넓힌 방은 그만큼 옅어지고, 합친 방은 두 방의 가스를 더해 넓이로 나눈 값이 된다.
       //  - 새로 깐 칸은 맑은 공기에서 시작한다.
+      //  - 담배의 몫도 물려받은 양으로 다시 섞는다.
       const sums = new Float64Array(zones), counts = new Int32Array(zones), airs = new Map<number, number>();
+      const held = new Float64Array(this.bundles.length), smoked = new Float64Array(this.bundles.length);
       for (let c = 0; c < w * d; c++) {
         const zone = cellZone[c];
         if (zone < 0) continue;
@@ -340,8 +358,10 @@ export class OfficeGas {
         let air = airs.get(old);
         if (air === undefined) { air = before.airOfRoom(old); airs.set(old, air); }
         sums[zone] += air;
+        held[cellBundle[c]] += air; smoked[cellBundle[c]] += air * before.smokeOfCell(grid.x0 + x, grid.z0 + (c - x) / w);
       }
       for (let zone = 0; zone < zones; zone++) this.bg[zone] = counts[zone] > 0 ? sums[zone] / counts[zone] : 0;
+      this.bundles.forEach((bundle, b) => { bundle.smoke = held[b] > 0 ? smoked[b] / held[b] : 0; });
     }
   }
 
@@ -350,6 +370,12 @@ export class OfficeGas {
     const x = cx - this.x0, z = cz - this.z0;
     if (x < 0 || z < 0 || x >= this.w || z >= this.d) return -1;
     return this.room[z * OFFICE_GAS_CELLS * this.nx + x * OFFICE_GAS_CELLS];
+  }
+
+  /** 그 칸(큰 칸)이 든 묶음에서 담배 연기의 몫(0~1). 바닥이 아니면 0. */
+  private smokeOfCell(cx: number, cz: number): number {
+    const k = this.cellAt(cx + 0.5, cz + 0.5);
+    return k < 0 ? 0 : this.bundles[this.comp[k]].smoke;
   }
 
   /** 격자 계산이 돌고 있는지(보일 만큼 짙은 가스가 어딘가에 있다). */
@@ -417,10 +443,30 @@ export class OfficeGas {
     const face = FACE[fart.dir];
     // 등 뒤로 가스 칸 하나(1/4칸) 물러난 자리에서 나온다. 벽을 등지고 있으면 제자리에서.
     const k = this.hop(at, -face[0], -face[1]), bundle = this.bundles[this.comp[k]];
-    this.emits.push({ k, dx: -face[0], dz: -face[1], c: hexRgb(fart.color), left: fart.amount, rate: fart.amount / OFFICE_FART_SECONDS, t: OFFICE_FART_SECONDS });
+    this.emits.push({ k, dx: -face[0], dz: -face[1], c: hexRgb(fart.color), left: fart.amount, rate: fart.amount / OFFICE_FART_SECONDS, t: OFFICE_FART_SECONDS, secs: OFFICE_FART_SECONDS, push: 8, burst: 30, smoke: 0 });
     bundle.emits += 1;
     if (!bundle.live) { bundle.live = true; this.relist(); }
     return true;
+  }
+
+  /** 담배 연기 한 모금: 보는 쪽 얼굴 앞(가스 칸 둘 — 반 칸)에서 앞으로, 방구보다 부드럽게 나온다. 바닥이 아닌 자리면 false. */
+  puff(from: { x: number; z: number; dir: OfficeFacing }, amount: number = OFFICE_PUFF_AMOUNT): boolean {
+    const at = this.cellAt(from.x, from.z);
+    if (at < 0 || !(amount > 0)) return false;
+    const [dx, dz] = FACE[from.dir], k = this.hop(this.hop(at, dx, dz), dx, dz), bundle = this.bundles[this.comp[k]];
+    this.emits.push({ k, dx, dz, c: hexRgb(OFFICE_SMOKE_COLOR), left: amount, rate: amount / OFFICE_PUFF_SECONDS, t: OFFICE_PUFF_SECONDS, secs: OFFICE_PUFF_SECONDS, push: 4, burst: 9, smoke: 1 });
+    bundle.emits += 1;
+    if (!bundle.live) { bundle.live = true; this.relist(); }
+    return true;
+  }
+
+  /** 뿜은 만큼 그 묶음에서 담배의 몫을 다시 셈한다. 있던 양은 앞 계산의 끝에 센 것(mean)과 바탕 농도다. */
+  private blend(comp: number, give: number, smoke: 0 | 1): void {
+    const bundle = this.bundles[comp];
+    let held = bundle.fresh;
+    for (let zone = 0; zone < this.zoneComp.length; zone++) if (this.zoneComp[zone] === comp) held += (this.mean[zone] + this.bg[zone]) * this.zoneCells[zone];
+    bundle.smoke = (bundle.smoke * held + give * smoke) / (held + give);
+    bundle.fresh += give;
   }
 
   /**
@@ -472,8 +518,9 @@ export class OfficeGas {
 
     // 1) 뿜기: 처음에 세게, 점점 약하게. 3×3 칸에 나눠 담는다(막힌 쪽의 몫은 제자리에 담긴다).
     for (let e = this.emits.length - 1; e >= 0; e--) {
-      const emit = this.emits[e], jet = 8 + 30 * Math.max(0, emit.t / OFFICE_FART_SECONDS);
+      const emit = this.emits[e], jet = emit.push + emit.burst * Math.max(0, emit.t / emit.secs);
       const give = Math.min(emit.left, emit.rate * dt), amt = give / 9;
+      if (give > 0) this.blend(comp[emit.k], give, emit.smoke);
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         const k = this.hop(this.hop(emit.k, di, 0), 0, dj);
         a[k] += amt; r[k] += amt * emit.c[0]; g[k] += amt * emit.c[1]; b[k] += amt * emit.c[2];
@@ -576,6 +623,7 @@ export class OfficeGas {
       this.relist();
     }
     for (let i = 0; i < zoneSum.length; i++) this.mean[i] = zoneCells[i] > 0 ? Math.max(0, zoneSum[i]) / zoneCells[i] : 0;
+    for (const bundle of bundles) bundle.fresh = 0;
     this.rev += 1;
   }
 
@@ -650,6 +698,7 @@ export class OfficeGas {
       haze: Math.round(Math.min(OFFICE_HAZE_MAX, Math.max(0, (air - 0.03) * 5)) * 100) / 100,
     };
     if (bundle.sky > 0) at.outdoor = true;
+    if (bundle.smoke > 0.5 && air > 0) at.smoky = true;
     return at;
   }
 
