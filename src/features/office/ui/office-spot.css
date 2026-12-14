@@ -1,0 +1,47 @@
+/*
+ * 책상 하나의 창(ui/OfficeSpotPanel.tsx)과 '내 책상' 단추의 수, 내 책상 패널의 한 줄. 쪽지의 글 칸 · 색 고르기 · 확인 묶음은 공지 게시판의 것
+ * (office.css 의 .office-notes-*)을, 그림판은 있던 것(.office-px)을 그대로 쓴다. 색은 토큰만이고, 종이와 모니터의 색만 인라인으로 온다. 움직임은 없다.
+ */
+/* 창은 그림판만큼 넓다(점이 화면 점의 정수 배라 폭이 정해져 있다). */
+.office-panel--mid:has(> .office-panel-body > .office-spot) { width:fit-content; }
+.office-spot { flex:1 1 auto; min-height:0; display:flex; font-size:12px; line-height:1.5; }
+.office-spot p { margin:0; }
+
+/* ── 왼쪽: 모니터 ── */
+.office-spot-screen { flex:none; display:flex; flex-direction:column; gap:10px; padding:14px; }
+.office-spot-face { width:fit-content; padding:4px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:var(--office-spot-dark); }
+.office-spot-picture { display:block; image-rendering:pixelated; }
+.office-spot-under { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:28px; color:rgb(var(--color-text-secondary)); }
+
+/* ── 오른쪽: 쪽지와 물건 ── 높이는 왼쪽을 따르고, 넘치면 이 안에서 내린다. */
+.office-spot-side { flex:0 0 264px; contain:size; min-height:340px; box-sizing:border-box; display:flex; flex-direction:column; gap:16px; padding:14px 12px; overflow-y:auto;
+  border-left:1px solid rgb(var(--color-bg-border)); }
+.office-spot-group { flex:none; display:flex; flex-direction:column; gap:8px; }
+.office-spot-group h3 { margin:0; color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:600; }
+.office-spot-papers, .office-spot-things { display:flex; flex-direction:column; gap:6px; margin:0; padding:0; list-style:none; }
+.office-spot-papers li { padding:8px 10px 6px; border-radius:2px; box-shadow:0 2px 5px rgb(var(--color-shadow) / var(--shadow-alpha)); overflow-wrap:anywhere; }
+.office-spot-papers li > div { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:2px; font-size:11px; }
+.office-spot-papers li span { opacity:0.8; }
+.office-spot-papers button { flex:none; padding:1px 6px; border:1px solid currentColor; border-radius:6px; background:none; color:inherit; font:inherit; cursor:pointer; }
+.office-spot-papers button[aria-disabled="true"] { opacity:0.45; cursor:default; }
+.office-spot-papers button:focus-visible { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-notes-field textarea.office-spot-words { min-height:48px; resize:none; }
+.office-spot-send { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.office-spot-things li { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px; }
+.office-spot-things li.is-out { color:rgb(var(--color-text-secondary)); }
+.office-spot :is(.office-deco-btn, .office-spot-words):focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+[data-color-mode="light"] .office-spot :is(.office-deco-btn, .office-spot-words):focus-visible { outline-color:rgb(var(--color-accent)); }
+
+/* ── 그리는 동안 ── 그림판은 볼 때와 같은 자리에 있고, 도구가 오른쪽 칸에 선다. 바탕은 꺼진 모니터다(걸린 모습 그대로). */
+.office-spot-draw { padding:14px; }
+.office-spot-draw[inert] { opacity:0.6; }
+.office-spot-draw .office-px { display:grid; grid-template-columns:auto 250px; grid-template-rows:repeat(6, auto) 1fr; align-items:start; gap:8px 14px; }
+.office-spot-draw .office-px > * { grid-column:2; min-width:0; }
+.office-spot-draw .office-px > .office-px-stage { grid-column:1; grid-row:1 / span 7; }
+.office-spot-draw .office-px-board { background-color:var(--office-spot-dark); background-image:none; }
+
+/* ── '내 책상' 단추의 수와, 내 책상 패널 맨 위의 한 줄 ── */
+.office-spot-badge { display:inline-block; min-width:16px; box-sizing:border-box; margin-left:6px; padding:0 4px; border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));
+  font-size:11px; font-weight:700; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
+.office-mydesk-toggle[aria-pressed="true"] .office-spot-badge { background:rgb(var(--color-on-accent)); color:rgb(var(--color-accent)); }
+.office-spot-line { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; }

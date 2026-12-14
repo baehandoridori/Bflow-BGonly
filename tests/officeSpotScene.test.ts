@@ -1,0 +1,178 @@
+// 사무실 v1.162.0 조각 ②: 책상에 걸린 것이 장면에 서는 자리(render/officeSpotMesh.ts)와, 무대의 '책상 하나의 창' 묶음 — 누르기 · F · 앉기 · 비켜 주기.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Box3, DataTexture, Vector3 } from 'three';
+import type { Mesh } from 'three';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
+import type { OfficeLiveMove } from '../src/shared/officeLive.ts';
+import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
+import { officeDoodleBlank } from '../src/features/office/domain/officeDoodle.ts';
+import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../src/features/office/domain/officeFurniture.ts';
+import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
+import { fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
+import { OFFICE_SCREEN_DARK } from '../src/features/office/domain/officeSpot.ts';
+import type { OfficeDeskSpot } from '../src/features/office/domain/officeSpot.ts';
+import { OFFICE_FINE_LAYER } from '../src/features/office/render/officeDeskFine.ts';
+import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
+import type { OfficeDeskTop } from '../src/features/office/render/OfficeScene.ts';
+
+const drawing = (hex = '#ff0000') => { const px = officeDoodleBlank(); fillOfficeRect(px, hex, 0, 0, 10, 10); return px; };
+const PAPERS = ['yellow', 'pink', 'green', 'blue', 'purple', 'yellow'];
+
+// ─── 장면 ───
+
+const DESK: OfficeProp = { id: 'a', kind: 'desk', x: 4, z: 4, rot: 0 };   // 책상의 가운데는 (5, 4.5)
+function desk(prop: OfficeProp = DESK) {
+  const scene = new OfficeScene(() => new DataTexture(new Uint8Array(4), 1, 1));
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  scene.setProps([prop]);
+  const all = () => { const found: Mesh[] = []; scene.world.traverse((object) => { if ((object as Mesh).isMesh) found.push(object as Mesh); }); return found; };
+  const bare = new Set(all());
+  const lay = (top: Partial<OfficeDeskTop>) => scene.setDeskTops([{ id: 'a', y: 0.77, items: [], ...top }]);
+  /** 그 책상에 걸린 것들: 또렷한 그림인지 · 책상의 템플릿 좌표(가운데가 원점)의 네모. */
+  const hung = () => {
+    scene.world.updateMatrixWorld(true);
+    return all().filter((mesh) => !bare.has(mesh)).map((mesh) => {
+      const box = new Box3().setFromObject(mesh), at = box.getCenter(new Vector3()), size = box.getSize(new Vector3());
+      const r = (value: number) => Math.round(value * 1000) / 1000 + 0;
+      return { mesh, fine: mesh.layers.isEnabled(OFFICE_FINE_LAYER), x: r(at.x - 5), y: r(at.y), z: r(at.z - 4.5), w: r(size.x), h: r(size.y), d: r(size.z), front: r(box.max.z - 4.5) };
+    });
+  };
+  return { scene, lay, hung };
+}
+
+for (const screens of [1, 2, 3]) {
+  test(`모니터 ${screens}대: 낙서는 그 화면 안쪽에 16:9 로, 쪽지는 그 화면의 위 테두리에, 팻말은 화면을 모두 끄고 선다`, () => {
+    const { lay, hung, scene } = desk(), face = officeScreenSpots(screens)[officeDoodleScreen(screens)!];
+    lay({ screens, doodle: { key: 'u2:1', pixels: drawing() }, papers: PAPERS });
+    const [picture, ...papers] = hung();
+    assert.deepEqual([picture.fine, picture.x, picture.y, picture.z], [true, face.x, face.y + face.h / 2, -0.271]);
+    assert.deepEqual([picture.w, picture.h], screens === 3 ? [0.54, 0.304] : [0.8, 0.45]);
+    assert.ok(picture.w < face.w && picture.h < face.h, '화면의 테두리가 남는다');
+    assert.equal(scene.fineShown(), true);
+    assert.equal(papers.length, 6);
+    for (const [n, paper] of papers.entries()) {
+      assert.deepEqual([paper.w, paper.h, paper.d], [0.13, 0.13, 0.012]);
+      assert.ok(Math.abs(paper.x - (face.x + (n - 2.5) * 0.14)) < 1e-6, `${n}번째의 자리`);
+      assert.ok(paper.y - paper.h / 2 < face.y + face.h && paper.y + paper.h / 2 > face.y + face.h, '위 테두리에 걸쳐 있다');
+      assert.ok(paper.front > picture.front && paper.z - paper.d / 2 >= OFFICE_SCREEN_FACE_Z, '화면 앞에 붙어 있다');
+    }
+    // 휴가: 화면마다 판 하나 + 팻말 하나. 낙서가 있으면 낙서는 그대로이고 팻말이 그 앞에 작게 선다
+    lay({ screens, sign: '휴가' });
+    const off = hung(), plates = off.filter((one) => !one.fine), [card] = off.filter((one) => one.fine);
+    assert.deepEqual(plates.map(({ x }) => x), officeScreenSpots(screens).map(({ x }) => x));
+    assert.deepEqual([card.x, card.y, card.w], [face.x, face.y + face.h / 2, screens === 3 ? 0.44 : 0.5]);
+    for (const plate of plates) assert.ok(plate.front > OFFICE_SCREEN_FACE_Z && plate.front < card.front);
+    lay({ screens, sign: '휴가', doodle: { key: 'u2:1', pixels: drawing() } });
+    const [shown, small] = hung().filter((one) => one.fine);
+    assert.deepEqual([shown.w, small.w, small.front > shown.front, small.x < shown.x && small.y < shown.y], [picture.w, 0.34, true, true]);
+  });
+}
+
+test('모니터가 없는 책상: 낙서는 그리지 않고, 쪽지는 윗면 뒤에 눕고, 팻말은 윗면 뒤에 선다', () => {
+  const { lay, hung, scene } = desk();
+  lay({ screens: 0, doodle: { key: 'u2:1', pixels: drawing() }, papers: ['pink', 'blue'] });
+  assert.deepEqual(hung().map(({ fine, y, z, h }) => [fine, y, z, h]), [[false, 0.78, -0.36, 0.012], [false, 0.78, -0.36, 0.012]]);
+  assert.equal(scene.fineShown(), false);
+  lay({ screens: 0, sign: '오전 반차' });
+  const [board, card] = hung();
+  assert.deepEqual([board.fine, card.fine, card.w, card.h, card.front > board.front, card.y - card.h / 2], [false, true, 0.5, 0.28, true, 0.77]);
+});
+
+test('책상을 돌리면 걸린 것도 함께 돈다', () => {
+  for (const rot of [0, 1, 2, 3] as const) {
+    const turned = desk({ ...DESK, rot }), cx = 4 + (rot % 2 ? 0.5 : 1), cz = 4 + (rot % 2 ? 1 : 0.5);
+    turned.lay({ screens: 1, doodle: { key: 'u2:1', pixels: drawing() } });
+    const [{ mesh }] = turned.hung(), at = mesh.getWorldPosition(new Vector3()), face = new Vector3(0, 0, 1).applyQuaternion(mesh.getWorldQuaternion(mesh.quaternion.clone()));
+    const front = [[0, 1], [1, 0], [0, -1], [-1, 0]][rot];
+    assert.deepEqual([Math.round(face.x) + 0, Math.round(face.z) + 0], front, `${rot}번 돌린 책상의 앞`);
+    assert.ok(Math.abs(at.x - (cx - front[0] * 0.271)) < 1e-6 && Math.abs(at.z - (cz - front[1] * 0.271)) < 1e-6, `${at.x}, ${at.z}`);
+  }
+});
+
+test('열쇠가 같으면 다시 짓지 않고, 다르면 그 책상만 새로 짓고 앞의 그림은 치운다. 빈 점은 꺼진 화면의 색이고 받은 그림은 그대로다', () => {
+  const { lay, hung, scene } = desk(), pixels = drawing(), before = pixels.data.slice(), bare = scene.furniturePaints();
+  lay({ screens: 1, doodle: { key: 'u2:1', pixels }, papers: ['pink'] });
+  const [first] = hung(), texture = (first.mesh.material as unknown as { uniforms: { map: { value: DataTexture } } }).uniforms.map.value;
+  let gone = 0;
+  texture.addEventListener('dispose', () => { gone += 1; });
+  const data = texture.image.data as Uint8Array, dark = OFFICE_SCREEN_DARK;
+  assert.deepEqual([texture.image.width, texture.image.height, [...data.slice(0, 4)]], [128, 72, [1, 3, 5].map((at) => parseInt(dark.slice(at, at + 2), 16)).concat(255)]);
+  assert.deepEqual([...data.slice(71 * 128 * 4, 71 * 128 * 4 + 4)], [255, 0, 0, 255], '맨 윗줄은 아래에서 일흔두 번째 줄이다');
+  assert.deepEqual(pixels.data, before);
+  lay({ screens: 1, doodle: { key: 'u2:1', pixels: drawing() }, papers: ['pink'] });
+  assert.equal(hung()[0].mesh, first.mesh);
+  lay({ screens: 1, doodle: { key: 'u2:2', pixels: drawing('#00ff00') }, papers: ['pink'] });
+  assert.deepEqual([hung()[0].mesh === first.mesh, gone], [false, 1]);
+  lay({ screens: 1 });
+  assert.deepEqual([hung().length, scene.furniturePaints(), scene.fineShown()], [0, bare, false], '모두 떼면 남는 것이 없다');
+});
+
+// ─── 무대 ───
+
+/** p-14 의자는 p-8 책상(2~4, 5~6), p-15 의자는 p-9 책상(4~6, 5~6)의 자리다. */
+const OFFICE: OfficeLayout = { ...DEFAULT_OFFICE_LAYOUT, props: DEFAULT_OFFICE_LAYOUT.props.map((prop) => ({ 'p-14': { ...prop, seat: { owner: 'u1' } }, 'p-15': { ...prop, seat: { owner: 'u2' } } })[prop.id] ?? prop) };
+const MEMBERS = [{ id: 'u1', name: '나', desk: null, avatar: null }, { id: 'u2', name: '장삐쭈', desk: null, avatar: null }];
+const inside = (run: OfficeStageRun) => run.stage as unknown as {
+  spotAimed(point: { x: number; z: number }): string | null; openSpot(person: string): boolean; seatId: string | null; walker: { x: number; z: number };
+};
+const ON_MINE = { x: 3, z: 5.5 }, ON_THEIRS = { x: 5, z: 5.5 };
+const spots = (...given: Array<[string, Partial<OfficeDeskSpot>]>) => new Map(given.map(([who, spot]) => [who, { doodle: null, papers: [], ...spot }]));
+async function office(myId = 'u1') {
+  const opened: string[] = [];
+  const deco = new OfficeDecoStore({ initial: { layout: OFFICE, mySeat: 'p-14' }, canEdit: true }), desk = new OfficeDeskStore({ initial: { items: [] } });
+  const run = await runOfficeStage({ deco, desk, myId, members: MEMBERS, onOpenSpot: (person) => { opened.push(person); run.stage.setOpen('spot'); } }, OFFICE);
+  return { run, deco, opened, at: inside(run) };
+}
+const sit = (p: string, x: number, z: number): OfficeLiveMove => ({ v: 1, x, z, k: 'c', d: 'U', p });
+
+test('누르기: 남의 책상은 늘, 내 책상은 걸린 것이 있을 때만 창을 연다. 이 서버에 그 기능이 없으면 아무 책상도 아니다', async () => {
+  const { run, deco, opened, at } = await office();
+  assert.deepEqual([at.spotAimed(ON_THEIRS), at.spotAimed(ON_MINE)], [null, null], '받은 것이 없다');
+  run.stage.setSpots(spots());
+  assert.deepEqual([at.spotAimed(ON_THEIRS), at.spotAimed(ON_MINE), at.spotAimed({ x: 9, z: 8 })], ['u2', null, null]);
+  run.stage.setSpots(spots(['u1', { papers: ['pink'] }]));
+  assert.equal(at.spotAimed(ON_MINE), 'u1');
+  assert.equal(at.openSpot('u2'), true);
+  assert.equal(at.openSpot('u1'), false, '하나가 열려 있으면 더 열지 않는다');
+  assert.deepEqual(opened, ['u2']);
+  run.stage.setOpen(null);
+  deco.setOn(true);
+  assert.deepEqual([at.openSpot('u2'), at.spotAimed(ON_THEIRS)], [false, null], '꾸미는 중');
+});
+
+test('F: 남의 책상 곁에 서면 그 사람의 책상을 보고, 아무것도 주지 않은 무대는 예전 그대로다', async () => {
+  const { run, opened, at } = await office();
+  Object.assign(at.walker, { x: 5.5, z: 4.5 });   // 그 책상의 바로 뒤
+  run.frames(2);
+  const before = run.dev.stats().prompt;
+  run.stage.setSpots(spots());
+  run.frames(2);
+  assert.deepEqual([before, run.dev.stats().prompt], ['', 'F 장삐쭈 님 책상 보기']);
+  run.key('keydown', { code: 'KeyF', key: 'f' });
+  assert.deepEqual(opened, ['u2']);
+});
+
+test('남의 자리에 앉아 그린다: 비었으면 앉고, 주인이 와서 앉으면 일어나고, 주인이 앉아 있으면 앉지 않는다', async () => {
+  const { run, at } = await office();
+  run.stage.setSpots(spots());
+  assert.deepEqual([run.stage.sitAt('아무도'), at.seatId], [false, null]);
+  run.stage.setOpen('spot');   // 창이 열린 채로 앉는다
+  assert.deepEqual([run.stage.sitAt('u2'), at.seatId, run.stage.sitAt('u2')], [true, 'p-15', true]);
+  run.stage.setOpen(null);
+  // 주인이 들어와 서 있는 동안에는 그대로, 자기 자리에 앉으면 비켜 준다
+  run.stage.applyLive({ t: 'here', people: [{ s: 'a0000000', u: 'u2', at: { v: 1, x: 9, z: 8, k: 's', d: 'D' } }] });
+  run.frames(5);
+  assert.equal(at.seatId, 'p-15');
+  run.stage.applyLive({ t: 'move', s: 'a0000000', move: sit('p-15', 5, 6.5) });
+  run.frames(5);
+  assert.equal(at.seatId, null);
+  assert.equal(run.stage.sitAt('u2'), false);
+  assert.equal(run.stage.sitAt('u1'), true, '내 자리에는 언제나');
+  run.frames(600);
+  assert.equal(at.seatId, 'p-14', '내 자리에서는 남의 일로 일어나지 않는다');
+});
