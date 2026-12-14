@@ -27,6 +27,28 @@ export function officePalette(hair: string, shirt: string, pants: string, skin: 
 /** 내 캐릭터의 기본 색(맛보기의 '나'). */
 export const OFFICE_DEFAULT_PALETTE: OfficePalette = officePalette('#2f2a35', '#6c5ce7', '#3a3d52', '#f1c9a5');
 
+/**
+ * 캐릭터를 아직 그리지 않은 사람들의 기본 색 여덟 벌(2단계 '같이 있기'). 머리와 옷의 색만 다르고 생김새와 살색은 같다. 첫 벌은 지금의
+ * 기본 그대로다. 윗옷이 서로 다른 색이고, 바닥 · 벽의 색(회색 · 나무색 · 크림색)과 섞이지 않는 것으로 골랐다.
+ */
+export const OFFICE_DEFAULT_PALETTES: readonly OfficePalette[] = [
+  OFFICE_DEFAULT_PALETTE,
+  officePalette('#6b3f26', '#e8743b', '#3d4a5c', '#f1c9a5'),
+  officePalette('#23252e', '#1f9e8f', '#574a3f', '#f1c9a5'),
+  officePalette('#d9a441', '#2f86e0', '#2e3350', '#f1c9a5'),
+  officePalette('#8c3b2a', '#3fae4a', '#4b3f57', '#f1c9a5'),
+  officePalette('#3a2c25', '#f2c230', '#37506b', '#f1c9a5'),
+  officePalette('#2b3a63', '#e35d96', '#463a4f', '#f1c9a5'),
+  officePalette('#b9bccb', '#2f3446', '#7a3640', '#f1c9a5'),
+];
+
+/** 그 계정의 기본 색: 계정 id 의 글자 번호를 모두 더해 여덟으로 나눈 나머지 번째 벌. 어느 PC 에서 보아도 같다. */
+export function officeDefaultPaletteFor(userId: string): OfficePalette {
+  let sum = 0;
+  for (let i = 0; i < userId.length; i++) sum += userId.charCodeAt(i);
+  return OFFICE_DEFAULT_PALETTES[sum % OFFICE_DEFAULT_PALETTES.length];
+}
+
 const SHOE = '#2b2d3a';
 const EYE = '#1d1b26';
 

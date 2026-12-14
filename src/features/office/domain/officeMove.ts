@@ -100,6 +100,23 @@ export function sendOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, x: numb
   return target;
 }
 
+/**
+ * 배치가 바뀌었다: 찍어 둔 길은 옛 배치로 찾은 것이라 버리고, 가던 바로 그 칸까지 새 배치로 다시 찾는다. 이어 걸으면 true.
+ * 그 칸에 더는 설 수 없거나 갈 길이 없어졌으면 멈춘다 — 곁의 다른 칸을 대신 고르지 않는다. 가장 가까운 칸은 벽 너머(옆방 · 테라스)의
+ * 것일 수 있어, 누르지 않은 문을 지나 그리로 걸어 들어가게 된다. 선 자리가 막혔거나 바닥이 사라졌으면 다시 찾지 않는다 — 멈춘 채 다음
+ * 걸음에 가장 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
+ */
+export function rerouteOfficeWalker(walker: OfficeWalker, grid: OfficeGrid): boolean {
+  const target = walker.path.length > 0 ? walker.path[walker.path.length - 1] : walker.goal;
+  walker.path = []; walker.goal = null;
+  if (!target || officeHits(grid, walker.x, walker.z)) return false;
+  const path = findOfficePath(grid, walker.x, walker.z, Math.floor(target.x), Math.floor(target.z));
+  if (!path) return false;
+  // 이미 그 칸에 들어섰으면 찾은 길이 비어 있다: 칸의 가운데까지 남은 걸음은 마저 걷는다.
+  walker.path = path.length > 0 ? path : [target];
+  return true;
+}
+
 /** 아직 할 일이 남았는지(길이 남았거나 걷는 중). 다시 그릴지 정할 때 쓴다. */
 export function officeWalkerBusy(walker: OfficeWalker): boolean {
   return walker.moving || walker.goal !== null || walker.path.length > 0;

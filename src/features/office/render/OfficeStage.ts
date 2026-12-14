@@ -34,6 +34,10 @@
  * 그림: 내 캐릭터와 직접 그린 그림은 domain/officeArtStore.ts 의 OfficeArtStore 가 쥔다. 무대는 그것을 지켜보다가(watch)
  * 바뀐 그림만 장면에 다시 올리고(onArt) 한 장 그린다 — 도트 편집기에서 점을 찍는 즉시 사무실에 보인다.
  *
+ * 같이 있기(2단계): 나를 뺀 명단의 사람들은 setMembers 로, 내 계정 id 는 setMyId 로 받는다. 무대는 그 사람들의 책상을 각자의 자리(주인
+ * 칸이 그 사람인 의자) 앞 책상에 올려 그린다 — 규칙은 domain/officeDeskTop.ts 의 officeOtherDeskViews, 코드는 syncOtherDesks. 받은 것이
+ * 없으면 지금까지와 똑같은 화면이다.
+ *
  * 보드와 내 자리: F·숫자키·보드 누르기가 무엇을 여는지는 domain/officeInteract.ts 가 정하고, 무대는 '열어 달라'고 알리기만 한다
  * (onOpenBoard·onOpenDesk — 패널을 띄우는 것은 OfficeView). 무엇이 열려 있는지는 setOpen 으로 듣고, 그동안에는 키를 받지 않는다.
  * 보드의 그림은 render/officeBoardPaint.ts 가 캔버스에 그린다. 내용이 바뀌면 setBoards 로 받아 그 판만 다시 그린다.
@@ -48,15 +52,20 @@ import {
   Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
+import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
-import { OFFICE_TEXEL } from '@/shared/officeLayout';
+import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeWallItem } from '@/shared/officeLayout';
+import type { OfficePersonDesk } from '@/shared/officeTogether';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
-import { OFFICE_MYDESK_AWAY_NOTICE, officeDeskAimed, officeMyDeskFromSame, officeMyDeskView } from '../domain/officeDeskTop';
-import type { OfficeMyDeskFrom, OfficeMyDeskView } from '../domain/officeDeskTop';
+import {
+  OFFICE_MYDESK_AWAY_NOTICE, officeDeskAimed, officeDeskArtKey, officeDeskLooksSame, officeMyDeskFromSame, officeMyDeskView, officeOtherDeskViews, officeOtherDesksFromSame,
+  officePersonDeskSame, officePropsWithDesks,
+} from '../domain/officeDeskTop';
+import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherDeskView, OfficeOtherDesksFrom } from '../domain/officeDeskTop';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
@@ -80,7 +89,7 @@ import {
   officeVentAimed, officeVentInReach, officeVentName,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
-import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
+import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import { officeSeatLabels, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
@@ -92,11 +101,12 @@ import {
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
+import type { OfficeArt } from '../domain/officeSprite';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
-import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
+import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
@@ -124,6 +134,19 @@ export interface OfficeBoardTarget {
   number: number | null;
   title: string;
 }
+
+/** 사무실을 같이 보는 한 사람(나는 넣지 않는다). */
+export interface OfficeMember {
+  id: string;
+  name: string;
+  /** 그 사람이 책상에 해 둔 것(받은 그대로). 아직 없으면 null. */
+  desk: OfficePersonDesk | null;
+  /** 그 사람이 그린 캐릭터. 아직 안 그렸으면 null — 기본 캐릭터다(officeDefaultPaletteFor). 무대에 사람을 세우는 것은 다음 묶음이 한다. */
+  avatar: OfficeArt | null;
+}
+
+/** 책상 위에 올릴 것 한 벌로 옮긴다(높이는 그 책상의 윗면). */
+const deskTopOf = (view: OfficeMyDeskView): OfficeDeskTop => ({ id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items });
 
 export interface OfficeStageOptions {
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
@@ -176,6 +199,9 @@ export interface OfficeStageOptions {
   userName?: string;
   /** 걸어 다니는 동안에도 자리 이름표를 보일지(꾸미는 동안에는 늘 보인다). 뒤에 바꿀 때는 setSeatNames. */
   seatNames?: boolean;
+  /** 처음부터 있는 명단의 사람들과 내 계정 id. 뒤에 바꿀 때는 setMembers · setMyId. 없으면 혼자 보는 사무실이다. */
+  members?: readonly OfficeMember[];
+  myId?: string;
 }
 
 /** 점검용 손잡이(개발 실행에서만 window.__bflowOffice 로 열린다). */
@@ -222,6 +248,8 @@ export interface OfficeDevHandle {
     space: { count: number; here: number; view: number | null; ways: number; parts: number; shown: number; props: number; propsShown: number; builds: number };
     /** 내 책상: 그 가구의 id(없으면 null), 보이는 모니터 수, 올려 둔 소품의 수와 장면에 지어 둔 소품의 수. */
     myDesk: { id: string | null; screens: number; items: number; built: number };
+    /** 나를 뺀 명단: 사람 수, 그 사람들의 책상(누구의 것이 어느 가구에 · 모니터 수 · 지어 둔 소품의 수), 받아 둔 그린 소품의 수. */
+    members: { count: number; desks: { person: string; id: string; screens: number; built: number }[]; arts: number };
   };
   /** 바닥의 (x, z) 를 누른 것처럼 걸어가게 한다. */
   walkTo(x: number, z: number): boolean;
@@ -236,6 +264,8 @@ export interface OfficeDevHandle {
   /** 내 책상에 해 둔 것을 쥔 곳(없으면 null)과, 내 책상 패널을 여는 길(단추를 누른 것처럼). */
   desk: OfficeDeskStore | null;
   myDesk(): boolean;
+  /** 명단의 사람들을 넣어 본다(무대의 setMembers 그대로). */
+  setMembers(members: readonly OfficeMember[]): void;
   /** 휠을 n 칸 굴린 것처럼 물러나거나(+) 다가간다(-). 꾸미기 모드에서만 먹는다. */
   zoomBy(steps: number): void;
   /** 벽 가림 처리를 끄고 켠다(전후 비교용). */
@@ -297,6 +327,15 @@ export class OfficeStage {
    * 넷 가운데 하나라도 달라졌을 때만 다시 본다(syncMyDesk). 칸 지도도 센다 — 방만 합쳐지거나 나뉘어도 내 책상이 달라진다.
    */
   private deskShown: (OfficeMyDeskFrom & { view: OfficeMyDeskView | null }) | null = null;
+  /** 나를 뺀 명단의 사람들(받은 그대로)과 내 계정 id(받은 적 없으면 ''). 이름표와 남의 책상이 본다. */
+  private members: readonly OfficeMember[] = [];
+  private myId = '';
+  /** 그 사람들이 책상에 해 둔 것(읽어 둔 것). 명단을 받을 때만 새 목록이 된다 — 무대는 같은 목록인지로 견준다. */
+  private deskPeople: readonly OfficeDeskPerson[] = [];
+  /** 장면에 올려 둔 남의 그린 소품: 열쇠(officeDeskArtKey) → 받은 그림의 글. 글이 달라진 그림만 다시 푼다. */
+  private readonly memberArts = new Map<string, string>();
+  /** 장면에 지어 둔 남들의 책상과, 그때 든 것(사람들 · 가구 목록 · 내 책상 · 칸 지도). 하나라도 달라졌을 때만 다시 본다(syncOtherDesks). */
+  private othersShown: (OfficeOtherDesksFrom & { views: readonly OfficeOtherDeskView[] }) | null = null;
   /** 지금 화면에 지어 둔 배치·미리 보기·끄는 가구. 달라졌을 때만 다시 짓는다. */
   private shownLayout: OfficeLayout | null = null;
   private shownShape: OfficePlaceShape | null = null;
@@ -440,6 +479,7 @@ export class OfficeStage {
   constructor(host: HTMLElement, options: OfficeStageOptions) {
     this.host = host; this.options = options; this.reduce = options.reduceMotion; this.deco = options.deco; this.art = options.art;
     this.desk = options.desk ?? null;
+    this.myId = options.myId ?? '';
     this.seatNamesOn = options.seatNames === true;
     const angle = options.viewAngle ?? OFFICE_VIEW_DEFAULT;
     this.angleGoal = officeViewAngle(angle.tilt, angle.fov);
@@ -522,6 +562,8 @@ export class OfficeStage {
     for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
     // 책상 위의 직접 그린 소품도 먼저 올린다(내 책상에 올려 둔 것이 처음부터 그려지게).
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
+    // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
+    if (this.options.members) this.takeMembers(this.options.members);
     this.me = this.scene.addPerson(drawn.avatar, true);
     this.offArt = this.art.watch(this.onArt);
     this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
@@ -587,7 +629,11 @@ export class OfficeStage {
           space: { count: this.spaces.count, here: this.space, view: this.viewSpace, ways: this.ways.length, ...(this.scene?.spaceCounts() ?? { parts: 0, shown: 0, props: 0, propsShown: 0 }), builds: this.roomBuilds },
           myDesk: {
             id: this.deskShown?.view?.desk.id ?? null, screens: this.deskShown?.view?.screens ?? 0,
-            items: this.desk?.getState().items.length ?? 0, built: this.scene?.deskItems() ?? 0,
+            items: this.desk?.getState().items.length ?? 0, built: this.deskShown?.view ? this.scene?.deskItems(this.deskShown.view.desk.id) ?? 0 : 0,
+          },
+          members: {
+            count: this.members.length, arts: this.memberArts.size,
+            desks: (this.othersShown?.views ?? []).map(({ person, desk, screens }) => ({ person, id: desk.id, screens, built: this.scene?.deskItems(desk.id) ?? 0 })),
           },
         }),
         walkTo: (x, z) => { if (this.seatId) this.standUp(); return this.walkTo(x, z); },
@@ -603,6 +649,7 @@ export class OfficeStage {
         art: this.art,
         desk: this.desk,
         myDesk: () => this.myDesk(),
+        setMembers: (members) => this.setMembers(members),
         zoomBy: (steps) => this.zoomBy(steps),
         setWallDrop: (on) => { this.scene?.setWallDropEnabled(on); this.wake(); },
         setSeeThrough: (on) => { this.scene?.setSeeThroughEnabled(on); this.wake(); },
@@ -837,6 +884,53 @@ export class OfficeStage {
   }
 
   /**
+   * 나를 뺀 명단의 사람들을 받는다(이름 · 책상에 해 둔 것 · 캐릭터 그림). 같은 값이면 아무 일도 하지 않는다. 책상에 올린 것이 바뀐
+   * 사람의 책상만 새로 짓고, 모니터 수가 바뀌었을 때만 가구를 다시 짓는다. 빈 목록이면 혼자 보는 사무실로 돌아간다.
+   */
+  setMembers(members: readonly OfficeMember[]): void {
+    if (this.disposed || !this.scene) return;
+    const was = this.members;
+    if (members.length === was.length && members.every((one, at) => one === was[at]
+      || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) return;
+    this.takeMembers(members);
+    this.syncMembers();
+  }
+
+  /** 내 계정 id. 명단에 내가 섞여 와도 내 책상을 남의 것으로 한 번 더 그리지 않고, 이름표가 '나'를 알아본다. */
+  setMyId(id: string): void {
+    if (this.disposed || !this.scene || id === this.myId) return;
+    this.myId = id;
+    this.takeMembers(this.members);
+    this.syncMembers();
+  }
+
+  /** 명단이나 내 id 가 바뀌었다: 남들의 책상을 맞추고 이름표를 다시 고른다(가구는 그대로라 syncSeatLabels 가 스스로는 알지 못한다). */
+  private syncMembers(): void {
+    this.labelProps = null;
+    this.syncDeco();
+  }
+
+  /** 명단을 받아 적고, 그린 소품의 그림을 장면에 맞춘다: 새 그림 · 달라진 그림만 풀어 올리고, 없어진 그림과 떠난 사람의 그림은 치운다. */
+  private takeMembers(members: readonly OfficeMember[]): void {
+    const scene = this.scene;
+    if (!scene) return;
+    const others = members.filter((one) => one.id !== this.myId), arts = new Set<string>();
+    this.members = members;
+    this.deskPeople = others.map(({ id, desk }) => ({ id, mine: parseOfficeMyDesk(desk) ?? null }));
+    // 이름이나 크기가 틀린 그림은 그 낱장만 버린다(그 그림으로 올린 소품은 그려지지 않는다).
+    for (const { id, desk } of others) for (const art of parseOfficeDeskArts(desk?.arts) ?? []) {
+      const key = officeDeskArtKey(id, art.id);
+      if (this.memberArts.get(key) !== art.data) {
+        const data = officeBase64ToBytes(art.data, OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4);
+        if (!data || !scene.setDeskArt(key, { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data })) continue;
+        this.memberArts.set(key, art.data);
+      }
+      arts.add(key);
+    }
+    for (const key of [...this.memberArts.keys()]) if (!arts.has(key)) { scene.dropDeskArt(key); this.memberArts.delete(key); }
+  }
+
+  /**
    * 자리 이름표를 지금의 배치 · 꾸미기 상태 · 설정에 맞춘다. 달라진 것이 있으면 한 장 다시 그린다.
    * hauled 는 지금 끌어 옮겨 보이는 가구들의 가운데(syncDeco 가 movePropTo 에 준 값) — 배치는 놓을 때 바뀌므로, 끄는 동안의 이름표는 이것을 따라간다.
    */
@@ -847,6 +941,7 @@ export class OfficeStage {
     // 꾸미는 동안에는 마우스를 움직일 때마다 불린다: 가구나 내 자리가 달라졌을 때만 다시 고른다.
     if (props !== this.labelProps || deco.mySeat !== this.labelSeat) {
       this.labelProps = props; this.labelSeat = deco.mySeat;
+      // A7: 여기서 officeSeatLabelsFor(props, this.myId, nameOf) 로 바꾼다(주인의 이름). 명단이나 내 id 가 바뀌어도 이 줄에 다시 온다(syncMembers).
       this.labelList = officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
     }
     let list = this.labelList;
@@ -1135,8 +1230,9 @@ export class OfficeStage {
       this.shownLayout = layout;
       // 방의 순서 · 모양이 달라졌을 수 있다: 내가 선 방을 다음 장에서 다시 알린다.
       this.shownRoom = null;
-      // 찍어 둔 길은 옛 배치로 찾은 것이다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
-      this.walker.path = []; this.walker.goal = null;
+      // 찍어 둔 길은 옛 배치로 찾은 것이다. 걷는 중에 다른 사람이 꾸민 배치가 들어왔으면 가던 곳까지 새 배치로 다시 찾아 이어 걷고, 그 자리에
+      // 무엇이 놓였거나 갈 길이 없으면 멈춘다. 내가 꾸미는 중이면 멈춘다. 가구에 끼었으면 다음 장에서 가까운 빈칸으로 빠져나온다(stepOfficeWalker).
+      if (state.edit.on) { this.walker.path = []; this.walker.goal = null; } else rerouteOfficeWalker(this.walker, this.grid);
       this.syncSeat();
       // 방의 크기가 달라지면 도트 굵기도 다시 고른다.
       if (before && resized) this.applyView();
@@ -1173,6 +1269,7 @@ export class OfficeStage {
     }
     // 내 자리를 다른 의자로 정했으면(배치는 그대로다) 내 책상도 따라 바뀐다.
     this.syncMyDesk();
+    this.syncOtherDesks();
     // 바닥 도구가 잡은 네모: 깔 자리는 놓을 수 있는 색, 걷어 낼 자리와 깔 수 없는 자리는 빨갛게.
     const area = this.deco.getFloorArea(), wallTarget = this.deco.getWallTarget();
     scene.setHighlight(
@@ -1204,18 +1301,31 @@ export class OfficeStage {
     return { props: layout.props, seat: mySeat, mine: this.desk?.getState() ?? null, grid: this.grid };
   }
 
+  /** 지금의 명단 · 배치에서 남들의 책상과 그 위에 그릴 것을 읽는다. 내 책상(mine)은 이미 임자가 있는 책상이다. */
+  private readOtherDesks(mine: OfficeMyDeskView | null): NonNullable<OfficeStage['othersShown']> {
+    const from = this.otherDesksFrom(mine);
+    return { ...from, views: officeOtherDeskViews(from) };
+  }
+
+  private otherDesksFrom(mine: OfficeMyDeskView | null): OfficeOtherDesksFrom {
+    return { people: this.deskPeople, props: this.deco.getState().deco.layout.props, taken: mine?.desk.id ?? null, grid: this.grid };
+  }
+
   /**
-   * 가구를 통째로 다시 짓는다. 내 책상에는 내가 고른 모니터 수를 덮어 짓고(배치의 값은 그대로다), 그 위에 내 소품을 올린다.
-   * 책상의 묶음 안에 올리므로 책상을 돌려 놓았든 꾸미는 중에 끌든 소품이 함께 간다.
+   * 가구를 통째로 다시 짓는다. 책상마다 그 주인이 고른 모니터 수를 덮어 짓고(배치의 값은 그대로다), 그 위에 그 사람의 소품을 올린다 —
+   * 내 책상과 남의 책상들. 책상의 묶음 안에 올리므로 책상을 돌려 놓았든 꾸미는 중에 끌든 소품이 함께 간다.
    */
   private applyProps(): void {
     const scene = this.scene;
     if (!scene) return;
-    const shown = this.readMyDesk(), view = shown.view;
-    const mine = view && JSON.stringify(view.look ?? null) !== JSON.stringify(view.desk.look ?? null) ? view : null;
-    const props = mine ? shown.props.map((prop) => (prop === mine.desk ? { ...prop, look: mine.look } : prop)) : shown.props;
-    scene.setProps(props, view ? { id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items } : null);
-    this.deskShown = shown;
+    const shown = this.readMyDesk(), others = this.readOtherDesks(shown.view), views = shown.view ? [shown.view, ...others.views] : others.views;
+    scene.setProps(officePropsWithDesks(shown.props, views), views.map(deskTopOf));
+    this.deskShown = shown; this.othersShown = others;
+  }
+
+  /** 가구는 그대로 두고 책상들 위의 소품만 맞춘다. 올린 것이 달라진 책상만 새로 짓는다(OfficeScene.setDeskTops). */
+  private layDeskTops(mine: OfficeMyDeskView | null, others: readonly OfficeOtherDeskView[]): void {
+    this.scene?.setDeskTops((mine ? [mine, ...others] : others).map(deskTopOf));
   }
 
   /**
@@ -1233,12 +1343,34 @@ export class OfficeStage {
     if (before && !other && before.props === next.props && before.seat === next.seat && before.mine === next.mine) { this.deskShown = next; return; }
     if (!before || before.props !== next.props || other || JSON.stringify(was?.look ?? null) !== JSON.stringify(view?.look ?? null)) {
       this.applyProps();
+      // 끌던 가구가 있으면 손에 다시 올린다(syncOtherDesks 와 같다).
+      if (this.shownDrag) this.syncDeco();
     } else {
-      scene.setDeskTop(view ? { id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items } : null);
+      this.layDeskTops(view, this.othersShown?.views ?? []);
       this.deskShown = next;
     }
     this.wake();
   };
+
+  /**
+   * 명단의 누가 책상에 해 둔 것이 바뀌었거나, 자리 · 방의 모양이 달라져 누구의 책상이 어느 것인지가 바뀌었다: 소품만 달라졌으면 그 책상
+   * 위만 다시 올리고, 덮어 그릴 모니터 수가 달라졌으면 가구를 다시 짓는다. 달라진 것이 없으면 아무 일도 없다(syncMyDesk 와 같은 까닭).
+   */
+  private syncOtherDesks(): void {
+    const before = this.othersShown, mine = this.deskShown?.view ?? null;
+    if (!this.scene || this.disposed || !this.shownLayout) return;
+    if (officeOtherDesksFromSame(before, this.otherDesksFrom(mine))) return;
+    const next = this.readOtherDesks(mine);
+    if (before && before.props === next.props && officeDeskLooksSame(before.views, next.views)) {
+      this.layDeskTops(mine, next.views);
+      this.othersShown = next;
+    } else {
+      this.applyProps();
+      // 내가 가구를 끄는 중이었으면 다시 지은 가구는 제자리에 서 있다: 끌던 자리로 한 번 더 옮긴다.
+      if (this.shownDrag) this.syncDeco();
+    }
+    this.wake();
+  }
 
   /** 가구 도구의 커서: 놓인 가구 위는 옮기기, 빈 바닥은 네모 고르기(십자). 꾸미기를 끄면 한 번 지운다. */
   private syncEditCursor(): void {

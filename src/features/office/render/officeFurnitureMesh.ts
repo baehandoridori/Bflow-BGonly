@@ -12,9 +12,10 @@
  */
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
 import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'three';
-import { OFFICE_DESK_ART_SIZE, officeArtShape, officeDeskArtNumber } from '../../../shared/officeArt.ts';
+import { OFFICE_DESK_ART_SIZE, officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
+import { officeDeskArtKind } from '../domain/officeDeskTop.ts';
 import { officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropOption, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
 import {
   officeBasinPixels, officeCabinetPixels, officeCoffeePixels, officeCounterPixels, officeDrawerPixels, officeFridgePixels, officeMicrowavePixels, officeMirrorPixels,
@@ -52,7 +53,7 @@ export class OfficeFurnitureKit {
   private readonly sprites = new Map<string, { material: ShaderMaterial; texture: DataTexture }>();
   /** 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판). */
   private readonly arts = new Map<string, { shape: OfficeArtShape; texture: DataTexture; material: Material }>();
-  /** 책상 위의 직접 그린 소품: id(`drawn-번호`) → 텍스처와 재질(늘 화면을 보는 작은 그림). */
+  /** 책상 위의 직접 그린 소품: 열쇠(내 것은 `drawn-번호`, 남의 것은 `사람 id/drawn-번호` — officeDeskArtKey) → 텍스처와 재질(늘 화면을 보는 작은 그림). */
   private readonly deskArts = new Map<string, { texture: DataTexture; material: ShaderMaterial }>();
   /** 지금 짓는 묶음(가구 전체 또는 미리 보기)이 쓴 재질의 이름을 모으는 곳. */
   private used: Set<string> | null = null;
@@ -164,9 +165,10 @@ export class OfficeFurnitureKit {
   /**
    * 책상 위의 직접 그린 소품(16×16점)을 받는다. cells 는 그 그림이 서는 크기(칸 — 가로 · 세로 같다). 처음이면 텍스처와 재질을 만들고
    * ('new'), 이미 있으면 그 텍스처에 다시 담는다('same' — 올려 둔 것이 함께 바뀐다). 이름이나 크기가 규격과 다르면 받지 않는다(null).
+   * id 는 열쇠다(officeDeskArtKey) — 두 사람의 `drawn-1` 은 서로 다른 그림이다.
    */
   setDeskArt(id: string, pixels: OfficePixels, cells: number): 'new' | 'same' | null {
-    if (officeDeskArtNumber(id) === null || pixels.w !== OFFICE_DESK_ART_SIZE || pixels.h !== OFFICE_DESK_ART_SIZE) return null;
+    if (officeDeskArtKind(id) === null || pixels.w !== OFFICE_DESK_ART_SIZE || pixels.h !== OFFICE_DESK_ART_SIZE) return null;
     const held = this.deskArts.get(id);
     if (held) return writeOfficePixelTexture(held.texture, pixels) ? 'same' : null;
     const texture = this.parts.own(officePixelTexture(pixels));

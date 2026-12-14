@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
-import { OFFICE_BODY_RADIUS, OFFICE_NORTH_PAD, buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
+import { OFFICE_BODY_RADIUS, OFFICE_NORTH_PAD, buildOfficeGrid, officeHits, officeNearestFree, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
 import {
-  OFFICE_WALK_FRAMES_PER_SECOND, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, officeWalkerFrame, sendOfficeWalker, stepOfficeWalker,
+  OFFICE_WALK_FRAMES_PER_SECOND, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, officeWalkerFrame, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker,
 } from '../src/features/office/domain/officeMove.ts';
 
 const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
@@ -122,4 +122,72 @@ test('furniture dropped onto a standing walker pushes it to the nearest free cel
   assert.equal(officeHits(map, walker.x, walker.z), false);
   assert.ok(Math.hypot(walker.x - 7.5, walker.z - 8.5) <= 1.01);
   assert.equal(walker.moving, false);
+});
+
+test('a walker under way finds its way again when the map changes: the same end, or a stop', () => {
+  const walker = createOfficeWalker(DEFAULT_OFFICE_LAYOUT.spawn);
+  assert.equal(rerouteOfficeWalker(walker, grid), false, 'standing still it stays');
+  assert.equal(officeWalkerBusy(walker), false);
+  sendOfficeWalker(walker, grid, 12.5, 3.5);
+  run(walker, none, 0.3);
+  const spot = { x: walker.x, z: walker.z }, map = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, [{ x0: 10, z0: 5, x1: 11, z1: 6 }]);
+  assert.equal(rerouteOfficeWalker(walker, map), true);
+  assert.deepEqual([walker.x, walker.z], [spot.x, spot.z], 'it is not moved by it');
+  run(walker, none, 4, 1 / 60, map);
+  assert.deepEqual([walker.x, walker.z, officeWalkerBusy(walker)], [12.5, 3.5, false]);
+  // on the last step (nothing left of the path but the place itself) the place is still known
+  sendOfficeWalker(walker, grid, 11.5, 3.5);
+  stepOfficeWalker(walker, grid, none, 1 / 60);
+  assert.deepEqual([walker.path.length, walker.goal !== null], [0, true]);
+  assert.equal(rerouteOfficeWalker(walker, grid), true);
+  run(walker, none, 1);
+  assert.deepEqual([walker.x, walker.z], [11.5, 3.5]);
+  // something stands where it was going: it stops where it is (it does not pick another place by itself)
+  sendOfficeWalker(walker, grid, 7.5, 8.5);
+  run(walker, none, 0.5);
+  const half = { x: walker.x, z: walker.z }, taken = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, [{ x0: 7, z0: 8, x1: 8, z1: 9 }]);
+  assert.equal(rerouteOfficeWalker(walker, taken), false);
+  run(walker, none, 1, 1 / 60, taken);
+  assert.deepEqual([walker.x, walker.z, officeWalkerBusy(walker)], [half.x, half.z, false]);
+  // no way there, or something put on top of it: it stops, with nothing left to do
+  const cut = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, [{ x0: 5, z0: 0, x1: 6, z1: 11 }]);
+  sendOfficeWalker(walker, grid, 1.5, 8.5);
+  assert.equal(rerouteOfficeWalker(walker, cut), false);
+  assert.equal(officeWalkerBusy(walker), false);
+  sendOfficeWalker(walker, grid, 1.5, 8.5);
+  const under = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, [{ x0: Math.floor(walker.x), z0: Math.floor(walker.z), x1: Math.floor(walker.x) + 1, z1: Math.floor(walker.z) + 1 }]);
+  assert.equal(rerouteOfficeWalker(walker, under), false);
+  assert.equal(officeWalkerBusy(walker), false);
+});
+
+test('already in the last cell when the map changes: it walks the rest of the way to the middle of it', () => {
+  for (const [toX, toZ] of [[6.5, 6.5], [3.5, 8.5], [1.5, 2.5]]) {
+    const walker = createOfficeWalker({ x: 1.5, z: 6.5, dir: 'D' });
+    assert.ok(sendOfficeWalker(walker, grid, toX, toZ));
+    while (Math.floor(walker.x) !== Math.floor(toX) || Math.floor(walker.z) !== Math.floor(toZ)) stepOfficeWalker(walker, grid, none, 1 / 60);
+    assert.ok(Math.hypot(walker.x - toX, walker.z - toZ) > 0.3, `not in the middle yet: ${walker.x}, ${walker.z}`);
+    assert.equal(rerouteOfficeWalker(walker, grid), true);
+    run(walker, none, 1);
+    assert.deepEqual([walker.x, walker.z, officeWalkerBusy(walker)], [toX, toZ, false]);
+    // standing in the middle of it there is nothing left to walk
+    assert.equal(rerouteOfficeWalker(walker, grid), false);
+  }
+});
+
+test('something put where it was going never sends a walker through the wall into the next room', () => {
+  // the terrace lies right under the office; the only way between them is the door in the middle
+  const rooms = [{ id: 'in', name: 'in', rects: [{ x: 0, z: 0, w: 8, d: 5 }], floor: '#8a6f5a', wall: '#cfc8ba' }, { id: 'out', name: 'out', rects: [{ x: 0, z: 5, w: 8, d: 3 }], floor: '#5d7a63', wall: '#cfc8ba' }];
+  const layout = { rooms, wallItems: [{ id: 'door', kind: 'door' as const, side: 'N' as const, line: 5, from: 3, to: 4, y0: 0, y1: 2.2 }] };
+  const cell = (x: number, z: number) => ({ x0: x, z0: z, x1: x + 1, z1: z + 1 }), open = buildOfficeGrid(layout);
+  // along the terrace's wall, and along the office's: of the cells around the one that is taken, the one behind the wall comes first
+  for (const [fromZ, taken] of [[5.5, [cell(0, 5)]], [4.5, [cell(0, 4), cell(0, 3), cell(1, 4)]]] as const) {
+    const walker = createOfficeWalker({ x: 6.5, z: fromZ, dir: 'L' });
+    sendOfficeWalker(walker, open, 0.5, fromZ);
+    run(walker, none, 0.5, 1 / 60, open);
+    const map = buildOfficeGrid(layout, [...taken]), spot = { x: walker.x, z: walker.z }, beside = officeNearestFree(map, 0.5, fromZ)!;
+    assert.notEqual(officeRoomAt(map, Math.floor(beside.x), Math.floor(beside.z)), officeRoomAt(map, 6, Math.floor(fromZ)), 'the nearest free cell is in the other room');
+    assert.equal(rerouteOfficeWalker(walker, map), false);
+    run(walker, none, 3, 1 / 60, map);
+    assert.deepEqual([walker.x, walker.z, walker.moving], [spot.x, spot.z, false]);
+  }
 });
