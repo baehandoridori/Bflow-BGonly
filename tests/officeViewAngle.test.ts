@@ -11,6 +11,7 @@ import {
   OFFICE_VIEW_DEFAULT, OFFICE_VIEW_FOV, OFFICE_VIEW_PRESETS, OFFICE_VIEW_TILT, easeOfficeViewAngle, officeCameraFocus, officeCameraPose,
   officeScreenPoint, officeViewAngle, officeViewPresetOf, officeViewSame, parseOfficeViewAngle,
 } from '../src/features/office/domain/officeCamera.ts';
+import { officeHeadUp } from '../src/features/office/render/officePeople.ts';
 import { officeViewFromPrefs, saveOfficeView } from '../src/features/office/officeViewPrefs.ts';
 import { loadPreferences, savePreferences } from '../src/services/settingsService.ts';
 
@@ -254,8 +255,8 @@ test('a person is a sprite that faces the screen — as tall on the screen at an
   // the sprite is drawn from its feet up the screen; what sits on it is placed the same way
   assert.match(texture, /vec4 bb = projectionMatrix \* \(a \+ vec4\(q, 0\.0, 0\.0\)\);/);
   assert.match(stage, /private project\(x: number, y: number, z: number, up = 0, right = 0\)[\s\S]{0,400}?applyMatrix4\(this\.camera\.matrixWorldInverse\);\r?\n\s*v\.x \+= right; v\.y \+= up;\r?\n\s*v\.applyMatrix4\(this\.camera\.projectionMatrix\);/);
-  assert.match(stage, /const BUBBLE_UP = 1\.4;/);
-  assert.match(stage, /this\.project\(this\.walker\.x, \(this\.seatId \? SEATED_DROP : 0\) \+ lift, this\.walker\.z, BUBBLE_UP\)/);
+  assert.equal(officeHeadUp(), 1.4);
+  assert.match(stage, /this\.project\(this\.walker\.x, \(this\.seatId \? SEATED_DROP : 0\) \+ lift, this\.walker\.z, officeHeadUp\(this\.myPose\?\.roll\)\)/);
   // (3-8b) a cell wide in the screen's own left–right, not along the world's x: seen from the side that had no width
   assert.match(stage, /const a = this\.project\(this\.walker\.x, 0, this\.walker\.z, 0\.9, -0\.6\), b = this\.project\(this\.walker\.x, 0, this\.walker\.z, 0\.05, 0\.6\);/);
 });

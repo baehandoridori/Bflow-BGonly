@@ -14,11 +14,14 @@
  *   .office-person-say > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
  * 말풍선은 '뿡~'의 것(.office-bubble)에 클래스 하나를 더한 것이다. 네 줄을 넘으면 … 으로 줄인다(그래서 글을 span 에 담는다).
  * 자리는 여기서 transform 으로 옮긴다: left · top · transform 을 쓰는 규칙과 움직임(animation · transition)을 이 셋에 걸지 않는다.
+ * 사람끼리 하는 일(들기 · 던지기 …)이 도는 동안에는 걷기 계산 위에 그 모습(OfficePose — poseOf)을 얹어 그린다. 이름 · 말풍선 · 문을 여는 자리도
+ * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 quip 이다.
  * 둘 다 읽어 주지 않는다(aria-hidden) — 이름은 움직일 때마다 바뀌는 표시이고, 말은 채팅 목록이 읽어 준다.
  */
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
 import type { OfficeSeat } from '../domain/officeFurniture.ts';
+import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeGrid } from '../domain/officeGrid.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import {
@@ -42,12 +45,16 @@ export interface OfficePeopleAround {
   me: string;
   sitting: string | null;
   walker: Pick<OfficeWalker, 'x' | 'z'>;
+  /** 내가 놀이 중이면 그 모습(뜬 높이와 누운 각). */
+  pose?: Pick<OfficePose, 'lift' | 'roll'> | null;
 }
 
 export interface OfficePeopleOptions {
   scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson'>;
   host: HTMLElement;
   around(): OfficePeopleAround;
+  /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
+  poseOf?(id: string): OfficePose | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
   project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
 }
@@ -63,14 +70,24 @@ export const OFFICE_QUIP_SECONDS = 1.4, OFFICE_HOP_SECONDS = 0.2;
 export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left / OFFICE_HOP_SECONDS * Math.PI) * 0.14 : 0);
 /** 이름 · 말풍선의 아래 끝이 발에서 화면의 위쪽으로 몇 칸인지(머리 바로 위 — '뿡~'과 같다), 화면 안에 있는지 보는 점(얼굴). */
 const HEAD_UP = 1.4, FACE_UP = 0.9;
+/** 몸이 도는 축(발에서 몸의 가운데까지)과 몸 너비의 절반(칸). */
+const MIDDLE_UP = 0.75, HALF_WIDE = 0.37;
+/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지(내 말풍선도 같은 값을 쓴다 — OfficeStage). 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
+export const officeHeadUp = (roll = 0): number => (roll === 0 ? HEAD_UP : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
 /** 글끼리, 글과 무대 가장자리 사이의 틈(px). */
 const GAP = 4;
 
-interface Link { remote: OfficeRemote; /** 마지막으로 움직인 차례(0 = 아직). */ order: number }
+interface Link {
+  remote: OfficeRemote;
+  /** 마지막으로 움직인 차례(0 = 아직). */
+  order: number;
+  /** 장난을 받는다(새 버전이고 '장난 받지 않기'를 켜지 않았다 — 통로가 준 j). */
+  plays: boolean;
+}
 interface Tag { el: HTMLElement; text: string; h: number; at: string }
 interface Stood {
   as: 'walk' | 'seat'; person: OfficePerson; art: OfficeArt | null;
-  x: number; z: number; seated: boolean; seat: string | null;
+  x: number; z: number; seated: boolean; seat: string | null; lift: number; roll: number;
   /** 그려 둔 모습(보이지 않으면 ''). 같으면 다시 그리지 않는다. */
   look: string;
   name: Tag | null;
@@ -129,8 +146,9 @@ export class OfficePeople {
   apply(event: OfficeLiveEvent): boolean {
     if (event.t === 'here') {
       const next = new Map<string, Link>();
-      for (const { s, u, at } of event.people) {
-        const known = this.links.get(s), link = known?.remote.u === u ? known : { remote: createOfficeRemote({ s, u }, at), order: 0 };
+      for (const person of event.people) {
+        const { s, u, at } = person, known = this.links.get(s), link = known?.remote.u === u ? known : { remote: createOfficeRemote({ s, u }, at), order: 0, plays: false };
+        link.plays = person.j === 1;
         // 이미 아는 접속의 '지금'은 움직임으로도 왔던 것이다: 같은 것을 다시 따르면 걷던 사람이 출발한 자리로 돌아간다.
         if (link !== known) this.follow(link, at);
         else if (!sameMove(link.remote.told, at)) { this.follow(link, at); link.order = ++this.order; }
@@ -170,15 +188,52 @@ export class OfficePeople {
     return here;
   }
 
-  /** 한 장만큼 걷게 하고, 있어야 할 사람만 있어야 할 자리에 세운다. */
-  step(dt: number): OfficePeopleStep {
-    if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0) return { moving: false, changed: false, seats: false };
+  /** 사무실을 보고 있는 남들(놀이 계산이 본다 — domain/officePlayTypes.ts). 자리는 걷기 계산의 것이다. 이름을 모르는 사람은 세지 않는다. */
+  present(): OfficePlayPerson[] {
+    if (this.links.size === 0) return [];
+    const { me } = this.options.around(), here = this.here();
+    return this.list.flatMap(({ id }) => {
+      const link = id === me ? undefined : here.get(id);
+      return link ? [{ u: id, ...officeRemoteAt(link.remote), seated: link.remote.told.k === 'c', plays: link.plays }] : [];
+    });
+  }
+
+  /** 그 접속의 사람(계정 id)과 걷기 계산의 자리. 모르는 접속이면 null. */
+  linked(s: string): { u: string; spot: { x: number; z: number; dir: OfficePlayPerson['dir'] } } | null {
+    const remote = this.links.get(s)?.remote;
+    return remote ? { u: remote.u, spot: { x: remote.walker.x, z: remote.walker.z, dir: remote.walker.dir } } : null;
+  }
+
+  /**
+   * 놀이에서 풀려난 사람을 걷기 계산의 그 자리로 옮긴다(미끄러지지 않고 바로). 그 사람의 PC 가 보내는 다음 소식이 올 때까지 거기 서 있다.
+   * 그 자리에 섰다는 소식을 들은 것으로 친다 — 앞서 들은 옛 소식이 한 번 더 와도(새 사람이 들어올 때) 새 소식이면 그대로 따른다.
+   */
+  place(id: string, spot: { x: number; z: number; dir: OfficePlayPerson['dir'] }): void {
+    const link = this.here().get(id);
+    if (!link) return;
+    this.follow(link, { v: 1, x: Math.round(spot.x * 100) / 100 + 0, z: Math.round(spot.z * 100) / 100 + 0, k: 's', d: spot.dir });
+    link.remote.lag = { x: 0, z: 0, left: 0 };
+  }
+
+  /** 그 사람을 지금 그려 둔 자리와 모습. 화면에 그려져 있지 않으면 null. */
+  shownAt(id: string): { x: number; z: number; y: number; up: number } | null {
+    const one = this.stood.get(id);
+    return one && one.look !== '' ? { x: one.x, z: one.z, y: (one.seated ? SEATED_DROP : 0) + one.lift, up: officeHeadUp(one.roll) } : null;
+  }
+
+  /**
+   * 한 장만큼 걷게 하고, 있어야 할 사람만 있어야 할 자리에 세운다. play 는 걷기를 계산한 뒤 · 세우기 전에 부른다 — 들고 걷는 사람의 새 자리에서
+   * 들린 사람의 자리가 나온다(한 장 늦게 따라오지 않게).
+   */
+  step(dt: number, play?: () => void): OfficePeopleStep {
+    if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0) { play?.(); return { moving: false, changed: false, seats: false }; }
     const { scene } = this.options, { grid, seats, props, me, sitting } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
     let moving = false, changed = false;
     for (const link of this.links.values()) {
       const going = stepOfficeRemote(link.remote, grid, dt);
       if (going && here.get(link.remote.u) === link && this.list.some((one) => one.id === link.remote.u)) moving = true;
     }
+    play?.();
     if (props !== this.ownFrom) { this.ownFrom = props; this.own = officeSeatsByOwner(props, seats); }
     const sat = new Map<string, 'walk' | 'seat'>(), taken = new Set<string>(sitting === null ? [] : [sitting]);
     for (const { id } of this.list) { const seat = here.get(id)?.remote.seat; if (seat && id !== me) { sat.set(seat, 'walk'); taken.add(seat); } }
@@ -186,23 +241,24 @@ export class OfficePeople {
       const own = this.own.get(id), as = id === me ? 'none' : officeShownAs(id, here, this.online, own?.id ?? null, taken);
       if (as === 'none') continue;
       const remote = as === 'walk' ? here.get(id)!.remote : null;
-      const at = remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 };
+      const pose = remote ? this.options.poseOf?.(id) ?? null : null;
+      const at = pose ?? (remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 });
       let one = this.stood.get(id);
       gone.delete(id);
       if (!one) {
-        one = { as, person: scene.addPerson(avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id))), art: avatar, x: 0, z: 0, seated: false, seat: null, look: '', name: null, hop: 0 };
+        one = { as, person: scene.addPerson(avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id))), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null, hop: 0 };
         this.stood.set(id, one);
       } else if (!sameArt(one.art, avatar)) {
         scene.setPersonArt(one.person, avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id)));
         changed = true;
       }
-      one.as = as; one.art = avatar; one.x = at.x; one.z = at.z;
+      one.as = as; one.art = avatar; one.x = at.x; one.z = at.z; one.lift = pose?.lift ?? 0; one.roll = pose?.roll ?? 0;
       one.seat = remote ? remote.seat : own!.id; one.seated = one.seat !== null;
       if (as === 'seat') sat.set(own!.id, 'seat');
       if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
-      const lift = officeHopLift(one.hop);
-      scene.placePerson(one.person, at, one.seated, lift);
-      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift}` : '';
+      const lift = one.lift + officeHopLift(one.hop);
+      scene.placePerson(one.person, at, one.seated, lift, one.roll);
+      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
     for (const id of gone) { if (this.stood.get(id)!.look) changed = true; this.drop(id); }
@@ -246,10 +302,10 @@ export class OfficePeople {
 
   /** 그 사람의 머리 위(무대 안의 점). 얼굴이 무대 안에 보이지 않으면 null. */
   private headOf(id: string, rect: DOMRect): { x: number; y: number } | null {
-    const { me, walker, sitting } = this.options.around(), one = this.stood.get(id);
-    const at = id === me ? { x: walker.x, z: walker.z, seated: sitting !== null } : one && one.look !== '' ? one : null;
+    const { me, walker, sitting, pose } = this.options.around(), one = this.stood.get(id);
+    const at = id === me ? { x: walker.x, z: walker.z, seated: sitting !== null, lift: pose?.lift ?? 0, roll: pose?.roll ?? 0 } : one && one.look !== '' ? one : null;
     if (!at) return null;
-    const y = at.seated ? SEATED_DROP : 0, face = this.options.project(at.x, y, at.z, FACE_UP), head = this.options.project(at.x, y, at.z, HEAD_UP);
+    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll));
     if (!face || !head || face.x < rect.left || face.x > rect.right || face.y < rect.top || face.y > rect.bottom) return null;
     return { x: head.x - rect.left, y: head.y - rect.top };
   }
@@ -263,7 +319,7 @@ export class OfficePeople {
     return this.speak(id, text, false);
   }
 
-  /** 남의 머리 위에 잠깐 뜨는 짧은 말('뿡~'). 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
+  /** 남의 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
   quip(id: string, text: string): void {
     if (this.speaking(id)) return;
     this.hush(id);
@@ -336,13 +392,14 @@ export class OfficePeople {
   }
 
   /** 점검용: 그린 사람마다 어떻게 · 어디에 있는지. */
-  stats(): Array<{ id: string; as: 'walk' | 'seat'; x: number; z: number; moving: boolean; seat: string | null; shown: boolean; name: string; says: boolean }> {
+  stats(): Array<{ id: string; as: 'walk' | 'seat'; x: number; z: number; moving: boolean; seat: string | null; shown: boolean; name: string; says: boolean; lift: number; roll: number; plays: boolean }> {
     const here = this.here();
     return [...this.stood].map(([id, one]) => {
-      const remote = one.as === 'walk' ? here.get(id)?.remote : undefined;
+      const link = one.as === 'walk' ? here.get(id) : undefined, remote = link?.remote;
       return {
         id, as: one.as, x: one.x, z: one.z, moving: !!remote && (officeRemoteGoing(remote) || remote.lag.left > 0), seat: one.seat, shown: one.look !== '',
         name: one.name && !one.name.el.hidden ? one.name.text : '', says: this.speeches.has(id),
+        lift: one.lift, roll: one.roll, plays: !!link?.plays,
       };
     });
   }
