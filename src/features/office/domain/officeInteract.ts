@@ -98,17 +98,19 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
 }
 
 /**
- * 이동키로 걸어서 문을 넘은 뒤 이만큼(초)은, 그 키를 놓지 않는 동안 F 가 방금 넘은 문을 도로 넘지 않는다.
+ * 이동키로 걸어서 문을 넘은 뒤 이만큼(초)은, 그 키를 누르고 있는 동안 F 가 방금 넘은 문을 도로 넘지 않는다.
  * 곧장 걸으면 0.4초, 비스듬히 걸으면 0.55초면 그 문의 곁(F 가 닿는 데)을 벗어난다 — 걸어 나가는 동안을 넉넉히 덮는 값이다.
  */
 export const OFFICE_WALKED_THROUGH_SECONDS = 0.9;
+/** 키를 먼저 떼고 조금 늦게 누른 F 도 같다: 떼고도 이만큼(초)까지는 더 쉰다. 그 뒤의 F 는 돌아오는 F 다. */
+export const OFFICE_WALKED_THROUGH_LET_GO = 0.25;
 
 /**
  * 그 남은 시간(초). 한 장마다 한 번 부른다: crossed 는 이번 장에 걸어서 다른 공간으로 넘었는지, walking 은 이동키로 걷고 있는지.
- * 키를 놓으면 바로 0 이다. F · 누르기가 만든 길로 건너간 것은 이동키로 걷는 중이 아니라 여기에 들지 않는다 — 그때의 F 는 돌아오는 F 다.
+ * 키를 놓으면 남은 시간이 OFFICE_WALKED_THROUGH_LET_GO 까지로 줄어 흘러간다(그동안 무대가 쉬면 안 된다 — OfficeStage 의 busy). F · 누르기가 만든 길로 건너간 것은 이동키로 걷는 중이 아니라 여기에 들지 않는다 — 그때의 F 는 돌아오는 F 다.
  */
 export function officeWalkedThroughLeft(left: number, crossed: boolean, walking: boolean, dt: number): number {
-  if (!walking) return 0;
+  if (!walking) return Math.max(0, Math.min(left, OFFICE_WALKED_THROUGH_LET_GO) - dt);
   return crossed ? OFFICE_WALKED_THROUGH_SECONDS : Math.max(0, left - dt);
 }
 

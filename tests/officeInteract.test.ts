@@ -380,7 +380,7 @@ test('the air on screen: a small sign that follows the stage without redrawing t
   assert.match(view, /\{problem === 'none' && <OfficeAirHud signal=\{airSignal\} \/>\}/);
   assert.match(hud, /const air = useSyncExternalStore\(signal\.subscribe, signal\.get\);/);
   // the button does what G does, through the stage's one fart()
-  assert.match(view, /className="office-quick-btn office-toot" onClick=\{\(\) => stageRef\.current\?\.fart\(\)\}><kbd>G<\/kbd>방구<\/button>/);
+  assert.match(view, /className="office-quick-btn office-toot" onClick=\{\(event\) => \{ pressed\(event\); stageRef\.current\?\.fart\(\); \}\}><kbd>G<\/kbd>방구<\/button>/);
   // what is read out is the words: the level, 'airing', and the hint when it is foul and something can be opened
   assert.match(hud, /<div className="office-air" role="status" data-level=\{air\.level\}>/);
   assert.match(hud, /const tip = air\.level >= 2 && !air\.venting && air\.ventable;/);

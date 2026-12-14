@@ -9,14 +9,15 @@
  * 소품을 더하는 법: domain/officeDeskTop.ts 의 OFFICE_DESK_ITEMS 에 이름 · 차지하는 넓이를, 여기에 같은 이름으로 그리는 법을 적는다
  * (tests/officeDeskTop.test.ts 가 둘이 짝인지, 그린 것이 적어 둔 넓이 안인지 본다). 색은 officeColor() 로만 만든다 — 붓이 그렇게 한다.
  *
- * 직접 그린 소품(종류 이름이 `drawn-번호`)은 표에 없다: 받아 둔 그림을 늘 화면을 보는 작은 그림으로 세운다(OfficeFurnitureKit.deskArt).
+ * 직접 그린 소품(종류 이름이 `drawn-번호`, 남의 것은 앞에 사람 id 가 붙은 열쇠 — domain/officeDeskTop.ts 의 officeDeskArtKey)은 표에
+ * 없다: 받아 둔 그림을 늘 화면을 보는 작은 그림으로 세운다(OfficeFurnitureKit.deskArt).
  */
 import type { Group } from 'three';
-import { officeDeskArtNumber } from '../../../shared/officeArt.ts';
 import { OFFICE_TEXEL } from '../../../shared/officeLayout.ts';
 import {
   officeCalendarPixels, officeFigureFacePixels, officeFramePixels, officeLaptopKeysPixels, officeMugTopPixels, officeSnackPixels, officeTissueTopPixels,
 } from '../domain/officeDeskItemArt.ts';
+import { officeDeskArtKind } from '../domain/officeDeskTop.ts';
 import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
 import { officeScreenPixels } from '../domain/officeFurnitureArt.ts';
 import type { OfficeFace, OfficeFurnitureKit, OfficeFurniturePen } from './officeFurnitureMesh.ts';
@@ -120,7 +121,7 @@ export function buildOfficeDeskItems(kit: OfficeFurnitureKit, parent: Group, ite
   for (const item of items) {
     const build = officeDeskItemBuilder(item.kind);
     if (build) { build(officeDeskBrush<Group>(kit, parent, item.x, y, item.z)); built++; }
-    else if (officeDeskArtNumber(item.kind) !== null && kit.deskArt(parent, item.kind, item.x, y, item.z)) built++;
+    else if (officeDeskArtKind(item.kind) !== null && kit.deskArt(parent, item.kind, item.x, y, item.z)) built++;
   }
   return built;
 }

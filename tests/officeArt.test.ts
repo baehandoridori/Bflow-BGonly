@@ -297,14 +297,15 @@ test('OA-6: the screen reads the pictures as someone else\'s data, never writes 
   const heldBoth = officeDecoWithArt(lostBoth, unread);
   assert.deepEqual([heldBoth.deco.layout.props.map((prop) => prop.id), heldBoth.deco.layout.rooms[0].pattern, heldBoth.writable], [['a', 'd'], { kind: 'art', art: tileId }, false]);
 
-  // the view reads both before it opens, and saves pictures only when their read said it may
-  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
-  assert.match(view, /loadOfficeArt\(bridge\)/);
-  assert.match(view, /officeDecoWithArt\(/);
-  assert.match(view, /saveOfficeArt\(bridge, library\)/);
-  assert.match(view, /loaded\.art\.writable\s*\?/);
-  assert.match(view, /new OfficeArtStore\(\{ initial: loaded\.art\.library, writable: loaded\.art\.writable, onCommit: onArtCommit \}\)/);
-  assert.doesNotMatch(view, /localStorage|supabase/i);
+  // opening reads both first, and saves pictures only when their read said it may (officeOpening.ts — the view only opens and closes it)
+  const opening = readFileSync(new URL('../src/features/office/officeOpening.ts', import.meta.url), 'utf8');
+  assert.match(opening, /loadOfficeArt\(bridge\)/);
+  assert.match(opening, /officeDecoWithArt\(loaded, artLoaded\)/);
+  assert.match(opening, /saveOfficeArt\(bridge, art\.library\(\), as\)/);
+  assert.match(opening, /const writable: Record<Part, boolean> = \{ layout: !!mine\?\.writable, art: artLoaded\.writable \};/);
+  assert.match(opening, /if \(!writable\[part\]\) \{ tell\(\); return; \}/);
+  assert.match(opening, /new OfficeArtStore\(\{ initial: artLoaded\.library, writable: artLoaded\.writable, onCommit: \(\) => commit\('art'\) \}\)/);
+  for (const source of [opening, readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8')]) assert.doesNotMatch(source, /localStorage|supabase/i);
 });
 
 test('OA-7: main keeps the pictures in their own file per account, through the same store and two channels of their own', async () => {
@@ -375,15 +376,15 @@ test('OA-7: main keeps the pictures in their own file per account, through the s
   // wired into the app: registered beside the layout's, waited for before quitting, and exposed with the page's epoch
   const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.match(main, /const officeArts = createOfficeArtFileStore\(getDataPath\(\)\);\nregisterOfficeArtIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts \}\);/);
-  // the two files are waited for together — one after the other could hold the quit for two seconds each
-  assert.match(main, /await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\)\]\);/);
+  // the files are waited for together — one after the other could hold the quit for two seconds each
+  assert.match(main, /await Promise\.all\(\[officeLayouts\.flush\(\), officeArts\.flush\(\), officeSyncs\.flush\(\)\]\);/);
   assert.doesNotMatch(main, /await officeLayouts\.flush\(\);|await officeArts\.flush\(\);/);
   const preload = readFileSync(new URL('../electron/preload.ts', import.meta.url), 'utf8');
   assert.match(preload, /officeArtGet: \(\) => ipcRenderer\.invoke\('office-art:get', canonicalSessionEpoch\),/);
-  assert.match(preload, /officeArtPut: \(saved: unknown\) => ipcRenderer\.invoke\('office-art:put', saved, canonicalSessionEpoch\),/);
+  assert.match(preload, /officeArtPut: \(saved: unknown, as\?: string\) => ipcRenderer\.invoke\('office-art:put', saved, canonicalSessionEpoch, as\),/);
   const types = readFileSync(new URL('../src/types/index.ts', import.meta.url), 'utf8');
   assert.match(types, /officeArtGet: \(\) => Promise<import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt \| null>;/);
-  assert.match(types, /officeArtPut: \(saved: import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt\) => Promise<void>;/);
+  assert.match(types, /officeArtPut: \(saved: import\('\.\.\/shared\/officeArt'\)\.OfficeSavedArt, as\?: string\) => Promise<void>;/);
   // nothing of it leaves this PC
   const source = readFileSync(new URL('../electron/officeLayoutStore.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /supabase|fetch\(|https?:/i);
@@ -406,7 +407,7 @@ test('OA-8: the preview keeps the pictures as one more value per account, with t
   // the preview's bridge reads and writes them for the account that is logged in
   const bridge = readFileSync(new URL('../src/mocks/devElectronAPI.ts', import.meta.url), 'utf8');
   assert.match(bridge, /officeArtGet: async \(\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); const saved = readPreviewOfficeArt\(window\.localStorage, actor\.id\); assertCurrent\(\); return saved; \},/);
-  assert.match(bridge, /officeArtPut: async \(saved\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); assertCurrent\(\); writePreviewOfficeArt\(window\.localStorage, actor\.id, saved\); \},/);
+  assert.match(bridge, /officeArtPut: async \(saved, as\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(as\); assertCurrent\(\); writePreviewOfficeArt\(window\.localStorage, actor\.id, saved\); \},/);
 });
 
 test('my fart colour rides in the same file: kept when chosen, absent until then, refused when it is not a colour', () => {
@@ -433,4 +434,49 @@ test('my fart colour rides in the same file: kept when chosen, absent until then
   assert.equal(next.getState().gas, '#a29bfe');
   next.noteColor('#123456');
   assert.equal(saved.at(-1)!.gas, '#a29bfe');
+});
+
+test('pictures that came from another PC: told by kind, only what really changed, and not "saved" back', () => {
+  const dot = (kind: 'stand' | 'floor', at: OfficeArtStore) => at.createArt(kind, 1, 1)!;
+  const saves: OfficeArtLibrary[] = [], store = new OfficeArtStore({ initial: emptyOfficeArtLibrary(), onCommit: (library) => { saves.push(library); } });
+  const stays = dot('stand', store), goes = [dot('floor', store).id, dot('floor', store).id], desk = store.createDeskArt()!;
+  store.noteColor('#112233'); store.rememberColor('#112233'); store.setGasColor('#445566');
+  const mine = officeArtLibraryToSaved(store.library());
+  const other = new OfficeArtStore({ initial: officeArtLibraryFromSaved(mine) });
+  other.getState().arts[0].pixels.data.fill(200);
+  for (const id of goes) other.removeArt(id);
+  // a new picture takes a number that is free again: it is another picture under the same name
+  const came = dot('floor', other);
+  assert.equal(came.id, goes[0]);
+  came.pixels.data.fill(90); other.touchArt(came.id, true);
+  other.getState().avatar.D.data.set([255, 0, 0, 255], 0); other.touchAvatar(true);
+  const theirs = officeArtLibraryToSaved(other.library());
+
+  const told: OfficeArtChange[] = [], board = store.getState().arts[0].pixels, face = store.getState().avatar.D, count = saves.length;
+  let heard = 0;
+  store.watch((change) => { told.push(change); }); store.subscribe(() => { heard += 1; });
+  store.receive({ avatar: theirs.avatar, arts: theirs.arts });
+  assert.deepEqual(told.map((change) => ('id' in change ? [change.type, change.id] : [change.type])).sort(), [['art', came.id], ['art', stays.id], ['avatar'], ['removed', goes[1]]].sort());
+  assert.deepEqual([heard, saves.length], [1, count]);
+  assert.equal(store.getState().arts[0].pixels, board, 'the board the stage and the editor hold is the same one');
+  assert.equal(store.getState().avatar.D, face);
+  const now = officeArtLibraryToSaved(store.library());
+  assert.deepEqual([now.avatar, now.arts], [theirs.avatar, theirs.arts]);
+  assert.deepEqual([now.colors, now.gas, now.deskArts], [mine.colors, mine.gas, mine.deskArts], 'my colours and what was not sent are not touched');
+
+  // the same thing again tells nobody
+  told.length = 0; heard = 0;
+  store.receive({ avatar: theirs.avatar, arts: theirs.arts, deskArts: mine.deskArts });
+  assert.deepEqual([told, heard], [[], 0]);
+  // no character there: back to the first one, and nothing is kept of mine in the file
+  store.receive({ avatar: null, deskArts: [] });
+  assert.deepEqual(told.map((change) => ('id' in change ? [change.type, change.id] : [change.type])), [['avatar'], ['deskArtRemoved', desk.id]]);
+  assert.deepEqual([officeArtLibraryToSaved(store.library()).avatar, store.getState().deskArts.length], [null, 0]);
+});
+
+test('pictures are saved under the name of the account they belong to, when the screen gives it', async () => {
+  const calls: unknown[][] = [], bridge = { officeArtGet: async () => null, officeArtPut: async (...args: unknown[]) => { calls.push(args); } };
+  await saveOfficeArt(bridge, emptyOfficeArtLibrary());
+  await saveOfficeArt(bridge, emptyOfficeArtLibrary(), 'u-1');
+  assert.deepEqual(calls.map((args) => args.slice(1)), [[], ['u-1']], 'without it the call is the one it always was');
 });

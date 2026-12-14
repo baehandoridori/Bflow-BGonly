@@ -1,0 +1,12 @@
+/* '같이 있기' 패널 맨 아래의 시험 계기(ui/OfficeMeter.tsx). 묶음 · 안내 글은 office.css 의 .office-deco 것을 그대로 쓴다. 색은 토큰만. */
+.office-meter { display:flex; flex-direction:column; gap:6px; }
+.office-meter-line { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 8px; min-width:0; }
+.office-meter-line dt { color:rgb(var(--color-text-secondary)); }
+.office-meter-line dd { margin:0; color:rgb(var(--color-text-primary)); font-variant-numeric:tabular-nums; }
+.office-meter-line dd b { display:inline-block; min-width:3.2em; font-weight:600; text-align:right; }
+/* 이름이 여럿일 수 있는 줄: 값이 아랫줄로 내려가 왼쪽부터 쓴다. */
+.office-meter-line--wide { flex-direction:column; align-items:flex-start; }
+.office-meter-line--wide dd { overflow-wrap:anywhere; }
+.office-meter-line .office-meter-bar { flex:0 0 100%; height:4px; overflow:hidden; border-radius:2px; background:rgb(var(--color-bg-border)); }
+.office-meter-bar i { display:block; height:100%; background:rgb(var(--color-accent)); transform-origin:left; }
+.office-meter-bar i[data-full] { background:rgb(var(--color-length-down)); }

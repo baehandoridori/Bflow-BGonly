@@ -20,12 +20,15 @@
  *
  * 배치가 한 번 바뀔 때마다(가구 놓기 한 번, 끌어 옮기기 한 번, 바닥 깔기 한 번…) onCommit 을 부른다 — 저장은 그쪽이 한다.
  * 꾸미기를 켤 수 있는지는 만들 때 받은 canEdit 하나로 정한다(화면은 canEditOffice 의 값을 넘긴다).
+ *
+ * 내 자리(deco.mySeat)는 만들 때 내 계정(me)을 받았으면 의자의 주인 칸에서 셈한다 — 배치가 바뀌는 길(commit · 되돌리기 · 다시 하기 ·
+ * replace …)이 모두 seated 를 거친다. me 를 주지 않으면 예전 그대로 mySeat 만 본다.
  */
 import { OFFICE_MAX_PROPS, OFFICE_MAX_WALL_ITEMS, OFFICE_WALL_HEIGHT, isOfficeHexColor } from '../../../shared/officeLayout.ts';
 import type { OfficeBlind, OfficeDoorLeaf, OfficeGlassDim, OfficeProp, OfficeWallItemKind, OfficeWallSkinKind, OfficeWindowForm } from '../../../shared/officeLayout.ts';
 import {
   OFFICE_SEAT_SET, emptyOfficeHistory, officeGroupApart, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoPatchProps, officeDecoRemove, officeDecoRemoveKind,
-  officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomKind, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
+  officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomKind, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDecoSeatOwner, officeDecoSeated, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
   officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropsInBox, officePropsInRoom,
   officeRotatedProp, officeDecoPropOption,
 } from './officeDeco.ts';
@@ -134,8 +137,15 @@ export interface OfficeDecoStoreOptions {
   canEdit: boolean;
   /** 배치가 바뀌었다(편집 한 번이 끝날 때마다). */
   onCommit?: (deco: OfficeDeco) => void;
+  /** 참을 주는 동안에는 꾸미기가 켜지지 않는다(받은 배치를 이 PC 의 파일에 쓰는 짧은 사이 — 켜자마자 화면이 통째로 바뀌지 않게). */
+  held?: () => boolean;
   /** 직접 고른 색을 기억해 두는 곳. 없으면 화면에 있는 동안만 기억한다. */
   recent?: OfficeRecentColors;
+  /**
+   * 내 계정 id(같이 있기). 주면 '내 자리'는 주인이 나인 의자다. 꾸밀 수 있는 계정이면 받은 배치(initial)의 mySeat 의자에 주인이 없을 때 나로
+   * 채운다 — 주인 칸을 쓰기 전의 파일이다. 여는 것만으로는 저장하지 않는다(다음에 저장할 때 함께 적힌다).
+   */
+  me?: string;
 }
 
 /** 놓으려는 것이 지금 가리킨 자리에 놓였을 때의 모습. */
@@ -241,6 +251,14 @@ const WALL_NEEDS: Readonly<Record<OfficeWallItemKind, string>> = {
   calendar: '보드는 방의 북쪽 벽(화면 위쪽 벽)에 걸어요.',
 };
 
+/** 이름 뒤에 붙는 '으로 / 로': 받침이 없거나 ㄹ 받침이면 '로'. 한글로 끝나지 않으면 '(으)로'. */
+export function officeRoWord(name: string): string {
+  const code = name.trim().slice(-1).charCodeAt(0) - 0xac00;
+  if (!(code >= 0 && code < 11172)) return '(으)로';
+  const tail = code % 28;
+  return tail === 0 || tail === 8 ? '로' : '으로';
+}
+
 const FLOOR_NEEDS_DRAG = '빈 곳에서는 끌어서 네모를 잡아 주세요. 깔린 바닥 바로 옆의 빈칸은 한 번 눌러도 이어 붙어요.';
 const FLOOR_NEW_NEEDS_DRAG = '새 방은 끌어서 네모를 잡아 주세요.';
 
@@ -313,17 +331,32 @@ export class OfficeDecoStore {
   private standers: () => readonly OfficeFloorPoint[] = () => [];
   private seen: ((box: OfficeSolid) => boolean) | null = null;
   private readonly canEdit: boolean;
+  private readonly held: (() => boolean) | undefined;
+  private readonly me: string | undefined;
+  /** '처음 배치로'가 돌아갈 곳. 내 계정을 알면 그 배치의 내 자리에 주인이 채워진 것이다. */
+  private readonly home: OfficeDeco;
   private readonly onCommit: ((deco: OfficeDeco) => void) | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly watchers = new Set<() => void>();
 
   constructor(options: OfficeDecoStoreOptions) {
     this.canEdit = options.canEdit;
+    this.held = options.held;
+    this.me = options.me;
     this.onCommit = options.onCommit;
+    const first = officeDefaultDeco(), given = options.initial;
+    this.home = this.seated(first, this.canEdit);
+    // 처음 배치로 열었으면 '처음 배치로'가 돌아갈 곳과 같은 것이다(눌러도 되돌리기 칸이 늘지 않게).
+    const initial = this.me !== undefined && given.layout === first.layout && given.mySeat === first.mySeat ? this.home : this.seated(given, this.canEdit);
     this.recent = options.recent ?? memoryRecentColors();
     this.recentTints = this.recent.list().slice(0, OFFICE_RECENT_TINTS);
-    this.state = { deco: options.initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints, picked: this.picks, group: this.group };
-    this.grid = OfficeDecoStore.gridOf(options.initial);
+    this.state = { deco: initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints, picked: this.picks, group: this.group };
+    this.grid = OfficeDecoStore.gridOf(initial);
+  }
+
+  /** 내 자리를 주인 칸에서 다시 셈한 것. 내 계정을 모르면 받은 것 그대로다. */
+  private seated(deco: OfficeDeco, fill = false): OfficeDeco {
+    return this.me === undefined ? deco : officeDecoSeated(deco, this.me, fill);
   }
 
   private static gridOf(deco: OfficeDeco): OfficeGrid {
@@ -536,7 +569,7 @@ export class OfficeDecoStore {
 
   /** 꾸미기를 켜고 끈다. 꾸밀 수 없는 계정이면 켜지지 않는다. */
   setOn(on: boolean): void {
-    if (on && !this.canEdit) return;
+    if (on && (!this.canEdit || this.held?.())) return;
     if (on === this.state.edit.on) return;
     this.endLiveColor();
     this.dropGestures(); this.aim = null; this.shape = null;
@@ -1011,10 +1044,11 @@ export class OfficeDecoStore {
     else if (this.recentTints !== this.state.recentTints) this.put(before, this.state.edit);
   }
 
-  /** 고른 의자(나 스툴)를 내 자리로 정한다. */
+  /** 고른 의자(나 스툴)를 내 자리로 정한다. 내 계정을 알면 '주인을 나로'의 지름길이다(setSeatOwner). */
   makeMine(): void {
     const { edit, deco } = this.state;
     if (!edit.on || !edit.selectedId) return;
+    if (this.me !== undefined) { this.setSeatOwner(edit.selectedId, this.me); return; }
     const next = officeDecoMySeat(deco, edit.selectedId);
     const kind = deco.layout.props.find((item) => item.id === edit.selectedId)?.kind;
     if (next !== deco) this.commit(next, { message: kind === 'stool' ? '이 스툴을 내 자리로 정했어요.' : '이 의자를 내 자리로 정했어요.' });
@@ -1074,6 +1108,22 @@ export class OfficeDecoStore {
     return true;
   }
 
+  /**
+   * 자리(의자 · 스툴)의 주인을 정한다. null 이면 비운다. 한 사람에 한 자리라, 그 사람이 앉던 자리에서는 함께 빠진다. 되돌리기 한 단계.
+   * name 은 알리는 줄에 적을 그 사람의 이름이다(가게는 이름을 모른다). 바꿨으면 true.
+   */
+  setSeatOwner(id: string, userId: string | null, name = ''): boolean {
+    const { edit, deco } = this.state;
+    if (!edit.on) return false;
+    const next = officeDecoSeatOwner(deco, id, userId);
+    if (next === deco) return false;
+    const stool = deco.layout.props.find((item) => item.id === id)?.kind === 'stool';
+    this.commit(next, { message: userId === null ? '이 자리의 주인을 비웠어요.'
+      : userId === this.me ? (stool ? '이 스툴을 내 자리로 정했어요.' : '이 의자를 내 자리로 정했어요.')
+      : name ? `이 자리의 주인을 ${name}${officeRoWord(name)} 정했어요.` : '이 자리의 주인을 정했어요.' });
+    return true;
+  }
+
   /** 패널이 지금 고른 방을 그대로 보여 주는 동안 참(방의 색 고르기는 고른 방의 것이다). */
   private samePickedRoom(): (edit: OfficeEditState) => boolean {
     const picked = this.state.edit.roomIndex;
@@ -1126,8 +1176,9 @@ export class OfficeDecoStore {
     const back = officeHistoryUndo(this.history, this.state.deco);
     if (!back) return;
     this.history = back.history; this.dropGestures(); this.picks = NO_PICKS;
-    this.put(back.state, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '한 단계 되돌렸어요.' });
-    this.onCommit?.(back.state);
+    const deco = this.seated(back.state);
+    this.put(deco, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '한 단계 되돌렸어요.' });
+    this.onCommit?.(deco);
   }
 
   redo(): void {
@@ -1136,15 +1187,16 @@ export class OfficeDecoStore {
     const again = officeHistoryRedo(this.history, this.state.deco);
     if (!again) return;
     this.history = again.history; this.dropGestures(); this.picks = NO_PICKS;
-    this.put(again.state, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '다시 적용했어요.' });
-    this.onCommit?.(again.state);
+    const deco = this.seated(again.state);
+    this.put(deco, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null, message: '다시 적용했어요.' });
+    this.onCommit?.(deco);
   }
 
   /** 처음 배치로: 코드에 든 처음 배치와 처음 색으로 돌린다(되돌릴 수 있다). */
   reset(): void {
     if (!this.state.edit.on) return;
     this.dropGestures(); this.picks = NO_PICKS;
-    this.commit(officeDefaultDeco(), { selectedId: null, wallId: null, roomIndex: 0, message: '처음 배치와 처음 색으로 돌렸어요. 되돌리기로 취소할 수 있어요.' });
+    this.commit(this.home, { selectedId: null, wallId: null, roomIndex: 0, message: '처음 배치와 처음 색으로 돌렸어요. 되돌리기로 취소할 수 있어요.' });
   }
 
   /**
@@ -1158,7 +1210,7 @@ export class OfficeDecoStore {
     this.dropGestures();
     const cleared = officeDecoRemoveKind(deco, kind), removed = deco.layout.props.length - cleared.layout.props.length;
     // 그 그림을 바닥 무늬로 이어 깐 방은 나무 널로 돌아간다(없는 그림을 가리키는 무늬를 파일에 남기지 않는다).
-    const next = officeDecoDropFloorArt(cleared, kind);
+    const next = this.seated(officeDecoDropFloorArt(cleared, kind));
     this.history = emptyOfficeHistory();
     if (edit.place === kind) this.shape = null;
     this.put(next, { ...edit, place: edit.place === kind ? '' : edit.place, rot: edit.place === kind ? 0 : edit.rot, selectedId: null });
@@ -1189,7 +1241,7 @@ export class OfficeDecoStore {
   /** 읽어 온 배치로 통째로 바꾼다. 되돌리기 기록은 비운다. 저장하지 않는다. */
   replace(deco: OfficeDeco): void {
     this.history = emptyOfficeHistory(); this.dropGestures(); this.live = null; this.picks = NO_PICKS;
-    this.put(deco, { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null });
+    this.put(this.seated(deco), { ...this.state.edit, selectedId: null, wallId: null, skinSpan: null });
   }
 
   // ─── 마우스 (바닥의 자리로 받는다. 벽 도구는 벽면도 가리킬 수 있게 마우스에서 뻗은 선을 함께 받는다) ───
@@ -1534,9 +1586,9 @@ export class OfficeDecoStore {
   }
 
   /** 배치를 바꾸는 편집 한 번: 앞의 값을 되돌리기에 남기고, 바꾸고, 저장을 알린다. */
-  private commit(next: OfficeDeco, edit: Partial<OfficeEditState>): void {
+  private commit(changed: OfficeDeco, edit: Partial<OfficeEditState>): void {
     this.endLiveColor();
-    const before = this.state.deco;
+    const before = this.state.deco, next = this.seated(changed);
     // 달라진 것이 없으면(이미 처음 배치인데 '처음 배치로') 되돌리기에 남기지 않고 저장도 하지 않는다.
     if (next.layout === before.layout && next.mySeat === before.mySeat) { this.put(before, { ...this.state.edit, ...edit }); return; }
     this.history = officeHistoryPush(this.history, before);

@@ -520,6 +520,52 @@ export function officeDecoMySeat(deco: OfficeDeco, id: string): OfficeDeco {
   return { ...deco, mySeat: id };
 }
 
+/** 앉는 가구의 주인 칸을 바꾼 것. null 이면 주인을 뺀다 — 이름도 없으면 seat 칸을 아예 없앤다(예전 파일과 같은 모양). 달라질 것이 없으면 받은 것 그대로. */
+function withSeatOwner(prop: OfficeProp, userId: string | null): OfficeProp {
+  if ((prop.seat?.owner ?? null) === userId) return prop;
+  const { seat, ...bare } = prop, name = seat?.name;
+  if (userId === null && name === undefined) return bare;
+  return { ...bare, seat: { ...(name !== undefined ? { name } : {}), ...(userId !== null ? { owner: userId } : {}) } };
+}
+
+/**
+ * 자리(의자 · 스툴)의 주인을 정한다(가구의 seat.owner — 계정 id). null 이면 비운다. **한 사람에 한 자리**: 같은 사람이 주인이던 다른
+ * 자리에서는 뺀다. 앉는 가구가 아니거나 없는 id 거나 달라진 것이 없으면 받은 값을 그대로 돌려준다. 내 자리(mySeat)는 officeDecoSeated 가 셈한다.
+ */
+export function officeDecoSeatOwner(deco: OfficeDeco, id: string, userId: string | null): OfficeDeco {
+  const target = deco.layout.props.find((item) => item.id === id);
+  if (!target || !officeFurniture(target.kind)?.seat || userId === '') return deco;
+  let changed = false;
+  const props = deco.layout.props.map((prop) => {
+    const next = prop.id === id ? withSeatOwner(prop, userId) : userId !== null && prop.seat?.owner === userId ? withSeatOwner(prop, null) : prop;
+    if (next !== prop) changed = true;
+    return next;
+  });
+  return changed ? withProps(deco, props) : deco;
+}
+
+/** 이 사람의 자리: 주인이 이 사람인 첫 의자(배치의 순서)의 id. 없으면 null. */
+export function officeSeatOf(layout: { readonly props: readonly OfficeProp[] }, userId: string): string | null {
+  return layout.props.find((prop) => prop.seat?.owner === userId && officeFurniture(prop.kind)?.seat)?.id ?? null;
+}
+
+/**
+ * 내 자리를 주인 칸에서 다시 셈한다(같이 있기): 주인이 나인 의자가 내 자리다. 없으면 내 자리도 없다.
+ * fill 이면: 주인 칸에 내가 없고 mySeat 의 의자가 주인 없이 있으면 그 의자의 주인을 나로 채운다 — 주인 칸을 쓰기 전의 파일(mySeat 만
+ * 적혀 있다)을 읽을 때다. 달라질 것이 없으면 받은 값을 그대로 돌려준다.
+ */
+export function officeDecoSeated(deco: OfficeDeco, me: string, fill = false): OfficeDeco {
+  const own = officeSeatOf(deco.layout, me);
+  if (own === null && fill && deco.mySeat !== null) {
+    const chair = deco.layout.props.find((prop) => prop.id === deco.mySeat);
+    if (chair && chair.seat?.owner === undefined) {
+      const filled = officeDecoSeatOwner(deco, chair.id, me);
+      if (filled !== deco) return filled;
+    }
+  }
+  return own === deco.mySeat ? deco : { ...deco, mySeat: own };
+}
+
 /** 코드에 든 처음 배치와 처음 색. */
 export function officeDefaultDeco(): OfficeDeco {
   return { layout: DEFAULT_OFFICE_LAYOUT, mySeat: DEFAULT_OFFICE_MY_SEAT };

@@ -163,6 +163,25 @@ test('leaving disposes every geometry, material and texture the scenes held, the
   assert.equal(seen.disposed, seen.total, 'each thing exactly once');
 });
 
+test('a person who leaves takes their twelve pictures and materials along: a hundred come and go, the scene holds what it held', () => {
+  const scene = new OfficeScene(painter), art = officeArtFromPalette(OFFICE_DEFAULT_PALETTE), owned = (scene as unknown as { owned: Set<unknown> }).owned;
+  scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
+  const me = scene.addPerson(art, true), standing = scene.actors.children.length, held = [...owned], mine = watch([...resources(scene), ...Object.values(me.textures)]);
+  for (let n = 0; n < 100; n++) {
+    const person = scene.addPerson(art, n % 2 === 0), theirs = watch([...Object.values(person.textures), person.mesh.material as Material]);
+    assert.ok(owned.size > held.length);
+    scene.removePerson(person);
+    assert.deepEqual([theirs.disposed, theirs.total], [13, 13]);
+    // taken away twice: once is enough
+    scene.removePerson(person);
+    assert.equal(theirs.disposed, 13);
+  }
+  assert.deepEqual([...owned], held);
+  assert.equal(scene.actors.children.length, standing);
+  assert.equal(mine.disposed, 0, 'what everybody shares — and I — stay');
+  scene.dispose();
+});
+
 test('rebuilding the room disposes the old room and keeps the people', () => {
   painted.length = 0;
   const scene = new OfficeScene(painter);

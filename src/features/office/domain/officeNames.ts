@@ -2,12 +2,12 @@
  * 사무실의 이름들 — 제목 아래에 적는 '지금 있는 방'의 이름과, 의자 위에 뜨는 자리 이름표. 그리지 않고 무엇을 적을지만 정한다.
  *
  * 자리 이름표: 의자마다 꾸미기에서 적은 이름(가구의 seat.name — shared/officeLayout.ts 의 OfficeSeatTag)이 뜬다. 내 자리에는 따로
- * 적지 않아도 내 이름이 뜬다. 이름표의 자리는 화면의 좌표가 아니라 장면 안의 자리다(의자의 한가운데) — 그리는 쪽(render/officeSeatLabels.ts)이
+ * 적지 않아도 내 이름이 뜬다. 같이 있을 때는(officeSeatLabelsFor) 자리마다 주인(seat.owner)의 이름이 같은 규칙으로 뜬다. 이름표의 자리는 화면의 좌표가 아니라 장면 안의 자리다(의자의 한가운데) — 그리는 쪽(render/officeSeatLabels.ts)이
  * 거기에 카메라를 보는 판을 세운다.
  */
 import { OFFICE_SEAT_NAME_MAX } from '../../../shared/officeLayout.ts';
 import type { OfficeProp, OfficeRoom } from '../../../shared/officeLayout.ts';
-import { officeNameClean } from './officeDeco.ts';
+import { officeNameClean, officeSeatOf } from './officeDeco.ts';
 import { officeSeats } from './officeFurniture.ts';
 
 /** 사무실 화면의 제목. 방이 하나뿐이고 그 이름이 이것이면 방 이름을 따로 적지 않는다. */
@@ -142,6 +142,20 @@ export function officeSeatLabels(props: readonly OfficeProp[], mySeat: string | 
   for (const seat of officeSeats(props)) {
     const mine = seat.id === mySeat, text = names.get(seat.id) ?? (mine ? fallback : '');
     if (text) labels.push({ id: seat.id, x: seat.x, z: seat.z, text, mine });
+  }
+  return labels;
+}
+
+/**
+ * 같이 있을 때의 이름표: 이름을 적은 의자와, 적지 않았어도 주인이 있는 의자(주인의 이름). 주인이 팀원 목록에 없으면(나간 계정) 띄우지 않는다.
+ * 내 자리(주인이 나인 의자)는 다른 색으로 그린다.
+ */
+export function officeSeatLabelsFor(props: readonly OfficeProp[], me: string, nameOf: (userId: string) => string | null | undefined): OfficeSeatLabel[] {
+  const tags = new Map(props.map((prop) => [prop.id, prop.seat])), own = officeSeatOf({ props }, me), labels: OfficeSeatLabel[] = [];
+  for (const seat of officeSeats(props)) {
+    const tag = tags.get(seat.id), owner = tag?.owner;
+    const text = tag?.name ?? (owner === undefined ? '' : officeNameClean(nameOf(owner) ?? '', OFFICE_SEAT_NAME_MAX));
+    if (text) labels.push({ id: seat.id, x: seat.x, z: seat.z, text, mine: seat.id === own });
   }
   return labels;
 }

@@ -1,6 +1,7 @@
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { createRetryManager } from './retry-utils';
+import { notePresenceCall } from './officeLiveChannel';
 
 // ─── Realtime 구독 관리 ────────────────────────
 // 모든 테이블 변경을 하나의 채널로 구독 (무료 플랜 연결 수 절약)
@@ -33,6 +34,8 @@ export interface RealtimeCallbacks {
   onThreadTodosChange?: () => void;
   /** 사무실 공지 게시판(office_notes): 메모지가 바뀌었을 수 있다 — 내용 없는 신호. */
   onOfficeNotesChange?: () => void;
+  /** 사무실 '같이 있기': 볼 수 있는 사람이나 켜짐이 바뀌었을 수 있다 — 내용 없는 신호. */
+  onOfficeAccessChange?: () => void;
   /** 씬 댓글 서버 알림(PR 6): 내 줄이 생겼을 수 있다 — 내용 없는 신호. */
   onCommentNotificationsChange?: () => void;
   onVacationChange?: () => void;
@@ -101,6 +104,7 @@ function scheduleGaveUpRetry(): void {
  */
 function attemptTrackPresence(): void {
   if (!isSubscribed || !channel || lastPresencePayload == null) return;
+  notePresenceCall(); // 프레즌스 한도(접속 하나에 30초 5번)는 사무실 채널과 나눠 쓴다 — 여기가 잦으면 사무실이 기다린다.
   channel.track(lastPresencePayload as Record<string, unknown>)
     .then((status) => { if (status !== 'ok') scheduleTrackPresenceRetry(); })
     .catch(() => scheduleTrackPresenceRetry());
@@ -220,6 +224,8 @@ function createChannel(callbacks: RealtimeCallbacks): RealtimeChannel {
   built.on('broadcast', { event: 'thread-todos-changed' }, () => callbacks.onThreadTodosChange?.());
   // 사무실 공지 게시판(office_notes)도 같은 방식 — 트리거가 내용 없는 신호만 보내고 앱이 래퍼로 다시 읽는다(사무실 PR 1-6).
   built.on('broadcast', { event: 'office-notes-changed' }, () => callbacks.onOfficeNotesChange?.());
+  // 사무실 '같이 있기'의 출입도 같은 방식 — 명단이나 켜짐이 바뀌면 서버가 내용 없는 신호만 보내고, 메인이 자기 출입을 다시 묻는다(2단계).
+  built.on('broadcast', { event: 'office-access-changed' }, () => callbacks.onOfficeAccessChange?.());
   // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 방식 — 댓글 트리거가 알림 줄을 만들면 내용 없는 신호만 보내고,
   //   앱은 세션 래퍼로 '내 줄'을 다시 읽는다(받는 사람 id 도 싣지 않는다).
   built.on('broadcast', { event: 'comment-notifications-changed' }, () => callbacks.onCommentNotificationsChange?.());
@@ -299,6 +305,8 @@ function reconnect(callbacks: RealtimeCallbacks, isRetry: boolean): void {
     if (reconnected) callbacks.onThreadTodosChange?.();
     // 공지 게시판 신호도 끊긴 동안 온 것은 사라진다 — 같은 경계에서 한 번 다시 읽게 한다(서버 적용 전이면 화면이 듣지 않는다).
     if (reconnected) callbacks.onOfficeNotesChange?.();
+    // 사무실 출입 신호도 같다 — 끊긴 사이 명단이나 켜짐이 바뀌었을 수 있다(메인이 1~3초 흩어 한 번 묻는다).
+    if (reconnected) callbacks.onOfficeAccessChange?.();
     // 씬 댓글 서버 알림 신호도 끊긴 동안 온 것은 사라진다 — 같은 경계에서 내 줄을 한 번 다시 읽게 한다.
     if (reconnected) callbacks.onCommentNotificationsChange?.();
     // 휴가 신호도 내용 없는 broadcast 라 끊긴 동안 온 것은 사라진다 — 같은 경계에서 한 번 다시 읽게 한다.

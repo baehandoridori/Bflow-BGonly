@@ -141,3 +141,24 @@ test('an empty direction is shown as the default character\'s; the picture itsel
   assert.deepEqual(officeEmptyPoses(none), ['D', 'U', 'L', 'R']);
   assert.deepEqual(officeArtShown(none), base);
 });
+
+// ─── Round 4, A6: people who have not drawn a character yet ───
+
+test('whoever has not drawn a character wears one of eight sets of colours, chosen by the account id and the same on every PC', async () => {
+  const { OFFICE_DEFAULT_PALETTES, officeDefaultPaletteFor } = await import('../src/features/office/domain/officeSprite.ts');
+  const { OFFICE_FLOOR_SWATCHES } = await import('../src/features/office/domain/officeDeco.ts');
+  assert.equal(OFFICE_DEFAULT_PALETTES.length, 8);
+  assert.equal(OFFICE_DEFAULT_PALETTES[0], OFFICE_DEFAULT_PALETTE, 'the first is the default there has always been');
+  assert.deepEqual(OFFICE_DEFAULT_PALETTE, officePalette('#2f2a35', '#6c5ce7', '#3a3d52', '#f1c9a5'));
+  // the sum of the id's character codes, the remainder by eight
+  for (const [id, at] of [['', 0], ['1', 1], ['8', 0], ['a', 1], ['ab', (97 + 98) % 8], ['fcc4b438-2696-4e88-a03f-d6f34e73e08f', [...'fcc4b438-2696-4e88-a03f-d6f34e73e08f'].reduce((sum, one) => sum + one.charCodeAt(0), 0) % 8]] as const) {
+    assert.equal(officeDefaultPaletteFor(id), OFFICE_DEFAULT_PALETTES[at], id);
+  }
+  // only hair and clothes differ; the tops are far from each other and from every floor there is to choose
+  const rgb = (hex: string) => [1, 3, 5].map((from) => parseInt(hex.slice(from, from + 2), 16)), far = (a: string, b: string) => Math.hypot(...rgb(a).map((value, n) => value - rgb(b)[n]));
+  OFFICE_DEFAULT_PALETTES.forEach((one, n) => {
+    assert.deepEqual([one.skin, one.blush], [OFFICE_DEFAULT_PALETTE.skin, OFFICE_DEFAULT_PALETTE.blush]);
+    for (const other of OFFICE_DEFAULT_PALETTES.slice(n + 1)) assert.ok(far(one.shirt, other.shirt) > 70, `${one.shirt} and ${other.shirt}`);
+    for (const floor of ['#a3a3a3', ...OFFICE_FLOOR_SWATCHES]) assert.ok(far(one.shirt, floor) > 50, `${one.shirt} on ${floor}`);
+  });
+});

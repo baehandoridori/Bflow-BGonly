@@ -12,9 +12,10 @@ import type { OfficeArtChange, OfficeArtLibrary } from '../src/features/office/d
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
 import {
-  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskItem,
-  officeDeskItemSteps, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
-  officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens,
+  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
+  officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
+  officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens, officeOtherDeskViews, officeOtherDesksFromSame, officePersonDeskSame,
+  officePropsWithDesks,
 } from '../src/features/office/domain/officeDeskTop.ts';
 import { officeFurniture, officePropPoint, officePropTop } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
@@ -337,6 +338,97 @@ test('what is on my desk goes with my seat, not with a desk: another chair, a co
   }
 });
 
+// ─── Round 4, A6: other people's desks ───
+
+const ownedBy = (id: string, x: number, z: number, owner?: string, rot: OfficeProp['rot'] = 0): OfficeProp => ({ ...chair(id, x, z, rot), ...(owner ? { seat: { owner } } : {}) });
+const mugAt = (x: number): OfficeMyDesk => ({ items: [{ kind: 'mug', x, z: 4 }] });
+
+test('a drawn thing is called by its owner too: mine by the name in the file, theirs with their id before it', () => {
+  assert.deepEqual([officeDeskArtKey(null, 'drawn-1'), officeDeskArtKey('user-2', 'drawn-1'), officeDeskArtKey('user-3', 'drawn-1')], ['drawn-1', 'user-2/drawn-1', 'user-3/drawn-1']);
+  assert.deepEqual([officeDeskArtKey('user-2', 'mug'), officeDeskArtKey(null, 'mug')], ['mug', 'mug'], 'a ready-made thing is the same whoever put it there');
+  for (const [key, kind] of [['drawn-1', 'drawn-1'], ['user-2/drawn-12', 'drawn-12'], ['a/b/drawn-3', 'drawn-3'], ['mug', null], ['user-2/mug', null], ['drawn-0', null], ['drawn-1/mug', null]] as const) {
+    assert.equal(officeDeskArtKind(key), kind, key);
+  }
+  assert.equal(officeDeskItem(officeDeskArtKind('user-2/drawn-12')), officeDeskItem('drawn-12'), 'size and place go by the name in the file');
+});
+
+test('everyone\'s things stand on the desk in front of the chair that is theirs, and go along when the chair does', () => {
+  const props = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2), ownedBy('c2', 6, 3, 'u2'), desk('d3', 10, 2), ownedBy('c3', 10, 3)];
+  const people = [{ id: 'u2', mine: { items: [{ kind: 'drawn-1', x: 0, z: 4 }], look: { screens: 3 } } }, { id: 'u1', mine: mugAt(2) }, { id: 'nobody', mine: mugAt(0) }];
+  const views = officeOtherDeskViews({ people, props, taken: null, grid: null });
+  assert.deepEqual(views.map((view) => [view.person, view.desk.id, view.screens, view.items.map((item) => item.kind)]), [['u1', 'd1', 1, ['mug']], ['u2', 'd2', 3, ['u2/drawn-1']]]);
+  // place and size are the rule my own desk has
+  assert.deepEqual({ ...views[1].items[0], kind: 'drawn-1' }, officeMyDeskView(props, 'c2', people[0].mine)!.items[0]);
+  // u2 is given the third chair: the things are on the third desk, the second is bare
+  const moved = props.map((prop) => (prop.id === 'c2' ? chair('c2', 6, 3) : prop.id === 'c3' ? ownedBy('c3', 10, 3, 'u2') : prop));
+  assert.deepEqual(officeOtherDeskViews({ people, props: moved, taken: null, grid: null }).map((view) => [view.person, view.desk.id]), [['u1', 'd1'], ['u2', 'd3']]);
+  // a chair that faces no desk, an owner who is not among them, nobody at all
+  assert.deepEqual(officeOtherDeskViews({ people, props: [desk('d1', 2, 2), ownedBy('c1', 2, 6, 'u1')], taken: null, grid: null }), []);
+  assert.deepEqual(officeOtherDeskViews({ people: [], props, taken: null, grid: null }), []);
+  // only a chair is a seat: an owner written on something else says nothing, and does not stand in the way of the chair
+  const odd = [{ ...desk('d9', 9, 9), seat: { owner: 'u1' } }, desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1')];
+  assert.deepEqual(officeOtherDeskViews({ people, props: odd.slice(0, 2), taken: null, grid: null }), []);
+  assert.deepEqual(officeOtherDeskViews({ people, props: odd, taken: null, grid: null }).map((view) => view.desk.id), ['d1']);
+  // one person, one seat: the first of the chairs written as theirs
+  const twice = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2), ownedBy('c2', 6, 3, 'u1')];
+  assert.deepEqual(officeOtherDeskViews({ people, props: twice, taken: null, grid: null }).map((view) => view.desk.id), ['d1']);
+});
+
+test('two at one desk: mine first, then the chair that comes first in the layout — whatever stands on it', () => {
+  // a desk between two chairs: u1 below it, u2 above it
+  const props = [desk('d', 4, 4), ownedBy('below', 4, 5, 'u1'), ownedBy('above', 4, 3, 'u2', 2)];
+  const of = (people: { id: string; mine: OfficeMyDesk | null }[], order = props, taken: string | null = null) => officeOtherDeskViews({ people, props: order, taken, grid: null }).map((view) => [view.person, view.items.length]);
+  const both = [{ id: 'u2', mine: mugAt(0) }, { id: 'u1', mine: mugAt(3) }];
+  assert.ok(officeMyDeskView(props, 'below', null) && officeMyDeskView(props, 'above', null), 'both chairs face the desk');
+  assert.deepEqual(of(both), [['u1', 1]]);
+  assert.deepEqual(of(both, [props[0], props[2], props[1]]), [['u2', 1]], 'the other order, the other person');
+  assert.deepEqual(of(both, props, 'd'), [], 'and nobody\'s when it is mine');
+  // the first has put nothing on it yet: still theirs (the desk does not change hands when somebody puts down a mug)
+  assert.deepEqual(of([both[0], { id: 'u1', mine: null }]), [['u1', 0]]);
+});
+
+test('each desk is drawn with the monitors its own person chose; the layout is left as it is', () => {
+  const props = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2, 0, { look: { screens: 2 } }), ownedBy('c2', 6, 3, 'u2'), desk('d3', 10, 2), ownedBy('c3', 10, 3, 'u3')];
+  const at = (screens: Record<string, number | null>) => officeOtherDeskViews({
+    people: Object.entries(screens).map(([id, count]) => ({ id, mine: count === null ? mugAt(0) : { items: [], look: { screens: count } } })), props, taken: null, grid: null,
+  });
+  const views = at({ u1: 3, u2: 0, u3: null }), shown = officePropsWithDesks(props, views);
+  assert.deepEqual(shown.filter((prop) => prop.kind === 'desk').map((prop) => prop.look?.screens), [3, 0, undefined]);
+  assert.equal(shown[4], props[4], 'a desk nobody changed is the very same one');
+  assert.deepEqual(props.map((prop) => prop.look?.screens), [undefined, undefined, 2, undefined, undefined, undefined]);
+  // nothing chosen, or chosen as the layout has it: the list itself comes back
+  assert.equal(officePropsWithDesks(props, at({ u1: null, u2: 2 })), props);
+  assert.equal(officePropsWithDesks(props, []), props);
+  // the furniture is to be built again only when a look laid over it changed
+  assert.equal(officeDeskLooksSame(views, at({ u1: 3, u2: 0, u3: null })), true);
+  assert.equal(officeDeskLooksSame(at({ u1: null, u2: null }), at({ u2: null })), true, 'somebody without a look of their own left');
+  assert.equal(officeDeskLooksSame(views, at({ u1: 2, u2: 0 })), false);
+  assert.equal(officeDeskLooksSame(views, at({ u1: 3 })), false, 'u2 left: the desk goes back to the layout\'s two monitors');
+  assert.equal(officeDeskLooksSame(at({ u1: 3 }), views), false);
+});
+
+test('what is standing is looked at again only when one of the four it came from changed; a desk received twice is the same desk', () => {
+  const from = { people: [{ id: 'u1', mine: null }], props: [desk('d', 4, 4)], taken: null, grid: null };
+  assert.equal(officeOtherDesksFromSame(from, { ...from }), true);
+  for (const other of [{ people: [...from.people] }, { props: [...from.props] }, { taken: 'd' }, { grid: buildOfficeGrid(DEFAULT_OFFICE_LAYOUT) }]) assert.equal(officeOtherDesksFromSame(from, { ...from, ...other }), false);
+  assert.equal(officeOtherDesksFromSame(null, from), false);
+  const full = () => ({ items: [{ kind: 'mug', x: 1, z: 2 }, { kind: 'drawn-1', x: 3, z: 4 }], look: { screens: 2, size: 1 }, arts: [{ id: 'drawn-1', data: 'AAAA' }] });
+  assert.equal(officePersonDeskSame(full(), full()), true);
+  assert.equal(officePersonDeskSame(full(), { ...full(), look: { size: 1, screens: 2 } }), true, 'the order the options are written in says nothing');
+  assert.equal(officePersonDeskSame({ items: [] }, { items: [], look: {}, arts: [] }), true);
+  const others = [
+    { items: full().items.slice(0, 1) }, { items: [{ kind: 'pot', x: 1, z: 2 }, full().items[1]] }, { items: [{ kind: 'mug', x: 2, z: 2 }, full().items[1]] }, { items: [{ kind: 'mug', x: 1, z: 1 }, full().items[1]] },
+    { look: { screens: 3, size: 1 } }, { look: { screens: 2 } }, { look: { screens: 2, other: 1 } }, { look: undefined }, { arts: [] }, { arts: [{ id: 'drawn-1', data: 'AAAB' }] }, { arts: [{ id: 'drawn-2', data: 'AAAA' }] },
+  ];
+  for (const other of others) {
+    assert.equal(officePersonDeskSame(full(), { ...full(), ...other }), false, JSON.stringify(other));
+    assert.equal(officePersonDeskSame({ ...full(), ...other }, full()), false, JSON.stringify(other));
+  }
+  assert.deepEqual([officePersonDeskSame(null, null), officePersonDeskSame(null, full()), officePersonDeskSame(full(), null)], [true, false, false]);
+});
+
+// ─── My desk again: its store, its panel, its files ───
+
 test('the store of my desk takes no permission: it changes for anyone, and saves once a change is done', () => {
   const kept: OfficeMyDesk[] = [];
   let told = 0;
@@ -388,11 +480,15 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onClose=\{closeMyDesk\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
-  assert.match(view, /new OfficeDeskStore\(\{\r?\n\s*initial: loaded\.myDesk,\r?\n\s*onCommit: loaded\.writable \? \(mine\) => \{ save\(decoStore\.getState\(\)\.deco, mine\); \} : undefined,\r?\n\s*\}\)/);
+  // (made where the office is opened: the owner's saves into the layout file, a guest's goes to the shared office)
+  const opening = text('../src/features/office/officeOpening.ts');
+  assert.match(opening, /new OfficeDeskStore\(\{ initial: mine\.myDesk, onCommit: \(\) => commit\('layout'\) \}\)/);
+  assert.match(opening, /new OfficeDeskStore\(\{ initial: givenDesk, onCommit: \(\) => \{ if \(!disposed\) sync\?\.deskChanged\(\); \} \}\)/);
+  assert.doesNotMatch(opening, /new OfficeDeskStore\([^\n]*canEdit/);
   assert.doesNotMatch(store.replace(/\/\*[\s\S]*?\*\//g, ''), /canEdit|featureFlag/);
   // the stage opens it for whoever asks: not while decorating, not while something else is open — and no permission in it
   assert.match(stage, /myDesk\(\): boolean \{\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on\) return false;/);
@@ -443,8 +539,11 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.deepEqual(bare.match(/[\w.?]*\bcommit\(/g), ['desk?.commit('], 'one call of commit in the whole screen');
   const reach = bare.split('\n').filter((line) => /keepMyDesk|closeMyDesk/.test(line));
   const made = reach.filter((line) => /^\s*const (keepMyDesk|closeMyDesk) = useCallback\(/.test(line));
-  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(\) => \{ (keepMyDesk\(\);|if \(deskOpen\) closeMyDesk\(\);) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 5, 7], 'two functions, four buttons and the panel\'s own 닫기 · Esc — nothing else reaches the save');
+  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(event\) => \{ (keepMyDesk\(\);|if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \}) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
+  // (and the opener of 채팅, which the chat button alone calls: its first line, and its list of what it uses)
+  const chat = /const setChatWanted = useCallback\(\(next: boolean, byKeyboard: boolean\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk, closeSide\]\);/.exec(bare)?.[0] ?? '';
+  assert.equal(chat.split('keepMyDesk').length - 1, 2);
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 10], 'two functions, five buttons, the panel\'s own 닫기 · Esc, and 채팅 — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -479,14 +578,15 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   // 내 책상 (its own button closes it), and the three that open something else — 꾸미기 hides the panel by `editing`, 시점 and 내 캐릭터
   // by the effect that lets one panel stand at a time. In each the save is the first thing the press does.
   assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(/);
-  assert.match(view, /className="office-mydesk-toggle" aria-pressed=\{deskOpen\} onClick=\{\(\) => \{ if \(deskOpen\) closeMyDesk\(\); else stageRef\.current\?\.myDesk\(\); \}\}>/);
-  assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
-  assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(\) => \{ keepMyDesk\(\); /);
-  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(\) => \{ keepMyDesk\(\); store\.setOn\(!editing\); \}\}>/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 4);
+  assert.match(view, /className="office-mydesk-toggle" aria-pressed=\{deskOpen\} onClick=\{\(event\) => \{ if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \} else \{ stageRef\.current\?\.myDesk\(\); pressed\(event\); \} \}\}>/);
+  assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-together-toggle" aria-pressed=\{togetherOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
+  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); store\.setOn\(!editing\); \}\}>/);
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 6, 'the five above and the opener of 채팅');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
-  assert.match(view, /if \(editing \|\| charWanted \|\| viewWanted\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);
+  assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);
   assert.match(view, /setDesk\(null\);/);
   // and the stage does not take it down: while it is open the stage takes no key and no press, and F has nothing to do
   const stage = text('../src/features/office/render/OfficeStage.ts');
@@ -675,4 +775,21 @@ test('the picture of the desk in the panel: taken with the furniture\'s own way 
     assert.ok(shot.ox > 0 && shot.ox < shot.pixels.w && shot.oy > 0 && shot.oy <= shot.pixels.h, `${kind}: stands on its origin`);
   }
   assert.equal(officeSketchShot(() => undefined, { cell: 64 }), null);
+});
+
+test('a desk that came from another PC replaces mine on the screen and is not "saved" back', () => {
+  const kept: OfficeMyDesk[] = [], store = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 0 }] }, onCommit: (mine) => kept.push(mine) });
+  let heard = 0;
+  store.subscribe(() => { heard += 1; });
+  // a drag that was under way ends: letting go saves nothing over what came
+  store.move(0, 3, 3, 1, false);
+  const came: OfficeMyDesk = { items: [{ kind: 'pot', x: 2, z: 1 }], look: { screens: 0 } };
+  heard = 0;
+  store.receive(came);
+  assert.deepEqual([store.getState(), heard, kept.length], [came, 1, 0]);
+  store.commit();
+  assert.equal(kept.length, 0);
+  // the next thing I do stands on what came
+  store.add('mug', 1);
+  assert.deepEqual([kept.length, kept[0].items.map((item) => item.kind), kept[0].look], [1, ['pot', 'mug'], { screens: 0 }]);
 });

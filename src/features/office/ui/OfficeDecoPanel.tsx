@@ -1,6 +1,6 @@
 /**
  * 꾸미기 패널 — 도구 고르기(가구 · 바닥 깔기 · 걷어 내기 · 벽), 가구 고르기(묶음마다 펼치는 줄과 견본 그림)와 고른 가구(모양 옵션·
- * 색·자리 이름·돌리기·하나 더·지우기·내 자리로 — 여럿을 골랐으면 '가구 N개'와 색·돌리기·복제·지우기), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
+ * 색·자리의 주인과 이름·돌리기·하나 더·지우기·내 자리로 — 여럿을 골랐으면 '가구 N개'와 색·돌리기·복제·지우기), 직접 그린 그림(ui/OfficeArtSection.tsx — 그리는 동안에는 패널이 도트 편집기로 바뀐다), 바닥을 까는 방식(이어 붙이기 ·
  * 새 방으로), 벽(붙이기 — 붙일 것과 고른 것의 옵션: 문짝 · 창의 모양 · 폭 · 블라인드 / 재질 — 유리 · 젖빛 유리 · 난간과 고른 벽의 비침 · 블라인드),
  * 방(고른 방의 이름 · 색과 바닥 무늬 — ui/OfficeFloorSection.tsx, 옆방과 합치기), 되돌리기·다시 하기·처음 배치로.
  * 맨 위 줄에는 이름과 '크게 보기'가 있다: 패널을 크게 보거나(글자 · 칸 · 견본 그림이 함께 커진다) 왼쪽 가장자리를 끌어 폭을 맞춘다
@@ -36,7 +36,7 @@ import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 import { officeFurnitureSketch } from '../render/officeFurnitureSketch';
 import type { OfficeSketchPart } from '../render/officeFurnitureSketch';
 import { OfficeSettleContext } from './OfficeDecoBits';
-import { DecoActions, DecoChoices, DecoColor, DecoDrawer, DecoDrawers, DecoGroup, DecoHead, DecoHelp, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
+import { DecoActions, DecoChoices, DecoColor, DecoDrawer, DecoDrawers, DecoGroup, DecoHead, DecoHelp, DecoPick, DecoPicked, DecoRow, DecoSteps, DecoText } from './OfficeDecoKit';
 import type { DecoChoice } from './OfficeDecoKit';
 import { OfficePixelThumb } from './OfficePixelPane';
 import { OfficeFloorSection } from './OfficeFloorSection';
@@ -108,6 +108,9 @@ const BOARD_SIZES = OFFICE_WHITEBOARD_SIZE_KEYS.map((size) => ({ value: size, na
 /** 방의 종류: 실내(기본)와 테라스(바깥 — 나가야 보인다). */
 const ROOM_KINDS: ReadonlyArray<{ value: 'indoor' | 'terrace'; name: string }> = [{ value: 'indoor', name: '실내' }, { value: 'terrace', name: '테라스' }];
 
+const NO_PEOPLE: readonly { id: string; name: string }[] = [];
+/** '주인' 줄에서 아무도 고르지 않은 것. 빈 글자는 계정 id 가 될 수 없다. */
+const NO_OWNER = '';
 const NO_SETTLE = () => {};
 const NO_SIZE = () => {};
 /** 내 책상 저장소를 받지 못했을 때의 빈 구독(바뀔 것이 없다). */
@@ -116,12 +119,15 @@ const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
   /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
   desk?: OfficeDeskStore | null;
   /** 내 이름. 내 자리의 이름표는 따로 적지 않으면 이 이름이다. */
   userName?: string;
+  /** 자리의 주인으로 고를 수 있는 사람들(팀의 사용자 목록)과 내 계정 id. 비어 있으면 '주인' 줄이 없다. */
+  people?: readonly { id: string; name: string }[];
+  me?: string;
   /** 마우스로 색 · 무늬를 고른 뒤 포커스를 돌려줄 곳(사무실 무대). */
   onSettle?: () => void;
   /** 패널의 크기(크게 보는 중인지와 그때의 폭 — 이 PC 에 기억해 둔 것)와, 사람이 그것을 바꿨을 때 알릴 곳. */
@@ -180,6 +186,18 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
     : selected && template ? `${template.name}${mine ? ' · 내 자리' : ''}` : '없음';
   // 이름표를 적을 자리: 놓여 있는 의자를 골랐을 때.
   const seat = !edit.place && selected && template?.seat ? selected : null;
+  // 그 자리의 주인. 이름표를 따로 적지 않으면 그 사람의 이름이 뜬다.
+  const owner = seat?.seat?.owner ?? NO_OWNER, ownerName = people.find((person) => person.id === owner)?.name ?? '';
+  // 고를 사람들: 다른 자리를 가진 사람에게는 그렇다고 적는다(고르면 그 자리에서는 빠진다). 목록에 없는 주인(지운 계정)도 보여 준다.
+  const owners = useMemo(() => {
+    if (!seat || people.length === 0) return null;
+    const seated = new Set(deco.layout.props.filter((prop) => prop.id !== seat.id && prop.seat?.owner).map((prop) => prop.seat!.owner));
+    return [
+      { value: NO_OWNER, name: '없음' },
+      ...people.map((person) => ({ value: person.id, name: seated.has(person.id) ? `${person.name} (자리 있음)` : person.name })),
+      ...(owner && !people.some((person) => person.id === owner) ? [{ value: owner, name: '없는 계정' }] : []),
+    ];
+  }, [deco.layout.props, seat, people, owner]);
   const boardPicked = edit.wallKind === 'whiteboard' || (!edit.wallKind && wallItem?.kind === 'whiteboard');
   // 놓으려는 것이 든 묶음(접혀 있어도 그 줄에 '놓는 중'이라고 보인다).
   const placing = groupOfPlace(edit.place);
@@ -272,12 +290,21 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                   />
                 </DecoRow>
               )}
-              {/* 자리 이름: 의자마다 이름표를 적는다. 내 자리는 적지 않아도 내 이름이 뜬다. */}
+              {/* 자리의 주인: 그 앞의 책상을 그 사람이 꾸민다. 한 사람에 한 자리다. */}
+              {seat && owners && (
+                <DecoRow label="주인">
+                  <DecoPick
+                    key={seat.id} label="자리의 주인" value={owner} options={owners}
+                    onPick={(id) => store.setSeatOwner(seat.id, id || null, id === me ? '' : people.find((person) => person.id === id)?.name ?? '')}
+                  />
+                </DecoRow>
+              )}
+              {/* 자리 이름: 의자마다 이름표를 적는다. 주인이 있는 자리는 적지 않아도 그 사람의 이름이 뜬다. */}
               {seat && (
                 <DecoRow label="이름">
                   <DecoText
                     key={seat.id} label="자리 이름" value={seat.seat?.name ?? ''} max={OFFICE_SEAT_NAME_INPUT}
-                    placeholder={mine && userName ? userName : '이름표 없음'} onCommit={(text) => store.setSeatName(seat.id, text)}
+                    placeholder={ownerName || (mine && userName) || '이름표 없음'} onCommit={(text) => store.setSeatName(seat.id, text)}
                   />
                 </DecoRow>
               )}
@@ -296,6 +323,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </DecoActions>
               )}
             </DecoPicked>
+            {seat && owners && <DecoHelp>자리에 주인을 정하면 그 앞의 책상을 그 사람이 꾸밉니다. 한 사람에 한 자리입니다.</DecoHelp>}
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
             {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
             {selected && template?.rest && <DecoHelp>가까이 가서 <kbd>F</kbd>를 누르면 앉아요.</DecoHelp>}

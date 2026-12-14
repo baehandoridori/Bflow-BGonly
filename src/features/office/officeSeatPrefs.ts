@@ -13,6 +13,11 @@ export function officeSeatNamesFromPrefs(prefs: { officeSeatNames?: unknown } | 
   return prefs?.officeSeatNames === true;
 }
 
+/** 자리 이름을 보일지: 고른 적이 있으면 그것, 없으면 주인(owner)은 끔이고 손님은 켬이다(같이 있기 — 어느 자리가 누구 것인지 바로 보이게). */
+export function officeSeatNamesShown(prefs: { officeSeatNames?: unknown } | null | undefined, owner: boolean): boolean {
+  return typeof prefs?.officeSeatNames === 'boolean' ? prefs.officeSeatNames : !owner;
+}
+
 /**
  * '자리 이름 보기'를 적는다. 썼으면 true. 다른 설정은 그대로 둔다.
  * existed: 사무실에 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 이번에 읽히지 않으면(잠깐의 읽기 실패) 적지 않고 false 를 돌려준다 —

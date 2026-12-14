@@ -7,6 +7,8 @@
  *
  * 저장: 고칠 때마다 onCommit 을 부른다 — 받는 쪽(OfficeView)이 배치 파일의 myDesk 칸에 적는다. 끄는 동안과 방향키를 눌러 둔
  * 동안(save 가 false)에는 화면만 따라가고, 손을 놓을 때(commit) 한 번 저장한다.
+ *
+ * 받기(같이 있기): 다른 곳에서 저장한 내 책상이 오면 receive 로 바꾼다 — 화면은 똑같이 따라가지만 onCommit 은 부르지 않는다.
  */
 import type { OfficeMyDesk, OfficeProp } from '../../../shared/officeLayout.ts';
 import {
@@ -90,6 +92,12 @@ export class OfficeDeskStore {
     if (this.state === this.kept) return;
     this.kept = this.state;
     this.onCommit?.(this.state);
+  }
+
+  /** 받은 것으로 바꾼다: 듣는 쪽에는 알리고 저장하라고는 하지 않는다(받은 것을 파일에 적는 일은 부르는 쪽이 한다). 끄던 것은 받은 것이 이긴다. */
+  receive(mine: OfficeMyDesk): void {
+    this.kept = mine;
+    this.put(mine, false);
   }
 
   private put(next: OfficeMyDesk, save: boolean): void {

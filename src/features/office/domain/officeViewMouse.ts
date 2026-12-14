@@ -41,7 +41,7 @@ export const OFFICE_VIEW_WHEEL_STEP = 60;
 /** 끌기를 끝낸 뒤 이 시간(ms) 안에 오는 오른쪽 메뉴는 그 끌기의 것이다(띄우지 않는다). */
 export const OFFICE_VIEW_MENU_MS = 500;
 /** 시점 패널의 '돌려 보기 · 거리' 아래 한 줄: 마우스로 쓰는 법. */
-export const OFFICE_VIEW_MOUSE_HELP = '마우스로도 됩니다: 오른쪽 단추로 끌면 방향과 기울기, 휠은 거리, 가운데 단추는 처음으로.';
+export const OFFICE_VIEW_MOUSE_HELP = '마우스 오른쪽 끌기로 돌려 보기와 기울이기 · 휠로 가까이, 멀리 · 휠 버튼으로 처음 모습';
 
 const finite = (value: number) => (Number.isFinite(value) ? value : 0);
 /** 여유(slack)를 넘은 만큼만. 여유 안이면 0. */

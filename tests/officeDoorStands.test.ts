@@ -5,7 +5,7 @@ import { Box3, PerspectiveCamera, Raycaster, Vector2, Vector3 } from 'three';
 import type { BoxGeometry, Mesh, Object3D } from 'three';
 import type { OfficeLayout, OfficeWallItem, OfficeWallSkin } from '../src/shared/officeLayout.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
-import { OFFICE_WALKED_THROUGH_SECONDS, officeDoorAimed, officeFAction, officeFPrompt, officeTerraceDoorHides, officeVentAimed, officeWalkedThroughLeft } from '../src/features/office/domain/officeInteract.ts';
+import { OFFICE_WALKED_THROUGH_LET_GO, OFFICE_WALKED_THROUGH_SECONDS, officeDoorAimed, officeFAction, officeFPrompt, officeTerraceDoorHides, officeVentAimed, officeWalkedThroughLeft } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 import { OFFICE_VIEW_DEFAULT, OFFICE_VIEW_PRESETS, OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH, officeCameraPose } from '../src/features/office/domain/officeCamera.ts';
 import type { OfficeAim } from '../src/features/office/domain/officeRooms.ts';
@@ -407,7 +407,7 @@ test('a late F on the way through the door with the key still down does not take
   }
 });
 
-test('while a late F does nothing the line says nothing; with the key let go, or the moment past, or after a way that F itself made, F goes back as before', async () => {
+test('while a late F does nothing the line says nothing; a moment after the key is let go, or the moment past, or after a way that F itself made, F goes back as before', async () => {
   for (const walk of STRAIGHT) {
     const here = (run: OfficeStageRun) => run.dev.stats().space.here, press = (run: OfficeStageRun) => { key(run, 'keydown', 'KeyF'); key(run, 'keyup', 'KeyF'); };
     const through = async () => { const at = await walkingAtDoor(walk); for (let i = 0; i < 60 && here(at.run) !== walk.out; i++) at.run.frames(1); assert.equal(here(at.run), walk.out); return at; };
@@ -418,10 +418,13 @@ test('while a late F does nothing the line says nothing; with the key let go, or
     press(going.run);
     going.run.frames(6); plain.run.frames(6);
     assert.deepEqual(going.run.dev.stats().me, plain.run.dev.stats().me, `${walk.label}: the walk goes on`);
-    // let go of right behind the door: the line is there, and F goes back
+    // let go of right behind the door, then F: still the late F of the way out. The stage does not rest meanwhile, so the line comes back by itself
     key(plain.run, 'keyup', walk.held);
     plain.run.frames(2);
-    assert.equal(plain.say(), back, `${walk.label}: let go`);
+    press(plain.run);
+    assert.deepEqual([plain.say(), here(plain.run)], ['', walk.out], `${walk.label}: just let go`);
+    plain.run.frames(Math.ceil(OFFICE_WALKED_THROUGH_LET_GO * 60));
+    assert.deepEqual([plain.say(), here(plain.run)], [back, walk.out], `${walk.label}: let go`);
     press(plain.run);
     plain.run.frames(90);
     assert.equal(here(plain.run), 1 - walk.out, `${walk.label}: F after letting go`);
@@ -458,7 +461,9 @@ test('while a late F does nothing the line says nothing; with the key let go, or
   assert.equal(officeWalkedThroughLeft(0, true, true, 0.016), OFFICE_WALKED_THROUGH_SECONDS);
   assert.equal(officeWalkedThroughLeft(0.5, false, true, 0.1), 0.4);
   assert.equal(officeWalkedThroughLeft(0.05, false, true, 0.1), 0);
-  assert.equal(officeWalkedThroughLeft(0.5, false, false, 0.016), 0, 'let go');
+  assert.equal(officeWalkedThroughLeft(0.75, false, false, 0.125), OFFICE_WALKED_THROUGH_LET_GO - 0.125, 'let go');
+  assert.equal(officeWalkedThroughLeft(0.125, false, false, 0.0625), 0.0625, 'and goes on from there');
+  assert.equal(officeWalkedThroughLeft(0.05, false, false, 0.1), 0);
   assert.equal(officeWalkedThroughLeft(0, true, false, 0.016), 0, 'led through, not walked');
 });
 

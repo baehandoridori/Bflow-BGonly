@@ -26,6 +26,7 @@ import {
   savePreviewOfficeSnapshot, writePreviewOfficeArt, writePreviewOfficeBoard, writePreviewOfficeLayout,
 } from './officePreviewStore';
 import type { OfficeNotesPreviewStore } from './officePreviewStore';
+import { createOfficeTogetherBridge, createOfficeTogetherPreview, stampPreviewOfficeSavedAt, type OfficeTogetherHandle } from './officeTogetherPreview';
 import { OFFICE_NOTES_NOT_READY } from '../shared/officeNotes';
 import { MOCK_EPISODES, MOCK_COMPOSITING_STATES, type MockCompositingRow } from './compositingMockSeed';
 import {
@@ -194,14 +195,23 @@ function previewCanEditBackground(user: PreviewUser): boolean {
   return user.role === 'admin' || readPreviewBackgroundEditors().includes(user.id);
 }
 
-/** 사무실 배치의 미리보기 세션: 메인처럼 로그인한 계정을 정하고, 기다리는 사이 계정이 바뀌었으면 답을 버린다. */
-function requireOfficePreviewSession() {
+/**
+ * 사무실 배치의 미리보기 세션: 메인처럼 로그인한 계정을 정하고, 기다리는 사이 계정이 바뀌었으면 답을 버린다.
+ * as 는 화면이 아는 계정 id 다(없어도 된다). 지금 계정과 다르면 쓰지 않고 실패로 답한다.
+ */
+function requireOfficePreviewSession(as?: string) {
   const actor = requireMockCalendarUser(), epoch = previewCanonicalEpoch;
+  if (as !== undefined && as !== actor.id) throw new Error('로그인 계정이 바뀌어 저장하지 않았어요.');
   const assertCurrent = () => {
     if (actor.id !== previewCanonicalUserId || epoch !== previewCanonicalEpoch) throw new Error('로그인 세션이 변경되었습니다. 다시 시도해 주세요.');
   };
   return { actor, assertCurrent };
 }
+/** 사무실 '같이 있기'의 가짜 서버와 메인(officeTogetherPreview.ts). 만드는 것만으로는 저장소도 채널도 건드리지 않는다. ?officeOnline=3,4 는 앱만 켜 둔 사람. */
+const officeTogether = createOfficeTogetherBridge({
+  server: createOfficeTogetherPreview({ users: getMockUsers }), session: requireOfficePreviewSession,
+  online: () => new URLSearchParams(window.location.search).get('officeOnline')?.split(',') ?? [],
+});
 
 /** The unsaved map edits the preview keeps (v1.140.0): main's file of one account, mirrored in one localStorage value per account. */
 const PREVIEW_KEPT_KEY = 'bflow:preview:background-map-kept:';
@@ -269,6 +279,8 @@ type DevPreviewWindow = Window & typeof globalThis & {
   __bflowMockBackgroundAdd?: { filePath?: (file: File) => string; clipboardFile?: string; pick?: () => File[] };
   /** 가이드 작업 폴더 제안 — 탐색기에서 '파일 복사'한 그림 경로 흉내. 콘솔에서 넣는다. */
   __bflowMockGuideClipboardPath?: string;
+  /** 사무실 '같이 있기'의 시험 손잡이: 답 잃기 · 끊김 · 서버 적용 전 · 명단 밖 · 로그인 끝 · 적힌 것 · 부른 횟수. */
+  __bflowMockOffice?: OfficeTogetherHandle;
 };
 /** 가이드 작업 폴더 제안 미리보기용 공유 드라이브 폴더 구조(실제 241 싱크홀 대축제 이름 일부). */
 const MOCK_GUIDE_ROOT = 'G:\\공유 드라이브\\사우스 코리안 파크\\241_싱크홀 대축제\\배경_싱크홀';
@@ -4191,10 +4203,10 @@ export function installDevElectronAPI(): void {
     backgroundKeptPut: async (mapId, entry) => { const { actor, assertCurrent } = requireBackgroundPreviewSession(); assertCurrent(); writePreviewKept(actor.id, mapId, entry); },
     // 사무실 배치: 메인의 계정별 파일을 계정별 localStorage 값 하나로 흉내 낸다(officePreviewStore.ts).
     officeLayoutGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeLayout(window.localStorage, actor.id); assertCurrent(); return saved; },
-    officeLayoutPut: async (saved) => { const { actor, assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeLayout(window.localStorage, actor.id, saved); },
+    officeLayoutPut: async (saved, as) => { const { actor, assertCurrent } = requireOfficePreviewSession(as); assertCurrent(); writePreviewOfficeLayout(window.localStorage, actor.id, saved); stampPreviewOfficeSavedAt(window.localStorage, actor.id, new Date()); },
     // 내 캐릭터 그림과 직접 그린 그림: 같은 방식으로 값 하나 더.
     officeArtGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeArt(window.localStorage, actor.id); assertCurrent(); return saved; },
-    officeArtPut: async (saved) => { const { actor, assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeArt(window.localStorage, actor.id, saved); },
+    officeArtPut: async (saved, as) => { const { actor, assertCurrent } = requireOfficePreviewSession(as); assertCurrent(); writePreviewOfficeArt(window.localStorage, actor.id, saved); },
     // 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일을 번호마다 localStorage 값 하나로, 보관함은 이 탭의 기억에만 둔다(새로 고치면 비워진다).
     officeBoardRead: async (board) => { requireOfficePreviewSession(); return readPreviewOfficeBoard(window.localStorage, board); },
     officeBoardWrite: async (board, data) => { const { assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeBoard(window.localStorage, board, data); },
@@ -4209,6 +4221,8 @@ export function installDevElectronAPI(): void {
     officeNotesSetPinned: async (id, pinned) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().setPinned(actor, id, pinned); assertCurrent(); return row; },
     officeNotesDelete: async (id) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const result = await officeNotesPreviewStore().remove(actor, id); assertCurrent(); return result; },
     onOfficeNotesChanged: (callback) => { try { return officeNotesPreviewStore().subscribe(callback); } catch { return () => undefined; } },
+    // 사무실 '같이 있기': officeAccess* · officeScene* · officeMeSave · officeChat* · officeSyncFile* · officeLayoutKeep · officeArtKeep · officeLayoutSavedAt · officeLive*.
+    ...officeTogether.api,
     backgroundPickImages: async () => { const hook = (window as DevPreviewWindow).__bflowMockBackgroundAdd; return hook?.pick ? hook.pick() : /\bElectron\//.test(navigator.userAgent) ? [] : undefined; },
     ganttExecute: async (request) => {
       const { gateway, options } = requireGanttPreviewSession();
@@ -4690,5 +4704,6 @@ export function installDevElectronAPI(): void {
       previewCalendarNotificationRealtime.emitCalendarNotification(row);
     }
   };
+  previewWindow.__bflowMockOffice = officeTogether.handle;
   document.documentElement.dataset.devElectronApi = 'installed';
 }

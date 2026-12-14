@@ -14,10 +14,14 @@
  *
  * 모니터 수: 배치가 정한 값(가구의 look.screens — 꾸미기 권한자의 것) 위에 내가 고른 값이 덮인다(OfficeMyDesk.look).
  * 배치의 값과 같은 것을 고르면 덮어쓴 것을 지운다 — 그 뒤로는 배치를 따라간다.
+ *
+ * 남의 책상(2단계 '같이 있기'): 같은 규칙을 사람마다 부른다 — 그 사람의 자리는 주인 칸(seat.owner)에 그 사람의 id 가 적힌 의자다
+ * (officeOtherDeskViews). 직접 그린 소품의 이름은 사람마다 `drawn-1` 부터라 그리는 쪽에서는 열쇠로 부른다(officeDeskArtKey).
  */
 import { officeDeskArtNumber } from '../../../shared/officeArt.ts';
 import { OFFICE_MY_DESK_MAX_ITEMS, OFFICE_MY_DESK_STEP, OFFICE_TEXEL } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeMyDesk, OfficeMyDeskItem, OfficeProp } from '../../../shared/officeLayout.ts';
+import type { OfficePersonDesk } from '../../../shared/officeTogether.ts';
 import { OFFICE_FURNITURE, OFFICE_SEAT_FACES, officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropTop } from './officeFurniture.ts';
 import { officeSameRoom } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
@@ -72,6 +76,20 @@ export function officeDeskItem(kind: unknown): OfficeDeskItemTemplate | null {
   if (typeof kind !== 'string') return null;
   if (Object.prototype.hasOwnProperty.call(OFFICE_DESK_ITEMS, kind)) return OFFICE_DESK_ITEMS[kind];
   return officeDeskArtNumber(kind) !== null ? DRAWN : null;
+}
+
+/**
+ * 직접 그린 소품을 **그리는 쪽에서** 부르는 이름(열쇠). 파일과 서버에 적는 이름은 사람마다 `drawn-1` 부터라 여럿의 책상을 함께 그리면
+ * 겹친다: 내 것(personId 가 null)은 적힌 이름 그대로, 남의 것은 `<사람 id>/drawn-N` 이다. 미리 그려 둔 소품(mug …)은 누구의 것이든 같다.
+ */
+export function officeDeskArtKey(personId: string | null, kind: string): string {
+  return personId === null || officeDeskArtNumber(kind) === null ? kind : `${personId}/${kind}`;
+}
+
+/** 열쇠가 가리키는 그린 소품의 적힌 이름(`drawn-N`). 그린 소품의 열쇠가 아니면 null. 크기와 놓는 규칙은 이 이름으로 본다. */
+export function officeDeskArtKind(key: string): string | null {
+  const kind = key.slice(key.lastIndexOf('/') + 1);
+  return officeDeskArtNumber(kind) === null ? null : kind;
 }
 
 // ─── 어느 책상이 내 책상인가 ───
@@ -317,4 +335,68 @@ export interface OfficeMyDeskFrom { props: readonly OfficeProp[]; seat: string |
  */
 export function officeMyDeskFromSame(before: OfficeMyDeskFrom | null | undefined, now: OfficeMyDeskFrom): boolean {
   return !!before && before.props === now.props && before.seat === now.seat && before.mine === now.mine && before.grid === now.grid;
+}
+
+// ─── 남의 책상(2단계) ───
+
+/** 나를 뺀 한 사람: 계정 id 와, 그 사람이 책상에 해 둔 것(parseOfficeMyDesk 를 거친 것 — 아무것도 없으면 null). */
+export interface OfficeDeskPerson { id: string; mine: OfficeMyDesk | null }
+
+/** 누구의 책상인지까지 적은 것. 그릴 소품의 kind 는 열쇠다(officeDeskArtKey). */
+export interface OfficeOtherDeskView extends OfficeMyDeskView { person: string }
+
+/** 남들의 책상을 정하는 데 든 것 넷: 사람들 · 가구 목록 · 이미 임자가 있는 책상(내 책상의 가구 id) · 칸 지도. */
+export interface OfficeOtherDesksFrom { people: readonly OfficeDeskPerson[]; props: readonly OfficeProp[]; taken: string | null; grid: OfficeGrid | null }
+
+/** 지어 둔 남들의 책상이 아직 맞는지: 든 것 넷이 모두 그대로인가. 무대가 마우스를 움직일 때마다 부르므로 내용은 훑지 않는다. */
+export function officeOtherDesksFromSame(before: OfficeOtherDesksFrom | null | undefined, now: OfficeOtherDesksFrom): boolean {
+  return !!before && before.people === now.people && before.props === now.props && before.taken === now.taken && before.grid === now.grid;
+}
+
+/**
+ * 남들의 책상과 그 위에 그릴 것. 자리는 주인 칸이 그 사람인 의자 가운데 배치에서 앞선 하나이고, 그 의자에서 책상을 찾는 규칙은 내 책상과
+ * 같다(officeMyDeskView). **책상 하나에 임자는 하나다**: 둘이 걸리면 내 책상이 먼저이고(taken) 그다음은 배치에서 앞선 의자다 — 앞선
+ * 사람이 아직 아무것도 올리지 않았어도 그렇다(누가 소품을 하나 올렸다고 책상의 임자가 바뀌지 않게).
+ */
+export function officeOtherDeskViews({ people, props, taken, grid }: OfficeOtherDesksFrom): OfficeOtherDeskView[] {
+  const views: OfficeOtherDeskView[] = [];
+  if (people.length === 0) return views;
+  const waiting = new Map(people.map((person) => [person.id, person.mine])), used = new Set<string | null>([taken]);
+  for (const chair of props) {
+    const person = chair.seat?.owner;
+    if (person === undefined || !waiting.has(person) || !officeFurniture(chair.kind)?.seat) continue;
+    const view = officeMyDeskView(props, chair.id, waiting.get(person), grid);
+    // 한 사람에 한 자리: 같은 주인의 다른 의자는 보지 않는다.
+    waiting.delete(person);
+    if (!view || used.has(view.desk.id)) continue;
+    used.add(view.desk.id);
+    views.push({ ...view, person, items: view.items.map((item) => ({ ...item, kind: officeDeskArtKey(person, item.kind) })) });
+  }
+  return views;
+}
+
+const lookText = (look: OfficeProp['look']) => JSON.stringify(look ?? null);
+/** 사람이 고른 모양(모니터 수)이 배치의 것과 달라 덮어 그려야 하는 책상들. */
+const overlaid = <T extends OfficeMyDeskView>(views: readonly T[]) => views.filter((view) => lookText(view.look) !== lookText(view.desk.look));
+
+/** 그릴 가구 목록: 책상마다 그 주인이 고른 모양을 덮는다(배치의 값은 그대로다). 덮을 것이 없으면 받은 목록을 그대로 돌려준다. */
+export function officePropsWithDesks(props: readonly OfficeProp[], views: readonly OfficeMyDeskView[]): readonly OfficeProp[] {
+  const over = new Map(overlaid(views).map((view) => [view.desk, view.look]));
+  return over.size > 0 ? props.map((prop) => (over.has(prop) ? { ...prop, look: over.get(prop) } : prop)) : props;
+}
+
+/** 덮어 그릴 모양이 같은지 — 같으면 책상 위의 소품만 바꿔 올리고 가구는 다시 짓지 않는다. */
+export function officeDeskLooksSame(before: readonly OfficeMyDeskView[], now: readonly OfficeMyDeskView[]): boolean {
+  const was = new Map(overlaid(before).map((view) => [view.desk.id, lookText(view.look)])), is = overlaid(now);
+  return was.size === is.length && is.every((view) => was.get(view.desk.id) === lookText(view.look));
+}
+
+/** 받은 두 책상이 같은 값인지(소품 · 고른 모양 · 그린 그림). 같은 값을 새 객체로 받아도 아무 일도 하지 않으려고 본다. */
+export function officePersonDeskSame(a: OfficePersonDesk | null, b: OfficePersonDesk | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.items.length !== b.items.length) return false;
+  if (!a.items.every((item, at) => item.kind === b.items[at].kind && item.x === b.items[at].x && item.z === b.items[at].z)) return false;
+  const look = Object.entries(a.look ?? {}), arts = a.arts ?? [], others = b.arts ?? [];
+  if (look.length !== Object.keys(b.look ?? {}).length || !look.every(([key, value]) => b.look?.[key] === value)) return false;
+  return arts.length === others.length && arts.every((art, at) => art.id === others[at].id && art.data === others[at].data);
 }

@@ -1,8 +1,10 @@
-import { lazy, Suspense, useEffect, useCallback, useMemo, useState, useRef, startTransition, Component, type ReactNode, type ErrorInfo } from 'react';
+import { lazy, Suspense, useEffect, useCallback, useMemo, useState, useRef, useSyncExternalStore, startTransition, Component, type ReactNode, type ErrorInfo } from 'react';
 import { createPortal } from 'react-dom';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { useAppStore } from '@/stores/useAppStore';
 import { canAccessPlayground, resolveAllowedView } from '@/features/playground/featureFlag';
+import { officeTrialUserIds, subscribeOfficeGrant } from '@/features/office/officeGrant';
+import { useOfficeAccess } from '@/features/office/useOfficeAccess';
 import { PlaygroundEntryOverlay } from '@/features/playground/transition/PlaygroundEntryOverlay';
 import { useDataStore } from '@/stores/useDataStore';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -3088,6 +3090,9 @@ export default function App() {
   }, [authReady, currentUser?.id, setPendingDeepLink]);
 
   const setView = useAppStore((state) => state.setView);
+  // 사무실에 들어올 수 있는 계정인지 로그인한 뒤 한 번 묻고(본 창만), 답이 바뀌면 다시 그린다 — 아래의 resolveAllowedView 가 그 답을 읽는다.
+  useOfficeAccess(currentUser);
+  useSyncExternalStore(subscribeOfficeGrant, officeTrialUserIds);
   const safeCurrentView = resolveAllowedView(currentView, currentUser);
   useEffect(() => {
     if (safeCurrentView !== currentView) setView(safeCurrentView);

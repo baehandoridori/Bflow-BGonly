@@ -16,7 +16,7 @@ import type { OfficeDevHandle, OfficeStage, OfficeStageOptions } from '../../src
 
 type Listener = (event: never) => void;
 interface FakeElement {
-  tagName: string; style: Record<string, string>; hidden: boolean; className: string; clientWidth: number; clientHeight: number; captured: number | null;
+  tagName: string; style: Record<string, string>; hidden: boolean; className: string; textContent: string; kids: FakeElement[]; gone: boolean; clientWidth: number; clientHeight: number; captured: number | null;
   addEventListener(type: string, listener: Listener, options?: unknown): void; removeEventListener(type: string, listener: Listener): void;
   fire(type: string, event?: object): { defaultPrevented: boolean };
   /** What is still listened to here. */
@@ -34,7 +34,7 @@ const paper = (): unknown => new Proxy({}, { get: (own: Record<string, unknown>,
 function element(tag: string): FakeElement {
   const listeners = new Map<string, Listener[]>();
   return {
-    tagName: tag.toUpperCase(), style: {}, hidden: false, className: '', clientWidth: WIDTH, clientHeight: HEIGHT, width: 1, height: 1, captured: null,
+    tagName: tag.toUpperCase(), style: {}, hidden: false, className: '', textContent: '', kids: [], gone: false, clientWidth: WIDTH, clientHeight: HEIGHT, width: 1, height: 1, captured: null,
     addEventListener(type, listener) { const list = listeners.get(type) ?? []; if (!list.includes(listener)) list.push(listener); listeners.set(type, list); },
     removeEventListener(type, listener) { listeners.set(type, (listeners.get(type) ?? []).filter((one) => one !== listener)); },
     fire(type, event = {}) {
@@ -43,7 +43,7 @@ function element(tag: string): FakeElement {
       return sent;
     },
     heard: () => [...listeners].filter(([, list]) => list.length > 0).map(([type]) => type),
-    setAttribute() {}, appendChild() {}, remove() {}, classList: { add() {}, remove() {} }, getContext: () => paper(),
+    setAttribute() {}, appendChild(this: FakeElement, child: FakeElement) { this.kids.push(child); }, remove(this: FakeElement) { this.gone = true; }, classList: { add() {}, remove() {}, toggle() {} }, getContext: () => paper(),
     getBoundingClientRect: () => ({ left: 0, top: 0, right: WIDTH, bottom: HEIGHT, width: WIDTH, height: HEIGHT }),
     setPointerCapture(this: FakeElement, id: number) { this.captured = id; }, hasPointerCapture(this: FakeElement, id: number) { return this.captured === id; },
     releasePointerCapture(this: FakeElement) { this.captured = null; },
@@ -64,7 +64,7 @@ export interface OfficeStageRun {
   /** What the stage told the screen, in order: [name, ...values]. */
   told: unknown[][];
   /** The page: who holds the focus. Pressing the stage moves it there unless `keepsFocus` is set. */
-  page: { focused: { tagName: string; type?: string; isContentEditable?: boolean } | null; keepsFocus: boolean; width: number; height: number };
+  page: { focused: { tagName: string; type?: string; isContentEditable?: boolean; closest?(selector: string): unknown; matches?(selector: string): boolean } | null; keepsFocus: boolean; width: number; height: number };
   /** Lets this many frames pass (a sixtieth of a second each). A frame the stage did not ask for does not come. */
   frames(count: number): void;
   /** Is another frame asked for? (false: the stage rests) */
@@ -76,18 +76,26 @@ export interface OfficeStageRun {
   sweep(from: OfficePress, to: OfficePress, steps?: number): void;
   /** A turn of the wheel, with the buttons that are down meanwhile (4: the wheel itself is pressed). True: the page was kept from scrolling. */
   wheel(deltaY: number, buttons?: number): boolean;
+  /** A key goes down or up anywhere in the window, as the browser tells it. */
+  key(type: 'keydown' | 'keyup', event: { code: string; [more: string]: unknown }): { defaultPrevented: boolean };
+  /** The focus goes there (null: nowhere), as the browser tells it. Before its events, so that `matches` answers for the moment it came. */
+  focus(to: OfficeStageRun['page']['focused']): void;
+  /** The window is hidden (minimised, covered) or seen again. Resolves once the stage has been told. */
+  hide(hidden: boolean): Promise<void>;
+  /** What stands over the stage as page text with this class: what it says (its children's words too), whether it shows, and where. */
+  texts(className: string): Array<{ text: string; shown: boolean; at: string }>;
 }
 
 export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, layout: OfficeLayout = DEFAULT_OFFICE_LAYOUT): Promise<OfficeStageRun> {
   const require = createRequire(import.meta.url);
   const page: OfficeStageRun['page'] = { focused: null, keepsFocus: false, width: WIDTH, height: HEIGHT };
   const told: OfficeStageRun['told'] = [], made: FakeElement[] = [];
-  const host = element('div'), glass = element('window'), root = element('html');
+  const host = element('div'), glass = element('window'), root = element('html'), doc = element('document');
   Object.assign(host, { focus: () => { if (!page.keepsFocus) page.focused = host; } });
   const fit = (to: FakeElement) => { to.clientWidth = page.width; to.clientHeight = page.height; to.getBoundingClientRect = () => ({ left: 0, top: 0, right: page.width, bottom: page.height, width: page.width, height: page.height }); };
   const fakeDocument = {
     createElement: (tag: string) => { const one = element(tag); made.push(one); return one; }, documentElement: root, body: element('body'),
-    get activeElement() { return page.focused; }, visibilityState: 'visible', hidden: false, hasFocus: () => true, addEventListener() {}, removeEventListener() {},
+    get activeElement() { return page.focused; }, visibilityState: 'visible', hidden: false, hasFocus: () => true, addEventListener: doc.addEventListener, removeEventListener: doc.removeEventListener,
   };
   let now = 1000, handle = 0, onResize: (() => void) | null = null;
   let asked: { id: number; call: (at: number) => void } | null = null;
@@ -127,6 +135,13 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
       for (let i = 1; i <= steps; i++) { run.move({ x: from.x + (to.x - from.x) * i / steps, y: from.y + (to.y - from.y) * i / steps, buttons: 2 }); run.frames(1); }
     },
     wheel: (deltaY, buttons = 0) => canvas.fire('wheel', { deltaY, buttons, ctrlKey: false, metaKey: false }).defaultPrevented,
+    key(type, event) { return glass.fire(type, { key: '', repeat: false, isComposing: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...event }); },
+    focus(to) { if (page.focused) glass.fire('focusout', { target: page.focused }); page.focused = to; if (to) glass.fire('focusin', { target: to }); },
+    async hide(hidden) { fakeDocument.visibilityState = hidden ? 'hidden' : 'visible'; fakeDocument.hidden = hidden; doc.fire('visibilitychange'); await new Promise((done) => setTimeout(done, 5)); },
+    texts(className) {
+      const words = (one: FakeElement): string => one.textContent + one.kids.map(words).join('');
+      return made.filter((one) => !one.gone && one.className.split(' ').includes(className)).map((one) => ({ text: words(one), shown: !one.hidden, at: one.style.transform ?? '' }));
+    },
   };
   run.frames(120);
   return run;

@@ -81,7 +81,8 @@ function GasColorSection({ art }: { art: OfficeArtStore }) {
   );
 }
 
-export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; onClose: () => void }) {
+/** shared: 내 캐릭터가 함께 보는 사람들에게도 보인다(손님이거나, 사무실을 올린 뒤의 주인) — 맨 아래의 안내 글만 바뀐다. */
+export function OfficeCharPanel({ art, reduce, note, shared = false, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; shared?: boolean; onClose: () => void }) {
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchAvatar(save),
     onColorUsed: (hex) => art.noteColor(hex),
@@ -138,7 +139,7 @@ export function OfficeCharPanel({ art, reduce, note, onClose }: { art: OfficeArt
           <button type="button" className="office-deco-btn" onClick={() => editor.replaceAll(base, '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.')}>기본 캐릭터로</button>
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
-        <DecoHelp>내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. 아직 다른 사람 화면에는 보이지 않습니다.</DecoHelp>
+        <DecoHelp>내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. {shared ? '함께 보는 사람들 화면에도 이 모습으로 보입니다.' : '아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
       </DecoGroup>
     </aside>
   );

@@ -1,0 +1,368 @@
+/**
+ * 사무실 '같이 있기'(2단계)의 메인 쪽: 채널 등록 · 출입의 기억 · 요청 문. 서버와 말하는 일은 officeServerStore.ts 가 한다.
+ *
+ * 모든 채널의 차례는 같다: 요청한 화면의 epoch 가 지금 세션과 같은가 → (누구의 것인지 말하는 채널이면) as 가 지금 세션의 계정과 같은가 →
+ * 부르기 → 끝난 뒤에도 같은 세션인가. 하나라도 어긋나면 서버에 가지 않거나 답을 버린다. as 는 '누구인가'의 주장이 아니라 **어긋나면 버리는
+ * 표**다 — 누구인지는 늘 메인의 세션이 정한다.
+ *
+ * 던지지 않고 OfficeAnswer 로 답한다. 빈 message 는 '화면에 보일 것이 없는 실패'다. 토큰과 방 이름은 어느 답에도 실리지 않고 로그에도 남지 않는다.
+ */
+import { ipcMain } from 'electron';
+import { officeKoreanDay } from '../src/shared/officeLive';
+import { OFFICE_ACCESS_CLOSED, type OfficeAccess, type OfficeAccessAnswer, type OfficeAnswer, type OfficeSyncAnswer } from '../src/shared/officeTogether';
+import {
+  OFFICE_SERVER_SAYS, createOfficeServerStore, isOfficeNo, officeNo,
+  type OfficeAsker, type OfficeNo, type OfficeServerRpcClient, type OfficeServerSessionResolver,
+} from './officeServerStore';
+
+/** 어느 로그인의 것인가. 계정이 바뀔 때마다 epoch 가 오른다(sessionManager.ts). */
+interface OfficeSessionMark { userId: string; epoch: number }
+const sameMark = (a: OfficeSessionMark | null, b: OfficeSessionMark | null): boolean => a !== null && b !== null && a.userId === b.userId && a.epoch === b.epoch;
+/** 메인만 보는 지금의 출입: 누구이고 무엇을 볼 수 있고 어느 방인가. 방 이름이 들어 있다 — 화면으로 보내지 않는다. */
+export type OfficeRoomNow = OfficeSessionMark & { access: OfficeAccess; room: string };
+
+export const OFFICE_SERVER_HELD = {
+  session: '로그인 세션이 변경되었습니다. 화면을 다시 열어 주세요.',
+  dev: '개발용 앱에서는 함께 보는 사무실에 저장하지 않아요.',
+  minute: '요청이 잠깐 몰렸어요. 조금 뒤에 다시 해 주세요.',
+  day: '오늘 서버에서 읽을 수 있는 만큼을 다 읽었어요. 내일 다시 이어져요.',
+} as const;
+
+// ─── 요청 문 ───
+
+/** 이 PC 의 사무실 요청의 한도. 고장 난 반복이 서버를 두드리는 것을 막는 마지막 문이다 — 평소에는 닿지 않는다. */
+export const OFFICE_REQUESTS = { minute: 40, day: 3000 } as const;
+export interface OfficeRequestDay { day: string; requests: number }
+
+/**
+ * 분당 40 · 하루 3,000(한국 날짜). 앱이 스스로 읽는 것(auto)이 분당을 넘으면 줄(lane)마다 마지막 하나만 기다렸다가 문이 열릴 때 한 번 나가고,
+ * 하루를 넘으면 그날은 멈춘다. 사람이 한 일(person)은 기다리게 하지 않고 바로 답한다(분당만 걸린다). must 는 세기만 하고 막지 않는다.
+ * 하루의 수는 load · save 로 잇는다(officeUsageFile.ts). 잇지 않으면 이 실행 동안의 기억이다.
+ */
+export function createOfficeRequestGate(deps: { now?: () => number; load?: () => OfficeRequestDay | null; save?: (count: OfficeRequestDay) => void } = {}) {
+  const now = deps.now ?? Date.now;
+  // 마지막으로 안 하루의 수. 파일을 잇는 쪽이 던져도 이것으로 계속 돈다 — 그대로 던지면 문 앞에서 기다리던 읽기가 영영 풀리지 않는다.
+  let memory: OfficeRequestDay | null = null;
+  const load = () => { try { if (deps.load) memory = deps.load(); } catch { /* 안 수 그대로 */ } return memory; };
+  const save = (count: OfficeRequestDay) => { memory = count; try { deps.save?.(count); } catch { /* 이 실행 동안은 기억으로 */ } };
+  const waiting = new Map<string, (held: string | null) => void>();
+  let sent: number[] = [], timer: ReturnType<typeof setTimeout> | null = null;
+
+  const used = (day: string) => { const count = load(); return count?.day === day ? count.requests : 0; };
+  const dayIsFull = () => used(officeKoreanDay(now())) >= OFFICE_REQUESTS.day;
+  function minuteIsFull(): boolean {
+    const at = now();
+    sent = sent.filter((then) => then <= at && at - then < 60_000); // 시계가 거꾸로 갔으면 앞날의 것은 버린다
+    return sent.length >= OFFICE_REQUESTS.minute;
+  }
+  function pass(): null {
+    const at = now(), day = officeKoreanDay(at);
+    sent.push(at);
+    save({ day, requests: used(day) + 1 });
+    return null;
+  }
+  function arm(): void {
+    if (timer === null && waiting.size > 0) timer = setTimeout(openUp, Math.max(1, sent[0] + 60_000 - now()));
+  }
+  function openUp(): void {
+    timer = null;
+    for (const [lane, open] of [...waiting]) {
+      const full = dayIsFull();
+      if (!full && minuteIsFull()) break;
+      waiting.delete(lane);
+      open(full ? OFFICE_SERVER_HELD.day : pass());
+    }
+    arm();
+  }
+  return {
+    async enter(who: OfficeAsker, lane: string): Promise<string | null> {
+      if (who === 'must') return pass();
+      if (who === 'person') return minuteIsFull() ? OFFICE_SERVER_HELD.minute : pass();
+      if (dayIsFull()) return OFFICE_SERVER_HELD.day;
+      if (!minuteIsFull()) return pass();
+      return new Promise((open) => {
+        waiting.get(lane)?.(''); // 앞서 기다리던 것은 새것이 대신한다
+        waiting.set(lane, open);
+        arm();
+      });
+    },
+  };
+}
+
+// ─── 출입의 기억 ───
+
+/** 신호를 모으는 시간(1~3초 흩는다 — 모든 PC 가 한꺼번에 묻지 않게)과, 신호 때문에 묻는 양(연달아 8번, 그 뒤 2분에 한 번). */
+export const OFFICE_ACCESS_SIGNAL = { after: 1000, spread: 2000, burst: 8, refill: 120_000 } as const;
+
+/**
+ * '내가 사무실을 볼 수 있나'의 마지막 답을 쥔다. 화면이 물으면 서버에 가지 않고 이것으로 답하고, 서버가 신호를 보내면(또는 실시간이 다시
+ * 붙으면) 한 번 다시 묻는다. 되풀이하는 타이머는 없다.
+ *
+ * 실패의 규칙은 하나다: **닿지 못했으면 '볼 수 있나'는 마지막 답 그대로, '같이 있기'(live)는 끔(offline 표와 함께).** 서버 글이 없거나 로그인이 끝났으면 닫힘이다.
+ * 출입 함수뿐 아니라 다른 함수의 답에도 같다(note). 요청 문이 막은 것(held)으로는 알게 된 것이 없으므로 아무것도 바꾸지 않는다.
+ */
+export function createOfficeAccessKeeper(deps: {
+  ask(userId: string, who: OfficeAsker): Promise<OfficeAnswer<OfficeAccessAnswer>>;
+  /** 화면이 알고 있는 것과 달라졌을 때만 부른다. */
+  send(access: OfficeAccess, mark: OfficeSessionMark): void;
+  /**
+   * 메인의 실시간 통로가 듣는다: 방 이름 · 같이 있기 · 명단 · 사람 가운데 하나라도 달라졌을 때마다. 닫혔으면 null(채널을 떠난다).
+   * send 로는 알 수 없는 것이 있다 — 한 사람을 뺐다가 바로 다시 넣으면 명단은 처음과 같고 **방 이름만** 바뀌며, 화면은 그것을 모른다.
+   */
+  onRoomChange?(now: OfficeRoomNow | null): void;
+  canSave?: boolean;
+  now?: () => number;
+  random?: () => number;
+}) {
+  const now = deps.now ?? Date.now, random = deps.random ?? Math.random, closed = JSON.stringify(OFFICE_ACCESS_CLOSED);
+  /** 누구의 기억인가. 화면이 한 번도 묻지 않았으면 null — 신호가 와도 묻지 않는다. */
+  let mark: OfficeSessionMark | null = null;
+  /** 서버의 마지막 답. 없으면 failure 가 그 까닭이다(둘 다 없으면 아직 묻는 중). */
+  let said: OfficeAccessAnswer | null = null, failure: OfficeNo | null = null;
+  /** 지금 서버에 닿고 있나. 거짓이면 live 는 끔이다. */
+  let reached = false;
+  /** 화면이 알고 있는 것과, 실시간 통로가 알고 있는 것. */
+  let shown = closed, joined = 'null';
+  // 부른 차례. 늦게 온 옛 답이 새 답을 덮지 않게 한다.
+  let turns = 0, saidAt = 0, reachedAt = 0;
+  let flying: { mark: OfficeSessionMark; who: OfficeAsker; done: Promise<OfficeAnswer<OfficeAccessAnswer>> } | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let tokens: number = OFFICE_ACCESS_SIGNAL.burst, refilledAt = now();
+
+  function access(): OfficeAccess {
+    if (!said?.allowed) return OFFICE_ACCESS_CLOSED;
+    const { owner, live, version, savedAt, people } = said;
+    return { allowed: true, owner, live: live && reached, canSave: deps.canSave === true, version, savedAt, people, ...(reached ? {} : { offline: true }) };
+  }
+  function current(): OfficeRoomNow | null {
+    return mark && said?.allowed ? { ...mark, access: access(), room: said.room } : null;
+  }
+  function tell(): void {
+    // 배치의 번호와 저장한 때는 채널과 상관없다 → 저장할 때마다 부르지 않게 견주는 것에서 뺀다.
+    const here = current(), place = JSON.stringify(here && [here.userId, here.epoch, here.room, here.access.live, here.access.people]);
+    if (place !== joined) { joined = place; deps.onRoomChange?.(here); }
+    const next = access(), text = JSON.stringify(next);
+    if (!mark || text === shown) return;
+    shown = text;
+    deps.send(next, mark);
+  }
+  function contact(ok: boolean, turn: number): void {
+    if (turn >= reachedAt) { reachedAt = turn; reached = ok; }
+  }
+  function remember(answer: OfficeAccessAnswer, turn: number): void {
+    contact(true, turn);
+    if (turn >= saidAt) { saidAt = turn; said = answer; failure = null; }
+  }
+  function close(why: OfficeNo, turn: number): void {
+    if (turn >= saidAt) { saidAt = turn; said = null; failure = why; }
+  }
+  /** 출입 함수의 답. */
+  function take(answer: OfficeAnswer<OfficeAccessAnswer>, from: OfficeSessionMark, turn: number): void {
+    if (!sameMark(mark, from)) return;
+    if (!isOfficeNo(answer)) remember(answer.value, turn);
+    else if (answer.why === 'offline') { contact(false, turn); if (!said) failure = answer; }
+    else if (answer.why !== 'held') close(answer, turn);
+    tell();
+  }
+  function ask(from: OfficeSessionMark, who: OfficeAsker): Promise<OfficeAnswer<OfficeAccessAnswer>> {
+    // 같은 순간의 물음은 하나로 합친다. 다만 must 는 문 앞에서 기다리고 있을지 모르는 물음을 기다리지 않는다.
+    if (flying && sameMark(flying.mark, from) && (who !== 'must' || flying.who === 'must')) return flying.done;
+    if (!sameMark(mark, from)) start(from);
+    const turn = ++turns;
+    const done = deps.ask(from.userId, who).then((answer) => {
+      if (flying?.done === done) flying = null;
+      take(answer, from, turn);
+      return answer;
+    });
+    flying = { mark: { ...from }, who, done };
+    return done;
+  }
+  function answer(): OfficeAnswer<OfficeAccess> {
+    return said ? { ok: true, value: access() } : failure ?? officeNo('offline', OFFICE_SERVER_SAYS.offline);
+  }
+  /** 모은 신호로 묻는다. 넘친 물음은 버리지 않고 하나만 남겨, 2분에 한 번 열리는 문에서 묻는다. */
+  function fire(): void {
+    timer = null;
+    const at = now(), back = Math.floor(Math.max(0, at - refilledAt) / OFFICE_ACCESS_SIGNAL.refill);
+    tokens = Math.min(OFFICE_ACCESS_SIGNAL.burst, tokens + back);
+    // 가득 찼거나 시계가 거꾸로 갔으면 지금부터 다시 센다.
+    refilledAt = tokens === OFFICE_ACCESS_SIGNAL.burst || at < refilledAt ? at : refilledAt + back * OFFICE_ACCESS_SIGNAL.refill;
+    if (tokens < 1) { timer = setTimeout(fire, Math.max(1, refilledAt + OFFICE_ACCESS_SIGNAL.refill - at)); return; }
+    tokens -= 1;
+    const from = mark;
+    // 이미 나가 있는 물음의 답은 바뀌기 전의 것일 수 있다 → 끝난 뒤 새로 묻는다.
+    void Promise.resolve(flying?.done).then(() => { if (sameMark(mark, from)) void ask(from, 'auto'); });
+  }
+  function forget(): void {
+    mark = said = failure = null;
+    reached = false;
+    shown = closed;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    tell(); // 주인이 없으니 화면에는 가지 않는다. 실시간 통로만 '떠나라'(null)를 듣는다.
+  }
+  function start(from: OfficeSessionMark): void {
+    forget();
+    mark = { userId: from.userId, epoch: from.epoch };
+  }
+
+  return {
+    /** 화면의 물음. 아는 것이 있으면(안 된 까닭도) 그대로 답하고, refresh 는 사람이 누른 '다시'라 새로 묻는다. */
+    async get(from: OfficeSessionMark, refresh = false): Promise<OfficeAnswer<OfficeAccess>> {
+      if (!sameMark(mark, from)) start(from);
+      if (refresh || (!said && !failure)) {
+        const fresh = await ask(from, refresh ? 'person' : 'auto');
+        if (!said && isOfficeNo(fresh)) return fresh; // 문이 막은 물음은 기억하지 않는다 — 그 까닭만 알려 준다
+      }
+      return answer();
+    },
+    ask, access, answer, forget,
+    /** 부르기 전에 받아 두는 차례. 아래 둘에 넘긴다. */
+    turn: () => ++turns,
+    /** 다른 함수의 답에 실려 온 출입(명단 · 켜고 끄기 · sync). 지금 세션의 것임을 확인한 뒤에만 부른다. */
+    adopt(value: OfficeAccessAnswer, from: OfficeSessionMark, turn: number): void {
+      if (!sameMark(mark, from)) start(from);
+      remember(value, turn);
+      tell();
+    },
+    /** 출입이 아닌 함수의 답에서 알게 된 것. */
+    note(got: OfficeAnswer<unknown>, from: OfficeSessionMark, turn: number): void {
+      if (!sameMark(mark, from)) return;
+      if (!isOfficeNo(got) || got.why === 'conflict') contact(true, turn);
+      else if (got.why === 'offline') contact(false, turn);
+      else if (got.why === 'not-ready' || got.why === 'sign-in') close(got, turn);
+      tell();
+    },
+    /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */
+    signal(): void {
+      // 모으는 중이거나 문이 열리기를 기다리는 중이면 그 한 번에 함께 묻는다.
+      if (!mark || timer !== null) return;
+      timer = setTimeout(fire, OFFICE_ACCESS_SIGNAL.after + random() * OFFICE_ACCESS_SIGNAL.spread);
+    },
+    /** 메인이 쓰는 것(실시간 통로가 본다). 닫혔으면 null. */
+    current,
+  };
+}
+
+// ─── 채널 ───
+
+export interface OfficeServerIpcDependencies {
+  getSessionOriginOrThrow(): OfficeSessionMark;
+  /** 본 창으로 보내는 office-access:changed. */
+  send(access: OfficeAccess): void;
+  /** 방 · 같이 있기 · 명단 · 사람이 달라졌다(닫혔으면 null). 실시간 통로가 채널을 붙이고 떼는 자리 — send 는 방 이름만 바뀌면 불리지 않는다. */
+  onRoomChange?(now: OfficeRoomNow | null): void;
+  /** app.isPackaged. 거짓(개발 실행)이면 서버에 쓰지 않는다 — 개발용 앱도 진짜 운영 DB 에 붙는다. */
+  packaged: boolean;
+  env?: Record<string, string | undefined>;
+  /** 요청 문의 하루 수를 파일로 잇는 자리(officeUsageFile.ts 의 gate). */
+  load?: () => OfficeRequestDay | null;
+  save?: (count: OfficeRequestDay) => void;
+  /** 테스트가 Electron 과 DB 없이 돌 수 있게 넣는 자리. */
+  ipc?: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void };
+  client?: OfficeServerRpcClient;
+  session?: OfficeServerSessionResolver;
+  now?: () => number;
+  random?: () => number;
+}
+
+/** 이 실행이 함께 보는 사무실에 저장해도 되는가(개발 실행은 거짓 — 손으로 켠 때만 참). */
+export function officeMayWrite(packaged: boolean, env: Record<string, string | undefined> = process.env): boolean {
+  return packaged || env.BFLOW_OFFICE_DEV_WRITE === '1';
+}
+
+export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
+  const ipc = deps.ipc ?? ipcMain;
+  const canWrite = officeMayWrite(deps.packaged, deps.env);
+  const gate = createOfficeRequestGate({ now: deps.now, load: deps.load, save: deps.save });
+  const store = createOfficeServerStore(deps.client, deps.session, gate.enter);
+
+  function session(): OfficeSessionMark | null {
+    try {
+      const { userId, epoch } = deps.getSessionOriginOrThrow();
+      return { userId, epoch };
+    } catch {
+      return null;
+    }
+  }
+  const keeper = createOfficeAccessKeeper({
+    ask: (userId, who) => store.access(userId, who),
+    // 계정이 막 바뀐 사이의 답이 다음 사람의 화면에 닿지 않게 한다.
+    send: (access, mark) => { if (sameMark(session(), mark)) deps.send(access); },
+    // 방도 같다(앞 사람의 방은 '떠나라'로 읽는다). 채널이 말썽이어도 출입의 답은 그대로 간다.
+    onRoomChange: (now) => { try { deps.onRoomChange?.(sameMark(session(), now) ? now : null); } catch { /* 실시간만 빠진다 */ } },
+    canSave: canWrite, now: deps.now, random: deps.random,
+  });
+
+  /** 요청한 화면이 지금 세션의 것인가. 아니면 까닭. */
+  function enter(requestEpoch: unknown): OfficeSessionMark | OfficeNo {
+    const from = session();
+    if (!from) return officeNo('sign-in', OFFICE_SERVER_SAYS.signIn);
+    return Number.isSafeInteger(requestEpoch) && requestEpoch === from.epoch ? from : officeNo('held', OFFICE_SERVER_HELD.session);
+  }
+  const moved = (from: OfficeSessionMark): boolean => !sameMark(session(), from);
+
+  /** 출입이 아닌 함수 하나를 부르는 차례. claim 은 '누구의 것'인지 말하는 채널만 넘긴다(주인만 쓰는 명단 · 켜고 끄기에는 없다). */
+  async function call<T, V = T>(
+    request: { epoch: unknown; claim?: { as: unknown }; write: boolean },
+    work: (userId: string) => Promise<OfficeAnswer<T>>,
+    finish: (value: T, from: OfficeSessionMark, turn: number) => OfficeAnswer<V>,
+  ): Promise<OfficeAnswer<V>> {
+    const from = enter(request.epoch);
+    if (isOfficeNo(from)) return from;
+    if (request.claim && request.claim.as !== from.userId) return officeNo('held', OFFICE_SERVER_HELD.session);
+    if (request.write && !canWrite) return officeNo('held', OFFICE_SERVER_HELD.dev);
+    const turn = keeper.turn(), got = await work(from.userId);
+    if (moved(from)) return officeNo('held', OFFICE_SERVER_HELD.session);
+    if (!isOfficeNo(got)) return finish(got.value, from, turn);
+    keeper.note(got, from, turn);
+    if (got.why !== 'denied') return got;
+    // 다른 함수의 42501 은 '명단에 없음'과 '로그인이 끝남'을 가리지 못한다 → 출입을 한 번 다시 묻는다(요청 문에 막히지 않는다).
+    const access = await keeper.ask(from, 'must');
+    if (moved(from)) return officeNo('held', OFFICE_SERVER_HELD.session);
+    return isOfficeNo(access) ? access : got;
+  }
+  const asIs = <T>(value: T, from: OfficeSessionMark, turn: number): OfficeAnswer<T> => {
+    keeper.note({ ok: true, value: null }, from, turn);
+    return { ok: true, value };
+  };
+  const newAccess = (value: OfficeAccessAnswer, from: OfficeSessionMark, turn: number): OfficeAnswer<OfficeAccess> => {
+    keeper.adopt(value, from, turn);
+    return keeper.answer();
+  };
+
+  ipc.handle('office-access:get', async (_event, refresh, epoch) => {
+    const from = enter(epoch);
+    if (isOfficeNo(from)) return from;
+    const answer = await keeper.get(from, refresh === true);
+    return moved(from) ? officeNo('held', OFFICE_SERVER_HELD.session) : answer;
+  });
+  ipc.handle('office-access:set-viewer', async (_event, userId, on, epoch) => call({ epoch, write: true }, (me) => store.viewerSet(me, userId, on), newAccess));
+  ipc.handle('office-access:set-live', async (_event, on, epoch) => call({ epoch, write: true }, (me) => store.liveSet(me, on), newAccess));
+  ipc.handle('office-scene:sync', async (_event, have, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.sync(me, have), (value, from, turn): OfficeAnswer<OfficeSyncAnswer> => {
+    // 출입을 먼저 본다: 읽는 순간 명단에서 빠졌으면 '볼 수 없음'과 본문이 함께 온다 — 닫고, 본문은 화면에 주지 않는다.
+    keeper.adopt(value.access, from, turn);
+    const access = keeper.access();
+    return access.allowed ? { ok: true, value: { ...value, access } } : officeNo('denied', OFFICE_SERVER_SAYS.denied);
+  }));
+  ipc.handle('office-scene:save', async (_event, save, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.sceneSave(me, save), asIs));
+  ipc.handle('office-me:save', async (_event, part, value, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.meSave(me, part, value), asIs));
+  ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
+  ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
+
+  return {
+    /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */
+    signal: keeper.signal,
+    /** 계정이 바뀌었다: 쥐고 있던 것을 버린다. */
+    forget: keeper.forget,
+    /** 실시간 통로가 다시 붙기 전에 출입을 한 번 다시 묻는다. 요청 문이 막아 묻지 못했으면 false(켜져 있는지 모른다). */
+    async refresh(): Promise<boolean> {
+      const now = keeper.current();
+      const answer = now && await keeper.ask(now, 'auto');
+      return !answer || !isOfficeNo(answer) || answer.why !== 'held';
+    },
+    /** 메인이 쓰는 지금의 출입과 방 이름(닫혔으면 null). 화면으로 보내지 않는다. */
+    access: keeper.current,
+  };
+}
+export type OfficeServerHandle = ReturnType<typeof registerOfficeServerIpc>;
