@@ -119,10 +119,12 @@ export interface OfficeSceneSyncOptions {
 /** 손을 멈춘 뒤 배치를 보내기까지 / 손을 멈추지 않아도 보내는 때. */
 export const OFFICE_SCENE_WAIT_MS = 10_000;
 export const OFFICE_SCENE_WAIT_MAX_MS = 30_000;
-/** 책상 · 캐릭터. */
-export const OFFICE_ME_WAIT_MS = 2_000;
-/** 신호를 모으는 시간. */
+/** 책상 · 캐릭터: 마지막 손질 뒤 보내기까지 / 손질이 이어져도 보내는 때. 저장 한 번이 보고 있는 모두의 다시 읽기를 부른다. */
+export const OFFICE_ME_WAIT_MS = 4_000;
+export const OFFICE_ME_WAIT_MAX_MS = 20_000;
+/** 신호를 모으는 시간 / 신호 때문에 다시 읽는 사이의 가장 짧은 시간. 첫 신호는 바로(0.3초), 이어지는 신호는 모아서 5초에 한 번까지다. */
 export const OFFICE_SIGNAL_WAIT_MS = 300;
+export const OFFICE_SIGNAL_EACH_MS = 5_000;
 
 export const OFFICE_SYNC_NOTES = {
   artMissing: '그림 하나를 읽지 못해 올리지 않았어요.',
@@ -250,6 +252,8 @@ interface OfficeServerBody {
 type MePart = 'desk' | 'avatar';
 interface PartState {
   due: number | null;
+  /** 아직 보내지 않은 손질 가운데 첫 것의 때. */
+  since: number | null;
   /** 이 실행에서 사람이 바꿨다(파일에서 읽은 그대로가 아니다). */
   touched: boolean;
   /** 열 때 · 받은 때 · 바꿨다고 들은 때의 내 것의 표식. 이것과 다르면 사람이 바꾼 것이다. */
@@ -339,6 +343,8 @@ export class OfficeSceneSync {
   private choice: 'here' | 'there' | null = null;
   private raising = false;
   private syncDue: number | null = null;
+  /** 신호 때문에 마지막으로 읽은(또는 읽기로 한) 때. */
+  private signalled = -Infinity;
   private sceneDue: number | null = null;
   private sceneSince: number | null = null;
   private timer: unknown = null;
@@ -414,11 +420,13 @@ export class OfficeSceneSync {
     return this.starting;
   }
 
-  /** 서버의 무언가가 바뀌었다(내용 없는 신호 · 창으로 돌아옴 · 다시 붙음). 300ms 모아 한 번 읽는다. */
+  /** 서버의 무언가가 바뀌었다(내용 없는 신호 · 창으로 돌아옴 · 다시 붙음). 300ms 모아 한 번 읽고, 이어지는 신호는 앞의 것에서 5초 뒤에 한 번으로 모은다. */
   signal(): void {
     if (!this.running()) return;
     this.conflicts = 0;
-    this.syncDue ??= this.clock.now() + OFFICE_SIGNAL_WAIT_MS;
+    // 시계가 거꾸로 갔어도 5초보다 오래 기다리지 않는다.
+    const now = this.clock.now(), next = Math.min(this.signalled, now) + OFFICE_SIGNAL_EACH_MS;
+    if (this.syncDue === null) this.syncDue = this.signalled = Math.max(now + OFFICE_SIGNAL_WAIT_MS, next);
     this.arm();
   }
 
@@ -478,13 +486,14 @@ export class OfficeSceneSync {
     this.flush();
   }
 
-  /** 떠날 때 · 창이 가려질 때 · 내 책상 패널을 닫을 때: 모으던 것을 바로 보낸다. 모으던 것이 없으면 아무 일도 없다. */
-  flush(): void {
-    if (!this.running()) return;
+  /** 떠날 때 · 창이 가려질 때 · 내 책상이나 캐릭터 패널을 닫을 때 · 앱을 끌 때: 모으던 것을 바로 보낸다. 모으던 것이 없으면 아무 일도 없다. 다 보내면 끝나는 약속을 준다. */
+  flush(): Promise<void> | undefined {
+    if (!this.running()) return undefined;
     const now = this.clock.now();
     if (this.sceneDue !== null) this.sceneDue = now;
     for (const part of PARTS) if (this.parts[part].due !== null) this.parts[part].due = now;
     this.pump();
+    return this.pumping ?? undefined;
   }
 
   /** 다시 열 때 이어 쓸 사본. 부르는 쪽이 한 벌만 쥐고 있다가 같은 계정으로 다시 열 때 옵션 copy 로 준다. */
@@ -1060,7 +1069,11 @@ export class OfficeSceneSync {
     if (mark === state.seen) return;
     state.seen = mark; state.touched = true;
     if (part === 'desk' && !this.owner) { this.file.desk.unsent = value as OfficePersonDesk | null; void this.persist(); }
-    if (this.canSave && this.readable()) state.due = this.clock.now() + OFFICE_ME_WAIT_MS;
+    if (this.canSave && this.readable()) {
+      const now = this.clock.now();
+      state.since ??= now;
+      state.due = Math.min(now + OFFICE_ME_WAIT_MS, state.since + OFFICE_ME_WAIT_MAX_MS);
+    }
     this.publish();
     this.arm();
   }
@@ -1139,7 +1152,7 @@ export class OfficeSceneSync {
 
   private async postMe(part: MePart): Promise<void> {
     const state = this.parts[part];
-    state.due = null;
+    state.due = state.since = null;
     if (!this.canSave) return;
     if (!this.server || !this.loaded) { if (!this.disposed) this.syncDue ??= this.clock.now(); return; }
     const mine = this.mine(part), synced = this.file[part], guestDesk = part === 'desk' && !this.owner;
@@ -1196,7 +1209,7 @@ export class OfficeSceneSync {
 const PARTS: readonly MePart[] = ['desk', 'avatar'];
 
 function newPart(lost: OfficeUnanswered[]): PartState {
-  return { due: null, touched: false, seen: '', refused: null, lost, server: 0 };
+  return { due: null, since: null, touched: false, seen: '', refused: null, lost, server: 0 };
 }
 
 function takeOut(list: OfficeUnanswered[], one: OfficeUnanswered): void {

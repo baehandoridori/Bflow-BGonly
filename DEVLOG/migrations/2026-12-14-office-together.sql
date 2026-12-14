@@ -244,7 +244,8 @@ BEGIN
   IF (SELECT s.live FROM public.office_settings s WHERE s.id = 1) IS DISTINCT FROM p_on THEN
     UPDATE public.office_settings SET live = p_on, updated_by = v_user, updated_at = now() WHERE id = 1;
   END IF;
-  IF NOT p_on THEN DELETE FROM public.office_chat; END IF;
+  -- WHERE 를 꼭 적는다: 서버 API 의 접속은 조건 없는 DELETE 를 막는다(safeupdate).
+  IF NOT p_on THEN DELETE FROM public.office_chat WHERE id > 0; END IF;
   RETURN public.office_access_of(v_user);
 END $$;
 

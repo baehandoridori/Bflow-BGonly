@@ -50,14 +50,17 @@ export function OfficeMeter({ users }: { users: readonly { id: string; name: str
               <Line name="지금 같이 있는 사람" wide>{meter.on ? hereText(meter.here, users) : '지금은 이어져 있지 않아요'}</Line>
               <Line name="보낸 신호">{count(meter.sent)}번</Line>
               <Line name="받은 신호">{count(meter.received)}번</Line>
-              <Line name="움직임으로 쓴 하루 몫" of={[meter.billed, meter.budget]} />
+              <Line
+                name="움직임으로 쓴 하루 몫" of={[meter.billed, meter.budget]}
+                note="요금이 나가는 선이 아니에요. 앱이 고장 나도 너무 많이 쓰지 않게 스스로 정해 둔 안전선이에요. 다 써도 요금은 그대로이고, 내 움직임만 내일까지 안 보여요."
+              />
               <Line name="서버에 부른 횟수" of={[meter.requests, meter.requestBudget]} />
             </dl>
             {meter.pace === 'slow' && <p>하루 몫이 얼마 안 남아서, 내 움직임을 조금 드문드문 보내고 있어요.</p>}
             {meter.pace === 'spent' && <p className="office-deco-note">오늘 몫을 다 써서 내 움직임은 내일부터 다시 보여요. 다른 사람 보기와 채팅은 그대로예요.</p>}
           </>
         )}
-        <DecoHelp>이 PC 것만 센 값이에요. 하루 몫은 움직임만 센 어림이고, 팀 전체의 정확한 숫자는 Supabase 사용량 화면에 있어요.</DecoHelp>
+        <DecoHelp>이 PC 것만 센 값이에요. 팀 전체의 정확한 숫자는 Supabase 사용량 화면에 있어요.</DecoHelp>
       </DecoGroup>
       <DecoGroup id={`${id}-board`} title="오늘 쓴 양 · 화이트보드(Liveblocks)">
         <dl className="office-meter">
@@ -69,14 +72,15 @@ export function OfficeMeter({ users }: { users: readonly { id: string; name: str
   );
 }
 
-/** 한 줄: 왼쪽에 이름, 오른쪽에 값. of 를 주면 [쓴 것, 하루 몫]을 글과 얇은 막대로 보인다(막대는 그림일 뿐이고 읽는 것은 글이다). */
-function Line({ name, children, of, wide = false }: { name: string; children?: ReactNode; of?: readonly [number, number]; wide?: boolean }) {
+/** 한 줄: 왼쪽에 이름, 오른쪽에 값. of 를 주면 [쓴 것, 하루 몫]을 글과 얇은 막대로 보인다(막대는 그림일 뿐이고 읽는 것은 글이다). note 는 그 아래의 설명이다. */
+function Line({ name, children, of, note, wide = false }: { name: string; children?: ReactNode; of?: readonly [number, number]; note?: string; wide?: boolean }) {
   const part = of && of[1] > 0 ? Math.min(1, of[0] / of[1]) : 0;
   return (
     <div className={wide ? 'office-meter-line office-meter-line--wide' : 'office-meter-line'}>
       <dt>{name}</dt>
       <dd>{of ? <>{count(of[0])} / {count(of[1])} <b>{Math.round(part * 100)}%</b></> : children}</dd>
       {of && <dd className="office-meter-bar" aria-hidden="true"><i data-full={part >= 0.8 || undefined} style={{ transform: `scaleX(${part})` }} /></dd>}
+      {note && <dd className="office-meter-note">{note}</dd>}
     </div>
   );
 }
