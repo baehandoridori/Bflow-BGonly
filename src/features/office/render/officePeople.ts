@@ -129,6 +129,9 @@ export function officeStackSpeeches(boxes: ReadonlyArray<{ x: number; y: number;
 export class OfficePeople {
   private readonly options: OfficePeopleOptions;
   private list: readonly OfficeShownPerson[] = [];
+  /** 위의 list 를 이루는 둘: 명단의 사람들과 시험용 인물들. */
+  private members: readonly OfficeShownPerson[] = [];
+  private dummies: readonly OfficeShownPerson[] = [];
   private links = new Map<string, Link>();
   private online: ReadonlySet<string> = new Set();
   private readonly stood = new Map<string, Stood>();
@@ -144,7 +147,9 @@ export class OfficePeople {
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
   /** 세울 수 있는 사람들(명단). 이름과 그림만 본다 — 정말 세울지는 통로의 소식이 정한다. */
-  sync(list: readonly OfficeShownPerson[]): void { this.list = list; }
+  sync(list: readonly OfficeShownPerson[]): void { this.members = list; this.list = this.dummies.length > 0 ? [...list, ...this.dummies] : list; }
+  /** 이 PC 의 화면에만 있는 시험용 인물들(domain/officeDummies.ts). 명단과 따로 받아 두어, 명단이 바뀌어도 남는다. */
+  syncDummies(list: readonly OfficeShownPerson[]): void { this.dummies = list; this.sync(this.members); }
 
   /** 통로의 소식 하나. 보이는 것이 달라질 수 있는 소식이면 true. */
   apply(event: OfficeLiveEvent): boolean {
@@ -196,11 +201,14 @@ export class OfficePeople {
   present(): OfficePlayPerson[] {
     if (this.links.size === 0) return [];
     const { me } = this.options.around(), here = this.here();
-    return this.list.flatMap(({ id }) => {
+    return this.list.flatMap(({ id, dummy }) => {
       const link = id === me ? undefined : here.get(id);
-      return link ? [{ u: id, ...officeRemoteAt(link.remote), seated: link.remote.told.k === 'c', plays: link.plays }] : [];
+      return link ? [{ u: id, ...officeRemoteAt(link.remote), seated: link.remote.told.k === 'c', plays: link.plays, ...(dummy ? { dummy } : {}) }] : [];
     });
   }
+
+  /** 그 접속에서 마지막으로 들은 소식. 모르는 접속이면 null. */
+  told(s: string): OfficeLiveMove | null { return this.links.get(s)?.remote.told ?? null; }
 
   /** 그 접속의 사람(계정 id)과 걷기 계산의 자리. 모르는 접속이면 null. */
   linked(s: string): { u: string; spot: { x: number; z: number; dir: OfficePlayPerson['dir'] } } | null {
