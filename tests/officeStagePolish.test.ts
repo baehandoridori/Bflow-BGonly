@@ -222,7 +222,7 @@ test('the stage: my character is the one seen through walls, and what is measure
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /this\.me = this\.scene\.addPerson\(drawn\.avatar, true\);/);
   // after the walls and doors have moved for this frame, with this frame's camera
-  const walls = stage.indexOf('this.scene.stepWalls(this.walker'), doors = stage.indexOf('this.scene.stepDoors([this.walker]'), through = stage.indexOf('this.scene.stepSeeThrough(this.me, camera)');
+  const walls = stage.indexOf('this.scene.stepWalls(this.walker'), doors = stage.indexOf('this.scene.stepDoors([this.walker, '), through = stage.indexOf('this.scene.stepSeeThrough(this.me, camera)');
   assert.ok(walls > 0 && doors > walls && through > doors, 'walls, doors, then the see-through picture');
   assert.ok(stage.indexOf('camera.updateMatrixWorld();') < through && stage.indexOf('camera.updateMatrixWorld();') > 0);
   // where my character is on screen (the seat screen grows out of it): a cell wide in the screen's left–right, whichever way the

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
+  OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
   officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey,
 } from '../src/features/office/domain/officeInput.ts';
 import { officeQuickTarget } from '../src/features/office/domain/officeInteract.ts';
@@ -113,7 +113,8 @@ test('who gets a key — one rule: what is open, then a field that uses keys its
   }
   // everything else is the stage's: a button that was just pressed or tabbed to (a tool, 'undo', the panel's opener), a link, the page, nothing
   for (const focused of [element('BUTTON'), element('A'), element('DIV'), element('BODY'), null, undefined]) assert.equal(officeKeyOwner(false, focused), 'stage');
-  // …which is safe because the stage takes none of the keys a button answers to: Enter and Space press the button and do nothing else, Tab moves on
+  // …which is safe because none of the stage's keys is one a button answers to: Space presses the button and does nothing else, Tab moves on.
+  // Enter is the one exception — it opens the chat, unless the button was picked with the keyboard (isOfficeChatKey, below)
   for (const code of ['Enter', 'NumpadEnter', 'Space', 'Tab']) {
     assert.equal(isOfficeMoveCode(code), false, code);
     assert.equal(officeEditKey({ code }), null, code);
@@ -126,6 +127,46 @@ test('who gets a key — one rule: what is open, then a field that uses keys its
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   assert.match(stage, /const owner = officeKeyOwner\(this\.open !== null, document\.activeElement as HTMLElement \| null\);\r?\n\s*if \(owner === 'open'\) \{/);
   assert.doesNotMatch(stage, /isOfficeTypingTarget\(/, 'no second answer to "whose key is it"');
+});
+
+test('Enter opens the chat, unless it is the button\'s: one picked with the keyboard keeps it, one left over from a mouse press does not', () => {
+  const PRESSABLE = /(^|,)button(,|$)/;
+  /** What has the focus: a button or a link (or something inside one), or not. */
+  const element = (tagName: string, pressable: boolean) => ({ tagName, closest: (selector: string) => (pressable && PRESSABLE.test(selector) ? {} : null) });
+  const enter = { code: 'Enter' };
+  // on the stage, on nothing, and after a button was pressed with the mouse
+  for (const [focused, byKeyboard] of [[element('DIV', false), true], [element('BODY', false), false], [null, true], [undefined, false], [element('BUTTON', true), false], [element('A', true), false]] as const) {
+    assert.equal(isOfficeChatKey(enter, focused, byKeyboard), true);
+  }
+  assert.equal(isOfficeChatKey({ code: 'NumpadEnter' }, null, false), true);
+  // tabbed to 'view' and pressed Enter: it opens the view
+  for (const focused of [element('BUTTON', true), element('A', true), element('SPAN', true)]) assert.equal(isOfficeChatKey(enter, focused, true), false);
+  // not while a Korean letter is being put together, not a held key, not with another key
+  for (const more of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) assert.equal(isOfficeChatKey({ ...enter, ...more }, null, false), false, JSON.stringify(more));
+  // and Space is never the stage's
+  for (const code of ['Space', 'Tab', 'KeyE', 'Escape']) assert.equal(isOfficeChatKey({ code }, null, false), false, code);
+});
+
+test('how a button got the focus is read as it gets it: the engine calls every focused button keyboard-picked as soon as any key is pressed', () => {
+  /** A button as Chromium 130 answers: what it says changes with the next key. */
+  const button = (visible: boolean) => { const one = { tagName: 'BUTTON', visible, asked: 0, matches: (selector: string) => { assert.equal(selector, ':focus-visible'); one.asked += 1; return one.visible; } }; return one; };
+  const pick = new OfficeFocusPick(), pressed = button(false), tabbed = button(true);
+  assert.equal(pick.byKeyboard(null), false);
+  pick.enter(pressed);
+  pressed.visible = true; // D to walk, or Enter itself
+  assert.equal(pick.byKeyboard(pressed), false);
+  // off to another program and back: the same place gets the focus again, and the engine says 'visible' now
+  pick.enter(pressed);
+  assert.deepEqual([pick.byKeyboard(pressed), pressed.asked], [false, 1]);
+  pick.enter(tabbed);
+  assert.equal(pick.byKeyboard(tabbed), true);
+  // away (nowhere) and back to the first with Tab: asked anew
+  pick.leave(); pick.enter(pressed);
+  assert.deepEqual([pick.byKeyboard(pressed), pressed.asked], [true, 2]);
+  // one nobody announced is asked when it is needed; one that cannot say counts as picked with the keyboard
+  assert.equal(pick.byKeyboard(button(false)), false);
+  assert.equal(pick.byKeyboard({ tagName: 'BUTTON', matches: () => { throw new Error('unknown pseudo-class'); } }), true);
+  assert.equal(pick.byKeyboard({ tagName: 'BUTTON' }), true);
 });
 
 test('a held decorating key acts once: undo, redo, turn, remove, cancel, pick all and copy are one press — one step, one save', () => {

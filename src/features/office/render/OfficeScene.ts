@@ -1237,6 +1237,14 @@ export class OfficeScene {
     for (const key of OFFICE_FRAME_KEYS) writeOfficePixelTexture(person.textures[key], frames[key]);
   }
 
+  /** 세워 둔 사람을 치운다: 장면에서 빼고, 그 사람의 그림 열두 장과 재질을 돌려준다(모두가 같이 쓰는 판과 그림자의 재질은 그대로다). */
+  removePerson(person: OfficePerson): void {
+    const ghosts = [person.mesh, person.through, person.throughGlass].filter((mesh): mesh is Mesh => mesh !== null);
+    this.actors.remove(person.shadow, ...ghosts);
+    const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...ghosts.map((mesh) => mesh.material as ShaderMaterial)];
+    for (const thing of things) if (this.owned.delete(thing)) thing.dispose();
+  }
+
   /**
    * 직접 그린 그림을 받는다(처음이거나, 편집기로 고쳤거나). 그 그림으로 놓아 둔 가구가 함께 바뀐다. 크기가 규격과 다르면 받지 않는다.
    * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다.

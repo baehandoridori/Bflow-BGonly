@@ -109,7 +109,8 @@ test('where nothing is in the way, standing up is where it always was', () => {
 
 test('the stage sits and stands by these rules, and a piece picked with the mouse gives the keys back to the stage', () => {
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /officeNearestOpenSeat\(this\.seats\(\), this\.walker\.x, this\.walker\.z, OFFICE_SEAT_REACH, \(seat\) => !officeSameRoom\(this\.grid, this\.walker, seat\)\)/);
+  // (…and a seat somebody else is sitting in now is passed over — tests/officePeopleStage.test.ts)
+  assert.match(stage, /officeNearestOpenSeat\(this\.seats\(\), this\.walker\.x, this\.walker\.z, OFFICE_SEAT_REACH, \(seat\) => !officeSameRoom\(this\.grid, this\.walker, seat\) \|\| /);
   assert.match(stage, /Math\.hypot\(this\.walker\.x - seat\.x, this\.walker\.z - seat\.z\) < OFFICE_SEAT_REACH && officeSameRoom\(this\.grid, this\.walker, seat\)/, 'my seat too');
   assert.match(stage, /officeStandSpot\(this\.grid, seat \?\? walker, step\)/);
   assert.doesNotMatch(stage, /officeNearestFree\(/, 'the stage never looks for a free cell past the walls');
