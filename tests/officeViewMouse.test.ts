@@ -260,5 +260,5 @@ test('saving: not while the button is held, once after the hand stops, along the
   // how it is used is written in one line in the panel, in the panel's own help style
   const panel = read('src/features/office/ui/OfficeViewPanel.tsx');
   assert.match(panel, /<p className="office-deco-help">\{OFFICE_VIEW_MOUSE_HELP\}<\/p>/);
-  for (const word of ['오른쪽 단추', '기울기', '휠', '거리', '가운데 단추', '처음으로']) assert.ok(OFFICE_VIEW_MOUSE_HELP.includes(word), word);
+  for (const word of ['오른쪽 끌기', '돌려 보기', '기울이기', '휠로 가까이, 멀리', '휠 버튼', '처음 모습']) assert.ok(OFFICE_VIEW_MOUSE_HELP.includes(word), word);
 });

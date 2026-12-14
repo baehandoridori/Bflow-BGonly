@@ -1759,7 +1759,7 @@ export class OfficeStage {
     } else if (this.wayPush !== 0) this.wayPush = 0;
     const cameFrom = this.space;
     this.pushRoom();
-    // 이동키로 걸어서 다른 공간으로 막 넘었으면, 그 키를 놓지 않는 동안 잠깐은 조금 늦게 누른 F 가 도로 들여보내지 않는다(안내 글도 쉰다).
+    // 이동키로 걸어서 다른 공간으로 막 넘었으면, 잠깐은 조금 늦게 누른 F 가 도로 들여보내지 않는다(안내 글도 쉰다).
     this.walkedThrough = officeWalkedThroughLeft(this.walkedThrough, this.space !== cameFrom, !seated && (input.x !== 0 || input.z !== 0), dt);
     // 같이 보는 사람들에게: 내가 하는 일이 앞서 알린 것과 달라졌을 때만 하나(이번 장의 걸음까지 계산한 값으로).
     const told = this.options.onMove ? this.reporter.update({ walker: this.walker, input, seat: this.seatId }, performance.now()) : null;
@@ -1855,6 +1855,8 @@ export class OfficeStage {
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
     if (others?.moving || talking) this.busy = true;
+    // 걸어서 막 넘은 문의 F 를 쉬는 시간도 흘러야 한다(키를 떼고 서 있어도). 쉬면 남은 시간이 멈춰 안내도 F 도 돌아오지 않는다.
+    if (this.walkedThrough > 0) this.busy = true;
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
