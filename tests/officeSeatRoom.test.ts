@@ -120,7 +120,8 @@ test('the stage sits and stands by these rules, and a piece picked with the mous
   assert.match(read('OfficeDecoPanel.tsx'), /<DecoChoices id=\{bodyId\} label=\{`\$\{item\.name\} 가구`\} items=\{item\.choices\} value=\{edit\.place\} onPick=\{\(place\) => store\.choose\(place\)\} \/>/);
   const kit = read('OfficeDecoKit.tsx');
   assert.match(kit, /className="office-deco-item" aria-pressed=\{value === item\.value\} onClick=\{\(event\) => \{ onPick\(item\.value\); settle\(event\); \}\}/);
-  assert.match(kit, /onKeyDown=\{\(event\) => officeRoveKeys\(event, cols\)\}/);
+  // (round four, 4-3: the columns are read from the grid as it stands — the panel can be wider — with the normal count to fall back on)
+  assert.match(kit, /onKeyDown=\{\(event\) => officeRoveKeys\(event, officeGridCols\(event\.currentTarget, cols\)\)\}/);
   assert.match(read('OfficeDecoBits.tsx'), /return \(event\) => \{ if \(event\.detail > 0\) settle\(\); \};/);
 });
 
