@@ -52,6 +52,7 @@ import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoF
 import { OFFICE_PANEL_SIZE_DEFAULT } from './domain/officePanelSize';
 import type { OfficePanelSize } from './domain/officePanelSize';
 import { officePanelSizeFromPrefs, saveOfficePanelSize } from './officePanelPrefs';
+import { saveOfficeNotesSeen } from './officePrefsWrite';
 import type { OfficeTurn } from './domain/officeTurn';
 import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
@@ -478,10 +479,7 @@ export default function OfficeView() {
     setNotesSeen(latestNote);
     // 설정 파일은 통째로 쓰므로, 지금 적힌 것을 읽어 이 값만 바꿔 쓴다. 쓰지 못해도 알리지 않는다(다음에 열 때 다시 적는다).
     // 사람이 누른 일이 아니라 스스로 적는 값이라, 있던 파일이 이번에 읽히지 않았으면 적지 않는다(다른 설정을 지우지 않게).
-    void loadPreferences().then((existing) => {
-      if (!existing && prefsExisted.current) return false;
-      return savePreferences({ ...(existing ?? {}), officeNotesSeen: { ...(existing?.officeNotesSeen ?? {}), [userId]: latestNote } });
-    }).catch(() => undefined);
+    void saveOfficeNotesSeen({ load: loadPreferences, save: savePreferences }, userId, latestNote, prefsExisted.current);
   }, [noticeOpen, prefsReady, userId, noticeState.status, latestNote]);
   const noticeFresh = useMemo(
     () => (prefsReady && !noticeOpen ? officeNotesFreshCount(noticeState.notes, notesSeen, userId) : 0),

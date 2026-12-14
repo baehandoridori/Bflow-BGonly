@@ -10,6 +10,7 @@
  *   - 직접 그린 그림 목록(arts)에 새 모양의 id 를 넣지 않는다 — 옛 버전이 그림 파일 전체를 거절한다.
  * 저장 형식을 건드리는 PR 은 새 모양으로 저장한 값을 아래 두 함수에 넣는 테스트를 둔다(tests/officeReleasedRead.test.ts).
  * 새 버전을 배포하면 그 버전의 파일을 한 벌 더 떠서 아래 목록에 더한다.
+ * v1.158.0 의 읽기 코드는 v1157 과 같다(두 파일 모두 글자 하나 다르지 않다 — 새로 뜨지 않는다).
  */
 import assert from 'node:assert/strict';
 import { parseOfficeSavedLayout as layout1154 } from '../fixtures/office/released/officeLayout.v1154.ts';

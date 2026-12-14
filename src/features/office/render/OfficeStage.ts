@@ -92,7 +92,7 @@ import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, 
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
-  officeVentAimed, officeVentInReach, officeVentName,
+  officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from '../domain/officeMove';
@@ -481,6 +481,8 @@ export class OfficeStage {
   private readonly skyColor = officeColor(OFFICE_SKY);
   /** 다른 공간으로 가는 문에 대고 걸은 시간(초). */
   private wayPush = 0;
+  /** 이동키로 걸어서 다른 공간으로 넘은 뒤, 그 문의 F 를 쉬는 남은 시간(초 — domain/officeInteract.ts 의 officeWalkedThroughLeft). */
+  private walkedThrough = 0;
   /** 방을 통째로 다시 지은 횟수(점검용). */
   private roomBuilds = 0;
   /** 자리 이름표의 층(도트 세계를 화면에 옮긴 뒤에 그 위에 그린다)과, 걸어 다니는 동안에도 보일지. */
@@ -1594,7 +1596,7 @@ export class OfficeStage {
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
-      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null,
+      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
     });
   }
 
@@ -1614,7 +1616,8 @@ export class OfficeStage {
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'way') this.passWay();
     // 걸어서 넘는 문 곁: 그 문을 지나 건너편 문 앞까지 걷는다(문 너머를 누른 것과 같은 길).
-    else if (action.type === 'walk') { const door = this.doorBeside(); if (door) this.walkTo(door.beyond.x, door.beyond.z); }
+    // 걸어가며 눌렀으면 누르고 있던 이동키를 비운다 — 남겨 두면 바로 다음 장에서 그 키가 길을 버려 F 가 아무 일도 하지 않는다.
+    else if (action.type === 'walk') { const door = this.doorBeside(); if (door && this.walkTo(door.beyond.x, door.beyond.z)) this.keys.clear(); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
   }
@@ -1748,7 +1751,10 @@ export class OfficeStage {
       this.wayPush = way && toward > 0 ? this.wayPush + dt : 0;
       if (this.wayPush >= OFFICE_WAY_PUSH_SECONDS) this.passWay();
     } else if (this.wayPush !== 0) this.wayPush = 0;
+    const cameFrom = this.space;
     this.pushRoom();
+    // 이동키로 걸어서 다른 공간으로 막 넘었으면, 그 키를 놓지 않는 동안 잠깐은 조금 늦게 누른 F 가 도로 들여보내지 않는다(안내 글도 쉰다).
+    this.walkedThrough = officeWalkedThroughLeft(this.walkedThrough, this.space !== cameFrom, !seated && (input.x !== 0 || input.z !== 0), dt);
     // 같이 보는 사람들에게: 내가 하는 일이 앞서 알린 것과 달라졌을 때만 하나(이번 장의 걸음까지 계산한 값으로).
     const told = this.options.onMove ? this.reporter.update({ walker: this.walker, input, seat: this.seatId }, performance.now()) : null;
     if (told) this.options.onMove?.(told);
@@ -1959,6 +1965,8 @@ export class OfficeStage {
   }
 
   private readonly onWheel = (event: WheelEvent): void => {
+    // 가운데 단추(휠)를 누르는 동안 휠이 같이 구른 것은 굴린 것이 아니다: 세면 '처음으로'가 한 칸 어긋난 거리에 선다. 본문 스크롤만 막는다.
+    if (event.buttons & 4) { event.preventDefault(); return; }
     // 걸어 다니는 동안의 휠은 시점의 거리다(아래의 '마우스 시점' 묶음). 꾸미는 동안에는 예전처럼 물러나기다(저장하지 않는다).
     if (!this.deco.getState().edit.on) { this.onViewWheel(event); return; }
     // 꾸미는 동안의 휠은 화면을 물러나게 한다(본문이 스크롤되지 않게).
@@ -2110,8 +2118,9 @@ export class OfficeStage {
     // 방향: 평소에는 손을 따라 어중간한 각도까지 그대로 그리고, 움직임 '최소'에서는 고른 방향으로 바로 넘어간다(그 사이를 그리지 않는다).
     this.turn = turn;
     this.yaw = this.yawGoal = drag.free ? at.yaw : turn;
-    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다.
-    this.snapCamera = true;
+    // 보는 점도 같은 장에 바로 붙인다 — 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다(막대 · 휠과 같다 —
+    // 마우스가 움직인 장에만 붙이면 나머지 장과 번갈아 어긋나 화면이 떤다).
+    if (this.focusSettled) this.snapCamera = true;
     // 기울기: 막대를 끄는 것과 같다(다음 장에 바로 그 기울기).
     if (tilted) { this.angleGoal = officeViewAngle(at.tilt, this.angleGoal.fov); this.snapAngle = true; }
     this.wake();

@@ -17,12 +17,16 @@ const named = (run: OfficeStageRun, name: string) => run.told.filter(([one]) => 
 const middle = (run: OfficeStageRun) => { run.press({ ...at, button: 1, buttons: 4 }); run.release({ ...at, button: 1 }); };
 
 test('let go of, the stage goes and stands in the nearest direction, and says so once, not as held', async () => {
-  for (const [quarters, turn] of [[0.7, 1], [0.3, 0], [-0.7, 3], [2.2, 2]]) {
+  // (just past the middle the walls are still the old direction's while the button is down — let go, it is the nearer one that counts)
+  for (const [quarters, turn] of [[0.7, 1], [0.3, 0], [0.55, 1], [-0.7, 3], [2.2, 2]]) {
     const run = await runOfficeStage();
     run.sweep(at, turned(quarters));
     assert.ok(Math.abs(view(run).yaw - quarters) < 1e-9, `the view is in the hand: ${view(run).yaw}`);
     assert.ok(named(run, 'mouse').every((one) => one[4] === true), 'while the button is down it is only shown, not saved');
+    assert.equal(named(run, 'mouse').at(-1)?.[2], Math.abs(quarters) > 0.6 ? turn : undefined, 'and the panel hears of the direction while the button is down');
+    assert.equal(run.canvas.captured, 1);
     run.release(turned(quarters));
+    assert.deepEqual([run.canvas.captured, run.canvas.style.cursor], [null, ''], 'the mouse is let go of, and its mark with it');
     run.frames(60);
     assert.deepEqual([view(run).turn, view(run).yaw], [turn, turn], `${quarters}: on one of the four, not in between`);
     assert.equal(run.dev.stats().turn.built, turn, 'the walls are that direction\'s');
@@ -54,13 +58,145 @@ test('while dragging: the view is wholly in the hand — nothing trails behind, 
   assert.deepEqual([run.dev.stats().space.builds, run.dev.stats().turn.built], [before + 1, 1]);
 });
 
+test('dragging while walking: the view goes on following me as it did — it does not shake between the frames the mouse moved in and the others, and it does not jump at the start', async () => {
+  /** How I move across the screen, frame by frame, while I walk to the right: the steps in pixels. */
+  const walk = async (held: (run: OfficeStageRun, frame: number) => void) => {
+    const run = await runOfficeStage({ viewNear: 2 });
+    run.dev.place(5, 9, 'R');
+    run.frames(60);
+    const across = () => { const { me } = run.dev.stats(); return run.dev.toClient(me.x, me.z).x; }, still = across();
+    run.glass.fire('keydown', { code: 'KeyD' });
+    run.frames(20);
+    const spots = [across()];
+    assert.ok(spots[0] > still + 20, `the view comes after me, a little behind: ${spots[0] - still}`);
+    for (let i = 0; i < 40; i++) { held(run, i); run.frames(1); spots.push(across()); }
+    assert.ok(run.dev.stats().me.x > 7, 'I really walked');
+    return { run, steps: spots.slice(1).map((x, i) => x - spots[i]) };
+  };
+  const turns = (steps: number[]) => { const seen = steps.filter((step) => Math.abs(step) > 0.5).map(Math.sign); return seen.filter((sign, i) => i > 0 && sign !== seen[i - 1]).length; };
+  const most = (steps: number[]) => Math.max(...steps.map(Math.abs));
+  const plain = await walk(() => {});
+  assert.equal(turns(plain.steps), 0);
+  // the hand goes slowly: the mouse is heard in every other frame (down, so that only the tilt changes)
+  const dragged = await walk((run, i) => { if (i === 0) run.press({ ...at, button: 2, buttons: 2 }); else if (i % 2) run.move({ x: at.x, y: at.y + 14 + i, buttons: 2 }); });
+  assert.ok(view(dragged.run).tilt > 55, 'and it really was dragged');
+  assert.equal(turns(dragged.steps), 0, 'I do not go back and forth on the screen');
+  assert.ok(most(dragged.steps) < most(plain.steps) + 3, `no jump: ${most(dragged.steps)} against ${most(plain.steps)}`);
+});
+
+test('the wheel turning a notch while it is pressed is not a notch: the middle button leaves the first view, not one step beside it', async () => {
+  // walking: pressed, a notch either way while it is down, let go
+  for (const deltaY of [100, -100]) {
+    const run = await runOfficeStage({ viewNear: 1 });
+    run.press({ ...at, button: 1, buttons: 4 });
+    run.stage.setViewNear(0);
+    assert.equal(run.wheel(deltaY, 4), true, 'the page does not scroll either');
+    run.release({ ...at, button: 1 });
+    run.frames(60);
+    assert.equal(view(run).near, 0, `${deltaY}`);
+    assert.equal(named(run, 'mouse').length, 0, 'nothing to keep');
+    // the next notch is an ordinary one — what came meanwhile was not put aside for it
+    run.wheel(deltaY / 4);
+    assert.equal(view(run).near, 0);
+    run.wheel(deltaY);
+    assert.equal(view(run).near, deltaY > 0 ? -1 : 1);
+  }
+  // decorating: the same for the steps away
+  const run = await runOfficeStage();
+  run.deco.setOn(true);
+  run.wheel(100);
+  assert.equal(view(run).zoom, 1);
+  run.press({ ...at, button: 1, buttons: 4 });
+  assert.equal(run.wheel(100, 4), true);
+  run.release({ ...at, button: 1 });
+  assert.equal(view(run).zoom, 0);
+  run.wheel(100);
+  assert.equal(view(run).zoom, 1);
+});
+
+test('the right-click menu: kept down once after a drag, wherever on the page the button was let go — and not after a plain press', async () => {
+  const run = await runOfficeStage(), menu = () => run.glass.fire('contextmenu').defaultPrevented;
+  assert.equal(menu(), false);
+  run.sweep(at, turned(0.7));
+  run.release(turned(0.7));
+  assert.equal(menu(), true, 'the one that belongs to the drag');
+  assert.equal(menu(), false, 'the next one is somebody else\'s');
+  run.press({ ...at, button: 2, buttons: 2 });
+  run.move({ x: at.x + 2, y: at.y, buttons: 2 });
+  run.release({ x: at.x + 2, y: at.y });
+  assert.equal(menu(), false, 'two pixels are a press');
+  // a drag whose menu never came: one that is opened later is not swallowed
+  run.sweep(at, turned(0.7));
+  run.release(turned(0.7));
+  run.frames(120);
+  run.glass.fire('keydown', { code: 'KeyD' });
+  run.frames(120);
+  assert.equal(menu(), false);
+  // gone with the stage: the window is not heard any more
+  run.sweep(at, turned(0.7));
+  run.release(turned(0.7));
+  run.stage.dispose();
+  assert.equal(menu(), false);
+  assert.deepEqual([run.canvas.heard(), run.glass.heard()], [[], []], 'nothing is listened to any more');
+});
+
+test('a press that has not moved yet holds nothing: when the view goes somewhere else meanwhile, the drag begins from there', async () => {
+  const run = await runOfficeStage();
+  run.press({ ...at, button: 2, buttons: 2 });
+  // E (told, so that it is kept) and a dial of the panel
+  run.glass.fire('keydown', { code: 'KeyE' });
+  assert.deepEqual(named(run, 'turn'), [['turn', 1]]);
+  run.stage.setViewAngle({ tilt: 64, fov: 26 }, true);
+  run.frames(60);
+  assert.deepEqual([view(run).yaw, view(run).tilt], [1, 64]);
+  run.move({ ...turned(0.3), buttons: 2 });
+  run.frames(1);
+  assert.ok(Math.abs(view(run).yaw - 1.3) < 1e-9, `from where it is now: ${view(run).yaw}`);
+  assert.equal(view(run).tilt, 64);
+});
+
+test('the wheel while the view is being dragged does nothing but keep the page still, and is not counted afterwards', async () => {
+  const run = await runOfficeStage();
+  run.sweep(at, turned(0.3));
+  assert.equal(run.wheel(-100, 2), true);
+  assert.equal(run.wheel(-50, 2), true);
+  assert.equal(view(run).near, 0);
+  run.release(turned(0.3));
+  run.frames(60);
+  run.wheel(-30);
+  assert.equal(view(run).near, 0);
+  run.wheel(-100);
+  assert.equal(view(run).near, 1);
+});
+
+test('the least motion: the distance is there at once, and a drag goes from one of the four directions to the next', async () => {
+  const run = await runOfficeStage({ reduceMotion: true });
+  run.wheel(-100);
+  run.frames(1);
+  assert.deepEqual(run.dev.stats().near, { near: 1, moving: false });
+  run.sweep(at, turned(0.4));
+  assert.equal(view(run).yaw, 0);
+  run.move({ ...turned(0.7), buttons: 2 });
+  run.frames(1);
+  assert.deepEqual([view(run).yaw, run.dev.stats().turn.moving], [1, false]);
+  // picked in the settings while it is still on its way: it is there with the next picture
+  const later = await runOfficeStage();
+  later.wheel(-100);
+  later.frames(1);
+  assert.equal(later.dev.stats().near.moving, true);
+  later.stage.setReduceMotion(true);
+  later.frames(1);
+  assert.equal(later.dev.stats().near.moving, false);
+});
+
 test('the distance: the stage begins at the one it is given, a notch goes all the way to the next one and is told, and then it rests', async () => {
   const plain = (await runOfficeStage()).dev.stats(), run = await runOfficeStage({ viewNear: 2 });
   assert.equal(run.dev.stats().near.near, 2);
   assert.equal(run.dev.stats().scale, plain.scale + 2);
-  run.wheel(-100);
+  run.wheel(-30);
+  run.wheel(-40);
   run.frames(1);
-  assert.equal(run.dev.stats().near.moving, true, 'smoothly');
+  assert.equal(run.dev.stats().near.moving, true, 'smoothly — and small rolls are added up');
   const draws = run.dev.stats().draws;
   run.frames(60);
   assert.deepEqual(run.dev.stats().near, { near: 3, moving: false });
@@ -91,6 +227,11 @@ test('a distance this window cannot show is cut at its end, and the stage tells 
   // a step from there counts from what is shown, and both are the same again
   run.stage.nearBy(-1);
   assert.deepEqual([told().at(-1), run.dev.stats().near.near], [end - 1, end - 1]);
+  // at the end another notch is nothing: not told, so not saved again either
+  run.wheel(-100);
+  const count = named(run, 'mouse').length;
+  run.wheel(-100);
+  assert.deepEqual([told().at(-1), named(run, 'mouse').length], [end, count]);
   // a distance this window can show is told as it is
   assert.deepEqual(named(await runOfficeStage({ viewNear: -1 }), 'near'), [['near', -1]]);
   // the panel writes that number; whether there is anything to bring back is still about the one that was picked
@@ -134,7 +275,7 @@ test('a field that keeps the focus keeps the mouse off too, for as long as that 
   run.frames(5);
   assert.equal(view(run).yaw, 0);
   run.release(turned(0.9));
-  assert.equal(run.canvas.fire('contextmenu').defaultPrevented, false);
+  assert.equal(run.glass.fire('contextmenu').defaultPrevented, false, 'nothing was dragged: the menu is as before');
   run.page.focused = { tagName: 'TEXTAREA' };
   middle(run);
   assert.equal(named(run, 'reset').length, 0);

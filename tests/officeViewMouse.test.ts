@@ -235,6 +235,7 @@ test('the stage: the wheel is the distance while walking and stepping back while
   assert.match(view, /const stepViewNear = useCallback\(\(step: -1 \| 1\) => stageRef\.current\?\.nearBy\(step\), \[\]\);/);
   assert.match(panel, /onClick=\{\(\) => onNear\(-1\)\}>멀리<\/button>/);
   assert.match(panel, /onClick=\{\(\) => onNear\(1\)\}>가까이<\/button>/);
+  assert.match(panel, /return near === 0 \? '기본' : near > 0 \? `가까이 \$\{near\}단계` : `멀리 \$\{-near\}단계`;/);
   // the middle button: the browser's scrolling mark is stopped at the press, and another button held with it does not count
   assert.match(press, /if \(event\.button !== 1\) return;\n\s*event\.preventDefault\(\);/);
   assert.match(press, /if \(!free \|\| this\.viewDrag \|\| this\.lost \|\| \(event\.buttons & ~4\)\) return;/);
@@ -249,6 +250,8 @@ test('the stage: the wheel is the distance while walking and stepping back while
 test('saving: not while the button is held, once after the hand stops, along the same way as the panel\'s dials', () => {
   const view = read('src/features/office/OfficeView.tsx');
   const at = view.indexOf('const keepViewMouse = useCallback('), keep = view.slice(at, view.indexOf('}, [saveViewAngle]);', at));
+  // the panel follows at once, and the next thing that is picked (or 'back to the first') starts from these
+  assert.match(keep, /viewAngleKept = angle;\n\s*setViewAngle\(angle\);\n\s*viewTurnKept = turn;\n\s*setViewTurn\(turn\);\n\s*viewNearKept = near;\n\s*setViewNear\(near\);/);
   assert.match(keep, /viewUnsaved\.current = \{ \.\.\.angle, turn, near \};/);
   assert.match(keep, /if \(viewTimer\.current !== null\) \{ window\.clearTimeout\(viewTimer\.current\); viewTimer\.current = null; \}\n\s*if \(!held\) viewTimer\.current = window\.setTimeout\(saveViewAngle, VIEW_SAVE_MS\);/);
   assert.doesNotMatch(keep, /saveOfficeView|savePreferences/);
