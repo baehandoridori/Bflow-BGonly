@@ -279,6 +279,22 @@ test('새로 온 사람에게 들려 있다고 한 번 더 알리면 이어 그�
   assert.deepEqual([a, b, c].map((pc) => pc.play.poseOf('b')), [null, null, null]);
 });
 
+test('막 들어온 사람에게 들린 사람의 알림이 든 사람의 모습보다 먼저 와도, 든 사람이 보이면 이어 그린다. 그사이 놓았거나 걸어갔으면 그리지 않는다', () => {
+  for (const end of ['none', 'let go', 'walked'] as const) {
+    const { pcs: [a, b, c], pass, lift, post } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10));
+    c.people.delete('a');
+    lift(0, 1);
+    pass(0.3);
+    assert.equal(c.play.poseOf('b'), null);
+    if (end === 'let go') { a.play.letGo(); post(); }
+    if (end === 'walked') c.hear({ from: 'b', move: { x: 6, z: 10, dir: 'R' }, going: true });
+    c.people.set('a', person('a', 5, 10));
+    pass(0.3);
+    assert.equal(c.play.poseOf('b')?.lift ?? 0, end === 'none' ? 1.3 : 0, end);
+    if (end === 'none') assert.equal(b.notes.length, 1);
+  }
+});
+
 test('가짜 소식: 남이 나를 들었다고 하거나, 들고 있지 않은 사람을 던지거나, 모르는 사람을 말하면 아무 일도 없다', () => {
   const { pcs: [a, b], words } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10));
   const fake = (from: string, deed: object) => { b.play.hear(from, parseOfficeDeed({ v: 1, ...deed })!); return b.play.step(1 / 60, false); };

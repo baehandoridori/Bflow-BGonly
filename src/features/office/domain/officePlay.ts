@@ -71,6 +71,11 @@ export class OfficePlay implements OfficePlayApi {
   private readonly ties = new Map<string, Tie>();
   private flights: Flight[] = [];
   private readonly falls = new Map<string, Fall>();
+  /**
+   * 둘 가운데 아직 보이지 않는 사람이 있어 미뤄 둔 '들렸다 · 손을 잡혔다'(보낸 사람마다 하나). 내가 막 들어온 때에는 들린 사람의 알림(greet)이
+   * 든 사람의 모습보다 먼저 올 수 있다. 둘이 다 보이면 그때 듣는다.
+   */
+  private readonly early = new Map<string, Extract<OfficeLiveDeed, { k: 'y' }>>();
   private fives: Array<{ a: string; b: string; age: number }> = [];
   /** 휘청하는 사람과 남은 세기(1 → 0). */
   private readonly shakes = new Map<string, number>();
@@ -85,7 +90,10 @@ export class OfficePlay implements OfficePlayApi {
   hear(from: string, deed: OfficeLiveDeed): void {
     if (deed.k !== 'a' && deed.k !== 'y' && deed.k !== 'l' && deed.k !== 't') return;
     const people = this.people(), me = this.options.world.me();
-    if (from === me || deed.to === from || !people.has(from) || !people.has(deed.to)) return;
+    if (from === me || deed.to === from) return;
+    this.early.delete(from);
+    if (deed.k !== 'a' && this.early.get(deed.to)?.to === from) this.early.delete(deed.to);
+    if (!people.has(from) || !people.has(deed.to)) { if (deed.k === 'y' && deed.ok) this.early.set(from, deed); return; }
     if (deed.k === 'a') this.asked(from, deed.a, deed.to, people);
     else if (deed.k === 'y') this.answered(from, deed, people);
     else if (deed.k === 'l') {
@@ -134,7 +142,14 @@ export class OfficePlay implements OfficePlayApi {
     if (ok && people.get(from)!.plays && people.get(to)!.plays) this.tie(a, to, from, people);
   }
 
+  /** 미뤄 둔 것 가운데 이제 둘이 다 보이는 것을 듣는다. */
+  private catchUp(): void {
+    const people = this.people();
+    for (const [from, deed] of [...this.early]) if (people.has(from) && people.has(deed.to)) this.hear(from, deed);
+  }
+
   moved(u: string, spot: Stand, going: boolean): void {
+    if (going) this.early.delete(u);
     const tie = this.ties.get(u), fall = this.falls.get(u);
     if (tie && going && tie.age > OFFICE_PLAY.late) this.ties.delete(u);   // 벌써 빠져나와 걷고 있다(들리기 바로 앞의 소식은 아니다)
     if (fall) {
@@ -230,7 +245,7 @@ export class OfficePlay implements OfficePlayApi {
     else if (this.pending) this.unask();
     for (const one of [...this.ties.values()]) this.part(one, people);
     for (const u of [...this.falls.keys()]) this.rise(u, people);
-    this.flights = []; this.fives = []; this.shakes.clear(); this.resting = 0;
+    this.flights = []; this.fives = []; this.shakes.clear(); this.early.clear(); this.resting = 0;
     this.refresh();
   }
 
@@ -238,6 +253,7 @@ export class OfficePlay implements OfficePlayApi {
 
   step(dt: number, reduce: boolean): { busy: boolean; changed: boolean } {
     this.reduce = reduce;
+    if (this.early.size > 0) this.catchUp();
     if (!this.lively() && this.drawn.size === 0) return { busy: false, changed: false };
     const people = this.people(), { say, note } = this.options;
     this.resting = Math.max(0, this.resting - dt);
