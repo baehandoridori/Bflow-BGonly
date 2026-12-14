@@ -252,6 +252,8 @@ export class Pc {
   unreadable: ('layout' | 'art')[] = [];
   /** The app dies right after this file is written. */
   dieAfter: 'layout' | 'art' | 'sync' | null = null;
+  /** Runs once, right after an office that came is on the screen: a hand quicker than the work that follows. */
+  quickHand: (() => void) | null = null;
   app: App | null = null;
   private readonly faults: Record<ServerCall, Fault[]> = { sync: [], scene_save: [], me_save: [] };
   private readonly held: (() => void)[] = [];
@@ -398,6 +400,8 @@ export class App {
           await saveOfficeDeco(files, { layout, mySeat: null }, this.desk.getState());
         }
         this.art.receive({ arts }); this.deco.replace({ layout, mySeat: null });
+        const hand = pc.quickHand;
+        pc.quickHand = null; hand?.();
       }),
       applyMe: (part, value) => inLine(async () => {
         const next = officeArtLibraryToSaved(this.art.library());
@@ -576,7 +580,8 @@ export async function randomDays(seed: number, steps: number, server?: (clock: W
       const { data } = officeArtLibraryToSaved(app.art.library()).arts.find((piece) => piece.id === id)!;
       drawn.set(data, `${id} (${which}, step ${step})`); hands = 1;
       log.push(`${which} draws ${id}, lays it and edits ${on} -> ${label}`);
-      if (app.dead) continue;
+      // it died with the drawing but without the new label: what is called by the old one now has work of its own in it
+      if (app.dead) { undone.delete(on); continue; }
       madeOn.set(label, on); counts.edits++;
       await app.edit(label);
     } else if (dice < 0.31) {

@@ -395,6 +395,7 @@ test('an unsent edit while another PC saved: asked, and nothing is sent while th
   assert.deepEqual([serverLabel(world), app.label(), diskLabel(pc)], ['theirs', 'mine', 'mine']);
   const saves = pc.count('scene_save');
   await app.edit('mine two');
+  assert.equal(app.state().save, 'stuck', 'it is not said to be on its way');
   await world.pass(5 * MINUTE);
   assert.equal(pc.count('scene_save'), saves);
   app.sync.choose('here');
@@ -403,6 +404,17 @@ test('an unsent edit while another PC saved: asked, and nothing is sent while th
   b.app.sync.signal();
   await world.pass(SECOND);
   assert.deepEqual([b.app.label(), b.app.state().ask], ['mine two', null], 'the other PC had no unsent work, so it follows');
+});
+
+test('a hand quicker than the rest of the work: what is changed the moment another office is on the screen is an edit, and goes up', async () => {
+  const { world, pc, app } = await together(), b = await another(world);
+  await saved(b.app, 'theirs');
+  pc.quickHand = () => { void app.edit('quick'); };
+  app.sync.signal();
+  await world.pass(SECOND);
+  assert.deepEqual([app.label(), app.state().ask, serverLabel(world)], ['quick', null, 'theirs']);
+  await world.pass(10 * SECOND);
+  assert.deepEqual([serverLabel(world), diskLabel(pc), app.state().save], ['quick', 'quick', 'saved']);
 });
 
 test('a server that was restored to an older day: both are kept, then the server\'s is taken', async () => {
