@@ -222,6 +222,8 @@ timed('붙기 전 · 내 이름이 프레즌스에 보이기 전 · 떨어진 �
   assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 1, z: 2, d: 'U', c: 'sofa-1' }, '마지막 자리로 올린다');
   live.send(go(2, [0, -1]));
   tick(5000);
+  live.presence({ [name(1)]: [hello('ann')] });
+  tick(5000);
   assert.equal(sent.length, 0, '받는 쪽이 아직 나를 모른다');
   live.presence({ [name(0)]: [{}], [name(1)]: [hello('ann')] });
   tick(0);
@@ -336,7 +338,7 @@ timed('예산 ④: 매 프레임 1분을 불러도 나간 것은 240 을 넘지 
   }
   const most = (ms: number) => Math.max(...app.times.map((from) => app.times.filter((at) => at >= from && at < from + ms).length));
   assert.equal(most(60_000), 240, '어느 1분을 잘라 보아도');
-  for (const ms of [1000, 5000]) assert.ok(most(ms) <= 12 + 8 * ms / 1000, `${ms / 1000}초에 ${most(ms)}건`);
+  for (const ms of [1000, 5000, 20_000]) assert.ok(most(ms) <= 12 + 8 * ms / 1000, `${ms / 1000}초에 ${most(ms)}건`);
   // 1분의 문이 열릴 때까지 막혀 있어도 마지막 것은 남아 있다가 하나만 나간다
   app.live.send(stand(950));
   tick(120_000);

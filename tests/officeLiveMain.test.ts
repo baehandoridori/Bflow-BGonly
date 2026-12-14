@@ -59,7 +59,7 @@ function fakeClient() {
     }
     async send(message: any) { (this.state === 'joined' ? this.sent : this.http).push(message); return 'ok'; }
     // ── 서버가 하는 일 ──
-    up() { this.state = 'joined'; this.say('SUBSCRIBED'); }
+    up() { if (this.state !== 'closed') this.state = 'joined'; this.say('SUBSCRIBED'); }
     drop(status: Exclude<Status, 'SUBSCRIBED'>) {
       this.state = 'errored';
       // 진짜 SDK 는 구독한 쪽에 알리기 전에 먼저 다시 붙기를 예약한다(RealtimeChannel 의 rejoinTimer).
@@ -224,6 +224,19 @@ timed('받기: 프레즌스 · 움직임 · 서버 신호가 화면으로 간다
   channel.hear('broadcast', 'office-chat-changed', {});
   channel.up();
   assert.equal(app.events.length, before);
+  // 새 채널에 붙은 뒤에도 마찬가지다
+  app.live.mainStatus('SUBSCRIBED');
+  await pass(60_000);
+  const next = app.client.last();
+  assert.notEqual(next, channel);
+  next.up();
+  await settle();
+  next.here({ ...next.presenceState(), aaaaaaaa: [ann] });
+  const now = app.events.length;
+  channel.hear('broadcast', 'm', { payload: { ...go(4), s: 'aaaaaaaa' } });
+  assert.equal(app.events.length, now);
+  next.hear('broadcast', 'm', { payload: { ...go(4), s: 'aaaaaaaa' } });
+  assert.equal(app.events.length, now + 1);
 });
 
 // ─── 떼는 때 ───
@@ -243,6 +256,10 @@ timed('가려지면 20초 뒤에 뗀다 · 그 안에 돌아오면 그대로이�
   await pass(60_000);
   assert.deepEqual([app.client.log, channel.sent.length], [['channel'], 2]);
   app.live.watch(null);
+  app.live.watch(null);
+  app.look({ ...AT, x: 6 });
+  await pass(60_000);
+  assert.deepEqual(app.client.log, ['channel'], '가려졌다는 말을 두 번 들었어도 돌아온 것은 한 번에 다 물린다');
   app.live.watch(null);
   await pass(19_999);
   assert.deepEqual(app.client.live(), [`bflow-office-${ROOM}`]);
@@ -497,6 +514,13 @@ timed('올리기에 실패하면 10초 뒤 한 번만 더 해 본다 — 뗀 뒤
   other.live.gone();
   await pass(60_000);
   assert.equal(other.client.last().tracked.length, 1);
+  // 답이 오기 전에 뗐다
+  other.look();
+  other.client.last().trackAnswer = 'error';
+  other.client.last().up();
+  other.live.gone();
+  await pass(60_000);
+  assert.deepEqual([other.client.channels.length, other.client.last().tracked.length], [2, 1]);
 });
 
 // ─── 앱을 켜 둔 사람 ───
@@ -518,6 +542,7 @@ timed('앱을 켜 둔 사람: 본 채널의 프레즌스에서 명단과 겹치�
   assert.deepEqual(app.of('online').at(-1).ids, [], '같이 있기가 꺼졌으면 아무도 그리지 않는다');
   app.change({ live: true });
   app.live.mainStatus('CLOSED');
+  app.live.mainPresence({ ...state, f: [meta('bob')] });
   assert.deepEqual(app.of('online').at(-1).ids, [], '본 채널이 끊기면 알 수 없다');
   app.live.watch(null);
   const before = app.events.length;
@@ -686,6 +711,8 @@ timed('하루의 수: 적지 못해도 던지지 않고 다음에 다시 적는�
   store.touch('me');
   await pass(60_000);
   assert.equal(JSON.parse(wrote[0]).sent, 3);
+  store.flush();
+  assert.equal(wrote.length, 1, '고친 것이 없으면 적지 않는다');
 });
 
 // ─── 배선 ───
