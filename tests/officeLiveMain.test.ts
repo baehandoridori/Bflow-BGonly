@@ -57,7 +57,8 @@ function fakeClient() {
       if (this.trackAnswer === 'ok') this.here({ ...this.people, [this.config.config.presence.key]: [{ presence_ref: 'r', ...payload }] });
       return this.trackAnswer;
     }
-    async send(message: any) { (this.state === 'joined' ? this.sent : this.http).push(message); return 'ok'; }
+    // 채널이 붙은 것으로 보여도 소켓이 닫히는 중이면 HTTP 로 간다(RealtimeChannel 의 _canPush).
+    async send(message: any) { (this.state === 'joined' && client.open ? this.sent : this.http).push(message); return 'ok'; }
     // ── 서버가 하는 일 ──
     up() { if (this.state !== 'closed') this.state = 'joined'; this.say('SUBSCRIBED'); }
     drop(status: Exclude<Status, 'SUBSCRIBED'>) {
@@ -71,8 +72,10 @@ function fakeClient() {
     hear(type: string, event: string, message: any) { for (const one of this.hears) if (one.type === type && one.event === event) one.work(message); }
     leave() { if (this.rejoin) clearTimeout(this.rejoin); this.state = 'closed'; this.say('CLOSED'); }
   }
-  return {
+  const client = {
     channels, log,
+    /** 소켓이 열려 있나. 채널들은 이것이 닫힌 것을 늦게 안다. */
+    open: true, realtime: { isConnected: () => client.open },
     last: () => channels.at(-1)!,
     /** 지금 붙어 있거나 붙으려 하는 것들. */
     live: () => channels.filter((one) => one.state !== 'closed').map((one) => one.name),
@@ -86,6 +89,7 @@ function fakeClient() {
     },
     async removeChannel(channel: Channel) { log.push('remove'); channel.leave(); return 'ok'; },
   };
+  return client;
 }
 
 /** 이미 풀린 약속들을 모두 흘려보낸다. 시계는 가짜여도 setImmediate 는 진짜다. */
@@ -207,6 +211,25 @@ timed('붙기 전과 뗀 뒤에는 하나도 보내지 않는다(SDK 는 붙지 
   await pass(5000);
   assert.equal(channel.http.length, 0);
   assert.deepEqual(channel.sent.map(({ payload }) => payload.x), [9]);
+});
+
+timed('선이 조용히 죽어 소켓이 닫히는 중이면, 채널이 아직 붙은 것으로 보여도 보내지 않는다 — 다시 붙을 때 그때의 자리로 올린다', async () => {
+  const app = await open(), channel = await app.enter();
+  app.live.move(go(1), 4);
+  await pass(1000);
+  app.client.open = false; // SDK 가 소켓을 닫기 시작했다. CHANNEL_ERROR 는 아직이다
+  for (let x = 2; x < 12; x++) { app.live.move(go(x), 4); await pass(200); }
+  assert.deepEqual([channel.state, channel.http.length, channel.sent.length], ['joined', 0, 1]);
+  app.live.mainStatus('CHANNEL_ERROR');
+  app.client.open = true;
+  app.live.mainStatus('SUBSCRIBED');
+  await pass(60_000);
+  const next = app.client.last();
+  next.up();
+  await settle();
+  assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 11, z: 0, d: 'R' }]);
+  app.live.move(go(12), 4);
+  assert.deepEqual(next.sent.map(({ payload }) => payload.x), [12]);
 });
 
 timed('받기: 프레즌스 · 움직임 · 서버 신호가 화면으로 간다 — 이미 뗀 채널이 늦게 하는 말은 듣지 않는다', async () => {
@@ -462,6 +485,73 @@ timed('묻는 사이에 본 채널이 또 끊기면 붙지 않는다 · 요청 �
   app.answer = () => true;
   await pass(60_000);
   assert.equal(app.client.live().length, 1);
+});
+
+/** 본 채널이 끊겼다가 1초 뒤 다시 붙어 있다. */
+const blink = async (app: any) => { app.live.mainStatus('CHANNEL_ERROR'); await pass(1000); app.live.mainStatus('SUBSCRIBED'); };
+
+timed('사무실이 붙을 때마다 본 채널까지 끊기면: 세 번만 다시 붙어 보고, 본 채널이 다시 붙어도 쉰다 — 주인이 다시 켜면 한 번 더', async () => {
+  const kills: [string, (app: any) => void][] = [
+    ['붙는 중에', () => {}],
+    ['붙자마자', (app) => app.client.last().up()],
+    ['사무실이 먼저 닫히고 바로 뒤따라', (app) => { app.client.last().up(); app.client.last().drop('CLOSED'); }],
+  ];
+  for (const [what, kill] of kills) {
+    const app = await open();
+    app.look();
+    for (let made = 1; made <= 4; made++) {
+      assert.equal(app.client.channels.length, made, what);
+      kill(app);
+      await pass(2000);
+      await blink(app);
+      await pass(120_000);
+    }
+    await pass(3_600_000);
+    assert.equal(app.client.channels.length, 4, `${what}: 더 붙지 않는다`);
+    await blink(app); // 이번에는 사무실과 상관없이 끊겼다
+    await pass(3_600_000);
+    app.live.watch(null);
+    app.look();
+    await pass(120_000);
+    assert.deepEqual([app.client.channels.length, app.client.live()], [4, []], `${what}: 본 채널이 다시 붙거나 나갔다 와도 쉰다`);
+    app.change({ live: false });
+    app.change({ live: true });
+    assert.equal(app.client.channels.length, 5, `${what}: 주인이 다시 켰다`);
+    kill(app);
+    await pass(2000);
+    await blink(app);
+    await pass(3_600_000);
+    assert.equal(app.client.channels.length, 5, `${what}: 한 번뿐이다`);
+  }
+});
+
+timed('사무실 탓이 아닌 끊김은 세지 않는다: 5분 넘게 붙어 있다가 · 사무실이 없을 때 · 떨어진 지 한참 뒤에 본 채널이 끊긴 것', async () => {
+  const app = await open();
+  app.look();
+  for (let made = 1; made <= 10; made++) {
+    assert.equal(app.client.channels.length, made, '5분 넘게 붙어 있었으면 몇 번이든 다시 붙는다');
+    app.client.last().up();
+    await pass(300_001);
+    await blink(app);
+    await pass(60_000);
+  }
+  app.client.last().drop('CHANNEL_ERROR');
+  await pass(9999);
+  assert.equal(app.client.channels.length, 11);
+  await pass(1);
+  assert.equal(app.client.channels.length, 12, '셈이 처음이라 10초 뒤다');
+  app.live.gone();
+  for (let i = 0; i < 10; i++) { await blink(app); await pass(1000); }
+  await pass(60_000);
+  app.look();
+  assert.equal(app.client.live().length, 1, '사무실이 붙어 있지 않을 때 끊긴 것은 상관없다');
+  // 사무실만 세 번을 다 쓰고(위에서 한 번 떨어졌다) 쉬던 중 한참 뒤에 본 채널이 끊겼다 → 본 채널이 다시 붙으면 해 본다
+  for (let i = 0; i < 3; i++) { app.client.last().drop('CHANNEL_ERROR'); await pass(60_000); }
+  const made = app.client.channels.length;
+  assert.deepEqual(app.client.live(), []);
+  await blink(app);
+  await pass(60_000);
+  assert.equal(app.client.channels.length, made + 1);
 });
 
 // ─── 프레즌스 호출 ───

@@ -8,6 +8,9 @@
  *  - 본 채널이 끊기면 바로 뗀다. 끄라는 말은 본 채널로 오므로 끊긴 동안에는 들을 수 없고, 초당 한도를 넘겨 함께 닫힌 것이면 본 기능이 먼저
  *    돌아올 자리를 내준다. 본 채널이 다시 붙어 60초를 버틴 뒤, 출입을 다시 물어 켜짐일 때만 붙는다.
  *  - 사무실 채널이 오류로 닫히면 10 · 30 · 60초 뒤 세 번만 다시 붙어 보고, 그다음은 본 채널이 다시 붙을 때까지 쉰다.
+ *  - 사무실이 붙은 지 5분이 안 됐을 때(붙는 중 포함) 본 채널까지 끊긴 것도 같은 셈에 넣는다. 그렇게 세 번을 다 쓰면 본 채널이 다시 붙어도 풀지
+ *    않는다 — 사무실이 붙는 것이 끊김의 까닭이면 풀 때마다 본 기능이 또 끊긴다(1분마다 끝없이). 출입이 꺼졌다 켜지거나(주인이 다시 켬) 방이
+ *    바뀌거나 앱을 다시 켜야 붙는다.
  *
  * 떼는 차례: 변수를 먼저 비우고 바로 removeChannel. SDK 는 오류 · 시간 초과 뒤 **같은 채널로 스스로 끝없이 다시 붙고**, removeChannel 은 그 채널의
  * 구독 콜백을 CLOSED 로 바로 부른다 — 남겨 두면 '세 번만'이 깨지고, 비우지 않고 부르면 그 CLOSED 를 새 끊김으로 잘못 센다.
@@ -44,7 +47,7 @@ const sameMark = (a: Mark | null, b: Mark | null): boolean => a !== null && b !=
 interface Link extends Mark { name: string; channel: RealtimeChannel; upAt: number | null; timer: ReturnType<typeof setTimeout> | null }
 
 export interface OfficeLiveChannelDependencies {
-  client: Pick<SupabaseClient, 'channel' | 'removeChannel'>;
+  client: Pick<SupabaseClient, 'channel' | 'removeChannel'> & { realtime: Pick<SupabaseClient['realtime'], 'isConnected'> };
   /** 지금의 출입과 방 이름(officeServerIpc.ts). 닫혔으면 null. */
   access(): OfficeRoomNow | null;
   /** 출입을 서버에 한 번 다시 묻는다. 물어보지 못했으면(요청 문이 막음) false. */
@@ -65,8 +68,8 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
   let watcher: Mark | null = null, listening = false;
   let link: Link | null = null, room: { userId: string; live: OfficeLiveRoom } | null = null;
   let hiding: ReturnType<typeof setTimeout> | null = null, joining: ReturnType<typeof setTimeout> | null = null, steadying: ReturnType<typeof setTimeout> | null = null;
-  /** 이 때까지는 붙지 않는다 · 오류로 떨어진 횟수 · 세 번을 다 써서 본 채널이 다시 붙기를 기다린다. */
-  let nextAt = -Infinity, fails = 0, resting = false;
+  /** 이 때까지는 붙지 않는다 · 떨어진 횟수와 마지막으로 떨어진 때 · 세 번을 다 써서 쉰다(본 채널이 다시 붙을 때까지 · 주인이 다시 켤 때까지). */
+  let nextAt = -Infinity, fails = 0, failedAt = -Infinity, resting: false | 'main' | 'owner' = false;
   /** 본 채널: 붙어 있나 · 믿고 따라 붙어도 되나 · 끊긴 적이 있나, 그리고 그 프레즌스. */
   let mainUp = false, mainReady = false, mainDropped = false, mainState: unknown = null;
   let lastName: string | null = null, toldOnline = '', closed = false;
@@ -81,8 +84,10 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
     room?.live.dispose();
     const live = new OfficeLiveRoom({
       me: userId, usage: deps.usage.of(userId), used: () => deps.usage.touch(userId), event: tell, now: deps.now, random: deps.random,
-      // 붙지 않은 채널로 보내면 SDK 가 HTTP 요청으로 바꿔 보낸다.
-      out: (payload) => { if (link && link.upAt !== null) link.channel.send({ type: 'broadcast', event: 'm', payload }).catch(() => { /* 다음 소식이 고친다 */ }); },
+      // 붙지 않은 채널로 보내면 SDK 가 HTTP 요청으로 바꿔 보낸다. 선이 조용히 죽으면 채널은 소켓이 닫힌 것을 늦게 안다 → 소켓도 본다.
+      out: (payload) => {
+        if (link && link.upAt !== null && deps.client.realtime.isConnected()) link.channel.send({ type: 'broadcast', event: 'm', payload }).catch(() => { /* 다음 소식이 고친다 */ });
+      },
     });
     room = { userId, live };
     return live;
@@ -151,15 +156,22 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
     log(`뗌: ${why}`, old.name);
   }
 
+  /** 떨어진 것을 센다(떼기 전에 부른다). 5분 넘게 붙어 있었으면 처음부터 센다. mine: 사무실 채널이 스스로 떨어졌나, 본 채널이 끊겨 떼는 것인가. */
+  function count(mine: boolean): void {
+    const at = clock(), proven = !!link && link.upAt !== null && at - link.upAt > OFFICE_LIVE_WAIT.proven;
+    if (proven) fails = 0;
+    if (proven && !mine) return; // 오래 잘 붙어 있다가 본 채널이 끊긴 것은 사무실 탓이 아니다
+    fails += 1;
+    failedAt = at;
+  }
+
   /** 사무실 채널이 스스로 떨어졌다(CHANNEL_ERROR · TIMED_OUT · CLOSED). */
   function lost(status: string): void {
-    const at = clock(), upAt = link?.upAt ?? null;
+    count(true);
     detach(status);
-    if (upAt !== null && at - upAt > OFFICE_LIVE_WAIT.proven) fails = 0;
-    const wait = OFFICE_LIVE_WAIT.again[fails];
-    fails += 1;
-    if (wait === undefined) resting = true;
-    else nextAt = Math.max(nextAt, at + wait);
+    const wait = OFFICE_LIVE_WAIT.again[fails - 1];
+    if (wait === undefined) resting = 'main';
+    else nextAt = Math.max(nextAt, failedAt + wait);
     settle();
   }
 
@@ -171,7 +183,7 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
     // 물어보지 못했다: 켜져 있는지 모르므로 붙지 않고 다음 60초에 다시 본다(요청 문이 막은 것이라 서버에는 가지 않는다).
     if (!asked) { steadying = setTimeout(() => void steady(), OFFICE_LIVE_WAIT.steady); return; }
     mainReady = true;
-    resting = false;
+    if (resting === 'main') resting = false;
     settle();
   }
 
@@ -245,6 +257,9 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
         mainUp = mainReady = false;
         mainDropped = true;
         mainState = null;
+        if (link) count(false);
+        // 사무실이 먼저 닫히고 곧바로 본 채널이 뒤따른 것도 함께 끊긴 것이다(새로 붙기까지 적어도 10초라 그 안이면 같은 일이다).
+        if (fails > OFFICE_LIVE_WAIT.again.length && clock() - failedAt < OFFICE_LIVE_WAIT.rest) resting = 'owner';
         detach('본 채널이 끊김');
       }
       settle();

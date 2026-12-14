@@ -251,10 +251,10 @@ export class OfficeLiveRoom {
   message(raw: unknown): void {
     if (this.s === null) return;
     this.count((usage) => { usage.received += 1; });
-    const at = this.time();
-    if (!this.heard.take(at) || !isRecord(raw) || typeof raw.s !== 'string') return;
-    const link = this.links.get(raw.s);
-    if (!link || !link.gate.take(at) || !isSmall(raw)) return;
+    if (!isRecord(raw) || typeof raw.s !== 'string') return;
+    const at = this.time(), link = this.links.get(raw.s);
+    // 아는 접속인지 → 그 접속의 몫 → 모두의 몫. 모두의 몫을 먼저 보면 쏟아지는 접속 하나가 다른 사람들의 움직임까지 막는다.
+    if (!link || !link.gate.take(at) || !this.heard.take(at) || !isSmall(raw)) return;
     const move = parseOfficeMove(raw);
     if (!move) return;
     link.at = move;

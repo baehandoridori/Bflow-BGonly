@@ -183,13 +183,30 @@ timed('받는 양: 한 접속은 1초에 12건, 모두 합쳐 1초에 100건', (
   for (let i = 0; i < 50; i++) app.live.message({ ...go(i), s: name(1) });
   assert.equal(app.of('move').length, 12);
   for (let i = 0; i < 12; i++) for (let s = 2; s <= 12; s++) app.live.message({ ...go(i), s: name(s) });
-  assert.equal(app.of('move').length, 12 + (100 - 50), '먼저 온 50건도 전체의 양을 쓴다');
+  assert.equal(app.of('move').length, 100, '제 몫을 넘겨 버려진 38건은 전체의 양을 쓰지 않는다');
   tick(999);
   app.live.message({ ...go(1), s: name(1) });
-  assert.equal(app.of('move').length, 62);
+  assert.equal(app.of('move').length, 100);
   tick(1);
   app.live.message({ ...go(1), s: name(1) });
-  assert.equal(app.of('move').length, 63);
+  assert.equal(app.of('move').length, 101);
+});
+
+timed('받는 양: 한 접속 · 명단 밖 · 모르는 이름이 초당 1,000건을 쏟아도 다른 사람의 움직임은 하나도 버려지지 않는다', () => {
+  for (const [what, flood] of [
+    ['한 접속', { ...go(1), s: name(1) }], ['명단 밖', { ...go(1), s: name(3) }], ['모르는 이름', { ...go(1), s: name(9) }], ['이름 없음', go(1)], ['어긋난 것', { s: name(1), v: 9 }],
+  ] as [string, unknown][]) {
+    const app = open({ [name(1)]: hello('ann'), [name(2)]: hello('bob'), [name(3)]: hello('stranger') });
+    for (let ms = 0; ms < 10_000; ms++) {
+      app.live.message(flood);
+      if (ms % 250 === 0) app.live.message({ ...go(ms / 250), s: name(2) });
+      tick(1);
+    }
+    const heard = (s: string) => app.of('move').filter((event) => event.s === s);
+    assert.deepEqual(heard(name(2)).map((event) => event.move.x), Array.from({ length: 40 }, (_, i) => i), what);
+    assert.equal(heard(name(1)).length, what === '한 접속' ? 120 : 0, `${what}: 쏟는 쪽은 1초에 12건까지`);
+    assert.equal(app.of('move').length, 40 + heard(name(1)).length, what);
+  }
 });
 
 timed('서버의 신호는 무엇이 바뀌었는지만 화면에 준다', () => {
