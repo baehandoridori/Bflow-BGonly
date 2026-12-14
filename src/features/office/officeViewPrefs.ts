@@ -14,6 +14,7 @@ import { parseOfficeNear, parseOfficeViewAngle } from './domain/officeCamera.ts'
 import type { OfficeViewAngle } from './domain/officeCamera.ts';
 import { parseOfficeTurn } from './domain/officeTurn.ts';
 import type { OfficeTurn } from './domain/officeTurn.ts';
+import { writeOfficePrefs } from './officePrefsWrite.ts';
 
 export interface OfficePrefsBridge<P extends object> {
   load(): Promise<P | null>;
@@ -43,18 +44,14 @@ export function officeNearFromPrefs(prefs: { officeView?: unknown } | null | und
  * 시점을 적는다. 썼으면 true. 다른 설정은 그대로 둔다. angle.turn 은 보는 방향, angle.near 는 거리 — 없거나 0 이면 그 칸을 적지 않는다.
  * existed: 사무실에 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 이번에 읽히지 않으면(잠깐의 읽기 실패) 적지 않고 false 를
  * 돌려준다 — 시점은 막대를 움직일 때마다 적는 값이라, 그때 시점만 든 설정으로 덮어쓰면 다른 개인 설정이 모두 사라진다.
- * 파일이 처음부터 없던 PC 에서는 시점만 든 설정을 새로 쓴다. 읽기 · 쓰기가 던져도 false 다.
+ * 파일이 처음부터 없던 PC 에서는 시점만 든 설정을 새로 쓴다. 읽기 · 쓰기가 던져도 false 다. 다른 저장과 겹치면 차례로 한다(officePrefsWrite.ts).
  */
-export async function saveOfficeView<P extends object>(bridge: OfficePrefsBridge<P>, angle: OfficeViewAngle & { turn?: OfficeTurn; near?: number }, existed = false): Promise<boolean> {
-  try {
-    const existing = await bridge.load();
-    if (!existing && existed) return false;
+export function saveOfficeView<P extends object>(bridge: OfficePrefsBridge<P>, angle: OfficeViewAngle & { turn?: OfficeTurn; near?: number }, existed = false): Promise<boolean> {
+  return writeOfficePrefs(bridge, existed, (existing) => {
     const view: { tilt: number; fov: number; turn?: OfficeTurn; near?: number } = { tilt: angle.tilt, fov: angle.fov };
     const turn = parseOfficeTurn(angle.turn), near = parseOfficeNear(angle.near);
     if (turn !== 0) view.turn = turn;
     if (near !== 0) view.near = near;
-    return await bridge.save({ ...(existing ?? {}), officeView: view } as P);
-  } catch {
-    return false;
-  }
+    return { ...(existing ?? {}), officeView: view } as P;
+  });
 }
