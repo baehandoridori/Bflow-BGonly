@@ -1,5 +1,5 @@
 /**
- * 시점 패널 — 사무실을 어떤 각도로 볼지 고른다: 미리 정한 시점 셋, 기울기 막대, 원근 막대, '처음으로'.
+ * 시점 패널 — 사무실을 어떤 각도와 거리로 볼지 고른다: 미리 정한 시점 셋, 돌려 보기, 거리, 기울기 막대, 원근 막대, '처음으로'.
  * 내 화면에만 먹고(방의 배치가 아니다), 고른 값은 이 PC 의 설정에 저장된다(OfficeView 가 맡는다).
  *
  * 막대를 끄는 동안에는 화면이 바로 따라온다(onChange 의 둘째 값 true). 미리 정한 시점과 '처음으로'는 부드럽게 옮겨 간다(false).
@@ -8,10 +8,13 @@
  *
  * 돌려 보기: 왼쪽 · 오른쪽으로 90도씩 네 방향(domain/officeTurn.ts). 무대에서는 Q · E 키다. 작은 나침반의 표시가 북쪽이 화면의
  * 어느 쪽인지 가리키고, 같은 것을 글로도 적는다(읽어 주는 것은 글이다). 표시는 움직이지 않고 바로 그쪽을 가리킨다 — 도는 것은
- * 사무실이다. '처음으로'는 시점과 방향을 함께 되돌린다.
+ * 사무실이다. '처음으로'는 시점과 방향, 거리를 함께 되돌린다.
+ *
+ * 거리: 모든 것이 함께 커지고 작아진다(원근은 가까운 것과 먼 것의 크기 차이다). 갈 수 있는 끝은 화면 크기에 따라 다르고 무대가 안다 —
+ * 단추는 한 단계를 청하기만 하고(onNear), 무대가 휠과 같은 길로 옮긴 뒤 그 값을 알려 온다.
  *
  * 마우스로도 같은 값을 바꾼다(무대에서 오른쪽 단추로 끌기 · 휠 · 가운데 단추 — domain/officeViewMouse.ts): 그때도 이 패널의 숫자 ·
- * 나침반 · 고른 줄이 바로 따라간다(OfficeView 가 같은 angle · turn 을 내려 준다). 쓰는 법은 '돌려 보기' 아래 한 줄로 적는다.
+ * 나침반 · 고른 줄이 바로 따라간다(OfficeView 가 같은 값을 내려 준다). 가운데 단추와 '처음으로'는 같은 함수다(onReset).
  */
 import { useId } from 'react';
 import { OFFICE_VIEW_DEFAULT, OFFICE_VIEW_FOV, OFFICE_VIEW_PRESETS, OFFICE_VIEW_TILT, officeViewPresetOf, officeViewSame } from '../domain/officeCamera';
@@ -26,9 +29,15 @@ interface OfficeViewPanelProps {
   angle: OfficeViewAngle;
   /** 보는 방향(오른쪽으로 90도씩 돌린 횟수). */
   turn: OfficeTurn;
+  /** 거리(기본에서 가까이 + · 멀리 - 간 단계). */
+  near: number;
   /** instant: 막대를 끄는 중이라 바로 그 시점으로(true), 아니면 부드럽게 옮겨 간다. */
   onChange: (next: OfficeViewAngle, instant: boolean) => void;
   onTurn: (next: OfficeTurn) => void;
+  /** 한 단계 가까이(1) · 멀리(-1). 끝에 닿아 있으면 무대가 아무 일도 하지 않는다. */
+  onNear: (step: -1 | 1) => void;
+  /** 처음으로: 기본 시점 · 처음 방향 · 기본 거리. */
+  onReset: () => void;
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지. 이것도 내 화면의 것이라 이 PC 에 저장된다. */
   seatNames: boolean;
   onSeatNames: (on: boolean) => void;
@@ -46,8 +55,13 @@ export function officeFovLabel(fov: number): string {
   return fov <= 0 ? '없음' : String(fov);
 }
 
-export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSeatNames, onSettle, onClose, covered = false }: OfficeViewPanelProps) {
-  const id = useId(), picked = officeViewPresetOf(angle), isDefault = officeViewSame(angle, OFFICE_VIEW_DEFAULT) && turn === 0;
+/** 거리의 값을 읽는 글. */
+export function officeNearLabel(near: number): string {
+  return near === 0 ? '기본' : near > 0 ? `가까이 ${near}단계` : `멀리 ${-near}단계`;
+}
+
+export function OfficeViewPanel({ angle, turn, near, onChange, onTurn, onNear, onReset, seatNames, onSeatNames, onSettle, onClose, covered = false }: OfficeViewPanelProps) {
+  const id = useId(), picked = officeViewPresetOf(angle), isDefault = officeViewSame(angle, OFFICE_VIEW_DEFAULT) && turn === 0 && near === 0;
   // Esc 로 닫는다(막대나 단추에 포커스가 있어도 — 이 패널 안에는 Esc 를 따로 쓰는 것이 없다). 보드나 내 자리 화면이 위에 열려 있는
   // 동안에는 듣지 않는다: Esc 는 가장 안쪽 것부터 닫는다(그것이 닫힌 뒤의 Esc 가 이 패널을 닫는다).
   useOfficePanelEsc(onClose, covered);
@@ -78,6 +92,15 @@ export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSe
           <button type="button" className="office-deco-btn" aria-keyshortcuts="Q" onClick={() => onTurn(officeTurn(turn - 1))}>왼쪽으로 <kbd>Q</kbd></button>
           <button type="button" className="office-deco-btn" aria-keyshortcuts="E" onClick={() => onTurn(officeTurn(turn + 1))}>오른쪽으로 <kbd>E</kbd></button>
         </div>
+      </section>
+      <section aria-labelledby={`${id}-near`}>
+        <DecoHead id={`${id}-near`} title="거리">
+          <span className="office-view-north" role="status">{officeNearLabel(near)}</span>
+        </DecoHead>
+        <div className="office-deco-row office-view-turn">
+          <button type="button" className="office-deco-btn" onClick={() => onNear(-1)}>멀리</button>
+          <button type="button" className="office-deco-btn" onClick={() => onNear(1)}>가까이</button>
+        </div>
         <p className="office-deco-help">{OFFICE_VIEW_MOUSE_HELP}</p>
       </section>
       <section aria-labelledby={`${id}-dials`}>
@@ -107,12 +130,7 @@ export function OfficeViewPanel({ angle, turn, onChange, onTurn, seatNames, onSe
           <p className="office-deco-help">클수록 가까운 것이 크게 보입니다.</p>
         </div>
         <div className="office-deco-row office-view-foot">
-          <button
-            type="button" className="office-deco-btn" aria-disabled={isDefault}
-            onClick={() => { if (!isDefault) onChange({ ...OFFICE_VIEW_DEFAULT }, false); if (turn !== 0) onTurn(0); }}
-          >
-            처음으로
-          </button>
+          <button type="button" className="office-deco-btn" aria-disabled={isDefault} onClick={onReset}>처음으로</button>
         </div>
       </section>
       {/* 보기 옵션: 자리 이름표. 꾸미기 패널과 같은 부품이다(ui/OfficeDecoKit.tsx). 마우스로 고르면 포커스를 무대에 돌려준다. */}

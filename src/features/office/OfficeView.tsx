@@ -52,7 +52,7 @@ import { OFFICE_DECO_NOTES, loadOfficeDeco, saveOfficeDeco } from './officeDecoF
 import type { OfficeTurn } from './domain/officeTurn';
 import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesFromPrefs, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
-import { officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
+import { officeNearFromPrefs, officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
@@ -91,6 +91,8 @@ const VIEW_SAVE_MS = 400;
 let viewAngleKept: OfficeViewAngle | null = null;
 /** 이 실행에서 마지막으로 본 방향(오른쪽으로 90도씩 돌린 횟수). */
 let viewTurnKept: OfficeTurn | null = null;
+/** 이 실행에서 마지막으로 본 거리(기본에서 가까이 + · 멀리 - 간 단계). */
+let viewNearKept: number | null = null;
 /** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
 let calendarPrimedFor: string | null = null;
 
@@ -204,8 +206,12 @@ export default function OfficeView() {
   const [viewTurn, setViewTurn] = useState<OfficeTurn>(() => viewTurnKept ?? 0);
   const viewTurnRef = useRef(viewTurn);
   viewTurnRef.current = viewTurn;
-  /** 아직 저장하지 않은 시점(과 방향)과, 그것을 저장할 때를 기다리는 타이머. */
-  const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn }) | null>(null);
+  // 거리(기본에서 가까이 + · 멀리 - 간 단계). 시점 · 방향과 함께 이 PC 에 기억한다.
+  const [viewNear, setViewNear] = useState(() => viewNearKept ?? 0);
+  const viewNearRef = useRef(viewNear);
+  viewNearRef.current = viewNear;
+  /** 아직 저장하지 않은 시점(과 방향 · 거리)과, 그것을 저장할 때를 기다리는 타이머. */
+  const viewUnsaved = useRef<(OfficeViewAngle & { turn: OfficeTurn; near: number }) | null>(null);
   const viewTimer = useRef<number | null>(null);
   useEffect(() => {
     let alive = true;
@@ -231,6 +237,10 @@ export default function OfficeView() {
         viewTurnKept = turn;
         setViewTurn(turn);
         stageRef.current?.setViewTurn(turn, true);
+        const near = officeNearFromPrefs(prefs);
+        viewNearKept = near;
+        setViewNear(near);
+        stageRef.current?.setViewNear(near, true);
       }
       setPrefsReady(true);
     });
@@ -275,7 +285,7 @@ export default function OfficeView() {
     setViewAngle(next);
     stageRef.current?.setViewAngle(next, instant);
     // (방향은 이 실행에서 마지막으로 고른 값으로: '처음으로'는 시점과 방향을 잇달아 바꾼다 — 그 사이에 화면은 아직 다시 그려지지 않았다.)
-    viewUnsaved.current = { ...next, turn: viewTurnKept ?? viewTurnRef.current };
+    viewUnsaved.current = { ...next, turn: viewTurnKept ?? viewTurnRef.current, near: viewNearKept ?? viewNearRef.current };
     if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
     viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
@@ -283,7 +293,7 @@ export default function OfficeView() {
   const keepViewTurn = useCallback((next: OfficeTurn) => {
     viewTurnKept = next;
     setViewTurn(next);
-    viewUnsaved.current = { ...(viewAngleKept ?? viewAngleRef.current), turn: next };
+    viewUnsaved.current = { ...(viewAngleKept ?? viewAngleRef.current), turn: next, near: viewNearKept ?? viewNearRef.current };
     if (viewTimer.current !== null) window.clearTimeout(viewTimer.current);
     viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
@@ -293,24 +303,30 @@ export default function OfficeView() {
     keepViewTurn(next);
   }, [keepViewTurn]);
   /**
-   * 마우스로 시점을 바꿨다(무대가 알린다 — 오른쪽 단추로 끌기 · 휠): 패널의 표시가 바로 따라가고, 저장은 시점과 같은 길로 한 번 한다.
-   * 끄는 동안(held)에는 적지 않고, 손을 뗀 뒤(휠은 굴리기를 멈춘 뒤) VIEW_SAVE_MS 가 지나면 적는다.
+   * 마우스로 시점을 바꿨다(무대가 알린다 — 오른쪽 단추로 끌기 · 휠 · 패널의 거리 단추): 패널의 표시가 바로 따라가고, 저장은 시점과
+   * 같은 길로 한 번 한다. 끄는 동안(held)에는 적지 않고, 손을 뗀 뒤(휠은 굴리기를 멈춘 뒤) VIEW_SAVE_MS 가 지나면 적는다.
    */
-  const keepViewMouse = useCallback((angle: OfficeViewAngle, turn: OfficeTurn, held: boolean) => {
+  const keepViewMouse = useCallback((angle: OfficeViewAngle, turn: OfficeTurn, near: number, held: boolean) => {
     viewAngleKept = angle;
     setViewAngle(angle);
     viewTurnKept = turn;
     setViewTurn(turn);
-    viewUnsaved.current = { ...angle, turn };
+    viewNearKept = near;
+    setViewNear(near);
+    viewUnsaved.current = { ...angle, turn, near };
     if (viewTimer.current !== null) { window.clearTimeout(viewTimer.current); viewTimer.current = null; }
     if (!held) viewTimer.current = window.setTimeout(saveViewAngle, VIEW_SAVE_MS);
   }, [saveViewAngle]);
-  /** 시점을 처음으로(무대의 가운데 단추): 시점 패널의 '처음으로'와 같은 값을 같은 길로 — 기본 시점으로 부드럽게, 방향도 처음 방향으로. */
+  /** 시점 패널의 거리 단추: 휠 한 칸과 같은 길이다(무대가 옮기고 keepViewMouse 로 알려 온다). */
+  const stepViewNear = useCallback((step: -1 | 1) => stageRef.current?.nearBy(step), []);
+  /** 시점을 처음으로(시점 패널의 '처음으로' · 무대의 가운데 단추가 같은 길이다): 기본 시점으로 부드럽게, 방향과 거리도 처음으로. */
   const resetView = useCallback(() => {
-    const back = officeViewReset(viewAngleKept ?? viewAngleRef.current, viewTurnKept ?? viewTurnRef.current);
+    const angle = viewAngleKept ?? viewAngleRef.current, turn = viewTurnKept ?? viewTurnRef.current;
+    const back = officeViewReset(angle, turn, viewNearKept ?? viewNearRef.current);
     if (back.angle) changeViewAngle(back.angle, false);
     if (back.turn !== null) changeViewTurn(back.turn);
-  }, [changeViewAngle, changeViewTurn]);
+    if (back.near !== null) { stageRef.current?.setViewNear(back.near); keepViewMouse(back.angle ?? angle, back.turn ?? turn, back.near, false); }
+  }, [changeViewAngle, changeViewTurn, keepViewMouse]);
   // 사무실을 나갈 때 아직 저장하지 않은 시점이 있으면 기다리지 않고 저장한다.
   useEffect(() => saveViewAngle, [saveViewAngle]);
   /** 막대를 마우스로 끌고 놓으면 포커스를 무대로 돌려준다(바로 WASD 로 걸을 수 있게). */
@@ -479,7 +495,7 @@ export default function OfficeView() {
       stage = new OfficeStage(host, {
         deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
         // 마우스로 시점 조작: 오른쪽 단추로 끌기 · 휠은 값을 알려 오고, 가운데 단추는 '처음으로'를 청한다.
-        onViewMouse: keepViewMouse, onViewReset: resetView,
+        viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewReset: resetView,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
@@ -628,7 +644,7 @@ export default function OfficeView() {
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} onClose={closeMyDesk} />
       )}
       {viewOpen && (
-        <OfficeViewPanel angle={viewAngle} turn={viewTurn} onChange={changeViewAngle} onTurn={changeViewTurn}
+        <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}
         />
       )}
