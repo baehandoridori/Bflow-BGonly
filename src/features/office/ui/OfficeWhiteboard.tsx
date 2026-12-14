@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { LiveList, LiveMap, LiveObject } from '@liveblocks/client';
-import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useErrorListener, useStatus, useUpdateMyPresence } from '@liveblocks/react';
+import { ClientSideSuspense, LiveblocksProvider, RoomProvider, useErrorListener, useOthers, useStatus, useUpdateMyPresence } from '@liveblocks/react';
 import { CursorsOverlay, useCursorUpdater } from '@/components/widgets/whiteboard/CursorsOverlay';
 import { LiveWhiteboardSync } from '@/components/widgets/whiteboard/LiveWhiteboardSync';
 import type { LiveWhiteboardPicture } from '@/components/widgets/whiteboard/LiveWhiteboardSync';
@@ -40,6 +40,7 @@ import type { OfficeSnapshotInfo, OfficeWhiteboardMode } from '@/shared/officeBo
 import { canSaveWhiteboardCopy, whiteboardRefusalText } from '@/shared/whiteboardLive';
 import type { WhiteboardData, WhiteboardStroke } from '@/types/whiteboard';
 import { createUuid } from '@/utils/createUuid';
+import { OFFICE_BOARD_TIME_EVERY_MS, noteOfficeBoardTime } from '../domain/officeBoardTime';
 import { isOfficeTextEntry } from '../domain/officeInput';
 import {
   EMPTY_OFFICE_WB_HISTORY, OFFICE_LEGACY_PEN, OFFICE_WB_PAGE, officeDefaultPen, officeWbApply, officeWbHistoryPush, officeWbHistoryRedo, officeWbHistorySwap,
@@ -546,6 +547,22 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   );
 }
 
+/**
+ * 이 보드에 다른 사람이 함께 있는 동안의 시간을 이 PC 에 적는다(시험 계기 ui/OfficeMeter.tsx 가 보인다). 이미 붙은 방의 사람 수만 본다 —
+ * 새 연결도, 보내는 것도 없다. 따로 둔 까닭: 사람이 들고 날 때 그림판까지 다시 그리지 않게.
+ */
+function TogetherTime(): null {
+  const together = useOthers((others) => others.length) > 0;
+  useEffect(() => {
+    if (!together) return undefined;
+    let from = Date.now();
+    const note = () => { const now = Date.now(); noteOfficeBoardTime(window.localStorage, from, now); from = now; };
+    const timer = window.setInterval(note, OFFICE_BOARD_TIME_EVERY_MS);
+    return () => { window.clearInterval(timer); note(); };
+  }, [together]);
+  return null;
+}
+
 /** 같이 그리는 방 안의 그림판(기존 화이트보드의 공유 탭과 같은 다리와 커서를 쓴다). */
 function LiveArea({ engine, userId, userName, view, canvas, canvasRef, onRoomPicture }: {
   engine: WhiteboardEngine; userId: string; userName: string; view: OfficeWbView | null; canvas: OfficeWhiteboardCanvasProps; canvasRef: RefObject<OfficeWhiteboardCanvasHandle>;
@@ -573,6 +590,7 @@ function LiveArea({ engine, userId, userName, view, canvas, canvasRef, onRoomPic
           {status === 'connecting' ? '연결 중…' : status === 'reconnecting' ? '다시 연결하는 중…' : refusal ?? '연결이 끊겼어요. 닫았다가 다시 열어 주세요.'}
         </p>
       )}
+      <TogetherTime />
       <LiveWhiteboardSync engine={engine} userId={userId} userName={userName} onRoomPicture={onRoomPicture} />
       <OfficeWhiteboardCanvas
         ref={canvasRef}
