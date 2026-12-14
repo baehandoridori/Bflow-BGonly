@@ -940,12 +940,16 @@ test('a guest gets the office from the server and never touches the layout file'
   await world.pass(10 * SECOND);
   const { pc, app } = await guestOf(world);
   assert.deepEqual([app.state().phase, app.label(), app.layout().rooms[0].pattern?.art, app.state().upload, app.state().save], ['ready', 'one', art, 'off', 'none']);
+  // the gate in main lets the first read through later than the re-reads, and knows it by this number
+  const held = () => (pc.sent('sync').at(-1)![0] as { scene: number }).scene;
+  assert.equal(held(), 0);
   assert.deepEqual([...app.state().people.keys()], [OWNER]);
   assert.deepEqual(app.state().people.get(OWNER)!.desk!.items.length, 2);
   await saved(owner, 'two');
   app.sync.signal();
   await world.pass(SECOND);
   assert.equal(app.label(), 'two');
+  assert.ok(held() > 0, 'a re-read says what it already has');
   await putOn(app, MUG);
   await world.pass(DESK_WAIT);
   assert.deepEqual(deskOf(world, GUEST), ['mug']);
