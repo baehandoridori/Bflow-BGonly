@@ -12,9 +12,10 @@ import type { OfficeArtChange, OfficeArtLibrary } from '../src/features/office/d
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
 import {
-  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskItem,
-  officeDeskItemSteps, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
-  officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens,
+  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
+  officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
+  officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens, officeOtherDeskViews, officeOtherDesksFromSame, officePersonDeskSame,
+  officePropsWithDesks,
 } from '../src/features/office/domain/officeDeskTop.ts';
 import { officeFurniture, officePropPoint, officePropTop } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
@@ -675,4 +676,93 @@ test('the picture of the desk in the panel: taken with the furniture\'s own way 
     assert.ok(shot.ox > 0 && shot.ox < shot.pixels.w && shot.oy > 0 && shot.oy <= shot.pixels.h, `${kind}: stands on its origin`);
   }
   assert.equal(officeSketchShot(() => undefined, { cell: 64 }), null);
+});
+
+// ─── Round 4, A6: other people's desks ───
+
+const ownedBy = (id: string, x: number, z: number, owner?: string, rot: OfficeProp['rot'] = 0): OfficeProp => ({ ...chair(id, x, z, rot), ...(owner ? { seat: { owner } } : {}) });
+const mugAt = (x: number): OfficeMyDesk => ({ items: [{ kind: 'mug', x, z: 4 }] });
+
+test('a drawn thing is called by its owner too: mine by the name in the file, theirs with their id before it', () => {
+  assert.deepEqual([officeDeskArtKey(null, 'drawn-1'), officeDeskArtKey('user-2', 'drawn-1'), officeDeskArtKey('user-3', 'drawn-1')], ['drawn-1', 'user-2/drawn-1', 'user-3/drawn-1']);
+  assert.deepEqual([officeDeskArtKey('user-2', 'mug'), officeDeskArtKey(null, 'mug')], ['mug', 'mug'], 'a ready-made thing is the same whoever put it there');
+  for (const [key, kind] of [['drawn-1', 'drawn-1'], ['user-2/drawn-12', 'drawn-12'], ['a/b/drawn-3', 'drawn-3'], ['mug', null], ['user-2/mug', null], ['drawn-0', null], ['drawn-1/mug', null]] as const) {
+    assert.equal(officeDeskArtKind(key), kind, key);
+  }
+  assert.equal(officeDeskItem(officeDeskArtKind('user-2/drawn-12')), officeDeskItem('drawn-12'), 'size and place go by the name in the file');
+});
+
+test('everyone\'s things stand on the desk in front of the chair that is theirs, and go along when the chair does', () => {
+  const props = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2), ownedBy('c2', 6, 3, 'u2'), desk('d3', 10, 2), ownedBy('c3', 10, 3)];
+  const people = [{ id: 'u2', mine: { items: [{ kind: 'drawn-1', x: 0, z: 4 }], look: { screens: 3 } } }, { id: 'u1', mine: mugAt(2) }, { id: 'nobody', mine: mugAt(0) }];
+  const views = officeOtherDeskViews({ people, props, taken: null, grid: null });
+  assert.deepEqual(views.map((view) => [view.person, view.desk.id, view.screens, view.items.map((item) => item.kind)]), [['u1', 'd1', 1, ['mug']], ['u2', 'd2', 3, ['u2/drawn-1']]]);
+  // place and size are the rule my own desk has
+  assert.deepEqual({ ...views[1].items[0], kind: 'drawn-1' }, officeMyDeskView(props, 'c2', people[0].mine)!.items[0]);
+  // u2 is given the third chair: the things are on the third desk, the second is bare
+  const moved = props.map((prop) => (prop.id === 'c2' ? chair('c2', 6, 3) : prop.id === 'c3' ? ownedBy('c3', 10, 3, 'u2') : prop));
+  assert.deepEqual(officeOtherDeskViews({ people, props: moved, taken: null, grid: null }).map((view) => [view.person, view.desk.id]), [['u1', 'd1'], ['u2', 'd3']]);
+  // a chair that faces no desk, an owner who is not among them, nobody at all
+  assert.deepEqual(officeOtherDeskViews({ people, props: [desk('d1', 2, 2), ownedBy('c1', 2, 6, 'u1')], taken: null, grid: null }), []);
+  assert.deepEqual(officeOtherDeskViews({ people: [], props, taken: null, grid: null }), []);
+  // only a chair is a seat: an owner written on something else says nothing, and does not stand in the way of the chair
+  const odd = [{ ...desk('d9', 9, 9), seat: { owner: 'u1' } }, desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1')];
+  assert.deepEqual(officeOtherDeskViews({ people, props: odd.slice(0, 2), taken: null, grid: null }), []);
+  assert.deepEqual(officeOtherDeskViews({ people, props: odd, taken: null, grid: null }).map((view) => view.desk.id), ['d1']);
+  // one person, one seat: the first of the chairs written as theirs
+  const twice = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2), ownedBy('c2', 6, 3, 'u1')];
+  assert.deepEqual(officeOtherDeskViews({ people, props: twice, taken: null, grid: null }).map((view) => view.desk.id), ['d1']);
+});
+
+test('two at one desk: mine first, then the chair that comes first in the layout — whatever stands on it', () => {
+  // a desk between two chairs: u1 below it, u2 above it
+  const props = [desk('d', 4, 4), ownedBy('below', 4, 5, 'u1'), ownedBy('above', 4, 3, 'u2', 2)];
+  const of = (people: { id: string; mine: OfficeMyDesk | null }[], order = props, taken: string | null = null) => officeOtherDeskViews({ people, props: order, taken, grid: null }).map((view) => [view.person, view.items.length]);
+  const both = [{ id: 'u2', mine: mugAt(0) }, { id: 'u1', mine: mugAt(3) }];
+  assert.ok(officeMyDeskView(props, 'below', null) && officeMyDeskView(props, 'above', null), 'both chairs face the desk');
+  assert.deepEqual(of(both), [['u1', 1]]);
+  assert.deepEqual(of(both, [props[0], props[2], props[1]]), [['u2', 1]], 'the other order, the other person');
+  assert.deepEqual(of(both, props, 'd'), [], 'and nobody\'s when it is mine');
+  // the first has put nothing on it yet: still theirs (the desk does not change hands when somebody puts down a mug)
+  assert.deepEqual(of([both[0], { id: 'u1', mine: null }]), [['u1', 0]]);
+});
+
+test('each desk is drawn with the monitors its own person chose; the layout is left as it is', () => {
+  const props = [desk('d1', 2, 2), ownedBy('c1', 2, 3, 'u1'), desk('d2', 6, 2, 0, { look: { screens: 2 } }), ownedBy('c2', 6, 3, 'u2'), desk('d3', 10, 2), ownedBy('c3', 10, 3, 'u3')];
+  const at = (screens: Record<string, number | null>) => officeOtherDeskViews({
+    people: Object.entries(screens).map(([id, count]) => ({ id, mine: count === null ? mugAt(0) : { items: [], look: { screens: count } } })), props, taken: null, grid: null,
+  });
+  const views = at({ u1: 3, u2: 0, u3: null }), shown = officePropsWithDesks(props, views);
+  assert.deepEqual(shown.filter((prop) => prop.kind === 'desk').map((prop) => prop.look?.screens), [3, 0, undefined]);
+  assert.equal(shown[4], props[4], 'a desk nobody changed is the very same one');
+  assert.deepEqual(props.map((prop) => prop.look?.screens), [undefined, undefined, 2, undefined, undefined, undefined]);
+  // nothing chosen, or chosen as the layout has it: the list itself comes back
+  assert.equal(officePropsWithDesks(props, at({ u1: null, u2: 2 })), props);
+  assert.equal(officePropsWithDesks(props, []), props);
+  // the furniture is to be built again only when a look laid over it changed
+  assert.equal(officeDeskLooksSame(views, at({ u1: 3, u2: 0, u3: null })), true);
+  assert.equal(officeDeskLooksSame(at({ u1: null, u2: null }), at({ u2: null })), true, 'somebody without a look of their own left');
+  assert.equal(officeDeskLooksSame(views, at({ u1: 2, u2: 0 })), false);
+  assert.equal(officeDeskLooksSame(views, at({ u1: 3 })), false, 'u2 left: the desk goes back to the layout\'s two monitors');
+  assert.equal(officeDeskLooksSame(at({ u1: 3 }), views), false);
+});
+
+test('what is standing is looked at again only when one of the four it came from changed; a desk received twice is the same desk', () => {
+  const from = { people: [{ id: 'u1', mine: null }], props: [desk('d', 4, 4)], taken: null, grid: null };
+  assert.equal(officeOtherDesksFromSame(from, { ...from }), true);
+  for (const other of [{ people: [...from.people] }, { props: [...from.props] }, { taken: 'd' }, { grid: buildOfficeGrid(DEFAULT_OFFICE_LAYOUT) }]) assert.equal(officeOtherDesksFromSame(from, { ...from, ...other }), false);
+  assert.equal(officeOtherDesksFromSame(null, from), false);
+  const full = () => ({ items: [{ kind: 'mug', x: 1, z: 2 }, { kind: 'drawn-1', x: 3, z: 4 }], look: { screens: 2, size: 1 }, arts: [{ id: 'drawn-1', data: 'AAAA' }] });
+  assert.equal(officePersonDeskSame(full(), full()), true);
+  assert.equal(officePersonDeskSame(full(), { ...full(), look: { size: 1, screens: 2 } }), true, 'the order the options are written in says nothing');
+  assert.equal(officePersonDeskSame({ items: [] }, { items: [], look: {}, arts: [] }), true);
+  const others = [
+    { items: full().items.slice(0, 1) }, { items: [{ kind: 'pot', x: 1, z: 2 }, full().items[1]] }, { items: [{ kind: 'mug', x: 2, z: 2 }, full().items[1]] }, { items: [{ kind: 'mug', x: 1, z: 1 }, full().items[1]] },
+    { look: { screens: 3, size: 1 } }, { look: { screens: 2 } }, { look: { screens: 2, other: 1 } }, { look: undefined }, { arts: [] }, { arts: [{ id: 'drawn-1', data: 'AAAB' }] }, { arts: [{ id: 'drawn-2', data: 'AAAA' }] },
+  ];
+  for (const other of others) {
+    assert.equal(officePersonDeskSame(full(), { ...full(), ...other }), false, JSON.stringify(other));
+    assert.equal(officePersonDeskSame({ ...full(), ...other }, full()), false, JSON.stringify(other));
+  }
+  assert.deepEqual([officePersonDeskSame(null, null), officePersonDeskSame(null, full()), officePersonDeskSame(full(), null)], [true, false, false]);
 });

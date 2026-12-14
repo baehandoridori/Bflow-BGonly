@@ -100,6 +100,17 @@ export function sendOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, x: numb
   return target;
 }
 
+/**
+ * 배치가 바뀌었다: 찍어 둔 길은 옛 배치로 찾은 것이라 버리고, 가던 곳까지 새 배치로 다시 찾는다(바닥을 눌렀을 때와 같은 규칙). 이어
+ * 걸으면 true. 갈 길이 없어졌으면 멈춘다. 선 자리가 막혔거나 바닥이 사라졌으면 다시 찾지 않는다 — 멈춘 채 다음 걸음에 가장 가까운
+ * 빈칸으로 빠져나온다(stepOfficeWalker).
+ */
+export function rerouteOfficeWalker(walker: OfficeWalker, grid: OfficeGrid): boolean {
+  const target = walker.path.length > 0 ? walker.path[walker.path.length - 1] : walker.goal;
+  walker.path = []; walker.goal = null;
+  return target !== null && !officeHits(grid, walker.x, walker.z) && sendOfficeWalker(walker, grid, target.x, target.z) !== null;
+}
+
 /** 아직 할 일이 남았는지(길이 남았거나 걷는 중). 다시 그릴지 정할 때 쓴다. */
 export function officeWalkerBusy(walker: OfficeWalker): boolean {
   return walker.moving || walker.goal !== null || walker.path.length > 0;
