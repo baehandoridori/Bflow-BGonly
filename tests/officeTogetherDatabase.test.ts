@@ -10,13 +10,14 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { OFFICE_OWNER_USER_ID, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync } from '../src/shared/officeTogether.ts';
-import { titleCases, togetherArt, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFineCases, titleCases, togetherArt, togetherCases, togetherFineArt, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherSignal, TogetherStep, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const runtime = process.env.BFLOW_PGLITE_MODULE;
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const migration = file('DEVLOG/migrations/2026-12-14-office-together.sql');
 const titles = { migration: file('DEVLOG/migrations/2026-12-15-office-titles.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-titles-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-titles-rollback.sql') };
+const deskFine = { migration: file('DEVLOG/migrations/2026-12-15-office-desk-fine.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-desk-fine-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-desk-fine-rollback.sql') };
 const smoke = file('DEVLOG/verification/2026-12-14-office-together-smoke.sql');
 const rollback = file('DEVLOG/verification/2026-12-14-office-together-rollback.sql');
 const notes = file('DEVLOG/migrations/2026-12-11-office-notes.sql');
@@ -397,6 +398,41 @@ test('실제 실행: 칭호의 확인 글은 예행과 적용 뒤 모두 통과�
     for (let turn = 0; turn < 2; turn++) { await db.exec(titles.rollback); assert.deepEqual(await snapshot(db), bare); }
     await db.exec(rollback);
   } finally { await db.close(); }
+});
+
+test('실제 실행: 또렷한 소품의 서버 글 — me_save 하나만 달라지고 · 규칙의 표를 앞 표까지 통과하고 · 확인 글은 아무것도 남기지 않으며 · 되돌리면 앞 글의 모습 그대로다', { skip: !runtime }, async (t) => {
+  const passed = { message: /^OFFICE DESK FINE SMOKE OK/ };
+  const db = await boot();
+  try {
+    await db.exec(migration);
+    const bare = await snapshot(db);
+    await assert.rejects(db.exec(deskFine.smoke), (error: Error) => !passed.message.test(error.message), '서버 글이 없으면 통과하지 못한다');
+    await assert.rejects(db.exec(`${deskFine.migration}\n${deskFine.smoke}`), passed);
+    assert.deepEqual(await snapshot(db), bare, '예행은 아무것도 남기지 않는다');
+    await db.exec(deskFine.migration);
+    const once = await snapshot(db);
+    await db.exec(deskFine.migration);
+    assert.deepEqual(await snapshot(db), once, '두 번 돌려도 같다');
+    const changed = [...once.filter((what) => !bare.includes(what)), ...bare.filter((what) => !once.includes(what))];
+    assert.deepEqual(changed.map((what) => /^function (\w+)\(/.exec(what)?.[1]), ['office_session_me_save', 'office_session_me_save']);
+    assert.equal(changed[0].replace(/ [0-9a-f]{32} /, ' '), changed[1].replace(/ [0-9a-f]{32} /, ' '), '권한도 search_path 도 그대로다');
+    const hands = await handsOn(db);
+    await runTogetherCases(t, hands, deskFineCases(people));
+    await db.exec('RESET ROLE');
+    await assert.rejects(db.exec(deskFine.smoke), passed);
+    // 되돌리면 큰 책상의 저장만 거절되고, 저장해 둔 것은 그대로 읽힌다.
+    for (let turn = 0; turn < 2; turn++) { await db.exec(deskFine.rollback); assert.deepEqual(await snapshot(db), bare); }
+    await db.exec('SET ROLE anon');
+    assert.equal((await hands.call('sync', 'owner', {})).people.desks[OFFICE_OWNER_USER_ID].arts[1].fine.length, 22868);
+    await assert.rejects(hands.call('me_save', 'alice', 'desk', { items: [], arts: [togetherFineArt('drawn-1', 'A', 128)] }), { code: '22023' });
+  } finally { await db.close(); }
+  const again = await boot();
+  try {
+    await again.exec(migration);
+    await again.exec(titles.migration);
+    await again.exec(deskFine.migration);
+    await runTogetherCases(t, await handsOn(again));
+  } finally { await again.close(); }
 });
 
 test('실제 실행: 되돌리기 글은 이번에 만든 것만 지우고, 열려 있는 앱에 알리며, 두 번 돌려도 되고, 다시 적용할 수 있다', { skip: !runtime }, async () => {

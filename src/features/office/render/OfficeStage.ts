@@ -64,7 +64,7 @@ import {
   DepthTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
-import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, officeDeskFineUnpack, parseOfficeDeskArts } from '@/shared/officeArt';
+import { parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
@@ -72,6 +72,7 @@ import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
 import type { OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
+import { officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -1160,11 +1161,10 @@ export class OfficeStage {
     this.deskPeople = others.map(({ id, desk }) => ({ id, mine: parseOfficeMyDesk(desk) ?? null }));
     // 이름이나 크기가 틀린 그림은 그 낱장만 버린다(그 그림으로 올린 소품은 그려지지 않는다).
     for (const { id, desk } of others) for (const art of parseOfficeDeskArts(desk?.arts) ?? []) {
+      // 또렷한 그림(fine)이 있으면 그것이 곧 그 그림이다(16점 그림은 그것을 줄인 것이다).
       const key = officeDeskArtKey(id, art.id), text = art.fine ?? art.data;
       if (this.memberArts.get(key) !== text) {
-        // 또렷한 그림이 있으면 그것을, 없거나 풀리지 않으면 16점 그림을 올린다.
-        const data = officeBase64ToBytes(art.data, OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4);
-        const pixels = officeDeskFineUnpack(art.fine) ?? (data && { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data });
+        const pixels = officeDeskArtPixels(art);
         if (!pixels || !scene.setDeskArt(key, pixels)) continue;
         this.memberArts.set(key, text);
       }

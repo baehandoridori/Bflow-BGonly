@@ -29,6 +29,8 @@ const TOOLS: ReadonlyArray<{ tool: OfficePixelTool; name: string; code: string; 
   { tool: 'select', name: '선택', code: 'KeyM', label: 'M' },
 ];
 const SIZES: readonly OfficeBrushSize[] = [1, 2, 3];
+/** 또렷한 소품의 64점 판(fine): 점 하나가 화면의 5점(320)이고 — 그만큼 넓어 색 견본은 그림판 아래에 눕힌다 — 굵은 붓이 있다. */
+const FINE_SIZES: readonly OfficeBrushSize[] = [1, 2, 4, 8], FINE_MAX = { w: 320, h: 320 };
 
 /** 도트 그림을 캔버스에 그대로 옮긴다(점 하나가 캔버스의 점 하나). 그림이 없으면 비운다. */
 export function paintOfficeCanvas(canvas: HTMLCanvasElement | null, px: OfficePixels | null): void {
@@ -202,9 +204,11 @@ export interface OfficePixelPaneProps {
    * (ui/OfficePanelSize.tsx) — 점 하나는 여기에 들어가는 가장 큰 정수 배다.
    */
   boardMax?: { w: number; h: number };
+  /** 또렷한 소품의 64점 판이다(ui/OfficeMyDeskPanel.tsx): 그림판이 더 크고 붓 굵기가 1·2·4·8이다. 주지 않으면 예전 그대로다. */
+  fine?: boolean;
 }
 
-export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '', boardMax = BOARD_MAX }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
@@ -226,7 +230,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
   if (!state.open) return null;
   return (
     // tabIndex -1: 안쪽의 글자나 빈 데를 눌러도 포커스가 이 안에 남는다(밖으로 나가면 키가 무대로 간다).
-    <div className="office-px" data-office-keys="" tabIndex={-1} onKeyDown={onKeyDown}>
+    <div className={fine ? 'office-px office-px--fine' : 'office-px'} data-office-keys="" tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="office-px-tools" role="group" aria-label="도구">
         {TOOLS.map((item) => (
           <button key={item.tool} type="button" className="office-px-tool" aria-pressed={state.tool === item.tool} onClick={() => editor.setTool(item.tool)}>
@@ -236,9 +240,9 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
       </div>
       <div className="office-deco-row">
         <span className="office-px-label">굵기</span>
-        {SIZES.map((size) => (
+        {(fine ? FINE_SIZES : SIZES).map((size) => (
           <button key={size} type="button" className="office-px-size" aria-label={`붓 굵기 ${size}`} aria-pressed={state.size === size} onClick={() => editor.setSize(size)}>
-            <i style={{ width: size * 3 + 1, height: size * 3 + 1 }} />
+            <i style={fine ? { width: size * 2 + 2, height: size * 2 + 2 } : { width: size * 3 + 1, height: size * 3 + 1 }} />
           </button>
         ))}
         {state.side
@@ -274,7 +278,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
         <button type="button" className="office-deco-btn" onClick={() => editor.clear()}>비우기</button>
       </div>
       <ColorBoard editor={editor} hsv={state.hsv} color={state.color} />
-      <p className="office-deco-help">그림판 옆의 두 줄은 기본 색 24개입니다. 여기서 고른 다른 색으로 그리면 그 옆에 &lsquo;내 색&rsquo;으로 12개까지 모입니다.</p>
+      <p className="office-deco-help">그림판 {fine ? '아래' : '옆'}의 두 줄은 기본 색 24개입니다. 여기서 고른 다른 색으로 그리면 그 옆에 &lsquo;내 색&rsquo;으로 12개까지 모입니다.</p>
       <dl className="office-deco-keys">
         <dt>선택</dt><dd>네모를 끌어 고른 뒤, 끌거나 방향키로 옮기기</dd>
         <dt>복사</dt><dd><kbd>Ctrl</kbd>+<kbd>C</kbd> · 붙여넣기 <kbd>Ctrl</kbd>+<kbd>V</kbd></dd>

@@ -1,5 +1,5 @@
 /**
- * 내 책상 패널 — 내 자리 앞의 책상에 소품을 올리고, 끌어서 옮기고, 직접 그린 소품을 만들고, 모니터 수를 고른다(3차 3-5).
+ * 내 책상 패널 — 내 자리 앞의 책상에 소품을 올리고, 끌어서 옮기고, 내 소품을 만들고(그리기 · 그림 넣기), 모니터 수를 고른다(3차 3-5).
  *
  * **꾸미기 권한과 따로다.** 배치(가구 · 방)를 고치는 꾸미기 패널과 달리, 이 패널은 사무실에 들어온 사람이면 누구나 연다 — 고치는 것은
  * 자기 책상 위뿐이다(domain/officeDeskStore.ts 에 권한 값이 없다). 내 자리가 없거나 그 앞에 책상이 없으면 그 까닭만 알린다.
@@ -8,26 +8,29 @@
  * 소품은 render/officeDeskItemMesh.ts 의 그리는 법). 소품마다 단추 하나다: 끌면 1/16칸 눈금으로 따라오고(손을 놓을 때 저장),
  * 포커스를 두고 방향키로 한 눈금씩 옮기고, Delete 로 치운다. 사무실의 내 책상이 그 자리에서 함께 바뀐다(무대가 같은 store 를 듣는다).
  *
- * 직접 그린 소품은 16×16점 그림이다(domain/officeArtStore.ts 의 deskArts — 가구로 놓는 '직접 그린 그림'과 따로 센다). 그리는 동안에는
- * 패널이 도트 편집기로 바뀐다. 그림을 지우면 그 그림으로 올려 둔 소품부터 치운다.
+ * 내가 만든 소품(domain/officeArtStore.ts 의 deskArts — 가구로 놓는 '직접 그린 그림'과 따로 센다)은 셋이다: 손으로 그린 64점, 넣은 그림
+ * 128점(파일 · 끌어 놓기 · 붙여넣기 — officeDeskPictureFile.ts. 점으로 고치지 않고 다른 그림으로 바꾼다), 예전에 그린 16점. 그리는 동안에는
+ * 패널이 도트 편집기로 바뀌고 서버로 보내는 것은 마칠 때까지 모은다(onDrawing). 그림을 지우면 그 그림으로 올려 둔 소품부터 치운다.
  *
  * 키: 맨 바깥에 data-office-keys 를 단다 — 포커스가 이 안에 있으면 무대가 키를 쓰지 않는다. 패널이 열려 있는 동안에는 무대도 키와
  * 누르기를 받지 않는다(OfficeStage.setOpen('mydesk')). Esc 는 패널을 닫는다(그리는 동안에는 편집기의 것이다).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { OFFICE_MAX_DESK_ARTS, officeDeskArtNumber } from '@/shared/officeArt';
+import type { DragEvent as ReactDragEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, OFFICE_MAX_DESK_ARTS, officeDeskArtNumber } from '@/shared/officeArt';
 import { OFFICE_MY_DESK_MAX_ITEMS, OFFICE_MY_DESK_STEP } from '@/shared/officeLayout';
 import type { OfficeProp } from '@/shared/officeLayout';
 import { OFFICE_ART_LOCKED_NOTE, OFFICE_DESK_ART_LIMIT_NOTE } from '../domain/officeArtStore';
 import type { OfficeArtStore, OfficeDeskArtPiece } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
+import { officeDeskDenser } from '../domain/officeDeskPicture';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import { OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_MY_DESK_KIND, officeDeskItemSteps, officeMyDeskView } from '../domain/officeDeskTop';
 import { officeFurniture, officeFurnitureOption } from '../domain/officeFurniture';
 import { officePixelsBlank } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import type { OfficePixels } from '../domain/officePixels';
+import { OFFICE_DESK_PICTURE_TYPES, readOfficeDeskPicture } from '../officeDeskPictureFile';
 import { officeDeskBrush, officeDeskItemBuilder } from '../render/officeDeskItemMesh';
 import { OFFICE_SKETCH_H, OFFICE_SKETCH_W, officeSketchParts, officeSketchShot, officeSketchSpot, officeSketchSpotBack } from '../render/officeFurnitureSketch';
 import type { OfficeSketchShot } from '../render/officeFurnitureSketch';
@@ -41,6 +44,8 @@ const CELL = 64, SCALE = 2;
 const ITEM_FINE = 2;
 /** Shift 를 누른 방향키는 이만큼씩 민다(눈금). */
 const BIG_NUDGE = 4;
+/** 목록의 작은 그림 한 변(px). */
+const THUMB = 48;
 const LIMIT_NOTE = `소품은 ${OFFICE_MY_DESK_MAX_ITEMS}개까지 올릴 수 있어요.`;
 
 // ─── 찍어 둔 그림들(같은 것을 다시 찍지 않는다) ───
@@ -105,25 +110,32 @@ function inkBox(pixels: OfficePixels): { x: number; y: number; w: number; h: num
   return x1 < 0 ? { x: 0, y: 0, w: pixels.w, h: pixels.h } : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
 }
 
-/** 직접 그린 소품의 이름. */
-const drawnName = (id: string) => `그린 소품 ${officeDeskArtNumber(id) ?? ''}`.trim();
-const itemName = (kind: string) => OFFICE_DESK_ITEMS[kind]?.name ?? drawnName(kind);
+const isPicture = (piece: OfficeDeskArtPiece | null | undefined) => piece?.pixels.w === OFFICE_DESK_FINE_PHOTO;
+/** 내가 만든 소품의 이름. 번호는 둘이 같이 센다. */
+const drawnName = (id: string, piece?: OfficeDeskArtPiece | null) => `${isPicture(piece) ? '넣은 그림' : '그린 소품'} ${officeDeskArtNumber(id) ?? ''}`.trim();
+/** 내가 만든 소품의 작은 그림. 또렷한 그림은 매끄럽게 줄이고, 16점 그림은 점이 또렷하게. size 는 그림 한 변이 화면에서 차지하는 px. */
+function MadeThumb({ pixels, rev, size }: { pixels: OfficePixels; rev: number; size: number }) {
+  return <OfficePixelThumb pixels={pixels} rev={rev} scale={size / pixels.w} className={pixels.w > OFFICE_DESK_ART_SIZE ? 'office-px-smooth' : undefined} />;
+}
 
 // ─── 직접 그린 소품 그리기 ───
 
-function DeskArtDraw({ desk, art, id, screens, note, onDone }: {
-  desk: OfficeDeskStore; art: OfficeArtStore; id: string; screens: number; note: string; onDone: (say: string, placed: number) => void;
+function DeskArtDraw({ desk, art, id, screens, note, shared, onDone }: {
+  desk: OfficeDeskStore; art: OfficeArtStore; id: string; screens: number; note: string; shared: boolean; onDone: (say: string, placed: number) => void;
 }) {
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchDeskArt(id, save),
     onColorUsed: (hex) => art.noteColor(hex),
   }), [art, id]);
+  const piece = useSyncExternalStore(art.subscribe, () => art.deskArt(id)), board = piece?.pixels;
+  // 그림판이 통째로 바뀌었으면(64점으로 늘렸다) 새 그림판으로 다시 연다.
   useEffect(() => {
-    const doc = art.deskArtDoc(id);
+    const doc = board ? art.deskArtDoc(id) : null;
     if (doc) editor.open(doc);
     return () => editor.close();
-  }, [editor, art, id]);
-  const piece = useSyncExternalStore(art.subscribe, () => art.deskArt(id));
+  }, [editor, art, id, board]);
+  // '더 촘촘하게'를 한 번 눌렀다. 한 번 더 누르면 바꾼다.
+  const [sure, setSure] = useState(false);
   const used = useSyncExternalStore(desk.subscribe, () => desk.getState().items.some((item) => item.kind === id));
   // 그리던 그림이 사라졌으면 목록으로 돌아간다.
   useEffect(() => { if (!piece) onDone('', -1); }, [piece, onDone]);
@@ -138,17 +150,32 @@ function DeskArtDraw({ desk, art, id, screens, note, onDone }: {
     onDone('', -1);
   };
 
+  const denser = () => {
+    if (!sure) { setSure(true); return; }
+    setSure(false);
+    editor.close();
+    // 붓 3은 64점 판에 없다: 예전 한 점만큼 굵은 것으로.
+    if (editor.getState().size === 3) editor.setSize(4);
+    art.replaceDeskArt(id, officeDeskDenser(piece.pixels));
+  };
+
   return (
     <section aria-labelledby="office-mydesk-draw">
       <DecoHead id="office-mydesk-draw" title={<>소품 그리기 · {drawnName(id)}</>}>
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>돌아가기</button>
       </DecoHead>
-      <OfficePixelPane editor={editor} art={art} />
+      {piece.pixels.w === OFFICE_DESK_ART_SIZE && (
+        <div className="office-mydesk-denser">
+          <button type="button" className="office-deco-btn" aria-pressed={sure} onClick={denser} onBlur={() => setSure(false)}>{sure ? '한 번 더 누르면 바꿔요' : '더 촘촘하게(64점)'}</button>
+          {sure && <p className="office-deco-note" role="alert">지금 그림을 네 배로 늘려 64점 판에서 이어 그려요. 16점으로 되돌릴 수 없어요.</p>}
+        </div>
+      )}
+      <OfficePixelPane editor={editor} art={art} fine={piece.pixels.w === OFFICE_DESK_FINE_DRAW} />
       <div className="office-deco-row office-px-done">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{used ? '다 그렸어요' : '다 그렸어요 · 책상에 올리기'}</button>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
-      <p className="office-deco-help">그림의 아래쪽 가운데가 책상에 닿는 자리입니다. 고치면 올려 둔 것도 함께 바뀝니다. 한 획을 그릴 때마다 이 PC에 저장됩니다.</p>
+      <p className="office-deco-help">그림의 아래쪽 가운데가 책상에 닿는 자리입니다. 고치면 올려 둔 것도 함께 바뀝니다. 한 획을 그릴 때마다 이 PC에 저장됩니다.{shared ? ' 같이 보는 사람들에게는 그리기를 마치면 보입니다.' : ''}</p>
     </section>
   );
 }
@@ -172,21 +199,28 @@ export interface OfficeMyDeskPanelProps {
   canDecorate: boolean;
   /** 내 책상이 같이 보는 사람들에게도 보이는지 — 맨 아래의 안내 글만 달라진다(손님이면 늘 참, 주인이면 사무실을 올린 뒤). */
   shared?: boolean;
+  /** 소품을 그리기 시작했다(참) · 그리기를 마쳤거나 패널이 사라졌다(거짓). 그동안 서버로 보내는 것을 모은다(OfficeSceneSync.holdDesk). */
+  onDrawing?: (on: boolean) => void;
   onClose: () => void;
 }
 
-export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onClose }: OfficeMyDeskPanelProps) {
+export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onDrawing, onClose }: OfficeMyDeskPanelProps) {
   const { layout, mySeat } = useSyncExternalStore(deco.subscribe, () => deco.getState().deco);
   const mine = useSyncExternalStore(desk.subscribe, desk.getState);
   const { deskArts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const view = useMemo(() => officeMyDeskView(layout.props, mySeat, mine, deco.getGrid()), [layout, mySeat, mine, deco]);
   const [picked, setPicked] = useState(-1);
   const [say, setSay] = useState('');
+  // 만들기 · 넣기에 대한 한 줄. 그 단추 바로 아래에 보인다(목록이 길면 위의 say 는 화면 밖이다).
+  const [madeSay, setMadeSay] = useState('');
+  const [dropping, setDropping] = useState(false);
   const [drawing, setDrawing] = useState('');
   // 지우기를 한 번 누른 그림. 한 번 더 누르면 지운다. 다른 데로 가면 풀린다.
   const [doomed, setDoomed] = useState('');
   const rootRef = useRef<HTMLElement>(null), boardRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointer: number; index: number; px: number; py: number; x: number; z: number } | null>(null);
+  /** 그림 파일 고르기 창과, 그 그림으로 바꿀 소품(새로 넣는 것이면 빈 글). */
+  const fileRef = useRef<HTMLInputElement>(null), swap = useRef('');
 
   // 열리면 포커스를 패널로 옮긴다(무대에 남아 있으면 Tab 의 첫 자리가 멀다). 닫히면 부르는 쪽이 무대로 돌려준다.
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
@@ -205,6 +239,12 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   }, [desk, onClose]);
   // Esc: 패널을 닫는다. 그리는 동안에는 편집기의 키다(고른 네모 풀기) — 닫지 않는다. 시점 패널과 같은 규칙이다(ui/OfficeDecoKit.tsx).
   useOfficePanelEsc(close, !!drawing);
+  const isDrawing = drawing !== '';
+  useEffect(() => {
+    if (!isDrawing) return;
+    onDrawing?.(true);
+    return () => onDrawing?.(false);
+  }, [isDrawing, onDrawing]);
   // 그리기로 들어가거나 돌아올 때는 맨 위부터 보인다(같은 패널이라 내려 둔 자리가 남는다 — 그림판이나 책상 그림이 가려진다).
   useEffect(() => { if (rootRef.current) rootRef.current.scrollTop = 0; }, [drawing]);
 
@@ -220,6 +260,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   const add = (kind: string) => {
     const index = desk.add(kind, screens);
     setSay(index < 0 ? LIMIT_NOTE : '');
+    setMadeSay('');
     if (index >= 0) setPicked(index);
   };
   const removeAt = (index: number) => {
@@ -270,11 +311,58 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   };
   const makeDrawn = () => {
     const piece = art.createDeskArt();
-    if (!piece) { setSay(art.writable ? OFFICE_DESK_ART_LIMIT_NOTE : OFFICE_ART_LOCKED_NOTE); return; }
+    if (!piece) { setMadeSay(art.writable ? OFFICE_DESK_ART_LIMIT_NOTE : OFFICE_ART_LOCKED_NOTE); return; }
     // 같은 번호의 옛 그림으로 올려 둔 것이 남아 있었다면 새 그림이 그 자리에 나타나지 않게 치운다.
     desk.dropKind(piece.id);
-    setSay('');
+    setSay(''); setMadeSay('');
     setDrawing(piece.id);
+  };
+  /** 그림 파일들을 넣는다(into 를 주면 그 소품을 이 그림으로 바꾼다). 넣은 것은 책상에 하나씩 올린다. */
+  const putPictures = async (files: readonly File[], into = '') => {
+    for (const file of into ? files.slice(0, 1) : files) {
+      if (!art.writable) { setMadeSay(OFFICE_ART_LOCKED_NOTE); return; }
+      if (!into && art.getState().deskArts.length >= OFFICE_MAX_DESK_ARTS) { setMadeSay(OFFICE_DESK_ART_LIMIT_NOTE); return; }
+      setSay(''); setMadeSay('그림을 읽고 있어요.');
+      const made = await readOfficeDeskPicture(file);
+      // 읽는 사이 패널을 닫았다: 넣지 않는다.
+      if (!rootRef.current) return;
+      if (typeof made === 'string') { setMadeSay(made); return; }
+      if (into) { setMadeSay(art.replaceDeskArt(into, made) ? `${drawnName(into, art.deskArt(into))}의 그림을 바꿨어요.` : ''); return; }
+      const piece = art.createDeskArt(made);
+      if (!piece) { setMadeSay(OFFICE_DESK_ART_LIMIT_NOTE); return; }
+      desk.dropKind(piece.id);
+      const index = desk.add(piece.id, screens), name = drawnName(piece.id, piece);
+      if (index >= 0) setPicked(index);
+      setMadeSay(index >= 0 ? `${name} — 책상에 올렸어요.` : `${name} — 목록에만 두었어요. ${LIMIT_NOTE}`);
+    }
+  };
+  const choosePicture = (into: string) => { swap.current = into; fileRef.current?.click(); };
+  // 붙여넣기(Ctrl+V): 포커스가 이 패널 안에 있을 때만. 글 칸의 붙여넣기는 막지 않고, 그리는 동안에는 편집기의 것이다.
+  const paste = useRef(putPictures);
+  paste.current = putPictures;
+  useEffect(() => {
+    if (isDrawing) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const on = document.activeElement, files = [...(event.clipboardData?.files ?? [])];
+      if (files.length === 0 || !on || !rootRef.current?.contains(on) || on.closest('input,textarea,[contenteditable="true"]')) return;
+      event.preventDefault();
+      void paste.current(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [isDrawing]);
+  // 끌어 놓기: 파일을 끌고 있을 때만 받는다.
+  const dropZone = {
+    'data-drop': dropping || undefined,
+    onDragOver: (event: ReactDragEvent) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } },
+    onDragLeave: (event: ReactDragEvent) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropping(false); },
+    onDrop: (event: ReactDragEvent) => {
+      setDropping(false);
+      const files = [...event.dataTransfer.files];
+      if (files.length === 0) return;
+      event.preventDefault();
+      void putPictures(files);
+    },
   };
   const removeDrawn = (piece: OfficeDeskArtPiece) => {
     if (doomed !== piece.id) { setDoomed(piece.id); return; }
@@ -282,7 +370,8 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
     const gone = desk.dropKind(piece.id);
     art.removeDeskArt(piece.id);
     setPicked(-1);
-    setSay(`그린 소품을 지웠어요.${gone > 0 ? ` 책상에 올려 둔 ${gone}개도 함께 지웠어요.` : ''}`);
+    setMadeSay('');
+    setSay(`${isPicture(piece) ? '넣은 그림을' : '그린 소품을'} 지웠어요.${gone > 0 ? ` 책상에 올려 둔 ${gone}개도 함께 지웠어요.` : ''}`);
   };
   const clearLost = () => {
     const have = new Set(deskArts.map((piece) => piece.id));
@@ -291,7 +380,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   };
   const doneDrawing = useCallback((text: string, placed: number) => {
     setDrawing('');
-    setSay(text);
+    setSay(text); setMadeSay('');
     if (placed >= 0) setPicked(placed);
   }, []);
 
@@ -316,14 +405,14 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
   if (drawing) {
     return (
       <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상 소품 그리기">
-        <DeskArtDraw desk={desk} art={art} id={drawing} screens={screens} note={artNote} onDone={doneDrawing} />
+        <DeskArtDraw desk={desk} art={art} id={drawing} screens={screens} note={artNote} shared={shared} onDone={doneDrawing} />
       </aside>
     );
   }
 
-  const artDots = (CELL * OFFICE_DESK_ART_CELLS);
+  const artDots = (CELL * OFFICE_DESK_ART_CELLS), nameOf = (kind: string) => OFFICE_DESK_ITEMS[kind]?.name ?? drawnName(kind, deskArts.find((piece) => piece.id === kind));
   return (
-    <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상" onKeyUp={onPanelKeyUp}>
+    <aside ref={rootRef} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex={-1} aria-label="내 책상" onKeyUp={onPanelKeyUp} {...dropZone}>
       <section aria-labelledby="office-mydesk-title">
         {head}
         <div ref={boardRef} className="office-mydesk-board" role="group" aria-label="책상 위" tabIndex={-1}>
@@ -341,20 +430,20 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
                 <button
                   key={`${item.index}:${item.kind}`} type="button" className="office-mydesk-item"
                   style={{ left, top, zIndex: 100 + Math.round(item.z / OFFICE_MY_DESK_STEP), ...(ink ? { width: ink.w * dot, height: ink.h * dot } : null) }}
-                  aria-label={itemName(item.kind)} aria-pressed={picked === item.index} aria-describedby="office-mydesk-keys"
+                  aria-label={nameOf(item.kind)} aria-pressed={picked === item.index} aria-describedby="office-mydesk-keys"
                   onPointerDown={(event) => onItemDown(event, item.index)} onPointerMove={onItemMove} onPointerUp={onItemUp} onPointerCancel={onItemUp} onLostPointerCapture={onItemUp}
                   onFocus={() => setPicked(item.index)} onKeyDown={(event) => onItemKey(event, item.index)}
                 >
                   {own
                     ? <OfficePixelThumb pixels={own.pixels} rev={0} scale={SCALE / ITEM_FINE} />
-                    : <span className="office-mydesk-ink" style={{ marginLeft: -(ink?.x ?? 0) * dot, marginTop: -(ink?.y ?? 0) * dot }}><OfficePixelThumb pixels={(piece as OfficeDeskArtPiece).pixels} rev={rev} scale={dot} /></span>}
+                    : <span className="office-mydesk-ink" style={{ marginLeft: -(ink?.x ?? 0) * dot, marginTop: -(ink?.y ?? 0) * dot }}><MadeThumb pixels={(piece as OfficeDeskArtPiece).pixels} rev={rev} size={artDots * SCALE} /></span>}
                 </button>
               );
             })}
           </div>
         </div>
         <div className="office-mydesk-picked">
-          <span>{pickedItem ? itemName(pickedItem.kind) : count > 0 ? '소품을 눌러 고르세요' : '아래에서 소품을 골라 올리세요'}</span>
+          <span>{pickedItem ? nameOf(pickedItem.kind) : count > 0 ? '소품을 눌러 고르세요' : '아래에서 소품을 골라 올리세요'}</span>
           <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>
         </div>
         <p id="office-mydesk-keys" className="office-deco-help">끌어서 옮깁니다. 고른 소품은 방향키로 한 눈금씩 옮기고 Delete로 지웁니다.</p>
@@ -372,19 +461,21 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         {say && <p className="office-deco-note" role="alert">{say}</p>}
       </DecoGroup>
 
-      <DecoGroup id="office-mydesk-drawn" title={`직접 그린 소품 · ${deskArts.length}/${OFFICE_MAX_DESK_ARTS}`}>
+      <DecoGroup id="office-mydesk-drawn" title={`내가 만든 소품 · ${deskArts.length}/${OFFICE_MAX_DESK_ARTS}`}>
         {deskArts.length > 0 && (
           <ul className="office-art-list">
             {deskArts.map((piece) => {
-              const on = mine.items.reduce((n, item) => n + (item.kind === piece.id ? 1 : 0), 0), name = drawnName(piece.id);
+              const on = mine.items.reduce((n, item) => n + (item.kind === piece.id ? 1 : 0), 0), name = drawnName(piece.id, piece);
               return (
                 <li key={piece.id} className="office-art-card">
                   <button type="button" className="office-art-thumb office-mydesk-art" aria-label={`${name} 올리기`} onClick={() => pickDrawn(piece)}>
-                    <OfficePixelThumb pixels={piece.pixels} rev={rev} scale={3} />
+                    <MadeThumb pixels={piece.pixels} rev={rev} size={THUMB} />
                   </button>
                   <span className="office-art-name">{name}{on > 0 ? ` · ${on}개 올림` : ''}</span>
                   <div className="office-deco-row">
-                    <button type="button" className="office-deco-btn" onClick={() => { setSay(''); setDrawing(piece.id); }}>고치기</button>
+                    {isPicture(piece)
+                      ? <button type="button" className="office-deco-btn" aria-label={`${name} 바꾸기`} onClick={() => choosePicture(piece.id)}>바꾸기</button>
+                      : <button type="button" className="office-deco-btn" aria-label={`${name} 고치기`} onClick={() => { setSay(''); setDrawing(piece.id); }}>고치기</button>}
                     <button type="button" className="office-deco-btn" aria-pressed={doomed === piece.id} onClick={() => removeDrawn(piece)} onBlur={() => setDoomed((id) => (id === piece.id ? '' : id))}>
                       {doomed === piece.id ? '한 번 더 누르면 지워요' : '지우기'}
                     </button>
@@ -400,11 +491,15 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         <DecoActions>
           {/* 못 만들 때도 단추를 끄지 않고 흐리게만 한다(꺼진 단추는 포커스를 잃는다) — 누르면 까닭을 알린다. */}
           <button type="button" className="office-deco-btn" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={makeDrawn}>새로 그리기</button>
+          <button type="button" className="office-deco-btn" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={() => choosePicture('')}>그림 넣기</button>
+          <input ref={fileRef} type="file" hidden accept={OFFICE_DESK_PICTURE_TYPES} aria-label="소품으로 넣을 그림 파일"
+            onChange={(event) => { const files = [...(event.currentTarget.files ?? [])]; event.currentTarget.value = ''; if (files.length > 0) void putPictures(files, swap.current); }} />
           {lost > 0 && <button type="button" className="office-deco-btn" onClick={clearLost}>그림이 없어진 소품 {lost}개 지우기</button>}
         </DecoActions>
+        {madeSay && <p className="office-deco-note" role="alert">{madeSay}</p>}
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         {artNote && <p className="office-deco-note" role="alert">{artNote}</p>}
-        <DecoHelp>16×16점으로 그려 책상에 세워 둡니다. {shared ? '내 책상은 같이 보는 사람들에게도 보입니다.' : '내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
+        <DecoHelp>64×64점으로 그리거나 그림 파일을 넣어 책상에 세워 둡니다. 그림은 여기에 끌어다 놓거나 <kbd>Ctrl</kbd>+<kbd>V</kbd>로 붙여 넣어도 됩니다. {shared ? '내 책상은 같이 보는 사람들에게도 보입니다.' : '내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
       </DecoGroup>
     </aside>
   );

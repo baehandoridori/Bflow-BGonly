@@ -44,7 +44,7 @@ test('a held arrow key on a thing of my desk: it keeps moving on the screen, and
   const panel = read('src/features/office/ui/OfficeMyDeskPanel.tsx');
   assert.match(panel, /if \(by\) \{ desk\.nudge\(index, by\[0\], by\[1\], screens, !event\.repeat\); event\.preventDefault\(\); return; \}/);
   assert.match(panel, /const onPanelKeyUp = \(event: ReactKeyboardEvent<HTMLElement>\) => \{\n\s*if \(event\.key\.startsWith\('Arrow'\)\) desk\.commit\(\);\n\s*\};/);
-  assert.match(panel, /<aside ref=\{rootRef\} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex=\{-1\} aria-label="내 책상" onKeyUp=\{onPanelKeyUp\}>/);
+  assert.match(panel, /<aside ref=\{rootRef\} className="office-deco office-deco--wide office-mydesk" data-office-keys="" tabIndex=\{-1\} aria-label="내 책상" onKeyUp=\{onPanelKeyUp\} \{\.\.\.dropZone\}>/);
   // what is not there: a save when the panel goes away by itself or the focus is taken away without a press
   // (AGENTS.md — no code that saves the layout on leaving the screen: at a change of account it would write to the wrong file)
   const bare = panel.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');

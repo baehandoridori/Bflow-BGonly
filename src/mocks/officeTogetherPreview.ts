@@ -287,8 +287,11 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       if ((part !== 'desk' && part !== 'avatar') || (next !== null && !isRecord(next))) return refuse('저장할 내용의 모양이 올바르지 않아요.');
       if (part === 'desk' && next) {
         const { items, arts = [] } = next;
-        if (jsonbBytes(next) > 24_000 || !Array.isArray(items) || items.length > 10 || !Array.isArray(arts) || arts.length > 12
-          || arts.some((art) => !isRecord(art) || !/^drawn-[1-9][0-9]{0,3}$/.test(String(art.id)) || typeof art.data !== 'string' || art.data.length !== 1368)) return refuse(BAD_DESK);
+        // 또렷한 그림(fine)은 길이가 정해진 글이고, 그것을 뺀 크기는 예전 한도 그대로다(2026-12-15-office-desk-fine.sql).
+        const slim = Array.isArray(next.arts) ? stored({ ...next, arts: next.arts.map((art) => (isRecord(art) ? { ...art, fine: undefined } : art)) }) : next;
+        if (jsonbBytes(next) > 320_000 || jsonbBytes(slim) > 24_000 || !Array.isArray(items) || items.length > 10 || !Array.isArray(arts) || arts.length > 12
+          || arts.some((art) => !isRecord(art) || !/^drawn-[1-9][0-9]{0,3}$/.test(String(art.id)) || typeof art.data !== 'string' || art.data.length !== 1368
+            || ('fine' in art && !(typeof art.fine === 'string' && [6484, 22868].includes(art.fine.length) && /^[A-Za-z0-9+/]+={0,2}$/.test(art.fine))))) return refuse(BAD_DESK);
       } else if (part === 'avatar' && next) {
         const avatar = next;
         if (POSES.some((pose) => typeof avatar[pose] !== 'string' || !/^[A-Za-z0-9+/]{8192}$/.test(avatar[pose] as string))) return refuse('저장할 캐릭터의 모양이 올바르지 않아요.');

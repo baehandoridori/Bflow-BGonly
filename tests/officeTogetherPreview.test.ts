@@ -19,7 +19,7 @@ import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY, writePreviewOfficeArt, writ
 import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
 import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
-import { titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFineCases, titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherPeople, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const people: TogetherPeople = { owner: { id: '1', name: '배한솔' }, alice: { id: '2', name: '장삐쭈' }, bob: { id: '3', name: '허혜원' }, admin: { id: '4', name: '다른 관리자' } };
@@ -100,10 +100,10 @@ test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답
   const idOf = (who: TogetherWho) => (who === 'stranger' ? null : people[who].id);
   const reasons = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' } as const;
   let calls = 0;
-  // 칭호의 장은 앞 장들이 남긴 서버를 비우고 처음부터 돈다.
-  const chapters = [...togetherCases(people), ...titleCases(people)];
+  // 칭호의 장과 또렷한 소품의 장은 앞 장들이 남긴 서버를 비우고 처음부터 돈다.
+  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people)];
   for (const chapter of chapters) {
-    if (/^칭호/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
+    if (/^(칭호|또렷한)/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
     await t.test(chapter.title, async () => {
       for (const step of chapter.steps) {
         try {

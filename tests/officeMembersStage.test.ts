@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import type { DataTexture, Mesh } from 'three';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
-import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
+import { officeBytesToBase64, officeDeskFinePack } from '../src/shared/officeArt.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
@@ -108,6 +108,20 @@ test('given from the start they are there in the first picture; given a seat the
   run.deco.replace({ layout: seats({ 'p-14': 'u4', 'p-12': 'u2' }), mySeat: null });
   assert.deepEqual(desks(run), [['u2', 'p-6', 1, 1], ['u4', 'p-8', 1, 2]]);
   assert.deepEqual([colourOn(run, 'p-6'), colourOn(run, 'p-8'), colourOn(run, 'p-9')], [[255, 0, 0], [0, 0, 255], null]);
+});
+
+test('a sharp picture of somebody is given to the scene as it is — once, and again only when it changes', async () => {
+  const run = await runOfficeStage({}, TWO), scene = sceneOf(run), given: [string, number, number[]][] = [], dropped: string[] = [], drop = scene.dropDeskArt.bind(scene);
+  scene.setDeskArt = (id, pixels) => { given.push([id, pixels.w, Array.from(pixels.data.slice(0, 4))]); return true; };
+  scene.dropDeskArt = (id) => { dropped.push(id); drop(id); };
+  const fine = (size: 64 | 128, rgb: number[]) => officeDeskFinePack({ w: size, h: size, data: Uint8ClampedArray.from({ length: size * size * 4 }, (_, i) => [...rgb, 255][i % 4]) })!;
+  const desk = (sharp?: string): OfficeMember['desk'] => ({ items: [{ kind: 'drawn-1', x: 0, z: 4 }], arts: [{ id: 'drawn-1', data: RED, ...(sharp ? { fine: sharp } : {}) }] });
+  run.stage.setMembers([member('u2', desk(fine(64, [1, 2, 3]))), member('u3', desk(fine(128, [4, 5, 6])))]);
+  assert.deepEqual(given.splice(0), [['u2/drawn-1', 64, [1, 2, 3, 255]], ['u3/drawn-1', 128, [4, 5, 6, 255]]]);
+  run.stage.setMembers([member('u2', desk(fine(64, [1, 2, 3]))), member('u3', desk(fine(128, [4, 5, 7])))]);
+  assert.deepEqual(given.splice(0), [['u3/drawn-1', 128, [4, 5, 7, 255]]], 'the 16 by 16 one is the same: the sharp one tells them apart');
+  run.stage.setMembers([member('u2', desk()), member('u3', desk('broken'))]);
+  assert.deepEqual([given, dropped], [[['u2/drawn-1', 16, [255, 0, 0, 255]], ['u3/drawn-1', 16, [255, 0, 0, 255]]], []], 'without it: the 16 by 16 one');
 });
 
 test('my desk is mine: somebody else at it is not drawn over me, and I among the people am not drawn twice', async () => {

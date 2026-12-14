@@ -503,7 +503,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
@@ -721,7 +721,7 @@ test('the things I draw for my desk: made, drawn, deleted — told to whoever wa
   assert.equal('deskArts' in store.library(), false, 'nothing drawn: no field');
   const one = store.createDeskArt();
   assert.ok(one);
-  assert.deepEqual([one.id, one.pixels.w, one.pixels.h], ['drawn-1', 16, 16]);
+  assert.deepEqual([one.id, one.pixels.w, one.pixels.h], ['drawn-1', 64, 64]);
   assert.deepEqual(changes, [{ type: 'deskArt', id: 'drawn-1' }]);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].deskArts?.length, 1);

@@ -489,6 +489,8 @@ export default function OfficeView() {
   // 모으던 것을 바로 보내는 때: 창이 가려졌을 때, 내 책상 · 내 캐릭터 패널을 닫았을 때, 꾸미기를 끝냈을 때(미뤄 둔 판정도 그때 한다),
   // 앱을 끌 때(트레이 '종료' · '지금 업데이트' — 메인이 최대 3초 기다려 준다). 패널을 열 때에도 부르지만 모으던 것이 없으면 아무 일도 없다.
   useEffect(() => { void sync?.flush(); }, [shown, deskOpen, charOpen, sync]);
+  // 소품을 그리는 동안에는 이 PC 에만 저장하고, 그리기를 마치면 보낸다.
+  const holdDesk = useCallback((on: boolean) => sync?.holdDesk(on), [sync]);
   useEffect(() => window.electronAPI?.onBeforeQuitFlush?.(() => sync?.flush()), [sync]);
   useEffect(() => { if (!editing) sync?.editingEnded(); }, [editing, sync]);
   // 맞추는 줄이 알릴 것(앱을 업데이트해야 한다 · 다시 로그인해야 한다 …)은 바뀔 때 한 번만 한 줄로 알린다.
@@ -877,7 +879,7 @@ export default function OfficeView() {
         title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
-        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onClose={closeMyDesk} />
+        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onDrawing={holdDesk} onClose={closeMyDesk} />
       )}
       {togetherOpen && art && layoutShown && (
         <OfficeSettleContext.Provider value={focusStage}>

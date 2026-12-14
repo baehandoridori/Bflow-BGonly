@@ -398,5 +398,5 @@ export function officePersonDeskSame(a: OfficePersonDesk | null, b: OfficePerson
   if (!a.items.every((item, at) => item.kind === b.items[at].kind && item.x === b.items[at].x && item.z === b.items[at].z)) return false;
   const look = Object.entries(a.look ?? {}), arts = a.arts ?? [], others = b.arts ?? [];
   if (look.length !== Object.keys(b.look ?? {}).length || !look.every(([key, value]) => b.look?.[key] === value)) return false;
-  return arts.length === others.length && arts.every((art, at) => art.id === others[at].id && art.data === others[at].data);
+  return arts.length === others.length && arts.every((art, at) => art.id === others[at].id && art.data === others[at].data && art.fine === others[at].fine);
 }

@@ -207,6 +207,8 @@ function personDesk(value: unknown): OfficePersonDesk | null {
   if (!isRecord(value) || !Array.isArray(value.items)) return null;
   const items = parseOfficeMyDesk({ items: value.items })?.items ?? [], look = parseOfficePropLook(value.look), arts = parseOfficeDeskArts(value.arts) ?? [];
   if (items.length !== value.items.length || !sameSize(value.look, look) || !sameSize(value.arts, arts)) return null;
+  // 또렷한 그림만 틀렸어도 말없이 16점으로 낮춰 보내지 않는다.
+  if (Array.isArray(value.arts) && value.arts.some(({ fine }, at) => fine !== undefined && fine !== arts[at].fine)) return null;
   return { items, ...(look ? { look } : {}), ...(arts.length > 0 ? { arts } : {}) };
 }
 /** 없어도 되는 칸이 읽는 동안 줄지 않았나. 없는 칸과 빈 칸은 같다. */
