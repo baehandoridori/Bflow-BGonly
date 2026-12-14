@@ -10,6 +10,8 @@
  *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
  * - 내 자리 화면이 열려 있는 동안에는 F 가 아무 일도 하지 않는다 — 대시보드의 위젯이 글자 키를 스스로 쓴다. Esc 와 단추로 돌아온다.
  * - 다른 공간(테라스 ↔ 실내)으로 가는 문 앞이면 F 는 그 문을 지난다(way — domain/officeSpaces.ts). 그런 문은 여닫는 환기구가 아니다.
+ * - 맞닿은 다른 공간으로 난 보통 문 곁이면(걸어서 넘는 문 — door) F 는 그 문을 지나 건너편 문 앞까지 걷는다(walk). 달리 할 일이
+ *   없을 때만이다: 보드 · 창문 · 앉을 자리가 닿으면 그쪽이 먼저다(그 문은 걸어서도 넘는다).
  *
  * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
  */
@@ -50,6 +52,8 @@ export interface OfficeFState {
   nearSeat?: boolean;
   /** F 가 닿는, 다른 공간으로 가는 문(벽붙이 id). 없으면 null. */
   way?: string | null;
+  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(벽붙이 id — domain/officeSpaces.ts 의 officeSpaceDoorNear). 없으면 null. */
+  door?: string | null;
 }
 
 export type OfficeFAction =
@@ -65,7 +69,9 @@ export type OfficeFAction =
   | { type: 'person'; id: string }
   | { type: 'sit' }
   /** 가까운 소파 · 스툴 · 벤치에 앉는다. 내 자리가 닿으면 내 자리가 먼저다. */
-  | { type: 'rest' };
+  | { type: 'rest' }
+  /** 맞닿은 다른 공간(테라스 ↔ 실내)으로 난 보통 문을 걸어서 지난다. 달리 할 일이 없을 때만. */
+  | { type: 'walk'; id: string };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -83,7 +89,9 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
   if (state.person) return { type: 'person', id: state.person };
   if (state.nearMySeat) return { type: 'sit' };
-  return state.nearSeat ? { type: 'rest' } : null;
+  if (state.nearSeat) return { type: 'rest' };
+  // 맨 끝: 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
+  return state.door ? { type: 'walk', id: state.door } : null;
 }
 
 /** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. */
@@ -100,7 +108,7 @@ export function officeFPrompt(
     case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
-    case 'way': return `F ${names.way ?? '테라스'}로`;
+    case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;
     case 'person': return `F ${names.person ?? '동료'}`;
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';
@@ -220,6 +228,15 @@ export function officeVentName(kind: OfficeWallItem['kind']): string {
 const alongX = (side: OfficeWallSide) => side === 'N' || side === 'S';
 
 /**
+ * 북쪽 벽의 테라스 문(벽면의 그림)이 내 캐릭터를 가리는지 — 벽과 같은 잣대(officeWallHides)를 그 문의 폭과 높이로 잰다.
+ * **문은 벽이 내려가도 서 있다**: 벽이 나를 가려 내려가도 테라스 문은 남고, 그 문이 나를 가릴 자리에 서 있는 동안만 벽과 함께 숨는다.
+ * 그리는 쪽(render/OfficeScene.ts 의 stepWalls)과 누르는 쪽(officeVentAimed)이 이 함수 하나로 정한다 — 보이는 문은 눌리고, 숨은 문은 안 눌린다.
+ */
+export function officeTerraceDoorHides(item: Pick<OfficeWallItem, 'line' | 'from' | 'to' | 'y1'>, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+  return officeWallHides({ line: item.line, from: item.from, to: item.to }, me, eye, item.y1);
+}
+
+/**
  * F 가 닿는 창문·테라스 문: 내가 서 있는 방의 바깥벽에 붙어 있고, 그 벽에서 방 안쪽으로 OFFICE_VENT_REACH 안에 서 있어야 한다.
  * 네 방향의 벽 모두 같다. 여러 개가 닿으면 내가 그 앞에 서 있는 것, 다음으로 옆으로 덜 벗어난 것.
  */
@@ -254,7 +271,8 @@ export function officeNearerOnWall(me: { x: number; z: number }, board: OfficeWa
 }
 
 /**
- * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 것, 카메라에 더 가까운 서 있는 가로 벽에
+ * 마우스가 가리키는 창문·테라스 문(그 그림을 가리켜야 한다). 나를 가려 내려가 있는 벽의 창문(테라스 문은 내려간 벽에도 서 있다 —
+ * 그 문이 나를 가릴 때만 숨는다: officeTerraceDoorHides), 카메라에 더 가까운 서 있는 가로 벽에
  * 가려진 것은 null. 남쪽 벽에서는 턱 위의 유리 띠를 가리킨다. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
  *
  * 남쪽 턱의 띠는 벽 선이 아니라 그 너머(남쪽)의 턱 위에 얹혀 있다. 벽 선에 세운 면만으로 재면 기본 시점에서만 그림과 맞는다 —
@@ -269,7 +287,8 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
     const run = officeVentRun(grid, item);
     if (!run) continue;
     const flat = alongX(item.side);
-    if (item.side === 'N' && officeWallHides(run, me, eye)) continue;
+    // 나를 가려 내려간 벽의 창문은 벽과 함께 숨는다. 테라스 문은 서 있다 — 그 문이 나를 가릴 때만 함께 숨는다(그리는 쪽과 같은 잣대).
+    if (item.side === 'N' && officeWallHides(run, me, eye) && (item.kind !== 'terrace' || officeTerraceDoorHides(item, me, eye))) continue;
     const south = item.side === 'S', d = flat ? ray.dz : ray.dx;
     let t = Infinity;
     if (Math.abs(d) >= 1e-6) {

@@ -1296,8 +1296,13 @@ export class OfficeStage {
       open: this.open, holding: null, seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person: null, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
-      way: way ? way.portal.id : null,
+      way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null,
     });
+  }
+
+  /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(걸어서 넘는 문). 꾸미는 중이거나 공간이 하나뿐이면 없다. */
+  private doorBeside(): ReturnType<typeof officeSpaceDoorNear> {
+    return this.viewSpace === null || !this.spaceDoors.length ? null : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, this.walker, 1, 1.4);
   }
 
   /** F: 지금 할 수 있는 일 하나를 한다. */
@@ -1310,6 +1315,8 @@ export class OfficeStage {
     else if (action.type === 'board') { const item = this.boardItem(action.id); if (item) this.openBoard(item); }
     else if (action.type === 'vent') this.toggleVent(action.id);
     else if (action.type === 'way') this.passWay();
+    // 걸어서 넘는 문 곁: 그 문을 지나 건너편 문 앞까지 걷는다(문 너머를 누른 것과 같은 길).
+    else if (action.type === 'walk') { const door = this.doorBeside(); if (door) this.walkTo(door.beyond.x, door.beyond.z); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
   }
@@ -1484,13 +1491,13 @@ export class OfficeStage {
     const action = this.open ? null : this.fAction(), boardItem = action?.type === 'board' ? this.boardItem(action.id) : null;
     const ventItem = action?.type === 'vent' ? this.boardItem(action.id) : null;
     const wayTo = action?.type === 'way' ? officePortalInReach(this.grid, this.ways, this.walker) : null;
-    // F 로 할 일이 없을 때, 다른 공간으로 걸어 나가는 문 가까이면 어디로 가는 문인지 알려 준다(걸어서 지난다 — F 가 아니다).
-    const walkOut = action || this.open || seated || this.viewSpace === null || !this.spaceDoors.length ? null
-      : officeSpaceDoorNear(this.spaceDoors, this.viewSpace, this.walker, 1, 1.4);
+    // 달리 할 일이 없을 때, 맞닿은 다른 공간으로 난 문 곁이면 F 는 그 문을 걸어서 지난다(walk): 어디로 가는지 알려 준다.
+    const walkOut = action?.type === 'walk' ? this.doorBeside() : null;
     const prompt = officeFPrompt(action, boardItem ? { board: this.boardTarget(boardItem).title }
       : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) }
         : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
-          : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {}) || (walkOut ? `${officeSpaceName(walkOut.to)}로 가는 문` : '');
+          : walkOut ? { way: officeSpaceName(walkOut.to) }
+            : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {});
     if (prompt !== this.prompt) { this.prompt = prompt; this.options.onPrompt?.(prompt); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
