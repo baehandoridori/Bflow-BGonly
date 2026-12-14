@@ -23,7 +23,7 @@ export type TogetherStep =
   | { what: string; wait: number }
   | {
     what: string;
-    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'chat_send' | 'chat_read';
+    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'chat_send' | 'chat_read';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -44,6 +44,8 @@ export const togetherLayout = (x: number) => ({
 /** 이름에 적힌 규격과 글자 수가 맞는 그림(한 글자로 채운다). */
 export const togetherArt = (id: string, letter: string) => ({ id, data: letter.repeat(Math.ceil(Number(id[5]) * Number(id[6]) * 4096 / 3) * 4 - 2) + '==' });
 export const togetherDeskArt = (id: string, letter: string) => ({ id, data: letter.repeat(1366) + '==' });
+/** 또렷한 그림까지 든 소품: 64점(6,484자) 또는 128점(22,868자). */
+export const togetherFineArt = (id: string, letter: string, size: 64 | 128) => ({ ...togetherDeskArt(id, letter), fine: letter.repeat((size === 64 ? 6484 : 22868) - 2) + '==' });
 export const togetherAvatar = (letter: string) => ({ D: letter.repeat(8192), U: letter.repeat(8192), L: letter.repeat(8192), R: letter.repeat(8192) });
 
 const DENIED: TogetherFail = { code: '42501', says: '지금은 사무실을 볼 수 없어요.' };
@@ -57,6 +59,85 @@ const BAD_AVATAR = refused('저장할 캐릭터의 모양이 올바르지 않아
 const BAD_CHAT = refused('채팅은 200자까지 쓸 수 있어요.');
 const LIVE_OFF = refused('지금은 같이 있기가 꺼져 있어요.');
 const CLOSED = { allowed: false };
+
+/**
+ * 칭호(DEVLOG/migrations/2026-12-15-office-titles.sql)의 장. 앞 장들과 같이 아무것도 없는 서버에서 시작하거나 그 뒤에 이어 돈다.
+ * title_set 의 인자는 [누구의, 글, 색의 차례] 이고 답은 {"titles": {…전부…}} 다.
+ */
+export function titleCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice, bob, admin } = people;
+  const OWN_ONLY = refused('칭호는 자기 것만 정할 수 있어요.'), NOT_HERE = refused('사무실에 들어올 수 있는 사람의 칭호만 정할 수 있어요.');
+  const LONG = refused('칭호는 12자까지 쓸 수 있어요.'), TONE = refused('칭호의 색이 올바르지 않아요.');
+  const all = (want: Record<string, { text: string; tone: number }>) => (a: any) => assert.deepEqual(a, { titles: want });
+  const mine = { text: '방구 대장', tone: 2 }, family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} 대장';
+  const step = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Extract<TogetherStep, { call: string }>> = {}): TogetherStep => ({ what, call: 'title_set', who, args: () => args, ...rest });
+  return [{
+    title: '칭호: 자기 것은 자기가 · 주인은 누구의 것이든 · 나중에 정한 쪽이 남고 · 바뀐 때에만 신호 한 번',
+    steps: [
+      { what: '배치를 올린다', call: 'scene_save', who: 'owner', signals: ['access'], args: () => [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }] },
+      { what: '앨리스를 고른다', call: 'viewer_set', who: 'owner', args: () => [alice.id, true], signals: ['access'] },
+      { what: '밥을 고른다', call: 'viewer_set', who: 'owner', args: () => [bob.id, true], signals: ['access'] },
+      { what: '아무도 없으면 빈 것이다(칸은 있다)', call: 'sync', who: 'alice', args: () => [{}], see: (a) => assert.deepEqual(a.titles, {}) },
+      step('로그인이 안 됨', 'stranger', [alice.id, '방구대장', 0], { fails: { code: '42501', says: '' } }),
+      step('명단 밖의 사람(관리자여도)은 자기 것도 못 정한다', 'admin', [admin.id, '방구대장', 0], { fails: DENIED }),
+      step('자기 것: 다듬어서 담는다', 'alice', [alice.id, '  방구\r\n\t대장\u200B ', 2], { signals: ['scene'], see: all({ [alice.id]: mine }) }),
+      step('같은 값: 신호 없음', 'alice', [alice.id, '방구 대장', 2], { see: all({ [alice.id]: mine }) }),
+      step('색만 바꾼다', 'alice', [alice.id, '방구 대장', 5], { signals: ['scene'], see: all({ [alice.id]: { ...mine, tone: 5 } }) }),
+      step('다른 손님의 것은 못 정한다(22023 — 42501 이면 앱이 사무실을 닫는다)', 'alice', [bob.id, '꼴찌', 0], { fails: OWN_ONLY }),
+      step('주인의 것도 못 정한다', 'alice', [owner.id, '꼴찌', 0], { fails: OWN_ONLY }),
+      step('남의 것을 떼지도 못한다', 'bob', [alice.id, null, null], { fails: OWN_ONLY }),
+      step('누구의 것인지 없음', 'alice', [null, '방구대장', 0], { fails: OWN_ONLY }),
+      step('주인은 누구의 것이든 정한다', 'owner', [bob.id, '야근요정', 1], { signals: ['scene'], see: all({ [alice.id]: { ...mine, tone: 5 }, [bob.id]: { text: '야근요정', tone: 1 } }) }),
+      step('나중에 정한 쪽이 남는다', 'bob', [bob.id, '커피 중독', 1], { signals: ['scene'], see: (a) => assert.deepEqual(a.titles[bob.id], { text: '커피 중독', tone: 1 }) }),
+      step('들어올 수 없는 사람의 것', 'owner', [admin.id, '밖', 0], { fails: NOT_HERE }),
+      step('없는 사람의 것', 'owner', ['nobody', '밖', 0], { fails: NOT_HERE }),
+      step('주인도 누구의 것인지는 적는다', 'owner', [null, '밖', 0], { fails: NOT_HERE }),
+      step('열세 자', 'alice', [alice.id, '가'.repeat(13), 0], { fails: LONG }),
+      step('색이 없다', 'alice', [alice.id, '색', null], { fails: TONE }),
+      step('일곱 번째 색', 'alice', [alice.id, '색', 6], { fails: TONE }),
+      step('열두 자 · 이모지도 한 자이고 이어 붙인 것은 끊기지 않는다', 'alice', [alice.id, family + '가'.repeat(4), 0], { signals: ['scene'], see: (a) => assert.equal(a.titles[alice.id].text, family + '가'.repeat(4)) }),
+      { what: '맞추기의 답에 전부가 실린다(나도, 주인도 같은 것을 본다)', call: 'sync', who: 'bob', args: () => [{}], see: (a) => assert.deepEqual(a.titles, { [alice.id]: { text: family + '가'.repeat(4), tone: 0 }, [bob.id]: { text: '커피 중독', tone: 1 } }) },
+      step('보이지 않는 글자뿐이면 떼는 것이다(색은 보지 않는다)', 'alice', [alice.id, ' \u200B\n', 9], { signals: ['scene'], see: (a) => assert.deepEqual(Object.keys(a.titles), [bob.id]) }),
+      step('이미 없는 것을 또 뗀다: 신호 없음', 'alice', [alice.id, null, null], { see: (a) => assert.deepEqual(Object.keys(a.titles), [bob.id]) }),
+      step('주인이 남의 것을 뗀다', 'owner', [bob.id, null, null], { signals: ['scene'], see: all({}) }),
+    ],
+  }];
+}
+
+/** 소품의 또렷한 그림(DEVLOG/migrations/2026-12-15-office-desk-fine.sql). 앞 표와 따로, 빈 서버에서 돈다. */
+export function deskFineCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice } = people, items = [{ kind: 'drawn-1', x: 0, z: 4 }], A = togetherFineArt('drawn-1', 'A', 64);
+  const plain = { items, arts: [togetherDeskArt('drawn-1', 'A')] }, both = { items, look: { screens: 2 }, arts: [A, togetherFineArt('drawn-2', 'B', 128), togetherDeskArt('drawn-3', 'C')] };
+  const full = { items: [], arts: Array.from({ length: 12 }, (_, n) => togetherFineArt(`drawn-${n + 1}`, 'D', 128)) };
+  const step = (what: string, desk: unknown, rest: Partial<Extract<TogetherStep, { call: string }>> = { fails: BAD_DESK }): TogetherStep => ({ what, call: 'me_save', who: 'alice', args: () => ['desk', desk], ...rest });
+  const saved = (version: number) => ({ signals: ['scene'] as const, see: (a: any) => assert.deepEqual(a, { version }) });
+  const seen = (desk: unknown): TogetherStep => ({ what: '주인이 받은 책상이 글자 그대로다', call: 'sync', who: 'owner', args: () => [{}], see: (a) => assert.deepEqual(a.people.desks, { [alice.id]: desk }) });
+  return [{
+    title: '또렷한 소품: 64점 · 128점 그림이 함께 저장되고 · 예전 앱의 저장은 그대로 되며 · 모양이 틀리면 거절된다',
+    steps: [
+      { what: '배치를 올린다', call: 'scene_save', who: 'owner', signals: ['access'], args: () => [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }] },
+      step('명단 밖', both, { fails: DENIED }),
+      { what: '앨리스를 고른다', call: 'viewer_set', who: 'owner', args: () => [alice.id, true], signals: ['access'] },
+      step('틀린 토큰', both, { who: 'stranger', fails: { code: '42501', says: '' } }),
+      step('예전 앱의 책상(16점만)', plain, saved(1)), seen(plain),
+      step('16점 · 64점 · 128점이 섞인 책상', both, saved(2)), seen(both),
+      step('같은 책상: 신호 없음', both, { see: (a) => assert.deepEqual(a, { version: 2 }) }),
+      step('128점 열두 장', full, saved(3)), seen(full),
+      step('예전 앱이 다시 저장하면 16점만 남는다', plain, saved(4)),
+      step('길이가 다른 그림', { items, arts: [{ ...A, fine: A.fine.slice(4) }] }),
+      step('base64 가 아닌 글자', { items, arts: [{ ...A, fine: '!' + A.fine.slice(1) }] }),
+      step('줄바꿈이 섞인 글', { items, arts: [{ ...A, fine: A.fine.slice(0, -1) + '\n' }] }),
+      step('글이 아닌 값', { items, arts: [{ ...A, fine: 6484 }] }),
+      step('null', { items, arts: [{ ...A, fine: null }] }),
+      step('16점 그림이 빠진 것', { items, arts: [{ id: 'drawn-1', fine: A.fine }] }),
+      step('열세 장', { items: [], arts: Array.from({ length: 13 }, (_, n) => togetherFineArt(`drawn-${n + 1}`, 'D', 64)) }),
+      step('또렷한 그림을 뺀 크기가 예전 한도를 넘는다', { ...both, look: { note: 'y'.repeat(24_000) } }),
+      step('또렷한 그림이 없는 책상의 한도는 예전 그대로다', { ...plain, look: { note: 'y'.repeat(24_000) } }),
+      { what: '주인도 자기 것을 둔다 · 남의 것은 그대로', call: 'me_save', who: 'owner', args: () => ['desk', both], signals: ['scene'], see: (a) => assert.deepEqual(a, { version: 1 }) },
+      { what: '둘의 책상', call: 'sync', who: 'alice', args: () => [{}], see: (a) => assert.deepEqual(a.people.desks, { [alice.id]: plain, [owner.id]: both }) },
+    ],
+  }];
+}
 
 export function togetherCases(people: TogetherPeople): TogetherChapter[] {
   const { owner, alice, bob } = people;

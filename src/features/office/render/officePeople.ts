@@ -17,9 +17,12 @@
  * 사람끼리 하는 일(들기 · 던지기 …)이 도는 동안에는 걷기 계산 위에 그 모습(OfficePose — poseOf)을 얹어 그린다. 이름 · 말풍선 · 문을 여는 자리도
  * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 quip 이다.
  * 둘 다 읽어 주지 않는다(aria-hidden) — 이름은 움직일 때마다 바뀌는 표시이고, 말은 채팅 목록이 읽어 준다.
+ * 칭호가 있는 사람의 이름표에는 이름 앞에 작은 색 표가 선다(.office-person-name--titled 안의 .office-title — office-live.css). 좁으면 이름이 먼저
+ * 남고 칭호가 줄어든다. 내 머리 위에는 본디 이름표가 없고, 칭호를 정했을 때만 남들이 보는 것과 같은 것을 띄운다(self).
  */
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
+import type { OfficeTitle } from '../../../shared/officeTogether.ts';
 import type { OfficeSeat } from '../domain/officeFurniture.ts';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeGrid } from '../domain/officeGrid.ts';
@@ -33,8 +36,11 @@ import type { OfficeArt } from '../domain/officeSprite.ts';
 import { SEATED_DROP } from './OfficeScene.ts';
 import type { OfficePerson, OfficeScene } from './OfficeScene.ts';
 
-/** 세울 수 있는 한 사람: 계정 id, 이름, 그 사람이 그린 캐릭터(아직 안 그렸으면 null — 계정마다 정해진 기본 모습). */
-export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null }
+/**
+ * 세울 수 있는 한 사람: 계정 id, 이름, 그 사람이 그린 캐릭터(아직 안 그렸으면 null — 계정마다 정해진 기본 모습), 이름 옆의 칭호(없으면 null),
+ * 이 PC 의 화면에만 있는 시험용 인물인지.
+ */
+export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null; title?: OfficeTitle | null; dummy?: true }
 
 /** 무대의 지금. 부를 때마다 새로 묻는다. */
 export interface OfficePeopleAround {
@@ -45,16 +51,18 @@ export interface OfficePeopleAround {
   me: string;
   sitting: string | null;
   walker: Pick<OfficeWalker, 'x' | 'z'>;
-  /** 내가 놀이 중이면 그 모습(뜬 높이와 누운 각). */
+  /** 내가 뜬 높이(놀이 · 들썩임)와 누운 각. */
   pose?: Pick<OfficePose, 'lift' | 'roll'> | null;
 }
 
 export interface OfficePeopleOptions {
-  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson'>;
+  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'smokePerson'>;
   host: HTMLElement;
   around(): OfficePeopleAround;
   /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
   poseOf?(id: string): OfficePose | null;
+  /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
+  emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
   project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
 }
@@ -72,10 +80,12 @@ export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left
 const HEAD_UP = 1.4, FACE_UP = 0.9;
 /** 몸이 도는 축(발에서 몸의 가운데까지)과 몸 너비의 절반(칸). */
 const MIDDLE_UP = 0.75, HALF_WIDE = 0.37;
-/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지(내 말풍선도 같은 값을 쓴다 — OfficeStage). 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
+/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지. 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
 export const officeHeadUp = (roll = 0): number => (roll === 0 ? HEAD_UP : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
 /** 글끼리, 글과 무대 가장자리 사이의 틈(px). */
 const GAP = 4;
+/** 이름표 하나가 말풍선 아래에서 차지하는 높이(틈 2px 까지). 이름표가 없으면 0. */
+const officeTagRoom = (tag: { h: number } | null | undefined): number => (tag?.h ? tag.h + 2 : 0);
 
 interface Link {
   remote: OfficeRemote;
@@ -84,7 +94,8 @@ interface Link {
   /** 장난을 받는다(새 버전이고 '장난 받지 않기'를 켜지 않았다 — 통로가 준 j). */
   plays: boolean;
 }
-interface Tag { el: HTMLElement; text: string; h: number; at: string }
+/** mark 는 지금 적혀 있는 칭호의 열쇠(없으면 빈 글). text 와 함께 같으면 글을 다시 만들지 않는다. */
+interface Tag { el: HTMLElement; text: string; mark: string; w: number; h: number; at: string }
 interface Stood {
   as: 'walk' | 'seat'; person: OfficePerson; art: OfficeArt | null;
   x: number; z: number; seated: boolean; seat: string | null; lift: number; roll: number;
@@ -103,21 +114,23 @@ const sameArt = (a: OfficeArt | null, b: OfficeArt | null) => a === b || (!!a &&
   return one === other || (one.w === other.w && one.h === other.h && one.data.every((value, i) => value === other.data[i]));
 }));
 
+/** 글 하나가 차지하는 네모: x 가운데 · y 아래 끝(화면의 점)과 크기. */
+interface TextBox { x: number; y: number; w: number; h: number }
+
 /**
- * 겹치는 말풍선을 위로 쌓는다. 받는 것은 저마다의 자리(x 가운데 · y 아래 끝, 화면의 점)와 크기, 주는 것은 새 아래 끝이다. 화면에서 더
- * 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이 그 위로 올라간다.
+ * 겹치는 글을 위로 쌓는다. 주는 것은 저마다의 새 아래 끝이다. 화면에서 더 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이
+ * 그 위로 올라간다. still 은 벌써 놓여 움직이지 않는 것들(말풍선에게는 이름표)이다: 모두가 그것을 비킨다.
  */
-export function officeStackSpeeches(boxes: ReadonlyArray<{ x: number; y: number; w: number; h: number }>): number[] {
-  const bottoms = boxes.map((box) => box.y), placed: number[] = [];
+export function officeStackSpeeches(boxes: readonly TextBox[], still: readonly TextBox[] = []): number[] {
+  const bottoms = boxes.map((box) => box.y), placed = [...still];
   for (const at of boxes.map((_, i) => i).sort((a, b) => boxes[b].y - boxes[a].y)) {
-    const box = boxes[at];
+    const { x, w, h } = boxes[at];
     for (;;) {
-      const under = placed.find((other) => Math.abs(boxes[other].x - box.x) < (boxes[other].w + box.w) / 2
-        && bottoms[at] > bottoms[other] - boxes[other].h - GAP && bottoms[at] - box.h < bottoms[other] + GAP);
-      if (under === undefined) break;
-      bottoms[at] = bottoms[under] - boxes[under].h - GAP;
+      const under = placed.find((other) => Math.abs(other.x - x) < (other.w + w) / 2 && bottoms[at] > other.y - other.h - GAP && bottoms[at] - h < other.y + GAP);
+      if (!under) break;
+      bottoms[at] = under.y - under.h - GAP;
     }
-    placed.push(at);
+    placed.push({ x, y: bottoms[at], w, h });
   }
   return bottoms;
 }
@@ -125,6 +138,9 @@ export function officeStackSpeeches(boxes: ReadonlyArray<{ x: number; y: number;
 export class OfficePeople {
   private readonly options: OfficePeopleOptions;
   private list: readonly OfficeShownPerson[] = [];
+  /** 위의 list 를 이루는 둘: 명단의 사람들과 시험용 인물들. */
+  private members: readonly OfficeShownPerson[] = [];
+  private dummies: readonly OfficeShownPerson[] = [];
   private links = new Map<string, Link>();
   private online: ReadonlySet<string> = new Set();
   private readonly stood = new Map<string, Stood>();
@@ -136,11 +152,22 @@ export class OfficePeople {
   /** 남이 앉아 있는 자리(id → 어떻게 그린 사람인지). */
   private sat: ReadonlyMap<string, 'walk' | 'seat'> = new Map();
   private layer: { root: HTMLElement; names: HTMLElement; says: HTMLElement } | null = null;
+  /** 내 머리 위의 이름표(칭호를 정했을 때만). */
+  private mine: { text: string; title: OfficeTitle; name: Tag | null } | null = null;
 
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
   /** 세울 수 있는 사람들(명단). 이름과 그림만 본다 — 정말 세울지는 통로의 소식이 정한다. */
-  sync(list: readonly OfficeShownPerson[]): void { this.list = list; }
+  sync(list: readonly OfficeShownPerson[]): void { this.members = list; this.list = this.dummies.length > 0 ? [...list, ...this.dummies] : list; }
+  /** 이 PC 의 화면에만 있는 시험용 인물들(domain/officeDummies.ts). 명단과 따로 받아 두어, 명단이 바뀌어도 남는다. */
+  syncDummies(list: readonly OfficeShownPerson[]): void { this.dummies = list; this.sync(this.members); }
+
+  /** 내 이름과 칭호. 칭호가 있을 때만 준다 — null 이면 지금까지처럼 내 머리 위에는 아무것도 없다. */
+  self(mine: { name: string; title: OfficeTitle } | null): void {
+    const name = this.mine?.name ?? null;
+    this.mine = mine && { text: mine.name, title: mine.title, name };
+    if (!mine) name?.el.remove();
+  }
 
   /** 통로의 소식 하나. 보이는 것이 달라질 수 있는 소식이면 true. */
   apply(event: OfficeLiveEvent): boolean {
@@ -192,11 +219,17 @@ export class OfficePeople {
   present(): OfficePlayPerson[] {
     if (this.links.size === 0) return [];
     const { me } = this.options.around(), here = this.here();
-    return this.list.flatMap(({ id }) => {
+    return this.list.flatMap(({ id, dummy }) => {
       const link = id === me ? undefined : here.get(id);
-      return link ? [{ u: id, ...officeRemoteAt(link.remote), seated: link.remote.told.k === 'c', plays: link.plays }] : [];
+      return link ? [{ u: id, ...officeRemoteAt(link.remote), seated: link.remote.told.k === 'c', plays: link.plays, ...(dummy ? { dummy } : {}) }] : [];
     });
   }
+
+  /** 그 사람이 사무실을 보고 있는지(이름을 아직 몰라도 된다). */
+  knows(id: string): boolean { return [...this.links.values()].some(({ remote }) => remote.u === id); }
+
+  /** 그 접속에서 마지막으로 들은 소식. 모르는 접속이면 null. */
+  told(s: string): OfficeLiveMove | null { return this.links.get(s)?.remote.told ?? null; }
 
   /** 그 접속의 사람(계정 id)과 걷기 계산의 자리. 모르는 접속이면 null. */
   linked(s: string): { u: string; spot: { x: number; z: number; dir: OfficePlayPerson['dir'] } } | null {
@@ -258,7 +291,9 @@ export class OfficePeople {
       if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
       const lift = one.lift + officeHopLift(one.hop);
       scene.placePerson(one.person, at, one.seated, lift, one.roll);
-      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll}` : '';
+      const ember = remote ? this.options.emberOf?.(id) ?? null : null;
+      scene.smokePerson(one.person, ember);
+      const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
     for (const id of gone) { if (this.stood.get(id)!.look) changed = true; this.drop(id); }
@@ -319,7 +354,7 @@ export class OfficePeople {
     return this.speak(id, text, false);
   }
 
-  /** 남의 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
+  /** 머리 위에 잠깐 뜨는 짧은 말('뿡~' · '쿵' · '으아아'). 나도 된다. 그 사람이 한 말(채팅)이 떠 있으면 그것이 먼저다. 보이지 않는 사람이면 띄우지 않는다. */
   quip(id: string, text: string): void {
     if (this.speaking(id)) return;
     this.hush(id);
@@ -354,23 +389,38 @@ export class OfficePeople {
   /** 이름과 말풍선을 이번 장의 카메라에 맞춰 놓는다. 말풍선이 하나라도 떠 있으면 true — 시간이 흘러야 내려간다. */
   layTags(dt: number): boolean {
     for (const [id, speech] of this.speeches) { speech.left -= dt; if (speech.left <= 0) this.hush(id); }
-    if (this.stood.size === 0 && this.speeches.size === 0) return false;
+    if (this.stood.size === 0 && this.speeches.size === 0 && !this.mine) return false;
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
-    const rect = this.options.host.getBoundingClientRect(), names = new Map(this.list.map(({ id, name }) => [id, name]));
-    const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys()])].map((id) => [id, this.headOf(id, rect)]));
-    const tagged = [...this.stood].filter(([, one]) => one.as === 'walk' || one.name);
-    for (const [id, one] of tagged) {
-      const text = one.as === 'walk' ? names.get(id) ?? '' : '';
-      if (one.name?.text === text) continue;
+    const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person])), { me } = this.options.around(), { mine } = this;
+    const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(mine ? [me] : [])])].map((id) => [id, this.headOf(id, rect)]));
+    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([, one]) => one.as === 'walk' || one.name)
+      .map(([id, one]) => ({ id, one, text: one.as === 'walk' ? known.get(id)?.name ?? '' : '', title: known.get(id)?.title ?? null }));
+    if (mine) tagged.push({ id: me, one: mine, text: mine.text, title: mine.title });
+    for (const { one, text, title } of tagged) {
+      const mark = text && title ? `${title.tone} ${title.text}` : '';
+      if (one.name?.text === text && one.name.mark === mark) continue;
       if (!one.name) {
         const el = document.createElement('div');
         el.className = 'office-person-name';
         this.texts().names.appendChild(el);
-        one.name = { el, text: '', h: 0, at: 'none' };
+        one.name = { el, text: '', mark: '', w: 0, h: 0, at: 'none' };
       }
       one.name.el.hidden = false;
       one.name.el.textContent = one.name.text = text;
+      // 칭호가 있던 이름표만 겉모습을 바꾼다(칭호가 없는 이름표는 예전과 글자까지 같다).
+      if (one.name.mark !== mark) one.name.el.className = mark ? 'office-person-name office-person-name--titled' : 'office-person-name';
+      one.name.mark = mark;
+      if (mark && title) {
+        one.name.el.textContent = '';
+        const chip = document.createElement('span'), who = document.createElement('span');
+        chip.className = 'office-title';
+        chip.setAttribute('data-tone', String(title.tone));
+        chip.textContent = title.text;
+        who.textContent = text;
+        one.name.el.appendChild(chip); one.name.el.appendChild(who);
+      }
       one.name.h = text ? one.name.el.offsetHeight || 0 : 0;
+      one.name.w = text ? one.name.el.offsetWidth || 0 : 0;
       one.name.at = 'none';
     }
     const put = (tag: { el: HTMLElement; at: string }, at: string) => {
@@ -380,14 +430,23 @@ export class OfficePeople {
       if (at) tag.el.style.transform = at;
     };
     const place = (x: number, y: number) => `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
-    for (const [id, one] of tagged) { const head = heads.get(id); put(one.name!, head && one.name!.text ? place(head.x, head.y) : ''); }
+    const shown = tagged.flatMap(({ id, one }) => {
+      const head = heads.get(id), name = one.name!;
+      if (!head || !name.text) { put(name, ''); return []; }
+      return [{ id, name, x: head.x, y: head.y, w: name.w, h: name.h }];
+    });
+    // 칭호가 붙은 이름표는 길어서 곁에 선 사람의 것을 덮는다: 하나라도 있으면 말풍선과 같은 규칙으로 겹치는 것을 위로 쌓고, 말풍선은 그렇게 놓인
+    // 이름표들을 비킨다(말풍선이 떴다고 이름표가 움직이지는 않는다). 칭호가 하나도 없으면 예전 그대로 머리 바로 위다.
+    const piles = shown.some(({ name }) => name.mark);
+    if (piles) officeStackSpeeches(shown).forEach((y, i) => { shown[i].y = y; });
+    for (const { name, x, y } of shown) put(name, place(x, y));
     const up = [...this.speeches].flatMap(([id, speech]) => {
       const head = heads.get(id), half = speech.w / 2 + GAP;
       if (!head) { put(speech, ''); return []; }
-      const name = this.stood.get(id)?.name?.h ?? 0;
-      return [{ speech, x: Math.max(half, Math.min(rect.width - half, head.x)), y: head.y - (name ? name + 2 : 0), w: speech.w, h: speech.h }];
+      const tag = shown.find((one) => one.id === id);
+      return [{ speech, x: Math.max(half, Math.min(rect.width - half, head.x)), y: (tag ?? head).y - officeTagRoom(tag), w: speech.w, h: speech.h }];
     });
-    officeStackSpeeches(up).forEach((y, i) => put(up[i].speech, place(up[i].x, Math.max(y, up[i].h + GAP))));
+    officeStackSpeeches(up, piles ? shown : []).forEach((y, i) => put(up[i].speech, place(up[i].x, Math.max(y, up[i].h + GAP))));
     return this.speeches.size > 0;
   }
 
@@ -408,6 +467,7 @@ export class OfficePeople {
     for (const id of [...this.stood.keys()]) this.drop(id);
     this.hushAll();
     this.links.clear();
+    this.mine = null;
     this.layer?.root.remove();
     this.layer = null;
   }

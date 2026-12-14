@@ -1,7 +1,7 @@
 /**
- * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟을 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
+ * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟과 칭호(officeTitleSet)를 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
- * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
+ * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
@@ -12,10 +12,10 @@ import { supabase } from './supabase';
 import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
-  OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, officeChatClean, readOfficeAccess, readOfficeChatLine, readOfficeChatPage,
-  readOfficeSceneSaved, readOfficeSync,
+  OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeTitleClean, readOfficeAccess, readOfficeChatLine, readOfficeChatPage,
+  readOfficeSceneSaved, readOfficeSync, readOfficeTitles,
   type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
-  type OfficeSyncHave, type OfficeWhy,
+  type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
 } from '../src/shared/officeTogether';
 
 type RpcError = { code?: string; message?: string };
@@ -56,6 +56,7 @@ export const OFFICE_SERVER_SAYS = {
   desk: '저장할 책상의 모양이 올바르지 않아요.',
   avatar: '저장할 캐릭터의 모양이 올바르지 않아요.',
   chat: '채팅은 200자까지 쓸 수 있어요.',
+  title: '칭호의 모양이 올바르지 않아요.',
 } as const;
 
 let sessionResolver: OfficeServerSessionResolver = { tokenFor() { throw new Error(OFFICE_SERVER_SAYS.signIn); } };
@@ -139,6 +140,14 @@ export function createOfficeServerStore(
       if (value !== null && clean === null) return refused(OFFICE_SERVER_SAYS[part]);
       return ask(actorId, 'person', 'office_session_me_save', { p_part: part, p_value: clean }, (data) => (isRecord(data) && isCount(data.version) ? { version: data.version } : null));
     },
+    /** 칭호를 정하거나(title) 뗀다(null · 빈 글). 남의 것은 주인만 — 서버가 정한다. 답은 칭호 전부다. 아직 이 함수가 없는 서버면 not-ready. */
+    titleSet(actorId: string, userId: unknown, title: unknown): Promise<OfficeAnswer<Record<string, OfficeTitle>>> {
+      if (typeof userId !== 'string' || userId.length < 1 || userId.length > 200) return refused(OFFICE_SERVER_SAYS.title);
+      if (title !== null && !(isRecord(title) && typeof title.text === 'string' && isCount(title.tone) && title.tone < OFFICE_TITLE_TONES)) return refused(OFFICE_SERVER_SAYS.title);
+      const text = title === null ? '' : officeTitleClean((title as unknown as OfficeTitle).text);
+      return ask(actorId, 'person', 'office_session_title_set', { p_user_id: userId, p_title: text || null, p_tone: text ? (title as unknown as OfficeTitle).tone : null },
+        (data) => (isRecord(data) ? readOfficeTitles(data.titles) : null));
+    },
 
     chatSend(actorId: string, clientId: unknown, body: unknown): Promise<OfficeAnswer<OfficeChatLine>> {
       if (!isUuid(clientId)) return refused(OFFICE_SERVER_SAYS.request);
@@ -198,6 +207,8 @@ function personDesk(value: unknown): OfficePersonDesk | null {
   if (!isRecord(value) || !Array.isArray(value.items)) return null;
   const items = parseOfficeMyDesk({ items: value.items })?.items ?? [], look = parseOfficePropLook(value.look), arts = parseOfficeDeskArts(value.arts) ?? [];
   if (items.length !== value.items.length || !sameSize(value.look, look) || !sameSize(value.arts, arts)) return null;
+  // 또렷한 그림만 틀렸어도 말없이 16점으로 낮춰 보내지 않는다.
+  if (Array.isArray(value.arts) && value.arts.some(({ fine }, at) => fine !== undefined && fine !== arts[at].fine)) return null;
   return { items, ...(look ? { look } : {}), ...(arts.length > 0 ? { arts } : {}) };
 }
 /** 없어도 되는 칸이 읽는 동안 줄지 않았나. 없는 칸과 빈 칸은 같다. */

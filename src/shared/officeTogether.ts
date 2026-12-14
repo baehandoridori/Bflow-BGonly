@@ -87,6 +87,8 @@ export interface OfficeSyncAnswer {
   people: { now: Record<string, [number, number]>; desks: Record<string, unknown>; avatars: Record<string, unknown> };
   /** 묻지 않았거나 같이 있기가 꺼져 있으면 null. */
   chat: OfficeChatPage | null;
+  /** 사람 → 칭호. 늘 전부가 온다. null 이면 서버에 아직 칭호 자리가 없다(서버 글 2026-12-15-office-titles.sql 앞) — 칭호 칸을 보이지 않는다. */
+  titles?: Record<string, OfficeTitle> | null;
 }
 
 /**
@@ -103,6 +105,7 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
     arts: { now: artsNow, changed: changed.map(({ id, data }) => ({ id, data })) },
     people: { now: peopleNow, desks, avatars },
     chat: readOfficeChatPage(value.chat),
+    titles: readOfficeTitles(value.titles),
   };
 }
 
@@ -119,7 +122,7 @@ function readScene(value: unknown): OfficeSyncAnswer['scene'] | null {
  * 내 책상 위(서버의 한 줄). look 은 책상의 겉모습(모니터 수 …), arts 는 직접 그린 소품(`drawn-번호`).
  * 한솔의 배치 파일에 든 myDesk(officeLayout.ts)에 그림을 더한 것이다.
  */
-export interface OfficePersonDesk { items: { kind: string; x: number; z: number }[]; look?: Record<string, number>; arts?: { id: string; data: string }[] }
+export interface OfficePersonDesk { items: { kind: string; x: number; z: number }[]; look?: Record<string, number>; arts?: { id: string; data: string; fine?: string }[] }
 
 /** 모르는 값을 책상 위로 읽는다. 어긋난 소품 · 옵션 · 그림은 그것만 뺀다(이름과 크기의 한도는 쓰는 쪽과 서버가 본다). 책상이 아니면 null. */
 export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
@@ -127,7 +130,8 @@ export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
   const desk: OfficePersonDesk = { items: [] };
   for (const item of value.items) if (isRecord(item) && typeof item.kind === 'string' && isNumber(item.x) && isNumber(item.z)) desk.items.push({ kind: item.kind, x: item.x, z: item.z });
   if (isRecord(value.look)) desk.look = Object.fromEntries(Object.entries(value.look).filter((entry): entry is [string, number] => isNumber(entry[1])));
-  if (Array.isArray(value.arts)) desk.arts = value.arts.filter(isPiece).map(({ id, data }) => ({ id, data }));
+  // fine 은 소품의 또렷한 그림이다(shared/officeArt.ts). 모양은 그림을 푸는 쪽이 본다.
+  if (Array.isArray(value.arts)) desk.arts = value.arts.filter(isPiece).map((art) => ({ id: art.id, data: art.data, ...(typeof (art as { fine?: unknown }).fine === 'string' ? { fine: (art as { fine?: unknown }).fine as string } : {}) }));
   return desk;
 }
 
@@ -188,6 +192,40 @@ export function readOfficeChatPage(value: unknown): OfficeChatPage | null {
 export function officeChatClean(text: string): string {
   const letters = [...text.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()];
   return letters.slice(0, OFFICE_CHAT_MAX).join('').trim();
+}
+
+// ─── 칭호 ───
+
+/** 이름 옆에 붙는 칭호(나 별명) 하나: 글과 색의 번호(0 ~ OFFICE_TITLE_TONES - 1). */
+export interface OfficeTitle { text: string; tone: number }
+/** 칭호의 글자 수(이모지도 한 자), 고르는 색의 수. 서버의 검사와 같다. */
+export const OFFICE_TITLE_MAX = 12, OFFICE_TITLE_TONES = 6;
+
+/**
+ * 적은 칭호를 다듬는다: 줄바꿈 · 조종 글자 · 보이지 않는 글자는 한 칸으로, 앞뒤는 자르고, 12자에서 자른다. 남는 것이 없으면 빈 글(칭호 없음).
+ * 이모지를 잇는 글자(U+200D)와 모양 고르는 글자(U+FE0F)는 남긴다.
+ */
+export function officeTitleClean(text: string): string {
+  const letters = [...text.replace(/[\s\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/gu, ' ').trim()];
+  return letters.slice(0, OFFICE_TITLE_MAX).join('').trim();
+}
+
+/** 칭호 하나를 읽는다. 모양이 어긋나면 null. */
+export function readOfficeTitle(value: unknown): OfficeTitle | null {
+  if (!isRecord(value) || typeof value.text !== 'string') return null;
+  const text = officeTitleClean(value.text), tone = value.tone;
+  return text ? { text, tone: typeof tone === 'number' && Number.isInteger(tone) && tone >= 0 && tone < OFFICE_TITLE_TONES ? tone : 0 } : null;
+}
+
+/** sync 의 titles 칸. 칸이 없으면(옛 서버) null. 읽을 수 없는 줄만 뺀다 — 칭호 때문에 사무실이 안 열리지 않게. */
+export function readOfficeTitles(value: unknown): Record<string, OfficeTitle> | null {
+  if (!isRecord(value)) return null;
+  const titles: Record<string, OfficeTitle> = {};
+  for (const [id, one] of Object.entries(value).slice(0, MAX_PEOPLE)) {
+    const title = readOfficeTitle(one);
+    if (title && id && id !== '__proto__') titles[id] = title;
+  }
+  return titles;
 }
 
 // ─── 내용의 표식 ───

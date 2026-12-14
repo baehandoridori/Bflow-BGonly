@@ -95,11 +95,11 @@ test('Esc closes the innermost thing, one at a time; closing a panel opened with
   for (const [name, panelName] of [['View', 'view'], ['Char', 'char'], ['Together', 'together']]) assert.ok(view.includes(`const close${name} = useCallback(() => closeSide('${panelName}'), [closeSide]);`), name);
   // every button over the office says how it was pressed
   const buttons = view.match(/<button [^\n]*className="office-(?:(?:view|char|mydesk|together|deco)-toggle|quick-btn[^"]*)"[^\n]*/g) ?? [];
-  assert.equal(buttons.length, 7);
+  assert.equal(buttons.length, 8);
   for (const button of buttons) assert.match(button, /onClick=\{\(event\) => \{[^\n]*pressed\(event\);/, button);
   // (내 책상 first saves what a held arrow key left unsaved — tests/officeDeskTop.test.ts, 'a press that takes my desk panel down')
   assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\); focusOpener\('mydesk'\); \}, \[keepMyDesk, focusOpener\]\);/);
-  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} shared=\{shared\} onClose=\{closeChar\} \/>/);
+  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} shared=\{shared\} onClose=\{closeChar\}\s+title=\{canTitle \? \{[^\n]*\} : null\} \/>/);
   for (const name of ['view', 'char', 'mydesk', 'together']) assert.equal(view.split(`className="office-${name}-toggle"`).length - 1, 1, `${name}: one opener to go back to`);
 });
 

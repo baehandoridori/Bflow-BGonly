@@ -81,6 +81,8 @@ export class OfficeLiveLink {
   private toldPlays = false;
   /** 지금 열려 있는 창문 · 테라스 문. 아무도 만진 적이 없으면 null(새 무대에 넣을 것도 없다). */
   private vents: ReadonlySet<string> | null = null;
+  /** 내가 물었다고 알린 담배가 저절로 꺼지는 때. 물고 있지 않으면 0. */
+  private smokeTill = 0;
   /** 무대를 치우기 앞에 물어 둔 자리. */
   private at: OfficeLiveMove | null = null;
   /** 통로에 붙어 있다 · 그때 · 하루 몫. */
@@ -171,7 +173,9 @@ export class OfficeLiveLink {
   /** 내가 한 번 한 일(무대의 onDeed). 창을 가리는 바로 그때의 것(들고 있던 사람을 내려놓았다)까지 보낸다 — 붙어 있는지는 메인이 본다. */
   deed(deed: OfficeLiveDeed): void {
     this.noteVents(deed);
-    if (this.now.live && (this.watching || this.up)) this.options.bridge.deed?.(deed);
+    if (!this.now.live || !(this.watching || this.up)) return;
+    if (deed.k === 'k') this.smokeTill = deed.t > 0 ? this.timers.now() + deed.t * 1000 : 0;
+    this.options.bridge.deed?.(deed);
   }
   private noteVents(deed: OfficeLiveDeed): void {
     if (deed.k === 'n') this.vents = new Set(deed.w);
@@ -216,6 +220,9 @@ export class OfficeLiveLink {
 
   dispose(): void {
     if (this.disposed) return;
+    // 사무실을 떠날 때는 무대보다 통로가 먼저 놓인다: 무대가 담배를 끄는 소식은 나갈 곳이 없으므로 여기서 먼저 알린다. 안 그러면 채널이 남아
+    // 있는 동안 남의 화면에서 계속 피운다.
+    if (this.smokeTill > this.timers.now()) this.deed({ v: 1, k: 'k', t: 0 });
     // 무대를 먼저 치웠으면 그때의 자리(at)를, 아니면 지금 선 자리를 남기고 간다.
     this.attach(null);
     this.now = { ...this.now, live: false };

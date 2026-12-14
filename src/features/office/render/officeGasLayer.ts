@@ -9,7 +9,9 @@
  * 설정 '움직임: 최소'(calm): 일렁이지 않고, 옅게만 그린다.
  */
 import { BufferGeometry, DataTexture, Float32BufferAttribute, Group, LinearFilter, Mesh, NearestFilter, RGBAFormat, ShaderMaterial, UnsignedByteType } from 'three';
+import type { Vector3 } from 'three';
 import type { OfficeGas } from '../domain/officeGas.ts';
+import { OFFICE_OVER_LAYER } from './officeDeskFine.ts';
 
 /** 두 겹의 높이(칸)와, 그 겹이 보이기 시작하는 농도를 올려 잡는 값. */
 export const OFFICE_GAS_LAYERS: ReadonlyArray<{ y: number; lift: number }> = [{ y: 0.5, lift: 0 }, { y: 1, lift: 0.3 }];
@@ -30,6 +32,7 @@ uniform sampler2D mask;
 uniform float time;
 uniform float lift;
 uniform float calm;
+uniform vec3 dots;
 varying vec2 vUv;
 varying vec2 vAt;
 void main() {
@@ -38,7 +41,8 @@ void main() {
   float n = sin(vAt.x * 2.3 + time * 0.9) * sin(vAt.y * 2.9 - time * 0.7) * 0.6 + sin((vAt.x + vAt.y) * 4.1 + time * 1.3) * 0.4;
   float d = t.a * (1.0 + 0.2 * n * (1.0 - calm)) - lift;
   if (d < 0.16) discard;
-  if (d < 0.2 && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard;
+  vec2 at = floor((gl_FragCoord.xy - dots.xy) / dots.z);
+  if (d < 0.2 && mod(at.x + at.y, 2.0) < 1.0) discard;
   vec3 col = t.rgb / max(t.a, 0.001);
   float al = d < 0.33 ? 0.2 : (d < 0.56 ? 0.36 : 0.52);
   if (d >= 0.56) col *= 0.88;
@@ -56,7 +60,8 @@ export class OfficeGasLayer {
   private rev = -1;
   private masked = false;
 
-  constructor(gas: OfficeGas) {
+  /** dots 는 걸러 찍는 무늬의 한 점이 그리는 곳의 어디서 시작해 몇 점인지다(OfficeFineView.dots). */
+  constructor(gas: OfficeGas, dots: { value: Vector3 }) {
     this.gas = gas;
     this.rev = gas.rev;
     // 가스 계산이 쓰는 바로 그 바이트를 그림으로 쓴다(복사하지 않는다). 첫 줄이 북쪽이다.
@@ -76,11 +81,13 @@ export class OfficeGasLayer {
     this.mask = mask;
     OFFICE_GAS_LAYERS.forEach((layer, index) => {
       const material = new ShaderMaterial({
-        uniforms: { map: { value: texture }, mask: { value: mask }, time: { value: 0 }, lift: { value: layer.lift }, calm: { value: 0 } },
+        uniforms: { map: { value: texture }, mask: { value: mask }, time: { value: 0 }, lift: { value: layer.lift }, calm: { value: 0 }, dots },
         vertexShader: VERTEX, fragmentShader: FRAGMENT, transparent: true, depthWrite: false,
       });
       const mesh = new Mesh(geometry, material);
       mesh.position.y = layer.y; mesh.renderOrder = RENDER_ORDER + index; mesh.frustumCulled = false;
+      // 책상 소품은 도트 세계를 옮긴 뒤에 그린다: 그 위를 덮는 구름은 거기서 한 번 더 그린다.
+      mesh.layers.enable(OFFICE_OVER_LAYER);
       this.materials.push(material);
       this.group.add(mesh);
     });

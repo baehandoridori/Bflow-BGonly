@@ -1,0 +1,240 @@
+/**
+ * 책상 소품의 또렷한 층 — 도트 세계(낮은 그림판) 위에, 책상 소품만 화면의 실제 점 그대로 그린다. DOM 이 없다.
+ *
+ * 한 장에서 하는 일(OfficeStage 의 drawFine):
+ *   1. 도트 세계를 그릴 때 소품은 빠진다(OFFICE_FINE_LAYER — 보통의 카메라는 그 층을 보지 않는다). 대신 그림판의 깊이가 그림으로 남는다.
+ *   2. 그림판을 화면에 옮긴 뒤 소품만 화면에 바로 그린다. 점마다 '그 자리의 도트 세계가 얼마나 앞인지'를 그 깊이 그림에서 읽어, 사람 ·
+ *      벽 · 모니터가 더 앞이면 그리지 않는다. 소품끼리의 앞뒤는 화면의 깊이다. 그린 점에는 스텐실에 1 을 적어 둔다.
+ *   3. 유리 · 가스 · 꾸미기 표시처럼 깊이를 적지 않는 반투명한 것(OFFICE_OVER_LAYER)은 1 에서 이미 소품 **없이** 칠해졌다. 스텐실이 1 인
+ *      점에서만 한 번 더 그린다 — 거기서는 소품이 맨 앞의 불투명한 것이라 보통의 깊이 견주기가 그대로 맞는다.
+ *
+ * 그림판의 한 점은 화면의 여러 점이다. 그 점 하나의 깊이만 쓰면 소품의 발밑이 한 점 단위로 파먹히거나 뜬다. 이웃한 점과의 차이로 그 면이
+ * 화면에서 얼마나 기울었는지 읽어, 화면의 그 자리까지 이어 잰다(평평한 면의 깊이는 화면에서 곧게 변한다). 그래도 남는 어긋남은 그림판의 반
+ * 점쯤 소품 쪽에 너그럽게 본다(OFFICE_STAGE_DEPTH).
+ *
+ * 상자로 지은 소품은 종류마다 형상 하나 · 그림 한 장이다(officeDeskModel): 상자가 마흔 개여도 그리는 부름은 한 번이다. 면마다의 색은
+ * 꼭짓점에, 붙이는 그림은 한 장에 모아 담는다.
+ */
+import {
+  AlwaysStencilFunc, BoxGeometry, BufferGeometry, CustomBlending, DataTexture, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, OneFactor, PlaneGeometry,
+  ReplaceStencilOp, ShaderMaterial, Sphere, Vector2, Vector3, ZeroFactor,
+} from 'three';
+import type { Texture } from 'three';
+import { createOfficePixels } from '../domain/officePixels.ts';
+import type { OfficePixels } from '../domain/officePixels.ts';
+import { officeColor } from './officeColor.ts';
+import type { OfficeFace, OfficeFurniturePen } from './officeFurnitureMesh.ts';
+import { OFFICE_SPRITE_VERTEX } from './officeTexture.ts';
+
+/** 책상 소품이 사는 층. 도트 세계를 그리는 카메라(0번 층)에는 보이지 않는다. */
+export const OFFICE_FINE_LAYER = 1;
+/** 소품 위에 한 번 더 그릴 반투명한 것(유리 · 가스 · 꾸미기 표시). 0번 층에도 그대로 있다. */
+export const OFFICE_OVER_LAYER = 2;
+/** 소품을 그린 점의 스텐실 값. */
+export const OFFICE_FINE_MARK = 1;
+
+/** 또렷한 층의 재질이 같이 보는 값. 무대가 채운다. */
+export interface OfficeFineView {
+  /** 낮은 그림판의 깊이. */
+  readonly low: { value: Texture | null };
+  /** 그림판이 화면에 놓인 자리(왼쪽 아래의 점)와 그림판 한 점이 화면의 몇 점인지. */
+  readonly lens: { value: Vector3 };
+  /** 이보다 옅은 점은 그리지 않는다. 가장자리를 다듬어 그리는 화면(MSAA)에서는 낮고, 아니면 절반이다. */
+  readonly hard: { value: number };
+  /** 지금 그리는 곳에서 도트 하나의 자리와 크기: 그림판에서는 (0, 0, 1), 화면에서는 lens 와 같다. 점을 걸러 찍는 가스의 무늬가 본다. */
+  readonly dots: { value: Vector3 };
+}
+
+export function createOfficeFineView(): OfficeFineView {
+  return { low: { value: null }, lens: { value: new Vector3(0, 0, 1) }, hard: { value: 0.5 }, dots: { value: new Vector3(0, 0, 1) } };
+}
+
+// 깊이의 단위를 옮기는 값: vCell 은 1칸만큼의 깊이가 화면의 깊이(0~1)로 얼마인지, vDot 은 화면 세로 전체가 그 거리에서 몇 칸인지.
+const SPAN_VARYING = 'varying float vCell; varying float vDot;';
+const SPAN = '  vCell = -0.5 * projectionMatrix[3][2] / (gl_Position.w * gl_Position.w); vDot = 2.0 * gl_Position.w / projectionMatrix[1][1];';
+
+/** 화면의 이 점에서 도트 세계가 어느 깊이에 있는지(0~1, 작을수록 앞). 소품은 이보다 앞일 때만 그린다. */
+const OFFICE_STAGE_DEPTH = `uniform sampler2D low; uniform vec3 lens;
+${SPAN_VARYING}
+float officeStageDepth() {
+  ivec2 last = textureSize(low, 0) - 1;
+  vec2 at = (gl_FragCoord.xy - lens.xy) / lens.z;
+  ivec2 c = clamp(ivec2(floor(at)), ivec2(0), last);
+  float d = texelFetch(low, c, 0).r;
+  float l = d - texelFetch(low, max(c - ivec2(1, 0), ivec2(0)), 0).r, r = texelFetch(low, min(c + ivec2(1, 0), last), 0).r - d;
+  float b = d - texelFetch(low, max(c - ivec2(0, 1), ivec2(0)), 0).r, t = texelFetch(low, min(c + ivec2(0, 1), last), 0).r - d;
+  vec2 slope = vec2(abs(l) < abs(r) ? l : r, abs(b) < abs(t) ? b : t), off = at - vec2(c) - 0.5;
+  float px = vDot / float(last.y + 1), reach = vCell * px * 3.0;
+  return d + clamp(slope.x * off.x + slope.y * off.y, -reach, reach) + vCell * (min(px * 0.6, 0.03) + 0.002);
+}`;
+
+/**
+ * 그림을 읽는 법: 커 보일 때는 점의 경계만 화면 한 점 폭으로 다듬어 또렷하게, 작아 보일 때는 줄여 둔 그림(밉맵)으로 부드럽게.
+ * deep 은 쓸 수 있는 밉맵의 끝이다(한 장에 모은 그림은 그 너머에서 옆 그림이 섞인다).
+ */
+const OFFICE_CRISP = `uniform sampler2D map; varying vec2 vUv;
+vec4 officeCrisp(float deep) {
+  vec2 size = vec2(textureSize(map, 0)), at = vUv * size, dx = dFdx(at), dy = dFdy(at);
+  vec2 wide = clamp(vec2(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))), 1e-5, 1.0), seam = floor(at + 0.5);
+  float lod = clamp(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-8)), 0.0, deep);
+  return textureLod(map, (seam + clamp((at - seam) / wide, -0.5, 0.5)) / size, lod);
+}`;
+
+// 깊이는 실제로 덮인 자리에서 읽는다(centroid). gl_FragCoord.z 는 점의 한가운데 값이라, 거의 옆에서 본 면의 가장자리에서는 면 밖으로 이어
+// 잰 엉뚱한 깊이가 되어 앞의 것을 뚫고 한 줄이 비친다.
+const MODEL_VERTEX = `attribute vec3 tint; varying vec3 vTint; varying vec2 vUv; centroid varying vec2 vAt;
+${SPAN_VARYING}
+void main() {
+  vUv = uv; vTint = tint;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vAt = gl_Position.zw;
+${SPAN}
+}`;
+const MODEL_FRAGMENT = `varying vec3 vTint; centroid varying vec2 vAt;
+${OFFICE_STAGE_DEPTH}
+${OFFICE_CRISP}
+void main() {
+  vec3 c = officeCrisp(float(OFFICE_ATLAS_DEEP)).rgb * vTint;
+  if (vAt.x / vAt.y * 0.5 + 0.5 > officeStageDepth()) discard;
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+// 세운 그림은 사람 · 화분과 같은 꼭짓점 계산이다(officeTexture.ts): 자리 · 크기 · 늘 화면을 보는 것 · 발밑에 똑바로 선 판의 깊이.
+const ART_VERTEX = `${SPAN_VARYING}\n${OFFICE_SPRITE_VERTEX.replace(/\}\s*$/, `${SPAN}\n}`)}`;
+// 그림에는 투명도를 이미 곱해 담았다(officeFineTexture): 나누면 빈 점의 색이 섞이지 않은 제 색이다. 옅은 가장자리는 점의 덮인 정도로 낸다.
+const ART_FRAGMENT = `varying float vDepth; uniform float hard;
+${OFFICE_STAGE_DEPTH}
+${OFFICE_CRISP}
+void main() {
+  vec4 c = officeCrisp(8.0);
+  float at = max(vDepth, -1.0) * 0.5 + 0.5;
+  if (c.a < hard || vDepth > 1.0 || at > officeStageDepth()) discard;
+  gl_FragDepth = at;
+  gl_FragColor = vec4(c.rgb / c.a, c.a);
+}`;
+
+const STAMP = { stencilWrite: true, stencilFunc: AlwaysStencilFunc, stencilRef: OFFICE_FINE_MARK, stencilZPass: ReplaceStencilOp } as const;
+
+/** 상자로 지은 소품의 재질. 그림은 종류마다 한 장(officeDeskModel 의 atlas)이다. */
+export function officeDeskModelMaterial(map: Texture, view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, low: view.low, lens: view.lens }, defines: { OFFICE_ATLAS_DEEP: ATLAS_DEEP },
+    vertexShader: MODEL_VERTEX, fragmentShader: MODEL_FRAGMENT, ...STAMP,
+  });
+}
+
+/**
+ * 또렷한 세운 그림의 재질(width · height 는 칸). officeFineFace 의 판에 건다. 투명도는 점의 덮인 정도(alphaToCoverage)로만 쓰고 화면에는 적지
+ * 않는다(화면의 것을 그대로 둔다): 적으면 옅은 가장자리로 캔버스 뒤의 앱 바탕색이 비쳐, 밝은 화면에서 그림 둘레에 흰 테가 생긴다.
+ */
+export function officeFineArtMaterial(map: Texture, width: number, height: number, view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, low: view.low, lens: view.lens, hard: view.hard },
+    vertexShader: ART_VERTEX, fragmentShader: ART_FRAGMENT, alphaToCoverage: true,
+    blending: CustomBlending, blendSrc: OneFactor, blendDst: ZeroFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, ...STAMP,
+  });
+}
+
+/** 세운 그림의 1×1 판(발밑이 원점). 늘 화면을 보고 서므로, 화면 밖인지는 발에서 사방 한 칸으로 본다. */
+export function officeFineFace(): PlaneGeometry {
+  const face = new PlaneGeometry(1, 1);
+  face.translate(0, 0.5, 0);
+  face.boundingSphere = new Sphere(new Vector3(), 1);
+  return face;
+}
+
+/** 줄 순서를 뒤집고(텍스처는 아래 줄부터다) 투명도를 미리 곱해 담는다: 줄여 볼 때 빈 점의 색이 가장자리에 번지지 않게. */
+function fineRows(px: OfficePixels, into: Uint8Array): Uint8Array {
+  const { w, h, data } = px;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const from = (y * w + x) * 4, to = ((h - 1 - y) * w + x) * 4, a = data[from + 3];
+    for (let i = 0; i < 3; i++) into[to + i] = a === 255 ? data[from + i] : Math.round(data[from + i] * a / 255);
+    into[to + 3] = a;
+  }
+  return into;
+}
+
+/** 또렷한 그림(과 소품의 모은 그림)을 텍스처로 바꾼다. 작아 보일 때를 위해 줄여 둔 그림도 함께 만든다. */
+export function officeFineTexture(px: OfficePixels): DataTexture {
+  const texture = new DataTexture(fineRows(px, new Uint8Array(px.w * px.h * 4)), px.w, px.h);
+  texture.magFilter = LinearFilter; texture.minFilter = LinearMipmapLinearFilter; texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** 이미 만든 텍스처에 같은 크기의 그림을 다시 담는다. 크기가 다르면 아무 일도 없고 false. */
+export function writeOfficeFineTexture(texture: DataTexture, px: OfficePixels): boolean {
+  const image = texture.image as { data: Uint8Array | null; width: number; height: number };
+  if (!image.data || image.width !== px.w || image.height !== px.h) return false;
+  fineRows(px, image.data);
+  texture.needsUpdate = true;
+  return true;
+}
+
+// ─── 상자들을 형상 하나로 ───
+
+/** 모은 그림에서 그림마다 둘레에 두는 여백(점). 가장자리의 색으로 채운다. 8점이면 1/8 로 줄인 그림(3단)까지 옆 그림이 섞이지 않는다. */
+const ATLAS_PAD = 8, ATLAS_DEEP = 3;
+const eights = (n: number) => Math.ceil(n / ATLAS_PAD) * ATLAS_PAD;
+
+export interface OfficeDeskModel {
+  geometry: BufferGeometry;
+  /** 붙이는 그림들을 모은 한 장. 왼쪽 끝은 색만 칠한 면이 쓰는 흰 자리다. */
+  atlas: OfficePixels;
+  boxes: number;
+}
+
+/**
+ * 붓으로 그린 상자들을 형상 하나로 모은다. 면마다 무엇을 입히는지는 가구의 상자(OfficeFurnitureKit.box)와 같다: 2 위 · 4 앞 · 나머지는
+ * 옆의 색이고, faces 가 있으면 그 면만 그것으로. 색은 꼭짓점에(tint), 그림은 atlas 의 제자리를 가리키는 그림 좌표로 담는다.
+ */
+export function officeDeskModel(draw: (pen: OfficeFurniturePen<null>) => void): OfficeDeskModel {
+  const position: number[] = [], uv: number[] = [], tint: number[] = [], index: number[] = [], painted: Array<{ at: number; key: string }> = [];
+  const pictures = new Map<string, { px: OfficePixels; x: number }>();
+  let boxes = 0, wide = ATLAS_PAD * 2, tall = ATLAS_PAD * 2;
+  const wear = (face: OfficeFace) => {
+    const first = tint.length / 3;
+    if (typeof face === 'string') { const { r, g, b } = officeColor(face); for (let i = 0; i < 4; i++) tint.push(r, g, b); return; }
+    for (let i = 0; i < 4; i++) tint.push(1, 1, 1);
+    painted.push({ at: first, key: face.key });
+    if (pictures.has(face.key)) return;
+    const px = face.paint();
+    pictures.set(face.key, { px, x: wide + ATLAS_PAD });
+    wide += eights(px.w + ATLAS_PAD * 2); tall = Math.max(tall, eights(px.h + ATLAS_PAD * 2));
+  };
+  draw({
+    box(_parent, w, h, d, x, y, z, top, front, side, faces) {
+      const shape = new BoxGeometry(w, h, d).translate(x, y + h / 2, z), base = position.length / 3;
+      // 상자의 꼭짓점은 면마다 넷씩이다: +x, -x, +y, -y, +z, -z.
+      for (const face of [side, side, top, side, front, side].map((own, at) => faces?.[at] ?? own)) wear(face);
+      position.push(...shape.getAttribute('position').array); uv.push(...shape.getAttribute('uv').array);
+      for (const corner of shape.getIndex()!.array) index.push(base + corner);
+      boxes++;
+    },
+    // 책상 소품은 상자로만 짓는다(tests/officeDeskTop.test.ts).
+    flat() {}, upright() {},
+  });
+  // 그림마다 제 자리와 그 둘레의 여백을 채운다. 나머지(흰 자리 포함)는 희다.
+  const atlas = createOfficePixels(wide, tall);
+  atlas.data.fill(255);
+  for (const { px, x } of pictures.values()) {
+    for (let ay = 0; ay < tall; ay++) for (let ax = x - ATLAS_PAD; ax < x - ATLAS_PAD + eights(px.w + ATLAS_PAD * 2); ax++) {
+      const sx = Math.min(px.w - 1, Math.max(0, ax - x)), sy = Math.min(px.h - 1, Math.max(0, ay - ATLAS_PAD)), from = (sy * px.w + sx) * 4, to = (ay * wide + ax) * 4;
+      atlas.data[to] = px.data[from]; atlas.data[to + 1] = px.data[from + 1]; atlas.data[to + 2] = px.data[from + 2];
+    }
+  }
+  const places = new Map(painted.map(({ at, key }) => [at, pictures.get(key)!]));
+  for (let at = 0; at < uv.length / 2; at += 4) {
+    const place = places.get(at);
+    for (let i = at; i < at + 4; i++) {
+      uv[i * 2] = (place ? place.x + uv[i * 2] * place.px.w : ATLAS_PAD) / wide;
+      uv[i * 2 + 1] = 1 - (place ? ATLAS_PAD + (1 - uv[i * 2 + 1]) * place.px.h : ATLAS_PAD) / tall;
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
+  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  geometry.setAttribute('tint', new Float32BufferAttribute(tint, 3));
+  geometry.setIndex(index);
+  return { geometry, atlas, boxes };
+}

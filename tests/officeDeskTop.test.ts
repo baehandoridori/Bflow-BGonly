@@ -10,6 +10,7 @@ import { canEditOffice } from '../src/features/playground/featureFlag.ts';
 import { OFFICE_DESK_ART_LIMIT_NOTE, OfficeArtStore, emptyOfficeArtLibrary, officeArtLibraryFromSaved, officeArtLibraryToSaved } from '../src/features/office/domain/officeArtStore.ts';
 import type { OfficeArtChange, OfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OFFICE_DESK_ITEM_FINE } from '../src/features/office/domain/officeDeskItemArt.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
 import {
   OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
@@ -21,6 +22,7 @@ import { officeFurniture, officePropPoint, officePropTop } from '../src/features
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { officeFAction, officeFPrompt } from '../src/features/office/domain/officeInteract.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
+import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { officeDecoWithArt } from '../src/features/office/officeArtFile.ts';
 import { loadOfficeDeco, officeDecoToSaved, saveOfficeDeco } from '../src/features/office/officeDecoFile.ts';
 import { OFFICE_DESK_ITEM_BUILDERS, officeDeskBrush, officeDeskItemBuilder } from '../src/features/office/render/officeDeskItemMesh.ts';
@@ -117,7 +119,9 @@ test('the things: eleven drawn ahead, each with a name, a footprint in whole dot
   assert.deepEqual([...OFFICE_DESK_ITEM_KINDS].sort(), Object.keys(OFFICE_DESK_ITEMS).sort());
   assert.deepEqual(Object.keys(OFFICE_DESK_ITEM_BUILDERS).sort(), Object.keys(OFFICE_DESK_ITEMS).sort(), 'the table and the builders are a pair');
   assert.equal(new Set(Object.values(OFFICE_DESK_ITEMS).map((item) => item.name)).size, 11);
-  const whole = (value: number, what: string) => assert.ok(Math.abs(value / DOT - Math.round(value / DOT)) < 1e-9, `${what}: ${value / DOT} dots`);
+  const whole = (value: number, what: string, per = 1) => assert.ok(Math.abs(value / DOT * per - Math.round(value / DOT * per)) < 1e-6, `${what}: ${value / DOT} dots`);
+  const paint = (face: OfficeFace) => (typeof face === 'string' ? face : face.key);
+  const pictures = new Map<string, OfficePixels>();
   for (const kind of OFFICE_DESK_ITEM_KINDS) {
     const template = OFFICE_DESK_ITEMS[kind], build = officeDeskItemBuilder(kind);
     assert.equal(template.kind, kind);
@@ -126,31 +130,50 @@ test('the things: eleven drawn ahead, each with a name, a footprint in whole dot
     assert.ok(build);
     whole(template.w, `${kind} w`); whole(template.d, `${kind} d`);
     // draw it with a pen that writes the boxes down: at the origin, standing on height 0
-    const boxes: Array<{ w: number; h: number; d: number; x: number; y: number; z: number; faces: OfficeFace[] }> = [];
+    // (faces by number: 0 east, 1 west, 2 top, 3 bottom, 4 front, 5 back)
+    const boxes: Array<{ w: number; h: number; d: number; x: number; y: number; z: number; faces: OfficeFace[]; lo: number[]; hi: number[] }> = [];
     const pen: OfficeFurniturePen<null> = {
-      box: (_g, w, h, d, x, y, z, top, front, side, faces) => { boxes.push({ w, h, d, x, y, z, faces: [top, front, side, ...Object.values(faces ?? {})] }); return null as never; },
+      box: (_g, w, h, d, x, y, z, top, front, side, faces) => { boxes.push({ w, h, d, x, y, z, faces: [side, side, top, side, front, side].map((face, at) => faces?.[at] ?? face), lo: [x - w / 2, y, z - d / 2], hi: [x + w / 2, y + h, z + d / 2] }); return null as never; },
       flat: () => assert.fail(`${kind}: only boxes`) as never,
       upright: () => assert.fail(`${kind}: only boxes`) as never,
     };
     build(officeDeskBrush(pen, null, 0, 0, 0));
-    assert.ok(boxes.length >= 1 && boxes.length <= 5, `${kind}: ${boxes.length} boxes`);
+    assert.ok(boxes.length >= 1 && boxes.length <= 40, `${kind}: ${boxes.length} boxes`);
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, top = 0;
     for (const box of boxes) {
-      for (const [name, value] of [['w', box.w], ['h', box.h], ['d', box.d], ['y', box.y]] as const) { whole(value, `${kind} ${name}`); assert.ok(name === 'y' ? value >= 0 : value >= DOT - 1e-9, `${kind}: nothing thinner than a dot`); }
+      // a thing is drawn four times as fine as the office: its sizes, its places and its edges are quarters of a dot
+      for (const [name, value] of [['w', box.w], ['h', box.h], ['d', box.d]] as const) { whole(value, `${kind} ${name}`, OFFICE_DESK_ITEM_FINE); assert.ok(value >= DOT / OFFICE_DESK_ITEM_FINE - 1e-9, `${kind}: nothing thinner than a quarter`); }
+      for (const value of [box.x, box.z, ...box.lo, ...box.hi]) whole(value, `${kind} edge`, OFFICE_DESK_ITEM_FINE);
+      assert.ok(box.y >= 0, `${kind}: nothing under the top of the desk`);
       x0 = Math.min(x0, box.x - box.w / 2); x1 = Math.max(x1, box.x + box.w / 2); z0 = Math.min(z0, box.z - box.d / 2); z1 = Math.max(z1, box.z + box.d / 2); top = Math.max(top, box.y + box.h);
-      // a painted face is painted dot for dot: the picture is as many dots as the face it goes on
-      for (const face of box.faces) {
-        if (typeof face === 'string') { assert.match(face, /^#[0-9a-f]{6}$/); continue; }
+      // a painted face is painted dot for dot: the picture is as many fine dots as the face it goes on
+      box.faces.forEach((face, at) => {
+        if (typeof face === 'string') { assert.match(face, /^#[0-9a-f]{6}$/); return; }
         assert.match(face.key, /^desk:/, 'its own names in the kit\'s table of paints');
-        const art = face.paint(), across = Math.round(box.w / DOT);
-        assert.equal(art.w, across, `${kind} ${face.key}`);
-        assert.ok([Math.round(box.d / DOT), Math.round(box.h / DOT)].includes(art.h), `${kind} ${face.key}: ${art.w}x${art.h}`);
-      }
+        const art = face.paint(), size = [at < 2 ? box.d : box.w, at === 2 || at === 3 ? box.d : box.h].map((value) => Math.round(value / DOT * OFFICE_DESK_ITEM_FINE));
+        assert.deepEqual([art.w, art.h], size, `${kind} ${face.key}`);
+        // the kit keeps one texture to a name: the same name is the same picture
+        const seen = pictures.get(face.key);
+        if (seen) assert.deepEqual(art, seen, face.key); else pictures.set(face.key, art);
+      });
     }
+    // no two faces of different colour lie in one plane over each other in the open: which is in front would be undecided, and it flickers
+    const near = (a: number, b: number) => Math.abs(a - b) < 1e-9, fine = DOT / OFFICE_DESK_ITEM_FINE;
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => [0, 1, 2, 4, 5].forEach((face) => {
+      const axis = face >> 1, end = face % 2 === 0 ? 'hi' : 'lo';
+      if (paint(a.faces[face]) === paint(b.faces[face]) || !near(a[end][axis], b[end][axis])) return;
+      const [u, v] = [0, 1, 2].filter((other) => other !== axis), from = (at: number) => Math.max(a.lo[at], b.lo[at]) + fine / 2, to = (at: number) => Math.min(a.hi[at], b.hi[at]);
+      for (let p = from(u); p < to(u); p += fine) for (let q = from(v); q < to(v); q += fine) {
+        const spot = [0, 0, 0];
+        spot[axis] = a[end][axis] + (end === 'hi' ? fine : -fine) / 8; spot[u] = p; spot[v] = q;
+        assert.ok(boxes.some((box) => spot.every((value, at) => value > box.lo[at] && value < box.hi[at])), `${kind}: ${paint(a.faces[face])} and ${paint(b.faces[face])} on face ${face} at ${spot.map((value) => value / DOT)}`);
+      }
+    })));
     assert.ok(boxes.some((box) => box.y === 0), `${kind} stands on the desk`);
     assert.ok(x0 >= -template.w / 2 - 1e-9 && x1 <= template.w / 2 + 1e-9, `${kind}: ${x0 / DOT}..${x1 / DOT} dots wide in ${template.w / DOT}`);
     assert.ok(z0 >= -template.d / 2 - 1e-9 && z1 <= template.d / 2 + 1e-9, `${kind}: ${z0 / DOT}..${z1 / DOT} dots deep in ${template.d / DOT}`);
-    assert.ok(Math.abs((x1 - x0) - template.w) < 1e-9 && Math.abs((z1 - z0) - template.d) < 1e-9, `${kind}: the footprint is what is drawn`);
+    // (to within half a dot: a round mug with its handle is a little less deep than its place)
+    assert.ok((x1 - x0) >= template.w - DOT / 2 - 1e-9 && (z1 - z0) >= template.d - DOT / 2 - 1e-9, `${kind}: the footprint is what is drawn`);
     assert.ok(top <= 12 * DOT + 1e-9, `${kind}: lower than a monitor (${top / DOT} dots)`);
   }
   // a thing I drew: any `drawn-N`, half a cell of picture standing up; anything else is unknown
@@ -480,7 +503,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
@@ -698,7 +721,7 @@ test('the things I draw for my desk: made, drawn, deleted — told to whoever wa
   assert.equal('deskArts' in store.library(), false, 'nothing drawn: no field');
   const one = store.createDeskArt();
   assert.ok(one);
-  assert.deepEqual([one.id, one.pixels.w, one.pixels.h], ['drawn-1', 16, 16]);
+  assert.deepEqual([one.id, one.pixels.w, one.pixels.h], ['drawn-1', 64, 64]);
   assert.deepEqual(changes, [{ type: 'deskArt', id: 'drawn-1' }]);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].deskArts?.length, 1);

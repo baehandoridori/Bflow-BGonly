@@ -507,8 +507,8 @@ test('the styles: the width changes without any motion, the grip shows the resiz
 
 test('the drawing board really is drawn at the size it is handed: the size goes all the way down to the dot', () => {
   const pane = read('../src/features/office/ui/OfficePixelPane.tsx');
-  // handed in (the old size when nothing is) → passed to the board → the size of one dot
-  assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = BOARD_MAX \}: OfficePixelPaneProps\)/);
+  // handed in (the old size when nothing is; the 64 by 64 board of a desk thing has its own) → passed to the board → the size of one dot
+  assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = fine \? FINE_MAX : BOARD_MAX \}: OfficePixelPaneProps\)/);
   assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} \/>/);
   assert.equal(pane.match(/<Board /g)?.length, 1);
   assert.match(pane, /const cell = Math\.max\(2, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, w\), max\.h \/ Math\.max\(1, h\)\)\)\);/);

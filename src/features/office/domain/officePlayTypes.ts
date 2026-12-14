@@ -13,6 +13,11 @@ export interface OfficePlayPerson {
   seated: boolean;
   /** 장난을 받는다: 새 버전이고 '장난 받지 않기'를 켜지 않았다. 아니면 인사만 되고, 던져진 사람에게는 가구와 같다. */
   plays: boolean;
+  /**
+   * 이 PC 의 화면에만 있는 시험용 인물(domain/officeDummies.ts)이다. 진짜 사람을 던질 때 둘레(near)에 넣지 않고, 시험용 인물을 던질 때는
+   * 진짜 사람(나 말고)을 넣지 않는다 — 남의 화면에는 시험용 인물이 없어 계산이 어긋난다.
+   */
+  dummy?: true;
 }
 
 /** 무대의 지금. 부를 때마다 새로 묻는다. */

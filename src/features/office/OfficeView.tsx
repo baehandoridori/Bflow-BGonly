@@ -35,7 +35,7 @@ import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
 import { officeNotesFreshCount, officeNotesLatest } from '@/shared/officeNotes';
 import { OFFICE_ACCESS_CLOSED } from '@/shared/officeTogether';
-import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeWhy } from '@/shared/officeTogether';
+import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeTitle, OfficeWhy } from '@/shared/officeTogether';
 import { useAppStore } from '@/stores/useAppStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useCalendarStore } from '@/stores/useCalendarStore';
@@ -80,6 +80,7 @@ import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeSettleContext } from './ui/OfficeDecoBits';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeDummyBox } from './ui/OfficeDummyBox';
 import { OfficeMeter } from './ui/OfficeMeter';
 import { OfficeMyDeskPanel } from './ui/OfficeMyDeskPanel';
 import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
@@ -488,6 +489,10 @@ export default function OfficeView() {
   // 모으던 것을 바로 보내는 때: 창이 가려졌을 때, 내 책상 · 내 캐릭터 패널을 닫았을 때, 꾸미기를 끝냈을 때(미뤄 둔 판정도 그때 한다),
   // 앱을 끌 때(트레이 '종료' · '지금 업데이트' — 메인이 최대 3초 기다려 준다). 패널을 열 때에도 부르지만 모으던 것이 없으면 아무 일도 없다.
   useEffect(() => { void sync?.flush(); }, [shown, deskOpen, charOpen, sync]);
+  // '내 책상' 창이 열려 있는 동안 옮긴 것은 모아 보낸다: 저장 한 번에 그림까지 통째로 보는 사람 모두에게 내려간다. 닫으면 바로 위의 줄이 보낸다.
+  useEffect(() => { sync?.deskOpen(deskOpen); }, [deskOpen, sync]);
+  // 소품을 그리는 동안에는 이 PC 에만 저장하고, 그리기를 마치면 보낸다.
+  const holdDesk = useCallback((on: boolean) => sync?.holdDesk(on), [sync]);
   useEffect(() => window.electronAPI?.onBeforeQuitFlush?.(() => sync?.flush()), [sync]);
   useEffect(() => { if (!editing) sync?.editingEnded(); }, [editing, sync]);
   // 맞추는 줄이 알릴 것(앱을 업데이트해야 한다 · 다시 로그인해야 한다 …)은 바뀔 때 한 번만 한 줄로 알린다.
@@ -495,7 +500,13 @@ export default function OfficeView() {
   useEffect(() => { if (togetherNote) say(togetherNote); }, [togetherNote, say]);
   /** 무대에 책상을 세울 사람들: 들어올 수 있는 사람 가운데 지금 팀원인 사람(나를 뺀다). */
   const allowedIds = access?.people, people = together?.people ?? NOBODY;
-  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId), [allowedIds, users, people, userId]);
+  /** 칭호 전부. null 이면 이 서버에 칭호가 없거나(옛 서버) 같이 있기가 없다 — 칭호의 칸을 아예 보이지 않는다. */
+  const titles = together?.titles ?? null, myTitle = titles?.get(userId) ?? null;
+  const myTitleRef = useRef(myTitle);
+  myTitleRef.current = myTitle;
+  const changeTitle = useCallback((id: string, title: OfficeTitle | null) => { void sync?.setTitle(id, title).then((failed) => { if (failed) say(failed); }); }, [sync, say]);
+  const canTitle = titles !== null && access?.canSave === true;
+  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId, titles), [allowedIds, users, people, userId, titles]);
   const membersRef = useRef(members);
   membersRef.current = members;
   const myId = access ? userId : '';
@@ -639,6 +650,8 @@ export default function OfficeView() {
   const airSignal = useMemo(() => createOfficeAirSignal(), []);
   // 사람에게 하는 일의 메뉴(같이 있기). 무대가 열고 닫고 옮긴다.
   const actSignal = useMemo(() => createOfficeActSignal(), []);
+  // 내가 담배를 피우는 중인지(담배 단추의 눌린 모습). 무대가 물 때와 끌 때 한 번씩 알린다.
+  const [smoking, setSmoking] = useState(false);
   // 지금 있는 방: 무대가 '내가 선 방'이 바뀔 때 알린다. 제목('사무실') 아래에 그 방의 이름을 작은 글자로 적는다.
   const [roomAt, setRoomAt] = useState(-1);
   const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
@@ -668,7 +681,7 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
-    plays, setPlays: changePlays,
+    plays, setPlays: changePlays, titles,
   });
   liveRef.current = live;
   // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
@@ -691,11 +704,12 @@ export default function OfficeView() {
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
+        onSmoke: setSmoking,
         plays: playsRef.current, onActMenu: actSignal.setMenu, onActAt: actSignal.setAt,
         onRoom: setRoomAt,
         userName: userNameRef.current, seatNames: seatNamesRef.current,
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
-        members: membersRef.current, myId: myIdRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
+        members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
         ...stageOptions,
       });
@@ -721,6 +735,8 @@ export default function OfficeView() {
     stageRef.current?.setMyId(myId);
     stageRef.current?.setMembers(members);
   }, [members, myId]);
+  // 내 칭호를 정하거나 떼면 내 머리 위의 이름표도 바뀐다(이름은 팀원 목록의 것이라 목록이 바뀔 때도 다시 적는다).
+  useEffect(() => { stageRef.current?.setMyTitle(myTitle); }, [myTitle, users, myId]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -775,7 +791,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -817,9 +833,12 @@ export default function OfficeView() {
           )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~4 와 같다). 꾸미는 동안에는 감춘다. */}
-        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. */}
+        {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}
         {quickShown && (
-          <button type="button" className="office-quick-btn office-toot" onClick={(event) => { pressed(event); stageRef.current?.fart(); }}><kbd>G</kbd>방구</button>
+          <div className="office-toots">
+            <button type="button" className="office-quick-btn office-toot" onClick={(event) => { pressed(event); stageRef.current?.fart(); }}><kbd>G</kbd>방구</button>
+            <button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>
+          </div>
         )}
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}
         {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}
@@ -858,16 +877,19 @@ export default function OfficeView() {
         {live.overlay}
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
-      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar} />}
+      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar}
+        title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
-        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onClose={closeMyDesk} />
+        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onDrawing={holdDesk} onClose={closeMyDesk} />
       )}
       {togetherOpen && art && layoutShown && (
         <OfficeSettleContext.Provider value={focusStage}>
           <OfficeTogetherPanel access={access ?? OFFICE_ACCESS_CLOSED} why={why ?? (offline ? 'offline' : null)} scene={scene} users={users} me={userId} seated={seated}
             here={{ rooms: layoutShown.rooms.length, props: layoutShown.props.length, wallItems: layoutShown.wallItems.length, arts: art.getState().arts.length }}
             onUpload={() => sync?.upload()} onRetry={() => { void askAccess(); sync?.retry(); }} onViewer={changeViewer} onLive={changeLive}
+            titles={canTitle ? titles : null} onTitle={changeTitle}
+            dummies={<OfficeDummyBox dummies={live.dummies} />}
             showLive meter={scene.version > 0 ? <OfficeMeter users={users} /> : undefined} onClose={closeTogether} covered={open !== null}
           />
         </OfficeSettleContext.Provider>

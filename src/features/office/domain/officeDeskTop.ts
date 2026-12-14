@@ -43,7 +43,7 @@ export interface OfficeDeskItemTemplate {
   d: number;
 }
 
-/** 도트 한 점(칸). 사무실은 한 칸을 32점으로 그린다 — 소품의 치수는 모두 이 점의 정수 배다(그보다 가는 것은 화면에서 깜빡인다). */
+/** 도트 한 점(칸). 사무실은 한 칸을 32점으로 그린다 — 소품이 차지하는 넓이는 이 점의 정수 배다(그린 모양은 더 잘다 — render/officeDeskItemMesh.ts). */
 const DOT = 1 / OFFICE_TEXEL;
 
 /**
@@ -398,5 +398,5 @@ export function officePersonDeskSame(a: OfficePersonDesk | null, b: OfficePerson
   if (!a.items.every((item, at) => item.kind === b.items[at].kind && item.x === b.items[at].x && item.z === b.items[at].z)) return false;
   const look = Object.entries(a.look ?? {}), arts = a.arts ?? [], others = b.arts ?? [];
   if (look.length !== Object.keys(b.look ?? {}).length || !look.every(([key, value]) => b.look?.[key] === value)) return false;
-  return arts.length === others.length && arts.every((art, at) => art.id === others[at].id && art.data === others[at].data);
+  return arts.length === others.length && arts.every((art, at) => art.id === others[at].id && art.data === others[at].data && art.fine === others[at].fine);
 }

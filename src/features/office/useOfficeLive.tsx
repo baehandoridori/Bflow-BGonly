@@ -14,8 +14,11 @@ import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/util
 import { createUuid } from '@/utils/createUuid';
 import { officeChatNote } from './domain/officeChat';
 import type { OfficeAwayLine, OfficeChatState } from './domain/officeChat';
+import { OfficeDummies } from './domain/officeDummies';
 import { OfficeLiveLink } from './domain/officeLiveLink';
+import type { OfficeLiveLinkStage } from './domain/officeLiveLink';
 import type { OfficeSceneSync } from './domain/officeSceneSync';
+import type { OfficeTitles } from './domain/officeTitles';
 import type { OfficeStage, OfficeStageOptions } from './render/OfficeStage';
 import { OfficeChatInput } from './ui/OfficeChatInput';
 import { OfficeChatLog, useOfficeChatLogOn } from './ui/OfficeChatLog';
@@ -46,6 +49,8 @@ export interface OfficeLiveOptions {
   /** 장난을 받는다(인사만이 아니라 하이파이브 · 손잡기 · 들기까지). '장난 받지 않기'의 반대다. */
   plays: boolean;
   setPlays(next: boolean): void;
+  /** 칭호 전부('오늘 채팅' 패널의 이름 앞에 붙는다. 왼쪽 위의 채팅 내역에는 붙이지 않는다). */
+  titles?: OfficeTitles | null;
 }
 
 export interface OfficeLive {
@@ -65,6 +70,8 @@ export interface OfficeLive {
   overlay: ReactNode;
   /** 옆 패널 자리. 열려 있을 때만. */
   panel: ReactNode;
+  /** 이 PC 의 화면에만 있는 시험용 인물들(늘 같은 참조 — 주인의 '같이 있기' 패널이 부른다). 같이 있기가 꺼져 있어도 된다. */
+  dummies: OfficeDummies;
 }
 
 const noStore = () => () => undefined;
@@ -105,7 +112,15 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   const on = !!me.id && access?.allowed === true && access.live && bridgeOf() !== null;
   const owner = access?.owner === true, lost = access?.offline === true;
 
-  const stage = useRef<OfficeStage | null>(null);
+  const stage = useRef<OfficeLiveLinkStage | null>(null);
+  // 시험용 인물: 통로와 무대 사이에 끼어 있다. 부른 사람이 없으면 모든 소식이 그대로 지나간다.
+  const [dummies] = useState(() => new OfficeDummies());
+  useEffect(() => {
+    const look = () => dummies.setVisible(readBackgroundActivityState().visible);
+    look();
+    return subscribeBackgroundActivity(look);
+  }, [dummies]);
+  useEffect(() => () => dummies.reset(), [dummies, me.id]);
   const linkRef = useRef<OfficeLiveLink | null>(null);
   const [link, setLink] = useState<OfficeLiveLink | null>(null);
   const liveNow = useRef({ live: on, lost, ready, owner, plays });
@@ -188,21 +203,26 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
 
   const stageOptions = useRef<OfficeLive['stageOptions'] | null>(null);
   stageOptions.current ??= {
-    onMove: (move) => linkRef.current?.moved(move),
-    onDeed: (deed) => linkRef.current?.deed(deed),
+    onMove: (move) => { dummies.moved(move); linkRef.current?.moved(move); },
+    onDeed: (deed) => { if (!dummies.deed(deed)) linkRef.current?.deed(deed); },
     onChatKey: () => {
       if (!linkRef.current || !liveNow.current.live) return false;
       setInputWanted(true);
       return true;
     },
-    onSpeechAway: (userId, text) => linkRef.current?.spokeAway(userId, text),
+    onSpeechAway: (userId, text) => { if (!dummies.spokeAway(userId)) linkRef.current?.spokeAway(userId, text); },
   };
-  const attach = useCallback((next: OfficeStage | null) => { stage.current = next; linkRef.current?.attach(next); }, []);
+  // 세울 때는 시험용 인물의 층이 먼저 쥐고, 치울 때는 통로가 먼저 놓는다(선 자리를 물은 뒤에).
+  const attach = useCallback((next: OfficeStage | null) => {
+    stage.current = next ? dummies.attach(next) : null;
+    linkRef.current?.attach(stage.current);
+    if (!next) dummies.attach(null);
+  }, [dummies]);
   const joined = useCallback(() => linkRef.current?.joined() ?? Promise.resolve(undefined), []);
   const receiveChat = useCallback((page: OfficeChatPage) => linkRef.current?.receiveChat(page), []);
 
   return {
-    on, stageOptions: stageOptions.current, attach, joined, receiveChat,
+    on, stageOptions: stageOptions.current, attach, joined, receiveChat, dummies,
     button: on && ready && !editing ? (
       <button
         ref={toggle} type="button" className="office-chat-toggle" aria-pressed={chatOpen} aria-label={fresh ? `채팅${fresh}` : undefined}
@@ -224,6 +244,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
         state={state} me={me} draft={draft} onDraft={setDraft} onSend={send} covered={covered} onClose={closePanel}
         noPlay={!options.plays} onNoPlay={(off, byMouse) => { now.current.setPlays(!off); if (byMouse) now.current.focusStage(); }}
         onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)} logOn={logOn !== false} onLogOn={setLogOn}
+        titles={options.titles}
       />
     ) : null,
   };

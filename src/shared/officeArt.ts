@@ -136,13 +136,86 @@ export function officeDeskArtId(n: number): string | null {
 export interface OfficeSavedDeskArt {
   /** `drawn-번호`. 내 책상의 소품이 이 이름을 kind 로 쓴다. */
   id: string;
-  /** 점 자료(16 × 16 × 4바이트)의 base64. */
+  /** 점 자료(16 × 16 × 4바이트)의 base64. 또렷한 그림(fine)이 있으면 그것을 줄인 것이다 — 옛 버전은 이것만 읽고 이것을 그린다. */
   data: string;
+  /** 또렷한 그림(64 × 64 또는 128 × 128점, 아래의 officeDeskFinePack). 16점으로 그린 소품에는 없다. */
+  fine?: string;
+}
+
+// ─── 소품의 또렷한 그림(v1.161.0) ───
+//
+// 색 표 255칸(빨강 · 초록 · 파랑 3바이트씩, 안 쓰는 칸은 0) 다음에 점마다 1바이트(0 은 빈 점, n 은 색 표의 n 번째), 위에서 아래로.
+// 그 바이트들의 base64 다. 글자 수가 크기마다 하나로 정해져 있어(6,484 · 22,868자) 크기를 따로 적지 않는다 — 서버도 길이만 본다.
+// 반투명은 없다: 투명도가 절반을 넘는 점만 칠한 점이다(장면의 세운 그림이 그렇게 그린다).
+
+/** 또렷한 소품의 한 변(점): 손으로 그리는 판과, 넣은 그림(사진 · 파일). */
+export const OFFICE_DESK_FINE_DRAW = 64;
+export const OFFICE_DESK_FINE_PHOTO = 128;
+/** 한 장이 쓸 수 있는 색의 수. */
+export const OFFICE_DESK_FINE_COLORS = 255;
+
+const FINE_SIZES = [OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO] as const;
+const fineBytes = (size: number) => OFFICE_DESK_FINE_COLORS * 3 + size * size;
+
+/** 또렷한 그림을 적은 글의 한 변(64 · 128). 그 모양이 아니면 null. */
+export function officeDeskFineSize(text: unknown): 64 | 128 | null {
+  return FINE_SIZES.find((size) => isOfficeBase64Of(text, fineBytes(size))) ?? null;
+}
+
+/** 점 자료(한 변 64 또는 128, 4바이트씩)를 글로 적는다. 크기가 다르거나 색이 255가지를 넘으면 null(부르는 쪽이 먼저 색을 줄인다). */
+export function officeDeskFinePack(px: { w: number; h: number; data: ArrayLike<number> }): string | null {
+  const { w, h, data } = px;
+  if (w !== h || !FINE_SIZES.some((size) => size === w) || data.length !== w * h * 4) return null;
+  const out = new Uint8Array(fineBytes(w)), colors = new Map<number, number>(), body = OFFICE_DESK_FINE_COLORS * 3;
+  for (let i = 0; i < w * h; i++) {
+    if (data[i * 4 + 3] < 128) continue;
+    const rgb = (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2];
+    let n = colors.get(rgb);
+    if (n === undefined) {
+      n = colors.size + 1;
+      if (n > OFFICE_DESK_FINE_COLORS) return null;
+      colors.set(rgb, n);
+      out[(n - 1) * 3] = rgb >> 16; out[(n - 1) * 3 + 1] = (rgb >> 8) & 255; out[(n - 1) * 3 + 2] = rgb & 255;
+    }
+    out[body + i] = n;
+  }
+  return officeBytesToBase64(out);
+}
+
+/** 또렷한 그림의 글을 점 자료로 푼다(빈 점은 넷 다 0). 모양이 어긋나면 null. */
+export function officeDeskFineUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
+  const size = officeDeskFineSize(text), bytes = size ? officeBase64ToBytes(text, fineBytes(size)) : null;
+  if (!size || !bytes) return null;
+  const data = new Uint8ClampedArray(size * size * 4), body = OFFICE_DESK_FINE_COLORS * 3;
+  for (let i = 0; i < size * size; i++) {
+    const n = bytes[body + i];
+    if (n === 0) continue;
+    data[i * 4] = bytes[(n - 1) * 3]; data[i * 4 + 1] = bytes[(n - 1) * 3 + 1]; data[i * 4 + 2] = bytes[(n - 1) * 3 + 2]; data[i * 4 + 3] = 255;
+  }
+  return { w: size, h: size, data };
+}
+
+/** 또렷한 그림을 16 × 16점으로 줄인다(옛 버전이 그릴 것). 네모마다 칠한 점이 절반은 되어야 칠하고, 색은 칠한 점들의 평균이다. */
+export function officeDeskFineSmall(px: { w: number; h: number; data: ArrayLike<number> }): Uint8ClampedArray {
+  const n = OFFICE_DESK_ART_SIZE, step = px.w / n, out = new Uint8ClampedArray(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let r = 0, g = 0, b = 0, on = 0;
+    for (let dy = 0; dy < step; dy++) for (let dx = 0; dx < step; dx++) {
+      const i = ((y * step + dy) * px.w + x * step + dx) * 4;
+      if (px.data[i + 3] < 128) continue;
+      r += px.data[i]; g += px.data[i + 1]; b += px.data[i + 2]; on++;
+    }
+    if (on * 2 < step * step) continue;
+    const o = (y * n + x) * 4;
+    out[o] = Math.round(r / on); out[o + 1] = Math.round(g / on); out[o + 2] = Math.round(b / on); out[o + 3] = 255;
+  }
+  return out;
 }
 
 /**
  * 모르는 값을 직접 그린 소품 목록으로 읽는다. **틀려도 파일을 버리지 않는다**: 모양이 틀린 것(id · 글자 수 · 겹친 id)은 그것만 빼고,
- * 한도를 넘는 것은 앞에서부터 한도까지만. 남는 것이 없으면 undefined(칸 자체를 두지 않는다).
+ * 한도를 넘는 것은 앞에서부터 한도까지만. 남는 것이 없으면 undefined(칸 자체를 두지 않는다). 또렷한 그림만 틀렸으면 그것만 뺀다
+ * (16점 그림으로 남는다).
  */
 export function parseOfficeDeskArts(value: unknown): OfficeSavedDeskArt[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -151,7 +224,7 @@ export function parseOfficeDeskArts(value: unknown): OfficeSavedDeskArt[] | unde
     if (out.length >= OFFICE_MAX_DESK_ARTS) break;
     if (!isRecord(item) || officeDeskArtNumber(item.id) === null || seen.has(item.id as string) || !isOfficeBase64Of(item.data, bytes)) continue;
     seen.add(item.id as string);
-    out.push({ id: item.id as string, data: item.data });
+    out.push({ id: item.id as string, data: item.data, ...(officeDeskFineSize(item.fine) ? { fine: item.fine as string } : {}) });
   }
   return out.length > 0 ? out : undefined;
 }

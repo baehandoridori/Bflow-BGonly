@@ -1,6 +1,6 @@
 /**
  * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 세 부분이다.
- * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟을 같은 규칙과 같은 글로 흉내 낸다.
+ * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟과 칭호(2026-12-15-office-titles.sql)를 같은 규칙과 같은 글로 흉내 낸다.
  * 2) createPreviewLive: 실시간 채널. 진짜와 같은 OfficeLiveRoom 에 BroadcastChannel 을 끼운다 — 예산과 받는 쪽 검사까지 진짜와 같다.
  * 3) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
  *
@@ -10,8 +10,8 @@
  * 진짜 앱은 이 파일을 쓰지 않는다. node --test 가 바로 읽으므로 실행 시 import 는 상대 경로와 확장자로만 한다.
  */
 import type { ElectronAPI } from '@/types';
-import { OFFICE_ACCESS_CLOSED, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync, readOfficeSyncFile } from '../shared/officeTogether.ts';
-import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeWhy } from '../shared/officeTogether.ts';
+import { OFFICE_ACCESS_CLOSED, OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSync, readOfficeSyncFile, readOfficeTitles } from '../shared/officeTogether.ts';
+import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
 import { officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OfficeLiveRoom, officeUsageToday } from '../shared/officeLive.ts';
@@ -54,6 +54,8 @@ interface Tables {
   arts: Record<string, { version: number; data: string }>;
   people: Record<string, PersonRow>;
   chat: ChatRow[]; nextChat: number;
+  /** 칭호(표 office_titles). 이 칸이 생기기 전에 적힌 글에는 없다. */
+  titles?: Record<string, OfficeTitle>;
 }
 
 /** 서버의 RAISE EXCEPTION. 던지면 그 부르기가 고친 것은 하나도 남지 않는다. */
@@ -197,9 +199,10 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     tables.chat = tables.chat.filter((line) => Date.parse(line.at) >= day * DAY - SEOUL);
     return { day: new Date(day * DAY).toISOString().slice(0, 10), lines: tables.chat.filter((line) => line.id > after).slice(-200) };
   }
+  const titlesOf = (tables: Tables) => Object.fromEntries(Object.entries(tables.titles ?? {}).filter(([id]) => isUser(id)));
   const artVersions = (tables: Tables) => Object.fromEntries(Object.entries(tables.arts).map(([id, art]) => [id, art.version]));
 
-  // ── 래퍼 여덟 ──
+  // ── 래퍼 여덟과 칭호 하나 ──
 
   return {
     /** 내가 사무실을 볼 수 있나. 로그인한 누구나 부르고, 명단 밖이면 {"allowed": false} 뿐이다. */
@@ -247,6 +250,7 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
         arts: { now: artVersions(tables), changed: Object.keys(tables.arts).sort().filter((id) => arts[id] !== tables.arts[id].version).map((id) => ({ id, data: tables.arts[id].data })) },
         people: { now: Object.fromEntries(rows.map(([id, row]) => [id, [row.deskVersion, row.avatarVersion]])), desks: changed('desk'), avatars: changed('avatar') },
         chat: tables.live && typeof asked.chat === 'number' ? chatPage(tables, asked.chat) : null,
+        titles: titlesOf(tables),
       };
     }),
 
@@ -283,8 +287,11 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       if ((part !== 'desk' && part !== 'avatar') || (next !== null && !isRecord(next))) return refuse('저장할 내용의 모양이 올바르지 않아요.');
       if (part === 'desk' && next) {
         const { items, arts = [] } = next;
-        if (jsonbBytes(next) > 24_000 || !Array.isArray(items) || items.length > 10 || !Array.isArray(arts) || arts.length > 12
-          || arts.some((art) => !isRecord(art) || !/^drawn-[1-9][0-9]{0,3}$/.test(String(art.id)) || typeof art.data !== 'string' || art.data.length !== 1368)) return refuse(BAD_DESK);
+        // 또렷한 그림(fine)은 길이가 정해진 글이고, 그것을 뺀 크기는 예전 한도 그대로다(2026-12-15-office-desk-fine.sql).
+        const slim = Array.isArray(next.arts) ? stored({ ...next, arts: next.arts.map((art) => (isRecord(art) ? { ...art, fine: undefined } : art)) }) : next;
+        if (jsonbBytes(next) > 320_000 || jsonbBytes(slim) > 24_000 || !Array.isArray(items) || items.length > 10 || !Array.isArray(arts) || arts.length > 12
+          || arts.some((art) => !isRecord(art) || !/^drawn-[1-9][0-9]{0,3}$/.test(String(art.id)) || typeof art.data !== 'string' || art.data.length !== 1368
+            || ('fine' in art && !(typeof art.fine === 'string' && [6484, 22868].includes(art.fine.length) && /^[A-Za-z0-9+/]+={0,2}$/.test(art.fine))))) return refuse(BAD_DESK);
       } else if (part === 'avatar' && next) {
         const avatar = next;
         if (POSES.some((pose) => typeof avatar[pose] !== 'string' || !/^[A-Za-z0-9+/]{8192}$/.test(avatar[pose] as string))) return refuse('저장할 캐릭터의 모양이 올바르지 않아요.');
@@ -293,6 +300,18 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       const row = tables.people[caller] ??= { deskVersion: 0, desk: null, avatarVersion: 0, avatar: null }, number = `${part}Version` as const;
       if (row[number] === 0 || !sameJson(row[part], next)) { row[number]++; row[part] = next; signal('scene'); }
       return { version: row[number] };
+    }),
+
+    titleSet: (me: string | null, id: unknown, title: unknown, tone: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me);
+      if (id !== caller && caller !== owner) return refuse('칭호는 자기 것만 정할 수 있어요.');
+      if (typeof id !== 'string' || !isUser(id) || !canEnter(tables, id)) return refuse('사무실에 들어올 수 있는 사람의 칭호만 정할 수 있어요.');
+      const text = String(title ?? '').replace(/[\u0001-\u0020\u007F-\u00A0\u1680\u2000-\u200C\u200E\u200F\u2028-\u202F\u205F-\u2069\u3000\uFEFF]+/g, ' ').trim(), titles = tables.titles ??= {}, now = titles[id];
+      if ([...text].length > OFFICE_TITLE_MAX) return refuse('칭호는 12자까지 쓸 수 있어요.');
+      if (text && !(isInteger(tone) && tone >= 0 && tone < OFFICE_TITLE_TONES)) return refuse('칭호의 색이 올바르지 않아요.');
+      if (!text) { if (now) { delete titles[id]; signal('scene'); } }
+      else if (now?.text !== text || now.tone !== tone) { titles[id] = { text, tone: tone as number }; signal('scene'); }
+      return { titles: titlesOf(tables) };
     }),
 
     chatSend: (me: string | null, clientId: unknown, body: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
@@ -470,8 +489,8 @@ const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어
 const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
-type ServerCall = 'access' | 'viewerSet' | 'liveSet' | 'sync' | 'sceneSave' | 'meSave' | 'chatSend' | 'chatRead';
-const CALLS: readonly ServerCall[] = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'chatSend', 'chatRead'];
+type ServerCall = 'access' | 'viewerSet' | 'liveSet' | 'sync' | 'sceneSave' | 'meSave' | 'titleSet' | 'chatSend' | 'chatRead';
+const CALLS: readonly ServerCall[] = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'chatSend', 'chatRead'];
 const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead'];
 
 /** 로그인한 계정. assertCurrent 는 그 로그인이 끝났으면 던진다. */
@@ -488,7 +507,7 @@ export interface OfficeTogetherBridgeOptions {
   online?: () => readonly string[];
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
-  | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave'
+  | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
@@ -695,6 +714,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     },
     officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
+    officeTitleSet: (userId, title, as) => through('titleSet', as, (me) => server.titleSet(me, userId, title?.text ?? null, title?.tone ?? null), (saved) => (isRecord(saved) ? readOfficeTitles(saved.titles) : null)),
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),
 

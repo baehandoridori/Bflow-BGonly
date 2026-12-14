@@ -19,7 +19,7 @@ import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY, writePreviewOfficeArt, writ
 import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
 import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
-import { togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFineCases, titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherPeople, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const people: TogetherPeople = { owner: { id: '1', name: '배한솔' }, alice: { id: '2', name: '장삐쭈' }, bob: { id: '3', name: '허혜원' }, admin: { id: '4', name: '다른 관리자' } };
@@ -96,11 +96,14 @@ test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답
   const heard: OfficeTogetherSignal[] = [], there: OfficeTogetherSignal[] = [];
   server.subscribe((what) => heard.push(what));
   other.subscribe((what) => there.push(what));
-  const names = { access: 'access', viewer_set: 'viewerSet', live_set: 'liveSet', sync: 'sync', scene_save: 'sceneSave', me_save: 'meSave', chat_send: 'chatSend', chat_read: 'chatRead' } as const;
+  const names = { access: 'access', viewer_set: 'viewerSet', live_set: 'liveSet', sync: 'sync', scene_save: 'sceneSave', me_save: 'meSave', title_set: 'titleSet', chat_send: 'chatSend', chat_read: 'chatRead' } as const;
   const idOf = (who: TogetherWho) => (who === 'stranger' ? null : people[who].id);
   const reasons = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' } as const;
   let calls = 0;
-  for (const chapter of togetherCases(people)) {
+  // 칭호의 장과 또렷한 소품의 장은 앞 장들이 남긴 서버를 비우고 처음부터 돈다.
+  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people)];
+  for (const chapter of chapters) {
+    if (/^(칭호|또렷한)/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
     await t.test(chapter.title, async () => {
       for (const step of chapter.steps) {
         try {
@@ -292,7 +295,7 @@ test('다리: 로그인이 없으면 sign-in, as 가 다르면 보내지 않고 
     await page.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'), await page.api.officeSceneSave(save(), '2'),
     await page.api.officeMeSave('desk', { items: [] }, '2'), await page.api.officeChatSend(randomUUID(), 'x', '2'), await page.api.officeChatRead(0, '2'),
   ]) assert.equal(why(answer), 'held');
-  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, chatSend: 0, chatRead: 0 });
+  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, titleSet: 0, chatSend: 0, chatRead: 0 });
   const late = page.api.officeSceneSave(save(), '1');
   page.login('2');
   assert.equal(why(await late), 'held', '서버에는 저장됐어도 답은 새 계정의 화면에 가지 않는다');

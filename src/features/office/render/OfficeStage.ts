@@ -5,6 +5,8 @@
  *   1. 도트 세계(scene.world)를 낮은 해상도 그림판에 그린다(깊이 24비트).
  *   2. 화면에 선명한 층(scene.sharp, 보드)을 먼저 그린다.
  *   3. 그 위에 그림판을 정수 배로 뚝뚝 끊어 키워 덮는다. 보드 자리는 그림판에 구멍이 나 있어 선명한 층이 비친다.
+ *   4. 책상 소품을 화면에 바로 그리고, 그 위에만 유리 · 가스를 한 번 더 덮는다(drawFine — 규칙은 render/officeDeskFine.ts). 소품이 없으면
+ *      건너뛴다.
  *
  * 부하 규칙(설계 6.2): 창이 안 보이면 반복 그리기를 세운다. 움직이는 것이 없으면 다시 그리지 않는다.
  * 창이 보이지만 다른 프로그램에서 일하는 중이면 초당 15장으로 낮춘다.
@@ -59,17 +61,18 @@
  * 공기 표시를 따라가게 한다. 반복이 쉬던 동안 흐른 시간은 다음 장에서 한꺼번에 반영한다(gas.settle). 타이머는 쓰지 않는다.
  */
 import {
-  Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
+  DepthTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
-import { OFFICE_DESK_ART_SIZE, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
+import { parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
-import type { OfficePersonDesk } from '@/shared/officeTogether';
+import type { OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
+import { officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -79,6 +82,8 @@ import {
   officePersonDeskSame, officePropsWithDesks,
 } from '../domain/officeDeskTop';
 import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherDeskView, OfficeOtherDesksFrom } from '../domain/officeDeskTop';
+import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
+import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
@@ -95,6 +100,7 @@ import { officeCellWalkable, officeRoomAt, officeSameRoom, officeSegmentHits, of
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
+import { OFFICE_SMOKE, OFFICE_SMOKE_ME, OfficeSmokers } from '../domain/officeSmoke';
 import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
@@ -118,15 +124,17 @@ import {
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import type { OfficeArt } from '../domain/officeSprite';
+import { officeTitleSame } from '../domain/officeTitles';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
-import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
+import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene } from './OfficeScene';
 import type { OfficeBoardKind, OfficeDeskTop, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
-import { OFFICE_HOP_SECONDS, OFFICE_QUIP_SECONDS, OfficePeople, officeHeadUp, officeHopLift } from './officePeople';
+import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
+import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
@@ -161,10 +169,12 @@ export interface OfficeMember {
   desk: OfficePersonDesk | null;
   /** 그 사람이 그린 캐릭터. 아직 안 그렸으면 null — 계정마다 정해진 기본 캐릭터다(officeDefaultPaletteFor). */
   avatar: OfficeArt | null;
+  /** 이름 앞에 붙는 칭호. 없으면 null. */
+  title?: OfficeTitle | null;
 }
 
-/** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
-export interface OfficeActMenuState { u: string; name: string; acts: readonly OfficeDeedAsk[]; at: number }
+/** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름 · 칭호), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
+export interface OfficeActMenuState { u: string; name: string; title?: OfficeTitle | null; acts: readonly OfficeDeedAsk[]; at: number }
 
 /** 사람에게 닿는 거리(칸)와, 열어 둔 메뉴가 닫히는 거리. */
 const OFFICE_ACT_REACH = OFFICE_PLAY.reach, OFFICE_ACT_LEAVE = OFFICE_PLAY.menuReach;
@@ -219,6 +229,8 @@ export interface OfficeStageOptions {
   onNotice?: (text: string) => void;
   /** 내가 서 있는 방의 공기가 달라졌다(단계, 환기 중인지, 화면이 뿌예지는 정도). */
   onAir?: (air: OfficeAir) => void;
+  /** 내가 담배를 물었다(true) · 껐거나 다 피웠다(false). */
+  onSmoke?: (on: boolean) => void;
   /** 내가 서 있는 방이 바뀌었다(방의 순서. 바닥 밖이면 -1). 방을 다시 지은 뒤에도 한 번 알린다 — 제목 아래의 방 이름이 듣는다. */
   onRoom?: (roomIndex: number) => void;
   /** 처음 설 자리(손님이 들어오는 자리 — domain/officeRemote.ts 의 officeEntrySpot). 없으면 배치의 시작 자리. */
@@ -247,6 +259,8 @@ export interface OfficeStageOptions {
   /** 처음부터 있는 명단의 사람들과 내 계정 id. 뒤에 바꿀 때는 setMembers · setMyId. 없으면 혼자 보는 사무실이다. */
   members?: readonly OfficeMember[];
   myId?: string;
+  /** 내 칭호. 있을 때만 내 머리 위에도 남들이 보는 것과 같은 이름표가 뜬다. 뒤에 바꿀 때는 setMyTitle. */
+  myTitle?: OfficeTitle | null;
   /** 계정 id 의 이름(팀원 목록에서). 명단 밖의 사람도 의자의 주인일 수 있어 따로 묻는다. 모르는 계정이면 null — 그 자리에는 이름표가 없다. */
   nameOf?: (userId: string) => string | null | undefined;
 }
@@ -274,6 +288,8 @@ export interface OfficeDevHandle {
      * 계산 한 번에 걸린 시간의 평균(ms)과 그 횟수, 내 발밑의 농도, 내 방구 색.
      */
     gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
+    /** 담배: 내가 피우는 중인지, 피우는 남들, 내가 선 방의 공기에서 담배 연기가 절반을 넘는지. */
+    smoke: { mine: boolean; others: string[]; air: boolean };
     /** 지금 그리는 시점(기울기 · 원근)과, 고른 시점으로 옮겨 가는 중인지. */
     angle: { tilt: number; fov: number; moving: boolean };
     /** 보는 방향: 고른 방향, 벽을 지어 둔 방향, 지금 그리는 각도(90도 = 1), 돌아가는 중인지. */
@@ -332,6 +348,8 @@ export interface OfficeDevHandle {
   quick(target: OfficeQuickTarget): boolean;
   /** G 를 누른 것처럼 방구를 뀐다. */
   fart(): boolean;
+  /** C 를 누른 것처럼 담배를 물거나 끈다. */
+  smoke(): boolean;
   /** 그 창문·테라스 문(벽붙이 id)을 여닫는다. */
   toggleVent(id: string): boolean;
   /** 다른 공간으로 가는 문 앞에서 F 를 누른 것처럼 지나간다. 닿는 문이 없으면 false. */
@@ -391,7 +409,7 @@ export class OfficeStage {
   private myId = '';
   /** 그 사람들이 책상에 해 둔 것(읽어 둔 것). 명단을 받을 때만 새 목록이 된다 — 무대는 같은 목록인지로 견준다. */
   private deskPeople: readonly OfficeDeskPerson[] = [];
-  /** 장면에 올려 둔 남의 그린 소품: 열쇠(officeDeskArtKey) → 받은 그림의 글. 글이 달라진 그림만 다시 푼다. */
+  /** 장면에 올려 둔 남의 그린 소품: 열쇠(officeDeskArtKey) → 받은 그림의 글(또렷한 그림이 있으면 그것, 없으면 16점). 글이 달라진 그림만 다시 푼다. */
   private readonly memberArts = new Map<string, string>();
   /** 장면에 지어 둔 남들의 책상과, 그때 든 것(사람들 · 가구 목록 · 내 책상 · 칸 지도). 하나라도 달라졌을 때만 다시 본다(syncOtherDesks). */
   private othersShown: (OfficeOtherDesksFrom & { views: readonly OfficeOtherDeskView[] }) | null = null;
@@ -499,9 +517,7 @@ export class OfficeStage {
   private lineHere: ReadonlySet<string> = new Set();
   /** 내 캐릭터가 벽 너머로 비춰 보이는 중인지(점검용 — 정하는 곳은 scene.stepSeeThrough). */
   private seeThrough = false;
-  /** 내 머리 위의 말풍선(뿡~, 콜록)과 남은 시간(초). */
-  private bubble: HTMLDivElement | null = null;
-  private sayLeft = 0;
+  /** 짙은 가스 속에서 다음 기침까지 잰 시간(초). */
   private coughT = 0;
   private shownAir: OfficeAir | null = null;
   /** 마지막으로 알린 '내가 선 방'. 방을 다시 지으면 null 로 돌려 한 번 더 알린다. */
@@ -571,26 +587,18 @@ export class OfficeStage {
     canvas.setAttribute('aria-hidden', 'true');
     host.appendChild(canvas);
     this.canvas = canvas;
-    // 내 머리 위의 말풍선. 꾸밈이라 읽어 주지 않는다(공기의 단계는 화면 위의 표시가 알린다).
-    const bubble = document.createElement('div');
-    bubble.className = 'office-bubble';
-    bubble.setAttribute('aria-hidden', 'true');
-    bubble.hidden = true;
-    host.appendChild(bubble);
-    this.bubble = bubble;
     let renderer: WebGLRenderer;
     try {
       // 저전력 그래픽을 먼저 고른다 — AE·Moho 가 쓰는 그래픽카드를 차지하지 않게.
-      renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: 'low-power' });
+      // 스텐실은 책상 소품을 그린 점을 표시하는 데 쓴다(drawFine).
+      renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'low-power' });
     } catch (error) {
       canvas.remove();
-      bubble.remove();
       throw error;
     }
     if (renderer.getContext().isContextLost()) {
       renderer.dispose();
       canvas.remove();
-      bubble.remove();
       throw new Error('WebGL context is not available.');
     }
     this.renderer = renderer;
@@ -610,7 +618,8 @@ export class OfficeStage {
     // 화면의 실제 점 단위로 직접 다룬다(도트를 정수 배로 맞추기 위해).
     renderer.setPixelRatio(1);
     // 깊이는 24비트(three 0.186 의 기본). 16비트면 벽과 보드가 겹쳐 줄무늬로 깜빡인다.
-    this.lowTarget = new WebGLRenderTarget(4, 4, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false });
+    // 깊이는 그림으로 남긴다(같은 24비트): 책상 소품을 화면에 그릴 때 무엇이 앞에 있는지 읽는다.
+    this.lowTarget = new WebGLRenderTarget(4, 4, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false, depthTexture: new DepthTexture(4, 4) });
     this.blitGeometry = new PlaneGeometry(2, 2);
     this.blitMaterial = new ShaderMaterial({
       uniforms: { map: { value: this.lowTarget.texture } },
@@ -630,6 +639,8 @@ export class OfficeStage {
       this.faces.set(id, face);
       return face.texture;
     });
+    this.scene.fine.low.value = this.lowTarget.depthTexture;
+    this.scene.fine.hard.value = renderer.getContext().getContextAttributes()?.antialias ? 0.03 : 0.5;
     // 처음부터 고른 방향으로 짓는다(방은 아래의 syncDeco 가 짓는다).
     this.scene.setTurn(this.turn);
     this.seatLabels = new OfficeSeatLabels();
@@ -637,9 +648,10 @@ export class OfficeStage {
     this.movers = [this.walker];
     this.people = new OfficePeople({
       scene: this.scene, host,
-      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.myPose }),
+      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: { lift: officeHopLift(this.hop) + (this.myPose?.lift ?? 0), roll: this.myPose?.roll ?? 0 } }),
       project: (x, y, z, up) => this.project(x, y, z, up),
       poseOf: (id) => this.play?.poseOf(id) ?? null,
+      emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
     });
     this.startPlay();
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
@@ -649,6 +661,7 @@ export class OfficeStage {
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
     if (this.options.members) this.takeMembers(this.options.members);
+    this.setMyTitle(this.options.myTitle ?? null);
     this.me = this.scene.addPerson(drawn.avatar, true);
     this.offArt = this.art.watch(this.onArt);
     this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
@@ -711,6 +724,7 @@ export class OfficeStage {
           open: this.open, boards: this.faces.size,
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
           gas: this.gasStats(),
+          smoke: { mine: this.smoking, others: this.smokers.others(performance.now()), air: !!this.gas?.airAt(this.walker.x, this.walker.z).smoky },
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           near: { near: this.viewNear, moving: this.nearSpan !== 1 },
@@ -752,6 +766,7 @@ export class OfficeStage {
         boardRect: (id) => { const item = this.boardItem(id); return item ? this.boardRect(item) : null; },
         quick: (target) => this.quick(target),
         fart: () => this.fart(),
+        smoke: () => this.smoke(),
         toggleVent: (id) => this.toggleVent(id),
         passWay: () => this.passWay(),
         turnTo: (turn, instant) => { const next = officeTurn(turn); this.setViewTurn(next, instant); this.options.onViewTurn?.(next); },
@@ -987,7 +1002,14 @@ export class OfficeStage {
     if (this.disposed || !this.scene) return;
     const was = this.members;
     if (members.length === was.length && members.every((one, at) => one === was[at]
-      || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) return;
+      || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) {
+      if (members.every((one, at) => officeTitleSame(one.title, was[at].title))) return;
+      // 칭호만 바뀌었다: 이름표의 글만 다시 적는다(책상 · 가구 · 자리 이름표는 그대로다).
+      this.members = members;
+      this.people?.sync(members);
+      this.stir();
+      return;
+    }
     this.takeMembers(members);
     this.syncMembers();
   }
@@ -998,6 +1020,13 @@ export class OfficeStage {
     this.myId = id;
     this.takeMembers(this.members);
     this.syncMembers();
+  }
+
+  /** 내 칭호(없으면 null). 이름은 남들이 보는 것과 같은 팀원 목록의 것이다. */
+  setMyTitle(title: OfficeTitle | null): void {
+    if (this.disposed || !this.people) return;
+    this.people.self(title && { name: this.nameOf(this.myId) ?? '', title });
+    this.stir();
   }
 
   /** 명단이나 내 id 가 바뀌었다: 남들의 책상을 맞추고 이름표를 다시 고른다(가구는 그대로라 syncSeatLabels 가 스스로는 알지 못한다). */
@@ -1016,6 +1045,19 @@ export class OfficeStage {
     this.stir();
   }
 
+  /** 시험용 인물들의 이름과 모습(domain/officeDummies.ts). 명단과 따로라 책상 · 자리 이름표 · 사람 수에는 들지 않는다. 걷고 노는 것은 applyLive 로 온다. */
+  setDummies(shown: readonly OfficeShownPerson[]): void {
+    if (this.disposed || !this.people) return;
+    this.people.syncDummies(shown);
+    this.stir();
+  }
+
+  /** 시험용 인물들이 보는 무대의 지금: 모두의 걷기 계산의 자리(첫째가 나)와 놀이의 모습. */
+  dummyWorld(): OfficeDummyWorld | null {
+    const { people, play, grid } = this;
+    return this.disposed || !people || !play ? null : { grid, turn: this.builtTurn, people: this.playPeople(), mine: play.mine(), poseOf: (u) => play.poseOf(u), told: (s) => people.told(s) };
+  }
+
   /**
    * 통로의 소식 하나(누가 보고 있나 · 움직였다 · 앱을 켜 두었다 · 통로가 끊겼다). 서버의 신호(signal)는 무대의 일이 아니다. 무대를 새로 만들면
    * (그래픽 연결이 끊겼다 돌아왔다) 앞의 소식은 남지 않는다 — 마지막 here 와 online, 그리고 열려 있던 창문들({ k: 'n' })을 다시 넣어 준다.
@@ -1027,6 +1069,7 @@ export class OfficeStage {
     const { people } = this;
     if (!people) return;
     const before = event.t === 'here' ? people.present().map(({ u }) => u) : [], changed = people.apply(event);
+    if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
     if (changed) this.stir();
     this.playFollows(event, changed, before);
   }
@@ -1042,16 +1085,23 @@ export class OfficeStage {
       if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); }
     }
     if (event.t !== 'here') return;
+    // 시험용 인물은 통로의 사람이 아니다: 세지 않고, 이어져 있지 않은 동안 그들만 나타난 것은 듣지 않은 것과 같다.
+    const people = event.people.filter((one) => !isOfficeDummy(one.u));
+    if (people.length === 0 && event.people.length > 0 && this.lineSince === null) return;
     const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
-    this.lineHere = new Set(event.people.map((one) => one.s));
-    if (!settled || !this.ventsTouched || !this.gas || event.people.every((one) => before.has(one.s))) return;
-    if (event.people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
+    this.lineHere = new Set(people.map((one) => one.s));
+    // 내가 피우는 담배는 나만 안다: 새로 온 사람에게 남은 시간을 한 번 알린다(창문과 달리 저마다 제 것을).
+    const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now());
+    if (burns > 0 && people.some((one) => one.u !== this.myId && !before.has(one.s))) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
+    if (!settled || !this.ventsTouched || !this.gas || people.every((one) => before.has(one.s))) return;
+    if (people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
     this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
   }
 
   /** 남이 한 번 한 일(u 는 그 사람의 계정 id). 여기서 다시 알리지 않는다. */
   private hearDeed(u: string, deed: OfficeLiveDeed): void {
     if (deed.k === 'f') this.hearFart(u, deed);
+    else if (deed.k === 'k') this.hearSmoke(u, deed.t);
     else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
     else if (deed.k === 'n') this.hearVents((id) => deed.w.includes(id));
     else this.playDeed(u, deed);
@@ -1086,11 +1136,8 @@ export class OfficeStage {
    */
   sayOf(userId: string, text: string): void {
     if (this.disposed || !this.people || !this.loop) return;
-    if (this.people.say(userId, text)) {
-      // 내 말은 '뿡~' 자리에 뜬다.
-      if (userId === this.myId) this.sayLeft = 0;
-      this.stir();
-    } else if (userId !== this.myId) this.options.onSpeechAway?.(userId, text);
+    if (this.people.say(userId, text)) this.stir();
+    else if (userId !== this.myId) this.options.onSpeechAway?.(userId, text);
   }
 
   /**
@@ -1114,11 +1161,12 @@ export class OfficeStage {
     this.deskPeople = others.map(({ id, desk }) => ({ id, mine: parseOfficeMyDesk(desk) ?? null }));
     // 이름이나 크기가 틀린 그림은 그 낱장만 버린다(그 그림으로 올린 소품은 그려지지 않는다).
     for (const { id, desk } of others) for (const art of parseOfficeDeskArts(desk?.arts) ?? []) {
-      const key = officeDeskArtKey(id, art.id);
-      if (this.memberArts.get(key) !== art.data) {
-        const data = officeBase64ToBytes(art.data, OFFICE_DESK_ART_SIZE * OFFICE_DESK_ART_SIZE * 4);
-        if (!data || !scene.setDeskArt(key, { w: OFFICE_DESK_ART_SIZE, h: OFFICE_DESK_ART_SIZE, data })) continue;
-        this.memberArts.set(key, art.data);
+      // 또렷한 그림(fine)이 있으면 그것이 곧 그 그림이다(16점 그림은 그것을 줄인 것이다).
+      const key = officeDeskArtKey(id, art.id), text = art.fine ?? art.data;
+      if (this.memberArts.get(key) !== text) {
+        const pixels = officeDeskArtPixels(art);
+        if (!pixels || !scene.setDeskArt(key, pixels)) continue;
+        this.memberArts.set(key, text);
       }
       arts.add(key);
     }
@@ -1167,7 +1215,7 @@ export class OfficeStage {
 
   /** 이름표에 적을 이름: 밖에서 준 팀원 목록(nameOf)이 먼저, 없으면 내 이름과 명단의 이름. */
   private readonly nameOf = (id: string): string | null | undefined =>
-    this.options.nameOf?.(id) ?? (id === this.myId ? this.options.userName : this.members.find((one) => one.id === id)?.name);
+    this.options.nameOf?.(id) ?? (id === this.myId ? this.options.userName : this.members.find((one) => one.id === id)?.name ?? officeDummyName(id));
 
   /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
   private pushRoom(): void {
@@ -1212,27 +1260,11 @@ export class OfficeStage {
     return true;
   }
 
-  /** 내 머리 위에 잠깐 뜨는 말풍선. */
+  /** 내 머리 위에 잠깐 뜨는 말('뿡~' · '콜록' · '후우~'). 남의 것과 같은 층에 놓여 곁의 이름표 · 말풍선을 비킨다. 그리지 않는 동안에는 띄우지 않는다. */
   private say(text: string): void {
-    // 내가 한 말(채팅)이 떠 있으면 그것이 먼저다.
-    if (!this.bubble || this.people?.speaking(this.myId)) return;
-    this.bubble.textContent = text;
-    this.sayLeft = OFFICE_QUIP_SECONDS;
+    if (!this.loop) return;
+    this.people?.quip(this.myId, text);
     this.wake();
-  }
-
-  /** 말풍선을 내 캐릭터 머리 위에 놓는다(카메라를 맞춘 뒤에 부른다). 시간이 다 되면 감춘다. */
-  private placeBubble(dt: number, lift: number): void {
-    const bubble = this.bubble;
-    if (!bubble || (this.sayLeft <= 0 && bubble.hidden)) return;
-    this.sayLeft -= dt;
-    // 사람은 화면을 향해 선 그림이라 시점이 어떻든 화면에서 같은 키다. 풍선은 발에서 화면의 위쪽으로 그 키만큼 올린다
-    // (세계의 높이로 올리면 위에서 내려다볼 때 발치로 내려오고, 옆에서 볼 때는 머리 위로 뜬다).
-    const at = this.sayLeft > 0 ? this.project(this.walker.x, (this.seatId ? SEATED_DROP : 0) + lift, this.walker.z, officeHeadUp(this.myPose?.roll)) : null;
-    if (!at) { bubble.hidden = true; this.sayLeft = 0; return; }
-    const rect = this.host.getBoundingClientRect();
-    bubble.style.transform = `translate(${Math.round(at.x - rect.left)}px, ${Math.round(at.y - rect.top)}px) translate(-50%, -100%)`;
-    bubble.hidden = false;
   }
 
   /** 내가 선 방의 공기가 앞서 알린 것과 달라졌으면 알린다. */
@@ -1240,7 +1272,7 @@ export class OfficeStage {
     const gas = this.gas;
     if (!gas) return;
     const air = gas.airAt(this.walker.x, this.walker.z), shown = this.shownAir;
-    if (shown && shown.level === air.level && shown.pct === air.pct && shown.venting === air.venting && shown.ventable === air.ventable && shown.haze === air.haze) return;
+    if (shown && shown.level === air.level && shown.pct === air.pct && shown.venting === air.venting && shown.ventable === air.ventable && shown.haze === air.haze && shown.smoky === air.smoky) return;
     this.shownAir = air;
     this.options.onAir?.(air);
   }
@@ -1335,6 +1367,7 @@ export class OfficeStage {
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
   dispose(): void {
     if (this.disposed) return;
+    this.putOut();
     this.closeActs();
     this.play?.clear();
     this.play = null;
@@ -1353,8 +1386,6 @@ export class OfficeStage {
     this.deco.setHere(() => null);
     this.deco.setSeen(null);
     this.gas = null;
-    this.bubble?.remove();
-    this.bubble = null;
     this.resizeObserver?.disconnect();
     this.themeObserver?.disconnect();
     window.removeEventListener('keydown', this.onKeyDown);
@@ -1855,7 +1886,7 @@ export class OfficeStage {
     this.pace = pace;
     this.loop?.dispose();
     this.loop = null;
-    if (!pace.draw) { this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
+    if (!pace.draw) { this.putOut(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
     // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 달리면 그동안 0.63칸을 가서 몸의 폭
     // (0.54칸)보다 길다: 벽을 건너뛰지 않게 짧은 걸음으로 나눠 걷는다(walkOffice).
@@ -1907,6 +1938,7 @@ export class OfficeStage {
     const others = this.people?.step(dt, () => { playing = this.stepPlay(dt); });
     const mine = this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
+    const burning = this.stepSmoke();
     if (others?.seats) { if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
     const gas = this.gas;
@@ -1976,7 +2008,6 @@ export class OfficeStage {
     const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? [])], dt, this.reduce, { me: this.walker, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
-    this.placeBubble(dt, lift);
     const talking = !!this.people?.layTags(dt);
     this.stepActs();
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
@@ -1991,10 +2022,12 @@ export class OfficeStage {
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
     // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
-    this.busy = active || (!!gas && gas.live) || this.sayLeft > 0 || (this.shownAir?.level ?? 0) > 0;
+    this.busy = active || (!!gas && gas.live) || (this.shownAir?.level ?? 0) > 0;
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
     if (others?.moving || talking || playing.busy) this.busy = true;
+    // 누가 담배를 피우는 동안에도: 다음 모금의 때가 와야 한다.
+    if (burning) this.busy = true;
     // 이번 장에 놀이에서 풀려났으면 다음 장에 자리를 알린다(위의 mustTell).
     if (this.mustTell) this.busy = true;
     // 걸어서 막 넘은 문의 F 를 쉬는 시간도 흘러야 한다(키를 떼고 서 있어도). 쉬면 남은 시간이 멈춰 안내도 F 도 돌아오지 않는다.
@@ -2020,6 +2053,7 @@ export class OfficeStage {
     calls += renderer.info.render.calls;
     renderer.render(this.blitScene, this.blitCamera);
     calls += renderer.info.render.calls;
+    if (scene.fineShown()) calls += this.drawFine(renderer, scene);
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {
@@ -2034,6 +2068,39 @@ export class OfficeStage {
     const took = performance.now() - began;
     this.drawMs = this.draws ? this.drawMs * 0.9 + took * 0.1 : took;
     this.draws += 1;
+  }
+
+  /**
+   * 책상 소품을 화면의 실제 점 그대로 그리고(앞을 가리는 것은 그림판의 깊이로 안다), 소품이 그려진 점에만 유리 · 가스 · 꾸미기 표시를 한 번
+   * 더 덮는다(render/officeDeskFine.ts). 카메라도 장면도 도트 세계의 것 그대로이고, 보는 층만 바꾼다. 그리는 부름의 수를 돌려준다.
+   */
+  private drawFine(renderer: WebGLRenderer, scene: OfficeScene): number {
+    const { world } = scene, { layers } = this.camera, { stencil } = renderer.state.buffers, gl = renderer.getContext();
+    // 자리는 도트 세계를 그릴 때 이미 계산했다.
+    world.matrixWorldAutoUpdate = false;
+    try {
+      layers.set(OFFICE_FINE_LAYER);
+      renderer.render(world, this.camera);
+      const calls = renderer.info.render.calls;
+      // 소품이 화면 밖이면 덮을 것도 없다.
+      if (calls === 0 || !gl.getContextAttributes()?.stencil) return calls;
+      layers.set(OFFICE_OVER_LAYER);
+      scene.fine.dots.value.copy(scene.fine.lens.value);
+      stencil.setTest(true);
+      stencil.setMask(0);
+      stencil.setFunc(gl.EQUAL, OFFICE_FINE_MARK, 0xff);
+      stencil.setOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      // 잠가 두면 재질이 스텐실 시험을 끄지 못한다.
+      stencil.setLocked(true);
+      renderer.render(world, this.camera);
+      return calls + renderer.info.render.calls;
+    } finally {
+      stencil.setLocked(false);
+      stencil.setTest(false);
+      layers.set(0);
+      scene.fine.dots.value.set(0, 0, 1);
+      world.matrixWorldAutoUpdate = true;
+    }
   }
 
   private resize(entry?: ResizeObserverEntry): void {
@@ -2086,6 +2153,7 @@ export class OfficeStage {
     // 그림판을 정수 배로 옮겨 그릴 자리. 화면이 배수로 나누어떨어지지 않으면 가장자리가 조금 화면 밖으로 나간다.
     this.renderer.setViewport(view.offsetX, view.offsetY, view.lowW * scale, view.lowH * scale);
     this.lowTarget?.setSize(view.lowW, view.lowH);
+    this.scene?.fine.lens.value.set(view.offsetX, view.offsetY, scale);
     this.wake();
     this.loop?.invalidate();
   }
@@ -2413,7 +2481,7 @@ export class OfficeStage {
   private playFollows(event: OfficeLiveEvent, changed: boolean, before: readonly string[]): void {
     const play = this.play;
     if (!play) return;
-    if (event.t === 'here') { if (this.people?.present().some(({ u }) => !before.includes(u))) play.greet(); }
+    if (event.t === 'here') { if (this.people?.present().some(({ u, dummy }) => !dummy && !before.includes(u))) play.greet(); }
     else if (event.t === 'move') { const at = changed ? this.people?.linked(event.s) : null; if (at) play.moved(at.u, at.spot, event.move.k === 'g' || event.move.k === 'p'); }
     else if (event.t === 'status' && !event.on) { this.closeActs(); play.clear(); }
   }
@@ -2431,6 +2499,8 @@ export class OfficeStage {
    */
   private holdStill(): ReturnType<OfficeStage['heldState']> {
     const held = this.heldState(), walker = this.walker;
+    // 들리거나 구르면 담배가 꺼진다(손에 이끌려 가는 동안에는 그대로다).
+    if (held === 'carried' || held === 'tumble') this.putOut();
     if (held && !this.wasHeld) {
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
@@ -2484,7 +2554,7 @@ export class OfficeStage {
   private meet(u: string): void {
     const acts = this.actsFor(u);
     if (acts.length === 1) this.askFor(acts[0], u);
-    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', acts, at: 0 });
+    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: (isOfficeDummy(u) ? officeDummyPerson(u) : this.members.find((one) => one.id === u))?.title ?? null, acts, at: 0 });
   }
 
   private askFor(a: OfficeDeedAsk, u: string): void {
@@ -2613,6 +2683,65 @@ export class OfficeStage {
     spots.some(({ x, z }) => this.walkTo(x, z));
   }
 
+  // ─── 담배(박자는 domain/officeSmoke.ts, 연기는 domain/officeGas.ts 의 puff, 그림은 render/officeCigarette.ts) ───
+
+  private readonly smokers = new OfficeSmokers();
+  /** 내가 피우는 중인지(onSmoke 로 알린 값) · 마지막으로 불을 붙인 때 · 그려 둔 내 불씨. */
+  private smoking = false;
+  private lastLit = -Infinity;
+  private myEmber: number | null = null;
+
+  /** 담배를 문다(C 와 '담배' 단추). 피우는 중이면 끈다. 걷기 · 앉기 · 말하기는 그대로 된다. 달라진 것이 있으면 true. */
+  smoke(): boolean {
+    if (this.disposed || this.lost || this.open || !this.loop || this.deco.getState().edit.on) return false;
+    if (this.putOut()) return true;
+    const held = this.heldState(), now = performance.now();
+    if (held === 'carried' || held === 'tumble' || now - this.lastLit < OFFICE_SMOKE.again) return false;
+    this.lastLit = now;
+    this.smokers.light(OFFICE_SMOKE_ME, OFFICE_DEED.smoke, now);
+    this.smoking = true;
+    this.options.onSmoke?.(true);
+    this.options.onDeed?.({ v: 1, k: 'k', t: OFFICE_DEED.smoke });
+    this.wake();
+    return true;
+  }
+
+  /** 피우던 것을 일찍 끈다(C 를 다시 · 들렸다 · 굴렀다 · 창이 가려졌다 · 사무실을 떠난다). 다 피워 저절로 꺼질 때는 알리지 않는다 — 남들도 시간을 안다. */
+  private putOut(): boolean {
+    if (!this.smokers.out(OFFICE_SMOKE_ME, performance.now())) return false;
+    this.smoking = false;
+    this.options.onSmoke?.(false);
+    this.options.onDeed?.({ v: 1, k: 'k', t: 0 });
+    this.wake();
+    return true;
+  }
+
+  /** 남이 담배를 물었다(seconds 초 동안) · 껐다(0). 창이 가려져 있어도 적어 둔다: 돌아왔을 때 아직 피우고 있으면 그대로 보인다. */
+  private hearSmoke(u: string, seconds: number): void {
+    if (u === this.myId || !this.people?.knows(u)) return;
+    if (seconds > 0) this.smokers.light(u, seconds, performance.now()); else this.smokers.out(u, performance.now());
+    this.stir();
+  }
+
+  /** 한 장: 들린 남의 담배를 끄고, 내뿜을 때가 된 사람의 연기를 내고, 내 불씨를 그린다. 누가 물고 있으면 true. */
+  private stepSmoke(): boolean {
+    const now = performance.now(), { smokers } = this;
+    for (const u of smokers.others(now)) { const pose = this.play?.poseOf(u); if (pose && (pose.lift > 0.5 || Math.abs(pose.roll) > 1)) smokers.out(u, now); }
+    const held = smokers.step(now, (u, first) => this.puff(u, first));
+    if (this.smoking && !smokers.burning(OFFICE_SMOKE_ME, now)) { this.smoking = false; this.options.onSmoke?.(false); }
+    const ember = smokers.ember(OFFICE_SMOKE_ME, now, this.reduce);
+    if (ember !== this.myEmber) { this.myEmber = ember; this.mustDraw = true; }
+    if (this.me) this.scene?.smokePerson(this.me, ember);
+    return held;
+  }
+
+  /** 한 모금을 내뿜는다: 지금 서 있는 자리에서 보는 쪽으로. 첫 모금에만 머리 위에 '후우~'가 뜬다. */
+  private puff(u: string, first: boolean): void {
+    const mine = u === OFFICE_SMOKE_ME, at = mine ? this.walker : this.play?.poseOf(u) ?? this.people?.present().find((one) => one.u === u);
+    if (!at || !this.gas?.puff(at) || !first) return;
+    if (mine) this.say('후우~'); else this.people?.quip(u, '후우~');
+  }
+
   private refreshClearColor(): void {
     // 방 바깥은 앱 배경색 그대로(밝은 화면에서도). 읽지 못하면 앞의 색을 둔다.
     try {
@@ -2664,6 +2793,12 @@ export class OfficeStage {
     if (event.code === 'KeyG' && !editing) {
       event.preventDefault();
       if (!event.repeat) this.fart();
+      return;
+    }
+    // C: 담배를 물고, 한 번 더 누르면 끈다. G 와 같은 문을 지난다(Ctrl+C 는 위에서 걸러진다).
+    if (event.code === 'KeyC' && !editing) {
+      event.preventDefault();
+      if (!event.repeat) this.smoke();
       return;
     }
     // 숫자키 1~4: 보드와 내 자리 화면을 바로 연다(꾸미는 동안에는 받지 않는다).

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import type { DataTexture, Mesh } from 'three';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
-import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
+import { officeBytesToBase64, officeDeskFinePack } from '../src/shared/officeArt.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
@@ -44,7 +44,9 @@ function colourOn(run: OfficeStageRun, deskId: string): number[] | null {
   const group = (sceneOf(run) as unknown as { propGroups: Map<string, { traverse(visit: (object: Mesh) => void): void }> }).propGroups.get(deskId);
   let found: number[] | null = null;
   group?.traverse((mesh) => {
-    const map = (mesh.material as unknown as { uniforms?: Record<string, { value: unknown }> } | undefined)?.uniforms?.map?.value as DataTexture | undefined;
+    // a standing picture has a size; the things made of boxes have only their own picture
+    const uniforms = (mesh.material as unknown as { uniforms?: Record<string, { value: unknown }> } | undefined)?.uniforms;
+    const map = uniforms?.size ? uniforms.map?.value as DataTexture | undefined : undefined;
     if (map?.image.width === 16) found = Array.from((map.image.data as Uint8Array).slice(0, 3));
   });
   return found;
@@ -85,7 +87,7 @@ test('one thing of one person changes: no furniture is built, and the other desk
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5))]);
   const after = meshes(run), fresh = after.filter((mesh) => !before.has(mesh));
   assert.equal(built(), 0);
-  assert.deepEqual([fresh.length, after.length], [2, before.size], 'the two boxes of that one mug');
+  assert.deepEqual([fresh.length, after.length], [1, before.size], 'that one mug');
   assert.equal(fresh.every((mesh) => mesh.parent?.parent === (sceneOf(run) as unknown as { propGroups: Map<string, unknown> }).propGroups.get('p-9')), true);
   // monitors are part of the desk itself
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5, { screens: 3 }))]);
@@ -108,6 +110,20 @@ test('given from the start they are there in the first picture; given a seat the
   assert.deepEqual([colourOn(run, 'p-6'), colourOn(run, 'p-8'), colourOn(run, 'p-9')], [[255, 0, 0], [0, 0, 255], null]);
 });
 
+test('a sharp picture of somebody is given to the scene as it is — once, and again only when it changes', async () => {
+  const run = await runOfficeStage({}, TWO), scene = sceneOf(run), given: [string, number, number[]][] = [], dropped: string[] = [], drop = scene.dropDeskArt.bind(scene);
+  scene.setDeskArt = (id, pixels) => { given.push([id, pixels.w, Array.from(pixels.data.slice(0, 4))]); return true; };
+  scene.dropDeskArt = (id) => { dropped.push(id); drop(id); };
+  const fine = (size: 64 | 128, rgb: number[]) => officeDeskFinePack({ w: size, h: size, data: Uint8ClampedArray.from({ length: size * size * 4 }, (_, i) => [...rgb, 255][i % 4]) })!;
+  const desk = (sharp?: string): OfficeMember['desk'] => ({ items: [{ kind: 'drawn-1', x: 0, z: 4 }], arts: [{ id: 'drawn-1', data: RED, ...(sharp ? { fine: sharp } : {}) }] });
+  run.stage.setMembers([member('u2', desk(fine(64, [1, 2, 3]))), member('u3', desk(fine(128, [4, 5, 6])))]);
+  assert.deepEqual(given.splice(0), [['u2/drawn-1', 64, [1, 2, 3, 255]], ['u3/drawn-1', 128, [4, 5, 6, 255]]]);
+  run.stage.setMembers([member('u2', desk(fine(64, [1, 2, 3]))), member('u3', desk(fine(128, [4, 5, 7])))]);
+  assert.deepEqual(given.splice(0), [['u3/drawn-1', 128, [4, 5, 7, 255]]], 'the 16 by 16 one is the same: the sharp one tells them apart');
+  run.stage.setMembers([member('u2', desk()), member('u3', desk('broken'))]);
+  assert.deepEqual([given, dropped], [[['u2/drawn-1', 16, [255, 0, 0, 255]], ['u3/drawn-1', 16, [255, 0, 0, 255]]], []], 'without it: the 16 by 16 one');
+});
+
 test('my desk is mine: somebody else at it is not drawn over me, and I among the people am not drawn twice', async () => {
   const mine = new OfficeDeskStore({ initial: { items: [{ kind: 'mug', x: 0, z: 4 }] } });
   const deco = new OfficeDecoStore({ initial: { layout: seats({ 'p-17': 'u1', 'p-14': 'u2' }), mySeat: 'p-17' }, canEdit: true });
@@ -120,7 +136,7 @@ test('my desk is mine: somebody else at it is not drawn over me, and I among the
   mine.add('pot', 1);
   assert.equal(run.dev.stats().myDesk.built, 2);
   assert.equal(colourOn(run, 'p-8')?.join(), '0,0,255');
-  assert.ok(meshes(run).filter((mesh) => !others.has(mesh)).length <= 5, 'a mug and a pot, no more');
+  assert.ok(meshes(run).filter((mesh) => !others.has(mesh)).length <= 2, 'a mug and a pot, no more');
   // told another id, the one I was is somebody else from now on (my seat is still my seat: the desk stays mine)
   run.stage.setMyId('u9');
   assert.deepEqual([desks(run), run.dev.stats().members.arts], [[['u2', 'p-8', 1, 1]], 2]);

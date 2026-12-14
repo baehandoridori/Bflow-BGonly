@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, parseOfficeSavedLayout } from '../src/shared/officeLayout.ts';
-import { parseOfficeSavedArt } from '../src/shared/officeArt.ts';
+import { officeDeskFinePack, parseOfficeSavedArt } from '../src/shared/officeArt.ts';
 import {
   OFFICE_RELEASED_ART, OFFICE_RELEASED_LAYOUT, assertReleasedReadArt, assertReleasedReadArtByVersion, assertReleasedReadLayout, assertReleasedReadLayoutByVersion,
   officeReleasedBefore1157,
@@ -22,12 +22,12 @@ const hansol = () => JSON.parse(readFileSync(new URL('./fixtures/office/layout-s
 // art file — the things drawn for the desk: it keeps them, the three versions before it drop them (`before1157` below).
 const releasedReads = assertReleasedReadLayoutByVersion;
 
-test('the frozen readers are the four layout versions and the two art versions that are out', () => {
+test('the frozen readers are the four layout versions and the three art versions that are out', () => {
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0', '1.157.0']);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0']);
-  // which of them know the fields of 1.157.0: the last of each list, and only that one
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0', '1.161.0']);
+  // which of them know the fields of 1.157.0: that version and the ones after it
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => officeReleasedBefore1157(reader.version)), [true, true, true, false]);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false]);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false, false]);
   assert.deepEqual(releasedReads(firstSaved()).map(({ version, old, before1157 }) => [version, old, before1157]), [
     ['1.154.0', true, true], ['1.155.0', true, true], ['1.156.0', false, true], ['1.157.0', false, false],
   ]);
@@ -242,4 +242,20 @@ test('released versions read a layout with my desk on it and an art file with th
   // and the same name in `arts` is what every one of them refuses (1.157.0 too) — which is why it is never written there
   for (const { version, parse } of OFFICE_RELEASED_ART) assert.equal(parse({ ...base, arts: [{ id: 'drawn-1', data }] }), null, `v${version}`);
   assert.throws(() => assertReleasedReadArt({ ...base, arts: [{ id: 'drawn-1', data }] }), /읽지 못한다/);
+});
+
+// 1.161.0: the sharp picture of a thing on my desk — `fine` beside `data` in a `deskArts` entry.
+test('released versions read a desk drawing with a sharp picture: 1.157.0 loses only the sharp picture and keeps the 16-dot one, 1.161.0 keeps both', () => {
+  const data = Buffer.alloc(16 * 16 * 4, 0x7f).toString('base64');
+  const fine = officeDeskFinePack({ w: 64, h: 64, data: new Uint8ClampedArray(64 * 64 * 4).fill(255) });
+  assert.ok(fine);
+  const base = { version: 1, avatar: null, arts: [], colors: ['#7a70d8'], gas: '#9bbf4a' };
+  const saved = parseOfficeSavedArt({ ...base, deskArts: [{ id: 'drawn-1', data, fine }, { id: 'drawn-2', data }] });
+  assert.ok(saved);
+  assert.equal(saved.deskArts?.[0].fine, fine);
+  const plain = parseOfficeSavedArt({ ...base, deskArts: [{ id: 'drawn-1', data }, { id: 'drawn-2', data }] });
+  for (const { version, read, before1157 } of assertReleasedReadArtByVersion(saved, 'a sharp desk drawing')) {
+    const expected = before1157 ? parseOfficeSavedArt(base) : version === '1.157.0' ? plain : saved;
+    assert.deepEqual(read, expected, `v${version}`);
+  }
 });

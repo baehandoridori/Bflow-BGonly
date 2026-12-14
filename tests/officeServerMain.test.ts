@@ -45,7 +45,7 @@ const chatLine = { id: 7, clientId: ID, userId: 'alice', name: '앨리스', body
 const sceneSave = (over: Record<string, unknown> = {}) => ({ expected: 3, requestId: ID, unanswered: [OTHER], format: 1, layout: togetherLayout(2), arts: [togetherArt('art-s11-1', 'A')], drop: ['art-s11-2'], ...over });
 const good: Record<string, unknown> = {
   office_session_access: accessRow(), office_session_viewer_set: accessRow({ owner: true }), office_session_live_set: accessRow({ owner: true }), office_session_sync: syncRow(),
-  office_session_scene_save: { version: 4, savedAt: '2026-12-14T03:00:00+00:00', arts: { 'art-s11-1': 4 } }, office_session_me_save: { version: 2 },
+  office_session_scene_save: { version: 4, savedAt: '2026-12-14T03:00:00+00:00', arts: { 'art-s11-1': 4 } }, office_session_me_save: { version: 2 }, office_session_title_set: { titles: {} },
   office_session_chat_send: chatLine, office_session_chat_read: { day: '2026-12-14', lines: [chatLine] },
 };
 type Call = { name: string; args: Record<string, unknown>; signal: AbortSignal };
@@ -190,6 +190,7 @@ test('서버 통로: 모양이 어긋난 것은 보내지 않는다(refused)', a
     ['지울 그림의 이름이 이상함', store.sceneSave('alice', sceneSave({ drop: ['../x'] }))],
     ['모르는 칸', store.meSave('alice', 'seat', {})], ['소품 목록이 없는 책상', store.meSave('alice', 'desk', { look: {} })],
     ['소품 열하나', store.meSave('alice', 'desk', { items: Array.from({ length: 11 }, () => desk.items[0]) })], ['크기가 다른 소품 그림', store.meSave('alice', 'desk', { ...desk, arts: [{ id: 'drawn-1', data: 'AAAA' }] })],
+    ['또렷한 그림만 틀린 소품(말없이 16점으로 낮추지 않는다)', store.meSave('alice', 'desk', { ...desk, arts: [{ ...togetherDeskArt('drawn-1', 'A'), fine: 'AAAA' }] })],
     ['이름이 이상한 겉모습', store.meSave('alice', 'desk', { ...desk, look: { screens: -1 } })], ['한 장이 모자란 캐릭터', store.meSave('alice', 'avatar', { ...togetherAvatar('A'), R: 'A' })],
     ['UUID 가 아닌 채팅 번호', store.chatSend('alice', 'c1', '안녕')], ['빈 채팅', store.chatSend('alice', ID, ' \n ')], ['글이 아닌 채팅', store.chatSend('alice', ID, 7)],
     ['소수인 채팅 번호', store.chatRead('alice', 0.5)], ['음수인 채팅 번호', store.chatRead('alice', -1)],
@@ -214,6 +215,20 @@ test('서버 통로: 답의 모양이 어긋나면 조용한 실패다 — 닿�
   assert.deepEqual(await store.chatRead('alice', 0), quiet);
   assert.deepEqual(await store.liveSet('alice', true), quiet, '주인의 답이 어긋났다고 주인의 사무실을 닫지 않는다');
   assert.equal((await store.access('alice')).value.allowed, false, '출입의 답이 어긋나면 닫힘이다');
+});
+
+test('서버 통로: 칭호는 다듬어서 글과 색으로 보내고(떼면 둘 다 null), 답은 칭호 전부다 — 모양이 어긋난 것은 보내지 않는다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const server = fakeServer(() => ok({ titles: { bob: { text: '마감의 신', tone: 4 }, odd: { text: '', tone: 1 } } })), store = createOfficeServerStore(server.client, { tokenFor: tokenOf });
+  assert.deepEqual(await store.titleSet('alice', 'bob', { text: '  마감의\n신 ', tone: 4 }), { ok: true, value: { bob: { text: '마감의 신', tone: 4 } } });
+  for (const nothing of [null, { text: ' ', tone: 3 }]) await store.titleSet('alice', 'bob', nothing);
+  assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args.p_user_id, args.p_title, args.p_tone]), [
+    ['office_session_title_set', 'bob', '마감의 신', 4], ['office_session_title_set', 'bob', null, null], ['office_session_title_set', 'bob', null, null],
+  ]);
+  for (const [userId, title] of [['', null], [7, null], ['bob', undefined], ['bob', '방구대장'], ['bob', { text: 'x', tone: 6 }], ['bob', { text: 'x', tone: 0.5 }], ['bob', { text: 7, tone: 0 }]]) {
+    assert.equal((await store.titleSet('alice', userId, title)).why, 'refused', JSON.stringify([userId, title]));
+  }
+  assert.equal(server.calls.length, 3);
 });
 
 // ─── 채널 ───
@@ -253,10 +268,10 @@ const { room: _room, ...seen } = accessRow();
 const view = (over: Record<string, unknown> = {}) => ({ ...seen, canSave: true, ...over });
 const READS = 40;
 
-channelTest('채널: 여덟 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 아홉 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-me:save', 'office-scene:save', 'office-scene:sync',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-me:save', 'office-scene:save', 'office-scene:sync', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);
   assert.deepEqual(first, { ok: true, value: view() });
@@ -280,7 +295,7 @@ channelTest('채널: 다른 화면(epoch)이나 다른 사람(as)의 요청은 �
   for (const as of ['bob', undefined, null, '']) {
     const calls = [
       app.call('office-scene:sync', {}, as, 4), app.call('office-scene:save', sceneSave(), as, 4), app.call('office-me:save', 'desk', null, as, 4),
-      app.call('office-chat:send', ID, '안녕', as, 4), app.call('office-chat:read', 0, as, 4),
+      app.call('office-chat:send', ID, '안녕', as, 4), app.call('office-chat:read', 0, as, 4), app.call('office-title:set', 'alice', null, as, 4),
     ];
     for (const answer of await Promise.all(calls)) assert.equal(answer.why, 'held', String(as));
   }
@@ -761,13 +776,23 @@ channelTest('요청 문: 하루의 수를 잇는 파일이 말썽이어도(던�
   assert.equal(count.requests, 2990, '파일에 적힌 것은 그대로다');
 });
 
-channelTest('개발 실행: 서버에 쓰는 다섯은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
+channelTest('칭호의 서버 글이 아직 없는 서버: 칭호만 안 되고(not-ready), 사무실은 열린 채다', async () => {
+  const app = await open();
+  await app.get();
+  app.server.answer = ({ name }: any) => (name === 'office_session_title_set' ? fail('PGRST202') : undefined);
+  const told = app.sent.length;
+  assert.equal((await app.call('office-title:set', 'alice', { text: '방구대장', tone: 0 }, 'alice', 4)).why, 'not-ready');
+  assert.deepEqual([app.main.access().access.allowed, app.sent.length], [true, told]);
+});
+
+channelTest('개발 실행: 서버에 쓰는 여섯은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
   const app = await open({ packaged: false });
   assert.deepEqual(await app.get(), { ok: true, value: view({ canSave: false }) });
   assert.equal((await app.sync()).value.access.canSave, false);
   const reads = app.server.calls.length;
   const writes = [
     app.call('office-access:set-viewer', 'bob', true, 4), app.call('office-access:set-live', true, 4), app.save(), app.call('office-me:save', 'desk', null, 'alice', 4), app.say(),
+    app.call('office-title:set', 'alice', { text: '방구대장', tone: 0 }, 'alice', 4),
   ];
   for (const answer of await Promise.all(writes)) {
     assert.equal(answer.why, 'held');
@@ -790,7 +815,7 @@ channelTest('어떤 답 · 알림 · 로그에도 토큰과 방 이름이 실리
   const all = async () => {
     for (const work of [
       () => app.get(true), () => app.call('office-access:set-viewer', 'bob', true, 4), () => app.call('office-access:set-live', true, 4), () => app.sync({ chat: 0 }), app.save,
-      () => app.call('office-me:save', 'avatar', togetherAvatar('A'), 'alice', 4), app.say, app.read,
+      () => app.call('office-me:save', 'avatar', togetherAvatar('A'), 'alice', 4), () => app.call('office-title:set', 'alice', null, 'alice', 4), app.say, app.read,
     ]) answers.push(await work());
     await pass(60_000);
   };
@@ -798,7 +823,7 @@ channelTest('어떤 답 · 알림 · 로그에도 토큰과 방 이름이 실리
   for (const code of ['', '42501', 'PGRST202', 'PT409', '22023', '22P02']) { app.server.answer = () => fail(code, '서버의 말'); await all(); }
   app.server.answer = () => { throw new Error(`fetch failed ${tokenOf('alice')} ${ROOM}`); };
   await all();
-  assert.equal(answers.length, 64);
+  assert.equal(answers.length, 72);
   assert.ok(app.server.calls.every((call) => call.args.p_session_token === tokenOf('alice')));
   const out = JSON.stringify([answers, app.sent, logs]);
   assert.ok(app.sent.length > 0 && out.includes('"allowed":true'), '볼 것이 있는 글이다');
@@ -866,12 +891,13 @@ test('배선: main 은 토큰 해석기와 채널과 신호를 잇고, 계정이
 test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적힌 다리를 빠짐없이 놓는다', async () => {
   const { contextBridge, sent, invoked, listeners } = await openPreload();
   const api = contextBridge.electronAPI as Record<string, (...args: any[]) => any>;
-  const save = sceneSave(), desk = { items: [] }, file = { version: 1 }, move = { k: 'stop' };
+  const save = sceneSave(), desk = { items: [] }, file = { version: 1 }, move = { k: 'stop' }, title = { text: '방구대장', tone: 0 };
   const table: [string, unknown[], unknown[]][] = [
     ['officeAccessGet', [], ['office-access:get', false]], ['officeAccessGet', [true], ['office-access:get', true]],
     ['officeAccessSetViewer', ['bob', true], ['office-access:set-viewer', 'bob', true]], ['officeAccessSetLive', [false], ['office-access:set-live', false]],
     ['officeSceneSync', [{ scene: 1 }, 'alice'], ['office-scene:sync', { scene: 1 }, 'alice']], ['officeSceneSave', [save, 'alice'], ['office-scene:save', save, 'alice']],
-    ['officeMeSave', ['desk', desk, 'alice'], ['office-me:save', 'desk', desk, 'alice']], ['officeChatSend', [ID, '안녕', 'alice'], ['office-chat:send', ID, '안녕', 'alice']],
+    ['officeMeSave', ['desk', desk, 'alice'], ['office-me:save', 'desk', desk, 'alice']],
+    ['officeTitleSet', ['bob', title, 'alice'], ['office-title:set', 'bob', title, 'alice']], ['officeChatSend', [ID, '안녕', 'alice'], ['office-chat:send', ID, '안녕', 'alice']],
     ['officeChatRead', [3, 'alice'], ['office-chat:read', 3, 'alice']], ['officeSyncFileGet', ['alice'], ['office-sync-file:get', 'alice']],
     ['officeSyncFilePut', [file, 'alice'], ['office-sync-file:put', file, 'alice']], ['officeLayoutKeep', [null, 'alice'], ['office-layout:keep', null, 'alice']],
     ['officeArtKeep', [null, 'alice'], ['office-art:keep', null, 'alice']], ['officeLayoutSavedAt', ['alice'], ['office-layout:saved-at', 'alice']],
