@@ -148,6 +148,7 @@ timed('같은 계정 두 PC: 내 다른 PC 는 화면에 안 나오지만 보는
   app.live.message({ ...go(1), s: name(1) });
   assert.equal(app.of('move').length, 0);
   app.live.send(stand(3));
+  tick(OFFICE_LIVE.gather);
   assert.equal(app.usage.billed, 4, '나 + 내 다른 PC 하나 + 앤의 둘');
 });
 
@@ -228,6 +229,7 @@ timed('보내기: 이번 접속의 이름만 싣고 계정 id 는 싣지 않는�
   const app = open({ [name(1)]: hello('ann') });
   assert.deepEqual(app.hello, { v: 1, u: 'me', x: 0, z: 0, d: 'D' });
   app.live.send({ ...go(1.23456), u: 'me' });
+  tick(OFFICE_LIVE.gather);
   assert.deepEqual(app.sent, [{ ...go(1.23), s: name(0) }]);
   for (const same of [go(1.23), go(1.234), { ...go(1), v: 2 }, null]) { tick(1000); app.live.send(same); }
   assert.equal(app.sent.length, 1);
@@ -248,7 +250,7 @@ timed('붙기 전 · 내 이름이 프레즌스에 보이기 전 · 떨어진 �
   tick(5000);
   assert.equal(sent.length, 0, '받는 쪽이 아직 나를 모른다');
   live.presence({ [name(0)]: [{}], [name(1)]: [hello('ann')] });
-  tick(0);
+  tick(OFFICE_LIVE.gather + 10);
   assert.deepEqual(sent, [{ ...go(2, [0, -1]), s: name(0) }], '올려 둔 자리와 달라졌으므로 한 번 알린다');
   live.leave();
   live.send(go(3, [-1, 0]));
@@ -266,14 +268,14 @@ timed('새로 온 사람에게: 올려 둔 자리에서 움직인 사람만 0~0.
   const app = open();
   app.live.send(stand(7));
   tick(5000);
-  app.sent.length = 0;
+  assert.equal(app.sent.length, 0, '아직 아무도 없다');
   app.presence({ [name(1)]: hello('ann') });
   tick(200);
   app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
-  tick(99);
+  tick(299);
   assert.equal(app.sent.length, 0);
   tick(1);
-  assert.deepEqual(app.sent, [{ ...stand(7), s: name(0) }], '0.6초 × 무작위 0.5');
+  assert.deepEqual(app.sent, [{ ...stand(7), s: name(0) }], '0.6초 × 무작위 0.5, 그리고 모으는 0.2초');
   tick(5000);
   assert.equal(app.sent.length, 1, '함께 온 둘에게 한 번');
   app.presence({ [name(2)]: hello('bob') });
@@ -283,17 +285,69 @@ timed('새로 온 사람에게: 올려 둔 자리에서 움직인 사람만 0~0.
   assert.equal(app.sent.length, 1, '나간 사람 · 내 다른 PC · 명단 밖의 사람 때문에는 보내지 않는다');
 });
 
-timed('예산 ①: 혼자 걸으면 0.1초 간격, 가운데 것은 버리고 마지막 것은 반드시 나간다', () => {
-  const app = open({ [name(1)]: hello('ann') });
-  for (const x of [1, 2, 3, 4]) { app.live.send(go(x)); tick(20); }
-  app.live.send(stand(5));
-  assert.deepEqual(app.sent.map(({ x }) => x), [1]);
-  tick(19);
-  assert.equal(app.sent.length, 1);
-  tick(1);
-  assert.deepEqual(app.sent.map(({ x, k }) => [x, k]), [[1, 'g'], [5, 's']]);
+timed('나 말고 보는 사람이 없으면 하나도 보내지 않는다 — 누가 오면 그때의 나를 한 번 알리고, 그 뒤로는 바뀔 때마다 보낸다', () => {
+  const app = open();
+  for (let x = 1; x <= 50; x++) { app.live.send(go(x)); tick(300); }
+  app.presence({ [name(1)]: hello('me'), [name(2)]: hello('stranger') });
+  app.live.send(stand(51)); tick(5000);
+  app.live.send(go(52)); tick(5000);
+  assert.deepEqual([app.sent.length, app.usage.sent, app.usage.billed], [0, 0, 0], '내 다른 PC 와 명단 밖의 사람은 내 움직임을 보지 않는다');
+  assert.equal(app.live.meter().pace, 'normal');
+  // 걷는 중에 왔다: 그 걷기를 알린다. 올려 둔 자리(들어올 때의 자리)에 서 있는 것으로 남지 않는다
+  app.presence({ [name(1)]: hello('me'), [name(3)]: hello('ann') });
+  tick(1000);
+  assert.deepEqual(app.sent, [{ ...go(52), s: name(0) }]);
+  app.live.send(stand(53)); tick(1000);
+  assert.deepEqual(app.sent.at(-1), { ...stand(53), s: name(0) });
+  // 모으는 사이에 떠났으면 그것도 나가지 않고, 새로 온 사람은 그것까지 안다
+  app.live.send(go(54));
+  app.presence({});
   tick(5000);
   assert.equal(app.sent.length, 2);
+  app.presence({ [name(4)]: hello('bob') });
+  tick(1000);
+  assert.deepEqual(app.sent.slice(2), [{ ...go(54), s: name(0) }]);
+});
+
+timed('모으기: 서 있다가 달라지면 0.2초 안의 것은 마지막 하나만 나간다 — 이어져도 미뤄지지 않고, 마지막 것은 반드시 나간다', () => {
+  const app = open({ [name(1)]: hello('ann') }), out = () => app.sent.map(({ x, k }) => [x, k]);
+  for (const x of [1, 2, 3, 4]) { app.live.send(go(x)); tick(20); }
+  app.live.send(stand(5));
+  tick(119);
+  assert.deepEqual(out(), []);
+  tick(1);
+  assert.deepEqual(out(), [[5, 's']], '첫 바뀜에서 0.2초');
+  tick(5000);
+  assert.equal(app.sent.length, 1);
+  // 방향을 50ms 마다 바꿔도 이어서 나가고, 멈춘 소식이 다른 소식보다 더 늦지 않는다
+  for (let x = 10; x < 30; x++) { app.live.send(go(x)); tick(50); }
+  app.live.send(stand(40));
+  tick(OFFICE_LIVE.gather);
+  assert.deepEqual(out().at(-1), [40, 's']);
+  const gaps = app.times.slice(2).map((at, i) => at - app.times[i + 1]);
+  assert.ok(gaps.length >= 5 && gaps.every((gap) => gap >= OFFICE_LIVE.gap[0] && gap <= OFFICE_LIVE.gather), `${gaps}`);
+});
+
+timed('걷는 중의 다음 소식은 앞의 소식이 늦은 만큼만 기다린다 — 남의 화면이 그리던 자리와 맞아, 모퉁이를 지나쳤다가 되돌아오지 않는다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  const late = (change: number) => app.times.at(-1)! - START - change;
+  app.live.send(go(0)); // 0초에 걷기 시작
+  tick(1000);
+  assert.equal(late(0), OFFICE_LIVE.gather, '서 있다가 걷기 시작한 것은 다 모은다');
+  app.live.send(stand(4)); // 1초에 떼고 0.12초 뒤 다른 쪽으로: 하나로 나간다
+  tick(120);
+  app.live.send(go(4, [0, 1]));
+  tick(880);
+  assert.deepEqual([app.sent.length, app.sent.at(-1)!.k, late(1000)], [2, 'g', OFFICE_LIVE.gather], '모퉁이에 닿는 그때 꺾는다');
+  app.live.send(stand(8)); // 2초에 섰다. 앞의 것은 0.08초 늦었다
+  tick(80 + OFFICE_LIVE.drift - 1);
+  assert.equal(app.sent.length, 2);
+  tick(1);
+  assert.deepEqual([app.sent.length, app.sent.at(-1)!.k, late(2000)], [3, 's', 80 + OFFICE_LIVE.drift], '0.2초를 다 기다리면 그만큼 지나쳐 보인다');
+  tick(1000);
+  app.live.send(go(9)); // 서 있었으니 다시 다 모은다
+  tick(1000);
+  assert.equal(late(3000 + 80 + OFFICE_LIVE.drift), OFFICE_LIVE.gather);
 });
 
 timed('예산 ①: 간격 = 걷는 사람 × 보는 사람 ÷ 200초 — 사람이 많을수록 뜸하고 2초를 넘지 않는다', () => {
@@ -301,6 +355,7 @@ timed('예산 ①: 간격 = 걷는 사람 × 보는 사람 ÷ 200초 — 사람�
     const crowd = Array.from({ length: viewers - 1 }, (_, i) => `p${i}`);
     const app = open(Object.fromEntries(crowd.map((id, i) => [name(i + 1), hello(id)])), { people: ['me', ...crowd] });
     app.live.send(go(1));
+    tick(OFFICE_LIVE.gather);
     for (let s = 1; s < walkers; s++) app.live.message({ ...go(1), s: name(s) });
     app.live.send(go(2));
     tick(10_000);
@@ -308,29 +363,32 @@ timed('예산 ①: 간격 = 걷는 사람 × 보는 사람 ÷ 200초 — 사람�
     tick(60_000);
     // 3초 넘게 조용하면 걷는 사람이 아니다
     app.live.send(go(3));
+    tick(OFFICE_LIVE.gather);
     app.live.send(go(4));
     tick(10_000);
     return [gap, app.times[3] - app.times[2]];
   };
-  assert.deepEqual(gapOf(2, 1), [100, 100]);
-  assert.deepEqual(gapOf(10, 5), [250, 100]);
-  assert.deepEqual(gapOf(20, 20), [2000, 100]);
-  assert.deepEqual(gapOf(30, 30), [2000, 150], '900 ÷ 200 = 4.5초지만 2초까지');
+  assert.deepEqual(gapOf(2, 1), [200, 200], '0.1초 간격은 모으는 0.2초 안에 든다');
+  assert.deepEqual(gapOf(10, 5), [250, 200]);
+  assert.deepEqual(gapOf(20, 20), [2000, 200]);
+  assert.deepEqual(gapOf(30, 30), [2000, 200], '900 ÷ 200 = 4.5초지만 2초까지');
 });
 
-timed('예산 ②: 8,000 부터 0.5초 간격, 10,000 이면 세우는 것 하나만 더 나가고 그날은 조용하다 — 다음 날 다시 보낸다', () => {
-  const app = open({ [name(1)]: hello('ann') }, { usage: { billed: 7_998 } });
+timed('예산 ②: 24,000 부터 0.5초 간격, 30,000 이면 세우는 것 하나만 더 나가고 그날은 조용하다 — 다음 날 다시 보낸다', () => {
+  const app = open({ [name(1)]: hello('ann') }, { usage: { billed: 23_998 } });
   app.live.send(go(1));
+  tick(OFFICE_LIVE.gather);
   assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'slow' });
   app.live.send(go(2));
   tick(499);
   assert.equal(app.sent.length, 1);
   tick(1);
   assert.equal(app.sent.length, 2);
-  app.usage.billed = 9_998;
+  app.usage.billed = 29_998;
   tick(1000);
   app.live.send(go(3));
-  assert.equal(app.usage.billed, 10_000);
+  tick(OFFICE_LIVE.gather);
+  assert.equal(app.usage.billed, 30_000);
   assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'spent' });
   tick(1000);
   app.live.send(go(4));
@@ -342,11 +400,12 @@ timed('예산 ②: 8,000 부터 0.5초 간격, 10,000 이면 세우는 것 하�
   app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
   tick(1000);
   assert.equal(app.sent.length, 4, '이미 서 있는 것으로 알려졌으니 더 나가지 않는다');
-  assert.deepEqual([app.live.meter().pace, app.live.meter().billed], ['spent', 10_002]);
+  assert.deepEqual([app.live.meter().pace, app.live.meter().billed], ['spent', 30_002]);
   app.live.message({ ...go(1), s: name(1) });
   assert.equal(app.of('move').length, 1, '보는 것은 그대로다');
   tick(12 * 3_600_000);
   app.live.send(go(9));
+  tick(OFFICE_LIVE.gather);
   assert.equal(app.sent.length, 5, '한국의 자정이 지나면 0부터');
   assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'normal' });
   assert.deepEqual([app.usage.day, app.usage.sent, app.usage.billed], ['2026-12-15', 1, 3]);
@@ -355,7 +414,7 @@ timed('예산 ②: 8,000 부터 0.5초 간격, 10,000 이면 세우는 것 하�
 timed('예산 ④: 매 프레임 1분을 불러도 나간 것은 240 을 넘지 않는다 — 초당 8, 몰아서 12, 종류를 가리지 않는다', () => {
   const app = open({ [name(1)]: hello('ann') });
   for (let frame = 0; frame < 2 * 60 * 60; frame++) {
-    app.live.send([go(frame % 900), stand(frame % 900), sit(`seat-${frame}`)][frame % 3]);
+    app.live.send([go(frame % 900), stand(frame % 900), sit(`seat-${frame}`)][Math.floor(frame / 10) % 3]);
     tick(frame % 3 === 0 ? 17 : 16.5);
   }
   const most = (ms: number) => Math.max(...app.times.map((from) => app.times.filter((at) => at >= from && at < from + ms).length));
@@ -371,7 +430,7 @@ timed('예산 ④: 매 프레임 1분을 불러도 나간 것은 240 을 넘지 
 
 timed('예산 ④: 막히면 다음 초에 그때의 마지막 것 하나만 나간다 · 채널을 다시 붙여도 처음부터 세지 않는다', () => {
   const app = open({ [name(1)]: hello('ann') });
-  for (let i = 0; i < 240; i++) { app.live.send(go(i)); tick(150); } // 36초
+  for (let i = 0; i < 240; i++) { app.live.send(go(i)); tick(200); } // 48초
   assert.equal(app.sent.length, 240);
   app.live.leave();
   app.live.enter(name(0));
@@ -380,15 +439,16 @@ timed('예산 ④: 막히면 다음 초에 그때의 마지막 것 하나만 나
   tick(3000);
   app.live.send(go(500));
   app.live.send(stand(501));
-  tick(20_999);
+  tick(8_999);
   assert.equal(app.sent.length, 240, '붙을 때마다 0이 되면 여기서 나간다');
-  tick(1000);
+  tick(1500);
   assert.deepEqual(app.sent.slice(240).map(({ x }) => x), [501]);
 });
 
 timed('떨어지면 모두 사라지고, 기다리던 것도 나가지 않는다', () => {
   const app = open({ [name(1)]: hello('ann') });
   app.live.send(go(1));
+  tick(OFFICE_LIVE.gather);
   app.live.send(go(2));
   app.live.leave();
   assert.deepEqual(app.events.slice(-2), [{ t: 'here', people: [] }, { t: 'status', on: false, pace: 'normal' }]);
@@ -501,7 +561,7 @@ timed('받은 한 번짜리 일: 아는 접속의 바른 것만, 보낸 사람�
 
 test('상한은 설계의 숫자 그대로다', () => {
   assert.deepEqual(
-    [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll],
-    [10_000, 8_000, 8, 12, 240, 2, 40, 12, 100],
+    [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll, OFFICE_LIVE.gather, OFFICE_LIVE.drift],
+    [30_000, 24_000, 8, 12, 240, 2, 40, 12, 100, 200, 40],
   );
 });

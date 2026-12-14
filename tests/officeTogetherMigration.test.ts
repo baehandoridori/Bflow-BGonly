@@ -142,6 +142,48 @@ test('서버 글의 잠금과 한도: 겹침은 실행해 볼 수 없으므로 �
   assert.ok(functionBody('office_chat_page').includes("WHERE created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul';"));
 });
 
+/**
+ * WHERE 없는 DELETE · UPDATE 문. 조건은 그 문장의 것만 친다(괄호 안의 SELECT 에 있는 것은 아니다). EXECUTE 로 넘기는 글도 본다.
+ * ON CONFLICT DO UPDATE · FOR UPDATE · AFTER UPDATE · GRANT UPDATE 는 문장이 아니다.
+ */
+function unconditional(text: string): string[] {
+  const bare = code(text.replace(/\/\*[\s\S]*?\*\//g, '')), quoted: string[] = [], found: string[] = [];
+  const body = bare.replace(/'((?:[^']|'')*)'/g, (_, inner: string) => { quoted.push(inner.replace(/''/g, "'")); return "''"; });
+  for (const match of body.matchAll(/\b(?:DELETE\s+FROM|UPDATE(?=\s+(?:ONLY\s+)?[\w."]+(?:\s+(?:AS\s+)?\w+)?\s+SET\b))\s+(?:ONLY\s+)?([\w."]+)/gi)) {
+    let own = '', depth = 0;
+    for (const letter of body.slice(match.index)) {
+      if (letter === ';' || (letter === ')' && --depth < 0)) break;
+      if (letter === '(') depth++;
+      if (depth === 0) own += letter;
+    }
+    if (!/\bWHERE\b/i.test(own)) found.push(match[0].replace(/\s+/g, ' '));
+  }
+  return [...found, ...quoted.filter((one) => /\b(?:DELETE|UPDATE)\b/i.test(one)).flatMap(unconditional)];
+}
+
+test('2026-12-14 뒤의 서버 글에는 WHERE 없는 DELETE · UPDATE 가 없다 — 서버 API 의 접속에는 safeupdate 가 실려 있어 함수 안에서도 21000 으로 거절된다', () => {
+  // 찾는 법부터 본다
+  for (const bad of [
+    'DELETE FROM public.office_chat;', 'IF NOT p_on THEN DELETE FROM public.office_chat; END IF;', 'UPDATE public.a SET x = 1;', 'update only a t\n  set x = (SELECT 1 FROM b WHERE b.id = t.id);',
+    'WITH gone AS (DELETE FROM a RETURNING id) INSERT INTO b SELECT id FROM gone WHERE id > 0;', "EXECUTE 'DELETE FROM a';", 'DELETE FROM a -- WHERE id > 0\n;',
+  ]) assert.equal(unconditional(bad).length, 1, bad);
+  for (const good of [
+    'DELETE FROM a WHERE id > 0;', "UPDATE a SET x = ';' WHERE id = 1;", 'INSERT INTO a VALUES (1) ON CONFLICT (id) DO UPDATE SET live = true;', 'SELECT 1 FROM a WHERE id = 1 FOR UPDATE;',
+    'CREATE TRIGGER t AFTER INSERT OR UPDATE OR DELETE ON a FOR EACH ROW EXECUTE FUNCTION f();', 'CREATE TRIGGER t AFTER UPDATE OF live ON a FOR EACH ROW EXECUTE FUNCTION f();', 'GRANT UPDATE ON a TO anon;', '-- DELETE FROM a;',
+  ]) assert.deepEqual(unconditional(good), [], good);
+  // 파일 이름은 2026-12-14-… 과 20261214104157_… 두 모양이다
+  const files = readdirSync('DEVLOG/migrations').filter((name) => name.endsWith('.sql') && Number(name.replace(/\D/g, '').slice(0, 8)) >= 20261214);
+  assert.ok(files.includes(`${DATE}-office-together.sql`) && files.includes(`${DATE}-office-live-off.sql`));
+  for (const name of files) assert.deepEqual(unconditional(read(`DEVLOG/migrations/${name}`)), [], `${name}: 조건을 적는다(모두 지우려면 WHERE id > 0 처럼)`);
+});
+
+test('같이 있기 끄기를 고친 글: 함수 하나만 다시 짓고, 처음 글의 그 함수와 같다 — 처음 글을 다시 실행해도 되돌아가지 않는다', () => {
+  const off = code(read(`DEVLOG/migrations/${DATE}-office-live-off.sql`)).trim();
+  const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
+  assert.equal(squeeze(off), squeeze(functionBody('office_session_live_set')));
+  assert.match(off, /DELETE FROM public\.office_chat WHERE id > 0;/);
+});
+
 test('되돌리기 글은 마이그레이션 폴더에 없고, 서버 글이 만든 것만 빠짐없이 지운다', () => {
   const together = readdirSync('DEVLOG/migrations').filter((name) => /office-together/.test(name));
   assert.deepEqual(together, [`${DATE}-office-together.sql`]);

@@ -18,8 +18,11 @@ import type { OfficeMoveInput, OfficeWalker } from './officeMove.ts';
 import { officeCanStep } from './officePath.ts';
 
 export const OFFICE_REMOTE = {
-  /** 받은 자리와 그려 둔 자리의 차이를 없애는 시간(초). 이보다 멀면(칸) 걸어간 척하지 않고 바로 옮긴다. */
-  settle: 0.15, jump: 1.5,
+  /**
+   * 받은 자리와 그려 둔 자리의 차이를 없애는 시간(초). 이보다 멀면(칸) 걸어간 척하지 않고 바로 옮긴다.
+   * 보내는 쪽이 소식을 모으므로(OFFICE_LIVE.gather) 한 번에 고칠 것이 조금 커졌다 — 0.15 이면 가끔 제 빠르기의 두 배 넘게 튀어 보인다.
+   */
+  settle: 0.2, jump: 1.5,
   /** 걷는다는 소식 뒤로 이만큼(초) 아무 말이 없으면 그 자리에 세운다. */
   silence: 12,
   /** 보내는 쪽: 같은 일을 이어서 하는데 자리가 정말 옮겨지고 있으면 이만큼(ms)마다 한 번 더 알린다(12초에 걸려 길 한가운데 서지 않게). */

@@ -8,5 +8,6 @@
 .office-meter-line--wide { flex-direction:column; align-items:flex-start; }
 .office-meter-line--wide dd { overflow-wrap:anywhere; }
 .office-meter-line .office-meter-bar { flex:0 0 100%; height:4px; overflow:hidden; border-radius:2px; background:rgb(var(--color-bg-border)); }
+.office-meter-line .office-meter-note { flex:0 0 100%; color:rgb(var(--color-text-secondary)); }
 .office-meter-bar i { display:block; height:100%; background:rgb(var(--color-accent)); transform-origin:left; }
 .office-meter-bar i[data-full] { background:rgb(var(--color-length-down)); }

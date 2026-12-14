@@ -127,13 +127,21 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
 
 /**
  * 보내는 쪽의 예산과 받는 쪽의 묶음.
- * 예산: ① 간격 = 걷는 사람 × 보는 사람 ÷ 200초(0.1~2초, 사무실 전체가 초당 200건쯤에 머문다) ② 하루 10,000건(과금 환산), 8,000부터는 0.5초 이상
+ * 예산: ① 간격 = 걷는 사람 × 보는 사람 ÷ 200초(0.1~2초, 사무실 전체가 초당 200건쯤에 머문다) ② 하루 30,000건(과금 환산), 24,000부터는 0.5초 이상
  * ④ 초당 8 · 몰아서 12 · 1분 240. ③은 서버의 스위치(live)라 여기에 없다. ④는 종류를 가리지 않는 마지막 문이다 — 매 프레임 보내는 고장이
  * 프로젝트 전체가 나눠 쓰는 초당 한도를 넘기면 씬 체크와 댓글의 실시간까지 끊긴다.
+ * ②는 요금의 한도가 아니라 고장을 막는 안전선이다: 요금제에는 한 달 500만 건이 들어 있고 넘으면 100만 건마다 2.5달러인데, 열두 명이 일하는 날(22일)
+ * 마다 30,000을 다 써도 한 달 약 790만 건 — 넘는 몫이 약 7.5달러다. 처음의 10,000은 다섯이 17분 놀고 절반 가까이 찼다(2026-12-14: 1초에 한 건꼴).
+ * 모으기(gather): 달라진 것을 바로 보내지 않고 이만큼 기다렸다 마지막 것 하나만 보낸다. 방향키는 거의 같이 눌리고 떼여서(대각선 · 방향 바꾸기 ·
+ * 톡 치기) 하나로 될 것이 둘셋씩 나가고 있었다. 걷는 중의 다음 소식은 **앞의 소식이 늦은 만큼(+ drift)만** 기다린다: 남의 화면은 그만큼 뒤의 나를
+ * 그리고 있으므로, 같은 만큼 늦으면 그 화면이 그리던 자리와 꼭 맞는다. 늘 gather 를 다 기다리면 모퉁이를 지나쳤다가 뒤로 미끄러진다.
+ * 다섯이 17분 노는 시뮬레이션에서 보낸 수가 36% 줄고, 뒤로 밀리는 것과 순간이동은 모으기 전보다 늘지 않았다(달리기 세 판에 13 → 12번).
+ * 250 이면 달리는 사람의 어긋남이 순간이동(OFFICE_REMOTE.jump)이 되기 시작한다(57번).
  */
 export const OFFICE_LIVE = {
   spread: 200, gap: [100, 2000], slowGap: 500, walking: 3000,
-  budget: 10_000, slow: 8_000,
+  budget: 30_000, slow: 24_000,
+  gather: 200, drift: 40,
   second: 8, burst: 12, minute: 240,
   /** 새로 온 사람에게 내 '지금'을 알릴 때 흩는 시간. */
   greet: 600,
@@ -204,6 +212,9 @@ export class OfficeLiveRoom {
   private sending: ReturnType<typeof setTimeout> | null = null;
   private greeting: ReturnType<typeof setTimeout> | null = null;
   private lastOut = -Infinity;
+  /** 내 지금이 달라진 때 · 마지막으로 나간 소식이 그때보다 늦은 만큼(남의 화면은 그만큼 뒤의 나를 그린다). */
+  private changedAt = 0;
+  private late = 0;
   private tokens: number = OFFICE_LIVE.burst;
   private filledAt: number;
   private readonly minute = new Gate(OFFICE_LIVE.minute, 60_000);
@@ -259,6 +270,7 @@ export class OfficeLiveRoom {
     const move = parseOfficeMove(value);
     if (!move || same(move, this.at)) return;
     this.at = move;
+    this.changedAt = this.time();
     this.push();
   }
 
@@ -345,16 +357,18 @@ export class OfficeLiveRoom {
     this.tokens -= 1;
     return true;
   }
-  /** 지금 자리를 보낸다. 바로 못 보내면 문이 열릴 때 **그때의 마지막 것 하나만** 나간다. */
+  /** 지금 자리를 보낸다. 조금 모았다가(gather), 그때도 못 보내면 문이 열릴 때 **그때의 마지막 것 하나만** 나간다. */
   private push(): void {
     if (this.s === null || !this.seen) return;
     this.wanted = this.at;
-    if (this.sending === null) this.flush();
+    if (this.sending === null) this.later(this.walking ? Math.min(OFFICE_LIVE.gather, this.late + OFFICE_LIVE.drift) : OFFICE_LIVE.gather);
   }
   private flush(): void {
     this.sending = null;
     const move = this.wanted;
     if (this.s === null || !move) return;
+    // 나 말고 보는 사람이 없다(내 다른 PC 는 나를 그리지 않는다). 나중에 온 사람에게는 sort() 가 내 지금을 알린다.
+    if (this.others().length === 0) { this.wanted = null; this.walking = false; return; }
     const at = this.time(), still = move.k === 's' || move.k === 'c';
     // ② 하루 몫을 다 썼다: 걷는 중으로 알려 둔 나를 세우는 것 하나만 더 나간다.
     if (this.pace() === 'spent' && !(still && this.walking)) { this.wanted = null; this.report(); return; }
@@ -363,6 +377,7 @@ export class OfficeLiveRoom {
     if (!this.allowed(at)) return this.later(1000);
     this.wanted = null;
     this.lastOut = at;
+    this.late = at - this.changedAt;
     this.walking = !still;
     this.emit(move, this.s);
   }
