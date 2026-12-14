@@ -37,6 +37,8 @@ import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
 /** 책상 그림의 한 칸(점)과, 화면에서 한 점의 크기(px). 사무실의 도트 한 점(1/32칸)이 여기서는 2×2점이다. */
 const CELL = 64, SCALE = 2;
+/** 미리 그려 둔 소품은 두 배 촘촘하게 찍어 반으로 줄여 그린다(한 칸 128점 — 소품의 그림 한 점이 화면의 한 점): 크기는 그대로고 또렷하다. */
+const ITEM_FINE = 2;
 /** Shift 를 누른 방향키는 이만큼씩 민다(눈금). */
 const BIG_NUDGE = 4;
 const LIMIT_NOTE = `소품은 ${OFFICE_MY_DESK_MAX_ITEMS}개까지 올릴 수 있어요.`;
@@ -49,19 +51,21 @@ function itemShot(kind: string): OfficeSketchShot | null {
   let shot = itemShots.get(kind);
   if (shot === undefined) {
     const build = officeDeskItemBuilder(kind);
-    shot = build ? officeSketchShot((pen) => build(officeDeskBrush(pen, { x: 0, z: 0 }, 0, 0, 0)), { cell: CELL }) : null;
+    shot = build ? officeSketchShot((pen) => build(officeDeskBrush(pen, { x: 0, z: 0 }, 0, 0, 0)), { cell: CELL * ITEM_FINE }) : null;
+    // 원점은 책상 그림의 점으로 적는다: 놓을 자리는 책상 그림에서 잰다.
+    if (shot) shot = { ...shot, ox: shot.ox / ITEM_FINE, oy: shot.oy / ITEM_FINE };
     itemShots.set(kind, shot);
   }
   return shot;
 }
 
 const itemThumbs = new Map<string, OfficePixels | null>();
-/** 고르기 칸의 견본(가구 고르기의 견본과 같은 크기). */
+/** 고르기 칸의 견본(화면에서는 가구 고르기의 견본과 같은 크기다). */
 function itemThumb(kind: string): OfficePixels | null {
   let thumb = itemThumbs.get(kind);
   if (thumb === undefined) {
     const build = officeDeskItemBuilder(kind);
-    thumb = build ? officeSketchShot((pen) => build(officeDeskBrush(pen, { x: 0, z: 0 }, 0, 0, 0)), { w: OFFICE_SKETCH_W, h: OFFICE_SKETCH_H, maxCell: CELL })?.pixels ?? null : null;
+    thumb = build ? officeSketchShot((pen) => build(officeDeskBrush(pen, { x: 0, z: 0 }, 0, 0, 0)), { w: OFFICE_SKETCH_W * ITEM_FINE, h: OFFICE_SKETCH_H * ITEM_FINE, maxCell: CELL * ITEM_FINE })?.pixels ?? null : null;
     itemThumbs.set(kind, thumb);
   }
   return thumb;
@@ -85,7 +89,7 @@ function deskShot(tint: string | undefined, look: OfficeProp['look']): OfficeSke
 
 function ItemThumb({ kind }: { kind: string }) {
   const pixels = itemThumb(kind);
-  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2} className="office-pick-thumb" /> : null;
+  return pixels ? <OfficePixelThumb pixels={pixels} rev={0} scale={2 / ITEM_FINE} className="office-pick-thumb" /> : null;
 }
 
 let presetChoices: ReadonlyArray<DecoChoice<string>> | null = null;
@@ -342,7 +346,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
                   onFocus={() => setPicked(item.index)} onKeyDown={(event) => onItemKey(event, item.index)}
                 >
                   {own
-                    ? <OfficePixelThumb pixels={own.pixels} rev={0} scale={SCALE} />
+                    ? <OfficePixelThumb pixels={own.pixels} rev={0} scale={SCALE / ITEM_FINE} />
                     : <span className="office-mydesk-ink" style={{ marginLeft: -(ink?.x ?? 0) * dot, marginTop: -(ink?.y ?? 0) * dot }}><OfficePixelThumb pixels={(piece as OfficeDeskArtPiece).pixels} rev={rev} scale={dot} /></span>}
                 </button>
               );

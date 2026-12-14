@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import type { DataTexture, Mesh } from 'three';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
+import { officeDeskItemBoxes } from './helpers/officeDeskItemBoxes.ts';
 import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
@@ -85,7 +86,7 @@ test('one thing of one person changes: no furniture is built, and the other desk
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5))]);
   const after = meshes(run), fresh = after.filter((mesh) => !before.has(mesh));
   assert.equal(built(), 0);
-  assert.deepEqual([fresh.length, after.length], [2, before.size], 'the two boxes of that one mug');
+  assert.deepEqual([fresh.length, after.length], [officeDeskItemBoxes('mug'), before.size], 'the boxes of that one mug');
   assert.equal(fresh.every((mesh) => mesh.parent?.parent === (sceneOf(run) as unknown as { propGroups: Map<string, unknown> }).propGroups.get('p-9')), true);
   // monitors are part of the desk itself
   run.stage.setMembers([member('u2', desk(0)), member('u3', desk(5, { screens: 3 }))]);
@@ -120,7 +121,7 @@ test('my desk is mine: somebody else at it is not drawn over me, and I among the
   mine.add('pot', 1);
   assert.equal(run.dev.stats().myDesk.built, 2);
   assert.equal(colourOn(run, 'p-8')?.join(), '0,0,255');
-  assert.ok(meshes(run).filter((mesh) => !others.has(mesh)).length <= 5, 'a mug and a pot, no more');
+  assert.ok(meshes(run).filter((mesh) => !others.has(mesh)).length <= officeDeskItemBoxes('mug', 'pot'), 'a mug and a pot, no more');
   // told another id, the one I was is somebody else from now on (my seat is still my seat: the desk stays mine)
   run.stage.setMyId('u9');
   assert.deepEqual([desks(run), run.dev.stats().members.arts], [[['u2', 'p-8', 1, 1]], 2]);

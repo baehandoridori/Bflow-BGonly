@@ -10,6 +10,7 @@ import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import { OFFICE_TURNS } from '../src/features/office/domain/officeTurn.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
+import { officeDeskItemBoxes } from './helpers/officeDeskItemBoxes.ts';
 
 // Round 3, piece 3-5 — the things on my desk in the scene: built inside the desk's own group, so they stand on its top however
 // the desk is turned, moved or looked at; nothing left behind when they change; the drawings I made standing among them.
@@ -60,7 +61,7 @@ test('the things on my desk are built on that desk and nowhere else; changing th
   scene.setDeskTops([{ id: 'a', y: TOP, items }]);
   assert.equal(scene.deskItems(), 2);
   const added = meshes(scene).filter((mesh) => !bare.has(mesh));
-  assert.equal(added.length, 2 + 3, 'a mug is two boxes, a pot three');
+  assert.equal(added.length, officeDeskItemBoxes('mug', 'pot'), 'the boxes of a mug and those of a pot');
   for (const mesh of bare) assert.ok(meshes(scene).includes(mesh), 'the furniture was not rebuilt for it');
   for (const mesh of added) {
     const at = worldOf(scene, mesh);
@@ -88,7 +89,7 @@ test('the things on my desk are built on that desk and nowhere else; changing th
   // rebuilding the furniture puts them back on the rebuilt desk — or changes them, when told to
   scene.setProps([...props]);
   assert.equal(scene.deskItems(), 2);
-  assert.equal(meshes(scene).length, bare.size + 5);
+  assert.equal(meshes(scene).length, bare.size + added.length);
   scene.setProps(props, [{ id: 'a', y: TOP, items: items.slice(0, 1) }]);
   assert.equal(scene.deskItems(), 1);
   scene.setProps(props, []);
@@ -209,7 +210,7 @@ test('several desks at once: only the desk whose things changed is built again, 
   assert.deepEqual([scene.deskItems(), scene.deskItems('a'), scene.deskItems('b'), scene.deskItems('none')], [3, 2, 1, 0]);
   const on1 = meshes(scene).filter((mesh) => !bare.has(mesh)), isOnB = (mesh: Mesh) => worldOf(scene, mesh).x > 7;
   const ofA = on1.filter((mesh) => !isOnB(mesh)), ofB = on1.filter(isOnB);
-  assert.deepEqual([ofA.length, ofB.length], [5, 2], 'a mug is two boxes, a pot three');
+  assert.deepEqual([ofA.length, ofB.length], [officeDeskItemBoxes('mug', 'pot'), officeDeskItemBoxes('mug')], 'the boxes of a mug and those of a pot');
   // b's one thing moves: a keeps the very same meshes, and so does every piece of furniture
   scene.setDeskTops([{ id: 'a', y: TOP, items: on('mug', 'pot') }, { id: 'b', y: TOP, items: on('mug', 'mug') }]);
   const after = new Set(meshes(scene));
