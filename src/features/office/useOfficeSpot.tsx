@@ -156,8 +156,9 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
       .then((saved) => { if (saved) prefsExisted.current = true; });
   }, [mineOpen, prefsReady, latest, seenAt, me.id, prefsExisted]);
 
-  // 들어와서 첫 맞추기가 끝났을 때 한 번: 그사이 붙은 쪽지가 있으면 알린다. 그 뒤로는 새로 걸린 낙서만 알린다(쪽지는 단추의 수로 보인다).
-  const ready = state?.phase === 'ready' && prefsReady, mine = doodles?.get(me.id) ?? null;
+  // 들어와서 서버의 답을 처음 읽었을 때 한 번: 그사이 붙은 쪽지가 있으면 알린다. 그 뒤로는 새로 걸린 낙서만 알린다(쪽지는 단추의 수로 보인다).
+  // 다시 들어왔으면 지난번의 사본으로 곧바로 열린다(phase 는 벌써 ready 다): 그것은 아직 들은 것이 아니다.
+  const ready = state?.phase === 'ready' && state.reads > 0 && prefsReady, mine = doodles?.get(me.id) ?? null;
   const heard = useRef<{ sync: OfficeSceneSync; version: number } | null>(null);
   useEffect(() => {
     if (!ready || !sync || (!doodles && !stickies)) return;

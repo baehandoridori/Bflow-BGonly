@@ -13,8 +13,8 @@ import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.t
 import { OFFICE_DESK_ITEM_FINE } from '../src/features/office/domain/officeDeskItemArt.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
 import {
-  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
-  officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
+  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
+  officeDeskHit, officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
   officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens, officeOtherDeskViews, officeOtherDesksFromSame, officePersonDeskSame,
   officePropsWithDesks,
 } from '../src/features/office/domain/officeDeskTop.ts';
@@ -306,6 +306,7 @@ test('my monitors: my choice lies over the layout\'s, and choosing what the layo
 
 test('pointing at my desk: the floor it stands on, or the top where the eye meets it', () => {
   const d = desk('d', 4, 4), top = officePropTop(d);
+  const officeDeskAimed = (...[prop, aim]: [Parameters<typeof officeDeskHit>[0], Parameters<typeof officeDeskHit>[2]]) => officeDeskHit(prop, 0, aim) !== null;
   assert.ok(top);
   assert.equal(officeDeskAimed(d, { x: 5, z: 4.5 }), true);
   assert.equal(officeDeskAimed(d, { x: 3.9, z: 4.5 }), false);
@@ -320,6 +321,20 @@ test('pointing at my desk: the floor it stands on, or the top where the eye meet
   assert.equal(officeDeskAimed(d, { x: 5, z: 2, ray: { ...ray, dy: 1 } }), false, 'looking up meets nothing');
   assert.equal(officeDeskAimed(d, { x: 5, z: 2, ray: null }), false);
   assert.equal(officeDeskAimed({ kind: 'hammock', x: 4, z: 4, rot: 0 }, { x: 5, z: 4.5 }), false);
+});
+
+test('pointing at a monitor (and the papers stuck on its edge): that desk, and nearer than the desk behind it the line falls on — however the desk is turned', () => {
+  for (const rot of [0, 1, 2, 3] as const) {
+    const d = desk('d', 4, 4, rot), face = officePropPoint(d, 0.45, -0.275)!;
+    // from the south and above, through the middle of the right one of two monitors
+    const at = (y: number) => ({ x: face.x, z: face.z - y, ray: { ox: face.x, oy: y + 5, oz: face.z + 5, dx: 0, dy: -1, dz: -1 } });
+    for (const y of [1, 1.21, 1.52]) assert.deepEqual([officeDeskHit(d, 2, at(y))?.screen, officeDeskHit(d, 0, at(y))?.screen === true], [true, false], `turned ${rot}, ${y}`);
+    if (rot % 2 === 0) assert.notEqual(officeDeskHit(d, 2, at(1.75))?.screen, true, 'over the papers');   // (along a row turned sideways it meets the next monitor)
+  }
+  const d = desk('d', 4, 4), behind = desk('b', 4, 3), y = 1.21, face = officePropPoint(d, 0, -0.275)!;
+  const aim = { x: face.x, z: face.z - y, ray: { ox: face.x, oy: y + 5, oz: face.z + 5, dx: 0, dy: -1, dz: -1 } };
+  const near = officeDeskHit(d, 1, aim), far = officeDeskHit(behind, 1, aim);
+  assert.ok(near && far && near.far < far.far, 'the one in front is met first');
 });
 
 test('what is on my desk goes with my seat, not with a desk: another chair, a copy of the desk, a desk taken away', () => {

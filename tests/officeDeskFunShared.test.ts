@@ -92,6 +92,7 @@ test('F 의 차례: 든 물건은 곁이면 제자리에 · 아니면 던지고,
   assert.deepEqual(f({ ...all, holding: 'thing', homeBeside: true }), { type: 'home' });
   assert.deepEqual(f({ ...all, seated: true, seatIsMine: true }), { type: 'desk' });
   assert.deepEqual(f(all), { type: 'person', id: B });
+  assert.deepEqual([f({ ...all, thingFirst: true }), f({ ...all, thing: null, thingFirst: true })], [{ type: 'thing', id: 'cup' }, { type: 'person', id: B }], '발밑의 물건이 사람보다 가까우면 물건이다');
   assert.deepEqual(f({ ...all, person: null }), { type: 'board', id: 'whiteboard-1' });
   assert.deepEqual(f({ ...all, person: null, board: null }), { type: 'thing', id: 'cup' });
   assert.deepEqual(f({ ...all, person: null, board: null, thing: null }), { type: 'sit' });

@@ -63,7 +63,10 @@ export function useOfficeThings(input: OfficeThingsInput): OfficeThingsHook {
     grab: (id) => { now.current.close(); stage.current?.grabThing(id); },
     callBack: (id) => stage.current?.callThing(id),
   };
-  useEffect(() => { stage.current?.setLoose(loose, may); }, [loose, may]);
+  // 목록은 서버의 답을 읽은 때에만 준다(내용이 그대로여도). 내가 하나를 적은 뒤의 목록은 남이 그사이 옮긴 것을 모르므로, 그것을 주면 남의 물건이
+  // 사라지거나 옛 자리로 간다. may 와 기능의 유무가 달라진 것은 바로 알린다.
+  const reads = input.state?.reads ?? 0, there = loose !== null;
+  useEffect(() => { stage.current?.setLoose(now.current.state?.loose ?? null, may); }, [reads, there, may]);
   // 다음 날(한국)이면 바닥의 물건은 모두 제자리다. 바닥에 있는 동안에만 다음 자정까지 한 번짜리 시계를 둔다.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

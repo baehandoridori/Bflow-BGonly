@@ -25,10 +25,12 @@ const BARE_Y = 0.774, BARE_Z = -0.36;
 export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: OfficeDeskTop): void {
   const screens = officeScreenSpots(top.screens ?? 0), main = officeDoodleScreen(screens.length), face = main === null ? null : screens[main];
   const z = (ahead: number) => OFFICE_SCREEN_FACE_Z + ahead, mid = face ? face.y + face.h / 2 : 0;
-  // 휴가: 모니터가 모두 꺼져 있다. 화면마다 테두리만 남기고 어두운 판으로 덮는다.
-  if (top.sign) for (const one of screens) kit.box(parent, one.w - 0.04, one.h - 0.04, 0.002, one.x, one.y + 0.02, z(0.002), OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK);
-
   const { doodle } = top;
+  // 화면마다 테두리만 남기고 어두운 판으로 덮는다: 휴가면 모니터가 모두 꺼져 있고, 낙서가 걸린 화면은 낙서가 화면보다 조금 작아 켜진 화면이 둘레로 비친다.
+  for (const one of screens) if (top.sign || (doodle && one === face)) {
+    kit.box(parent, one.w - 0.04, one.h - 0.04, 0.002, one.x, one.y + 0.02, z(0.002), OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK);
+  }
+
   if (doodle && face) {
     const w = face.w - 0.06;
     kit.picture(parent, `doodle:${doodle.key}`, () => lit(doodle.pixels), face.x, mid, z(0.004), w, w * 9 / 16);

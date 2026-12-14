@@ -49,7 +49,10 @@ for (const screens of [1, 2, 3]) {
   test(`모니터 ${screens}대: 낙서는 그 화면 안쪽에 16:9 로, 쪽지는 그 화면의 위 테두리에, 팻말은 화면을 모두 끄고 선다`, () => {
     const { lay, hung, scene } = desk(), face = officeScreenSpots(screens)[officeDoodleScreen(screens)!];
     lay({ screens, doodle: { key: 'u2:1', pixels: drawing() }, papers: PAPERS });
-    const [picture, ...papers] = hung();
+    const [dark, picture, ...papers] = hung();
+    // 켜진 화면이 낙서 둘레로 비치지 않게, 테두리 안쪽을 어두운 판이 먼저 덮는다(낙서가 걸린 화면만)
+    assert.ok(!dark.fine && dark.x === face.x && dark.front > OFFICE_SCREEN_FACE_Z && dark.front < picture.front);
+    assert.ok(dark.w > picture.w && dark.h > picture.h && dark.w < face.w && dark.h < face.h, `${dark.w} × ${dark.h}`);
     assert.deepEqual([picture.fine, picture.x, picture.y, picture.z], [true, face.x, face.y + face.h / 2, -0.271]);
     assert.deepEqual([picture.w, picture.h], screens === 3 ? [0.54, 0.304] : [0.8, 0.45]);
     assert.ok(picture.w < face.w && picture.h < face.h, '화면의 테두리가 남는다');
@@ -87,7 +90,7 @@ test('책상을 돌리면 걸린 것도 함께 돈다', () => {
   for (const rot of [0, 1, 2, 3] as const) {
     const turned = desk({ ...DESK, rot }), cx = 4 + (rot % 2 ? 0.5 : 1), cz = 4 + (rot % 2 ? 1 : 0.5);
     turned.lay({ screens: 1, doodle: { key: 'u2:1', pixels: drawing() } });
-    const [{ mesh }] = turned.hung(), at = mesh.getWorldPosition(new Vector3()), face = new Vector3(0, 0, 1).applyQuaternion(mesh.getWorldQuaternion(mesh.quaternion.clone()));
+    const [, { mesh }] = turned.hung(), at = mesh.getWorldPosition(new Vector3()), face = new Vector3(0, 0, 1).applyQuaternion(mesh.getWorldQuaternion(mesh.quaternion.clone()));
     const front = [[0, 1], [1, 0], [0, -1], [-1, 0]][rot];
     assert.deepEqual([Math.round(face.x) + 0, Math.round(face.z) + 0], front, `${rot}번 돌린 책상의 앞`);
     assert.ok(Math.abs(at.x - (cx - front[0] * 0.271)) < 1e-6 && Math.abs(at.z - (cz - front[1] * 0.271)) < 1e-6, `${at.x}, ${at.z}`);
@@ -97,7 +100,7 @@ test('책상을 돌리면 걸린 것도 함께 돈다', () => {
 test('열쇠가 같으면 다시 짓지 않고, 다르면 그 책상만 새로 짓고 앞의 그림은 치운다. 빈 점은 꺼진 화면의 색이고 받은 그림은 그대로다', () => {
   const { lay, hung, scene } = desk(), pixels = drawing(), before = pixels.data.slice(), bare = scene.furniturePaints();
   lay({ screens: 1, doodle: { key: 'u2:1', pixels }, papers: ['pink'] });
-  const [first] = hung(), texture = (first.mesh.material as unknown as { uniforms: { map: { value: DataTexture } } }).uniforms.map.value;
+  const [, first] = hung(), texture = (first.mesh.material as unknown as { uniforms: { map: { value: DataTexture } } }).uniforms.map.value;
   let gone = 0;
   texture.addEventListener('dispose', () => { gone += 1; });
   const data = texture.image.data as Uint8Array, dark = OFFICE_SCREEN_DARK;
@@ -105,9 +108,9 @@ test('열쇠가 같으면 다시 짓지 않고, 다르면 그 책상만 새로 �
   assert.deepEqual([...data.slice(71 * 128 * 4, 71 * 128 * 4 + 4)], [255, 0, 0, 255], '맨 윗줄은 아래에서 일흔두 번째 줄이다');
   assert.deepEqual(pixels.data, before);
   lay({ screens: 1, doodle: { key: 'u2:1', pixels: drawing() }, papers: ['pink'] });
-  assert.equal(hung()[0].mesh, first.mesh);
+  assert.equal(hung()[1].mesh, first.mesh);
   lay({ screens: 1, doodle: { key: 'u2:2', pixels: drawing('#00ff00') }, papers: ['pink'] });
-  assert.deepEqual([hung()[0].mesh === first.mesh, gone], [false, 1]);
+  assert.deepEqual([hung()[1].mesh === first.mesh, gone], [false, 1]);
   lay({ screens: 1 });
   assert.deepEqual([hung().length, scene.furniturePaints(), scene.fineShown()], [0, bare, false], '모두 떼면 남는 것이 없다');
 });
@@ -122,11 +125,11 @@ const inside = (run: OfficeStageRun) => run.stage as unknown as {
 };
 const ON_MINE = { x: 3, z: 5.5 }, ON_THEIRS = { x: 5, z: 5.5 };
 const spots = (...given: Array<[string, Partial<OfficeDeskSpot>]>) => new Map(given.map(([who, spot]) => [who, { doodle: null, papers: [], ...spot }]));
-async function office(myId = 'u1') {
-  const opened: string[] = [];
-  const deco = new OfficeDecoStore({ initial: { layout: OFFICE, mySeat: 'p-14' }, canEdit: true }), desk = new OfficeDeskStore({ initial: { items: [] } });
-  const run = await runOfficeStage({ deco, desk, myId, members: MEMBERS, onOpenSpot: (person) => { opened.push(person); run.stage.setOpen('spot'); } }, OFFICE);
-  return { run, deco, opened, at: inside(run) };
+async function office(layout = OFFICE, members = MEMBERS) {
+  const opened: string[] = [], moves: OfficeLiveMove[] = [];
+  const deco = new OfficeDecoStore({ initial: { layout, mySeat: 'p-14' }, canEdit: true }), desk = new OfficeDeskStore({ initial: { items: [] } });
+  const run = await runOfficeStage({ deco, desk, myId: 'u1', members, onMove: (move) => { moves.push(move); }, onOpenMyDesk: () => { opened.push('내 책상'); run.stage.setOpen('mydesk'); }, onOpenSpot: (person) => { opened.push(person); run.stage.setOpen('spot'); } }, layout);
+  return { run, deco, opened, moves, at: inside(run) };
 }
 const sit = (p: string, x: number, z: number): OfficeLiveMove => ({ v: 1, x, z, k: 'c', d: 'U', p });
 
@@ -145,6 +148,29 @@ test('누르기: 남의 책상은 늘, 내 책상은 걸린 것이 있을 때만
   assert.deepEqual([at.openSpot('u2'), at.spotAimed(ON_THEIRS)], [false, null], '꾸미는 중');
 });
 
+test('모니터를 누르면 그 책상이다: 시선이 떨어지는 바닥이 뒤의 남의 책상이든 빈 책상이든, 서서든 자기 자리에 앉아서든', async () => {
+  // 내 책상은 p-8(2~4, 5~6), 바로 뒤의 p-6(2~4, 4~5)은 세 번째 사람의 것이거나 주인이 없다. 장삐쭈의 책상은 p-9(4~6, 5~6)
+  const third = { ...OFFICE, props: OFFICE.props.map((prop) => (prop.id === 'p-12' ? { ...prop, seat: { owner: 'u3' } } : prop)) };
+  for (const [layout, members] of [[third, [...MEMBERS, { id: 'u3', name: '허혜원', desk: null, avatar: null }]], [OFFICE, MEMBERS]] as const) {
+    const { run, opened, at } = await office(layout, [...members]), [face] = officeScreenSpots(1), front = 5.5 + OFFICE_SCREEN_FACE_Z;
+    run.dev.place(3, 9, 'U'); run.frames(60);
+    const press = (x: number, y: number) => {
+      const to = run.dev.toClient(x, front, y)!;
+      run.move({ ...to }); const hand = run.canvas.style.cursor;
+      run.press({ ...to, button: 0, buttons: 1 }); run.release({ ...to, button: 0 }); run.stage.setOpen(null); run.frames(3);
+      assert.equal(run.dev.stats().me.moving, false, '걸어가지 않는다');
+      return [hand, opened.splice(0)];
+    };
+    run.stage.setSpots(spots(['u1', { papers: ['pink'] }], ['u2', { papers: ['pink'] }]));
+    for (const y of [face.y + 0.08, face.y + face.h / 2, face.y + face.h + 0.05]) assert.deepEqual([press(3, y), press(5, y)], [['pointer', ['u1']], ['pointer', ['u2']]], `높이 ${y}`);
+    run.stage.setSpots(spots());
+    assert.deepEqual(press(3.2, face.y + face.h / 2), ['pointer', ['내 책상']], '온 것이 없으면 내 책상 패널');
+    run.stage.setSpots(spots(['u1', { papers: ['pink'] }]));
+    assert.equal(run.stage.sitAt('u1'), true); run.frames(60);
+    assert.deepEqual([press(2.65, face.y + face.h / 2), at.seatId], [['pointer', ['u1']], 'p-14'], '앉은 채로');
+  }
+});
+
 test('F: 남의 책상 곁에 서면 그 사람의 책상을 보고, 아무것도 주지 않은 무대는 예전 그대로다', async () => {
   const { run, opened, at } = await office();
   Object.assign(at.walker, { x: 5.5, z: 4.5 });   // 그 책상의 바로 뒤
@@ -158,7 +184,7 @@ test('F: 남의 책상 곁에 서면 그 사람의 책상을 보고, 아무것�
 });
 
 test('남의 자리에 앉아 그린다: 비었으면 앉고, 주인이 와서 앉으면 일어나고, 주인이 앉아 있으면 앉지 않는다', async () => {
-  const { run, at } = await office();
+  const { run, at, moves } = await office();
   run.stage.setSpots(spots());
   assert.deepEqual([run.stage.sitAt('아무도'), at.seatId], [false, null]);
   run.stage.setOpen('spot');   // 창이 열린 채로 앉는다
@@ -168,9 +194,11 @@ test('남의 자리에 앉아 그린다: 비었으면 앉고, 주인이 와서 �
   run.stage.applyLive({ t: 'here', people: [{ s: 'a0000000', u: 'u2', at: { v: 1, x: 9, z: 8, k: 's', d: 'D' } }] });
   run.frames(5);
   assert.equal(at.seatId, 'p-15');
+  moves.length = 0;
   run.stage.applyLive({ t: 'move', s: 'a0000000', move: sit('p-15', 5, 6.5) });
   run.frames(5);
   assert.equal(at.seatId, null);
+  assert.deepEqual(moves.map(({ k, p }) => [k, p]), [['s', undefined]], '일어났다고 한 번 알린다: 안 그러면 남들 화면에는 주인과 겹쳐 앉아 있다');
   assert.equal(run.stage.sitAt('u2'), false);
   run.stage.applyLive({ t: 'move', s: 'a0000000', move: sit('p-14', 3, 6.5) });
   run.frames(5);

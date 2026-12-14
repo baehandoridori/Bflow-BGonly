@@ -45,6 +45,8 @@ export interface OfficeLiveLinkStage {
   applyLive(event: OfficeLiveEvent): void;
   sayOf(userId: string, text: string): void;
   liveSpot(): OfficeLiveMove;
+  /** 이 무대가 사라질 때 남들에게 알릴 것(들고 있던 물건은 집기 전 자리로). 없으면 null. */
+  parting?(): OfficeLiveDeed | null;
 }
 export interface OfficeLiveLinkOptions {
   bridge: OfficeLiveLinkBridge;
@@ -136,7 +138,12 @@ export class OfficeLiveLink {
   /** 무대를 세운 바로 뒤(stage)와 치우기 바로 앞(null). */
   attach(stage: OfficeLiveLinkStage | null): void {
     if (this.disposed || stage === this.stage) return;
-    if (this.stage) this.at = this.stage.liveSpot();
+    if (this.stage) {
+      this.at = this.stage.liveSpot();
+      // 들고 있던 물건: 통로에서 내려가기까지 20초를 더 기다려 주므로(electron/officeLiveChannel.ts), 그 안에 돌아오면 남들은 떠난 줄도 모른다.
+      const last = this.stage.parting?.();
+      if (last) this.deed(last);
+    }
     // 자리는 치우기 전의 무대에게 물었다: 새 무대의 시작 자리를 알리지 않는다.
     this.stage = null;
     this.aim();

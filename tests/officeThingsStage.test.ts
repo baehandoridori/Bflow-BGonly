@@ -123,6 +123,18 @@ test('멀리서 집으면 걸어가 집고, 들고 걸으면 세 화면에서 �
   assert.equal(a.run.asks(), false);
 });
 
+test('F 는 가까운 것부터: 곁에 사람이 있어도 발밑의 물건을 집고, 사람이 더 가까우면 그 사람이다', async () => {
+  const { ends: [a, b], pass, press } = await team({ u1: [2.3, 6.5, 'U'], u2: [12, 8.5, 'D'] });
+  a.run.dev.grabThing(officeThingId(MUG)); pass(200); a.run.dev.place(7, 9, 'D'); pass(3); press(a, 'Escape'); pass(5);   // (7, 9.4)
+  b.run.dev.place(8, 9, 'L'); pass(60); a.run.dev.place(7, 9, 'R'); pass(5);
+  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님의 머그컵 집기');
+  press(a, 'KeyF'); pass(5);
+  assert.equal(ids(a, 'u2')[0][3], '내가 들고 있어요');
+  press(a, 'Escape'); pass(5);
+  a.run.dev.place(7.6, 9, 'R'); pass(5);
+  assert.notEqual(a.prompts.at(-1), 'F 장삐쭈 님의 머그컵 집기', '사람이 더 가깝다');
+});
+
 test('맞은 사람은 그 자리에서 휘청하고 아야! 한다. 장난을 받지 않는 사람은 물건이 지나간다', async () => {
   for (const takes of [true, false]) {
     const { ends, pass, press } = await team({ u1: [6, 9, 'R'], u2: [9, 9, 'L'] }, { plays: { u2: takes } }), [a, b] = ends;

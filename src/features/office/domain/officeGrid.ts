@@ -102,6 +102,18 @@ export function officeHits(grid: OfficeGrid, x: number, z: number, radius = OFFI
   return false;
 }
 
+/** 선(마우스의 시선)이 상자에 들어가는 자리(선 위의 거리). 만나지 않거나 상자가 뒤에 있으면 Infinity. */
+export function officeRayIntoBox(ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number }, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): number {
+  let near = 0, far = Infinity;
+  for (const [o, d, lo, hi] of [[ray.ox, ray.dx, x0, x1], [ray.oy, ray.dy, y0, y1], [ray.oz, ray.dz, z0, z1]]) {
+    if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return Infinity; continue; }
+    const a = (lo - o) / d, b = (hi - o) / d;
+    near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
+    if (near > far) return Infinity;
+  }
+  return near > 0 ? near : Infinity;
+}
+
 /** 두 자리를 잇는 곧은 길에 걸리는 것이 있는지. 몸의 폭보다 촘촘히 찍어 본다. */
 export function officeSegmentHits(grid: OfficeGrid, ax: number, az: number, bx: number, bz: number): boolean {
   const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));

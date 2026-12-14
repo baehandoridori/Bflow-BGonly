@@ -25,8 +25,8 @@ export const OFFICE_THINGS = {
   reach: 1.1, ahead: 0.4,
   /** 이 시간(ms) 안에 달라진 것은 서버의 목록보다 이 화면이 새것이다. */
   trust: 10_000,
-  /** 던진 물건이 멈추기 전 이 시간(ms) 동안 알려 준 자리로 맞춘다. 이보다 늦게 안 부딪힘은 넘긴다(창이 가려져 있었다). */
-  settle: 150, late: 500,
+  /** 던진 물건이 멈추기 전 이 시간(ms, 어긋난 1칸마다 drift 만큼 더) 동안 알려 준 자리로 맞춘다. late 보다 늦게 안 부딪힘은 넘긴다(창이 가려져 있었다). */
+  settle: 150, drift: 600, late: 500,
   /** 든 물건의 자리: 옆(등을 보이면 몸에 가리지 않게 더 옆 — back) · 앞 · 높이(칸). 날아가는 동안 이만큼 더 솟는다. */
   hand: { side: 0.32, back: 0.42, front: 0.12, up: 0.45 }, arc: 0.35,
 } as const;
@@ -42,6 +42,8 @@ export interface OfficeThingsOptions {
   /** 지금(ms). 뒤로 가지 않는 시계다. */
   now(): number;
   grid(): OfficeGrid;
+  /** 멈출(놓을) 자리를 다듬는다: 난간에 가려 보이지 않는 자리를 피한다. 놓는 사람의 화면만 부르고, 남들은 소식에 실린 자리를 따른다. 없으면 그대로. */
+  lay?(at: OfficeThingSpot): OfficeThingSpot;
   /** 이 이름의 물건이 지금 그 사람의 책상에 적혀 있는가. 아닌 것은 보이지 않는다. */
   known(of: OfficeThingKey): boolean;
   send(deed: OfficeLiveDeed): void;
@@ -112,7 +114,7 @@ export class OfficeThings {
 
   /** 든 것을 바닥에 내려놓는다. */
   put(x: number, z: number): boolean {
-    const thing = this.mineThing(), deed = thing && parseOfficeDeed({ v: 1, k: 'o', of: thing.of, a: 'put', x, z });
+    const thing = this.mineThing(), deed = thing && parseOfficeDeed({ v: 1, k: 'o', of: thing.of, a: 'put', ...this.laid({ x, z }) });
     if (!thing || deed?.k !== 'o' || deed.a !== 'put') return false;
     this.move(thing, { is: 'floor', at: { x: deed.x, z: deed.z } });
     this.options.send(deed);
@@ -126,7 +128,7 @@ export class OfficeThings {
     if (!thing || !way) return false;
     const draft = parseOfficeDeed({ v: 1, k: 'o', of: thing.of, a: 'toss', x, z, i: way, near, e: [0, 0] });
     if (draft?.k !== 'o' || draft.a !== 'toss') return false;
-    const result = this.fly(this.options.me(), draft), { end } = result.tracks[0], deed = parseOfficeDeed({ ...draft, e: [end.x, end.z] });
+    const result = this.fly(this.options.me(), draft), end = this.laid(result.tracks[0].end), deed = parseOfficeDeed({ ...draft, e: [end.x, end.z] });
     if (deed?.k !== 'o' || deed.a !== 'toss') return false;
     this.launch(thing, deed, result);
     this.options.send(deed);
@@ -154,6 +156,15 @@ export class OfficeThings {
     this.rest(thing);
     this.options.send({ v: 1, k: 'o', of: thing.of, a: 'home' });
     if (written) this.options.save(thing.of, null);
+  }
+
+  /**
+   * 든 채로 떠날 때 남들에게 알릴 것(든 것이 없으면 null): 집기 전 자리 — 책상이었으면 제자리, 바닥이었으면 그 바닥. 알리지 않으면, 잠깐 나갔다
+   * 돌아온 동안 남들은 내가 떠난 줄 모르므로 내가 계속 들고 있는 것으로 보인다. 서버에는 집기 전 자리가 그대로 적혀 있어 저장하지 않는다.
+   */
+  parting(): OfficeThingDeed | null {
+    const thing = this.mineThing(), from = thing?.place.is === 'held' ? thing.place.from : null;
+    return !thing ? null : from ? { v: 1, k: 'o', of: thing.of, a: 'put', ...from } : { v: 1, k: 'o', of: thing.of, a: 'home' };
   }
 
   // ─── 남의 일 ───
@@ -250,8 +261,9 @@ export class OfficeThings {
       if (place.is === 'floor') { out.push({ of, x: place.at.x, y: 0, z: place.at.z, roll: 0 }); continue; }
       if (place.is === 'held') { const hand = handOf(place.u); if (hand) out.push({ of, ...hand, roll: 0 }); continue; }
       const track = place.result.tracks[0], age = this.options.now() - place.since, left = track.to * 1000 - age, at = officeThrowAt(track, age / 1000);
-      // 끝에 가서 알려 준 자리로 맞춘다: 배치가 같으면 같은 자리라 아무것도 달라지지 않는다.
-      const pull = Math.min(1, Math.max(0, 1 - left / OFFICE_THINGS.settle)), end = track.end;
+      // 끝에 가서 알려 준 자리로 맞춘다: 배치가 같으면 같은 자리라 아무것도 달라지지 않는다. 자리가 멀수록(난간에서 떼어 놓았다 · 배치가 다르다) 일찍 시작해 천천히.
+      const { end } = track, settle = OFFICE_THINGS.settle + OFFICE_THINGS.drift * Math.hypot(place.end.x - end.x, place.end.z - end.z);
+      const part = Math.min(1, Math.max(0, 1 - left / settle)), pull = part * part * (3 - 2 * part);
       const up = Math.min(1, age / 1000 / OFFICE_THROW_THING.air), whole = track.path[track.path.length - 2], turns = Math.round(whole / (2 * Math.PI)) * 2 * Math.PI;
       out.push({
         of, x: at.x + (place.end.x - end.x) * pull, z: at.z + (place.end.z - end.z) * pull,
@@ -333,6 +345,8 @@ export class OfficeThings {
     thing.touched = -Infinity;
     this.rested.delete(officeThingId(thing.of));
   }
+
+  private laid(at: OfficeThingSpot): OfficeThingSpot { return this.options.lay?.(at) ?? at; }
 
   private fly(by: string, { x, z, i, near }: Extract<OfficeThingDeed, { a: 'toss' }>): OfficeThrowResult {
     return officeThrow(this.options.grid(), by, { v: 1, k: 't', to: THROWN, x, z, i, near }, OFFICE_THROW_THING);

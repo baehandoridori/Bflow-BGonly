@@ -208,6 +208,35 @@ test('주인이 그 소품을 지우거나 옮기면 나가 있던 것은 조용
   assert.ok(ann.things.size <= 1);
 });
 
+test('난간 앞을 피한 자리: 던진 · 놓은 사람이 다듬은 자리를 모두가 따르고, 화면에서는 건너뛰지 않고 미끄러져 간다', () => {
+  const { screens, pass, clock, saves } = room('ann', 'bob'), [ann, bob] = screens;
+  (ann.things as unknown as { options: { lay(at: { x: number; z: number }): { x: number; z: number } } }).options.lay = ({ x, z }) => ({ x, z: Math.min(z, 16.2) });
+  ann.things.grab(MUG); ann.things.toss(5, 18, [0, 1], []); pass();
+  let last = screens.map((one) => one.things.list(() => null)[0]);
+  for (let t = 0; t < 2600; t += 10) {
+    clock.now += 10;
+    const at = screens.map((one) => { one.things.step(); return one.things.list(() => null)[0]; });
+    assert.deepEqual(at[0], at[1]);
+    assert.ok(Math.abs(at[0].z - last[0].z) < 0.1, `${last[0].z} → ${at[0].z}`);
+    last = at;
+  }
+  assert.deepEqual([everywhere(screens, MUG), saves.at(-1)], [[5, 16.2], ['ann', 'mug', { x: 5, z: 16.2 }]]);
+  ann.things.grab(MUG); ann.things.put(6, 19.5); pass();
+  assert.deepEqual([everywhere(screens, MUG), where(bob, MUG)], [[6, 16.2], [6, 16.2]]);
+});
+
+test('든 채로 떠날 때 알리는 것: 남들의 화면에서 집기 전 자리로 간다. 든 것이 없으면 알릴 것도 없고, 서버에는 적지 않는다', () => {
+  const { screens, pass, saves } = room('ann', 'bob', 'cat'), [ann, bob, cat] = screens, stay = [ann, cat];
+  const leave = () => { const last = bob.things.parting(); for (const one of stay) if (last) one.things.hear('bob', parseOfficeDeed(JSON.parse(JSON.stringify(last))) as Extract<OfficeLiveDeed, { k: 'o' }>); return last; };
+  assert.equal(leave(), null);
+  bob.things.grab(MUG); pass(); leave();
+  assert.equal(everywhere(stay, MUG), 'desk');
+  bob.things.put(0, 0); pass(); ann.things.grab(MUG); ann.things.put(4, 4); pass(); bob.things.grab(MUG); pass();
+  const before = saves.length;
+  assert.deepEqual(leave(), { v: 1, k: 'o', of: MUG, a: 'put', x: 4, z: 4 });
+  assert.deepEqual([everywhere(stay, MUG), saves.length], [[4, 4], before]);
+});
+
 test('맞추기의 목록: 내가 든 것과 10초 안에 바뀐 것은 그대로, 나머지는 목록대로. 남이 든 것은 놓은 소식을 놓쳤을 때만 따른다', () => {
   const { screens, pass, clock, rows } = room('ann', 'bob', 'cat'), [ann, bob, cat] = screens;
   // 늦게 들어온 사람은 목록으로 바닥의 것을 안다

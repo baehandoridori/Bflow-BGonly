@@ -94,8 +94,10 @@ export interface OfficeSceneSyncState extends OfficeSceneStatus {
   doodles: ReadonlyMap<string, OfficeDoodle> | null;
   /** 책상에 붙은 쪽지(책상의 주인 → 붙인 차례대로). */
   stickies: ReadonlyMap<string, readonly OfficeSticky[]> | null;
-  /** 밖에 나가 있는 물건 전부(오늘 것만). */
+  /** 밖에 나가 있는 물건 전부(오늘 것만). 읽은 뒤에 내가 적은 것은 들어 있지만, 그사이 남이 옮긴 것은 다음에 읽을 때까지 옛 자리다. */
   loose: readonly OfficeLooseRow[] | null;
+  /** 이 실행이 서버의 답을 읽은 횟수(첫 답과, loose 가 있는 답마다 — 내용이 그대로여도 는다). 0 이면 보이는 것은 지난번에 쥔 사본이다. 무대에는 이 수가 늘 때의 loose 만 준다(useOfficeThings.ts). */
+  reads: number;
 }
 
 export interface OfficeSyncClock { now(): number; setTimeout(run: () => void, ms: number): unknown; clearTimeout(timer: unknown): void }
@@ -412,6 +414,7 @@ export class OfficeSceneSync {
   private loose: readonly OfficeLooseRow[] | null = null;
   /** loose 가 어느 날의 것인지(한국). */
   private looseDay = '';
+  private reads = 0;
   private readonly errands: (() => Promise<void>)[] = [];
 
   private readonly notes = { scene: '', desk: '', avatar: '' };
@@ -750,7 +753,7 @@ export class OfficeSceneSync {
     const version = this.server?.version ?? this.file.scene?.version ?? 0, note = this.notes.scene || this.notes.desk || this.notes.avatar;
     const base = {
       phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
-      version, savedAt: this.server?.savedAt ?? null, note,
+      reads: this.reads, version, savedAt: this.server?.savedAt ?? null, note,
     };
     if (!this.owner) return { ...base, save: 'none', upload: 'off' };
     if (!this.canSave) return { ...base, save: 'none', upload: 'off' };
@@ -956,6 +959,8 @@ export class OfficeSceneSync {
     this.keepStickies(stickies ?? null);
     if (JSON.stringify(loose ?? null) !== JSON.stringify(this.loose)) this.loose = loose ?? null;
     this.looseDay = officeKoreanDay(this.clock.now());
+    // 물건이 없는 서버의 같은 답은 알릴 것이 없다: 첫 답만 센다.
+    if (this.loose || this.reads === 0) this.reads += 1;
     if (chat) { this.chatAfter = undefined; this.onChat?.(chat); }
     return true;
   }

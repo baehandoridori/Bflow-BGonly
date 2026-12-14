@@ -3,6 +3,7 @@
  *
  * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기(든 물건은 제자리 곁이면 제자리에 두기) → 앉아 있으면 내 자리 화면 또는
  * 일어나기 → 사람 또는 벽의 것(보드 보기, 창문·테라스 문 여닫기) → 바닥의 물건 집기 → 자리에 앉기 → 걸어서 넘는 문 → 남의 책상 보기.
+ * - 사람과 바닥의 물건이 둘 다 닿으면 가까운 쪽이다(thingFirst): 사람을 늘 먼저 잡으면 동료 곁에서는 발밑의 물건을 F 로 집을 수 없다.
  * - 남의 책상(spot)은 맨 끝이다: 책상 곁은 늘 있는 자리라, 앞에 두면 다른 일을 가린다.
  * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
  *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 같이 있기가 꺼져 있으면 person 은 늘 null 이다.
@@ -27,7 +28,7 @@ import type { OfficePlayNote } from './officePlayTypes.ts';
 import { officeWallHides } from './officeCamera.ts';
 import type { OfficeEye } from './officeCamera.ts';
 import { officeVentRun } from './officeGas.ts';
-import { officeRoomAt } from './officeGrid.ts';
+import { officeRayIntoBox, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 import { officeWallItemRun } from './officeRooms.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
@@ -57,6 +58,8 @@ export interface OfficeFState {
   person: string | null;
   /** F 가 닿는 바닥의 물건(id — domain/officeSpot.ts 의 OfficeDeskThing). */
   thing?: string | null;
+  /** 그 물건이 그 사람(person)보다 나에게 가까운지. */
+  thingFirst?: boolean;
   /** F 가 닿는 남의 책상의 주인(계정 id). */
   spot?: string | null;
   /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
@@ -111,7 +114,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
   if (state.way && !state.person) return { type: 'way', id: state.way };
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
-  if (state.person) return { type: 'person', id: state.person };
+  if (state.person && !(state.thing && state.thingFirst)) return { type: 'person', id: state.person };
   if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
   if (state.nearSeat) return { type: 'rest' };
@@ -299,18 +302,6 @@ const SOUTH_STRIP_FLOOR = 0.5;
 /** 남쪽 턱과 그 위에 얹은 유리 띠를 합친 높이(칸): 턱 0.35 + 띠 0.1 — 그리는 쪽(render/OfficeScene.ts 의 addVent)과 같은 값이다. */
 const SOUTH_STRIP_DRAWN = 0.45;
 
-/** 선이 상자에 들어가는 자리(선 위의 거리). 만나지 않거나 상자가 뒤에 있으면 Infinity. */
-function rayIntoBox(ray: OfficeRay, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): number {
-  let near = 0, far = Infinity;
-  for (const [o, d, lo, hi] of [[ray.ox, ray.dx, x0, x1], [ray.oy, ray.dy, y0, y1], [ray.oz, ray.dz, z0, z1]]) {
-    if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return Infinity; continue; }
-    const a = (lo - o) / d, b = (hi - o) / d;
-    near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
-    if (near > far) return Infinity;
-  }
-  return near > 0 ? near : Infinity;
-}
-
 export function officeVentName(kind: OfficeWallItem['kind']): string {
   return kind === 'terrace' ? '테라스 문' : '창문';
 }
@@ -387,7 +378,7 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
       const y0 = south ? 0 : item.y0, y1 = south ? Math.min(SOUTH_STRIP_TOP, SOUTH_STRIP_FLOOR * Math.abs(ray.dy / d)) : item.y1;
       if (on > 0 && along >= item.from && along <= item.to && y >= y0 && y <= y1) t = on;
     }
-    if (south) t = Math.min(t, rayIntoBox(ray, item.from, item.to, 0, SOUTH_STRIP_DRAWN, item.line, item.line + OFFICE_WALL_THICKNESS));
+    if (south) t = Math.min(t, officeRayIntoBox(ray, item.from, item.to, 0, SOUTH_STRIP_DRAWN, item.line, item.line + OFFICE_WALL_THICKNESS));
     if (t >= bestT) continue;
     best = item; bestT = t;
   }
@@ -426,8 +417,8 @@ export function officeDoorAimed(grid: OfficeGrid, doors: readonly OfficeWallItem
   let best: OfficeWallItem | null = null, bestT = Infinity;
   for (const door of doors) {
     const t = alongX(door.side)
-      ? rayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
-      : rayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
+      ? officeRayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
+      : officeRayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
     if (t < bestT) { best = door; bestT = t; }
   }
   return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;

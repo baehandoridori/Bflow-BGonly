@@ -10,8 +10,10 @@ import { officeDoodleBlank } from '../src/features/office/domain/officeDoodle.ts
 import { OFFICE_SYNC_NOTES, OfficeSceneSync } from '../src/features/office/domain/officeSceneSync.ts';
 import type { OfficeSceneBridge, OfficeSceneCopy } from '../src/features/office/domain/officeSceneSync.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
+import { OfficeThings } from '../src/features/office/domain/officeThings.ts';
 import { createOfficeTogetherBridge, createOfficeTogetherPreview } from '../src/mocks/officeTogetherPreview.ts';
 import { OFFICE_DOODLE_CHARS, officeDoodlePack } from '../src/shared/officeArt.ts';
+import type { OfficeThingKey } from '../src/shared/officeDeed.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import { readOfficeSync } from '../src/shared/officeTogether.ts';
 import type { OfficeAnswer, OfficeSyncAnswer, OfficeSyncHave } from '../src/shared/officeTogether.ts';
@@ -227,6 +229,57 @@ test('물건: 놓고 옮기고 제자리로 — 상태에 바로 적히고, 서�
   await me.sync.setLoose([MATE, 'pot', 4, 2], { x: 3, z: 3 });
   assert.deepEqual(me.state().loose, [[MATE, 'pot', 4, 2, 3, 3]]);
   me.sync.dispose();
+});
+
+test('무대에 줄 때를 세는 수: 서버의 답을 읽을 때마다 늘고(내용이 그대로여도), 내가 하나를 적은 것으로는 늘지 않는다 · 사본으로 연 동안은 0 이다', async () => {
+  const at = await world(), me = at.open();
+  assert.equal(me.state().reads, 0);
+  await me.sync.start();
+  assert.equal(me.state().reads, 1);
+  // 남이 하나를 놓았는데(통로의 소식으로만 들었다) 내가 다른 것을 놓았다: 쥔 목록에는 남의 것이 없다 — 무대에 주면 안 되는 목록이다.
+  value(await at.mate.api.officeLooseSet!([MATE, 'mug', 1, 2], { x: 5, z: 6 }, MATE));
+  await me.sync.setLoose([ME, 'pot', 0, 0], { x: 1, z: 1 });
+  assert.deepEqual([me.state().reads, me.state().loose], [1, [[ME, 'pot', 0, 0, 1, 1]]]);
+  await me.heard();
+  assert.deepEqual([me.state().reads, me.state().loose!.length], [2, 2]);
+  const same = me.state().loose;
+  await me.heard();
+  assert.deepEqual([me.state().reads, me.state().loose === same], [3, true], '답이 그대로여도 무대는 다시 맞춘다(그사이 소식을 놓쳤을 수 있다)');
+  me.sync.dispose();
+  const again = at.open({ copy: me.sync.copy() });
+  const started = again.sync.start();
+  assert.deepEqual([again.state().phase, again.state().reads], ['ready', 0]);
+  await started;
+  assert.equal(again.state().reads, 1);
+  again.sync.dispose();
+});
+
+test('소식으로만 들은 남의 물건은 한참 뒤 내가 다른 것을 놓아도 그 자리에 있고, 놓친 소식은 다음에 읽을 때 맞는다', async () => {
+  const at = await world(), me = at.open(), CUP: OfficeThingKey = [MATE, 'mug', 0, 4], POT: OfficeThingKey = [ME, 'pot', 1, 1];
+  await me.sync.start();
+  const things = new OfficeThings({ me: () => ME, now: () => at.clock.time, grid: () => ({}) as never, known: () => true, send: () => undefined, save: (of, spot) => { void me.sync.setLoose(of, spot); }, note: () => undefined, hit: () => undefined });
+  let reads = me.state().reads;
+  const stop = me.sync.subscribe(() => { const state = me.state(); if (state.reads === reads) return; reads = state.reads; things.take(state.loose ?? []); });   // useOfficeThings 의 이음
+  const floor = () => things.floor().map(({ of, at: spot }) => [of[1], spot.x, spot.z]).sort();
+  things.hear(MATE, { v: 1, k: 'o', of: CUP, a: 'up', t: 0 }); things.hear(MATE, { v: 1, k: 'o', of: CUP, a: 'put', x: 9, z: 9 });
+  value(await at.mate.api.officeLooseSet!(CUP, { x: 9, z: 9 }, MATE));
+  at.clock.time += 12_000;
+  things.grab(POT); things.put(1, 2); await settle();
+  assert.deepEqual(floor(), [['mug', 9, 9], ['pot', 1, 2]]);
+  await me.heard(); at.clock.time += 12_000;
+  // 창을 가린 사이 친구가 제자리에 두고 다시 같은 자리에 놓은 것을, 소식으로는 '제자리'까지만 들었다: 목록의 내용은 그대로다.
+  things.hear(MATE, { v: 1, k: 'o', of: CUP, a: 'up', t: 0 }); things.hear(MATE, { v: 1, k: 'o', of: CUP, a: 'home' });
+  at.clock.time += 12_000;
+  assert.deepEqual(floor(), [['pot', 1, 2]]);
+  await me.heard();
+  assert.deepEqual(floor(), [['mug', 9, 9], ['pot', 1, 2]]);
+  stop(); me.sync.dispose();
+});
+
+test('이음새: 무대에는 그 수가 늘 때의 목록만 주고, 내 책상의 쪽지 알림도 서버의 답을 읽은 뒤에 한 번이다', () => {
+  const read = (name: string) => readFileSync(new URL(`../src/features/office/${name}`, import.meta.url), 'utf8');
+  assert.match(read('useOfficeThings.ts'), /const reads = input\.state\?\.reads \?\? 0, there = loose !== null;\r?\n\s*useEffect\(\(\) => \{ stage\.current\?\.setLoose\(now\.current\.state\?\.loose \?\? null, may\); \}, \[reads, there, may\]\);/);
+  assert.match(read('useOfficeSpot.tsx'), /const ready = state\?\.phase === 'ready' && state\.reads > 0 && prefsReady,/);
 });
 
 test('안 됐을 때: 까닭마다 쉬운 한 줄이고, 답을 잃으면 서버의 것을 다시 읽는다 · 떠난 뒤에도 줄에 선 것은 끝까지 간다', async () => {
