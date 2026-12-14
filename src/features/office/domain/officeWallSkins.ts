@@ -196,6 +196,12 @@ export function officeWallSpotOnRail(skins: readonly OfficeWallSkin[] | undefine
   return skins.some((skin) => skin.kind === 'rail' && skin.dir === dir && skin.line === spot.line && skin.from < spot.to - 1e-6 && skin.to > spot.from + 1e-6);
 }
 
+/** 그려진 문의 높이: 난간으로 칠한 벽의 문은 난간 높이의 쪽문이다(그리는 쪽 render/OfficeScene.ts 와 같은 규칙 — 문 가운데의 재질을 본다). */
+export function officeDoorTop(door: Pick<OfficeWallItem, 'side' | 'line' | 'from' | 'to' | 'y1'>, skins: readonly OfficeWallSkin[] | undefined): number {
+  const mid = (door.from + door.to) / 2, dir = door.side === 'N' || door.side === 'S' ? 'h' : 'v';
+  return officeWallLookAt(officeWallLooks(skins), dir, door.line, Math.floor(mid))?.kind === 'rail' ? OFFICE_RAIL_HEIGHT : door.y1;
+}
+
 /** 재질이 '뒤가 그대로 보이는' 것인지: 난간, 그리고 블라인드를 걷은 맑은 · 옅은 투명 유리. 그런 벽은 나를 가려도 내려가지 않는다. */
 export function officeWallLookClear(look: OfficeWallLook | null): boolean {
   return !!look && (look.kind === 'rail' || (look.kind === 'glass' && look.dim <= 2 && look.blind === 0));
