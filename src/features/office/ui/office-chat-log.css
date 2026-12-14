@@ -1,0 +1,33 @@
+/*
+ * 사무실 왼쪽 위의 채팅 내역(ui/OfficeChatLog.tsx). 색은 토큰만. 무대를 가리지 않는다: 바탕은 옅고 누르기와 휠은 무대로 지나간다.
+ *
+ * 자리: 방 이름(.office-top) 바로 아래. 무대가 좁으면 가운데의 공기 표시와 옆으로 겹칠 수 있다 — 그때는 공기 표시의 아래로 내려간다.
+ * 공기 표시가 한 줄 내려오는 조건(office.css 의 .office-air { top:52px })을 여기에 되풀이하지 않고 그 자리를 따라간다(anchor — 앱의 엔진 Chromium 130 에 있다).
+ * 폭은 280px 까지고, 무대가 아주 좁으면 한가운데의 내 캐릭터를 덮지 않게 줄어든다.
+ * 아래로는 채팅 칸(bottom:84px, 안내 글까지 두 줄 반)의 위에서 멈춘다: 창이 아주 낮으면 옛 줄부터 잘린다.
+ */
+.office-main:has(> .office-log) { container:office-main / inline-size; }
+.office-air { anchor-name:--office-air; }
+.office-log { position:absolute; top:46px; left:12px; width:max-content; max-width:clamp(180px, calc(50% - 56px), 280px); max-height:calc(100% - 270px); box-sizing:border-box; overflow:hidden;
+  display:flex; flex-direction:column; justify-content:flex-end; gap:3px; margin:0; padding:6px 10px; list-style:none; pointer-events:none; user-select:none;
+  border-radius:8px; background:rgb(var(--color-bg-card) / 0.78); color:rgb(var(--color-text-primary)); font-size:12px; line-height:17px;
+  text-shadow:0 0 2px rgb(var(--color-bg-card)), 0 0 3px rgb(var(--color-bg-card)); transition:opacity var(--motion-slow) linear; }
+@container office-main (max-width:1000px) { .office-log { top:calc(anchor(--office-air bottom, 38px) + 8px); } }
+/* 새 말이 온 지 10초: 조금 옅어질 뿐 읽을 수 있다. */
+.office-log[data-quiet] { opacity:0.85; }
+
+.office-log-line { flex:none; width:fit-content; max-width:100%; }
+.office-log-line > p { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; margin:0; overflow-wrap:anywhere; }
+.office-log-line b { margin-right:8px; font-weight:600; }
+.office-log-line .office-log-mine { color:rgb(var(--color-accent-sub)); }
+[data-color-mode="light"] .office-log-line .office-log-mine { color:rgb(var(--color-accent)); }
+.office-log-line--failed > p { opacity:0.7; }
+.office-log-line > small { display:block; color:rgb(var(--color-length-down)); font-size:11px; line-height:15px; }
+
+/* 옆 패널 '채팅'의 머리 줄: 이름은 왼쪽, '화면에도 보이기'와 닫기는 오른쪽에 모인다. */
+.office-px-head > .office-chat-onscreen { flex:none; margin-left:auto; }
+
+/* 움직임 '최소'·OS 동작 줄이기: 옅어지는 것이 바로 바뀐다(빌드 때 '최소' 짝이 만들어진다). */
+@media (prefers-reduced-motion: reduce) {
+  .office-log { transition:none; }
+}

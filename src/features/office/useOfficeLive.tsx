@@ -1,6 +1,6 @@
 /**
  * 사무실 화면의 '같이 있기' — 남의 움직임과 채팅. 잇는 일과 차례는 domain/officeLiveLink.ts 가 하고, 여기는 그것을 화면의 값에 맞추고 단추 · 채팅 칸 ·
- * 화면 밖의 말 · 옆 패널을 그린다. OfficeView 가 한 번 부른다.
+ * 왼쪽 위의 채팅 내역(ui/OfficeChatLog.tsx) · 화면 밖의 말 · 옆 패널을 그린다. OfficeView 가 한 번 부른다.
  *
  * 켜져 있다(on)는 것은 출입의 답에서 live 가 참이고 이 실행 파일에 다리가 있다는 뜻이다. 아니면 아무 일도 하지 않는다: 단추도 칸도 없고 Enter 도
  * 예전 그대로다. 무대에 주는 셋(stageOptions)과 attach 는 늘 같은 참조라, 켜고 끄거나 글을 받는 일로 무대를 다시 세우지 않는다.
@@ -18,6 +18,7 @@ import { OfficeLiveLink } from './domain/officeLiveLink';
 import type { OfficeSceneSync } from './domain/officeSceneSync';
 import type { OfficeStage, OfficeStageOptions } from './render/OfficeStage';
 import { OfficeChatInput } from './ui/OfficeChatInput';
+import { OfficeChatLog, useOfficeChatLogOn } from './ui/OfficeChatLog';
 import { OfficeChatPanel } from './ui/OfficeChatPanel';
 import './office-live.css';
 
@@ -57,7 +58,7 @@ export interface OfficeLive {
   receiveChat(page: OfficeChatPage): void;
   /** 오른쪽 위 단추 줄의 '채팅'. 꺼져 있거나 꾸미는 중이면 null. */
   button: ReactNode;
-  /** .office-main 안 맨 끝: 채팅 칸과 화면 밖의 말. */
+  /** .office-main 안 맨 끝: 채팅 내역 · 채팅 칸 · 화면 밖의 말. */
   overlay: ReactNode;
   /** 옆 패널 자리. 열려 있을 때만. */
   panel: ReactNode;
@@ -175,6 +176,10 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   };
   const send = (text: string) => link?.book.send(text) ?? false;
 
+  // 왼쪽 위의 내역: 같은 말이 목록에 다 보이는 옆 패널 · 꾸미는 중 · 보드와 내 자리 화면 아래에서는 감춘다.
+  const [logOn, setLogOn] = useOfficeChatLogOn(me.id, on, options.say);
+  const logShown = logOn === true && !chatOpen && !editing && !covered && state.lines.length > 0;
+
   const note = officeChatNote(state), fresh = !chatOpen && (note ? ', 못 보낸 채팅 있음' : state.unread > 0 ? ', 새 채팅 있음' : '');
 
   const stageOptions = useRef<OfficeLive['stageOptions'] | null>(null);
@@ -203,15 +208,16 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
     ) : null,
     overlay: on && ready ? (
       <>
-        {/* 말풍선과 같은 것이라 읽어 주지 않는다(말은 채팅 목록이 읽어 준다). */}
-        {away.length > 0 && <ul className="office-chat-away" aria-hidden="true">{away.map((line) => <li key={line.key}><b>{line.name}</b>: {line.body}</li>)}</ul>}
+        <OfficeChatLog lines={state.lines} me={me} shown={logShown} />
+        {/* 말풍선과 같은 것이라 읽어 주지 않는다(말은 채팅 목록이 읽어 준다). 왼쪽 위의 내역이 보이는 동안에는 같은 말이 거기 있다. */}
+        {!logShown && away.length > 0 && <ul className="office-chat-away" aria-hidden="true">{away.map((line) => <li key={line.key}><b>{line.name}</b>: {line.body}</li>)}</ul>}
         {inputOpen && <OfficeChatInput draft={draft} onDraft={setDraft} onSend={send} onClose={() => { setInputWanted(false); backToStage(now.current.focusStage); }} note={note} />}
       </>
     ) : null,
     panel: chatOpen && link ? (
       <OfficeChatPanel
         state={state} me={me} draft={draft} onDraft={setDraft} onSend={send} covered={covered} onClose={closePanel}
-        onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)}
+        onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)} logOn={logOn !== false} onLogOn={setLogOn}
       />
     ) : null,
   };
