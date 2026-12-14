@@ -33,7 +33,7 @@ import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFil
 import { registerOfficeNotesIpc } from './officeNotesIpc';
 import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
 import { createOfficeLiveChannel, leaveOfficeWithWindow, registerOfficeLiveIpc, type OfficeLiveChannel } from './officeLiveChannel';
-import { OFFICE_REQUESTS, registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
+import { OFFICE_REQUESTS, officeMayWrite, registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
 import { setOfficeServerSessionTokenResolver } from './officeServerStore';
 import { createOfficeUsageStore } from './officeUsageFile';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
@@ -2619,7 +2619,7 @@ const officeArts = createOfficeArtFileStore(getDataPath());
 registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts });
 // '같이 있기'(2단계)의 맞춤 표(office-sync.<계정>.json)와, 고르지 않은 쪽을 이 PC 에 남기는 길.
 const officeSyncs = createOfficeSyncFileStore(getDataPath());
-registerOfficeTogetherFilesIpc({ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs });
+registerOfficeTogetherFilesIpc({ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs, canWrite: officeMayWrite(app.isPackaged) });
 // 사무실 벽의 화이트보드: 기존 공유 화이트보드 파일과 같은 폴더(보드 번호마다 파일 하나)와 그 안의 보관함(PNG).
 // 넷째 인자: 그 폴더가 공유 드라이브 쪽인지 — getSharedWhiteboardDir 가 공유 드라이브를 고를 때 돌려주는 바로 그 값과 견준다.
 // 드라이브가 안 붙어 이 PC 의 shared-whiteboard 폴더를 고른 동안에는 2번부터의 보드를 읽지도 쓰지도 않는다(electron/officeBoardFiles.ts).

@@ -93,12 +93,12 @@ export function officeTogetherFail(answer: { why: OfficeWhy; message: string } |
   }
 }
 
-/** 저장한 때를 이 PC 의 시각으로: '12월 14일 15:20'. 읽을 수 없으면 빈 글. */
-export function officeSavedAtText(savedAt: string | null): string {
+/** 저장한 때를 이 PC 의 시각으로: '12월 14일 15:20'(seconds 면 '15:20:07'). 읽을 수 없으면 빈 글. */
+export function officeSavedAtText(savedAt: string | null, seconds = false): string {
   const at = savedAt ? new Date(savedAt) : null;
   if (!at || Number.isNaN(at.getTime())) return '';
   const two = (n: number) => String(n).padStart(2, '0');
-  return `${at.getMonth() + 1}월 ${at.getDate()}일 ${two(at.getHours())}:${two(at.getMinutes())}`;
+  return `${at.getMonth() + 1}월 ${at.getDate()}일 ${two(at.getHours())}:${two(at.getMinutes())}${seconds ? `:${two(at.getSeconds())}` : ''}`;
 }
 
 /** 고를 사람들: 나를 빼고 이름순. 이름이 같은 사람이 있으면 아이디 앞 네 글자를 붙인다(mark). */

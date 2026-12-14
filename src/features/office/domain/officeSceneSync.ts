@@ -157,6 +157,11 @@ export function officeSceneMark(layout: OfficeLayout, artMarks: Readonly<Record<
   return officeMark({ layout, arts: artMarks });
 }
 
+/** 화면에 있는 배치와 그림의 표식(맞춤 표의 local 에 적는 것과 같은 길로 센다). */
+export function officeSceneMarkOf(scene: ReturnType<OfficeSceneHost['scene']>): string {
+  return officeSceneMark(cleanOfficeScene(scene.layout) ?? scene.layout, Object.fromEntries(scene.arts.map((piece) => [piece.id, officeMark(piece.data)])));
+}
+
 /** 모르는 값을 책상 위로 읽는다. 아무것도 없으면(빈 책상) null — 쓰는 쪽과 받는 쪽이 같은 표식을 얻게 한 가지로 적는다. */
 export function readOfficeDesk(value: unknown): OfficePersonDesk | null {
   const desk = parseOfficeMyDesk(value), arts = isRecord(value) ? parseOfficeDeskArts(value.arts) : undefined;
@@ -1019,6 +1024,8 @@ export class OfficeSceneSync {
       await this.amend((file) => {
         if (!file.pending.includes(requestId)) return false;
         file.scene = { version, mark: here.mark };
+        // 다른 것이 고쳐 쓴 파일이었어도 올린 뒤로는 내 것이다. 적지 않으면 그다음에 꾸민 것이 '모르는 것'이 되어 가지 않는다.
+        if (!this.own) file.local = this.toldMark;
         file.arts = {};
         for (const [id, number] of Object.entries(arts)) {
           const mark = here.marks[id] ?? synced[id]?.[1];
@@ -1028,7 +1035,7 @@ export class OfficeSceneSync {
         return true;
       });
       this.server = { version, format: OFFICE_SCENE_FORMAT, savedAt, mine: true };
-      this.body = null; this.unsure = false; this.refused = null; this.conflicts = 0; this.raiseFailed = false; this.notes.scene = '';
+      this.own = true; this.body = null; this.unsure = false; this.refused = null; this.conflicts = 0; this.raiseFailed = false; this.notes.scene = '';
     } else if (answer.why === 'offline') this.unsure = true;
     // 보내는 사이에 또 바꿨으면(맞춘 것으로 되돌린 것도) 한 번 더 본다.
     if (this.here().mark !== here.mark) { if (expected > 0 || answer.ok) this.sceneDue ??= this.clock.now() + (this.disposed ? 0 : OFFICE_SCENE_WAIT_MS); }

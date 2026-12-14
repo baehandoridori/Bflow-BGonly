@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFICE_REASK_MS, officeMembersFrom, openOffice, reaskOffice } from '../src/features/office/officeOpening.ts';
-import type { OfficeBridge, OfficeOpening } from '../src/features/office/officeOpening.ts';
+import type { OfficeBridge, OfficeOpened, OfficeOpening } from '../src/features/office/officeOpening.ts';
 import { OFFICE_AVATAR_H, OFFICE_AVATAR_W } from '../src/shared/officeArt.ts';
 import { OFFICE_ACCESS_CLOSED } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSyncAnswer, OfficeSyncHave } from '../src/shared/officeTogether.ts';
@@ -42,7 +42,7 @@ function pc(layout: object | null = null, given: { version: number; label: strin
     officeMeSave: async (part) => { calls.push(`save ${part}`); return { ok: true, value: { version: 1 } }; },
     officeSyncFileGet: read('sync'), officeSyncFilePut: write('sync'), officeLayoutKeep: async () => true, officeArtKeep: async () => true, officeLayoutSavedAt: async () => null,
   };
-  return { ...at, at, plain, bridge, wrote: (what: string) => calls.filter((call) => call === `write ${what}`).length };
+  return { ...at, at, plain, bridge, shared: () => shared, wrote: (what: string) => calls.filter((call) => call === `write ${what}`).length };
 }
 const opening = (bridge: OfficeBridge, more: Partial<OfficeOpening> = {}): OfficeOpening =>
   ({ bridge, me: 'owner-1', owner: true, canEdit: true, access: ACCESS, onNote: () => {}, onArtNote: () => {}, ...more });
@@ -73,11 +73,14 @@ test('without the together bridge or a saving app the owner has the office of be
     await settle();
     opened.desk.add('mug', 1);
     await settle();
-    assert.deepEqual([here.calls.slice(3), notes], [['write layout'], ['', '']]);
+    // (while nobody knows who may come in, the sync table is looked at; with nothing in it nothing is written)
+    assert.deepEqual([here.calls.filter((call) => call !== 'read sync').slice(3), notes, here.wrote('sync')], [['write layout'], ['', ''], 0]);
     assert.equal(labelOf((here.files.layout as { layout: unknown }).layout), 'changed');
+    const calls = here.calls.length;
+    assert.equal(here.calls.includes('read sync'), more.access === null);
     opened.dispose();
     await settle();
-    assert.equal(here.calls.length, 4);
+    assert.equal(here.calls.length, calls);
   }
 });
 
@@ -99,6 +102,34 @@ test('an access answer that comes late joins the office that is already open, an
   await settle();
   assert.deepEqual([sync.getState().ask, label(opened)], [null, 'newer'], 'nothing is asked and nothing is taken');
   opened.dispose();
+});
+
+test('decorated and left before the access answer came: the next opening sends it without asking; a file somebody else changed is still asked about', async () => {
+  const rename = (opened: OfficeOpened, to: string) => { opened.deco.setOn(true); opened.deco.setSeatName(LABEL_CHAIR, to); opened.deco.setOn(false); };
+  for (const how of ['left at leisure', 'left at once', 'twice', 'another hand']) {
+    const here = pc(decoratedOffice('start')), before = await openOffice(opening(here.bridge));
+    await settle();
+    before.sync!.upload();
+    await settle();
+    before.dispose();
+    await settle();
+    if (how === 'another hand') here.files.layout = decoratedOffice('older app');
+    const table = structuredClone(here.files.sync);
+
+    const alone = await openOffice(opening(here.bridge, { access: null }));
+    rename(alone, 'alone');
+    if (how !== 'left at once') await settle();
+    if (how === 'twice') { rename(alone, 'alone two'); await settle(); }
+    alone.dispose();
+    const again = await openOffice(opening(here.bridge));
+    await settle();
+    const at = again.sync!.getState(), wants = how === 'twice' ? 'alone two' : 'alone';
+    assert.equal(label(again), wants, how);
+    if (how === 'another hand') assert.deepEqual([at.ask !== null, at.save, here.files.sync], [true, 'stuck', table], how);
+    else assert.deepEqual([at.ask, at.save, labelOf(here.shared()!.layout)], [null, 'saved', wants], how);
+    again.dispose();
+    await settle();
+  }
 });
 
 test('a guest waits for the shared office and never touches the layout file of this PC', async () => {

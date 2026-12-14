@@ -266,9 +266,14 @@ export interface OfficeServerIpcDependencies {
   random?: () => number;
 }
 
+/** 이 실행이 함께 보는 사무실에 저장해도 되는가(개발 실행은 거짓 — 손으로 켠 때만 참). */
+export function officeMayWrite(packaged: boolean, env: Record<string, string | undefined> = process.env): boolean {
+  return packaged || env.BFLOW_OFFICE_DEV_WRITE === '1';
+}
+
 export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   const ipc = deps.ipc ?? ipcMain;
-  const canWrite = deps.packaged || (deps.env ?? process.env).BFLOW_OFFICE_DEV_WRITE === '1';
+  const canWrite = officeMayWrite(deps.packaged, deps.env);
   const gate = createOfficeRequestGate({ now: deps.now, load: deps.load, save: deps.save });
   const store = createOfficeServerStore(deps.client, deps.session, gate.enter);
 

@@ -9,6 +9,7 @@
  *  - 바꾼 것은 **누른 그 자리에서 바로** 이 PC 의 파일에 쓰고, 다 쓴 뒤에 맞추는 줄에 알린다. 파일에는 늘 지금의 값을 통째로 쓴다.
  *  - 받은 것을 파일에 쓰는 짧은 사이에는 꾸미기가 켜지지 않고, 그사이의 손질(내 책상 · 내 캐릭터)은 받은 것을 다 쓴 뒤에 쓴다 — 옛 배치가 새
  *    배치를 덮지 않게.
+ *  - 출입의 답을 모르는 채로 주인이 고친 것은 맞춤 표에 '이 앱이 고친 것'이라고만 적어 둔다. 적지 않으면 다음에 열 때 모르는 파일로 보고 묻는다.
  *  - 사무실을 떠날 때 배치나 그림 파일을 쓰는 코드는 없다.
  */
 import { OFFICE_SAVED_ART } from '../../shared/officeArt.ts';
@@ -23,7 +24,7 @@ import type { OfficeArtLibrary } from './domain/officeArtStore.ts';
 import { officeDefaultDeco, officeSeatOf } from './domain/officeDeco.ts';
 import { OfficeDecoStore } from './domain/officeDecoStore.ts';
 import { OfficeDeskStore } from './domain/officeDeskStore.ts';
-import { OfficeSceneSync } from './domain/officeSceneSync.ts';
+import { OfficeSceneSync, officeSceneMarkOf } from './domain/officeSceneSync.ts';
 import type { OfficeSceneBridge, OfficeSceneCopy, OfficeSceneHost, OfficeScenePerson } from './domain/officeSceneSync.ts';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile.ts';
 import type { OfficeArtBridge } from './officeArtFile.ts';
@@ -79,6 +80,8 @@ let kept: { copy: OfficeSceneCopy; turn: number } | null = null;
 let turns = 0;
 /** 앞서 연 사무실이 받은 것을 두 파일에 쓰는 중이면 그것이 끝나는 때. 그 가운데에서 읽으면 새 그림과 옛 배치를 함께 보게 된다. */
 let settling: Promise<unknown> = Promise.resolve();
+/** 출입의 답 없이 고친 것을 맞춤 표에 적는 줄. 맞추는 줄은 이것이 끝난 뒤에 맞춤 표를 읽는다(여는 일은 기다리지 않는다). */
+let marking: Promise<unknown> = Promise.resolve();
 
 type Part = 'layout' | 'art';
 
@@ -120,7 +123,8 @@ export async function openOffice(options: OfficeOpening): Promise<OfficeOpened> 
   const say = (part: Part, text: string) => { if (disposed) return; if (part === 'layout') options.onNote(text); else options.onArtNote(text); };
   /** 맞추는 줄에 '바뀌었고, 파일에도 썼다'고 알린다. 아직 나가 있는 저장이 있거나 쓰지 못한 것이 있으면 다음 저장이 알린다. */
   const tell = (leaving = false) => {
-    if (!sync || disposed || (flying > 0 && !leaving) || failed.layout || failed.art) return;
+    if (disposed || (flying > 0 && !leaving) || failed.layout || failed.art) return;
+    if (!sync) { markOwn(); return; }
     told = officeArtLibraryToSaved(art.library());
     try { sync.sceneChanged(); sync.deskChanged(); sync.avatarChanged(); } finally { told = null; }
   };
@@ -153,10 +157,24 @@ export async function openOffice(options: OfficeOpening): Promise<OfficeOpened> 
   /** 손님: store 를 세우기 전에 받은 것. 다시 연 것이면 지난번에 본 사무실. */
   let given = owner ? null : copy?.scene ?? null, givenDesk: OfficeMyDesk | null = owner ? null : copy?.desk ?? null;
   /** 주인: 출입의 답이 늦게 올 때를 위해 적어 둔 '열었을 때의 것'. 그사이 바꾼 것과 가리는 데만 쓴다. */
-  let first: { scene: ReturnType<OfficeSceneHost['scene']>; me: ReturnType<OfficeSceneHost['me']> } | null = null, showFirst = false;
+  let answered = !!options.access, first: { scene: ReturnType<OfficeSceneHost['scene']>; me: ReturnType<OfficeSceneHost['me']> } | null = null, showFirst = false;
   const deskWithArts = (): OfficePersonDesk => {
     const on: OfficePersonDesk | OfficeMyDesk = desk?.getState() ?? givenDesk ?? { items: [] }, { deskArts } = savedArt();
     return { items: on.items.map((item) => ({ ...item })), ...(on.look ? { look: { ...on.look } as Record<string, number> } : {}), ...(deskArts ? { arts: deskArts } : {}) };
+  };
+  /**
+   * 출입의 답을 아직 모르는 주인이 고쳐 이 PC 에 썼다: 맞춤 표가 열었을 때의 파일을 '이 앱이 쓴 것'으로 알고 있을 때만, 지금 것도 그렇다고 적는다.
+   * 다른 것(옛 버전 · 개발용 앱 · 되살린 파일)이 고쳐 쓴 파일은 적지 않는다 — 그때는 묻는 것이 맞다. 파일을 읽지 못한 날도 적지 않는다. 서버에는 묻지 않는다.
+   */
+  const markOwn = (): void => {
+    if (!first || answered || !writable.layout || !artLoaded.known || !hasSync(bridge)) return;
+    const scene = sceneNow();
+    marking = marking.then(async () => {
+      const file = readOfficeSyncFile(await bridge.officeSyncFileGet(me)), mark = officeSceneMarkOf(scene);
+      if (!first || !file || file.local === mark || file.local !== officeSceneMarkOf(first.scene)) return;
+      await bridge.officeSyncFilePut({ ...file, local: mark }, me);
+      first = { ...first, scene };
+    }).catch(() => undefined);
   };
   const sceneNow = () => ({ layout: deco.getState().deco.layout, arts: savedArt().arts });
   const meNow = () => ({ desk: deskWithArts(), avatar: savedArt().avatar });
@@ -208,12 +226,17 @@ export async function openOffice(options: OfficeOpening): Promise<OfficeOpened> 
   };
 
   const join = (access: OfficeAccess | null): OfficeSceneSync | null => {
+    if (access) answered = true;
     if (sync || disposed || !owner || !access?.canSave) return sync;
     const made = makeSync();
     if (!made) return null;
-    showFirst = true;
-    try { made.seen(); } finally { showFirst = false; first = null; }
-    void start(made);
+    // 맞춤 표에 적던 것이 끝난 뒤에 시작한다: first 는 맞춤 표가 아는 마지막 것이다.
+    void marking.then(() => {
+      if (disposed) return undefined;
+      showFirst = true;
+      try { made.seen(); } finally { showFirst = false; first = null; }
+      return start(made);
+    });
     return made;
   };
   const opened = (bad = false): OfficeOpened => ({
@@ -267,7 +290,7 @@ function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen:
     sync: (have) => bridge.officeSceneSync(have, me),
     saveScene: (save) => bridge.officeSceneSave(save, me),
     saveMe: (part, value) => bridge.officeMeSave(part, value, me),
-    readFile: async () => readOfficeSyncFile(await bridge.officeSyncFileGet(me)),
+    readFile: async () => { await marking; return readOfficeSyncFile(await bridge.officeSyncFileGet(me)); },
     writeFile: (file) => bridge.officeSyncFilePut(file, me),
     keepOther: async (what, saved) => {
       const value = saved ?? screen(what);

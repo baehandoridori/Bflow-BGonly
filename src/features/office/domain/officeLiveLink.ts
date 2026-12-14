@@ -8,7 +8,8 @@
  *   (배치는 sync.signal(), 채팅은 여기서). 첫 쪽이 맞추기의 답에 실려 오기로 했으면(joined) 그것을 기다리고, 오지 않으면 스스로 읽는다.
  * - 안내 한 줄은 같은 것을 되풀이하지 않는다. 통로가 왜 떨어졌는지는 여기까지 오지 않는다: 오래 안 붙으면 '앱을 다시 켜면 다시 이어져요'라고 적는다.
  * - 말 하나가 시간 안에 닿지 못해도 메인은 같이 있기를 끈다(lost). 꺼진 화면에서는 아무도 서버에 묻지 않으므로, 여기서 두드려 보지 않으면
- *   앱을 껐다 켤 때까지 꺼진 채다 → 보고 있는 동안 채팅을 세 번까지(back) 읽어 본다. 닿으면 메인이 다시 켠다.
+ *   앱을 껐다 켤 때까지 꺼진 채다 → 보고 있는 동안 채팅을 세 번까지(back) 읽어 본다. 닿으면 메인이 다시 켠다. 세 번 다 안 되면 어떻게 다시
+ *   이어지는지를 한 번 알린다(그 뒤에도 화면이 출입을 다시 묻는 때가 있다 — officeOpening.ts 의 reaskOffice 와, 창으로 돌아왔을 때).
  * - 되풀이 타이머가 없다(모두 한 번짜리다).
  */
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
@@ -19,6 +20,7 @@ import type { OfficeChatBridge, OfficeChatTimers } from './officeChat.ts';
 export const OFFICE_LIVE_NOTES = {
   off: '지금은 다른 사람이 안 보여요.',
   stayOff: '지금은 다른 사람이 안 보여요. 앱을 다시 켜면 다시 이어져요.',
+  gone: '연결이 끊겨 다른 사람이 안 보여요. 잠시 뒤 사무실을 나갔다 다시 들어와 주세요.',
   spent: '오늘은 내 움직임이 다른 사람에게 안 보여요.',
 } as const;
 
@@ -93,6 +95,7 @@ export class OfficeLiveLink {
   private backTimer: unknown = null;
   private toldOff = false;
   private toldStay = false;
+  private toldGone = false;
   /** 방금 말한 사람의 이름(서버의 줄에 적힌 것): 사람 목록에 없을 때만 쓴다. */
   private speaker = '';
   private disposed = false;
@@ -212,7 +215,7 @@ export class OfficeLiveLink {
   private close(): void {
     this.round += 1;
     // 켜지자마자 또 꺼지기를 되풀이하면 두드려 보는 횟수를 이어서 센다.
-    if (this.timers.now() - this.liveAt >= OFFICE_LIVE_LINK.steady) this.tries = 0;
+    if (this.timers.now() - this.liveAt >= OFFICE_LIVE_LINK.steady) { this.tries = 0; this.toldGone = false; }
     const shown = this.up;
     this.up = false;
     this.here = this.online = null;
@@ -238,9 +241,19 @@ export class OfficeLiveLink {
     this.backTimer = this.timers.set(() => {
       this.backTimer = null;
       this.tries += 1;
-      const again = () => { if (!this.disposed) this.seek(); };
-      this.options.bridge.read(this.book.last()).then(again, again);
+      this.options.bridge.read(this.book.last()).then((answer) => answer.ok, () => false).then((reached) => {
+        if (this.disposed) return;
+        if (!reached) this.tellGone();
+        this.seek();
+      });
     }, wait);
+  }
+  /** 두드려 볼 것을 다 썼다. 켜져 있던 적이 있을 때만 한 번 알린다(처음부터 꺼 둔 같이 있기를 끊긴 것으로 말하지 않는다). */
+  private tellGone(): void {
+    const { live, lost, ready, visible } = this.now;
+    if (live || !lost || !ready || !visible || this.toldGone || this.liveAt === 0 || this.tries < OFFICE_LIVE_LINK.back.length) return;
+    this.toldGone = true;
+    this.options.say(OFFICE_LIVE_NOTES.gone);
   }
   private stopBack(): void {
     if (this.backTimer !== null) this.timers.clear(this.backTimer);

@@ -165,6 +165,23 @@ test('an older version changed the file: both offices stay and the owner is aske
   assert.deepEqual([again.label(), pc.disk.layout, serverLabel(world), pc.count('scene_save')], ['by the older version', file, 'mine', 1]);
 });
 
+test('a file somebody else changed before the first upload: uploading makes it mine, and what is decorated next goes by itself', async () => {
+  const world = new World(OWNER), pc = new Pc(world);
+  pc.disk.layout = JSON.stringify(decoratedOffice('one'));
+  let app = await pc.open();
+  await app.edit('two');
+  app.close();
+  olderVersionEdits(pc, 'by the older version');
+  app = await pc.open();
+  app.sync.upload();
+  await world.settle();
+  assert.equal(serverLabel(world), 'by the older version');
+  await saved(app, 'three');
+  assert.deepEqual([app.state().ask, app.state().save], [null, 'saved']);
+  app = await pc.open();
+  assert.deepEqual([app.state().ask, app.state().save, app.label()], [null, 'saved', 'three']);
+});
+
 test('the file is gone: the office comes back from the server — drawings first, the layout next, the table last', async () => {
   const world = new World(OWNER), pc = new Pc(world);
   pc.disk.layout = JSON.stringify(decoratedOffice('mine'));

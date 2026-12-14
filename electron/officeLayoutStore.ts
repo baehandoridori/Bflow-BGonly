@@ -244,7 +244,8 @@ type OfficeFileSession = { getSessionOriginOrThrow(): { userId: string; epoch: n
 type OfficeFileIpc = OfficeFileSession & { ipc: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void } };
 export type OfficeLayoutIpcDependencies = OfficeFileIpc & { store: OfficeFileStore<OfficeSavedLayout> };
 export type OfficeArtIpcDependencies = OfficeFileIpc & { store: OfficeFileStore<OfficeSavedArt> };
-export type OfficeTogetherFilesIpcDependencies = OfficeFileIpc & { layouts: OfficeLayoutStore; arts: OfficeArtFileStore; syncs: OfficeSyncFileStore };
+/** canWrite 가 거짓이면(개발 실행) 맞춤 표를 쓰지 않는다: 거기서 고친 파일은 다음에 앱이 열 때 '모르는 파일'로 묻는다. */
+export type OfficeTogetherFilesIpcDependencies = OfficeFileIpc & { layouts: OfficeLayoutStore; arts: OfficeArtFileStore; syncs: OfficeSyncFileStore; canWrite?: boolean };
 
 export function registerOfficeLayoutIpc(deps: OfficeLayoutIpcDependencies): void {
   registerOfficeFileIpc('office-layout', '사무실 배치', deps);
@@ -294,7 +295,7 @@ export function registerOfficeTogetherFilesIpc(deps: OfficeTogetherFilesIpcDepen
     sameSession(deps, origin, '사무실 맞춤 표');
     return file;
   });
-  deps.ipc.handle('office-sync-file:put', async (_event, file, as, requestEpoch) => { const origin = originAs(deps, requestEpoch, as); await deps.syncs.put(origin.userId, file); });
+  deps.ipc.handle('office-sync-file:put', async (_event, file, as, requestEpoch) => { const origin = originAs(deps, requestEpoch, as); if (deps.canWrite === false) throw new Error('개발 실행에서는 사무실 맞춤 표를 쓰지 않아요.'); await deps.syncs.put(origin.userId, file); });
   // 남기지 못한 것은 까닭이 무엇이든 거짓이다(세션이 바뀐 것도) — 부르는 쪽이 덮지 않게.
   for (const [channel, store] of [['office-layout:keep', deps.layouts], ['office-art:keep', deps.arts]] as const) {
     deps.ipc.handle(channel, async (_event, saved, as, requestEpoch) => { try { return await store.keepOther(originAs(deps, requestEpoch, as).userId, saved); } catch { return false; } });

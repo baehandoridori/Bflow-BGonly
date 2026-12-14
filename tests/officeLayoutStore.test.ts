@@ -1487,6 +1487,11 @@ test('OL-9e: the channels — whose it is must match the session; a save that do
       assert.equal(await call('office-layout:keep', one, as, epoch), false, 'not kept, so the page does not write over anything');
       assert.equal(await call('office-art:keep', null, as, epoch), false);
     }
+    // a development run never writes the table: what it changed stays a file the app does not know, and the owner is asked
+    const dev = new Map<string, (...args: unknown[]) => Promise<any>>();
+    registerOfficeTogetherFilesIpc({ ipc: { handle: (name: string, handler: (...args: unknown[]) => Promise<any>) => { dev.set(name, handler); } }, getSessionOriginOrThrow, layouts, arts, syncs, canWrite: false });
+    await assert.rejects(dev.get('office-sync-file:put')!(undefined, { ...table, local: 'x' }, '1', 3), /개발 실행/);
+    assert.deepEqual(await dev.get('office-sync-file:get')!(undefined, '1', 3), table);
     session.origin = null;
     assert.equal(await call('office-layout:keep', one, '1', 3), false);
     assert.deepEqual(readdirSync(folder).sort(), before);
@@ -1503,5 +1508,5 @@ test('OL-9e: the channels — whose it is must match the session; a save that do
     rmSync(folder, { recursive: true, force: true });
   }
   const main = readFileSync(new URL('../electron/main.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(main, /const officeSyncs = createOfficeSyncFileStore\(getDataPath\(\)\);\nregisterOfficeTogetherFilesIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs \}\);/);
+  assert.match(main, /const officeSyncs = createOfficeSyncFileStore\(getDataPath\(\)\);\nregisterOfficeTogetherFilesIpc\(\{ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs, canWrite: officeMayWrite\(app\.isPackaged\) \}\);/);
 });

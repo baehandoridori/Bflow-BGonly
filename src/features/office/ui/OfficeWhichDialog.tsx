@@ -13,9 +13,9 @@ import type { OfficeSceneAsk } from '../domain/officeSceneSync';
 import { keepTabInside, useOfficeFocusHold } from './OfficeBoardPanel';
 import { officeSavedAtText } from './OfficeTogetherPanel';
 
-/** 한 쪽의 설명: '가구 73 · 12월 14일 15:20에 고침'. 때를 모르면 가구의 수만. */
-export function officeWhichDetail(side: OfficeSceneAsk['here'], done: '고침' | '저장'): string {
-  const at = officeSavedAtText(side.savedAt);
+/** 한 쪽의 설명: '가구 73 · 12월 14일 15:20에 고침'. 때를 모르면 가구의 수만. 두 쪽이 같은 분이면(seconds) 초까지 적어 어느 쪽이 나중인지 보이게 한다. */
+export function officeWhichDetail(side: OfficeSceneAsk['here'], done: '고침' | '저장', seconds = false): string {
+  const at = officeSavedAtText(side.savedAt, seconds);
   return `가구 ${side.props}${at && ` · ${at}에 ${done}`}`;
 }
 
@@ -39,9 +39,10 @@ export function OfficeWhichDialog({ ask, note = '', onChoose }: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  const sameMinute = officeSavedAtText(ask.here.savedAt) === officeSavedAtText(ask.there.savedAt);
   const sides = [
-    { which: 'here', name: '이 PC 것으로', detail: officeWhichDetail(ask.here, '고침') },
-    { which: 'there', name: '함께 보는 것으로', detail: officeWhichDetail(ask.there, '저장') },
+    { which: 'here', name: '이 PC 것으로', detail: officeWhichDetail(ask.here, '고침', sameMinute) },
+    { which: 'there', name: '함께 보는 것으로', detail: officeWhichDetail(ask.there, '저장', sameMinute) },
   ] as const;
   return (
     <div className="office-over">

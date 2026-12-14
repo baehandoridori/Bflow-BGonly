@@ -130,6 +130,9 @@ test('which office: both sides say what they are, and the only other way out is 
   assert.deepEqual([...html.matchAll(/class="(office-which-side[^"]*)"/g)].map((match) => match[1]), ['office-which-side', 'office-which-side']);
   // a time nobody knows is left out; a reason is shown inside the dialog
   assert.deepEqual(names(show({ ask: { here: { props: 2, savedAt: null }, there: { props: 1, savedAt: 'never' } } })).slice(0, 2), ['이 PC 것으로 · 가구 2', '함께 보는 것으로 · 가구 1']);
+  // the same number of furniture in the same minute: the seconds tell which one is later
+  const at = (second: number) => ({ props: 71, savedAt: new Date(2026, 11, 14, 19, 18, second).toISOString() });
+  assert.deepEqual(names(show({ ask: { here: at(40), there: at(2) } })).slice(0, 2), ['이 PC 것으로 · 가구 71 · 12월 14일 19:18:40에 고침', '함께 보는 것으로 · 가구 71 · 12월 14일 19:18:02에 저장']);
   assert.equal(html.includes('role="alert"'), false);
   assert.match(show({ note: '남겨 두지 못해 바꾸지 않았어요.' }), /role="alert">남겨 두지 못해 바꾸지 않았어요\.</);
 });

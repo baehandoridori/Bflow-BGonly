@@ -267,6 +267,35 @@ test('서버에 닿지 못해 꺼졌으면 보고 있는 동안 세 번까지 �
   assert.equal(timers.waiting.size, 0);
 });
 
+test('서버가 오래 안 되면: 세 번을 다 두드린 뒤 어떻게 다시 이어지는지 한 번만 알린다. 그 전에 닿았거나 켜져 있던 적이 없으면 말하지 않는다', async () => {
+  const world = fixture(), { link, server, said, timers } = world;
+  await world.enter();
+  await timers.pass(OFFICE_LIVE_LINK.steady);
+  server.down = true;
+  link.settle({ live: false, lost: true });
+  const all = OFFICE_LIVE_LINK.back.reduce((sum, ms) => sum + ms, 0);
+  await timers.pass(all - 1);
+  assert.deepEqual(said, [OFFICE_LIVE_NOTES.off]);
+  await timers.pass(1);
+  assert.deepEqual(said, [OFFICE_LIVE_NOTES.off, OFFICE_LIVE_NOTES.gone]);
+  link.settle({ visible: false });
+  link.settle({ visible: true });
+  await timers.pass(600_000);
+  assert.deepEqual([said.length, timers.waiting.size], [2, 0], '창을 가렸다 와도 되풀이하지 않는다');
+
+  const back = fixture();
+  await back.enter();
+  back.link.settle({ live: false, lost: true });
+  await back.timers.pass(600_000);
+  assert.deepEqual(back.said, [OFFICE_LIVE_NOTES.off], '서버에는 닿는다');
+  const never = fixture();
+  never.server.down = true;
+  never.link.attach(never.stage);
+  never.link.settle({ live: false, lost: true, ready: true, visible: true, owner: true });
+  await never.timers.pass(600_000);
+  assert.deepEqual([never.reads.length, never.said], [3, []]);
+});
+
 test('안내: 끊기면 한 번, 오래 안 붙으면 앱을 다시 켜라고 한 번. 짧게 붙었다 끊기기를 되풀이해도 되풀이하지 않고, 가려서 떠난 것은 말하지 않는다', async () => {
   const world = fixture(), { link, timers, said } = world;
   await world.enter();
