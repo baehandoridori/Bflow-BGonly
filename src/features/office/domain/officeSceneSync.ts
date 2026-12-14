@@ -353,6 +353,8 @@ export class OfficeSceneSync {
   private conflicts = 0;
 
   private readonly parts: Record<MePart, PartState>;
+  /** 소품을 그리는 중이다(holdDesk): 그동안 책상을 보낼 때는 '아직 모른다'(Infinity)로 둔다. */
+  private drawing = false;
   /** 손님: 화면에 있는 책상이 맞춘 번호의 것이다(본문을 다시 받지 않아도 된다). */
   private deskVersion = 0;
   private readonly cache = new Map<string, OfficeScenePerson>();
@@ -504,6 +506,15 @@ export class OfficeSceneSync {
   }
 
   deskChanged(): void { this.meChanged('desk'); }
+  /**
+   * 소품을 그리는 동안(그림판이 열려 있는 동안)에는 책상을 이 PC 에만 적고 서버로는 모아 둔다 — 획마다 그림 전부가 나가지 않게. 그리기를
+   * 마치면(거짓) 바로 보낸다. 모으는 중이어도 떠날 때 · 창이 가려질 때(flush · dispose)는 보낸다.
+   */
+  holdDesk(on: boolean): void {
+    this.drawing = on;
+    const { desk } = this.parts;
+    if (on) { if (desk.due !== null) desk.due = Infinity; } else if (desk.due === Infinity) { desk.due = this.clock.now(); this.pump(); }
+  }
   avatarChanged(): void { this.meChanged('avatar'); }
 
   /** 칭호를 정하거나(null 이면) 뗀다. 화면이 먼저 바뀌고, 저장이 안 되면 되돌린 뒤 까닭 한 줄을 준다(됐으면 빈 글). 누구의 것을 정할 수 있는지는 서버가 정한다. */
@@ -652,7 +663,7 @@ export class OfficeSceneSync {
   private arm(): void {
     if (this.timer !== null) { this.clock.clearTimeout(this.timer); this.timer = null; }
     if (this.disposed || this.pumping) return;
-    const dues = [this.syncDue, this.sceneDue, this.parts.desk.due, this.parts.avatar.due].filter((due): due is number => due !== null);
+    const dues = [this.syncDue, this.sceneDue, this.parts.desk.due, this.parts.avatar.due].filter((due): due is number => due !== null && due !== Infinity);
     if (dues.length === 0) return;
     this.timer = this.clock.setTimeout(() => { this.timer = null; this.pump(); }, Math.max(0, Math.min(...dues) - this.clock.now()));
   }
@@ -1136,7 +1147,7 @@ export class OfficeSceneSync {
     if (this.canSave && this.readable()) {
       const now = this.clock.now();
       state.since ??= now;
-      state.due = Math.min(now + OFFICE_ME_WAIT_MS, state.since + OFFICE_ME_WAIT_MAX_MS);
+      state.due = part === 'desk' && this.drawing ? Infinity : Math.min(now + OFFICE_ME_WAIT_MS, state.since + OFFICE_ME_WAIT_MAX_MS);
     }
     this.publish();
     this.arm();
@@ -1152,7 +1163,7 @@ export class OfficeSceneSync {
     const state = this.parts[part], synced = this.file[part], has = part in this.bodies, body = this.bodies[part];
     if (!this.loaded || (this.owner && !(this.server && this.server.version > 0))) return;
     const mine = this.mine(part), unsent = part === 'desk' && !this.owner && this.file.desk.unsent !== undefined;
-    const ready = (): void => { if (this.canSave && state.refused !== mine?.mark) state.due ??= this.clock.now(); };
+    const ready = (): void => { if (this.canSave && state.refused !== mine?.mark) state.due ??= part === 'desk' && this.drawing ? Infinity : this.clock.now(); };
     if (state.server === 0) {
       if (mine?.value) ready();
       else if (unsent) await this.amend((file) => { delete file.desk.unsent; return true; });

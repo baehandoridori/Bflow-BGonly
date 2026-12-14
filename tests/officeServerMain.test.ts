@@ -190,6 +190,7 @@ test('서버 통로: 모양이 어긋난 것은 보내지 않는다(refused)', a
     ['지울 그림의 이름이 이상함', store.sceneSave('alice', sceneSave({ drop: ['../x'] }))],
     ['모르는 칸', store.meSave('alice', 'seat', {})], ['소품 목록이 없는 책상', store.meSave('alice', 'desk', { look: {} })],
     ['소품 열하나', store.meSave('alice', 'desk', { items: Array.from({ length: 11 }, () => desk.items[0]) })], ['크기가 다른 소품 그림', store.meSave('alice', 'desk', { ...desk, arts: [{ id: 'drawn-1', data: 'AAAA' }] })],
+    ['또렷한 그림만 틀린 소품(말없이 16점으로 낮추지 않는다)', store.meSave('alice', 'desk', { ...desk, arts: [{ ...togetherDeskArt('drawn-1', 'A'), fine: 'AAAA' }] })],
     ['이름이 이상한 겉모습', store.meSave('alice', 'desk', { ...desk, look: { screens: -1 } })], ['한 장이 모자란 캐릭터', store.meSave('alice', 'avatar', { ...togetherAvatar('A'), R: 'A' })],
     ['UUID 가 아닌 채팅 번호', store.chatSend('alice', 'c1', '안녕')], ['빈 채팅', store.chatSend('alice', ID, ' \n ')], ['글이 아닌 채팅', store.chatSend('alice', ID, 7)],
     ['소수인 채팅 번호', store.chatRead('alice', 0.5)], ['음수인 채팅 번호', store.chatRead('alice', -1)],

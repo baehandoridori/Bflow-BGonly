@@ -21,7 +21,8 @@ import {
 import type { OfficePixelRect } from './officePixelEdit.ts';
 
 export type OfficePixelTool = 'pen' | 'erase' | 'fill' | 'pick' | 'select';
-export type OfficeBrushSize = 1 | 2 | 3;
+/** 붓 굵기(점). 판마다 보이는 것이 다르다: 1·2·3, 또렷한 소품의 64점 판은 1·2·4·8(ui/OfficePixelPane.tsx 의 sizes). */
+export type OfficeBrushSize = 1 | 2 | 3 | 4 | 8;
 
 /** 기본 색 24개(맛보기와 같다). 여기에 없는 색으로 그리면 '내 색'에 모인다. */
 export const OFFICE_BASE_COLORS: readonly string[] = [
@@ -169,7 +170,7 @@ export class OfficePixelEditor {
   }
 
   setSize(size: OfficeBrushSize): void {
-    if (size !== 1 && size !== 2 && size !== 3) return;
+    if (size !== 1 && size !== 2 && size !== 3 && size !== 4 && size !== 8) return;
     this.size = size;
     this.emit();
   }

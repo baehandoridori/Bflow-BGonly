@@ -79,8 +79,8 @@ test('brush widths, the eraser, and the mirror — on by default for my characte
   a.editor.setSize(3);
   a.editor.pointerDown(1, 1); a.editor.pointerUp();
   assert.equal(count(art.layers.A), 9);
-  a.editor.setSize(4 as never);
-  assert.equal(a.editor.getState().size, 3, 'only the three widths');
+  a.editor.setSize(5 as never);
+  assert.equal(a.editor.getState().size, 3, 'only the widths there are (4 and 8 are offered by the 64 by 64 board alone)');
   a.editor.setTool('erase'); a.editor.setSize(1);
   a.editor.pointerDown(1, 1); a.editor.pointerUp();
   assert.equal(count(art.layers.A), 8);
