@@ -301,17 +301,46 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
     if (t >= bestT) continue;
     best = item; bestT = t;
   }
-  if (!best) return null;
-  // 카메라는 남쪽에 있다: 그보다 남쪽의 서 있는 가로 벽이 선을 먼저 막으면 가려진 것이다.
-  if (Math.abs(ray.dz) < 1e-6) return best;
+  return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;
+}
+
+/** 서 있는 가로 벽(나를 가려 내려간 벽은 빼고)이 선을 자리 limit 보다 먼저 막는지. 카메라는 남쪽에 있다 — 그러면 그 뒤의 것은 가려진 것이다. */
+function standingWallBefore(grid: OfficeGrid, ray: OfficeRay, limit: number, me: { x: number; z: number }, eye?: OfficeEye | null): boolean {
+  if (Math.abs(ray.dz) < 1e-6) return false;
   for (const run of grid.walls) {
     if (run.side !== 'N' || officeWallHides(run, me, eye)) continue;
     const t = (run.line - ray.oz) / ray.dz;
-    if (t <= 0 || t >= bestT - 1e-6) continue;
+    if (t <= 0 || t >= limit - 1e-6) continue;
     const x = ray.ox + t * ray.dx, y = ray.oy + t * ray.dy;
-    if (x >= run.from && x <= run.to && y >= 0 && y <= OFFICE_WALL_HEIGHT) return null;
+    if (x >= run.from && x <= run.to && y >= 0 && y <= OFFICE_WALL_HEIGHT) return true;
   }
-  return best;
+  return false;
+}
+
+// ─── 걸어서 넘는 문을 누르기 ───
+
+/** 문틀이 벽의 앞뒤로 나온 만큼(칸) — 그리는 쪽(render/OfficeScene.ts 의 문틀 기둥 · 윗막이)과 같은 값이다. */
+const DOOR_FRAME_OUT = 0.03;
+
+/**
+ * 마우스가 가리키는 보통 문: 선이 문틀이 선 자리(폭 · 높이 · 벽 두께)를 지나면 그 문이다. 여럿이면 카메라에 가까운 것, 더 가까운 서 있는
+ * 가로 벽에 가려졌으면 null. 마우스에서 뻗은 선(aim.ray)이 없으면 null.
+ * **문 너머로 비쳐 보이는 바닥이 어디인지는 보지 않는다** — 낮춘 벽에 서 있는 문은 문틀 사이로 내가 선 방의 바닥이 보이고, 옆에서 본
+ * 문은 문 옆의 바닥이 보인다. 바닥으로만 정하면 문을 눌렀는데 방 안의 그 바닥으로 걷거나 아무 일도 없다.
+ * doors 의 y1 은 그려진 문의 높이다(난간의 문은 officeDoorTop).
+ */
+export function officeDoorAimed(grid: OfficeGrid, doors: readonly OfficeWallItem[], aim: OfficeAim, me: { x: number; z: number }, eye?: OfficeEye | null): OfficeWallItem | null {
+  const ray = aim.ray;
+  if (!ray) return null;
+  const out = OFFICE_WALL_THICKNESS / 2 + DOOR_FRAME_OUT;
+  let best: OfficeWallItem | null = null, bestT = Infinity;
+  for (const door of doors) {
+    const t = alongX(door.side)
+      ? rayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
+      : rayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
+    if (t < bestT) { best = door; bestT = t; }
+  }
+  return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;
 }
 
 // ─── 숫자키와 가장자리 단추 ───

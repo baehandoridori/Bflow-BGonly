@@ -1,16 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Box3, PerspectiveCamera } from 'three';
+import { Box3, PerspectiveCamera, Raycaster, Vector2, Vector3 } from 'three';
 import type { BoxGeometry, Mesh, Object3D } from 'three';
 import type { OfficeLayout, OfficeWallItem, OfficeWallSkin } from '../src/shared/officeLayout.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
-import { officeFAction, officeFPrompt, officeTerraceDoorHides, officeVentAimed } from '../src/features/office/domain/officeInteract.ts';
+import { officeDoorAimed, officeFAction, officeFPrompt, officeTerraceDoorHides, officeVentAimed } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
-import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH } from '../src/features/office/domain/officeCamera.ts';
-import { officeSpaceDoorBeside, officeSpaceDoors } from '../src/features/office/domain/officeSpaces.ts';
+import { OFFICE_VIEW_DEFAULT, OFFICE_VIEW_PRESETS, OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_REACH, officeCameraPose } from '../src/features/office/domain/officeCamera.ts';
+import type { OfficeAim } from '../src/features/office/domain/officeRooms.ts';
+import { officeSpaceAt, officeSpaceDoorBeside, officeSpaceDoors, officeSpaces } from '../src/features/office/domain/officeSpaces.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
+import { OFFICE_TURNS, officeTurnAim, officeTurnEye, officeTurnPoint, officeTurnWallItem, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
+import { OFFICE_RAIL_HEIGHT, officeDoorTop } from '../src/features/office/domain/officeWallSkins.ts';
 import type { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { createProbeScene } from './helpers/officeSpaceProbe.ts';
 
@@ -359,4 +362,90 @@ test('the door F offers is one that can be walked through: not a blocked one, no
   };
   assert.equal(beside(pair, 0, { x: 2.4, z: 5.5 })?.door.id, 'door-1');
   assert.equal(beside(pair, 0, { x: 3.45, z: 5.5 }), null, 'the neighbour room');
+});
+
+// ─── the mouse on a door that is walked through ───
+
+/** The stage's own camera over `me`, turned, and the point (x, y, z) of the room as a click there sends it: where its ray meets the floor, and the ray. */
+function clickAt(layout: OfficeLayout, me: { x: number; z: number }, turn: OfficeTurn, view: { tilt: number; fov: number }, x: number, y: number, z: number): { aim: OfficeAim; eye: { x: number; y: number; z: number } } {
+  const grid = buildOfficeGrid(layout), pose = officeCameraPose(me, 5, { x0: grid.x0, z0: grid.z0, x1: grid.x0 + grid.w, z1: grid.z0 + grid.d }, view.tilt, view.fov, turn);
+  const camera = new PerspectiveCamera(Math.max(2, view.fov), 1.8, pose.near, pose.far);
+  camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+  camera.lookAt(me.x, 0, me.z);
+  camera.updateMatrixWorld();
+  const drawn = new Vector3(x, y, z).project(camera), raycaster = new Raycaster();
+  raycaster.setFromCamera(new Vector2(drawn.x, drawn.y), camera);
+  const { origin, direction } = raycaster.ray, t = -origin.y / direction.y;
+  return {
+    aim: { x: origin.x + t * direction.x, z: origin.z + t * direction.z, ray: { ox: origin.x, oy: origin.y, oz: origin.z, dx: direction.x, dy: direction.y, dz: direction.z }, turn },
+    eye: pose.position,
+  };
+}
+
+/** What that click aims at among the doors, asked the way the stage asks it: in the frame the room is turned to. */
+function doorClicked(layout: OfficeLayout, me: { x: number; z: number }, turn: OfficeTurn, view: { tilt: number; fov: number }, x: number, y: number, z: number): { door: string | null; floor: { x: number; z: number } } {
+  const grid = buildOfficeGrid(layout), seen = officeTurnedRoom(grid, layout.wallItems, turn), { aim, eye } = clickAt(layout, me, turn, view, x, y, z);
+  const doors = layout.wallItems.filter((item) => item.kind === 'door').map((item) => officeTurnWallItem(turn, { ...item, y1: officeDoorTop(item, layout.wallSkins) }));
+  return { door: officeDoorAimed(seen.grid, doors, officeTurnAim(turn, aim), officeTurnPoint(turn, me.x, me.z), officeTurnEye(turn, eye))?.id ?? null, floor: { x: aim.x, z: aim.z } };
+}
+
+test('a click on the standing door is a click on the door — wherever the floor seen past it lies, from either side, in every direction and view', () => {
+  const layout = office('glass'), grid = buildOfficeGrid(layout), spaces = officeSpaces(grid), doors = officeSpaceDoors(grid, layout.wallItems);
+  const sides = [{ space: 0, me: { x: 2.5, z: 5.5 } }, { space: 1, me: { x: 2.5, z: 6.5 } }];
+  for (const turn of OFFICE_TURNS) for (const preset of OFFICE_VIEW_PRESETS) for (const { space, me } of sides) {
+    const label = `turn ${turn}, ${preset.id}, from the ${space ? 'terrace' : 'office'}`;
+    // the lintel, the leaf from top to bottom, the sill
+    for (const y of [2.15, 1.6, 1.1, 0.3, 0.02]) assert.equal(doorClicked(layout, me, turn, preset, 2.5, y, 6).door, 'door-1', `${label}: at height ${y}`);
+    // standing there, that click goes on to the front on the other side
+    const beside = officeSpaceDoorBeside(grid, doors, space, me);
+    assert.deepEqual([beside?.door.id, beside?.to, beside?.beyond], ['door-1', 1 - space, { x: 2.5, z: space ? 5.5 : 6.5 }], label);
+    // past the jambs it is the wall or the floor, above the lintel what is behind it
+    if (turn % 2 === 0) for (const x of [1.8, 3.2]) assert.equal(doorClicked(layout, me, turn, preset, x, 1.1, 6).door, null, `${label}: beside the door at x ${x}`);
+    assert.equal(doorClicked(layout, me, turn, preset, 2.5, 4.2, 6).door, null, `${label}: above the door`);
+  }
+  // why the floor cannot decide: from the office (turn 0) the floor behind the open frame is the office's own — the click read as 'that floor',
+  // and from the side the floor past the door lies along the wall, out of the door's reach
+  const view = OFFICE_VIEW_DEFAULT, at = (turn: OfficeTurn, y: number) => { const { floor } = doorClicked(layout, sides[0].me, turn, view, 2.5, y, 6); return { space: officeSpaceAt(grid, spaces, floor.x, floor.z), off: Math.abs(floor.x - 2.5) }; };
+  assert.equal(at(0, 1.1).space, 0);
+  assert.equal(at(2, 1.1).space, 1, 'from behind, the same click sees the terrace floor');
+  assert.ok(at(1, 2.15).off > 0.9 && at(3, 2.15).off > 0.9);
+  // no ray, no aim
+  assert.equal(officeDoorAimed(grid, layout.wallItems, { x: 2.5, z: 6 }, sides[0].me), null);
+});
+
+test('of two doors in line the nearer one is clicked; a wall that stands nearer the camera hides the door; a gate in a railing is only as high as the railing', () => {
+  const view = OFFICE_VIEW_DEFAULT, second: OfficeWallItem = { id: 'door-2', kind: 'door', side: 'N', line: 6, from: 3, to: 4, y0: 0, y1: 2.2 };
+  // turned to the side, the doors stand one behind the other: the ray through the far one low enough passes the near one first
+  const two = office('glass', undefined, [second]), me = { x: 2.5, z: 5.5 };
+  const ids = ([1, 3] as OfficeTurn[]).map((turn) => ['door-1', 'door-2'].map((_, index) => doorClicked(two, me, turn, view, 2.5 + index, 0.1, 6).door));
+  assert.deepEqual(ids.map((pair) => new Set(pair).size), [1, 1], JSON.stringify(ids));
+  assert.notEqual(ids[0][0], ids[1][0], 'the nearer of the two is the other one from the other side');
+  // side by side, each is its own
+  for (const turn of [0, 2] as OfficeTurn[]) assert.deepEqual([2.5, 3.5].map((x) => doorClicked(two, me, turn, view, x, 1.1, 6).door), ['door-1', 'door-2']);
+  // a room south of the terrace: its north wall stands between the camera and the foot of the door — until it is lowered for me
+  const south: OfficeLayout = { ...office('glass'), rooms: [...office('glass').rooms, { id: 'room-3', name: '남쪽 방', rects: [{ x: 0, z: 8, w: 6, d: 4 }], ...ROOM }] };
+  assert.equal(doorClicked(south, { x: 2.5, z: 10.5 }, 0, view, 2.5, 0.2, 6).door, null, 'behind the standing wall');
+  assert.equal(doorClicked(south, { x: 2.5, z: 10.5 }, 0, view, 2.5, 2.1, 6).door, 'door-1', 'over that wall');
+  assert.equal(doorClicked(south, { x: 2.5, z: 6.5 }, 0, view, 2.5, 0.2, 6).door, 'door-1', 'the wall is lowered: I stand behind it');
+  // the height that is drawn
+  const [door] = office('glass').wallItems, skin = (kind: OfficeWallSkin['kind'], from: number, to: number): OfficeWallSkin[] => [{ dir: 'h', line: 6, from, to, kind }];
+  assert.equal(officeDoorTop(door, undefined), 2.2);
+  assert.equal(officeDoorTop(door, skin('frost', 0, 6)), 2.2);
+  assert.equal(officeDoorTop(door, skin('rail', 0, 6)), OFFICE_RAIL_HEIGHT);
+  assert.equal(officeDoorTop(door, skin('rail', 3, 6)), 2.2, 'a railing that begins beside the door');
+  assert.equal(officeDoorTop({ ...door, side: 'W' }, skin('rail', 0, 6)), 2.2, 'a wall the other way');
+  const gate = office('glass', 'rail');
+  assert.deepEqual([0.4, 1.6].map((y) => doorClicked(gate, me, 0, view, 2.5, y, 6).door), ['door-1', null]);
+});
+
+test('the stage asks for the door before it reads the click as floor: to its front, and from beside it on through', () => {
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  // before the floor (of either space); a board, a window and my desk seen past the frame stay what they are
+  assert.match(stage, /const standing = this.open \|\| this\.myDeskSeen\(point\) \? null : this\.spaceDoorAimed\(point\);\r?\n\s*if \(standing\) \{\r?\n\s*const beside = this\.doorBeside\(\), spot = beside\?\.door === standing\.door \? beside\.beyond : standing\.front;\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(spot\.x, spot\.z\);\r?\n\s*return;\r?\n\s*\}[\s\S]{0,400}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{/);
+  // the ray is read in the frame the room is turned to, against the doors as high as they are drawn
+  assert.match(stage, /officeDoorAimed\(seen\.grid, this\.spaceDoorItems\.map\(\(item\) => officeTurnWallItem\(turn, item\)\), officeTurnAim\(turn, point\), officeTurnPoint\(turn, this\.walker\.x, this\.walker\.z\), officeTurnEye\(turn, this\.eye\)\);/);
+  assert.match(stage, /this\.spaceDoorItems = items\.filter\(\(item\) => this\.spaceDoors\.some\(\(door\) => door\.id === item\.id\)\)\.map\(\(item\) => \(\{ \.\.\.item, y1: officeDoorTop\(item, skins\) \}\)\);/);
+  assert.match(stage, /this\.syncSpaces\(layout\.wallItems, layout\.wallSkins\);/);
+  // the hand over it
+  assert.match(stage, /\|\| this\.myDeskSeen\(point\) \|\| !!this\.spaceDoorAimed\(point\)\);/);
 });

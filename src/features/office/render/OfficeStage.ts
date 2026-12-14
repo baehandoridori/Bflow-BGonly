@@ -71,7 +71,7 @@ import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SEAT_REACH, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
-  officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
+  officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeQuickBoard, officeQuickTarget,
   officeVentAimed, officeVentInReach, officeVentName,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
@@ -86,8 +86,9 @@ import {
   officeSpaceOutdoor, officeSpaceShown, officeSpaces,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
-import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnedRoom } from '../domain/officeTurn';
+import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
+import { officeDoorTop } from '../domain/officeWallSkins';
 import { OFFICE_FLAT_FOV_DEG, OFFICE_GROUND_MARGIN, OfficeScene, SEATED_DROP } from './OfficeScene';
 import type { OfficeBoardKind, OfficePerson } from './OfficeScene';
 import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from './officeBoardPaint';
@@ -368,6 +369,8 @@ export class OfficeStage {
   private ways: readonly OfficePortal[] = [];
   /** 맞닿은 두 공간 사이의 보통 문(걸어서 넘는다 — 안내 글과 '문을 누르면 문 앞으로'에 쓴다). */
   private spaceDoors: readonly OfficeSpaceDoor[] = [];
+  /** 그 문들의 벽붙이(세계의 자리, y1 은 그려진 높이 — 난간의 쪽문은 낮다). 마우스가 서 있는 문을 가리키는지 볼 때 쓴다. */
+  private spaceDoorItems: readonly OfficeWallItem[] = [];
   /** 장면이 그리는 벽붙이(배치의 것 + 건너편 벽에 그려 주는 짝 문)와, 그 가운데 다른 공간으로 가는 문의 id 들. */
   private shownItems: readonly OfficeWallItem[] = [];
   private wayIds: ReadonlySet<string> = new Set();
@@ -720,13 +723,27 @@ export class OfficeStage {
   }
 
   /**
+   * 마우스가 가리키는, 맞닿은 다른 공간으로 난 문(걸어서 넘는 문). 서 있는 문을 가리키면 그 문이다 — 문틀 사이로 비쳐 보이는 바닥이
+   * 어느 방의 것인지는 보지 않는다(officeDoorAimed). front 는 내 쪽에서 그 문 앞에 서는 자리. 지금 보이는 공간의 문이 아니면 null.
+   */
+  private spaceDoorAimed(point: OfficeAim): { door: OfficeSpaceDoor; front: { x: number; z: number } } | null {
+    const view = this.viewSpace;
+    if (view === null || !this.spaceDoors.length) return null;
+    const turn = this.builtTurn, seen = this.seenRoom();
+    const hit = officeDoorAimed(seen.grid, this.spaceDoorItems.map((item) => officeTurnWallItem(turn, item)), officeTurnAim(turn, point), officeTurnPoint(turn, this.walker.x, this.walker.z), officeTurnEye(turn, this.eye));
+    const door = hit && this.spaceDoors.find((item) => item.id === hit.id), mine = door && door.sides.find((side) => side.space === view);
+    return door && mine ? { door, front: mine.front } : null;
+  }
+
+  /**
    * 배치의 방 · 벽붙이에서 공간과 그 사이의 문을 다시 센다(syncDeco 가 방을 짓기 전에 부른다).
    * 짝 문은 장면에만 넘기고(배치에는 없다), 다른 공간으로 가는 문은 환기구에서 뺀다.
    */
-  private syncSpaces(items: readonly OfficeWallItem[]): void {
+  private syncSpaces(items: readonly OfficeWallItem[], skins: OfficeLayout['wallSkins']): void {
     this.spaces = officeSpaces(this.grid);
     this.ways = officePortals(this.grid, items, this.spaces);
     this.spaceDoors = officeSpaceDoors(this.grid, items, this.spaces);
+    this.spaceDoorItems = items.filter((item) => this.spaceDoors.some((door) => door.id === item.id)).map((item) => ({ ...item, y1: officeDoorTop(item, skins) }));
     const twins = this.ways.flatMap((way) => (way.twin ? [way.twin] : [])), doors = new Set(this.ways.map((way) => way.id));
     this.shownItems = twins.length ? [...items, ...twins] : items;
     this.ventItems = doors.size ? items.filter((item) => !doors.has(item.id)) : items;
@@ -967,6 +984,11 @@ export class OfficeStage {
     return !!view && !this.open && officeDeskAimed(view.desk, point);
   }
 
+  /** 마우스가 가리키는 내 책상이 지금 보이는 공간의 것인지(테라스에서 본 실내의 책상 자리는 아니다). */
+  private myDeskSeen(point: OfficeAim): boolean {
+    return this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z));
+  }
+
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
   dispose(): void {
     if (this.disposed) return;
@@ -1058,7 +1080,7 @@ export class OfficeStage {
         // 벽의 재질(유리 · 난간)이 바뀌어도 벽을 다시 짓는다.
         this.faces.clear();
         // 공간(실내 · 테라스)과 그 사이의 문을 다시 센다: 건너편 벽의 짝 문은 장면에만 넘긴다(배치에는 없다).
-        this.syncSpaces(layout.wallItems);
+        this.syncSpaces(layout.wallItems, layout.wallSkins);
         scene.setRoom(this.grid, { wallItems: this.shownItems, wallSkins: layout.wallSkins }, this.wayIds);
         this.roomBuilds += 1;
         // 가스의 격자도 방 모양을 따라 새로 만든다. 열어 둔 창문·테라스 문과 방마다의 공기는 이어받고, 구름의 모양은 버린다.
@@ -1774,6 +1796,16 @@ export class OfficeStage {
       this.walkTo(spot.x, spot.z);
       return;
     }
+    // 걸어서 넘는 문(맞닿은 다른 공간으로 난 보통 문)을 누른 것도 같다: 그 문 앞까지 걷고, 이미 그 문 곁에 서 있으면(F 가 'F 테라스로'라고
+    // 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다. 문틀 사이로 보이는 바닥이 어디인지보다 먼저 본다 — 낮춘 벽에 서 있는 문 너머로는
+    // 내가 선 방의 바닥이 보인다. 문틀 사이로 보이는 내 책상은 그대로 책상이다.
+    const standing = this.open || this.myDeskSeen(point) ? null : this.spaceDoorAimed(point);
+    if (standing) {
+      const beside = this.doorBeside(), spot = beside?.door === standing.door ? beside.beyond : standing.front;
+      if (this.seatId) this.standUp();
+      this.walkTo(spot.x, spot.z);
+      return;
+    }
     // 보이지 않는 공간의 바닥은 누를 수 없다(실내에서 본 테라스의 자리, 그 반대). 그 공간으로 난 문(문 너머로 보이는 자리)을 누른
     // 것이면 문 앞까지 걸어가고, 이미 그 문 곁에 서 있으면(아래 한 줄이 'F 테라스로'라고 알리는 자리) 문을 지나 건너편 문 앞까지 걷는다.
     if (this.scene && !this.scene.spaceShows(point.x, point.z)) {
@@ -1804,10 +1836,10 @@ export class OfficeStage {
       if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
       return;
     }
-    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문 위에서는 손 모양으로 바꾼다.
+    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
     const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point)
-      || (this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z))));
+      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point));
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
