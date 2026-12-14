@@ -69,7 +69,7 @@ import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
-import type { OfficePersonDesk } from '@/shared/officeTogether';
+import type { OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -119,6 +119,7 @@ import {
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import type { OfficeArt } from '../domain/officeSprite';
+import { officeTitleSame } from '../domain/officeTitles';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
@@ -162,10 +163,12 @@ export interface OfficeMember {
   desk: OfficePersonDesk | null;
   /** 그 사람이 그린 캐릭터. 아직 안 그렸으면 null — 계정마다 정해진 기본 캐릭터다(officeDefaultPaletteFor). */
   avatar: OfficeArt | null;
+  /** 이름 앞에 붙는 칭호. 없으면 null. */
+  title?: OfficeTitle | null;
 }
 
-/** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
-export interface OfficeActMenuState { u: string; name: string; acts: readonly OfficeDeedAsk[]; at: number }
+/** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름 · 칭호), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
+export interface OfficeActMenuState { u: string; name: string; title?: OfficeTitle | null; acts: readonly OfficeDeedAsk[]; at: number }
 
 /** 사람에게 닿는 거리(칸)와, 열어 둔 메뉴가 닫히는 거리. */
 const OFFICE_ACT_REACH = OFFICE_PLAY.reach, OFFICE_ACT_LEAVE = OFFICE_PLAY.menuReach;
@@ -250,6 +253,8 @@ export interface OfficeStageOptions {
   /** 처음부터 있는 명단의 사람들과 내 계정 id. 뒤에 바꿀 때는 setMembers · setMyId. 없으면 혼자 보는 사무실이다. */
   members?: readonly OfficeMember[];
   myId?: string;
+  /** 내 칭호. 있을 때만 내 머리 위에도 남들이 보는 것과 같은 이름표가 뜬다. 뒤에 바꿀 때는 setMyTitle. */
+  myTitle?: OfficeTitle | null;
   /** 계정 id 의 이름(팀원 목록에서). 명단 밖의 사람도 의자의 주인일 수 있어 따로 묻는다. 모르는 계정이면 null — 그 자리에는 이름표가 없다. */
   nameOf?: (userId: string) => string | null | undefined;
 }
@@ -657,6 +662,7 @@ export class OfficeStage {
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
     if (this.options.members) this.takeMembers(this.options.members);
+    this.setMyTitle(this.options.myTitle ?? null);
     this.me = this.scene.addPerson(drawn.avatar, true);
     this.offArt = this.art.watch(this.onArt);
     this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
@@ -997,7 +1003,14 @@ export class OfficeStage {
     if (this.disposed || !this.scene) return;
     const was = this.members;
     if (members.length === was.length && members.every((one, at) => one === was[at]
-      || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) return;
+      || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) {
+      if (members.every((one, at) => officeTitleSame(one.title, was[at].title))) return;
+      // 칭호만 바뀌었다: 이름표의 글만 다시 적는다(책상 · 가구 · 자리 이름표는 그대로다).
+      this.members = members;
+      this.people?.sync(members);
+      this.stir();
+      return;
+    }
     this.takeMembers(members);
     this.syncMembers();
   }
@@ -1008,6 +1021,13 @@ export class OfficeStage {
     this.myId = id;
     this.takeMembers(this.members);
     this.syncMembers();
+  }
+
+  /** 내 칭호(없으면 null). 이름은 남들이 보는 것과 같은 팀원 목록의 것이다. */
+  setMyTitle(title: OfficeTitle | null): void {
+    if (this.disposed || !this.people) return;
+    this.people.self(title && { name: this.nameOf(this.myId) ?? '', title });
+    this.stir();
   }
 
   /** 명단이나 내 id 가 바뀌었다: 남들의 책상을 맞추고 이름표를 다시 고른다(가구는 그대로라 syncSeatLabels 가 스스로는 알지 못한다). */
@@ -1246,7 +1266,8 @@ export class OfficeStage {
     const at = this.sayLeft > 0 ? this.project(this.walker.x, (this.seatId ? SEATED_DROP : 0) + lift, this.walker.z, officeHeadUp(this.myPose?.roll)) : null;
     if (!at) { bubble.hidden = true; this.sayLeft = 0; return; }
     const rect = this.host.getBoundingClientRect();
-    bubble.style.transform = `translate(${Math.round(at.x - rect.left)}px, ${Math.round(at.y - rect.top)}px) translate(-50%, -100%)`;
+    // 내 이름표(칭호를 정했을 때만)가 떠 있으면 그 위에 놓는다.
+    bubble.style.transform = `translate(${Math.round(at.x - rect.left)}px, ${Math.round(at.y - rect.top) - (this.people?.selfHeight() ?? 0)}px) translate(-50%, -100%)`;
     bubble.hidden = false;
   }
 
@@ -2505,7 +2526,7 @@ export class OfficeStage {
   private meet(u: string): void {
     const acts = this.actsFor(u);
     if (acts.length === 1) this.askFor(acts[0], u);
-    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', acts, at: 0 });
+    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: this.members.find((one) => one.id === u)?.title ?? null, acts, at: 0 });
   }
 
   private askFor(a: OfficeDeedAsk, u: string): void {

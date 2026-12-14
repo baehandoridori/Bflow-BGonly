@@ -16,6 +16,7 @@ import { officeChatNote } from './domain/officeChat';
 import type { OfficeAwayLine, OfficeChatState } from './domain/officeChat';
 import { OfficeLiveLink } from './domain/officeLiveLink';
 import type { OfficeSceneSync } from './domain/officeSceneSync';
+import type { OfficeTitles } from './domain/officeTitles';
 import type { OfficeStage, OfficeStageOptions } from './render/OfficeStage';
 import { OfficeChatInput } from './ui/OfficeChatInput';
 import { OfficeChatLog, useOfficeChatLogOn } from './ui/OfficeChatLog';
@@ -46,6 +47,8 @@ export interface OfficeLiveOptions {
   /** 장난을 받는다(인사만이 아니라 하이파이브 · 손잡기 · 들기까지). '장난 받지 않기'의 반대다. */
   plays: boolean;
   setPlays(next: boolean): void;
+  /** 칭호 전부('오늘 채팅' 패널의 이름 앞에 붙는다. 왼쪽 위의 채팅 내역에는 붙이지 않는다). */
+  titles?: OfficeTitles | null;
 }
 
 export interface OfficeLive {
@@ -224,6 +227,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
         state={state} me={me} draft={draft} onDraft={setDraft} onSend={send} covered={covered} onClose={closePanel}
         noPlay={!options.plays} onNoPlay={(off, byMouse) => { now.current.setPlays(!off); if (byMouse) now.current.focusStage(); }}
         onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)} logOn={logOn !== false} onLogOn={setLogOn}
+        titles={options.titles}
       />
     ) : null,
   };

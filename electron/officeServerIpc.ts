@@ -308,7 +308,8 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
 
   /** 출입이 아닌 함수 하나를 부르는 차례. claim 은 '누구의 것'인지 말하는 채널만 넘긴다(주인만 쓰는 명단 · 켜고 끄기에는 없다). */
   async function call<T, V = T>(
-    request: { epoch: unknown; claim?: { as: unknown }; write: boolean },
+    /** later 는 나중에 더한 함수: 서버에 아직 없다는 답(not-ready)이 '같이 있기의 자리가 없다'는 뜻이 아니다 — 출입의 기억을 닫지 않는다. */
+    request: { epoch: unknown; claim?: { as: unknown }; write: boolean; later?: boolean },
     work: (userId: string) => Promise<OfficeAnswer<T>>,
     finish: (value: T, from: OfficeSessionMark, turn: number) => OfficeAnswer<V>,
   ): Promise<OfficeAnswer<V>> {
@@ -319,7 +320,7 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
     const turn = keeper.turn(), got = await work(from.userId);
     if (moved(from)) return officeNo('held', OFFICE_SERVER_HELD.session);
     if (!isOfficeNo(got)) return finish(got.value, from, turn);
-    keeper.note(got, from, turn);
+    if (!(request.later && got.why === 'not-ready')) keeper.note(got, from, turn);
     if (got.why !== 'denied') return got;
     // 다른 함수의 42501 은 '명단에 없음'과 '로그인이 끝남'을 가리지 못한다 → 출입을 한 번 다시 묻는다(요청 문에 막히지 않는다).
     const access = await keeper.ask(from, 'must');
@@ -351,6 +352,7 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   }));
   ipc.handle('office-scene:save', async (_event, save, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.sceneSave(me, save), asIs));
   ipc.handle('office-me:save', async (_event, part, value, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.meSave(me, part, value), asIs));
+  ipc.handle('office-title:set', async (_event, userId, title, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.titleSet(me, userId, title), asIs));
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
 

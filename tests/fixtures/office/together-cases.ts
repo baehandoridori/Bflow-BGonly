@@ -23,7 +23,7 @@ export type TogetherStep =
   | { what: string; wait: number }
   | {
     what: string;
-    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'chat_send' | 'chat_read';
+    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'chat_send' | 'chat_read';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -57,6 +57,50 @@ const BAD_AVATAR = refused('저장할 캐릭터의 모양이 올바르지 않아
 const BAD_CHAT = refused('채팅은 200자까지 쓸 수 있어요.');
 const LIVE_OFF = refused('지금은 같이 있기가 꺼져 있어요.');
 const CLOSED = { allowed: false };
+
+/**
+ * 칭호(DEVLOG/migrations/2026-12-15-office-titles.sql)의 장. 앞 장들과 같이 아무것도 없는 서버에서 시작하거나 그 뒤에 이어 돈다.
+ * title_set 의 인자는 [누구의, 글, 색의 차례] 이고 답은 {"titles": {…전부…}} 다.
+ */
+export function titleCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice, bob, admin } = people;
+  const OWN_ONLY = refused('칭호는 자기 것만 정할 수 있어요.'), NOT_HERE = refused('사무실에 들어올 수 있는 사람의 칭호만 정할 수 있어요.');
+  const LONG = refused('칭호는 12자까지 쓸 수 있어요.'), TONE = refused('칭호의 색이 올바르지 않아요.');
+  const all = (want: Record<string, { text: string; tone: number }>) => (a: any) => assert.deepEqual(a, { titles: want });
+  const mine = { text: '방구 대장', tone: 2 }, family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} 대장';
+  const step = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Extract<TogetherStep, { call: string }>> = {}): TogetherStep => ({ what, call: 'title_set', who, args: () => args, ...rest });
+  return [{
+    title: '칭호: 자기 것은 자기가 · 주인은 누구의 것이든 · 나중에 정한 쪽이 남고 · 바뀐 때에만 신호 한 번',
+    steps: [
+      { what: '배치를 올린다', call: 'scene_save', who: 'owner', signals: ['access'], args: () => [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }] },
+      { what: '앨리스를 고른다', call: 'viewer_set', who: 'owner', args: () => [alice.id, true], signals: ['access'] },
+      { what: '밥을 고른다', call: 'viewer_set', who: 'owner', args: () => [bob.id, true], signals: ['access'] },
+      { what: '아무도 없으면 빈 것이다(칸은 있다)', call: 'sync', who: 'alice', args: () => [{}], see: (a) => assert.deepEqual(a.titles, {}) },
+      step('로그인이 안 됨', 'stranger', [alice.id, '방구대장', 0], { fails: { code: '42501', says: '' } }),
+      step('명단 밖의 사람(관리자여도)은 자기 것도 못 정한다', 'admin', [admin.id, '방구대장', 0], { fails: DENIED }),
+      step('자기 것: 다듬어서 담는다', 'alice', [alice.id, '  방구\r\n\t대장\u200B ', 2], { signals: ['scene'], see: all({ [alice.id]: mine }) }),
+      step('같은 값: 신호 없음', 'alice', [alice.id, '방구 대장', 2], { see: all({ [alice.id]: mine }) }),
+      step('색만 바꾼다', 'alice', [alice.id, '방구 대장', 5], { signals: ['scene'], see: all({ [alice.id]: { ...mine, tone: 5 } }) }),
+      step('다른 손님의 것은 못 정한다(22023 — 42501 이면 앱이 사무실을 닫는다)', 'alice', [bob.id, '꼴찌', 0], { fails: OWN_ONLY }),
+      step('주인의 것도 못 정한다', 'alice', [owner.id, '꼴찌', 0], { fails: OWN_ONLY }),
+      step('남의 것을 떼지도 못한다', 'bob', [alice.id, null, null], { fails: OWN_ONLY }),
+      step('누구의 것인지 없음', 'alice', [null, '방구대장', 0], { fails: OWN_ONLY }),
+      step('주인은 누구의 것이든 정한다', 'owner', [bob.id, '야근요정', 1], { signals: ['scene'], see: all({ [alice.id]: { ...mine, tone: 5 }, [bob.id]: { text: '야근요정', tone: 1 } }) }),
+      step('나중에 정한 쪽이 남는다', 'bob', [bob.id, '커피 중독', 1], { signals: ['scene'], see: (a) => assert.deepEqual(a.titles[bob.id], { text: '커피 중독', tone: 1 }) }),
+      step('들어올 수 없는 사람의 것', 'owner', [admin.id, '밖', 0], { fails: NOT_HERE }),
+      step('없는 사람의 것', 'owner', ['nobody', '밖', 0], { fails: NOT_HERE }),
+      step('주인도 누구의 것인지는 적는다', 'owner', [null, '밖', 0], { fails: NOT_HERE }),
+      step('열세 자', 'alice', [alice.id, '가'.repeat(13), 0], { fails: LONG }),
+      step('색이 없다', 'alice', [alice.id, '색', null], { fails: TONE }),
+      step('일곱 번째 색', 'alice', [alice.id, '색', 6], { fails: TONE }),
+      step('열두 자 · 이모지도 한 자이고 이어 붙인 것은 끊기지 않는다', 'alice', [alice.id, family + '가'.repeat(4), 0], { signals: ['scene'], see: (a) => assert.equal(a.titles[alice.id].text, family + '가'.repeat(4)) }),
+      { what: '맞추기의 답에 전부가 실린다(나도, 주인도 같은 것을 본다)', call: 'sync', who: 'bob', args: () => [{}], see: (a) => assert.deepEqual(a.titles, { [alice.id]: { text: family + '가'.repeat(4), tone: 0 }, [bob.id]: { text: '커피 중독', tone: 1 } }) },
+      step('보이지 않는 글자뿐이면 떼는 것이다(색은 보지 않는다)', 'alice', [alice.id, ' \u200B\n', 9], { signals: ['scene'], see: (a) => assert.deepEqual(Object.keys(a.titles), [bob.id]) }),
+      step('이미 없는 것을 또 뗀다: 신호 없음', 'alice', [alice.id, null, null], { see: (a) => assert.deepEqual(Object.keys(a.titles), [bob.id]) }),
+      step('주인이 남의 것을 뗀다', 'owner', [bob.id, null, null], { signals: ['scene'], see: all({}) }),
+    ],
+  }];
+}
 
 export function togetherCases(people: TogetherPeople): TogetherChapter[] {
   const { owner, alice, bob } = people;

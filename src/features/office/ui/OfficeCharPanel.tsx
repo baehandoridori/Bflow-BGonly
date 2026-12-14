@@ -16,11 +16,14 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { OfficeFacing } from '@/shared/officeLayout';
+import type { OfficeTitle } from '@/shared/officeTogether';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_GAS_COLORS, OFFICE_GAS_DEFAULT_COLOR } from '../domain/officeGas';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { buildOfficeFrames, officeArtShown, officeDefaultArt, officeEmptyPoses } from '../domain/officeSprite';
+import { OfficeSettleContext } from './OfficeDecoBits';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
+import { OfficeTitleEdit } from './OfficeTitle';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 
 const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
@@ -81,8 +84,14 @@ function GasColorSection({ art }: { art: OfficeArtStore }) {
   );
 }
 
-/** shared: 내 캐릭터가 함께 보는 사람들에게도 보인다(손님이거나, 사무실을 올린 뒤의 주인) — 맨 아래의 안내 글만 바뀐다. */
-export function OfficeCharPanel({ art, reduce, note, shared = false, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; shared?: boolean; onClose: () => void }) {
+/** 내 칭호를 정하는 데 필요한 것: 내 이름 · 지금의 칭호 · 정하기 · 무대로 돌아가기. */
+export interface OfficeCharTitle { name: string; value: OfficeTitle | null; onSet(title: OfficeTitle | null): void; onSettle(): void }
+
+/**
+ * shared: 내 캐릭터가 함께 보는 사람들에게도 보인다(손님이거나, 사무실을 올린 뒤의 주인) — 맨 아래의 안내 글만 바뀐다.
+ * title: 칭호를 정할 수 있을 때만 준다(같이 있기가 없거나 서버에 칭호가 없으면 '칭호' 묶음이 통째로 없다).
+ */
+export function OfficeCharPanel({ art, reduce, note, shared = false, title, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; shared?: boolean; title?: OfficeCharTitle | null; onClose: () => void }) {
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchAvatar(save),
     onColorUsed: (hex) => art.noteColor(hex),
@@ -131,6 +140,15 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, onClose }: 
         <WalkPreview art={art} pose={pose} reduce={reduce} />
         <DecoHelp>걷는 그림은 서 있는 그림 네 장에서 저절로 만들어집니다. 그리는 즉시 사무실의 내 캐릭터가 바뀝니다.</DecoHelp>
       </DecoGroup>
+
+      {title && (
+        <DecoGroup id="office-char-nametag" title="칭호">
+          <OfficeSettleContext.Provider value={title.onSettle}>
+            <OfficeTitleEdit label="내 칭호" name={title.name} value={title.value} onSet={title.onSet} />
+          </OfficeSettleContext.Provider>
+          <DecoHelp>이름 앞에 붙어 함께 보는 사람 모두에게 보여요. 칭호를 달면 내 머리 위에도 이름표가 떠요.</DecoHelp>
+        </DecoGroup>
+      )}
 
       <GasColorSection art={art} />
 

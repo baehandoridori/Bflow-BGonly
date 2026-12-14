@@ -35,7 +35,7 @@ import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
 import { officeNotesFreshCount, officeNotesLatest } from '@/shared/officeNotes';
 import { OFFICE_ACCESS_CLOSED } from '@/shared/officeTogether';
-import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeWhy } from '@/shared/officeTogether';
+import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeTitle, OfficeWhy } from '@/shared/officeTogether';
 import { useAppStore } from '@/stores/useAppStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useCalendarStore } from '@/stores/useCalendarStore';
@@ -495,7 +495,13 @@ export default function OfficeView() {
   useEffect(() => { if (togetherNote) say(togetherNote); }, [togetherNote, say]);
   /** 무대에 책상을 세울 사람들: 들어올 수 있는 사람 가운데 지금 팀원인 사람(나를 뺀다). */
   const allowedIds = access?.people, people = together?.people ?? NOBODY;
-  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId), [allowedIds, users, people, userId]);
+  /** 칭호 전부. null 이면 이 서버에 칭호가 없거나(옛 서버) 같이 있기가 없다 — 칭호의 칸을 아예 보이지 않는다. */
+  const titles = together?.titles ?? null, myTitle = titles?.get(userId) ?? null;
+  const myTitleRef = useRef(myTitle);
+  myTitleRef.current = myTitle;
+  const changeTitle = useCallback((id: string, title: OfficeTitle | null) => { void sync?.setTitle(id, title).then((failed) => { if (failed) say(failed); }); }, [sync, say]);
+  const canTitle = titles !== null && access?.canSave === true;
+  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId, titles), [allowedIds, users, people, userId, titles]);
   const membersRef = useRef(members);
   membersRef.current = members;
   const myId = access ? userId : '';
@@ -670,7 +676,7 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
-    plays, setPlays: changePlays,
+    plays, setPlays: changePlays, titles,
   });
   liveRef.current = live;
   // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
@@ -698,7 +704,7 @@ export default function OfficeView() {
         onRoom: setRoomAt,
         userName: userNameRef.current, seatNames: seatNamesRef.current,
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
-        members: membersRef.current, myId: myIdRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
+        members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
         ...stageOptions,
       });
@@ -724,6 +730,8 @@ export default function OfficeView() {
     stageRef.current?.setMyId(myId);
     stageRef.current?.setMembers(members);
   }, [members, myId]);
+  // 내 칭호를 정하거나 떼면 내 머리 위의 이름표도 바뀐다(이름은 팀원 목록의 것이라 목록이 바뀔 때도 다시 적는다).
+  useEffect(() => { stageRef.current?.setMyTitle(myTitle); }, [myTitle, users, myId]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -864,7 +872,8 @@ export default function OfficeView() {
         {live.overlay}
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
-      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar} />}
+      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar}
+        title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onClose={closeMyDesk} />
@@ -874,6 +883,7 @@ export default function OfficeView() {
           <OfficeTogetherPanel access={access ?? OFFICE_ACCESS_CLOSED} why={why ?? (offline ? 'offline' : null)} scene={scene} users={users} me={userId} seated={seated}
             here={{ rooms: layoutShown.rooms.length, props: layoutShown.props.length, wallItems: layoutShown.wallItems.length, arts: art.getState().arts.length }}
             onUpload={() => sync?.upload()} onRetry={() => { void askAccess(); sync?.retry(); }} onViewer={changeViewer} onLive={changeLive}
+            titles={canTitle ? titles : null} onTitle={changeTitle}
             showLive meter={scene.version > 0 ? <OfficeMeter users={users} /> : undefined} onClose={closeTogether} covered={open !== null}
           />
         </OfficeSettleContext.Provider>

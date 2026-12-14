@@ -1117,6 +1117,8 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeSceneSync?: (have: OfficeSyncHave, as: string) => Promise<OfficeAnswer<OfficeSyncAnswer>>;
   officeSceneSave?: (save: OfficeSceneSave, as: string) => Promise<OfficeAnswer<OfficeSceneSaved>>;
   officeMeSave?: (part: 'desk' | 'avatar', value: unknown, as: string) => Promise<OfficeAnswer<{ version: number }>>;
+  /** 이름 앞에 붙는 칭호를 정하거나(title) 뗀다(null). 자기 것은 자기가, 남의 것은 주인만. 답은 칭호 전부(계정 → 칭호)다. 옛 서버면 not-ready. */
+  officeTitleSet?: (userId: string, title: import('../shared/officeTogether').OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, import('../shared/officeTogether').OfficeTitle>>>;
   /** 저장된 줄 하나로 답한다. clientId 는 화면이 만든 번호(UUID) — 같은 번호로 다시 보내도 한 줄이다. */
   officeChatSend?: (clientId: string, body: string, as: string) => Promise<OfficeAnswer<OfficeChatLine>>;
   officeChatRead?: (after: number, as: string) => Promise<OfficeAnswer<OfficeChatPage>>;
