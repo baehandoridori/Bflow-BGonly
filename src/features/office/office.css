@@ -319,8 +319,11 @@
 .office-panel--wide { width:min(1400px, 100%); height:100%; }
 .office-panel--mid { width:min(980px, 100%); }
 .office-panel--small { width:min(440px, 100%); }
-/* 좁은 화면에서 옆 패널이 열리면 가운데의 공기 표시가 주인의 단추 다섯(여섯)에 닿는다 — 그때만 단추 아래 줄로 내린다. */
-@media (max-width:1400px) { .office-main:has(.office-together-toggle):has(~ .office-deco) .office-air { top:52px; } }
+/* 좁은 화면에서는 가운데의 공기 표시가 오른쪽 위의 단추에 닿는다(주인은 여섯, 손님은 채팅까지 넷) — 그때만 단추 아래 줄로 내린다.
+   창의 너비는 왼쪽 메뉴를 펼치고 옆 패널까지 연 때를 헤아린 것이다. */
+@media (max-width:1640px) { .office-main:has(.office-together-toggle):has(~ .office-deco) .office-air { top:52px; } }
+@media (max-width:1320px) { .office-main:has(.office-chat-toggle):has(~ .office-deco) .office-air { top:52px; } }
+@media (max-width:1260px) { .office-main:has(.office-together-toggle) .office-air { top:52px; } }
 
 /* '같이 있기' 패널(ui/OfficeTogetherPanel.tsx): 보이는 사람의 줄. 나머지는 시점 패널과 같은 부품이다. */
 .office-together-list { display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none; }

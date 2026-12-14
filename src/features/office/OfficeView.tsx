@@ -20,7 +20,8 @@
  * 한 번에 하나만 열린다(open). 벽의 판에 그릴 내용(화이트보드의 그림, 이번 달 일정, 공지 게시판의 메모지)도 여기서 읽어 무대에 넘긴다.
  *
  * 같이 있기: 출입의 답(officeGrant.ts)과 맞추는 줄의 상태를 읽어 무대에 다른 사람의 책상과 이름표를 넘기고, 한솔에게만 '같이 있기' 패널과
- * '어느 사무실을 쓸까요'를 띄운다. 손님은 배치를 받은 뒤에 열리고, 꾸미기 · 같이 있기 단추가 없다.
+ * '어느 사무실을 쓸까요'를 띄운다. 손님은 배치를 받은 뒤에 열리고, 꾸미기 · 같이 있기 단추가 없다. 남의 움직임과 채팅은 useOfficeLive.tsx 가
+ * 하고, 여기서는 무대와 옆 패널 자리를 내줄 뿐이다.
  *
  * 공지 게시판의 메모지는 서버에 있다(팀이 같이 본다). 사무실에 들어올 때 domain/officeNoticeBoard.ts 의 OfficeNoticeBoard 를 하나 세워
  * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
@@ -77,12 +78,15 @@ import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeSettleContext } from './ui/OfficeDecoBits';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
+import { OfficeMeter } from './ui/OfficeMeter';
 import { OfficeMyDeskPanel } from './ui/OfficeMyDeskPanel';
 import { OfficeNoticePanel } from './ui/OfficeNoticeBoard';
 import { OfficeTogetherPanel } from './ui/OfficeTogetherPanel';
 import { OfficeViewPanel } from './ui/OfficeViewPanel';
 import { OfficeWhichDialog } from './ui/OfficeWhichDialog';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
+import { useOfficeLive } from './useOfficeLive';
+import type { OfficeLive } from './useOfficeLive';
 import './office.css';
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
@@ -106,6 +110,8 @@ const noNotice = () => NOTICE_LOADING;
 // 아래 안내 줄: 지금 할 수 있는 것만, 한 줄로(1280 폭에서 오른쪽의 바로 여는 단추와 나란히 놓여도 잘리지 않는 길이).
 // 방구(G)와 보드(1~4)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
 const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · Q · E로 돌려 보기';
+/** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
+const TALK_HINT = ' · Enter로 말하기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
@@ -150,6 +156,8 @@ export default function OfficeView() {
   usersRef.current = users;
   const openedRef = useRef<OfficeOpened | null>(null);
   const [sync, setSync] = useState<OfficeSceneSync | null>(null);
+  /** 남의 움직임과 채팅(아래에서 세운다). 여는 일이 아래의 effect 보다 먼저 시작하므로 ref 로 본다. */
+  const liveRef = useRef<OfficeLive | null>(null);
   const together = useSyncExternalStore(sync ? sync.subscribe : noStore, sync ? sync.getState : nothing);
   /** 여는 일이 오래 걸린다 / 손님이 사무실을 받지 못했다 / 다시 여는 횟수. */
   const [slow, setSlow] = useState(false);
@@ -194,8 +202,13 @@ export default function OfficeView() {
     setSlow(false);
     setMissed(false);
     const timer = window.setTimeout(() => setSlow(true), SLOW_MS);
-    // B4: beforeSync 에 실시간의 joined(먼저 붙기를 최대 1.5초), onChat 에 receiveChat 을 넘긴다. 주인은 둘 다 기다리지 않고 열린다.
-    void openOffice({ bridge: window.electronAPI, me: userId, owner: canEdit, canEdit, access: accessRef.current, onNote: setNote, onArtNote: setArtNote }).then((opened) => {
+    void openOffice({
+      bridge: window.electronAPI, me: userId, owner: canEdit, canEdit, access: accessRef.current, onNote: setNote, onArtNote: setArtNote,
+      // 다른 사람들과 먼저 이어지고(최대 1.5초) 맞춘다: 그사이에 온 말과 배치의 신호를 놓치지 않는다. 주인은 이것을 기다리지 않고 열린다.
+      // (한 박자 늦춘다: 출입의 답이 늦게 와 그때 맞추기 시작하면, 같은 답이 useOfficeLive 에 닿은 뒤에 물어야 한다.)
+      beforeSync: async () => { await null; return alive ? liveRef.current?.joined() : undefined; },
+      onChat: (page) => { if (alive) liveRef.current?.receiveChat(page); },
+    }).then((opened) => {
       if (!alive) { opened.dispose(); return; }
       mine = opened;
       window.clearTimeout(timer);
@@ -443,8 +456,7 @@ export default function OfficeView() {
   const askAgainRef = useRef(askAgain);
   askAgainRef.current = askAgain;
   useEffect(() => (offline && shown ? reaskOffice(() => askAgainRef.current()) : undefined), [offline, shown]);
-  // 다른 곳에서 바뀐 것은 창으로 돌아왔을 때 받는다(1분에 한 번까지 — 화이트보드와 같은 규칙).
-  // B4: 배치가 바뀌었다는 신호(onOfficeLive 의 signal: scene)가 오면 sync.signal() 을 부른다.
+  // 다른 곳에서 바뀐 것은 창으로 돌아왔을 때도 받는다(1분에 한 번까지 — 화이트보드와 같은 규칙). 보고 있는 동안의 신호는 useOfficeLive 가 전한다.
   const backAt = useRef(Date.now());
   useEffect(() => {
     const onFocus = () => {
@@ -614,6 +626,29 @@ export default function OfficeView() {
   const seatNamesRef = useRef(seatNames);
   seatNamesRef.current = seatNames;
 
+  /**
+   * 내 책상 패널을 내리게 되는 누름(위쪽의 내 책상 · 시점 · 내 캐릭터 · 채팅 · 같이 있기 · 꾸미기 단추)의 맨 앞에서 부른다. 방향키를 누른 채 그 단추를 누르면
+   * 키를 떼는 것이 패널에 닿지 않아, 되풀이로 민 눈금이 화면에만 남는다 — 이 누름에서 저장한다(저장하지 않은 것이 없으면 아무 일도 없다).
+   * **누름에서만 부른다**: effect 나 화면이 사라질 때는 부르지 않는다(계정이 바뀐 뒤 다른 계정의 파일에 쓰지 않게 — AGENTS.md '사무실 경계').
+   */
+  const keepMyDesk = useCallback(() => { desk?.commit(); }, [desk]);
+  /** '채팅' 패널을 열고 닫는다(누름에서만 부른다). 옆 패널의 규칙은 여기 것이다: 한 번에 하나, 닫으면 연 방법에 맞는 곳으로 포커스. */
+  const setChatWanted = useCallback((next: boolean, byKeyboard: boolean) => {
+    keepMyDesk();
+    if (!next) { closeSide('chat'); return; }
+    openedByKeys.current = byKeyboard;
+    setSide('chat');
+  }, [keepMyDesk, closeSide]);
+  // 남의 움직임과 채팅(useOfficeLive.tsx). 무대를 세우는 아래의 effect 보다 먼저 부른다: 떠날 때 무대가 치워지기 전에 선 자리를 알리게.
+  // 내 책상 패널은 '덮인 것'이 아니다(무대 옆에 선다).
+  const live = useOfficeLive({
+    access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
+    chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
+  });
+  liveRef.current = live;
+  // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
+  const { stageOptions, attach } = live;
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host || !store || !art || !desk) return undefined;
@@ -636,23 +671,24 @@ export default function OfficeView() {
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
         members: membersRef.current, myId: myIdRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
-        // B4: ...live.stageOptions (onMove · onChatKey · onSpeechAway)
+        ...stageOptions,
       });
       stage.setBoards(boardsRef.current);
-      // B4: live.attach(stage). 아래의 치우는 곳에서는 dispose 앞에 live.attach(null).
       setProblem('none');
     } catch {
       setProblem('unsupported');
     }
     stageRef.current = stage;
+    attach(stage);
     return () => {
+      attach(null);
       stageRef.current = null;
       stage?.dispose();
       setPrompt('');
       airSignal.set(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId]);
+  }, [attempt, store, art, desk, say, airSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach]);
   // 다른 사람들이나 그들의 책상이 바뀌면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setMyId(myId);
@@ -681,12 +717,6 @@ export default function OfficeView() {
   }, [prefsReady, startAtDesk, attempt, store, art]);
 
   const close = useCallback(() => setOpen(null), []);
-  /**
-   * 내 책상 패널을 내리게 되는 누름(위쪽의 내 책상 · 시점 · 내 캐릭터 · 꾸미기 단추)의 맨 앞에서 부른다. 방향키를 누른 채 그 단추를 누르면
-   * 키를 떼는 것이 패널에 닿지 않아, 되풀이로 민 눈금이 화면에만 남는다 — 이 누름에서 저장한다(저장하지 않은 것이 없으면 아무 일도 없다).
-   * **누름에서만 부른다**: effect 나 화면이 사라질 때는 부르지 않는다(계정이 바뀐 뒤 다른 계정의 파일에 쓰지 않게 — AGENTS.md '사무실 경계').
-   */
-  const keepMyDesk = useCallback(() => { desk?.commit(); }, [desk]);
   /** 내 책상 패널을 닫고 포커스를 그것을 연 단추로 돌려준다(시점 · 내 캐릭터와 같다 — 거기서도 바로 WASD 로 걷는다). */
   const closeMyDesk = useCallback(() => { keepMyDesk(); setOpen((before) => (before?.type === 'mydesk' ? null : before)); focusOpener('mydesk'); }, [keepMyDesk, focusOpener]);
   // 내 책상이 있는지(내 자리와 그 앞의 책상). 없으면 패널은 까닭만 알린다 — 아래 안내 줄도 '소품을 올리면…'이라고 하지 않는다.
@@ -696,14 +726,6 @@ export default function OfficeView() {
     return !!officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid());
   });
   const openCalendar = useCallback(() => { setOpen(null); useAppStore.getState().setView('schedule'); }, []);
-  /** '채팅' 패널을 열고 닫는다(누름에서만 부른다). 옆 패널의 규칙은 여기 것이다: 한 번에 하나, 닫으면 연 방법에 맞는 곳으로 포커스. */
-  const setChatWanted = useCallback((next: boolean, byKeyboard: boolean) => {
-    keepMyDesk();
-    if (!next) { closeSide('chat'); return; }
-    openedByKeys.current = byKeyboard;
-    setSide('chat');
-  }, [keepMyDesk, closeSide]);
-  // B4: const live = useOfficeLive({ access, me, users, sync, ready: !!store, editing, chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null });
   // '같이 있기' 패널에 적을 것: 이 PC 의 사무실에 있는 것의 수와, 자리가 있는 사람. 패널이 열려 있을 때만 센다.
   const layoutShown = useSyncExternalStore(togetherOpen && store ? store.subscribe : noStore, () => (togetherOpen && store ? store.getState().deco.layout : null));
   const seated = useMemo(() => new Set((layoutShown?.props ?? []).flatMap((prop) => (prop.seat?.owner ? [prop.seat.owner] : []))), [layoutShown]);
@@ -749,7 +771,7 @@ export default function OfficeView() {
               내 책상
             </button>
           )}
-          {/* B4: {live.button} ('채팅') */}
+          {live.button}
           {/* 같이 있기: 사무실을 올리고 보일 사람을 고른다. 주인에게만 있다. */}
           {canShare && art && store && problem === 'none' && !editing && (
             <button type="button" className="office-together-toggle" aria-pressed={togetherOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(togetherOpen ? null : 'together'); }}>
@@ -771,10 +793,9 @@ export default function OfficeView() {
         {/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 바로 여는 단추. 한 줄에 함께 놓여 서로 덮지 않는다(좁으면 안내가 말줄임으로 줄어든다). */}
         <div className="office-foot">
           {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). 저장하지 못했다는 알림은 그보다 먼저 보인다(잠깐). */}
-          {/* B4: 같이 있기가 켜져 있으면 걷기 안내 뒤에 ' · Enter로 말하기'. */}
           {problem === 'none' && !missed && (editing
             ? <p className="office-hint" role="status">{notice || edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
-            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT)}</p>)}
+            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT + (live.on ? TALK_HINT : ''))}</p>)}
           {quickShown && (
             <nav className="office-quick" aria-label="바로 열기">
               {OFFICE_QUICK_TARGETS.map((entry) => (
@@ -792,7 +813,6 @@ export default function OfficeView() {
             <button type="button" onClick={() => { void askAccess(); setReopen((n) => n + 1); }}>다시</button>
           </div>
         )}
-        {/* B4: {live.overlay} (말 칸 · 화면 밖의 말 — .office-main 의 맨 끝) */}
         {problem !== 'none' && (
           <div className="office-problem" role="alert">
             <p>
@@ -803,6 +823,7 @@ export default function OfficeView() {
             <button type="button" onClick={() => setAttempt((n) => n + 1)}>다시 열기</button>
           </div>
         )}
+        {live.overlay}
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar} />}
@@ -810,17 +831,16 @@ export default function OfficeView() {
       {deskOpen && store && art && desk && (
         <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onClose={closeMyDesk} />
       )}
-      {/* B4: showLive 를 켜고 meter 에 ui/OfficeMeter.tsx 를 넘긴다. */}
       {togetherOpen && art && layoutShown && (
         <OfficeSettleContext.Provider value={focusStage}>
           <OfficeTogetherPanel access={access ?? OFFICE_ACCESS_CLOSED} why={why ?? (offline ? 'offline' : null)} scene={scene} users={users} me={userId} seated={seated}
             here={{ rooms: layoutShown.rooms.length, props: layoutShown.props.length, wallItems: layoutShown.wallItems.length, arts: art.getState().arts.length }}
             onUpload={() => sync?.upload()} onRetry={() => { void askAccess(); sync?.retry(); }} onViewer={changeViewer} onLive={changeLive}
-            showLive={false} onClose={closeTogether} covered={open !== null}
+            showLive meter={scene.version > 0 ? <OfficeMeter users={users} /> : undefined} onClose={closeTogether} covered={open !== null}
           />
         </OfficeSettleContext.Provider>
       )}
-      {/* B4: {live.panel} ('채팅' — sideShown 이 'chat' 일 때) */}
+      {live.panel}
       {viewOpen && (
         <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} nearShown={viewNearShown} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}

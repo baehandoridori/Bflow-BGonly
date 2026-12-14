@@ -675,7 +675,7 @@ test('decorating is one account\'s: nobody else gets the button, and the store w
   assert.match(view, /const canEdit = canEditOffice\(currentUser\);/);
   // (the store is made where the office is opened — officeOpening.ts; a guest's store and the empty one of a failed opening are closed outright)
   const opening = readFileSync(new URL('../src/features/office/officeOpening.ts', import.meta.url), 'utf8');
-  assert.match(view, /openOffice\(\{ bridge: window\.electronAPI, me: userId, owner: canEdit, canEdit, /);
+  assert.match(view, /openOffice\(\{\s*bridge: window\.electronAPI, me: userId, owner: canEdit, canEdit, /);
   assert.deepEqual(opening.match(/new OfficeDecoStore\(\{[^\n]*?canEdit: [\w.]+/g)?.map((made) => made.split('canEdit: ')[1]), ['options.canEdit', 'false', 'false']);
   const buttons = view.match(/<button[^>]*className="office-deco-toggle"/g) ?? [];
   assert.equal(buttons.length, 1);
