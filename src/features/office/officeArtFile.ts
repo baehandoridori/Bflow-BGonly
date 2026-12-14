@@ -12,7 +12,7 @@ import type { OfficeDecoLoaded } from './officeDecoFile.ts';
 /** window.electronAPI 가운데 이 파일이 쓰는 둘. 예전 실행 파일에는 없을 수 있다. */
 export interface OfficeArtBridge {
   officeArtGet?: () => Promise<unknown>;
-  officeArtPut?: (saved: OfficeSavedArt) => Promise<void>;
+  officeArtPut?: (saved: OfficeSavedArt, as?: string) => Promise<void>;
 }
 
 export interface OfficeArtLoaded {
@@ -45,10 +45,11 @@ export async function loadOfficeArt(bridge: OfficeArtBridge | null | undefined):
   return { library: saved ? officeArtLibraryFromSaved(saved) : emptyOfficeArtLibrary(), writable: true, known: true, note: '' };
 }
 
-/** 그림을 저장한다. 실패하면 던진다. */
-export async function saveOfficeArt(bridge: OfficeArtBridge | null | undefined, library: OfficeArtLibrary): Promise<void> {
+/** 그림을 저장한다. 실패하면 던진다. as 는 배치의 것과 같다(officeDecoFile.ts 의 saveOfficeDeco). */
+export async function saveOfficeArt(bridge: OfficeArtBridge | null | undefined, library: OfficeArtLibrary, as?: string): Promise<void> {
   if (!bridge?.officeArtPut) throw new Error(OFFICE_ART_NOTES.unavailable);
-  await bridge.officeArtPut(officeArtLibraryToSaved(library));
+  const saved = officeArtLibraryToSaved(library);
+  await (as === undefined ? bridge.officeArtPut(saved) : bridge.officeArtPut(saved, as));
 }
 
 /**

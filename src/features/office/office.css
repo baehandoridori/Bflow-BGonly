@@ -198,7 +198,7 @@
 /* 글자 칸(방 이름 · 자리 이름). */
 .office-deco-text { display:block; min-width:0; }
 .office-deco-input { width:100%; box-sizing:border-box; height:24px; padding:0 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font:inherit; font-size:12px; }
-.office-deco-box .office-deco-input { background:rgb(var(--color-bg-card)); }
+.office-deco-box .office-deco-input, .office-deco-box .office-deco-select { background:rgb(var(--color-bg-card)); }
 .office-deco-input::placeholder { color:rgb(var(--color-text-secondary)); opacity:0.8; }
 /* 접는 묶음(바닥 무늬): 평소에는 한 줄(지금 고른 것의 견본과 이름), 펼치면 아래로 옵션이 나온다. 견본의 그림만 그 무늬 그대로다(캔버스). */
 .office-deco-fold { display:flex; flex-direction:column; gap:6px; min-width:0; }
@@ -316,6 +316,17 @@
 .office-panel--wide { width:min(1400px, 100%); height:100%; }
 .office-panel--mid { width:min(980px, 100%); }
 .office-panel--small { width:min(440px, 100%); }
+/* '어느 사무실을 쓸까요': 두 쪽이 같은 무게의 큰 단추 둘이다(권하는 쪽이 없다). 미루기는 아래에 작게. */
+.office-which { padding:16px; gap:12px; }
+.office-which h2 { margin:0; font-size:15px; font-weight:600; }
+.office-which p { margin:0; color:rgb(var(--color-text-secondary)); font-size:12px; line-height:1.6; }
+.office-which .office-which-note { color:rgb(var(--color-text-primary)); }
+.office-which-side { display:flex; flex-direction:column; gap:2px; width:100%; padding:10px 12px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.5; text-align:left; cursor:pointer; }
+.office-which-side:hover { border-color:rgb(var(--color-accent)); }
+.office-which-side b { font-weight:600; }
+.office-which-side span { color:rgb(var(--color-text-secondary)); font-size:12px; font-variant-numeric:tabular-nums; }
+.office-which-later { align-self:flex-end; }
 .office-panel-head { flex:none; display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid rgb(var(--color-bg-border)); }
 .office-panel-head h2 { flex:none; margin:0; font-size:14px; font-weight:600; }
 .office-panel-status { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:rgb(var(--color-text-secondary)); font-size:12px; }

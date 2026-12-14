@@ -9,12 +9,14 @@
  *
  * 직접 그린 그림의 종류와 크기는 id 에 적혀 있고(shared/officeArt.ts) 만든 뒤에는 바뀌지 않는다. 배치의 가구가 그 id 를
  * 종류 이름(kind)으로 쓴다. 그림을 지울 때 놓아 둔 가구를 함께 지우는 일은 부르는 쪽이 한다(OfficeDecoStore.dropKind).
+ *
+ * 받기(같이 있기): 다른 곳에서 저장한 그림이 오면 receive 로 바꾼다 — 듣는 쪽에는 바뀐 것만 종류별로 알리고 onCommit 은 부르지 않는다.
  */
 import {
   OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_DESK_ART_SIZE, OFFICE_MAX_ARTS, OFFICE_MAX_DESK_ARTS, OFFICE_MAX_MY_COLORS, OFFICE_SAVED_ART,
   officeArtId, officeArtShape, officeBase64ToBytes, officeBytesToBase64, officeDeskArtId, officeDeskArtNumber,
 } from '../../../shared/officeArt.ts';
-import type { OfficeArtKind, OfficeSavedArt, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
+import type { OfficeArtKind, OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar, OfficeSavedDeskArt } from '../../../shared/officeArt.ts';
 import { createOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import type { OfficePixelDoc } from './officePixelEditor.ts';
@@ -127,6 +129,36 @@ export interface OfficeArtStoreOptions {
   writable?: boolean;
   /** 그림이 바뀌었다(한 획이 끝날 때마다, 그림을 만들거나 지울 때, 내 색이 늘 때, 방구 색을 고를 때). */
   onCommit?: (library: OfficeArtLibrary) => void;
+}
+
+/** 다른 곳에서 온 그림(파일에 담기는 모양 그대로). 준 칸만 바꾼다. arts 와 deskArts 는 전부다 — 거기 없는 그림은 사라진 것이다. */
+export interface OfficeArtReceived {
+  /** null 이면 기본 캐릭터다. */
+  avatar?: OfficeSavedAvatar | null;
+  arts?: readonly OfficeSavedArtPiece[];
+  deskArts?: readonly OfficeSavedDeskArt[];
+}
+
+/** 받은 점을 쥐고 있던 그림판에 옮겨 적는다(그림판 객체는 그대로다 — 무대와 편집기가 쥐고 있다). 달라진 점이 있었으면 true. */
+function repaint(into: OfficePixels, from: OfficePixels): boolean {
+  if (into.data.every((value, at) => value === from.data[at])) return false;
+  into.data.set(from.data);
+  return true;
+}
+
+/** 받은 그림들로 바꾼 목록과, 점이 달라지거나 새로 온 id, 사라진 id. 같은 id 의 그림판은 쥐고 있던 것을 그대로 쓴다. */
+function mergePieces<T extends { id: string; pixels: OfficePixels }>(held: readonly T[], received: readonly T[]): { pieces: readonly T[]; changed: string[]; gone: string[] } {
+  const before = new Map(held.map((piece) => [piece.id, piece])), changed: string[] = [], seen = new Set<string>();
+  const pieces = received.map((piece) => {
+    const old = before.get(piece.id);
+    seen.add(piece.id);
+    if (!old) { changed.push(piece.id); return piece; }
+    if (repaint(old.pixels, piece.pixels)) changed.push(piece.id);
+    return old;
+  });
+  const gone = held.filter((piece) => !seen.has(piece.id)).map((piece) => piece.id);
+  const same = gone.length === 0 && pieces.length === held.length && pieces.every((piece, at) => piece === held[at]);
+  return { pieces: same ? held : pieces, changed, gone };
 }
 
 export const OFFICE_ART_LIMIT_NOTE = `그림은 ${OFFICE_MAX_ARTS}개까지 만들 수 있어요.`;
@@ -279,6 +311,42 @@ export class OfficeArtStore {
     if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
     if (this.state.gas !== hex) this.put({ ...this.state, gas: hex }, { type: 'gas' }, true);
     return true;
+  }
+
+  // ─── 받기(같이 있기) ───
+
+  /**
+   * 다른 곳에서 저장한 그림으로 바꾼다. 듣는 쪽(subscribe · watch)에는 **정말 달라진 것만** 종류별로 알리고 onCommit 은 부르지 않는다
+   * (받은 것을 파일에 적는 일은 부르는 쪽이 한다). 이 뒤의 library() 에는 받은 것이 들어 있다. 내 색과 방구 색은 건드리지 않는다.
+   */
+  receive(received: OfficeArtReceived): void {
+    const given = officeArtLibraryFromSaved({
+      version: OFFICE_SAVED_ART.version, avatar: received.avatar ?? null, arts: [...(received.arts ?? [])], colors: [], deskArts: [...(received.deskArts ?? [])],
+    });
+    const changes: OfficeArtChange[] = [], next: OfficeArtState = { ...this.state };
+    if (received.avatar !== undefined) {
+      const from = given.avatar ?? officeArtFromPalette(OFFICE_DEFAULT_PALETTE);
+      let moved = false;
+      for (const pose of OFFICE_AVATAR_POSES) if (repaint(next.avatar[pose], from[pose])) moved = true;
+      next.custom = given.avatar !== null;
+      if (moved || next.custom !== this.state.custom) changes.push({ type: 'avatar' });
+    }
+    if (received.arts) {
+      const { pieces, changed, gone } = mergePieces(this.state.arts, given.arts.slice(0, OFFICE_MAX_ARTS));
+      next.arts = pieces;
+      for (const id of changed) changes.push({ type: 'art', id });
+      for (const id of gone) changes.push({ type: 'removed', id });
+    }
+    if (received.deskArts) {
+      const { pieces, changed, gone } = mergePieces(this.state.deskArts, (given.deskArts ?? []).slice(0, OFFICE_MAX_DESK_ARTS));
+      next.deskArts = pieces;
+      for (const id of changed) changes.push({ type: 'deskArt', id });
+      for (const id of gone) changes.push({ type: 'deskArtRemoved', id });
+    }
+    if (changes.length === 0 && next.arts === this.state.arts && next.deskArts === this.state.deskArts) return;
+    this.state = { ...next, rev: this.state.rev + 1 };
+    for (const listener of [...this.listeners]) listener();
+    for (const change of changes) for (const watcher of [...this.watchers]) watcher(change);
   }
 
   private put(state: OfficeArtState, change: OfficeArtChange, save: boolean): void {

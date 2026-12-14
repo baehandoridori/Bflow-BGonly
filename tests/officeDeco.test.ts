@@ -5,8 +5,8 @@ import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import {
   OFFICE_FLOOR_SWATCHES, OFFICE_HISTORY_LIMIT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES, emptyOfficeHistory, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat,
   officeDecoPatchProp, officeDecoRemove, officeDecoRoomColor, officeDecoRoomPattern, officeDefaultDeco, officeDragSpot, officeHistoryPush, officeHistoryRedo,
-  officeHistoryUndo, officePartsBox, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropOnFloor,
-  officeRotatedProp, officeSnapHalf, sanitizeOfficeDeco,
+  officeDecoSeatName, officeDecoSeatOwner, officeDecoSeated, officeHistoryUndo, officePartsBox, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropOnFloor,
+  officeRotatedProp, officeSeatOf, officeSnapHalf, sanitizeOfficeDeco,
 } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
 import { officeFurnitureSolids, officeSeats } from '../src/features/office/domain/officeFurniture.ts';
@@ -299,4 +299,42 @@ test('a room\'s floor pattern: a kind, a second colour, a size — the picture a
   assert.equal(officeDecoDropFloorArt(dropped, 'art-f11-3'), dropped, 'nothing left to drop');
   assert.equal(officeDecoDropFloorArt(tuned, 'art-f11-3'), tuned);
   assert.deepEqual(officeDecoDropFloorArt(both, 'art-f11-3').layout.rooms, start.layout.rooms, 'both rooms as they were before patterns');
+});
+
+// Seen together: a seat belongs to somebody (seat.owner, an account id), and 'my seat' is the seat that belongs to me.
+test('one person, one seat: giving somebody a chair takes them off the one they had', () => {
+  const start: OfficeDeco = { layout: { ...empty, props: [prop('chair', 1, 1, 0, 'a'), prop('stool', 3, 1, 0, 'b'), prop('chair', 5, 1, 0, 'c'), prop('desk', 5, 4, 0, 'd')] }, mySeat: null };
+  const seats = (deco: OfficeDeco) => deco.layout.props.map((item) => item.seat ?? null);
+  const one = officeDecoSeatOwner(start, 'a', 'u-1');
+  assert.deepEqual(seats(one), [{ owner: 'u-1' }, null, null, null]);
+  assert.deepEqual([officeSeatOf(one.layout, 'u-1'), officeSeatOf(one.layout, 'u-2')], ['a', null]);
+  // a written name stays with the chair, the person moves
+  const named = officeDecoSeatName(one, 'a', '창가'), moved = officeDecoSeatOwner(named, 'b', 'u-1');
+  assert.deepEqual(seats(moved), [{ name: '창가' }, { owner: 'u-1' }, null, null]);
+  // two people, two chairs; one takes the other's place and the other has none
+  const both = officeDecoSeatOwner(moved, 'c', 'u-2'), taken = officeDecoSeatOwner(both, 'c', 'u-1');
+  assert.deepEqual(seats(taken), [{ name: '창가' }, null, { owner: 'u-1' }, null]);
+  // emptied: the chair is what it was before anybody had it, key for key
+  assert.deepEqual(officeDecoSeatOwner(one, 'a', null).layout.props, start.layout.props);
+  assert.equal('seat' in officeDecoSeatOwner(one, 'a', null).layout.props[0], false);
+  // a desk, a chair that is not there, the same owner again, an empty id: nothing changes, not even the object
+  for (const [id, who] of [['d', 'u-1'], ['x', 'u-1'], ['a', 'u-1'], ['b', null], ['b', '']] as const) assert.equal(officeDecoSeatOwner(one, id, who), one, id);
+  assert.equal(parseOfficeLayout(JSON.parse(JSON.stringify(both.layout)))?.props[2].seat?.owner, 'u-2', 'and the file keeps it');
+});
+
+test('my seat is the chair that is mine; a file from before owners is filled in once, when it is read', () => {
+  // the shape of an office decorated before today: 21 chairs, not one owner, my seat beside the layout
+  const chairs = Array.from({ length: 21 }, (_, n) => prop('chair', n % 7 * 2, Math.floor(n / 7) * 3, 0, `p-${n + 20}`));
+  const old: OfficeDeco = { layout: { ...empty, props: chairs }, mySeat: 'p-34' };
+  const filled = officeDecoSeated(old, 'me', true);
+  assert.deepEqual([filled.mySeat, filled.layout.props.filter((item) => item.seat).map((item) => [item.id, item.seat])], ['p-34', [['p-34', { owner: 'me' }]]]);
+  assert.equal(officeDecoSeated(filled, 'me', true), filled, 'once');
+  // without 'fill' nobody is written in: the owners alone decide
+  assert.deepEqual(officeDecoSeated(old, 'me'), { ...old, mySeat: null });
+  // an owner written in the layout wins over the old field, and somebody else's chair is never taken over
+  const other = officeDecoSeatOwner(old, 'p-21', 'me');
+  assert.equal(officeDecoSeated(other, 'me', true).mySeat, 'p-21');
+  const theirs = officeDecoSeatOwner(old, 'p-34', 'you');
+  assert.deepEqual(officeDecoSeated(theirs, 'me', true), { ...theirs, mySeat: null });
+  assert.equal(officeDecoSeated({ ...old, mySeat: 'gone' }, 'me', true).mySeat, null);
 });

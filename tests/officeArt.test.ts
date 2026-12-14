@@ -434,3 +434,48 @@ test('my fart colour rides in the same file: kept when chosen, absent until then
   next.noteColor('#123456');
   assert.equal(saved.at(-1)!.gas, '#a29bfe');
 });
+
+test('pictures that came from another PC: told by kind, only what really changed, and not "saved" back', () => {
+  const dot = (kind: 'stand' | 'floor', at: OfficeArtStore) => at.createArt(kind, 1, 1)!;
+  const saves: OfficeArtLibrary[] = [], store = new OfficeArtStore({ initial: emptyOfficeArtLibrary(), onCommit: (library) => { saves.push(library); } });
+  const stays = dot('stand', store), goes = [dot('floor', store).id, dot('floor', store).id], desk = store.createDeskArt()!;
+  store.noteColor('#112233'); store.rememberColor('#112233'); store.setGasColor('#445566');
+  const mine = officeArtLibraryToSaved(store.library());
+  const other = new OfficeArtStore({ initial: officeArtLibraryFromSaved(mine) });
+  other.getState().arts[0].pixels.data.fill(200);
+  for (const id of goes) other.removeArt(id);
+  // a new picture takes a number that is free again: it is another picture under the same name
+  const came = dot('floor', other);
+  assert.equal(came.id, goes[0]);
+  came.pixels.data.fill(90); other.touchArt(came.id, true);
+  other.getState().avatar.D.data.set([255, 0, 0, 255], 0); other.touchAvatar(true);
+  const theirs = officeArtLibraryToSaved(other.library());
+
+  const told: OfficeArtChange[] = [], board = store.getState().arts[0].pixels, face = store.getState().avatar.D, count = saves.length;
+  let heard = 0;
+  store.watch((change) => { told.push(change); }); store.subscribe(() => { heard += 1; });
+  store.receive({ avatar: theirs.avatar, arts: theirs.arts });
+  assert.deepEqual(told.map((change) => ('id' in change ? [change.type, change.id] : [change.type])).sort(), [['art', came.id], ['art', stays.id], ['avatar'], ['removed', goes[1]]].sort());
+  assert.deepEqual([heard, saves.length], [1, count]);
+  assert.equal(store.getState().arts[0].pixels, board, 'the board the stage and the editor hold is the same one');
+  assert.equal(store.getState().avatar.D, face);
+  const now = officeArtLibraryToSaved(store.library());
+  assert.deepEqual([now.avatar, now.arts], [theirs.avatar, theirs.arts]);
+  assert.deepEqual([now.colors, now.gas, now.deskArts], [mine.colors, mine.gas, mine.deskArts], 'my colours and what was not sent are not touched');
+
+  // the same thing again tells nobody
+  told.length = 0; heard = 0;
+  store.receive({ avatar: theirs.avatar, arts: theirs.arts, deskArts: mine.deskArts });
+  assert.deepEqual([told, heard], [[], 0]);
+  // no character there: back to the first one, and nothing is kept of mine in the file
+  store.receive({ avatar: null, deskArts: [] });
+  assert.deepEqual(told.map((change) => ('id' in change ? [change.type, change.id] : [change.type])), [['avatar'], ['deskArtRemoved', desk.id]]);
+  assert.deepEqual([officeArtLibraryToSaved(store.library()).avatar, store.getState().deskArts.length], [null, 0]);
+});
+
+test('pictures are saved under the name of the account they belong to, when the screen gives it', async () => {
+  const calls: unknown[][] = [], bridge = { officeArtGet: async () => null, officeArtPut: async (...args: unknown[]) => { calls.push(args); } };
+  await saveOfficeArt(bridge, emptyOfficeArtLibrary());
+  await saveOfficeArt(bridge, emptyOfficeArtLibrary(), 'u-1');
+  assert.deepEqual(calls.map((args) => args.slice(1)), [[], ['u-1']], 'without it the call is the one it always was');
+});

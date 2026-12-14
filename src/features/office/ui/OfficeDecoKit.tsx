@@ -1,7 +1,7 @@
 /**
  * 꾸미기 패널의 공용 부품 — 도구(가구 · 바닥 깔기 · 걷어 내기 · 벽에 붙이기)와 '방' 묶음이 같은 결로 놓이게 하는 틀이다.
- * 새 옵션을 더할 때는 여기의 부품으로 놓는다(묶음 제목 · 옵션 줄 · 고르기 칸 · 단계 고르기 · 색 고르기 · 글자 칸 · 접는 묶음 ·
- * 펼치는 줄 · 안내 글):
+ * 새 옵션을 더할 때는 여기의 부품으로 놓는다(묶음 제목 · 옵션 줄 · 고르기 칸 · 단계 고르기 · 색 고르기 · 글자 칸 · 목록에서 고르기 ·
+ * 접는 묶음 · 펼치는 줄 · 안내 글):
  *
  *   <DecoGroup id="office-deco-…" title="묶음 제목">        한 묶음. 안의 줄 간격은 묶음이 정한다(8px).
  *     <DecoChoices … />                                     여러 가지 중 하나 고르기(이름 + 한마디, 견본 그림도). 2칸 또는 3칸.
@@ -10,6 +10,7 @@
  *       <DecoRow label="색"><DecoColor … /></DecoRow>        옵션 한 줄: 왼쪽에 이름(두 글자쯤), 오른쪽에 고르는 것.
  *       <DecoRow label="크기"><DecoSteps … /></DecoRow>      단계 고르기(작게 · 보통 · 크게 같은 것).
  *       <DecoRow label="이름"><DecoText … /></DecoRow>       글자 칸(Enter · 칸 밖을 누르면 적용, Esc 는 그만두기).
+ *       <DecoRow label="주인"><DecoPick … /></DecoRow>       목록에서 하나 고르기(사람처럼 수가 늘어나는 것).
  *       <DecoActions>…단추들…</DecoActions>
  *     </DecoPicked>
  *     <DecoFold label="무늬" name="나무 널" …>…</DecoFold>   평소에는 한 줄로 접어 두는 묶음.
@@ -244,6 +245,37 @@ export function DecoText({ label, value, max, placeholder, onCommit }: {
         }}
       />
     </span>
+  );
+}
+
+export interface DecoPickOption { value: string; name: string }
+
+/** 닫힌 목록의 값을 그 자리에서 바꾸는 키(글자 하나를 치는 것도 그렇다 — 그 글자로 시작하는 줄로 간다). */
+const LIST_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter', ' '];
+
+/**
+ * 목록에서 하나 고르기(자리의 주인). 바깥의 DecoRow 가 이름을 보이고, 이름표(label)는 화면 읽기용이다.
+ * 닫힌 목록에서 방향키나 글자를 누르면 본디 값이 한 줄씩 바로 바뀐다 — 지나가는 사람마다 자리의 주인이 바뀌고 그 사람이 앉던 자리가
+ * 비워진다. 그래서 그 키들은 목록을 펼치기만 하고, 펼친 목록에서 고른 하나만 적용한다(onPick 은 한 번).
+ */
+export function DecoPick({ label, value, options, onPick }: {
+  label: string; value: string; options: readonly DecoPickOption[]; onPick: (value: string) => void;
+}) {
+  const settle = useContext(OfficeSettleContext), keyed = useRef(false);
+  return (
+    <select
+      className="office-deco-select" aria-label={label} value={value}
+      onPointerDown={() => { keyed.current = false; }}
+      onKeyDown={(event) => {
+        keyed.current = true;
+        if (event.ctrlKey || event.metaKey || event.altKey || (event.key.length > 1 && !LIST_KEYS.includes(event.key))) return;
+        event.preventDefault();
+        try { event.currentTarget.showPicker(); } catch { /* 펼칠 수 없으면 값을 그대로 둔다(마우스 · Alt+↓ 로 펼친다) */ }
+      }}
+      onChange={(event) => { onPick(event.currentTarget.value); if (!keyed.current) settle(); }}
+    >
+      {options.map((option) => <option key={option.value} value={option.value}>{option.name}</option>)}
+    </select>
   );
 }
 

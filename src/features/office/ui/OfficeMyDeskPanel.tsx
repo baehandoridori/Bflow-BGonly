@@ -163,13 +163,15 @@ export interface OfficeMyDeskPanelProps {
   artNote: string;
   /**
    * 이 계정이 배치를 꾸밀 수 있는지. 패널을 여는 데에는 쓰지 않는다 — 내 자리나 책상이 없을 때의 안내 글만 달라진다
-   * (꾸밀 수 있으면 '꾸미기에서 내 자리를 정하세요', 아니면 '자리가 정해지면').
+   * (꾸밀 수 있으면 '꾸미기에서 내 자리를 정하세요', 아니면 '내 자리가 정해지면').
    */
   canDecorate: boolean;
+  /** 내 책상이 같이 보는 사람들에게도 보이는지 — 맨 아래의 안내 글만 달라진다(손님이면 늘 참, 주인이면 사무실을 올린 뒤). */
+  shared?: boolean;
   onClose: () => void;
 }
 
-export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, onClose }: OfficeMyDeskPanelProps) {
+export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate, shared = false, onClose }: OfficeMyDeskPanelProps) {
   const { layout, mySeat } = useSyncExternalStore(deco.subscribe, () => deco.getState().deco);
   const mine = useSyncExternalStore(desk.subscribe, desk.getState);
   const { deskArts, rev } = useSyncExternalStore(art.subscribe, art.getState);
@@ -298,7 +300,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
           {head}
           <p className="office-mydesk-none">
             {!mySeat
-              ? (canDecorate ? '내 자리가 아직 없어요. 꾸미기에서 의자를 고르고 ‘내 자리로’를 누르면 그 앞의 책상이 내 책상이 됩니다.' : '내 자리가 아직 없어요. 자리가 정해지면 여기서 책상을 꾸밀 수 있어요.')
+              ? (canDecorate ? '내 자리가 아직 없어요. 꾸미기에서 의자를 고르고 ‘내 자리로’를 누르면 그 앞의 책상이 내 책상이 됩니다.' : '내 자리가 정해지면 책상을 꾸밀 수 있어요. 자리는 한솔이 정해 줘요.')
               : (canDecorate ? '내 자리 앞에 책상이 없어요. 꾸미기에서 의자가 책상을 바라보게 놓으면 그 책상이 내 책상이 됩니다.' : '내 자리 앞에 책상이 없어요. 책상이 놓이면 여기서 꾸밀 수 있어요.')}
           </p>
           {count > 0 && <DecoHelp>올려 둔 소품 {count}개는 그대로 있어요. 내 책상이 생기면 다시 보입니다.</DecoHelp>}
@@ -398,7 +400,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         {artNote && <p className="office-deco-note" role="alert">{artNote}</p>}
-        <DecoHelp>16×16점으로 그려 책상에 세워 둡니다. 내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.</DecoHelp>
+        <DecoHelp>16×16점으로 그려 책상에 세워 둡니다. {shared ? '내 책상은 같이 보는 사람들에게도 보입니다.' : '내 책상은 이 PC에 저장되고, 아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
       </DecoGroup>
     </aside>
   );

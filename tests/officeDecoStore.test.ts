@@ -5,7 +5,7 @@ import { DEFAULT_OFFICE_LAYOUT, DEFAULT_OFFICE_MY_SEAT, OFFICE_MAX_PROPS, office
 import type { OfficeLayout } from '../src/shared/officeLayout.ts';
 import { OFFICE_SEAT_SET, officeDecoRoomIndex, officeDefaultDeco } from '../src/features/office/domain/officeDeco.ts';
 import type { OfficeDeco } from '../src/features/office/domain/officeDeco.ts';
-import { OFFICE_FLOOR_MODE_HINTS, OFFICE_TOOL_HINTS, OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
+import { OFFICE_FLOOR_MODE_HINTS, OFFICE_TOOL_HINTS, OfficeDecoStore, officeRoWord } from '../src/features/office/domain/officeDecoStore.ts';
 import { officeFloorSecond, officeFloorSecondOf } from '../src/features/office/domain/officeFloorArt.ts';
 import { officeFurniture } from '../src/features/office/domain/officeFurniture.ts';
 import { officeHits, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
@@ -1095,4 +1095,77 @@ test('a tile being drawn remembers its room by id: when a room before it is lift
   const gone = editor.indexOf('} else if (place && !blank && tile) {'), placed = editor.indexOf('store.choose(id)');
   assert.ok(gone > 0 && gone < placed, 'the "room is gone" branch comes before the one that picks the drawing to be placed');
   assert.doesNotMatch(editor.slice(gone, editor.indexOf('} else if (place && !blank) {', gone)), /setRoomPattern|choose\(/);
+});
+
+// ─── seats that belong to somebody (seen together) ───
+
+/** A few seats without owners and my seat in the old field, opened by me. */
+function seated(canEdit = true, mySeat: string | null = 'p-2') {
+  const props = [{ id: 'p-1', kind: 'chair', x: 2, z: 2, rot: 0 as const }, { id: 'p-2', kind: 'chair', x: 5, z: 2, rot: 0 as const }, { id: 'p-3', kind: 'stool', x: 8, z: 2, rot: 0 as const }];
+  const saved: OfficeDeco[] = [], store = new OfficeDecoStore({ initial: { layout: { ...empty, props }, mySeat }, canEdit, me: 'me', onCommit: (deco) => { saved.push(deco); } });
+  store.setOn(true);
+  const owners = () => store.getState().deco.layout.props.map((prop) => prop.seat?.owner ?? null);
+  return { store, saved, owners, mine: () => store.getState().deco.mySeat, says: () => store.getState().edit.message };
+}
+
+test('opening fills my old seat in without saving; giving a seat away is one step of undo and moves nobody else', () => {
+  const { store, saved, owners, mine, says } = seated();
+  assert.deepEqual([owners(), mine(), saved.length, store.getState().canUndo], [[null, 'me', null], 'p-2', 0, false]);
+  assert.equal(store.setSeatOwner('p-1', 'u-2', '김철'), true);
+  assert.deepEqual([owners(), mine(), saved.length, says()], [['u-2', 'me', null], 'p-2', 1, '이 자리의 주인을 김철로 정했어요.']);
+  // my own seat to somebody else: I have none. One undo brings both back as they were.
+  store.setSeatOwner('p-2', 'u-2', '김철');
+  assert.deepEqual([owners(), mine()], [[null, 'u-2', null], null]);
+  store.undo();
+  assert.deepEqual([owners(), mine(), saved.at(-1)!.mySeat], [['u-2', 'me', null], 'p-2', 'p-2']);
+  store.redo();
+  assert.deepEqual([owners(), mine(), saved.at(-1)!.mySeat], [[null, 'u-2', null], null, null]);
+  store.setSeatOwner('p-2', null);
+  assert.deepEqual([owners(), says()], [[null, null, null], '이 자리의 주인을 비웠어요.']);
+  const count = saved.length;
+  assert.deepEqual([store.setSeatOwner('p-2', null), store.setSeatOwner('p-9', 'u-2'), saved.length], [false, false, count]);
+  store.setOn(false);
+  assert.equal(store.setSeatOwner('p-2', 'u-2'), false, 'only while decorating');
+});
+
+test('"my seat" is a shortcut for owning the chair; a copy of a chair belongs to nobody, and a chair taken away leaves its owner without one', () => {
+  const { store, owners, mine, says } = seated();
+  store.pointerDown({ x: 8.5, z: 2.5 }); store.pointerUp();
+  store.makeMine();
+  assert.deepEqual([owners(), mine(), says()], [[null, null, 'me'], 'p-3', '이 스툴을 내 자리로 정했어요.']);
+  store.duplicateSelected();
+  store.pointerMove({ x: 11, z: 6 }); store.pointerDown({ x: 11, z: 6 }); store.pointerUp();
+  assert.deepEqual([owners(), mine()], [[null, null, 'me', null], 'p-3'], 'the copy is nobody\'s');
+  store.setOn(false); store.setOn(true);
+  store.pointerDown({ x: 8.5, z: 2.5 }); store.pointerUp();
+  assert.equal(store.getState().edit.selectedId, 'p-3');
+  store.removeSelected();
+  assert.deepEqual([owners(), mine()], [[null, null, null], null]);
+  store.undo();
+  assert.deepEqual([owners(), mine()], [[null, null, 'me', null], 'p-3']);
+});
+
+test('a layout that came from elsewhere says itself where I sit; somebody who may not decorate is never written in', () => {
+  const guest = seated(false);
+  assert.deepEqual([guest.owners(), guest.mine()], [[null, null, null], null], 'the old field is not a seat, and nothing is filled in');
+  const { layout } = guest.store.getState().deco;
+  guest.store.replace({ layout: { ...layout, props: layout.props.map((prop) => (prop.id === 'p-3' ? { ...prop, seat: { owner: 'me' } } : prop)) }, mySeat: null });
+  assert.equal(guest.mine(), 'p-3');
+  // back to the first layout: its chair is mine, and pressing it when it is already that adds no step
+  const first = new OfficeDecoStore({ initial: officeDefaultDeco(), canEdit: true, me: 'me' });
+  first.setOn(true);
+  first.reset();
+  assert.deepEqual([first.getState().canUndo, first.getState().deco.mySeat], [false, DEFAULT_OFFICE_MY_SEAT]);
+  const owner = seated();
+  owner.store.reset();
+  assert.equal(owner.mine(), DEFAULT_OFFICE_MY_SEAT);
+  // without an account (a build that is not seen together) the old field is all there is, and no owner is written
+  const alone = new OfficeDecoStore({ initial: { layout, mySeat: 'p-1' }, canEdit: true });
+  alone.setOn(true);
+  alone.pointerDown({ x: 5.5, z: 2.5 }); alone.pointerUp(); alone.makeMine();
+  assert.deepEqual([alone.getState().deco.mySeat, alone.getState().deco.layout.props.some((prop) => prop.seat)], ['p-2', false]);
+});
+
+test('the little word after a name: 로 after a vowel or ㄹ, 으로 after other consonants, both when nobody can tell', () => {
+  assert.deepEqual(['한솔', '가나', '김철', '박윤', '정민 ', 'Kim', '', '7'].map(officeRoWord), ['로', '로', '로', '으로', '으로', '(으)로', '(으)로', '(으)로']);
 });
