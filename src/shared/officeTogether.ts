@@ -44,6 +44,8 @@ export interface OfficeAccess {
   allowed: boolean; owner: boolean; live: boolean;
   /** 이 앱이 함께 보는 사무실에 저장해도 되는지. 메인이 채운다(개발 실행은 거짓). */
   canSave: boolean;
+  /** 서버에 닿지 못해 live 를 꺼 둔 답이다. 메인이 그때만 채우고, 다시 닿으면 칸이 사라진다 — 화면이 '끔'과 '닿지 못함'을 가린다. */
+  offline?: true;
   /** 서버 배치의 번호. 0 이면 아직 올린 적이 없다(주인만 이 값을 본다). */
   version: number; savedAt: string | null;
   /** 들어올 수 있는 사람의 계정 id(주인 포함). 받는 쪽 검사와 '보이는 사람' 체크가 이것을 본다. */
@@ -54,7 +56,7 @@ export const OFFICE_ACCESS_CLOSED: OfficeAccess = Object.freeze({
   allowed: false, owner: false, live: false, canSave: false, version: 0, savedAt: null, people: Object.freeze([]) as readonly string[],
 });
 /** 서버가 준 출입의 답. 방 이름(room)은 메인만 쥔다 — 화면으로 보내지 않는다. */
-export type OfficeAccessAnswer = Omit<OfficeAccess, 'canSave'> & { room: string };
+export type OfficeAccessAnswer = Omit<OfficeAccess, 'canSave' | 'offline'> & { room: string };
 
 /** 서버의 답을 출입으로 읽는다. 모양이 어긋나면 닫힘이다(명단 밖의 답 `{"allowed": false}` 도 같은 닫힘). */
 export function readOfficeAccess(value: unknown): OfficeAccessAnswer {

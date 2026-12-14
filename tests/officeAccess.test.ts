@@ -105,11 +105,12 @@ test('같은 답이면 알리지 않고 같은 객체다: 지켜보는 화면이
   assert.equal(getOfficeGrant(), first);
   assert.equal(officeTrialUserIds(), ids);
   // 칸 하나라도 다르면 알린다 — 그래도 사람이 그대로면 문의 목록은 같은 배열이다(메뉴와 화면은 이것만 지켜본다)
-  const changes: Partial<OfficeAccess>[] = [{ live: true }, { version: 4 }, { savedAt: null }, { canSave: false }, { owner: true }, { people: [hansol.id] }, { people: [hansol.id, outsider.id] }];
+  const changes: Partial<OfficeAccess>[] = [{ live: true }, { offline: true }, { version: 4 }, { savedAt: null }, { canSave: false }, { owner: true }, { people: [hansol.id] }, { people: [hansol.id, outsider.id] }];
   for (const [i, more] of changes.entries()) {
     setOfficeGrant({ userId: guest.id, access: openAccess(more) });
-    assert.equal(told, 2 + i, JSON.stringify(more));
+    assert.equal(told, 2 + 2 * i, JSON.stringify(more));
     assert.equal(officeTrialUserIds(), ids);
+    setOfficeGrant({ userId: guest.id, access: openAccess() }); // 늘 한 칸만 다르게
   }
   // 닫히면 늘 같은 빈 배열로 돌아간다. 닫힌 답에서 비우는 것은 문에는 같은 값이다.
   setOfficeGrant({ userId: guest.id, access: OFFICE_ACCESS_CLOSED });

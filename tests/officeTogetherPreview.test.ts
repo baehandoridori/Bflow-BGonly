@@ -3,18 +3,20 @@
  * - 가짜 서버: 진짜 서버 글과 **같은 표**(tests/fixtures/office/together-cases.ts)를 하나도 빠짐없이 통과하는지, 두 창이 같은 순간에 저장하면 하나만 이기는지,
  *   저장 공간이 가득 차면 조용히 잃지 않고 알리는지.
  * - 가짜 메인(다리): 방 이름이 화면으로 가지 않는지, 출입을 기억하는지, 실패를 어떻게 읽는지, 이 PC 의 파일 몫과 시험 손잡이.
+ * - 가짜 실시간 채널: 두 창이 서로의 드나듦과 움직임을 보는지(예산과 검사는 진짜와 같은 클래스라 tests/officeLive.test.ts 가 본다).
  * 창은 저장소 · 잠금 · 채널을 나눠 쓰는 두 인스턴스로 흉내 낸다.
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import { build } from 'esbuild';
 import {
-  OFFICE_SAVED_AT_PREVIEW_KEY, OFFICE_SYNC_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_CHANNEL, OFFICE_TOGETHER_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_LOCK,
+  OFFICE_LIVE_PREVIEW_CHANNEL, OFFICE_SAVED_AT_PREVIEW_KEY, OFFICE_SYNC_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_CHANNEL, OFFICE_TOGETHER_PREVIEW_KEY, OFFICE_TOGETHER_PREVIEW_LOCK,
   createOfficeTogetherBridge, createOfficeTogetherPreview, stampPreviewOfficeSavedAt,
 } from '../src/mocks/officeTogetherPreview.ts';
 import type { OfficeTogetherPreview, OfficeTogetherSignal } from '../src/mocks/officeTogetherPreview.ts';
 import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY, writePreviewOfficeArt, writePreviewOfficeLayout } from '../src/mocks/officePreviewStore.ts';
+import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
 import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
 import { togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
@@ -24,7 +26,8 @@ const people: TogetherPeople = { owner: { id: '1', name: '배한솔' }, alice: {
 
 /** 같은 브라우저의 창들이 나눠 쓰는 것: 저장소(한도를 좁힐 수 있다) · 잠금 · 채널 · 시계 · 사용자. */
 function browser() {
-  const values = new Map<string, string>(), posted: unknown[] = [], channels = new Set<{ hear?: (event: { data: unknown }) => void }>(), locked: string[] = [];
+  type End = { hear?: (event: { data: unknown }) => void };
+  const values = new Map<string, string>(), posted: unknown[] = [], channels = new Set<End>(), rooms = new Map<string, Set<End>>(), locked: string[] = [];
   let tail: Promise<unknown> = Promise.resolve();
   const world = {
     values, posted, locked, room: Infinity, broken: false, clock: Date.UTC(2026, 11, 14, 3), users: Object.values(people),
@@ -48,13 +51,24 @@ function browser() {
         addEventListener(_type: 'message', hear: (event: { data: unknown }) => void) { self.hear = hear; },
       };
     },
+    /** 방 이름 → 지금 열려 있는 실시간 채널들. */
+    rooms,
+    openLive: (name: string) => {
+      const self: End = {}, ends = rooms.get(name) ?? rooms.set(name, new Set()).get(name)!;
+      ends.add(self);
+      return {
+        postMessage(message: unknown) { if (ends.has(self)) for (const other of [...ends]) if (other !== self) other.hear?.({ data: structuredClone(message) }); },
+        addEventListener(_type: 'message', hear: (event: { data: unknown }) => void) { self.hear = hear; },
+        close() { ends.delete(self); },
+      };
+    },
     server: () => createOfficeTogetherPreview({ users: () => world.users, storage: () => world.storage, locks: world.locks, openChannel: world.openChannel, now: () => world.clock }),
     /** 창 하나: 로그인한 계정과 다리. 로그인을 바꾸면 앞의 세션은 끝난다. */
-    window(id: string | null) {
+    window(id: string | null, online: string[] = []) {
       let me = id, epoch = 0;
-      const changes: OfficeAccess[] = [];
+      const changes: OfficeAccess[] = [], live: OfficeLiveEvent[] = [];
       const { api, handle } = createOfficeTogetherBridge({
-        server: world.server(), storage: () => world.storage, now: () => world.clock,
+        server: world.server(), storage: () => world.storage, now: () => world.clock, openLive: world.openLive, online: () => online,
         session: (as) => {
           if (me === null) throw new Error('로그인이 필요합니다.');
           if (as !== undefined && as !== me) throw new Error('다른 계정');
@@ -62,7 +76,8 @@ function browser() {
           return { actor: { id: me }, assertCurrent() { if (mine !== epoch) throw new Error('세션이 바뀌었다'); } };
         },
       });
-      return { api, handle, changes, listen: () => api.onOfficeAccessChanged((access) => changes.push(access)), login(next: string | null) { me = next; epoch++; } };
+      api.onOfficeLive((event) => live.push(event));
+      return { api, handle, changes, live, listen: () => api.onOfficeAccessChanged((access) => changes.push(access)), login(next: string | null) { me = next; epoch++; } };
     },
   };
   return world;
@@ -311,7 +326,7 @@ test('손잡이 offline: 볼 수 있나는 마지막 답 그대로, 실시간만
   value(await b.api.officeAccessGet());
   b.handle.offline(true);
   assert.equal(why(await b.api.officeChatRead(0, '2')), 'offline');
-  assert.deepEqual((({ allowed, live }) => [allowed, live])(value(await b.api.officeAccessGet(true))), [true, false]);
+  assert.deepEqual((({ allowed, live, offline }) => [allowed, live, offline])(value(await b.api.officeAccessGet(true))), [true, false, true]);
   const asked = b.handle.calls().access;
   await a.api.officeAccessSetViewer('2', false);
   await settle();
@@ -336,7 +351,7 @@ test('다리: 저장의 답 하나를 잃으면 실시간이 잠깐 꺼지고, �
   page.handle.loseNextAnswer();
   assert.equal(why(await page.api.officeMeSave('desk', { items: [] }, '1')), 'offline');
   assert.equal(why(await page.api.officeSceneSave(save({ expected: 9, layout: togetherLayout(2) }), '1')), 'conflict', '충돌도 서버에 닿은 답이다');
-  assert.deepEqual(page.changes.map(({ allowed, live }) => [allowed, live]), [[true, false], [true, true]]);
+  assert.deepEqual(page.changes.map(({ allowed, live, offline }) => [allowed, live, offline]), [[true, false, true], [true, true, undefined]]);
 });
 
 test('손잡이 notReady · deny · signOut: 그 까닭으로 답하고 화면에는 닫힘을 알린다 · 풀면 돌아온다', async () => {
@@ -444,6 +459,92 @@ test('배치를 고친 때: 쓸 때마다 적고, 배치가 없으면 null 이�
   assert.deepEqual([world.values.has(`${OFFICE_SAVED_AT_PREVIEW_KEY}1`), await page.api.officeLayoutSavedAt('1')], [false, null]);
 });
 
+// ─── 가짜 실시간 채널 ───
+
+const at = (x: number): OfficeLiveMove => ({ v: 1, x, z: 0, k: 's', d: 'D' }), go = (x: number): OfficeLiveMove => ({ v: 1, x, z: 0, k: 'g', i: [1, 0] });
+const seen = (live: OfficeLiveEvent[]) => (live.filter((event) => event.t === 'here').at(-1)?.people ?? []).map(({ u, at: { x } }) => [u, x]);
+const last = <T extends OfficeLiveEvent['t']>(live: OfficeLiveEvent[], t: T) => live.filter((event) => event.t === t).at(-1) as Extract<OfficeLiveEvent, { t: T }> | undefined;
+/** 한솔(1)과 장삐쭈(2)가 사무실을 보고 있는 두 창. pass 는 두 시계를 함께 보낸다. */
+const together = (title: string, body: (world: ReturnType<typeof browser>, a: ReturnType<ReturnType<typeof browser>['window']>, b: typeof a, pass: (ms: number) => Promise<void>) => Promise<void>) => test(title, async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const world = browser(), a = world.window('1', ['2', '3', '9']), b = world.window('2');
+  const pass = async (ms: number) => { for (; ms > 0; ms -= 100) { world.clock += 100; mock.timers.tick(100); await settle(); } };
+  try {
+    value(await a.api.officeSceneSave(save(), '1'));
+    value(await a.api.officeAccessSetViewer('2', true));
+    value(await a.api.officeAccessGet());
+    value(await b.api.officeAccessGet());
+    a.listen(); b.listen();
+    await a.api.officeLiveWatch(true, at(1));
+    await b.api.officeLiveWatch(true, at(2));
+    await body(world, a, b, pass);
+  } finally { mock.timers.reset(); }
+});
+
+together('두 창이 서로를 본다: 올려 둔 자리 · 움직임 · 나감 · 명단과 겹치는 켜 둔 사람', async (world, a, b, pass) => {
+  assert.deepEqual([seen(a.live), seen(b.live)], [[['2', 2]], [['1', 1]]]);
+  assert.deepEqual(last(a.live, 'status'), { t: 'status', on: true, pace: 'normal' });
+  assert.deepEqual(last(a.live, 'online'), { t: 'online', ids: ['2'] }, '명단 밖은 빠진다');
+  a.api.officeLiveMove(go(3));
+  a.api.officeLiveMove({ ...go(4), v: 2 } as never);
+  assert.deepEqual(b.live.at(-1), { t: 'move', s: (last(b.live, 'here')!.people[0]).s, move: go(3) });
+  await pass(20_000);
+  assert.equal(seen(b.live).length, 1, '가만히 있어도 사라지지 않는다');
+  await b.api.officeLiveWatch(false, null);
+  assert.deepEqual([seen(a.live), last(b.live, 'status')!.on], [[], false]);
+  // 다시 오면 그 사이 움직인 자리를 알려 준다
+  await b.api.officeLiveWatch(true, at(2));
+  assert.deepEqual(seen(b.live), [['1', 1]]);
+  await pass(700);
+  assert.deepEqual(b.live.at(-1), { t: 'move', s: (last(b.live, 'here')!.people[0]).s, move: go(3) });
+  const meter = (await a.api.officeLiveMeter())!;
+  assert.deepEqual([meter.on, meter.here, meter.sent, meter.billed, meter.budget, meter.requestBudget], [true, ['1', '2'], 2, 4, 10_000, 3000]);
+  assert.equal(meter.requests, Object.values(a.handle.calls()).reduce((sum, n) => sum + n, 0));
+  assert.deepEqual([...world.rooms.keys()].map((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)), [true]);
+  const room = [...world.rooms.keys()][0].slice(OFFICE_LIVE_PREVIEW_CHANNEL.length);
+  assert.equal(JSON.stringify([a.live, b.live, meter]).includes(room), false, '화면으로 가는 것에 방 이름이 없다');
+});
+
+together('신호 · 명단에서 빠짐 · 끄고 켜기: 옛 방에서 나와 새 방으로 옮긴다', async (world, a, b) => {
+  value(await a.api.officeChatSend(randomUUID(), '안녕', '1'));
+  assert.deepEqual(last(b.live, 'signal'), { t: 'signal', what: 'chat' });
+  value(await a.api.officeAccessSetViewer('2', false));
+  await settle();
+  assert.deepEqual([last(b.live, 'status')!.on, seen(a.live), last(a.live, 'status')!.on], [false, [], true]);
+  const open = () => [...world.rooms].filter(([, ends]) => ends.size > 0).map(([, ends]) => ends.size);
+  assert.deepEqual([world.rooms.size, open()], [2, [1]]);
+  // 화면은 그대로인 채 다시 들어오면(방 이름만 새것) 같은 방에서 만난다
+  value(await a.api.officeAccessSetViewer('2', true));
+  await settle();
+  assert.deepEqual([open(), seen(a.live), seen(b.live)], [[2], [['2', 2]], [['1', 1]]]);
+  value(await a.api.officeAccessSetLive(false));
+  await settle();
+  assert.deepEqual([open(), last(a.live, 'online')!.ids, last(b.live, 'status')!.on], [[], [], false]);
+  value(await a.api.officeAccessSetLive(true));
+  await settle();
+  assert.deepEqual(open(), [2]);
+});
+
+together('끊김 흉내(cutLive)는 10초 뒤 스스로 다시 붙는다 · 서버에 못 닿으면 나온다 · 말없이 닫힌 창은 5초 뒤 사라진다', async (world, a, b, pass) => {
+  b.handle.cutLive();
+  assert.deepEqual([last(b.live, 'status')!.on, seen(b.live), seen(a.live)], [false, [], []]);
+  await pass(9900);
+  assert.equal(last(b.live, 'status')!.on, false);
+  await pass(100);
+  assert.deepEqual([last(b.live, 'status')!.on, seen(b.live), seen(a.live)], [true, [['1', 1]], [['2', 2]]]);
+  b.handle.offline(true);
+  await b.api.officeChatRead(0, '2');
+  assert.deepEqual([last(b.live, 'status')!.on, seen(a.live)], [false, []]);
+  b.handle.offline(false);
+  await settle();
+  assert.deepEqual(seen(a.live), [['2', 2]]);
+  for (const ends of world.rooms.values()) ends.delete([...ends][1]);
+  await pass(4000);
+  assert.equal(seen(a.live).length, 1);
+  await pass(4000);
+  assert.deepEqual(seen(a.live), []);
+});
+
 // ─── 미리보기의 electronAPI ───
 
 test('미리보기에 걸려 있다: 창 둘에 두 계정으로 로그인하면 두 사람이고, 설치만으로는 저장소도 채널도 건드리지 않는다', async () => {
@@ -457,7 +558,7 @@ test('미리보기에 걸려 있다: 창 둘에 두 계정으로 로그인하면
     addEventListener(type: 'message', hear: (event: { data: unknown }) => void) { this.end.addEventListener(type, hear); }
   }
   const open = () => {
-    const window = { electronAPI: undefined as Api | undefined, location: { protocol: 'http:' }, localStorage: world.storage, __bflowMockOffice: undefined as { state(): unknown; calls(): Record<string, number> } | undefined };
+    const window = { electronAPI: undefined as Api | undefined, location: { protocol: 'http:', search: '?preview=1&officeOnline=2,3' }, localStorage: world.storage, __bflowMockOffice: undefined as { state(): unknown; calls(): Record<string, number> } | undefined };
     const document = { documentElement: { dataset: {} }, createElement: () => ({ width: 0, height: 0, getContext: () => ({ fillStyle: '', font: '', fillRect() {}, fillText() {}, drawImage() {} }), toDataURL: () => 'data:image/webp;base64,UklGRg==' }) };
     const module = { exports: {} as { installDevElectronAPI(): void } };
     new Function('module', 'exports', 'window', 'document', 'navigator', 'Image', 'BroadcastChannel', 'fetch', bundle.outputFiles[0].text)(
@@ -492,6 +593,18 @@ test('미리보기에 걸려 있다: 창 둘에 두 계정으로 로그인하면
   await a.electronAPI.officeArtPut(art);
   assert.ok((a.__bflowMockOffice.state() as { layout: unknown }).layout);
   assert.deepEqual([a.__bflowMockOffice.calls().sceneSave, b.__bflowMockOffice.calls().sceneSave], [1, 0], '횟수는 창마다다');
-  // 실시간은 다음 묶음(B1)이 넣는다. 화면은 없으면 꺼진 것으로 본다.
-  assert.deepEqual(Object.keys(a.electronAPI).filter((name) => /officeLive/i.test(name)), []);
+  // 실시간: 두 창이 같은 방의 채널에서 만나고, 주소의 officeOnline 은 앱만 켜 둔 사람이다.
+  assert.equal(opened.some((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)), false, '보기 전에는 열지 않는다');
+  const live: OfficeLiveEvent[] = [];
+  a.electronAPI.onOfficeLive((event: OfficeLiveEvent) => live.push(event));
+  try {
+    await a.electronAPI.officeLiveWatch(true, at(1));
+    await b.electronAPI.officeLiveWatch(true, at(2));
+    await settle();
+    assert.deepEqual([seen(live), last(live, 'online')!.ids], [[['2', 2]], ['2']]);
+    assert.equal(opened.filter((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)).length, 2);
+  } finally {
+    await a.electronAPI.officeLiveWatch(false, null);
+    await b.electronAPI.officeLiveWatch(false, null);
+  }
 });

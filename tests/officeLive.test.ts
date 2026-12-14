@@ -1,0 +1,405 @@
+/**
+ * 사무실의 실시간 통로 B1 — 규칙 쪽(src/shared/officeLive.ts): 받은 것을 읽는 법, 프레즌스에서 사람 추리기, 받는 양의 묶음, 보내는 예산.
+ * 시계는 가짜다(node:test 의 mock.timers). 채널을 붙이고 떼는 일은 tests/officeLiveMain.test.ts 가 본다.
+ */
+import assert from 'node:assert/strict';
+import test, { mock } from 'node:test';
+import { OFFICE_LIVE, OfficeLiveRoom, officeKoreanDay, officeSteadyClock, officeUsageToday, parseOfficeHello, parseOfficeMove } from '../src/shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeLiveHello, OfficeLiveMove, OfficeLiveUsage } from '../src/shared/officeLive.ts';
+
+const START = Date.parse('2026-12-14T03:00:00Z'); // 한국 시각 낮 12시
+const stand = (x: number, z = 0): OfficeLiveMove => ({ v: 1, x, z, k: 's', d: 'D' });
+const go = (x: number, i: [number, number] = [1, 0]): OfficeLiveMove => ({ v: 1, x, z: 0, k: 'g', i });
+const sit = (p: string): OfficeLiveMove => ({ v: 1, x: 1, z: 2, k: 'c', d: 'U', p });
+const hello = (u: string, over: Partial<OfficeLiveHello> = {}): OfficeLiveHello => ({ v: 1, u, x: 5, z: 6, d: 'L', ...over });
+/** 시간을 보낸다. mock.timers 는 한 번에 간 만큼 시계를 먼저 옮기고 나서 부르므로, 부르는 때의 시각이 맞게 잘게 나눈다. */
+function tick(ms: number): void {
+  const step = ms > 60_000 ? 1000 : 10;
+  for (; ms > step; ms -= step) mock.timers.tick(step);
+  mock.timers.tick(ms);
+}
+/** 접속 이름 여덟 자. */
+const name = (n: number) => `s${String(n).padStart(7, '0')}`;
+
+const PEOPLE = ['me', 'ann', 'bob'];
+/** 방 하나에 붙은 나. others 는 같이 있는 접속들(이름 → 올린 것). */
+function open(others: Record<string, OfficeLiveHello> = {}, options: { usage?: Partial<OfficeLiveUsage>; people?: string[]; random?: number } = {}) {
+  const usage: OfficeLiveUsage = { day: officeKoreanDay(Date.now()), sent: 0, received: 0, billed: 0, requests: 0, ...options.usage };
+  const sent: (OfficeLiveMove & { s: string })[] = [], times: number[] = [], events: OfficeLiveEvent[] = [];
+  const live = new OfficeLiveRoom({
+    me: 'me', usage, random: () => options.random ?? 0.5, event: (event) => events.push(event),
+    out: (payload) => { sent.push(payload); times.push(Date.now()); },
+  });
+  const app = {
+    live, usage, sent, times, events,
+    /** 프레즌스를 바꾼다. 내 것은 늘 함께 있다. */
+    presence(state: Record<string, unknown>) { live.presence({ [name(0)]: [{ ...app.hello, presence_ref: 'r0' }], ...Object.fromEntries(Object.entries(state).map(([s, one]) => [s, [one]])) }); },
+    hello: undefined as unknown as OfficeLiveHello,
+    of: (t: OfficeLiveEvent['t']) => events.filter((event) => event.t === t) as any[],
+    here: () => (app.of('here').at(-1)?.people ?? []).map((person: { s: string }) => person.s) as string[],
+  };
+  live.setPeople(options.people ?? PEOPLE);
+  live.enter(name(0));
+  app.hello = live.hello();
+  app.presence(others);
+  return app;
+}
+const timed = (title: string, body: () => void) => test(title, () => { mock.timers.enable({ apis: ['setTimeout', 'Date'], now: START }); try { body(); } finally { mock.timers.reset(); } });
+
+// ─── 읽기 ───
+
+test('움직임 네 가지를 읽는다: 아는 칸만 남기고 좌표는 소수 둘째 자리까지', () => {
+  const table: [unknown, OfficeLiveMove][] = [
+    [{ v: 1, x: 1.23456, z: -0.001, k: 'g', i: [1, -1], s: 'abcd1234', junk: 'x' }, { v: 1, x: 1.23, z: 0, k: 'g', i: [1, -1] }],
+    [{ v: 1, x: 1088, z: -1088, k: 'p', t: [3.999, 0] }, { v: 1, x: 1088, z: -1088, k: 'p', t: [4, 0] }],
+    [{ v: 1, x: 0, z: 0, k: 's', d: 'L', u: 'me' }, { v: 1, x: 0, z: 0, k: 's', d: 'L' }],
+    [{ v: 1, x: 0, z: 0, k: 'c', d: 'R', p: 'x'.repeat(56) }, { v: 1, x: 0, z: 0, k: 'c', d: 'R', p: 'x'.repeat(56) }],
+  ];
+  for (const [given, expected] of table) assert.deepEqual(parseOfficeMove(given), expected);
+  assert.equal(JSON.stringify(parseOfficeMove({ v: 1, x: -0.001, z: 0, k: 'g', i: [-0, 0] })), '{"v":1,"x":0,"z":0,"k":"g","i":[0,0]}');
+});
+
+test('움직임의 검사 목록: 한 줄이라도 어긋나면 버린다', () => {
+  const good = { v: 1, x: 1, z: 2, k: 's', d: 'D' };
+  assert.ok(parseOfficeMove(good));
+  const bad: [string, unknown][] = [
+    ['값이 아님', null], ['배열', [good]], ['글', JSON.stringify(good)], ['다른 버전', { ...good, v: 2 }], ['버전 없음', { ...good, v: undefined }],
+    ['모르는 종류', { ...good, k: 'z' }], ['종류 없음', { ...good, k: undefined }],
+    ['x 가 수가 아님', { ...good, x: '1' }], ['NaN', { ...good, x: Number.NaN }], ['끝없음', { ...good, z: Infinity }], ['너무 멂', { ...good, x: 1088.01 }], ['너무 멂', { ...good, z: -1089 }],
+    ['모르는 쪽', { ...good, d: 'X' }], ['쪽 없음', { ...good, d: undefined }],
+    ['방향 하나', { ...good, k: 'g', i: [1] }], ['방향 셋', { ...good, k: 'g', i: [1, 0, 0] }], ['방향이 소수', { ...good, k: 'g', i: [0.5, 0] }], ['방향이 2', { ...good, k: 'g', i: [2, 0] }], ['방향 없음', { ...good, k: 'g' }],
+    ['목적지가 너무 멂', { ...good, k: 'p', t: [0, 5000] }], ['목적지가 글', { ...good, k: 'p', t: ['0', 0] }], ['목적지 없음', { ...good, k: 'p' }],
+    ['자리 id 없음', { ...good, k: 'c' }], ['빈 자리 id', { ...good, k: 'c', p: '' }], ['긴 자리 id', { ...good, k: 'c', p: 'x'.repeat(57) }], ['자리 id 가 수', { ...good, k: 'c', p: 7 }],
+  ];
+  for (const [what, value] of bad) assert.equal(parseOfficeMove(value), null, what);
+});
+
+test('프레즌스에 올라온 것: 누구 · 어디 · 앉은 자리만 읽는다', () => {
+  assert.deepEqual(parseOfficeHello({ ...hello('ann'), presence_ref: 'r', x: 1.005, name: '이름' }), hello('ann', { x: 1 }));
+  assert.deepEqual(parseOfficeHello(hello('ann', { c: 'seat-1' })), hello('ann', { c: 'seat-1' }));
+  for (const [what, value] of [
+    ['다른 버전', { ...hello('ann'), v: 2 }], ['누구인지 없음', { ...hello('ann'), u: '' }], ['누구인지가 수', { ...hello('ann'), u: 3 }], ['쪽 없음', { ...hello('ann'), d: 'Z' }],
+    ['너무 멂', hello('ann', { x: 1089 })], ['긴 자리', hello('ann', { c: 'x'.repeat(57) })], ['값이 아님', null],
+  ] as [string, unknown][]) assert.equal(parseOfficeHello(value), null, what);
+});
+
+test('간격을 재는 시계는 뒤로 가지 않고, 하루의 수는 한국의 자정에 0이 된다', () => {
+  let now = 1000;
+  const clock = officeSteadyClock(() => now), seen = [clock()];
+  for (const at of [1500, 400, 900]) { now = at; seen.push(clock()); }
+  assert.deepEqual(seen, [1000, 1500, 1500, 2000]);
+  const usage = { day: '2026-12-14', sent: 1, received: 2, billed: 3, requests: 4 }, midnight = Date.parse('2026-12-14T15:00:00Z');
+  assert.equal(officeUsageToday(usage, midnight - 1), usage);
+  assert.equal(usage.billed, 3);
+  assert.equal(officeUsageToday(usage, midnight), usage, '같은 객체를 고친다 — 함께 쥔 쪽이 같은 수를 본다');
+  assert.deepEqual(usage, { day: '2026-12-15', sent: 0, received: 0, billed: 0, requests: 0 });
+});
+
+// ─── 누가 있나 ───
+
+timed('들어온 사람: 나를 뺀 전부를 올려 둔 자리와 함께 알린다 — 달라졌을 때만', () => {
+  const app = open({ [name(1)]: hello('ann'), [name(2)]: hello('bob', { c: 'sofa-1' }) });
+  assert.deepEqual(app.events.map((event) => event.t), ['status', 'here']);
+  assert.deepEqual(app.of('status'), [{ t: 'status', on: true, pace: 'normal' }]);
+  assert.deepEqual(app.of('here')[0].people, [
+    { s: name(1), u: 'ann', at: { v: 1, x: 5, z: 6, k: 's', d: 'L' } }, { s: name(2), u: 'bob', at: { v: 1, x: 5, z: 6, k: 'c', d: 'L', p: 'sofa-1' } },
+  ]);
+  app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob', { c: 'sofa-1' }) });
+  assert.equal(app.of('here').length, 1, '같은 사람들이면 또 알리지 않는다');
+  // 그 뒤로 움직인 사람은 그 자리로 알려 준다(올려 둔 자리는 들어올 때의 것이다)
+  app.live.message({ ...go(9), s: name(1) });
+  app.presence({ [name(1)]: hello('ann') });
+  assert.deepEqual(app.of('here').at(-1).people, [{ s: name(1), u: 'ann', at: go(9) }]);
+  app.presence({});
+  assert.deepEqual(app.here(), []);
+});
+
+timed('프레즌스의 검사 목록: 명단 밖 · 이상한 이름 · 어긋난 것 · 너무 큰 것은 없는 사람이다', () => {
+  const app = open({
+    [name(1)]: hello('ann'), [name(2)]: hello('stranger'), 'short': hello('bob'), 'nine-char': hello('bob'), [name(3)]: { ...hello('bob'), v: 2 },
+    [name(4)]: hello('bob', { x: 5000 }), [name(5)]: { ...hello('bob'), junk: '가'.repeat(600) }, [name(6)]: null,
+  });
+  assert.deepEqual(app.here(), [name(1)]);
+  app.live.presence({ [name(0)]: [app.hello], [name(1)]: 'x', [name(2)]: [] });
+  assert.deepEqual(app.here(), [], '모양이 어긋난 줄은 그 줄만 버린다');
+  app.live.presence(null);
+  assert.deepEqual(app.here(), []);
+});
+
+timed('양의 묶음: 한 사람의 접속은 둘, 모두 합쳐 마흔(나 포함) — 이미 보이던 접속이 먼저다', () => {
+  const app = open({ [name(5)]: hello('ann'), [name(6)]: hello('ann'), [name(7)]: hello('ann') });
+  assert.deepEqual(app.here(), [name(5), name(6)]);
+  app.presence({ [name(1)]: hello('ann'), [name(5)]: hello('ann'), [name(6)]: hello('ann') });
+  assert.deepEqual(app.here(), [name(5), name(6)]);
+  const crowd = Array.from({ length: 60 }, (_, i) => `p${i}`);
+  const full = open(Object.fromEntries(crowd.map((id, i) => [name(i + 1), hello(id)])), { people: ['me', ...crowd] });
+  assert.equal(full.here().length, 39);
+});
+
+timed('같은 계정 두 PC: 내 다른 PC 는 화면에 안 나오지만 보는 접속으로는 센다 · 사람 수는 계정으로 센다', () => {
+  const app = open({ [name(1)]: hello('me'), [name(2)]: hello('me'), [name(3)]: hello('ann'), [name(4)]: hello('ann') });
+  assert.deepEqual(app.here(), [name(3), name(4)]);
+  assert.deepEqual(app.live.meter().here, ['me', 'ann']);
+  app.live.message({ ...go(1), s: name(1) });
+  assert.equal(app.of('move').length, 0);
+  app.live.send(stand(3));
+  assert.equal(app.usage.billed, 4, '나 + 내 다른 PC 하나 + 앤의 둘');
+});
+
+timed('명단이 바뀌면 지금 보이는 사람들을 다시 거른다', () => {
+  const app = open({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
+  app.live.setPeople(['me', 'bob']);
+  assert.deepEqual(app.here(), [name(2)]);
+  app.live.message({ ...go(1), s: name(1) });
+  assert.equal(app.of('move').length, 0, '빠진 사람의 움직임은 듣지 않는다');
+  app.live.setPeople(['bob', 'me']);
+  assert.equal(app.of('here').length, 2, '차례만 바뀐 명단은 같은 명단이다');
+  app.live.setPeople(PEOPLE);
+  assert.deepEqual(app.here().sort(), [name(1), name(2)], '다시 들이면 프레즌스를 새로 기다리지 않고 보인다');
+});
+
+// ─── 받은 움직임 ───
+
+timed('받은 움직임: 프레즌스에 있는 접속의 바른 것만 화면에 준다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  app.live.message({ ...go(2), s: name(1), u: 'bob' });
+  assert.deepEqual(app.of('move'), [{ t: 'move', s: name(1), move: go(2) }]);
+  for (const [what, raw] of [
+    ['모르는 접속', { ...go(3), s: name(2) }], ['이름 없음', go(3)], ['이름이 수', { ...go(3), s: 7 }], ['내 것', { ...go(3), s: name(0) }], ['어긋난 모양', { ...go(3), s: name(1), v: 2 }],
+    ['1,500바이트 초과', { ...go(3), s: name(1), junk: '가'.repeat(500) }], ['값이 아님', 'x'], ['없음', undefined],
+  ] as [string, unknown][]) {
+    app.live.message(raw);
+    assert.equal(app.of('move').length, 1, what);
+  }
+  assert.equal(app.usage.received, 9, '버린 것도 온 것이라 센다');
+  app.live.leave();
+  app.live.message({ ...go(4), s: name(1) });
+  assert.equal(app.usage.received, 9, '떨어진 뒤의 것은 온 것이 아니다');
+});
+
+timed('받는 양: 한 접속은 1초에 12건, 모두 합쳐 1초에 100건', () => {
+  const crowd = Array.from({ length: 12 }, (_, i) => `p${i}`);
+  const app = open(Object.fromEntries(crowd.map((id, i) => [name(i + 1), hello(id)])), { people: ['me', ...crowd] });
+  for (let i = 0; i < 50; i++) app.live.message({ ...go(i), s: name(1) });
+  assert.equal(app.of('move').length, 12);
+  for (let i = 0; i < 12; i++) for (let s = 2; s <= 12; s++) app.live.message({ ...go(i), s: name(s) });
+  assert.equal(app.of('move').length, 100, '제 몫을 넘겨 버려진 38건은 전체의 양을 쓰지 않는다');
+  tick(999);
+  app.live.message({ ...go(1), s: name(1) });
+  assert.equal(app.of('move').length, 100);
+  tick(1);
+  app.live.message({ ...go(1), s: name(1) });
+  assert.equal(app.of('move').length, 101);
+});
+
+timed('받는 양: 한 접속 · 명단 밖 · 모르는 이름이 초당 1,000건을 쏟아도 다른 사람의 움직임은 하나도 버려지지 않는다', () => {
+  for (const [what, flood] of [
+    ['한 접속', { ...go(1), s: name(1) }], ['명단 밖', { ...go(1), s: name(3) }], ['모르는 이름', { ...go(1), s: name(9) }], ['이름 없음', go(1)], ['어긋난 것', { s: name(1), v: 9 }],
+  ] as [string, unknown][]) {
+    const app = open({ [name(1)]: hello('ann'), [name(2)]: hello('bob'), [name(3)]: hello('stranger') });
+    for (let ms = 0; ms < 10_000; ms++) {
+      app.live.message(flood);
+      if (ms % 250 === 0) app.live.message({ ...go(ms / 250), s: name(2) });
+      tick(1);
+    }
+    const heard = (s: string) => app.of('move').filter((event) => event.s === s);
+    assert.deepEqual(heard(name(2)).map((event) => event.move.x), Array.from({ length: 40 }, (_, i) => i), what);
+    assert.equal(heard(name(1)).length, what === '한 접속' ? 120 : 0, `${what}: 쏟는 쪽은 1초에 12건까지`);
+    assert.equal(app.of('move').length, 40 + heard(name(1)).length, what);
+  }
+});
+
+timed('서버의 신호는 무엇이 바뀌었는지만 화면에 준다', () => {
+  const app = open();
+  app.live.signal('scene');
+  app.live.signal('chat');
+  assert.deepEqual(app.of('signal'), [{ t: 'signal', what: 'scene' }, { t: 'signal', what: 'chat' }]);
+  assert.equal(app.usage.received, 2);
+});
+
+// ─── 보내기 ───
+
+timed('보내기: 이번 접속의 이름만 싣고 계정 id 는 싣지 않는다 · 앞과 같은 것과 어긋난 것은 보내지 않는다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  assert.deepEqual(app.hello, { v: 1, u: 'me', x: 0, z: 0, d: 'D' });
+  app.live.send({ ...go(1.23456), u: 'me' });
+  assert.deepEqual(app.sent, [{ ...go(1.23), s: name(0) }]);
+  for (const same of [go(1.23), go(1.234), { ...go(1), v: 2 }, null]) { tick(1000); app.live.send(same); }
+  assert.equal(app.sent.length, 1);
+  assert.deepEqual([app.usage.sent, app.usage.billed], [1, 2], '보낸 1건 = 1 + 다른 접속 1');
+});
+
+timed('붙기 전 · 내 이름이 프레즌스에 보이기 전 · 떨어진 뒤에는 보내지 않고 자리만 기억한다', () => {
+  const sent: unknown[] = [], usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0 };
+  const live = new OfficeLiveRoom({ me: 'me', usage, random: () => 0, event: () => {}, out: (payload) => sent.push(payload) });
+  live.setPeople(PEOPLE);
+  live.send(stand(1));
+  live.enter(name(0));
+  live.send(sit('sofa-1'));
+  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 1, z: 2, d: 'U', c: 'sofa-1' }, '마지막 자리로 올린다');
+  live.send(go(2, [0, -1]));
+  tick(5000);
+  live.presence({ [name(1)]: [hello('ann')] });
+  tick(5000);
+  assert.equal(sent.length, 0, '받는 쪽이 아직 나를 모른다');
+  live.presence({ [name(0)]: [{}], [name(1)]: [hello('ann')] });
+  tick(0);
+  assert.deepEqual(sent, [{ ...go(2, [0, -1]), s: name(0) }], '올려 둔 자리와 달라졌으므로 한 번 알린다');
+  live.leave();
+  live.send(go(3, [-1, 0]));
+  tick(5000);
+  assert.equal(sent.length, 1);
+  live.enter(name(9));
+  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 3, z: 0, d: 'L' }, '걷던 중이면 가던 쪽을 보고 선 모습으로 올린다');
+});
+
+timed('새로 온 사람에게: 올려 둔 자리에서 움직인 사람만 0~0.6초 흩어 한 번 알린다', () => {
+  const still = open();
+  still.presence({ [name(1)]: hello('ann') });
+  tick(5000);
+  assert.equal(still.sent.length, 0, '들어온 뒤로 그대로면 올려 둔 것으로 안다');
+  const app = open();
+  app.live.send(stand(7));
+  tick(5000);
+  app.sent.length = 0;
+  app.presence({ [name(1)]: hello('ann') });
+  tick(200);
+  app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
+  tick(99);
+  assert.equal(app.sent.length, 0);
+  tick(1);
+  assert.deepEqual(app.sent, [{ ...stand(7), s: name(0) }], '0.6초 × 무작위 0.5');
+  tick(5000);
+  assert.equal(app.sent.length, 1, '함께 온 둘에게 한 번');
+  app.presence({ [name(2)]: hello('bob') });
+  app.presence({ [name(2)]: hello('bob'), [name(3)]: hello('me') });
+  app.presence({ [name(2)]: hello('bob'), [name(4)]: hello('stranger') });
+  tick(5000);
+  assert.equal(app.sent.length, 1, '나간 사람 · 내 다른 PC · 명단 밖의 사람 때문에는 보내지 않는다');
+});
+
+timed('예산 ①: 혼자 걸으면 0.1초 간격, 가운데 것은 버리고 마지막 것은 반드시 나간다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  for (const x of [1, 2, 3, 4]) { app.live.send(go(x)); tick(20); }
+  app.live.send(stand(5));
+  assert.deepEqual(app.sent.map(({ x }) => x), [1]);
+  tick(19);
+  assert.equal(app.sent.length, 1);
+  tick(1);
+  assert.deepEqual(app.sent.map(({ x, k }) => [x, k]), [[1, 'g'], [5, 's']]);
+  tick(5000);
+  assert.equal(app.sent.length, 2);
+});
+
+timed('예산 ①: 간격 = 걷는 사람 × 보는 사람 ÷ 200초 — 사람이 많을수록 뜸하고 2초를 넘지 않는다', () => {
+  const gapOf = (viewers: number, walkers: number) => {
+    const crowd = Array.from({ length: viewers - 1 }, (_, i) => `p${i}`);
+    const app = open(Object.fromEntries(crowd.map((id, i) => [name(i + 1), hello(id)])), { people: ['me', ...crowd] });
+    app.live.send(go(1));
+    for (let s = 1; s < walkers; s++) app.live.message({ ...go(1), s: name(s) });
+    app.live.send(go(2));
+    tick(10_000);
+    const gap = app.times[1] - app.times[0];
+    tick(60_000);
+    // 3초 넘게 조용하면 걷는 사람이 아니다
+    app.live.send(go(3));
+    app.live.send(go(4));
+    tick(10_000);
+    return [gap, app.times[3] - app.times[2]];
+  };
+  assert.deepEqual(gapOf(2, 1), [100, 100]);
+  assert.deepEqual(gapOf(10, 5), [250, 100]);
+  assert.deepEqual(gapOf(20, 20), [2000, 100]);
+  assert.deepEqual(gapOf(30, 30), [2000, 150], '900 ÷ 200 = 4.5초지만 2초까지');
+});
+
+timed('예산 ②: 8,000 부터 0.5초 간격, 10,000 이면 세우는 것 하나만 더 나가고 그날은 조용하다 — 다음 날 다시 보낸다', () => {
+  const app = open({ [name(1)]: hello('ann') }, { usage: { billed: 7_998 } });
+  app.live.send(go(1));
+  assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'slow' });
+  app.live.send(go(2));
+  tick(499);
+  assert.equal(app.sent.length, 1);
+  tick(1);
+  assert.equal(app.sent.length, 2);
+  app.usage.billed = 9_998;
+  tick(1000);
+  app.live.send(go(3));
+  assert.equal(app.usage.billed, 10_000);
+  assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'spent' });
+  tick(1000);
+  app.live.send(go(4));
+  tick(1000);
+  app.live.send(stand(5));
+  tick(1000);
+  assert.deepEqual(app.sent.slice(3).map(({ x, k }) => [x, k]), [[5, 's']], '걷는 채로 남지 않게 세우는 것은 나간다');
+  for (const x of [6, 7, 8]) { app.live.send(go(x)); tick(1000); app.live.send(stand(x)); tick(1000); }
+  app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
+  tick(1000);
+  assert.equal(app.sent.length, 4, '이미 서 있는 것으로 알려졌으니 더 나가지 않는다');
+  assert.deepEqual([app.live.meter().pace, app.live.meter().billed], ['spent', 10_002]);
+  app.live.message({ ...go(1), s: name(1) });
+  assert.equal(app.of('move').length, 1, '보는 것은 그대로다');
+  tick(12 * 3_600_000);
+  app.live.send(go(9));
+  assert.equal(app.sent.length, 5, '한국의 자정이 지나면 0부터');
+  assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'normal' });
+  assert.deepEqual([app.usage.day, app.usage.sent, app.usage.billed], ['2026-12-15', 1, 3]);
+});
+
+timed('예산 ④: 매 프레임 1분을 불러도 나간 것은 240 을 넘지 않는다 — 초당 8, 몰아서 12, 종류를 가리지 않는다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  for (let frame = 0; frame < 2 * 60 * 60; frame++) {
+    app.live.send([go(frame % 900), stand(frame % 900), sit(`seat-${frame}`)][frame % 3]);
+    tick(frame % 3 === 0 ? 17 : 16.5);
+  }
+  const most = (ms: number) => Math.max(...app.times.map((from) => app.times.filter((at) => at >= from && at < from + ms).length));
+  assert.equal(most(60_000), 240, '어느 1분을 잘라 보아도');
+  for (const ms of [1000, 5000, 20_000]) assert.ok(most(ms) <= 12 + 8 * ms / 1000, `${ms / 1000}초에 ${most(ms)}건`);
+  // 1분의 문이 열릴 때까지 막혀 있어도 마지막 것은 남아 있다가 하나만 나간다
+  app.live.send(stand(950));
+  tick(120_000);
+  assert.equal(app.sent.at(-1)?.x, 950);
+  const kinds = new Set(app.sent.map(({ k }) => k));
+  assert.deepEqual([...kinds].sort(), ['c', 'g', 's']);
+});
+
+timed('예산 ④: 막히면 다음 초에 그때의 마지막 것 하나만 나간다 · 채널을 다시 붙여도 처음부터 세지 않는다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  for (let i = 0; i < 240; i++) { app.live.send(go(i)); tick(150); } // 36초
+  assert.equal(app.sent.length, 240);
+  app.live.leave();
+  app.live.enter(name(0));
+  app.hello = app.live.hello();
+  app.presence({ [name(1)]: hello('ann') });
+  tick(3000);
+  app.live.send(go(500));
+  app.live.send(stand(501));
+  tick(20_999);
+  assert.equal(app.sent.length, 240, '붙을 때마다 0이 되면 여기서 나간다');
+  tick(1000);
+  assert.deepEqual(app.sent.slice(240).map(({ x }) => x), [501]);
+});
+
+timed('떨어지면 모두 사라지고, 기다리던 것도 나가지 않는다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  app.live.send(go(1));
+  app.live.send(go(2));
+  app.live.leave();
+  assert.deepEqual(app.events.slice(-2), [{ t: 'here', people: [] }, { t: 'status', on: false, pace: 'normal' }]);
+  tick(10_000);
+  assert.equal(app.sent.length, 1);
+  assert.deepEqual([app.live.meter().on, app.live.meter().here], [false, []]);
+  app.events.length = 0;
+  app.live.leave();
+  assert.deepEqual(app.events, []);
+  app.live.tell();
+  assert.deepEqual(app.events, [{ t: 'status', on: false, pace: 'normal' }, { t: 'here', people: [] }], '화면이 새로 보면 처음부터 알린다');
+});
+
+test('상한은 설계의 숫자 그대로다', () => {
+  assert.deepEqual(
+    [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll],
+    [10_000, 8_000, 8, 12, 240, 2, 40, 12, 100],
+  );
+});

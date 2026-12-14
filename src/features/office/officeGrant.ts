@@ -53,7 +53,7 @@ function sameGrant(a: OfficeGrant | null, b: OfficeGrant | null): boolean {
   if (a === b) return true;
   if (!a || !b || a.userId !== b.userId) return false;
   const x = a.access, y = b.access;
-  return x.allowed === y.allowed && x.owner === y.owner && x.live === y.live && x.canSave === y.canSave
+  return x.allowed === y.allowed && x.owner === y.owner && x.live === y.live && x.canSave === y.canSave && x.offline === y.offline
     && x.version === y.version && x.savedAt === y.savedAt
     && x.people.length === y.people.length && x.people.every((id, i) => id === y.people[i]);
 }

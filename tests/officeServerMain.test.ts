@@ -423,12 +423,12 @@ channelTest('출입의 기억: 닿지 못하면 볼 수 있음은 그대로 두�
   app.server.answer = () => fail('');
   app.main.signal();
   await pass(2000);
-  assert.deepEqual(await app.get(), { ok: true, value: view({ live: false }) });
-  assert.deepEqual(await app.get(true), { ok: true, value: view({ live: false }) });
+  assert.deepEqual(await app.get(), { ok: true, value: view({ live: false, offline: true }) }, "'끔'이 아니라 '닿지 못함'임을 화면이 가린다");
+  assert.deepEqual(await app.get(true), { ok: true, value: view({ live: false, offline: true }) });
   app.server.answer = () => undefined;
   assert.equal((await app.read()).ok, true, '다른 함수가 닿은 것도 닿은 것이다');
-  assert.deepEqual(await app.get(), { ok: true, value: view() });
-  assert.deepEqual(app.sent.map((access) => access.live), [true, false, true]);
+  assert.deepEqual(await app.get(), { ok: true, value: view() }, '다시 닿으면 offline 칸이 사라진다');
+  assert.deepEqual(app.sent.map((access) => [access.live, access.offline]), [[true, undefined], [false, true], [true, undefined]]);
   // 같은 규칙이 다른 함수의 답에도
   for (const call of [app.sync, app.save, app.read, app.say]) {
     app.server.answer = () => fail('57014');
@@ -438,6 +438,32 @@ channelTest('출입의 기억: 닿지 못하면 볼 수 있음은 그대로 두�
     await call();
     assert.equal(app.sent.at(-1).live, true);
   }
+});
+
+channelTest('출입의 기억: 같이 있기가 이미 꺼져 있었어도 닿지 못함과 다시 닿음을 화면에 알린다', async () => {
+  const app = await open();
+  app.server.answer = () => ok(accessRow({ live: false }));
+  await app.get();
+  app.server.answer = () => fail('');
+  await app.read();
+  app.server.answer = () => undefined;
+  await app.read();
+  assert.deepEqual(app.sent.map((access) => [access.live, access.offline]), [[false, undefined], [false, true], [false, undefined]]);
+});
+
+channelTest('출입의 기억: refresh 는 기억하는 로그인의 출입을 한 번 새로 묻는다 — 요청 문이 막았을 때만 false', async () => {
+  let requests = 0;
+  const app = await open({ load: () => ({ day: '2026-12-14', requests }), save: (next: { requests: number }) => { requests = next.requests; } });
+  assert.equal(await app.main.refresh(), true, '물을 것이 없다');
+  assert.equal(app.server.calls.length, 0);
+  await app.get();
+  assert.equal(await app.main.refresh(), true);
+  app.server.answer = () => fail('');
+  assert.equal(await app.main.refresh(), true, '물었으나 닿지 못했다 — live 가 꺼져서 알 수 있다');
+  assert.equal(app.main.access().access.live, false);
+  requests = 3000;
+  assert.equal(await app.main.refresh(), false, '오늘 몫을 다 써서 묻지 못했다');
+  assert.equal(app.server.calls.length, 3);
 });
 
 channelTest('출입의 기억: 먼저 부른 것이 늦게 실패해도 그 뒤에 닿은 것을 덮지 않는다', async () => {
@@ -799,8 +825,7 @@ test('배선: main 은 토큰 해석기와 채널과 신호를 잇고, 계정이
   assert.match(main, /onOfficeAccessChange: \(\) => officeServer\?\.signal\(\),/);
   assert.match(main, /if \(identityChanged\) \{\n\s*try \{ editingPresence\?\.reset\(\); \} catch \{[^\n]*\n[^\n]*\n\s*officeServer\?\.forget\(\);/);
   assert.doesNotMatch(main, /ipcMain\.handle\('office-(access|scene|me|chat|sync-file|live):/);
-  // 실시간 통로(B1)가 이어 쓸 자리: 방이 바뀜(onRoomChange) · 계정 바뀜 · 새로 읽기 · 화면 죽음 · 창 사라짐 · 앱 종료
-  assert.equal((main.match(/\/\/ B1: /g) ?? []).length, 6);
+  // 그 손잡이들에 실시간 통로를 이은 것은 tests/officeLiveMain.test.ts 가 본다.
   for (const file of ['electron/officeServerStore.ts', 'electron/officeServerIpc.ts']) assert.doesNotMatch(read(file), /setInterval|console\./, file);
 });
 

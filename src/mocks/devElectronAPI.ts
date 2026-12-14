@@ -207,8 +207,11 @@ function requireOfficePreviewSession(as?: string) {
   };
   return { actor, assertCurrent };
 }
-/** 사무실 '같이 있기'의 가짜 서버와 메인(officeTogetherPreview.ts). 만드는 것만으로는 저장소도 채널도 건드리지 않는다. */
-const officeTogether = createOfficeTogetherBridge({ server: createOfficeTogetherPreview({ users: getMockUsers }), session: requireOfficePreviewSession });
+/** 사무실 '같이 있기'의 가짜 서버와 메인(officeTogetherPreview.ts). 만드는 것만으로는 저장소도 채널도 건드리지 않는다. ?officeOnline=3,4 는 앱만 켜 둔 사람. */
+const officeTogether = createOfficeTogetherBridge({
+  server: createOfficeTogetherPreview({ users: getMockUsers }), session: requireOfficePreviewSession,
+  online: () => new URLSearchParams(window.location.search).get('officeOnline')?.split(',') ?? [],
+});
 
 /** The unsaved map edits the preview keeps (v1.140.0): main's file of one account, mirrored in one localStorage value per account. */
 const PREVIEW_KEPT_KEY = 'bflow:preview:background-map-kept:';
@@ -4218,8 +4221,7 @@ export function installDevElectronAPI(): void {
     officeNotesSetPinned: async (id, pinned) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().setPinned(actor, id, pinned); assertCurrent(); return row; },
     officeNotesDelete: async (id) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const result = await officeNotesPreviewStore().remove(actor, id); assertCurrent(); return result; },
     onOfficeNotesChanged: (callback) => { try { return officeNotesPreviewStore().subscribe(callback); } catch { return () => undefined; } },
-    // 사무실 '같이 있기': officeAccess* · officeScene* · officeMeSave · officeChat* · officeSyncFile* · officeLayoutKeep · officeArtKeep · officeLayoutSavedAt.
-    // 실시간(officeLive*)은 아직 없다 — 화면은 없으면 꺼진 것으로 본다.
+    // 사무실 '같이 있기': officeAccess* · officeScene* · officeMeSave · officeChat* · officeSyncFile* · officeLayoutKeep · officeArtKeep · officeLayoutSavedAt · officeLive*.
     ...officeTogether.api,
     backgroundPickImages: async () => { const hook = (window as DevPreviewWindow).__bflowMockBackgroundAdd; return hook?.pick ? hook.pick() : /\bElectron\//.test(navigator.userAgent) ? [] : undefined; },
     ganttExecute: async (request) => {

@@ -8,6 +8,7 @@
  * 던지지 않고 OfficeAnswer 로 답한다. 빈 message 는 '화면에 보일 것이 없는 실패'다. 토큰과 방 이름은 어느 답에도 실리지 않고 로그에도 남지 않는다.
  */
 import { ipcMain } from 'electron';
+import { officeKoreanDay } from '../src/shared/officeLive';
 import { OFFICE_ACCESS_CLOSED, type OfficeAccess, type OfficeAccessAnswer, type OfficeAnswer, type OfficeSyncAnswer } from '../src/shared/officeTogether';
 import {
   OFFICE_SERVER_SAYS, createOfficeServerStore, isOfficeNo, officeNo,
@@ -32,13 +33,11 @@ export const OFFICE_SERVER_HELD = {
 /** 이 PC 의 사무실 요청의 한도. 고장 난 반복이 서버를 두드리는 것을 막는 마지막 문이다 — 평소에는 닿지 않는다. */
 export const OFFICE_REQUESTS = { minute: 40, day: 3000 } as const;
 export interface OfficeRequestDay { day: string; requests: number }
-/** 한국의 오늘(YYYY-MM-DD). */
-export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_000).toISOString().slice(0, 10);
 
 /**
  * 분당 40 · 하루 3,000(한국 날짜). 앱이 스스로 읽는 것(auto)이 분당을 넘으면 줄(lane)마다 마지막 하나만 기다렸다가 문이 열릴 때 한 번 나가고,
  * 하루를 넘으면 그날은 멈춘다. 사람이 한 일(person)은 기다리게 하지 않고 바로 답한다(분당만 걸린다). must 는 세기만 하고 막지 않는다.
- * 하루의 수는 load · save 로 잇는다 — 파일을 잇기 전(B1)에는 이 실행 동안의 기억이다.
+ * 하루의 수는 load · save 로 잇는다(officeUsageFile.ts). 잇지 않으면 이 실행 동안의 기억이다.
  */
 export function createOfficeRequestGate(deps: { now?: () => number; load?: () => OfficeRequestDay | null; save?: (count: OfficeRequestDay) => void } = {}) {
   const now = deps.now ?? Date.now;
@@ -99,7 +98,7 @@ export const OFFICE_ACCESS_SIGNAL = { after: 1000, spread: 2000, burst: 8, refil
  * '내가 사무실을 볼 수 있나'의 마지막 답을 쥔다. 화면이 물으면 서버에 가지 않고 이것으로 답하고, 서버가 신호를 보내면(또는 실시간이 다시
  * 붙으면) 한 번 다시 묻는다. 되풀이하는 타이머는 없다.
  *
- * 실패의 규칙은 하나다: **닿지 못했으면 '볼 수 있나'는 마지막 답 그대로, '같이 있기'(live)는 끔.** 서버 글이 없거나 로그인이 끝났으면 닫힘이다.
+ * 실패의 규칙은 하나다: **닿지 못했으면 '볼 수 있나'는 마지막 답 그대로, '같이 있기'(live)는 끔(offline 표와 함께).** 서버 글이 없거나 로그인이 끝났으면 닫힘이다.
  * 출입 함수뿐 아니라 다른 함수의 답에도 같다(note). 요청 문이 막은 것(held)으로는 알게 된 것이 없으므로 아무것도 바꾸지 않는다.
  */
 export function createOfficeAccessKeeper(deps: {
@@ -133,7 +132,7 @@ export function createOfficeAccessKeeper(deps: {
   function access(): OfficeAccess {
     if (!said?.allowed) return OFFICE_ACCESS_CLOSED;
     const { owner, live, version, savedAt, people } = said;
-    return { allowed: true, owner, live: live && reached, canSave: deps.canSave === true, version, savedAt, people };
+    return { allowed: true, owner, live: live && reached, canSave: deps.canSave === true, version, savedAt, people, ...(reached ? {} : { offline: true }) };
   }
   function current(): OfficeRoomNow | null {
     return mark && said?.allowed ? { ...mark, access: access(), room: said.room } : null;
@@ -256,7 +255,7 @@ export interface OfficeServerIpcDependencies {
   /** app.isPackaged. 거짓(개발 실행)이면 서버에 쓰지 않는다 — 개발용 앱도 진짜 운영 DB 에 붙는다. */
   packaged: boolean;
   env?: Record<string, string | undefined>;
-  /** 요청 문의 하루 수를 파일로 잇는 자리. */
+  /** 요청 문의 하루 수를 파일로 잇는 자리(officeUsageFile.ts 의 gate). */
   load?: () => OfficeRequestDay | null;
   save?: (count: OfficeRequestDay) => void;
   /** 테스트가 Electron 과 DB 없이 돌 수 있게 넣는 자리. */
@@ -351,6 +350,12 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
     signal: keeper.signal,
     /** 계정이 바뀌었다: 쥐고 있던 것을 버린다. */
     forget: keeper.forget,
+    /** 실시간 통로가 다시 붙기 전에 출입을 한 번 다시 묻는다. 요청 문이 막아 묻지 못했으면 false(켜져 있는지 모른다). */
+    async refresh(): Promise<boolean> {
+      const now = keeper.current();
+      const answer = now && await keeper.ask(now, 'auto');
+      return !answer || !isOfficeNo(answer) || answer.why !== 'held';
+    },
     /** 메인이 쓰는 지금의 출입과 방 이름(닫혔으면 null). 화면으로 보내지 않는다. */
     access: keeper.current,
   };

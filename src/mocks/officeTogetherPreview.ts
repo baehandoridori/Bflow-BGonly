@@ -1,7 +1,8 @@
 /**
- * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 두 부분이다.
+ * 미리보기(?preview=1)용 가짜 — 사무실 '같이 있기'(2단계). 세 부분이다.
  * 1) createOfficeTogetherPreview: 서버. 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql)의 함수 여덟을 같은 규칙과 같은 글로 흉내 낸다.
- * 2) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
+ * 2) createPreviewLive: 실시간 채널. 진짜와 같은 OfficeLiveRoom 에 BroadcastChannel 을 끼운다 — 예산과 받는 쪽 검사까지 진짜와 같다.
+ * 3) createOfficeTogetherBridge: 메인. 출입을 기억하고, 화면에 주는 답에서 방 이름을 빼고, 이 PC 의 파일 몫을 계정별 값으로 둔다.
  *
  * 서버의 것은 localStorage 값 하나라 같은 브라우저의 창들이 나눠 본다(창마다 다른 계정으로 로그인하면 두 사람이다).
  * 쓰기는 Web Locks 로 창끼리 줄을 세우고, 바뀌면 BroadcastChannel 로 무엇이 바뀌었는지만 알린다(내용은 싣지 않는다).
@@ -13,6 +14,8 @@ import { OFFICE_ACCESS_CLOSED, readOfficeAccess, readOfficeChatLine, readOfficeC
 import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeWhy } from '../shared/officeTogether.ts';
 import { officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
+import { OfficeLiveRoom, officeUsageToday } from '../shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
 import { createUuid } from '../utils/createUuid.ts';
 import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY } from './officePreviewStore.ts';
 
@@ -30,6 +33,7 @@ export interface OfficeTogetherLocks { request<T>(name: string, callback: () => 
 export interface OfficeTogetherChannel {
   postMessage(message: unknown): void;
   addEventListener(type: 'message', listener: (event: { data: unknown }) => void): void;
+  close?(): void;
 }
 export interface OfficeTogetherPreviewOptions {
   /** 지금 있는 사용자(서버의 users). 이름은 채팅에 적힌다. */
@@ -331,7 +335,118 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
 }
 export type OfficeTogetherPreview = ReturnType<typeof createOfficeTogetherPreview>;
 
-// ─── 2) 메인 ───
+// ─── 2) 실시간 ───
+
+/** 한 방의 창들이 함께 듣는 채널(뒤에 방 이름이 붙는다). */
+export const OFFICE_LIVE_PREVIEW_CHANNEL = 'bflow:preview:office-live:';
+/** 프레즌스를 세는 서버가 없으므로 창끼리 2초마다 '살아 있음'을 알리고, 5초 동안 없으면 떠난 것으로 본다(말없이 닫힌 창). 미리보기에만 있다. */
+const ALIVE = { every: 2000, lost: 5000 } as const;
+/** 끊긴 뒤 다시 붙기까지(진짜의 첫 번째와 같다). */
+const CUT = 10_000;
+
+interface PreviewLiveOptions {
+  /** 지금 붙을 수 있는 방. 닫혔거나 같이 있기가 꺼져 있으면 null. */
+  place(): { userId: string; room: string; people: readonly string[] } | null;
+  usage(userId: string): OfficeLiveUsage;
+  event(event: OfficeLiveEvent): void;
+  openChannel(name: string): OfficeTogetherChannel | null;
+  /** 앱만 켜 둔 것으로 칠 사람들. */
+  online(): readonly string[];
+  now(): number;
+}
+
+/**
+ * 채널을 붙이고 떼는 일의 흉내. 진짜(electron/officeLiveChannel.ts)와 다른 것: 가려지면 20초를 기다리지 않고 바로 떼고, 뗀 뒤 10초를 채우지 않고
+ * 바로 다시 붙는다 — 그 때들은 tests/officeLiveMain.test.ts 가 지킨다. 본 채널도 없다.
+ */
+function createPreviewLive(options: PreviewLiveOptions) {
+  interface Link { userId: string; room: string; s: string; hello: unknown; channel: OfficeTogetherChannel; here: Map<string, { hello: unknown; at: number }>; beat: ReturnType<typeof setInterval> }
+  let watcher: string | null = null, mine: { userId: string; live: OfficeLiveRoom } | null = null, link: Link | null = null;
+  let cut: ReturnType<typeof setTimeout> | null = null, toldOnline = '';
+
+  function liveOf(userId: string): OfficeLiveRoom {
+    if (mine?.userId === userId) return mine.live;
+    mine?.live.dispose();
+    const live = new OfficeLiveRoom({ me: userId, usage: options.usage(userId), event: options.event, now: options.now, out: (payload) => link?.channel.postMessage({ t: 'm', payload }) });
+    mine = { userId, live };
+    return live;
+  }
+  function leave(): void {
+    const old = link;
+    if (!old) return;
+    link = null;
+    clearInterval(old.beat);
+    old.channel.postMessage({ t: 'out', s: old.s });
+    old.channel.close?.();
+    mine?.live.leave();
+  }
+  function enter({ userId, room }: { userId: string; room: string }): void {
+    const channel = options.openChannel(OFFICE_LIVE_PREVIEW_CHANNEL + room), live = liveOf(userId), s = createUuid().slice(0, 8);
+    if (!channel) return;
+    live.enter(s);
+    const at: Link = { userId, room, s, hello: live.hello(), channel, here: new Map(), beat: setInterval(() => {
+      channel.postMessage({ t: 'in', s, hello: at.hello });
+      const before = at.here.size;
+      for (const [name, { at: seen }] of at.here) if (options.now() - seen > ALIVE.lost) at.here.delete(name);
+      if (at.here.size !== before) share();
+    }, ALIVE.every) };
+    const share = () => live.presence(Object.fromEntries([[s, [at.hello]], ...[...at.here].map(([name, { hello }]) => [name, [hello]])]));
+    link = at;
+    channel.addEventListener('message', ({ data }) => {
+      if (link !== at || !isRecord(data)) return;
+      if (data.t === 'm') return live.message(data.payload);
+      if (typeof data.s !== 'string') return;
+      const known = at.here.has(data.s);
+      if (data.t === 'in') {
+        at.here.set(data.s, { hello: data.hello, at: options.now() });
+        if (known) return;
+        channel.postMessage({ t: 'in', s, hello: at.hello }); // 새로 온 창에게 내가 있음을 알린다
+      } else if (data.t !== 'out' || !at.here.delete(data.s)) return;
+      share();
+    });
+    channel.postMessage({ t: 'in', s, hello: at.hello });
+    share();
+  }
+  function tellOnline(now: ReturnType<PreviewLiveOptions['place']>, force = false): void {
+    if (watcher === null) return;
+    const on = options.online(), ids = now && now.userId === watcher ? now.people.filter((id) => id !== watcher && on.includes(id)) : [], text = ids.join();
+    if (!force && text === toldOnline) return;
+    toldOnline = text;
+    options.event({ t: 'online', ids });
+  }
+  /** 출입이 달라졌거나 화면이 보기 시작했다: 있어야 할 모습으로 맞춘다. */
+  function settle(force = false): void {
+    const now = options.place();
+    if (link && (link.room !== now?.room || link.userId !== now.userId)) leave();
+    if (now && now.userId === watcher) {
+      liveOf(now.userId).setPeople(now.people);
+      if (!link && cut === null) enter(now);
+    }
+    tellOnline(now, force);
+  }
+  return {
+    settle: () => settle(),
+    watch(userId: string | null, at: unknown): void {
+      if (watcher !== null) liveOf(watcher).send(at);
+      watcher = userId;
+      if (userId === null) { leave(); return; }
+      liveOf(userId).send(at);
+      settle(true);
+      liveOf(userId).tell();
+    },
+    move(userId: string, move: unknown): void { if (userId === watcher) liveOf(userId).send(move); },
+    signal(what: 'scene' | 'chat'): void { if (link) mine?.live.signal(what); },
+    /** 요청의 하루 한도는 메인의 값(officeServerIpc.ts 의 OFFICE_REQUESTS.day)과 같다. */
+    meter: (userId: string): OfficeLiveMeter => ({ ...liveOf(userId).meter(), requestBudget: 3000 }),
+    cut(): void {
+      leave();
+      if (cut !== null) clearTimeout(cut);
+      cut = setTimeout(() => { cut = null; settle(); }, CUT);
+    },
+  };
+}
+
+// ─── 3) 메인 ───
 
 /** 계정마다 값 하나: 맞춤 표(office-sync.<계정>.json), 그리고 배치를 마지막으로 쓴 때(진짜는 파일의 고친 때다). */
 export const OFFICE_SYNC_PREVIEW_KEY = 'bflow:preview:office-sync:';
@@ -360,10 +475,15 @@ export interface OfficeTogetherBridgeOptions {
   session: (as?: string) => OfficePreviewSession;
   storage?: () => PreviewStorage;
   now?: () => number;
+  /** 실시간 채널을 여는 길(이름은 방마다 다르다). 보통은 BroadcastChannel. */
+  openLive?: (name: string) => OfficeTogetherChannel | null;
+  /** 사무실은 안 보고 앱만 켜 둔 것으로 칠 사람들(주소의 ?officeOnline=3,4). */
+  online?: () => readonly string[];
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave'
-  | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'>>;
+  | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
+  | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
  * 콘솔과 화면 밖 창의 손잡이(window.__bflowMockOffice). 켜고 끄는 것은 **이 창에만**, 다음 부르기부터 듣고, 새로 고치면 풀린다.
  * (officeAccessGet() 은 기억이 있으면 부르지 않는다 — 출입을 다시 묻게 하려면 officeAccessGet(true).)
@@ -379,6 +499,8 @@ export interface OfficeTogetherHandle {
   deny(on: boolean): void;
   /** 로그인이 끝난 사람처럼 답한다(sign-in). */
   signOut(on: boolean): void;
+  /** 이 창의 실시간 채널만 끊는다(서버에는 닿는다). 사무실을 보고 있으면 10초 뒤 스스로 다시 붙는다. */
+  cutLive(): void;
   /** 가짜 서버에 적혀 있는 것 그대로. */
   state(): unknown;
   /**
@@ -390,7 +512,7 @@ export interface OfficeTogetherHandle {
   reset(): Promise<void>;
 }
 
-/** 메인이 하는 일의 흉내. 화면에 주는 답에는 방 이름이 없다. officeLive* 는 아직 없다(화면은 없으면 꺼진 것으로 본다). */
+/** 메인이 하는 일의 흉내. 화면에 주는 답에는 방 이름이 없다. */
 export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions): { api: OfficeTogetherBridgeApi; handle: OfficeTogetherHandle } {
   const { server } = options, storage = options.storage ?? (() => window.localStorage), now = options.now ?? Date.now;
   const counts = Object.fromEntries(CALLS.map((name) => [name, 0])) as Record<ServerCall, number>;
@@ -403,6 +525,8 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
   /** 서버를 한 번 부른다. 손잡이가 켜져 있으면 그 사정대로 답한다. */
   async function ask(name: ServerCall, run: () => Promise<OfficeAnswer<unknown>>): Promise<OfficeAnswer<unknown>> {
     counts[name]++;
+    const session = sessionNow();
+    if (session) officeUsageToday(usageOf(session.actor.id), now()).requests++;
     if (fault.offline) return no('offline', OFFLINE);
     if (fault.notReady) return no('not-ready', NOT_READY);
     if (fault.signOut) return no('sign-in', SIGN_IN);
@@ -416,27 +540,28 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
   // ── 출입의 기억: 로그인 하나에 답 하나(안 된 까닭도 기억한다). 신호가 올 때와 시킬 때만 다시 묻는다 ──
 
   type No = Extract<OfficeAnswer<unknown>, { ok: false }>;
-  /** said 서버가 마지막으로 한 말 · failure 그 말이 없는 까닭 · reached 마지막 부르기가 서버에 닿았나 · shown 화면이 아는 출입(글). */
-  interface Memory { session: OfficePreviewSession; said: OfficeAccess | null; failure: No | null; reached: boolean; shown: string }
+  /** said 서버가 마지막으로 한 말(방 이름은 room 에 따로) · failure 그 말이 없는 까닭 · reached 마지막 부르기가 서버에 닿았나 · shown 화면이 아는 출입(글). */
+  interface Memory { session: OfficePreviewSession; said: OfficeAccess | null; room: string; failure: No | null; reached: boolean; shown: string }
   const changed = new Set<(access: OfficeAccess) => void>();
   let memory: Memory | null = null, asking: { session: OfficePreviewSession; answer: Promise<No | null> } | null = null, again = false, listening = false;
 
   function remembered(session: OfficePreviewSession): Memory {
-    if (!memory || !isCurrent(memory.session)) memory = { session, said: null, failure: null, reached: false, shown: JSON.stringify(OFFICE_ACCESS_CLOSED) };
+    if (!memory || !isCurrent(memory.session)) memory = { session, said: null, room: '', failure: null, reached: false, shown: JSON.stringify(OFFICE_ACCESS_CLOSED) };
     return memory;
   }
-  /** 화면에 주는 출입. 서버에 닿지 못하는 동안 '볼 수 있나'는 마지막 말 그대로이고 실시간만 꺼진다. */
-  const accessNow = ({ said, reached }: Memory): OfficeAccess => (said ? { ...said, live: said.live && reached } : OFFICE_ACCESS_CLOSED);
+  /** 화면에 주는 출입. 서버에 닿지 못하는 동안 '볼 수 있나'는 마지막 말 그대로이고 실시간만 꺼진다(offline 표와 함께). */
+  const accessNow = ({ said, reached }: Memory): OfficeAccess => (said?.allowed ? { ...said, live: said.live && reached, ...(reached ? {} : { offline: true }) } : OFFICE_ACCESS_CLOSED);
   const answerNow = (at: Memory): OfficeAnswer<OfficeAccess> => (at.said ? { ok: true, value: accessNow(at) } : at.failure ?? no('offline', OFFLINE));
   /** 방 이름(room)은 메인만 쥔다. canSave 는 메인이 채우는 칸이고 미리보기에서는 늘 저장할 수 있다. */
   const forScreen = ({ allowed, owner, live, version, savedAt, people }: OfficeAccessAnswer): OfficeAccess => ({ allowed, owner, live, canSave: allowed, version, savedAt, people });
   /** 부르기 하나에서 알게 된 것을 적고, 화면이 알던 출입과 달라졌으면 알린다. access 는 답에 출입이 실려 온 때만 준다. */
-  function learn(session: OfficePreviewSession, got: OfficeAnswer<unknown>, access: OfficeAccess | null = null): OfficeAccess {
+  function learn(session: OfficePreviewSession, got: OfficeAnswer<unknown>, access: OfficeAccessAnswer | null = null): OfficeAccess {
     const at = remembered(session);
-    if (access) { at.said = access; at.failure = null; }
+    if (access) { at.said = forScreen(access); at.room = access.room; at.failure = null; }
     if (got.ok || got.why === 'conflict') at.reached = true;
     else if (got.why === 'offline') at.reached = false;
     else if (got.why === 'not-ready' || got.why === 'sign-in') { at.said = null; at.failure = got; }
+    live.settle(); // 방 이름만 바뀌면 화면에는 알리지 않지만 채널은 옮겨야 한다
     const now = accessNow(at), text = JSON.stringify(now);
     if (text !== at.shown) { at.shown = text; for (const listener of [...changed]) listener(now); }
     return now;
@@ -447,7 +572,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     const answer = (async () => {
       const got = await ask('access', () => server.access(session.actor.id));
       if (!isCurrent(session)) return no('held', HELD);
-      learn(session, got, got.ok ? forScreen(readOfficeAccess(got.value)) : null);
+      learn(session, got, got.ok ? readOfficeAccess(got.value) : null);
       if (got.ok) return null;
       const at = remembered(session);
       if (!at.said) at.failure = got;
@@ -469,7 +594,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
   function listen(): void {
     if (listening) return;
     listening = true;
-    server.subscribe((what) => { if (what === 'access' && !fault.offline) refresh(); });
+    server.subscribe((what) => { if (fault.offline) return; if (what === 'access') refresh(); else live.signal(what); });
   }
 
   /**
@@ -491,7 +616,25 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     // 명단에서 빠졌는지 로그인이 끝났는지는 출입을 한 번 다시 물어 가린다.
     return (answer.why === 'denied' && await askAccess(session)) || answer;
   }
-  const readAccess = (value: unknown, session: OfficePreviewSession) => learn(session, { ok: true, value }, forScreen(readOfficeAccess(value)));
+  const readAccess = (value: unknown, session: OfficePreviewSession) => learn(session, { ok: true, value }, readOfficeAccess(value));
+
+  // ── 실시간 ──
+
+  const hearers = new Set<(event: OfficeLiveEvent) => void>(), usages = new Map<string, OfficeLiveUsage>();
+  function usageOf(userId: string): OfficeLiveUsage {
+    let usage = usages.get(userId);
+    if (!usage) usages.set(userId, usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0 });
+    return usage;
+  }
+  const live = createPreviewLive({
+    place() {
+      const at = memory && isCurrent(memory.session) ? memory : null, access = at && accessNow(at);
+      return at && access?.live && at.room ? { userId: at.session.actor.id, room: at.room, people: access.people } : null;
+    },
+    usage: usageOf, now, online: options.online ?? (() => []),
+    event: (event) => { for (const hear of [...hearers]) hear(event); },
+    openChannel: options.openLive ?? ((name) => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name) as unknown as OfficeTogetherChannel)),
+  });
 
   // ── 이 PC 의 파일 몫 ──
 
@@ -539,7 +682,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeSceneSync: async (have: OfficeSyncHave, as) => {
       const answer = await through('sync', as, (me) => server.sync(me, have), (value, session) => {
         const read = readOfficeSync(value);
-        return read && { ...read, access: learn(session, { ok: true, value }, forScreen(read.access)) };
+        return read && { ...read, access: learn(session, { ok: true, value }, read.access) };
       });
       return answer.ok && !answer.value.access.allowed ? no('denied', DENIED) : answer;
     },
@@ -547,6 +690,11 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),
+
+    officeLiveWatch: async (on, at) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at); },
+    officeLiveMove: (move) => { const session = sessionNow(); if (session) live.move(session.actor.id, move); },
+    officeLiveMeter: async () => { const session = sessionNow(); return session && live.meter(session.actor.id); },
+    onOfficeLive: (callback) => { hearers.add(callback); return () => { hearers.delete(callback); }; },
 
     officeSyncFileGet: async (as) => {
       const text = storage().getItem(keyFor(OFFICE_SYNC_PREVIEW_KEY, as));
@@ -568,6 +716,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     notReady: (on) => { fault.notReady = on; },
     deny: (on) => { fault.deny = on; },
     signOut: (on) => { fault.signOut = on; },
+    cutLive: () => live.cut(),
     state: () => server.state(),
     calls: () => ({ ...counts }),
     reset: async () => {
@@ -575,6 +724,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
       lose = null;
       await server.reset();
       for (const name of CALLS) counts[name] = 0;
+      for (const usage of usages.values()) usage.day = ''; // 다음에 볼 때 0부터
     },
   };
   return { api, handle };

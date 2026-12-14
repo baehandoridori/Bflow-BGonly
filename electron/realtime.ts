@@ -1,6 +1,7 @@
 import type { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { createRetryManager } from './retry-utils';
+import { notePresenceCall } from './officeLiveChannel';
 
 // ─── Realtime 구독 관리 ────────────────────────
 // 모든 테이블 변경을 하나의 채널로 구독 (무료 플랜 연결 수 절약)
@@ -103,6 +104,7 @@ function scheduleGaveUpRetry(): void {
  */
 function attemptTrackPresence(): void {
   if (!isSubscribed || !channel || lastPresencePayload == null) return;
+  notePresenceCall(); // 프레즌스 한도(접속 하나에 30초 5번)는 사무실 채널과 나눠 쓴다 — 여기가 잦으면 사무실이 기다린다.
   channel.track(lastPresencePayload as Record<string, unknown>)
     .then((status) => { if (status !== 'ok') scheduleTrackPresenceRetry(); })
     .catch(() => scheduleTrackPresenceRetry());
