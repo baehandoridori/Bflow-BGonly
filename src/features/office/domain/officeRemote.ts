@@ -13,7 +13,7 @@ import { officeFurniture } from './officeFurniture.ts';
 import type { OfficeSeat } from './officeFurniture.ts';
 import { officeCellWalkable, officeHits, officeSameRoom } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
-import { createOfficeWalker, officeFacingFrom, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from './officeMove.ts';
+import { OFFICE_RUN_SPEED, OFFICE_STRIDE, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from './officeMove.ts';
 import type { OfficeMoveInput, OfficeWalker } from './officeMove.ts';
 import { officeCanStep } from './officePath.ts';
 
@@ -25,7 +25,7 @@ export const OFFICE_REMOTE = {
   /** 보내는 쪽: 같은 일을 이어서 하는데 자리가 정말 옮겨지고 있으면 이만큼(ms)마다 한 번 더 알린다(12초에 걸려 길 한가운데 서지 않게). */
   again: 10_000,
   /** 받는 쪽이 걷는 계산을 나누는 시간(초). 벽에 얼마나 다가가 서는지가 한 장의 길이에 달려 있어서, 창이 뒤에 있어 드물게 그려도 같은 자리에 선다. */
-  stride: 1 / 60,
+  stride: OFFICE_STRIDE,
   /** 들어오는 자리를 나누는 범위: 시작 자리에서 이만큼(칸) 안. */
   entry: 2,
 } as const;
@@ -33,12 +33,12 @@ export const OFFICE_REMOTE = {
 // ─── 보내는 쪽 ───
 
 /** 무대의 지금: 내 걷기, 누르고 있는 방향(세계의 방향), 앉은 자리. 한 장의 걷기를 계산한 **뒤의** 값이다. */
-export interface OfficeMoveState { walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'path' | 'goal'>; input: OfficeMoveInput; seat: string | null }
+export interface OfficeMoveState { walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'path' | 'goal' | 'speed'>; input: OfficeMoveInput; seat: string | null }
 
 /** 좌표는 소수 둘째 자리까지. 끝의 + 0 은 -0 을 없앤다. */
 const spot = (value: number): number => Math.round(value * 100) / 100 + 0;
-/** 한 장에 걷는 것보다 크게 옮겨졌으면(다른 공간으로 가는 문을 지났다 · 빈칸으로 빠져나왔다) 걸은 것이 아니다. 가장 긴 걸음은 0.36칸이다. */
-const LEAP = 0.5;
+/** 한 장에 가는 것보다 크게 옮겨졌으면(다른 공간으로 가는 문을 지났다 · 빈칸으로 빠져나왔다) 걸은 것이 아니다. 한 장(0.1초까지)에 걸으면 0.36칸, 달리면 0.63칸이다. */
+const LEAP = 0.7;
 
 /** 앉았거나 선 채의 지금. */
 function restingMove({ walker, seat }: Omit<OfficeMoveState, 'input'>): OfficeLiveMove {
@@ -50,14 +50,14 @@ function moveOf(state: OfficeMoveState): OfficeLiveMove {
   const { walker, input, seat } = state, ix = Math.sign(input.x), iz = Math.sign(input.z);
   const target = walker.path.length > 0 ? walker.path[walker.path.length - 1] : walker.goal;
   if (seat !== null || (!ix && !iz && !target)) return restingMove(state);
-  const at = { v: OFFICE_LIVE_V as 1, x: spot(walker.x), z: spot(walker.z) };
-  return ix || iz ? { ...at, k: 'g', i: [ix + 0, iz + 0] } : { ...at, k: 'p', t: [spot(target!.x), spot(target!.z)] };
+  const at = { v: OFFICE_LIVE_V as 1, x: spot(walker.x), z: spot(walker.z) }, run = walker.speed > OFFICE_WALK_SPEED ? { r: 1 as const } : {};
+  return ix || iz ? { ...at, k: 'g', i: [ix + 0, iz + 0], ...run } : { ...at, k: 'p', t: [spot(target!.x), spot(target!.z)], ...run };
 }
 
-/** 같은 일인지: 걷는 중이면 방향 · 목적지만, 서 있거나 앉아 있으면 자리까지 본다. */
+/** 같은 일인지: 걷는 중이면 방향 · 목적지와 달리는지만, 서 있거나 앉아 있으면 자리까지 본다. */
 function doing(move: OfficeLiveMove): string {
-  if (move.k === 'g') return `g ${move.i}`;
-  if (move.k === 'p') return `p ${move.t}`;
+  if (move.k === 'g') return `g ${move.i} ${move.r ?? 0}`;
+  if (move.k === 'p') return `p ${move.t} ${move.r ?? 0}`;
   return `${move.k} ${move.d} ${move.x} ${move.z} ${move.k === 'c' ? move.p : ''}`;
 }
 
@@ -138,7 +138,7 @@ function unstuck(grid: OfficeGrid, x: number, z: number): { x: number; z: number
 
 function halt(remote: OfficeRemote): void {
   const { walker } = remote;
-  walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
+  walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0; walker.speed = OFFICE_WALK_SPEED;
   remote.input = { x: 0, z: 0 };
 }
 
@@ -165,6 +165,7 @@ export function applyOfficeMove(remote: OfficeRemote, move: OfficeLiveMove, grid
   else {
     const at = unstuck(grid, move.x, move.z);
     walker.x = at.x; walker.z = at.z;
+    if (move.k !== 's' && move.r) walker.speed = OFFICE_RUN_SPEED;
     if (move.k === 's') walker.dir = move.d;
     else if (move.k === 'p') { send(walker, grid, move.t); walker.dir = officeFacingFrom(move.t[0] - at.x, move.t[1] - at.z); }
     else if (move.i[0] || move.i[1]) { remote.input = { x: move.i[0], z: move.i[1] }; walker.dir = officeFacingFrom(move.i[0], move.i[1]); }

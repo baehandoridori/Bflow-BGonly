@@ -107,9 +107,10 @@ const NOBODY: ReadonlyMap<string, OfficeScenePerson> = new Map();
 const SLOW_MS = 300;
 const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], problem: '', message: '' };
 const noNotice = () => NOTICE_LOADING;
-// 아래 안내 줄: 지금 할 수 있는 것만, 한 줄로(1280 폭에서 오른쪽의 바로 여는 단추와 나란히 놓여도 잘리지 않는 길이).
+// 아래 안내 줄: 지금 할 수 있는 것만, 한 줄로(창 너비 1000까지 오른쪽의 바로 여는 단추와 나란히 놓여도 잘리지 않는 길이 — 더 좁으면
+// 뒤에서부터 말줄임이라, 걷기와 달리기를 앞에 둔다). 방향키로도 걷지만 자리가 모자라 화면 읽기 글(무대의 aria-label)에만 적는다.
 // 방구(G)와 보드(1~4)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
-const WALK_HINT = 'WASD · 방향키로 걷기 · 바닥을 누르면 그 자리로 · Q · E로 돌려 보기';
+const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이동 · Q · E로 돌려 보기';
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 말하기';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
@@ -744,7 +745,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
+          aria-label="사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다."
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}

@@ -18,8 +18,8 @@ export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: Off
 
 /** 한 사람의 '지금 전부'. 앞의 것을 놓쳐도 이것 하나로 맞는다. 좌표는 소수 둘째 자리까지. 방송에는 { ...move, s } 로 나간다. */
 export type OfficeLiveMove = { v: 1; x: number; z: number } & (
-  | { k: 'g'; i: [number, number] }            // 이 방향으로 가는 중(세계 방향, 각 축 -1·0·1)
-  | { k: 'p'; t: [number, number] }            // 누른 곳으로 가는 중
+  | { k: 'g'; i: [number, number]; r?: 1 }     // 이 방향으로 가는 중(세계 방향, 각 축 -1·0·1). r 은 달리는 중(달릴 때만 싣는다)
+  | { k: 'p'; t: [number, number]; r?: 1 }     // 누른 곳으로 가는 중
   | { k: 's'; d: OfficeDir }                   // 섰다
   | { k: 'c'; d: OfficeDir; p: string });      // 앉았다(p = 앉는 자리 id)
 
@@ -89,10 +89,12 @@ export function parseOfficeMove(value: unknown): OfficeLiveMove | null {
   const x = spot(value.x), z = spot(value.z);
   if (x === null || z === null) return null;
   const at = { v: OFFICE_LIVE_V as 1, x, z }, pair = (pair: unknown): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2;
-  if (value.k === 'g') return pair(value.i) && value.i.every((one) => AXIS.includes(one)) ? { ...at, k: 'g', i: [value.i[0] as number + 0, value.i[1] as number + 0] } : null;
+  // 달리는 중(1). 다른 값이면 그 칸만 버린다 — 걷는 것으로 읽는다(이 칸을 모르는 v1.159.0 도 그렇게 읽는다).
+  const run = value.r === 1 ? { r: 1 as const } : {};
+  if (value.k === 'g') return pair(value.i) && value.i.every((one) => AXIS.includes(one)) ? { ...at, k: 'g', i: [value.i[0] as number + 0, value.i[1] as number + 0], ...run } : null;
   if (value.k === 'p') {
     const [tx, tz] = pair(value.t) ? value.t.map(spot) : [null, null];
-    return tx === null || tz === null ? null : { ...at, k: 'p', t: [tx, tz] };
+    return tx === null || tz === null ? null : { ...at, k: 'p', t: [tx, tz], ...run };
   }
   if (!isDir(value.d)) return null;
   if (value.k === 's') return { ...at, k: 's', d: value.d };

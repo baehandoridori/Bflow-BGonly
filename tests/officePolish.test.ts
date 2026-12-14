@@ -106,10 +106,11 @@ test('Esc closes the innermost thing, one at a time; closing a panel opened with
 test('the line under the stage: only what can be done now, short enough for one line beside the quick buttons', () => {
   const view = read('src/features/office/OfficeView.tsx'), css = read('src/features/office/office.css');
   const walk = /const WALK_HINT = '([^']+)';/.exec(view)?.[1] ?? '';
-  // walking: how to move, and turning the view (Q · E) — the things with a button or an F line of their own are not said twice
-  assert.ok(walk.includes('WASD') && walk.includes('Q · E'), walk);
+  // walking: how to move, running right after it (a narrow window cuts the end of the line), and turning the view (Q · E) — the things with
+  // a button or an F line of their own are not said twice
+  assert.ok(walk.startsWith('WASD로 걷기 · Shift로 달리기') && walk.includes('Q · E'), walk);
   for (const word of ['방구', '보드', '창문']) assert.ok(!walk.includes(word), `${word} has its own button or F line`);
-  assert.ok(walk.length <= 48, `one line at 1280 beside four quick buttons: ${walk.length}`);
+  assert.ok(walk.length <= 50, `one line at 1000 beside four quick buttons: ${walk.length}`);
   // 내 책상 open: with no desk of mine there is nothing to put anything on — the line does not say 'put things on it'
   assert.match(view, /deskOpen \? \(hasMyDesk \? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT\) : WALK_HINT/);
   assert.match(view, /const hasMyDesk = useSyncExternalStore\(store \? store\.subscribe : noStore, \(\) => \{\n\s*if \(!store\) return false;\n\s*const \{ deco \} = store\.getState\(\);\n\s*return !!officeMyDeskOf\(deco\.layout\.props, deco\.mySeat, store\.getGrid\(\)\);/);
