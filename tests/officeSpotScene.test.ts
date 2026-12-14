@@ -172,7 +172,9 @@ test('남의 자리에 앉아 그린다: 비었으면 앉고, 주인이 와서 �
   run.frames(5);
   assert.equal(at.seatId, null);
   assert.equal(run.stage.sitAt('u2'), false);
-  assert.equal(run.stage.sitAt('u1'), true, '내 자리에는 언제나');
+  run.stage.applyLive({ t: 'move', s: 'a0000000', move: sit('p-14', 3, 6.5) });
+  run.frames(5);
+  assert.equal(run.stage.sitAt('u1'), true, '내 자리에는 남이 앉아 있어도 앉는다');
   run.frames(600);
   assert.equal(at.seatId, 'p-14', '내 자리에서는 남의 일로 일어나지 않는다');
 });

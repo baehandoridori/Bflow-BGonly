@@ -3117,13 +3117,13 @@ export class OfficeStage {
     return true;
   }
 
-  /** 그 사람의 의자가 비었으면 거기에 앉는다. 앉았으면(이미 앉아 있어도) true. 책상 하나의 창이 낙서를 시작할 때 부른다. */
+  /** 그 사람의 의자가 비었으면 거기에 앉는다(내 의자는 남이 앉아 있어도 앉는다 — 그 사람이 비켜 준다). 앉았으면(이미 앉아 있어도) true. 책상 하나의 창이 낙서를 시작할 때 부른다. */
   sitAt(person: string): boolean {
     if (this.disposed || this.deco.getState().edit.on || this.heldState()) return false;
     const seat = this.seatOf(this.deco.getState().deco.layout.props.find((prop) => prop.seat?.owner === person)?.id ?? null);
     if (!seat) return false;
     if (this.seatId === seat.id) return true;
-    if (this.people?.seatsTaken().has(seat.id)) return false;
+    if (person !== this.myId && this.people?.seatsTaken().has(seat.id)) return false;
     this.sit(seat);
     return true;
   }

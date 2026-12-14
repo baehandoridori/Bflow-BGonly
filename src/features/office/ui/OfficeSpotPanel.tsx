@@ -145,26 +145,27 @@ function Screen({ me, person, nameOf, host, canSave, doodle, cell, busy, kept, c
           ? <div role="img" aria-label={by}><OfficePixelThumb pixels={pixels} rev={0} scale={cell} className="office-spot-picture" /></div>
           : <div style={{ width: OFFICE_DOODLE_W * cell, height: OFFICE_DOODLE_H * cell }} />}
       </div>
-      <div className="office-spot-under">
-        <p>{pixels ? [by, when].filter(Boolean).join(' · ') : '아직 낙서가 없어요'}</p>
-        {canSave && !sure && (
-          <div className="office-notes-acts">
-            {kept && <button type="button" className="office-deco-btn" onClick={onDropDraft}>버리기</button>}
-            {canDraw && <button type="button" className="office-deco-btn office-deco-btn--main" onClick={onDraw}>{kept ? '이어 그리기' : '낙서하기'}</button>}
-            {doodle && pixels && officeCanErase(me, host, person, doodle.by) && (
-              <button type="button" className="office-deco-btn office-deco-btn--danger" aria-disabled={busy} onClick={() => { if (!busy) setSure(true); }}>낙서 지우기</button>
-            )}
-          </div>
-        )}
-      </div>
-      {kept && !sure && <p className="office-notes-meta">그리던 낙서가 남아 있어요.</p>}
-      {sure && (
-        <div className="office-notes-confirm" role="alert">
+      {/* 어느 때나 한 줄이다: 높이가 달라지면 창이 작은 화면에서 넘친다. */}
+      {sure ? (
+        <div className="office-spot-under" role="alert">
           <p>정말 지울까요? 되돌릴 수 없어요</p>
           <div className="office-notes-acts">
             <button type="button" className="office-deco-btn office-deco-btn--danger" onClick={() => { setSure(false); onErase(); }}>지우기</button>
             <button type="button" className="office-deco-btn" onClick={() => setSure(false)}>그만두기</button>
           </div>
+        </div>
+      ) : (
+        <div className="office-spot-under">
+          <p>{[...(pixels ? [by, when] : ['아직 낙서가 없어요']), kept ? '그리던 낙서가 남아 있어요' : ''].filter(Boolean).join(' · ')}</p>
+          {canSave && (
+            <div className="office-notes-acts">
+              {kept && <button type="button" className="office-deco-btn" onClick={onDropDraft}>버리기</button>}
+              {canDraw && <button type="button" className="office-deco-btn office-deco-btn--main" onClick={onDraw}>{kept ? '이어 그리기' : '낙서하기'}</button>}
+              {doodle && pixels && officeCanErase(me, host, person, doodle.by) && (
+                <button type="button" className="office-deco-btn office-deco-btn--danger" aria-disabled={busy} onClick={() => { if (!busy) setSure(true); }}>낙서 지우기</button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </section>
