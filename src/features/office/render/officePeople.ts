@@ -20,6 +20,7 @@
  */
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
+import type { OfficeTitle } from '../../../shared/officeTogether.ts';
 import type { OfficeSeat } from '../domain/officeFurniture.ts';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeGrid } from '../domain/officeGrid.ts';
@@ -33,8 +34,11 @@ import type { OfficeArt } from '../domain/officeSprite.ts';
 import { SEATED_DROP } from './OfficeScene.ts';
 import type { OfficePerson, OfficeScene } from './OfficeScene.ts';
 
-/** 세울 수 있는 한 사람: 계정 id, 이름, 그 사람이 그린 캐릭터(아직 안 그렸으면 null — 계정마다 정해진 기본 모습). */
-export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null }
+/**
+ * 세울 수 있는 한 사람: 계정 id, 이름, 그 사람이 그린 캐릭터(아직 안 그렸으면 null — 계정마다 정해진 기본 모습), 이름 옆의 칭호(없으면 null),
+ * 이 PC 의 화면에만 있는 시험용 인물인지.
+ */
+export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null; title?: OfficeTitle | null; dummy?: true }
 
 /** 무대의 지금. 부를 때마다 새로 묻는다. */
 export interface OfficePeopleAround {

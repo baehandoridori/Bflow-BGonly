@@ -1,5 +1,5 @@
 /**
- * 사무실 '같이 있기'의 **한 번짜리 일**(방구 · 창문 여닫기 · 인사 · 손잡기 · 들기 · 던지기)의 규격 — 메인(통로)과 화면이 같이 쓴다.
+ * 사무실 '같이 있기'의 **한 번짜리 일**(방구 · 담배 · 창문 여닫기 · 인사 · 손잡기 · 들기 · 던지기)의 규격 — 메인(통로)과 화면이 같이 쓴다.
  *
  * 움직임(officeLive.ts 의 OfficeLiveMove)은 '지금 전부'라 겹치면 마지막 하나만 보내도 되지만, 이것은 하나하나가 일이라 합치지 않는다.
  * 같은 방송 `m` 에 새 k 로 싣는다: v1.159.0 까지의 앱은 모르는 k 를 조용히 버린다(v 는 올리지 않는다). 쓰는 글자는 움직임의 g · p · s · c 와 겹치지 않는다.
@@ -16,6 +16,7 @@ export type OfficeThrowNear = [u: string, x: number, z: number, fixed: 0 | 1];
 /** 좌표는 소수 둘째 자리, 방향 i 는 길이 1(소수 셋째 자리). */
 export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
+  | { k: 'k'; t: number }                                            // 담배: 지금부터 t 초 동안 피운다(정수). 0 이면 껐다. 새로 온 사람에게는 남은 초로 한 번 더 알린다
   | { k: 'w'; p: string; o: 0 | 1 }                                  // 창문 · 테라스 문(벽붙이 id)을 열었다(1) · 닫았다(0)
   | { k: 'n'; w: string[] }                                          // 새로 온 사람에게: 지금 열려 있는 창문 · 테라스 문 전부
   | { k: 'a'; a: OfficeDeedAsk; to: string }                         // to 에게 하자고 한다(인사 · 하이파이브는 이것으로 끝)
@@ -23,8 +24,8 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'l'; to: string }                                           // 놓았다 · 빠져나왔다(to 는 상대)
   | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[] });   // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
 
-/** 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수. */
-export const OFFICE_DEED = { near: 10, vents: 24 } as const;
+/** 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초). */
+export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60 } as const;
 
 const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/;
 const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] = ['hi', 'five', 'hand', 'lift'];
@@ -66,6 +67,7 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       return x !== null && z !== null && DIRS.includes(value.d) && typeof value.h === 'string' && HEX.test(value.h)
         ? { v, k: 'f', x, z, d: value.d as OfficeDir, h: value.h } : null;
     }
+    case 'k': return Number.isInteger(value.t) && (value.t as number) >= 0 && (value.t as number) <= OFFICE_DEED.smokeMax ? { v, k: 'k', t: value.t as number } : null;
     case 'w': return isText(value.p, ITEM_CHARS) && isBit(value.o) ? { v, k: 'w', p: value.p, o: value.o } : null;
     case 'n': return Array.isArray(value.w) && value.w.length <= OFFICE_DEED.vents && value.w.every((one) => isText(one, ITEM_CHARS))
       ? { v, k: 'n', w: [...value.w as string[]] } : null;
