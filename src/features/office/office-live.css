@@ -12,6 +12,40 @@
 .office-bubble.office-person-say { width:max-content; max-width:240px; white-space:normal; overflow-wrap:anywhere; }
 .office-person-say > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
 
+/* ── 칭호 ── 이름 앞의 작은 색 표(ui/OfficeTitle.tsx · render/officePeople.ts). 제 바탕을 가진 표라 어디에 놓여도 글이 읽힌다(대비 4.5 이상). 좁으면 이름이 먼저 남고 칭호가 줄어든다. */
+.office-title { display:block; min-width:0; max-width:100%; box-sizing:border-box; padding:0 4px; border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  background:rgb(var(--office-title-bg)); color:rgb(var(--office-title-ink)); font-size:11px; font-weight:600; line-height:15px; }
+.office-titled, .office-person-name.office-person-name--titled { display:flex; align-items:center; gap:4px; min-width:0; max-width:100%; }
+:is(.office-titled, .office-person-name--titled) > .office-title { flex:0 1 auto; }
+:is(.office-titled, .office-person-name--titled) > .office-title + span { flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.office-person-name.office-person-name--titled { max-width:200px; padding:1px 6px 1px 2px; }
+.office-person-name.office-person-name--titled[hidden] { display:none; }
+:is(.office-title, .office-title-sw)[data-tone="0"] { --office-title-bg:50 44 94; --office-title-ink:201 195 255; }
+:is(.office-title, .office-title-sw)[data-tone="1"] { --office-title-bg:23 58 94; --office-title-ink:168 212 255; }
+:is(.office-title, .office-title-sw)[data-tone="2"] { --office-title-bg:18 68 52; --office-title-ink:143 232 196; }
+:is(.office-title, .office-title-sw)[data-tone="3"] { --office-title-bg:74 58 18; --office-title-ink:255 223 148; }
+:is(.office-title, .office-title-sw)[data-tone="4"] { --office-title-bg:92 38 38; --office-title-ink:255 190 180; }
+:is(.office-title, .office-title-sw)[data-tone="5"] { --office-title-bg:80 36 72; --office-title-ink:255 181 230; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="0"] { --office-title-bg:228 224 255; --office-title-ink:74 59 181; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="1"] { --office-title-bg:216 233 252; --office-title-ink:27 86 146; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="2"] { --office-title-bg:209 241 226; --office-title-ink:11 96 69; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="3"] { --office-title-bg:251 236 196; --office-title-ink:118 78 0; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="4"] { --office-title-bg:253 222 217; --office-title-ink:158 46 36; }
+[data-color-mode="light"] :is(.office-title, .office-title-sw)[data-tone="5"] { --office-title-bg:251 222 241; --office-title-ink:148 38 115; }
+/* 정하는 칸: 색 여섯(그 색의 표 그대로), 눌러서 채우는 보기, 이름표 미리보기. */
+.office-title-tones, .office-title-ideas { display:flex; flex-wrap:wrap; gap:6px; }
+.office-deco-sw.office-title-sw { background:rgb(var(--office-title-bg)); color:rgb(var(--office-title-ink)); font-size:11px; font-weight:600; line-height:18px; text-align:center; }
+.office-title-ideas button { max-width:100%; padding:0; border:0; border-radius:4px; background:none; cursor:pointer; }
+.office-title-ideas .office-title { padding:1px 6px; }
+.office-title-look { align-self:flex-start; max-width:100%; box-sizing:border-box; padding:1px 6px 1px 2px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; background:rgb(var(--color-bg-primary)); font-size:11px; line-height:16px; vertical-align:top; }
+/* '같이 있기'의 사람 줄: 이름표(label) 밖의 '칭호' 단추와, 그 줄 아래에 열리는 칸. */
+.office-together-row { display:flex; align-items:center; gap:4px; }
+.office-together-row > .office-together-person { flex:1 1 auto; min-width:0; }
+.office-together-person.office-together-person--me { padding-left:23px; background:none; cursor:default; }
+.office-deco-btn.office-together-title { flex:none; padding:1px 8px; font-size:11px; }
+.office-deco-btn.office-together-title[aria-expanded="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-together-titling { display:flex; flex-direction:column; gap:8px; margin:4px 0 8px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+
 /* ── '채팅' 단추 ── 오른쪽 위의 다른 단추(시점 · 내 캐릭터)와 같은 모양. 점: 안 본 글이나 못 보낸 말이 있다. */
 .office-chat-toggle { position:relative; padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }

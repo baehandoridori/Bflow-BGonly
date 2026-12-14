@@ -1,0 +1,291 @@
+/**
+ * 사무실 '같이 있기'(2단계)의 공용 규격 — 메인(서버와 말하기) · 화면(그리기) · 미리보기(가짜 서버)가 같이 쓰는 모양과 읽는 법.
+ * three 도 DOM 도 Node 도 모른다.
+ *
+ * 규칙의 정본은 서버 글이다: DEVLOG/migrations/2026-12-14-office-together.sql. 여기의 모양은 그 글의 함수들이 실제로 주고받는 것이고,
+ * 둘이 어긋나면 서버 글이 맞다(tests/officeTogetherDatabase.test.ts 가 서버의 답을 아래의 읽는 함수에 넣어 본다).
+ *
+ * src/shared 끼리는 서로 가져오지 않는다(메인의 빌드와 테스트가 확장자를 다르게 읽는다). 그래서 배치 · 책상 · 캐릭터 그림은 여기서
+ * unknown 이나 적힌 모양으로만 두고, 낱낱의 검사는 쓰는 쪽이 officeLayout.ts · officeArt.ts 의 parse… 로 한다.
+ */
+
+// ─── 사람과 한도 ───
+
+/** 사무실의 주인(한솔)의 계정 id. 서버의 office_owner_id() 와 featureFlag.ts 의 PLAYGROUND_HANSOL_USER_ID 와 같다(테스트가 견준다). */
+export const OFFICE_OWNER_USER_ID = 'fcc4b438-2696-4e88-a03f-d6f34e73e08f';
+
+/**
+ * 배치의 칸의 세대. 배치에 새 칸(이나 새 종류)을 더하는 버전마다 하나 올린다 — 서버에 더 높은 수가 있으면 이 앱은 저장하지 못한다
+ * (모르는 칸을 지운 배치로 덮지 않게). tests/officeTogetherShared.test.ts 가 칸의 목록을 이 수와 함께 쥐고 있다.
+ */
+export const OFFICE_SCENE_FORMAT = 1;
+
+/** 채팅 한 줄의 글자 수. 이모지도 한 자로 센다(서버의 length 와 같다). */
+export const OFFICE_CHAT_MAX = 200;
+
+/** 답을 못 받은 저장의 번호를 기억해 두는 수. 서버도 한 번에 20개까지만 받는다. */
+export const OFFICE_SYNC_PENDING_MAX = 20;
+
+const MAX_PEOPLE = 200;
+
+// ─── 답 ───
+
+/**
+ * 안 된 까닭. not-ready 서버 글이 아직 없음 · sign-in 다시 로그인해야 함 · denied 명단에 없음 · conflict 다른 곳에서 먼저 바뀜(PT409) ·
+ * refused 서버가 까닭을 말하며 거절(22023) · offline 닿지 못함 · held 이 앱이 스스로 보내지 않음(요청 문 · 개발 실행).
+ */
+export type OfficeWhy = 'not-ready' | 'sign-in' | 'denied' | 'conflict' | 'refused' | 'offline' | 'held';
+/** Electron IPC 를 건너면 오류의 번호가 사라지므로 메인은 던지지 않고 이 값으로 답한다. */
+export type OfficeAnswer<T> = { ok: true; value: T } | { ok: false; why: OfficeWhy; message: string };
+
+// ─── 출입 ───
+
+export interface OfficeAccess {
+  allowed: boolean; owner: boolean; live: boolean;
+  /** 이 앱이 함께 보는 사무실에 저장해도 되는지. 메인이 채운다(개발 실행은 거짓). */
+  canSave: boolean;
+  /** 서버에 닿지 못해 live 를 꺼 둔 답이다. 메인이 그때만 채우고, 다시 닿으면 칸이 사라진다 — 화면이 '끔'과 '닿지 못함'을 가린다. */
+  offline?: true;
+  /** 서버 배치의 번호. 0 이면 아직 올린 적이 없다(주인만 이 값을 본다). */
+  version: number; savedAt: string | null;
+  /** 들어올 수 있는 사람의 계정 id(주인 포함). 받는 쪽 검사와 '보이는 사람' 체크가 이것을 본다. */
+  people: readonly string[];
+}
+/** 닫힘. 명단 밖 · 실패 · 서버 글 없음이 모두 이 값이다. */
+export const OFFICE_ACCESS_CLOSED: OfficeAccess = Object.freeze({
+  allowed: false, owner: false, live: false, canSave: false, version: 0, savedAt: null, people: Object.freeze([]) as readonly string[],
+});
+/** 서버가 준 출입의 답. 방 이름(room)은 메인만 쥔다 — 화면으로 보내지 않는다. */
+export type OfficeAccessAnswer = Omit<OfficeAccess, 'canSave' | 'offline'> & { room: string };
+
+/** 서버의 답을 출입으로 읽는다. 모양이 어긋나면 닫힘이다(명단 밖의 답 `{"allowed": false}` 도 같은 닫힘). */
+export function readOfficeAccess(value: unknown): OfficeAccessAnswer {
+  const closed: OfficeAccessAnswer = { allowed: false, owner: false, live: false, version: 0, savedAt: null, people: [], room: '' };
+  if (!isRecord(value) || value.allowed !== true) return closed;
+  const { owner, live, version, savedAt, people, room } = value;
+  if (typeof owner !== 'boolean' || typeof live !== 'boolean' || !isCount(version) || typeof room !== 'string') return closed;
+  if ((savedAt !== null && typeof savedAt !== 'string') || !Array.isArray(people)) return closed;
+  return { allowed: true, owner, live, version, savedAt: savedAt as string | null, people: people.filter((id): id is string => typeof id === 'string').slice(0, MAX_PEOPLE), room };
+}
+
+// ─── 함께 보는 사무실 ───
+
+/** sync 에 싣는 '이 앱이 이미 가진 것'의 번호. 번호가 같은 것은 본문 없이 번호만 온다. */
+export interface OfficeSyncHave {
+  scene: number; pending: string[]; arts: Record<string, number>; people: Record<string, [desk: number, avatar: number]>;
+  /** 마지막으로 본 채팅 번호. 이 칸이 있을 때만 채팅이 함께 온다. */
+  chat?: number;
+}
+/** 봉투만 검사한 답. 안의 배치 · 책상 · 캐릭터는 unknown 이고, 쓰는 쪽이 낱장마다 검사해 어긋난 것만 버린다. */
+export interface OfficeSyncAnswer {
+  access: OfficeAccess;
+  /** mine: 서버의 마지막 저장이 내 pending 가운데 하나인가. layout 은 번호가 다를 때만 온다. */
+  scene: { version: number; format: number; savedAt: string | null; mine: boolean; layout?: unknown };
+  /** now 에 없는 그림은 서버에서 사라진 것이다. */
+  arts: { now: Record<string, number>; changed: { id: string; data: string }[] };
+  /** now: 사람 → [책상 번호, 캐릭터 번호]. desks · avatars 는 번호가 다른 것만 오고, null 은 '처음 모습으로 되돌렸다'는 뜻이다. */
+  people: { now: Record<string, [number, number]>; desks: Record<string, unknown>; avatars: Record<string, unknown> };
+  /** 묻지 않았거나 같이 있기가 꺼져 있으면 null. */
+  chat: OfficeChatPage | null;
+}
+
+/**
+ * sync 의 답을 읽는다. 봉투(번호 · 열쇠 · 바뀐 그림의 목록)가 어긋나면 통째로 null 이다 — 'now 에 없으면 사라진 것'이라, 어긋난 줄만
+ * 조용히 빼면 받는 쪽이 있는 그림을 지운다. 채팅만은 따로 본다(채팅이 어긋났다고 배치를 못 보게 하지 않는다).
+ */
+export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'> & { access: OfficeAccessAnswer }) | null {
+  if (!isRecord(value) || !isRecord(value.access) || !isRecord(value.arts) || !isRecord(value.people)) return null;
+  const scene = readScene(value.scene), artsNow = readMap(value.arts.now, isCount), peopleNow = readMap(value.people.now, isCountPair);
+  const { changed } = value.arts, { desks, avatars } = value.people;
+  if (!scene || !artsNow || !peopleNow || !Array.isArray(changed) || !changed.every(isPiece) || !isRecord(desks) || !isRecord(avatars)) return null;
+  return {
+    access: readOfficeAccess(value.access), scene,
+    arts: { now: artsNow, changed: changed.map(({ id, data }) => ({ id, data })) },
+    people: { now: peopleNow, desks, avatars },
+    chat: readOfficeChatPage(value.chat),
+  };
+}
+
+function readScene(value: unknown): OfficeSyncAnswer['scene'] | null {
+  if (!isRecord(value) || !isCount(value.version)) return null;
+  // 배치가 아직 없으면 서버는 {"version": 0} 만 준다.
+  if (value.version === 0) return { version: 0, format: 0, savedAt: null, mine: false };
+  const { version, format, savedAt, mine } = value;
+  if (!isCount(format) || typeof savedAt !== 'string' || typeof mine !== 'boolean') return null;
+  return 'layout' in value ? { version, format, savedAt, mine, layout: value.layout } : { version, format, savedAt, mine };
+}
+
+/**
+ * 내 책상 위(서버의 한 줄). look 은 책상의 겉모습(모니터 수 …), arts 는 직접 그린 소품(`drawn-번호`).
+ * 한솔의 배치 파일에 든 myDesk(officeLayout.ts)에 그림을 더한 것이다.
+ */
+export interface OfficePersonDesk { items: { kind: string; x: number; z: number }[]; look?: Record<string, number>; arts?: { id: string; data: string }[] }
+
+/** 모르는 값을 책상 위로 읽는다. 어긋난 소품 · 옵션 · 그림은 그것만 뺀다(이름과 크기의 한도는 쓰는 쪽과 서버가 본다). 책상이 아니면 null. */
+export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
+  if (!isRecord(value) || !Array.isArray(value.items)) return null;
+  const desk: OfficePersonDesk = { items: [] };
+  for (const item of value.items) if (isRecord(item) && typeof item.kind === 'string' && isNumber(item.x) && isNumber(item.z)) desk.items.push({ kind: item.kind, x: item.x, z: item.z });
+  if (isRecord(value.look)) desk.look = Object.fromEntries(Object.entries(value.look).filter((entry): entry is [string, number] => isNumber(entry[1])));
+  if (Array.isArray(value.arts)) desk.arts = value.arts.filter(isPiece).map(({ id, data }) => ({ id, data }));
+  return desk;
+}
+
+/**
+ * 배치 저장. expected 는 마지막으로 맞춘 번호(없으면 0), requestId 는 이번 요청의 번호(UUID), unanswered 는 앞서 보냈는데 답을 못 받은
+ * 요청들이다. arts 는 새로 그렸거나 고친 그림만, drop 은 지운 그림의 id.
+ * 내용이 서버와 같으면 번호도 신호도 그대로지만, unanswered 가 있으면 같은 내용이어도 번호가 오른다(늦게 도착할 그 요청이 충돌로 걸리게).
+ */
+export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: { id: string; data: string }[]; drop: string[] }
+/** arts: 저장한 뒤 서버에 있는 그림 전부의 번호(바뀐 때의 배치 번호). */
+export interface OfficeSceneSaved { version: number; savedAt: string; arts: Record<string, number> }
+
+/** 배치 저장의 답을 읽는다. 어긋난 그림 줄은 그 줄만 버린다(모르는 그림은 다음 저장에 다시 실릴 뿐이다). 번호나 때가 어긋나면 null. */
+export function readOfficeSceneSaved(value: unknown): OfficeSceneSaved | null {
+  if (!isRecord(value) || !isCount(value.version) || typeof value.savedAt !== 'string' || !isRecord(value.arts)) return null;
+  return { version: value.version, savedAt: value.savedAt, arts: Object.fromEntries(Object.entries(value.arts).filter((entry): entry is [string, number] => isCount(entry[1]))) };
+}
+
+/**
+ * 맞추기가 패널에 알리는 상태.
+ * save: none 올린 적 없음 · saved 저장됨 · waiting 손을 멈추길 기다림 · sending 보내는 중 · stuck 못 올림.
+ * upload('올리기' 단추): ready 올릴 수 있음 · no-file 이 PC 에 꾸민 것이 없음 · default 처음 배치 그대로 · unread 파일을 읽지 못함 ·
+ * done 이미 올림 · off 이 앱에서는 올리지 않음(개발 실행).
+ */
+export interface OfficeSceneStatus {
+  save: 'none' | 'saved' | 'waiting' | 'sending' | 'stuck';
+  savedAt: string | null;
+  version: number;
+  upload: 'ready' | 'no-file' | 'default' | 'unread' | 'done' | 'off';
+  /** 한 줄로 보일 까닭. 없으면 빈 글. */
+  note: string;
+}
+
+// ─── 채팅 ───
+
+export interface OfficeChatLine { id: number; clientId: string; userId: string; name: string; body: string; at: string }
+/** day 는 서버가 본 오늘(한국 날짜, `2026-12-14`). */
+export interface OfficeChatPage { day: string; lines: OfficeChatLine[] }
+
+/** 채팅 한 줄(보내기의 답)을 읽는다. 어긋나면 null. */
+export function readOfficeChatLine(value: unknown): OfficeChatLine | null {
+  if (!isRecord(value) || !isCount(value.id) || value.id < 1) return null;
+  const { id, clientId, userId, name, body, at } = value;
+  if (typeof clientId !== 'string' || typeof userId !== 'string' || typeof name !== 'string' || typeof body !== 'string' || typeof at !== 'string') return null;
+  return { id, clientId, userId, name, body, at };
+}
+
+/** 오늘의 채팅을 읽는다. 어긋난 줄만 버린다. 날짜나 목록이 없으면 null. */
+export function readOfficeChatPage(value: unknown): OfficeChatPage | null {
+  if (!isRecord(value) || typeof value.day !== 'string' || !Array.isArray(value.lines)) return null;
+  return { day: value.day, lines: value.lines.map(readOfficeChatLine).filter((line): line is OfficeChatLine => line !== null) };
+}
+
+/**
+ * 보낼 글을 다듬는다: 줄바꿈 · 조종 글자 · 짝 잃은 반쪽 글자는 한 칸으로, 앞뒤는 자르고, 200자에서 자른다(이모지를 반으로 가르지 않는다).
+ * 서버도 같은 규칙으로 다시 다듬는다 — 여기서 다듬은 글은 서버에서 그대로다. 남는 것이 없으면 빈 글.
+ */
+export function officeChatClean(text: string): string {
+  const letters = [...text.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim()];
+  return letters.slice(0, OFFICE_CHAT_MAX).join('').trim();
+}
+
+// ─── 내용의 표식 ───
+
+/**
+ * 내용의 표식. 칸의 순서와 없는 칸(undefined)에 흔들리지 않는다(서버의 JSONB 는 칸의 순서를 바꾼다). 배열의 순서는 지킨다.
+ * 순수 해시(cyrb53, 53비트)의 16진수 14자 — 메인 · 화면 · 미리보기에서 같다. 맞춤 표에 적히는 값이라 셈하는 법을 바꾸면 모든 PC 의
+ * 파일이 '모르는 파일'이 된다(한 번씩 묻게 된다).
+ */
+export function officeMark(value: unknown): string {
+  const text = JSON.stringify(value, (_key, item: unknown) => (isRecord(item) ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item)) ?? '';
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, '0');
+}
+
+// ─── 맞춤 표 office-sync.<계정>.json (이 PC 에만 둔다) ───
+
+export interface OfficeSyncFile {
+  version: 1;
+  /** 마지막으로 서버와 맞춘 배치: 서버 번호와 그때 내용의 표식. 맞춘 적이 없으면 null. */
+  scene: { version: number; mark: string } | null;
+  /** 이 앱이 마지막으로 배치 · 그림 파일에 쓴 내용의 표식. 지금 파일과 다르면 다른 것(옛 버전 · 개발용 앱 · 사람의 손)이 고쳐 쓴 것이다. */
+  local: string | null;
+  /** 보냈는데 답을 못 받은 저장의 번호(UUID, 새 것이 뒤, 20개까지). 저장이 성공했을 때만 비운다. */
+  pending: string[];
+  /** 맞춘 그림: id → [서버 번호, 표식]. */
+  arts: Record<string, [number, string]>;
+  /** 내 책상: 맞춘 번호와 표식, 그리고 아직 서버에 못 간 값 전체(손님은 배치 파일이 없으므로 여기가 유일한 사본이다). null 은 '처음 모습으로'. */
+  desk: { version: number; mark: string; unsent?: OfficePersonDesk | null };
+  avatar: { version: number; mark: string };
+}
+
+/** 아무것도 맞춘 적이 없는 표. 부를 때마다 새것이다(고쳐 써도 된다). */
+export function emptyOfficeSyncFile(): OfficeSyncFile {
+  return { version: 1, scene: null, local: null, pending: [], arts: {}, desk: { version: 0, mark: '' }, avatar: { version: 0, mark: '' } };
+}
+
+/**
+ * 모르는 값을 맞춤 표로 읽는다. 이 모양의 파일이 아니면 null. **한 칸이 어긋나도 나머지는 살린다**: 어긋난 칸은 '맞춘 적 없음'으로 두고
+ * (그러면 다시 견주거나 묻는다 — 잃지 않는 쪽이다), 손님의 못 보낸 책상은 다른 칸이 상했다고 함께 버려지지 않는다.
+ */
+export function readOfficeSyncFile(value: unknown): OfficeSyncFile | null {
+  if (!isRecord(value) || value.version !== 1) return null;
+  const file = emptyOfficeSyncFile(), desk = isRecord(value.desk) ? value.desk : {};
+  file.scene = readSynced(value.scene);
+  if (typeof value.local === 'string') file.local = value.local;
+  if (Array.isArray(value.pending)) file.pending = value.pending.filter(isRequestId).slice(-OFFICE_SYNC_PENDING_MAX);
+  if (isRecord(value.arts)) file.arts = Object.fromEntries(Object.entries(value.arts).filter(isSyncedArt).map(([id, [version, mark]]) => [id, [version, mark]]));
+  file.desk = readSynced(desk) ?? file.desk;
+  const unsent = desk.unsent === null ? null : readOfficePersonDesk(desk.unsent) ?? undefined;
+  if (unsent !== undefined) file.desk.unsent = unsent;
+  file.avatar = readSynced(value.avatar) ?? file.avatar;
+  return file;
+}
+
+/** 한 계정의 맞춤 표의 이름. 규칙은 배치 파일(officeLayoutFileName)과 같다: 소문자·숫자·-·_ 밖의 글자가 든 id 는 UTF-8 16진수로. */
+export function officeSyncFileName(userId: string): string {
+  const name = /^[a-z0-9_-]{1,64}$/.test(userId) ? userId : '=' + Array.from(new TextEncoder().encode(userId), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `office-sync.${name}.json`;
+}
+
+// ─── 안쪽 ───
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+/** 번호: 0 이상의 정수. */
+function isCount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+function isCountPair(value: unknown): value is [number, number] {
+  return Array.isArray(value) && value.length === 2 && value.every(isCount);
+}
+/** 저장 요청의 번호: crypto.randomUUID() 가 만드는 소문자 UUID. 다른 글자가 하나라도 섞이면 서버가 저장을 통째로 거절한다(22P02). */
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+}
+function isPiece(value: unknown): value is { id: string; data: string } {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.data === 'string';
+}
+function isSyncedArt(entry: [string, unknown]): entry is [string, [number, string]] {
+  const value = entry[1];
+  return Array.isArray(value) && value.length === 2 && isCount(value[0]) && typeof value[1] === 'string';
+}
+function readSynced(value: unknown): { version: number; mark: string } | null {
+  return isRecord(value) && isCount(value.version) && typeof value.mark === 'string' ? { version: value.version, mark: value.mark } : null;
+}
+/** 열쇠 → 값의 모음. 한 줄이라도 어긋나면 null. */
+function readMap<T>(value: unknown, is: (item: unknown) => item is T): Record<string, T> | null {
+  return isRecord(value) && Object.values(value).every(is) ? { ...value } as Record<string, T> : null;
+}

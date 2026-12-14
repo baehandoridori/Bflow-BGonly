@@ -27,9 +27,11 @@
  */
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeWhy } from '@/shared/officeTogether';
+import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeTitle, OfficeWhy } from '@/shared/officeTogether';
+import type { OfficeTitles } from '../domain/officeTitles';
 import { useOfficeSettle } from './OfficeDecoBits';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp, DecoRow, DecoSteps, useOfficePanelEsc } from './OfficeDecoKit';
+import { OfficeTitleEdit, officeTitled } from './OfficeTitle';
 
 export interface OfficeTogetherPanelProps {
   access: OfficeAccess;
@@ -46,6 +48,9 @@ export interface OfficeTogetherPanelProps {
   onRetry(): void;
   onViewer(userId: string, on: boolean): Promise<OfficeAnswer<OfficeAccess>>;
   onLive(on: boolean): Promise<OfficeAnswer<OfficeAccess>>;
+  /** 칭호 전부와 정하기(안 된 까닭은 부르는 쪽이 알린다). 둘 다 있을 때만 사람 줄에 칭호와 '칭호' 단추가 선다. */
+  titles?: OfficeTitles | null;
+  onTitle?(userId: string, title: OfficeTitle | null): void;
   /** 시험 숫자. 없으면 그 자리를 그리지 않는다. */
   meter?: ReactNode;
   /** 걷는 모습과 채팅이 아직 없는 묶음에서는 거짓이다(켜고 끄는 줄을 감춘다). */
@@ -158,7 +163,7 @@ export class OfficePicks {
 
 // ─── 패널 ───
 
-export function OfficeTogetherPanel({ access, why, scene, here, users, me, seated, onUpload, onRetry, onViewer, onLive, meter, showLive, onClose, covered = false }: OfficeTogetherPanelProps) {
+export function OfficeTogetherPanel({ access, why, scene, here, users, me, seated, onUpload, onRetry, onViewer, onLive, titles, onTitle, meter, showLive, onClose, covered = false }: OfficeTogetherPanelProps) {
   const id = useId(), settle = useOfficeSettle();
   const [picks] = useState(() => new OfficePicks());
   const picked = useSyncExternalStore(picks.subscribe, picks.getState, picks.getState);
@@ -166,6 +171,18 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   useOfficePanelEsc(onClose, covered);
   /** 이름을 누르면 브라우저가 칸을 대신 누르는데, 그 누름은 키보드의 것처럼 온다(detail 0). 마우스로 시작했는지를 줄에서 적어 둔다. */
   const byMouse = useRef(false);
+  /** 칭호를 고치는 중인 사람(한 번에 하나). */
+  const [titling, setTitling] = useState<string | null>(null);
+  const titleOf = (userId: string) => (onTitle ? titles?.get(userId) ?? null : null);
+  /** 사람 줄 끝의 '칭호' 단추와, 누르면 그 줄 아래에 열리는 칸. 줄의 이름표(label) 밖에 둔다 — 안에 두면 누를 때마다 체크가 바뀐다. */
+  const titleButton = (userId: string, name: string) => (onTitle && titles ? (
+    <button type="button" className="office-deco-btn office-together-title" aria-expanded={titling === userId} aria-label={`${name}의 칭호`} onClick={() => setTitling(titling === userId ? null : userId)}>칭호</button>
+  ) : null);
+  const titleEdit = (userId: string, name: string) => (onTitle && titles && titling === userId ? (
+    <div className="office-together-titling">
+      <OfficeTitleEdit key={userId} label={`${name}의 칭호`} value={titleOf(userId)} onSet={(title) => onTitle(userId, title)} onDone={() => setTitling(null)} />
+    </div>
+  ) : null);
 
   /** 주인의 답을 받은 적이 있는가. 없으면 누가 보이는지도, 올린 적이 있는지도 모른다. */
   const known = access.allowed && access.owner;
@@ -218,19 +235,32 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
           {!uploaded && <DecoHelp>사무실을 올려야 고른 사람에게 보여요.</DecoHelp>}
           {people.length > 0 ? (
             <ul className="office-together-list">
+              {onTitle && titles && (
+                <li>
+                  <div className="office-together-row">
+                    <span className="office-together-person office-together-person--me"><span className="office-together-name">{officeTitled(titleOf(me), <>{users.find((one) => one.id === me)?.name ?? ''}<small>나</small></>)}</span></span>
+                    {titleButton(me, '나')}
+                  </div>
+                  {titleEdit(me, '나')}
+                </li>
+              )}
               {people.map((person) => {
                 const key = `see:${person.id}`, pick = picked[key], on = pick?.on ?? access.people.includes(person.id), busy = !!pick?.busy;
                 return (
                   <li key={person.id}>
-                    <label className="office-together-person" aria-busy={busy} onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
-                      <input
-                        type="checkbox" checked={on} aria-disabled={busy} aria-describedby={pick?.fail ? `${id}-${person.id}` : undefined}
-                        onChange={() => { void picks.pick(key, !on, () => onViewer(person.id, !on)); }}
-                        onClick={() => { settle({ detail: byMouse.current ? 1 : 0 }); byMouse.current = false; }}
-                      />
-                      <span className="office-together-name">{person.name}{person.mark && <small>{person.mark}</small>}</span>
-                      <span className="office-together-seat">{seated.has(person.id) ? '자리 있음' : '자리 없음'}</span>
-                    </label>
+                    <div className="office-together-row">
+                      <label className="office-together-person" aria-busy={busy} onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
+                        <input
+                          type="checkbox" checked={on} aria-disabled={busy} aria-describedby={pick?.fail ? `${id}-${person.id}` : undefined}
+                          onChange={() => { void picks.pick(key, !on, () => onViewer(person.id, !on)); }}
+                          onClick={() => { settle({ detail: byMouse.current ? 1 : 0 }); byMouse.current = false; }}
+                        />
+                        <span className="office-together-name">{officeTitled(titleOf(person.id), <>{person.name}{person.mark && <small>{person.mark}</small>}</>)}</span>
+                        <span className="office-together-seat">{seated.has(person.id) ? '자리 있음' : '자리 없음'}</span>
+                      </label>
+                      {on && titleButton(person.id, person.name)}
+                    </div>
+                    {on && titleEdit(person.id, person.name)}
                     {pick?.fail && <p id={`${id}-${person.id}`} className="office-deco-note" role="alert">{pick.fail}</p>}
                   </li>
                 );

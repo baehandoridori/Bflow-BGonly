@@ -8,6 +8,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { OFFICE_ACT_NAMES } from '../domain/officeInteract';
 import type { OfficeActMenuState } from '../render/OfficeStage';
+import { officeTitled } from './OfficeTitle';
 import '../office-play.css';
 
 export interface OfficeActSignal {
@@ -67,7 +68,7 @@ export function OfficeActMenu({ signal, onPick, onAim }: { signal: OfficeActSign
       {menu && (
         // 누르는 순간 포커스가 단추로 옮겨 가지 않게 한다(키는 계속 무대가 받는다).
         <div ref={box} className="office-act" aria-hidden="true" onMouseDown={(event) => event.preventDefault()}>
-          <p className="office-act-who">{menu.name} 님에게</p>
+          <p className="office-act-who">{officeTitled(menu.title, <>{menu.name} 님에게</>)}</p>
           {menu.acts.map((act, index) => (
             <button key={act} type="button" tabIndex={-1} className="office-act-row" data-on={index === menu.at || undefined} onPointerEnter={() => onAim(index)} onClick={() => onPick(index)}>
               <kbd>{index + 1}</kbd>{OFFICE_ACT_NAMES[act]}

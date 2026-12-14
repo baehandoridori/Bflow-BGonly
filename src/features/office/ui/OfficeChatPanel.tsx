@@ -24,8 +24,10 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { officeChatClean } from '@/shared/officeTogether';
 import { officeChatTime } from '../domain/officeChat';
 import type { OfficeChatState } from '../domain/officeChat';
+import type { OfficeTitles } from '../domain/officeTitles';
 import { OfficeChatField } from './OfficeChatInput';
 import { DecoHead, DecoHelp, useOfficePanelEsc } from './OfficeDecoKit';
+import { officeTitled } from './OfficeTitle';
 
 /** 맨 아래에서 이만큼 안이면 '아래에 붙어 있다'(px — 한 줄 남짓). */
 const NEAR_BOTTOM = 24;
@@ -50,10 +52,12 @@ export interface OfficeChatPanelProps {
   /** 왼쪽 위의 내역(ui/OfficeChatLog.tsx)도 켜 두었나 — 머리 줄의 '화면에도 보이기'. onLogOn 을 주지 않으면 그 칸이 없다. */
   logOn?: boolean;
   onLogOn?: (next: boolean) => void;
+  /** 이름 앞에 붙는 칭호(지금의 것). */
+  titles?: OfficeTitles | null;
 }
 
 export function OfficeChatPanel({
-  state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false, noPlay = false, onNoPlay, logOn = true, onLogOn,
+  state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false, noPlay = false, onNoPlay, logOn = true, onLogOn, titles,
 }: OfficeChatPanelProps) {
   const { lines } = state, id = useId();
   const [ownDraft, setOwnDraft] = useState('');
@@ -108,7 +112,7 @@ export function OfficeChatPanel({
               >
                 <time dateTime={line.at}>{officeChatTime(line.at)}</time>
                 <div>
-                  {named && <b className="office-chat-name">{line.name}</b>}
+                  {named && <b className="office-chat-name">{officeTitled(titles?.get(line.userId), line.name)}</b>}
                   <span className="office-chat-text">{line.body}</span>
                   {line.state === 'failed' && (
                     <span className="office-chat-fail">

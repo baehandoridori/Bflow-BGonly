@@ -17,13 +17,14 @@ import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../
 import type { OfficeLayout, OfficeMyDesk, OfficeSavedLayout } from '../../shared/officeLayout.ts';
 import { readOfficeSyncFile } from '../../shared/officeTogether.ts';
 import type {
-  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave,
+  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../shared/officeTogether.ts';
 import { OfficeArtStore, officeArtLibraryFromSaved, officeArtLibraryToSaved } from './domain/officeArtStore.ts';
 import type { OfficeArtLibrary } from './domain/officeArtStore.ts';
 import { officeDefaultDeco, officeSeatOf } from './domain/officeDeco.ts';
 import { OfficeDecoStore } from './domain/officeDecoStore.ts';
 import { OfficeDeskStore } from './domain/officeDeskStore.ts';
+import type { OfficeTitles } from './domain/officeTitles.ts';
 import { OfficeSceneSync, officeSceneMarkOf } from './domain/officeSceneSync.ts';
 import type { OfficeSceneBridge, OfficeSceneCopy, OfficeSceneHost, OfficeScenePerson } from './domain/officeSceneSync.ts';
 import { OFFICE_ART_NOTES, loadOfficeArt, officeDecoWithArt, saveOfficeArt } from './officeArtFile.ts';
@@ -41,6 +42,8 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   officeLayoutKeep?: (saved: OfficeSavedLayout | null, as: string) => Promise<boolean>;
   officeArtKeep?: (saved: OfficeSavedArt | null, as: string) => Promise<boolean>;
   officeLayoutSavedAt?: (as: string) => Promise<string | null>;
+  /** 칭호 하나를 정한다. 이것만 없는 실행 파일에서도 나머지는 그대로 잇는다. */
+  officeTitleSet?: (userId: string, title: OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, OfficeTitle>>>;
 }
 
 export interface OfficeOpening {
@@ -278,7 +281,7 @@ export async function openOffice(options: OfficeOpening): Promise<OfficeOpened> 
 }
 
 /** 같이 있기의 다리가 다 있는가. */
-function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<OfficeBridge> {
+function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Omit<OfficeBridge, 'officeTitleSet'>> & Pick<OfficeBridge, 'officeTitleSet'> {
   return !!(bridge?.officeSceneSync && bridge.officeSceneSave && bridge.officeMeSave && bridge.officeSyncFileGet && bridge.officeSyncFilePut
     && bridge.officeLayoutKeep && bridge.officeArtKeep && bridge.officeLayoutSavedAt);
 }
@@ -286,7 +289,9 @@ function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Of
 /** 맞추는 줄의 다리. screen 은 마지막 저장이 실패해 파일이 화면보다 옛것일 때 남길 화면의 값(아니면 null — 파일을 그대로 남긴다). */
 function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen: (what: Part) => OfficeSavedLayout | OfficeSavedArt | null): OfficeSceneBridge | null {
   if (!hasSync(bridge)) return null;
+  const { officeTitleSet } = bridge;
   return {
+    ...(officeTitleSet ? { saveTitle: (userId, title) => officeTitleSet(userId, title, me) } : {}),
     sync: (have) => bridge.officeSceneSync(have, me),
     saveScene: (save) => bridge.officeSceneSave(save, me),
     saveMe: (part, value) => bridge.officeMeSave(part, value, me),
@@ -302,7 +307,7 @@ function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen:
 
 // ─── 다른 사람들 ───
 
-export interface OfficeOpeningMember { id: string; name: string; desk: OfficePersonDesk | null; avatar: OfficeArtLibrary['avatar'] }
+export interface OfficeOpeningMember { id: string; name: string; desk: OfficePersonDesk | null; avatar: OfficeArtLibrary['avatar']; title: OfficeTitle | null }
 const avatars = new WeakMap<OfficeSavedAvatar, OfficeArtLibrary['avatar']>();
 /** 저장된 캐릭터 → 그릴 수 있는 그림. 같은 값이면 늘 같은 객체다(무대가 바뀐 사람만 다시 굽는다). */
 function avatarOf(saved: OfficeSavedAvatar | null): OfficeArtLibrary['avatar'] {
@@ -314,10 +319,11 @@ function avatarOf(saved: OfficeSavedAvatar | null): OfficeArtLibrary['avatar'] {
 /** 무대에 세울 사람들: 들어올 수 있는 사람 가운데 지금 팀원인 사람(나를 뺀다). 이름은 늘 팀원 목록의 것이다. */
 export function officeMembersFrom(
   allowed: readonly string[], users: readonly { id: string; name: string }[], people: ReadonlyMap<string, OfficeScenePerson>, me: string,
+  titles: OfficeTitles | null = null,
 ): OfficeOpeningMember[] {
   return allowed.filter((id) => id !== me).flatMap((id) => {
     const user = users.find((one) => one.id === id), person = people.get(id);
-    return user ? [{ id, name: user.name, desk: person?.desk ?? null, avatar: avatarOf(person?.avatar ?? null) }] : [];
+    return user ? [{ id, name: user.name, desk: person?.desk ?? null, avatar: avatarOf(person?.avatar ?? null), title: titles?.get(id) ?? null }] : [];
   });
 }
 

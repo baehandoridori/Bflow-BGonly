@@ -1,0 +1,228 @@
+/**
+ * 사무실의 칭호(이름 앞에 붙는 작은 색 표) — 맞추는 줄(먼저 바뀌고 안 되면 되돌리기 · 달라진 것이 없으면 같은 객체 · 옛 서버), 이름표(남과 나),
+ * 서버 글의 글자 모양, 배포된 앱이 새 답을 그대로 읽는지, 칸에 채우는 보기와 색의 대비.
+ * 권한 · 신호 · 다듬기의 규칙은 tests/officeTogetherDatabase.test.ts(진짜 Postgres)와 officeTogetherPreview.test.ts 가 같은 표로 본다.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { OFFICE_SYNC_NOTES, OfficeSceneSync } from '../src/features/office/domain/officeSceneSync.ts';
+import type { OfficeSceneBridge, OfficeSceneCopy, OfficeSceneSyncOptions } from '../src/features/office/domain/officeSceneSync.ts';
+import { OFFICE_TITLE_IDEAS, OFFICE_TITLE_TONE_NAMES, officeTitlesKept } from '../src/features/office/domain/officeTitles.ts';
+import type { OfficeMember } from '../src/features/office/render/OfficeStage.ts';
+import { officeMembersFrom } from '../src/features/office/officeOpening.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import { OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, officeTitleClean, readOfficeSync } from '../src/shared/officeTogether.ts';
+import type { OfficeAnswer, OfficeSyncAnswer, OfficeTitle } from '../src/shared/officeTogether.ts';
+import { readOfficeSync as readReleasedSync } from './fixtures/office/released/officeTogether.v1160.ts';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
+import { WorldClock } from './helpers/officeTogetherWorld.ts';
+
+const ME = 'guest-1', MATE = 'owner-1';
+const FART: OfficeTitle = { text: '방구대장', tone: 3 }, BOSS: OfficeTitle = { text: '마감의 신', tone: 4 };
+type Titles = Record<string, OfficeTitle> | null;
+
+/** 맞추기의 답 한 벌(배치 하나와 두 사람). */
+const answerWith = (titles?: Titles): OfficeSyncAnswer => ({
+  access: { allowed: true, owner: false, people: [MATE, ME], live: true, version: 1, savedAt: '2026-12-15T01:00:00.000Z', canSave: true } as never,
+  scene: { version: 1, format: 1, savedAt: '2026-12-15T01:00:00.000Z', mine: false, layout: DEFAULT_OFFICE_LAYOUT },
+  arts: { now: {}, changed: [] }, people: { now: { [MATE]: [1, 0] }, desks: { [MATE]: { items: [] } }, avatars: {} }, chat: null,
+  ...(titles === undefined ? {} : { titles }),
+});
+const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((done) => setImmediate(done)); };
+
+/** 손님 한 사람의 맞추는 줄과, 손으로 답하는 서버. */
+function open(options: Partial<OfficeSceneSyncOptions> = {}) {
+  const clock = new WorldClock(), world = { titles: { [MATE]: BOSS } as Titles | undefined, reads: 0, saves: [] as [string, OfficeTitle | null][] };
+  /** 저장의 답을 쥐고 있는 손잡이(차례대로). */
+  const replies: ((answer: OfficeAnswer<Record<string, OfficeTitle>>) => void)[] = [];
+  const bridge: OfficeSceneBridge = {
+    sync: async () => { world.reads++; return { ok: true, value: structuredClone(answerWith(world.titles)) }; },
+    saveScene: async () => { throw new Error('손님은 배치를 보내지 않는다'); }, saveMe: async () => ({ ok: true, value: { version: 1 } }),
+    saveTitle: (userId, title) => { world.saves.push([userId, title]); return new Promise((done) => { replies.push(done); }); },
+    readFile: async () => null, writeFile: async () => undefined, keepOther: async () => true, localSavedAt: async () => null,
+  };
+  const sync = new OfficeSceneSync({
+    bridge, clock, me: ME, owner: false, canSave: true, opened: { stored: false, writable: true, known: true }, lines: new Map(),
+    host: { scene: () => ({ layout: DEFAULT_OFFICE_LAYOUT, arts: [] }), me: () => ({ desk: { items: [] }, avatar: null }), applyScene: async () => undefined, applyMe: async () => undefined, editing: () => false },
+    ...options,
+  });
+  const look = (id: string) => sync.getState().titles?.get(id)?.text ?? null;
+  /** 시계를 그만큼 보낸다(신호를 모았다 읽는 시간). */
+  const pass = async (ms: number) => { for (const until = clock.time + ms; ;) { const next = clock.take(until); if (!next) { clock.time = until; break; } clock.time = Math.max(clock.time, next.at); next.run(); await settle(); } await settle(); };
+  return { sync, world, replies, look, pass };
+}
+
+test('맞추기: 답마다 칭호 전부를 바꾸되, 달라진 것이 없으면 같은 객체다 · 칸이 없는 답(옛 서버)이면 null 이고 정할 수도 없다', async () => {
+  const { sync, world, look, pass } = open();
+  assert.equal(sync.getState().titles, null, '묻기 전에는 모른다');
+  await sync.start();
+  const first = sync.getState(), people = first.people;
+  assert.deepEqual([look(MATE), look(ME)], ['마감의 신', null]);
+  sync.signal(); await pass(6_000);
+  assert.equal(world.reads, 2);
+  assert.equal(sync.getState(), first, '같은 답이면 화면에 알릴 것이 없다');
+  world.titles = { [MATE]: BOSS, [ME]: FART };
+  sync.signal(); await pass(6_000);
+  assert.deepEqual([look(MATE), look(ME)], ['마감의 신', '방구대장']);
+  assert.equal(sync.getState().titles!.get(MATE), first.titles!.get(MATE), '그대로인 사람의 것은 그 객체 그대로');
+  assert.equal(sync.getState().people, people, '칭호만 바뀌었으면 다른 칸은 그대로다');
+  world.titles = undefined;
+  sync.signal(); await pass(6_000);
+  assert.equal(sync.getState().titles, null);
+  assert.equal(await sync.setTitle(ME, FART), OFFICE_SYNC_NOTES.titleFailed);
+  assert.equal(world.saves.length, 0);
+  sync.dispose();
+});
+
+test('정하기: 화면이 먼저 바뀌고, 안 되면 되돌리고 까닭 한 줄을 준다 · 잇달아 정하면 차례대로 하나씩 · 떼기', async () => {
+  const { sync, world, replies, look, pass } = open();
+  await sync.start();
+  const before = sync.getState().titles;
+  const refused = sync.setTitle(MATE, FART);
+  assert.equal(look(MATE), '방구대장', '저장하기 전에 먼저 보인다');
+  await settle();
+  replies.shift()!({ ok: false, why: 'refused', message: '칭호는 자기 것만 정할 수 있어요.' });
+  assert.equal(await refused, '칭호는 자기 것만 정할 수 있어요.');
+  assert.deepEqual([...sync.getState().titles!], [...before!], '되돌아왔다');
+
+  const one = sync.setTitle(ME, FART), two = sync.setTitle(MATE, null);
+  await settle();
+  assert.deepEqual([look(ME), look(MATE), world.saves.length], ['방구대장', null, 2], '둘째는 첫째의 답을 기다린다');
+  // 첫째의 답에는 둘째가 아직 없다 — 화면은 그래도 뒤로 가지 않는다.
+  replies.shift()!({ ok: true, value: { [MATE]: BOSS, [ME]: FART } });
+  assert.equal(await one, '');
+  await settle();
+  assert.deepEqual([look(ME), look(MATE), world.saves.length], ['방구대장', null, 3]);
+  replies.shift()!({ ok: true, value: { [ME]: FART } });
+  assert.equal(await two, '');
+  assert.deepEqual([look(ME), look(MATE)], ['방구대장', null]);
+
+  // 답을 잃었다: 되돌리고, 서버의 것을 한 번 다시 읽는다(저장은 되었을 수 있다).
+  world.titles = { [ME]: BOSS };
+  const lost = sync.setTitle(ME, BOSS), { reads } = world;
+  await settle();
+  replies.shift()!({ ok: false, why: 'offline', message: '' });
+  assert.equal(await lost, OFFICE_SYNC_NOTES.titleOffline);
+  assert.equal(look(ME), '방구대장');
+  await pass(6_000);
+  assert.deepEqual([look(ME), world.reads], ['마감의 신', reads + 1]);
+  sync.dispose();
+});
+
+test('정하고 바로 떠나도 끝까지 보내고, 다시 열면 마지막에 본 칭호로 시작한다(파일에는 적지 않는다)', async () => {
+  const { sync, world, replies } = open();
+  await sync.start();
+  const done = sync.setTitle(ME, FART);
+  sync.dispose();
+  const copy: OfficeSceneCopy = sync.copy();
+  await settle();
+  assert.deepEqual(world.saves, [[ME, FART]]);
+  replies.shift()!({ ok: true, value: { [ME]: FART } });
+  assert.equal(await done, '');
+  assert.equal(open({ copy }).look(ME), '방구대장');
+  assert.equal(open({ copy, owner: true, canSave: false }).sync.getState().titles, null, '개발 실행의 주인은 함께 보는 것을 쓰지 않는다');
+});
+
+test('같은 것인지 보기와 무대에 줄 사람들', () => {
+  const was = new Map([[ME, FART], [MATE, BOSS]]);
+  assert.equal(officeTitlesKept(was, new Map([[MATE, { ...BOSS }], [ME, { ...FART }]])), was);
+  const next = officeTitlesKept(was, new Map([[ME, { ...FART, tone: 0 }], [MATE, { ...BOSS }]]))!;
+  assert.deepEqual([next === was, next.get(MATE) === BOSS, next.get(ME)!.tone], [false, true, 0]);
+  assert.equal(officeTitlesKept(was, null), null);
+  const users = [{ id: ME, name: '허혜원' }, { id: MATE, name: '배한솔' }];
+  assert.deepEqual(officeMembersFrom([ME, MATE], users, new Map(), ME, was).map(({ name, title }) => [name, title]), [['배한솔', BOSS]]);
+  assert.deepEqual(officeMembersFrom([ME, MATE], users, new Map(), ME).map(({ title }) => title), [null]);
+});
+
+// ─── 이름표 ───
+
+const member = (id: string, name: string, title: OfficeTitle | null = null): OfficeMember => ({ id, name, desk: null, avatar: null, title });
+const tags = (run: OfficeStageRun) => run.texts('office-person-name').filter((one) => one.shown).map((one) => one.text);
+const rest = (run: OfficeStageRun) => { run.frames(600); assert.equal(run.asks(), false, '무대는 다시 쉰다'); };
+
+test('이름표: 칭호는 이름 앞에 붙고, 칭호만 바뀌어도 글이 바뀌며, 없으면 예전의 이름표 그대로다 — 무대는 한 장 그리고 쉰다', async () => {
+  const run = await runOfficeStage({ myId: 'u1', members: [member('u2', '장삐쭈')] }, DEFAULT_OFFICE_LAYOUT);
+  const { x, z } = run.dev.stats().me;
+  run.stage.applyLive({ t: 'here', people: [{ s: 'aaaaaaaa', u: 'u2', at: { v: 1, x: x + 1, z, k: 's', d: 'D' } }] });
+  run.frames(2); rest(run);
+  assert.deepEqual([tags(run), run.texts('office-title')], [['장삐쭈'], []]);
+  run.stage.setMembers([member('u2', '장삐쭈', FART)]);
+  run.frames(2);
+  assert.deepEqual([tags(run), run.texts('office-title').map((one) => one.text)], [['방구대장장삐쭈'], ['방구대장']]);
+  assert.deepEqual(run.texts('office-person-name--titled').length, 1);
+  assert.equal(run.dev.stats().people[0].name, '장삐쭈', '이름은 이름 그대로다');
+  rest(run);
+  // 같은 칭호가 새 객체로 와도 할 일이 없다.
+  run.stage.setMembers([member('u2', '장삐쭈', { ...FART })]);
+  assert.equal(run.asks(), false);
+  run.stage.setMembers([member('u2', '장삐쭈')]);
+  run.frames(2);
+  assert.deepEqual([tags(run), run.texts('office-person-name--titled').length], [['장삐쭈'], 0]);
+  rest(run);
+  run.stage.dispose();
+});
+
+test('내 머리 위: 칭호를 정했을 때만 이름표가 뜨고, 걸으면 따라오고, 떼면 사라진다', async () => {
+  const run = await runOfficeStage({ myId: 'u1', members: [], nameOf: (id) => (id === 'u1' ? '배한솔' : null) }, DEFAULT_OFFICE_LAYOUT);
+  rest(run);
+  assert.deepEqual([run.texts('office-people'), tags(run)], [[], []], '없으면 화면에 더한 것도 없다');
+  run.stage.setMyTitle(FART);
+  run.frames(2);
+  assert.deepEqual(tags(run), ['방구대장배한솔']);
+  const { at } = run.texts('office-person-name')[0];
+  rest(run);
+  run.key('keydown', { code: 'KeyD' }); run.frames(60); run.key('keyup', { code: 'KeyD' });
+  rest(run);
+  assert.notEqual(run.texts('office-person-name')[0].at, at);
+  run.stage.setMyTitle(null);
+  run.frames(2);
+  assert.deepEqual(tags(run), []);
+  rest(run);
+  run.stage.dispose();
+});
+
+// ─── 서버 글과 옛 앱 ───
+
+const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+const before = read('DEVLOG/migrations/2026-12-14-office-together.sql'), migration = read('DEVLOG/migrations/2026-12-15-office-titles.sql');
+const smoke = read('DEVLOG/verification/2026-12-15-office-titles-smoke.sql'), rollback = read('DEVLOG/verification/2026-12-15-office-titles-rollback.sql');
+const code = (text: string) => text.replace(/--[^\n]*/g, '');
+const syncOf = (text: string) => { const at = text.indexOf('CREATE OR REPLACE FUNCTION public.office_session_sync('); assert.ok(at >= 0); return text.slice(at, text.indexOf('\nEND $$;', at)); };
+
+test('서버 글: 맞추기의 답에는 칭호 칸 하나만 더했고, 되돌리기는 앞 글의 것 그대로다 — 충돌 번호 · publication · 묶음 명령이 없다', () => {
+  assert.equal(syncOf(rollback), syncOf(before));
+  assert.equal(syncOf(migration).replace(/,\s*'titles', public\.office_titles_all\(\)/, ''), syncOf(before));
+  for (const text of [migration, smoke, rollback]) {
+    assert.doesNotMatch(text, /40001|40P01/);
+    assert.doesNotMatch(code(text), /^\s*(BEGIN|COMMIT|ROLLBACK);/m, '명시한 묶음을 열지 않는다');
+    assert.match(text, /SET LOCAL lock_timeout = '[35]s';/);
+  }
+  const sql = code(migration);
+  assert.doesNotMatch(sql, /publication|\bDROP TABLE\b|\bTRUNCATE\b|office_notes/i);
+  assert.deepEqual([...sql.matchAll(/ERRCODE = '(\w+)'/g)].every((match) => ['22023', '42501'].includes(match[1])), true);
+  assert.match(sql, /ALTER TABLE public\.office_titles ENABLE ROW LEVEL SECURITY;/);
+  // 조건 없는 지우기 · 고치기는 운영에서 막힌다.
+  for (const text of [sql, code(smoke), code(rollback)]) for (const [line] of text.matchAll(/\b(?:DELETE FROM|UPDATE) public\.[\s\S]*?;/g)) assert.match(line, /\bWHERE\b/i, line);
+  for (const name of ['2026-12-15-office-titles-smoke.sql', '2026-12-15-office-titles-rollback.sql']) assert.ok(migration.includes(name), name);
+});
+
+test('배포된 v1.160.0 은 새 답에서 모르는 칸만 버리고 나머지를 그대로 읽는다', () => {
+  const answer = JSON.parse(JSON.stringify({ ...answerWith({ [ME]: FART }), access: { allowed: true, owner: false, people: [MATE, ME], live: true, version: 1, savedAt: null } }));
+  const { titles, ...rest } = readOfficeSync(answer)!;
+  assert.deepEqual(titles, { [ME]: FART });
+  assert.deepEqual(readReleasedSync(answer), rest);
+});
+
+// ─── 칸과 색 ───
+
+test('보기는 규칙 안의 글이고 여섯 색의 이름이 다 있다 · 색마다 글의 대비가 4.5 이상이다(밝은 · 어두운 화면)', () => {
+  assert.equal(OFFICE_TITLE_TONE_NAMES.length, OFFICE_TITLE_TONES);
+  for (const { text, tone } of OFFICE_TITLE_IDEAS) assert.deepEqual([officeTitleClean(text), [...text].length <= OFFICE_TITLE_MAX, tone >= 0 && tone < OFFICE_TITLE_TONES], [text, true, true]);
+  const css = read('src/features/office/office-live.css'), light = (rgb: string) => rgb.split(' ').map((n) => Number(n) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const pairs = [...css.matchAll(/^(\[data-color-mode="light"\] )?:is\(\.office-title, \.office-title-sw\)\[data-tone="(\d)"\] \{ --office-title-bg:([\d ]+); --office-title-ink:([\d ]+); \}/gm)];
+  assert.deepEqual(pairs.map((pair) => `${pair[1] ? 'light' : 'dark'} ${pair[2]}`), ['dark', 'light'].flatMap((mode) => OFFICE_TITLE_TONE_NAMES.map((_, at) => `${mode} ${at}`)));
+  for (const [line, , , bg, ink] of pairs) { const [a, b] = [light(bg), light(ink)]; assert.ok((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5, line); }
+});

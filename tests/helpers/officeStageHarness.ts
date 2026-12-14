@@ -33,8 +33,11 @@ const paper = (): unknown => new Proxy({}, { get: (own: Record<string, unknown>,
 
 function element(tag: string): FakeElement {
   const listeners = new Map<string, Listener[]>();
+  let words = '';
   return {
-    tagName: tag.toUpperCase(), style: {}, hidden: false, className: '', textContent: '', kids: [], gone: false, clientWidth: WIDTH, clientHeight: HEIGHT, width: 1, height: 1, captured: null,
+    // As in a page: writing the text takes out what stood inside.
+    get textContent() { return words; }, set textContent(text: string) { words = text; this.kids = []; },
+    tagName: tag.toUpperCase(), style: {}, hidden: false, className: '', kids: [], gone: false, clientWidth: WIDTH, clientHeight: HEIGHT, width: 1, height: 1, captured: null,
     addEventListener(type, listener) { const list = listeners.get(type) ?? []; if (!list.includes(listener)) list.push(listener); listeners.set(type, list); },
     removeEventListener(type, listener) { listeners.set(type, (listeners.get(type) ?? []).filter((one) => one !== listener)); },
     fire(type, event = {}) {
