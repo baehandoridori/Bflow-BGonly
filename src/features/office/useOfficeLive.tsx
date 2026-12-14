@@ -42,6 +42,9 @@ export interface OfficeLiveOptions {
   say(text: string): void;
   /** 보드 · 내 자리 화면이 열려 있다. */
   covered: boolean;
+  /** 장난을 받는지('장난 받지 않기'의 반대). 1번: 통로의 들어가기에 싣는다(officeLiveWatch 의 셋째 값 — 합칠 때 잇는다). */
+  plays: boolean;
+  setPlays(next: boolean): void;
 }
 
 export interface OfficeLive {
@@ -211,6 +214,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
     panel: chatOpen && link ? (
       <OfficeChatPanel
         state={state} me={me} draft={draft} onDraft={setDraft} onSend={send} covered={covered} onClose={closePanel}
+        noPlay={!options.plays} onNoPlay={(off, byMouse) => { now.current.setPlays(!off); if (byMouse) now.current.focusStage(); }}
         onRetry={(clientId) => link.book.retry(clientId)} onDrop={(clientId) => link.book.drop(clientId)}
       />
     ) : null,

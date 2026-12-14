@@ -61,6 +61,7 @@ import type { OfficeOpened } from './officeOpening';
 import { OFFICE_PANEL_SIZE_DEFAULT } from './domain/officePanelSize';
 import type { OfficePanelSize } from './domain/officePanelSize';
 import { officePanelSizeFromPrefs, saveOfficePanelSize } from './officePanelPrefs';
+import { officeNoPlayFromPrefs, saveOfficeNoPlay } from './officePlayPrefs';
 import { saveOfficeNotesSeen } from './officePrefsWrite';
 import { officeEntrySpot } from './domain/officeRemote';
 import type { OfficeScenePerson, OfficeSceneSync } from './domain/officeSceneSync';
@@ -72,6 +73,7 @@ import { OfficeStage } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
+import { OfficeActMenu, createOfficeActSignal } from './ui/OfficeActMenu';
 import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
@@ -248,6 +250,8 @@ export default function OfficeView() {
   const decoSizeTouched = useRef(false);
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
   const [seatNames, setSeatNames] = useState(false);
+  /** 장난을 받는지('장난 받지 않기'의 반대). 계정마다 이 PC 에 기억한다. */
+  const [plays, setPlays] = useState(true);
   /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
   const seatNamesTouched = useRef(false);
   // 시점(기울기와 원근). 설정을 읽기 전에는 이 실행에서 마지막으로 본 시점, 그것도 없으면 기본 시점이다.
@@ -272,6 +276,7 @@ export default function OfficeView() {
     startedRef.current = false;
     setPrefsReady(false);
     setNotesSeen(null);
+    setPlays(true);
     void loadPreferences().then((prefs) => {
       if (!alive) return;
       prefsExisted.current = prefs !== null;
@@ -279,6 +284,7 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      setPlays(!officeNoPlayFromPrefs(prefs, userId));
       if (!decoSizeTouched.current) setDecoSize(officePanelSizeFromPrefs(prefs));
       // 고른 적이 없으면 주인은 끔, 손님은 켬이다(어느 자리가 누구 것인지 바로 보이게).
       if (!seatNamesTouched.current) setSeatNames(officeSeatNamesShown(prefs, canEdit));
@@ -323,6 +329,15 @@ export default function OfficeView() {
       else say('패널 크기를 저장하지 못했어요. 다음에 열면 예전 크기로 보여요.');
     });
   }, [say]);
+  /** '장난 받지 않기'(오늘 채팅 패널의 맨 아래)를 바꿨다. 계정마다 이 PC 에 적는다 — 쓰지 못하면 알리고, 지금 고른 것은 그대로 둔다. */
+  const changePlays = useCallback((next: boolean) => {
+    setPlays(next);
+    if (!userId) return;
+    void saveOfficeNoPlay({ load: loadPreferences, save: savePreferences }, userId, !next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('설정을 저장하지 못했어요. 다음에 열면 예전대로 보여요.');
+    });
+  }, [say, userId]);
   const changeSeatNames = useCallback((next: boolean) => {
     seatNamesTouched.current = true;
     setSeatNames(next);
@@ -617,6 +632,8 @@ export default function OfficeView() {
   boardsRef.current = boards;
   // 내가 선 방의 공기(화면 위의 표시). 자주 바뀌므로 state 가 아니라 작은 신호에 담아 그 표시만 다시 그린다.
   const airSignal = useMemo(() => createOfficeAirSignal(), []);
+  // 사람에게 하는 일의 메뉴(같이 있기). 무대가 열고 닫고 옮긴다.
+  const actSignal = useMemo(() => createOfficeActSignal(), []);
   // 지금 있는 방: 무대가 '내가 선 방'이 바뀔 때 알린다. 제목('사무실') 아래에 그 방의 이름을 작은 글자로 적는다.
   const [roomAt, setRoomAt] = useState(-1);
   const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
@@ -625,6 +642,8 @@ export default function OfficeView() {
   userNameRef.current = userName;
   const seatNamesRef = useRef(seatNames);
   seatNamesRef.current = seatNames;
+  const playsRef = useRef(plays);
+  playsRef.current = plays;
 
   /**
    * 내 책상 패널을 내리게 되는 누름(위쪽의 내 책상 · 시점 · 내 캐릭터 · 채팅 · 같이 있기 · 꾸미기 단추)의 맨 앞에서 부른다. 방향키를 누른 채 그 단추를 누르면
@@ -644,6 +663,7 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
+    plays, setPlays: changePlays,
   });
   liveRef.current = live;
   // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
@@ -666,6 +686,7 @@ export default function OfficeView() {
         onClose: () => setOpen(null),
         onNotice: say,
         onAir: airSignal.set,
+        plays: playsRef.current, onActMenu: actSignal.setMenu, onActAt: actSignal.setAt,
         onRoom: setRoomAt,
         userName: userNameRef.current, seatNames: seatNamesRef.current,
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
@@ -686,9 +707,10 @@ export default function OfficeView() {
       stage?.dispose();
       setPrompt('');
       airSignal.set(null);
+      actSignal.setMenu(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach]);
+  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach]);
   // 다른 사람들이나 그들의 책상이 바뀌면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setMyId(myId);
@@ -702,6 +724,10 @@ export default function OfficeView() {
   useEffect(() => {
     stageRef.current?.setReduceMotion(reduce);
   }, [reduce]);
+  // '장난 받지 않기'를 켜면 들려 있던 것도 바로 풀린다.
+  useEffect(() => {
+    stageRef.current?.setPlays(plays);
+  }, [plays]);
   // 아래 셋은 무대를 세운 뒤에 돈다(위의 effect 가 먼저다): 벽의 판에 그릴 내용, 무엇이 열려 있는지, 그리고 '내 자리 화면부터'.
   useEffect(() => {
     stageRef.current?.setBoards(boards);
@@ -748,6 +774,7 @@ export default function OfficeView() {
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
+        <OfficeActMenu signal={actSignal} onPick={(index) => stageRef.current?.act(index)} onAim={(index) => stageRef.current?.aimAct(index)} />
         {/* 지금 있는 방: 제목('사무실') 바로 아래의 작은 글자. 방을 옮기면 바뀐다. 화면 읽기 프로그램에는 바뀔 때 한 번 알린다. */}
         <p className="sr-only" role="status">{roomTitle ? `지금 있는 방: ${roomTitle}` : ''}</p>
         <div className="office-top">

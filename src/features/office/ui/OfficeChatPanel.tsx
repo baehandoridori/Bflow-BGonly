@@ -16,6 +16,7 @@
  *                        --mine 은 내 말(이름을 강조색으로), --sending 은 보내는 중(흐리게). 긴 낱말은 줄을 바꾼다(overflow-wrap:anywhere).
  *   .office-chat-name    이름(한 줄을 혼자 쓴다). .office-chat-text 글. .office-chat-line time 은 작은 숫자.
  *   .office-chat-fail    '못 보냄 · 다시 · 지우기'와 까닭(경고색). .office-chat-retry 는 그 안의 글자 단추 둘(밑줄).
+ *   .office-play-off     맨 아래의 '장난 받지 않기' 줄(office-play.css) — 사람마다 · 이 PC 에 적는다(officePlayPrefs.ts).
  *   .office-chat-new     '새 글 ↓' 단추(absolute, 목록의 아래 가운데).
  * 움직임은 없다(스크롤은 바로 옮긴다).
  */
@@ -43,9 +44,12 @@ export interface OfficeChatPanelProps {
   onDraft?: (text: string) => void;
   /** 보드 · 내 자리 화면이 위에 열려 있다 — 그동안의 Esc 는 그것의 것이다(시점 패널과 같다). */
   covered?: boolean;
+  /** '장난 받지 않기'가 켜져 있는지와 바꾸기. 주지 않으면 그 줄이 없다. */
+  noPlay?: boolean;
+  onNoPlay?: (on: boolean, byMouse: boolean) => void;
 }
 
-export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false }: OfficeChatPanelProps) {
+export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, draft, onDraft, covered = false, noPlay = false, onNoPlay }: OfficeChatPanelProps) {
   const { lines } = state, id = useId();
   const [ownDraft, setOwnDraft] = useState('');
   const text = draft ?? ownDraft, setText = onDraft ?? setOwnDraft;
@@ -53,6 +57,8 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, d
   /** 맨 아래를 보고 있나. seen: 맨 아래를 보고 있던 동안의 마지막 남의 글 번호. */
   const stuck = useRef(true), seen = useRef(0);
   const [behind, setBehind] = useState(false);
+  /** '장난 받지 않기'를 마우스로 누르는 중인지. */
+  const byMouse = useRef(false);
   const newest = lines.reduce((top, line) => (line.userId === me.id ? top : Math.max(top, line.id)), 0);
   useOfficePanelEsc(onClose, covered);
 
@@ -111,7 +117,14 @@ export function OfficeChatPanel({ state, me, onSend, onRetry, onDrop, onClose, d
         {behind && <button type="button" className="office-deco-btn office-chat-new" onClick={() => { toBottom(); log.current?.focus({ preventScroll: true }); }}>새 글 ↓</button>}
       </div>
       <OfficeChatField inputRef={input} draft={text} onDraft={setText} onEnter={enter} placeholder="할 말을 쓰고 Enter" />
-      <DecoHelp>오늘이 지나면 사라져요. 방구와 창문 여닫기는 아직 내 화면에만 보여요.</DecoHelp>
+      <DecoHelp>채팅은 오늘이 지나면 사라져요.</DecoHelp>
+      {/* 마우스로 바꿨는지도 알린다: 그러면 포커스를 무대로 돌려 이어서 걸을 수 있게 한다(다른 옆 패널의 단추와 같다). */}
+      {onNoPlay && (
+        <label className="office-play-off" onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
+          <input type="checkbox" checked={noPlay} onChange={(event) => onNoPlay(event.target.checked, byMouse.current)} />
+          장난 받지 않기 <span>켜면 인사만 받아요</span>
+        </label>
+      )}
     </aside>
   );
 }
