@@ -6,8 +6,8 @@ import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
-import { parseOfficeMove } from '../src/shared/officeLive.ts';
-import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
+import { OfficeLiveRoom, parseOfficeMove } from '../src/shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeLiveMove, OfficeLiveRoomOptions } from '../src/shared/officeLive.ts';
 import { officeArtFromPalette, officeDefaultArt, officeDefaultPaletteFor } from '../src/features/office/domain/officeSprite.ts';
 import { officeTurnPointBack } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeSeatLabel } from '../src/features/office/domain/officeNames.ts';
@@ -168,6 +168,70 @@ test('two links of the same person are one person, the one that moved last; a li
   // the link that moved last leaves: the other one is still there
   tell(run, here(['a', 'u2', go(5, 8, 1, 0)], ['c', 'u3', still(2, 8)]));
   assert.ok(people(run)[0].x < 12);
+});
+
+test('a third person comes in while somebody walks: the line tells the walker\'s last word again, and whoever already watched does not see them start over', async (t) => {
+  for (const how of ['the keys', 'a press on the floor']) {
+    const heard: OfficeLiveMove[] = [], mine = await start({ onMove: (move) => rooms.mine.send(move) }), other = await runOfficeStage({ myId: 'u2', members: TEAM }, office());
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_700_000_000_000 });
+    // the line itself (shared/officeLive.ts), the way the app runs it, with nothing between the two ends
+    const join = (me: string, more: Partial<OfficeLiveRoomOptions>) => {
+      const room = new OfficeLiveRoom({ me, usage: { day: '', sent: 0, received: 0, billed: 0, requests: 0 }, random: () => 0.5, out() {}, event() {}, ...more });
+      room.setPeople(TEAM.map(({ id }) => id));
+      return room;
+    };
+    const rooms = {
+      mine: join(ME, { out: (payload) => rooms.other.message(JSON.parse(JSON.stringify(payload))) }),
+      other: join('u2', { event: (event) => { if (event.t === 'move') heard.push(event.move); other.stage.applyLive(event); } }),
+    };
+    mine.dev.place(1.5, 8.5, 'R'); mine.frames(2);
+    rooms.mine.send(mine.stage.liveSpot());
+    rooms.mine.enter('mine0000'); rooms.other.enter('other000');
+    const state: Record<string, unknown[]> = { mine0000: [rooms.mine.hello()], other000: [rooms.other.hello()] }, seen = () => { for (const room of Object.values(rooms)) room.presence({ ...state }); };
+    seen();
+    let was = people(other)[0]?.x ?? 1.5, most = 0;
+    const pass = (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        t.mock.timers.tick(1000 / 60); mine.frames(1); other.frames(1);
+        const { x } = people(other)[0];
+        most = Math.max(most, Math.abs(x - was)); was = x;
+      }
+    };
+    pass(10);
+    if (how === 'the keys') mine.key('keydown', { code: 'KeyD' }); else mine.dev.walkTo(13.5, 8.5);
+    pass(80);
+    state.third000 = [{ v: 1, u: 'u3', x: 7.5, z: 9.5, d: 'D' }]; seen();
+    pass(60);
+    const words = heard.filter(({ k }) => k !== 's');
+    assert.deepEqual([words.length, words[0]], [2, words[1]], `${how}: the same word came twice`);
+    mine.key('keyup', { code: 'KeyD' }); pass(200);
+    assert.deepEqual(people(other).map(({ id }) => id).sort(), [ME, 'u3']);
+    assert.ok(most < 0.15, `${how}: ${most} cells in one frame`);
+    const at = people(other).find(({ id }) => id === ME)!, me = mine.dev.stats().me;
+    assert.ok(me.x > 8 && apart(at, me) <= 0.05, `${how}: ${at.x} ${at.z}, not ${me.x} ${me.z}`);
+    for (const room of Object.values(rooms)) room.dispose();
+    t.mock.timers.reset();
+  }
+});
+
+test('the same word once more is a sign of life and nothing else: the twelve seconds start anew, the link does not count as having moved', async () => {
+  const run = await start(), west = go(5, 8, -1, 0);
+  tell(run, here(['a', 'u2', still(5, 8)]), moved('a', west));
+  run.frames(600);
+  const { x } = people(run)[0];
+  assert.ok(x < 1, `up against the wall: ${x}`);
+  tell(run, moved('a', west));
+  run.frames(300);
+  assert.deepEqual([people(run)[0].x, people(run)[0].moving], [x, true], 'fifteen seconds after the first word, five after the second');
+  run.frames(460);
+  assert.equal(people(run)[0].moving, false);
+  // two links of one person, and somebody comes in: both say again what they last said. The one that moved last is still the one that did
+  tell(run, here(['a', 'u2', west], ['b', 'u2', still(12, 9)]), moved('b', still(12, 9, 'L')));
+  assert.equal(people(run)[0].x, 12);
+  rest(run);
+  for (const event of [moved('b', still(12, 9, 'L')), moved('a', west)]) { run.stage.applyLive(event); assert.equal(run.asks(), false, 'nothing to look at'); }
+  tell(run, online('u2'));
+  assert.equal(people(run)[0].x, 12);
 });
 
 test('their own drawing, and the default look that is theirs when they have none; a new drawing is put on the same person', async () => {
