@@ -381,7 +381,10 @@ export interface OfficeTogetherHandle {
   signOut(on: boolean): void;
   /** 가짜 서버에 적혀 있는 것 그대로. */
   state(): unknown;
-  /** 이 창이 서버를 부른 횟수(끊겨서 실패한 부르기도 센다). 기억으로 답한 것은 세지 않는다. */
+  /**
+   * 이 창이 서버를 부른 횟수(끊겨서 실패한 부르기도 센다). 기억으로 답한 것은 세지 않는다.
+   * 메인과 달리 출입 신호를 모으지 않고 올 때마다 다시 물으므로 access 의 횟수는 진짜 앱보다 많다 — 요청 수를 이 숫자로 판단하지 않는다.
+   */
   calls(): Record<ServerCall, number>;
   /** 가짜 서버를 비우고, 이 창의 손잡이와 횟수를 처음으로. 이 PC 의 파일 몫(배치 · 그림 · 맞춤 표)은 두고 간다. */
   reset(): Promise<void>;
@@ -505,8 +508,10 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     if (newest && box.getItem(newest) === text) return true;
     let number = 1;
     while (box.getItem(`${prefix}${at}-${number}`) !== null) number++;
-    try { box.setItem(`${prefix}${at}-${number}`, text); } catch { return false; }
-    for (const old of others().slice(KEEP_OTHER)) box.removeItem(old);
+    const kept = `${prefix}${at}-${number}`;
+    try { box.setItem(kept, text); } catch { return false; }
+    // 방금 남긴 것은 시계가 거꾸로 갔어도 지우지 않는다(메인의 keepOther 와 같다) — 참을 들은 쪽은 본 것을 덮는다.
+    for (const old of others().filter((name) => name !== kept).slice(KEEP_OTHER - 1)) box.removeItem(old);
     return true;
   }
   async function keepFile(key: string, as: string, value: unknown, problem: (value: unknown) => string | null, parse: (value: unknown) => unknown): Promise<boolean> {

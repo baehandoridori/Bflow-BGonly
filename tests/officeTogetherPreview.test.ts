@@ -201,6 +201,29 @@ test('계정이 지워진 사람은 명단에도 책상에도 나오지 않는�
   assert.deepEqual(value(await server.chatRead('1', 0)), { day: '2026-12-15', lines: [] });
 });
 
+test('채팅은 가장 새 것 200줄이 차례대로 온다 · 딱 자정의 줄은 오늘의 것이고 · 다섯 줄 뒤에는 꼭 10초가 지나야 다시 말한다', async () => {
+  const world = browser(), server = world.server();
+  const say = (body: string) => server.chatSend('1', randomUUID(), body);
+  const read = async (after: number) => (value(await server.chatRead('1', after)) as { lines: { id: number; body: string }[] }).lines;
+  world.clock = Date.UTC(2026, 11, 14, 15); // 서울 12월 15일 00:00:00.000
+  value(await say('1'));
+  const [first] = await read(0);
+  assert.equal(first?.body, '1', '자정에 쓴 줄을 어제의 것으로 지우지 않는다');
+  for (let line = 2; line <= 201; line++) {
+    if (line % 5 === 1) {
+      world.clock += 9_999;
+      assert.equal(why(await say('아직')), 'refused', `${line}번째`);
+      world.clock += 1;
+    }
+    value(await say(String(line)));
+  }
+  const newest = Array.from({ length: 200 }, (_, index) => String(index + 2)), lines = await read(0);
+  assert.deepEqual(lines.map((line) => line.body), newest, '빠지는 것은 가장 오래된 줄이다');
+  assert.deepEqual((value(await server.sync('1', { chat: 0 })) as { chat: { lines: unknown } }).chat.lines, lines, '사무실을 열 때 함께 오는 채팅도 같다');
+  assert.deepEqual((await read(first.id)).map((line) => line.body), newest, '첫 줄만 아는 창에 빠짐없이 온다');
+  assert.deepEqual((await read(lines[197].id)).map((line) => line.body), ['200', '201']);
+});
+
 // ─── 다리 ───
 
 test('다리: 화면에 주는 답에는 방 이름이 없고 canSave 가 들어 있다 · 명단 밖은 닫힘이다', async () => {
@@ -393,6 +416,20 @@ test('남기기: 본 값의 글을 그대로(null) 또는 받은 값을 같은 �
   writePreviewOfficeArt(world.storage, '1', art);
   assert.equal(await page.api.officeArtKeep(null, '1'), true);
   assert.deepEqual([others().length, world.values.get(`${OFFICE_ART_PREVIEW_KEY}1:other:${world.clock}-1`)], [4, world.values.get(`${OFFICE_ART_PREVIEW_KEY}1`)]);
+});
+
+test('남기기: 남겼다고 답한 것은 시계가 거꾸로 갔어도, 같은 순간에 여럿을 남겨도 스스로 지우지 않는다 · 그래도 세 벌까지다', async () => {
+  const world = browser(), page = world.window('1');
+  const kept = () => [...world.values].filter(([name]) => name.includes(':other:')).map(([, text]) => (JSON.parse(text) as { layout: { props: { x: number }[] } }).layout.props[0].x).sort((a, b) => a - b);
+  const keep = (x: number) => page.api.officeLayoutKeep({ version: 1, layout: togetherLayout(x), mySeat: null } as never, '1');
+  for (const x of [11, 12, 13]) { world.clock += 1_000; assert.equal(await keep(x), true); }
+  world.clock -= 3_600_000;
+  assert.equal(await keep(14), true);
+  assert.deepEqual(kept(), [12, 13, 14], '빠지는 것은 남아 있던 것 가운데 가장 오래된 것이다');
+  for (const x of [15, 16, 17, 18, 19]) {
+    assert.equal(await keep(x), true);
+    assert.ok(kept().includes(x) && kept().length === 3, `${x}: ${kept()}`);
+  }
 });
 
 test('배치를 고친 때: 쓸 때마다 적고, 배치가 없으면 null 이다 · 적지 못하면 옛 시각을 남기지 않는다', async () => {
