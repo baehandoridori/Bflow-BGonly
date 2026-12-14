@@ -120,7 +120,7 @@ export function buildOfficeDeskItems(kit: OfficeFurnitureKit, parent: Group, ite
   let built = 0;
   for (const item of items) {
     const build = officeDeskItemBuilder(item.kind);
-    if (build) { build(officeDeskBrush<Group>(kit, parent, item.x, y, item.z)); built++; }
+    if (build) { kit.deskModel(parent, item.kind, (pen) => build(officeDeskBrush(pen, null, 0, 0, 0)), item.x, y, item.z); built++; }
     else if (officeDeskArtKind(item.kind) !== null && kit.deskArt(parent, item.kind, item.x, y, item.z)) built++;
   }
   return built;

@@ -46,6 +46,8 @@ const fresh = () => {
   scene.setRoom(buildOfficeGrid(DEFAULT_OFFICE_LAYOUT), DEFAULT_OFFICE_LAYOUT);
   return scene;
 };
+/** A standing picture (the desk things made of boxes have uniforms too, but no size of their own). */
+const standing = (mesh: Mesh) => Boolean((mesh.material as unknown as { uniforms?: Record<string, unknown> }).uniforms?.size);
 /** Where a mesh is in the world (the middle of a box, the feet of a standing picture). */
 const worldOf = (scene: OfficeScene, mesh: Object3D) => { scene.world.updateMatrixWorld(true); return mesh.getWorldPosition(new Vector3()); };
 const everything = { items: OFFICE_DESK_ITEM_KINDS.map((kind, n) => ({ kind, x: -12 + (n % 6) * 5, z: n < 6 ? -3 : 4 })) };
@@ -60,7 +62,7 @@ test('the things on my desk are built on that desk and nowhere else; changing th
   scene.setDeskTops([{ id: 'a', y: TOP, items }]);
   assert.equal(scene.deskItems(), 2);
   const added = meshes(scene).filter((mesh) => !bare.has(mesh));
-  assert.equal(added.length, 2 + 3, 'a mug is two boxes, a pot three');
+  assert.equal(added.length, 2, 'one piece each, however many boxes it is made of');
   for (const mesh of bare) assert.ok(meshes(scene).includes(mesh), 'the furniture was not rebuilt for it');
   for (const mesh of added) {
     const at = worldOf(scene, mesh);
@@ -88,7 +90,7 @@ test('the things on my desk are built on that desk and nowhere else; changing th
   // rebuilding the furniture puts them back on the rebuilt desk — or changes them, when told to
   scene.setProps([...props]);
   assert.equal(scene.deskItems(), 2);
-  assert.equal(meshes(scene).length, bare.size + 5);
+  assert.equal(meshes(scene).length, bare.size + 2);
   scene.setProps(props, [{ id: 'a', y: TOP, items: items.slice(0, 1) }]);
   assert.equal(scene.deskItems(), 1);
   scene.setProps(props, []);
@@ -130,7 +132,7 @@ test('every thing stays on the top of the desk: four turns of the desk, four tur
       assert.ok(y >= TOP - 1e-9 && y < TOP + 0.4, `standing on it: ${y}`);
     }
     // the feet of each thing are where the rule says (the template place turned with the desk)
-    const sprite = things.find((mesh) => (mesh.material as unknown as { uniforms?: unknown }).uniforms)!;
+    const sprite = things.find(standing)!;
     const feet = worldOf(scene, sprite), said = officePropPoint(desk, view.items[9].x, view.items[9].z)!;
     assert.ok(Math.abs(feet.x - said.x) < 1e-9 && Math.abs(feet.z - said.z) < 1e-9 && Math.abs(feet.y - TOP) < 1e-9);
     // turning the view turns the room's frame, not the furniture: the things are where they were
@@ -153,13 +155,13 @@ test('a thing I drew stands on the desk as a small picture facing the screen: re
   scene.setProps([desk], [{ id: 'd', y: TOP, items }]);
   assert.equal(scene.deskItems(), 1, 'a drawing the scene was never given is not drawn');
   const before = new Set(meshes(scene));
-  assert.equal(scene.setDeskArt('drawn-1', createOfficePixels(32, 32)), false, 'sixteen by sixteen, nothing else');
+  assert.equal(scene.setDeskArt('drawn-1', createOfficePixels(32, 32)), false, 'sixteen, sixty-four or a hundred and twenty-eight, nothing else');
   assert.equal(scene.setDeskArt('art-s11-1', createOfficePixels(16, 16)), false, 'and only under a name of its own kind');
   const art = createOfficePixels(16, 16);
   fillOfficeRect(art, '#ff0000', 0, 0, 16, 1);
   assert.equal(scene.setDeskArt('drawn-1', art), true);
   assert.equal(scene.deskItems(), 3, 'given the drawing, the things made of it appear without being asked again');
-  const sprites = meshes(scene).filter((mesh) => (mesh.material as unknown as { uniforms?: unknown }).uniforms && !before.has(mesh));
+  const sprites = meshes(scene).filter((mesh) => standing(mesh) && !before.has(mesh));
   assert.equal(sprites.length, 2);
   assert.equal(sprites[0].material, sprites[1].material, 'one material for every copy');
   const uniforms = (sprites[0].material as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
@@ -209,7 +211,7 @@ test('several desks at once: only the desk whose things changed is built again, 
   assert.deepEqual([scene.deskItems(), scene.deskItems('a'), scene.deskItems('b'), scene.deskItems('none')], [3, 2, 1, 0]);
   const on1 = meshes(scene).filter((mesh) => !bare.has(mesh)), isOnB = (mesh: Mesh) => worldOf(scene, mesh).x > 7;
   const ofA = on1.filter((mesh) => !isOnB(mesh)), ofB = on1.filter(isOnB);
-  assert.deepEqual([ofA.length, ofB.length], [5, 2], 'a mug is two boxes, a pot three');
+  assert.deepEqual([ofA.length, ofB.length], [2, 1], 'a mug is two boxes, a pot three');
   // b's one thing moves: a keeps the very same meshes, and so does every piece of furniture
   scene.setDeskTops([{ id: 'a', y: TOP, items: on('mug', 'pot') }, { id: 'b', y: TOP, items: on('mug', 'mug') }]);
   const after = new Set(meshes(scene));

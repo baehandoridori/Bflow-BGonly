@@ -29,6 +29,10 @@
  * 도트 편집기로 그린 것: 내 캐릭터는 setPersonArt 로 걷는 그림 열두 장을 그 자리에서 다시 담고, 직접 그린 그림은 setArt 로
  * 받아 가구처럼 짓는다(종류 이름이 그림의 id 인 가구). 둘 다 물체를 다시 짓지 않고 그림만 바꾼다.
  *
+ * 책상 소품의 또렷한 층(render/officeDeskFine.ts): 미리 그려 둔 소품과 64 · 128점으로 그린 소품은 책상의 묶음 안에 있되 따로 된 층에
+ * 산다 — world 를 그림판에 그릴 때 빠지고, 무대가 화면에 바로 그린다. 소품을 덮을 수 있는 반투명한 것(유리 · 가스 · 꾸미기 표시)을 새로
+ * 더하면 over() 로 표시한다: 그 소품 위에 한 번 더 그려진다.
+ *
  * 방구와 환기: 가스는 setGas 로 받은 계산(domain/officeGas.ts)을 두 겹의 판(render/officeGasLayer.ts)으로 그린다 — 방과 따로
  * 쥐고, 한 장마다 syncGas 로 그림을 옮긴다. 창문·테라스 문은 닫힌 그림과 열린 그림을 둘 다 만들어 두고 setVentOpen 으로 바꾼다
  * (방을 다시 지으면 모두 닫힌 그림으로 돌아가므로, 무대가 열려 있는 것을 다시 알려 준다).
@@ -72,6 +76,7 @@ import type { OfficeWallSkinSpan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames, officeArtShown } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
+import { OFFICE_FINE_LAYER, OFFICE_OVER_LAYER, createOfficeFineView } from './officeDeskFine.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
@@ -156,8 +161,8 @@ const GHOST_LIFT = 0.02;
 /** 책상 위에 올릴 것: 어느 책상(가구 id)의 윗면(높이 y)에 무엇을 어디에. 자리는 그 책상의 템플릿 좌표다(domain/officeDeskTop.ts). */
 export interface OfficeDeskTop { id: string; y: number; items: readonly OfficeDeskPlaced[] }
 
-/** 책상 하나의 위에 지어 둔 것: 올릴 것과, 그것을 지어 넣은 묶음 · 그것이 쓰는 재질의 이름 · 지은 소품의 수. */
-interface DeskBuilt { top: OfficeDeskTop; group: Group | null; readonly paints: Set<string>; built: number }
+/** 책상 하나의 위에 지어 둔 것: 올릴 것과, 그것을 지어 넣은 묶음 · 그것이 쓰는 재질의 이름 · 지은 소품의 수 · 그 가운데 또렷한 층의 것. */
+interface DeskBuilt { top: OfficeDeskTop; group: Group | null; readonly paints: Set<string>; built: number; fine: number }
 
 /** 올릴 것이 같은지(같은 높이에 같은 소품이 같은 자리에). 같으면 그 책상은 다시 짓지 않는다. */
 const sameDeskTop = (a: OfficeDeskTop, b: OfficeDeskTop) => a === b || (a.y === b.y && a.items.length === b.items.length
@@ -233,6 +238,9 @@ interface RoomFloor {
   room: Pick<OfficeRoom, 'floor' | 'pattern'>;
 }
 
+/** 깊이를 적지 않는 반투명한 것: 책상 소품을 화면에 그린 뒤 그 위에 한 번 더 그려지게 표시한다(officeDeskFine.ts). */
+const over = <T extends Object3D>(thing: T): T => { thing.layers.enable(OFFICE_OVER_LAYER); return thing; };
+
 const horizontal = (side: OfficeWallSide) => side === 'N' || side === 'S';
 const NO_WAYS: ReadonlySet<string> = new Set();
 
@@ -243,6 +251,8 @@ export class OfficeScene {
   readonly sharp = new Scene();
   /** 사람처럼 움직이는 것들. world 안에 있다. */
   readonly actors = new Group();
+  /** 책상 소품의 또렷한 층이 보는 값(무대가 그림판의 깊이와 화면에 놓인 자리를 채운다). */
+  readonly fine = createOfficeFineView();
 
   private readonly paintBoard: OfficeBoardPainter;
   private readonly owned = new Set<OfficeDisposable>();
@@ -361,7 +371,7 @@ export class OfficeScene {
     this.kit = new OfficeFurnitureKit({
       own: (thing) => this.own(thing), release: (thing) => { if (this.owned.delete(thing)) thing.dispose(); },
       spriteGeometry: this.spriteGeometry, shadowGeometry: this.shadowGeometry,
-      shadowMaterial: this.shadowMaterial,
+      shadowMaterial: this.shadowMaterial, fine: this.fine,
     });
     this.ghost.visible = false;
     this.world.add(this.propWorld, this.ghost);
@@ -370,12 +380,12 @@ export class OfficeScene {
     this.highlightMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.38, depthWrite: false, depthTest: false }));
     this.highlight = new Mesh(this.own(new PlaneGeometry(1, 1)), this.highlightMaterial);
     this.highlight.rotation.x = -Math.PI / 2; this.highlight.visible = false; this.highlight.renderOrder = 5;
-    this.world.add(this.highlight);
+    this.world.add(over(this.highlight));
     // 여럿을 고른 가구들의 표시: 한 개를 골랐을 때와 같은 네모를 가구마다. 자리는 setPicks 가 채운다.
     this.picksMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.38, depthWrite: false, depthTest: false, side: DoubleSide }));
     this.picks = new Mesh(this.own(new BufferGeometry()), this.picksMaterial);
     this.picks.visible = false; this.picks.renderOrder = 5; this.picks.frustumCulled = false;
-    this.world.add(this.picks);
+    this.world.add(over(this.picks));
     // 고르기 네모: 옅은 면 위에 한 점 굵기의 테두리(도트 세계의 한 점).
     const bandFill = new Mesh(this.highlight.geometry, this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.14, depthWrite: false, depthTest: false })));
     bandFill.rotation.x = -Math.PI / 2; bandFill.renderOrder = 6;
@@ -385,13 +395,13 @@ export class OfficeScene {
     );
     bandEdge.renderOrder = 7;
     this.band = new Group();
-    this.band.add(bandFill, bandEdge); this.band.visible = false;
+    this.band.add(over(bandFill), over(bandEdge)); this.band.visible = false;
     this.world.add(this.band);
     // 벽에 붙일 것이 놓일 자리·고른 벽붙이를 덮는 반투명한 상자.
     this.wallMarkMaterial = this.own(new MeshBasicMaterial({ color: officeColor(HIGHLIGHT_OK), transparent: true, opacity: 0.45, depthWrite: false, depthTest: false }));
     this.wallMark = new Mesh(this.own(new BoxGeometry(1, 1, 1)), this.wallMarkMaterial);
     this.wallMark.visible = false; this.wallMark.renderOrder = 6;
-    this.world.add(this.wallMark);
+    this.world.add(over(this.wallMark));
   }
 
   /** 새로 만든 geometry·material·texture 를 맡긴다. dispose() 때 함께 치운다. */
@@ -600,6 +610,13 @@ export class OfficeScene {
       }
       return material;
     };
+    const shades = new Map<MeshBasicMaterial, MeshBasicMaterial>();
+    /** 블라인드의 비치지 않는 점을 책상 소품에게만 알리는 재질: 색은 칠하지 않고, 소품을 그리는 화면에 깊이만 적는다. */
+    const shadeOf = (pane: MeshBasicMaterial) => {
+      let material = shades.get(pane);
+      if (!material) { material = own(new MeshBasicMaterial({ map: pane.map, alphaTest: 0.99, colorWrite: false })); shades.set(pane, material); }
+      return material;
+    };
     /** 그리지 않는 면(유리 벽의 상자를 틀과 유리 면으로 나눠 걸 때, 제 몫이 아닌 면에 건다). */
     const unseen = own(new MeshBasicMaterial({ visible: false }));
     /**
@@ -617,11 +634,14 @@ export class OfficeScene {
         const mesh = new Mesh(geometry, faces);
         mesh.position.set(alongX ? (a + b) / 2 : across, y0 + h / 2, alongX ? across : (a + b) / 2);
         mesh.renderOrder = order;
-        parent.add(mesh);
+        parent.add(order === GLASS_ORDER ? over(mesh) : mesh);
+        return mesh;
       };
       if (officeWallLookClear(look)) { hang(alongX ? [frame, frame, cap, frame, pane, pane] : [pane, pane, cap, frame, frame, frame], GLASS_ORDER); return; }
       hang(alongX ? [frame, frame, cap, frame, unseen, unseen] : [unseen, unseen, cap, frame, frame, frame], WALL_ORDER);
       hang(alongX ? [unseen, unseen, unseen, unseen, pane, pane] : [pane, pane, unseen, unseen, unseen, unseen], GLASS_ORDER);
+      // 블라인드 뒤의 소품: 그리고 나서 블라인드를 덮으면 살의 줄이 화면의 점으로 다시 놓여 소품의 모양이 비친다. 소품보다 먼저 깊이를 적어 아예 막는다.
+      if (look.blind) { const shade = shadeOf(pane); hang(alongX ? [unseen, unseen, unseen, unseen, shade, shade] : [shade, shade, unseen, unseen, unseen, unseen], -1).layers.set(OFFICE_FINE_LAYER); }
       markSolid(parent, alongX ? a : across - thick / 2, alongX ? b : across + thick / 2, alongX ? across - thick / 2 : a, alongX ? across + thick / 2 : b, y0, y0 + h);
     };
     const rails = new Map<string, MeshBasicMaterial>();
@@ -650,7 +670,7 @@ export class OfficeScene {
       const mesh = new Mesh(own(new BoxGeometry(b - a, RAIL - CURB, 0.1)), [frame, frame, frame, frame, pane, pane]);
       mesh.position.set((a + b) / 2, (RAIL + CURB) / 2, across);
       mesh.renderOrder = GLASS_ORDER;
-      this.home.add(mesh);
+      this.home.add(over(mesh));
     };
     /** from~to 를 재질이 바뀌는 자리에서 자른다(재질이 없는 구간은 look 이 null). */
     const parts = (skins: readonly OfficeWallSkinSpan[], from: number, to: number) => {
@@ -706,7 +726,7 @@ export class OfficeScene {
       // 경첩은 넓은 문의 바깥 문틀이고, 문짝은 거기서 제 자리만큼 떨어져 있다: 묶음을 벽을 따라 줄이면 문틀 쪽으로 차례로 겹친다.
       const hinge = hingeAtFrom ? door.from + inset : door.to - inset, off = (from + to) / 2 - hinge;
       mesh.position.set(alongX ? off : 0, LEAF_LIFT + h / 2, alongX ? 0 : off);
-      if (kind !== 'wood') mesh.renderOrder = GLASS_ORDER;
+      if (kind !== 'wood') over(mesh).renderOrder = GLASS_ORDER;
       const pivot = new Group();
       pivot.position.set(alongX ? hinge : across, 0, alongX ? across : hinge);
       pivot.add(mesh);
@@ -997,7 +1017,7 @@ export class OfficeScene {
         bar.position.set(mid, top - 0.04, z);
         const pane = new Mesh(own(new BoxGeometry(w - post * 2, top - OFFICE_CURB_HEIGHT - 0.18, 0.04)), own(new MeshBasicMaterial({ color: officeColor(GLASS), transparent: true, opacity: 0.4, depthWrite: false })));
         pane.position.set(mid, (top - 0.08 + OFFICE_CURB_HEIGHT + 0.1) / 2, z);
-        pane.renderOrder = GLASS_ORDER;
+        over(pane).renderOrder = GLASS_ORDER;
         const mat = new Mesh(own(new PlaneGeometry(w - 0.2, 0.7)), paint(officeShade(wall, -0.55)));
         mat.rotation.x = -Math.PI / 2;
         mat.position.set(mid, 0.007, item.line - 0.45);
@@ -1190,7 +1210,7 @@ export class OfficeScene {
   setGas(gas: OfficeGas | null): void {
     if (this.gasLayer) { this.world.remove(this.gasLayer.group); this.gasLayer.dispose(); this.gasLayer = null; }
     if (!gas || this.disposed) return;
-    this.gasLayer = new OfficeGasLayer(gas);
+    this.gasLayer = new OfficeGasLayer(gas, this.fine.dots);
     this.world.add(this.gasLayer.group);
     if (this.viewSpace !== null) this.applySpace();
   }
@@ -1434,7 +1454,7 @@ export class OfficeScene {
     for (const [id, top] of next) {
       const desk = this.desks.get(id);
       if (desk && sameDeskTop(desk.top, top)) continue;
-      const made = desk ?? { top, group: null, paints: new Set<string>(), built: 0 };
+      const made = desk ?? { top, group: null, paints: new Set<string>(), built: 0, fine: 0 };
       made.top = top;
       this.desks.set(id, made);
       this.buildDeskTop(made);
@@ -1445,15 +1465,22 @@ export class OfficeScene {
     desk.group?.removeFromParent();
     desk.group = null;
     desk.paints.clear();
-    desk.built = 0;
+    desk.built = desk.fine = 0;
     const { top } = desk, host = this.propGroups.get(top.id);
     if (!host || top.items.length === 0) return;
     const group = new Group();
     this.kit.collect(desk.paints);
     desk.built = buildOfficeDeskItems(this.kit, group, top.items, top.y);
     this.kit.collect(null);
+    for (const child of group.children) if (child.layers.isEnabled(OFFICE_FINE_LAYER)) desk.fine++;
     host.add(group);
     desk.group = group;
+  }
+
+  /** 또렷한 층에 그릴 소품이 하나라도 보이는지(보이지 않는 공간의 책상은 세지 않는다). 없으면 무대는 그 층의 일을 모두 건너뛴다. */
+  fineShown(): boolean {
+    for (const [id, desk] of this.desks) if (desk.fine > 0 && this.propGroups.get(id)?.visible) return true;
+    return false;
   }
 
   /** 책상 위에 지어 둔 소품의 수(점검용): 책상들의 합. 책상의 가구 id 를 주면 그 책상의 것만. */
@@ -1465,8 +1492,8 @@ export class OfficeScene {
   }
 
   /**
-   * 책상 위의 직접 그린 소품(16×16점)을 받는다(처음이거나, 편집기로 고쳤거나). 올려 둔 것이 함께 바뀐다. 처음 받은 그림이면
-   * 그 그림으로 올려 둔 소품이 이제 그려지게 그 책상 위를 다시 짓는다. id 는 열쇠다 — 내 것은 `drawn-N`, 남의 것은 `사람 id/drawn-N`
+   * 책상 위의 직접 그린 소품(한 변이 16 · 64 · 128점)을 받는다(처음이거나, 편집기로 고쳤거나). 올려 둔 것이 함께 바뀐다. 처음 받은 그림이거나
+   * 점의 수가 달라졌으면 그 그림으로 올려 둔 소품이 이제 그려지게 그 책상 위를 다시 짓는다. id 는 열쇠다 — 내 것은 `drawn-N`, 남의 것은 `사람 id/drawn-N`
    * (domain/officeDeskTop.ts 의 officeDeskArtKey). 올릴 소품의 kind 도 같은 열쇠다.
    */
   setDeskArt(id: string, pixels: OfficePixels): boolean {

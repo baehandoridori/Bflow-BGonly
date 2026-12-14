@@ -122,7 +122,7 @@ function readScene(value: unknown): OfficeSyncAnswer['scene'] | null {
  * 내 책상 위(서버의 한 줄). look 은 책상의 겉모습(모니터 수 …), arts 는 직접 그린 소품(`drawn-번호`).
  * 한솔의 배치 파일에 든 myDesk(officeLayout.ts)에 그림을 더한 것이다.
  */
-export interface OfficePersonDesk { items: { kind: string; x: number; z: number }[]; look?: Record<string, number>; arts?: { id: string; data: string }[] }
+export interface OfficePersonDesk { items: { kind: string; x: number; z: number }[]; look?: Record<string, number>; arts?: { id: string; data: string; fine?: string }[] }
 
 /** 모르는 값을 책상 위로 읽는다. 어긋난 소품 · 옵션 · 그림은 그것만 뺀다(이름과 크기의 한도는 쓰는 쪽과 서버가 본다). 책상이 아니면 null. */
 export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
@@ -130,7 +130,8 @@ export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
   const desk: OfficePersonDesk = { items: [] };
   for (const item of value.items) if (isRecord(item) && typeof item.kind === 'string' && isNumber(item.x) && isNumber(item.z)) desk.items.push({ kind: item.kind, x: item.x, z: item.z });
   if (isRecord(value.look)) desk.look = Object.fromEntries(Object.entries(value.look).filter((entry): entry is [string, number] => isNumber(entry[1])));
-  if (Array.isArray(value.arts)) desk.arts = value.arts.filter(isPiece).map(({ id, data }) => ({ id, data }));
+  // fine 은 소품의 또렷한 그림이다(shared/officeArt.ts). 모양은 그림을 푸는 쪽이 본다.
+  if (Array.isArray(value.arts)) desk.arts = value.arts.filter(isPiece).map((art) => ({ id: art.id, data: art.data, ...(typeof (art as { fine?: unknown }).fine === 'string' ? { fine: (art as { fine?: unknown }).fine as string } : {}) }));
   return desk;
 }
 

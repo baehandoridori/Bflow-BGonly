@@ -112,7 +112,8 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
   let asked: { id: number; call: (at: number) => void } | null = null;
   class FakeRenderer {
     autoClear = true; outputColorSpace = ''; capabilities = { getMaxAnisotropy: () => 1 }; info = { memory: { geometries: 0, textures: 0 }, render: { calls: 1 } };
-    getContext() { return { isContextLost: () => false, getFramebufferAttachmentParameter: () => 24 }; }
+    state = { buffers: { stencil: { setTest() {}, setMask() {}, setFunc() {}, setOp() {}, setLocked() {} } } };
+    getContext() { return { isContextLost: () => false, getFramebufferAttachmentParameter: () => 24, getContextAttributes: () => ({ antialias: true, stencil: true }) }; }
     setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} setClearColor() {} clear() {} render() {} dispose() {} forceContextLoss() {}
   }
   Object.assign(glass, { devicePixelRatio: 1 });
