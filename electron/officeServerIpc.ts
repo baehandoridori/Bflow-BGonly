@@ -361,6 +361,8 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   // 쪽지의 자리와 크기(v1.163.0). 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
   ipc.handle('office-sticky:add-at', async (_event, owner, id, text, color, place, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyAddAt(me, owner, id, text, color, place), asIs));
   ipc.handle('office-sticky:move', async (_event, id, place, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyMove(me, id, place), asIs));
+  // 손님 그림 묶음(v1.164.0). 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  ipc.handle('office-deco:save', async (_event, userId, expected, value, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.decoSave(me, userId, expected, value), asIs));
   ipc.handle('office-loose:set', async (_event, of, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.looseSet(me, of, at), asIs));
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));

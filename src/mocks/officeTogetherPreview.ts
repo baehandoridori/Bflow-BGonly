@@ -16,7 +16,7 @@ import {
   readOfficeSyncFile, readOfficeTitles,
 } from '../shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeStickyPlace, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
-import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
+import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeArtOut, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
@@ -50,7 +50,8 @@ export interface OfficeTogetherPreviewOptions {
 }
 
 interface ChatRow { id: number; clientId: string; userId: string; name: string; body: string; at: string }
-interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown }
+/** decoVersion · deco 는 손님 그림 묶음(v1.164.0 — 서버 글 2026-12-18-office-guest-art.sql). 그 전에 적힌 글에는 없다(0 · null 과 같다). */
+interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown; decoVersion?: number; deco?: unknown }
 /** place 는 모니터 화면 위의 자리와 크기(v1.163.0 — shared/officeTogether.ts 의 OfficeSticky 의 x · y · size). 옛 앱이 붙인 것에는 없다. */
 interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string; place?: OfficeStickyPlace }
 interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at: [x: number, z: number]; day: string }
@@ -58,7 +59,8 @@ interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at
 interface Tables {
   live: boolean; room: string; viewers: string[];
   layout: { version: number; requestId: string; format: number; layout: unknown; savedAt: string } | null;
-  arts: Record<string, { version: number; data: string }>;
+  /** side · back 은 세워 두기 그림의 옆면 · 뒷면(v1.164.0). 없으면 없는 칸이다. */
+  arts: Record<string, { version: number; data: string; side?: string; back?: string }>;
   people: Record<string, PersonRow>;
   chat: ChatRow[]; nextChat: number;
   /** 칭호(표 office_titles). 이 칸이 생기기 전에 적힌 글에는 없다. */
@@ -113,6 +115,34 @@ function jsonbBytes(value: unknown): number {
     return inside.reduce((sum: number, one) => sum + spaces(one), commas + (Array.isArray(item) ? 0 : inside.length));
   };
   return new TextEncoder().encode(JSON.stringify(value)).length + spaces(value);
+}
+
+/** 서버의 office_deco_clean: 손님 그림 묶음을 검사해 정해진 모양으로 다시 적는다(모르는 칸은 버린다). 어긋나면 null. */
+function decoClean(value: unknown): { arts: unknown[]; items: unknown[] } | null {
+  if (!isRecord(value) || jsonbBytes(value) > 420_000 || !Array.isArray(value.arts) || !Array.isArray(value.items) || value.arts.length > 6 || value.items.length > 12) return null;
+  const arts: Record<string, unknown>[] = [], items: Record<string, unknown>[] = [];
+  for (const art of value.arts) {
+    if (!isRecord(art) || typeof art.id !== 'string' || typeof art.data !== 'string') return null;
+    const { id, data } = art;
+    if (!/^art-[sf][12][12]-[1-9][0-9]{0,5}$/.test(id) || arts.some((one) => one.id === id) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+      || data.length !== Math.ceil(Number(id[5]) * Number(id[6]) * 4096 / 3) * 4) return null;
+    const one: Record<string, unknown> = { id, data };
+    for (const face of ['side', 'back'] as const) {
+      const text = art[face];
+      if (typeof text === 'string') {
+        if (id[4] !== 's' || text.length !== data.length || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return null;
+        one[face] = text;
+      } else if (text !== null && face in art) return null;
+    }
+    arts.push(one);
+  }
+  for (const item of value.items) {
+    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.art !== 'string' || typeof item.x !== 'number' || typeof item.z !== 'number' || typeof item.rot !== 'number') return null;
+    if (!/^[A-Za-z0-9_-]{1,48}$/.test(item.id) || items.some((one) => one.id === item.id) || !arts.some((one) => one.id === item.art)
+      || Math.abs(item.x) > 1088 || Math.abs(item.z) > 1088 || ![0, 1, 2, 3].includes(item.rot)) return null;
+    items.push({ id: item.id, art: item.art, x: item.x, z: item.z, rot: item.rot });
+  }
+  return { arts, items };
 }
 
 function isTables(value: unknown): value is Tables {
@@ -256,6 +286,16 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
   }
   const looseToday = (tables: Tables) => (tables.loose ?? []).filter((row) => row.day === officeKoreanDay(now()));
   const artVersions = (tables: Tables) => Object.fromEntries(Object.entries(tables.arts).map(([id, art]) => [id, art.version]));
+  /** 맞추기에 싣는 그림 한 장: 옆면 · 뒷면은 있을 때만. */
+  const artSent = (id: string, art: Tables['arts'][string]) => ({ id, data: art.data, ...(art.side !== undefined && { side: art.side }), ...(art.back !== undefined && { back: art.back }) });
+  /** 서버의 office_deco_page: 저장한 적 있는 사람의 번호와, 번호가 다른 사람의 묶음. 들어올 수 있는 사람의 것만. */
+  function decoPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
+    const rows = ofPeople(tables.people, people).filter(([, row]) => (row.decoVersion ?? 0) > 0);
+    return {
+      now: Object.fromEntries(rows.map(([id, row]) => [id, row.decoVersion])),
+      changed: Object.fromEntries(rows.filter(([id, row]) => have[id] !== row.decoVersion).map(([id, row]) => [id, row.deco ?? null])),
+    };
+  }
 
   // ── 래퍼 여덟과 칭호 하나, 책상에서 놀기 넷 ──
 
@@ -303,13 +343,15 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
           version: layout.version, format: layout.format, savedAt: layout.savedAt, mine: Array.isArray(asked.pending) && asked.pending.includes(layout.requestId),
           ...(asked.scene !== layout.version && { layout: layout.layout }),
         } : { version: 0 },
-        arts: { now: artVersions(tables), changed: Object.keys(tables.arts).sort().filter((id) => arts[id] !== tables.arts[id].version).map((id) => ({ id, data: tables.arts[id].data })) },
+        arts: { now: artVersions(tables), changed: Object.keys(tables.arts).sort().filter((id) => arts[id] !== tables.arts[id].version).map((id) => artSent(id, tables.arts[id])) },
         people: { now: Object.fromEntries(rows.map(([id, row]) => [id, [row.deskVersion, row.avatarVersion]])), desks: changed('desk'), avatars: changed('avatar') },
         chat: tables.live && typeof asked.chat === 'number' ? chatPage(tables, asked.chat) : null,
         titles: titlesOf(tables),
         doodles: isRecord(asked.doodles) ? doodlesPage(tables, inside, asked.doodles) : null,
         stickies: isRecord(asked.stickies) ? stickiesPage(tables, inside, asked.stickies) : null,
         loose: asked.loose === true ? looseToday(tables).map(({ of, at }) => [...of, ...at]) : null,
+        // 묻는 앱에게만 붙인다 — 묻지 않은 앱(v1.163.0)의 답에는 이 칸이 아예 없다.
+        ...(isRecord(asked.deco) && { deco: decoPage(tables, inside, asked.deco) }),
       };
     }),
 
@@ -328,7 +370,15 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
           const { id, data } = isRecord(art) ? art : { id: null, data: null };
           if (typeof id !== 'string' || !/^art-[sf][12][12]-[1-9][0-9]{0,5}$/.test(id) || typeof data !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
             || data.length !== Math.ceil(Number(id[5]) * Number(id[6]) * 4096 / 3) * 4) return refuse(BAD_ART);
-          if (tables.arts[id]?.data !== data) { tables.arts[id] = { version, data }; changed = true; }
+          // 옆면 · 뒷면(v1.164.0): 칸이 있으면 그 값(null 은 비움), 없으면(옛 앱) 앞면이 그대로일 때만 남긴다.
+          const was = tables.arts[id], faces: { side?: string; back?: string } = {};
+          for (const face of ['side', 'back'] as const) {
+            const given = isRecord(art) && face in art ? art[face] : was?.data === data ? was[face] : undefined;
+            if (given === undefined || given === null) continue;
+            if (typeof given !== 'string' || id[4] !== 's' || given.length !== data.length || !/^[A-Za-z0-9+/]+={0,2}$/.test(given)) return refuse(BAD_ART);
+            faces[face] = given;
+          }
+          if (was?.data !== data || was.side !== faces.side || was.back !== faces.back) { tables.arts[id] = { version, data, ...faces }; changed = true; }
         }
         for (const id of Object.keys(tables.arts)) if (save.drop?.includes(id)) { delete tables.arts[id]; changed = true; }
         if (Object.keys(tables.arts).length > 60) return refuse('그림은 60개까지 만들 수 있어요.');
@@ -433,6 +483,24 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       const round = (value: unknown) => Math.round((value as number) * 100) / 100 + 0;
       tables.loose = atX === null ? others : [...others, { of: [of, kind, x, z], at: [round(atX), round(atZ)], day: officeKoreanDay(now()) }];
       return { ok: true };
+    }),
+
+    /** 손님 그림 묶음(v1.164.0, 서버의 office_session_deco_save). 자기 것 — 사무실의 주인은 남의 것도. null 은 다 치움. */
+    decoSave: (me: string | null, id: unknown, expected: unknown, value: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me);
+      if (typeof id !== 'string' || !isInteger(expected) || expected < 0) return refuse(BAD_ART);
+      if (id !== caller && caller !== owner) return refuse('내가 놓은 그림만 고칠 수 있어요.');
+      if (!isUser(id) || !canEnter(tables, id)) return refuse('고를 사람이 올바르지 않아요.');
+      const asked = stored(value ?? null), clean = asked === null ? null : decoClean(asked);
+      if (asked !== null && clean === null) return refuse(BAD_ART);
+      if (clean !== null) tables.people[id] ??= { deskVersion: 0, desk: null, avatarVersion: 0, avatar: null };
+      const row = tables.people[id];
+      if (!row) return { version: 0 };
+      if (sameJson(row.deco ?? null, clean)) return { version: row.decoVersion ?? 0 };
+      if ((row.decoVersion ?? 0) !== expected) throw new Refusal('conflict', CONFLICT);
+      row.decoVersion = expected + 1; row.deco = clean;
+      signal('scene');
+      return { version: row.decoVersion };
     }),
 
     chatSend: (me: string | null, clientId: unknown, body: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
@@ -610,7 +678,7 @@ const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어
 const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
-const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove'] as const;
+const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove', 'decoSave'] as const;
 type ServerCall = (typeof CALLS)[number];
 const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead'];
 
@@ -629,7 +697,7 @@ export interface OfficeTogetherBridgeOptions {
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
-  | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove'
+  | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove' | 'officeDecoSave'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
@@ -835,7 +903,9 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
       });
       return answer.ok && !answer.value.access.allowed ? no('denied', DENIED) : answer;
     },
-    officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
+    // 그림은 메인(electron/officeServerStore.ts)처럼 보낼 모양으로 고쳐 싣는다: 세워 두기에는 side · back 칸을 늘(없는 면은 null — officeArtOut).
+    // 그 칸이 없으면 서버는 옛 앱의 저장으로 본다. 모양이 틀린 그림은 그대로 두어 서버가 거절한다.
+    officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, { ...save, arts: save.arts.map((art) => officeArtOut(art) ?? art) as OfficeSceneSave['arts'] }), readOfficeSceneSaved),
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeTitleSet: (userId, title, as) => through('titleSet', as, (me) => server.titleSet(me, userId, title?.text ?? null, title?.tone ?? null), (saved) => (isRecord(saved) ? readOfficeTitles(saved.titles) : null)),
     officeDoodleSave: (owner, expected, data, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data), doodleSaved),
@@ -844,6 +914,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeStickyRemove: (id, as) => through('stickyRemove', as, (me) => server.stickyRemove(me, id), () => ({ id })),
     officeStickyAddAt: (owner, id, text, color, place, as) => through('stickyAddAt', as, (me) => server.stickyAddAt(me, owner, id, text, color, place?.x, place?.y, place?.size), readOfficeSticky),
     officeStickyMove: (id, place, as) => through('stickyMove', as, (me) => server.stickyMove(me, id, place?.x, place?.y, place?.size), readOfficeSticky),
+    officeDecoSave: (userId, expected, value, as) => through('decoSave', as, (me) => server.decoSave(me, userId, expected, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeLooseSet: ([owner, kind, x, z], at, as) => through('looseSet', as, (me) => server.looseSet(me, owner, kind, x, z, at?.x ?? null, at?.z ?? null), () => ({ ok: true as const })),
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),

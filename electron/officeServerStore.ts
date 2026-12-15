@@ -2,7 +2,8 @@
  * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟과 칭호(officeTitleSet), 책상에서 놀기 넷(낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건)을
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
- * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql),
+ * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql ·
+ * 2026-12-18-office-guest-art.sql),
  * 주고받는 모양은 src/shared/officeTogether.ts 다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
@@ -11,13 +12,16 @@
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
 import { supabase } from './supabase';
-import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import {
+  OFFICE_ART_VERSION, OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtOut, officeArtShape,
+  parseOfficeDeskArts, parseOfficeSavedArt,
+} from '../src/shared/officeArt';
 import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
   OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeStickyClean, officeTitleClean, readOfficeAccess, readOfficeChatLine,
-  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeStickyPlace, readOfficeSync, readOfficeTitles,
-  type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
+  readOfficeChatPage, readOfficeGuestDeco, readOfficeSceneSaved, readOfficeSticky, readOfficeStickyPlace, readOfficeSync, readOfficeTitles,
+  type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficeGuestDeco, type OfficePersonDesk, type OfficeSceneSaved,
   type OfficeSticky, type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
 } from '../src/shared/officeTogether';
 
@@ -197,6 +201,16 @@ export function createOfficeServerStore(
       if (!isUuid(id) || !at) return refused(OFFICE_SERVER_SAYS.stickyPlace);
       return ask(actorId, 'person', 'office_session_sticky_move', { p_id: id, p_x: at.x, p_y: at.y, p_size: at.size }, readOfficeSticky);
     },
+    /**
+     * 손님 그림 묶음(v1.164.0). userId 의 묶음을 value 로 바꾼다(null 은 다 치움). 자기 것만 — 사무실의 주인은 남의 것도(치우기). 누가 되는지는 서버가 정한다.
+     * expected 는 앱이 본 번호(저장한 적 없으면 0) — 어긋나면 conflict. 이 함수가 없는 서버(2026-12-18-office-guest-art.sql 앞)면 not-ready.
+     */
+    decoSave(actorId: string, userId: unknown, expected: unknown, value: unknown): Promise<OfficeAnswer<{ version: number }>> {
+      if (!isPerson(userId) || !isCount(expected) || expected > INT_MAX) return refused(OFFICE_SERVER_SAYS.art);
+      const clean = value === null ? null : guestDeco(value);
+      if (value !== null && clean === null) return refused(OFFICE_SERVER_SAYS.art);
+      return ask(actorId, 'person', 'office_session_deco_save', { p_user_id: userId, p_expected: expected, p_value: clean }, (data) => (isRecord(data) && isCount(data.version) ? { version: data.version } : null));
+    },
     /** 책상 위 물건(of)이 나가 있는 바닥의 자리. null 이면 제자리로 돌아갔다. */
     looseSet(actorId: string, of: unknown, at: unknown): Promise<OfficeAnswer<{ ok: true }>> {
       const key = officeThingKeyOf(of);
@@ -239,6 +253,8 @@ function syncHave(have: Record<string, unknown>): OfficeSyncHave {
   if (isRecord(have.doodles)) clean.doodles = Object.fromEntries(Object.entries(have.doodles).filter((entry): entry is [string, number] => isCount(entry[1])));
   if (isRecord(have.stickies)) clean.stickies = Object.fromEntries(Object.entries(have.stickies).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length <= 64));
   if (have.loose === true) clean.loose = true;
+  // 손님 그림 묶음(v1.164.0). 낙서와 같다 — 이 칸을 빠뜨리면 남이 놓은 그림이 말없이 안 온다.
+  if (isRecord(have.deco)) clean.deco = Object.fromEntries(Object.entries(have.deco).filter((entry): entry is [string, number] => isCount(entry[1])));
   return clean;
 }
 
@@ -252,12 +268,32 @@ function sceneArgs(save: unknown): Record<string, unknown> | string {
   if (!layout) return OFFICE_SAVED_LAYOUT_REFUSAL.shape;
   const problem = officeSavedLayoutProblem({ version: OFFICE_LAYOUT_VERSION, layout, mySeat: null });
   if (problem) return problem;
-  if (!Array.isArray(arts) || arts.length > OFFICE_MAX_ARTS || !arts.every(isArtPiece)) return OFFICE_SERVER_SAYS.art;
+  const out = Array.isArray(arts) && arts.length <= OFFICE_MAX_ARTS ? arts.map(officeArtOut) : null;
+  if (!out || out.some((piece) => piece === null)) return OFFICE_SERVER_SAYS.art;
   if (!Array.isArray(drop) || !drop.every((id) => officeArtShape(id) !== null)) return OFFICE_SERVER_SAYS.art;
+  // 세운 그림의 옆면 · 뒷면(v1.164.0): 세워 두기 그림의 원소에 side · back 을 늘 싣는다(officeArtOut). 그 칸을 모르는 서버 함수(2026-12-14-office-together.sql 의
+  // office_session_scene_save)는 id · data 만 읽고 나머지 칸을 보지 않는다 — 그래서 보내도 거절되지 않는다.
   return {
     p_expected_version: expected, p_request_id: requestId, p_unanswered: unanswered, p_format: format, p_layout: layout,
-    p_arts: arts.map(({ id, data }) => ({ id, data })), p_drop: drop,
+    p_arts: out, p_drop: drop,
   };
+}
+
+/**
+ * 손님 그림 묶음. 그림은 그림 파일의 읽기(parseOfficeSavedArt)를 그대로 쓰고, 놓은 것은 그 묶음의 그림만 가리킨다. 하나라도 어긋나면 null —
+ * 조용히 뺀 것을 보내지 않는다.
+ */
+function guestDeco(value: unknown): OfficeGuestDeco | null {
+  const deco = readOfficeGuestDeco(value);
+  if (!deco) return null;
+  const read = parseOfficeSavedArt({ version: OFFICE_ART_VERSION, avatar: null, arts: deco.arts, colors: [] });
+  if (!read || read.arts.length !== deco.arts.length) return null;
+  const ids = new Set(read.arts.map((art) => art.id));
+  if (!deco.items.every((item) => ids.has(item.art)) || new Set(deco.items.map((item) => item.id)).size !== deco.items.length) return null;
+  // 옆면 · 뒷면은 배치 저장과 같은 한 길(officeArtOut): 세워 두기는 칸을 늘 싣고(없는 면은 null — 서버는 null 을 없는 면으로 적는다), 틀린 칸이 있으면 보내지 않는다.
+  const arts = deco.arts.map(officeArtOut);
+  if (arts.some((art) => art === null)) return null;
+  return { arts, items: deco.items };
 }
 
 /**
@@ -301,8 +337,4 @@ function isCountPair(value: unknown): value is [number, number] {
 /** 앱이 만드는 번호(crypto.randomUUID): 소문자 UUID. */
 function isUuid(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
-}
-function isArtPiece(value: unknown): value is { id: string; data: string } {
-  const shape = isRecord(value) ? officeArtShape(value.id) : null;
-  return shape !== null && isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4);
 }

@@ -186,10 +186,17 @@ export const OFFICE_FURNITURE_KINDS: readonly string[] = [
   'bench', 'patiotable', 'parasol', 'ashtray', 'tree',
 ];
 
+/** 손님이 그린 그림의 열쇠 `<사람>/<그림 id>`(v1.164.0 — domain/officeGuestDeco.ts). */
+const GUEST_ART_KEY = /^[^/]{1,200}\/(art-[sf][12][12]-[1-9][0-9]{0,5})$/;
+/** 직접 그린 그림의 열쇠(사무실의 그림 id 또는 손님 그림의 열쇠)에서 그림 id 를 읽는다. 손님 그림의 열쇠가 아니면 받은 그대로다. */
+export function officeArtOfKey(key: string): string {
+  return GUEST_ART_KEY.exec(key)?.[1] ?? key;
+}
+
 /** 직접 그린 그림의 템플릿. 종류·크기마다 하나씩 만들어 두고 돌려 쓴다(여덟 가지뿐이다). 고를 색은 없다. */
 const ART_TEMPLATES = new Map<string, OfficeFurnitureTemplate>();
 function officeArtFurniture(id: string): OfficeFurnitureTemplate | null {
-  const shape = officeArtShape(id);
+  const shape = officeArtShape(officeArtOfKey(id));
   if (!shape) return null;
   const key = `${shape.kind}${shape.tw}${shape.th}`;
   let template = ART_TEMPLATES.get(key);

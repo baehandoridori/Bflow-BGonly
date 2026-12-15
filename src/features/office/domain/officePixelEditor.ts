@@ -34,7 +34,7 @@ export const OFFICE_BASE_COLORS: readonly string[] = [
 
 export const OFFICE_PIXEL_UNDO_LIMIT = 50;
 
-/** 그리는 대상. 캐릭터는 D·U·L·R 네 장, 직접 그린 그림은 A 한 장. 모든 장의 크기가 같다. */
+/** 그리는 대상. 캐릭터는 D·U·L·R 네 장, 직접 그린 그림은 A 한 장(세운 그림은 앞 A · 옆 S · 뒤 B 세 장). 모든 장의 크기가 같다. */
 export interface OfficePixelDoc {
   kind: 'char' | 'art';
   layers: Readonly<Record<string, OfficePixels>>;
@@ -207,7 +207,7 @@ export class OfficePixelEditor {
     this.say(this.link ? '이제 한쪽을 고치면 반대쪽이 뒤집힌 그림으로 덮어써집니다.' : '이제 왼쪽과 오른쪽을 따로 그립니다.');
   }
 
-  /** 캐릭터의 다른 포즈로 간다. */
+  /** 캐릭터의 다른 포즈(세운 그림이면 다른 면)로 간다. */
   setPose(key: string): void {
     const doc = this.doc;
     if (!doc || key === this.cur || !Object.prototype.hasOwnProperty.call(doc.layers, key)) return;
@@ -507,7 +507,16 @@ export class OfficePixelEditor {
     const doc = this.doc;
     if (!doc) return;
     this.dropSelection(); this.gesture = null;
+    // 직접 그린 그림(세운 그림의 앞 · 옆 · 뒤)은 되돌린 것이 다른 면에 있으면 그 면을 보여 준다 — 보이지 않는 면이 말없이 바뀌지 않게.
+    // 캐릭터는 예전 그대로(지금 포즈에 머문다).
+    const moved = Object.keys(snapshot).filter((key) => {
+      const now = doc.layers[key]?.data, then = snapshot[key];
+      if (!now || now.length !== then.length) return false;
+      for (let i = 0; i < now.length; i += 1) if (now[i] !== then[i]) return true;
+      return false;
+    });
     for (const key of Object.keys(snapshot)) doc.layers[key]?.data.set(snapshot[key]);
+    if (doc.kind === 'art' && moved.length > 0 && !moved.includes(this.cur)) this.cur = moved[0];
     this.message = message;
     // 통째로 되돌린 그림이다: 옆모습을 반대쪽에 다시 뒤집어 덮지 않는다.
     this.commit(true, true);

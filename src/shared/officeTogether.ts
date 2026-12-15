@@ -81,14 +81,16 @@ export interface OfficeSyncHave {
   stickies?: Record<string, string>;
   /** 참이면 밖에 나가 있는 물건의 목록이 온다(작아서 늘 전부). */
   loose?: true;
+  /** 가진 손님 그림 묶음의 번호(사람 → 번호, v1.164.0). 낙서와 같은 규칙이다. 옛 서버는 이 칸을 보지 않는다. */
+  deco?: Record<string, number>;
 }
 /** 봉투만 검사한 답. 안의 배치 · 책상 · 캐릭터는 unknown 이고, 쓰는 쪽이 낱장마다 검사해 어긋난 것만 버린다. */
 export interface OfficeSyncAnswer {
   access: OfficeAccess;
   /** mine: 서버의 마지막 저장이 내 pending 가운데 하나인가. layout 은 번호가 다를 때만 온다. */
   scene: { version: number; format: number; savedAt: string | null; mine: boolean; layout?: unknown };
-  /** now 에 없는 그림은 서버에서 사라진 것이다. */
-  arts: { now: Record<string, number>; changed: { id: string; data: string }[] };
+  /** now 에 없는 그림은 서버에서 사라진 것이다. side · back 은 세운 그림의 옆면 · 뒷면(v1.164.0, 있을 때만 — 모양은 쓰는 쪽이 officeArt.ts 로 본다). */
+  arts: { now: Record<string, number>; changed: OfficeArtSent[] };
   /** now: 사람 → [책상 번호, 캐릭터 번호]. desks · avatars 는 번호가 다른 것만 오고, null 은 '처음 모습으로 되돌렸다'는 뜻이다. */
   people: { now: Record<string, [number, number]>; desks: Record<string, unknown>; avatars: Record<string, unknown> };
   /** 묻지 않았거나 같이 있기가 꺼져 있으면 null. */
@@ -99,6 +101,50 @@ export interface OfficeSyncAnswer {
   doodles?: { now: Record<string, number>; changed: Record<string, OfficeDoodleSent> } | null;
   stickies?: { now: Record<string, string>; changed: Record<string, OfficeSticky[]> } | null;
   loose?: OfficeLooseRow[] | null;
+  /** 손님 그림 묶음(v1.164.0). null 이면 서버에 아직 그 자리가 없다(2026-12-18-office-guest-art.sql 앞) — 손님의 꾸미기를 보이지 않는다. */
+  deco?: { now: Record<string, number>; changed: Record<string, OfficeGuestDecoSent> } | null;
+}
+
+// ─── 손님 그림 묶음(v1.164.0) ───
+
+/** 한 사람이 만들 수 있는 그림의 수. 서버 글(2026-12-18-office-guest-art.sql 의 office_deco_clean)과 같다(테스트가 견준다). */
+export const OFFICE_GUEST_ARTS_MAX = 6;
+/** 한 사람이 놓을 수 있는 것의 수. 서버 글과 같다. */
+export const OFFICE_GUEST_ITEMS_MAX = 12;
+/** 놓은 것 하나. 이름과 단위는 배치의 가구(officeLayout.ts 의 OfficeProp)와 같고, art 는 그 사람 묶음의 그림 id 다. */
+export interface OfficeGuestItem { id: string; art: string; x: number; z: number; rot: 0 | 1 | 2 | 3 }
+/**
+ * 한 사람의 묶음. arts 의 한 장은 그림 파일의 그림 한 장과 같은 모양({ id, data, side?, back? })이다 — 낱장의 검사는 쓰는 쪽이 officeArt.ts 의
+ * 그림 읽기로 한다(src/shared 끼리는 서로 가져오지 않는다).
+ */
+export interface OfficeGuestDeco { arts: unknown[]; items: OfficeGuestItem[] }
+/** 맞추기에 실려 오는 한 사람의 것. null 이면 다 치운 것이다. */
+export type OfficeGuestDecoSent = OfficeGuestDeco | null;
+
+const GUEST_ITEM_ID = /^[A-Za-z0-9_-]{1,48}$/;
+/** 놓은 것 하나를 읽는다(서버와 같은 검사). 어긋나면 null. */
+export function readOfficeGuestItem(value: unknown): OfficeGuestItem | null {
+  if (!isRecord(value)) return null;
+  const { id, art, x, z, rot } = value;
+  if (typeof id !== 'string' || !GUEST_ITEM_ID.test(id) || typeof art !== 'string' || !isNumber(x) || !isNumber(z) || Math.abs(x) > 1088 || Math.abs(z) > 1088) return null;
+  if (rot !== 0 && rot !== 1 && rot !== 2 && rot !== 3) return null;
+  return { id, art, x, z, rot };
+}
+/** 한 사람의 묶음의 봉투를 읽는다(낱장의 그림은 그대로 둔다). null 은 다 치운 것, undefined 는 읽을 수 없는 것이다. */
+export function readOfficeGuestDeco(value: unknown): OfficeGuestDecoSent | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !Array.isArray(value.arts) || !Array.isArray(value.items)) return undefined;
+  const items = value.items.map(readOfficeGuestItem);
+  if (value.arts.length > OFFICE_GUEST_ARTS_MAX || items.length > OFFICE_GUEST_ITEMS_MAX || items.some((item) => item === null)) return undefined;
+  return { arts: [...value.arts], items: items as OfficeGuestItem[] };
+}
+/** sync 의 deco 칸. 낙서와 같은 규칙이다(읽을 수 없는 사람만 뺀다). */
+export function readOfficeGuestDecos(value: unknown): NonNullable<OfficeSyncAnswer['deco']> | null {
+  const read = readChanged(value, (one) => (isCount(one) ? one : null), (one) => {
+    const deco = readOfficeGuestDeco(one);
+    return deco === undefined ? null : { deco };
+  });
+  return read && { now: read.now, changed: Object.fromEntries(Object.entries(read.changed).map(([id, { deco }]) => [id, deco])) };
 }
 
 /**
@@ -112,14 +158,28 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
   if (!scene || !artsNow || !peopleNow || !Array.isArray(changed) || !changed.every(isPiece) || !isRecord(desks) || !isRecord(avatars)) return null;
   return {
     access: readOfficeAccess(value.access), scene,
-    arts: { now: artsNow, changed: changed.map(({ id, data }) => ({ id, data })) },
+    arts: { now: artsNow, changed: changed.map(readArtSent) },
     people: { now: peopleNow, desks, avatars },
     chat: readOfficeChatPage(value.chat),
     titles: readOfficeTitles(value.titles),
     doodles: readOfficeDoodles(value.doodles),
     stickies: readOfficeStickies(value.stickies),
     loose: readOfficeLoose(value.loose),
+    // 손님 그림 묶음(v1.164.0)은 물은 앱의 답에만 온다: 없으면 칸을 두지 않는다(읽은 값의 모양이 v1.163.0 과 같게).
+    ...(value.deco === undefined ? {} : { deco: readOfficeGuestDecos(value.deco) }),
   };
+}
+
+/**
+ * 그림 한 장이 오가는 모양(서버의 답 · 배치 저장). side · back 은 세운 그림의 옆면 · 뒷면이고 없어도 된다(v1.164.0 — 옛 서버 · 옛 앱은 모른다).
+ * 글의 모양(data 와 같은 길이)은 그림을 쓰는 쪽이 shared/officeArt.ts 의 officeArtFaces 로 본다.
+ */
+export interface OfficeArtSent { id: string; data: string; side?: string; back?: string }
+
+/** 답의 그림 한 장: 아는 칸만 옮긴다. side · back 은 글일 때만. */
+function readArtSent(piece: { id: string; data: string }): OfficeArtSent {
+  const { side, back } = piece as { side?: unknown; back?: unknown };
+  return { id: piece.id, data: piece.data, ...(typeof side === 'string' ? { side } : {}), ...(typeof back === 'string' ? { back } : {}) };
 }
 
 function readScene(value: unknown): OfficeSyncAnswer['scene'] | null {
@@ -150,10 +210,10 @@ export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
 
 /**
  * 배치 저장. expected 는 마지막으로 맞춘 번호(없으면 0), requestId 는 이번 요청의 번호(UUID), unanswered 는 앞서 보냈는데 답을 못 받은
- * 요청들이다. arts 는 새로 그렸거나 고친 그림만, drop 은 지운 그림의 id.
+ * 요청들이다. arts 는 새로 그렸거나 고친 그림만(세운 그림은 옆면 · 뒷면이 있으면 그것도 — 옛 서버는 그 칸을 보지 않는다), drop 은 지운 그림의 id.
  * 내용이 서버와 같으면 번호도 신호도 그대로지만, unanswered 가 있으면 같은 내용이어도 번호가 오른다(늦게 도착할 그 요청이 충돌로 걸리게).
  */
-export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: { id: string; data: string }[]; drop: string[] }
+export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: OfficeArtSent[]; drop: string[] }
 /** arts: 저장한 뒤 서버에 있는 그림 전부의 번호(바뀐 때의 배치 번호). */
 export interface OfficeSceneSaved { version: number; savedAt: string; arts: Record<string, number> }
 

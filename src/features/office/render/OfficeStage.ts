@@ -68,7 +68,8 @@ import {
   DepthTexture, Mesh, NearestFilter, OrthographicCamera, PerspectiveCamera, Plane, PlaneGeometry,
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
-import { parseOfficeDeskArts } from '@/shared/officeArt';
+import { officeArtShape, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
+import type { OfficeSavedArtPiece } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
@@ -77,10 +78,13 @@ import type { OfficeFacing, OfficeLayout, OfficeMyDeskItem, OfficeProp, OfficeSp
 import { officeKoreanDay } from '@/shared/officeLive';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
 import type { OfficeLooseRow, OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
-import { officeDeskArtPixels } from '../domain/officeArtStore';
+import { officeArtFacesShown, officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
-import type { OfficePlaceShape } from '../domain/officeDeco';
+import { officePartsBox, officePickProp } from '../domain/officeDeco';
+import type { OfficeFloorPoint, OfficePlaceShape } from '../domain/officeDeco';
+import { officeGuestArtKey, officeGuestProps } from '../domain/officeGuestDeco';
+import type { OfficeGuestDecoRead } from '../domain/officeGuestDeco';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import {
   OFFICE_MYDESK_AWAY_NOTICE, officeDeskArtKey, officeDeskHit, officeDeskItem, officeDeskLooksSame, officeMyDeskFromSame, officeMyDeskView, officeOtherDeskViews, officeOtherDesksFromSame,
@@ -90,8 +94,9 @@ import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherD
 import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
 import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officeFurniture, officeNearestOpenSeat, officePropRect, officePropSize, officeSeats } from '../domain/officeFurniture';
+import { officeArtOfKey, officeFurniture, officeNearestOpenSeat, officePropRect, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
+import type { OfficePixels } from '../domain/officePixels';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
@@ -247,6 +252,10 @@ export interface OfficeStageOptions {
   onClose?: () => void;
   /** 한 줄 알림(그 보드가 벽에 없어요 등). */
   onNotice?: (text: string) => void;
+  /** 사무실의 주인이 꾸미는 중에 손님이 놓은 그림을 골랐다 · 고른 것을 풀었다(null). 없으면 손님의 것은 눌리지 않는다(v1.164.0). */
+  onGuestPick?: (pick: { person: string; item: string } | null) => void;
+  /** 고른 손님의 그림을 치워 달라(Delete). */
+  onGuestRemove?: (pick: { person: string; item: string }) => void;
   /** 내가 서 있는 방의 공기가 달라졌다(단계, 환기 중인지, 화면이 뿌예지는 정도). */
   onAir?: (air: OfficeAir) => void;
   /** 내가 담배를 물었다(true) · 껐거나 다 피웠다(false). */
@@ -423,8 +432,15 @@ export class OfficeStage {
   private blitGeometry: PlaneGeometry | null = null;
   private blitMaterial: ShaderMaterial | null = null;
   private scene: OfficeScene | null = null;
-  private readonly deco: OfficeDecoStore;
+  /** 꾸미기 입력과 미리 보기를 받는 상자. 늘 사무실의 것(options.deco)이고, 손님이 그림을 놓는 동안만 그 손님의 상자다(setEditDeco). */
+  private deco: OfficeDecoStore;
   private offDeco: (() => void) | null = null;
+  /** 손님이 직접 그려 놓은 것(v1.164.0): 무대에 더하는 가구 · 그 가구가 누구의 무엇인지 · 올려 둔 그림(열쇠 → 글). 걷기의 칸 지도에는 넣지 않는다. */
+  private guestProps: OfficeProp[] = [];
+  private guestOf = new Map<string, { person: string; item: string }>();
+  private readonly guestArts = new Map<string, string>();
+  /** 주인이 꾸미는 동안 고른 손님의 것. */
+  private guestPick: { person: string; item: string; prop: OfficeProp } | null = null;
   private readonly art: OfficeArtStore;
   private offArt: (() => void) | null = null;
   private readonly desk: OfficeDeskStore | null;
@@ -686,7 +702,8 @@ export class OfficeStage {
     this.startPlay();
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
     const drawn = this.art.getState();
-    for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
+    // 세운 그림은 그린 옆면 · 뒷면도 함께(빈 면은 넘기지 않는다 — 그쪽에서도 앞면이 보인다).
+    for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels, officeArtFacesShown(piece));
     // 책상 위의 직접 그린 소품도 먼저 올린다(내 책상에 올려 둔 것이 처음부터 그려지게).
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
@@ -1517,6 +1534,89 @@ export class OfficeStage {
     return true;
   }
 
+  // ─── 손님이 직접 그려 놓은 그림(v1.164.0) ───
+
+  /**
+   * 손님이 그려 놓은 것 전부(사람 → 묶음, 서버에 그 자리가 없으면 null). 그림을 먼저 올리고(점만 바뀐 그림은 놓인 것이 함께 바뀐다) 놓인 것이
+   * 달라졌거나 새 그림이 생겼을 때만 가구를 다시 짓는다. 손님의 것이 없으면 무대는 그 전과 같다.
+   */
+  setGuests(decos: ReadonlyMap<string, OfficeGuestDecoRead> | null): void {
+    const scene = this.scene;
+    if (!scene || this.disposed) return;
+    // 그림마다 앞 · 옆 · 뒤의 글을 함께 견준다: 옆면 · 뒷면만 바뀌어도 다시 올린다(세운 그림은 보는 방향에 따라 그 면이 보인다).
+    const next = new Map<string, OfficeSavedArtPiece>(), markOf = (piece: OfficeSavedArtPiece) => `${piece.data}|${piece.side ?? ''}|${piece.back ?? ''}`;
+    for (const [person, deco] of decos ?? []) for (const piece of deco.arts) next.set(officeGuestArtKey(person, piece.id), piece);
+    let fresh = false;
+    for (const [key, piece] of next) {
+      const mark = markOf(piece);
+      if (this.guestArts.get(key) === mark) continue;
+      const shape = officeArtShape(officeArtOfKey(key)), size = shape ? shape.w * shape.h * 4 : 0;
+      const pixels = (text: string | undefined): OfficePixels | null => {
+        const bytes = shape && text !== undefined ? officeBase64ToBytes(text, size) : null;
+        return shape && bytes ? { w: shape.w, h: shape.h, data: bytes } : null;
+      };
+      const front = pixels(piece.data);
+      // 빈 면은 넘기지 않는다(그쪽에서도 앞면이 보인다) — 내 그림과 같은 규칙(officeArtFacesShown).
+      if (!front || !scene.setArt(key, front, officeArtFacesShown({ side: pixels(piece.side) ?? undefined, back: pixels(piece.back) ?? undefined }))) continue;
+      if (!this.guestArts.has(key)) fresh = true;
+      this.guestArts.set(key, mark);
+    }
+    const props = officeGuestProps(decos ?? new Map<string, OfficeGuestDecoRead>());
+    const moved = props.length !== this.guestProps.length || props.some((prop, at) => {
+      const was = this.guestProps[at];
+      return prop.id !== was.id || prop.kind !== was.kind || prop.x !== was.x || prop.z !== was.z || prop.rot !== was.rot;
+    });
+    this.guestProps = props;
+    this.guestOf = new Map([...(decos ?? [])].flatMap(([person, deco]) => deco.items.map((item) => [`g:${person}:${item.id}`, { person, item: item.id }] as const)));
+    let picked = false;
+    if (this.guestPick) {
+      const still = props.find((prop) => prop.id === this.guestPick?.prop.id);
+      if (still) this.guestPick = { ...this.guestPick, prop: still }; else this.pickGuest(null, false);
+      picked = true;
+    }
+    if (moved || fresh) this.applyProps();
+    // 더 쓰지 않는 그림을 치운다(놓인 것을 다시 지은 뒤에). 손님이 꾸미는 동안에는 그 상자의 배치가 아직 쓸 수 있어 남긴다.
+    if (this.deco === this.options.deco) for (const key of [...this.guestArts.keys()]) if (!next.has(key)) { scene.dropArt(key); this.guestArts.delete(key); }
+    if (picked) this.syncDeco();
+  }
+
+  /** 손님이 그림을 놓는 동안 꾸미기 입력과 미리 보기를 받을 상자(null 이면 사무실의 상자로 돌아간다). 그 상자의 배치는 방 · 벽을 같은 것으로 쓴다. */
+  setEditDeco(store: OfficeDecoStore | null): void {
+    const next = store ?? this.options.deco;
+    if (this.disposed || next === this.deco) return;
+    this.offDeco?.();
+    this.deco.setStanders(() => []);
+    this.deco.setHere(() => null);
+    this.deco.setSeen(null);
+    this.deco = next;
+    this.deco.setStanders(() => (this.seatId ? [] : [{ x: this.walker.x, z: this.walker.z }]));
+    this.deco.setHere(() => ({ x: this.walker.x, z: this.walker.z }));
+    this.deco.setSeen((box) => this.floorBoxSeen(box));
+    this.offDeco = this.deco.watch(this.syncDeco);
+    this.syncDeco();
+  }
+
+  /** 주인이 꾸미는 중에 손님의 것을 눌렀으면 그것을 고른다(사무실의 가구가 그 자리에 없을 때만). 고르지 않았으면 고른 것을 풀고 거짓. */
+  private pressGuest(point: OfficeFloorPoint): boolean {
+    const edit = this.deco.getState().edit;
+    if (!this.options.onGuestPick || this.deco !== this.options.deco || edit.tool !== 'prop' || edit.place || this.guestProps.length === 0) return false;
+    const hit = officePickProp(this.guestProps, point.x, point.z);
+    if (!hit || officePickProp(this.deco.getState().deco.layout.props, point.x, point.z)) { if (this.guestPick) this.pickGuest(null); return false; }
+    const who = this.guestOf.get(hit.id);
+    if (!who) return false;
+    this.deco.cancel();
+    this.guestPick = { ...who, prop: hit };
+    this.options.onGuestPick({ ...who });
+    this.syncDeco();
+    return true;
+  }
+  private pickGuest(pick: null, sync = true): void {
+    if (!this.guestPick) return;
+    this.guestPick = pick;
+    this.options.onGuestPick?.(null);
+    if (sync) this.syncDeco();
+  }
+
   /**
    * 꾸미기 상태가 바뀔 때마다 불린다: 배치가 달라졌으면 방·가구·충돌을 다시 맞추고, 격자·미리 보기·표시 네모를 지금 상태로 놓는다.
    * 그리고 한 장 다시 그리게 깨운다(그 뒤 움직이는 것이 없으면 다시 멈춘다).
@@ -1579,6 +1679,7 @@ export class OfficeStage {
     // 꾸미기를 끄면 물러났던 화면도 제자리로 돌아온다.
     if (!state.edit.on && this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
     if (!state.edit.on) this.kept = null;
+    if (this.guestPick && (!state.edit.on || this.deco !== this.options.deco)) this.pickGuest(null, false);
     const shape = this.deco.getPlaceShape();
     if (shape !== this.shownShape) { scene.setGhost(shape ? shape.parts : null); this.shownShape = shape; }
     const placement = this.deco.getPlacement(), selection = this.deco.getSelection(), group = this.deco.getGroup();
@@ -1601,8 +1702,9 @@ export class OfficeStage {
     this.syncOtherDesks();
     // 바닥 도구가 잡은 네모: 깔 자리는 놓을 수 있는 색, 걷어 낼 자리와 깔 수 없는 자리는 빨갛게.
     const area = this.deco.getFloorArea(), wallTarget = this.deco.getWallTarget();
+    const guestBox = this.guestPick ? officePartsBox([this.guestPick.prop]) : null;
     scene.setHighlight(
-      placement ? placement.box : selection ? selection.box : area ? area.box : null,
+      placement ? placement.box : selection ? selection.box : area ? area.box : guestBox,
       placement ? placement.ok : selection ? selection.ok : area ? area.ok && !area.erase : true,
     );
     scene.setWallMark(wallTarget, wallTarget ? wallTarget.ok : true);
@@ -1648,7 +1750,9 @@ export class OfficeStage {
     const scene = this.scene;
     if (!scene) return;
     const shown = this.readMyDesk(), others = this.readOtherDesks(shown.view), views = shown.view ? [shown.view, ...others.views] : others.views;
-    scene.setProps(officePropsWithDesks(shown.props, views), this.topsOf(shown.view, others.views));
+    // 손님이 놓은 것은 사무실의 상자일 때만 더한다 — 손님이 꾸미는 동안에는 그 상자의 배치에 이미 들어 있다.
+    const props = officePropsWithDesks(shown.props, views), guests = this.deco === this.options.deco ? this.guestProps : [];
+    scene.setProps(guests.length > 0 ? [...props, ...guests] : props, this.topsOf(shown.view, others.views));
     this.deskShown = shown; this.othersShown = others;
   }
 
@@ -1717,7 +1821,7 @@ export class OfficeStage {
       if (this.me) scene.setPersonArt(this.me, this.art.getState().avatar);
     } else if (change.type === 'art') {
       const piece = this.art.piece(change.id);
-      if (piece) scene.setArt(piece.id, piece.pixels);
+      if (piece) scene.setArt(piece.id, piece.pixels, officeArtFacesShown(piece));
     } else if (change.type === 'gas') {
       // 방구 색: 다음에 뀔 때부터 그 색이다. 다시 그릴 것이 없다.
       return;
@@ -2941,7 +3045,9 @@ export class OfficeStage {
       if (key === 'undo') this.deco.undo();
       else if (key === 'redo') this.deco.redo();
       else if (key === 'rotate') this.deco.rotate();
+      else if (key === 'remove' && this.guestPick) this.options.onGuestRemove?.({ person: this.guestPick.person, item: this.guestPick.item });
       else if (key === 'remove') this.deco.removeSelected();
+      else if (key === 'cancel' && this.guestPick) this.pickGuest(null);
       else if (key === 'cancel') return this.deco.cancel();
       // Ctrl+A: 내가 선 방의 가구 전부. Ctrl+D: 고른 것을 하나 더(여럿이면 옆 빈자리에 복제).
       else if (key === 'all') this.deco.pickAll(this.walker);
@@ -2986,6 +3092,7 @@ export class OfficeStage {
     const point = this.floorPoint(event);
     if (!point) return;
     if (this.deco.getState().edit.on) {
+      if (this.pressGuest(point)) return;
       // 가구·바닥 네모·벽붙이를 끌기 시작했으면 캔버스 밖으로 나가도 끝까지 따라오게 붙잡는다.
       // Shift 를 누른 채면 고른 것에 더하거나 뺀다(가구 도구).
       if (this.deco.pointerDown(point, { add: event.shiftKey })) { try { this.canvas.setPointerCapture(event.pointerId); } catch { /* 붙잡기가 막힌 환경 */ } }

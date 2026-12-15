@@ -119,7 +119,7 @@ const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE, guest = null }: {
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
   /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
   desk?: OfficeDeskStore | null;
@@ -133,6 +133,8 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   /** 패널의 크기(크게 보는 중인지와 그때의 폭 — 이 PC 에 기억해 둔 것)와, 사람이 그것을 바꿨을 때 알릴 곳. */
   size?: OfficePanelSize;
   onSize?: (next: OfficePanelSize) => void;
+  /** 무대에서 고른 손님의 그림(v1.164.0 — 주인은 지우기만 한다). 고르지 않았으면 없다. */
+  guest?: { name: string; onRemove: () => void } | null;
 }) {
   const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
@@ -263,6 +265,13 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
           </DecoGroup>
 
           <DecoGroup id={SELECTED_ID} title="고른 가구">
+            {guest ? (
+              <DecoPicked name={`${guest.name}님이 놓은 그림`}>
+                <DecoActions>
+                  <button type="button" className="office-deco-btn" onClick={guest.onRemove}>지우기 <kbd>Del</kbd></button>
+                </DecoActions>
+              </DecoPicked>
+            ) : (
             <DecoPicked name={name}>
               {/* 모양 옵션: 책상의 모니터 수. 놓는 중이면 놓을 것의, 놓인 가구를 골랐으면 그 가구의 것이다. */}
               {template?.options?.map((option) => (
@@ -323,6 +332,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </DecoActions>
               )}
             </DecoPicked>
+            )}
             {seat && owners && <DecoHelp>자리에 주인을 정하면 그 앞의 책상을 그 사람이 꾸밉니다. 한 사람에 한 자리입니다.</DecoHelp>}
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
             {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
@@ -449,7 +459,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
               </DecoActions>
             </DecoPicked>
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
-              <DecoHelp>1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드는 번호마다 따로 저장되고, 떼어도 그림은 남습니다.</DecoHelp>
+              <DecoHelp>1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드도 다 같이 그리고 번호마다 그림이 따로 있으며, 떼어도 그림은 남습니다.</DecoHelp>
             )}
             {wallOf === 'door' && <DecoHelp>문짝은 가까이 가면 열리고 지나가면 닫힙니다. 테라스 문은 앞에서 <kbd>F</kbd>로 여닫습니다.</DecoHelp>}
           </DecoGroup>

@@ -6,15 +6,20 @@
  * 흰 종이 한 장을 화면에 맞춰 보여 주는 그림판(OfficeWhiteboardCanvas)과 그 위의 얇은 도구 막대(OfficeWhiteboardBar).
  * 규칙(종이와 잉크 · 도형 · 고르기 · 되돌리기 · 단축키)은 domain/officeWhiteboard.ts 에 있다.
  *
- * 두 가지로 열린다(shared/officeBoards.ts 의 officeWhiteboardMode):
- *  - live: 1번 보드. 기존 공유 화이트보드와 같은 방에서 같이 그린다. 닫을 때 방의 그림을 공유 폴더의 파일에 남긴다
- *    (벽의 판과 대시보드 위젯의 미리보기가 그 파일을 읽는다 — 기존 화이트보드가 닫힐 때 하는 일과 같다).
+ * 세 가지로 열린다(정하는 곳은 shared/officeBoards.ts 의 officeWhiteboardMode 하나 — 여기는 받은 대로 연다):
+ *  - live: 같이 그리기 열쇠가 있는 실행의 모든 보드(v1.164.0 부터 — 그 전에는 1번만). 보드마다 제 방(officeWhiteboardRoomId)에서 같이 그린다.
+ *    1번은 기존 공유 화이트보드와 같은 방이다. 닫을 때 방의 그림을 그 보드의 파일에 남긴다
+ *    (벽의 판과 — 1번은 대시보드 위젯의 미리보기도 — 그 파일을 읽는다. 기존 화이트보드가 닫힐 때 하는 일과 같다).
  *    방에 붙어 방의 그림을 받은 상태에서만 남긴다(shared/whiteboardLive.ts 의 사본 문과 canSaveWhiteboardCopy — 끊겼다가 다시 받기 전에는 남기지 않는다).
- *  - file: 2번부터의 보드(와 미리보기 실행의 모든 보드). 같이 그리기 없이 저장만 한다: 열 때 파일을 읽고, 그리면 잠시 뒤와 닫을 때 쓴다.
+ *    2번부터는 방에 붙기 전에 그 보드의 파일을 읽어 방의 처음 저장소로 준다(whiteboardRoomSeed) — v1.163.0 까지 파일에만 그려 둔 그림으로
+ *    방이 시작하게. SDK 는 그것을 방이 처음 만들어질 때만 쓰고, 방에 이미 그림이 있으면 덮지 않는다. 파일을 읽지 못하면(공유 드라이브가
+ *    안 붙음 · 깨진 파일) 방에 붙지 않는다 — 빈 방으로 만들어 그 그림을 잃지 않게. 1번은 읽지 않는다(방이 오래전부터 있다).
+ *  - view: 같이 그리는 보드인데 이 실행에 같이 그리기 열쇠가 없다. 파일의 그림을 보기만 한다(기존 화이트보드도 그때는 공유 탭을 열지 않는다).
+ *    거기서 파일에 쓰면 팀이 같이 그린 그림의 미리보기를 혼자 그린 것으로 덮게 된다.
+ *  - file: 미리보기 실행의 모든 보드. 같이 그리기 없이 저장만 한다: 열 때 파일을 읽고, 그리면 잠시 뒤와 닫을 때 쓴다.
  *    잠시를 기다리는 동안 앱이 꺼지거나(지금 업데이트 포함) 패널 밖을 누르면(로그아웃하러 갈 때) 기다리지 않고 바로 쓴다.
  *    두 사람이 같은 보드를 동시에 그리면 나중에 저장한 쪽이 남는다.
- *  - 같이 그리기 열쇠가 없는 실행에서 1번 보드는 보기만 한다(기존 화이트보드도 그때는 공유 탭을 열지 않는다). 거기서 파일에 쓰면
- *    팀이 같이 그린 그림의 미리보기를 혼자 그린 것으로 덮게 된다.
+ * 한 번에 한 보드의 방에만 붙는다: 사무실은 패널을 하나만 열고(보드마다 key 가 달라 새로 올라온다), 패널을 닫으면 방을 떠난다.
  *
  * 보내는 양: 획은 손을 뗄 때 한 번, 다듬은 점으로 내놓는다(그리는 동안에는 아무것도 저장하지 않는다 — 기존과 같다).
  * 지우개는 자국을 더하는 대신 닿은 획을 잘라 바꾼다 — 다 지운 획은 보드에서 빠진다.
@@ -34,10 +39,11 @@ import { liveWhiteboardKeepAliveMs, liveWhiteboardRoomId, whiteboardLiveRun } fr
 import { useWhiteboardEngine } from '@/components/widgets/whiteboard/useWhiteboardEngine';
 import type { WhiteboardEngine } from '@/components/widgets/whiteboard/useWhiteboardEngine';
 import { LIVEBLOCKS_PUBLIC_KEY } from '@/liveblocks.config';
+import type { LbLayer, LbStroke } from '@/liveblocks.config';
 import { createDefaultWhiteboardData } from '@/services/whiteboardService';
 import { officeBoardTitle, officeSnapshotFileName, officeWhiteboardDataProblem, officeWhiteboardRoomId } from '@/shared/officeBoards';
 import type { OfficeSnapshotInfo, OfficeWhiteboardMode } from '@/shared/officeBoards';
-import { canSaveWhiteboardCopy, whiteboardRefusalText } from '@/shared/whiteboardLive';
+import { canSaveWhiteboardCopy, whiteboardRefusalText, whiteboardRoomSeed } from '@/shared/whiteboardLive';
 import type { WhiteboardData, WhiteboardStroke } from '@/types/whiteboard';
 import { createUuid } from '@/utils/createUuid';
 import { OFFICE_BOARD_TIME_EVERY_MS, noteOfficeBoardTime } from '../domain/officeBoardTime';
@@ -108,10 +114,15 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const engine = useWhiteboardEngine();
   const engineRef = useRef(engine);
   engineRef.current = engine;
-  const live = mode === 'live' && !!LIVEBLOCKS_PUBLIC_KEY;
+  const live = mode === 'live';
   // 같이 그리는 보드인데 열쇠가 없는 실행: 파일의 그림을 보여 주기만 한다(쓰지 않는다).
-  const viewOnly = mode === 'live' && !live;
-  const [save, setSave] = useState<SaveState>(live ? 'saved' : 'loading');
+  const viewOnly = mode === 'view';
+  // 같이 그리는 2번부터의 보드: 방에 붙기 전에 그 보드의 파일을 읽어 방의 처음 저장소로 준다(1번은 읽지 않는다).
+  const seeded = live && number > 1;
+  /** 방이 처음 만들어질 때 쓸 그 보드의 파일 그림(seeded 일 때만 — 읽기 전과 읽지 못한 동안은 null 이고 방에 붙지 않는다). */
+  const [seed, setSeed] = useState<WhiteboardData | null>(null);
+  const joining = seeded && seed === null;
+  const [save, setSave] = useState<SaveState>(live && !seeded ? 'saved' : 'loading');
   const saveRef = useRef(save);
   saveRef.current = save;
   const [say, setSay] = useState('');
@@ -133,20 +144,36 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const roomPictureRef = useRef<LiveWhiteboardPicture | null>(null);
   const onRoomPicture = useCallback((picture: LiveWhiteboardPicture | null) => { roomPictureRef.current = picture; }, []);
 
-  // ── file 방식: 열 때 읽는다. 읽지 못하거나 깨진 파일이면 그리지 못하게 막는다(빈 보드로 덮어쓰지 않게). ──
+  // ── file · view 방식과 같이 그리는 2번부터의 보드: 열 때 읽는다. 읽지 못하거나 깨진 파일이면 그리지 못하게 막는다(빈 보드로 덮어쓰지 않게 —
+  //    같이 그리는 보드는 빈 방으로 만들지 않게). ──
   useEffect(() => {
-    if (live) return undefined;
+    if (live && !seeded) return undefined;
     let alive = true;
     bridge.officeBoardRead(number).then((raw) => {
       if (!alive) return;
       const data = raw === null ? createDefaultWhiteboardData() : officeWhiteboardDataProblem(raw) === null ? raw as WhiteboardData : null;
       if (!data) { setSave('broken'); return; }
+      // 같이 그리는 보드: 그림판에는 올리지 않는다(방의 그림이 올라온다) — 방의 처음 저장소로만 쓴다.
+      if (live) { setSeed(data); setSave('saved'); return; }
       loadedRef.current = data.strokes;
       engineRef.current.loadData(data);
       setSave('saved');
     }, () => { if (alive) setSave('broken'); });
     return () => { alive = false; };
-  }, [bridge, live, number]);
+  }, [bridge, live, seeded, number]);
+
+  /** 같이 그리는 방의 처음 저장소. SDK 는 방에 그 칸이 없을 때(방이 처음 만들어질 때)만 쓴다 — 1번은 기존 화이트보드의 방과 같은 빈 판이다. */
+  const roomStart = useMemo(() => {
+    if (!live) return null;
+    const start = whiteboardRoomSeed(seed);
+    return {
+      strokes: new LiveMap(start.strokes.map((stroke) => [stroke.id, new LiveObject<LbStroke>(stroke)] as const)),
+      layers: new LiveMap(start.layers.map((layer) => [layer.id, new LiveObject<LbLayer>(layer)] as const)),
+      layerOrder: new LiveList(start.layerOrder),
+      canvasWidth: 1920,
+      canvasHeight: 1080,
+    };
+  }, [live, seed]);
 
   /** 지금 모습을 이 보드의 파일에 쓴다. */
   const write = useCallback((): Promise<void> => {
@@ -227,7 +254,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const [selection, setSelection] = useState<ReadonlySet<string>>(NO_SELECTION);
   const [view, setView] = useState<OfficeWbView | null>(null);
   const canvasRef = useRef<OfficeWhiteboardCanvasHandle>(null);
-  const locked = live ? false : !ready;
+  const locked = live ? joining : !ready;
   const color = engine.state.color;
   const width = tool === 'eraser' ? eraserWidth : penWidth;
 
@@ -419,10 +446,10 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
   const pickedUrl = picked?.url;
   useEffect(() => () => { if (pickedUrl) URL.revokeObjectURL(pickedUrl); }, [pickedUrl]);
 
-  const stateText = live ? '같이 그리는 중'
+  const stateText = live ? (!joining ? '같이 그리는 중' : save === 'broken' ? '이 보드의 파일을 읽지 못해 열 수 없어요' : '여는 중…')
     : viewOnly && loaded ? '이 실행에서는 같이 그리기를 쓸 수 없어 보기만 해요'
     : save === 'loading' ? '여는 중…' : save === 'broken' ? '이 보드의 파일을 읽지 못해 그릴 수 없어요' : save === 'saving' ? '저장 중…' : save === 'error' ? '저장하지 못했어요' : '저장됨';
-  const canShoot = live || loaded;
+  const canShoot = (live && !joining) || loaded;
   const shotOpen = menu === 'shot';
   const strokeCount = useCallback((layerId: string) => engineRef.current.state.strokes.reduce((n, stroke) => n + (stroke.layerId === layerId ? 1 : 0), 0), []);
 
@@ -439,7 +466,7 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
       onClose={onClose}
       onEscape={onEscape}
       size="wide"
-      status={<>{say || stateText}{!say && !live && number > 1 && save !== 'broken' ? ' · 이 보드는 같이 그리기 없이 저장만 돼요' : ''}</>}
+      status={<>{say || stateText}{!say && mode === 'file' && number > 1 && save !== 'broken' ? ' · 이 보드는 같이 그리기 없이 저장만 돼요' : ''}</>}
       actions={(
         <>
           <span className="office-wb-shot" data-wb-menu>
@@ -493,18 +520,12 @@ export function OfficeWhiteboard({ number, title, mode, bg, userId, userName, fr
             onLayerDown={engine.moveLayerDown}
           />
           <div className="office-wb-canvas">
-            {live ? (
+            {live && roomStart && !joining ? (
               <LiveblocksProvider publicApiKey={LIVEBLOCKS_PUBLIC_KEY} backgroundKeepAliveTimeout={liveWhiteboardKeepAliveMs()}>
                 <RoomProvider
                   id={liveWhiteboardRoomId(officeWhiteboardRoomId(number))}
                   initialPresence={{ cursor: null, activeTool: 'brush', activeColor: '#FFFFFF', userName }}
-                  initialStorage={{
-                    strokes: new LiveMap(),
-                    layers: new LiveMap([['layer-1', new LiveObject({ id: 'layer-1', name: '레이어 1', visible: true, order: 0 })]]),
-                    layerOrder: new LiveList(['layer-1']),
-                    canvasWidth: 1920,
-                    canvasHeight: 1080,
-                  }}
+                  initialStorage={roomStart}
                 >
                   <ClientSideSuspense fallback={<p className="office-wb-wait">같이 그리는 화이트보드에 연결하는 중…</p>}>
                     <LiveArea engine={engine} userId={userId} userName={userName} view={view} canvas={canvas} canvasRef={canvasRef} onRoomPicture={onRoomPicture} />

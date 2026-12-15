@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_OFFICE_LAYOUT, officeSavedLayoutProblem } from '../../src/shared/officeLayout.ts';
 import type { OfficeLayout, OfficeMyDesk, OfficeProp, OfficeSavedLayout } from '../../src/shared/officeLayout.ts';
-import { officeSavedArtProblem } from '../../src/shared/officeArt.ts';
+import { officeArtOut, officeSavedArtProblem } from '../../src/shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../src/shared/officeArt.ts';
 import { readOfficeSceneSaved, readOfficeSync } from '../../src/shared/officeTogether.ts';
 import type { OfficeAnswer, OfficePersonDesk, OfficeSceneSave, OfficeSyncFile, OfficeSyncHave, OfficeWhy } from '../../src/shared/officeTogether.ts';
@@ -55,7 +55,8 @@ export type ServerSignal = 'access' | 'scene';
 
 export class FakeOfficeServer implements OfficeServer {
   row: null | { version: number; requestId: string; format: number; layout: Record<string, unknown>; savedAt: string } = null;
-  arts = new Map<string, { version: number; data: string }>();
+  /** side · back: a standing drawing's side and back (v1.164.0), only when there. */
+  arts = new Map<string, { version: number; data: string; side?: string; back?: string }>();
   people = new Map<string, { desk: unknown; deskVersion: number; avatar: unknown; avatarVersion: number }>();
   viewers = new Set<string>();
   live = true;
@@ -118,7 +119,7 @@ export class FakeOfficeServer implements OfficeServer {
     return {
       access: this.access(who),
       scene: row ? { version: row.version, format: row.format, savedAt: row.savedAt, mine: (have.pending ?? []).includes(row.requestId), ...(have.scene !== row.version ? { layout: row.layout } : {}) } : { version: 0 },
-      arts: { now: this.numbers(), changed: [...this.arts].filter(([id, art]) => have.arts?.[id] !== art.version).map(([id, art]) => ({ id, data: art.data })) },
+      arts: { now: this.numbers(), changed: [...this.arts].filter(([id, art]) => have.arts?.[id] !== art.version).map(([id, art]) => ({ id, data: art.data, ...(art.side !== undefined && { side: art.side }), ...(art.back !== undefined && { back: art.back }) })) },
       people: { now: Object.fromEntries([...this.people].map(([id, one]) => [id, [one.deskVersion, one.avatarVersion]])), desks: changed('desk'), avatars: changed('avatar') },
       chat: this.live && typeof have.chat === 'number' ? { day: '2026-12-14', lines: [] } : null,
     };
@@ -134,9 +135,19 @@ export class FakeOfficeServer implements OfficeServer {
       if (cur && cur.format > save.format) return refuse('더 새로운 버전에서 저장한 사무실이에요. 앱을 업데이트한 뒤에 꾸며 주세요.');
       const version = (cur?.version ?? 0) + 1, arts = new Map(this.arts);
       let changed = !cur || cur.format !== save.format || !same(cur.layout, layout) || save.unanswered.length > 0;
-      for (const { id, data } of save.arts) {
+      for (const art of save.arts) {
+        const { id, data } = art;
         if (!/^art-[sf][12][12]-[1-9][0-9]{0,5}$/.test(id) || data.length !== Math.ceil(Number(id[5]) * Number(id[6]) * 4096 / 3) * 4) return refuse('저장할 그림의 모양이 올바르지 않아요.');
-        if (arts.get(id)?.data !== data) { arts.set(id, { version, data }); changed = true; }
+        // side · back as the server writes them (2026-12-18-office-guest-art.sql): a key that is there is the value (null clears it); no key (the old app)
+        // keeps the face only while the front is the same.
+        const was = arts.get(id), faces: { side?: string; back?: string } = {};
+        for (const face of ['side', 'back'] as const) {
+          const given = face in art ? (art as Record<string, unknown>)[face] : was?.data === data ? was[face] : undefined;
+          if (given === undefined || given === null) continue;
+          if (typeof given !== 'string' || id[4] !== 's' || given.length !== data.length) return refuse('저장할 그림의 모양이 올바르지 않아요.');
+          faces[face] = given;
+        }
+        if (was?.data !== data || was.side !== faces.side || was.back !== faces.back) { arts.set(id, { version, data, ...faces }); changed = true; }
       }
       for (const id of save.drop) if (arts.delete(id)) changed = true;
       if (arts.size > 60) return refuse('그림은 60개까지 만들 수 있어요.');
@@ -371,7 +382,8 @@ export class App {
         return { ok: true, value: { ...read, access: { ...access, canSave } } };
       },
       saveScene: async (save) => {
-        const raw = await pc.wire(this, 'scene_save', save);
+        // what main sends (electron/officeServerStore.ts): a standing drawing always carries side and back, null when there is none
+        const raw = await pc.wire(this, 'scene_save', { ...save, arts: save.arts.map((art) => officeArtOut(art) ?? art) });
         if (!raw.ok) return raw;
         const saved = readOfficeSceneSaved(raw.value);
         assert.ok(saved);

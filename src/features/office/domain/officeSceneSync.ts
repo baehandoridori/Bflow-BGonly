@@ -19,7 +19,7 @@
  * (그날 화면에 올라가는 것은 화면이 그 파일에 쓰지 않는 것뿐이다).
  */
 import {
-  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts,
+  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtFaces, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts,
 } from '../../../shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
 import type { OfficeThingKey } from '../../../shared/officeDeed.ts';
@@ -28,13 +28,15 @@ import type { OfficeLayout, OfficeSavedLayout } from '../../../shared/officeLayo
 import { officeKoreanDay } from '../../../shared/officeLive.ts';
 import { OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, emptyOfficeSyncFile, officeMark } from '../../../shared/officeTogether.ts';
 import type {
-  OfficeAnswer, OfficeChatPage, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeStickyPlace, OfficeSyncAnswer,
+  OfficeAnswer, OfficeChatPage, OfficeGuestDeco, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeStickyPlace, OfficeSyncAnswer,
   OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../../shared/officeTogether.ts';
 import { createUuid } from '../../../utils/createUuid.ts';
 import { officeDecoDropFloorArt, officeDecoRemoveKind, officeDecoSeated, officeDefaultDeco, officeSeatOf, sanitizeOfficeDeco } from './officeDeco.ts';
 import { officeDeskFewColors } from './officeDeskPicture.ts';
 import { officeDoodleCopy, officeDoodleMerge, officeDoodleOnPaper, officeDoodleRead, officeDoodleSend } from './officeDoodle.ts';
+import { officeGuestDecoOf, readOfficeGuestDecoFull } from './officeGuestDeco.ts';
+import type { OfficeGuestDecoRead } from './officeGuestDeco.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { officeTitlesKept } from './officeTitles.ts';
@@ -57,6 +59,8 @@ export interface OfficeSceneBridge {
   addStickyAt?(owner: string, id: string, text: string, color: string, place: OfficeStickyPlace): Promise<OfficeAnswer<OfficeSticky>>;
   moveSticky?(id: string, place: OfficeStickyPlace): Promise<OfficeAnswer<OfficeSticky>>;
   setLoose?(of: OfficeThingKey, at: { x: number; z: number } | null): Promise<OfficeAnswer<{ ok: true }>>;
+  /** 손님 그림 묶음(v1.164.0, null 은 다 치움). 예전 실행 파일에는 없다. */
+  saveDeco?(userId: string, expected: number, value: OfficeGuestDeco | null): Promise<OfficeAnswer<{ version: number }>>;
   /** 맞춤 표. 파일이 없거나 깨졌으면 null, **읽지 못했으면 던진다**(그때는 아무것도 보내지도 적지도 않는다). */
   readFile(): Promise<OfficeSyncFile | null>;
   writeFile(file: OfficeSyncFile): Promise<void>;
@@ -100,6 +104,11 @@ export interface OfficeSceneSyncState extends OfficeSceneStatus {
   stickies: ReadonlyMap<string, readonly OfficeSticky[]> | null;
   /** 밖에 나가 있는 물건 전부(오늘 것만). 읽은 뒤에 내가 적은 것은 들어 있지만, 그사이 남이 옮긴 것은 다음에 읽을 때까지 옛 자리다. */
   loose: readonly OfficeLooseRow[] | null;
+  /**
+   * 손님이 직접 그려 놓은 그림(사람 → 묶음, v1.164.0). 다 치운 사람은 없다. 방금 고친 것은 저장되기 전부터 들어 있다(안 되면 되돌아간다).
+   * null 이면 이 서버에 그 자리가 없다(옛 서버 · 아직 모른다) — 손님의 꾸미기를 보이지 않는다. 달라진 것이 없으면 같은 객체다.
+   */
+  decos: ReadonlyMap<string, OfficeGuestDecoRead> | null;
   /** 이 실행이 서버의 답을 읽은 횟수(첫 답과, loose 가 있는 답마다 — 내용이 그대로여도 는다). 0 이면 보이는 것은 지난번에 쥔 사본이다. 무대에는 이 수가 늘 때의 loose 만 준다(useOfficeThings.ts). */
   reads: number;
 }
@@ -123,6 +132,8 @@ export interface OfficeSceneCopy {
   doodles: OfficeSceneSyncState['doodles'];
   stickies: OfficeSceneSyncState['stickies'];
   loose: OfficeSceneSyncState['loose'];
+  /** 손님 그림 묶음의 서버 번호와 본문(v1.164.0). 이 칸이 없는 사본은 다시 받는다. */
+  decoTold?: ReadonlyMap<string, { version: number; deco: OfficeGuestDecoRead | null }> | null;
   /** 안쪽에서 이어 쓰는 값. 밖에서 보지 않는다. unsent: desk 는 아직 서버에 못 간 것이다. stickyMarks: 쥔 쪽지의 표식. day: loose 를 받은 날(한국). */
   inner: { body: OfficeServerBody | null; deskVersion: number; unsent: boolean; numbers: Record<string, [number, number]>; later: boolean; stickyMarks: Record<string, string>; day: string };
 }
@@ -211,14 +222,28 @@ export function cleanOfficeScene(value: unknown): OfficeLayout | null {
   return layout && sanitizeOfficeDeco({ layout, mySeat: null }).layout;
 }
 
-/** 배치와 그림의 표식. artMarks 는 그림 id → officeMark(점 자료). */
+/** 배치와 그림의 표식. artMarks 는 그림 id → officeArtMark(그림 한 장). */
 export function officeSceneMark(layout: OfficeLayout, artMarks: Readonly<Record<string, string>>): string {
   return officeMark({ layout, arts: artMarks });
 }
 
+/**
+ * 그림 한 장의 표식. 옆면 · 뒷면(v1.164.0)이 없는 그림은 예전 그대로 점 자료의 표식이다 — 맞춤 표에 적어 둔 옛 표식과 같아야 아무것도 다시
+ * 보내지 않는다. 있으면 셋을 함께 센다(옆면만 고쳐도 보낸다).
+ */
+export function officeArtMark(piece: OfficeSavedArtPiece): string {
+  const faces = officeArtFaces(piece);
+  return faces.side === undefined && faces.back === undefined ? officeMark(piece.data) : officeMark({ data: piece.data, ...faces });
+}
+
+/** 그림 한 장을 서버 · 파일로 내보낼 모양으로: id · data 와 있는 옆면 · 뒷면만. */
+function artOut(piece: OfficeSavedArtPiece): OfficeSavedArtPiece {
+  return { id: piece.id, data: piece.data, ...officeArtFaces(piece) };
+}
+
 /** 화면에 있는 배치와 그림의 표식(맞춤 표의 local 에 적는 것과 같은 길로 센다). */
 export function officeSceneMarkOf(scene: ReturnType<OfficeSceneHost['scene']>): string {
-  return officeSceneMark(cleanOfficeScene(scene.layout) ?? scene.layout, Object.fromEntries(scene.arts.map((piece) => [piece.id, officeMark(piece.data)])));
+  return officeSceneMark(cleanOfficeScene(scene.layout) ?? scene.layout, Object.fromEntries(scene.arts.map((piece) => [piece.id, officeArtMark(piece)])));
 }
 
 /** 모르는 값을 책상 위로 읽는다. 아무것도 없으면(빈 책상) null — 쓰는 쪽과 받는 쪽이 같은 표식을 얻게 한 가지로 적는다. */
@@ -302,7 +327,8 @@ export function decideOfficeScene(at: OfficeSceneCase): OfficeSceneVerdict {
 interface OfficeHere { layout: OfficeLayout; arts: readonly OfficeSavedArtPiece[]; marks: Record<string, string>; mark: string }
 interface OfficeServerBody {
   version: number; savedAt: string | null; layout: OfficeLayout; mark: string;
-  arts: ReadonlyMap<string, { version: number; data: string; mark: string }>;
+  /** piece 는 그 그림 한 장(옆면 · 뒷면이 있으면 그것까지 — artOut 의 모양). */
+  arts: ReadonlyMap<string, { version: number; piece: OfficeSavedArtPiece; mark: string }>;
   /** 배치가 쓰거나 서버가 있다고 했는데 오지 않은 그림. */
   lacking: readonly string[];
 }
@@ -375,7 +401,7 @@ export class OfficeSceneSync {
   private noted = false;
   private lastMark = '';
   private toldMark = '';
-  private readonly artMarks = new Map<string, { data: string; mark: string }>();
+  private readonly artMarks = new Map<string, { data: string; side?: string; back?: string; mark: string }>();
   private defaultMarks: ReadonlySet<string> | null = null;
 
   private server: { version: number; format: number; savedAt: string | null; mine: boolean } | null = null;
@@ -420,6 +446,10 @@ export class OfficeSceneSync {
   private looseDay = '';
   private reads = 0;
   private readonly errands: (() => Promise<void>)[] = [];
+  /** 손님 그림 묶음: 서버가 마지막으로 말한 것(사람 → 번호와 본문, null 이면 이 서버에 없다) · 아직 저장되지 않은 고침(차례대로) · 둘을 겹친 것. */
+  private decoTold: Map<string, { version: number; deco: OfficeGuestDecoRead | null }> | null = null;
+  private readonly decoWishes = new Map<string, ((deco: OfficeGuestDecoRead | null) => OfficeGuestDecoRead | null)[]>();
+  private decos: ReadonlyMap<string, OfficeGuestDecoRead> | null = null;
 
   private readonly notes = { scene: '', desk: '', avatar: '' };
   private chatAfter: number | undefined;
@@ -456,6 +486,7 @@ export class OfficeSceneSync {
       this.toldTitles = this.titles = this.off() ? null : copy.titles;
       if (!this.off()) {
         this.doodles = copy.doodles; this.stickies = copy.stickies; this.stickyMarks = { ...copy.inner.stickyMarks };
+        if (copy.decoTold) { this.decoTold = new Map(copy.decoTold); this.dressDecos(); }
         // 물건은 날이 바뀌면 제자리다: 어제의 자리를 잠깐이라도 보이지 않는다.
         this.looseDay = officeKoreanDay(this.clock.now());
         this.loose = copy.loose && copy.inner.day !== this.looseDay ? [] : copy.loose;
@@ -664,6 +695,45 @@ export class OfficeSceneSync {
     });
   }
 
+  /**
+   * 손님 그림 묶음을 고친다(v1.164.0). change 는 지금 보이는 것을 받아 새것을 준다(null 은 다 치움) — 화면에는 바로 보이고, 저장은 줄을 서서
+   * 한 번에 하나만 간다(잇달아 고친 것은 한 번에 실린다). 그사이 다른 곳에서 바뀌었으면(PT409) 다시 읽고 고침을 다시 얹어 한 번 더 보낸다.
+   * 안 되면 서버의 것으로 되돌리고 한 줄을 준다. 남의 것(user)은 사무실의 주인만 고친다 — 서버가 정한다.
+   */
+  /** 손님 그림 묶음을 고칠 수 있는가(서버에 그 자리가 있고, 적을 수 있다). */
+  canSaveDeco(): boolean { return !!this.bridge.saveDeco && this.decoTold !== null && this.mayWrite(); }
+  saveDeco(user: string, change: (deco: OfficeGuestDecoRead | null) => OfficeGuestDecoRead | null): Promise<string> {
+    const save = this.bridge.saveDeco;
+    if (!save || !this.decoTold || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    this.decoWishes.set(user, [...(this.decoWishes.get(user) ?? []), change]);
+    this.dressDecos();
+    this.publish();
+    return this.errand(async () => {
+      for (let conflicts = 0; ;) {
+        const wishes = this.decoWishes.get(user) ?? [];
+        // 앞의 저장이 이것까지 실어 갔다.
+        if (wishes.length === 0) return '';
+        const told = this.decoTold?.get(user), value = wishes.reduce<OfficeGuestDecoRead | null>((cur, one) => one(cur), told?.deco ?? null);
+        const sent = value && officeGuestDecoOf(value.arts, value.items);
+        const answer = await safely(() => save(user, told?.version ?? 0, sent));
+        if (answer.ok) {
+          const left = (this.decoWishes.get(user) ?? []).slice(wishes.length);
+          if (left.length > 0) this.decoWishes.set(user, left); else this.decoWishes.delete(user);
+          if (this.decoTold) this.decoTold = new Map(this.decoTold).set(user, { version: answer.value.version, deco: sent && { arts: value!.arts, items: sent.items } });
+          this.dressDecos();
+          if (left.length === 0) return '';
+          continue;
+        }
+        if (answer.why === 'conflict' && conflicts++ === 0 && await this.sync()) continue;
+        this.decoWishes.delete(user);
+        this.dressDecos();
+        // 답을 잃었으면 저장은 됐을 수 있다: 서버의 것을 한 번 다시 읽는다.
+        if (answer.why === 'offline') this.signal();
+        return saveFail('errand', answer);
+      }
+    }, OFFICE_SYNC_NOTES.errandFailed);
+  }
+
   /** 꾸미기를 끝냈다: 모으던 것을 바로 보내고, 미뤄 둔 판정을 다시 한다. */
   editingEnded(): void {
     if (!this.running()) return;
@@ -687,7 +757,7 @@ export class OfficeSceneSync {
     return {
       me: this.me, scene: body && this.drawn(body),
       desk: this.owner ? null : unsent !== undefined ? readOfficeDesk(unsent) : readOfficeDesk((this.last?.me ?? this.host.me()).desk),
-      people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
+      people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose, decoTold: this.decoTold,
       inner: {
         body, deskVersion: unsent === undefined ? this.deskVersion : 0, unsent: unsent !== undefined, numbers: { ...this.numbers }, later: this.later,
         stickyMarks: { ...this.stickyMarks }, day: this.looseDay,
@@ -727,18 +797,18 @@ export class OfficeSceneSync {
   /** 서버의 것이 이 앱이 모르는 새 세대다: 받으면 모르는 칸이 빠지고, 보내면 서버가 거절한다. */
   private locked(): boolean { return (this.server?.format ?? 0) > OFFICE_SCENE_FORMAT; }
 
-  private artMark(id: string, data: string): string {
-    const known = this.artMarks.get(id);
-    if (known?.data === data) return known.mark;
-    const mark = officeMark(data);
-    this.artMarks.set(id, { data, mark });
+  private artMark(piece: OfficeSavedArtPiece): string {
+    const known = this.artMarks.get(piece.id);
+    if (known?.data === piece.data && known.side === piece.side && known.back === piece.back) return known.mark;
+    const mark = officeArtMark(piece);
+    this.artMarks.set(piece.id, { data: piece.data, side: piece.side, back: piece.back, mark });
     return mark;
   }
 
   private here(): OfficeHere {
     const { layout, arts } = this.last?.scene ?? this.host.scene();
     const clean = cleanOfficeScene(layout) ?? layout, marks: Record<string, string> = {};
-    for (const piece of arts) marks[piece.id] = this.artMark(piece.id, piece.data);
+    for (const piece of arts) marks[piece.id] = this.artMark(piece);
     return { layout: clean, arts, marks, mark: officeSceneMark(clean, marks) };
   }
 
@@ -775,7 +845,7 @@ export class OfficeSceneSync {
     const version = this.server?.version ?? this.file.scene?.version ?? 0, note = this.notes.scene || this.notes.desk || this.notes.avatar;
     const base = {
       phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
-      reads: this.reads, version, savedAt: this.server?.savedAt ?? null, note,
+      decos: this.decos, reads: this.reads, version, savedAt: this.server?.savedAt ?? null, note,
     };
     if (!this.owner) return { ...base, save: 'none', upload: 'off' };
     if (!this.canSave) return { ...base, save: 'none', upload: 'off' };
@@ -903,9 +973,9 @@ export class OfficeSceneSync {
 
   // ─── 읽기 ───
 
-  /** 이미 가진 것의 번호와, 그 그림들의 점. 가진 그림은 **지금 실제로 든 것의 표식이 맞춘 표식과 같을 때만** 가진 것으로 센다. */
-  private held(nothing: boolean): { have: OfficeSyncHave; data: Map<string, string> } {
-    const have: OfficeSyncHave = { scene: 0, pending: [...this.file.pending], arts: {}, people: { ...this.numbers } }, data = new Map<string, string>();
+  /** 이미 가진 것의 번호와, 그 그림들(옆면 · 뒷면까지). 가진 그림은 **지금 실제로 든 것의 표식이 맞춘 표식과 같을 때만** 가진 것으로 센다. */
+  private held(nothing: boolean): { have: OfficeSyncHave; data: Map<string, OfficeSavedArtPiece> } {
+    const have: OfficeSyncHave = { scene: 0, pending: [...this.file.pending], arts: {}, people: { ...this.numbers } }, data = new Map<string, OfficeSavedArtPiece>();
     const { desk, avatar } = this.file;
     // 손님의 화면에 맞춘 책상이 그대로 있지 않으면(그린 소품의 그림을 잃었다) 본문을 다시 받는다.
     const shown = this.markOf('desk') === desk.mark ? this.deskVersion : 0, mine = this.mine('desk')?.value as OfficePersonDesk | null | undefined;
@@ -917,17 +987,18 @@ export class OfficeSceneSync {
     have.doodles = Object.fromEntries([...(this.doodles ?? [])].map(([id, { version }]) => [id, version]));
     have.stickies = { ...this.stickyMarks };
     have.loose = true;
+    have.deco = Object.fromEntries([...(this.decoTold ?? [])].map(([id, { version }]) => [id, version]));
     if (nothing) return { have, data };
     if (this.body) {
       have.scene = this.body.version;
-      for (const [id, art] of this.body.arts) { have.arts[id] = art.version; data.set(id, art.data); }
+      for (const [id, art] of this.body.arts) { have.arts[id] = art.version; data.set(id, art.piece); }
     } else if (this.owner && this.file.scene && this.readable()) {
       const here = this.here();
       // 이 PC 의 것을 알면 번호만 묻는다. 모르는 파일이면 서버의 본문도 받는다 — 같은 것인지 견주고, 다르면 물을 때 보여 줘야 한다.
       if (this.stored && (this.own || here.mark === this.file.scene.mark)) have.scene = this.file.scene.version;
       for (const piece of here.arts) {
         const synced = this.file.arts[piece.id];
-        if (synced && synced[1] === here.marks[piece.id]) { have.arts[piece.id] = synced[0]; data.set(piece.id, piece.data); }
+        if (synced && synced[1] === here.marks[piece.id]) { have.arts[piece.id] = synced[0]; data.set(piece.id, artOut(piece)); }
       }
     }
     return { have, data };
@@ -963,7 +1034,7 @@ export class OfficeSceneSync {
   private async read(nothing: boolean): Promise<boolean> {
     const { have, data } = this.held(nothing), answer = await safely(() => this.bridge.sync(have));
     if (this.disposed || !answer.ok) return false;
-    const { scene, arts, people, access, chat, titles, doodles, stickies, loose } = answer.value;
+    const { scene, arts, people, access, chat, titles, doodles, stickies, loose, deco } = answer.value;
     this.unsure = false; this.before = null;
     this.server = { version: scene.version, format: scene.format, savedAt: scene.savedAt, mine: scene.mine };
     if (scene.version === 0) this.body = null;
@@ -979,6 +1050,7 @@ export class OfficeSceneSync {
     this.dress();
     this.keepDoodles(doodles ?? null);
     this.keepStickies(stickies ?? null);
+    this.keepDecos(deco ?? null);
     if (JSON.stringify(loose ?? null) !== JSON.stringify(this.loose)) this.loose = loose ?? null;
     this.looseDay = officeKoreanDay(this.clock.now());
     // 물건이 없는 서버의 같은 답은 알릴 것이 없다: 첫 답만 센다.
@@ -987,13 +1059,14 @@ export class OfficeSceneSync {
     return true;
   }
 
-  private receive(scene: OfficeSyncAnswer['scene'], arts: OfficeSyncAnswer['arts'], have: OfficeSyncHave, data: ReadonlyMap<string, string>): OfficeServerBody | null {
+  private receive(scene: OfficeSyncAnswer['scene'], arts: OfficeSyncAnswer['arts'], have: OfficeSyncHave, data: ReadonlyMap<string, OfficeSavedArtPiece>): OfficeServerBody | null {
     const layout = cleanOfficeScene(scene.layout);
     if (!layout) return null;
-    const came = new Map(arts.changed.filter(isArtPiece).map((piece) => [piece.id, piece.data])), got = new Map<string, { version: number; data: string; mark: string }>();
+    // 옆면 · 뒷면은 모양이 맞는 것만 받는다(틀린 칸만 버리고 그림은 받는다 — 그 쪽에서는 앞면이 보인다).
+    const came = new Map(arts.changed.filter(isArtPiece).map((piece) => [piece.id, artOut(piece)])), got = new Map<string, { version: number; piece: OfficeSavedArtPiece; mark: string }>();
     for (const [id, version] of Object.entries(arts.now)) {
-      const text = came.get(id) ?? (have.arts[id] === version ? data.get(id) : undefined);
-      if (text !== undefined) got.set(id, { version, data: text, mark: officeMark(text) });
+      const piece = came.get(id) ?? (have.arts[id] === version ? data.get(id) : undefined);
+      if (piece !== undefined) got.set(id, { version, piece, mark: officeArtMark(piece) });
     }
     const marks = Object.fromEntries([...got].map(([id, art]) => [id, art.mark]));
     return {
@@ -1072,6 +1145,29 @@ export class OfficeSceneSync {
     }
     this.stickies = sameOr(this.stickies, next); this.stickyMarks = marks;
   }
+  /** 손님 그림 묶음: 본문이 온 것은 읽어 쥐고(읽을 수 없으면 빈 것으로 — 번호는 적는다), 안 온 것은 쥔 것의 번호가 같을 때만 그대로 둔다. */
+  private keepDecos(sent: NonNullable<OfficeSyncAnswer['deco']> | null): void {
+    if (!sent) { this.decoTold = null; this.dressDecos(); return; }
+    const next = new Map<string, { version: number; deco: OfficeGuestDecoRead | null }>();
+    for (const [id, version] of Object.entries(sent.now)) {
+      const held = this.decoTold?.get(id);
+      if (owns(sent.changed, id)) next.set(id, { version, deco: readOfficeGuestDecoFull(sent.changed[id]) ?? null });
+      else if (held?.version === version) next.set(id, held);
+    }
+    this.decoTold = next;
+    this.dressDecos();
+  }
+  /** 화면에 보일 손님 그림: 서버의 것에 아직 저장되지 않은 고침을 겹친다. */
+  private dressDecos(): void {
+    if (!this.decoTold) { this.decos = null; return; }
+    const shown = new Map<string, OfficeGuestDecoRead>();
+    for (const [id, { deco }] of this.decoTold) if (deco) shown.set(id, deco);
+    for (const [id, changes] of this.decoWishes) {
+      const value = changes.reduce<OfficeGuestDecoRead | null>((cur, change) => change(cur), shown.get(id) ?? null);
+      if (value) shown.set(id, value); else shown.delete(id);
+    }
+    this.decos = sameOr(this.decos, shown);
+  }
   private hangDoodle(owner: string, doodle: OfficeDoodle): void {
     if (this.doodles && this.doodles.get(owner)?.version !== doodle.version) this.doodles = new Map(this.doodles).set(owner, doodle);
   }
@@ -1114,7 +1210,7 @@ export class OfficeSceneSync {
   private drawn(body: OfficeServerBody): { layout: OfficeLayout; arts: OfficeSavedArtPiece[] } {
     let deco = { layout: body.layout, mySeat: null as string | null };
     for (const id of body.lacking) deco = officeDecoDropFloorArt(officeDecoRemoveKind(deco, id), id);
-    return { layout: deco.layout, arts: [...body.arts].map(([id, { data }]) => ({ id, data })) };
+    return { layout: deco.layout, arts: [...body.arts.values()].map(({ piece }) => piece) };
   }
 
   private async show(): Promise<void> {
@@ -1218,7 +1314,7 @@ export class OfficeSceneSync {
     const me = this.host.me(), myDesk = parseOfficeMyDesk(me.desk), deskArts = parseOfficeDeskArts(me.desk.arts);
     return {
       layout: { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat: officeSeatOf(layout, this.me), ...(myDesk ? { myDesk } : {}) },
-      art: { version: OFFICE_SAVED_ART.version, avatar: readOfficeAvatar(me.avatar), arts: arts.map(({ id, data }) => ({ id, data })), colors: [], ...(deskArts ? { deskArts } : {}) },
+      art: { version: OFFICE_SAVED_ART.version, avatar: readOfficeAvatar(me.avatar), arts: arts.map(artOut), colors: [], ...(deskArts ? { deskArts } : {}) },
     };
   }
 
@@ -1249,7 +1345,7 @@ export class OfficeSceneSync {
       if (this.disposed) return;
       if (this.host.editing() || this.here().mark !== here.mark) { this.syncDue = this.clock.now(); return; }
     }
-    try { await this.host.applyScene(body.layout, [...body.arts].map(([id, { data }]) => ({ id, data }))); } catch {
+    try { await this.host.applyScene(body.layout, [...body.arts.values()].map(({ piece }) => piece)); } catch {
       this.notes.scene = OFFICE_SYNC_NOTES.applyFailed;
       return;
     }
@@ -1272,7 +1368,7 @@ export class OfficeSceneSync {
     if (which === 'there') { await this.take(here, true); return; }
     // 서버의 그림이 다 오지 않았으면 남길 수 없다.
     if (body.lacking.length > 0) { this.notes.scene = OFFICE_SYNC_NOTES.artNotReceived; return; }
-    if (!(await this.keep(['layout', 'art'], this.asFiles(body.layout, [...body.arts].map(([id, { data }]) => ({ id, data })))))) { if (!this.disposed) this.notes.scene = OFFICE_SYNC_NOTES.keepFailed; return; }
+    if (!(await this.keep(['layout', 'art'], this.asFiles(body.layout, [...body.arts.values()].map(({ piece }) => piece))))) { if (!this.disposed) this.notes.scene = OFFICE_SYNC_NOTES.keepFailed; return; }
     if (this.disposed) return;
     this.ask = null; this.notes.scene = '';
     this.lastMark = this.here().mark;
@@ -1323,7 +1419,7 @@ export class OfficeSceneSync {
     this.publish();
     const answer = await safely(() => this.bridge.saveScene({
       expected, requestId, unanswered, format: OFFICE_SCENE_FORMAT, layout: here.layout,
-      arts: here.arts.filter((piece) => synced[piece.id]?.[1] !== here.marks[piece.id]).map(({ id, data }) => ({ id, data })),
+      arts: here.arts.filter((piece) => synced[piece.id]?.[1] !== here.marks[piece.id]).map(artOut),
       // 배치가 아직 쓰는 그림은 이 PC 에 없어도 서버에서 지우지 않는다.
       drop: Object.keys(synced).filter((id) => !(id in here.marks) && !used.has(id)),
     }));

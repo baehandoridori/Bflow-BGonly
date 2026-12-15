@@ -1092,7 +1092,7 @@ test('a tile being drawn remembers its room by id: when a room before it is lift
   assert.match(editor, /store\.setRoomPattern\(tileIndex, /);
   assert.doesNotMatch(editor, /rooms\[tileRoom/);
   // and with the room gone it neither lays the tile elsewhere nor says it is in hand to be placed (the tool may not be the furniture tool)
-  const gone = editor.indexOf('} else if (place && !blank && tile) {'), placed = editor.indexOf('store.choose(id)');
+  const gone = editor.indexOf('} else if (place && !blank && tile) {'), placed = editor.indexOf('store.choose(kind);');
   assert.ok(gone > 0 && gone < placed, 'the "room is gone" branch comes before the one that picks the drawing to be placed');
   assert.doesNotMatch(editor.slice(gone, editor.indexOf('} else if (place && !blank) {', gone)), /setRoomPattern|choose\(/);
 });

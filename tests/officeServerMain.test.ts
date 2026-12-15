@@ -8,7 +8,7 @@ import test, { mock } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { OFFICE_ACCESS_CLOSED, OFFICE_OWNER_USER_ID } from '../src/shared/officeTogether.ts';
-import { togetherArt, togetherAvatar, togetherDeskArt, togetherDoodle, togetherDoodleFine, togetherLayout } from './fixtures/office/together-cases.ts';
+import { togetherArt, togetherAvatar, togetherDeskArt, togetherDoodle, togetherDoodleFine, togetherFace, togetherLayout } from './fixtures/office/together-cases.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const modules = new Map<string, Promise<any>>();
@@ -91,7 +91,7 @@ test('서버 통로: 여덟 함수를 세션 토큰으로 부르고, 누구인�
     ['office_session_live_set', { ...token, p_on: false }],
     ['office_session_sync', { ...token, p_have: { scene: 2, pending: [ID], arts: { 'art-s11-1': 2 }, people: { bob: [1, 0] }, chat: 5 } }],
     ['office_session_scene_save', {
-      ...token, p_expected_version: 3, p_request_id: ID, p_unanswered: [OTHER], p_format: 1, p_layout: togetherLayout(2), p_arts: [togetherArt('art-s11-1', 'A')], p_drop: ['art-s11-2'],
+      ...token, p_expected_version: 3, p_request_id: ID, p_unanswered: [OTHER], p_format: 1, p_layout: togetherLayout(2), p_arts: [{ ...togetherArt('art-s11-1', 'A'), side: null, back: null }], p_drop: ['art-s11-2'],
     }],
     ['office_session_me_save', { ...token, p_part: 'desk', p_value: desk }],
     ['office_session_me_save', { ...token, p_part: 'avatar', p_value: togetherAvatar('A') }],
@@ -314,7 +314,44 @@ test('서버 통로: 맞출 때 낙서의 번호 · 쪽지의 표식 · 물건�
   const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), plain = { scene: 0, pending: [], arts: {}, people: {} };
   await store.sync('alice', { ...plain, doodles: { bob: 3, odd: '3', less: -1 }, stickies: { bob: 'abc123', odd: 3, long: 'x'.repeat(65) }, loose: true });
   await store.sync('alice', { ...plain, doodles: {}, stickies: {}, loose: 'yes' });
-  assert.deepEqual(server.calls.map((call: any) => call.args.p_have), [{ ...plain, doodles: { bob: 3 }, stickies: { bob: 'abc123' }, loose: true }, { ...plain, doodles: {}, stickies: {} }]);
+  await store.sync('alice', { ...plain, deco: { bob: 2, odd: '2', less: -1 } });
+  await store.sync('alice', { ...plain, deco: 'all' });
+  assert.deepEqual(server.calls.map((call: any) => call.args.p_have), [
+    { ...plain, doodles: { bob: 3 }, stickies: { bob: 'abc123' }, loose: true }, { ...plain, doodles: {}, stickies: {} }, { ...plain, deco: { bob: 2 } }, plain,
+  ]);
+});
+
+test('서버 통로: 손님 그림 묶음(v1.164.0) — 서버 글의 이름과 인자 그대로, 옆면 · 뒷면은 글이면 싣고 null 이면 없는 면이며, 모양이 어긋나면 보내지 않는다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const server = fakeServer(() => ok({ version: 2 })), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), token = { p_session_token: tokenOf('alice') };
+  // 1×1 칸만 쓴다: 표의 그림(togetherArt)은 글의 길이만 맞추어, 두 칸짜리는 바이트 수까지 보는 이 층의 검사를 지나지 못한다.
+  const stand = togetherArt('art-s11-1', 'A'), flat = togetherArt('art-f11-2', 'B'), side = togetherFace('art-s11-1', 'C');
+  const deco = { arts: [{ ...stand, side, back: null, extra: 1 }, { ...flat, side: null }], items: [{ id: 'g-1', art: 'art-s11-1', x: 1.5, z: 2, rot: 1, more: 1 }], junk: 1 };
+  assert.deepEqual(await store.decoSave('alice', 'alice', 1, deco), { ok: true, value: { version: 2 } });
+  assert.deepEqual(await store.decoSave('alice', 'bob', 0, null), { ok: true, value: { version: 2 } });
+  assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args]), [
+    ['office_session_deco_save', { ...token, p_user_id: 'alice', p_expected: 1, p_value: { arts: [{ ...stand, side, back: null }, flat], items: [{ id: 'g-1', art: 'art-s11-1', x: 1.5, z: 2, rot: 1 }] } }],
+    ['office_session_deco_save', { ...token, p_user_id: 'bob', p_expected: 0, p_value: null }],
+  ]);
+  const sql = read('DEVLOG/migrations/2026-12-18-office-guest-art.sql');
+  for (const { name, args } of server.calls) assert.deepEqual(Object.keys(args), new RegExp(`FUNCTION public\\.${name}\\(([^)]*)\\)`).exec(sql)?.[1].match(/p_\w+/g), name);
+  const sent = server.calls.length;
+  const bad = [
+    store.decoSave('alice', 'alice', -1, null), store.decoSave('alice', 'alice', '1', null), store.decoSave('alice', '', 0, null), store.decoSave('alice', 'alice', 0, []),
+    store.decoSave('alice', 'alice', 0, { ...deco, arts: [{ ...flat, side: togetherFace('art-f11-2', 'C') }], items: [] }),
+    store.decoSave('alice', 'alice', 0, { ...deco, arts: [{ ...stand, back: side.slice(4) }], items: [] }),
+    store.decoSave('alice', 'alice', 0, { ...deco, arts: [{ ...stand, back: 7 }], items: [] }),
+    store.decoSave('alice', 'alice', 0, { ...deco, items: [{ id: 'g-1', art: 'art-s11-9', x: 0, z: 0, rot: 0 }] }),
+    store.decoSave('alice', 'alice', 0, { ...deco, items: [{ id: 'g-1', art: 'art-s11-1', x: 0, z: 0, rot: 4 }] }),
+    store.decoSave('alice', 'alice', 0, { arts: Array.from({ length: 7 }, (_, n) => togetherArt(`art-s11-${n + 1}`, 'A')), items: [] }),
+  ];
+  for (const [n, answer] of (await Promise.all(bad)).entries()) { assert.equal(answer.why, 'refused', `${n}`); assert.match(answer.message, /[가-힣]/, `${n}`); }
+  assert.equal(server.calls.length, sent, '틀린 것은 서버에 가지 않는다');
+  // 서버의 답: 번호가 어긋나면 conflict · 거절은 refused · 명단 밖은 denied · 그 함수가 없는 서버(적용 전)는 not-ready.
+  for (const [code, why] of [['PT409', 'conflict'], ['22023', 'refused'], ['42501', 'denied'], ['PGRST202', 'not-ready'], ['42883', 'not-ready']] as const) {
+    server.answer = () => fail(code, '다른 곳에서 먼저 바뀌었어요.');
+    assert.equal((await store.decoSave('alice', 'alice', 2, null)).why, why, code);
+  }
 });
 
 // ─── 채널 ───
@@ -358,10 +395,10 @@ const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, a
   app.call('office-doodle:save', 'bob', 0, null, as, 4), app.call('office-sticky:add', 'bob', ID, '글', 'pink', as, 4), app.call('office-sticky:remove', ID, as, 4), app.call('office-loose:set', ['bob', 'mug', 1, 2], null, as, 4),
 ];
 
-channelTest('채널: 열다섯 개이고(v1.163.0 쪽지의 자리 둘 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 열여섯 개이고(v1.163.0 쪽지의 자리 둘 · v1.164.0 손님 그림 하나 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
     'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);

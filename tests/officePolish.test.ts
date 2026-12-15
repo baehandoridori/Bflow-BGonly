@@ -10,7 +10,7 @@ import { OFFICE_MYDESK_AWAY_NOTICE, OFFICE_MYDESK_HINT, OFFICE_MYDESK_NONE_HINT 
 // tests/officeRooms.test.ts — aiming at a wall; tests/officeNames.test.ts — the tags). Here: what the panels are made of.
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const PANELS = ['OfficeDecoPanel', 'OfficeMyDeskPanel', 'OfficeViewPanel', 'OfficeCharPanel'] as const;
+const PANELS = ['OfficeDecoPanel', 'OfficeMyDeskPanel', 'OfficeViewPanel', 'OfficeCharPanel', 'OfficeGuestDecoPanel'] as const;
 const panel = (name: string) => read(`src/features/office/ui/${name}.tsx`);
 /** the file without its comments (what is on the screen, not what is said about it) */
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
