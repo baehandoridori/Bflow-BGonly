@@ -1104,7 +1104,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeNotesUpdate: (id: string, expectedVersion: number, draft: import('../shared/officeNotes').OfficeNoteDraft) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesMove: (id: string, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesSetPinned: (id: string, pinned: boolean) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
-  /** 메모지의 크기(0.6~2). 붙인 사람만. 옛 실행 파일에는 없다. */
+  /** 메모지의 크기(0.6~2). 붙인 사람만 · 서버가 소수 둘째 자리로 맞춰 적는다. 화면과 함께 묶이는 preload 가 늘 주는 필수 항목이다(서버 글을 적용하기 전에는 서버가 거절한다). */
   officeNotesResize: (id: string, size: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesDelete: (id: string) => Promise<{ ok: boolean; deleted: boolean }>;
   onOfficeNotesChanged: (callback: () => void) => () => void;
@@ -1124,7 +1124,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 누군가(owner)의 모니터에 낙서를 건다. data 는 officeDoodlePack 의 글이고 null 이면 지운다. expected 는 본 번호(없으면 0). 아래 넷도 옛 서버면 not-ready. 서버는 또렷한 판을 비운다. */
   officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   /** 또렷한 판(fine — officeDoodleFinePack, v1.163.0)과 함께 건다. 같은 길이다. 이것이 없는 실행 파일에서는 위의 것으로 data 만 건다. */
-  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null; fine?: false }>>;
   /** 누군가의 책상에 쪽지 한 장을 붙인다. id 는 화면이 만든 번호(UUID). */
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;

@@ -29,7 +29,8 @@
 .office-sticky.is-lifted { z-index:3; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); }
 .office-sticky.is-lifted .office-sticky-paper { cursor:grabbing; }
 .office-sticky.is-open { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
-.office-sticky-text { display:block; max-height:100%; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* 넘치면 줄 단위로 자르고 마지막 줄 끝이 말줄임이다(줄 수는 쪽지 크기에 맞춰 OfficeStickyLayer.tsx 의 stickyLines 가 인라인으로 준다). */
+.office-sticky-text { display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }
 .office-sticky-paper:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 [data-color-mode="light"] .office-sticky-paper:focus-visible { outline-color:rgb(var(--color-accent)); }
 

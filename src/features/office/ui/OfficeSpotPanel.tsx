@@ -12,7 +12,7 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 import { OFFICE_DOODLE_FINE_H, OFFICE_DOODLE_FINE_W } from '@/shared/officeArt';
 import type { OfficeSticky, OfficeStickyPlace } from '@/shared/officeTogether';
 import type { OfficeArtStore } from '../domain/officeArtStore';
-import { OFFICE_DOODLE_PAPER, officeDoodleEmpty } from '../domain/officeDoodle';
+import { OFFICE_DOODLE_PAPER, officeDoodleEmpty, officeDoodlePaper } from '../domain/officeDoodle';
 import type { OfficeDoodle } from '../domain/officeDoodle';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import type { OfficePixels } from '../domain/officePixels';
@@ -23,8 +23,10 @@ import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 import { useOfficeStickies } from './OfficeStickyLayer';
 import './office-spot.css';
 
-/** 흰 화면의 색(낙서의 빈 점과 같다)을 CSS 가 읽는 이름으로. */
+/** 흰 화면의 색(낙서의 빈 점과 같다)을 CSS 가 읽는 이름으로. 그림판은 늘 흰 종이다(지우개도 흰 종이). */
 const PAPER = { '--office-spot-paper': OFFICE_DOODLE_PAPER } as CSSProperties;
+/** 그 낙서의 종이(옛 앱이 그린 것은 어두운 화면 — officeDoodlePaper)를 CSS 가 읽는 이름으로. */
+const paperOf = (dark: boolean | undefined) => ({ '--office-spot-paper': officeDoodlePaper({ dark }) }) as CSSProperties;
 /** 낙서의 점 하나가 화면에서 가장 클 때의 크기. 낙서는 256 × 144 라 3이면 768점 폭이다(v1.162.0 의 128 × 72 · 6 과 같은 크기). */
 const CELL_MAX = 3;
 /** 그림판 말고 창이 쓰는 폭과 높이(덮개의 여백 · 제목 줄 · 오른쪽 칸 · 그림판 아래의 색 견본). */
@@ -139,16 +141,17 @@ export function OfficeSpotPanel(props: OfficeSpotPanelProps) {
 }
 
 /**
- * 모니터 낙서 한 장(흰 화면) — 이 창의 모니터, 내 자리 화면의 덮개와 접은 작은 그림(ui/OfficeDeskMine.tsx)이 모두 이것 하나를 쓴다.
+ * 모니터 낙서 한 장(흰 화면 — dark 면 옛 앱이 그린 것이라 그린 사람이 본 어두운 화면) — 이 창의 모니터, 내 자리 화면의 덮개와 접은 작은 그림
+ * (ui/OfficeDeskMine.tsx)이 모두 이것 하나를 쓴다.
  * 앱 안의 낙서는 늘 또렷한 판(256 × 144)이라(옛 앱의 128 × 72 는 받을 때 키운다) 따로 고를 것이 없다: scale 만 주면 그 배로 보인다(정수면 점이
  * 또렷하고, 1보다 작으면 부드럽게 줄인다). 낙서가 없으면(null) 빈 흰 화면.
  * children 은 화면 위에 얹을 것이다(이 판이 position:relative — 쪽지는 ui/OfficeStickyLayer.tsx 의 stickyRect 로 이 판의 width · height 에 놓는다).
  * 책상 창의 쪽지 층은 '.office-spot-face' 의 첫 아이인 이 판을 재서 자리를 안다.
  */
-export function OfficeDoodleFace({ pixels, scale, label = '', children }: { pixels: OfficePixels | null; scale: number; label?: string; children?: ReactNode }) {
+export function OfficeDoodleFace({ pixels, scale, dark, label = '', children }: { pixels: OfficePixels | null; scale: number; dark?: boolean; label?: string; children?: ReactNode }) {
   const width = OFFICE_DOODLE_FINE_W * scale, height = OFFICE_DOODLE_FINE_H * scale;
   return (
-    <div className="office-doodle-face" style={{ ...PAPER, width, height }} {...(pixels ? { role: 'img', 'aria-label': label } : {})}>
+    <div className="office-doodle-face" style={{ ...paperOf(dark), width, height }} {...(pixels ? { role: 'img', 'aria-label': label } : {})}>
       {pixels && <OfficePixelThumb pixels={pixels} rev={0} scale={width / pixels.w} className={scale < 1 ? 'office-spot-picture is-small' : 'office-spot-picture'} />}
       {children}
     </div>
@@ -164,8 +167,8 @@ function Screen({ me, person, nameOf, host, canSave, doodle, cell, busy, kept, c
   const by = doodle && pixels ? (doodle.by === me ? '내가 그림' : `${nameOf(doodle.by)} 님이 그림`) : '', when = doodle ? officeSpotTime(doodle.at, Date.now()) : '';
   return (
     <section className="office-spot-screen" aria-label="모니터의 낙서">
-      <div className="office-spot-face">
-        <OfficeDoodleFace pixels={pixels} scale={cell} label={by} />
+      <div className="office-spot-face" style={paperOf(doodle?.dark)}>
+        <OfficeDoodleFace pixels={pixels} scale={cell} dark={doodle?.dark} label={by} />
       </div>
       {/* 어느 때나 한 줄이다: 높이가 달라지면 창이 작은 화면에서 넘친다. */}
       {sure ? (

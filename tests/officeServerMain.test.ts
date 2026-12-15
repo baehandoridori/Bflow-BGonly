@@ -268,7 +268,8 @@ test('서버 통로: 낙서의 또렷한 판(v1.163.0) — 다섯 인자로 부�
   // 운영 DB 에 새 글을 적용하기 전: 다섯 인자 함수가 없다(PGRST202) → 옛 넷으로 한 번 더(옛 앱처럼 걸리고, 또렷한 판은 다음에)
   server.calls.length = 0;
   server.answer = ({ args }: any) => ('p_fine' in args ? fail('PGRST202', 'Could not find the function') : undefined);
-  assert.deepEqual(await store.doodleSave('alice', 'bob', 2, drawn, fine), { ok: true, value: good.office_session_doodle_save });
+  // 그때의 답에는 '또렷한 판 없이 걸림'(fine: false)을 싣는다 — 화면이 서버와 같게 data 만 쥔다
+  assert.deepEqual(await store.doodleSave('alice', 'bob', 2, drawn, fine), { ok: true, value: { ...good.office_session_doodle_save, fine: false } });
   assert.deepEqual(server.calls.map(({ args }: any) => 'p_fine' in args), [true, false]);
   // 충돌 · 거절은 다시 부르지 않는다
   server.calls.length = 0;

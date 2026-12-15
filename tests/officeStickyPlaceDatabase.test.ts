@@ -211,6 +211,11 @@ test('실제 실행: 메모의 크기 — 붙인 사람만 · 0.6~2 · 옛 앱�
     await assert.rejects(hands.notesCall('resize', 'alice', randomUUID(), 1.2), { code: 'P0002', message: '이미 지워진 메모예요.' });
     assert.deepEqual(await hands.signals(), [], '거절은 신호가 없다');
     await assert.rejects(hands.owned('UPDATE office_notes SET size = 3 WHERE true'), { code: '23514' });
+    // 서버가 소수 둘째 자리로 맞춰 적는다(앱의 officeNoteSizeOf 와 같다). 맞춘 값이 같으면 쓰지 않는다.
+    assert.equal((await hands.notesCall('resize', 'alice', id, 1.234)).size, 1.23);
+    await hands.signals();
+    assert.equal((await hands.notesCall('resize', 'alice', id, 1.2349)).size, 1.23);
+    assert.deepEqual(await hands.signals(), [], '맞춘 크기가 같으면 신호가 없다');
   } finally { await db.close(); }
 });
 

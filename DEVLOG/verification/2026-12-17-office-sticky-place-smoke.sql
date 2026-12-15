@@ -110,7 +110,9 @@ BEGIN
   res := public.office_notes_session_add(t_a, note, '크기', '메모 크기 확인', 'yellow', 0.5, 0.5);
   res := public.office_notes_session_resize(t_a, note, 1.5);
   IF (res->>'size' = '1.5' AND res->>'version' = '1') IS NOT TRUE THEN RAISE EXCEPTION 'SMOKE: 메모 크기의 답이 다르다 %', res; END IF;
-  PERFORM public.office_notes_session_resize(t_a, note, 1.5);
+  -- 소수 둘째 자리로 맞춰 적으므로 1.504 는 1.5 와 같다(쓰지 않는다 — 신호 없음).
+  res := public.office_notes_session_resize(t_a, note, 1.504);
+  IF res->>'size' IS DISTINCT FROM '1.5' THEN RAISE EXCEPTION 'SMOKE: 메모 크기를 맞추지 않았다 %', res; END IF;
   res := public.office_notes_session_update(t_a, note, 1, '크기', '고쳐도 크기는 남는다', 'pink');
   res := public.office_notes_session_move(t_a, note, 0.25, 0.25);
   IF res->>'size' IS DISTINCT FROM '1.5' THEN RAISE EXCEPTION 'SMOKE: 고치고 옮긴 메모의 크기가 사라졌다 %', res; END IF;

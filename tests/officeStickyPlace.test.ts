@@ -102,3 +102,18 @@ test('서버 글: 더하기만 하고 · 충돌은 PT409 · 거절은 22023 뿐 
   assert.equal(page(rollback), page(read('DEVLOG/migrations/2026-12-16-office-desk-fun.sql')));
   for (const name of ['office_session_sticky_add_at', 'office_session_sticky_move', 'office_notes_session_resize']) assert.match(rollback, new RegExp(`DROP FUNCTION IF EXISTS public\\.${name}\\(`), name);
 });
+
+test('서버 글 · 확인 글에 보이지 않는 글자를 그대로 넣지 않는다(쪽지 다듬기의 정규식은 책상에서 놀기의 것과 같은 표기)', () => {
+  // 범위는 숫자로 적는다: 글을 쓰는 도구가 \u 표기를 실제 글자로 바꿔 넣은 적이 있다(v1.163.0 확인에서 찾음 — 줄 바꿈 U+2028 · BOM U+FEFF 등).
+  const hidden: readonly (readonly [number, number])[] = [[0x00, 0x08], [0x0b, 0x0c], [0x0e, 0x1f], [0x7f, 0xa0], [0xad, 0xad], [0x1680, 0x1680], [0x180e, 0x180e],
+    [0x2000, 0x200f], [0x2028, 0x202f], [0x205f, 0x206f], [0x3000, 0x3000], [0xfeff, 0xfeff]];
+  const files = ['DEVLOG/migrations/2026-12-17-office-doodle-fine.sql', 'DEVLOG/migrations/2026-12-17-office-sticky-place.sql', 'DEVLOG/migrations/2026-12-16-office-desk-fun.sql',
+    ...['doodle-fine', 'sticky-place'].flatMap((name) => ['smoke', 'rollback'].map((kind) => `DEVLOG/verification/2026-12-17-office-${name}-${kind}.sql`))];
+  for (const file of files) {
+    const found = [...read(file)].map((ch) => ch.codePointAt(0)!).filter((code) => hidden.some(([a, b]) => code >= a && code <= b));
+    assert.deepEqual(found.map((code) => code.toString(16)), [], file);
+  }
+  const clean = (text: string) => /v_body := btrim\(regexp_replace\(COALESCE\(p_body, ''\), '(\[[^\]]*\]\+)'/.exec(text)?.[1];
+  assert.ok(clean(read('DEVLOG/migrations/2026-12-16-office-desk-fun.sql')));
+  assert.equal(clean(read('DEVLOG/migrations/2026-12-17-office-sticky-place.sql')), clean(read('DEVLOG/migrations/2026-12-16-office-desk-fun.sql')));
+});

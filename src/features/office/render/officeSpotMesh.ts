@@ -7,7 +7,7 @@
  */
 import type { Group } from 'three';
 import { officeNotePaper } from '../../../shared/officeNotes.ts';
-import { OFFICE_DOODLE_PAPER } from '../domain/officeDoodle.ts';
+import { officeDoodlePaper } from '../domain/officeDoodle.ts';
 import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../domain/officeFurniture.ts';
 import { createOfficePixels, fillOfficeRect, officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
@@ -28,18 +28,21 @@ export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: Off
   const screens = officeScreenSpots(top.screens ?? 0), main = officeDoodleScreen(screens.length), face = main === null ? null : screens[main];
   const z = (ahead: number) => OFFICE_SCREEN_FACE_Z + ahead, mid = face ? face.y + face.h / 2 : 0;
   const { doodle } = top;
-  // 화면마다 테두리만 남기고 판으로 덮는다: 휴가면 모니터가 모두 꺼져 있고(어두운 판), 낙서가 걸린 화면은 흰 화면이다(낙서의 빈 점과 같은 색 —
-  // 낙서는 16:9 라 화면의 남는 자리가 이어진 흰 종이로 보이고, 또렷한 층이 비켜 그리지 못하는 거의 옆에서 본 화면도 하얗게 보인다).
-  for (const one of screens) if (top.sign || (doodle && one === face)) {
-    const color = doodle && one === face ? OFFICE_DOODLE_PAPER : OFFICE_SCREEN_DARK;
+  const papers = (top.papers ?? []).slice(0, PAPERS), screenPaper = officeDoodlePaper(doodle);
+  // 화면마다 테두리만 남기고 판으로 덮는다: 휴가면 모니터가 모두 꺼져 있고(어두운 판), 낙서나 쪽지가 걸린 화면은 종이다(책상 창과 같다) — 흰 화면,
+  // 옛 앱이 그린 낙서면 그린 사람이 본 어두운 화면(낙서의 빈 점과 같은 색 — 낙서는 16:9 라 화면의 남는 자리가 이어진 종이로 보이고, 또렷한 층이
+  // 비켜 그리지 못하는 거의 옆에서 본 화면도 같은 색으로 보인다). 쪽지만 있는 화면은 휴가면 꺼진 그대로다. 둘 다 없는 화면은 예전 그대로다.
+  const paperShown = !!doodle || (papers.length > 0 && !top.sign);
+  for (const one of screens) if (top.sign || (paperShown && one === face)) {
+    const color = paperShown && one === face ? screenPaper : OFFICE_SCREEN_DARK;
     kit.box(parent, one.w - 0.04, one.h - 0.04, 0.002, one.x, one.y + 0.02, z(0.002), color, color, color);
   }
 
-  // 낙서는 흰 화면 안에 16:9 로 가득(가로나 세로 한쪽이 닿게) 선다.
+  // 낙서는 그 종이 안에 16:9 로 가득(가로나 세로 한쪽이 닿게) 선다.
   const board = face && officeDoodleBoard(face);
-  if (doodle && face && board) kit.picture(parent, `doodle:${doodle.key}`, () => doodle.pixels, face.x, mid, z(0.004), board.w, board.h, OFFICE_DOODLE_PAPER);
+  if (doodle && face && board) kit.picture(parent, `doodle:${doodle.key}`, () => doodle.pixels, face.x, mid, z(0.004), board.w, board.h, screenPaper);
 
-  const papers = (top.papers ?? []).slice(0, PAPERS), lined = papers.filter((one) => !(board && officeDeskPaperPlace(one)));
+  const lined = papers.filter((one) => !(board && officeDeskPaperPlace(one)));
   let ahead = 0;
   for (const one of papers) {
     const paper = officeNotePaper(one.color), side = officeShade(paper, -0.18), place = board && officeDeskPaperPlace(one);

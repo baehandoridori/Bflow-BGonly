@@ -159,16 +159,19 @@ export function createOfficeServerStore(
     // 아래 넷은 남의 것에 쓰는 일이다(owner 는 그 책상의 주인). 누가 할 수 있는지는 서버가 정한다. 아직 없는 서버면 not-ready.
     /**
      * 모니터의 낙서를 건다(data). null 이면 지운다. expected 는 앱이 본 번호(없으면 0). fine 은 또렷한 판(v1.163.0, 없으면 undefined) — 있으면
-     * 다섯 인자의 함수로 함께 걸고, 그 함수가 아직 없는 서버(2026-12-17-office-doodle-fine.sql 앞)면 한 번만 넷 인자의 것으로 data 만 건다.
+     * 다섯 인자의 함수로 함께 걸고, 그 함수가 아직 없는 서버(2026-12-17-office-doodle-fine.sql 앞)면 한 번만 넷 인자의 것으로 data 만 건다 —
+     * 그때의 답에는 `fine: false`(또렷한 판 없이 걸림)를 싣는다: 화면은 서버와 같게 data 만 쥔다(그린 사람만 또렷한 판을 쥐지 않게).
      */
-    async doodleSave(actorId: string, owner: unknown, expected: unknown, data: unknown, fine?: unknown): Promise<OfficeAnswer<{ version: number; at: string | null }>> {
+    async doodleSave(actorId: string, owner: unknown, expected: unknown, data: unknown, fine?: unknown): Promise<OfficeAnswer<{ version: number; at: string | null; fine?: false }>> {
       if (!isPerson(owner) || !isCount(expected) || expected > INT_MAX || !(data === null || isOfficeDoodle(data))) return refused(OFFICE_SERVER_SAYS.doodle);
       if (!(fine === undefined || fine === null || (data !== null && isOfficeDoodleFine(fine)))) return refused(OFFICE_SERVER_SAYS.doodle);
       const read = (saved: unknown) => (isRecord(saved) && isCount(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null);
       const args = { p_user_id: owner, p_expected: expected, p_data: data };
       if (typeof fine !== 'string') return ask(actorId, 'person', 'office_session_doodle_save', args, read);
       const answer = await ask(actorId, 'person', 'office_session_doodle_save', { ...args, p_fine: fine }, read);
-      return isOfficeNo(answer) && answer.why === 'not-ready' ? ask(actorId, 'person', 'office_session_doodle_save', args, read) : answer;
+      if (!(isOfficeNo(answer) && answer.why === 'not-ready')) return answer;
+      const plain = await ask(actorId, 'person', 'office_session_doodle_save', args, read);
+      return plain.ok ? { ok: true, value: { ...plain.value, fine: false } } : plain;
     },
     /** 쪽지 한 장을 붙인다. id 는 앱이 만든 번호다 — 같은 번호로 다시 보내도 한 장이다. */
     stickyAdd(actorId: string, owner: unknown, id: unknown, text: unknown, color: unknown): Promise<OfficeAnswer<OfficeSticky>> {

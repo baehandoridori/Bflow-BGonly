@@ -1790,6 +1790,7 @@ export class OfficeStage {
    */
   private standUp(): void {
     if (!this.seatId) return;
+    this.spotStand = null;
     const seat = this.seatOf(this.seatId), faced = seat?.open && seat.face ? seat.face : null;
     const step = faced ? OFFICE_FACING_STEP[faced] : officeTurnPointBack(this.builtTurn, 0, 1);
     this.seatId = null;
@@ -1824,7 +1825,7 @@ export class OfficeStage {
       open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : null, held: this.heldState(),
       seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
-      person, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
+      person, nearMySeat: !seated && !!this.nearMySeat(), mySeatTaken: !seated && this.people?.seatsTaken().get(deco.mySeat ?? '') === 'walk', nearSeat: !seated && !!this.nearOpenSeat(),
       way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
       homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person), spot: seated || editing ? null : this.spotInReach(),
     });
@@ -3180,8 +3181,25 @@ export class OfficeStage {
     if (!seat) return false;
     if (this.seatId === seat.id) return true;
     if (person !== this.myId && this.people?.seatsTaken().has(seat.id)) return false;
+    const from = person !== this.myId ? { seat: seat.id, stood: this.seatId === null, x: this.walker.x, z: this.walker.z, dir: this.walker.dir } : null;
     this.sit(seat);
+    this.spotStand = from;
     return true;
+  }
+
+  /** 남의 책상에서 그리려고 그 의자에 앉기(sitAt) 전에 서 있던 곳(stood 가 거짓이면 다른 자리에 앉아 있었다). 그 창을 닫으면 leaveSpot 이 일어난다. 일어나면 잊는다. */
+  private spotStand: { seat: string; stood: boolean; x: number; z: number; dir: OfficeFacing } | null = null;
+
+  /**
+   * 책상 하나의 창을 닫았다(다른 책상으로 바뀌었다): 그 창에서 그리려고 남의 의자에 앉았으면 일어나 앉기 전에 서 있던 곳으로 돌아간다(그 자리가
+   * 그사이 막혔거나 앉기 전에 다른 자리에 앉아 있었으면 보통처럼 의자 곁으로 — standUp). 그사이 스스로 일어났거나 다른 데 앉았으면 아무것도 하지 않는다. 내 의자는 비켜 줄 일이 없다.
+   */
+  leaveSpot(): void {
+    const back = this.spotStand;
+    this.spotStand = null;
+    if (this.disposed || !back || this.seatId !== back.seat) return;
+    this.standUp();
+    if (back.stood && !officeHits(this.grid, back.x, back.z)) { this.walker.x = back.x; this.walker.z = back.z; this.walker.dir = back.dir; this.wake(); }
   }
 
   /** 누가 앉거나 일어났을 때마다: 내가 앉아 있는 남의 자리에 주인이 왔으면 비켜 준다. 주인이 없는 자리는 먼저 앉은 사람의 것이다. */

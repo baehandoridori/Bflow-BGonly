@@ -10,12 +10,13 @@ import type { OfficeLayout, OfficeProp } from '../src/shared/officeLayout.ts';
 import type { OfficeLiveMove } from '../src/shared/officeLive.ts';
 import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
-import { OFFICE_DOODLE_PAPER, officeDoodleBlank } from '../src/features/office/domain/officeDoodle.ts';
+import { OFFICE_DOODLE_DARK, OFFICE_DOODLE_PAPER, officeDoodleBlank } from '../src/features/office/domain/officeDoodle.ts';
 import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
-import { OFFICE_STICKY_SIDE } from '../src/features/office/domain/officeSpot.ts';
+import { OFFICE_SCREEN_DARK, OFFICE_STICKY_SIDE } from '../src/features/office/domain/officeSpot.ts';
 import type { OfficeDeskSpot } from '../src/features/office/domain/officeSpot.ts';
+import { officeColor } from '../src/features/office/render/officeColor.ts';
 import { OFFICE_FINE_LAYER, officeInkTexture } from '../src/features/office/render/officeDeskFine.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import type { OfficeDeskTop } from '../src/features/office/render/OfficeScene.ts';
@@ -91,6 +92,27 @@ for (const screens of [1, 2, 3]) {
     assert.deepEqual([shown.w, small.w, small.front > shown.front, small.x < shown.x && small.y < shown.y], [picture.w, 0.34, true, true]);
   });
 }
+
+test('화면의 종이(F1 · F3): 쪽지만 있어도 그 화면은 흰 종이 · 옛 앱이 그린 낙서는 어두운 종이 · 둘 다 없으면 예전 그대로 · 휴가면 꺼진 그대로', () => {
+  const color = (mesh: Mesh) => ((mesh.material as unknown as MeshBasicMaterial[])[4]).color.getHexString();
+  for (const screens of [1, 2, 3]) {
+    const { lay, hung } = desk(), face = officeScreenSpots(screens)[officeDoodleScreen(screens)!], r = (value: number) => Math.round(value * 1000) / 1000;
+    lay({ screens, papers: [{ color: 'pink' }, { color: 'blue', x: 0.5, y: 0.5 }] });
+    const [paper, ...stuck] = hung();
+    assert.deepEqual([paper.fine, paper.x, paper.w, paper.h, color(paper.mesh), stuck.length], [false, face.x, r(face.w - 0.04), r(face.h - 0.04), OFFICE_DOODLE_PAPER.slice(1), 2], `모니터 ${screens}대`);
+    // 옛 앱이 그린 것(dark): 화면도 낙서의 빈 점도 그 사람이 본 어두운 화면이다
+    lay({ screens, doodle: { key: 'u2:1', pixels: drawing(), dark: true } });
+    const [dark, picture] = hung(), data = (picture.mesh.material as unknown as { uniforms: { map: { value: DataTexture } } }).uniforms.map.value.image.data as Uint8Array;
+    assert.deepEqual([color(dark.mesh), [...data.slice(0, 4)], [...data.slice(143 * 256 * 4, 143 * 256 * 4 + 4)]], [officeColor(OFFICE_DOODLE_DARK).getHexString(), [0x14, 0x18, 0x24, 255], [255, 0, 0, 255]]);
+    assert.equal(OFFICE_DOODLE_DARK, OFFICE_SCREEN_DARK);
+    lay({ screens });
+    assert.equal(hung().length, 0, '둘 다 없으면 아무것도 짓지 않는다(예전 그대로의 화면)');
+    lay({ screens, sign: '휴가', papers: [{ color: 'pink' }] });
+    const plates = hung().filter((one) => !one.fine && one.d < 0.005);
+    assert.deepEqual(plates.map(({ mesh }) => color(mesh)), plates.map(() => officeColor(OFFICE_SCREEN_DARK).getHexString()), '휴가면 쪽지가 있어도 꺼진 화면');
+    assert.equal(plates.length, screens);
+  }
+});
 
 test('모니터가 없는 책상: 낙서는 그리지 않고, 쪽지는 윗면 뒤에 눕고, 팻말은 윗면 뒤에 선다', () => {
   const { lay, hung, scene } = desk();
@@ -234,4 +256,44 @@ test('남의 자리에 앉아 그린다: 비었으면 앉고, 주인이 와서 �
   assert.equal(run.stage.sitAt('u1'), true, '내 자리에는 남이 앉아 있어도 앉는다');
   run.frames(600);
   assert.equal(at.seatId, 'p-14', '내 자리에서는 남의 일로 일어나지 않는다');
+});
+
+test('F(F4): 내 의자에 남이 앉아 있으면 내 자리 곁의 F 는 인사가 아니라 내 자리 화면이다 — 앉지 않고 연다', async () => {
+  const { run, at } = await office();
+  let desks = 0;
+  run.stage.setSpots(spots());
+  (run.stage as unknown as { options: { onOpenDesk?: () => void } }).options.onOpenDesk = () => { desks += 1; run.stage.setOpen('desk'); };
+  run.stage.applyLive({ t: 'here', people: [{ s: 'a0000000', u: 'u2', at: sit('p-14', 3, 6.5) }] });
+  Object.assign(at.walker, { x: 3, z: 7.3 });
+  run.frames(5);
+  assert.equal(run.dev.stats().prompt, 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기', '인사가 아니고 · 일어날 것도 없다');
+  run.key('keydown', { code: 'KeyF', key: 'f' });
+  assert.deepEqual([desks, at.seatId], [1, null], '서서 연다');
+  run.stage.setOpen(null);
+  // 그 사람이 일어나면 예전처럼 앉기다
+  run.stage.applyLive({ t: 'move', s: 'a0000000', move: { v: 1, x: 9, z: 8, k: 's', d: 'D' } });
+  run.frames(5);
+  assert.equal(run.dev.stats().prompt, 'F 내 자리에 앉기');
+});
+
+test('남의 의자에 앉아 그리다 창을 닫으면(F4) 일어나 서 있던 곳으로 돌아간다 · 그사이 스스로 일어났으면 그대로 · 내 의자는 그대로', async () => {
+  const { run, at, moves } = await office();
+  run.stage.setSpots(spots());
+  Object.assign(at.walker, { x: 5.5, z: 7.2 });
+  run.frames(3);
+  run.stage.setOpen('spot');
+  assert.deepEqual([run.stage.sitAt('u2'), at.seatId], [true, 'p-15']);
+  run.frames(3);
+  moves.length = 0;
+  run.stage.setOpen(null);
+  run.stage.leaveSpot();
+  run.frames(3);
+  assert.deepEqual([at.seatId, at.walker.x, at.walker.z], [null, 5.5, 7.2], '앉기 전에 서 있던 곳');
+  assert.deepEqual(moves.map(({ k, p }) => [k, p]), [['s', undefined]], '일어났다고 알린다');
+  run.stage.leaveSpot();
+  assert.deepEqual([at.seatId, at.walker.x], [null, 5.5], '두 번 불러도 같다');
+  // 내 의자(sitAt 내 것)는 창을 닫아도 앉은 그대로다
+  assert.equal(run.stage.sitAt('u1'), true);
+  run.stage.leaveSpot();
+  assert.equal(at.seatId, 'p-14');
 });

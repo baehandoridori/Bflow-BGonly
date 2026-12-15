@@ -438,3 +438,15 @@ test('the air on screen: a small sign that follows the stage without redrawing t
   assert.match(rules, /\.office-air-bar \{ width:64px;/);
   assert.match(css.slice(to), /\.office-haze, \.office-air-bar > i \{ transition:none; \}/, "with motion set to minimal the haze and the bar do not slide");
 });
+
+test('내 의자에 남이 앉아 있을 때(F4): 내 자리 곁의 F 는 그 사람에게 인사가 아니라 내 자리 화면이다 — 서서 열고, 일어날 것이 없다고 적는다', () => {
+  const near = { ...idle, nearMySeat: true, person: 'u2' };
+  assert.deepEqual(officeFAction(near), { type: 'person', id: 'u2' }, '비어 있으면 예전 그대로(앉기보다 사람이 먼저)');
+  assert.deepEqual(officeFAction({ ...near, mySeatTaken: true }), { type: 'desk', standing: true });
+  assert.deepEqual(officeFAction({ ...idle, nearMySeat: true, mySeatTaken: true }), { type: 'desk', standing: true }, '앉지 않는다(그 사람 위에 겹쳐 앉지 않게)');
+  assert.deepEqual(officeFAction({ ...idle, nearMySeat: false, mySeatTaken: true, person: 'u2' }), { type: 'person', id: 'u2' }, '내 자리 곁이 아니면 예전 그대로');
+  assert.deepEqual(officeFAction({ ...near, mySeatTaken: true, held: 'carried' }), { type: 'release' }, '들려 있으면 내려오기가 먼저');
+  assert.equal(officeFPrompt({ type: 'desk', standing: true }), 'F 내 자리 화면 열기');
+  assert.equal(officeFPrompt({ type: 'desk', standing: true }, { myDesk: true, left: true }), 'F 내 자리 화면 열기 · 책상을 누르면 온 것 보기');
+  assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true }), 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다', '앉아서 여는 글은 그대로');
+});

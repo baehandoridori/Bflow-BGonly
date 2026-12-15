@@ -113,6 +113,8 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
   }, [tell]);
   // 창이 닫혔다(또는 다른 책상으로 바뀌었다).
   useEffect(() => { if (drawn.current && drawn.current.person !== person) stopDrawing(); }, [person, stopDrawing]);
+  // 그 창에서 그리려고 남의 의자에 앉았으면(startDrawing 의 sitAt) 창이 닫힐 때 일어나 서 있던 곳으로 — 주인의 의자를 차지한 채 남지 않는다.
+  useEffect(() => (person === null ? undefined : () => stage.current?.leaveSpot()), [person]);
 
   const doodleOf = (who: string): OfficeDoodle | null => doodles?.get(who) ?? null;
   const startDrawing = () => {

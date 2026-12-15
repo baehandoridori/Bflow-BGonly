@@ -48,7 +48,7 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   // 낙서 · 쪽지 · 나가 있는 물건(v1.162.0). 칭호와 같다: 없으면 그 일만 못 한다.
   officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   /** 또렷한 판과 함께 건다(v1.163.0). 없는 실행 파일에서는 위의 것으로 data 만 건다(서버가 또렷한 판을 비운다). */
-  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null; fine?: false }>>;
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
   officeLooseSet?: (of: OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
@@ -307,10 +307,12 @@ function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen:
     ...(officeStickyAddAt ? { addStickyAt: (owner, id, text, color, place) => officeStickyAddAt(owner, id, text, color, place, me) } : {}),
     ...(officeStickyMove ? { moveSticky: (id, place) => officeStickyMove(id, place, me) } : {}),
     ...(officeTitleSet ? { saveTitle: (userId, title) => officeTitleSet(userId, title, me) } : {}),
-    // 또렷한 판(fine)은 그 길이 있을 때만 싣는다 — 예전 실행 파일에는 그 길이 없다(그러면 서버에는 data 만 가고 또렷한 판은 비워진다).
+    // 또렷한 판(fine)은 그 길이 있을 때만 싣는다 — 예전 실행 파일에는 그 길이 없다(그러면 서버에는 data 만 가고 또렷한 판은 비워진다 —
+    // 답에 fine: false 를 실어 화면도 data 만 쥐게 한다. 메인이 옛 서버에서 넷 인자로 다시 부른 때와 같다).
     ...(officeDoodleSave ? {
       saveDoodle: (owner: string, expected: number, data: string | null, fine?: string | null) => (typeof fine === 'string' && data !== null && officeDoodleSaveFine
-        ? officeDoodleSaveFine(owner, expected, data, fine, me) : officeDoodleSave(owner, expected, data, me)),
+        ? officeDoodleSaveFine(owner, expected, data, fine, me)
+        : officeDoodleSave(owner, expected, data, me).then((answer) => (answer.ok && typeof fine === 'string' ? { ok: true as const, value: { ...answer.value, fine: false as const } } : answer))),
     } : {}),
     ...(officeStickyAdd ? { addSticky: (owner, id, text, color) => officeStickyAdd(owner, id, text, color, me) } : {}),
     ...(officeStickyRemove ? { removeSticky: (id) => officeStickyRemove(id, me) } : {}),

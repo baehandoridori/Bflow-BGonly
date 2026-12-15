@@ -75,7 +75,7 @@ BEGIN
   IF p_user_id IS NULL OR NOT public.office_can_enter(p_user_id) THEN
     RAISE EXCEPTION '사무실에 들어올 수 있는 사람의 책상에만 붙일 수 있어요.' USING ERRCODE = '22023';
   END IF;
-  v_body := btrim(regexp_replace(COALESCE(p_body, ''), '[\u0001- \u007F-   -‌‎‏ -  -⁩　﻿]+', ' ', 'g'));
+  v_body := btrim(regexp_replace(COALESCE(p_body, ''), '[\u0001-\u0020\u007F-\u00A0\u1680\u2000-\u200C\u200E\u200F\u2028-\u202F\u205F-\u2069\u3000\uFEFF]+', ' ', 'g'));
   IF p_id IS NULL OR length(v_body) NOT BETWEEN 1 AND 80 THEN
     RAISE EXCEPTION '쪽지는 80자까지 쓸 수 있어요.' USING ERRCODE = '22023';
   END IF;
@@ -135,9 +135,10 @@ END $$;
 -- ── 4) 공지 게시판 메모의 크기 ─────────────────────────────────────────────
 
 -- 붙인 사람만(고치기와 같다). 버전은 올리지 않는다. 없는 메모는 P0002(그 표의 앞 함수들과 같다), 남의 메모는 22023.
+-- 크기는 소수 둘째 자리로 맞춰 적는다(앱의 officeNoteSizeOf 와 같다 — 앱이 아닌 곳에서 불러도 같은 값이 남는다).
 CREATE OR REPLACE FUNCTION public.office_notes_session_resize(p_session_token TEXT, p_id UUID, p_size REAL)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE v_user TEXT; v_name TEXT; v_role TEXT; n public.office_notes;
+DECLARE v_user TEXT; v_name TEXT; v_role TEXT; v_size REAL; n public.office_notes;
 BEGIN
   v_user := public.app_session_user_id(p_session_token);
   SELECT u.name, u.role INTO v_name, v_role FROM public.users u WHERE u.id = v_user;
@@ -145,11 +146,12 @@ BEGIN
   IF p_id IS NULL OR (p_size >= 0.6 AND p_size <= 2) IS NOT TRUE THEN
     RAISE EXCEPTION '메모 요청이 올바르지 않습니다.' USING ERRCODE = '22023';
   END IF;
+  v_size := round(p_size::NUMERIC, 2)::REAL;
   SELECT * INTO n FROM public.office_notes x WHERE x.id = p_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION '이미 지워진 메모예요.' USING ERRCODE = 'P0002'; END IF;
   IF n.created_by <> v_user THEN RAISE EXCEPTION '내가 붙인 메모만 크기를 바꿀 수 있어요.' USING ERRCODE = '22023'; END IF;
-  IF n.size IS DISTINCT FROM p_size THEN
-    UPDATE public.office_notes x SET size = p_size, updated_at = now() WHERE x.id = p_id RETURNING x.* INTO n;
+  IF n.size IS DISTINCT FROM v_size THEN
+    UPDATE public.office_notes x SET size = v_size, updated_at = now() WHERE x.id = p_id RETURNING x.* INTO n;
   END IF;
   RETURN to_jsonb(n);
 END $$;

@@ -34,7 +34,7 @@ import type {
 import { createUuid } from '../../../utils/createUuid.ts';
 import { officeDecoDropFloorArt, officeDecoRemoveKind, officeDecoSeated, officeDefaultDeco, officeSeatOf, sanitizeOfficeDeco } from './officeDeco.ts';
 import { officeDeskFewColors } from './officeDeskPicture.ts';
-import { officeDoodleCopy, officeDoodleFromSent, officeDoodleMerge, officeDoodleSend } from './officeDoodle.ts';
+import { officeDoodleCopy, officeDoodleMerge, officeDoodleOnPaper, officeDoodleRead, officeDoodleSend } from './officeDoodle.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { officeTitlesKept } from './officeTitles.ts';
@@ -50,7 +50,7 @@ export interface OfficeSceneBridge {
   saveTitle?(userId: string, title: OfficeTitle | null): Promise<OfficeAnswer<Record<string, OfficeTitle>>>;
   // 아래 넷도 예전 실행 파일에는 없다. owner 는 그 책상의 주인이다.
   /** fine 은 또렷한 판(v1.163.0). 예전 실행 파일은 넷째 인자를 모른다 — 그러면 서버에는 data 만 가고 또렷한 판은 비워진다. */
-  saveDoodle?(owner: string, expected: number, data: string | null, fine?: string | null): Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  saveDoodle?(owner: string, expected: number, data: string | null, fine?: string | null): Promise<OfficeAnswer<{ version: number; at: string | null; fine?: false }>>;
   addSticky?(owner: string, id: string, text: string, color: string): Promise<OfficeAnswer<OfficeSticky>>;
   removeSticky?(id: string): Promise<OfficeAnswer<{ id: string }>>;
   /** 쪽지의 자리와 크기(v1.163.0). 예전 실행 파일에는 없다. */
@@ -600,12 +600,15 @@ export class OfficeSceneSync {
     return this.errand(async () => {
       for (let again = false; ; again = true) {
         const now = this.doodles?.get(owner) ?? null, version = now?.version ?? 0, moved = version !== base.version;
-        const next = moved ? officeDoodleMerge(base.pixels, drawn, now?.pixels ?? null) : drawn, sent = officeDoodleSend(next) ?? officeDoodleSend(officeDeskFewColors(next));
+        // 남의 것이 옛 앱의 낙서(어두운 종이)면 종이째 얹는다 — 그 사람이 본 그대로(그리는 판과 같다 — officeSpotDraft).
+        const next = moved ? officeDoodleMerge(base.pixels, drawn, officeDoodleOnPaper(now)) : drawn, sent = officeDoodleSend(next) ?? officeDoodleSend(officeDeskFewColors(next));
         if (sent === null) return no;
         const answer = await safely(() => save(owner, version, sent.data, sent.fine));
         if (answer.ok) {
-          // 본문까지 바로 쥔다: 이 저장이 부른 다시 읽기가 방금 보낸 것을 또 받지 않게.
-          this.hangDoodle(owner, { version: answer.value.version, by: this.me, at: answer.value.at ?? '', pixels: officeDoodleFromSent(sent.data, sent.fine) });
+          // 본문까지 바로 쥔다: 이 저장이 부른 다시 읽기가 방금 보낸 것을 또 받지 않게. 서버가 또렷한 판 없이 걸었으면(fine: false — 그 서버 글 앞)
+          // 서버와 같게 data 만 쥔다: 그린 사람만 또렷한 판을 쥐면 남들과 다른 그림을 보고, 이어 그리면 그것이 서버의 것을 덮는다.
+          const hung = officeDoodleRead(sent.data, answer.value.fine === false ? null : sent.fine);
+          this.hangDoodle(owner, { version: answer.value.version, by: this.me, at: answer.value.at ?? '', pixels: hung.pixels, ...(hung.dark ? { dark: true } : {}) });
           return { failed: '', over: moved && now?.pixels && now.by !== this.me ? now.by : null };
         }
         if (answer.why === 'conflict' && !again && await this.sync()) continue;
@@ -1049,7 +1052,10 @@ export class OfficeSceneSync {
     const next = new Map<string, OfficeDoodle>();
     for (const [id, version] of Object.entries(sent.now)) {
       const held = this.doodles?.get(id);
-      if (owns(sent.changed, id)) next.set(id, { version, by: sent.changed[id].by, at: sent.changed[id].at, pixels: officeDoodleFromSent(sent.changed[id].data, sent.changed[id].fine) });
+      if (owns(sent.changed, id)) {
+        const { pixels, dark } = officeDoodleRead(sent.changed[id].data, sent.changed[id].fine);
+        next.set(id, { version, by: sent.changed[id].by, at: sent.changed[id].at, pixels, ...(dark ? { dark } : {}) });
+      }
       else if (held?.version === version) next.set(id, held);
     }
     this.doodles = sameOr(this.doodles, next);

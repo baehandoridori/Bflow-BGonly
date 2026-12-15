@@ -64,6 +64,10 @@ export function stickyRect(place: OfficeStickyPlace, width: number, height: numb
   return { left: place.x * width - side / 2, top: place.y * height - side / 2, side };
 }
 const fontOf = (side: number) => Math.max(8, Math.min(15, Math.round(side * 0.11)));
+/** 줄의 높이(글자 크기의 배 — office-sticky.css 의 .office-sticky-paper line-height 와 같다)와 글 칸의 세로 비(위아래 여백 9% 씩을 뺀 것 — 같은 곳의 padding). */
+const LINE = 1.3, ROOM = 0.82;
+/** 쪽지 한 장에 들어가는 줄 수: 넘치면 마지막 줄 끝이 말줄임이다(글자 가운데서 잘리지 않게 — 줄 단위로 자른다). */
+export const stickyLines = (side: number): number => Math.max(1, Math.floor((side * ROOM) / (fontOf(side) * LINE) + 1e-6));
 const whoOf = (paper: OfficeSticky, me: string, nameOf: (id: string) => string) => (paper.by === me ? '나' : nameOf(paper.by));
 
 /** 붙은 쪽지 한 장의 겉(글이 넘치면 잘린다 — 눌러서 크게 읽는다). */
@@ -75,19 +79,52 @@ export function StickyFace({ paper, side, label, className, style, children, ...
   return (
     <div className={`office-sticky${className ? ` ${className}` : ''}`} style={{ ...style, width: side, height: side, background: officeNotePaper(paper.color), color: OFFICE_NOTE_INK }}>
       <button type="button" className="office-sticky-paper" aria-label={label} style={{ fontSize: fontOf(side) }} {...hand}>
-        <span className="office-sticky-text">{paper.text}</span>
+        <span className="office-sticky-text" style={{ WebkitLineClamp: stickyLines(side) }}>{paper.text}</span>
       </button>
       {children}
     </div>
   );
 }
 
-/** 크게 읽는 자리: 쪽지의 글 전부, 붙인 사람과 때, 떼기 · 닫기. */
+/**
+ * 읽는 자리의 포커스: 열리면 그 자리의 첫 단추로 옮기고, 돌려주는 함수(닫힐 때)는 열기 전에 포커스가 있던 곳(누른 쪽지)으로 되돌린다. 닫힐 때
+ * 포커스가 그 자리 밖의 다른 것으로 이미 옮겨 갔으면(다른 것을 눌렀다) 건드리지 않는다. 열기 전의 것이 사라졌으면(떼었다) 되돌릴 곳이 없다.
+ */
+export function officeStickyReaderFocus(here: HTMLElement | null, doc: Pick<Document, 'activeElement' | 'body'>): () => void {
+  const from = doc.activeElement as HTMLElement | null;
+  here?.querySelector<HTMLElement>('button')?.focus();
+  return () => {
+    const now = doc.activeElement;
+    if (from && from !== doc.body && from.isConnected && (!now || now === doc.body || !!here?.contains(now))) from.focus();
+  };
+}
+
+/**
+ * 묶음에서 쪽지를 끄는 사이 그 손을 떼거나 놓치면(pointerup · pointercancel) done — 창(window)이 받는다. 끄는 사이 책상이 차면(남이 붙였다) 묶음의
+ * 단추가 사라져 그 단추의 손 떼기가 오지 않으므로, 그림자는 이것으로 치운다. 다른 손가락의 것은 넘긴다. 돌려주는 함수가 듣기를 그만둔다.
+ */
+export function officeStickyWatchRelease(target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>, pointer: () => number | null, done: () => void): () => void {
+  const drop = (event: Event) => {
+    const id = pointer();
+    if (id !== null && (event as PointerEvent).pointerId !== id) return;
+    done();
+  };
+  target.addEventListener('pointerup', drop);
+  target.addEventListener('pointercancel', drop);
+  return () => { target.removeEventListener('pointerup', drop); target.removeEventListener('pointercancel', drop); };
+}
+
+/**
+ * 크게 읽는 자리: 쪽지의 글 전부, 붙인 사람과 때, 떼기 · 닫기. 열리면 포커스가 이 자리의 첫 단추로 오고, 닫히면 누른 쪽지로 돌아간다 — 키보드로
+ * 쪽지를 읽고 Esc 로 닫아도 제자리다(officeStickyReaderFocus).
+ */
 export function StickyReader({ paper, me, nameOf, canTake, busy, problem, onTake, onClose }: {
   paper: OfficeSticky; me: string; nameOf(id: string): string; canTake: boolean; busy: boolean; problem: string; onTake(): void; onClose(): void;
 }) {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => officeStickyReaderFocus(root.current, document), []);
   return (
-    <div className="office-sticky-read" role="group" aria-label="쪽지 읽기">
+    <div ref={root} className="office-sticky-read" role="group" aria-label="쪽지 읽기">
       <div className="office-sticky-sheet" style={{ background: officeNotePaper(paper.color), color: OFFICE_NOTE_INK }}>
         <p>{paper.text}</p>
         <small>{[paper.by === me ? '내가 붙임' : `${nameOf(paper.by)} 님이 붙임`, officeSpotTime(paper.at, Date.now())].filter(Boolean).join(' · ')}</small>
@@ -237,6 +274,10 @@ export function useOfficeStickies(hands: StickyHands, shown: boolean): OfficeSti
   // ── 오른쪽 칸의 묶음에서 한 장 떼어 끌기 ──
   const pad = useRef<Pad | null>(null), skipPad = useRef(false);
   const [ghost, setGhost] = useState<{ color: OfficeNoteColor; x: number; y: number; side: number } | null>(null);
+  // 끄는 사이 책상이 차면(남이 붙였다) 묶음의 단추가 사라져 그 단추의 손 떼기가 오지 않는다: 손을 떼는 것은 창(window)이 받아 그림자를 치운다.
+  // 단추가 있으면 단추의 것(onPadUp)이 먼저 돌아 끝내 두므로 여기서는 할 일이 없다.
+  const dragging = ghost !== null;
+  useEffect(() => (dragging ? officeStickyWatchRelease(window, () => pad.current?.pointer ?? null, () => { pad.current = null; setGhost(null); }) : undefined), [dragging]);
   const onPadDown = (event: ReactPointerEvent<HTMLButtonElement>, one: OfficeNoteColor) => {
     if (event.button !== 0 || !canStick) return;
     pad.current = { color: one, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, moved: false };

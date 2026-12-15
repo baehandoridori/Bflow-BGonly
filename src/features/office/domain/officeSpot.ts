@@ -5,7 +5,7 @@
 import { officeKoreanDay } from '../../../shared/officeLive.ts';
 import { OFFICE_STICKY, OFFICE_STICKY_SIZE } from '../../../shared/officeTogether.ts';
 import type { OfficeSticky, OfficeStickyPlace } from '../../../shared/officeTogether.ts';
-import { officeDoodleBlank, officeDoodleCopy } from './officeDoodle.ts';
+import { officeDoodleBlank, officeDoodleCopy, officeDoodleOnPaper } from './officeDoodle.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
 
@@ -14,8 +14,8 @@ import type { OfficePixels } from './officePixels.ts';
  * 자리가 없으면(옛 앱이 붙인 것) 예전처럼 화면 위 테두리에 차례로 선다. shared/officeTogether.ts 의 OfficeSticky 의 같은 칸이다.
  */
 export interface OfficeDeskPaper { color: string; x?: number; y?: number; size?: number }
-/** 책상 하나에 걸린 것: 낙서(열쇠가 같으면 같은 그림이다)와, 붙은 쪽지들(차례대로). 무대와 장면이 함께 본다. */
-export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels } | null; papers: readonly OfficeDeskPaper[] }
+/** 책상 하나에 걸린 것: 낙서(열쇠가 같으면 같은 그림이다 — dark 는 옛 앱이 그린 것이라 어두운 종이)와, 붙은 쪽지들(차례대로). 무대와 장면이 함께 본다. */
+export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels; dark?: boolean } | null; papers: readonly OfficeDeskPaper[] }
 
 /**
  * 쪽지가 붙은 자리(x · y 가 둘 다 0~1 의 수)면 그림 밖으로 나가지 않게 당긴 자리와 크기(0.6~2 로 맞춘다, 없으면 1), 아니면 null(차례대로 선다).
@@ -39,7 +39,7 @@ const samePapers = (a: readonly OfficeDeskPaper[], b: readonly OfficeDeskPaper[]
  */
 export interface OfficeDeskThing { id: string; index: number; kind: string; name: string; out: string }
 
-/** 꺼진 화면의 색: 휴가로 꺼진 모니터. 낙서의 빈 점은 흰 화면이다(v1.163.0 — domain/officeDoodle.ts 의 OFFICE_DOODLE_PAPER). */
+/** 꺼진 화면의 색: 휴가로 꺼진 모니터. 낙서의 빈 점은 흰 화면이다(v1.163.0 — domain/officeDoodle.ts 의 OFFICE_DOODLE_PAPER. 옛 앱이 그린 낙서만 이 색 — OFFICE_DOODLE_DARK). */
 export const OFFICE_SCREEN_DARK = '#141824';
 /** F 가 닿는 남의 책상: 책상의 가장자리까지(칸). 물건에 손이 닿는 거리(OFFICE_THINGS.reach)와 같다 — 반 칸에 걸친 책상은 곁의 칸 가운데가 꼭 한 칸이라, 더 짧으면 바닥을 눌러 곁에 가도 닿지 않는다. */
 export const OFFICE_SPOT_REACH = 1.1;
@@ -65,7 +65,7 @@ export function officeSpotMap(doodles: Doodles | null, stickies: Stickies | null
       // 번호가 그대로인데 그림이 다르면(아직 저장되지 않은 내 것) 다른 그림이다 — 열쇠도 달라야 다시 그려진다.
       let key = `${person}:${doodle.version}`;
       if (hung?.key === key) key += '+';
-      hung = { key, pixels: doodle.pixels };
+      hung = { key, pixels: doodle.pixels, ...(doodle.dark ? { dark: true } : {}) };
     }
     next.set(person, was && was.doodle === hung && samePapers(was.papers, papers) ? was : { doodle: hung, papers });
   }
@@ -105,9 +105,14 @@ export function officeStickiesLatest(papers: readonly OfficeSticky[], me: string
 /** 아직 걸지 않은 낙서: 그리기 시작할 때 걸려 있던 것(base — 저장할 때 견준다)과 그리고 있는 그림(편집기가 그 자리에서 고친다). */
 export interface OfficeSpotDraft { base: { version: number; pixels: OfficePixels | null }; pixels: OfficePixels }
 
-/** 지금 걸린 것 위에 그리기 시작한다. 걸린 것의 사본이라 원본은 바뀌지 않는다. */
-export const officeSpotDraft = (doodle: OfficeDoodle | null | undefined): OfficeSpotDraft => (
-  { base: { version: doodle?.version ?? 0, pixels: doodle?.pixels ?? null }, pixels: officeDoodleCopy(doodle?.pixels ?? null) });
+/**
+ * 지금 걸린 것 위에 그리기 시작한다. 걸린 것의 사본이라 원본은 바뀌지 않는다. 옛 앱이 그린 낙서(dark)는 어두운 종이째 올린다(빈 점을 그 종이색으로 칠한
+ * 점으로 — 보던 그대로). 견주는 base 도 같은 그림이라 아무것도 안 그렸으면 바꾼 점이 없다.
+ */
+export const officeSpotDraft = (doodle: OfficeDoodle | null | undefined): OfficeSpotDraft => {
+  const shown = officeDoodleOnPaper(doodle);
+  return { base: { version: doodle?.version ?? 0, pixels: shown }, pixels: officeDoodleCopy(shown) };
+};
 
 /** 바꾼 점이 하나라도 있는가. 없으면 이어 그릴 것도 없다. */
 export function officeSpotDrawn({ base, pixels }: OfficeSpotDraft): boolean {

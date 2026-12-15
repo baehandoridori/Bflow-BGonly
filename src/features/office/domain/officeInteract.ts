@@ -67,6 +67,8 @@ export interface OfficeFState {
   spot?: string | null;
   /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearMySeat: boolean;
+  /** 내 의자에 걸어 다니는 남이 앉아 있는지(그 사람이 내 책상에서 그리는 중 — 그때 내 자리 곁의 F 는 인사가 아니라 내 자리 화면이다). 앱만 켜 둔 사람이 그려진 것은 세지 않는다(예전처럼 앉으면 비킨다). */
+  mySeatTaken?: boolean;
   /** 누구나 앉는 자리(소파 · 스툴 · 벤치)에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearSeat?: boolean;
   /** F 가 닿는, 다른 공간으로 가는 문(벽붙이 id). 없으면 null. */
@@ -82,7 +84,8 @@ export type OfficeFAction =
   | { type: 'release' }
   | { type: 'throw' }
   | { type: 'stand' }
-  | { type: 'desk' }
+  /** 내 자리 화면을 연다. standing 이면 서서 연다(내 의자에 남이 앉아 있다 — 앉지 않는다). */
+  | { type: 'desk'; standing?: true }
   | { type: 'board'; id: string }
   | { type: 'vent'; id: string }
   /** 다른 공간(테라스 ↔ 실내)으로 가는 문을 지난다. */
@@ -118,6 +121,8 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
   if (state.way && !state.person) return { type: 'way', id: state.way };
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
+  // 내 의자에 남이 앉아 있으면(내 책상에서 그리는 중) 내 자리 곁의 F 는 그 사람에게 인사가 아니라 내 자리 화면이다 — 서서 연다.
+  if (state.nearMySeat && state.mySeatTaken) return { type: 'desk', standing: true };
   if (state.person && !(state.thing && state.thingFirst)) return { type: 'person', id: state.person };
   if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
@@ -164,8 +169,8 @@ export function officeFPrompt(
     case 'release': return names.carried ? 'F · Esc 내려오기' : 'F · Esc 손 놓기';
     case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
-    // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
-    case 'desk': return names.myDesk ? `F 내 자리 화면 열기 · 책상을 누르면 ${names.left ? '온 것 보기' : '책상 꾸미기'} · 움직이면 일어납니다` : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
+    // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다. 서서 열 때(내 의자에 남이 앉아 있다)는 일어날 것이 없다.
+    case 'desk': return `F 내 자리 화면 열기${names.myDesk ? ` · 책상을 누르면 ${names.left ? '온 것 보기' : '책상 꾸미기'}` : ''}${action.standing ? '' : ' · 움직이면 일어납니다'}`;
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;

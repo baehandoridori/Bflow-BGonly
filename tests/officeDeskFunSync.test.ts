@@ -209,10 +209,14 @@ test('그리기: 바로 걸리고 방금 보낸 것을 또 받지 않는다 · �
   assert.deepEqual(await me.sync.drawDoodle(MATE, drawn, open), { failed: '', over: MATE });
   const both = me.state().doodles!.get(MATE)!;
   assert.deepEqual([both.version, inkAt(both.pixels, 1, 1), inkAt(both.pixels, 9, 9), inkAt(both.pixels, 20, 20)], [3, RED, INK, BLUE]);
-  // 이미 신호로 알고 있던 때도 같다. 내가 지운 점은 지워진다.
+  assert.deepEqual([inkAt(both.pixels, 50, 50), both.dark ?? false], [0x141824, false], '옛 앱의 낙서 위에 얹으면 어두운 종이째(보던 그대로) · 건 것은 또렷한 판');
+  // 이미 신호로 알고 있던 때도 같다. 내가 지운 점은 지워진다(그림판처럼 걸려 있던 것 위에서 그 점만 지운다 — 앞의 것은 옛 앱이 그린 것을
+  // 얹었으니 어두운 종이째다: v1.163.0 F1).
   value(await at.mate.api.officeDoodleSave!(MATE, 3, doodle(dots([30, 30, BLUE], [9, 9, INK])), MATE));
   await me.heard();
-  assert.deepEqual(await me.sync.drawDoodle(MATE, dots([1, 1, RED], [20, 20, BLUE]), base(both)), { failed: '', over: MATE });
+  const rubbed: OfficePixels = { w: both.pixels!.w, h: both.pixels!.h, data: new Uint8ClampedArray(both.pixels!.data) };
+  for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) rubbed.data.set([0, 0, 0, 0], ((9 * 2 + dy) * rubbed.w + 9 * 2 + dx) * 4);
+  assert.deepEqual(await me.sync.drawDoodle(MATE, rubbed, base(both)), { failed: '', over: MATE });
   const erased = me.state().doodles!.get(MATE)!.pixels;
   assert.deepEqual([inkAt(erased, 9, 9), inkAt(erased, 30, 30)], [null, BLUE]);
   assert.equal(await me.sync.eraseDoodle(MATE), '');
@@ -224,6 +228,27 @@ test('그리기: 바로 걸리고 방금 보낸 것을 또 받지 않는다 · �
   assert.equal(inkAt(me.state().doodles!.get(MATE)!.pixels, 5, 5), BLUE);
   assert.equal(await me.sync.eraseDoodle(MATE), '낙서는 자리 주인과 그린 사람만 지울 수 있어요.');
   me.sync.dispose();
+});
+
+test('그리기(C1): 서버가 또렷한 판 없이 걸었으면(fine: false — 그 서버 글 앞) 그린 사람도 서버와 같게 옛 판만 쥔다', async () => {
+  const at = await world(), mine = at.person(ME).api;
+  // 메인이 옛 넷 인자로 다시 부른 때와 같다: data 만 걸고 답에 fine: false.
+  const me = at.open({ bridge: { saveDoodle: async (who, expected, data) => { const answer = await mine.officeDoodleSave!(who, expected, data, ME); return answer.ok ? { ok: true, value: { ...answer.value, fine: false } } : answer; } } });
+  await me.sync.start();
+  // 또렷한 판에만 있는 한 점(1 × 1)은 옛 판에서 사라진다 — 그린 사람의 화면에서도 사라져야 남들과 같다.
+  const drawn = dots([10, 10, RED]);
+  drawn.data.set([0x22, 0x22, 0x22, 255], (100 * drawn.w + 101) * 4);
+  assert.deepEqual(await me.sync.drawDoodle(MATE, drawn, { version: 0, pixels: null }), { failed: '', over: null });
+  const hung = me.state().doodles!.get(MATE)!;
+  assert.deepEqual([hung.version, inkAt(hung.pixels, 10, 10), hung.pixels!.data[(100 * 256 + 101) * 4 + 3], hung.pixels!.data[(100 * 256 + 101) * 4]], [1, RED, 255, 255], '그 점은 흰 바탕(옛 판의 칠한 빈 점)');
+  await me.heard();
+  assert.deepEqual(me.last().got.doodles, { now: { [MATE]: 1 }, changed: {} }, '방금 건 것을 또 받지 않는다');
+  // 다른 사람이 서버에서 읽은 것과 점 하나 다르지 않다.
+  const other = at.open();
+  await other.sync.start();
+  assert.deepEqual(other.state().doodles!.get(MATE)!.pixels, hung.pixels);
+  assert.equal(other.state().doodles!.get(MATE)!.dark, hung.dark);
+  me.sync.dispose(); other.sync.dispose();
 });
 
 test('그리기: 색이 많은 그림도 걸린다 · 두 번 잇달아 부딪히면 서버의 글이다', async () => {

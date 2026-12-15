@@ -170,7 +170,7 @@ export interface OfficeDeskTop {
   /** 그려진 모니터의 수(아래 셋의 자리를 정한다 — domain/officeFurniture.ts 의 officeScreenSpots). */
   screens?: number;
   /** 모니터의 낙서. 열쇠가 같으면 같은 그림이다. */
-  doodle?: { key: string; pixels: OfficePixels } | null;
+  doodle?: { key: string; pixels: OfficePixels; dark?: boolean } | null;
   /** 붙은 쪽지들(차례대로): 색과, 있으면 모니터 화면 위의 자리 · 크기(v1.163.0). */
   papers?: readonly OfficeDeskPaper[];
   /** 휴가 팻말의 글. 있으면 모니터가 꺼진 모습이다. */

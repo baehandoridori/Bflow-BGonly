@@ -286,7 +286,8 @@ export function createOfficeNotesPreviewStore(options: OfficeNotesPreviewOptions
     },
     /** 크기(서버의 office_notes_session_resize): 붙인 사람만, 버전은 그대로, 같은 크기면 쓰지 않는다. */
     async resize(actor: OfficeNotesPreviewActor, id: unknown, size: unknown): Promise<OfficeNoteRow> {
-      const scale = typeof size === 'number' && Number.isFinite(size) && size >= OFFICE_NOTE_SIZE.min && size <= OFFICE_NOTE_SIZE.max ? size : null;
+      // 서버처럼 소수 둘째 자리로 맞춰 적는다.
+      const scale = typeof size === 'number' && Number.isFinite(size) && size >= OFFICE_NOTE_SIZE.min && size <= OFFICE_NOTE_SIZE.max ? Math.round(size * 100) / 100 : null;
       if (!isOfficeNoteId(id) || scale === null) throw new Error(OFFICE_NOTES_REFUSAL.request);
       let changed = false;
       const row = await withLock(() => {
