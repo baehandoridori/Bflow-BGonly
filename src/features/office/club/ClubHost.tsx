@@ -31,11 +31,17 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
   const lobby=!room||room.phase==='waiting';
   const send=useCallback(async(cmd:RoomCommand,to?:string)=>{
     try{
+      const iceCount=cmd.type==='start'&&current.current?.game==='freeze' ? current.current.players.length :
+        cmd.type==='create'&&cmd.game==='freeze'&&cmd.quick ? Math.min(4,cmd.max) : 0;
+      if(iceCount>=2&&!stage.iceStarts(iceCount)){
+        setError('실내에 출발 자리가 부족해요. 인원을 줄이거나 가구를 옮겨 주세요.');
+        return;
+      }
       const error=await updateRoom(to??current.current?.id??'',cmd,name);
       setError(error);
       if(!error)ask(false);
     }catch{setError('방에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.')}
-  },[name]);
+  },[name,stage]);
   useEffect(()=>{
     const read=()=>refresh(readRooms());
     const un=watchRooms(read);

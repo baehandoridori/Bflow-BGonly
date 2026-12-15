@@ -67,13 +67,17 @@ export function FreezeRun({ room, me, stage, finish }: {
   useLayoutEffect(() => {
     if (mine < 0) return;
     const members = room.players.slice();
-    stage.iceStart(mine, members.map(p => p.id));
+    const spots = stage.iceStart(mine, members.map(p => p.id));
+    if (!spots) {
+      setHud(v => ({ ...v, note:'실내에 출발 자리가 부족해요. 나가서 인원을 줄이거나 가구를 옮겨 주세요.' }));
+      return;
+    }
     const channel = openFreezeChannel<Packet>(room);
     const start = room.started || Date.now();
     let end = start + FREEZE_MS, last = Date.now(), lastSent = 0, lastNote = '', until = 0, done = false;
     let offset = 0, signature = '', retry = 0, raf = 0, previousFrame = performance.now();
     const request = new FreezeRequest();
-    const all = members.map((_, index) => spawn(stage.iceSpawn(index), index));
+    const all = spots.map(spawn);
     const seen = all.map((p) => ({ ...body(p.index, p), id: members[p.index].id, lift: 0, roll: 0, frozen: false, blocked: false }));
     const received = all.map(() => 0);
     const bots: Bot[] = host ? all.filter(p => p.index && members[p.index].bot)

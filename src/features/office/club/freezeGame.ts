@@ -1,6 +1,7 @@
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { officeHits, officeRoomAt, officeSegmentHits } from '../domain/officeGrid.ts';
 import type { OfficeGrid } from '../domain/officeGrid.ts';
+import { officeCanStep } from '../domain/officePath.ts';
 import { officeThrow, officeThrowAt, OFFICE_THROW } from '../domain/officeThrow.ts';
 import type { OfficeThrowTrack } from '../domain/officeThrow.ts';
 
@@ -55,6 +56,48 @@ export class FreezeRequest {
 }
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
+const starts = [[.5,9.5],[6,9.5],[-5,9.5],[1,1.5],[8,4],[-2,1],[12,10],[-7,-2]];
+const steps = [[0,-1],[1,0],[0,1],[-1,0]];
+
+/** 문으로 이어진 가장 넓은 실내에서 전원의 자리를 한 번에 정한다. 같은 배치와 인원은 모든 PC에서 같은 순서다. */
+export function freezeStarts(grid: OfficeGrid, count: number): Point[] | null {
+  if (!Number.isInteger(count) || count < 2 || count > starts.length) return null;
+  const available = grid.walkable.slice();
+  let floor: Point[] = [];
+  for (let i = 0; i < available.length; i++) {
+    if (!available[i] || grid.rooms[grid.cells[i]]?.kind === 'terrace') continue;
+    const area: Point[] = [], queue = [i];
+    available[i] = 0;
+    for (let j = 0; j < queue.length; j++) {
+      const cell = queue[j], x = grid.x0 + cell % grid.w, z = grid.z0 + Math.floor(cell / grid.w);
+      area.push({ x:x + .5, z:z + .5 });
+      for (const [dx,dz] of steps) {
+        const next = cell + dx + dz * grid.w;
+        if (!available[next] || grid.rooms[grid.cells[next]]?.kind === 'terrace' || !officeCanStep(grid,x,z,dx,dz)) continue;
+        available[next] = 0;
+        queue.push(next);
+      }
+    }
+    if (area.length > floor.length) floor = area;
+  }
+  if (floor.length < count) return null;
+  // 본래 시작점과 가까운 곳을 선호한다. 좁아도 서로 다른 칸 중심은 1칸 이상 떨어져 태그 거리(0.78) 밖이다.
+  const chosen: Point[] = [];
+  for (const [x,z] of starts.slice(0,count)) {
+    let best = -1, clearance = -1, offset = Infinity;
+    for (let i = 0; i < floor.length; i++) {
+      const p = floor[i];
+      let space = chosen.length ? Math.min(1, distance(p,chosen[0]) / 4) : 1;
+      for (let j = 1; j < chosen.length; j++) space = Math.min(space, distance(p,chosen[j]) / 2.5);
+      const d = Math.hypot(x-p.x,z-p.z);
+      if (space > clearance || (space === clearance && d < offset)) {
+        best = i; clearance = space; offset = d;
+      }
+    }
+    chosen.push(floor.splice(best,1)[0]);
+  }
+  return chosen;
+}
 export function contact(grid: OfficeGrid, a: Point, b: Point, radius: number) {
   return distance(a, b) <= radius && !officeSegmentHits(grid, a.x, a.z, b.x, b.z);
 }

@@ -130,6 +130,7 @@ import type { OfficeSeatLabel } from '../domain/officeNames';
 import { OFFICE_PLAY, OfficePlay } from '../domain/officePlay';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes';
 import { FreezeIce } from '../club/freezeIce';
+import { freezeStarts } from '../club/freezeGame';
 import { OfficeMoveReporter } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
@@ -436,23 +437,23 @@ export class OfficeStage {
   private clubBots=0;
   private iceActive=false;
   private iceActors=new Map<number,OfficePerson>();
-  iceSpawn(index:number){
-    const [x,z]=[[.5,9.5],[6,9.5],[-5,9.5],[1,1.5],[8,4],[-2,1],[12,10],[-7,-2]][index]??[.5,9.5];
-    return officeNearestFreeShown(this.grid,this.spaces,0,x,z,6)??{x:.5,z:9.5};
-  }
+  iceStarts(count:number){return freezeStarts(this.grid,count)}
   setFreezePlayers(ids: readonly string[]) {
     this.people?.setFreezePlayers(ids);
     this.wake();
   }
   iceWorld() { return this.disposed || !this.iceActive ? null : { grid: this.grid, walker: this.walker }; }
   iceStart(index:number, ids:readonly string[]){
+    const spots=this.iceStarts(ids.length);
+    if(!spots?.[index])return null;
     this.clubBots=0; this.icePeers([]);
     this.clubActive=false;this.iceActive=true;this.iceIndex=index;
     this.people?.setIceMatch([...ids,this.myId]);
     this.iceBlocks = new FreezeIce();
     this.standUp();this.quitPlay();this.dropKeys();this.lab?.stop();
-    Object.assign(this.walker,{...this.iceSpawn(index),dir:'D',moving:false,walkT:0,path:[],goal:null});
+    Object.assign(this.walker,{...spots[index],dir:'D',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.host.focus({preventScroll:true});this.wake();
+    return spots;
   }
   iceLabel(x:number,z:number,lift=0){return this.scene?.spaceShows(x,z)?this.project(x,1.8+lift,z):null}
   icePeers(peers:readonly (OfficePose & {index:number;id:string;frozen:boolean;blocked:boolean})[]){
