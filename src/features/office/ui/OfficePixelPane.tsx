@@ -15,6 +15,9 @@ import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent a
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_BASE_COLORS } from '../domain/officePixelEditor';
 import type { OfficeBrushSize, OfficePixelEditor, OfficePixelTool } from '../domain/officePixelEditor';
+import { cloneOfficePixels } from '../domain/officePixelEdit';
+import { createOfficePixels } from '../domain/officePixels';
+import { officePoseEmpty } from '../domain/officeSprite';
 import type { OfficePixels } from '../domain/officePixels';
 
 /** 그림판이 차지할 수 있는 가장 큰 크기(화면 점). 점 하나의 크기는 여기에 들어가는 가장 큰 정수다. */
@@ -53,13 +56,13 @@ export function OfficePixelThumb({ pixels, rev, scale, className }: { pixels: Of
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-function Board({ editor, backdrop, backOn, backStrength, max, least }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number }) {
+function Board({ editor, backdrop, backOn, backStrength, max, least, playback }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number; playback?: OfficePixels | null }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const boardRef = useRef<HTMLCanvasElement>(null), backRef = useRef<HTMLCanvasElement>(null);
   const { w, h, selection } = state;
   const cell = Math.max(least, Math.floor(Math.min(max.w / Math.max(1, w), max.h / Math.max(1, h))));
-  const shown = backOn && !!backdrop && backdrop.w === w && backdrop.h === h;
-  useEffect(() => { paintOfficeCanvas(boardRef.current, editor.layer()); }, [editor, state.rev, state.cur, w, h]);
+  const shown = !playback && backOn && !!backdrop && backdrop.w === w && backdrop.h === h;
+  useEffect(() => { paintOfficeCanvas(boardRef.current, playback ?? editor.layer()); }, [editor, playback, state.rev, state.cur, w, h]);
   useEffect(() => { paintOfficeCanvas(backRef.current, shown ? backdrop : null); }, [backdrop, shown, w, h]);
   // 편집기가 열리면 그림판에 포커스를 둔다: 도구 키가 바로 듣고, 누르던 키가 사무실 무대(걷기·가구 지우기)로 새지 않는다.
   const hostRef = useRef<HTMLDivElement>(null);
@@ -70,7 +73,7 @@ function Board({ editor, backdrop, backOn, backStrength, max, least }: { editor:
     return [Math.floor((event.clientX - rect.left) / Math.max(1, rect.width) * w), Math.floor((event.clientY - rect.top) / Math.max(1, rect.height) * h)];
   };
   const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (playback || event.button !== 0) return;
     event.currentTarget.focus({ preventScroll: true });
     const [x, y] = at(event);
     if (editor.pointerDown(x, y)) event.currentTarget.setPointerCapture(event.pointerId);
@@ -98,9 +101,9 @@ function Board({ editor, backdrop, backOn, backStrength, max, least }: { editor:
       >
         <canvas ref={backRef} className="office-px-layer" width={w} height={h} style={{ opacity: shown ? backStrength : 0 }} aria-hidden="true" />
         <canvas ref={boardRef} className="office-px-layer" width={w} height={h} aria-hidden="true" />
-        <div className="office-px-grid" aria-hidden="true" />
-        {state.mirror && !state.side && <div className="office-px-axis" aria-hidden="true" />}
-        {selection && <div className="office-px-sel" style={{ left: selection.x * cell, top: selection.y * cell, width: selection.w * cell, height: selection.h * cell }} aria-hidden="true" />}
+        {!playback && <div className="office-px-grid" aria-hidden="true" />}
+        {!playback && state.mirror && !state.side && <div className="office-px-axis" aria-hidden="true" />}
+        {!playback && selection && <div className="office-px-sel" style={{ left: selection.x * cell, top: selection.y * cell, width: selection.w * cell, height: selection.h * cell }} aria-hidden="true" />}
       </div>
     </div>
   );
@@ -192,6 +195,13 @@ export interface OfficePixelPaneProps {
   art: OfficeArtStore;
   /** 그림판 뒤에 흐리게 비출 그림(뼈대 뒷판). 없으면 그 조절이 보이지 않는다. */
   backdrop?: OfficePixels | null;
+  /** 캐릭터의 네 방향을 먼저 옷장에 보관한다. 실패하면 지금 그린 내용을 건드리지 않는다. */
+  onTrace?: () => boolean;
+  poses?: ReadonlyArray<{ key: string; name: string }>;
+  /** 애니메이션에서만 비추는 이웃 키와 재생 중 프레임. 편집 중인 그림과 섞지 않는다. */
+  onion?: OfficePixels | null;
+  onionOpacity?: number;
+  playback?: OfficePixels | null;
   /**
    * 그림판 바로 위에 끼울 것(캐릭터의 포즈 단추). 그림에 따라 나타났다 사라지는 것은 여기에 두지 않는다 — 그림판이 그 높이만큼
    * 밀려, 긋던 획이 어긋난다(빈 포즈에 첫 점을 찍는 순간 안내 한 줄이 사라져 그림판이 25px 올라갔다).
@@ -210,15 +220,54 @@ export interface OfficePixelPaneProps {
   minCell?: number;
 }
 
-export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2 }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, onTrace, poses, onion, onionOpacity = 0.75, playback, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2 }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
   const [backStrength, setBackStrength] = useState(0.35);
+  const [traces, setTraces] = useState<Record<string, OfficePixels>>({});
+  const [showTrace, setShowTrace] = useState(false);
+  const [copied, setCopied] = useState('');
+  const pose = poses?.find((item) => item.key === state.cur)?.name;
+  const source = pose + (state.selection ? ' 선택' : ' 그림');
+  const activeLayer = editor.layer();
+  const trace = traces[state.cur];
+  const startTrace = () => {
+    const layer = editor.layer();
+    if (!layer || !poses || officePoseEmpty(layer) || !onTrace?.()) return;
+    // 네 방향을 고정한다. 이미 따라 그리고 있는 다른 방향의 밑그림은 남겨 둔다.
+    const next = { ...traces };
+    for (const item of poses) {
+      const original = editor.layerOf(item.key);
+      if (original && (item.key === state.cur || !next[item.key])) next[item.key] = cloneOfficePixels(original);
+    }
+    setTraces(next);
+    setShowTrace(true);
+    setBackOn(true);
+    editor.setTool('pen');
+    editor.replaceAll({ [state.cur]: createOfficePixels(layer.w, layer.h) }, '원본은 옷장에 있어요. 흐린 그림 위에 그려 보세요.');
+  };
+  const pasteTo = (key: string) => {
+    if (!state.canPaste) return;
+    editor.setPose(key);
+    // 옆모습을 하나만 골라 붙여넣을 때 반대 방향의 원본까지 뒤집혀 덮어써지지 않게 한다.
+    if ((key === 'L' || key === 'R') && state.link) editor.toggleLink();
+    editor.paste();
+  };
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (playback) return;
     // 글자 칸과 조절 막대는 자기 키를 스스로 쓴다.
     if ((event.target as HTMLElement).closest('input,select,textarea,[role="slider"]')) return;
+    if (poses && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      if (event.code === 'KeyC' || (event.code === 'KeyX' && state.selection)) setCopied(source);
+      if (event.code === 'KeyV' && state.canPaste) {
+        pasteTo(state.cur);
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
     if (!event.ctrlKey && !event.metaKey && !event.altKey) {
       const tool = TOOLS.find((item) => item.code === event.code);
       if (tool) { editor.setTool(tool.tool); event.preventDefault(); return; }
@@ -252,13 +301,49 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
           : <button type="button" className="office-deco-btn" aria-pressed={state.mirror} onClick={() => editor.toggleMirror()}>좌우 대칭</button>}
       </div>
       {above}
+      {poses && (
+        <div className="office-char-copy">
+          <button type="button" className="office-deco-btn" title={source + ' 복사 (Ctrl+C)'}
+            onClick={() => { editor.copy(); setCopied(source); }}>{source} 복사</button>
+          <span>{copied && <b>{copied}</b>}붙여넣기 →</span>
+          <div className="office-deco-steps" role="group" aria-label="붙여넣을 방향">
+            {poses.map(({ key, name }) => (
+              <button type="button" key={key} className="office-deco-step" aria-disabled={!state.canPaste}
+                aria-label={name + '에 붙여넣기'} title={state.canPaste ? copied + '을 ' + name + '에 붙여넣기' : '먼저 그림을 복사하세요'}
+                onClick={() => pasteTo(key)}>{name}</button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* 색 견본은 그림판 바로 옆에 세로로 둔다: 그리는 동안 패널을 내리지 않고 색을 바꾼다. */}
-      <div className="office-px-stage">
-        <Board editor={editor} backdrop={backdrop} backOn={backOn} backStrength={backStrength} max={boardMax} least={minCell} />
+      <div className="office-px-stage" data-onion={!!onion || undefined}>
+        <Board editor={editor} backdrop={onion ?? (showTrace && trace ? trace : backdrop)} backOn={backOn} backStrength={onion ? onionOpacity : backStrength} playback={playback} max={boardMax} least={minCell} />
         <Palette label="기본 색" colors={OFFICE_BASE_COLORS} value={state.color} onPick={(hex) => editor.setColor(hex)} />
         {mine.length > 0 && <Palette label="내 색" colors={mine} value={state.color} onPick={(hex) => editor.setColor(hex)} />}
       </div>
-      {backdrop && (
+      {backdrop && onTrace && (
+        <div className="office-char-trace">
+          <div className="office-deco-row">
+            <button type="button" className="office-deco-btn" onClick={startTrace}
+              aria-disabled={!activeLayer || officePoseEmpty(activeLayer)}>현재 그림을 밑그림으로</button>
+            <span>옷장에 보관 후 {pose}만 비워요.</span>
+          </div>
+          <div className="office-deco-row">
+            <div className="office-deco-steps" role="group" aria-label="밑그림">
+              <button type="button" className="office-deco-step" aria-pressed={!backOn} onClick={() => setBackOn(false)}>끔</button>
+              <button type="button" className="office-deco-step" aria-pressed={backOn && !(showTrace && trace)}
+                onClick={() => { setBackOn(true); setShowTrace(false); }}>뼈대</button>
+              <button type="button" className="office-deco-step" disabled={!trace} aria-pressed={backOn && showTrace && !!trace}
+                onClick={() => { setBackOn(true); setShowTrace(true); }}>내 그림</button>
+            </div>
+            <input type="range" className="office-px-range" min={5} max={95} step={5} value={Math.round(backStrength * 100)}
+              aria-label="밑그림 농도" aria-valuetext={Math.round(backStrength * 100) + '%'} disabled={!backOn}
+              onChange={(event) => setBackStrength(event.currentTarget.valueAsNumber / 100)} />
+            <span>{backOn ? Math.round(backStrength * 100) : 0}%</span>
+          </div>
+        </div>
+      )}
+      {backdrop && !onTrace && (
         <div className="office-deco-row">
           <label className="office-px-check">
             <input type="checkbox" checked={backOn} onChange={(event) => setBackOn(event.currentTarget.checked)} /> 뼈대 뒷판
@@ -274,8 +359,8 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
         {/* 할 것이 없을 때도 단추를 끄지 않고 흐리게만 한다: 꺼진 단추는 포커스를 잃어, 누르던 손의 다음 키가 사무실 무대로 샌다. */}
         <button type="button" className="office-deco-btn" aria-disabled={!state.canUndo} onClick={() => editor.undo()}>되돌리기</button>
         <button type="button" className="office-deco-btn" aria-disabled={!state.canRedo} onClick={() => editor.redo()}>다시 하기</button>
-        <button type="button" className="office-deco-btn" onClick={() => editor.copy()}>복사</button>
-        <button type="button" className="office-deco-btn" aria-disabled={!state.canPaste} onClick={() => editor.paste()}>붙여넣기</button>
+        {!poses && <button type="button" className="office-deco-btn" onClick={() => editor.copy()}>복사</button>}
+        {!poses && <button type="button" className="office-deco-btn" aria-disabled={!state.canPaste} onClick={() => editor.paste()}>붙여넣기</button>}
         <button type="button" className="office-deco-btn" onClick={() => editor.flip()}>좌우 뒤집기</button>
         <button type="button" className="office-deco-btn" onClick={() => editor.clear()}>비우기</button>
       </div>

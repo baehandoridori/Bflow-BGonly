@@ -1,0 +1,105 @@
+.bae-alarm {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  background: radial-gradient(ellipse at center, #490f2526 20%, #750a2045 65%, #c51632a6);
+  box-shadow: inset 0 0 0 3px #ff6f61, inset 0 0 45px #ed173979;
+  animation: bae-alarm-enter 180ms ease-out both;
+}
+.bae-alarm-edge {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, #5406210d 3px 4px);
+}
+.bae-alarm-edge::before, .bae-alarm-edge::after {
+  content: "";
+  position: absolute;
+  inset-inline: -32px;
+  height: clamp(5px, 1.25cqh, 13px);
+  background: repeating-linear-gradient(-45deg, #ff7461 0 11.31px, #702035 11.31px 22.62px);
+  animation: bae-alarm-stripes 1s steps(16) infinite;
+}
+.bae-alarm-edge::before { top: 0; }
+.bae-alarm-edge::after { bottom: 0; animation-direction: reverse; }
+.bae-alarm-center {
+  display: grid;
+  justify-items: center;
+  width: min(94cqw, 160cqh, 1024px);
+  background: radial-gradient(ellipse at 50% 37%, #e6283366 0, #f3343c30 37%, transparent 69%);
+}
+.bae-alarm-center svg { display: block; width: 100%; height: auto; }
+.bae-alarm-glyph {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: bae-alarm-stamp 250ms steps(5, end) both;
+}
+.bae-alarm-lens { animation: bae-alarm-rotate 1.45s steps(8) infinite; }
+.bae-alarm-beam {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bae-alarm-sweep 1.45s ease-in-out infinite;
+}
+.bae-alarm-siren { filter: drop-shadow(0 0 3px #ff383c9e); }
+.bae-alarm-rays { animation: bae-alarm-radiate 1.45s steps(5) infinite; }
+.bae-alarm-arrows { animation: bae-alarm-point .85s steps(4) infinite alternate; }
+.bae-alarm-stop {
+  appearance: none;
+  pointer-events: auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 10px 7px 15px;
+  cursor: pointer;
+  background: #351d30;
+  color: #fff6d7;
+  border: 2px solid #ffb390;
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px #3e192b, 0 5px 0 2px #3e192b;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.bae-alarm-stop kbd {
+  font: 700 12px/1.4 ui-monospace, monospace;
+  padding: 1px 6px;
+  color: #451729;
+  background: #ffe2b6;
+  border-radius: 2px;
+  box-shadow: 0 2px #df8e7c;
+}
+.bae-alarm-stop:hover { background: #612039; }
+.bae-alarm-stop:active { transform: translateY(2px); }
+.bae-alarm-stop:focus-visible { outline: 3px solid #fff2ba; outline-offset: 5px; }
+@keyframes bae-alarm-enter { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bae-alarm-stripes { to { transform: translateX(32px); } }
+@keyframes bae-alarm-rotate {
+  0%, 100% { transform: translateX(-5px); }
+  50% { transform: translateX(5px); }
+}
+@keyframes bae-alarm-sweep {
+  0%, 100% { transform: scaleX(1); opacity: .84; }
+  25%, 75% { transform: scaleX(.34); opacity: .42; }
+  50% { transform: scaleX(-1); opacity: .84; }
+}
+@keyframes bae-alarm-radiate {
+  0%, 50%, 100% { opacity: 1; }
+  25%, 75% { opacity: .5; }
+}
+@keyframes bae-alarm-point { to { transform: translateX(2px); } }
+@keyframes bae-alarm-stamp {
+  0% { opacity: 0; transform: scale(.76, 1.18) translateY(-4px); }
+  60% { opacity: 1; transform: scale(1.05,.9); }
+  80% { transform: scale(.99,1.04); }
+  100% { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bae-alarm, .bae-alarm *, .bae-alarm-edge::before, .bae-alarm-edge::after {
+    animation: none !important;
+  }
+}

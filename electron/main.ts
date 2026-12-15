@@ -30,6 +30,7 @@ import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
 import { createOfficeArtFileStore, createOfficeLayoutStore, createOfficeSyncFileStore, registerOfficeArtIpc, registerOfficeLayoutIpc, registerOfficeTogetherFilesIpc } from './officeLayoutStore';
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
+import { registerOfficePhotoIpc } from './officePhoto';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
 import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
 import { createOfficeLiveChannel, leaveOfficeWithWindow, registerOfficeLiveIpc, type OfficeLiveChannel } from './officeLiveChannel';
@@ -2717,6 +2718,21 @@ officeServer = registerOfficeServerIpc({
   ...officeUsage.gate(() => getSessionOriginOrThrow().userId),
   send: (access) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-access:changed', access); },
   onRoomChange: (now) => officeLive?.room(now),
+});
+registerOfficePhotoIpc({
+  ipc: ipcMain, getSessionOriginOrThrow,
+  access: () => officeServer?.access() ?? null,
+  fromScreen: (event) => {
+    const { sender, senderFrame } = event as Electron.IpcMainInvokeEvent;
+    return !!mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents && senderFrame === sender.mainFrame;
+  },
+  desktop: () => app.getPath('desktop'),
+  decode: (bytes) => nativeImage.createFromBuffer(bytes),
+  copy: (image) => {
+    clipboard.writeImage(image);
+    const original = image.getSize(), copied = clipboard.readImage().getSize();
+    return original.width === copied.width && original.height === copied.height;
+  },
 });
 // 그 실시간 채널: 사무실을 보고 있고 같이 있기가 켜져 있을 때만 붙고, 본 채널이 흔들리면 먼저 빠진다(electron/officeLiveChannel.ts).
 officeLive = createOfficeLiveChannel({

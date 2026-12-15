@@ -84,6 +84,8 @@ import { buildOfficeSpot } from './officeSpotMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import type { OfficeArtFacesGiven } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
+import { OfficeWindowPreview } from './OfficeWindowPreview.ts';
+import { OfficeDaylight } from './OfficeDaylight.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
 import { officePixelTexture, officeSpriteMaterial, officeSpriteOverGlassMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
@@ -308,6 +310,9 @@ export class OfficeScene {
   private homeSharp: Object3D = this.roomSharp;
   /** 두 공간 사이의 문 자리를 가리는 어두운 판(문 너머의 그리지 않는 공간이 비쳐 보이지 않게). 꾸미는 중에는 걷는다. */
   private veils: Object3D[] = [];
+  private readonly windows = new OfficeWindowPreview();
+  daylight: OfficeDaylight | null = null;
+  enableDaylight() { this.daylight ??= new OfficeDaylight(this.world); }
   private spaces: OfficeSpaces = { ofRoom: [], count: 1 };
   /** 세계의 칸 지도(돌리지 않은 것). 가구와 사람이 어느 공간에 있는지는 세계의 자리로 본다. */
   private roomGrid: OfficeGrid | null = null;
@@ -659,7 +664,7 @@ export class OfficeScene {
      * 그런 유리는 몸을 가리는 벽으로 세고(stepSeeThrough), 같은 상자를 두 번 건다: 틀은 벽의 차례에(비친 몸이 그 위에 섞인다),
      * 유리 면은 유리의 차례에 그린다. 두 번 건 상자가 그리는 면은 서로 겹치지 않는다(그림은 한 점도 달라지지 않는다).
      */
-    const glassBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, wallHex: string, look: OfficeWallLook) => {
+    const glassBox = (parent: Object3D, alongX: boolean, a: number, b: number, across: number, thick: number, y0: number, h: number, wallHex: string, look: OfficeWallLook, between = false) => {
       const geometry = own(new BoxGeometry(alongX ? b - a : thick, h, alongX ? thick : b - a));
       tileFaces(geometry, alongX, (a + b) / 2, y0, h, H);
       const pane = paneOf(wallHex, look), frame = paint(officeShade(wallHex, -0.5)), cap = paint(officeShade(wallHex, -0.4));
@@ -672,7 +677,10 @@ export class OfficeScene {
       };
       if (officeWallLookClear(look)) { hang(alongX ? [frame, frame, cap, frame, pane, pane] : [pane, pane, cap, frame, frame, frame], GLASS_ORDER); return; }
       hang(alongX ? [frame, frame, cap, frame, unseen, unseen] : [unseen, unseen, cap, frame, frame, frame], WALL_ORDER);
-      hang(alongX ? [unseen, unseen, unseen, unseen, pane, pane] : [pane, pane, unseen, unseen, unseen, unseen], GLASS_ORDER);
+      const glass = hang(alongX ? [unseen, unseen, unseen, unseen, pane, pane] : [pane, pane, unseen, unseen, unseen, unseen], GLASS_ORDER);
+      if (this.daylight && between && look.kind === 'frost' && look.dim > 2) {
+        this.windows.addFrost(glass, pane, paneOf(wallHex, { ...look, dim: 2 }));
+      }
       // 블라인드 뒤의 소품: 그리고 나서 블라인드를 덮으면 살의 줄이 화면의 점으로 다시 놓여 소품의 모양이 비친다. 소품보다 먼저 깊이를 적어 아예 막는다.
       if (look.blind) { const shade = shadeOf(pane); hang(alongX ? [unseen, unseen, unseen, unseen, shade, shade] : [shade, shade, unseen, unseen, unseen, unseen], -1).layers.set(OFFICE_FINE_LAYER); }
       markSolid(parent, alongX ? a : across - thick / 2, alongX ? b : across + thick / 2, alongX ? across - thick / 2 : a, alongX ? across + thick / 2 : b, y0, y0 + h);
@@ -767,17 +775,19 @@ export class OfficeScene {
       this.doorLeaves.push({ pivot, alongX, mid: (door.from + door.to) / 2, half: (door.to - door.from) / 2, line, solid: alongX && kind !== 'glass', top, drops, t: 0 });
     };
 
-    const veilPaint = paint('#15121a');
+    const veilPaint = this.daylight ? own(new MeshBasicMaterial({color:officeColor('#15121a')})) : paint('#15121a');
+    this.daylight?.layout(world,placed,veilPaint);
     /**
      * 두 공간 사이의 문 자리 · 유리 벽을 가리는 어두운 판(y0~top): 그 너머(그리지 않는 공간)가 하늘이나 빈 바탕으로 비쳐 보이지 않게.
      * 꾸미는 동안에는 두 공간을 다 그리므로 감춘다(applySpace).
      */
-    const veil = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, y0 = 0) => {
+    const veil = (parent: Object3D, alongX: boolean, from: number, to: number, across: number, top: number, y0 = 0, frost = false) => {
       if (to - from <= 0.02 || top - y0 <= 0.02) return;
       const mesh = new Mesh(own(new BoxGeometry(alongX ? to - from : 0.02, top - y0, alongX ? 0.02 : to - from)), veilPaint);
       mesh.position.set(alongX ? (from + to) / 2 : across, (y0 + top) / 2, alongX ? across : (from + to) / 2);
       mesh.visible = this.viewSpace !== null;
       parent.add(mesh); this.veils.push(mesh);
+      if (frost) this.windows.addPane(mesh, turn, alongX, from, to, across);
     };
 
     for (const piece of plan.pieces) {
@@ -798,11 +808,11 @@ export class OfficeScene {
           for (const { from, to, look } of parts(piece.skins, start, end)) {
             // 난간은 늘 서 있다(뒤를 가리지 않는다): 올라온 모습 · 낮은 턱 · 띠 어느 것도 따로 두지 않는다.
             if (look?.kind === 'rail') { railBox(true, from, to, across, thick, wallHex); continue; }
-            if (look) glassBox(up, true, from, to, across, thick, 0, H, wallHex, look);
+            if (look) glassBox(up, true, from, to, across, thick, 0, H, wallHex, look, between);
             else wallBox(up, true, from, to, across, thick, 0, H, full);
             if (!officeWallLookClear(look)) opaque = true;
             // 두 공간 사이의 유리는 건너편을 그리지 않으니 비치지 않는다: 어두운 판을 대고, 보통 벽처럼 나를 가리면 내려간다.
-            if (between && look) { veil(up, true, from, to, across, H); opaque = true; }
+            if (between && look) { veil(up, true, from, to, across, H, 0, look.kind === 'frost'); opaque = true; }
             wallBox(low, true, from, to, across, thick, 0, CURB, curb);
             if (outer) continue;
             // 꾸미는 동안 내려 둔 방 사이 벽의 윗면에 얹는 띠: 낮아져도 '여기는 벽'이 한눈에 보인다.
@@ -873,7 +883,7 @@ export class OfficeScene {
         const solid = (start: number, end: number) => {
           for (const { from, to, look } of parts(piece.skins, start, end)) {
             if (look?.kind === 'rail') railBox(false, from, to, across, thick, wallHex);
-            else if (look) { glassBox(this.home, false, from, to, across, thick, 0, h, wallHex, look); if (between) veil(this.home, false, from, to, across, h); }
+            else if (look) { glassBox(this.home, false, from, to, across, thick, 0, h, wallHex, look, between); if (between) veil(this.home, false, from, to, across, h, 0, look.kind === 'frost'); }
             else wallBox(this.home, false, from, to, across, thick, 0, h, faces);
           }
         };
@@ -949,6 +959,13 @@ export class OfficeScene {
   /** 지금 보는 공간(null 이면 모두 보인다). */
   shownSpace(): number | null {
     return this.viewSpace;
+  }
+
+  /** 테라스의 유리 뒤에만 실루엣을 표시한다. 실내 사람·이름표·그림자의 표시 규칙은 그대로 둔다. */
+  previewWindows(enabled: boolean, night: number, twilight: number, elapsedSeconds: number): void {
+    const grid = this.roomGrid;
+    this.windows.draw(enabled && !!grid && this.viewSpace !== null && this.viewSpace > 0, night, twilight, elapsedSeconds,
+      (x, z) => !!grid && officeSpaceAt(grid, this.spaces, x, z) === 0);
   }
 
   /** 공간마다의 묶음의 수와, 지금 켜져 있는 수(점검용). */
@@ -1063,6 +1080,7 @@ export class OfficeScene {
     const look = kind === 'window' ? { form: item.form, blind: item.blind } : { leaf: item.leaf };
     const shut = own(officePixelTexture(officeVentPixels(kind, wall, w, h, false, look))), wide = own(officePixelTexture(officeVentPixels(kind, wall, w, h, true, look)));
     const material = own(new MeshBasicMaterial({ map: shut }));
+    this.daylight?.pane(item,wall,shut,wide);
     this.vents.set(item.id, (open) => { material.map = open ? wide : shut; });
     const mesh = new Mesh(own(new PlaneGeometry(w, h)), material);
     const north = item.side === 'N', sign = item.side === 'W' ? 1 : -1;
@@ -1095,6 +1113,7 @@ export class OfficeScene {
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(north ? (a + b) / 2 : item.line + sign * (near + depth) / 2, 0.008, north ? item.line + (near + depth) / 2 : (a + b) / 2);
       this.home.add(patch);
+      this.daylight?.originalPatch(patch);
     }
     return [mesh];
   }
@@ -1237,6 +1256,7 @@ export class OfficeScene {
     const apply = this.vents.get(id);
     if (!apply) return false;
     apply(open);
+    this.daylight?.vent(id,open);
     return true;
   }
 
@@ -1257,9 +1277,11 @@ export class OfficeScene {
   private clearRoom(): void {
     this.floors = [];
     this.vents.clear();
+    this.daylight?.clear();
     this.roomWorld.clear();
     this.roomSharp.clear();
     this.spaceParts = []; this.veils = [];
+    this.windows.clearPanes();
     this.home = this.roomWorld; this.homeSharp = this.roomSharp;
     this.gridMesh = null;
     this.groundMesh = null;
@@ -1295,7 +1317,9 @@ export class OfficeScene {
       throughGlass.frustumCulled = false; throughGlass.renderOrder = THROUGH_GLASS_ORDER; throughGlass.visible = false;
       this.actors.add(through, throughGlass);
     }
-    return { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
+    const person = { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
+    if (!seeThrough) this.windows.people.add(person);
+    return person;
   }
 
   /** 사람의 그림을 바꾼다(도트 편집기로 고친 내 캐릭터). 걷는 그림 열두 장을 다시 만들어 같은 텍스처에 담는다. */
@@ -1308,6 +1332,7 @@ export class OfficeScene {
 
   /** 세워 둔 사람을 치운다: 장면에서 빼고, 그 사람의 그림 열두 장과 재질을 돌려준다(모두가 같이 쓰는 판과 그림자의 재질은 그대로다). */
   removePerson(person: OfficePerson): void {
+    this.windows.people.delete(person);
     this.smokePerson(person, null);
     const ghosts = [person.mesh, person.through, person.throughGlass].filter((mesh): mesh is Mesh => mesh !== null);
     this.actors.remove(person.shadow, ...ghosts);
@@ -1344,7 +1369,7 @@ export class OfficeScene {
    * lift 는 바닥에서 뜬 높이(방구를 뀔 때의 들썩임 · 들림 · 날아감), roll 은 그림을 화면에서 돌리는 각(라디안 — 몸의 가운데를 축으로
    * 눕히고 굴린다). 그림자는 바닥에 남고, 높이 뜰수록 작아진다.
    */
-  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'>, seated = false, lift = 0, roll = 0): void {
+  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'> & {streetFall?: boolean}, seated = false, lift = 0, roll = 0): void {
     // 그림은 화면에서 보이는 쪽으로 고른다: 돌려 본 화면에서 카메라를 등지고 걸으면 등이 보인다.
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
@@ -1364,7 +1389,7 @@ export class OfficeScene {
     // 사람을 그릴지는 한 곳에서 정한다: 지금 보는 공간(실내 · 테라스)에 서 있는 사람만 그린다(domain/officeSpaces.ts 의 officeSpaceShown).
     const shown = this.spaceShows(walker.x, walker.z);
     person.mesh.visible = shown;
-    person.shadow.visible = shown && !seated;
+    person.shadow.visible = shown && !seated && !walker.streetFall;
     for (const ghost of [person.through, person.throughGlass]) if (ghost) { ghost.position.copy(person.mesh.position); if (!shown) ghost.visible = false; }
   }
 
@@ -1772,6 +1797,7 @@ export class OfficeScene {
     this.world.clear();
     this.sharp.clear();
     this.actors.clear();
+    this.windows.people.clear();
     for (const thing of this.owned) thing.dispose();
     this.owned.clear();
   }

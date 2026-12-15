@@ -52,6 +52,7 @@ import { OFFICE_TOOL_HINTS } from './domain/officeDecoStore';
 import type { OfficeDecoStore } from './domain/officeDecoStore';
 import type { OfficeDeskStore } from './domain/officeDeskStore';
 import { OFFICE_MYDESK_HINT, OFFICE_MYDESK_NONE_HINT, officeMyDeskOf } from './domain/officeDeskTop';
+import { officeHits, officeRoomAt } from './domain/officeGrid';
 import { OFFICE_QUICK_TARGETS } from './domain/officeInteract';
 import { officeRoomTitle } from './domain/officeNames';
 import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
@@ -76,6 +77,7 @@ import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
 import { OfficeActMenu, createOfficeActSignal } from './ui/OfficeActMenu';
 import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
+import { OfficeWeatherPanel } from './ui/OfficeWeatherPanel';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import { OfficeSettleContext } from './ui/OfficeDecoBits';
@@ -97,6 +99,22 @@ import { useOfficeThings } from './useOfficeThings';
 import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
+import { officeAnimation } from './domain/officeAnimation';
+import { eyeStore } from './domain/eyeStore';
+import { ClubHost } from './club/ClubHost';
+import { watchFreezePlayers } from './club/rooms';
+import { Camera, Gamepad2 } from 'lucide-react';
+import { BaeStatus } from './ui/BaeStatus';
+import { BaePhoto } from './ui/BaePhoto';
+import { paintOfficeCanvas } from './ui/OfficePixelPane';
+import { officeArtShown, type OfficeArt } from './domain/officeSprite';
+
+function portrait(art: OfficeArt | null | undefined) {
+  if (!art) return undefined;
+  const canvas = document.createElement('canvas');
+  paintOfficeCanvas(canvas, officeArtShown(art).D);
+  return canvas.toDataURL('image/png');
+}
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
 /**
@@ -152,6 +170,9 @@ export default function OfficeView() {
   const currentUser = useAuthStore((state) => state.currentUser);
   const userId = currentUser?.id ?? '';
   const canEdit = canEditOffice(currentUser);
+  const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
+  const [club,setClub] = useState(false);
+  const [photo,setPhoto] = useState(false);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
   // 손님이 직접 그린 그림을 놓는 동안의 꾸미기 상자(v1.164.0 — useOfficeGuestDeco.tsx). 그동안의 꾸미기 상태는 이 상자에서 읽는다.
@@ -738,7 +759,10 @@ export default function OfficeView() {
     if (!host || !store || !art || !desk) return undefined;
     let stage: OfficeStage | null = null;
     try {
+      officeAnimation.selectAccount(userId);
+      eyeStore.selectAccount(userId);
       stage = new OfficeStage(host, {
+        terracePreview: true,
         deco: store, art, desk, reduceMotion: reduceRef.current, viewAngle: viewAngleRef.current, viewTurn: viewTurnRef.current, onViewTurn: keepViewTurn,
         // 마우스로 시점 조작: 오른쪽 단추로 끌기 · 휠은 값을 알려 오고, 가운데 단추는 '처음으로'를 청한다.
         viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewNear: setViewNearShown, onViewReset: resetView,
@@ -764,6 +788,10 @@ export default function OfficeView() {
     } catch {
       setProblem('unsupported');
     }
+    setActiveStage(stage);
+    const stopWatching = stage ? watchFreezePlayers(ids=>stage?.setFreezePlayers(ids)) : undefined;
+    const enterClub = () => { setClub(true); setSide(null); setPhoto(false); };
+    window.addEventListener('bae:club',enterClub);
     stageRef.current = stage;
     attach(stage);
     attachThings(stage);
@@ -776,6 +804,11 @@ export default function OfficeView() {
       attach(null);
       stageRef.current = null;
       stage?.dispose();
+      stopWatching?.();
+      window.removeEventListener('bae:club',enterClub);
+      setActiveStage(null);
+      setClub(false);
+      setPhoto(false);
       setPrompt('');
       airSignal.set(null);
       actSignal.setMenu(null);
@@ -836,9 +869,19 @@ export default function OfficeView() {
   const board = open?.type === 'board' ? open.board : null;
   // 내 책상 패널이 열려 있는 동안에는 무대가 키와 누르기를 받지 않는다: 바로 여는 단추와 방구 단추도 감춘다.
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
+  const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
+  const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
+  const leaveClub = useCallback(()=>{ setClub(false); setSide(null); focusStage(); },[focusStage]);
+  const finishDecoForWeather = () => {
+    // 편집을 끝내는 원래 버튼을 거쳐 책상 저장과 포커스 처리를 그대로 둔다.
+    hostRef.current?.closest('.office-view')?.querySelector<HTMLButtonElement>('.office-deco-toggle[aria-pressed="true"]')?.click();
+  };
 
   return (
     <section className="office-view" aria-label="사무실">
+      {activeStage && problem==='none' && club && <ClubHost stage={activeStage} onDone={leaveClub} name={userName} userId={userId}
+        users={profiles} avatar={myPortrait} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
+      {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div
           ref={hostRef}
@@ -854,8 +897,10 @@ export default function OfficeView() {
         <p className="sr-only" role="status">{roomTitle ? `지금 있는 방: ${roomTitle}` : ''}</p>
         <div className="office-top">
           {roomTitle && <p className="office-room" aria-hidden="true"><span key={roomTitle} className="office-room-name">{roomTitle}</span></p>}
-          <p className="office-chip">임시 그림</p>
+          <p className="office-chip">BaeSide</p>
         </div>
+        {activeStage && problem==='none' && <BaeStatus stage={activeStage}/>}
+        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage}/>}
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(viewOpen ? null : 'view'); }}>
@@ -873,7 +918,11 @@ export default function OfficeView() {
               내 책상{spot.badge}
             </button>
           )}
-          {live.button}
+          {quickShown && activeStage && !open && <>
+            <button type="button" className="office-char-toggle bae-menu" onClick={()=>{setSide(null);activeStage.clubSit();}}><Gamepad2 size={16}/>게임</button>
+            <button type="button" className="office-char-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16}/></button>
+          </>}
+          {!club && live.button}
           {/* 같이 있기: 사무실을 올리고 보일 사람을 고른다. 주인에게만 있다. */}
           {canShare && art && store && problem === 'none' && !editing && (
             <button type="button" className="office-together-toggle" aria-pressed={togetherOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(togetherOpen ? null : 'together'); }}>
@@ -932,7 +981,7 @@ export default function OfficeView() {
         )}
         {live.overlay}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} guest={guestDeco.picked} size={decoSize} onSize={changeDecoSize} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} guest={guestDeco.picked} onWeather={finishDecoForWeather} size={decoSize} onSize={changeDecoSize} />}
       {editing && guestDeco.panel}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar}
         title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
@@ -952,7 +1001,7 @@ export default function OfficeView() {
           />
         </OfficeSettleContext.Provider>
       )}
-      {live.panel}
+      {!club && live.panel}
       {viewOpen && (
         <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} nearShown={viewNearShown} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}

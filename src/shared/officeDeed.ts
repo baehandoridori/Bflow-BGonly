@@ -18,6 +18,9 @@ export type OfficeThingKey = [u: string, kind: string, x: number, z: number];
 
 /** 좌표는 소수 둘째 자리, 방향 i 는 길이 1(소수 셋째 자리). */
 export type OfficeLiveDeed = { v: 1 } & (
+  | { k: 'z'; m: 0 | 1 | 2 | 3 | 4 }                           // 주인만 고르는 하늘. 자동 · 맑음 · 흐림 · 비 · 눈
+  | { k: 'e'; a: 'jump' | 'alarm' | 'back' }
+  | { k: 'e'; a: 'gym'; p: string | null }                         // 운동 기구 id, 내려오면 null
   | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
   | { k: 'k'; t: number }                                            // 담배: 지금부터 t 초 동안 피운다(정수). 0 이면 껐다. 새로 온 사람에게는 남은 초로 한 번 더 알린다
   | { k: 'w'; p: string; o: 0 | 1 }                                  // 창문 · 테라스 문(벽붙이 id)을 열었다(1) · 닫았다(0)
@@ -25,11 +28,11 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'a'; a: OfficeDeedAsk; to: string }                         // to 에게 하자고 한다(인사 · 하이파이브는 이것으로 끝)
   | { k: 'y'; a: 'hand' | 'lift'; to: string; ok: 0 | 1 }            // to 가 하자던 것에 답한다. 1 이면 이때부터 to 가 나를 들었다(내 손을 잡았다)
   | { k: 'l'; to: string }                                           // 놓았다 · 빠져나왔다(to 는 상대)
-  | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[] }     // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
+  | { k: 't'; to: string; x: number; z: number; i: [number, number]; near: OfficeThrowNear[]; power?: number }     // 들고 있던 to 를 x · z 에서 i 쪽으로 던졌다
   // 책상 위 물건(v1.162.0). 새로 온 사람에게는 든 것만 한 번 더 알린다 — 바닥에 있는 것은 서버의 목록으로 온다.
   | { k: 'o'; of: OfficeThingKey; a: 'up'; t: number }               // 집었다. t 는 든 지 몇 초(정수, 막 집었으면 0)
   | { k: 'o'; of: OfficeThingKey; a: 'put'; x: number; z: number }   // 바닥에 내려놓았다
-  | { k: 'o'; of: OfficeThingKey; a: 'toss'; x: number; z: number; i: [number, number]; near: OfficeThrowNear[]; e: [number, number] }   // x · z 에서 i 쪽으로 던졌다. e 는 멈출 자리
+  | { k: 'o'; of: OfficeThingKey; a: 'toss'; x: number; z: number; i: [number, number]; near: OfficeThrowNear[]; e: [number, number]; power?: number }   // x · z 에서 i 쪽으로 던졌다. e 는 멈출 자리
   | { k: 'o'; of: OfficeThingKey; a: 'home' });                      // 제자리(주인의 책상)로 돌아갔다
 
 /**
@@ -81,7 +84,15 @@ function nearOf(value: unknown): OfficeThrowNear[] | null {
 export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
   if (!isRecord(value) || value.v !== 1) return null;
   const v = 1 as const;
+  const power = typeof value.power === 'number' && Number.isInteger(value.power) && value.power > 0 && value.power <= 4 ? { power: value.power } : {};
   switch (value.k) {
+    case 'z': return value.m === 0 || value.m === 1 || value.m === 2 || value.m === 3 || value.m === 4 ? { v, k: 'z', m: value.m } : null;
+    case 'e':
+      if (value.a === 'gym') {
+        if (value.p === null) return { v, k: 'e', a: 'gym', p: null };
+        return isText(value.p, ITEM_CHARS) ? { v, k: 'e', a: 'gym', p: value.p } : null;
+      }
+      return value.a === 'jump' || value.a === 'alarm' || value.a === 'back' ? { v, k: 'e', a: value.a } : null;
     case 'f': {
       const x = spot(value.x), z = spot(value.z);
       return x !== null && z !== null && DIRS.includes(value.d) && typeof value.h === 'string' && HEX.test(value.h)
@@ -96,7 +107,7 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
     case 'l': return isText(value.to, ID_CHARS) ? { v, k: 'l', to: value.to } : null;
     case 't': {
       const x = spot(value.x), z = spot(value.z), i = officeDeedDirection(value.i), near = nearOf(value.near);
-      return isText(value.to, ID_CHARS) && x !== null && z !== null && i && near ? { v, k: 't', to: value.to, x, z, i, near } : null;
+      return isText(value.to, ID_CHARS) && x !== null && z !== null && i && near ? { v, k: 't', to: value.to, x, z, i, near, ...power } : null;
     }
     case 'o': {
       const of = officeThingKeyOf(value.of);
@@ -107,7 +118,7 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       if (x === null || z === null) return null;
       if (value.a === 'put') return { v, k: 'o', of, a: 'put', x, z };
       const i = officeDeedDirection(value.i), near = nearOf(value.near), e = Array.isArray(value.e) && value.e.length === 2 ? [spot(value.e[0]), spot(value.e[1])] : null;
-      return value.a === 'toss' && i && near && e && e[0] !== null && e[1] !== null ? { v, k: 'o', of, a: 'toss', x, z, i, near, e: [e[0], e[1]] } : null;
+      return value.a === 'toss' && i && near && e && e[0] !== null && e[1] !== null ? { v, k: 'o', of, a: 'toss', x, z, i, near, e: [e[0], e[1]], ...power } : null;
     }
     default: return null;
   }

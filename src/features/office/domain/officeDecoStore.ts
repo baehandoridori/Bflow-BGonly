@@ -34,7 +34,8 @@ import {
 } from './officeDeco.ts';
 import type { OfficeDeco, OfficeDraftProp, OfficeFitField, OfficeFloorPatternPatch, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
 import { OFFICE_FLOOR_PATTERNS, officeFloorPatternOf, officeFloorSecondOf } from './officeFloorArt.ts';
-import { OFFICE_FURNITURE_GROUPS, officeFurniture, officeFurnitureOption, officeFurnitureSolids, officeLookWith, officePropOption, officePropRect } from './officeFurniture.ts';
+import { OFFICE_FURNITURE_GROUPS, OFFICE_ACTIVITY_GROUPS, officeFurniture, officeFurnitureOption, officeFurnitureSolids, officeLookWith, officePropOption, officePropRect } from './officeFurniture.ts';
+import { officeDeskHit } from './officeDeskTop.ts';
 import { OFFICE_MAX_BOARD_NUMBER, officeNextBoardNumber } from '../../../shared/officeBoards.ts';
 import { buildOfficeGrid, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid, OfficeSolid } from './officeGrid.ts';
@@ -157,6 +158,8 @@ export interface OfficePlacement {
   parts: OfficeDraftProp[];
   box: OfficeSolid;
   ok: boolean;
+  /** 모니터를 책상에 놓을 때는 바닥에 별개 가구를 만들지 않는다. */
+  monitorDesk?: { id: string; screens: number };
 }
 
 /** 고른 가구(끄는 중이면 끌려간 자리의 모습). */
@@ -319,6 +322,7 @@ export class OfficeDecoStore {
   private wallDrag: WallDrag | null = null;
   private skinDrag: SkinDrag | null = null;
   private shape: OfficePlaceShape | null = null;
+  private personalMonitor: { id: string; screens: number; clear: () => void } | null = null;
   /** 색 고르기 창에서 끄는 중인 것(없으면 null): 화면에는 바로 보이지만 저장과 되돌리기 기록은 한 번만 남긴다. */
   private live: LiveColor | null = null;
   /** '직접 고르기'로 고른 색(가장 최근 것이 앞)과 그것을 기억해 두는 곳. 배치 파일에는 적지 않는다. */
@@ -407,15 +411,42 @@ export class OfficeDecoStore {
     this.here = read;
   }
 
+  /** '내 책상' 화면에서 바꾼 모니터 수도 현재 보이는 대수에 포함한다. */
+  setPersonalMonitor(preference: { id: string; screens: number; clear: () => void } | null): void {
+    this.personalMonitor = preference;
+  }
+
+  private monitorDeskAtAim() {
+    if (!this.aim || this.state.edit.place !== 'monitor') return null;
+    let nearest = Infinity, target: { id: string; screens: number; box: OfficeSolid } | null = null;
+    for (const prop of this.state.deco.layout.props) {
+      if (prop.kind !== 'desk') continue;
+      const screens = this.personalMonitor?.id === prop.id ? this.personalMonitor.screens : officePropOption(prop, 'screens');
+      const hit = officeDeskHit(prop, screens, this.aim);
+      if (!hit || hit.far >= nearest) continue;
+      const box = officePropRect(prop);
+      if (!box) continue;
+      target = { id: prop.id, screens, box };
+      nearest = hit.far;
+    }
+    return target;
+  }
+
   /** 놓으려는 것의 모양(마우스가 어디에 있든). 놓는 중이 아니면 null. 고른 것·돌림·색이 같으면 같은 객체다. */
   getPlaceShape(): OfficePlaceShape | null {
-    return this.state.edit.on ? this.shape : null;
+    // 책상 위에서는 이동식 받침대 대신 대상 책상의 테두리를 보여 준다.
+    return this.state.edit.on && !this.monitorDeskAtAim() ? this.shape : null;
   }
 
   /** 놓으려는 것이 지금 가리킨 자리에 놓였을 때의 모습. 놓는 중이 아니거나 마우스가 바닥 밖이면 null. */
   getPlacement(): OfficePlacement | null {
-    const shape = this.getPlaceShape(), point = this.aim;
+    const shape = this.state.edit.on ? this.shape : null, point = this.aim;
     if (!shape || !point) return null;
+    const desk = this.monitorDeskAtAim();
+    if (desk) {
+      const { box, id, screens } = desk;
+      return { shape, box, origin: { x: box.x0, z: box.z0 }, parts: [], ok: screens < 3, monitorDesk: { id, screens } };
+    }
     const origin = officePlaceOrigin(this.grid, shape, point), parts = officePlaceParts(shape, origin);
     const props = this.state.deco.layout.props, standers = this.standers();
     return {
@@ -733,7 +764,7 @@ export class OfficeDecoStore {
     const next = place === this.state.edit.place ? '' : place;
     if (next && !officePlaceShape(next, 0)) return;
     this.drag = null;
-    this.setPlace(next, 0, undefined, next ? `놓을 자리를 누르세요: ${placeName(next)}` : '');
+    this.setPlace(next, 0, undefined, next === 'monitor' ? '책상에 모니터 추가 · 바닥에 이동식 모니터 놓기' : next ? `놓을 자리를 누르세요: ${placeName(next)}` : '');
   }
 
   private setPlace(place: string, rot: OfficeProp['rot'], tint: string | undefined, message: string, look?: OfficeProp['look']): void {
@@ -745,7 +776,7 @@ export class OfficeDecoStore {
   /** 가구 고르기에서 묶음을 펼친다(다른 묶음은 접힌다). 펼쳐 둔 것을 다시 누르거나 '' 를 주면 모두 접는다. */
   openGroup(key: string): void {
     const next = key === this.group ? '' : key;
-    if (next !== '' && next !== OFFICE_ART_GROUP && !OFFICE_FURNITURE_GROUPS.some((group) => group.key === next)) return;
+    if (next !== '' && next !== OFFICE_ART_GROUP && !OFFICE_FURNITURE_GROUPS.some((group) => group.key === next) && !OFFICE_ACTIVITY_GROUPS.some((group) => group.key === next)) return;
     this.group = next; this.groupBefore = null;
     this.put(this.state.deco, this.state.edit);
   }
@@ -1278,6 +1309,14 @@ export class OfficeDecoStore {
     if (edit.place) {
       const placement = this.getPlacement();
       if (!placement) return false;
+      if (placement.monitorDesk) {
+        const { id, screens } = placement.monitorDesk;
+        if (!placement.ok) { this.say('책상 한 곳에는 모니터를 세 대까지 놓을 수 있어요.'); return false; }
+        const next = officeDecoPropOption(deco, id, 'screens', screens + 1);
+        if (this.personalMonitor?.id === id) this.personalMonitor.clear();
+        this.commit(next, { message: `책상 위에 모니터를 추가했어요. 총 ${screens + 1}대 · Esc로 놓기 종료` });
+        return false;
+      }
       if (!placement.ok) { this.say('여기에는 놓을 수 없어요. 방 밖이거나, 다른 가구나 서 있는 사람과 겹쳐요.'); return false; }
       // 저장 파일이 받는 개수를 넘기지 않는다(넘으면 그 뒤로 아무것도 저장되지 않는다).
       if (deco.layout.props.length + placement.parts.length > OFFICE_MAX_PROPS) { this.say(`가구는 ${OFFICE_MAX_PROPS}개까지 놓을 수 있어요.`); return false; }
@@ -1588,6 +1627,7 @@ export class OfficeDecoStore {
     }
     if (tool === 'floor' || tool === 'erase') return this.aim ? `c:${Math.floor(this.aim.x)}:${Math.floor(this.aim.z)}` : 'c';
     const placement = this.getPlacement();
+    if (placement?.monitorDesk) return `monitor:${placement.monitorDesk.id}:${placement.monitorDesk.screens}`;
     return placement ? `p:${placement.origin.x}:${placement.origin.z}:${placement.ok}` : '';
   }
 

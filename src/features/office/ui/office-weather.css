@@ -1,0 +1,39 @@
+/* 공기 표시가 아래로 내려온 경우에도 채팅 내역과 같은 기준으로 정렬한다. */
+.office-weather {
+  position:absolute; z-index:2; top:46px; top:calc(anchor(--office-air bottom, 38px) + 8px); left:12px;
+  width:min(256px, calc(100% - 24px)); max-height:calc(100% - 134px);
+  display:flex; align-items:flex-start; flex-direction:column; gap:6px;
+  pointer-events:none; user-select:none; font-size:12px; line-height:1.45; font-variant-numeric:tabular-nums;
+}
+.office-main:has(> .office-weather) > .office-log {
+  top:calc(anchor(--office-air bottom, 38px) + 8px); margin-top:36px; max-height:calc(100% - 306px);
+}
+.office-weather-toggle, .office-weather-panel {
+  pointer-events:auto; color:rgb(var(--color-text-primary)); border:1px solid rgb(var(--color-bg-border));
+  background:rgb(var(--color-bg-card) / 0.96);
+}
+.office-weather-toggle {
+  flex:none; display:flex; align-items:center; gap:6px; padding:5px 9px; border-radius:999px; cursor:pointer;
+}
+.office-weather-toggle > svg:first-child { color:rgb(var(--color-accent-sub)); }
+.office-weather-toggle[aria-expanded="true"] > svg:last-child { transform:rotate(180deg); }
+.office-weather-panel {
+  display:grid; grid-auto-rows:max-content; min-height:0; width:100%; box-sizing:border-box; padding:12px; gap:8px;
+  border-radius:12px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+  box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+.office-weather-row, .office-weather .office-deco-btn { display:flex; align-items:center; gap:5px; }
+.office-weather-row { justify-content:space-between; }
+.office-weather-row:first-child { border-bottom:1px solid rgb(var(--color-bg-border)); padding-bottom:8px; font-size:13px; }
+.office-weather-row .office-deco-steps { width:104px; }
+.office-weather-row b { font-size:15px; margin-left:4px; }
+.office-weather input[type="range"] { width:100%; height:18px; margin:0; accent-color:rgb(var(--color-accent)); cursor:pointer; }
+.office-weather-skies { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px; }
+.office-weather-skies .office-deco-btn { flex-direction:column; padding:6px 0; gap:3px; }
+.office-weather-walk { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; }
+.office-weather-walk .office-deco-btn { justify-content:center; padding:6px 2px; font-weight:600; }
+.office-weather button:hover, .office-weather-toggle[aria-expanded="true"] { border-color:rgb(var(--color-accent)); }
+.office-weather .office-deco-step:hover { background:rgb(var(--color-accent) / 0.13); }
+.office-weather :focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:-2px; }
+.office-weather p, .office-weather-row strong + span { margin:0; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-weather .office-weather-keys { border-top:1px solid rgb(var(--color-bg-border)); padding-top:8px; text-align:center; }

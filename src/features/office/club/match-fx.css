@@ -1,0 +1,26 @@
+.match-fx {
+  --fx-main:#a795ff; --fx-light:#d2c2ff; --fx-rim:#604594;
+  position:absolute; inset:0; display:grid; place-items:center; overflow:hidden;
+  isolation:isolate; pointer-events:none; user-select:none; z-index:24;
+  background:radial-gradient(ellipse,transparent 33%,color-mix(in srgb,var(--fx-main) 16%,transparent));
+  animation:match-fade both ease-out;
+}
+.match-fx.fx-win{--fx-main:#ffb54c;--fx-light:#ffde77;--fx-rim:#bd5a31}
+.match-fx.fx-loss{--fx-main:#91b9ff;--fx-light:#9fe1ff;--fx-rim:#4250a2}
+.match-fx.fx-check,.match-fx.fx-mate{--fx-main:#ff7557;--fx-light:#ffd298;--fx-rim:#c03452}
+.match-fx-band{
+  position:absolute;inset:34% -3%;transform:skewY(-3deg);
+  background:linear-gradient(90deg,transparent,#1c172fa8 25% 75%,transparent);
+  border-block:2px solid color-mix(in srgb,var(--fx-main) 30%,transparent);
+  animation:match-wipe .28s steps(9,end) both;
+}
+.match-fx svg{position:relative;width:min(80%,430px);max-height:54%;overflow:visible;filter:drop-shadow(0 8px 8px #10102080)}
+.match-fx.fx-check svg{width:min(68%,340px)}
+.match-fx.fx-mate svg{width:min(88%,650px)}
+.match-fx-letter{transform-origin:center;transform-box:fill-box;animation:match-pop .34s steps(8,end) both}
+.match-fx-spark{animation:match-spark .78s steps(7,end) 3 alternate}
+@keyframes match-fade{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}
+@keyframes match-wipe{from{clip-path:inset(0 50%)}to{clip-path:inset(0)}}
+@keyframes match-pop{0%{opacity:0;transform:translateY(5px) scale(.5)}52%{opacity:1;transform:translateY(-2px) scale(1.14)}100%{opacity:1;transform:none}}
+@keyframes match-spark{from{transform:translateX(2px);opacity:.8}to{transform:translateX(-3px);opacity:1}}
+@media(prefers-reduced-motion:reduce){.match-fx,.match-fx *{animation:none!important}}

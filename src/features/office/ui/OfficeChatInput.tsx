@@ -55,6 +55,7 @@ export function OfficeChatField({ draft, onDraft, onEnter, onEsc, inputRef, plac
     <div className="office-chat-field">
       <input
         ref={inputRef} type="text" className="office-deco-input" aria-label="채팅" aria-describedby={[describedBy, showLeft && id].filter(Boolean).join(' ') || undefined}
+        title={`Enter로 보내기 · Esc로 닫기 · 최대 ${OFFICE_CHAT_MAX}자`}
         value={draft} maxLength={OFFICE_CHAT_MAX + draft.length - length} placeholder={placeholder} autoComplete="off" spellCheck={false} enterKeyHint="send"
         onChange={(event) => {
           const field = event.currentTarget, over = [...field.value].length - OFFICE_CHAT_MAX;

@@ -24,7 +24,7 @@ import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import { OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_SIZE_DEFAULT, officePanelThumbScale } from '../domain/officePanelSize';
 import type { OfficePanelSize } from '../domain/officePanelSize';
 import { officeMyDeskLook, officeMyDeskOf } from '../domain/officeDeskTop';
-import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, OFFICE_ACTIVITY_FURNITURE, OFFICE_ACTIVITY_GROUPS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
 import {
@@ -43,10 +43,10 @@ import { OfficeFloorSection } from './OfficeFloorSection';
 import { OfficePanelFitContext, OfficePanelGrip, OfficePanelSizeButton, useOfficePanelFit, useOfficePanelSizing } from './OfficePanelSize';
 
 const TOOLS: ReadonlyArray<DecoChoice<OfficeEditTool>> = [
-  { value: 'prop', name: '가구' },
+  { value: 'prop', name: '가구 배치' },
+  { value: 'wall', name: '벽 · 문 · 창문' },
   { value: 'floor', name: '바닥 깔기' },
-  { value: 'erase', name: '걷어 내기' },
-  { value: 'wall', name: '벽' },
+  { value: 'erase', name: '바닥 걷어 내기' },
 ];
 
 /** 벽에 붙이는 것: 어디에 붙는지 한마디씩. */
@@ -57,8 +57,8 @@ const WALL_CHOICES: ReadonlyArray<DecoChoice<OfficeWallItemKind>> = OFFICE_WALL_
 
 /** 벽 도구의 두 갈래: 붙이기(문 · 창 · 보드)와 재질(유리 · 난간). */
 const WALL_MODES: ReadonlyArray<DecoChoice<OfficeWallMode>> = [
-  { value: 'item', name: '붙이기', hint: '문 · 창 · 보드' },
-  { value: 'skin', name: '재질', hint: '유리 · 난간' },
+  { value: 'item', name: '벽에 붙이기', hint: '문 · 창 · 보드' },
+  { value: 'skin', name: '벽 재질 변경', hint: '유리 · 난간' },
 ];
 /** 벽의 재질: 무엇이 달라지는지 한마디씩. */
 const SKIN_NOTE: Readonly<Record<string, string>> = { plain: '재질 지우기', glass: '뒤가 비쳐요', frost: '윤곽만 비쳐요', rail: '허리 높이' };
@@ -91,11 +91,23 @@ const PICK_GROUPS: ReadonlyArray<{ key: string; name: string; choices: ReadonlyA
   ],
 }));
 
+const ALL_PICK_GROUPS = [
+  ...OFFICE_ACTIVITY_GROUPS.map(({ key, name }) => ({
+    key, name, choices: Object.values(OFFICE_ACTIVITY_FURNITURE).filter((item) => item.group === key)
+      .map(({ kind, name: label, w, d }) => choiceOf(kind, label, `${w}×${d}칸`, [{ kind }])),
+  })),
+  ...PICK_GROUPS,
+];
+const SEARCH_HINTS: Readonly<Record<string, string>> = {
+  gameboard:'보드게임판 보드게임탁자 체스 바둑 오목 오셀로 얼음땡', treadmill: '런닝머신 달리기 헬스', benchpress: '헬스 역기', siren: '공습 경보',
+  meetingtable: '탁자 회의실테이블 회의실책상 회의책상', meetingchair: '의자 회의실의자', monitor: '화면 스크린 이동식 회의실모니터', desk: '모니터',
+};
+
 /** 놓으려는 것이 든 묶음. 직접 그린 그림이면 'art'. */
 function groupOfPlace(place: string): string {
   if (!place) return '';
   if (place === OFFICE_SEAT_SET) return 'work';
-  return OFFICE_FURNITURE[place]?.group ?? OFFICE_ART_GROUP;
+  return officeFurniture(place)?.group ?? OFFICE_ART_GROUP;
 }
 
 const FLOOR_MODES: ReadonlyArray<DecoChoice<OfficeFloorMode>> = [
@@ -119,7 +131,8 @@ const NO_DESK = () => null;
 /** '고른 가구' 묶음의 제목 id. 여럿을 고르면 이 묶음이 보이는 데까지 패널을 내린다. */
 const SELECTED_ID = 'office-deco-selected';
 
-export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE, guest = null }: {
+export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE, guest = null, onWeather }: {
+  onWeather?: () => void;
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
   /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
   desk?: OfficeDeskStore | null;
@@ -137,9 +150,24 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   guest?: { name: string; onRemove: () => void } | null;
 }) {
   const { deco, edit, canUndo, canRedo, recentTints, picked, group } = useSyncExternalStore(store.subscribe, store.getState);
+  const [query, setQuery] = useState('');
+  const catalog = ALL_PICK_GROUPS;
+  const keyword = query.replace(/\s+/g, '');
+  const matches = keyword ? catalog.flatMap(({ name, choices }) => choices.filter((entry) =>
+    (name + entry.name + (SEARCH_HINTS[entry.value] ?? '')).replace(/\s+/g, '').includes(keyword))) : [];
   const artCount = useSyncExternalStore(art.subscribe, () => art.getState().arts.length);
   // 내 책상에 해 둔 것(없으면 null): 내 책상의 모양 옵션은 여기서 덮어 둔 값까지 쳐서 보여 준다.
   const myDesk = useSyncExternalStore(desk ? desk.subscribe : NO_DESK_WATCH, desk ? desk.getState : NO_DESK);
+  useEffect(() => {
+    if (!desk || edit.place !== 'monitor') return;
+    const mine = officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid());
+    if (!mine) return;
+    store.setPersonalMonitor({
+      id: mine.id, screens: officePropOption({ kind: mine.kind, look: officeMyDeskLook(mine, myDesk) }, 'screens'),
+      clear: () => desk.usePlacedMonitor(),
+    });
+    return () => store.setPersonalMonitor(null);
+  }, [desk, myDesk, store, deco, edit.place]);
   // 그리고 있는 그림. 있는 동안에는 패널이 도트 편집기로 바뀐다. tileRoomId 는 방 바닥에 깔 타일을 그리는 중일 때 그 방의 id.
   const [drawing, setDrawing] = useState<{ id: string; fresh: boolean; tileRoomId?: string } | null>(null);
   // 그리기를 끝내면 누른 단추가 사라진다: 포커스가 갈 데를 잃지 않게 무대에 돌려준다(바로 걷거나 R · Ctrl+Z 를 쓸 수 있다).
@@ -239,14 +267,32 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
       <DecoHead id="office-deco-title" title="꾸미기"><OfficePanelSizeButton sizing={sizing} /></DecoHead>
       <DecoGroup id="office-deco-tool" title="도구">
         <DecoChoices label="도구" cols={2} items={TOOLS} value={tool} onPick={(next) => store.setTool(next)} />
+        {onWeather && <button type="button" className="office-deco-btn" onClick={() => {
+          onWeather();
+          onSettle();
+          window.dispatchEvent(new Event('office:open-weather'));
+        }} title="테라스에서 시간과 날씨에 따라 달라지는 조명을 확인해요">꾸미기를 끝내고 테라스 날씨 조절</button>}
       </DecoGroup>
 
       {tool === 'prop' && (
         <>
           <DecoGroup id="office-deco-pick" title="가구 고르기">
-            {/* 묶음은 한 번에 하나만 펼친다(펼친 줄을 다시 누르면 접힌다). 마지막에 펼친 묶음은 이 화면에 있는 동안 기억한다. */}
-            <DecoDrawers>
-              {PICK_GROUPS.map((item) => {
+            {onWeather && <input className="office-deco-input" type="search" aria-label="가구 검색" placeholder="가구 검색  ·  운동, 의자, 모니터…"
+              value={query} onChange={(event) => setQuery(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape' && query) {
+                  event.stopPropagation(); event.preventDefault(); setQuery('');
+                } else if (event.key === 'Enter' && matches.length === 1) {
+                  event.stopPropagation(); event.preventDefault(); store.choose(matches[0].value); onSettle();
+                }
+              }}
+            />}
+            {keyword ? (matches.length
+              ? <DecoChoices label="검색한 가구" items={matches} value={edit.place} onPick={(place) => store.choose(place)} />
+              : <DecoHelp>일치하는 가구가 없어요. 다른 이름으로 검색해 보세요.</DecoHelp>)
+            : <DecoDrawers>
+              {catalog.map((item) => {
                 const open = group === item.key, bodyId = `office-pick-${item.key}`, on = placing === item.key && !open;
                 return (
                   <DecoDrawer key={item.key} id={bodyId} title={item.name} open={open} onToggle={() => store.openGroup(item.key)} note={on ? '놓는 중' : item.choices.length} noteOn={on}>
@@ -260,8 +306,12 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
               >
                 <OfficeArtSection id="office-pick-art" store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
               </DecoDrawer>
-            </DecoDrawers>
-            {group === 'work' && <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>}
+            </DecoDrawers>}
+            {edit.place ? <DecoHelp>
+              {edit.place === 'monitor' ? '책상을 누르면 모니터를 한 대 추가해요. 빈 바닥에 놓으면 이동식이에요.' : '바닥을 눌러 놓으세요.'}
+              {' '}<kbd>R</kbd> 회전 · <kbd>Esc</kbd> 놓기 종료
+            </DecoHelp> : !keyword && group === 'work' ? <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>
+              : <DecoHelp>가구를 고른 뒤 바닥을 누르세요. 놓인 가구는 끌어서 옮겨요.</DecoHelp>}
           </DecoGroup>
 
           <DecoGroup id={SELECTED_ID} title="고른 가구">
@@ -337,6 +387,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
             {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
             {selected && template?.rest && <DecoHelp>가까이 가서 <kbd>F</kbd>를 누르면 앉아요.</DecoHelp>}
+            {template?.group === 'play' && <DecoHelp>꾸미기를 마치고 가까이 가서 <kbd>F</kbd>로 {template.kind === 'gameboard' ? '앉아서 게임 방을 열어요.' : template.kind === 'siren' ? '사이렌을 켜세요.' : '운동을 시작하세요.'}</DecoHelp>}
           </DecoGroup>
         </>
       )}

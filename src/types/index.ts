@@ -1090,6 +1090,8 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeLayoutGet: () => Promise<import('../shared/officeLayout').OfficeSavedLayout | null>;
   officeLayoutPut: (saved: import('../shared/officeLayout').OfficeSavedLayout, as?: string) => Promise<void>;
   officeArtGet: () => Promise<import('../shared/officeArt').OfficeSavedArt | null>;
+  /** 데스크톱에서만 제공. 메인이 바탕 화면에 PNG를 저장하고 클립보드에 복사한다. */
+  officePhotoSave?: (png: Uint8Array) => Promise<{ name: string | null; copied: boolean }>;
   officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt, as?: string) => Promise<void>;
   /** 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일(1번 = 기존 공유 화이트보드 파일). 저장한 것이 없으면 null. */
   officeBoardRead: (board: number) => Promise<unknown | null>;
@@ -1151,7 +1153,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeLiveWatch?: (on: boolean, at: OfficeLiveMove | null, plays?: boolean) => Promise<void>;
   officeLiveMove?: (move: OfficeLiveMove) => void;
   /** 한 번짜리 일(방구 · 창문 여닫기 · 장난)을 같이 보는 사람들에게 알린다. */
-  officeLiveDeed?: (deed: OfficeLiveDeed) => void;
+  officeLiveDeed?: (deed: OfficeLiveDeed | import('../shared/officeLive').OfficeClubFrame) => void;
   officeLiveMeter?: () => Promise<OfficeLiveMeter | null>;
   onOfficeLive?: (callback: (event: OfficeLiveEvent) => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;

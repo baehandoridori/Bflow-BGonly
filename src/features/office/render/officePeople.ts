@@ -143,6 +143,12 @@ export function officeStackSpeeches(boxes: readonly TextBox[], still: readonly T
 }
 
 export class OfficePeople {
+  private freezePlayers = new Set<string>();
+  private playing = new Set<string>();
+  /** 게임 참여자는 게임의 위치만 덮어쓰고, 기존 아바타와 말풍선을 그대로 그린다. */
+  setFreezePlayers(ids: readonly string[]) { this.freezePlayers = new Set(ids); }
+  setIceMatch(ids: readonly string[]) { this.playing = new Set(ids); }
+  hasMember(id: string) { return this.list.some(p => p.id === id); }
   private readonly options: OfficePeopleOptions;
   private list: readonly OfficeShownPerson[] = [];
   /** 위의 list 를 이루는 둘: 명단의 사람들과 시험용 인물들. */
@@ -267,7 +273,7 @@ export class OfficePeople {
    * 들린 사람의 자리가 나온다(한 장 늦게 따라오지 않게).
    */
   step(dt: number, play?: () => void): OfficePeopleStep {
-    if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0) { play?.(); return { moving: false, changed: false, seats: false }; }
+    if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0 && this.playing.size === 0) { play?.(); return { moving: false, changed: false, seats: false }; }
     const { scene } = this.options, { grid, seats, props, me, sitting } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
     let moving = false, changed = false;
     for (const link of this.links.values()) {
@@ -279,10 +285,11 @@ export class OfficePeople {
     const sat = new Map<string, 'walk' | 'seat'>(), taken = new Set<string>(sitting === null ? [] : [sitting]);
     for (const { id } of this.list) { const seat = here.get(id)?.remote.seat; if (seat && id !== me) { sat.set(seat, 'walk'); taken.add(seat); } }
     for (const { id, avatar } of this.list) {
-      const own = this.own.get(id), as = id === me ? 'none' : officeShownAs(id, here, this.online, own?.id ?? null, taken);
+      const game = this.playing.has(id) ? this.options.poseOf?.(id) : null;
+      const own = this.own.get(id), as = id === me ? 'none' : game ? 'walk' : officeShownAs(id, here, this.online, own?.id ?? null, taken);
       if (as === 'none') continue;
-      const remote = as === 'walk' ? here.get(id)!.remote : null;
-      const pose = remote ? this.options.poseOf?.(id) ?? null : null;
+      const remote = as === 'walk' ? here.get(id)?.remote : null;
+      const pose = game ?? (remote ? this.options.poseOf?.(id) ?? null : null);
       const at = pose ?? (remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 });
       let one = this.stood.get(id);
       gone.delete(id);
@@ -294,7 +301,7 @@ export class OfficePeople {
         changed = true;
       }
       one.as = as; one.art = avatar; one.x = at.x; one.z = at.z; one.lift = pose?.lift ?? 0; one.roll = pose?.roll ?? 0;
-      one.seat = remote ? remote.seat : own!.id; one.seated = one.seat !== null;
+      one.seat = game ? null : remote ? remote.seat : own!.id; one.seated = one.seat !== null;
       if (as === 'seat') sat.set(own!.id, 'seat');
       if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
       const lift = one.lift + officeHopLift(one.hop);
@@ -414,8 +421,12 @@ export class OfficePeople {
     const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([, one]) => one.as === 'walk' || one.name)
       .map(([id, one]) => ({ id, one, text: one.as === 'walk' ? known.get(id)?.name ?? '' : '', title: known.get(id)?.title ?? null }));
     if (mine) tagged.push({ id: me, one: mine, text: mine.text, title: mine.title });
-    for (const { one, text, title } of tagged) {
-      const mark = text && title ? `${title.tone} ${title.text}` : '';
+    for (const tag of tagged) {
+      const { id, one, title } = tag;
+      // 경기 화면은 직접 그린 이름표와 상태를 띄우므로 같은 이름이 두 번 보이지 않게 한다.
+      const text = this.playing.has(id) ? '' : tag.text;
+      const ice = !!text && this.freezePlayers.has(id);
+      const mark = (ice ? 'ice ' : '') + (text && title ? `${title.tone} ${title.text}` : '');
       if (one.name?.text === text && one.name.mark === mark) continue;
       if (!one.name) {
         const el = document.createElement('div');
@@ -428,7 +439,14 @@ export class OfficePeople {
       // 칭호가 있던 이름표만 겉모습을 바꾼다(칭호가 없는 이름표는 예전과 글자까지 같다).
       if (one.name.mark !== mark) one.name.el.className = mark ? 'office-person-name office-person-name--titled' : 'office-person-name';
       one.name.mark = mark;
-      if (mark && title) {
+      if (ice) {
+        const badge = document.createElement('span');
+        badge.className = 'office-freeze-badge';
+        badge.textContent = '얼음땡 플레이 중';
+        const who = document.createElement('span');
+        who.textContent = text;
+        one.name.el.replaceChildren(badge, who);
+      } else if (mark && title) {
         one.name.el.textContent = '';
         const chip = document.createElement('span'), who = document.createElement('span');
         chip.className = 'office-title';

@@ -387,7 +387,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
       void putPictures(files);
     },
   };
-  const removeButton = <button type="button" className="office-deco-btn" aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>;
+  const removeButton = <button type="button" className="office-deco-btn" title="선택한 한 개만 책상에서 내려요. 만든 소품은 목록에 남아요." aria-disabled={!pickedItem} onClick={() => { if (pickedItem) removeAt(pickedItem.index); }}>지우기 <kbd>Del</kbd></button>;
   const removeDrawn = (piece: OfficeDeskArtPiece) => {
     if (doomed !== piece.id) { setDoomed(piece.id); return; }
     setDoomed('');
@@ -474,13 +474,13 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
           {things && pickedItem && onGrab && onCallBack ? (
             <div className="office-deco-row" style={{ flex: 'none' }}>
               {pickedOut
-                ? <button type="button" className="office-deco-btn" onClick={() => onCallBack(thingId(pickedItem.index))}>제자리로 부르기</button>
-                : <button type="button" className="office-deco-btn" onClick={() => { drag.current = null; desk.commit(); onGrab(thingId(pickedItem.index)); }}>들고 나가기</button>}
+                ? <button type="button" className="office-deco-btn" title="밖에 있는 소품을 내 책상으로 가져와요" onClick={() => onCallBack(thingId(pickedItem.index))}>제자리로 부르기</button>
+                : <button type="button" className="office-deco-btn" title="이 소품을 캐릭터가 들고 사무실로 나가요" onClick={() => { drag.current = null; desk.commit(); onGrab(thingId(pickedItem.index)); }}>들고 나가기</button>}
               {removeButton}
             </div>
           ) : removeButton}
         </div>
-        <p id="office-mydesk-keys" className="office-deco-help">끌어서 옮깁니다. 고른 소품은 방향키로 한 눈금씩 옮기고 Delete로 지웁니다.</p>
+        <p id="office-mydesk-keys" className="office-deco-help">소품을 끌어서 옮기거나 방향키로 한 눈금씩 맞추세요. <kbd>Del</kbd>을 누르면 선택한 소품만 책상에서 내려요.</p>
       </section>
 
       {/* 책상의 모양 옵션도 다른 패널처럼 제목이 있는 묶음 안에 둔다(묶음 밖에 홀로 선 줄을 두지 않는다 — ui/OfficeDecoKit.tsx). */}
@@ -488,6 +488,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         <DecoRow label="모니터" labelId="office-mydesk-screens">
           <DecoSteps labelledBy="office-mydesk-screens" options={screenChoices} value={screens} onPick={(value) => desk.setScreens(view.desk, value)} />
         </DecoRow>
+        <DecoHelp>모니터 대수를 고르세요. ‘없음’을 고르면 책상 뒤쪽에도 소품을 놓을 수 있어요.</DecoHelp>
       </DecoGroup>
 
       <DecoGroup id="office-mydesk-items" title={`소품 · ${count}/${OFFICE_MY_DESK_MAX_ITEMS}`}>
@@ -502,7 +503,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
               const on = mine.items.reduce((n, item) => n + (item.kind === piece.id ? 1 : 0), 0), name = drawnName(piece.id, piece);
               return (
                 <li key={piece.id} className="office-art-card">
-                  <button type="button" className="office-art-thumb office-mydesk-art" aria-label={`${name} 올리기`} onClick={() => pickDrawn(piece)}>
+                  <button type="button" className="office-art-thumb office-mydesk-art" title="누르면 책상에 한 개 더 올려요" aria-label={`${name} 올리기`} onClick={() => pickDrawn(piece)}>
                     <MadeThumb pixels={piece.pixels} rev={rev} size={THUMB} />
                   </button>
                   <span className="office-art-name">{name}{on > 0 ? ` · ${on}개 올림` : ''}</span>
@@ -510,7 +511,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
                     {isPicture(piece)
                       ? <button type="button" className="office-deco-btn" aria-label={`${name} 바꾸기`} onClick={() => choosePicture(piece.id)}>바꾸기</button>
                       : <button type="button" className="office-deco-btn" aria-label={`${name} 고치기`} onClick={() => { setSay(''); setDrawing(piece.id); }}>고치기</button>}
-                    <button type="button" className="office-deco-btn" aria-pressed={doomed === piece.id} onClick={() => removeDrawn(piece)} onBlur={() => setDoomed((id) => (id === piece.id ? '' : id))}>
+                    <button type="button" className="office-deco-btn" title="목록 원본과 책상에 올려 둔 같은 소품을 모두 지워요" aria-pressed={doomed === piece.id} onClick={() => removeDrawn(piece)} onBlur={() => setDoomed((id) => (id === piece.id ? '' : id))}>
                       {doomed === piece.id ? '한 번 더 누르면 지워요' : '지우기'}
                     </button>
                   </div>
@@ -525,7 +526,7 @@ export function OfficeMyDeskPanel({ deco, desk, art, note, artNote, canDecorate,
         <DecoActions>
           {/* 못 만들 때도 단추를 끄지 않고 흐리게만 한다(꺼진 단추는 포커스를 잃는다) — 누르면 까닭을 알린다. */}
           <button type="button" className="office-deco-btn" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={makeDrawn}>새로 그리기</button>
-          <button type="button" className="office-deco-btn" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={() => choosePicture('')}>그림 넣기</button>
+          <button type="button" className="office-deco-btn" title="PNG, JPG, WebP, GIF 파일을 골라 책상에 세워요" aria-disabled={!art.writable || deskArts.length >= OFFICE_MAX_DESK_ARTS} onClick={() => choosePicture('')}>그림 넣기</button>
           <input ref={fileRef} type="file" hidden accept={OFFICE_DESK_PICTURE_TYPES} aria-label="소품으로 넣을 그림 파일"
             onChange={(event) => { const files = [...(event.currentTarget.files ?? [])]; event.currentTarget.value = ''; if (files.length > 0) void putPictures(files, swap.current); }} />
           {lost > 0 && <button type="button" className="office-deco-btn" onClick={clearLost}>그림이 없어진 소품 {lost}개 지우기</button>}

@@ -528,6 +528,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // as 는 '누구의 것'인지 어긋나면 버리는 표다(2단계부터 — 없으면 예전 그대로).
   officeLayoutPut: (saved: unknown, as?: string) => ipcRenderer.invoke('office-layout:put', saved, canonicalSessionEpoch, as),
   officeArtGet: () => ipcRenderer.invoke('office-art:get', canonicalSessionEpoch),
+  officePhotoSave: (png: Uint8Array) => ipcRenderer.invoke('office-photo:save', png, canonicalSessionEpoch),
   officeArtPut: (saved: unknown, as?: string) => ipcRenderer.invoke('office-art:put', saved, canonicalSessionEpoch, as),
   // 사무실 벽의 화이트보드(공유 폴더의 번호별 파일)와 보관함(PNG).
   officeBoardRead: (board: number) => ipcRenderer.invoke('office-board:read', board, canonicalSessionEpoch),

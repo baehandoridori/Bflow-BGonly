@@ -15,6 +15,7 @@
  * 내 방구 색도 여기서 고른다(G 를 누르면 나오는 가스의 색). 내 캐릭터와 같은 파일에 저장된다.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useAuthStore } from '@/stores/useAuthStore';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import type { OfficeTitle } from '@/shared/officeTogether';
 import type { OfficeArtStore } from '../domain/officeArtStore';
@@ -25,6 +26,10 @@ import { OfficeSettleContext } from './OfficeDecoBits';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
 import { OfficeTitleEdit } from './OfficeTitle';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
+import { OfficeWardrobe } from './OfficeWardrobe';
+import type { OfficeWardrobeHandle } from './OfficeWardrobe';
+import { OfficeAnimator } from './OfficeAnimator';
+import { OfficeEyes } from './OfficeEyes';
 
 const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
   { key: 'D', name: '앞' }, { key: 'U', name: '뒤' }, { key: 'L', name: '왼쪽' }, { key: 'R', name: '오른쪽' },
@@ -92,6 +97,9 @@ export interface OfficeCharTitle { name: string; value: OfficeTitle | null; onSe
  * title: 칭호를 정할 수 있을 때만 준다(같이 있기가 없거나 서버에 칭호가 없으면 '칭호' 묶음이 통째로 없다).
  */
 export function OfficeCharPanel({ art, reduce, note, shared = false, title, onClose }: { art: OfficeArtStore; reduce: boolean; note: string; shared?: boolean; title?: OfficeCharTitle | null; onClose: () => void }) {
+  const userId = useAuthStore((store) => store.currentUser?.id ?? 'anonymous');
+  const [tab, setTab] = useState<'draw' | 'animate' | 'eyes'>('draw');
+  const wardrobe = useRef<OfficeWardrobeHandle>(null);
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save) => art.touchAvatar(save),
     onColorUsed: (hex) => art.noteColor(hex),
@@ -110,13 +118,27 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
   const emptyNames = POSES.filter((item) => empty.includes(item.key)).map((item) => item.name).join(' · ');
 
   return (
-    <aside className="office-deco office-deco--wide" aria-label="내 캐릭터 그리기">
-      <section aria-labelledby="office-char-title">
+    <aside className={'office-deco office-deco--wide' + (tab === 'animate' ? ' office-char-motion' : tab === 'eyes' ? ' office-char-eyes' : '')} aria-label="내 캐릭터 그리기">
+      <div>
         <DecoHead id="office-char-title" title="내 캐릭터" onClose={onClose} />
+        <div className="office-deco-steps" role="group" aria-label="캐릭터 편집">
+          <button type="button" className="office-deco-step" aria-pressed={tab === 'draw'} onClick={() => setTab('draw')}>그림 · 옷장</button>
+          <button type="button" className="office-deco-step" data-bae-animate="" aria-pressed={tab === 'animate'} onClick={() => setTab('animate')}>동작 애니메이션</button>
+          <button type="button" className="office-deco-step" data-bae-eyes="" aria-pressed={tab === 'eyes'} onClick={() => setTab('eyes')}>시선</button>
+        </div>
+      </div>
+      {tab === 'animate' && <OfficeAnimator key={userId} art={art} />}
+      {tab === 'eyes' && <OfficeEyes key={userId} art={art} />}
+      {/* 동작 탭을 오갈 때도 그리던 밑그림과 옷 이름 입력값을 지키기 위해 화면만 감춘다. */}
+      <div className="office-char-drawing" hidden={tab !== 'draw'}>
+      <section aria-labelledby="office-char-title">
+        <OfficeWardrobe key={userId} ref={wardrobe} userId={userId} art={art} editor={editor} />
         <OfficePixelPane
           editor={editor}
           art={art}
           backdrop={base[pose]}
+          poses={POSES}
+          onTrace={() => wardrobe.current?.protect('밑그림 원본') ?? false}
           hint={emptyNames ? `빈 방향(${emptyNames})은 사무실에서 기본 캐릭터로 보입니다.` : ''}
           above={(
             <div className="office-px-poses" role="group" aria-label="포즈">
@@ -154,11 +176,14 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
 
       <DecoGroup id="office-char-keep" title="보관">
         <DecoActions>
-          <button type="button" className="office-deco-btn" onClick={() => editor.replaceAll(base, '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.')}>기본 캐릭터로</button>
+          <button type="button" className="office-deco-btn" onClick={() => {
+            if (wardrobe.current?.protect('기본으로 바꾸기 전')) editor.replaceAll(base, '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.');
+          }}>기본 캐릭터로</button>
         </DecoActions>
         {note && <p className="office-deco-note" role="alert">{note}</p>}
         <DecoHelp>내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. {shared ? '함께 보는 사람들 화면에도 이 모습으로 보입니다.' : '아직 다른 사람 화면에는 보이지 않습니다.'}</DecoHelp>
       </DecoGroup>
+      </div>
     </aside>
   );
 }

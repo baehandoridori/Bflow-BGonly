@@ -20,7 +20,7 @@ import { officeArtOfKey, officeFurniture, officeFurnitureInk, officeFurnitureRai
 import {
   officeBasinPixels, officeCabinetPixels, officeCoffeePixels, officeCounterPixels, officeDrawerPixels, officeFridgePixels, officeMicrowavePixels, officeMirrorPixels,
   officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
-  officeTreePixels, officeWaterPixels,
+  officeTreePixels, officeWaterPixels, officeTreadmillPixels, officeMeetingTopPixels,
 } from '../domain/officeFurnitureArt.ts';
 import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
@@ -666,13 +666,129 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
   },
 };
 
+// 미리보기의 여섯 가구. 목록 그림과 무대가 같은 상자와 도트 면을 쓴다.
+const PREVIEW_BUILDERS: Readonly<Record<string, OfficeFurnitureBuilder>> = {
+  treadmill(kit, g, c) {
+    const edge = officeShade(c, -.28);
+    kit.box(g, .94, .13, 1.9, 0, .02, 0, ...DARK);
+    kit.box(g, .72, .02, 1.63, 0, .15, .1, { key: 'belt:' + c, paint: () => officeTreadmillPixels(false, c) }, DARK[1], DARK[2]);
+    kit.box(g, .92, .14, .29, 0, .15, -.79, DARK[0], DARK[1], DARK[2]);
+    for (const x of [-.412, .412]) {
+      kit.box(g, .09, .055, 1.62, x, .15, .102, c, edge, edge);
+      kit.box(g, .088, .97, .105, x, .2, -.58, ...STEEL);
+      kit.box(g, .096, .085, .69, x, .94, -.32, ...DARK);
+      kit.box(g, .1, .09, .09, x, .938, .012, c, c, edge);
+    }
+    kit.box(g, .9, .08, .15, 0, 1.11, -.58, ...DARK);
+    kit.box(g, .76, .28, .13, 0, 1.19, -.61, DARK[0],
+      { key: 'dash:' + c, paint: () => officeTreadmillPixels(true, c) }, DARK[2]);
+    kit.box(g, .16, .045, .09, 0, 1.12, -.46, '#fa634e', '#c03f45', '#993747');
+  },
+  benchpress(kit, g, c) {
+    const f = officeShade(c, -.17), s = officeShade(c, -.34);
+    for (const z of [-.54, .62]) {
+      kit.box(g, z > 0 ? .72 : 1.24, .07, .15, 0, 0, z, ...DARK);
+      kit.box(g, .14, .3, .13, 0, .07, z, ...STEEL);
+    }
+    kit.box(g, .18, .1, 1.42, 0, .29, .04, ...DARK);
+    kit.box(g, .54, .1, 1.21, 0, .38, -.225, c, f, s);
+    kit.box(g, .54, .1, .44, 0, .38, .63, c, f, s);
+    for (const sign of [-1, 1]) {
+      kit.box(g, .1, 1.13, .12, sign * .56, .07, -.54, ...STEEL);
+      kit.box(g, .15, .075, .205, sign * .56, 1.085, -.49, ...DARK);
+      kit.box(g, .14, .089, .09, sign * .365, 1.155, -.47, ...DARK);
+      // 3단으로 깎은 원판 두 장과 바깥쪽의 색 띠.
+      kit.box(g, .19, .49, .29, sign * .76, .955, -.47, ...DARK);
+      kit.box(g, .19, .29, .49, sign * .76, 1.055, -.47, ...DARK);
+      kit.box(g, .12, .33, .33, sign * .877, 1.035, -.47, c, f, s);
+    }
+    kit.box(g, 1.96, .07, .07, 0, 1.165, -.47, ...STEEL);
+  },
+  siren(kit, g, c) {
+    const f = officeShade(c, -.18), s = officeShade(c, -.32);
+    round(kit, g, .55, .075, .08, 0, 0, 0, c, f, s);
+    kit.box(g, .15, .8, .15, 0, .075, 0, ...STEEL);
+    kit.box(g, .33, .29, .27, 0, .69, 0, c, f, s);
+    kit.box(g, .17, .12, .035, 0, .78, .15, '#ffe3ab', '#fc5947', '#bc3543');
+    round(kit, g, .57, .14, .09, 0, .98, 0, c, f, s);
+    round(kit, g, .5, .055, .08, 0, 1.12, 0, '#ffdc7c', '#efa646', '#c97c39');
+    round(kit, g, .46, .3, .07, 0, 1.175, 0, '#ff6256', '#ef343f', '#c0223f');
+    round(kit, g, .36, .072, .055, 0, 1.475, 0, '#ff8971', '#fa594e', '#e93547');
+    kit.box(g, .075, .16, .018, -.095, 1.288, .233, '#fff1d2', '#ffdeb7', '#ffa18d');
+    kit.box(g, .06, .036, .16, -.072, 1.535, .012, '#ffdfbb', '#ffb59d', '#ffb59d');
+  },
+  gameboard(kit,g,c){
+    const wood=['#b27c50','#885136','#663929'] as const;
+    for(const x of [-.63,.63])for(const z of [-.63,.63])kit.box(g,.14,.69,.14,x,0,z,...wood);
+    kit.box(g,1.84,.16,1.84,0,.65,0,...wood);
+    kit.box(g,1.68,.035,1.68,0,.81,0,c,c,c);
+    for(const [x,z] of officeFurniture('gameboard')?.rest?.spots ?? []){
+      kit.box(g,.34,.38,.34,x,0,z,...wood);
+      kit.box(g,.54,.11,.54,x,.38,z,'#cf9250','#9e633c','#83422a');
+      kit.box(g,.48,.04,.48,x,.49,z,c,c,c);
+    }
+    kit.box(g,1.21,.04,1.21,0,.845,0,'#ebc999','#997149','#6b422a');
+    for(let i=0;i<6;i++)for(let j=i%2;j<6;j+=2)kit.box(g,.18,.016,.18,(i-2.5)*.18,.886,(j-2.5)*.18,'#724f46','#604034','#664637');
+    for(const s of [-1,1]){
+      for(const n of [-2,-1,1,2]){
+        const a=s>0?'#fff2cd':'#38394a',b=s>0?'#d0b791':'#242837';
+        const x=n*.18+.09,z=s*.43;
+        kit.box(g,.128,.04,.128,x,.904,z,a,b,b);
+        kit.box(g,.074,.11,.074,x,.944,z,a,b,b);
+        kit.box(g,.106,.055,.106,x,1.04,z,a,b,b);
+      }
+    }
+    for(let j=0;j<2;j++)kit.box(g,.19,.048,.31,j?.7:-.7,.87,j?-.36:.35,j?'#ffd470':'#fc897a','#f6e0be','#e4caa7');
+  },
+  meetingtable(kit, g, c) {
+    for (const x of [-1.07, 1.07]) {
+      kit.box(g, .21, .055, 1.43, x, 0, 0, ...DARK);
+      kit.box(g, .13, .61, 1.01, x, .055, 0, ...STEEL);
+      kit.box(g, .25, .06, 1.43, x, .645, 0, ...DARK);
+    }
+    kit.box(g, 2.23, .14, .18, 0, .51, 0, ...DARK);
+    kit.box(g, 2.94, .07, 1.72, 0, .7, 0, { key: 'meeting:' + c, paint: () => officeMeetingTopPixels(c) },
+      officeShade(c, -.18), officeShade(c, -.29));
+  },
+  meetingchair(kit, g, c) {
+    const f = officeShade(c, -.19), s = officeShade(c, -.33);
+    for (const x of [-.278, .278]) {
+      kit.box(g, .048, .054, .62, x, 0, 0, ...DARK);
+      kit.box(g, .048, .405, .052, x, .05, .246, ...STEEL);
+      kit.box(g, .048, .76, .052, x, .05, -.27, ...STEEL);
+      kit.box(g, .054, .05, .43, x, .625, -.085, ...DARK);
+    }
+    kit.box(g, .55, .1, .53, 0, .38, .027, c, f, s);
+    kit.box(g, .59, .405, .09, 0, .577, -.286, officeFurnitureRaise(c, .12), c, f, { 5: s });
+    kit.box(g, .43, .035, .028, 0, .695, -.239, f, f, f);
+  },
+  monitor(kit, g, c, _lift, opt) {
+    const f = officeShade(c, -.17), s = officeShade(c, -.29), show = opt('display');
+    for (const x of [-.285, .285]) {
+      kit.box(g, .085, .08, .52, x, .05, 0, c, f, s);
+      for (const z of [-.19, .19]) kit.box(g, .1, .074, .1, x, 0, z, ...DARK);
+    }
+    kit.box(g, .61, .08, .11, 0, .067, 0, c, f, s);
+    kit.box(g, .106, 1.09, .085, 0, .14, -.065, ...STEEL);
+    kit.box(g, .53, .05, .33, 0, .627, .045, c, f, s);
+    kit.box(g, .956, .6, .095, 0, .93, .025, c, f, s, { 5: f });
+    kit.box(g, .91, .55, .018, 0, .955, .078, DARK[0], { key: 'mobile:' + show, paint: () => officeScreenPixels(.91, .55, show) }, DARK[2]);
+    kit.box(g, .26, .22, .08, 0, 1.12, -.071, c, f, s);
+  },
+};
+
+export function officeFurnitureBuilder(kind: string): OfficeFurnitureBuilder | null {
+  if (Object.prototype.hasOwnProperty.call(PREVIEW_BUILDERS, kind)) return PREVIEW_BUILDERS[kind];
+  return Object.prototype.hasOwnProperty.call(OFFICE_FURNITURE_BUILDERS, kind) ? OFFICE_FURNITURE_BUILDERS[kind] : null;
+}
+
 /**
  * 가구 하나를 지어 parent 에 넣는다. 모르는 종류면 아무것도 넣지 않고 null.
  * lift 는 바닥 장식(러그)을 나중에 놓은 것일수록 조금 더 띄우는 높이다 — 같은 높이면 겹친 곳이 깜빡인다.
  */
 export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint' | 'look'>, parent: Group, lift = 0): Group | null {
   const template = officeFurniture(prop.kind), size = officePropSize(prop);
-  const build = Object.prototype.hasOwnProperty.call(OFFICE_FURNITURE_BUILDERS, prop.kind) ? OFFICE_FURNITURE_BUILDERS[prop.kind] : null;
+  const build = officeFurnitureBuilder(prop.kind);
   // 직접 그린 그림은 표에 그리는 법이 없다: 받아 둔 그림이 있을 때만 짓는다.
   if (!template || !size || (!build && !kit.hasArt(prop.kind))) return null;
   const group = new Group();

@@ -24,7 +24,7 @@ import { officeShade } from './officePixels.ts';
 export type OfficeFurnitureSolid = 'full' | 'thin' | 'slim' | number | null;
 
 /** 꾸미기의 가구 고르기에서 나누어 보여 주는 묶음. 직접 그린 그림은 묶음이 없다(패널이 따로 보여 준다). */
-export type OfficeFurnitureGroup = 'work' | 'rest' | 'pantry' | 'toilet' | 'outdoor';
+export type OfficeFurnitureGroup = 'work' | 'rest' | 'pantry' | 'toilet' | 'outdoor' | 'play' | 'meeting';
 export const OFFICE_FURNITURE_GROUPS: ReadonlyArray<{ key: OfficeFurnitureGroup; name: string }> = [
   { key: 'work', name: '사무' }, { key: 'rest', name: '휴게' }, { key: 'pantry', name: '탕비' }, { key: 'toilet', name: '화장실' }, { key: 'outdoor', name: '야외' },
 ];
@@ -140,6 +140,21 @@ export const OFFICE_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>>
   tree: { kind: 'tree', name: '큰 화분', group: 'outdoor', w: 1, d: 1, solid: 0.3, upright: true, colors: POT },
 };
 
+// 사무실 미리보기의 가구. 기존 카탈로그는 그대로 두고 배치·회전·복제·착석은 같은 규칙을 따른다.
+export const OFFICE_ACTIVITY_GROUPS = [
+  { key: 'play', name: '운동 · 장난' }, { key: 'meeting', name: '회의실' },
+] as const;
+export const OFFICE_ACTIVITY_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>> = {
+  treadmill: { kind: 'treadmill', name: '러닝머신', group: 'play', w: 1, d: 2, solid: 'full', colors: ['#3ca59c', ...METAL] },
+  benchpress: { kind: 'benchpress', name: '벤치프레스', group: 'play', w: 2, d: 2, solid: 'full', colors: ['#bc5055', ...SOFA] },
+  siren: { kind: 'siren', name: '빨간 사이렌', group: 'play', w: 1, d: 1, solid: 0.25, colors: ['#394259', ...METAL] },
+  gameboard: { kind:'gameboard', name:'보드게임 테이블', group:'play', w:3, d:3, solid:'full', colors:['#236d65','#685597','#9d443d','#26517b'],rest:{spots:[[-.56,1.15],[.56,-1.15],[1.15,0],[-1.15,0],[.56,1.15],[-.56,-1.15]],face:'keep'} },
+  meetingtable: { kind: 'meetingtable', name: '회의 테이블', group: 'meeting', w: 3, d: 2, solid: 'full', colors: WOOD, top: { y: 0.77, w: 2.72, d: 1.6 } },
+  meetingchair: { kind: 'meetingchair', name: '회의 의자', group: 'meeting', w: 1, d: 1, solid: 0.28, colors: ['#49767d', ...SOFA], rest: { spots: [[0, 0.05]], face: 'front' } },
+  monitor: { kind: 'monitor', name: '모니터', group: 'meeting', w: 1, d: 1, solid: 0.3, colors: ['#34394b', ...METAL],
+    options: [{ key: 'display', name: '화면', base: 0, choices: [{ value: 0, name: '문서' }, { value: 1, name: '코드' }, { value: 2, name: '그래프' }] }] },
+};
+
 /** 색의 밝기(0~1). */
 function tintLuma(hex: string): number {
   const n = /^#[0-9a-fA-F]{6}$/.test(hex) ? parseInt(hex.slice(1), 16) : 0;
@@ -212,6 +227,7 @@ function officeArtFurniture(id: string): OfficeFurnitureTemplate | null {
 /** 종류 이름으로 템플릿을 찾는다. 직접 그린 그림의 id 도 받는다. 모르는 이름('toString' 같은 물려받은 이름 포함)이면 null. */
 export function officeFurniture(kind: unknown): OfficeFurnitureTemplate | null {
   if (typeof kind !== 'string') return null;
+  if (Object.prototype.hasOwnProperty.call(OFFICE_ACTIVITY_FURNITURE, kind)) return OFFICE_ACTIVITY_FURNITURE[kind];
   return Object.prototype.hasOwnProperty.call(OFFICE_FURNITURE, kind) ? OFFICE_FURNITURE[kind] : officeArtFurniture(kind);
 }
 
@@ -379,6 +395,7 @@ export function officeSeats(props: readonly OfficeProp[]): OfficeSeat[] {
         const at = officePropPoint(prop, localX, localZ);
         if (!at) return;
         const seat: OfficeSeat = { id: rest.spots.length > 1 ? `${prop.id}#${index + 1}` : prop.id, x: at.x, z: at.z };
+        if (prop.kind === 'gameboard') seat.face = OFFICE_FRONT_FACES[([2,0,3,1,2,0][index]+prop.rot)%4];
         if (rest.face === 'front') seat.face = OFFICE_FRONT_FACES[prop.rot];
         seat.open = true;
         seats.push(seat);
