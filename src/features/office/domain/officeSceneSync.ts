@@ -19,7 +19,7 @@
  * (그날 화면에 올라가는 것은 화면이 그 파일에 쓰지 않는 것뿐이다).
  */
 import {
-  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts,
+  OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_SAVED_ART, isOfficeBase64Of, officeArtFaces, officeArtShape, officeDeskArtNumber, parseOfficeDeskArts,
 } from '../../../shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../../shared/officeArt.ts';
 import type { OfficeThingKey } from '../../../shared/officeDeed.ts';
@@ -211,14 +211,28 @@ export function cleanOfficeScene(value: unknown): OfficeLayout | null {
   return layout && sanitizeOfficeDeco({ layout, mySeat: null }).layout;
 }
 
-/** 배치와 그림의 표식. artMarks 는 그림 id → officeMark(점 자료). */
+/** 배치와 그림의 표식. artMarks 는 그림 id → officeArtMark(그림 한 장). */
 export function officeSceneMark(layout: OfficeLayout, artMarks: Readonly<Record<string, string>>): string {
   return officeMark({ layout, arts: artMarks });
 }
 
+/**
+ * 그림 한 장의 표식. 옆면 · 뒷면(v1.164.0)이 없는 그림은 예전 그대로 점 자료의 표식이다 — 맞춤 표에 적어 둔 옛 표식과 같아야 아무것도 다시
+ * 보내지 않는다. 있으면 셋을 함께 센다(옆면만 고쳐도 보낸다).
+ */
+export function officeArtMark(piece: OfficeSavedArtPiece): string {
+  const faces = officeArtFaces(piece);
+  return faces.side === undefined && faces.back === undefined ? officeMark(piece.data) : officeMark({ data: piece.data, ...faces });
+}
+
+/** 그림 한 장을 서버 · 파일로 내보낼 모양으로: id · data 와 있는 옆면 · 뒷면만. */
+function artOut(piece: OfficeSavedArtPiece): OfficeSavedArtPiece {
+  return { id: piece.id, data: piece.data, ...officeArtFaces(piece) };
+}
+
 /** 화면에 있는 배치와 그림의 표식(맞춤 표의 local 에 적는 것과 같은 길로 센다). */
 export function officeSceneMarkOf(scene: ReturnType<OfficeSceneHost['scene']>): string {
-  return officeSceneMark(cleanOfficeScene(scene.layout) ?? scene.layout, Object.fromEntries(scene.arts.map((piece) => [piece.id, officeMark(piece.data)])));
+  return officeSceneMark(cleanOfficeScene(scene.layout) ?? scene.layout, Object.fromEntries(scene.arts.map((piece) => [piece.id, officeArtMark(piece)])));
 }
 
 /** 모르는 값을 책상 위로 읽는다. 아무것도 없으면(빈 책상) null — 쓰는 쪽과 받는 쪽이 같은 표식을 얻게 한 가지로 적는다. */
@@ -302,7 +316,8 @@ export function decideOfficeScene(at: OfficeSceneCase): OfficeSceneVerdict {
 interface OfficeHere { layout: OfficeLayout; arts: readonly OfficeSavedArtPiece[]; marks: Record<string, string>; mark: string }
 interface OfficeServerBody {
   version: number; savedAt: string | null; layout: OfficeLayout; mark: string;
-  arts: ReadonlyMap<string, { version: number; data: string; mark: string }>;
+  /** piece 는 그 그림 한 장(옆면 · 뒷면이 있으면 그것까지 — artOut 의 모양). */
+  arts: ReadonlyMap<string, { version: number; piece: OfficeSavedArtPiece; mark: string }>;
   /** 배치가 쓰거나 서버가 있다고 했는데 오지 않은 그림. */
   lacking: readonly string[];
 }
@@ -375,7 +390,7 @@ export class OfficeSceneSync {
   private noted = false;
   private lastMark = '';
   private toldMark = '';
-  private readonly artMarks = new Map<string, { data: string; mark: string }>();
+  private readonly artMarks = new Map<string, { data: string; side?: string; back?: string; mark: string }>();
   private defaultMarks: ReadonlySet<string> | null = null;
 
   private server: { version: number; format: number; savedAt: string | null; mine: boolean } | null = null;
@@ -727,18 +742,18 @@ export class OfficeSceneSync {
   /** 서버의 것이 이 앱이 모르는 새 세대다: 받으면 모르는 칸이 빠지고, 보내면 서버가 거절한다. */
   private locked(): boolean { return (this.server?.format ?? 0) > OFFICE_SCENE_FORMAT; }
 
-  private artMark(id: string, data: string): string {
-    const known = this.artMarks.get(id);
-    if (known?.data === data) return known.mark;
-    const mark = officeMark(data);
-    this.artMarks.set(id, { data, mark });
+  private artMark(piece: OfficeSavedArtPiece): string {
+    const known = this.artMarks.get(piece.id);
+    if (known?.data === piece.data && known.side === piece.side && known.back === piece.back) return known.mark;
+    const mark = officeArtMark(piece);
+    this.artMarks.set(piece.id, { data: piece.data, side: piece.side, back: piece.back, mark });
     return mark;
   }
 
   private here(): OfficeHere {
     const { layout, arts } = this.last?.scene ?? this.host.scene();
     const clean = cleanOfficeScene(layout) ?? layout, marks: Record<string, string> = {};
-    for (const piece of arts) marks[piece.id] = this.artMark(piece.id, piece.data);
+    for (const piece of arts) marks[piece.id] = this.artMark(piece);
     return { layout: clean, arts, marks, mark: officeSceneMark(clean, marks) };
   }
 
@@ -903,9 +918,9 @@ export class OfficeSceneSync {
 
   // ─── 읽기 ───
 
-  /** 이미 가진 것의 번호와, 그 그림들의 점. 가진 그림은 **지금 실제로 든 것의 표식이 맞춘 표식과 같을 때만** 가진 것으로 센다. */
-  private held(nothing: boolean): { have: OfficeSyncHave; data: Map<string, string> } {
-    const have: OfficeSyncHave = { scene: 0, pending: [...this.file.pending], arts: {}, people: { ...this.numbers } }, data = new Map<string, string>();
+  /** 이미 가진 것의 번호와, 그 그림들(옆면 · 뒷면까지). 가진 그림은 **지금 실제로 든 것의 표식이 맞춘 표식과 같을 때만** 가진 것으로 센다. */
+  private held(nothing: boolean): { have: OfficeSyncHave; data: Map<string, OfficeSavedArtPiece> } {
+    const have: OfficeSyncHave = { scene: 0, pending: [...this.file.pending], arts: {}, people: { ...this.numbers } }, data = new Map<string, OfficeSavedArtPiece>();
     const { desk, avatar } = this.file;
     // 손님의 화면에 맞춘 책상이 그대로 있지 않으면(그린 소품의 그림을 잃었다) 본문을 다시 받는다.
     const shown = this.markOf('desk') === desk.mark ? this.deskVersion : 0, mine = this.mine('desk')?.value as OfficePersonDesk | null | undefined;
@@ -920,14 +935,14 @@ export class OfficeSceneSync {
     if (nothing) return { have, data };
     if (this.body) {
       have.scene = this.body.version;
-      for (const [id, art] of this.body.arts) { have.arts[id] = art.version; data.set(id, art.data); }
+      for (const [id, art] of this.body.arts) { have.arts[id] = art.version; data.set(id, art.piece); }
     } else if (this.owner && this.file.scene && this.readable()) {
       const here = this.here();
       // 이 PC 의 것을 알면 번호만 묻는다. 모르는 파일이면 서버의 본문도 받는다 — 같은 것인지 견주고, 다르면 물을 때 보여 줘야 한다.
       if (this.stored && (this.own || here.mark === this.file.scene.mark)) have.scene = this.file.scene.version;
       for (const piece of here.arts) {
         const synced = this.file.arts[piece.id];
-        if (synced && synced[1] === here.marks[piece.id]) { have.arts[piece.id] = synced[0]; data.set(piece.id, piece.data); }
+        if (synced && synced[1] === here.marks[piece.id]) { have.arts[piece.id] = synced[0]; data.set(piece.id, artOut(piece)); }
       }
     }
     return { have, data };
@@ -987,13 +1002,14 @@ export class OfficeSceneSync {
     return true;
   }
 
-  private receive(scene: OfficeSyncAnswer['scene'], arts: OfficeSyncAnswer['arts'], have: OfficeSyncHave, data: ReadonlyMap<string, string>): OfficeServerBody | null {
+  private receive(scene: OfficeSyncAnswer['scene'], arts: OfficeSyncAnswer['arts'], have: OfficeSyncHave, data: ReadonlyMap<string, OfficeSavedArtPiece>): OfficeServerBody | null {
     const layout = cleanOfficeScene(scene.layout);
     if (!layout) return null;
-    const came = new Map(arts.changed.filter(isArtPiece).map((piece) => [piece.id, piece.data])), got = new Map<string, { version: number; data: string; mark: string }>();
+    // 옆면 · 뒷면은 모양이 맞는 것만 받는다(틀린 칸만 버리고 그림은 받는다 — 그 쪽에서는 앞면이 보인다).
+    const came = new Map(arts.changed.filter(isArtPiece).map((piece) => [piece.id, artOut(piece)])), got = new Map<string, { version: number; piece: OfficeSavedArtPiece; mark: string }>();
     for (const [id, version] of Object.entries(arts.now)) {
-      const text = came.get(id) ?? (have.arts[id] === version ? data.get(id) : undefined);
-      if (text !== undefined) got.set(id, { version, data: text, mark: officeMark(text) });
+      const piece = came.get(id) ?? (have.arts[id] === version ? data.get(id) : undefined);
+      if (piece !== undefined) got.set(id, { version, piece, mark: officeArtMark(piece) });
     }
     const marks = Object.fromEntries([...got].map(([id, art]) => [id, art.mark]));
     return {
@@ -1114,7 +1130,7 @@ export class OfficeSceneSync {
   private drawn(body: OfficeServerBody): { layout: OfficeLayout; arts: OfficeSavedArtPiece[] } {
     let deco = { layout: body.layout, mySeat: null as string | null };
     for (const id of body.lacking) deco = officeDecoDropFloorArt(officeDecoRemoveKind(deco, id), id);
-    return { layout: deco.layout, arts: [...body.arts].map(([id, { data }]) => ({ id, data })) };
+    return { layout: deco.layout, arts: [...body.arts.values()].map(({ piece }) => piece) };
   }
 
   private async show(): Promise<void> {
@@ -1218,7 +1234,7 @@ export class OfficeSceneSync {
     const me = this.host.me(), myDesk = parseOfficeMyDesk(me.desk), deskArts = parseOfficeDeskArts(me.desk.arts);
     return {
       layout: { version: OFFICE_SAVED_LAYOUT.version, layout, mySeat: officeSeatOf(layout, this.me), ...(myDesk ? { myDesk } : {}) },
-      art: { version: OFFICE_SAVED_ART.version, avatar: readOfficeAvatar(me.avatar), arts: arts.map(({ id, data }) => ({ id, data })), colors: [], ...(deskArts ? { deskArts } : {}) },
+      art: { version: OFFICE_SAVED_ART.version, avatar: readOfficeAvatar(me.avatar), arts: arts.map(artOut), colors: [], ...(deskArts ? { deskArts } : {}) },
     };
   }
 
@@ -1249,7 +1265,7 @@ export class OfficeSceneSync {
       if (this.disposed) return;
       if (this.host.editing() || this.here().mark !== here.mark) { this.syncDue = this.clock.now(); return; }
     }
-    try { await this.host.applyScene(body.layout, [...body.arts].map(([id, { data }]) => ({ id, data }))); } catch {
+    try { await this.host.applyScene(body.layout, [...body.arts.values()].map(({ piece }) => piece)); } catch {
       this.notes.scene = OFFICE_SYNC_NOTES.applyFailed;
       return;
     }
@@ -1272,7 +1288,7 @@ export class OfficeSceneSync {
     if (which === 'there') { await this.take(here, true); return; }
     // 서버의 그림이 다 오지 않았으면 남길 수 없다.
     if (body.lacking.length > 0) { this.notes.scene = OFFICE_SYNC_NOTES.artNotReceived; return; }
-    if (!(await this.keep(['layout', 'art'], this.asFiles(body.layout, [...body.arts].map(([id, { data }]) => ({ id, data })))))) { if (!this.disposed) this.notes.scene = OFFICE_SYNC_NOTES.keepFailed; return; }
+    if (!(await this.keep(['layout', 'art'], this.asFiles(body.layout, [...body.arts.values()].map(({ piece }) => piece))))) { if (!this.disposed) this.notes.scene = OFFICE_SYNC_NOTES.keepFailed; return; }
     if (this.disposed) return;
     this.ask = null; this.notes.scene = '';
     this.lastMark = this.here().mark;
@@ -1323,7 +1339,7 @@ export class OfficeSceneSync {
     this.publish();
     const answer = await safely(() => this.bridge.saveScene({
       expected, requestId, unanswered, format: OFFICE_SCENE_FORMAT, layout: here.layout,
-      arts: here.arts.filter((piece) => synced[piece.id]?.[1] !== here.marks[piece.id]).map(({ id, data }) => ({ id, data })),
+      arts: here.arts.filter((piece) => synced[piece.id]?.[1] !== here.marks[piece.id]).map(artOut),
       // 배치가 아직 쓰는 그림은 이 PC 에 없어도 서버에서 지우지 않는다.
       drop: Object.keys(synced).filter((id) => !(id in here.marks) && !used.has(id)),
     }));

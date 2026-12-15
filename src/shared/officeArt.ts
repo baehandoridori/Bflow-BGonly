@@ -108,8 +108,31 @@ export type OfficeSavedAvatar = Record<OfficeAvatarPose, string>;
 export interface OfficeSavedArtPiece {
   /** 종류·크기·번호가 적힌 id(officeArtShape). 배치의 가구가 이 이름을 kind 로 쓴다. */
   id: string;
-  /** 점 자료(가로 × 세로 × 4바이트)의 base64. */
+  /** 점 자료(가로 × 세로 × 4바이트)의 base64. 앞면이다. */
   data: string;
+  /**
+   * 세워 두기(art-s…)만: 그림의 오른쪽에서 본 모습(왼쪽에서 보면 좌우를 뒤집어 그린다). 글의 모양과 길이는 data 와 정확히 같다(v1.164.0).
+   * 없으면 그쪽에서도 앞면이 보인다. 옛 버전은 이 칸을 모르고 버리고 읽는다.
+   */
+  side?: string;
+  /** 세워 두기만: 뒤에서 본 모습. 모양 · 없을 때는 side 와 같다. */
+  back?: string;
+}
+
+/** 세운 그림의 옆면 · 뒷면 칸의 이름(그림 한 장에 적는 차례 그대로). */
+export const OFFICE_ART_FACES = ['side', 'back'] as const;
+export type OfficeArtFaceName = typeof OFFICE_ART_FACES[number];
+
+/**
+ * 그림 한 장(arts 의 원소)에서 옆면 · 뒷면 칸을 읽는다. 세워 두기이고 글이 data 와 같은 길이 · 모양일 때만 그 칸을 둔다 — 틀린 칸은 그것만 버리고,
+ * 바닥에 깔기 그림에 붙은 칸도 버린다(그림은 그대로 산다). 이 PC 의 그림 파일 · 서버의 답 · 서버로 보내는 저장이 모두 이것으로 읽는다.
+ */
+export function officeArtFaces(item: unknown): Partial<Record<OfficeArtFaceName, string>> {
+  const shape = isRecord(item) ? officeArtShape(item.id) : null;
+  if (!shape || shape.kind !== 'stand') return {};
+  const bytes = shape.w * shape.h * 4, from = item as Record<string, unknown>, out: Partial<Record<OfficeArtFaceName, string>> = {};
+  for (const face of OFFICE_ART_FACES) if (isOfficeBase64Of(from[face], bytes)) out[face] = from[face] as string;
+  return out;
 }
 
 // 책상 위에 올리는 직접 그린 소품(3차 3-5): 16×16점의 작은 그림. 가구처럼 놓는 그림(arts)과 따로 둔다 — arts 에 새 모양의
@@ -328,8 +351,12 @@ export interface OfficeSavedArt {
   deskArts?: OfficeSavedDeskArt[];
 }
 
-/** maxChars: 파일 한 개의 글자 수 상한. 2×2칸 그림 60장과 캐릭터를 꽉 채우면 135만 자쯤이다. */
-export const OFFICE_SAVED_ART = { version: OFFICE_ART_VERSION, maxChars: 2_000_000 } as const;
+/**
+ * maxChars: 저장할 때 보는 파일 한 개의 글자 수 상한(읽을 때는 보지 않는다 — 옛 버전도 그렇다). 2×2칸 그림 60장과 캐릭터를 꽉 채우면 135만 자쯤이고,
+ * v1.164.0 부터 세운 그림마다 옆면 · 뒷면이 붙으면 그 세 배(약 400만 자)에 책상 소품까지 더해 430만 자쯤이다. 옛 버전(200만 자)이 이 파일을
+ * 다시 쓸 때는 옆면 · 뒷면을 버리고 쓰므로 그 상한 안에 든다.
+ */
+export const OFFICE_SAVED_ART = { version: OFFICE_ART_VERSION, maxChars: 5_000_000 } as const;
 export const OFFICE_SAVED_ART_REFUSAL = {
   shape: '저장할 그림의 모양이 올바르지 않아요.',
   size: '저장할 그림이 너무 커요.',
@@ -362,7 +389,8 @@ export function parseOfficeSavedArt(value: unknown): OfficeSavedArt | null {
     const shape = officeArtShape(item.id), id = item.id as string;
     if (!shape || seen.has(id) || !isOfficeBase64Of(item.data, shape.w * shape.h * 4)) return null;
     seen.add(id);
-    arts.push({ id, data: item.data });
+    // 옆면 · 뒷면(v1.164.0)은 없어도 되는 칸이다: 틀린 칸만 버린다(그림과 파일은 그대로 산다). 칸의 차례는 id · data · side · back.
+    arts.push({ id, data: item.data, ...officeArtFaces(item) });
   }
   if (!Array.isArray(value.colors) || value.colors.length > OFFICE_MAX_MY_COLORS) return null;
   const colors: string[] = [];

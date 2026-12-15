@@ -87,8 +87,8 @@ export interface OfficeSyncAnswer {
   access: OfficeAccess;
   /** mine: 서버의 마지막 저장이 내 pending 가운데 하나인가. layout 은 번호가 다를 때만 온다. */
   scene: { version: number; format: number; savedAt: string | null; mine: boolean; layout?: unknown };
-  /** now 에 없는 그림은 서버에서 사라진 것이다. */
-  arts: { now: Record<string, number>; changed: { id: string; data: string }[] };
+  /** now 에 없는 그림은 서버에서 사라진 것이다. side · back 은 세운 그림의 옆면 · 뒷면(v1.164.0, 있을 때만 — 모양은 쓰는 쪽이 officeArt.ts 로 본다). */
+  arts: { now: Record<string, number>; changed: OfficeArtSent[] };
   /** now: 사람 → [책상 번호, 캐릭터 번호]. desks · avatars 는 번호가 다른 것만 오고, null 은 '처음 모습으로 되돌렸다'는 뜻이다. */
   people: { now: Record<string, [number, number]>; desks: Record<string, unknown>; avatars: Record<string, unknown> };
   /** 묻지 않았거나 같이 있기가 꺼져 있으면 null. */
@@ -112,7 +112,7 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
   if (!scene || !artsNow || !peopleNow || !Array.isArray(changed) || !changed.every(isPiece) || !isRecord(desks) || !isRecord(avatars)) return null;
   return {
     access: readOfficeAccess(value.access), scene,
-    arts: { now: artsNow, changed: changed.map(({ id, data }) => ({ id, data })) },
+    arts: { now: artsNow, changed: changed.map(readArtSent) },
     people: { now: peopleNow, desks, avatars },
     chat: readOfficeChatPage(value.chat),
     titles: readOfficeTitles(value.titles),
@@ -120,6 +120,18 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
     stickies: readOfficeStickies(value.stickies),
     loose: readOfficeLoose(value.loose),
   };
+}
+
+/**
+ * 그림 한 장이 오가는 모양(서버의 답 · 배치 저장). side · back 은 세운 그림의 옆면 · 뒷면이고 없어도 된다(v1.164.0 — 옛 서버 · 옛 앱은 모른다).
+ * 글의 모양(data 와 같은 길이)은 그림을 쓰는 쪽이 shared/officeArt.ts 의 officeArtFaces 로 본다.
+ */
+export interface OfficeArtSent { id: string; data: string; side?: string; back?: string }
+
+/** 답의 그림 한 장: 아는 칸만 옮긴다. side · back 은 글일 때만. */
+function readArtSent(piece: { id: string; data: string }): OfficeArtSent {
+  const { side, back } = piece as { side?: unknown; back?: unknown };
+  return { id: piece.id, data: piece.data, ...(typeof side === 'string' ? { side } : {}), ...(typeof back === 'string' ? { back } : {}) };
 }
 
 function readScene(value: unknown): OfficeSyncAnswer['scene'] | null {
@@ -150,10 +162,10 @@ export function readOfficePersonDesk(value: unknown): OfficePersonDesk | null {
 
 /**
  * 배치 저장. expected 는 마지막으로 맞춘 번호(없으면 0), requestId 는 이번 요청의 번호(UUID), unanswered 는 앞서 보냈는데 답을 못 받은
- * 요청들이다. arts 는 새로 그렸거나 고친 그림만, drop 은 지운 그림의 id.
+ * 요청들이다. arts 는 새로 그렸거나 고친 그림만(세운 그림은 옆면 · 뒷면이 있으면 그것도 — 옛 서버는 그 칸을 보지 않는다), drop 은 지운 그림의 id.
  * 내용이 서버와 같으면 번호도 신호도 그대로지만, unanswered 가 있으면 같은 내용이어도 번호가 오른다(늦게 도착할 그 요청이 충돌로 걸리게).
  */
-export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: { id: string; data: string }[]; drop: string[] }
+export interface OfficeSceneSave { expected: number; requestId: string; unanswered: string[]; format: number; layout: unknown; arts: OfficeArtSent[]; drop: string[] }
 /** arts: 저장한 뒤 서버에 있는 그림 전부의 번호(바뀐 때의 배치 번호). */
 export interface OfficeSceneSaved { version: number; savedAt: string; arts: Record<string, number> }
 

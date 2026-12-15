@@ -10,12 +10,12 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { OfficeArtKind } from '@/shared/officeArt';
 import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
-import { OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE } from '../domain/officeArtStore';
+import { OFFICE_ART_FACE_LAYERS, OFFICE_ART_LIMIT_NOTE, OFFICE_ART_LOCKED_NOTE, officeArtFacesShown, officeArtPieceBlank } from '../domain/officeArtStore';
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
 import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePanelBoardUnder, officePanelThumbScale } from '../domain/officePanelSize';
-import { officePixelsBlank } from '../domain/officePixelEdit';
+import { cloneOfficePixels } from '../domain/officePixelEdit';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { DecoHelp } from './OfficeDecoKit';
 import { OfficeTilePreview, officeTilePreviewHeight } from './OfficeFloorSection';
@@ -47,7 +47,7 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
   const tiled = (id: string) => deco.layout.rooms.reduce((n, room) => n + (room.pattern?.kind === 'art' && room.pattern.art === id ? 1 : 0), 0);
 
   const pick = (piece: OfficeArtPiece) => {
-    if (officePixelsBlank(piece.pixels) && edit.place !== piece.id) { store.note('아직 아무것도 그리지 않은 그림이에요. 먼저 그려 주세요.'); return; }
+    if (officeArtPieceBlank(piece) && edit.place !== piece.id) { store.note('아직 아무것도 그리지 않은 그림이에요. 먼저 그려 주세요.'); return; }
     store.choose(piece.id);
   };
   const make = () => {
@@ -115,6 +115,60 @@ export function OfficeArtSection({ id, store, art, note, onDraw }: { id: string;
   );
 }
 
+const FACES: ReadonlyArray<{ key: string; name: string }> = [
+  { key: OFFICE_ART_FACE_LAYERS.front, name: '앞' },
+  { key: OFFICE_ART_FACE_LAYERS.side, name: '옆' },
+  { key: OFFICE_ART_FACE_LAYERS.back, name: '뒤' },
+];
+
+/**
+ * 세운 그림의 면 고르기(앞 · 옆 · 뒤 — 캐릭터의 포즈 단추와 같은 모양). 비어 있는 면은 이름 옆에 빈 네모를 단다.
+ * 옆 · 뒤를 보고 있으면 '앞면 가져오기'(앞면을 그대로 옮겨 놓고 고쳐 그린다 — 되돌리기 한 번으로 돌아온다)를 둔다.
+ */
+export function OfficeArtFaces({ editor, piece, rev }: { editor: OfficePixelEditor; piece: OfficeArtPiece; rev: number }) {
+  const state = useSyncExternalStore(editor.subscribe, editor.getState);
+  // 그림판은 같은 객체로 남으므로 점이 바뀔 때(rev)마다 다시 센다.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => officeArtFacesShown(piece), [piece, rev]);
+  const empty = (key: string) => (key === OFFICE_ART_FACE_LAYERS.side && !shown.side) || (key === OFFICE_ART_FACE_LAYERS.back && !shown.back);
+  return (
+    <>
+      <div className="office-px-poses office-px-poses--faces" role="group" aria-label="그리는 면">
+        {FACES.map((item) => {
+          const blank = empty(item.key);
+          return (
+            <button
+              key={item.key} type="button" className="office-px-tool" aria-pressed={state.cur === item.key}
+              aria-label={blank ? `${item.name}, 빈 그림` : undefined} title={blank ? '빈 그림' : undefined} onClick={() => editor.setPose(item.key)}
+            >
+              {item.name}{blank && <i className="office-px-empty" aria-hidden="true" />}
+            </button>
+          );
+        })}
+      </div>
+      {state.cur !== OFFICE_ART_FACE_LAYERS.front && (
+        <div className="office-deco-row">
+          <button type="button" className="office-deco-btn" onClick={() => officeArtCopyFront(editor)}>앞면 가져오기</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 지금 보고 있는 면(옆 · 뒤)에 앞면을 그대로 옮겨 놓는다. 되돌리기 한 번으로 돌아온다. 앞면을 보고 있으면 아무 일도 없다. */
+export function officeArtCopyFront(editor: OfficePixelEditor): void {
+  const { cur } = editor.getState(), front = editor.layerOf(OFFICE_ART_FACE_LAYERS.front);
+  if (front && cur !== OFFICE_ART_FACE_LAYERS.front && editor.layerOf(cur)) editor.replaceAll({ [cur]: cloneOfficePixels(front) }, '앞면을 가져왔어요. 되돌리기로 취소할 수 있어요.');
+}
+
+/** 면마다 그림판 아래 알림 줄에 둘 짧은 안내(앞면은 없다). */
+export function officeArtFaceHint(cur: string, piece: OfficeArtPiece): string {
+  const shown = officeArtFacesShown(piece);
+  if (cur === OFFICE_ART_FACE_LAYERS.side) return shown.side ? '오른쪽에서 본 모습이에요. 왼쪽에서는 좌우가 뒤집혀 보여요.' : '비워 두면 옆에서도 앞면이 보여요.';
+  if (cur === OFFICE_ART_FACE_LAYERS.back) return shown.back ? '뒤에서 본 모습이에요.' : '비워 두면 뒤에서도 앞면이 보여요.';
+  return '';
+}
+
 /**
  * fresh: 방금 '그리기'로 만든 그림이다(한 번도 놓인 적이 없다).
  * tileRoomId: 방 바닥에 이어 깔 타일을 그리는 중이면 그 방의 id. 이어 붙인 모습을 함께 보여 주고, 다 그리면 그 방의 바닥 무늬로 깐다.
@@ -137,15 +191,19 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
   const { deco, edit } = useSyncExternalStore(store.subscribe, store.getState);
   const piece = useSyncExternalStore(art.subscribe, () => art.piece(id));
   const rev = useSyncExternalStore(art.subscribe, () => art.getState().rev);
+  const cur = useSyncExternalStore(editor.subscribe, () => editor.getState().cur);
   // 그리던 그림이 사라졌으면(다른 데서 지웠으면) 목록으로 돌아간다.
   useEffect(() => { if (!piece) onDone(); }, [piece, onDone]);
   if (!piece) return null;
   // 타일을 깔 방을 지금의 배치에서 id 로 찾는다. 그리는 동안 그 방이 사라졌으면(tileFor 없음) 다른 방에 깔지 않는다 — 그림은 목록에 남는다.
   const tile = tileRoomId !== undefined, tileIndex = officeDecoRoomIndex(deco, tileRoomId), tileFor = tileIndex < 0 ? null : deco.layout.rooms[tileIndex];
+  // 세운 그림은 앞 · 옆 · 뒤를 고르며 그린다(바닥 그림 · 타일은 한 장).
+  const faced = !tileFor && !!piece.side && !!piece.back;
 
   // 끝낼 때: 아무것도 그리지 않았고 놓은 적도 깐 적도 없는 그림은 남기지 않는다. place 면 놓을 것으로 고른다(타일이면 그 방에 깐다).
   const finish = (place: boolean) => {
-    const blank = officePixelsBlank(piece.pixels);
+    // 세운 그림은 앞 · 옆 · 뒤 가운데 하나라도 그렸으면 남긴다.
+    const blank = officeArtPieceBlank(piece);
     const used = deco.layout.props.some((prop) => prop.kind === id) || deco.layout.rooms.some((room) => room.pattern?.kind === 'art' && room.pattern.art === id);
     editor.close();
     if (blank && !used) {
@@ -173,7 +231,9 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
         {tools}
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tile ? '돌아가기' : '목록으로'}</button>
       </div>
-      <OfficePixelPane editor={editor} art={art} boardMax={officePanelBoardUnder(board, tileFor ? officeTilePreviewHeight(piece.pixels) : 0)} above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : undefined} />
+      <OfficePixelPane editor={editor} art={art} boardMax={officePanelBoardUnder(board, tileFor ? officeTilePreviewHeight(piece.pixels) : 0)} hint={faced ? officeArtFaceHint(cur, piece) : ''}
+        above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : faced ? <OfficeArtFaces editor={editor} piece={piece} rev={rev} /> : undefined}
+      />
       <div className="office-deco-row office-px-done">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
       </div>
@@ -181,7 +241,7 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
       <p className="office-deco-help">
         {tileFor ? '방 바닥에 이어 깔립니다. 빈 점은 방의 바닥색으로 채워집니다.'
           : tile ? '깔려던 방이 없어졌어요. 그림은 직접 그린 그림 목록에 남습니다.'
-          : piece.kind === 'stand' ? '그림의 아래쪽 가운데가 바닥에 닿는 자리입니다.' : '위쪽이 북쪽을 보게 바닥에 깔립니다. 놓을 때 R로 돌릴 수 있어요.'} 한 획을 그릴 때마다 이 PC에 저장됩니다.
+          : piece.kind === 'stand' ? '그림의 아래쪽 가운데가 바닥에 닿는 자리입니다. 옆과 뒤도 그리면 사무실을 돌려 볼 때 그 모습이 보여요.' : '위쪽이 북쪽을 보게 바닥에 깔립니다. 놓을 때 R로 돌릴 수 있어요.'} 한 획을 그릴 때마다 이 PC에 저장됩니다.
       </p>
     </section>
   );
