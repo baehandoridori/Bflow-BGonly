@@ -94,6 +94,8 @@ import { useOfficeLive } from './useOfficeLive';
 import type { OfficeLive } from './useOfficeLive';
 import { useOfficeSpot } from './useOfficeSpot';
 import { useOfficeThings } from './useOfficeThings';
+import { useOfficeGuestDeco } from './useOfficeGuestDeco';
+import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
@@ -152,6 +154,8 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
+  // 손님이 직접 그린 그림을 놓는 동안의 꾸미기 상자(v1.164.0 — useOfficeGuestDeco.tsx). 그동안의 꾸미기 상태는 이 상자에서 읽는다.
+  const [guestEdit, setGuestEdit] = useState<OfficeGuestEdit | null>(null);
   // 내 책상에 내가 해 둔 것(소품과 모니터 수). 꾸미기 권한과 따로다 — 사무실에 들어온 사람이면 누구나 자기 책상을 고친다.
   const [desk, setDesk] = useState<OfficeDeskStore | null>(null);
   const [note, setNote] = useState('');
@@ -184,7 +188,8 @@ export default function OfficeView() {
   const [open, setOpen] = useState<OfficeOpen | null>(null);
   const [notice, setNotice] = useState('');
   // 꾸미기 모드인지와, 방금 한 일을 알리는 한 줄(놓았어요, 여기에는 놓을 수 없어요…).
-  const edit = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().edit : null));
+  const editStore = guestEdit?.deco ?? store;
+  const edit = useSyncExternalStore(editStore ? editStore.subscribe : noStore, () => (editStore ? editStore.getState().edit : null));
   const editing = !!edit?.on;
   // 옆 패널(시점 · 내 캐릭터 · 같이 있기 · 채팅)은 꾸미는 동안에는 닫힌다. 한 번에 하나다(side 하나가 정한다).
   const sideShown = !editing && !!store && !!art && problem === 'none' ? side : null;
@@ -211,6 +216,7 @@ export default function OfficeView() {
     setArt(null);
     setDesk(null);
     setSync(null);
+    setGuestEdit(null);
     setSide(null);
     setOpen(null);
     setSlow(false);
@@ -719,8 +725,13 @@ export default function OfficeView() {
     open: openSpot, close: closeOpen, openMyDesk, reduce, say, prefsReady, prefsExisted, seen: spotSeen,
   });
   const leave = useOfficeLeave({ on: access !== null && !!store && problem === 'none', users });
+  const guestDeco = useOfficeGuestDeco({
+    me: userId, owner: canEdit, access, sync, state: together, deco: store, art, ready: !!desk && problem === 'none' && !missed, edit: guestEdit, setEdit: setGuestEdit,
+    users, say, focusStage, size: decoSize, onSize: changeDecoSize,
+  });
   // 모두 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
   const { stageOptions, attach } = live, { stageOptions: thingOptions, attach: attachThings } = things, { stageOptions: spotOptions, attach: attachSpot } = spot;
+  const { stageOptions: guestOptions, attach: attachGuests } = guestDeco;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -746,7 +757,7 @@ export default function OfficeView() {
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
         members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
-        ...stageOptions, ...thingOptions, ...spotOptions,
+        ...stageOptions, ...thingOptions, ...spotOptions, ...guestOptions,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -757,7 +768,9 @@ export default function OfficeView() {
     attach(stage);
     attachThings(stage);
     attachSpot(stage);
+    attachGuests(stage);
     return () => {
+      attachGuests(null);
       attachSpot(null);
       attachThings(null);
       attach(null);
@@ -768,7 +781,7 @@ export default function OfficeView() {
       actSignal.setMenu(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot]);
+  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot, guestOptions, attachGuests]);
   // 오늘 휴가인 사람의 책상에 팻말을 세우고 이름표에 알린다.
   useEffect(() => { stageRef.current?.setLeave(leave); }, [leave, attempt, store, art]);
   // 다른 사람들이나 그들의 책상이 바뀌면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
@@ -872,6 +885,8 @@ export default function OfficeView() {
               {editing ? '꾸미기 끝내기' : '꾸미기'}
             </button>
           )}
+          {/* 손님: 직접 그린 그림만 그려 놓는다(같이 있기가 켜져 있고 서버에 그 자리가 있을 때). */}
+          {store && problem === 'none' && guestDeco.button}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}
         {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}
@@ -917,7 +932,8 @@ export default function OfficeView() {
         )}
         {live.overlay}
       </div>
-      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} size={decoSize} onSize={changeDecoSize} />}
+      {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} guest={guestDeco.picked} size={decoSize} onSize={changeDecoSize} />}
+      {editing && guestDeco.panel}
       {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar}
         title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}

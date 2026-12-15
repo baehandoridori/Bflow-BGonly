@@ -189,6 +189,8 @@ export interface OfficeArtStoreOptions {
   writable?: boolean;
   /** 그림이 바뀌었다(한 획이 끝날 때마다, 그림을 만들거나 지울 때, 내 색이 늘 때, 방구 색을 고를 때). */
   onCommit?: (library: OfficeArtLibrary) => void;
+  /** 만들 수 있는 그림의 수(기본은 OFFICE_MAX_ARTS). 손님 그림(v1.164.0)은 더 적다. */
+  maxArts?: number;
 }
 
 /** 다른 곳에서 온 그림(파일에 담기는 모양 그대로). 준 칸만 바꾼다. arts 와 deskArts 는 전부다 — 거기 없는 그림은 사라진 것이다. */
@@ -235,6 +237,8 @@ export class OfficeArtStore {
   private state: OfficeArtState;
   /** 그린 것을 저장할 수 있는지. 아니면 새 그림을 만들지 않는다. */
   readonly writable: boolean;
+  /** 만들 수 있는 그림의 수. */
+  readonly maxArts: number;
   private readonly onCommit: ((library: OfficeArtLibrary) => void) | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly watchers = new Set<(change: OfficeArtChange) => void>();
@@ -242,10 +246,11 @@ export class OfficeArtStore {
   constructor(options: OfficeArtStoreOptions) {
     this.onCommit = options.onCommit;
     this.writable = options.writable !== false;
+    this.maxArts = Math.min(options.maxArts ?? OFFICE_MAX_ARTS, OFFICE_MAX_ARTS);
     const { avatar, arts, colors, gas, deskArts } = options.initial;
     this.state = {
       avatar: avatar ?? officeArtFromPalette(OFFICE_DEFAULT_PALETTE), custom: avatar !== null,
-      arts: arts.slice(0, OFFICE_MAX_ARTS), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), gas: gas ?? null,
+      arts: arts.slice(0, this.maxArts), colors: colors.slice(0, OFFICE_MAX_MY_COLORS), gas: gas ?? null,
       deskArts: (deskArts ?? []).slice(0, OFFICE_MAX_DESK_ARTS), rev: 0,
     };
   }
@@ -299,7 +304,7 @@ export class OfficeArtStore {
   /** 빈 그림을 하나 만든다. 한도에 닿았거나, 받을 수 없는 크기거나, 저장할 수 없는 날이면 null. */
   createArt(kind: OfficeArtKind, tw: number, th: number): OfficeArtPiece | null {
     const { arts } = this.state;
-    if (!this.writable || arts.length >= OFFICE_MAX_ARTS) return null;
+    if (!this.writable || arts.length >= this.maxArts) return null;
     let n = 1;
     for (const item of arts) n = Math.max(n, (officeArtShape(item.id)?.n ?? 0) + 1);
     const id = officeArtId(kind, tw, th, n), shape = id ? officeArtShape(id) : null;

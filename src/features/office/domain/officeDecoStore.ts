@@ -146,6 +146,8 @@ export interface OfficeDecoStoreOptions {
    * 채운다 — 주인 칸을 쓰기 전의 파일이다. 여는 것만으로는 저장하지 않는다(다음에 저장할 때 함께 적힌다).
    */
   me?: string;
+  /** 고를 수 없는 가구인가(손님 그림 놓기 v1.164.0 — 사무실의 가구와 다른 사람이 놓은 것). 놓을 때 겹치지 않게만 본다. */
+  fixed?: (id: string) => boolean;
 }
 
 /** 놓으려는 것이 지금 가리킨 자리에 놓였을 때의 모습. */
@@ -333,6 +335,7 @@ export class OfficeDecoStore {
   private readonly canEdit: boolean;
   private readonly held: (() => boolean) | undefined;
   private readonly me: string | undefined;
+  private readonly fixed: ((id: string) => boolean) | undefined;
   /** '처음 배치로'가 돌아갈 곳. 내 계정을 알면 그 배치의 내 자리에 주인이 채워진 것이다. */
   private readonly home: OfficeDeco;
   private readonly onCommit: ((deco: OfficeDeco) => void) | undefined;
@@ -343,6 +346,7 @@ export class OfficeDecoStore {
     this.canEdit = options.canEdit;
     this.held = options.held;
     this.me = options.me;
+    this.fixed = options.fixed;
     this.onCommit = options.onCommit;
     const first = officeDefaultDeco(), given = options.initial;
     this.home = this.seated(first, this.canEdit);
@@ -352,6 +356,12 @@ export class OfficeDecoStore {
     this.recentTints = this.recent.list().slice(0, OFFICE_RECENT_TINTS);
     this.state = { deco: initial, edit: IDLE_EDIT, canUndo: false, canRedo: false, recentTints: this.recentTints, picked: this.picks, group: this.group };
     this.grid = OfficeDecoStore.gridOf(initial);
+  }
+
+  /** 고를 수 있는 가구만(fixed 를 뺀 것). */
+  private pickable(props: readonly OfficeProp[]): readonly OfficeProp[] {
+    const fixed = this.fixed;
+    return fixed ? props.filter((prop) => !fixed(prop.id)) : props;
   }
 
   /** 내 자리를 주인 칸에서 다시 셈한 것. 내 계정을 모르면 받은 것 그대로다. */
@@ -499,7 +509,7 @@ export class OfficeDecoStore {
     if (this.drag || this.haul) return 'move';
     if (this.band) return 'crosshair';
     if (!this.aim) return '';
-    const hit = officePickProp(deco.layout.props, this.aim.x, this.aim.z);
+    const hit = officePickProp(this.pickable(deco.layout.props), this.aim.x, this.aim.z);
     if (!hit) return 'crosshair';
     // 깔린 것(러그 · 바닥 그림)은 고른 뒤에야 끌린다 — 그 전에는 그 위에서 끌면 고르기 네모다(pointerDown 과 같은 규칙).
     return officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id) ? 'crosshair' : 'move';
@@ -863,7 +873,7 @@ export class OfficeDecoStore {
     if (!edit.on || edit.tool !== 'prop') return;
     this.dropGestures();
     const room = at ? officeRoomAt(this.grid, Math.floor(at.x), Math.floor(at.z)) : -1;
-    const ids = officePropsInRoom(this.grid, deco.layout.props, room).map((prop) => prop.id);
+    const ids = officePropsInRoom(this.grid, this.pickable(deco.layout.props), room).map((prop) => prop.id);
     const where = room >= 0 ? roomName(deco, room) : '사무실';
     this.shape = null;
     this.pick(ids, ids.length ? `골랐어요: ${where}의 가구 ${ids.length}개.${ids.length > 1 ? ` ${GROUP_HINT}` : ''}` : `${where}에는 고를 가구가 없어요.`, { place: '', rot: 0, tint: undefined });
@@ -1274,7 +1284,7 @@ export class OfficeDecoStore {
       this.commit(officeDecoAdd(deco, placement.parts).deco, { message: `놓았어요: ${placeName(edit.place)}. 계속 놓거나 Esc로 그만둡니다.` });
       return false;
     }
-    const add = !!mods.add, hit = officePickProp(deco.layout.props, point.x, point.z);
+    const add = !!mods.add, hit = officePickProp(this.pickable(deco.layout.props), point.x, point.z);
     // 바닥에 깔린 것(러그 · 바닥 그림)은 넓어서, 그 위의 가구들을 네모로 고르려면 그 위에서 끌기 시작할 수밖에 없다:
     // 깔린 것 위에서는 '끌면 고르기 네모, 누르기만 하면 그것을 고른다'. 이미 고른 깔린 것은 다른 가구처럼 끌어 옮긴다.
     // Shift 도 같다: 끌면 네모 안의 것을 고른 것에 더하고, 누르기만 하면(뗄 때) 그 깔린 것을 더한다 — Shift 일 때만 네모가
@@ -1282,7 +1292,7 @@ export class OfficeDecoStore {
     const laid = !!hit && officeFurniture(hit.kind)?.solid === null && !this.picks.includes(hit.id);
     if (!hit || laid) {
       // 빈 바닥: 고르기 네모를 시작한다. 고른 것은 예전처럼 누르는 순간 놓는다(Shift 면 그대로 두고 네모 안의 것을 더한다).
-      const under = laid ? deco.layout.props.filter((prop) => {
+      const under = laid ? this.pickable(deco.layout.props).filter((prop) => {
         if (officeFurniture(prop.kind)?.solid !== null) return false;
         const rect = officePropRect(prop);
         return !!rect && point.x >= rect.x0 && point.x <= rect.x1 && point.z >= rect.z0 && point.z <= rect.z1;
@@ -1464,7 +1474,7 @@ export class OfficeDecoStore {
    * 걸친 것을 모두 고른다.
    */
   private bandInside(band: Band, box: OfficeSolid): string[] {
-    const inside = officePropsInBox(this.state.deco.layout.props, box), under = band.under;
+    const inside = officePropsInBox(this.pickable(this.state.deco.layout.props), box), under = band.under;
     if (!under || under.length === 0) return inside.map((prop) => prop.id);
     return inside.filter((prop) => {
       if (!under.includes(prop.id)) return true;

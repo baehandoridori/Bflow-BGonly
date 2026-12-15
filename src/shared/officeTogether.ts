@@ -81,6 +81,8 @@ export interface OfficeSyncHave {
   stickies?: Record<string, string>;
   /** 참이면 밖에 나가 있는 물건의 목록이 온다(작아서 늘 전부). */
   loose?: true;
+  /** 가진 손님 그림 묶음의 번호(사람 → 번호, v1.164.0). 낙서와 같은 규칙이다. 옛 서버는 이 칸을 보지 않는다. */
+  deco?: Record<string, number>;
 }
 /** 봉투만 검사한 답. 안의 배치 · 책상 · 캐릭터는 unknown 이고, 쓰는 쪽이 낱장마다 검사해 어긋난 것만 버린다. */
 export interface OfficeSyncAnswer {
@@ -99,6 +101,50 @@ export interface OfficeSyncAnswer {
   doodles?: { now: Record<string, number>; changed: Record<string, OfficeDoodleSent> } | null;
   stickies?: { now: Record<string, string>; changed: Record<string, OfficeSticky[]> } | null;
   loose?: OfficeLooseRow[] | null;
+  /** 손님 그림 묶음(v1.164.0). null 이면 서버에 아직 그 자리가 없다(2026-12-18-office-guest-art.sql 앞) — 손님의 꾸미기를 보이지 않는다. */
+  deco?: { now: Record<string, number>; changed: Record<string, OfficeGuestDecoSent> } | null;
+}
+
+// ─── 손님 그림 묶음(v1.164.0) ───
+
+/** 한 사람이 만들 수 있는 그림의 수. 서버 글(2026-12-18-office-guest-art.sql 의 office_deco_clean)과 같다(테스트가 견준다). */
+export const OFFICE_GUEST_ARTS_MAX = 6;
+/** 한 사람이 놓을 수 있는 것의 수. 서버 글과 같다. */
+export const OFFICE_GUEST_ITEMS_MAX = 12;
+/** 놓은 것 하나. 이름과 단위는 배치의 가구(officeLayout.ts 의 OfficeProp)와 같고, art 는 그 사람 묶음의 그림 id 다. */
+export interface OfficeGuestItem { id: string; art: string; x: number; z: number; rot: 0 | 1 | 2 | 3 }
+/**
+ * 한 사람의 묶음. arts 의 한 장은 그림 파일의 그림 한 장과 같은 모양({ id, data, side?, back? })이다 — 낱장의 검사는 쓰는 쪽이 officeArt.ts 의
+ * 그림 읽기로 한다(src/shared 끼리는 서로 가져오지 않는다).
+ */
+export interface OfficeGuestDeco { arts: unknown[]; items: OfficeGuestItem[] }
+/** 맞추기에 실려 오는 한 사람의 것. null 이면 다 치운 것이다. */
+export type OfficeGuestDecoSent = OfficeGuestDeco | null;
+
+const GUEST_ITEM_ID = /^[A-Za-z0-9_-]{1,48}$/;
+/** 놓은 것 하나를 읽는다(서버와 같은 검사). 어긋나면 null. */
+export function readOfficeGuestItem(value: unknown): OfficeGuestItem | null {
+  if (!isRecord(value)) return null;
+  const { id, art, x, z, rot } = value;
+  if (typeof id !== 'string' || !GUEST_ITEM_ID.test(id) || typeof art !== 'string' || !isNumber(x) || !isNumber(z) || Math.abs(x) > 1088 || Math.abs(z) > 1088) return null;
+  if (rot !== 0 && rot !== 1 && rot !== 2 && rot !== 3) return null;
+  return { id, art, x, z, rot };
+}
+/** 한 사람의 묶음의 봉투를 읽는다(낱장의 그림은 그대로 둔다). null 은 다 치운 것, undefined 는 읽을 수 없는 것이다. */
+export function readOfficeGuestDeco(value: unknown): OfficeGuestDecoSent | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !Array.isArray(value.arts) || !Array.isArray(value.items)) return undefined;
+  const items = value.items.map(readOfficeGuestItem);
+  if (value.arts.length > OFFICE_GUEST_ARTS_MAX || items.length > OFFICE_GUEST_ITEMS_MAX || items.some((item) => item === null)) return undefined;
+  return { arts: [...value.arts], items: items as OfficeGuestItem[] };
+}
+/** sync 의 deco 칸. 낙서와 같은 규칙이다(읽을 수 없는 사람만 뺀다). */
+export function readOfficeGuestDecos(value: unknown): NonNullable<OfficeSyncAnswer['deco']> | null {
+  const read = readChanged(value, (one) => (isCount(one) ? one : null), (one) => {
+    const deco = readOfficeGuestDeco(one);
+    return deco === undefined ? null : { deco };
+  });
+  return read && { now: read.now, changed: Object.fromEntries(Object.entries(read.changed).map(([id, { deco }]) => [id, deco])) };
 }
 
 /**
@@ -119,6 +165,8 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
     doodles: readOfficeDoodles(value.doodles),
     stickies: readOfficeStickies(value.stickies),
     loose: readOfficeLoose(value.loose),
+    // 손님 그림 묶음(v1.164.0)은 물은 앱의 답에만 온다: 없으면 칸을 두지 않는다(읽은 값의 모양이 v1.163.0 과 같게).
+    ...(value.deco === undefined ? {} : { deco: readOfficeGuestDecos(value.deco) }),
   };
 }
 

@@ -16,7 +16,7 @@ import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, of
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import { officeDeskArtKind } from '../domain/officeDeskTop.ts';
-import { officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropOption, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
+import { officeArtOfKey, officeFurniture, officeFurnitureInk, officeFurnitureRaise, officePropOption, officePropSize, officePropTint } from '../domain/officeFurniture.ts';
 import {
   officeBasinPixels, officeCabinetPixels, officeCoffeePixels, officeCounterPixels, officeDrawerPixels, officeFridgePixels, officeMicrowavePixels, officeMirrorPixels,
   officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
@@ -158,14 +158,12 @@ export class OfficeFurnitureKit {
 
   /**
    * 직접 그린 그림을 받는다. 처음이면 텍스처와 재질을 만들고, 이미 있으면 그 텍스처에 다시 담는다(놓아 둔 것이 함께 바뀐다).
-   * 크기가 id 에 적힌 규격과 정확히 같을 때만 받는다.
-   */
-  /**
+   * 크기가 id 에 적힌 규격과 정확히 같을 때만 받는다. id 는 열쇠다 — 손님이 그린 그림은 `<사람>/<그림 id>`(officeGuestArtKey)라 사무실의 그림과 겹치지 않는다.
    * faces: 세운 그림의 옆면 · 뒷면(v1.164.0). 주지 않으면 앞면만 있는 그림이다(예전 그대로). 크기가 앞면과 다른 면은 없는 것으로 본다.
    * 그린 면이 생기거나 없어지면 놓아 둔 것의 재질을 다시 골라야 한다 — 장면이 artFaceSet 을 견주어 relayArt 를 부른다.
    */
   setArt(id: string, pixels: OfficePixels, faces?: OfficeArtFacesGiven): boolean {
-    const shape = officeArtShape(id);
+    const shape = officeArtShape(officeArtOfKey(id));
     if (!shape || pixels.w !== shape.w || pixels.h !== shape.h) return false;
     let held = this.arts.get(id);
     if (held) { if (!writeOfficePixelTexture(held.texture, pixels)) return false; } else {

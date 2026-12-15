@@ -24,7 +24,7 @@ export type TogetherStep =
   | {
     what: string;
     call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'doodle_save' | 'sticky_add' | 'sticky_remove' | 'loose_set' | 'chat_send' | 'chat_read'
-      | 'sticky_add_at' | 'sticky_move';
+      | 'sticky_add_at' | 'sticky_move' | 'deco_save';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -303,6 +303,97 @@ export function stickyPlaceCases(people: TogetherPeople): TogetherChapter[] {
       go('sticky_remove', '받은 사람이 뗀다', 'bob', [id[2]], { signals: ['scene'] }), move('뗀 쪽지는 옮기지 못한다', 'alice', [id[2], 0.5, 0.5, 1], { fails: GONE }),
       { what: '열나흘', wait: 14 * DAY },
       move('열나흘이 지난 것도 떨어진 것이다', 'bob', [id[0], 0.1, 0.1, 1], { fails: GONE }),
+    ],
+  }];
+}
+
+/** 세운 그림의 옆면 · 뒷면처럼 앞면과 같은 길이의 글. */
+export const togetherFace = (id: string, letter: string) => togetherArt(id, letter).data;
+
+/**
+ * 손님 그림 묶음과 세운 그림의 옆면 · 뒷면(DEVLOG/migrations/2026-12-18-office-guest-art.sql)의 장 둘. 아무것도 없는 서버에서 시작하고, 둘째 장은 첫 장에 이어 돈다.
+ * deco_save 의 인자는 [누구의, 본 번호, 묶음] 이고 답은 {"version": n} 이다.
+ * 옆면 · 뒷면: 원소에 칸이 있으면 그 값(null 은 비움), 칸이 없으면(옛 앱) 앞면이 그대로일 때만 남긴다. 바닥 그림은 null 만 받는다.
+ * 앞면이 같아도 옆면 · 뒷면이 달라지면 번호가 오르고 신호가 간다 — 셋 다 같으면 아무것도 쓰지 않는다.
+ */
+export function guestArtCases(people: TogetherPeople): TogetherChapter[] {
+  const { alice, bob, admin } = people;
+  type Call = Extract<TogetherStep, { call: string }>;
+  const go = (call: Call['call'], what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = {}): TogetherStep => ({ what, call, who, args: () => args, ...rest });
+  const stand = togetherArt('art-s11-1', 'A'), flat = togetherArt('art-f21-2', 'B');
+  const item = (id: string, art: string, x: number, z: number, rot = 0) => ({ id, art, x, z, rot });
+  const deco = { arts: [{ ...stand, side: togetherFace('art-s11-1', 'C') }, flat], items: [item('g-1', 'art-s11-1', 2.5, 3), item('g-2', 'art-f21-2', 4, 1, 1)] };
+  const version = (n: number) => (a: any) => assert.deepEqual(a, { version: n });
+  const BAD = refused('저장할 그림의 모양이 올바르지 않아요.'), NOT_MINE = refused('내가 놓은 그림만 고칠 수 있어요.');
+  const with_ = (patch: (copy: any) => void) => { const copy = structuredClone(deco); patch(copy); return copy; };
+  const save = (expected: number, arts: unknown[]) => [{ expected, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts, drop: [] }];
+  const piece = (a: any, id: string) => a.arts.changed.find((one: any) => one.id === id);
+  return [{
+    title: '손님 그림: 명단의 사람은 자기 묶음만 · 사무실의 주인은 남의 것도 치우고 · 번호가 어긋나면 PT409 · 같은 것은 쓰지 않으며 · 묻는 앱에만 실린다',
+    steps: [
+      go('scene_save', '배치를 올린다', 'owner', save(0, []), { signals: ['access'] }),
+      go('viewer_set', '앨리스를 고른다', 'owner', [alice.id, true], { signals: ['access'] }), go('viewer_set', '밥을 고른다', 'owner', [bob.id, true], { signals: ['access'] }),
+      go('deco_save', '앨리스가 자기 묶음을 저장한다', 'alice', [alice.id, 0, deco], { signals: ['scene'], see: version(1) }),
+      go('deco_save', '같은 것을 다시: 쓰지 않는다(본 번호가 옛것이어도)', 'alice', [alice.id, 0, deco], { see: version(1) }),
+      go('deco_save', '모르는 칸은 버리고 null 은 없는 면이다 — 그래서 같은 것이다', 'alice', [alice.id, 1, { ...deco, junk: 1, arts: deco.arts.map((art) => ({ ...art, back: null, more: 'x' })) }], { see: version(1) }),
+      go('deco_save', '밥은 앨리스의 것을 고치지 못한다', 'bob', [alice.id, 1, null], { fails: NOT_MINE }),
+      go('deco_save', '옛 번호는 PT409', 'alice', [alice.id, 0, null], { fails: CONFLICT }),
+      go('deco_save', '앞면은 그대로 옆면만 고친다: 번호가 오르고 신호가 간다', 'alice', [alice.id, 1, with_((c) => { c.arts[0].side = togetherFace('art-s11-1', 'D'); })], { signals: ['scene'], see: version(2) }),
+      go('deco_save', '옆면을 되돌린다(바닥 그림의 옆면 · 뒷면은 null — 없음)', 'alice', [alice.id, 2, with_((c) => { c.arts[1].side = null; c.arts[1].back = null; })], { signals: ['scene'], see: version(3) }),
+      ...([
+        ['그림 7장', with_((c) => { c.arts = Array.from({ length: 7 }, (_, n) => togetherArt(`art-s11-${n + 1}`, 'A')); c.items = []; })],
+        ['놓은 것 13개', with_((c) => { c.items = Array.from({ length: 13 }, (_, n) => item(`g-${n}`, 'art-s11-1', n, 0)); })],
+        ['그림의 길이가 칸 수와 다르다', with_((c) => { c.arts[0].data = c.arts[0].data.slice(1); })],
+        ['바닥 그림에 옆면', with_((c) => { c.arts[1].side = togetherFace('art-f21-2', 'C'); })],
+        ['옆면의 길이가 앞면과 다르다', with_((c) => { c.arts[0].side = c.arts[0].side.slice(4); })],
+        ['뒷면이 글이 아니다', with_((c) => { c.arts[0].back = 7; })],
+        ['같은 그림이 둘', with_((c) => { c.arts.push(stand); })],
+        ['묶음에 없는 그림을 놓았다', with_((c) => { c.items[0].art = 'art-s11-9'; })],
+        ['돌린 횟수가 4', with_((c) => { c.items[0].rot = 4; })],
+        ['자리가 숫자가 아니다', with_((c) => { c.items[0].x = '1'; })],
+        ['놓은 것의 이름이 겹친다', with_((c) => { c.items[1].id = 'g-1'; })],
+        ['놓은 것의 칸이 없다', with_((c) => { delete c.items; })],
+        ['묶음이 배열이다', []],
+      ] as [string, unknown][]).map(([what, value]) => go('deco_save', `모양: ${what}`, 'alice', [alice.id, 3, value], { fails: BAD })),
+      go('deco_save', '번호가 틀렸다', 'alice', [alice.id, -1, null], { fails: BAD }),
+      go('deco_save', '틀린 토큰', 'stranger', [alice.id, 3, null], { fails: { code: '42501', says: '' } }),
+      go('deco_save', '명단 밖의 관리자', 'admin', [admin.id, 0, deco], { fails: DENIED }),
+      go('deco_save', '주인도 명단 밖의 사람 것은 못 적는다', 'owner', [admin.id, 0, deco], { fails: refused('고를 사람이 올바르지 않아요.') }),
+      go('deco_save', '저장한 적 없는 밥이 치운다: 쓸 것이 없다', 'bob', [bob.id, 0, null], { see: version(0) }),
+      go('sync', '묻는 앱에는 묶음이 온다', 'bob', [{ deco: {} }], { see: (a) => assert.deepEqual(a.deco, { now: { [alice.id]: 3 }, changed: { [alice.id]: deco } }) }),
+      go('sync', '번호가 같으면 본문은 오지 않는다', 'bob', [{ deco: { [alice.id]: 3 } }], { see: (a) => assert.deepEqual(a.deco, { now: { [alice.id]: 3 }, changed: {} }) }),
+      go('sync', '묻지 않은 앱(v1.163.0)의 답에는 그 칸이 아예 없다', 'bob', [{}], { see: (a) => assert.equal('deco' in a, false) }),
+      go('deco_save', '사무실의 주인이 앨리스의 것을 치운다', 'owner', [alice.id, 3, null], { signals: ['scene'], see: version(4) }),
+      go('sync', '치운 것은 null 로 온다', 'alice', [{ deco: { [alice.id]: 3 } }], { see: (a) => assert.deepEqual(a.deco, { now: { [alice.id]: 4 }, changed: { [alice.id]: null } }) }),
+      go('deco_save', '빈 묶음도 묶음이다', 'alice', [alice.id, 4, { arts: [], items: [] }], { signals: ['scene'], see: version(5) }),
+      go('viewer_set', '밥을 뺀다', 'owner', [bob.id, false], { signals: ['access'] }),
+      go('deco_save', '빠진 밥은 못 적는다', 'bob', [bob.id, 0, deco], { fails: DENIED }),
+      go('viewer_set', '앨리스를 뺀다', 'owner', [alice.id, false], { signals: ['access'] }),
+      go('sync', '명단에서 빠진 사람의 것은 싣지 않는다', 'owner', [{ deco: {} }], { see: (a) => assert.deepEqual(a.deco, { now: {}, changed: {} }) }),
+      go('viewer_set', '앨리스를 다시 고른다', 'owner', [alice.id, true], { signals: ['access'] }),
+    ],
+  }, {
+    title: '세운 그림의 옆면 · 뒷면: 받아 적고 · 옛 앱이 앞면을 그대로 보내면 남고 · 앞면을 고치면 비우며 · 옆면만 고쳐도 번호가 오르고 · 없는 그림의 답은 앞 글과 같다',
+    steps: [
+      go('scene_save', '세운 그림에 옆면 · 뒷면', 'owner', save(1, [{ ...stand, side: togetherFace(stand.id, 'S'), back: togetherFace(stand.id, 'K') }, flat]), { signals: ['scene'], see: (a) => assert.equal(a.version, 2) }),
+      go('sync', '맞추기의 그림에 실린다(없는 그림은 id · data 뿐)', 'alice', [{}], {
+        see: (a) => assert.deepEqual([piece(a, stand.id), piece(a, flat.id)], [{ ...stand, side: togetherFace(stand.id, 'S'), back: togetherFace(stand.id, 'K') }, flat]),
+      }),
+      go('scene_save', '옛 앱이 앞면 그대로 보낸다: 그대로(번호 · 신호 없음)', 'owner', save(2, [stand]), { see: (a) => assert.equal(a.version, 2) }),
+      go('scene_save', '새 앱이 옆면만 비운다(null)', 'owner', save(2, [{ ...stand, side: null, back: togetherFace(stand.id, 'K') }]), { signals: ['scene'], see: (a) => assert.equal(a.version, 3) }),
+      go('sync', '뒷면만 남았다', 'alice', [{}], { see: (a) => assert.deepEqual(piece(a, stand.id), { ...stand, back: togetherFace(stand.id, 'K') }) }),
+      go('scene_save', '옛 앱이 앞면을 고친다: 옆면 · 뒷면이 비워진다', 'owner', save(3, [togetherArt(stand.id, 'Z')]), { signals: ['scene'], see: (a) => assert.equal(a.version, 4) }),
+      go('sync', '앞면뿐이다', 'alice', [{}], { see: (a) => assert.deepEqual(piece(a, stand.id), togetherArt(stand.id, 'Z')) }),
+      go('scene_save', '새 앱이 없는 면을 null 로 싣는다: 셋 다 같아 그대로(번호 · 신호 없음)', 'owner', save(4, [{ ...togetherArt(stand.id, 'Z'), side: null, back: null }, { ...flat, side: null, back: null }]), {
+        see: (a) => { assert.equal(a.version, 4); assert.equal(a.arts[stand.id], 4); },
+      }),
+      go('scene_save', '앞면은 그대로 옆면만 그린다: 그 그림의 번호가 오르고 신호가 간다', 'owner', save(4, [{ ...togetherArt(stand.id, 'Z'), side: togetherFace(stand.id, 'S'), back: null }]), {
+        signals: ['scene'], see: (a) => { assert.equal(a.version, 5); assert.equal(a.arts[stand.id], 5); },
+      }),
+      go('sync', '옆면이 실린다(뒷면은 없다)', 'alice', [{}], { see: (a) => assert.deepEqual(piece(a, stand.id), { ...togetherArt(stand.id, 'Z'), side: togetherFace(stand.id, 'S') }) }),
+      go('scene_save', '바닥 그림에는 옆면이 없다', 'owner', save(5, [{ ...flat, side: togetherFace(flat.id, 'S') }]), { fails: BAD_ART }),
+      go('scene_save', '옆면의 길이가 앞면과 다르다', 'owner', save(5, [{ ...stand, back: togetherFace('art-s21-1', 'S') }]), { fails: BAD_ART }),
+      go('scene_save', '옆면이 글도 null 도 아니다', 'owner', save(5, [{ ...togetherArt(stand.id, 'Z'), side: 7 }]), { fails: BAD_ART }),
     ],
   }];
 }
