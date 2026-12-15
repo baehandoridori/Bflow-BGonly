@@ -19,6 +19,7 @@
 --   **앞의 두 파일 가운데 하나라도 다시 실행하면 이 파일도 다시 실행한다**(맞추기가 칸 셋이 없는 것으로 되돌아간다. 표에 든 것은 남는다).
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 이 글이 없는 서버에서 세 기능을 아예 보이지 않는다.
 -- 확인: DEVLOG/verification/2026-12-16-office-desk-fun-smoke.sql · 되돌리기: DEVLOG/verification/2026-12-16-office-desk-fun-rollback.sql
+-- 운영 적용: 2026-12-15, 20261215012245(office_desk_fun) — 이 글 그대로(설명 줄 포함). 예행(이 글 + 확인 글 한 묶음)과 적용 뒤 확인 글 모두 'OFFICE DESK FUN SMOKE OK'.
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';

@@ -22,12 +22,12 @@ const hansol = () => JSON.parse(readFileSync(new URL('./fixtures/office/layout-s
 // art file — the things drawn for the desk: it keeps them, the three versions before it drop them (`before1157` below).
 const releasedReads = assertReleasedReadLayoutByVersion;
 
-test('the frozen readers are the four layout versions and the three art versions that are out', () => {
+test('the frozen readers are the four layout versions and the four art versions that are out', () => {
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0', '1.157.0']);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0', '1.161.0']);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0', '1.161.0', '1.162.0']);
   // which of them know the fields of 1.157.0: that version and the ones after it
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => officeReleasedBefore1157(reader.version)), [true, true, true, false]);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false, false]);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false, false, false]);
   assert.deepEqual(releasedReads(firstSaved()).map(({ version, old, before1157 }) => [version, old, before1157]), [
     ['1.154.0', true, true], ['1.155.0', true, true], ['1.156.0', false, true], ['1.157.0', false, false],
   ]);
