@@ -141,6 +141,8 @@ export function deskFineCases(people: TogetherPeople): TogetherChapter[] {
 
 /** 한 글자로 채운 낙서(128×72점 16색의 글 13,308자). */
 export const togetherDoodle = (letter: string) => letter.repeat(13_308);
+/** 한 글자로 채운 또렷한 판(256×144점의 글 50,172자 — DEVLOG/migrations/2026-12-17-office-doodle-fine.sql). */
+export const togetherDoodleFine = (letter: string) => letter.repeat(50_172);
 
 /**
  * 책상에서 놀기(DEVLOG/migrations/2026-12-16-office-desk-fun.sql): 낙서 · 쪽지 · 나가 있는 물건. 앞 표와 따로, 빈 서버에서 첫 장부터 차례로 돈다.

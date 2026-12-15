@@ -1119,8 +1119,10 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeMeSave?: (part: 'desk' | 'avatar', value: unknown, as: string) => Promise<OfficeAnswer<{ version: number }>>;
   /** 이름 앞에 붙는 칭호를 정하거나(title) 뗀다(null). 자기 것은 자기가, 남의 것은 주인만. 답은 칭호 전부(계정 → 칭호)다. 옛 서버면 not-ready. */
   officeTitleSet?: (userId: string, title: import('../shared/officeTogether').OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, import('../shared/officeTogether').OfficeTitle>>>;
-  /** 누군가(owner)의 모니터에 낙서를 건다. data 는 officeDoodlePack 의 글이고 null 이면 지운다. expected 는 본 번호(없으면 0). 아래 넷도 옛 서버면 not-ready. */
+  /** 누군가(owner)의 모니터에 낙서를 건다. data 는 officeDoodlePack 의 글이고 null 이면 지운다. expected 는 본 번호(없으면 0). 아래 넷도 옛 서버면 not-ready. 서버는 또렷한 판을 비운다. */
   officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  /** 또렷한 판(fine — officeDoodleFinePack, v1.163.0)과 함께 건다. 같은 길이다. 이것이 없는 실행 파일에서는 위의 것으로 data 만 건다. */
+  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   /** 누군가의 책상에 쪽지 한 장을 붙인다. id 는 화면이 만든 번호(UUID). */
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;

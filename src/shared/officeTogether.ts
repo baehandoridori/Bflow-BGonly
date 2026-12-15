@@ -242,10 +242,13 @@ export function readOfficeTitles(value: unknown): Record<string, OfficeTitle> | 
 
 // ─── 낙서 · 쪽지 · 밖에 나가 있는 물건(v1.162.0) ───
 
-/** 낙서 한 장의 본문. by 는 마지막에 그린(지운) 사람. data 는 officeArt.ts 의 officeDoodlePack 이 적은 글이고, null 이면 지운 것이다. */
-export interface OfficeDoodleSent { by: string; at: string; data: string | null }
+/**
+ * 낙서 한 장의 본문. by 는 마지막에 그린(지운) 사람. data 는 officeArt.ts 의 officeDoodlePack 이 적은 글(128 × 72)이고, null 이면 지운 것이다.
+ * fine 은 또렷한 판(256 × 144, officeDoodleFinePack — v1.163.0)이다. 옛 앱이 그린 것 · 지운 것 · 그 서버 글 앞의 서버에는 없다(칸이 없다).
+ */
+export interface OfficeDoodleSent { by: string; at: string; data: string | null; fine?: string }
 /** 쪽지 한 장. by 는 붙인 사람(계정 id). 색의 이름은 officeNotes.ts 의 OFFICE_NOTE_COLORS 다(모르는 색은 쓰는 쪽이 첫 색으로 그린다). */
-export interface OfficeSticky { id: string; by: string; text: string; color: string; at: string }
+export interface OfficeSticky { id: string; by: string; text: string; color: string; at: string; x?: number; y?: number; size?: number }
 /** 쪽지의 글자 수(이모지도 한 자) · 한 책상의 장수 · 남의 책상에 한 사람이 붙이는 장수 · 저절로 떨어지는 날수. 서버의 검사와 같다. */
 export const OFFICE_STICKY = { text: 80, desk: 6, each: 2, days: 14 } as const;
 /** 밖에 나가 있는 물건 하나: 물건의 이름 넷(주인 · 종류 · 적힌 x · 적힌 z — officeDeed.ts 의 OfficeThingKey)과 바닥의 자리. 오늘 것만 온다. */
@@ -269,8 +272,10 @@ export function readOfficeSticky(value: unknown): OfficeSticky | null {
 export function readOfficeDoodles(value: unknown): NonNullable<OfficeSyncAnswer['doodles']> | null {
   return readChanged(value, (one) => (isCount(one) ? one : null), (one): OfficeDoodleSent | null => {
     if (!isRecord(one)) return null;
-    const { by, at, data } = one;
-    return typeof by === 'string' && typeof at === 'string' && (data === null || typeof data === 'string') ? { by, at, data: data as string | null } : null;
+    const { by, at, data, fine } = one;
+    if (typeof by !== 'string' || typeof at !== 'string' || !(data === null || typeof data === 'string')) return null;
+    // fine 은 글일 때만 싣는다(서버의 null · 없는 칸은 같다). 모양은 푸는 쪽이 본다 — 틀리면 data 로 그린다.
+    return typeof fine === 'string' && typeof data === 'string' ? { by, at, data, fine } : { by, at, data: data as string | null };
   });
 }
 

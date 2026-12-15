@@ -9,8 +9,35 @@ import { officeDoodleBlank, officeDoodleCopy } from './officeDoodle.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
 
-/** 책상 하나에 걸린 것: 낙서(열쇠가 같으면 같은 그림이다)와, 붙은 쪽지들의 색(차례대로). 무대와 장면이 함께 본다. */
-export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels } | null; papers: readonly string[] }
+/**
+ * 쪽지 한 장이 무대에 서는 모양: 색과, 붙인 자리(x · y — 모니터 화면 안 쪽지 가운데, 왼쪽 위 0,0 · 오른쪽 아래 1,1)와 크기 배율(size).
+ * 자리가 없으면(옛 앱이 붙인 것) 예전처럼 화면 위 테두리에 차례로 선다. shared/officeTogether.ts 의 OfficeSticky 의 같은 칸이다.
+ */
+export interface OfficeDeskPaper { color: string; x?: number; y?: number; size?: number }
+/** 책상 하나에 걸린 것: 낙서(열쇠가 같으면 같은 그림이다)와, 붙은 쪽지들(차례대로). 무대와 장면이 함께 본다. */
+export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels } | null; papers: readonly OfficeDeskPaper[] }
+
+/**
+ * 모니터 화면(16:9 의 낙서 자리) 위 쪽지 한 장(크기 1)의 한 변 — 그 화면 폭에 대한 비율. 무대의 모니터 하나 · 둘(낙서 폭 0.82칸)에서
+ * 0.133칸으로, 자리가 없는 쪽지(0.13칸)와 거의 같다. 내 자리 화면도 이 비율로 그리면 무대와 같은 크기로 보인다.
+ */
+export const OFFICE_SCREEN_PAPER = 0.1625;
+/** 쪽지의 크기 배율이 들 수 있는 폭(shared/officeTogether.ts 의 약속: 0.6~2, 없으면 1). */
+export const OFFICE_PAPER_SIZE = { min: 0.6, max: 2 } as const;
+
+/** 쪽지가 붙은 자리(x · y 가 둘 다 0~1 의 수)면 그 자리와 크기(0.6~2 로 맞춘다), 아니면 null(차례대로 선다). */
+export function officeDeskPaperPlace(paper: OfficeDeskPaper): { x: number; y: number; size: number } | null {
+  const { x, y, size } = paper, unit = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+  if (!unit(x) || !unit(y)) return null;
+  const scale = typeof size === 'number' && Number.isFinite(size) ? Math.min(OFFICE_PAPER_SIZE.max, Math.max(OFFICE_PAPER_SIZE.min, size)) : 1;
+  return { x, y, size: scale };
+}
+/** 쪽지 한 장의 모양을 글 하나로(같은지 견주는 데 쓴다). */
+export const officeDeskPaperMark = (paper: OfficeDeskPaper): string => {
+  const place = officeDeskPaperPlace(paper);
+  return place ? `${paper.color}@${place.x},${place.y},${place.size}` : paper.color;
+};
+const samePapers = (a: readonly OfficeDeskPaper[], b: readonly OfficeDeskPaper[]) => a.length === b.length && a.every((one, at) => officeDeskPaperMark(one) === officeDeskPaperMark(b[at]));
 
 /**
  * 책상 위의 물건 하나(창의 '책상 위 물건'과 내 책상 패널이 보인다). id 는 물건의 이름(shared/officeDeed.ts 의 OfficeThingKey)을 '|' 로
@@ -18,7 +45,7 @@ export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels } 
  */
 export interface OfficeDeskThing { id: string; index: number; kind: string; name: string; out: string }
 
-/** 꺼진 화면의 색: 낙서의 빈 점, 휴가로 꺼진 모니터, 창의 그림판 바탕. */
+/** 꺼진 화면의 색: 휴가로 꺼진 모니터. 낙서의 빈 점은 흰 화면이다(v1.163.0 — domain/officeDoodle.ts 의 OFFICE_DOODLE_PAPER). */
 export const OFFICE_SCREEN_DARK = '#141824';
 /** F 가 닿는 남의 책상: 책상의 가장자리까지(칸). 물건에 손이 닿는 거리(OFFICE_THINGS.reach)와 같다 — 반 칸에 걸친 책상은 곁의 칸 가운데가 꼭 한 칸이라, 더 짧으면 바닥을 눌러 곁에 가도 닿지 않는다. */
 export const OFFICE_SPOT_REACH = 1.1;
@@ -34,7 +61,9 @@ export function officeSpotMap(doodles: Doodles | null, stickies: Stickies | null
   if (!doodles && !stickies) return null;
   const next = new Map<string, OfficeDeskSpot>();
   for (const person of new Set([...(doodles?.keys() ?? []), ...(stickies?.keys() ?? [])])) {
-    const doodle = doodles?.get(person), papers = (stickies?.get(person) ?? []).map(({ color }) => color), was = before?.get(person);
+    // 자리 · 크기는 있을 때만 옮긴다(옛 앱이 붙인 것에는 없다 — 그러면 예전처럼 선다).
+    const doodle = doodles?.get(person), was = before?.get(person);
+    const papers = (stickies?.get(person) ?? []).map(({ color, x, y, size }): OfficeDeskPaper => ({ color, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}), ...(size !== undefined ? { size } : {}) }));
     if (!doodle?.pixels && papers.length === 0) continue;
     let hung = was?.doodle ?? null;
     if (!doodle?.pixels) hung = null;
@@ -44,7 +73,7 @@ export function officeSpotMap(doodles: Doodles | null, stickies: Stickies | null
       if (hung?.key === key) key += '+';
       hung = { key, pixels: doodle.pixels };
     }
-    next.set(person, was && was.doodle === hung && was.papers.join() === papers.join() ? was : { doodle: hung, papers });
+    next.set(person, was && was.doodle === hung && samePapers(was.papers, papers) ? was : { doodle: hung, papers });
   }
   return before && before.size === next.size && [...next].every(([person, spot]) => before.get(person) === spot) ? before : next;
 }

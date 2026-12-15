@@ -26,12 +26,15 @@ import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeShade } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
 import {
-  OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, writeOfficeFineTexture,
+  OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, officeInkTexture, writeOfficeFineTexture,
 } from './officeDeskFine.ts';
 import type { OfficeFineView } from './officeDeskFine.ts';
 import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 interface Disposable { dispose(): void }
+
+/** 종이 위의 그림(picture 의 paper)이 쓰는 밉맵의 끝: 한 장짜리라 옆 그림이 섞일 일이 없다 — 256점 판을 멀리서 16점까지 줄여 본다. */
+const INK_DEEP = 4;
 
 /** 면 하나를 칠하는 것: 색('#rrggbb') 또는 이름 붙은 도트 그림. */
 export type OfficeFace = string | { key: string; paint: () => OfficePixels };
@@ -248,13 +251,16 @@ export class OfficeFurnitureKit {
     this.fine(parent, held.geometry, held.material, x, y, z);
   }
 
-  /** 또렷한 그림 한 장을 (x, y, z) 에 앞(+z)을 보게 세운다(가운데가 그 자리). key 가 같으면 같은 그림이다. 빈 점은 미리 채워서 준다 — 이 재질은 투명도를 보지 않는다. */
-  picture(parent: Group, key: string, pixels: () => OfficePixels, x: number, y: number, z: number, w: number, h: number): void {
+  /**
+   * 또렷한 그림 한 장을 (x, y, z) 에 앞(+z)을 보게 세운다(가운데가 그 자리). key 가 같으면 같은 그림이다. 빈 점은 미리 채워서 준다 — 이 재질은
+   * 투명도를 보지 않는다. paper 를 주면 종이 위의 그림이다(모니터의 낙서 — officeInkTexture: 빈 점은 그 색이고, 멀리서도 선이 남는다).
+   */
+  picture(parent: Group, key: string, pixels: () => OfficePixels, x: number, y: number, z: number, w: number, h: number, paper?: string): void {
     this.used?.add(`picture:${key}`);
     let held = this.pictures.get(key);
     if (!held) {
-      const texture = this.parts.own(officeFineTexture(pixels()));
-      held = { texture, material: this.parts.own(officeDeskModelMaterial(texture, this.parts.fine)) };
+      const texture = this.parts.own(paper === undefined ? officeFineTexture(pixels()) : officeInkTexture(pixels(), paper));
+      held = { texture, material: this.parts.own(paper === undefined ? officeDeskModelMaterial(texture, this.parts.fine) : officeDeskModelMaterial(texture, this.parts.fine, INK_DEEP)) };
       this.pictures.set(key, held);
     }
     const size = `picture|${w}|${h}`;

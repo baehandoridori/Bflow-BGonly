@@ -16,7 +16,7 @@ import {
   readOfficeSyncFile, readOfficeTitles,
 } from '../shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
-import { OFFICE_DOODLE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
+import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
@@ -51,7 +51,8 @@ export interface OfficeTogetherPreviewOptions {
 
 interface ChatRow { id: number; clientId: string; userId: string; name: string; body: string; at: string }
 interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown }
-interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string }
+/** x · y · size 는 모니터 화면 위의 자리와 크기(v1.163.0 — shared/officeTogether.ts 의 OfficeSticky). 옛 앱이 붙인 것에는 없다. */
+interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string; x?: number; y?: number; size?: number }
 interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at: [x: number, z: number]; day: string }
 /** 서버의 표들을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
 interface Tables {
@@ -63,7 +64,8 @@ interface Tables {
   /** 칭호(표 office_titles). 이 칸이 생기기 전에 적힌 글에는 없다. */
   titles?: Record<string, OfficeTitle>;
   /** 낙서 · 쪽지 · 나가 있는 물건(표 office_doodles · office_stickies · office_loose). 이 칸들이 생기기 전에 적힌 글에는 없다. */
-  doodles?: Record<string, { version: number; data: string | null; by: string; at: string }>;
+  /** fine 은 또렷한 판(v1.163.0 — 서버 글 2026-12-17-office-doodle-fine.sql). 옛 앱이 그렸거나 지웠으면 없다. */
+  doodles?: Record<string, { version: number; data: string | null; by: string; at: string; fine?: string | null }>;
   stickies?: StickyRow[];
   loose?: LooseRow[];
 }
@@ -219,11 +221,12 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     const rows = ofPeople(tables.doodles ?? {}, people);
     return {
       now: Object.fromEntries(rows.map(([id, row]) => [id, row.version])),
-      changed: Object.fromEntries(rows.filter(([id, row]) => have[id] !== row.version).map(([id, { by, at, data }]) => [id, { by, at, data }])),
+      // 또렷한 판은 있을 때만 싣는다(서버와 같다 — 없는 낙서의 답은 예전과 글자 하나 다르지 않다).
+      changed: Object.fromEntries(rows.filter(([id, row]) => have[id] !== row.version).map(([id, { by, at, data, fine }]) => [id, { by, at, data, ...(fine ? { fine } : {}) }])),
     };
   }
   const freshSticky = (row: StickyRow) => Date.parse(row.at) > now() - OFFICE_STICKY.days * DAY;
-  const stickySent = ({ id, by, body, color, at }: StickyRow) => ({ id, by, text: body, color, at });
+  const stickySent = ({ id, by, body, color, at, x, y, size }: StickyRow) => ({ id, by, text: body, color, at, ...(x !== undefined && y !== undefined ? { x, y } : {}), ...(size !== undefined ? { size } : {}) });
   function stickiesPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
     const desks: Record<string, StickyRow[]> = {};
     for (const row of tables.stickies ?? []) if (freshSticky(row)) (desks[row.desk] ??= []).push(row);
@@ -350,16 +353,20 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       return { titles: titlesOf(tables) };
     }),
 
-    /** data 가 null 이면 지운다. 이미 그 내용이면 아무것도 쓰지 않는다. */
-    doodleSave: (me: string | null, id: unknown, expected: unknown, data: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
-      const caller = person(tables, me);
+    /**
+     * data 가 null 이면 지운다. fine 을 주지 않으면(undefined — 넷 인자의 함수, 옛 앱) data 만 걸고 또렷한 판을 비우며, data 가 이미 그대로면 아무것도
+     * 쓰지 않는다. fine 을 주면(다섯 인자의 함수) data · fine 이 둘 다 그대로일 때만 쓰지 않는다. 서버 글 2026-12-17-office-doodle-fine.sql 과 같다.
+     */
+    doodleSave: (me: string | null, id: unknown, expected: unknown, data: unknown, fine?: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me), five = fine !== undefined;
       if (typeof id !== 'string' || !isUser(id) || !canEnter(tables, id)) return refuse('사무실에 들어올 수 있는 사람의 모니터에만 그릴 수 있어요.');
       if (!isInteger(expected) || expected < 0 || !(data === null || (typeof data === 'string' && data.length === OFFICE_DOODLE_CHARS && /^[A-Za-z0-9+/]+$/.test(data)))) return refuse('저장할 낙서의 모양이 올바르지 않아요.');
-      const doodles = tables.doodles ??= {}, at = doodles[id];
-      if ((at?.data ?? null) === data) return { version: at?.version ?? 0, at: at?.at ?? null };
+      if (five && !(fine === null || (data !== null && typeof fine === 'string' && fine.length === OFFICE_DOODLE_FINE_CHARS && /^[A-Za-z0-9+/]+$/.test(fine)))) return refuse('저장할 낙서의 모양이 올바르지 않아요.');
+      const doodles = tables.doodles ??= {}, at = doodles[id], sharp = five ? fine as string | null : null;
+      if ((at?.data ?? null) === data && (!five || (at?.fine ?? null) === sharp)) return { version: at?.version ?? 0, at: at?.at ?? null };
       if ((at?.version ?? 0) !== expected) throw new Refusal('conflict', '그사이 다른 사람이 먼저 그렸어요.');
       if (data === null && ![id, at?.by, owner].includes(caller)) return refuse('낙서는 자리 주인과 그린 사람만 지울 수 있어요.');
-      const next = doodles[id] = { version: expected + 1, data, by: caller, at: new Date(now()).toISOString() };
+      const next = doodles[id] = { version: expected + 1, data, by: caller, at: new Date(now()).toISOString(), ...(sharp ? { fine: sharp } : {}) };
       signal('scene');
       return { version: next.version, at: next.at };
     }),
@@ -598,7 +605,7 @@ export interface OfficeTogetherBridgeOptions {
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
-  | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet'
+  | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
@@ -780,6 +787,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     if (value !== null && problem(value)) return false;
     return keepOther(name, value === null ? storage().getItem(name) : JSON.stringify(parse(value)));
   }
+  const doodleSaved = (saved: unknown) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null);
 
   const api: OfficeTogetherBridgeApi = {
     officeAccessGet: async (refreshNow) => {
@@ -806,8 +814,8 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeTitleSet: (userId, title, as) => through('titleSet', as, (me) => server.titleSet(me, userId, title?.text ?? null, title?.tone ?? null), (saved) => (isRecord(saved) ? readOfficeTitles(saved.titles) : null)),
-    officeDoodleSave: (owner, expected, data, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data),
-      (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null)),
+    officeDoodleSave: (owner, expected, data, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data), doodleSaved),
+    officeDoodleSaveFine: (owner, expected, data, fine, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data, fine), doodleSaved),
     officeStickyAdd: (owner, id, text, color, as) => through('stickyAdd', as, (me) => server.stickyAdd(me, owner, id, text, color), readOfficeSticky),
     officeStickyRemove: (id, as) => through('stickyRemove', as, (me) => server.stickyRemove(me, id), () => ({ id })),
     officeLooseSet: ([owner, kind, x, z], at, as) => through('looseSet', as, (me) => server.looseSet(me, owner, kind, x, z, at?.x ?? null, at?.z ?? null), () => ({ ok: true as const })),
