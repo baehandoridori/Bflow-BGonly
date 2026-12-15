@@ -135,6 +135,23 @@ export function officeArtFaces(item: unknown): Partial<Record<OfficeArtFaceName,
   return out;
 }
 
+/** 서버에 보내는 그림 한 장(배치 저장 · 손님 묶음). 세워 두기는 side · back 칸이 늘 있고 없는 면은 null, 바닥 그림에는 그 칸이 없다. */
+export type OfficeArtOut = { id: string; data: string } | { id: string; data: string; side: string | null; back: string | null };
+
+/**
+ * 그림 한 장을 서버에 보낼 모양으로(v1.164.0 — 메인이 보내기 바로 앞에 쓴다). 옆면 · 뒷면은 officeArtFaces 로 보고, 글로 왔는데 그것이 버린 칸
+ * (다른 길이 · 바닥 그림의 칸 · 글이 아닌 값)이 있으면 null 이다 — 틀린 칸을 말없이 빼고 보내면 이 PC 와 서버의 그림이 말없이 달라진다.
+ * null 로 온 칸은 없는 면이다. 세워 두기는 side · back 칸을 늘 싣는다(없는 면은 null): 칸이 없으면 서버는 옛 앱(v1.163.0)의 저장으로 보고
+ * 앞면이 그대로일 때 면을 남긴다(DEVLOG/migrations/2026-12-18-office-guest-art.sql) — 새 앱이 지운 면이 남으면 안 된다. 바닥 그림에는 싣지 않는다.
+ */
+export function officeArtOut(value: unknown): OfficeArtOut | null {
+  const shape = isRecord(value) ? officeArtShape(value.id) : null;
+  if (!shape || !isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4)) return null;
+  const { id, data } = value as { id: string; data: string }, from = value as Record<string, unknown>, faces = officeArtFaces(value);
+  if (OFFICE_ART_FACES.some((face) => from[face] !== undefined && from[face] !== null && faces[face] === undefined)) return null;
+  return shape.kind === 'stand' ? { id, data, side: faces.side ?? null, back: faces.back ?? null } : { id, data };
+}
+
 // 책상 위에 올리는 직접 그린 소품(3차 3-5): 16×16점의 작은 그림. 가구처럼 놓는 그림(arts)과 따로 둔다 — arts 에 새 모양의
 // id 를 넣으면 옛 버전(v1.156.0 까지)이 그림 파일을 통째로 거절한다. 이 칸은 옛 버전이 읽을 때 버릴 뿐이다.
 

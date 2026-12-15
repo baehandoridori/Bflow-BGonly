@@ -280,6 +280,24 @@ test('the stage: setArt takes the faces as a last, optional argument; the view t
   assert.equal(kit.hasArt('art-s11-1'), false);
 });
 
+test('the stage: a guest\'s drawing (key <account>/<drawing id>) takes its faces the same way, and two people\'s art-s11-1 stay apart', () => {
+  const kit = new OfficeFurnitureKit({
+    own: (thing: unknown) => thing, release: () => {},
+    spriteGeometry: new three.PlaneGeometry(1, 1), shadowGeometry: new three.CircleGeometry(1, 8), shadowMaterial: new three.MeshBasicMaterial(), fine: {},
+  });
+  const board = (value: number) => ({ w: 32, h: 32, data: new Uint8ClampedArray(STAND).fill(value) });
+  assert.equal(kit.setArt('alice/art-s11-1', board(1), { side: board(2), back: board(3) }), true);
+  assert.equal(kit.setArt('bob/art-s11-1', board(4)), true);
+  assert.deepEqual([kit.artFaceSet('alice/art-s11-1'), kit.artFaceSet('bob/art-s11-1'), kit.hasArt('art-s11-1')], ['sb', '', false]);
+  const group = new three.Group();
+  kit.art(group, 'alice/art-s11-1', 0, 0);
+  const mesh = group.children[1] as InstanceType<typeof three.Mesh>;
+  const mapOf = (material: unknown) => ((material as { uniforms: { map: { value: { image: { data: Uint8ClampedArray } } } } }).uniforms.map.value.image.data);
+  const seen = [0, 1, 2].map((turn) => { kit.setTurn(turn); kit.relayArt(group); return mapOf(mesh.material)[0]; });
+  assert.deepEqual(seen, [1, 2, 3], 'front, side, back as the view turns');
+  kit.setTurn(0);
+});
+
 // ─── 그리는 화면 ───
 
 const require = createRequire(import.meta.url);
@@ -330,18 +348,17 @@ test('the drawing screen: 앞 · 옆 · 뒤 like the pose buttons, an empty face
 
 const SECOND = 1_000, OWNER = 'owner-1', GUEST = 'guest-1';
 
-/** 옆면 · 뒷면을 아는 서버(G 의 서버가 할 일을 흉내 낸다): 저장한 그림의 면을 쥐고, 답에 그 그림이 실리면 함께 싣는다. */
-class FacesServer extends FakeOfficeServer {
-  readonly faces = new Map<string, Partial<Record<'side' | 'back', string>>>();
+/**
+ * 옆면 · 뒷면을 모르는 서버(2026-12-18-office-guest-art.sql 앞 — 이 버전을 배포하기 전 운영의 것): 그림 원소의 id · data 만 읽는다.
+ * 시험의 가짜 서버(FakeOfficeServer)는 이제 진짜 서버 글과 같은 규칙으로 면을 다루므로, 면을 떼고 넘긴다(칸이 없고 쥔 면도 없으니 면이 없다).
+ */
+class NoFacesServer extends FakeOfficeServer {
   override call(who: string, what: ServerCall | 'access' | 'viewer_set' | 'live_set', ...args: unknown[]) {
-    const answer = super.call(who, what, ...args);
-    if (!answer.ok) return answer;
-    if (what === 'scene_save') for (const art of (args[0] as OfficeSceneSave).arts) this.faces.set(art.id, officeArtFaces(art));
-    if (what === 'sync') {
-      const value = answer.value as { arts: { changed: OfficeSavedArtPiece[] } };
-      value.arts.changed = value.arts.changed.map((piece) => ({ ...piece, ...this.faces.get(piece.id) }));
+    if (what === 'scene_save') {
+      const save = args[0] as OfficeSceneSave;
+      args = [{ ...save, arts: save.arts.map(({ id, data }) => ({ id, data })) }, ...args.slice(1)];
     }
-    return answer;
+    return super.call(who, what, ...args);
   }
 }
 
@@ -360,11 +377,12 @@ async function drawFaced(world: World): Promise<{ pc: Pc; id: string }> {
 }
 
 test('the owner draws a side: it goes up with the drawing, and the other PC and a guest see it', async () => {
-  const world = new World(OWNER, (clock) => new FacesServer(OWNER, clock.now)), server = world.server as FacesServer;
+  const world = new World(OWNER);
   const { pc, id } = await drawFaced(world);
-  const sent = (pc.sent('scene_save').at(-1)![0] as OfficeSceneSave).arts.find((art) => art.id === id)!;
-  assert.deepEqual(Object.keys(sent), ['id', 'data', 'side'], 'the save carries the side (and no back — none was drawn)');
-  assert.equal(server.faces.get(id)?.side, sent.side);
+  const sent = (pc.sent('scene_save').at(-1)![0] as OfficeSceneSave).arts.find((art) => art.id === id)! as unknown as Record<string, unknown>;
+  // what main sends: a standing drawing always carries both keys — no back was drawn, so it is null (no key would mean the old app)
+  assert.deepEqual([Object.keys(sent).sort(), typeof sent.side, sent.back], [['back', 'data', 'id', 'side'], 'string', null], 'the save carries the side (and back: null — none was drawn)');
+  assert.deepEqual([world.fake.arts.get(id)?.side, world.fake.arts.get(id)?.back], [sent.side, undefined]);
   const other = new Pc(world), seen = (await other.open()).art.piece(id)!;
   assert.deepEqual([seen.side!.data[0], painted(seen.back!.data)], [120, false]);
   world.fake.viewers.add(GUEST);
@@ -377,7 +395,7 @@ test('the owner draws a side: it goes up with the drawing, and the other PC and 
 });
 
 test('a server that does not know side or back (the one running today): the owner keeps the side, nothing is sent again, the others see the front', async () => {
-  const world = new World(OWNER);
+  const world = new World(OWNER, (clock) => new NoFacesServer(OWNER, clock.now));
   const { pc, id } = await drawFaced(world);
   const saves = pc.count('scene_save');
   await world.pass(60 * SECOND);
@@ -407,7 +425,7 @@ async function serverStore(): Promise<Record<string, any>> {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
 }
 
-test('main: the scene save carries side and back as they are, and refuses a wrong one instead of dropping it quietly', async () => {
+test('main: the scene save carries side and back as they are — a standing drawing always has both keys, null when there is none — and refuses a wrong one instead of dropping it quietly', async () => {
   const { createOfficeServerStore } = await serverStore();
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const client = { rpc: (name: string, args: Record<string, unknown>) => ({ abortSignal: async () => { calls.push({ name, args }); return { data: { version: 4, savedAt: '2026-12-15T03:00:00+00:00', arts: {} }, error: null }; } }) };
@@ -415,7 +433,7 @@ test('main: the scene save carries side and back as they are, and refuses a wron
   const save = (arts: unknown[]) => ({ expected: 3, requestId: '11111111-2222-4333-8444-555555555555', unanswered: [], format: 1, layout: togetherLayout(2), arts, drop: [] });
   const faced = { id: 'art-s11-1', data: dots(STAND, 1), side: dots(STAND, 2), back: dots(STAND, 3) };
   assert.equal((await store.sceneSave('alice', save([{ ...faced, extra: 1 }, { id: 'art-s11-2', data: dots(STAND, 4) }]))).ok, true);
-  assert.deepEqual(calls[0].args.p_arts, [faced, { id: 'art-s11-2', data: dots(STAND, 4) }]);
+  assert.deepEqual(calls[0].args.p_arts, [faced, { id: 'art-s11-2', data: dots(STAND, 4), side: null, back: null }]);
   for (const [what, art] of [
     ['a side of another size', { ...faced, side: dots(STAND - 4, 2) }], ['a back that is not text', { ...faced, back: 3 }],
     ['a floor drawing with a side', { id: 'art-f11-1', data: dots(STAND, 1), side: dots(STAND, 2) }],

@@ -69,6 +69,7 @@ import {
   Raycaster, Scene, ShaderMaterial, Vector2, Vector3, WebGLRenderTarget, WebGLRenderer,
 } from 'three';
 import { officeArtShape, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
+import type { OfficeSavedArtPiece } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
@@ -95,6 +96,7 @@ import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
 import { officeArtOfKey, officeFurniture, officeNearestOpenSeat, officePropRect, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
+import type { OfficePixels } from '../domain/officePixels';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
@@ -1541,15 +1543,23 @@ export class OfficeStage {
   setGuests(decos: ReadonlyMap<string, OfficeGuestDecoRead> | null): void {
     const scene = this.scene;
     if (!scene || this.disposed) return;
-    const next = new Map<string, string>();
-    for (const [person, deco] of decos ?? []) for (const piece of deco.arts) next.set(officeGuestArtKey(person, piece.id), piece.data);
+    // 그림마다 앞 · 옆 · 뒤의 글을 함께 견준다: 옆면 · 뒷면만 바뀌어도 다시 올린다(세운 그림은 보는 방향에 따라 그 면이 보인다).
+    const next = new Map<string, OfficeSavedArtPiece>(), markOf = (piece: OfficeSavedArtPiece) => `${piece.data}|${piece.side ?? ''}|${piece.back ?? ''}`;
+    for (const [person, deco] of decos ?? []) for (const piece of deco.arts) next.set(officeGuestArtKey(person, piece.id), piece);
     let fresh = false;
-    for (const [key, data] of next) {
-      if (this.guestArts.get(key) === data) continue;
-      const shape = officeArtShape(officeArtOfKey(key)), bytes = shape ? officeBase64ToBytes(data, shape.w * shape.h * 4) : null;
-      if (!shape || !bytes || !scene.setArt(key, { w: shape.w, h: shape.h, data: bytes })) continue;
+    for (const [key, piece] of next) {
+      const mark = markOf(piece);
+      if (this.guestArts.get(key) === mark) continue;
+      const shape = officeArtShape(officeArtOfKey(key)), size = shape ? shape.w * shape.h * 4 : 0;
+      const pixels = (text: string | undefined): OfficePixels | null => {
+        const bytes = shape && text !== undefined ? officeBase64ToBytes(text, size) : null;
+        return shape && bytes ? { w: shape.w, h: shape.h, data: bytes } : null;
+      };
+      const front = pixels(piece.data);
+      // 빈 면은 넘기지 않는다(그쪽에서도 앞면이 보인다) — 내 그림과 같은 규칙(officeArtFacesShown).
+      if (!front || !scene.setArt(key, front, officeArtFacesShown({ side: pixels(piece.side) ?? undefined, back: pixels(piece.back) ?? undefined }))) continue;
       if (!this.guestArts.has(key)) fresh = true;
-      this.guestArts.set(key, data);
+      this.guestArts.set(key, mark);
     }
     const props = officeGuestProps(decos ?? new Map<string, OfficeGuestDecoRead>());
     const moved = props.length !== this.guestProps.length || props.some((prop, at) => {

@@ -16,7 +16,7 @@ import {
   readOfficeSyncFile, readOfficeTitles,
 } from '../shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeStickyPlace, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
-import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
+import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeArtOut, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
@@ -903,7 +903,9 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
       });
       return answer.ok && !answer.value.access.allowed ? no('denied', DENIED) : answer;
     },
-    officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, save), readOfficeSceneSaved),
+    // 그림은 메인(electron/officeServerStore.ts)처럼 보낼 모양으로 고쳐 싣는다: 세워 두기에는 side · back 칸을 늘(없는 면은 null — officeArtOut).
+    // 그 칸이 없으면 서버는 옛 앱의 저장으로 본다. 모양이 틀린 그림은 그대로 두어 서버가 거절한다.
+    officeSceneSave: (save, as) => through('sceneSave', as, (me) => server.sceneSave(me, { ...save, arts: save.arts.map((art) => officeArtOut(art) ?? art) as OfficeSceneSave['arts'] }), readOfficeSceneSaved),
     officeMeSave: (part, value, as) => through('meSave', as, (me) => server.meSave(me, part, value), (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version } : null)),
     officeTitleSet: (userId, title, as) => through('titleSet', as, (me) => server.titleSet(me, userId, title?.text ?? null, title?.tone ?? null), (saved) => (isRecord(saved) ? readOfficeTitles(saved.titles) : null)),
     officeDoodleSave: (owner, expected, data, as) => through('doodleSave', as, (me) => server.doodleSave(me, owner, expected, data), doodleSaved),

@@ -91,7 +91,7 @@ test('서버 통로: 여덟 함수를 세션 토큰으로 부르고, 누구인�
     ['office_session_live_set', { ...token, p_on: false }],
     ['office_session_sync', { ...token, p_have: { scene: 2, pending: [ID], arts: { 'art-s11-1': 2 }, people: { bob: [1, 0] }, chat: 5 } }],
     ['office_session_scene_save', {
-      ...token, p_expected_version: 3, p_request_id: ID, p_unanswered: [OTHER], p_format: 1, p_layout: togetherLayout(2), p_arts: [togetherArt('art-s11-1', 'A')], p_drop: ['art-s11-2'],
+      ...token, p_expected_version: 3, p_request_id: ID, p_unanswered: [OTHER], p_format: 1, p_layout: togetherLayout(2), p_arts: [{ ...togetherArt('art-s11-1', 'A'), side: null, back: null }], p_drop: ['art-s11-2'],
     }],
     ['office_session_me_save', { ...token, p_part: 'desk', p_value: desk }],
     ['office_session_me_save', { ...token, p_part: 'avatar', p_value: togetherAvatar('A') }],
@@ -330,7 +330,7 @@ test('서버 통로: 손님 그림 묶음(v1.164.0) — 서버 글의 이름과 
   assert.deepEqual(await store.decoSave('alice', 'alice', 1, deco), { ok: true, value: { version: 2 } });
   assert.deepEqual(await store.decoSave('alice', 'bob', 0, null), { ok: true, value: { version: 2 } });
   assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args]), [
-    ['office_session_deco_save', { ...token, p_user_id: 'alice', p_expected: 1, p_value: { arts: [{ ...stand, side }, flat], items: [{ id: 'g-1', art: 'art-s11-1', x: 1.5, z: 2, rot: 1 }] } }],
+    ['office_session_deco_save', { ...token, p_user_id: 'alice', p_expected: 1, p_value: { arts: [{ ...stand, side, back: null }, flat], items: [{ id: 'g-1', art: 'art-s11-1', x: 1.5, z: 2, rot: 1 }] } }],
     ['office_session_deco_save', { ...token, p_user_id: 'bob', p_expected: 0, p_value: null }],
   ]);
   const sql = read('DEVLOG/migrations/2026-12-18-office-guest-art.sql');

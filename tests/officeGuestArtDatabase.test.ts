@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
+import { build } from 'esbuild';
 import { OFFICE_GUEST_ARTS_MAX, OFFICE_GUEST_ITEMS_MAX, OFFICE_OWNER_USER_ID, readOfficeSync } from '../src/shared/officeTogether.ts';
 import { readOfficeSync as releasedSync } from './fixtures/office/released/officeTogether.v1163.ts';
 import { deskFunCases, guestArtCases, stickyPlaceCases, togetherArt, togetherDoodle, togetherFace, togetherLayout } from './fixtures/office/together-cases.ts';
@@ -233,5 +234,66 @@ test('실제 실행: 확인 글은 예행과 적용 뒤 모두 통과하며 아�
     for (const text of [together, ...before.slice(1), guest.migration]) await db.exec(text);
     assert.deepEqual(await snapshot(db), full, '앞 글들과 이 글을 차례로 다시 돌리면 처음과 같다');
     for (let turn = 0; turn < 2; turn++) { await db.exec(guest.rollback); assert.deepEqual(await snapshot(db), bare); }
+  } finally { await db.close(); }
+});
+
+/** 메인의 서버 통로(electron/officeServerStore.ts)를 묶어 들인다 — supabase · electron 은 쓰지 않게 막는다(본은 tests/officeArtFaces.test.ts). */
+async function serverStore(): Promise<Record<string, any>> {
+  const result = await build({
+    stdin: { contents: "export * from './electron/officeServerStore.ts';", resolveDir: process.cwd() },
+    bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent',
+    plugins: [{ name: 'no-runtime-io', setup(builder) {
+      builder.onResolve({ filter: /^\.\/supabase$/ }, () => ({ path: 'db', namespace: 'stub' }));
+      builder.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'stub' }));
+      builder.onLoad({ filter: /./, namespace: 'stub' }, ({ path }) => ({ contents: path === 'db'
+        ? 'export const supabase = {rpc(){throw new Error("unexpected database access")}};'
+        : 'export const ipcMain = {handle(){throw new Error("inject ipc in tests")}};' }));
+    } }],
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
+}
+
+test('실제 실행: 앱이 메인을 거쳐 보낸 배치 저장과 서버 글의 옆면 · 뒷면 규칙이 맞다 — 새 앱이 지운 면은 지워지고, 옛 앱이 앞면을 그대로 두면 면이 남는다', { skip: !runtime }, async () => {
+  const db = await boot();
+  try {
+    await db.exec(guest.migration);
+    const hands = await handsOn(db);
+    // 메인이 부르는 그대로(이름 붙은 인자)를 이 DB 의 함수로 잇는 손.
+    const client = { rpc: (name: string, args: Record<string, unknown>) => ({ abortSignal: async () => {
+      try {
+        if (name !== 'office_session_scene_save') throw new Error(`이 시험은 ${name} 을 부르지 않는다`);
+        const { p_session_token, p_expected_version, p_request_id, p_unanswered, p_format, p_layout, p_arts, p_drop } = args;
+        const rows = (await db.query('SELECT public.office_session_scene_save($1, $2, $3, $4::uuid[], $5, $6::jsonb, $7::jsonb, $8::text[]) AS value',
+          [p_session_token, p_expected_version, p_request_id, p_unanswered, p_format, JSON.stringify(p_layout), JSON.stringify(p_arts), p_drop])).rows;
+        return { data: rows[0].value, error: null };
+      } catch (error: any) { return { data: null, error: { code: error.code, message: error.message } }; }
+    } }) };
+    const { createOfficeServerStore } = await serverStore();
+    const store = createOfficeServerStore(client, { tokenFor: (id: string) => tokens[id as TogetherWho] });
+    const front = togetherArt('art-s11-1', 'A'), floor = togetherArt('art-f11-2', 'B'), side = togetherFace('art-s11-1', 'C'), back = togetherFace('art-s11-1', 'D');
+    let version = 0;
+    const save = async (arts: unknown[]) => {
+      const answer = await store.sceneSave('owner', { expected: version, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts, drop: [] });
+      assert.equal(answer.ok, true, JSON.stringify(answer));
+      version = answer.value.version;
+    };
+    const faces = async () => {
+      const read = readOfficeSync(await hands.call('sync', 'owner', JSON.stringify({})));
+      return Object.fromEntries(read!.arts.changed.map((art) => [art.id, [art.side ?? null, art.back ?? null]]));
+    };
+    // 새 앱(렌더러)은 그린 면만 싣는다 — 메인이 세워 두기에 없는 면을 null 로 채운다. 바닥 그림에는 싣지 않는다(서버는 바닥 그림에 null 만 받는다).
+    await save([{ ...front, side, back }, floor]);
+    assert.deepEqual(await faces(), { 'art-s11-1': [side, back], 'art-f11-2': [null, null] });
+    // 새 앱이 뒷면을 다 지웠다(앞면은 그대로): 렌더러는 back 칸을 싣지 않는다 → 메인이 back: null 로 보내 서버도 지운다.
+    await save([{ ...front, side }, floor]);
+    assert.deepEqual(await faces(), { 'art-s11-1': [side, null], 'art-f11-2': [null, null] });
+    // 옛 앱(v1.163.0)은 칸을 모르고 메인도 채우지 않는다: 앞면이 그대로면 면이 남고, 앞면을 고치면 면이 비워진다.
+    const old = async (art: unknown) => {
+      version = (await hands.call('scene_save', 'owner', version, randomUUID(), null, 1, togetherLayout(1), JSON.stringify([art, floor]), null)).version;
+    };
+    await old(front);
+    assert.deepEqual(await faces(), { 'art-s11-1': [side, null], 'art-f11-2': [null, null] }, '앞면이 그대로면 옆면이 남는다');
+    await old(togetherArt('art-s11-1', 'E'));
+    assert.deepEqual(await faces(), { 'art-s11-1': [null, null], 'art-f11-2': [null, null] }, '옛 앱이 고친 그림이 이긴다');
   } finally { await db.close(); }
 });

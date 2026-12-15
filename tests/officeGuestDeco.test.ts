@@ -39,6 +39,9 @@ test('묶음 읽기: 그림 파일의 읽기를 그대로 쓰고, 하나라도 �
   const deco = { arts: [stand, flat], items: [item('g-1', 'art-s11-1', 1.5, 2)] };
   assert.deepEqual(readOfficeGuestDecoFull(deco), deco);
   assert.equal(readOfficeGuestDecoFull(null), null);
+  // 세운 그림의 옆면 · 뒷면(v1.164.0)은 버리지 않는다(무대가 보는 방향에 따라 그 면을 그린다). null 은 없는 면이다.
+  const faced = { ...stand, side: togetherArt('art-s11-1', 'C').data, back: null };
+  assert.deepEqual(readOfficeGuestDecoFull({ ...deco, arts: [faced, flat] })?.arts, [{ id: stand.id, data: stand.data, side: faced.side }, flat]);
   for (const bad of [{ ...deco, items: [item('g-1', 'art-s11-9', 0, 0)] }, { ...deco, items: [item('g-1', 'art-s11-1', 0, 0), item('g-1', 'art-f11-2', 1, 1)] },
     { ...deco, arts: [{ ...stand, data: stand.data.slice(4) }] }, { arts: [stand] }, []]) assert.equal(readOfficeGuestDecoFull(bad), undefined, JSON.stringify(bad).slice(0, 80));
 });

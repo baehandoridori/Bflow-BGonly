@@ -13,8 +13,8 @@
  */
 import { supabase } from './supabase';
 import {
-  OFFICE_ART_FACES, OFFICE_ART_VERSION, OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtFaces,
-  officeArtShape, parseOfficeDeskArts, parseOfficeSavedArt,
+  OFFICE_ART_VERSION, OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtOut, officeArtShape,
+  parseOfficeDeskArts, parseOfficeSavedArt,
 } from '../src/shared/officeArt';
 import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
@@ -268,13 +268,14 @@ function sceneArgs(save: unknown): Record<string, unknown> | string {
   if (!layout) return OFFICE_SAVED_LAYOUT_REFUSAL.shape;
   const problem = officeSavedLayoutProblem({ version: OFFICE_LAYOUT_VERSION, layout, mySeat: null });
   if (problem) return problem;
-  if (!Array.isArray(arts) || arts.length > OFFICE_MAX_ARTS || !arts.every(isArtPiece)) return OFFICE_SERVER_SAYS.art;
+  const out = Array.isArray(arts) && arts.length <= OFFICE_MAX_ARTS ? arts.map(officeArtOut) : null;
+  if (!out || out.some((piece) => piece === null)) return OFFICE_SERVER_SAYS.art;
   if (!Array.isArray(drop) || !drop.every((id) => officeArtShape(id) !== null)) return OFFICE_SERVER_SAYS.art;
-  // 세운 그림의 옆면 · 뒷면(v1.164.0)은 있을 때만 그림 원소에 더한다. 그 칸을 모르는 서버 함수는 id · data 만 읽고 나머지 칸을 보지 않는다
-  // (2026-12-14-office-together.sql 의 office_session_scene_save — 그래서 보내도 거절되지 않는다).
+  // 세운 그림의 옆면 · 뒷면(v1.164.0): 세워 두기 그림의 원소에 side · back 을 늘 싣는다(officeArtOut). 그 칸을 모르는 서버 함수(2026-12-14-office-together.sql 의
+  // office_session_scene_save)는 id · data 만 읽고 나머지 칸을 보지 않는다 — 그래서 보내도 거절되지 않는다.
   return {
     p_expected_version: expected, p_request_id: requestId, p_unanswered: unanswered, p_format: format, p_layout: layout,
-    p_arts: arts.map((piece) => ({ id: piece.id, data: piece.data, ...officeArtFaces(piece) })), p_drop: drop,
+    p_arts: out, p_drop: drop,
   };
 }
 
@@ -289,19 +290,9 @@ function guestDeco(value: unknown): OfficeGuestDeco | null {
   if (!read || read.arts.length !== deco.arts.length) return null;
   const ids = new Set(read.arts.map((art) => art.id));
   if (!deco.items.every((item) => ids.has(item.art)) || new Set(deco.items.map((item) => item.id)).size !== deco.items.length) return null;
-  // 옆면 · 뒷면(세워 두기만): 글이면 앞면과 같은 길이 · 모양이라야 하고, null 이거나 없으면 없는 면이다(손님 묶음은 새 앱만 쓴다).
-  const raw = new Map(deco.arts.map((art) => [isRecord(art) ? art.id : null, art as Record<string, unknown>]));
-  const arts: Record<string, string>[] = [];
-  for (const art of read.arts) {
-    const one: Record<string, string> = { id: art.id, data: art.data }, sent = raw.get(art.id);
-    for (const face of ['side', 'back'] as const) {
-      const text = sent?.[face];
-      if (text === undefined || text === null) continue;
-      if (typeof text !== 'string' || !art.id.startsWith('art-s') || text.length !== art.data.length || !/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return null;
-      one[face] = text;
-    }
-    arts.push(one);
-  }
+  // 옆면 · 뒷면은 배치 저장과 같은 한 길(officeArtOut): 세워 두기는 칸을 늘 싣고(없는 면은 null — 서버는 null 을 없는 면으로 적는다), 틀린 칸이 있으면 보내지 않는다.
+  const arts = deco.arts.map(officeArtOut);
+  if (arts.some((art) => art === null)) return null;
   return { arts, items: deco.items };
 }
 
@@ -346,14 +337,4 @@ function isCountPair(value: unknown): value is [number, number] {
 /** 앱이 만드는 번호(crypto.randomUUID): 소문자 UUID. */
 function isUuid(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
-}
-/**
- * 그림 한 장. 옆면 · 뒷면 칸(side · back)이 있으면 세운 그림이고 앞면과 같은 길이여야 한다 — 틀린 칸을 말없이 빼고 보내면 이 PC 와 서버의
- * 그림이 말없이 달라진다(책상의 또렷한 그림과 같은 생각).
- */
-function isArtPiece(value: unknown): value is { id: string; data: string; side?: string; back?: string } {
-  const shape = isRecord(value) ? officeArtShape(value.id) : null;
-  if (shape === null || !isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4)) return false;
-  const faces = officeArtFaces(value) as Record<string, string | undefined>;
-  return OFFICE_ART_FACES.every((face) => (value as Record<string, unknown>)[face] === undefined || faces[face] !== undefined);
 }
