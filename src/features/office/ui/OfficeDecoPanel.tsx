@@ -271,7 +271,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
           onWeather();
           onSettle();
           window.dispatchEvent(new Event('office:open-weather'));
-        }} title="테라스에서 시간과 날씨에 따라 달라지는 조명을 확인해요">꾸미기를 끝내고 테라스 날씨 조절</button>}
+        }} title="서울 현재 시각을 따라가거나 원하는 시간과 날씨를 고정해요">꾸미기를 끝내고 테라스 시간·날씨 조절</button>}
       </DecoGroup>
 
       {tool === 'prop' && (

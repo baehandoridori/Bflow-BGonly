@@ -1,12 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
+import {Group,PerspectiveCamera} from 'three';
+import {FreezeIce} from '../src/features/office/club/freezeIce.ts';
 
 async function loadPlay(){
   const out=await build({entryPoints:['src/features/office/render/BaePlay.ts'],format:'esm',platform:'node',bundle:true,write:false});
   const {BaePlay}=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].contents).toString('base64'));
   return BaePlay;
 }
+
+test('러닝머신 1~4단계: 운동 시간, 속도 잔여량과 모든 단계의 발 불꽃·잔상이 화면에 표시된다', async t=>{
+  const BaePlay=await loadPlay(), previous=Object.getOwnPropertyDescriptor(globalThis,'document');
+  let now=1000;
+  t.mock.method(performance,'now',()=>now);
+  const strokes:string[]=[], heights:number[]=[];
+  const ctx={fillStyle:'',clearRect(){},fillRect(){strokes.push(this.fillStyle)},
+    createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){},
+    drawImage(_c:unknown,_x:number,_y:number,_w:number,h:number){heights.push(h)}};
+  const camera=new PerspectiveCamera(45,1,.1,80);
+  camera.position.set(5.5,6,11);camera.lookAt(5.5,0,10);camera.updateMatrixWorld();
+  try {
+    Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:()=>({setAttribute(){},remove(){},getContext:()=>ctx})}});
+    for(const tier of [1,2,3,4]){
+      let hud;
+      const host={append(){},dispatchEvent(e:CustomEvent){hud=e.detail}};
+      const w={x:5.5,z:10,moving:false}, pixels={w:2,h:3,data:new Uint8ClampedArray(24)};
+      const lab=new BaePlay(host,'me',()=>{},()=>{},()=>{},()=>true);
+      const step=(ms:number,reduced=false)=>{now+=ms;lab.frame(w,[{...w,u:'me'}],reduced,false)};
+      const draw=()=>lab.draw(camera,{width:600,height:600},w,false,pixels);
+      lab.setProps([{kind:'treadmill',x:5,z:9,id:'b',rot:0},{kind:'benchpress',x:1,z:3,id:'p',rot:0}]);
+      assert.ok(lab.interact(w));
+      for(let i=0;i<tier*12+1;i++)step(250);
+      assert.equal(hud.elapsed,tier*3);
+      assert.equal(hud.run.tier,tier);
+      assert.equal(hud.run.duration,tier*6);
+      assert.ok(hud.progress>0);
+      lab.stop();w.moving=true;
+      for(let i=0;i<4;i++){step(50);w.x+=.28}
+      strokes.length=0;heights.length=0;draw();
+      assert.ok(strokes.includes('#fff'));
+      assert.ok(heights.some(h=>h>100),'위에서 보는 시점도 잔상은 실제 인물 크기를 따른다');
+      assert.ok(hud.run.seconds<hud.run.duration);
+      assert.equal(hud.elapsed,0);
+      strokes.length=0;step(50,true);draw();
+      assert.ok(strokes.includes('#fff'),'움직임 최소에서도 발의 표식은 남는다');
+      Object.assign(w,{x:1.5,z:4,moving:false});
+      assert.ok(lab.interact(w));
+      for(let i=0;i<13;i++)step(250);
+      assert.ok(hud.run.seconds>0);
+      assert.equal(hud.power.seconds,6);
+      assert.equal(hud.power.tier,1);
+      lab.dispose();
+    }
+  } finally {
+    if(previous)Object.defineProperty(globalThis,'document',previous);
+    else Reflect.deleteProperty(globalThis,'document');
+  }
+});
+
+test('얼음 결정은 한 판 동안 형상을 공유하며 던질 때 위치와 회전이 따로 바뀐다',()=>{
+  const ice=new FreezeIce(),scene=new Group();
+  ice.show(scene,1,true,5,6,0,0,true);
+  ice.show(scene,2,true,9,8,1.25,.32,true);
+  const [first,second]=scene.children;
+  assert.equal(first.children[0].geometry,second.children[0].geometry);
+  assert.equal(first.children[0].geometry.getAttribute('color').itemSize,4);
+  assert.ok(first.children[0].geometry.getAttribute('position').count>100);
+  assert.ok(second.position.y>first.position.y);
+  assert.equal(second.rotation.z,.32);
+  ice.show(scene,1,false,5,6,0,0);
+  assert.equal(first.visible,false);
+  assert.equal(second.visible,true);
+  ice.dispose();
+  assert.equal(scene.children.length,0);
+});
 
 test('다른 공간에서 겹쳐 보이는 사이렌과 운동 기구는 클릭, 편집, F키에서 제외된다', async () => {
   const BaePlay=await loadPlay();

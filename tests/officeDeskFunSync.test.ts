@@ -181,7 +181,31 @@ test('다시 들어오기: 사본으로 바로 보이고, 낙서도 쪽지도 �
   at.clock.time += 86_400_000;
   const tomorrow = at.open({ copy: again.sync.copy() });
   assert.deepEqual([tomorrow.state().loose, tomorrow.state().doodles], [[], before.state().doodles], '떠난 때가 아니라 받은 날로 가린다');
+  await tomorrow.sync.start();
+  assert.deepEqual(tomorrow.state().stickies?.get(MATE), before.state().stickies?.get(MATE));
   tomorrow.sync.dispose();
+});
+
+test('1년 뒤 다시 연 화면에도 낙서와 쪽지가 남고, 새로 붙이거나 옮겨도 직접 뗀 쪽지만 사라진다', async () => {
+  const at = await world(), api = at.owner.api;
+  const first = '00000000-0000-4000-8000-00000000000a', next = '00000000-0000-4000-8000-00000000000b';
+  value(await api.officeDoodleSave!(MATE, 0, doodle(dots([3, 4, RED])), OWNER));
+  value(await api.officeStickyAddAt!(MATE, first, '오래된 쪽지', 'pink', { x: .2, y: .5, size: 1 }, OWNER));
+  at.clock.time += 365 * 86_400_000;
+  value(await api.officeStickyAdd!(MATE, next, '새 쪽지', 'green', OWNER));
+  const fresh = at.open();
+  await fresh.sync.start();
+  const papers = () => fresh.state().stickies?.get(MATE)?.map(p => [p.id, p.text, p.x, p.y, p.size]);
+  const second = [next, '새 쪽지', undefined, undefined, undefined];
+  assert.equal(inkAt(fresh.state().doodles?.get(MATE)?.pixels, 3, 4), RED);
+  assert.deepEqual(papers(), [[first, '오래된 쪽지', .2, .5, 1], second]);
+  value(await api.officeStickyMove!(first, { x: .6, y: .3, size: 1.5 }, OWNER));
+  await fresh.heard();
+  assert.deepEqual(papers(), [[first, '오래된 쪽지', .6, .3, 1.5], second]);
+  value(await api.officeStickyRemove!(first, OWNER));
+  await fresh.heard();
+  assert.deepEqual(papers(), [second]);
+  fresh.sync.dispose();
 });
 
 test('풀 수 없는 낙서도 번호를 적는다: 맞출 때마다 13KB 를 다시 받지 않는다', async () => {

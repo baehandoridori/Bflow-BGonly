@@ -17,6 +17,56 @@ const join = (r:ClubRoom,user=b)=>changeRoom(r,{type:'join'},user)!;
 const start = (r:ClubRoom)=>changeRoom(r,{type:'start'},a)!;
 const play = (r:ClubRoom,idx=0)=>({type:'play' as const,started:r.started,ply:r.state!.ply,action:legalActions(r.state!)[idx]});
 
+test('선택한 테이블이 대기부터 경기까지 유지되고 잘못된 번호는 받지 않는다',()=>{
+  const waiting=newRoom({type:'create',title:'테이블',game:'chess',max:2,table:2**32},a);
+  const waitingPacket=roomFrames(waiting)[0];
+  assert.equal(parseOfficeClubFrame(waitingPacket)?.table,2**32);
+  const decoder=new RoomDecoder();
+  const before=decoder.read(a.id,waitingPacket,people)!;
+  assert.equal(before.table,2**32);
+  const packet=roomFrames(start(join(waiting)))[0];
+  assert.equal(decoder.read(a.id,packet,people,before)?.table,2**32);
+  assert.equal(decoder.read(a.id,{...packet,table:12},people,before),null);
+  for(const table of [0,-1,1.25,'1',2**32+1])assert.equal(parseOfficeClubFrame({...packet,table}),null);
+  assert.equal(parseOfficeClubFrame({...frame([0]),table:1}),null);
+  assert.equal(parseOfficeClubFrame({...roomFrames(make('freeze'))[0],table:1}),null);
+});
+
+test('사무실에서 로비를 열지 않아도 참가자만 표시하고 종료·퇴장 뒤 표식을 지운다',async()=>{
+  const prev=Object.getOwnPropertyDescriptor(globalThis,'window');
+  let hear:(e:OfficeLiveEvent)=>void=()=>{};
+  const api={onOfficeLive:(cb:typeof hear)=>{hear=cb;return ()=>{hear=()=>{}}}};
+  Object.defineProperty(globalThis,'window',{configurable:true,value:Object.assign(new EventTarget(),{electronAPI:api})});
+  try{
+    const {watchClubPlayers,clientId}=await import('../src/features/office/club/rooms.ts');
+    let labels:ReadonlyMap<string,string>=new Map(), frozen:string[]=[];
+    const status=watchClubPlayers('local',(ice,board)=>{frozen=ice;labels=board});
+    const room=join(make('chess'));
+    const push=(r:ClubRoom)=>hear({t:'club',u:a.id,frame:roomFrames(r)[0]});
+    hear({t:'here',people:people.map(({id})=>({s:'s'+id,u:id,at:{v:1,x:0,z:0,k:'s',d:'D'}}))});
+    push(room);
+    assert.equal(labels.get(a.id),'체스 대기 중');
+    const playing=changeRoom(start(room),{type:'spectate'},c)!;
+    push(playing);push(room);
+    assert.deepEqual([...labels],[[a.id,'체스 플레이 중'],[b.id,'체스 플레이 중']]);
+    hear({t:'club',u:a.id,frame:frame([2,Number(room.id)])});
+    push(playing);
+    assert.equal(labels.size,0);
+    status.update(newRoom({type:'create',title:'연습',game:'othello',max:2,quick:true},{...a,id:clientId}));
+    assert.equal(labels.get('local'),'오셀로 플레이 중');
+    status.update();
+    assert.equal(labels.size,0);
+    push(start(join(make('freeze'))));
+    assert.deepEqual(frozen,[a.id,b.id]);
+    hear({t:'here',people:[]});
+    assert.deepEqual(frozen,[]);
+    status.stop();
+  }finally{
+    if(prev)Object.defineProperty(globalThis,'window',prev);
+    else Reflect.deleteProperty(globalThis,'window');
+  }
+});
+
 test('방장 권한, 정원, 중복 참가 금지, 관전자의 대국·기권 제한, 봇 대리 착수 거부',()=>{
   const room=make();
   assert.equal(room.max,2);

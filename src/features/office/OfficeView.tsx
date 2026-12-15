@@ -102,7 +102,7 @@ import './office.css';
 import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
-import { watchFreezePlayers } from './club/rooms';
+import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
 import { Camera, Gamepad2 } from 'lucide-react';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
@@ -143,7 +143,7 @@ const noNotice = () => NOTICE_LOADING;
 // 방구(G)와 보드(1~3)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
 const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이동 · Q · E로 돌려 보기';
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
-const TALK_HINT = ' · Enter로 말하기';
+const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
 const PEOPLE_LABEL = ' 다른 사람 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
@@ -172,6 +172,9 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
   const [club,setClub] = useState(false);
+  const clubWatch = useRef<ReturnType<typeof watchClubPlayers> | null>(null);
+  const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
+  const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
   const [photo,setPhoto] = useState(false);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
@@ -722,7 +725,8 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
-    plays, setPlays: changePlays, titles,
+    plays, setPlays: changePlays, titles, activity: id=>clubLabels.current.get(id),
+    onSending: club ? markPreviewChat : undefined,
   });
   liveRef.current = live;
   // 책상 하나의 창(낙서 · 쪽지)과 책상 위 물건, 오늘 휴가인 사람. 속은 모두 훅 셋에 있다(useOfficeSpot.tsx · useOfficeThings.ts · useOfficeLeave.ts).
@@ -789,7 +793,11 @@ export default function OfficeView() {
       setProblem('unsupported');
     }
     setActiveStage(stage);
-    const stopWatching = stage ? watchFreezePlayers(ids=>stage?.setFreezePlayers(ids)) : undefined;
+    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels)=>{
+      stage?.setFreezePlayers(ids);
+      stage?.setBoardPlayers(labels);
+      clubLabels.current=labels;
+    }) : null;
     const enterClub = () => { setClub(true); setSide(null); setPhoto(false); };
     window.addEventListener('bae:club',enterClub);
     stageRef.current = stage;
@@ -804,7 +812,9 @@ export default function OfficeView() {
       attach(null);
       stageRef.current = null;
       stage?.dispose();
-      stopWatching?.();
+      clubWatch.current?.stop();
+      clubWatch.current=null;
+      clubLabels.current=new Map();
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
       setClub(false);
@@ -880,7 +890,7 @@ export default function OfficeView() {
   return (
     <section className="office-view" aria-label="사무실">
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} onDone={leaveClub} name={userName} userId={userId}
-        users={profiles} avatar={myPortrait} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
+        users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div

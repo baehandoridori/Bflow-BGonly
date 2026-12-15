@@ -19,6 +19,7 @@ export function createTable(canvas:HTMLCanvasElement,onPick:(cell:number)=>void,
  players.forEach(p=>scene.add(p.root));
  const motion=window.matchMedia('(prefers-reduced-motion: reduce)');
  let previousPly=-1;
+ let onDraw:((rect:DOMRect)=>void)|null=null;
  let yaw=home,alt=1.02,scale=1,drawId=0,disposed=false;
  let down:{x:number;y:number;yaw:number;alt:number;drag:boolean}|null=null;
  function draw(){
@@ -62,6 +63,7 @@ export function createTable(canvas:HTMLCanvasElement,onPick:(cell:number)=>void,
    let animating=art.tick(motion.matches?Infinity:now);
    for(const player of players)animating=player.update(now,yaw)||animating;
    renderer.render(scene,camera);
+   onDraw?.(rect);
    if(animating)drawId=requestAnimationFrame(draw);
  }
  const resize=()=>{
@@ -103,6 +105,13 @@ export function createTable(canvas:HTMLCanvasElement,onPick:(cell:number)=>void,
  canvas.addEventListener('wheel',wheel,{passive:false});canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('pointerleave',leave);
  resize();
  return {
+    watchFace(index:number,show:(face:{x:number;y:number;half:number})=>void){
+      const player=players.find(p=>p.seat===index);
+      if(!player)return;
+      onDraw=rect=>show(player.face(camera,rect));
+      onDraw(canvas.getBoundingClientRect());
+      return ()=>{onDraw=null};
+    },
     paint(s:GameState,selected:number,mine:boolean,moves:number[],people:{id:string;avatar?:string}[]){
       for(const player of players){
         const person=people[player.seat];

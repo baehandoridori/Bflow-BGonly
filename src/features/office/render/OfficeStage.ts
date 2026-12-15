@@ -116,7 +116,7 @@ import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SMOKE, OFFICE_SMOKE_ME, OfficeSmokers } from '../domain/officeSmoke';
-import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officePickPerson, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
   OFFICE_NUMBER_REST, officeActKey, officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeNumberKey, officePlayNoteText,
@@ -131,13 +131,15 @@ import { OFFICE_PLAY, OfficePlay } from '../domain/officePlay';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes';
 import { FreezeIce } from '../club/freezeIce';
 import { freezeStarts } from '../club/freezeGame';
+import { closestClubSeat, clubTaken, officeClubTables, planClubSeats, temporaryClubTable, withClubTable } from '../domain/officeClubSeats';
+import type { ClubSeatPlayer, ClubTable } from '../domain/officeClubSeats';
 import { OfficeMoveReporter } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import { officeDoorTop } from '../domain/officeWallSkins';
 import {
   OFFICE_PORTAL_TWIN, officeNearestFreeShown, officeOffRail, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
-  officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
+  officeSpaceAt, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
 import { OFFICE_SPOT_REACH } from '../domain/officeSpot';
@@ -435,6 +437,15 @@ export class OfficeStage {
   private iceIndex = -1;
   private clubActive=false;
   private clubBots=0;
+  private clubTables:ClubTable[]=[];
+  private temporaryTable:OfficeProp|null=null;
+  private temporaryShown=false;
+  private clubEditing=false;
+  private clubRoom:{key:number;players:readonly (ClubSeatPlayer & {name?:string})[];mine:number}|null=null;
+  setBoardPlayers(labels:ReadonlyMap<string,string>){
+    this.people?.setBoardPlayers(labels,this.nameOf(this.myId)??'');
+    this.stir();
+  }
   private iceActive=false;
   private iceActors=new Map<number,OfficePerson>();
   iceStarts(count:number){return freezeStarts(this.grid,count)}
@@ -446,16 +457,16 @@ export class OfficeStage {
   iceStart(index:number, ids:readonly string[]){
     const spots=this.iceStarts(ids.length);
     if(!spots?.[index])return null;
-    this.clubBots=0; this.icePeers([]);
+    this.clubBots=0; this.clubRoom=null; this.people?.setClubBots([]); this.icePeers([]);
     this.clubActive=false;this.iceActive=true;this.iceIndex=index;
     this.people?.setIceMatch([...ids,this.myId]);
     this.iceBlocks = new FreezeIce();
-    this.standUp();this.quitPlay();this.dropKeys();this.lab?.stop();
+    this.standUp();this.syncClubSeats();this.quitPlay();this.dropKeys();this.lab?.stop();
     Object.assign(this.walker,{...spots[index],dir:'D',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.host.focus({preventScroll:true});this.wake();
     return spots;
   }
-  iceLabel(x:number,z:number,lift=0){return this.scene?.spaceShows(x,z)?this.project(x,1.8+lift,z):null}
+  iceLabel(x:number,z:number,lift=0){return this.scene?.spaceShows(x,z)?this.project(x,lift,z,1.72):null}
   icePeers(peers:readonly (OfficePose & {index:number;id:string;frozen:boolean;blocked:boolean})[]){
     const scene=this.scene;if(!scene||this.disposed)return;
     this.icePoses.clear();
@@ -463,7 +474,7 @@ export class OfficeStage {
       scene.removePerson(actor);this.iceActors.delete(index);
     }
     for(const peer of peers){
-      this.iceBlocks?.show(scene.actors, peer.index, peer.frozen, peer.x, peer.z, peer.lift, peer.roll);
+      this.iceBlocks?.show(scene.actors, peer.index, peer.frozen, peer.x, peer.z, peer.lift, peer.roll, this.reduce, this.camera);
       if(peer.index===this.iceIndex){
         if(peer.blocked || this.iceSelf){
           if(!this.iceSelf || !peer.blocked){ this.dropKeys(); this.mustTell=true; }
@@ -490,50 +501,90 @@ export class OfficeStage {
     this.iceBlocks?.dispose(); this.iceBlocks=null;
     this.icePeers([]); this.dropKeys(); this.mustTell=true; this.wake();
   }
-  private gameTable(aim?:OfficeAim){
-    return this.deco.getState().deco.layout.props.find(prop=>{
-      if(prop.kind!=='gameboard')return false;
+  private gameTable(aim:OfficeAim){
+    return this.clubTables.find(({prop})=>{
+      if(prop===this.temporaryTable&&!this.temporaryShown)return false;
       const r=officePropRect(prop);if(!r)return false;
       if(!this.scene?.spaceShows((r.x0+r.x1)/2,(r.z0+r.z1)/2))return false;
-      if(!aim)return true;
       const ray=aim.ray;
       const t=ray&&Math.abs(ray.dy)>.0001?(.82-ray.oy)/ray.dy:0;
       const x=ray&&t>0?ray.ox+ray.dx*t:aim.x,z=ray&&t>0?ray.oz+ray.dz*t:aim.z;
       return x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1;
-    });
+    })?.prop;
   }
-  private clubSeat(prop?:OfficeProp){
-    const seats=this.seats();
-    const occupied=this.people?.seatsTaken();
-    return seats.filter(s=>this.scene?.spaceShows(s.x,s.z)&&(prop||Math.hypot(s.x-this.walker.x,s.z-this.walker.z)<1.45)&&!occupied?.has(s.id))
-      .filter(s=>prop?s.id.startsWith(prop.id+'#'):this.deco.getState().deco.layout.props.some(p=>p.kind==='gameboard'&&s.id.startsWith(p.id+'#')))
-      .sort((a,b)=>Math.hypot(a.x-this.walker.x,a.z-this.walker.z)-Math.hypot(b.x-this.walker.x,b.z-this.walker.z))[0];
+  clubTable(){
+    return this.clubTables.find(t=>t.seats.some(s=>s.id===this.seatId))?.key??0;
   }
-  clubSit(table=this.gameTable()){
-    if(!this.lab||this.lab.held||this.deco.getState().edit.on||this.open||this.iceActive)return false;
-    const seat=table&&this.clubSeat(table);
-    this.lab.stop();this.dropKeys();if(seat)this.sit(seat);this.clubActive=true;this.snapCamera=true;this.mustTell=true;
+  private nearbyClubTable(){
+    const visible=this.clubTables.filter(({prop})=>prop!==this.temporaryTable||this.temporaryShown);
+    const near=visible.filter(t=>t.seats.some(s=>this.scene?.spaceShows(s.x,s.z)&&officeSameRoom(this.grid,this.walker,s)));
+    const seat=closestClubSeat(near,this.walker,new Set(this.people?.seatsTaken().keys()),1.45);
+    return seat?near.find(t=>t.seats.includes(seat))?.prop:undefined;
+  }
+  /** 무대가 게임판 뒤에서 쉬더라도 실제 착석·기립을 기존 이동 통로에 바로 알린다. */
+  private publishClubSeat(){
+    this.snapCamera=true;
+    this.options.onMove?.(this.liveSpot());
+    this.wake();
+  }
+  clubSit(table?:OfficeProp){
+    if(!this.lab||this.lab.held||this.deco.getState().edit.on||this.open||this.iceActive||this.heldState())return false;
+    this.lab.stop();this.dropKeys();this.clubActive=true;this.clubRoom=null;
+    this.walker.path=[];this.walker.goal=null;this.walker.moving=false;
+    this.syncClubSeats(table);
     window.dispatchEvent(new Event('bae:club'));this.wake();return true;
   }
-  clubHold(){if(this.lab&&!this.clubActive){this.iceStop();this.clubActive=true;this.dropKeys();const seat=this.clubSeat(this.gameTable());if(seat)this.sit(seat);this.snapCamera=true;this.wake()}}
+  clubHold(key=0,players:readonly (ClubSeatPlayer & {name?:string})[]=[],mine?:number){
+    if(!this.lab||this.disposed)return;
+    if(this.iceActive)this.iceStop();
+    this.clubActive=true;
+    this.clubRoom=players.length?{key,players,mine:mine??players.findIndex(p=>p.id===this.myId)}:null;
+    this.dropKeys();
+    this.syncClubSeats();
+  }
   clubGuests(practiceCount:number){
     if(!this.clubActive||!this.scene||this.disposed)return;
     this.clubBots=practiceCount;
-    this.icePeers([]);
-    const base=this.seatId?.split('#')[0];
-    if(!base||practiceCount<1)return;
-    // 실제 참가자는 각자 고른 의자에 기존 아바타로 앉는다. 연습 상대만 남은 자리에 그린다.
-    const occupied=this.people?.seatsTaken();
-    const seats=this.seats().filter(s=>s.id.startsWith(base+'#')&&s.id!==this.seatId&&!occupied?.has(s.id));
-    for(let i=0;i<Math.min(seats.length,practiceCount);i++){
-      const seat=seats[i],actor=this.scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTES[(i+1)%OFFICE_DEFAULT_PALETTES.length]),false);
-      this.iceActors.set(i,actor);
-      this.scene.placePerson(actor,{x:seat.x,z:seat.z,moving:false,walkT:0,dir:seat.face??'D'},true);
+    this.syncClubSeats();
+  }
+  private syncClubSeats(clicked?:OfficeProp){
+    if(!this.scene||this.disposed)return;
+    const occupants=this.people?.clubOccupants()??[], room=this.clubRoom;
+    if(this.clubActive){
+      const taken=clubTaken(occupants,this.myId,this.seatId);
+      const table=clicked&&this.clubTables.find(t=>t.prop.id===clicked.id);
+      const roster=room?.players??[];
+      const plan=planClubSeats(this.clubTables,room?.key??0,roster,occupants,this.myId,this.seatId);
+      const seat=room?plan.get(roster[room.mine]?.id):
+        (table&&closestClubSeat([table],this.walker,taken))??closestClubSeat(this.clubTables,this.walker,taken);
+      if((seat?.id??null)!==this.seatId){
+        if(seat)this.sit(seat);else this.standUp();
+        this.publishClubSeat();
+      }
+      const bots=roster.filter(p=>p.bot).slice(0,this.clubBots);
+      this.people?.setClubBots(bots.flatMap((bot,i)=>{
+        const s=plan.get(bot.id);
+        return !s||taken.has(s.id)?[]:[{id:bot.id,name:bot.name??'연습 상대 '+(i+1),x:s.x,z:s.z,dir:s.face??'D'}];
+      }));
+      this.stir();
     }
-    this.wake();
+    // 임시 탁자는 누군가 앉아 있는 동안만 보인다. 다른 PC는 일반 좌석 소식만으로 같은 탁자를 그린다.
+    const loan=this.temporaryTable;
+    if(!loan)return;
+    const shown=!this.deco.getState().edit.on&&(!!this.seatId?.startsWith(loan.id+'#')||occupants.some(o=>o.seat.startsWith(loan.id+'#')));
+    if(shown===this.temporaryShown)return;
+    this.temporaryShown=shown;
+    const grid=this.deco.getGrid();
+    this.grid=shown?withClubTable(grid,loan):grid;
+    if(!this.seatId)rerouteOfficeWalker(this.walker,this.grid);
+    this.people?.reroute();
+    this.applyProps();this.wake();
   }
   clubExit(){
-    this.clubActive=false;this.clubBots=0;this.iceStop();this.standUp();this.mustTell=true;
+    if(!this.clubActive&&!this.iceActive)return;
+    this.clubActive=false;this.clubBots=0;this.clubRoom=null;this.people?.setClubBots([]);
+    if(this.iceActive)this.iceStop();
+    this.standUp();this.syncClubSeats();this.publishClubSeat();
     this.host.focus({preventScroll:true});this.wake();
   }
   private lab:BaePlay|null=null;
@@ -846,7 +897,7 @@ export class OfficeStage {
     this.movers = [this.walker];
     this.people = new OfficePeople({
       scene: this.scene, host,
-      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: { lift: officeHopLift(this.hop) + (this.myPose?.lift ?? 0), roll: this.myPose?.roll ?? 0 } }),
+      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose }),
       project: (x, y, z, up) => this.project(x, y, z, up),
       poseOf: (id) => {
         const ice=this.icePoses.get(id); if(ice)return ice;
@@ -1278,11 +1329,14 @@ export class OfficeStage {
    */
   applyLive(event: OfficeLiveEvent): void {
     if (this.disposed) return;
+    if(event.t==='status'&&!event.on)this.lab?.disconnect();
     if (event.t === 'deed') { this.hearDeed(event.u, event.deed); return; }
     this.greetNew(event);
     const { people } = this;
     if (!people) return;
+    const seatChange=event.t==='move'&&(event.move.k==='c'||people.told(event.s)?.k==='c');
     const before = event.t === 'here' ? people.present().map(({ u }) => u) : [], changed = people.apply(event);
+    if(changed&&(event.t==='here'||event.t==='status'||seatChange))this.syncClubSeats();
     this.yieldSeat();
     if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
     if (changed) this.stir();
@@ -1793,11 +1847,17 @@ export class OfficeStage {
     if (!scene || this.disposed) return;
     const state = this.deco.getState(), layout = state.deco.layout, before = this.shownLayout;
     this.lab?.setProps(layout.props);
+    const changedEdit=this.clubEditing!==state.edit.on;
+    this.clubEditing=state.edit.on;
     let rebuilt = false;
     // 꾸미기를 켜면 들고 있던 사람을 놓는다(끄는 동안 · 걷는 동안에는 할 일이 없다).
     if (state.edit.on) this.quitPlay();
     if (layout !== before) {
       this.grid = this.deco.getGrid();
+      this.temporaryTable=temporaryClubTable(layout,this.grid);
+      this.temporaryShown=false;
+      this.clubTables=officeClubTables(this.temporaryTable?[this.temporaryTable]:layout.props);
+      this.seatsFrom=null;
       const bounds = { x0: this.grid.x0, z0: this.grid.z0, x1: this.grid.x0 + this.grid.w, z1: this.grid.z0 + this.grid.d };
       const resized = !before || bounds.x0 !== this.bounds.x0 || bounds.z0 !== this.bounds.z0 || bounds.x1 !== this.bounds.x1 || bounds.z1 !== this.bounds.z1;
       this.bounds = bounds;
@@ -1821,7 +1881,7 @@ export class OfficeStage {
         for (const vent of gas.vents()) if (vent.open) scene.setVentOpen(vent.id, true);
         this.shownAir = null;
       }
-      if (!before || before.props !== layout.props) { this.applyProps(); rebuilt = true; }
+      if (!before || before.props !== layout.props || this.temporaryTable) { this.applyProps(); rebuilt = true; }
       this.shownLayout = layout;
       // 방의 순서 · 모양이 달라졌을 수 있다: 내가 선 방을 다음 장에서 다시 알린다.
       this.shownRoom = null;
@@ -1831,12 +1891,14 @@ export class OfficeStage {
       this.syncSeat();
       // 남들도 같다: 가던 길을 새 배치로 다시 찾고, 앉은 사람은 그 자리를 따라간다.
       this.people?.reroute();
+      this.syncClubSeats();
       // 방의 크기가 달라지면 도트 굵기도 다시 고른다.
       if (before && resized) this.applyView();
       // 방의 종류가 바뀌었을 수 있다: 내가 있는 공간을 다시 읽는다(바닥 밖이면 실내로).
       const here = officeRoomAt(this.grid, Math.floor(this.walker.x), Math.floor(this.walker.z));
       this.space = here >= 0 ? officeSpaceOfRoom(this.spaces, here) : Math.min(this.space, this.spaces.count - 1);
     }
+    if(layout===before&&changedEdit&&this.temporaryTable)this.syncClubSeats();
     // 꾸미는 동안에는 모든 공간이 보이고, 끄면 내가 있는 공간만 보인다.
     this.syncSpace(false);
     const tool = state.edit.tool, flooring = state.edit.on && (tool === 'floor' || tool === 'erase');
@@ -1919,7 +1981,9 @@ export class OfficeStage {
     if (!scene) return;
     const shown = this.readMyDesk(), others = this.readOtherDesks(shown.view), views = shown.view ? [shown.view, ...others.views] : others.views;
     // 손님이 놓은 것은 사무실의 상자일 때만 더한다 — 손님이 꾸미는 동안에는 그 상자의 배치에 이미 들어 있다.
-    const props = officePropsWithDesks(shown.props, views), guests = this.deco === this.options.deco ? this.guestProps : [];
+    const furniture = officePropsWithDesks(shown.props, views);
+    const props = this.temporaryShown && this.temporaryTable ? [...furniture, this.temporaryTable] : furniture;
+    const guests = this.deco === this.options.deco ? this.guestProps : [];
     scene.setProps(guests.length > 0 ? [...props, ...guests] : props, this.topsOf(shown.view, others.views));
     this.deskShown = shown; this.othersShown = others;
   }
@@ -2012,7 +2076,10 @@ export class OfficeStage {
   /** 지금 배치의 앉는 자리들(의자, 소파 · 스툴 · 벤치의 자리). 가구 목록이 바뀔 때만 다시 센다. */
   private seats(): readonly OfficeSeat[] {
     const props = this.deco.getState().deco.layout.props;
-    if (props !== this.seatsFrom) { this.seatsFrom = props; this.seatList = officeSeats(props); }
+    if (props !== this.seatsFrom) {
+      this.seatsFrom = props;
+      this.seatList = officeSeats(this.temporaryTable?[...props,this.temporaryTable]:props);
+    }
     return this.seatList;
   }
 
@@ -2039,7 +2106,9 @@ export class OfficeStage {
    * 앉아 있는 자리는 빼고. 주인이 있어도 비어 있으면 앉는다.
    */
   private nearOpenSeat(): OfficeSeat | null {
-    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH, (seat) => !officeSameRoom(this.grid, this.walker, seat) || !!this.people?.seatsTaken().has(seat.id));
+    const hidden = !this.temporaryShown && this.temporaryTable?.id;
+    return officeNearestOpenSeat(this.seats(), this.walker.x, this.walker.z, OFFICE_SEAT_REACH, (seat) => !officeSameRoom(this.grid, this.walker, seat) || !!this.people?.seatsTaken().has(seat.id)
+      || (!!hidden && seat.id.startsWith(hidden + '#')));
   }
 
   /** 앉는다. 보는 쪽이 정해진 자리(의자 · 소파 · 벤치)면 그쪽을 보고, 스툴은 보던 쪽 그대로다. */
@@ -2292,11 +2361,12 @@ export class OfficeStage {
     let playing = NO_PLAY;
     const others = this.people?.step(dt, () => { playing = this.stepPlay(dt); });
     const mine = this.iceSelf??lab?.pose(this.myId,this.myPose,this.walker)??this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
+    this.labelPose = mine || lift ? { x: mine?.x ?? this.walker.x, z: mine?.z ?? this.walker.z, lift, roll: mine?.roll ?? 0 } : null;
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
     const things = this.stepThings(), burning = this.stepSmoke();
     if (others?.seats) {
       this.yieldSeat();
-      if (this.clubActive && this.clubBots) this.clubGuests(this.clubBots);
+      this.syncClubSeats();
       if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels();
     }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
@@ -2343,7 +2413,7 @@ export class OfficeStage {
       const { follow } = track;
       const pan = {
         x: this.focus.x + (track.x - this.focus.x) * follow,
-        z: this.focus.z + (14.85 - this.focus.z) * follow,
+        z: this.focus.z + (track.rail + .85 - this.focus.z) * follow,
       };
       this.shotYaw -= (this.yaw - 4 * Math.round(this.yaw / 4)) * follow;
       const viewHeight = halfHeight + (Math.min(4.6, Math.max(3.3, halfHeight * .78)) - halfHeight) * follow;
@@ -2370,7 +2440,7 @@ export class OfficeStage {
                 : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
                   : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() }
                     : action?.type === 'release' ? { carried: held === 'carried' } : {});
-    const exerciseHint=lab&&!this.open&&!this.deco.getState().edit.on&&!seated&&this.play?.mine().state==='none'?(this.clubSeat()?'F 보드게임 테이블에 앉기':lab.prompt(this.walker)):'';
+    const exerciseHint=lab&&!this.open&&!this.deco.getState().edit.on&&!seated&&this.play?.mine().state==='none'?(this.nearbyClubTable()?'F 보드게임 테이블에 앉기':lab.prompt(this.walker)):'';
     const line = lab?.flying ? '' : this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : exerciseHint||prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
@@ -2445,9 +2515,10 @@ export class OfficeStage {
     if (exterior) {
       const seconds = began / 1000;
       const terrace = this.terrace ??= new OfficeTerrace(this.terraceState);
+      terrace.setDeck(this.grid,this.spaces,this.viewSpace);
       const {tone,calls} = terrace.update(renderer, this.camera, this.focus, this.shotYaw, lowTarget.width, lowTarget.height, seconds,{
         x:this.walker.x,z:this.walker.z,moving:this.walker.moving&&!this.lab?.airborne(this.myId),gasAt:Number.isFinite(this.lastFart)?this.lastFart/1000:-100,
-        people:this.playPeople().slice(1).filter(p=>p.z>=11).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
+        people:this.playPeople().slice(1).filter(p=>officeSpaceAt(this.grid,this.spaces,p.x,p.z)===this.viewSpace).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
         fall:this.lab?.flight
       });
       scene.previewWindows(true, tone.n, tone.dusk, seconds);
@@ -2842,13 +2913,17 @@ export class OfficeStage {
   private wasHeld = false;
   private mustTell = false;
   private myPose: OfficePose | null = null;
+  // 테라스 장외·운동·점프 때에는 걷기 좌표에서 벗어난 아바타를 말풍선도 따라간다.
+  private labelPose: Pick<OfficePose,'x'|'z'|'lift'|'roll'> | null = null;
 
   private startPlay(): void {
     this.play = new OfficePlay({
       throwPower:()=>this.lab?.strength??0,
       flyOut:(_by,to,x,z,ix,iz,power)=>{
-        const room = officeRoomAt(this.grid, Math.floor(x), Math.floor(z));
-        return this.grid.rooms[room]?.kind==='terrace' && !!this.lab?.launch(to,x,z,ix,iz,power);
+        const space = officeSpaceAt(this.grid, this.spaces, x, z);
+        if (!officeSpaceOutdoor(space)) return false;
+        const bounds = officeSpaceBounds(this.grid, this.spaces, space);
+        return !!bounds && !!this.lab?.launch(to,x,z,ix,iz,power,bounds.z1);
       },
       world: {
         me: () => this.myId, grid: () => this.grid,
@@ -2918,6 +2993,7 @@ export class OfficeStage {
     // 들리거나 구르면 담배가 꺼지고 들고 있던 물건을 놓친다(손에 이끌려 가는 동안에는 그대로다).
     if (held === 'carried' || held === 'tumble') { this.putOut(); this.dropThing(); }
     if (held && !this.wasHeld) {
+      this.lab?.stop();
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
       this.closeActs();
@@ -2978,11 +3054,11 @@ export class OfficeStage {
   }
 
   /** 사람에게 F 를 눌렀다(또는 곁의 사람을 눌렀다): 할 일이 하나면 바로 하고, 여럿이면 메뉴를 연다. */
-  private meet(u: string): void {
+  private meet(u: string, choose = false): void {
     const acts = this.actsFor(u);
     // 할 일이 인사 하나면 메뉴 없이 바로 한다 — 메뉴를 기대하고 이어 누른 숫자키가 보드를 열지 않게 잠깐 쉰다.
-    if (acts.length === 1) { this.askFor(acts[0], u); this.restNumbers(); }
-    else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: (isOfficeDummy(u) ? officeDummyPerson(u) : this.members.find((one) => one.id === u))?.title ?? null, acts, at: 0 });
+    if (acts.length === 1 && !choose) { this.askFor(acts[0], u); this.restNumbers(); }
+    else if (acts.length) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: (isOfficeDummy(u) ? officeDummyPerson(u) : this.members.find((one) => one.id === u))?.title ?? null, acts, at: 0 });
   }
 
   private askFor(a: OfficeDeedAsk, u: string): void {
@@ -3083,26 +3159,26 @@ export class OfficeStage {
     if (state === 'tumble' || state === 'carried' || state === 'led') return true;
     if (this.holdingThing()) { this.pressWithThing(point); return true; }
     if (state === 'carry') { this.throwTo(point.x - this.walker.x, point.z - this.walker.z); return true; }
-    const u = state === 'none' ? this.personAimed(event) : null;
+    const u = state === 'none' ? this.personAimed(event, event.altKey ? shown : undefined) : null;
     if (u === null) return false;
     // 메뉴를 열어 둔 그 사람을 다시 누른 것은 닫기다.
-    if (u === shown) return true;
+    if (u === shown && !event.altKey) return true;
     if (this.seatId) this.standUp();
-    if (this.within(u, OFFICE_ACT_REACH)) this.meet(u); else this.walkBeside(u);
+    if (this.within(u, OFFICE_ACT_REACH)) this.meet(u, event.altKey); else this.walkBeside(u);
     return true;
   }
 
   /** 마우스가 가리키는 사람(사무실을 보고 있는 남 — 앱만 켜 둔 사람은 아니다). 여럿이 겹치면 가운데가 가까운 쪽. */
-  private personAimed(event: { clientX: number; clientY: number }): string | null {
+  private personAimed(event: { clientX: number; clientY: number }, after?: string): string | null {
     if (!this.options.onDeed || !this.play) return null;
-    let best: string | null = null, bestFar = Infinity;
+    const hits: { id: string; distance: number }[] = [];
     for (const { u } of this.people?.present() ?? []) {
       const at = this.people?.shownAt(u), top = at && this.project(at.x, at.y, at.z, at.up, -0.3), foot = at && this.project(at.x, at.y, at.z, 0, 0.3);
       if (!top || !foot || event.clientX < top.x || event.clientX > foot.x || event.clientY < top.y || event.clientY > foot.y) continue;
       const far = Math.hypot(event.clientX - (top.x + foot.x) / 2, event.clientY - (top.y + foot.y) / 2);
-      if (far < bestFar) { best = u; bestFar = far; }
+      hits.push({ id: u, distance: far });
     }
-    return best;
+    return officePickPerson(hits, after);
   }
 
   /** 그 사람의 곁(손 닿는 칸 가운데 나에게 가까운 것부터)으로 걸어간다. */
@@ -3207,7 +3283,17 @@ export class OfficeStage {
 
   private readonly onPreviewCapture = (event: KeyboardEvent) => {
     if(this.clubActive||!this.lab || event.defaultPrevented || isOfficeTextEntry(document.activeElement as HTMLElement|null))return;
-    if(this.lab.away&&!event.repeat)this.backFromFlight();
+    if (this.lab.flying) {
+      // 낙하 중에도 채팅은 열 수 있다. 조합·전송·단추 활성화는 복귀 입력이 아니다.
+      const focused = document.activeElement as HTMLElement | null;
+      if (event.isComposing || event.keyCode === 229 || isOfficeShortcutChord(event)) return;
+      if (event.code === 'Enter' || event.code === 'NumpadEnter') {
+        if (!isOfficeChatKey(event, focused, this.focusPick.byKeyboard(focused))) return;
+        if (this.options.onChatKey && this.options.onChatKey() !== false) this.dropKeys();
+        else if (this.lab.away) this.backFromFlight();
+      } else if (this.lab.away && !event.repeat && !/^(Shift|Control|Alt|Meta)(Left|Right)$/.test(event.code)) this.backFromFlight();
+      else return;
+    }
     else if(this.lab.alarm&&event.code==='Escape')this.lab.quiet();
     else if(!this.open&&!this.deco.getState().edit.on&&event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey&&/^(Digit|Numpad)[1-4]$/.test(event.code)){
       if(!event.repeat)this.startMotion(Number(event.code.slice(-1)));
@@ -3232,8 +3318,8 @@ export class OfficeStage {
     if(!this.lab||editing)return false;
     if(this.clubActive)return true;
     if(event.code==='KeyF'&&!event.repeat&&!this.iceActive&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'){
-      const seat=this.clubSeat();
-      if(seat){this.clubSit(this.deco.getState().deco.layout.props.find(p=>seat.id.startsWith(p.id+'#')));event.preventDefault();return true}
+      const table=this.nearbyClubTable();
+      if(table&&this.clubSit(table)){event.preventDefault();return true}
     }
     if(this.lab.down||this.lab.flying){event.preventDefault();return true}
     if(event.code==='Space'&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'){
@@ -3378,10 +3464,11 @@ export class OfficeStage {
       }
       return;
     }
+    const editing = this.deco.getState().edit.on;
+    if (!this.open && (this.lab?.down || this.lab?.flying || this.clubActive)) return;
+    // 화면에 그려진 사람은 발밑의 운동기구·게임판보다 먼저 고른다. 꾸미기에서는 가구를 그대로 누른다.
+    if (!editing && !this.open && this.onPlayPress(event, point)) return;
     if (this.lab&&!this.open) {
-      const editing=this.deco.getState().edit.on;
-      if (this.lab.down||this.lab.flying)return;
-      if(this.clubActive)return;
       if(!editing&&!this.iceActive&&!this.seatId){const table=this.gameTable(point);if(table){this.clubSit(table);return}}
       const hit=this.iceActive?null:this.lab.hit(point,editing);
       if(hit&&!editing&&this.play?.mine().state==='none'){
@@ -3401,8 +3488,6 @@ export class OfficeStage {
     }
     // 내 책상 패널이 열려 있는 동안에는 무대를 눌러도 걷지 않는다(패널 옆에 무대가 그대로 보인다 — 닫기 단추와 Esc 가 닫는다).
     if (this.open === 'mydesk') return;
-    // 사람끼리 하는 일이 먼저다: 들고 있으면 그쪽으로 던지고, 사람을 눌렀으면 메뉴를 열거나 그 곁으로 걸어간다.
-    if (this.onPlayPress(event, point)) return;
     // 모니터(거기 걸린 낙서 · 쪽지)를 눌렀으면 그 책상이다. 시선이 떨어지는 바닥은 책상 뒤라, 뒤의 물건 · 벽 · 문 · 바닥보다 먼저 본다.
     if (!this.open && this.deskAimed(point)?.screen && this.pressDesk(point)) return;
     // 바닥에 나와 있는 물건을 눌렀으면 걸어가 집는다.

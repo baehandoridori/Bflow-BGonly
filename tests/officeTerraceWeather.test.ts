@@ -26,7 +26,7 @@ test('서울 시간 30분 단위가 고정되고 자동을 재선택해도 재�
   }
 });
 
-test('개인 시간이 바뀌어도 하늘 한 칸만 전송, 새 접속에 한 번 안내하고 받는 사람은 되쏘지 않음',async()=>{
+test('날씨와 고정 시각만 공유, 시각 변경은 모아 보내며 손님에게서 재전송되지 않는다',async()=>{
   let hear:(e:OfficeLiveEvent)=>void=()=>{};
   const sent:unknown[]=[];
   const api={
@@ -41,19 +41,30 @@ test('개인 시간이 바뀌어도 하늘 한 칸만 전송, 새 접속에 한 
     assert.deepEqual(sent,[{v:1,k:'z',m:3}]);
     hear({t:'here',people:[guest]});hear({t:'here',people:[guest]});
     await delay(500);
-    assert.equal(sent.length,2);
+    assert.deepEqual(sent.slice(1),[{v:1,k:'z',m:3,t:100}]);
     changeWeather({mode:'auto'});
-    assert.deepEqual(sent[2],{v:1,k:'z',m:0});
+    assert.deepEqual(sent[2],{v:1,k:'z',m:0,t:100});
+    for(const minutes of [180,360,720,0])changeWeather({live:false,minutes});
+    await delay(290);
+    assert.deepEqual(sent.slice(3),[{v:1,k:'z',m:0,t:0}]);
+    changeWeather({live:true});
+    assert.deepEqual(sent[4],{v:1,k:'z',m:0});
   }finally{off?.()}
   const guestOff=shareTerraceWeather(false,api);
   try {
-    hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:4});
+    hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:4,minutes:100});
     assert.equal(readWeather().weather,'snow');
     assert.equal(readWeather().minutes,100);
     assert.equal(readWeather().blind,2);
-    assert.equal(sent.length,3);
+    assert.equal(sent.length,5);
+    assert.equal(readWeather().live,false);
+    hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:4});
+    assert.equal(readWeather().live,true);
+    hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:0,minutes:0});
+    assert.equal(readWeather().minutes,0);
     hear({t:'here',people:[]});
     assert.equal(readWeather().mode,'auto');
+    assert.equal(readWeather().live,true);
   }finally{guestOff?.();changeWeather({live:true,blind:0,mode:'auto'})}
 });
 
@@ -71,10 +82,12 @@ test('받는 쪽도 명단과 실시간 접속을 확인해 주인 외의 날씨
   live.deed(switcher);
   assert.deepEqual(sent,[]);
   for(const m of [null,undefined,1.5,'auto',-1,5])assert.equal(parseOfficeDeed({...switcher,m}),null);
-  live.message({...switcher,s:'other001',u:OFFICE_OWNER_USER_ID});
+  for(const t of [-1,1440,null,'12:00',12.5,NaN])assert.equal(parseOfficeDeed({...switcher,t}),null);
+  live.message({...switcher,s:'other001',u:OFFICE_OWNER_USER_ID,t:400});
   live.message({...switcher,s:'owner001',m:77});
   live.message({...switcher,s:'owner001'});
-  assert.deepEqual(events.filter(e=>e.t==='weather'),[{t:'weather',mode:2,u:OFFICE_OWNER_USER_ID}]);
+  live.message({...switcher,s:'owner001',t:1439});
+  assert.deepEqual(events.filter(e=>e.t==='weather'),[{t:'weather',mode:2,u:OFFICE_OWNER_USER_ID},{t:'weather',mode:2,u:OFFICE_OWNER_USER_ID,minutes:1439}]);
   live.dispose();
 });
 
@@ -105,7 +118,7 @@ test('Electron 통로는 서버 출입 답의 owner, 현재 로그인 번호, �
     live.watch({userId:now.userId,epoch:3});
     presence.guest001=[{v:1,u:'guest',x:0,z:0,d:'D'}];
     sync();
-    const action={v:1,k:'z',m:4};
+    const action={v:1,k:'z',m:4,t:0};
     live.deed(action,3);
     now.access.owner=true;
     live.deed(action,2);

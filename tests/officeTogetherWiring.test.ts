@@ -111,7 +111,7 @@ test('화면에 건 줄: 위의 차례대로 잇고, 무대에는 세운 바로 
   assert.match(bare, /beforeSync: async \(\) => \{ await null; return alive \? liveRef\.current\?\.joined\(\) : undefined; \},\n\s*onChat: \(page\) => \{ if \(alive\) liveRef\.current\?\.receiveChat\(page\); \},/);
   assert.equal(bare.split('useOfficeLive({').length - 1, 1);
   assert.ok(bare.indexOf('useOfficeLive({') < bare.indexOf('new OfficeStage(host'), '무대를 세우는 effect 보다 앞에서 부른다');
-  assert.match(bare, /const live = useOfficeLive\(\{\n\s*access, me: \{ id: userId, name: userName \}, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,\n\s*chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open\.type !== 'mydesk',\n\s*plays, setPlays: changePlays, titles,\n\s*\}\);/);
+  assert.match(bare, /const live = useOfficeLive\(\{\n\s*access, me: \{ id: userId, name: userName \}, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,\n\s*chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open\.type !== 'mydesk',\n\s*plays, setPlays: changePlays, titles, activity: id=>clubLabels\.current\.get\(id\),\n\s*onSending: club \? markPreviewChat : undefined,\n\s*\}\);/);
   assert.match(bare, /\n\s*\.\.\.stageOptions, \.\.\.thingOptions, \.\.\.spotOptions, \.\.\.guestOptions,\n\s*\}\);/);
   assert.match(bare, /stageRef\.current = stage;\n\s*attach\(stage\);\n\s*attachThings\(stage\);\n\s*attachSpot\(stage\);\n\s*attachGuests\(stage\);\n\s*return \(\) => \{\n\s*attachGuests\(null\);\n\s*attachSpot\(null\);\n\s*attachThings\(null\);\n\s*attach\(null\);\n\s*stageRef\.current = null;\n\s*stage\?\.dispose\(\);/);
   // 창이 가려지면 훅이 알아서 떠난다(들고 나기의 규칙은 officeLiveHook 테스트)
@@ -131,7 +131,7 @@ test('누구에게 무엇이: 꾸미기 · 같이 있기 · 계기는 주인에�
   // 채팅 단추 · 칸 · 목록은 훅이 켜져 있을 때만 준다(officeLiveHook 테스트). 화면은 자리만 내준다
   for (const part of ['{live.button}', '{live.overlay}', '{live.panel}']) assert.equal(bare.split(part).length - 1, 1, part);
   assert.match(bare, /\{live\.overlay\}\n\s*<\/div>\n/, '.office-main 의 맨 끝');
-  assert.match(bare, /const TALK_HINT = ' · Enter로 말하기';/);
+  assert.match(bare, /const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt\+클릭';/);
   assert.match(bare, /: WALK_HINT \+ \(live\.on \? TALK_HINT : ''\)\)\}<\/p>/);
   assert.match(bare, /const sideShown = !editing && !!store && !!art && problem === 'none' \? side : null;/);
   assert.match(bare, /setSide\('chat'\);\n\s*\}, \[keepMyDesk, closeSide\]\);/);

@@ -40,6 +40,7 @@ function refresh() {
 }
 export function readWeather() {return state}
 export function changeWeather(input:Partial<Omit<TerraceSelection,'weather'>>) {
+  if(input.minutes!==undefined&&(!Number.isInteger(input.minutes)||input.minutes<0||input.minutes>=1440))return;
   const next={...state,...input};
   const at=Date.now();
   if(next.live)next.minutes=minuteAt(at);
@@ -52,40 +53,47 @@ export function subscribeWeather(fn:()=>void) {
   return ()=>{subscribers.delete(fn);if(!subscribers.size){clearInterval(timer);timer=undefined}};
 }
 
-/** 공유하는 것은 선택한 날씨 한 칸뿐이다. 표시 시간, 블라인드와 조명은 각자의 화면에 둔다. */
+/** 공유하는 값은 날씨와 고정 시각뿐이다. 실제 시계와 블라인드, 조명 표시 설정은 건드리지 않는다. */
 export function shareTerraceWeather(canEdit:boolean,api?:WeatherBridge) {
   if(!api?.onOfficeLive)return;
-  let last=state.mode, author='', present=new Set<string>();
-  let greet:ReturnType<typeof setTimeout>|undefined;
+  const fixed=()=>state.live?undefined:state.minutes;
+  let mode=state.mode, minutes=fixed(), author='', present=new Set<string>();
+  let pending:ReturnType<typeof setTimeout>|undefined;
+  function cancel(){if(pending!==undefined)clearTimeout(pending);pending=undefined}
   function send(){
-    if(canEdit)api?.officeLiveDeed?.({v:1,k:'z',m:modes.indexOf(state.mode) as 0|1|2|3|4});
+    cancel();
+    if(canEdit)api?.officeLiveDeed?.({v:1,k:'z',m:modes.indexOf(mode) as 0|1|2|3|4,...(minutes===undefined?{}:{t:minutes})});
   }
-  function receive(mode:Mode){
-    last=mode;
-    if(state.mode!==mode)changeWeather({mode});
+  function receive(next:Mode='auto',time?:number){
+    if(next===state.mode&&fixed()===time)return;
+    mode=next;minutes=time;
+    changeWeather(time===undefined?{mode,live:true}:{mode,live:false,minutes:time});
   }
-  function cancel(){if(greet!==undefined)clearTimeout(greet);greet=undefined}
   const unwatch=api.onOfficeLive(event=>{
     if(event.t==='weather'){
       author=event.u;
-      receive(modes[event.mode]);
+      receive(modes[event.mode],event.minutes);
     }else if(event.t==='status'&&!event.on){
       present.clear();cancel();
-      if(!canEdit)receive('auto');
+      if(!canEdit)receive();
     }else if(event.t==='here'){
       const arrived=event.people.some(person=>!present.has(person.s));
       present=new Set(event.people.map(person=>person.s));
-      if(canEdit&&arrived&&state.mode!=='auto'){
-        // 뒤늦게 입장한 사람의 접속 명단이 도착할 때까지 잠시 모았다가 한 번만 보낸다.
-        cancel();greet=setTimeout(send,420);
+      if(canEdit&&arrived&&(mode!=='auto'||minutes!==undefined)){
+        cancel();pending=setTimeout(send,420);
       }
-      if(!canEdit&&author&&!event.people.some(person=>person.u===author))receive('auto');
+      if(!canEdit&&author&&!event.people.some(person=>person.u===author)){author='';receive()}
     }
   });
   const off=subscribeWeather(()=>{
-    if(last===state.mode)return;
-    last=state.mode;
-    if(canEdit){cancel();send()}
+    if(mode===state.mode&&minutes===fixed())return;
+    const skyChanged=mode!==state.mode;
+    mode=state.mode;minutes=fixed();
+    if(!canEdit)return;
+    // 드래그는 내 화면에서 바로 반영하고, 동료에게는 마지막 시각만 보낸다.
+    cancel();
+    if(skyChanged||state.live)send();
+    else pending=setTimeout(send,220);
   });
-  return ()=>{cancel();unwatch();off();if(!canEdit)receive('auto')};
+  return ()=>{cancel();unwatch();off();if(!canEdit)receive()};
 }

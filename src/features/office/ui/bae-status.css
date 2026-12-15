@@ -1,7 +1,35 @@
 .office-stage > .bae-fx {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
-.bae-status { position:absolute; z-index:4; bottom:58px; left:14px; display:flex; gap:5px; flex-wrap:wrap; pointer-events:none }
-.bae-status>* { color:#eaeafa; background:#141729dc; border-radius:7px; font-weight:600;line-height:1.5; font-size:12px; padding:5px 10px }
-.bae-status>button { pointer-events:auto; cursor:pointer; border:1px solid #8888a6 }
+.bae-status {position:absolute;z-index:4;bottom:60px;left:12px;display:flex;flex-direction:column;align-items:start;gap:5px;pointer-events:none}
+.office-main:has(.office-prompt:not(:empty)) .bae-status {bottom:80px}
+.bae-status>button {pointer-events:auto;cursor:pointer;border:1px solid #8888a6;color:#eaeafa;background:#141729f2;border-radius:7px;font-weight:600;line-height:1.5;font-size:12px;padding:5px 10px}
+.bae-buff,.bae-workout {
+  --charge:#4ae7ff;--crest:#cdffff;--shade:#105a82;--rim:#2788b4;
+  color:#f8faff;background:#111a2af5;box-shadow:inset 0 0 0 2px #091222,inset 0 0 0 3px var(--rim);
+  font-weight:700;font-size:12px;line-height:1.3;white-space:nowrap;pointer-events:none;
+  font-variant-numeric:tabular-nums;filter:drop-shadow(0 2px 0 #10152388)
+}
+.bae-buff[data-kind="power"],.bae-workout[data-kind="power"] {
+  --charge:#ffad52;--crest:#fff0a1;--shade:#933d32;--rim:#bc6546
+}
+.bae-buff {display:flex;align-items:center;gap:8px;min-width:151px;padding:7px 10px;border-radius:6px}
+.bae-buff-icon {display:grid;place-items:center;width:25px;height:25px;background:var(--shade);color:var(--charge);box-shadow:inset 0 -2px #07132370;border-radius:4px}
+.bae-buff-info {flex:auto}
+.bae-buff-text,.bae-workout-row {display:flex;align-items:center;gap:6px}
+.bae-buff-text b,.bae-workout-row strong,.bae-workout-row svg {color:var(--charge);font-weight:800}
+.bae-buff-text span,.bae-workout-row time {margin-left:auto;font-weight:800;letter-spacing:.2px}
+.bae-gauge {position:relative;margin-top:4px;height:6px;background:#303c52;box-shadow:0 0 0 1px #061324;overflow:hidden}
+.bae-gauge i {display:block;height:100%;background:var(--charge);border-top:2px solid var(--crest);border-bottom:1px solid var(--rim);transition:width 110ms linear}
+.bae-workout {
+  position:absolute;z-index:3;left:clamp(98px,var(--bae-gym-x,50%),100% - 98px);top:clamp(65px,var(--bae-gym-y,50%),100% - 12px);
+  transform:translate(-50%,calc(-100% - 12px));width:180px;padding:7px 10px 9px;
+  clip-path:polygon(0 5px,3px 5px,3px 2px,6px 2px,6px 0,calc(100% - 6px) 0,calc(100% - 6px) 2px,calc(100% - 3px) 2px,calc(100% - 3px) 5px,100% 5px,100% calc(100% - 5px),calc(100% - 4px) calc(100% - 5px),calc(100% - 4px) 100%,4px 100%,4px calc(100% - 5px),0 calc(100% - 5px));
+}
+.bae-workout-row {font-size:13px}
+.bae-workout-row time {font-size:14px}
+.bae-workout-row strong {font-size:12px;line-height:17px;padding-inline:4px;background:var(--shade);border-radius:2px;color:var(--crest)}
+.bae-workout .bae-gauge {height:9px;margin-top:5px}
+.bae-workout .bae-gauge::after {content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 11px,#10192c 11px 13px)}
+@media (prefers-reduced-motion:reduce) {.bae-gauge i {transition:none}}
 .office-view:has(.bae-photo)>.office-main>:not(.office-stage){visibility:hidden}
 .office-actions .bae-menu,.office-main button.bae-menu {display:inline-flex;align-items:center;justify-content:center;gap:5px;padding-inline:9px;white-space:nowrap}
 .club-host .office-chat-panel {position:absolute; right:8px; top:56px; bottom:12px; max-width:calc(100% - 16px); max-height:calc(100% - 68px); z-index:40;pointer-events:auto}

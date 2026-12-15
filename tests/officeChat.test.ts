@@ -50,7 +50,7 @@ function fakeTimers() {
  * 책 하나와 그 서버. 계정은 시험마다 새것이다(본 데까지의 기억과 못 보낸 말은 실행 내내 남는다). manual 이면 답을 release 로 놓아 준다.
  * after: 그 책의 사무실을 나갔다가 같은 계정으로 다시 들어와 새로 세운 책(서버는 그대로다).
  */
-function fixture(options: { manual?: boolean; after?: { me: { id: string }; rows: OfficeChatLine[] } } = {}) {
+function fixture(options: { activity?:(id:string)=>string|undefined; manual?: boolean; after?: { me: { id: string }; rows: OfficeChatLine[] } } = {}) {
   const me = { id: options.after?.me.id ?? `me-${++accounts}`, name: '한솔' }, timers = fakeTimers();
   const rows: OfficeChatLine[] = options.after?.rows ?? [], calls: string[] = [], said: string[] = [], held: (() => void)[] = [];
   let day = DAY, serial = rows.length;
@@ -66,7 +66,7 @@ function fixture(options: { manual?: boolean; after?: { me: { id: string }; rows
   const gate = () => (options.manual ? new Promise<void>((resolve) => { held.push(resolve); }) : Promise.resolve());
   const page = (after = 0): OfficeChatPage => ({ day, lines: rows.filter((row) => row.id > after) });
   const book = new OfficeChatBook({
-    me, timers, newId: () => uuid(++lineSerial),
+    me, timers, newId: () => uuid(++lineSerial), activity: options.activity,
     onSay: (line) => {
       if (world.brokenStage) throw new Error('말풍선을 못 만듦');
       said.push(`${line.name}: ${line.body}`);
@@ -106,6 +106,22 @@ function fixture(options: { manual?: boolean; after?: { me: { id: string }; rows
     enter: () => book.receive(page(book.last()), true),
   };
 }
+
+test('실시간 게임 상태는 말할 때만 붙이고 지난 글과 저장 본문은 바꾸지 않는다',async()=>{
+  let label:string|undefined='체스 대기 중';
+  const f=fixture({activity:()=>label});
+  f.bob('어제 한 판 했지');f.enter();
+  f.book.send('새 방 열었어요');
+  label='체스 플레이 중';
+  await settle();
+  f.bob('시작!');f.book.receive(f.page());
+  label=undefined;
+  f.book.receive(f.page());
+  assert.deepEqual(f.book.getState().lines.map(l=>l.activity),[undefined,'체스 대기 중','체스 플레이 중']);
+  assert.deepEqual(f.rows.map(l=>l.body),['어제 한 판 했지','새 방 열었어요','시작!']);
+  assert.deepEqual(f.said,['한솔: 새 방 열었어요','밥: 시작!']);
+  f.book.dispose();
+});
 
 // ─── 보내기 ───
 

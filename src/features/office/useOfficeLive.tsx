@@ -51,6 +51,8 @@ export interface OfficeLiveOptions {
   setPlays(next: boolean): void;
   /** 칭호 전부('오늘 채팅' 패널의 이름 앞에 붙는다. 왼쪽 위의 채팅 내역에는 붙이지 않는다). */
   titles?: OfficeTitles | null;
+  activity?(id: string): string | undefined;
+  onSending?(id: string): void;
 }
 
 export interface OfficeLive {
@@ -66,6 +68,7 @@ export interface OfficeLive {
   receiveChat(page: OfficeChatPage): void;
   /** 오른쪽 위 단추 줄의 '채팅'. 꺼져 있거나 꾸미는 중이면 null. */
   button: ReactNode;
+  quickChat?: { lines: OfficeChatState['lines']; draft: string; onDraft: (text:string)=>void; send: (text:string)=>boolean; panelOpen: boolean };
   /** .office-main 안 맨 끝: 채팅 내역 · 채팅 칸 · 화면 밖의 말. */
   overlay: ReactNode;
   /** 옆 패널 자리. 열려 있을 때만. */
@@ -135,10 +138,14 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
         watch: (watching, at, plays) => { bridge.officeLiveWatch(watching, at, plays).catch(() => undefined); },
         move: (move) => bridge.officeLiveMove(move),
         deed: (deed) => bridge.officeLiveDeed?.(deed),
-        send: (clientId, body) => bridge.officeChatSend(clientId, body, id),
+        send: (clientId, body) => {
+          now.current.onSending?.(clientId);
+          return bridge.officeChatSend(clientId, body, id);
+        },
         read: (after) => bridge.officeChatRead(after, id),
       },
       me: { id, get name() { return now.current.me.name; } },
+      activity: (userId) => now.current.activity?.(userId),
       nameOf: (userId) => now.current.users.find((one) => one.id === userId)?.name ?? '',
       say: (text) => now.current.say(text),
       sceneSignal: () => now.current.sync?.signal(),
@@ -223,6 +230,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
 
   return {
     on, stageOptions: stageOptions.current, attach, joined, receiveChat, dummies,
+    quickChat: on && ready && !editing && link ? { lines: state.lines, draft, onDraft: setDraft, send, panelOpen: chatOpen } : undefined,
     button: on && ready && !editing ? (
       <button
         ref={toggle} type="button" className="office-chat-toggle" aria-pressed={chatOpen} aria-label={fresh ? `채팅${fresh}` : undefined}

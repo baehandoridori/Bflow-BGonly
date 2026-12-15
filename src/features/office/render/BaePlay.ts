@@ -7,13 +7,13 @@ import type { OfficeWalker } from '../domain/officeMove.ts';
 import { officePropRect } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import type { OfficeAim } from '../domain/officeRooms.ts';
-import { STREET_Y } from './TerraceStreet.ts';
+import { STREET_Y, TERRACE_RAIL } from './TerraceStreet.ts';
 import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
 import { officeBoost } from '../domain/officeRemote.ts';
 type Action = Extract<OfficeLiveDeed, { k:'e' }>;
 
 type Point = {x:number;z:number};
-type Flight = {target:string;start:number;from:Point;ix:number;iz:number};
+type Flight = {target:string;start:number;from:Point;ix:number;iz:number;rail:number};
 const IMPACT=1.06, BOUNCE=.38, SETTLE=.21, RECOVER=IMPACT+2, RETURN=RECOVER+.9;
 const JUMP=.58;
 const parabola=(t:number)=>4*t*(1-t);
@@ -22,22 +22,27 @@ function fallAt(f:Flight,age:number,reduced:boolean){
   const t=clamp01(age/IMPACT), a=clamp01((age-IMPACT)/BOUNCE), b=clamp01((age-IMPACT-BOUNCE)/SETTLE);
   const slide=1.9*t+.22*a+.08*b;
   const x=f.from.x+f.ix*slide;
-  const z=f.from.z+(14.88+f.iz*.27-f.from.z)*t+.12*a+.04*b;
+  const z=f.from.z+(f.rail+.88+f.iz*.27-f.from.z)*t+.12*a+.04*b;
   const y=1.25*(1-t)+STREET_Y*t+(reduced?1.55:3.08)*parabola(t)+(reduced?0:.56*parabola(a)+.15*parabola(b));
   const roll=(f.ix>=0?-1:1)*Math.PI*(reduced?.5*smooth((t-.7)/.3):2*t+.5*smooth(t)+.22*parabola(a)-.06*parabola(b));
-  return {x,y,z,roll,age,target:f.target,impact:age-IMPACT,scale:1-.17*smooth((t-.45)/.55)};
+  return {x,y,z,roll,age,rail:f.rail,target:f.target,impact:age-IMPACT,scale:1-.17*smooth((t-.45)/.55)};
 }
 type Gym='treadmill'|'benchpress';
-type Meter={seconds:number;tier:number};
+export type BaeMeter={seconds:number;tier:number;duration:number};
 type Spot={kind:string;id:string;rot:number;x:number;z:number;hw:number;hd:number};
-export type BaeHUD={activity:string;progress:number;run:Meter;power:Meter;down:boolean;away:boolean;alarm:boolean;hint:string;outgoing:boolean;};
-export const baeStart:BaeHUD={activity:'',progress:0,run:{seconds:0,tier:0},power:{seconds:0,tier:0},down:false,away:false,alarm:false,hint:'',outgoing:false};
+type GymRequest={spot:Spot;t:number;settle:number;release?:()=>void};
+type GymUse={spot:Spot;t:number;seen:number;since:number};
+// 실제 접속자가 함께 있을 때만 짧게 양보를 기다린다. 누락된 내려오기 신호는 갱신 만료로 회복한다.
+const GYM_SETTLE=.32, GYM_REPEAT=3, GYM_TIMEOUT=10;
+export type BaeHUD={activity:string;progress:number;elapsed:number;run:BaeMeter;power:BaeMeter;down:boolean;away:boolean;alarm:boolean;hint:string;outgoing:boolean;};
+const meter=(time:number,duration:number):BaeMeter=>({seconds:Math.ceil(time*10)/10,tier:gymTier(time),duration:time>0?Math.ceil(duration*10)/10:0});
 const names:Record<string,string>={treadmill:'러닝머신',benchpress:'벤치프레스',siren:'공습경보!!',meetingtable:'회의실'};
 const seconds=()=>performance.now()/1000;
 const smooth=(p:number)=>{const s=Math.max(0,Math.min(1,p));return s*s*(3-2*s)};
 const direction:OfficeFacing[]=['U','L','D','R'];
 const range=(p:Point,s:Spot)=>Math.hypot(Math.max(0,Math.abs(p.x-s.x)-s.hw),Math.max(0,Math.abs(p.z-s.z)-s.hd));
 export const gymTier=(time:number)=>Math.max(0,Math.min(4,Math.ceil(time/6)));
+export const baeStart:BaeHUD={activity:'',progress:0,elapsed:0,run:meter(0,0),power:meter(0,0),down:false,away:false,alarm:false,hint:'',outgoing:false};
 
 export class BaePlay {
   private host:HTMLElement;
@@ -48,6 +53,9 @@ export class BaePlay {
   private power=0;
   private gym:Spot|null=null;
   private charge=0;
+  private elapsed=0;
+  private runDuration=0;
+  private powerDuration=0;
   private alarmEnd=0;
   private downSince=-10;
   private resetAir=true;
@@ -76,7 +84,11 @@ export class BaePlay {
     ctx.globalCompositeOperation='source-atop';ctx.globalAlpha=.78;ctx.fillStyle=tint;ctx.fillRect(0,0,pixels.w,pixels.h);
     colors.set(tint,mask);return mask;
   }
-  private remoteGym=new Map<string,Spot>();
+  private remoteGym=new Map<string,GymUse>();
+  private gymReleases=new Map<string,number>();
+  private request:GymRequest|null=null;
+  private lastRequest=0;
+  private nextReport=0;
   private send:(deed:Action)=>void;
   private wake:()=>void;
   private message:(s:string)=>void;
@@ -88,30 +100,44 @@ export class BaePlay {
     this.fx=document.createElement('canvas');this.fx.className='bae-fx';this.fx.setAttribute('aria-hidden','true');
     host.append(this.fx);
   }
-  dispose(){this.fx.remove()}
+  dispose(){this.disconnect();this.fx.remove()}
+  disconnect(){
+    this.stop();
+    this.remoteGym.clear();
+    this.gymReleases.clear();
+  }
   setProps(props:readonly OfficeProp[]){
     if(this.props===props)return;
     this.props=props;
+    const old=new Map(this.spots.map(spot=>[spot.id,spot]));
     this.spots=props.flatMap(p=>{
       const r=officePropRect(p);
       if(!r || !(p.kind in names))return [];
-      return [{kind:p.kind,id:p.id,rot:p.rot,x:(r.x0+r.x1)/2,z:(r.z0+r.z1)/2,hw:(r.x1-r.x0)/2,hd:(r.z1-r.z0)/2}];
+      const prev=old.get(p.id), x=(r.x0+r.x1)/2,z=(r.z0+r.z1)/2;
+      // 다른 가구가 바뀌어도 제자리에 있는 기구의 이용자는 그대로 둔다.
+      if(prev&&prev.kind===p.kind&&prev.rot===p.rot&&prev.x===x&&prev.z===z)return [prev];
+      return [{kind:p.kind,id:p.id,rot:p.rot,x,z,hw:(r.x1-r.x0)/2,hd:(r.z1-r.z0)/2}];
     });
-    this.stop();
+    const goal=this.request?.spot??this.pending;
+    if(goal&&!this.spots.includes(goal))this.stop();
+    for(const [id,use] of this.remoteGym)if(!this.spots.includes(use.spot))this.removeUse(id,use.t);
   }
   setMe(id:string){
     if(this.me===id)return;
-    this.me=id; this.run=0; this.power=0; this.gym=null; this.flights.clear(); this.pending=null;
-    this.jumping.clear(); this.remoteGym.clear();
+    this.disconnect();
+    this.me=id; this.run=0; this.power=0; this.flights.clear();this.jumping.clear();
   }
   stop(){
-    if(this.gym)this.send({v:1,k:'e',a:'gym',p:null});
-    this.pending=null;this.gym=null;this.charge=0
+    const request=this.request;
+    this.request=null;
+    this.pending=null;this.gym=null;this.charge=0;this.elapsed=0;
+    request?.release?.();
+    if(request&&request.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:null,t:request.t});
   }
   get boost(){return gymTier(this.run)}
   get speed(){return officeBoost(this.boost)}
   get strength(){return gymTier(this.power)}
-  get held(){return this.gym!==null||this.down||this.flying}
+  get held(){return this.occupied||this.down||this.flying}
   inFlight(id:string){return this.flights.has(id)}
   get flying(){return this.inFlight(this.me)}
   private get myFlightAge(){
@@ -149,17 +175,18 @@ export class BaePlay {
   }
   get down(){return this.resting.has(this.me)&&this.now-this.downSince<2}
   get alarm(){return this.alarmEnd>seconds()}
-  get occupied(){return !!this.gym}
+  get occupied(){return this.request!==null}
   get travel(){return !!this.pending}
   get active(){
-    return this.fading || !!this.gym||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
+    return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
       this.puffing.length>0||this.trail.length>0||this.flights.size>0||this.jumping.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
   }
   visit(spot:Spot,walk:(x:number,z:number)=>boolean){
-    if(!this.visible(spot.x,spot.z))return;
+    if(!this.visible(spot.x,spot.z)||!this.spots.includes(spot))return;
+    if(this.taken(spot)){this.busy(spot);return}
     this.stop();
     if(spot.kind==='siren'){this.ring();return}
     const dest=this.front(spot);
@@ -184,12 +211,14 @@ export class BaePlay {
   }
   prompt(w:Point){
     if(this.gym)return 'F 운동 끝내기 · 이동 키로 내려오기';
+    if(this.request)return '운동 기구 확인 중 · F 취소';
     if(this.held)return '';
     const s=this.nearest(w);
+    if(s&&this.taken(s)) return names[s.kind]+' 사용 중';
     return s?'F '+names[s.kind]+(s.kind==='siren'?' 울리기':' 시작'):'';
   }
   interact(w:OfficeWalker){
-    if(this.gym){this.stop();this.wake();return true}
+    if(this.occupied){this.stop();this.wake();return true}
     const s=this.nearest(w);
     if(!s||this.held)return false;
     this.enter(w,s);
@@ -198,19 +227,76 @@ export class BaePlay {
   private enter(w:OfficeWalker,s:Spot){
     if(s.kind==='siren'){this.ring();return}
     if(s.kind==='meetingtable')return;
+    this.pending=null;
+    // 걸어오는 사이에 먼저 올라선 사람도 다시 확인한다.
+    if(this.taken(s)){this.busy(s);return}
     w.goal=null;w.path=[];w.moving=false;
-    this.gym=s;this.charge=0;this.pending=null;this.lastTime=seconds();this.wake();
-    this.greet();
+    const req:GymRequest={spot:s,t:Math.max(Date.now(),this.lastRequest+1),settle:Infinity};
+    this.request=req;
+    this.lastRequest=req.t;
+    this.wake();
+    // 브라우저 시안은 같은 계정으로 여러 탭을 열 수 있다. 같은 계정의 방송은 자신에게 되돌아오지 않는다.
+    const locks=typeof window!=='undefined'&&'__bflowMockOffice' in window ? window.navigator?.locks : undefined;
+    if(!locks){this.reserve(req);return}
+    void locks.request('bflow:preview:office-gym:'+s.id,{ifAvailable:true},lock=>{
+      if(this.request!==req)return;
+      if(!lock){this.stop();this.busy(s);return}
+      return new Promise<void>(release=>{req.release=release;this.reserve(req)});
+    }).catch(()=>{if(this.request===req){this.stop();this.message('운동 기구를 확인하지 못했어요. 다시 시도해 주세요.');this.wake()}});
   }
-  greet(){if(this.gym)this.send({v:1,k:'e',a:'gym',p:this.gym.id})}
+  private reserve(req:GymRequest){
+    const now=seconds();
+    const together=Array.from(this.who.values()).some(person=>person.u!==this.me&&!person.dummy);
+    req.settle=now+(together?GYM_SETTLE:0);
+    if(!together)this.gym=req.spot;
+    this.lastTime=now;
+    this.nextReport=now+GYM_REPEAT;
+    this.greet();this.wake();
+  }
+  private busy(s:Spot){this.message(names[s.kind]+' 사용 중 · 동료가 내려온 뒤에 이용하세요.');this.wake()}
+  private taken(s:Spot){
+    for(const use of this.remoteGym.values())if(use.spot===s)return true;
+    return false;
+  }
+  greet(){
+    const r=this.request;
+    if(r&&r.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t});
+  }
+  private removeUse(id:string,t:number){
+    this.remoteGym.delete(id);
+    if(t>0)this.gymReleases.set(id,t);
+  }
+  private hearGym(id:string,prop:string|null,t:number){
+    const prev=this.remoteGym.get(id);
+    if(t&&((prev&&prev.t>t)||t<=(this.gymReleases.get(id)??0)))return;
+    const spot=this.spots.find(s=>s.id===prop&&(s.kind==='treadmill'||s.kind==='benchpress'));
+    if(!spot){this.removeUse(id,t);return}
+    // 동시에 요청하면 모든 화면이 같은 순서(요청 시각, 같으면 계정 id)로 한 명만 남긴다.
+    const earlier=(stamp:number,who:string)=>stamp<t||(stamp===t&&who<id);
+    const local=this.request;
+    if(local?.spot===spot){
+      if(local.settle!==Infinity&&earlier(local.t,this.me)){
+        this.removeUse(id,t);
+        this.greet();
+        return;
+      }
+      this.stop();this.busy(spot);
+    }
+    for(const [other,use] of this.remoteGym){
+      if(other===id||use.spot!==spot)continue;
+      if(earlier(use.t,other)){this.removeUse(id,t);return}
+      this.removeUse(other,use.t);
+    }
+    const now=seconds();
+    this.remoteGym.set(id,{spot,t,seen:now,since:prev?.t===t&&prev.spot===spot?prev.since:now});
+  }
   hear(id:string,deed:Action){
     if(id===this.me)return;
     if(deed.a==='jump')this.jump(id);
     if(deed.a==='alarm')this.ring(false);
     if(deed.a==='back'&&this.flights.delete(id))this.wake();
     if(deed.a==='gym'){
-      const spot=this.spots.find(s=>s.id===deed.p&&(s.kind==='treadmill'||s.kind==='benchpress'));
-      if(spot)this.remoteGym.set(id,spot); else this.remoteGym.delete(id);
+      this.hearGym(id,deed.p,deed.t??0);
       this.wake();
     }
   }
@@ -240,16 +326,16 @@ export class BaePlay {
     if(clear)this.resetAir=true;
     if(this.resetAir&&full){this.resetAir=false;this.collapse(false,gas)}
   }
-  launch(target:string,x:number,z:number,ix:number,iz:number,power:number){
+  launch(target:string,x:number,z:number,ix:number,iz:number,power:number,rail=TERRACE_RAIL){
     // 장외 판정에는 던진 순간의 값만 쓴다. 다른 사람의 복귀 시점은 화면마다 다를 수 있다.
-    if(!power||iz<.22||z<11||z>14)return false;
-    this.startFlight(target,{x,z},ix,iz);
+    if(!power||iz<.22)return false;
+    this.startFlight(target,{x,z},ix,iz,rail);
     return true;
   }
-  startFlight(target:string,from:Point,ix:number,iz:number){
+  startFlight(target:string,from:Point,ix:number,iz:number,rail:number){
     if(target===this.me)this.stop();
     this.jumping.delete(target);
-    this.flights.set(target,{target,start:seconds(),from:{x:from.x,z:from.z},ix,iz});this.wake();
+    this.flights.set(target,{target,start:seconds(),from:{x:from.x,z:from.z},ix,iz,rail});this.wake();
   }
   returnToRoom(){
     if(!this.flights.delete(this.me))return;
@@ -258,19 +344,38 @@ export class BaePlay {
   frame(w:OfficeWalker,people:OfficePlayPerson[],reduced:boolean,editing:boolean){
     this.now=seconds();this.reduced=reduced;
     const before=this.active;
-    const dt=this.lastTime?Math.min(.25,this.now-this.lastTime):0;
+    const gap=this.lastTime?this.now-this.lastTime:0;
+    const dt=Math.min(.25,gap);
     this.lastTime=this.now;
     this.who.clear();for(const p of people)this.who.set(p.u,p);
-    if(editing || (this.gym && !this.visible(this.gym.x,this.gym.z)))this.stop();
+    const site=this.request?.spot;
+    // 절전 등으로 오래 멈췄다면 이미 다른 사람이 쓸 수 있으므로 지난 요청을 되살리지 않는다.
+    if(editing || (site && (gap>GYM_TIMEOUT||!this.visible(site.x,site.z)||this.who.get(this.me)?.seated||range(w,site)>1.8)))this.stop();
+    for(const [id,{spot,seen,since}] of this.remoteGym){
+      const p=this.who.get(id);
+      if(!p||this.now-seen>GYM_TIMEOUT)this.remoteGym.delete(id);
+      // 시작 방송이 실제 이동보다 먼저 도착할 수 있다.
+      else if(this.now-since>1&&(p.seated||range(p,spot)>1.8))this.remoteGym.delete(id);
+    }
+    for(const id of this.gymReleases.keys())if(!this.who.has(id))this.gymReleases.delete(id);
     if(this.pending&&!w.moving&&!w.goal&&!w.path.length){
       const s=this.pending;this.pending=null;
       if(this.visible(s.x,s.z)&&range(w,s)<1.12)this.enter(w,s);
     }
-    if(this.gym){
+    const request=this.request;
+    if(request&&this.now>=request.settle&&this.now>=this.nextReport){
+      this.nextReport=this.now+GYM_REPEAT;
+      if(people.some(p=>p.u!==this.me&&!p.dummy))this.greet();
+    }
+    if(request&&!this.gym&&this.now>=request.settle){
+      this.gym=request.spot;this.greet();
+    }else if(this.gym){
+      this.elapsed+=dt;
       this.charge+=dt;
       if(this.charge>=3){
         this.charge-=3;
-        if(this.gym.kind==='treadmill')this.run+=6;else this.power+=6;
+        if(this.gym.kind==='treadmill'){this.run+=6;this.runDuration=this.run}
+        else{this.power+=6;this.powerDuration=this.power}
       }
     }
     if(this.gym?.kind!=='treadmill')this.run=Math.max(0,this.run-dt);
@@ -278,17 +383,13 @@ export class BaePlay {
     for(const [id,f] of this.flights){
       if(id!==this.me&&(!this.who.has(id)||this.now-f.start>RETURN))this.flights.delete(id);
     }
-    for(const [id,spot] of this.remoteGym){
-      const p=this.who.get(id);
-      if(!p||p.seated||!this.spots.includes(spot)||range(p,spot)>1.8)this.remoteGym.delete(id);
-    }
     for(const [id,start] of this.jumping)if(this.now-start>=JUMP||editing||!this.who.has(id)||this.who.get(id)?.seated)this.jumping.delete(id);
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
     if(this.run>0&&w.moving&&this.now-(this.trail.at(-1)?.start??0)>.037)this.trail.push({at:{x:w.x,z:w.z},start:this.now});
     this.puffing=this.puffing.filter(t=>this.now-t.start<2.45);
     const focus=this.focusedFlight;
-    const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,
-      run:{seconds:Math.ceil(this.run*10)/10,tier:gymTier(this.run)},power:{seconds:Math.ceil(this.power*10)/10,tier:gymTier(this.power)},
+    const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,elapsed:Math.floor(this.elapsed),
+      run:meter(this.run,this.runDuration),power:meter(this.power,this.powerDuration),
       down:this.down||this.landing,alarm:this.alarm,away:this.away, hint:this.pending?names[this.pending.kind]:'',outgoing:!!focus&&!this.flying&&this.now-focus.start<RECOVER};
     const key=JSON.stringify(snap);
     if(this.lastHUD!==key){this.lastHUD=key;this.host.dispatchEvent(new CustomEvent('bae:hud',{detail:snap,bubbles:true}))}
@@ -304,13 +405,13 @@ export class BaePlay {
     if(flight){
       // 원래 캐릭터를 그대로 난간 밖으로 보낸다. 누운 그림의 중심과 발밑의 차를 보정한다.
       const f=fallAt(flight,Math.max(0,this.now-flight.start),this.reduced);
-      return {x:f.x,z:f.z,dir:'D',moving:false,walkT:0,lift:f.y-.53*smooth((f.age-.84)/.22),roll:f.roll,streetFall:f.z>=14};
+      return {x:f.x,z:f.z,dir:'D',moving:false,walkT:0,lift:f.y-.53*smooth((f.age-.84)/.22),roll:f.roll,streetFall:f.z>=f.rail};
     }
     if(this.resting.has(id)&&this.now-this.downSince<2){
       const t=this.now-this.downSince,k=this.reduced?1:smooth(t/.25)*smooth((2-t)/.24);
       return {...p,moving:false,lift:-.25*k,roll:Math.PI*.5*k};
     }
-    const s=id===this.me?this.gym:this.remoteGym.get(id);
+    const s=id===this.me?this.gym:this.remoteGym.get(id)?.spot;
     if(s&&!base){
       const run=s.kind==='treadmill',u=this.reduced?0:Math.sin(this.now*6.2);
       return {...p,x:s.x,z:s.z+.12,dir:run?direction[s.rot]:'D',moving:run,walkT:this.now*1.7,
@@ -324,12 +425,21 @@ export class BaePlay {
     const fx=this.fx;
     if(fx.width!==canvas.width||fx.height!==canvas.height){fx.width=canvas.width;fx.height=canvas.height}
     const ctx=fx.getContext('2d')!;ctx.clearRect(0,0,fx.width,fx.height);
-    const project=(p:Point,h=0)=>{
-      const v=new Vector3(p.x,h,p.z).project(camera);
+    const project=(p:Point,h=0,up=0)=>{
+      const v=new Vector3(p.x,h,p.z).applyMatrix4(camera.matrixWorldInverse);
+      v.y+=up;v.applyMatrix4(camera.projectionMatrix);
       return {x:(v.x+1)*fx.width/2,y:(1-v.y)*fx.height/2};
     };
-    const foot=project(me),high=project(me,1.45);
-    const size=Math.max(16,Math.hypot(high.x-foot.x,high.y-foot.y));
+    // 캐릭터 그림은 월드 수직축이 아닌 화면의 위쪽으로 1.5칸 선다. 위에서 봐도 같은 비율로 맞춘다.
+    const actor=this.gym?{x:this.gym.x,z:this.gym.z+.12}:me;
+    const h=this.gym?.kind==='treadmill'?.22:this.gym?.kind==='benchpress'?.34:0;
+    const foot=project(actor,h),high=project(actor,h,1.5);
+    const size=Math.max(16,foot.y-high.y);
+    if(this.gym&&fx.width&&fx.height){
+      const anchor=this.host.parentElement?.style;
+      anchor?.setProperty('--bae-gym-x',(foot.x/fx.width*100).toFixed(2)+'%');
+      anchor?.setProperty('--bae-gym-y',((high.y+(this.gym.kind==='benchpress'?size*.18:0))/fx.height*100).toFixed(2)+'%');
+    }
     const dot=Math.max(1,Math.round(size/29));
     const box=(x:number,y:number,w:number,h:number,color:string,alpha=1)=>{
       ctx.globalAlpha=clamp01(alpha);ctx.fillStyle=color;
@@ -378,19 +488,63 @@ export class BaePlay {
         box(x-r*.56,y-r,1.3*r,1.35*r,'#f3f5f6',a);
       }
     }
-    const tier=gymTier(this.run),rainbow=['#ff616f','#ffaa35','#ffea6c','#7cf9a3','#65d4ff','#9a87ff','#ff91ea'];
-    if(tier>=2&&!this.reduced){
-      for(const [i,t] of this.trail.entries()){
-        if(!this.visible(t.at.x,t.at.z))continue;
-        const p=project(t.at),age=(this.now-t.start)/.34,a=1-age;
-        const col=tier===4?rainbow[Math.floor(age*7)%7]:'#75cfff';
-        if(tier>=3&&age>.18){
-          const h=Math.round(size*1.19),w=Math.round(h*pixels.w/pixels.h);
-          ctx.imageSmoothingEnabled=false;ctx.globalAlpha=a*.68;
-          ctx.drawImage(this.ghost(pixels,col),Math.round(p.x-w/2),Math.round(p.y-h),w,h);
+    const tier=this.boost, training=this.gym?.kind==='treadmill';
+    if((tier>0||training)&&!this.flying&&!this.down&&(!this.gym||training)){
+      const rainbow=['#fa75c7','#ae86ff','#59e7ff','#63ffc0','#fff384','#ff964e'];
+      const blue=tier===3, gold=tier===4;
+      const rim=blue?'#3476e8':gold?'#ff5d7a':'#eb491f';
+      const core=blue?'#5feaff':gold?'#ffd24b':'#ffac25';
+      const shine=blue?'#c5ffff':'#fff89c';
+      const moving=me.moving||training;
+      const clock=this.reduced?0:Math.floor(this.now*11);
+      const flame=(x:number,y:number,side:number,phase:number,power:number,opacity:number)=>{
+        const u=dot, tall=(phase%3)+power;
+        // 층이 진 불꽃. 발에 붙은 흰 심지와 옆으로 갈라지는 불씨를 따로 그린다.
+        box(x-2*u,y-3*u,4*u,3*u,rim,opacity);
+        box(x-u,y-(4+tall)*u,2*u,(4+tall)*u,rim,opacity);
+        box(x+(side>0?1:-2)*u,y-(5+tall)*u,u,3*u,rim,opacity);
+        box(x+(side>0?2:-3)*u,y-(3+phase%2)*u,u,3*u,core,opacity);
+        box(x-u,y-(3+tall*.5)*u,2*u,(3+tall*.5)*u,core,opacity);
+        box(x-u,y-2*u,2*u,2*u,shine,opacity);
+        box(x,y-u,u,u,'#fff',opacity);
+        if(power>0)box(x+side*2*u,y-(7+tall)*u,u,u,shine,opacity);
+      };
+      // 잔상은 이전 프레임의 실제 발 위치에 다시 투영한다. 본체를 덮는 샘플은 생략한다.
+      if(!training&&tier&&this.trail.length){
+        const life=this.reduced?.14:.16+tier*.055;
+        const tail=this.trail.filter(t=>this.now-t.start<life&&this.visible(t.at.x,t.at.z));
+        const width=Math.round(size*2/3);
+        let prev=foot;
+        for(let i=tail.length-1;i>=0;i--){
+          const t=tail[i],p=project(t.at),age=(this.now-t.start)/life;
+          const gap=Math.hypot(foot.x-p.x,foot.y-p.y);
+          if(gap>size*4||Math.hypot(p.x-prev.x,p.y-prev.y)<size*.21)continue;
+          prev=p;
+          const col=gold?rainbow[Math.floor(age*rainbow.length)]:'#64ecff';
+          if(gap>size*.35){
+            ctx.imageSmoothingEnabled=false;ctx.globalAlpha=(1-age)*(this.reduced?.25:.42+tier*.075);
+            ctx.drawImage(this.ghost(pixels,col),Math.round(p.x-width/2),Math.round(p.y-size),width,Math.round(size));
+          }
+          if(!this.reduced){
+            const side=i%2?1:-1;
+            const sx=p.x+side*.13*size,sy=p.y-dot;
+            box(sx-3*dot,sy,6*dot,dot,col,1-age);
+            box(sx,sy-3*dot,dot,dot,shine,1-age);
+            if(tier>=2)box(p.x-3*dot,p.y-size*.46,6*dot,dot,col,(1-age)*.75);
+          }
         }
-        const flame=(3+Math.sin(i*5+this.now*18)*2)*dot;
-        box(p.x-3*dot,p.y-flame,6*dot,flame,'#ff612b',a);box(p.x-dot,p.y-flame*.6,3*dot,flame*.6,'#ffe867',a);
+      }
+      if(moving){
+        for(const side of [-1,1]){
+          const step=side===1?clock:clock+1;
+          const x=foot.x+side*size*.164, y=foot.y-dot*(this.reduced?0:step%2);
+          flame(x,y,side,step,tier,1);
+          if(tier&&!this.reduced){
+            const offset=(step%4)*dot;
+            box(x+side*3*dot,y-4*dot-offset,2*dot,dot,'#fff5a2',.9);
+            box(x+side*4*dot,y-2*dot-offset,dot,dot,gold?'#ef73ed':'#71eeff',.92);
+          }
+        }
       }
     }
     if(this.gym?.kind==='benchpress'){

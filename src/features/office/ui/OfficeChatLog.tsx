@@ -25,7 +25,7 @@ export function OfficeChatLog({ lines, me, shown }: { lines: readonly OfficeChat
     <ul className="office-log" data-quiet={settled === mark || undefined} aria-hidden="true">
       {recent.map((line) => (
         <li key={line.clientId} className={line.state === 'failed' ? 'office-log-line office-log-line--failed' : 'office-log-line'}>
-          <p><b className={line.userId === me.id ? 'office-log-mine' : undefined}>{line.name}</b>{line.body}</p>
+          <p><b className={line.userId === me.id ? 'office-log-mine' : undefined}>{line.name}{line.activity && <span className="office-chat-activity"> ({line.activity})</span>}</b>{line.body}</p>
           {line.state === 'failed' && <small>못 보냈어요</small>}
         </li>
       ))}

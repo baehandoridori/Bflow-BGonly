@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Spade, Castle, Bot, Check, ChevronDown, Crown, DoorOpen, Gamepad2, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Crown, DoorOpen, Gamepad2, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
 import { clientId, games, seatColors, minPlayers } from './rooms';
 import type { ClubGame, ClubRoom, RoomCommand } from './rooms';
 import { GameMini } from './GameMini';
@@ -43,10 +43,10 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
       {!room ? (
         <div className="cl-scroll">
           {rooms.some(r=>r.phase==='play' && r.game!=='freeze') && <section className="cl-live" aria-label="관전할 수 있는 방">
-            <div className="cl-line"><h3>진행 중인 대국</h3></div>
+            <div className="cl-line"><h3>진행 중인 게임</h3></div>
             {rooms.filter(r=>r.phase==='play' && r.game!=='freeze').map(r=><div className="cl-entry" key={r.id}>
               <div className="cl-game"><GameMini game={r.game}/></div>
-              <div className="cl-text"><strong>{r.title}</strong><span>{games[r.game].name} · {r.players.map(p=>p.name).join(' vs ')}</span></div>
+              <div className="cl-text"><strong>{r.title}</strong><span>{games[r.game].name} · {r.players.map(p=>p.name).join(r.cards?' · ':' vs ')}</span></div>
               <small>관전 {r.spectators.length}명</small>
               <button type="button" className="cl-join" onClick={()=>send({type:'spectate'},r.id)}>관전</button>
             </div>)}
@@ -65,8 +65,6 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
                 </button>
               );
             })}
-            <button type="button" disabled className="cl-card cl-soon"><Spade size={21} strokeWidth={1.6}/><b>깽스터 <small>(The Gang)</small></b><span>준비 중</span></button>
-            <button type="button" disabled className="cl-card cl-soon"><Castle size={21} strokeWidth={1.6}/><b>레지사이드 <small>(Regicide)</small></b><span>준비 중</span></button>
           </div>
           <form className="cl-create" onSubmit={e=>{e.preventDefault();create(false)}}>
             <label>방 제목<input value={title} maxLength={20} onChange={e=>setTitle(e.target.value)} placeholder={fallback} /></label>

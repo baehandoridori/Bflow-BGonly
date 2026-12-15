@@ -32,7 +32,7 @@ export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?
 
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
-  | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4 }
+  | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4; minutes?: number }
   | { t: 'club'; u: string; frame: OfficeClubFrame }
   | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
   | { t: 'here'; people: OfficeLivePerson[] }                  // 나를 뺀 전부. 프레즌스나 명단이 바뀔 때마다
@@ -93,7 +93,7 @@ const isSmall = (value: unknown): boolean => new TextEncoder().encode(JSON.strin
 /** 게임은 움직임과 같은 예산을 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
  * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
  */
-export interface OfficeClubFrame { v: 1; k: 'b'; q: number[]; title?: string }
+export interface OfficeClubFrame { v: 1; k: 'b'; q: number[]; title?: string; table?: number }
 export function officeClubTitle(value: unknown): string {
   return typeof value === 'string'
     ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()).slice(0, 20).join('')
@@ -108,8 +108,11 @@ export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
     || (q[0] === 6 && q.length !== 6) || (q[0] === 8 && q.length !== 10)
     || (q[0] === 9 && (q.length < 30 || q.length > 102 || (q.length - 6) % 12 !== 0))) return null;
   const title = q[0] === 1 ? officeClubTitle(value.title) : '';
-  if (q[0] === 1 && (!title || q.length < 14 || q[3] < 0 || q[3] > 3 || q[5] < 0 || q[5] > 2)) return null;
-  const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}) };
+  if (q[0] === 1 && (!title || q.length < 14 || q[3] < 0 || q[3] > 5 || q[5] < 0 || q[5] > 2)) return null;
+  // 테이블은 방장 공지의 선택 항목이다. q의 순서를 유지해 이전 버전에서도 같은 게임판을 읽는다.
+  const table = value.table;
+  if (table !== undefined && (q[0] !== 1 || q[3] === 3 || typeof table !== 'number' || !Number.isSafeInteger(table) || table < 1 || table > 2 ** 32)) return null;
+  const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}), ...(typeof table === 'number' ? { table } : {}) };
   return isSmall({ ...frame, s: '00000000' }) ? frame : null;
 }
 
@@ -347,7 +350,7 @@ export class OfficeLiveRoom {
     }
     const move = parseOfficeMove(raw), deed = move ? null : parseOfficeDeed(raw), mine = link.u === this.options.me;
     if (deed?.k === 'z') {
-      if (link.u === this.options.weatherOwner) this.options.event({ t: 'weather', u: link.u, mode: deed.m });
+      if (link.u === this.options.weatherOwner) this.options.event({ t: 'weather', u: link.u, mode: deed.m, ...(deed.t === undefined ? {} : { minutes: deed.t }) });
       return;
     }
     // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.

@@ -2,20 +2,23 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react';
 import type { OfficeStage } from '../render/OfficeStage';
 import { clientId, configureClub, readRooms, refreshClubPeople, updateRoom, watchRooms } from './rooms';
-import type { Profile, RoomCommand } from './rooms';
+import type { Profile, RoomCommand, ClubRoom } from './rooms';
 import { isMember } from './clubRules';
+import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
+import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
 import { ClubLobby } from './ClubLobby';
 import { FreezeRun } from './FreezeRun';
 import { MatchFX } from './MatchFX';
 import './club.css';
 
+const CardTable=lazy(async()=>({default:(await import('../cards/CardTable')).CardTable}));
 const GameTable=lazy(async()=>({default:(await import('./GameTable')).GameTable}));
 type Props = {
   stage: OfficeStage; onDone:()=>void; userId:string; name:string; avatar?:string;
-  users:readonly Profile[]; chat?:ReactNode;
+  users:readonly Profile[]; chat?:ReactNode; quickChat?:QuickChat; onRoom:(room?:ClubRoom)=>void;
 };
 
-export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
+export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,onRoom}:Props){
   const [rooms,refresh]=useState(()=>{
     configureClub({id:userId,name,avatar},users);
     return readRooms();
@@ -23,6 +26,7 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
   const [error,setError]=useState('');
   const [confirm,ask]=useState(false);
   const room=rooms.find(r=>isMember(r,clientId));
+  const speech=useTableSpeech(room,quickChat?.lines,userId);
   const id=room?.id;
   const current=useRef(room);current.current=room;
   const host=room?.host===clientId;
@@ -37,7 +41,8 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
         setError('실내에 출발 자리가 부족해요. 인원을 줄이거나 가구를 옮겨 주세요.');
         return;
       }
-      const error=await updateRoom(to??current.current?.id??'',cmd,name);
+      const action=cmd.type==='create'&&cmd.game!=='freeze'?{...cmd,table:stage.clubTable()}:cmd;
+      const error=await updateRoom(to??current.current?.id??'',action,name);
       setError(error);
       if(!error)ask(false);
     }catch{setError('방에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.')}
@@ -53,12 +58,16 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
     if(!error)return;
     const t=setTimeout(()=>setError(''),3800);return()=>clearTimeout(t);
   },[error]);
-  useEffect(()=>{if(!ice)stage.clubHold()},[ice,stage]);
-  const practiceCount=lobby ? room?.players.filter(p=>p.bot).length??0 : 0;
+  useEffect(()=>{onRoom(room)},[room,onRoom]);
+  useEffect(()=>()=>onRoom(),[onRoom]);
+  const roster=room?.players;
   useEffect(()=>{
-    if(!ice)stage.clubGuests(practiceCount);
+    if(!ice){
+      stage.clubHold(room?.table,roster,roster?.findIndex(p=>p.id===clientId));
+      stage.clubGuests(roster?.filter(p=>p.bot).length??0);
+    }
     if(!id)ask(false);
-  },[stage,ice,practiceCount,id]);
+  },[stage,ice,roster,room?.table,id]);
   const close=useCallback(()=>{
     if(current.current){
       if(spectator){void send({type:'leave'});return}
@@ -67,31 +76,38 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
     }
     stage.clubExit();onDone();
   },[stage,onDone,spectator,send]);
+  const focusPick=useRef(new OfficeFocusPick());
   useEffect(()=>{
+    const focus=(e:FocusEvent)=>focusPick.current.enter(e.target as HTMLElement);
     const key=(e:KeyboardEvent)=>{
+      if(e.isComposing||e.keyCode===229||e.defaultPrevented)return;
+      const focused=document.activeElement as HTMLElement|null;
       const chatToggle=document.querySelector<HTMLButtonElement>('.club-host .office-chat-toggle');
-      if (!e.isComposing && !e.defaultPrevented && chatToggle) {
+      if (chatToggle && !confirm) {
         const active=chatToggle.getAttribute('aria-pressed')==='true';
         if (e.code==='Escape' && active) {
           e.preventDefault();e.stopImmediatePropagation();chatToggle.click();return;
         }
-        if (e.code==='Enter' && !e.repeat && !(e.target as HTMLElement|null)?.closest?.('input,textarea,button,[contenteditable="true"]')) {
+        if (!isOfficeTextEntry(focused) && !focused?.closest('[role="dialog"]') && isOfficeChatKey(e,focused,focusPick.current.byKeyboard(focused))) {
+          const input=document.querySelector<HTMLInputElement>('.club-host .office-chat-field input');
+          if(!input)return;
           e.preventDefault();e.stopImmediatePropagation();
-          if (!active) chatToggle.click();
-          requestAnimationFrame(()=>document.querySelector<HTMLElement>('.club-host .office-chat-panel :is(input,textarea)')?.focus());
+          input.focus({preventScroll:true});
           return;
         }
       }
-      if(e.isComposing||e.defaultPrevented||e.code!=='Escape')return;
+      if(e.code!=='Escape')return;
       if((e.target as HTMLElement|null)?.closest?.('input,textarea,[contenteditable="true"]'))return;
       e.preventDefault();e.stopImmediatePropagation();
       if(confirm)ask(false);else close();
     };
+    window.addEventListener('focusin',focus,true);
     window.addEventListener('keydown',key,true);
-    return()=>window.removeEventListener('keydown',key,true);
+    return()=>{window.removeEventListener('focusin',focus,true);window.removeEventListener('keydown',key,true)};
   },[confirm,close]);
-  const bot=room?.state&&room.players[room.state.turn]?.bot;
-  const ply=room?.state?.ply,started=room?.started;
+  const bot=room?.cards ? room.players.some((p,i)=>p.bot&&(room.cards!.turn<0||room.cards!.turn===i)) :
+    room?.state&&room.players[room.state.turn]?.bot;
+  const ply=(room?.cards??room?.state)?.ply,started=room?.started;
   useEffect(()=>{
     if(!bot||!host||room?.phase!=='play'||ply===undefined||!started)return;
     const t=setTimeout(()=>void send({type:'play',ply,started}),690);
@@ -103,15 +119,18 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat}:Props){
     {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close}/>:
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={message=>void send({type:'finish',message})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>나가기</button></>:
-      room.state&&(room.phase==='play'||room.state.winners!==null)?
+      room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>
+        <CardTable speech={speech} key={room.started} room={room} state={room.cards} send={send} close={close}/>
+      </Suspense>:room.state&&(room.phase==='play'||room.state.winners!==null)?
         <Suspense fallback={<div className="club-summary">게임판 준비 중…</div>}>
-          <GameTable key={room.started} room={room} state={room.state} send={send} close={close}/>
+          <GameTable speech={speech} key={room.started} room={room} state={room.state} send={send} close={close}/>
         </Suspense>:
         <div className="club-summary"><div><small>경기 종료</small><h2>{room.result}</h2>
           <button onClick={()=>void send({type:'leave'})}>방 나가기</button>
           {host&&<button className="club-primary" onClick={()=>void send({type:'reset'})}>다시 모이기</button>}
         </div>{freezeEnd&&<MatchFX result={(room.resultCode===1)===host?'win':'loss'}/>}</div>}
-    {!lobby&&chat}
+    {chat}
+    {quickChat&&!quickChat.panelOpen&&!confirm&&<ClubChat chat={quickChat} userId={userId}/>}
     {error?<div role="status" className="club-error">{error}</div>
       :reconnect&&<div role="status" className="club-error">{reconnect.name} 님이 다시 연결되기를 기다려요.</div>}
     {confirm&&<div className="club-summary" role="dialog" aria-modal="true"><div>

@@ -1,0 +1,54 @@
+.club-host { --club-chat-width: clamp(250px,27%,370px); }
+.club-host.club-lobby-open { container: waiting / size; }
+.club-host.club-lobby-open .office-chat-toggle { top:12px; right:59px; }
+.club-host.club-lobby-open .office-chat-panel { top:12px; right:460px; max-height:calc(100% - 24px); }
+.office-chat-activity { font-size:.92em; font-weight:500; opacity:.84; }
+.club-chat {
+  --input-h:28px;
+  position:absolute; right:12px; bottom:8px; z-index:10; width:var(--club-chat-width);
+  display:flex; flex-direction:column; gap:4px; pointer-events:auto;
+  color:#f8f6ff; font-size:12px; line-height:17px;
+}
+.club-lobby-open .club-chat { right:460px; bottom:14px; }
+.club-chat .club-recent { display:flex; flex-direction:column; justify-content:flex-end; gap:1px; }
+.club-recent>div { display:flex; align-items:baseline; gap:7px; }
+.club-recent b,.club-recent span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.club-recent b { flex:none; max-width:32%; color:#c7bcff; font-weight:650; }
+.club-recent .is-me b { color:#90e4cb; }
+.club-recent span { color:#f0f1fa; }
+.club-recent:empty { display:none; }
+.club-compose {
+  display:flex; align-items:center; padding-left:9px; gap:7px;
+  color:#b9b8ce; background:#12141fdb; border:1px solid #ffffff30; border-radius:7px;
+}
+.club-compose:focus-within { border-color:#ad9df5; color:#cabaff; background:#131621; }
+.club-chat .office-chat-field { flex:1; min-width:0; gap:4px; }
+.club-chat .office-chat-field input.office-deco-input {
+  color:#f8f7ff; height:var(--input-h); padding:2px 6px 2px 0; border:0; border-radius:5px;
+  box-shadow:none; outline:none; background:transparent; font-size:12px;
+}
+.club-compose input::placeholder { color:#aaaec6; }
+.club-chat .office-chat-left { padding-right:6px; color:#ffc273; font-size:11px; }
+.club-playing:has(>.club-chat) .bt-game .bt-dock { padding-right:calc(var(--club-chat-width) + 32px); min-height:100px; }
+.club-lobby-open .club-recent:not(:empty), .club-freezing .club-recent:not(:empty), .club-playing:not(:has(.bt-dock)) .club-recent:not(:empty) {
+  padding:6px 10px; background:#12141fde; border-radius:7px;
+}
+@container waiting (max-width:780px) {
+  .club-host.club-lobby-open .office-chat-panel { right:8px; top:55px; max-height:calc(100% - 65px); }
+  .club-host.club-lobby-open .club-chat { right:12px; bottom:8px; width:min(424px,calc(100% - 24px)); }
+  .club-lobby-open:has(>.club-chat) .club-lobby { bottom:98px; }
+  .club-host.club-lobby-open .cl-local { max-width:calc(100% - 220px); overflow:hidden; white-space:nowrap; }
+}
+@media(max-height:700px) { .club-host.club-lobby-open .office-chat-toggle { top:8px; } }
+@container board (max-width:840px) or (max-height:620px) {
+  .club-playing .club-chat { --input-h:24px; bottom:6px; width:clamp(162px,35%,250px); }
+  .club-playing .club-recent>div:nth-last-child(n+3) { display:none; }
+  .club-playing:has(>.club-chat) .bt-game .bt-dock { min-height:77px; padding-right:calc(clamp(162px,35%,250px) + 24px); }
+  .club-playing:has(>.club-chat) .bt-dock>.bt-side,.club-playing:has(>.club-chat) .ct-game .bt-dock>small { display:none; }
+}
+@container board (max-width:530px) {
+  .club-playing:has(>.club-chat) .bt-game .bt-dock { padding:6px 10px 43px; min-height:85px; }
+  .club-playing .club-chat { flex-direction:row; align-items:center; width:calc(100% - 20px); right:10px; }
+  .club-playing .club-compose { flex:1; min-width:45%; }
+  .club-playing .club-recent { max-width:52%; }
+}
