@@ -300,6 +300,7 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
   // ── 래퍼 여덟과 칭호 하나, 책상에서 놀기 넷 ──
 
   return {
+    weatherOwner: owner,
     /** 내가 사무실을 볼 수 있나. 로그인한 누구나 부르고, 명단 밖이면 {"allowed": false} 뿐이다. */
     access: (me: string | null): Promise<OfficeAnswer<unknown>> => call((tables) => accessOf(tables, signedIn(me))),
 
@@ -553,8 +554,9 @@ const ALIVE = { every: 2000, lost: 5000 } as const;
 const CUT = 10_000;
 
 interface PreviewLiveOptions {
+  weatherOwner: string;
   /** 지금 붙을 수 있는 방. 닫혔거나 같이 있기가 꺼져 있으면 null. */
-  place(): { userId: string; room: string; people: readonly string[] } | null;
+  place(): { userId: string; room: string; people: readonly string[]; owner: boolean } | null;
   usage(userId: string): OfficeLiveUsage;
   event(event: OfficeLiveEvent): void;
   openChannel(name: string): OfficeTogetherChannel | null;
@@ -575,7 +577,11 @@ function createPreviewLive(options: PreviewLiveOptions) {
   function liveOf(userId: string): OfficeLiveRoom {
     if (mine?.userId === userId) return mine.live;
     mine?.live.dispose();
-    const live = new OfficeLiveRoom({ me: userId, usage: options.usage(userId), event: options.event, now: options.now, out: (payload) => link?.channel.postMessage({ t: 'm', payload }) });
+    const live = new OfficeLiveRoom({
+      me: userId, usage: options.usage(userId), event: options.event, now: options.now, weatherOwner: options.weatherOwner,
+      canSetWeather: () => options.place()?.owner === true && watcher === userId && link?.userId === userId,
+      out: (payload) => link?.channel.postMessage({ t: 'm', payload }),
+    });
     mine = { userId, live };
     return live;
   }
@@ -843,9 +849,10 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     return usage;
   }
   const live = createPreviewLive({
+    weatherOwner: server.weatherOwner,
     place() {
       const at = memory && isCurrent(memory.session) ? memory : null, access = at && accessNow(at);
-      return at && access?.live && at.room ? { userId: at.session.actor.id, room: at.room, people: access.people } : null;
+      return at && access?.live && at.room ? { userId: at.session.actor.id, room: at.room, people: access.people, owner: access.owner } : null;
     },
     usage: usageOf, now, online: options.online ?? (() => []),
     event: (event) => { for (const hear of [...hearers]) hear(event); },

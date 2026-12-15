@@ -1,0 +1,22 @@
+.office-view:has(>.club-host)>.bae-strip,.office-view:has(>.club-host)>.office-main>:not(.office-stage),.office-view:has(>.club-host)>.office-deco{display:none!important}
+.office-view:has(>.club-host){padding-bottom:0!important}
+.office-view:has(>.club-lobby-open)>.office-main{margin-right:min(448px,100%)}
+@media(max-width:715px){.office-view:has(>.club-lobby-open)>.office-main{margin:0}}
+.club-host{position:absolute;inset:0;z-index:18;color:#f5f4f9;isolation:isolate;font-size:13px;--cc:#a995fa}
+.club-host button{cursor:pointer}
+.club-host button:disabled{cursor:default}
+.club-host button:focus-visible,.club-host input:focus-visible{outline:2px solid #b59cff;outline-offset:2px}
+.club-host.club-freezing{pointer-events:none}
+.club-host .club-ice-leave,.club-summary button{border-radius:7px;color:#ebe9ff;background:#323449;padding:9px 16px;font-weight:600}
+.club-ice-leave{position:absolute;top:14px;right:12px;z-index:9;pointer-events:auto}
+.club-error{position:absolute;bottom:12%;left:50%;transform:translateX(-50%);padding:10px 16px;background:#321c23;color:#ffc8c3;border-radius:8px;z-index:14}
+.club-summary{position:absolute;inset:0;background:#0b0c1bb3;display:grid;place-items:center;z-index:20;pointer-events:auto}
+.club-summary>div{padding:26px 28px;border:1px solid #48425e;background:#1c1e2b;border-radius:16px;box-shadow:0 20px 55px #0005;text-align:center}
+.club-summary h3,.club-summary h2{font-weight:700;font-size:18px;margin:0 0 8px}
+.club-summary p{color:#cbc9dc}
+.club-summary button{margin:18px 4px 0}
+.club-summary .club-primary{background:#7461eb;color:white}
+.bae-links .bae-games{color:#c4bbff;background:#8473f01c}
+.bae-links .bae-games svg{color:#b6a6ff}
+@container bae (max-width:815px){.bae-tabs .bae-links{gap:0}.bae-tabs .bae-nav{padding-inline:6px}}
+@container bae (max-width:602px){.bae-tabs{flex-wrap:wrap;justify-content:center;padding:4px}.bae-tabs .bae-links{flex-basis:100%;justify-content:space-evenly}.bae-tabs button{font-size:11px;padding:4px 7px;min-height:27px}.bae-line{display:none}.bae-tabs .bae-camera{height:31px}}

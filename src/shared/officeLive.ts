@@ -22,8 +22,8 @@ export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: Off
 
 /** 한 사람의 '지금 전부'. 앞의 것을 놓쳐도 이것 하나로 맞는다. 좌표는 소수 둘째 자리까지. 방송에는 { ...move, s } 로 나간다. */
 export type OfficeLiveMove = { v: 1; x: number; z: number } & (
-  | { k: 'g'; i: [number, number]; r?: 1 }     // 이 방향으로 가는 중(세계 방향, 각 축 -1·0·1). r 은 달리는 중(달릴 때만 싣는다)
-  | { k: 'p'; t: [number, number]; r?: 1 }     // 누른 곳으로 가는 중
+  | { k: 'g'; i: [number, number]; r?: 1; boost?: number }     // 이 방향으로 가는 중(세계 방향, 각 축 -1·0·1). r 은 달리는 중, boost 는 운동 단계
+  | { k: 'p'; t: [number, number]; r?: 1; boost?: number }     // 누른 곳으로 가는 중
   | { k: 's'; d: OfficeDir }                   // 섰다
   | { k: 'c'; d: OfficeDir; p: string });      // 앉았다(p = 앉는 자리 id)
 
@@ -32,6 +32,8 @@ export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?
 
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
+  | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4 }
+  | { t: 'club'; u: string; frame: OfficeClubFrame }
   | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
   | { t: 'here'; people: OfficeLivePerson[] }                  // 나를 뺀 전부. 프레즌스나 명단이 바뀔 때마다
   | { t: 'move'; s: string; move: OfficeLiveMove }
@@ -88,6 +90,29 @@ const isSeat = (value: unknown): value is string => typeof value === 'string' &&
 const spot = (value: unknown): number | null => (typeof value === 'number' && Math.abs(value) <= EDGE ? Math.round(value * 100) / 100 + 0 : null);
 const isSmall = (value: unknown): boolean => new TextEncoder().encode(JSON.stringify(value)).length <= MAX_BYTES;
 
+/** 게임은 움직임과 같은 예산을 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
+ * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
+ */
+export interface OfficeClubFrame { v: 1; k: 'b'; q: number[]; title?: string }
+export function officeClubTitle(value: unknown): string {
+  return typeof value === 'string'
+    ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()).slice(0, 20).join('')
+    : '';
+}
+export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
+  if (!isRecord(value) || value.v !== 1 || value.k !== 'b' || !Array.isArray(value.q)) return null;
+  const q = value.q;
+  if (!q.length || q.length > 150 || !q.every(Number.isSafeInteger) || q[0] < 0 || q[0] > 9) return null;
+  if ((q[0] === 0 && q.length !== 1) || (q[0] !== 0 && !(q[1] > 0 && q[1] <= 0xffffffff))) return null;
+  if ((q[0] === 2 && q.length !== 2) || ([3,4,5,7].includes(q[0]) && q.length !== 3)
+    || (q[0] === 6 && q.length !== 6) || (q[0] === 8 && q.length !== 10)
+    || (q[0] === 9 && (q.length < 30 || q.length > 102 || (q.length - 6) % 12 !== 0))) return null;
+  const title = q[0] === 1 ? officeClubTitle(value.title) : '';
+  if (q[0] === 1 && (!title || q.length < 14 || q[3] < 0 || q[3] > 3 || q[5] < 0 || q[5] > 2)) return null;
+  const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}) };
+  return isSmall({ ...frame, s: '00000000' }) ? frame : null;
+}
+
 /** 움직임 하나를 읽는다: 아는 칸만 남긴 새 값, 하나라도 어긋나면 null. 나가는 것과 들어오는 것에 같이 쓴다. */
 export function parseOfficeMove(value: unknown): OfficeLiveMove | null {
   if (!isRecord(value) || value.v !== OFFICE_LIVE_V) return null;
@@ -95,7 +120,8 @@ export function parseOfficeMove(value: unknown): OfficeLiveMove | null {
   if (x === null || z === null) return null;
   const at = { v: OFFICE_LIVE_V as 1, x, z }, pair = (pair: unknown): pair is [unknown, unknown] => Array.isArray(pair) && pair.length === 2;
   // 달리는 중(1). 다른 값이면 그 칸만 버린다 — 걷는 것으로 읽는다(이 칸을 모르는 v1.159.0 도 그렇게 읽는다).
-  const run = value.r === 1 ? { r: 1 as const } : {};
+  const boost = typeof value.boost === 'number' && Number.isInteger(value.boost) && value.boost > 0 && value.boost <= 4 ? { boost:value.boost } : {};
+  const run = value.r === 1 ? { r: 1 as const, ...boost } : boost;
   if (value.k === 'g') return pair(value.i) && value.i.every((one) => AXIS.includes(one)) ? { ...at, k: 'g', i: [value.i[0] as number + 0, value.i[1] as number + 0], ...run } : null;
   if (value.k === 'p') {
     const [tx, tz] = pair(value.t) ? value.t.map(spot) : [null, null];
@@ -172,12 +198,15 @@ class Gate {
 }
 
 export interface OfficeLiveRoomOptions {
+  /** 서버의 출입 답과 계정이 모두 맞을 때만 보내며, 받는 쪽도 주인의 접속인지를 확인한다. */
+  weatherOwner?: string;
+  canSetWeather?(): boolean;
   /** 내 계정 id. */
   me: string;
   /** 오늘의 수. 부르는 쪽이 쥐고 있는 그 객체를 고친다. */
   usage: OfficeLiveUsage;
   /** 방송 m 으로 내보낸다. 붙어 있을 때만 불린다. */
-  out(payload: (OfficeLiveMove | OfficeLiveDeed) & { s: string }): void;
+  out(payload: (OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame) & { s: string }): void;
   /** 화면으로. */
   event(event: OfficeLiveEvent): void;
   /** 오늘의 수가 늘었다(파일에 적을 때를 정하는 쪽이 듣는다). */
@@ -283,8 +312,16 @@ export class OfficeLiveRoom {
 
   /** 한 번짜리 일 하나를 알린다. 붙어 있고 내 이름이 프레즌스에 보일 때만이고, 모양이 어긋난 것과 줄이 찬 뒤의 것은 버린다. */
   deed(value: unknown): void {
+    if (isRecord(value) && value.k === 'b') {
+      const frame = parseOfficeClubFrame(value);
+      if (frame && this.s && this.seen && this.others().length && this.pace() !== 'spent' && this.allowed(this.time())) {
+        this.emit(frame, this.s);
+      }
+      return;
+    }
     const deed = parseOfficeDeed(value);
     if (!deed || this.s === null || !this.seen || this.deeds.length >= OFFICE_LIVE.deeds) return;
+    if (deed.k === 'z' && (this.options.me !== this.options.weatherOwner || !this.options.canSetWeather?.())) return;
     this.deeds.push({ deed, at: this.time(), before: this.wanted });
     if (this.deeding === null) this.flushDeeds();
   }
@@ -303,7 +340,16 @@ export class OfficeLiveRoom {
     const at = this.time(), link = this.links.get(raw.s);
     // 아는 접속인지 → 그 접속의 몫 → 모두의 몫. 모두의 몫을 먼저 보면 쏟아지는 접속 하나가 다른 사람들의 움직임까지 막는다.
     if (!link || !link.gate.take(at) || !this.heard.take(at) || !isSmall(raw)) return;
+    if (raw.k === 'b') {
+      const frame = parseOfficeClubFrame(raw);
+      if (frame && link.u !== this.options.me) this.options.event({ t: 'club', u: link.u, frame });
+      return;
+    }
     const move = parseOfficeMove(raw), deed = move ? null : parseOfficeDeed(raw), mine = link.u === this.options.me;
+    if (deed?.k === 'z') {
+      if (link.u === this.options.weatherOwner) this.options.event({ t: 'weather', u: link.u, mode: deed.m });
+      return;
+    }
     // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.
     if (deed && (!mine || deed.k === 'w' || deed.k === 'n')) this.options.event({ t: 'deed', u: link.u, deed });
     if (!move) return;
@@ -392,7 +438,7 @@ export class OfficeLiveRoom {
     this.emit(move, this.s);
   }
   private later(ms: number): void { this.sending = setTimeout(() => this.flush(), ms); }
-  private emit(payload: OfficeLiveMove | OfficeLiveDeed, s: string): void {
+  private emit(payload: OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame, s: string): void {
     this.count((usage) => { usage.sent += 1; usage.billed += 1 + this.links.size; });
     this.options.out({ ...payload, s });
     this.report();
@@ -407,7 +453,8 @@ export class OfficeLiveRoom {
   private flushDeeds(): void {
     this.deeding = null;
     for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
-      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n';
+      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n' || next.deed.k === 'z';
+      if (next.deed.k === 'z' && !this.options.canSetWeather?.()) { this.deeds.shift(); continue; }
       if ((vents ? this.links.size : this.others().length) === 0) { this.deeds.shift(); continue; }
       if (this.pace() === 'spent' && next.deed.k === 't') {
         const { to } = next.deed;

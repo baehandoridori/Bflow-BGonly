@@ -11,7 +11,7 @@ import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import { officeFurniture, officeFurnitureInk, officePropOption, officePropTint } from '../domain/officeFurniture.ts';
 import { createOfficePixels, officeHexToRgb, outlineOfficePixels } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
-import { OFFICE_FURNITURE_BUILDERS } from './officeFurnitureMesh.ts';
+import { officeFurnitureBuilder } from './officeFurnitureMesh.ts';
 import type { OfficeFace, OfficeFurniturePen } from './officeFurnitureMesh.ts';
 
 /** 견본 한 장에 담을 가구. x · z 는 그 가구의 가운데가 놓일 자리(칸). 돌리지 않은 모습만 그린다. */
@@ -72,7 +72,7 @@ export function officeFurnitureSketch(parts: readonly OfficeSketchPart[], w = OF
 /** 가구(들)를 붓으로 그린다. 모르는 종류나 그리는 법이 없는 것은 건너뛴다. */
 export function officeSketchParts(pen: OfficeFurniturePen<OfficeSketchAt>, parts: readonly OfficeSketchPart[]): void {
   for (const part of parts) {
-    const build = officeFurniture(part.kind) ? OFFICE_FURNITURE_BUILDERS[part.kind] : undefined;
+    const build = officeFurniture(part.kind) ? officeFurnitureBuilder(part.kind) : undefined;
     if (!build) continue;
     build<OfficeSketchAt>(pen, { x: part.x ?? 0, z: part.z ?? 0 }, officeFurnitureInk(officePropTint(part)), 0, (key) => officePropOption(part, key));
   }

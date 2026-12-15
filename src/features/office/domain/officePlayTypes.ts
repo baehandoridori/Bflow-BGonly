@@ -33,6 +33,8 @@ export interface OfficePlayWorld {
 export interface OfficePlayNote { kind: 'no' | 'hi' | 'lifted' | 'led'; u: string }
 
 export interface OfficePlayOptions {
+  throwPower?:(by:string)=>number;
+  flyOut?:(by:string,to:string,x:number,z:number,ix:number,iz:number,power:number)=>boolean;
   world: OfficePlayWorld;
   /** 모두에게 알린다(통로로). */
   send(deed: OfficeLiveDeed): void;

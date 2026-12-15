@@ -53,7 +53,7 @@ interface Tie {
   at: Stand & { moving: boolean; walkT: number }; last: Stand; slip: Spot; settled: boolean;
 }
 /** by 는 던진 사람과 그때 서 있던 자리. */
-interface Flight { by: Stand & { u: string }; age: number; result: OfficeThrowResult; until: number; started: number; heard: number }
+interface Flight { by: Stand & { u: string }; age: number; air: number; result: OfficeThrowResult; until: number; started: number; heard: number }
 /** 넘어지는(날아가는) 사람. slip 은 화면에 있던 자리와 궤적의 첫 자리의 차이, told 는 그사이 온 그 사람의 소식. */
 interface Fall { flight: Flight; track: OfficeThrowTrack; dir: OfficeFacing; slip: Spot; told: Stand | null }
 
@@ -228,7 +228,7 @@ export class OfficePlay implements OfficePlayApi {
       .slice(0, OFFICE_DEED.near)
       .map(({ one, at }): OfficeThrowNear => [one.u, at.x, at.z, one.seated || !one.plays ? 1 : 0]);
     // 내보낸 그 값(반올림된 것)으로 나도 계산한다.
-    const deed = parseOfficeDeed({ v: 1, k: 't', to: tie.held, x: me.x, z: me.z, i, near });
+    const deed = parseOfficeDeed({ v: 1, k: 't', to: tie.held, x: me.x, z: me.z, i, near, power: this.options.throwPower?.(me.u) });
     if (deed?.k !== 't') return false;
     this.resting = OFFICE_PLAY.rest;
     this.launch(me.u, deed, people);
@@ -418,8 +418,14 @@ export class OfficePlay implements OfficePlayApi {
   }
 
   private launch(by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, people: People): void {
-    const result = officeThrow(this.options.world.grid(), by, deed), { x, z, dir } = people.get(by)!;
-    const flight: Flight = { by: { u: by, x, z, dir }, age: 0, result, started: 1, heard: 0, until: Math.max(...result.tracks.map((one) => one.to)) + OFFICE_PLAY.down };
+    const power = deed.power ?? 0;
+    if(this.options.flyOut?.(by,deed.to,deed.x,deed.z,deed.i[0],deed.i[1],power)){
+      this.ties.delete(deed.to);this.options.say(deed.to,'으아아아!');return;
+    }
+    const tune = power ? { ...OFFICE_THROW, speed: OFFICE_THROW.speed * (1 + .23 * power),
+      push: OFFICE_THROW.push + .075 * power, air: OFFICE_THROW.air + .06 * power } : OFFICE_THROW;
+    const result = officeThrow(this.options.world.grid(), by, deed, tune), { x, z, dir } = people.get(by)!;
+    const flight: Flight = { by: { u: by, x, z, dir }, age: 0, air: tune.air, result, started: 1, heard: 0, until: Math.max(...result.tracks.map((one) => one.to)) + OFFICE_PLAY.down };
     this.flights.push(flight);
     const shown = this.poses.get(deed.to) ?? people.get(deed.to)!, track = result.tracks[0];
     this.ties.delete(deed.to);
@@ -494,7 +500,7 @@ export class OfficePlay implements OfficePlayApi {
     const pose = { x: at.x + slip.x * (1 - k), z: at.z + slip.z * (1 - k), dir, moving: false, walkT: 0 };
     if (this.reduce) return { ...pose, lift: lie, roll: FLAT };
     if (lying < 0) {
-      const air = track.thrown ? Math.max(0, OFFICE_THROW.air - age) / OFFICE_THROW.air : 0, start = track.thrown ? 1 : k;
+      const air = track.thrown ? Math.max(0, flight.air - age) / flight.air : 0, start = track.thrown ? 1 : k;
       const lift = air > 0 ? lie + 1.55 * air + 1.1 * Math.sin(Math.PI * air) : lie + Math.min(0.4, at.speed * 0.05) * Math.abs(Math.sin(at.roll * 1.6));
       return { ...pose, lift: lift * start, roll: (FLAT + at.roll) * start };
     }

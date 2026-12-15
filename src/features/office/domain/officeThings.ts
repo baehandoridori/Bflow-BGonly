@@ -38,6 +38,7 @@ export type OfficeThingSpot = Readonly<{ x: number; z: number }>;
 export type OfficeThingDeed = Extract<OfficeLiveDeed, { k: 'o' }>;
 
 export interface OfficeThingsOptions {
+  throwPower?:(by:string)=>number;
   me(): string;
   /** 지금(ms). 뒤로 가지 않는 시계다. */
   now(): number;
@@ -60,9 +61,10 @@ export interface OfficeThingShown { readonly of: OfficeThingKey; readonly x: num
 
 type Place =
   | { readonly is: 'held'; readonly u: string; readonly since: number; readonly from: OfficeThingSpot | null }
-  | { readonly is: 'air'; readonly since: number; readonly result: OfficeThrowResult; readonly i: readonly [number, number]; readonly end: OfficeThingSpot; heard: number }
+  | { readonly is: 'air'; readonly since: number; readonly air: number; readonly result: OfficeThrowResult; readonly i: readonly [number, number]; readonly end: OfficeThingSpot; heard: number }
   | { readonly is: 'floor'; readonly at: OfficeThingSpot };
 interface Thing { readonly of: OfficeThingKey; place: Place; touched: number }
+const flightTime = (power = 0) => OFFICE_THROW_THING.air + .05 * power;
 
 export const officeThingId = (of: OfficeThingKey): string => of.join('|');
 /** 이름을 다시 읽는다. 어긋나면 null. */
@@ -126,7 +128,7 @@ export class OfficeThings {
   toss(x: number, z: number, i: readonly [number, number], near: readonly OfficeThrowNear[]): boolean {
     const thing = this.mineThing(), way = steady(i);
     if (!thing || !way) return false;
-    const draft = parseOfficeDeed({ v: 1, k: 'o', of: thing.of, a: 'toss', x, z, i: way, near, e: [0, 0] });
+    const draft = parseOfficeDeed({ v: 1, k: 'o', of: thing.of, a: 'toss', x, z, i: way, near, e: [0, 0], power: this.options.throwPower?.(this.options.me()) });
     if (draft?.k !== 'o' || draft.a !== 'toss') return false;
     const result = this.fly(this.options.me(), draft), end = this.laid(result.tracks[0].end), deed = parseOfficeDeed({ ...draft, e: [end.x, end.z] });
     if (deed?.k !== 'o' || deed.a !== 'toss') return false;
@@ -264,7 +266,7 @@ export class OfficeThings {
       // 끝에 가서 알려 준 자리로 맞춘다: 배치가 같으면 같은 자리라 아무것도 달라지지 않는다. 자리가 멀수록(난간에서 떼어 놓았다 · 배치가 다르다) 일찍 시작해 천천히.
       const { end } = track, settle = OFFICE_THINGS.settle + OFFICE_THINGS.drift * Math.hypot(place.end.x - end.x, place.end.z - end.z);
       const part = Math.min(1, Math.max(0, 1 - left / settle)), pull = part * part * (3 - 2 * part);
-      const up = Math.min(1, age / 1000 / OFFICE_THROW_THING.air), whole = track.path[track.path.length - 2], turns = Math.round(whole / (2 * Math.PI)) * 2 * Math.PI;
+      const up = Math.min(1, age / 1000 / place.air), whole = track.path[track.path.length - 2], turns = Math.round(whole / (2 * Math.PI)) * 2 * Math.PI;
       out.push({
         of, x: at.x + (place.end.x - end.x) * pull, z: at.z + (place.end.z - end.z) * pull,
         y: still ? 0 : OFFICE_THINGS.hand.up * (1 - up) + OFFICE_THINGS.arc * 4 * up * (1 - up),
@@ -348,11 +350,13 @@ export class OfficeThings {
 
   private laid(at: OfficeThingSpot): OfficeThingSpot { return this.options.lay?.(at) ?? at; }
 
-  private fly(by: string, { x, z, i, near }: Extract<OfficeThingDeed, { a: 'toss' }>): OfficeThrowResult {
-    return officeThrow(this.options.grid(), by, { v: 1, k: 't', to: THROWN, x, z, i, near }, OFFICE_THROW_THING);
+  private fly(by: string, { x, z, i, near, power: p = 0 }: Extract<OfficeThingDeed, { a: 'toss' }>): OfficeThrowResult {
+    const tune = p ? { ...OFFICE_THROW_THING, speed: OFFICE_THROW_THING.speed * (1 + .23 * p),
+      air: flightTime(p), push: OFFICE_THROW_THING.push + .08 * p } : OFFICE_THROW_THING;
+    return officeThrow(this.options.grid(), by, { v: 1, k: 't', to: THROWN, x, z, i, near }, tune);
   }
 
-  private launch(thing: Thing, { i, e }: Extract<OfficeThingDeed, { a: 'toss' }>, result: OfficeThrowResult): void {
-    this.move(thing, { is: 'air', since: this.options.now(), result, i, end: { x: e[0], z: e[1] }, heard: 0 });
+  private launch(thing: Thing, { i, e, power }: Extract<OfficeThingDeed, { a: 'toss' }>, result: OfficeThrowResult): void {
+    this.move(thing, { is: 'air', since: this.options.now(), air: flightTime(power), result, i, end: { x: e[0], z: e[1] }, heard: 0 });
   }
 }

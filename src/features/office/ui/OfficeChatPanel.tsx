@@ -93,7 +93,7 @@ export function OfficeChatPanel({
     <aside className="office-deco office-chat-panel" aria-label="오늘 채팅">
       <DecoHead id={`${id}-head`} title="오늘 채팅" onClose={onClose}>
         {/* 마우스로 눌러도 포커스를 가져오지 않는다: 쓰던 글도, 걷기도 그대로 이어진다. */}
-        {onLogOn && <button type="button" className="office-deco-btn office-chat-onscreen" aria-pressed={logOn} onMouseDown={(event) => event.preventDefault()} onClick={() => onLogOn(!logOn)}>화면에도 보이기</button>}
+        {onLogOn && <button type="button" className="office-deco-btn office-chat-onscreen" title="사무실 왼쪽 위에 최근 채팅 여섯 줄을 표시해요. 꺼도 채팅 기록은 남아요." aria-pressed={logOn} onMouseDown={(event) => event.preventDefault()} onClick={() => onLogOn(!logOn)}>화면에도 보이기</button>}
       </DecoHead>
       <div className="office-chat-list">
         <div
@@ -129,10 +129,10 @@ export function OfficeChatPanel({
         {behind && <button type="button" className="office-deco-btn office-chat-new" onClick={() => { toBottom(); log.current?.focus({ preventScroll: true }); }}>새 글 ↓</button>}
       </div>
       <OfficeChatField inputRef={input} draft={text} onDraft={setText} onEnter={enter} placeholder="할 말을 쓰고 Enter" />
-      <DecoHelp>오늘이 지나면 사라져요.</DecoHelp>
+      <DecoHelp>오늘이 지나면 사라져요.<br/><kbd>Esc</kbd>로 채팅을 닫고 다시 걸을 수 있어요.</DecoHelp>
       {/* 마우스로 바꿨는지도 알린다: 그러면 포커스를 무대로 돌려 이어서 걸을 수 있게 한다(다른 옆 패널의 단추와 같다). */}
       {onNoPlay && (
-        <label className="office-play-off" onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
+        <label className="office-play-off" title="손잡기나 들어 던지기를 거절해요. 인사와 채팅은 그대로 받아요." onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
           <input type="checkbox" checked={noPlay} onChange={(event) => onNoPlay(event.target.checked, byMouse.current)} />
           장난 받지 않기 <span>켜면 인사만 받아요</span>
         </label>

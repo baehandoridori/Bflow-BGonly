@@ -1,0 +1,28 @@
+.office-stage > .bae-fx {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
+.bae-status { position:absolute; z-index:4; bottom:58px; left:14px; display:flex; gap:5px; flex-wrap:wrap; pointer-events:none }
+.bae-status>* { color:#eaeafa; background:#141729dc; border-radius:7px; font-weight:600;line-height:1.5; font-size:12px; padding:5px 10px }
+.bae-status>button { pointer-events:auto; cursor:pointer; border:1px solid #8888a6 }
+.office-view:has(.bae-photo)>.office-main>:not(.office-stage){visibility:hidden}
+.office-actions .bae-menu,.office-main button.bae-menu {display:inline-flex;align-items:center;justify-content:center;gap:5px;padding-inline:9px;white-space:nowrap}
+.club-host .office-chat-panel {position:absolute; right:8px; top:56px; bottom:12px; max-width:calc(100% - 16px); max-height:calc(100% - 68px); z-index:40;pointer-events:auto}
+.club-host .office-chat-toggle {position:absolute;right:11px;top:12px;z-index:28;min-height:31px;padding:6px 7px;color:rgb(var(--color-text-primary));pointer-events:auto}
+
+.office-view .office-main {container-type:inline-size;container-name:officeStage}
+.office-view .office-actions {align-items:center;max-width:calc(100% - 24px);white-space:nowrap}
+@container officeStage (max-width:1300px) {
+  .office-main:has(.bae-menu) .office-air { top:52px }
+}
+@container officeStage (max-width:800px) {
+  .office-main .office-actions {gap:4px}
+  .office-main .office-actions>button {padding-inline:7px}
+  .office-main:has(.bae-menu) .office-top .office-chip {display:none}
+}
+@container officeStage (max-width:590px) {
+  .office-main .office-actions {overflow:auto;scrollbar-width:thin}
+  .office-main:has(.office-actions) .office-top {display:none}
+  .office-view .office-main:has(.office-actions) .office-air {top:54px;left:auto;right:12px;transform:none;max-width:calc(100% - 160px)}
+  .office-main .office-weather{top:54px}
+}
+@container officeStage (max-width:355px) {
+  .office-main .office-air-bar,.office-main .office-air-name {display:none}
+}

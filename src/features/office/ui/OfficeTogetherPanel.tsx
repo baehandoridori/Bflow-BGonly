@@ -27,6 +27,7 @@
  */
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { isExplicitPlaygroundPreviewMode } from '../../playground/featureFlag';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneStatus, OfficeTitle, OfficeWhy } from '@/shared/officeTogether';
 import type { OfficeTitles } from '../domain/officeTitles';
 import { useOfficeSettle } from './OfficeDecoBits';
@@ -178,7 +179,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   const titleOf = (userId: string) => (onTitle ? titles?.get(userId) ?? null : null);
   /** 사람 줄 끝의 '칭호' 단추와, 누르면 그 줄 아래에 열리는 칸. 줄의 이름표(label) 밖에 둔다 — 안에 두면 누를 때마다 체크가 바뀐다. */
   const titleButton = (userId: string, name: string) => (onTitle && titles ? (
-    <button type="button" className="office-deco-btn office-together-title" aria-expanded={titling === userId} aria-label={`${name}의 칭호`} onClick={() => setTitling(titling === userId ? null : userId)}>칭호</button>
+    <button type="button" className="office-deco-btn office-together-title" title="이름 앞에 붙는 짧은 문구와 색을 정해요" aria-expanded={titling === userId} aria-label={`${name}의 칭호`} onClick={() => setTitling(titling === userId ? null : userId)}>칭호</button>
   ) : null);
   const titleEdit = (userId: string, name: string) => (onTitle && titles && titling === userId ? (
     <div className="office-together-titling">
@@ -195,10 +196,17 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   const uploadNote = locked ? '' : UPLOAD_NOTE[scene.upload];
   const canUpload = !locked && scene.upload === 'ready' && scene.save !== 'sending';
   const people = officeTogetherPeople(users, me);
+  const preview = isExplicitPlaygroundPreviewMode();
 
   return (
     <aside className="office-deco office-together-panel" aria-label="같이 있기">
       <DecoHead id={`${id}-title`} title="같이 있기" onClose={onClose} />
+      {preview && <DecoHelp>미리보기에서 바꾼 설정은 실제 팀 사무실에 반영되지 않아요.</DecoHelp>}
+      {dummies && <button type="button" className="office-deco-btn" onClick={(event) => {
+        const add = event.currentTarget.closest('aside')?.querySelector<HTMLButtonElement>('[data-office-dummy-add]');
+        add?.closest('section')?.scrollIntoView({ block: 'nearest' });
+        add?.focus({ preventScroll: true });
+      }}>혼자서 장난 연습하기 ↓</button>}
 
       <DecoGroup id={`${id}-scene`} title={<>함께 보는 사무실{savedAt && ` · 마지막 저장 ${savedAt}`}</>}>
         {!uploaded && (known || why === 'sign-in') && (
@@ -234,6 +242,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
 
       {known && !locked && (
         <DecoGroup id={`${id}-people`} title="보이는 사람">
+          <DecoHelp>사무실에 들어올 팀원을 체크하세요. ‘자리 있음’은 의자를 배정했다는 뜻이에요.</DecoHelp>
           {!uploaded && <DecoHelp>사무실을 올려야 고른 사람에게 보여요.</DecoHelp>}
           {people.length > 0 ? (
             <ul className="office-together-list">
@@ -251,7 +260,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
                 return (
                   <li key={person.id}>
                     <div className="office-together-row">
-                      <label className="office-together-person" aria-busy={busy} onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
+                      <label className="office-together-person" title={on ? '체크를 풀면 이 팀원의 사무실 접근 권한을 해제해요' : '체크하면 이 팀원이 사무실에 들어올 수 있어요'} aria-busy={busy} onPointerDown={() => { byMouse.current = true; }} onKeyDown={() => { byMouse.current = false; }}>
                         <input
                           type="checkbox" checked={on} aria-disabled={busy} aria-describedby={pick?.fail ? `${id}-${person.id}` : undefined}
                           onChange={() => { void picks.pick(key, !on, () => onViewer(person.id, !on)); }}
@@ -269,7 +278,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
               })}
             </ul>
           ) : <p>팀원 목록을 아직 받지 못했어요.</p>}
-          <DecoHelp>고른 사람에게 안 보이면 앱 업데이트나 다시 로그인이 필요할 수 있어요.</DecoHelp>
+          {!preview && <DecoHelp>고른 사람에게 안 보이면 앱 업데이트나 다시 로그인이 필요할 수 있어요.</DecoHelp>}
         </DecoGroup>
       )}
 

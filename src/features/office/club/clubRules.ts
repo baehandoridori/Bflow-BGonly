@@ -1,0 +1,139 @@
+import { applyAction, chooseAction, createGame } from '../board/index.ts';
+import type { GameAction, GameState } from '../board/types.ts';
+import { officeClubTitle } from '../../../shared/officeLive.ts';
+
+export const games = {
+  gomoku: {name:'오목',max:2,hint:'다섯 알 잇기',color:'#ebc38a'},
+  othello: {name:'오셀로',max:2,hint:'돌 뒤집기',color:'#76d7b0'},
+  chess: {name:'체스',max:2,hint:'체크메이트',color:'#f5b5be'},
+  freeze: {name:'얼음땡',max:8,hint:'사무실 술래잡기',color:'#8ed4ff'},
+};
+export type ClubGame = keyof typeof games;
+export const minPlayers = (_game: ClubGame) => 2;
+export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe187','#b7dc72','#ff7a77'];
+export type Profile = { id: string; name: string; avatar?: string };
+export type Member = Profile & { bot: boolean; offline?: boolean };
+export type ClubRoom = {
+  id:string; title:string; game:ClubGame; max:number; players:Member[]; spectators:Member[]; host:string;
+  phase:'waiting'|'play'|'result'; state:GameState|null; started:number; result:string; updated:number;
+  revision:number; moves:number[]; resultCode:number;
+};
+export type RoomCommand =
+  | {type:'create';title:string;game:ClubGame;max:number;quick?:boolean}
+  | {type:'bot'|'leave'|'join'|'spectate'|'start'|'reset'|'finish';message?:string}
+  | {type:'play';ply:number;started:number;action?:GameAction};
+
+export const randomId = () => crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+export const isMember = (r:ClubRoom,id:string) => r.players.some(p=>p.id===id)||r.spectators.some(p=>p.id===id);
+export const botOf = (slot:number):Member => ({id:'bot-'+slot,name:'연습 상대 '+slot,bot:true});
+const fail = (error:string):never => {throw new Error(error)};
+export function encodeMove(a: GameAction): number {
+  if (a.type === 'place' && Number.isInteger(a.to) && a.to >= 0 && a.to < 225) return a.to;
+  if (a.type !== 'move' || !Number.isInteger(a.from) || !Number.isInteger(a.to) ||
+    a.from! < 0 || a.from! > 63 || a.to < 0 || a.to > 63) return -1;
+  const promotion = ['','q','r','b','n'].indexOf(a.promotion ?? '');
+  return promotion < 0 ? -1 : a.to + a.from! * 64 + promotion * 4096;
+}
+export function decodeMove(game:ClubGame, code:number):GameAction {
+  if (game !== 'chess') return {type:'place',to:code,label:''};
+  const promotion = ([undefined,'q','r','b','n'] as const)[Math.floor(code/4096)];
+  return {type:'move',from:Math.floor(code/64)%64,to:code%64,...(promotion?{promotion}:{}),label:''};
+}
+function addBot(r:ClubRoom) {
+  if (r.phase!=='waiting'||r.players.length>=r.max) fail('빈 자리가 없어요.');
+  let slot=1;
+  while (r.players.some(p=>p.id==='bot-'+slot)) slot++;
+  r.players.push(botOf(slot));
+}
+function start(r:ClubRoom) {
+  if(r.phase!=='waiting' || r.players.length < minPlayers(r.game)) fail('두 명 이상 모여야 시작할 수 있어요.');
+  if (r.players.some(p=>p.offline)) fail('참가자가 다시 연결되면 시작할 수 있어요.');
+  r.phase='play';
+  r.started=Math.max(Date.now(),r.started+1);
+  r.result='';
+  r.resultCode=0;
+  r.moves=[];
+  r.state=r.game==='freeze'?null:createGame(r.game,r.players.length,randomId());
+}
+export function newRoom(cmd:Extract<RoomCommand,{type:'create'}>, actor:Member):ClubRoom {
+  const title = officeClubTitle(cmd.title);
+  if (!title) fail('방 제목을 입력해 주세요.');
+  if (!Object.prototype.hasOwnProperty.call(games,cmd.game)) fail('지원하지 않는 게임이에요.');
+  const r:ClubRoom={
+    id:String(randomId()),title,game:cmd.game,max:Math.min(games[cmd.game].max,Math.max(2,Math.trunc(cmd.max)||2)),
+    host:actor.id,players:[actor],spectators:[],phase:'waiting',state:null,started:0,result:'',updated:Date.now(),
+    revision:1,moves:[],resultCode:0,
+  };
+  if(cmd.quick){
+    const players=cmd.game==='freeze'?Math.min(4,r.max):2;
+    while(r.players.length<players)addBot(r);
+    start(r);
+  }
+  return r;
+}
+export function resultText(r:ClubRoom) {
+  switch(r.resultCode) {
+    case 1: return '술래 승리! 더 달릴 수 있는 도망자가 없어요.';
+    case 2: return '도망자 승리! 끝까지 살아남았어요.';
+    case 3: return '참가자가 나가서 게임을 마쳤어요.';
+    default: {
+      const won=r.state?.winners;
+      return !won?'':won.length ? won.map(i=>r.players[i].name).join(' · ')+' 승리!' : '무승부';
+    }
+  }
+}
+
+/** 방장 한 곳에서 순서대로 처리한다. 원격에서 임의의 상태나 좌석, 봇 명령은 받지 않는다. */
+export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): ClubRoom | null {
+  const r={...current,players:[...current.players],spectators:[...current.spectators]};
+  const host = actor.id === r.host;
+  if (cmd.type==='join' || cmd.type==='spectate') {
+    if (isMember(r,actor.id)) fail('이미 이 방에 있어요.');
+    if (cmd.type==='join') {
+      if(r.phase!=='waiting'||r.players.length>=r.max) fail('지금은 참가할 수 없어요.');
+      r.players.push(actor);
+    } else {
+      if(r.game==='freeze'||r.phase!=='play'||r.spectators.length>=36) fail('지금은 관전할 수 없어요.');
+      r.spectators.push(actor);
+    }
+  } else if (!isMember(r,actor.id)) fail('먼저 방에 참가해 주세요.');
+  else if(cmd.type==='leave'){
+    if(host) return null;
+    const player = r.players.some(p=>p.id===actor.id);
+    r.spectators=r.spectators.filter(p=>p.id!==actor.id);
+    if(player){
+      r.players=r.players.filter(p=>p.id!==actor.id);
+      if(r.phase!=='waiting'){
+        r.phase='result';r.resultCode=3;r.state=null;r.moves=[];r.result=resultText(r);
+      }
+    }
+  } else if(cmd.type==='play') {
+    const s = r.state;
+    if (!s || r.phase!=='play' || s.ply!==cmd.ply || r.started!==cmd.started) return current;
+    const who=r.players[s.turn];
+    if (!who || (who.bot ? !host||!!cmd.action : who.id!==actor.id||!cmd.action)) fail('차례를 기다려 주세요.');
+    const move=cmd.action??chooseAction(s);
+    if(!move) return current;
+    const next = applyAction(s,move);
+    if(next===s||!next.last) return fail('여기에는 놓을 수 없어요.');
+    r.moves=[...r.moves,encodeMove(next.last)];
+    r.state=next;
+    if(next.winners!==null) {r.phase='result';r.result=resultText(r)}
+  } else if(!host) fail('방장만 할 수 있어요.');
+  else if(cmd.type==='bot'){
+    if (cmd.message) {
+      if (r.phase!=='waiting') fail('이미 게임이 시작됐어요.');
+      r.players=r.players.filter(p=>!p.bot||p.id!==cmd.message);
+    } else addBot(r);
+  } else if(cmd.type==='start') start(r);
+  else if(cmd.type==='reset') {
+    if(r.phase!=='result') fail('게임이 끝나면 다시 시작할 수 있어요.');
+    r.phase='waiting';r.result='';r.resultCode=0;r.state=null;r.moves=[];r.spectators=[];
+    r.players=r.players.filter(p=>!p.offline);
+  } else if(cmd.type==='finish' && r.game==='freeze' && r.phase==='play'){
+    r.phase='result';r.resultCode=cmd.message?.startsWith('술래 승리')?1:2;r.result=resultText(r);
+  } else fail('지금은 할 수 없는 동작이에요.');
+  r.updated=Date.now();
+  r.revision++;
+  return r;
+}

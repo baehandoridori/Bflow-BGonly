@@ -215,7 +215,7 @@ test('맞춤 표: 빈 표는 부를 때마다 새것이고, 파일 이름은 배
 test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일에는 없다) · 계정 표(as)는 늘 맨 뒤의 인자다', () => {
   const types = source('src/types/index.ts'), bridge = types.slice(types.indexOf('officeLayoutGet: ('), types.indexOf('backgroundPickImages?:'));
   const members = new Map([...bridge.matchAll(/^ {2}(\w+)(\??): \((.*?)\) => /gm)].map((match) => [match[1], { optional: match[2] === '?', args: match[3] }]));
-  const together = ['officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeTitleSet',
+  const together = ['officePhotoSave', 'officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeTitleSet',
     'officeDoodleSave', 'officeDoodleSaveFine', 'officeStickyAdd', 'officeStickyAddAt', 'officeStickyMove', 'officeStickyRemove', 'officeLooseSet', 'officeDecoSave', 'officeChatSend', 'officeChatRead',
     'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive'];
   assert.deepEqual([...members].filter(([, { optional }]) => optional).map(([name]) => name).sort(), [...together].sort());

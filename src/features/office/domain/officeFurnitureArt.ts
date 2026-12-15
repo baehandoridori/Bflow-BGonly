@@ -8,6 +8,42 @@ import type { OfficePixels } from './officePixels.ts';
 
 const px = (cells: number) => Math.max(1, Math.round(cells * OFFICE_TEXEL));
 
+/** 러닝머신의 고무 발판과 조작부. 가는 홈과 작은 버튼은 입체 상자 대신 표면에 그린다. */
+export function officeTreadmillPixels(panel: boolean, color: string): OfficePixels {
+  const w = panel ? 24 : 23, h = panel ? 9 : 52;
+  const art = createOfficePixels(w, h);
+  fillOfficeRect(art, '#252834', 0, 0, w, h);
+  if (panel) {
+    fillOfficeRect(art, '#152433', 2, 1, 20, 5);
+    for (const [x, len] of [[3, 5], [10, 2], [14, 4]]) fillOfficeRect(art, '#7ee4c1', x, 3, len, 1);
+    for (const [i, ink] of [color, '#f6c047', '#ed604f'].entries()) fillOfficeRect(art, ink, 4 + 6 * i, 7, 4, 1);
+  } else {
+    for (let y = 2; y < h; y += 4) fillOfficeRect(art, '#383d4e', 1, y, w - 2, 1);
+    for (const x of [1, w - 2]) fillOfficeRect(art, color, x, 0, 1, h);
+    for (const y of [14, 37]) for (let n = 0; n < 4; n++) {
+      fillOfficeRect(art, '#858fa4', 11 - n, y + n, 1, 2);
+      fillOfficeRect(art, '#858fa4', 11 + n, y + n, 1, 2);
+    }
+  }
+  return art;
+}
+
+/** 목재 상판에 얇은 나뭇결과 가운데 배선 덮개 한 쌍. */
+export function officeMeetingTopPixels(color: string): OfficePixels {
+  const art = createOfficePixels(94, 55);
+  fillOfficeRect(art, color, 0, 0, 94, 55);
+  for (let y = 3; y < 54; y += 4) {
+    fillOfficeRect(art, officeShade(color, -.055), (y * 11) % 49, y, 13 + y % 22, 1);
+  }
+  for (const x of [25, 57]) {
+    fillOfficeRect(art, officeShade(color, -.35), x, 25, 12, 5);
+    fillOfficeRect(art, '#4b4e59', x + 1, 26, 10, 3);
+    fillOfficeRect(art, '#94979f', x + 1, 26, 10, 1);
+    fillOfficeRect(art, '#292936', x + 3, 28, 6, 1);
+  }
+  return art;
+}
+
 /**
  * 책상 위 모니터의 화면. 기본은 0.86 × 0.52칸(모니터 하나 · 둘), 셋일 때는 0.6 × 0.44칸으로 좁게 그린다.
  * show 는 화면에 띄운 것: 0 문서(모니터가 하나뿐이던 때의 그림 그대로), 1 어두운 편집기, 2 막대 그림표.

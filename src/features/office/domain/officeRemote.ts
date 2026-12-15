@@ -36,7 +36,8 @@ export const OFFICE_REMOTE = {
 // ─── 보내는 쪽 ───
 
 /** 무대의 지금: 내 걷기, 누르고 있는 방향(세계의 방향), 앉은 자리. 한 장의 걷기를 계산한 **뒤의** 값이다. */
-export interface OfficeMoveState { walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'path' | 'goal' | 'speed'>; input: OfficeMoveInput; seat: string | null }
+export interface OfficeMoveState { walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'path' | 'goal' | 'speed'>; input: OfficeMoveInput; seat: string | null; boost?: number; running?: boolean }
+export const officeBoost = (tier = 0) => 1 + tier * 0.28;
 
 /** 좌표는 소수 둘째 자리까지. 끝의 + 0 은 -0 을 없앤다. */
 const spot = (value: number): number => Math.round(value * 100) / 100 + 0;
@@ -53,14 +54,15 @@ function moveOf(state: OfficeMoveState): OfficeLiveMove {
   const { walker, input, seat } = state, ix = Math.sign(input.x), iz = Math.sign(input.z);
   const target = walker.path.length > 0 ? walker.path[walker.path.length - 1] : walker.goal;
   if (seat !== null || (!ix && !iz && !target)) return restingMove(state);
-  const at = { v: OFFICE_LIVE_V as 1, x: spot(walker.x), z: spot(walker.z) }, run = walker.speed > OFFICE_WALK_SPEED ? { r: 1 as const } : {};
+  const boost = state.boost ? { boost:state.boost } : {};
+  const at = { v: OFFICE_LIVE_V as 1, x: spot(walker.x), z: spot(walker.z) }, run = (state.running ?? walker.speed > OFFICE_WALK_SPEED) ? { r: 1 as const, ...boost } : boost;
   return ix || iz ? { ...at, k: 'g', i: [ix + 0, iz + 0], ...run } : { ...at, k: 'p', t: [spot(target!.x), spot(target!.z)], ...run };
 }
 
 /** 같은 일인지: 걷는 중이면 방향 · 목적지와 달리는지만, 서 있거나 앉아 있으면 자리까지 본다. */
 function doing(move: OfficeLiveMove): string {
-  if (move.k === 'g') return `g ${move.i} ${move.r ?? 0}`;
-  if (move.k === 'p') return `p ${move.t} ${move.r ?? 0}`;
+  if (move.k === 'g') return `g ${move.i} ${move.r ?? 0} ${move.boost ?? 0}`;
+  if (move.k === 'p') return `p ${move.t} ${move.r ?? 0} ${move.boost ?? 0}`;
   return `${move.k} ${move.d} ${move.x} ${move.z} ${move.k === 'c' ? move.p : ''}`;
 }
 
@@ -77,7 +79,7 @@ export class OfficeMoveReporter {
   update(state: OfficeMoveState, now: number): OfficeLiveMove | null {
     const move = moveOf(state), { told, last } = this, { x, z } = state.walker, moved = Math.hypot(x - last.x, z - last.z);
     this.last = { x, z };
-    if (told && doing(move) === doing(told) && moved <= LEAP) {
+    if (told && doing(move) === doing(told) && moved <= LEAP * officeBoost(state.boost)) {
       const onward = moved > 0 && (move.k === 'g' || move.k === 'p') && now - this.toldAt >= OFFICE_REMOTE.again;
       if (!onward) return null;
     }
@@ -168,7 +170,7 @@ export function applyOfficeMove(remote: OfficeRemote, move: OfficeLiveMove, grid
   else {
     const at = unstuck(grid, move.x, move.z);
     walker.x = at.x; walker.z = at.z;
-    if (move.k !== 's' && move.r) walker.speed = OFFICE_RUN_SPEED;
+    if (move.k !== 's') walker.speed = (move.r ? OFFICE_RUN_SPEED : OFFICE_WALK_SPEED) * officeBoost(move.boost);
     if (move.k === 's') walker.dir = move.d;
     else if (move.k === 'p') { send(walker, grid, move.t); walker.dir = officeFacingFrom(move.t[0] - at.x, move.t[1] - at.z); }
     else if (move.i[0] || move.i[1]) { remote.input = { x: move.i[0], z: move.i[1] }; walker.dir = officeFacingFrom(move.i[0], move.i[1]); }

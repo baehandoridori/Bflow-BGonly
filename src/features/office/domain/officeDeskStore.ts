@@ -24,6 +24,8 @@ export interface OfficeDeskStoreOptions {
 }
 
 export class OfficeDeskStore {
+  /** 모니터를 직접 놓으면 개인 설정도 새 배치를 따르게 한다. */
+  usePlacedMonitor(){ this.dropLook('screens'); }
   private state: OfficeMyDesk;
   /** 마지막으로 저장하라고 넘긴 값. 끄는 동안 바뀐 것이 있는지 commit 이 이것과 견준다. */
   private kept: OfficeMyDesk;

@@ -21,6 +21,7 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { OfficeLiveRoom, officeSteadyClock, type OfficeLiveEvent, type OfficeLiveMeter } from '../src/shared/officeLive';
 import type { OfficeRoomNow } from './officeServerIpc';
 import type { OfficeUsageStore } from './officeUsageFile';
+import { OFFICE_OWNER_USER_ID } from '../src/shared/officeTogether';
 
 /**
  * hide 가려진 뒤 떼기까지 · rest 뗀 뒤 다시 붙기까지 · again 오류 뒤 다시 붙어 보는 때 · proven 이만큼 붙어 있었으면 오류를 처음부터 센다 ·
@@ -86,6 +87,12 @@ export function createOfficeLiveChannel(deps: OfficeLiveChannelDependencies) {
     if (room?.userId === userId) return room.live;
     room?.live.dispose();
     const live = new OfficeLiveRoom({
+      weatherOwner: OFFICE_OWNER_USER_ID,
+      canSetWeather() {
+        const now = deps.access();
+        return !!now && now.access.allowed && now.access.owner && now.access.live && sameMark(watcher, now)
+          && sameMark(link, now) && link?.name === nameOf(now);
+      },
       me: userId, usage: deps.usage.of(userId), used: () => deps.usage.touch(userId), event: tell, now: deps.now, random: deps.random,
       // 붙지 않은 채널로 보내면 SDK 가 HTTP 요청으로 바꿔 보낸다. 선이 조용히 죽으면 채널은 소켓이 닫힌 것을 늦게 안다 → 소켓도 본다.
       out: (payload) => {

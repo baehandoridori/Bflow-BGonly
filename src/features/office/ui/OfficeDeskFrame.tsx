@@ -73,7 +73,7 @@ export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onCl
       <div ref={frameRef} className="office-desk" role="region" aria-label="내 자리 화면" tabIndex={-1}>
         <header className="office-desk-head">
           <button type="button" className="office-deco-btn office-deco-btn--main" onClick={onClose}>사무실로 돌아가기 <kbd>Esc</kbd></button>
-          <h2>내 자리 화면</h2>
+          <h2 title="내 자리에 앉아서 보는 업무 대시보드">내 자리 화면</h2>
           {monitor.tools}
           <label className="office-px-check">
             <input type="checkbox" checked={startAtDesk} onChange={(event) => onStartAtDesk(event.target.checked)} />

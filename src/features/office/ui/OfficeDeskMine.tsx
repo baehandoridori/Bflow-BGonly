@@ -171,7 +171,7 @@ export function useOfficeDeskMine(input: OfficeDeskMineInput | null): OfficeDesk
   // 접으면 크게 보던 낙서도 접히고(작은 그림도 치운다) 쪽지도 치운다. 다시 누르면 작은 그림과 쪽지가 돌아온다.
   const what = doodle && papers.length > 0 ? '낙서 · 쪽지' : doodle ? '낙서' : '쪽지';
   const tools = (
-    <button type="button" className="office-deco-btn" aria-pressed={folded} onClick={() => { if (!folded) { setCover(false); setSure(false); } setFolded(!folded); setReading(null); }}>
+    <button type="button" className="office-deco-btn" title={folded ? '모니터에 남긴 내용을 다시 보여 줘요' : '잠시 가려요. 다시 누르면 그대로 보여요.'} aria-pressed={folded} onClick={() => { if (!folded) { setCover(false); setSure(false); } setFolded(!folded); setReading(null); }}>
       {folded ? (doodle ? `${what} 보기` : `쪽지 ${papers.length}장 보기`) : `${what} 접기`}
     </button>
   );

@@ -1,0 +1,33 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {OfficeAnimationStore} from '../src/features/office/domain/officeAnimation.ts';
+import {officeDefaultArt} from '../src/features/office/domain/officeSprite.ts';
+
+test('동작 편집기는 4초 제한과 빈 프레임 복사를 지키며 계정을 바꿔도 이전 모션이 섞이지 않는다', () => {
+  const saved = new Map<string,string>();
+  const editor = new OfficeAnimationStore({getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)});
+  const base=officeDefaultArt();
+  editor.selectAccount('one');
+  assert.equal(editor.getState().slots.length,5);
+  assert.ok(editor.getState().slots.every(slot=>!slot.enabled));
+  editor.setEnabled(1,true);
+  editor.setLength(1,96);
+  assert.equal(editor.getState().slots[1].length,48);
+  editor.blank(1,'D',1);
+  const empty=editor.copyKey(1,'D',1,base)!;
+  editor.pasteKey(1,'D',12,empty,base);
+  assert.equal(editor.kind(1,'D',12),'blank');
+  editor.setPixels(1,'D',4,base.D);
+  const clip=editor.copyKey(1,'D',4,base)!;
+  editor.pasteKey(1,'D',8,clip,base);
+  assert.equal(editor.kind(1,'D',8),'key');
+  assert.ok(editor.onion(1,'D',6,base).previous);
+  assert.ok(editor.onion(1,'D',6,base).next);
+  editor.selectAccount('two');
+  assert.ok(editor.getState().slots.every(slot=>!slot.enabled));
+  editor.selectAccount('one');
+  assert.equal(editor.getState().slots[1].enabled,true);
+  assert.equal(editor.kind(1,'D',12),'blank');
+  assert.deepEqual(editor.pixels(1,'D',8,base),base.D);
+  editor.dispose();
+});
