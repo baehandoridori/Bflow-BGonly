@@ -117,6 +117,8 @@ export type OfficeKeyOwner = 'open' | 'field' | 'stage';
  *  3) 그 밖에는 무대의 것이다 — 포커스가 무대에 있든, 패널의 보통 단추에 있든, 아무 데도 없든. 단추가 쓰는 키는 Enter · Space 뿐이라,
  *     단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다. 무대는 그 둘 가운데 Space 는
  *     쓰지 않고, Enter 는 포커스가 '키보드로 고른' 단추에 있지 않을 때만 쓴다(isOfficeChatKey).
+ *     무대 안에서 숫자키는 domain/officeInteract.ts 의 officeNumberKey 가 한 번 더 가른다: F 로 연 메뉴가 열려 있으면 메뉴의 것, 사람과 놀이 중이면
+ *     아무것도 열지 않고, 그 밖에는 보드를 바로 연다. 들려 있거나 손을 잡혀 있는 동안의 이동키는 받아 두기만 하고 걷지 않는다(놓이면 그 키로 걷는다).
  */
 export function officeKeyOwner(open: boolean, focused: FocusLike): OfficeKeyOwner {
   return open ? 'open' : isOfficeTypingTarget(focused) ? 'field' : 'stage';

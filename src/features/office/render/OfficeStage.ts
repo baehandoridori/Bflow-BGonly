@@ -109,8 +109,8 @@ import { OFFICE_SMOKE, OFFICE_SMOKE_ME, OfficeSmokers } from '../domain/officeSm
 import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
-  officeActKey, officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officePlayNoteText, officeQuickBoard, officeQuickTarget,
-  officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
+  OFFICE_NUMBER_REST, officeActKey, officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeNumberKey, officePlayNoteText,
+  officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
 import { OFFICE_CLICK_REACH, OFFICE_RUN_SPEED, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, walkOffice } from '../domain/officeMove';
@@ -188,6 +188,8 @@ export interface OfficeActMenuState { u: string; name: string; title?: OfficeTit
 const OFFICE_ACT_REACH = OFFICE_PLAY.reach, OFFICE_ACT_LEAVE = OFFICE_PLAY.menuReach;
 /** 놀이의 자리가 한 장에 이만큼(칸) 넘게 옮겨지면(나를 든 사람이 다른 공간으로 가는 문을 지났다) 카메라도 바로 건너간다. */
 const OFFICE_HELD_LEAP = 3;
+/** 들린 채 버둥거릴 때 몸이 흔들리는 각(라디안, 내 화면에서만). */
+const OFFICE_KICK_SWAY = 0.1;
 
 /** 바닥의 물건을 이만큼 가까이(칸) 가리키면 그것이다. */
 const OFFICE_THING_AIM = 0.3;
@@ -233,7 +235,7 @@ export interface OfficeStageOptions {
   onPrompt?: (text: string) => void;
   /** 보드를 열어 달라(앞에서 F · 보드 누르기 · 숫자키). from 은 그 보드가 화면에 보이는 자리. */
   onOpenBoard?: (board: OfficeBoardTarget, from: OfficeScreenRect | null) => void;
-  /** 내 자리 화면을 열어 달라(내 자리에 앉아 F · 숫자키 4). from 은 내 캐릭터가 화면에 보이는 자리. */
+  /** 내 자리 화면을 열어 달라(내 자리에 앉아 F · 사무실을 열면 내 자리 화면부터). from 은 내 캐릭터가 화면에 보이는 자리. */
   onOpenDesk?: (from: OfficeScreenRect | null) => void;
   /** 책상 하나의 창을 열어 달라(person 은 그 책상의 주인). 없으면 남의 책상은 눌리지 않는다. */
   onOpenSpot?: (person: string) => void;
@@ -362,7 +364,7 @@ export interface OfficeDevHandle {
   setSeeThrough(on: boolean): void;
   /** 그 보드(벽붙이 id)가 화면의 어디에 보이는지(브라우저 좌표). 진짜 마우스로 보드를 누를 때 쓴다. */
   boardRect(id: string): OfficeScreenRect | null;
-  /** 숫자키·가장자리 단추처럼 바로 연다. */
+  /** 숫자키·가장자리 단추처럼 바로 연다(desk 는 숫자키 · 단추가 없다 — 내 자리 화면부터의 길). */
   quick(target: OfficeQuickTarget): boolean;
   /** G 를 누른 것처럼 방구를 뀐다. */
   fart(): boolean;
@@ -1364,7 +1366,7 @@ export class OfficeStage {
     if (painted) this.wake();
   }
 
-  /** 숫자키와 가장자리 단추: 어디에 서 있든 그 보드나 내 자리 화면을 바로 연다. 열었으면 true. */
+  /** 숫자키(1~3)와 가장자리 단추: 어디에 서 있든 그 보드를 바로 연다. desk 는 '사무실을 열면 내 자리 화면부터'의 길이다(내 자리 화면을 연다). 열었으면 true. */
   quick(target: OfficeQuickTarget): boolean {
     if (this.disposed || this.lost || this.open || this.deco.getState().edit.on) return false;
     if (this.heldState()) return false;
@@ -1868,7 +1870,7 @@ export class OfficeStage {
     this.options.onOpenBoard?.(this.boardTarget(item), this.boardRect(item));
   }
 
-  /** 내 자리 화면을 연다. seat 이면(숫자키·단추로 연 것) 내 자리에 앉혀 놓는다 — 닫고 돌아오면 내 자리다. */
+  /** 내 자리 화면을 연다. seat 이면(내 자리 화면부터로 연 것) 내 자리에 앉혀 놓는다 — 닫고 돌아오면 내 자리다. */
   private openDesk(seat: boolean): void {
     if (seat) {
       const mine = this.seatOf(this.deco.getState().deco.mySeat);
@@ -2060,8 +2062,9 @@ export class OfficeStage {
             : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id) }
               : action?.type === 'thing' ? { thing: this.thingName(action.id) }
                 : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
-                  : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() } : {});
-    const line = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : held === 'carried' ? '움직이면 빠져나와요' : prompt;
+                  : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() }
+                    : action?.type === 'release' ? { carried: held === 'carried' } : {});
+    const line = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -2564,7 +2567,7 @@ export class OfficeStage {
   }
 
   /**
-   * 한 장의 맨 앞에서: 들려 있는지. 막 들렸으면 걷던 것을 멈추고 누르고 있던 이동키와 Shift 를 비운다(걷다가 들린 순간 그 키로 바로 빠져나오지 않게) —
+   * 한 장의 맨 앞에서: 들려 있는지. 막 들렸으면 걷던 것을 멈추고 누르고 있던 이동키와 Shift 를 비운다(걷다가 들린 키로 내려온 뒤에 저절로 걷지 않게) —
    * 걷는다고 알려 둔 채였으면 여기서 섰다고 한 번 알린다(들려 있는 동안에는 자리를 알리지 않는다). 맞아서 넘어지는 때에는 알리지 않는다: 남의
    * 화면에서는 벌써 구르는 중이라 일어난 뒤의 자리로 듣는다 — 일어난 자리를 그때 알린다(mustTell).
    */
@@ -2589,12 +2592,22 @@ export class OfficeStage {
     if (!play) return NO_PLAY;
     const step = play.step(dt, this.reduce), pose = play.poseOf(this.myId), walker = this.walker;
     this.myPose = pose;
-    if (pose && this.heldState()) {
+    const held = this.heldState();
+    if (pose && held) {
       if (Math.hypot(pose.x - walker.x, pose.z - walker.z) > OFFICE_HELD_LEAP) this.snapCamera = true;
       walker.x = pose.x; walker.z = pose.z; walker.dir = pose.dir; walker.moving = false; walker.walkT = 0;
     }
-    return step;
+    // 들린 채 이동키를 누르고 있으면 내 화면에서만 버둥거린다(다리를 젓고 몸이 살짝 흔들린다). 남에게는 알리지 않는다 — 알릴 것이 늘지 않게.
+    // 움직임 '최소'에서는 하지 않는다. 키를 떼면 바로 멈춘다(몸이 놓인 각은 놀이의 계산 그대로다).
+    const pressed = officeKeyDirection(this.keys), kicking = held === 'carried' && !this.reduce && (pressed.x !== 0 || pressed.z !== 0);
+    if (!kicking || !pose) { if (this.kickT > 0) { this.kickT = 0; return { busy: step.busy, changed: true }; } return step; }
+    this.kickT += dt;
+    this.myPose = { ...pose, moving: true, walkT: this.kickT * 1.5, roll: pose.roll + Math.sin(this.kickT * 15) * OFFICE_KICK_SWAY };
+    return { busy: true, changed: true };
   }
+
+  /** 들린 채 버둥거린 시간(초). 0 이면 버둥거리지 않는다. */
+  private kickT = 0;
 
   /** 하던 것(들기 · 손잡기 · 들려 있기 · 답 기다리기 · 든 물건)을 놓는다: 앉기 · 패널 열기 · 꾸미기 시작 앞에서. 굴러가는 중이면 그대로 둔다. */
   private quitPlay(): void {
@@ -2625,7 +2638,8 @@ export class OfficeStage {
   /** 사람에게 F 를 눌렀다(또는 곁의 사람을 눌렀다): 할 일이 하나면 바로 하고, 여럿이면 메뉴를 연다. */
   private meet(u: string): void {
     const acts = this.actsFor(u);
-    if (acts.length === 1) this.askFor(acts[0], u);
+    // 할 일이 인사 하나면 메뉴 없이 바로 한다 — 메뉴를 기대하고 이어 누른 숫자키가 보드를 열지 않게 잠깐 쉰다.
+    if (acts.length === 1) { this.askFor(acts[0], u); this.restNumbers(); }
     else if (acts.length > 1) this.showActs({ u, name: this.nameOf(u) ?? '동료', title: (isOfficeDummy(u) ? officeDummyPerson(u) : this.members.find((one) => one.id === u))?.title ?? null, acts, at: 0 });
   }
 
@@ -2654,6 +2668,10 @@ export class OfficeStage {
   /** 메뉴를 닫는다(Esc · F 다시 · 이동 · 다른 데 누르기). 열려 있지 않으면 아무 일도 없다. */
   closeActs(): void { this.showActs(null); }
 
+  /** 숫자키가 보드를 열지 않는 때(OFFICE_NUMBER_REST 초 뒤까지 — officeNumberKey 의 resting). */
+  private numbersRestUntil = -Infinity;
+  private restNumbers(): void { this.numbersRestUntil = performance.now() + OFFICE_NUMBER_REST * 1000; }
+
   /** 메뉴에서 골랐다(누르기 · 숫자키 · Enter). 차례가 없는 것이면 아무 일도 없다. */
   act(index: number): void {
     const menu = this.acting, a = menu?.acts[index];
@@ -2675,7 +2693,8 @@ export class OfficeStage {
     const menu = this.acting, at = menu && this.people?.shownAt(menu.u);
     if (!menu) return;
     const acts = this.actsFor(menu.u);
-    if (!at || !acts.length || !this.within(menu.u, OFFICE_ACT_LEAVE)) { this.closeActs(); return; }
+    // 저절로 닫힐 때는 잠깐 숫자키가 쉰다(officeNumberKey 의 resting) — 메뉴의 번호를 누르려던 키가 보드를 열지 않게.
+    if (!at || !acts.length || !this.within(menu.u, OFFICE_ACT_LEAVE)) { this.closeActs(); this.restNumbers(); return; }
     if (acts.length !== menu.acts.length || acts.some((act, i) => act !== menu.acts[i])) this.showActs({ ...menu, acts, at: Math.min(menu.at, acts.length - 1) });
     const head = this.project(at.x, at.y, at.z, at.up - 0.15, 0.45), rect = this.host.getBoundingClientRect();
     if (!head) return;
@@ -2685,9 +2704,15 @@ export class OfficeStage {
     this.options.onActAt?.({ x, y });
   }
 
-  /** 사람끼리 하는 일의 키. 여기서 다 쓴 키면 true(무대의 다른 일로 넘기지 않는다). */
+  /**
+   * 사람끼리 하는 일의 키. 여기서 다 쓴 키면 true(무대의 다른 일로 넘기지 않는다).
+   * 숫자키는 officeNumberKey 하나가 가른다(메뉴의 차례 · 놀이 중이면 삼키기 · 그 밖에는 아래 무대의 바로 열기).
+   */
   private onPlayKey(event: KeyboardEvent): boolean {
     const menu = this.acting;
+    const number = officeNumberKey(event, { menu: !!menu, playing: (this.play?.mine().state ?? 'none') !== 'none', resting: performance.now() < this.numbersRestUntil });
+    if (number?.to === 'act') { if (!event.repeat) this.act(number.index); return true; }
+    if (number?.to === 'rest') return true;
     if (menu) {
       const key = officeActKey(event);
       if (key === null) { if (isOfficeMoveCode(event.code)) this.closeActs(); } else {
@@ -2700,26 +2725,22 @@ export class OfficeStage {
     }
     const held = this.heldState();
     if (event.code === 'Escape') return !event.repeat && held !== 'tumble' && (this.dropThing() || !!this.play?.letGo());
-    if (!held) return false;
-    if (isOfficeMoveCode(event.code)) {
-      // 새로 누른 이동키로 빠져나와 그대로 걷는다. 들리기 전부터 누르고 있던 키의 되풀이는 세지 않는다. 굴러가는 동안에는 기다린다.
-      if (event.repeat || held === 'tumble') return true;
-      this.play?.letGo();
-      return false;
-    }
-    // 들린 채로 보드를 바로 열지 않는다. 방구(G) · 말하기(Enter) · 돌려 보기(Q · E)는 된다. F 는 fAction 이 정한다.
-    return officeQuickTarget(event) !== null;
+    // 들렸거나 손을 잡힌 동안의 이동키는 빠져나오는 키가 아니다(v1.163.0 — 상대가 움직이면 풀리던 것): 무대가 받아 두되 걷지 않고(onFrame 의 held),
+    // 들린 사람은 제 화면에서 버둥거린다. 내려오고 놓는 것은 Esc · F 다. 놓이면 누르고 있던 그 키로 걷는다. 굴러가는 동안의 키와, 들리기 전부터
+    // 누르고 있던 키의 되풀이는 예전처럼 버린다(들리는 순간 holdStill 이 비운 키를 되살리지 않는다).
+    if (held && isOfficeMoveCode(event.code) && (held === 'tumble' || event.repeat)) return true;
+    // 들린 채로도 방구(G) · 말하기(Enter) · 돌려 보기(Q · E)는 된다. F 는 fAction 이 정한다.
+    return false;
   }
 
-  /** 무대를 눌렀다: 던지기 · 사람 누르기면 true. 들려 있었으면 빠져나와 누른 데로 걷는다(false). */
+  /** 무대를 눌렀다: 던지기 · 사람 누르기면 true. 들렸거나 손을 잡혀 있으면 누르기는 아무 일도 하지 않는다(빠져나오지 않는다 — Esc · F 로). */
   private onPlayPress(event: PointerEvent, point: OfficeAim): boolean {
     const play = this.play, shown = this.acting?.u, state = play?.mine().state ?? 'none';
     this.closeActs();
     if (!play || this.open) return false;
-    if (state === 'tumble') return true;
+    if (state === 'tumble' || state === 'carried' || state === 'led') return true;
     if (this.holdingThing()) { this.pressWithThing(point); return true; }
     if (state === 'carry') { this.throwTo(point.x - this.walker.x, point.z - this.walker.z); return true; }
-    if (state === 'carried' || state === 'led') { play.letGo(); return false; }
     const u = state === 'none' ? this.personAimed(event) : null;
     if (u === null) return false;
     // 메뉴를 열어 둔 그 사람을 다시 누른 것은 닫기다.
@@ -2878,7 +2899,7 @@ export class OfficeStage {
       if (!event.repeat) this.smoke();
       return;
     }
-    // 숫자키 1~4: 보드와 내 자리 화면을 바로 연다(꾸미는 동안에는 받지 않는다).
+    // 숫자키 1~3: 보드를 바로 연다(꾸미는 동안에는 받지 않는다). 메뉴 · 놀이 중의 숫자키는 위의 onPlayKey(officeNumberKey)가 먼저 가져간다.
     const quick = editing ? null : officeQuickTarget(event);
     if (quick) {
       event.preventDefault();

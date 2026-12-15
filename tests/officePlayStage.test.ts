@@ -60,15 +60,15 @@ test('F beside somebody opens the menu, 4 lifts them, they go where I walk, F th
   // the number keys are the menu's now: no board opens
   press(a, 'Digit4'); pass(10);
   assert.deepEqual([a.menu, play(a).state, play(b).state, play(b).who], [null, 'carry', 'carried', 'u1']);
-  assert.deepEqual([b.notes.at(-1), b.prompts.at(-1), a.prompts.at(-1)], ['배한솔 님이 들었어요. 움직이면 빠져나와요', '움직이면 빠져나와요', 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기']);
+  assert.deepEqual([b.notes.at(-1), b.prompts.at(-1), a.prompts.at(-1)], ['배한솔 님이 들었어요. Esc 로 내려와요', 'F · Esc 내려오기', 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기']);
   a.run.key('keydown', { code: 'KeyD' }); pass(50); a.run.key('keyup', { code: 'KeyD' }); pass(30);
   for (const end of ends) {
     const held = end === b ? me(b) : other(end, 'u2'), by = end === a ? me(a) : other(end, 'u1');
     assert.ok(near(held, by) && by.x > 5, `${end.u}: ${held.x} over ${by.x}`);
   }
   assert.ok(other(c, 'u2').lift > 1 && other(c, 'u2').roll > 1 && play(b).pose!.lift > 1);
-  // held, but not a doll: F opens nothing, the number keys neither
-  press(b, 'KeyF'); press(b, 'Digit1'); pass(1);
+  // held: the number keys open nothing (F would get me down — the next test)
+  press(b, 'Digit1'); pass(1);
   assert.equal(b.run.dev.stats().play.state, 'carried');
   press(a, 'KeyF'); pass(8);
   assert.deepEqual([play(a).state, play(b).state], ['none', 'tumble']);
@@ -84,18 +84,53 @@ test('F beside somebody opens the menu, 4 lifts them, they go where I walk, F th
   assert.ok(me(b).x > me(a).x + 1, 'thrown the way I faced');
 });
 
-test('a move key gets me out — a fresh one, not the one I was already holding — and I walk on from there on every screen', async () => {
-  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 8.5, 'D'] }), [a, b, c] = ends;
+test('carried, my move keys do not get me out — not a fresh one, not running, not a press on the floor: I go where I am carried on every screen, and Esc or F gets me down', async () => {
+  const opened: string[] = [];
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'], u3: [8.5, 8.5, 'D'] }, { onOpenBoard: (board) => opened.push(board.id), onOpenDesk: () => opened.push('desk') }), [a, b, c] = ends;
   b.run.key('keydown', { code: 'KeyS' }); pass(1);
   press(a, 'KeyF'); press(a, 'Digit4'); pass(10);
   assert.equal(play(b).state, 'carried');
   b.run.key('keydown', { code: 'KeyS', repeat: true }); pass(2);
   assert.equal(play(b).state, 'carried', 'the key I was holding when they took me');
   b.run.key('keyup', { code: 'KeyS' });
-  b.run.key('keydown', { code: 'KeyD' }); pass(30);
-  assert.deepEqual([play(a).state, play(b).state, me(b).x > 4.8], ['none', 'none', true]);
+  const together = (why: string) => {
+    assert.deepEqual([play(a).state, play(b).state, play(c).state], ['carry', 'carried', 'none'], why);
+    for (const end of ends) {
+      const held = end === b ? me(b) : other(end, 'u2'), by = end === a ? me(a) : other(end, 'u1');
+      assert.ok(near(held, by), `${why} — ${end.u}: ${held.x} ${held.z} over ${by.x} ${by.z}`);
+    }
+  };
+  // every way at once, running too, while the one who holds me walks off
+  for (const code of ['KeyD', 'KeyW', 'KeyA', 'ArrowDown', 'ShiftLeft']) b.run.key('keydown', { code });
+  a.run.key('keydown', { code: 'KeyD' }); pass(40); a.run.key('keyup', { code: 'KeyD' }); pass(20);
+  together('kicking while carried');
+  assert.ok(me(a).x > 5, 'they walked off with me');
+  assert.equal(b.told.filter((deed) => deed.k === 'l').length, 0, 'nothing told for kicking');
+  // a press on the floor and the number keys do nothing either (no board opens)
+  b.run.press({ x: 200, y: 600, button: 0 }); pass(5);
+  for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) press(b, code);
+  for (const code of ['Digit1', 'Digit4']) press(a, code);
+  pass(5);
+  together('a floor press and the number keys');
+  assert.deepEqual(opened, []);
+  assert.equal(b.prompts.at(-1), 'F · Esc 내려오기');
+  // Esc gets me down, on every screen, and I walk on with the key I still hold
+  for (const code of ['KeyW', 'KeyA', 'ArrowDown', 'ShiftLeft']) b.run.key('keyup', { code });
+  const down = me(b).x;
+  assert.equal(press(b, 'Escape').defaultPrevented, true); pass(8);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  assert.equal(b.told.at(-1)?.k, 'l');
+  pass(30);
+  assert.ok(me(b).x > down + 0.3, `walked on: ${down} → ${me(b).x}`);
   b.run.key('keyup', { code: 'KeyD' }); pass(120);
   for (const end of [a, c]) assert.ok(near(other(end, 'u2'), me(b)), `${end.u}: ${other(end, 'u2').x}, not ${me(b).x}`);
+  // …and F gets me down the same way
+  b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(20);
+  press(a, 'KeyF'); pass(2); press(a, 'Digit4'); pass(10);
+  assert.equal(play(b).state, 'carried');
+  press(b, 'KeyF'); pass(8);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  pass(60);
   // put down with Esc without a step: the spot is told even though I never moved myself
   press(a, 'KeyF'); pass(2);
   if (!a.menu) { b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(5); press(a, 'KeyF'); pass(2); }
@@ -112,8 +147,22 @@ test('the menu: arrows and Enter, Esc, F again, walking off and a partner who le
   for (const code of ['Escape', 'KeyF']) { open(); press(a, code); pass(1); assert.equal(a.menu, null, code); }
   open(); a.run.key('keydown', { code: 'KeyA' }); pass(1); assert.equal(a.menu, null); a.run.key('keyup', { code: 'KeyA' }); pass(30);
   open(); press(a, 'ArrowUp'); assert.equal(a.menu?.at, 3, 'round the top'); press(a, 'ArrowDown'); press(a, 'ArrowDown'); press(a, 'ArrowDown'); press(a, 'Enter'); pass(10);
-  assert.deepEqual([play(a).state, play(b).state, b.notes.at(-1)], ['hand', 'led', '배한솔 님이 손을 잡았어요. 움직이면 놓아요']);
-  assert.equal(a.prompts.at(-1), 'F 손 놓기');
+  assert.deepEqual([play(a).state, play(b).state, b.notes.at(-1)], ['hand', 'led', '배한솔 님이 손을 잡았어요. Esc 로 놓아요']);
+  assert.deepEqual([a.prompts.at(-1), b.prompts.at(-1)], ['F · Esc 손 놓기', 'F · Esc 손 놓기']);
+  // led, my move keys and a press on the floor do not let go: I walk along with the hand that leads me
+  b.run.key('keydown', { code: 'KeyS' }); b.run.press({ x: 200, y: 600, button: 0 }); pass(20);
+  assert.deepEqual([play(a).state, play(b).state], ['hand', 'led']);
+  const from = me(b).x;
+  a.run.key('keydown', { code: 'KeyD' }); pass(60); a.run.key('keyup', { code: 'KeyD' }); pass(30);
+  assert.deepEqual([play(a).state, play(b).state], ['hand', 'led']);
+  assert.ok(me(b).x > from + 1, `led along: ${from} → ${me(b).x}`);
+  assert.ok(near(other(a, 'u2'), me(b)) && near(other(b, 'u1'), me(a)), 'both screens alike');
+  // Esc lets go from my side, F from theirs
+  assert.equal(press(b, 'Escape').defaultPrevented, true); pass(10);
+  assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
+  b.run.key('keyup', { code: 'KeyS' }); b.run.dev.place(me(a).x + 1, me(a).z, 'L'); pass(30);
+  open(); press(a, 'Digit3'); pass(10);
+  assert.deepEqual([play(a).state, play(b).state], ['hand', 'led']);
   press(a, 'KeyF'); pass(30);
   assert.deepEqual([play(a).state, play(b).state], ['none', 'none']);
   // a press on the person: beside me it is the menu (pressed again, it closes), far off I walk up to them
@@ -150,10 +199,17 @@ test('the menu: arrows and Enter, Esc, F again, walking off and a partner who le
 });
 
 test('somebody on the old version, or who takes no jokes, or sits: only a greeting, done at once; alone there is nobody to ask', async () => {
-  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }, {}, ['u2']), [a, b] = ends;
+  const opened: string[] = [];
+  const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }, { onOpenBoard: (board) => opened.push(board.id) }, ['u2']), [a, b] = ends;
   assert.equal(a.prompts.at(-1), 'F 장삐쭈 님에게 인사');
   press(a, 'KeyF'); pass(3);
   assert.deepEqual([a.menu, a.told.at(-1), b.notes.at(-1)], [null, { v: 1, k: 'a', a: 'hi', to: 'u2' }, '배한솔 님이 인사했어요']);
+  // no menu came up: a number key pressed right after it, meant for the menu, opens no board — a moment later it does
+  press(a, 'Digit1'); pass(1);
+  assert.deepEqual(opened, []);
+  a.run.key('keydown', { code: 'KeyA' }); pass(80); a.run.key('keyup', { code: 'KeyA' }); pass(5);
+  press(a, 'Digit1'); pass(1);
+  assert.deepEqual(opened, ['whiteboard-1']);
   const alone = await runOfficeStage({ myId: 'u1', members: TEAM }, DEFAULT_OFFICE_LAYOUT);
   alone.frames(5);
   assert.deepEqual([alone.dev.stats().play.state, alone.dev.stats().play.menu, alone.asks()], ['none', null, false]);

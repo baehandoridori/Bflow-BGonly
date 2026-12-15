@@ -8,7 +8,7 @@ import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { isOfficeTextEntry, isOfficeTypingTarget } from '../src/features/office/domain/officeInput.ts';
 import {
   OFFICE_BOARD_REACH, OFFICE_QUICK_TARGETS, OFFICE_VENT_REACH, officeActKey, officeBoardAimed, officeBoardInReach, officeFAction, officeFPrompt, officeNearerOnWall,
-  officePlayNoteText, officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName,
+  officeNumberKey, officePlayNoteText, officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName,
 } from '../src/features/office/domain/officeInteract.ts';
 import type { OfficeFState } from '../src/features/office/domain/officeInteract.ts';
 
@@ -58,17 +58,20 @@ test('the one line under the stage says what F will do', () => {
   assert.equal(officeFPrompt({ type: 'person', id: 'u2' }, { person: '이혜민', acts: ['hi'] }), 'F 이혜민 님에게 인사', 'somebody sitting down, or on the old version');
   assert.equal(officeFPrompt({ type: 'throw' }), 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기');
   for (const type of ['close', 'release', 'throw'] as const) assert.match(officeFPrompt({ type }), /^F /);
+  // 들린 쪽은 내려오기, 손을 잡은 쪽 · 잡힌 쪽은 손 놓기 — 둘 다 F 와 Esc 가 한다는 것을 아래 줄이 알린다(이동키로는 빠져나오지 않는다).
+  assert.equal(officeFPrompt({ type: 'release' }, { carried: true }), 'F · Esc 내려오기');
+  assert.equal(officeFPrompt({ type: 'release' }), 'F · Esc 손 놓기');
 });
 
-test('while somebody has me, F does nothing but let go of the hand that leads me; the menu has its own keys, and what happened is told in one line', () => {
-  for (const held of ['carried', 'tumble'] as const) assert.equal(f({ held, board: 'whiteboard-1', nearMySeat: true }), null, held);
-  assert.deepEqual(f({ held: 'led', board: 'whiteboard-1' }), { type: 'release' });
+test('while somebody has me, F does nothing but get me down or let go of the hand; the menu has its own keys, and what happened is told in one line', () => {
+  assert.equal(f({ held: 'tumble', board: 'whiteboard-1', nearMySeat: true }), null, 'rolling: nothing');
+  for (const held of ['carried', 'led'] as const) assert.deepEqual(f({ held, board: 'whiteboard-1', nearMySeat: true }), { type: 'release' }, held);
   assert.deepEqual(f({ open: 'board', held: 'led' }), { type: 'close' });
   const key = (code: string, more = {}) => officeActKey({ code, ...more });
   assert.deepEqual(['Digit1', 'Numpad4', 'Digit5', 'ArrowUp', 'ArrowDown', 'Enter', 'Escape', 'KeyF', 'KeyW'].map((code) => key(code)), [0, 3, null, 'up', 'down', 'enter', 'close', 'close', null]);
   assert.deepEqual([key('Digit1', { ctrlKey: true }), key('Enter', { isComposing: true }), key('Enter', { keyCode: 229 })], [null, null, null]);
   assert.deepEqual((['hi', 'lifted', 'led'] as const).map((kind) => officePlayNoteText(kind, '이혜민')),
-    ['이혜민 님이 인사했어요', '이혜민 님이 들었어요. 움직이면 빠져나와요', '이혜민 님이 손을 잡았어요. 움직이면 놓아요']);
+    ['이혜민 님이 인사했어요', '이혜민 님이 들었어요. Esc 로 내려와요', '이혜민 님이 손을 잡았어요. Esc 로 놓아요']);
   assert.deepEqual((['lift', 'hand', 'five'] as const).map((asked) => officePlayNoteText('no', '이혜민', asked)),
     ['지금은 이혜민 님을 들 수 없어요', '지금은 이혜민 님의 손을 잡을 수 없어요', '지금은 이혜민 님에게 할 수 없어요']);
   assert.equal(officePlayNoteText('hi', ''), '동료 님이 인사했어요');
@@ -144,14 +147,33 @@ test('the mouse opens the board whose face it points at; a standing wall nearer 
   assert.equal(officeBoardAimed(one, DEFAULT_OFFICE_LAYOUT.wallItems, through(15.3, 1.7, 0), { x: 7.5, z: 8 }), null, 'the window');
 });
 
-test('number keys: 1 whiteboard, 2 notice board, 3 calendar, 4 my desk screen — by key position, never with a modifier', () => {
-  assert.deepEqual(OFFICE_QUICK_TARGETS.map((entry) => [entry.key, entry.target]), [['1', 'whiteboard'], ['2', 'notice'], ['3', 'calendar'], ['4', 'desk']]);
+test('number keys: 1 whiteboard, 2 notice board, 3 calendar — no key for my desk screen (sit at my seat and press F) — by key position, never with a modifier', () => {
+  assert.deepEqual(OFFICE_QUICK_TARGETS.map((entry) => [entry.key, entry.target]), [['1', 'whiteboard'], ['2', 'notice'], ['3', 'calendar']]);
   assert.equal(officeQuickTarget({ code: 'Digit1' }), 'whiteboard');
   assert.equal(officeQuickTarget({ code: 'Digit2' }), 'notice');
   assert.equal(officeQuickTarget({ code: 'Numpad3' }), 'calendar');
-  assert.equal(officeQuickTarget({ code: 'Digit4' }), 'desk');
-  for (const code of ['Digit5', 'Digit0', 'KeyA', 'F1', 'Tab', 'Numpad9']) assert.equal(officeQuickTarget({ code }), null, code);
+  for (const code of ['Digit4', 'Numpad4', 'Digit5', 'Digit0', 'KeyA', 'F1', 'Tab', 'Numpad9']) assert.equal(officeQuickTarget({ code }), null, code);
   for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey']) assert.equal(officeQuickTarget({ code: 'Digit1', [mod]: true }), null, mod);
+});
+
+test('who gets a number key on the stage: the F menu while it is open, nothing while I play with somebody or the menu just closed by itself, else the board', () => {
+  const at = (more: Partial<{ menu: boolean; playing: boolean; resting: boolean }> = {}) => ({ menu: false, playing: false, resting: false, ...more });
+  // 메뉴가 열려 있으면 1~9 모두 메뉴의 차례다(4 는 들기) — 보드 · 내 자리 화면을 열지 않는다. 놀이 중이어도 메뉴가 먼저다.
+  for (const [code, index] of [['Digit1', 0], ['Digit4', 3], ['Numpad2', 1], ['Digit7', 6]] as const) {
+    assert.deepEqual(officeNumberKey({ code }, at({ menu: true })), { to: 'act', index }, code);
+    assert.deepEqual(officeNumberKey({ code }, at({ menu: true, playing: true })), { to: 'act', index }, `${code} while playing`);
+  }
+  // 들고 있다 · 손을 잡았다 · 들렸다 …: 숫자키는 아무것도 열지 않는다(든 사람을 놓치지 않게). 메뉴가 막 저절로 닫혔을 때도.
+  for (const code of ['Digit1', 'Digit2', 'Numpad3']) {
+    assert.deepEqual(officeNumberKey({ code }, at({ playing: true })), { to: 'rest' }, code);
+    assert.deepEqual(officeNumberKey({ code }, at({ resting: true })), { to: 'rest' }, code);
+  }
+  // 그 밖에는 바로 열기. 4 이상은 무대가 쓰지 않는다.
+  assert.deepEqual(['Digit1', 'Digit2', 'Digit3'].map((code) => officeNumberKey({ code }, at())), [{ to: 'quick', target: 'whiteboard' }, { to: 'quick', target: 'notice' }, { to: 'quick', target: 'calendar' }]);
+  for (const code of ['Digit4', 'Digit9', 'KeyW', 'Escape']) assert.equal(officeNumberKey({ code }, at()), null, code);
+  for (const code of ['Digit4', 'KeyW']) assert.equal(officeNumberKey({ code }, at({ playing: true })), null, `${code} while playing`);
+  for (const mod of ['ctrlKey', 'metaKey', 'altKey']) assert.equal(officeNumberKey({ code: 'Digit1', [mod]: true }, at({ menu: true })), null, mod);
+  assert.equal(officeNumberKey({ code: 'Digit1', shiftKey: true }, at()), null, 'Shift with a number opens nothing');
 });
 
 test('a number key opens the lowest-numbered board of its kind that is really on a wall', () => {
@@ -230,6 +252,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
   // the number keys: after the typing check and the app-shortcut check, and not while decorating
   assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);
+  // …and before them the people's keys hand every number key to the one rule (menu · playing · the board): officeNumberKey
+  assert.match(stage, /const number = officeNumberKey\(event, \{ menu: !!menu, playing: /);
   assert.match(stage, /if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on\) return false;/, 'nor does the edge button open anything then');
   // decorating: no board and no desk screen (one panel at a time) — seated, F stands up as before
   assert.match(stage, /const board = seated \|\| editing \? null : officeBoardInReach\(/);

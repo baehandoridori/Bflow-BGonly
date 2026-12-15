@@ -7,7 +7,8 @@
  * - 남의 책상(spot)은 맨 끝이다: 책상 곁은 늘 있는 자리라, 앞에 두면 다른 일을 가린다.
  * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
  *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 같이 있기가 꺼져 있으면 person 은 늘 null 이다.
- * - 내가 들렸거나 손에 이끌려 가거나 굴러가는 중이면(held) 다른 일은 하지 않는다. 손을 잡힌 쪽의 F 는 손 놓기다.
+ * - 내가 들렸거나 손에 이끌려 가거나 굴러가는 중이면(held) 다른 일은 하지 않는다. 들린 쪽 · 손을 잡힌 쪽의 F 는 내려오기 · 손 놓기다(Esc 도 같다 —
+ *   v1.163.0 부터 이동키로는 빠져나오지 않는다. 들린 사람은 든 사람을, 손을 잡힌 사람은 잡은 사람을 따라간다).
  * - 보드와 창문·테라스 문이 둘 다 닿으면 옆으로 더 가까운 것 하나만 잡는다(officeNearerOnWall).
  * - 내 자리에 앉아 있으면 F 는 내 자리 화면(기존 대시보드)을 연다. 일어나는 것은 이동키나 바닥 누르기다.
  *   내 자리가 아닌 의자에 앉아 있으면(앉은 채로 내 자리를 다른 의자로 바꾼 경우) F 는 일어나기다.
@@ -17,7 +18,9 @@
  *   없을 때만이다: 보드 · 창문 · 앉을 자리가 닿으면 그쪽이 먼저다(그 문은 걸어서도 넘는다).
  * - 이동키로 걸어서 그 문을 막 넘은 참이면(walkedThrough) 그 문은 잠깐 할 일이 아니다 — 조금 늦게 누른 F 가 도로 들여보내지 않게.
  *
- * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표 · 4 내 자리 화면. 어디에 서 있든 바로 연다.
+ * 숫자키: 1 화이트보드 · 2 공지 게시판 · 3 일정표. 어디에 서 있든 바로 연다. 내 자리 화면은 숫자키가 없다(v1.163.0 — 내 자리에 앉아 F 로만 연다.
+ * 사람에게 하는 일의 메뉴의 4 들기와 꼬였다). 누가 숫자키를 받는지는 officeNumberKey 하나가 정한다: F 로 연 메뉴가 열려 있으면 메뉴의 것,
+ * 사람과 놀이 중이거나 메뉴가 막 저절로 닫혔으면 아무것도 열지 않고, 그 밖에는 바로 열기다.
  */
 import { OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
@@ -106,7 +109,8 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.open === 'board') return { type: 'close' };
   // 내 자리 화면 · 내 책상 패널 · 책상 하나의 창은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
   if (state.open === 'desk' || state.open === 'mydesk' || state.open === 'spot') return null;
-  if (state.held) return state.held === 'led' ? { type: 'release' } : null;
+  // 들렸거나 손을 잡혔으면 F 로 내려오고 놓는다(굴러가는 동안에는 아무 일도 없다).
+  if (state.held) return state.held === 'tumble' ? null : { type: 'release' };
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.holding === 'thing') return state.homeBeside ? { type: 'home' } : { type: 'toss' };
@@ -147,16 +151,17 @@ export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '
 /**
  * 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것.
  * thing 은 물건을 부르는 말('배한솔 님의 머그컵' · '내 머그컵'), desk 는 책상 주인의 이름, left 는 내 책상에 낙서나 쪽지가 걸려 있는지(그러면 책상을
- * 눌렀을 때 꾸미기가 아니라 온 것이 열린다).
+ * 눌렀을 때 꾸미기가 아니라 온 것이 열린다), carried 는 내가 들려 있는지(그때의 release 는 내려오기다).
  */
 export function officeFPrompt(
   action: OfficeFAction | null,
-  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string } = {},
+  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string; carried?: boolean } = {},
 ): string {
   if (!action) return '';
   switch (action.type) {
     case 'close': return 'F 닫기';
-    case 'release': return 'F 손 놓기';
+    // 손을 잡은 쪽도 잡힌 쪽도 F 와 Esc 가 놓는다. 들린 쪽은 내려온다(이동키로는 빠져나오지 않는다).
+    case 'release': return names.carried ? 'F · Esc 내려오기' : 'F · Esc 손 놓기';
     case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
     // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
@@ -183,7 +188,10 @@ export function officeFPrompt(
 /** 메뉴가 열린 동안의 키: 고르기(차례) · 위아래 · 정하기 · 닫기. 메뉴의 키가 아니면 null(이동키면 메뉴를 닫고 걷는다 — OfficeStage). */
 export type OfficeActKey = number | 'up' | 'down' | 'enter' | 'close' | null;
 
-/** 숫자키 1~4 는 메뉴의 차례다(그동안 보드를 바로 여는 숫자키보다 먼저). 다른 키와 함께 누른 것은 받지 않는다. 키의 위치로 읽는다. */
+/**
+ * 숫자키 1~4 는 메뉴의 차례다(그동안 보드를 바로 여는 숫자키보다 먼저 — 무대는 숫자키를 officeNumberKey 로 먼저 가른다). 다른 키와 함께 누른 것은
+ * 받지 않는다. 키의 위치로 읽는다.
+ */
 export function officeActKey(event: { code: string; keyCode?: number; isComposing?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeActKey {
   if (event.ctrlKey || event.metaKey || event.altKey) return null;
   const digit = /^(?:Digit|Numpad)([1-4])$/.exec(event.code);
@@ -202,8 +210,8 @@ export function officePlayNoteText(kind: OfficePlayNote['kind'], name: string, a
   const who = `${name || '동료'} 님`;
   switch (kind) {
     case 'hi': return `${who}이 인사했어요`;
-    case 'lifted': return `${who}이 들었어요. 움직이면 빠져나와요`;
-    case 'led': return `${who}이 손을 잡았어요. 움직이면 놓아요`;
+    case 'lifted': return `${who}이 들었어요. Esc 로 내려와요`;
+    case 'led': return `${who}이 손을 잡았어요. Esc 로 놓아요`;
     case 'no': return asked === 'hand' ? `지금은 ${who}의 손을 잡을 수 없어요` : asked === 'lift' ? `지금은 ${who}을 들 수 없어요` : `지금은 ${who}에게 할 수 없어요`;
   }
 }
@@ -426,20 +434,50 @@ export function officeDoorAimed(grid: OfficeGrid, doors: readonly OfficeWallItem
 
 // ─── 숫자키와 가장자리 단추 ───
 
+/**
+ * 바로 여는 것. desk(내 자리 화면)는 숫자키와 단추가 없다 — '사무실을 열면 내 자리 화면부터'(OfficeView)만 이 길로 연다(내 자리에 앉혀 놓고 연다).
+ * 걸어 다니다 내 자리 화면을 여는 길은 내 자리에 앉아 F 하나다.
+ */
 export type OfficeQuickTarget = OfficeBoardKind | 'desk';
 
-export const OFFICE_QUICK_TARGETS: ReadonlyArray<{ key: string; target: OfficeQuickTarget; name: string }> = [
+export const OFFICE_QUICK_TARGETS: ReadonlyArray<{ key: string; target: OfficeBoardKind; name: string }> = [
   { key: '1', target: 'whiteboard', name: '화이트보드' },
   { key: '2', target: 'notice', name: '공지 게시판' },
   { key: '3', target: 'calendar', name: '일정표' },
-  { key: '4', target: 'desk', name: '내 자리 화면' },
 ];
 
 /** 숫자키(글자판 위의 숫자와 숫자판) → 바로 열 것. Ctrl·Alt·Shift 와 함께 누른 것은 받지 않는다. 키의 위치(event.code)로 읽는다. */
-export function officeQuickTarget(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeQuickTarget | null {
+export function officeQuickTarget(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean }): OfficeBoardKind | null {
   if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return null;
-  const match = /^(?:Digit|Numpad)([1-4])$/.exec(event.code);
-  return match ? OFFICE_QUICK_TARGETS[Number(match[1]) - 1].target : null;
+  const match = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  return match ? OFFICE_QUICK_TARGETS[Number(match[1]) - 1]?.target ?? null : null;
+}
+
+/**
+ * 메뉴가 저절로 닫힌 뒤(상대가 멀어졌다 · 할 일이 없어졌다) · F 가 메뉴 없이 곧바로 인사한 뒤, 이만큼(초)은 숫자키가 아무것도 열지 않는다 —
+ * 메뉴의 번호를 누르려던 키가 보드를 열지 않게.
+ */
+export const OFFICE_NUMBER_REST = 1;
+
+/**
+ * 무대가 키의 주인일 때(domain/officeInput.ts 의 officeKeyOwner 가 'stage') 숫자키 하나를 누가 받는가 — 규칙은 이것 하나다:
+ *  1) F 로 연 고르기(사람에게 하는 일의 메뉴 — menu)가 열려 있으면 그것의 차례다(act, 0 부터). 메뉴에 없는 번호여도 메뉴가 삼킨다.
+ *  2) 사람과 놀이 중이면(들고 있다 · 손을 잡았다 · 답을 기다린다 · 들렸다 · 손을 잡혔다 · 굴러간다 — playing) 또는 메뉴가 막 저절로 닫혔으면
+ *     (resting) 아무것도 열지 않고 삼킨다(rest). 보드를 열면 든 사람을 놓치고, 메뉴의 번호로 누른 것이 보드를 연다.
+ *  3) 그 밖에는 바로 열기(quick)다. 바로 열 것이 없는 숫자는 null(무대가 쓰지 않는다).
+ * 숫자키가 아니거나 다른 키와 함께 누른 것은 null.
+ */
+export function officeNumberKey(
+  event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean },
+  at: { menu: boolean; playing: boolean; resting: boolean },
+): { to: 'act'; index: number } | { to: 'rest' } | { to: 'quick'; target: OfficeBoardKind } | null {
+  if (event.ctrlKey || event.metaKey || event.altKey) return null;
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+  if (!digit) return null;
+  if (at.menu) return { to: 'act', index: Number(digit[1]) - 1 };
+  const target = officeQuickTarget(event);
+  if (!target) return null;
+  return at.playing || at.resting ? { to: 'rest' } : { to: 'quick', target };
 }
 
 /**
