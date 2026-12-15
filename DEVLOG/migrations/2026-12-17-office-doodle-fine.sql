@@ -17,6 +17,8 @@
 --   남아 새 앱에 옛 그림이 보이고, 맞추기에 fine 이 실리지 않는다. 칸에 든 것은 남는다).
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 다섯 인자의 함수가 없는 서버에서는 넷 인자의 것으로 data 만 건다(electron/officeServerStore.ts).
 -- 확인: DEVLOG/verification/2026-12-17-office-doodle-fine-smoke.sql · 되돌리기: DEVLOG/verification/2026-12-17-office-doodle-fine-rollback.sql
+-- 운영 적용: 2026-12-15, 20261215052151(office_doodle_fine). 예행(이 글 + 확인 글 한 묶음)과 적용 뒤 확인 글 모두 'OFFICE DOODLE FINE SMOKE OK',
+--   함수 본문 지문(md5)이 이 글과 같다.
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';

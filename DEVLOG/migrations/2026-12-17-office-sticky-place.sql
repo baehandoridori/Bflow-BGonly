@@ -27,6 +27,9 @@
 --   공지 게시판 글(2026-12-11-office-notes.sql)을 다시 실행해도 크기 칸과 이 래퍼는 남는다.
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 이 글이 없는 서버에서 쪽지를 자리 없이 붙이고(옛 함수로), 옮기기 · 크기 바꾸기는 '지금은 할 수 없어요'로 답한다.
 -- 확인: DEVLOG/verification/2026-12-17-office-sticky-place-smoke.sql · 되돌리기: DEVLOG/verification/2026-12-17-office-sticky-place-rollback.sql
+-- 운영 적용: 2026-12-15, 20261215052242(office_sticky_place). 예행(이 글 + 확인 글 한 묶음)과 적용 뒤 확인 글 모두 'OFFICE STICKY PLACE SMOKE OK'.
+--   적용 도구가 office_session_sticky_add_at 의 공백 무늬에 적힌 역슬래시-u 표기 일부를 진짜 글자로 바꿔 넣어(뜻은 같다) 같은 날 그 함수만
+--   이 글 그대로 다시 만들었다 — 이제 이 글의 네 함수 본문 지문(md5)이 모두 이 글과 같다. 운영에 글을 보낼 때는 본문 지문을 견준다.
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';
