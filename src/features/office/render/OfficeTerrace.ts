@@ -1,9 +1,12 @@
 import {
- BoxGeometry,CanvasTexture,Color,DoubleSide,Group,Mesh,MeshBasicMaterial,NearestFilter,
+ BoxGeometry,CanvasTexture,Color,DataTexture,DoubleSide,Group,Mesh,MeshBasicMaterial,NearestFilter,Vector4,
  PerspectiveCamera,PlaneGeometry,RepeatWrapping,Scene,ShaderMaterial,Vector3,Matrix4,Vector2
 } from 'three';
 import type { WebGLRenderer } from 'three';
 import {officeColor} from './officeColor.ts';
+import type {OfficeGrid} from '../domain/officeGrid.ts';
+import type {OfficeSpaces} from '../domain/officeSpaces.ts';
+import {buildTerraceDeck,DECK_SCALE} from './terraceDeck.ts';
 import {makeDistrict} from './terraceSky.js';
 import type {TerraceTone} from './terraceSky.js';
 import {readWeather} from './terraceWeather.ts';
@@ -19,11 +22,14 @@ export function terraceUniforms() {
   exterior:{value:0}, period:{value:new Vector3()}, rainSnow:{value:new Vector2()},
   inverseViewProjection:{value:new Matrix4()}, screenDots:{value:new Vector2()},
   seconds:{value:0}, sunDirection:{value:0},
+  deckEdges:{value:null as DataTexture | null}, deckRect:{value:new Vector4()},
   snowSteps:{value:null as CanvasTexture | null},
  };
 }
 export const terraceBlit = `
- const float wallZ=${TERRACE_WALL.toFixed(1)}, railZ=${TERRACE_RAIL.toFixed(1)};
+ const float deckScale=${DECK_SCALE.toFixed(1)};
+ uniform vec4 deckRect;
+ uniform sampler2D deckEdges;
  uniform sampler2D map;
  uniform sampler2D terraceDepth;
  uniform sampler2D snowSteps;
@@ -47,8 +53,17 @@ export const terraceBlit = `
    vec4 wp=inverseViewProjection*vec4((dotPos+.5)/screenDots*2.-1.,depth*2.-1.,1.);
    vec3 p=wp.xyz/wp.w;
    float x=p.x,z=p.z;
-   bool deck=abs(p.y)<.026 && z>=wallZ-.01 && z<railZ+.001;
-   bool sill=(abs(z-wallZ)<.2 || abs(z-railZ)<.18) && p.y>.0;
+   vec2 local=p.xz-deckRect.xy;
+   vec2 uvDeck=(local*deckScale+1.)/(deckRect.zw*deckScale+2.);
+   vec4 edges=floor(texture2D(deckEdges,uvDeck)*255.+.5);
+   vec4 edgeDist=vec4(local-edges.xy,edges.zw-local);
+   float sideDist=min(abs(edgeDist.x),abs(edgeDist.z));
+   float wallZ=deckRect.y+edges.y,railZ=deckRect.y+edges.w;
+   bool onDeck=edges.z>.0&&all(greaterThanEqual(edgeDist,vec4(-.02)));
+   bool deck=onDeck&&abs(p.y)<.026;
+   bool rail=edges.z>.0&&min(abs(edgeDist.w),sideDist)<.18;
+   bool wall=edges.z>.0&&abs(edgeDist.y)<.2;
+   bool sill=(wall||rail)&&p.y>.0;
    if(deck||sill||p.y<0.){
     rgb*=mix(vec3(1.),vec3(.49,.55,.82),n);
     rgb+=vec3(.015,.022,.067)*n;
@@ -56,13 +71,15 @@ export const terraceBlit = `
     rgb+=vec3(.15,.042,-.012)*dusk;
    }
    if(deck){
-    float t=clamp((z-wallZ)/(railZ-wallZ),0.,1.);
+    // 벽등은 벽에서 멀어질수록 약해진다. 난간이 꺾인 곳에서도 조명의 폭을 유지한다.
+    float t=clamp((z-wallZ)/3.,0.,1.);
+    float railT=clamp(1.-(railZ-z)/3.,0.,1.);
     float power=clamp(n*1.4+dusk*.52+over*.23,0.,1.);
     float center=mod(x+2.+sunDirection*t*.24,4.)-2.;
     float pool=exp(-center*center/(.45+1.15*t))*(1.-.9*t);
     float shade=lineStamp(fract((x-sunDirection*(railZ-z))*4.)-.5,.07);
-    float railMask=smoothstep(.56,.67,t);
-    rgb*=1.-.19*max(shade*railMask,lineStamp(t-.67,.023))*(1.-over)*(1.-n);
+    float railMask=smoothstep(.56,.67,railT);
+    rgb*=1.-.19*max(shade*railMask,lineStamp(railT-.67,.023))*(1.-over)*(1.-n);
     rgb+=vec3(.30,.17,.048)*power*pool;
     vec2 cell=floor(vec2(x*13.,z*34.));
     float grain=rnd(cell);
@@ -73,23 +90,22 @@ export const terraceBlit = `
      rgb+=vec3(.25,.32,.36)*step(.982,drip);
     }
     if(snow>.0){
-     float amount=max(smoothstep(.86,.995,t),1.-smoothstep(.06,.20,t));
+     float amount=max(smoothstep(.86,.995,railT),1.-smoothstep(.18,.60,min(sideDist,edgeDist.y)));
      rgb=mix(rgb,vec3(.87,.94,.98)-n*.15,clamp(.36+grain*.18+(amount+grain-1.01)*2.5*amount,0.,.93));
      if(grain>.975)rgb+=vec3(.32);
-     if(x>=-13. && x<=21.){
-      vec4 mark=texture2D(snowSteps,vec2((x+13.)/34.,1.-t));
-      rgb=mix(rgb,mix(vec3(.32,.36,.49),vec3(.97,.99,1.),mark.r)-n*.13,mark.a);
-     }
+     vec2 footprint=local/deckRect.zw;
+     vec4 mark=texture2D(snowSteps,vec2(footprint.x,1.-footprint.y));
+     rgb=mix(rgb,mix(vec3(.32,.36,.49),vec3(.97,.99,1.),mark.r)-n*.13,mark.a);
     }
    }
-   if(sill && abs(z-wallZ)<.2 && p.y>2.52) {
+   if(wall && p.y>2.52) {
     float sx=mod(x+2.,4.)-2.;
     float light=length(vec2(sx,p.y-2.91));
     float power=clamp(n*1.5+dusk*.8+over*.1,0.,1.);
     rgb+=vec3(1.,.7,.32)*power*.48*exp(-6.*light);
     if(abs(sx)<.13&&abs(p.y-2.91)<.043)rgb=mix(rgb,vec3(1.,.91,.65),power);
    }
-   if(snow>.0 && ((abs(z-railZ)<.15&&p.y>.835)||(p.y>2.98&&sill)))rgb=mix(rgb,vec3(.9,.95,1.),.88);
+   if(snow>.0 && ((rail&&p.y>.835)||(p.y>2.98&&sill)))rgb=mix(rgb,vec3(.9,.95,1.),.88);
   }
   // 풍경과 같은 저해상도 픽셀 단위의 앞·뒤 강수층.
   if(rain+snow>.5){
@@ -170,9 +186,46 @@ function windows(c:CanvasRenderingContext2D,t:TerraceTone) {
 }
 
 export class OfficeTerrace {
+ private rooms:OfficeGrid['rooms']|null=null;
+ private view:number|null=null;
+ setDeck(grid:OfficeGrid,spaces:OfficeSpaces,view:number|null) {
+  if(this.rooms===grid.rooms&&this.view===view)return;
+  this.rooms=grid.rooms;this.view=view;
+  const deck=buildTerraceDeck(grid,spaces,view);
+  if(!deck)return;
+  const {deckEdges,deckRect,snowSteps}=this.uniforms;
+  deckEdges.value?.dispose();
+  const texture=new DataTexture(deck.data,deck.width,deck.height);
+  texture.needsUpdate=true;
+  deckEdges.value=texture;
+  deckRect.value.set(deck.x0,deck.z0,deck.w,deck.d);
+  this.pedestrians.setDeck(deck);
+  // 앞뒤 보도와 자동차·가로수를 새 외곽선 너머로 함께 옮긴다.
+  const midX=deck.x0+deck.w/2,midZ=deck.z0+deck.d/2;
+  const scaleZ=this.block.scale.z;
+  this.block.position.set(midX-4,0,midZ-12*scaleZ);
+  this.roadOffset=(deck.d-TERRACE_DEPTH)/2/scaleZ;
+  this.trees.position.z=this.roadOffset;
+  // 길 한가운데만 늘려 양쪽의 차선과 보도 폭은 유지한다.
+  const pos=this.plane.getAttribute('position'),uv=this.plane.getAttribute('uv');
+  for(let i=0;i<pos.count;i++){
+    const y=(uv.getY(i)-.5)*48;
+    pos.setY(i,y+Math.sign(y)*this.roadOffset*Math.min(1,Math.abs(y)/3));
+  }
+  pos.needsUpdate=true;this.plane.computeBoundingSphere();
+  // 건물은 가장 넓은 원래 바닥 아래에 둔다. 짧은 돌출부가 하층 전체를 앞으로 밀지 않는다.
+  const base=grid.rooms.flatMap((room,i)=>spaces.ofRoom[i]===view?room.rects:[])
+    .reduce((a,b)=>a.w*a.d>=b.w*b.d?a:b);
+  this.face.position.set(4+base.x+base.w/2-midX,-2.84,12+(base.z+base.d/2-midZ)/scaleZ);
+  this.face.scale.set(base.w,5.52,Math.max(.4,base.d-1.2)/scaleZ);
+  snowSteps.value=this.pedestrians.steps.map;
+ }
  private camera=new PerspectiveCamera();
  private back=new Scene();
  private block=new Group();
+ private face:Mesh;
+ private trees=new Group();
+ private roadOffset=0;
  private pedestrians=new TerraceStreet();
  private district=makeDistrict();
  private sky:CanvasTexture|null=null;
@@ -183,7 +236,7 @@ export class OfficeTerrace {
  private vehicles:Group[]=[];
  private tone:TerraceTone|null=null;
  private key='';
- private plane=new PlaneGeometry(96,48);
+ private plane=new PlaneGeometry(96,48,1,16);
  private roadMat=new ShaderMaterial({
    transparent:true,depthWrite:false,side:DoubleSide,uniforms:{road:{value:this.street.map}},
    vertexShader:'varying vec2 p; varying vec4 screen;void main(){p=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);screen=gl_Position;}',
@@ -223,12 +276,13 @@ export class OfficeTerrace {
   this.block.scale.set(1,-STREET_Y/5.65,scaleZ);
   this.block.position.z=TERRACE_CENTER-12*scaleZ;
   this.back.add(this.block,this.pedestrians.group);
+  this.block.add(this.trees);
   uniforms.snowSteps.value=this.pedestrians.steps.map;
   const plane=new Mesh(this.plane,this.roadMat);
   plane.rotation.x=-Math.PI/2;plane.position.set(4,-5.65,12);plane.renderOrder=-10;this.block.add(plane);
   const slab=new MeshBasicMaterial({color:officeColor('#393b54')});
   this.lookup.set('#393b54',slab);
-  const face=new Mesh(this.unit,[slab,slab,slab,slab,this.facade,this.facade]);
+  const face=this.face=new Mesh(this.unit,[slab,slab,slab,slab,this.facade,this.facade]);
   face.scale.set(34,5.52,(TERRACE_DEPTH-1.2)/scaleZ);face.position.set(4,-2.84,12);this.block.add(face);
   for(let k=0;k<7;k++){
    const bus=k===0||k===4;
@@ -250,18 +304,18 @@ export class OfficeTerrace {
   for(let i=-4;i<=5;i++){
    const z=12+(TERRACE_DEPTH/2+.15)/scaleZ,x=2.3+i*5.5;
    if(i===3||i===-3)continue;
-   this.box(this.block,x,-5.61,z,.85,.1,.91,'#7c7073');
-   this.box(this.block,x,-5.54,z,.7,.08,.76,'#67585e');
-   this.box(this.block,x,-4.41,z,.13,2.55,.15,'#594752');
+   this.box(this.trees,x,-5.61,z,.85,.1,.91,'#7c7073');
+   this.box(this.trees,x,-5.54,z,.7,.08,.76,'#67585e');
+   this.box(this.trees,x,-4.41,z,.13,2.55,.15,'#594752');
    const leaf=i%2?'#598363':'#527969';
-   this.box(this.block,x,-2.94,z,.96,1.22,1.06,leaf);
-   this.box(this.block,x-.09,-3.11,z,1.18,.75,1.42,'#416554');
-   this.box(this.block,x,-2.24,z,.66,.33,.71,'#88a474');
-   this.box(this.block,x+.29,-2.48,z+.13,.51,.36,.87,'#70925e');
+   this.box(this.trees,x,-2.94,z,.96,1.22,1.06,leaf);
+   this.box(this.trees,x-.09,-3.11,z,1.18,.75,1.42,'#416554');
+   this.box(this.trees,x,-2.24,z,.66,.33,.71,'#88a474');
+   this.box(this.trees,x+.29,-2.48,z+.13,.51,.36,.87,'#70925e');
    if(i%2===0){
-    this.box(this.block,x+2,-3.91,z,.09,3.4,.09,'#474557');
-    this.box(this.block,x+2,-2.23,z+.42,.12,.12,.85,'#474557');
-    this.box(this.block,x+2,-2.31,z+.77,.38,.12,.45,'#ffe4a4');
+    this.box(this.trees,x+2,-3.91,z,.09,3.4,.09,'#474557');
+    this.box(this.trees,x+2,-2.23,z+.42,.12,.12,.85,'#474557');
+    this.box(this.trees,x+2,-2.31,z+.77,.38,.12,.45,'#ffe4a4');
    }
   }
  }
@@ -298,7 +352,7 @@ export class OfficeTerrace {
   for(let i=0;i<this.vehicles.length;i++){
     const g=this.vehicles[i],dir=i%2?1:-1;
     g.rotation.y=dir<0?Math.PI:0;
-    g.position.set(4+dir*((seconds*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,i<5?(dir<0?17.5:21.4):(dir<0?4.1:6.3));
+    g.position.set(4+dir*((seconds*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,i<5?(dir<0?17.5:21.4)+this.roadOffset:(dir<0?4.1:6.3)-this.roadOffset);
   }
   this.camera.copy(source);
   this.camera.near=.12;this.camera.far=source.far+260;
@@ -311,6 +365,7 @@ export class OfficeTerrace {
  }
  dispose(){
    this.pedestrians.dispose();this.uniforms.snowSteps.value=null;
+   this.uniforms.deckEdges.value?.dispose();this.uniforms.deckEdges.value=null;
    this.sky?.dispose();this.lower.map.dispose();this.street.map.dispose();this.roadMat.dispose();
    this.facade.dispose();this.plane.dispose();this.unit.dispose();
    for(const m of this.lookup.values())m.dispose();

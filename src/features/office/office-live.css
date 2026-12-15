@@ -5,12 +5,29 @@
  */
 
 /* ── 무대 위의 글(render/officePeople.ts) ── 말풍선의 바탕은 office.css 의 .office-bubble 이다. */
-.office-people { position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none; }
+.office-people { position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none; isolation:isolate; }
 .office-person-name { position:absolute; left:0; top:0; max-width:160px; padding:0 6px; border-radius:6px; overflow:hidden; text-overflow:ellipsis;
   background:rgb(var(--color-bg-card) / 0.82); color:rgb(var(--color-text-primary)); font-size:11px; line-height:16px; white-space:nowrap; }
 .office-person-name[hidden] { display:none; }
-.office-bubble.office-person-say { width:max-content; max-width:240px; white-space:normal; overflow-wrap:anywhere; }
-.office-person-say > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
+/* 꼬리는 바깥으로 빼지 않고 여백 안에 그린다. 말풍선을 쌓을 때 꼬리의 높이도 함께 잰다. */
+.office-bubble.office-person-say {
+  --say-paper:255 251 238; --say-line:49 44 68; --say-text:35 31 54;
+  z-index:1; box-sizing:border-box; width:max-content; max-width:min(240px,100%);
+  padding:0 0 8px; background:transparent; border:none; border-radius:0;
+  color:rgb(var(--say-text)); font-size:13px; font-weight:600; line-height:1.45;
+  white-space:normal; overflow-wrap:anywhere; filter:drop-shadow(0 2px 0 rgb(var(--say-line) / .26));
+}
+.office-person-say > span {
+  display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden;
+  min-width:39px; padding:4px 10px; border:2px solid rgb(var(--say-line)); border-radius:13px;
+  background:rgb(var(--say-paper)); box-shadow:inset 0 -2px rgb(var(--say-line) / .1);
+}
+.office-person-say::before,.office-person-say::after {
+  content:''; position:absolute; left:50%; bottom:0; width:18px; height:10px; margin-left:-9px;
+  background:rgb(var(--say-line));
+  clip-path:polygon(0 0,100% 0,100% 20%,88% 20%,88% 40%,77% 40%,77% 60%,66% 60%,66% 80%,55% 80%,55% 100%,44% 100%,44% 80%,33% 80%,33% 60%,22% 60%,22% 40%,11% 40%,11% 20%,0 20%);
+}
+.office-person-say::after { bottom:3px; background:rgb(var(--say-paper)); }
 
 /* ── 칭호 ── 이름 앞의 작은 색 표(ui/OfficeTitle.tsx · render/officePeople.ts). 제 바탕을 가진 표라 어디에 놓여도 글이 읽힌다(대비 4.5 이상). 좁으면 이름이 먼저 남고 칭호가 줄어든다. */
 .office-title { display:block; min-width:0; max-width:100%; box-sizing:border-box; padding:0 4px; border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -19,6 +36,12 @@
 :is(.office-titled, .office-person-name--titled) > .office-title { flex:0 1 auto; }
 :is(.office-titled, .office-person-name--titled) > .office-title + span { flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .office-person-name.office-person-name--titled { max-width:200px; padding:1px 6px 1px 2px; }
+.office-person-name.office-person-name--titled:has(.office-board-badge) {
+  --board-ink:255 255 255; --board-bg:25 35 57; --board-highlight:150 245 207;
+  flex-direction:column; gap:1px; padding:3px 7px 2px; color:rgb(var(--board-ink)); background:rgb(var(--board-bg) / .93);
+  box-shadow:0 2px 0 rgb(var(--board-bg) / .28); border:1px solid rgb(var(--board-highlight) / .35);
+}
+.office-board-badge { color:rgb(var(--board-highlight)); font-size:11px; font-weight:700; white-space:nowrap; line-height:14px; }
 .office-person-name.office-person-name--titled[hidden] { display:none; }
 :is(.office-title, .office-title-sw)[data-tone="0"] { --office-title-bg:50 44 94; --office-title-ink:201 195 255; }
 :is(.office-title, .office-title-sw)[data-tone="1"] { --office-title-bg:23 58 94; --office-title-ink:168 212 255; }

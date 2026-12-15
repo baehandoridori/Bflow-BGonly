@@ -3,9 +3,19 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
-  officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officeTurnKey,
+  officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officePickPerson, officeTurnKey,
 } from '../src/features/office/domain/officeInput.ts';
 import { officeQuickTarget } from '../src/features/office/domain/officeInteract.ts';
+
+test('게임판이나 기구와 겹쳐도 가까운 사람부터 고르고 Alt로 한 바퀴 돈다',()=>{
+  const hits=[{id:'b',distance:5},{id:'a',distance:5},{id:'c',distance:1}];
+  assert.equal(officePickPerson([]),null);
+  assert.equal(officePickPerson(hits),'c');
+  assert.equal(officePickPerson(hits,'c'),'a');
+  assert.equal(officePickPerson(hits,'a'),'b');
+  assert.equal(officePickPerson(hits,'b'),'c');
+  assert.equal(officePickPerson(hits,'gone'),'c');
+});
 
 test('movement keys are read by their position on the keyboard, so WASD works while typing Korean', () => {
   assert.deepEqual(Object.keys(OFFICE_MOVE_CODES).sort(), ['ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'KeyA', 'KeyD', 'KeyS', 'KeyW']);

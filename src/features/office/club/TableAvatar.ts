@@ -78,6 +78,15 @@ export class TableAvatar {
     return elapsed<1;
   }
 
+  /** 말풍선이 기물을 덮지 않게 화면을 향하는 스프라이트 얼굴 양옆을 구한다. */
+  face(camera:T.PerspectiveCamera, rect:DOMRect) {
+    const eye = this.root.position.clone().applyMatrix4(camera.matrixWorldInverse);
+    eye.y += HEIGHT * .7 + this.sprite.position.y;
+    const half = WIDTH * .43 * rect.width * .5 * camera.projectionMatrix.elements[0] / -eye.z;
+    eye.applyMatrix4(camera.projectionMatrix);
+    return {x:rect.left + (1 + eye.x) * rect.width * .5, y:rect.top + (1 - eye.y) * rect.height * .5, half};
+  }
+
   /** 카메라 맞춤에 필요한 화면 방향 사각형. */
   extent(camera:T.PerspectiveCamera, project:(x:number,y:number)=>void) {
     const p=this.root.position.clone().applyMatrix4(camera.matrixWorldInverse);

@@ -5,7 +5,7 @@ import renderer from 'vite-plugin-electron-renderer';
 import fs from 'fs';
 import path from 'path';
 import pkg from './package.json';
-import { describeVacationTokenSource, resolveVacationToken } from './scripts/vacation-token.cjs';
+import { describeVacationTokenSource, findMainCheckoutRoot, resolveVacationToken } from './scripts/vacation-token.cjs';
 
 const rendererOnly = process.env.BFLOW_RENDERER_ONLY === '1';
 const workspaceNodeModules = path.resolve(__dirname, 'node_modules');
@@ -30,9 +30,25 @@ function vacationTokenFor(mode: string): string {
   return resolved.token;
 }
 
+// 팀용 카드 이름은 빌드 PC에만 둔다. 수순을 재현할 때 추첨 대상의 수가 달라지지 않도록 확인한다.
+function officeCardCast() {
+  const file = path.join(findMainCheckoutRoot(__dirname) ?? __dirname, 'baeside-cards.local');
+  if (!fs.existsSync(file)) return null;
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  function labels(key: string, count: number): string[] {
+    const list = data?.[key];
+    if (!Array.isArray(list) || list.length !== count || !list.every(s => typeof s === 'string' && s.trim())) {
+      throw new Error('baeside-cards.local에서 ' + key + ' 항목 ' + count + '개를 확인하세요.');
+    }
+    return list;
+  }
+  return { targets: labels('targets', 3), crew: labels('crew', 6), jokers: labels('jokers', 2) };
+}
+
 export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __BFLOW_CARD_CAST__: JSON.stringify(officeCardCast()),
     __BFLOW_VACATION_TOKEN__: JSON.stringify(vacationTokenFor(mode)),
   },
   plugins: [

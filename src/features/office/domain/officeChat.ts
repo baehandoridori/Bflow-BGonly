@@ -30,7 +30,7 @@ export const OFFICE_CHAT_LINES = 200;
 export const OFFICE_CHAT_SIGNAL_MS = 300;
 
 /** 안 보내진 줄의 id 는 0. note 는 못 보낸 까닭(서버가 말한 글 그대로) — 까닭이 없으면(닿지 못함) 없다. */
-export interface OfficeChatEntry extends OfficeChatLine { state: 'sent' | 'sending' | 'failed'; note?: string }
+export interface OfficeChatEntry extends OfficeChatLine { state: 'sent' | 'sending' | 'failed'; note?: string; activity?: string }
 /** lines: 보내진 줄이 번호대로, 아직 안 보내진 내 말이 그 뒤에. day 는 서버가 본 오늘(아직 받은 적이 없으면 빈 글). */
 export interface OfficeChatState { day: string; lines: readonly OfficeChatEntry[]; unread: number; on: boolean }
 export interface OfficeChatBridge {
@@ -48,6 +48,8 @@ export interface OfficeChatBookOptions {
   /** 줄의 번호(UUID). */
   newId: () => string;
   timers?: OfficeChatTimers;
+  /** 그때의 게임 표식은 이 창에서만 보관한다. 기록을 다시 읽을 때 현재 게임을 잘못 붙이지 않는다. */
+  activity?(id: string): string | undefined;
   /** 방금 누가 말했다(내 말 포함): 말풍선을 띄운다. 처음 받은 예전 글로는 부르지 않는다. */
   onSay: (line: OfficeChatLine) => void;
 }
@@ -130,8 +132,11 @@ export class OfficeChatBook {
     const book = new Map((turned ? this.lines.filter((line) => !isSent(line)) : this.lines).map((line) => [line.clientId, line] as const));
     const said: OfficeChatLine[] = [];
     for (const line of page.lines) {
-      if (!quiet && line.userId !== me && line.id > this.after && !book.has(line.clientId)) said.push(line);
-      book.set(line.clientId, { ...line, state: 'sent' });
+      const prior = book.get(line.clientId);
+      const fresh = !quiet && line.userId !== me && line.id > this.after && !prior;
+      if (fresh) said.push(line);
+      const activity = fresh ? this.options.activity?.(line.userId) : prior?.activity;
+      book.set(line.clientId, { ...line, state: 'sent', ...(activity ? { activity } : {}) });
       this.unsent.delete(line.clientId);
     }
     this.after = page.lines.reduce((top, line) => Math.max(top, line.id), this.after);
@@ -171,7 +176,8 @@ export class OfficeChatBook {
     if (!body || this.disposed || !this.on) return false;
     const { me, newId, onSay } = this.options;
     const line: OfficeChatLine = { id: 0, clientId: newId(), userId: me.id, name: me.name, body, at: new Date(this.timers.now()).toISOString() };
-    const entry: OfficeChatEntry = { ...line, state: 'sending' };
+    const activity = this.options.activity?.(me.id);
+    const entry: OfficeChatEntry = { ...line, state: 'sending', ...(activity ? { activity } : {}) };
     this.unsent.set(line.clientId, entry);
     this.lines = arrange([...this.lines, entry]);
     this.publish();
@@ -210,7 +216,7 @@ export class OfficeChatBook {
       if (answer.ok) {
         // 자정 직전에 적힌 말의 답이 새날의 첫 쪽보다 늦게 왔으면 어제 글이다: 서버의 오늘 채팅에 없는 줄을 남기지 않는다.
         const day = koreanTime(answer.value.at).slice(0, 10);
-        this.replace(clientId, day && day < this.day ? null : { ...answer.value, clientId, state: 'sent' });
+        this.replace(clientId, day && day < this.day ? null : { ...answer.value, clientId, state: 'sent', ...(line.activity ? { activity: line.activity } : {}) });
         return;
       }
       const told = answer.why === 'refused' || answer.why === 'held' ? answer.message : '';

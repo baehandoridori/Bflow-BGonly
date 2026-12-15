@@ -101,7 +101,8 @@ test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답
   const reasons = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' } as const;
   let calls = 0;
   // 칭호의 장과 또렷한 소품의 장, 책상에서 놀기의 첫 장(낙서), 쪽지의 자리의 장, 손님 그림의 첫 장은 앞 장들이 남긴 서버를 비우고 처음부터 돈다.
-  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people), ...deskFunCases(people), ...stickyPlaceCases(people), ...guestArtCases(people)];
+  const current = { permanentStickies: true };
+  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people), ...deskFunCases(people, current), ...stickyPlaceCases(people, current), ...guestArtCases(people)];
   for (const chapter of chapters) {
     if (/^(칭호|또렷한|낙서|쪽지의 자리|손님 그림)/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
     await t.test(chapter.title, async () => {
@@ -126,6 +127,23 @@ test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답
   assert.ok(world.posted.length > 20);
   for (const message of world.posted) assert.match(JSON.stringify(message), /^\{"what":"(access|scene|chat)"\}$/, '신호에는 무엇이 바뀌었는지만 있다');
   assert.deepEqual([...world.values.keys()], [OFFICE_TOGETHER_PREVIEW_KEY], '값은 하나뿐이다');
+});
+
+test('기존 자료에 여섯 장이 넘으면 최근 여섯 장을 보여 주고, 한 장을 떼면 가려졌던 쪽지가 돌아온다', async () => {
+  const world = browser(), server = world.server();
+  value(await server.sceneSave('1', save()));
+  const rows = Array.from({ length: 7 }, (_, i) => ({
+    desk: '1', by: '1', id: randomUUID(), body: String(i), color: 'yellow', at: new Date(world.clock - (90 - i) * 86_400_000).toISOString(),
+  }));
+  const stored = () => JSON.parse(world.values.get(OFFICE_TOGETHER_PREVIEW_KEY)!);
+  world.values.set(OFFICE_TOGETHER_PREVIEW_KEY, JSON.stringify({ ...stored(), stickies: rows }));
+  const api = world.window('1').api;
+  const read = async () => value(await api.officeSceneSync!({ scene: 0, pending: [], arts: {}, people: {}, stickies: {} }, '1')).stickies!.changed['1'].map(p => p.text);
+  assert.deepEqual(await read(), ['1', '2', '3', '4', '5', '6']);
+  assert.equal(why(await server.stickyAdd('1', '1', randomUUID(), '추가', 'yellow')), 'refused');
+  assert.equal(stored().stickies.length, 7);
+  value(await server.stickyRemove('1', rows[6].id));
+  assert.deepEqual(await read(), ['0', '1', '2', '3', '4', '5']);
 });
 
 test('두 창이 같은 순간에 저장하면 하나만 이기고 다른 하나는 conflict — 진 쪽의 배치도 그림도 남지 않는다', async () => {

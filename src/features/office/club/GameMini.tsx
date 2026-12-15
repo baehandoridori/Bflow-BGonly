@@ -1,4 +1,4 @@
-import { Contrast, Crown, Grid3X3, Snowflake } from 'lucide-react';
+import { Contrast, Crown, Grid3X3, Snowflake, Spade, Castle } from 'lucide-react';
 import type { ClubGame } from './rooms';
 
 const symbols = {
@@ -6,6 +6,8 @@ const symbols = {
   gomoku: Grid3X3,
   othello: Contrast,
   freeze: Snowflake,
+  gang: Spade,
+  regicide: Castle,
 };
 
 export function GameMini({ game }: { game: ClubGame }) {

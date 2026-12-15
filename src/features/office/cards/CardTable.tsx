@@ -1,0 +1,89 @@
+import {useEffect,useRef,useState} from 'react';
+import {BookOpen,ChevronLeft,Focus,Minus,Plus,X} from 'lucide-react';
+import {officeArtFromPalette,officeDefaultPaletteFor} from '../domain/officeSprite';
+import {clientId,games,type ClubRoom,type Member,type RoomCommand} from '../club/rooms';
+import {MatchFX} from '../club/MatchFX';
+import {GangBoard} from './GangBoard';
+import {RegicideBoard} from './RegicideBoard';
+import type {CardState} from './cardRules';
+import {gangRules} from './gang';
+import {regicideRules} from './regicide';
+import {TableSpeech} from '../club/TableSpeech';
+import type {OfficeChatEntry} from '../domain/officeChat';
+import '../club/table.css';
+import './card-table.css';
+
+function Seat({player}:{player:Member}){
+  const ref=useRef<HTMLCanvasElement>(null);
+  useEffect(()=>{
+    const paper=ref.current!;
+    const ctx=paper.getContext('2d')!;
+    const pixels=officeArtFromPalette(officeDefaultPaletteFor(player.id)).D;
+    paper.width=pixels.w;paper.height=pixels.h;
+    const img=ctx.createImageData(pixels.w,pixels.h);
+    img.data.set(pixels.data);ctx.putImageData(img,0,0);
+    if(!player.avatar?.startsWith('data:image/png;base64,'))return;
+    const source=new Image();
+    source.onload=()=>{ctx.clearRect(0,0,paper.width,paper.height);ctx.imageSmoothingEnabled=false;ctx.drawImage(source,0,0,paper.width,paper.height)};
+    source.src=player.avatar;
+    return ()=>{source.onload=null};
+  },[player.id,player.avatar]);
+  return <canvas ref={ref} aria-hidden/>;
+}
+interface Props { room:ClubRoom; state:CardState; close:()=>void; send:(cmd:RoomCommand)=>void; speech?:OfficeChatEntry }
+export function CardTable({room,state:s,close,send,speech}:Props) {
+  const [guide,setGuide]=useState(false);
+  const seats=useRef<HTMLDivElement>(null);
+  const [scale,setScale]=useState(1);
+  const seat=room.players.findIndex(p=>p.id===clientId);
+  const names=room.players.map(p=>p.name);
+  const tag=games[s.id], watching=seat<0, active=s.winners===null;
+  const play=(code:number)=>{
+    if(!watching&&active)send({type:'play',ply:s.ply,started:room.started,action:{type:'place',to:code,label:''}});
+  };
+  const zoom=(sign:number)=>setScale(prev=>Math.min(1.3,Math.max(.78,Math.round((prev+sign*.05)*100)/100)));
+  const reset=()=>setScale(1);
+  const rules=s.id==='gang'?gangRules:regicideRules;
+  const turnTitle=watching?'관전 중':s.turn<0?'모두 함께':seat===s.turn?'내 차례':names[s.turn]+' 차례';
+  return <section className={'bt-game ct-game ct-'+s.id} aria-label={tag.name+' 게임판'}
+    onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();reset()}}}
+    onAuxClick={e=>{if(e.button===1)e.preventDefault()}}>
+    <header className="bt-top">
+      <button className="bt-exit" onClick={close}><ChevronLeft size={16}/>나가기</button>
+      <div><b>{tag.name} {watching&&<em>관전 중</em>}</b><span>{room.title}</span></div>
+      <button aria-expanded={guide} onClick={()=>setGuide(!guide)}><BookOpen size={15}/>게임 방법</button>
+    </header>
+    <div className="ct-stage" onWheel={e=>{if(!guide&&!e.ctrlKey)zoom(-Math.sign(e.deltaY))}}>
+      <div className="ct-desk" data-view={scale===1?'home':'custom'}>
+        <div ref={seats} className="ct-seats">
+          {room.players.map((p,i)=><div key={p.id} className={(s.turn===i&&active?'is-turn ':'')+(i===seat?'is-you':'')}>
+            <Seat player={p}/><span><b>{p.name}{seat===i?' (나)':''}</b><small>{p.offline?'접속 끊김':s.hands[i].length+'장'}</small></span>
+          </div>)}
+        </div>
+        <div className="ct-board-window" data-enlarged={scale>1}>
+          <div className="ct-felt" style={{transform:'scale('+scale+')'}}>
+            {s.id==='gang'?<GangBoard state={s} seat={seat} names={names} play={play}/>:<RegicideBoard state={s} seat={seat} names={names} play={play}/>}
+          </div>
+        </div>
+      </div>
+      {speech&&<TableSpeech room={room} speech={speech} seats={seats}/>}
+      <aside className="bt-tools" aria-label="카드판 크기 조절">
+        <button title="축소" onClick={()=>zoom(-1)}><Minus size={15}/></button>
+        <button title="확대" onClick={()=>zoom(1)}><Plus size={15}/></button>
+        <button title="기본 크기 · 휠 클릭" onClick={reset}><Focus size={15}/></button>
+      </aside>
+      {guide&&<aside className="bt-guide">
+        <button onClick={()=>setGuide(false)} aria-label="도움말 닫기"><X size={16}/></button>
+        <b>{tag.name} {tag.hint}</b>
+        {rules.map((text,i)=><p key={i}>{text}</p>)}
+        <p>휠을 굴리면 카드판 크기가 바뀌고, 휠을 누르면 기본 크기로 돌아와요. Enter로 보내는 채팅은 사무실 전체에 보여요.</p>
+      </aside>}
+    </div>
+    <footer className="bt-dock">
+      <div><b aria-live="polite">{active?turnTitle:room.result}</b><span>{s.message||'휠을 누르면 기본 크기로 돌아와요.'}</span></div>
+      {active?<small>{watching?'관전 중 · ':''}관전 {room.spectators.length}명</small>:
+        room.host===clientId?<button className="bt-retry" onClick={()=>send({type:'reset'})}>다시 모이기</button>:<button onClick={()=>send({type:'leave'})}>방 나가기</button>}
+    </footer>
+    {s.winners&&<MatchFX result={s.winners.length?'win':'loss'}/>}
+  </section>
+}

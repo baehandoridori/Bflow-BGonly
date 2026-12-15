@@ -309,8 +309,8 @@ export function readOfficeTitles(value: unknown): Record<string, OfficeTitle> | 
 export interface OfficeDoodleSent { by: string; at: string; data: string | null; fine?: string }
 /** 쪽지 한 장. by 는 붙인 사람(계정 id). 색의 이름은 officeNotes.ts 의 OFFICE_NOTE_COLORS 다(모르는 색은 쓰는 쪽이 첫 색으로 그린다). */
 export interface OfficeSticky { id: string; by: string; text: string; color: string; at: string; x?: number; y?: number; size?: number }
-/** 쪽지의 글자 수(이모지도 한 자) · 한 책상의 장수 · 남의 책상에 한 사람이 붙이는 장수 · 저절로 떨어지는 날수. 서버의 검사와 같다. */
-export const OFFICE_STICKY = { text: 80, desk: 6, each: 2, days: 14 } as const;
+/** 쪽지는 직접 뗄 때까지 남는다. 글자 수 · 책상별 장수 · 남의 책상에 한 사람이 붙이는 장수는 서버와 같다. */
+export const OFFICE_STICKY = { text: 80, desk: 6, each: 2 } as const;
 /** 밖에 나가 있는 물건 하나: 물건의 이름 넷(주인 · 종류 · 적힌 x · 적힌 z — officeDeed.ts 의 OfficeThingKey)과 바닥의 자리. 오늘 것만 온다. */
 export type OfficeLooseRow = [u: string, kind: string, x: number, z: number, atX: number, atZ: number];
 

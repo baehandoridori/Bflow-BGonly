@@ -190,7 +190,7 @@ export function useOfficeStickies(hands: StickyHands, shown: boolean): OfficeSti
   const [draft, setDraft] = useState<Draft | null>(null);
   const [color, setColor] = useState<OfficeNoteColor>('yellow');
   const read = reading ? papers.find((paper) => paper.id === reading) ?? null : null;
-  // 읽던 쪽지가 떨어졌으면(남이 뗐거나 열나흘이 지났다) 닫는다.
+  // 다른 사람이 읽던 쪽지를 떼면 닫는다.
   useEffect(() => { if (reading && !read) setReading(null); }, [reading, read]);
   const full = officeStickFull(me, person, papers);
   const canStick = canSave && !full;
@@ -381,7 +381,7 @@ export function useOfficeStickies(hands: StickyHands, shown: boolean): OfficeSti
               />
             ))}
           </div>
-          <p className="office-notes-meta">쪽지를 끌어 모니터에 붙이고, 그 위에 바로 써요. 사무실에 들어온 사람은 누구나 읽을 수 있고, {OFFICE_STICKY.days}일 뒤 저절로 떨어져요.</p>
+          <p className="office-notes-meta">쪽지를 끌어 모니터에 붙이고 그 위에 바로 써요. 사무실에 들어온 사람은 누구나 읽을 수 있어요. 직접 떼기 전까지 남아요.</p>
           <div className="office-spot-send">
             <span />
             <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!!draft} onClick={() => { if (!draft) startDraft(color, officeStickyFree(spots)); }}>붙이기</button>

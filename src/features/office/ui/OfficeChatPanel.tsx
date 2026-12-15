@@ -104,7 +104,7 @@ export function OfficeChatPanel({
         >
           {lines.length === 0 && <div className="office-chat-empty">오늘 나눈 말이 없어요. 걸어 다니다 Enter 를 누르면 말할 수 있어요.</div>}
           {lines.map((line, index) => {
-            const named = lines[index - 1]?.userId !== line.userId;
+            const named = lines[index - 1]?.userId !== line.userId || lines[index - 1]?.activity !== line.activity;
             return (
               <div
                 key={line.clientId}
@@ -112,7 +112,7 @@ export function OfficeChatPanel({
               >
                 <time dateTime={line.at}>{officeChatTime(line.at)}</time>
                 <div>
-                  {named && <b className="office-chat-name">{officeTitled(titles?.get(line.userId), line.name)}</b>}
+                  {named && <b className="office-chat-name">{officeTitled(titles?.get(line.userId), line.name)}{line.activity && <small className="office-chat-activity"> ({line.activity})</small>}</b>}
                   <span className="office-chat-text">{line.body}</span>
                   {line.state === 'failed' && (
                     <span className="office-chat-fail">

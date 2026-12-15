@@ -6,10 +6,12 @@ import { games, clientId } from './rooms';
 import type { ClubRoom, RoomCommand } from './rooms';
 import { createTable } from './TableView';
 import { MatchFX } from './MatchFX';
+import { TableSpeech } from './TableSpeech';
+import type { OfficeChatEntry } from '../domain/officeChat';
 import './table.css';
 
 const names = ['','폰','나이트','비숍','룩','퀸','킹'];
-type Props = {room: ClubRoom; state: GameState; send: (cmd:RoomCommand)=>void; close: ()=>void};
+type Props = {room: ClubRoom; state: GameState; send: (cmd:RoomCommand)=>void; close: ()=>void; speech?: OfficeChatEntry};
 
 function Outcome({s,seat}:{s: GameState;seat: number}) {
   const mate = s.id==='chess' && s.check && !!s.winners?.length && s.message.includes('체크메이트');
@@ -20,7 +22,7 @@ function Outcome({s,seat}:{s: GameState;seat: number}) {
   return seat<0 && mate ? null : <MatchFX key={result} result={result}/>;
 }
 
-export function GameTable({room,state:s,send,close}:Props){
+export function GameTable({room,state:s,send,close,speech}:Props){
   const own = room.players.findIndex(p=>p.id===clientId);
   const spectating = own < 0;
   const active = room.phase==='play' && s.winners===null;
@@ -73,7 +75,9 @@ export function GameTable({room,state:s,send,close}:Props){
     s.id==='gomoku'?'빈 교차점을 눌러 돌을 놓아요.':'작은 점이 있는 칸에 돌을 놓아요.';
   const turnName = room.players[s.turn]?.name || '상대';
   const observers=room.spectators?.length??0;
-  return <section className="bt-game" aria-label={tag.name+' 게임판'}>
+  return <section className="bt-game" aria-label={tag.name+' 게임판'}
+    onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();view.current?.reset()}}}
+    onAuxClick={e=>{if(e.button===1)e.preventDefault()}}>
     <header className="bt-top">
       <button className="bt-exit" onClick={close}><ChevronLeft size={16}/>나가기</button>
       <div><b>{tag.name}{spectating && <em>관전 중</em>}</b><span>{room.title}</span></div>
@@ -87,12 +91,13 @@ export function GameTable({room,state:s,send,close}:Props){
       </div>)}</div>
     <div className="bt-view">
       <canvas ref={canvas} aria-label={tag.name+' 입체 게임판'} tabIndex={0} onContextMenu={e=>e.preventDefault()}/>
+      {speech&&<TableSpeech room={room} speech={speech} view={view}/>}
       <div className="bt-tools">
         <button title="왼쪽으로 돌리기" onClick={()=>view.current?.turn(-1)}><RotateCcw size={15}/></button>
         <button title="오른쪽으로 돌리기" onClick={()=>view.current?.turn(1)}><RotateCw size={15}/></button>
         <button title="축소" onClick={()=>view.current?.zoom(-1)}><Minus size={15}/></button>
         <button title="확대" onClick={()=>view.current?.zoom(1)}><Plus size={15}/></button>
-        <button title="처음 시점" onClick={()=>view.current?.reset()}><Focus size={15}/></button>
+        <button title="처음 시점 · 휠 클릭" onClick={()=>view.current?.reset()}><Focus size={15}/></button>
       </div>
       {myTurn&&promote.length>0&&<div className="club-summary" role="dialog"><div><h3>어떤 기물로 승격할까요?</h3>
         {promote.map(a=><button key={a.promotion} onClick={()=>act(a)}>{({q:'퀸',b:'비숍',n:'나이트',r:'룩'})[a.promotion!]}</button>)}

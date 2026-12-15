@@ -149,7 +149,8 @@ export const togetherDoodleFine = (letter: string) => letter.repeat(50_172);
  * 책상에서 놀기(DEVLOG/migrations/2026-12-16-office-desk-fun.sql): 낙서 · 쪽지 · 나가 있는 물건. 앞 표와 따로, 빈 서버에서 첫 장부터 차례로 돈다.
  * 인자는 서버 글의 차례 그대로다(loose_set 은 [주인, 종류, 적힌 x, 적힌 z, 바닥 x, 바닥 z]). wait 는 쪽지의 때와 물건의 날도 그만큼 당긴다(하루 단위로만 쓴다).
  */
-export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
+// 이전 SQL만 설치해 보는 호환성 검증과, 기한을 없앤 현재 미리보기가 이 표를 함께 쓴다.
+export function deskFunCases(people: TogetherPeople, { permanentStickies = false } = {}): TogetherChapter[] {
   const { owner, alice, bob, admin } = people, DAY = 86_400_000, id = Array.from({ length: 16 }, () => randomUUID()), all = { doodles: {}, stickies: {}, loose: true };
   const [A, B, C] = ['A', 'B', 'C'].map(togetherDoodle), kept: Record<string, any> = {};
   type Call = Extract<TogetherStep, { call: string }>;
@@ -203,7 +204,7 @@ export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
       go('sync', '가진 번호와 같은 것은 오지 않고, 다른 것만 온다', 'alice', [{ doodles: { [bob.id]: 8, [owner.id]: 9 } }], { see: (a) => assert.deepEqual([a.doodles.now, Object.keys(a.doodles.changed), a.stickies], [{ [bob.id]: 8, [owner.id]: 1 }, [owner.id], null]) }),
     ],
   }, {
-    title: '쪽지: 누구의 책상에나 · 한 책상에 여섯 장, 남의 책상에는 두 장 · 떼기는 받은 사람 · 붙인 사람 · 사무실의 주인 · 열나흘 뒤에는 보이지 않는다',
+    title: '쪽지: 누구의 책상에나 · 한 책상에 여섯 장, 남의 책상에는 두 장 · 떼기는 받은 사람 · 붙인 사람 · 사무실의 주인',
     steps: [
       add('다듬어 붙는다', 'alice', [bob.id, id[0], ' 커피\r\n\t고마워요​ ', 'pink'], { signals: ['scene'], see: (a) => { const { at, ...rest } = a; assert.equal(typeof at, 'string'); assert.deepEqual(rest, { id: id[0], by: alice.id, text: '커피 고마워요', color: 'pink' }); } }),
       add('같은 번호로 다시: 이미 붙은 그 한 장', 'alice', [bob.id, id[0], '다른 글', 'blue'], { see: (a) => assert.equal(a.text, '커피 고마워요') }),
@@ -228,9 +229,14 @@ export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
       go('sync', '아직 있다', 'bob', [all], { see: (a) => assert.equal(Object.keys(a.stickies.now).length, 2) }),
       add('열사흘째에 새로 붙인 것', 'owner', [alice.id, id[10], '새것', 'pink']),
       { what: '하루 더', wait: DAY },
-      go('sync', '열나흘이 지난 것은 보이지 않는다', 'bob', [all], { see: texts({ [alice.id]: ['새것'] }) }),
-      add('붙일 때 지난 것을 치운다(치우는 신호가 하나 더)', 'alice', [bob.id, id[11], '다시', 'pink'], { signals: ['scene', 'scene'] }),
-      add('지난 것이 없으면 신호는 하나다', 'alice', [bob.id, id[12], '둘', 'pink']),
+      ...(permanentStickies ? [
+        go('sync', '열나흘 전 쪽지도 그대로 남는다', 'bob', [all], { see: texts({ [bob.id]: ['할 일 4', '할 일 5', '할 일 6'], [owner.id]: ['고생하셨어요', '저도요'], [alice.id]: ['새것'] }) }),
+        add('다른 쪽지를 붙여도 오래된 쪽지를 치우지 않는다', 'alice', [bob.id, id[11], '다시', 'pink']),
+      ] : [
+        go('sync', '옛 서버에서는 열나흘이 지난 것은 보이지 않는다', 'bob', [all], { see: texts({ [alice.id]: ['새것'] }) }),
+        add('옛 서버는 붙일 때 지난 것을 치운다', 'alice', [bob.id, id[11], '다시', 'pink'], { signals: ['scene', 'scene'] }),
+      ]),
+      add('한 장 더 붙이면 신호는 하나다', 'alice', [bob.id, id[12], '둘', 'pink']),
     ],
   }, {
     title: '물건: 누구의 것이나 옮기고 · 신호가 없으며 · 오늘(한국)만 남는다 · 명단에서 빠진 사람의 것은 아무것도 안 보인다',
@@ -250,7 +256,7 @@ export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
       go('viewer_set', '밥을 뺀다', 'owner', [bob.id, false], { signals: ['access'] }),
       draw('빠진 사람의 모니터', 'alice', [bob.id, 8, A], { fails: NOT_THERE }), add('빠진 사람의 책상', 'alice', [bob.id, id[13], '어디', 'pink'], { fails: NO_DESK }), put('빠진 사람의 물건', 'alice', [bob.id, 'mug', 1, 2, 3, 4], { fails: NO_THING }),
       draw('빠진 사람은 그리지 못한다', 'bob', [alice.id, 0, A], { fails: DENIED }),
-      go('sync', '빠진 사람의 낙서와 쪽지는 오지 않는다', 'alice', [all], { see: (a) => assert.deepEqual([Object.keys(a.doodles.now), Object.keys(a.stickies.now)], [[owner.id], [alice.id]]) }),
+      go('sync', '빠진 사람의 낙서와 쪽지는 오지 않는다', 'alice', [all], { see: (a) => assert.deepEqual([Object.keys(a.doodles.now), Object.keys(a.stickies.now).sort()], [[owner.id], permanentStickies ? [owner.id, alice.id].sort() : [alice.id]]) }),
     ],
   }];
 }
@@ -259,7 +265,7 @@ export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
  * 쪽지의 자리(v1.163.0, DEVLOG/migrations/2026-12-17-office-sticky-place.sql)의 장. 책상에서 놀기 뒤에 아무것도 없는 서버에서 돈다.
  * sticky_add_at 의 인자는 [누구의 책상, 번호, 글, 색, x, y, 크기], sticky_move 는 [번호, x, y, 크기] 이고 답은 쪽지 한 장(자리 포함)이다.
  */
-export function stickyPlaceCases(people: TogetherPeople): TogetherChapter[] {
+export function stickyPlaceCases(people: TogetherPeople, { permanentStickies = false } = {}): TogetherChapter[] {
   const { owner, alice, bob } = people, DAY = 86_400_000, id = Array.from({ length: 8 }, () => randomUUID()), kept: Record<string, any> = {};
   type Call = Extract<TogetherStep, { call: string }>;
   const go = (call: Call['call'], what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = {}): TogetherStep => ({ what, call, who, args: () => args, ...rest });
@@ -302,7 +308,9 @@ export function stickyPlaceCases(people: TogetherPeople): TogetherChapter[] {
       move('틀린 토큰', 'stranger', [id[0], 0.5, 0.5, 1], { fails: { code: '42501', says: '' } }), move('명단 밖의 관리자', 'admin', [id[0], 0.5, 0.5, 1], { fails: DENIED }),
       go('sticky_remove', '받은 사람이 뗀다', 'bob', [id[2]], { signals: ['scene'] }), move('뗀 쪽지는 옮기지 못한다', 'alice', [id[2], 0.5, 0.5, 1], { fails: GONE }),
       { what: '열나흘', wait: 14 * DAY },
-      move('열나흘이 지난 것도 떨어진 것이다', 'bob', [id[0], 0.1, 0.1, 1], { fails: GONE }),
+      permanentStickies
+        ? move('열나흘이 지나도 옮길 수 있다', 'bob', [id[0], 0.1, 0.1, 1], { signals: ['scene'], see: placed(0.1, 0.1, 1) })
+        : move('옛 서버에서는 열나흘이 지난 것도 떨어진 것이다', 'bob', [id[0], 0.1, 0.1, 1], { fails: GONE }),
     ],
   }];
 }

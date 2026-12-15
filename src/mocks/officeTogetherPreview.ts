@@ -255,7 +255,6 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       changed: Object.fromEntries(rows.filter(([id, row]) => have[id] !== row.version).map(([id, { by, at, data, fine }]) => [id, { by, at, data, ...(fine ? { fine } : {}) }])),
     };
   }
-  const freshSticky = (row: StickyRow) => Date.parse(row.at) > now() - OFFICE_STICKY.days * DAY;
   const stickySent = ({ id, by, body, color, at, place }: StickyRow) => (place ? { id, by, text: body, color, at, ...place } : { id, by, text: body, color, at });
   /** 서버의 p_x · p_y · p_size 검사(숫자 · 0~1 · 0.6~2)와 반올림. */
   const stickyPlace = (x: unknown, y: unknown, size: unknown) => readOfficeStickyPlace({ x, y, size });
@@ -268,18 +267,22 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     if (place === null) return refuse('쪽지의 자리가 올바르지 않아요.');
     const rows = tables.stickies ??= [], sent = rows.find((row) => row.id === id);
     if (sent) return sent.by === caller ? stickySent(sent) : refuse('쪽지를 붙일 수 없어요.');
-    if (rows.some((row) => !freshSticky(row))) { tables.stickies = rows.filter(freshSticky); signal('scene'); } // 지난 것을 치우는 문장도 신호를 하나 낸다
-    const there = tables.stickies.filter((row) => row.desk === desk);
+    const there = rows.filter((row) => row.desk === desk);
     if (there.length >= OFFICE_STICKY.desk) return refuse('이 책상에는 쪽지를 6장까지 붙일 수 있어요.');
     if (caller !== desk && there.filter((row) => row.by === caller).length >= OFFICE_STICKY.each) return refuse('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.');
     const row: StickyRow = { id, desk, body: text, color, by: caller, at: new Date(now()).toISOString(), ...(place ? { place } : {}) };
-    tables.stickies.push(row);
+    rows.push(row);
     signal('scene');
     return stickySent(row);
   }
   function stickiesPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
     const desks: Record<string, StickyRow[]> = {};
-    for (const row of tables.stickies ?? []) if (freshSticky(row)) (desks[row.desk] ??= []).push(row);
+    for (const row of tables.stickies ?? []) {
+      const papers = desks[row.desk] ??= [];
+      papers.push(row);
+      // 과거 자료가 상한을 넘으면 최근 여섯 장만 보인다. 직접 한 장 떼면 앞의 쪽지가 다시 보인다.
+      if (papers.length > OFFICE_STICKY.desk) papers.shift();
+    }
     // 표식의 글자는 서버의 것(md5)과 다르다. 앱은 같은지만 본다. 자리 · 크기가 바뀌면 표식도 바뀐다(서버와 같다).
     const rows = ofPeople(desks, people).map(([id, papers]) => [id, officeMark(papers.map(({ id: paper, place }) => (place ? `${paper}@${place.x},${place.y},${place.size}` : paper))), papers] as const);
     return { now: Object.fromEntries(rows.map(([id, mark]) => [id, mark])), changed: Object.fromEntries(rows.filter(([id, mark]) => have[id] !== mark).map(([id, , papers]) => [id, papers.map(stickySent)])) };
@@ -455,7 +458,7 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     stickyMove: (me: string | null, paper: unknown, x: unknown, y: unknown, size: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
       const caller = person(tables, me), id = uuid(paper), place = stickyPlace(x, y, size);
       if (!id || !place) return refuse('쪽지의 자리가 올바르지 않아요.');
-      const row = (tables.stickies ?? []).find((one) => one.id === id && freshSticky(one));
+      const row = (tables.stickies ?? []).find((one) => one.id === id);
       if (!row) throw new Refusal('conflict', '그사이 쪽지가 떨어졌어요.');
       if (![row.desk, row.by, owner].includes(caller)) return refuse('쪽지는 받은 사람과 붙인 사람만 옮길 수 있어요.');
       const was = row.place;

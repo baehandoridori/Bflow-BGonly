@@ -124,6 +124,14 @@ export function officeKeyOwner(open: boolean, focused: FocusLike): OfficeKeyOwne
   return open ? 'open' : isOfficeTypingTarget(focused) ? 'field' : 'stage';
 }
 
+/** 일반 클릭은 포인터에서 가장 가까운 사람, Alt+클릭은 현재 메뉴의 다음 사람. */
+export function officePickPerson(hits: { id: string; distance: number }[], after?: string): string | null {
+  if (hits.length < 2) return hits[0]?.id ?? null;
+  hits.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+  const index = after ? hits.findIndex(hit => hit.id === after) : -1;
+  return hits[(index + 1) % hits.length].id;
+}
+
 /** 누르면 일을 하는 것들: Enter 가 그것을 누른다. */
 const PRESSED_BY_ENTER = 'button,a,summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]';
 

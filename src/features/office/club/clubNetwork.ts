@@ -1,5 +1,6 @@
 import type { OfficeClubFrame, OfficeLiveEvent } from '../../../shared/officeLive.ts';
 import { parseOfficeClubFrame } from '../../../shared/officeLive.ts';
+import {isCardGame} from '../cards/cardRules.ts';
 import { changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
 import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import { frame, memberKey, roomFrames, RoomDecoder } from './clubWire.ts';
@@ -234,7 +235,7 @@ export class ClubNetwork {
     if(kind===1){
       if(this.closedIds.has(sender+':'+id))return;
       // 방장이 보내 준 같은 판도 재접속 확인으로 인정한다. 더 오래된 판이나 다른 사람의 광고는 무시한다.
-      if(this.rejoining===id&&room?.host===sender&&room.revision===q[2]&&room.title===packet.title&&
+      if(this.rejoining===id&&room?.host===sender&&room.revision===q[2]&&room.title===packet.title&&room.table===packet.table&&
         q[12]===0&&JSON.stringify(roomFrames(room)[0].q)===JSON.stringify(q)){
         this.stopCheck();this.rejoining='';return;
       }
@@ -281,7 +282,7 @@ export class ClubNetwork {
     try {
       const cmd:RoomCommand=kind===3?{type:'join'}:kind===4?{type:'spectate'}:kind===5?{type:'leave'}:
         {type:'play',started:q[3],ply:q[4],action:decodeMove(room.game,q[5])};
-      if(kind===6&&(q.length!==6||q[5]<0||q[5]>=5*4096))throw new Error();
+      if(kind===6&&(q.length!==6||q[5]<0||q[5]>=(isCardGame(room.game)?4096:5*4096)))throw new Error();
       const next=changeRoom(room,cmd,{...user,bot:false});
       if(next===room)throw new Error();
       this.lastSeen.set(sender,nonce);
@@ -315,9 +316,9 @@ export class ClubNetwork {
       if(changed===r)return '';
       const nonce=randomId();
       const request=frame(cmd.type==='play'
-        ?[6,Number(id),nonce,cmd.started,cmd.ply,encodeMove(cmd.action!)]
+        ?[6,Number(id),nonce,cmd.started,cmd.ply,isCardGame(r.game)?cmd.action!.to:encodeMove(cmd.action!)]
         :[cmd.type==='join'?3:cmd.type==='spectate'?4:5,Number(id),nonce]);
-      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||room.state?.ply!==cmd.ply
+      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||(room.cards??room.state)?.ply!==cmd.ply
         : isMember(room,this.me.id)===(cmd.type!=='leave');
       return new Promise(resolve=>{
         let tries=0;

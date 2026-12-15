@@ -59,6 +59,7 @@ export interface OfficeLiveLinkOptions {
   sceneSignal(): void;
   newId: () => string;
   timers?: OfficeChatTimers;
+  activity?(id: string): string | undefined;
 }
 /**
  * 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다.
@@ -119,6 +120,7 @@ export class OfficeLiveLink {
     this.away = new OfficeAwaySpeech(this.timers);
     this.book = new OfficeChatBook({
       bridge: options.bridge, me: options.me, newId: options.newId, timers: this.timers,
+      activity: options.activity,
       onSay: (line) => { this.speaker = line.name; this.stage?.sayOf(line.userId, line.body); },
     });
     this.book.setOn(false);

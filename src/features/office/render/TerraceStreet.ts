@@ -5,11 +5,12 @@ import { buildOfficeFrames, officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from
 import type { OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeColor } from './officeColor.ts';
 import type { TerraceTone } from './terraceSky.js';
+import type { TerraceDeck } from './terraceDeck.ts';
 
 type Stepper = { x: number; z: number; moving: boolean };
 export type TerraceInput = Stepper & { gasAt: number; people?: readonly Stepper[]; fall?: {x:number;y:number;z:number;impact:number} | null };
 export const STREET_Y = -3.28;
-// 본사 3층 남쪽 테라스의 유리벽과 난간. 눈의 바닥 좌표와 거리 사물의 기준선을 맞춘다.
+// 원래 거리 모형의 유리벽과 난간. 실제 바닥의 범위는 꾸미기 배치에서 가져온다.
 export const TERRACE_WALL = 11;
 export const TERRACE_RAIL = 14;
 export const TERRACE_DEPTH = TERRACE_RAIL - TERRACE_WALL;
@@ -30,14 +31,27 @@ function surface(w: number, h: number) {
 type Print = { x: number; z: number; angle: number; at: number };
 type Trail = { x: number; z: number; side: number; distance: number };
 class SnowSteps {
-  private canvas = surface(34 * 32, TERRACE_DEPTH * 32);
-  readonly map = this.canvas.map;
+  private canvas = surface(1, 1);
+  private bounds: Pick<TerraceDeck, 'x0' | 'z0' | 'w' | 'd'> = {x0:0,z0:0,w:0,d:0};
+  private resolution = 32;
+  get map() { return this.canvas.map; }
+  setDeck(deck: TerraceDeck) {
+    const {x0, z0, w, d} = deck;
+    this.marks.length = 0;
+    this.trails.length = 0;
+    this.bounds = {x0, z0, w, d};
+    // 기본 배치의 해상도를 유지하되 최대 크기 테라스에서도 1M 픽셀을 넘기지 않는다.
+    this.resolution = Math.min(32, Math.floor(Math.sqrt(1048576 / (w * d))));
+    this.canvas.map.dispose();
+    this.canvas = surface(w * this.resolution, d * this.resolution);
+  }
   private marks: Print[] = [];
   private trails: (Trail | undefined)[] = [];
   private last = -1;
   private painted = -1;
   private track(p: Stepper, index: number, now: number): void {
-    if (p.z < TERRACE_WALL || p.z > TERRACE_RAIL || p.x < -13 || p.x > 21) {
+    const {x0,z0,w,d:depth} = this.bounds;
+    if (p.z < z0 || p.z > z0+depth || p.x < x0 || p.x > x0+w) {
       this.trails[index] = undefined;
       return;
     }
@@ -78,7 +92,9 @@ class SnowSteps {
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
     for (const p of this.marks) {
       ctx.save();
-      ctx.translate(Math.round((p.x + 13) * 32), Math.round((p.z - TERRACE_WALL) * 32));
+      const {x0,z0} = this.bounds, scale = this.resolution;
+      ctx.translate(Math.round((p.x - x0) * scale), Math.round((p.z - z0) * scale));
+      ctx.scale(scale / 32, scale / 32);
       ctx.rotate(p.angle);
       ctx.globalAlpha = Math.min(.93, (7 - (now - p.at)) / 4.5);
       // 흰 눈 가장자리와 눌린 밑창·뒤축을 서로 다른 값으로 기록한다.
@@ -112,6 +128,15 @@ class Pedestrian {
   readonly palette: number;
   startled = -100;
   laugh = false;
+  private left = -20;
+  private span = 48;
+  setDeck(deck: TerraceDeck) {
+    this.span = Math.max(deck.w + 14, 48);
+    this.left = deck.x0 + (deck.w - this.span) / 2;
+    const edge = this.side === 1 ? deck.z0 + deck.d : deck.z0;
+    this.sprite.position.x = this.left + this.span * this.i / 16 + (this.side < 0 ? 1.35 : .25);
+    this.sprite.position.z = edge + this.side * (this.i % 2 ? .77 : 1.19);
+  }
 
   constructor(readonly i: number, readonly side: number) {
     this.dir = i % 2 ? 1 : -1;
@@ -179,8 +204,8 @@ class Pedestrian {
       const step = dt * this.speed * (tone.wet ? 1.21 : tone.snow ? .82 : 1);
       this.phase += step;
       p.x += this.dir * step;
-      if (p.x > 28) p.x -= 48;
-      if (p.x < -20) p.x += 48;
+      if (p.x > this.left + this.span) p.x -= this.span;
+      if (p.x < this.left) p.x += this.span;
     }
     projected.copy(p).project(camera);
     const visible = Math.abs(projected.x) < 1.15 && projected.y < .015 && projected.y > -1.65;
@@ -215,6 +240,12 @@ export class TerraceStreet {
   private last = -1;
   private gasAt = -100;
   private walkers: Pedestrian[] = [];
+  private rail = TERRACE_RAIL;
+  setDeck(deck: TerraceDeck) {
+    this.rail = deck.z0 + deck.d;
+    this.steps.setDeck(deck);
+    for (const walker of this.walkers) walker.setDeck(deck);
+  }
   constructor() {
     this.shadow.rotation.x=-Math.PI/2;
     this.shadow.visible=false;
@@ -229,7 +260,7 @@ export class TerraceStreet {
   update(camera: PerspectiveCamera, tone: TerraceTone, now: number, input?: TerraceInput) {
     this.steps.update(now,tone.snow,input);
     const fall=input?.fall;
-    this.shadow.visible=!!fall&&fall.z>=TERRACE_RAIL;
+    this.shadow.visible=!!fall&&fall.z>=this.rail;
     if (fall) {
       const contact=Math.max(0,1-(fall.y-STREET_Y)/5);
       this.shadow.position.set(fall.x,STREET_Y+.025,fall.z);

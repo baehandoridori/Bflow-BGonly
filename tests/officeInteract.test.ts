@@ -273,7 +273,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   // opens, and after the check of the space, so a desk that is not drawn (seen from the terrace) is not clicked
   assert.match(stage, /if \(vent\) \{ this\.toggleVent\(vent\.id\); return; \}[\s\S]{0,1600}?if \(this\.scene && !this\.scene\.spaceShows\(point\.x, point\.z\)\) \{[\s\S]{0,600}?return;\r?\n\s*\}\r?\n\s*\/\/[^\n]*\r?\n\s*if \(this\.pressDesk\(point\)\) return;/);
   // …but its monitors come first of all: the eye meets them before the wall, the door or the floor seen past them
-  assert.match(stage, /if \(this\.onPlayPress\(event, point\)\) return;\r?\n\s*\/\/[^\n]*\r?\n\s*if \(!this\.open && this\.deskAimed\(point\)\?\.screen && this\.pressDesk\(point\)\) return;/);
+  const press = stage.slice(stage.indexOf('private readonly onPointerDown'), stage.indexOf('private readonly onPointerMove'));
+  assert.match(press, /if \(!editing && !this\.open && this\.onPlayPress\(event, point\)\) return;[\s\S]*?this\.gameTable\(point\)[\s\S]*?this\.lab\.hit\(point,editing\)[\s\S]*?if \(!this\.open && this\.deskAimed\(point\)\?\.screen && this\.pressDesk\(point\)\) return;/);
   // …and the walk itself goes to a cell of the space that is shown (a click on the sky does not walk indoors); with one space, to the point as before
   assert.match(stage, /const spot = this\.viewSpace === null \? point : officeNearestFreeShown\(this\.grid, this\.spaces, this\.viewSpace, point\.x, point\.z, OFFICE_CLICK_REACH\);\r?\n\s*if \(!spot\) return;\r?\n\s*if \(this\.seatId\) this\.standUp\(\);\r?\n\s*this\.walkTo\(spot\.x, spot\.z\);/);
   // what the mouse can aim at on a wall is only what is drawn: nothing hung in a space that is not shown
