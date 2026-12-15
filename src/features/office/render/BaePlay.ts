@@ -80,7 +80,9 @@ export class BaePlay {
   private send:(deed:Action)=>void;
   private wake:()=>void;
   private message:(s:string)=>void;
-  constructor(host:HTMLElement,me:string,wake:()=>void,message:(s:string)=>void,send:(deed:Action)=>void){
+  private visible:(x:number,z:number)=>boolean;
+  constructor(host:HTMLElement,me:string,wake:()=>void,message:(s:string)=>void,send:(deed:Action)=>void, visible:(x:number,z:number)=>boolean){
+    this.visible=visible;
     this.send=send;
     this.host=host;this.me=me;this.wake=wake;this.message=message;
     this.fx=document.createElement('canvas');this.fx.className='bae-fx';this.fx.setAttribute('aria-hidden','true');
@@ -137,11 +139,11 @@ export class BaePlay {
     return this.fading || !!this.gym||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
       this.puffing.length>0||this.trail.length>0||!!this.fly||this.jumping.size>0;
   }
-  spot(kind:string){return this.spots.find(x=>x.kind===kind)}
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
   }
   visit(spot:Spot,walk:(x:number,z:number)=>boolean){
+    if(!this.visible(spot.x,spot.z))return;
     this.stop();
     if(spot.kind==='siren'){this.ring();return}
     const dest=this.front(spot);
@@ -149,12 +151,12 @@ export class BaePlay {
     else this.message('가구 앞에 빈자리가 필요해요.');
   }
   nearest(p:Point){
-    return this.spots.filter(s=>s.kind!=='meetingtable'&&range(p,s)<=1.08).sort((a,b)=>range(p,a)-range(p,b))[0];
+    return this.spots.filter(s=>s.kind!=='meetingtable'&&range(p,s)<=1.08&&this.visible(s.x,s.z)).sort((a,b)=>range(p,a)-range(p,b))[0];
   }
   hit(point:Pick<OfficeAim,'x'|'z'|'ray'>,edit:boolean){
     const {ray}=point;
     return this.spots.find(s=>{
-      if((edit&&s.kind!=='siren')||s.kind==='meetingtable')return false;
+      if((edit&&s.kind!=='siren')||s.kind==='meetingtable'||!this.visible(s.x,s.z))return false;
       if(!ray||Math.abs(ray.dy)<.001)return range(point,s)<.04;
       const top=s.kind==='siren'?1.57:s.kind==='benchpress'?1.05:.82;
       for(let y=top;y>=0;y-=.08){
@@ -242,10 +244,10 @@ export class BaePlay {
     const dt=this.lastTime?Math.min(.25,this.now-this.lastTime):0;
     this.lastTime=this.now;
     this.who.clear();for(const p of people)this.who.set(p.u,p);
-    if(editing)this.stop();
+    if(editing || (this.gym && !this.visible(this.gym.x,this.gym.z)))this.stop();
     if(this.pending&&!w.moving&&!w.goal&&!w.path.length){
       const s=this.pending;this.pending=null;
-      if(range(w,s)<1.12)this.enter(w,s);
+      if(this.visible(s.x,s.z)&&range(w,s)<1.12)this.enter(w,s);
     }
     if(this.gym){
       this.charge+=dt;
@@ -341,7 +343,7 @@ export class BaePlay {
       }
     }
     for(const puff of this.puffing){
-      if((puff.at.z>=11)!==outside)continue;
+      if(!this.visible(puff.at.x,puff.at.z))continue;
       const t=(this.now-puff.start)/2.45;
       const origin=project(puff.at,1.04);
       for(let i=0;i<9;i++){
@@ -357,6 +359,7 @@ export class BaePlay {
     const tier=gymTier(this.run),rainbow=['#ff616f','#ffaa35','#ffea6c','#7cf9a3','#65d4ff','#9a87ff','#ff91ea'];
     if(tier>=2&&!this.reduced){
       for(const [i,t] of this.trail.entries()){
+        if(!this.visible(t.at.x,t.at.z))continue;
         const p=project(t.at),age=(this.now-t.start)/.34,a=1-age;
         const col=tier===4?rainbow[Math.floor(age*7)%7]:'#75cfff';
         if(tier>=3&&age>.18){
@@ -377,7 +380,7 @@ export class BaePlay {
       }
     }
     if(this.now-this.downSince<2)for(const id of this.resting){
-      const p=this.who.get(id);if(!p||(p.z>=11)!==outside)continue;
+      const p=this.who.get(id);if(!p||!this.visible(p.x,p.z))continue;
       const head=project(p,.9);
       for(let i=0;i<3;i++){
         const angle=(this.reduced?0:this.now*4)+i*2.094,x=head.x+Math.cos(angle)*size*.34,y=head.y+Math.sin(angle)*size*.1;

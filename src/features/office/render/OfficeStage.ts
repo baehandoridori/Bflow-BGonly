@@ -494,17 +494,18 @@ export class OfficeStage {
     return this.deco.getState().deco.layout.props.find(prop=>{
       if(prop.kind!=='gameboard')return false;
       const r=officePropRect(prop);if(!r)return false;
+      if(!this.scene?.spaceShows((r.x0+r.x1)/2,(r.z0+r.z1)/2))return false;
       if(!aim)return true;
       const ray=aim.ray;
       const t=ray&&Math.abs(ray.dy)>.0001?(.82-ray.oy)/ray.dy:0;
       const x=ray&&t>0?ray.ox+ray.dx*t:aim.x,z=ray&&t>0?ray.oz+ray.dz*t:aim.z;
-      return this.scene?.spaceShows(prop.x+1.5,prop.z+1.5)&&x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1;
+      return x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1;
     });
   }
   private clubSeat(prop?:OfficeProp){
     const seats=this.seats();
     const occupied=this.people?.seatsTaken();
-    return seats.filter(s=>(prop||Math.hypot(s.x-this.walker.x,s.z-this.walker.z)<1.45)&&!occupied?.has(s.id))
+    return seats.filter(s=>this.scene?.spaceShows(s.x,s.z)&&(prop||Math.hypot(s.x-this.walker.x,s.z-this.walker.z)<1.45)&&!occupied?.has(s.id))
       .filter(s=>prop?s.id.startsWith(prop.id+'#'):this.deco.getState().deco.layout.props.some(p=>p.kind==='gameboard'&&s.id.startsWith(p.id+'#')))
       .sort((a,b)=>Math.hypot(a.x-this.walker.x,a.z-this.walker.z)-Math.hypot(b.x-this.walker.x,b.z-this.walker.z))[0];
   }
@@ -839,7 +840,8 @@ export class OfficeStage {
     this.scene.setTurn(this.turn);
     this.seatLabels = new OfficeSeatLabels();
     if(this.options.terracePreview)this.motion=new BaeMotion(()=>this.stir());
-    if(this.options.terracePreview)this.lab=new BaePlay(this.host,this.myId,()=>this.wake(),s=>this.options.onNotice?.(s),d=>this.options.onDeed?.(d));
+    if(this.options.terracePreview)this.lab=new BaePlay(this.host,this.myId,()=>this.wake(),
+      s=>this.options.onNotice?.(s),d=>this.options.onDeed?.(d),(x,z)=>this.scene?.spaceShows(x,z)??false);
     this.walker = createOfficeWalker(this.options.enterAt ?? this.deco.getState().deco.layout.spawn);
     this.movers = [this.walker];
     this.people = new OfficePeople({
@@ -3386,7 +3388,7 @@ export class OfficeStage {
         if(this.seatId)this.standUp();this.dropKeys();
         this.lab.visit(hit,(x,z)=>this.walkTo(x,z));return;
       }
-      if(hit&&editing)this.sirenPress={x:event.clientX,y:event.clientY};
+      if(hit&&editing)this.sirenPress={x:event.clientX,y:event.clientY,sx:hit.x,sz:hit.z};
       if(!editing)this.lab.stop();
     }
     if (this.deco.getState().edit.on) {
@@ -3469,10 +3471,10 @@ export class OfficeStage {
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
-  private sirenPress:{x:number;y:number}|null=null;
+  private sirenPress:{x:number;y:number;sx:number;sz:number}|null=null;
   private readonly onPointerUp = (event:PointerEvent): void => {
     const tap=this.sirenPress;this.sirenPress=null;
-    if(tap&&Math.hypot(tap.x-event.clientX,tap.y-event.clientY)<5)this.lab?.ring();
+    if(tap&&this.scene?.spaceShows(tap.sx,tap.sz)&&Math.hypot(tap.x-event.clientX,tap.y-event.clientY)<5)this.lab?.ring();
     this.deco.pointerUp();
     this.syncEditCursor();
   };
