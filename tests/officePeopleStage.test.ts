@@ -376,7 +376,7 @@ test('the layout changes: a walker goes round what was put in the way, a sitter 
 
 // ─── what is said ───
 
-test('a bubble stands over the speaker for five seconds, a newer one takes its place; mine too, and it goes before the little ones', async () => {
+test('a bubble stands over the speaker for five seconds, a newer one stacks over it and each goes on its own time; mine too, and it goes before the little ones', async () => {
   const away: unknown[] = [], run = await start({ onSpeechAway: (...said) => away.push(said) });
   tell(run, here(['a', 'u2', still(5, 8)], ['b', 'u3', still(9, 8.5)]));
   rest(run);
@@ -387,9 +387,9 @@ test('a bubble stands over the speaker for five seconds, a newer one takes its p
   run.frames(60);
   assert.deepEqual([run.asks(), run.dev.stats().draws], [true, draws], 'time passes, and the office under it is not drawn again');
   run.stage.sayOf('u2', '두 번째'); run.stage.sayOf('u3', '네');
-  assert.deepEqual(says(), [['두 번째', true], ['네', true]]);
+  assert.deepEqual(says(), [['안녕하세요', true], ['두 번째', true], ['네', true]]);
   run.frames(OFFICE_SAY_SECONDS * 60 - 5);
-  assert.equal(says().length, 2);
+  assert.deepEqual(says().map(([text]) => text), ['두 번째', '네'], 'the first went on its own time');
   run.frames(10);
   assert.deepEqual(says(), []);
   assert.equal(run.asks(), false);
@@ -404,6 +404,35 @@ test('a bubble stands over the speaker for five seconds, a newer one takes its p
   run.stage.sayOf(ME, '앗'); run.frames(1);
   assert.deepEqual(up(), ['앗'], 'what I say takes its place');
   assert.deepEqual(away, []);
+});
+
+test('lines said one after another stack over the speaker — the newest by the head, three at most, none covering another — and each goes on its own time', async () => {
+  const run = await start();
+  run.page.letters = { w: 12, h: 20 };
+  tell(run, here(['a', 'u2', still(5, 8)]));
+  rest(run);
+  const boxes = () => run.texts('office-person-say').filter(({ shown }) => shown).map(({ text, at }) => {
+    const [, x, y] = /^translate\((-?\d+)px, (-?\d+)px\)/.exec(at)!.map(Number);
+    return { text, x, y, h: 20 };
+  }).sort((p, q) => q.y - p.y);
+  const up = () => boxes().map(({ text }) => text);
+  run.stage.sayOf('u2', '하나'); run.frames(1);
+  const [alone] = boxes();
+  run.frames(29); run.stage.sayOf('u2', '둘입니다'); run.frames(30); run.stage.sayOf('u2', '셋'); run.frames(1);
+  assert.deepEqual(up(), ['셋', '둘입니다', '하나'], 'from the head up');
+  const [c, b, a] = boxes();
+  assert.equal(c.y, alone.y, 'the newest stands where a single one stands (over the name)');
+  assert.deepEqual([b.y, a.y], [c.y - c.h - 4, c.y - c.h - 4 - b.h - 4], 'one over the other, the gap the bubbles keep');
+  assert.ok(a.x === b.x && b.x === c.x);
+  run.stage.sayOf('u2', '넷'); run.frames(1);
+  assert.deepEqual(up(), ['넷', '셋', '둘입니다'], 'a fourth takes the oldest away');
+  // '둘입니다' was said first of those three (32 frames ago): it goes first, and the rest settle down by the head
+  run.frames(OFFICE_SAY_SECONDS * 60 - 30);
+  assert.deepEqual(up(), ['넷', '셋']);
+  assert.equal(boxes()[0].y, alone.y);
+  run.frames(40);
+  assert.deepEqual(up(), []);
+  rest(run);
 });
 
 // ─── once-only things: a fart, a window ───

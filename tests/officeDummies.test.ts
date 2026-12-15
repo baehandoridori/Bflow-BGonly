@@ -193,7 +193,7 @@ test('나를 들어 던지기: 다가와 들고 걷다가 던진다. 둘레에�
   assert.ok(apart(last, at.stats().me) < 0.05, '일어난 자리는 남들도 안다');
 });
 
-test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 있다가 걸으면 빠져나온다 · 인사 · 방구 · 담배 · 말하기. 모두 이 화면에만', async () => {
+test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 있다가 Esc 로 내려온다(이동키로는 빠져나오지 않는다) · 인사 · 방구 · 담배 · 말하기. 모두 이 화면에만', async () => {
   const at = await office();
   at.connect(); at.dummies.setRoam(false); at.dummies.setCount(1); at.pass(0.5);
   at.dummies.order('hand');
@@ -206,8 +206,10 @@ test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 �
   assert.equal(at.stats().play.state, 'carried');
   at.dummies.order('hand');
   assert.equal(at.dummies.getState().note, OFFICE_DUMMY_NOTES.busy);
-  at.press('KeyD'); at.pass(6);
-  assert.deepEqual([at.stats().play.state, at.heard.some((event) => event.t === 'deed' && event.deed.k === 't')], ['none', false], '빠져나왔으면 던지지 않는다');
+  at.press('KeyD'); at.pass(0.5);
+  assert.equal(at.stats().play.state, 'carried', '이동키로는 빠져나오지 않는다');
+  at.press('Escape'); at.pass(6);
+  assert.deepEqual([at.stats().play.state, at.heard.some((event) => event.t === 'deed' && event.deed.k === 't')], ['none', false], '내려왔으면 던지지 않는다');
   const deeds = () => at.heard.flatMap((event) => (event.t === 'deed' && event.u === D1 ? [event.deed.k === 'k' ? `k${event.deed.t}` : event.deed.k] : []));
   at.heard.length = 0;
   for (const act of ['fart', 'smoke', 'say', 'hi'] as const) { at.dummies.order(act); at.pass(0.2); }
