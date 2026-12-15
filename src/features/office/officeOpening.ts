@@ -18,7 +18,7 @@ import type { OfficeThingKey } from '../../shared/officeDeed.ts';
 import type { OfficeLayout, OfficeMyDesk, OfficeSavedLayout } from '../../shared/officeLayout.ts';
 import { readOfficeSyncFile } from '../../shared/officeTogether.ts';
 import type {
-  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSticky, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave, OfficeTitle,
+  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSticky, OfficeStickyPlace, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../shared/officeTogether.ts';
 import { OfficeArtStore, officeArtLibraryFromSaved, officeArtLibraryToSaved } from './domain/officeArtStore.ts';
 import type { OfficeArtLibrary } from './domain/officeArtStore.ts';
@@ -50,9 +50,12 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
   officeLooseSet?: (of: OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
+  // 쪽지의 자리와 크기(v1.163.0). 없으면 자리 없이 붙이고, 옮기기 · 크기만 못 한다.
+  officeStickyAddAt?: (owner: string, id: string, text: string, color: string, place: OfficeStickyPlace, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
+  officeStickyMove?: (id: string, place: OfficeStickyPlace, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
 }
 /** 같이 있기의 다리 가운데 없어도 되는 것(뒤의 버전에서 더했다). */
-type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet';
+type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove';
 
 export interface OfficeOpening {
   bridge: OfficeBridge | null | undefined;
@@ -297,8 +300,10 @@ function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Om
 /** 맞추는 줄의 다리. screen 은 마지막 저장이 실패해 파일이 화면보다 옛것일 때 남길 화면의 값(아니면 null — 파일을 그대로 남긴다). */
 function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen: (what: Part) => OfficeSavedLayout | OfficeSavedArt | null): OfficeSceneBridge | null {
   if (!hasSync(bridge)) return null;
-  const { officeTitleSet, officeDoodleSave, officeStickyAdd, officeStickyRemove, officeLooseSet } = bridge;
+  const { officeTitleSet, officeDoodleSave, officeStickyAdd, officeStickyRemove, officeLooseSet, officeStickyAddAt, officeStickyMove } = bridge;
   return {
+    ...(officeStickyAddAt ? { addStickyAt: (owner, id, text, color, place) => officeStickyAddAt(owner, id, text, color, place, me) } : {}),
+    ...(officeStickyMove ? { moveSticky: (id, place) => officeStickyMove(id, place, me) } : {}),
     ...(officeTitleSet ? { saveTitle: (userId, title) => officeTitleSet(userId, title, me) } : {}),
     ...(officeDoodleSave ? { saveDoodle: (owner, expected, data) => officeDoodleSave(owner, expected, data, me) } : {}),
     ...(officeStickyAdd ? { addSticky: (owner, id, text, color) => officeStickyAdd(owner, id, text, color, me) } : {}),

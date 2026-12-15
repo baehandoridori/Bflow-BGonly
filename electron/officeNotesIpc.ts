@@ -6,7 +6,7 @@
 import { ipcMain } from 'electron';
 import { OFFICE_NOTES_RESPONSE_DISCARDED } from '../src/shared/officeNotes';
 import {
-  addOfficeNote, listOfficeNotes, moveOfficeNote, removeOfficeNote, setOfficeNotePinned, updateOfficeNote,
+  addOfficeNote, listOfficeNotes, moveOfficeNote, removeOfficeNote, resizeOfficeNote, setOfficeNotePinned, updateOfficeNote,
   type OfficeNotesStore,
 } from './officeNotesStore';
 
@@ -23,7 +23,7 @@ const SESSION_REQUIRED = '로그인 세션이 필요합니다. 다시 로그인�
 export function registerOfficeNotesIpc(deps: OfficeNotesIpcDependencies): void {
   const ipc = deps.ipc ?? ipcMain;
   const store = deps.store ?? {
-    list: listOfficeNotes, add: addOfficeNote, update: updateOfficeNote, move: moveOfficeNote, setPinned: setOfficeNotePinned, remove: removeOfficeNote,
+    list: listOfficeNotes, add: addOfficeNote, update: updateOfficeNote, move: moveOfficeNote, setPinned: setOfficeNotePinned, remove: removeOfficeNote, resize: resizeOfficeNote,
   };
   // 세션이 없을 때 메인의 원래 문구가 게시판에 새지 않게 맞춘다.
   function originOrThrow(): SessionOrigin {
@@ -82,6 +82,14 @@ export function registerOfficeNotesIpc(deps: OfficeNotesIpcDependencies): void {
     const origin = originOrThrow();
     checkRequestEpoch(requestEpoch, origin);
     const result = await store.setPinned(origin.userId, id, pinned);
+    notify();
+    current(origin);
+    return result;
+  });
+  ipc.handle('office-notes:resize', async (_event, id, size, requestEpoch) => {
+    const origin = originOrThrow();
+    checkRequestEpoch(requestEpoch, origin);
+    const result = await store.resize(origin.userId, id, size);
     notify();
     current(origin);
     return result;

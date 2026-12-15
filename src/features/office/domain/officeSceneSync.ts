@@ -28,7 +28,7 @@ import type { OfficeLayout, OfficeSavedLayout } from '../../../shared/officeLayo
 import { officeKoreanDay } from '../../../shared/officeLive.ts';
 import { OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, emptyOfficeSyncFile, officeMark } from '../../../shared/officeTogether.ts';
 import type {
-  OfficeAnswer, OfficeChatPage, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeSyncAnswer,
+  OfficeAnswer, OfficeChatPage, OfficeLooseRow, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSceneStatus, OfficeSticky, OfficeStickyPlace, OfficeSyncAnswer,
   OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../../shared/officeTogether.ts';
 import { createUuid } from '../../../utils/createUuid.ts';
@@ -52,6 +52,9 @@ export interface OfficeSceneBridge {
   saveDoodle?(owner: string, expected: number, data: string | null): Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   addSticky?(owner: string, id: string, text: string, color: string): Promise<OfficeAnswer<OfficeSticky>>;
   removeSticky?(id: string): Promise<OfficeAnswer<{ id: string }>>;
+  /** 쪽지의 자리와 크기(v1.163.0). 예전 실행 파일에는 없다. */
+  addStickyAt?(owner: string, id: string, text: string, color: string, place: OfficeStickyPlace): Promise<OfficeAnswer<OfficeSticky>>;
+  moveSticky?(id: string, place: OfficeStickyPlace): Promise<OfficeAnswer<OfficeSticky>>;
   setLoose?(of: OfficeThingKey, at: { x: number; z: number } | null): Promise<OfficeAnswer<{ ok: true }>>;
   /** 맞춤 표. 파일이 없거나 깨졌으면 null, **읽지 못했으면 던진다**(그때는 아무것도 보내지도 적지도 않는다). */
   readFile(): Promise<OfficeSyncFile | null>;
@@ -617,10 +620,25 @@ export class OfficeSceneSync {
     if (!save || !this.doodles || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
     return this.jot(() => save(owner, seen, null), ({ version, at }) => this.hangDoodle(owner, { version, by: this.me, at: at ?? '', pixels: null }));
   }
-  stick(owner: string, text: string, color: string): Promise<string> {
-    const add = this.bridge.addSticky, id = this.newId();
+  /**
+   * 쪽지 한 장을 붙인다. place 가 있으면 모니터 그림의 그 자리 · 그 크기로(v1.163.0). 서버에 그 함수가 아직 없으면(not-ready)
+   * 같은 번호로 자리 없이 붙인다 — 쪽지는 지금처럼 차례대로 놓인다.
+   */
+  stick(owner: string, text: string, color: string, place?: OfficeStickyPlace): Promise<string> {
+    const add = this.bridge.addSticky, at = this.bridge.addStickyAt, id = this.newId();
     if (!add || !this.stickies || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
-    return this.jot(() => add(owner, id, text, color), (paper) => this.paste(owner, [...(this.stickies?.get(owner) ?? []).filter((one) => one.id !== paper.id), paper]));
+    const save = place && at
+      ? async () => { const answer = await at(owner, id, text, color, place); return !answer.ok && answer.why === 'not-ready' ? add(owner, id, text, color) : answer; }
+      : () => add(owner, id, text, color);
+    return this.jot(save, (paper) => this.paste(owner, [...(this.stickies?.get(owner) ?? []).filter((one) => one.id !== paper.id), paper]));
+  }
+  /** 붙은 쪽지를 옮기거나 크기를 바꾼다(v1.163.0). 그사이 떨어졌으면 다시 읽는다. */
+  moveSticky(id: string, place: OfficeStickyPlace): Promise<string> {
+    const move = this.bridge.moveSticky;
+    if (!move || !this.stickies || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    return this.jot(() => move(id, place), (paper) => {
+      for (const [owner, papers] of this.stickies ?? []) if (papers.some((one) => one.id === paper.id)) this.paste(owner, papers.map((one) => (one.id === paper.id ? paper : one)));
+    });
   }
   unstick(id: string): Promise<string> {
     const remove = this.bridge.removeSticky;

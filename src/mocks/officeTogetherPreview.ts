@@ -12,10 +12,10 @@
  */
 import type { ElectronAPI } from '@/types';
 import {
-  OFFICE_ACCESS_CLOSED, OFFICE_STICKY, OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, officeMark, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync,
+  OFFICE_ACCESS_CLOSED, OFFICE_STICKY, OFFICE_TITLE_MAX, OFFICE_TITLE_TONES, officeMark, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeStickyPlace, readOfficeSync,
   readOfficeSyncFile, readOfficeTitles,
 } from '../shared/officeTogether.ts';
-import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
+import type { OfficeAccess, OfficeAccessAnswer, OfficeAnswer, OfficeSceneSave, OfficeStickyPlace, OfficeSyncHave, OfficeTitle, OfficeWhy } from '../shared/officeTogether.ts';
 import { OFFICE_DOODLE_CHARS, officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
@@ -51,7 +51,7 @@ export interface OfficeTogetherPreviewOptions {
 
 interface ChatRow { id: number; clientId: string; userId: string; name: string; body: string; at: string }
 interface PersonRow { deskVersion: number; desk: unknown; avatarVersion: number; avatar: unknown }
-interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string }
+interface StickyRow { id: string; desk: string; body: string; color: string; by: string; at: string; place?: OfficeStickyPlace }
 interface LooseRow { of: [owner: string, kind: string, x: number, z: number]; at: [x: number, z: number]; day: string }
 /** 서버의 표들을 글 하나로. nextChat 은 지운 줄의 번호를 다시 쓰지 않게 한다(표의 IDENTITY 와 같다). */
 interface Tables {
@@ -223,12 +223,32 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
     };
   }
   const freshSticky = (row: StickyRow) => Date.parse(row.at) > now() - OFFICE_STICKY.days * DAY;
-  const stickySent = ({ id, by, body, color, at }: StickyRow) => ({ id, by, text: body, color, at });
+  const stickySent = ({ id, by, body, color, at, place }: StickyRow) => (place ? { id, by, text: body, color, at, ...place } : { id, by, text: body, color, at });
+  /** 서버의 p_x · p_y · p_size 검사(숫자 · 0~1 · 0.6~2)와 반올림. */
+  const stickyPlace = (x: unknown, y: unknown, size: unknown) => readOfficeStickyPlace({ x, y, size });
+  /** 서버의 두 붙이기(인자 다섯 · 자리와 함께)는 자리만 다르다. */
+  function addSticky(tables: Tables, signal: (what: OfficeTogetherSignal) => void, me: string | null, desk: unknown, paper: unknown, body: unknown, color: unknown, place: OfficeStickyPlace | null | undefined) {
+    const caller = person(tables, me), id = uuid(paper), text = tidy(body);
+    if (typeof desk !== 'string' || !isUser(desk) || !canEnter(tables, desk)) return refuse('사무실에 들어올 수 있는 사람의 책상에만 붙일 수 있어요.');
+    if (!id || text === '' || [...text].length > OFFICE_STICKY.text) return refuse('쪽지는 80자까지 쓸 수 있어요.');
+    if (typeof color !== 'string' || !STICKY_COLORS.includes(color)) return refuse('쪽지의 색이 올바르지 않아요.');
+    if (place === null) return refuse('쪽지의 자리가 올바르지 않아요.');
+    const rows = tables.stickies ??= [], sent = rows.find((row) => row.id === id);
+    if (sent) return sent.by === caller ? stickySent(sent) : refuse('쪽지를 붙일 수 없어요.');
+    if (rows.some((row) => !freshSticky(row))) { tables.stickies = rows.filter(freshSticky); signal('scene'); } // 지난 것을 치우는 문장도 신호를 하나 낸다
+    const there = tables.stickies.filter((row) => row.desk === desk);
+    if (there.length >= OFFICE_STICKY.desk) return refuse('이 책상에는 쪽지를 6장까지 붙일 수 있어요.');
+    if (caller !== desk && there.filter((row) => row.by === caller).length >= OFFICE_STICKY.each) return refuse('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.');
+    const row: StickyRow = { id, desk, body: text, color, by: caller, at: new Date(now()).toISOString(), ...(place ? { place } : {}) };
+    tables.stickies.push(row);
+    signal('scene');
+    return stickySent(row);
+  }
   function stickiesPage(tables: Tables, people: readonly string[], have: Record<string, unknown>) {
     const desks: Record<string, StickyRow[]> = {};
     for (const row of tables.stickies ?? []) if (freshSticky(row)) (desks[row.desk] ??= []).push(row);
-    // 표식의 글자는 서버의 것(md5)과 다르다. 앱은 같은지만 본다.
-    const rows = ofPeople(desks, people).map(([id, papers]) => [id, officeMark(papers.map((paper) => paper.id)), papers] as const);
+    // 표식의 글자는 서버의 것(md5)과 다르다. 앱은 같은지만 본다. 자리 · 크기가 바뀌면 표식도 바뀐다(서버와 같다).
+    const rows = ofPeople(desks, people).map(([id, papers]) => [id, officeMark(papers.map(({ id: paper, place }) => (place ? `${paper}@${place.x},${place.y},${place.size}` : paper))), papers] as const);
     return { now: Object.fromEntries(rows.map(([id, mark]) => [id, mark])), changed: Object.fromEntries(rows.filter(([id, mark]) => have[id] !== mark).map(([id, , papers]) => [id, papers.map(stickySent)])) };
   }
   const looseToday = (tables: Tables) => (tables.loose ?? []).filter((row) => row.day === officeKoreanDay(now()));
@@ -364,20 +384,24 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       return { version: next.version, at: next.at };
     }),
 
-    stickyAdd: (me: string | null, desk: unknown, paper: unknown, body: unknown, color: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
-      const caller = person(tables, me), id = uuid(paper), text = tidy(body);
-      if (typeof desk !== 'string' || !isUser(desk) || !canEnter(tables, desk)) return refuse('사무실에 들어올 수 있는 사람의 책상에만 붙일 수 있어요.');
-      if (!id || text === '' || [...text].length > OFFICE_STICKY.text) return refuse('쪽지는 80자까지 쓸 수 있어요.');
-      if (typeof color !== 'string' || !STICKY_COLORS.includes(color)) return refuse('쪽지의 색이 올바르지 않아요.');
-      const rows = tables.stickies ??= [], sent = rows.find((row) => row.id === id);
-      if (sent) return sent.by === caller ? stickySent(sent) : refuse('쪽지를 붙일 수 없어요.');
-      if (rows.some((row) => !freshSticky(row))) { tables.stickies = rows.filter(freshSticky); signal('scene'); } // 지난 것을 치우는 문장도 신호를 하나 낸다
-      const there = tables.stickies.filter((row) => row.desk === desk);
-      if (there.length >= OFFICE_STICKY.desk) return refuse('이 책상에는 쪽지를 6장까지 붙일 수 있어요.');
-      if (caller !== desk && there.filter((row) => row.by === caller).length >= OFFICE_STICKY.each) return refuse('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.');
-      const row: StickyRow = { id, desk, body: text, color, by: caller, at: new Date(now()).toISOString() };
-      tables.stickies.push(row);
-      signal('scene');
+    stickyAdd: (me: string | null, desk: unknown, paper: unknown, body: unknown, color: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => (
+      addSticky(tables, signal, me, desk, paper, body, color, undefined)
+    )),
+
+    /** 자리 · 크기와 함께 붙인다(v1.163.0, 서버의 office_session_sticky_add_at). */
+    stickyAddAt: (me: string | null, desk: unknown, paper: unknown, body: unknown, color: unknown, x: unknown, y: unknown, size: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => (
+      addSticky(tables, signal, me, desk, paper, body, color, stickyPlace(x, y, size))
+    )),
+
+    /** 옮기기 · 크기(서버의 office_session_sticky_move). 받은 사람 · 붙인 사람 · 사무실의 주인. 같은 자리면 쓰지 않는다. 떨어진 것은 conflict. */
+    stickyMove: (me: string | null, paper: unknown, x: unknown, y: unknown, size: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
+      const caller = person(tables, me), id = uuid(paper), place = stickyPlace(x, y, size);
+      if (!id || !place) return refuse('쪽지의 자리가 올바르지 않아요.');
+      const row = (tables.stickies ?? []).find((one) => one.id === id && freshSticky(one));
+      if (!row) throw new Refusal('conflict', '그사이 쪽지가 떨어졌어요.');
+      if (![row.desk, row.by, owner].includes(caller)) return refuse('쪽지는 받은 사람과 붙인 사람만 옮길 수 있어요.');
+      const was = row.place;
+      if (!was || was.x !== place.x || was.y !== place.y || was.size !== place.size) { row.place = place; signal('scene'); }
       return stickySent(row);
     }),
 
@@ -579,7 +603,7 @@ const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어
 const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
-const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead'] as const;
+const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove'] as const;
 type ServerCall = (typeof CALLS)[number];
 const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead'];
 
@@ -598,7 +622,7 @@ export interface OfficeTogetherBridgeOptions {
 }
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
-  | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet'
+  | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove'
   | 'officeChatSend' | 'officeChatRead' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
 /**
@@ -810,6 +834,8 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
       (saved) => (isRecord(saved) && isInteger(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null)),
     officeStickyAdd: (owner, id, text, color, as) => through('stickyAdd', as, (me) => server.stickyAdd(me, owner, id, text, color), readOfficeSticky),
     officeStickyRemove: (id, as) => through('stickyRemove', as, (me) => server.stickyRemove(me, id), () => ({ id })),
+    officeStickyAddAt: (owner, id, text, color, place, as) => through('stickyAddAt', as, (me) => server.stickyAddAt(me, owner, id, text, color, place?.x, place?.y, place?.size), readOfficeSticky),
+    officeStickyMove: (id, place, as) => through('stickyMove', as, (me) => server.stickyMove(me, id, place?.x, place?.y, place?.size), readOfficeSticky),
     officeLooseSet: ([owner, kind, x, z], at, as) => through('looseSet', as, (me) => server.looseSet(me, owner, kind, x, z, at?.x ?? null, at?.z ?? null), () => ({ ok: true as const })),
     officeChatSend: (clientId, body, as) => through('chatSend', as, (me) => server.chatSend(me, clientId, body), readOfficeChatLine),
     officeChatRead: (after, as) => through('chatRead', as, (me) => server.chatRead(me, after), readOfficeChatPage),

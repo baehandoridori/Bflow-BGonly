@@ -613,6 +613,7 @@ export default function OfficeView() {
         list: () => api.officeNotesList(), add: (id, draft, x, y) => api.officeNotesAdd(id, draft, x, y),
         update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
         setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
+        resize: (id, size) => api.officeNotesResize(id, size),
         onChanged: (callback) => api.onOfficeNotesChanged(callback),
         // 메인의 세션이 다른 사람으로 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 그때부터 아무것도 보내지 않게 알린다.
         onSessionChanged: (callback) => api.onSessionChanged?.((payload) => {
@@ -985,7 +986,7 @@ export default function OfficeView() {
       )}
       {spot.panel}
       {open?.type === 'desk' && (
-        <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} />
+        <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} mine={spot.desk} />
       )}
       {/* 이 PC 의 사무실과 함께 보는 사무실이 다른데 어느 쪽이 맞는지 모를 때 주인에게 묻는다. 꾸미거나 무엇을 열어 보는 중에는 띄우지 않는다. */}
       {sync && together?.ask && !editing && open === null && problem === 'none' && (

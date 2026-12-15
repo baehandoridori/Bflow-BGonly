@@ -3,8 +3,8 @@
  * 아래쪽은 그 창(useOfficeSpot.tsx · ui/OfficeSpotPanel.tsx)의 셈이다: 무대에 줄 지도, 누가 지우고 떼는지, 못 본 쪽지, 그리던 낙서, 때를 적는 글.
  */
 import { officeKoreanDay } from '../../../shared/officeLive.ts';
-import { OFFICE_STICKY } from '../../../shared/officeTogether.ts';
-import type { OfficeSticky } from '../../../shared/officeTogether.ts';
+import { OFFICE_STICKY, OFFICE_STICKY_SIZE } from '../../../shared/officeTogether.ts';
+import type { OfficeSticky, OfficeStickyPlace } from '../../../shared/officeTogether.ts';
 import { officeDoodleBlank, officeDoodleCopy } from './officeDoodle.ts';
 import type { OfficeDoodle } from './officeDoodle.ts';
 import type { OfficePixels } from './officePixels.ts';
@@ -103,3 +103,59 @@ export function officeSpotTime(iso: string, now: number): string {
   if (day === officeKoreanDay(now - 86_400_000)) return `어제 ${clock}`;
   return `${Number(day.slice(5, 7))}월 ${Number(day.slice(8, 10))}일`;
 }
+
+// ─── 쪽지의 자리(v1.163.0) ───
+
+/** 크기 1 인 쪽지 한 변의 길이(모니터 그림의 가로에 대한 비). 정사각이다. 책상 창 · 내 자리 화면이 같이 쓴다(무대도 이 비를 쓰면 같은 모습이다). */
+export const OFFICE_STICKY_SIDE = 0.16;
+/** 모니터 그림의 가로 : 세로(낙서의 판 128 × 72). */
+const SCREEN_ASPECT = 16 / 9;
+/** 쪽지가 없을 때의 차례 자리 사이(무대의 쪽지 사이와 같은 비). */
+const STICKY_STEP = 0.175;
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const round = (value: number, places: number) => Math.round(value * 10 ** places) / 10 ** places;
+
+/** 쪽지 한 장의 반 변(그림의 가로 · 세로에 대한 비). */
+export function officeStickyHalf(size: number): { x: number; y: number } {
+  const x = (OFFICE_STICKY_SIDE * size) / 2;
+  return { x, y: x * SCREEN_ASPECT };
+}
+
+/** 쪽지가 그림 밖으로 나가지 않게 가운데를 안으로 당기고 크기를 한도 안으로 — 서버에 적히는 자리수로. */
+export function officeStickyFit(x: number, y: number, size: number): OfficeStickyPlace {
+  const s = round(clamp(Number.isFinite(size) ? size : 1, OFFICE_STICKY_SIZE.min, OFFICE_STICKY_SIZE.max), 2), half = officeStickyHalf(s);
+  return { x: round(clamp(Number.isFinite(x) ? x : 0.5, half.x, 1 - half.x), 3), y: round(clamp(Number.isFinite(y) ? y : 0.5, half.y, 1 - half.y), 3), size: s };
+}
+
+/**
+ * 화면에 놓는 자리(붙인 차례대로). 자리가 있는 것은 그 자리(안으로 당긴다), 없는 것(v1.162.0 이 붙인 것)은 무대처럼 위 가장자리에
+ * 차례대로 — placed 가 거짓이다.
+ */
+export function officeStickyPlaces(papers: readonly OfficeSticky[]): Array<OfficeStickyPlace & { paper: OfficeSticky; placed: boolean }> {
+  const n = papers.length, top = officeStickyHalf(1).y + 0.02;
+  return papers.map((paper, at) => {
+    const placed = typeof paper.x === 'number' && typeof paper.y === 'number';
+    const spot = placed ? officeStickyFit(paper.x!, paper.y!, paper.size ?? 1) : officeStickyFit(0.5 + (at - (n - 1) / 2) * STICKY_STEP, top, 1);
+    return { ...spot, paper, placed };
+  });
+}
+
+/** 새 쪽지(크기 1)를 놓을 빈 자리: 왼쪽 위부터 훑어 붙은 것과 겹치지 않는 첫 칸. 빈칸이 없으면 붙은 것들에서 가장 먼 칸. */
+export function officeStickyFree(places: readonly Pick<OfficeStickyPlace, 'x' | 'y'>[]): OfficeStickyPlace {
+  const near = officeStickyHalf(1);
+  let best = officeStickyFit(0.5, 0.5, 1), bestGap = -1;
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < 5; col += 1) {
+      const spot = officeStickyFit(0.12 + col * 0.19, 0.22 + row * 0.28, 1);
+      let gap = Infinity;
+      for (const one of places) gap = Math.min(gap, Math.max(Math.abs(one.x - spot.x) / (near.x * 2), Math.abs(one.y - spot.y) / (near.y * 2)));
+      if (gap >= 1) return spot;
+      if (gap > bestGap) { best = spot; bestGap = gap; }
+    }
+  }
+  return best;
+}
+
+/** 자리 둘이 같은가(서버에 적힌 자리수로). */
+export const officeStickySame = (a: OfficeStickyPlace, b: OfficeStickyPlace): boolean => a.x === b.x && a.y === b.y && a.size === b.size;

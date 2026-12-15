@@ -257,6 +257,33 @@ test('서버 통로: 낙서 · 쪽지 · 물건 — 서버 글의 이름과 인�
   assert.equal(server.calls.length, sent);
 });
 
+test('서버 통로: 쪽지의 자리(v1.163.0) — 서버 글의 이름과 인자 그대로 부르고, 자리가 틀리면 보내지 않으며, 그 함수가 없는 서버는 not-ready 다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const paper = { id: ID, by: 'alice', text: '여기', color: 'pink', at: '2026-12-17T03:00:00+00:00', x: 0.123, y: 0.9, size: 1.23 };
+  const server = fakeServer(() => ok(paper)), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), token = { p_session_token: tokenOf('alice') };
+  assert.deepEqual(await store.stickyAddAt('alice', 'bob', ID, ' 여기 ', 'pink', { x: 0.1234, y: 0.9, size: 1.234, extra: 1 }), { ok: true, value: paper });
+  assert.deepEqual(await store.stickyMove('alice', ID, { x: 0, y: 1, size: 2 }), { ok: true, value: paper });
+  assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args]), [
+    ['office_session_sticky_add_at', { ...token, p_user_id: 'bob', p_id: ID, p_body: '여기', p_color: 'pink', p_x: 0.123, p_y: 0.9, p_size: 1.23 }],
+    ['office_session_sticky_move', { ...token, p_id: ID, p_x: 0, p_y: 1, p_size: 2 }],
+  ]);
+  const sql = read('DEVLOG/migrations/2026-12-17-office-sticky-place.sql');
+  for (const { name, args } of server.calls) assert.deepEqual(Object.keys(args), new RegExp(`FUNCTION public\\.${name}\\(([^)]*)\\)`).exec(sql)?.[1].match(/p_\w+/g), name);
+  const sent = server.calls.length, places = [null, undefined, {}, { x: 0.5, y: 0.5 }, { x: 1.01, y: 0.5, size: 1 }, { x: 0.5, y: -0.1, size: 1 }, { x: 0.5, y: 0.5, size: 0.5 }, { x: 0.5, y: 0.5, size: 2.1 }, { x: '0.5', y: 0.5, size: 1 }, { x: Number.NaN, y: 0.5, size: 1 }];
+  const bad = [
+    ...places.map((place) => store.stickyAddAt('alice', 'bob', ID, '글', 'pink', place)), ...places.map((place) => store.stickyMove('alice', ID, place)),
+    store.stickyMove('alice', 'x', { x: 0.5, y: 0.5, size: 1 }), store.stickyAddAt('alice', 'bob', ID, ' ', 'pink', { x: 0.5, y: 0.5, size: 1 }),
+  ];
+  for (const [n, answer] of (await Promise.all(bad)).entries()) { assert.equal(answer.why, 'refused', `${n}`); assert.match(answer.message, /[가-힣]/, `${n}`); }
+  assert.equal(server.calls.length, sent, '틀린 것은 서버에 가지 않는다');
+  // 서버의 답: 떨어진 쪽지는 conflict · 거절은 refused · 그 함수가 없는 서버(적용 전)는 not-ready.
+  for (const [code, why] of [['PT409', 'conflict'], ['22023', 'refused'], ['PGRST202', 'not-ready'], ['42883', 'not-ready']] as const) {
+    server.answer = () => fail(code, '그사이 쪽지가 떨어졌어요.');
+    assert.equal((await store.stickyMove('alice', ID, { x: 0.5, y: 0.5, size: 1 })).why, why, code);
+    assert.equal((await store.stickyAddAt('alice', 'bob', ID, '글', 'pink', { x: 0.5, y: 0.5, size: 1 })).why, why, code);
+  }
+});
+
 test('서버 통로: 맞출 때 낙서의 번호 · 쪽지의 표식 · 물건의 물음은 그대로 가고, 모양이 어긋난 줄만 빠진다', async () => {
   const { createOfficeServerStore } = await openStore();
   const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), plain = { scene: 0, pending: [], arts: {}, people: {} };
@@ -306,11 +333,11 @@ const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, a
   app.call('office-doodle:save', 'bob', 0, null, as, 4), app.call('office-sticky:add', 'bob', ID, '글', 'pink', as, 4), app.call('office-sticky:remove', ID, as, 4), app.call('office-loose:set', ['bob', 'mug', 1, 2], null, as, 4),
 ];
 
-channelTest('채널: 열세 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 열다섯 개이고(v1.163.0 쪽지의 자리 둘 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
     'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
-    'office-sticky:add', 'office-sticky:remove', 'office-title:set',
+    'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);
   assert.deepEqual(first, { ok: true, value: view() });

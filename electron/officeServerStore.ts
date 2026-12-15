@@ -15,7 +15,7 @@ import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
   OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeStickyClean, officeTitleClean, readOfficeAccess, readOfficeChatLine,
-  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync, readOfficeTitles,
+  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeStickyPlace, readOfficeSync, readOfficeTitles,
   type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
   type OfficeSticky, type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
 } from '../src/shared/officeTogether';
@@ -61,6 +61,7 @@ export const OFFICE_SERVER_SAYS = {
   title: '칭호의 모양이 올바르지 않아요.',
   doodle: '저장할 낙서의 모양이 올바르지 않아요.',
   sticky: '쪽지는 80자까지 쓸 수 있어요.',
+  stickyPlace: '쪽지의 자리가 올바르지 않아요.',
   loose: '물건의 자리가 올바르지 않아요.',
 } as const;
 
@@ -170,6 +171,20 @@ export function createOfficeServerStore(
     stickyRemove(actorId: string, id: unknown): Promise<OfficeAnswer<{ id: string }>> {
       if (!isUuid(id)) return refused(OFFICE_SERVER_SAYS.request);
       return ask(actorId, 'person', 'office_session_sticky_remove', { p_id: id }, (data) => (isRecord(data) ? { id } : null));
+    },
+    /** 쪽지를 모니터 그림의 그 자리(place) · 그 크기로 붙인다(v1.163.0). 이 함수가 없는 서버면 not-ready — 화면이 옛 붙이기로 다시 보낸다. */
+    stickyAddAt(actorId: string, owner: unknown, id: unknown, text: unknown, color: unknown, place: unknown): Promise<OfficeAnswer<OfficeSticky>> {
+      const body = typeof text === 'string' ? officeStickyClean(text) : '';
+      if (!isPerson(owner) || !isUuid(id) || body === '' || typeof color !== 'string' || !/^[a-z]{1,16}$/.test(color)) return refused(OFFICE_SERVER_SAYS.sticky);
+      const at = readOfficeStickyPlace(place);
+      if (!at) return refused(OFFICE_SERVER_SAYS.stickyPlace);
+      return ask(actorId, 'person', 'office_session_sticky_add_at', { p_user_id: owner, p_id: id, p_body: body, p_color: color, p_x: at.x, p_y: at.y, p_size: at.size }, readOfficeSticky);
+    },
+    /** 붙은 쪽지를 옮기거나 크기를 바꾼다. 그사이 떨어졌으면 conflict. */
+    stickyMove(actorId: string, id: unknown, place: unknown): Promise<OfficeAnswer<OfficeSticky>> {
+      const at = readOfficeStickyPlace(place);
+      if (!isUuid(id) || !at) return refused(OFFICE_SERVER_SAYS.stickyPlace);
+      return ask(actorId, 'person', 'office_session_sticky_move', { p_id: id, p_x: at.x, p_y: at.y, p_size: at.size }, readOfficeSticky);
     },
     /** 책상 위 물건(of)이 나가 있는 바닥의 자리. null 이면 제자리로 돌아갔다. */
     looseSet(actorId: string, of: unknown, at: unknown): Promise<OfficeAnswer<{ ok: true }>> {
