@@ -9,8 +9,11 @@
 
 /* ── 왼쪽: 모니터 ── */
 .office-spot-screen { flex:none; display:flex; flex-direction:column; gap:10px; padding:14px; }
-.office-spot-face { width:fit-content; padding:4px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:var(--office-spot-dark); }
+/* 낙서는 흰 화면이다(빈 점 = 종이). 안쪽(.office-doodle-face)에 무엇을 얹으려면 position:absolute 로 — 내 자리 화면의 쪽지처럼. */
+.office-spot-face { width:fit-content; padding:4px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:var(--office-spot-paper); }
+.office-doodle-face { position:relative; background:var(--office-spot-paper); }
 .office-spot-picture { display:block; image-rendering:pixelated; }
+.office-spot-picture.is-small { image-rendering:auto; }
 .office-spot-under { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:28px; color:rgb(var(--color-text-secondary)); }
 
 /* ── 오른쪽: 쪽지와 물건 ── 높이는 왼쪽을 따르고, 넘치면 이 안에서 내린다. */
@@ -32,13 +35,13 @@
 .office-spot :is(.office-deco-btn, .office-spot-words):focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 [data-color-mode="light"] .office-spot :is(.office-deco-btn, .office-spot-words):focus-visible { outline-color:rgb(var(--color-accent)); }
 
-/* ── 그리는 동안 ── 그림판은 볼 때와 같은 자리에 있고, 도구가 오른쪽 칸에 선다. 바탕은 꺼진 모니터다(걸린 모습 그대로). */
+/* ── 그리는 동안 ── 그림판은 볼 때와 같은 자리에 있고, 도구가 오른쪽 칸에 선다. 바탕은 흰 화면이다(걸린 모습 그대로 — 지우개는 흰색으로 보인다). */
 .office-spot-draw { padding:14px; }
 .office-spot-draw[inert] { opacity:0.6; }
 .office-spot-draw .office-px { display:grid; grid-template-columns:auto 250px; grid-template-rows:repeat(6, auto) 1fr; align-items:start; gap:8px 14px; }
 .office-spot-draw .office-px > * { grid-column:2; min-width:0; }
 .office-spot-draw .office-px > .office-px-stage { grid-column:1; grid-row:1 / span 7; }
-.office-spot-draw .office-px-board { background-color:var(--office-spot-dark); background-image:none; }
+.office-spot-draw .office-px-board { background-color:var(--office-spot-paper); background-image:none; }
 
 /* ── '내 책상' 단추의 수와, 내 책상 패널 맨 위의 한 줄 ── */
 .office-spot-badge { display:inline-block; min-width:16px; box-sizing:border-box; margin-left:6px; padding:0 4px; border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));

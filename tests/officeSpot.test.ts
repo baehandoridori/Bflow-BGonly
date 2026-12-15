@@ -6,7 +6,8 @@ import { officeDoodleBlank } from '../src/features/office/domain/officeDoodle.ts
 import type { OfficeDoodle } from '../src/features/office/domain/officeDoodle.ts';
 import { fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import {
-  officeCanErase, officeCanUnstick, officeSpotDraft, officeSpotDrawn, officeSpotMap, officeSpotTime, officeStickFull, officeStickiesFresh, officeStickiesLatest,
+  officeCanErase, officeCanUnstick, officeDeskPaperPlace, officeSpotDraft, officeSpotDrawn, officeSpotMap, officeSpotTime, officeStickFull, officeStickiesFresh, officeStickiesLatest,
+  officeStickyFit,
 } from '../src/features/office/domain/officeSpot.ts';
 
 const art = (hex = '#ff0000') => { const px = officeDoodleBlank(); fillOfficeRect(px, hex, 2, 2, 5, 5); return px; };
@@ -18,15 +19,32 @@ test('무대에 줄 지도: 걸린 것이 있는 책상만 들고, 그대로인 
   assert.equal(officeSpotMap(new Map(), new Map(), null)?.size, 0, '기능은 있고 아직 아무것도 없다');
   const one = doodle(3), doodles = new Map([['u1', one], ['u3', doodle(2, 'u2', null)]]), stickies = new Map([['u1', [paper('a', 'u2'), paper('b', 'u3', undefined, 'blue')]], ['u4', []]]);
   const first = officeSpotMap(doodles, stickies, null)!;
-  assert.deepEqual([...first].map(([who, { doodle: hung, papers }]) => [who, hung?.key, papers]), [['u1', 'u1:3', ['pink', 'blue']]]);
+  assert.deepEqual([...first].map(([who, { doodle: hung, papers }]) => [who, hung?.key, papers]), [['u1', 'u1:3', [{ color: 'pink' }, { color: 'blue' }]]]);
   assert.equal(first.get('u1')!.doodle!.pixels, one.pixels, '그림은 그대로 넘긴다');
   assert.equal(officeSpotMap(new Map(doodles), new Map(stickies), first), first, '새 Map 이어도 든 것이 같으면 무대를 건드리지 않는다');
   const more = officeSpotMap(doodles, new Map([...stickies, ['u5', [paper('c', 'u1')]]]), first)!;
-  assert.deepEqual([more === first, more.get('u1') === first.get('u1'), more.get('u5')?.papers], [false, true, ['pink']]);
+  assert.deepEqual([more === first, more.get('u1') === first.get('u1'), more.get('u5')?.papers], [false, true, [{ color: 'pink' }]]);
   // 아직 저장되지 않은 내 그림: 번호가 같아도 다른 열쇠라 다시 그려진다
   const mine = officeSpotMap(new Map([['u1', doodle(3, 'u1', art('#00ff00'))]]), stickies, first)!;
   assert.equal(mine.get('u1')!.doodle!.key, 'u1:3+');
   assert.equal(officeSpotMap(new Map([['u1', doodle(4, 'u1', null)]]), null, first)!.size, 0, '지웠고 쪽지도 없으면 빠진다');
+});
+
+test('쪽지의 자리(v1.163.0): 있으면 무대로 옮기고, 자리 · 크기가 바뀌면 그 책상만 새것이다 · 어긋난 자리는 차례대로 선다', () => {
+  const placed = (x?: number, y?: number, size?: number): OfficeSticky => ({ ...paper('a', 'u2'), ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}), ...(size !== undefined ? { size } : {}) });
+  const first = officeSpotMap(null, new Map([['u1', [placed(0.25, 0.5, 1.5)]], ['u2', [paper('b', 'u1')]]]), null)!;
+  assert.deepEqual(first.get('u1')!.papers, [{ color: 'pink', x: 0.25, y: 0.5, size: 1.5 }]);
+  assert.deepEqual(first.get('u2')!.papers, [{ color: 'pink' }], '옛 앱이 붙인 것에는 칸이 없다');
+  const same = officeSpotMap(null, new Map([['u1', [placed(0.25, 0.5, 1.5)]], ['u2', [paper('b', 'u1')]]]), first)!;
+  assert.equal(same, first, '같은 자리면 무대를 건드리지 않는다');
+  const moved = officeSpotMap(null, new Map([['u1', [placed(0.3, 0.5, 1.5)]], ['u2', [paper('b', 'u1')]]]), first)!;
+  assert.deepEqual([moved === first, moved.get('u1') === first.get('u1'), moved.get('u2') === first.get('u2')], [false, false, true]);
+  // 무대가 읽는 자리: 둘 다 0~1 일 때만, 크기는 0.6~2 로 맞춘다(없으면 1). 그림 밖으로 나가지 않게 당기는 것은 책상 창 · 내 자리 화면과 같은 규칙(officeStickyFit)
+  assert.deepEqual([
+    officeDeskPaperPlace({ color: 'pink', x: 0, y: 1 }), officeDeskPaperPlace({ color: 'pink', x: 0.5, y: 0.5, size: 9 }), officeDeskPaperPlace({ color: 'pink', x: 0.5, y: 0.5, size: 0.1 }),
+    officeDeskPaperPlace({ color: 'pink', x: 0.5 }), officeDeskPaperPlace({ color: 'pink', x: -0.1, y: 0.5 }), officeDeskPaperPlace({ color: 'pink', x: Number.NaN, y: 0.5 }),
+  ], [officeStickyFit(0, 1, 1), { x: 0.5, y: 0.5, size: 2 }, { x: 0.5, y: 0.5, size: 0.6 }, null, null, null]);
+  assert.deepEqual(officeDeskPaperPlace({ color: 'pink', x: 0, y: 1 }), { x: 0.08, y: 0.858, size: 1 });
 });
 
 test('지우기는 자리 주인 · 그린 사람 · 사무실 주인, 떼기는 받은 사람 · 붙인 사람 · 사무실 주인만', () => {
@@ -59,7 +77,7 @@ test('그리던 낙서: 걸린 것의 사본 위에 그리고, 바꾼 점이 없
   assert.equal(officeSpotDrawn(draft), true);
   assert.deepEqual(hung.pixels!.data, before, '걸린 그림은 그대로다');
   const blank = officeSpotDraft(null);
-  assert.deepEqual([blank.base, blank.pixels.w, blank.pixels.h, officeSpotDrawn(blank)], [{ version: 0, pixels: null }, 128, 72, false]);
+  assert.deepEqual([blank.base, blank.pixels.w, blank.pixels.h, officeSpotDrawn(blank)], [{ version: 0, pixels: null }, 256, 144, false], '새 판은 또렷한 판(v1.163.0)');
   assert.equal(officeSpotDraft(doodle(8, 'u2', null)).base.version, 8, '지운 자리에 그려도 번호는 이어진다');
 });
 

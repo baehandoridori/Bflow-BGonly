@@ -119,7 +119,7 @@ const NOTICE_LOADING: OfficeNoticeState = { status: 'loading', notes: [], proble
 const noNotice = () => NOTICE_LOADING;
 // 아래 안내 줄: 지금 할 수 있는 것만, 한 줄로(창 너비 1000까지 오른쪽의 바로 여는 단추와 나란히 놓여도 잘리지 않는 길이 — 더 좁으면
 // 뒤에서부터 말줄임이라, 걷기와 달리기를 앞에 둔다). 방향키로도 걷지만 자리가 모자라 화면 읽기 글(무대의 aria-label)에만 적는다.
-// 방구(G)와 보드(1~4)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
+// 방구(G)와 보드(1~3)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
 const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이동 · Q · E로 돌려 보기';
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 말하기';
@@ -613,6 +613,7 @@ export default function OfficeView() {
         list: () => api.officeNotesList(), add: (id, draft, x, y) => api.officeNotesAdd(id, draft, x, y),
         update: (id, version, draft) => api.officeNotesUpdate(id, version, draft), move: (id, x, y) => api.officeNotesMove(id, x, y),
         setPinned: (id, pinned) => api.officeNotesSetPinned(id, pinned), remove: (id) => api.officeNotesDelete(id),
+        resize: (id, size) => api.officeNotesResize(id, size),
         onChanged: (callback) => api.onOfficeNotesChanged(callback),
         // 메인의 세션이 다른 사람으로 바뀌면(이 화면의 로그인 사용자보다 먼저 바뀐다) 그때부터 아무것도 보내지 않게 알린다.
         onSessionChanged: (callback) => api.onSessionChanged?.((payload) => {
@@ -830,7 +831,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 4로 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -871,7 +872,7 @@ export default function OfficeView() {
             </button>
           )}
         </div>
-        {/* 어디에 서 있든 바로 여는 단추(숫자키 1~4 와 같다). 꾸미는 동안에는 감춘다. */}
+        {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}
         {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}
         {quickShown && (
           <div className="office-toots">
@@ -985,7 +986,7 @@ export default function OfficeView() {
       )}
       {spot.panel}
       {open?.type === 'desk' && (
-        <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} />
+        <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} mine={spot.desk} />
       )}
       {/* 이 PC 의 사무실과 함께 보는 사무실이 다른데 어느 쪽이 맞는지 모를 때 주인에게 묻는다. 꾸미거나 무엇을 열어 보는 중에는 띄우지 않는다. */}
       {sync && together?.ask && !editing && open === null && problem === 'none' && (

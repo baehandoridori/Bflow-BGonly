@@ -23,7 +23,8 @@ export type TogetherStep =
   | { what: string; wait: number }
   | {
     what: string;
-    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'doodle_save' | 'sticky_add' | 'sticky_remove' | 'loose_set' | 'chat_send' | 'chat_read';
+    call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'doodle_save' | 'sticky_add' | 'sticky_remove' | 'loose_set' | 'chat_send' | 'chat_read'
+      | 'sticky_add_at' | 'sticky_move';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -141,6 +142,8 @@ export function deskFineCases(people: TogetherPeople): TogetherChapter[] {
 
 /** 한 글자로 채운 낙서(128×72점 16색의 글 13,308자). */
 export const togetherDoodle = (letter: string) => letter.repeat(13_308);
+/** 한 글자로 채운 또렷한 판(256×144점의 글 50,172자 — DEVLOG/migrations/2026-12-17-office-doodle-fine.sql). */
+export const togetherDoodleFine = (letter: string) => letter.repeat(50_172);
 
 /**
  * 책상에서 놀기(DEVLOG/migrations/2026-12-16-office-desk-fun.sql): 낙서 · 쪽지 · 나가 있는 물건. 앞 표와 따로, 빈 서버에서 첫 장부터 차례로 돈다.
@@ -248,6 +251,58 @@ export function deskFunCases(people: TogetherPeople): TogetherChapter[] {
       draw('빠진 사람의 모니터', 'alice', [bob.id, 8, A], { fails: NOT_THERE }), add('빠진 사람의 책상', 'alice', [bob.id, id[13], '어디', 'pink'], { fails: NO_DESK }), put('빠진 사람의 물건', 'alice', [bob.id, 'mug', 1, 2, 3, 4], { fails: NO_THING }),
       draw('빠진 사람은 그리지 못한다', 'bob', [alice.id, 0, A], { fails: DENIED }),
       go('sync', '빠진 사람의 낙서와 쪽지는 오지 않는다', 'alice', [all], { see: (a) => assert.deepEqual([Object.keys(a.doodles.now), Object.keys(a.stickies.now)], [[owner.id], [alice.id]]) }),
+    ],
+  }];
+}
+
+/**
+ * 쪽지의 자리(v1.163.0, DEVLOG/migrations/2026-12-17-office-sticky-place.sql)의 장. 책상에서 놀기 뒤에 아무것도 없는 서버에서 돈다.
+ * sticky_add_at 의 인자는 [누구의 책상, 번호, 글, 색, x, y, 크기], sticky_move 는 [번호, x, y, 크기] 이고 답은 쪽지 한 장(자리 포함)이다.
+ */
+export function stickyPlaceCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice, bob } = people, DAY = 86_400_000, id = Array.from({ length: 8 }, () => randomUUID()), kept: Record<string, any> = {};
+  type Call = Extract<TogetherStep, { call: string }>;
+  const go = (call: Call['call'], what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = {}): TogetherStep => ({ what, call, who, args: () => args, ...rest });
+  const at = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = { signals: ['scene'] }) => go('sticky_add_at', what, who, args, rest);
+  const move = (what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = { signals: ['scene'] }) => go('sticky_move', what, who, args, rest);
+  const placed = (x: number, y: number, size: number) => (a: any) => assert.deepEqual([a.x, a.y, a.size], [x, y, size]);
+  const PLACE = refused('쪽지의 자리가 올바르지 않아요.'), GONE: TogetherFail = { code: 'PT409', says: '그사이 쪽지가 떨어졌어요.' }, NOT_MOVER = refused('쪽지는 받은 사람과 붙인 사람만 옮길 수 있어요.');
+  const TWO = refused('한 책상에는 2장까지 붙일 수 있어요. 앞의 것을 떼고 붙여 주세요.');
+  return [{
+    title: '쪽지의 자리: 놓은 자리에 붙고 · 받은 사람 · 붙인 사람 · 사무실의 주인이 옮기고 크기를 바꾸며 · 자리가 바뀌면 그 책상의 표식이 바뀐다',
+    steps: [
+      go('scene_save', '배치를 올린다', 'owner', [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }], { signals: ['access'] }),
+      go('viewer_set', '앨리스를 고른다', 'owner', [alice.id, true], { signals: ['access'] }), go('viewer_set', '밥을 고른다', 'owner', [bob.id, true], { signals: ['access'] }),
+      at('놓은 자리에 붙는다(자리는 소수 셋째 · 크기는 둘째 자리까지)', 'alice', [bob.id, id[0], '여기', 'pink', 0.1234, 0.9, 1.234], {
+        signals: ['scene'], see: (a) => { const { at: when, ...rest } = a; assert.equal(typeof when, 'string'); assert.deepEqual(rest, { id: id[0], by: alice.id, text: '여기', color: 'pink', x: 0.123, y: 0.9, size: 1.23 }); },
+      }),
+      at('같은 번호로 다시: 이미 붙은 그 한 장(자리도 그대로)', 'alice', [bob.id, id[0], '여기', 'pink', 0.5, 0.5, 1], { see: placed(0.123, 0.9, 1.23) }),
+      ...([['오른쪽 밖', [1.01, 0.5, 1]], ['위쪽 밖', [0.5, -0.01, 1]], ['너무 작다', [0.5, 0.5, 0.59]], ['너무 크다', [0.5, 0.5, 2.01]], ['자리가 반쪽', [null, 0.5, 1]], ['크기가 없다', [0.5, 0.5, null]], ['숫자가 아니다', [Number.NaN, 0.5, 1]]] as [string, unknown[]][])
+        .map(([what, place]) => at(`붙일 자리: ${what}`, 'alice', [bob.id, id[1], '자리', 'pink', ...place], { fails: PLACE })),
+      at('글이 틀리면 글의 거절이 먼저다', 'alice', [bob.id, id[1], '', 'pink', 2, 2, 9], { fails: refused('쪽지는 80자까지 쓸 수 있어요.') }),
+      go('sticky_add', '옛 앱이 붙인 것에는 자리가 없다', 'alice', [owner.id, id[1], '옛 앱', 'blue'], { signals: ['scene'], see: (a) => assert.deepEqual(['x', 'y', 'size'].filter((key) => key in a), []) }),
+      at('둘째 장', 'alice', [bob.id, id[2], '둘', 'yellow', 0.9, 0.1, 0.6], { signals: ['scene'], see: placed(0.9, 0.1, 0.6) }),
+      at('남의 책상의 한도는 그대로', 'alice', [bob.id, id[3], '셋', 'yellow', 0.5, 0.5, 1], { fails: TWO }),
+      go('sync', '맞추기의 답에 자리가 실린다(옛 앱이 붙인 것은 없다)', 'alice', [{ stickies: {} }], {
+        see: (a) => {
+          kept.marks = a.stickies.now;
+          const where = (desk: string) => a.stickies.changed[desk].map((paper: any) => [paper.id, paper.x ?? null, paper.y ?? null, paper.size ?? null]);
+          assert.deepEqual([where(bob.id), where(owner.id)], [[[id[0], 0.123, 0.9, 1.23], [id[2], 0.9, 0.1, 0.6]], [[id[1], null, null, null]]]);
+        },
+      }),
+      move('받은 사람이 옮긴다', 'bob', [id[0], 0.5, 0.5, 1], { signals: ['scene'], see: (a) => { assert.equal(a.text, '여기'); placed(0.5, 0.5, 1)(a); } }),
+      move('같은 자리로 또: 신호 없음', 'bob', [id[0], 0.5, 0.5, 1], { see: placed(0.5, 0.5, 1) }),
+      { what: '자리가 바뀐 책상의 것만 온다', call: 'sync', who: 'alice', args: () => [{ stickies: kept.marks }], see: (a) => assert.deepEqual(Object.keys(a.stickies.changed), [bob.id]) },
+      move('붙인 사람이 크기를 바꾼다', 'alice', [id[0], 0.5, 0.5, 2], { signals: ['scene'], see: placed(0.5, 0.5, 2) }),
+      move('사무실의 주인이 옮긴다', 'owner', [id[2], 0.25, 0.75, 1.5], { signals: ['scene'], see: placed(0.25, 0.75, 1.5) }),
+      move('받은 사람도 붙인 사람도 아니면 못 옮긴다', 'bob', [id[1], 0.5, 0.5, 1], { fails: NOT_MOVER }),
+      move('옛 앱이 붙인 것에 받은 사람이 자리를 준다', 'owner', [id[1], 0.2, 0.3, 0.8], { signals: ['scene'], see: placed(0.2, 0.3, 0.8) }),
+      move('옮길 자리가 틀렸다', 'bob', [id[0], 0.5, 1.5, 1], { fails: PLACE }), move('번호가 없다', 'bob', [null, 0.5, 0.5, 1], { fails: PLACE }),
+      move('없는 쪽지', 'bob', [id[4], 0.5, 0.5, 1], { fails: GONE }),
+      move('틀린 토큰', 'stranger', [id[0], 0.5, 0.5, 1], { fails: { code: '42501', says: '' } }), move('명단 밖의 관리자', 'admin', [id[0], 0.5, 0.5, 1], { fails: DENIED }),
+      go('sticky_remove', '받은 사람이 뗀다', 'bob', [id[2]], { signals: ['scene'] }), move('뗀 쪽지는 옮기지 못한다', 'alice', [id[2], 0.5, 0.5, 1], { fails: GONE }),
+      { what: '열나흘', wait: 14 * DAY },
+      move('열나흘이 지난 것도 떨어진 것이다', 'bob', [id[0], 0.1, 0.1, 1], { fails: GONE }),
     ],
   }];
 }

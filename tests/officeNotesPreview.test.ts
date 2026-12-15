@@ -145,3 +145,21 @@ test('저장소가 깨졌거나 쓸 수 없어도 멈추지 않는다: 깨진 �
   await none.add(alice, uuid(1), draft(), 0.5, 0.5);
   assert.equal((await none.list())[0].title, '회식');
 });
+
+test('크기(v1.163.0): 붙인 사람만 · 0.6~2 · 버전은 그대로 · 같은 크기면 신호가 없다 · 고치기와 옮기기는 크기를 지우지 않는다', async () => {
+  const { store, hub } = fixture();
+  await store.add(alice, uuid(1), draft(), 0.5, 0.5);
+  const sent = hub.posted.length;
+  const sized = await store.resize(alice, uuid(1), 1.5);
+  assert.deepEqual([sized.size, sized.version], [1.5, 1]);
+  assert.equal(hub.posted.length, sent + 1);
+  await store.resize(alice, uuid(1), 1.5);
+  assert.equal(hub.posted.length, sent + 1, '같은 크기면 신호가 없다');
+  for (const [who, size, says] of [[bob, 1.2, OFFICE_NOTES_REFUSAL.resizeOthers], [admin, 1.2, OFFICE_NOTES_REFUSAL.resizeOthers], [alice, 0.59, OFFICE_NOTES_REFUSAL.request], [alice, 2.01, OFFICE_NOTES_REFUSAL.request], [alice, '1', OFFICE_NOTES_REFUSAL.request]] as const) {
+    await assert.rejects(store.resize(who, uuid(1), size), { message: says }, `${who.id} ${size}`);
+  }
+  await assert.rejects(store.resize(alice, uuid(9), 1.2), { message: OFFICE_NOTES_REFUSAL.gone });
+  const edited = await store.update(alice, uuid(1), 1, draft('바뀐 글'));
+  const moved = await store.move(bob, uuid(1), 0.2, 0.3);
+  assert.deepEqual([edited.size, moved.size], [1.5, 1.5]);
+});

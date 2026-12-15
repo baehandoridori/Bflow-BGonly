@@ -8,7 +8,7 @@ import test, { mock } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { OFFICE_ACCESS_CLOSED, OFFICE_OWNER_USER_ID } from '../src/shared/officeTogether.ts';
-import { togetherArt, togetherAvatar, togetherDeskArt, togetherDoodle, togetherLayout } from './fixtures/office/together-cases.ts';
+import { togetherArt, togetherAvatar, togetherDeskArt, togetherDoodle, togetherDoodleFine, togetherLayout } from './fixtures/office/together-cases.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const modules = new Map<string, Promise<any>>();
@@ -257,6 +257,58 @@ test('서버 통로: 낙서 · 쪽지 · 물건 — 서버 글의 이름과 인�
   assert.equal(server.calls.length, sent);
 });
 
+test('서버 통로: 낙서의 또렷한 판(v1.163.0) — 다섯 인자로 부르고, 그 함수가 아직 없는 서버면 옛 넷으로 한 번 더 · 모양이 어긋나면 보내지 않는다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), drawn = togetherDoodle('A'), fine = togetherDoodleFine('B'), token = { p_session_token: tokenOf('alice') };
+  assert.deepEqual(await store.doodleSave('alice', 'bob', 2, drawn, fine), { ok: true, value: good.office_session_doodle_save });
+  for (const none of [undefined, null]) await store.doodleSave('alice', 'bob', 2, drawn, none);
+  assert.deepEqual(server.calls.map(({ args }: any) => args), [{ ...token, p_user_id: 'bob', p_expected: 2, p_data: drawn, p_fine: fine }, ...[1, 2].map(() => ({ ...token, p_user_id: 'bob', p_expected: 2, p_data: drawn }))]);
+  const sql = read('DEVLOG/migrations/2026-12-17-office-doodle-fine.sql'), shapes = [...sql.matchAll(/FUNCTION public\.office_session_doodle_save\(([^)]*)\)/g)].map((match) => match[1].match(/p_\w+/g)!.join());
+  assert.deepEqual(shapes, [Object.keys(server.calls[1].args).join(), Object.keys(server.calls[0].args).join()], '서버 글의 두 모양 그대로');
+  // 운영 DB 에 새 글을 적용하기 전: 다섯 인자 함수가 없다(PGRST202) → 옛 넷으로 한 번 더(옛 앱처럼 걸리고, 또렷한 판은 다음에)
+  server.calls.length = 0;
+  server.answer = ({ args }: any) => ('p_fine' in args ? fail('PGRST202', 'Could not find the function') : undefined);
+  // 그때의 답에는 '또렷한 판 없이 걸림'(fine: false)을 싣는다 — 화면이 서버와 같게 data 만 쥔다
+  assert.deepEqual(await store.doodleSave('alice', 'bob', 2, drawn, fine), { ok: true, value: { ...good.office_session_doodle_save, fine: false } });
+  assert.deepEqual(server.calls.map(({ args }: any) => 'p_fine' in args), [true, false]);
+  // 충돌 · 거절은 다시 부르지 않는다
+  server.calls.length = 0;
+  server.answer = () => fail('PT409', '그사이 다른 사람이 먼저 그렸어요.');
+  assert.equal((await store.doodleSave('alice', 'bob', 2, drawn, fine)).ok, false);
+  assert.equal(server.calls.length, 1);
+  server.calls.length = 0;
+  const bad = await Promise.all([[null, fine], [drawn, 'AAAA'], [drawn, fine.slice(1)], [drawn, `${fine.slice(1)}\n`], [drawn, 7]].map(([data, sharp]) => store.doodleSave('alice', 'bob', 2, data, sharp)));
+  for (const [n, answer] of bad.entries()) assert.equal((answer as any).why, 'refused', `${n}`);
+  assert.equal(server.calls.length, 0);
+});
+
+test('서버 통로: 쪽지의 자리(v1.163.0) — 서버 글의 이름과 인자 그대로 부르고, 자리가 틀리면 보내지 않으며, 그 함수가 없는 서버는 not-ready 다', async () => {
+  const { createOfficeServerStore } = await openStore();
+  const paper = { id: ID, by: 'alice', text: '여기', color: 'pink', at: '2026-12-17T03:00:00+00:00', x: 0.123, y: 0.9, size: 1.23 };
+  const server = fakeServer(() => ok(paper)), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), token = { p_session_token: tokenOf('alice') };
+  assert.deepEqual(await store.stickyAddAt('alice', 'bob', ID, ' 여기 ', 'pink', { x: 0.1234, y: 0.9, size: 1.234, extra: 1 }), { ok: true, value: paper });
+  assert.deepEqual(await store.stickyMove('alice', ID, { x: 0, y: 1, size: 2 }), { ok: true, value: paper });
+  assert.deepEqual(server.calls.map(({ name, args }: any) => [name, args]), [
+    ['office_session_sticky_add_at', { ...token, p_user_id: 'bob', p_id: ID, p_body: '여기', p_color: 'pink', p_x: 0.123, p_y: 0.9, p_size: 1.23 }],
+    ['office_session_sticky_move', { ...token, p_id: ID, p_x: 0, p_y: 1, p_size: 2 }],
+  ]);
+  const sql = read('DEVLOG/migrations/2026-12-17-office-sticky-place.sql');
+  for (const { name, args } of server.calls) assert.deepEqual(Object.keys(args), new RegExp(`FUNCTION public\\.${name}\\(([^)]*)\\)`).exec(sql)?.[1].match(/p_\w+/g), name);
+  const sent = server.calls.length, places = [null, undefined, {}, { x: 0.5, y: 0.5 }, { x: 1.01, y: 0.5, size: 1 }, { x: 0.5, y: -0.1, size: 1 }, { x: 0.5, y: 0.5, size: 0.5 }, { x: 0.5, y: 0.5, size: 2.1 }, { x: '0.5', y: 0.5, size: 1 }, { x: Number.NaN, y: 0.5, size: 1 }];
+  const bad = [
+    ...places.map((place) => store.stickyAddAt('alice', 'bob', ID, '글', 'pink', place)), ...places.map((place) => store.stickyMove('alice', ID, place)),
+    store.stickyMove('alice', 'x', { x: 0.5, y: 0.5, size: 1 }), store.stickyAddAt('alice', 'bob', ID, ' ', 'pink', { x: 0.5, y: 0.5, size: 1 }),
+  ];
+  for (const [n, answer] of (await Promise.all(bad)).entries()) { assert.equal(answer.why, 'refused', `${n}`); assert.match(answer.message, /[가-힣]/, `${n}`); }
+  assert.equal(server.calls.length, sent, '틀린 것은 서버에 가지 않는다');
+  // 서버의 답: 떨어진 쪽지는 conflict · 거절은 refused · 그 함수가 없는 서버(적용 전)는 not-ready.
+  for (const [code, why] of [['PT409', 'conflict'], ['22023', 'refused'], ['PGRST202', 'not-ready'], ['42883', 'not-ready']] as const) {
+    server.answer = () => fail(code, '그사이 쪽지가 떨어졌어요.');
+    assert.equal((await store.stickyMove('alice', ID, { x: 0.5, y: 0.5, size: 1 })).why, why, code);
+    assert.equal((await store.stickyAddAt('alice', 'bob', ID, '글', 'pink', { x: 0.5, y: 0.5, size: 1 })).why, why, code);
+  }
+});
+
 test('서버 통로: 맞출 때 낙서의 번호 · 쪽지의 표식 · 물건의 물음은 그대로 가고, 모양이 어긋난 줄만 빠진다', async () => {
   const { createOfficeServerStore } = await openStore();
   const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: tokenOf }), plain = { scene: 0, pending: [], arts: {}, people: {} };
@@ -306,11 +358,11 @@ const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, a
   app.call('office-doodle:save', 'bob', 0, null, as, 4), app.call('office-sticky:add', 'bob', ID, '글', 'pink', as, 4), app.call('office-sticky:remove', ID, as, 4), app.call('office-loose:set', ['bob', 'mug', 1, 2], null, as, 4),
 ];
 
-channelTest('채널: 열세 개이고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 열다섯 개이고(v1.163.0 쪽지의 자리 둘 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
     'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
-    'office-sticky:add', 'office-sticky:remove', 'office-title:set',
+    'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);
   assert.deepEqual(first, { ok: true, value: view() });
@@ -837,6 +889,15 @@ channelTest('책상에서 놀기의 서버 글이 아직 없는 서버: 그 넷�
   assert.deepEqual([drawn.why, drawn.message, rest.every((answer) => answer.ok)], ['conflict', '그사이 다른 사람이 먼저 그렸어요.', true]);
 });
 
+channelTest('낙서의 또렷한 판(v1.163.0): 같은 통로의 epoch 뒤 자리로 와서 다섯 인자로 간다 · 그 자리가 없으면(옛 화면) 예전 그대로 넷이다', async () => {
+  const app = await open();
+  await app.get();
+  const drawn = togetherDoodle('A'), fine = togetherDoodleFine('B'), before = app.server.calls.length;
+  for (const answer of await Promise.all([app.call('office-doodle:save', 'bob', 0, drawn, 'alice', 4, fine), app.call('office-doodle:save', 'bob', 1, drawn, 'alice', 4)])) assert.equal(answer.ok, true);
+  assert.deepEqual(app.server.calls.slice(before).map(({ name, args }: any) => [name, args.p_data === drawn, args.p_fine ?? null]), [['office_session_doodle_save', true, fine], ['office_session_doodle_save', true, null]]);
+  assert.equal((await app.call('office-doodle:save', 'bob', 0, drawn, 'alice', 3, fine)).why, 'held', '지난 로그인의 것은 그대로 막힌다');
+});
+
 channelTest('개발 실행: 서버에 쓰는 열은 나가지 않는다(held) — 읽기는 되고 canSave 는 거짓이다', async () => {
   const app = await open({ packaged: false });
   assert.deepEqual(await app.get(), { ok: true, value: view({ canSave: false }) });
@@ -962,6 +1023,9 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     await api[name](...args);
     assert.deepEqual(invoked.at(-1), [...expected, 0], name);
   }
+  // 낙서의 또렷한 판은 같은 통로로, epoch 뒤에 싣는다(옛 앱의 메인은 그 자리를 읽지 않는다 — 넷으로 부른다)
+  await api.officeDoodleSaveFine('bob', 2, 'd', 'f', 'alice');
+  assert.deepEqual(invoked.at(-1), ['office-doodle:save', 'bob', 2, 'd', 'alice', 0, 'f']);
   api.officeLiveMove(move);
   assert.deepEqual(sent.at(-1), ['office-live:move', move, 0], '움직임은 답을 기다리지 않는다');
   api.officeLiveDeed(move);

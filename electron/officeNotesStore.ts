@@ -9,7 +9,7 @@
  */
 import { supabase } from './supabase';
 import {
-  OFFICE_NOTES_NOT_READY, OFFICE_NOTES_REFUSAL, isOfficeNoteColor, isOfficeNoteId, isOfficeNoteRow, officeNotePos, officeNoteTextProblem,
+  OFFICE_NOTES_NOT_READY, OFFICE_NOTES_REFUSAL, isOfficeNoteColor, isOfficeNoteId, isOfficeNoteRow, officeNotePos, officeNoteSizeOf, officeNoteTextProblem,
   sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
   type OfficeNoteRow,
 } from '../src/shared/officeNotes';
@@ -103,6 +103,17 @@ export function createOfficeNotesStore(
     if (error) fail(error);
     return row(data);
   }
+  /** 크기(0.6~2, v1.163.0). 붙인 사람만 — 서버가 정한다. */
+  async function resize(actorId: string, id: unknown, size: unknown): Promise<OfficeNoteRow> {
+    const note = noteId(id), scale = officeNoteSizeOf(size);
+    if (scale === null) throw new Error(OFFICE_NOTES_REFUSAL.request);
+    const token = session.tokenFor(actorId);
+    const { data, error } = await client.rpc('office_notes_session_resize', { p_session_token: token, p_id: note, p_size: scale });
+    // 크기 함수만 아직 없는 서버: 게시판 전체를 '적용 전'으로 돌리지 않는다(메모는 그대로 쓴다).
+    if (error && missingMigration(error)) throw new Error(OFFICE_NOTES_REFUSAL.resizeLater);
+    if (error) fail(error);
+    return row(data);
+  }
   async function remove(actorId: string, id: unknown): Promise<{ ok: boolean; deleted: boolean }> {
     const note = noteId(id);
     const token = session.tokenFor(actorId);
@@ -110,7 +121,7 @@ export function createOfficeNotesStore(
     if (error) fail(error);
     return { ok: true, deleted: (data as { deleted?: unknown } | null)?.deleted === true };
   }
-  return { list, add, update, move, setPinned, remove };
+  return { list, add, update, move, setPinned, remove, resize };
 }
 export type OfficeNotesStore = ReturnType<typeof createOfficeNotesStore>;
 
@@ -121,3 +132,4 @@ export const updateOfficeNote = persistence.update;
 export const moveOfficeNote = persistence.move;
 export const setOfficeNotePinned = persistence.setPinned;
 export const removeOfficeNote = persistence.remove;
+export const resizeOfficeNote = persistence.resize;

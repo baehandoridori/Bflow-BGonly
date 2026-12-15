@@ -16,7 +16,7 @@
  */
 import {
   OFFICE_NOTES_NOT_READY, OFFICE_NOTES_REFUSAL, OFFICE_NOTES_RESPONSE_DISCARDED, OFFICE_NOTES_MAX, isOfficeNoteColor, isOfficeNoteRow, officeNoteOrder,
-  officeNotePos, officeNoteTextProblem, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
+  officeNotePos, officeNoteSize, officeNoteSizeOf, officeNoteTextProblem, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
 } from '../../../shared/officeNotes.ts';
 import type { OfficeNoteDraft, OfficeNoteRow } from '../../../shared/officeNotes.ts';
 import { cleanIpcErrorMessage } from '../../../utils/ipcErrorMessage.ts';
@@ -28,6 +28,8 @@ export interface OfficeNotesBridge {
   move(id: string, x: number, y: number): Promise<OfficeNoteRow>;
   setPinned(id: string, pinned: boolean): Promise<OfficeNoteRow>;
   remove(id: string): Promise<{ ok: boolean; deleted: boolean }>;
+  /** 크기(v1.163.0). 옛 실행 파일에는 없다 — 없으면 크기를 바꾸는 손잡이를 보이지 않는다. */
+  resize?(id: string, size: number): Promise<OfficeNoteRow>;
   onChanged(callback: () => void): () => void;
   /** 메인의 로그인 세션 방송(그때의 사용자 id, 로그아웃이면 null — 같은 사람인 채로도 온다). 없으면 듣지 않는다. */
   onSessionChanged?(callback: (userId: string | null) => void): () => void;
@@ -337,6 +339,20 @@ export class OfficeNoticeBoard {
     return this.send(id, () => this.bridge.move(id, px, py),
       (row, last) => { if (last && isOfficeNoteRow(row) && this.find(id)) this.replace(id, row); },
       (last) => { const now = this.find(id); if (last && now) this.replace(id, { ...now, pos_x: before.pos_x, pos_y: before.pos_y }); });
+  }
+
+  /** 크기를 바꿀 수 있는 실행 파일인가(다리에 resize 가 있다). 누가 바꿀 수 있는지는 canEditOfficeNote(붙인 사람)와 같다. */
+  get canResize(): boolean { return typeof this.bridge.resize === 'function'; }
+
+  /** 메모지의 크기를 바꾼다(0.6~2, 붙인 사람만 — 서버가 가른다). 버전은 오르지 않는다. */
+  async resize(id: string, size: number): Promise<OfficeNoticeResult> {
+    const before = this.find(id), scale = officeNoteSizeOf(size), bridge = this.bridge;
+    if (!bridge.resize || !this.open() || !before || scale === null) return { ok: false, message: '' };
+    if (officeNoteSize(before) === scale) return { ok: true };
+    this.replace(id, { ...before, size: scale }, { message: '' });
+    return this.send(id, () => bridge.resize!(id, scale),
+      (row, last) => { if (last && isOfficeNoteRow(row) && this.find(id)) this.replace(id, row); },
+      (last) => { const now = this.find(id); if (last && now) this.replace(id, { ...now, size: before.size ?? null }); });
   }
 
   /** 고정하거나 푼다(관리자만 — 서버가 가른다). */

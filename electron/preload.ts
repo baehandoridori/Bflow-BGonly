@@ -541,6 +541,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeNotesUpdate: (id: string, expectedVersion: number, draft: unknown) => ipcRenderer.invoke('office-notes:update', id, expectedVersion, draft, canonicalSessionEpoch),
   officeNotesMove: (id: string, x: number, y: number) => ipcRenderer.invoke('office-notes:move', id, x, y, canonicalSessionEpoch),
   officeNotesSetPinned: (id: string, pinned: boolean) => ipcRenderer.invoke('office-notes:set-pinned', id, pinned, canonicalSessionEpoch),
+  officeNotesResize: (id: string, size: number) => ipcRenderer.invoke('office-notes:resize', id, size, canonicalSessionEpoch),
   officeNotesDelete: (id: string) => ipcRenderer.invoke('office-notes:delete', id, canonicalSessionEpoch),
   onOfficeNotesChanged: (callback: () => void) => {
     const listener = () => callback();
@@ -561,8 +562,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeMeSave: (part: 'desk' | 'avatar', value: unknown, as: string) => ipcRenderer.invoke('office-me:save', part, value, as, canonicalSessionEpoch),
   officeTitleSet: (userId: string, title: unknown, as: string) => ipcRenderer.invoke('office-title:set', userId, title, as, canonicalSessionEpoch),
   officeDoodleSave: (owner: string, expected: number, data: string | null, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch),
+  // 같은 길에 또렷한 판(fine)을 epoch 뒤에 더 싣는다(v1.163.0). 위의 것은 그 칸이 없다.
+  officeDoodleSaveFine: (owner: string, expected: number, data: string, fine: string, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch, fine),
   officeStickyAdd: (owner: string, id: string, text: string, color: string, as: string) => ipcRenderer.invoke('office-sticky:add', owner, id, text, color, as, canonicalSessionEpoch),
   officeStickyRemove: (id: string, as: string) => ipcRenderer.invoke('office-sticky:remove', id, as, canonicalSessionEpoch),
+  officeStickyAddAt: (owner: string, id: string, text: string, color: string, place: unknown, as: string) => ipcRenderer.invoke('office-sticky:add-at', owner, id, text, color, place, as, canonicalSessionEpoch),
+  officeStickyMove: (id: string, place: unknown, as: string) => ipcRenderer.invoke('office-sticky:move', id, place, as, canonicalSessionEpoch),
   officeLooseSet: (of: unknown, at: unknown, as: string) => ipcRenderer.invoke('office-loose:set', of, at, as, canonicalSessionEpoch),
   officeChatSend: (clientId: string, body: string, as: string) => ipcRenderer.invoke('office-chat:send', clientId, body, as, canonicalSessionEpoch),
   officeChatRead: (after: number, as: string) => ipcRenderer.invoke('office-chat:read', after, as, canonicalSessionEpoch),

@@ -13,7 +13,7 @@
 import { CanvasTexture, LinearFilter, LinearMipmapLinearFilter } from 'three';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import type { OfficeBoardKind } from '@/shared/officeBoards';
-import { OFFICE_NOTE_INK, OFFICE_NOTICE_CORK, officeNotePaper } from '@/shared/officeNotes';
+import { OFFICE_NOTE_INK, OFFICE_NOTICE_CORK, officeNotePaper, officeNoteSize } from '@/shared/officeNotes';
 import type { OfficeNoteRow } from '@/shared/officeNotes';
 import type { OfficeMonth } from '../domain/officeCalendar';
 import { OFFICE_WB_PAGE, OFFICE_WHITEBOARD_PAPER, officeInkOn } from '../domain/officeWhiteboard.ts';
@@ -142,9 +142,10 @@ function paintNotice(g: CanvasRenderingContext2D, w: number, h: number, notice: 
   if (notice.status === 'error') { paintNoticeSlip(g, w, h, '공지 게시판', '메모를 읽지 못했어요'); return; }
   if (notice.status === 'loading') { paintNoticeSlip(g, w, h, '공지 게시판', '메모를 읽는 중이에요'); return; }
   if (notice.notes.length === 0) { paintNoticeSlip(g, w, h, '공지 게시판', '눌러서 메모 붙이기'); return; }
-  const pw = Math.round(w * NOTE_W), ph = Math.round(h * NOTE_H), pad = Math.max(3, Math.round(pw * 0.09));
-  const titleSize = Math.max(9, Math.round(ph * 0.2)), bodySize = Math.max(8, Math.round(ph * 0.15));
   for (const note of notice.notes) {
+    // 메모지의 크기(v1.163.0, 없으면 1 — 그때는 예전과 같은 점이다).
+    const scale = officeNoteSize(note), pw = Math.round(w * NOTE_W * scale), ph = Math.round(h * NOTE_H * scale), pad = Math.max(3, Math.round(pw * 0.09));
+    const titleSize = Math.max(9, Math.round(ph * 0.2)), bodySize = Math.max(8, Math.round(ph * 0.15));
     // 메모지가 판 밖으로 나가지 않게 가운데 점을 안쪽으로 당긴다(패널과 같다).
     const cx = Math.min(w - pw / 2 - 2, Math.max(pw / 2 + 2, note.pos_x * w)), cy = Math.min(h - ph / 2 - 2, Math.max(ph / 2 + 2, note.pos_y * h));
     const x = Math.round(cx - pw / 2), y = Math.round(cy - ph / 2);

@@ -133,6 +133,7 @@ async function ipcFixture(options: { origin?: () => { userId: string; epoch: num
     update: async (userId: string, id: unknown, version: unknown) => { log.push(`update:${userId}:${String(version)}`); return row({ version: 2 }); },
     move: async (userId: string) => { log.push(`move:${userId}`); return row(); },
     setPinned: async (userId: string, _id: unknown, pinned: unknown) => { log.push(`pin:${userId}:${String(pinned)}`); return row({ pinned: true }); },
+    resize: async (userId: string, _id: unknown, size: unknown) => { log.push(`resize:${userId}:${String(size)}`); return row({ size: 1.5 }); },
     remove: async (userId: string) => { log.push(`remove:${userId}`); return { ok: true, deleted: true }; },
     ...options.store,
   };
@@ -146,18 +147,48 @@ async function ipcFixture(options: { origin?: () => { userId: string; epoch: num
   return { handlers, log, call, changed: () => changed };
 }
 
-test('IPC: 여섯 채널 — 누구인지는 메인의 세션이 정하고, 바꾸는 일은 끝난 뒤 한 번씩 알린다(읽기는 알리지 않는다)', async () => {
+test('IPC: 일곱 채널(v1.163.0 크기 포함) — 누구인지는 메인의 세션이 정하고, 바꾸는 일은 끝난 뒤 한 번씩 알린다(읽기는 알리지 않는다)', async () => {
   const { handlers, log, call, changed } = await ipcFixture();
-  assert.deepEqual([...handlers.keys()].sort(), ['office-notes:add', 'office-notes:delete', 'office-notes:list', 'office-notes:move', 'office-notes:set-pinned', 'office-notes:update']);
+  assert.deepEqual([...handlers.keys()].sort(), ['office-notes:add', 'office-notes:delete', 'office-notes:list', 'office-notes:move', 'office-notes:resize', 'office-notes:set-pinned', 'office-notes:update']);
   assert.deepEqual(await call('office-notes:list', 7), [row()]);
   assert.equal(changed(), 0);
   await call('office-notes:add', ID, { title: '메모', body: '', color: 'yellow' }, 0.5, 0.5, 7);
   await call('office-notes:update', ID, 1, { title: '메모', body: '', color: 'yellow' }, 7);
   await call('office-notes:move', ID, 0.1, 0.2, 7);
   await call('office-notes:set-pinned', ID, true, 7);
+  assert.deepEqual(await call('office-notes:resize', ID, 1.5, 7), row({ size: 1.5 }));
   assert.deepEqual(await call('office-notes:delete', ID, 7), { ok: true, deleted: true });
-  assert.deepEqual(log, ['list:alice', `add:alice:${ID}`, 'update:alice:1', 'move:alice', 'pin:alice:true', 'remove:alice']);
-  assert.equal(changed(), 5);
+  assert.deepEqual(log, ['list:alice', `add:alice:${ID}`, 'update:alice:1', 'move:alice', 'pin:alice:true', 'resize:alice:1.5', 'remove:alice']);
+  assert.equal(changed(), 6);
+  await assert.rejects(call('office-notes:resize', ID, 1.2, 6), /로그인 세션이 변경되었습니다/);
+  assert.equal(log.length, 7);
+});
+
+test('store: 크기 바꾸기(v1.163.0) — 세션 토큰과 0.6~2 로 당긴 크기만 보내고, 서버에 그 함수가 없으면 게시판을 닫지 않는 글로 답한다', async () => {
+  const { createOfficeNotesStore } = await load('electron/officeNotesStore.ts');
+  const calls: Call[] = [];
+  const store = createOfficeNotesStore({ rpc: async (name: string, args: Record<string, unknown>) => { calls.push({ name, args }); return { data: row({ size: args.p_size }), error: null }; } }, sessions);
+  assert.deepEqual(await store.resize('alice', ID, 1.456), row({ size: 1.46 }));
+  await store.resize('alice', ID, 9);
+  await store.resize('alice', ID, 0.1);
+  assert.deepEqual(calls, [
+    { name: 'office_notes_session_resize', args: { p_session_token: 'token-alice', p_id: ID, p_size: 1.46 } },
+    { name: 'office_notes_session_resize', args: { p_session_token: 'token-alice', p_id: ID, p_size: 2 } },
+    { name: 'office_notes_session_resize', args: { p_session_token: 'token-alice', p_id: ID, p_size: 0.6 } },
+  ]);
+  // 입력이 틀리면 토큰을 꺼내기 전에 끝난다.
+  let tried = 0;
+  const blind = createOfficeNotesStore({ rpc: async () => { tried += 1; return { data: null, error: null }; } }, noSession);
+  for (const size of ['1', Number.NaN, null, undefined]) await assert.rejects(blind.resize('alice', ID, size), (error: Error) => error.message === OFFICE_NOTES_REFUSAL.request);
+  await assert.rejects(blind.resize('alice', 'note-1', 1), (error: Error) => error.message === OFFICE_NOTES_REFUSAL.request);
+  assert.equal(tried, 0);
+  // 서버 적용 전: '서버 적용 전'(게시판 전체가 닫힌다)이 아니라 크기만 안 된다고 답한다.
+  for (const code of ['PGRST202', '42883']) {
+    const old = createOfficeNotesStore({ rpc: async () => ({ data: null, error: { code, message: 'Could not find the function public.office_notes_session_resize' } }) }, sessions);
+    await assert.rejects(old.resize('alice', ID, 1.2), (error: Error) => error.message === OFFICE_NOTES_REFUSAL.resizeLater);
+  }
+  const refused = createOfficeNotesStore({ rpc: async () => ({ data: null, error: { code: '22023', message: OFFICE_NOTES_REFUSAL.resizeOthers } }) }, sessions);
+  await assert.rejects(refused.resize('bob', ID, 1.2), (error: Error & { code?: string }) => error.message === OFFICE_NOTES_REFUSAL.resizeOthers && error.code === '22023');
 });
 
 test('IPC: 요청의 세션 번호가 지금과 다르면 서버에 가지 않는다. 세션이 없으면 다시 로그인하라고만 답한다', async () => {

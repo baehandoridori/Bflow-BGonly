@@ -2,14 +2,16 @@
  * 책상 하나에 걸린 것 — 모니터 낙서 · 쪽지 · 휴가 팻말 — 을 그 책상의 묶음 안에 짓는다. 책상 위의 소품(render/officeDeskItemMesh.ts)과 같은
  * 묶음이라, 책상을 돌려 놓았든 꾸미는 중에 끌든 함께 간다. 자리는 domain/officeFurniture.ts 의 officeScreenSpots · OFFICE_SCREEN_FACE_Z 로 잡는다.
  *
- * 앞뒤의 차례(템플릿 좌표 z, 큰 쪽이 앞): 화면의 앞면 −0.275 → 꺼진 화면의 판 −0.273 → 낙서 · 큰 팻말 −0.271 → 쪽지 −0.268 → 낙서 위의 작은 팻말 −0.262.
+ * 앞뒤의 차례(템플릿 좌표 z, 큰 쪽이 앞): 화면의 앞면 −0.275 → 흰 화면 · 꺼진 화면의 판 −0.273 → 낙서 · 큰 팻말 −0.271 → 쪽지 −0.268
+ * (자리가 있는 쪽지는 또렷한 층의 판으로 −0.269 부터 붙인 차례대로 0.001 씩 앞) → 낙서 위의 작은 팻말 −0.262.
  */
 import type { Group } from 'three';
 import { officeNotePaper } from '../../../shared/officeNotes.ts';
+import { officeDoodlePaper } from '../domain/officeDoodle.ts';
 import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../domain/officeFurniture.ts';
-import { createOfficePixels, fillOfficeRect, officeHexToRgb, officeShade } from '../domain/officePixels.ts';
+import { createOfficePixels, fillOfficeRect, officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
-import { OFFICE_SCREEN_DARK } from '../domain/officeSpot.ts';
+import { OFFICE_SCREEN_DARK, OFFICE_STICKY_SIDE, officeDeskPaperPlace } from '../domain/officeSpot.ts';
 import type { OfficeDeskTop } from './OfficeScene.ts';
 import type { OfficeFurnitureKit } from './officeFurnitureMesh.ts';
 
@@ -26,22 +28,38 @@ export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: Off
   const screens = officeScreenSpots(top.screens ?? 0), main = officeDoodleScreen(screens.length), face = main === null ? null : screens[main];
   const z = (ahead: number) => OFFICE_SCREEN_FACE_Z + ahead, mid = face ? face.y + face.h / 2 : 0;
   const { doodle } = top;
-  // 화면마다 테두리만 남기고 어두운 판으로 덮는다: 휴가면 모니터가 모두 꺼져 있고, 낙서가 걸린 화면은 낙서가 화면보다 조금 작아 켜진 화면이 둘레로 비친다.
-  for (const one of screens) if (top.sign || (doodle && one === face)) {
-    kit.box(parent, one.w - 0.04, one.h - 0.04, 0.002, one.x, one.y + 0.02, z(0.002), OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK, OFFICE_SCREEN_DARK);
+  const papers = (top.papers ?? []).slice(0, PAPERS), screenPaper = officeDoodlePaper(doodle);
+  // 화면마다 테두리만 남기고 판으로 덮는다: 휴가면 모니터가 모두 꺼져 있고(어두운 판), 낙서나 쪽지가 걸린 화면은 종이다(책상 창과 같다) — 흰 화면,
+  // 옛 앱이 그린 낙서면 그린 사람이 본 어두운 화면(낙서의 빈 점과 같은 색 — 낙서는 16:9 라 화면의 남는 자리가 이어진 종이로 보이고, 또렷한 층이
+  // 비켜 그리지 못하는 거의 옆에서 본 화면도 같은 색으로 보인다). 쪽지만 있는 화면은 휴가면 꺼진 그대로다. 둘 다 없는 화면은 예전 그대로다.
+  const paperShown = !!doodle || (papers.length > 0 && !top.sign);
+  for (const one of screens) if (top.sign || (paperShown && one === face)) {
+    const color = paperShown && one === face ? screenPaper : OFFICE_SCREEN_DARK;
+    kit.box(parent, one.w - 0.04, one.h - 0.04, 0.002, one.x, one.y + 0.02, z(0.002), color, color, color);
   }
 
-  if (doodle && face) {
-    const w = face.w - 0.06;
-    kit.picture(parent, `doodle:${doodle.key}`, () => lit(doodle.pixels), face.x, mid, z(0.004), w, w * 9 / 16);
-  }
+  // 낙서는 그 종이 안에 16:9 로 가득(가로나 세로 한쪽이 닿게) 선다.
+  const board = face && officeDoodleBoard(face);
+  if (doodle && face && board) kit.picture(parent, `doodle:${doodle.key}`, () => doodle.pixels, face.x, mid, z(0.004), board.w, board.h, screenPaper);
 
-  const papers = (top.papers ?? []).slice(0, PAPERS);
-  papers.forEach((color, at) => {
-    const paper = officeNotePaper(color), side = officeShade(paper, -0.18), x = (face?.x ?? 0) + (at - (papers.length - 1) / 2) * PAPER_STEP;
+  const lined = papers.filter((one) => !(board && officeDeskPaperPlace(one)));
+  let ahead = 0;
+  for (const one of papers) {
+    const paper = officeNotePaper(one.color), side = officeShade(paper, -0.18), place = board && officeDeskPaperPlace(one);
+    if (face && board && place) {
+      // 붙인 자리 그대로: x · y 는 낙서 자리(16:9) 안의 가운데, 크기는 그 폭의 비율(OFFICE_STICKY_SIDE — 책상 창 · 내 자리 화면과 같다). 낙서 자리
+      // 밖으로 나가지 않게 당기는 것은 officeDeskPaperPlace 가 이미 했다(그 셋과 같은 규칙). 뒤에 붙인 것이 앞이다.
+      // 낙서 위에 겹치므로 낙서와 같은 또렷한 층의 판이다(도트 세계의 상자면 낙서가 그 위로 줄무늬처럼 비친다). 휴가 팻말(0.013)보다는 뒤다.
+      const side2 = board.w * OFFICE_STICKY_SIDE * place.size;
+      const x = face.x - board.w / 2 + place.x * board.w, y = mid + board.h / 2 - place.y * board.h;
+      kit.picture(parent, `paper:${paper}`, () => paperPixels(paper, side), x, y, z(0.006 + ahead), side2, side2);
+      ahead += 0.001;
+      continue;
+    }
+    const x = (face?.x ?? 0) + (lined.indexOf(one) - (lined.length - 1) / 2) * PAPER_STEP;
     if (face) kit.box(parent, PAPER, PAPER, PAPER_THICK, x, face.y + face.h - 0.033, z(0.007), side, paper, side);
     else kit.box(parent, PAPER, PAPER_THICK, PAPER, x, BARE_Y, BARE_Z, paper, side, side);
-  });
+  }
 
   if (!top.sign) return;
   const sign = top.sign, hang = (x: number, y: number, at: number, w: number, h: number) =>
@@ -55,11 +73,18 @@ export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: Off
   else hang(face.x, mid, z(0.004), 0.5, 0.28);
 }
 
-/** 낙서의 빈 점을 꺼진 화면의 색으로 채운 사본(받은 그림은 그대로 둔다). */
-function lit(pixels: OfficePixels): OfficePixels {
-  const out: OfficePixels = { w: pixels.w, h: pixels.h, data: new Uint8ClampedArray(pixels.data) }, [r, g, b] = officeHexToRgb(OFFICE_SCREEN_DARK);
-  for (let at = 0; at < out.data.length; at += 4) if (out.data[at + 3] === 0) { out.data[at] = r; out.data[at + 1] = g; out.data[at + 2] = b; out.data[at + 3] = 255; }
-  return out;
+/** 낙서가 서는 자리(칸): 흰 화면(테두리 0.02 안쪽) 안에 16:9 로 가장 크게. 모니터 하나 · 둘이면 0.82 × 0.46, 셋이면 0.56 × 0.315. */
+export function officeDoodleBoard(face: { w: number; h: number }): { w: number; h: number } {
+  const w = Math.min(face.w - 0.04, (face.h - 0.04) * 16 / 9);
+  return { w, h: w * 9 / 16 };
+}
+
+/** 자리가 있는 쪽지 한 장의 그림(16점): 종이의 색에, 아래 두 줄만 그 그늘이다 — 흰 화면 위에서도 옅은 종이의 끝이 보이게. */
+function paperPixels(paper: string, side: string): OfficePixels {
+  const px = createOfficePixels(16, 16);
+  fillOfficeRect(px, paper, 0, 0, 16, 14);
+  fillOfficeRect(px, side, 0, 14, 16, 2);
+  return px;
 }
 
 let uiFont = '';

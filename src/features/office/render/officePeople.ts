@@ -13,6 +13,8 @@
  *   .office-bubble.office-person-say { width:max-content; max-width:240px; white-space:normal; overflow-wrap:anywhere; }
  *   .office-person-say > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:4; overflow:hidden; }
  * 말풍선은 '뿡~'의 것(.office-bubble)에 클래스 하나를 더한 것이다. 네 줄을 넘으면 … 으로 줄인다(그래서 글을 span 에 담는다).
+ * 한 사람이 이어 말하면 말 하나에 말풍선 하나씩, 가장 새 것이 머리 쪽에 오게 최근 OFFICE_SAY_LINES 개까지 위로 쌓는다(v1.163.0 — 겹치는 글을
+ * 쌓는 규칙 officeStackSpeeches 그대로다).
  * 자리는 여기서 transform 으로 옮긴다: left · top · transform 을 쓰는 규칙과 움직임(animation · transition)을 이 셋에 걸지 않는다.
  * 사람끼리 하는 일(들기 · 던지기 …)이 도는 동안에는 걷기 계산 위에 그 모습(OfficePose — poseOf)을 얹어 그린다. 이름 · 말풍선 · 문을 여는 자리도
  * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 quip 이다.
@@ -72,6 +74,11 @@ export interface OfficePeopleStep { moving: boolean; changed: boolean; seats: bo
 
 /** 말풍선이 떠 있는 시간(초). */
 export const OFFICE_SAY_SECONDS = 5;
+/**
+ * 한 사람의 머리 위에 함께 떠 있는 말(채팅)의 수(v1.163.0). 빠르게 이어 친 말이 앞의 것을 바로 지우지 않고 머리 위에 쌓인다 — 가장 새 말이 머리에
+ * 가장 가깝고, 앞의 말은 그 위로 올라간다. 말마다 제 시간(OFFICE_SAY_SECONDS)이 지나면 내려가고, 넘치면 가장 오래된 것부터 내려간다.
+ */
+export const OFFICE_SAY_LINES = 3;
 /** 짧은 말('뿡~')이 떠 있는 시간과, 들썩이는 시간(초). 나도 남도 같다. */
 export const OFFICE_QUIP_SECONDS = 1.4, OFFICE_HOP_SECONDS = 0.2;
 /** 들썩이는 높이(칸). left 는 남은 시간. */
@@ -144,7 +151,8 @@ export class OfficePeople {
   private links = new Map<string, Link>();
   private online: ReadonlySet<string> = new Set();
   private readonly stood = new Map<string, Stood>();
-  private readonly speeches = new Map<string, Speech>();
+  /** 사람마다 떠 있는 말풍선(오래된 것부터). 짧은 말은 혼자 뜬다 — 채팅이 떠 있으면 짧은 말은 뜨지 않고, 채팅이 오면 짧은 말은 내려간다. */
+  private readonly speeches = new Map<string, Speech[]>();
   private order = 0;
   /** 사람마다의 자리와, 그것을 센 가구 목록(같은 목록이면 다시 세지 않는다). */
   private own: ReadonlyMap<string, OfficeSeat> = new Map();
@@ -312,7 +320,7 @@ export class OfficePeople {
   }
 
   private hush(id: string): void {
-    this.speeches.get(id)?.el.remove();
+    for (const speech of this.speeches.get(id) ?? []) speech.el.remove();
     this.speeches.delete(id);
   }
 
@@ -346,11 +354,16 @@ export class OfficePeople {
   }
 
   /**
-   * 그 사람의 머리 위에 말풍선을 띄운다(5초 동안, 같은 사람이 또 말하면 바꿔 끼운다). 나도 된다. 그 사람이 지금 화면에 보이지 않으면
-   * (화면 밖 · 다른 공간 · 무대에 없음) 띄우지 않고 false.
+   * 그 사람의 머리 위에 말풍선을 띄운다(5초 동안). 나도 된다. 같은 사람이 또 말하면 앞의 말 아래(머리 쪽)에 더해 쌓이고, OFFICE_SAY_LINES 개를
+   * 넘으면 가장 오래된 것이 내려간다. 떠 있던 짧은 말은 내려간다. 그 사람이 지금 화면에 보이지 않으면(화면 밖 · 다른 공간 · 무대에 없음)
+   * 떠 있던 것도 내리고 띄우지 않고 false.
    */
   say(id: string, text: string): boolean {
-    this.hush(id);
+    const kept = this.speeches.get(id)?.filter((speech) => !speech.short) ?? [];
+    if (kept.length === 0 || !this.headOf(id, this.options.host.getBoundingClientRect())) { this.hush(id); return this.speak(id, text, false); }
+    for (const speech of this.speeches.get(id) ?? []) if (speech.short) speech.el.remove();
+    for (const speech of kept.splice(0, Math.max(0, kept.length - OFFICE_SAY_LINES + 1))) speech.el.remove();
+    this.speeches.set(id, kept);
     return this.speak(id, text, false);
   }
 
@@ -374,7 +387,8 @@ export class OfficePeople {
     line.textContent = text;
     el.appendChild(line);
     this.texts().says.appendChild(el);
-    this.speeches.set(id, { el, short, left: short ? OFFICE_QUIP_SECONDS : OFFICE_SAY_SECONDS, w: el.offsetWidth || 0, h: el.offsetHeight || 0, at: '' });
+    const speech = { el, short, left: short ? OFFICE_QUIP_SECONDS : OFFICE_SAY_SECONDS, w: el.offsetWidth || 0, h: el.offsetHeight || 0, at: '' };
+    this.speeches.set(id, [...this.speeches.get(id) ?? [], speech]);
     // 다음 장을 기다리면 무대의 왼쪽 위에 잠깐 비친다(창이 뒤에 있으면 장이 드물게 온다).
     this.layTags(0);
     return true;
@@ -384,11 +398,15 @@ export class OfficePeople {
   hushAll(): void { for (const id of [...this.speeches.keys()]) this.hush(id); }
 
   /** 그 사람이 한 말(채팅)의 말풍선이 떠 있는지. 짧은 말은 세지 않는다. */
-  speaking(id: string): boolean { return this.speeches.get(id)?.short === false; }
+  speaking(id: string): boolean { return !!this.speeches.get(id)?.some((speech) => !speech.short); }
 
   /** 이름과 말풍선을 이번 장의 카메라에 맞춰 놓는다. 말풍선이 하나라도 떠 있으면 true — 시간이 흘러야 내려간다. */
   layTags(dt: number): boolean {
-    for (const [id, speech] of this.speeches) { speech.left -= dt; if (speech.left <= 0) this.hush(id); }
+    // 말마다 제 시간이 지나면 내려간다(앞의 말이 먼저 내려가고, 남은 말은 머리 쪽으로 내려앉는다).
+    for (const [id, list] of [...this.speeches]) {
+      const kept = list.filter((speech) => { speech.left -= dt; if (speech.left > 0) return true; speech.el.remove(); return false; });
+      if (kept.length === 0) this.speeches.delete(id); else if (kept.length !== list.length) this.speeches.set(id, kept);
+    }
     if (this.stood.size === 0 && this.speeches.size === 0 && !this.mine) return false;
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
     const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person])), { me } = this.options.around(), { mine } = this;
@@ -440,12 +458,13 @@ export class OfficePeople {
     const piles = shown.some(({ name }) => name.mark);
     if (piles) officeStackSpeeches(shown).forEach((y, i) => { shown[i].y = y; });
     for (const { name, x, y } of shown) put(name, place(x, y));
-    const up = [...this.speeches].flatMap(([id, speech]) => {
+    // 한 사람의 말이 여럿이면 가장 새 말이 머리에 가장 가깝다: 같은 높이에서 먼저 놓인 것이 제자리를 지키므로 새 말부터 넘긴다.
+    const up = [...this.speeches].flatMap(([id, list]) => [...list].reverse().flatMap((speech) => {
       const head = heads.get(id), half = speech.w / 2 + GAP;
       if (!head) { put(speech, ''); return []; }
       const tag = shown.find((one) => one.id === id);
       return [{ speech, x: Math.max(half, Math.min(rect.width - half, head.x)), y: (tag ?? head).y - officeTagRoom(tag), w: speech.w, h: speech.h }];
-    });
+    }));
     officeStackSpeeches(up, piles ? shown : []).forEach((y, i) => put(up[i].speech, place(up[i].x, Math.max(y, up[i].h + GAP))));
     return this.speeches.size > 0;
   }

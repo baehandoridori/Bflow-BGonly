@@ -55,6 +55,12 @@ function fixture(options: { rows?: OfficeNoteRow[]; listError?: () => Error | nu
       Object.assign(at, draft, { version: at.version + 1 }); return { ...at };
     }),
     move: (id, x, y) => gate('move', () => { const at = server.find((row) => row.id === id); if (!at) throw new Error(OFFICE_NOTES_REFUSAL.gone); at.pos_x = x; at.pos_y = y; return { ...at }; }),
+    resize: (id, size) => gate('resize', () => {
+      const at = server.find((row) => row.id === id);
+      if (!at) throw new Error(OFFICE_NOTES_REFUSAL.gone);
+      if (at.created_by !== 'alice') throw new Error(OFFICE_NOTES_REFUSAL.resizeOthers);
+      at.size = size; return { ...at };
+    }),
     setPinned: (id, pinned) => gate('pin', () => { throw new Error(pinned ? OFFICE_NOTES_REFUSAL.pinAdmin : OFFICE_NOTES_REFUSAL.pinAdmin); }),
     remove: (id) => gate('remove', () => { const before = server.length; server = server.filter((row) => row.id !== id); return { ok: true, deleted: server.length < before }; }),
     onChanged: (callback) => { signal = callback; return () => { signal = null; }; },
@@ -448,4 +454,28 @@ test('새 메모지의 자리: 겹치지 않는 첫 칸부터, 가득 차면 가
   assert.ok(packed.x >= 0 && packed.x <= 1 && packed.y >= 0 && packed.y <= 1);
   const next = officeNoteSpot([...all, { pos_x: packed.x, pos_y: packed.y }]);
   assert.notDeepEqual(next, packed, '같은 자리에 쌓이지 않는다');
+});
+
+test('크기(v1.163.0): 바로 보이고 · 버전은 그대로 · 거절되면 그 메모의 크기만 되돌린다 · 같은 크기는 보내지 않는다 · 크기를 모르는 실행 파일은 못 바꾼다', async () => {
+  const f = fixture({ rows: [note(1, { created_by: 'alice', created_by_name: '앨리스' }), note(2)] });
+  f.board.start();
+  await settle();
+  assert.equal(f.board.canResize, true);
+  const sizeOf = (n: number) => f.board.getState().notes.find((row) => row.id === uuid(n))?.size ?? null;
+  const gate = f.hold('resize');
+  const sent = f.board.resize(uuid(1), 1.456);
+  assert.equal(sizeOf(1), 1.46, '바로 보인다(소수 둘째 자리까지)');
+  gate.resolve(undefined);
+  assert.deepEqual(await sent, { ok: true });
+  assert.deepEqual([sizeOf(1), f.server()[0].size, f.server()[0].version], [1.46, 1.46, 1]);
+  assert.deepEqual(await f.board.resize(uuid(1), 1.46), { ok: true });
+  assert.equal(count(f.calls, 'resize'), 1, '같은 크기면 보내지 않는다');
+  assert.deepEqual(await f.board.resize(uuid(1), 9), { ok: true }, '한도 밖은 한도로 당긴다');
+  assert.equal(sizeOf(1), 2);
+  const refused = await f.board.resize(uuid(2), 1.5);
+  assert.equal(refused.ok, false);
+  assert.equal(sizeOf(2), null, '남의 메모는 되돌아간다');
+  assert.deepEqual(await f.board.resize(uuid(9), 1.5), { ok: false, message: '' }, '없는 메모');
+  const bare = new OfficeNoticeBoard({ bridge: { list: async () => [], add: async () => note(1), update: async () => note(1), move: async () => note(1), setPinned: async () => note(1), remove: async () => ({ ok: true, deleted: true }), onChanged: () => () => undefined }, user: { id: 'alice', name: '앨리스' }, newId: () => uuid(1) });
+  assert.equal(bare.canResize, false);
 });

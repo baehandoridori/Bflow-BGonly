@@ -2,7 +2,8 @@
  * 메인 전용 — 사무실 '같이 있기'(2단계)의 서버 함수 여덟과 칭호(officeTitleSet), 책상에서 놀기 넷(낙서 · 쪽지 붙이기와 떼기 · 나가 있는 물건)을
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
- * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql), 주고받는 모양은 src/shared/officeTogether.ts 다.
+ * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql),
+ * 주고받는 모양은 src/shared/officeTogether.ts 다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
@@ -10,12 +11,12 @@
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
 import { supabase } from './supabase';
-import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
 import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
   OFFICE_OWNER_USER_ID, OFFICE_SCENE_FORMAT, OFFICE_SYNC_PENDING_MAX, OFFICE_TITLE_TONES, officeChatClean, officeStickyClean, officeTitleClean, readOfficeAccess, readOfficeChatLine,
-  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync, readOfficeTitles,
+  readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeStickyPlace, readOfficeSync, readOfficeTitles,
   type OfficeAccessAnswer, type OfficeAnswer, type OfficeChatLine, type OfficeChatPage, type OfficePersonDesk, type OfficeSceneSaved,
   type OfficeSticky, type OfficeSyncHave, type OfficeTitle, type OfficeWhy,
 } from '../src/shared/officeTogether';
@@ -61,6 +62,7 @@ export const OFFICE_SERVER_SAYS = {
   title: '칭호의 모양이 올바르지 않아요.',
   doodle: '저장할 낙서의 모양이 올바르지 않아요.',
   sticky: '쪽지는 80자까지 쓸 수 있어요.',
+  stickyPlace: '쪽지의 자리가 올바르지 않아요.',
   loose: '물건의 자리가 올바르지 않아요.',
 } as const;
 
@@ -155,11 +157,21 @@ export function createOfficeServerStore(
     },
 
     // 아래 넷은 남의 것에 쓰는 일이다(owner 는 그 책상의 주인). 누가 할 수 있는지는 서버가 정한다. 아직 없는 서버면 not-ready.
-    /** 모니터의 낙서를 건다(data). null 이면 지운다. expected 는 앱이 본 번호(없으면 0). */
-    doodleSave(actorId: string, owner: unknown, expected: unknown, data: unknown): Promise<OfficeAnswer<{ version: number; at: string | null }>> {
+    /**
+     * 모니터의 낙서를 건다(data). null 이면 지운다. expected 는 앱이 본 번호(없으면 0). fine 은 또렷한 판(v1.163.0, 없으면 undefined) — 있으면
+     * 다섯 인자의 함수로 함께 걸고, 그 함수가 아직 없는 서버(2026-12-17-office-doodle-fine.sql 앞)면 한 번만 넷 인자의 것으로 data 만 건다 —
+     * 그때의 답에는 `fine: false`(또렷한 판 없이 걸림)를 싣는다: 화면은 서버와 같게 data 만 쥔다(그린 사람만 또렷한 판을 쥐지 않게).
+     */
+    async doodleSave(actorId: string, owner: unknown, expected: unknown, data: unknown, fine?: unknown): Promise<OfficeAnswer<{ version: number; at: string | null; fine?: false }>> {
       if (!isPerson(owner) || !isCount(expected) || expected > INT_MAX || !(data === null || isOfficeDoodle(data))) return refused(OFFICE_SERVER_SAYS.doodle);
-      return ask(actorId, 'person', 'office_session_doodle_save', { p_user_id: owner, p_expected: expected, p_data: data },
-        (saved) => (isRecord(saved) && isCount(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null));
+      if (!(fine === undefined || fine === null || (data !== null && isOfficeDoodleFine(fine)))) return refused(OFFICE_SERVER_SAYS.doodle);
+      const read = (saved: unknown) => (isRecord(saved) && isCount(saved.version) ? { version: saved.version, at: typeof saved.at === 'string' ? saved.at : null } : null);
+      const args = { p_user_id: owner, p_expected: expected, p_data: data };
+      if (typeof fine !== 'string') return ask(actorId, 'person', 'office_session_doodle_save', args, read);
+      const answer = await ask(actorId, 'person', 'office_session_doodle_save', { ...args, p_fine: fine }, read);
+      if (!(isOfficeNo(answer) && answer.why === 'not-ready')) return answer;
+      const plain = await ask(actorId, 'person', 'office_session_doodle_save', args, read);
+      return plain.ok ? { ok: true, value: { ...plain.value, fine: false } } : plain;
     },
     /** 쪽지 한 장을 붙인다. id 는 앱이 만든 번호다 — 같은 번호로 다시 보내도 한 장이다. */
     stickyAdd(actorId: string, owner: unknown, id: unknown, text: unknown, color: unknown): Promise<OfficeAnswer<OfficeSticky>> {
@@ -170,6 +182,20 @@ export function createOfficeServerStore(
     stickyRemove(actorId: string, id: unknown): Promise<OfficeAnswer<{ id: string }>> {
       if (!isUuid(id)) return refused(OFFICE_SERVER_SAYS.request);
       return ask(actorId, 'person', 'office_session_sticky_remove', { p_id: id }, (data) => (isRecord(data) ? { id } : null));
+    },
+    /** 쪽지를 모니터 그림의 그 자리(place) · 그 크기로 붙인다(v1.163.0). 이 함수가 없는 서버면 not-ready — 화면이 옛 붙이기로 다시 보낸다. */
+    stickyAddAt(actorId: string, owner: unknown, id: unknown, text: unknown, color: unknown, place: unknown): Promise<OfficeAnswer<OfficeSticky>> {
+      const body = typeof text === 'string' ? officeStickyClean(text) : '';
+      if (!isPerson(owner) || !isUuid(id) || body === '' || typeof color !== 'string' || !/^[a-z]{1,16}$/.test(color)) return refused(OFFICE_SERVER_SAYS.sticky);
+      const at = readOfficeStickyPlace(place);
+      if (!at) return refused(OFFICE_SERVER_SAYS.stickyPlace);
+      return ask(actorId, 'person', 'office_session_sticky_add_at', { p_user_id: owner, p_id: id, p_body: body, p_color: color, p_x: at.x, p_y: at.y, p_size: at.size }, readOfficeSticky);
+    },
+    /** 붙은 쪽지를 옮기거나 크기를 바꾼다. 그사이 떨어졌으면 conflict. */
+    stickyMove(actorId: string, id: unknown, place: unknown): Promise<OfficeAnswer<OfficeSticky>> {
+      const at = readOfficeStickyPlace(place);
+      if (!isUuid(id) || !at) return refused(OFFICE_SERVER_SAYS.stickyPlace);
+      return ask(actorId, 'person', 'office_session_sticky_move', { p_id: id, p_x: at.x, p_y: at.y, p_size: at.size }, readOfficeSticky);
     },
     /** 책상 위 물건(of)이 나가 있는 바닥의 자리. null 이면 제자리로 돌아갔다. */
     looseSet(actorId: string, of: unknown, at: unknown): Promise<OfficeAnswer<{ ok: true }>> {

@@ -13,14 +13,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import {
-  OFFICE_NOTE_BODY_MAX, OFFICE_NOTE_COLORS, OFFICE_NOTE_COLOR_NAMES, OFFICE_NOTE_INK, OFFICE_NOTE_TITLE_MAX, OFFICE_NOTES_MAX, OFFICE_NOTES_REFUSAL, OFFICE_NOTICE_CORK, canDeleteOfficeNote,
-  canEditOfficeNote, canMoveOfficeNote, canPinOfficeNote, officeNoteCharCount, officeNotePaper, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
+  OFFICE_NOTE_BODY_MAX, OFFICE_NOTE_COLORS, OFFICE_NOTE_COLOR_NAMES, OFFICE_NOTE_INK, OFFICE_NOTE_SIZE, OFFICE_NOTE_TITLE_MAX, OFFICE_NOTES_MAX, OFFICE_NOTES_REFUSAL, OFFICE_NOTICE_CORK, canDeleteOfficeNote,
+  canEditOfficeNote, canMoveOfficeNote, canPinOfficeNote, officeNoteCharCount, officeNotePaper, officeNoteSize, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
 } from '@/shared/officeNotes';
 import type { OfficeNoteColor, OfficeNoteDraft, OfficeNoteRow } from '@/shared/officeNotes';
 import { officeNoteSpot } from '../domain/officeNoticeBoard';
 import type { OfficeNoticeBoard } from '../domain/officeNoticeBoard';
 import type { OfficeScreenRect } from '../render/OfficeStage';
 import { OfficeBoardPanel } from './OfficeBoardPanel';
+import './office-sticky.css';
 
 /** 게시판 위의 메모지 한 장의 크기(px)와, 판의 가장자리에서 띄우는 틈. */
 const NOTE_W = 132, NOTE_H = 112, EDGE = 4;
@@ -47,14 +48,27 @@ function noteLabel(note: OfficeNoteRow, fresh: boolean): string {
   return `${fresh ? '새 메모. ' : ''}${note.pinned ? '고정된 메모. ' : ''}${head} — ${note.created_by_name}`;
 }
 
-/** 메모지의 왼쪽 위 자리(판 안으로 당긴다). 벽의 판(render/officeBoardPaint.ts)과 같은 규칙이다. */
-function noteStyle(x: number, y: number, color: string): CSSProperties {
+/**
+ * 메모지의 왼쪽 위 자리(판 안으로 당긴다). 벽의 판(render/officeBoardPaint.ts)과 같은 규칙이다.
+ * size 는 크기 배율(v1.163.0) — 1 이면 예전과 글자 하나 다르지 않다. 1 이 아니면 글자도 그만큼 키운다(.is-sized, office-sticky.css).
+ */
+function noteStyle(x: number, y: number, color: string, size = 1): CSSProperties {
+  const w = Math.round(NOTE_W * size), h = Math.round(NOTE_H * size);
   return {
-    left: `clamp(${EDGE}px, calc(${x * 100}% - ${NOTE_W / 2}px), calc(100% - ${NOTE_W + EDGE}px))`,
-    top: `clamp(${EDGE}px, calc(${y * 100}% - ${NOTE_H / 2}px), calc(100% - ${NOTE_H + EDGE}px))`,
-    width: NOTE_W, height: NOTE_H, background: officeNotePaper(color), color: OFFICE_NOTE_INK,
+    left: `clamp(${EDGE}px, calc(${x * 100}% - ${w / 2}px), calc(100% - ${w + EDGE}px))`,
+    top: `clamp(${EDGE}px, calc(${y * 100}% - ${h / 2}px), calc(100% - ${h + EDGE}px))`,
+    width: w, height: h, background: officeNotePaper(color), color: OFFICE_NOTE_INK,
+    ...(size === 1 ? {} : { '--office-note-scale': size } as CSSProperties),
   };
 }
+
+/** 모서리를 끌어 바꾸는 크기: 가운데는 그대로라 모서리는 늘어난 것의 반만 움직인다 — 포인터를 따라가게 두 배로 친다. */
+function sizeFromDrag(from: number, dx: number, dy: number): number {
+  const grown = from + 2 * Math.max(dx / NOTE_W, dy / NOTE_H);
+  return Math.round(Math.min(OFFICE_NOTE_SIZE.max, Math.max(OFFICE_NOTE_SIZE.min, grown)) * 100) / 100;
+}
+/** 크기 단추 한 번에 바꾸는 만큼. */
+const SIZE_STEP = 0.2;
 
 export interface OfficeNoticePanelProps {
   title: string;
@@ -85,6 +99,9 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
   const nudgeTimer = useRef<number | null>(null);
   const drag = useRef<{ id: string; pointer: number; startX: number; startY: number; centerX: number; centerY: number; x: number; y: number; moved: boolean } | null>(null);
   const skipClick = useRef(false);
+  /** 모서리를 끄는 중인 크기(놓을 때 한 번 저장한다). */
+  const sizing = useRef<{ id: string; pointer: number; startX: number; startY: number; from: number; size: number } | null>(null);
+  const [sizeDraft, setSizeDraft] = useState<{ id: string; size: number } | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const boardLive = useRef(board);
   boardLive.current = board;
@@ -235,6 +252,35 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
     if (paper) { paper.style.transform = ''; paper.classList.remove('is-dragging'); }
   };
 
+  // ── 모서리를 끌어 크기 바꾸기(붙인 사람만 — 고치기와 같다) ──
+  const onGripDown = (event: ReactPointerEvent<HTMLSpanElement>, note: OfficeNoteRow) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    commitNudge();
+    const from = officeNoteSize(note);
+    sizing.current = { id: note.id, pointer: event.pointerId, startX: event.clientX, startY: event.clientY, from, size: from };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onGripMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
+    const s = sizing.current;
+    if (!s || s.pointer !== event.pointerId) return;
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) { sizing.current = null; setSizeDraft(null); return; }
+    s.size = sizeFromDrag(s.from, event.clientX - s.startX, event.clientY - s.startY);
+    setSizeDraft({ id: s.id, size: s.size });
+  };
+  const endGrip = (event: ReactPointerEvent<HTMLSpanElement>, save: boolean) => {
+    const s = sizing.current;
+    if (!s || s.pointer !== event.pointerId) return;
+    sizing.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (save && s.size !== s.from) void board.resize(s.id, s.size);
+    setSizeDraft(null);
+  };
+  const stepSize = (note: OfficeNoteRow, step: number) => {
+    const next = Math.round(Math.min(OFFICE_NOTE_SIZE.max, Math.max(OFFICE_NOTE_SIZE.min, officeNoteSize(note) + step)) * 100) / 100;
+    if (next !== officeNoteSize(note)) void board.resize(note.id, next);
+  };
+
   const onPaperKey = (event: ReactKeyboardEvent<HTMLButtonElement>, note: OfficeNoteRow) => {
     const step = event.shiftKey ? NUDGE_BIG : NUDGE;
     const move = event.key === 'ArrowLeft' ? [-step, 0] : event.key === 'ArrowRight' ? [step, 0] : event.key === 'ArrowUp' ? [0, -step] : event.key === 'ArrowDown' ? [0, step] : null;
@@ -291,8 +337,9 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
             {notes.length === 0 && <li className="office-notes-none">아직 붙은 메모가 없어요. 오른쪽 위의 ‘메모 붙이기’로 첫 메모를 붙여 보세요.</li>}
             {notes.map((note) => {
               const at = nudge?.id === note.id ? nudge : { x: note.pos_x, y: note.pos_y }, fresh = isFresh(note), movable = canMoveOfficeNote(note, user);
+              const size = sizeDraft?.id === note.id ? sizeDraft.size : officeNoteSize(note), sizable = board.canResize && canEditOfficeNote(note, user);
               return (
-                <li key={note.id} className={`office-note${note.id === selectedId ? ' is-selected' : ''}${note.pinned ? ' is-pinned' : ''}${movable ? '' : ' is-fixed'}`} style={noteStyle(at.x, at.y, note.color)}>
+                <li key={note.id} className={`office-note${note.id === selectedId ? ' is-selected' : ''}${note.pinned ? ' is-pinned' : ''}${movable ? '' : ' is-fixed'}${size === 1 ? '' : ' is-sized'}${sizeDraft?.id === note.id ? ' is-sizing' : ''}`} style={noteStyle(at.x, at.y, note.color, size)}>
                   <button
                     type="button"
                     className="office-note-paper"
@@ -317,13 +364,26 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
                     {note.body && <span className="office-note-text">{note.body}</span>}
                     <span className="office-note-by">{note.created_by_name}</span>
                   </button>
+                  {sizable && (
+                    <span
+                      className="office-note-grip"
+                      aria-hidden="true"
+                      title="끌어서 크기 바꾸기"
+                      onPointerDown={(event) => onGripDown(event, note)}
+                      onPointerMove={onGripMove}
+                      onPointerUp={(event) => endGrip(event, true)}
+                      onPointerCancel={(event) => endGrip(event, false)}
+                    />
+                  )}
                 </li>
               );
             })}
           </ul>
           <aside className="office-notes-side" aria-label={side.type === 'read' ? '고른 메모' : side.type === 'add' ? '새 메모 쓰기' : '메모 고치기'}>
             {side.type === 'read' && !selected && (
-              <p className="office-notes-hint">메모지를 누르면 여기에서 전체 글을 읽을 수 있어요. 끌어서 옮기고, 내가 붙인 메모는 고치거나 지울 수 있어요.</p>
+              <p className="office-notes-hint">
+                메모지를 누르면 여기에서 전체 글을 읽을 수 있어요. 끌어서 옮기고, 내가 붙인 메모는 고치거나 지울 수 있어요.{board.canResize ? ' 내 메모는 오른쪽 아래 모서리를 끌면 크기도 바뀌어요.' : ''}
+              </p>
             )}
             {side.type === 'read' && selected && (
               <article className="office-notes-read">
@@ -345,6 +405,14 @@ export function OfficeNoticePanel({ title, board, user, freshSince, from, reduce
                     <button type="button" className="office-deco-btn office-deco-btn--danger" onClick={() => setConfirmId(selected.id)}>지우기</button>
                   )}
                 </div>
+                {board.canResize && canEditOfficeNote(selected, user) && (
+                  <div className="office-notes-size" role="group" aria-label="메모 크기">
+                    <span>크기</span>
+                    <button type="button" className="office-deco-btn" aria-label="작게" aria-disabled={officeNoteSize(selected) <= OFFICE_NOTE_SIZE.min} onClick={() => stepSize(selected, -SIZE_STEP)}>−</button>
+                    <output aria-live="polite">{Math.round(officeNoteSize(selected) * 100)}%</output>
+                    <button type="button" className="office-deco-btn" aria-label="크게" aria-disabled={officeNoteSize(selected) >= OFFICE_NOTE_SIZE.max} onClick={() => stepSize(selected, SIZE_STEP)}>+</button>
+                  </div>
+                )}
                 {confirmId === selected.id && (
                   <div className="office-notes-confirm" role="alert">
                     <p>이 메모를 지울까요? 지우면 되돌릴 수 없어요.</p>

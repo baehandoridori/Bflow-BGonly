@@ -49,6 +49,8 @@ import type { OfficeEye } from '../domain/officeCamera.ts';
 import { OFFICE_DESK_ART_CELLS, officeDeskArtKind } from '../domain/officeDeskTop.ts';
 import type { OfficeDeskPlaced } from '../domain/officeDeskTop.ts';
 import { officeFurniture, officePropRect } from '../domain/officeFurniture.ts';
+import { officeDeskPaperMark } from '../domain/officeSpot.ts';
+import type { OfficeDeskPaper } from '../domain/officeSpot.ts';
 import { officeGasCellShown, officeSpaceAt, officeSpaceOfRoom, officeSpaceShown, officeSpaces } from '../domain/officeSpaces.ts';
 import type { OfficeSpaces } from '../domain/officeSpaces.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
@@ -168,9 +170,9 @@ export interface OfficeDeskTop {
   /** 그려진 모니터의 수(아래 셋의 자리를 정한다 — domain/officeFurniture.ts 의 officeScreenSpots). */
   screens?: number;
   /** 모니터의 낙서. 열쇠가 같으면 같은 그림이다. */
-  doodle?: { key: string; pixels: OfficePixels } | null;
-  /** 붙은 쪽지들의 색(차례대로). */
-  papers?: readonly string[];
+  doodle?: { key: string; pixels: OfficePixels; dark?: boolean } | null;
+  /** 붙은 쪽지들(차례대로): 색과, 있으면 모니터 화면 위의 자리 · 크기(v1.163.0). */
+  papers?: readonly OfficeDeskPaper[];
   /** 휴가 팻말의 글. 있으면 모니터가 꺼진 모습이다. */
   sign?: string;
 }
@@ -187,7 +189,7 @@ const LOOSE_AXIS = new Vector3(), LOOSE_FACE = new Quaternion();
 
 /** 올릴 것이 같은지(같은 높이에 같은 소품이 같은 자리에, 걸린 것도 같은 것). 같으면 그 책상은 다시 짓지 않는다. */
 const sameDeskTop = (a: OfficeDeskTop, b: OfficeDeskTop) => a === b || (a.y === b.y && a.screens === b.screens && a.sign === b.sign
-  && (a.doodle?.key ?? '') === (b.doodle?.key ?? '') && (a.papers ?? []).join() === (b.papers ?? []).join() && a.items.length === b.items.length
+  && (a.doodle?.key ?? '') === (b.doodle?.key ?? '') && (a.papers ?? []).map(officeDeskPaperMark).join() === (b.papers ?? []).map(officeDeskPaperMark).join() && a.items.length === b.items.length
   && a.items.every((item, at) => item.kind === b.items[at].kind && item.x === b.items[at].x && item.z === b.items[at].z));
 
 /** 벽 위의 한 자리(벽에 붙일 것의 미리 보기·고른 것 표시). */

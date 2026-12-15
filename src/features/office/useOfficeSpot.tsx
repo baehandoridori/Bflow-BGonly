@@ -17,6 +17,7 @@ import { officeSpotDraft, officeSpotDrawn, officeSpotMap, officeStickiesFresh, o
 import type { OfficeDeskSpot, OfficeSpotDraft } from './domain/officeSpot';
 import { saveOfficeSpotSeen } from './officePrefsWrite';
 import type { OfficeStage, OfficeStageOptions } from './render/OfficeStage';
+import type { OfficeDeskMineInput } from './ui/OfficeDeskMine';
 import { OfficeSpotPanel } from './ui/OfficeSpotPanel';
 import type { OfficeThingsHook } from './useOfficeThings';
 
@@ -31,6 +32,8 @@ export interface OfficeSpotHook {
   badge: ReactNode;
   /** 내 책상 패널 맨 위의 한 줄('낙서 · 쪽지 2장 [보기]'). 아무것도 없으면 null. */
   deskLine: ReactNode;
+  /** 내 자리 화면(ui/OfficeDeskFrame.tsx)에 얹을 내 모니터의 낙서와 쪽지. 볼 수 없으면 null. */
+  desk: OfficeDeskMineInput | null;
 }
 
 export interface OfficeSpotInput {
@@ -110,6 +113,8 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
   }, [tell]);
   // 창이 닫혔다(또는 다른 책상으로 바뀌었다).
   useEffect(() => { if (drawn.current && drawn.current.person !== person) stopDrawing(); }, [person, stopDrawing]);
+  // 그 창에서 그리려고 남의 의자에 앉았으면(startDrawing 의 sitAt) 창이 닫힐 때 일어나 서 있던 곳으로 — 주인의 의자를 차지한 채 남지 않는다.
+  useEffect(() => (person === null ? undefined : () => stage.current?.leaveSpot()), [person]);
 
   const doodleOf = (who: string): OfficeDoodle | null => doodles?.get(who) ?? null;
   const startDrawing = () => {
@@ -174,11 +179,16 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
       doodle={doodleOf(person)} papers={stickies?.get(person) ?? NO_PAPERS} things={things.on ? things.onDesk(person) : null} palette={stage.current?.palette() ?? null}
       drawing={drawing?.person === person ? drawing.draft : null} kept={!!drafts.current.get(person) && drawing?.person !== person} busy={busy} note={note}
       onDraw={startDrawing} onDropDraft={() => { drafts.current.delete(person); setNote('그리던 낙서를 버렸어요'); }} onStopDrawing={stopDrawing} onHang={() => void hang()} onErase={() => void erase()}
-      onStick={(text, color) => sync.stick(person, text, color).catch(() => NOT_YET)} onUnstick={(id) => sync.unstick(id).catch(() => NOT_YET)}
+      onStick={(text, color, place) => sync.stick(person, text, color, place).catch(() => NOT_YET)} onUnstick={(id) => sync.unstick(id).catch(() => NOT_YET)}
+      onMoveSticky={(id, place) => sync.moveSticky(id, place).catch(() => NOT_YET)}
       onGrab={things.grab} onDecorate={input.openMyDesk} onClose={input.close}
     />
   );
   const left = [mine?.pixels ? '낙서' : '', papers.length > 0 ? `쪽지 ${papers.length}장` : ''].filter(Boolean).join(' · ');
+  const desk: OfficeDeskMineInput | null = able && access && sync ? {
+    me: me.id, nameOf, host: access.owner, canSave: access.canSave, doodle: mine, papers,
+    onErase: () => sync.eraseDoodle(me.id).catch(() => NOT_YET), onUnstick: (id) => sync.unstick(id).catch(() => NOT_YET),
+  } : null;
   return {
     stageOptions: stageOptions.current, attach, panel,
     badge: fresh > 0 ? <><span className="office-spot-badge" aria-hidden="true">{fresh}</span><span className="office-notes-sr">, 못 본 쪽지 {fresh}장</span></> : null,
@@ -188,5 +198,6 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
         <button type="button" className="office-deco-btn" onClick={() => input.open(me.id)}>보기</button>
       </div>
     ) : null,
+    desk,
   };
 }

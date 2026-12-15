@@ -42,6 +42,9 @@ export const OFFICE_NOTES_REFUSAL = {
   deleteOthers: '내가 붙인 메모만 지울 수 있어요.',
   pinAdmin: '메모 고정은 관리자만 할 수 있어요.',
   movePinned: '고정된 메모는 관리자만 옮길 수 있어요.',
+  resizeOthers: '내가 붙인 메모만 크기를 바꿀 수 있어요.',
+  /** 크기 함수만 아직 없는 서버(v1.163.0 의 서버 글 전). 게시판 전체를 '서버 적용 전'으로 돌리지 않고 이 한 줄만 보인다. */
+  resizeLater: '지금은 메모 크기를 바꿀 수 없어요.',
 } as const;
 
 /** 서버에 아직 표와 함수가 없을 때 메인이 내는 글. 화면은 이 글을 보면 '서버 적용 전'으로 보여 주고 다시 부르지 않는다. */
@@ -66,6 +69,8 @@ export interface OfficeNoteRow {
   updated_at: string;
   /** 내용(제목·글·색)을 고칠 때마다 1씩 오른다. 옮기기와 고정은 올리지 않는다. */
   version: number;
+  /** 메모지의 크기 배율(0.6~2, v1.163.0). 없거나 null 이면 1 — 읽을 때는 officeNoteSize 로만 읽는다. */
+  size?: number | null;
 }
 
 /** 붙이거나 고칠 때 보내는 내용. */
@@ -111,6 +116,21 @@ export function officeNoteTextProblem(title: string, body: string): string | nul
 export function officeNotePos(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
+}
+
+/** 메모지 크기의 한도(서버의 CHECK 와 같다). 크기를 바꾸는 사람은 고치기와 같다(붙인 사람). */
+export const OFFICE_NOTE_SIZE = { min: 0.6, max: 2 } as const;
+
+/** 줄의 크기(없거나 어긋나면 1). */
+export function officeNoteSize(row: Pick<OfficeNoteRow, 'size'>): number {
+  const size = row.size;
+  return typeof size === 'number' && Number.isFinite(size) && size >= OFFICE_NOTE_SIZE.min && size <= OFFICE_NOTE_SIZE.max ? size : 1;
+}
+
+/** 보낼 크기: 한도 안으로 당기고 소수 둘째 자리까지. 숫자가 아니면 null. */
+export function officeNoteSizeOf(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.round(Math.min(OFFICE_NOTE_SIZE.max, Math.max(OFFICE_NOTE_SIZE.min, value)) * 100) / 100;
 }
 
 export function isOfficeNoteRow(value: unknown): value is OfficeNoteRow {
