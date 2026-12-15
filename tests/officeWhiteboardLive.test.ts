@@ -5,6 +5,7 @@ import {
   WHITEBOARD_BACKGROUND_KEEP_ALIVE_MIN_MS, WHITEBOARD_BACKGROUND_KEEP_ALIVE_MS, WHITEBOARD_CLOSE_ROOM_FULL, WHITEBOARD_CURSOR_GREET_MS, WHITEBOARD_POINT_TOLERANCE,
   canSaveWhiteboardCopy, createWhiteboardCursorSender, planWhiteboardLayerPush, planWhiteboardStrokePush, startWhiteboardCopyGate, stepWhiteboardCopyGate,
   thinWhiteboardPoints, whiteboardBackgroundKeepAliveMs, whiteboardCopyPicture, whiteboardCursorUpdate, whiteboardLiveRoomId, whiteboardRefusalText,
+  WHITEBOARD_FIRST_LAYER, whiteboardRoomSeed,
 } from '../src/shared/whiteboardLive.ts';
 import type { WhiteboardCopyEvent, WhiteboardCopyGate, WhiteboardCursor, WhiteboardLayerShape } from '../src/shared/whiteboardLive.ts';
 import { officeWhiteboardRoomId } from '../src/shared/officeBoards.ts';
@@ -518,6 +519,98 @@ test('a refused connection: a full room is named, anything else keeps the old wo
 test('choosing a layer survives the room\'s updates; the first layer is chosen only when the chosen one is gone', () => {
   const engine = source('src/components/widgets/whiteboard/useWhiteboardEngine.ts');
   assert.match(engine, /const setLayers = useCallback\(\(layers: WhiteboardLayer\[\]\) => \{\r?\n\s*setState\(\(s\) => \(\{ \.\.\.s, layers, activeLayerId: layers\.some\(\(l\) => l\.id === s\.activeLayerId\) \? s\.activeLayerId : \(layers\[0\]\?\.id \?\? s\.activeLayerId\) \}\)\);/);
+});
+
+// ─── v1.164.0: every office board draws together; a board from 2 on starts its room from its file ───
+
+test('a board from 2 on starts its room from the picture in its file: the nine fields, thinned points, its layers in order', () => {
+  const stroke = (id: string, layerId = 'layer-1', points = [{ x: 0, y: 0 }, { x: 5.04, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }]) => ({
+    id, points, color: '#123456', width: 3, layerId, tool: 'brush' as const, userId: 'u1', userName: '한솔', timestamp: 1700000000000,
+  });
+  const file = {
+    strokes: [stroke('a'), stroke('b', 'layer-2', [{ x: 1, y: 1 }])],
+    layers: [{ id: 'layer-2', name: '위', visible: false, order: 1 }, { id: 'layer-1', name: '레이어 1', visible: true, order: 0 }],
+  };
+  const seed = whiteboardRoomSeed(file);
+  // the stroke as the room keeps it: the nine fields and nothing else, the points flat (x, y, x, y …) and thinned like a new stroke
+  assert.deepEqual(seed.strokes[0], {
+    id: 'a', points: thinWhiteboardPoints(file.strokes[0].points).flatMap((p) => [p.x, p.y]), color: '#123456', width: 3, layerId: 'layer-1',
+    tool: 'brush', userId: 'u1', userName: '한솔', timestamp: 1700000000000,
+  });
+  assert.deepEqual(seed.strokes[0].points, [0, 0, 10, 0, 10, 10], 'the point on the straight part is dropped');
+  assert.deepEqual(Object.keys(seed.strokes[0]).sort(), ['color', 'id', 'layerId', 'points', 'timestamp', 'tool', 'userId', 'userName', 'width']);
+  assert.deepEqual(seed.strokes[1].points, [1, 1], 'a dot stays a dot');
+  // the layers as they are; the order list from the lowest order up
+  assert.deepEqual(seed.layers, file.layers);
+  assert.deepEqual(seed.layerOrder, ['layer-1', 'layer-2']);
+  // the file itself is not touched
+  assert.equal(file.strokes[0].points.length, 4);
+
+  // no file (a new board): the room starts as the team's first board started — one empty layer
+  assert.deepEqual(whiteboardRoomSeed(null), { strokes: [], layers: [{ id: 'layer-1', name: '레이어 1', visible: true, order: 0 }], layerOrder: ['layer-1'] });
+  assert.deepEqual(WHITEBOARD_FIRST_LAYER, { id: 'layer-1', name: '레이어 1', visible: true, order: 0 });
+  // and that is the very start the widget gives the team's room (the same layer, the same order list, the same page)
+  const modal = source('src/components/widgets/whiteboard/WhiteboardModal.tsx');
+  assert.match(modal, /\['layer-1', new LiveObject\(\{ id: 'layer-1', name: '레이어 1', visible: true, order: 0 \}\)\],\r?\n\s*\]\),\r?\n\s*layerOrder: new LiveList\(\['layer-1'\]\),\r?\n\s*canvasWidth: 1920,\r?\n\s*canvasHeight: 1080,/);
+  // a file whose layers are all gone still starts with a layer (a room with none is drawn as an empty board)
+  assert.deepEqual(whiteboardRoomSeed({ strokes: [stroke('a')], layers: [] }).layers, [WHITEBOARD_FIRST_LAYER]);
+
+  // what the room cannot keep is left out (a hand-edited file); the first of two strokes or layers with the same id stays
+  const odd = whiteboardRoomSeed({
+    strokes: [stroke('a'), { ...stroke('a'), color: '#000000' }, { ...stroke('c'), color: undefined }, { ...stroke('d'), points: [{ x: NaN, y: 0 }] }, { ...stroke('e'), tool: 'pen' }, null, 'x', stroke('f')],
+    layers: [{ id: 'layer-1', name: 'A', visible: true, order: 0 }, { id: 'layer-1', name: 'B', visible: true, order: 1 }, { id: 'layer-3' }, null],
+  });
+  assert.deepEqual(odd.strokes.map((s) => [s.id, s.color]), [['a', '#123456'], ['f', '#123456']]);
+  assert.deepEqual(odd.layers.map((l) => l.name), ['A']);
+});
+
+test('the room is started from the file only when the room is made: the SDK fills a key only while the room does not have it', () => {
+  // The start (RoomProvider's initialStorage) is the only way the file's picture goes into the room. The SDK writes it only for a key
+  // the room's storage does not have — that is, when the room is first made. A room that has a picture keeps it, and a room someone
+  // has cleared stays clear (the file still holds the old picture: an empty board is never written to the file). This is the line in
+  // the installed SDK that does that; if an update of the SDK changes it, this fails before the app is built.
+  const sdk = readFileSync(new URL('node_modules/@liveblocks/core/dist/index.js', here), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(sdk, /for \(const key in context\.initialStorage\) \{\n\s*if \(context\.root\.get\(key\) === void 0\) \{\n\s*if \(canWrite\) \{\n\s*context\.root\.set\(key, cloneLson\(context\.initialStorage\[key\]\)\);/);
+  assert.equal(JSON.parse(readFileSync(new URL('node_modules/@liveblocks/core/package.json', here), 'utf8')).version, '3.14.1');
+
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx').replace(/\r\n/g, '\n');
+  // the start is handed to the room as its initial storage, and nothing else puts the file's picture into the room
+  assert.match(panel, /initialStorage=\{roomStart\}/);
+  assert.equal(panel.match(/whiteboardRoomSeed\(/g)?.length, 1);
+  assert.match(panel, /const start = whiteboardRoomSeed\(seed\);/);
+  // from 2 on, the file is read before the room is joined; board 1 is not read (its room is the team's room from long ago)
+  assert.match(panel, /const seeded = live && number > 1;/);
+  assert.match(panel, /const joining = seeded && seed === null;/);
+  assert.match(panel, /if \(live && !seeded\) return undefined;/);
+  assert.match(panel, /if \(live\) \{ setSeed\(data\); setSave\('saved'\); return; \}/);
+  // a file that cannot be read (the shared drive is away, a broken file) is not taken as an empty board: the room is not joined at all,
+  // so a room that does not exist yet is not made empty over the picture in the file
+  assert.match(panel, /\{live && roomStart && !joining \? \(\n\s*<LiveblocksProvider/);
+  assert.match(panel, /if \(!data\) \{ setSave\('broken'\); return; \}/);
+  assert.equal(panel.match(/setSeed\(/g)?.length, 1, 'only a picture that was read becomes the start');
+  // the file's picture is not put on the board itself (the room's picture comes up there) — it is only the room's start
+  const read = panel.slice(panel.indexOf('bridge.officeBoardRead(number)'), panel.indexOf('/** 같이 그리는 방의 처음 저장소.'));
+  assert.ok(read.indexOf('setSeed(data)') < read.indexOf('engineRef.current.loadData(data)'));
+});
+
+test('every board keeps to the same live rules: one room at a time, the same keep-alive, the copy on closing written to that board\'s file', () => {
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx').replace(/\r\n/g, '\n');
+  // one provider, one room, named by the board's number; the hidden-window rule comes from the one place, whatever the number
+  assert.equal(panel.match(/<LiveblocksProvider /g)?.length, 1);
+  assert.equal(panel.match(/<RoomProvider\n/g)?.length, 1);
+  assert.match(panel, /id=\{liveWhiteboardRoomId\(officeWhiteboardRoomId\(number\)\)\}/);
+  assert.doesNotMatch(panel, /number === 1|number !== 1/, 'nothing in the live part is for board 1 only');
+  // the copy on closing goes to the file of the board that was open
+  assert.match(panel, /bridge\.officeBoardWrite\(number, data\)\.then\(\(\) => \{ savedRef\.current\(number, data\); \}, \(\) => undefined\);/);
+  // the office opens one board at a time, a new panel for each board (and closing the panel leaves its room)
+  const view = source('src/features/office/OfficeView.tsx');
+  assert.equal(view.match(/<OfficeWhiteboard\n/g)?.length, 1);
+  assert.match(view, /<OfficeWhiteboard\n\s*key=\{board\.id\}\n\s*number=\{board\.number\}/);
+  // the wall reads the file of every board on it, by number
+  assert.match(view, /numbers\.map\(\(n\) => bridge\.officeBoardRead\(n\)\.then\(/);
+  // the widget's shared tab is the same as before: its own room, its own start, no file read
+  const modal = source('src/components/widgets/whiteboard/WhiteboardModal.tsx');
+  assert.doesNotMatch(modal, /whiteboardRoomSeed|officeBoard/);
 });
 
 test('the key\'s comment says what it is: not a secret, but whoever has it can enter the room', () => {

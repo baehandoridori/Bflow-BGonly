@@ -64,9 +64,9 @@ export function OfficeMeter({ users }: { users: readonly { id: string; name: str
       </DecoGroup>
       <DecoGroup id={`${id}-board`} title="오늘 쓴 양 · 화이트보드(Liveblocks)">
         <dl className="office-meter">
-          <Line name="1번 보드를 함께 연 시간">{officeBoardTimeText(together)}</Line>
+          <Line name="화이트보드를 함께 연 시간">{officeBoardTimeText(together)}</Line>
         </dl>
-        <DecoHelp>걷기와 채팅은 Liveblocks를 쓰지 않아요. 이 PC의 사무실에서 1번 보드를 다른 사람과 함께 연 동안만 세고, 팀 전체의 정확한 숫자는 Liveblocks 사용량 화면에 있어요.</DecoHelp>
+        <DecoHelp>걷기와 채팅은 Liveblocks를 쓰지 않아요. 이 PC의 사무실에서 화이트보드(몇 번이든)를 다른 사람과 함께 연 동안만 세고, 팀 전체의 정확한 숫자는 Liveblocks 사용량 화면에 있어요.</DecoHelp>
       </DecoGroup>
     </>
   );

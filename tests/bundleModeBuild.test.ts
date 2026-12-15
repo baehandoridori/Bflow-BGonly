@@ -243,7 +243,7 @@ test('개발 표지는 개발 실행에서만 읽는 열쇠이고, 방 이름은
   assert.ok(callers.includes('src/features/office/OfficeView.tsx'), `officeLiveInPreview() 를 부르는 곳: ${callers.join(', ') || '없음'}`);
   const officeView = readFileSync(path.join(repoRoot, 'src', 'features', 'office', 'OfficeView.tsx'), 'utf8');
   assert.ok(officeView.includes("import { officeLiveInPreview } from '@/components/widgets/whiteboard/liveRun';"));
-  assert.match(officeView, /mode=\{officeWhiteboardMode\(board\.number, isExplicitPlaygroundPreviewMode\(\) && !officeLiveInPreview\(\)\)\}/);
+  assert.match(officeView, /mode=\{officeWhiteboardMode\(board\.number, \{ preview: isExplicitPlaygroundPreviewMode\(\) && !officeLiveInPreview\(\), key: !!LIVEBLOCKS_PUBLIC_KEY \}\)\}/);
 });
 
 test('package.json — 두 빌드 모두 기본(배포) 모드로 묶고, 이 테스트가 배포 빌드의 테스트 묶음에 들어 있다', () => {

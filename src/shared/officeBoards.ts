@@ -5,6 +5,9 @@
  * - 1번 보드 = 앱에 이미 있는 공유 화이트보드 그대로다: 같이 그리는 방 'bflow-whiteboard-shared', 저장 파일 'whiteboard-public.json'.
  *   (대시보드의 화이트보드 위젯 '공유' 탭과 같은 그림이다.)
  * - 2번부터는 번호를 붙여 따로 둔다: 방 'bflow-whiteboard-shared-2', 파일 'whiteboard-public-2.json'(1번 파일과 같은 공유 폴더).
+ *   v1.164.0 부터 2번부터도 1번처럼 그 방에서 같이 그린다(한솔 결정 2026-12-15 — "화이트보드는 다같이 써야하니까").
+ *   방이 처음 만들어질 때만 그 보드의 파일 그림으로 시작하고(그 전까지 파일에만 그려 둔 그림을 잃지 않게), 그 뒤로는 방이 원본이고
+ *   파일은 1번처럼 닫을 때 남기는 사본이다(벽의 판이 읽는다).
  * - 보드를 벽에서 떼어도 저장한 그림은 지우지 않는다. 새로 붙이는 보드는 비어 있는 가장 작은 번호를 받으므로(officeNextBoardNumber),
  *   같은 번호로 다시 붙이면 그 그림이 다시 보인다 — 1번을 뗐다가 다시 붙여도 기존 공유 화이트보드로 돌아온다.
  *
@@ -65,14 +68,24 @@ export function officeWhiteboardFileName(number: number): string {
 }
 
 /**
- * 이 보드를 어떻게 여는가.
- * - live: 같이 그리기(Liveblocks). 지금은 1번 보드만 — 요금제를 확인하기 전이라 추가 보드는 방을 늘리지 않는다.
- * - file: 같이 그리기 없이 저장만(열 때 파일을 읽고, 그리면 파일에 쓴다).
- * 미리보기(가짜 데이터)에서는 1번도 file 이다 — 팀이 쓰는 진짜 방에 붙지 않는다.
+ * 이 보드를 어떻게 여는가 — 정하는 곳은 여기 하나다(사무실 화면은 실행의 두 값을 읽어 넘기기만 하고, 패널은 받은 대로 연다).
+ * - live: 같이 그리기(Liveblocks). 같이 그리기 열쇠가 있는 실행(미리보기가 아닌)에서는 번호와 상관없이 모든 보드다
+ *   (v1.164.0 — 그 전에는 1번만이었다). 방은 officeWhiteboardRoomId(번호).
+ * - view: 같이 그리는 보드인데 이 실행에 같이 그리기 열쇠가 없다. 파일의 그림을 보여 주기만 한다 — 거기서 파일에 쓰면
+ *   팀이 같이 그린 그림을 혼자 그린 것으로 덮게 된다(1번만 그렇던 것을 모든 번호가 따른다).
+ * - file: 같이 그리기 없이 저장만(열 때 파일을 읽고, 그리면 파일에 쓴다). 미리보기(가짜 데이터)의 모든 보드다 — 팀이 쓰는 진짜 방에 붙지 않는다.
+ *   번호가 보드 번호가 아니면 file 이다(파일 통로가 그 번호를 받지 않으므로 읽지도 쓰지도 못하고 막힌다).
  */
-export type OfficeWhiteboardMode = 'live' | 'file';
-export function officeWhiteboardMode(number: number, preview: boolean): OfficeWhiteboardMode {
-  return number === 1 && !preview ? 'live' : 'file';
+export type OfficeWhiteboardMode = 'live' | 'view' | 'file';
+export interface OfficeWhiteboardRun {
+  /** 미리보기(가짜 데이터) 실행인가. */
+  preview: boolean;
+  /** 같이 그리기 열쇠가 있는가. */
+  key: boolean;
+}
+export function officeWhiteboardMode(number: number, run: OfficeWhiteboardRun): OfficeWhiteboardMode {
+  if (!isOfficeBoardNumber(number) || run.preview) return 'file';
+  return run.key ? 'live' : 'view';
 }
 
 // ─── 화이트보드 파일의 모양 (추가 보드를 쓸 때 검사한다. 1번 파일은 기존 화이트보드가 쓰던 모양 그대로다) ───
