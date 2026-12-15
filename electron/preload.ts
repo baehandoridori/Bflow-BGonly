@@ -569,6 +569,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeStickyAddAt: (owner: string, id: string, text: string, color: string, place: unknown, as: string) => ipcRenderer.invoke('office-sticky:add-at', owner, id, text, color, place, as, canonicalSessionEpoch),
   officeStickyMove: (id: string, place: unknown, as: string) => ipcRenderer.invoke('office-sticky:move', id, place, as, canonicalSessionEpoch),
   officeLooseSet: (of: unknown, at: unknown, as: string) => ipcRenderer.invoke('office-loose:set', of, at, as, canonicalSessionEpoch),
+  officeDecoSave: (userId: string, expected: number, value: unknown, as: string) => ipcRenderer.invoke('office-deco:save', userId, expected, value, as, canonicalSessionEpoch),
   officeChatSend: (clientId: string, body: string, as: string) => ipcRenderer.invoke('office-chat:send', clientId, body, as, canonicalSessionEpoch),
   officeChatRead: (after: number, as: string) => ipcRenderer.invoke('office-chat:read', after, as, canonicalSessionEpoch),
   officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
