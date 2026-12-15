@@ -155,18 +155,12 @@ export const OFFICE_DESK_FINE_PHOTO = 128;
 export const OFFICE_DESK_FINE_COLORS = 255;
 
 const FINE_SIZES = [OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO] as const;
-const fineBytes = (size: number) => OFFICE_DESK_FINE_COLORS * 3 + size * size;
+const indexedBytes = (w: number, h: number) => OFFICE_DESK_FINE_COLORS * 3 + w * h;
 
-/** 또렷한 그림을 적은 글의 한 변(64 · 128). 그 모양이 아니면 null. */
-export function officeDeskFineSize(text: unknown): 64 | 128 | null {
-  return FINE_SIZES.find((size) => isOfficeBase64Of(text, fineBytes(size))) ?? null;
-}
-
-/** 점 자료(한 변 64 또는 128, 4바이트씩)를 글로 적는다. 크기가 다르거나 색이 255가지를 넘으면 null(부르는 쪽이 먼저 색을 줄인다). */
-export function officeDeskFinePack(px: { w: number; h: number; data: ArrayLike<number> }): string | null {
-  const { w, h, data } = px;
-  if (w !== h || !FINE_SIZES.some((size) => size === w) || data.length !== w * h * 4) return null;
-  const out = new Uint8Array(fineBytes(w)), colors = new Map<number, number>(), body = OFFICE_DESK_FINE_COLORS * 3;
+/** w × h 점의 자료를 '색 표 + 점마다 1바이트'의 글로 적는다(또렷한 소품과 모니터 낙서가 같이 쓴다). 크기가 다르거나 색이 255가지를 넘으면 null. */
+function packIndexed(w: number, h: number, data: ArrayLike<number>): string | null {
+  if (data.length !== w * h * 4) return null;
+  const out = new Uint8Array(indexedBytes(w, h)), colors = new Map<number, number>(), body = OFFICE_DESK_FINE_COLORS * 3;
   for (let i = 0; i < w * h; i++) {
     if (data[i * 4 + 3] < 128) continue;
     const rgb = (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2];
@@ -182,17 +176,33 @@ export function officeDeskFinePack(px: { w: number; h: number; data: ArrayLike<n
   return officeBytesToBase64(out);
 }
 
-/** 또렷한 그림의 글을 점 자료로 푼다(빈 점은 넷 다 0). 모양이 어긋나면 null. */
-export function officeDeskFineUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
-  const size = officeDeskFineSize(text), bytes = size ? officeBase64ToBytes(text, fineBytes(size)) : null;
-  if (!size || !bytes) return null;
-  const data = new Uint8ClampedArray(size * size * 4), body = OFFICE_DESK_FINE_COLORS * 3;
-  for (let i = 0; i < size * size; i++) {
+/** 그 글을 점 자료로 푼다(빈 점은 넷 다 0). 길이나 글자가 어긋나면 null. */
+function unpackIndexed(text: unknown, w: number, h: number): Uint8ClampedArray | null {
+  const bytes = officeBase64ToBytes(text, indexedBytes(w, h));
+  if (!bytes) return null;
+  const data = new Uint8ClampedArray(w * h * 4), body = OFFICE_DESK_FINE_COLORS * 3;
+  for (let i = 0; i < w * h; i++) {
     const n = bytes[body + i];
     if (n === 0) continue;
     data[i * 4] = bytes[(n - 1) * 3]; data[i * 4 + 1] = bytes[(n - 1) * 3 + 1]; data[i * 4 + 2] = bytes[(n - 1) * 3 + 2]; data[i * 4 + 3] = 255;
   }
-  return { w: size, h: size, data };
+  return data;
+}
+
+/** 또렷한 그림을 적은 글의 한 변(64 · 128). 그 모양이 아니면 null. */
+export function officeDeskFineSize(text: unknown): 64 | 128 | null {
+  return FINE_SIZES.find((size) => isOfficeBase64Of(text, indexedBytes(size, size))) ?? null;
+}
+
+/** 점 자료(한 변 64 또는 128, 4바이트씩)를 글로 적는다. 크기가 다르거나 색이 255가지를 넘으면 null(부르는 쪽이 먼저 색을 줄인다). */
+export function officeDeskFinePack(px: { w: number; h: number; data: ArrayLike<number> }): string | null {
+  return px.w === px.h && FINE_SIZES.some((size) => size === px.w) ? packIndexed(px.w, px.h, px.data) : null;
+}
+
+/** 또렷한 그림의 글을 점 자료로 푼다(빈 점은 넷 다 0). 모양이 어긋나면 null. */
+export function officeDeskFineUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
+  const size = officeDeskFineSize(text), data = size && unpackIndexed(text, size, size);
+  return size && data ? { w: size, h: size, data } : null;
 }
 
 /** 또렷한 그림을 16 × 16점으로 줄인다(옛 버전이 그릴 것). 네모마다 칠한 점이 절반은 되어야 칠하고, 색은 칠한 점들의 평균이다. */
@@ -210,6 +220,26 @@ export function officeDeskFineSmall(px: { w: number; h: number; data: ArrayLike<
     out[o] = Math.round(r / on); out[o + 1] = Math.round(g / on); out[o + 2] = Math.round(b / on); out[o + 3] = 255;
   }
   return out;
+}
+
+// ─── 모니터 낙서(v1.162.0) ───
+
+/** 남의 모니터에 그리는 낙서의 점 수(한솔: '64점의 두 배'). 글의 모양은 소품의 또렷한 그림과 같다: 색 표 255칸 + 점마다 1바이트. */
+export const OFFICE_DOODLE_W = 128, OFFICE_DOODLE_H = 72;
+/** 그 글의 길이. (765 + 128×72) 바이트 = 13,308자, 채움 글자 없음. 서버도 이 수만 본다. */
+export const OFFICE_DOODLE_CHARS = 13_308;
+
+export const isOfficeDoodle = (text: unknown): text is string => isOfficeBase64Of(text, indexedBytes(OFFICE_DOODLE_W, OFFICE_DOODLE_H));
+
+/** 점 자료 → 글. 크기가 다르거나 색이 255가지를 넘으면 null(부르는 쪽이 domain/officeDeskPicture.ts 의 officeDeskFewColors 로 먼저 줄인다). */
+export function officeDoodlePack(px: { w: number; h: number; data: ArrayLike<number> }): string | null {
+  return px.w === OFFICE_DOODLE_W && px.h === OFFICE_DOODLE_H ? packIndexed(px.w, px.h, px.data) : null;
+}
+
+/** 글 → 점 자료(빈 점은 넷 다 0). 어긋나면 null. */
+export function officeDoodleUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
+  const data = unpackIndexed(text, OFFICE_DOODLE_W, OFFICE_DOODLE_H);
+  return data && { w: OFFICE_DOODLE_W, h: OFFICE_DOODLE_H, data };
 }
 
 /**

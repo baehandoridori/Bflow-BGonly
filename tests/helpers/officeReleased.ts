@@ -12,6 +12,7 @@
  * 새 버전을 배포하면 그 버전의 파일을 한 벌 더 떠서 아래 목록에 더한다.
  * v1.158.0 · v1.159.0 · v1.160.0 의 읽기 코드는 v1157 과 같다(두 파일 모두 글자 하나 다르지 않다 — 새로 뜨지 않는다).
  * v1.161.0 은 그림 파일만 달라져 officeArt 만 떴다(배치 파일은 v1157 과 글자 하나 다르지 않다).
+ * v1.162.0 도 그림 파일만 달라져(모니터 낙서를 적고 푸는 함수가 더해졌다) officeArt 만 떴다.
  */
 import assert from 'node:assert/strict';
 import { parseOfficeSavedLayout as layout1154 } from '../fixtures/office/released/officeLayout.v1154.ts';
@@ -21,6 +22,7 @@ import { parseOfficeSavedLayout as layout1157 } from '../fixtures/office/release
 import { parseOfficeSavedArt as art1155 } from '../fixtures/office/released/officeArt.v1155.ts';
 import { parseOfficeSavedArt as art1157 } from '../fixtures/office/released/officeArt.v1157.ts';
 import { parseOfficeSavedArt as art1161 } from '../fixtures/office/released/officeArt.v1161.ts';
+import { parseOfficeSavedArt as art1162 } from '../fixtures/office/released/officeArt.v1162.ts';
 
 /**
  * 배치 파일(office-layout.<계정>.json)을 읽는 배포된 버전들. 1.156.0(사무실 3차)부터 벽 재질 · 문짝 · 창 모양 · 블라인드 ·
@@ -39,11 +41,13 @@ export const OFFICE_RELEASED_LAYOUT: ReadonlyArray<{ version: string; parse: (va
  * 그림 파일(office-art.<계정>.json)을 읽는 배포된 버전들. 1.154.0 · 1.155.0 · 1.156.0 은 이 파일이 글자 하나 다르지 않다.
  * 1.157.0 부터는 책상 위에 올리는 직접 그린 소품(`deskArts`)을 안다 — 그 앞의 버전들은 그 칸을 버리고 읽는다.
  * 1.161.0 부터는 그 소품의 또렷한 그림(`fine`)을 안다 — 그 앞의 버전들은 그것만 버리고 16점 그림을 읽는다.
+ * 1.162.0 은 그림 파일을 읽는 규칙이 1.161.0 과 같다(낙서는 이 파일에 적지 않는다).
  */
 export const OFFICE_RELEASED_ART: ReadonlyArray<{ version: string; parse: (value: unknown) => unknown }> = [
   { version: '1.154.0 · 1.155.0 · 1.156.0', parse: art1155 },
   { version: '1.157.0', parse: art1157 },
   { version: '1.161.0', parse: art1161 },
+  { version: '1.162.0', parse: art1162 },
 ];
 
 const BEFORE_1157 = ['1.154.0', '1.155.0', '1.156.0'];

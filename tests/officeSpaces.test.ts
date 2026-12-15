@@ -15,7 +15,7 @@ import type { OfficeFState } from '../src/features/office/domain/officeInteract.
 import { createOfficeWalker, officeWalkerBusy, sendOfficeWalker, stepOfficeWalker } from '../src/features/office/domain/officeMove.ts';
 import {
   OFFICE_INDOOR, OFFICE_PORTAL_REACH, OFFICE_PORTAL_TWIN, officeGasCellShown, officePersonShown, officePortalInReach, officePortalWay, officePortals, officeSpaceAt, officeSpaceBounds,
-  officeNearestFreeShown, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
+  officeNearestFreeShown, officeOffRail, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom, officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
 } from '../src/features/office/domain/officeSpaces.ts';
 import { officeTurnPoint, officeTurnedRoom } from '../src/features/office/domain/officeTurn.ts';
 import type { OfficeTurn } from '../src/features/office/domain/officeTurn.ts';
@@ -255,6 +255,16 @@ test('a terrace\'s outer edge is a railing unless it was painted, something hang
   assert.ok(railed.length >= 3, `${railed.length} pieces carry a railing`);
   for (const piece of railed) assert.equal(piece.run.room, 1, 'only the terrace');
   assert.equal(layout.wallSkins, undefined);
+});
+
+test('a small thing laid on a terrace floor keeps one cell off the railing (nearer, the railing hides it): from any side; other walls, the office, and a terrace too narrow for it keep it where it fell', () => {
+  const off = (layout: OfficeLayout, x: number, z: number, solids: Parameters<typeof buildOfficeGrid>[1] = []) => { const grid = buildOfficeGrid(layout, solids), at = officeOffRail(grid, officeWallLooksShown(grid, layout.wallItems, layout.wallSkins), { x, z }); return [at.x, at.z]; };
+  const wide = layoutOf([room('in', [[0, 0, 12, 6]]), room('out', [[0, 7, 12, 4]], TERRACE)], [terraceDoor('terrace-1', 'S', 6, 4)]);
+  assert.deepEqual([off(wide, 5, 10.6), off(wide, 0.3, 9), off(wide, 11.8, 10.9)], [[5, 10], [1, 9], [11, 10]], 'south, west, the south-east corner');
+  assert.deepEqual([off(wide, 5, 9.9), off(wide, 5, 7.2), off(wide, 5, 5.8)], [[5, 9.9], [5, 7.2], [5, 5.8]], 'far enough; the building\'s wall; indoors');
+  assert.deepEqual(off({ ...wide, wallSkins: [{ dir: 'h', line: 11, from: 0, to: 12, kind: 'glass', dim: 2 }] }, 5, 10.6), [5, 10.6], 'glass is no railing');
+  const narrow = layoutOf([room('in', [[0, 0, 12, 6]]), room('out', [[0, 8, 12, 1]], TERRACE)]);
+  assert.deepEqual(off(narrow, 5, 8.6), [5, 8.6], 'a terrace one cell deep has no such spot');
 });
 
 test('turning a room into a terrace changes its kind and nothing the owner chose: colours and pattern stay, a bare floor gets the deck, and it goes back cleanly', () => {

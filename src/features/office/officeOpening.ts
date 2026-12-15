@@ -14,10 +14,11 @@
  */
 import { OFFICE_SAVED_ART } from '../../shared/officeArt.ts';
 import type { OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar } from '../../shared/officeArt.ts';
+import type { OfficeThingKey } from '../../shared/officeDeed.ts';
 import type { OfficeLayout, OfficeMyDesk, OfficeSavedLayout } from '../../shared/officeLayout.ts';
 import { readOfficeSyncFile } from '../../shared/officeTogether.ts';
 import type {
-  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave, OfficeTitle,
+  OfficeAccess, OfficeAnswer, OfficeChatPage, OfficePersonDesk, OfficeSceneSave, OfficeSceneSaved, OfficeSticky, OfficeSyncAnswer, OfficeSyncFile, OfficeSyncHave, OfficeTitle,
 } from '../../shared/officeTogether.ts';
 import { OfficeArtStore, officeArtLibraryFromSaved, officeArtLibraryToSaved } from './domain/officeArtStore.ts';
 import type { OfficeArtLibrary } from './domain/officeArtStore.ts';
@@ -44,7 +45,14 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   officeLayoutSavedAt?: (as: string) => Promise<string | null>;
   /** 칭호 하나를 정한다. 이것만 없는 실행 파일에서도 나머지는 그대로 잇는다. */
   officeTitleSet?: (userId: string, title: OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, OfficeTitle>>>;
+  // 낙서 · 쪽지 · 나가 있는 물건(v1.162.0). 칭호와 같다: 없으면 그 일만 못 한다.
+  officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
+  officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
+  officeLooseSet?: (of: OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
 }
+/** 같이 있기의 다리 가운데 없어도 되는 것(뒤의 버전에서 더했다). */
+type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet';
 
 export interface OfficeOpening {
   bridge: OfficeBridge | null | undefined;
@@ -281,7 +289,7 @@ export async function openOffice(options: OfficeOpening): Promise<OfficeOpened> 
 }
 
 /** 같이 있기의 다리가 다 있는가. */
-function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Omit<OfficeBridge, 'officeTitleSet'>> & Pick<OfficeBridge, 'officeTitleSet'> {
+function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Omit<OfficeBridge, OfficeBridgeLater>> & Pick<OfficeBridge, OfficeBridgeLater> {
   return !!(bridge?.officeSceneSync && bridge.officeSceneSave && bridge.officeMeSave && bridge.officeSyncFileGet && bridge.officeSyncFilePut
     && bridge.officeLayoutKeep && bridge.officeArtKeep && bridge.officeLayoutSavedAt);
 }
@@ -289,9 +297,13 @@ function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Om
 /** 맞추는 줄의 다리. screen 은 마지막 저장이 실패해 파일이 화면보다 옛것일 때 남길 화면의 값(아니면 null — 파일을 그대로 남긴다). */
 function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen: (what: Part) => OfficeSavedLayout | OfficeSavedArt | null): OfficeSceneBridge | null {
   if (!hasSync(bridge)) return null;
-  const { officeTitleSet } = bridge;
+  const { officeTitleSet, officeDoodleSave, officeStickyAdd, officeStickyRemove, officeLooseSet } = bridge;
   return {
     ...(officeTitleSet ? { saveTitle: (userId, title) => officeTitleSet(userId, title, me) } : {}),
+    ...(officeDoodleSave ? { saveDoodle: (owner, expected, data) => officeDoodleSave(owner, expected, data, me) } : {}),
+    ...(officeStickyAdd ? { addSticky: (owner, id, text, color) => officeStickyAdd(owner, id, text, color, me) } : {}),
+    ...(officeStickyRemove ? { removeSticky: (id) => officeStickyRemove(id, me) } : {}),
+    ...(officeLooseSet ? { setLoose: (of, at) => officeLooseSet(of, at, me) } : {}),
     sync: (have) => bridge.officeSceneSync(have, me),
     saveScene: (save) => bridge.officeSceneSave(save, me),
     saveMe: (part, value) => bridge.officeMeSave(part, value, me),

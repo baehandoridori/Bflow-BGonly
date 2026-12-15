@@ -210,6 +210,22 @@ export function officeFurniture(kind: unknown): OfficeFurnitureTemplate | null {
 
 type PlacedProp = Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>;
 
+// ─── 책상 모니터의 자리 ───
+
+/** 책상 템플릿 좌표(가운데가 원점, +z 앞)에서 모니터 화면의 앞면. 치수는 render/officeFurnitureMesh.ts 의 책상과 같다(테스트가 지어진 상자와 견준다). */
+export const OFFICE_SCREEN_FACE_Z = -0.275;
+
+/** 모니터 화면들의 네모(x 는 가운데, y 는 아랫변). 낙서 · 쪽지 · 휴가 팻말이 모두 이것으로 자리를 잡는다. */
+export function officeScreenSpots(screens: number): readonly { x: number; y: number; w: number; h: number }[] {
+  if (screens <= 0) return [];
+  if (screens === 1) return [{ x: 0, y: 0.95, w: 0.86, h: 0.52 }];
+  if (screens === 2) return [-0.45, 0.45].map((x) => ({ x, y: 0.95, w: 0.86, h: 0.52 }));
+  return [-0.62, 0, 0.62].map((x) => ({ x, y: 0.95, w: 0.6, h: 0.44 }));
+}
+
+/** 낙서를 거는 화면의 차례(하나 · 둘이면 첫째, 셋이면 가운데). 모니터가 없으면 null. */
+export const officeDoodleScreen = (screens: number): number | null => (screens <= 0 ? null : screens >= 3 ? 1 : 0);
+
 // ─── 모양 옵션 ───
 
 /** 그 가구가 받는 옵션 하나. 없으면 null. */

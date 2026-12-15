@@ -199,6 +199,8 @@ export interface UserPreferences {
   officeView?: { tilt: number; fov: number; turn?: 1 | 2 | 3; near?: number };
   /** 사무실 공지 게시판: 계정 id → 마지막으로 게시판을 열어 본 때의 가장 새 메모 시각. 그 뒤에 남이 붙인 메모를 '새 메모'로 센다. */
   officeNotesSeen?: Record<string, string>;
+  /** 사무실: 계정 id → 마지막으로 내 책상의 쪽지를 본 때(그때 가장 새 쪽지의 시각). 그 뒤에 붙은 쪽지를 '내 책상' 단추에서 센다. */
+  officeSpotSeen?: Record<string, string>;
   /** 사무실: 걸어 다니는 동안에도 자리(의자) 위에 이름표를 보일지. 없으면 끔. 보는 사람의 것이라 여기에 적는다(시점 패널의 '자리 이름 보기'). */
   officeSeatNames?: boolean;
   /** 사무실: '장난 받지 않기'를 켠 계정(계정 id → true). 없으면 받는다(officePlayPrefs.ts). */

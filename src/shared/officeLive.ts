@@ -211,6 +211,8 @@ export class OfficeLiveRoom {
   /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. before 는 그때 모으고 있던 움직임 — 이 일보다 먼저 나가야 한다. */
   private deeds: { deed: OfficeLiveDeed; at: number; before: OfficeLiveMove | null }[] = [];
   private deeding: ReturnType<typeof setTimeout> | null = null;
+  /** 책상 위 물건을 집었다고 알렸고, 놓았다는 말은 아직 안 나갔다. */
+  private lifted = false;
   private state: unknown = null;
   private sending: ReturnType<typeof setTimeout> | null = null;
   private greeting: ReturnType<typeof setTimeout> | null = null;
@@ -257,6 +259,7 @@ export class OfficeLiveRoom {
     for (const timer of [this.sending, this.greeting, this.deeding]) if (timer !== null) clearTimeout(timer);
     this.sending = this.greeting = this.deeding = null;
     this.deeds = [];
+    this.lifted = false;
     if (this.s === null) return;
     const others = this.others().length > 0;
     this.s = this.placed = this.wanted = this.state = null;
@@ -397,6 +400,7 @@ export class OfficeLiveRoom {
    * 줄에 선 한 번짜리 일들을 차례대로 보낸다. 걷기의 간격(①)은 기다리지 않고 하루 몫(②)과 단단한 상한(④) 안에서만이다. '놓았다'만은 하루 몫을
    * 다 쓴 뒤에도 나간다(걷기의 멈춤처럼) — 내려놓은 사람이 남의 화면에서 들린 채로 남지 않게. 같은 까닭으로 그때의 던지기는 '놓았다'로 바꿔 내보내고,
    * 내 화면에는 그 사람이 빠져나왔다고 알려 던지기를 없던 일로 한다(모두의 화면에서 내 곁에 선다).
+   * 책상 위 물건도 같다: 집었다고 알린 물건을 놓는 것(put · toss · home) 하나는 하루 몫을 다 쓴 뒤에도 나간다 — 남의 화면에서 든 채로 남지 않게.
    * 움직임처럼 나 말고 보는 사람이 없으면 보내지 않는다. 창문(w · n)만은 내 다른 PC 에게도 보낸다(까닭은 message 에).
    */
   private flushDeeds(): void {
@@ -409,12 +413,14 @@ export class OfficeLiveRoom {
         next.deed = { v: 1, k: 'l', to };
         this.options.event({ t: 'deed', u: to, deed: { v: 1, k: 'l', to: this.options.me } });
       }
-      if (this.pace() === 'spent' && next.deed.k !== 'l') { this.deeds.shift(); this.report(); continue; }
+      const thing = next.deed.k === 'o' ? next.deed.a : null;
+      if (this.pace() === 'spent' && next.deed.k !== 'l' && !(this.lifted && thing && thing !== 'up')) { this.deeds.shift(); this.report(); continue; }
       if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
       // 이 일보다 먼저 달라진 내 자리를 아직 모으고 있다. 그사이 또 달라졌으면 그것은 이 일의 뒤에 간다.
       if (this.wanted && this.wanted === next.before) this.flush(true);
       if (!this.allowed(at)) { this.deeding = setTimeout(() => this.flushDeeds(), OFFICE_LIVE.deedAgain); return; }
       this.deeds.shift();
+      if (thing) this.lifted = thing === 'up';
       this.emit(next.deed, this.s);
     }
   }

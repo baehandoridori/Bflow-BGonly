@@ -197,6 +197,24 @@ test('담배를 문 채 사무실을 떠나면 통로가 놓이기 전에 껐다
   assert.deepEqual(await leave(), []);
 });
 
+test('물건을 든 채 사무실을 떠나거나 무대를 바꿔 끼우면 집기 전 자리를 한 번 알린다 — 내려가기(watch false)보다 먼저. 든 것이 없으면 알리지 않는다', async () => {
+  const home: OfficeLiveDeed = { v: 1, k: 'o', of: ['2', 'mug', 0, 4], a: 'home' };
+  for (const way of ['떠난다', '바꿔 끼운다'] as const) for (const held of [home, null]) {
+    const { enter, link, deeds, watched } = fixture(), stage = { ...fakeStage(at(1), () => null), parting: () => held };
+    await enter();
+    link.attach(stage);
+    deeds.length = watched.length = 0;
+    const order: string[] = [], push = deeds.push.bind(deeds), watch = watched.push.bind(watched);
+    deeds.push = (...all) => { order.push('소식'); return push(...all); };
+    watched.push = (...all) => { order.push(all[0][0] ? '붙기' : '내려가기'); return watch(...all); };
+    if (way === '떠난다') link.dispose(); else link.attach(fakeStage(at(2), () => null));
+    assert.deepEqual([...deeds], held ? [home] : [], way);
+    assert.equal(order[0], held ? '소식' : '내려가기');
+    link.dispose();
+    assert.equal(deeds.length, held ? 1 : 0, '한 번뿐이다');
+  }
+});
+
 test('열린 창문: 무대를 새로 세우면 지금 열려 있는 것들을 한 번에 넣어 준다. 아무도 만진 적이 없으면 넣지 않는다', async () => {
   const world = fixture();
   await world.enter();

@@ -88,16 +88,23 @@ import { OfficeTogetherPanel } from './ui/OfficeTogetherPanel';
 import { OfficeViewPanel } from './ui/OfficeViewPanel';
 import { OfficeWhichDialog } from './ui/OfficeWhichDialog';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
+import { useOfficeLeave } from './useOfficeLeave';
 import { useOfficeLive } from './useOfficeLive';
 import type { OfficeLive } from './useOfficeLive';
+import { useOfficeSpot } from './useOfficeSpot';
+import { useOfficeThings } from './useOfficeThings';
 import './office.css';
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
 /**
- * 사무실 위에 열려 있는 것: 보드 패널이거나 내 자리 화면, 또는 내 책상 패널(무대 옆에 선다 — 커지는 움직임이 없어 from 은 늘 null).
- * from 은 그것이 화면에 보이던 자리(거기서부터 커진다).
+ * 사무실 위에 열려 있는 것: 보드 패널이거나 내 자리 화면, 또는 내 책상 패널(무대 옆에 선다 — 커지는 움직임이 없어 from 은 늘 null),
+ * 또는 책상 하나의 창(spot — 낙서 · 쪽지 · 책상 위 물건. person 은 그 책상의 주인). from 은 그것이 화면에 보이던 자리(거기서부터 커진다).
  */
-type OfficeOpen = { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null } | { type: 'desk'; from: OfficeScreenRect | null } | { type: 'mydesk'; from: null };
+type OfficeOpen =
+  | { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null }
+  | { type: 'desk'; from: OfficeScreenRect | null }
+  | { type: 'mydesk'; from: null }
+  | { type: 'spot'; person: string; from: null };
 
 /** 옆 패널. 한 번에 하나만 열린다(내 책상은 무대가 입력을 멈추므로 open 쪽에 있다 — 그것과도 함께 열리지 않는다). */
 type OfficeSide = 'view' | 'char' | 'together' | 'chat';
@@ -246,6 +253,8 @@ export default function OfficeView() {
   const [prefsReady, setPrefsReady] = useState(false);
   /** 공지 게시판을 마지막으로 열어 본 때의 가장 새 메모 시각(이 계정). 본 적이 없으면 null. */
   const [notesSeen, setNotesSeen] = useState<string | null>(null);
+  /** 내 책상의 쪽지를 마지막으로 본 때(이 계정). 본 적이 없으면 null. 설정에서 읽은 값이고, 그 뒤에 본 것은 useOfficeSpot 이 쥔다. */
+  const [spotSeen, setSpotSeen] = useState<string | null>(null);
   /** 들어올 때 설정 파일이 읽혔는가. 읽혔던 파일이 나중에 읽히지 않으면(잠깐의 읽기 실패) 스스로 덮어쓰지 않는다. */
   const prefsExisted = useRef(false);
   const startedRef = useRef(false);
@@ -280,6 +289,7 @@ export default function OfficeView() {
     startedRef.current = false;
     setPrefsReady(false);
     setNotesSeen(null);
+    setSpotSeen(null);
     setPlays(true);
     void loadPreferences().then((prefs) => {
       if (!alive) return;
@@ -288,6 +298,8 @@ export default function OfficeView() {
       setStartAtDesk(prefs?.officeStartAtDesk === true);
       const seen = userId ? prefs?.officeNotesSeen?.[userId] : undefined;
       setNotesSeen(typeof seen === 'string' ? seen : null);
+      const spotAt = userId ? prefs?.officeSpotSeen?.[userId] : undefined;
+      setSpotSeen(typeof spotAt === 'string' ? spotAt : null);
       setPlays(!officeNoPlayFromPrefs(prefs, userId));
       if (!decoSizeTouched.current) setDecoSize(officePanelSizeFromPrefs(prefs));
       // 고른 적이 없으면 주인은 끔, 손님은 켬이다(어느 자리가 누구 것인지 바로 보이게).
@@ -684,8 +696,29 @@ export default function OfficeView() {
     plays, setPlays: changePlays, titles,
   });
   liveRef.current = live;
-  // 둘 다 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
-  const { stageOptions, attach } = live;
+  // 책상 하나의 창(낙서 · 쪽지)과 책상 위 물건, 오늘 휴가인 사람. 속은 모두 훅 셋에 있다(useOfficeSpot.tsx · useOfficeThings.ts · useOfficeLeave.ts).
+  const openSpot = useCallback((person: string) => {
+    keepMyDesk();
+    openedByKeys.current = false;
+    setSide(null);
+    setOpen({ type: 'spot', person, from: null });
+  }, [keepMyDesk]);
+  // 열려 있는 것을 닫고 무대로 간다. 책상 하나의 창은 닫힐 때 열기 전의 자리로 포커스를 돌린다(useOfficeFocusHold).
+  const closeOpen = useCallback(() => { focusStage(); setOpen(null); }, [focusStage]);
+  const openMyDesk = useCallback(() => {
+    const stage = stageRef.current;
+    stage?.setOpen(null);
+    // 열 수 없으면(들려 있다 …) 무대도 화면도 닫힌 채로 맞춘다.
+    if (!stage?.myDesk()) setOpen(null);
+  }, []);
+  const things = useOfficeThings({ access, sync, state: together, close: closeOpen, say });
+  const spot = useOfficeSpot({
+    access, me: { id: userId, name: userName }, users, sync, state: together, things, person: open?.type === 'spot' ? open.person : null,
+    open: openSpot, close: closeOpen, openMyDesk, reduce, say, prefsReady, prefsExisted, seen: spotSeen,
+  });
+  const leave = useOfficeLeave({ on: access !== null && !!store && problem === 'none', users });
+  // 모두 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
+  const { stageOptions, attach } = live, { stageOptions: thingOptions, attach: attachThings } = things, { stageOptions: spotOptions, attach: attachSpot } = spot;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -711,7 +744,7 @@ export default function OfficeView() {
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
         members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
-        ...stageOptions,
+        ...stageOptions, ...thingOptions, ...spotOptions,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -720,7 +753,11 @@ export default function OfficeView() {
     }
     stageRef.current = stage;
     attach(stage);
+    attachThings(stage);
+    attachSpot(stage);
     return () => {
+      attachSpot(null);
+      attachThings(null);
       attach(null);
       stageRef.current = null;
       stage?.dispose();
@@ -729,7 +766,9 @@ export default function OfficeView() {
       actSignal.setMenu(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach]);
+  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot]);
+  // 오늘 휴가인 사람의 책상에 팻말을 세우고 이름표에 알린다.
+  useEffect(() => { stageRef.current?.setLeave(leave); }, [leave, attempt, store, art]);
   // 다른 사람들이나 그들의 책상이 바뀌면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setMyId(myId);
@@ -816,7 +855,7 @@ export default function OfficeView() {
           {/* 내 책상: 꾸미기 권한과 따로, 사무실에 들어온 사람이면 누구나 연다(자기 책상 위만 고친다). */}
           {art && store && desk && problem === 'none' && !editing && (
             <button type="button" className="office-mydesk-toggle" aria-pressed={deskOpen} onClick={(event) => { if (deskOpen) { pressed(event); closeMyDesk(); } else { stageRef.current?.myDesk(); pressed(event); } }}>
-              내 책상
+              내 책상{spot.badge}
             </button>
           )}
           {live.button}
@@ -881,7 +920,8 @@ export default function OfficeView() {
         title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (
-        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onDrawing={holdDesk} onClose={closeMyDesk} />
+        <OfficeMyDeskPanel deco={store} desk={desk} art={art} note={note} artNote={artNote} canDecorate={canEdit} shared={shared} onDrawing={holdDesk} onClose={closeMyDesk}
+          spotLine={spot.deskLine} things={things.on ? things.onDesk(userId) : undefined} onGrab={things.grab} onCallBack={things.callBack} />
       )}
       {togetherOpen && art && layoutShown && (
         <OfficeSettleContext.Provider value={focusStage}>
@@ -943,6 +983,7 @@ export default function OfficeView() {
           <OfficeCalendarBody month={month} />
         </OfficeBoardPanel>
       )}
+      {spot.panel}
       {open?.type === 'desk' && (
         <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} />
       )}

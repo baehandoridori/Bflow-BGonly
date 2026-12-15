@@ -94,6 +94,7 @@ export class OfficePlay implements OfficePlayApi {
   // ─── 들어오는 것 ───
 
   hear(from: string, deed: OfficeLiveDeed): void {
+    // 방구 · 담배 · 창문 · 책상 위 물건은 무대가 따로 듣는다.
     if (deed.k !== 'a' && deed.k !== 'y' && deed.k !== 'l' && deed.k !== 't') return;
     const people = this.people(), me = this.options.world.me();
     if (from === me || deed.to === from) return;
@@ -261,6 +262,14 @@ export class OfficePlay implements OfficePlayApi {
     for (const u of [...this.falls.keys()]) this.rise(u, people);
     this.flights = []; this.fives = []; this.shakes.clear(); this.early.clear(); this.resting = 0;
     this.refresh();
+  }
+
+  /** 날아온 것에 맞았다(책상 위 물건): 그 자리에서 휘청하고 한마디 한다. 놀이 중이거나 장난을 받지 않으면 아무 일도 없다. */
+  bump(u: string, text: string): void {
+    if (!this.people().get(u)?.plays || this.playing(u)) return;
+    this.shakes.set(u, 1);
+    this.refresh();
+    this.options.say(u, text);
   }
 
   // ─── 한 장 ───

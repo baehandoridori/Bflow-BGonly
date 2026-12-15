@@ -14,7 +14,7 @@
  * 걷는 규칙 · 벽이 서는 자리 · 칸 지도는 방의 종류를 모른다(테라스도 방이다). 달라지는 것은 보이는 것과 공기뿐이다.
  */
 import type { OfficeRoom, OfficeWallItem, OfficeWallSide, OfficeWallSkin } from '../../../shared/officeLayout.ts';
-import { officeCellWalkable, officeDoorRun, officeRoomAt, officeSameRoom, officeWallRunAt } from './officeGrid.ts';
+import { officeCellWalkable, officeDoorRun, officeHits, officeRoomAt, officeSameRoom, officeWallRunAt } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 import { officeWallEdgeKey, officeWallLooks } from './officeWallSkins.ts';
 import type { OfficeWallLook } from './officeWallSkins.ts';
@@ -355,6 +355,23 @@ export function officeSpaceName(space: number): string {
 }
 
 const RAIL: OfficeWallLook = { kind: 'rail', dim: 1, blind: 0 };
+
+/** 바닥에 놓인 작은 물건이 난간에서 떨어지는 거리(칸): 난간(OFFICE_RAIL_HEIGHT)이 기본 시점에서 덮는 바닥만큼 — 더 가까우면 난간에 가려 보이지 않는다. */
+export const OFFICE_RAIL_CLEAR = 1;
+
+/**
+ * 물건이 놓일 자리를 난간에서 떼어 놓는다(looks 는 officeWallLooksShown). 난간은 어느 쪽에서 보느냐에 따라 카메라 앞에 서므로 네 쪽을 다 본다.
+ * 옮긴 자리가 벽 · 가구에 걸리면(좁은 테라스) 받은 자리 그대로다.
+ */
+export function officeOffRail(grid: OfficeGrid, looks: ReadonlyMap<string, OfficeWallLook>, at: { x: number; z: number }): { x: number; z: number } {
+  const room = officeRoomAt(grid, Math.floor(at.x), Math.floor(at.z)), to = { x: at.x, z: at.z };
+  for (const { side, line, from, to: end, room: of } of room < 0 ? [] : grid.walls) {
+    const flat = flatSide(side), along = flat ? at.x : at.z, axis = flat ? 'z' : 'x', inward = side === 'N' || side === 'W' ? 1 : -1;
+    if (of !== room || along < from || along >= end || (at[axis] - line) * inward >= OFFICE_RAIL_CLEAR) continue;
+    if (looks.get(officeWallEdgeKey(flat ? 'h' : 'v', line, Math.floor(along)))?.kind === 'rail') to[axis] = line + inward * OFFICE_RAIL_CLEAR;
+  }
+  return officeHits(grid, to.x, to.z) ? at : to;
+}
 
 /**
  * 화면에 보이는 벽의 재질(변마다): 칠한 것(wallSkins)에, 테라스 바깥 둘레의 기본 난간을 더한 것. 벽의 평면도(officeWallPlan)가 쓴다.

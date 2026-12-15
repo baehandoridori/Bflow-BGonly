@@ -152,7 +152,7 @@ export class OfficeDummies {
     this.real = null;
     this.show();
     this.roamAll();
-    return { applyLive: (event) => this.pass(stage, event), sayOf: (u, text) => stage.sayOf(u, text), liveSpot: () => stage.liveSpot() };
+    return { applyLive: (event) => this.pass(stage, event), sayOf: (u, text) => stage.sayOf(u, text), liveSpot: () => stage.liveSpot(), parting: () => stage.parting?.() ?? null };
   }
 
   /** 통로의 소식 하나. 부른 사람이 없으면 받은 그대로 넘긴다. */

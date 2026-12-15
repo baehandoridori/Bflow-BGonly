@@ -22,8 +22,10 @@ import { officeDeskArtNumber } from '../../../shared/officeArt.ts';
 import { OFFICE_MY_DESK_MAX_ITEMS, OFFICE_MY_DESK_STEP, OFFICE_TEXEL } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeMyDesk, OfficeMyDeskItem, OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficePersonDesk } from '../../../shared/officeTogether.ts';
-import { OFFICE_FURNITURE, OFFICE_SEAT_FACES, officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropRect, officePropTop } from './officeFurniture.ts';
-import { officeSameRoom } from './officeGrid.ts';
+import {
+  OFFICE_FURNITURE, OFFICE_SCREEN_FACE_Z, OFFICE_SEAT_FACES, officeFurniture, officeFurnitureOption, officeLookWith, officePropOption, officePropPoint, officePropRect, officePropTop, officeScreenSpots,
+} from './officeFurniture.ts';
+import { officeRayIntoBox, officeSameRoom } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 
 /** 내 책상이 될 수 있는 가구. */
@@ -120,23 +122,30 @@ export function officeMyDeskOf(props: readonly OfficeProp[], mySeat: string | nu
   return null;
 }
 
+/** 모니터의 두께와, 윗변에 붙인 쪽지가 화면 위로 솟는 높이(칸). */
+const SCREEN_DEPTH = 0.05, PAPER_ABOVE = 0.1;
+
 /**
- * 마우스가 그 책상을 가리키는지: 시선이 윗면(책상 높이의 네모)을 지나거나, 가리킨 바닥이 책상이 차지한 칸 안이면 그렇다.
- * 시선(ray)이 없으면 바닥의 자리만 본다. 책상 앞에 선 것(의자 · 사람)을 누른 것까지 가리지는 않는다 — 윗면이 보이는 곳을 누른 것이면 된다.
+ * 마우스가 그 책상을 가리키는지: 시선이 모니터(윗변의 쪽지까지)나 윗면(책상 높이의 네모)을 지나거나, 가리킨 바닥이 책상이 차지한 칸 안이면 그렇다.
+ * far 는 시선이 처음 닿는 거리 — 책상 여럿이 걸리면 가장 작은 것이 화면에서 앞에 보이는 책상이다(모니터를 지난 시선은 그 뒤 책상의 윗면이나 바닥에
+ * 떨어진다). screen 은 모니터에 먼저 닿았는지. screens 는 그려진 모니터 수다(officeMyDeskView). 가리키지 않으면 null.
+ * 시선(ray)이 없으면 바닥의 자리만 본다. 책상 앞에 선 것(의자 · 사람)을 누른 것까지 가리지는 않는다 — 책상이 보이는 곳을 누른 것이면 된다.
  */
-export function officeDeskAimed(
-  desk: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>,
+export function officeDeskHit(
+  desk: Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>, screens: number,
   aim: { x: number; z: number; ray?: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number } | null },
-): boolean {
-  const rect = officePropRect(desk), top = officePropTop(desk);
-  if (!rect) return false;
-  if (aim.x > rect.x0 && aim.x < rect.x1 && aim.z > rect.z0 && aim.z < rect.z1) return true;
-  const ray = aim.ray;
-  if (!top || !ray || ray.dy >= 0) return false;
-  const t = (top.y - ray.oy) / ray.dy;
-  if (!(t > 0)) return false;
-  const x = ray.ox + ray.dx * t, z = ray.oz + ray.dz * t;
-  return x > top.x0 && x < top.x1 && z > top.z0 && z < top.z1;
+): { far: number; screen: boolean } | null {
+  const rect = officePropRect(desk), top = officePropTop(desk), ray = aim.ray;
+  if (!rect) return null;
+  const onFloor = aim.x > rect.x0 && aim.x < rect.x1 && aim.z > rect.z0 && aim.z < rect.z1;
+  if (!top || !ray || ray.dy >= 0) return onFloor ? { far: 0, screen: false } : null;
+  const to = (y: number) => (y - ray.oy) / ray.dy, t = to(top.y), x = ray.ox + ray.dx * t, z = ray.oz + ray.dz * t;
+  const far = t > 0 && x > top.x0 && x < top.x1 && z > top.z0 && z < top.z1 ? t : onFloor ? to(0) : Infinity;
+  // 모니터는 한 줄로 서 있어 사이의 틈까지 상자 하나로 본다.
+  const spots = officeScreenSpots(screens), first = spots[0], last = spots[spots.length - 1];
+  const a = first && officePropPoint(desk, first.x - first.w / 2, OFFICE_SCREEN_FACE_Z - SCREEN_DEPTH), b = last && officePropPoint(desk, last.x + last.w / 2, OFFICE_SCREEN_FACE_Z);
+  const face = a && b ? officeRayIntoBox(ray, Math.min(a.x, b.x), Math.max(a.x, b.x), first.y, first.y + first.h + PAPER_ABOVE, Math.min(a.z, b.z), Math.max(a.z, b.z)) : Infinity;
+  return face < far ? { far: face, screen: true } : far < Infinity ? { far, screen: false } : null;
 }
 
 // ─── 모니터 수 ───

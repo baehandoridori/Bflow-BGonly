@@ -1,6 +1,7 @@
 /**
  * 사무실의 개인 설정(preferences.json) 쓰기를 한 줄로 세운다. 사무실에서 설정을 적는 것은 모두 여기를 거친다: 시점(officeViewPrefs.ts) ·
- * 패널 크기(officePanelPrefs.ts) · 자리 이름과 내 자리 화면부터(officeSeatPrefs.ts) · 공지를 본 때(아래의 saveOfficeNotesSeen).
+ * 패널 크기(officePanelPrefs.ts) · 자리 이름과 내 자리 화면부터(officeSeatPrefs.ts) · 공지를 본 때(아래의 saveOfficeNotesSeen) ·
+ * 내 책상의 쪽지를 본 때(saveOfficeSpotSeen).
  *
  * 설정 파일은 통째로 쓰므로 적을 때는 지금 적힌 것을 읽어 제 칸만 바꿔 쓴다. 그 '읽기 → 바꾸기 → 쓰기'가 몇 ms 안에 겹치면 둘이 같은
  * 것을 읽고, 나중에 쓴 쪽이 앞의 것을 지운다. 그래서 앞의 것을 다 쓴 뒤에 읽는다. 실패한 쓰기는 다음 쓰기를 막지 않는다.
@@ -35,5 +36,12 @@ export function writeOfficePrefs<P extends object>(bridge: OfficePrefsBridge<P>,
 export function saveOfficeNotesSeen<P extends object>(bridge: OfficePrefsBridge<P>, userId: string, seen: string, existed = false): Promise<boolean> {
   return writeOfficePrefs(bridge, existed, (existing) => (
     { ...(existing ?? {}), officeNotesSeen: { ...((existing as { officeNotesSeen?: Record<string, string> } | null)?.officeNotesSeen ?? {}), [userId]: seen } } as P
+  ));
+}
+
+/** 내 책상의 쪽지를 본 때(preferences.json 의 officeSpotSeen — 계정 id → 그때의 가장 새 쪽지의 시각)를 적는다. 다른 계정의 칸은 그대로 둔다. */
+export function saveOfficeSpotSeen<P extends object>(bridge: OfficePrefsBridge<P>, userId: string, seen: string, existed = false): Promise<boolean> {
+  return writeOfficePrefs(bridge, existed, (existing) => (
+    { ...(existing ?? {}), officeSpotSeen: { ...((existing as { officeSpotSeen?: Record<string, string> } | null)?.officeSpotSeen ?? {}), [userId]: seen } } as P
   ));
 }

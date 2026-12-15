@@ -54,6 +54,10 @@
  * (onOpenBoard·onOpenDesk — 패널을 띄우는 것은 OfficeView). 무엇이 열려 있는지는 setOpen 으로 듣고, 그동안에는 키를 받지 않는다.
  * 보드의 그림은 render/officeBoardPaint.ts 가 캔버스에 그린다. 내용이 바뀌면 setBoards 로 받아 그 판만 다시 그린다.
  *
+ * 책상에 걸린 것과 책상 위 물건(v1.162.0): 클래스 맨 끝의 두 묶음에 있다 — '책상 하나의 창과 그 책상에 걸린 것'(모니터 낙서 · 쪽지 · 휴가
+ * 팻말 · 남의 책상 누르기)과 '책상 위 물건 들기 · 던지기'. 책상마다 무엇을 올릴지는 topsOf 한곳에서 모은다. 아무것도 걸리지 않고 나간 물건이
+ * 없으면 예전과 똑같은 화면이다.
+ *
  * 방구와 환기: 가스의 계산은 domain/officeGas.ts 의 OfficeGas 가 한다(방 모양이 바뀌면 새로 만든다 — syncDeco). 무대는 한 장마다
  * 흐른 시간을 넘기고(tick), 그림을 옮기고(scene.syncGas), 내가 선 방의 공기가 달라지면 알린다(onAir — 화면 위의 공기 표시).
  * G 와 '방구' 단추는 fart(), 창문·테라스 문은 앞에서 F 또는 누르기(toggleVent). 가스만 남아 있을 때는 계산이 돈 장에만 다시 그린다
@@ -67,25 +71,26 @@ import {
 import { parseOfficeDeskArts } from '@/shared/officeArt';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
-import type { OfficeDeedAsk, OfficeLiveDeed } from '@/shared/officeDeed';
+import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
-import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
+import type { OfficeFacing, OfficeLayout, OfficeMyDeskItem, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
+import { officeKoreanDay } from '@/shared/officeLive';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
-import type { OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
+import type { OfficeLooseRow, OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
 import { officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
 import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import {
-  OFFICE_MYDESK_AWAY_NOTICE, officeDeskAimed, officeDeskArtKey, officeDeskLooksSame, officeMyDeskFromSame, officeMyDeskView, officeOtherDeskViews, officeOtherDesksFromSame,
+  OFFICE_MYDESK_AWAY_NOTICE, officeDeskArtKey, officeDeskHit, officeDeskItem, officeDeskLooksSame, officeMyDeskFromSame, officeMyDeskView, officeOtherDeskViews, officeOtherDesksFromSame,
   officePersonDeskSame, officePropsWithDesks,
 } from '../domain/officeDeskTop';
 import type { OfficeDeskPerson, OfficeMyDeskFrom, OfficeMyDeskView, OfficeOtherDeskView, OfficeOtherDesksFrom } from '../domain/officeDeskTop';
 import { isOfficeDummy, officeDummyName, officeDummyPerson } from '../domain/officeDummies';
 import type { OfficeDummyWorld } from '../domain/officeDummies';
 import { officeRoomsSameShape } from '../domain/officeFloorArt';
-import { officeFurniture, officeNearestOpenSeat, officePropSize, officeSeats } from '../domain/officeFurniture';
+import { officeFurniture, officeNearestOpenSeat, officePropRect, officePropSize, officeSeats } from '../domain/officeFurniture';
 import type { OfficeSeat } from '../domain/officeFurniture';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createFrameLoop } from '@/utils/frameLoop';
@@ -96,7 +101,7 @@ import {
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
 import { officeFocusShowing } from '../domain/officeCamera';
-import { officeCellWalkable, officeRoomAt, officeSameRoom, officeSegmentHits, officeStandSpot } from '../domain/officeGrid';
+import { officeCellWalkable, officeHits, officeRoomAt, officeSameRoom, officeSegmentHits, officeStandSpot } from '../domain/officeGrid';
 import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
@@ -108,9 +113,9 @@ import {
   officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
-import { OFFICE_CLICK_REACH, OFFICE_RUN_SPEED, OFFICE_WALK_SPEED, createOfficeWalker, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, walkOffice } from '../domain/officeMove';
+import { OFFICE_CLICK_REACH, OFFICE_RUN_SPEED, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, rerouteOfficeWalker, sendOfficeWalker, walkOffice } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
-import { officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
+import { officeSeatLabels, officeSeatLabelsFor, officeSeatLabelsLeave, officeSeatLabelsMoved, officeSeatLabelsSat, officeTerraceTags } from '../domain/officeNames';
 import type { OfficeSeatLabel } from '../domain/officeNames';
 import { OFFICE_PLAY, OfficePlay } from '../domain/officePlay';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes';
@@ -119,11 +124,14 @@ import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import { officeDoorTop } from '../domain/officeWallSkins';
 import {
-  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
-  officeSpaceOutdoor, officeSpaceShown, officeSpaces,
+  OFFICE_PORTAL_TWIN, officeNearestFreeShown, officeOffRail, officePortalInReach, officePortals, officeSpaceBounds, officeSpaceDoorBeside, officeSpaceDoorNear, officeSpaceDoors, officeSpaceName, officeSpaceOfRoom,
+  officeSpaceOutdoor, officeSpaceShown, officeSpaces, officeWallLooksShown,
 } from '../domain/officeSpaces';
 import type { OfficePortal, OfficeSpaceDoor, OfficeSpaces } from '../domain/officeSpaces';
+import { OFFICE_SPOT_REACH } from '../domain/officeSpot';
+import type { OfficeDeskSpot, OfficeDeskThing } from '../domain/officeSpot';
 import type { OfficeArt } from '../domain/officeSprite';
+import { OFFICE_THINGS, OfficeThings, officeThingHand, officeThingId, officeThingOf } from '../domain/officeThings';
 import { officeTitleSame } from '../domain/officeTitles';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
@@ -181,6 +189,10 @@ const OFFICE_ACT_REACH = OFFICE_PLAY.reach, OFFICE_ACT_LEAVE = OFFICE_PLAY.menuR
 /** 놀이의 자리가 한 장에 이만큼(칸) 넘게 옮겨지면(나를 든 사람이 다른 공간으로 가는 문을 지났다) 카메라도 바로 건너간다. */
 const OFFICE_HELD_LEAP = 3;
 
+/** 바닥의 물건을 이만큼 가까이(칸) 가리키면 그것이다. */
+const OFFICE_THING_AIM = 0.3;
+const OFFICE_THING_FAR = '거기까지 갈 수 없어요';
+
 /** 책상 위에 올릴 것 한 벌로 옮긴다(높이는 그 책상의 윗면). */
 const deskTopOf = (view: OfficeMyDeskView): OfficeDeskTop => ({ id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items });
 
@@ -223,6 +235,12 @@ export interface OfficeStageOptions {
   onOpenBoard?: (board: OfficeBoardTarget, from: OfficeScreenRect | null) => void;
   /** 내 자리 화면을 열어 달라(내 자리에 앉아 F · 숫자키 4). from 은 내 캐릭터가 화면에 보이는 자리. */
   onOpenDesk?: (from: OfficeScreenRect | null) => void;
+  /** 책상 하나의 창을 열어 달라(person 은 그 책상의 주인). 없으면 남의 책상은 눌리지 않는다. */
+  onOpenSpot?: (person: string) => void;
+  /** 물건의 자리가 정해졌다: 서버에 적는다(null 이면 제자리). 내가 놓은 것만. */
+  onLoose?: (of: OfficeThingKey, at: { x: number; z: number } | null) => void;
+  /** 밖에 나가 있는 물건이나 내가 든 것이 달라졌다(창과 내 책상 패널이 다시 그린다). */
+  onThings?: () => void;
   /** 열려 있는 것을 닫아 달라(보드 패널이 열린 채로 F). */
   onClose?: () => void;
   /** 한 줄 알림(그 보드가 벽에 없어요 등). */
@@ -354,6 +372,16 @@ export interface OfficeDevHandle {
   toggleVent(id: string): boolean;
   /** 다른 공간으로 가는 문 앞에서 F 를 누른 것처럼 지나간다. 닿는 문이 없으면 false. */
   passWay(): boolean;
+  /** 책상에 걸린 것 · 오늘 휴가인 사람 · 나가 있는 물건을 넣어 보고, 남의 자리에 앉고, 물건을 집고 부른다(무대의 같은 이름 그대로). */
+  setSpots(spots: ReadonlyMap<string, OfficeDeskSpot> | null): void;
+  setLeave(leave: ReadonlyMap<string, string>): void;
+  sitAt(person: string): boolean;
+  setLoose(rows: readonly OfficeLooseRow[] | null, may: boolean): void;
+  thingsOn(person: string): readonly OfficeDeskThing[];
+  grabThing(id: string): void;
+  callThing(id: string): void;
+  /** 책상을 떠나 있는 물건들의 지금 자리(장면에 놓인 그대로). */
+  looseItems(): ReturnType<OfficeScene['looseItems']>;
   /** 보는 방향을 고른다(패널의 단추를 누른 것처럼 — 표시와 저장도 따라간다). instant 면 돌아가는 움직임 없이 바로. */
   turnTo(turn: number, instant?: boolean): void;
 }
@@ -769,6 +797,14 @@ export class OfficeStage {
         smoke: () => this.smoke(),
         toggleVent: (id) => this.toggleVent(id),
         passWay: () => this.passWay(),
+        setSpots: (spots) => this.setSpots(spots),
+        setLeave: (leave) => this.setLeave(leave),
+        sitAt: (person) => this.sitAt(person),
+        setLoose: (rows, may) => this.setLoose(rows, may),
+        thingsOn: (person) => this.thingsOn(person),
+        grabThing: (id) => this.grabThing(id),
+        callThing: (id) => this.callThing(id),
+        looseItems: () => this.scene?.looseItems() ?? [],
         turnTo: (turn, instant) => { const next = officeTurn(turn); this.setViewTurn(next, instant); this.options.onViewTurn?.(next); },
       };
       window.__bflowOffice = this.devHandle;
@@ -1069,6 +1105,7 @@ export class OfficeStage {
     const { people } = this;
     if (!people) return;
     const before = event.t === 'here' ? people.present().map(({ u }) => u) : [], changed = people.apply(event);
+    this.yieldSeat();
     if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
     if (changed) this.stir();
     this.playFollows(event, changed, before);
@@ -1082,7 +1119,8 @@ export class OfficeStage {
    */
   private greetNew(event: OfficeLiveEvent): void {
     if (event.t === 'status') {
-      if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); }
+      // 끊긴 동안에는 남들이 무대에 없다: 그들이 들고 있던 물건도 '사라진 사람'의 것이다. 다시 이어지면 든 사람이 저마다 한 번 더 알린다(greetThing).
+      if (event.on) this.lineSince ??= performance.now(); else { this.lineSince = null; this.lineHere = new Set(); this.thingsHere(new Set()); }
     }
     if (event.t !== 'here') return;
     // 시험용 인물은 통로의 사람이 아니다: 세지 않고, 이어져 있지 않은 동안 그들만 나타난 것은 듣지 않은 것과 같다.
@@ -1090,9 +1128,11 @@ export class OfficeStage {
     if (people.length === 0 && event.people.length > 0 && this.lineSince === null) return;
     const before = this.lineHere, settled = performance.now() - (this.lineSince ??= performance.now()) > OFFICE_NEWCOMER_MS;
     this.lineHere = new Set(people.map((one) => one.s));
-    // 내가 피우는 담배는 나만 안다: 새로 온 사람에게 남은 시간을 한 번 알린다(창문과 달리 저마다 제 것을).
-    const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now());
-    if (burns > 0 && people.some((one) => one.u !== this.myId && !before.has(one.s))) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
+    this.thingsHere(new Set(event.people.map((one) => one.u)));
+    // 내가 피우는 담배와 내가 든 물건은 나만 안다: 새로 온 사람에게 한 번 알린다(창문과 달리 저마다 제 것을).
+    const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now()), fresh = people.some((one) => one.u !== this.myId && !before.has(one.s));
+    if (burns > 0 && fresh) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
+    if (fresh) this.greetThing();
     if (!settled || !this.ventsTouched || !this.gas || people.every((one) => before.has(one.s))) return;
     if (people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
     this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
@@ -1104,6 +1144,7 @@ export class OfficeStage {
     else if (deed.k === 'k') this.hearSmoke(u, deed.t);
     else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
     else if (deed.k === 'n') this.hearVents((id) => deed.w.includes(id));
+    else if (deed.k === 'o') this.hearThing(u, deed);
     else this.playDeed(u, deed);
   }
 
@@ -1185,7 +1226,10 @@ export class OfficeStage {
     if (props !== this.labelProps || deco.mySeat !== this.labelSeat) {
       this.labelProps = props; this.labelSeat = deco.mySeat;
       // 내 id 를 받았으면(같이 보는 사무실) 자리마다 주인의 이름이다. 명단이나 내 id 가 바뀌어도 이 줄에 다시 온다(syncMembers).
-      this.labelList = this.myId ? officeSeatLabelsFor(props, this.myId, this.nameOf) : officeSeatLabels(props, deco.mySeat, this.options.userName ?? '');
+      // 오늘 휴가인 사람의 자리에는 ' · 휴가'가 붙는다(setLeave).
+      this.labelList = officeSeatLabelsLeave(
+        this.myId ? officeSeatLabelsFor(props, this.myId, this.nameOf) : officeSeatLabels(props, deco.mySeat, this.options.userName ?? ''), props, this.leave,
+      );
     }
     let list = this.labelList;
     if (shown && hauled && hauled.length > 0 && list.length > 0) {
@@ -1353,15 +1397,33 @@ export class OfficeStage {
     return true;
   }
 
-  /** 마우스가 내 책상을 가리키는지(누르면 내 책상 패널이 열린다). 내 책상이 없거나 무엇이 열려 있으면 아니다. */
-  private myDeskAimed(point: OfficeAim): boolean {
-    const view = this.deskShown?.view;
-    return !!view && !this.open && officeDeskAimed(view.desk, point);
+  /**
+   * 마우스가 가리키는 임자 있는 책상(내 것 · 남의 것). 여럿이 걸리면 시선이 먼저 닿는(화면에서 앞에 보이는) 것이고, 보이는 공간의 것만이다 —
+   * 모니터를 가리키면 시선이 떨어지는 바닥은 책상 뒤라, 공간은 바닥이 아니라 책상의 자리로 본다. screen 은 모니터(낙서 · 쪽지)에 닿았는지.
+   */
+  private deskAimed(point: OfficeAim): { person: string; screen: boolean } | null {
+    const mine = this.deskShown?.view;
+    let best: { person: string; screen: boolean } | null = null, near = Infinity;
+    for (const view of [...(mine ? [{ ...mine, person: this.myId }] : []), ...(this.othersShown?.views ?? [])]) {
+      const hit = officeDeskHit(view.desk, view.screens, point), rect = hit && hit.far < near ? officePropRect(view.desk) : null;
+      if (!hit || !rect || (this.scene && !this.scene.spaceShows((rect.x0 + rect.x1) / 2, (rect.z0 + rect.z1) / 2))) continue;
+      best = { person: view.person, screen: hit.screen }; near = hit.far;
+    }
+    return best;
   }
 
-  /** 마우스가 가리키는 내 책상이 지금 보이는 공간의 것인지(테라스에서 본 실내의 책상 자리는 아니다). */
+  /** 마우스가 내 책상을 가리키는지(누르면 내 책상 패널이 열린다). 내 책상이 없거나 무엇이 열려 있으면 아니다. */
   private myDeskSeen(point: OfficeAim): boolean {
-    return this.myDeskAimed(point) && (!this.scene || this.scene.spaceShows(point.x, point.z));
+    return !this.open && this.deskAimed(point)?.person === this.myId;
+  }
+
+  /** 책상을 눌렀다: 남의 책상은 그 책상의 창, 내 책상은 온 것이 있으면 그 창 · 없으면 내 책상 패널. 할 일이 없는 데를 눌렀으면 false. */
+  private pressDesk(point: OfficeAim): boolean {
+    const whose = this.open ? null : this.spotAimed(point);
+    if (whose !== null && this.openSpot(whose)) return true;
+    if (!this.myDeskSeen(point)) return false;
+    this.myDesk();
+    return true;
   }
 
   /** 시작이 중간에 실패했을 때도 불린다. 그래서 무엇이든 아직 없을 수 있다. */
@@ -1371,6 +1433,7 @@ export class OfficeStage {
     this.closeActs();
     this.play?.clear();
     this.play = null;
+    this.endThings();
     this.disposed = true;
     liveStages = Math.max(0, liveStages - 1);
     this.loop?.dispose();
@@ -1583,13 +1646,13 @@ export class OfficeStage {
     const scene = this.scene;
     if (!scene) return;
     const shown = this.readMyDesk(), others = this.readOtherDesks(shown.view), views = shown.view ? [shown.view, ...others.views] : others.views;
-    scene.setProps(officePropsWithDesks(shown.props, views), views.map(deskTopOf));
+    scene.setProps(officePropsWithDesks(shown.props, views), this.topsOf(shown.view, others.views));
     this.deskShown = shown; this.othersShown = others;
   }
 
   /** 가구는 그대로 두고 책상들 위의 소품만 맞춘다. 올린 것이 달라진 책상만 새로 짓는다(OfficeScene.setDeskTops). */
   private layDeskTops(mine: OfficeMyDeskView | null, others: readonly OfficeOtherDeskView[]): void {
-    this.scene?.setDeskTops((mine ? [mine, ...others] : others).map(deskTopOf));
+    this.scene?.setDeskTops(this.topsOf(mine, others));
   }
 
   /**
@@ -1754,12 +1817,14 @@ export class OfficeStage {
     // 보드도 닿을 때는 같은 규칙으로 견준다: 그 문의 가운데가 옆으로 더 가까우면 문이다(보드 옆 벽에 낸 문 앞에 서면 문, 보드 앞에
     // 서면 보드 — 그 문이 여닫는 문이었을 때와 같다).
     const doorFirst = !!way && pick === 'board' && officeNearerOnWall(this.walker, board, way.portal.door) === 'vent';
-    const mine = this.play?.mine().state;
+    const mine = this.play?.mine().state, person = seated || editing ? null : this.personInReach(), thing = seated || editing ? null : this.thingInReach();
     return officeFAction({
-      open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : null, held: this.heldState(), seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
+      open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : null, held: this.heldState(),
+      seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
-      person: seated || editing ? null : this.personInReach(), nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
+      person, nearMySeat: !seated && !!this.nearMySeat(), nearSeat: !seated && !!this.nearOpenSeat(),
       way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
+      homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person), spot: seated || editing ? null : this.spotInReach(),
     });
   }
 
@@ -1786,6 +1851,10 @@ export class OfficeStage {
     else if (action.type === 'walk') { const door = this.doorBeside(); if (door && this.walkTo(door.beyond.x, door.beyond.z)) this.keys.clear(); }
     else if (action.type === 'sit') { const seat = this.nearMySeat(); if (seat) this.sit(seat); }
     else if (action.type === 'rest') { const seat = this.nearOpenSeat(); if (seat) this.sit(seat); }
+    else if (action.type === 'toss') { const ahead = OFFICE_FACING_STEP[this.walker.dir]; this.tossThing(ahead.x, ahead.z); }
+    else if (action.type === 'home') this.homeThing();
+    else if (action.type === 'thing') this.grabThing(action.id);
+    else if (action.type === 'spot') this.openSpot(action.id);
   }
 
   private boardTarget(item: OfficeWallItem): OfficeBoardTarget {
@@ -1886,7 +1955,7 @@ export class OfficeStage {
     this.pace = pace;
     this.loop?.dispose();
     this.loop = null;
-    if (!pace.draw) { this.putOut(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
+    if (!pace.draw) { this.putOut(); this.dropThing(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
     // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 달리면 그동안 0.63칸을 가서 몸의 폭
     // (0.54칸)보다 길다: 벽을 건너뛰지 않게 짧은 걸음으로 나눠 걷는다(walkOffice).
@@ -1938,8 +2007,8 @@ export class OfficeStage {
     const others = this.people?.step(dt, () => { playing = this.stepPlay(dt); });
     const mine = this.myPose, lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
-    const burning = this.stepSmoke();
-    if (others?.seats) { if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
+    const things = this.stepThings(), burning = this.stepSmoke();
+    if (others?.seats) { this.yieldSeat(); if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels(); }
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
     const gas = this.gas;
     let gasChanged = false;
@@ -1989,7 +2058,9 @@ export class OfficeStage {
         : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
           : walkOut ? { way: officeSpaceName(walkOut.to) }
             : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id) }
-              : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view } : {});
+              : action?.type === 'thing' ? { thing: this.thingName(action.id) }
+                : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
+                  : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() } : {});
     const line = this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : held === 'carried' ? '움직이면 빠져나와요' : prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
@@ -2017,7 +2088,7 @@ export class OfficeStage {
     // 새 거리로 옮겨 가는 동안도 같다.
     if (nearing) this.mustDraw = true;
     // 보이는 남이 걸었거나, 나타나고 사라졌다.
-    if (others?.changed || playing.changed) this.mustDraw = true;
+    if (others?.changed || playing.changed || things.changed) this.mustDraw = true;
     // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
@@ -2025,7 +2096,7 @@ export class OfficeStage {
     this.busy = active || (!!gas && gas.live) || (this.shownAir?.level ?? 0) > 0;
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
-    if (others?.moving || talking || playing.busy) this.busy = true;
+    if (others?.moving || talking || playing.busy || things.busy) this.busy = true;
     // 누가 담배를 피우는 동안에도: 다음 모금의 때가 와야 한다.
     if (burning) this.busy = true;
     // 이번 장에 놀이에서 풀려났으면 다음 장에 자리를 알린다(위의 mustTell).
@@ -2437,8 +2508,8 @@ export class OfficeStage {
       world: {
         me: () => this.myId, grid: () => this.grid,
         people: () => this.playPeople(),
-        // 창이 가려져 있으면(그리지 않는다) 놀이에 들어가지 않는다.
-        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on,
+        // 창이 가려져 있으면(그리지 않는다) 놀이에 들어가지 않는다. 책상 위 물건을 들고 있는 동안에도 그렇다(손이 없다).
+        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on && !this.holdingThing(),
       },
       send: (deed) => this.options.onDeed?.(deed),
       say: (u, text) => { if (u === this.myId) this.say(text); else if (this.loop) { this.people?.quip(u, text); this.stir(); } },
@@ -2499,8 +2570,8 @@ export class OfficeStage {
    */
   private holdStill(): ReturnType<OfficeStage['heldState']> {
     const held = this.heldState(), walker = this.walker;
-    // 들리거나 구르면 담배가 꺼진다(손에 이끌려 가는 동안에는 그대로다).
-    if (held === 'carried' || held === 'tumble') this.putOut();
+    // 들리거나 구르면 담배가 꺼지고 들고 있던 물건을 놓친다(손에 이끌려 가는 동안에는 그대로다).
+    if (held === 'carried' || held === 'tumble') { this.putOut(); this.dropThing(); }
     if (held && !this.wasHeld) {
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
@@ -2525,8 +2596,9 @@ export class OfficeStage {
     return step;
   }
 
-  /** 하던 것(들기 · 손잡기 · 들려 있기 · 답 기다리기)을 놓는다: 앉기 · 패널 열기 · 꾸미기 시작 앞에서. 굴러가는 중이면 그대로 둔다. */
+  /** 하던 것(들기 · 손잡기 · 들려 있기 · 답 기다리기 · 든 물건)을 놓는다: 앉기 · 패널 열기 · 꾸미기 시작 앞에서. 굴러가는 중이면 그대로 둔다. */
   private quitPlay(): void {
+    this.dropThing();
     this.closeActs();
     const state = this.play?.mine().state ?? 'none';
     if (state !== 'none' && state !== 'tumble') this.play?.letGo();
@@ -2627,7 +2699,7 @@ export class OfficeStage {
       }
     }
     const held = this.heldState();
-    if (event.code === 'Escape') return !event.repeat && held !== 'tumble' && !!this.play?.letGo();
+    if (event.code === 'Escape') return !event.repeat && held !== 'tumble' && (this.dropThing() || !!this.play?.letGo());
     if (!held) return false;
     if (isOfficeMoveCode(event.code)) {
       // 새로 누른 이동키로 빠져나와 그대로 걷는다. 들리기 전부터 누르고 있던 키의 되풀이는 세지 않는다. 굴러가는 동안에는 기다린다.
@@ -2645,6 +2717,7 @@ export class OfficeStage {
     this.closeActs();
     if (!play || this.open) return false;
     if (state === 'tumble') return true;
+    if (this.holdingThing()) { this.pressWithThing(point); return true; }
     if (state === 'carry') { this.throwTo(point.x - this.walker.x, point.z - this.walker.z); return true; }
     if (state === 'carried' || state === 'led') { play.letGo(); return false; }
     const u = state === 'none' ? this.personAimed(event) : null;
@@ -2673,14 +2746,18 @@ export class OfficeStage {
   private walkBeside(u: string): void {
     const at = this.people?.shownAt(u);
     if (!at) return;
+    this.walkNear(at, (spot) => { const far = Math.hypot(spot.x - at.x, spot.z - at.z); return far >= 0.5 && far <= 1.2 && officeSameRoom(this.grid, at, spot); });
+  }
+
+  /** at 둘레의 설 수 있는 칸 가운데 fits 인 곳으로 걸어간다(나에게 가까운 것부터). 갈 수 있는 칸이 없으면 false. */
+  private walkNear(at: { x: number; z: number }, fits: (spot: { x: number; z: number }) => boolean): boolean {
     const spots: Array<{ x: number; z: number; far: number }> = [];
     for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-      const cx = Math.floor(at.x) + dx, cz = Math.floor(at.z) + dz, x = cx + 0.5, z = cz + 0.5, far = Math.hypot(x - at.x, z - at.z);
-      if (far < 0.5 || far > 1.2 || !officeCellWalkable(this.grid, cx, cz) || !officeSameRoom(this.grid, at, { x, z })) continue;
-      spots.push({ x, z, far: Math.hypot(x - this.walker.x, z - this.walker.z) });
+      const cx = Math.floor(at.x) + dx, cz = Math.floor(at.z) + dz, x = cx + 0.5, z = cz + 0.5;
+      if (officeCellWalkable(this.grid, cx, cz) && fits({ x, z })) spots.push({ x, z, far: Math.hypot(x - this.walker.x, z - this.walker.z) });
     }
     spots.sort((a, b) => a.far - b.far);
-    spots.some(({ x, z }) => this.walkTo(x, z));
+    return spots.some(({ x, z }) => this.walkTo(x, z));
   }
 
   // ─── 담배(박자는 domain/officeSmoke.ts, 연기는 domain/officeGas.ts 의 puff, 그림은 render/officeCigarette.ts) ───
@@ -2897,6 +2974,10 @@ export class OfficeStage {
     if (this.open === 'mydesk') return;
     // 사람끼리 하는 일이 먼저다: 들고 있으면 그쪽으로 던지고, 사람을 눌렀으면 메뉴를 열거나 그 곁으로 걸어간다.
     if (this.onPlayPress(event, point)) return;
+    // 모니터(거기 걸린 낙서 · 쪽지)를 눌렀으면 그 책상이다. 시선이 떨어지는 바닥은 책상 뒤라, 뒤의 물건 · 벽 · 문 · 바닥보다 먼저 본다.
+    if (!this.open && this.deskAimed(point)?.screen && this.pressDesk(point)) return;
+    // 바닥에 나와 있는 물건을 눌렀으면 걸어가 집는다.
+    if (!this.open && this.pressThing(point)) return;
     // 보드의 판을 누르면 그 보드를 연다(멀리서도, 앉은 채로도). 창문·테라스 문을 누르면 여닫는다. 내 책상을 누르면 내 책상 패널이
     // 열린다. 그 밖의 자리는 걸어간다.
     const board = this.open ? null : this.boardAimed(point);
@@ -2934,8 +3015,8 @@ export class OfficeStage {
       }
       return;
     }
-    // (내 책상도 보이는 공간에 있을 때만 눌린다 — 테라스에서 실내의 책상 자리를 눌러도 열리지 않는다.)
-    if (this.myDeskAimed(point)) { this.myDesk(); return; }
+    // 책상의 윗면이나 발치를 누르면 그 책상의 창(내 것은 내 책상 패널)을 연다. (내 책상도 남의 책상도 보이는 공간에 있을 때만 눌린다 — 테라스에서 실내의 책상 자리를 눌러도 열리지 않는다.)
+    if (this.pressDesk(point)) return;
     // 걸어갈 자리는 지금 보이는 공간의 칸에서만 고른다: 하늘 · 빈 땅 · 벽을 눌러도 보이지 않는 공간으로 걸어 들어가지 않는다.
     const spot = this.viewSpace === null ? point : officeNearestFreeShown(this.grid, this.spaces, this.viewSpace, point.x, point.z, OFFICE_CLICK_REACH);
     if (!spot) return;
@@ -2954,10 +3035,10 @@ export class OfficeStage {
       if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
       return;
     }
-    // 누르면 열리는 보드 · 내 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문 위에서는 손 모양으로 바꾼다.
+    // 누르면 열리는 보드 · 내 책상 · 남의 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문, 누르면 집는 물건 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
     const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point) || !!this.personAimed(event)
-      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point));
+      || this.myDeskSeen(point) || !!this.spaceDoorAimed(point) || this.spotAimed(point) !== null || this.thingAimed(point) !== null);
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
@@ -2982,4 +3063,398 @@ export class OfficeStage {
     this.loop = null;
     this.options.onContextLost();
   };
+
+  // ─── 책상 하나의 창과 그 책상에 걸린 것(v1.162.0 — 낙서 · 쪽지 · 휴가 팻말) ───
+
+  private spots: ReadonlyMap<string, OfficeDeskSpot> | null = null;
+  private leave: ReadonlyMap<string, string> = new Map();
+
+  /** 책상마다 걸린 낙서와 쪽지(계정 → 것). null 이면 이 서버에 그 기능이 없다: 남의 책상은 눌리지 않는다. */
+  setSpots(spots: ReadonlyMap<string, OfficeDeskSpot> | null): void {
+    if (this.disposed || spots === this.spots) return;
+    this.spots = spots;
+    this.relay();
+  }
+
+  /** 오늘 휴가인 사람(계정 → 팻말의 글). */
+  setLeave(leave: ReadonlyMap<string, string>): void {
+    if (this.disposed || leave === this.leave) return;
+    this.leave = leave;
+    this.labelProps = null;   // 이름표의 글을 다시 고르게 한다
+    this.syncSeatLabels();
+    this.relay();
+  }
+
+  /** 가구는 그대로 두고 책상 위만 다시 맞춘다. 달라진 책상만 새로 짓는다. */
+  private relay(): void {
+    this.layDeskTops(this.deskShown?.view ?? null, this.othersShown?.views ?? []);
+    this.wake();
+  }
+
+  /** 책상마다 올릴 것: 소품(밖에 나가 있는 것은 뺀다) + 낙서 · 쪽지 + 휴가 팻말. 명단 밖의 사람의 책상에는 팻말만 선다. */
+  private topsOf(mine: OfficeMyDeskView | null, others: readonly OfficeOtherDeskView[]): OfficeDeskTop[] {
+    const tops: OfficeDeskTop[] = [], used = new Set<string>(), done = new Set<string>();
+    const lay = (view: OfficeMyDeskView, person: string) => {
+      const spot = this.spots?.get(person), sign = this.leave.get(person);
+      used.add(view.desk.id);
+      done.add(person);
+      tops.push({
+        ...deskTopOf(view), items: view.items.filter((item) => !this.thingOut(person, item.index)), screens: view.screens,
+        ...(spot?.doodle ? { doodle: spot.doodle } : {}), ...(spot?.papers.length ? { papers: spot.papers } : {}), ...(sign ? { sign } : {}),
+      });
+    };
+    if (mine) lay(mine, this.myId);
+    for (const view of others) lay(view, view.person);
+    if (this.leave.size === 0) return tops;
+    const { props } = this.deco.getState().deco.layout;
+    for (const chair of props) {
+      const who = chair.seat?.owner;
+      if (who === undefined || done.has(who) || !this.leave.has(who)) continue;
+      const view = officeMyDeskView(props, chair.id, null, this.grid);
+      done.add(who);
+      if (view && !used.has(view.desk.id)) lay(view, who);
+    }
+    return tops;
+  }
+
+  /** 마우스가 가리키는 책상의 주인: 남의 책상은 늘, 내 책상은 낙서나 쪽지가 있을 때만(없으면 예전처럼 내 책상 패널이 열린다). 보이는 공간의 것만. */
+  private spotAimed(point: OfficeAim): string | null {
+    if (!this.spots || !this.options.onOpenSpot || this.deco.getState().edit.on) return null;
+    const person = this.deskAimed(point)?.person ?? null;
+    return person === this.myId && !this.leftOnMine() ? null : person;
+  }
+
+  /** 내 책상에 낙서나 쪽지가 걸려 있는가(그러면 내 책상을 눌렀을 때 온 것이 열린다). */
+  private leftOnMine(): boolean {
+    const left = this.options.onOpenSpot ? this.spots?.get(this.myId) : undefined;
+    return !!left && (!!left.doodle || left.papers.length > 0);
+  }
+
+  /** F 가 닿는 남의 책상의 주인: 같은 방에서, 책상의 가장자리까지 OFFICE_SPOT_REACH 안에 있는 것 가운데 가장 가까운 것. */
+  private spotInReach(): string | null {
+    if (!this.spots || !this.options.onOpenSpot) return null;
+    const { walker } = this;
+    let best: string | null = null, near = OFFICE_SPOT_REACH;
+    for (const { desk, person } of this.othersShown?.views ?? []) {
+      const rect = officePropRect(desk);
+      if (!rect) continue;
+      const far = Math.hypot(Math.max(rect.x0 - walker.x, walker.x - rect.x1, 0), Math.max(rect.z0 - walker.z, walker.z - rect.z1, 0));
+      if (far < near && officeSameRoom(this.grid, walker, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 })) { best = person; near = far; }
+    }
+    return best;
+  }
+
+  /** 그 책상의 창을 열어 달라고 한다. 열 수 있으면 true. */
+  private openSpot(person: string): boolean {
+    if (this.disposed || !this.options.onOpenSpot || this.open || this.deco.getState().edit.on || this.heldState()) return false;
+    this.dropKeys();
+    this.options.onOpenSpot(person);
+    return true;
+  }
+
+  /** 그 사람의 의자가 비었으면 거기에 앉는다(내 의자는 남이 앉아 있어도 앉는다 — 그 사람이 비켜 준다). 앉았으면(이미 앉아 있어도) true. 책상 하나의 창이 낙서를 시작할 때 부른다. */
+  sitAt(person: string): boolean {
+    if (this.disposed || this.deco.getState().edit.on || this.heldState()) return false;
+    const seat = this.seatOf(this.deco.getState().deco.layout.props.find((prop) => prop.seat?.owner === person)?.id ?? null);
+    if (!seat) return false;
+    if (this.seatId === seat.id) return true;
+    if (person !== this.myId && this.people?.seatsTaken().has(seat.id)) return false;
+    this.sit(seat);
+    return true;
+  }
+
+  /** 누가 앉거나 일어났을 때마다: 내가 앉아 있는 남의 자리에 주인이 왔으면 비켜 준다. 주인이 없는 자리는 먼저 앉은 사람의 것이다. */
+  private yieldSeat(): void {
+    if (!this.seatId || !this.people?.seatsTaken().has(this.seatId)) return;
+    const owner = this.deco.getState().deco.layout.props.find((prop) => prop.id === this.seatId)?.seat?.owner;
+    if (owner === undefined || owner === this.myId) return;
+    this.standUp();
+    this.mustTell = true;   // 한 장의 알리기가 끝난 뒤에 불린다: 다음 장에서 알리지 않으면 남들 화면에는 겹쳐 앉은 채로 남는다
+  }
+
+  /** '내 색'을 쥔 곳: 책상 하나의 창의 그림판이 내 캐릭터 · 내 그림의 그림판과 같은 색 열두 개를 쓴다. */
+  palette(): OfficeArtStore { return this.art; }
+
+  // ─── 책상 위 물건 들기 · 던지기(v1.162.0 — 셈은 domain/officeThings.ts) ───
+
+  private readonly things = new OfficeThings({
+    me: () => this.myId, now: () => performance.now(), grid: () => this.grid,
+    lay: (at) => officeOffRail(this.grid, officeWallLooksShown(this.grid, this.shownItems, this.deco.getState().deco.layout.wallSkins), at),
+    known: (of) => this.thingIndex(of) >= 0,
+    send: (deed) => this.options.onDeed?.(deed),
+    save: (of, at) => this.options.onLoose?.(of, at),
+    note: (kind, u) => this.options.onNotice?.(kind === 'lost' ? `${this.nameOf(u) ?? '동료'} 님이 먼저 집었어요` : '주인이 다시 가져갔어요'),
+    hit: (u) => this.play?.bump(u, '아야!'),
+  });
+  /** 내가 들 수 있는가(setLoose). 아니어도 남이 든 것은 보인다. */
+  private mayThing = false;
+  /** 책상 위와 알림을 맞춘 때의 셈의 번호 · 마지막으로 본 날(한국). */
+  private thingsRev = 0;
+  private thingDay = '';
+  /** 집으러(제자리에 두러) 가는 중. end 는 걷기 시작한 길의 끝 — 길이 달라지면(다른 데를 눌렀다) 그만둔다. */
+  private thingErrand: { what: 'grab' | 'home'; of: OfficeThingKey; end: { x: number; z: number } | null } | null = null;
+
+  /** 그 사람의 책상에 적힌 소품들(밖에 나가 있는 것도 든다). */
+  private deskItemsOf(person: string): readonly OfficeMyDeskItem[] {
+    return (person === this.myId ? this.desk?.getState() : this.deskPeople.find((one) => one.id === person)?.mine)?.items ?? [];
+  }
+
+  /** 그 이름의 물건이 주인의 목록에서 몇 번째인가. 없으면 -1. 같은 종류가 같은 자리에 둘이면 앞의 것이다. */
+  private thingIndex([person, kind, x, z]: OfficeThingKey): number {
+    return this.deskItemsOf(person).findIndex((item) => item.kind === kind && item.x === x && item.z === z);
+  }
+
+  /** 그 사람의 책상이 차지한 네모. 책상이 없으면 null. */
+  private thingDesk(person: string): OfficeMyDeskView['desk'] | null {
+    return (person === this.myId ? this.deskShown?.view : this.othersShown?.views.find((view) => view.person === person))?.desk ?? null;
+  }
+
+  /** 그 사람 책상의 index 번째 소품이 지금 밖에 나가 있는가. */
+  private thingOut(person: string, index: number): boolean {
+    if (this.things.size === 0) return false;
+    const item = this.deskItemsOf(person)[index], of: OfficeThingKey | null = item ? [person, item.kind, item.x, item.z] : null;
+    return !!of && this.things.isOut(of) && this.thingIndex(of) === index;
+  }
+
+  private holdingThing(): boolean { return this.things.mine() !== null; }
+
+  /** 네모(한 점이어도 된다)의 가장자리까지 손이 닿는가. 벽 너머는 아니다. */
+  private reachesThing(rect: { x0: number; z0: number; x1: number; z1: number }): boolean {
+    const { x, z } = this.walker;
+    return Math.hypot(Math.max(rect.x0 - x, 0, x - rect.x1), Math.max(rect.z0 - z, 0, z - rect.z1)) <= OFFICE_THINGS.reach
+      && officeSameRoom(this.grid, this.walker, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 });
+  }
+
+  private thingHomeBeside(): boolean {
+    const of = this.things.mine(), desk = of && this.thingDesk(of[0]), rect = desk && officePropRect(desk);
+    return !!rect && this.reachesThing(rect);
+  }
+
+  /** 지금 물건을 집을 수 있는 때인가: 서 있거나 앉아 있고, 꾸미는 중 · 누구를 들거나 손을 잡은 중이 아니다. */
+  private handsFree(): boolean {
+    return !this.disposed && this.mayThing && !this.holdingThing() && !this.deco.getState().edit.on && (this.play?.mine().state ?? 'none') === 'none';
+  }
+
+  /** F 가 닿는 바닥의 물건(가장 가까운 것)과 거기까지의 거리. */
+  private thingInReach(): { id: string; far: number } | null {
+    if (this.things.size === 0 || !this.handsFree()) return null;
+    let best: { id: string; far: number } | null = null;
+    for (const { of, at } of this.things.floor()) {
+      const far = Math.hypot(at.x - this.walker.x, at.z - this.walker.z);
+      if (far < (best?.far ?? Infinity) && this.reachesThing({ x0: at.x, z0: at.z, x1: at.x, z1: at.z })) best = { id: officeThingId(of), far };
+    }
+    return best;
+  }
+
+  /** 화면에 보이는 그 사람까지의 거리. 보이지 않으면 Infinity. */
+  private farFrom(u: string): number {
+    const at = this.people?.shownAt(u);
+    return at ? Math.hypot(at.x - this.walker.x, at.z - this.walker.z) : Infinity;
+  }
+
+  /** 마우스가 가리키는 바닥의 물건: 시선이 물건의 가운데를 스치는 것. 보이는 공간의 것만. */
+  private thingAimed(point: OfficeAim): string | null {
+    const { ray } = point;
+    if (this.things.size === 0 || !ray || !this.handsFree()) return null;
+    let best: string | null = null, bestFar: number = OFFICE_THING_AIM;
+    for (const { of, at } of this.things.floor()) {
+      if (!this.scene?.spaceShows(at.x, at.z)) continue;
+      const x = at.x - ray.ox, y = OFFICE_THING_AIM / 2 - ray.oy, z = at.z - ray.oz, t = (x * ray.dx + y * ray.dy + z * ray.dz) / (ray.dx * ray.dx + ray.dy * ray.dy + ray.dz * ray.dz);
+      const far = t > 0 ? Math.hypot(ray.dx * t - x, ray.dy * t - y, ray.dz * t - z) : Infinity;
+      if (far < bestFar) { best = officeThingId(of); bestFar = far; }
+    }
+    return best;
+  }
+
+  /** 이름을 읽는다. 주인 칸이 비었으면 내 것이다(내 책상 패널이 그렇게 부른다). */
+  private thingOf(id: string): OfficeThingKey | null { return officeThingOf(id.startsWith('|') ? this.myId + id : id); }
+
+  /** 물건을 부르는 말: '내 머그컵' · '배한솔 님의 머그컵'. */
+  private thingName(id: string): string {
+    const of = this.thingOf(id), kind = officeDeskItem(of?.[1])?.name ?? '물건';
+    return !of ? kind : of[0] === this.myId ? `내 ${kind}` : `${this.nameOf(of[0]) ?? '동료'} 님의 ${kind}`;
+  }
+
+  /** 바닥의 물건을 눌렀으면 걸어가 집는다(true). 무대를 누를 때마다 불린다. */
+  private pressThing(point: OfficeAim): boolean {
+    const id = this.thingAimed(point);
+    if (id === null) return false;
+    this.grabThing(id);
+    return true;
+  }
+
+  /** 든 채로 무대를 눌렀다: 제자리(주인의 책상)면 걸어가 두고, 아니면 그쪽으로 던진다. */
+  private pressWithThing(point: OfficeAim): void {
+    const of = this.things.mine();
+    if (of && this.deskAimed(point)?.person === of[0]) this.homeThing();
+    else this.tossThing(point.x - this.walker.x, point.z - this.walker.z);
+  }
+
+  /** 이 물건을 집는다(멀면 걸어가서). 창이 열려 있으면 닫힌 뒤에 시작한다. */
+  grabThing(id: string): void {
+    const of = this.thingOf(id);
+    if (of && this.handsFree()) this.setErrand('grab', of);
+  }
+
+  private homeThing(): void {
+    const of = this.things.mine();
+    if (of) this.setErrand('home', of);
+  }
+
+  private setErrand(what: 'grab' | 'home', of: OfficeThingKey): void {
+    this.thingErrand = { what, of, end: null };
+    this.wake();
+  }
+
+  /** 심부름 한 걸음: 손이 닿으면 하고, 멀면 곁의 칸까지 걷는다. 이동키를 누르거나 다른 데를 눌러 길이 달라지면 그만둔다. */
+  private runErrand(): void {
+    const errand = this.thingErrand, { walker } = this;
+    if (!errand || this.open) return;
+    const { what, of } = errand, holder = this.things.holder(of);
+    if (what === 'grab' ? !this.handsFree() : holder !== this.myId) { this.thingErrand = null; return; }
+    const spot = what === 'grab' ? this.things.floor().find((one) => officeThingId(one.of) === officeThingId(of))?.at : undefined, desk = spot || holder && what === 'grab' ? null : this.thingDesk(of[0]);
+    const rect = spot ? { x0: spot.x, z0: spot.z, x1: spot.x, z1: spot.z } : desk && officePropRect(desk);
+    if (!rect) {
+      this.thingErrand = null;
+      this.options.onNotice?.(holder && what === 'grab' ? `${this.nameOf(holder) ?? '동료'} 님이 먼저 집었어요` : OFFICE_THING_FAR);
+      return;
+    }
+    // 앉은 채로는 들 수 없다: 일어난 자리에서 다시 본다(다음 장).
+    if (this.seatId) { this.standUp(); return; }
+    const center = { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 }, { x: ix, z: iz } = officeKeyDirection(this.keys);
+    if (this.reachesThing(rect)) {
+      this.thingErrand = null;
+      if (errand.end) { walker.path = []; walker.goal = null; }
+      if (!ix && !iz && !officeWalkerBusy(walker) && (center.x !== walker.x || center.z !== walker.z)) walker.dir = officeFacingFrom(center.x - walker.x, center.z - walker.z);
+      if (what === 'grab') this.things.grab(of); else this.things.home();
+      return;
+    }
+    if (ix || iz) { this.thingErrand = null; return; }
+    const ends = () => walker.path[walker.path.length - 1] ?? walker.goal;
+    if (errand.end) {
+      const end = ends();
+      if (!end || Math.hypot(end.x - errand.end.x, end.z - errand.end.z) > 0.01) this.thingErrand = null;
+    } else if (this.walkNear(center, (at) => Math.hypot(Math.max(rect.x0 - at.x, 0, at.x - rect.x1), Math.max(rect.z0 - at.z, 0, at.z - rect.z1)) <= OFFICE_THINGS.reach && officeSameRoom(this.grid, center, at))) {
+      errand.end = ends() ?? null;
+    } else { this.thingErrand = null; this.options.onNotice?.(OFFICE_THING_FAR); }
+  }
+
+  /** 주인이 제자리로 부른다. */
+  callThing(id: string): void {
+    const of = this.thingOf(id);
+    if (!of || this.disposed || !this.mayThing) return;
+    this.things.call(of);
+    this.wake();
+  }
+
+  /** 그 책상에 올려 둔 물건들(나가 있는 것도 든다). */
+  thingsOn(person: string): readonly OfficeDeskThing[] {
+    return this.deskItemsOf(person).flatMap(({ kind, x, z }, index): OfficeDeskThing[] => {
+      const of: OfficeThingKey = [person, kind, x, z], name = officeDeskItem(kind)?.name, holder = this.things.holder(of);
+      if (!name || this.thingIndex(of) !== index) return [];
+      const out = !this.things.isOut(of) ? '' : holder === null ? '바닥에 있어요' : holder === this.myId ? '내가 들고 있어요' : `${this.nameOf(holder) ?? '동료'} 님이 들고 있어요`;
+      return [{ id: officeThingId(of), index, kind, name, out }];
+    });
+  }
+
+  /** 맞추기의 목록. rows 가 null 이면 기능이 없다. may: 내가 들 수 있는가(서버에 저장해도 되는 앱인가). */
+  setLoose(rows: readonly OfficeLooseRow[] | null, may: boolean): void {
+    if (this.disposed) return;
+    this.mayThing = may && rows !== null;
+    this.turnThingDay();
+    this.things.take(rows ?? []);
+    if (this.things.rev !== this.thingsRev) this.wake();
+  }
+
+  private tossThing(dx: number, dz: number): void {
+    const { walker, play } = this, ahead = OFFICE_FACING_STEP[walker.dir], [ix, iz] = Math.hypot(dx, dz) > 0.02 ? [dx, dz] : [ahead.x, ahead.z];
+    if (this.thingErrand?.end) { walker.path = []; walker.goal = null; }
+    this.thingErrand = null;
+    // 맞을 수 있는 사람: 장난을 받는 남들(밀리지는 않는다). 받지 않는 사람은 물건이 지나간다. 시험용 인물은 이 화면에만 있다: 진짜 사람이 없을 때만.
+    const others = this.playPeople().slice(1), real = others.some((one) => !one.dummy);
+    const near = others.filter((one) => this.plays && one.plays && !(real && one.dummy))
+      .map((one) => { const at = play?.poseOf(one.u) ?? one; return { u: one.u, x: at.x, z: at.z, far: Math.hypot(at.x - walker.x, at.z - walker.z) }; })
+      .filter(({ far }) => far <= OFFICE_PLAY.near).sort((a, b) => a.far - b.far || (a.u < b.u ? -1 : 1)).slice(0, OFFICE_DEED.near);
+    if (!this.things.toss(walker.x, walker.z, [ix, iz], near.map(({ u, x, z }) => [u, x, z, 1]))) return;
+    if (!walker.moving) walker.dir = officeFacingFrom(ix, iz);
+    this.wake();
+  }
+
+  /** 들고 있으면 바닥에 내려놓는다. 놓았으면 true. 앉기 · 패널 열기 · 꾸미는 동안의 다시 맞추기마다 불리니, 든 것이 없으면 아무 일도 하지 않아야 한다. */
+  private dropThing(): boolean {
+    if (this.thingErrand?.end) this.thingErrand = null;
+    if (this.things.size === 0 || !this.holdingThing()) return false;
+    const { x, z, dir } = this.walker, step = OFFICE_FACING_STEP[dir], ax = x + step.x * OFFICE_THINGS.ahead, az = z + step.z * OFFICE_THINGS.ahead, free = !officeHits(this.grid, ax, az);
+    this.thingErrand = null;
+    if (!this.things.put(free ? ax : x, free ? az : z)) return false;
+    this.wake();
+    return true;
+  }
+
+  private hearThing(u: string, deed: Extract<OfficeLiveDeed, { k: 'o' }>): void {
+    if (u === this.myId) return;
+    this.things.hear(u, deed);
+    this.stir();
+  }
+
+  /** 지금 통로에 있는 사람들(계정 id). 여기 없는 사람이 들고 있던 것은 집기 전 자리로 돌아간다. 통로가 끊기면 빈 묶음이 온다. */
+  private thingsHere(people: ReadonlySet<string>): void {
+    if (this.things.size === 0) return;
+    this.turnThingDay();
+    this.things.here(people);
+    if (this.things.rev !== this.thingsRev) this.stir();
+  }
+
+  /** 새로 온 사람이 있다: 내가 들고 있으면 한 번 더 알린다. */
+  private greetThing(): void {
+    const of = this.things.mine();
+    if (of) this.options.onDeed?.({ v: 1, k: 'o', of, a: 'up', t: this.things.heldFor() });
+  }
+
+  /** 든 사람의 손. 보이지 않는 사람이면 null. */
+  private thingHand(u: string): { x: number; y: number; z: number } | null {
+    const at = u === this.myId ? this.myPose ?? this.walker : this.play?.poseOf(u) ?? this.people?.present().find((one) => one.u === u);
+    return at ? officeThingHand(at, this.builtTurn) : null;
+  }
+
+  /** 한 장마다(모두의 걸음과 놀이가 정해진 뒤). busy 면 반복을 세우지 않고, changed 면 이번 장을 그린다. */
+  private stepThings(): { busy: boolean; changed: boolean } {
+    if (this.thingErrand) this.runErrand();
+    const { things } = this, errand = !!this.thingErrand && !this.open;
+    if (things.size === 0 && things.rev === this.thingsRev) return errand ? { busy: true, changed: false } : NO_PLAY;
+    this.turnThingDay();
+    const step = things.step();
+    const moved = this.scene?.setLoose(things.list((u) => this.thingHand(u), this.builtTurn, this.reduce)
+      .map(({ of, x, y, z, roll }) => ({ id: officeThingId(of), kind: officeDeskArtKey(of[0] === this.myId ? null : of[0], of[1]), x, y, z, roll })));
+    if (things.rev !== this.thingsRev) {
+      this.thingsRev = things.rev;
+      this.relay();   // 나간 것은 책상에서 빠지고, 돌아온 것은 다시 놓인다
+      this.options.onThings?.();
+    }
+    return { busy: step.busy || errand, changed: step.changed || !!moved };
+  }
+
+  /** 날이 바뀌었으면(한국) 바닥의 것을 모두 제자리로. */
+  private turnThingDay(): void {
+    const day = officeKoreanDay(Date.now()), before = this.thingDay;
+    this.thingDay = day;
+    if (before !== '' && before !== day) this.things.newDay();
+  }
+
+  /**
+   * 날짜를 다시 본다. 바닥에 물건이 남아 있으면 true — 그동안에는 다음 자정에 한 번 더 불러야 한다(useOfficeThings.ts 의 시계. 아무도 움직이지
+   * 않아 쉬고 있는 화면에서도 제자리로 돌아가게).
+   */
+  checkThingDay(): boolean {
+    if (this.disposed) return false;
+    this.turnThingDay();
+    if (this.things.rev !== this.thingsRev) this.wake();
+    return this.things.floor().length > 0;
+  }
+
+  /** 통로가 이 무대를 놓기 바로 앞에 묻는다(domain/officeLiveLink.ts): 내가 들고 있던 것이 있으면 남들에게 알릴 것. 치운 뒤에 물어도 같은 답이다. */
+  parting(): OfficeLiveDeed | null { return this.things.parting(); }
+
+  /** 떠난다. 물건에는 아무 일도 하지 않는다 — 든 채로 떠나면 집기 전 자리로 돌아가는 것이 규칙이다(남들에게는 parting 이 알린다). */
+  private endThings(): void { this.thingErrand = null; }
 }

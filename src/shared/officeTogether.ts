@@ -75,6 +75,12 @@ export interface OfficeSyncHave {
   scene: number; pending: string[]; arts: Record<string, number>; people: Record<string, [desk: number, avatar: number]>;
   /** 마지막으로 본 채팅 번호. 이 칸이 있을 때만 채팅이 함께 온다. */
   chat?: number;
+  /** 가진 낙서의 번호(사람 → 번호). 이 칸이 있을 때만 낙서가 온다 — 가진 것이 없어도 빈 {} 를 싣는다. */
+  doodles?: Record<string, number>;
+  /** 가진 쪽지의 표식(책상의 주인 → 표식). 낙서와 같은 규칙. */
+  stickies?: Record<string, string>;
+  /** 참이면 밖에 나가 있는 물건의 목록이 온다(작아서 늘 전부). */
+  loose?: true;
 }
 /** 봉투만 검사한 답. 안의 배치 · 책상 · 캐릭터는 unknown 이고, 쓰는 쪽이 낱장마다 검사해 어긋난 것만 버린다. */
 export interface OfficeSyncAnswer {
@@ -89,11 +95,15 @@ export interface OfficeSyncAnswer {
   chat: OfficeChatPage | null;
   /** 사람 → 칭호. 늘 전부가 온다. null 이면 서버에 아직 칭호 자리가 없다(서버 글 2026-12-15-office-titles.sql 앞) — 칭호 칸을 보이지 않는다. */
   titles?: Record<string, OfficeTitle> | null;
+  // 아래 셋은 null 이면 서버에 아직 그 자리가 없다(2026-12-16-office-desk-fun.sql 앞) — 그 기능을 아예 보이지 않는다. now 에 없는 것은 사라진 것이다.
+  doodles?: { now: Record<string, number>; changed: Record<string, OfficeDoodleSent> } | null;
+  stickies?: { now: Record<string, string>; changed: Record<string, OfficeSticky[]> } | null;
+  loose?: OfficeLooseRow[] | null;
 }
 
 /**
  * sync 의 답을 읽는다. 봉투(번호 · 열쇠 · 바뀐 그림의 목록)가 어긋나면 통째로 null 이다 — 'now 에 없으면 사라진 것'이라, 어긋난 줄만
- * 조용히 빼면 받는 쪽이 있는 그림을 지운다. 채팅만은 따로 본다(채팅이 어긋났다고 배치를 못 보게 하지 않는다).
+ * 조용히 빼면 받는 쪽이 있는 그림을 지운다. 채팅 · 칭호 · 낙서 · 쪽지 · 나가 있는 물건은 따로 본다(그것이 어긋났다고 배치를 못 보게 하지 않는다).
  */
 export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'> & { access: OfficeAccessAnswer }) | null {
   if (!isRecord(value) || !isRecord(value.access) || !isRecord(value.arts) || !isRecord(value.people)) return null;
@@ -106,6 +116,9 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
     people: { now: peopleNow, desks, avatars },
     chat: readOfficeChatPage(value.chat),
     titles: readOfficeTitles(value.titles),
+    doodles: readOfficeDoodles(value.doodles),
+    stickies: readOfficeStickies(value.stickies),
+    loose: readOfficeLoose(value.loose),
   };
 }
 
@@ -202,12 +215,17 @@ export interface OfficeTitle { text: string; tone: number }
 export const OFFICE_TITLE_MAX = 12, OFFICE_TITLE_TONES = 6;
 
 /**
- * 적은 칭호를 다듬는다: 줄바꿈 · 조종 글자 · 보이지 않는 글자는 한 칸으로, 앞뒤는 자르고, 12자에서 자른다. 남는 것이 없으면 빈 글(칭호 없음).
+ * 짧은 글(칭호 · 쪽지) 하나를 다듬는다: 줄바꿈 · 조종 글자 · 보이지 않는 글자는 한 칸으로, 앞뒤는 자르고, max 자에서 자른다.
  * 이모지를 잇는 글자(U+200D)와 모양 고르는 글자(U+FE0F)는 남긴다.
  */
-export function officeTitleClean(text: string): string {
+function cleanShort(text: string, max: number): string {
   const letters = [...text.replace(/[\s\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u200B\u200C\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]+/gu, ' ').trim()];
-  return letters.slice(0, OFFICE_TITLE_MAX).join('').trim();
+  return letters.slice(0, max).join('').trim();
+}
+
+/** 적은 칭호를 다듬는다(12자까지). 남는 것이 없으면 빈 글(칭호 없음). */
+export function officeTitleClean(text: string): string {
+  return cleanShort(text, OFFICE_TITLE_MAX);
 }
 
 /** 칭호 하나를 읽는다. 모양이 어긋나면 null. */
@@ -219,13 +237,60 @@ export function readOfficeTitle(value: unknown): OfficeTitle | null {
 
 /** sync 의 titles 칸. 칸이 없으면(옛 서버) null. 읽을 수 없는 줄만 뺀다 — 칭호 때문에 사무실이 안 열리지 않게. */
 export function readOfficeTitles(value: unknown): Record<string, OfficeTitle> | null {
+  return readPeople(value, readOfficeTitle);
+}
+
+// ─── 낙서 · 쪽지 · 밖에 나가 있는 물건(v1.162.0) ───
+
+/** 낙서 한 장의 본문. by 는 마지막에 그린(지운) 사람. data 는 officeArt.ts 의 officeDoodlePack 이 적은 글이고, null 이면 지운 것이다. */
+export interface OfficeDoodleSent { by: string; at: string; data: string | null }
+/** 쪽지 한 장. by 는 붙인 사람(계정 id). 색의 이름은 officeNotes.ts 의 OFFICE_NOTE_COLORS 다(모르는 색은 쓰는 쪽이 첫 색으로 그린다). */
+export interface OfficeSticky { id: string; by: string; text: string; color: string; at: string }
+/** 쪽지의 글자 수(이모지도 한 자) · 한 책상의 장수 · 남의 책상에 한 사람이 붙이는 장수 · 저절로 떨어지는 날수. 서버의 검사와 같다. */
+export const OFFICE_STICKY = { text: 80, desk: 6, each: 2, days: 14 } as const;
+/** 밖에 나가 있는 물건 하나: 물건의 이름 넷(주인 · 종류 · 적힌 x · 적힌 z — officeDeed.ts 의 OfficeThingKey)과 바닥의 자리. 오늘 것만 온다. */
+export type OfficeLooseRow = [u: string, kind: string, x: number, z: number, atX: number, atZ: number];
+
+/** 적은 쪽지를 다듬는다(칭호와 같은 법으로 80자까지). 줄바꿈은 한 칸이 된다. */
+export function officeStickyClean(text: string): string {
+  return cleanShort(text, OFFICE_STICKY.text);
+}
+
+/** 쪽지 한 장을 읽는다. 모양이 어긋나거나 다듬어 남는 글이 없으면 null. */
+export function readOfficeSticky(value: unknown): OfficeSticky | null {
   if (!isRecord(value)) return null;
-  const titles: Record<string, OfficeTitle> = {};
-  for (const [id, one] of Object.entries(value).slice(0, MAX_PEOPLE)) {
-    const title = readOfficeTitle(one);
-    if (title && id && id !== '__proto__') titles[id] = title;
+  const { id, by, text, color, at } = value;
+  if (typeof id !== 'string' || typeof by !== 'string' || typeof text !== 'string' || typeof color !== 'string' || typeof at !== 'string') return null;
+  const clean = officeStickyClean(text);
+  return id && by && clean ? { id, by, text: clean, color, at } : null;
+}
+
+/** sync 의 doodles 칸. 칸이 없으면(옛 서버 · 묻지 않았다) null. 읽을 수 없는 줄만 뺀다 — 번호가 남아 있으면 다음에 다시 묻는다. */
+export function readOfficeDoodles(value: unknown): NonNullable<OfficeSyncAnswer['doodles']> | null {
+  return readChanged(value, (one) => (isCount(one) ? one : null), (one): OfficeDoodleSent | null => {
+    if (!isRecord(one)) return null;
+    const { by, at, data } = one;
+    return typeof by === 'string' && typeof at === 'string' && (data === null || typeof data === 'string') ? { by, at, data: data as string | null } : null;
+  });
+}
+
+/** sync 의 stickies 칸. 같은 규칙이다(한 책상의 쪽지 가운데 읽을 수 없는 장만 뺀다). */
+export function readOfficeStickies(value: unknown): NonNullable<OfficeSyncAnswer['stickies']> | null {
+  return readChanged(value, (one) => (typeof one === 'string' && one ? one : null), (one) => (
+    Array.isArray(one) ? one.map(readOfficeSticky).filter((paper): paper is OfficeSticky => paper !== null).slice(0, OFFICE_STICKY.desk) : null
+  ));
+}
+
+/** sync 의 loose 칸(늘 전부 온다). 칸이 없으면 null. 어긋난 줄만 뺀다 — 이름과 자리의 한도는 쓰는 쪽이 본다(officeThingKeyOf). */
+export function readOfficeLoose(value: unknown): OfficeLooseRow[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: OfficeLooseRow[] = [];
+  for (const one of value as unknown[]) {
+    if (!Array.isArray(one) || one.length !== 6) continue;
+    const [u, kind, x, z, atX, atZ] = one as unknown[];
+    if (typeof u === 'string' && u && typeof kind === 'string' && kind && isNumber(x) && isNumber(z) && isNumber(atX) && isNumber(atZ)) rows.push([u, kind, x, z, atX, atZ]);
   }
-  return titles;
+  return rows;
 }
 
 // ─── 내용의 표식 ───
@@ -322,6 +387,21 @@ function isSyncedArt(entry: [string, unknown]): entry is [string, [number, strin
 }
 function readSynced(value: unknown): { version: number; mark: string } | null {
   return isRecord(value) && isCount(value.version) && typeof value.mark === 'string' ? { version: value.version, mark: value.mark } : null;
+}
+/** 사람(계정 id) → 값의 모음. 읽을 수 없는 줄만 뺀다. 모음이 아니면 null. */
+function readPeople<T>(value: unknown, read: (item: unknown) => T | null): Record<string, T> | null {
+  if (!isRecord(value)) return null;
+  const people: Record<string, T> = {};
+  for (const [id, item] of Object.entries(value).slice(0, MAX_PEOPLE)) {
+    const one = read(item);
+    if (one !== null && id && id !== '__proto__') people[id] = one;
+  }
+  return people;
+}
+/** { now: 사람 → 번호나 표식, changed: 사람 → 바뀐 본문 }. now 에 없는 본문은 버린다(사라진 것이 되살아나지 않게). 두 칸이 다 없으면 null. */
+function readChanged<N, T>(value: unknown, mark: (item: unknown) => N | null, body: (item: unknown) => T | null): { now: Record<string, N>; changed: Record<string, T> } | null {
+  const now = isRecord(value) ? readPeople(value.now, mark) : null, changed = isRecord(value) ? readPeople(value.changed, body) : null;
+  return now && changed && { now, changed: Object.fromEntries(Object.entries(changed).filter(([id]) => Object.prototype.hasOwnProperty.call(now, id))) };
 }
 /** 열쇠 → 값의 모음. 한 줄이라도 어긋나면 null. */
 function readMap<T>(value: unknown, is: (item: unknown) => item is T): Record<string, T> | null {

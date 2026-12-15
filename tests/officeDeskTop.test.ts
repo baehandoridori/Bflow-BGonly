@@ -13,8 +13,8 @@ import { OfficeDecoStore } from '../src/features/office/domain/officeDecoStore.t
 import { OFFICE_DESK_ITEM_FINE } from '../src/features/office/domain/officeDeskItemArt.ts';
 import { OfficeDeskStore } from '../src/features/office/domain/officeDeskStore.ts';
 import {
-  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskAimed, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
-  officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
+  OFFICE_DESK_ART_CELLS, OFFICE_DESK_ITEMS, OFFICE_DESK_ITEM_KINDS, OFFICE_DESK_SCREEN_LINE, emptyOfficeMyDesk, officeDeskArea, officeDeskArtKey, officeDeskArtKind,
+  officeDeskHit, officeDeskItem, officeDeskItemSteps, officeDeskLooksSame, officeDeskPlaced, officeDeskStepRange, officeMyDeskAdd, officeMyDeskDropKind, officeMyDeskLook, officeMyDeskMove, officeMyDeskNudge, officeMyDeskOf,
   officeMyDeskRemove, officeMyDeskSaved, officeMyDeskScreens, officeMyDeskView, officeMyDeskWithScreens, officeOtherDeskViews, officeOtherDesksFromSame, officePersonDeskSame,
   officePropsWithDesks,
 } from '../src/features/office/domain/officeDeskTop.ts';
@@ -306,6 +306,7 @@ test('my monitors: my choice lies over the layout\'s, and choosing what the layo
 
 test('pointing at my desk: the floor it stands on, or the top where the eye meets it', () => {
   const d = desk('d', 4, 4), top = officePropTop(d);
+  const officeDeskAimed = (...[prop, aim]: [Parameters<typeof officeDeskHit>[0], Parameters<typeof officeDeskHit>[2]]) => officeDeskHit(prop, 0, aim) !== null;
   assert.ok(top);
   assert.equal(officeDeskAimed(d, { x: 5, z: 4.5 }), true);
   assert.equal(officeDeskAimed(d, { x: 3.9, z: 4.5 }), false);
@@ -320,6 +321,20 @@ test('pointing at my desk: the floor it stands on, or the top where the eye meet
   assert.equal(officeDeskAimed(d, { x: 5, z: 2, ray: { ...ray, dy: 1 } }), false, 'looking up meets nothing');
   assert.equal(officeDeskAimed(d, { x: 5, z: 2, ray: null }), false);
   assert.equal(officeDeskAimed({ kind: 'hammock', x: 4, z: 4, rot: 0 }, { x: 5, z: 4.5 }), false);
+});
+
+test('pointing at a monitor (and the papers stuck on its edge): that desk, and nearer than the desk behind it the line falls on — however the desk is turned', () => {
+  for (const rot of [0, 1, 2, 3] as const) {
+    const d = desk('d', 4, 4, rot), face = officePropPoint(d, 0.45, -0.275)!;
+    // from the south and above, through the middle of the right one of two monitors
+    const at = (y: number) => ({ x: face.x, z: face.z - y, ray: { ox: face.x, oy: y + 5, oz: face.z + 5, dx: 0, dy: -1, dz: -1 } });
+    for (const y of [1, 1.21, 1.52]) assert.deepEqual([officeDeskHit(d, 2, at(y))?.screen, officeDeskHit(d, 0, at(y))?.screen === true], [true, false], `turned ${rot}, ${y}`);
+    if (rot % 2 === 0) assert.notEqual(officeDeskHit(d, 2, at(1.75))?.screen, true, 'over the papers');   // (along a row turned sideways it meets the next monitor)
+  }
+  const d = desk('d', 4, 4), behind = desk('b', 4, 3), y = 1.21, face = officePropPoint(d, 0, -0.275)!;
+  const aim = { x: face.x, z: face.z - y, ray: { ox: face.x, oy: y + 5, oz: face.z + 5, dx: 0, dy: -1, dz: -1 } };
+  const near = officeDeskHit(d, 1, aim), far = officeDeskHit(behind, 1, aim);
+  assert.ok(near && far && near.far < far.far, 'the one in front is met first');
 });
 
 test('what is on my desk goes with my seat, not with a desk: another chair, a copy of the desk, a desk taken away', () => {
@@ -503,7 +518,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   assert.equal((view.match(/className="office-mydesk-toggle"/g) ?? []).length, 1);
   // the panel: shown when it is open, to whoever opened it; canEdit reaches it only as the wording of one hint
   assert.match(view, /const deskOpen = open\?\.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';/);
-  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\} \/>/);
+  assert.match(view, /\{deskOpen && store && art && desk && \(\r?\n\s*<OfficeMyDeskPanel deco=\{store\} desk=\{desk\} art=\{art\} note=\{note\} artNote=\{artNote\} canDecorate=\{canEdit\} shared=\{shared\} onDrawing=\{holdDesk\} onClose=\{closeMyDesk\}\r?\n\s*spotLine=\{spot\.deskLine\} things=\{things\.on \? things\.onDesk\(userId\) : undefined\} onGrab=\{things\.grab\} onCallBack=\{things\.callBack\} \/>/);
   assert.equal((panel.match(/canDecorate/g) ?? []).length, 4, 'named in the props, taken, and read twice — for the two hints');
   assert.doesNotMatch(panel, /canEdit|canEditOffice|featureFlag|setOn\(/);
   // the store is made without that value, and has no place for it
@@ -541,6 +556,7 @@ test('opening my desk is not decorating: the button, the panel and the store are
   // seated at my seat, the line under the stage says the desk can be pressed — only when there is one
   assert.equal(officeFPrompt({ type: 'desk' }), 'F 내 자리 화면 열기 · 움직이면 일어납니다');
   assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true }), 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다');
+  assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true, left: true }), 'F 내 자리 화면 열기 · 책상을 누르면 온 것 보기 · 움직이면 일어납니다', '낙서나 쪽지가 걸려 있으면 누를 때 열리는 것이 다르다');
 });
 
 test('leaving the panel never saves: a drag is saved when the hand lets go or the panel is closed by a press — not when the panel goes away', () => {
@@ -548,7 +564,7 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   const panel = text('../src/features/office/ui/OfficeMyDeskPanel.tsx').replace(/\r\n/g, '\n'), view = text('../src/features/office/OfficeView.tsx');
   assert.doesNotMatch(panel, /=> \(\) => desk\.commit\(\)/, 'no effect whose cleanup saves');
   assert.doesNotMatch(panel, /return \(\) => \{?[^}\n]*commit\(/);
-  assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 3, 'on letting go of the mouse, on letting go of an arrow key that was held (tests/officePolishVerify.test.ts), and on closing by the button or Esc');
+  assert.equal((panel.match(/desk\.commit\(\)/g) ?? []).length, 4, 'on letting go of the mouse, on letting go of an arrow key that was held (tests/officePolishVerify.test.ts), on closing by the button or Esc, and on the press that takes a thing out (들고 나가기 — the panel closes by it)');
   assert.match(panel, /const close = useCallback\(\(\) => \{\n\s*drag\.current = null;\n\s*desk\.commit\(\);\n\s*onClose\(\);\n\s*\}, \[desk, onClose\]\);/);
   // (the head row — name and 닫기 — is the kit's, the same for 내 책상 · 시점 · 내 캐릭터; Esc goes the same way)
   assert.match(panel, /const head = <DecoHead id="office-mydesk-title" title="내 책상" onClose=\{close\} \/>;/);
@@ -566,7 +582,10 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   // (and the opener of 채팅, which the chat button alone calls: its first line, and its list of what it uses)
   const chat = /const setChatWanted = useCallback\(\(next: boolean, byKeyboard: boolean\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk, closeSide\]\);/.exec(bare)?.[0] ?? '';
   assert.equal(chat.split('keepMyDesk').length - 1, 2);
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 10], 'two functions, five buttons, the panel\'s own 닫기 · Esc, and 채팅 — nothing else reaches the save');
+  // (and the opener of one desk's window — 낙서 · 쪽지 · 물건 — which a press on a desk or F reaches: the same two lines)
+  const spot = /const openSpot = useCallback\(\(person: string\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk\]\);/.exec(bare)?.[0] ?? '';
+  assert.equal(spot.split('keepMyDesk').length - 1, 2);
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 12], 'two functions, five buttons, the panel\'s own 닫기 · Esc, 채팅, and one desk\'s window — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -606,7 +625,7 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-together-toggle" aria-pressed=\{togetherOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); store\.setOn\(!editing\); \}\}>/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 6, 'the five above and the opener of 채팅');
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 7, 'the five above, the opener of 채팅 and the opener of one desk\'s window');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
   assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);

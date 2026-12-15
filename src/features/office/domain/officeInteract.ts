@@ -1,8 +1,10 @@
 /**
  * F 와 숫자키의 규칙 — 판단만 한다(무엇을 열고 닫는지는 render/OfficeStage.ts 와 OfficeView.tsx 가 한다).
  *
- * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기 → 앉아 있으면 내 자리 화면 또는 일어나기 → 사람 또는 벽의 것
- * (보드 보기, 창문·테라스 문 여닫기) → 자리에 앉기.
+ * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기(든 물건은 제자리 곁이면 제자리에 두기) → 앉아 있으면 내 자리 화면 또는
+ * 일어나기 → 사람 또는 벽의 것(보드 보기, 창문·테라스 문 여닫기) → 바닥의 물건 집기 → 자리에 앉기 → 걸어서 넘는 문 → 남의 책상 보기.
+ * - 사람과 바닥의 물건이 둘 다 닿으면 가까운 쪽이다(thingFirst): 사람을 늘 먼저 잡으면 동료 곁에서는 발밑의 물건을 F 로 집을 수 없다.
+ * - 남의 책상(spot)은 맨 끝이다: 책상 곁은 늘 있는 자리라, 앞에 두면 다른 일을 가린다.
  * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
  *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 같이 있기가 꺼져 있으면 person 은 늘 null 이다.
  * - 내가 들렸거나 손에 이끌려 가거나 굴러가는 중이면(held) 다른 일은 하지 않는다. 손을 잡힌 쪽의 F 는 손 놓기다.
@@ -26,19 +28,21 @@ import type { OfficePlayNote } from './officePlayTypes.ts';
 import { officeWallHides } from './officeCamera.ts';
 import type { OfficeEye } from './officeCamera.ts';
 import { officeVentRun } from './officeGas.ts';
-import { officeRoomAt } from './officeGrid.ts';
+import { officeRayIntoBox, officeRoomAt } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 import { officeWallItemRun } from './officeRooms.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
-/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5). */
-export type OfficeOpenKind = 'board' | 'desk' | 'mydesk';
+/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건). */
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
-  /** 손을 잡고 있거나(hand) 들고 있다(carry). */
-  holding: 'hand' | 'carry' | null;
+  /** 손을 잡고 있거나(hand) 사람을 들고 있다(carry). thing 은 책상 위 물건을 들고 있다. */
+  holding: 'hand' | 'carry' | 'thing' | null;
+  /** 들고 있는 물건의 제자리(주인의 책상) 곁인지. */
+  homeBeside?: boolean;
   /** 남이 나를 들었거나(carried) 내 손을 이끈다(led), 또는 날아가거나 누워 있다(tumble). */
   held?: 'carried' | 'led' | 'tumble' | null;
   seated: boolean;
@@ -52,6 +56,12 @@ export interface OfficeFState {
   vent: { id: string; side: OfficeWallSide } | null;
   /** F 가 닿는 사람(계정 id). 없으면 null. */
   person: string | null;
+  /** F 가 닿는 바닥의 물건(id — domain/officeSpot.ts 의 OfficeDeskThing). */
+  thing?: string | null;
+  /** 그 물건이 그 사람(person)보다 나에게 가까운지. */
+  thingFirst?: boolean;
+  /** F 가 닿는 남의 책상의 주인(계정 id). */
+  spot?: string | null;
   /** 내 자리에 앉을 수 있을 만큼 가까이 서 있는지. */
   nearMySeat: boolean;
   /** 누구나 앉는 자리(소파 · 스툴 · 벤치)에 앉을 수 있을 만큼 가까이 서 있는지. */
@@ -79,7 +89,14 @@ export type OfficeFAction =
   /** 가까운 소파 · 스툴 · 벤치에 앉는다. 내 자리가 닿으면 내 자리가 먼저다. */
   | { type: 'rest' }
   /** 맞닿은 다른 공간(테라스 ↔ 실내)으로 난 보통 문을 걸어서 지난다. 달리 할 일이 없을 때만. */
-  | { type: 'walk'; id: string };
+  | { type: 'walk'; id: string }
+  /** 든 물건을 보고 있는 쪽으로 던진다 · 제자리(주인의 책상)에 둔다. */
+  | { type: 'toss' }
+  | { type: 'home' }
+  /** 바닥의 물건을 집는다. */
+  | { type: 'thing'; id: string }
+  /** 남의 책상 하나의 창을 연다(id 는 그 주인). */
+  | { type: 'spot'; id: string };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -87,20 +104,24 @@ const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S:
 /** 지금 F 를 누르면 무엇이 되는지. 할 일이 없으면 null. */
 export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.open === 'board') return { type: 'close' };
-  // 내 자리 화면과 내 책상 패널은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
-  if (state.open === 'desk' || state.open === 'mydesk') return null;
+  // 내 자리 화면 · 내 책상 패널 · 책상 하나의 창은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
+  if (state.open === 'desk' || state.open === 'mydesk' || state.open === 'spot') return null;
   if (state.held) return state.held === 'led' ? { type: 'release' } : null;
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
+  if (state.holding === 'thing') return state.homeBeside ? { type: 'home' } : { type: 'toss' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
   if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
   if (state.way && !state.person) return { type: 'way', id: state.way };
   if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
-  if (state.person) return { type: 'person', id: state.person };
+  if (state.person && !(state.thing && state.thingFirst)) return { type: 'person', id: state.person };
+  if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
   if (state.nearSeat) return { type: 'rest' };
-  // 맨 끝: 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
-  return state.door && !state.walkedThrough ? { type: 'walk', id: state.door } : null;
+  // 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
+  if (state.door && !state.walkedThrough) return { type: 'walk', id: state.door };
+  // 맨 끝: 책상 곁은 늘 있는 자리라 다른 일을 가리지 않게.
+  return state.spot ? { type: 'spot', id: state.spot } : null;
 }
 
 /**
@@ -123,9 +144,14 @@ export function officeWalkedThroughLeft(left: number, crossed: boolean, walking:
 /** 사람에게 하는 일의 이름(메뉴의 글). */
 export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '인사', five: '하이파이브', hand: '손잡기', lift: '들기' };
 
-/** 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것. */
+/**
+ * 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것.
+ * thing 은 물건을 부르는 말('배한솔 님의 머그컵' · '내 머그컵'), desk 는 책상 주인의 이름, left 는 내 책상에 낙서나 쪽지가 걸려 있는지(그러면 책상을
+ * 눌렀을 때 꾸미기가 아니라 온 것이 열린다).
+ */
 export function officeFPrompt(
-  action: OfficeFAction | null, names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean } = {},
+  action: OfficeFAction | null,
+  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string } = {},
 ): string {
   if (!action) return '';
   switch (action.type) {
@@ -134,7 +160,7 @@ export function officeFPrompt(
     case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
     // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다.
-    case 'desk': return names.myDesk ? 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다' : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
+    case 'desk': return names.myDesk ? `F 내 자리 화면 열기 · 책상을 누르면 ${names.left ? '온 것 보기' : '책상 꾸미기'} · 움직이면 일어납니다` : 'F 내 자리 화면 열기 · 움직이면 일어납니다';
     case 'board': return `F ${names.board ?? '보드'} 보기`;
     case 'vent': return `F ${names.vent ?? '창문'} ${names.ventOpen ? '닫기' : '열기'}`;
     case 'way': case 'walk': return `F ${names.way ?? '테라스'}로`;
@@ -145,6 +171,10 @@ export function officeFPrompt(
     }
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';
+    case 'toss': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
+    case 'home': return 'F 제자리에 두기 · 바닥을 누르면 던지기 · Esc 내려놓기';
+    case 'thing': return `F ${names.thing ?? '물건'} 집기`;
+    case 'spot': return `F ${names.desk ?? '동료'} 님 책상 보기`;
   }
 }
 
@@ -272,18 +302,6 @@ const SOUTH_STRIP_FLOOR = 0.5;
 /** 남쪽 턱과 그 위에 얹은 유리 띠를 합친 높이(칸): 턱 0.35 + 띠 0.1 — 그리는 쪽(render/OfficeScene.ts 의 addVent)과 같은 값이다. */
 const SOUTH_STRIP_DRAWN = 0.45;
 
-/** 선이 상자에 들어가는 자리(선 위의 거리). 만나지 않거나 상자가 뒤에 있으면 Infinity. */
-function rayIntoBox(ray: OfficeRay, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): number {
-  let near = 0, far = Infinity;
-  for (const [o, d, lo, hi] of [[ray.ox, ray.dx, x0, x1], [ray.oy, ray.dy, y0, y1], [ray.oz, ray.dz, z0, z1]]) {
-    if (Math.abs(d) < 1e-9) { if (o < lo || o > hi) return Infinity; continue; }
-    const a = (lo - o) / d, b = (hi - o) / d;
-    near = Math.max(near, Math.min(a, b)); far = Math.min(far, Math.max(a, b));
-    if (near > far) return Infinity;
-  }
-  return near > 0 ? near : Infinity;
-}
-
 export function officeVentName(kind: OfficeWallItem['kind']): string {
   return kind === 'terrace' ? '테라스 문' : '창문';
 }
@@ -360,7 +378,7 @@ export function officeVentAimed(grid: OfficeGrid, items: readonly OfficeWallItem
       const y0 = south ? 0 : item.y0, y1 = south ? Math.min(SOUTH_STRIP_TOP, SOUTH_STRIP_FLOOR * Math.abs(ray.dy / d)) : item.y1;
       if (on > 0 && along >= item.from && along <= item.to && y >= y0 && y <= y1) t = on;
     }
-    if (south) t = Math.min(t, rayIntoBox(ray, item.from, item.to, 0, SOUTH_STRIP_DRAWN, item.line, item.line + OFFICE_WALL_THICKNESS));
+    if (south) t = Math.min(t, officeRayIntoBox(ray, item.from, item.to, 0, SOUTH_STRIP_DRAWN, item.line, item.line + OFFICE_WALL_THICKNESS));
     if (t >= bestT) continue;
     best = item; bestT = t;
   }
@@ -399,8 +417,8 @@ export function officeDoorAimed(grid: OfficeGrid, doors: readonly OfficeWallItem
   let best: OfficeWallItem | null = null, bestT = Infinity;
   for (const door of doors) {
     const t = alongX(door.side)
-      ? rayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
-      : rayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
+      ? officeRayIntoBox(ray, door.from, door.to, door.y0, door.y1, door.line - out, door.line + out)
+      : officeRayIntoBox(ray, door.line - out, door.line + out, door.y0, door.y1, door.from, door.to);
     if (t < bestT) { best = door; bestT = t; }
   }
   return best && !standingWallBefore(grid, ray, bestT, me, eye) ? best : null;

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { saveOfficeNotesSeen } from '../src/features/office/officePrefsWrite.ts';
+import { saveOfficeNotesSeen, saveOfficeSpotSeen } from '../src/features/office/officePrefsWrite.ts';
 import { saveOfficePanelSize } from '../src/features/office/officePanelPrefs.ts';
 import { saveOfficeSeatNames, saveOfficeStartAtDesk } from '../src/features/office/officeSeatPrefs.ts';
 import { saveOfficeView } from '../src/features/office/officeViewPrefs.ts';
@@ -62,6 +62,14 @@ test('the notes that were seen: only this account\'s mark changes, and a setting
   disk.file = null;
   assert.equal(await saveOfficeNotesSeen(bridge, 'me', 'd', false), true);
   assert.deepEqual(disk.file, { officeNotesSeen: { me: 'd' } });
+});
+
+test('the papers on my desk that were seen: the same rule, and the notes\' own mark is not touched', async () => {
+  const { disk, bridge } = slowFile({ theme: 'dark', officeNotesSeen: { me: 'b' }, officeSpotSeen: { other: 'a' } });
+  assert.equal(await saveOfficeSpotSeen(bridge, 'me', 'c', true), true);
+  assert.deepEqual(disk.file, { theme: 'dark', officeNotesSeen: { me: 'b' }, officeSpotSeen: { other: 'a', me: 'c' } });
+  disk.readable = false;
+  assert.deepEqual([await saveOfficeSpotSeen(bridge, 'me', 'd', true), disk.file?.officeSpotSeen], [false, { other: 'a', me: 'c' }]);
 });
 
 test('there is one line and one place that writes: every save of the office goes through it, and nothing in the office writes the settings by itself', () => {

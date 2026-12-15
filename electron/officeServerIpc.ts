@@ -353,6 +353,11 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-scene:save', async (_event, save, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.sceneSave(me, save), asIs));
   ipc.handle('office-me:save', async (_event, part, value, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.meSave(me, part, value), asIs));
   ipc.handle('office-title:set', async (_event, userId, title, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.titleSet(me, userId, title), asIs));
+  // 남의 책상에 하는 일 넷: 누구의 것인지(owner)는 화면이 말하고, 해도 되는지는 서버가 정한다.
+  ipc.handle('office-doodle:save', async (_event, owner, expected, data, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.doodleSave(me, owner, expected, data), asIs));
+  ipc.handle('office-sticky:add', async (_event, owner, id, text, color, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyAdd(me, owner, id, text, color), asIs));
+  ipc.handle('office-sticky:remove', async (_event, id, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyRemove(me, id), asIs));
+  ipc.handle('office-loose:set', async (_event, of, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.looseSet(me, of, at), asIs));
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
 
