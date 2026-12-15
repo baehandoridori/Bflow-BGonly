@@ -449,7 +449,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
               </DecoActions>
             </DecoPicked>
             {(edit.wallKind === 'whiteboard' || wallItem?.kind === 'whiteboard') && (
-              <DecoHelp>1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드는 번호마다 따로 저장되고, 떼어도 그림은 남습니다.</DecoHelp>
+              <DecoHelp>1번 화이트보드는 기존 공유 화이트보드입니다. 더 붙인 보드도 다 같이 그리고 번호마다 그림이 따로 있으며, 떼어도 그림은 남습니다.</DecoHelp>
             )}
             {wallOf === 'door' && <DecoHelp>문짝은 가까이 가면 열리고 지나가면 닫힙니다. 테라스 문은 앞에서 <kbd>F</kbd>로 여닫습니다.</DecoHelp>}
           </DecoGroup>

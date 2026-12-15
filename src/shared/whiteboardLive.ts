@@ -1,6 +1,6 @@
 /**
  * 같이 그리는 화이트보드(Liveblocks)의 연결 규칙 — 순수 함수만(React·SDK·DOM 을 모른다).
- * 대시보드 위젯의 '공유' 탭과 사무실 1번 보드가 같이 쓴다. 테스트는 tests/officeWhiteboardLive.test.ts.
+ * 대시보드 위젯의 '공유' 탭과 사무실의 화이트보드(v1.164.0 부터 모든 번호)가 같이 쓴다. 테스트는 tests/officeWhiteboardLive.test.ts.
  *
  * 요금은 '같은 방에 둘 이상이 함께 붙어 있는 시간(사람 수 × 분)'으로 센다(혼자면 0원, 숨겨 둔 창도 붙어 있으면 센다).
  * 그래서 여기의 규칙은 모두 '보고 있지 않은데 붙어 있는 연결'과 '보낼 필요가 없는 것'을 줄이는 쪽이다.
@@ -387,6 +387,82 @@ export function whiteboardCopyPicture<P>(gate: WhiteboardCopyGate<P>): P | null 
 export function canSaveWhiteboardCopy(room: { strokes: readonly unknown[]; layers: readonly unknown[] } | null | undefined, run: WhiteboardLiveRun): boolean {
   if (run.dev && !run.preview) return false;
   return !!room && room.strokes.length > 0 && room.layers.length > 0;
+}
+
+// ─── 사무실 2번부터의 보드: 방이 처음 만들어질 때의 그림 ───────
+
+/** 방에 쌓는 획 한 개(src/liveblocks.config.ts 의 LbStroke 와 같은 아홉 칸 — 바꾸지 않는다). points 는 x · y 를 번갈아 적은 숫자 배열. */
+export interface WhiteboardRoomStroke {
+  id: string;
+  points: number[];
+  color: string;
+  width: number;
+  layerId: string;
+  tool: 'brush' | 'eraser';
+  userId: string;
+  userName: string;
+  timestamp: number;
+}
+
+/** 방의 처음 저장소에 넣을 그림(획 · 레이어 · 레이어 순서). */
+export interface WhiteboardRoomSeed {
+  strokes: WhiteboardRoomStroke[];
+  layers: WhiteboardLayerShape[];
+  layerOrder: string[];
+}
+
+/** 레이어가 하나도 없을 때 까는 레이어 — 기존 화이트보드의 방이 처음 갖는 것과 같다. */
+export const WHITEBOARD_FIRST_LAYER: Readonly<WhiteboardLayerShape> = { id: 'layer-1', name: '레이어 1', visible: true, order: 0 };
+
+const isText = (value: unknown): value is string => typeof value === 'string';
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+function seedStroke(value: unknown): WhiteboardRoomStroke | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const s = value as Record<string, unknown>;
+  if (!isText(s.id) || s.id === '' || !Array.isArray(s.points) || !isText(s.color) || !isNumber(s.width) || !isText(s.layerId)
+    || (s.tool !== 'brush' && s.tool !== 'eraser') || !isText(s.userId) || !isText(s.userName) || !isNumber(s.timestamp)) return null;
+  const points: WhiteboardCursor[] = [];
+  for (const point of s.points as unknown[]) {
+    const p = point as { x?: unknown; y?: unknown } | null;
+    if (!p || !isNumber(p.x) || !isNumber(p.y)) return null;
+    points.push({ x: p.x, y: p.y });
+  }
+  const flat: number[] = [];
+  for (const p of thinWhiteboardPoints(points)) flat.push(p.x, p.y);
+  return { id: s.id, points: flat, color: s.color, width: s.width, layerId: s.layerId, tool: s.tool, userId: s.userId, userName: s.userName, timestamp: s.timestamp };
+}
+
+/**
+ * 사무실 2번부터의 보드가 방에 처음 넣을 그림. picture = 그 보드의 파일에 있는 그림(파일이 없으면 null — 빈 판).
+ * v1.163.0 까지 2번부터의 보드는 파일에만 그렸다. 그 그림을 잃지 않게 방이 처음 만들어질 때 이것으로 시작한다.
+ *
+ * 이것은 방의 '처음 저장소'(RoomProvider 의 initialStorage)로만 넘긴다. SDK 는 처음 저장소를 방에 그 칸이 없을 때만 쓴다 —
+ * 방이 처음 만들어질 때뿐이다. 방에 이미 그림이 있으면 덮지 않고, 누가 모두 지워 빈 방이 되었어도 파일의 옛 그림으로 되살리지 않는다
+ * (그 규칙은 SDK 의 것이다 — tests/officeWhiteboardLive.test.ts 가 설치된 SDK 의 그 줄을 쥐고 있다).
+ *
+ * 획의 점은 새로 긋는 선을 방에 보낼 때와 같이 줄인다(thinWhiteboardPoints). 모양이 어긋난 획(파일을 손으로 고친 것 등)은 방에 넣을 수 없어 뺀다.
+ * 레이어는 같은 id 가 둘이면 앞의 것, 하나도 없으면 첫 레이어를 깐다. 순서는 order 가 작은 것부터(같으면 파일의 차례).
+ */
+export function whiteboardRoomSeed(picture: { strokes: readonly unknown[]; layers: readonly unknown[] } | null): WhiteboardRoomSeed {
+  const strokes: WhiteboardRoomStroke[] = [];
+  const strokeIds = new Set<string>();
+  for (const value of picture?.strokes ?? []) {
+    const stroke = seedStroke(value);
+    if (!stroke || strokeIds.has(stroke.id)) continue;
+    strokeIds.add(stroke.id);
+    strokes.push(stroke);
+  }
+  const layers: WhiteboardLayerShape[] = [];
+  const layerIds = new Set<string>();
+  for (const value of picture?.layers ?? []) {
+    const l = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+    if (!isText(l.id) || l.id === '' || layerIds.has(l.id) || !isText(l.name) || typeof l.visible !== 'boolean' || !isNumber(l.order)) continue;
+    layerIds.add(l.id);
+    layers.push({ id: l.id, name: l.name, visible: l.visible, order: l.order });
+  }
+  if (layers.length === 0) layers.push({ ...WHITEBOARD_FIRST_LAYER });
+  return { strokes, layers, layerOrder: layerSequence(layers) };
 }
 
 // ─── 연결이 거절된 까닭 ──────────────────────────────────────

@@ -30,6 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { officeLiveInPreview } from '@/components/widgets/whiteboard/liveRun';
 import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
+import { LIVEBLOCKS_PUBLIC_KEY } from '@/liveblocks.config';
 import { getEvents, loadBflowEvents } from '@/services/calendarService';
 import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { officeBoardNumber, officeWhiteboardDataProblem, officeWhiteboardMode } from '@/shared/officeBoards';
@@ -946,7 +947,7 @@ export default function OfficeView() {
           key={board.id}
           number={board.number}
           title={board.title}
-          mode={officeWhiteboardMode(board.number, isExplicitPlaygroundPreviewMode() && !officeLiveInPreview())}
+          mode={officeWhiteboardMode(board.number, { preview: isExplicitPlaygroundPreviewMode() && !officeLiveInPreview(), key: !!LIVEBLOCKS_PUBLIC_KEY })}
           bg={whiteboardBg}
           userId={userId || 'anonymous'}
           userName={currentUser?.name ?? '익명'}

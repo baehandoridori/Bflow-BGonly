@@ -61,23 +61,38 @@ test('a whiteboard\'s number is the number in its id; the first board keeps the 
   assert.equal(officeBoardTitle('calendar'), '일정표');
 });
 
-test('only the first board draws together; more boards are saved only, and the preview never joins the team\'s room', () => {
-  assert.equal(officeWhiteboardMode(1, false), 'live');
-  assert.equal(officeWhiteboardMode(2, false), 'file');
-  assert.equal(officeWhiteboardMode(7, false), 'file');
-  assert.equal(officeWhiteboardMode(1, true), 'file');
-  assert.equal(officeWhiteboardMode(2, true), 'file');
+test('every board draws together in a run with the key (v1.164.0); without the key every board is shown only; the preview never joins the team\'s room', () => {
+  const RELEASED = { preview: false, key: true }, NO_KEY = { preview: false, key: false };
+  // with the key, not in the preview: every number draws together — board 1 as before, and from 2 on as well (before v1.164.0 they were saved only)
+  for (const n of [1, 2, 7, 99]) assert.equal(officeWhiteboardMode(n, RELEASED), 'live', String(n));
+  // without the key: every number is shown only — writing the file there would put one person's drawing over the picture the team drew together
+  for (const n of [1, 2, 99]) assert.equal(officeWhiteboardMode(n, NO_KEY), 'view', String(n));
+  // the preview (fake data) never joins a room: every number is saved to the preview's own store, key or no key
+  for (const n of [1, 2, 99]) {
+    assert.equal(officeWhiteboardMode(n, { preview: true, key: true }), 'file', String(n));
+    assert.equal(officeWhiteboardMode(n, { preview: true, key: false }), 'file', String(n));
+  }
+  // a number that is not a board's opens no room (the file channel refuses it, so nothing is read or written)
+  for (const bad of [0, 100, 1.5, NaN, -1]) assert.equal(officeWhiteboardMode(bad, RELEASED), 'file', String(bad));
+
+  // the one place that reads the run and asks the rule: the office screen; the panel opens the board the way it is told
+  const view = source('src/features/office/OfficeView.tsx');
+  assert.equal(view.match(/officeWhiteboardMode\(/g)?.length, 1);
+  assert.ok(view.includes('mode={officeWhiteboardMode(board.number, { preview: isExplicitPlaygroundPreviewMode() && !officeLiveInPreview(), key: !!LIVEBLOCKS_PUBLIC_KEY })}'));
+  const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
+  assert.doesNotMatch(panel, /officeWhiteboardMode\(|isExplicitPlaygroundPreviewMode|officeLiveInPreview|number === 1/, 'the panel decides nothing about the mode itself');
+  assert.doesNotMatch(panel, /mode === 'live' && /);
 });
 
 test('the panel never writes the team\'s board from a run that cannot draw together, and writes nothing before the file was read', () => {
   const panel = source('src/features/office/ui/OfficeWhiteboard.tsx');
-  // board 1 without the live key: shown, not drawn on — saving it would put one person's drawing over the team's picture
-  assert.match(panel, /const live = mode === 'live' && !!LIVEBLOCKS_PUBLIC_KEY;/);
-  assert.match(panel, /const viewOnly = mode === 'live' && !live;/);
+  // a board without the live key: shown, not drawn on — saving it would put one person's drawing over the team's picture
+  assert.match(panel, /const live = mode === 'live';/);
+  assert.match(panel, /const viewOnly = mode === 'view';/);
   assert.match(panel, /const loaded = !live && save !== 'loading' && save !== 'broken';\r?\n\s*const ready = loaded && !viewOnly;/);
   assert.match(panel, /<OfficeWhiteboardCanvas ref=\{canvasRef\} \{\.\.\.canvas\} readOnly=\{!ready\} \/>/);
-  // the tools are locked the same way (nothing can be committed before the file was read)
-  assert.match(panel, /const locked = live \? false : !ready;/);
+  // the tools are locked the same way (nothing can be committed before the file was read; a live board from 2 on, before it joined its room)
+  assert.match(panel, /const locked = live \? joining : !ready;/);
   // the timed save waits for 'ready'; the save on closing only happens when something was changed after the read
   assert.match(panel, /useEffect\(\(\) => \{\r?\n\s*if \(!ready\) return undefined;/);
   assert.match(panel, /\} else if \(dirtyRef\.current && saveRef\.current !== 'loading' && saveRef\.current !== 'broken'\) \{/);
@@ -313,6 +328,24 @@ test('main keeps one file per board in the shared whiteboard folder, and the arc
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('the copy a live board leaves on closing goes to its own file, for any number 1–99 (v1.164.0: every board draws together)', async () => {
+  const { createOfficeBoardFiles } = await load('electron/officeBoardFiles.ts') as typeof import('../electron/officeBoardFiles.ts');
+  const folder = mkdtempSync(join(tmpdir(), 'bflow-office-board-copy-'));
+  try {
+    const files = createOfficeBoardFiles(() => folder);
+    for (const n of [1, 2, 99]) await files.write(n, board([{ id: `s${n}`, points: [{ x: n, y: n }] }]));
+    assert.deepEqual(readdirSync(folder).sort(), ['whiteboard-public-2.json', 'whiteboard-public-99.json', 'whiteboard-public.json']);
+    for (const n of [1, 2, 99]) assert.deepEqual((await files.read(n) as ReturnType<typeof board>).strokes, [{ id: `s${n}`, points: [{ x: n, y: n }] }], String(n));
+    // still only board numbers: no 0 or 100, no text, no path — and nothing is written for them
+    for (const bad of [0, 100, '2', '99', 2.5, '../whiteboard-public-2', null]) await assert.rejects(() => files.write(bad, board()), String(bad));
+    assert.equal(readdirSync(folder).length, 3);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+  // the panel writes the copy with the number of the board that was open, through the one channel that takes any board number
+  assert.match(source('src/features/office/ui/OfficeWhiteboard.tsx'), /bridge\.officeBoardWrite\(number, data\)\.then\(\(\) => \{ savedRef\.current\(number, data\); \}, \(\) => undefined\);/);
 });
 
 test('a save never touches another writer\'s temporary file, and a failed save leaves none of its own', async () => {
