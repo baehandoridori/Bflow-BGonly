@@ -724,7 +724,7 @@ timed('채널 셋: 본 창의 지금 로그인만 듣는다 · 그만 보는 것
   assert.deepEqual(channel.sent.map(({ payload }) => payload.x), [4]);
   assert.equal(await call('meter', 'main', 3), null);
   assert.equal(await call('meter', 'popup', 4), null);
-  assert.deepEqual(await call('meter', 'main', 4), { on: true, pace: 'normal', here: ['me', 'ann'], day: '2026-12-14', sent: 1, received: 0, billed: 2, budget: 30_000, requests: 0, requestBudget: 3000 });
+  assert.deepEqual(await call('meter', 'main', 4), { on: true, pace: 'normal', here: ['me', 'ann'], day: '2026-12-14', sent: 1, received: 0, billed: 2, budget: 60_000, requests: 0, requestBudget: 3000 });
   session = { userId: 'other', epoch: 5 };
   await call('watch', 'main', false, null, false, 4);
   await pass(20_000);

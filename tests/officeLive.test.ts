@@ -374,8 +374,8 @@ timed('예산 ①: 간격 = 걷는 사람 × 보는 사람 ÷ 200초 — 사람�
   assert.deepEqual(gapOf(30, 30), [2000, 200], '900 ÷ 200 = 4.5초지만 2초까지');
 });
 
-timed('예산 ②: 24,000 부터 0.5초 간격, 30,000 이면 세우는 것 하나만 더 나가고 그날은 조용하다 — 다음 날 다시 보낸다', () => {
-  const app = open({ [name(1)]: hello('ann') }, { usage: { billed: 23_998 } });
+timed('예산 ②: 48,000 부터 0.5초 간격, 60,000 이면 세우는 것 하나만 더 나가고 그날은 조용하다 — 다음 날 다시 보낸다', () => {
+  const app = open({ [name(1)]: hello('ann') }, { usage: { billed: 47_998 } });
   app.live.send(go(1));
   tick(OFFICE_LIVE.gather);
   assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'slow' });
@@ -384,11 +384,11 @@ timed('예산 ②: 24,000 부터 0.5초 간격, 30,000 이면 세우는 것 하�
   assert.equal(app.sent.length, 1);
   tick(1);
   assert.equal(app.sent.length, 2);
-  app.usage.billed = 29_998;
+  app.usage.billed = 59_998;
   tick(1000);
   app.live.send(go(3));
   tick(OFFICE_LIVE.gather);
-  assert.equal(app.usage.billed, 30_000);
+  assert.equal(app.usage.billed, 60_000);
   assert.deepEqual(app.of('status').at(-1), { t: 'status', on: true, pace: 'spent' });
   tick(1000);
   app.live.send(go(4));
@@ -400,7 +400,7 @@ timed('예산 ②: 24,000 부터 0.5초 간격, 30,000 이면 세우는 것 하�
   app.presence({ [name(1)]: hello('ann'), [name(2)]: hello('bob') });
   tick(1000);
   assert.equal(app.sent.length, 4, '이미 서 있는 것으로 알려졌으니 더 나가지 않는다');
-  assert.deepEqual([app.live.meter().pace, app.live.meter().billed], ['spent', 30_002]);
+  assert.deepEqual([app.live.meter().pace, app.live.meter().billed], ['spent', 60_002]);
   app.live.message({ ...go(1), s: name(1) });
   assert.equal(app.of('move').length, 1, '보는 것은 그대로다');
   tick(12 * 3_600_000);
@@ -631,7 +631,7 @@ timed('받은 한 번짜리 일: 아는 접속의 바른 것만, 보낸 사람�
 test('상한은 설계의 숫자 그대로다', () => {
   assert.deepEqual(
     [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll, OFFICE_LIVE.gather, OFFICE_LIVE.drift],
-    [30_000, 24_000, 8, 12, 240, 2, 40, 12, 100, 200, 40],
+    [60_000, 48_000, 8, 12, 240, 2, 40, 12, 100, 200, 40],
   );
 });
 

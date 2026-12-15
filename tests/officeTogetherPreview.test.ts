@@ -502,7 +502,7 @@ together('두 창이 서로를 본다: 올려 둔 자리 · 움직임 · 나감 
   await pass(900);
   assert.deepEqual(b.live.at(-1), { t: 'move', s: (last(b.live, 'here')!.people[0]).s, move: go(3) });
   const meter = (await a.api.officeLiveMeter())!;
-  assert.deepEqual([meter.on, meter.here, meter.sent, meter.billed, meter.budget, meter.requestBudget], [true, ['1', '2'], 2, 4, 30_000, 3000]);
+  assert.deepEqual([meter.on, meter.here, meter.sent, meter.billed, meter.budget, meter.requestBudget], [true, ['1', '2'], 2, 4, 60_000, 3000]);
   assert.equal(meter.requests, Object.values(a.handle.calls()).reduce((sum, n) => sum + n, 0));
   assert.deepEqual([...world.rooms.keys()].map((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)), [true]);
   const room = [...world.rooms.keys()][0].slice(OFFICE_LIVE_PREVIEW_CHANNEL.length);
