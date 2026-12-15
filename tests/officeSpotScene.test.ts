@@ -76,7 +76,9 @@ for (const screens of [1, 2, 3]) {
     assert.ok(near(lined.x, face.x) && lined.y - lined.h / 2 < face.y + face.h, '자리가 없는 한 장은 가운데 위 테두리에');
     // 화면 밖으로는 나가지 않는다(테두리 안쪽의 끝에 닿는다) · 뒤에 붙인 것이 앞이다
     assert.ok(near(corner.x - corner.w / 2, face.x - face.w / 2) && near(corner.y, Math.max(board.top - board.h, face.y + corner.h / 2)), `${corner.x}, ${corner.y}`);
-    assert.ok(one.front > picture.front && big.front > one.front && corner.front > big.front);
+    assert.ok(one.front > picture.front && big.front > one.front && corner.front > big.front && corner.front < OFFICE_SCREEN_FACE_Z + 0.013, '휴가 팻말(작은 것)보다는 뒤');
+    // 낙서 위에 겹치는 것이라 낙서와 같은 또렷한 층이다(도트 세계의 상자면 낙서가 그 위로 비친다). 자리가 없는 것은 예전 그대로 상자
+    assert.deepEqual([one.fine, big.fine, corner.fine, lined.fine, lined.d], [true, true, true, false, 0.012]);
     // 휴가: 화면마다 판 하나 + 팻말 하나. 낙서가 있으면 낙서는 그대로이고 팻말이 그 앞에 작게 선다
     lay({ screens, sign: '휴가' });
     const off = hung(), plates = off.filter((one) => !one.fine), [card] = off.filter((one) => one.fine);
