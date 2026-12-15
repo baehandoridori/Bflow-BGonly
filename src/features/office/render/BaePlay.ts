@@ -59,7 +59,7 @@ export class BaePlay {
   private props:readonly OfficeProp[]|null=null;
   private pending:Spot|null=null;
   private lastHUD='';
-  private fly:Flight|null=null;
+  private flights=new Map<string,Flight>();
   private jumping=new Map<string,number>();
   private now=0;
   private fading=false;
@@ -101,7 +101,7 @@ export class BaePlay {
   }
   setMe(id:string){
     if(this.me===id)return;
-    this.me=id; this.run=0; this.power=0; this.gym=null; this.fly=null; this.pending=null;
+    this.me=id; this.run=0; this.power=0; this.gym=null; this.flights.clear(); this.pending=null;
     this.jumping.clear(); this.remoteGym.clear();
   }
   stop(){
@@ -112,11 +112,27 @@ export class BaePlay {
   get speed(){return officeBoost(this.boost)}
   get strength(){return gymTier(this.power)}
   get held(){return this.gym!==null||this.down||this.flying}
-  get flying(){return this.fly?.target===this.me}
-  get away(){return this.flying&&this.now-this.fly!.start>=RECOVER}
-  get flight(){return this.fly?fallAt(this.fly,Math.max(0,this.now-this.fly.start),this.reduced):null}
-  get landing(){return this.flying&&this.now-this.fly!.start>=IMPACT&&!this.away}
-  airborne(id:string){return this.jumping.has(id)||this.fly?.target===id}
+  inFlight(id:string){return this.flights.has(id)}
+  get flying(){return this.inFlight(this.me)}
+  private get myFlightAge(){
+    const own=this.flights.get(this.me);
+    return own?this.now-own.start:-1;
+  }
+  get away(){return this.myFlightAge>=RECOVER}
+  get landing(){const age=this.myFlightAge;return age>=IMPACT&&age<RECOVER}
+  // 카메라는 내 장면을 우선하고, 내가 바닥에 있으면 가장 최근에 던져진 사람을 따른다.
+  private get focusedFlight(){
+    const own=this.flights.get(this.me);
+    if(own)return own;
+    let latest:Flight|undefined;
+    for(const f of this.flights.values())if(!latest||f.start>=latest.start)latest=f;
+    return latest;
+  }
+  get flight(){
+    const f=this.focusedFlight;
+    return f?fallAt(f,Math.max(0,this.now-f.start),this.reduced):null;
+  }
+  airborne(id:string){return this.jumping.has(id)||this.inFlight(id)}
   jump(id=this.me){
     if(this.airborne(id)||(id===this.me&&this.held))return;
     this.jumping.set(id,seconds());
@@ -125,9 +141,9 @@ export class BaePlay {
   }
   // 카메라 옵션을 저장하거나 돌림 상태를 바꾸지 않고 장외 장면에서만 보도를 따라간다.
   track(){
-    const f=this.fly;
+    const f=this.focusedFlight;
     if(!f || this.reduced)return null;
-    const age=this.now-f.start, end=RETURN;
+    const age=Math.max(0,this.now-f.start), end=RETURN;
     const follow=smooth((age-.24)/.96)*(this.flying?1:smooth((end-age)/.56));
     return {...fallAt(f,age,false),follow};
   }
@@ -137,7 +153,7 @@ export class BaePlay {
   get travel(){return !!this.pending}
   get active(){
     return this.fading || !!this.gym||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.puffing.length>0||this.trail.length>0||!!this.fly||this.jumping.size>0;
+      this.puffing.length>0||this.trail.length>0||this.flights.size>0||this.jumping.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -191,7 +207,7 @@ export class BaePlay {
     if(id===this.me)return;
     if(deed.a==='jump')this.jump(id);
     if(deed.a==='alarm')this.ring(false);
-    if(deed.a==='back'&&this.fly?.target===id)this.returnToRoom();
+    if(deed.a==='back'&&this.flights.delete(id))this.wake();
     if(deed.a==='gym'){
       const spot=this.spots.find(s=>s.id===deed.p&&(s.kind==='treadmill'||s.kind==='benchpress'));
       if(spot)this.remoteGym.set(id,spot); else this.remoteGym.delete(id);
@@ -225,18 +241,19 @@ export class BaePlay {
     if(this.resetAir&&full){this.resetAir=false;this.collapse(false,gas)}
   }
   launch(target:string,x:number,z:number,ix:number,iz:number,power:number){
-    if(!power||iz<.22||z<11||z>14||this.fly)return false;
+    // 장외 판정에는 던진 순간의 값만 쓴다. 다른 사람의 복귀 시점은 화면마다 다를 수 있다.
+    if(!power||iz<.22||z<11||z>14)return false;
     this.startFlight(target,{x,z},ix,iz);
     return true;
   }
   startFlight(target:string,from:Point,ix:number,iz:number){
     if(target===this.me)this.stop();
     this.jumping.delete(target);
-    this.fly={target,start:seconds(),from:{x:from.x,z:from.z},ix,iz};this.wake();
+    this.flights.set(target,{target,start:seconds(),from:{x:from.x,z:from.z},ix,iz});this.wake();
   }
   returnToRoom(){
-    if(this.flying)this.send({v:1,k:'e',a:'back'});
-    this.fly=null;this.wake();
+    if(!this.flights.delete(this.me))return;
+    this.send({v:1,k:'e',a:'back'});this.wake();
   }
   frame(w:OfficeWalker,people:OfficePlayPerson[],reduced:boolean,editing:boolean){
     this.now=seconds();this.reduced=reduced;
@@ -258,7 +275,9 @@ export class BaePlay {
     }
     if(this.gym?.kind!=='treadmill')this.run=Math.max(0,this.run-dt);
     if(this.gym?.kind!=='benchpress')this.power=Math.max(0,this.power-dt);
-    if(this.fly&&!this.flying&&(!this.who.has(this.fly.target)||this.now-this.fly.start>RETURN))this.fly=null;
+    for(const [id,f] of this.flights){
+      if(id!==this.me&&(!this.who.has(id)||this.now-f.start>RETURN))this.flights.delete(id);
+    }
     for(const [id,spot] of this.remoteGym){
       const p=this.who.get(id);
       if(!p||p.seated||!this.spots.includes(spot)||range(p,spot)>1.8)this.remoteGym.delete(id);
@@ -267,9 +286,10 @@ export class BaePlay {
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
     if(this.run>0&&w.moving&&this.now-(this.trail.at(-1)?.start??0)>.037)this.trail.push({at:{x:w.x,z:w.z},start:this.now});
     this.puffing=this.puffing.filter(t=>this.now-t.start<2.45);
+    const focus=this.focusedFlight;
     const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,
       run:{seconds:Math.ceil(this.run*10)/10,tier:gymTier(this.run)},power:{seconds:Math.ceil(this.power*10)/10,tier:gymTier(this.power)},
-      down:this.down||this.landing,alarm:this.alarm,away:this.away, hint:this.pending?names[this.pending.kind]:'',outgoing:!!this.fly&&!this.flying&&this.now-this.fly.start<RECOVER};
+      down:this.down||this.landing,alarm:this.alarm,away:this.away, hint:this.pending?names[this.pending.kind]:'',outgoing:!!focus&&!this.flying&&this.now-focus.start<RECOVER};
     const key=JSON.stringify(snap);
     if(this.lastHUD!==key){this.lastHUD=key;this.host.dispatchEvent(new CustomEvent('bae:hud',{detail:snap,bubbles:true}))}
     this.fading=false;
@@ -280,9 +300,10 @@ export class BaePlay {
   pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean})|null{
     const p=this.who.get(id);
     if(!p)return base;
-    if(this.fly?.target===id){
+    const flight=this.flights.get(id);
+    if(flight){
       // 원래 캐릭터를 그대로 난간 밖으로 보낸다. 누운 그림의 중심과 발밑의 차를 보정한다.
-      const f=this.flight!;
+      const f=fallAt(flight,Math.max(0,this.now-flight.start),this.reduced);
       return {x:f.x,z:f.z,dir:'D',moving:false,walkT:0,lift:f.y-.53*smooth((f.age-.84)/.22),roll:f.roll,streetFall:f.z>=14};
     }
     if(this.resting.has(id)&&this.now-this.downSince<2){
@@ -314,8 +335,9 @@ export class BaePlay {
       ctx.globalAlpha=clamp01(alpha);ctx.fillStyle=color;
       ctx.fillRect(Math.round(x/dot)*dot,Math.round(y/dot)*dot,Math.max(1,Math.round(w/dot))*dot,Math.max(1,Math.round(h/dot))*dot);
     };
-    if(this.fly&&outside){
-      const f=this.fly, age=this.now-f.start, drop=fallAt(f,age,this.reduced);
+    if(outside)for(const f of this.flights.values()){
+      if(!this.visible(f.from.x,f.from.z))continue;
+      const age=Math.max(0,this.now-f.start), drop=fallAt(f,age,this.reduced);
       // 궤적도 과거의 월드 위치를 현재 카메라로 투영하므로 회전·확대 중에 점이 떠다니지 않는다.
       if(!this.reduced&&age<IMPACT+.25)for(let i=1;i<8;i++){
         const at=age-i*.045;

@@ -851,7 +851,7 @@ export class OfficeStage {
       poseOf: (id) => {
         const ice=this.icePoses.get(id); if(ice)return ice;
         const p=this.play?.poseOf(id)??null;
-        if (!this.space&&this.lab?.flight?.target===id) return p;
+        if (!this.space && this.lab?.inFlight(id)) return p;
         return this.lab?.pose(id,p)??p;
       },
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
