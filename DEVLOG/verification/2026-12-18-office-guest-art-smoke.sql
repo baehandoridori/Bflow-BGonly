@@ -41,7 +41,7 @@ BEGIN
   PERFORM public.office_session_viewer_set(t_owner, a_id, true);
   PERFORM public.office_session_viewer_set(t_owner, b_id, true);
   -- 앞서 나간 신호(첫 배치의 출입 신호 같은 것)는 세지 않는다 — 수와 '다른 것이 실린 신호'의 수를 둘 다 앞뒤로 견준다.
-  SELECT count(*), count(*) FILTER (WHERE (m.payload - ARRAY['table', 'op']) <> '{}'::JSONB OR m.event <> 'office-scene-changed')
+  SELECT count(*), count(*) FILTER (WHERE (m.payload - ARRAY['table', 'op', 'id']) <> '{}'::JSONB OR m.event <> 'office-scene-changed')
     INTO before_signals, before_odd FROM realtime.messages m WHERE m.payload->>'table' IN ('office_people', 'office_layout');
 
   SET LOCAL ROLE anon;
@@ -119,7 +119,7 @@ BEGIN
   -- 6) 신호: 묶음을 쓴 문장마다 하나(a 저장 · 주인이 치움 = 둘) + 배치 저장 넷(그림 넣기 · 그대로 · 고치기 · 지우기 가운데 그대로는 번호만 그대로라
   --    쓰지 않는다 = 셋), 내용은 없다.
   RESET ROLE;
-  SELECT count(*), count(*) FILTER (WHERE (m.payload - ARRAY['table', 'op']) <> '{}'::JSONB OR m.event <> 'office-scene-changed')
+  SELECT count(*), count(*) FILTER (WHERE (m.payload - ARRAY['table', 'op', 'id']) <> '{}'::JSONB OR m.event <> 'office-scene-changed')
     INTO after_signals, after_odd FROM realtime.messages m WHERE m.payload->>'table' IN ('office_people', 'office_layout');
   IF after_signals - before_signals <> 5 THEN RAISE EXCEPTION 'SMOKE: 신호의 수가 다르다 %', after_signals - before_signals; END IF;
   IF after_odd <> before_odd THEN RAISE EXCEPTION 'SMOKE: 신호에 내용이 실렸거나 다른 신호가 나갔다'; END IF;

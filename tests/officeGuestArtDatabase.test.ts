@@ -72,12 +72,12 @@ async function handsOn(db: any) {
     const marks = args.map((_, index) => `,$${index + 2}`).join('');
     return (await db.query(`SELECT public.office_session_${name}($1${marks}) AS value`, [tokens[who], ...args])).rows[0].value;
   };
-  /** 지금까지 나간 신호를 비우며 돌려준다. 신호에는 표 이름과 종류 말고 아무것도 없다. */
+  /** 지금까지 나간 신호를 비우며 돌려준다. 신호에는 표 이름과 종류(운영의 신호 보내기가 덧붙이는 id 까지) 말고 아무것도 없다. */
   const signals = async (): Promise<string[]> => {
     const rows = await owned('SELECT payload, event FROM realtime.messages ORDER BY seq') as { payload: Record<string, unknown>; event: string }[];
     await owned('DELETE FROM realtime.messages WHERE true');
     return rows.map((row) => {
-      assert.ok(Object.keys(row.payload).every((key) => ['op', 'table'].includes(key)), JSON.stringify(row.payload));
+      assert.ok(Object.keys(row.payload).every((key) => ['op', 'table', 'id'].includes(key)), JSON.stringify(row.payload));
       return /^office-(access|scene|chat|notes)-changed$/.exec(row.event)?.[1] ?? row.event;
     });
   };
