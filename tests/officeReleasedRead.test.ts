@@ -22,12 +22,12 @@ const hansol = () => JSON.parse(readFileSync(new URL('./fixtures/office/layout-s
 // art file — the things drawn for the desk: it keeps them, the three versions before it drop them (`before1157` below).
 const releasedReads = assertReleasedReadLayoutByVersion;
 
-test('the frozen readers are the four layout versions and the five art versions that are out', () => {
+test('the frozen readers are the four layout versions and the six art versions that are out', () => {
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => reader.version), ['1.154.0', '1.155.0', '1.156.0', '1.157.0']);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0', '1.161.0', '1.162.0', '1.163.0']);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => reader.version), ['1.154.0 · 1.155.0 · 1.156.0', '1.157.0', '1.161.0', '1.162.0', '1.163.0', '1.164.0']);
   // which of them know the fields of 1.157.0: that version and the ones after it
   assert.deepEqual(OFFICE_RELEASED_LAYOUT.map((reader) => officeReleasedBefore1157(reader.version)), [true, true, true, false]);
-  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false, false, false, false]);
+  assert.deepEqual(OFFICE_RELEASED_ART.map((reader) => officeReleasedBefore1157(reader.version)), [true, false, false, false, false, false]);
   assert.deepEqual(releasedReads(firstSaved()).map(({ version, old, before1157 }) => [version, old, before1157]), [
     ['1.154.0', true, true], ['1.155.0', true, true], ['1.156.0', false, true], ['1.157.0', false, false],
   ]);
@@ -261,7 +261,7 @@ test('released versions read a desk drawing with a sharp picture: 1.157.0 loses 
 });
 
 // 1.164.0: the side and the back of a standing drawing — `side` · `back` beside `data` in an `arts` entry (only for `art-s…`).
-test('released versions read a standing drawing with its side and back: every one of them drops only those two and keeps the front, the floor drawings and the rest', () => {
+test('released versions read a standing drawing with its side and back: every one before 1.164.0 drops only those two and keeps the front, the floor drawings and the rest', () => {
   const stand = 32 * 32 * 4, wide = 64 * 64 * 4, dots = (bytes: number, value: number) => Buffer.alloc(bytes, value).toString('base64');
   const base = { version: 1, avatar: null, colors: ['#7a70d8'], gas: '#9bbf4a' };
   const plainArts = [
@@ -279,6 +279,8 @@ test('released versions read a standing drawing with its side and back: every on
   assert.deepEqual(saved.arts, faced, 'this version keeps both faces, in the order id · data · side · back');
   const plain = parseOfficeSavedArt({ ...base, arts: plainArts, deskArts: [{ id: 'drawn-1', data: dots(16 * 16 * 4, 0x77) }] });
   for (const { version, read, before1157 } of assertReleasedReadArtByVersion(saved, 'a standing drawing with its side and back')) {
+    // 1.164.0 (this version, frozen) keeps both; the ones before it lose only the side and the back
+    if (version === '1.164.0') { assert.deepEqual(read, saved, 'v1.164.0 keeps them'); continue; }
     assert.deepEqual(read, before1157 ? parseOfficeSavedArt({ ...base, arts: plainArts }) : plain, `v${version}: only the side and the back are lost`);
   }
   // the most this version writes: sixty standing drawings of two cells by two with both faces — still a file every one of them reads

@@ -603,7 +603,7 @@ test('every board keeps to the same live rules: one room at a time, the same kee
   // the copy on closing goes to the file of the board that was open
   assert.match(panel, /bridge\.officeBoardWrite\(number, data\)\.then\(\(\) => \{ savedRef\.current\(number, data\); \}, \(\) => undefined\);/);
   // the office opens one board at a time, a new panel for each board (and closing the panel leaves its room)
-  const view = source('src/features/office/OfficeView.tsx');
+  const view = source('src/features/office/OfficeView.tsx').replace(/\r\n/g, '\n');
   assert.equal(view.match(/<OfficeWhiteboard\n/g)?.length, 1);
   assert.match(view, /<OfficeWhiteboard\n\s*key=\{board\.id\}\n\s*number=\{board\.number\}/);
   // the wall reads the file of every board on it, by number
