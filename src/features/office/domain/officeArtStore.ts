@@ -14,11 +14,12 @@
  */
 import {
   OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_MAX_ARTS, OFFICE_MAX_DESK_ARTS, OFFICE_MAX_MY_COLORS,
-  OFFICE_SAVED_ART, officeArtId, officeArtShape, officeBase64ToBytes, officeBytesToBase64, officeDeskArtId, officeDeskArtNumber, officeDeskFinePack,
+  OFFICE_SAVED_ART, officeArtFaces, officeArtId, officeArtShape, officeBase64ToBytes, officeBytesToBase64, officeDeskArtId, officeDeskArtNumber, officeDeskFinePack,
   officeDeskFineSmall, officeDeskFineUnpack,
 } from '../../../shared/officeArt.ts';
 import type { OfficeArtKind, OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar, OfficeSavedDeskArt } from '../../../shared/officeArt.ts';
 import { officeDeskFewColors } from './officeDeskPicture.ts';
+import { officePixelsBlank } from './officePixelEdit.ts';
 import { createOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import type { OfficePixelDoc } from './officePixelEditor.ts';
@@ -32,7 +33,27 @@ export interface OfficeArtPiece {
   /** 차지하는 칸(가로 × 세로). */
   tw: 1 | 2;
   th: 1 | 2;
+  /** 앞면. */
   pixels: OfficePixels;
+  /**
+   * 세워 두기만(v1.164.0): 옆면(그림의 오른쪽에서 본 모습 — 왼쪽에서는 뒤집어 보인다)과 뒷면. 세워 두기에는 늘 있고(앞면과 같은 크기),
+   * **비어 있으면 없는 면이다** — 파일과 서버에 적지 않고 무대에서는 그쪽에서도 앞면이 보인다(officeArtFacesShown).
+   */
+  side?: OfficePixels;
+  back?: OfficePixels;
+}
+
+/** 편집기에서 면을 가르는 장의 이름: 앞 A(예전 그대로) · 옆 S · 뒤 B. */
+export const OFFICE_ART_FACE_LAYERS = { front: 'A', side: 'S', back: 'B' } as const;
+
+/** 무대에 올릴 옆면 · 뒷면: 그린 것만(빈 면은 null — 그쪽에서도 앞면이 보인다). 바닥 그림은 둘 다 null. */
+export function officeArtFacesShown(piece: Pick<OfficeArtPiece, 'side' | 'back'>): { side: OfficePixels | null; back: OfficePixels | null } {
+  return { side: piece.side && !officePixelsBlank(piece.side) ? piece.side : null, back: piece.back && !officePixelsBlank(piece.back) ? piece.back : null };
+}
+
+/** 앞 · 옆 · 뒤가 모두 비었는가(아무것도 그리지 않은 그림). */
+export function officeArtPieceBlank(piece: Pick<OfficeArtPiece, 'pixels' | 'side' | 'back'>): boolean {
+  return officePixelsBlank(piece.pixels) && (!piece.side || officePixelsBlank(piece.side)) && (!piece.back || officePixelsBlank(piece.back));
 }
 
 /** 책상 위에 올리는 내가 만든 소품 한 장. 내 책상의 소품이 id 를 종류 이름으로 쓴다(domain/officeDeskTop.ts). */
@@ -73,8 +94,16 @@ export function officeArtLibraryFromSaved(saved: OfficeSavedArt): OfficeArtLibra
   }
   const arts: OfficeArtPiece[] = [];
   for (const item of saved.arts) {
-    const shape = officeArtShape(item.id), data = shape ? officeBase64ToBytes(item.data, shape.w * shape.h * 4) : null;
-    if (shape && data) arts.push({ id: item.id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: { w: shape.w, h: shape.h, data } });
+    const shape = officeArtShape(item.id), bytes = shape ? shape.w * shape.h * 4 : 0, data = shape ? officeBase64ToBytes(item.data, bytes) : null;
+    if (!shape || !data) continue;
+    const piece: OfficeArtPiece = { id: item.id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: { w: shape.w, h: shape.h, data } };
+    // 세워 두기는 옆면 · 뒷면 판을 늘 둔다: 적힌 것이 없거나 풀리지 않으면 빈 판(없는 면)이다.
+    if (shape.kind === 'stand') {
+      const faces = officeArtFaces(item), board = (text: string | undefined) => ({ w: shape.w, h: shape.h, data: officeBase64ToBytes(text, bytes) ?? new Uint8ClampedArray(bytes) });
+      piece.side = board(faces.side);
+      piece.back = board(faces.back);
+    }
+    arts.push(piece);
   }
   const library: OfficeArtLibrary = { avatar, arts, colors: [...saved.colors] };
   if (saved.gas) library.gas = saved.gas;
@@ -119,7 +148,11 @@ export function officeArtLibraryToSaved(library: OfficeArtLibrary): OfficeSavedA
   }
   return {
     version: OFFICE_SAVED_ART.version, avatar,
-    arts: library.arts.map((piece) => ({ id: piece.id, data: officeBytesToBase64(piece.pixels.data) })),
+    // 옆면 · 뒷면은 그린 것만 적는다(다 지운 면은 칸을 뺀다 — 없는 면이다). 칸의 차례는 id · data · side · back.
+    arts: library.arts.map((piece) => {
+      const { side, back } = officeArtFacesShown(piece);
+      return { id: piece.id, data: officeBytesToBase64(piece.pixels.data), ...(side ? { side: officeBytesToBase64(side.data) } : {}), ...(back ? { back: officeBytesToBase64(back.data) } : {}) };
+    }),
     colors: [...library.colors],
     ...(library.gas ? { gas: library.gas } : {}),
     // 없어도 되는 칸: 직접 그린 소품이 하나도 없으면 두지 않는다(예전 파일을 다시 쓴 글이 글자 하나 다르지 않게).
@@ -173,14 +206,20 @@ function repaint(into: OfficePixels, from: OfficePixels): boolean {
   return true;
 }
 
-/** 받은 그림들로 바꾼 목록과, 점이 달라지거나 새로 온 id, 사라진 id. 같은 id 의 그림판은 쥐고 있던 것을 그대로 쓴다(크기가 달라졌으면 받은 것으로 바꾼다). */
-function mergePieces<T extends { id: string; pixels: OfficePixels }>(held: readonly T[], received: readonly T[]): { pieces: readonly T[]; changed: string[]; gone: string[] } {
+/**
+ * 받은 그림들로 바꾼 목록과, 점이 달라지거나 새로 온 id, 사라진 id. 같은 id 의 그림판은 쥐고 있던 것을 그대로 쓴다(크기가 달라졌으면 받은 것으로 바꾼다).
+ * 세운 그림의 옆면 · 뒷면 판도 같다(같은 id 면 둘 다 있거나 둘 다 없다 — 종류가 id 에 적혀 있다).
+ */
+function mergePieces<T extends { id: string; pixels: OfficePixels; side?: OfficePixels; back?: OfficePixels }>(held: readonly T[], received: readonly T[]): { pieces: readonly T[]; changed: string[]; gone: string[] } {
   const before = new Map(held.map((piece) => [piece.id, piece])), changed: string[] = [], seen = new Set<string>();
   const pieces = received.map((piece) => {
     const old = before.get(piece.id);
     seen.add(piece.id);
-    if (!old || old.pixels.w !== piece.pixels.w || old.pixels.h !== piece.pixels.h) { changed.push(piece.id); return piece; }
-    if (repaint(old.pixels, piece.pixels)) changed.push(piece.id);
+    if (!old || old.pixels.w !== piece.pixels.w || old.pixels.h !== piece.pixels.h || !old.side !== !piece.side || !old.back !== !piece.back) { changed.push(piece.id); return piece; }
+    let moved = repaint(old.pixels, piece.pixels);
+    if (old.side && piece.side && repaint(old.side, piece.side)) moved = true;
+    if (old.back && piece.back && repaint(old.back, piece.back)) moved = true;
+    if (moved) changed.push(piece.id);
     return old;
   });
   const gone = held.filter((piece) => !seen.has(piece.id)).map((piece) => piece.id);
@@ -239,10 +278,11 @@ export class OfficeArtStore {
     return { kind: 'char', layers: this.state.avatar, cur: pose };
   }
 
-  /** 편집기에 넘길 직접 그린 그림. 없는 id 면 null. */
+  /** 편집기에 넘길 직접 그린 그림. 세워 두기는 앞 · 옆 · 뒤 세 장(OFFICE_ART_FACE_LAYERS), 바닥에 깔기는 한 장. 없는 id 면 null. */
   artDoc(id: string): OfficePixelDoc | null {
-    const piece = this.piece(id);
-    return piece ? { kind: 'art', layers: { A: piece.pixels }, cur: 'A' } : null;
+    const piece = this.piece(id), { front, side, back } = OFFICE_ART_FACE_LAYERS;
+    if (!piece) return null;
+    return { kind: 'art', layers: piece.side && piece.back ? { [front]: piece.pixels, [side]: piece.side, [back]: piece.back } : { [front]: piece.pixels }, cur: front };
   }
 
   /** 편집기가 내 캐릭터의 점을 바꿨다. save 면 한 획이 끝난 것이다. */
@@ -265,6 +305,7 @@ export class OfficeArtStore {
     const id = officeArtId(kind, tw, th, n), shape = id ? officeArtShape(id) : null;
     if (!id || !shape) return null;
     const piece: OfficeArtPiece = { id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: createOfficePixels(shape.w, shape.h) };
+    if (shape.kind === 'stand') { piece.side = createOfficePixels(shape.w, shape.h); piece.back = createOfficePixels(shape.w, shape.h); }
     this.put({ ...this.state, arts: [...arts, piece], rev: this.state.rev + 1 }, { type: 'art', id }, true);
     return piece;
   }

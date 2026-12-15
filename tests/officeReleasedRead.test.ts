@@ -259,3 +259,30 @@ test('released versions read a desk drawing with a sharp picture: 1.157.0 loses 
     assert.deepEqual(read, expected, `v${version}`);
   }
 });
+
+// 1.164.0: the side and the back of a standing drawing — `side` · `back` beside `data` in an `arts` entry (only for `art-s…`).
+test('released versions read a standing drawing with its side and back: every one of them drops only those two and keeps the front, the floor drawings and the rest', () => {
+  const stand = 32 * 32 * 4, wide = 64 * 64 * 4, dots = (bytes: number, value: number) => Buffer.alloc(bytes, value).toString('base64');
+  const base = { version: 1, avatar: null, colors: ['#7a70d8'], gas: '#9bbf4a' };
+  const plainArts = [
+    { id: 'art-s11-1', data: dots(stand, 0x11) },
+    { id: 'art-s22-2', data: dots(wide, 0x22) },
+    { id: 'art-f11-3', data: dots(stand, 0x33) },
+  ];
+  const faced = [
+    { ...plainArts[0], side: dots(stand, 0x44), back: dots(stand, 0x55) },
+    { ...plainArts[1], back: dots(wide, 0x66) },
+    plainArts[2],
+  ];
+  const saved = parseOfficeSavedArt({ ...base, arts: faced, deskArts: [{ id: 'drawn-1', data: dots(16 * 16 * 4, 0x77) }] });
+  assert.ok(saved);
+  assert.deepEqual(saved.arts, faced, 'this version keeps both faces, in the order id · data · side · back');
+  const plain = parseOfficeSavedArt({ ...base, arts: plainArts, deskArts: [{ id: 'drawn-1', data: dots(16 * 16 * 4, 0x77) }] });
+  for (const { version, read, before1157 } of assertReleasedReadArtByVersion(saved, 'a standing drawing with its side and back')) {
+    assert.deepEqual(read, before1157 ? parseOfficeSavedArt({ ...base, arts: plainArts }) : plain, `v${version}: only the side and the back are lost`);
+  }
+  // the most this version writes: sixty standing drawings of two cells by two with both faces — still a file every one of them reads
+  const full = parseOfficeSavedArt({ ...base, arts: Array.from({ length: 60 }, (_, n) => ({ id: `art-s22-${n + 1}`, data: dots(wide, n), side: dots(wide, n + 1), back: dots(wide, n + 2) })) });
+  assert.ok(full && full.arts.every((piece) => piece.side && piece.back));
+  for (const read of assertReleasedReadArt(full, 'sixty standing drawings with both faces')) assert.equal((read as { arts: unknown[] }).arts.length, 60);
+});

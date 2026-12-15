@@ -77,7 +77,7 @@ import type { OfficeFacing, OfficeLayout, OfficeMyDeskItem, OfficeProp, OfficeSp
 import { officeKoreanDay } from '@/shared/officeLive';
 import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
 import type { OfficeLooseRow, OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
-import { officeDeskArtPixels } from '../domain/officeArtStore';
+import { officeArtFacesShown, officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import type { OfficePlaceShape } from '../domain/officeDeco';
@@ -686,7 +686,8 @@ export class OfficeStage {
     this.startPlay();
     // 직접 그린 그림을 가구보다 먼저 올린다(그 그림으로 놓은 가구가 처음부터 그려지게).
     const drawn = this.art.getState();
-    for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels);
+    // 세운 그림은 그린 옆면 · 뒷면도 함께(빈 면은 넘기지 않는다 — 그쪽에서도 앞면이 보인다).
+    for (const piece of drawn.arts) this.scene.setArt(piece.id, piece.pixels, officeArtFacesShown(piece));
     // 책상 위의 직접 그린 소품도 먼저 올린다(내 책상에 올려 둔 것이 처음부터 그려지게).
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
@@ -1717,7 +1718,7 @@ export class OfficeStage {
       if (this.me) scene.setPersonArt(this.me, this.art.getState().avatar);
     } else if (change.type === 'art') {
       const piece = this.art.piece(change.id);
-      if (piece) scene.setArt(piece.id, piece.pixels);
+      if (piece) scene.setArt(piece.id, piece.pixels, officeArtFacesShown(piece));
     } else if (change.type === 'gas') {
       // 방구 색: 다음에 뀔 때부터 그 색이다. 다시 그릴 것이 없다.
       return;

@@ -99,6 +99,8 @@
 .office-px-tool { display:flex; flex-direction:column; align-items:center; gap:2px; min-width:0; padding:5px 2px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.3; white-space:nowrap; cursor:pointer; }
 .office-px-poses .office-px-tool { flex-direction:row; justify-content:center; }
+/* 세운 그림의 면(앞 · 옆 · 뒤): 포즈 단추와 같은 모양, 세 칸. */
+.office-px-poses--faces { grid-template-columns:repeat(3, minmax(0, 1fr)); }
 .office-px-tool[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
 /* 빈 방향의 표시: 포즈 이름 옆의 작은 빈 네모(점선). 무슨 뜻인지는 그림판 아래의 알림 줄(.office-px-say)이 알린다. */
 .office-px-empty { flex:none; width:7px; height:7px; margin-left:5px; border:1px dashed rgb(var(--color-text-secondary)); }

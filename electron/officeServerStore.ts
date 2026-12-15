@@ -11,7 +11,10 @@
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
 import { supabase } from './supabase';
-import { OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtShape, parseOfficeDeskArts } from '../src/shared/officeArt';
+import {
+  OFFICE_ART_FACES, OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtFaces, officeArtShape,
+  parseOfficeDeskArts,
+} from '../src/shared/officeArt';
 import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
 import {
@@ -254,9 +257,11 @@ function sceneArgs(save: unknown): Record<string, unknown> | string {
   if (problem) return problem;
   if (!Array.isArray(arts) || arts.length > OFFICE_MAX_ARTS || !arts.every(isArtPiece)) return OFFICE_SERVER_SAYS.art;
   if (!Array.isArray(drop) || !drop.every((id) => officeArtShape(id) !== null)) return OFFICE_SERVER_SAYS.art;
+  // 세운 그림의 옆면 · 뒷면(v1.164.0)은 있을 때만 그림 원소에 더한다. 그 칸을 모르는 서버 함수는 id · data 만 읽고 나머지 칸을 보지 않는다
+  // (2026-12-14-office-together.sql 의 office_session_scene_save — 그래서 보내도 거절되지 않는다).
   return {
     p_expected_version: expected, p_request_id: requestId, p_unanswered: unanswered, p_format: format, p_layout: layout,
-    p_arts: arts.map(({ id, data }) => ({ id, data })), p_drop: drop,
+    p_arts: arts.map((piece) => ({ id: piece.id, data: piece.data, ...officeArtFaces(piece) })), p_drop: drop,
   };
 }
 
@@ -302,7 +307,13 @@ function isCountPair(value: unknown): value is [number, number] {
 function isUuid(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 }
-function isArtPiece(value: unknown): value is { id: string; data: string } {
+/**
+ * 그림 한 장. 옆면 · 뒷면 칸(side · back)이 있으면 세운 그림이고 앞면과 같은 길이여야 한다 — 틀린 칸을 말없이 빼고 보내면 이 PC 와 서버의
+ * 그림이 말없이 달라진다(책상의 또렷한 그림과 같은 생각).
+ */
+function isArtPiece(value: unknown): value is { id: string; data: string; side?: string; back?: string } {
   const shape = isRecord(value) ? officeArtShape(value.id) : null;
-  return shape !== null && isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4);
+  if (shape === null || !isOfficeBase64Of((value as { data?: unknown }).data, shape.w * shape.h * 4)) return false;
+  const faces = officeArtFaces(value) as Record<string, string | undefined>;
+  return OFFICE_ART_FACES.every((face) => (value as Record<string, unknown>)[face] === undefined || faces[face] !== undefined);
 }

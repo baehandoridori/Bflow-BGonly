@@ -82,6 +82,7 @@ import { OFFICE_FINE_LAYER, OFFICE_OVER_LAYER, createOfficeFineView } from './of
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { buildOfficeSpot } from './officeSpotMesh.ts';
 import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
+import type { OfficeArtFacesGiven } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
@@ -453,6 +454,10 @@ export class OfficeScene {
     }
     this.layShadows(this.actors);
     this.layShadows(this.ghost);
+    // 세운 그림의 옆면 · 뒷면(v1.164.0): 방향이 바뀔 때만 보일 면의 재질을 바꿔 끼운다(그린 면이 없는 그림은 그대로다).
+    this.kit.setTurn(turn);
+    this.kit.relayArt(this.propActors);
+    this.kit.relayArt(this.ghost);
     for (const one of this.loose.values()) this.placeLoose(one, one.at);
     return true;
   }
@@ -1312,10 +1317,13 @@ export class OfficeScene {
 
   /**
    * 직접 그린 그림을 받는다(처음이거나, 편집기로 고쳤거나). 그 그림으로 놓아 둔 가구가 함께 바뀐다. 크기가 규격과 다르면 받지 않는다.
-   * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다.
+   * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다. faces 는 세운 그림의 그린 옆면 · 뒷면이다(주지 않으면 앞면만 — 예전 그대로).
    */
-  setArt(id: string, pixels: OfficePixels): boolean {
-    if (this.disposed || !this.kit.setArt(id, pixels)) return false;
+  setArt(id: string, pixels: OfficePixels, faces?: OfficeArtFacesGiven): boolean {
+    const had = this.kit.artFaceSet(id);
+    if (this.disposed || !this.kit.setArt(id, pixels, faces)) return false;
+    // 세운 그림에 옆면 · 뒷면이 생기거나 없어졌으면 놓아 둔 것(과 미리 보기)이 그릴 면을 다시 고른다. 점만 바뀌었으면 텍스처가 그대로 따라온다.
+    if (this.kit.artFaceSet(id) !== had) { this.kit.relayArt(this.propActors, id); this.kit.relayArt(this.ghost, id); }
     // 바닥 그림은 방의 무늬로도 쓰인다: 그 그림을 이어 깐 방의 바닥을 다시 그린다.
     if (isOfficeFloorArtId(id)) {
       this.floorArts.set(id, pixels);

@@ -11,7 +11,7 @@
  * 받은 적 없는 그림으로 놓은 가구는 건너뛴다.
  */
 import { BoxGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
-import type { BufferGeometry, DataTexture, Material, ShaderMaterial } from 'three';
+import type { BufferGeometry, DataTexture, Material, Object3D, ShaderMaterial } from 'three';
 import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
@@ -22,8 +22,9 @@ import {
   officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
   officeTreePixels, officeWaterPixels,
 } from '../domain/officeFurnitureArt.ts';
+import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
-import { officeShade } from '../domain/officePixels.ts';
+import { mirrorOfficePixels, officeShade } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
 import {
   OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, officeInkTexture, writeOfficeFineTexture,
@@ -38,6 +39,21 @@ const INK_DEEP = 4;
 
 /** 면 하나를 칠하는 것: 색('#rrggbb') 또는 이름 붙은 도트 그림. */
 export type OfficeFace = string | { key: string; paint: () => OfficePixels };
+
+/**
+ * 세운 그림의 옆면 · 뒷면(v1.164.0 — 그린 것만, 크기는 앞면과 같다). 없거나 null 이면 그쪽에서도 앞면이 보인다.
+ * side 는 그림의 오른쪽에서 본 모습이다(왼쪽에서는 좌우를 뒤집어 그린다 — domain/officeArtFace.ts).
+ */
+export interface OfficeArtFacesGiven { side?: OfficePixels | null; back?: OfficePixels | null }
+
+/** 무대에 지은 세운 그림이 몸에 적어 두는 것(보는 방향이 바뀌면 이것으로 면을 다시 고른다). */
+export const OFFICE_ART_MESH = 'officeArt';
+export interface OfficeArtMeshNote { id: string; rot: number }
+
+/** 세운 그림의 한 면: 텍스처와 그것을 그리는 재질. */
+interface ArtFace { texture: DataTexture; material: ShaderMaterial }
+/** 직접 그린 그림 한 장의 무대 쪽 몫. */
+interface ArtHeld { shape: OfficeArtShape; texture: DataTexture; material: Material; side: ArtFace | null; flip: ArtFace | null; back: ArtFace | null }
 
 export interface OfficeFurnitureKitParts {
   /** 새로 만든 것을 장면에 맡긴다(장면이 사라질 때 치운다). */
@@ -60,8 +76,13 @@ export class OfficeFurnitureKit {
   private readonly boxes = new Map<string, BoxGeometry>();
   private readonly planes = new Map<string, PlaneGeometry>();
   private readonly sprites = new Map<string, { material: ShaderMaterial; texture: DataTexture }>();
-  /** 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판). */
-  private readonly arts = new Map<string, { shape: OfficeArtShape; texture: DataTexture; material: Material }>();
+  /**
+   * 직접 그린 그림: id → 텍스처와 재질(세워 두기는 스프라이트, 바닥에 깔기는 빈 점을 도려낸 판).
+   * 세워 두기는 그린 옆면(그대로 · 뒤집은 것)과 뒷면도 쥔다 — 그리지 않은 면은 null 이고 재질도 만들지 않는다(앞면만 있는 그림은 예전과 같다).
+   */
+  private readonly arts = new Map<string, ArtHeld>();
+  /** 세운 그림의 면을 고를 때 쓰는 보는 방향(OfficeTurn). 장면이 방향을 바꿀 때 함께 바꾼다(setTurn). */
+  private turn = 0;
   /** 책상 위의 직접 그린 소품: 열쇠(내 것은 `drawn-번호`, 남의 것은 `사람 id/drawn-번호` — officeDeskArtKey) → 텍스처와 재질(늘 화면을 보는 작은 그림). */
   private readonly deskArts = new Map<string, { size: number; texture: DataTexture; material: ShaderMaterial }>();
   /** 미리 그려 둔 책상 소품: 종류 → 상자들을 모은 형상 하나와 그 재질 · 그림(officeDeskModel). 같은 종류는 나눠 쓴다. */
@@ -139,34 +160,90 @@ export class OfficeFurnitureKit {
    * 직접 그린 그림을 받는다. 처음이면 텍스처와 재질을 만들고, 이미 있으면 그 텍스처에 다시 담는다(놓아 둔 것이 함께 바뀐다).
    * 크기가 id 에 적힌 규격과 정확히 같을 때만 받는다.
    */
-  setArt(id: string, pixels: OfficePixels): boolean {
+  /**
+   * faces: 세운 그림의 옆면 · 뒷면(v1.164.0). 주지 않으면 앞면만 있는 그림이다(예전 그대로). 크기가 앞면과 다른 면은 없는 것으로 본다.
+   * 그린 면이 생기거나 없어지면 놓아 둔 것의 재질을 다시 골라야 한다 — 장면이 artFaceSet 을 견주어 relayArt 를 부른다.
+   */
+  setArt(id: string, pixels: OfficePixels, faces?: OfficeArtFacesGiven): boolean {
     const shape = officeArtShape(id);
     if (!shape || pixels.w !== shape.w || pixels.h !== shape.h) return false;
-    const held = this.arts.get(id);
-    if (held) return writeOfficePixelTexture(held.texture, pixels);
-    const texture = this.parts.own(officePixelTexture(pixels));
-    const material = this.parts.own(shape.kind === 'stand'
-      ? officeSpriteMaterial(texture, shape.tw, shape.th)
-      : new MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
-    this.arts.set(id, { shape, texture, material });
+    let held = this.arts.get(id);
+    if (held) { if (!writeOfficePixelTexture(held.texture, pixels)) return false; } else {
+      const texture = this.parts.own(officePixelTexture(pixels));
+      const material = this.parts.own(shape.kind === 'stand'
+        ? officeSpriteMaterial(texture, shape.tw, shape.th)
+        : new MeshBasicMaterial({ map: texture, alphaTest: 0.5 }));
+      held = { shape, texture, material, side: null, flip: null, back: null };
+      this.arts.set(id, held);
+    }
+    if (shape.kind !== 'stand') return true;
+    const fits = (face: OfficePixels | null | undefined): OfficePixels | null => (face && face.w === shape.w && face.h === shape.h ? face : null);
+    const side = fits(faces?.side), back = fits(faces?.back);
+    held.side = this.artFace(held.side, side, shape);
+    held.flip = this.artFace(held.flip, side && mirrorOfficePixels(side), shape);
+    held.back = this.artFace(held.back, back, shape);
     return true;
   }
 
-  /** 지운 그림의 텍스처와 재질을 치운다. 그 그림으로 놓은 가구는 부르는 쪽이 먼저 치운다. */
+  /** 세운 그림의 한 면을 받은 점으로: 없던 면이면 만들고, 있던 면이면 그 텍스처에 다시 담고, 점이 없으면 치운다. */
+  private artFace(held: ArtFace | null, pixels: OfficePixels | null, shape: OfficeArtShape): ArtFace | null {
+    if (!pixels) { if (held) { this.parts.release(held.material); this.parts.release(held.texture); } return null; }
+    if (held && writeOfficePixelTexture(held.texture, pixels)) return held;
+    if (held) { this.parts.release(held.material); this.parts.release(held.texture); }
+    const texture = this.parts.own(officePixelTexture(pixels));
+    return { texture, material: this.parts.own(officeSpriteMaterial(texture, shape.tw, shape.th)) };
+  }
+
+  /** 그 그림의 그린 면(장면이 받기 전후를 견준다): '' 앞면만 · 's' 옆 · 'b' 뒤 · 'sb' 둘 다. 없는 그림도 ''. */
+  artFaceSet(id: string): string {
+    const held = this.arts.get(id);
+    return held ? `${held.side ? 's' : ''}${held.back ? 'b' : ''}` : '';
+  }
+
+  /** 세운 그림의 면을 고를 보는 방향을 바꾼다. 이미 지은 것은 장면이 relayArt 로 다시 고른다. */
+  setTurn(turn: number): void {
+    this.turn = turn;
+  }
+
+  /** 지금 보는 방향에서 그 그림(놓인 방향 rot)을 그릴 재질. 바닥 그림이나 앞면만 있는 그림은 늘 앞면의 재질이다. */
+  private artMaterial(held: ArtHeld, rot: number): Material {
+    if (held.shape.kind !== 'stand' || (!held.side && !held.back)) return held.material;
+    const face = officeArtFaceFor(this.turn, rot, { side: !!held.side, back: !!held.back });
+    return (face === 'side' ? held.side : face === 'sideFlip' ? held.flip : face === 'back' ? held.back : null)?.material ?? held.material;
+  }
+
+  /**
+   * root 아래에 지은 세운 그림의 재질을 지금 방향 · 지금 면에 맞게 다시 고른다(id 를 주면 그 그림만). 보는 방향이 바뀌었을 때와
+   * 그린 면이 생기거나 없어졌을 때만 부른다 — 텍스처를 새로 만들지 않고 재질만 바꿔 끼운다.
+   */
+  relayArt(root: Object3D, id?: string): void {
+    root.traverse((child) => {
+      const note = child.userData[OFFICE_ART_MESH] as OfficeArtMeshNote | undefined;
+      if (!note || (id !== undefined && note.id !== id)) return;
+      const held = this.arts.get(note.id);
+      if (held) (child as Mesh).material = this.artMaterial(held, note.rot);
+    });
+  }
+
+  /** 지운 그림의 텍스처와 재질을 치운다(옆면 · 뒷면까지). 그 그림으로 놓은 가구는 부르는 쪽이 먼저 치운다. */
   dropArt(id: string): void {
     const held = this.arts.get(id);
     if (!held) return;
     this.arts.delete(id);
     this.parts.release(held.material);
     this.parts.release(held.texture);
+    for (const face of [held.side, held.flip, held.back]) if (face) { this.parts.release(face.material); this.parts.release(face.texture); }
   }
 
   hasArt(id: string): boolean {
     return this.arts.has(id);
   }
 
-  /** 직접 그린 그림을 가구처럼 짓는다: 세워 두기는 그림과 발밑 그림자, 바닥에 깔기는 납작한 판. 받은 적 없는 그림이면 false. */
-  art(parent: Group, id: string, lift: number): boolean {
+  /**
+   * 직접 그린 그림을 가구처럼 짓는다: 세워 두기는 그림과 발밑 그림자, 바닥에 깔기는 납작한 판. 받은 적 없는 그림이면 false.
+   * rot 은 그 가구가 놓인 방향이다 — 세워 두기는 이것과 보는 방향을 견주어 앞 · 옆 · 뒤 가운데 보일 면을 고른다(그린 면이 있을 때만).
+   */
+  art(parent: Group, id: string, lift: number, rot = 0): boolean {
     const held = this.arts.get(id);
     if (!held) return false;
     const { shape, material } = held;
@@ -175,8 +252,9 @@ export class OfficeFurnitureKit {
       blob.rotation.x = -Math.PI / 2;
       blob.scale.set(0.28 * shape.tw, 0.28 * shape.tw * 0.75, 1);
       blob.position.set(0, 0.02, 0);
-      const mesh = new Mesh(this.parts.spriteGeometry, material);
+      const mesh = new Mesh(this.parts.spriteGeometry, this.artMaterial(held, rot));
       mesh.frustumCulled = false;
+      mesh.userData[OFFICE_ART_MESH] = { id, rot } satisfies OfficeArtMeshNote;
       parent.add(blob, mesh);
       return true;
     }
@@ -603,7 +681,7 @@ export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 
   group.position.set(prop.x + size.w / 2, 0, prop.z + size.d / 2);
   if (!template.upright) group.rotation.y = prop.rot * Math.PI / 2;
   // 아주 어두운 색은 면이 갈리게 조금 올려 그린다(officeFurnitureInk). 저장된 색은 그대로다.
-  if (build) build<Group>(kit, group, officeFurnitureInk(officePropTint(prop)), lift, (key) => officePropOption(prop, key)); else kit.art(group, prop.kind, lift);
+  if (build) build<Group>(kit, group, officeFurnitureInk(officePropTint(prop)), lift, (key) => officePropOption(prop, key)); else kit.art(group, prop.kind, lift, prop.rot);
   parent.add(group);
   return group;
 }
