@@ -33,7 +33,9 @@
 --   together 면 배치 저장도 옆면 · 뒷면을 모르는 것으로 되돌아간다. 표의 칸과 값은 남는다).
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 이 글이 없는 서버에서 손님의 꾸미기 단추를 보이지 않고, 옆면 · 뒷면은 서버에 남지 않는다(모르는 칸이라 버린다).
 -- 확인: DEVLOG/verification/2026-12-18-office-guest-art-smoke.sql · 되돌리기: DEVLOG/verification/2026-12-18-office-guest-art-rollback.sql
--- 운영 적용: (아직)
+-- 운영 적용: 2026-12-15 에 20261215095741 로 적용(apply_migration 'office_guest_art'). 적용 전 예행(이 파일 + 확인 글, 전부 되돌림)과 적용 뒤 확인 글 모두
+--   'OFFICE GUEST ART SMOKE OK', 함수 다섯의 본문 지문(md5(prosrc))이 이 파일의 두 $$ 사이와 같고, 남은 것 없음 · 'idle in transaction' 0.
+--   예행에서 확인 글의 신호 세기가 운영 서버의 신호 내용에 붙는 'id' 를 몰라 한 번 실패했다(확인 글만 고침, 서버 글은 그대로).
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';
