@@ -47,12 +47,14 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   officeTitleSet?: (userId: string, title: OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, OfficeTitle>>>;
   // 낙서 · 쪽지 · 나가 있는 물건(v1.162.0). 칭호와 같다: 없으면 그 일만 못 한다.
   officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
+  /** 또렷한 판과 함께 건다(v1.163.0). 없는 실행 파일에서는 위의 것으로 data 만 건다(서버가 또렷한 판을 비운다). */
+  officeDoodleSaveFine?: (owner: string, expected: number, data: string, fine: string, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
   officeLooseSet?: (of: OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
 }
 /** 같이 있기의 다리 가운데 없어도 되는 것(뒤의 버전에서 더했다). */
-type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet';
+type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet';
 
 export interface OfficeOpening {
   bridge: OfficeBridge | null | undefined;
@@ -297,10 +299,14 @@ function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Om
 /** 맞추는 줄의 다리. screen 은 마지막 저장이 실패해 파일이 화면보다 옛것일 때 남길 화면의 값(아니면 null — 파일을 그대로 남긴다). */
 function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen: (what: Part) => OfficeSavedLayout | OfficeSavedArt | null): OfficeSceneBridge | null {
   if (!hasSync(bridge)) return null;
-  const { officeTitleSet, officeDoodleSave, officeStickyAdd, officeStickyRemove, officeLooseSet } = bridge;
+  const { officeTitleSet, officeDoodleSave, officeDoodleSaveFine, officeStickyAdd, officeStickyRemove, officeLooseSet } = bridge;
   return {
     ...(officeTitleSet ? { saveTitle: (userId, title) => officeTitleSet(userId, title, me) } : {}),
-    ...(officeDoodleSave ? { saveDoodle: (owner, expected, data) => officeDoodleSave(owner, expected, data, me) } : {}),
+    // 또렷한 판(fine)은 그 길이 있을 때만 싣는다 — 예전 실행 파일에는 그 길이 없다(그러면 서버에는 data 만 가고 또렷한 판은 비워진다).
+    ...(officeDoodleSave ? {
+      saveDoodle: (owner: string, expected: number, data: string | null, fine?: string | null) => (typeof fine === 'string' && data !== null && officeDoodleSaveFine
+        ? officeDoodleSaveFine(owner, expected, data, fine, me) : officeDoodleSave(owner, expected, data, me)),
+    } : {}),
     ...(officeStickyAdd ? { addSticky: (owner, id, text, color) => officeStickyAdd(owner, id, text, color, me) } : {}),
     ...(officeStickyRemove ? { removeSticky: (id) => officeStickyRemove(id, me) } : {}),
     ...(officeLooseSet ? { setLoose: (of, at) => officeLooseSet(of, at, me) } : {}),

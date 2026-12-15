@@ -224,7 +224,7 @@ export function officeDeskFineSmall(px: { w: number; h: number; data: ArrayLike<
 
 // ─── 모니터 낙서(v1.162.0) ───
 
-/** 남의 모니터에 그리는 낙서의 점 수(한솔: '64점의 두 배'). 글의 모양은 소품의 또렷한 그림과 같다: 색 표 255칸 + 점마다 1바이트. */
+/** 남의 모니터에 그리는 낙서의 점 수(한솔: '64점의 두 배'). 글의 모양은 소품의 또렷한 그림과 같다: 색 표 255칸 + 점마다 1바이트. v1.163.0 부터는 옛 앱이 읽을 판이다(아래의 또렷한 판을 줄인 것). */
 export const OFFICE_DOODLE_W = 128, OFFICE_DOODLE_H = 72;
 /** 그 글의 길이. (765 + 128×72) 바이트 = 13,308자, 채움 글자 없음. 서버도 이 수만 본다. */
 export const OFFICE_DOODLE_CHARS = 13_308;
@@ -240,6 +240,62 @@ export function officeDoodlePack(px: { w: number; h: number; data: ArrayLike<num
 export function officeDoodleUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
   const data = unpackIndexed(text, OFFICE_DOODLE_W, OFFICE_DOODLE_H);
   return data && { w: OFFICE_DOODLE_W, h: OFFICE_DOODLE_H, data };
+}
+
+// ─── 모니터 낙서의 또렷한 판(v1.163.0) ───
+//
+// 그리는 판은 256 × 144점이다(한솔: '낙서장도 지금 크기의 두 배'). 글의 모양은 같다(색 표 255칸 + 점마다 1바이트, 50,172자, 채움 글자 없음).
+// 서버와 파일에는 옛 앱(v1.162.0)이 읽는 128 × 72 의 `data` 를 그대로 두고 옆에 `fine` 을 함께 적는다(또렷한 소품 v1.161.0 과 같은 방식).
+// `data` 는 `fine` 을 줄인 것이다(officeDoodleSmall). 옛 앱이 그린 낙서(fine 없음)는 128 × 72 를 두 배로 키워 보인다(officeDoodleLarge).
+
+export const OFFICE_DOODLE_FINE_W = 256, OFFICE_DOODLE_FINE_H = 144;
+/** 또렷한 판의 글의 길이. (765 + 256×144) 바이트 = 37,629바이트 = 50,172자, 채움 글자 없음. 서버도 이 수만 본다. */
+export const OFFICE_DOODLE_FINE_CHARS = 50_172;
+
+export const isOfficeDoodleFine = (text: unknown): text is string => isOfficeBase64Of(text, indexedBytes(OFFICE_DOODLE_FINE_W, OFFICE_DOODLE_FINE_H));
+
+/** 또렷한 판의 점 자료 → 글. 크기가 다르거나 색이 255가지를 넘으면 null. */
+export function officeDoodleFinePack(px: { w: number; h: number; data: ArrayLike<number> }): string | null {
+  return px.w === OFFICE_DOODLE_FINE_W && px.h === OFFICE_DOODLE_FINE_H ? packIndexed(px.w, px.h, px.data) : null;
+}
+
+/** 또렷한 판의 글 → 점 자료(빈 점은 넷 다 0). 어긋나면 null. */
+export function officeDoodleFineUnpack(text: unknown): { w: number; h: number; data: Uint8ClampedArray } | null {
+  const data = unpackIndexed(text, OFFICE_DOODLE_FINE_W, OFFICE_DOODLE_FINE_H);
+  return data && { w: OFFICE_DOODLE_FINE_W, h: OFFICE_DOODLE_FINE_H, data };
+}
+
+/**
+ * 또렷한 판(256 × 144)을 옛 앱이 그릴 128 × 72 로 줄인다. 네 점마다 칠한 점이 절반(둘)은 되어야 칠하고(officeDeskFineSmall 과 같은 문턱),
+ * 색은 평균이 아니라 칠한 점들 가운데 가장 많은 색이다 — 새 색을 만들지 않아야 줄인 그림도 색 표 255칸에 든다(같은 수면 먼저 나온 색).
+ */
+export function officeDoodleSmall(px: { w: number; h: number; data: ArrayLike<number> }): { w: number; h: number; data: Uint8ClampedArray } {
+  const w = OFFICE_DOODLE_W, h = OFFICE_DOODLE_H, out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const seen: number[] = [], counts: number[] = [];
+    for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) {
+      const i = ((y * 2 + dy) * px.w + x * 2 + dx) * 4;
+      if (px.data[i + 3] < 128) continue;
+      const rgb = (px.data[i] << 16) | (px.data[i + 1] << 8) | px.data[i + 2], at = seen.indexOf(rgb);
+      if (at < 0) { seen.push(rgb); counts.push(1); } else counts[at]++;
+    }
+    if (counts.reduce((sum, n) => sum + n, 0) < 2) continue;
+    let best = 0;
+    for (let k = 1; k < seen.length; k++) if (counts[k] > counts[best]) best = k;
+    const o = (y * w + x) * 4;
+    out[o] = seen[best] >> 16; out[o + 1] = (seen[best] >> 8) & 255; out[o + 2] = seen[best] & 255; out[o + 3] = 255;
+  }
+  return { w, h, data: out };
+}
+
+/** 옛 판(128 × 72)을 또렷한 판(256 × 144)으로 키운다(점 하나가 네 점). 옛 앱이 그린 낙서를 새 판에서 보고 이어 그릴 때 쓴다. */
+export function officeDoodleLarge(px: { w: number; h: number; data: ArrayLike<number> }): { w: number; h: number; data: Uint8ClampedArray } {
+  const w = OFFICE_DOODLE_FINE_W, h = OFFICE_DOODLE_FINE_H, out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const from = ((y >> 1) * px.w + (x >> 1)) * 4, to = (y * w + x) * 4;
+    for (let k = 0; k < 4; k++) out[to + k] = px.data[from + k];
+  }
+  return { w, h, data: out };
 }
 
 /**

@@ -36,7 +36,8 @@ test("통로의 'o' 넷: 아는 칸만 읽고, 하나라도 어긋나면 버린�
 });
 
 test('낙서의 글: 128 × 72 가 13,308자로 오가고, 빈 점은 빈 점으로 남고, 색이 256가지면 받지 않는다 · 소품의 글은 그대로다', () => {
-  const px = officeDoodleBlank();
+  // 옛 판(v1.163.0 부터 앱 안의 낙서는 또렷한 판이고, 이 글은 옛 앱이 읽을 것이다 — tests/officeDoodleFine.test.ts).
+  const px = { w: OFFICE_DOODLE_W, h: OFFICE_DOODLE_H, data: new Uint8ClampedArray(OFFICE_DOODLE_W * OFFICE_DOODLE_H * 4) };
   for (let i = 0; i < 200; i++) px.data.set([i, 255 - i, 7, 255], (i * 41) * 4);
   const text = officeDoodlePack(px)!;
   assert.deepEqual([OFFICE_DOODLE_W, OFFICE_DOODLE_H, text.length, isOfficeDoodle(text)], [128, 72, OFFICE_DOODLE_CHARS, true]);

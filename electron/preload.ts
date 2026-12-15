@@ -561,6 +561,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeMeSave: (part: 'desk' | 'avatar', value: unknown, as: string) => ipcRenderer.invoke('office-me:save', part, value, as, canonicalSessionEpoch),
   officeTitleSet: (userId: string, title: unknown, as: string) => ipcRenderer.invoke('office-title:set', userId, title, as, canonicalSessionEpoch),
   officeDoodleSave: (owner: string, expected: number, data: string | null, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch),
+  // 같은 길에 또렷한 판(fine)을 epoch 뒤에 더 싣는다(v1.163.0). 위의 것은 그 칸이 없다.
+  officeDoodleSaveFine: (owner: string, expected: number, data: string, fine: string, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch, fine),
   officeStickyAdd: (owner: string, id: string, text: string, color: string, as: string) => ipcRenderer.invoke('office-sticky:add', owner, id, text, color, as, canonicalSessionEpoch),
   officeStickyRemove: (id: string, as: string) => ipcRenderer.invoke('office-sticky:remove', id, as, canonicalSessionEpoch),
   officeLooseSet: (of: unknown, at: unknown, as: string) => ipcRenderer.invoke('office-loose:set', of, at, as, canonicalSessionEpoch),

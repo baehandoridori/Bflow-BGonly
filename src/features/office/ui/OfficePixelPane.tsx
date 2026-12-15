@@ -53,11 +53,11 @@ export function OfficePixelThumb({ pixels, rev, scale, className }: { pixels: Of
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-function Board({ editor, backdrop, backOn, backStrength, max }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number } }) {
+function Board({ editor, backdrop, backOn, backStrength, max, least }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const boardRef = useRef<HTMLCanvasElement>(null), backRef = useRef<HTMLCanvasElement>(null);
   const { w, h, selection } = state;
-  const cell = Math.max(2, Math.floor(Math.min(max.w / Math.max(1, w), max.h / Math.max(1, h))));
+  const cell = Math.max(least, Math.floor(Math.min(max.w / Math.max(1, w), max.h / Math.max(1, h))));
   const shown = backOn && !!backdrop && backdrop.w === w && backdrop.h === h;
   useEffect(() => { paintOfficeCanvas(boardRef.current, editor.layer()); }, [editor, state.rev, state.cur, w, h]);
   useEffect(() => { paintOfficeCanvas(backRef.current, shown ? backdrop : null); }, [backdrop, shown, w, h]);
@@ -206,9 +206,11 @@ export interface OfficePixelPaneProps {
   boardMax?: { w: number; h: number };
   /** 또렷한 소품의 64점 판이다(ui/OfficeMyDeskPanel.tsx): 그림판이 더 크고 붓 굵기가 1·2·4·8이다. 주지 않으면 예전 그대로다. */
   fine?: boolean;
+  /** 점 하나의 가장 작은 크기(화면 점). 주지 않으면 2(예전 그대로). 모니터 낙서(256점 폭)는 작은 창에서 1까지 준다. */
+  minCell?: number;
 }
 
-export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2 }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
@@ -252,7 +254,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, above, hint = ''
       {above}
       {/* 색 견본은 그림판 바로 옆에 세로로 둔다: 그리는 동안 패널을 내리지 않고 색을 바꾼다. */}
       <div className="office-px-stage">
-        <Board editor={editor} backdrop={backdrop} backOn={backOn} backStrength={backStrength} max={boardMax} />
+        <Board editor={editor} backdrop={backdrop} backOn={backOn} backStrength={backStrength} max={boardMax} least={minCell} />
         <Palette label="기본 색" colors={OFFICE_BASE_COLORS} value={state.color} onPick={(hex) => editor.setColor(hex)} />
         {mine.length > 0 && <Palette label="내 색" colors={mine} value={state.color} onPick={(hex) => editor.setColor(hex)} />}
       </div>

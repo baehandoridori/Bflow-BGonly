@@ -12,7 +12,7 @@ import type { OfficeSceneBridge, OfficeSceneCopy } from '../src/features/office/
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { OfficeThings } from '../src/features/office/domain/officeThings.ts';
 import { createOfficeTogetherBridge, createOfficeTogetherPreview } from '../src/mocks/officeTogetherPreview.ts';
-import { OFFICE_DOODLE_CHARS, officeDoodlePack } from '../src/shared/officeArt.ts';
+import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeDoodlePack, officeDoodleSmall } from '../src/shared/officeArt.ts';
 import type { OfficeThingKey } from '../src/shared/officeDeed.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import { readOfficeSync } from '../src/shared/officeTogether.ts';
@@ -23,13 +23,16 @@ import { WorldClock } from './helpers/officeTogetherWorld.ts';
 const OWNER = '1', ME = '2', MATE = '3';
 const value = <T>(answer: OfficeAnswer<T>): T => { assert.equal(answer.ok, true, JSON.stringify(answer)); return (answer as { value: T }).value; };
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((done) => setImmediate(done)); };
-/** 점 하나하나에 색을 준 낙서. */
+/**
+ * 점 하나하나에 색을 준 낙서. 자리는 옛 판(128 × 72)의 칸이고, 앱 안의 또렷한 판(256 × 144)에서는 2 × 2 점이다 — 옛 앱이 보낸 것(data 만)을
+ * 받아도, 새 앱이 보낸 것(fine)을 받아도 같은 그림이다. 또렷한 판에만 있는 점은 tests/officeDoodleFine.test.ts 가 본다.
+ */
 const dots = (...at: [x: number, y: number, rgb: number][]): OfficePixels => {
   const px = officeDoodleBlank();
-  for (const [x, y, rgb] of at) px.data.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255], (y * px.w + x) * 4);
+  for (const [x, y, rgb] of at) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) px.data.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, 255], ((y * 2 + dy) * px.w + x * 2 + dx) * 4);
   return px;
 };
-const inkAt = (px: OfficePixels | null | undefined, x: number, y: number): number | null => { const i = (y * 128 + x) * 4; return px && px.data[i + 3] === 255 ? (px.data[i] << 16) | (px.data[i + 1] << 8) | px.data[i + 2] : null; };
+const inkAt = (px: OfficePixels | null | undefined, x: number, y: number): number | null => { const i = (y * 2 * (px?.w ?? 0) + x * 2) * 4; return px && px.data[i + 3] === 255 ? (px.data[i] << 16) | (px.data[i + 1] << 8) | px.data[i + 2] : null; };
 const RED = 0xd94f4f, BLUE = 0x4f6fd9, INK = 0x222222;
 
 /** 가짜 서버 하나와 그것을 쓰는 사람들. */
@@ -62,7 +65,8 @@ async function world() {
         return { ok: true, value: got };
       },
       saveScene: async () => { throw new Error('손님은 배치를 보내지 않는다'); }, saveMe: async () => ({ ok: true, value: { version: 1 } }),
-      saveDoodle: (who, expected, data) => api.officeDoodleSave!(who, expected, data, ME), addSticky: (who, id, text, color) => api.officeStickyAdd!(who, id, text, color, ME),
+      // 새 앱의 다리(officeOpening.ts 의 syncBridge 와 같다): 또렷한 판이 있으면 함께 건다.
+      saveDoodle: (who, expected, data, fine) => (typeof fine === 'string' && data !== null ? api.officeDoodleSaveFine!(who, expected, data, fine, ME) : api.officeDoodleSave!(who, expected, data, ME)), addSticky: (who, id, text, color) => api.officeStickyAdd!(who, id, text, color, ME),
       removeSticky: (id) => api.officeStickyRemove!(id, ME), setLoose: (of, at) => api.officeLooseSet!(of, at, ME),
       readFile: async () => null, writeFile: async (file) => { assert.deepEqual(Object.keys(file).sort(), ['arts', 'avatar', 'desk', 'local', 'pending', 'scene', 'version'], '맞춤 표에는 아무것도 더 적지 않는다'); }, keepOther: async () => true, localSavedAt: async () => null,
       ...more.bridge,
@@ -79,7 +83,8 @@ async function world() {
   };
   return { clock, owner, mate, open };
 }
-const doodle = (px: OfficePixels) => officeDoodlePack(px)!;
+/** 옛 앱(v1.162.0)이 보내는 글: 옛 판만. */
+const doodle = (px: OfficePixels) => officeDoodlePack(officeDoodleSmall(px))!;
 const base = (one: { version: number; pixels: OfficePixels | null } | undefined) => ({ version: one?.version ?? 0, pixels: one?.pixels ?? null });
 
 test('받기: 처음에는 전부, 그다음은 번호와 표식이 달라진 것만 · 같은 답이면 상태가 같은 객체다', async () => {
@@ -184,7 +189,7 @@ test('그리기: 바로 걸리고 방금 보낸 것을 또 받지 않는다 · �
 test('그리기: 색이 많은 그림도 걸린다 · 두 번 잇달아 부딪히면 서버의 글이다', async () => {
   const at = await world();
   let saves = 0;
-  const me = at.open({ bridge: { saveDoodle: async (_who, _expected, data) => { saves++; assert.equal(data!.length, OFFICE_DOODLE_CHARS); return { ok: false, why: 'conflict', message: '그사이 다른 사람이 먼저 그렸어요.' }; } } });
+  const me = at.open({ bridge: { saveDoodle: async (_who, _expected, data, fine) => { saves++; assert.deepEqual([data!.length, fine!.length], [OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS]); return { ok: false, why: 'conflict', message: '그사이 다른 사람이 먼저 그렸어요.' }; } } });
   await me.sync.start();
   const many = dots(...Array.from({ length: 100 }, (_, n): [number, number, number] => [n, 7, (n * 2) << 16 | 0x30 << 8 | (255 - n)]));
   assert.deepEqual(await me.sync.drawDoodle(MATE, many, { version: 0, pixels: null }), { failed: '그사이 다른 사람이 먼저 그렸어요.', over: null });

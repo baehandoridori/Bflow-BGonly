@@ -354,7 +354,8 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-me:save', async (_event, part, value, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.meSave(me, part, value), asIs));
   ipc.handle('office-title:set', async (_event, userId, title, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.titleSet(me, userId, title), asIs));
   // 남의 책상에 하는 일 넷: 누구의 것인지(owner)는 화면이 말하고, 해도 되는지는 서버가 정한다.
-  ipc.handle('office-doodle:save', async (_event, owner, expected, data, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.doodleSave(me, owner, expected, data), asIs));
+  // fine(또렷한 판, v1.163.0)은 epoch 뒤에 온다 — 예전 화면은 싣지 않는다(그러면 data 만 건다).
+  ipc.handle('office-doodle:save', async (_event, owner, expected, data, as, epoch, fine) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.doodleSave(me, owner, expected, data, fine), asIs));
   ipc.handle('office-sticky:add', async (_event, owner, id, text, color, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyAdd(me, owner, id, text, color), asIs));
   ipc.handle('office-sticky:remove', async (_event, id, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.stickyRemove(me, id), asIs));
   ipc.handle('office-loose:set', async (_event, of, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.looseSet(me, of, at), asIs));

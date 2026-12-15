@@ -10,7 +10,9 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { OFFICE_OWNER_USER_ID, readOfficeAccess, readOfficeChatLine, readOfficeChatPage, readOfficeSceneSaved, readOfficeSticky, readOfficeSync } from '../src/shared/officeTogether.ts';
-import { deskFineCases, deskFunCases, titleCases, togetherArt, togetherCases, togetherDoodle, togetherFineArt, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFineCases, deskFunCases, titleCases, togetherArt, togetherCases, togetherDoodle, togetherDoodleFine, togetherFineArt, togetherLayout } from './fixtures/office/together-cases.ts';
+// 옛 앱(v1.162.0)의 읽기 코드 그대로 — 새 서버의 답을 읽을 수 있어야 한다.
+import { readOfficeSync as readOfficeSyncV1162 } from './fixtures/office/released/officeTogether.v1162.ts';
 import type { TogetherSignal, TogetherStep, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const runtime = process.env.BFLOW_PGLITE_MODULE;
@@ -19,6 +21,7 @@ const migration = file('DEVLOG/migrations/2026-12-14-office-together.sql');
 const titles = { migration: file('DEVLOG/migrations/2026-12-15-office-titles.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-titles-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-titles-rollback.sql') };
 const deskFine = { migration: file('DEVLOG/migrations/2026-12-15-office-desk-fine.sql'), smoke: file('DEVLOG/verification/2026-12-15-office-desk-fine-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-15-office-desk-fine-rollback.sql') };
 const deskFun = { migration: file('DEVLOG/migrations/2026-12-16-office-desk-fun.sql'), smoke: file('DEVLOG/verification/2026-12-16-office-desk-fun-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-16-office-desk-fun-rollback.sql') };
+const doodleFine = { migration: file('DEVLOG/migrations/2026-12-17-office-doodle-fine.sql'), smoke: file('DEVLOG/verification/2026-12-17-office-doodle-fine-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-17-office-doodle-fine-rollback.sql') };
 const smoke = file('DEVLOG/verification/2026-12-14-office-together-smoke.sql');
 const rollback = file('DEVLOG/verification/2026-12-14-office-together-rollback.sql');
 const notes = file('DEVLOG/migrations/2026-12-11-office-notes.sql');
@@ -523,6 +526,145 @@ test('실제 실행: 책상에서 놀기의 확인 글은 예행과 적용 뒤 �
     for (let turn = 0; turn < 2; turn++) { await db.exec(deskFun.rollback); assert.deepEqual(await snapshot(db), bare); }
     await db.exec(titles.rollback);
     await db.exec(rollback);
+  } finally { await db.close(); }
+});
+
+/** 낙서의 또렷한 판까지 깐 DB(앞 글 넷 → 이 글). */
+async function bootDoodleFine(fine = true) {
+  const db = await boot();
+  try {
+    for (const text of [migration, titles.migration, deskFine.migration, deskFun.migration, ...(fine ? [doodleFine.migration] : [])]) await db.exec(text);
+    return db;
+  } catch (error) { await db.close(); throw error; }
+}
+/** 지운 칸은 표에 '지운 자리'로 남는다(ALTER TABLE DROP COLUMN) — 모습을 견줄 때 뺀다. */
+const withoutDropped = (all: string[]) => all.filter((what) => !what.includes('pg.dropped'));
+
+test('실제 실행: 낙서의 또렷한 판 — 더한 것은 칸 하나와 함수 하나 · 있던 낙서 함수 둘만 달라지고 · 앞 표를 통과하고 · 옛 앱의 읽기로도 읽힌다', { skip: !runtime }, async (t) => {
+  const db = await bootDoodleFine(false);
+  try {
+    const hands = await handsOn(db);
+    await hands.call('scene_save', 'owner', 0, randomUUID(), null, 1, togetherLayout(1), null, null);
+    for (const who of ['alice', 'bob']) await hands.call('viewer_set', 'owner', who, true);
+    await hands.call('doodle_save', 'alice', 'bob', 0, togetherDoodle('A'));
+    // 적용 전의 답(또렷한 판이 없는 낙서): 적용 뒤에도 글자 하나 다르지 않아야 한다(받는 양이 늘지 않는다).
+    const plain = JSON.stringify((await hands.call('sync', 'owner', { doodles: {} })).doodles);
+    await db.exec('RESET ROLE');
+    const before = await snapshot(db);
+    await db.exec(doodleFine.migration);
+    const once = await snapshot(db);
+    await db.exec(doodleFine.migration);
+    assert.deepEqual(await snapshot(db), once, '두 번 돌려도 같다');
+    const added = once.filter((what) => !before.includes(what)), gone = before.filter((what) => !once.includes(what));
+    assert.deepEqual(gone.map((what) => /^function (\w+)\(/.exec(what)?.[1]), ['office_doodles_page', 'office_session_doodle_save'], '있던 것 가운데 달라진 것은 이 둘이다');
+    assert.deepEqual(added.filter((what) => !what.startsWith('function ')), ['column office_doodles.fine text false']);
+    assert.deepEqual(added.filter((what) => what.startsWith('function ')).map((what) => /^function (\w+\([^)]*\))/.exec(what)![1]),
+      ['office_doodles_page(p_people jsonb, p_have jsonb)', 'office_session_doodle_save(p_session_token text, p_user_id text, p_expected integer, p_data text)',
+        'office_session_doodle_save(p_session_token text, p_user_id text, p_expected integer, p_data text, p_fine text)']);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const may = (await db.query("SELECT p.proname || '/' || p.pronargs AS name FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('office_doodles_page', 'office_session_doodle_save') AND has_function_privilege($1::name, p.oid, 'EXECUTE') ORDER BY 1", [role])).rows;
+      assert.deepEqual(may.map((row: { name: string }) => row.name), ['office_session_doodle_save/4', 'office_session_doodle_save/5'], role);
+      if (role !== 'service_role') assert.equal((await db.query("SELECT has_column_privilege($1::name, 'public.office_doodles', 'fine', 'SELECT') AS may", [role])).rows[0].may, false, role);
+    }
+    await db.exec('SET ROLE anon');
+    assert.equal(JSON.stringify((await hands.call('sync', 'owner', { doodles: {} })).doodles), plain, '또렷한 판이 없는 낙서의 답은 그대로다');
+    await db.exec('RESET ROLE; DELETE FROM realtime.messages; SET ROLE anon');
+
+    const [A, B] = ['A', 'B'].map(togetherDoodle), [F, G] = ['F', 'G'].map(togetherDoodleFine);
+    const BAD = { code: '22023', message: '저장할 낙서의 모양이 올바르지 않아요.' };
+    const saved = async (who: TogetherWho, args: unknown[], want: number, signals: TogetherSignal[] = ['scene']) => {
+      const answer = await hands.call('doodle_save', who, ...args);
+      assert.deepEqual([answer.version, typeof answer.at], [want, 'string']);
+      assert.deepEqual(await hands.signals(), signals);
+    };
+    const sync = async (have: Record<string, number> = {}) => {
+      const answer = await hands.call('sync', 'bob', { doodles: have });
+      readBack('sync', answer);
+      return answer;
+    };
+    await saved('alice', ['bob', 1, A, F], 2);
+    await saved('alice', ['bob', 1, A, F], 2, []);
+    let answer = await sync();
+    assert.deepEqual(answer.doodles.changed.bob, { by: 'alice', at: answer.doodles.changed.bob.at, data: A, fine: F });
+    // 옛 앱(v1.162.0)의 읽기: 같은 답을 잃지 않고 읽고, 모르는 칸 fine 은 버린다.
+    const old = readOfficeSyncV1162(answer);
+    assert.ok(old);
+    assert.deepEqual(old.doodles, { now: { bob: 2 }, changed: { bob: { by: 'alice', at: answer.doodles.changed.bob.at, data: A } } });
+    assert.deepEqual({ ...old, doodles: null }, { ...readOfficeSync(answer), doodles: null });
+    assert.equal(readOfficeSync(answer)!.doodles!.changed.bob.fine, F);
+    // 번호가 같으면 아무것도 오지 않는다(fine 도).
+    assert.deepEqual((await sync({ bob: 2 })).doodles, { now: { bob: 2 }, changed: {} });
+    await saved('bob', ['bob', 2, A, G], 3);
+    // 옛 앱: data 가 그대로면 아무것도 쓰지 않는다(fine 이 남는다). 고쳐 그리면 fine 을 비운다.
+    await saved('owner', ['bob', 0, A], 3, []);
+    assert.equal((await sync()).doodles.changed.bob.fine, G);
+    await saved('owner', ['bob', 3, B], 4);
+    answer = await sync();
+    assert.deepEqual(answer.doodles.changed.bob, { by: OFFICE_OWNER_USER_ID, at: answer.doodles.changed.bob.at, data: B });
+    // 다섯 인자로 또렷한 판 없이 걸 수도 있다(넷 인자의 것과 같다).
+    await saved('alice', ['alice', 0, A, null], 1);
+    assert.deepEqual(Object.keys((await sync()).doodles.changed.alice).sort(), ['at', 'by', 'data']);
+    // 거절: 모양 22023 · 어긋난 번호 PT409 · 명단 밖의 모니터 22023 · 남의 것 지우기 22023.
+    for (const [args, fails] of [
+      [['bob', 4, null, F], BAD], [['bob', 4, A, 'F'.repeat(50_171)], BAD], [['bob', 4, A, 'F'.repeat(50_171) + '!'], BAD], [['bob', 4, 'A'.repeat(13_307), F], BAD],
+      [['bob', 3, A, F], { code: 'PT409', message: '그사이 다른 사람이 먼저 그렸어요.' }], [['other-admin', 0, A, F], { code: '22023', message: '사무실에 들어올 수 있는 사람의 모니터에만 그릴 수 있어요.' }],
+      [['bob', 4, null, null], { code: '22023', message: '낙서는 자리 주인과 그린 사람만 지울 수 있어요.' }],
+    ] as const) {
+      await assert.rejects(hands.call('doodle_save', 'alice', ...args), (error: any) => { assert.deepEqual([error.code, error.message], [fails.code, fails.message]); return true; });
+      assert.deepEqual(await hands.signals(), []);
+    }
+    await assert.rejects(hands.call('doodle_save', 'stranger', 'bob', 4, A, F), { code: '42501' });
+    await saved('bob', ['bob', 4, null, null], 5);
+    assert.deepEqual((await sync()).doodles.changed.bob.data, null);
+    // 표도 한도를 안다.
+    for (const broken of ["UPDATE office_doodles SET fine = 'AAAA' WHERE user_id = 'alice'", "UPDATE office_doodles SET fine = repeat('!', 50172) WHERE user_id = 'alice'"]) {
+      await assert.rejects(hands.owned(broken), { code: '23514' }, broken);
+    }
+  } finally { await db.close(); }
+  // 앞 글의 규칙(낙서 · 쪽지 · 물건)은 이 글 위에서도 하나도 달라지지 않는다 — 옛 앱은 넷 인자의 것만 부른다.
+  const again = await bootDoodleFine();
+  try {
+    const hands = await handsOn(again);
+    await runTogetherCases(t, hands, deskFunCases(people), async (ms) => {
+      await hands.owned("UPDATE office_stickies SET created_at = created_at - $1 * interval '1 millisecond'", [ms]);
+      await hands.owned('UPDATE office_loose SET day = day - $1::int', [Math.floor(ms / 86_400_000)]);
+      await hands.signals();
+    });
+  } finally { await again.close(); }
+});
+
+test('실제 실행: 낙서의 또렷한 판의 확인 글은 예행과 적용 뒤 모두 통과하며 아무것도 남기지 않고, 되돌리기 글은 책상에서 놀기까지의 모습 그대로 돌려놓는다', { skip: !runtime }, async () => {
+  const passed = { message: /^OFFICE DOODLE FINE SMOKE OK/ };
+  const db = await bootDoodleFine(false);
+  try {
+    const bare = await snapshot(db);
+    const data = async () => JSON.stringify(await Promise.all(['office_layout', 'office_people', 'office_viewers', 'office_settings', 'office_titles', 'office_doodles', 'users', 'app_sessions', 'realtime.messages'].map(async (table) => (await db.query('SELECT * FROM ' + table)).rows)));
+    let before = await data();
+    await assert.rejects(db.exec(doodleFine.migration + '\n' + doodleFine.smoke), passed);
+    assert.deepEqual([await snapshot(db), await data()], [bare, before], '예행은 아무것도 남기지 않는다');
+    await assert.rejects(db.exec(doodleFine.smoke), (error: Error) => !passed.message.test(error.message), '서버 글이 없으면 통과하지 못한다');
+    await db.exec(doodleFine.migration);
+    const { call } = await handsOn(db);
+    await call('scene_save', 'owner', 0, randomUUID(), null, 1, togetherLayout(1), null, null);
+    await call('doodle_save', 'owner', OFFICE_OWNER_USER_ID, 0, togetherDoodle('A'), togetherDoodleFine('F'));
+    await db.exec('RESET ROLE');
+    before = await data();
+    await assert.rejects(db.exec(doodleFine.smoke), passed, '진짜 줄이 있어도');
+    await assert.rejects(db.exec(deskFun.smoke), { message: /^OFFICE DESK FUN SMOKE OK/ }, '앞 글의 확인 글도 이 글 위에서 통과한다');
+    assert.equal(await data(), before);
+    // 책상에서 놀기를 다시 돌리면 넷 인자의 것과 맞추기가 fine 을 모르게 되고(머리말의 순서), 이 글을 다시 돌리면 돌아온다. 칸에 든 것은 남는다.
+    const ask = { doodles: {} };
+    await db.exec(deskFun.migration);
+    assert.equal('fine' in (await call('sync', 'owner', ask)).doodles.changed[OFFICE_OWNER_USER_ID], false);
+    await db.exec(doodleFine.migration);
+    assert.equal((await call('sync', 'owner', ask)).doodles.changed[OFFICE_OWNER_USER_ID].fine, togetherDoodleFine('F'));
+    await db.exec('RESET ROLE');
+    for (let turn = 0; turn < 2; turn++) { await db.exec(doodleFine.rollback); assert.deepEqual(withoutDropped(await snapshot(db)), bare); }
+    // 되돌린 뒤에도 낙서는 data 로 남는다.
+    assert.equal((await db.query('SELECT data FROM office_doodles')).rows[0].data, togetherDoodle('A'));
+    await db.exec(doodleFine.migration);
+    await db.exec(doodleFine.rollback);
+    await db.exec(deskFun.rollback);
   } finally { await db.close(); }
 });
 

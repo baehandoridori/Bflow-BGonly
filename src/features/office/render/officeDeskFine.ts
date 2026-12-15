@@ -20,7 +20,7 @@ import {
   ReplaceStencilOp, ShaderMaterial, Sphere, Vector2, Vector3, ZeroFactor,
 } from 'three';
 import type { Texture } from 'three';
-import { createOfficePixels } from '../domain/officePixels.ts';
+import { createOfficePixels, officeHexToRgb } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officeColor } from './officeColor.ts';
 import type { OfficeFace, OfficeFurniturePen } from './officeFurnitureMesh.ts';
@@ -115,10 +115,13 @@ void main() {
 
 const STAMP = { stencilWrite: true, stencilFunc: AlwaysStencilFunc, stencilRef: OFFICE_FINE_MARK, stencilZPass: ReplaceStencilOp } as const;
 
-/** 상자로 지은 소품의 재질. 그림은 종류마다 한 장(officeDeskModel 의 atlas)이다. */
-export function officeDeskModelMaterial(map: Texture, view: OfficeFineView): ShaderMaterial {
+/**
+ * 상자로 지은 소품의 재질. 그림은 종류마다 한 장(officeDeskModel 의 atlas)이다. deep 은 쓸 수 있는 밉맵의 끝(모은 그림은 ATLAS_DEEP —
+ * 그 너머에서 옆 그림이 섞인다. 한 장짜리 그림은 더 깊이 써도 된다).
+ */
+export function officeDeskModelMaterial(map: Texture, view: OfficeFineView, deep = ATLAS_DEEP): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, low: view.low, lens: view.lens }, defines: { OFFICE_ATLAS_DEEP: ATLAS_DEEP },
+    uniforms: { map: { value: map }, low: view.low, lens: view.lens }, defines: { OFFICE_ATLAS_DEEP: deep },
     vertexShader: MODEL_VERTEX, fragmentShader: MODEL_FRAGMENT, ...STAMP,
   });
 }
@@ -158,6 +161,43 @@ function fineRows(px: OfficePixels, into: Uint8Array): Uint8Array {
 export function officeFineTexture(px: OfficePixels): DataTexture {
   const texture = new DataTexture(fineRows(px, new Uint8Array(px.w * px.h * 4)), px.w, px.h);
   texture.magFilter = LinearFilter; texture.minFilter = LinearMipmapLinearFilter; texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * 종이(paper) 위의 그림 — 모니터의 낙서. 빈 점은 종이의 색이고, 줄여 둔 그림(밉맵)은 손으로 만든다: 네 점 가운데 그린 점이 하나라도 있으면
+ * 그린 점들만의 평균, 없으면 종이. 보통의 평균이면 1점 선이 멀리서 종이색에 묻혀 흐려지는데, 이렇게 하면 작아 보여도 선이 제 색으로 남는다.
+ */
+export function officeInkTexture(px: OfficePixels, paper: string): DataTexture {
+  const [pr, pg, pb] = officeHexToRgb(paper);
+  let w = px.w, h = px.h, rgb = new Uint8Array(w * h * 4), ink = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    // 텍스처는 아래 줄부터다.
+    const from = (y * w + x) * 4, at = (h - 1 - y) * w + x, on = px.data[from + 3] === 255;
+    ink[at] = on ? 1 : 0;
+    rgb.set(on ? [px.data[from], px.data[from + 1], px.data[from + 2], 255] : [pr, pg, pb, 255], at * 4);
+  }
+  const levels: { data: Uint8Array; width: number; height: number }[] = [{ data: rgb, width: w, height: h }];
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), next = new Uint8Array(nw * nh * 4), mark = new Uint8Array(nw * nh);
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      let n = 0, r = 0, g = 0, b = 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const sx = Math.min(w - 1, x * 2 + dx), sy = Math.min(h - 1, y * 2 + dy), at = sy * w + sx;
+        if (!ink[at]) continue;
+        n++; r += rgb[at * 4]; g += rgb[at * 4 + 1]; b += rgb[at * 4 + 2];
+      }
+      const to = (y * nw + x) * 4;
+      mark[y * nw + x] = n > 0 ? 1 : 0;
+      next.set(n > 0 ? [Math.round(r / n), Math.round(g / n), Math.round(b / n), 255] : [pr, pg, pb, 255], to);
+    }
+    levels.push({ data: next, width: nw, height: nh });
+    rgb = next; ink = mark; w = nw; h = nh;
+  }
+  const texture = new DataTexture(levels[0].data, levels[0].width, levels[0].height);
+  texture.mipmaps = levels as unknown as DataTexture['mipmaps'];
+  texture.magFilter = LinearFilter; texture.minFilter = LinearMipmapLinearFilter; texture.generateMipmaps = false;
   texture.needsUpdate = true;
   return texture;
 }

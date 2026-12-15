@@ -216,12 +216,12 @@ test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일�
   const types = source('src/types/index.ts'), bridge = types.slice(types.indexOf('officeLayoutGet: ('), types.indexOf('backgroundPickImages?:'));
   const members = new Map([...bridge.matchAll(/^ {2}(\w+)(\??): \((.*?)\) => /gm)].map((match) => [match[1], { optional: match[2] === '?', args: match[3] }]));
   const together = ['officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeTitleSet',
-    'officeDoodleSave', 'officeStickyAdd', 'officeStickyRemove', 'officeLooseSet', 'officeChatSend', 'officeChatRead',
+    'officeDoodleSave', 'officeDoodleSaveFine', 'officeStickyAdd', 'officeStickyRemove', 'officeLooseSet', 'officeChatSend', 'officeChatRead',
     'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive'];
   assert.deepEqual([...members].filter(([, { optional }]) => optional).map(([name]) => name).sort(), [...together].sort());
   // 화면이 아는 계정을 함께 보내는 것들. 1단계의 두 저장은 없어도 되고(as?), 새것은 꼭 보낸다.
   const signed = [...members].filter(([, { args }]) => /\bas\??: string$/.test(args)).map(([name, { args }]) => `${name}${/\bas\?/.test(args) ? '?' : ''}`).sort();
-  assert.deepEqual(signed, ['officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeDoodleSave', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeLooseSet', 'officeMeSave', 'officeSceneSave', 'officeSceneSync',
+  assert.deepEqual(signed, ['officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeDoodleSave', 'officeDoodleSaveFine', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeLooseSet', 'officeMeSave', 'officeSceneSave', 'officeSceneSync',
     'officeStickyAdd', 'officeStickyRemove', 'officeSyncFileGet', 'officeSyncFilePut', 'officeTitleSet']);
 });
 

@@ -8,34 +8,37 @@
  * - 종이의 색과 모니터의 색은 그림의 색 그대로다(인라인). 그 밖의 색은 토큰만 쓴다(office-spot.css).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
-import { OFFICE_DOODLE_H, OFFICE_DOODLE_W } from '@/shared/officeArt';
+import type { CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from 'react';
+import { OFFICE_DOODLE_FINE_H, OFFICE_DOODLE_FINE_W } from '@/shared/officeArt';
 import { OFFICE_NOTE_COLORS, OFFICE_NOTE_COLOR_NAMES, OFFICE_NOTE_INK, officeNoteCharCount, officeNotePaper } from '@/shared/officeNotes';
 import type { OfficeNoteColor } from '@/shared/officeNotes';
 import { OFFICE_STICKY, officeStickyClean } from '@/shared/officeTogether';
 import type { OfficeSticky } from '@/shared/officeTogether';
 import type { OfficeArtStore } from '../domain/officeArtStore';
-import { officeDoodleEmpty } from '../domain/officeDoodle';
+import { OFFICE_DOODLE_PAPER, officeDoodleEmpty } from '../domain/officeDoodle';
 import type { OfficeDoodle } from '../domain/officeDoodle';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
-import { OFFICE_SCREEN_DARK, officeCanErase, officeCanUnstick, officeSpotTime, officeStickFull } from '../domain/officeSpot';
+import type { OfficePixels } from '../domain/officePixels';
+import { officeCanErase, officeCanUnstick, officeSpotTime, officeStickFull } from '../domain/officeSpot';
 import type { OfficeDeskThing, OfficeSpotDraft } from '../domain/officeSpot';
 import { OfficeBoardPanel } from './OfficeBoardPanel';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
 import './office-spot.css';
 
-/** 낙서의 점 하나가 화면에서 가장 클 때의 크기. */
-const CELL_MAX = 6;
+/** 흰 화면의 색(낙서의 빈 점과 같다)을 CSS 가 읽는 이름으로. */
+const PAPER = { '--office-spot-paper': OFFICE_DOODLE_PAPER } as CSSProperties;
+/** 낙서의 점 하나가 화면에서 가장 클 때의 크기. 낙서는 256 × 144 라 3이면 768점 폭이다(v1.162.0 의 128 × 72 · 6 과 같은 크기). */
+const CELL_MAX = 3;
 /** 그림판 말고 창이 쓰는 폭과 높이(덮개의 여백 · 제목 줄 · 오른쪽 칸 · 그림판 아래의 색 견본). */
 const AROUND_W = 344, AROUND_H = 212;
 
-/** 창이 놓인 자리에 들어가는 가장 큰 점의 크기(정수). */
+/** 창이 놓인 자리에 들어가는 가장 큰 점의 크기(정수, 작은 창에서는 1). */
 function useCell(ref: RefObject<HTMLElement | null>): number {
   const [cell, setCell] = useState(CELL_MAX);
   useLayoutEffect(() => {
     const over = ref.current?.closest<HTMLElement>('.office-over');
     if (!over) return undefined;
-    const fit = () => setCell(Math.max(2, Math.min(CELL_MAX, Math.floor(Math.min((over.clientWidth - AROUND_W) / OFFICE_DOODLE_W, (over.clientHeight - AROUND_H) / OFFICE_DOODLE_H)))));
+    const fit = () => setCell(Math.max(1, Math.min(CELL_MAX, Math.floor(Math.min((over.clientWidth - AROUND_W) / OFFICE_DOODLE_FINE_W, (over.clientHeight - AROUND_H) / OFFICE_DOODLE_FINE_H)))));
     fit();
     const watch = new ResizeObserver(fit);
     watch.observe(over);
@@ -110,11 +113,11 @@ export function OfficeSpotPanel(props: OfficeSpotPanelProps) {
       title={mine ? '내 책상에 온 것' : `${nameOf(person)} 님 책상`} from={null} reduce={reduce} onClose={onClose} size="mid" status={note} actions={actions}
       onEscape={() => { if (!drawing) return false; onStopDrawing(); return true; }}
     >
-      <div ref={rootRef} className="office-spot" data-office-keys="" style={{ '--office-spot-dark': OFFICE_SCREEN_DARK } as CSSProperties}>
+      <div ref={rootRef} className="office-spot" data-office-keys="" style={PAPER}>
         {drawing && editor && palette ? (
           // 거는 동안에는 더 그리지 못한다: 걸리는 것은 누른 때의 그림이다.
           <div className="office-spot-draw" {...(busy ? { inert: '' } : {})}>
-            <OfficePixelPane editor={editor} art={palette} fine boardMax={{ w: OFFICE_DOODLE_W * cell, h: OFFICE_DOODLE_H * cell }} />
+            <OfficePixelPane editor={editor} art={palette} fine minCell={1} boardMax={{ w: OFFICE_DOODLE_FINE_W * cell, h: OFFICE_DOODLE_FINE_H * cell }} />
           </div>
         ) : (
           <>
@@ -131,6 +134,21 @@ export function OfficeSpotPanel(props: OfficeSpotPanelProps) {
   );
 }
 
+/**
+ * 모니터 낙서 한 장(흰 화면) — 이 창과 내 자리 화면이 같이 쓴다. 앱 안의 낙서는 늘 또렷한 판(256 × 144)이라(옛 앱의 128 × 72 는 받을 때
+ * 키운다) 따로 고를 것이 없다: scale 만 주면 그 배로 보인다(정수면 점이 또렷하고, 1보다 작으면 부드럽게 줄인다). 낙서가 없으면(null) 빈 흰 화면.
+ * children 은 화면 위에 얹을 것이다(이 판이 position:relative — 쪽지처럼 자리를 비율로 놓으려면 width · height 를 기준으로).
+ */
+export function OfficeDoodleFace({ pixels, scale, label = '', children }: { pixels: OfficePixels | null; scale: number; label?: string; children?: ReactNode }) {
+  const width = OFFICE_DOODLE_FINE_W * scale, height = OFFICE_DOODLE_FINE_H * scale;
+  return (
+    <div className="office-doodle-face" style={{ ...PAPER, width, height }} {...(pixels ? { role: 'img', 'aria-label': label } : {})}>
+      {pixels && <OfficePixelThumb pixels={pixels} rev={0} scale={width / pixels.w} className={scale < 1 ? 'office-spot-picture is-small' : 'office-spot-picture'} />}
+      {children}
+    </div>
+  );
+}
+
 /** 모니터: 걸린 낙서와, 그 아래의 한 줄 · 단추. */
 function Screen({ me, person, nameOf, host, canSave, doodle, cell, busy, kept, canDraw, onDraw, onDropDraft, onErase }: Pick<OfficeSpotPanelProps,
   'me' | 'person' | 'nameOf' | 'host' | 'canSave' | 'doodle' | 'busy' | 'kept' | 'onDraw' | 'onDropDraft' | 'onErase'> & { cell: number; canDraw: boolean }) {
@@ -141,9 +159,7 @@ function Screen({ me, person, nameOf, host, canSave, doodle, cell, busy, kept, c
   return (
     <section className="office-spot-screen" aria-label="모니터의 낙서">
       <div className="office-spot-face">
-        {pixels
-          ? <div role="img" aria-label={by}><OfficePixelThumb pixels={pixels} rev={0} scale={cell} className="office-spot-picture" /></div>
-          : <div style={{ width: OFFICE_DOODLE_W * cell, height: OFFICE_DOODLE_H * cell }} />}
+        <OfficeDoodleFace pixels={pixels} scale={cell} label={by} />
       </div>
       {/* 어느 때나 한 줄이다: 높이가 달라지면 창이 작은 화면에서 넘친다. */}
       {sure ? (
