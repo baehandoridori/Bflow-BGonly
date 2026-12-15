@@ -14,7 +14,7 @@ import { OFFICE_DOODLE_PAPER, officeDoodleBlank } from '../src/features/office/d
 import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
-import { OFFICE_SCREEN_PAPER } from '../src/features/office/domain/officeSpot.ts';
+import { OFFICE_STICKY_SIDE } from '../src/features/office/domain/officeSpot.ts';
 import type { OfficeDeskSpot } from '../src/features/office/domain/officeSpot.ts';
 import { OFFICE_FINE_LAYER, officeInkTexture } from '../src/features/office/render/officeDeskFine.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
@@ -65,17 +65,18 @@ for (const screens of [1, 2, 3]) {
       assert.ok(paper.y - paper.h / 2 < face.y + face.h && paper.y + paper.h / 2 > face.y + face.h, '위 테두리에 걸쳐 있다');
       assert.ok(paper.front > picture.front && paper.z - paper.d / 2 >= OFFICE_SCREEN_FACE_Z, '화면 앞에 붙어 있다');
     }
-    // 자리가 있는 쪽지(v1.163.0): 낙서 자리(16:9) 안의 그 비율 자리에, 낙서 폭 × OFFICE_SCREEN_PAPER × 크기로. 자리가 없는 것은 위 테두리에 그대로 차례대로
+    // 자리가 있는 쪽지(v1.163.0): 낙서 자리(16:9) 안의 그 비율 자리에, 낙서 폭 × OFFICE_STICKY_SIDE × 크기로. 자리가 없는 것은 위 테두리에 그대로 차례대로
     const board = { w: picture.w, h: picture.h, left: face.x - picture.w / 2, top: picture.y + picture.h / 2 };
     lay({ screens, doodle: { key: 'u2:1', pixels: drawing() }, papers: [{ color: 'pink', x: 0.25, y: 0.5 }, { color: 'blue' }, { color: 'green', x: 0.75, y: 0.35, size: 2 }, { color: 'yellow', x: 0, y: 1, size: 0.6 }] });
     const [, , ...stuck] = hung(), [one, lined, big, corner] = stuck;
-    const side = (size: number) => picture.w * OFFICE_SCREEN_PAPER * size, near = (a: number, b: number) => Math.abs(a - b) < 0.002;
+    const side = (size: number) => picture.w * OFFICE_STICKY_SIDE * size, near = (a: number, b: number) => Math.abs(a - b) < 0.002;
     assert.ok(near(one.w, side(1)) && near(big.w, side(2)) && near(corner.w, side(0.6)) && lined.w === 0.13, `${one.w} ${big.w} ${corner.w}`);
     assert.ok(near(one.x, board.left + 0.25 * board.w) && near(one.y, board.top - 0.5 * board.h), `${one.x}, ${one.y}`);
     assert.ok(near(big.x, board.left + 0.75 * board.w) && near(big.y, board.top - 0.35 * board.h), `${big.x}, ${big.y}`);
     assert.ok(near(lined.x, face.x) && lined.y - lined.h / 2 < face.y + face.h, '자리가 없는 한 장은 가운데 위 테두리에');
-    // 화면 밖으로는 나가지 않는다(테두리 안쪽의 끝에 닿는다) · 뒤에 붙인 것이 앞이다
-    assert.ok(near(corner.x - corner.w / 2, face.x - face.w / 2) && near(corner.y, Math.max(board.top - board.h, face.y + corner.h / 2)), `${corner.x}, ${corner.y}`);
+    // 그림(낙서 자리) 밖으로는 나가지 않는다 — 책상 창 · 내 자리 화면과 같은 규칙이라 왼쪽 아래 끝에 닿는다 · 뒤에 붙인 것이 앞이다
+    assert.ok(near(corner.x - corner.w / 2, board.left) && near(corner.y - corner.h / 2, board.top - board.h), `${corner.x}, ${corner.y}`);
+    assert.ok(corner.x - corner.w / 2 >= face.x - face.w / 2 && corner.y - corner.h / 2 >= face.y, '화면 밖으로도 나가지 않는다');
     assert.ok(one.front > picture.front && big.front > one.front && corner.front > big.front && corner.front < OFFICE_SCREEN_FACE_Z + 0.013, '휴가 팻말(작은 것)보다는 뒤');
     // 낙서 위에 겹치는 것이라 낙서와 같은 또렷한 층이다(도트 세계의 상자면 낙서가 그 위로 비친다). 자리가 없는 것은 예전 그대로 상자
     assert.deepEqual([one.fine, big.fine, corner.fine, lined.fine, lined.d], [true, true, true, false, 0.012]);

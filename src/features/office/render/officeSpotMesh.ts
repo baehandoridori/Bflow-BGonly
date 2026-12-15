@@ -11,7 +11,7 @@ import { OFFICE_DOODLE_PAPER } from '../domain/officeDoodle.ts';
 import { OFFICE_SCREEN_FACE_Z, officeDoodleScreen, officeScreenSpots } from '../domain/officeFurniture.ts';
 import { createOfficePixels, fillOfficeRect, officeShade } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
-import { OFFICE_SCREEN_DARK, OFFICE_SCREEN_PAPER, officeDeskPaperPlace } from '../domain/officeSpot.ts';
+import { OFFICE_SCREEN_DARK, OFFICE_STICKY_SIDE, officeDeskPaperPlace } from '../domain/officeSpot.ts';
 import type { OfficeDeskTop } from './OfficeScene.ts';
 import type { OfficeFurnitureKit } from './officeFurnitureMesh.ts';
 
@@ -44,11 +44,11 @@ export function buildOfficeSpot(kit: OfficeFurnitureKit, parent: Group, top: Off
   for (const one of papers) {
     const paper = officeNotePaper(one.color), side = officeShade(paper, -0.18), place = board && officeDeskPaperPlace(one);
     if (face && board && place) {
-      // 붙인 자리 그대로: x · y 는 낙서 자리(16:9) 안의 가운데, 크기는 그 폭의 비율. 화면(테두리 안) 밖으로는 나가지 않는다. 뒤에 붙인 것이 앞이다.
+      // 붙인 자리 그대로: x · y 는 낙서 자리(16:9) 안의 가운데, 크기는 그 폭의 비율(OFFICE_STICKY_SIDE — 책상 창 · 내 자리 화면과 같다). 낙서 자리
+      // 밖으로 나가지 않게 당기는 것은 officeDeskPaperPlace 가 이미 했다(그 셋과 같은 규칙). 뒤에 붙인 것이 앞이다.
       // 낙서 위에 겹치므로 낙서와 같은 또렷한 층의 판이다(도트 세계의 상자면 낙서가 그 위로 줄무늬처럼 비친다). 휴가 팻말(0.013)보다는 뒤다.
-      const side2 = board.w * OFFICE_SCREEN_PAPER * place.size, half = side2 / 2;
-      const x = clamp(face.x - board.w / 2 + place.x * board.w, face.x - face.w / 2 + half, face.x + face.w / 2 - half);
-      const y = clamp(mid + board.h / 2 - place.y * board.h, face.y + half, face.y + face.h - half);
+      const side2 = board.w * OFFICE_STICKY_SIDE * place.size;
+      const x = face.x - board.w / 2 + place.x * board.w, y = mid + board.h / 2 - place.y * board.h;
       kit.picture(parent, `paper:${paper}`, () => paperPixels(paper, side), x, y, z(0.006 + ahead), side2, side2);
       ahead += 0.001;
       continue;
@@ -75,8 +75,6 @@ export function officeDoodleBoard(face: { w: number; h: number }): { w: number; 
   const w = Math.min(face.w - 0.04, (face.h - 0.04) * 16 / 9);
   return { w, h: w * 9 / 16 };
 }
-
-const clamp = (value: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.min(high, Math.max(low, value)));
 
 /** 자리가 있는 쪽지 한 장의 그림(16점): 종이의 색에, 아래 두 줄만 그 그늘이다 — 흰 화면 위에서도 옅은 종이의 끝이 보이게. */
 function paperPixels(paper: string, side: string): OfficePixels {

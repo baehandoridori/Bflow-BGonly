@@ -13,19 +13,22 @@ import { OFFICE_OWNER_USER_ID, readOfficeSticky, readOfficeSync } from '../src/s
 import { isOfficeNoteRow } from '../src/shared/officeNotes.ts';
 import { readOfficeSticky as releasedSticky, readOfficeSync as releasedSync } from './fixtures/office/released/officeTogether.v1162.ts';
 import { isOfficeNoteRow as releasedNoteRow } from './fixtures/office/released/officeNotes.v1162.ts';
-import { deskFunCases, stickyPlaceCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFunCases, stickyPlaceCases, togetherDoodle, togetherDoodleFine, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherSignal, TogetherStep, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const runtime = process.env.BFLOW_PGLITE_MODULE;
 const file = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const notes = file('DEVLOG/migrations/2026-12-11-office-notes.sql');
-const before = ['2026-12-14-office-together.sql', '2026-12-15-office-titles.sql', '2026-12-15-office-desk-fine.sql', '2026-12-16-office-desk-fun.sql'].map((name) => file(`DEVLOG/migrations/${name}`));
+// 운영에 적용하는 차례: … → 책상에서 놀기(desk-fun) → 또렷한 낙서(doodle-fine) → 이 글(sticky-place).
+const before = ['2026-12-14-office-together.sql', '2026-12-15-office-titles.sql', '2026-12-15-office-desk-fine.sql', '2026-12-16-office-desk-fun.sql', '2026-12-17-office-doodle-fine.sql']
+  .map((name) => file(`DEVLOG/migrations/${name}`));
+const [, , , deskFun, doodleFine] = before;
 const place = { migration: file('DEVLOG/migrations/2026-12-17-office-sticky-place.sql'), smoke: file('DEVLOG/verification/2026-12-17-office-sticky-place-smoke.sql'), rollback: file('DEVLOG/verification/2026-12-17-office-sticky-place-rollback.sql') };
 
 const people = { owner: { id: OFFICE_OWNER_USER_ID, name: '한솔' }, alice: { id: 'alice', name: '앨리스' }, bob: { id: 'bob', name: '밥' }, admin: { id: 'other-admin', name: '다른 관리자' } };
 const tokens: Record<TogetherWho, string> = { owner: 'a'.repeat(64), alice: 'b'.repeat(64), bob: 'c'.repeat(64), admin: 'd'.repeat(64), stranger: '0'.repeat(64) };
 
-/** 공지 게시판과 같이 있기 · 칭호 · 또렷한 소품 · 책상에서 놀기까지 있는 DB(이 글을 적용하기 바로 앞의 운영 DB 와 같은 차례). */
+/** 공지 게시판과 같이 있기 · 칭호 · 또렷한 소품 · 책상에서 놀기 · 또렷한 낙서까지 있는 DB(이 글을 적용하기 바로 앞의 운영 DB 와 같은 차례). */
 async function boot() {
   const { PGlite } = await import(pathToFileURL(runtime!).href);
   const db = new PGlite();
@@ -229,16 +232,30 @@ test('실제 실행: 확인 글은 예행과 적용 뒤 모두 통과하며 아�
     kept = await data();
     await assert.rejects(db.exec(place.smoke), passed, '진짜 줄이 있어도');
     assert.equal(await data(), kept);
-    // 책상에서 놀기의 글을 다시 돌리면 쪽지 한 쪽 읽기가 예전 것으로 돌아가 자리가 답에서 빠진다(칸과 값은 남는다). 이 글을 다시 돌리면 돌아온다.
-    await db.exec(before[3]);
-    const ask = { stickies: {} };
+    // 책상에서 놀기의 글을 다시 돌리면 쪽지 한 쪽 읽기가 예전 것으로 돌아가 자리가 답에서 빠진다(칸과 값은 남는다) — 낙서 한 쪽 읽기도 또렷한 판을
+    // 빼는 예전 것으로 돌아간다. 그 뒤 두 글(doodle-fine → sticky-place)을 차례로 다시 돌리면 둘 다 돌아온다.
+    const doodle = await call('doodle_save', 'owner', OFFICE_OWNER_USER_ID, 0, togetherDoodle('A'), togetherDoodleFine('B'));
+    assert.equal(doodle.version, 1);
+    await db.exec('RESET ROLE');
+    const full = await snapshot(db);
+    await db.exec(deskFun);
+    const ask = { stickies: {}, doodles: {} };
     const { call: again } = await handsOn(db);
-    const paper = () => again('sync', 'owner', ask).then((answer: any) => answer.stickies.changed[OFFICE_OWNER_USER_ID][0]);
+    const answer = () => again('sync', 'owner', ask) as Promise<any>;
+    const paper = () => answer().then((one) => one.stickies.changed[OFFICE_OWNER_USER_ID][0]);
+    const fine = () => answer().then((one) => one.doodles.changed[OFFICE_OWNER_USER_ID]?.fine ?? null);
     assert.equal('x' in await paper(), false);
+    assert.equal(await fine(), null);
+    await db.exec('RESET ROLE');
+    await db.exec(doodleFine);
+    assert.equal(await fine(), togetherDoodleFine('B'), '또렷한 낙서의 글을 다시 돌리면 또렷한 판이 돌아온다');
+    assert.equal('x' in await paper(), false, '쪽지의 자리는 이 글을 다시 돌려야 돌아온다');
     await db.exec('RESET ROLE');
     await db.exec(place.migration);
     assert.deepEqual(await paper().then((one: any) => [one.x, one.y, one.size]), [0.3, 0.4, 1.2]);
+    assert.equal(await fine(), togetherDoodleFine('B'));
     await db.exec('RESET ROLE');
+    assert.deepEqual(await snapshot(db), full, '세 글을 차례로 다시 돌리면 처음과 같다');
     for (let turn = 0; turn < 2; turn++) { await db.exec(place.rollback); assert.deepEqual(await snapshot(db), bare); }
   } finally { await db.close(); }
 });

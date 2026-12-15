@@ -7,6 +7,7 @@ import type { OfficeDoodle } from '../src/features/office/domain/officeDoodle.ts
 import { fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import {
   officeCanErase, officeCanUnstick, officeDeskPaperPlace, officeSpotDraft, officeSpotDrawn, officeSpotMap, officeSpotTime, officeStickFull, officeStickiesFresh, officeStickiesLatest,
+  officeStickyFit,
 } from '../src/features/office/domain/officeSpot.ts';
 
 const art = (hex = '#ff0000') => { const px = officeDoodleBlank(); fillOfficeRect(px, hex, 2, 2, 5, 5); return px; };
@@ -38,11 +39,12 @@ test('쪽지의 자리(v1.163.0): 있으면 무대로 옮기고, 자리 · 크�
   assert.equal(same, first, '같은 자리면 무대를 건드리지 않는다');
   const moved = officeSpotMap(null, new Map([['u1', [placed(0.3, 0.5, 1.5)]], ['u2', [paper('b', 'u1')]]]), first)!;
   assert.deepEqual([moved === first, moved.get('u1') === first.get('u1'), moved.get('u2') === first.get('u2')], [false, false, true]);
-  // 무대가 읽는 자리: 둘 다 0~1 일 때만, 크기는 0.6~2 로 맞춘다(없으면 1)
+  // 무대가 읽는 자리: 둘 다 0~1 일 때만, 크기는 0.6~2 로 맞춘다(없으면 1). 그림 밖으로 나가지 않게 당기는 것은 책상 창 · 내 자리 화면과 같은 규칙(officeStickyFit)
   assert.deepEqual([
     officeDeskPaperPlace({ color: 'pink', x: 0, y: 1 }), officeDeskPaperPlace({ color: 'pink', x: 0.5, y: 0.5, size: 9 }), officeDeskPaperPlace({ color: 'pink', x: 0.5, y: 0.5, size: 0.1 }),
     officeDeskPaperPlace({ color: 'pink', x: 0.5 }), officeDeskPaperPlace({ color: 'pink', x: -0.1, y: 0.5 }), officeDeskPaperPlace({ color: 'pink', x: Number.NaN, y: 0.5 }),
-  ], [{ x: 0, y: 1, size: 1 }, { x: 0.5, y: 0.5, size: 2 }, { x: 0.5, y: 0.5, size: 0.6 }, null, null, null]);
+  ], [officeStickyFit(0, 1, 1), { x: 0.5, y: 0.5, size: 2 }, { x: 0.5, y: 0.5, size: 0.6 }, null, null, null]);
+  assert.deepEqual(officeDeskPaperPlace({ color: 'pink', x: 0, y: 1 }), { x: 0.08, y: 0.858, size: 1 });
 });
 
 test('지우기는 자리 주인 · 그린 사람 · 사무실 주인, 떼기는 받은 사람 · 붙인 사람 · 사무실 주인만', () => {

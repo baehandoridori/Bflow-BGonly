@@ -18,19 +18,13 @@ export interface OfficeDeskPaper { color: string; x?: number; y?: number; size?:
 export interface OfficeDeskSpot { doodle: { key: string; pixels: OfficePixels } | null; papers: readonly OfficeDeskPaper[] }
 
 /**
- * 모니터 화면(16:9 의 낙서 자리) 위 쪽지 한 장(크기 1)의 한 변 — 그 화면 폭에 대한 비율. 무대의 모니터 하나 · 둘(낙서 폭 0.82칸)에서
- * 0.133칸으로, 자리가 없는 쪽지(0.13칸)와 거의 같다. 내 자리 화면도 이 비율로 그리면 무대와 같은 크기로 보인다.
+ * 쪽지가 붙은 자리(x · y 가 둘 다 0~1 의 수)면 그림 밖으로 나가지 않게 당긴 자리와 크기(0.6~2 로 맞춘다, 없으면 1), 아니면 null(차례대로 선다).
+ * 무대의 모니터(render/officeSpotMesh.ts) · 책상 창 · 내 자리 화면이 모두 이 하나로 자리를 정한다(아래 '쪽지의 자리'의 officeStickyFit).
  */
-export const OFFICE_SCREEN_PAPER = 0.1625;
-/** 쪽지의 크기 배율이 들 수 있는 폭(shared/officeTogether.ts 의 약속: 0.6~2, 없으면 1). */
-export const OFFICE_PAPER_SIZE = { min: 0.6, max: 2 } as const;
-
-/** 쪽지가 붙은 자리(x · y 가 둘 다 0~1 의 수)면 그 자리와 크기(0.6~2 로 맞춘다), 아니면 null(차례대로 선다). */
-export function officeDeskPaperPlace(paper: OfficeDeskPaper): { x: number; y: number; size: number } | null {
+export function officeDeskPaperPlace(paper: OfficeDeskPaper): OfficeStickyPlace | null {
   const { x, y, size } = paper, unit = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
   if (!unit(x) || !unit(y)) return null;
-  const scale = typeof size === 'number' && Number.isFinite(size) ? Math.min(OFFICE_PAPER_SIZE.max, Math.max(OFFICE_PAPER_SIZE.min, size)) : 1;
-  return { x, y, size: scale };
+  return officeStickyFit(x, y, typeof size === 'number' ? size : 1);
 }
 /** 쪽지 한 장의 모양을 글 하나로(같은지 견주는 데 쓴다). */
 export const officeDeskPaperMark = (paper: OfficeDeskPaper): string => {
@@ -135,9 +129,12 @@ export function officeSpotTime(iso: string, now: number): string {
 
 // ─── 쪽지의 자리(v1.163.0) ───
 
-/** 크기 1 인 쪽지 한 변의 길이(모니터 그림의 가로에 대한 비). 정사각이다. 책상 창 · 내 자리 화면이 같이 쓴다(무대도 이 비를 쓰면 같은 모습이다). */
+/**
+ * 크기 1 인 쪽지 한 변의 길이(모니터 그림 — 16:9 의 낙서 자리 — 의 가로에 대한 비). 정사각이다. 무대의 모니터 · 책상 창 · 내 자리 화면이 모두
+ * 이 하나를 쓴다. 무대의 모니터 하나 · 둘(낙서 폭 0.82칸)에서 0.131칸으로, 자리가 없는 쪽지(0.13칸)와 거의 같다. 크기의 폭은 shared 의 OFFICE_STICKY_SIZE.
+ */
 export const OFFICE_STICKY_SIDE = 0.16;
-/** 모니터 그림의 가로 : 세로(낙서의 판 128 × 72). */
+/** 모니터 그림의 가로 : 세로(낙서의 판 256 × 144). */
 const SCREEN_ASPECT = 16 / 9;
 /** 쪽지가 없을 때의 차례 자리 사이(무대의 쪽지 사이와 같은 비). */
 const STICKY_STEP = 0.175;
@@ -164,9 +161,8 @@ export function officeStickyFit(x: number, y: number, size: number): OfficeStick
 export function officeStickyPlaces(papers: readonly OfficeSticky[]): Array<OfficeStickyPlace & { paper: OfficeSticky; placed: boolean }> {
   const n = papers.length, top = officeStickyHalf(1).y + 0.02;
   return papers.map((paper, at) => {
-    const placed = typeof paper.x === 'number' && typeof paper.y === 'number';
-    const spot = placed ? officeStickyFit(paper.x!, paper.y!, paper.size ?? 1) : officeStickyFit(0.5 + (at - (n - 1) / 2) * STICKY_STEP, top, 1);
-    return { ...spot, paper, placed };
+    const place = officeDeskPaperPlace(paper);
+    return { ...(place ?? officeStickyFit(0.5 + (at - (n - 1) / 2) * STICKY_STEP, top, 1)), paper, placed: place !== null };
   });
 }
 
