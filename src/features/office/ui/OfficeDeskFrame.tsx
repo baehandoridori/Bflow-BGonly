@@ -8,12 +8,16 @@
  * - 대시보드 안에는 화면에 고정된 배경 그림이 있어서, 이 틀에는 transform 을 걸지 않는다(걸면 그 그림의 기준이 틀 안으로 바뀐다).
  *   틀은 투명도로만 나타나고, '내 자리에서 커지는' 움직임은 따로 둔 테두리(OfficeGrow)가 한다.
  * - F 는 여기서 아무 일도 하지 않는다(위젯이 글자 키를 쓴다). 무대가 이 화면이 열려 있는 동안 키를 받지 않는다.
+ * - 내 모니터의 낙서와 쪽지(v1.163.0, ui/OfficeDeskMine.tsx)가 대시보드 위에 얹힌다. Esc 는 그쪽에 먼저 묻는다(크게 읽던 쪽지 · 크게 보던 낙서부터 닫힌다).
+ *   낙서도 쪽지도 없으면 아무것도 얹지 않는다.
  */
 import { Suspense, lazy, useEffect, useRef } from 'react';
 import { loadDashboardView } from '@/views/viewLoaders';
 import { isOfficeTextEntry } from '../domain/officeInput';
 import type { OfficeScreenRect } from '../render/OfficeStage';
 import { OfficeGrow, useOfficeFocusHold } from './OfficeBoardPanel';
+import { useOfficeDeskMine } from './OfficeDeskMine';
+import type { OfficeDeskMineInput } from './OfficeDeskMine';
 
 // App.tsx 와 같은 길로 받는다 — 이미 받아 둔 묶음이면 바로 뜬다.
 const Dashboard = lazy(() => loadDashboardView().then((module) => ({ default: module.Dashboard })));
@@ -38,12 +42,17 @@ export interface OfficeDeskFrameProps {
   startAtDesk: boolean;
   onStartAtDesk: (next: boolean) => void;
   onClose: () => void;
+  /** 내 모니터의 낙서와 쪽지. 없으면(함께 쓰는 사무실이 아니다) null. */
+  mine?: OfficeDeskMineInput | null;
 }
 
-export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onClose }: OfficeDeskFrameProps) {
+export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onClose, mine = null }: OfficeDeskFrameProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const monitor = useOfficeDeskMine(mine);
+  const escapeRef = useRef(monitor.escape);
+  escapeRef.current = monitor.escape;
   useOfficeFocusHold(frameRef);
 
   useEffect(() => {
@@ -51,6 +60,7 @@ export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onCl
       if (event.key !== 'Escape' || event.defaultPrevented || event.repeat) return;
       if (isOfficeTextEntry(document.activeElement as HTMLElement | null) || somethingOpenAbove(frameRef.current)) return;
       event.preventDefault();
+      if (escapeRef.current()) return;
       closeRef.current();
     };
     window.addEventListener('keydown', onKey);
@@ -64,6 +74,7 @@ export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onCl
         <header className="office-desk-head">
           <button type="button" className="office-deco-btn office-deco-btn--main" onClick={onClose}>사무실로 돌아가기 <kbd>Esc</kbd></button>
           <h2>내 자리 화면</h2>
+          {monitor.tools}
           <label className="office-px-check">
             <input type="checkbox" checked={startAtDesk} onChange={(event) => onStartAtDesk(event.target.checked)} />
             사무실을 열면 이 화면부터
@@ -73,6 +84,7 @@ export function OfficeDeskFrame({ from, reduce, startAtDesk, onStartAtDesk, onCl
           <Suspense fallback={<p className="office-desk-wait" role="status">대시보드를 여는 중…</p>}>
             <Dashboard />
           </Suspense>
+          {monitor.layer}
         </div>
       </div>
     </div>

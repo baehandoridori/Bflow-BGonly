@@ -228,7 +228,7 @@ test('마이그레이션은 새것을 더하기만 한다: 지우는 문장이 �
   for (const [name, args] of Object.entries(WRAPPERS)) assert.ok(head.includes(`DROP FUNCTION IF EXISTS public.${name}(${args});`), name);
   assert.ok(head.includes('DROP FUNCTION IF EXISTS public.office_notes_notify_change();'));
   // 사무실의 마이그레이션은 이 파일과 2단계 '같이 있기' 둘(만드는 글 · '같이 있기 끄기'를 고친 글 — tests/officeTogetherMigration.test.ts)뿐이다(다른 서버 표를 같이 만들지 않는다).
-  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)).sort(), ['2026-12-11-office-notes.sql', '2026-12-14-office-live-off.sql', '2026-12-14-office-together.sql', '2026-12-15-office-desk-fine.sql', '2026-12-15-office-titles.sql', '2026-12-16-office-desk-fun.sql', '2026-12-17-office-doodle-fine.sql']);
+  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)).sort(), ['2026-12-11-office-notes.sql', '2026-12-14-office-live-off.sql', '2026-12-14-office-together.sql', '2026-12-15-office-desk-fine.sql', '2026-12-15-office-titles.sql', '2026-12-16-office-desk-fun.sql', '2026-12-17-office-doodle-fine.sql', '2026-12-17-office-sticky-place.sql']);
 });
 
 test('확인용 SQL: 한 묶음 · ROLLBACK · anon 직접 접근 거부 · 권한 표', () => {
@@ -252,11 +252,12 @@ test('메인 저장소와 IPC: 세션 토큰만 보내고, 서버 적용 전이�
   assert.match(store, /\['42P01', 'PGRST205', '42883', 'PGRST202'\]/);
   assert.match(store, /if \(missingMigration\(error\)\) throw new Error\(OFFICE_NOTES_NOT_READY\);/);
   assert.doesNotMatch(store + ipc, /setInterval|setTimeout|retry/i);
-  for (const channel of ['office-notes:list', 'office-notes:add', 'office-notes:update', 'office-notes:move', 'office-notes:set-pinned', 'office-notes:delete']) {
+  for (const channel of ['office-notes:list', 'office-notes:add', 'office-notes:update', 'office-notes:move', 'office-notes:set-pinned', 'office-notes:resize', 'office-notes:delete']) {
     assert.match(ipc, new RegExp(`ipc\\.handle\\('${channel}'`));
   }
-  assert.equal((ipc.match(/checkRequestEpoch\(requestEpoch, origin\);/g) ?? []).length, 6);
-  assert.equal((ipc.match(/notify\(\);\s*current\(origin\);/g) ?? []).length, 5);
+  // v1.163.0 의 크기 바꾸기(office-notes:resize)까지 일곱 채널, 바꾸는 여섯이 끝난 뒤 한 번씩 알린다.
+  assert.equal((ipc.match(/checkRequestEpoch\(requestEpoch, origin\);/g) ?? []).length, 7);
+  assert.equal((ipc.match(/notify\(\);\s*current\(origin\);/g) ?? []).length, 6);
   assert.equal((ipc.match(/throw new Error\(OFFICE_NOTES_RESPONSE_DISCARDED\)/g) ?? []).length, 2);
   assert.doesNotMatch(ipc, /origin\.role/);
 });
@@ -286,7 +287,7 @@ test('배선: main 은 토큰 해석기와 IPC 와 실시간 콜백을 잇고, p
 test('미리보기: 가짜 서버(officePreviewStore.ts)로 넘기고, 누구인지는 미리보기의 로그인 계정이 정한다', () => {
   const mock = read('src/mocks/devElectronAPI.ts');
   assert.match(mock, /createOfficeNotesPreviewStore,/);
-  for (const name of ['officeNotesList', 'officeNotesAdd', 'officeNotesUpdate', 'officeNotesMove', 'officeNotesSetPinned', 'officeNotesDelete']) {
+  for (const name of ['officeNotesList', 'officeNotesAdd', 'officeNotesUpdate', 'officeNotesMove', 'officeNotesSetPinned', 'officeNotesResize', 'officeNotesDelete']) {
     assert.match(mock, new RegExp(`${name}: async \\([^)]*\\) => \\{ const \\{[^}]*\\} = requireOfficePreviewSession\\(\\);`), name);
   }
   assert.match(mock, /officeNotesAdd: async \(id, draft, x, y\) => \{ const \{ actor, assertCurrent \} = requireOfficePreviewSession\(\); const row = await officeNotesPreviewStore\(\)\.add\(actor, id, draft, x, y\);/);

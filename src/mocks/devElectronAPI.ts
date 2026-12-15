@@ -4219,6 +4219,7 @@ export function installDevElectronAPI(): void {
     officeNotesUpdate: async (id, expectedVersion, draft) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().update(actor, id, expectedVersion, draft); assertCurrent(); return row; },
     officeNotesMove: async (id, x, y) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().move(actor, id, x, y); assertCurrent(); return row; },
     officeNotesSetPinned: async (id, pinned) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().setPinned(actor, id, pinned); assertCurrent(); return row; },
+    officeNotesResize: async (id, size) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const row = await officeNotesPreviewStore().resize(actor, id, size); assertCurrent(); return row; },
     officeNotesDelete: async (id) => { const { actor, assertCurrent } = requireOfficePreviewSession(); const result = await officeNotesPreviewStore().remove(actor, id); assertCurrent(); return result; },
     onOfficeNotesChanged: (callback) => { try { return officeNotesPreviewStore().subscribe(callback); } catch { return () => undefined; } },
     // 사무실 '같이 있기': officeAccess* · officeScene* · officeMeSave · officeChat* · officeSyncFile* · officeLayoutKeep · officeArtKeep · officeLayoutSavedAt · officeLive*.

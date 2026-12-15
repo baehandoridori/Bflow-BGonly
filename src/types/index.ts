@@ -1104,6 +1104,8 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeNotesUpdate: (id: string, expectedVersion: number, draft: import('../shared/officeNotes').OfficeNoteDraft) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesMove: (id: string, x: number, y: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesSetPinned: (id: string, pinned: boolean) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
+  /** 메모지의 크기(0.6~2). 붙인 사람만. 옛 실행 파일에는 없다. */
+  officeNotesResize: (id: string, size: number) => Promise<import('../shared/officeNotes').OfficeNoteRow>;
   officeNotesDelete: (id: string) => Promise<{ ok: boolean; deleted: boolean }>;
   onOfficeNotesChanged: (callback: () => void) => () => void;
   /**
@@ -1126,6 +1128,10 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 누군가의 책상에 쪽지 한 장을 붙인다. id 는 화면이 만든 번호(UUID). */
   officeStickyAdd?: (owner: string, id: string, text: string, color: string, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
   officeStickyRemove?: (id: string, as: string) => Promise<OfficeAnswer<{ id: string }>>;
+  /** 쪽지를 모니터 그림의 그 자리 · 그 크기로 붙인다(v1.163.0). 이 서버 글이 없는 서버면 not-ready — 화면은 그때 officeStickyAdd 로 자리 없이 붙인다. */
+  officeStickyAddAt?: (owner: string, id: string, text: string, color: string, place: import('../shared/officeTogether').OfficeStickyPlace, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
+  /** 붙은 쪽지를 옮기거나 크기를 바꾼다(받은 사람 · 붙인 사람 · 사무실의 주인). 그사이 떨어졌으면 conflict. */
+  officeStickyMove?: (id: string, place: import('../shared/officeTogether').OfficeStickyPlace, as: string) => Promise<OfficeAnswer<import('../shared/officeTogether').OfficeSticky>>;
   /** 책상 위 물건이 나가 있는 바닥의 자리를 적는다(null 이면 제자리로 돌아갔다). */
   officeLooseSet?: (of: import('../shared/officeDeed').OfficeThingKey, at: { x: number; z: number } | null, as: string) => Promise<OfficeAnswer<{ ok: true }>>;
   /** 저장된 줄 하나로 답한다. clientId 는 화면이 만든 번호(UUID) — 같은 번호로 다시 보내도 한 줄이다. */

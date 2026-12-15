@@ -14,7 +14,7 @@ import type { OfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import type { OfficeSavedLayout } from '../shared/officeLayout.ts';
 import {
-  OFFICE_NOTES_MAX, OFFICE_NOTES_REFUSAL, canDeleteOfficeNote, canMoveOfficeNote, canPinOfficeNote, isOfficeNoteColor, isOfficeNoteId, isOfficeNoteRow,
+  OFFICE_NOTE_SIZE, OFFICE_NOTES_MAX, OFFICE_NOTES_REFUSAL, canDeleteOfficeNote, canMoveOfficeNote, canPinOfficeNote, isOfficeNoteColor, isOfficeNoteId, isOfficeNoteRow,
   officeNotePos, officeNoteTextProblem, sanitizeOfficeNoteBody, sanitizeOfficeNoteTitle,
 } from '../shared/officeNotes.ts';
 import type { OfficeNoteRow } from '../shared/officeNotes.ts';
@@ -282,6 +282,22 @@ export function createOfficeNotesPreviewStore(options: OfficeNotesPreviewOptions
         return target;
       });
       notifyChanged();
+      return { ...row };
+    },
+    /** 크기(서버의 office_notes_session_resize): 붙인 사람만, 버전은 그대로, 같은 크기면 쓰지 않는다. */
+    async resize(actor: OfficeNotesPreviewActor, id: unknown, size: unknown): Promise<OfficeNoteRow> {
+      const scale = typeof size === 'number' && Number.isFinite(size) && size >= OFFICE_NOTE_SIZE.min && size <= OFFICE_NOTE_SIZE.max ? size : null;
+      if (!isOfficeNoteId(id) || scale === null) throw new Error(OFFICE_NOTES_REFUSAL.request);
+      let changed = false;
+      const row = await withLock(() => {
+        const rows = readRows();
+        const target = rows.find((candidate) => candidate.id === id);
+        if (!target) throw new Error(OFFICE_NOTES_REFUSAL.gone);
+        if (target.created_by !== actor.id) throw new Error(OFFICE_NOTES_REFUSAL.resizeOthers);
+        if (target.size !== scale) { target.size = scale; target.updated_at = now(); writeRows(rows); changed = true; }
+        return target;
+      });
+      if (changed) notifyChanged();
       return { ...row };
     },
     async setPinned(actor: OfficeNotesPreviewActor, id: unknown, pinned: unknown): Promise<OfficeNoteRow> {

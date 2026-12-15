@@ -1,0 +1,74 @@
+/*
+ * 쪽지와 메모의 크기(v1.163.0) — 공지 게시판 메모의 크기(ui/OfficeNoticeBoard.tsx), 책상 창 모니터 위의 쪽지(ui/OfficeStickyLayer.tsx),
+ * 내 자리 화면의 내 모니터(ui/OfficeDeskMine.tsx). 색은 토큰만이고, 종이와 모니터의 색만 인라인으로 온다. 끄는 동안 말고는 움직임이 없다.
+ */
+
+/* ── 게시판 메모의 크기 ── 크기 1 인 메모는 이 규칙을 하나도 받지 않는다(.is-sized 가 없다). */
+.office-note.is-sized .office-note-paper { gap:calc(3px * var(--office-note-scale)); padding:calc(11px * var(--office-note-scale)) calc(9px * var(--office-note-scale)) calc(6px * var(--office-note-scale));
+  font-size:max(8px, calc(12px * var(--office-note-scale))); }
+.office-note.is-sized .office-note-text { font-size:max(8px, calc(11px * var(--office-note-scale))); }
+.office-note.is-sized .office-note-by { font-size:max(8px, calc(10px * var(--office-note-scale))); }
+.office-note.is-sizing { z-index:5; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-note-grip, .office-sticky-grip { position:absolute; right:0; bottom:0; width:16px; height:16px; cursor:nwse-resize; touch-action:none; }
+.office-note-grip::after, .office-sticky-grip::after { content:''; position:absolute; right:3px; bottom:3px; width:6px; height:6px; border-right:2px solid currentColor; border-bottom:2px solid currentColor;
+  opacity:0; }
+.office-note:hover .office-note-grip::after, .office-note.is-selected .office-note-grip::after, .office-note.is-sizing .office-note-grip::after,
+.office-sticky:hover .office-sticky-grip::after, .office-sticky.is-lifted .office-sticky-grip::after { opacity:0.45; }
+.office-notes-size { display:flex; align-items:center; gap:8px; }
+.office-notes-size > span { color:rgb(var(--color-text-secondary)); }
+.office-notes-size .office-deco-btn { min-width:28px; justify-content:center; }
+.office-notes-size output { min-width:40px; text-align:center; font-variant-numeric:tabular-nums; }
+
+/* ── 책상 창: 모니터 위의 쪽지 ── */
+.office-sticky-monitor { position:relative; flex:none; }
+.office-sticky-area { position:absolute; pointer-events:none; }
+.office-sticky { position:absolute; box-sizing:border-box; border-radius:2px; box-shadow:0 2px 5px rgb(var(--color-shadow) / var(--shadow-alpha)); pointer-events:auto; }
+.office-sticky-paper { display:block; width:100%; height:100%; box-sizing:border-box; margin:0; padding:9% 10%; border:0; border-radius:2px; background:transparent; color:inherit; font:inherit;
+  line-height:1.3; text-align:left; overflow:hidden; cursor:pointer; user-select:none; }
+.office-sticky.is-movable .office-sticky-paper { cursor:grab; touch-action:none; }
+.office-sticky.is-lifted { z-index:3; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-sticky.is-lifted .office-sticky-paper { cursor:grabbing; }
+.office-sticky.is-open { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-sticky-text { display:block; max-height:100%; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; }
+.office-sticky-paper:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+[data-color-mode="light"] .office-sticky-paper:focus-visible { outline-color:rgb(var(--color-accent)); }
+
+/* 쓰는 쪽지: 놓은 자리에서 쓸 만큼만 커진다. */
+.office-sticky.is-draft { z-index:4; display:flex; flex-direction:column; gap:4px; padding:10px; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-sticky.is-draft:focus-within { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+[data-color-mode="light"] .office-sticky.is-draft:focus-within { outline-color:rgb(var(--color-accent)); }
+.office-sticky-write { flex:1 1 auto; min-height:0; margin:0; padding:0; border:0; outline:0; background:transparent; color:inherit; font:inherit; font-size:13px; line-height:1.4; resize:none; }
+.office-sticky-count { flex:none; font-size:10px; text-align:right; opacity:0.72; font-variant-numeric:tabular-nums; }
+.office-sticky-count.is-over { color:rgb(var(--color-length-down)); opacity:1; font-weight:700; }
+
+/* 크게 읽기: 모니터 쪽 가운데의 작은 판. 바깥을 누르면 닫힌다(veil 은 비친다). */
+.office-sticky-veil { position:absolute; inset:0; z-index:5; }
+.office-sticky-read { position:absolute; left:50%; top:50%; z-index:6; transform:translate(-50%, -50%); width:min(300px, calc(100% - 24px)); max-height:calc(100% - 24px); box-sizing:border-box;
+  display:flex; flex-direction:column; gap:8px; padding:12px; overflow-y:auto; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-card));
+  box-shadow:0 10px 26px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-sticky-sheet { padding:14px 14px 10px; border-radius:2px; box-shadow:0 2px 5px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-sticky-sheet p { margin:0; font-size:16px; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; }
+.office-sticky-sheet small { display:block; margin-top:10px; font-size:11px; opacity:0.72; }
+.office-sticky-read .office-notes-problem { min-height:0; }
+
+/* 오른쪽 칸의 쪽지 묶음: 끌어서 모니터에 놓는다. 누르면 그 색을 고른다(키보드의 '붙이기'가 쓴다). */
+.office-sticky-pads { display:flex; gap:8px; }
+.office-sticky-pad { flex:none; width:34px; height:34px; margin:0; padding:0; border:0; border-radius:2px; box-shadow:0 1px 0 rgb(var(--color-shadow) / var(--shadow-alpha)), 0 3px 4px -1px rgb(var(--color-shadow) / var(--shadow-alpha));
+  cursor:grab; touch-action:none; }
+.office-sticky-pad[aria-pressed="true"] { outline:2px solid rgb(var(--color-accent)); outline-offset:2px; }
+.office-sticky-pad:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-sticky-pad:active { cursor:grabbing; }
+.office-sticky-ghost { position:fixed; z-index:9999; border-radius:2px; box-shadow:0 10px 22px rgb(var(--color-shadow) / var(--shadow-alpha)); opacity:0.9; pointer-events:none; }
+
+/* ── 내 자리 화면: 내 모니터의 낙서와 쪽지(ui/OfficeDeskMine.tsx) ── 대시보드의 창 · 메뉴(z 40~)보다 아래에 둔다. */
+.office-mine { position:absolute; inset:0; z-index:30; pointer-events:none; }
+.office-mine > * { pointer-events:auto; }
+.office-mine-cover { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:16px; box-sizing:border-box;
+  background:rgb(var(--color-bg-primary)); font-size:12px; line-height:1.5; }
+.office-mine-cover p { margin:0; }
+.office-mine-face { flex:none; padding:4px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; }
+.office-mine-under { display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:28px; color:rgb(var(--color-text-secondary)); }
+.office-mine-thumb { position:absolute; right:12px; bottom:12px; margin:0; padding:3px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px; cursor:pointer;
+  box-shadow:0 4px 12px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+.office-mine-thumb:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+[data-color-mode="light"] .office-mine-thumb:focus-visible { outline-color:rgb(var(--color-accent)); }

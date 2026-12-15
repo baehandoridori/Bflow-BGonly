@@ -259,13 +259,30 @@ export function officeStickyClean(text: string): string {
   return cleanShort(text, OFFICE_STICKY.text);
 }
 
-/** 쪽지 한 장을 읽는다. 모양이 어긋나거나 다듬어 남는 글이 없으면 null. */
+/** 쪽지 한 장을 읽는다. 모양이 어긋나거나 다듬어 남는 글이 없으면 null. 자리(x · y · size)는 셋이 다 맞을 때만 싣는다(v1.163.0). */
 export function readOfficeSticky(value: unknown): OfficeSticky | null {
   if (!isRecord(value)) return null;
   const { id, by, text, color, at } = value;
   if (typeof id !== 'string' || typeof by !== 'string' || typeof text !== 'string' || typeof color !== 'string' || typeof at !== 'string') return null;
   const clean = officeStickyClean(text);
-  return id && by && clean ? { id, by, text: clean, color, at } : null;
+  if (!id || !by || !clean) return null;
+  const place = readOfficeStickyPlace(value);
+  return place ? { id, by, text: clean, color, at, ...place } : { id, by, text: clean, color, at };
+}
+
+/**
+ * 쪽지의 자리(v1.163.0): 모니터 그림 안에서 쪽지 가운데의 자리(왼쪽 위 0,0 · 오른쪽 아래 1,1)와 크기 배율. 서버는 셋을 함께 적거나 함께 비운다.
+ * 자리가 없는 쪽지(v1.162.0 이 붙인 것)는 쓰는 쪽이 지금처럼 차례대로 놓는다.
+ */
+export const OFFICE_STICKY_SIZE = { min: 0.6, max: 2 } as const;
+export type OfficeStickyPlace = { x: number; y: number; size: number };
+
+/** 자리 셋을 읽는다(서버와 같은 자리수로 반올림). 하나라도 없거나 벗어나면 null. */
+export function readOfficeStickyPlace(value: unknown): OfficeStickyPlace | null {
+  if (!isRecord(value)) return null;
+  const { x, y, size } = value;
+  if (!isNumber(x) || !isNumber(y) || !isNumber(size) || x < 0 || x > 1 || y < 0 || y > 1 || size < OFFICE_STICKY_SIZE.min || size > OFFICE_STICKY_SIZE.max) return null;
+  return { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000, size: Math.round(size * 100) / 100 };
 }
 
 /** sync 의 doodles 칸. 칸이 없으면(옛 서버 · 묻지 않았다) null. 읽을 수 없는 줄만 뺀다 — 번호가 남아 있으면 다음에 다시 묻는다. */
