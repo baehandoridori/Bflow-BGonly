@@ -15,7 +15,10 @@ import { officeDecoRoomIndex } from '../domain/officeDeco';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePanelBoardUnder, officePanelThumbScale } from '../domain/officePanelSize';
 import { cloneOfficePixels } from '../domain/officePixelEdit';
-import { blockSample, readOfficeBlocks } from '../domain/officeBlocks';
+import { Box } from 'lucide-react';
+import { partSample, readOfficeParts } from '../domain/officeParts';
+import { OfficePartsEditor } from './OfficePartsEditor';
+import { readOfficeBlocks } from '../domain/officeBlocks';
 import { OfficeBlockEditor } from './OfficeBlockEditor';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { DecoHelp } from './OfficeDecoKit';
@@ -44,6 +47,7 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
   const { arts, rev } = useSyncExternalStore(art.subscribe, art.getState);
   const [kind, setKind] = useState<OfficeArtKind>('stand');
   const [size, setSize] = useState(0);
+  const [furnitureSize, setFurnitureSize] = useState(3);
   // 지우기를 한 번 누른 그림. 한 번 더 누르면 지운다. 다른 데로 가면 풀린다.
   const [doomed, setDoomed] = useState('');
   // 패널을 크게 볼 때는 그림이 한 단계 큰 정수 배로 보인다.
@@ -52,15 +56,15 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
   // 이 그림을 바닥 무늬로 이어 깐 방의 수.
   const tiled = (id: string) => deco.layout.rooms.reduce((n, room) => n + (room.pattern?.kind === 'art' && room.pattern.art === kindOf(id) ? 1 : 0), 0);
 
-  const models = useMemo(() => new Set(arts.filter(piece => piece.kind === 'stand' && readOfficeBlocks(piece)).map(piece => piece.id)), [arts, rev]);
+  const models = useMemo(() => new Set(arts.filter(piece => piece.kind === 'stand' && (readOfficeParts(piece) || readOfficeBlocks(piece))).map(piece => piece.id)), [arts, rev]);
 
   const pick = (piece: OfficeArtPiece) => {
     if (officeArtPieceBlank(piece) && edit.place !== kindOf(piece.id)) { store.note('아직 아무것도 그리지 않은 그림이에요. 먼저 그려 주세요.'); return; }
     store.choose(kindOf(piece.id));
   };
-  const make = (blocks = false) => {
-    const [tw, th] = SIZES[size];
-    const piece = art.createArt(kind, tw, th, blocks ? blockSample(tw * 8, th * 8, 'chair') : undefined);
+  const make = (furniture = false) => {
+    const [tw, th] = SIZES[furniture ? furnitureSize : size];
+    const piece = furniture ? art.createArt('stand', tw, th, partSample(tw * 100, th * 100, 'desk')) : art.createArt(kind, tw, th);
     if (!piece) { store.note(art.writable ? `그림은 ${art.maxArts}개까지 만들 수 있어요.` : OFFICE_ART_LOCKED_NOTE); return; }
     onDraw(piece.id, true);
   };
@@ -75,10 +79,20 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
   // 가구 고르기의 묶음 하나로 들어간다(ui/OfficeDecoPanel.tsx 가 '직접 그린 그림' 줄을 펼쳤을 때) — 제목은 그 줄이 맡는다.
   return (
     <div id={id} className="office-pick-art" role="group" aria-label="직접 그린 그림">
+      <div className="office-deco-box office-parts-create">
+        <div className="office-deco-row">
+          <strong>3D 가구</strong>
+          <select aria-label="가구 크기" value={furnitureSize} onChange={event => setFurnitureSize(Number(event.target.value))}>
+            {SIZES.map(([tw, th], i) => <option key={i} value={i}>가로 {tw}칸 · 높이 {th}칸</option>)}
+          </select>
+        </div>
+        <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!art.writable || arts.length >= art.maxArts}
+          onClick={() => make(true)}><Box size={15} />3D 가구 만들기</button>
+      </div>
       {arts.length > 0 && (
         <ul className="office-art-list">
           {arts.map((piece) => {
-            const count = placed(piece.id), floors = tiled(piece.id), name = models.has(piece.id) ? `블록 가구 ${piece.tw}×${piece.th}칸` : officeArtName(piece);
+            const count = placed(piece.id), floors = tiled(piece.id), name = models.has(piece.id) ? `3D 가구 ${piece.tw}×${piece.th}칸` : officeArtName(piece);
             return (
               <li key={piece.id} className="office-art-card">
                 <button type="button" className="office-art-thumb" aria-pressed={edit.place === kindOf(piece.id)} aria-label={`${name} 놓기`} onClick={() => pick(piece)}>
@@ -116,8 +130,6 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
         <div className="office-deco-row">
           {/* 못 만들 때도 단추를 끄지 않고 흐리게만 한다(꺼진 단추는 포커스를 잃는다) — 누르면 까닭을 알린다. */}
           <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!art.writable || arts.length >= art.maxArts} onClick={() => make()}>그리기</button>
-          {kind === 'stand' && <button type="button" className="office-deco-btn" aria-disabled={!art.writable || arts.length >= art.maxArts}
-            onClick={() => make(true)}>3D 블록 만들기</button>}
         </div>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
@@ -207,7 +219,9 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
   const cur = useSyncExternalStore(editor.subscribe, () => editor.getState().cur);
   // 그리던 그림이 사라졌으면(다른 데서 지웠으면) 목록으로 돌아간다.
   useEffect(() => { if (!piece) onDone(); }, [piece, onDone]);
-  const model = useMemo(() => piece?.kind === 'stand' ? readOfficeBlocks(piece) : null, [piece, rev]);
+  const parts = useMemo(() => piece?.kind === 'stand' ? readOfficeParts(piece) : null, [piece, rev]);
+  // 이전 미리보기에서 만들어 둔 가구의 편집 원본은 기존 방식으로 보존한다.
+  const model = useMemo(() => !parts && piece?.kind === 'stand' ? readOfficeBlocks(piece) : null, [piece, rev, parts]);
   if (!piece) return null;
   // 타일을 깔 방을 지금의 배치에서 id 로 찾는다. 그리는 동안 그 방이 사라졌으면(tileFor 없음) 다른 방에 깔지 않는다 — 그림은 목록에 남는다.
   const tile = tileRoomId !== undefined, tileIndex = officeDecoRoomIndex(deco, tileRoomId), tileFor = tileIndex < 0 ? null : deco.layout.rooms[tileIndex];
@@ -234,15 +248,17 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
       store.note('타일을 깔 방이 없어졌어요. 그린 그림은 직접 그린 그림 목록에 남겨 두었어요.');
     } else if (place && !blank) {
       if (edit.place !== kind) store.choose(kind);
-      store.note('바닥을 누르면 그림이 놓입니다. 고치면 놓아 둔 것도 함께 바뀌어요.');
+      store.note(parts ? '바닥을 클릭해 가구를 놓으세요. R로 돌릴 수 있어요.' : '바닥을 누르면 그림이 놓입니다. 고치면 놓아 둔 것도 함께 바뀌어요.');
     }
     onDone();
   };
 
+  if (parts) return <OfficePartsEditor model={parts} editor={editor} note={note} onFinish={finish} />;
+
   return (
     <section aria-labelledby="office-art-draw">
       <div className="office-px-head">
-        <h2 id="office-art-draw">{model ? '3D 블록' : tile ? '바닥 타일 그리기' : '그림 그리기'} · {model || tile ? `${piece.tw}×${piece.th}칸` : officeArtName(piece)}</h2>
+        <h2 id="office-art-draw">{model ? '이전 3D 가구' : tile ? '바닥 타일 그리기' : '그림 그리기'} · {model || tile ? `${piece.tw}×${piece.th}칸` : officeArtName(piece)}</h2>
         {tools}
         <button type="button" className="office-deco-btn" onClick={() => finish(false)}>{tile ? '돌아가기' : '목록으로'}</button>
       </div>

@@ -29,6 +29,14 @@ export const OFFICE_STANDER_MARGIN = 0.2;
 /** 책상과 의자를 한 번에 놓는 '자리 세트'의 이름(가구 종류가 아니다). */
 export const OFFICE_SEAT_SET = 'set';
 
+/** 같은 세운 그림 종류라도 실제로 입체가 올라온 열쇠만 가구처럼 돌릴 수 있다. */
+export type OfficeModelCheck = (kind: string) => boolean;
+export function officeCanRotate(kind: string, isModel?: OfficeModelCheck): boolean {
+  if (kind === OFFICE_SEAT_SET) return true;
+  const template = officeFurniture(kind);
+  return !!template && (!template.upright || (template.kind === 'art' && !!isModel?.(kind)));
+}
+
 export const OFFICE_FLOOR_SWATCHES: readonly string[] = ['#8a6f5a', '#b08b63', '#5f4a3f', '#9a9cab', '#4b5d7a', '#5d7a63', '#a8656a', '#d9d3c7'];
 export const OFFICE_WALL_SWATCHES: readonly string[] = ['#cfc8ba', '#ece7dc', '#b9c7c0', '#c3cbdc', '#e2c9c0', '#d9cfa8', '#8f93a6', '#4b4a6a'];
 
@@ -99,7 +107,7 @@ export interface OfficePlaceShape {
  * place 는 가구 종류 이름 또는 OFFICE_SEAT_SET. tint 는 고른 색, look 은 고른 모양 옵션(둘 다 자리 세트에서는 책상의 것).
  * 모르는 이름이면 null. 색 · 옵션을 고르지 않았으면 그 칸을 두지 않는다(예전에 놓던 것과 같은 모양).
  */
-export function officePlaceShape(place: string, rot: OfficeProp['rot'], tint?: string, look?: OfficeProp['look']): OfficePlaceShape | null {
+export function officePlaceShape(place: string, rot: OfficeProp['rot'], tint?: string, look?: OfficeProp['look'], isModel?: OfficeModelCheck): OfficePlaceShape | null {
   const dress = (part: OfficeDraftProp): OfficeDraftProp => {
     if (tint) part.tint = tint;
     if (look && Object.keys(look).length > 0) part.look = look;
@@ -109,9 +117,7 @@ export function officePlaceShape(place: string, rot: OfficeProp['rot'], tint?: s
     const parts = SEAT_SET[rot].map(([kind, x, z]): OfficeDraftProp => (kind === 'desk' ? dress({ kind, x, z, rot }) : { kind, x, z, rot }));
     return { parts, w: 2, d: 2 };
   }
-  const template = officeFurniture(place);
-  if (!template) return null;
-  const turned: OfficeProp['rot'] = template.upright ? 0 : rot, size = officePropSize({ kind: place, rot: turned });
+  const turned: OfficeProp['rot'] = officeCanRotate(place, isModel) ? rot : 0, size = officePropSize({ kind: place, rot: turned });
   if (!size) return null;
   return { parts: [dress({ kind: place, x: 0, z: 0, rot: turned })], w: size.w, d: size.d };
 }
@@ -136,10 +142,10 @@ export function officeDragSpot(grid: OfficeGrid, prop: Pick<OfficeProp, 'kind' |
   return { x: snapInside(x, size.w, grid.x0, grid.x0 + grid.w), z: snapInside(z, size.d, grid.z0, grid.z0 + grid.d) };
 }
 
-/** 90도 돌린 모습. 가운데를 지키되 반 칸에 맞춘다(2×1 을 돌리면 1×2 가 된다). 세워 둔 그림은 돌릴 수 없어 null. */
-export function officeRotatedProp<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>(grid: OfficeGrid, prop: T): T | null {
-  const template = officeFurniture(prop.kind), before = officePropSize(prop);
-  if (!template || !before || template.upright) return null;
+/** 90도 돌린 모습. 가운데를 지키되 반 칸에 맞춘다(2×1 을 돌리면 1×2 가 된다). 평면으로 세운 그림은 돌릴 수 없어 null. */
+export function officeRotatedProp<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>(grid: OfficeGrid, prop: T, isModel?: OfficeModelCheck): T | null {
+  const before = officePropSize(prop);
+  if (!before || !officeCanRotate(prop.kind, isModel)) return null;
   const rot = ((prop.rot + 1) % 4) as OfficeProp['rot'], after = officePropSize({ kind: prop.kind, rot });
   if (!after) return null;
   const cx = prop.x + before.w / 2, cz = prop.z + before.d / 2;
@@ -236,7 +242,7 @@ export function officeGroupFits(field: OfficeFitField, members: readonly OfficeD
  * 축은 덩어리를 두르는 네모의 가운데다. 그 가운데가 반 칸 눈금과 어긋나는 모양(가로와 세로의 차가 반 칸의 홀수 배)이면 축을
  * 1/4칸 옆에 둔다 — 누울 때와 설 때 반대쪽으로 두어서, 네 번 돌리면 제자리다. 놓을 수 있는지는 따지지 않는다(officeGroupFits).
  */
-export function officeGroupTurn<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>(members: readonly T[]): T[] | null {
+export function officeGroupTurn<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot'>>(members: readonly T[], isModel?: OfficeModelCheck): T[] | null {
   const box = officePartsBox(members);
   if (!box) return null;
   const w = box.x1 - box.x0, d = box.z1 - box.z0, gz = (box.z0 + box.z1) / 2;
@@ -244,9 +250,9 @@ export function officeGroupTurn<T extends Pick<OfficeProp, 'kind' | 'x' | 'z' | 
   if (!Number.isInteger((gx - gz) * 2)) gx += w > d ? 0.25 : -0.25;
   const turned: T[] = [];
   for (const member of members) {
-    const template = officeFurniture(member.kind), before = officePropSize(member);
-    if (!template || !before) return null;
-    const rot = (template.upright ? member.rot : (member.rot + 1) % 4) as OfficeProp['rot'], after = officePropSize({ kind: member.kind, rot });
+    const before = officePropSize(member);
+    if (!before) return null;
+    const rot = (officeCanRotate(member.kind, isModel) ? (member.rot + 1) % 4 : member.rot) as OfficeProp['rot'], after = officePropSize({ kind: member.kind, rot });
     if (!after) return null;
     // 가운데에서 본 자리 (rx, rz) → (rz, -rx): 남쪽에 있던 것이 동쪽으로 간다.
     const rx = member.x + before.w / 2 - gx, rz = member.z + before.d / 2 - gz;

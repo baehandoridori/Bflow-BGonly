@@ -1,6 +1,10 @@
+import { OfficeSmokeFlow } from '../domain/officeSmokeFlow.ts';
+import { officeSmokeSheet, OFFICE_WISP_SIZE } from './officeCigarette.ts';
+import type { OfficeTurn } from '../domain/officeTurn.ts';
+import type { OfficePerson } from './OfficeScene.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { Vector3 } from 'three';
-import type { PerspectiveCamera } from 'three';
+import type { PerspectiveCamera, ShaderMaterial } from 'three';
 import type { OfficeProp,OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficePlayPerson,OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
@@ -62,7 +66,8 @@ export class BaePlay {
   private resetAir=true;
   private who=new Map<string,OfficePlayPerson>();
   private resting=new Set<string>();
-  private puffing:{at:Point;dir:OfficeFacing;start:number}[]=[];
+  private smokeFlow = new OfficeSmokeFlow();
+  private smokeSheet?: HTMLCanvasElement;
   private trail:Trail=[];
   private peerTrails=new Map<string,Trail>();
   private spots:Spot[]=[];
@@ -181,7 +186,7 @@ export class BaePlay {
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.puffing.length>0||this.trail.length>0||this.peerTrails.size>0||this.flights.size>0||this.jumping.size>0;
+      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flights.size>0||this.jumping.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -304,8 +309,16 @@ export class BaePlay {
   }
   ring(send=true){this.alarmEnd=seconds()+3;this.wake();if(send)this.send({v:1,k:'e',a:'alarm'})}
   quiet(){this.alarmEnd=0;this.wake()}
-  puff(p:Point & {dir:OfficeFacing}){
-    this.puffing.push({at:{x:p.x,z:p.z},dir:p.dir,start:seconds()});this.wake();
+  puff(person: OfficePerson) {
+    this.smokeFlow.begin(person, this.now);
+    this.wake();
+  }
+  smoke(person: OfficePerson, turn: OfficeTurn) {
+    if (!person.mesh.visible) return;
+    const dir = person.frame[0] as OfficeFacing;
+    const { x, y, z } = person.mesh.position;
+    const roll = (person.mesh.material as ShaderMaterial).uniforms.rot.value;
+    this.smokeFlow.sample(person, { x, y, z, dir, turn, roll, mouth: person.mouths[dir] }, this.now, this.reduced);
   }
   collapse(force=false,gas?:OfficeGas){
     this.downSince=seconds();this.resting.clear();
@@ -402,7 +415,7 @@ export class BaePlay {
       if(this.now-(trail.at(-1)?.start??-1)>.037)trail.push({at:{x:p.x,z:p.z},start:this.now});
       this.peerTrails.set(p.u,trail);
     }
-    this.puffing=this.puffing.filter(t=>this.now-t.start<2.45);
+    this.smokeFlow.advance(this.now, this.reduced);
     const focus=this.focusedFlight;
     const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,elapsed:Math.floor(this.elapsed),
       run:meter(this.run,this.runDuration),power:meter(this.power,this.powerDuration),
@@ -437,7 +450,7 @@ export class BaePlay {
     if(jump!==undefined&&!base)return {...(current??p),lift:(this.reduced?.3:.94)*parabola(clamp01((this.now-jump)/JUMP)),roll:0};
     return base;
   }
-  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined){
+  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined,spins?:readonly (Point & {angle:number;lift:number})[]){
     const fx=this.fx;
     if(fx.width!==canvas.width||fx.height!==canvas.height){fx.width=canvas.width;fx.height=canvas.height}
     const ctx=fx.getContext('2d')!;ctx.clearRect(0,0,fx.width,fx.height);
@@ -462,6 +475,23 @@ export class BaePlay {
       ctx.fillRect(Math.round(x/dot)*dot,Math.round(y/dot)*dot,Math.max(1,Math.round(w/dot))*dot,Math.max(1,Math.round(h/dot))*dot);
     };
     const box=brush(dot);
+    // 의자 바퀴 양옆에 반 바퀴씩 엇갈리는 짧은 도트 궤적. 회전이 느려질 때 함께 사라진다.
+    if (!this.reduced && spins?.length) {
+      ctx.save();
+      for (const spin of spins) {
+        if (!this.visible(spin.x,spin.z)) continue;
+        const center=project(spin,spin.lift,.16);
+        const scale=(center.y-project(spin,spin.lift,1.16).y)*.49;
+        const fade=clamp01((Math.PI*4.5-Math.abs(spin.angle))*.32);
+        for (let arc=0;arc<2;arc++) for (let j=0;j<15;j++) {
+          const a=spin.angle+arc*Math.PI-Math.sign(spin.angle)*j*.077;
+          const r=scale*(1+j*.012);
+          box(center.x+Math.sin(a)*r,center.y+Math.cos(a)*r*.35,dot*1.5,dot,
+            arc?'#fff6d1':'#caf6ff',fade*(1-j/15)*.95);
+        }
+      }
+      ctx.restore();
+    }
     if(outside)for(const f of this.flights.values()){
       if(!this.visible(f.from.x,f.from.z))continue;
       const age=Math.max(0,this.now-f.start), drop=fallAt(f,age,this.reduced);
@@ -491,19 +521,22 @@ export class BaePlay {
         }
       }
     }
-    for(const puff of this.puffing){
-      if(!this.visible(puff.at.x,puff.at.z))continue;
-      const t=(this.now-puff.start)/2.45;
-      const origin=project(puff.at,1.04);
-      for(let i=0;i<9;i++){
-        const k=t-i*.041;if(k<0)continue;
-        const sign=puff.dir==='L'?-1:1;
-        const x=origin.x+sign*size*(.11+k*.37+Math.sin(k*8+i*.36)*.12);
-        const y=origin.y-size*(k*1.16+i*.008),r=dot*(1.7+k*4.6);
-        const a=(1-k)*.77;
-        box(x-r*.6,y-r,1.5*r,2.2*r,'#50546a',a*.52);box(x-r,y-r*.54,r*2,r*1.3,'#b4becc',a);
-        box(x-r*.56,y-r,1.3*r,1.35*r,'#f3f5f6',a);
-      }
+    if (this.smokeFlow.active) {
+      const sheet = this.smokeSheet ??= officeSmokeSheet();
+      const n = OFFICE_WISP_SIZE;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      this.smokeFlow.draw(this.now, this.visible, mark => {
+        const center = project(mark, mark.y, mark.up);
+        const scale = center.y - project(mark, mark.y, mark.up + 1).y;
+        const unit = Math.max(1, Math.round(scale / 32));
+        const diameter = Math.max(2, Math.round(mark.radius * scale * 2 / unit)) * unit;
+        const x = Math.round((center.x - diameter / 2) / unit) * unit;
+        const y = Math.round((center.y - diameter / 2) / unit) * unit;
+        ctx.globalAlpha = mark.alpha;
+        ctx.drawImage(sheet, n * mark.variant, 0, n, n, x, y, diameter, diameter);
+      });
+      ctx.restore();
     }
     const exercise=(foot:{x:number;y:number},size:number,gym:Spot|null,tier:number,walking:boolean,trail:Trail,art:OfficePixels)=>{
       const dot=Math.max(1,Math.round(size/29)),box=brush(dot);

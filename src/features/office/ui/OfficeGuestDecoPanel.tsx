@@ -10,7 +10,7 @@ import { officeArtOfKey, officeFurniture } from '../domain/officeFurniture';
 import { officeGuestArtKey } from '../domain/officeGuestDeco';
 import { OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL } from '../domain/officePanelSize';
 import type { OfficePanelSize } from '../domain/officePanelSize';
-import { OfficeArtDraw, OfficeArtSection, officeArtName } from './OfficeArtSection';
+import { OfficeArtDraw, OfficeArtSection } from './OfficeArtSection';
 import { OfficeSettleContext } from './OfficeDecoBits';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp, DecoPicked } from './OfficeDecoKit';
 import { OfficePanelFitContext, OfficePanelGrip, OfficePanelSizeButton, useOfficePanelSizing } from './OfficePanelSize';
@@ -28,7 +28,8 @@ export function OfficeGuestDecoPanel({ store, art, me, onSettle, size, onSize }:
   // 이름: 놓는 중이면 놓을 그림, 아니면 고른 것.
   const kind = edit.place || selected?.kind || '', piece = kind ? arts.find((one) => one.id === officeArtOfKey(kind)) ?? null : null;
   const template = kind ? officeFurniture(kind) : null;
-  const name = piece ? `${officeArtName(piece)}${edit.place ? ' (놓는 중)' : ''}` : '없음';
+  const canRotate = !!template && store.canRotate(kind);
+  const name = piece ? `${store.placeName(kind)} ${piece.tw}×${piece.th}칸${edit.place ? ' (놓는 중)' : ''}` : '없음';
 
   if (drawing) {
     return (
@@ -47,13 +48,13 @@ export function OfficeGuestDecoPanel({ store, art, me, onSettle, size, onSize }:
         <OfficePanelGrip sizing={sizing} />
         <aside className={sizing.className('office-deco')} style={sizing.style} aria-label="꾸미기">
           <DecoHead id="office-deco-title" title="꾸미기"><OfficePanelSizeButton sizing={sizing} /></DecoHead>
-          <DecoGroup id="office-guest-art-title" title={`직접 그린 그림 ${arts.length}/${art.maxArts}`}>
+          <DecoGroup id="office-guest-art-title" title={`직접 그린 그림 · 3D 가구 ${arts.length}/${art.maxArts}`}>
             <OfficeArtSection id="office-guest-art" store={store} art={art} note="" onDraw={(id, fresh) => setDrawing({ id, fresh })} kindOf={kindOf} />
           </DecoGroup>
           <DecoGroup id="office-deco-selected" title="고른 그림">
             <DecoPicked name={name}>
               <DecoActions>
-                <button type="button" className="office-deco-btn" aria-disabled={!template || !!template.upright} onClick={() => { if (template && !template.upright) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
+                <button type="button" className="office-deco-btn" aria-disabled={!canRotate} onClick={() => { if (canRotate) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
                 <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.removeSelected(); }}>지우기 <kbd>Del</kbd></button>
               </DecoActions>
             </DecoPicked>

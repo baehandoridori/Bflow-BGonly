@@ -121,6 +121,64 @@ test('실제 무대의 다른 사람 텍스처에 숨쉬기 키와 눈을 그린
   } finally { stage.dispose(); }
 });
 
+test('키로 뛰거나 바닥을 찍어 걷는 동안 예약된 시선까지 멈추고 서면 마지막 방향만 공유한다', async t => {
+  const sent: OfficeMotionFrame[] = [];
+  const { stage, frames, glass, dev, key, press, release } = await runOfficeStage({
+    myId: 'me', terracePreview: true, onMotion: frame => sent.push(frame),
+    members: ['me', 'peer'].map(id => ({ id, name: id, desk: null, avatar: null })),
+  });
+  const point = (x: number) => {
+    glass.fire('pointermove', { pointerType: 'mouse', clientX: x, clientY: 360 });
+    frames(2);
+  };
+  try {
+    const { eyes } = custom();
+    eyes.poses.R = eyes.poses.D;
+    glass.fire('storage', { key: 'bflow:office-eyes:1', newValue: JSON.stringify(eyes) });
+    stage.applyLive({ t: 'here', people: [{ s: 'session1', u: 'peer', at: { v: 1, k: 's', x: 4, z: 8, d: 'D' } }] });
+    point(0);
+    await delay(710);
+    await until(() => !!sent[0]?.p);
+    assert.equal(sent[0].g, officeGaze(-1, 0));
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    point(1280); // 서 있을 때 이미 전송을 예약한 뒤, 제한 시간이 끝나기 전에 달린다.
+    key('keydown', { code: 'ShiftLeft', shiftKey: true });
+    key('keydown', { code: 'KeyD', shiftKey: true });
+    frames(8);
+    assert.ok(dev.stats().me.moving);
+    const { me } = stage as unknown as { me: OfficePerson };
+    const eyeAt = (x: number) => {
+      const pixels = me.textures[me.frame as keyof OfficePerson['textures']].image.data!;
+      const start = ((47 - 4) * 32 + x) * 4;
+      return Array.from(pixels.slice(start, start + 4));
+    };
+    point(0);
+    assert.deepEqual(eyeAt(3), [0, 255, 238, 255]);
+    point(1280);
+    assert.deepEqual(eyeAt(5), [0, 255, 238, 255]);
+    t.mock.timers.tick(3000);
+    assert.equal(sent.length, 1, '달리는 동안 시선 전송 없음');
+    key('keyup', { code: 'KeyD' });
+    key('keyup', { code: 'ShiftLeft' });
+    frames(4);
+    t.mock.timers.tick(1);
+    assert.deepEqual(sent.slice(1), [{ v: 1, k: 'm', g: officeGaze(1, 0) }]);
+
+    const target = dev.toClient(6.5, 8.5)!;
+    press({ ...target, button: 0, buttons: 1 });
+    release({ ...target, button: 0 });
+    point(0);
+    assert.ok(dev.stats().me.moving);
+    t.mock.timers.tick(3000);
+    assert.equal(sent.length, 2, '클릭 이동 중 시선 전송 없음');
+    point(1280);
+    frames(150);
+    assert.equal(dev.stats().me.moving, false);
+    t.mock.timers.tick(3000);
+    assert.equal(sent.length, 2, '멈출 때 원래 방향이면 추가 전송 없음');
+  } finally { stage.dispose(); }
+});
+
 test('연속 입장과 마우스 변화는 모아서 보내고 단축 동작은 번호로 보낸다. 혼자일 때는 보내지 않는다', async () => {
   const sent: OfficeMotionFrame[] = [];
   const sender = new OfficeMotionSender(frame => sent.push(frame));
@@ -136,10 +194,13 @@ test('연속 입장과 마우스 변화는 모아서 보내고 단축 동작은 
     assert.equal(sent.length, 1);
     sender.play(2);
     assert.deepEqual(sent[1], { v: 1, k: 'm', g: 14, a: 2 });
-    sender.look(0.99, 0);
+    sender.look(-1, 0);
+    sender.pauseGaze();
+    sender.play(1);
+    assert.deepEqual(sent[2], { v: 1, k: 'm', g: 14, a: 1 }, '단축 동작에도 이동 직전의 미전송 방향이 섞이지 않는다');
     sender.audience(0, false);
     sender.play(1);
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 3);
   } finally {
     sender.dispose();
     officeAnimation.setEnabled(0, false);

@@ -128,6 +128,15 @@ export class OfficeMotionSender {
     this.send({ v: 1, k: 'm', g: this.gaze, ...extra });
   }
 
+  /** 이동 직전에 예약한 방향도 버린다. 새 동료·단축 동작에는 마지막으로 공유한 방향만 붙인다. */
+  pauseGaze() {
+    if (this.trailing !== undefined) {
+      clearTimeout(this.trailing);
+      this.trailing = undefined;
+    }
+    this.gaze = this.lastGaze;
+  }
+
   look(x: number, y: number) {
     this.gaze = officeGaze(x, y);
     if (this.gaze === this.lastGaze || this.trailing !== undefined || !this.viewers || !this.packed) return;

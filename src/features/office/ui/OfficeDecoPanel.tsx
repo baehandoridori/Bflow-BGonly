@@ -189,6 +189,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   const isSet = edit.place === OFFICE_SEAT_SET;
   // 색을 고를 대상: 놓으려는 것(자리 세트면 그 책상) 또는 고른 가구.
   const template = edit.place ? officeFurniture(isSet ? 'desk' : edit.place) : selected ? officeFurniture(selected.kind) : null;
+  const canRotate = !!template && store.canRotate(edit.place || selected?.kind || '');
   const tint = !template ? null : edit.place ? edit.tint ?? template.colors[0] : selected ? officePropTint(selected) : null;
   // 여럿을 고른 것(둘 이상): 개수, 색을 받는 가구들의 견본(종류마다의 견본을 겹치지 않게 모은 것), 모두 같은 색이면 그 색.
   const many = useMemo(() => {
@@ -211,9 +212,9 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   useEffect(() => { if (isMany) document.getElementById(SELECTED_ID)?.parentElement?.scrollIntoView({ block: 'nearest' }); }, [isMany]);
   const mine = !!selected && deco.mySeat === selected.id;
   const name = edit.place
-    ? `${isSet ? '자리 세트' : template?.name ?? ''} (놓는 중)`
+    ? `${store.placeName(edit.place)} (놓는 중)`
     : many ? `가구 ${many.count}개`
-    : selected && template ? `${template.name}${mine ? ' · 내 자리' : ''}` : '없음';
+    : selected && template ? `${store.placeName(selected.kind)}${mine ? ' · 내 자리' : ''}` : '없음';
   // 이름표를 적을 자리: 놓여 있는 의자를 골랐을 때.
   const seat = !edit.place && selected && template?.seat ? selected : null;
   // 그 자리의 주인. 이름표를 따로 적지 않으면 그 사람의 이름이 뜬다.
@@ -301,7 +302,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 );
               })}
               <DecoDrawer
-                id="office-pick-art" title="직접 그린 그림" open={group === OFFICE_ART_GROUP} onToggle={() => store.openGroup(OFFICE_ART_GROUP)}
+                id="office-pick-art" title="직접 그린 그림 · 3D 가구" open={group === OFFICE_ART_GROUP} onToggle={() => store.openGroup(OFFICE_ART_GROUP)}
                 note={placing === OFFICE_ART_GROUP && group !== OFFICE_ART_GROUP ? '놓는 중' : `${artCount}/${OFFICE_MAX_ARTS}`} noteOn={placing === OFFICE_ART_GROUP && group !== OFFICE_ART_GROUP}
               >
                 <OfficeArtSection id="office-pick-art" store={store} art={art} note={artNote} onDraw={(id, fresh) => setDrawing({ id, fresh })} />
@@ -375,7 +376,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                 </DecoActions>
               ) : (
                 <DecoActions>
-                  <button type="button" className="office-deco-btn" aria-disabled={!template || !!template.upright} onClick={() => { if (template && !template.upright) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
+                  <button type="button" className="office-deco-btn" aria-disabled={!canRotate} onClick={() => { if (canRotate) store.rotate(); }}>돌리기 <kbd>R</kbd></button>
                   <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.duplicateSelected(); }}>하나 더</button>
                   <button type="button" className="office-deco-btn" aria-disabled={!selected} onClick={() => { if (selected) store.removeSelected(); }}>지우기 <kbd>Del</kbd></button>
                   <button type="button" className="office-deco-btn" aria-disabled={!selected || !template?.seat || mine} onClick={() => { if (selected && template?.seat && !mine) store.makeMine(); }}>내 자리로</button>

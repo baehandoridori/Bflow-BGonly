@@ -100,6 +100,7 @@ import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
 import './ui/office-blocks.css';
+import './ui/office-parts.css';
 import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
@@ -147,7 +148,7 @@ const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이�
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
-const PEOPLE_LABEL = ' 다른 사람 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
+const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. Esc로 끌기를 취소합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;

@@ -348,9 +348,11 @@ export function officePropSolid(prop: PlacedProp): OfficeSolid | null {
       : { x0: rect.x0 + 0.02, z0: cz - 0.1, x1: rect.x1 - 0.02, z1: cz + 0.1 };
   }
   if (template.solid === 'slim') {
-    // 세워 둔 그림의 발밑: 가로는 그림 폭에서 조금 안쪽, 앞뒤로는 얇게.
-    const half = Math.max(0.3, (rect.x1 - rect.x0) / 2 - 0.2);
-    return { x0: cx - half, z0: cz - 0.2, x1: cx + half, z1: cz + 0.2 };
+    // 같은 형식으로 저장한 3D 가구를 돌리면 길을 막는 방향도 함께 바꾼다.
+    const half = Math.max(0.3, template.w / 2 - 0.2);
+    return prop.rot % 2
+      ? { x0: cx - 0.2, z0: cz - half, x1: cx + 0.2, z1: cz + half }
+      : { x0: cx - half, z0: cz - 0.2, x1: cx + half, z1: cz + 0.2 };
   }
   return { x0: cx - template.solid, z0: cz - template.solid, x1: cx + template.solid, z1: cz + template.solid };
 }

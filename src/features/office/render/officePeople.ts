@@ -68,6 +68,7 @@ export interface OfficePeopleOptions {
   around(): OfficePeopleAround;
   /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
   poseOf?(id: string): OfficePose | null;
+  chairPose?(id: string): OfficePose | null;
   /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
   emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
@@ -317,6 +318,9 @@ export class OfficePeople {
     });
   }
 
+  /** 지금 무대에 그려진 동료의 입과 불씨 위치를 찾을 때만 쓴다. */
+  smokingActor(id: string) { return this.stood.get(id)?.person; }
+
   trailPixels(id: string) {
     const one = this.stood.get(id);
     if (!one?.person.mesh.visible) return;
@@ -344,6 +348,20 @@ export class OfficePeople {
     if (!link) return;
     this.follow(link, { v: 1, x: Math.round(spot.x * 100) / 100 + 0, z: Math.round(spot.z * 100) / 100 + 0, k: 's', d: spot.dir });
     link.remote.lag = { x: 0, z: 0, left: 0 };
+  }
+
+  /** 다른 화면에서 일하는 동료와 실제로 의자에 앉은 동료 모두. 보드게임 자리와 장난을 끈 동료는 제외한다. */
+  chairRiders(): Map<string, string> {
+    const riders = new Map<string, string>();
+    const here = this.here();
+    for (const [id, one] of this.stood) {
+      if (!one.seat || this.boardPlayers.has(id) || this.playing.has(id) || this.freezePlayers.has(id)) continue;
+      const link = here.get(id);
+      if (link ? link.plays && link.remote.seat === one.seat : one.as === 'seat' && this.online.has(id)) {
+        riders.set(id, one.seat);
+      }
+    }
+    return riders;
   }
 
   /** 그 사람을 지금 그려 둔 자리와 모습. 화면에 그려져 있지 않으면 null. */
@@ -375,7 +393,7 @@ export class OfficePeople {
       const own = this.own.get(id), as = id === me ? 'none' : bot ? 'seat' : game ? 'walk' : officeShownAs(id, here, this.online, own?.id ?? null, taken);
       if (as === 'none') continue;
       const remote = as === 'walk' ? here.get(id)?.remote : null;
-      const pose = game ?? (remote ? this.options.poseOf?.(id) ?? null : null);
+      const pose = game ?? this.options.chairPose?.(id) ?? (remote ? this.options.poseOf?.(id) ?? null : null);
       const at = bot ?? pose ?? (remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 });
       let one = this.stood.get(id);
       gone.delete(id);
@@ -530,8 +548,8 @@ export class OfficePeople {
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
     const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person]));
     const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(selfName ? [me] : [])])].map((id) => [id, this.headOf(id, rect)]));
-    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id))
-      .map(([id, one]) => ({ id, one, text: one.as === 'walk' ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null }));
+    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id) || !!this.options.chairPose?.(id))
+      .map(([id, one]) => ({ id, one, text: one.as === 'walk' || this.options.chairPose?.(id) ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null }));
     if (selfName) tagged.push({ id: me, one: mine, text: selfName, title: mine.profile?.title ?? null });
     for (const tag of tagged) {
       const { id, one, title } = tag;

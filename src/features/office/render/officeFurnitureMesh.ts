@@ -26,7 +26,9 @@ import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { mirrorOfficePixels, officeShade } from '../domain/officePixels.ts';
 import { readOfficeBlocks } from '../domain/officeBlocks.ts';
+import { readOfficeParts } from '../domain/officeParts.ts';
 import { blockGeometry, blockMaterial } from './officeBlockMesh.ts';
+import { partsGeometry } from './officePartsMesh.ts';
 import { officeColor } from './officeColor.ts';
 import {
   OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, officeInkTexture, writeOfficeFineTexture,
@@ -181,18 +183,21 @@ export class OfficeFurnitureKit {
     if (shape.kind !== 'stand') return true;
     const fits = (face: OfficePixels | null | undefined): OfficePixels | null => (face && face.w === shape.w && face.h === shape.h ? face : null);
     const side = fits(faces?.side), back = fits(faces?.back);
-    const blocks = readOfficeBlocks({pixels,side,back});
+    const projection = { pixels, side, back };
+    const model = readOfficeParts(projection);
+    const blocks = model ? null : readOfficeBlocks(projection);
+    const geometry = model ? partsGeometry(model) : blocks ? blockGeometry(blocks) : null;
     if (held.model) this.parts.release(held.model.geometry);
-    if (blocks) {
+    if (geometry) {
       const material = held.model?.material ?? this.parts.own(blockMaterial());
-      held.model = {geometry: this.parts.own(blockGeometry(blocks)), material};
+      held.model = { geometry: this.parts.own(geometry), material };
     } else if (held.model) {
       this.parts.release(held.model.material);
       delete held.model;
     }
-    held.side = this.artFace(held.side, blocks ? null : side, shape);
-    held.flip = this.artFace(held.flip, !blocks && side ? mirrorOfficePixels(side) : null, shape);
-    held.back = this.artFace(held.back, blocks ? null : back, shape);
+    held.side = this.artFace(held.side, geometry ? null : side, shape);
+    held.flip = this.artFace(held.flip, !geometry && side ? mirrorOfficePixels(side) : null, shape);
+    held.back = this.artFace(held.back, geometry ? null : back, shape);
     return true;
   }
 
@@ -209,7 +214,7 @@ export class OfficeFurnitureKit {
   artFaceSet(id: string): string {
     const held = this.arts.get(id);
     // 배치와 미리 보기는 같은 형상을 참조한다. 형상이 바뀌면 두 곳에 새 참조를 연결한다.
-    if (held?.model) return 'blocks-' + held.model.geometry.id;
+    if (held?.model) return 'model-' + held.model.geometry.id;
     return held ? `${held.side ? 's' : ''}${held.back ? 'b' : ''}` : '';
   }
 
@@ -239,6 +244,7 @@ export class OfficeFurnitureKit {
         const mesh = child as Mesh;
         mesh.geometry = held.model?.geometry ?? this.parts.spriteGeometry;
         mesh.material = this.artMaterial(held, note.rot);
+        mesh.rotation.y = held.model ? note.rot * Math.PI / 2 : 0;
       }
     });
   }
@@ -261,6 +267,10 @@ export class OfficeFurnitureKit {
     return this.arts.has(id);
   }
 
+  hasModel(id: string): boolean {
+    return !!this.arts.get(id)?.model;
+  }
+
   /**
    * 직접 그린 그림을 가구처럼 짓는다: 세워 두기는 그림과 발밑 그림자, 바닥에 깔기는 납작한 판. 받은 적 없는 그림이면 false.
    * rot 은 그 가구가 놓인 방향이다 — 세워 두기는 이것과 보는 방향을 견주어 앞 · 옆 · 뒤 가운데 보일 면을 고른다(그린 면이 있을 때만).
@@ -275,6 +285,8 @@ export class OfficeFurnitureKit {
       blob.scale.set(0.28 * shape.tw, 0.28 * shape.tw * 0.75, 1);
       blob.position.set(0, 0.02, 0);
       const mesh = new Mesh(held.model?.geometry ?? this.parts.spriteGeometry, this.artMaterial(held, rot));
+      // 세운 그림의 묶음은 회전하지 않는다. 입체일 때만 실제 형상을 돌려 놓는다.
+      if (held.model) mesh.rotation.y = rot * Math.PI / 2;
       mesh.frustumCulled = false;
       mesh.userData[OFFICE_ART_MESH] = { id, rot } satisfies OfficeArtMeshNote;
       parent.add(blob, mesh);

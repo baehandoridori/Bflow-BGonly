@@ -406,6 +406,9 @@ test('a picture I drew is furniture too: its id says how many cells it takes; st
   assert.equal(officePropSolid(prop('art-f22-1', 3, 3)), null);
   sides(officePropSolid(prop('art-s11-1', 3, 3)), [3.2, 3.3, 3.8, 3.7], 'one cell wide: a little narrower than the cell, thin front to back');
   sides(officePropSolid(prop('art-s22-1', 3, 3)), [3.2, 3.3, 4.8, 3.7], 'two cells wide');
+  for (const rot of [1, 3] as const) {
+    sides(officePropSolid(prop('art-s22-1', 3, 3, rot)), [3.3, 3.2, 3.7, 4.8], '3D 가구의 이동 차단 범위도 함께 돌아간다');
+  }
   // it blocks the way like any other piece
   const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT, officeFurnitureSolids([prop('art-s21-1', 4, 4), prop('art-f22-1', 8, 4)]));
   assert.equal(officeHits(grid, 5, 4.5), true);

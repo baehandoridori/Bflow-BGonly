@@ -166,12 +166,13 @@ export class BaeMotion extends Playback {
     window.dispatchEvent(new CustomEvent('bae:motion', { detail: index }));
     return true;
   }
-  step(me: OfficePerson, avatar: OfficeArt, available: boolean, head: { x: number; y: number } | null) {
+  step(me: OfficePerson, avatar: OfficeArt, state: 'moving' | 'busy' | 'idle', head: { x: number; y: number } | null) {
     const eyes = eyeStore.getState();
     const dx = head && this.cursor ? this.cursor.x - head.x : 0;
     const dy = head && this.cursor ? this.cursor.y - head.y : 0;
     const length = Math.max(70, Math.hypot(dx, dy));
-    if (eyes.enabled && Object.values(eyes.poses).some(pair => pair.some(Boolean))) this.sender?.look(dx / length, dy / length);
-    return this.draw(me, avatar, available, { animation: officeAnimation, eyes }, dx / length, dy / length);
+    if (state === 'moving') this.sender?.pauseGaze();
+    else if (eyes.enabled && Object.values(eyes.poses).some(pair => pair.some(Boolean))) this.sender?.look(dx / length, dy / length);
+    return this.draw(me, avatar, state === 'idle', { animation: officeAnimation, eyes }, dx / length, dy / length);
   }
 }
