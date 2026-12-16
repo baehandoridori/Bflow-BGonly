@@ -25,6 +25,10 @@ import {
 import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { mirrorOfficePixels, officeShade } from '../domain/officePixels.ts';
+import { readOfficeBlocks } from '../domain/officeBlocks.ts';
+import { readOfficeParts } from '../domain/officeParts.ts';
+import { blockGeometry, blockMaterial } from './officeBlockMesh.ts';
+import { partsGeometry } from './officePartsMesh.ts';
 import { officeColor } from './officeColor.ts';
 import {
   OFFICE_FINE_LAYER, officeDeskModel, officeDeskModelMaterial, officeFineArtMaterial, officeFineFace, officeFineTexture, officeInkTexture, writeOfficeFineTexture,
@@ -53,7 +57,9 @@ export interface OfficeArtMeshNote { id: string; rot: number }
 /** 세운 그림의 한 면: 텍스처와 그것을 그리는 재질. */
 interface ArtFace { texture: DataTexture; material: ShaderMaterial }
 /** 직접 그린 그림 한 장의 무대 쪽 몫. */
-interface ArtHeld { shape: OfficeArtShape; texture: DataTexture; material: Material; side: ArtFace | null; flip: ArtFace | null; back: ArtFace | null }
+interface ArtHeld { shape: OfficeArtShape; texture: DataTexture; material: Material; side: ArtFace | null; flip: ArtFace | null; back: ArtFace | null;
+  model?: { geometry: BufferGeometry; material: MeshBasicMaterial };
+}
 
 export interface OfficeFurnitureKitParts {
   /** 새로 만든 것을 장면에 맡긴다(장면이 사라질 때 치운다). */
@@ -177,9 +183,21 @@ export class OfficeFurnitureKit {
     if (shape.kind !== 'stand') return true;
     const fits = (face: OfficePixels | null | undefined): OfficePixels | null => (face && face.w === shape.w && face.h === shape.h ? face : null);
     const side = fits(faces?.side), back = fits(faces?.back);
-    held.side = this.artFace(held.side, side, shape);
-    held.flip = this.artFace(held.flip, side && mirrorOfficePixels(side), shape);
-    held.back = this.artFace(held.back, back, shape);
+    const projection = { pixels, side, back };
+    const model = readOfficeParts(projection);
+    const blocks = model ? null : readOfficeBlocks(projection);
+    const geometry = model ? partsGeometry(model) : blocks ? blockGeometry(blocks) : null;
+    if (held.model) this.parts.release(held.model.geometry);
+    if (geometry) {
+      const material = held.model?.material ?? this.parts.own(blockMaterial());
+      held.model = { geometry: this.parts.own(geometry), material };
+    } else if (held.model) {
+      this.parts.release(held.model.material);
+      delete held.model;
+    }
+    held.side = this.artFace(held.side, geometry ? null : side, shape);
+    held.flip = this.artFace(held.flip, !geometry && side ? mirrorOfficePixels(side) : null, shape);
+    held.back = this.artFace(held.back, geometry ? null : back, shape);
     return true;
   }
 
@@ -195,6 +213,8 @@ export class OfficeFurnitureKit {
   /** 그 그림의 그린 면(장면이 받기 전후를 견준다): '' 앞면만 · 's' 옆 · 'b' 뒤 · 'sb' 둘 다. 없는 그림도 ''. */
   artFaceSet(id: string): string {
     const held = this.arts.get(id);
+    // 배치와 미리 보기는 같은 형상을 참조한다. 형상이 바뀌면 두 곳에 새 참조를 연결한다.
+    if (held?.model) return 'model-' + held.model.geometry.id;
     return held ? `${held.side ? 's' : ''}${held.back ? 'b' : ''}` : '';
   }
 
@@ -205,6 +225,7 @@ export class OfficeFurnitureKit {
 
   /** 지금 보는 방향에서 그 그림(놓인 방향 rot)을 그릴 재질. 바닥 그림이나 앞면만 있는 그림은 늘 앞면의 재질이다. */
   private artMaterial(held: ArtHeld, rot: number): Material {
+    if (held.model) return held.model.material;
     if (held.shape.kind !== 'stand' || (!held.side && !held.back)) return held.material;
     const face = officeArtFaceFor(this.turn, rot, { side: !!held.side, back: !!held.back });
     return (face === 'side' ? held.side : face === 'sideFlip' ? held.flip : face === 'back' ? held.back : null)?.material ?? held.material;
@@ -219,7 +240,12 @@ export class OfficeFurnitureKit {
       const note = child.userData[OFFICE_ART_MESH] as OfficeArtMeshNote | undefined;
       if (!note || (id !== undefined && note.id !== id)) return;
       const held = this.arts.get(note.id);
-      if (held) (child as Mesh).material = this.artMaterial(held, note.rot);
+      if (held) {
+        const mesh = child as Mesh;
+        mesh.geometry = held.model?.geometry ?? this.parts.spriteGeometry;
+        mesh.material = this.artMaterial(held, note.rot);
+        mesh.rotation.y = held.model ? note.rot * Math.PI / 2 : 0;
+      }
     });
   }
 
@@ -228,6 +254,10 @@ export class OfficeFurnitureKit {
     const held = this.arts.get(id);
     if (!held) return;
     this.arts.delete(id);
+    if (held.model) {
+      this.parts.release(held.model.geometry);
+      this.parts.release(held.model.material);
+    }
     this.parts.release(held.material);
     this.parts.release(held.texture);
     for (const face of [held.side, held.flip, held.back]) if (face) { this.parts.release(face.material); this.parts.release(face.texture); }
@@ -235,6 +265,10 @@ export class OfficeFurnitureKit {
 
   hasArt(id: string): boolean {
     return this.arts.has(id);
+  }
+
+  hasModel(id: string): boolean {
+    return !!this.arts.get(id)?.model;
   }
 
   /**
@@ -250,7 +284,9 @@ export class OfficeFurnitureKit {
       blob.rotation.x = -Math.PI / 2;
       blob.scale.set(0.28 * shape.tw, 0.28 * shape.tw * 0.75, 1);
       blob.position.set(0, 0.02, 0);
-      const mesh = new Mesh(this.parts.spriteGeometry, this.artMaterial(held, rot));
+      const mesh = new Mesh(held.model?.geometry ?? this.parts.spriteGeometry, this.artMaterial(held, rot));
+      // 세운 그림의 묶음은 회전하지 않는다. 입체일 때만 실제 형상을 돌려 놓는다.
+      if (held.model) mesh.rotation.y = rot * Math.PI / 2;
       mesh.frustumCulled = false;
       mesh.userData[OFFICE_ART_MESH] = { id, rot } satisfies OfficeArtMeshNote;
       parent.add(blob, mesh);

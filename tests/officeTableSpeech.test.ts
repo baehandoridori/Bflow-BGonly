@@ -38,3 +38,13 @@ test('오래된 기록은 발신자나 탭 정보를 조회하지 않는다',()=
   assert.equal(lastTableSpeech(lines,start,start+5100,lookup)?.id,199);
   assert.equal(calls,1);
 });
+
+test('연속 채팅은 같은 사람이 최근 5초에 보낸 세 줄까지만 묶고 다른 사람의 말에서 끊는다',()=>{
+  const lines=[chat(1,'guest'),chat(2,'watcher'),...[3,4,5,6].map(n=>chat(n,'guest'))];
+  const group=(time:number)=>lastTableSpeech(lines,start,start+time,speaker,true);
+  assert.deepEqual(group(10)?.stack?.map(line=>line.id),[4,5]);
+  assert.deepEqual(group(5004)?.stack?.map(line=>line.id),[5]);
+  assert.equal(group(5006),undefined);
+  lines.splice(4);
+  assert.deepEqual(group(10)?.stack?.map(line=>line.id),[3]);
+});

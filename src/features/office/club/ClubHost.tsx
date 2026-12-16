@@ -4,6 +4,7 @@ import type { OfficeStage } from '../render/OfficeStage';
 import { clientId, configureClub, readRooms, refreshClubPeople, updateRoom, watchRooms } from './rooms';
 import type { Profile, RoomCommand, ClubRoom } from './rooms';
 import { isMember } from './clubRules';
+import { invitationError, type ClubInvite } from './clubInvite';
 import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
 import { ClubLobby } from './ClubLobby';
@@ -14,11 +15,11 @@ import './club.css';
 const CardTable=lazy(async()=>({default:(await import('../cards/CardTable')).CardTable}));
 const GameTable=lazy(async()=>({default:(await import('./GameTable')).GameTable}));
 type Props = {
-  stage: OfficeStage; onDone:()=>void; userId:string; name:string; avatar?:string;
+  stage: OfficeStage; invite?:ClubInvite; clearInvite:()=>void; onDone:()=>void; userId:string; name:string; avatar?:string;
   users:readonly Profile[]; chat?:ReactNode; quickChat?:QuickChat; onRoom:(room?:ClubRoom)=>void;
 };
 
-export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,onRoom}:Props){
+export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,users,chat,quickChat,onRoom}:Props){
   const [rooms,refresh]=useState(()=>{
     configureClub({id:userId,name,avatar},users);
     return readRooms();
@@ -54,6 +55,28 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,o
     return un;
   },[userId]);
   useEffect(()=>{refreshClubPeople(users)},[users]);
+
+  // 사무실에서 본 방 제목만 믿고 참가시키지 않는다. 로비가 현재 방 정보를 다시 받으면
+  // 방장과 모집 상태를 대조한 후 기존 참가 경로로 한 번만 요청한다.
+  const requested=useRef<ClubInvite>();
+  useEffect(()=>{
+    if(!invite||requested.current===invite)return;
+    if(room){clearInvite();return}
+    const found=rooms.find(r=>r.id===invite.id);
+    if(!found)return;
+    requested.current=invite;
+    const reason=invitationError(invite,found);
+    if(reason){setError(reason);clearInvite();return}
+    void send({type:'join'},invite.id).finally(clearInvite);
+  },[invite,clearInvite,room,rooms,send]);
+  useEffect(()=>{
+    if(!invite)return;
+    const timer=window.setTimeout(()=>{
+      if(requested.current===invite)return;
+      setError('모집이 끝났거나 방장과 연결되지 않아요.');clearInvite();
+    },4800);
+    return ()=>window.clearTimeout(timer);
+  },[invite,clearInvite]);
   useEffect(()=>{
     if(!error)return;
     const t=setTimeout(()=>setError(''),3800);return()=>clearTimeout(t);
@@ -69,13 +92,14 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,o
     if(!id)ask(false);
   },[stage,ice,roster,room?.table,id]);
   const close=useCallback(()=>{
+    if(invite)return;
     if(current.current){
       if(spectator){void send({type:'leave'});return}
       ask(true);
       return;
     }
     stage.clubExit();onDone();
-  },[stage,onDone,spectator,send]);
+  },[stage,onDone,spectator,send,invite]);
   const focusPick=useRef(new OfficeFocusPick());
   useEffect(()=>{
     const focus=(e:FocusEvent)=>focusPick.current.enter(e.target as HTMLElement);
@@ -115,7 +139,7 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,o
   },[id,bot,ply,started,send,room?.phase,host]);
   const reconnect=room?.players.find(p=>p.offline);
   const freezeEnd=room?.game==='freeze'&&room.phase==='result'&&[1,2].includes(room.resultCode);
-  return <div className={'club-host '+(lobby?'club-lobby-open':ice?'club-freezing':'club-playing')} data-office-keys="">
+  return <div className={'club-host '+(lobby?'club-lobby-open'+(!room&&!invite?' club-browsing':''):ice?'club-freezing':'club-playing')} data-office-keys="">
     {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close}/>:
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={message=>void send({type:'finish',message})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>나가기</button></>:
@@ -130,6 +154,7 @@ export function ClubHost({stage,onDone,userId,name,avatar,users,chat,quickChat,o
           {host&&<button className="club-primary" onClick={()=>void send({type:'reset'})}>다시 모이기</button>}
         </div>{freezeEnd&&<MatchFX result={(room.resultCode===1)===host?'win':'loss'}/>}</div>}
     {chat}
+    {invite&&!room&&<div className="club-summary" role="status"><div>{invite.title} 참가 중…</div></div>}
     {quickChat&&!quickChat.panelOpen&&!confirm&&<ClubChat chat={quickChat} userId={userId}/>}
     {error?<div role="status" className="club-error">{error}</div>
       :reconnect&&<div role="status" className="club-error">{reconnect.name} 님이 다시 연결되기를 기다려요.</div>}

@@ -6,7 +6,8 @@
 .club-host button{cursor:pointer}
 .club-host button:disabled{cursor:default}
 .club-host button:focus-visible,.club-host input:focus-visible{outline:2px solid #b59cff;outline-offset:2px}
-.club-host.club-freezing{pointer-events:none}
+.club-host.club-freezing,.club-host.club-browsing{pointer-events:none}
+.club-host.club-browsing .office-chat-toggle,.club-host.club-browsing .office-chat-panel{pointer-events:auto}
 .club-host .club-ice-leave,.club-summary button{border-radius:7px;color:#ebe9ff;background:#323449;padding:9px 16px;font-weight:600}
 .club-ice-leave{position:absolute;top:14px;right:12px;z-index:9;pointer-events:auto}
 .club-error{position:absolute;bottom:12%;left:50%;transform:translateX(-50%);padding:10px 16px;background:#321c23;color:#ffc8c3;border-radius:8px;z-index:14}

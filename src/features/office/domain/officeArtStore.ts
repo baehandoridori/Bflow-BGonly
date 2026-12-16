@@ -20,6 +20,8 @@ import {
 import type { OfficeArtKind, OfficeSavedArt, OfficeSavedArtPiece, OfficeSavedAvatar, OfficeSavedDeskArt } from '../../../shared/officeArt.ts';
 import { officeDeskFewColors } from './officeDeskPicture.ts';
 import { officePixelsBlank } from './officePixelEdit.ts';
+import { partProjections, validOfficeParts, type OfficeParts } from './officeParts.ts';
+import { blockProjections, validOfficeBlocks, type OfficeBlocks } from './officeBlocks.ts';
 import { createOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import type { OfficePixelDoc } from './officePixelEditor.ts';
@@ -302,7 +304,7 @@ export class OfficeArtStore {
   }
 
   /** 빈 그림을 하나 만든다. 한도에 닿았거나, 받을 수 없는 크기거나, 저장할 수 없는 날이면 null. */
-  createArt(kind: OfficeArtKind, tw: number, th: number): OfficeArtPiece | null {
+  createArt(kind: OfficeArtKind, tw: number, th: number, model?: OfficeParts | OfficeBlocks): OfficeArtPiece | null {
     const { arts } = this.state;
     if (!this.writable || arts.length >= this.maxArts) return null;
     let n = 1;
@@ -310,7 +312,19 @@ export class OfficeArtStore {
     const id = officeArtId(kind, tw, th, n), shape = id ? officeArtShape(id) : null;
     if (!id || !shape) return null;
     const piece: OfficeArtPiece = { id, kind: shape.kind, tw: shape.tw, th: shape.th, pixels: createOfficePixels(shape.w, shape.h) };
-    if (shape.kind === 'stand') { piece.side = createOfficePixels(shape.w, shape.h); piece.back = createOfficePixels(shape.w, shape.h); }
+    if (model) {
+      if (shape.kind !== 'stand') return null;
+      if ('parts' in model) {
+        if (!validOfficeParts(model) || model.width !== tw * 100 || model.height !== th * 100) return null;
+        Object.assign(piece, partProjections(model));
+      } else {
+        if (!validOfficeBlocks(model) || model.width * 4 !== shape.w || model.height * 4 !== shape.h) return null;
+        Object.assign(piece, blockProjections(model));
+      }
+    } else if (shape.kind === 'stand') {
+      piece.side = createOfficePixels(shape.w, shape.h);
+      piece.back = createOfficePixels(shape.w, shape.h);
+    }
     this.put({ ...this.state, arts: [...arts, piece], rev: this.state.rev + 1 }, { type: 'art', id }, true);
     return piece;
   }

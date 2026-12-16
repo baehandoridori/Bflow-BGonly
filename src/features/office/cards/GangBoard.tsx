@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {ChevronDown, ChevronRight, LockKeyhole, Siren, X} from 'lucide-react';
 import {PlayingCard} from './PlayingCard';
+import { SpectatorHands } from './SpectatorHands';
 import type {CardProps} from './cardTypes';
 import {
   alarmLimit, canChooseMode, challenges, chipColor, chipHeld, chipLocked, experts, face, gangAction as cmd,
@@ -78,7 +79,7 @@ function Hand({state:s,seat,names,play}:Props) {
   const [using,setUsing]=useState(false);
   const [to,setTo]=useState(seat===0?1:0);
   const [value,setValue]=useState(14);
-  if (seat<0) return <div className="gg-own gg-watching">공개 전에는 손패를 볼 수 없어요.</div>;
+  if (seat<0) return <SpectatorHands state={s} names={names}/>;
   const canHelp=s.expert!==0&&!s.used&&s.phase==='chips';
   const choosing=using&&canHelp;
   const exchange=s.phase==='exchange'&&s.picks[seat]<0;
@@ -130,13 +131,14 @@ function OpenCards({state:s,seat,names,play}:Props) {
     <div className="gg-reveals" aria-label="빨간 칩 순서">
       {order.map((p,i)=>{
         const shown=i<s.revealed;
+        const faceUp=shown||seat===p||seat<0;
         const wrong=shown&&i>0&&handRank(s,p).key<handRank(s,order[i-1]).key;
         return <div className="gg-reveal" key={p} data-wrong={wrong} data-current={s.revealed===i}>
           <div><i data-color={3}>{i+1}</i><b>{seat===p?'나':names[p]}</b></div>
           <div className="gg-pocket">{s.hands[p].map((c,j)=>
-            <PlayingCard key={j} theme="gang" small card={shown||seat===p?c:null}/>
+            <PlayingCard key={j} theme="gang" small card={faceUp?c:null}/>
           )}</div>
-          {shown||seat===p ? <Rank s={s} index={p}/>:<span>공개 전</span>}
+          {faceUp ? <Rank s={s} index={p}/>:<span>공개 전</span>}
         </div>;
       })}
     </div>

@@ -540,7 +540,7 @@ test('whoever comes in later is told which windows are open: by one of those alr
   assert.equal(last.length, 1);
 });
 
-test('a speaker who cannot be seen — on the terrace, past the edge of the screen, not here at all — is handed on instead; I never am', async () => {
+test('다른 공간·미접속자는 아래 로그로 넘기고, 같은 공간의 화면 밖 동료는 방향 말풍선을 띄운다', async () => {
   const away: Array<[string, string]> = [], run = await start({ onSpeechAway: (id, text) => away.push([id, text]) });
   tell(run, here(['a', 'u2', still(5, 13.5)]));
   run.stage.sayOf('u2', '밖이에요'); run.stage.sayOf('u3', '앱만 켜 뒀어요');
@@ -556,11 +556,15 @@ test('a speaker who cannot be seen — on the terrace, past the edge of the scre
   tell(run, moved('a', still(14.5, 9.5)));
   run.resize(300, 200); run.dev.place(0.5, 1.5, 'D'); run.frames(120);
   run.stage.sayOf('u2', '저 끝이에요');
-  assert.deepEqual(away, [['u2', '저 끝이에요']]);
+  assert.deepEqual(away, []);
+  const edge = run.texts('office-person-say').find(one=>one.text==='저 끝이에요');
+  assert.ok(edge?.shown);
+  const [,edgeX,edgeY]=/translate\((\d+)px, (\d+)px\)/.exec(edge.at)!.map(Number);
+  assert.ok(edgeX>=0&&edgeX<=300&&edgeY>=0&&edgeY<=200);
   // (I am out of sight only while decorating far away from myself; my own words are in the chat)
   (run.stage as unknown as { project(): null }).project = () => null;
   run.stage.sayOf(ME, '나'); run.stage.sayOf('u2', '또');
-  assert.deepEqual(away.slice(1), [['u2', '또']]);
+  assert.deepEqual(away, [['u2', '또']]);
 });
 
 test('a hidden window keeps no bubbles: what was said long ago does not come up on the way back', async () => {

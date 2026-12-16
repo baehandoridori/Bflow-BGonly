@@ -1153,7 +1153,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeLiveWatch?: (on: boolean, at: OfficeLiveMove | null, plays?: boolean) => Promise<void>;
   officeLiveMove?: (move: OfficeLiveMove) => void;
   /** 한 번짜리 일(방구 · 창문 여닫기 · 장난)을 같이 보는 사람들에게 알린다. */
-  officeLiveDeed?: (deed: OfficeLiveDeed | import('../shared/officeLive').OfficeClubFrame) => void;
+  officeLiveDeed?: (deed: OfficeLiveDeed | import('../shared/officeLive').OfficeClubFrame | import('../shared/officeLive').OfficeMotionFrame) => void;
   officeLiveMeter?: () => Promise<OfficeLiveMeter | null>;
   onOfficeLive?: (callback: (event: OfficeLiveEvent) => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;

@@ -14,7 +14,7 @@
  * - 되풀이 타이머가 없다(모두 한 번짜리다).
  */
 import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
-import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeLiveMove, OfficeMotionFrame } from '../../../shared/officeLive.ts';
 import type { OfficeChatPage } from '../../../shared/officeTogether.ts';
 import { OfficeAwaySpeech, OfficeChatBook } from './officeChat.ts';
 import type { OfficeChatBridge, OfficeChatTimers } from './officeChat.ts';
@@ -39,6 +39,7 @@ export interface OfficeLiveLinkBridge extends OfficeChatBridge {
   move(move: OfficeLiveMove): void;
   /** 옛 실행 파일의 다리에는 없다. */
   deed?(deed: OfficeLiveDeed): void;
+  motion?(frame: OfficeMotionFrame): void;
 }
 /** 무대에서 쓰는 것(render/OfficeStage.ts). */
 export interface OfficeLiveLinkStage {
@@ -177,6 +178,9 @@ export class OfficeLiveLink {
   }
 
   /** 내가 하는 일이 달라졌다(무대의 onMove). */
+  motion(frame: OfficeMotionFrame): void {
+    if (this.now.live && this.watching) this.options.bridge.motion?.(frame);
+  }
   moved(move: OfficeLiveMove): void { if (this.watching) this.options.bridge.move(move); }
 
   /** 내가 한 번 한 일(무대의 onDeed). 창을 가리는 바로 그때의 것(들고 있던 사람을 내려놓았다)까지 보낸다 — 붙어 있는지는 메인이 본다. */

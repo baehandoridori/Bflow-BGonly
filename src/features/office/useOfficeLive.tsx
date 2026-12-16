@@ -3,7 +3,7 @@
  * 왼쪽 위의 채팅 내역(ui/OfficeChatLog.tsx) · 화면 밖의 말 · 옆 패널을 그린다. OfficeView 가 한 번 부른다.
  *
  * 켜져 있다(on)는 것은 출입의 답에서 live 가 참이고 이 실행 파일에 다리가 있다는 뜻이다. 아니면 아무 일도 하지 않는다: 단추도 칸도 없고 Enter 도
- * 예전 그대로다. 무대에 주는 넷(stageOptions)과 attach 는 늘 같은 참조라, 켜고 끄거나 글을 받는 일로 무대를 다시 세우지 않는다.
+ * 예전 그대로다. 무대에 주는 설정(stageOptions)과 attach 는 늘 같은 참조라, 켜고 끄거나 글을 받는 일로 무대를 다시 세우지 않는다.
  *
  * 포커스: 아래 칸을 닫으면 바로 무대로. 옆 패널은 마우스로 열었으면 닫을 때 무대로, 키보드로 열었으면 '채팅' 단추로.
  */
@@ -59,7 +59,7 @@ export interface OfficeLive {
   /** 같이 있기가 켜져 있다(걷기 안내 줄 뒤에 ' · Enter로 말하기'). */
   on: boolean;
   /** 늘 같은 참조. */
-  stageOptions: Pick<OfficeStageOptions, 'onMove' | 'onDeed' | 'onChatKey' | 'onSpeechAway'>;
+  stageOptions: Pick<OfficeStageOptions, 'onMove' | 'onDeed' | 'onMotion' | 'onChatKey' | 'onSpeechAway'>;
   /** 늘 같은 참조. 무대를 세운 바로 뒤와 치우기 바로 앞에 부른다. */
   attach(stage: OfficeStage | null): void;
   /** 붙을 때까지 최대 1.5초 기다렸다가 채팅 번호를 준다(OfficeSceneSync.start 에 싣는다). 꺼져 있으면 곧바로 undefined. */
@@ -137,6 +137,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
         // 알리지 못해도(메인이 거절) 화면에 할 일은 없다: 남이 안 보일 뿐이고, 그 안내는 link 가 한다.
         watch: (watching, at, plays) => { bridge.officeLiveWatch(watching, at, plays).catch(() => undefined); },
         move: (move) => bridge.officeLiveMove(move),
+        motion: (frame) => bridge.officeLiveDeed?.(frame),
         deed: (deed) => bridge.officeLiveDeed?.(deed),
         send: (clientId, body) => {
           now.current.onSending?.(clientId);
@@ -211,6 +212,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   const stageOptions = useRef<OfficeLive['stageOptions'] | null>(null);
   stageOptions.current ??= {
     onMove: (move) => { dummies.moved(move); linkRef.current?.moved(move); },
+    onMotion: (frame) => linkRef.current?.motion(frame),
     onDeed: (deed) => { if (!dummies.deed(deed)) linkRef.current?.deed(deed); },
     onChatKey: () => {
       if (!linkRef.current || !liveNow.current.live) return false;

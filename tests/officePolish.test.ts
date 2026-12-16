@@ -66,7 +66,10 @@ test('a button that cannot be used now is dimmed, not switched off: it keeps the
   assert.match(deco, /aria-disabled=\{!canRedo\} onClick=\{\(\) => \{ if \(canRedo\) store\.redo\(\); \}\}>다시 하기</);
   assert.match(deco, /aria-disabled=\{!selected\} onClick=\{\(\) => \{ if \(selected\) store\.removeSelected\(\); \}\}>지우기/);
   assert.match(deco, /aria-disabled=\{!selected\} onClick=\{\(\) => \{ if \(selected\) store\.duplicateSelected\(\); \}\}>하나 더</);
-  assert.match(deco, /aria-disabled=\{!template \|\| !!template\.upright\} onClick=\{\(\) => \{ if \(template && !template\.upright\) store\.rotate\(\); \}\}>돌리기/);
+  for (const picker of [deco, panel('OfficeGuestDecoPanel')]) {
+    assert.match(picker, /const canRotate = !!template && store\.canRotate\(/);
+    assert.match(picker, /aria-disabled=\{!canRotate\} onClick=\{\(\) => \{ if \(canRotate\) store\.rotate\(\); \}\}>돌리기/);
+  }
   assert.match(deco, /aria-disabled=\{!selected \|\| !template\?\.seat \|\| mine\} onClick=\{\(\) => \{ if \(selected && template\?\.seat && !mine\) store\.makeMine\(\); \}\}>내 자리로</);
   assert.match(deco, /aria-disabled=\{!wallItem\} onClick=\{\(\) => \{ if \(wallItem\) store\.removeSelected\(\); \}\}>떼기/);
   assert.match(deco, /aria-disabled=\{!skinLook\} onClick=\{\(\) => \{ if \(skinLook\) store\.removeSelected\(\); \}\}>보통 벽으로/);

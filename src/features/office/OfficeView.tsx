@@ -99,9 +99,12 @@ import { useOfficeThings } from './useOfficeThings';
 import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
+import './ui/office-blocks.css';
+import './ui/office-parts.css';
 import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
+import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
 import { Camera, Gamepad2 } from 'lucide-react';
 import { BaeStatus } from './ui/BaeStatus';
@@ -145,7 +148,7 @@ const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이�
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
-const PEOPLE_LABEL = ' 다른 사람 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
+const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. Esc로 끌기를 취소합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
 const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
@@ -172,6 +175,8 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
   const [club,setClub] = useState(false);
+  const [joinInvite,setJoinInvite] = useState<ClubInvite>();
+  const clearInvite = useCallback(()=>setJoinInvite(undefined),[]);
   const clubWatch = useRef<ReturnType<typeof watchClubPlayers> | null>(null);
   const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
   const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
@@ -793,9 +798,11 @@ export default function OfficeView() {
       setProblem('unsupported');
     }
     setActiveStage(stage);
-    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels)=>{
+    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
       stage?.setFreezePlayers(ids);
-      stage?.setBoardPlayers(labels);
+      stage?.setBoardPlayers(labels,invites,(invite)=>{
+        if(stage?.clubSit())setJoinInvite(invite);
+      });
       clubLabels.current=labels;
     }) : null;
     const enterClub = () => { setClub(true); setSide(null); setPhoto(false); };
@@ -815,6 +822,7 @@ export default function OfficeView() {
       clubWatch.current?.stop();
       clubWatch.current=null;
       clubLabels.current=new Map();
+      setJoinInvite(undefined);
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
       setClub(false);
@@ -881,7 +889,7 @@ export default function OfficeView() {
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
   const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
-  const leaveClub = useCallback(()=>{ setClub(false); setSide(null); focusStage(); },[focusStage]);
+  const leaveClub = useCallback(()=>{ setJoinInvite(undefined); setClub(false); setSide(null); focusStage(); },[focusStage]);
   const finishDecoForWeather = () => {
     // 편집을 끝내는 원래 버튼을 거쳐 책상 저장과 포커스 처리를 그대로 둔다.
     hostRef.current?.closest('.office-view')?.querySelector<HTMLButtonElement>('.office-deco-toggle[aria-pressed="true"]')?.click();
@@ -889,7 +897,7 @@ export default function OfficeView() {
 
   return (
     <section className="office-view" aria-label="사무실">
-      {activeStage && problem==='none' && club && <ClubHost stage={activeStage} onDone={leaveClub} name={userName} userId={userId}
+      {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">

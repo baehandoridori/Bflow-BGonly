@@ -149,6 +149,12 @@ export class OfficeAnimationStore {
     } catch { this.state.error = readError; }
     this.emit();
   }
+  /** 다른 사람의 동작은 읽기 전용 재생에만 쓰고 내 계정이나 저장소에는 닿지 않는다. */
+  static playback(raw: string): OfficeAnimationStore {
+    const store = new OfficeAnimationStore(null);
+    store.state.slots = decodeOfficeAnimation(raw);
+    return store;
+  }
   constructor(storage?: AnimationStorage | null) {
     try {
       if (storage === undefined && typeof window !== 'undefined') {

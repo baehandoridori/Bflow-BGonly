@@ -92,3 +92,28 @@ export function officeCigaretteMaterial(map: DataTexture): ShaderMaterial {
 export function officeCigaretteShift(mouth: OfficeMouths[OfficeFacing]): { x: number; y: number } {
   return { x: (mouth[0] + SIDE - AT) / SIZE, y: (AT - mouth[1]) / SIZE };
 }
+
+/** 숨마다 작은 덩어리가 겹칠 때 결이 남도록, 고정된 여섯 종류의 흐린 도트 가장자리를 한 번만 그린다. */
+export const OFFICE_WISP_SIZE = 17;
+export function officeSmokeSheet(): HTMLCanvasElement {
+  const size = OFFICE_WISP_SIZE;
+  const sheet = document.createElement('canvas');
+  sheet.width = size * 6;
+  sheet.height = size;
+  const ctx = sheet.getContext('2d')!;
+  for (let v = 0; v < 6; v++) {
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const x = (i - 8) / 8, y = (j - 8) / 8;
+      const a = Math.atan2(y, x), r = Math.hypot(x, y);
+      const edge = .87 + .093 * Math.sin(3 * a + v * 2.5) + .063 * Math.cos(5 * a - v * 2);
+      const haze = edge - r;
+      if (haze < 0) continue;
+      const light = -y - x * .25;
+      const color = light > .4 ? '#ffffff' : light > -.075 ? '#f2f7ff' : light > -.38 ? '#d9e4ee' : '#8493aa';
+      ctx.fillStyle = color;
+      ctx.globalAlpha = haze > .38 ? .87 : haze > .2 ? .65 : haze > .085 ? .44 : .25;
+      ctx.fillRect(v * size + i, j, 1, 1);
+    }
+  }
+  return sheet;
+}

@@ -40,14 +40,24 @@ test('사무실에서 로비를 열지 않아도 참가자만 표시하고 종�
   try{
     const {watchClubPlayers,clientId}=await import('../src/features/office/club/rooms.ts');
     let labels:ReadonlyMap<string,string>=new Map(), frozen:string[]=[];
-    const status=watchClubPlayers('local',(ice,board)=>{frozen=ice;labels=board});
-    const room=join(make('chess'));
+    let invites:ReadonlyMap<string,import('../src/features/office/club/clubInvite.ts').ClubInvite>=new Map();
+    const status=watchClubPlayers('local',(ice,board,rooms)=>{frozen=ice;labels=board;invites=rooms});
+    const waiting=make('chess'),room=join(waiting);
     const push=(r:ClubRoom)=>hear({t:'club',u:a.id,frame:roomFrames(r)[0]});
     hear({t:'here',people:people.map(({id})=>({s:'s'+id,u:id,at:{v:1,x:0,z:0,k:'s',d:'D'}}))});
+    push(waiting);
+    const {invitationError}=await import('../src/features/office/club/clubInvite.ts');
+    const invitation=invites.get(a.id)!;
+    assert.deepEqual(invitation,{host:a.id,id:waiting.id,game:'체스',title:'오후 대국',count:1,max:2,mine:false});
+    assert.equal(invitationError(invitation,waiting),'');
+    assert.match(invitationError(invitation,room),/마지막/);
+    assert.match(invitationError(invitation,{...waiting,host:b.id}),/방장/);
     push(room);
+    assert.equal(invites.get(a.id)?.count,2);
     assert.equal(labels.get(a.id),'체스 대기 중');
     const playing=changeRoom(start(room),{type:'spectate'},c)!;
     push(playing);push(room);
+    assert.equal(invites.size,0);
     assert.deepEqual([...labels],[[a.id,'체스 플레이 중'],[b.id,'체스 플레이 중']]);
     hear({t:'club',u:a.id,frame:frame([2,Number(room.id)])});
     push(playing);

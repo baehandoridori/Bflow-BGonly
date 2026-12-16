@@ -35,9 +35,8 @@ function Workout({hud}:{hud:BaeHUD}) {
   const time=Math.floor(hud.elapsed/60)+':'+String(hud.elapsed%60).padStart(2,'0');
   return <div className="bae-workout" data-kind={speed?'speed':'power'}>
     <div className="bae-workout-row">
-      <ExerciseIcon speed={speed}/>
       <b>{hud.activity}</b>
-      <strong>{tier}단계</strong>
+      <strong>{tier ? tier+'단계' : '준비'}</strong>
       <time>{time}</time>
     </div>
     <div className="bae-gauge" role="progressbar" aria-label="다음 6초 효과 충전" aria-valuemin={0} aria-valuemax={3}
@@ -57,7 +56,8 @@ export function BaeStatus({stage}:{stage:OfficeStage}) {
   },[stage]);
   return <>
     {hud.activity&&<Workout hud={hud}/>}
-    <div className="bae-status">
+    <div className="bae-status" data-paused={!!hud.activity}>
+      {hud.activity&&(hud.run.tier>0||hud.power.tier>0)&&<span className="bae-paused">운동 중 · 남은 시간 유지</span>}
       <Buff speed meter={hud.run}/>
       <Buff meter={hud.power}/>
       {hud.away&&<button type="button" onClick={()=>stage.backFromFlight()}>Enter로 채팅 · 다른 키로 사무실 복귀</button>}

@@ -104,3 +104,30 @@ test('게임 테이블의 점유자는 보이는 접속 한 곳의 실제 자리
     assert.deepEqual(cast(run).clubOccupants(),[]);
   } finally { run.stage.dispose(); }
 });
+
+test('화면 밖 대화는 네 방향에 맞춰 캐릭터를 가리키고 같은 방향에서 겹치지 않는다',async()=>{
+  const {officeEdgeSpeech}=await import('../src/features/office/render/officeEdgeSpeech.ts');
+  const outside=(x:number,y:number)=>officeEdgeSpeech(820,560,{x,y},144,50,[]);
+  assert.equal(outside(410,-100).side,'top');
+  assert.equal(outside(410,720).side,'bottom');
+  assert.equal(outside(-50,240).side,'left');
+  const first=outside(930,280);
+  assert.equal(first.side,'right');
+  const second=officeEdgeSpeech(820,560,{x:930,y:285},144,50,[first]);
+  assert.ok(Math.abs(first.y-second.y)>=50);
+  for(const box of [first,second])assert.ok(box.x+72<820&&box.y<560&&box.y>50);
+});
+
+test('대화 세 줄은 한 개의 닫힌 곡선으로 그리고 이름은 첫 줄 왼쪽 위에 둔다',async()=>{
+  const {speechCloud}=await import('../src/features/office/render/speechCloud.ts');
+  for(const tail of ['top','bottom','left','right','none'] as const){
+    const rows=[{w:85,h:44},{w:180,h:23},{w:92,h:38}];
+    const cloud=speechCloud(rows,tail);
+    assert.equal(cloud.w,180);
+    assert.equal(cloud.h,113);
+    assert.match(cloud.d,/^M [^MZ]+ Z$/);
+    assert.doesNotMatch(cloud.d,/NaN|Infinity/);
+    assert.ok(cloud.label>=4&&cloud.label<cloud.w/4);
+    assert.notEqual(cloud.d,speechCloud(rows.slice(1),tail).d);
+  }
+});

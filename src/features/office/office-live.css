@@ -28,6 +28,29 @@
   clip-path:polygon(0 0,100% 0,100% 20%,88% 20%,88% 40%,77% 40%,77% 60%,66% 60%,66% 80%,55% 80%,55% 100%,44% 100%,44% 80%,33% 80%,33% 60%,22% 60%,22% 40%,11% 40%,11% 20%,0 20%);
 }
 .office-person-say::after { bottom:3px; background:rgb(var(--say-paper)); }
+.office-bubble.office-person-say[data-cloud] {
+  min-width:82px;max-width:min(246px,100% - 30px);filter:none;padding:0;
+}
+.office-person-say[data-cloud]::before,.office-person-say[data-cloud]::after {display:none}
+.office-person-say[data-cloud]>span {
+  position:relative;box-shadow:none;border:none;border-radius:0;
+  background:transparent;padding:2px 15px;text-align:center;line-height:19px;
+}
+.office-person-say[data-cloud][data-first="yes"] {padding-top:21px}
+.office-person-say[data-cloud][data-more="no"] {padding-bottom:17px}
+.office-person-say[data-cloud][data-away="yes"][data-more="no"] {padding-bottom:9px}
+.office-person-say[data-cloud][data-away="yes"] {max-width:min(208px,100% - 30px)}
+.office-person-say[data-cloud][data-away="yes"]>span {-webkit-line-clamp:2}
+.office-speech-author,.office-speech-cloud {display:none}
+.office-person-say[data-first="yes"] .office-speech-cloud {
+  display:block;position:absolute;top:0;filter:drop-shadow(0 2px 0 rgb(30 21 44 / .2))
+}
+.office-person-say[data-first="yes"] .office-speech-author {
+  display:block;position:absolute;top:0;max-width:calc(100% - 14px);width:max-content;
+  background:rgb(50 46 67);color:rgb(255 252 238);border-radius:8px;padding:0 8px;
+  font-size:11px;line-height:17px;font-weight:700;white-space:nowrap;text-overflow:ellipsis;overflow:hidden
+}
+.office-speech-author::before {content:attr(data-name)}
 
 /* ── 칭호 ── 이름 앞의 작은 색 표(ui/OfficeTitle.tsx · render/officePeople.ts). 제 바탕을 가진 표라 어디에 놓여도 글이 읽힌다(대비 4.5 이상). 좁으면 이름이 먼저 남고 칭호가 줄어든다. */
 .office-title { display:block; min-width:0; max-width:100%; box-sizing:border-box; padding:0 4px; border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -36,11 +59,28 @@
 :is(.office-titled, .office-person-name--titled) > .office-title { flex:0 1 auto; }
 :is(.office-titled, .office-person-name--titled) > .office-title + span { flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .office-person-name.office-person-name--titled { max-width:200px; padding:1px 6px 1px 2px; }
-.office-person-name.office-person-name--titled:has(.office-board-badge) {
+.office-person-name.office-person-name--titled:has(.office-board-badge,.office-board-invite) {
   --board-ink:255 255 255; --board-bg:25 35 57; --board-highlight:150 245 207;
   flex-direction:column; gap:1px; padding:3px 7px 2px; color:rgb(var(--board-ink)); background:rgb(var(--board-bg) / .93);
   box-shadow:0 2px 0 rgb(var(--board-bg) / .28); border:1px solid rgb(var(--board-highlight) / .35);
 }
+.office-person-name.office-person-name--titled:has(.office-board-invite) {
+  width:max-content; max-width:min(238px,96%); padding:2px 2px 3px; gap:3px; border-radius:8px;
+  box-shadow:0 2px 0 rgb(9 15 31 / .45);
+}
+.office-board-invite {
+  display:grid; grid-template-columns:minmax(72px,1fr) auto; grid-template-rows:18px 16px;
+  align-items:center; gap:0 10px; padding:4px 5px 4px 9px; border-radius:5px;
+  max-width:100%; min-height:42px; text-align:left; color:rgb(251 249 239);
+  background:rgb(47 61 84); font-size:11px; line-height:1.25; cursor:pointer; pointer-events:auto;
+}
+.office-board-invite strong {font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+.office-board-invite span {font-weight:600; color:rgb(199 212 231);font-variant-numeric:tabular-nums;white-space:pre;}
+.office-board-invite b {grid-area:1/2/3; background:rgb(143 240 206);color:rgb(25 50 51);padding:7px 10px;border-radius:4px;font-size:12px;}
+.office-board-invite:disabled {pointer-events:none;cursor:default;opacity:1}
+.office-board-invite:disabled b {background:rgb(23 35 52);color:rgb(151 241 211)}
+.office-board-invite:enabled:hover,.office-board-invite:focus-visible {background:rgb(59 80 108);outline:2px solid rgb(158 255 225); outline-offset:-1px}
+.office-board-invite:enabled:hover b {background:rgb(189 255 229)}
 .office-board-badge { color:rgb(var(--board-highlight)); font-size:11px; font-weight:700; white-space:nowrap; line-height:14px; }
 .office-person-name.office-person-name--titled[hidden] { display:none; }
 :is(.office-title, .office-title-sw)[data-tone="0"] { --office-title-bg:50 44 94; --office-title-ink:201 195 255; }

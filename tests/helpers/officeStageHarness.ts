@@ -45,7 +45,9 @@ function element(tag: string): FakeElement {
       for (const listener of [...(listeners.get(type) ?? [])]) listener(sent as never);
       return sent;
     },
+    dispatchEvent(this: FakeElement, event: Event) { return !this.fire(event.type, { detail: (event as CustomEvent).detail }).defaultPrevented; },
     heard: () => [...listeners].filter(([, list]) => list.length > 0).map(([type]) => type),
+    append(this: FakeElement, ...children: FakeElement[]) { this.kids.push(...children); },
     setAttribute() {}, appendChild(this: FakeElement, child: FakeElement) { this.kids.push(child); }, remove(this: FakeElement) { this.gone = true; }, classList: { add() {}, remove() {}, toggle() {} }, getContext: () => paper(),
     getBoundingClientRect: () => ({ left: 0, top: 0, right: WIDTH, bottom: HEIGHT, width: WIDTH, height: HEIGHT }),
     setPointerCapture(this: FakeElement, id: number) { this.captured = id; }, hasPointerCapture(this: FakeElement, id: number) { return this.captured === id; },

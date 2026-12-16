@@ -299,6 +299,19 @@ export class OfficeScene {
   /** 세워 둔 그림인 가구(화분). 사람과 같은 방식으로 가려진다. */
   private readonly propActors = new Group();
   private readonly propGroups = new Map<string, Group>();
+  private readonly rolling = new Map<string, number>();
+
+  /** 실제 배치와 소유권은 건드리지 않고, 의자와 탄 동료만 함께 옮긴다. */
+  rollChair(id: string, pose: { x: number; z: number; angle: number; lift: number } | null): void {
+    const group = this.propGroups.get(id), spot = this.propSpots.get(id);
+    if (!group || !spot) return;
+    const home = this.rolling.get(id) ?? group.rotation.y;
+    if (pose) this.rolling.set(id, home); else this.rolling.delete(id);
+    const { x, z } = pose ?? spot;
+    group.position.set(x, pose?.lift ?? 0, z);
+    group.rotation.y = home + (pose?.angle ?? 0);
+    group.visible = this.spaceShows(x, z);
+  }
   /**
    * 공간(실내 · 테라스 — domain/officeSpaces.ts)마다의 묶음. 방을 지을 때 바닥 · 벽 · 벽에 붙인 것을 그것이 속한 공간의 묶음에 담아 두고,
    * 보는 공간이 바뀌면 묶음째 켜고 끈다(setSpace) — 방을 다시 짓지 않는다. 두 공간 사이의 벽은 두 공간 모두에 속한다.
@@ -1340,6 +1353,10 @@ export class OfficeScene {
     for (const thing of things) if (this.owned.delete(thing)) thing.dispose();
   }
 
+  hasModel(id: string): boolean {
+    return !this.disposed && this.kit.hasModel(id);
+  }
+
   /**
    * 직접 그린 그림을 받는다(처음이거나, 편집기로 고쳤거나). 그 그림으로 놓아 둔 가구가 함께 바뀐다. 크기가 규격과 다르면 받지 않는다.
    * 이미 놓인 가구를 뒤늦게 그리려면 setProps 를 다시 부른다. faces 는 세운 그림의 그린 옆면 · 뒷면이다(주지 않으면 앞면만 — 예전 그대로).
@@ -1470,6 +1487,7 @@ export class OfficeScene {
   setProps(props: readonly OfficeProp[], deskTops?: readonly OfficeDeskTop[]): void {
     this.propWorld.clear();
     this.propActors.clear();
+    this.rolling.clear();
     this.propGroups.clear();
     this.propSpots.clear();
     // 책상 위의 묶음도 책상과 함께 치워졌다: 올릴 것만 남겨 두고, 새로 지은 책상에 아래에서 다시 올린다.

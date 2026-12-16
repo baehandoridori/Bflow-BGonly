@@ -30,7 +30,7 @@ import {
   OFFICE_SEAT_SET, emptyOfficeHistory, officeGroupApart, officeDecoAdd, officeDecoDropFloorArt, officeDecoMySeat, officeDecoPatchProp, officeDecoPatchProps, officeDecoRemove, officeDecoRemoveKind,
   officeDecoRemoveMany, officeDecoRoomColor, officeDecoRoomKind, officeDecoRoomName, officeDecoRoomPattern, officeDecoSeatName, officeDecoSeatOwner, officeDecoSeated, officeDefaultDeco, officeDragSpot, officeFitField, officeGroupCopySpot, officeGroupFits, officeGroupTurn,
   officeHistoryPush, officeHistoryRedo, officeHistoryUndo, officePickProp, officePlaceOrigin, officePlaceParts, officePlaceShape, officePropFits, officePropsInBox, officePropsInRoom,
-  officeRotatedProp, officeDecoPropOption,
+  officeRotatedProp, officeDecoPropOption, officeCanRotate, type OfficeModelCheck,
 } from './officeDeco.ts';
 import type { OfficeDeco, OfficeDraftProp, OfficeFitField, OfficeFloorPatternPatch, OfficeFloorPoint, OfficeHistory, OfficePlaceShape } from './officeDeco.ts';
 import { OFFICE_FLOOR_PATTERNS, officeFloorPatternOf, officeFloorSecondOf } from './officeFloorArt.ts';
@@ -271,10 +271,6 @@ function roomName(deco: OfficeDeco, index: number): string {
   return deco.layout.rooms[index]?.name || `방 ${index + 1}`;
 }
 
-function placeName(place: string): string {
-  return place === OFFICE_SEAT_SET ? '자리 세트' : officeFurniture(place)?.name ?? '';
-}
-
 const GROUP_HINT = '끌거나 방향키로 함께 옮깁니다.';
 /** 복제한 것이 화면 밖에 놓였을 때(보이는 빈자리가 없었다) 알리는 말. */
 export const OFFICE_COPY_HIDDEN_HINT = '화면 밖에 놓였어요. 마우스 휠로 물러나면 보입니다.';
@@ -336,6 +332,7 @@ export class OfficeDecoStore {
   private here: () => OfficeFloorPoint | null = () => null;
   private standers: () => readonly OfficeFloorPoint[] = () => [];
   private seen: ((box: OfficeSolid) => boolean) | null = null;
+  private isModel?: OfficeModelCheck;
   private readonly canEdit: boolean;
   private readonly held: (() => boolean) | undefined;
   private readonly me: string | undefined;
@@ -404,6 +401,20 @@ export class OfficeDecoStore {
    */
   setSeen(test: ((box: OfficeSolid) => boolean) | null): void {
     this.seen = test;
+  }
+
+  /** 손님 그림의 계정 접두어까지 포함해서, 무대에서 실제 입체로 읽은 가구인지 확인한다. */
+  setModelCheck(test: OfficeModelCheck | null): void {
+    this.isModel = test ?? undefined;
+  }
+
+  canRotate(kind: string): boolean {
+    return officeCanRotate(kind, this.isModel);
+  }
+
+  placeName(kind: string): string {
+    if (this.isModel?.(kind)) return '3D 가구';
+    return kind === OFFICE_SEAT_SET ? '자리 세트' : officeFurniture(kind)?.name ?? '';
   }
 
   /** 내가 있는 자리를 알려 줄 곳(앉아 있어도). 테라스에서 꾸미기를 켜면 가구 고르기가 '야외' 묶음부터 열린다. */
@@ -764,11 +775,11 @@ export class OfficeDecoStore {
     const next = place === this.state.edit.place ? '' : place;
     if (next && !officePlaceShape(next, 0)) return;
     this.drag = null;
-    this.setPlace(next, 0, undefined, next === 'monitor' ? '책상에 모니터 추가 · 바닥에 이동식 모니터 놓기' : next ? `놓을 자리를 누르세요: ${placeName(next)}` : '');
+    this.setPlace(next, 0, undefined, next === 'monitor' ? '책상에 모니터 추가 · 바닥에 이동식 모니터 놓기' : next ? `놓을 자리를 누르세요: ${this.placeName(next)}` : '');
   }
 
   private setPlace(place: string, rot: OfficeProp['rot'], tint: string | undefined, message: string, look?: OfficeProp['look']): void {
-    this.shape = place ? officePlaceShape(place, rot, tint, look) : null;
+    this.shape = place ? officePlaceShape(place, rot, tint, look, this.isModel) : null;
     const { look: _before, ...edit } = this.state.edit;
     this.put(this.state.deco, place && look ? { ...edit, place, rot, tint, look, selectedId: null, message } : { ...edit, place, rot, tint, selectedId: null, message });
   }
@@ -843,7 +854,7 @@ export class OfficeDecoStore {
     const { edit, deco } = this.state;
     if (!edit.on || edit.tool !== 'prop') return;
     if (edit.place) {
-      if (officeFurniture(edit.place)?.upright) return;
+      if (!this.canRotate(edit.place)) return;
       this.setPlace(edit.place, ((edit.rot + 1) % 4) as OfficeProp['rot'], edit.tint, edit.message, edit.look);
       return;
     }
@@ -851,20 +862,20 @@ export class OfficeDecoStore {
     if (members) { this.rotateGroup(members); return; }
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
-    const turned = officeRotatedProp(this.grid, prop);
+    const turned = officeRotatedProp(this.grid, prop, this.isModel);
     if (!turned) { this.say('이 가구는 돌릴 수 없어요.'); return; }
     if (!officePropFits(this.grid, deco.layout.props, turned, { skipId: prop.id, standers: this.standers() })) {
       this.say('돌리면 다른 가구와 겹쳐요. 자리를 옮긴 뒤 돌려 주세요.');
       return;
     }
-    this.commit(officeDecoPatchProp(deco, prop.id, { rot: turned.rot, x: turned.x, z: turned.z }), { message: `돌렸어요: ${placeName(prop.kind)}` });
+    this.commit(officeDecoPatchProp(deco, prop.id, { rot: turned.rot, x: turned.x, z: turned.z }), { message: `돌렸어요: ${this.placeName(prop.kind)}` });
   }
 
   /** 여럿을 고른 채 R: 덩어리를 그 가운데를 축으로 90도 돌린다. 돌린 자리에 하나라도 못 놓으면 돌리지 않는다. */
   private rotateGroup(members: OfficeProp[]): void {
     const deco = this.state.deco;
     if (this.isDragging()) return;
-    const turned = officeGroupTurn(members);
+    const turned = officeGroupTurn(members, this.isModel);
     if (!turned) return;
     const field = officeFitField(this.grid, deco.layout.props, new Set(members.map((member) => member.id)));
     if (!officeGroupFits(field, turned, 0, 0, this.standers())) {
@@ -946,7 +957,7 @@ export class OfficeDecoStore {
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
     this.drag = null;
-    this.commit(officeDecoRemove(deco, prop.id), { selectedId: null, message: `지웠어요: ${placeName(prop.kind)}. 되돌리기로 취소할 수 있어요.` });
+    this.commit(officeDecoRemove(deco, prop.id), { selectedId: null, message: `지웠어요: ${this.placeName(prop.kind)}. 되돌리기로 취소할 수 있어요.` });
   }
 
   /**
@@ -973,8 +984,8 @@ export class OfficeDecoStore {
     const prop = deco.layout.props.find((item) => item.id === edit.selectedId);
     if (!prop) return;
     this.drag = null;
-    const rot: OfficeProp['rot'] = officeFurniture(prop.kind)?.upright ? 0 : prop.rot;
-    this.setPlace(prop.kind, rot, prop.tint, `같은 것을 놓을 자리를 누르세요: ${placeName(prop.kind)}`, prop.look);
+    const rot: OfficeProp['rot'] = this.canRotate(prop.kind) ? prop.rot : 0;
+    this.setPlace(prop.kind, rot, prop.tint, `같은 것을 놓을 자리를 누르세요: ${this.placeName(prop.kind)}`, prop.look);
   }
 
   /**
@@ -1021,7 +1032,7 @@ export class OfficeDecoStore {
     // '닫혔다'가 들고 온 색은 이 창에서 고른 것일 때만 최근에 쓴 색에 남긴다: 끌던 것이 이 가구이거나, 이 색으로 실제로 바뀐다.
     // (창을 연 채 다른 가구를 누르면 뒤늦은 '닫혔다'가 그 가구의 제 색을 들고 온다 — 아무도 고르지 않은 색이다.)
     if (closed && (this.live?.key === key || !same)) this.rememberTint(hex);
-    this.paint(same ? deco : officeDecoPatchProp(deco, id, { tint: hex }), live, { message: `색을 바꿨어요: ${placeName(prop.kind)}` }, {
+    this.paint(same ? deco : officeDecoPatchProp(deco, id, { tint: hex }), live, { message: `색을 바꿨어요: ${this.placeName(prop.kind)}` }, {
       key, value: (at) => shownTint(at.layout.props.find((item) => item.id === id)), shown: (now) => now.selectedId === id, tint: live ? hex : undefined,
     });
   }
@@ -1320,7 +1331,7 @@ export class OfficeDecoStore {
       if (!placement.ok) { this.say('여기에는 놓을 수 없어요. 방 밖이거나, 다른 가구나 서 있는 사람과 겹쳐요.'); return false; }
       // 저장 파일이 받는 개수를 넘기지 않는다(넘으면 그 뒤로 아무것도 저장되지 않는다).
       if (deco.layout.props.length + placement.parts.length > OFFICE_MAX_PROPS) { this.say(`가구는 ${OFFICE_MAX_PROPS}개까지 놓을 수 있어요.`); return false; }
-      this.commit(officeDecoAdd(deco, placement.parts).deco, { message: `놓았어요: ${placeName(edit.place)}. 계속 놓거나 Esc로 그만둡니다.` });
+      this.commit(officeDecoAdd(deco, placement.parts).deco, { message: `놓았어요: ${this.placeName(edit.place)}. 계속 놓거나 Esc로 그만둡니다.` });
       return false;
     }
     const add = !!mods.add, hit = officePickProp(this.pickable(deco.layout.props), point.x, point.z);
@@ -1480,7 +1491,7 @@ export class OfficeDecoStore {
       this.put(deco, { ...edit, message: '놓을 수 없는 자리라 원래 자리로 돌렸어요.' });
       return;
     }
-    this.commit(officeDecoPatchProp(deco, prop.id, { x: drag.x, z: drag.z }), { message: `옮겼어요: ${placeName(prop.kind)}` });
+    this.commit(officeDecoPatchProp(deco, prop.id, { x: drag.x, z: drag.z }), { message: `옮겼어요: ${this.placeName(prop.kind)}` });
   }
 
   /** 고르기 네모를 뗐다: 네모에 걸친 가구를 고른다(Shift 면 고른 것에 더한다). 끌지 않고 뗀 것은 누른 것일 뿐이다. */

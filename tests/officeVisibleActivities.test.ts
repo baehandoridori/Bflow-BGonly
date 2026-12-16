@@ -46,12 +46,40 @@ test('러닝머신 1~4단계: 운동 시간, 속도 잔여량과 모든 단계�
       strokes.length=0;step(50,true);draw();
       assert.ok(strokes.includes('#fff'),'움직임 최소에서도 발의 표식은 남는다');
       Object.assign(w,{x:1.5,z:4,moving:false});
+      const runLeft=hud.run.seconds;
       assert.ok(lab.interact(w));
       for(let i=0;i<13;i++)step(250);
-      assert.ok(hud.run.seconds>0);
+      assert.equal(hud.run.seconds,runLeft,'벤치프레스 중에는 속도 효과가 줄지 않는다');
       assert.equal(hud.power.seconds,6);
       assert.equal(hud.power.tier,1);
+      lab.stop();
+      Object.assign(w,{x:5.5,z:10});
+      assert.ok(lab.interact(w));
+      for(let i=0;i<13;i++)step(250);
+      assert.equal(hud.power.seconds,6,'러닝머신 중에는 힘 효과도 유지된다');
+      assert.equal(hud.run.seconds,runLeft+6);
+      lab.stop();step(250);
+      assert.ok(hud.power.seconds<6 && hud.run.seconds<runLeft+6,'내려오면 두 효과 모두 흐른다');
       lab.dispose();
+
+      const peer=new BaePlay(host,'watch',()=>{},()=>{},()=>{},()=>true);
+      peer.setProps([{kind:'treadmill',x:5,z:9,id:'b',rot:0}]);
+      const remote={...w,u:'runner',boost:tier,moving:true};
+      const renderPeer=()=>{
+        strokes.length=0;heights.length=0;
+        peer.draw(camera,{width:600,height:600},w,false,pixels,(id:string)=>id==='runner'?pixels:undefined);
+      };
+      for(let i=0;i<6;i++){now+=50;remote.x+=.28;peer.frame(w,[remote],false,false)}
+      renderPeer();
+      assert.ok(strokes.includes('#fff')&&heights.length>0,'보는 사람은 운동하지 않아도 동료의 불꽃과 잔상이 보인다');
+      now+=400;peer.frame(w,[],false,false);renderPeer();
+      assert.equal(strokes.length+heights.length,0);
+      Object.assign(remote,{x:5.5,boost:0,moving:false});
+      peer.frame(w,[remote],false,false);
+      peer.hear('runner',{v:1,k:'e',a:'gym',p:'b',t:10,b:tier});
+      renderPeer();
+      assert.ok(strokes.includes(tier===4?'#ff5d7a':tier===3?'#3476e8':'#eb491f'),'기구에 있는 동료도 단계별 불꽃');
+      peer.dispose();
     }
   } finally {
     if(previous)Object.defineProperty(globalThis,'document',previous);

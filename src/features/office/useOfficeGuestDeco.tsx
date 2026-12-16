@@ -70,9 +70,19 @@ export const OFFICE_GUEST_WAIT_MS = 4_000;
 export const OFFICE_GUEST_WAIT_MAX_MS = 20_000;
 const LIMIT = `그림은 ${OFFICE_GUEST_ITEMS_MAX}개까지 놓을 수 있어요.`;
 
+const guestArts = (edit: OfficeGuestEdit): OfficeSavedArtPiece[] =>
+  officeArtLibraryToSaved({ avatar: null, arts: [...edit.art.getState().arts], colors: [] }).arts;
+
+/** 손님의 배치는 이미 setEditDeco에서 즉시 그린다. 그림도 저장을 기다리지 않고, 내 것만 바꾼 사본을 무대에 준다. */
+function guestsForStage({ me, edit, state }: OfficeGuestDecoInput) {
+  const decos = state?.decos ?? null;
+  if (!edit || !decos) return decos;
+  return new Map(decos).set(me, { arts: guestArts(edit), items: decos.get(me)?.items ?? [] });
+}
+
 /** 보낼 내 묶음: 그림은 그림판의 것 그대로(놓지 않은 것도), 놓은 것은 꾸미기 상자의 배치에서. 아무것도 없으면 null. */
 function guestValue(edit: OfficeGuestEdit, me: string, fixed: (id: string) => boolean): OfficeGuestDecoRead | null {
-  const arts: OfficeSavedArtPiece[] = officeArtLibraryToSaved({ avatar: null, arts: [...edit.art.getState().arts], colors: [] }).arts;
+  const arts = guestArts(edit);
   const ids = new Set(arts.map((piece) => piece.id));
   const items: OfficeGuestItem[] = officeGuestItemsOf(edit.deco.getState().deco.layout, me, fixed).filter((item) => ids.has(item.art));
   return arts.length === 0 && items.length === 0 ? null : { arts, items };
@@ -100,17 +110,16 @@ export function useOfficeGuestDeco(input: OfficeGuestDecoInput): OfficeGuestDeco
     },
     attach: (next) => {
       stage.current = next;
-      next?.setGuests(now.current.state?.decos ?? null);
+      next?.setGuests(guestsForStage(now.current));
       next?.setEditDeco(now.current.edit?.deco ?? null);
     },
   };
   // 주인만 손님의 것을 누른다: 주인이 아니면 무대에 고르는 길을 주지 않는다.
   const stageOptions = owner ? parts.current.stageOptions : NO_PICK;
 
-  // 손님 묶음이 바뀌면 무대에 준다(꾸미는 동안에 그린 그림도 저장과 함께 무대에 오른다).
-  useEffect(() => { stage.current?.setGuests(decos); }, [decos, edit]);
-  // 꾸미는 상자를 무대에 건다(끝나면 사무실의 상자로).
+  // 닫을 때는 사무실의 상자로 먼저 복귀해야 실패하거나 지운 그림도 무대에서 함께 치워진다.
   useEffect(() => { stage.current?.setEditDeco(edit?.deco ?? null); }, [edit]);
+  useEffect(() => { stage.current?.setGuests(guestsForStage(now.current)); }, [decos, edit, me]);
   // 꾸미기가 끝나면 모아 둔 고침을 곧바로 보낸다. 사무실을 떠날 때도 — 그래서 레이아웃 효과다: 맞추는 줄을 닫는 효과(OfficeView)보다 먼저 돈다.
   useLayoutEffect(() => () => edit?.send(), [edit]);
   // 쓸 수 없게 됐으면(명단에서 빠졌다 · 같이 있기가 꺼졌다) 꾸미기를 닫는다.
@@ -152,7 +161,13 @@ export function useOfficeGuestDeco(input: OfficeGuestDecoInput): OfficeGuestDeco
       if (timer !== null) clearTimeout(timer);
       timer = setTimeout(send, Math.max(0, Math.min(OFFICE_GUEST_WAIT_MS, since + OFFICE_GUEST_WAIT_MAX_MS - at)));
     };
-    const artStore = new OfficeArtStore({ initial: library, maxArts: OFFICE_GUEST_ARTS_MAX, onCommit: save });
+    const artStore = new OfficeArtStore({
+      initial: library, maxArts: OFFICE_GUEST_ARTS_MAX,
+      onCommit: () => {
+        if (!failed && made.edit && now.current.edit === made.edit) stage.current?.setGuests(guestsForStage(now.current));
+        save();
+      },
+    });
     const decoStore = new OfficeDecoStore({
       initial: officeGuestEditDeco(base, told), canEdit: true, me, fixed, onCommit: save,
       recent: { list: () => artStore.getState().colors, remember: (hex) => artStore.rememberColor(hex) },
