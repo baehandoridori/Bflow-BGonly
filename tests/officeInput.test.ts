@@ -215,5 +215,6 @@ test('F sits and stands: within reach of my seat, and a held key counts once', (
   assert.match(stage, /this\.busy = active \|\| /);
   // a wall that is still sliding down or up keeps the loop running too
   // (which walls hide me depends on where the camera is, so the stage hands that over too)
-  assert.match(stage, /const dropping = this\.scene\.stepWalls\(this\.walker, dt, this\.reduce, pose\.position\);/);
+  assert.match(stage, /const focusAt = this\.chairs\.pose\(this\.myId\) \?\? this\.walker;/);
+  assert.match(stage, /const dropping = this\.scene\.stepWalls\(focusAt, dt, this\.reduce, pose\.position\);/);
 });

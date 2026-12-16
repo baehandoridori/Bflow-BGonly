@@ -103,6 +103,32 @@ test('착석 중 Esc로 놓기, 일어서기, 장난 거절과 접속 종료 때
   } finally { a.run.stage.dispose(); }
 });
 
+test('서 있는 팀원의 화면과 민 사람의 화면에서 함께 넘어지고, 같은 곳에서 다시 일어난다', async t => {
+  const a = await stage(), b = await stage('viewer');
+  t.after(() => { a.run.stage.dispose(); b.run.stage.dispose(); });
+  b.run.dev.place(7.5,4.5,'L');
+  a.run.stage.applyLive({ t:'here', people:[{s:'session2',u:'viewer',j:1,at:{v:1,k:'s',d:'L',x:7.5,z:4.5}}] });
+  b.run.stage.applyLive({ t:'here', people:[{s:'session1',u:'me',j:1,at:{v:1,k:'s',d:'R',x:4.5,z:4.5}}] });
+  a.run.frames(4); b.run.frames(4);
+  for (let i = 0; i < 2; i++) {
+    a.press('KeyF');
+    const deed = parseOfficeDeed(a.events[i]);
+    assert.ok(deed?.k === 'j');
+    b.run.stage.applyLive({ t:'deed', u:'me', deed });
+    b.run.frames(1);
+  }
+  const remote = (a.run.stage as unknown as { people: { shownAt:(id:string)=>{x:number}|null } }).people;
+  a.run.frames(46); b.run.frames(46);
+  assert.equal(b.run.dev.stats().play.state, 'tumble');
+  assert.ok(remote.shownAt('viewer')!.x > 7.5);
+  a.run.frames(150); b.run.frames(150);
+  const me = b.run.dev.stats().me;
+  assert.equal(b.run.dev.stats().play.state,'none');
+  assert.ok(me.x>8.5);
+  assert.ok(Math.abs(remote.shownAt('viewer')!.x - me.x) < .02);
+  assert.deepEqual(b.events, [], '부딪힌 사람이 중복으로 밀기 신호를 보내지 않는다');
+});
+
 test('의자 신호에서 잘못된 사용자, 방향, 좌표와 동작을 거른다', () => {
   const ok = {v:1,k:'j',a:'push',to:'p',x:3,z:7,d:'U'};
   for(const bad of [{to:''},{a:'throw'},{d:9},{x:Infinity},{z:-1e8}]) assert.equal(parseOfficeDeed({...ok,...bad}),null);

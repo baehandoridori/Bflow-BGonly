@@ -143,3 +143,170 @@ test('책상을 돌아간 뒤 복귀할 때도 지나온 길의 꺾임을 지킨
   }
   assert.deepEqual(chair.pose, original);
 });
+
+test('벤치 0~4단계마다 출발 속도와 거리가 늘고 가장 강하게 밀어도 칸막이를 넘지 않는다', () => {
+  const hall = buildOfficeGrid({ rooms: [room(0, 42)], wallItems: [] });
+  let speed = 0, length = 0;
+  for (let level = 0; level <= 4; level++) {
+    const chair = new CurlChair(home);
+    chair.launch(driver, level);
+    assert.equal(chair.catchable, false);
+    assert.deepEqual(chair.velocity, { x: 0, z: 0 });
+    chair.step(16 / 120, hall, driver, false);
+    assert.ok(chair.velocity.x > speed);
+    speed = chair.velocity.x;
+    chair.step(0.4, hall, driver, false);
+    assert.ok(chair.velocity.x > 0 && chair.velocity.x < speed);
+    chair.step(1.2, hall, driver, false);
+    assert.ok(chair.pose.x - driver.x > length + 1);
+    length = chair.pose.x - driver.x;
+    assert.equal(chair.velocity.x, 0);
+    const rest = { ...chair.pose };
+    chair.step(2.6, hall, driver, false);
+    assert.deepEqual(chair.pose, rest);
+    assert.equal(chair.catchable, true);
+    chair.step(0.4, hall, driver, false);
+    assert.equal(chair.catchable, false);
+    chair.retake();
+    assert.equal(chair.towing, false);
+    assert.equal(chair.step(5, hall, driver, false), false);
+    assert.deepEqual(chair.pose, original);
+  }
+  assert.ok(length > 12);
+  const thin = buildOfficeGrid({ rooms: [room()], wallItems: [] }, [{ x0: 12, x1: 12.001, z0: 2, z1: 14 }]);
+  const strong = new CurlChair(home);
+  strong.launch(driver, 4);
+  let bounced = false;
+  for (let i = 0; i < 120; i++) {
+    strong.step(1 / 60, thin, driver, false);
+    assert.ok(strong.pose.x <= 12 - .22);
+    if (strong.velocity.x < 0) bounced = true;
+  }
+  assert.ok(bounced);
+});
+
+test('회전 중과 3초 대기 중 현위치에서 다시 잡아 방향을 바꿔 밀어도 첫 자리로 복귀한다', () => {
+  const chair = new CurlChair(home);
+  chair.launch(driver);
+  for (const [time, dir] of [[0.5, 'D'], [4.2, 'L']] as const) {
+    chair.step(time, grid, driver, false);
+    assert.ok(chair.catchable);
+    const { x, z } = chair.pose;
+    chair.retake();
+    assert.ok(chair.towing && !chair.catchable);
+    assert.deepEqual(chair.velocity, { x: 0, z: 0 });
+    close(x, chair.pose.x); close(z, chair.pose.z);
+    const next = { x, z, dir };
+    chair.step(0.3, grid, next, false);
+    chair.launch(next);
+    assert.equal(chair.catchable, false);
+  }
+  chair.step(4, grid, driver, false);
+  assert.ok(chair.pose.z > home.z + 6 && chair.pose.x < home.x);
+  assert.ok(chair.catchable);
+  assert.equal(chair.step(8, grid, driver, false), false);
+  assert.deepEqual(chair.pose, original);
+});
+
+test('부딪힌 의자는 대각선으로 즉시 밀리고 감속하며 재충돌 때 그 자리에서 새 속도를 받는다', () => {
+  const chair = new CurlChair(home), slow = new CurlChair(home);
+  for (const a of [chair, slow]) {
+    a.impact(6, -8);
+    assert.ok(a.catchable);
+    assert.deepEqual(a.velocity, { x: 6, z: -8 });
+  }
+  chair.step(0.4, grid, home, false);
+  for (let i = 0; i < 48; i++) slow.step(1 / 120, grid, driver, true);
+  close(chair.pose.x, slow.pose.x);
+  close(chair.pose.z, slow.pose.z);
+  assert.equal(slow.pose.angle, 0);
+  assert.ok(chair.velocity.x < 6 && chair.velocity.x > 0);
+  const { x, z } = chair.pose;
+  close((x - home.x) / (z - home.z), -0.75);
+  chair.impact(-2, 0);
+  close(x, chair.pose.x); close(z, chair.pose.z);
+  chair.step(0.4, grid, home, false);
+  assert.ok(chair.pose.x < x);
+  close(z, chair.pose.z);
+  assert.equal(chair.step(8, grid, home, false), false);
+  assert.deepEqual(chair.pose, original);
+});
+
+test('한 칸 문을 지나자마자 옆으로 방향을 바꿀 때도 벽에 걸리지 않고 복귀한다', () => {
+  const map = buildOfficeGrid({
+    rooms: [room(0, 12), room(12, 12)],
+    wallItems: [{ id: 'door', kind: 'door', side: 'E', line: 12, from: 9, to: 10, y0: 0, y1: 2.2 }],
+  });
+  for (const fps of [15, 60, 120]) {
+    const chair = new CurlChair(home), at = { ...driver };
+    for (const [x, z, dir] of [[12.3, 9.5, 'R'], [12.3, 4.5, 'U']] as const) {
+      const from = { ...at };
+      const steps = Math.ceil(Math.hypot(x - from.x, z - from.z) * fps / 6);
+      for (let i = 1; i <= steps; i++) {
+        at.x = from.x + (x - from.x) * i / steps;
+        at.z = from.z + (z - from.z) * i / steps;
+        at.dir = dir;
+        chair.step(1 / fps, map, at, false);
+        assert.ok(!officeHits(map, chair.pose.x, chair.pose.z, .22));
+      }
+    }
+    chair.step(0.35, map, at, false);
+    assert.ok(chair.pose.x > 12.22 && chair.pose.z < 5.5, String(fps) + ' fps ' + JSON.stringify(chair.pose));
+    chair.launch({ ...at, dir: 'R' });
+    for (let i = 0; i < 1080; i++) {
+      const active = chair.step(1 / 120, map, at, false);
+      assert.ok(!officeHits(map, chair.pose.x, chair.pose.z, .22));
+      if (!active) break;
+    }
+    assert.deepEqual(chair.pose, original);
+  }
+});
+
+test('떨어진 테라스 문은 복귀할 때도 문 앞 두 지점 사이만 건너뛴다', () => {
+  const map = buildOfficeGrid({ rooms: [room(0, 12), room(15, 14)], wallItems: [] });
+  const from = { ...driver, x: 11.5 }, to = { ...driver, x: 15.5 };
+  const chair = new CurlChair(home);
+  chair.step(0.7, map, from, false);
+  chair.throughDoor(from, to);
+  close(chair.pose.x, to.x);
+  chair.step(0.5, map, { ...to, x: 17 }, false);
+  chair.launch({ ...to, x: 17 });
+  let jumped = 0;
+  for (let i = 0; i < 1080; i++) {
+    const old = chair.pose.x;
+    const active = chair.step(1 / 120, map, to, false);
+    assert.ok(!officeHits(map, chair.pose.x, chair.pose.z, .22));
+    if (old - chair.pose.x > 1) {
+      jumped++;
+      assert.ok(Math.abs(old - to.x) < .13 && Math.abs(chair.pose.x - from.x) < .13);
+    }
+    if (!active) break;
+  }
+  assert.equal(jumped, 1);
+  assert.deepEqual(chair.pose, original);
+});
+
+test('최고 속도로 문을 지나 꺾자마자 밀어도 발사자가 선 쪽 방에서 미끄러진다', () => {
+  const map = buildOfficeGrid({
+    rooms: [room(0, 12), room(12, 12)],
+    wallItems: [{ id: 'door', kind: 'door', side: 'E', line: 12, from: 9, to: 10, y0: 0, y1: 2.2 }],
+  });
+  const chair = new CurlChair({ x: 2, z: 9.5, dir: 'R' });
+  const at: OfficeSpawn = { x: 3, z: 9.5, dir: 'R' };
+  for (let i = 1; i <= 84; i++) {
+    at.x = 3 + 9.27 * i / 84;
+    chair.step(1 / 120, map, at, false);
+  }
+  at.dir = 'D';
+  for (let i = 1; i <= 12; i++) {
+    at.z = 9.5 + 1.3 * i / 12;
+    chair.step(1 / 120, map, at, false);
+  }
+  chair.launch(at, 4);
+  for (let i = 0; i < 16; i++) {
+    chair.step(1 / 120, map, at, false);
+    assert.ok(!officeHits(map, chair.pose.x, chair.pose.z, .22));
+  }
+  close(chair.pose.x, at.x); close(chair.pose.z, at.z);
+  assert.ok(chair.velocity.z > 17);
+});

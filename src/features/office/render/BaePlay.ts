@@ -161,6 +161,7 @@ export class BaePlay {
   get speed(){return officeBoost(this.boost)}
   get strength(){return gymTier(this.power)}
   get held(){return this.occupied||this.down||this.flying}
+  avoidsChair(id:string){return this.airborne(id)||(id===this.me?this.held:this.remoteGym.has(id))}
   inFlight(id:string){return this.flights.has(id)}
   get flying(){return this.inFlight(this.me)}
   private get myFlightAge(){
@@ -473,7 +474,7 @@ export class BaePlay {
     if(jump!==undefined&&!base)return {...(current??p),lift:(this.reduced?.3:.94)*parabola(clamp01((this.now-jump)/JUMP)),roll:0};
     return base;
   }
-  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined,spins?:readonly (Point & {angle:number;lift:number})[]){
+  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined,spins?:readonly (Point & {angle:number;lift:number;speed:number})[]){
     const fx=this.fx;
     if(fx.width!==canvas.width||fx.height!==canvas.height){fx.width=canvas.width;fx.height=canvas.height}
     const ctx=fx.getContext('2d')!;ctx.clearRect(0,0,fx.width,fx.height);
@@ -505,7 +506,7 @@ export class BaePlay {
         if (!this.visible(spin.x,spin.z)) continue;
         const center=project(spin,spin.lift,.16);
         const scale=(center.y-project(spin,spin.lift,1.16).y)*.49;
-        const fade=clamp01((Math.PI*4.5-Math.abs(spin.angle))*.32);
+        const fade=clamp01(spin.speed*.42);
         for (let arc=0;arc<2;arc++) for (let j=0;j<15;j++) {
           const a=spin.angle+arc*Math.PI-Math.sign(spin.angle)*j*.077;
           const r=scale*(1+j*.012);

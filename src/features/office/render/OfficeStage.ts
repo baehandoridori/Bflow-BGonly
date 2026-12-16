@@ -677,6 +677,12 @@ export class OfficeStage {
       return riders;
     },
     drivers: () => this.playPeople(),
+    strength: () => this.lab?.strength ?? 0,
+    ways: () => this.ways,
+    knock: (by, who, vx, vz) => {
+      if (this.people?.inGame(who) || this.lab?.avoidsChair(who) || (who === this.myId && this.clubActive)) return false;
+      return this.play?.chairHit(by, who, vx, vz) ?? false;
+    },
     draw: (id, pose) => this.scene?.rollChair(id, pose),
     send: deed => {
       if (deed.a === 'push' && !isOfficeDummy(deed.to)) recordActivity(this.myId, 'chair');
@@ -1265,6 +1271,7 @@ export class OfficeStage {
     const way = officePortalInReach(this.grid, only === undefined ? this.ways : this.ways.filter((item) => item.id === only), this.walker);
     if (!way) return false;
     const walker = this.walker;
+    if (this.chairs.towing) { this.chairs.throughDoor(way); this.mustTell = true; }
     walker.x = way.to.x; walker.z = way.to.z; walker.dir = way.dir;
     walker.path = []; walker.goal = null; walker.moving = false;
     this.wayPush = 0;
@@ -1526,7 +1533,9 @@ export class OfficeStage {
 
   /** 내가 선 방이 바뀌었으면 알린다(제목 아래의 방 이름). */
   private pushRoom(): void {
-    const room = officeRoomAt(this.grid, Math.floor(this.walker.x), Math.floor(this.walker.z));
+    // 의자 탑승 중에는 카메라와 표시할 방만 옮긴다. 원래 자리의 소유권과 착석 신호는 유지한다.
+    const focus = this.chairs.pose(this.myId) ?? this.walker;
+    const room = officeRoomAt(this.grid, Math.floor(focus.x), Math.floor(focus.z));
     if (room === this.shownRoom) return;
     this.shownRoom = room;
     // 내가 있는 공간도 방을 따라간다(바닥 밖에 잠깐 걸친 동안에는 앞의 공간 그대로).
@@ -2396,7 +2405,10 @@ export class OfficeStage {
     let playing = NO_PLAY;
     const others = this.people?.step(dt, () => {
       playing = this.stepPlay(dt);
-      if (this.chairs.step(dt, this.reduce)) playing = { busy: true, changed: true };
+      if (this.chairs.step(dt, this.reduce)) {
+        if (seated) this.pushRoom();
+        playing = { busy: true, changed: true };
+      }
     });
     const mine = this.iceSelf ?? this.chairs.pose(this.myId) ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose;
     const lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
@@ -2436,8 +2448,9 @@ export class OfficeStage {
     const quarter = Math.floor(this.yaw), part = this.yaw - quarter;
     // 남겨 둘 것(kept)이 있으면 그것이 화면에 들어오는 만큼만 비킨다.
     const kept = this.kept, showing = (at: { x: number; z: number }, way: number) => (kept ? officeFocusShowing(at, kept, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(way)) : at);
-    const settledAt = showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter)), quarter);
-    const ahead = part === 0 ? settledAt : showing(officeCameraFocus(bounds, this.walker, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1)), quarter + 1);
+    const focusAt = this.chairs.pose(this.myId) ?? this.walker;
+    const settledAt = showing(officeCameraFocus(bounds, focusAt, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter)), quarter);
+    const ahead = part === 0 ? settledAt : showing(officeCameraFocus(bounds, focusAt, halfHeight, aspect, turned.tilt, turned.fov, officeTurn(quarter + 1)), quarter + 1);
     const target = part === 0 ? settledAt : { x: settledAt.x + (ahead.x - settledAt.x) * part, z: settledAt.z + (ahead.z - settledAt.z) * part };
     // 시점이 달라진 장에는 보는 점을 바로 붙인다 — 둘이 따로 늦게 따라오면 방이 출렁인다. 걷는 나를 따라가던 중이면 그대로 따라간다.
     const eased = this.snapCamera || (turning && this.focusSettled) ? { ...target, settled: true } : easeOfficeFocus(this.focus, target, dt, this.reduce);
@@ -2481,7 +2494,9 @@ export class OfficeStage {
                     : action?.type === 'release' ? { carried: held === 'carried' } : {});
     const exerciseHint=lab&&!this.open&&!this.deco.getState().edit.on&&!seated&&this.play?.mine().state==='none'?(this.nearbyClubTable()?'F 보드게임 테이블에 앉기':lab.prompt(this.walker)):'';
     const rider = this.chairTarget();
-    const chairHint = this.chairs.towing ? 'F 의자 밀기 · Esc 제자리로' : rider ? `F ${this.nameOf(rider) ?? '동료'}님 의자 끌기` : '';
+    const power = lab?.strength ?? 0;
+    const chairHint = this.chairs.towing ? `F 의자 밀기${power ? ` · 힘 ${power}단계` : ''} · Esc 제자리로`
+      : rider ? `F ${this.nameOf(rider) ?? '동료'}님 의자 ${this.chairs.pose(rider) ? '다시 잡기' : '끌기'}` : '';
     const line = lab?.flying ? '' : this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : chairHint || exerciseHint || prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
@@ -2501,10 +2516,10 @@ export class OfficeStage {
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
-    const dropping = this.scene.stepWalls(this.walker, dt, this.reduce, pose.position);
+    const dropping = this.scene.stepWalls(focusAt, dt, this.reduce, pose.position);
     // 문짝은 누가 가까이 가면 열리고 지나가면 닫힌다 — 나와, 걸어 다니는 남들(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
     // 닫힌 나무 · 젖빛 문짝이 나를 가릴 자리에 서 있는 동안에도 열어 둔다(벽 가림과 같은 눈으로 본다).
-    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? [])], dt, this.reduce, { me: this.walker, eye: pose.position });
+    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses()], dt, this.reduce, { me: focusAt, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
     const talking = !!this.people?.layTags(dt);

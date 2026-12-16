@@ -274,6 +274,26 @@ export class OfficePlay implements OfficePlayApi {
     this.options.say(u, text);
   }
 
+  /** 의자에 부딪히면 공중으로 던져지는 구간 없이 바닥에서 구른다. 던지기 전적과 장외 판정은 건드리지 않는다. */
+  chairHit(by: string, u: string, vx: number, vz: number): boolean {
+    const people = this.people(), one = people.get(u), driver = people.get(by);
+    const speed = Math.hypot(vx, vz);
+    if (!driver || !one?.plays || one.seated || this.playing(u) || !(speed > 0) || !Number.isFinite(speed)) return false;
+    if (speed < 1.4) { this.bump(u, SAYS.shake); return true; }
+    const ground = officeThrow(this.options.world.grid(), by,
+      { v: 1, k: 't', to: u, x: one.x, z: one.z, i: [vx / speed, vz / speed], near: [] },
+      { ...OFFICE_THROW, hand: 0, air: 0, speed, wall: .34, dragGround: .973 });
+    const track = { ...ground.tracks[0], thrown: false };
+    const flight: Flight = { by: driver, age: 0, air: 0, started: 1, heard: 0,
+      result: { tracks: [track], sounds: ground.sounds }, until: track.to + OFFICE_PLAY.down };
+    this.knocked(flight, track, people);
+    if (this.falls.get(u)?.flight !== flight) return false;
+    this.flights.push(flight);
+    this.options.say(u, SAYS.hit);
+    this.refresh();
+    return true;
+  }
+
   // ─── 한 장 ───
 
   step(dt: number, reduce: boolean): { busy: boolean; changed: boolean } {

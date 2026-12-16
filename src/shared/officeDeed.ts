@@ -20,7 +20,7 @@ export type OfficeThingKey = [u: string, kind: string, x: number, z: number];
 export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'z'; m: 0 | 1 | 2 | 3 | 4; t?: number }                // 주인만 고르는 하늘과 고정 시각(분). t 생략 시 서울 현재 시각
   | { k: 'j'; a: 'tow' | 'drop'; to: string }                       // 의자 끌기 시작·취소. 움직임은 기존 걸음으로 따라간다.
-  | { k: 'j'; a: 'push'; to: string; x: number; z: number; d: OfficeDir }
+  | { k: 'j'; a: 'push'; to: string; x: number; z: number; d: OfficeDir; power?: number }
   | { k: 'e'; a: 'jump' | 'alarm' | 'back' }
   | { k: 'e'; a: 'gym'; p: string | null; t?: number; b?: number }             // 운동 기구 id(내려오면 null)와 탑승을 요청한 시각(ms)
   | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
@@ -94,7 +94,7 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       if (a === 'tow' || a === 'drop') return { v, k: 'j', a, to };
       const x = spot(value.x), z = spot(value.z);
       if (a !== 'push' || x === null || z === null || !DIRS.includes(value.d)) return null;
-      return { v, k: 'j', a, to, x, z, d: value.d as OfficeDir };
+      return { v, k: 'j', a, to, x, z, d: value.d as OfficeDir, ...power };
     }
     case 'z': {
       const { m, t } = value;
