@@ -210,7 +210,8 @@ export class OfficeChairGame {
       return;
     }
     for (const one of drivers) {
-      if (!one.plays || one.seated || one.u === ride.by || occupied.has(one.u) || ride.hit.has(one.u)) continue;
+      // 시험용 인물은 관리자 화면에만 있다. 공유되는 의자 경로에 영향을 주지 않게 한다.
+      if (one.dummy || !one.plays || one.seated || one.u === ride.by || occupied.has(one.u) || ride.hit.has(one.u)) continue;
       const force = contact(one, .64);
       if (!force || !this.world.knock(ride.by, one.u, force.x * .72, force.z * .72)) continue;
       ride.hit.add(one.u);

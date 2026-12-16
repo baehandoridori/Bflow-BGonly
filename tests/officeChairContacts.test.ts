@@ -81,6 +81,24 @@ test('서 있는 동료에게 한 번만 충격을 주며, 강할수록 더 멀�
   assert.ok(soft>8 && hard>soft+1, [soft,hard].join(','));
 });
 
+test('한 화면에만 있는 시험용 인물은 의자 경로와 뒤쪽 동료의 충돌을 바꾸지 않는다', () => {
+  const host = arena(4, [], [9.5, 6.5]), peer = arena(0, [], [9.5]);
+  Object.assign(host.drivers[2], { u: 'office-dummy-1', dummy: true });
+  host.launch();
+  for (const deed of host.messages) {
+    assert.ok(deed.k === 'j' && peer.game.apply('d0', deed));
+  }
+  for (let i = 0; i < 120; i++) {
+    host.advance(1/60);
+    peer.advance(1/60);
+    assert.deepEqual(host.game.pose('u0'), peer.game.pose('u0'));
+  }
+  assert.deepEqual(host.hits, ['d1']);
+  assert.deepEqual(host.hits, peer.hits);
+  assert.equal(host.drivers[1].x, peer.drivers[1].x);
+  assert.equal(host.drivers[2].x, 6.5);
+});
+
 test('살짝 비껴 맞은 동료는 옆으로 밀리고, 느려진 의자는 원래 가던 방향을 일부 유지한다', () => {
   const a = arena(1,[],[7.5]);
   a.drivers[1].z += .46;
