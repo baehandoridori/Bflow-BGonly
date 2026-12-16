@@ -264,6 +264,8 @@ export class OfficeLiveRoom {
   private state: unknown = null;
   private sending: ReturnType<typeof setTimeout> | null = null;
   private greeting: ReturnType<typeof setTimeout> | null = null;
+  private pendingMotion: OfficeMotionFrame | null = null;
+  private motionTimer: ReturnType<typeof setTimeout> | null = null;
   private lastOut = -Infinity;
   /** 내 지금이 달라진 때 · 마지막으로 나간 소식이 그때보다 늦은 만큼(남의 화면은 그만큼 뒤의 나를 그린다). */
   private changedAt = 0;
@@ -306,6 +308,7 @@ export class OfficeLiveRoom {
   leave(): void {
     for (const timer of [this.sending, this.greeting, this.deeding]) if (timer !== null) clearTimeout(timer);
     this.sending = this.greeting = this.deeding = null;
+    this.clearMotion();
     this.deeds = [];
     this.lifted = false;
     if (this.s === null) return;
@@ -328,14 +331,35 @@ export class OfficeLiveRoom {
     this.push();
   }
 
+  private clearMotion() {
+    if (this.motionTimer !== null) clearTimeout(this.motionTimer);
+    this.motionTimer = this.pendingMotion = null;
+  }
+
+  /** 프레임을 쌓지 않고 설정(빈 문자열로 해제 포함) 하나만 보관한다. 뒤늦은 단축 동작은 재생하지 않는다. */
+  private sendMotion(frame: OfficeMotionFrame) {
+    if (!this.s || !this.others().length || this.pace() === 'spent') { this.clearMotion(); return; }
+    const p = frame.p ?? this.pendingMotion?.p;
+    if (p === undefined && !frame.a && this.pace() !== 'normal') return;
+    if (this.seen && this.allowed(this.time())) {
+      this.clearMotion();
+      this.emit(p === undefined ? frame : { ...frame, p }, this.s);
+    } else if (p !== undefined) {
+      this.pendingMotion = { v: 1, k: 'm', p, g: frame.g };
+      if (this.seen && this.motionTimer === null) {
+        this.motionTimer = setTimeout(() => {
+          this.motionTimer = null;
+          if (this.pendingMotion) this.sendMotion(this.pendingMotion);
+        }, 1000);
+      }
+    }
+  }
+
   /** 한 번짜리 일 하나를 알린다. 붙어 있고 내 이름이 프레즌스에 보일 때만이고, 모양이 어긋난 것과 줄이 찬 뒤의 것은 버린다. */
   deed(value: unknown): void {
     if (isRecord(value) && value.k === 'm') {
       const frame = parseOfficeMotionFrame(value);
-      if (!frame || !this.s || !this.seen || !this.others().length || this.pace() === 'spent') return;
-      // 일일 여유가 적을 때는 시선 갱신부터 멈추고 이동과 놀이에 양보한다.
-      if (frame.p === undefined && !frame.a && this.pace() !== 'normal') return;
-      if (this.allowed(this.time())) this.emit(frame, this.s);
+      if (frame) this.sendMotion(frame);
       return;
     }
     if (isRecord(value) && value.k === 'b') {
@@ -535,6 +559,7 @@ export class OfficeLiveRoom {
     if (was !== keys(next)) this.tellHere();
     const shown = !this.seen && this.s in state && this.placed !== null;
     if (shown) this.seen = true;
+    if (this.pendingMotion && (!this.others().length || shown)) this.sendMotion(this.pendingMotion);
     // 새로 온 사람(과 이제야 나를 보게 된 사람들)은 올려 둔 자리만 안다 → 그 뒤로 움직였을 때만 조금 흩어 한 번 알린다.
     if ((met || shown) && this.seen && this.greeting === null && !same(this.at, this.placed)) {
       this.greeting = setTimeout(() => { this.greeting = null; this.push(); }, (this.options.random ?? Math.random)() * OFFICE_LIVE.greet);

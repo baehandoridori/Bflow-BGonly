@@ -411,6 +411,29 @@ timed('예산 ②: 48,000 부터 0.5초 간격, 60,000 이면 세우는 것 하�
   assert.deepEqual([app.usage.day, app.usage.sent, app.usage.billed], ['2026-12-15', 1, 3]);
 });
 
+timed('동작 설정은 전송 한도에 막혀도 최신 값 하나를 복구하고 퇴장 시 폐기한다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  const gaze = { v: 1, k: 'm', g: 12 };
+  for (let i = 0; i < OFFICE_LIVE.burst; i++) app.live.deed(gaze);
+  app.live.deed({ ...gaze, p: 'AAAA' });
+  app.live.deed({ ...gaze, p: 'BBBB' });
+  app.live.deed({ ...gaze, g: 3 });
+  assert.equal(app.sent.length, OFFICE_LIVE.burst);
+  tick(1050);
+  assert.equal(app.sent.length, OFFICE_LIVE.burst + 1);
+  assert.deepEqual(app.sent.at(-1), { ...gaze, p: 'BBBB', g: 3, s: name(0) });
+  for (let i = 0; i < OFFICE_LIVE.burst; i++) app.live.deed(gaze);
+  app.live.deed({ ...gaze, p: '' });
+  tick(1050);
+  assert.deepEqual(app.sent.at(-1), { ...gaze, p: '', s: name(0) });
+  for (let i = 0; i < OFFICE_LIVE.burst; i++) app.live.deed(gaze);
+  app.live.deed({ ...gaze, p: 'CCCC' });
+  const count = app.sent.length;
+  app.live.leave();
+  tick(2000);
+  assert.equal(app.sent.length, count);
+});
+
 timed('예산 ④: 매 프레임 1분을 불러도 나간 것은 240 을 넘지 않는다 — 초당 8, 몰아서 12, 종류를 가리지 않는다', () => {
   const app = open({ [name(1)]: hello('ann') });
   for (let frame = 0; frame < 2 * 60 * 60; frame++) {
