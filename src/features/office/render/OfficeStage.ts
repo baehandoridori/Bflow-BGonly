@@ -81,7 +81,7 @@ import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/off
 import { OFFICE_TEXEL, parseOfficeMyDesk } from '@/shared/officeLayout';
 import type { OfficeFacing, OfficeLayout, OfficeMyDeskItem, OfficeProp, OfficeSpawn, OfficeWallItem } from '@/shared/officeLayout';
 import { officeKoreanDay } from '@/shared/officeLive';
-import type { OfficeLiveEvent, OfficeLiveMove } from '@/shared/officeLive';
+import type { OfficeLiveEvent, OfficeLiveMove, OfficeMotionFrame } from '@/shared/officeLive';
 import type { OfficeLooseRow, OfficePersonDesk, OfficeTitle } from '@/shared/officeTogether';
 import { officeArtFacesShown, officeDeskArtPixels } from '../domain/officeArtStore';
 import type { OfficeArtChange, OfficeArtStore } from '../domain/officeArtStore';
@@ -156,6 +156,7 @@ import { EMPTY_OFFICE_BOARDS, createOfficeBoardFace, paintOfficeBoardFace } from
 import type { OfficeBoardContent, OfficeBoardFace } from './officeBoardPaint';
 import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
+import type { ClubInvite } from '../club/clubInvite';
 import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
@@ -278,6 +279,7 @@ export interface OfficeStageOptions {
   onMove?: (move: OfficeLiveMove) => void;
   /** 내가 한 번 하는 일(방구를 뀌었다 · 창문을 여닫았다 · 새로 온 사람에게 지금 열린 창문들을 알린다 · 장난). 같이 보는 사람들의 화면에도 일어나게 알린다. 주지 않으면 사람끼리 하는 일이 없다. */
   onDeed?: (deed: OfficeLiveDeed) => void;
+  onMotion?: (frame: OfficeMotionFrame) => void;
   /**
    * Enter: 채팅 칸을 열어 달라. 주지 않으면 Enter 를 건드리지 않는다. false 를 돌려주면(같이 있기가 꺼져 있다) 주지 않은 것과 같다 —
    * 무대를 새로 만들지 않고도 켜고 끌 수 있게.
@@ -442,8 +444,8 @@ export class OfficeStage {
   private temporaryShown=false;
   private clubEditing=false;
   private clubRoom:{key:number;players:readonly (ClubSeatPlayer & {name?:string})[];mine:number}|null=null;
-  setBoardPlayers(labels:ReadonlyMap<string,string>){
-    this.people?.setBoardPlayers(labels,this.nameOf(this.myId)??'');
+  setBoardPlayers(labels:ReadonlyMap<string,string>, invites:ReadonlyMap<string,ClubInvite>, join:(invite:ClubInvite)=>void){
+    this.people?.setBoardPlayers(labels,this.nameOf(this.myId)??'',invites,join);
     this.stir();
   }
   private iceActive=false;
@@ -466,6 +468,7 @@ export class OfficeStage {
     this.snapCamera=true;this.mustTell=true;this.host.focus({preventScroll:true});this.wake();
     return spots;
   }
+  iceMoves() { return this.people?.present() ?? []; }
   iceLabel(x:number,z:number,lift=0){return this.scene?.spaceShows(x,z)?this.project(x,lift,z,1.72):null}
   icePeers(peers:readonly (OfficePose & {index:number;id:string;frozen:boolean;blocked:boolean})[]){
     const scene=this.scene;if(!scene||this.disposed)return;
@@ -890,12 +893,13 @@ export class OfficeStage {
     // 처음부터 고른 방향으로 짓는다(방은 아래의 syncDeco 가 짓는다).
     this.scene.setTurn(this.turn);
     this.seatLabels = new OfficeSeatLabels();
-    if(this.options.terracePreview)this.motion=new BaeMotion(()=>this.stir());
+    if(this.options.terracePreview)this.motion=new BaeMotion(()=>this.stir(),this.options.onMotion);
     if(this.options.terracePreview)this.lab=new BaePlay(this.host,this.myId,()=>this.wake(),
       s=>this.options.onNotice?.(s),d=>this.options.onDeed?.(d),(x,z)=>this.scene?.spaceShows(x,z)??false);
     this.walker = createOfficeWalker(this.options.enterAt ?? this.deco.getState().deco.layout.spawn);
     this.movers = [this.walker];
     this.people = new OfficePeople({
+      wake: () => this.stir(),
       scene: this.scene, host,
       around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose }),
       project: (x, y, z, up) => this.project(x, y, z, up),
@@ -1290,7 +1294,7 @@ export class OfficeStage {
   /** 내 칭호(없으면 null). 이름은 남들이 보는 것과 같은 팀원 목록의 것이다. */
   setMyTitle(title: OfficeTitle | null): void {
     if (this.disposed || !this.people) return;
-    this.people.self(title && { name: this.nameOf(this.myId) ?? '', title });
+    this.people.self(title && { name: this.nameOf(this.myId) ?? '', title }, this.nameOf(this.myId) ?? '');
     this.stir();
   }
 
@@ -1329,7 +1333,8 @@ export class OfficeStage {
    */
   applyLive(event: OfficeLiveEvent): void {
     if (this.disposed) return;
-    if(event.t==='status'&&!event.on)this.lab?.disconnect();
+    if(event.t==='status'&&!event.on){this.lab?.disconnect();this.motion?.audience(0,false)}
+    if (event.t === 'motion') { this.people?.apply(event); return; }
     if (event.t === 'deed') { this.hearDeed(event.u, event.deed); return; }
     this.greetNew(event);
     const { people } = this;
@@ -1363,6 +1368,7 @@ export class OfficeStage {
     this.thingsHere(new Set(event.people.map((one) => one.u)));
     // 내가 피우는 담배와 내가 든 물건은 나만 안다: 새로 온 사람에게 한 번 알린다(창문과 달리 저마다 제 것을).
     const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now()), fresh = people.some((one) => one.u !== this.myId && !before.has(one.s));
+    this.motion?.audience(people.length, fresh);
     if (burns > 0 && fresh) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
     if (fresh) { this.greetThing(); this.lab?.greet(); }
     if (!settled || !this.ventsTouched || !this.gas || people.every((one) => before.has(one.s))) return;
@@ -1405,7 +1411,7 @@ export class OfficeStage {
   }
 
   /**
-   * 누가 말했다(나도 된다): 머리 위에 말풍선을 5초 띄운다. 그 사람이 화면에 보이지 않으면 onSpeechAway 로 넘긴다. 창이 가려져 있으면
+   * 누가 말했다(나도 된다): 머리 위에 말풍선을 5초 띄운다. 화면 밖은 가장자리에 띄우고 다른 공간이면 onSpeechAway 로 넘긴다. 창이 가려져 있으면
    * (그리지 않는다) 아무것도 하지 않는다 — 한참 뒤에 돌아왔을 때 옛말이 떠오르지 않게. 그동안의 말은 채팅 목록에 있다.
    */
   sayOf(userId: string, text: string): void {
@@ -2544,7 +2550,7 @@ export class OfficeStage {
       renderer.render(labels.scene, this.camera);
       calls += renderer.info.render.calls;
     }
-    if(this.lab&&this.me)this.lab.draw(this.camera,this.canvas,this.walker,!!this.space,this.art.getState().avatar[this.me.frame[0] as OfficeFacing]);
+    if(this.lab&&this.me)this.lab.draw(this.camera,this.canvas,this.walker,!!this.space,this.art.getState().avatar[this.me.frame[0] as OfficeFacing],id=>this.people?.trailPixels(id));
     this.drawCalls = calls;
     // 점검용: 한 장을 그리는 데 든 시간의 평균(최근 장일수록 무겁게 센다).
     const took = performance.now() - began;

@@ -37,7 +37,10 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
   const [scale,setScale]=useState(1);
   const seat=room.players.findIndex(p=>p.id===clientId);
   const names=room.players.map(p=>p.name);
+  const watcherChat=speech&&room.spectators.some(p=>p.id===speech.userId);
   const tag=games[s.id], watching=seat<0, active=s.winners===null;
+  // 방이 닫히거나 내 좌석이 사라진 순간에도 관전자 명단에 없으면 손패를 노출하지 않는다.
+  if(watching&&!room.spectators.some(p=>p.id===clientId))return null;
   const play=(code:number)=>{
     if(!watching&&active)send({type:'play',ply:s.ply,started:room.started,action:{type:'place',to:code,label:''}});
   };
@@ -53,6 +56,7 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
       <div><b>{tag.name} {watching&&<em>관전 중</em>}</b><span>{room.title}</span></div>
       <button aria-expanded={guide} onClick={()=>setGuide(!guide)}><BookOpen size={15}/>게임 방법</button>
     </header>
+    {watcherChat&&<TableSpeech room={room} speech={speech}/>}
     <div className="ct-stage" onWheel={e=>{if(!guide&&!e.ctrlKey)zoom(-Math.sign(e.deltaY))}}>
       <div className="ct-desk" data-view={scale===1?'home':'custom'}>
         <div ref={seats} className="ct-seats">
@@ -66,7 +70,7 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
           </div>
         </div>
       </div>
-      {speech&&<TableSpeech room={room} speech={speech} seats={seats}/>}
+      {speech&&!watcherChat&&<TableSpeech room={room} speech={speech} seats={seats}/>}
       <aside className="bt-tools" aria-label="카드판 크기 조절">
         <button title="축소" onClick={()=>zoom(-1)}><Minus size={15}/></button>
         <button title="확대" onClick={()=>zoom(1)}><Plus size={15}/></button>
@@ -81,7 +85,7 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
     </div>
     <footer className="bt-dock">
       <div><b aria-live="polite">{active?turnTitle:room.result}</b><span>{s.message||'휠을 누르면 기본 크기로 돌아와요.'}</span></div>
-      {active?<small>{watching?'관전 중 · ':''}관전 {room.spectators.length}명</small>:
+      {active?<small>관전 {room.spectators.length}명</small>:
         room.host===clientId?<button className="bt-retry" onClick={()=>send({type:'reset'})}>다시 모이기</button>:<button onClick={()=>send({type:'leave'})}>방 나가기</button>}
     </footer>
     {s.winners&&<MatchFX result={s.winners.length?'win':'loss'}/>}

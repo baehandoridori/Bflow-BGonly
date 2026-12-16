@@ -11,6 +11,8 @@ export interface OfficePlayPerson {
   u: string;
   x: number; z: number; dir: OfficeFacing; moving: boolean; walkT: number;
   seated: boolean;
+  /** 이미 이동 신호에 실린 동료의 러닝머신 단계. 화면 효과에만 사용. */
+  boost?: number;
   /** 장난을 받는다: 새 버전이고 '장난 받지 않기'를 켜지 않았다. 아니면 인사만 되고, 던져진 사람에게는 가구와 같다. */
   plays: boolean;
   /**

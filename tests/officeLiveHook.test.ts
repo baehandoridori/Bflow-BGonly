@@ -479,7 +479,7 @@ test('훅: 켜져 있을 때만 단추가 있고 Enter 를 쓴다. 꺼짐 · 명
   const open = render({}, bridge);
   assert.equal(open.live.on, true);
   assert.match(open.html, /^<button type="button" class="office-chat-toggle" aria-pressed="false">채팅<\/button>$/);
-  assert.deepEqual(Object.keys(open.live.stageOptions).sort(), ['onChatKey', 'onDeed', 'onMove', 'onSpeechAway']);
+  assert.deepEqual(Object.keys(open.live.stageOptions).sort(), ['onChatKey', 'onDeed', 'onMotion', 'onMove', 'onSpeechAway']);
   for (const [what, over, api] of [
     ['꺼짐', { access: { ...access, live: false } }, bridge], ['명단 밖', { access: { ...access, allowed: false } }, bridge], ['답이 없음', { access: null }, bridge],
     ['옛 실행 파일', {}, {}], ['다리 없음', {}, undefined], ['로그인 전', { me: { id: '', name: '' } }, bridge],

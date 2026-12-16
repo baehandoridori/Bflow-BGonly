@@ -33,6 +33,7 @@ export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
   | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4; minutes?: number }
+  | { t: 'motion'; s: string; frame: OfficeMotionFrame }
   | { t: 'club'; u: string; frame: OfficeClubFrame }
   | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
   | { t: 'here'; people: OfficeLivePerson[] }                  // 나를 뺀 전부. 프레즌스나 명단이 바뀔 때마다
@@ -89,6 +90,20 @@ const isSeat = (value: unknown): value is string => typeof value === 'string' &&
 /** 좌표 하나를 소수 둘째 자리로. 쓸 수 없으면 null. 끝의 + 0 은 -0 을 없앤다(글로 견줄 때 0 과 다르지 않게). */
 const spot = (value: unknown): number | null => (typeof value === 'number' && Math.abs(value) <= EDGE ? Math.round(value * 100) / 100 + 0 : null);
 const isSmall = (value: unknown): boolean => new TextEncoder().encode(JSON.stringify(value)).length <= MAX_BYTES;
+
+/** 시선은 화면 좌표 없이 가로·세로 5단계만, 동작은 재생 번호만 보낸다.
+ * 입장/편집 때만 p에 압축한 눈 레이어와 키 그림을 붙인다. 빈 문자열은 해제다.
+ * 여러 조각으로 나누면 한 조각만 유실돼도 재생이 불가능하고 방송 건수도 늘어난다. */
+export const OFFICE_MOTION_BYTES = 32_768;
+export interface OfficeMotionFrame { v: 1; k: 'm'; g: number; a?: number; p?: string }
+export function parseOfficeMotionFrame(raw: unknown): OfficeMotionFrame | null {
+  if (!isRecord(raw) || raw.v !== 1 || raw.k !== 'm') return null;
+  const { g, a, p } = raw;
+  if (typeof g !== 'number' || !Number.isInteger(g) || g < 0 || g > 24) return null;
+  if (a !== undefined && (typeof a !== 'number' || !Number.isInteger(a) || a < 1 || a > 4)) return null;
+  if (p !== undefined && (typeof p !== 'string' || p.length > OFFICE_MOTION_BYTES || p.length % 4 !== 0 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(p))) return null;
+  return { v: 1, k: 'm', g, ...(typeof a === 'number' ? { a } : {}), ...(typeof p === 'string' ? { p } : {}) };
+}
 
 /** 게임은 움직임과 같은 예산을 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
  * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
@@ -209,7 +224,7 @@ export interface OfficeLiveRoomOptions {
   /** 오늘의 수. 부르는 쪽이 쥐고 있는 그 객체를 고친다. */
   usage: OfficeLiveUsage;
   /** 방송 m 으로 내보낸다. 붙어 있을 때만 불린다. */
-  out(payload: (OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame) & { s: string }): void;
+  out(payload: (OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame | OfficeMotionFrame) & { s: string }): void;
   /** 화면으로. */
   event(event: OfficeLiveEvent): void;
   /** 오늘의 수가 늘었다(파일에 적을 때를 정하는 쪽이 듣는다). */
@@ -238,7 +253,7 @@ export class OfficeLiveRoom {
   private seen = false;
   private walking = false;
   /** 나 말고 붙어 있는 접속들(내 다른 PC 도 든다 — 세기만 하고 화면에는 주지 않는다). */
-  private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; movedAt: number; gate: Gate }>();
+  private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; movedAt: number; gate: Gate; profile?: OfficeMotionFrame }>();
   /** 내가 장난을 받는다(프레즌스의 j). */
   private plays = false;
   /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. before 는 그때 모으고 있던 움직임 — 이 일보다 먼저 나가야 한다. */
@@ -315,6 +330,14 @@ export class OfficeLiveRoom {
 
   /** 한 번짜리 일 하나를 알린다. 붙어 있고 내 이름이 프레즌스에 보일 때만이고, 모양이 어긋난 것과 줄이 찬 뒤의 것은 버린다. */
   deed(value: unknown): void {
+    if (isRecord(value) && value.k === 'm') {
+      const frame = parseOfficeMotionFrame(value);
+      if (!frame || !this.s || !this.seen || !this.others().length || this.pace() === 'spent') return;
+      // 일일 여유가 적을 때는 시선 갱신부터 멈추고 이동과 놀이에 양보한다.
+      if (frame.p === undefined && !frame.a && this.pace() !== 'normal') return;
+      if (this.allowed(this.time())) this.emit(frame, this.s);
+      return;
+    }
     if (isRecord(value) && value.k === 'b') {
       const frame = parseOfficeClubFrame(value);
       if (frame && this.s && this.seen && this.others().length && this.pace() !== 'spent' && this.allowed(this.time())) {
@@ -342,7 +365,17 @@ export class OfficeLiveRoom {
     if (!isRecord(raw) || typeof raw.s !== 'string') return;
     const at = this.time(), link = this.links.get(raw.s);
     // 아는 접속인지 → 그 접속의 몫 → 모두의 몫. 모두의 몫을 먼저 보면 쏟아지는 접속 하나가 다른 사람들의 움직임까지 막는다.
-    if (!link || !link.gate.take(at) || !this.heard.take(at) || !isSmall(raw)) return;
+    if (!link || !link.gate.take(at) || !this.heard.take(at)) return;
+    if (raw.k === 'm') {
+      if (link.u === this.options.me) return;
+      const frame = parseOfficeMotionFrame(raw);
+      if (!frame) return;
+      if (frame.p !== undefined) link.profile = frame.p ? { v: 1, k: 'm', g: frame.g, p: frame.p } : undefined;
+      else if (link.profile) link.profile.g = frame.g;
+      this.options.event({ t: 'motion', s: raw.s, frame });
+      return;
+    }
+    if (!isSmall(raw)) return;
     if (raw.k === 'b') {
       const frame = parseOfficeClubFrame(raw);
       if (frame && link.u !== this.options.me) this.options.event({ t: 'club', u: link.u, frame });
@@ -380,6 +413,8 @@ export class OfficeLiveRoom {
     this.told = '';
     this.report();
     this.tellHere();
+    // 화면을 다시 열었지만 같은 접속이 유지되는 동안에는 재방송 없이 복원한다.
+    for (const [s, { profile }] of this.links) if (profile) this.options.event({ t: 'motion', s, frame: { ...profile } });
   }
 
   meter(): Omit<OfficeLiveMeter, 'requestBudget'> {
@@ -441,7 +476,7 @@ export class OfficeLiveRoom {
     this.emit(move, this.s);
   }
   private later(ms: number): void { this.sending = setTimeout(() => this.flush(), ms); }
-  private emit(payload: OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame, s: string): void {
+  private emit(payload: OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame | OfficeMotionFrame, s: string): void {
     this.count((usage) => { usage.sent += 1; usage.billed += 1 + this.links.size; });
     this.options.out({ ...payload, s });
     this.report();

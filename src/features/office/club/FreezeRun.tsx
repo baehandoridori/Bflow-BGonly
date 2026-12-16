@@ -10,6 +10,7 @@ import type { ClubRoom } from './rooms';
 import { RUN, ICE, OUT, CARRIED, FLYING, FREEZE_MS, body, spawn, contact, distance, freeze, freezeResult,
   acceptSpot, flightAt, FreezeRequest, isIndoor, liftOrThrow, stepFreeze, targetOf } from './freezeGame';
 import type { Packet, Player, Point, Event as IceEvent } from './freezeGame';
+import { FreezeMotion } from './freezeMotion';
 import './freeze.css';
 
 type Bot = { index: number; walker: OfficeWalker; thinkAt: number };
@@ -79,6 +80,9 @@ export function FreezeRun({ room, me, stage, finish }: {
     const request = new FreezeRequest();
     const all = spots.map(spawn);
     const seen = all.map((p) => ({ ...body(p.index, p), id: members[p.index].id, lift: 0, roll: 0, frozen: false, blocked: false }));
+    // 내 캐릭터와 방장이 직접 움직이는 연습 상대는 통신을 기다리지 않는다.
+    const motion = all.map(p => p.index === mine || (host && members[p.index].bot) ? null : new FreezeMotion(p, previousFrame));
+    const useOfficeWalks = members.some((p,i) => i !== mine && !p.bot);
     const received = all.map(() => 0);
     const bots: Bot[] = host ? all.filter(p => p.index && members[p.index].bot)
       .map(p => ({ index:p.index, walker:createOfficeWalker(p), thinkAt:start + p.index * 95 })) : [];
@@ -224,15 +228,17 @@ export function FreezeRun({ room, me, stage, finish }: {
     const draw = () => {
       if (done) return;
       const now = Date.now() + offset, frame = performance.now();
-      const blend = 1 - Math.exp(-(frame - previousFrame) / 77);
+      const dt = (frame - previousFrame) / 1000;
+      const moves = useOfficeWalks ? stage.iceMoves() : [];
       previousFrame = frame;
       const bounds = area.current?.getBoundingClientRect();
       for (const p of all) {
         const v = seen[p.index];
-        const near = !host && p.index !== mine && distance(v, p) < 3 && p.status === RUN;
-        v.x += (p.x - v.x) * (near ? blend : 1);
-        v.z += (p.z - v.z) * (near ? blend : 1);
-        v.dir = p.dir; v.walkT = p.walkT; v.moving = p.moving;
+        const track = motion[p.index];
+        if (track) track.draw(grid, v, p, frame, dt, moves.find(m => m.u === v.id));
+        else {
+          v.x = p.x; v.z = p.z; v.dir = p.dir; v.walkT = p.walkT; v.moving = p.moving;
+        }
         v.blocked = p.status !== RUN;
         v.frozen = v.blocked && p.status !== OUT;
         v.lift = 0; v.roll = 0;

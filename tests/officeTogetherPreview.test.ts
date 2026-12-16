@@ -17,6 +17,10 @@ import {
 import type { OfficeTogetherPreview, OfficeTogetherSignal } from '../src/mocks/officeTogetherPreview.ts';
 import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY, writePreviewOfficeArt, writePreviewOfficeLayout } from '../src/mocks/officePreviewStore.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../src/shared/officeLive.ts';
+import { officeGaze, packOfficeMotion, unpackOfficeMotion } from '../src/features/office/domain/officeMotion.ts';
+import { decodeOfficeEyes } from '../src/features/office/domain/eyeStore.ts';
+import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimation.ts';
+import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
 import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
 import { deskFineCases, deskFunCases, guestArtCases, stickyPlaceCases, titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
@@ -525,6 +529,34 @@ together('두 창이 서로를 본다: 올려 둔 자리 · 움직임 · 나감 
   assert.deepEqual([...world.rooms.keys()].map((name) => name.startsWith(OFFICE_LIVE_PREVIEW_CHANNEL)), [true]);
   const room = [...world.rooms.keys()][0].slice(OFFICE_LIVE_PREVIEW_CHANNEL.length);
   assert.equal(JSON.stringify([a.live, b.live, meter]).includes(room), false, '화면으로 가는 것에 방 이름이 없다');
+});
+
+together('두 창이 눈과 키 그림을 공유한다. 이후에는 방향과 동작 번호만 전달하고 접속이 끝나면 멈춘다', async (_world, a, b, pass) => {
+  const editor = new OfficeAnimationStore(null);
+  const eyes = decodeOfficeEyes(null);
+  eyes.enabled = true;
+  eyes.poses.D[0] = { x: 7, y: 8, w: 3, h: 3, pupil: { 4: '#ff0000' }, fill: '#ffffff', rangeX: 1, rangeY: 1 };
+  editor.setEnabled(0, true);
+  editor.sample(3, officeDefaultArt());
+  editor.setEnabled(3, true);
+  const p = await packOfficeMotion(eyes, editor.getState().slots);
+  const s = last(b.live, 'here')!.people[0].s;
+  a.api.officeLiveDeed({ v: 1, k: 'm', g: 12, p });
+  const event = last(b.live, 'motion')!;
+  assert.equal(event.s, s);
+  const profile = await unpackOfficeMotion(event.frame.p!);
+  assert.deepEqual(profile.eyes, eyes);
+  assert.deepEqual(profile.animation.getState().slots, editor.getState().slots);
+  const action = { v: 1, k: 'm', g: officeGaze(1, -1), a: 3 } as const;
+  a.api.officeLiveDeed(action);
+  assert.deepEqual(last(b.live, 'motion'), { t: 'motion', s, frame: action });
+  assert.equal(last(a.live, 'motion'), undefined);
+  await pass(10_000);
+  assert.equal(b.live.filter(ev => ev.t === 'motion').length, 2);
+  await b.api.officeLiveWatch(false, null);
+  a.api.officeLiveDeed(action);
+  assert.equal((await a.api.officeLiveMeter())!.sent, 2);
+  editor.dispose();
 });
 
 together('한 번짜리 일과 장난 받기: 남의 방구 · 창문이 계정 id 와 함께 오고, 장난 받기를 바꾸면 상대가 안다', async (world, a, b, pass) => {

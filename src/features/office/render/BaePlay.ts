@@ -31,7 +31,8 @@ type Gym='treadmill'|'benchpress';
 export type BaeMeter={seconds:number;tier:number;duration:number};
 type Spot={kind:string;id:string;rot:number;x:number;z:number;hw:number;hd:number};
 type GymRequest={spot:Spot;t:number;settle:number;release?:()=>void};
-type GymUse={spot:Spot;t:number;seen:number;since:number};
+type GymUse={spot:Spot;t:number;seen:number;since:number;tier:number};
+type Trail={at:Point;start:number}[];
 // 실제 접속자가 함께 있을 때만 짧게 양보를 기다린다. 누락된 내려오기 신호는 갱신 만료로 회복한다.
 const GYM_SETTLE=.32, GYM_REPEAT=3, GYM_TIMEOUT=10;
 export type BaeHUD={activity:string;progress:number;elapsed:number;run:BaeMeter;power:BaeMeter;down:boolean;away:boolean;alarm:boolean;hint:string;outgoing:boolean;};
@@ -62,7 +63,8 @@ export class BaePlay {
   private who=new Map<string,OfficePlayPerson>();
   private resting=new Set<string>();
   private puffing:{at:Point;dir:OfficeFacing;start:number}[]=[];
-  private trail:{at:Point;start:number}[]=[];
+  private trail:Trail=[];
+  private peerTrails=new Map<string,Trail>();
   private spots:Spot[]=[];
   private props:readonly OfficeProp[]|null=null;
   private pending:Spot|null=null;
@@ -103,7 +105,7 @@ export class BaePlay {
   dispose(){this.disconnect();this.fx.remove()}
   disconnect(){
     this.stop();
-    this.remoteGym.clear();
+    this.remoteGym.clear();this.peerTrails.clear();
     this.gymReleases.clear();
   }
   setProps(props:readonly OfficeProp[]){
@@ -179,7 +181,7 @@ export class BaePlay {
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.puffing.length>0||this.trail.length>0||this.flights.size>0||this.jumping.size>0;
+      this.puffing.length>0||this.trail.length>0||this.peerTrails.size>0||this.flights.size>0||this.jumping.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -250,7 +252,7 @@ export class BaePlay {
     req.settle=now+(together?GYM_SETTLE:0);
     if(!together)this.gym=req.spot;
     this.lastTime=now;
-    this.nextReport=now+GYM_REPEAT;
+    this.nextReport=req.settle+GYM_REPEAT+.5;
     this.greet();this.wake();
   }
   private busy(s:Spot){this.message(names[s.kind]+' 사용 중 · 동료가 내려온 뒤에 이용하세요.');this.wake()}
@@ -260,13 +262,13 @@ export class BaePlay {
   }
   greet(){
     const r=this.request;
-    if(r&&r.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t});
+    if(r&&r.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t,...(r.spot.kind==='treadmill'&&this.boost?{b:this.boost}:{})});
   }
   private removeUse(id:string,t:number){
     this.remoteGym.delete(id);
     if(t>0)this.gymReleases.set(id,t);
   }
-  private hearGym(id:string,prop:string|null,t:number){
+  private hearGym(id:string,prop:string|null,t:number,tier:number){
     const prev=this.remoteGym.get(id);
     if(t&&((prev&&prev.t>t)||t<=(this.gymReleases.get(id)??0)))return;
     const spot=this.spots.find(s=>s.id===prop&&(s.kind==='treadmill'||s.kind==='benchpress'));
@@ -288,7 +290,7 @@ export class BaePlay {
       this.removeUse(other,use.t);
     }
     const now=seconds();
-    this.remoteGym.set(id,{spot,t,seen:now,since:prev?.t===t&&prev.spot===spot?prev.since:now});
+    this.remoteGym.set(id,{spot,t,tier,seen:now,since:prev?.t===t&&prev.spot===spot?prev.since:now});
   }
   hear(id:string,deed:Action){
     if(id===this.me)return;
@@ -296,7 +298,7 @@ export class BaePlay {
     if(deed.a==='alarm')this.ring(false);
     if(deed.a==='back'&&this.flights.delete(id))this.wake();
     if(deed.a==='gym'){
-      this.hearGym(id,deed.p,deed.t??0);
+      this.hearGym(id,deed.p,deed.t??0,deed.b??0);
       this.wake();
     }
   }
@@ -363,29 +365,43 @@ export class BaePlay {
       if(this.visible(s.x,s.z)&&range(w,s)<1.12)this.enter(w,s);
     }
     const request=this.request;
-    if(request&&this.now>=request.settle&&this.now>=this.nextReport){
-      this.nextReport=this.now+GYM_REPEAT;
-      if(people.some(p=>p.u!==this.me&&!p.dummy))this.greet();
-    }
+    let charged=false;
     if(request&&!this.gym&&this.now>=request.settle){
       this.gym=request.spot;this.greet();
     }else if(this.gym){
       this.elapsed+=dt;
       this.charge+=dt;
       if(this.charge>=3){
-        this.charge-=3;
+        this.charge-=3;charged=true;
         if(this.gym.kind==='treadmill'){this.run+=6;this.runDuration=this.run}
         else{this.power+=6;this.powerDuration=this.power}
       }
     }
-    if(this.gym?.kind!=='treadmill')this.run=Math.max(0,this.run-dt);
-    if(this.gym?.kind!=='benchpress')this.power=Math.max(0,this.power-dt);
+    if(this.gym&&(charged||this.now>=this.nextReport)){
+      this.nextReport=this.now+GYM_REPEAT+.5;
+      if(people.some(p=>p.u!==this.me&&!p.dummy))this.greet();
+    }
+    // 운동하는 동안 두 효과를 모두 보존한다. 기구까지 걷는 시간은 평소대로 흐른다.
+    if(!this.gym){
+      this.run=Math.max(0,this.run-dt);
+      this.power=Math.max(0,this.power-dt);
+    }
     for(const [id,f] of this.flights){
       if(id!==this.me&&(!this.who.has(id)||this.now-f.start>RETURN))this.flights.delete(id);
     }
     for(const [id,start] of this.jumping)if(this.now-start>=JUMP||editing||!this.who.has(id)||this.who.get(id)?.seated)this.jumping.delete(id);
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
     if(this.run>0&&w.moving&&this.now-(this.trail.at(-1)?.start??0)>.037)this.trail.push({at:{x:w.x,z:w.z},start:this.now});
+    for(const [id,trail] of this.peerTrails){
+      while(trail.length&&this.now-trail[0].start>=.34)trail.shift();
+      if(!trail.length||!this.who.has(id))this.peerTrails.delete(id);
+    }
+    for(const p of people){
+      if(!p.boost||!p.moving||p.u===this.me||!this.visible(p.x,p.z)||this.remoteGym.has(p.u))continue;
+      const trail=this.peerTrails.get(p.u)??[];
+      if(this.now-(trail.at(-1)?.start??-1)>.037)trail.push({at:{x:p.x,z:p.z},start:this.now});
+      this.peerTrails.set(p.u,trail);
+    }
     this.puffing=this.puffing.filter(t=>this.now-t.start<2.45);
     const focus=this.focusedFlight;
     const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,elapsed:Math.floor(this.elapsed),
@@ -421,7 +437,7 @@ export class BaePlay {
     if(jump!==undefined&&!base)return {...(current??p),lift:(this.reduced?.3:.94)*parabola(clamp01((this.now-jump)/JUMP)),roll:0};
     return base;
   }
-  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels){
+  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined){
     const fx=this.fx;
     if(fx.width!==canvas.width||fx.height!==canvas.height){fx.width=canvas.width;fx.height=canvas.height}
     const ctx=fx.getContext('2d')!;ctx.clearRect(0,0,fx.width,fx.height);
@@ -441,10 +457,11 @@ export class BaePlay {
       anchor?.setProperty('--bae-gym-y',((high.y+(this.gym.kind==='benchpress'?size*.18:0))/fx.height*100).toFixed(2)+'%');
     }
     const dot=Math.max(1,Math.round(size/29));
-    const box=(x:number,y:number,w:number,h:number,color:string,alpha=1)=>{
+    const brush=(dot:number)=>(x:number,y:number,w:number,h:number,color:string,alpha=1)=>{
       ctx.globalAlpha=clamp01(alpha);ctx.fillStyle=color;
       ctx.fillRect(Math.round(x/dot)*dot,Math.round(y/dot)*dot,Math.max(1,Math.round(w/dot))*dot,Math.max(1,Math.round(h/dot))*dot);
     };
+    const box=brush(dot);
     if(outside)for(const f of this.flights.values()){
       if(!this.visible(f.from.x,f.from.z))continue;
       const age=Math.max(0,this.now-f.start), drop=fallAt(f,age,this.reduced);
@@ -488,72 +505,88 @@ export class BaePlay {
         box(x-r*.56,y-r,1.3*r,1.35*r,'#f3f5f6',a);
       }
     }
-    const tier=this.boost, training=this.gym?.kind==='treadmill';
-    if((tier>0||training)&&!this.flying&&!this.down&&(!this.gym||training)){
-      const rainbow=['#fa75c7','#ae86ff','#59e7ff','#63ffc0','#fff384','#ff964e'];
-      const blue=tier===3, gold=tier===4;
-      const rim=blue?'#3476e8':gold?'#ff5d7a':'#eb491f';
-      const core=blue?'#5feaff':gold?'#ffd24b':'#ffac25';
-      const shine=blue?'#c5ffff':'#fff89c';
-      const moving=me.moving||training;
-      const clock=this.reduced?0:Math.floor(this.now*11);
-      const flame=(x:number,y:number,side:number,phase:number,power:number,opacity:number)=>{
-        const u=dot, tall=(phase%3)+power;
-        // 층이 진 불꽃. 발에 붙은 흰 심지와 옆으로 갈라지는 불씨를 따로 그린다.
-        box(x-2*u,y-3*u,4*u,3*u,rim,opacity);
-        box(x-u,y-(4+tall)*u,2*u,(4+tall)*u,rim,opacity);
-        box(x+(side>0?1:-2)*u,y-(5+tall)*u,u,3*u,rim,opacity);
-        box(x+(side>0?2:-3)*u,y-(3+phase%2)*u,u,3*u,core,opacity);
-        box(x-u,y-(3+tall*.5)*u,2*u,(3+tall*.5)*u,core,opacity);
-        box(x-u,y-2*u,2*u,2*u,shine,opacity);
-        box(x,y-u,u,u,'#fff',opacity);
-        if(power>0)box(x+side*2*u,y-(7+tall)*u,u,u,shine,opacity);
-      };
-      // 잔상은 이전 프레임의 실제 발 위치에 다시 투영한다. 본체를 덮는 샘플은 생략한다.
-      if(!training&&tier&&this.trail.length){
-        const life=this.reduced?.14:.16+tier*.055;
-        const tail=this.trail.filter(t=>this.now-t.start<life&&this.visible(t.at.x,t.at.z));
-        const width=Math.round(size*2/3);
-        let prev=foot;
-        for(let i=tail.length-1;i>=0;i--){
-          const t=tail[i],p=project(t.at),age=(this.now-t.start)/life;
-          const gap=Math.hypot(foot.x-p.x,foot.y-p.y);
-          if(gap>size*4||Math.hypot(p.x-prev.x,p.y-prev.y)<size*.21)continue;
-          prev=p;
-          const col=gold?rainbow[Math.floor(age*rainbow.length)]:'#64ecff';
-          if(gap>size*.35){
-            ctx.imageSmoothingEnabled=false;ctx.globalAlpha=(1-age)*(this.reduced?.25:.42+tier*.075);
-            ctx.drawImage(this.ghost(pixels,col),Math.round(p.x-width/2),Math.round(p.y-size),width,Math.round(size));
+    const exercise=(foot:{x:number;y:number},size:number,gym:Spot|null,tier:number,walking:boolean,trail:Trail,art:OfficePixels)=>{
+      const dot=Math.max(1,Math.round(size/29)),box=brush(dot);
+      const training=gym?.kind==='treadmill';
+      if((tier>0||training)&&(!gym||training)){
+        const rainbow=['#fa75c7','#ae86ff','#59e7ff','#63ffc0','#fff384','#ff964e'];
+        const blue=tier===3, gold=tier===4;
+        const rim=blue?'#3476e8':gold?'#ff5d7a':'#eb491f';
+        const core=blue?'#5feaff':gold?'#ffd24b':'#ffac25';
+        const shine=blue?'#c5ffff':'#fff89c';
+        const moving=walking||training;
+        const clock=this.reduced?0:Math.floor(this.now*11);
+        const flame=(x:number,y:number,side:number,phase:number,power:number,opacity:number)=>{
+          const u=dot, tall=(phase%3)+power;
+          // 층이 진 불꽃. 발에 붙은 흰 심지와 옆으로 갈라지는 불씨를 따로 그린다.
+          box(x-2*u,y-3*u,4*u,3*u,rim,opacity);
+          box(x-u,y-(4+tall)*u,2*u,(4+tall)*u,rim,opacity);
+          box(x+(side>0?1:-2)*u,y-(5+tall)*u,u,3*u,rim,opacity);
+          box(x+(side>0?2:-3)*u,y-(3+phase%2)*u,u,3*u,core,opacity);
+          box(x-u,y-(3+tall*.5)*u,2*u,(3+tall*.5)*u,core,opacity);
+          box(x-u,y-2*u,2*u,2*u,shine,opacity);
+          box(x,y-u,u,u,'#fff',opacity);
+          if(power>0)box(x+side*2*u,y-(7+tall)*u,u,u,shine,opacity);
+        };
+        // 잔상은 이전 프레임의 실제 발 위치에 다시 투영한다. 본체를 덮는 샘플은 생략한다.
+        if(!training&&tier&&trail.length){
+          const life=this.reduced?.14:.16+tier*.055;
+          const tail=trail.filter(t=>this.now-t.start<life&&this.visible(t.at.x,t.at.z));
+          const width=Math.round(size*2/3);
+          let prev=foot;
+          for(let i=tail.length-1;i>=0;i--){
+            const t=tail[i],p=project(t.at),age=(this.now-t.start)/life;
+            const gap=Math.hypot(foot.x-p.x,foot.y-p.y);
+            if(gap>size*4||Math.hypot(p.x-prev.x,p.y-prev.y)<size*.21)continue;
+            prev=p;
+            const col=gold?rainbow[Math.floor(age*rainbow.length)]:'#64ecff';
+            if(gap>size*.35){
+              ctx.imageSmoothingEnabled=false;ctx.globalAlpha=(1-age)*(this.reduced?.25:.42+tier*.075);
+              ctx.drawImage(this.ghost(art,col),Math.round(p.x-width/2),Math.round(p.y-size),width,Math.round(size));
+            }
+            if(!this.reduced){
+              const side=i%2?1:-1;
+              const sx=p.x+side*.13*size,sy=p.y-dot;
+              box(sx-3*dot,sy,6*dot,dot,col,1-age);
+              box(sx,sy-3*dot,dot,dot,shine,1-age);
+              if(tier>=2)box(p.x-3*dot,p.y-size*.46,6*dot,dot,col,(1-age)*.75);
+            }
           }
-          if(!this.reduced){
-            const side=i%2?1:-1;
-            const sx=p.x+side*.13*size,sy=p.y-dot;
-            box(sx-3*dot,sy,6*dot,dot,col,1-age);
-            box(sx,sy-3*dot,dot,dot,shine,1-age);
-            if(tier>=2)box(p.x-3*dot,p.y-size*.46,6*dot,dot,col,(1-age)*.75);
+        }
+        if(moving){
+          for(const side of [-1,1]){
+            const step=side===1?clock:clock+1;
+            const x=foot.x+side*size*.164, y=foot.y-dot*(this.reduced?0:step%2);
+            flame(x,y,side,step,tier,1);
+            if(tier&&!this.reduced){
+              const offset=(step%4)*dot;
+              box(x+side*3*dot,y-4*dot-offset,2*dot,dot,'#fff5a2',.9);
+              box(x+side*4*dot,y-2*dot-offset,dot,dot,gold?'#ef73ed':'#71eeff',.92);
+            }
           }
         }
       }
-      if(moving){
-        for(const side of [-1,1]){
-          const step=side===1?clock:clock+1;
-          const x=foot.x+side*size*.164, y=foot.y-dot*(this.reduced?0:step%2);
-          flame(x,y,side,step,tier,1);
-          if(tier&&!this.reduced){
-            const offset=(step%4)*dot;
-            box(x+side*3*dot,y-4*dot-offset,2*dot,dot,'#fff5a2',.9);
-            box(x+side*4*dot,y-2*dot-offset,dot,dot,gold?'#ef73ed':'#71eeff',.92);
-          }
+      if(gym?.kind==='benchpress'){
+        const c=project(gym,.95+(this.reduced?0:Math.sin(this.now*6.2)*.27));
+        box(c.x-size*.55,c.y,size*1.1,2*dot,'#55627a');
+        for(const sign of [-1,1]){
+          box(c.x+sign*size*.44-2*dot,c.y-4*dot,dot*4,dot*10,'#22304c');
+          box(c.x+sign*size*.44-dot,c.y-3*dot,dot*2,dot*8,'#ff8061');
         }
       }
-    }
-    if(this.gym?.kind==='benchpress'){
-      const c=project(this.gym,.95+(this.reduced?0:Math.sin(this.now*6.2)*.27));
-      box(c.x-size*.55,c.y,size*1.1,2*dot,'#55627a');
-      for(const sign of [-1,1]){
-        box(c.x+sign*size*.44-2*dot,c.y-4*dot,dot*4,dot*10,'#22304c');
-        box(c.x+sign*size*.44-dot,c.y-3*dot,dot*2,dot*8,'#ff8061');
-      }
+    };
+    if(!this.flying&&!this.down)exercise(foot,size,this.gym,this.boost,me.moving,this.trail,pixels);
+    // 다른 사람의 불꽃과 잔상은 이동·운동 신호로 여기서 그린다. 궤적을 전송하지 않는다.
+    if(peerPixels)for(const [id,p] of this.who){
+      if(id===this.me||p.seated||this.flights.has(id)||!this.visible(p.x,p.z)||(this.down&&this.resting.has(id)))continue;
+      const use=this.remoteGym.get(id),trail=this.peerTrails.get(id);
+      if(!use&&!p.boost&&!trail)continue;
+      const art=peerPixels(id);
+      if(!art)continue;
+      const gym=use?.spot??null,at=gym?{x:gym.x,z:gym.z+.12}:p;
+      const lift=gym?.kind==='treadmill'?.22:gym?.kind==='benchpress'?.34:0;
+      const base=project(at,lift),height=Math.max(16,base.y-project(at,lift,1.5).y);
+      exercise(base,height,gym,use?.tier??p.boost??(trail?1:0),p.moving&&!!p.boost,trail??[],art);
     }
     if(this.now-this.downSince<2)for(const id of this.resting){
       const p=this.who.get(id);if(!p||!this.visible(p.x,p.z))continue;

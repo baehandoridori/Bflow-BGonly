@@ -1,0 +1,57 @@
+.ct-hands {
+  grid-row:3; width:100%; max-width:min(96%,1350px); align-self:center;
+  display:grid; grid-template-columns:repeat(var(--ct-players),minmax(0,1fr));
+  gap:clamp(4px,.8cqw,14px); color:#fff5dc;
+}
+.gg-layout .ct-hands {
+  --ct-card-width:min(9.6cqh,56px);
+  border-top:1px solid #ffe6a33d; padding-top:1.3cqh;
+  min-height:24cqh; flex:none;
+}
+.rg-board .ct-hands {
+  --ct-card-width:min(15.2cqh,83px);
+  column-gap:clamp(10px,2.4cqw,38px);
+}
+.ct-hand {
+  container:hand / inline-size;
+  display:flex; align-items:center; justify-content:center; flex-direction:column;
+  min-width:0; gap:clamp(4px,1.4cqh,10px);
+  font-size:clamp(11px,1.25cqw,16px); line-height:1.2;
+}
+.ct-hand header { display:flex; align-items:center; gap:5px; max-width:100%; }
+.ct-hand b,.ct-hand small {
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-width:100%;
+}
+.ct-hand[data-current=true] header b { color:#9ff5d7; }
+.ct-hand em {
+  font-size:.83em; font-weight:700; font-style:normal; white-space:nowrap;
+  border-radius:4px; background:#9ff5d7; color:#123a34; padding:1px 4px; text-shadow:none;
+}
+.ct-hand small { color:#ffda86; font-size:.9em; }
+.ct-pocket {
+  --gap:clamp(2px,1.8cqw,7px); display:flex; align-items:center; justify-content:center;
+  width:100%; gap:var(--gap); text-shadow:none;
+}
+.club-host .ct-pocket .bs-pc {
+  width:min(var(--ct-card-width),calc((100% + var(--gap)) / var(--ct-cards) - var(--gap)));
+  border-radius:clamp(3px,2cqw,6px);
+}
+.ct-pocket small{color:#c0d6cb;text-shadow:0 1px 2px #111524a6}
+/* 작은 손패도 모든 카드의 숫자와 문양을 한 번에 읽도록 축약한다. */
+@container (max-width:52px) {
+  .ct-pocket .pc-turn b:first-child{position:static;font-size:42cqw;line-height:1.05}
+  .ct-pocket .pc-turn b span{font-size:38cqw}
+  .ct-pocket .pc-turn svg,.ct-pocket .pc-turn b:last-child{display:none}
+  .ct-pocket .pc-joker .pc-turn b span{font-size:29cqw}
+}
+@container hand (max-width:130px) {
+  .ct-hand em {display:none}
+}
+@container gang-board (max-height:350px) {
+  .gg-layout .ct-hands { --ct-card-width:10.5cqh; padding-top:.65cqh; }
+  .gg-layout .ct-hand>small { display:none; }
+}
+@container regicide (max-width:680px) and (min-height:345px) {
+  .rg-board .ct-hands:has(> :nth-child(3)) { grid-template-columns:repeat(2,minmax(0,1fr)); --ct-card-width:min(8cqh,54px); }
+  .rg-board .ct-hand {gap:4px}
+}

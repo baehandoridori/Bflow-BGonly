@@ -4,6 +4,7 @@ import { changeRoom, isMember, newRoom, games, minPlayers } from './clubRules.ts
 import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import {frame,gameIds,memberKey} from './clubWire.ts';
 import {freezeFrame} from './freezeWire.ts';
+import type {ClubInvite} from './clubInvite.ts';
 
 export type { ClubGame, ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 export { games, minPlayers, seatColors } from './clubRules.ts';
@@ -14,16 +15,19 @@ export let clientId=previewId;
 const roomsKey='bflow:preview:office-club:v1';
 const ping=roomsKey+':active:';
 const lastChat=roomsKey+':chat:';
-/** 미리보기는 같은 로그인으로 여러 자리에 앉을 수 있다. 본문은 저장하지 않고 탭당 마지막 전송 번호만 구분한다. */
+/** 미리보기는 같은 로그인으로 여러 자리에 앉을 수 있다. 본문은 저장하지 않고 탭당 최근 세 건의 전송 번호만 구분한다. */
 export function markPreviewChat(id:string){
   if(!('__bflowMockOffice' in window))return;
-  try{localStorage.setItem(lastChat+clientId,id)}catch{/* 채팅은 계속 보낸다. */}
+  try{
+    const key=lastChat+clientId;
+    localStorage.setItem(key,[id,...(localStorage.getItem(key)||'').split('|').filter(Boolean)].slice(0,3).join('|'));
+  }catch{/* 채팅은 계속 보낸다. */}
 }
 export function tableSpeaker(room:ClubRoom,userId:string,messageId:string,me:string) {
   const members=[...room.players,...room.spectators];
   if('__bflowMockOffice' in window){
     try{
-      const tab=members.find(p=>!p.bot&&p.officeId===userId&&localStorage.getItem(lastChat+p.id)===messageId);
+      const tab=members.find(p=>!p.bot&&p.officeId===userId&&localStorage.getItem(lastChat+p.id)?.split('|').includes(messageId));
       if(tab)return tab.id===clientId?undefined:tab.id;
     }catch{/* 계정으로 식별한다. */}
   }
@@ -128,29 +132,44 @@ export function openFreezeChannel<T>(room:ClubRoom):FreezeChannel<T> {
 }
 
 /** 방을 열지 않은 사람도 동료가 하는 게임을 볼 수 있다. 카드와 기보는 읽지 않는다. */
-export function watchClubPlayers(myId:string, notify:(ice:string[], labels:ReadonlyMap<string,string>)=>void) {
-  type Report = { id:number; revision:number; game:keyof typeof games; playing:boolean; tokens:Set<number> };
+export function watchClubPlayers(myId:string, notify:(ice:string[], labels:ReadonlyMap<string,string>, invites:ReadonlyMap<string,ClubInvite>)=>void) {
+  type Report = { id:number; revision:number; game:keyof typeof games; playing:boolean; title:string; count:number; max:number; tokens:Set<number> };
   const api=window.electronAPI;
   const preview='__bflowMockOffice' in window;
   const reports=new Map<string,Report>(), retired=new Map<string,number>();
   let present:string[]=[],closed=false,seen=false,last='',local:ClubRoom|undefined;
   const refresh=()=>{
     if(closed)return;
-    const ice=new Set<string>(), labels=new Map<string,string>();
+    const ice=new Set<string>(), labels=new Map<string,string>(), invites=new Map<string,ClubInvite>();
+    const advertise=(user:string,host:string,id:string,title:string,game:keyof typeof games,count:number,max:number,mine:boolean)=>{
+      if(title)invites.set(user,{id,host,title,game:games[game].name,count,max,mine});
+    };
     const add=(id:string,game:keyof typeof games,playing:boolean)=>{
       if(game==='freeze'&&playing)ice.add(id);
       else labels.set(id,games[game].name+(playing?' 플레이 중':' 대기 중'));
     };
     for(const [host,report] of reports){
       if(!present.includes(host)){reports.delete(host);continue}
+      if(!report.playing)advertise(host,host,String(report.id),report.title,report.game,report.count,report.max,false);
       for(const id of present)if(report.tokens.has(memberKey(id)))add(id,report.game,report.playing);
     }
     if(preview)for(const r of readRooms()){
       if(r.phase==='result'||r.id===local?.id)continue;
       for(const p of r.players)if(p.officeId&&p.officeId!==myId)add(p.officeId,r.game,r.phase==='play');
+      // 미리보기에서는 같은 계정으로 연 다른 탭도 별도의 방장이다.
+      const user=r.players[0]?.officeId;
+      if(r.phase==='waiting'&&user&&!local){
+        add(user,r.game,false);
+        advertise(user,r.host,r.id,r.title,r.game,r.players.length,r.max,r.host===clientId);
+      }
     }
     // 방장에게는 자기 공지가 되돌아오지 않는다. 이 화면의 방 상태를 우선한다.
     if(local && local.phase!=='result'){
+      invites.clear();
+      if(local.phase==='waiting'){
+        const host=local.host===clientId?myId:local.players[0]?.officeId??local.host;
+        advertise(host,local.host,local.id,local.title,local.game,local.players.length,local.max,true);
+      }
       for(const p of local.players){
         if(p.offline)continue;
         const id=p.id===clientId?myId:p.officeId??p.id;
@@ -158,8 +177,8 @@ export function watchClubPlayers(myId:string, notify:(ice:string[], labels:Reado
         add(id,local.game,local.phase==='play');
       }
     }
-    const key=JSON.stringify([[...ice],[...labels]]);
-    if(key!==last){last=key;notify([...ice],labels)}
+    const key=JSON.stringify([[...ice],[...labels],[...invites]]);
+    if(key!==last){last=key;notify([...ice],labels,invites)}
   };
   function listen(e:OfficeLiveEvent) {
     if(e.t==='status'&&!e.on){present=[];reports.clear();refresh()}
@@ -177,11 +196,12 @@ export function watchClubPlayers(myId:string, notify:(ice:string[], labels:Reado
     if(!game||q[2]<1||q[9]<1||q[9]>games[game].max||q[9]>q[4]||q[4]>games[game].max||
       (q[5]===1&&q[9]<minPlayers(game))||q.length<13+q[9])return;
     if(q[5]===2)reports.delete(e.u);
-    else reports.set(e.u,{id:q[1],revision:q[2],game,playing:q[5]===1,tokens:new Set(q.slice(13,13+q[9]))});
+    else reports.set(e.u,{id:q[1],revision:q[2],game,playing:q[5]===1,title:e.frame.title??'',count:q[9],max:q[4],tokens:new Set(q.slice(13,13+q[9]))});
     refresh();
   }
   const read=(e:StorageEvent)=>{if(e.key===roomsKey||e.key?.startsWith(ping)&&!e.newValue)refresh()};
   const off=preview?undefined:api?.onOfficeLive?.(listen);
+  const sweep=preview?window.setInterval(refresh,15_000):undefined;
   if(preview){window.addEventListener('storage',read);refresh()}
   else void api?.officeLiveMeter?.().then(m=>{
     if(!m?.on||closed)return;
@@ -190,6 +210,6 @@ export function watchClubPlayers(myId:string, notify:(ice:string[], labels:Reado
   }).catch(()=>{});
   return {
     update(room?:ClubRoom){local=room;refresh()},
-    stop(){closed=true;off?.();window.removeEventListener('storage',read)},
+    stop(){closed=true;if(sweep!==undefined)window.clearInterval(sweep);off?.();window.removeEventListener('storage',read)},
   };
 }

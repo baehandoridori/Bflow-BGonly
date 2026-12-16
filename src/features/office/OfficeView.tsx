@@ -99,9 +99,11 @@ import { useOfficeThings } from './useOfficeThings';
 import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
+import './ui/office-blocks.css';
 import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
+import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
 import { Camera, Gamepad2 } from 'lucide-react';
 import { BaeStatus } from './ui/BaeStatus';
@@ -172,6 +174,8 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
   const [club,setClub] = useState(false);
+  const [joinInvite,setJoinInvite] = useState<ClubInvite>();
+  const clearInvite = useCallback(()=>setJoinInvite(undefined),[]);
   const clubWatch = useRef<ReturnType<typeof watchClubPlayers> | null>(null);
   const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
   const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
@@ -793,9 +797,11 @@ export default function OfficeView() {
       setProblem('unsupported');
     }
     setActiveStage(stage);
-    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels)=>{
+    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
       stage?.setFreezePlayers(ids);
-      stage?.setBoardPlayers(labels);
+      stage?.setBoardPlayers(labels,invites,(invite)=>{
+        if(stage?.clubSit())setJoinInvite(invite);
+      });
       clubLabels.current=labels;
     }) : null;
     const enterClub = () => { setClub(true); setSide(null); setPhoto(false); };
@@ -815,6 +821,7 @@ export default function OfficeView() {
       clubWatch.current?.stop();
       clubWatch.current=null;
       clubLabels.current=new Map();
+      setJoinInvite(undefined);
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
       setClub(false);
@@ -881,7 +888,7 @@ export default function OfficeView() {
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
   const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
-  const leaveClub = useCallback(()=>{ setClub(false); setSide(null); focusStage(); },[focusStage]);
+  const leaveClub = useCallback(()=>{ setJoinInvite(undefined); setClub(false); setSide(null); focusStage(); },[focusStage]);
   const finishDecoForWeather = () => {
     // 편집을 끝내는 원래 버튼을 거쳐 책상 저장과 포커스 처리를 그대로 둔다.
     hostRef.current?.closest('.office-view')?.querySelector<HTMLButtonElement>('.office-deco-toggle[aria-pressed="true"]')?.click();
@@ -889,7 +896,7 @@ export default function OfficeView() {
 
   return (
     <section className="office-view" aria-label="사무실">
-      {activeStage && problem==='none' && club && <ClubHost stage={activeStage} onDone={leaveClub} name={userName} userId={userId}
+      {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">

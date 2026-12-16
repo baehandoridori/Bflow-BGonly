@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronRight, RotateCcw, Shield, Swords } from 'lucide-react';
 import type { CardProps } from './cardTypes';
 import { PlayingCard } from './PlayingCard';
+import { SpectatorHands } from './SpectatorHands';
 import type { RegicideState } from './regicide';
 import {
   regicideCounter, regicideGuard, regicideHp, regicideImmune, regicideName, regicidePlan,
@@ -117,7 +118,7 @@ function cardHint(card: number) {
 
 export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>) {
   const [pick, setPick] = useState({ply:-1,seat:-1,mask:0});
-  const active = s.winners === null && s.turn === seat;
+  const active = seat >= 0 && s.winners === null && s.turn === seat;
   const choosing = s.phase === 'choose';
   const defending = s.phase === 'defend';
   const mask = active && pick.ply === s.ply && pick.seat === seat ? pick.mask : 0;
@@ -157,7 +158,7 @@ export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>
         <b>{regicideSuits[i]}</b><span>{label}</span>{immune === i && <em>면역</em>}
       </span>)}
     </div>
-    {seat >= 0 && !choosing ? <div className="rg-hand" aria-label="내 손패">
+    {seat < 0 ? <SpectatorHands state={s} names={names}/> : !choosing ? <div className="rg-hand" aria-label="내 손패">
       {s.hands[seat].map((card,i)=>
         <PlayingCard key={card} card={card} theme="regicide" title={cardHint(card)}
           disabled={!active} selected={!!(mask & (1<<i))}

@@ -10,6 +10,9 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { build } from 'esbuild';
+import { parseOfficeSavedArt } from '../src/shared/officeArt.ts';
+import { OfficeArtStore, emptyOfficeArtLibrary, officeArtLibraryToSaved } from '../src/features/office/domain/officeArtStore.ts';
+import { blockSample, readOfficeBlocks } from '../src/features/office/domain/officeBlocks.ts';
 import { OFFICE_GUEST_ARTS_MAX, OFFICE_GUEST_ITEMS_MAX, OFFICE_OWNER_USER_ID, readOfficeSync } from '../src/shared/officeTogether.ts';
 import { readOfficeSync as releasedSync } from './fixtures/office/released/officeTogether.v1163.ts';
 import { deskFunCases, guestArtCases, stickyPlaceCases, togetherArt, togetherDoodle, togetherFace, togetherLayout } from './fixtures/office/together-cases.ts';
@@ -295,5 +298,25 @@ test('실제 실행: 앱이 메인을 거쳐 보낸 배치 저장과 서버 글�
     assert.deepEqual(await faces(), { 'art-s11-1': [side, null], 'art-f11-2': [null, null] }, '앞면이 그대로면 옆면이 남는다');
     await old(togetherArt('art-s11-1', 'E'));
     assert.deepEqual(await faces(), { 'art-s11-1': [null, null], 'art-f11-2': [null, null] }, '옛 앱이 고친 그림이 이긴다');
+
+    // 색·보이지 않는 속 블록도 유지되는지 파일 → 메인 → 실제 저장 SQL → 다른 사용자의 동기화 경로로 검증한다.
+    const source = new OfficeArtStore({ initial: emptyOfficeArtLibrary() });
+    const model = blockSample(16, 16, 'shelf');
+    model.palette[0] = '#ef8741';
+    model.cells[16 * (8 * 7 + 3) + 9] = 1;
+    const created = source.createArt('stand', 2, 2, model)!;
+    const saved = officeArtLibraryToSaved(source.library());
+    await save([...saved.arts, floor]);
+    await hands.call('viewer_set', 'owner', 'alice', true);
+    await hands.call('deco_save', 'alice', 'alice', 0, JSON.stringify({ arts: saved.arts, items: [] }));
+    for (const who of ['owner', 'alice'] as const) {
+      const read = readOfficeSync(await hands.call('sync', who, JSON.stringify({deco:{}})))!;
+      for (const arts of [read.arts.changed, read.deco!.changed.alice!.arts]) {
+        const received = parseOfficeSavedArt({...saved, arts})!;
+        const copy = new OfficeArtStore({ initial: emptyOfficeArtLibrary() });
+        copy.receive({arts:received.arts});
+        assert.deepEqual(readOfficeBlocks(copy.piece(created.id)!), model);
+      }
+    }
   } finally { await db.close(); }
 });
