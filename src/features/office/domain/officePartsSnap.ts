@@ -6,7 +6,7 @@ export type PartField = PartAxis | typeof sizeKey[PartAxis];
 export const PART_STEPS = [5, 10, 25] as const;
 export type PartSnap = { enabled: boolean; step: typeof PART_STEPS[number]; align: boolean };
 export const DEFAULT_PART_SNAP: PartSnap = { enabled: true, step: 5, align: true };
-export type PartPreview = { part: FurniturePart; match: '격자' | '면' | '중심' | '미세' | null };
+export type PartPreview = { part: FurniturePart; match: '격자' | '면' | '중심' | '미세' | '15°' | null };
 type Modifiers = { ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean };
 type Options = Modifiers & { pin?: boolean; uniform?: boolean };
 
@@ -47,7 +47,7 @@ function nearPart(model: OfficeParts, index: number, axis: PartAxis, size: boole
   }
   target(0, extent, false);
   model.parts.forEach((part, i) => {
-    if (i === index) return;
+    if (i === index || part.rx || part.ry || part.rz) return;
     const overlap = (['x', 'y', 'z'] as const).every(a => a === axis ||
       (part[a] < subject[a] + subject[sizeKey[a]] && subject[a] < part[a] + part[sizeKey[a]]));
     target(part[axis], part[key], overlap);
@@ -74,7 +74,8 @@ export function previewPartDrag(
     const room = (a: PartAxis) => limit[a] - (keys.pin ? base[a] : 0);
     const min = size ? 1 : 0;
     const max = diameter ? Math.min(room('x'), room('z')) : size ? room(axis) : limit[axis] - base[sizeKey[axis]];
-    const near = snapping && snap.align ? nearPart(model, index, axis, size, raw, min, max, snap.step) : null;
+    // 회전 전의 보이지 않는 면을 기준으로 붙지 않도록 기울어진 부품에는 격자만 적용한다.
+    const near = snapping && snap.align && !base.rx && !base.ry && !base.rz && !keys.uniform ? nearPart(model, index, axis, size, raw, min, max, snap.step) : null;
     if (near) match = near.match;
     const rounded = near?.value ?? (snapping ? Math.round(raw / snap.step) * snap.step : Math.round(raw));
     // 격자의 배수가 아닌 경계도 끝까지 끌면 닿을 수 있다.
@@ -82,6 +83,12 @@ export function previewPartDrag(
     if (keys.uniform && size) {
       const scale = Math.min(n / base[key], room('x') / base.w, room('y') / base.h, room('z') / base.d);
       part.w = base.w * scale; part.h = base.h * scale; part.d = base.d * scale;
+      if (!keys.pin) {
+        // 중앙 손잡이는 중심을 유지하고 바닥이나 벽에 닿으면 그 면에서부터 커진다.
+        part.x += (base.w - part.w) / 2;
+        part.y += (base.h - part.h) / 2;
+        part.z += (base.d - part.d) / 2;
+      }
     } else if (diameter) part.w = part.d = n;
     else part[key] = n;
   }
