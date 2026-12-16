@@ -38,7 +38,7 @@ import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
 /** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건). */
-export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot';
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
@@ -111,7 +111,7 @@ const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S:
 export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.open === 'board') return { type: 'close' };
   // 내 자리 화면 · 내 책상 패널 · 책상 하나의 창은 F 로 닫지 않는다(그 안에서 글자를 치거나 그림을 그린다 — 닫기 단추와 Esc 가 닫는다).
-  if (state.open === 'desk' || state.open === 'mydesk' || state.open === 'spot') return null;
+  if (state.open === 'desk' || state.open === 'mydesk' || state.open === 'spot' || state.open === 'records') return null;
   // 들렸거나 손을 잡혔으면 F 로 내려오고 놓는다(굴러가는 동안에는 아무 일도 없다).
   if (state.held) return state.held === 'tumble' ? null : { type: 'release' };
   if (state.holding === 'hand') return { type: 'release' };

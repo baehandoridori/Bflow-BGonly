@@ -565,6 +565,7 @@ export class OfficePeople {
       if (!one.name) {
         const el = document.createElement('div');
         el.className = 'office-person-name';
+        if (id === me) el.setAttribute('data-record-self', '');
         el.style.visibility = cover ? 'hidden' : '';
         this.texts().names.appendChild(el);
         one.name = { el, text: '', mark: '', w: 0, h: 0, at: 'none' };

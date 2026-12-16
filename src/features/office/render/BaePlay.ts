@@ -1,3 +1,4 @@
+import { recordActivity } from '../domain/activityRecords.ts';
 import { OfficeSmokeFlow } from '../domain/officeSmokeFlow.ts';
 import { officeSmokeSheet, OFFICE_WISP_SIZE } from './officeCigarette.ts';
 import type { OfficeTurn } from '../domain/officeTurn.ts';
@@ -59,6 +60,7 @@ export class BaePlay {
   private gym:Spot|null=null;
   private charge=0;
   private elapsed=0;
+  private recorded=0;
   private runDuration=0;
   private powerDuration=0;
   private alarmEnd=0;
@@ -134,7 +136,21 @@ export class BaePlay {
     this.disconnect();
     this.me=id; this.run=0; this.power=0; this.flights.clear();this.jumping.clear();
   }
+  /** 확정된 개인 운동 시간만 모은다. 열어 둔 동안은 30초 단위로, 내려올 때는 나머지를 알린다. */
+  private flushExercise(){
+    if(!this.gym || this.elapsed<=this.recorded)return;
+    const seconds=Math.round((this.elapsed-this.recorded)*1000)/1000;
+    this.recorded=this.elapsed;
+    recordActivity(this.me,this.gym.kind==='treadmill'?'runSec':'liftSec',seconds);
+  }
+  pauseExercise(){
+    this.flushExercise();
+    // 가려진 동안 흐른 시간을 다시 열린 첫 프레임의 운동 시간으로 더하지 않는다.
+    this.lastTime=0;
+  }
   stop(){
+    this.flushExercise();
+    this.recorded=0;
     const request=this.request;
     this.request=null;
     this.pending=null;this.gym=null;this.charge=0;this.elapsed=0;
@@ -307,7 +323,13 @@ export class BaePlay {
       this.wake();
     }
   }
-  ring(send=true){this.alarmEnd=seconds()+3;this.wake();if(send)this.send({v:1,k:'e',a:'alarm'})}
+  ring(send=true){
+    this.alarmEnd=seconds()+3;this.wake();
+    if(send){
+      recordActivity(this.me,'alarm');
+      this.send({v:1,k:'e',a:'alarm'});
+    }
+  }
   quiet(){this.alarmEnd=0;this.wake()}
   puff(person: OfficePerson) {
     this.smokeFlow.begin(person, this.now);
@@ -383,6 +405,7 @@ export class BaePlay {
       this.gym=request.spot;this.greet();
     }else if(this.gym){
       this.elapsed+=dt;
+      if(this.elapsed-this.recorded>=30)this.flushExercise();
       this.charge+=dt;
       if(this.charge>=3){
         this.charge-=3;charged=true;

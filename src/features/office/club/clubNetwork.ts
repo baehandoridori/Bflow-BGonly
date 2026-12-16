@@ -5,6 +5,7 @@ import { changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from 
 import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import { frame, memberKey, roomFrames, RoomDecoder } from './clubWire.ts';
 import { readFreeze } from './freezeWire.ts';
+import { matchRecord, type MatchRecord } from './matchRecords.ts';
 
 const GRACE = 125_000;
 const REJOIN_MS = 5_500;
@@ -13,6 +14,7 @@ type Bridge = {
   send(frame:OfficeClubFrame):void;
   listen(fn:(event:OfficeLiveEvent)=>void):()=>void;
   meter():Promise<{on:boolean;here:string[]}|null>;
+  match?(result:MatchRecord):void;
 };
 type Retry = ReturnType<typeof setTimeout>;
 
@@ -201,10 +203,19 @@ export class ClubNetwork {
       }
     },55);
   }
+  /** read()에는 아직 방장이 확인하지 않은 착수도 보인다. 확정된 판을 반영할 때만 전적을 남긴다. */
+  private confirm(room:ClubRoom) {
+    const before=this.rooms.get(room.id);
+    this.rooms.set(room.id,room);
+    if(room.phase!=='result'||before?.phase!=='play'||before.started!==room.started||
+       before.players.length!==room.players.length||before.players.some((p,i)=>p.id!==room.players[i].id))return;
+    const match=matchRecord(room,this.me.id);
+    if(match)this.bridge.match?.(match);
+  }
   private commit(room:ClubRoom|null) {
     if(room) {
       this.active=room.id;
-      this.rooms.set(room.id,room);
+      this.confirm(room);
       this.publish();
     }else{
       const id=this.active;
@@ -246,7 +257,7 @@ export class ClubNetwork {
       if(involved && this.active!==id&&this.pending?.id!==id)return;
       for(const old of this.rooms.values())if(old.host===sender&&old.id!==id)this.retire(old);
       if(this.rejoining===id){this.stopCheck();this.rejoining=''}
-      this.rooms.set(id,next);
+      this.confirm(next);
       if(involved)this.active=id;
       else if(this.active===id)this.active='';
       if(this.pending?.id===id&&this.pending.done(next))this.clearPending('');

@@ -71,6 +71,7 @@ import {
 import { officeArtShape, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
 import type { OfficeSavedArtPiece } from '@/shared/officeArt';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
+import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
@@ -677,7 +678,10 @@ export class OfficeStage {
     },
     drivers: () => this.playPeople(),
     draw: (id, pose) => this.scene?.rollChair(id, pose),
-    send: deed => this.options.onDeed?.(deed),
+    send: deed => {
+      if (deed.a === 'push' && !isOfficeDummy(deed.to)) recordActivity(this.myId, 'chair');
+      this.options.onDeed?.(deed);
+    },
   });
   /** 포커스가 있는 단추를 키보드로 골랐는지(Enter 가 누구의 것인지 — onKeyDown). */
   private readonly focusPick = new OfficeFocusPick();
@@ -1542,6 +1546,7 @@ export class OfficeStage {
     const fart = officeFart(this.walker, this.art.getState().gas ?? OFFICE_GAS_DEFAULT_COLOR);
     if (!gas.fart(fart)) return false;
     this.lastFart = now;
+    recordActivity(this.myId, 'fart');
     if (!this.reduce) this.hop = OFFICE_HOP_SECONDS;
     this.say('뿡~');
     this.wake();
@@ -2329,7 +2334,7 @@ export class OfficeStage {
     this.pace = pace;
     this.loop?.dispose();
     this.loop = null;
-    if (!pace.draw) { this.chairs.cancel(); this.chairs.clear(); this.putOut(); this.dropThing(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
+    if (!pace.draw) { this.lab?.pauseExercise(); this.chairs.cancel(); this.chairs.clear(); this.putOut(); this.dropThing(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
     // 처음 한 장은 늘 그린다. 그 장에서 움직이는 것이 없으면 스스로 멈춘다.
     // 한 장의 시간 상한을 0.1초로 둔다 — 초당 15장(한 장 0.067초)에서도 걷는 빠르기가 그대로다. 달리면 그동안 0.63칸을 가서 몸의 폭
     // (0.54칸)보다 길다: 벽을 건너뛰지 않게 짧은 걸음으로 나눠 걷는다(walkOffice).
@@ -2956,6 +2961,7 @@ export class OfficeStage {
 
   private startPlay(): void {
     this.play = new OfficePlay({
+      onActivity: key => recordActivity(this.myId, key),
       throwPower:()=>this.lab?.strength??0,
       flyOut:(_by,to,x,z,ix,iz,power)=>{
         const space = officeSpaceAt(this.grid, this.spaces, x, z);
@@ -3255,6 +3261,7 @@ export class OfficeStage {
     this.lastLit = now;
     this.smokers.light(OFFICE_SMOKE_ME, OFFICE_DEED.smoke, now);
     this.smoking = true;
+    recordActivity(this.myId, 'smoke');
     this.options.onSmoke?.(true);
     this.options.onDeed?.({ v: 1, k: 'k', t: OFFICE_DEED.smoke });
     this.wake();

@@ -67,8 +67,10 @@ const opens = (grid: OfficeGrid, from: Spot, to: Spot): boolean => {
 const same = (a: OfficePose | undefined, b: OfficePose): boolean => !!a && a.x === b.x && a.z === b.z && a.dir === b.dir && a.moving === b.moving
   && a.walkT === b.walkT && a.lift === b.lift && a.roll === b.roll;
 
+type PlayOptions = OfficePlayOptions & { onActivity?: (key: 'throw' | 'thrown' | 'out') => void };
+
 export class OfficePlay implements OfficePlayApi {
-  private readonly options: OfficePlayOptions;
+  private readonly options: PlayOptions;
   private pending: { a: 'hand' | 'lift'; to: string; left: number } | null = null;
   /** 기다리다 만 사람: 그 사람의 승낙이 이제야 오면 바로 놓아 준다. */
   private gaveUp: string | null = null;
@@ -89,7 +91,7 @@ export class OfficePlay implements OfficePlayApi {
   private poses = new Map<string, OfficePose>();
   private drawn = new Map<string, OfficePose>();
 
-  constructor(options: OfficePlayOptions) { this.options = options; }
+  constructor(options: PlayOptions) { this.options = options; }
 
   // ─── 들어오는 것 ───
 
@@ -286,8 +288,13 @@ export class OfficePlay implements OfficePlayApi {
     }
     for (const tie of [...this.ties.values()]) this.carry(tie, people, dt);
     for (const flight of this.flights) {
+      const before = flight.age;
       flight.age += dt;
       const { tracks, sounds } = flight.result;
+      // 빠져나오기와 던지기가 엇갈려 취소되는 경우를 제외한다. 연쇄로 맞은 사람은 세지 않는다.
+      if (before < flight.air && flight.age >= flight.air && this.falls.get(tracks[0].u)?.flight === flight) {
+        this.recordThrow(flight.by.u, tracks[0].u, false, people);
+      }
       for (; flight.started < tracks.length && tracks[flight.started].from <= flight.age; flight.started++) this.knocked(flight, tracks[flight.started], people);
       for (; flight.heard < sounds.length && sounds[flight.heard].at <= flight.age; flight.heard++) {
         const { u, what } = sounds[flight.heard];
@@ -417,10 +424,21 @@ export class OfficePlay implements OfficePlayApi {
     tie.settled = left === 0 && !at.moving;
   }
 
+  private recordThrow(by: string, to: string, out: boolean, people: People) {
+    const { world, onActivity } = this.options;
+    if (!onActivity || !people.has(by) || !people.has(to) || people.get(by)?.dummy || people.get(to)?.dummy) return;
+    if (by === world.me()) {
+      onActivity('throw');
+      if (out) onActivity('out');
+    } else if (to === world.me()) onActivity('thrown');
+  }
+
   private launch(by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, people: People): void {
     const power = deed.power ?? 0;
     if(this.options.flyOut?.(by,deed.to,deed.x,deed.z,deed.i[0],deed.i[1],power)){
-      this.ties.delete(deed.to);this.options.say(deed.to,'으아아아!');return;
+      this.ties.delete(deed.to);
+      this.recordThrow(by, deed.to, true, people);
+      this.options.say(deed.to,'으아아아!');return;
     }
     const tune = power ? { ...OFFICE_THROW, speed: OFFICE_THROW.speed * (1 + .23 * power),
       push: OFFICE_THROW.push + .075 * power, air: OFFICE_THROW.air + .06 * power } : OFFICE_THROW;

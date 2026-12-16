@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { OfficeAccess, OfficeSticky } from '@/shared/officeTogether';
 import { loadPreferences, savePreferences } from '@/services/settingsService';
+import { recordDeskActivity } from './domain/activityRecords';
 import { officeDoodleCopy } from './domain/officeDoodle';
 import type { OfficeDoodle } from './domain/officeDoodle';
 import type { OfficeSceneSync, OfficeSceneSyncState } from './domain/officeSceneSync';
@@ -128,12 +129,14 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
   const hang = async () => {
     const one = drawn.current;
     if (!one || !sync || sending.current) return;
+    const changed = officeSpotDrawn(one.draft);
     sending.current = one.draft;
     setBusy(true);
     const { failed, over } = await sync.drawDoodle(one.person, officeDoodleCopy(one.draft.pixels), one.draft.base).catch(() => ({ failed: NOT_YET, over: null }));
     sending.current = null;
     setBusy(false);
     // 되지 않았으면 그리던 것이 그대로 남는다(창을 닫았으면 다시 열 때 이어 그린다).
+    if (changed) recordDeskActivity(me.id, one.person, 'graffiti', failed);
     if (failed) { tell(failed); return; }
     if (drafts.current.get(one.person) === one.draft) drafts.current.delete(one.person);
     setDrawing((before) => (before === one ? null : before));
@@ -179,7 +182,11 @@ export function useOfficeSpot(input: OfficeSpotInput): OfficeSpotHook {
       doodle={doodleOf(person)} papers={stickies?.get(person) ?? NO_PAPERS} things={things.on ? things.onDesk(person) : null} palette={stage.current?.palette() ?? null}
       drawing={drawing?.person === person ? drawing.draft : null} kept={!!drafts.current.get(person) && drawing?.person !== person} busy={busy} note={note}
       onDraw={startDrawing} onDropDraft={() => { drafts.current.delete(person); setNote('그리던 낙서를 버렸어요'); }} onStopDrawing={stopDrawing} onHang={() => void hang()} onErase={() => void erase()}
-      onStick={(text, color, place) => sync.stick(person, text, color, place).catch(() => NOT_YET)} onUnstick={(id) => sync.unstick(id).catch(() => NOT_YET)}
+      onStick={async (text, color, place) => {
+        const failed = await sync.stick(person, text, color, place).catch(() => NOT_YET);
+        recordDeskActivity(me.id, person, 'note', failed);
+        return failed;
+      }} onUnstick={(id) => sync.unstick(id).catch(() => NOT_YET)}
       onMoveSticky={(id, place) => sync.moveSticky(id, place).catch(() => NOT_YET)}
       onGrab={things.grab} onDecorate={input.openMyDesk} onClose={input.close}
     />

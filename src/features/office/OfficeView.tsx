@@ -106,7 +106,9 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, Gamepad2 } from 'lucide-react';
+import { Camera, Gamepad2, Trophy } from 'lucide-react';
+import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
+import { useOfficeRecords } from './ui/useOfficeRecords';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
 import { paintOfficeCanvas } from './ui/OfficePixelPane';
@@ -125,6 +127,7 @@ type OfficeProblem = 'none' | 'unsupported' | 'lost';
  * 또는 책상 하나의 창(spot — 낙서 · 쪽지 · 책상 위 물건. person 은 그 책상의 주인). from 은 그것이 화면에 보이던 자리(거기서부터 커진다).
  */
 type OfficeOpen =
+  | { type:'records'; from:null }
   | { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null }
   | { type: 'desk'; from: OfficeScreenRect | null }
   | { type: 'mydesk'; from: null }
@@ -215,6 +218,9 @@ export default function OfficeView() {
   /** 이 창이 보이는가(최소화 · 가려짐이면 거짓). */
   const shown = useSyncExternalStore(subscribeBackgroundActivity, windowShown);
   const [open, setOpen] = useState<OfficeOpen | null>(null);
+  const [trial, setTrial] = useState<TitleTrial | null>(null);
+  const settleRecords = useOfficeRecords(userId, shown && !!activeStage && !!access?.allowed && problem === 'none');
+  useEffect(() => { setTrial(null); }, [userId]);
   const [notice, setNotice] = useState('');
   // 꾸미기 모드인지와, 방금 한 일을 알리는 한 줄(놓았어요, 여기에는 놓을 수 없어요…).
   const editStore = guestEdit?.deco ?? store;
@@ -841,7 +847,10 @@ export default function OfficeView() {
     stageRef.current?.setMembers(members);
   }, [members, myId]);
   // 내 칭호를 정하거나 떼면 내 머리 위의 이름표도 바뀐다(이름은 팀원 목록의 것이라 목록이 바뀔 때도 다시 적는다).
-  useEffect(() => { stageRef.current?.setMyTitle(myTitle); }, [myTitle, users, myId]);
+  // 칭호 시안은 내 무대에만 적용한다. 공유 중인 자유 칭호를 덮어쓰지 않는다.
+  useEffect(() => {
+    activeStage?.setMyTitle(trial ? { text: trial.title, tone: trial.look } : myTitle);
+  }, [myTitle, users, myId, activeStage, trial]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -896,7 +905,11 @@ export default function OfficeView() {
   };
 
   return (
-    <section className="office-view" aria-label="사무실">
+    <section className="office-view" aria-label="사무실" data-record-look={trial?.look}>
+      {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
+        key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
+        trial={trial} onTrial={setTrial} onClose={closeOpen}/>}
+      {trial && !open && !editing && !club && !photo && <button className="or-dismiss" type="button" onClick={()=>{setTrial(null);focusStage();}}>칭호 미리보기 종료</button>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
@@ -938,6 +951,7 @@ export default function OfficeView() {
           )}
           {quickShown && activeStage && !open && <>
             <button type="button" className="office-char-toggle bae-menu" onClick={()=>{setSide(null);activeStage.clubSit();}}><Gamepad2 size={16}/>게임</button>
+            <button type="button" className="office-char-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16}/>기록</button>
             <button type="button" className="office-char-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16}/></button>
           </>}
           {!club && live.button}
