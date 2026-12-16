@@ -12,7 +12,7 @@ export interface CurlPose extends OfficeSpawn {
 
 // 고정 시간 간격. 가장 빠를 때도 한 번에 0.09칸 미만이라 얇은 벽을 건너뛰지 않는다.
 const HZ = 120, RADIUS = 0.22, REACH = 0.72;
-const PUSH = 16, SLIDE = 150, STILL = 48, DISTANCE = 6.2;
+const PUSH = 16, SLIDE = 150, STILL = HZ * 3, DISTANCE = 6.2;
 const SPIN_END = PUSH + SLIDE, RETURN = SPIN_END + STILL;
 const QUARTER = Math.PI / 2;
 const FACES: OfficeFacing[] = ['D', 'R', 'U', 'L'];

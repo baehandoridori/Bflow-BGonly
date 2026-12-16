@@ -59,7 +59,8 @@ test('네 방향으로 밀면 빠르게 회전하며 약 6칸 이동하고, 서�
     const rest = { ...chair.pose };
     assert.ok(moved() > 5 && moved() < 7);
     close(dz * (chair.pose.x - at.x) - dx * (chair.pose.z - at.z), 0);
-    chair.step(0.25, grid, driver, false);
+    // 회전이 끝난 뒤 총 3초 머물고 나서 움직여야 한다.
+    chair.step(2.90, grid, driver, false);
     assert.deepEqual(chair.pose, rest);
     let ended = false;
     for (let i = 0; i < 150; i++) {
@@ -135,7 +136,7 @@ test('책상을 돌아간 뒤 복귀할 때도 지나온 길의 꺾임을 지킨
   }
   assert.ok(chair.pose.x > 13);
   chair.launch(at);
-  for (let i = 0; i < 720; i++) {
+  for (let i = 0; i < 1080; i++) {
     const active = chair.step(1 / 120, map, at, false);
     assert.ok(!officeHits(map, chair.pose.x, chair.pose.z, 0.22));
     if (!active) break;
