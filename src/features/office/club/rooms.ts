@@ -5,6 +5,7 @@ import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import {frame,gameIds,memberKey} from './clubWire.ts';
 import {freezeFrame} from './freezeWire.ts';
 import type {ClubInvite} from './clubInvite.ts';
+import {matchRecord,type MatchRecord} from './matchRecords.ts';
 
 export type { ClubGame, ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 export { games, minPlayers, seatColors } from './clubRules.ts';
@@ -36,6 +37,19 @@ export function tableSpeaker(room:ClubRoom,userId:string,messageId:string,me:str
 }
 let network:ClubNetwork|null=null;
 let profile:Member|null=null;
+let lastMatch='';
+function reportMatch(userId:string,match:MatchRecord) {
+  const key=userId+':'+match.id;
+  if(key===lastMatch||typeof window==='undefined'||typeof window.dispatchEvent!=='function'||typeof CustomEvent==='undefined')return;
+  lastMatch=key;
+  window.dispatchEvent(new CustomEvent('baeside:match',{detail:{userId,match}}));
+}
+function previewMatch(rooms:ClubRoom[]) {
+  if(!profile?.officeId)return;
+  const room=rooms.find(r=>r.phase==='result'&&r.players.some(p=>p.id===clientId&&p.officeId===profile?.officeId));
+  const match=room&&matchRecord(room,clientId);
+  if(match)reportMatch(profile.officeId,match);
+}
 export function configureClub(me:Profile,users:readonly Profile[]) {
   const preview='__bflowMockOffice' in window;
   clientId=preview?previewId:me.id;
@@ -48,6 +62,7 @@ export function configureClub(me:Profile,users:readonly Profile[]) {
       send:packet=>api?.officeLiveDeed?.(packet),
       listen:fn=>api?.onOfficeLive?.(fn)??(()=>{}),
       meter:()=>api?.officeLiveMeter?.()??Promise.resolve(null),
+      match:result=>reportMatch(me.id,result),
     });
   }
 }
@@ -91,6 +106,7 @@ export async function updateRoom(id:string,cmd:RoomCommand,nick:string) {
       }
     }catch(e){return e instanceof Error?e.message:'선택을 확인해 주세요.'}
     localStorage.setItem(roomsKey,JSON.stringify(rooms));
+    previewMatch(rooms);
     window.dispatchEvent(new Event('bflow:preview-club'));
     return '';
   };
@@ -103,7 +119,13 @@ export function watchRooms(refresh:()=>void) {
     live.open();
     return ()=>{un();live.dispose()};
   }
-  const read=(e:StorageEvent)=>{if(e.key===roomsKey||e.key?.startsWith(ping)&&!e.newValue) refresh()};
+  const read=(e:StorageEvent)=>{
+    if(e.key===roomsKey&&e.newValue){
+      // 다른 탭에서 곧바로 재경기를 열어도 먼저 저장된 종료 시점의 명단을 쓴다.
+      try {previewMatch(JSON.parse(e.newValue))} catch {/* 손상된 미리보기 기록은 무시한다. */}
+    }
+    if(e.key===roomsKey||e.key?.startsWith(ping)&&!e.newValue) refresh();
+  };
   window.addEventListener('storage',read);
   window.addEventListener('bflow:preview-club',refresh);
   window.addEventListener('pagehide',depart);

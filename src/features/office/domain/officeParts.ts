@@ -2,6 +2,7 @@
  * 3D 가구는 독립적인 부품 목록으로 보관한다. 한 칸 = 100, 앞에서 볼 때 왼쪽·바닥·뒤가 원점.
  * 세운 그림이 차지하는 깊이는 언제나 한 칸이다. 크기·위치는 같은 단위의 정수로만 저장한다.
  */
+import { partScreenColor, projectRotatedPart } from './officePartsProject.ts';
 import { createOfficePixels, officeHexToRgb, type OfficePixels } from './officePixels.ts';
 
 export type PartShape = 'box' | 'cylinder' | 'oval';
@@ -10,6 +11,8 @@ export interface FurniturePart {
   shape: PartShape;
   x: number; y: number; z: number;
   w: number; h: number; d: number;
+  /** 부품 중심에서 Three.js의 XYZ 순서로 도는 정수 각도(도). 생략한 축은 0도. */
+  rx?: number; ry?: number; rz?: number;
   color: string;
   label?: string;
   finish?: 'screen' | 'keys';
@@ -28,6 +31,15 @@ const labels: (string | undefined)[] = [
   undefined, '상판', '왼쪽 다리판', '오른쪽 다리판', '모니터 받침', '모니터 기둥', '모니터 화면', '키보드', '마우스',
   '테두리', '기둥', '받침대', '방석', '등받이', '등 쿠션', '좌판', '팔걸이', '팔걸이 기둥', '바퀴', '바퀴 연결대',
 ];
+const rotationKeys = ['rx', 'ry', 'rz'] as const;
+const validAngle = (n?: number) => n === undefined || (Number.isInteger(n) && Math.abs(n) <= 180);
+
+function normalizeAngle(n?: number): number {
+  if (n === undefined || !Number.isFinite(n)) return 0;
+  const v = Math.round(n) % 360;
+  return v < -180 ? v + 360 : v > 180 ? v - 360 : v;
+}
+
 const validSize = (size: number) => size === 100 || size === 200;
 const validSpan = (at: number, size: number, limit: number) =>
   Number.isInteger(at) && Number.isInteger(size) && at >= 0 && size > 0 && at + size <= limit;
@@ -38,6 +50,7 @@ export function validOfficeParts(m: OfficeParts): boolean {
   for (const p of m.parts) {
     if (!p || !shapes.includes(p.shape) || !labels.includes(p.label) || !finishes.includes(p.finish) ||
         (p.shape !== 'box' && p.finish !== undefined) || (p.shape === 'cylinder' && p.w !== p.d) ||
+        !rotationKeys.every(key => validAngle(p[key])) ||
         typeof p.color !== 'string' || !/^#[0-9a-f]{6}$/.test(p.color) ||
         !validSpan(p.x, p.w, m.width) || !validSpan(p.y, p.h, m.height) || !validSpan(p.z, p.d, 100)) return false;
   }
@@ -51,11 +64,13 @@ export function fitPart(model: OfficeParts, part: FurniturePart): FurniturePart 
   const w = clamp(part.w, 1, round ? 100 : model.width);
   const h = clamp(part.h, 1, model.height);
   const d = round ? w : clamp(part.d, 1, 100);
+  const rx = normalizeAngle(part.rx), ry = normalizeAngle(part.ry), rz = normalizeAngle(part.rz);
   return {
     shape: part.shape, w, h, d, color: part.color.toLowerCase(),
     x: clamp(part.x, 0, model.width - w),
     y: clamp(part.y, 0, model.height - h),
     z: clamp(part.z, 0, 100 - d),
+    ...(rx ? { rx } : {}), ...(ry ? { ry } : {}), ...(rz ? { rz } : {}),
     ...(part.label && labels.includes(part.label) ? { label: part.label } : {}),
     ...(part.shape === 'box' && part.finish ? { finish: part.finish } : {}),
   };
@@ -122,7 +137,7 @@ export function partSample(width: number, height: number, kind: PartSample): Off
 function project(model: OfficeParts, view: 'front' | 'side' | 'back'): OfficePixels {
   const w = model.width * 32 / 100, h = model.height * 32 / 100;
   const art = createOfficePixels(w, h);
-  const depth = new Float64Array(w * h);
+  const depth = new Float64Array(w * h).fill(-Infinity);
   const side = view === 'side';
   const width = side ? Math.min(32, w * 3 / 4) : w;
   const span = (at: number, size: number, units: number, pixels: number) => {
@@ -130,6 +145,10 @@ function project(model: OfficeParts, view: 'front' | 'side' | 'back'): OfficePix
     return [lo, Math.max(lo + 1, Math.round((at + size) * pixels / units))];
   };
   for (const p of model.parts) {
+    if (p.rx || p.ry || p.rz) {
+      projectRotatedPart(p, view, art, depth);
+      continue;
+    }
     const [left, right] = side ? span(p.z, p.d, 100, width) : span(p.x, p.w, model.width, width);
     const [bottom, top] = span(p.y, p.h, model.height, h);
     const face = side ? p.x + p.w : view === 'back' ? 100 - p.z : p.z + p.d;
@@ -148,11 +167,7 @@ function project(model: OfficeParts, view: 'front' | 'side' | 'back'): OfficePix
         const offset = 4 * i;
         if (view === 'front' && p.finish === 'screen' && col > left && col < right - 1 && row > bottom && row < top - 1) {
           const v = (top - row - 0.5) / (top - bottom);
-          const color = u > .68 && u < .91 && v > .58 && v < .82 ? [108, 92, 231]
-            : u > .1 && u < .48 && v > .14 && v < .3 ? [232, 246, 251]
-            : u > .1 && u < .56 && v > .4 && v < .74 && (top - row) % 2 ? [95, 179, 209]
-            : [134, 207, 230];
-          art.data.set(color, offset);
+          art.data.set(partScreenColor(u, v, top - row), offset);
         } else {
           art.data[offset] = rgb[0] * light;
           art.data[offset + 1] = rgb[1] * light;
@@ -165,10 +180,10 @@ function project(model: OfficeParts, view: 'front' | 'side' | 'back'): OfficePix
   return art;
 }
 
-// BF3D 형식 2. 옆면 양쪽의 투명 여백 RGB만 사용한다. 최소 768바이트 중 최대 396바이트.
-// 머리말은 서명 5, 해시 4, 폭·높이·개수 각 1바이트다. 도형·도안 이름은 사전에 있는 번호만 쓴다.
-const signature = [66, 70, 51, 68, 2];
-const header = 12, stride = 12;
+// BF3D. 회전이 없는 가구는 형식 2 그대로다. 형식 3은 부품마다 XYZ 각도를 각 2바이트씩 추가한다.
+// 가장 작은 옆면의 투명 여백 RGB 768바이트 중 최대 588바이트만 사용한다. 이전 앱은 세 면의 그림을 읽는다.
+const signature = [66, 70, 51, 68];
+const header = 12, checksumOffset = 5, noAngle = 32767;
 function checksum(bytes: Uint8Array) {
   let hash = 2166136261;
   for (let i = 9; i < bytes.length; i++) hash = Math.imul(hash ^ bytes[i], 16777619);
@@ -184,14 +199,18 @@ function marginByte(w: number, i: number) {
 export function partProjections(model: OfficeParts) {
   if (!validOfficeParts(model)) throw Error('가구 부품의 모양이나 위치를 확인해 주세요.');
   const side = project(model, 'side');
+  const rotated = model.parts.some(p => p.rx || p.ry || p.rz);
+  const stride = rotated ? 18 : 12;
   const bytes = new Uint8Array(header + stride * model.parts.length);
-  bytes.set(signature);
+  const view = new DataView(bytes.buffer);
+  bytes.set([...signature, rotated ? 3 : 2]);
   bytes.set([model.width, model.height, model.parts.length], 9);
   model.parts.forEach((p, i) => {
     bytes.set([shapes.indexOf(p.shape), p.x, p.y, p.z, p.w, p.h, p.d, ...officeHexToRgb(p.color),
       labels.indexOf(p.label), finishes.indexOf(p.finish)], header + stride * i);
+    if (rotated) rotationKeys.forEach((key, j) => view.setInt16(header + stride * i + 12 + j * 2, p[key] ?? noAngle));
   });
-  new DataView(bytes.buffer).setUint32(signature.length, checksum(bytes));
+  view.setUint32(checksumOffset, checksum(bytes));
   bytes.forEach((value, i) => (side.data[marginByte(side.w, i)] = value));
   return { pixels: project(model, 'front'), side, back: project(model, 'back') };
 }
@@ -209,16 +228,22 @@ export function readOfficeParts({ pixels, side, back }: Projection): OfficeParts
 
   const byte = (i: number) => side.data[marginByte(w, i)];
   if (!signature.every((value, i) => byte(i) === value) || byte(9) !== width || byte(10) !== height) return null;
-  const count = byte(11);
-  if (!count || count > MAX_PARTS) return null;
+  const version = byte(4), count = byte(11);
+  if ((version !== 2 && version !== 3) || !count || count > MAX_PARTS) return null;
+  const stride = version === 3 ? 18 : 12;
   const bytes = Uint8Array.from({ length: header + stride * count }, (_, i) => byte(i));
-  if (new DataView(bytes.buffer).getUint32(signature.length) !== checksum(bytes)) return null;
+  const view = new DataView(bytes.buffer);
+  if (view.getUint32(checksumOffset) !== checksum(bytes)) return null;
   const model: OfficeParts = { width, height, parts: [] };
   for (let pos = header; pos < bytes.length; pos += stride) {
     const [shape, x, y, z, w, h, d, r, g, b, name, surface] = bytes.subarray(pos, pos + stride);
     if (name >= labels.length || surface >= finishes.length) return null;
     const color = '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
     const p: FurniturePart = { shape: shapes[shape], x, y, z, w, h, d, color };
+    if (version === 3) rotationKeys.forEach((key, j) => {
+      const angle = view.getInt16(pos + 12 + j * 2);
+      if (angle !== noAngle) p[key] = angle;
+    });
     if (name) p.label = labels[name];
     if (surface) p.finish = finishes[surface];
     model.parts.push(p);

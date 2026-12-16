@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AlignHorizontalJustifyCenter, Box, Check, ChevronDown, Copy, Cylinder, Magnet, MousePointer2, Move, Plus, Redo2, RotateCcw, Scaling, Trash2, Undo2, X } from 'lucide-react';
+import { AlignHorizontalJustifyCenter, Box, Check, ChevronDown, Copy, Cylinder, Magnet, MousePointer2, Move, Plus, Axis3D, Rotate3D, Scan, BoxSelect, Redo2, RotateCcw, Scaling, Trash2, Undo2, X } from 'lucide-react';
 import { OFFICE_ART_FACE_LAYERS } from '../domain/officeArtStore';
 import type { OfficePixelEditor } from '../domain/officePixelEditor';
 import { fitPart, MAX_PARTS, partProjections, partSample } from '../domain/officeParts';
 import type { OfficeParts, FurniturePart, PartShape, PartSample } from '../domain/officeParts';
 import { DEFAULT_PART_SNAP, dragSpeed, PART_STEPS, previewPartDrag, type PartAxis, type PartField, type PartPreview, type PartSnap } from '../domain/officePartsSnap';
+import { angleField, rotationSnap, type PartTool } from '../render/officePartGizmo';
 import { createPartsView } from '../render/officePartsView';
 
 const shapes: Record<PartShape, string> = { box: '직육면체', cylinder: '원기둥', oval: '타원기둥' };
@@ -12,6 +13,11 @@ const samples: Record<PartSample, string> = { desk: '컴퓨터 책상', chair: '
 const swatches = ['#d8b98f', '#bb986f', '#955e46', '#e4ded2', '#949bb4', '#3a3d52', '#262636', '#277878', '#7ad5c2', '#b8a1ec', '#dc7364', '#e5b444'];
 const dimensions = [['w', '가로'], ['h', '높이'], ['d', '깊이']] as const;
 const positions = [['x', '좌우'], ['y', '상하'], ['z', '앞뒤']] as const;
+
+const tools = [
+  ['all', '통합', 'Q', Axis3D], ['move', '이동', 'G', Move], ['rotate', '회전', 'R', Rotate3D],
+  ['resize', '크기', 'S', Scaling], ['face', '면 편집', 'E', Scan], ['extrude', '뽑기', 'D', BoxSelect],
+] as const;
 
 function PartIcon({ shape }: { shape: PartShape }) {
   return shape === 'box' ? <Box size={16}/> : <Cylinder size={16} style={shape === 'oval' ? { transform: 'scale(1.25, .63)' } : undefined}/>;
@@ -123,7 +129,8 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
   const list = useRef<HTMLDivElement>(null);
   const initial = useRef(model);
   const [choice, setChoice] = useState(0);
-  const [mode, setMode] = useState<'move' | 'resize'>('move');
+  const [mode, setMode] = useState<PartTool>('all');
+  const [hoverHint, setHint] = useState('');
   const [snap, setSnap] = useState<PartSnap>(DEFAULT_PART_SNAP);
   const [locked, setLocked] = useState<PartAxis | null>(null);
   const [preview, setPreview] = useState<PartPreview | null>(null);
@@ -162,7 +169,7 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
     view.current?.update(model, selected, mode, setChoice, save);
   }, [model, selected, mode, save]);
   useLayoutEffect(() => {
-    view.current?.configure(snap, locked, setPreview);
+    view.current?.configure(snap, locked, setPreview, setHint);
   }, [snap, locked]);
   useLayoutEffect(() => {
     list.current?.children[selected]?.scrollIntoView({ block: 'nearest' });
@@ -172,15 +179,18 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
     const updated = fitPart(model, { ...part, ...changes });
     save({ ...model, parts: model.parts.map((p, i) => i === selected ? updated : p) });
   }
-  function scrub(key: PartField) {
+  function scrub(key: PartField | typeof angleField[PartAxis]) {
     return {
-      value: live[key],
+      value: live[key] ?? 0,
       onSet: (n: number) => patch({ [key]: n }),
       onDrag: (n: number, e: React.PointerEvent<HTMLInputElement>) => {
-        const next = previewPartDrag(model, selected, { [key]: n }, snap, e);
+        const next: PartPreview = key === 'rx' || key === 'ry' || key === 'rz'
+          ? { part: fitPart(model, { ...part, [key]: rotationSnap(n, snap, e) }),
+              match: e.shiftKey ? '미세' : snap.enabled !== (e.ctrlKey || e.metaKey) ? '15°' : null }
+          : previewPartDrag(model, selected, { [key]: n }, snap, e);
         view.current?.preview(next.part);
         setPreview(next);
-        return next.part[key];
+        return next.part[key] ?? 0;
       },
       onEnd: () => {
         view.current?.preview(null);
@@ -189,10 +199,13 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
     };
   }
   const toggleSnap = () => setSnap(s => ({ ...s, enabled: !s.enabled }));
-  const toggleAxis = (key: PartAxis) => setLocked(axis => axis === key ? null : key);
-  function tool(next: 'move' | 'resize') {
+  const surface = mode === 'face' || mode === 'extrude';
+  const toggleAxis = (key: PartAxis) => { if (!surface) setLocked(axis => axis === key ? null : key); };
+  function tool(next: PartTool) {
+    view.current?.cancel();
     setMode(next);
     setLocked(null);
+    host.current?.querySelector('canvas')?.focus({ preventScroll: true });
   }
   function add(shape: PartShape, duplicate = false) {
     if (atLimit) return;
@@ -208,7 +221,7 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
     });
     save({ ...model, parts: [...model.parts, next] });
     setChoice(model.parts.length);
-    tool('move');
+    tool('all');
   }
   function remove() {
     if (model.parts.length === 1) return;
@@ -219,9 +232,10 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
     const next = partSample(model.width, model.height, kind);
     save(next);
     setChoice(0);
-    tool('move');
-    view.current?.update(next, 0, 'move', setChoice, save);
+    tool('all');
+    view.current?.update(next, 0, 'all', setChoice, save);
     view.current?.reset();
+    host.current?.querySelector('canvas')?.focus({ preventScroll: true });
   }
   const history = (redo: boolean) => {
     setSample(null);
@@ -229,8 +243,13 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
   };
   const hint = preview ? 'Shift 미세 조절 · Ctrl 스냅 전환 · Esc 취소'
     : locked ? `${locked.toUpperCase()}축만 ${mode === 'move' ? '이동' : '조절'} · ${locked.toUpperCase()} 또는 Esc로 해제`
-    : mode === 'resize' ? '부품을 끌면 비율 유지 · 손잡이로 한 축만 조절'
-    : '부품을 끌면 이동 · 빈 곳을 끌면 회전 · 휠로 확대';
+    : mode === 'extrude' && atLimit ? '부품이 32개예요. 하나를 지우고 뽑아 주세요.'
+    : hoverHint || (mode === 'extrude' ? '평평한 면을 바깥으로 끌어 새 부품 만들기'
+      : mode === 'resize' ? '원은 비율 유지 · 네모는 한 축만 조절'
+      : mode === 'rotate' ? '고리를 끌어 회전 · Alt + R로 각도 초기화'
+      : mode === 'face' ? '면에 마우스를 올리고 끌어 밀거나 당기세요'
+      : mode === 'move' ? '부품을 끌면 이동 · 빈 곳을 끌면 시점 회전'
+      : '화살표 이동 · 고리 회전 · 네모 크기 · Alt 면 편집');
 
   return <dialog className="op-editor" aria-labelledby="op-title" ref={dialog} data-office-keys=""
     onCancel={e => {
@@ -238,6 +257,7 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
       if (view.current?.cancel()) return;
       if (sample) setSample(null);
       else if (locked) setLocked(null);
+      else if (mode !== 'all') tool('all');
       else onFinish(false);
     }}
     onKeyDown={e => {
@@ -248,9 +268,14 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
       if (ctrl && (e.code === 'KeyZ' || e.code === 'KeyY')) { e.preventDefault(); history(e.shiftKey || e.code === 'KeyY'); }
       if (ctrl && e.code === 'KeyD') { e.preventDefault(); if (!e.repeat) add(part.shape, true); }
       if (e.code === 'Delete' && !e.repeat) { e.preventDefault(); remove(); }
+      if (e.altKey && !ctrl && e.code === 'KeyR' && !e.repeat) {
+        e.preventDefault();
+        patch({ rx: 0, ry: 0, rz: 0 });
+      }
       if (ctrl || e.altKey || e.repeat || sample) return;
       if (e.code === 'Tab' && e.shiftKey && e.target instanceof HTMLCanvasElement) { e.preventDefault(); toggleSnap(); }
-      if (e.code === 'KeyG' || e.code === 'KeyS') { e.preventDefault(); tool(e.code === 'KeyG' ? 'move' : 'resize'); }
+      const action = tools.find(([, , key]) => e.code === 'Key' + key);
+      if (action) { e.preventDefault(); tool(action[0]); }
       if (['KeyX', 'KeyY', 'KeyZ'].includes(e.code)) { e.preventDefault(); toggleAxis(e.code[3].toLowerCase() as PartAxis); }
     }}
     onKeyUp={e => e.stopPropagation()}>
@@ -301,10 +326,12 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
           <div className="op-host" ref={host}/>
           {error && <span role="alert">3D 화면을 열지 못했어요. 화면 설정을 확인하고 다시 열어 주세요.</span>}
           <div className="op-modes">
-            <button type="button" title="이동 (G)" aria-label="이동" aria-pressed={mode === 'move'} onClick={() => tool('move')}><Move size={15}/>이동<kbd>G</kbd></button>
-            <button type="button" title="크기 조절 (S)" aria-label="크기" aria-pressed={mode === 'resize'} onClick={() => tool('resize')}><Scaling size={15}/>크기<kbd>S</kbd></button>
-            <div className="op-axes" role="group" aria-label="축 고정">
-              {positions.map(([axis, name]) => <button type="button" key={axis} aria-label={axis.toUpperCase() + '축 고정'}
+            {tools.map(([key, label, shortcut, Icon]) => <button type="button" key={key} aria-label={label}
+              title={label + ' (' + shortcut + ')'} aria-pressed={mode === key} onClick={() => tool(key)}>
+              <Icon size={15}/><span>{label}</span><kbd>{shortcut}</kbd>
+            </button>)}
+            <div className="op-axes" hidden={surface} role="group" aria-label="축 고정">
+              {positions.map(([axis, name]) => <button type="button" key={axis} disabled={surface} aria-label={axis.toUpperCase() + '축 고정'}
                 title={name + ' 방향만 조절 (' + axis.toUpperCase() + ')'} aria-pressed={locked === axis}
                 onClick={() => toggleAxis(axis)}>{axis.toUpperCase()}</button>)}
             </div>
@@ -320,13 +347,13 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
           <button type="button" title={model.parts.length === 1 ? '최소 한 개는 남겨 주세요' : '선택한 부품 삭제 (Del)'} aria-label="부품 삭제" disabled={model.parts.length === 1} onClick={remove}><Trash2 size={15}/></button>
         </div>
         <div className="op-list" ref={list} role="group" aria-label="부품 목록">
-          {model.parts.map((p, i) => <button type="button" key={i} aria-pressed={i === selected} onClick={() => setChoice(i)}>
+          {model.parts.map((p, i) => <button type="button" key={i} aria-pressed={i === selected} onPointerEnter={() => view.current?.highlight(i)} onPointerLeave={() => view.current?.highlight(-1)} onClick={() => setChoice(i)}>
             <span style={{color:p.color}}><PartIcon shape={p.shape}/></span>
             {p.label || shapes[p.shape]}<small>{String(i + 1).padStart(2, '0')}</small>
           </button>)}
         </div>
         <div className="op-detail">
-          <div className="op-line"><b>{part.label || shapes[part.shape]}</b>
+          <div className="op-line"><b>{preview && mode === 'extrude' ? '새 부품' : part.label || shapes[part.shape]}</b>
             <select aria-label="부품 모양" value={part.shape} onChange={e => patch({ shape: e.target.value as PartShape })}>
               {Object.entries(shapes).map(([shape, label]) => <option key={shape} value={shape}>{label}</option>)}
             </select>
@@ -338,6 +365,10 @@ export function OfficePartsEditor({ model, editor, note, onFinish }: {
           <div className="op-measure"><b>위치</b>
             {positions.map(([key, label], i) => <Measure key={key} label={label} min={0} max={limits[i]}
               {...scrub(key)} />)}
+          </div>
+          <div className="op-measure op-angles"><b title="Alt + R로 각도 초기화">회전</b>
+            {positions.map(([key]) => <Measure key={key} label={key.toUpperCase() + ' 회전'} min={-180} max={180}
+              {...scrub(angleField[key])} />)}
           </div>
           <small className="op-input-help">클릭해 입력 · 좌우로 끌어 조절 <span>100 = 한 칸</span></small>
           <PartColor value={part.color} onSet={color => patch({color})}/>

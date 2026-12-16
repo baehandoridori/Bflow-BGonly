@@ -28,8 +28,8 @@ export interface OfficePress { x: number; y: number; button?: number; buttons?: 
 const WIDTH = 1280, HEIGHT = 720;
 /** A drawing context on which every call is allowed and nothing happens. */
 const paper = (): unknown => new Proxy({}, { get: (own: Record<string, unknown>, name: string) => name in own ? own[name] : name === 'measureText' ? (text: string) => ({ width: text.length * 8 })
-  : name === 'getImageData' || name === 'createImageData' ? (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) })
-  : name === 'createLinearGradient' || name === 'createPattern' ? () => ({ addColorStop() {} }) : () => undefined, set: (own: Record<string, unknown>, name: string, value) => { own[name] = value; return true; } });
+  : name === 'getImageData' || name === 'createImageData' ? (x: number, y: number, w = x, h = y) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) })
+  : name === 'createLinearGradient' || name === 'createRadialGradient' || name === 'createPattern' ? () => ({ addColorStop() {} }) : () => undefined, set: (own: Record<string, unknown>, name: string, value) => { own[name] = value; return true; } });
 
 function element(tag: string): FakeElement {
   const listeners = new Map<string, Listener[]>();
@@ -116,7 +116,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     autoClear = true; outputColorSpace = ''; capabilities = { getMaxAnisotropy: () => 1 }; info = { memory: { geometries: 0, textures: 0 }, render: { calls: 1 } };
     state = { buffers: { stencil: { setTest() {}, setMask() {}, setFunc() {}, setOp() {}, setLocked() {} } } };
     getContext() { return { isContextLost: () => false, getFramebufferAttachmentParameter: () => 24, getContextAttributes: () => ({ antialias: true, stencil: true }) }; }
-    setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} setClearColor() {} clear() {} render() {} dispose() {} forceContextLoss() {}
+    setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} setClearColor() {} clear() {} clearDepth() {} render() {} dispose() {} forceContextLoss() {}
   }
   Object.assign(glass, { devicePixelRatio: 1 });
   const module = { exports: {} as { OfficeStage: typeof OfficeStage } };

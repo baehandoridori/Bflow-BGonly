@@ -1001,7 +1001,7 @@ export class OfficeScene {
     }
     for (const mesh of this.veils) mesh.visible = view !== null;
     for (const [id, group] of this.propGroups) {
-      const spot = this.propSpots.get(id);
+      const spot = this.rolling.has(id) ? group.position : this.propSpots.get(id);
       group.visible = !spot || this.spaceShows(spot.x, spot.z);
     }
     for (const one of this.loose.values()) one.group.visible = this.spaceShows(one.at.x, one.at.z);

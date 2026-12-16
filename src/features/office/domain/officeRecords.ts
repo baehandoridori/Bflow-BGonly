@@ -1,0 +1,205 @@
+/** 사무실 기록 미리보기. 계정마다 이 PC에만 합계를 보관한다. 대화·그림·쪽지 원문은 받지 않는다. */
+import type { MatchRecord } from '../club/matchRecords.ts';
+
+export type Tally = { win: number; loss: number; draw: number };
+type Game = { practice: Tally; real: Tally; cooperative: boolean; peers: Record<string, Tally & { name: string }> };
+export type OfficeRecords = { counts: Record<string, number>; games: Record<string, Game>; since: number };
+type Snapshot = OfficeRecords & { v: 1; recent: string[]; applied: string[] };
+type Batch = { since: number; counts: Record<string, number>; matches: MatchRecord[] };
+
+const SAVE_MS = 5000;
+const KEEP_MATCHES = 256;
+const keyOf = (userId: string) => 'baeside:records:v1:' + JSON.stringify(userId);
+const tally = (): Tally => ({ win: 0, loss: 0, draw: 0 });
+const blank = (): Snapshot => ({ v: 1, since: 0, counts: {}, games: {}, recent: [], applied: [] });
+const empty = (): Batch => ({ since: 0, counts: {}, matches: [] });
+const object = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const id = (x: unknown): x is string => typeof x === 'string' && x.length > 0 && x.length <= 512 && !(x in Object.prototype);
+const key = (x: unknown): x is string => id(x) && /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(x);
+const num = (x: unknown): x is number => typeof x === 'number' && x >= 0 && x <= Number.MAX_SAFE_INTEGER;
+const validAmount = (k: string, n: unknown): n is number => key(k) && num(n) && (k.endsWith('Sec') || Number.isInteger(n));
+const counts = (x: unknown) => object(x) && Object.entries(x).every(([k, n]) => validAmount(k, n));
+const scores = (x: unknown) => object(x) && [x.win, x.loss, x.draw].every(n => num(n) && Number.isInteger(n));
+const result = (x: unknown) => x === 'win' || x === 'loss' || x === 'draw';
+
+function isMatch(x: unknown): x is MatchRecord {
+  return object(x) && id(x.id) && key(x.game) && typeof x.practice === 'boolean' && typeof x.cooperative === 'boolean'
+    && result(x.outcome) && Array.isArray(x.peers) && x.peers.length <= 32
+    && x.peers.every(p => object(p) && id(p.id) && result(p.outcome) && typeof p.name === 'string' && p.name.length <= 200);
+}
+
+function validSnapshot(x: unknown): x is Snapshot {
+  return object(x) && x.v === 1 && num(x.since) && counts(x.counts) && Array.isArray(x.recent) && x.recent.every(id)
+    && Array.isArray(x.applied) && x.applied.every(id) && object(x.games) && Object.entries(x.games).every(([game, g]) =>
+      key(game) && object(g) && scores(g.practice) && scores(g.real) && typeof g.cooperative === 'boolean'
+      && object(g.peers) && Object.entries(g.peers).every(([i, p]) => id(i) && object(p) && typeof p.name === 'string' && scores(p)));
+}
+
+function add(counts: Record<string, number>, k: string, amount: number) {
+  counts[k] = Math.min(Number.MAX_SAFE_INTEGER, (counts[k] ?? 0) + amount);
+}
+
+/** 확정된 묶음 하나를 더한다. 최근 경기 번호만 남겨 결과 화면을 다시 열어도 같은 판을 또 세지 않는다. */
+export function reduceOfficeRecords(before: Snapshot, batch: Batch): Snapshot {
+  const out = { ...before, counts: { ...before.counts }, games: { ...before.games }, recent: [...before.recent] };
+  if (!out.since || batch.since < out.since) out.since = batch.since;
+  for (const [k, n] of Object.entries(batch.counts)) add(out.counts, k, n);
+  for (const m of batch.matches) {
+    if (out.recent.includes(m.id)) continue;
+    out.recent.push(m.id);
+    const prev = out.games[m.game];
+    const game: Game = {
+      practice: prev?.practice ?? tally(), real: prev?.real ?? tally(), cooperative: m.cooperative, peers: { ...prev?.peers },
+    };
+    out.games[m.game] = game;
+    const lane = m.practice ? 'practice' : 'real';
+    game[lane] = { ...game[lane], [m.outcome]: game[lane][m.outcome] + 1 };
+    if (m.practice) continue;
+    const seen = new Set<string>();
+    for (const p of m.peers) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      const old = game.peers[p.id] ?? tally();
+      game.peers[p.id] = { ...old, name: p.name, [p.outcome]: old[p.outcome] + 1 };
+    }
+  }
+  out.recent = out.recent.slice(-KEEP_MATCHES);
+  return out;
+}
+
+// 여러 창이 동시에 닫혀도 마지막 저장이 앞 창을 지우지 않도록, 잠금을 기다리기 전에 창마다 고유한 묶음을 잠시 남긴다.
+// 합계에 넣은 직후 창이 닫혀 원래 묶음이 남은 경우 applied로 건너뛴다. 손상되거나 모르는 버전의 합계는 덮어쓰지 않는다.
+function snapshot(raw: string | null) {
+  if (raw === null) return blank();
+  const sum: unknown = JSON.parse(raw);
+  if (!validSnapshot(sum)) throw new Error('이 버전에서 읽을 수 없는 사무실 기록입니다.');
+  return sum;
+}
+
+function load(storage: Storage, name: string, retry = true): Snapshot {
+  const raw = storage.getItem(name);
+  const sum = snapshot(raw);
+  const prefix = name + ':';
+  const pending: { token: string; batch: Batch }[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const k = storage.key(i);
+    if (!k?.startsWith(prefix) || !id(k.slice(prefix.length))) continue;
+    try {
+      const batch = JSON.parse(storage.getItem(k) ?? 'null');
+      if (batch && num(batch.since) && counts(batch.counts) && Array.isArray(batch.matches) && batch.matches.every(isMatch)) {
+        pending.push({ token: k.slice(prefix.length), batch });
+      }
+    } catch { /* 다른 묶음은 정상적으로 읽는다. */ }
+  }
+  // 읽는 도중 다른 창이 묶음을 합치고 지웠다면 새 합계로 다시 읽는다.
+  if (retry && raw !== storage.getItem(name)) return load(storage, name, false);
+  const done = new Set(sum.applied);
+  let value = sum;
+  for (const { token, batch } of pending.sort((a, b) => a.batch.since - b.batch.since)) {
+    if (!done.has(token)) value = reduceOfficeRecords(value, batch);
+    done.add(token);
+  }
+  value.applied = pending.map(p => p.token);
+  return value;
+}
+
+function compact(name: string) {
+  const run = () => {
+    try {
+      const store = window.localStorage;
+      const all = load(store, name);
+      if (!all.applied.length) return;
+      store.setItem(name, JSON.stringify(all));
+      for (const token of all.applied) store.removeItem(name + ':' + token);
+    } catch { /* 묶음은 그대로 남아서 다음에 합친다. */ }
+  };
+  if (window.navigator?.locks) void window.navigator.locks.request(name, run).catch(() => {});
+  else run();
+}
+
+type Queue = { batch: Batch; timer?: ReturnType<typeof setTimeout> };
+const queues = new Map<string, Queue>();
+const watches = new Map<string, { refs: number; close(): void }>();
+
+function flush(userId: string) {
+  const q = queues.get(userId);
+  if (!q) return;
+  clearTimeout(q.timer);
+  q.timer = undefined;
+  const name = keyOf(userId);
+  try {
+    snapshot(window.localStorage.getItem(name)); // 기존 합계가 손상됐을 때는 임시 묶음이 무한히 쌓이지 않게 한다.
+    window.localStorage.setItem(name + ':' + crypto.randomUUID(), JSON.stringify(q.batch));
+    queues.delete(userId);
+  } catch { return; } // 저장 실패 시 메모리에 보관하고 다음 변경이나 종료 때 다시 시도한다.
+  compact(name);
+}
+
+function queue(userId: string): Batch {
+  let q = queues.get(userId);
+  if (!q) {
+    q = { batch: { ...empty(), since: Date.now() } };
+    queues.set(userId, q);
+  }
+  if (q.timer === undefined) q.timer = setTimeout(() => flush(userId), SAVE_MS);
+  return q.batch;
+}
+
+export function addOfficeCount(userId: string, k: string, amount: number): void {
+  if (!id(userId) || !validAmount(k, amount) || amount <= 0 || typeof window === 'undefined') return;
+  add(queue(userId).counts, k, amount);
+}
+
+export function readOfficeRecords(userId: string): OfficeRecords {
+  let saved = blank();
+  if (id(userId) && typeof window !== 'undefined') {
+    try { saved = load(window.localStorage, keyOf(userId)); } catch { /* 임시 기록만 표시 */ }
+  }
+  const q = queues.get(userId);
+  const { since, counts, games } = q ? reduceOfficeRecords(saved, q.batch) : saved;
+  return { since, counts, games };
+}
+
+export function watchOfficeRecords(userId: string): () => void {
+  if (!id(userId) || typeof window === 'undefined') return () => {};
+  if (!watches.has(userId)) {
+    const activity = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d?.userId === userId) addOfficeCount(userId, d.key, d.amount);
+    };
+    const match = (e: Event) => {
+      const d = (e as CustomEvent<{ userId: string; match: unknown }>).detail;
+      if (d?.userId !== userId || !isMatch(d.match)) return;
+      const { id, game, practice, cooperative, outcome, peers } = d.match;
+      const batch = queue(userId);
+      if (batch.matches.some(m => m.id === id)) return;
+      batch.matches.push({ id, game, practice, cooperative, outcome,
+        peers: practice ? [] : peers.map(({ id, name, outcome }) => ({ id, name, outcome })) });
+    };
+    const save = () => flush(userId);
+    const hidden = () => { if (document.hidden) save(); };
+    window.addEventListener('baeside:activity', activity);
+    window.addEventListener('baeside:match', match);
+    window.addEventListener('pagehide', save);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', hidden);
+    compact(keyOf(userId));
+    watches.set(userId, { refs: 0, close() {
+      window.removeEventListener('baeside:activity', activity);
+      window.removeEventListener('baeside:match', match);
+      window.removeEventListener('pagehide', save);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', hidden);
+      save();
+    } });
+  }
+  const watch = watches.get(userId)!;
+  watch.refs++;
+  let closed = false;
+  return () => {
+    if (closed) return;
+    closed = true;
+    if (--watch.refs === 0) {
+      watch.close();
+      watches.delete(userId);
+    }
+  };
+}

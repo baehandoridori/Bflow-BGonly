@@ -290,10 +290,11 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
   // each frame: towards the picked view (at once when a dial is dragged or motion is reduced), and the camera, the fit and the wall hiding all use it
   assert.match(stage, /const turned = this\.snapAngle \? \{ \.\.\.this\.angleGoal, settled: true \} : easeOfficeViewAngle\(this\.angle, this\.angleGoal, dt, this\.reduce\);/);
   // (the last value of each is the way the view is turned — tests/officeTurn.test.ts; not turned, they are the same numbers as before)
-  assert.match(stage, /officeCameraFocus\(bounds, this\.walker, halfHeight, aspect, turned\.tilt, turned\.fov, officeTurn\(quarter\)\)/);
+  assert.match(stage, /const focusAt = this\.chairs\.pose\(this\.myId\) \?\? this\.walker;/);
+  assert.match(stage, /officeCameraFocus\(bounds, focusAt, halfHeight, aspect, turned\.tilt, turned\.fov, officeTurn\(quarter\)\)/);
   assert.match(stage, /officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov, this\.yaw\)/);
   assert.match(stage, /officeViewFits\(this\.cameraBounds\(\), this\.viewHalfHeight\(view\), view\.lowW \/ view\.lowH, this\.angleGoal\.tilt, this\.angleGoal\.fov, this\.turn\)/);
-  assert.match(stage, /this\.scene\.stepWalls\(this\.walker, dt, this\.reduce, pose\.position\)/);
+  assert.match(stage, /this\.scene\.stepWalls\(focusAt, dt, this\.reduce, pose\.position\)/);
   // while the view is on its way the focus goes with it (no second, slower glide on top of the first)
   assert.match(stage, /const eased = this\.snapCamera \|\| \(turning && this\.focusSettled\) \? \{ \.\.\.target, settled: true \}/);
   // it keeps drawing only until the view has arrived

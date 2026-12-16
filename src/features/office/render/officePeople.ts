@@ -350,12 +350,14 @@ export class OfficePeople {
     link.remote.lag = { x: 0, z: 0, left: 0 };
   }
 
+  inGame(id: string) { return this.boardPlayers.has(id) || this.playing.has(id) || this.freezePlayers.has(id); }
+
   /** 다른 화면에서 일하는 동료와 실제로 의자에 앉은 동료 모두. 보드게임 자리와 장난을 끈 동료는 제외한다. */
   chairRiders(): Map<string, string> {
     const riders = new Map<string, string>();
     const here = this.here();
     for (const [id, one] of this.stood) {
-      if (!one.seat || this.boardPlayers.has(id) || this.playing.has(id) || this.freezePlayers.has(id)) continue;
+      if (!one.seat || this.inGame(id)) continue;
       const link = here.get(id);
       if (link ? link.plays && link.remote.seat === one.seat : one.as === 'seat' && this.online.has(id)) {
         riders.set(id, one.seat);
@@ -565,6 +567,7 @@ export class OfficePeople {
       if (!one.name) {
         const el = document.createElement('div');
         el.className = 'office-person-name';
+        if (id === me) el.setAttribute('data-record-self', '');
         el.style.visibility = cover ? 'hidden' : '';
         this.texts().names.appendChild(el);
         one.name = { el, text: '', mark: '', w: 0, h: 0, at: 'none' };
