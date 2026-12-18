@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, useSyncExternalStore, lazy, Suspense } from 'react';
 import { X, Droplets, Eye, Pin, PinOff, Minus, BarChart3 } from 'lucide-react';
 import { useAppStore } from '@/stores/useAppStore';
 import { useDataStore } from '@/stores/useDataStore';
@@ -60,6 +60,10 @@ import type {
 import { getPreset, getLightColors, applyTheme, type ThemeColors } from '@/themes';
 import { DEFAULT_GAS_IMAGE_URL } from '@/config';
 import { loadScheduleView } from '@/views/viewLoaders';
+import { useOfficeAccess } from '@/features/office/useOfficeAccess';
+import { getOfficeGrant, subscribeOfficeGrant } from '@/features/office/officeGrant';
+import { canAccessOffice } from '@/features/playground/featureFlag';
+import { useDashboardLayoutsFresh } from '@/services/dashboardLayoutReload';
 
 // 모듈 레벨 쿨다운: dataNotifyChange 호출 시 자체 변경 감지
 let _reloadCooldown = false;
@@ -305,7 +309,66 @@ function SchedulePopupBody() {
   );
 }
 
-const WIDGET_REGISTRY: Record<string, { label: string; component: React.ReactNode }> = {
+// 사무실도 본 창과 같은 묶음을 받는다(OfficeScreen 이 아니라 사무실 그 자체 — 이 창은 늘 사무실을 그린다).
+const OfficeView = lazy(() => import('@/features/office/OfficeView'));
+/** 사무실 새 창은 늘 사무실을 보여 준다 — 출입이 닫히면 이 창에서 알린다(useOfficeAccess.ts). */
+const officeAlwaysShown = () => true;
+/** 출입의 답을 기다리는 동안 '여는 중', 이만큼 지나도 답이 없거나 닫혀 있으면 '볼 수 없어요'. */
+const OFFICE_POPUP_WAIT_MS = 4000;
+
+/**
+ * 사무실 새 창 본문(v1.169.0) — 본 창의 사무실과 같은 화면을 그린다. 사무실은 한 번에 한 창에서만 돈다(electron/officeWindow.ts):
+ * 이 창이 열려 있는 동안 본 창의 사무실 자리에는 안내가 뜨고(features/office/OfficeScreen.tsx), 이 창이 닫히면 본 창이 다시 연다.
+ *
+ * - 출입은 이 창도 서버에 묻는다(창마다 자기 기억을 쥔다). 문의 규칙은 본 창과 같은 canAccessOffice 하나다.
+ * - 사무실 안의 '내 자리 화면'은 대시보드를 그대로 띄우므로, 이 창 안에서는 새 창 모양이 아닌 본 창의 위젯으로 그린다
+ *   (IsPopupContext 거짓). 위젯 배치는 열 때마다 파일에서 다시 읽는다 — 이 창이 처음 배치로 본 창의 배치를 덮어쓰지 않게.
+ */
+function OfficePopupBody() {
+  const currentUser = useAuthStore((s) => s.currentUser);
+  useOfficeAccess(currentUser, officeAlwaysShown);
+  useSyncExternalStore(subscribeOfficeGrant, getOfficeGrant);
+  const layoutsReady = useDashboardLayoutsFresh();
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), OFFICE_POPUP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!currentUser) {
+    return (
+      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-text-secondary">
+        로그인한 뒤에 사무실을 볼 수 있어요.
+      </div>
+    );
+  }
+  if (!canAccessOffice(currentUser) || !layoutsReady) {
+    return (
+      <div className="flex h-full items-center justify-center p-6 text-center text-sm text-text-secondary" role="status">
+        {waited && layoutsReady ? '지금은 사무실을 볼 수 없어요.' : '사무실을 여는 중…'}
+      </div>
+    );
+  }
+  return (
+    <IsPopupContext.Provider value={false}>
+      <WidgetIdContext.Provider value={null}>
+        <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-text-secondary/50">불러오는 중...</div>}>
+          <OfficeView />
+        </Suspense>
+      </WidgetIdContext.Provider>
+    </IsPopupContext.Provider>
+  );
+}
+
+interface WidgetPopupEntry {
+  label: string;
+  component: React.ReactNode;
+  /** 독에 접힌 창에 마우스를 올렸을 때 본문을 미리 그리는가(기본 그린다). 사무실은 그리지 않는다 — 두 번째 사무실이 생긴다. */
+  dockPreview?: boolean;
+  /** 오른쪽 아래의 투명도 · 유리 막대를 두는가(기본 둔다). 사무실은 그 자리에 바로 여는 단추가 있어 두지 않는다. */
+  glassControls?: boolean;
+}
+
+const WIDGET_REGISTRY: Record<string, WidgetPopupEntry> = {
   'overall-progress': { label: '전체 진행률', component: <OverallProgressWidget /> },
   'stage-bars': { label: '단계별 진행률', component: <StageBarsWidget /> },
   'assignee-cards': { label: '담당자별 현황', component: <AssigneeCardsWidget /> },
@@ -327,6 +390,8 @@ const WIDGET_REGISTRY: Record<string, { label: string; component: React.ReactNod
   'ep-full-act-progress': { label: 'EP 전체 ACT 진행률', component: <EpFullDeptProgressWidget dept="acting" /> },
   'character-board': { label: '캐릭터 현황판', component: <CharacterBoardPopupBody /> },
   'schedule': { label: '캘린더', component: <SchedulePopupBody /> },
+  // 키는 src/shared/officeWindow.ts 의 OFFICE_WINDOW_ID 와 같다(메인이 이 id 로 창을 연다).
+  'office': { label: '사무실', component: <OfficePopupBody />, dockPreview: false, glassControls: false },
 };
 
 /**
@@ -891,7 +956,7 @@ export function WidgetPopup({ widgetId, extraParams }: { widgetId: string; extra
   }, []);
 
   // 정확 매칭 → 접두사 매칭 (memo-{timestamp}, calendar-{timestamp} 등 다중 인스턴스 지원)
-  const widgetMeta = WIDGET_REGISTRY[widgetId]
+  const widgetMeta: WidgetPopupEntry | undefined = WIDGET_REGISTRY[widgetId]
     ?? (widgetId.startsWith('memo-') ? WIDGET_REGISTRY['memo']
     : widgetId.startsWith('calendar-') ? WIDGET_REGISTRY['calendar']
     : widgetId.startsWith('my-tasks-') ? WIDGET_REGISTRY['my-tasks']
@@ -1047,7 +1112,7 @@ export function WidgetPopup({ widgetId, extraParams }: { widgetId: string; extra
           <IsPopupContext.Provider value={true}>
           <WidgetIdContext.Provider value={widgetId}>
             <div className="h-full overflow-auto">
-              {ready ? widgetMeta.component : null}
+              {ready && widgetMeta.dockPreview !== false ? widgetMeta.component : null}
             </div>
           </WidgetIdContext.Provider>
           </IsPopupContext.Provider>
@@ -1080,7 +1145,7 @@ export function WidgetPopup({ widgetId, extraParams }: { widgetId: string; extra
         } : {}),
       }}
       onMouseEnter={handleMouseEnter}
-      onMouseMove={handleMouseMove}
+      onMouseMove={widgetMeta.glassControls === false ? undefined : handleMouseMove}
       onMouseLeave={handleMouseLeave}
     >
       {/* 전역 그라데이션 배경 (App.tsx와 동일한 intensity="normal"로 일관성 유지) */}
@@ -1179,8 +1244,8 @@ export function WidgetPopup({ widgetId, extraParams }: { widgetId: string; extra
         </div>
       </div>
 
-      {/* ── 우하단 슬라이더 (오퍼시티/글래스) — 항상 렌더링, opacity로 전환 ── */}
-      <div
+      {/* ── 우하단 슬라이더 (오퍼시티/글래스) — 항상 렌더링, opacity로 전환(사무실 창에는 두지 않는다) ── */}
+      {widgetMeta.glassControls !== false && <div
         className="absolute bottom-0 right-0 z-30 flex items-center gap-2 px-2.5"
         style={{
           WebkitAppRegion: 'no-drag',
@@ -1215,7 +1280,7 @@ export function WidgetPopup({ widgetId, extraParams }: { widgetId: string; extra
             onChange={(e) => setGlassIntensity(Number(e.target.value) / 100)}
             className="w-11 h-1 cursor-pointer" />
         </div>
-      </div>
+      </div>}
 
       {/* ── 위젯 콘텐츠 ── */}
       <div className="flex-1 overflow-hidden relative z-10">

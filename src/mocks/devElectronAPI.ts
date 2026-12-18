@@ -1283,6 +1283,31 @@ function writeMockPopupBounds(storage: MockPopupBoundsStorage, widgetId: string,
   storage.setItem(MOCK_POPUP_BOUNDS_KEY_PREFIX + widgetId, JSON.stringify(bounds));
 }
 
+/**
+ * 미리보기의 사무실 새 창(v1.169.0) — 본 창이 연 창 하나를 쥐고, 닫히면 알린다. Electron 에서는 main 이 'office-window:changed' 로
+ * 알린다(electron/officeWindow.ts). 브라우저는 창이 닫히는 것을 알려 주지 않아 0.5초마다 본다.
+ */
+let mockOfficeWindow: Window | null = null;
+const mockOfficeWindowListeners = new Set<(open: boolean) => void>();
+function tellMockOfficeWindow(open: boolean): void {
+  for (const listener of [...mockOfficeWindowListeners]) listener(open);
+}
+function mockOfficeWindowAlive(): Window | null {
+  return mockOfficeWindow && !mockOfficeWindow.closed ? mockOfficeWindow : null;
+}
+function watchMockOfficeWindow(win: Window): void {
+  if (mockOfficeWindow === win) return;
+  mockOfficeWindow = win;
+  tellMockOfficeWindow(true);
+  const timer = setInterval(() => {
+    if (mockOfficeWindow === win && !win.closed) return;
+    clearInterval(timer);
+    if (mockOfficeWindow !== win) return;
+    mockOfficeWindow = null;
+    tellMockOfficeWindow(false);
+  }, 500);
+}
+
 /** 미리보기의 '새 창 → 본 창 화면 이동' 신호 채널 (widgetNavigateView / onWidgetNavigateView) */
 const MOCK_WIDGET_VIEW_MESSAGE_KIND = 'bflow-dev-widget-navigate-view';
 let mockWidgetViewChannel: BroadcastChannel | null | undefined;
@@ -4260,6 +4285,12 @@ export function installDevElectronAPI(): void {
       }
       // 전에 열었던 창이면 그때의 위치·크기로, 처음이면 기본 크기로 연다(Electron main 의 savedPos ?? WIDGET_POPUP_DEFAULTS).
       // 화면형 새 창의 기본 크기는 main 과 같다.
+      // 사무실 새 창은 하나 — 이미 열려 있으면 다시 불러오지 않고 앞으로만(Electron main 과 같다).
+      const officeAlready = widgetId === 'office' ? mockOfficeWindowAlive() : null;
+      if (officeAlready) {
+        officeAlready.focus();
+        return { ok: true };
+      }
       let saved: MockPopupBounds | null = null;
       try {
         saved = readMockPopupBounds(window.localStorage, widgetId);
@@ -4269,11 +4300,25 @@ export function installDevElectronAPI(): void {
       const size = saved ? `width=${saved.width},height=${saved.height},left=${saved.left},top=${saved.top}`
         : widgetId === 'character-board' ? 'width=1160,height=780'
         : widgetId === 'schedule' ? 'width=1280,height=820'
+        : widgetId === 'office' ? 'width=1280,height=800'
         : 'width=480,height=600';
       const url = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
       const opened = window.open(url, `bflow-widget-${widgetId}`, `popup,${size}`);
       console.info('[preview] widgetOpenPopup', widgetId, title, opened ? 'opened' : 'blocked');
+      if (opened && widgetId === 'office') watchMockOfficeWindow(opened);
       return { ok: Boolean(opened) };
+    },
+    // 새 창 닫기 — 본 창이 사무실 새 창을 닫거나('여기서 보기'), 새 창이 자기를 닫는다.
+    widgetClosePopup: async (widgetId) => {
+      const office = widgetId === 'office' ? mockOfficeWindowAlive() : null;
+      if (office) { office.close(); return; }
+      const own = /^#widget-popup\/([^?]+)/.exec(window.location?.hash ?? '')?.[1];
+      if (own && decodeURIComponent(own) === widgetId) window.close();
+    },
+    officeWindowOpen: async () => mockOfficeWindowAlive() !== null,
+    onOfficeWindowChanged: (callback) => {
+      mockOfficeWindowListeners.add(callback);
+      return () => { mockOfficeWindowListeners.delete(callback); };
     },
     readPersonalTodoLabels: async () => {
       const store = getPreviewTodoStore();

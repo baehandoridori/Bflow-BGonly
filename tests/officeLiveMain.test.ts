@@ -870,8 +870,10 @@ test('배선: 본 채널의 상태와 프레즌스, 출입의 바뀜, 창과 앱
   assert.match(main, /onRoomChange: \(now\) => officeLive\?\.room\(now\),/);
   assert.match(main, /access: \(\) => officeServer\?\.access\(\) \?\? null,\n {2}refresh: async \(\) => officeServer\?\.refresh\(\) \?\? false,/);
   assert.match(main, /dev: !app\.isPackaged,/);
-  assert.match(main, /sender === mainWindow\.webContents && senderFrame === sender\.mainFrame/);
-  assert.match(main, /bindDeepLinkWindow\(mainWindow\);\n {2}const officeWindow = mainWindow;\n {2}leaveOfficeWithWindow\(officeWindow, \(\) => mainWindow === officeWindow, \(\) => officeLive\?\.gone\(\)\);/);
+  // 사무실 화면의 맨 위 프레임만 — 사무실 새 창(v1.169.0)이 열려 있으면 그 창, 아니면 본 창(electron/officeWindow.ts)
+  assert.match(main, /fromScreen: \(event\) => officeWindows\.isScreen\(event\),/);
+  assert.match(read('electron/officeWindow.ts'), /sender === win\.webContents && senderFrame === sender\.mainFrame/);
+  assert.match(main, /bindDeepLinkWindow\(mainWindow\);\n {2}const officeWindow = mainWindow;\n(?: {2}\/\/[^\n]*\n)? {2}leaveOfficeWithWindow\(officeWindow, \(\) => mainWindow === officeWindow && officeWindows\.mainIsScreen\(officeWindow\), \(\) => officeLive\?\.gone\(\)\);/);
   assert.match(main, /onPresenceSync: \(state\) => \{[\s\S]{0,200}officeLive\?\.mainPresence\(state\);\n {4}\},/);
   assert.match(main, /onStatusChange: \(status, metadata\) => \{[\s\S]{0,900}officeLive\?\.mainStatus\(status\);/);
   assert.match(main, /officeLive\?\.dispose\(\);\n {2}teardownRealtime\(\);/, '본 채널을 내리기 전에');

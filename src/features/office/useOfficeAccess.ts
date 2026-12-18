@@ -1,5 +1,6 @@
 /**
- * 로그인한 계정이 사무실에 들어올 수 있는지를 알아 officeGrant.ts 에 넣는다. 본 창에서 하나만 돈다(App.tsx) — 새 창과 위젯 창은 묻지 않는다.
+ * 로그인한 계정이 사무실에 들어올 수 있는지를 알아 officeGrant.ts 에 넣는다. 본 창에서 하나(App.tsx), 사무실 새 창(v1.169.0)에서 하나가 돈다
+ * — 창마다 자기 기억을 쥔다. 다른 위젯 창은 묻지 않는다.
  *
  *  - 계정이 정해지면 **먼저 비우고** 메인에 한 번 묻는다. 그 뒤로는 메인이 '바뀌었다'고 알려 줄 때만 고친다. 되풀이해 묻는 타이머는 없다.
  *  - 물음이 실패하면(연결 안 됨 · 다시 로그인해야 함 · 서버에 아직 없음 · 어긋난 답) 허락하지 않는다. 화면은 사무실이 없는 지금과 똑같고,
@@ -15,6 +16,7 @@ import type { OfficeAccess } from '@/shared/officeTogether';
 import { canAccessOffice } from '@/features/playground/featureFlag';
 import type { PlaygroundIdentity } from '@/features/playground/featureFlag';
 import { setOfficeGrant } from './officeGrant';
+import { officeWindowShown } from './officeWindowState';
 
 export const OFFICE_CLOSED_NOTE = '지금은 사무실을 볼 수 없어요. 꾸민 책상은 그대로 남아 있어요.';
 /**
@@ -23,10 +25,19 @@ export const OFFICE_CLOSED_NOTE = '지금은 사무실을 볼 수 없어요. 꾸
  */
 const CLOSED_NOTE_MS = 300;
 
-export function useOfficeAccess(currentUser: PlaygroundIdentity): void {
+/** 본 창: 사무실 화면을 보고 있는가(사무실 새 창이 열려 있으면 본 창은 안내만 띄우므로 보고 있지 않다 — 알림은 그 창이 한다). */
+const watchingInMain = () => useAppStore.getState().currentView === 'office' && !officeWindowShown();
+
+/**
+ * watching: 이 창이 지금 사무실을 보여 주고 있는가 — 닫혔다는 알림을 띄울지 정한다. 본 창은 기본값을 쓰고, 사무실 새 창(v1.169.0)은
+ * 늘 사무실을 보여 주므로 늘 참을 넘긴다.
+ */
+export function useOfficeAccess(currentUser: PlaygroundIdentity, watching: () => boolean = watchingInMain): void {
   const userId = typeof currentUser?.id === 'string' ? currentUser.id : '';
   const user = useRef(currentUser);
   user.current = currentUser;
+  const watchingRef = useRef(watching);
+  watchingRef.current = watching;
   useEffect(() => {
     setOfficeGrant(null);
     const bridge = window.electronAPI;
@@ -36,9 +47,9 @@ export function useOfficeAccess(currentUser: PlaygroundIdentity): void {
     const take = (access: OfficeAccess) => {
       if (!alive) return;
       // 화면은 답을 넣는 순간 대시보드로 바뀐다 — 사무실을 보고 있었는지는 그 전에 본다.
-      const watching = canAccessOffice(user.current) && useAppStore.getState().currentView === 'office';
+      const shown = canAccessOffice(user.current) && watchingRef.current();
       setOfficeGrant({ userId, access });
-      if (!watching) return;
+      if (!shown) return;
       clearTimeout(timer);
       timer = setTimeout(() => { if (!canAccessOffice(user.current)) toast(OFFICE_CLOSED_NOTE); }, CLOSED_NOTE_MS);
     };

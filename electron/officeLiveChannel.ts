@@ -323,7 +323,7 @@ export interface OfficeLiveIpcDependencies {
   };
   live: Pick<OfficeLiveChannel, 'watch' | 'move' | 'deed' | 'meter'>;
   getSessionOriginOrThrow(): Mark;
-  /** 본 창의 화면이 부른 것인가(새 창 · 안에 낀 화면은 아니다). */
+  /** 사무실 화면의 맨 위 프레임이 부른 것인가 — 사무실 새 창이 열려 있으면 그 창, 아니면 본 창(v1.169.0, electron/officeWindow.ts). 안에 낀 화면 · 다른 창은 아니다. */
   fromScreen(event: unknown): boolean;
 }
 

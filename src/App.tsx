@@ -5,6 +5,8 @@ import { useAppStore } from '@/stores/useAppStore';
 import { canAccessPlayground, resolveAllowedView } from '@/features/playground/featureFlag';
 import { officeTrialUserIds, subscribeOfficeGrant } from '@/features/office/officeGrant';
 import { useOfficeAccess } from '@/features/office/useOfficeAccess';
+import { useOfficeWindowOpen } from '@/features/office/officeWindowState';
+import { useDashboardLayoutsFollow } from '@/services/dashboardLayoutReload';
 import { PlaygroundEntryOverlay } from '@/features/playground/transition/PlaygroundEntryOverlay';
 import { useDataStore } from '@/stores/useDataStore';
 import { useAuthStore } from '@/stores/useAuthStore';
@@ -3097,6 +3099,9 @@ export default function App() {
   useEffect(() => {
     if (safeCurrentView !== currentView) setView(safeCurrentView);
   }, [currentView, safeCurrentView, setView]);
+  // 사무실 새 창(v1.169.0)이 열려 있으면 그 창의 '내 자리 화면'도 대시보드를 그린다 — 이 창을 다시 볼 때 위젯 배치를 파일에서 다시 읽는다.
+  const officeWindowOpen = useOfficeWindowOpen() === true;
+  useDashboardLayoutsFollow(officeWindowOpen);
 
   // 뷰 렌더링
   const renderView = () => {

@@ -43,6 +43,8 @@ import { useCalendarStore } from '@/stores/useCalendarStore';
 import type { WhiteboardData } from '@/types/whiteboard';
 import { readBackgroundActivityState, subscribeBackgroundActivity } from '@/utils/backgroundActivity';
 import { createUuid } from '@/utils/createUuid';
+import { canPopOutToWindow } from '@/utils/popupWindow';
+import { requestMainWindowView } from '@/utils/widgetViewNavigation';
 import type { OfficeArtStore } from './domain/officeArtStore';
 import { OFFICE_VIEW_DEFAULT } from './domain/officeCamera';
 import type { OfficeViewAngle } from './domain/officeCamera';
@@ -59,6 +61,7 @@ import { OfficeNoticeBoard } from './domain/officeNoticeBoard';
 import type { OfficeNoticeState } from './domain/officeNoticeBoard';
 import { getOfficeGrant, setOfficeGrant, subscribeOfficeGrant } from './officeGrant';
 import { officeMembersFrom, openOffice, reaskOffice } from './officeOpening';
+import { openOfficeWindow } from './officeWindowState';
 import type { OfficeOpened } from './officeOpening';
 import { OFFICE_PANEL_SIZE_DEFAULT } from './domain/officePanelSize';
 import type { OfficePanelSize } from './domain/officePanelSize';
@@ -106,7 +109,7 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, Gamepad2, Trophy } from 'lucide-react';
+import { Camera, ExternalLink, Gamepad2, Trophy } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { BaeStatus } from './ui/BaeStatus';
@@ -724,6 +727,8 @@ export default function OfficeView() {
    * **누름에서만 부른다**: effect 나 화면이 사라질 때는 부르지 않는다(계정이 바뀐 뒤 다른 계정의 파일에 쓰지 않게 — AGENTS.md '사무실 경계').
    */
   const keepMyDesk = useCallback(() => { desk?.commit(); }, [desk]);
+  // 이 창이 본 창이고 새 창을 열 수 있을 때만 '새 창으로' 단추를 둔다(창의 성질이라 바뀌지 않는다).
+  const popOut = useMemo(() => canPopOutToWindow(), []);
   /** '채팅' 패널을 열고 닫는다(누름에서만 부른다). 옆 패널의 규칙은 여기 것이다: 한 번에 하나, 닫으면 연 방법에 맞는 곳으로 포커스. */
   const setChatWanted = useCallback((next: boolean, byKeyboard: boolean) => {
     keepMyDesk();
@@ -886,7 +891,11 @@ export default function OfficeView() {
     const { deco } = store.getState();
     return !!officeMyDeskOf(deco.layout.props, deco.mySeat, store.getGrid());
   });
-  const openCalendar = useCallback(() => { setOpen(null); useAppStore.getState().setView('schedule'); }, []);
+  // 새 창에서 보는 사무실이면 본 창을 앞으로 가져와 캘린더를 연다(v1.169.0 — 사무실은 그 창에 그대로 있다).
+  const openCalendar = useCallback(() => {
+    setOpen(null);
+    if (!requestMainWindowView({ view: 'schedule' })) useAppStore.getState().setView('schedule');
+  }, []);
   // '같이 있기' 패널에 적을 것: 이 PC 의 사무실에 있는 것의 수와, 자리가 있는 사람. 패널이 열려 있을 때만 센다.
   const layoutShown = useSyncExternalStore(togetherOpen && store ? store.subscribe : noStore, () => (togetherOpen && store ? store.getState().deco.layout : null));
   const seated = useMemo(() => new Set((layoutShown?.props ?? []).flatMap((prop) => (prop.seat?.owner ? [prop.seat.owner] : []))), [layoutShown]);
@@ -968,6 +977,10 @@ export default function OfficeView() {
           )}
           {/* 손님: 직접 그린 그림만 그려 놓는다(같이 있기가 켜져 있고 서버에 그 자리가 있을 때). */}
           {store && problem === 'none' && guestDeco.button}
+          {/* 새 창으로(v1.169.0): 본 창에서만. 사무실은 한 번에 한 창에서만 돌므로 새 창이 열리면 이 자리에는 안내가 뜬다. */}
+          {popOut && art && store && problem === 'none' && !editing && (
+            <button type="button" className="office-char-toggle bae-menu" title="사무실을 새 창으로 열기" aria-label="사무실을 새 창으로 열기" onClick={() => { keepMyDesk(); openOfficeWindow(); }}><ExternalLink size={16}/></button>
+          )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}
         {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}

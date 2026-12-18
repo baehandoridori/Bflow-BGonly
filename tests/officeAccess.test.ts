@@ -159,8 +159,13 @@ test('문의 글자: 시험 계정은 코드에 적힌 목록이 아니라 답�
   // 화면: 묻는 줄 · 지켜보는 줄 · 문을 거치는 줄이 이 순서로 잇달아 있다(모두 일찍 돌아가는 return 들보다 앞이다)
   assert.match(app, /useOfficeAccess\(currentUser\);\r?\n\s*useSyncExternalStore\(subscribeOfficeGrant, officeTrialUserIds\);\r?\n\s*const safeCurrentView = resolveAllowedView\(currentView, currentUser\);/);
   assert.equal((app.match(/useOfficeAccess\(/g) ?? []).length, 1);
-  // 새 창과 위젯 창에서는 묻지 않는다
-  assert.doesNotMatch(src('views/WidgetPopup.tsx') + src('main.tsx'), /useOfficeAccess|officeAccessGet/);
+  // 위젯 창에서는 묻지 않는다 — 사무실 새 창(v1.169.0)만 자기 본문에서 한 번 묻는다(창마다 자기 기억을 쥔다)
+  const popup = src('views/WidgetPopup.tsx');
+  assert.doesNotMatch(src('main.tsx'), /useOfficeAccess|officeAccessGet/);
+  assert.doesNotMatch(popup, /officeAccessGet/);
+  assert.deepEqual(popup.match(/useOfficeAccess\(/g), ['useOfficeAccess(']);
+  const officeBody = popup.slice(popup.indexOf('function OfficePopupBody()'), popup.indexOf('interface WidgetPopupEntry'));
+  assert.match(officeBody, /useOfficeAccess\(currentUser, officeAlwaysShown\);/);
 });
 
 // 훅은 React 를 작은 흉내로 바꿔 돌린다: 다시 그리기(render)마다 효과의 까닭(deps)이 바뀌었을 때만 치우고 다시 건다.

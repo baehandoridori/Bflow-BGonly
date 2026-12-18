@@ -21,7 +21,8 @@ export const loadRetakeHubView = () => import('@/views/RetakeHubView');
 export const loadCharacterBoardView = () => import('@/views/CharacterBoardView');
 export const loadBackgroundLibraryView = () => import('@/features/backgrounds/BackgroundLibraryView');
 export const loadBaeGyeongView = () => import('@/features/bae-gyeong/BaeGyeongView');
-export const loadOfficeView = () => import('@/features/office/OfficeView');
+// 본 창의 사무실 자리 — 사무실 새 창이 열려 있으면 안내를, 아니면 사무실을 그린다(v1.169.0).
+export const loadOfficeView = () => import('@/features/office/OfficeScreen');
 export const loadSettingsView = () => import('@/views/SettingsView');
 
 const VIEW_LOADERS: Partial<Record<ViewMode, () => Promise<unknown>>> = {

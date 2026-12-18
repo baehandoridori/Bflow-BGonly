@@ -90,6 +90,7 @@ test('requestMainWindowView — 새 창에서는 본 창에 부탁하고 true, �
 test('parseWidgetViewNavigation — 아는 화면·맞는 타입만 통과시킨다', () => {
   assert.deepEqual(parseWidgetViewNavigation({ view: 'vacation' }), { view: 'vacation' });
   assert.deepEqual(parseWidgetViewNavigation({ view: 'settings', extra: 'x' }), { view: 'settings' }, '모르는 값은 버린다');
+  assert.deepEqual(parseWidgetViewNavigation({ view: 'schedule' }), { view: 'schedule' }, '사무실 새 창의 캘린더 열기(v1.169.0)');
   assert.deepEqual(parseWidgetViewNavigation({ view: 'dashboard' }), { view: 'dashboard' });
   assert.deepEqual(parseWidgetViewNavigation({ view: 'dashboard', todoId: 'todo-1' }), { view: 'dashboard', todoId: 'todo-1' });
   assert.deepEqual(parseWidgetViewNavigation({ view: 'dashboard', todoId: '' }), { view: 'dashboard' });
@@ -109,7 +110,7 @@ test('parseWidgetViewNavigation — 아는 화면·맞는 타입만 통과시킨
   assert.deepEqual(parseWidgetViewNavigation({ view: 'scenes', episodeNumber: Number.NaN }), { view: 'scenes' });
   assert.deepEqual(parseWidgetViewNavigation({ view: 'scenes', department: 'all' }), { view: 'scenes', department: 'all' });
 
-  for (const bad of [null, undefined, 'vacation', 7, [], [{ view: 'vacation' }], {}, { view: 'playground' }, { view: 'schedule' }, { view: 'character-board' }, { view: 'toString' }, { view: '__proto__' }, { view: null }]) {
+  for (const bad of [null, undefined, 'vacation', 7, [], [{ view: 'vacation' }], {}, { view: 'playground' }, { view: 'office' }, { view: 'character-board' }, { view: 'toString' }, { view: '__proto__' }, { view: null }]) {
     assert.equal(parseWidgetViewNavigation(bad), null, JSON.stringify(bad));
   }
 });
@@ -220,7 +221,8 @@ test('여는 곳 ①: 사이드바 캘린더·캐릭터 항목의 새 창 버튼
   const popouts = sidebar.slice(sidebar.indexOf('const NAV_POPOUTS'), sidebar.indexOf('function LiquidGlassLogo'));
   assert.match(popouts, /schedule: \{ title: '캘린더', hint: '캘린더를 새 창으로 열어요', ariaLabel: '캘린더를 새 창으로 열기' \},/);
   assert.match(popouts, /'character-board': \{ title: '캐릭터 현황판', hint: '캐릭터 현황판을 새 창으로 열어요', ariaLabel: '캐릭터 현황판을 새 창으로 열기' \},/);
-  assert.equal((popouts.match(/title: '/g) ?? []).length, 2, '새 창으로 열 수 있는 화면은 둘');
+  assert.match(popouts, /office: \{ title: '사무실', hint: '사무실을 새 창으로 열어요', ariaLabel: '사무실을 새 창으로 열기' \},/);
+  assert.equal((popouts.match(/title: '/g) ?? []).length, 3, '새 창으로 열 수 있는 화면은 셋(v1.169.0 에 사무실)');
   // 화면 id 를 그대로 새 창 id 로 쓴다 — 등록(WIDGET_REGISTRY)·기본 크기(WIDGET_POPUP_DEFAULTS)와 같은 값이어야 한다
   assert.match(sidebar, /widgetOpenPopup\?\.\(item\.id, popout\.title\)/);
   assert.match(sidebar, /\{ id: 'schedule', label: '캘린더', icon: <CalendarDays size=\{20\} \/> \},/);

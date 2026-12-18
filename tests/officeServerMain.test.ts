@@ -1031,7 +1031,8 @@ test('실시간: office-access-changed 신호와, 끊겼다 다시 붙은 첫 �
 test('배선: main 은 토큰 해석기와 채널과 신호를 잇고, 계정이 바뀌면 기억을 버린다', () => {
   const main = read('electron/main.ts');
   assert.match(main, /setOfficeServerSessionTokenResolver\(\{ tokenFor: \(actorId\) => sessionManager\.getSessionTokenFor\(actorId\) \}\);\nofficeServer = registerOfficeServerIpc\(\{\n {2}getSessionOriginOrThrow,\n {2}packaged: app\.isPackaged,\n/);
-  assert.match(main, /send: \(access\) => \{ if \(mainWindow && !mainWindow\.isDestroyed\(\)\) mainWindow\.webContents\.send\('office-access:changed', access\); \},/);
+  // 본 창(메뉴 · 화면의 문)과, 열려 있으면 사무실 새 창(v1.169.0)이 함께 받는다 — 같은 창이면 한 번
+  assert.match(main, /send: \(access\) => \{\n\s*for \(const win of new Set\(\[mainWindow, officeWindows\.screen\(\)\]\)\) if \(win && !win\.isDestroyed\(\)\) win\.webContents\.send\('office-access:changed', access\);\n\s*\},/);
   assert.match(main, /onOfficeAccessChange: \(\) => officeServer\?\.signal\(\),/);
   assert.match(main, /if \(identityChanged\) \{\n\s*try \{ editingPresence\?\.reset\(\); \} catch \{[^\n]*\n[^\n]*\n\s*officeServer\?\.forget\(\);/);
   assert.doesNotMatch(main, /ipcMain\.handle\('office-(access|scene|me|chat|sync-file|live):/);

@@ -37,6 +37,8 @@ import { createOfficeLiveChannel, leaveOfficeWithWindow, registerOfficeLiveIpc, 
 import { OFFICE_REQUESTS, officeMayWrite, registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
 import { setOfficeServerSessionTokenResolver } from './officeServerStore';
 import { createOfficeUsageStore } from './officeUsageFile';
+import { closeAfterFlush, createOfficeWindows } from './officeWindow';
+import { OFFICE_WINDOW_CHANGED, OFFICE_WINDOW_GET, OFFICE_WINDOW_ID } from '../src/shared/officeWindow';
 import { createBackgroundStore, startBackgroundRealtime } from './backgroundStore';
 import { createBaeStore, startBaeRealtime } from './bae/baeStore';
 import { createBaeKeyring } from './bae/baeKeyring';
@@ -167,6 +169,13 @@ const widgetWindows = new Map<string, BrowserWindow>();
 const widgetOriginalBounds = new Map<string, Electron.Rectangle>();
 const animatingWidgets = new Set<string>();
 let isQuitting = false;
+// 사무실 새 창(v1.169.0): 사무실은 한 번에 한 창에서만 돈다 — 새 창이 열려 있으면 그 창이 '사무실 화면'이다(electron/officeWindow.ts).
+const officeWindows = createOfficeWindows<BrowserWindow>({
+  main: () => mainWindow,
+  tell: (open) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(OFFICE_WINDOW_CHANGED, open); },
+  gone: () => officeLive?.gone(),
+  handOver: () => officeLive?.watch(null),
+});
 let tray: Tray | null = null;
 let trayFailed = false;
 let lastSupabaseStatus = '연결 중...';
@@ -900,7 +909,8 @@ function createWindow(): void {
 
   bindDeepLinkWindow(mainWindow);
   const officeWindow = mainWindow;
-  leaveOfficeWithWindow(officeWindow, () => mainWindow === officeWindow, () => officeLive?.gone());
+  // 본 창의 화면이 사라질 때 통로를 떼는 것은 본 창이 사무실 화면일 때만이다(사무실 새 창이 열려 있으면 그 창의 것이다).
+  leaveOfficeWithWindow(officeWindow, () => mainWindow === officeWindow && officeWindows.mainIsScreen(officeWindow), () => officeLive?.gone());
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
     mainWindow.webContents.openDevTools();
@@ -2716,16 +2726,17 @@ officeServer = registerOfficeServerIpc({
   getSessionOriginOrThrow,
   packaged: app.isPackaged,
   ...officeUsage.gate(() => getSessionOriginOrThrow().userId),
-  send: (access) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-access:changed', access); },
+  // 본 창(메뉴 · 화면의 문)과, 열려 있으면 사무실 새 창(그 창의 사무실)이 함께 받는다.
+  send: (access) => {
+    for (const win of new Set([mainWindow, officeWindows.screen()])) if (win && !win.isDestroyed()) win.webContents.send('office-access:changed', access);
+  },
   onRoomChange: (now) => officeLive?.room(now),
 });
 registerOfficePhotoIpc({
   ipc: ipcMain, getSessionOriginOrThrow,
   access: () => officeServer?.access() ?? null,
-  fromScreen: (event) => {
-    const { sender, senderFrame } = event as Electron.IpcMainInvokeEvent;
-    return !!mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents && senderFrame === sender.mainFrame;
-  },
+  // 사무실 화면(새 창이 열려 있으면 그 창, 아니면 본 창)의 맨 위 프레임에서 온 것만.
+  fromScreen: (event) => officeWindows.isScreen(event),
   desktop: () => app.getPath('desktop'),
   decode: (bytes) => nativeImage.createFromBuffer(bytes),
   copy: (image) => {
@@ -2741,15 +2752,13 @@ officeLive = createOfficeLiveChannel({
   refresh: async () => officeServer?.refresh() ?? false,
   usage: officeUsage,
   requestBudget: OFFICE_REQUESTS.day,
-  event: (event) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('office-live:event', event); },
+  // 사무실 화면으로만(새 창이 열려 있으면 그 창).
+  event: (event) => { const win = officeWindows.screen(); if (win) win.webContents.send('office-live:event', event); },
   dev: !app.isPackaged,
 });
 registerOfficeLiveIpc({
   ipc: ipcMain, live: officeLive, getSessionOriginOrThrow,
-  fromScreen: (event) => {
-    const { sender, senderFrame } = event as Electron.IpcMainEvent;
-    return !!mainWindow && !mainWindow.isDestroyed() && sender === mainWindow.webContents && senderFrame === sender.mainFrame;
-  },
+  fromScreen: (event) => officeWindows.isScreen(event),
 });
 
 // 씬 댓글 서버 알림(씬 댓글 B안 PR 6)도 같은 세션 토큰 경계 — 렌더러는 커서·댓글 id 만 보내고 '내 줄'만 받는다.
@@ -4733,6 +4742,8 @@ ipcMain.handle('clipboard:write-image', (_event, png: Uint8Array) => {
 const WIDGET_POPUP_DEFAULTS: Record<string, { width: number; height: number; alwaysOnTop?: boolean }> = {
   'character-board': { width: 1160, height: 780, alwaysOnTop: false },
   'schedule': { width: 1280, height: 820, alwaysOnTop: false },
+  // 사무실 새 창(v1.169.0) — 사무실 화면 전체. 걷는 화면이라 다른 창 위에 붙여 두지 않는다(핀으로 켤 수 있다).
+  [OFFICE_WINDOW_ID]: { width: 1280, height: 800, alwaysOnTop: false },
 };
 
 function openWidgetPopup(widgetId: string, widgetTitle: string, extra?: Record<string, string>): { ok: boolean } {
@@ -4930,8 +4941,42 @@ function openWidgetPopup(widgetId: string, widgetTitle: string, extra?: Record<s
   popupWin.on('move', updatePositionCache);
   popupWin.on('resize', updatePositionCache);
 
+  if (widgetId === OFFICE_WINDOW_ID) watchOfficeWindow(popupWin);
+
   return { ok: true };
 }
+
+/**
+ * 사무실 새 창을 사무실 화면으로 삼고 지켜본다(electron/officeWindow.ts). 처음 읽는 것은 떠나는 것이 아니라, 다 읽은 뒤부터 새로 읽기를 센다.
+ * 닫을 때는 그 창이 미뤄 둔 저장(같이 있기로 보낼 것)을 앱을 끌 때와 같은 길로 먼저 끝내게 한다.
+ */
+function watchOfficeWindow(win: BrowserWindow): void {
+  const left = () => officeWindows.left(win);
+  win.webContents.once('did-finish-load', () => {
+    win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => { if (isMainFrame && !isInPlace) left(); });
+  });
+  win.webContents.on('render-process-gone', left);
+  win.on('close', closeAfterFlush(win, { quitting: () => isQuitting, flush: () => flushWindowBeforeClose(win) }));
+  win.on('closed', () => officeWindows.closed(win));
+  officeWindows.adopt(win);
+}
+
+/** 창 하나에 '미뤄 둔 저장을 끝내 달라'고 하고 답(또는 시간이 다 됨)을 기다린다 — 앱을 끌 때 모든 창에 하는 것과 같은 신호다. */
+function flushWindowBeforeClose(win: BrowserWindow): Promise<unknown> {
+  if (win.isDestroyed()) return Promise.resolve();
+  const contents = win.webContents;
+  return waitForRendererQuitFlush({
+    targets: [{ id: contents.id, send: (channel: string, token: string) => contents.send(channel, token) }],
+    token: `close-${contents.id}-${Date.now()}`,
+    subscribeAck: (listener) => {
+      const handler = (event: Electron.IpcMainEvent, token: unknown) => listener(event.sender.id, token);
+      ipcMain.on(QUIT_FLUSHED_CHANNEL, handler);
+      return () => { ipcMain.removeListener(QUIT_FLUSHED_CHANNEL, handler); };
+    },
+  }).catch(() => 'timeout' as const);
+}
+
+ipcMain.handle(OFFICE_WINDOW_GET, () => officeWindows.open());
 
 ipcMain.handle('widget:open-popup', (_event, widgetId: string, widgetTitle: string, extra?: Record<string, string>) => {
   return openWidgetPopup(widgetId, widgetTitle, extra);

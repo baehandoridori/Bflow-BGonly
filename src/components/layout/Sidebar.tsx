@@ -78,6 +78,8 @@ const NAV_ITEMS: { id: ViewMode; label: string; icon: React.ReactNode }[] = [
 const NAV_POPOUTS: Partial<Record<ViewMode, { title: string; hint: string; ariaLabel: string }>> = {
   'character-board': { title: '캐릭터 현황판', hint: '캐릭터 현황판을 새 창으로 열어요', ariaLabel: '캐릭터 현황판을 새 창으로 열기' },
   schedule: { title: '캘린더', hint: '캘린더를 새 창으로 열어요', ariaLabel: '캘린더를 새 창으로 열기' },
+  // 사무실(v1.169.0): 새 창이 열려 있는 동안 본 창의 사무실 자리에는 안내가 뜬다(사무실은 한 번에 한 창에서만 돈다).
+  office: { title: '사무실', hint: '사무실을 새 창으로 열어요', ariaLabel: '사무실을 새 창으로 열기' },
 };
 
 /** 리퀴드 글래스 스타일 B 로고 아이콘 (테마 accent 색상 반영) */

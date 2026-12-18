@@ -38,6 +38,17 @@
 .office-problem button { padding:6px 14px; border:1px solid rgb(var(--color-accent)); border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px; cursor:pointer; }
 .office-problem button:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 
+/* 사무실이 새 창에 열려 있을 때 본 창의 안내(v1.169.0 — OfficeScreen.tsx). 걷는 화면 대신 가운데 카드 하나. */
+.office-elsewhere { align-items:center; justify-content:center; }
+.office-elsewhere-card { display:flex; flex-direction:column; align-items:center; gap:10px; max-width:min(440px, calc(100% - 32px)); padding:24px 28px;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:12px; background:rgb(var(--color-bg-card)); text-align:center; }
+.office-elsewhere-card p { margin:0; }
+.office-elsewhere-title { font-size:15px; font-weight:600; }
+.office-elsewhere-text { color:rgb(var(--color-text-secondary)); font-size:13px; line-height:1.6; }
+.office-elsewhere-actions { display:flex; gap:8px; margin-top:6px; }
+.office-elsewhere-actions .office-deco-btn { padding:7px 14px; font-size:13px; }
+.office-elsewhere-actions .office-deco-btn:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+
 /* 여는 데 오래 걸릴 때만 보이는 한 줄(바로 열리면 나오지 않는다). */
 .office-loading { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); margin:0; color:rgb(var(--color-text-secondary)); font-size:14px; pointer-events:none; }
 
