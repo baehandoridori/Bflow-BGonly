@@ -12,13 +12,16 @@
 .or-panel header,.or-panel h2,.or-tabs,.or-panel footer,.or-profile button b,.or-completion,.or-mode,.or-match-row strong,
 .or-stats-row>span:first-child,.or-ach-top,.or-filters,.or-filters button,.or-result,.or-totals>div,.or-vs-title,.or-try,.or-try button,.or-titles label,.or-options button>span {display:flex;align-items:center}
 .or-panel header {padding:17px 24px 8px;gap:18px}
+/* 머리 줄은 옆 패널의 DecoHead(이름 + 닫기)다. 간격은 머리 줄의 것을 그대로 받고, 닫기는 이 창의 색으로 칠한다. */
+.or-panel header>.office-px-head {flex:1;min-width:0;margin:0;gap:inherit}
 .or-panel h2 {font-size:19px;gap:10px;font-weight:750;letter-spacing:-.5px;margin-right:auto}
+.or-panel .office-px-head>h2 {margin-right:auto}
 .or-panel h2 svg {color:var(--gold)}
+.or-panel .office-px-head>.office-deco-btn {flex:none;padding:5px 12px;border:1px solid var(--edge);border-radius:7px;background:var(--well);color:var(--soft);font-size:13px;font-weight:600}
 .or-mode {padding:3px;border-radius:9px;background:#0f1119;gap:2px}
 .or-mode button {padding:5px 12px;color:var(--soft);font-size:12px;border-radius:6px;font-weight:600}
 .or-mode button[aria-pressed=true] {background:#343a4e;color:#fff}
 .or-panel[data-demo=true] .or-mode button[aria-pressed=true]{color:var(--gold);background:#483a30}
-.or-close{display:grid;place-items:center;color:var(--soft);padding:6px;border-radius:6px}
 .or-tabs {padding:0 24px;gap:28px;border-bottom:1px solid var(--edge)}
 .or-tabs button {color:var(--soft);line-height:44px;font-weight:600;font-size:14px;border-bottom:2px solid transparent}
 .or-tabs button[aria-pressed=true]{color:var(--mint);border-color:currentColor}
@@ -55,7 +58,7 @@
 .or-filters button {font-size:13px;border:1px solid transparent;gap:7px;color:#c6cdde;padding:6px 12px;border-radius:7px}
 .or-filters button[aria-pressed=true] {background:#383253;border-color:#665897;color:#e4dcff}
 .or-filters svg,.or-match-row svg {width:16px;height:16px}
-.or-filters button:hover,.or-mode button:hover,.or-match-row:is(button):hover,.or-close:hover {background:#303447;color:white}
+.or-filters button:hover,.or-mode button:hover,.or-match-row:is(button):hover,.or-panel .office-px-head>.office-deco-btn:hover {background:#303447;color:white}
 .or-result {margin-top:18px;gap:26px;background:var(--well);border:1px solid var(--edge);border-radius:12px;padding:21px 25px}
 .or-score {width:31%;display:grid;gap:3px;color:var(--soft);font-size:13px}
 .or-score strong {font-size:32px;line-height:1.3;color:var(--mint);letter-spacing:-1px}
@@ -104,7 +107,13 @@
 .or-try p {margin-top:4px}
 .or-try button {gap:9px;justify-content:center;color:#10281f;background:var(--mint);font-weight:700;padding:11px 17px;border-radius:8px}
 .or-try button:hover {background:#abf7dd}
-.or-dismiss {position:absolute;bottom:48px;left:50%;transform:translateX(-50%);background:#191a2b;color:#f6e2ac;padding:7px 12px;z-index:10;font-size:13px;border-radius:8px;border:1px solid #b79d62}
+/* 칭호 미리보기를 끝내는 단추: 위쪽 가운데, 위의 줄들(방 이름 · 공기 표시 · 단추 줄 — 좁으면 공기 표시가 한 줄 내려온다) 아래.
+   아래 가운데는 운동 · 효과 표시(bae-status.css, 바닥에서 60~84px 위로 쌓인다)와 채팅 칸의 자리라 거기에 두지 않는다. */
+.or-dismiss {position:absolute;top:96px;left:50%;transform:translateX(-50%);background:#191a2b;color:#f6e2ac;padding:7px 12px;z-index:10;font-size:13px;border-radius:8px;border:1px solid #b79d62;white-space:nowrap}
+/* 무대가 좁으면(약 760px 아래) 가운데는 왼쪽 위의 채팅 내역 · 펼친 날씨 창과 겹친다: 같은 높이의 오른쪽으로 비킨다(단추 줄과,
+   좁을 때 오른쪽으로 오는 공기 표시의 아래). 무대의 폭은 단추가 무대(.office-main) 안에 있을 때만 물을 수 있다.
+   질의에 무대의 이름(officeStage)을 붙이지 않는다 — 채팅 내역의 규칙이 같은 칸에 다른 이름을 적어, 둘 가운데 나중에 읽힌 이름 하나만 남는다. */
+@container (max-width:760px){.office-main>.or-dismiss{left:auto;right:12px;transform:none}}
 .office-view[data-record-look] .office-person-name[data-record-self]:has(>.office-title) {flex-direction:column;background:none;gap:0;padding:1px 3px;line-height:17px}
 .office-view[data-record-look] [data-record-self]>.office-title+span {background:#171726e8;padding:0 6px;color:white;border-radius:4px}
 .or-title,.office-view[data-record-look] [data-record-self]>.office-title {display:inline-flex;align-items:center;justify-content:center;margin:0 0 3px;padding:0 5px;border-radius:0;white-space:nowrap;font-weight:700;line-height:1.65;overflow:visible;font-size:12px;background:transparent}

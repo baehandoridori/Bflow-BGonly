@@ -13,11 +13,21 @@ import type { OfficePerson } from './OfficeScene.ts';
 const DOT = OFFICE_TEXEL, H = DOT * OFFICE_WALL_HEIGHT;
 type Panel = Mesh<BoxGeometry, MeshBasicMaterial>;
 type Ctx = CanvasRenderingContext2D;
+/** 유리 너머로 비치는 사람 하나: 줄 위의 자리 · 유리에서 떨어진 거리 · 뜬 높이와, 어느 그림(그 그림의 판)으로. */
+type Figure = { at: number; depth: number; lift: number; sprite: DataTexture; version: number; mask: HTMLCanvasElement };
 type Row = {
   horizontal: boolean; line: number; left: number; right: number;
   parts: { mesh: Panel; base: MeshBasicMaterial; a: number; b: number; alongX: boolean }[];
-  paint?: { frame: Ctx; room: Ctx; map: CanvasTexture; material: MeshBasicMaterial; light: string; tick: number };
+  // light · shown: 지금 칠해져 있는 그림이 무엇으로 만들어졌는지. 둘 다 같으면 다시 칠하지 않는다. tick: 마지막으로 칠한 1/20초 칸.
+  paint?: { frame: Ctx; room: Ctx; map: CanvasTexture; material: MeshBasicMaterial; light: string; shown: Figure[] | null; tick: number };
 };
+
+function sameFigures(a: readonly Figure[] | null, b: readonly Figure[]): boolean {
+  return !!a && a.length === b.length && a.every((f, i) => {
+    const g = b[i];
+    return f.at === g.at && f.depth === g.depth && f.lift === g.lift && f.sprite === g.sprite && f.version === g.version;
+  });
+}
 
 function surface(w: number, h: number): Ctx {
   const canvas = document.createElement('canvas');
@@ -55,7 +65,7 @@ function prepare(row: Row): NonNullable<Row['paint']> {
     }
     uv.needsUpdate = true;
   }
-  return { frame, room, map, material, light: '', tick: -1 };
+  return { frame, room, map, material, light: '', shown: null, tick: -1 };
 }
 
 function drawRoom(ctx: Ctx, night: number, dusk: number): void {
@@ -135,7 +145,13 @@ export class OfficeWindowPreview {
     this.rows.clear();
   }
 
-  draw(enabled: boolean, night: number, dusk: number, seconds: number, indoor: (x: number, z: number) => boolean) {
+  /**
+   * 유리의 그림은 시간이 지나도 그대로다: 빛(밤 · 노을)이나 유리 너머로 비치는 사람이 바뀐 장에만 다시 칠한다(예전에는 늘 1초에 20번 칠했다).
+   * 사람이 유리 곁을 걷는 동안에도 예전처럼 1초에 20번(seconds 의 1/20초 칸마다 한 번)까지만 칠하고, 빛이 바뀐 것은 바로 칠한다.
+   * 그 간격 때문에 미룬 줄이 있으면 true 를 돌려준다 — 부르는 쪽(무대)이 다음 장을 한 번 더 그려, 사람이 멈춘 뒤에도 마지막 자리를 칠한다.
+   */
+  draw(enabled: boolean, night: number, dusk: number, seconds: number, indoor: (x: number, z: number) => boolean): boolean {
+    let behind = false;
     const outdoor = enabled && typeof document !== 'undefined';
     for (const { mesh, base, outside } of this.frost) mesh.material = outdoor ? outside : base;
     for (const row of this.rows.values()) {
@@ -146,27 +162,15 @@ export class OfficeWindowPreview {
       const tex = row.paint ??= prepare(row);
       for (const part of row.parts) part.mesh.material = tex.material;
       const light = Math.round(night * 48) + '/' + Math.round(dusk * 48);
-      const tick = Math.floor(seconds * 20);
-      if (tex.tick === tick && tex.light === light) continue;
-      tex.tick = tick;
-      if (tex.light !== light) { drawRoom(tex.room, night, dusk); tex.light = light; }
       const ctx = tex.frame, w = ctx.canvas.width;
+      const shown = this.figures(row, w, indoor);
+      if (tex.light === light && sameFigures(tex.shown, shown)) continue;
+      const tick = Math.floor(seconds * 20);
+      if (tex.light === light && tex.tick === tick) { behind = true; continue; }
+      tex.shown = shown; tex.tick = tick;
+      if (tex.light !== light) { drawRoom(tex.room, night, dusk); tex.light = light; }
       ctx.drawImage(tex.room.canvas, 0, 0);
-      for (const person of this.people) {
-        const { x, y, z } = person.mesh.position;
-        const depth = Math.abs((row.horizontal ? z : x) - row.line);
-        const at = ((row.horizontal ? x : z) - row.left) * DOT;
-        if (depth >= 1.85 || at < -DOT || at > w + DOT || !indoor(x, z)) continue;
-        const sprite = person.textures[person.frame as OfficeFrameKey];
-        let mask = this.masks.get(sprite);
-        if (!mask || mask.version !== sprite.version) {
-          const { data, width, height } = sprite.image as { data: Uint8Array; width: number; height: number };
-          if (!data) continue;
-          mask = { version: sprite.version, canvas: silhouette(width, height, data) };
-          this.masks.set(sprite, mask);
-        }
-        figure(ctx, mask.canvas, at, depth, Math.min(.96, (1.85 - depth) * .9), y);
-      }
+      for (const { mask, at, depth, lift } of shown) figure(ctx, mask, at, depth, Math.min(.96, (1.85 - depth) * .9), lift);
       // 1~2픽셀 단위로 끊은 반사. 유리창 자체의 프레임과 블라인드가 맨 앞에 놓인다.
       for (let x = -40; x < w; x += 5 * DOT) for (let y = 0; y < H; y += 2) {
         const a = x + Math.round((H - y) * .42);
@@ -174,5 +178,27 @@ export class OfficeWindowPreview {
       }
       tex.map.needsUpdate = true;
     }
+    return behind;
+  }
+
+  /** 이 줄의 유리 너머로 비치는 사람들: 유리 가까이의 실내에 선 사람만, 그 사람의 지금 그림으로. */
+  private figures(row: Row, w: number, indoor: (x: number, z: number) => boolean): Figure[] {
+    const out: Figure[] = [];
+    for (const person of this.people) {
+      const { x, y, z } = person.mesh.position;
+      const depth = Math.abs((row.horizontal ? z : x) - row.line);
+      const at = ((row.horizontal ? x : z) - row.left) * DOT;
+      if (depth >= 1.85 || at < -DOT || at > w + DOT || !indoor(x, z)) continue;
+      const sprite = person.textures[person.frame as OfficeFrameKey];
+      let mask = this.masks.get(sprite);
+      if (!mask || mask.version !== sprite.version) {
+        const { data, width, height } = sprite.image as { data: Uint8Array; width: number; height: number };
+        if (!data) continue;
+        mask = { version: sprite.version, canvas: silhouette(width, height, data) };
+        this.masks.set(sprite, mask);
+      }
+      out.push({ at, depth, lift: y, sprite, version: sprite.version, mask: mask.canvas });
+    }
+    return out;
   }
 }

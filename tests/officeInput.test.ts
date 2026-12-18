@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
-  officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officePickPerson, officeTurnKey,
+  OFFICE_MOVE_CODES, OFFICE_SEAT_REACH, OFFICE_UNFOCUSED_FPS, OfficeFocusPick, isOfficeChatKey, isOfficeJumpKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTypingTarget, officeDrawPace,
+  officeEditKey, officeEditPress, officeKeyDirection, officeKeyOwner, officeModalOpen, officeNudgeKey, officePickPerson, officeTurnKey,
 } from '../src/features/office/domain/officeInput.ts';
 import { officeQuickTarget } from '../src/features/office/domain/officeInteract.ts';
 
@@ -123,8 +123,9 @@ test('who gets a key — one rule: what is open, then a field that uses keys its
   }
   // everything else is the stage's: a button that was just pressed or tabbed to (a tool, 'undo', the panel's opener), a link, the page, nothing
   for (const focused of [element('BUTTON'), element('A'), element('DIV'), element('BODY'), null, undefined]) assert.equal(officeKeyOwner(false, focused), 'stage');
-  // …which is safe because none of the stage's keys is one a button answers to: Space presses the button and does nothing else, Tab moves on.
-  // Enter is the one exception — it opens the chat, unless the button was picked with the keyboard (isOfficeChatKey, below)
+  // …which is safe because none of the stage's walking, turning or decorating keys is one a button answers to, and Tab moves on.
+  // Enter and Space are the two a button also answers to — Enter opens the chat, Space jumps (in the lab) — and neither is the stage's
+  // while the button was picked with the keyboard (isOfficeChatKey · isOfficeJumpKey, below)
   for (const code of ['Enter', 'NumpadEnter', 'Space', 'Tab']) {
     assert.equal(isOfficeMoveCode(code), false, code);
     assert.equal(officeEditKey({ code }), null, code);
@@ -135,7 +136,9 @@ test('who gets a key — one rule: what is open, then a field that uses keys its
   }
   // the stage asks this rule and nothing else about the focus
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
-  assert.match(stage, /const owner = officeKeyOwner\(this\.open !== null, document\.activeElement as HTMLElement \| null\);\r?\n\s*if \(owner === 'open'\) \{/);
+  // one place asks it (a modal dialog over the office — the 3D furniture editor, the records — counts as open too: officeModalOpen)
+  assert.match(stage, /private keyOwner\(\) \{\r?\n\s*return officeKeyOwner\(this\.open !== null \|\| officeModalOpen\(document\), document\.activeElement as HTMLElement \| null\);/);
+  assert.match(stage, /const owner = this\.keyOwner\(\);\r?\n\s*if \(owner === 'open'\) \{/);
   assert.doesNotMatch(stage, /isOfficeTypingTarget\(/, 'no second answer to "whose key is it"');
 });
 
@@ -153,7 +156,7 @@ test('Enter opens the chat, unless it is the button\'s: one picked with the keyb
   for (const focused of [element('BUTTON', true), element('A', true), element('SPAN', true)]) assert.equal(isOfficeChatKey(enter, focused, true), false);
   // not while a Korean letter is being put together, not a held key, not with another key
   for (const more of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }]) assert.equal(isOfficeChatKey({ ...enter, ...more }, null, false), false, JSON.stringify(more));
-  // and Space is never the stage's
+  // and Space is not the chat (it is the jump — isOfficeJumpKey, below)
   for (const code of ['Space', 'Tab', 'KeyE', 'Escape']) assert.equal(isOfficeChatKey({ code }, null, false), false, code);
 });
 
@@ -217,4 +220,62 @@ test('F sits and stands: within reach of my seat, and a held key counts once', (
   // (which walls hide me depends on where the camera is, so the stage hands that over too)
   assert.match(stage, /const focusAt = this\.chairs\.pose\(this\.myId\) \?\? this\.walker;/);
   assert.match(stage, /const dropping = this\.scene\.stepWalls\(focusAt, dt, this\.reduce, pose\.position\);/);
+});
+
+test('Space jumps, unless it is the button\'s: one picked with the keyboard keeps it (it presses the button), one left over from a mouse press does not', () => {
+  const PRESSABLE = /(^|,)button(,|$)/;
+  const element = (tagName: string, pressable: boolean) => ({ tagName, closest: (selector: string) => (pressable && PRESSABLE.test(selector) ? {} : null) });
+  const space = { code: 'Space' };
+  // on the stage, on nothing, and after a button was pressed with the mouse: the stage's jump
+  for (const [focused, byKeyboard] of [[element('DIV', false), true], [element('BODY', false), false], [null, true], [undefined, false], [element('BUTTON', true), false], [element('A', true), false]] as const) {
+    assert.equal(isOfficeJumpKey(space, focused, byKeyboard), true);
+  }
+  assert.equal(isOfficeJumpKey({ ...space, shiftKey: true } as { code: string }, null, false), true, 'running and jumping');
+  // tabbed to a button and pressed Space: it presses the button, nothing jumps
+  for (const focused of [element('BUTTON', true), element('A', true), element('SPAN', true)]) assert.equal(isOfficeJumpKey(space, focused, true), false);
+  // not with an app chord, and no other key
+  for (const more of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) assert.equal(isOfficeJumpKey({ ...space, ...more }, null, false), false, JSON.stringify(more));
+  for (const code of ['Enter', 'KeyF', 'Tab', 'Escape', 'KeyW']) assert.equal(isOfficeJumpKey({ code }, null, false), false, code);
+  // the same list of what a key presses as Enter's
+  const input = readFileSync(new URL('../src/features/office/domain/officeInput.ts', import.meta.url), 'utf8');
+  assert.match(input, /export function isOfficeJumpKey\([^)]*\): boolean \{\r?\n\s*if \(event\.code !== 'Space' \|\| isOfficeShortcutChord\(event\)\) return false;\r?\n\s*return !byKeyboard \|\| !focused\?\.closest\?\.\(PRESSED_BY_ENTER\);/);
+  // the stage asks it with how the focus got there — and watches the focus whenever the lab is on, with the chat or without it
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(stage, /const focused=document\.activeElement as HTMLElement\|null;\r?\n\s*if\(event\.code==='Space'&&!this\.seatId&&!this\.acting&&this\.play\?\.mine\(\)\.state==='none'&&isOfficeJumpKey\(event,focused,this\.focusPick\.byKeyboard\(focused\)\)\)\{/);
+  assert.match(stage, /if \(this\.options\.onChatKey \|\| this\.lab\) \{\r?\n\s*this\.focusPick\.enter\(document\.activeElement as HTMLElement \| null\);/);
+});
+
+test('the keys taken before the key owner is asked: only two intended exceptions — any key back from the flight and Esc for the alarm; Ctrl+1~4 follows the owner', () => {
+  const input = readFileSync(new URL('../src/features/office/domain/officeInput.ts', import.meta.url), 'utf8');
+  const head = input.slice(0, input.indexOf('*/'));
+  for (const word of ['onPreviewCapture', '의도한 예외 둘', "'아무 키로 돌아오기'", '공습경보가 울리는 동안의 Esc', 'Ctrl+1~4(동작)는 예외가 아니다']) assert.ok(head.includes(word), word);
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  const at = stage.indexOf('private readonly onPreviewCapture'), capture = stage.slice(at, stage.indexOf('private gameKey(', at));
+  // nothing at all while a text entry has the focus (or a game board has the keys, or somebody already used the key)
+  assert.match(capture, /if\(this\.clubActive\|\|!this\.lab \|\| event\.defaultPrevented \|\| isOfficeTextEntry\(document\.activeElement as HTMLElement\|null\)\)return;/);
+  // ① back from the flight, ② the alarm's Esc, ③ Ctrl+1~4 only when the stage owns the key (a field that uses keys itself gets it)
+  assert.match(capture, /if \(this\.lab\.flying\) \{/);
+  assert.match(capture, /else if\(this\.lab\.alarm&&event\.code==='Escape'\)this\.lab\.quiet\(\);/);
+  assert.match(capture, /else if\(this\.keyOwner\(\)==='stage'&&!this\.deco\.getState\(\)\.edit\.on&&event\.ctrlKey&&!event\.altKey&&!event\.shiftKey&&!event\.metaKey&&\/\^\(Digit\|Numpad\)\[1-4\]\$\/\.test\(event\.code\)\)\{/);
+  assert.match(capture, /\}else return;\r?\n\s*event\.preventDefault\(\);event\.stopImmediatePropagation\(\);/);
+  // nothing else: F, the jump and the letters are the stage's own, after the owner
+  assert.doesNotMatch(capture, /KeyF|KeyG|KeyC|'Space'/);
+  // the alarm picture still hears Esc itself: when the stage passes the key on (a text entry has the focus — the chat input),
+  // it is the one that stops the alarm, as up to v1.168.0 (taking it away would send that Esc to the chat input instead)
+  const alarm = readFileSync(new URL('../src/features/office/ui/BaeAlarm.tsx', import.meta.url), 'utf8');
+  assert.match(alarm, /if \(e\.key !== 'Escape' \|\| e\.isComposing\) return;\r?\n\s*e\.preventDefault\(\);\r?\n\s*e\.stopPropagation\(\);\r?\n\s*onStop\(\);/);
+  assert.match(alarm, /window\.addEventListener\('keydown', stop, true\);/);
+  assert.match(alarm, /<button className="bae-alarm-stop" type="button" onClick=\{onStop\} aria-keyshortcuts="Escape">/);
+});
+
+test('a modal dialog over the office (the 3D furniture editor, the records) counts as open: the stage does not take the keys behind it', () => {
+  const asked: string[] = [];
+  const page = (open: boolean) => ({ querySelector: (selector: string) => { asked.push(selector); return open ? {} : null; } });
+  assert.equal(officeModalOpen(page(true)), true);
+  assert.equal(officeModalOpen(page(false)), false);
+  assert.deepEqual(asked, ['dialog:modal', 'dialog:modal']);
+  // a page that cannot be asked (the tests' stand-in) has none open
+  assert.equal(officeModalOpen({}), false);
+  assert.equal(officeModalOpen(null), false);
+  assert.equal(officeKeyOwner(officeModalOpen(page(true)), null), 'open');
 });

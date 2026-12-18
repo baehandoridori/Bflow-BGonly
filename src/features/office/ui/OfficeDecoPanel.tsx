@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_ITEM_KINDS } from '@/shared/officeLayout';
 import type { OfficeWallItemKind } from '@/shared/officeLayout';
-import { OFFICE_MAX_ARTS } from '@/shared/officeArt';
+import { OFFICE_MAX_ARTS, officeArtShape } from '@/shared/officeArt';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_FLOOR_SWATCHES, OFFICE_ROOM_NAME_INPUT, OFFICE_SEAT_NAME_INPUT, OFFICE_SEAT_SET, OFFICE_WALL_SWATCHES } from '../domain/officeDeco';
 import { OFFICE_ART_GROUP } from '../domain/officeDecoStore';
@@ -24,7 +24,7 @@ import type { OfficeDeskStore } from '../domain/officeDeskStore';
 import { OFFICE_DECO_DRAW_PANEL, OFFICE_DECO_PANEL, OFFICE_PANEL_SIZE_DEFAULT, officePanelThumbScale } from '../domain/officePanelSize';
 import type { OfficePanelSize } from '../domain/officePanelSize';
 import { officeMyDeskLook, officeMyDeskOf } from '../domain/officeDeskTop';
-import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, OFFICE_ACTIVITY_FURNITURE, OFFICE_ACTIVITY_GROUPS, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
+import { OFFICE_FURNITURE, OFFICE_FURNITURE_GROUPS, OFFICE_FURNITURE_KINDS, OFFICE_ACTIVITY_FURNITURE, OFFICE_ACTIVITY_GROUPS, officeArtOfKey, officeFurniture, officePropOption, officePropTint } from '../domain/officeFurniture';
 import { OFFICE_WALL_ITEM_SHAPES, OFFICE_WHITEBOARD_SIZES, OFFICE_WHITEBOARD_SIZE_KEYS, officeRoomNeighbors, officeWhiteboardSizeOf } from '../domain/officeRooms';
 import type { OfficeFloorMode } from '../domain/officeRooms';
 import {
@@ -58,7 +58,7 @@ const WALL_CHOICES: ReadonlyArray<DecoChoice<OfficeWallItemKind>> = OFFICE_WALL_
 /** 벽 도구의 두 갈래: 붙이기(문 · 창 · 보드)와 재질(유리 · 난간). */
 const WALL_MODES: ReadonlyArray<DecoChoice<OfficeWallMode>> = [
   { value: 'item', name: '벽에 붙이기', hint: '문 · 창 · 보드' },
-  { value: 'skin', name: '벽 재질 변경', hint: '유리 · 난간' },
+  { value: 'skin', name: '벽 재질 바꾸기', hint: '유리 · 난간' },
 ];
 /** 벽의 재질: 무엇이 달라지는지 한마디씩. */
 const SKIN_NOTE: Readonly<Record<string, string>> = { plain: '재질 지우기', glass: '뒤가 비쳐요', frost: '윤곽만 비쳐요', rail: '허리 높이' };
@@ -132,6 +132,10 @@ const NO_DESK = () => null;
 const SELECTED_ID = 'office-deco-selected';
 
 export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userName = '', people = NO_PEOPLE, me = '', onSettle = NO_SETTLE, size = OFFICE_PANEL_SIZE_DEFAULT, onSize = NO_SIZE, guest = null, onWeather }: {
+  /**
+   * '꾸미기를 끝내고 테라스 시간·날씨 조절' 단추가 부를 것. 꾸미기를 끝내고 날씨 창을 여는 일은 모두 이쪽(OfficeView)이 한다 —
+   * 꾸미는 동안에는 테라스 바깥이 그려지지 않아 조명을 볼 수 없다. 주지 않으면 단추가 없다(가구 검색 칸과는 상관없다).
+   */
   onWeather?: () => void;
   store: OfficeDecoStore; art: OfficeArtStore; note: string; artNote: string;
   /** 내 책상에 해 둔 것. 내 책상의 모양 옵션을 여기서 다시 고르면 '내 책상'에서 덮어 둔 값을 지운다(방금 고른 것이 보이게). */
@@ -211,10 +215,15 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
   const isMany = !!many;
   useEffect(() => { if (isMany) document.getElementById(SELECTED_ID)?.parentElement?.scrollIntoView({ block: 'nearest' }); }, [isMany]);
   const mine = !!selected && deco.mySeat === selected.id;
+  // 직접 그린 그림 · 3D 가구에는 크기를 붙인다(그림 목록 · 손님 패널과 같게 — 여럿을 두면 어느 것인지 알게). 알림 글이 쓰는 store.placeName 은 그대로 둔다.
+  const sizedName = (kind: string) => {
+    const shape = officeArtShape(officeArtOfKey(kind));
+    return shape ? `${store.placeName(kind)} ${shape.tw}×${shape.th}칸` : store.placeName(kind);
+  };
   const name = edit.place
-    ? `${store.placeName(edit.place)} (놓는 중)`
+    ? `${sizedName(edit.place)} (놓는 중)`
     : many ? `가구 ${many.count}개`
-    : selected && template ? `${store.placeName(selected.kind)}${mine ? ' · 내 자리' : ''}` : '없음';
+    : selected && template ? `${sizedName(selected.kind)}${mine ? ' · 내 자리' : ''}` : '없음';
   // 이름표를 적을 자리: 놓여 있는 의자를 골랐을 때.
   const seat = !edit.place && selected && template?.seat ? selected : null;
   // 그 자리의 주인. 이름표를 따로 적지 않으면 그 사람의 이름이 뜬다.
@@ -268,17 +277,14 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
       <DecoHead id="office-deco-title" title="꾸미기"><OfficePanelSizeButton sizing={sizing} /></DecoHead>
       <DecoGroup id="office-deco-tool" title="도구">
         <DecoChoices label="도구" cols={2} items={TOOLS} value={tool} onPick={(next) => store.setTool(next)} />
-        {onWeather && <button type="button" className="office-deco-btn" onClick={() => {
-          onWeather();
-          onSettle();
-          window.dispatchEvent(new Event('office:open-weather'));
-        }} title="서울 현재 시각을 따라가거나 원하는 시간과 날씨를 고정해요">꾸미기를 끝내고 테라스 시간·날씨 조절</button>}
+        {/* 꾸미기를 끝내고 날씨 창을 여는 일은 받은 onWeather 하나가 한다(포커스 정리까지). 패널은 그것만 부른다. */}
+        {onWeather && <button type="button" className="office-deco-btn" onClick={() => onWeather()} title="서울 현재 시각을 따라가거나 원하는 시간과 날씨를 고정해요">꾸미기를 끝내고 테라스 시간·날씨 조절</button>}
       </DecoGroup>
 
       {tool === 'prop' && (
         <>
           <DecoGroup id="office-deco-pick" title="가구 고르기">
-            {onWeather && <input className="office-deco-input" type="search" aria-label="가구 검색" placeholder="가구 검색  ·  운동, 의자, 모니터…"
+            <input className="office-deco-input" type="search" aria-label="가구 검색" placeholder="가구 검색  ·  운동, 의자, 모니터…"
               value={query} onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
@@ -288,7 +294,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
                   event.stopPropagation(); event.preventDefault(); store.choose(matches[0].value); onSettle();
                 }
               }}
-            />}
+            />
             {keyword ? (matches.length
               ? <DecoChoices label="검색한 가구" items={matches} value={edit.place} onPick={(place) => store.choose(place)} />
               : <DecoHelp>일치하는 가구가 없어요. 다른 이름으로 검색해 보세요.</DecoHelp>)
@@ -310,7 +316,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
             </DecoDrawers>}
             {edit.place ? <DecoHelp>
               {edit.place === 'monitor' ? '책상을 누르면 모니터를 한 대 추가해요. 빈 바닥에 놓으면 이동식이에요.' : '바닥을 눌러 놓으세요.'}
-              {' '}<kbd>R</kbd> 회전 · <kbd>Esc</kbd> 놓기 종료
+              {' '}{canRotate && <><kbd>R</kbd> 회전 · </>}<kbd>Esc</kbd> 놓기 끝내기
             </DecoHelp> : !keyword && group === 'work' ? <DecoHelp>자리 세트는 책상과 의자가 마주 보게 한 번에 놓입니다.</DecoHelp>
               : <DecoHelp>가구를 고른 뒤 바닥을 누르세요. 놓인 가구는 끌어서 옮겨요.</DecoHelp>}
           </DecoGroup>

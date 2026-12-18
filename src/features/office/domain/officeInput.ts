@@ -4,7 +4,14 @@
  * - 이동키는 키의 위치(event.code)로 읽는다. 한글 입력 상태에서도 WASD 가 먹는다. Shift 를 누르고 있는 동안에는 달린다(무대의 running).
  * - 글자를 치는 칸이나 방향키를 직접 쓰는 조절 칸에 포커스가 있으면 이동키를 받지 않는다. Tab 은 건드리지 않는다.
  * - Enter 는 채팅(같이 있기가 켜져 있을 때만, isOfficeChatKey)이다. 단, 키보드로 고른 단추 · 링크에 포커스가 있으면 그 단추의 것이다.
- *   Space 는 무대가 쓰지 않는다(늘 단추의 것이다).
+ *   Space 는 무대에서 점프(isOfficeJumpKey)이고, Enter 와 같은 규칙으로 키보드로 고른 단추 위에서는 그 단추의 것이다(마우스로 누른 뒤
+ *   포커스만 남은 단추면 점프한다).
+ * - 무대가 키의 주인(officeKeyOwner)을 묻기 전에 창에서 먼저 받는 키가 있다(render/OfficeStage.ts 의 onPreviewCapture). 글자를 치는 칸에
+ *   포커스가 있으면 아무것도 받지 않는다. 그 가운데 키의 주인을 따르지 않는 것은 의도한 예외 둘뿐이다:
+ *   ① 테라스 밖으로 떨어져 안내가 뜬 동안의 '아무 키로 돌아오기'(v1.165.0 에 그렇게 안내했다 — 무엇이 열려 있어도, 단추에 포커스가 있어도 돌아온다),
+ *   ② 공습경보가 울리는 동안의 Esc(경보 끄기 — 열려 있는 것 · 사진 모드보다 먼저 끈다. 경보는 3초다. 무대가 Esc 를 넘기는 때 — 글자를
+ *      치는 칸에 포커스가 있을 때 등 — 에는 경보 그림(ui/BaeAlarm.tsx)이 따로 들어 끈다).
+ *   Ctrl+1~4(동작)는 예외가 아니다: 열려 있는 것이 없고 키의 주인이 무대일 때만 받고, 키를 스스로 쓰는 칸(field)이면 그 칸에 넘긴다.
  * - 그리기: 창이 안 보이면 멈춘다. 보이지만 다른 프로그램에서 일하는 중이면 초당 15장. 그 밖에는 모니터에 맞춘다.
  */
 
@@ -115,13 +122,25 @@ export type OfficeKeyOwner = 'open' | 'field' | 'stage';
  *  1) 사무실 위에 무엇이 열려 있으면 그것의 것이다(무대는 보드를 닫는 F 만 본다).
  *  2) 포커스가 키를 스스로 쓰는 칸(글 칸 · 고르는 칸 · 막대 · 방향키로 고르는 묶음 · data-office-keys) 안에 있으면 그 칸의 것이다.
  *  3) 그 밖에는 무대의 것이다 — 포커스가 무대에 있든, 패널의 보통 단추에 있든, 아무 데도 없든. 단추가 쓰는 키는 Enter · Space 뿐이라,
- *     단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다. 무대는 그 둘 가운데 Space 는
- *     쓰지 않고, Enter 는 포커스가 '키보드로 고른' 단추에 있지 않을 때만 쓴다(isOfficeChatKey).
+ *     단추에 포커스를 둔 채 걷기(WASD · 방향키) · 돌려 보기(Q · E) · 꾸미기 키(R · Delete …)가 그대로 먹는다. 무대는 그 둘을 포커스가
+ *     '키보드로 고른' 단추에 있지 않을 때만 쓴다: Space 는 무대에서 점프, 키보드로 고른 단추 위에서는 단추(isOfficeJumpKey),
+ *     Enter 는 채팅(isOfficeChatKey).
+ *     (창에서 먼저 받는 예외 둘 — 떨어진 뒤의 '아무 키로 돌아오기'와 경보의 Esc — 은 이 규칙 앞에 온다. 머리말을 본다.)
  *     무대 안에서 숫자키는 domain/officeInteract.ts 의 officeNumberKey 가 한 번 더 가른다: F 로 연 메뉴가 열려 있으면 메뉴의 것, 사람과 놀이 중이면
  *     아무것도 열지 않고, 그 밖에는 보드를 바로 연다. 들려 있거나 손을 잡혀 있는 동안의 이동키는 받아 두기만 하고 걷지 않는다(놓이면 그 키로 걷는다).
  */
 export function officeKeyOwner(open: boolean, focused: FocusLike): OfficeKeyOwner {
   return open ? 'open' : isOfficeTypingTarget(focused) ? 'field' : 'stage';
+}
+
+/**
+ * 사무실 위에 모달 대화창(showModal 로 연 dialog — 3D 가구 편집기 · 기록)이 열려 있는가. 열려 있으면 그 창도 '열려 있는 것'이다(officeKeyOwner 의
+ * open): 그 안의 단추가 사라져 포커스가 문서 바닥에 떨어져도, 뒤의 무대가 꾸미기 키(Ctrl+Z · Delete · R · 숫자)를 받아 배치를 되돌리거나
+ * 고른 가구를 지우지 않는다. 모달로 연 것만 센다(`:modal` — 앱 엔진 Chromium 130 이 안다): 열어 두기만 한 dialog 는 키를 가두지 않으므로 무대를
+ * 막지 않는다. 문서가 querySelector 를 모르면(시험의 가짜 문서) 열린 것이 없다고 본다.
+ */
+export function officeModalOpen(doc: { querySelector?: (selectors: string) => unknown } | null | undefined): boolean {
+  return !!doc?.querySelector?.('dialog:modal');
 }
 
 /** 일반 클릭은 포인터에서 가장 가까운 사람, Alt+클릭은 현재 메뉴의 다음 사람. */
@@ -132,8 +151,18 @@ export function officePickPerson(hits: { id: string; distance: number }[], after
   return hits[(index + 1) % hits.length].id;
 }
 
-/** 누르면 일을 하는 것들: Enter 가 그것을 누른다. */
+/** 누르면 일을 하는 것들: Enter(와 Space)가 그것을 누른다. */
 const PRESSED_BY_ENTER = 'button,a,summary,[role="button"],[role="link"],[role="checkbox"],[role="switch"],[role="menuitem"],[role="option"],[role="tab"]';
+
+/**
+ * 점프하는 Space 인지(무대가 키의 주인일 때 묻는다). 다른 키와 함께 누른 것은 아니다. 포커스가 **키보드로 고른**(byKeyboard — OfficeFocusPick)
+ * 단추 · 링크에 있으면 그 단추의 Space 다(Tab 으로 고른 단추를 Space 로 누른다 — 무대는 건드리지 않는다). 마우스로 누른 뒤 포커스가 남아 있을
+ * 뿐인 단추는 세지 않는다 — 무대가 가져와 점프한다(그 단추가 Space 에 또 눌리지 않게 무대가 기본 동작을 막는다). isOfficeChatKey 와 같은 규칙이다.
+ */
+export function isOfficeJumpKey(event: { code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }, focused: FocusLike, byKeyboard: boolean): boolean {
+  if (event.code !== 'Space' || isOfficeShortcutChord(event)) return false;
+  return !byKeyboard || !focused?.closest?.(PRESSED_BY_ENTER);
+}
 
 /**
  * 채팅을 여는 Enter 인지(무대가 키의 주인이고 꾸미는 중이 아닐 때 묻는다). 한글을 조합하는 중의 Enter · 누르고 있어 되풀이된 것 · 다른

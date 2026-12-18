@@ -71,13 +71,19 @@ export interface OfficePixelEditorState {
 }
 
 export interface OfficePixelEditorOptions {
-  /** 그림이 바뀌었다. save 가 false 면 끄는 중이라 화면만 따라오면 된다. */
-  onChange?: (doc: OfficePixelDoc, save: boolean) => void;
+  /**
+   * 그림이 바뀌었다. save 가 false 면 끄는 중이라 화면만 따라오면 된다.
+   * mark: 이름표를 붙인 일(replaceAll 의 mark)을 되돌리기 · 다시 하기로 무르거나 다시 했을 때만 그 이름표가 온다 — 그 일과 함께 바뀐
+   * 그림 밖의 것(옷을 갈아입을 때 다시 만든 동작)도 함께 무르게. 그 일을 처음 할 때는 오지 않는다(부른 쪽이 이미 안다).
+   */
+  onChange?: (doc: OfficePixelDoc, save: boolean, mark?: string) => void;
   /** 기본 색에 없는 색으로 그렸다. */
   onColorUsed?: (hex: string) => void;
 }
 
 type Snapshot = Record<string, Uint8ClampedArray>;
+/** 되돌리기 · 다시 하기의 한 칸: 그 일의 앞(되돌리기) 또는 뒤(다시 하기)의 그림과, 그 일에 붙인 이름표(없으면 ''). */
+interface UndoStep { layers: Snapshot; mark: string }
 type Gesture =
   | { type: 'stroke'; lastX: number; lastY: number }
   | { type: 'marquee'; ax: number; ay: number; moved: boolean }
@@ -107,8 +113,8 @@ export class OfficePixelEditor {
   private sel: OfficePixelRect | null = null;
   private float: Float | null = null;
   private gesture: Gesture | null = null;
-  private undoStack: Snapshot[] = [];
-  private redoStack: Snapshot[] = [];
+  private undoStack: UndoStep[] = [];
+  private redoStack: UndoStep[] = [];
   private clip: Clip | null = null;
   private message = '';
   private rev = 0;
@@ -302,16 +308,19 @@ export class OfficePixelEditor {
 
   // ─── 되돌리기 ───
 
+  // 이름표는 그 일에 붙어 다닌다: 되돌리면 다시 하기 쪽으로, 다시 하면 되돌리기 쪽으로 함께 옮겨 간다.
   undo(): void {
     if (!this.doc || !this.undoStack.length) return;
-    this.redoStack.push(this.snap());
-    this.restore(this.undoStack.pop() as Snapshot, '한 단계 되돌렸어요.');
+    const step = this.undoStack.pop() as UndoStep;
+    this.redoStack.push({ layers: this.snap(), mark: step.mark });
+    this.restore(step.layers, '한 단계 되돌렸어요.', step.mark);
   }
 
   redo(): void {
     if (!this.doc || !this.redoStack.length) return;
-    this.undoStack.push(this.snap());
-    this.restore(this.redoStack.pop() as Snapshot, '다시 적용했어요.');
+    const step = this.redoStack.pop() as UndoStep;
+    this.undoStack.push({ layers: this.snap(), mark: step.mark });
+    this.restore(step.layers, '다시 적용했어요.', step.mark);
   }
 
   // ─── 복사·붙여넣기·뒤집기·비우기 (고른 네모가 있으면 그 부분만, 없으면 지금 장 전체) ───
@@ -336,10 +345,11 @@ export class OfficePixelEditor {
     return true;
   }
 
-  paste(): void {
+  /** note: 붙여넣은 뒤의 알림 줄에 덧붙일 말(옆모습에 붙이며 '반대쪽에도 같이'를 껐을 때 — ui/OfficePixelPane.tsx). */
+  paste(note = ''): void {
     const layer = this.layer(), clip = this.clip;
     if (!layer) return;
-    if (!clip) { this.say('먼저 가져올 그림에서 "복사"를 누르세요.'); return; }
+    if (!clip) { this.say('먼저 가져올 그림을 복사해 주세요.'); return; }
     this.gesture = null;
     this.pushUndo();
     this.dropSelection();
@@ -356,6 +366,7 @@ export class OfficePixelEditor {
       this.tool = 'select';
       this.message = '붙여넣었어요. 끌거나 방향키로 옮기세요.';
     }
+    if (note) this.message += ' ' + note;
     this.commit(true);
   }
 
@@ -388,12 +399,14 @@ export class OfficePixelEditor {
 
   /**
    * 모든 장을 받은 그림으로 바꾼다(기본 캐릭터로 돌아갈 때). 이름과 크기가 같은 장만 바꾼다. 되돌리기 한 번으로 돌아온다.
+   * mark: 이 일의 이름표(없어도 된다). 이 일을 되돌리기 · 다시 하기로 무르거나 다시 할 때 onChange 의 셋째 값으로 온다
+   * (옷 갈아입기 — 그때 다시 만든 동작도 함께 무른다, ui/OfficeCharPanel.tsx).
    */
-  replaceAll(layers: Readonly<Record<string, OfficePixels>>, message: string): void {
+  replaceAll(layers: Readonly<Record<string, OfficePixels>>, message: string, mark = ''): void {
     const doc = this.doc;
     if (!doc) return;
     this.gesture = null;
-    this.pushUndo();
+    this.pushUndo(mark);
     this.dropSelection();
     for (const key of Object.keys(doc.layers)) {
       const to = doc.layers[key], from = Object.prototype.hasOwnProperty.call(layers, key) ? layers[key] : null;
@@ -497,13 +510,13 @@ export class OfficePixelEditor {
     return out;
   }
 
-  private pushUndo(): void {
-    this.undoStack.push(this.snap());
+  private pushUndo(mark = ''): void {
+    this.undoStack.push({ layers: this.snap(), mark });
     if (this.undoStack.length > OFFICE_PIXEL_UNDO_LIMIT) this.undoStack.shift();
     this.redoStack = [];
   }
 
-  private restore(snapshot: Snapshot, message: string): void {
+  private restore(snapshot: Snapshot, message: string, mark = ''): void {
     const doc = this.doc;
     if (!doc) return;
     this.dropSelection(); this.gesture = null;
@@ -519,7 +532,7 @@ export class OfficePixelEditor {
     if (doc.kind === 'art' && moved.length > 0 && !moved.includes(this.cur)) this.cur = moved[0];
     this.message = message;
     // 통째로 되돌린 그림이다: 옆모습을 반대쪽에 다시 뒤집어 덮지 않는다.
-    this.commit(true, true);
+    this.commit(true, true, mark);
   }
 
   private dropSelection(): void {
@@ -546,8 +559,8 @@ export class OfficePixelEditor {
     officeStamp(layer, float.piece, sel.x, sel.y);
   }
 
-  /** 그림이 바뀌었다. plain 은 되돌리기처럼 모든 장을 통째로 바꿨을 때다. */
-  private commit(save: boolean, plain = false): void {
+  /** 그림이 바뀌었다. plain 은 되돌리기처럼 모든 장을 통째로 바꿨을 때다. mark 는 되돌리기 · 다시 하기로 무른 일의 이름표다. */
+  private commit(save: boolean, plain = false, mark = ''): void {
     const doc = this.doc;
     if (!doc) return;
     if (!plain && this.link && this.side()) {
@@ -555,7 +568,8 @@ export class OfficePixelEditor {
       if (other && mine) other.data.set(mirrorOfficePixels(mine).data);
     }
     this.rev += 1;
-    this.options.onChange?.(doc, save);
+    if (mark) this.options.onChange?.(doc, save, mark);
+    else this.options.onChange?.(doc, save);
     this.emit();
   }
 
@@ -573,4 +587,24 @@ export class OfficePixelEditor {
     } : { ...CLOSED, tool: this.tool, size: this.size, color: this.color, hsv: this.hsv, link: this.link, canPaste: this.clip !== null, rev: this.rev };
     for (const listener of [...this.listeners]) listener();
   }
+}
+
+// ─── 밑그림 기억 (내 캐릭터의 '현재 그림을 밑그림으로' — ui/OfficePixelPane.tsx) ───
+
+/** 밑그림: 방향마다 고정해 둔 원본, 그리고 지금 그것을 비춰 보고 있는지. */
+export interface OfficeTraceKeep { traces: Readonly<Record<string, OfficePixels>>; show: boolean }
+/**
+ * 계정마다 하나. 그림 창고(domain/officeArtStore.ts)는 사무실에 들어올 때마다 새로 만들어지므로 창고가 아니라 계정으로 기억한다 —
+ * 패널을 닫았다 열어도, 사무실 화면을 나갔다 와도 이 창을 닫기 전까지(앱을 끄거나 사무실 새 창을 닫으면 사라진다) 남는다. 파일에는 적지 않는다.
+ */
+const keptTraces = new Map<string, OfficeTraceKeep>();
+
+/** 그 계정의 밑그림(없으면 빈 것). */
+export function officeTraceRestore(account: string): OfficeTraceKeep {
+  return keptTraces.get(account) ?? { traces: {}, show: false };
+}
+
+/** 그 계정의 밑그림을 적어 둔다(밑그림이 바뀔 때마다). 다른 계정의 것은 건드리지 않는다. */
+export function officeTraceSave(account: string, keep: OfficeTraceKeep): void {
+  keptTraces.set(account, keep);
 }

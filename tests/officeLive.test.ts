@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test, { mock } from 'node:test';
 import { OFFICE_LIVE, OfficeLiveRoom, officeKoreanDay, officeSteadyClock, officeUsageToday, parseOfficeHello, parseOfficeMove } from '../src/shared/officeLive.ts';
-import type { OfficeLiveEvent, OfficeLiveHello, OfficeLiveMove, OfficeLiveUsage } from '../src/shared/officeLive.ts';
+import type { OfficeClubFrame, OfficeLiveEvent, OfficeLiveHello, OfficeLiveMove, OfficeLiveUsage } from '../src/shared/officeLive.ts';
 import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
 
 const START = Date.parse('2026-12-14T03:00:00Z'); // 한국 시각 낮 12시
@@ -673,4 +673,44 @@ timed('하루 몫을 다 쓴 뒤의 물건: 집었다고 벌써 알린 것의 �
   for (const one of [up, ...ends]) spent.live.deed(one);
   tick(5000);
   assert.deepEqual(spent.sent, [], '알린 적 없는 것의 끝은 남들에게 없는 일이다(바닥의 자리는 서버 목록이 전한다)');
+});
+
+// ─── 게임방 소식(k:'b') — live-01 · live-02 ───
+
+/** 얼음땡 걸음(8) 하나. n 은 구별용 요청 번호 자리. */
+const ice = (n: number): OfficeClubFrame => ({ v: 1, k: 'b', q: [8, 7, n, 1, 2, 3, 0, 0, 0, 0] });
+const club = (q: number[], title?: string): OfficeClubFrame => ({ v: 1, k: 'b', q, ...(title ? { title } : {}) });
+const clubSent = (app: ReturnType<typeof open>) => (app.sent as unknown as OfficeClubFrame[]).map(({ q }) => q);
+
+timed('얼음땡 소식: 평소에는 오는 대로 보내고, 하루 몫이 얼마 안 남으면 0.5초에 마지막 것 하나만 보낸다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  for (let n = 1; n <= 8; n++) { app.live.deed(ice(n)); tick(365); }
+  assert.deepEqual(clubSent(app).map((q) => q[2]), [1, 2, 3, 4, 5, 6, 7, 8], '평소 간격(0.365초)은 늘리지 않는다 — 방장이 늦은 자리로 잡기를 판정하게 된다');
+  const slow = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.slow } });
+  for (let n = 1; n <= 8; n++) { slow.live.deed(ice(n)); tick(365); }
+  tick(1000);
+  const sent = clubSent(slow).map((q) => q[2]);
+  assert.ok(sent.length < 8, `드문드문 — ${sent}`);
+  assert.equal(sent.at(-1), 8, '마지막 소식은 늦게라도 나간다(그때의 자리와 요청을 통째로 싣는다)');
+  for (let i = 1; i < slow.times.length; i++) assert.ok(slow.times[i] - slow.times[i - 1] >= OFFICE_LIVE.slowGap, `${i}`);
+  // 방장의 판 소식(9)도 같은 줄을 탄다. 게임방의 다른 소식(광고 · 수)은 늦추지 않는다.
+  const host = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.slow } });
+  const state = club([9, 7, ...Array(28).fill(0)]);
+  host.live.deed(state); host.live.deed(state);
+  host.live.deed(club([6, 7, 99, 1, 1, 3]));
+  assert.deepEqual(clubSent(host).map((q) => q[0]), [9, 6]);
+  tick(1000);
+  assert.deepEqual(clubSent(host).map((q) => q[0]), [9, 6, 9]);
+});
+
+timed('게임방 소식: 하루 몫을 다 쓰면 방 닫기와 나가기만 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게', () => {
+  const spent = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.budget } });
+  const ad = club([1, 7, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 12345], '점심 대국');
+  for (const frame of [ice(1), club([9, 7, ...Array(28).fill(0)]), ad, club([3, 7, 99]), club([6, 7, 99, 1, 1, 3]), club([2, 7]), club([5, 8, 98]), club([0])]) spent.live.deed(frame);
+  tick(5000);
+  assert.deepEqual(clubSent(spent), [[2, 7], [5, 8, 98]]);
+  // 나 말고 보는 사람이 없으면 닫기도 보내지 않는다(받을 사람이 없다).
+  const alone = open({}, { usage: { billed: OFFICE_LIVE.budget } });
+  alone.live.deed(club([2, 7]));
+  assert.deepEqual(alone.sent, []);
 });

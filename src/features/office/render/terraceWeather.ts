@@ -1,5 +1,7 @@
 import type { OfficeLiveEvent } from '../../../shared/officeLive.ts';
 import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
+import { districtLight } from './terraceSky.js';
+import type { TerraceTone } from './terraceSky.js';
 
 const modes = ['auto','sun','cloud','rain','snow'] as const;
 type Mode = typeof modes[number];
@@ -11,9 +13,22 @@ type WeatherBridge = {
 export type TerraceSelection = { enabled:boolean; blind:0|1|2; live:boolean; minutes:number; mode:Mode; weather:Sky };
 const KST = 9 * 3_600_000;
 const HALF_HOUR = 30 * 60_000;
+// 서울의 시계는 9시간을 더한 UTC 값으로 읽는다(한국은 서머타임이 없다). 매 장 부르는 곳이 있어 Intl 로 바꾸지 않는다.
+const seoul = (at:number) => new Date(at + KST);
 function minuteAt(at:number) {
-  const d = new Date(at + KST);
+  const d = seoul(at);
   return d.getUTCHours() * 60 + d.getUTCMinutes();
+}
+/**
+ * 서울의 이번 달(0~11). 테라스 하늘 · 창가 햇빛 · 날씨 창의 '새벽' · '노을' 시각이 모두 이것 하나를 쓴다 —
+ * 따로 세면 한쪽만 바뀌었을 때 '노을'을 눌러도 하늘은 노을이 아니게 된다.
+ */
+export function terraceMonthAt(at = Date.now()):number {
+  return seoul(at).getUTCMonth();
+}
+/** 고른 시각 · 날씨의 테라스 빛(해 뜨고 지는 시각 · 밤 · 노을). 달은 terraceMonthAt 이 정한다. */
+export function terraceLight(minutes:number, weather:string, at = Date.now()):TerraceTone {
+  return districtLight(minutes, weather, terraceMonthAt(at));
 }
 /** 자동으로 되돌려도 서울 시간으로 같은 30분 구간이면 어느 기기에서나 같은 날씨다. */
 export function terraceSkyAt(at:number):Sky {
@@ -22,7 +37,7 @@ export function terraceSkyAt(at:number):Sky {
   let hash = Math.imul(index,0x45d9f3b);
   hash = Math.imul(hash ^ (hash >>> 16),0x45d9f3b);
   const u = ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
-  const winter = [11,0,1].includes(new Date(local).getUTCMonth());
+  const winter = [11,0,1].includes(terraceMonthAt(at));
   return u < .53 ? 'sun' : u < .75 ? 'cloud' : u < .96 ? winter ? 'snow' : 'rain' : winter ? 'rain' : 'snow';
 }
 const first = Date.now();

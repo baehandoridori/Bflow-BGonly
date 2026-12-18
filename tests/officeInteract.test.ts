@@ -248,7 +248,8 @@ test('the stage asks the rules: F through officeFAction, nothing but F-closes-th
   assert.match(stage, /const prompt = officeFPrompt\(action, /);
   // while a panel or my desk screen is open the stage takes no key at all — except F closing a board panel, and never from a text field
   // (whose key it is — open, a field, the stage — is one rule: officeKeyOwner, tests/officeInput.test.ts)
-  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{[\s\S]{0,300}?if \(owner === 'open'\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(owner !== 'stage'\) return;/);
+  // (the first line skips an Esc a panel already used — its own test is below; it makes this window a little wider)
+  assert.match(stage, /private readonly onKeyDown = \(event: KeyboardEvent\): void => \{[\s\S]{0,600}?if \(owner === 'open'\) \{[\s\S]{0,700}?this\.fAction\(\)\?\.type === 'close'[\s\S]{0,200}?\r?\n\s*return;\r?\n\s*\}\r?\n\s*if \(owner !== 'stage'\) return;/);
   assert.match(stage, /!isOfficeTextEntry\(document\.activeElement as HTMLElement \| null\)/);
   // the number keys: after the typing check and the app-shortcut check, and not while decorating
   assert.match(stage, /const quick = editing \? null : officeQuickTarget\(event\);/);
@@ -395,7 +396,8 @@ test('the mouse opens and shuts the window it points at, unless a standing wall 
 test('the stage: G farts once per press and never while something is open or while decorating; the gas follows the room', () => {
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   // G comes after the typing check and the app-shortcut check, like F; a held key does not repeat
-  assert.match(stage, /if \(isOfficeShortcutChord\(event\)\) return;[\s\S]{0,400}?if \(event\.code === 'KeyG' && !editing\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.fart\(\);/);
+  // (between them: photo mode skipping F and the board keys, and the lab's keys — so the window is wider than the lines it once held)
+  assert.match(stage, /if \(isOfficeShortcutChord\(event\)\) return;[\s\S]{0,800}?if \(event\.code === 'KeyG' && !editing\) \{\r?\n\s*event\.preventDefault\(\);\r?\n\s*if \(!event\.repeat\) this\.fart\(\);/);
   assert.match(stage, /fart\(\): boolean \{\r?\n\s*const gas = this\.gas;\r?\n\s*if \(this\.disposed \|\| this\.lost \|\| this\.open \|\| this\.deco\.getState\(\)\.edit\.on \|\| !gas\) return false;/);
   assert.match(stage, /if \(now - this\.lastFart < OFFICE_FART_COOLDOWN \* 1000\) return false;/);
   // nothing farts on its own: the only callers are the key, the button (through fart()) and the check handle — and, for somebody else's, the line (hearFart)
@@ -450,4 +452,89 @@ test('내 의자에 남이 앉아 있을 때(F4): 내 자리 곁의 F 는 그 �
   assert.equal(officeFPrompt({ type: 'desk', standing: true }), 'F 내 자리 화면 열기');
   assert.equal(officeFPrompt({ type: 'desk', standing: true }, { myDesk: true, left: true }), 'F 내 자리 화면 열기 · 책상을 누르면 온 것 보기');
   assert.equal(officeFPrompt({ type: 'desk' }, { myDesk: true }), 'F 내 자리 화면 열기 · 책상을 누르면 책상 꾸미기 · 움직이면 일어납니다', '앉아서 여는 글은 그대로');
+});
+
+test('F 의 한 차례(v1.169.0): 하던 일이 먼저이고, 의자 끌기 · 보드게임 테이블 · 운동 기구 · 사이렌은 있던 일 사이에 끼어 그것을 가리지 않는다', () => {
+  // 2. 하던 일: 끄는 의자는 밀고, 운동 기구 위에서는 내려온다 — 앉기 · 보드 · 사람보다 먼저
+  const all: Partial<OfficeFState> = { seated: true, seatIsMine: true, board: 'whiteboard-1', person: 'u2', nearMySeat: true, club: 't-1', gym: 'run', siren: 's-1', chair: 'u3' };
+  assert.deepEqual(f({ ...all, towing: true }), { type: 'push' });
+  assert.deepEqual(f({ ...all, exercising: true }), { type: 'gymOff' });
+  // …그래도 열린 것 · 들림 · 든 것 다음이다
+  assert.deepEqual(f({ open: 'board', towing: true }), { type: 'close' });
+  assert.deepEqual(f({ held: 'carried', towing: true, exercising: true }), { type: 'release' });
+  assert.deepEqual(f({ holding: 'thing', exercising: true }), { type: 'toss' });
+  // 앉아 있으면 내 자리 화면 · 일어나기 — 곁의 의자 · 기구가 아니다
+  const plays: Partial<OfficeFState> = { club: 't-1', gym: 'run', siren: 's-1', chair: 'u3', spot: 'u4', spotFace: 'U' };
+  assert.deepEqual(f({ ...plays, seated: true, seatIsMine: true }), { type: 'desk' });
+  assert.deepEqual(f({ ...plays, seated: true }), { type: 'stand' });
+  // 보드 · 다른 공간으로 가는 문 · 창문이 그 놀이들보다 먼저다
+  assert.deepEqual(f({ ...plays, board: 'whiteboard-1' }), { type: 'board', id: 'whiteboard-1' });
+  assert.deepEqual(f({ ...plays, way: 'terrace-1' }), { type: 'way', id: 'terrace-1' });
+  assert.deepEqual(f({ ...plays, vent: { id: 'window-1', side: 'N' } }), { type: 'vent', id: 'window-1' });
+  // 내 자리 곁(동료의 의자 · 보드게임 테이블 · 빈 기구 · 사이렌이 함께 닿아도): 앉는다. 내 의자에 남이 앉아 있으면 서서 내 자리 화면
+  assert.deepEqual(f({ ...plays, nearMySeat: true }), { type: 'sit' });
+  assert.deepEqual(f({ ...plays, nearMySeat: true, mySeatTaken: true }), { type: 'desk', standing: true });
+  // 닿는 사람이 바로 그 닿는 의자에 앉아 있는 동료면 의자다(v1.168.0 처럼 — 인사는 그 사람을 눌러서). 끝 쪽(13)이라 앞의 일들은 그대로 이긴다
+  assert.deepEqual(f({ siren: 's-1', chair: 'u3', person: 'u3' }), { type: 'chair', id: 'u3' });
+  assert.deepEqual(f({ ...plays, person: 'u3', nearMySeat: true }), { type: 'sit' });
+  assert.deepEqual(f({ ...plays, person: 'u3' }), { type: 'club', id: 't-1' });
+  assert.deepEqual(f({ chair: 'u3', person: 'u3', board: 'whiteboard-1', facing: 'D' }), { type: 'board', id: 'whiteboard-1' }, '보드를 보고 있지 않아도 보드다(사람이 없는 것과 같다)');
+  assert.deepEqual(f({ chair: 'u3', person: 'u3', way: 'terrace-1' }), { type: 'way', id: 'terrace-1' });
+  assert.deepEqual(f({ chair: 'u3', person: 'u3', thing: 'mug', thingFirst: false }), { type: 'thing', id: 'mug' }, '바닥의 물건도 그 의자보다 먼저다');
+  // 다른 사람이 닿거나(의자의 동료와 다른 사람) · 닿는 의자가 없으면(놀이가 꺼졌다 · 잡을 수 없는 의자) 앉은 동료도 사람이다: 인사
+  assert.deepEqual(f({ ...plays, person: 'u2' }), { type: 'person', id: 'u2' });
+  assert.deepEqual(f({ person: 'u3' }), { type: 'person', id: 'u3' });
+  // 남이 쓰고 있는 운동 기구는 넣지 않는다(gym 이 없다): 그 위의 사람에게 인사가 된다
+  assert.deepEqual(f({ person: 'u5', siren: null, gym: null }), { type: 'person', id: 'u5' });
+  // 바닥의 물건 → 내 자리 → 보드게임 테이블 → 빈 운동 기구 → 소파 · 스툴
+  assert.deepEqual(f({ ...plays, thing: 'mug', nearMySeat: true }), { type: 'thing', id: 'mug' });
+  assert.deepEqual(f({ ...plays, nearSeat: true }), { type: 'club', id: 't-1' });
+  assert.deepEqual(f({ ...plays, club: null, nearSeat: true }), { type: 'gym', id: 'run' });
+  assert.deepEqual(f({ ...plays, club: null, gym: null, nearSeat: true }), { type: 'rest' });
+  // 사이렌은 맨 끝이다: 곁의 걸어서 넘는 문 · 남의 책상 · 동료의 의자가 먼저다
+  assert.deepEqual(f({ siren: 's-1', door: 'door-1' }), { type: 'walk', id: 'door-1' });
+  assert.deepEqual(f({ siren: 's-1', door: 'door-1', walkedThrough: true }), { type: 'siren', id: 's-1' });
+  assert.deepEqual(f({ siren: 's-1', spot: 'u4', spotFace: 'U' }), { type: 'spot', id: 'u4' });
+  assert.deepEqual(f({ siren: 's-1', chair: 'u3' }), { type: 'chair', id: 'u3' });
+  assert.deepEqual(f({ siren: 's-1' }), { type: 'siren', id: 's-1' });
+  // 새 칸이 없는 상태(옛 부르는 쪽)는 예전 차례 그대로다
+  assert.deepEqual(f({ spot: 'u4' }), { type: 'spot', id: 'u4' });
+  assert.equal(f({}), null);
+});
+
+test('남의 책상과 동료의 의자가 둘 다 닿으면 보고 있는 쪽이다: 그 책상을 보고 있으면 책상 보기, 아니면 의자 끌기', () => {
+  assert.deepEqual(f({ spot: 'u4', spotFace: 'U', chair: 'u3', facing: 'U' }), { type: 'spot', id: 'u4' });
+  for (const facing of ['D', 'L', 'R'] as const) assert.deepEqual(f({ spot: 'u4', spotFace: 'U', chair: 'u3', facing }), { type: 'chair', id: 'u3' }, facing);
+  // 하나만 닿으면 어느 쪽을 보든 그것이다
+  for (const facing of ['D', 'U', 'L', 'R'] as const) {
+    assert.deepEqual(f({ spot: 'u4', spotFace: 'U', facing }), { type: 'spot', id: 'u4' }, facing);
+    assert.deepEqual(f({ chair: 'u3', facing }), { type: 'chair', id: 'u3' }, facing);
+  }
+});
+
+test('새 놀이의 안내 줄도 같은 판단(officeFPrompt)에서 나오고, 다른 줄과 같은 말씨다', () => {
+  assert.equal(officeFPrompt({ type: 'chair', id: 'u3' }, { person: '장삐쭈' }), 'F 장삐쭈 님 의자 끌기');
+  assert.equal(officeFPrompt({ type: 'chair', id: 'u3' }, { person: '장삐쭈', again: true }), 'F 장삐쭈 님 의자 다시 잡기');
+  assert.equal(officeFPrompt({ type: 'chair', id: 'u3' }), 'F 동료 님 의자 끌기');
+  assert.equal(officeFPrompt({ type: 'push' }), 'F 의자 밀기 · Esc 제자리로');
+  assert.equal(officeFPrompt({ type: 'push' }, { power: 2 }), 'F 의자 밀기 · 힘 2단계 · Esc 제자리로');
+  assert.equal(officeFPrompt({ type: 'club', id: 't-1' }), 'F 보드게임 테이블에 앉기');
+  assert.equal(officeFPrompt({ type: 'gym', id: 'run' }, { machine: '러닝머신' }), 'F 러닝머신 시작');
+  assert.equal(officeFPrompt({ type: 'siren', id: 's-1' }, { machine: '빨간 사이렌' }), 'F 빨간 사이렌 울리기');
+  assert.equal(officeFPrompt({ type: 'siren', id: 's-1' }), 'F 빨간 사이렌 울리기');
+  assert.equal(officeFPrompt({ type: 'gymOff' }), 'F 운동 끝내기 · 이동 키로 내려오기');
+  assert.equal(officeFPrompt({ type: 'gymOff' }, { checking: true }), '운동 기구 확인 중 · F 취소');
+  // 남이 쓰고 있는 기구는 F 가 할 일이 없을 때만 알린다
+  assert.equal(officeFPrompt(null, { busy: '러닝머신' }), '러닝머신 사용 중');
+  assert.equal(officeFPrompt({ type: 'sit' }, { busy: '러닝머신' }), 'F 내 자리에 앉기');
+  // 무대는 그 줄 위에 따로 얹는 안내가 없고, F 는 무대의 F 한 곳에서만 받는다(실험실의 키 · 창에서 먼저 받는 키에는 F 가 없다)
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(stage, /chairHint|exerciseHint|lab\.prompt\(|chairTarget/);
+  assert.match(stage, /const line = lab\?\.flying \? '' : this\.acting \? '숫자키나 화살표로 골라요 · Esc 닫기' : prompt;/);
+  const between = (from: string, to: string) => { const at = stage.indexOf(from); assert.ok(at > 0, from); return stage.slice(at, stage.indexOf(to, at)); };
+  assert.doesNotMatch(between('private onPreviewKey(', 'private readonly onKeyDown'), /KeyF/);
+  assert.doesNotMatch(between('private readonly onPreviewCapture', 'private gameKey('), /KeyF/);
+  // 새 일들은 무대의 interact 가 한다
+  const act = between('private interact(): void {', 'private boardTarget(');
+  for (const type of ['push', 'chair', 'gymOff', 'gym', 'siren', 'club']) assert.match(act, new RegExp(`action\\.type === '${type}'`), type);
 });

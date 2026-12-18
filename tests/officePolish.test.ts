@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { OFFICE_FLOOR_MODE_HINTS, OFFICE_SKIN_HINT, OFFICE_TOOL_HINTS } from '../src/features/office/domain/officeDecoStore.ts';
 import { OFFICE_MYDESK_AWAY_NOTICE, OFFICE_MYDESK_HINT, OFFICE_MYDESK_NONE_HINT } from '../src/features/office/domain/officeDeskTop.ts';
 
@@ -12,6 +12,16 @@ import { OFFICE_MYDESK_AWAY_NOTICE, OFFICE_MYDESK_HINT, OFFICE_MYDESK_NONE_HINT 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const PANELS = ['OfficeDecoPanel', 'OfficeMyDeskPanel', 'OfficeViewPanel', 'OfficeCharPanel', 'OfficeGuestDecoPanel'] as const;
 const panel = (name: string) => read(`src/features/office/ui/${name}.tsx`);
+/**
+ * The other office screens that came later (내 캐릭터's tabs, the 3D furniture editor, photos, records, weather, the game room):
+ * they keep the same words and the same dimmed buttons. Paths, not PANELS — they are not side panels.
+ */
+const LATER = [
+  ...['OfficeAnimator', 'OfficeEyes', 'OfficeWardrobe', 'OfficePixelPane', 'OfficePartsEditor', 'OfficeBlockEditor', 'BaePhoto', 'OfficeRecordPanel', 'OfficeWeatherPanel']
+    .map((name) => `src/features/office/ui/${name}.tsx`),
+  ...['club', 'cards', 'board'].flatMap((dir) => readdirSync(new URL(`../src/features/office/${dir}/`, import.meta.url))
+    .filter((name) => name.endsWith('.tsx')).map((name) => `src/features/office/${dir}/${name}`)),
+];
 /** the file without its comments (what is on the screen, not what is said about it) */
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
 
@@ -21,7 +31,7 @@ test('the four panels are made of the same parts: one head row, groups with a ti
   assert.match(kit, /<div className="office-px-head">\n\s*<h2 id=\{id\}>\{title\}<\/h2>\n\s*\{children\}\n\s*\{onClose && <button type="button" className="office-deco-btn" onClick=\{onClose\}>닫기<\/button>\}/);
   // the three panels that are opened and closed by a button have the kit's head (name on the left, 닫기 on the right) — not one written by hand
   assert.match(panel('OfficeViewPanel'), /<DecoHead id=\{`\$\{id\}-presets`\} title="시점" onClose=\{onClose\} \/>/);
-  assert.match(panel('OfficeCharPanel'), /<DecoHead id="office-char-title" title="내 캐릭터" onClose=\{onClose\} \/>/);
+  assert.match(panel('OfficeCharPanel'), /<DecoHead id="office-char-title" title="내 캐릭터" onClose=\{onClose\}><OfficePanelSizeButton sizing=\{sizing\} \/><\/DecoHead>/);
   assert.match(panel('OfficeMyDeskPanel'), /const head = <DecoHead id="office-mydesk-title" title="내 책상" onClose=\{close\} \/>;/);
   for (const name of ['OfficeViewPanel', 'OfficeCharPanel', 'OfficeMyDeskPanel']) {
     assert.doesNotMatch(code(panel(name)), /className="office-px-head"/, `${name}: the head row is the kit's`);
@@ -49,6 +59,12 @@ test('one word for one thing: a placed thing is 지우기, a thing on the wall �
     const shown = code(read(file));
     for (const word of ['치우기', '치웁니다', '치웠', '삭제']) assert.ok(!shown.includes(word), `${file}: ${word}`);
   }
+  // the later screens too, and the words the audit of v1.165.0~v1.168.0 found in them (초기화 → 처음으로 · 비우기, 모션 → 동작, 종료 → 닫기 · 끝)
+  assert.ok(LATER.length > 20, 'the game room files are read');
+  for (const file of LATER) {
+    const shown = code(read(file));
+    for (const word of ['치우기', '치웁니다', '치웠', '삭제', '없애기', '초기화', '모션', '이 브라우저', '다시 실행', '종료']) assert.ok(!shown.includes(word), `${file}: ${word}`);
+  }
   const mydesk = panel('OfficeMyDeskPanel');
   assert.match(mydesk, /if \(pickedItem\) removeAt\(pickedItem\.index\); \}\}>지우기 <kbd>Del<\/kbd><\/button>/, 'the same words and key as the furniture\'s');
   assert.match(panel('OfficeDecoPanel'), /store\.removeSelected\(\); \}\}>지우기 <kbd>Del<\/kbd><\/button>/);
@@ -59,6 +75,11 @@ test('a button that cannot be used now is dimmed, not switched off: it keeps the
   for (const name of [...PANELS, 'OfficeArtSection', 'OfficeFloorSection', 'OfficeDecoKit']) {
     const shown = code(panel(name));
     assert.doesNotMatch(shown, /<button[^>]*\sdisabled[=\s>]/, `${name}: no disabled button`);
+  }
+  // the later screens: no switched-off button or field either (an arrow function in a press does not end the tag — `=>` is skipped).
+  // A card's `disabled` is the card part's own prop, not a switched-off button, and the motion board's fieldset while it plays is not a button.
+  for (const file of LATER) {
+    assert.doesNotMatch(code(read(file)), /<(?:button|input|select|textarea)(?:[^>]|=>)*?\sdisabled[=\s>{]/, `${file}: no disabled button`);
   }
   // and pressing one does nothing: the press asks the same thing the dimming does
   const deco = panel('OfficeDecoPanel');
@@ -102,7 +123,7 @@ test('Esc closes the innermost thing, one at a time; closing a panel opened with
   for (const button of buttons) assert.match(button, /onClick=\{\(event\) => \{[^\n]*pressed\(event\);/, button);
   // (내 책상 first saves what a held arrow key left unsaved — tests/officeDeskTop.test.ts, 'a press that takes my desk panel down')
   assert.match(view, /const closeMyDesk = useCallback\(\(\) => \{ keepMyDesk\(\); setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\); focusOpener\('mydesk'\); \}, \[keepMyDesk, focusOpener\]\);/);
-  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} shared=\{shared\} onClose=\{closeChar\}\s+title=\{canTitle \? \{[^\n]*\} : null\} \/>/);
+  assert.match(view, /<OfficeCharPanel art=\{art\} reduce=\{reduce\} note=\{artNote\} shared=\{shared\} onClose=\{closeChar\} size=\{charSize\} onSize=\{changeCharSize\} onTab=\{setCharTab\}\s+title=\{canTitle \? \{[^\n]*\} : null\} \/>/);
   for (const name of ['view', 'char', 'mydesk', 'together']) assert.equal(view.split(`className="office-${name}-toggle"`).length - 1, 1, `${name}: one opener to go back to`);
 });
 

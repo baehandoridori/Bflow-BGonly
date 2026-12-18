@@ -38,13 +38,25 @@
 .office-problem button { padding:6px 14px; border:1px solid rgb(var(--color-accent)); border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px; cursor:pointer; }
 .office-problem button:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 
+/* 사무실이 새 창에 열려 있을 때 본 창의 안내(v1.169.0 — OfficeScreen.tsx). 걷는 화면 대신 가운데 카드 하나. */
+.office-elsewhere { align-items:center; justify-content:center; }
+.office-elsewhere-card { display:flex; flex-direction:column; align-items:center; gap:10px; max-width:min(440px, calc(100% - 32px)); padding:24px 28px;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:12px; background:rgb(var(--color-bg-card)); text-align:center; }
+.office-elsewhere-card p { margin:0; }
+.office-elsewhere-title { font-size:15px; font-weight:600; }
+.office-elsewhere-text { color:rgb(var(--color-text-secondary)); font-size:13px; line-height:1.6; }
+.office-elsewhere-actions { display:flex; gap:8px; margin-top:6px; }
+.office-elsewhere-actions .office-deco-btn { padding:7px 14px; font-size:13px; }
+.office-elsewhere-actions .office-deco-btn:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+
 /* 여는 데 오래 걸릴 때만 보이는 한 줄(바로 열리면 나오지 않는다). */
 .office-loading { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); margin:0; color:rgb(var(--color-text-secondary)); font-size:14px; pointer-events:none; }
 
 /* ── 꾸미기 ── 단추와 패널. 색 견본 단추의 바탕색만 가구·방의 색 그대로이고(인라인), 나머지는 토큰이다. */
 .office-actions { position:absolute; top:12px; right:12px; display:flex; gap:8px; }
 .office-actions:empty { display:none; }
-.office-together-toggle, .office-deco-toggle, .office-char-toggle, .office-view-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+/* .office-bae-toggle: 게임 · 기록 · 사진 · 새 창(다른 화면으로 들어가는 단추 — 켜고 끄지 않아 aria-pressed 가 없다). 옆의 글자 단추와 같은 모양이다. */
+.office-bae-toggle, .office-together-toggle, .office-deco-toggle, .office-char-toggle, .office-view-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }
 .office-together-toggle[aria-pressed="true"], .office-deco-toggle[aria-pressed="true"], .office-char-toggle[aria-pressed="true"], .office-view-toggle[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
 
@@ -82,10 +94,10 @@
 .office-deco-keys dt { color:rgb(var(--color-text-secondary)); }
 .office-deco-keys dd { margin:0; }
 .office-deco kbd { padding:0 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); font:inherit; font-size:11px; }
-.office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-view-toggle:focus-visible, .office-together-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
+.office-bae-toggle:focus-visible, .office-deco-toggle:focus-visible, .office-char-toggle:focus-visible, .office-view-toggle:focus-visible, .office-together-toggle:focus-visible, .office-deco button:focus-visible, .office-deco input:focus-visible, .office-deco-pick:focus-visible, .office-deco-select:focus-visible,
 .office-px-board:focus-visible, .office-px-sv:focus-visible, .office-px-hue:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 /* 밝은 화면: 연보라 테두리는 흰 바탕에서 옅다(대비 2.4:1) — 포커스 테두리만 진한 강조색으로 바꾼다. 어두운 화면은 그대로다. */
-[data-color-mode="light"] :is(.office-stage, .office-deco-toggle, .office-char-toggle, .office-view-toggle, .office-together-toggle, .office-mydesk-toggle, .office-quick-btn, .office-deco button, .office-deco input,
+[data-color-mode="light"] :is(.office-stage, .office-bae-toggle, .office-deco-toggle, .office-char-toggle, .office-view-toggle, .office-together-toggle, .office-mydesk-toggle, .office-quick-btn, .office-deco button, .office-deco input,
   .office-deco-pick, .office-deco-select, .office-px-board, .office-px-sv, .office-px-hue):focus-visible { outline-color:rgb(var(--color-accent)); }
 
 /* ── 도트 편집기 ── 내 캐릭터 패널과 꾸미기의 '직접 그린 그림'이 같이 쓴다. 조절판은 토큰만, 색 견본·색 판·색상 띠의 바탕만 그 색 그대로다(인라인). */

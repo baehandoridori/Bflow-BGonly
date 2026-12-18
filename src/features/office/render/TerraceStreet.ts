@@ -35,6 +35,8 @@ class SnowSteps {
   private bounds: Pick<TerraceDeck, 'x0' | 'z0' | 'w' | 'd'> = {x0:0,z0:0,w:0,d:0};
   private resolution = 32;
   get map() { return this.canvas.map; }
+  /** 아직 옅어지는 발자국이 있다(다 사라지는 장까지 그려야 한다). */
+  get fading() { return this.marks.length > 0; }
   setDeck(deck: TerraceDeck) {
     const {x0, z0, w, d} = deck;
     this.marks.length = 0;
@@ -109,6 +111,8 @@ class SnowSteps {
 }
 
 const inks = ['#f48662', '#74d9ee', '#ffcf60', '#f48ab0', '#a692ed', '#80d6ae'];
+/** 행인이 놀라 있는 시간(초). */
+const STARTLED_SECONDS = 2.65;
 const glyph = {
   '!': ['0110','0110','0110','0110','0110','0000','0110'],
   '?': ['01110','10001','00001','00110','00100','00000','00100'],
@@ -128,6 +132,8 @@ class Pedestrian {
   readonly palette: number;
   startled = -100;
   laugh = false;
+  /** 지난 장에 놀란 모습으로 보였다(놀람이 끝나면 그 모습을 지우는 장이 한 번 더 필요하다). */
+  reacting = false;
   private left = -20;
   private span = 48;
   setDeck(deck: TerraceDeck) {
@@ -195,12 +201,13 @@ class Pedestrian {
     map.needsUpdate = true;
   }
 
+  /** still: 움직임 '최소' — 걷지 않고 선 모습이다. 놀라면 말풍선만 뜨고(통통 튀거나 깜빡이지 않는다) 정해진 시간 뒤에 내려간다. */
   update(dt: number, now: number, camera: PerspectiveCamera, tone: TerraceTone,
-         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3): void {
+         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3, still = false): void {
     const age = now - this.startled;
-    const react = age >= 0 && age < 2.65;
+    const react = age >= 0 && age < STARTLED_SECONDS;
     const p = this.sprite.position;
-    if (!react) {
+    if (!react && !still) {
       const step = dt * this.speed * (tone.wet ? 1.21 : tone.snow ? .82 : 1);
       this.phase += step;
       p.x += this.dir * step;
@@ -210,6 +217,7 @@ class Pedestrian {
     projected.copy(p).project(camera);
     const visible = Math.abs(projected.x) < 1.15 && projected.y < .015 && projected.y > -1.65;
     this.sprite.visible = visible;
+    this.reacting = visible && react;
     if (!visible) return;
     const mat = this.sprite.material;
     mat.opacity = Math.min(1, (.015 - projected.y) / .205);
@@ -218,9 +226,9 @@ class Pedestrian {
     const m = camera.matrixWorld.elements;
     const dir = react ? 'D' : Math.abs(m[0]) > .63 ? (m[0] * this.dir > 0 ? 'R' : 'L') :
       (m[8] * this.dir > 0 ? 'D' : 'U');
-    const key = officeWalkerFrame({dir, moving: !react, walkT: this.phase}) as OfficeFrameKey;
-    const hop = react && age < .67 ? Math.round(Math.abs(Math.sin(age * 9.4)) * (age < .34 ? 7 : 4)) : 0;
-    const pulse = react ? (Math.floor(age * 5) % 2) * 2 : 0;
+    const key = officeWalkerFrame({dir, moving: !react && !still, walkT: this.phase}) as OfficeFrameKey;
+    const hop = react && !still && age < .67 ? Math.round(Math.abs(Math.sin(age * 9.4)) * (age < .34 ? 7 : 4)) : 0;
+    const pulse = react && !still ? (Math.floor(age * 5) % 2) * 2 : 0;
     const pose = [key,tone.wet,tone.snow,react,this.laugh,hop,pulse].join('/');
     if (pose !== this.key) {
       this.draw(frames[key].data,tone,react,hop,pulse);
@@ -234,6 +242,9 @@ export class TerraceStreet {
   readonly group = new Group();
   private shadow = new Mesh(new CircleGeometry(1, 20), new MeshBasicMaterial({ color: officeColor(0x140e22), transparent: true, depthWrite: false }));
   private landed = false;
+  /** 지난 그림에서 그림자가 어디 있었는지(보이지 않으면 ''). 그림자가 움직인 장에만 '다음 장도 다르다'고 답한다 — 내려앉은 사람의 그림자는 멈춘다. */
+  private shadowAt = '';
+  private shadowMoved = false;
   readonly steps = new SnowSteps();
   private frames = OFFICE_DEFAULT_PALETTES.map(p => buildOfficeFrames(officeArtFromPalette(p)));
   private projected = new Vector3();
@@ -257,7 +268,15 @@ export class TerraceStreet {
       this.group.add(walker.sprite);
     }
   }
-  update(camera: PerspectiveCamera, tone: TerraceTone, now: number, input?: TerraceInput) {
+  /**
+   * 움직임 '최소'(still)에서도 다음 장이 이번 장과 달라지는 것: 곧 놀라거나 놀라 있는 행인(놀란 모습이 지워지는 장까지),
+   * 옅어지는 눈 위 발자국, 떨어지는 사람의 그림자(내려앉아 멈춘 뒤에는 세지 않는다). 행인이 걷는 것은 '최소'에서 멈추므로 세지 않는다.
+   */
+  moving(now: number): boolean {
+    return this.shadowMoved || this.steps.fading
+      || this.walkers.some(p => p.reacting || now - p.startled < STARTLED_SECONDS);
+  }
+  update(camera: PerspectiveCamera, tone: TerraceTone, now: number, input?: TerraceInput, still = false) {
     this.steps.update(now,tone.snow,input);
     const fall=input?.fall;
     this.shadow.visible=!!fall&&fall.z>=this.rail;
@@ -276,6 +295,10 @@ export class TerraceStreet {
       }
     }
     this.landed=!!fall&&fall.impact>=0;
+    // 떨어지는 동안은 매 장 움직이고, 내려앉은 뒤(돌아올 때까지 최대 60초 누워 있다)에는 그대로다: 움직인 장 다음의 한 장까지만 센다.
+    const at=this.shadow.visible&&fall?`${fall.x},${fall.y},${fall.z}`:'';
+    this.shadowMoved=at!==''&&at!==this.shadowAt;
+    this.shadowAt=at;
     const dt = this.last < 0 ? 0 : Math.min(.15, Math.max(0, now - this.last));
     this.last = now;
     if (input && input.gasAt > this.gasAt && now - input.gasAt < .8) {
@@ -292,7 +315,7 @@ export class TerraceStreet {
         if (second) { second.startled = now + .3; second.laugh = true; }
       }
     }
-    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected);
+    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected,still);
   }
   dispose() {
     this.shadow.geometry.dispose();this.shadow.material.dispose();

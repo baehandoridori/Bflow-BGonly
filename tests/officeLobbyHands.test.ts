@@ -37,7 +37,9 @@ test('게임 선택과 방 만들기 아래 한 목록에 참가 가능한 방�
   const html=renderToStaticMarkup(React.createElement(ClubLobby,{
     room:undefined,rooms:[live,full,freeze,waiting],nick:'닉네임',send:noop,close:noop,
   }));
-  assert.match(html,/게임 선택.*방 만들기.*게임방 목록.*빈 자리.*1\/2명.*참가.*꽉 찬 방.*disabled="".*정원 마감.*이쪽은 관전.*관전<\/button>/);
+  // 꽉 찬 방의 단추는 끄지 않고(aria-disabled) 누르면 아무 일도 없다 — 꺼진 단추는 포커스를 문서 바닥으로 떨어뜨린다.
+  assert.match(html,/게임 선택.*방 만들기.*게임방 목록.*빈 자리.*1\/2명.*참가.*꽉 찬 방.*aria-disabled="true".*정원 마감.*이쪽은 관전.*관전<\/button>/);
+  assert.doesNotMatch(html,/ disabled=""/);
   assert.doesNotMatch(html,/술래잡기 중/);
 });
 

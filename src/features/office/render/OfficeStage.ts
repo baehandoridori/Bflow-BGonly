@@ -117,10 +117,10 @@ import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_COUGH_AT, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_GAS_DEFAULT_COLOR, OfficeGas, officeFart, parseOfficeFart } from '../domain/officeGas';
 import type { OfficeAir } from '../domain/officeGas';
 import { OFFICE_SMOKE, OFFICE_SMOKE_ME, OfficeSmokers } from '../domain/officeSmoke';
-import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeNudgeKey, officePickPerson, officeTurnKey } from '../domain/officeInput';
+import { OFFICE_SEAT_REACH, OfficeFocusPick, isOfficeChatKey, isOfficeJumpKey, isOfficeMoveCode, isOfficeShortcutChord, isOfficeTextEntry, officeDrawPace, officeEditPress, officeKeyDirection, officeKeyOwner, officeModalOpen, officeNudgeKey, officePickPerson, officeTurnKey } from '../domain/officeInput';
 import type { OfficeDrawPace } from '../domain/officeInput';
 import {
-  OFFICE_NUMBER_REST, officeActKey, officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFPrompt, officeNearerOnWall, officeNumberKey, officePlayNoteText,
+  OFFICE_NUMBER_REST, officeActKey, officeBoardAimed, officeBoardFaceZ, officeBoardInReach, officeDoorAimed, officeFAction, officeFOpensWindow, officeFPrompt, officeNearerOnWall, officeNumberKey, officePlayNoteText,
   officeQuickBoard, officeQuickTarget, officeVentAimed, officeVentInReach, officeVentName, officeWalkedThroughLeft,
 } from '../domain/officeInteract';
 import type { OfficeFAction, OfficeOpenKind, OfficeQuickTarget } from '../domain/officeInteract';
@@ -163,7 +163,11 @@ import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople'
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
-/** 테라스(바깥)에 나가 있을 때의 바탕: 하늘색 한 가지. 난간 너머로는 아무것도 그리지 않는다. */
+/**
+ * 테라스(바깥)에 나가 있을 때 그림판을 비우는 바탕색(하늘색 한 가지). 바탕일 뿐이다: 테라스를 보는 동안 바깥 풍경(하늘 · 원경 · 거리 —
+ * terraceSky.js · OfficeTerrace.ts 의 makeDistrict, v1.165.0 에 코덱스가 그린 시안)이 날씨를 켜 두었으면 늘, 껐으면 장외 비행 중에만 그 위를
+ * 덮는다(draw 의 exterior). 이 색만 보이는 것은 바깥 풍경을 그리지 않는 때다.
+ */
 const OFFICE_SKY = '#a9d8ec';
 /** 다른 공간으로 가는 문에 대고 이만큼(초) 걸으면 F 를 누르지 않아도 지나간다. */
 const OFFICE_WAY_PUSH_SECONDS = 0.22;
@@ -532,6 +536,23 @@ export class OfficeStage {
     this.options.onMove?.(this.liveSpot());
     this.wake();
   }
+  /**
+   * 지금 게임 자리(clubSit)에 앉을 수 없는 까닭 한 줄. 앉을 수 있으면 ''. 안내는 부르는 쪽(OfficeView 의 '게임' 단추 · 머리 위 '참가')만 띄운다 —
+   * clubSit 은 조용히 거절한다: F 의 차례(officeFAction)가 그 거절에 기대어 다음 일(기구에서 내리기 등)로 넘어간다.
+   */
+  clubBlocked():string{
+    const lab=this.lab, held=this.heldState();
+    if(!lab||this.disposed)return '지금은 게임을 열 수 없어요.';
+    if(this.deco.getState().edit.on)return '꾸미기를 끝낸 뒤에 게임을 열 수 있어요.';
+    if(this.open)return '열려 있는 창을 닫은 뒤에 게임을 열 수 있어요.';
+    if(lab.flying)return '사무실로 돌아온 뒤에 게임을 열 수 있어요.';
+    if(lab.occupied)return '운동 기구에서 내려온 뒤에 게임을 열 수 있어요.';
+    if(this.iceActive)return '얼음땡이 끝난 뒤에 게임을 열 수 있어요.';
+    if(held==='carried')return '들려 있는 동안에는 게임을 열 수 없어요.';
+    if(held==='led')return '손을 잡고 있는 동안에는 게임을 열 수 없어요.';
+    if(lab.down||held==='tumble')return '일어난 뒤에 게임을 열 수 있어요.';
+    return '';
+  }
   clubSit(table?:OfficeProp){
     if(!this.lab||this.lab.held||this.deco.getState().edit.on||this.open||this.iceActive||this.heldState())return false;
     this.lab.stop();this.dropKeys();this.clubActive=true;this.clubRoom=null;
@@ -595,7 +616,9 @@ export class OfficeStage {
   private lab:BaePlay|null=null;
   private motion:BaeMotion|null=null;
   private startMotion(slot:number){
-    if(!this.motion||this.seatId||this.lab?.held||this.play?.mine().state!=='none'){
+    // 앉아 있으면 그 까닭을 따로 알린다(하지도 않은 '하던 동작'을 마치라고 하지 않는다).
+    if(this.seatId){this.options.onNotice?.('앉아 있을 때는 동작을 할 수 없어요. 일어난 뒤 다시 눌러 주세요.');return;}
+    if(!this.motion||this.lab?.held||this.play?.mine().state!=='none'){
       this.options.onNotice?.('하던 동작을 마친 뒤 다시 눌러 주세요.');return;
     }
     if(!this.motion.trigger(slot)){
@@ -604,21 +627,65 @@ export class OfficeStage {
     this.dropKeys();this.walker.path=[];this.walker.goal=null;this.walker.moving=false;this.walker.walkT=0;
   }
   private shotYaw=0;
+  /**
+   * 사진 모드인 동안(ui/BaePhoto.tsx 가 켜고 끈다): 키 · 휠 · 끌기 · 가운데 단추로 바꾼 시점을 평소 시점으로 알리지 않는다(개인 설정에 적히지
+   * 않는다) — 나가면 사진 모드를 열기 전의 시점으로 돌아가므로, 화면 · 시점 패널 · 다음 실행이 같은 시점이다. 창을 여는 F(보드 · 내 자리 화면 ·
+   * 남의 책상 · 보드게임 테이블)와 숫자키 1~3 도 받지 않는다 — 앉기 · 일어나기 · 내려오기 같은 F 는 된다(onKeyDown).
+   */
+  private photo=false;
+  photoMode(on:boolean){this.photo=on}
   photoView():{tilt:number;fov:number;near:number;turn:number}{return {...this.angleGoal,near:this.viewNear,turn:this.turn}}
   photoSet(v:{tilt:number;fov:number;near:number;turn:number}){
     this.setViewAngle({tilt:v.tilt,fov:v.fov},true);this.setViewNear(v.near,true);this.setViewTurn(officeTurn(v.turn),true);this.wake();
+  }
+  /**
+   * 사진 패널의 거리 막대가 쓸 범위: 무대가 실제로 받는 거리(setViewNear 가 자르는 범위)다. 아직 그림판이 없으면 null(패널은 제 범위를 쓴다).
+   * 패널은 이 범위로 좁히기만 한다 — 넓히면 무대가 잘라서 막대와 화면이 어긋난다.
+   */
+  photoNearRange():{min:number;max:number}|null{
+    if(this.disposed||!this.view)return null;
+    return this.nearRange(this.baseScale());
   }
   photoCanvas(){
     if(!this.lab||this.lost||this.disposed)throw Error('촬영할 수 없는 상태예요.');
     this.draw();return this.lab.capture(this.canvas);
   }
   quietAlarm(){this.lab?.quiet()}
+  /**
+   * 장외에서 사무실로 돌아온다. 설 자리: 던져진 테라스로 난 문의 실내 쪽 → 없으면 내 자리 곁 → 그것도 없으면 처음 자리(spawn), 그 근처의 빈칸이다
+   * (막혀 있을 수 있어 빈칸 찾기를 거친다). 돌아온 자리는 다음 장에 한 번 알린다(mustTell).
+   */
   backFromFlight(){
     if(!this.lab?.away)return;
+    const from=this.lab.flightFrom;
     this.lab.returnToRoom();this.dropKeys();
-    const spot=officeNearestFreeShown(this.grid,this.spaces,0,.5,10.5,4)??this.deco.getState().deco.layout.spawn;
+    const near=this.flightReturnNear(from);
+    const spot=(near&&officeNearestFreeShown(this.grid,this.spaces,0,near.x,near.z,4))??this.deco.getState().deco.layout.spawn;
     Object.assign(this.walker,{...spot,dir:'U',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.wake();
+  }
+  /** 장외에서 돌아올 곳(빈칸을 찾기 전의 자리). from 은 던져진 자리. 찾을 곳이 없으면 null(처음 자리로 간다). */
+  private flightReturnNear(from:{x:number;z:number}|null):{x:number;z:number}|null{
+    const space=from?officeSpaceAt(this.grid,this.spaces,from.x,from.z):-1;
+    if(from&&officeSpaceOutdoor(space)){
+      let best:{x:number;z:number}|null=null, far=Infinity;
+      const take=(door:{x:number;z:number},inside:{x:number;z:number})=>{
+        const d=Math.hypot(door.x-from.x,door.z-from.z);
+        if(d<far){far=d;best=inside;}
+      };
+      // 떨어진 테라스(공간)와 실내(0)를 잇는 문: 테라스 문(이어 붙지 않은 테라스)과 걸어서 넘는 보통 문.
+      for(const way of this.ways){
+        if(way.space===space&&way.otherSpace===0)take(way.near,way.far);
+        else if(way.otherSpace===space&&way.space===0)take(way.far,way.near);
+      }
+      for(const door of this.spaceDoors){
+        const out=door.sides.find(side=>side.space===space), inside=door.sides.find(side=>side.space===0);
+        if(out&&inside)take(out.front,inside.front);
+      }
+      if(best)return best;
+    }
+    const seat=this.seatOf(this.deco.getState().deco.mySeat);
+    return seat?{x:seat.x,z:seat.z}:null;
   }
   private readonly host: HTMLElement;
   private readonly options: OfficeStageOptions;
@@ -634,6 +701,8 @@ export class OfficeStage {
   private readonly terraceState = terraceUniforms();
   private offWeather: (() => void) | null = null;
   private nextSkyFrame = 0;
+  /** 테라스에서 본 창 안 그림이 1초 20번 간격 때문에 한 장 늦었다: 다음 장을 한 번 더 그려 따라잡는다(사람이 멈춘 마지막 자리까지). */
+  private windowsBehind = false;
   private scene: OfficeScene | null = null;
   /** 꾸미기 입력과 미리 보기를 받는 상자. 늘 사무실의 것(options.deco)이고, 손님이 그림을 놓는 동안만 그 손님의 상자다(setEditDeco). */
   private deco: OfficeDecoStore;
@@ -919,7 +988,7 @@ export class OfficeStage {
     this.seatLabels = new OfficeSeatLabels();
     if(this.options.terracePreview)this.motion=new BaeMotion(()=>this.stir(),this.options.onMotion);
     if(this.options.terracePreview)this.lab=new BaePlay(this.host,this.myId,()=>this.wake(),
-      s=>this.options.onNotice?.(s),d=>this.options.onDeed?.(d),(x,z)=>this.scene?.spaceShows(x,z)??false);
+      s=>this.options.onNotice?.(s),d=>this.options.onDeed?.(d),(x,z)=>this.scene?.spaceShows(x,z)??false,id=>this.nameOf(id));
     this.walker = createOfficeWalker(this.options.enterAt ?? this.deco.getState().deco.layout.spawn);
     this.movers = [this.walker];
     this.people = new OfficePeople({
@@ -966,7 +1035,8 @@ export class OfficeStage {
     if(this.lab)window.addEventListener('keydown',this.onPreviewCapture,true);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
-    if (this.options.onChatKey) {
+    // 포커스를 어떻게 얻었는지(키보드로 고른 단추인지)는 Enter 의 채팅과 Space 의 점프(실험실)가 묻는다.
+    if (this.options.onChatKey || this.lab) {
       this.focusPick.enter(document.activeElement as HTMLElement | null);
       window.addEventListener('focusin', this.onFocusIn);
       window.addEventListener('focusout', this.onFocusOut);
@@ -1111,11 +1181,11 @@ export class OfficeStage {
     this.wake();
   }
 
-  /** 보는 방향을 왼쪽(-1) · 오른쪽(1)으로 90도 돌리고, 고른 방향을 알린다(키로 돌렸을 때). */
+  /** 보는 방향을 왼쪽(-1) · 오른쪽(1)으로 90도 돌리고, 고른 방향을 알린다(키로 돌렸을 때 — 사진 모드에서는 알리지 않는다). */
   private turnBy(step: -1 | 1): void {
     const next = officeTurn(this.turn + step);
     this.setViewTurn(next);
-    this.options.onViewTurn?.(next);
+    if (!this.photo) this.options.onViewTurn?.(next);
   }
 
   /**
@@ -1373,6 +1443,8 @@ export class OfficeStage {
     this.yieldSeat();
     if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
     if (changed) this.stir();
+    // 장외로 날아간 사람이 정말 다시 움직였다(같은 소식이 한 번 더 온 것이 아니다): 그 사람의 'back' 을 놓쳤어도 돌아온 것이다.
+    if (changed && event.t === 'move') { const u = people.linked(event.s)?.u; if (u) this.lab?.moved(u); }
     this.playFollows(event, changed, before);
   }
 
@@ -2206,14 +2278,37 @@ export class OfficeStage {
     // 서면 보드 — 그 문이 여닫는 문이었을 때와 같다).
     const doorFirst = !!way && pick === 'board' && officeNearerOnWall(this.walker, board, way.portal.door) === 'vent';
     const mine = this.play?.mine().state, person = seated || editing ? null : this.personInReach(), thing = seated || editing ? null : this.thingInReach();
+    const spot = seated || editing ? null : this.spotInReach();
+    // 실험실의 것(보드게임 테이블 · 운동 기구 · 사이렌)과 동료의 의자는 그 차례에 끼워 넣는다 — 무대가 F 를 먼저 가로채지 않는다.
+    const free = this.labFree(), lab = free ? this.lab?.reach(this.walker) : null;
     return officeFAction({
       open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : null, held: this.heldState(),
       seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person, nearMySeat: !seated && !!this.nearMySeat(), mySeatTaken: !seated && this.people?.seatsTaken().get(deco.mySeat ?? '') === 'walk', nearSeat: !seated && !!this.nearOpenSeat(),
       way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
-      homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person), spot: seated || editing ? null : this.spotInReach(),
+      homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person),
+      spot: spot?.person ?? null, spotFace: spot?.face ?? null,
+      towing: this.chairs.towing, exercising: !!this.lab?.occupied,
+      club: free ? this.nearbyClubTable()?.id ?? null : null, gym: lab?.gym?.id ?? null, siren: lab?.siren?.id ?? null,
+      chair: free && this.plays && !this.holdingThing() ? this.chairs.nearest(this.walker, OFFICE_SEAT_REACH) : null,
     });
+  }
+
+  /**
+   * 실험실의 놀이(보드게임 테이블 · 운동 기구 · 사이렌)와 동료의 의자 끌기가 F 에 닿는 때: 실험실이 있고, 서 있고, 열린 것이 없고, 꾸미는 중 ·
+   * 보드게임 · 컬링 · 사람과 놀이하는 중이 아니며, 기구 위 · 쓰러짐 · 날아감도 아니다(그때의 F 는 하던 일의 것이다).
+   */
+  private labFree(): boolean {
+    const lab = this.lab;
+    return !!lab && !lab.held && this.seatId === null && this.open === null && !this.deco.getState().edit.on && !this.iceActive && !this.clubActive
+      && this.play?.mine().state === 'none';
+  }
+
+  /** 배치에 놓인 가구(id)의 이름(사이렌 · 운동 기구의 안내에 쓴다). */
+  private propName(id: string | null | undefined): string | undefined {
+    const kind = id ? this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind : undefined;
+    return kind ? officeFurniture(kind)?.name : undefined;
   }
 
   /** 곁에 서 있는, 맞닿은 다른 공간으로 난 보통 문(걸어서 넘는 문 — 가구로 막힌 문은 아니다). 꾸미는 중이거나 공간이 하나뿐이면 없다. */
@@ -2243,6 +2338,12 @@ export class OfficeStage {
     else if (action.type === 'home') this.homeThing();
     else if (action.type === 'thing') this.grabThing(action.id);
     else if (action.type === 'spot') this.openSpot(action.id);
+    // 동료의 의자: 끌고 있으면 밀고(push), 아니면 그 동료의 의자를 끈다(domain/officeChairGame.ts).
+    else if (action.type === 'push' || action.type === 'chair') { if (this.chairs.interact(action.type === 'chair' ? action.id : null, this.walker)) this.stir(); }
+    // 운동 기구 위에서는 내려오고, 비어 있는 기구에는 올라서고, 사이렌은 울린다. 누르고 있던 이동키로 바로 내려오지 않게 키를 비운다.
+    else if (action.type === 'gymOff') { if (this.lab?.interact(this.walker)) this.dropKeys(); }
+    else if (action.type === 'gym' || action.type === 'siren') { if (this.lab?.use(this.walker, action.id)) this.dropKeys(); }
+    else if (action.type === 'club') { const table = this.clubTables.find(({ prop }) => prop.id === action.id)?.prop; if (table) this.clubSit(table); }
   }
 
   private boardTarget(item: OfficeWallItem): OfficeBoardTarget {
@@ -2363,7 +2464,8 @@ export class OfficeStage {
     // 이동키는 화면 기준이다(위 키 = 화면 위): 돌려 본 화면에서는 그만큼 돌려 세계의 방향으로 바꾼다.
     // 남이 나를 들었거나 손을 이끌거나 내가 굴러가는 중이면(held) 걷지 않는다: 자리는 놀이의 계산이 정한다(아래의 stepPlay).
     const lab=this.lab;
-    const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on)??false;
+    // 창이 보이지만 포커스를 잃었는지(그리는 빠르기가 줄어든 때 — officeDrawPace): 기구 위에서 오래 그러면 내려온다.
+    const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
     const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
@@ -2491,13 +2593,15 @@ export class OfficeStage {
               : action?.type === 'thing' ? { thing: this.thingName(action.id) }
                 : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
                   : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() }
-                    : action?.type === 'release' ? { carried: held === 'carried' } : {});
-    const exerciseHint=lab&&!this.open&&!this.deco.getState().edit.on&&!seated&&this.play?.mine().state==='none'?(this.nearbyClubTable()?'F 보드게임 테이블에 앉기':lab.prompt(this.walker)):'';
-    const rider = this.chairTarget();
-    const power = lab?.strength ?? 0;
-    const chairHint = this.chairs.towing ? `F 의자 밀기${power ? ` · 힘 ${power}단계` : ''} · Esc 제자리로`
-      : rider ? `F ${this.nameOf(rider) ?? '동료'}님 의자 ${this.chairs.pose(rider) ? '다시 잡기' : '끌기'}` : '';
-    const line = lab?.flying ? '' : this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : chairHint || exerciseHint || prompt;
+                    : action?.type === 'release' ? { carried: held === 'carried' }
+                      : action?.type === 'chair' ? { person: this.nameOf(action.id) ?? undefined, again: !!this.chairs.pose(action.id) }
+                        : action?.type === 'push' ? { power: lab?.strength ?? 0 }
+                          : action?.type === 'gymOff' ? { checking: !lab?.exercising }
+                            : action?.type === 'gym' || action?.type === 'siren' ? { machine: this.propName(action.id) }
+                              // F 가 할 일이 없을 때만: 닿는 운동 기구를 남이 쓰고 있으면 알린다(그 기구는 F 를 잡지 않는다).
+                              : !action && !this.open && this.labFree() ? { busy: this.propName(lab?.reach(this.walker).busy?.id) } : {});
+    // 한 줄은 F 의 판단 하나(officeFPrompt)에서 나온다 — 그 위에 따로 얹는 안내가 없다. 날아가는 동안은 비우고, 사람의 메뉴가 열려 있으면 메뉴의 것이다.
+    const line = lab?.flying ? '' : this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
@@ -2510,7 +2614,9 @@ export class OfficeStage {
       const face = this.motion.tracksEyes ? this.project(p.x, p.y, p.z, 1.02) : null;
       const state = this.walker.moving || mine?.moving ? 'moving'
         : seated || held || mine || this.hop || this.deco.getState().edit.on ? 'busy' : 'idle';
-      if (this.motion.step(this.me, this.art.getState().avatar, state, face)) this.mustDraw = true;
+      // 그림 창고의 rev 를 넘긴다: 내 그림이 바뀌었는지는 rev 가 바뀐 때만 점으로 본다(한 장마다 보지 않는다).
+      const drawn = this.art.getState();
+      if (this.motion.step(this.me, drawn.avatar, state, face, drawn.rev)) this.mustDraw = true;
     }
     // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
@@ -2533,7 +2639,10 @@ export class OfficeStage {
     // 보이는 남이 걸었거나, 나타나고 사라졌다.
     if (others?.changed || playing.changed || things.changed) this.mustDraw = true;
     const outside = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && readWeather().enabled;
-    if (outside && _now >= this.nextSkyFrame) {
+    // 테라스의 다음 장이 이번 장과 달라질 때만 다시 그린다: 움직임 '최소'면 테라스가 멈춘 한 장을 그리고 moving() 으로 답한다(차 · 행인 · 비는 멈추고,
+    // 놀라는 행인 · 옅어지는 발자국 · 떨어지는 사람의 그림자만 센다). 분 · 날씨가 바뀐 것은 subscribeWeather → wake() 가 한 장을 그리게 한다.
+    const sky = outside && (this.terrace?.moving(_now / 1000, this.reduce) ?? true);
+    if (sky && _now >= this.nextSkyFrame) {
       this.nextSkyFrame = _now + (this.reduce ? 120 : 48);
       this.mustDraw = true;
     }
@@ -2551,8 +2660,10 @@ export class OfficeStage {
     if (this.mustTell) this.busy = true;
     // 걸어서 막 넘은 문의 F 를 쉬는 시간도 흘러야 한다(키를 떼고 서 있어도). 쉬면 남은 시간이 멈춰 안내도 F 도 돌아오지 않는다.
     if (this.walkedThrough > 0) this.busy = true;
+    // 창 안 그림이 간격 때문에 한 장 늦었으면 다음 장도 그린다(따라잡으면 false 가 되어 쉰다).
+    if (this.windowsBehind) { this.mustDraw = true; this.busy = true; }
     if(playingFX||lab?.active)this.busy=true;
-    if (outside) this.busy = true;
+    if (sky) this.busy = true;
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
@@ -2570,6 +2681,7 @@ export class OfficeStage {
     this.terraceState.exterior.value = exterior ? 1 : 0;
     scene.daylight?.update(readWeather(), this.viewSpace === 0);
     let extra = 0;
+    this.windowsBehind = false;
     if (exterior) {
       const seconds = began / 1000;
       const terrace = this.terrace ??= new OfficeTerrace(this.terraceState);
@@ -2578,8 +2690,8 @@ export class OfficeStage {
         x:this.walker.x,z:this.walker.z,moving:this.walker.moving&&!this.lab?.airborne(this.myId),gasAt:Number.isFinite(this.lastFart)?this.lastFart/1000:-100,
         people:this.playPeople().slice(1).filter(p=>officeSpaceAt(this.grid,this.spaces,p.x,p.z)===this.viewSpace).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
         fall:this.lab?.flight
-      });
-      scene.previewWindows(true, tone.n, tone.dusk, seconds);
+      }, this.reduce);
+      this.windowsBehind = scene.previewWindows(true, tone.n, tone.dusk, seconds);
       extra = calls;
     } else if (this.terrace) {
       scene.previewWindows(false, 0, 0, 0);
@@ -2783,7 +2895,7 @@ export class OfficeStage {
     const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), this.viewFits(view));
     if (next === near) return;
     this.setViewNear(next);
-    this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
+    if (!this.photo) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
   }
 
   /** 한 장만큼 새 거리로 옮겨 간다. 이번 장에 담는 범위가 달라졌으면 true. */
@@ -2882,8 +2994,8 @@ export class OfficeStage {
     // 기울기: 막대를 끄는 것과 같다(다음 장에 바로 그 기울기).
     if (tilted) { this.angleGoal = officeViewAngle(at.tilt, this.angleGoal.fov); this.snapAngle = true; }
     this.wake();
-    // 패널의 표시가 따라오게 알린다(저장은 손을 뗀 뒤에).
-    if (changed) { drag.told = true; this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, true); }
+    // 패널의 표시가 따라오게 알린다(저장은 손을 뗀 뒤에). 사진 모드에서는 알리지 않는다(나가면 열기 전의 시점으로 돌아간다).
+    if (changed && !this.photo) { drag.told = true; this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, true); }
   };
 
   private readonly onViewUp = (event: PointerEvent): void => {
@@ -2919,7 +3031,7 @@ export class OfficeStage {
       else { this.yawGoal = end.yaw; this.swingFrom = this.yaw; this.swingT = 0; }
     }
     this.wake();
-    if (drag.told || this.turn !== drag.turn0 || !officeViewSame(this.angleGoal, drag.angle0)) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
+    if (!this.photo && (drag.told || this.turn !== drag.turn0 || !officeViewSame(this.angleGoal, drag.angle0))) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
   }
 
   /** 걸어 다니는 동안의 휠: 위로 굴리면 가까이, 아래로 굴리면 멀리(끝에 닿으면 멈춘다). */
@@ -2946,6 +3058,8 @@ export class OfficeStage {
     const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
     // 다른 단추를 누른 채 함께 눌린 것은 세지 않는다(가구를 끌거나 시점을 끄는 도중에 화면이 되돌아가지 않게).
     if (!free || this.viewDrag || this.lost || (event.buttons & ~4)) return;
+    // 사진 모드에서도 하지 않는다: 처음 시점이 개인 설정에 적히면 나간 뒤의 화면과 어긋난다(사진 모드의 '처음 시점' 단추가 그 안에서 되돌린다).
+    if (this.photo) return;
     // 꾸미는 동안 휠로 물러나 있었으면 그것도 처음으로(저장하는 값이 아니라 여기서 바로 되돌린다).
     if (this.zoomStep !== 0) { this.zoomStep = 0; this.applyView(); }
     this.options.onViewReset?.();
@@ -2988,7 +3102,8 @@ export class OfficeStage {
         me: () => this.myId, grid: () => this.grid,
         people: () => this.playPeople(),
         // 창이 가려져 있으면(그리지 않는다) 놀이에 들어가지 않는다. 책상 위 물건을 들고 있는 동안에도 그렇다(손이 없다).
-        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on && !this.holdingThing(),
+        // 장외로 날아가 있는 동안(돌아올 때까지)에도 받지 않는다: 내 화면에서 나는 거리에 있다. 기구 위는 그대로 받는다(들리면 내려온다 — holdStill).
+        free: () => this.seatId === null && this.open === null && this.loop !== null && !this.lost && !this.deco.getState().edit.on && !this.holdingThing() && !this.lab?.flying,
       },
       send: (deed) => this.options.onDeed?.(deed),
       say: (u, text) => { if (u === this.myId) this.say(text); else if (this.loop) { this.people?.quip(u, text); this.stir(); } },
@@ -3053,6 +3168,8 @@ export class OfficeStage {
     if (held === 'carried' || held === 'tumble') { this.putOut(); this.dropThing(); }
     if (held && !this.wasHeld) {
       this.lab?.stop();
+      // 끌던 의자도 제자리에 놓는다(quitPlay 와 같다) — 그래야 들린 뒤의 첫 F · Esc 가 내려오기 · 손 놓기다(의자 밀기 · 놓기가 아니다).
+      this.chairs.cancel();
       walker.path = []; walker.goal = null; walker.moving = false; walker.walkT = 0;
       this.dropKeys();
       this.closeActs();
@@ -3107,11 +3224,17 @@ export class OfficeStage {
     return !!at && Math.hypot(at.x - x, at.z - z) <= reach && (officeSameRoom(this.grid, this.walker, at) || !officeSegmentHits(this.grid, x, z, at.x, at.z));
   }
 
-  /** F 가 닿는 사람. */
+  /**
+   * F 가 닿는 사람. 장외로 날아간 사람은 아니다(flown): 놀이의 계산에는 던져진 테라스의 자리가 남아 있지만 그 사람은 거리에 누워 있다 —
+   * 돌아올 때까지(그 사람의 'back' · 다음 움직임 · 늦어도 1분) F 도 누르기도 닿지 않는다.
+   */
   private personInReach(): string | null {
-    const u = this.options.onDeed ? this.play?.target() ?? null : null;
+    const u = this.options.onDeed ? this.play?.target(this.flown) ?? null : null;
     return u !== null && this.people?.shownAt(u) && this.actsFor(u).length > 0 ? u : null;
   }
+
+  /** 장외로 날아가 아직 돌아오지 않은 남(render/BaePlay.ts 의 inFlight). */
+  private readonly flown = (u: string): boolean => !!this.lab?.inFlight(u);
 
   /** 사람에게 F 를 눌렀다(또는 곁의 사람을 눌렀다): 할 일이 하나면 바로 하고, 여럿이면 메뉴를 연다. */
   private meet(u: string, choose = false): void {
@@ -3228,11 +3351,12 @@ export class OfficeStage {
     return true;
   }
 
-  /** 마우스가 가리키는 사람(사무실을 보고 있는 남 — 앱만 켜 둔 사람은 아니다). 여럿이 겹치면 가운데가 가까운 쪽. */
+  /** 마우스가 가리키는 사람(사무실을 보고 있는 남 — 앱만 켜 둔 사람 · 장외로 날아간 사람은 아니다). 여럿이 겹치면 가운데가 가까운 쪽. */
   private personAimed(event: { clientX: number; clientY: number }, after?: string): string | null {
     if (!this.options.onDeed || !this.play) return null;
     const hits: { id: string; distance: number }[] = [];
     for (const { u } of this.people?.present() ?? []) {
+      if (this.flown(u)) continue;
       const at = this.people?.shownAt(u), top = at && this.project(at.x, at.y, at.z, at.up, -0.3), foot = at && this.project(at.x, at.y, at.z, 0, 0.3);
       if (!top || !foot || event.clientX < top.x || event.clientX > foot.x || event.clientY < top.y || event.clientY > foot.y) continue;
       const far = Math.hypot(event.clientX - (top.x + foot.x) / 2, event.clientY - (top.y + foot.y) / 2);
@@ -3351,6 +3475,10 @@ export class OfficeStage {
   /** 다른 프로그램으로 넘어갈 때의 것은 넘긴다 — 돌아오면 같은 곳에 다시 들어온다. */
   private readonly onFocusOut = (): void => { if (document.hasFocus()) this.focusPick.leave(); };
 
+  /**
+   * 무대가 키의 주인을 묻기 전에 창에서 먼저 받는 키(머리말의 규칙은 domain/officeInput.ts). 키의 주인을 따르지 않는 것은 의도한 예외 둘 —
+   * 떨어진 뒤의 '아무 키로 돌아오기'와 경보의 Esc — 뿐이고, Ctrl+1~4(동작)는 키의 주인이 무대일 때만 받는다. 글자를 치는 칸이면 아무것도 받지 않는다.
+   */
   private readonly onPreviewCapture = (event: KeyboardEvent) => {
     if(this.clubActive||!this.lab || event.defaultPrevented || isOfficeTextEntry(document.activeElement as HTMLElement|null))return;
     if (this.lab.flying) {
@@ -3364,12 +3492,11 @@ export class OfficeStage {
       } else if (this.lab.away && !event.repeat && !/^(Shift|Control|Alt|Meta)(Left|Right)$/.test(event.code)) this.backFromFlight();
       else return;
     }
+    // 경보가 울리는 동안의 Esc 는 경보 끄기다(의도한 예외 — 열려 있는 것 · 사진 모드보다 먼저. 위에서 넘긴 Esc 는 경보 그림이 따로 들어 끈다).
     else if(this.lab.alarm&&event.code==='Escape')this.lab.quiet();
-    else if(!this.open&&!this.deco.getState().edit.on&&event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey&&/^(Digit|Numpad)[1-4]$/.test(event.code)){
+    // Ctrl+1~4 동작: 키의 주인이 무대일 때만(열려 있는 것이 없고, 포커스가 키를 스스로 쓰는 칸이 아닐 때). 아니면 건드리지 않고 넘긴다.
+    else if(this.keyOwner()==='stage'&&!this.deco.getState().edit.on&&event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey&&/^(Digit|Numpad)[1-4]$/.test(event.code)){
       if(!event.repeat)this.startMotion(Number(event.code.slice(-1)));
-    }
-    else if(!this.open&&this.deco.getState().edit.on&&event.code==='KeyF'&&!isOfficeShortcutChord(event)&&this.lab.nearest(this.walker)?.kind==='siren'){
-      if(!event.repeat)this.lab.ring();
     }else return;
     event.preventDefault();event.stopImmediatePropagation();
   };
@@ -3384,43 +3511,44 @@ export class OfficeStage {
     }
     return false;
   }
-  /** 업무 중 자리 표시와 실제 착석 모두. 서 있는 동료가 더 가까우면 기존 상호작용을 유지한다. */
-  private chairTarget(): string | null {
-    if (!this.lab || this.open || this.acting || this.seatId || this.iceActive || this.clubActive || !this.plays ||
-        this.deco.getState().edit.on || this.play?.mine().state !== 'none' || this.holdingThing() || this.lab.held) return null;
-    const person = this.personInReach();
-    return this.chairs.nearest(this.walker, person ? Math.min(OFFICE_SEAT_REACH, this.farFrom(person) + .01) : OFFICE_SEAT_REACH);
-  }
+  /**
+   * 실험실의 키(보드게임 · 의자 끌기 · 쓰러짐 · 점프 · 운동 기구). F 는 여기서 받지 않는다 — 의자 밀기 · 끌기, 보드게임 테이블, 운동 기구,
+   * 사이렌도 모두 아래 무대의 F(fAction — domain/officeInteract.ts 의 순서 하나)가 한다.
+   */
   private onPreviewKey(event: KeyboardEvent,editing:boolean){
     if(!this.lab||editing)return false;
     if(this.clubActive)return true;
     if (this.chairs.towing && event.code === 'Escape') {
       this.chairs.cancel(); this.stir(); event.preventDefault(); return true;
     }
-    if (event.code === 'KeyF' && !event.repeat && this.chairs.interact(this.chairTarget(), this.walker)) {
-      this.stir(); event.preventDefault(); return true;
-    }
-    if(event.code==='KeyF'&&!event.repeat&&!this.iceActive&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'){
-      const table=this.nearbyClubTable();
-      if(table&&this.clubSit(table)){event.preventDefault();return true}
-    }
     if(this.lab.down||this.lab.flying){event.preventDefault();return true}
-    if(event.code==='Space'&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'){
+    // Space: 점프. 키보드로 고른 단추 위에서는 그 단추의 Space 다(isOfficeJumpKey — Enter 와 같은 규칙). 마우스로 누른 뒤 포커스만 남은 단추면 점프한다.
+    const focused=document.activeElement as HTMLElement|null;
+    if(event.code==='Space'&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'&&isOfficeJumpKey(event,focused,this.focusPick.byKeyboard(focused))){
       event.preventDefault();
       if(!event.repeat)this.lab.jump();
       return true;
     }
-    if(isOfficeMoveCode(event.code)||event.code==='Escape')this.lab.stop();
-    if(event.code==='KeyF'&&!this.seatId&&!this.acting&&this.play?.mine().state==='none'&&!event.repeat&&this.lab.interact(this.walker)){
-      this.dropKeys();event.preventDefault();return true;
+    if(isOfficeMoveCode(event.code)||event.code==='Escape'){
+      const riding=this.lab.occupied;
+      this.lab.stop();
+      // 기구에서 내려오는 Esc 는 그것만 한다 — 같은 Esc 로 들고 있던 물건까지 내려놓지 않게(이동키는 내려와서 그대로 걷는다).
+      if(riding&&event.code==='Escape'){event.preventDefault();return true}
     }
     return false;
   }
+  /** 키의 주인(domain/officeInput.ts 의 officeKeyOwner). 사무실 위의 모달 대화창(3D 가구 편집기 · 기록)도 '열려 있는 것'이다. */
+  private keyOwner() {
+    return officeKeyOwner(this.open !== null || officeModalOpen(document), document.activeElement as HTMLElement | null);
+  }
   private readonly onKeyDown = (event: KeyboardEvent): void => {
+    // 패널이 먼저 받아 쓴 Esc(그 패널을 닫았다 — 기본 동작을 막아 알린다)는 무대가 또 쓰지 않는다: 같은 Esc 로 든 물건을 내려놓거나 손을
+    // 놓거나 끌던 의자를 놓지 않게. Esc 만이다 — 다른 키는 막혀 있어도 예전처럼 본다.
+    if (event.code === 'Escape' && event.defaultPrevented) return;
     // 달리기는 키마다 Shift 로 맞춘다 — 아래의 무대 차례에서만 켠다(글자 칸의 Shift 가 아니다).
     this.running = false;
     // 키의 주인은 한 가지 규칙으로 정한다(domain/officeInput.ts 의 officeKeyOwner): 열려 있는 것 → 포커스가 있는 칸 → 무대.
-    const owner = officeKeyOwner(this.open !== null, document.activeElement as HTMLElement | null);
+    const owner = this.keyOwner();
     if (owner === 'open') {
       // 열려 있는 패널과 내 자리 화면이 키를 쓴다. F 만 규칙대로 받는다(보드 패널이면 닫기) — 글자를 치는 칸에서는 받지 않는다.
       if (event.code === 'KeyF' && !event.repeat && !isOfficeShortcutChord(event) && !event.shiftKey && !isOfficeTextEntry(document.activeElement as HTMLElement | null)
@@ -3435,6 +3563,10 @@ export class OfficeStage {
     const editing = this.deco.getState().edit.on;
     if (editing && this.onEditKey(event)) { event.preventDefault(); return; }
     if (isOfficeShortcutChord(event)) return;
+    // 사진 모드인 동안에는 창을 여는 F(보드 · 내 자리 화면 · 남의 책상 · 보드게임 테이블 — officeFOpensWindow)와 숫자키 1~3 을 받지 않는다 —
+    // 찍는 사이에 창이 열려 사진 패널을 가리지 않게. 앉기 · 일어나기 · 내려오기 · 던지기 · 의자 밀기 · 운동 끝내기 같은 F 는 된다(걷기 · 돌려 보기 ·
+    // 방구도). 사람의 메뉴가 열려 있으면 그 키는 메뉴의 것이라(번호 고르기 · F 닫기) 그대로 둔다.
+    if (this.photo && !this.acting && (officeQuickTarget(event) !== null || (event.code === 'KeyF' && officeFOpensWindow(this.fAction())))) { event.preventDefault(); return; }
     if (this.gameKey(event, editing)) return;
     if (event.code === 'KeyF') {
       event.preventDefault();
@@ -3553,12 +3685,12 @@ export class OfficeStage {
     if (!editing && !this.open && this.onPlayPress(event, point)) return;
     if (this.lab&&!this.open) {
       if(!editing&&!this.iceActive&&!this.seatId){const table=this.gameTable(point);if(table){this.clubSit(table);return}}
+      // 꾸미는 동안에는 기구가(사이렌도) 누르기를 받지 않는다(hit 이 없다) — 다른 가구처럼 아래의 꾸미기가 고른다.
       const hit=this.iceActive?null:this.lab.hit(point,editing);
       if(hit&&!editing&&this.play?.mine().state==='none'){
         if(this.seatId)this.standUp();this.dropKeys();
         this.lab.visit(hit,(x,z)=>this.walkTo(x,z));return;
       }
-      if(hit&&editing)this.sirenPress={x:event.clientX,y:event.clientY,sx:hit.x,sz:hit.z};
       if(!editing)this.lab.stop();
     }
     if (this.deco.getState().edit.on) {
@@ -3639,10 +3771,7 @@ export class OfficeStage {
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
 
-  private sirenPress:{x:number;y:number;sx:number;sz:number}|null=null;
-  private readonly onPointerUp = (event:PointerEvent): void => {
-    const tap=this.sirenPress;this.sirenPress=null;
-    if(tap&&this.scene?.spaceShows(tap.sx,tap.sz)&&Math.hypot(tap.x-event.clientX,tap.y-event.clientY)<5)this.lab?.ring();
+  private readonly onPointerUp = (): void => {
     this.deco.pointerUp();
     this.syncEditCursor();
   };
@@ -3650,7 +3779,6 @@ export class OfficeStage {
   /** 끌기가 끊겼을 때는 놓지도 깔지도 않는다(가던 자리에 놓이면 의도하지 않은 편집이 저장된다). */
   private readonly onPointerCancel = (): void => {
     this.deco.pointerCancel();
-    this.sirenPress=null;
   };
 
   private readonly onPointerLeave = (): void => {
@@ -3731,16 +3859,24 @@ export class OfficeStage {
     return !!left && (!!left.doodle || left.papers.length > 0);
   }
 
-  /** F 가 닿는 남의 책상의 주인: 같은 방에서, 책상의 가장자리까지 OFFICE_SPOT_REACH 안에 있는 것 가운데 가장 가까운 것. */
-  private spotInReach(): string | null {
+  /**
+   * F 가 닿는 남의 책상의 주인: 같은 방에서, 책상의 가장자리까지 OFFICE_SPOT_REACH 안에 있는 것 가운데 가장 가까운 것. face 는 그 책상을
+   * 마주 보는 쪽(내게서 책상의 가장 가까운 점으로 — 동료의 의자도 닿을 때 어느 쪽을 보고 있는지로 가른다).
+   */
+  private spotInReach(): { person: string; face: OfficeFacing } | null {
     if (!this.spots || !this.options.onOpenSpot) return null;
     const { walker } = this;
-    let best: string | null = null, near = OFFICE_SPOT_REACH;
+    let best: { person: string; face: OfficeFacing } | null = null, near = OFFICE_SPOT_REACH;
     for (const { desk, person } of this.othersShown?.views ?? []) {
       const rect = officePropRect(desk);
       if (!rect) continue;
-      const far = Math.hypot(Math.max(rect.x0 - walker.x, walker.x - rect.x1, 0), Math.max(rect.z0 - walker.z, walker.z - rect.z1, 0));
-      if (far < near && officeSameRoom(this.grid, walker, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 })) { best = person; near = far; }
+      const dx = Math.max(rect.x0 - walker.x, walker.x - rect.x1, 0), dz = Math.max(rect.z0 - walker.z, walker.z - rect.z1, 0), far = Math.hypot(dx, dz);
+      if (far < near && officeSameRoom(this.grid, walker, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 })) {
+        // 책상의 가장 가까운 점 쪽: 맞닿아 있으면(거리 0) 책상의 가운데 쪽이다.
+        const x = Math.min(Math.max(walker.x, rect.x0), rect.x1) - walker.x, z = Math.min(Math.max(walker.z, rect.z0), rect.z1) - walker.z;
+        best = { person, face: x === 0 && z === 0 ? officeFacingFrom((rect.x0 + rect.x1) / 2 - walker.x, (rect.z0 + rect.z1) / 2 - walker.z) : officeFacingFrom(x, z) };
+        near = far;
+      }
     }
     return best;
   }

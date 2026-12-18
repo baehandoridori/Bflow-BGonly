@@ -17,6 +17,8 @@
 .match-fx svg{position:relative;width:min(80%,430px);max-height:54%;overflow:visible;filter:drop-shadow(0 8px 8px #10102080)}
 .match-fx.fx-check svg{width:min(68%,340px)}
 .match-fx.fx-mate svg{width:min(88%,650px)}
+/* '끝'은 한 글자라 그림 폭을 줄여, 예전 두 글자('종료')와 같은 글자 크기로 보인다(62 / 84 칸). */
+.match-fx.fx-end svg{width:min(59%,317px)}
 .match-fx-letter{transform-origin:center;transform-box:fill-box;animation:match-pop .34s steps(8,end) both}
 .match-fx-spark{animation:match-spark .78s steps(7,end) 3 alternate}
 @keyframes match-fade{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}

@@ -7,6 +7,7 @@ import type {
 } from '../src/shared/calendarApiContract';
 // 채널 이름은 렌더러·메인이 공유하는 계약이다. preload는 값 import가 가능하므로 여기서 쓴다.
 import { ICS_IPC_CHANNELS } from '../src/shared/icsApiContract';
+import { OFFICE_WINDOW_CHANGED, OFFICE_WINDOW_GET } from '../src/shared/officeWindow';
 import { QUIT_FLUSH_CHANNEL, QUIT_FLUSHED_CHANNEL, createQuitFlushRegistry } from './rendererQuitFlush';
 import type { BulkStageUpdate, BulkFieldUpdate, BulkUpdateResult } from './supabase';
 import type { CalendarTodoPatch, PersonalTodoCreateInput, PersonalTodoLabelColorKey, PersonalTodoOrderMutation, PersonalTodoPatch } from './personalTodoService';
@@ -587,6 +588,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event: unknown, live: import('../src/shared/officeLive').OfficeLiveEvent) => callback(live);
     ipcRenderer.on('office-live:event', listener);
     return () => ipcRenderer.removeListener('office-live:event', listener);
+  },
+  // 사무실 새 창(v1.169.0): 지금 열려 있는지와, 열리고 닫힐 때(본 창이 사무실 자리에 안내를 띄운다).
+  officeWindowOpen: () => ipcRenderer.invoke(OFFICE_WINDOW_GET) as Promise<boolean>,
+  onOfficeWindowChanged: (callback: (open: boolean) => void) => {
+    const listener = (_event: unknown, open: unknown) => callback(open === true);
+    ipcRenderer.on(OFFICE_WINDOW_CHANGED, listener);
+    return () => ipcRenderer.removeListener(OFFICE_WINDOW_CHANGED, listener);
   },
   onBackgroundChanged: (callback: () => void) => {
     const listener = () => callback();

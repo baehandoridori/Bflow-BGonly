@@ -51,6 +51,10 @@ interface OfficeViewPanelProps {
 }
 
 const SEAT_NAME_STEPS = [{ value: 1, name: '켬' }, { value: 0, name: '끔' }] as const;
+/**
+ * 시점 단추에 보이는 이름. 단추의 글과 마우스를 올렸을 때의 이름이 같아야 하므로 이 패널은 이것만 쓴다 —
+ * OFFICE_VIEW_PRESETS 의 name('납작 탑뷰' 등)은 2026-12-11 시안 때의 이름으로 코드 안에만 남아 있다(화면에 내지 않는다).
+ */
 const PRESET_LABELS = {
   flat: '위에서 보기',
   dp: '기본 2.5D',
@@ -80,7 +84,7 @@ export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn
           {OFFICE_VIEW_PRESETS.map((preset) => (
             <button
               key={preset.id} type="button" className="office-deco-item office-view-preset" aria-pressed={picked === preset.id}
-              title={`${preset.name} · 기울기 ${preset.tilt}° · 원근 ${officeFovLabel(preset.fov)}`}
+              title={`${PRESET_LABELS[preset.id]} · 기울기 ${preset.tilt}° · 원근 ${officeFovLabel(preset.fov)}`}
               onClick={() => onChange({ tilt: preset.tilt, fov: preset.fov }, false)}
             >
               <b>{PRESET_LABELS[preset.id]}</b>
@@ -100,7 +104,7 @@ export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn
           <button type="button" className="office-deco-btn" aria-keyshortcuts="Q" onClick={() => onTurn(officeTurn(turn - 1))}>왼쪽으로 <kbd>Q</kbd></button>
           <button type="button" className="office-deco-btn" aria-keyshortcuts="E" onClick={() => onTurn(officeTurn(turn + 1))}>오른쪽으로 <kbd>E</kbd></button>
         </div>
-        <DecoHelp>한 번 누르면 90° 돌아가요. 이동 방향도 화면에 맞춰 바뀌어요.</DecoHelp>
+        <DecoHelp>한 번 누르면 90° 돌아갑니다. 이동 방향도 화면에 맞춰 바뀝니다.</DecoHelp>
       </section>
       <section aria-labelledby={`${id}-near`}>
         <DecoHead id={`${id}-near`} title="거리">
@@ -124,7 +128,7 @@ export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn
             value={angle.tilt} aria-valuetext={`${angle.tilt}도`}
             onChange={(event) => onChange({ tilt: Number(event.target.value), fov: angle.fov }, true)} onPointerUp={onSettle}
           />
-          <p className="office-deco-help">오른쪽으로 밀면 위에서 내려다봐요.</p>
+          <p className="office-deco-help">오른쪽으로 밀면 위에서 내려다봅니다.</p>
         </div>
         <div className="office-view-dial">
           <div className="office-view-dial-head">
@@ -136,10 +140,10 @@ export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn
             value={angle.fov} aria-valuetext={angle.fov <= 0 ? '원근 없음' : `원근 ${angle.fov}`}
             onChange={(event) => onChange({ tilt: angle.tilt, fov: Number(event.target.value) }, true)} onPointerUp={onSettle}
           />
-          <p className="office-deco-help">왼쪽 끝에서는 같은 가구가 멀리 있어도 같은 크기로 보여요. 오른쪽으로 밀면 멀수록 작아져요.</p>
+          <p className="office-deco-help">왼쪽 끝에서는 같은 가구가 멀리 있어도 같은 크기로 보입니다. 오른쪽으로 밀면 멀수록 작아집니다.</p>
         </div>
         <div className="office-deco-row office-view-foot">
-          <button type="button" className="office-deco-btn" title="시점과 방향, 거리를 처음 값으로 되돌려요. 마우스 휠을 눌러도 돼요." aria-disabled={isDefault} onClick={onReset}>처음으로</button>
+          <button type="button" className="office-deco-btn" title="시점과 방향, 거리를 처음 값으로 되돌립니다. 마우스 휠 버튼을 눌러도 됩니다." aria-disabled={isDefault} onClick={onReset}>처음으로</button>
         </div>
       </section>
       {/* 보기 옵션: 자리 이름표. 꾸미기 패널과 같은 부품이다(ui/OfficeDecoKit.tsx). 마우스로 고르면 포커스를 무대에 돌려준다. */}

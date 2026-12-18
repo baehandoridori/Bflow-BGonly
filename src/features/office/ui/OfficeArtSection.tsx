@@ -12,6 +12,7 @@ import type { OfficeArtKind } from '@/shared/officeArt';
 import { OFFICE_ART_FACE_LAYERS, OFFICE_ART_LOCKED_NOTE, officeArtFacesShown, officeArtPieceBlank } from '../domain/officeArtStore';
 import type { OfficeArtPiece, OfficeArtStore } from '../domain/officeArtStore';
 import { officeDecoRoomIndex } from '../domain/officeDeco';
+import { OFFICE_RECENT_TINTS } from '../domain/officeDecoStore';
 import type { OfficeDecoStore } from '../domain/officeDecoStore';
 import { officePanelBoardUnder, officePanelThumbScale } from '../domain/officePanelSize';
 import { cloneOfficePixels } from '../domain/officePixelEdit';
@@ -79,15 +80,19 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
   // 가구 고르기의 묶음 하나로 들어간다(ui/OfficeDecoPanel.tsx 가 '직접 그린 그림' 줄을 펼쳤을 때) — 제목은 그 줄이 맡는다.
   return (
     <div id={id} className="office-pick-art" role="group" aria-label="직접 그린 그림">
+      {/* 만드는 상자 둘(3D 가구 · 새 그림)은 같은 모양이다: 이름 → (종류) → 크기 단추 줄 → 강조 단추. 처음 크기만 따로 둔다 —
+          3D 는 기본 책상이 넉넉하게 2×2, 그림은 1×1. 3D 가구는 세워 두기 그림이다(그림 파일의 종류 값을 늘리지 않는다). */}
       <div className="office-deco-box office-parts-create">
-        <div className="office-deco-row">
-          <strong>3D 가구</strong>
-          <select aria-label="가구 크기" value={furnitureSize} onChange={event => setFurnitureSize(Number(event.target.value))}>
-            {SIZES.map(([tw, th], i) => <option key={i} value={i}>가로 {tw}칸 · 높이 {th}칸</option>)}
-          </select>
+        <strong>3D 가구</strong>
+        <div className="office-deco-row" role="group" aria-label="3D 가구 크기(가로×높이 칸)">
+          {SIZES.map(([tw, th], index) => (
+            <button key={`${tw}${th}`} type="button" className="office-deco-btn" aria-pressed={furnitureSize === index} onClick={() => setFurnitureSize(index)}>{tw}×{th}</button>
+          ))}
         </div>
-        <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!art.writable || arts.length >= art.maxArts}
-          onClick={() => make(true)}><Box size={15} />3D 가구 만들기</button>
+        <div className="office-deco-row">
+          <button type="button" className="office-deco-btn office-deco-btn--main" aria-disabled={!art.writable || arts.length >= art.maxArts}
+            onClick={() => make(true)}><Box size={15} />3D 가구 만들기</button>
+        </div>
       </div>
       {arts.length > 0 && (
         <ul className="office-art-list">
@@ -134,7 +139,7 @@ export function OfficeArtSection({ id, store, art, note, onDraw, kindOf = SAME }
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
       <DecoHelp>
-        세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
+        세워 두기는 화분처럼 서 있고(크기는 가로×높이), 바닥에 깔기는 러그처럼 밟고 지나갑니다. 3D 가구는 상자 · 원기둥 같은 부품을 맞춰 만들고, 깊이는 늘 한 칸입니다. 그림을 누르면 가구처럼 놓을 수 있고, 고치면 놓아 둔 것도 함께 바뀝니다.
       </DecoHelp>
     </div>
   );
@@ -217,6 +222,8 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
   const piece = useSyncExternalStore(art.subscribe, () => art.piece(id));
   const rev = useSyncExternalStore(art.subscribe, () => art.getState().rev);
   const cur = useSyncExternalStore(editor.subscribe, () => editor.getState().cur);
+  // 최근에 쓴 색(그림 파일의 '내 색' — 꾸미기의 색 고르기와 같은 목록). 3D 가구 편집기의 부품 색이 쓴다.
+  const colors = useSyncExternalStore(art.subscribe, () => art.getState().colors);
   // 그리던 그림이 사라졌으면(다른 데서 지웠으면) 목록으로 돌아간다.
   useEffect(() => { if (!piece) onDone(); }, [piece, onDone]);
   const parts = useMemo(() => piece?.kind === 'stand' ? readOfficeParts(piece) : null, [piece, rev]);
@@ -227,6 +234,8 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
   const tile = tileRoomId !== undefined, tileIndex = officeDecoRoomIndex(deco, tileRoomId), tileFor = tileIndex < 0 ? null : deco.layout.rooms[tileIndex];
   // 세운 그림은 앞 · 옆 · 뒤를 고르며 그린다(바닥 그림 · 타일은 한 장).
   const faced = !tileFor && !!piece.side && !!piece.back;
+  // 이 그림이 사무실에 놓여 있는가(3D 가구의 마침 단추가 '하나 더 놓기'가 된다).
+  const placed = deco.layout.props.some((prop) => prop.kind === kindOf(id));
 
   // 끝낼 때: 아무것도 그리지 않았고 놓은 적도 깐 적도 없는 그림은 남기지 않는다. place 면 놓을 것으로 고른다(타일이면 그 방에 깐다).
   const finish = (place: boolean) => {
@@ -234,12 +243,15 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
     const blank = officeArtPieceBlank(piece);
     const kind = kindOf(id);
     const used = deco.layout.props.some((prop) => prop.kind === kind) || deco.layout.rooms.some((room) => room.pattern?.kind === 'art' && room.pattern.art === kind);
+    // 방금 만든 3D 가구를 한 번도 바꾸지 않고 닫으면(목록으로 · 닫기 · Esc) 남기지 않는다 — 열어만 본 견본 책상이 목록에 쌓이지 않게.
+    // 바꾼 적은 그림판의 되돌리기 기록으로 안다: close 가 기록을 비우므로 그 전에 본다. '놓으러 가기'를 누르면 견본 그대로도 놓는다.
+    const untouched = !!parts && fresh && !place && !editor.getState().canUndo;
     editor.close();
-    if (blank && !used) {
+    if ((blank || untouched) && !used) {
       // 놓았다가 치운 적이 있는 그림이면 되돌리기 기록에 남아 있을 수 있다: 그 기록까지 비운다.
       if (!fresh) store.dropKind(kind);
       art.removeArt(id);
-      store.note('아무것도 그리지 않아 그림을 만들지 않았어요.');
+      store.note(blank ? '아무것도 그리지 않아 그림을 만들지 않았어요.' : '아무것도 바꾸지 않아 3D 가구를 만들지 않았어요.');
     } else if (place && !blank && tileFor) {
       store.setRoomPattern(tileIndex, { kind: 'art', art: id });
       store.note('그린 타일을 방 바닥에 깔았어요. 고치면 바닥도 함께 바뀌어요.');
@@ -253,7 +265,14 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
     onDone();
   };
 
-  if (parts) return <OfficePartsEditor model={parts} editor={editor} note={note} onFinish={finish} />;
+  if (parts) {
+    return (
+      <OfficePartsEditor
+        model={parts} editor={editor} note={note} onFinish={finish} fresh={fresh} placed={placed}
+        recent={colors.slice(0, OFFICE_RECENT_TINTS)} onRememberColor={(hex) => art.rememberColor(hex)}
+      />
+    );
+  }
 
   return (
     <section aria-labelledby="office-art-draw">
@@ -266,7 +285,7 @@ export function OfficeArtDraw({ store, art, id, fresh, tileRoomId, note, onDone,
         above={tileFor ? <OfficeTilePreview piece={piece} floor={tileFor.floor} rev={rev} /> : faced ? <OfficeArtFaces editor={editor} piece={piece} rev={rev} /> : undefined}
       />}
       <div className="office-deco-row office-px-done">
-        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{model ? '가구 놓으러 가기' : tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
+        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => finish(true)}>{model ? (placed ? '다 만들었어요 · 하나 더 놓기' : '다 만들었어요 · 놓으러 가기') : tileFor ? '다 그렸어요 · 이 방에 깔기' : tile ? '다 그렸어요' : '다 그렸어요 · 놓으러 가기'}</button>
       </div>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
       <p className="office-deco-help">

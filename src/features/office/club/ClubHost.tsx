@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { OfficeStage } from '../render/OfficeStage';
-import { clientId, configureClub, readRooms, refreshClubPeople, updateRoom, watchRooms } from './rooms';
+import { CLUB_LIMIT, clientId, clubLimit, configureClub, readRooms, refreshClubPeople, takeClubNotice, updateRoom, watchRooms } from './rooms';
 import type { Profile, RoomCommand, ClubRoom } from './rooms';
-import { isMember } from './clubRules';
+import { isMember, leaveWord, practicePlayers } from './clubRules';
 import { invitationError, type ClubInvite } from './clubInvite';
 import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
@@ -26,6 +26,7 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   });
   const [error,setError]=useState('');
   const [confirm,ask]=useState(false);
+  const [limit,setLimit]=useState(clubLimit);
   const room=rooms.find(r=>isMember(r,clientId));
   const speech=useTableSpeech(room,quickChat?.lines,userId);
   const id=room?.id;
@@ -34,10 +35,12 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   const spectator=!!room?.spectators.some(p=>p.id===clientId);
   const ice=room?.phase==='play'&&room.game==='freeze';
   const lobby=!room||room.phase==='waiting';
+  // 남이 보는 방(사람 참가자나 관전자가 있다). 연습 상대하고만 하는 판은 하루 몫을 다 써도 이 PC 안에서 그대로 논다.
+  const shared=!!room&&(room.spectators.length>0||room.players.some(p=>!p.bot&&p.id!==clientId));
   const send=useCallback(async(cmd:RoomCommand,to?:string)=>{
     try{
       const iceCount=cmd.type==='start'&&current.current?.game==='freeze' ? current.current.players.length :
-        cmd.type==='create'&&cmd.game==='freeze'&&cmd.quick ? Math.min(4,cmd.max) : 0;
+        cmd.type==='create'&&cmd.game==='freeze'&&cmd.quick ? practicePlayers('freeze',cmd.max) : 0;
       if(iceCount>=2&&!stage.iceStarts(iceCount)){
         setError('실내에 출발 자리가 부족해요. 인원을 줄이거나 가구를 옮겨 주세요.');
         return;
@@ -49,7 +52,13 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
     }catch{setError('방에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.')}
   },[name,stage]);
   useEffect(()=>{
-    const read=()=>refresh(readRooms());
+    const read=()=>{
+      refresh(readRooms());
+      setLimit(clubLimit());
+      // 참가하던 방이 남의 사정(방장이 닫음 · 연결이 끊김 · 다시 들어가기 실패)으로 사라졌으면 그 까닭을 알린다.
+      const gone=takeClubNotice();
+      if(gone)setError(gone);
+    };
     const un=watchRooms(read);
     read();
     return un;
@@ -123,7 +132,14 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
       if(e.code!=='Escape')return;
       if((e.target as HTMLElement|null)?.closest?.('input,textarea,[contenteditable="true"]'))return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(confirm)ask(false);else close();
+      // 누르고 있어 되풀이된 것은 세지 않는다(한 번 누르면 하나만 닫힌다).
+      if(e.repeat)return;
+      if(confirm){ask(false);return}
+      // 열려 있는 것이 먼저다: 게임 안의 겹창(게임 방법 · 규칙 · 승격 고르기)이 열려 있으면 가장 위의 것부터 닫는다.
+      const layers=document.querySelectorAll<HTMLElement>('.club-host [data-club-layer]');
+      const dismiss=layers[layers.length-1]?.querySelector<HTMLElement>('[data-club-dismiss]');
+      if(dismiss){dismiss.click();return}
+      close();
     };
     window.addEventListener('focusin',focus,true);
     window.addEventListener('keydown',key,true);
@@ -139,30 +155,33 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   },[id,bot,ply,started,send,room?.phase,host]);
   const reconnect=room?.players.find(p=>p.offline);
   const freezeEnd=room?.game==='freeze'&&room.phase==='result'&&[1,2].includes(room.resultCode);
+  const leaving=room?leaveWord(room,clientId):'';
+  // 기다림의 끝을 알린다: 방장이 이만큼 돌아오지 않으면 방이 닫힌다(clubNetwork 의 GRACE 125초).
+  const waiting=reconnect&&reconnect.name+' 님이 다시 연결되기를 기다려요.'+(reconnect.id===room?.host?' 2분 안에 돌아오지 않으면 방이 닫혀요.':'');
+  const status=error||(limit==='spent'&&shared?CLUB_LIMIT.spent:'')||waiting;
   return <div className={'club-host '+(lobby?'club-lobby-open'+(!room&&!invite?' club-browsing':''):ice?'club-freezing':'club-playing')} data-office-keys="">
-    {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close}/>:
-      ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={message=>void send({type:'finish',message})}/>
-        <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>나가기</button></>:
+    {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close} limit={limit}/>:
+      ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={winner=>void send({type:'finish',winner})}/>
+        <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>{leaving}</button></>:
       room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>
         <CardTable speech={speech} key={room.started} room={room} state={room.cards} send={send} close={close}/>
       </Suspense>:room.state&&(room.phase==='play'||room.state.winners!==null)?
         <Suspense fallback={<div className="club-summary">게임판 준비 중…</div>}>
           <GameTable speech={speech} key={room.started} room={room} state={room.state} send={send} close={close}/>
         </Suspense>:
-        <div className="club-summary"><div><small>경기 종료</small><h2>{room.result}</h2>
-          <button onClick={()=>void send({type:'leave'})}>방 나가기</button>
+        <div className="club-summary"><div><small>경기 끝</small><h2>{room.result}</h2>
+          <button onClick={close}>{leaving}</button>
           {host&&<button className="club-primary" onClick={()=>void send({type:'reset'})}>다시 모이기</button>}
         </div>{freezeEnd&&<MatchFX result={(room.resultCode===1)===host?'win':'loss'}/>}</div>}
     {chat}
     {invite&&!room&&<div className="club-summary" role="status"><div>{invite.title} 참가 중…</div></div>}
     {quickChat&&!quickChat.panelOpen&&!confirm&&<ClubChat chat={quickChat} userId={userId}/>}
-    {error?<div role="status" className="club-error">{error}</div>
-      :reconnect&&<div role="status" className="club-error">{reconnect.name} 님이 다시 연결되기를 기다려요.</div>}
+    {status&&<div role="status" className="club-error">{status}</div>}
     {confirm&&<div className="club-summary" role="dialog" aria-modal="true"><div>
       <h3>{host?'방을 닫을까요?':'방에서 나갈까요?'}</h3>
-      <p>{host?'다른 참가자도 로비로 돌아갑니다.':room?.phase==='play'?'진행 중인 게임은 여기서 끝나요.':'게임 로비로 돌아갑니다.'}</p>
+      <p>{host&&shared?'다른 참가자도 로비로 돌아가요.':!host&&room?.phase==='play'?'진행 중인 게임은 여기서 끝나요.':'게임 로비로 돌아가요.'}</p>
       <button onClick={()=>ask(false)}>취소</button>
-      <button className="club-primary" onClick={()=>void send({type:'leave'})}>방 나가기</button>
+      <button className="club-primary" onClick={()=>void send({type:'leave'})}>{leaving||'방 나가기'}</button>
     </div></div>}
   </div>
 }

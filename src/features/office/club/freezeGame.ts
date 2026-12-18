@@ -4,6 +4,7 @@ import type { OfficeGrid } from '../domain/officeGrid.ts';
 import { officeCanStep } from '../domain/officePath.ts';
 import { officeThrow, officeThrowAt, OFFICE_THROW } from '../domain/officeThrow.ts';
 import type { OfficeThrowTrack } from '../domain/officeThrow.ts';
+import type { FreezeWinner } from './clubRules.ts';
 
 export const RUN = 0, ICE = 1, OUT = 2, CARRIED = 3, FLYING = 4;
 export const FREEZE_MS = 60_000;
@@ -213,11 +214,15 @@ export function stepFreeze(grid: OfficeGrid, all: Player[], now: number) {
   }
   return events;
 }
-export function freezeResult(all: Player[], timeLeft: number) {
+/** 판이 끝났으면 이긴 쪽과 그 글. 이긴 쪽은 글의 앞머리로 가르지 않도록 값으로 따로 준다(방이 쓰는 것은 이 값이다). */
+export function freezeOutcome(all: Player[], timeLeft: number): { winner: FreezeWinner; text: string } | null {
   const free = all.slice(1).filter(p => p.status === RUN).length;
-  if (!free) return all.slice(1).every(p => p.status === OUT)
+  if (!free) return { winner: 'hunter', text: all.slice(1).every(p => p.status === OUT)
     ? '술래 승리! 도망자를 모두 잡았어요.'
-    : '술래 승리! 얼음을 풀어 줄 도망자가 남지 않았어요.';
-  if (timeLeft <= 0) return '도망자 승리! ' + free + '명이 끝까지 달렸어요.';
-  return '';
+    : '술래 승리! 얼음을 풀어 줄 도망자가 남지 않았어요.' };
+  if (timeLeft <= 0) return { winner: 'runners', text: '도망자 승리! ' + free + '명이 끝까지 달렸어요.' };
+  return null;
+}
+export function freezeResult(all: Player[], timeLeft: number) {
+  return freezeOutcome(all, timeLeft)?.text ?? '';
 }

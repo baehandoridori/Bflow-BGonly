@@ -1,11 +1,14 @@
 .office-char-drawing:not([hidden]) { display:contents; }
-.office-deco.office-char-motion { width:min(456px, 100%); flex-basis:min(456px, 100%); gap:9px; }
+/* 내 캐릭터 패널의 보통 폭: 세 탭이 같다(탭마다 바뀌면 옆의 사무실 화면까지 함께 줄었다 늘었다 했다). 500 은 시선 탭의 얼굴 칸이
+   14점으로 보이고(ui/office-eyes.css) 동작 탭의 단추를 줄이지 않는 폭이다 — ui/OfficeCharPanel.tsx 의 OFFICE_CHAR_PANEL.base 와 같다.
+   크게 볼 때의 폭은 패널이 직접 준다(ui/OfficePanelSize.tsx). 좁은 창에서는 380 이고 동작 탭의 단추를 작게 둔다(예전 그대로). */
+.office-deco.office-char-panel { flex-basis:min(500px, 100%); width:min(500px, 100%); }
 .office-animator { display:grid; grid-template-columns:minmax(0, 1fr); gap:8px; }
 .office-animator, .office-animator output { font-variant-numeric:tabular-nums; }
 .office-animator .office-deco-step { padding:5px 2px; white-space:nowrap; }
 .office-animator .office-deco-btn { display:inline-flex; justify-content:center; align-items:center; gap:5px; padding:4px 8px; }
 .office-animator .office-deco-step:focus-visible { outline-offset:-2px; }
-.office-animator button:hover:not(:disabled) { box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
+.office-animator button:hover:not(:disabled):not([aria-disabled="true"]) { box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
 .office-anim-slots [data-active]::before {
   content:''; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%;
   background:rgb(var(--color-accent-sub)); vertical-align:middle;
@@ -13,6 +16,8 @@
 .office-anim-options { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:26px; }
 .office-anim-options > label:first-child { margin-right:auto; }
 .office-anim-options > output { flex:1; text-align:center; }
+/* 켜기 칸 옆의 한마디: 사무실에서 무슨 키로 하는지. */
+.office-anim-key { color:rgb(var(--color-text-secondary)); font-size:11px; white-space:nowrap; }
 .office-animator .office-px-range { margin:0 4px; }
 .office-anim-time {
   display:grid; grid-template-columns:minmax(0, 1fr); gap:6px; padding:8px; border:1px solid rgb(var(--color-bg-border));
@@ -52,8 +57,9 @@
 }
 .office-anim-track input::-webkit-slider-thumb { appearance:none; width:calc(100% / 48); height:100%; }
 .office-anim-track:focus-within .office-anim-frames { outline:1px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
+.office-anim-keys { flex-wrap:wrap; }
 .office-anim-keys > button { flex:1 1 auto; }
-.office-anim-time kbd {
+.office-anim-time kbd, .office-anim-key kbd {
   font-size:10px; padding:0 3px; font-family:inherit; border-radius:4px;
   border:1px solid rgb(var(--color-bg-border)); color:rgb(var(--color-text-secondary));
 }
@@ -75,8 +81,10 @@
 .office-anim-board:disabled .office-px { pointer-events:none; }
 .office-anim-board:disabled .office-px-tools { opacity:0.55; }
 .office-animator .office-px-say { margin:0; font-size:11px; }
+/* 동작 탭의 알림 줄: 글이 바뀌어도 높이가 그대로다(아래 그림판이 흔들리지 않게). */
+.office-animator .office-anim-say { margin:0; min-height:18px; font-size:11px; }
+.office-animator > .office-deco-note { margin:0; }
 @media (max-height:940px) {
-  .office-deco.office-char-motion { gap:6px; }
   .office-animator { gap:5px; }
   .office-anim-time { gap:4px; padding-block:5px; }
   .office-animator .office-deco-btn { padding-block:3px; }
@@ -85,6 +93,6 @@
   .office-anim-board .office-px { gap:5px; }
 }
 @media (max-width:600px) {
-  .office-deco.office-char-motion { width:min(380px, 100%); flex-basis:min(380px, 100%); }
+  .office-deco.office-char-panel { flex-basis:min(380px, 100%); width:min(380px, 100%); }
   .office-animator .office-deco-btn { padding-inline:4px; font-size:11px; }
 }

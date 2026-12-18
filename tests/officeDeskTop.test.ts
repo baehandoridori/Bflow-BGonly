@@ -578,14 +578,23 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.deepEqual(bare.match(/[\w.?]*\bcommit\(/g), ['desk?.commit('], 'one call of commit in the whole screen');
   const reach = bare.split('\n').filter((line) => /keepMyDesk|closeMyDesk/.test(line));
   const made = reach.filter((line) => /^\s*const (keepMyDesk|closeMyDesk) = useCallback\(/.test(line));
-  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(event\) => \{ (keepMyDesk\(\);|if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \}) |<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}/.test(line));
+  // (v1.169.0: '새 창으로' 단추도 사무실을 이 창에서 내리므로 먼저 저장한다 — 그 단추는 event 를 쓰지 않는다)
+  // (꾸미기 단추의 일은 toggleDeco 하나다: 그 단추와, 꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨 조절' 단추(finishDecoForWeather)만 부른다 — deco-01-view)
+  const pressed = reach.filter((line) => !made.includes(line) && /<button type="button" [^\n]*onClick=\{\(event\) => \{ (keepMyDesk\(\);|if \(deskOpen\) \{ pressed\(event\); closeMyDesk\(\); \}) |<button type="button" [^\n]*onClick=\{\(\) => \{ keepMyDesk\(\); openOfficeWindow\(\); \}\}|<OfficeMyDeskPanel [^\n]*onClose=\{closeMyDesk\}|^\s*const toggleDeco = \(\) => \{ keepMyDesk\(\); store\?\.setOn\(!editing\); \};$/.test(line));
+  assert.deepEqual(bare.split('\n').filter((line) => /\btoggleDeco\b/.test(line)).map((line) => line.trim()), [
+    'const toggleDeco = () => { keepMyDesk(); store?.setOn(!editing); };',
+    'if (editing) { pressed({ detail: 1 }); toggleDeco(); }',
+    '<button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={(event) => { pressed(event); toggleDeco(); }}>',
+  ]);
+  assert.deepEqual(bare.match(/\bfinishDecoForWeather\b[^\n]*/g)?.map((line) => line.replace(/ =.*/, '').replace(/\}.*/, '}')), ['finishDecoForWeather', 'finishDecoForWeather}']);
+  assert.match(bare, /<OfficeDecoPanel [^\n]*onWeather=\{finishDecoForWeather\}/);
   // (and the opener of 채팅, which the chat button alone calls: its first line, and its list of what it uses)
   const chat = /const setChatWanted = useCallback\(\(next: boolean, byKeyboard: boolean\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk, closeSide\]\);/.exec(bare)?.[0] ?? '';
   assert.equal(chat.split('keepMyDesk').length - 1, 2);
   // (and the opener of one desk's window — 낙서 · 쪽지 · 물건 — which a press on a desk or F reaches: the same two lines)
   const spot = /const openSpot = useCallback\(\(person: string\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk\]\);/.exec(bare)?.[0] ?? '';
   assert.equal(spot.split('keepMyDesk').length - 1, 2);
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 6, 12], 'two functions, five buttons, the panel\'s own 닫기 · Esc, 채팅, and one desk\'s window — nothing else reaches the save');
+  assert.deepEqual([made.length, pressed.length, reach.length], [2, 7, 13], 'two functions, five buttons (with 새 창으로, v1.169.0), the 꾸미기 switch (toggleDeco), the panel\'s own 닫기 · Esc, 채팅, and one desk\'s window — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -624,8 +633,12 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   assert.match(view, /className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-char-toggle" aria-pressed=\{charOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
   assert.match(view, /className="office-together-toggle" aria-pressed=\{togetherOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); /);
-  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); store\.setOn\(!editing\); \}\}>/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 7, 'the five above, the opener of 채팅 and the opener of one desk\'s window');
+  // (꾸미기를 켜고 끄는 일은 함수 하나 — 꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨 조절'도 같은 함수를 부른다: deco-01-view)
+  assert.match(view, /const toggleDeco = \(\) => \{ keepMyDesk\(\); store\?\.setOn\(!editing\); \};/);
+  assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ pressed\(event\); toggleDeco\(\); \}\}>/);
+  // 새 창으로(v1.169.0): 사무실이 이 창에서 내려가니 그 누름도 저장부터 한다
+  assert.match(view, /onClick=\{\(\) => \{ keepMyDesk\(\); openOfficeWindow\(\); \}\}/);
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 8, 'the five above, 새 창으로, the opener of 채팅 and the opener of one desk\'s window');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
   assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);

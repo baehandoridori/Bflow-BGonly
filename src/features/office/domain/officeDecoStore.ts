@@ -1325,7 +1325,7 @@ export class OfficeDecoStore {
         if (!placement.ok) { this.say('책상 한 곳에는 모니터를 세 대까지 놓을 수 있어요.'); return false; }
         const next = officeDecoPropOption(deco, id, 'screens', screens + 1);
         if (this.personalMonitor?.id === id) this.personalMonitor.clear();
-        this.commit(next, { message: `책상 위에 모니터를 추가했어요. 총 ${screens + 1}대 · Esc로 놓기 종료` });
+        this.commit(next, { message: `책상 위에 모니터를 추가했어요. 총 ${screens + 1}대 · Esc로 놓기 끝내기` });
         return false;
       }
       if (!placement.ok) { this.say('여기에는 놓을 수 없어요. 방 밖이거나, 다른 가구나 서 있는 사람과 겹쳐요.'); return false; }

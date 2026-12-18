@@ -9,7 +9,7 @@
 .club-lobby,.club-lobby * { box-sizing:border-box }
 .club-lobby :is(h2,h3,p,ol){margin:0}
 .club-lobby button,.club-lobby a{cursor:pointer; transition:background-color 130ms,border-color 130ms,color 130ms}
-.club-lobby button:disabled{opacity:.72;cursor:default}
+.club-lobby button[aria-disabled="true"]{opacity:.72;cursor:default}
 .club-lobby :is(button,input,select,a):focus-visible{outline:2px solid var(--cl-mint);outline-offset:2px}
 .cl-head,.cl-line,.cl-action,.cl-commands,.cl-entry,.cl-seats li,.cl-seats span,.cl-room-banner,.cl-footer,.cl-empty,.cl-add,.cl-local {
   display:flex; align-items:center; gap:8px;
@@ -21,6 +21,8 @@
 .cl-local::before{content:'';width:5px;height:5px;border-radius:50%;background:currentColor}
 .cl-close{display:grid;place-items:center;margin-left:auto;width:30px;height:30px;flex:none;color:var(--cl-muted);border-radius:7px}
 .cl-close:hover{color:#fff;background:#fff1}
+.cl-done{margin-left:auto;flex:none;min-height:30px;padding:0 12px;border:1px solid var(--cl-line);border-radius:7px;color:#d3d5e6;font-size:13px;font-weight:650}
+.cl-done:hover{color:#fff;background:#fff1}
 .cl-scroll{min-height:0;flex:1;overflow:auto;padding:15px 20px 20px;scrollbar-width:thin;scrollbar-color:#45465c transparent;overscroll-behavior:contain}
 .club-lobby input,.club-lobby select{
   background:#11131d; border:1px solid var(--cl-line);border-radius:8px;height:35px;
@@ -48,12 +50,12 @@
 .cl-create label{display:grid;gap:5px;position:relative;color:#cacce0;font-size:12px;font-weight:600}
 .cl-create label>svg{position:absolute;right:10px;bottom:10px;pointer-events:none;color:var(--cl-muted)}
 .cl-create select{appearance:none;cursor:pointer}
-.cl-create select:disabled{color:var(--cl-muted);cursor:default}
+.cl-create select[aria-disabled="true"]{color:var(--cl-muted);cursor:default}
 .cl-commands{grid-column:1/-1}
 .cl-action{flex:1;justify-content:center;min-height:39px;border:1px solid #494865;border-radius:9px;background:#292938;color:#f3f1ff;font-size:13px;font-weight:650}
-.cl-action:not(:disabled):hover{background:#38384f}
+.cl-action:not([aria-disabled="true"]):hover{background:#38384f}
 .cl-action.cl-prime{flex:1.6;background:var(--cl-mint);border-color:transparent;color:#112c24}
-.cl-action.cl-prime:not(:disabled):hover{background:#9aefd3}
+.cl-action.cl-prime:not([aria-disabled="true"]):hover{background:#9aefd3}
 .cl-commands .cl-action{flex:1}
 .cl-practice{border-color:var(--cl-line);background:transparent;color:#d3d5e6}
 .cl-practice svg{width:12px}
@@ -82,14 +84,15 @@
 .cl-entry small{color:#c3c6d8}
 .cl-join{justify-content:center;min-width:68px;padding:0 8px;min-height:33px;border-radius:7px;font-weight:700;font-size:13px}
 .cl-entry[data-playing=false] .cl-join{background:#24463f;color:#91f3d6}
-.cl-entry[data-playing=false] .cl-join:enabled:hover{background:#305c52}
+.cl-entry[data-playing=false] .cl-join:not([aria-disabled="true"]):hover{background:#305c52}
 .cl-entry[data-playing=true] .cl-join{background:#393350;color:#d7c7ff}
-.cl-entry[data-playing=true] .cl-join:enabled:hover{background:#504477}
-.cl-entry .cl-join:disabled{color:var(--cl-muted);background:#ffffff0a;font-size:12px}
+.cl-entry[data-playing=true] .cl-join:not([aria-disabled="true"]):hover{background:#504477}
+.cl-entry .cl-join[aria-disabled="true"]{color:var(--cl-muted);background:#ffffff0a;font-size:12px}
 .cl-room-banner{background:#232432;border:1px solid #ffffff14;border-radius:10px;padding:14px 16px;gap:14px;margin:3px 0 23px}
 .cl-room-banner>svg{flex:none;color:var(--cl-purple)}
 .cl-room-banner .cl-text span{font-weight:500;color:#c6c7d8;font-size:12px}
 .cl-room-banner .cl-text strong{font-size:17px;letter-spacing:-.03em}
+.cl-room-banner .cl-rule{font-size:12px;color:#ffdc8a}
 .cl-seats{display:grid;gap:6px;padding:0;list-style:none}
 .cl-seats li{min-height:48px;padding:7px 11px;border:1px solid #ffffff0d;background:#20222f;border-radius:9px}
 .cl-seats i{flex:none;width:30px;height:30px;display:grid;place-items:center;border-radius:9px;color:var(--cl-tint);background:color-mix(in srgb,var(--cl-tint) 14%,transparent)}
@@ -99,6 +102,7 @@
 .cl-add{border:1px dashed #494963;border-radius:8px;margin-top:8px;min-height:42px;color:var(--cl-purple);font-weight:600}
 .cl-add:hover{background:#312d46;border-color:#998acc}
 .cl-note{padding-top:15px;color:var(--cl-muted);font-size:12px;line-height:1.6;word-break:keep-all}
+.club-lobby .cl-limit{margin-top:10px;padding:8px 10px;border-radius:8px;background:#ffdc8a14;color:#ffdc8a;font-size:12px;line-height:1.5;word-break:keep-all}
 .cl-footer{flex:none;padding:16px 20px;border-top:1px solid var(--cl-line)}
 @media(max-width:715px){.club-lobby{width:100%}.cl-scroll{padding:12px 14px}.cl-head{height:50px}}
 @container club-lobby (max-width:425px) {

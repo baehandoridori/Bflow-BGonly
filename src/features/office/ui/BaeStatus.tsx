@@ -62,6 +62,6 @@ export function BaeStatus({stage}:{stage:OfficeStage}) {
       <Buff meter={hud.power}/>
       {hud.away&&<button type="button" onClick={()=>stage.backFromFlight()}>Enter로 채팅 · 다른 키로 사무실 복귀</button>}
     </div>
-    {hud.alarm&&<BaeAlarm onStop={stop}/>}
+    {hud.alarm&&<BaeAlarm onStop={stop} by={hud.alarmBy}/>}
   </>;
 }

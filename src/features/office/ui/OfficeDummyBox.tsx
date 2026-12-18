@@ -21,13 +21,13 @@ export function OfficeDummyBox({ dummies }: { dummies: OfficeDummies }) {
   return (
     <DecoGroup id={`${id}-dummy`} title="시험용 인물">
       <DecoHelp>{count === 0
-        ? <>혼자 있을 때 <kbd>+</kbd>를 눌러 연습 상대를 최대 {OFFICE_DUMMY.most}명까지 불러 보세요.</>
-        : <>아래 행동을 누르면 가까이 있는 연습 상대가 해요. <kbd>−</kbd>로 한 명씩 돌려보내세요.</>}</DecoHelp>
+        ? <>혼자 있을 때 <kbd>+</kbd>를 눌러 시험용 인물을 최대 {OFFICE_DUMMY.most}명까지 불러 보세요.</>
+        : <>아래 행동을 누르면 가까이 있는 시험용 인물이 해요. <kbd>−</kbd>로 한 명씩 돌려보내세요.</>}</DecoHelp>
       <DecoRow label="사람 수" labelId={`${id}-count`}>
         <div className="office-deco-row" role="group" aria-labelledby={`${id}-count`}>
-          <button type="button" className="office-deco-btn" title="연습 상대 한 명 돌려보내기" aria-label="한 명 보내기" aria-disabled={count <= 0} onClick={(event) => { dummies.setCount(count - 1); settle(event); }}>−</button>
+          <button type="button" className="office-deco-btn" title="시험용 인물 한 명 돌려보내기" aria-label="한 명 보내기" aria-disabled={count <= 0} onClick={(event) => { dummies.setCount(count - 1); settle(event); }}>−</button>
           <span role="status">{count}명</span>
-          <button type="button" className="office-deco-btn" data-office-dummy-add="" title="연습 상대 한 명 부르기" aria-label="한 명 부르기" aria-disabled={count >= OFFICE_DUMMY.most} onClick={(event) => { dummies.setCount(count + 1); settle(event); }}>+</button>
+          <button type="button" className="office-deco-btn" data-office-dummy-add="" title="시험용 인물 한 명 부르기" aria-label="한 명 부르기" aria-disabled={count >= OFFICE_DUMMY.most} onClick={(event) => { dummies.setCount(count + 1); settle(event); }}>+</button>
         </div>
       </DecoRow>
       <DecoRow label="자동으로 걷기" labelId={`${id}-roam`}>

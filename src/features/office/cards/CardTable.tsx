@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {BookOpen,ChevronLeft,Focus,Minus,Plus,X} from 'lucide-react';
 import {officeArtFromPalette,officeDefaultPaletteFor} from '../domain/officeSprite';
-import {clientId,games,type ClubRoom,type Member,type RoomCommand} from '../club/rooms';
+import {CLUB_CHAT_NOTE,clientId,games,leaveWord,type ClubRoom,type Member,type RoomCommand} from '../club/rooms';
 import {MatchFX} from '../club/MatchFX';
 import {GangBoard} from './GangBoard';
 import {RegicideBoard} from './RegicideBoard';
@@ -52,7 +52,7 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
     onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();reset()}}}
     onAuxClick={e=>{if(e.button===1)e.preventDefault()}}>
     <header className="bt-top">
-      <button className="bt-exit" onClick={close}><ChevronLeft size={16}/>나가기</button>
+      <button className="bt-exit" onClick={close}><ChevronLeft size={16}/>{leaveWord(room,clientId)}</button>
       <div><b>{tag.name} {watching&&<em>관전 중</em>}</b><span>{room.title}</span></div>
       <button aria-expanded={guide} onClick={()=>setGuide(!guide)}><BookOpen size={15}/>게임 방법</button>
     </header>
@@ -76,18 +76,20 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
         <button title="확대" onClick={()=>zoom(1)}><Plus size={15}/></button>
         <button title="기본 크기 · 휠 클릭" onClick={reset}><Focus size={15}/></button>
       </aside>
-      {guide&&<aside className="bt-guide">
-        <button onClick={()=>setGuide(false)} aria-label="도움말 닫기"><X size={16}/></button>
+      {/* 겹창(data-club-layer)은 Esc 가 가장 위의 것부터 닫는다(ClubHost). 끝의 안내는 보드게임과 같은 문장이다. */}
+      {guide&&<aside className="bt-guide" data-club-layer="">
+        <button data-club-dismiss="" onClick={()=>setGuide(false)} aria-label="게임 방법 닫기"><X size={16}/></button>
         <b>{tag.name} {tag.hint}</b>
         {rules.map((text,i)=><p key={i}>{text}</p>)}
-        <p>휠을 굴리면 카드판 크기가 바뀌고, 휠을 누르면 기본 크기로 돌아와요. Enter로 보내는 채팅은 사무실 전체에 보여요.</p>
+        <p>휠을 굴리면 카드판 크기가 바뀌고, 휠을 누르면 기본 크기로 돌아와요. {CLUB_CHAT_NOTE}</p>
       </aside>}
     </div>
     <footer className="bt-dock">
       <div><b aria-live="polite">{active?turnTitle:room.result}</b><span>{s.message||'휠을 누르면 기본 크기로 돌아와요.'}</span></div>
       {active?<small>관전 {room.spectators.length}명</small>:
-        room.host===clientId?<button className="bt-retry" onClick={()=>send({type:'reset'})}>다시 모이기</button>:<button onClick={()=>send({type:'leave'})}>방 나가기</button>}
+        room.host===clientId?<button className="bt-retry" onClick={()=>send({type:'reset'})}>다시 모이기</button>:<button onClick={close}>{leaveWord(room,clientId)}</button>}
     </footer>
-    {s.winners&&<MatchFX result={s.winners.length?'win':'loss'}/>}
+    {/* 관전자는 보드게임처럼 '끝'을 본다(함께 하는 판이라 무승부는 없다). */}
+    {s.winners&&<MatchFX result={watching?'end':s.winners.length?'win':'loss'}/>}
   </section>
 }

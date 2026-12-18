@@ -974,10 +974,10 @@ export class OfficeScene {
     return this.viewSpace;
   }
 
-  /** 테라스의 유리 뒤에만 실루엣을 표시한다. 실내 사람·이름표·그림자의 표시 규칙은 그대로 둔다. */
-  previewWindows(enabled: boolean, night: number, twilight: number, elapsedSeconds: number): void {
+  /** 테라스의 유리 뒤에만 실루엣을 표시한다. 실내 사람·이름표·그림자의 표시 규칙은 그대로 둔다. 다시 칠하기를 간격 때문에 미뤘으면 true. */
+  previewWindows(enabled: boolean, night: number, twilight: number, elapsedSeconds: number): boolean {
     const grid = this.roomGrid;
-    this.windows.draw(enabled && !!grid && this.viewSpace !== null && this.viewSpace > 0, night, twilight, elapsedSeconds,
+    return this.windows.draw(enabled && !!grid && this.viewSpace !== null && this.viewSpace > 0, night, twilight, elapsedSeconds,
       (x, z) => !!grid && officeSpaceAt(grid, this.spaces, x, z) === 0);
   }
 

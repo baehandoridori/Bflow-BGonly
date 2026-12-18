@@ -206,7 +206,7 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
         const add = event.currentTarget.closest('aside')?.querySelector<HTMLButtonElement>('[data-office-dummy-add]');
         add?.closest('section')?.scrollIntoView({ block: 'nearest' });
         add?.focus({ preventScroll: true });
-      }}>혼자서 장난 연습하기 ↓</button>}
+      }}>시험용 인물 부르기 ↓</button>}
 
       <DecoGroup id={`${id}-scene`} title={<>함께 보는 사무실{savedAt && ` · 마지막 저장 ${savedAt}`}</>}>
         {!uploaded && (known || why === 'sign-in') && (

@@ -13,6 +13,19 @@ export const games = {
 };
 export type ClubGame = keyof typeof games;
 export const minPlayers = (game: ClubGame) => game==='gang' ? 3 : 2;
+/** 대기실에 한 줄 더 알리는 것. 얼음땡의 술래는 늘 방을 만든 사람이다(술래를 돌리면 통로가 바뀌어 옛 앱과 어긋난다 — 한솔 결정). */
+export const gameNotes: Partial<Record<ClubGame,string>> = { freeze:'방을 만든 사람이 술래예요.' };
+/** '게임 방법' 창의 끝에 모든 게임이 같은 문장으로 싣는 채팅 안내. */
+export const CLUB_CHAT_NOTE = 'Enter로 보내는 채팅은 사무실 전체에 보여요.';
+/** 방을 떠나는 단추의 이름: 방장이 떠나면 방이 닫히므로 '방 닫기'. 어디서 누르든 같은 이름과 같은 확인을 거친다. */
+export const leaveWord = (r:Pick<ClubRoom,'host'>, id:string) => r.host===id ? '방 닫기' : '방 나가기';
+/** '연습 상대와 바로 시작'의 사람 수(나 포함). 얼음땡은 정원을 따르되 정원이 더 커도 4명까지, 카드게임은 정원 그대로, 보드게임은 둘이다. */
+export function practicePlayers(game:ClubGame, max:number) {
+  const room = Math.min(games[game].max, Math.max(minPlayers(game), Math.trunc(max)||2));
+  return game==='freeze' ? Math.min(4,room) : isCardGame(game) ? room : 2;
+}
+/** 얼음땡에서 이긴 쪽. 결과 글이 아니라 결과를 만든 곳(freezeOutcome)이 값으로 준다. */
+export type FreezeWinner = 'hunter' | 'runners';
 export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe187','#b7dc72','#ff7a77'];
 export type Profile = { id: string; name: string; avatar?: string };
 export type Member = Profile & { bot: boolean; offline?: boolean; officeId?: string };
@@ -25,7 +38,9 @@ export type ClubRoom = {
 };
 export type RoomCommand =
   | {type:'create';title:string;game:ClubGame;max:number;quick?:boolean;table?:number}
-  | {type:'bot'|'leave'|'join'|'spectate'|'start'|'reset'|'finish';message?:string}
+  | {type:'bot'|'leave'|'join'|'spectate'|'start'|'reset';message?:string}
+  // 얼음땡을 끝내는 것은 방장의 화면뿐이다(통로에는 결과 번호 1 · 2 만 실린다).
+  | {type:'finish';winner:FreezeWinner}
   | {type:'play';ply:number;started:number;action?:GameAction};
 
 export const randomId = () => crypto.getRandomValues(new Uint32Array(1))[0] || 1;
@@ -75,7 +90,7 @@ export function newRoom(cmd:Extract<RoomCommand,{type:'create'}>, actor:Member):
   };
   if(cmd.game!=='freeze' && cmd.table && Number.isSafeInteger(cmd.table) && cmd.table>0 && cmd.table<=2**32)r.table=cmd.table;
   if(cmd.quick){
-    const players=cmd.game==='freeze'?Math.min(4,r.max):isCardGame(cmd.game)?r.max:2;
+    const players=practicePlayers(cmd.game,r.max);
     while(r.players.length<players)addBot(r);
     start(r);
   }
@@ -153,8 +168,9 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
     if(r.phase!=='result') fail('게임이 끝나면 다시 시작할 수 있어요.');
     r.phase='waiting';r.result='';r.resultCode=0;r.state=null;r.cards=undefined;r.moves=[];r.spectators=[];
     r.players=r.players.filter(p=>!p.offline);
-  } else if(cmd.type==='finish' && r.game==='freeze' && r.phase==='play'){
-    r.phase='result';r.resultCode=cmd.message?.startsWith('술래 승리')?1:2;r.result=resultText(r);
+  } else if(cmd.type==='finish' && r.game==='freeze' && r.phase==='play' && (cmd.winner==='hunter'||cmd.winner==='runners')){
+    // 이긴 쪽은 결과 글의 앞머리가 아니라 값으로 받는다. 화면의 글은 모두가 같은 번호로 다시 만든다(자세한 글은 싣지 않는다).
+    r.phase='result';r.resultCode=cmd.winner==='hunter'?1:2;r.result=resultText(r);
   } else fail('지금은 할 수 없는 동작이에요.');
   r.updated=Date.now();
   r.revision++;

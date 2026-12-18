@@ -7,9 +7,10 @@ import type { OfficeWalker } from '../domain/officeMove';
 import type { OfficeStage } from '../render/OfficeStage';
 import { openFreezeChannel } from './rooms';
 import type { ClubRoom } from './rooms';
-import { RUN, ICE, OUT, CARRIED, FLYING, FREEZE_MS, body, spawn, contact, distance, freeze, freezeResult,
+import { RUN, ICE, OUT, CARRIED, FLYING, FREEZE_MS, body, spawn, contact, distance, freeze, freezeOutcome,
   acceptSpot, flightAt, FreezeRequest, isIndoor, liftOrThrow, stepFreeze, targetOf } from './freezeGame';
 import type { Packet, Player, Point, Event as IceEvent } from './freezeGame';
+import type { FreezeWinner } from './clubRules';
 import { FreezeMotion } from './freezeMotion';
 import './freeze.css';
 
@@ -54,7 +55,7 @@ function steer(bot: Bot, grid: OfficeGrid, goals: Point[], all: Player[], rescue
 
 
 export function FreezeRun({ room, me, stage, finish }: {
-  room: ClubRoom; me: string; stage: OfficeStage; finish: (message: string) => void;
+  room: ClubRoom; me: string; stage: OfficeStage; finish: (winner: FreezeWinner) => void;
 }) {
   const names = useRef<(HTMLButtonElement | null)[]>([]);
   const area = useRef<HTMLElement>(null);
@@ -145,10 +146,10 @@ export function FreezeRun({ room, me, stage, finish }: {
       if (all[mine].status === RUN && !seen[mine].blocked) Object.assign(all[mine], body(mine, world.walker));
       if (host) {
         if (now < end) advance(now, Math.min((now - last) / 1000, 0.16));
-        const result = freezeResult(all, end - now);
+        const result = freezeOutcome(all, end - now);
         if (result) {
           done = true;
-          complete.current(result);
+          complete.current(result.winner);
           return;
         }
       }
@@ -298,11 +299,14 @@ export function FreezeRun({ room, me, stage, finish }: {
       <p className="freeze-tip" role="status">{hud.note || hint}</p>
       {room.players.map((p, index) => {
         const status = hud.status[index], caught = status === OUT, frozen = !caught && status !== RUN;
+        // 누를 수 없는 이름표는 끄지(disabled) 않고 aria-disabled 로 둔다. 이름표는 키보드로 고르지 않는다(tabIndex -1) — F 와 아래 단추가
+        // 같은 일을 하고, 포커스가 이름표에 남으면 그동안 방향키가 무대로 가지 않는다.
+        const idle = hud.target !== index;
         return (
           <button type="button" key={p.id} className="freeze-label" ref={el => { names.current[index] = el; }}
             data-role={index === 0 ? 'hunter' : caught ? 'out' : frozen ? 'ice' : 'runner'}
-            data-mine={index === mine || undefined} disabled={hud.target !== index}
-            onMouseDown={event => event.preventDefault()} onClick={() => touch.current()}>
+            data-mine={index === mine || undefined} aria-disabled={idle || undefined} tabIndex={-1}
+            onMouseDown={event => event.preventDefault()} onClick={() => { if (idle) return; touch.current(); }}>
             <small>얼음땡 플레이 중</small>
             <span>{!index ? <Crown size={12} aria-hidden /> : frozen ? <Snowflake size={12} aria-hidden /> : null}
               {p.name}{index === mine ? ' (나)' : ''}{caught ? ' · 탈락' : frozen ? ' · 얼음' : ''}</span>

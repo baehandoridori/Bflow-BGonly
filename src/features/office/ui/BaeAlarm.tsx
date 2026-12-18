@@ -15,7 +15,13 @@ const letters = [
   { x:89, d: bang }, { x:97, d: bang },
 ];
 
-export function BaeAlarm({ onStop }: { onStop: () => void }) {
+/**
+ * 공습경보 그림. Esc 는 보통 무대가 창에서 먼저 받아 끈다(render/OfficeStage.ts 의 onPreviewCapture — domain/officeInput.ts 머리말의
+ * '의도한 예외'). 무대가 Esc 를 넘기는 때(글자를 치는 칸에 포커스가 있을 때 등)에는 아래의 듣기가 끈다 — 그래서 둘 다 둔다(지우면 채팅 칸의
+ * Esc 가 경보 대신 채팅 칸으로 간다).
+ * by: 경보를 울린 동료의 이름(남이 울린 경보만 — 내가 울렸으면 비어 있다). 누가 울렸는지 알려야 사무실 사람들이 덮개에 어리둥절하지 않다.
+ */
+export function BaeAlarm({ onStop, by = '' }: { onStop: () => void; by?: string }) {
   const id = useId();
   useEffect(() => {
     const stop = (e: KeyboardEvent) => {
@@ -91,6 +97,7 @@ export function BaeAlarm({ onStop }: { onStop: () => void }) {
             </g>
           ))}
         </svg>
+        {by && <p className="bae-alarm-by">{by} 님이 울렸어요</p>}
         <button className="bae-alarm-stop" type="button" onClick={onStop} aria-keyshortcuts="Escape">
           경보 끄기 <kbd>Esc</kbd>
         </button>

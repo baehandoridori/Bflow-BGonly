@@ -179,6 +179,20 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 한 건꼴), 그다음 30,000(다 쓴 달의 넘는 몫 약 7.5달러)도 여럿이 오래 같이 있는 날 오후에 거의 차서 한솔이 60,000으로 올렸다(2026-12-15).
  * 한 건이 보는 사람 수만큼 세어지니 **여럿이 놀수록 빨리 찬다**: 쉬지 않고 걸으면 다섯은 약 4시간 30분, 여덟은 약 2시간 50분, 열둘은 약 2시간에
  * 다 차고(30,000 때 흉내의 두 배) 그 5분의 4쯤부터 뜸해진다. 값을 바꾸려면 budget 과 slow(5분의 4)만 고친다 — 요금이 걸린 일이라 한솔이 정한다.
+ * 위의 시간은 걷기만 센 어림이다. 게임과 시선 · 동작도 같은 몫에서 쓴다(보낸 한 건 × (1 + 보는 접속 수)):
+ *  - 얼음땡(k:'b' 의 8 · 9)은 사람마다 0.365초에 한 건(FreezeRun) — 걷기 어림의 약 3.7배다. 한 판(1분)에 다섯이면 약 820, 열둘이면 약 1,970
+ *    이고, 쉬지 않고 판을 이으면 다섯은 약 1시간 10분, 열둘은 약 30분에 다 찬다(그동안 사무실 걷기도 따로 나가 실제로는 그보다 빠르다).
+ *    48,000 부터는 얼음땡 소식도 걷기처럼 0.5초(slowGap)에 마지막 것 하나만 나간다. 평소 간격은 늘리지 않는다 — 방장이 참가자의 걸음으로
+ *    잡기를 판정하므로 늦은 자리로 판정하게 된다. 소식마다 지금의 자리와 요청을 통째로 실으므로 마지막 것 하나로 충분하다.
+ *  - 보드 · 카드게임은 수마다 방 광고 한두 건(놓친 것을 메우는 한 번 더 — 연습 상대하고만 하는 판은 단계가 바뀔 때만)이라 걷기보다 훨씬 적다.
+ *    다 쓴 뒤에도 방 닫기(2) · 나가기(5)만은 나간다(걷기의 멈춤처럼) — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게.
+ *  - 시선 · 동작(k:'m')은 둘러보는 동안 정해진 간격에 한 번까지이고 그 간격이 보는 사람 수에 비례해 늘어나서(domain/officeMotion.ts 의
+ *    nextGaze — 보는 사람이 적으면 더 길게 쉰다), 쉬지 않고 둘러봐도 사람 수와 상관없이 초당 약 5를 넘지 않는다 — 걷기 어림(다섯은 초당
+ *    약 3.7, 열둘은 약 8.3)과 비슷한 정도다. 48,000 부터는 시선만 바뀐 것은 보내지 않는다(그림과 단축 동작만).
+ *  - 운동 기구(k:'e' 의 gym)는 기구 위에 있는 동안 6.5초(render/BaePlay.ts 의 GYM_REPEAT)에 한 건이고, 러닝머신 속도 단계가 오르는 장
+ *    (달리기 시작하고 6 · 12 · 18초)에 한 건씩 더 나간다. 받는 쪽은 10초(GYM_TIMEOUT) 소식이 없으면 그 사람을 기구에서 내리므로 간격을 7초
+ *    넘게 늘리지 않는다. 창이 포커스를 잃은 채 2분(GYM_IDLE)이면 저절로 내려와 소식이 멈춘다. 한 시간 내내 기구 위면 약 560건 × (1 + 보는
+ *    접속 수) — 다섯이 보면 약 3,300이다(v1.168.0 까지의 3.5초 보고면 약 6,200). 사이렌 경보는 보내는 쪽에서 30초(SIREN_GAP)에 한 번이다.
  * 모으기(gather): 달라진 것을 바로 보내지 않고 이만큼 기다렸다 마지막 것 하나만 보낸다. 방향키는 거의 같이 눌리고 떼여서(대각선 · 방향 바꾸기 ·
  * 톡 치기) 하나로 될 것이 둘셋씩 나가고 있었다. 걷는 중의 다음 소식은 **앞의 소식이 늦은 만큼(+ drift)만** 기다린다: 남의 화면은 그만큼 뒤의 나를
  * 그리고 있으므로, 같은 만큼 늦으면 그 화면이 그리던 자리와 꼭 맞는다. 늘 gather 를 다 기다리면 모퉁이를 지나쳤다가 뒤로 미끄러진다.
@@ -266,6 +280,10 @@ export class OfficeLiveRoom {
   private greeting: ReturnType<typeof setTimeout> | null = null;
   private pendingMotion: OfficeMotionFrame | null = null;
   private motionTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 얼음땡 소식(k:'b' 의 8 · 9): 마지막으로 나간 때 · 하루 몫이 얼마 안 남아 기다리는 마지막 것. */
+  private iceOut = -Infinity;
+  private icePending: OfficeClubFrame | null = null;
+  private iceTimer: ReturnType<typeof setTimeout> | null = null;
   private lastOut = -Infinity;
   /** 내 지금이 달라진 때 · 마지막으로 나간 소식이 그때보다 늦은 만큼(남의 화면은 그만큼 뒤의 나를 그린다). */
   private changedAt = 0;
@@ -309,6 +327,7 @@ export class OfficeLiveRoom {
     for (const timer of [this.sending, this.greeting, this.deeding]) if (timer !== null) clearTimeout(timer);
     this.sending = this.greeting = this.deeding = null;
     this.clearMotion();
+    this.clearIce();
     this.deeds = [];
     this.lifted = false;
     if (this.s === null) return;
@@ -334,6 +353,35 @@ export class OfficeLiveRoom {
   private clearMotion() {
     if (this.motionTimer !== null) clearTimeout(this.motionTimer);
     this.motionTimer = this.pendingMotion = null;
+  }
+
+  private clearIce() {
+    if (this.iceTimer !== null) clearTimeout(this.iceTimer);
+    this.iceTimer = this.icePending = null;
+  }
+
+  /**
+   * 얼음땡 소식. 평소에는 오는 대로 보낸다(0.365초 간격은 FreezeRun 이 정한다). 하루 몫이 얼마 안 남았으면(slow) 걷기처럼 slowGap 마다
+   * 마지막 것 하나만, 다 썼으면 보내지 않는다. 소식마다 그때의 자리와 요청을 통째로 실으므로 앞의 것을 버려도 된다.
+   */
+  private sendIce(frame: OfficeClubFrame) {
+    const pace = this.pace();
+    if (pace === 'spent' || !this.s) { this.clearIce(); return; }
+    const at = this.time(), wait = pace === 'normal' ? 0 : this.iceOut + OFFICE_LIVE.slowGap - at;
+    if (wait > 0) {
+      this.icePending = frame;
+      this.iceTimer ??= setTimeout(() => {
+        this.iceTimer = null;
+        const next = this.icePending;
+        this.icePending = null;
+        if (next && this.s && this.seen && this.others().length) this.sendIce(next);
+      }, wait);
+      return;
+    }
+    this.clearIce();
+    if (!this.allowed(at)) return;
+    this.iceOut = at;
+    this.emit(frame, this.s);
   }
 
   /** 프레임을 쌓지 않고 설정(빈 문자열로 해제 포함) 하나만 보관한다. 뒤늦은 단축 동작은 재생하지 않는다. */
@@ -364,9 +412,11 @@ export class OfficeLiveRoom {
     }
     if (isRecord(value) && value.k === 'b') {
       const frame = parseOfficeClubFrame(value);
-      if (frame && this.s && this.seen && this.others().length && this.pace() !== 'spent' && this.allowed(this.time())) {
-        this.emit(frame, this.s);
-      }
+      if (!frame || !this.s || !this.seen || !this.others().length) return;
+      const kind = frame.q[0];
+      if (kind === 8 || kind === 9) { this.sendIce(frame); return; }
+      // 하루 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)는 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게. 단단한 상한(④)은 그대로다.
+      if ((this.pace() !== 'spent' || kind === 2 || kind === 5) && this.allowed(this.time())) this.emit(frame, this.s);
       return;
     }
     const deed = parseOfficeDeed(value);

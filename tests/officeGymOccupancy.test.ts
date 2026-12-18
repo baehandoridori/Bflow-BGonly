@@ -45,7 +45,8 @@ test('같은 기구는 F와 클릭 모두 막고 다른 기구는 함께 쓸 수
   const {clients:[a,b,c],tick}=room(t);
   a.enter();
   b.lab.hear('a',a.sent[0]);
-  assert.match(b.lab.prompt(b.w),/러닝머신 사용 중/);
+  // 남이 쓰는 기구는 F 를 잡지 않고(그 위의 사람에게 인사가 된다) 할 일이 없을 때 'OO 사용 중'만 알린다.
+  assert.deepEqual(b.lab.reach(b.w),{gym:null,siren:null,busy:{id:'run',kind:'treadmill'}});
   assert.ok(b.enter());
   b.lab.visit(b.lab.nearest(b.w),()=>assert.fail('사용 중인 기구까지 걸어가지 않는다'));
   assert.equal(b.notes.filter(s=>s.includes('사용 중')).length,2);
@@ -103,7 +104,7 @@ test('같은 밀리초의 요청을 반대로 받아도 관전자와 당사자 �
 test('지연된 신호가 새 사용을 끝내거나 이미 끝난 운동을 되살리지 않는다',t=>{
   const {clients:[a,b],tick,people}=room(t);
   const hear=(p:string|null,stamp?:number)=>b.lab.hear('a',gym(p,stamp));
-  const busy=()=>b.lab.prompt(b.w).includes('사용 중');
+  const busy=()=>b.lab.reach(b.w).busy!==null;
   hear('run',100);hear(null,100);hear('run',100);
   assert.equal(busy(),false);
   hear('run',101);hear(null,100);
@@ -129,7 +130,7 @@ test('관련 없는 가구 변경은 운동을 유지하고 기구 이동, 사�
   const next=[{...props[0]},{...props[1],x:2}];
   a.lab.setProps(next);b.lab.setProps(next);
   assert.ok(a.lab.occupied);
-  assert.match(b.lab.prompt(b.w),/사용 중/);
+  assert.equal(b.lab.reach(b.w).busy?.id,'run');
   const moved=[{...props[0],x:9}];
   a.lab.setProps(moved);b.lab.setProps(moved);
   assert.equal(a.lab.held,false);

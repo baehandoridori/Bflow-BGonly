@@ -72,8 +72,11 @@ export interface OfficePlayApi {
   hear(from: string, deed: OfficeLiveDeed): void;
   /** 남의 움직임 소식이 왔다. going 은 걷는 중(g · p)인지. 들려 있다고 알던 사람이 걷고 있으면 이미 빠져나온 것이다. */
   moved(u: string, spot: { x: number; z: number; dir: OfficeFacing }, going: boolean): void;
-  /** F 로 닿는 사람: 가까이 있고(1.25칸) 놀이 중이 아닌 사람 가운데 가장 가까운 하나. 앉은 사람도 된다(인사). 내가 앉았거나 놀이 중이면 null. */
-  target(): string | null;
+  /**
+   * F 로 닿는 사람: 가까이 있고(1.25칸) 놀이 중이 아닌 사람 가운데 가장 가까운 하나. 앉은 사람도 된다(인사). 내가 앉았거나 놀이 중이면 null.
+   * skip 이 참인 사람은 세지 않는다(그다음으로 가까운 사람을 본다) — 무대가 장외로 날아간 사람을 뺀다(그 사람의 자리는 던져진 곳에 남아 있다).
+   */
+  target(skip?: (u: string) => boolean): string | null;
   /** 그 사람에게 지금 할 수 있는 것(메뉴의 차례 그대로). */
   acts(u: string): readonly OfficeDeedAsk[];
   /** 메뉴에서 골랐다. 할 수 없으면 false. */

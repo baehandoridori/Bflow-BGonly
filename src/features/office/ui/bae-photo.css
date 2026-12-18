@@ -14,9 +14,9 @@
   font:inherit; font-weight:500; pointer-events:auto;
 }
 .bae-photo button { cursor:pointer; }
-.bae-photo button:not(:disabled):hover, .bae-photo button[aria-pressed="true"] { border-color:rgb(var(--color-accent)); }
+.bae-photo button:not(:disabled, [aria-disabled="true"]):hover, .bae-photo button[aria-pressed="true"] { border-color:rgb(var(--color-accent)); }
 .bae-photo button[aria-pressed="true"] { background:rgb(var(--color-accent) / 0.18); }
-.bae-photo button:disabled { opacity:0.65; cursor:progress; }
+.bae-photo button:disabled, .bae-photo button[aria-disabled="true"] { opacity:0.65; cursor:progress; }
 .bae-photo :focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
 .bae-photo kbd { padding:0 4px; border:1px solid currentColor; border-radius:4px; font:inherit; font-size:10px; opacity:0.8; }
 .bae-photo-head { display:flex; align-items:center; gap:6px; }
@@ -58,7 +58,7 @@
 .bae-photo-actions .bae-photo-shutter {
   padding:8px 18px; font-weight:650; font-size:13px; background:rgb(var(--color-accent)); border-color:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));
 }
-.bae-photo-actions .bae-photo-shutter:not(:disabled):hover { filter:brightness(1.1); }
+.bae-photo-actions .bae-photo-shutter:not(:disabled, [aria-disabled="true"]):hover { filter:brightness(1.1); }
 @container photo (max-width:550px) {
   .bae-photo-settings { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px 14px; }
   .bae-photo-turn { grid-column:1/-1; justify-content:center; }

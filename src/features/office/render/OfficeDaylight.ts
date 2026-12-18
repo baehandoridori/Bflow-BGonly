@@ -10,8 +10,8 @@ import { createOfficePixels, officeHexToRgb } from '../domain/officePixels.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { officePixelTexture, writeOfficePixelTexture } from './officeTexture.ts';
 import { officeColor } from './officeColor.ts';
-import { districtLight } from './terraceSky.js';
 import type { TerraceTone } from './terraceSky.js';
+import { terraceLight } from './terraceWeather.ts';
 import type { TerraceSelection } from './terraceWeather.ts';
 
 type Layout = {wallItems:readonly OfficeWallItem[];wallSkins?: OfficeLayout['wallSkins']};
@@ -190,7 +190,7 @@ export class OfficeDaylight {
     if(!grid || (!active&&!this.active) || (active===this.active&&state===this.last&&!this.dirty))return;
     const changed=active!==this.active || state!==this.last;
     this.active=active;this.last=state;this.dirty=false;
-    const tone=active?districtLight(state.minutes,state.weather,new Date(Date.now()+32400000).getUTCMonth()):null;
+    const tone=active?terraceLight(state.minutes,state.weather):null;
     if(changed){
       this.original.forEach(mesh=>{mesh.visible=!active;});
       this.glass.forEach(paint=>paint(tone,active?state.blind:0));

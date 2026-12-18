@@ -1283,6 +1283,10 @@ export interface ElectronAPI extends CalendarApiInputContract {
   widgetOpenPopup?: (widgetId: string, title: string, extra?: Record<string, string>) => Promise<{ ok: boolean }>;
   widgetSetOpacity?: (widgetId: string, opacity: number) => Promise<void>;
   widgetClosePopup?: (widgetId: string) => Promise<void>;
+  /** 사무실 새 창(v1.169.0)이 지금 열려 있는가. */
+  officeWindowOpen?: () => Promise<boolean>;
+  /** 사무실 새 창이 열리거나 닫힐 때(본 창만 받는다). */
+  onOfficeWindowChanged?: (callback: (open: boolean) => void) => () => void;
   widgetResize?: (widgetId: string, width: number, height: number, x?: number, y?: number) => Promise<void>;
   widgetGetSize?: (widgetId: string) => Promise<{ x: number; y: number; width: number; height: number } | null>;
   widgetCaptureBehind?: (widgetId: string) => Promise<string | null>;

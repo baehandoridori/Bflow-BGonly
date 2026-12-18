@@ -1,7 +1,19 @@
-import { forwardRef, memo, useImperativeHandle, useMemo, useState } from 'react';
+/**
+ * 옷장 — 내 캐릭터의 네 장(앞 · 뒤 · 왼쪽 · 오른쪽)을 한 벌로 이 PC 에 보관한다(계정마다, 사무실의 그림 파일과 따로).
+ *
+ * 입기 · 기본 캐릭터로 · 밑그림처럼 지금 모습을 덮는 일은 먼저 지금 모습을 옷장에 '자동 보관'한다(protect). 보관하지 못하면 덮지 않고
+ * 누른 단추 곁에 까닭과 '그래도 바꾸기'를 보인다(why — 그 단추를 가진 쪽이 보인다). 그래도 바꾸면 지금 모습은 그림판의 되돌리기에만
+ * 남는다(패널을 닫으면 사라진다).
+ * 자동 보관한 옷은 없어도 되는 표시 auto 로 가른다(이름으로 가르지 않는다 — 사람이 같은 이름을 붙일 수 있다). 저절로 지우지 않는다:
+ * 그 모습의 하나뿐인 사본일 수 있다. 접힌 '자동 보관' 묶음에 모아 두고, '자동 보관 정리'는 같은 단추를 한 번 더 눌러야 지운다.
+ * 옛 버전은 auto 를 모르고 버린 채 읽는다(그 버전이 옷장을 다시 쓰면 표시만 빠진다 — 옷은 그대로다).
+ * 옷을 갈아입은 뒤에는 예시 그대로인 동작을 새 옷으로 다시 만든다(officeFollowOutfit — domain/officeAnimation.ts 의 follow).
+ */
+import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Shirt } from 'lucide-react';
 import { OFFICE_AVATAR_POSES, OFFICE_SAVED_ART, officeBytesToBase64, parseOfficeSavedArt } from '@/shared/officeArt';
 import type { OfficeSavedArt, OfficeSavedAvatar } from '@/shared/officeArt';
+import { officeAnimation } from '../domain/officeAnimation';
 import { officeArtLibraryFromSaved } from '../domain/officeArtStore';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficePixelEditor } from '../domain/officePixelEditor';
@@ -10,10 +22,19 @@ import type { OfficeArt } from '../domain/officeSprite';
 import { OfficePixelThumb } from './OfficePixelPane';
 import './office-wardrobe.css';
 
-/** 옷장은 사무실의 원래 저장 파일과 분리한다. 편집기가 바꾸는 배열을 보관하지 않는다. */
-type Outfit = { name: string; avatar: OfficeSavedAvatar };
+/** 옷장은 사무실의 원래 저장 파일과 분리한다. 편집기가 바꾸는 배열을 보관하지 않는다. auto: 입기 · 기본으로 · 밑그림 전에 저절로 넣은 것. */
+type Outfit = { name: string; avatar: OfficeSavedAvatar; auto?: true };
 type Closet = { raw: string | null; items: Outfit[]; blocked?: boolean };
 const file = (avatar: OfficeSavedAvatar): OfficeSavedArt => ({ version: OFFICE_SAVED_ART.version, avatar, arts: [], colors: [] });
+
+/** 보관하지 못한 까닭(누른 단추 곁에 보인다). */
+export const OFFICE_WARDROBE_BLOCKED = '옷장을 읽지 못해 지금 모습을 옷장에 보관하지 못했어요.';
+export const OFFICE_WARDROBE_RELOADED = '다른 창에서 옷장을 바꿔 새 목록을 읽었어요. 한 번 더 누르면 보관하고 바꿔요.';
+export const OFFICE_WARDROBE_WRITE = '옷장에 저장하지 못했어요. 이 PC의 저장 공간이 모자랄 수 있어요 — 안 쓰는 옷을 지운 뒤 다시 눌러 주세요.';
+/** 지우기를 한 번 누른 것이 '자동 보관 정리'일 때의 표시(옷 이름과 겹치지 않는다 — 옷 이름은 앞뒤 빈칸을 떼고 적는다). */
+const AUTO = ' 자동 보관 정리 ';
+/** 보관하지 못한 채 바꿀 때의 약속. */
+export const OFFICE_WARDROBE_FORCE_NOTE = '그래도 바꾸면 지금 모습은 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.';
 
 function snapshot(art: OfficeArt): OfficeSavedAvatar {
   const avatar = {} as OfficeSavedAvatar;
@@ -21,25 +42,43 @@ function snapshot(art: OfficeArt): OfficeSavedAvatar {
   return avatar;
 }
 
+/** 저장된 옷장 글을 읽는다. 모양이 틀리면 throw. auto 는 꼭 true 일 때만 남긴다(다른 값 · 모르는 칸은 버린다). */
+export function officeReadCloset(raw: string): Outfit[] {
+  const data: unknown = JSON.parse(raw);
+  if (!Array.isArray(data)) throw new Error();
+  const names = new Set<string>();
+  return data.map((item) => {
+    const avatar = parseOfficeSavedArt(file(item?.avatar))?.avatar;
+    if (!avatar || typeof item.name !== 'string' || !item.name.trim() || names.has(item.name)) throw new Error();
+    names.add(item.name);
+    return item.auto === true ? { name: item.name, avatar, auto: true } : { name: item.name, avatar };
+  });
+}
+
 function readCloset(key: string): Closet {
   try {
     const raw = localStorage.getItem(key);
     if (raw === null) return { raw, items: [] };
-    const data: unknown = JSON.parse(raw);
-    if (!Array.isArray(data)) throw new Error();
-    const names = new Set<string>();
-    const items = data.map((item) => {
-      const avatar = parseOfficeSavedArt(file(item?.avatar))?.avatar;
-      if (!avatar || typeof item.name !== 'string' || !item.name.trim() || names.has(item.name)) throw new Error();
-      names.add(item.name);
-      return { name: item.name, avatar };
-    });
-    return { raw, items };
+    return { raw, items: officeReadCloset(raw) };
   } catch {
     // 읽지 못한 옷장을 빈 목록으로 덮어쓰지 않는다.
     return { raw: null, items: [], blocked: true };
   }
 }
+
+/**
+ * 옷을 갈아입은 뒤(입기 · 기본 캐릭터로): 예시를 불러온 뒤 손대지 않은 동작은 새 옷으로 다시 만든다. 손으로 고친 동작이 남았으면
+ * 그렇게 알리는 한마디를, 없으면 빈 글을 돌려준다. 한 획마다 부르지 않는다(바뀐 동작은 같이 있는 사람에게 통째로 다시 간다).
+ * before: 갈아입기 전의 모습(지금 그림판의 그림) — 주면 옷이 실제로 바뀐 방향을 손으로 고친 켜 둔 동작만 센다.
+ * 갈아입은 일을 그림판의 되돌리기 · 다시 하기로 무를 때도 부른다(OFFICE_OUTFIT_MARK — 동작도 그때의 옷으로 돌아간다).
+ */
+export function officeFollowOutfit(next: OfficeArt, before?: OfficeArt): string {
+  const kept = officeAnimation.follow(officeArtShown(next), before && officeArtShown(before));
+  return kept > 0 ? `직접 그린 동작 ${kept}개는 옛 옷 그대로예요.` : '';
+}
+
+/** 옷을 갈아입는 일(입기 · 기본 캐릭터로)에 붙이는 그림판의 이름표: 그 일을 되돌리면 동작도 따라 무른다(ui/OfficeCharPanel.tsx). */
+export const OFFICE_OUTFIT_MARK = 'outfit';
 
 function OutfitPreview({ avatar }: { avatar: OfficeSavedAvatar }) {
   const shown = useMemo(() => {
@@ -55,7 +94,8 @@ function OutfitPreview({ avatar }: { avatar: OfficeSavedAvatar }) {
   );
 }
 
-export interface OfficeWardrobeHandle { protect: (name: string) => boolean }
+/** protect: 지금 모습을 자동 보관한다(이미 같은 옷이 있으면 그대로 true). why: 마지막으로 보관하지 못한 까닭. */
+export interface OfficeWardrobeHandle { protect: (name: string) => boolean; why?: () => string }
 
 export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
   userId: string; art: OfficeArtStore; editor: OfficePixelEditor;
@@ -63,27 +103,34 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
   const key = 'bflow:baeside:wardrobe:v1:' + userId;
   const [closet, setCloset] = useState(() => readCloset(key));
   const [open, setOpen] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [edit, setEdit] = useState<{ name: string; value: string } | null>(null);
-  const [remove, setRemove] = useState<string | null>(null);
+  // 지우기를 한 번 누른 옷('' 이면 없음, 자동 보관 정리는 AUTO). 한 번 더 누르면 지운다. 다른 데로 가면 풀린다.
+  const [doomed, setDoomed] = useState('');
+  // 입기를 눌렀지만 지금 모습을 보관하지 못한 옷과 그 까닭.
+  const [stuck, setStuck] = useState<{ name: string; why: string } | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const lastWhy = useRef('');
   const { items } = closet;
+  const named = items.filter((item) => !item.auto), autos = items.filter((item) => item.auto);
 
-  const fail = (message: string) => {
-    setNotice('');
-    setError(message);
+  const fail = (message: string, quiet: boolean) => {
+    lastWhy.current = message;
+    if (!quiet) { setNotice(''); setError(message); }
     return false;
   };
-  const save = (next: Outfit[], message: string) => {
-    if (closet.blocked) return false;
+  /** quiet: 실패를 옷장 아래에 띄우지 않는다(누른 단추 곁에 보이는 쪽 — protect). */
+  const save = (next: Outfit[], message: string, quiet = false) => {
+    if (closet.blocked) return fail(OFFICE_WARDROBE_BLOCKED, quiet);
     try {
       // 두 창이 열려 있어도 나중에 연 창의 옷을 지우지 않도록 한다.
       if (localStorage.getItem(key) !== closet.raw) {
         setCloset(readCloset(key));
         setEdit(null);
-        setRemove(null);
-        return fail('다른 창에서 옷장을 바꿨어요. 새 목록을 확인하고 다시 시도해 주세요.');
+        setDoomed('');
+        return fail(quiet ? OFFICE_WARDROBE_RELOADED : '다른 창에서 옷장을 바꿨어요. 새 목록을 확인하고 다시 눌러 주세요.', quiet);
       }
       const raw = JSON.stringify(next);
       localStorage.setItem(key, raw);
@@ -92,96 +139,128 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
       setNotice(message);
       return true;
     } catch {
-      return fail('옷장에 저장하지 못했어요. 이 브라우저의 저장 공간을 확인해 주세요.');
+      return fail(OFFICE_WARDROBE_WRITE, quiet);
     }
   };
 
-  // 입기·밑그림 전환 직전의 네 장을 보관한다. 보관에 실패하면 그림판도 그대로 둔다.
+  // 입기 · 기본으로 · 밑그림 직전의 네 장을 자동 보관한다. 보관에 실패하면 그림판도 그대로 둔다(그래도 바꿀지는 누른 쪽이 묻는다).
   function protect(label: string) {
     const avatar = snapshot(art.getState().avatar);
     if (items.some((item) => OFFICE_AVATAR_POSES.every((dir) => avatar[dir] === item.avatar[dir]))) return true;
     let name = label;
     for (let n = 2; items.some((item) => item.name === name); n++) name = label + ' ' + n;
-    return save([{ name, avatar }, ...items], '옷장에 ‘' + name + '’ 이름으로 보관했어요.');
+    return save([{ name, avatar, auto: true }, ...items], '지금 모습을 ‘' + name + '’ 이름으로 자동 보관했어요.', true);
   }
-  useImperativeHandle(ref, () => ({ protect }));
+  useImperativeHandle(ref, () => ({ protect, why: () => lastWhy.current }));
 
   const submit = (value: string, from?: string) => {
+    if (closet.blocked) return fail('옷장을 읽지 못해 지금은 옷장에 넣을 수 없어요.', false);
     const name = value.trim().normalize('NFC');
-    if (!name) return fail('옷 이름을 입력해 주세요.');
-    if (items.some((item) => item.name === name && item.name !== from)) return fail('같은 이름의 옷이 있어요. 다른 이름으로 저장해 주세요.');
+    if (!name) return fail('옷 이름을 입력해 주세요.', false);
+    if (items.some((item) => item.name === name && item.name !== from)) return fail('같은 이름의 옷이 있어요. 다른 이름으로 넣어 주세요.', false);
     if (from) {
-      if (save(items.map((item) => item.name === from ? { ...item, name } : item), '옷 이름을 바꿨어요.')) setEdit(null);
+      // 이름을 붙이면 자동 보관이 아니라 내 옷이다.
+      if (save(items.map((item) => item.name === from ? { name, avatar: item.avatar } : item), '옷 이름을 바꿨어요.')) setEdit(null);
     } else {
       const avatar = snapshot(art.getState().avatar);
-      if (save([{ name, avatar }, ...items], '앞뒤좌우 네 장을 한 벌로 저장했어요.')) setDraft('');
+      if (save([{ name, avatar }, ...items], '앞 · 뒤 · 왼쪽 · 오른쪽을 한 벌로 옷장에 넣었어요.')) setDraft('');
     }
+    return true;
   };
-  const wear = (item: Outfit) => {
+  const wear = (item: Outfit, force = false) => {
     const avatar = officeArtLibraryFromSaved(file(item.avatar)).avatar;
-    if (!avatar || !protect('갈아입기 전')) return;
-    editor.replaceAll(avatar, '옷을 입었어요. 되돌리기로 취소할 수 있어요.');
+    if (!avatar) return;
     setEdit(null);
-    setRemove(null);
+    setDoomed('');
+    if (!force && !protect('갈아입기 전')) { setStuck({ name: item.name, why: lastWhy.current }); return; }
+    setStuck(null);
+    const follow = officeFollowOutfit(avatar, art.getState().avatar);
+    editor.replaceAll(avatar, force ? '옷을 입었어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.' : '옷을 입었어요. 되돌리기로 취소할 수 있어요.', OFFICE_OUTFIT_MARK);
     setError('');
-    setNotice('‘' + item.name + '’ 옷을 입었어요.');
+    setNotice('‘' + item.name + '’ 옷을 입었어요.' + (follow ? ' ' + follow : ''));
   };
+  const remove = (item: Outfit) => {
+    if (doomed !== item.name) { setDoomed(item.name); setEdit(null); return; }
+    setDoomed('');
+    save(items.filter((other) => other !== item), '옷장에서 지웠어요. 입고 있는 모습은 그대로예요.');
+  };
+  const tidy = () => {
+    if (!autos.length) return;
+    if (doomed !== AUTO) { setDoomed(AUTO); setEdit(null); return; }
+    setDoomed('');
+    if (save(items.filter((item) => !item.auto), `자동 보관한 옷 ${autos.length}벌을 지웠어요. 입고 있는 모습은 그대로예요.`)) setAutoOpen(false);
+  };
+  const release = (name: string) => () => setDoomed((was) => (was === name ? '' : was));
+
+  const row = (item: Outfit) => (
+    <li key={item.name} aria-label={item.name}>
+      {edit?.name === item.name ? (
+        <form className="office-wardrobe-form" onSubmit={(event) => { event.preventDefault(); submit(edit.value, item.name); }}>
+          <input autoFocus aria-label="새 옷 이름" className="office-deco-input" value={edit.value}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setEdit({ ...edit, value: event.target.value })}
+            onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setEdit(null); }} />
+          <button type="submit" className="office-deco-btn">이름 저장</button>
+          <button type="button" className="office-deco-btn" onClick={() => setEdit(null)}>그만두기</button>
+        </form>
+      ) : (
+        <>
+          <OutfitPreview avatar={item.avatar} />
+          <div className="office-wardrobe-actions">
+            <b title={item.name}>{item.name}</b>
+            <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => wear(item)}>입기</button>
+            <button type="button" className="office-deco-btn" onClick={() => { setEdit({ name: item.name, value: item.name }); setDoomed(''); }}>이름 바꾸기</button>
+            <button type="button" className="office-deco-btn office-wardrobe-remove" aria-pressed={doomed === item.name}
+              onClick={() => remove(item)} onBlur={release(item.name)}>{doomed === item.name ? '한 번 더 누르면 지워요' : '지우기'}</button>
+            {doomed === item.name && <p className="office-deco-note" role="alert">이 옷을 옷장에서 지워요. 입고 있는 모습은 그대로예요. 되돌릴 수 없어요.</p>}
+            {stuck?.name === item.name && (
+              <>
+                <p className="office-deco-note" role="alert">{stuck.why} {OFFICE_WARDROBE_FORCE_NOTE}</p>
+                <button type="button" className="office-deco-btn" onClick={() => wear(item, true)}>그래도 바꾸기</button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </li>
+  );
 
   return (
     <div className="office-wardrobe" data-office-keys="">
       <button type="button" className="office-deco-btn office-wardrobe-toggle" aria-expanded={open}
         aria-controls="office-wardrobe-list" aria-label="옷장" onClick={() => setOpen(!open)}>
         <Shirt size={15} aria-hidden /><b>옷장</b>
-        <span>{items.length > 0 ? items.length + '벌' : '현재 모습 저장하기'}</span>
+        <span>{items.length > 0 ? items.length + '벌' : '옷장 열기'}</span>
         <ChevronDown size={14} aria-hidden />
       </button>
       <div id="office-wardrobe-list" hidden={!open}>
         <form className="office-wardrobe-form" onSubmit={(event) => { event.preventDefault(); submit(draft); }}>
           <input className="office-deco-input" value={draft} aria-label="옷 이름" placeholder="옷 이름 · 예) 월요일 후드"
             onChange={(event) => setDraft(event.target.value)} />
-          <button type="submit" className="office-deco-btn office-deco-btn--main" disabled={closet.blocked}>현재 모습 저장</button>
+          <button type="submit" className="office-deco-btn office-deco-btn--main" aria-disabled={closet.blocked}>옷장에 넣기</button>
         </form>
-        <p className="office-deco-help">앞 · 뒤 · 왼쪽 · 오른쪽을 이 브라우저에 한 벌로 보관해요.</p>
+        <p className="office-deco-help">지금 모습(앞 · 뒤 · 왼쪽 · 오른쪽)을 이 PC에 한 벌로 넣어 둬요. 입기 · 기본 캐릭터로 · 밑그림 전의 모습은 ‘자동 보관’에 저절로 들어가요.</p>
         {notice && <p role="status">{notice}</p>}
         <ul className="office-wardrobe-list">
-          {open && items.map((item) => (
-            <li key={item.name} aria-label={item.name}>
-              {edit?.name === item.name ? (
-                <form className="office-wardrobe-form" onSubmit={(event) => { event.preventDefault(); submit(edit.value, item.name); }}>
-                  <input autoFocus aria-label="새 옷 이름" className="office-deco-input" value={edit.value}
-                    onFocus={(event) => event.currentTarget.select()}
-                    onChange={(event) => setEdit({ ...edit, value: event.target.value })}
-                    onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setEdit(null); }} />
-                  <button type="submit" className="office-deco-btn">이름 저장</button>
-                  <button type="button" className="office-deco-btn" onClick={() => setEdit(null)}>취소</button>
-                </form>
-              ) : (
-                <>
-                  <OutfitPreview avatar={item.avatar} />
-                  <div className="office-wardrobe-actions">
-                    <b title={item.name}>{item.name}</b>
-                    {remove === item.name ? (
-                      <>
-                        <button type="button" className="office-deco-btn office-wardrobe-remove" onClick={() => {
-                          if (save(items.filter((other) => other !== item), '옷장에서 삭제했어요. 입고 있는 모습은 그대로예요.')) setRemove(null);
-                        }}>삭제 확인</button>
-                        <button type="button" className="office-deco-btn" onClick={() => setRemove(null)}>취소</button>
-                      </>
-                    ) : (
-                      <>
-                        <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => wear(item)}>입기</button>
-                        <button type="button" className="office-deco-btn" onClick={() => { setEdit({ name: item.name, value: item.name }); setRemove(null); }}>이름 변경</button>
-                        <button type="button" className="office-deco-btn" onClick={() => { setRemove(item.name); setEdit(null); }}>삭제</button>
-                      </>
-                    )}
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
+          {open && named.map(row)}
         </ul>
+        {open && autos.length > 0 && (
+          <div className="office-wardrobe-auto">
+            <button type="button" className="office-deco-btn office-wardrobe-auto-toggle" aria-expanded={autoOpen} onClick={() => setAutoOpen(!autoOpen)}>
+              자동 보관 <span>{autos.length}벌</span><ChevronDown size={13} aria-hidden />
+            </button>
+            {autoOpen && (
+              <>
+                <ul className="office-wardrobe-list">{autos.map(row)}</ul>
+                <button type="button" className="office-deco-btn office-wardrobe-remove" aria-pressed={doomed === AUTO}
+                  onClick={tidy} onBlur={release(AUTO)}>{doomed === AUTO ? '한 번 더 누르면 지워요' : '자동 보관 정리'}</button>
+                {doomed === AUTO && <p className="office-deco-note" role="alert">자동 보관한 옷 {autos.length}벌을 모두 지워요. 이름을 붙인 옷과 입고 있는 모습은 그대로예요. 되돌릴 수 없어요.</p>}
+              </>
+            )}
+          </div>
+        )}
       </div>
-      {(closet.blocked || error) && <p role="alert" className="office-deco-note">{closet.blocked ? '옷장을 읽지 못했어요. 저장된 그림은 그대로 보존했어요.' : error}</p>}
+      {(closet.blocked || error) && <p role="alert" className="office-deco-note">{closet.blocked ? '옷장을 읽지 못했어요. 저장된 옷은 그대로 두었어요 — 그래서 지금은 옷장에 넣거나 자동 보관할 수 없어요.' : error}</p>}
     </div>
   );
 }));

@@ -49,6 +49,8 @@ export function PlayingCard({card,theme,small,title,className='',selected,disabl
     <PixelMark face={face} gang={theme==='gang'} suit={suit} back={back}/>
     {!back&&<b>{symbol}</b>}
   </span>;
-  return onClick?<button type="button" className={cls} title={title||label} aria-label={title||label} aria-pressed={selected} disabled={disabled} onClick={onClick}>{body}</button>:
+  // 누를 수 없는 카드도 끄지 않는다(aria-disabled) — 꺼진 단추는 포커스를 문서 바닥으로 떨어뜨린다. 누르면 아무 일도 없다.
+  return onClick?<button type="button" className={cls} title={title||label} aria-label={title||label} aria-pressed={selected} aria-disabled={disabled||undefined}
+    onClick={()=>{if(disabled)return;onClick()}}>{body}</button>:
     <span role="img" aria-label={title||label} className={cls} title={title||label}>{body}</span>;
 }

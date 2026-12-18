@@ -1,4 +1,4 @@
-import type { OfficeClubFrame, OfficeLiveEvent } from '../../../shared/officeLive.ts';
+import type { OfficeClubFrame, OfficeLiveEvent, OfficeLiveMeter } from '../../../shared/officeLive.ts';
 import { parseOfficeClubFrame } from '../../../shared/officeLive.ts';
 import {isCardGame} from '../cards/cardRules.ts';
 import { changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
@@ -9,13 +9,33 @@ import { matchRecord, type MatchRecord } from './matchRecords.ts';
 
 const GRACE = 125_000;
 const REJOIN_MS = 5_500;
+/** 끝난 방의 광고가 나를 명단에 담고 있을 때 나가기를 다시 보내기까지(광고 한 차례 — 조각들과 다시 보내기 — 에 한 번). */
+const PART_MS = 1_000;
+/** 한 방에 그 나가기를 보내는 횟수의 끝. 방장이 받으면 한 번으로 끝나고, 무엇이 어긋나 방장이 계속 나를 담아 알려도 서로 주고받기를 끝없이 잇지 않는다. */
+const PART_TRIES = 3;
+type Pace = OfficeLiveMeter['pace'];
 type Pending = { id:string; nonce:number; leaving:boolean; resolve:(error:string)=>void; done:(r:ClubRoom)=>boolean; timer:ReturnType<typeof setTimeout> };
 type Bridge = {
   send(frame:OfficeClubFrame):void;
   listen(fn:(event:OfficeLiveEvent)=>void):()=>void;
-  meter():Promise<{on:boolean;here:string[]}|null>;
+  /** pace 는 옛 메인에는 없다(그때는 status 소식으로만 안다). */
+  meter():Promise<{on:boolean;here:string[];pace?:Pace}|null>;
   match?(result:MatchRecord):void;
 };
+/** 참가하던 방이 내가 나가지 않았는데 사라진 까닭. 게임방이 한 번 알린다(takeNotice). */
+export const CLUB_GONE = {
+  closed:'방장이 방을 닫았어요.',
+  lost:'방장과 연결이 끊겨 방이 닫혔어요.',
+  rejoin:'방에 다시 들어가지 못했어요. 그사이 방이 끝난 것 같아요.',
+  // 하루 몫을 다 써서 방장에게 '다시 왔어요'를 보내지 못한 때 — 방은 끝나지 않았으니 rejoin 의 말을 쓰지 않는다.
+  spent:'오늘 함께 쓸 수 있는 양을 다 써서 방에 다시 들어가지 못했어요. 내일 다시 함께할 수 있어요.',
+} as const;
+/** 하루 몫(사무실 실시간이 하루에 쓸 수 있는 양)에 걸렸을 때의 안내. 게임방의 글은 모두 여기서 고른다. */
+export const CLUB_LIMIT = {
+  spent:'오늘 함께 쓸 수 있는 양을 다 써서 게임 소식을 보낼 수 없어요. 내일 다시 함께할 수 있어요.',
+  practice:'오늘 함께 쓸 수 있는 양을 다 써서 다른 사람과 하는 게임은 내일 다시 할 수 있어요. 연습 상대와는 지금도 할 수 있어요.',
+  slow:'오늘 함께 쓸 수 있는 양이 얼마 남지 않았어요. 다 쓰면 다른 사람과 하는 게임은 내일 다시 할 수 있어요.',
+} as const;
 type Retry = ReturnType<typeof setTimeout>;
 
 /** 정상 계정의 사무실 접속 한 개와 게임 대기실 하나. DB와 별도 채널, 주기적인 생존 방송 없이 사용한다.
@@ -41,7 +61,21 @@ export class ClubNetwork {
   private rejoining='';
   private checkRoom:Retry|null=null;
   private wasHere=false;
-  private up=false;
+  /** 실시간 채널이 붙어 있는지 · 하루 몫의 상태. 보낼 수 있는지(up)는 둘을 함께 본다 — 프레즌스가 바뀌어도 하루 몫을 다 쓴 것은 그대로다. */
+  private on=false;
+  private pace:Pace='normal';
+  private statusHeard=false;
+  private get up(){return this.on&&this.pace!=='spent'}
+  private notice='';
+  /** 끝난 방에 보낸 나가기(방장:번호 → 마지막으로 보낸 때 · 보낸 횟수). */
+  private parted=new Map<string,{at:number;count:number}>();
+  /**
+   * 끝났을 때 이 PC 가 들어 있던 방(방장:번호). 끝난 방의 광고에 나가기를 보내는 것은 이 방들뿐이다 — 한 계정이 PC 두 대로 볼 수 있으므로,
+   * 이 PC 가 로비에서 보기만 하다 치운 방에 같은 계정의 다른 PC 가 들어가 있어도 그 사람을 빼지 않는다. 게임방 화면을 닫아도 지우지 않는다.
+   */
+  private wasIn=new Set<string>();
+  /** 방장이 마지막으로 광고한 방의 단계 · 명단(수만 늘어난 광고인지 가른다). */
+  private sentShape=new Map<string,string>();
   private receivedPresence=false;
   private stats:Retry|null=null;
   onFreeze?: (value:unknown)=>void;
@@ -72,15 +106,21 @@ export class ClubNetwork {
         this.receivedPresence=true;
         this.here(event.people.map(p=>p.u));
       }else if(event.t==='status'){
-        this.up=event.on && event.pace!=='spent';
-        if(!this.up)this.here([]);
-        else this.discover();
+        this.statusHeard=true;
+        this.on=event.on;
+        this.pace=event.pace;
+        // 하루 몫을 다 써도 받는 것과 누가 있는지는 그대로다 — 사람 목록을 비우면 125초 뒤 남의 방을 지우고 내 방의 사람을 내보낸다.
+        if(!event.on)this.here([]);
+        else if(this.up)this.discover();
+        this.notify();
       }else if (event.t==='club')this.receive(event.u,event.frame);
     });
     const subscription=this.off;
     void this.bridge.meter().then(m=>{
-      if(!m||this.off!==subscription||this.receivedPresence)return;
-      this.up=m.on;
+      if(!m||this.off!==subscription)return;
+      if(!this.statusHeard&&m.pace)this.pace=m.pace;
+      if(this.receivedPresence){this.notify();return}
+      this.on=m.on;
       this.here(m.here.filter(id=>id!==this.me.id));
     }).catch(()=>{});
   }
@@ -92,7 +132,9 @@ export class ClubNetwork {
     this.checkRoom=null;this.rejoining='';
     // 로비의 다른 방들은 다음 입장 때 새로 수신한다. 보지 못했던 폐쇄 신호를 보완한다.
     for(const room of this.rooms.values())if(room.id!==this.active)this.rooms.delete(room.id);
-    this.receivedPresence=false;this.wasHere=false;this.up=false;this.present.clear();
+    this.receivedPresence=false;this.wasHere=false;this.on=false;this.present.clear();
+    // 하루 몫은 다시 열 때 계기(meter)에서 새로 읽는다. 안내는 이번에 연 게임방의 것이다.
+    this.pace='normal';this.statusHeard=false;this.notice='';
     this.listeners.clear();
   }
   private stopCheck(){
@@ -104,7 +146,7 @@ export class ClubNetwork {
     if(this.checkRoom)return;
     this.checkRoom=this.after(()=>{
       this.checkRoom=null;
-      if(this.rejoining===room.id&&this.present.has(room.host))this.retire(room);
+      if(this.rejoining===room.id&&this.present.has(room.host))this.retire(room,this.pace==='spent'?CLUB_GONE.spent:CLUB_GONE.rejoin);
     },REJOIN_MS);
   }
   private here(ids:string[]){
@@ -112,7 +154,7 @@ export class ClubNetwork {
     this.present=new Set(ids);
     const current=this.rooms.get(this.active);
     if(current&&current.host!==this.me.id&&!this.present.has(current.host))this.rejoining=current.id;
-    if(ids.length)this.up=true;
+    if(ids.length)this.on=true;
     const now=Date.now();
     const linked = new Set<string>();
     for (const r of this.rooms.values()){
@@ -138,7 +180,7 @@ export class ClubNetwork {
       if(Date.now()-time<GRACE)continue;
       this.missing.delete(id);
       for(const r of this.rooms.values()){
-        if(r.host===id)this.retire(r);
+        if(r.host===id)this.retire(r,CLUB_GONE.lost);
         else if(r.host===this.me.id && isMember(r,id)){
           this.commit(changeRoom(r,{type:'leave'},{id,name:'',bot:false}));
         }
@@ -157,8 +199,18 @@ export class ClubNetwork {
       this.after(()=>{if(!this.rooms.size||this.active)this.send(frame([0]))},1450);
     }
   }
-  private send(packet:OfficeClubFrame) {if(this.up&&this.present.size)this.bridge.send(packet)}
+  private send(packet:OfficeClubFrame) {
+    // 하루 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)는 보낸다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게(메인도 이 둘은 넘긴다).
+    const parting=packet.q[0]===2||packet.q[0]===5;
+    if(this.on&&this.present.size&&(this.pace!=='spent'||parting))this.bridge.send(packet);
+  }
   sendFreeze(packet:OfficeClubFrame) {this.send(packet)}
+  /** 하루 몫의 상태. 게임방이 안내를 고르는 데 쓴다. */
+  limit():Pace {return this.pace}
+  /** 참가하던 방이 남의 사정으로 사라진 까닭(CLUB_GONE). 한 번 읽으면 비운다. */
+  takeNotice() {const notice=this.notice;this.notice='';return notice}
+  /** 남이 보는 방: 사람 참가자나 관전자가 있다. */
+  private shared(r:ClubRoom) {return r.spectators.length>0||r.players.some(p=>!p.bot&&p.id!==this.me.id)}
   read():ClubRoom[]{
     const mark=(m:Member):Member=>({
       ...m,...(!m.bot?this.users.find(u=>u.id===m.id):undefined),
@@ -174,17 +226,57 @@ export class ClubNetwork {
     this.closedIds.add(sender+':'+id);
     if(this.closedIds.size>256)this.closedIds.delete(this.closedIds.values().next().value!);
   }
-  private retire(room:ClubRoom){
+  /** why: 참가하던 방이 내가 나가지 않았는데 사라진 까닭(CLUB_GONE). 내가 나간 것 · 같은 방장의 새 방으로 옛 방을 치우는 것에는 주지 않는다. */
+  private retire(room:ClubRoom,why=''){
     this.rememberClosed(room.host,room.id);
+    if(isMember(room,this.me.id)){
+      this.wasIn.add(room.host+':'+room.id);
+      if(this.wasIn.size>64)this.wasIn.delete(this.wasIn.values().next().value!);
+    }
     this.decoder.clear(room.host);
-    this.remove(room.id);
+    this.remove(room.id,why);
   }
-  private remove(id:string){
+  private remove(id:string,why=''){
+    // 그 방에 보낸 요청의 답을 기다리는 중이면 그 답으로 알린다(나가는 중이면 알리지 않는다).
+    if(why&&this.active===id&&this.pending?.id!==id)this.notice=why;
     if(this.rejoining===id){this.stopCheck();this.rejoining=''}
     if(this.active===id)this.active='';
     this.rooms.delete(id);
-    if(this.pending?.id===id)this.clearPending(this.pending.leaving?'':'방이 닫혔어요.');
+    this.sentShape.delete(id);
+    if(this.pending?.id===id)this.clearPending(this.pending.leaving?'':why||'방이 닫혔어요.');
     this.notify();
+  }
+  /**
+   * 끝났다고 알고 있는 방(닫혔거나 방장이 오래 보이지 않아 치운 방)의 광고가 아직 나를 명단에 담고 있다 — 방장이 자리를 오래 비웠다
+   * 돌아와 옛 판을 다시 광고한 것이다. 그 방에 나가기를 보낸다: 옛 앱의 방장도 이 나가기로 판을 '참가자가 나가서 게임을 마쳤어요'로
+   * 끝내므로 끝난 방이 되살아나지 않고, 그 결과 광고가 남의 화면 머리 위 표시도 지운다. 통로의 모양은 그대로다.
+   * 끝났을 때 이 PC 가 들어 있던 방에만 보낸다(wasIn). direct: 게임방 화면이 닫혀 있어 내 통로 상태를 모른다(overhear).
+   */
+  private part(sender:string,number:number,q:readonly number[],direct=false){
+    const key=sender+':'+number;
+    if(!this.wasIn.has(key))return;
+    const players=q[9],watchers=q[10];
+    if(q[5]===2||!Number.isInteger(players)||!Number.isInteger(watchers)||players<1||watchers<0||
+      q.length<13+players+watchers||q[13]!==memberKey(sender))return;
+    if(!q.slice(13,13+players+watchers).includes(memberKey(this.me.id)))return;
+    const now=Date.now(),last=this.parted.get(key);
+    if(last&&(now-last.at<PART_MS||last.count>=PART_TRIES))return;
+    this.parted.delete(key);this.parted.set(key,{at:now,count:(last?.count??0)+1});
+    if(this.parted.size>64)this.parted.delete(this.parted.keys().next().value!);
+    const leave=frame([5,number,randomId()]);
+    if(direct)this.bridge.send(leave);
+    else this.send(leave);
+  }
+  /**
+   * 게임방 화면이 닫혀 있는 동안(사무실에는 있다) 사무실이 들은 방 광고 — watchClubPlayers(rooms.ts)가 넘긴다. 끝난 방이 되살아나지
+   * 않게 하는 일(part)만 한다: '방이 닫혔어요' 안내를 보거나 방을 나간 뒤 게임방 화면을 닫은 참가자도, 방장이 돌아와 옛 판을 다시
+   * 알리면 나가기를 보낸다. 게임방이 열려 있으면 이 통로가 직접 들으므로 아무것도 하지 않는다. 닫혀 있는 동안에는 내 통로 상태(on ·
+   * present)를 모르므로 나가기를 메인에 바로 넘긴다 — 방장의 광고를 방금 들었고, 메인이 사람 유무 · 하루 몫(나가기는 다 쓴 뒤에도 나간다)을 본다.
+   */
+  overhear(sender:string,raw:OfficeClubFrame){
+    if(this.off||sender===this.me.id)return;
+    const packet=parseOfficeClubFrame(raw);
+    if(packet?.q[0]===1)this.part(sender,packet.q[1],packet.q,true);
   }
   private publish() {
     if(this.scheduled)return;
@@ -198,7 +290,12 @@ export class ClubNetwork {
         else this.after(()=>{if(this.rooms.get(room.id)===room)this.send(p)},i*210);
       });
       send();
-      if(room.players.length+room.spectators.length>1) {
+      // 놓친 광고를 메우려 한 번 더 보낸다. 연습 상대하고만 하는 판(다른 사람 · 관전자 없음)에서 수만 늘어난 광고는 다시 보내지 않는다 —
+      // 받아 볼 사람이 없어 하루 몫만 쓴다. 단계 · 명단이 바뀐 광고(대기 → 진행 → 결과)는 그대로 한 번 더 보낸다(놓치면 남의 머리 위 표시가 남는다).
+      const shape=JSON.stringify([room.phase,room.started,room.players.map(p=>p.id),room.spectators.map(p=>p.id)]);
+      const moved=this.sentShape.get(room.id)===shape;
+      this.sentShape.set(room.id,shape);
+      if(room.players.length+room.spectators.length>1&&(this.shared(room)||!moved)) {
         this.after(()=>{if(this.rooms.get(room.id)===room)send()},Math.max(1150,packets.length*260));
       }
     },55);
@@ -244,7 +341,7 @@ export class ClubNetwork {
       return;
     }
     if(kind===1){
-      if(this.closedIds.has(sender+':'+id))return;
+      if(this.closedIds.has(sender+':'+id)){this.part(sender,number,q);return}
       // 방장이 보내 준 같은 판도 재접속 확인으로 인정한다. 더 오래된 판이나 다른 사람의 광고는 무시한다.
       if(this.rejoining===id&&room?.host===sender&&room.revision===q[2]&&room.title===packet.title&&room.table===packet.table&&
         q[12]===0&&JSON.stringify(roomFrames(room)[0].q)===JSON.stringify(q)){
@@ -266,7 +363,7 @@ export class ClubNetwork {
     }
     if(kind===2){
       // 닫기 신호가 첫 방 광고보다 먼저 도착할 수도 있다. 다른 방장의 동명 번호는 그대로 둔다.
-      if(room?.host===sender)this.retire(room);
+      if(room?.host===sender)this.retire(room,CLUB_GONE.closed);
       else this.rememberClosed(sender,id);
       return;
     }
@@ -284,6 +381,9 @@ export class ClubNetwork {
       return;
     }
     if(room.host!==this.me.id||!nonce||kind<3||kind>6)return;
+    // 하루 몫을 다 써 답(광고)을 보낼 수 없으면 남의 요청을 받지 않는다 — 받으면 내 판만 바뀌어 화면끼리 어긋난다.
+    // 나가기는 받는다: 떠난 사람이 내 판에 남지 않게(그쪽은 답이 없어도 스스로 나간다).
+    if(this.pace==='spent'&&kind!==5)return;
     if(this.lastSeen.get(sender)===nonce||
       (kind===3&&room.players.some(p=>p.id===sender))||
       (kind===4&&room.spectators.some(p=>p.id===sender))||
@@ -306,21 +406,27 @@ export class ClubNetwork {
 
   async update(id:string,cmd:RoomCommand):Promise<string> {
     if(this.pending)return '이전 요청을 확인하고 있어요.';
+    const spent=this.pace==='spent';
     try {
       if(cmd.type==='create') {
         if(this.active)return '이미 방에 참가했어요.';
+        // 하루 몫을 다 쓴 뒤에는 남에게 보일 방을 열 수 없다. 연습 상대하고만 하는 판은 이 PC 안에서 그대로 논다.
+        if(spent&&!cmd.quick)return CLUB_LIMIT.spent;
         this.commit(newRoom(cmd,this.me));
         return '';
       }
       const r=this.read().find(item=>item.id===id);
       if(!r)return '방이 닫혔어요.';
       if(r.host===this.me.id){
+        // 남이 보는 방에서 하루 몫을 다 쓰면 방장의 판이 남에게 닿지 않는다. 방 닫기와 얼음땡 끝내기만 한다.
+        if(spent&&cmd.type!=='leave'&&cmd.type!=='finish'&&this.shared(r))return CLUB_LIMIT.spent;
         const changed=changeRoom(r,cmd,this.me);
         if(changed!==r)this.commit(changed);
         return '';
       }
       if(cmd.type==='leave'&&r.players[0].offline){this.retire(r);return ''}
-      if(!this.up||r.players[0].offline)return '방장과 다시 연결되기를 기다려 주세요.';
+      if(spent&&cmd.type!=='leave')return CLUB_LIMIT.spent;
+      if(!this.on||r.players[0].offline)return '방장과 다시 연결되기를 기다려 주세요.';
       if(this.active&&this.active!==id)return '이미 다른 방에 있어요.';
       if(!['join','spectate','leave','play'].includes(cmd.type))return '방장만 할 수 있어요.';
       const changed=changeRoom(r,cmd,this.me);

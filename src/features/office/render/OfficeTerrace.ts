@@ -9,7 +9,7 @@ import type {OfficeSpaces} from '../domain/officeSpaces.ts';
 import {buildTerraceDeck,DECK_SCALE} from './terraceDeck.ts';
 import {makeDistrict} from './terraceSky.js';
 import type {TerraceTone} from './terraceSky.js';
-import {readWeather} from './terraceWeather.ts';
+import {readWeather,terraceMonthAt} from './terraceWeather.ts';
 import {TerraceStreet, STREET_Y, TERRACE_WALL, TERRACE_RAIL, TERRACE_DEPTH} from './TerraceStreet.ts';
 import type {TerraceInput} from './TerraceStreet.ts';
 
@@ -236,6 +236,8 @@ export class OfficeTerrace {
  private vehicles:Group[]=[];
  private tone:TerraceTone|null=null;
  private key='';
+ // 움직임 '최소'로 바뀐 때의 시각. 그동안 차 · 비와 눈 · 반짝임은 이 시각의 모습으로 서 있다.
+ private still:number|null=null;
  private plane=new PlaneGeometry(96,48,1,16);
  private roadMat=new ShaderMaterial({
    transparent:true,depthWrite:false,side:DoubleSide,uniforms:{road:{value:this.street.map}},
@@ -319,8 +321,19 @@ export class OfficeTerrace {
    }
   }
  }
- update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput){
-  const w=readWeather(),month=new Date(Date.now()+32400000).getUTCMonth();
+ /**
+  * 다음 장이 이번 장과 달라지나 — 무대는 이것이 참일 때만 테라스 때문에 이어 그린다. 움직임 '최소'가 아니면 차가 늘 달린다.
+  * '최소'면 행인이 놀라 있는 동안 · 눈 위 발자국이 옅어지는 동안 · 떨어지는 사람의 그림자가 있는 동안만이다(끝난 모습까지 한 장 더).
+  * 분 · 날씨가 바뀐 것은 여기서 묻지 않는다 — 무대가 날씨 소식(subscribeWeather)에 깨어 한 장 그리면 update 가 하늘을 다시 칠한다.
+  */
+ moving(now:number,reduce:boolean):boolean{
+  return !reduce||this.pedestrians.moving(now);
+ }
+ update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput,reduce=false){
+  const w=readWeather(),month=terraceMonthAt();
+  // 움직임 '최소': 차 · 행인 · 비와 눈 · 반짝임을 멈춘 한 장으로 그린다. 하늘 · 빛은 분 · 날씨대로 바뀐다(아래 key).
+  if(reduce)this.still??=seconds;else this.still=null;
+  const t=this.still??seconds;
   const key=[month,w.minutes,w.weather].join('-');
   if(this.key!==key){
     const {canvas,tone}=this.district.draw(w.minutes,w.weather,month);
@@ -340,7 +353,7 @@ export class OfficeTerrace {
   u.rainSnow.value.set(tone.wet?1:0,tone.snow?1:0);
   u.screenDots.value.set(width,height);
   u.sunDirection.value=Math.max(-1.15,Math.min(1.15,(750-w.minutes)/252));
-  u.seconds.value=seconds%600;
+  u.seconds.value=t%600;
   u.inverseViewProjection.value.multiplyMatrices(source.matrixWorld,source.projectionMatrixInverse);
   const theta=yaw*Math.PI/2,sky=this.sky!;
   const pitch=Math.asin(-source.getWorldDirection(new Vector3()).y);
@@ -352,12 +365,12 @@ export class OfficeTerrace {
   for(let i=0;i<this.vehicles.length;i++){
     const g=this.vehicles[i],dir=i%2?1:-1;
     g.rotation.y=dir<0?Math.PI:0;
-    g.position.set(4+dir*((seconds*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,i<5?(dir<0?17.5:21.4)+this.roadOffset:(dir<0?4.1:6.3)-this.roadOffset);
+    g.position.set(4+dir*((t*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,i<5?(dir<0?17.5:21.4)+this.roadOffset:(dir<0?4.1:6.3)-this.roadOffset);
   }
   this.camera.copy(source);
   this.camera.near=.12;this.camera.far=source.far+260;
   this.camera.updateProjectionMatrix();this.camera.updateMatrixWorld();
-  this.pedestrians.update(this.camera,tone,seconds,input);
+  this.pedestrians.update(this.camera,tone,seconds,input,reduce);
   renderer.render(this.back,this.camera);
   const calls=renderer.info.render.calls;
   renderer.clearDepth();
