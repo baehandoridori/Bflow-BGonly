@@ -31,8 +31,13 @@ function checkPhoto(png:unknown) {
   return {bytes,width,height};
 }
 
+/** 파일 이름의 시각은 한국 시각이다(서머타임이 없어 9시간을 더하면 된다). 세계 표준시로 적으면 새벽 0~9시 사진이 전날 날짜가 된다. */
+export function officePhotoStamp(nowMs:number) {
+  return new Date(nowMs+9*60*60*1000).toISOString().replace(/[-:]/g,'').slice(0,15).replace('T','-');
+}
+
 async function saveOnDesktop(folder:string, png:Buffer) {
-  const stamp = new Date().toISOString().replace(/[-:]/g,'').slice(0,15).replace('T','-');
+  const stamp = officePhotoStamp(Date.now());
   const name = 'Bflow-Office-'+stamp+'-'+randomUUID().slice(0,8)+'.png';
   const file = path.join(folder,name);
   const output = await open(file,'wx',0o600);

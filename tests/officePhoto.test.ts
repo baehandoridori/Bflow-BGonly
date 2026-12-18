@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { registerOfficePhotoIpc } from '../electron/officePhoto.ts';
+import { officePhotoStamp, registerOfficePhotoIpc } from '../electron/officePhoto.ts';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 function register(folder:string) {
@@ -88,4 +88,11 @@ test('메인이 정한 위치와 이름에 다시 인코딩한 PNG만 저장하�
   assert.deepEqual(await missing.take(),{name:null,copied:true});
   missing.stats.clipboard=false;
   assert.deepEqual(await missing.take(),{name:null,copied:false});
+});
+
+test('사진 파일 이름의 시각은 한국 시각이라 새벽 사진도 그날 날짜다', () => {
+  // 2026-12-18 01:30 (한국) = 2026-12-17 16:30 (세계 표준시)
+  assert.equal(officePhotoStamp(Date.UTC(2026, 11, 17, 16, 30, 5)), '20261218-013005');
+  // 2026-12-18 23:59:59 (한국) = 2026-12-18 14:59:59 (세계 표준시)
+  assert.equal(officePhotoStamp(Date.UTC(2026, 11, 18, 14, 59, 59)), '20261218-235959');
 });
