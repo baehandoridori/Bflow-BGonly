@@ -11,7 +11,7 @@
  * 나가는 색만 바꾼다. 테라스 데크 위(사무실 장면)는 화면 옮기기(terraceBlit)가 같은 함수로 그림자 · 번개를 더한다.
  * 모든 재질이 같은 값(uniform)을 나눠 쓰므로 장마다 한 번만 바꾼다.
  */
-import { Matrix4, Vector2, Vector3, Vector4 } from 'three';
+import { DataTexture, LinearFilter, Matrix4, RepeatWrapping, Vector2, Vector3, Vector4 } from 'three';
 import type { Material, MeshBasicMaterial, Texture, WebGLProgramParametersWithUniforms } from 'three';
 
 /** 한 번에 비추는 불빛의 수(가로등 · 가게 · 옥상 · 차). */
@@ -38,7 +38,54 @@ export function terraceLightUniforms() {
     tlShadowMatrix: { value: new Matrix4() },
     /** x: 그림자 지도를 쓰나(0/1), y: 깊이의 여유, z: 면에서 띄우는 거리. */
     tlShade: { value: new Vector4() },
+    /** 정면에서 벽 뒤를 치우기 — x: 이 z 보다 뒤(작은 쪽), y: 치운 정도(0~1, 점으로 녹아 사라진다). */
+    tlCut: { value: new Vector4() },
+    /** 구름 그림자 무늬(256칸 = 256m, 이어 붙는다): r 구름 속 깊이, g 그 구름의 차례(하늘을 덮은 만큼만 그림자를 드리운다). */
+    tlCloudMap: { value: terraceCloudShadow() as Texture | null },
   };
+}
+
+/** 구름 그림자 무늬 한 장의 한 변(칸 = 1m). */
+const CLOUD_TILE = 256;
+let cloudShadow: DataTexture | null = null;
+/**
+ * 구름 그림자: 위에서 본 뭉게구름 — 길쭉한 몸통을 따라 부푼 덩이 여럿과 곁에 붙은 작은 덩이. 무늬(노이즈)로 만들면 모양이 흐물흐물해서,
+ * 하늘의 도트 구름처럼 덩이를 모아 짓는다. 한 번만 만들어 모든 테라스가 나눠 쓴다(256 × 256 × 4 바이트).
+ */
+export function terraceCloudShadow(): DataTexture {
+  if (cloudShadow) return cloudShadow;
+  const N = CLOUD_TILE, field = new Float32Array(N * N), rank = new Uint8Array(N * N);
+  let seed = 91;
+  const rnd = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
+  const COUNT = 30;
+  for (let c = 0; c < COUNT; c++) {
+    const cx = rnd() * N, cz = rnd() * N, len = 16 + rnd() * 30, wid = 11 + rnd() * 11, ang = (rnd() - 0.5) * 0.7;
+    const order = Math.round((((c * 9) % COUNT) + 0.5) / COUNT * 255);
+    const ux = Math.cos(ang), uz = Math.sin(ang), count = Math.max(4, Math.round(len / 3));
+    const puffs: [number, number, number][] = [];
+    for (let k = 0; k < count; k++) {
+      const t = k / (count - 1), a = (t - 0.5) * len, off = (rnd() - 0.5) * wid * 0.3;
+      const r = wid * 0.5 * (0.62 + 0.38 * Math.sin(Math.PI * t)) * (0.85 + rnd() * 0.3);
+      puffs.push([cx + ux * a - uz * off, cz + uz * a + ux * off, r]);
+      if (rnd() < 0.6) { const s = (rnd() < 0.5 ? -1 : 1) * wid * (0.3 + rnd() * 0.22); puffs.push([cx + ux * a - uz * s, cz + uz * a + ux * s, r * (0.5 + rnd() * 0.25)]); }
+    }
+    for (const [bx, bz, r] of puffs) {
+      const R = Math.ceil(r) + 1;
+      for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+        const x = Math.floor(bx) + i, z = Math.floor(bz) + j, v = 1 - Math.hypot(x + 0.5 - bx, z + 0.5 - bz) / r;
+        if (v <= 0) continue;
+        const k = (((z % N) + N) % N) * N + (((x % N) + N) % N);
+        if (v > field[k]) { field[k] = v; rank[k] = order; }
+      }
+    }
+  }
+  const out = new Uint8Array(N * N * 4);
+  for (let k = 0; k < N * N; k++) { out[k * 4] = Math.round(Math.min(1, field[k]) * 255); out[k * 4 + 1] = rank[k]; out[k * 4 + 3] = 255; }
+  const map = new DataTexture(out, N, N);
+  map.wrapS = map.wrapT = RepeatWrapping;
+  map.magFilter = map.minFilter = LinearFilter;
+  map.needsUpdate = true;
+  return (cloudShadow = map);
 }
 export type TerraceLightUniforms = ReturnType<typeof terraceLightUniforms>;
 
@@ -52,25 +99,33 @@ export const TERRACE_LIGHT_GLSL = `
  uniform sampler2D tlShadowMap;
  uniform mat4 tlShadowMatrix;
  uniform vec4 tlShade;
+ uniform vec4 tlCut;
+ uniform sampler2D tlCloudMap;
  const float TL_BAYER[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
  float tlBayer(vec2 p){ivec2 q=ivec2(mod(floor(p),4.));return (TL_BAYER[q.x+q.y*4]+.5)/16.;}
  float tlHash(vec2 p){vec3 k=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);}
  float tlNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(tlHash(i),tlHash(i+vec2(1.,0.)),f.x),mix(tlHash(i+vec2(0.,1.)),tlHash(i+vec2(1.,1.)),f.x),f.y);}
- // 구름 그림자(0 = 볕, 1 = 그늘): 바람에 흐르는 큰 무늬. 가장자리는 도트 무늬로 섞는다.
+ // 구름 그림자(0 = 볕, 1 = 그늘): 바람에 흐르는 뭉게구름. 하늘을 덮은 만큼의 구름만 드리우고, 가장자리 한 단은 옅다.
  float tlShadow(vec3 wp,float bay){
-  vec2 q=wp.xz*.042+tlCloud.xy;
-  float c=tlNoise(q)*.64+tlNoise(q*2.3+5.1)*.36;
-  return step(1.-tlCloud.z,c+(bay-.5)*.07);
+  vec2 c=texture2D(tlCloudMap,(wp.xz+tlCloud.xy)/256.).rg;
+  if(c.g>tlCloud.z)return 0.;
+  float e=c.r+(bay-.5)*.06;
+  return step(.26,e)*(.55+.45*step(.42,e));
  }
+ // 정면에서 벽 뒤(우리 옥상 · 뒷길 · 이웃의 뒤쪽)를 점으로 녹여 치운다 — 그 자리에 하늘과 먼 풍경이 보인다.
+ void tlCutOut(vec3 wp){if(tlCut.y>0.&&wp.z<tlCut.x&&tlBayer(gl_FragCoord.xy)<tlCut.y)discard;}
  // 값을 단으로 끊는다. 단과 단 사이의 좁은 띠에만 도트 무늬를 섞는다(넓게 섞으면 고른 빛이 바둑판처럼 깨져 보인다).
  float tlStep(float v,float bay,float steps){return floor(v*steps+.5+(bay-.5)*.18)/steps;}
+ // 빛의 세기 v 를 단으로 끊을 때 빛에 곱할 값. 여러 빛을 한 번에 끊을 때 쓴다(따로 끊으면 경계가 두 겹으로 보인다).
+ float tlShare(float v,float bay,float bands){
+  if(v<1e-4)return 0.;
+  float q=tlStep(sqrt(v),bay,bands);
+  return q*q/v;
+ }
  // 빛의 세기를 단으로 끊는다(색조는 그대로, 크기만).
  vec3 tlBand(vec3 L,float bay,float bands){
-  float l=max(max(L.r,L.g),L.b);
-  if(l<1e-4)return vec3(0.);
-  float q=tlStep(sqrt(l),bay,bands);
-  return L/l*q*q;
+  return L*tlShare(max(max(L.r,L.g),L.b),bay,bands);
  }
  // 해 · 달 그림자(0 = 빛, 1 = 그림자): 빛 쪽에서 본 깊이 지도보다 멀면 무언가에 가렸다.
  float tlCast(vec3 wp,vec3 nw){
@@ -107,26 +162,33 @@ export const TERRACE_LIGHT_GLSL = `
   vec3 L=vec3(0.),R=vec3(0.);
   float wet=tlMisc.y*step(.7,nw.y);
   vec2 vd=normalize(wp.xz-cameraPosition.xz+vec2(1e-4));
+  float lean=length(wp.xz-cameraPosition.xz)/max(cameraPosition.y-wp.y,.5);
   for(int i=0;i<${TERRACE_LIGHTS};i++){
    if(float(i)>=tlLightCount)break;
    vec4 lp=tlLightPos[i],lc=tlLightCol[i];
    vec3 d=lp.xyz-wp;float r=length(d);
    if(wet>0.){
     vec2 g=lp.xz-wp.xz;float al=dot(g,vd),ac=abs(g.x*vd.y-g.y*vd.x);
-    float rr=max(0.,1.-length(vec2(ac*1.7,max(al,0.)*.3))/lp.w);
+    // 등의 거울상이 보이는 자리(등 높이만큼 보는 쪽으로 떨어진 곳)에서 가장 밝고, 보는 쪽으로 길게 늘어지며 조금씩 넓어진다.
+    float h=max(lp.y-wp.y,0.),reach=h*lean,wd=.3+.07*max(al,0.)+.04*h;
+    float along=al<reach?exp(-(reach-al)*(reach-al)/(.25+.3*h)):max(0.,1.-(al-reach)*.35/lp.w);
+    float rr=exp(-ac*ac/(wd*wd))*along;
     // 불빛보다 낮은 젖은 바닥에만 비친다(높은 옥상에 거리의 등이 비치지 않게).
     // 한 줄기로 길게(물결 무늬로 토막 내지 않는다). 세기만 아주 느리게 일렁인다.
-    R+=lc.rgb*rr*rr*step(0.,al)*step(wp.y,lp.y-.2)*(.88+.12*tlNoise(vec2(ac*2.,al*.35-tlMisc.z*.8)));
+    R+=lc.rgb*rr*step(wp.y,lp.y-.2)*(.88+.12*tlNoise(vec2(ac*2.,al*.35-tlMisc.z*.8)));
    }
-   float f=max(0.,1.-r/lp.w);
+   // 가로등(w = 1)은 갓이 길을 따라 빛을 던진다 — 길 방향(x)으로 길쭉하게.
+   float f=max(0.,1.-length(d*vec3(lc.w>.5?.6:1.,1.,1.))/lp.w);
    if(f<=0.)continue;
    float face=clamp(dot(nw,d/max(r,1e-3))+.12,0.,1.);
    L+=lc.rgb*f*f*face;
   }
-  L=tlBand(L,bay,5.);
+  // 등이 바닥을 밝히는 둥근 빛과 젖은 바닥에 길게 비친 빛을 합친 세기로 한 번에 끊는다 — 둘이 한 겹으로 섞인다.
+  vec3 Rw=min(R*.42,vec3(.32))*wet;
+  float share=tlShare(max(max(L.r,L.g),L.b)*.3+max(max(Rw.r,Rw.g),Rw.b),bay,6.);
   // 밝은 것(흰 간판 · 창)은 덜 밝힌다 — 하얗게 날아가지 않게.
   float lum=max(col.r,max(col.g,col.b));
-  col+=L*(col*1.7+.05)*(1.-lum*.65)+tlBand(min(R*.42,vec3(.32)),bay,6.)*wet;
+  col+=(L*(col*1.7+.03)*(1.-lum*.8)+Rw)*share;
   // 번개
   col+=vec3(.7,.75,1.)*tlMisc.x*(.16+.3*max(nw.y,0.));
   // 빗방울
@@ -163,6 +225,7 @@ export function litTerrace(material: MeshBasicMaterial, uniforms: TerraceLightUn
       tlW=(modelMatrix*tlP).xyz;tlN=normalize(mat3(modelMatrix)*tlNo);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 tlW;\nvarying vec3 tlN;\n${TERRACE_LIGHT_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', 'tlCutOut(tlW);\n#include <clipping_planes_fragment>')
       .replace('#include <opaque_fragment>', 'outgoingLight=terraceLit(outgoingLight,tlW,normalize(tlN),gl_FragCoord.xy);\n#include <opaque_fragment>');
   };
   material.customProgramCacheKey = () => `terrace-lit|${beforeKey}`;
