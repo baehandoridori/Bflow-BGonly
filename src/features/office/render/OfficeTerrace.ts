@@ -1,6 +1,7 @@
 import {
  BoxGeometry,CanvasTexture,DataTexture,DoubleSide,Group,Mesh,MeshBasicMaterial,NearestFilter,Vector4,
- PerspectiveCamera,PlaneGeometry,Scene,ShaderMaterial,Vector3,Matrix4,Vector2
+ PerspectiveCamera,PlaneGeometry,Scene,ShaderMaterial,Vector3,Matrix4,Vector2,
+ BufferGeometry,Float32BufferAttribute,Line,LineBasicMaterial
 } from 'three';
 import type { WebGLRenderer } from 'three';
 import {officeColor} from './officeColor.ts';
@@ -266,9 +267,14 @@ export class OfficeTerrace {
   this.buildRoof(inside,deck);
   // 길 건너 줄과 양옆 이웃: 건너편 보도 끝(길 모형 23.6 + 보도)과 하층 정면에 맞춘다.
   const ox0=Math.min(base.x,deck.x0,...inside.map(r=>r.x)),ox1=Math.max(base.x+base.w,deck.x0+deck.w,...inside.map(r=>r.x+r.w));
-  this.town.place(midX,this.block.position.z+(26.2+this.roadOffset)*scaleZ,base.z+base.d-.6,ox0,ox1);
+  const farZ=this.block.position.z+(26.2+this.roadOffset)*scaleZ,nearZ=base.z+base.d-.6;
+  this.town.place(midX,farZ,nearZ,ox0,ox1);
   if(this.tone)this.town.paint(this.tone,readWeather().minutes);
+  // 모형의 바깥 테두리(골목 · 우리 건물 · 이웃 · 길 건너 줄). 먼 풍경의 지평선은 보는 쪽의 이 테두리에 붙는다.
+  const back=Math.min(nearZ-14,...inside.map(r=>r.z),base.z);
+  this.extent={x0:Math.min(midX-54,ox0-34),x1:Math.max(midX+48,ox1+33),z0:back,z1:farZ+9};
  }
+ private extent={x0:-40,x1:60,z0:-10,z1:30};
  /**
   * 테라스를 보는 동안 실내는 그리지 않는다. 그 자리를 우리 건물의 옥상(초록 방수 바닥 · 실외기 · 물탱크 · 계단실)으로 덮어,
   * 실내 너머로 건물 뒤의 길과 행인이 비쳐 보이지 않게 한다. 옥상 높이는 벽 높이다.
@@ -313,11 +319,58 @@ export class OfficeTerrace {
   for(let k=0;k*1.3<d-6;k++){const pz=z0+2.2+k*1.3;put(x1-1.1,0,pz,.8,.4,1.1,'#f2f0ea');put(x1-1.1,.4,pz,.7,.18+(k%3)*.08,.95,k%2?'#5e9b55':'#7aa85a');}
   // 가운데: 기울여 놓은 태양광 판 두 줄
   if(w>18&&d>9)for(let row=0;row<2;row++)for(let k=0;k<Math.min(6,Math.floor((w-14)/1.9));k++){
-   const m=put(x0+9+k*1.9,.25,z0+d*.48+row*2.2,1.7,.08,1.3,'#2c3a63');m.rotation.x=-.42;
-   put(x0+9+k*1.9,0,z0+d*.48+row*2.2+.4,.08,.35,.08,'#8a8f98');
+   const m=put(x0+9+k*1.9,.25,z0+d*.4+row*2.2,1.7,.08,1.3,'#2c3a63');m.rotation.x=-.42;
+   put(x0+9+k*1.9,0,z0+d*.4+row*2.2+.4,.08,.35,.08,'#8a8f98');
   }
+  // 사람 사는 옥상: 평상과 파라솔 · 플라스틱 의자, 그 위로 늘어진 전구 줄(밤에 켜진다), 장독대, 빨래줄, 고무 대야 화분.
+  this.roofSpots=[];this.roofAt={x0,z0};
+  this.roofLine?.dispose();this.roofLine=null;
+  const front=z1-3.2,panelEnd=w>18&&d>9?x0+9+(Math.min(6,Math.floor((w-14)/1.9))-1)*1.9+1:x0;
+  if(w>14&&d>8&&(x1-10>panelEnd||d>=14)){
+   const px=x1-8.5,pz=Math.min(front-1.4,z0+d*.66);
+   put(px,0,pz,2.8,.32,2.1,'#b98a5a');put(px,.32,pz,2.9,.06,2.2,'#a97a4c');
+   for(const [ox,oz] of [[-1.2,-.9],[1.2,-.9],[-1.2,.9],[1.2,.9]])put(px+ox,-.0,pz+oz,.12,.32,.12,'#7d5a3a');
+   put(px+.4,.38,pz-.2,.7,.04,.5,'#e9e4d8');put(px+.2,.42,pz-.25,.18,.1,.18,'#3d6a4a');put(px+.6,.42,pz-.1,.14,.12,.14,'#e9e4d8');
+   put(px+2,0,pz+.4,.08,2.3,.08,'#8a8f98');
+   // 파라솔: 빨간 네모 위에 45° 돌린 흰 네모, 꼭지
+   {const m=put(px+2,2.05,pz+.4,2.3,.1,2.3,'#d9534f');m.rotation.y=.3;}
+   {const m=put(px+2,2.15,pz+.4,1.5,.1,1.5,'#f2efe6');m.rotation.y=.3+Math.PI/4;}
+   put(px+2,2.25,pz+.4,.5,.1,.5,'#d9534f');
+   for(const [ox,oz,col] of [[2.9,1.5,'#3f8fd6'],[1.1,1.8,'#4fa36a']] as const){put(px+ox,0,pz+oz,.5,.32,.5,col);put(px+ox,.32,pz+oz-.22,.5,.45,.06,col);}
+   put(px+2,0,pz+1.6,.6,.42,.6,'#e9e4d8');
+   this.roofSpots.push({x:px,z:pz,r:4.5});
+   // 전구 줄: 계단실 모서리에서 파라솔 기둥까지 처지게 걸고 전구 열둘
+   const from=new Vector3(x0+4.9,top+2.2,back+.6),to=new Vector3(px+2,top+2.15,pz+.4);
+   const pts:number[]=[];
+   for(let k=0;k<=24;k++){const t=k/24;pts.push(from.x+(to.x-from.x)*t,from.y+(to.y-from.y)*t-1.1*4*t*(1-t),from.z+(to.z-from.z)*t);}
+   const geo=this.roofLine=new BufferGeometry();geo.setAttribute('position',new Float32BufferAttribute(pts,3));
+   this.roof.add(new Line(geo,this.roofWire));
+   for(let k=1;k<12;k++){const t=k/12,b=new Mesh(this.unit,this.roofBulb);b.scale.set(.16,.18,.16);
+    b.position.set(from.x+(to.x-from.x)*t,from.y+(to.y-from.y)*t-1.1*4*t*(1-t)-.12,from.z+(to.z-from.z)*t);this.roof.add(b);}
+  }
+  if(w>20&&d>8){
+   // 장독대: 낮은 돌 단 위의 항아리 여섯
+   const jx=x0+4.2,jz=Math.min(front-1,z0+d*.72);
+   put(jx,0,jz,3.4,.16,2.2,'#a7a39b');
+   for(let k=0;k<6;k++){const ax=jx-1.1+(k%3)*1.1,az=jz-.5+Math.floor(k/3)*1,s=k===1||k===4?1.12:.9;
+    put(ax,.16,az,.62*s,.62*s,.62*s,'#6b3f2a');put(ax,.16+.62*s,az,.46*s,.08,.46*s,'#4a2c1e');}
+   this.roofSpots.push({x:jx,z:jz,r:0});
+   // 빨래줄: 기둥 둘 사이에 색색의 빨래
+   const lx=x0+w*.68,lz=Math.max(z0+2.6,z0+d*.3);
+   put(lx-3,0,lz,.08,1.7,.08,'#8a8f98');put(lx+3,0,lz,.08,1.7,.08,'#8a8f98');put(lx,1.66,lz,6,.03,.03,'#d9d6cf');
+   ['#e85d75','#f2f2f2','#4b7bd6','#f2c14e','#7fc8a9','#f2f2f2','#c96bd6'].forEach((col,k)=>{put(lx-2.5+k*.82,1.66-.62,lz,.5,.62-(k%3)*.1,.04,col);});
+  }
+  // 고무 대야 화분(앞쪽 가장자리를 따라 조금)
+  const basins=Math.min(5,Math.floor(w/9));
+  for(let k=0;k<basins;k++){const bx=x0+3+k*(w-6)/Math.max(1,basins-1),bz=front+.6;
+   put(bx,0,bz,.85,.36,.85,'#c0392b');put(bx,.36,bz,.75,.22+(k%2)*.18,.75,k%2?'#5e9b55':'#4f8a4a');}
   this.paintRoof();
  }
+ private roofSpots:{x:number;z:number;r:number}[]=[];
+ private roofAt={x0:0,z0:0};
+ private roofLine:BufferGeometry|null=null;
+ private roofBulb=new MeshBasicMaterial({color:officeColor('#f3e6c4')});
+ private roofWire=new LineBasicMaterial({color:officeColor('#3a3c46')});
  private paintRoof(){
   const t=this.tone;if(!t||!this.roof.visible)return;
   const c=this.roofTop.ctx,W=c.canvas.width,H=c.canvas.height,tint=(h:string)=>t.tint(h,.65);
@@ -334,7 +387,11 @@ export class OfficeTerrace {
    const glow=(x:number,y:number,rad:number,a:number)=>{const g=c.createRadialGradient(x,y,0,x,y,rad);g.addColorStop(0,'#ffd79a');g.addColorStop(1,'#ffd79a00');c.globalAlpha=Math.min(1,t.n)*a;c.fillStyle=g;c.fillRect(x-rad,y-rad,rad*2,rad*2);c.globalAlpha=1;};
    glow(3.2*8,(1.6+1.9)*8,40,.55);
    for(let k=0;k<3;k++)glow((11+k*4)*8,1.6*8,18,.25);
+   // 평상 위 전구 줄의 따뜻한 빛
+   for(const s of this.roofSpots)if(s.r>0)glow((s.x-this.roofAt.x0)*8,(s.z-this.roofAt.z0)*8,s.r*14,.6);
   }
+  this.roofBulb.color.copy(officeColor(t.n>.25?'#ffd27a':tint('#f3e6c4')));
+  this.roofWire.color.copy(officeColor(tint('#3a3c46')));
   this.roofTop.map.needsUpdate=true;
   for(const [hex,m] of this.roofParts)if(hex!=='top')m.color.copy(officeColor(t.snow&&hex==='#c9c4b9'?'#e8eef2':tint(hex)));
   this.roofLamp.color.copy(officeColor(t.n>.3?'#ffe4a4':tint('#c9c6bb')));
@@ -508,8 +565,6 @@ export class OfficeTerrace {
   const pitch=Math.asin(-source.getWorldDirection(new Vector3()).y);
   const heightRatio=Math.max(.9,Math.min(1.36,1.16+(pitch-.87)*.92));
   const arc=Math.min(1.55,Math.max(.54,width/height*heightRatio*.505));
-  // 한 시점이 풍경의 4분의 1을 본다. 걸어가면 먼 풍경이 아주 조금 따라 움직인다.
-  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,1-heightRatio,arc/4,heightRatio,t,reduce);
   for(let i=0;i<this.vehicles.length;i++){
     const g=this.vehicles[i];
     if(i<5){
@@ -526,6 +581,14 @@ export class OfficeTerrace {
   this.camera.copy(source);
   this.camera.near=.12;this.camera.far=source.far+260;
   this.camera.updateProjectionMatrix();this.camera.updateMatrixWorld();
+  // 먼 풍경의 지평선은 세계의 한 점 — 보는 쪽으로 모형의 끝(길 건너 줄 뒤, 우리 건물 뒤, 골목 끝), 3층 지붕쯤의 높이 — 이
+  // 화면에 놓이는 자리에 붙는다. 줌을 빼도 먼 건물 줄이 모형 바로 뒤에 서고, 그 아래는 안개다.
+  // 한 시점이 풍경의 4분의 1을 보고, 걸어가면 아주 조금 따라 움직인다.
+  const fx=-Math.sin(theta),fz=-Math.cos(theta),e=this.extent;
+  const reach=Math.max(4,Math.min(fx>1e-4?(e.x1-focus.x)/fx:fx<-1e-4?(e.x0-focus.x)/fx:1e9,fz>1e-4?(e.z1-focus.z)/fz:fz<-1e-4?(e.z0-focus.z)/fz:1e9));
+  const anchor=new Vector3(focus.x+fx*reach,2.2,focus.z+fz*reach).project(this.camera);
+  const horizon=Math.max(-.6,Math.min(1.6,(anchor.y+1)/2));
+  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,horizon,arc/4,heightRatio,t,reduce);
   this.town.cull(this.camera.position.x,this.camera.position.z);
   this.pedestrians.update(this.camera,tone,seconds,input,reduce);
   renderer.render(this.back,this.camera);
@@ -539,7 +602,7 @@ export class OfficeTerrace {
    this.outlook.dispose();this.lower.map.dispose();this.street.map.dispose();this.roadMat.dispose();
    this.facade.dispose();this.rearFacade.dispose();this.rear.map.dispose();
    this.roofTop.map.dispose();for(const m of this.roofParts.values())m.dispose();
-   this.town.dispose();this.roofLamp.dispose();this.plane.dispose();this.unit.dispose();
+   this.town.dispose();this.roofLamp.dispose();this.roofBulb.dispose();this.roofWire.dispose();this.roofLine?.dispose();this.plane.dispose();this.unit.dispose();
    for(const m of this.lookup.values())m.dispose();
    this.back.clear();
  }
