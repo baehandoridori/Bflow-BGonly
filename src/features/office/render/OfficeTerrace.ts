@@ -1,13 +1,14 @@
 import {
- BoxGeometry,CanvasTexture,Color,DataTexture,DoubleSide,Group,Mesh,MeshBasicMaterial,NearestFilter,Vector4,
- PerspectiveCamera,PlaneGeometry,RepeatWrapping,Scene,ShaderMaterial,Vector3,Matrix4,Vector2
+ BoxGeometry,CanvasTexture,DataTexture,DoubleSide,Group,Mesh,MeshBasicMaterial,NearestFilter,Vector4,
+ PerspectiveCamera,PlaneGeometry,Scene,ShaderMaterial,Vector3,Matrix4,Vector2
 } from 'three';
 import type { WebGLRenderer } from 'three';
 import {officeColor} from './officeColor.ts';
 import type {OfficeGrid} from '../domain/officeGrid.ts';
 import type {OfficeSpaces} from '../domain/officeSpaces.ts';
 import {buildTerraceDeck,DECK_SCALE} from './terraceDeck.ts';
-import {makeDistrict} from './terraceSky.js';
+import {districtLight} from './terraceSky.js';
+import {TerraceView} from './terraceView.ts';
 import type {TerraceTone} from './terraceSky.js';
 import {readWeather,terraceMonthAt} from './terraceWeather.ts';
 import {TerraceStreet, STREET_Y, TERRACE_WALL, TERRACE_RAIL, TERRACE_DEPTH} from './TerraceStreet.ts';
@@ -139,17 +140,19 @@ function paintMap(w:number,h:number) {
 function paintStreet(c:CanvasRenderingContext2D,t:TerraceTone) {
  const {tint,l,snow}=t;
  const box=(x:number,y:number,w:number,h:number,col:string)=>{c.fillStyle=col;c.fillRect(x,y,w,h);};
- box(0,0,1024,512,tint('#706f83'));
+ // 회색 타일 보도. 앞(난간 너머)은 와우산로23길 — 빨간 포장의 좁은 일방통행 골목이고, 뒤(건물 뒤)는 회색 아스팔트 길이다.
+ box(0,0,1024,512,tint('#8f8c94'));
  for(let i=0;i<512;i+=16)for(let j=0;j<1024;j+=16){
    const side=i<224?i%144<110:(512-i)%144<110;
-   box(j,i,15,15,tint(side?'#b0a8ab':'#a9a4ab'));
+   box(j,i,15,15,tint(side?'#b3afb0':'#a6a3a8'));
  }
  for(const a of [132,300]){
-  box(0,a,1024,80,tint('#58586c'));
+  const front=a===300;
+  box(0,a,1024,80,tint(front?'#a4625d':'#58586c'));
+  if(front)for(let i=0;i<80;i+=10)for(let j=(i/10%2)*12;j<1024;j+=24)box(j,a+i,23,9,tint('#ad6a64'));
   box(0,a,1024,2,tint('#e1d4bb'));box(0,a+78,1024,2,tint('#ddd4bd'));
-  for(const j of [4,75])box(0,a+j,1024,1,tint('#ffd17a'));
-  for(let j=0;j<1024;j+=28)box(j,a+40,13,1,tint('#fbf0d9'));
-  for(let j=112;j<1024;j+=242)for(let k=8;k<76;k+=6)box(j,a+k,18,3,tint('#eee6cf'));
+  for(const j of front?[3,4,75,76]:[4,75])box(0,a+j,1024,1,tint('#ffd17a'));
+  if(!front)for(let j=0;j<1024;j+=28)box(j,a+40,13,1,tint('#fbf0d9'));
   for(let j=8;j<1024;j+=88){
     box(j,a+2,8,3,tint('#333748'));box(j,a+75,8,3,tint('#303642'));
     if(snow){box(j,a+5,37,2,'#d8e5ee');box(j+28,a+73,54,3,'#d8e5ee');}
@@ -158,31 +161,69 @@ function paintStreet(c:CanvasRenderingContext2D,t:TerraceTone) {
     c.globalAlpha=l*.37;c.fillStyle=grad;c.fillRect(j-28,a-12,56,56);c.globalAlpha=1;
   }
  }
- // 사거리와 보행자 통로.
- for(const j of [188,766]){
-   box(j,0,54,512,tint('#58586c'));
-   for(let k=0;k<512;k+=27)box(j+26,k,1,14,tint('#f6de91'));
-   for(const y of [121,214,285,385])for(let i=4;i<52;i+=5)box(j+i,y,3,11,tint('#f4e5d0'));
- }
+ // 뒷길에만 건널목이 있다.
+ for(const j of [188,766])for(let k=8;k<76;k+=6)box(j,132+k,18,3,tint('#eee6cf'));
 }
-function windows(c:CanvasRenderingContext2D,t:TerraceTone) {
+// 건물 뒷면(테라스 쪽에서 실내를 비우고 볼 때만 보인다): 콘크리트와 작은 창.
+function mkRear(c:CanvasRenderingContext2D,t:TerraceTone) {
  const {tint,l}=t;
  const r=(x:number,y:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
- r(0,0,1088,192,tint('#48495d'));
- for(let z=0;z<2;z++){
-   const y=z*96;
-   r(0,y,1088,5,tint('#39394c'));r(0,y+5,1088,1,tint('#828590'));
-   for(let k=0;k<34;k++){
-    const x=k*32;
-    const warm=[0,1,5,8,9].includes((k+z*2)%12);
-    r(x+1,y+14,29,72,tint('#717687'));r(x+1,y+16,29,8,tint('#4f556c'));
-    if(warm){c.globalAlpha=.54*l;r(x+1,y+16,29,65,'#edb06d');c.globalAlpha=1;}
-    r(x+4,y+21,22,3,warm&&l>.45?'#f6ce98':tint('#85889b'));
-    r(x+1,y+37,29,2,tint('#545870'));r(x+1,y+73,29,1,tint('#575a6d'));
-    r(x+3,y+41,5,26,'#ffffff0c');
-    if(k%5===0){r(x+5,y+52,22,15,'#201f3644');r(x+14,y+67,3,7,'#2c304448');}
-   }
+ r(0,0,1088,192,tint('#aeaaa2'));
+ for(let x=0;x<1088;x+=64)r(x,0,1,192,tint('#a09c94'));
+ for(const y of [0,96]){r(0,y,1088,6,tint('#99958d'));r(0,y+6,1088,1,tint('#85817a'));}
+ for(const y of [24,120])for(let k=0;k<11;k++){
+   const x=40+k*96;
+   r(x,y,44,40,tint('#2f3542'));r(x+21,y,2,40,tint('#8a8f98'));
+   if((k*3+y)%7<3){c.globalAlpha=.65*l;r(x+2,y+2,40,36,'#f3c98d');c.globalAlpha=1;}
  }
+}
+// 테라스 아래 두 층 — 우리 건물(MK크리에이티브)의 노출 콘크리트 벽. 2층은 유리 난간 발코니, 1층은 만화 · 굿즈 가게(아키바코믹스)와 뽑기 기계다.
+function mkFacade(c:CanvasRenderingContext2D,t:TerraceTone) {
+ const {tint,l}=t;
+ const r=(x:number,y:number,w:number,h:number,color:string)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
+ r(0,0,1088,192,tint('#b9b5ad'));
+ for(let x=0;x<1088;x+=64)r(x,0,1,192,tint('#a8a49b'));
+ for(let y=0;y<192;y+=32)r(0,y,1088,1,tint('#aaa69d'));
+ for(let x=16;x<1088;x+=32)for(let y=8;y<192;y+=16)r(x,y,2,2,tint('#8f8b84'));
+ for(const y of [0,96]){r(0,y,1088,6,tint('#a19d95'));r(0,y+6,1088,1,tint('#8b877f'));}
+ // 2층: 어두운 유리벽과 유리 난간
+ r(64,14,960,74,tint('#3e4a5b'));
+ for(let x=64;x<=1024;x+=48)r(x,14,3,74,tint('#2c3340'));
+ for(let k=0;k<20;k++){
+   const x=64+k*48;
+   if([1,2,5,6,9,13,14,17].includes(k)){c.globalAlpha=.6*l;r(x+3,16,45,70,'#f0c487');c.globalAlpha=1;}
+   r(x+8,20,6,60,'#ffffff10');
+ }
+ c.globalAlpha=.55;r(56,52,976,36,tint('#a9cddd'));c.globalAlpha=1;
+ r(56,50,976,3,tint('#d6dde2'));r(56,86,976,2,tint('#7d8994'));
+ for(let x=56;x<1032;x+=61)r(x,52,2,36,tint('#c4ccd2'));
+ // 1층: 아키바코믹스 가게
+ const shopL=96,shopR=760;
+ r(shopL,104,shopR-shopL,16,'#22232b');
+ c.font='bold 12px sans-serif';c.textBaseline='top';
+ c.fillStyle=l>.3?'#ffe36a':tint('#f2d34c');c.fillText('아키바코믹스',shopL+14,106);
+ c.fillStyle=tint('#e7e3da');c.fillText('AKIBA COMICS',shopL+120,106);
+ r(shopL,120,shopR-shopL,72,tint('#2e3039'));
+ r(shopL+4,124,shopR-shopL-8,66,tint('#55606f'));
+ c.globalAlpha=.25+.55*l;r(shopL+4,124,shopR-shopL-8,66,'#ffd9a0');c.globalAlpha=1;
+ const posters=['#ff6f9f','#ffd64a','#56c6ff','#a37bff','#ff8a3d','#4fe0a8','#f4f1ea'];
+ for(let k=0;k<18;k++){
+   const x=shopL+10+k*34+(k%3)*2,y=128+(k%2)*6;
+   r(x,y,22,30,tint(posters[k%posters.length]));r(x+3,y+4,16,3,tint('#2b2b36'));r(x+3,y+20,12,2,tint('#2b2b36'));
+ }
+ for(let x=shopL+4;x<shopR-4;x+=83)r(x,124,3,66,tint('#2a2c35'));
+ // 가게 앞 뽑기 기계
+ const caps=['#e8486a','#3fa9f5','#f6c945','#6ad08f','#b07cf0'];
+ for(let k=0;k<9;k++){
+   const x=shopL+380+k*20;
+   r(x,160,17,32,tint(caps[k%caps.length]));r(x+2,164,13,12,'#e9f4ff');
+   for(let d=0;d<4;d++)r(x+3+(d%2)*6,166+Math.floor(d/2)*5,4,4,caps[(k+d+1)%caps.length]);
+   r(x+6,180,5,5,tint('#2a2a33'));
+ }
+ // 건물 입구
+ r(820,108,64,84,tint('#3a4250'));c.globalAlpha=.3+.4*l;r(824,112,56,80,'#ffe6b8');c.globalAlpha=1;
+ r(851,112,2,80,tint('#2a2f39'));
+ r(900,124,52,40,tint('#d9d4ca'));c.fillStyle=tint('#3a3a44');c.font='bold 9px sans-serif';c.fillText('MK',914,128);c.fillText('CREATIVE',904,142);
 }
 
 export class OfficeTerrace {
@@ -227,10 +268,11 @@ export class OfficeTerrace {
  private trees=new Group();
  private roadOffset=0;
  private pedestrians=new TerraceStreet();
- private district=makeDistrict();
- private sky:CanvasTexture|null=null;
+ // 난간 너머의 360° 풍경(서교동 와우산로23길의 실제 방위 — terraceView.ts).
+ private outlook=new TerraceView();
  private street=paintMap(1024,512);
  private lower=paintMap(1088,192);
+ private rear=paintMap(1088,192);
  private lookup=new Map<string,MeshBasicMaterial>();
  private unit=new BoxGeometry(1,1,1);
  private vehicles:Group[]=[];
@@ -245,6 +287,7 @@ export class OfficeTerrace {
    fragmentShader:'varying vec2 p; varying vec4 screen;uniform sampler2D road;void main(){vec4 col=texture2D(road,p);col.a=1.-smoothstep(-.13,.16,screen.y/screen.w);gl_FragColor=col;}'
  });
  private facade=new MeshBasicMaterial({map:this.lower.map});
+ private rearFacade=new MeshBasicMaterial({map:this.rear.map});
  private mat(color:string) {
   let v=this.lookup.get(color);
   if(!v){
@@ -277,28 +320,48 @@ export class OfficeTerrace {
   const scaleZ=.61;
   this.block.scale.set(1,-STREET_Y/5.65,scaleZ);
   this.block.position.z=TERRACE_CENTER-12*scaleZ;
-  this.back.add(this.block,this.pedestrians.group);
+  this.back.add(this.outlook.mesh,this.block,this.pedestrians.group);
   this.block.add(this.trees);
   uniforms.snowSteps.value=this.pedestrians.steps.map;
   const plane=new Mesh(this.plane,this.roadMat);
   plane.rotation.x=-Math.PI/2;plane.position.set(4,-5.65,12);plane.renderOrder=-10;this.block.add(plane);
   const slab=new MeshBasicMaterial({color:officeColor('#393b54')});
   this.lookup.set('#393b54',slab);
-  const face=this.face=new Mesh(this.unit,[slab,slab,slab,slab,this.facade,this.facade]);
+  const face=this.face=new Mesh(this.unit,[slab,slab,slab,slab,this.facade,this.rearFacade]);
   face.scale.set(34,5.52,(TERRACE_DEPTH-1.2)/scaleZ);face.position.set(4,-2.84,12);this.block.add(face);
+  // 앞 골목(빨간 포장)에는 파란 1톤 트럭 · 승용차 · 배달 스쿠터가 한 방향으로, 뒷길에는 승용차 둘이 오간다.
   for(let k=0;k<7;k++){
-   const bus=k===0||k===4;
-   const g=new Group(),w=bus?4.65:2.76;
-   const car=['#42947c','#e29e67','#d4d3d4','#656383','#567eb0','#edcf96','#d6dbe4'][k];
-   this.box(g,.05,.01,.06,w+.1,.018,1.39,'#48475c');
-   this.box(g,0,.42,0,w,.65,1.21,car);
-   this.box(g,0,bus?1.02:.89,0,w-(bus?.2:1),.52,1.13,'#35374c');
-   this.box(g,0,bus?1.36:1.15,0,w-(bus?.19:1),.13,1.16,car);
-   for(const side of [-1,1]){
-    for(const ax of [-1,1])this.box(g,ax*w*.33,.21,.58*side,.39,.4,.15,'#292738');
-    this.box(g,w*.5,.55,side*.4,.09,.19,.27,'#fff5a3');
+   const g=new Group();
+   if(k===2||k===4){
+    const helmet=k===2?'#e9e6df':'#2b2b33';
+    this.box(g,0,.34,0,1.05,.28,.32,k===2?'#d9d9dc':'#c94a3c');
+    this.box(g,.42,.62,0,.12,.5,.1,'#3a3a46');
+    this.box(g,-.12,.56,0,.48,.1,.3,'#2c2c36');
+    for(const ax of [-1,1])this.box(g,ax*.38,.16,0,.3,.3,.12,'#292738');
+    this.box(g,-.08,.92,0,.3,.5,.3,k===2?'#4a6fa5':'#2f7d55');
+    this.box(g,-.02,1.32,0,.27,.27,.27,helmet);
+    if(k===4)this.box(g,-.48,.88,0,.42,.4,.44,'#e2643c');
+    this.box(g,.53,.5,0,.06,.12,.14,'#fff5a3');
+   }else if(k===0){
+    const blue='#3d6fc4';
+    this.box(g,0,.2,0,3.3,.16,1.2,'#33343f');
+    this.box(g,1.02,.72,0,1.2,1,1.24,blue);
+    this.box(g,1.14,.95,0,1.0,.38,1.27,'#2f3446');
+    this.box(g,-.62,.48,0,2.05,.18,1.3,'#7c8592');
+    for(const side of [-1,1]){this.box(g,-.62,.66,side*.62,2.05,.22,.06,'#8d96a3');this.box(g,1.6,.55,side*.42,.06,.17,.25,'#fff5a3');}
+    this.box(g,-.62,.7,0,.06,.24,1.3,'#8d96a3');
+    for(const side of [-1,1])for(const ax of [-1,1])this.box(g,ax*1.05,.2,.56*side,.39,.4,.15,'#292738');
+   }else{
+    const w=2.76,car=['#42947c','#e8e6e2','#d4d3d4','#656383','#567eb0','#edcf96','#d6dbe4'][k];
+    this.box(g,.05,.01,.06,w+.1,.018,1.39,'#48475c');
+    this.box(g,0,.42,0,w,.65,1.21,car);
+    this.box(g,0,.89,0,w-1,.52,1.13,'#35374c');
+    this.box(g,0,1.15,0,w-1,.13,1.16,car);
+    for(const side of [-1,1]){
+     for(const ax of [-1,1])this.box(g,ax*w*.33,.21,.58*side,.39,.4,.15,'#292738');
+     this.box(g,w*.5,.55,side*.4,.09,.19,.27,'#fff5a3');
+    }
    }
-   if(bus)for(let i=0;i<5;i++)this.box(g,(i-2)*.78,1.02,0,.07,.55,1.15,car);
    g.scale.x=.76;
    this.vehicles.push(g);this.block.add(g);
   }
@@ -336,16 +399,12 @@ export class OfficeTerrace {
   const t=this.still??seconds;
   const key=[month,w.minutes,w.weather].join('-');
   if(this.key!==key){
-    const {canvas,tone}=this.district.draw(w.minutes,w.weather,month);
+    const tone=districtLight(w.minutes,w.weather,month);
     this.tone=tone;this.key=key;
-    if(!this.sky){
-      this.sky=new CanvasTexture(canvas);this.sky.minFilter=this.sky.magFilter=NearestFilter;
-      this.sky.generateMipmaps=false;this.sky.wrapS=RepeatWrapping;
-      this.back.background=this.sky;
-    }
-    this.sky.needsUpdate=true;
+    this.outlook.paint(tone,w.minutes,month,w.weather,seconds);
     paintStreet(this.street.ctx,tone);paintMapUpdate(this.street.map);
-    windows(this.lower.ctx,tone);paintMapUpdate(this.lower.map);
+    mkFacade(this.lower.ctx,tone);paintMapUpdate(this.lower.map);
+    mkRear(this.rear.ctx,tone);paintMapUpdate(this.rear.map);
     for(const [hex,m] of this.lookup) m.color.copy(officeColor(hex==='#ffe4a4'||hex==='#fff5a3'?hex:tone.tint(hex,.65)));
   }
   const tone=this.tone!,u=this.uniforms;
@@ -355,17 +414,24 @@ export class OfficeTerrace {
   u.sunDirection.value=Math.max(-1.15,Math.min(1.15,(750-w.minutes)/252));
   u.seconds.value=t%600;
   u.inverseViewProjection.value.multiplyMatrices(source.matrixWorld,source.projectionMatrixInverse);
-  const theta=yaw*Math.PI/2,sky=this.sky!;
+  const theta=yaw*Math.PI/2;
   const pitch=Math.asin(-source.getWorldDirection(new Vector3()).y);
   const heightRatio=Math.max(.9,Math.min(1.36,1.16+(pitch-.87)*.92));
   const arc=Math.min(1.55,Math.max(.54,width/height*heightRatio*.505));
-  sky.repeat.set(arc/4,heightRatio);
-  sky.offset.set((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,1-heightRatio);
-  sky.updateMatrix();
+  // 한 시점이 풍경의 4분의 1을 본다. 걸어가면 먼 풍경이 아주 조금 따라 움직인다.
+  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,1-heightRatio,arc/4,heightRatio,t,reduce);
   for(let i=0;i<this.vehicles.length;i++){
-    const g=this.vehicles[i],dir=i%2?1:-1;
-    g.rotation.y=dir<0?Math.PI:0;
-    g.position.set(4+dir*((t*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,i<5?(dir<0?17.5:21.4)+this.roadOffset:(dir<0?4.1:6.3)-this.roadOffset);
+    const g=this.vehicles[i];
+    if(i<5){
+      // 앞 골목: 한 방향. 차는 같은 빠르기로 간격을 두고, 스쿠터는 길 가장자리로 차를 앞지른다.
+      const scooter=i===2||i===4,speed=scooter?(i===2?2.7:2.3):1.6,lane=scooter?(i===2?18.7:21.1):19.9;
+      g.rotation.y=0;
+      g.position.set(4+((t*speed+i*18.2+44)%91-45.5),-5.6,lane+this.roadOffset);
+    }else{
+      const dir=i%2?1:-1;
+      g.rotation.y=dir<0?Math.PI:0;
+      g.position.set(4+dir*((t*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,(dir<0?4.1:6.3)-this.roadOffset);
+    }
   }
   this.camera.copy(source);
   this.camera.near=.12;this.camera.far=source.far+260;
@@ -379,8 +445,8 @@ export class OfficeTerrace {
  dispose(){
    this.pedestrians.dispose();this.uniforms.snowSteps.value=null;
    this.uniforms.deckEdges.value?.dispose();this.uniforms.deckEdges.value=null;
-   this.sky?.dispose();this.lower.map.dispose();this.street.map.dispose();this.roadMat.dispose();
-   this.facade.dispose();this.plane.dispose();this.unit.dispose();
+   this.outlook.dispose();this.lower.map.dispose();this.street.map.dispose();this.roadMat.dispose();
+   this.facade.dispose();this.rearFacade.dispose();this.rear.map.dispose();this.plane.dispose();this.unit.dispose();
    for(const m of this.lookup.values())m.dispose();
    this.back.clear();
  }

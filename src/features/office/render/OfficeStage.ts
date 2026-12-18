@@ -165,7 +165,7 @@ import { OfficeSeatLabels } from './officeSeatLabels';
 
 /**
  * 테라스(바깥)에 나가 있을 때 그림판을 비우는 바탕색(하늘색 한 가지). 바탕일 뿐이다: 테라스를 보는 동안 바깥 풍경(하늘 · 원경 · 거리 —
- * terraceSky.js · OfficeTerrace.ts 의 makeDistrict, v1.165.0 에 코덱스가 그린 시안)이 날씨를 켜 두었으면 늘, 껐으면 장외 비행 중에만 그 위를
+ * terraceView.ts 의 실제 서교동 360° 풍경과 OfficeTerrace.ts 의 거리)이 날씨를 켜 두었으면 늘, 껐으면 장외 비행 중에만 그 위를
  * 덮는다(draw 의 exterior). 이 색만 보이는 것은 바깥 풍경을 그리지 않는 때다.
  */
 const OFFICE_SKY = '#a9d8ec';
