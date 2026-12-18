@@ -90,6 +90,10 @@ export function terraceCloudShadow(): DataTexture {
 export type TerraceLightUniforms = ReturnType<typeof terraceLightUniforms>;
 
 export const TERRACE_LIGHT_GLSL = `
+ // 안개의 세기를 재질마다 줄일 때(모형 둘레의 동네): 재질의 defines 에 TL_FOG_SCALE 을 둔다.
+ #ifndef TL_FOG_SCALE
+ #define TL_FOG_SCALE 1.
+ #endif
  uniform vec4 tlSun,tlCloud,tlMisc,tlFog;
  uniform vec3 tlSunColor;
  uniform vec2 tlFocus;
@@ -196,7 +200,7 @@ export const TERRACE_LIGHT_GLSL = `
   // 안개: 테라스에서 멀어질수록(비 · 눈 · 흐림 · 밤의 도시 불빛)
   if(tlFog.a>0.){
    float far=length(wp.xz-tlFocus)-24.;
-   float fq=tlStep(clamp(far/70.,0.,1.)*tlFog.a,bay,6.);
+   float fq=tlStep(clamp(far/70.,0.,1.)*tlFog.a*TL_FOG_SCALE,bay,6.);
    col=mix(col,tlFog.rgb,fq);
   }
   return col;

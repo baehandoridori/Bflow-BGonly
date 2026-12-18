@@ -1,39 +1,51 @@
 /**
- * 테라스 너머의 실제 풍경 — 서교동 와우산로23길, MK크리에이티브 건물 테라스에서 둘러본 360° 그림.
+ * 테라스 너머의 풍경 — 코덱스 시안(v1.165.0 terraceSky 의 makeSky · makeBlocks)의 배치와 도트를 360° 한 바퀴로 이은 그림.
  *
- * 방향: 테라스는 길 건너 짱주먹밥 쪽(서남서, 약 243°)을 본다. 사무실의 세계에서 +z(난간 쪽)가 243°, -z 가 63°,
- * +x 가 153°, -x 가 333° 다. 그래서 시점 0(카메라가 북쪽 = -z 를 봄)은 동북동 — 북한산 · 인왕산 · 남산타워,
- * 시점 1(-x)은 북북서 — 상암 DMC · 하늘공원, 시점 2(+z)는 길 건너 짱주먹밥 줄과 그 너머 합정 · 당인리 · 목동,
- * 시점 3(+x)은 남남동 — 홍문관 · 와우산 · 여의도 · 관악산이다. 방위는 카카오맵 위치로 셌다(가까운 것은 ±10° 남짓).
+ * 배치(시안 그대로): 하늘 → 낮은 구릉 두 겹 → 멀리 늘어선 오피스텔 → (정면) 홍대 정문 같은 쌍둥이 동 → 몇 블록 너머의 건물 두 겹
+ * (창틀 · 창의 밝은 윗줄 · 실외기 · 옥탑 · 안테나 · 옥상 화분) → 간판(노래방 · 홍대 · 만화) · 옥상 간판 VINYL · 전봇대와 전깃줄 · 골목 나무.
+ * 한 시점이 시안의 한 장(640칸)을 보고, 장마다 간판 글씨와 옥상 간판 자리가 다르다(시안처럼). 건물 줄은 장의 경계에서 끊기지 않게 한 바퀴로 잇는다.
+ * 먼 구릉 너머에는 실제 방위의 이정표 몇(남산타워 · 롯데타워 · 63 · 파크원 · 당인리 굴뚝 · 상암 DMC · 메세나폴리스)이 하늘빛으로 옅게 선다.
  *
- * 메모리: 풍경은 '재질 번호' 한 장(2560×168, 한 칸 2바이트 — 약 0.86MB)과 도트 구름 한 장(2560×128, 한 칸 2바이트 — 세 층)으로
- * 처음 한 번만 그린다. 시각 · 날씨 · 계절은 재질 256개의 색표(2KB)만 바꾸고, 하늘 · 해 · 달 · 별 · 무지개 · 비행기 · 번개 · 창의 불빛
- * · 구름의 흐름은 그리는 장마다 셰이더가 계산한다.
+ * 방향: 테라스는 길 건너 짱주먹밥 쪽(서남서, 약 243°)을 본다. 사무실의 세계에서 +z(난간 쪽)가 243°, -z 가 63° 다. 시점 0(정면)이 63°.
+ * 해 · 달은 시안처럼 정면 하늘을 왼쪽에서 오른쪽으로 건너고(늘 보인다), 빛과 그림자도 그림 속 해 · 달의 방향에서 온다.
  *
- * 높이: 지평선(HZ)은 세계의 한 점 — 길 건너 줄 바로 뒤, 3층 지붕 높이 — 이 화면에 놓이는 자리에 붙는다(OfficeTerrace). 그래서
- * 줌을 빼도 먼 건물 줄은 늘 골목 뒤에 서고, 지평선 아래는 건물 대신 옅은 안개라 모형 아래로 먼 도시의 창이 비치지 않는다.
+ * 메모리: 풍경은 '재질 번호' 한 장(2560×220, 한 칸 2바이트 — 약 1.1MB)과 도트 구름 한 장(2560×128, 한 칸 2바이트 — 세 층)으로
+ * 처음 한 번만 그린다. 시각 · 날씨 · 계절은 재질 256개의 색표(3KB)만 바꾸고, 하늘 · 해 · 달 · 별 · 무지개 · 비행기 · 번개 · 창의 불빛
+ * · 구름의 흐름은 그리는 장마다 셰이더가 계산한다. 하늘빛을 띠는 먼 것(구릉 · 오피스텔 · 쌍둥이 동 · 이정표)은 색표를 칠할 때
+ * 시안의 하늘 색표(districtLight)로 섞는다.
+ *
+ * 높이: 지평선(HZ)은 세계의 한 점 — 정면은 벽 꼭대기, 돌리면 모형의 끝 — 이 화면에 놓이는 자리에 붙는다(OfficeTerrace).
+ * 그림의 한 점은 화면의 정수 배(k×k 칸)로 또렷하게 놓는다.
  */
 import { DataTexture, LinearFilter, Mesh, NearestFilter, PlaneGeometry, RepeatWrapping, RGBAFormat, RGFormat, ShaderMaterial, UnsignedByteType, Vector2, Vector3, Vector4 } from 'three';
 import type { TerraceTone } from './terraceSky.js';
 
 export const VIEW_W = 2560;
-/** 지평선(먼 도시의 밑동)의 줄. */
-const HZ = 150;
-/** 그림은 지평선 아래 18줄까지만 — 그 아래는 셰이더의 안개다. */
-export const VIEW_H = HZ + 18;
+/** 지평선(먼 도시의 밑동)의 줄. 그림의 줄은 시안의 줄과 같다(시안의 골목 윗변 232 보다 조금 위에서 끊는다). */
+const HZ = 200;
+/** 그림은 지평선 아래 20줄까지만 — 그 아래는 셰이더의 안개다. */
+export const VIEW_H = HZ + 20;
 /** 화면 높이를 셀 때의 한 단위(줄). 그림 높이와 따로 둔다. */
 const SPAN = 300;
 /** 도트 구름 그림의 높이(하늘 쪽 줄만). */
 const CLOUD_H = 128;
-/** 높이 1도 = 5칸. 해 · 달 · 무지개를 둘 때 쓴다. */
+/** 높이 1도 = 5칸. 무지개를 둘 때 쓴다. */
 const EV = 5;
 /** 그림 왼쪽 끝(0칸)의 방위. 시점 0 의 가운데(320칸)가 63° 가 되게 한다. */
 const FROM = 18;
 const DEG = VIEW_W / 360;
+/** 화면 맨 윗줄이 내려가도 되는 가장 아래(시안의 하늘 — 해가 한낮에 22줄까지 오른다). */
+const SKY_TOP = 6;
+/** 시안의 한 장(한 시점)의 너비. */
+const SEC = 640;
+/** 칸의 둘째 바이트: 아래 6비트는 창의 켜짐 순서, 64 는 윗면(눈이 쌓인다), 128 은 창의 밝은 윗줄 · 비친 자리. */
 const TOP = 64;
+const BAND = 128;
 
 const K_WALL = 0, K_WIN = 1, K_NEON = 2, K_BOX = 3, K_CROSS = 4, K_BEACON = 5, K_TOWER = 6, K_LAMP = 7, K_GOLD = 8, K_TREE = 9, K_SHOP = 10, K_JJ = 11;
-type Mat = { hex: string; layer: number; kind: number; on: string };
+type Rgb = [number, number, number];
+/** sky: 하늘빛을 띠는 먼 것 — 칠할 때 시안의 하늘 색표(위 · 가운데 · 지평선 · 구름 · 그늘 · 원경 · 햇빛)로 색을 정하고, 바탕 빛을 곱하지 않는다. */
+type Mat = { hex: string; layer: number; kind: number; on: string; sky?: (s: readonly Rgb[]) => Rgb };
 
 /** 방위(도) → 그림의 칸. */
 export function viewColumn(bearing: number): number {
@@ -63,209 +75,275 @@ export function textPixels(text: string, size: number, vertical: boolean): { pts
   return { pts, w, h };
 }
 
+const seeded = (s: number) => () => ((s = (Math.imul(1664525, s) + 1013904223) >>> 0) / 4294967296);
+function mixHex(a: string, b: string, t: number): string {
+  t = Math.min(1, Math.max(0, t));
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  const lerp = (n: number) => Math.round(((x >> n) & 255) * (1 - t) + ((y >> n) & 255) * t);
+  return '#' + (0x1000000 + lerp(16) * 65536 + lerp(8) * 256 + lerp(0)).toString(16).slice(1);
+}
+const mixRgb = (a: readonly number[], b: readonly number[], t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/** 시안의 7×10 한글 도트 글씨. */
+const GLYPHS: Record<string, string[]> = {
+  홍: ['0011100', '1111111', '0111110', '0100010', '0111110', '0001000', '1111111', '0011100', '0100010', '0011100'],
+  대: ['0000101', '1110101', '1000101', '1000101', '1000111', '1000101', '1000101', '1110101', '0000101', '0000101'],
+  노: ['1000000', '1000000', '1000000', '1000000', '1111110', '0000000', '0001000', '0001000', '1111111', '0000000'],
+  래: ['1110101', '0010101', '0010101', '1110101', '1000111', '1000101', '1110101', '0000101', '0000101', '0000101'],
+  방: ['0000010', '1010010', '1110011', '1010010', '1110010', '0000000', '0111100', '1000010', '1000010', '0111100'],
+  만: ['1110010', '1010010', '1010011', '1010010', '1110010', '0000010', '0100000', '0100000', '0111110', '0000000'],
+  화: ['0100010', '1111010', '0110010', '1001010', '1001011', '0110010', '0100010', '0100010', '1111010', '0000010'],
+};
+/** 이정표가 서는 먼 땅(구릉 너머)의 줄. */
+const FAR_BASE = 104;
+
 function build(): Built {
   const data = new Uint8Array(VIEW_W * VIEW_H * 2);
   const mats: Mat[] = [{ hex: '#000000', layer: 0, kind: K_WALL, on: '#000000' }];
-  const mk = (hex: string, layer: number, kind = K_WALL, on = '#000000') => { mats.push({ hex, layer, kind, on }); return mats.length - 1; };
-  let seed = 20261218;
-  const rnd = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
-  const put = (x: number, y: number, m: number, w = 0, f = 0) => {
-    if (y < 0 || y >= VIEW_H) return;
-    x = ((Math.round(x) % VIEW_W) + VIEW_W) % VIEW_W;
-    const i = (Math.round(y) * VIEW_W + x) * 2;
-    data[i] = m; data[i + 1] = (w & 63) | f;
+  const ids = new Map<string, number>();
+  const mk = (hex: string, layer: number, kind = K_WALL, on = '#000000') => {
+    const key = `${hex}|${layer}|${kind}|${on}`;
+    let id = ids.get(key);
+    if (id === undefined) { mats.push({ hex, layer, kind, on }); id = mats.length - 1; ids.set(key, id); }
+    return id;
   };
-  const col = (x: number, y0: number, y1: number, m: number, f = 0) => {
-    const a = Math.max(0, Math.round(y0)), b = Math.min(VIEW_H, Math.round(y1));
-    for (let y = a; y < b; y++) put(x, y, m, 0, y === a ? f : 0);
+  const skyMat = (key: string, fn: (s: readonly Rgb[]) => Rgb, kind = K_WALL, on = '#ffd48a') => {
+    const k = `sky:${key}|${kind}`;
+    let id = ids.get(k);
+    if (id === undefined) { mats.push({ hex: '#000000', layer: 0, kind, on, sky: fn }); id = mats.length - 1; ids.set(k, id); }
+    return id;
   };
-  const box = (x: number, y: number, w: number, h: number, m: number, f = 0) => {
-    for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) put(x + i, y + j, m, 0, j === 0 ? f : 0);
+  // 장식(간판 · 전봇대 · 전깃줄 · 골목 나무)은 시안처럼 자기 장(640칸) 안에만 그린다.
+  let clip0 = -1e9, clip1 = 1e9;
+  const put = (x: number, y: number, m: number, g = 0) => {
+    x = Math.round(x); y = Math.round(y);
+    if (y < 0 || y >= VIEW_H || x < clip0 || x >= clip1) return;
+    const i = (y * VIEW_W + (((x % VIEW_W) + VIEW_W) % VIEW_W)) * 2;
+    data[i] = m; data[i + 1] = g;
   };
-  const lit = () => 1 + Math.floor(rnd() * 62);
-  const angd = (a: number, b: number) => ((((a - b) % 360) + 540) % 360) - 180;
-  const bump = (a: number, c: number, hw: number) => { const d = Math.abs(angd(a, c)) / hw; return d < 1 ? 0.5 + 0.5 * Math.cos(Math.PI * d) : 0; };
-  const vn = (x: number, period: number, s: number) => {
-    const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
-    const h = (n: number) => { n = ((n % period) + period) % period; let v = Math.imul(n ^ Math.imul(s, 0x9e3779b1), 0x27d4eb2d); v ^= v >>> 15; v = Math.imul(v, 0x85ebca6b); v ^= v >>> 13; return (v >>> 0) / 4294967296; };
-    return h(i) * (1 - u) + h(i + 1) * u;
+  /** 시안의 rect: 칸에 맞춰 반올림한 네모. top 이면 맨 윗줄에 윗면 표시(눈). */
+  const rect = (x: number, y: number, w: number, h: number, m: number, g = 0, top = false) => {
+    const x0 = Math.round(x), y0 = Math.round(y), ww = Math.round(w), hh = Math.round(h);
+    for (let j = 0; j < hh; j++) for (let i = 0; i < ww; i++) put(x0 + i, y0 + j, m, g | (top && j === 0 ? TOP : 0));
   };
-  const text = (x: number, y: number, str: string, size: number, m: number, vertical = false) => {
-    const t = textPixels(str, size, vertical);
-    for (let k = 0; k < t.pts.length; k += 2) put(x + t.pts[k], y + t.pts[k + 1], m);
-    return t;
+  const oval = (x: number, y: number, rx: number, ry: number, m: number) => {
+    ry = Math.max(1, Math.round(ry));
+    for (let i = -ry; i <= ry; i++) { const r = Math.round(rx * Math.sqrt(1 - (i * i) / ((ry + 0.35) ** 2))); rect(x - r, y + i, r * 2 + 1, 1, m); }
   };
-  const windows = (x0: number, w: number, y0: number, y1: number, m: number, cw: number, ch: number, gx: number, gy: number, chance = 1) => {
-    for (let y = y0; y + ch <= y1; y += ch + gy) for (let x = x0; x + cw <= x0 + w; x += cw + gx) {
-      if (rnd() > chance) continue;
-      const th = lit();
-      for (let i = 0; i < cw; i++) for (let j = 0; j < ch; j++) put(x + i, y + j, m, th);
+  const thr = seeded(424242);
+  /** 창마다의 켜짐 순서(1~62). 셰이더가 밤의 깊이에 따라 켠다. */
+  const lit = () => 1 + Math.floor(thr() * 62);
+  /** 한 바퀴(2560칸)에 꼭 n 번 도는 물결 — 시안의 sin(x/k) 를 이음매 없이. */
+  const P = (x: number, n: number) => (2 * Math.PI * n * x) / VIEW_W;
+  const wrapd = (d: number) => ((((d + VIEW_W / 2) % VIEW_W) + VIEW_W) % VIEW_W) - VIEW_W / 2;
+
+  // ── 낮은 구릉 두 겹(시안: 지평선 빛과 원경 빛 사이) ──
+  {
+    const r = seeded(911);
+    for (let k = 0; k < 2; k++) {
+      const m = skyMat(`hill${k}`, (s) => mixRgb(s[2], s[5], 0.47 + 0.36 * k));
+      for (let x = 0; x < VIEW_W; x += 2) {
+        const y = Math.round(86 + 9 * k + 6 * Math.sin(P(x, 11) + 4 * k) + 6 * Math.cos(P(x, 6)) + 1.3 * Math.sin(P(x, 81)) + r() * 1.8);
+        rect(x, y, 2, HZ + 4 - y, m);
+      }
     }
-  };
-
-  // ── 재질 ──
-  const HILL = mk('#8d97b0', 1), ROCK = mk('#a4abbd', 1), HILL2 = mk('#7a8ba0', 2), HILL_G = mk('#6d8a74', 2, K_TREE);
-  const FAR = ['#a3a9ba', '#969fb3', '#aeb0b9', '#8e9aae'].map((h) => mk(h, 2));
-  const FARWIN = mk('#727b94', 2, K_WIN);
-  const GOLD = mk('#b48c3c', 2, K_GOLD, '#ffd36a'), GLASS2 = mk('#7d90a8', 2), PARC = mk('#a9433c', 2), DOME = mk('#7f9a8c', 2);
-  const TOWER = mk('#dcd8cf', 2), TOWER_L = mk('#ece6da', 2, K_TOWER, '#8ec8ff'), BEACON = mk('#7a4a4a', 2, K_BEACON, '#ff4a3a');
-  const STACK = mk('#c9c6c0', 2), STACK_R = mk('#b8524a', 2), LOTTE = mk('#a9b6c8', 1);
-  const MESE = mk('#d3cbbd', 3), MESE_G = mk('#8aa0b6', 3), MIDWIN = mk('#5b6680', 3, K_WIN);
-  const MID = ['#b9aa9c', '#a8a2a3', '#c8bdab', '#9ea8b2', '#b79380', '#cfc4b6', '#a7b0a0'].map((h) => mk(h, 3));
-  const MIDROOF = mk('#8e9298', 3), CROSS = mk('#5c3238', 3, K_CROSS, '#ff4040'), NEON3P = mk('#6a3d50', 3, K_NEON, '#ff6fb0'), NEON3B = mk('#33456a', 3, K_NEON, '#58b8ff');
-  const HONG = mk('#d6d1c6', 4), HONG_D = mk('#56607a', 4, K_WIN), HONG_E = mk('#a7a196', 4), WAWOO = mk('#56805e', 3, K_TREE);
-  // 몇 블록 너머의 건물 두 겹(예전 도트 시안의 결 — 창틀 · 위쪽 밝은 테 · 옥탑 · 안테나 · 옥상 간판).
-  const BACKS = ['#b98f80', '#9a8f9a', '#c9baa8', '#a87466', '#cfa184', '#7e8ea0', '#b8a594'].map((h) => mk(h, 3));
-  const BACK_D = mk('#6f6779', 3), BACK_RIM = mk('#ddd2c4', 3), BACK_WIN = mk('#59607a', 3, K_WIN), ANT3 = mk('#5a5a68', 3);
-  const FRONTS = ['#c58773', '#9a8991', '#d1bfad', '#af6757', '#d89e7e', '#758699', '#bea897', '#c9c1b4'].map((h) => mk(h, 4));
-  const FRONT_D = mk('#5d5568', 4), FRONT_RIM = mk('#e6dacb', 4), FRONT_WIN = mk('#4b5368', 4, K_WIN), FRONT_AC = mk('#d6d0c6', 4);
-  const ANT4 = mk('#43434f', 4), OKTAP = mk('#e1dacd', 4), DOOR_G = mk('#4f9a6a', 4), TANK_B = mk('#3f77b9', 4), TANK_Y = mk('#d9ae48', 4);
-  const SIGNS = [mk('#6a3d50', 4, K_NEON, '#ff6fb0'), mk('#33456a', 4, K_NEON, '#58b8ff'), mk('#6b5a2a', 4, K_NEON, '#ffd06a'), mk('#2f5a4a', 4, K_NEON, '#7df0c0')];
-  const SIGN_BOX = mk('#e9e2d6', 4, K_BOX, '#fff4e2'), LEAF4 = mk('#4f7a52', 4, K_TREE);
-
-  // ── 먼 산: 북한산(북북동) · 관악산(남남동) · 계양산(서) ──
-  for (let x = 0; x < VIEW_W; x++) {
-    const a = FROM + x / DEG;
-    const far = 3 + 3 * vn(x / 40, 64, 1)
-      + bump(a, 24, 19) * (24 + 11 * vn(x / 22, 117, 2) + 5 * vn(x / 7, 366, 3))
-      + bump(a, 22, 2.6) * 12 + bump(a, 25.6, 2) * 9 + bump(a, 18.6, 2.4) * 7
-      + bump(a, 163, 12) * (14 + 8 * vn(x / 18, 143, 4)) + bump(a, 161.5, 2) * 5
-      + bump(a, 268, 5) * 10;
-    const rocky = bump(a, 23, 6) > 0.25 && far > 30;
-    for (let y = Math.round(HZ - far); y < HZ + 4; y++) put(x, y, rocky && y < HZ - far + 4 ? ROCK : HILL);
-    // 가까운 산: 인왕산(바위) · 안산 · 남산 · 하늘공원
-    const mid = bump(a, 47, 6) * (19 + 5 * vn(x / 9, 285, 5)) + bump(a, 36, 5) * 13 + bump(a, 91, 5.5) * 16;
-    if (mid > 1) for (let y = Math.round(HZ + 2 - mid); y < HZ + 4; y++) put(x, y, bump(a, 47, 6) > 0.35 && y < HZ + 6 - mid ? ROCK : HILL_G);
-    const sky = Math.abs(angd(a, 297)), park = sky < 3 ? 9 : sky < 4.6 ? 9 * (4.6 - sky) / 1.6 : 0;
-    if (park > 0.5) for (let y = Math.round(HZ - park); y < HZ + 4; y++) put(x, y, y < HZ - park + 2 ? HILL2 : HILL_G);
   }
-  // 남산 N서울타워 · 하늘공원 풍차 · 롯데월드타워(아주 멀리)
-  { const x = X(91), b = HZ - 14;
-    for (let y = b - 24; y < b; y++) { put(x, y, TOWER); put(x + 1, y, TOWER); }
-    for (let y = b - 29; y < b - 23; y++) for (let i = -2; i <= 3; i++) put(x + i, y, TOWER_L);
-    for (let y = b - 40; y < b - 29; y++) put(x, y, TOWER);
-    put(x, b - 41, BEACON); }
-  for (let k = 0; k < 5; k++) { const x = X(295.2 + k * 0.9), b = HZ - 9;
-    for (let y = b - 7; y < b; y++) put(x, y, TOWER);
-    put(x - 1, b - 8, TOWER); put(x + 1, b - 8, TOWER); put(x, b - 9, TOWER); put(x, b - 7, TOWER); }
-  { const x = X(105);
-    for (let y = 0; y < 26; y++) { const hw = y < 6 ? 0 : y < 16 ? 1 : 2; for (let i = -hw; i <= hw; i++) put(x + i, HZ - 26 + y, LOTTE); } }
 
-  // ── 먼 도시: 여의도 · 당산 · 목동 · DMC · 신촌 ──
-  for (let x = 0; x < VIEW_W;) {
-    const a = FROM + x / DEG;
-    const w = 3 + Math.floor(rnd() * 7);
-    const h = 3 + rnd() * 7 + bump(a, 168, 12) * (8 + rnd() * 12) + bump(a, 218, 18) * (5 + rnd() * 6) + bump(a, 236, 7) * (8 + rnd() * 8)
-      + bump(a, 314, 7) * (10 + rnd() * 14) + bump(a, 68, 10) * (5 + rnd() * 7) + bump(a, 8, 14) * (4 + rnd() * 6);
-    const m = FAR[Math.floor(rnd() * FAR.length)], top = Math.round(HZ - h);
-    for (let i = 0; i < w; i++) col(x + i, top, HZ + 6, m, TOP);
-    for (let y = top + 2; y < HZ + 2; y += 3) for (let i = 1; i < w - 1; i += 2) if (rnd() < 0.7) put(x + i, y, FARWIN, lit());
-    x += w + (rnd() < 0.2 ? 1 : 0);
-  }
-  const tower = (bearing: number, h: number, w: number, m: number, edge = -1, beacon = true) => {
+  // ── 먼 이정표(실제 방위, 구릉 너머 하늘빛으로) ──
+  const farWall = skyMat('far', (s) => mixRgb(s[5], s[2], 0.08));
+  const farLight = skyMat('farL', (s) => mixRgb(s[5], [240, 236, 226], 0.3));
+  const farWin = skyMat('farWin', (s) => mixRgb(mixRgb(s[5], s[2], 0.2), s[1], 0.5), K_WIN);
+  const beacon = mk('#7a4a4a', 1, K_BEACON, '#ff4a3a');
+  const tower = (bearing: number, h: number, w: number, m = farWall, top = true) => {
     const x0 = X(bearing) - Math.floor(w / 2);
-    for (let i = 0; i < w; i++) for (let y = HZ - h; y < HZ + 6; y++) put(x0 + i, y, edge >= 0 && (i === 0 || i === w - 1) ? edge : m, 0, y === HZ - h ? TOP : 0);
-    for (let y = HZ - h + 2; y < HZ + 2; y += 3) for (let i = 1; i < w - 1; i += 2) put(x0 + i, y, FARWIN, lit());
-    if (beacon) put(x0 + Math.floor(w / 2), HZ - h - 1, BEACON);
+    for (let i = 0; i < w; i++) for (let y = FAR_BASE - h; y < HZ; y++) put(x0 + i, y, m, y === FAR_BASE - h ? TOP : 0);
+    for (let y = FAR_BASE - h + 2; y < FAR_BASE; y += 3) for (let i = 1; i < w - 1; i += 2) put(x0 + i, y, farWin, lit());
+    if (top) put(x0 + Math.floor(w / 2), FAR_BASE - h - 1, beacon);
   };
-  // 63빌딩: 위로 갈수록 좁아지는 금빛 유리
-  { const x0 = X(156);
-    for (let y = HZ - 40; y < HZ + 6; y++) { const hw = Math.round(2 + ((y - (HZ - 40)) / 46) * 3);
-      for (let i = -hw; i <= hw; i++) put(x0 + i, y, GOLD, (y - HZ) % 4 === 0 && i % 2 === 0 && Math.abs(i) < hw ? lit() : 0, y === HZ - 40 ? TOP : 0); }
-    for (let y = HZ - 45; y < HZ - 40; y++) put(x0, y, TOWER);
-    put(x0, HZ - 46, BEACON); }
-  tower(169.4, 50, 8, GLASS2, PARC); tower(171.2, 43, 8, GLASS2, PARC);   // 파크원: 붉은 기둥
-  tower(173.6, 36, 6, GLASS2); tower(175.0, 30, 6, GLASS2); tower(176.3, 26, 5, GLASS2); // IFC
-  { const x0 = X(198); box(x0 - 10, HZ - 7, 21, 13, FAR[2], TOP);           // 국회의사당과 초록 돔
-    for (let j = 0; j < 6; j++) { const hw = Math.round(Math.sqrt(36 - j * j)); for (let i = -hw; i <= hw; i++) put(x0 + i, HZ - 7 - j, DOME, 0, j === 5 ? TOP : 0); } }
-  for (const [b, h] of [[203.4, 44], [204.6, 41]] as const) {                 // 당인리 발전소 굴뚝
-    const x0 = X(b);
-    for (let y = HZ - h; y < HZ + 6; y++) { const band = y - (HZ - h) < 12 && Math.floor((y - (HZ - h)) / 3) % 2 === 0; put(x0, y, band ? STACK_R : STACK); put(x0 + 1, y, band ? STACK_R : STACK); }
-    put(x0, HZ - h - 1, BEACON);
+  { // 남산 N서울타워: 구릉 위
+    const x = X(91), b = 96, lamp = skyMat('tower', (s) => mixRgb(s[5], [240, 236, 226], 0.45), K_TOWER, '#8ec8ff');
+    for (let y = b - 24; y < b; y++) { put(x, y, farLight); put(x + 1, y, farLight); }
+    for (let y = b - 29; y < b - 23; y++) for (let i = -2; i <= 3; i++) put(x + i, y, lamp);
+    for (let y = b - 40; y < b - 29; y++) put(x, y, farLight);
+    put(x, b - 41, beacon);
   }
-  tower(237.0, 30, 4, GLASS2, -1, false); tower(238.3, 33, 4, GLASS2); tower(239.6, 28, 4, GLASS2, -1, false); // 목동 하이페리온
-  tower(311.8, 34, 7, GLASS2); tower(313.9, 40, 7, GLASS2); tower(316.4, 28, 8, FAR[3]); tower(318.4, 24, 6, GLASS2, -1, false); // 상암 DMC
-  // 메세나폴리스(합정): 크림색 주상복합 셋
-  for (const [b, h] of [[250.8, 40], [252.6, 46], [254.5, 42]] as const) {
-    const x0 = X(b) - 4;
-    for (let i = 0; i < 9; i++) for (let y = HZ - h; y < HZ + 10; y++) put(x0 + i, y, i === 0 || i === 8 ? MESE_G : MESE, 0, y === HZ - h ? TOP : 0);
-    for (let y = HZ - h + 3; y < HZ + 6; y += 3) for (let i = 2; i < 7; i += 2) put(x0 + i, y, MIDWIN, lit());
-    put(x0 + 4, HZ - h - 1, BEACON);
+  { const x = X(105); for (let y = 0; y < 26; y++) { const hw = y < 6 ? 0 : y < 16 ? 1 : 2; for (let i = -hw; i <= hw; i++) put(x + i, FAR_BASE - 26 + y, farLight); } } // 롯데월드타워
+  { // 63빌딩: 위로 갈수록 좁아지는 금빛 유리
+    const x0 = X(156), gold = mk('#b48c3c', 1, K_GOLD, '#ffd36a');
+    for (let y = FAR_BASE - 40; y < HZ; y++) { const hw = Math.round(2 + Math.min(1, (y - (FAR_BASE - 40)) / 46) * 3); for (let i = -hw; i <= hw; i++) put(x0 + i, y, gold, y === FAR_BASE - 40 ? TOP : 0); }
+    put(x0, FAR_BASE - 41, beacon);
+  }
+  tower(169.4, 50, 8); tower(171.2, 43, 8); tower(173.6, 36, 6); tower(175, 30, 6); // 파크원 · IFC
+  tower(237, 30, 4, farWall, false); tower(238.3, 33, 4); tower(239.6, 28, 4, farWall, false); // 목동
+  tower(250.8, 40, 8, farLight); tower(252.6, 46, 8, farLight); tower(254.5, 42, 8, farLight); // 메세나폴리스(합정)
+  tower(311.8, 34, 7); tower(313.9, 40, 7); tower(316.4, 28, 8); tower(318.4, 24, 6, farWall, false); // 상암 DMC
+  { // 당인리 발전소 굴뚝(연기는 셰이더가)
+    const red = skyMat('stackR', (s) => mixRgb(s[5], [184, 82, 74], 0.55));
+    for (const [b, h] of STACK_SPOTS) { const x0 = X(b); for (let y = FAR_BASE - h; y < HZ; y++) { const band = y - (FAR_BASE - h) < 12 && Math.floor((y - (FAR_BASE - h)) / 3) % 2 === 0; put(x0, y, band ? red : farLight); put(x0 + 1, y, band ? red : farLight); } put(x0, FAR_BASE - h - 1, beacon); }
   }
 
-  // ── 가까운 도시(수백 m): 교회 십자가 · 낮은 지붕 — 아래 두 겹에 가려 틈으로만 보인다 ──
-  for (let x = 0; x < VIEW_W;) {
-    const w = 8 + Math.floor(rnd() * 18);
-    const top = Math.round(HZ - (16 + rnd() * 16));
-    const m = MID[Math.floor(rnd() * MID.length)];
-    for (let i = 0; i < w; i++) col(x + i, top, VIEW_H, i === w - 1 ? MIDROOF : m, TOP);
-    windows(x + 2, w - 3, top + 3, VIEW_H, MIDWIN, 2, 2, 2, 2, 0.75);
-    if (rnd() < 0.08) { const cx = x + Math.floor(w / 2); for (let y = top - 9; y < top; y++) put(cx, y, CROSS); for (let i = -2; i <= 2; i++) put(cx + i, top - 7, CROSS); }
-    if (rnd() < 0.06) box(x + 1, top + 4, 2, 5, rnd() < 0.5 ? NEON3P : NEON3B);
-    x += w;
+  // ── 멀리 늘어선 오피스텔(시안 그대로: 좁고 높은 몸, 윗변 한 줄, 옥탑, 드문드문한 창) ──
+  {
+    const r = seeded(4119);
+    const bodies = [0, 1, 2, 3].map((q) => skyMat(`ot${q}`, (s) => mixRgb(s[5], s[2], q * 0.13)));
+    const roofs = [0, 1, 2, 3].map((q) => skyMat(`otr${q}`, (s) => mixRgb(mixRgb(s[5], s[2], q * 0.13), s[2], 0.5)));
+    const win = skyMat('otWin', (s) => mixRgb(mixRgb(s[5], s[2], 0.2), s[1], 0.5), K_WIN);
+    for (let i = 0; i < VIEW_W;) {
+      const w = Math.floor(4 + r() * 15), h = Math.floor(7 + r() * 24), y = 106 - h + Math.floor(6 * Math.sin(P(i, 14))), q = Math.min(3, Math.floor(r() * 4));
+      rect(i, y, w, h + 16, bodies[q]); rect(i, y, w, 1, roofs[q], 0, true); rect(i + 2, y - r() * 4, w / 3, 5, bodies[q], 0, true);
+      for (let a = i + 2; a < i + w - 1; a += 3) for (let j = y + 3; j < y + h; j += 4) if (r() < 0.31) put(a, j, win, lit());
+      i += w + Math.floor(r() * 3);
+    }
   }
-  // 와우산(홍대 뒷산)
-  for (let x = X(92); x < X(118); x++) { const a = FROM + x / DEG, h = bump(a, 104, 13) * 30 + 2 * vn(x / 5, 512, 9); col(x, HZ - h, VIEW_H, WAWOO, TOP); }
 
-  // ── 몇 블록 너머의 건물 두 겹: 골목 뒤로 솟는 '뒷배경'. 뒤 겹은 더 높고 흐리며, 앞 겹은 창틀 · 실외기 · 옥상 간판까지 ──
-  const dense = (a: number) => bump(a, 245, 24) + bump(a, 118, 18) + 0.6 * bump(a, 330, 18) + 0.5 * bump(a, 60, 16);
-  for (let x = 0; x < VIEW_W;) {
-    const a = FROM + x / DEG, w = 13 + Math.floor(rnd() * 20);
-    const top = Math.round(HZ - (16 + rnd() * 14 + dense(a) * rnd() * 16));
-    const m = BACKS[Math.floor(rnd() * BACKS.length)];
-    for (let i = 0; i < w; i++) col(x + i, top, VIEW_H, i >= w - 3 ? BACK_D : m, TOP);
-    for (let i = 0; i < w; i++) put(x + i, top, BACK_RIM, 0, TOP);
-    for (let y = top + 4; y + 4 <= VIEW_H; y += 7) for (let wx = x + 2; wx + 3 <= x + w - 4; wx += 5) {
-      if (rnd() > 0.84) continue;
-      const th = lit();
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) put(wx + i, y + j, BACK_WIN, th);
+  // ── 정면: 캠퍼스 정문을 연상시키는 쌍둥이 동과 위층을 잇는 연결층(시안 그대로) ──
+  {
+    const DARK: Rgb = [52, 55, 83];
+    const dark = skyMat('archD', (s) => mixRgb(s[5], DARK, 0.42)), face = skyMat('archF', (s) => mixRgb(s[5], s[2], 0.16));
+    const row = skyMat('archR', (s) => mixRgb(mixRgb(s[5], DARK, 0.42), s[5], 0.28));
+    const win = skyMat('archW', (s) => mixRgb(mixRgb(s[5], DARK, 0.42), s[5], 0.28), K_WIN, '#fcd697');
+    const bridge = skyMat('archB', (s) => mixRgb(s[5], s[2], 0.1), K_WIN, '#ffe299');
+    const r = seeded(3301), x = 153, y = 53;
+    for (const j of [x, x + 35]) {
+      rect(j, y, 19, 77, face); rect(j + 14, y, 5, 76, dark); rect(j + 2, y - 2, 16, 2, dark, 0, true);
+      for (let k = 4; k < 62; k += 4) {
+        rect(j + 1, y + k, 12, 2, row);
+        if (r() > 0.5) rect(j + Math.round(r() * 8) + 1, y + k, 4, 1, win, lit());
+      }
+      for (let a = 2; a < 14; a += 4) rect(j + a, y + 4, 1, 51, face);
     }
-    const r = rnd();
-    if (r < 0.32) { const hx = x + 2 + Math.floor(rnd() * Math.max(1, w - 10)); box(hx, top - 4, 7, 4, BACK_D, TOP); box(hx, top - 4, 7, 1, BACK_RIM, TOP); }
-    else if (r < 0.55) { const ax = x + 3 + Math.floor(rnd() * Math.max(1, w - 6)); for (let y = top - 10; y < top; y++) put(ax, y, ANT3); for (let i = -2; i <= 2; i++) put(ax + i, top - 8, ANT3); for (let i = -1; i <= 1; i++) put(ax + i, top - 5, ANT3); }
-    if (top < HZ - 32 && rnd() < 0.6) put(x + Math.floor(w / 2), top - 1, BEACON);
-    x += w + (rnd() < 0.15 ? 1 : 0);
+    rect(x + 14, y + 3, 21, 10, face, 0, true); rect(x + 14, y + 6, 21, 4, dark);
+    for (let i = 0; i < 4; i++) rect(x + 16 + i * 5, y + 7, 2, 2, bridge, lit());
+    rect(x + 14, y + 13, 21, 2, dark);
   }
-  for (let x = 0; x < VIEW_W;) {
-    const a = FROM + x / DEG, w = 22 + Math.floor(rnd() * 26);
-    const top = Math.round(HZ - (6 + rnd() * 12 + dense(a) * rnd() * 10));
-    const m = FRONTS[Math.floor(rnd() * FRONTS.length)];
-    for (let i = 0; i < w; i++) col(x + i, top, VIEW_H, i >= w - 4 ? FRONT_D : m, TOP);
-    for (let i = -1; i <= w; i++) { put(x + i, top - 1, FRONT_RIM, 0, TOP); put(x + i, top, FRONT_D); }
-    for (let y = top + 4; y + 5 <= VIEW_H; y += 9) for (let wx = x + 3; wx + 5 <= x + w - 5; wx += 8) {
-      box(wx - 1, y - 1, 7, 7, FRONT_D);
-      const th = rnd() < 0.9 ? lit() : 0;
-      for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) put(wx + i, y + j, FRONT_WIN, th);
-      for (let i = -1; i < 6; i++) put(wx + i, y + 6, FRONT_RIM);
-      if (rnd() < 0.1) box(wx - 1, y + 3, 4, 3, FRONT_AC);
-    }
-    const r = rnd();
-    if (r < 0.3) { const hx = x + Math.round(w * 0.29), hw = Math.round(w * 0.46); box(hx, top - 6, hw, 6, OKTAP, TOP); box(hx, top - 7, hw, 1, FRONT_RIM, TOP); box(hx + 2, top - 5, 3, 5, DOOR_G); }
-    else if (r < 0.45) { const tx = x + 3 + Math.floor(rnd() * Math.max(1, w - 9)); box(tx, top - 6, 6, 5, rnd() < 0.6 ? TANK_B : TANK_Y, TOP); box(tx + 1, top - 1, 1, 1, ANT4); box(tx + 4, top - 1, 1, 1, ANT4); }
-    else if (r < 0.58) {
-      // 옥상 간판: 앵글 위의 네모 판(밤에 켜진다)
-      const sx = x + 2 + Math.floor(rnd() * Math.max(1, w - 18)), sy = top - 12;
-      for (const px of [sx + 3, sx + 12]) for (let y = sy + 6; y < top; y++) put(px, y, ANT4);
-      box(sx, sy, 16, 7, FRONT_D); box(sx + 1, sy + 1, 14, 5, rnd() < 0.5 ? SIGN_BOX : SIGNS[Math.floor(rnd() * SIGNS.length)]);
-    }
-    if (rnd() < 0.3) { const ax = x + w - 6; for (let y = top - 12; y < top - 1; y++) put(ax, y, ANT4); for (let i = -3; i <= 3; i++) put(ax + i, top - 10, ANT4); for (let i = -2; i <= 2; i++) put(ax + i, top - 7, ANT4); }
-    if (rnd() < 0.12) box(x + 1, top + 5, 3, 12, SIGNS[Math.floor(rnd() * SIGNS.length)]);   // 세로 간판
-    if (rnd() < 0.2) { const px = x + 2 + Math.floor(rnd() * Math.max(1, w - 8)); box(px, top - 4, 5, 3, LEAF4); }
-    x += w;
-  }
-  // 홍대 정문의 홍문관: 두 동을 위층이 잇는 큰 문
-  { const x0 = X(119), x1 = X(131), w = x1 - x0, top = 86, gate = Math.round(w * 0.34);
-    for (let i = 0; i < w; i++) {
-      const inGate = i > gate && i < w - gate;
-      col(x0 + i, top, inGate ? top + 30 : VIEW_H, i % 9 === 4 ? HONG_E : HONG, TOP);
-      if (!inGate) for (let y = top + 4; y < VIEW_H; y += 5) if (i % 3 !== 0) put(x0 + i, y, HONG_D, lit());
-    }
-    for (let i = gate + 1; i < w - gate; i++) for (let y = top + 3; y < top + 28; y += 4) if (i % 3) put(x0 + i, y, HONG_D, lit());
-    put(x0 + Math.floor(w / 2), top - 1, BEACON); }
 
-  // 길 건너 줄(196°~300°)은 TerraceTown 이 입체로 세운다. 그 뒤로 위의 두 겹이 솟는다.
+  // ── 몇 블록 너머의 건물 두 겹(시안의 building): 뒤 겹은 원경 빛에 반쯤 묻히고, 앞 겹은 창틀 · 실외기 · 옥탑 · 화분까지 ──
+  const BASES = ['#c58773', '#9a8991', '#d1bfad', '#af6757', '#d89e7e', '#758699', '#bea897'];
+  const DARK = '#373850', LOW = '#f3ead8', FAR = '#9cbccb';
+  const leaves = ['#264652', '#336159', '#4c815e', '#7c9f63', '#a5b675'].map((h) => mk(h, 3, K_TREE));
+  const foliage = (x: number, y: number, r: number, seed: number) => {
+    const rng = seeded(seed);
+    for (let i = 0; i < r * 2; i++) {
+      const u = rng() * 2 - 1, v = (rng() * 2 - 1) * Math.sqrt(1 - u * u), a = Math.round(x + u * r), b = Math.round(y + v * r * 0.72), s = Math.round(2 + rng() * r * 0.29);
+      const k = Math.min(3, Math.max(0, 1 - Math.floor(v * 2 + rng() - 0.6)));
+      rect(a - s, b - s * 0.5, s * 2, s, leaves[k], 0, true); rect(a - s * 0.6, b - s * 0.8, s * 1.1, s * 1.5, leaves[k], 0, true);
+      for (let j = 0; j < 5; j++) rect(a + rng() * s * 2 - s, b - rng() * s, 1 + Math.floor(rng() * 4), 2, leaves[k + 1]);
+    }
+  };
+  const rowRng = seeded(80417);
+  const ac = (x: number, y: number, layer: number) => {
+    const edge = mk('#56556a', layer);
+    rect(x, y, 13, 7, edge); rect(x, y, 12, 6, mk('#cec7bd', layer), 0, true); rect(x + 2, y + 1, 4, 4, mk('#7e8188', layer));
+    rect(x + 3, y + 2, 2, 2, mk('#aaabab', layer)); rect(x + 8, y + 1, 3, 1, edge); rect(x + 8, y + 3, 3, 1, edge);
+  };
+  const building = (x: number, y: number, w: number, i: number, back: boolean) => {
+    const rng = rowRng, layer = back ? 1 : 2, base = BASES[i % 7];
+    const wall = mk(base, layer), deepHex = mixHex(base, DARK, 0.44), deep = mk(deepHex, layer), rimHex = mixHex(base, LOW, 0.52), rim = mk(rimHex, layer);
+    const glass = mk(mixHex(DARK, FAR, back ? 0.62 : 0.36), layer, K_WIN), dark = mk(DARK, layer);
+    rect(x, y, w, VIEW_H - y, wall); rect(x + w - 6, y, 6, VIEW_H - y, deep);
+    if (!back) {
+      const texL = mk(mixHex(base, rimHex, 0.36), layer), texD = mk(mixHex(base, deepHex, 0.36), layer);
+      for (let j = 0; j < 80; j++) rect(x + 1 + rng() * (w - 12), y + 3 + rng() * 106, 6, 1, rng() > 0.5 ? texL : texD);
+    }
+    for (let j = y + 6; j < VIEW_H; j += back ? 11 : 18) {
+      if (!back) rect(x, j - 2, w, 1, deep);
+      for (let a = x + 4; a < x + w - 12; a += back ? 7 : 12) {
+        rng(); // 시안의 '켜진 창' 뽑기 자리(켜짐은 셰이더가 정한다) — 난수 순서를 시안과 같게 둔다.
+        const W = back ? 5 : 9, H = back ? 6 : 10, th = lit();
+        rect(a - 1, j, W + 1, H + 1, deep);
+        rect(a, j, W, H, glass, th);
+        rect(a, j, W, 2, glass, th | BAND);
+        if (!back) {
+          rect(a + 4, j, 1, H, deep); rect(a - 1, j + H, W + 2, 1, rim);
+          rect(a + 1, j + 1, 2, 3, glass, th | BAND);
+          if (rng() < 0.09) ac(a - 1, j + 3, layer);
+        }
+      }
+    }
+    if (i % 3 !== 2) {
+      rect(x + w * 0.29, y - 7, w * 0.46, 7, deep, 0, true);
+      rect(x + w * 0.29, y - 8, w * 0.46, 1, rim, 0, true);
+      rect(x + w * 0.62, y - 6, 3, 6, glass, lit());
+    }
+    if (i % 3 === 1) { rect(x + 7, y - 13, 1, 13, dark); rect(x + 3, y - 12, 8, 1, dark); rect(x + 4, y - 10, 8, 1, dark); }
+    if (!back && i % 2 === 0) ac(x + 6, y - 7, layer);
+    rect(x - 1, y, w + 2, 2, deep); rect(x - 1, y - 1, w + 2, 1, rim, 0, true);
+    if (!back && i % 3 === 0) foliage(x + w - 6, y + 2, 9, i * 6 + 77);
+  };
+  // 뒤 겹: 낮은 언덕을 따라 출렁인다.
+  for (let x = 0, i = 0; x < VIEW_W; i++) {
+    const w = Math.floor(16 + rowRng() * 22);
+    building(x, Math.floor(90 + 22 * rowRng() + 5 * Math.sin(P(x, 8))), w, i, true); x += w;
+  }
+  // 앞 겹: 장마다 두 곳(시안의 164 · 755 자리)이 높이 솟는다.
+  const bump = (x: number) => {
+    let b = 0;
+    for (let s = 0; s < 4; s++) b = Math.max(b, 1 - Math.abs(wrapd(x - (s * SEC + 19))) / 116, 1 - Math.abs(wrapd(x - (s * SEC + 610))) / 96);
+    return b;
+  };
+  for (let x = 0, i = 0; x < VIEW_W; i++) {
+    const w = Math.floor(31 + rowRng() * 43);
+    building(x, Math.floor(113 + 21 * rowRng() - bump(x) * 30), w, i, false); x += w;
+  }
+
+  // ── 장마다의 장식(시안의 makeBlocks 뒤쪽): 간판 · 옥상 간판 · 전봇대 · 전깃줄 · 골목 나무 ──
+  const dark = mk(DARK, 3), edge = mk('#56556a', 3);
+  const glyphText = (text: string, x: number, y: number, m: number, vertical: boolean) => {
+    [...text].forEach((ch, i) => (GLYPHS[ch] ?? []).forEach((row, k) => [...row].forEach((p, j) => {
+      if (p === '1') put(x + j + (vertical ? 0 : i * 9), y + k + (vertical ? i * 12 : 0), m);
+    })));
+  };
+  const sign = (x: number, y: number, text: string, col: string, vertical = true) => {
+    const w = vertical ? 13 : text.length * 9 + 4, h = vertical ? text.length * 12 + 4 : 16;
+    rect(x + 1, y + 1, w + 1, h + 1, dark);
+    rect(x, y, w, h, mk(mixHex(col, DARK, 0.32), 3), 0, true);
+    rect(x + 1, y + 1, w - 2, h - 2, mk(mixHex(col, DARK, 0.86), 3));
+    glyphText(text, x + 3, y + 3, mk(col, 3, K_NEON, mixHex(col, '#ffffff', 0.39)), vertical);
+  };
+  const roofSign = (x: number, y: number) => {
+    rect(x + 3, y + 10, 2, 20, dark); rect(x + 39, y + 10, 2, 20, dark);
+    rect(x, y, 45, 15, dark, 0, true); rect(x + 1, y + 1, 43, 13, mk('#924b5f', 3)); rect(x + 2, y + 2, 41, 11, dark);
+    const c = mk('#f7bbb6', 3, K_NEON, '#ff97a4');
+    const pats: Record<string, string> = { V: '101101101101010', I: '111010010010111', N: '101111111111101', Y: '101101010010010', L: '100100100100111' };
+    [...'VINYL'].forEach((ch, i) => { const pat = pats[ch]; for (let k = 0; k < 15; k++) if (pat[k] === '1') put(x + 14 + 5 * i + (k % 3), y + 5 + Math.floor(k / 3), c); });
+    oval(x + 8, y + 7, 4, 4, c); oval(x + 8, y + 7, 2, 2, dark); put(x + 8, y + 7, c);
+  };
+  const wires = (x: number, y: number, x2: number, y2: number, sag: number) => {
+    for (let q = 0; q < x2 - x; q++) { const u = q / (x2 - x); rect(x + q, y + (y2 - y) * u + sag * 4 * u * (1 - u), 1, 1, dark); }
+  };
+  const insulator = mk('#bec3c6', 3), coil = mk('#acacb6', 3), red = mk('#7a3a36', 3, K_BEACON, '#e77465');
+  for (let s = 0; s < 4; s++) {
+    const o = s * SEC - 145, rng = seeded(80417 + s * 455);
+    clip0 = s * SEC; clip1 = s * SEC + SEC;
+    sign(o + 181, 93, s % 2 ? '만화' : '노래방', '#ff86aa');
+    sign(o + 686, 102, s === 2 ? '만화' : '홍대', '#ffd181', false);
+    sign(o + 747, 84, '만화', '#8ae8d8');
+    if (s !== 1) roofSign(o + 254 + s * 70, 94);
+    for (const bx of [109, 221, 370, 605, 728, 802]) {
+      const x = o + bx, y = bx === 221 ? 69 : bx === 728 ? 54 : 94 + Math.round(rng() * 21);
+      if (bx === 221 || bx === 728) {
+        rect(x, y, 3, 178, edge); rect(x + 2, y, 1, 178, dark);
+        for (let i = 5; i < 22; i += 10) {
+          rect(x - 8, y + i, 19, 2, dark, 0, true);
+          for (let k = -7; k <= 9; k += 5) { rect(x + k, y + i - 4, 2, 4, dark); rect(x + k, y + i - 4, 2, 1, insulator, 0, true); }
+        }
+        rect(x - 5, y + 25, 5, 10, edge, 0, true); rect(x - 4, y + 26, 1, 9, coil);
+      } else {
+        rect(x, y, 1, 22, dark); rect(x - 2, y + 3, 5, 1, dark); put(x, y, red);
+      }
+    }
+    for (const [x, y, u, v, d] of [[0, 59, 221, 71, 19], [0, 69, 221, 81, 21], [221, 76, 385, 111, 12], [587, 118, 728, 58, 11], [728, 58, 929, 76, 22], [728, 67, 929, 78, 23]]) {
+      wires(o + x, y, o + u, v, d); wires(o + x, y + 3, o + u, v + 2, d + 2);
+    }
+    for (const bx of [65, 135, 196, 363, 673, 751, 835]) {
+      rect(o + bx, 183, 3, 53, dark); foliage(o + bx, 186, 18, bx + s * 1009); foliage(o + bx + 7, 197, 10, bx + 32 + s * 1009);
+    }
+  }
+  clip0 = -1e9; clip1 = 1e9;
+
   return { data, mats, clouds: cloudMap(), ...glowMaps(data, mats) };
 }
+/** 당인리 발전소 굴뚝: 방위와 높이. */
+const STACK_SPOTS = [[203.4, 44], [204.6, 41]] as const;
 
 /**
  * 도트 구름 한 장 — 코덱스 시안(v1.165.0 terraceSky 의 makeSky)의 구름을 같은 난수 순서 그대로 그린다: 네 방향마다 가는 줄 백 개,
@@ -277,7 +355,7 @@ function build(): Built {
 function cloudMap(): Uint8Array {
   const N = VIEW_W * CLOUD_H;
   const layers = [new Uint8Array(N), new Uint8Array(N), new Uint8Array(N)];
-  const LIFT = HZ - 106;
+  const LIFT = 0;
   let L = 0, shade = 0;
   const R = Math.round, F = Math.floor;
   // 시안의 rect: 칸에 맞춰 반올림한 네모(가로는 한 바퀴 이어진다).
@@ -412,18 +490,24 @@ function deepNight(minutes: number, n: number): number {
   const m = ((minutes % 1440) + 1440) % 1440;
   return n * cl(Math.cos(((m - 150) / 1440) * 2 * Math.PI) * 1.3) * 0.75;
 }
-/** 하늘에 그리는 해 · 달의 높이(줄): 하루 가장 높이 뜨는 때가 지평선 위 66줄 — 시안처럼 늘 화면 안에서 움직이고, 지평선에 닿으면 먼 건물 뒤로 진다. */
-function skyRow(e: number, top: number): number {
-  return e <= 0 ? HZ - 2 - e * EV : HZ - 2 - 64 * Math.pow(Math.min(1, e / top), 0.85);
+/**
+ * 그림 속 해 · 달의 길(시안 그대로): 뜨기 전 32분부터 진 뒤 34분까지 보이고, 정면 하늘을 왼쪽(138칸)에서 오른쪽(478칸)으로 건너며
+ * 한낮에 22줄까지 오른다(달은 29줄). f 는 길의 몇 분의 몇, seen 은 보이는 정도(뜨고 질 때 옅어진다).
+ */
+export function terraceStageArc(minutes: number, month: number, moon = false): { f: number; seen: number; column: number; row: number; az: number } {
+  const rise = RISE[month], set = SET[month], m = ((minutes % 1440) + 1440) % 1440;
+  const f = cl((m - rise) / (set - rise)), seen = cl((m - rise + 32) / 32) * cl((set + 34 - m) / 34);
+  const column = 138 + f * 340, row = 84 - (moon ? 55 : 62) * Math.sin(Math.PI * f);
+  return { f, seen, column, row, az: FROM + column / DEG };
 }
 /** 당인리 발전소 굴뚝 꼭대기(연기가 오르는 곳). */
-const STACKS = [[viewColumn(203.4) + 1, HZ - 44], [viewColumn(204.6) + 1, HZ - 41]];
+const STACKS = STACK_SPOTS.map(([b, h]) => [viewColumn(b) + 1, FAR_BASE - h]);
 
 const VERTEX = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,.9999,1.);}';
 const FRAGMENT = `
  uniform sampler2D viewMap,palette,glowNear,glowWide,cloudMap;
  uniform vec4 frame,sun,moon,plane,bolt,bow,glowLevel,meteor;
- uniform vec3 skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,sunDisc,sunGlow,floorTop,floorDeep;
+ uniform vec3 farColor,skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,sunDisc,sunGlow,floorTop,floorDeep;
  uniform vec3 drifts;
  uniform float bob,cloudAlpha,overcast,curtain;
  uniform float lights,night,dusk,seconds,stars,snow,flash,fog,clock,birds,smoke;
@@ -437,7 +521,7 @@ const FRAGMENT = `
   return g.r*vec3(1.,.45,.66)*glowLevel.x+g.g*vec3(1.,.72,.42)*glowLevel.y+g.b*vec3(1.,.86,.66)*glowLevel.z+g.a*vec3(1.,.58,.36)*glowLevel.w;
  }
  // 하늘: 두 줄씩 끊어 칠한 그러데이션(시안 그대로 — 위 · 가운데 · 지평선 세 빛을 지평선 위 104줄에 걸쳐 섞는다).
- vec3 skyAt(float y){float t=clamp((floor(y/2.)*2.-(HZ-106.))/104.,0.,1.);vec3 c=t<.56?mix(skyTop,skyMid,t/.56):mix(skyMid,skyLow,(t-.56)/.44);
+ vec3 skyAt(float y){float t=clamp(floor(y/2.)*2./104.,0.,1.);vec3 c=t<.56?mix(skyTop,skyMid,t/.56):mix(skyMid,skyLow,(t-.56)/.44);
   return c+cityGlow*exp(-max(0.,HZ-y)/26.);}
  // 시안의 둥근 도트(oval): 줄마다 반올림한 반폭.
  bool oval(float dx,float dy,float r){return abs(dy)<=r&&abs(dx)<=floor(r*sqrt(max(0.,1.-dy*dy/((r+.35)*(r+.35))))+.5);}
@@ -555,26 +639,31 @@ const FRAGMENT = `
    vec4 extra=texture2D(palette,vec2((m+.5)/256.,5./6.));
    float kind=floor(base.a*255.+.5);
    vec3 light=glowAt(uv,1.)*night;
-   col=base.rgb*(ambient+light*1.25);
-   float level=on.a, lit=0.;
+   // 하늘빛을 띠는 먼 것(구릉 · 오피스텔 · 쌍둥이 동 · 이정표)은 색표의 색 그대로 — 바탕 빛을 곱하지 않는다.
+   col=mix(base.rgb*(ambient+light*1.25),base.rgb+light*.35,extra.g);
+   float level=on.a, lit=0., th=mod(g,64.), top=mod(floor(g/64.),2.), band=floor(g/128.);
    if(kind==${K_WIN}.){
-    float th=mod(g,64.),h=hash(vec2(th,m));
+    float h=hash(vec2(th,m));
     // 창은 오래 켜 두었다가 끄고, 다른 창이 켜진다(묶음마다 약 47분에 한 번).
     float th2=mod(th+floor((clock+h*47.)/47.)*29.,63.)+1.;
     if(th>0.&&th2<lights*63.){
      vec3 wc=h<.55?vec3(1.,.8,.52):h<.86?vec3(.96,.92,.84):vec3(.62,.76,1.);
      if(h>.93)wc=vec3(.48,.66,1.)*(.7+.3*sin(seconds*6.+h*40.));
      lit=.25+.75*smoothstep(.05,.55,night);
-     col=mix(col,wc*(.82+.18*hash(vec2(x*.13,y))),lit);
-    }else col=mix(col,skyMid*.6+col*.4,.3*(1.-night*.5));
+     col=mix(col,wc*(.82+.18*hash(vec2(x*.13,y)))*(1.+.14*band),lit);
+    }else{
+     col=mix(col,skyMid*.6+col*.4,.3*(1.-night*.5));
+     // 창의 윗줄과 비친 자리: 하늘이 비쳐 밝다(시안의 창).
+     col=mix(col,farColor*(.55+.45*ambient),band*.5*(1.-night*.6));
+    }
    }
    else if(kind==${K_BEACON}.)level*=step(.55,fract(seconds*.6+hash(vec2(x,1.))));
    else if(kind==${K_NEON}.)level*=.85+.15*step(.08,fract(seconds*1.7+hash(vec2(m,3.))));
    else if(kind==${K_TOWER}.)on.rgb=mix(vec3(.45,.62,1.),vec3(.85,.5,1.),.5+.5*sin(seconds*.25));
    col=mix(col,on.rgb,level);
    lit=max(lit,level);
-   if(snow>0.&&g>=${TOP}.&&g<128.)col=mix(col,vec3(.9,.94,1.)*(ambient*1.05+light*.5),snow*.92);
-   col=mix(col,hazeColor+light*.25,extra.r*(1.-.55*lit));
+   if(snow>0.&&top>.5)col=mix(col,vec3(.9,.94,1.)*(ambient*1.05+light*.5),snow*.92);
+   col=mix(col,farColor+light*.25,extra.r*(1.-.55*lit));
    // 지평선 아래로 내려갈수록 건물의 밑동이 안개에 묻힌다.
    if(y>HZ)col=mix(col,floorAt(x,y,bay,uv),smoothstep(HZ,H-1.,y)*(1.-.6*lit));
   }
@@ -609,7 +698,13 @@ export class TerraceView {
   private bowFrom = -1e9;
   private sunAz = 0;
   private sunE = -10;
+  /** 그림 속 해 · 달의 줄(화면 위로 벗어나면 frame 이 내려 그린다). */
   private sunRow = 0;
+  private moonRow = 0;
+  /** 마지막 장의 지평선: 화면 아래에서 센 점(그림판의 점)과 먼 풍경 한 점의 크기. 둘레 동네가 지평선 위를 비운다. */
+  horizonPx = 1e5;
+  dotPx = 1;
+  private sunCol = 0;
   private rain = false;
   private over = 0;
   private overcast = 0;
@@ -634,7 +729,7 @@ export class TerraceView {
       uniforms: {
         viewMap: { value: this.map }, palette: { value: this.palette }, glowNear: { value: this.near }, glowWide: { value: this.wide }, cloudMap: { value: this.clouds },
         frame: { value: new Vector4(0, 0, 0.25, 1) },
-        skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), sunDisc: v3(), sunGlow: v3(), floorTop: v3(), floorDeep: v3(),
+        farColor: v3(), skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), sunDisc: v3(), sunGlow: v3(), floorTop: v3(), floorDeep: v3(),
         sun: v4(), moon: v4(), plane: v4(), bolt: v4(), bow: v4(), glowLevel: v4(), meteor: v4(), drifts: v3(),
         cloudAlpha: f(1), overcast: f(0), bob: f(0), curtain: f(0),
         lights: f(0), night: f(0), dusk: f(0), seconds: f(0), stars: f(0), snow: f(0), flash: f(0), fog: f(0), clock: f(0), birds: f(0), smoke: f(1),
@@ -654,26 +749,31 @@ export class TerraceView {
     const sky = tone.sky.map(hex3).map(sink);
     const top = sky[0], mid = sky[1], low = sky[2];
     vec(u.skyTop.value, top); vec(u.skyMid.value, mid); vec(u.skyLow.value, low);
+    // 먼 건물이 묻히는 빛(시안: 원경 빛으로 섞는다).
+    vec(u.farColor.value, sky[5]);
     vec(u.cloudLit.value, sky[3]);
     vec(u.cloudShade.value, sky[4]);
     // 밤에 서울의 불빛이 지평선 위를 옅은 보랏빛으로 들뜨게 한다(흐리면 조금 더). 갈색으로 물들이지 않는다.
     vec(u.cityGlow.value, [n * (8 + over * 8) * (1 - deep * 0.5), n * (8 + over * 7) * (1 - deep * 0.5), n * (18 + over * 10) * (1 - deep * 0.5)]);
     const sp = terraceSun(minutes, month);
-    this.sunAz = sp.az; this.sunE = sp.e; this.light.az = sp.az; this.light.e = sp.e; this.n = n; this.rain = tone.wet;
+    // 그림 속 해는 시안처럼 정면 하늘을 건넌다. 빛과 그림자도 그 방향에서 오고, 높이(그림자의 길이)는 실제 해의 높이다.
+    const arc = terraceStageArc(minutes, month);
+    this.sunAz = arc.az; this.sunE = sp.e; this.light.az = arc.az; this.light.e = sp.e; this.n = n; this.rain = tone.wet;
     this.clear = weather === 'sun' || weather === 'cloud';
-    const doy = month * 30.4 + 15, peak = 52.5 + 23.44 * Math.sin((2 * Math.PI * (doy - 81)) / 365);
-    // 해: 시안의 원반과 번짐(흐릴수록 옅다), 하늘에서는 늘 보이는 높이로 그리고 빛과 그림자는 실제 높이로 계산한다.
-    const sunSeen = cl((sp.e + 3) / 3) * (1 - over * 0.99);
-    this.sunRow = Math.round(skyRow(sp.e, peak));
-    u.sun.value.set(Math.round(viewColumn(sp.az)), this.sunRow, sunSeen, 0);
+    // 해: 시안의 원반과 번짐(흐릴수록 옅다). 뜨기 전 32분부터 진 뒤 34분까지 구릉 위로 보인다.
+    const sunSeen = arc.seen * (1 - over * 0.99);
+    this.sunRow = Math.round(arc.row); this.sunCol = Math.round(arc.column);
+    u.sun.value.set(this.sunCol, this.sunRow, sunSeen, 0);
     vec(u.sunColor.value, mix3(hex3(tone.sky[6] ?? '#fff6ce'), [255, 118, 58], ss(16, 0, sp.e)).map((c) => c * 0.9));
     vec(u.sunDisc.value, mix3(hex3('#ffffeb'), hex3('#fff1ac'), tone.dusk));
     vec(u.sunGlow.value, hex3('#ffdb80'));
-    const phase = moonPhase(at), mp = terraceSun(minutes - phase * 1440, month);
-    const moonUp = mp.e > -3 && phase > 0.06 && phase < 0.94 ? (0.35 + 0.65 * n) * (1 - over * 0.95) * cl((mp.e + 3) / 3) : 0;
-    u.moon.value.set(Math.round(viewColumn(mp.az)), Math.round(skyRow(mp.e, peak)), moonUp, phase);
+    // 달: 위상만큼 늦게 뜨고 지며, 해와 같은 정면 하늘 길(조금 낮게)을 건넌다.
+    const phase = moonPhase(at), mp = terraceSun(minutes - phase * 1440, month), marc = terraceStageArc(minutes - phase * 1440, month, true);
+    const moonUp = phase > 0.06 && phase < 0.94 ? (0.35 + 0.65 * n) * (1 - over * 0.95) * marc.seen : 0;
+    this.moonRow = Math.round(marc.row);
+    u.moon.value.set(Math.round(marc.column), this.moonRow, moonUp, phase);
     // 달빛(그림자를 드리우는 빛): 보름일수록 · 높이 뜰수록 밝고, 구름에 가리면 약하다.
-    this.light.moonAz = mp.az; this.light.moonE = mp.e;
+    this.light.moonAz = marc.az; this.light.moonE = mp.e;
     this.light.moonLit = mp.e > 0 && phase > 0.06 && phase < 0.94 ? (0.25 + 0.75 * (1 - Math.abs(phase - 0.5) * 2)) * ss(-1, 8, mp.e) * (1 - over * 0.9) : 0;
     // 바탕 빛: 낮은 흰빛, 노을은 주황, 흐리면 잿빛, 밤은 달빛 섞인 짙은 파랑.
     let amb = mix3([1, 1, 1], [1, 0.76, 0.6], tone.dusk * 0.85);
@@ -713,15 +813,16 @@ export class TerraceView {
     const day = new Date(at + 9 * 3_600_000).getUTCDay();
     const jjOpen = day !== 0 && m >= 690 && m < 1140;
     const shopOpen = m >= 540 && m < 1380;
-    const haze = [0, 0.55, 0.38, 0.2, 0.08, 0.03];
+    // 원경 빛에 묻히는 정도: 하늘빛의 먼 것(0) · 뒤 겹(시안 .52) · 앞 겹(시안 .13) · 간판 · 전봇대 · 나무.
+    const haze = [0, 0.5, 0.13, 0.05, 0.03, 0.02];
     const signs = ss(0.15, 0.45, n), shops = shopOpen ? ss(0.12, 0.45, n) * 0.9 : 0, lamps = ss(0.15, 0.4, n);
     u.glowLevel.value.set(signs, u.lights.value * ss(0.1, 0.45, n), shops, lamps);
     const d = this.paletteData;
     for (let id = 1; id < b.mats.length; id++) {
       const mat = b.mats[id];
-      let c = hex3(mat.hex);
-      if (mat.kind === K_TREE) c = seasonLeaf(c, month);
-      if (tone.wet) c = [c[0] * 0.8, c[1] * 0.82, c[2] * 0.9];
+      let c: number[] = mat.sky ? mat.sky(sky) : hex3(mat.hex);
+      if (mat.kind === K_TREE) c = seasonLeaf(c as [number, number, number], month);
+      if (tone.wet && !mat.sky) c = [c[0] * 0.8, c[1] * 0.82, c[2] * 0.9];
       let level = 0;
       if (mat.kind === K_NEON) level = signs;
       else if (mat.kind === K_BOX) level = m >= 600 ? 0.3 * ss(0.05, 0.3, n) + 0.7 * ss(0.1, 0.45, n) : 0;
@@ -737,6 +838,7 @@ export class TerraceView {
       d[o] = cl(c[0], 0, 255); d[o + 1] = cl(c[1], 0, 255); d[o + 2] = cl(c[2], 0, 255); d[o + 3] = mat.kind;
       d[p] = on[0]; d[p + 1] = on[1]; d[p + 2] = on[2]; d[p + 3] = Math.round(cl(level) * 255);
       d[q] = Math.round(cl(haze[mat.layer] * (1 + over * 0.7) + (tone.wet || tone.snow ? haze[mat.layer] * 0.4 : 0)) * 255);
+      d[q + 1] = mat.sky ? 255 : 0;
     }
     this.palette.needsUpdate = true;
   }
@@ -744,9 +846,24 @@ export class TerraceView {
    * 그리는 장마다: 보는 방향과 흐르는 것들(구름 · 비행기 · 번개 · 무지개 · 별똥별).
    * horizon: 지평선이 화면의 어디에 오나(0 = 아래 끝, 1 = 위 끝). span: 화면 높이에 그림이 몇 배(SPAN 줄 단위) 들어가나.
    */
-  frame(offsetX: number, horizon: number, repeatX: number, span: number, seconds: number, reduce = false): void {
+  frame(offsetX: number, horizon: number, repeatX: number, span: number, seconds: number, reduce = false, width = 0, height = 0): void {
     const u = this.material.uniforms;
-    u.frame.value.set(offsetX, 1 - HZ / SPAN - horizon * span, repeatX, span);
+    // 하늘이 늘 보이게(시안처럼): 지평선을 맞춘 자리에서 화면 맨 윗줄이 시안의 하늘 윗부분(SKY_TOP)보다 아래로 내려가면, 그림을 그만큼
+    // 내려 맨 윗줄을 하늘에 붙인다 — 지평선(건물의 밑동)은 사무실 벽 뒤로 숨는다. 줌을 빼 벽이 내려가면 지평선이 다시 벽에 붙는다.
+    const rowsOf = (h: number) => (width > 0 && height > 0 ? h * height / Math.max(1, Math.round(height / (SPAN * span))) : h * span * SPAN);
+    if (HZ - rowsOf(1 - horizon) > SKY_TOP) horizon = 1 - (HZ - SKY_TOP) / rowsOf(1);
+    if (width > 0 && height > 0) {
+      // 또렷한 도트: 그림의 한 점이 화면의 정수 배(k×k 칸)가 되게 배율을 맞추고, 점의 경계를 화면 칸에 붙인다(고르지 않은 점 너비가 없게).
+      const k = Math.max(1, Math.round(height / (SPAN * span))), centre = offsetX + repeatX / 2;
+      repeatX = width / (VIEW_W * k); span = height / (SPAN * k);
+      offsetX = Math.round((centre - repeatX / 2) * VIEW_W) / VIEW_W;
+      u.frame.value.set(offsetX, 1 - (HZ + Math.round((horizon * height) / k)) / SPAN, repeatX, span);
+      this.horizonPx = Math.round((horizon * height) / k) * k; this.dotPx = k;
+    } else { u.frame.value.set(offsetX, 1 - HZ / SPAN - horizon * span, repeatX, span); this.horizonPx = horizon * height; this.dotPx = 1; }
+    // 해 · 달이 화면 위로 벗어나는 높이면 화면 안(맨 윗줄 아래)으로 내려 그린다.
+    const topRow = (1 - u.frame.value.y - span) * SPAN;
+    u.sun.value.y = Math.max(this.sunRow, Math.ceil(topRow) + 20);
+    u.moon.value.y = Math.max(this.moonRow, Math.ceil(topRow) + 16);
     u.seconds.value = seconds % 600;
     // 구름: 바람은 돌풍처럼 세졌다 약해지고, 층마다 빠르기가 다르다(가까울수록 빠르다).
     const run = windRun(seconds) * (this.weather === 'rain' ? 4.6 : 2.6), bob = reduce ? 0 : Math.round(Math.sin(seconds * 0.05) * 1.5);
@@ -756,7 +873,7 @@ export class TerraceView {
     this.light.wind = windNow(seconds);
     this.light.run = run;
     // 해가 구름에 가렸나: 하늘에 그린 해 둘레 다섯 점이 뭉게구름 · 큰 구름의 몸에 덮였나 본다. 천천히 따라가 빛이 깜빡이지 않게.
-    const sx = Math.round(viewColumn(this.sunAz)), sy = this.sunRow;
+    const sx = this.sunCol, sy = u.sun.value.y;
     let hit = 0;
     if (this.sunE > -1) for (const [ox, oy] of [[0, 0], [-7, 0], [7, 0], [0, -7], [0, 7]]) if (this.cloudAt(sx + ox, sy + oy, drifts, bob)) hit++;
     const dt = Math.max(0, Math.min(0.5, seconds - this.lastFrame));

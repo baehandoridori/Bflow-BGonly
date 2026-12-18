@@ -15,6 +15,7 @@ import {districtLight} from './terraceSky.js';
 import {TerraceView} from './terraceView.ts';
 import {TERRACE_LIGHT_GLSL,TERRACE_LIGHTS,litTerrace,terraceLightUniforms} from './terraceLight.ts';
 import {TerraceTown} from './TerraceTown.ts';
+import {TerraceCarpet} from './TerraceCarpet.ts';
 import type {TerraceTone} from './terraceSky.js';
 import {readWeather,terraceMonthAt,terraceWeekdayAt} from './terraceWeather.ts';
 import {TerraceStreet, STREET_Y, TERRACE_WALL, TERRACE_RAIL, TERRACE_DEPTH} from './TerraceStreet.ts';
@@ -377,6 +378,9 @@ export class OfficeTerrace {
   // 모형의 바깥 테두리(골목 · 우리 건물 · 이웃 · 길 건너 줄). 먼 풍경의 지평선은 보는 쪽의 이 테두리에 붙는다.
   const back=Math.min(nearZ-14,...inside.map(r=>r.z),base.z);
   this.extent={x0:Math.min(midX-54,ox0-34),x1:Math.max(midX+48,ox1+33),z0:back,z1:farZ+9};
+  // 모형 둘레의 동네: 옆 블록 줄은 앞 골목(빨간 포장)의 선에서 시작한다.
+  this.carpet.place(this.extent,this.block.position.z+(19.9+this.roadOffset)*scaleZ);
+  if(this.tone)this.carpet.paint(this.tone);
   this.lightUp();
  }
  /** 골목 · 옥상의 빛 없는 재질에 바깥의 빛을 끼우고(불빛 · 전구는 빼고), 밤에 둘레를 비추는 자리를 모은다. */
@@ -484,7 +488,7 @@ export class OfficeTerrace {
   // 그림자를 드리우는 것은 단단한 것만: 먼 풍경 · 행인 · 달리는 차 · 반투명 · 선(전깃줄)은 뺀다.
   const hidden:Object3D[]=[];
   const hide=(o:Object3D)=>{if(o.visible){o.visible=false;hidden.push(o);}};
-  hide(this.outlook.mesh);hide(this.pedestrians.group);for(const g of this.vehicles)hide(g);
+  hide(this.outlook.mesh);hide(this.pedestrians.group);hide(this.carpet.group);for(const g of this.vehicles)hide(g);
   this.back.traverse(o=>{
    if(!o.visible)return;
    if(o instanceof Line||o instanceof Points||o instanceof Sprite)hide(o);
@@ -646,6 +650,7 @@ export class OfficeTerrace {
  // 난간 너머의 360° 풍경(서교동 와우산로23길의 실제 방위 — terraceView.ts).
  private outlook=new TerraceView();
  private town=new TerraceTown();
+ private carpet:TerraceCarpet;
  private street=paintMap(1024,512);
  private lower=paintMap(1088,192);
  private rear=paintMap(1088,192);
@@ -697,7 +702,8 @@ export class OfficeTerrace {
   const scaleZ=.61;
   this.block.scale.set(1,-STREET_Y/5.65,scaleZ);
   this.block.position.z=TERRACE_CENTER-12*scaleZ;
-  this.back.add(this.outlook.mesh,this.block,this.pedestrians.group,this.roof,this.town.group);
+  this.carpet=new TerraceCarpet(terraceLightUniformsOf(uniforms));
+  this.back.add(this.outlook.mesh,this.block,this.pedestrians.group,this.roof,this.town.group,this.carpet.group);
   this.block.add(this.trees);
   uniforms.snowSteps.value=this.pedestrians.steps.map;
   Object.assign(this.roadMat.uniforms,terraceLightUniformsOf(uniforms));
@@ -786,6 +792,7 @@ export class OfficeTerrace {
     for(const [hex,m] of this.lookup) m.color.copy(officeColor(hex==='#ffe4a4'||hex==='#fff5a3'?hex:tone.tint(hex,.65)));
     this.paintRoof();
     this.town.paint(tone,w.minutes);
+    this.carpet.paint(tone);
   }
   const tone=this.tone!,u=this.uniforms;
   // 정면(벽을 마주 볼 때)에서는 벽 뒤를 점으로 녹여 치우고 하늘 · 먼 풍경을 보인다. 돌리면 옥상과 뒷길이 돌아온다.
@@ -830,7 +837,8 @@ export class OfficeTerrace {
   // 정면은 지평선을 벽 꼭대기 바로 위에 — 데크 뒤로 하늘과 먼 건물 줄, 해 · 달이 화면 위를 채운다.
   const wallTop=new Vector3(focus.x,OFFICE_WALL_HEIGHT+.15,u.deckRect.value.y).project(this.camera);
   const horizon=Math.max(-.6,Math.min(1.6,(anchor.y+(wallTop.y-anchor.y)*front+1)/2));
-  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,horizon,arc/4,heightRatio,t,reduce);
+  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,horizon,arc/4,heightRatio,t,reduce,width,height);
+  this.carpet.frame(this.outlook.horizonPx,this.outlook.dotPx);
   this.town.cull(this.camera.position.x,this.camera.position.z,seconds,reduce);
   this.pedestrians.update(this.camera,tone,seconds,input,reduce);
   renderer.render(this.back,this.camera);
@@ -846,7 +854,7 @@ export class OfficeTerrace {
    this.roofTop.map.dispose();for(const m of this.roofParts.values())m.dispose();
    this.shadowTarget.depthTexture?.dispose();this.shadowTarget.dispose();this.shadowDepth.dispose();this.uniforms.tlShadowMap.value=null;
    this.uniforms.tlCut.value.set(0,0,0,0);
-   this.town.dispose();this.roofLamp.dispose();this.roofBulb.dispose();this.roofWire.dispose();this.roofLine?.dispose();this.plane.dispose();this.unit.dispose();
+   this.town.dispose();this.carpet.dispose();this.roofLamp.dispose();this.roofBulb.dispose();this.roofWire.dispose();this.roofLine?.dispose();this.plane.dispose();this.unit.dispose();
    for(const m of this.lookup.values())m.dispose();
    this.back.clear();
  }
