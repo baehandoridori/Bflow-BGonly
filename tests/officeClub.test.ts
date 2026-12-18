@@ -102,7 +102,7 @@ test('방장 권한, 정원, 중복 참가 금지, 관전자의 대국·기권 �
   assert.equal(changeRoom(moved,{...play(moved),action:undefined},a)!.state!.ply,2);
   const tag=start(join(make('freeze')));
   assert.throws(()=>changeRoom(tag,{type:'spectate'},c));
-  assert.throws(()=>changeRoom(tag,{type:'finish',message:'술래 승리!'},b));
+  assert.throws(()=>changeRoom(tag,{type:'finish',winner:'hunter'},b));
   const clean=newRoom({type:'create',title:'  방\n제목\u202e1234567890123456789',game:'chess',max:2},a);
   assert.equal(clean.title.length,20);
   assert.ok(!/[\r\n\u202e]/.test(clean.title));

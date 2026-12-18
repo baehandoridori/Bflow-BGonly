@@ -4,7 +4,12 @@
   display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;
   width:max-content;max-width:calc(100% - 20px);pointer-events:none;
 }
-.office-main:has(.office-prompt:not(:empty), .office-chat-input) .bae-status {bottom:84px}
+.office-main:has(.office-prompt:not(:empty)) .bae-status {bottom:84px}
+/* 채팅 칸이 열려 있으면 그 윗변 위에 선다: 채팅 칸은 아래 가운데 bottom 84px · 높이 48px 이다(office-live.css). 칸 위에 못 보낸 까닭(.office-chat-note,
+   한두 줄)이 붙으면 칸이 위로 자라므로 두 줄 몫만큼 더 올라간다. anchor() 로 따라가지 않는 까닭: 채팅 칸이 이 표시보다 뒤에 놓여(채팅 칸은
+   .office-main 의 맨 끝 — tests/officeTogetherWiring.test.ts) 그 자리를 읽을 수 없다. 선택자를 한 단 길게 해 위의 84px 를 이긴다. */
+.office-view .office-main:has(.office-chat-input) .bae-status {bottom:140px}
+.office-view .office-main:has(.office-chat-note) .bae-status {bottom:182px}
 .bae-status>button {pointer-events:auto;cursor:pointer;border:1px solid #8888a6;color:#eaeafa;background:#141729f2;border-radius:7px;font-weight:600;line-height:1.5;font-size:12px;padding:5px 10px}
 .bae-buff,.bae-workout,.bae-paused {
   --charge:#81e6fd; color:#fffdf6;background:#171927eb;

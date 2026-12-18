@@ -179,13 +179,13 @@ export class OfficePlay implements OfficePlayApi {
 
   // ─── 내가 하는 것 ───
 
-  target(): string | null {
+  target(skip?: (u: string) => boolean): string | null {
     const people = this.people(), me = people.get(this.options.world.me());
     if (!me || me.seated || this.mine().state !== 'none') return null;
     let best: string | null = null, nearest: number = OFFICE_PLAY.reach;
     for (const one of people.values()) {
       const far = apart(one, me);
-      if (one.u === me.u || far > nearest || (far === nearest && best !== null && best < one.u) || this.playing(one.u) || !this.reaches(me, one, OFFICE_PLAY.reach)) continue;
+      if (one.u === me.u || far > nearest || (far === nearest && best !== null && best < one.u) || this.playing(one.u) || !this.reaches(me, one, OFFICE_PLAY.reach) || skip?.(one.u)) continue;
       best = one.u; nearest = far;
     }
     return best;

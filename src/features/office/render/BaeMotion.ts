@@ -1,23 +1,58 @@
-/** 나와 동료 모두 같은 재생기와 눈 합성을 사용한다. 그림은 각 화면에서 보는 방향을 따른다. */
-import { officeAnimation, OFFICE_ANIMATION_FPS } from '../domain/officeAnimation.ts';
+/**
+ * 나와 동료 모두 같은 재생기와 눈 합성을 사용한다. 그림은 각 화면에서 보는 방향을 따른다.
+ * 내 캐릭터 그림은 한 획마다 같은 객체가 제자리에서 고쳐지므로, 걷는 그림 · 빈 방향의 대신 그림은 객체가 아니라 점이 바뀌었는지로 다시
+ * 만든다 — 그림 창고의 rev 를 받으면 rev 가 바뀐 때만 점을 본다(officeMotionRedraw). 동료의 그림은 바뀔 때 새 객체로 오므로 객체만 본다.
+ * 다시 만들 때 서 있는 그림의 사본을 떠 두고(officeAnimationFixedArt) 재생에 쓴다 — 숨쉬기도 그 사본이면 점을 다시 견주지 않는다.
+ * 동작의 그림 위 눈은 머리가 옮겨 간 만큼 옮기고(officeEyesShift), 찾지 못하는 그림(뒤돈 그림 · 다시 그린 얼굴)에는 그리지 않는다.
+ */
+import { officeAnimation, officeAnimationFixedArt, OFFICE_ANIMATION_FPS } from '../domain/officeAnimation.ts';
 import type { OfficePerson } from './OfficeScene.ts';
-import { eyeStore, eyesPixels } from '../domain/eyeStore.ts';
-import { OfficeMotionSender, unpackOfficeMotion } from '../domain/officeMotion.ts';
+import { eyeStore, eyesPixels, officeEyesShift } from '../domain/eyeStore.ts';
+import { OfficeMotionSender, unpackOfficeMotion, watchOfficeMotionDrawing } from '../domain/officeMotion.ts';
 import type { OfficeMotionProfile } from '../domain/officeMotion.ts';
-import { deriveOfficeWalkFrame, officeArtShown } from '../domain/officeSprite.ts';
+import { OFFICE_FACINGS, deriveOfficeWalkFrame, officeArtShown } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficeMotionFrame } from '../../../shared/officeLive.ts';
 import { writeOfficePixelTexture } from './officeTexture.ts';
 
+/** 캐릭터 그림 넷의 점이 기억해 둔 것과 같은가. */
+function samePicture(art: OfficeArt, stamp: readonly Uint8ClampedArray[]): boolean {
+  return OFFICE_FACINGS.every((dir, n) => {
+    const now = art[dir].data, then = stamp[n];
+    if (now.length !== then.length) return false;
+    for (let i = 0; i < now.length; i++) if (now[i] !== then[i]) return false;
+    return true;
+  });
+}
+
+/** 재생기가 마지막으로 그림을 만들 때 본 것: 그 캐릭터 그림(객체), 그때의 점, 그때의 그림 창고 rev(받았으면). */
+export interface OfficeMotionSeen { source: OfficeArt; stamp: readonly Uint8ClampedArray[]; rev?: number }
+
+/**
+ * 걷는 그림 · 빈 방향의 대신 그림을 다시 만들 때인가.
+ *  - 다른 객체면 늘 그렇다. 동료의 그림은 바뀔 때 새 객체로 온다(render/officePeople.ts) — inPlace 가 아니면 객체만 본다.
+ *  - 같은 객체: 내 캐릭터(inPlace)는 한 획마다 제자리에서 고쳐진다. 그림 창고의 rev 를 받으면 rev 가 그대로인 동안은 점을 보지 않고
+ *    (한 장마다 네 방향의 점 값 24,576 개를 견주지 않게), 받지 않으면 한 장마다 점을 견준다.
+ */
+export function officeMotionRedraw(seen: OfficeMotionSeen | null, avatar: OfficeArt, inPlace: boolean, rev?: number): boolean {
+  if (!seen || seen.source !== avatar) return true;
+  if (!inPlace || (rev !== undefined && rev === seen.rev)) return false;
+  return !samePicture(avatar, seen.stamp);
+}
+
 class Playback {
   private slot = 0;
   private start = 0;
   private written: { key: OfficeFrameKey; pixels: OfficePixels } | null = null;
   private timer?: ReturnType<typeof setTimeout>;
+  /** 재생에 쓰는 서 있는 그림: 캐릭터 그림(빈 방향은 기본 캐릭터)의 사본이다 — 제자리에서 고치지 않는다. */
   private base: OfficeArt | null = null;
-  private source: OfficeArt | null = null;
+  /** base 를 만들 때 본 캐릭터 그림(제자리에서 고쳐진 것을 알아본다). */
+  private seen: OfficeMotionSeen | null = null;
+  /** 캐릭터 그림이 같은 객체인 채 제자리에서 고쳐질 수 있는가(내 캐릭터). 동료는 아니다. */
+  protected readonly inPlace: boolean = true;
   private walking = new Map<OfficeFrameKey, OfficePixels>();
   readonly wake: () => void;
   constructor(wake: () => void) { this.wake = wake; }
@@ -49,13 +84,16 @@ class Playback {
     this.written = null;
     return writeOfficePixelTexture(person.textures[key], this.normal(key));
   }
-  draw(person: OfficePerson, avatar: OfficeArt, available: boolean, profile: OfficeMotionProfile, dx: number, dy: number) {
-    if (this.source !== avatar) {
-      this.source = avatar;
-      this.base = officeArtShown(avatar);
+  /** rev: 그림 창고의 rev(내 캐릭터 — 주면 바뀐 때만 점을 본다). */
+  draw(person: OfficePerson, avatar: OfficeArt, available: boolean, profile: OfficeMotionProfile, dx: number, dy: number, rev?: number) {
+    if (officeMotionRedraw(this.seen, avatar, this.inPlace, rev)) {
+      this.seen = { source: avatar, stamp: OFFICE_FACINGS.map((dir) => avatar[dir].data.slice()), rev };
+      const shown = officeArtShown(avatar), base = {} as OfficeArt;
+      for (const dir of OFFICE_FACINGS) base[dir] = { w: shown[dir].w, h: shown[dir].h, data: shown[dir].data.slice() };
+      this.base = officeAnimationFixedArt(base);
       this.walking.clear();
       this.written = null;
-    }
+    } else if (this.seen) this.seen.rev = rev;
     const { animation, eyes } = profile;
     const slots = animation.getState().slots;
     const now = performance.now();
@@ -77,7 +115,12 @@ class Playback {
     const frame = active ? elapsed() : 0;
     const normal = this.normal(key);
     const pixels = active ? animation.pixels(this.slot, dir, frame % slot.length, this.base!) : normal;
-    const drawn = eyes.enabled ? eyesPixels(pixels, dir, dx, dy, eyes) : pixels;
+    let drawn = pixels;
+    if (eyes.enabled) {
+      // 걷는 그림은 다리만 바뀌므로 서 있는 자리 그대로다. 동작의 그림은 머리가 옮겨 간 만큼 — 못 찾으면 눈을 그리지 않는다.
+      const at = active ? officeEyesShift(this.base![dir], pixels, eyes.poses[dir]) : undefined;
+      if (at !== null) drawn = eyesPixels(pixels, dir, dx, dy, eyes, at);
+    }
     if ((this.written?.pixels ?? normal) !== drawn) {
       writeOfficePixelTexture(person.textures[key], drawn);
       this.written = drawn === normal ? null : { key, pixels: drawn };
@@ -95,6 +138,8 @@ class Playback {
 
 /** 접속별로 그림을 한 번만 풀고 뒤따르는 동작 번호와 방향을 재생한다. */
 export class BaePeerMotion extends Playback {
+  // 동료의 그림은 바뀔 때 새 객체로 온다(render/officePeople.ts — 같은 객체면 같은 그림으로 본다).
+  protected override readonly inPlace = false;
   private packed = '';
   private profile?: OfficeMotionProfile;
   private pending = 0;
@@ -125,6 +170,7 @@ export class BaePeerMotion extends Playback {
 export class BaeMotion extends Playback {
   private unsubscribe: () => void;
   private unwatchEye: () => void;
+  private unwatchDrawing: () => void;
   private sender?: OfficeMotionSender;
   private cursor: { x: number; y: number } | null = null;
   private readonly point = (e: PointerEvent) => {
@@ -148,11 +194,14 @@ export class BaeMotion extends Playback {
     document.documentElement.addEventListener('pointerleave', this.center);
     window.addEventListener('blur', this.center);
     this.unsubscribe = officeAnimation.subscribe(() => { this.play(0); this.sender?.edited(); });
+    // 동작 · 시선 탭이 열려 있는 동안은 바뀐 묶음을 보내지 않고 닫을 때 한 번 보낸다.
+    this.unwatchDrawing = watchOfficeMotionDrawing((on) => this.sender?.hold(on));
   }
   audience(count: number, fresh: boolean) { this.sender?.audience(count, fresh); }
   dispose() {
     this.unsubscribe();
     this.unwatchEye();
+    this.unwatchDrawing();
     this.stop();
     this.sender?.dispose();
     window.removeEventListener('pointermove', this.point, true);
@@ -166,13 +215,14 @@ export class BaeMotion extends Playback {
     window.dispatchEvent(new CustomEvent('bae:motion', { detail: index }));
     return true;
   }
-  step(me: OfficePerson, avatar: OfficeArt, state: 'moving' | 'busy' | 'idle', head: { x: number; y: number } | null) {
+  /** rev: 내 그림 창고의 rev(domain/officeArtStore.ts). 주면 그림이 바뀌었는지 rev 가 바뀐 때만 점으로 본다 — 주지 않으면 한 장마다 본다. */
+  step(me: OfficePerson, avatar: OfficeArt, state: 'moving' | 'busy' | 'idle', head: { x: number; y: number } | null, rev?: number) {
     const eyes = eyeStore.getState();
     const dx = head && this.cursor ? this.cursor.x - head.x : 0;
     const dy = head && this.cursor ? this.cursor.y - head.y : 0;
     const length = Math.max(70, Math.hypot(dx, dy));
     if (state === 'moving') this.sender?.pauseGaze();
     else if (eyes.enabled && Object.values(eyes.poses).some(pair => pair.some(Boolean))) this.sender?.look(dx / length, dy / length);
-    return this.draw(me, avatar, state === 'idle', { animation: officeAnimation, eyes }, dx / length, dy / length);
+    return this.draw(me, avatar, state === 'idle', { animation: officeAnimation, eyes }, dx / length, dy / length, rev);
   }
 }

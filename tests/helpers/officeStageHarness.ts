@@ -71,7 +71,9 @@ export interface OfficeStageRun {
   /** The page: who holds the focus. Pressing the stage moves it there unless `keepsFocus` is set. */
   page: { focused: { tagName: string; type?: string; isContentEditable?: boolean; closest?(selector: string): unknown; matches?(selector: string): boolean } | null; keepsFocus: boolean; width: number; height: number;
     /** How wide one letter of page text is and how tall its line (null: text takes no room). */
-    letters: { w: number; h: number } | null };
+    letters: { w: number; h: number } | null;
+    /** A modal dialog (showModal — the 3D furniture editor, the records) stands over the page: `dialog:modal` finds it. */
+    modal?: boolean };
   /** Lets this many frames pass (a sixtieth of a second each). A frame the stage did not ask for does not come. */
   frames(count: number): void;
   /** Is another frame asked for? (false: the stage rests) */
@@ -108,6 +110,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
       made.push(one);
       return one;
     }, documentElement: root, body: element('body'),
+    querySelector: (selector: string) => (selector === 'dialog:modal' && page.modal ? element('dialog') : null),
     get activeElement() { return page.focused; }, visibilityState: 'visible', hidden: false, hasFocus: () => true, addEventListener: doc.addEventListener, removeEventListener: doc.removeEventListener,
   };
   let now = 1000, handle = 0, onResize: (() => void) | null = null;

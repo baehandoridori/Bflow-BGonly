@@ -76,6 +76,64 @@ export function fitPart(model: OfficeParts, part: FurniturePart): FurniturePart 
   };
 }
 
+/** 부품 색 고르는 창을 끄는 중인 색과 그 부품의 번호(그동안은 3D 화면만 바꾸고 저장하지 않는다). 없으면 null. */
+export type PartColorLive = { index: number; hex: string } | null;
+/**
+ * 부품 색 고르기에 오는 소식. pick 은 견본 · 최근 색을 누른 것, live 는 색 고르는 창에서 끄는 중, done 은 창이 닫힌 것(그때 색 칸이
+ * 보여 주던 값을 들고 온다), select 는 다른 부품을 고른 것(3D 판 · 목록), end 는 끄던 색을 거기서 끝내라는 것(부품을 더하거나 지우거나
+ * 통째로 바꾸기 전, 되돌리기 전).
+ */
+export type PartColorEvent = { type: 'pick' | 'live' | 'done'; hex: string } | { type: 'select'; index: number } | { type: 'end' };
+export interface PartColorStep {
+  /** 저장할 모습. 바뀐 것이 없으면 받은 model 그대로다 — 한 소식에 저장은 많아야 한 번이다. */
+  model: OfficeParts;
+  live: PartColorLive;
+  /** 최근에 쓴 색의 맨 앞에 차례대로 둘 색. */
+  remember: string[];
+}
+
+/**
+ * 부품 색 고르기의 차례 — 꾸미기의 색 고르기와 같은 규칙이다(domain/officeDecoStore.ts 의 pickTint · closeLive).
+ * '닫혔다'(done)는 믿고 끝내지 않는다(앱의 엔진에서 잰 것 — ui/OfficeDecoBits.tsx 의 ColorPick): 창을 연 채 3D 판에서 다른 부품을 누르면
+ * 그 누름이 먼저 닿아 그 부품이 골라지고, '닫혔다'는 10ms 쯤 뒤에 그 부품의 색을 들고 온다. 그래서
+ *  - 끄던 부품이 고른 것에서 벗어나면(select, 또는 벗어난 뒤에 온 소식) 끄던 색을 그 부품에 저장하고 최근에 쓴 색에 남긴 뒤 끝낸다.
+ *  - 끄던 것 없이 온 '닫혔다'는 고른 부품의 색과 같으면 아무 일도 없다(저장도, 최근에 쓴 색도 — 아무도 고르지 않은 색이다).
+ *  - 견본을 누르면 끄던 색은 버리고(최근에 쓴 색에도 남기지 않는다) 견본의 색으로 저장한다.
+ *  - 창에서 Esc 를 누르면 처음 색이 live 로 한 번 더 온다: 끄기를 그만둔다(저장하지 않는다).
+ * #rrggbb 가 아닌 색은 받지 않는다(아무 일도 없다).
+ */
+export function partColorStep(model: OfficeParts, selected: number, live: PartColorLive, event: PartColorEvent): PartColorStep {
+  if ('hex' in event && !/^#[0-9a-f]{6}$/.test(event.hex)) return { model, live, remember: [] };
+  let next = model, now = live;
+  const remember: string[] = [];
+  const paint = (index: number, hex: string) => {
+    const part = next.parts[index];
+    if (!part || part.color === hex) return;
+    const painted = fitPart(next, { ...part, color: hex });
+    next = { ...next, parts: next.parts.map((item, i) => (i === index ? painted : item)) };
+  };
+  if (now && (event.type === 'end' || now.index !== (event.type === 'select' ? event.index : selected))) {
+    paint(now.index, now.hex);
+    remember.push(now.hex);
+    now = null;
+  }
+  const own = next.parts[selected]?.color;
+  if (event.type === 'pick') {
+    now = null;
+    paint(selected, event.hex);
+  } else if (event.type === 'live') {
+    now = event.hex === own ? null : { index: selected, hex: event.hex };
+  } else if (event.type === 'done') {
+    const mine = now !== null;
+    now = null;
+    if (mine || event.hex !== own) {
+      paint(selected, event.hex);
+      remember.push(event.hex);
+    }
+  }
+  return { model: next, live: now, remember };
+}
+
 export function partSample(width: number, height: number, kind: PartSample): OfficeParts {
   if (!validSize(width) || !validSize(height)) throw Error('가구의 크기가 맞지 않아요.');
   const model: OfficeParts = { width, height, parts: [] };

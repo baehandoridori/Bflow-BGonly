@@ -73,6 +73,8 @@ function room(...people: OfficePlayPerson[]) {
 test('들기: 들리는 사람의 PC 가 받아들인 뒤에야 모두의 화면에서 이어지고, 들린 사람은 1.3칸 위에 누워 있다', () => {
   const { pcs: [a, b, c], words, pass, post } = room(person('a', 5, 10), person('b', 6, 10), person('c', 9, 10));
   assert.equal(a.play.target(), 'b');
+  // 무대가 빼는 사람(장외로 날아간 사람 — OfficeStage 의 flown)은 세지 않는다: 닿는 사람이 그뿐이면 null(그다음 사람을 보는 것은 tests/officeAuditPlayFix.test.ts)
+  assert.deepEqual([a.play.target((u) => u === 'b'), a.play.target((u) => u === 'c')], [null, 'b']);
   assert.deepEqual(a.play.acts('b'), ['hi', 'five', 'hand', 'lift']);
   assert.equal(a.play.ask('lift', 'b'), true);
   assert.deepEqual(a.play.mine(), { state: 'ask', who: 'b' });

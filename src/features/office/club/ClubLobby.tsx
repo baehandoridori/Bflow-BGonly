@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
-import { clientId, games, seatColors, minPlayers } from './rooms';
+import { CLUB_LIMIT, clientId, gameNotes, games, leaveWord, practicePlayers, seatColors, minPlayers } from './rooms';
 import type { ClubGame, ClubRoom, RoomCommand } from './rooms';
 import { GameMini } from './GameMini';
 import './lobby.css';
@@ -11,7 +11,10 @@ interface Props {
   room: ClubRoom | undefined;
   nick: string;
   send: (cmd: RoomCommand, id?: string) => void;
+  /** 로비를 닫는다. 방에 있으면 방 나가기(방장은 방 닫기)의 확인을 연다 — 대기실을 떠나는 길은 모두 이것 하나를 거친다. */
   close: () => void;
+  /** 오늘 함께 쓸 수 있는 양(사무실 실시간의 하루 몫). 없으면 평소다. */
+  limit?: 'normal' | 'slow' | 'spent';
 }
 const mainGames = Object.keys(games) as ClubGame[];
 const tint = (color: string) => ({ '--cl-tint': color }) as CSSProperties;
@@ -50,8 +53,8 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
             <span title={people}>{games[r.game].name} · {owner}{live && r.players.length>1 && ' 외 '+(r.players.length-1)+'명'}</span>
           </div>
           <small>{live?<><Eye aria-label="관전자" size={13}/>{r.spectators.length}명</>:r.players.length+'/'+r.max+'명'}</small>
-          <button type="button" className="cl-join" disabled={full}
-            onClick={()=>send({type:live?'spectate':'join'},r.id)}>
+          <button type="button" className="cl-join" aria-disabled={full||undefined}
+            onClick={()=>{if(full)return;send({type:live?'spectate':'join'},r.id)}}>
             {full ? (live?'관전 마감':'정원 마감') : live ? <><Eye size={14}/>관전</> : <><LogIn size={14}/>참가</>}
           </button>
         </div>;
@@ -60,7 +63,7 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
   </section>;
 }
 
-export function ClubLobby({ rooms, room, nick, send, close }: Props) {
+export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: Props) {
   const [game, setGame] = useState<ClubGame>(room?.game ?? 'chess');
   const [title, setTitle] = useState('');
   const [max, setMax] = useState(room?.max ?? games[game].max);
@@ -75,13 +78,17 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
     setMax(games[next].max);
   };
   const create = (quick: boolean) => send({type:'create', game, title:title.trim() || fallback, max, quick});
+  // 바로 시작하는 연습 판의 연습 상대 수(나를 뺀 사람 수). 얼음땡은 정원을 따르되 정원이 더 커도 4명까지다.
+  const practice = practicePlayers(game, max) - 1;
+  const fixedMax = games[game].max === 2;
   return (
     <aside className="club-lobby" aria-label="게임 로비" data-office-keys="">
       <header className="cl-head">
         <Gamepad2 size={22} aria-hidden="true" />
         <h2>{room ? '대기실' : '게임 로비'}</h2>
         <span className="cl-local">{nick}</span>
-        <button type="button" className="cl-close" onClick={close} aria-label="로비 닫기"><X size={18} /></button>
+        {/* 대기실에서는 아래의 방 나가기(방장은 방 닫기) 하나로 떠난다 — 같은 일을 다른 이름으로 두 번 두지 않는다. */}
+        {!room && <button type="button" className="cl-done" onClick={close}>닫기</button>}
       </header>
       {!room ? (
         <div className="cl-hub">
@@ -90,7 +97,7 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
               {mainGames.map(key => {
                 const item = games[key], selected = key === game;
                 return (
-                  <button key={key} type="button" className="cl-card" aria-pressed={selected} aria-label={item.name} title={item.name+' '+item.hint+' · '+(item.max===2?'2':minPlayers(key)+'–'+item.max)+'인'}
+                  <button key={key} type="button" className="cl-card" aria-pressed={selected} aria-label={item.name} title={item.name+' '+item.hint+' · '+(item.max===2?'2':minPlayers(key)+'–'+item.max)+'인'+(gameNotes[key]?' · '+gameNotes[key]:'')}
                     onClick={() => selectGame(key)}>
                     <GameMini game={key} />
                     <b>{item.name}</b>
@@ -103,15 +110,17 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
             <form className="cl-create" onSubmit={e=>{e.preventDefault();create(false)}}>
               <label>방 제목<input value={title} maxLength={20} onChange={e=>setTitle(e.target.value)} placeholder={fallback} /></label>
               <label>정원
-                <select value={max} disabled={games[game].max===2} onChange={e=>setMax(Number(e.target.value))}>
+                <select value={max} aria-disabled={fixedMax||undefined} onChange={e=>{if(fixedMax)return;setMax(Number(e.target.value))}}>
                   {Array.from({length:games[game].max-min+1}, (_,i)=><option key={i} value={i+min}>{i+min}명</option>)}
                 </select><ChevronDown size={14}/>
               </label>
               <div className="cl-commands">
-                <button type="button" className="cl-action cl-practice" onClick={()=>create(true)}><Play size={14} fill="currentColor" />연습 상대와 바로 시작</button>
+                <button type="button" className="cl-action cl-practice" onClick={()=>create(true)}
+                  title={game==='freeze'?'얼음땡 연습 판은 정원이 더 커도 4명까지예요.':undefined}><Play size={14} fill="currentColor" />연습 상대 {practice}명과 바로 시작</button>
                 <button type="submit" className="cl-action cl-prime"><Plus size={16} />방 만들기</button>
               </div>
             </form>
+            {limit !== 'normal' && <p className="cl-limit" role="status">{limit === 'spent' ? CLUB_LIMIT.practice : CLUB_LIMIT.slow}</p>}
           </div>
           <RoomList rooms={rooms} send={send}/>
         </div>
@@ -120,7 +129,8 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
           <div className="cl-scroll">
             <div className="cl-room-banner">
               <GameMini game={room.game} />
-              <div className="cl-text"><span>{games[room.game].name} · {games[room.game].hint}</span><strong>{room.title}</strong></div>
+              <div className="cl-text"><span>{games[room.game].name} · {games[room.game].hint}</span><strong>{room.title}</strong>
+                {gameNotes[room.game] && <small className="cl-rule">{gameNotes[room.game]}</small>}</div>
             </div>
             <div className="cl-line"><h3>참가자 <em>{room.players.length}/{room.max}</em></h3></div>
             <ol className="cl-seats">
@@ -132,7 +142,7 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
                   {p.bot&&<small>연습 상대</small>}
                   {p.id===room.host&&<span><Crown size={14} />방장</span>}
                   {host&&p.bot&&<button type="button" className="cl-close" onClick={()=>send({type:'bot',message:p.id})}
-                    aria-label={p.name+' 연습 상대 삭제'} title="연습 상대 삭제"><X size={15}/></button>}
+                    aria-label={p.name+' 연습 상대 빼기'} title="연습 상대 빼기"><X size={15}/></button>}
                 </li>
               ))}
             </ol>
@@ -144,8 +154,8 @@ export function ClubLobby({ rooms, room, nick, send, close }: Props) {
             </p>
           </div>
           <footer className="cl-footer">
-            {host&&<button type="button" className="cl-action cl-prime" disabled={missing>0} onClick={()=>send({type:'start'})}><Play size={14} fill="currentColor" />게임 시작</button>}
-            <button type="button" className="cl-action" onClick={()=>send({type:'leave'})} title={host?'방장이 나가면 방이 닫혀요.':'로비로 돌아가기'}><DoorOpen size={16}/>방 나가기</button>
+            {host&&<button type="button" className="cl-action cl-prime" aria-disabled={missing>0||undefined} onClick={()=>{if(missing>0)return;send({type:'start'})}}><Play size={14} fill="currentColor" />게임 시작</button>}
+            <button type="button" className="cl-action" onClick={close} title={host?'방장이 나가면 방이 닫혀요.':'로비로 돌아가기'}><DoorOpen size={16}/>{leaveWord(room,clientId)}</button>
           </footer>
         </>
       )}

@@ -4,7 +4,7 @@
 @media(max-width:715px){.office-view:has(>.club-lobby-open)>.office-main{margin:0}}
 .club-host{position:absolute;inset:0;z-index:18;color:#f5f4f9;isolation:isolate;font-size:13px;--cc:#a995fa}
 .club-host button{cursor:pointer}
-.club-host button:disabled{cursor:default}
+.club-host button:is(:disabled,[aria-disabled="true"]){cursor:default}
 .club-host button:focus-visible,.club-host input:focus-visible{outline:2px solid #b59cff;outline-offset:2px}
 .club-host.club-freezing,.club-host.club-browsing{pointer-events:none}
 .club-host.club-browsing .office-chat-toggle,.club-host.club-browsing .office-chat-panel{pointer-events:auto}

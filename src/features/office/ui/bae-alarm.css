@@ -48,6 +48,16 @@
 .bae-alarm-siren { filter: drop-shadow(0 0 3px #ff383c9e); }
 .bae-alarm-rays { animation: bae-alarm-radiate 1.45s steps(5) infinite; }
 .bae-alarm-arrows { animation: bae-alarm-point .85s steps(4) infinite alternate; }
+.bae-alarm-by {
+  margin: 0 0 10px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  background: #351d30e6;
+  color: #fff6d7;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
 .bae-alarm-stop {
   appearance: none;
   pointer-events: auto;

@@ -1,4 +1,10 @@
-/** 계정별 눈 레이어. 옷장과 원본 캐릭터 그림은 읽기만 한다. */
+/**
+ * 계정별 눈 레이어. 옷장과 원본 캐릭터 그림은 읽기만 한다.
+ * 바꿀 때마다 이 PC 에 바로 적는다. 쓰지 못하면(failed: 'write') 화면의 '다시 저장'이 다시 쓰고, 읽지 못하면(failed: 'read')
+ * 읽지 못한 저장본을 덮어쓰지 않는다 — '처음으로'(reset)만 그것 대신 새로 시작한다.
+ * 되돌리기는 50단계(바꾸기 전의 네 방향 통째를 참조로 기억한다). 막대를 끄는 동안처럼 이어진 바꿈은 한 단계로 모은다(group).
+ * 움직이는 그림(동작) 위의 눈은 officeEyesShift 가 머리가 옮겨 간 만큼 함께 옮긴다 — 찾지 못하면 그 그림에는 그리지 않는다.
+ */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { fillOfficeRect } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
@@ -13,7 +19,16 @@ export type EyeArea = {
 };
 export type EyePair = [EyeArea | null, EyeArea | null];
 export type OfficeEyes = { enabled: boolean; poses: Record<OfficeFacing, EyePair> };
-type State = OfficeEyes & { rev: number; error: string };
+/** 무엇이 실패했나: 읽기면 '처음으로', 쓰기면 '다시 저장'이 푼다. */
+export type OfficeEyesFailure = 'read' | 'write';
+type State = OfficeEyes & { rev: number; error: string; failed?: OfficeEyesFailure };
+/** 되돌리기로 돌아간 곳(방향과 눈). */
+export type OfficeEyesPlace = { dir: OfficeFacing; index: 0 | 1 };
+type EyeStep = { poses: OfficeEyes['poses']; at: OfficeEyesPlace };
+export const OFFICE_EYES_UNDO_LIMIT = 50;
+export const OFFICE_EYES_READ_ERROR = '저장해 둔 시선을 읽지 못했어요. 읽지 못한 것은 그대로 두었어요 — ‘처음으로’를 두 번 누르면 그것 대신 새로 시작해요.';
+export const OFFICE_EYES_SYNC_ERROR = '다른 창에서 바꾼 시선을 읽지 못했어요. ‘처음으로’를 두 번 누르면 새로 시작해요.';
+export const OFFICE_EYES_WRITE_ERROR = '시선을 이 PC에 저장하지 못했어요. ‘다시 저장’을 눌러 주세요. 저장하지 못한 채 앱을 끄거나 사무실 새 창을 닫으면 방금 바꾼 시선이 사라져요.';
 const KEY = 'bflow:office-eyes:1';
 const defaults = (): OfficeEyes => ({ enabled: false, poses: { D: [null, null], L: [null, null], R: [null, null], U: [null, null] } });
 const color = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
@@ -41,32 +56,50 @@ export function decodeOfficeEyes(raw: string | null): OfficeEyes {
   return data;
 }
 
-class EyeStore {
+/** 저장 공간: 앱에서는 이 PC 의 저장 공간(localStorage), 시험에서는 넘겨 준 것. */
+type EyeStorage = Pick<Storage, 'getItem' | 'setItem'>;
+const browserStorage = (): EyeStorage | null => (typeof window === 'undefined' ? null : window.localStorage);
+
+export class EyeStore {
   private state: State = { ...defaults(), rev: 0, error: '' };
   private unreadable = false;
   private listeners = new Set<() => void>();
   private key = KEY;
+  private past: EyeStep[] = [];
+  private future: EyeStep[] = [];
+  /** 마지막 기록의 묶음 이름(막대를 끄는 동안의 바꿈들은 같은 이름으로 와서 한 단계가 된다). */
+  private group = '';
+  private readonly storage: () => EyeStorage | null;
   selectAccount(id: string) {
     const key = KEY + ':' + id;
     if (this.key === key) return;
     this.key = key;
     this.unreadable = false;
-    try { this.update(decodeOfficeEyes(window.localStorage.getItem(key))); }
-    catch { this.unreadable = true; this.update(defaults(), '시선 설정을 읽지 못했어요.'); }
+    this.forget();
+    try { this.update(decodeOfficeEyes(this.storage()?.getItem(key) ?? null)); }
+    catch { this.unreadable = true; this.update(defaults(), OFFICE_EYES_READ_ERROR, 'read'); }
   }
-  constructor() {
-    if (typeof window === 'undefined') return;
-    try { this.state = { ...decodeOfficeEyes(window.localStorage.getItem(this.key)), rev: 0, error: '' }; }
-    catch { this.unreadable = true; this.state.error = '시선 설정을 읽지 못했어요. 초기화 전에는 덮어쓰지 않아요.'; }
+  constructor(storage?: EyeStorage | null) {
+    this.storage = storage === undefined ? browserStorage : () => storage;
+    if (!this.storage()) return;
+    try { this.state = { ...decodeOfficeEyes(this.storage()!.getItem(this.key)), rev: 0, error: '' }; }
+    catch { this.unreadable = true; this.state = { ...this.state, error: OFFICE_EYES_READ_ERROR, failed: 'read' }; }
   }
   readonly getState = () => this.state;
   readonly subscribe = (fn: () => void) => {
     if (!this.listeners.size && typeof window !== 'undefined') {
       window.addEventListener('storage', this.sync);
       try {
-        const config = decodeOfficeEyes(window.localStorage.getItem(this.key));
+        const config = decodeOfficeEyes(this.storage()?.getItem(this.key) ?? null);
+        // 다시 읽혔다: 전에 읽지 못했어도 이제는 덮어써도 된다.
+        this.unreadable = false;
+        this.forget();
         this.state = { ...config, rev: this.state.rev + 1, error: '' };
-      } catch { this.state = { ...this.state, error: '시선 설정을 읽지 못했어요. 초기화 전에는 덮어쓰지 않아요.' }; }
+      } catch {
+        // 읽지 못한 저장본은 '처음으로' 전에는 덮어쓰지 않는다.
+        this.unreadable = true;
+        this.state = { ...this.state, rev: this.state.rev + 1, error: OFFICE_EYES_READ_ERROR, failed: 'read' };
+      }
     }
     this.listeners.add(fn);
     return () => {
@@ -79,34 +112,74 @@ class EyeStore {
     try {
       const next = decodeOfficeEyes(event.newValue);
       this.unreadable = false;
+      this.forget();
       this.update(next);
-    } catch { this.unreadable = true; this.update(this.state, '다른 창의 시선 설정을 읽지 못했어요.'); }
+    } catch { this.unreadable = true; this.update(this.state, OFFICE_EYES_SYNC_ERROR, 'read'); }
   };
-  private update({ enabled, poses }: OfficeEyes, error = '') {
-    this.state = { enabled, poses, error, rev: this.state.rev + 1 };
+  private update({ enabled, poses }: OfficeEyes, error = '', failed?: OfficeEyesFailure) {
+    this.state = { enabled, poses, error, ...(failed ? { failed } : {}), rev: this.state.rev + 1 };
     for (const fn of this.listeners) fn();
   }
-  private commit({ enabled, poses }: OfficeEyes, reset = false) {
-    if (this.unreadable && !reset) return false;
+  private commit({ enabled, poses }: OfficeEyes) {
+    if (this.unreadable) return false;
     try {
-      window.localStorage.setItem(this.key, JSON.stringify({ enabled, poses }));
+      const storage = this.storage();
+      if (!storage) throw new Error('저장 공간이 없어요.');
+      storage.setItem(this.key, JSON.stringify({ enabled, poses }));
       this.unreadable = false;
       this.update({ enabled, poses });
       return true;
     } catch {
-      this.update({ enabled, poses }, '브라우저 저장 공간을 확인한 뒤 시선 저장을 다시 눌러 주세요.');
+      this.update({ enabled, poses }, OFFICE_EYES_WRITE_ERROR, 'write');
       return false;
     }
   }
+  private forget() { this.past = []; this.future = []; this.group = ''; }
+  private remember(at: OfficeEyesPlace, group: string) {
+    if (group && group === this.group) return;
+    this.past.push({ poses: this.state.poses, at });
+    if (this.past.length > OFFICE_EYES_UNDO_LIMIT) this.past.shift();
+    this.future = [];
+    this.group = group;
+  }
+  canUndo() { return !this.unreadable && this.past.length > 0; }
+  canRedo() { return !this.unreadable && this.future.length > 0; }
+  /** 마지막 바꿈을 되돌린다(켜고 끄기는 기록하지 않는다). 되돌린 곳을, 없으면 null 을 돌려준다. */
+  undo(): OfficeEyesPlace | null { return this.travel(this.past, this.future); }
+  redo(): OfficeEyesPlace | null { return this.travel(this.future, this.past); }
+  private travel(from: EyeStep[], to: EyeStep[]) {
+    const step = from.at(-1);
+    if (!step || this.unreadable) return null;
+    from.pop();
+    to.push({ poses: this.state.poses, at: step.at });
+    if (to.length > OFFICE_EYES_UNDO_LIMIT) to.shift();
+    this.group = '';
+    this.commit({ ...this.state, poses: step.poses });
+    return step.at;
+  }
   setEnabled(enabled: boolean) { return this.commit({ ...this.state, enabled }); }
-  setArea(dir: OfficeFacing, index: 0 | 1, eye: EyeArea | null) {
+  /** group: 막대를 끄는 동안처럼 이어서 오는 바꿈의 묶음 이름. 앞의 기록과 같으면 새로 기록하지 않는다. */
+  setArea(dir: OfficeFacing, index: 0 | 1, eye: EyeArea | null, group = '') {
     const pair: EyePair = [...this.state.poses[dir]];
     if (eye && pair[1 - index] && eyesOverlap(eye, pair[1 - index]!)) return false;
+    if (this.unreadable) return false;
+    this.remember({ dir, index }, group);
     pair[index] = eye;
     return this.commit({ ...this.state, poses: { ...this.state.poses, [dir]: pair } });
   }
+  /** 쓰지 못한 것을 다시 쓴다(화면의 '다시 저장'). 읽지 못한 상태에서는 아무것도 하지 않는다. */
   save() { return this.commit(this.state); }
-  reset() { return this.commit(defaults(), true); }
+  /**
+   * 처음으로: 네 방향을 모두 비우고 끈다. 되돌릴 수 없다(기록도 비운다) — 읽지 못한 저장본도 이것으로만 덮어쓴다.
+   * 두 번 눌러 고른 일이라 읽지 못한 저장본을 지키던 막음은 쓰기에 앞서 푼다: 쓰기마저 실패하면 보통의 '쓰지 못함'으로 남아
+   * '다시 저장'이 처음 상태를 다시 쓰고 시선도 다시 그릴 수 있다(예전에는 둘 다 말없이 막혔다).
+   */
+  reset() {
+    if (this.unreadable) { this.unreadable = false; this.forget(); }
+    const done = this.commit(defaults());
+    if (done) this.forget();
+    return done;
+  }
   dispose() { if (typeof window !== 'undefined') window.removeEventListener('storage', this.sync); }
 }
 export const eyeStore = new EyeStore();
@@ -132,15 +205,16 @@ function shift(area: EyeArea | null, dx: number, dy: number) {
 }
 
 type Moved = ReturnType<typeof shift>;
-function paint(source: OfficePixels, moves: Moved[]) {
+/** 눈을 그림 위에 그린다. at: 머리가 서 있는 그림에서 옮겨 간 만큼(동작의 그림 — officeEyesShift). */
+function paint(source: OfficePixels, moves: Moved[], at: EyeOffset = STILL) {
   if (!moves.some(Boolean)) return source;
   const out = { w: source.w, h: source.h, data: source.data.slice() };
   for (const move of moves) {
     if (!move) continue;
     const { area, x, y } = move;
-    if (area.fill) fillOfficeRect(out, area.fill, area.x, area.y, area.w, area.h);
+    if (area.fill) fillOfficeRect(out, area.fill, area.x + at.x, area.y + at.y, area.w, area.h);
     for (const k in area.pupil) {
-      fillOfficeRect(out, area.pupil[+k], area.x + (+k % area.w) + x, area.y + Math.floor(+k / area.w) + y, 1, 1);
+      fillOfficeRect(out, area.pupil[+k], area.x + at.x + (+k % area.w) + x, area.y + at.y + Math.floor(+k / area.w) + y, 1, 1);
     }
   }
   return out;
@@ -149,24 +223,77 @@ export function previewEyes(pixels: OfficePixels, pair: EyePair, dx: number, dy:
   return paint(pixels, pair.map((area) => shift(area, dx, dy)));
 }
 
+/** 서 있는 그림에서 머리가 옮겨 간 점의 수(오른쪽 · 아래가 양수). */
+export type EyeOffset = { x: number; y: number };
+const STILL: EyeOffset = Object.freeze({ x: 0, y: 0 });
+/** 찾아보는 거리: 기본 동작(점프 6점 · 흔들기 4점 · 인사 8점)보다 조금 넉넉하게. */
+const REACH_X = 8, REACH_Y = 10;
+const SHIFTS: readonly EyeOffset[] = (() => {
+  const list: EyeOffset[] = [];
+  for (let y = -REACH_Y; y <= REACH_Y; y++) for (let x = -REACH_X; x <= REACH_X; x++) list.push({ x, y });
+  return list.sort((a, b) => (Math.abs(a.x) + Math.abs(a.y)) - (Math.abs(b.x) + Math.abs(b.y)));
+})();
+type ShiftCache = { base: OfficePixels; pair: EyePair; baseData: Uint8ClampedArray; frameData: Uint8ClampedArray; at: EyeOffset | null };
+const shifts = new WeakMap<OfficePixels, ShiftCache>();
+/**
+ * 동작의 한 그림(frame)에서 눈을 어디에 그릴지: 두 눈의 자리(둘을 함께 두른 네모에 사방 한 점씩 더)가 서 있는 그림(base)의 그 자리를
+ * 그대로 옮겨 놓은 것이면 그 옮긴 만큼을, 아니면 null(그 그림에는 눈을 그리지 않는다 — 뒤돈 그림 · 얼굴을 다시 그린 키 · 크게 숙여
+ * 얼굴이 눌린 그림). 숨쉬기 · 점프 · 흔들기처럼 머리가 통째로 옮겨 가는 그림은 늘 찾으므로 서 있는 동안 눈이 깜빡이지 않고,
+ * 눈 둘레 밖(옷 · 머리 끝)만 고친 키에도 눈은 그대로 그린다. 가까운 옮김부터 본다.
+ * 순수 함수다(같은 그림이면 기억해 둔 답을 쓴다 — 그림을 제자리에서 고쳐도 점까지 확인한다).
+ */
+export function officeEyesShift(base: OfficePixels, frame: OfficePixels, pair: EyePair): EyeOffset | null {
+  if (frame === base) return STILL;
+  if (frame.w !== base.w || frame.h !== base.h) return null;
+  const areas = pair.filter((area): area is EyeArea => !!area);
+  if (!areas.length) return STILL;
+  const last = shifts.get(frame);
+  if (last && last.base === base && last.pair === pair && unchanged(last.frameData, frame.data) && unchanged(last.baseData, base.data)) return last.at;
+  const top = Math.max(0, Math.min(...areas.map((area) => area.y)) - 1);
+  const bottom = Math.min(base.h - 1, Math.max(...areas.map((area) => area.y + area.h - 1)) + 1);
+  const left = Math.max(0, Math.min(...areas.map((area) => area.x)) - 1);
+  const right = Math.min(base.w - 1, Math.max(...areas.map((area) => area.x + area.w - 1)) + 1);
+  const { w, h } = base, from = base.data, to = frame.data;
+  const fits = ({ x: dx, y: dy }: EyeOffset) => {
+    for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+      const i = (y * w + x) * 4, tx = x + dx, ty = y + dy;
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) {
+        // 그림 밖으로 나간 점: 서 있는 그림에서도 비어 있어야 한다.
+        if (from[i + 3]) return false;
+        continue;
+      }
+      const j = (ty * w + tx) * 4;
+      if (from[i] !== to[j] || from[i + 1] !== to[j + 1] || from[i + 2] !== to[j + 2] || from[i + 3] !== to[j + 3]) return false;
+    }
+    return true;
+  };
+  const at = SHIFTS.find(fits) ?? null;
+  shifts.set(frame, { base, pair, baseData: base.data.slice(), frameData: frame.data.slice(), at });
+  return at;
+}
+
 type Cache = { config: OfficeEyes; dir: OfficeFacing; offset: string; original: Uint8ClampedArray; rendered: OfficePixels };
 const cache = new WeakMap<OfficePixels, Cache>();
 function unchanged(a: Uint8ClampedArray, b: Uint8ClampedArray) {
+  if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
-/** 무대용. 화면 오른쪽/아래가 양수이고, 시선은 각 축 -1~1에서만 움직인다. */
-export function eyesPixels(pixels: OfficePixels, dir: OfficeFacing, dx: number, dy: number, config: OfficeEyes = eyeStore.getState()): OfficePixels {
+/**
+ * 무대용. 화면 오른쪽/아래가 양수이고, 시선은 각 축 -1~1에서만 움직인다.
+ * at: 머리가 서 있는 그림에서 옮겨 간 만큼(동작의 그림이면 officeEyesShift 의 답). 주지 않으면 서 있는 그림 그대로의 자리다.
+ */
+export function eyesPixels(pixels: OfficePixels, dir: OfficeFacing, dx: number, dy: number, config: OfficeEyes = eyeStore.getState(), at: EyeOffset = STILL): OfficePixels {
   const { enabled, poses } = config;
   if (!enabled || pixels.w !== W || pixels.h !== H || !poses[dir]?.some(Boolean)) return pixels;
   const moves = poses[dir].map((area) => shift(area, dx, dy));
   if (!moves.some(Boolean)) return pixels;
-  const offset = moves.map((move) => move ? move.x + ',' + move.y : '').join('/');
+  const offset = moves.map((move) => move ? move.x + ',' + move.y : '').join('/') + '@' + at.x + ',' + at.y;
   const last = cache.get(pixels);
   // 기존 편집기가 같은 배열을 계속 수정할 수 있어 객체가 같아도 원본 픽셀까지 확인한다.
   if (last && last.config === config && last.dir === dir && last.offset === offset && unchanged(last.original, pixels.data)) return last.rendered;
   if (officePoseEmpty(pixels)) return pixels;
-  const rendered = paint(pixels, moves);
+  const rendered = paint(pixels, moves, at);
   cache.set(pixels, { config, dir, offset, rendered, original: pixels.data.slice() });
   return rendered;
 }

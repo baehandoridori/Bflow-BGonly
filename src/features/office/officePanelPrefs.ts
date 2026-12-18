@@ -2,22 +2,22 @@
  * 옆 패널의 크기('크게 보기'와 그때의 폭)를 이 PC 의 설정에서 읽고 적는다(4차 4-3). 방의 것이 아니라 보는 사람의 것이라 배치 파일이
  * 아니라 개인 설정(preferences.json 의 officePanelSize)에 둔다 — 시점(officeViewPrefs.ts) · 자리 이름(officeSeatPrefs.ts)과 같은 길이다.
  *
- * officePanelSize 는 **없어도 되는 칸이다**: 패널 이름마다 한 칸이고(지금은 꾸미기 `deco` 하나), 한 번도 크기를 바꾸지 않은 사람의
- * 설정에는 적지 않는다. 처음 크기로 돌아가면 그 칸을 다시 지운다 — 바꾼 적이 없는 설정과 한 글자도 다르지 않다.
+ * officePanelSize 는 **없어도 되는 칸이다**: 패널 이름마다 한 칸이고(꾸미기 `deco`, v1.169.0 부터 내 캐릭터 `char`), 한 번도 크기를
+ * 바꾸지 않은 사람의 설정에는 적지 않는다. 처음 크기로 돌아가면 그 칸을 다시 지운다 — 바꾼 적이 없는 설정과 한 글자도 다르지 않다.
  * 값이 없거나 모양이 틀리면 보통 크기로 읽는다(domain/officePanelSize.ts 의 parseOfficePanelSize).
  * 이 칸을 모르는 옛 버전은 읽지 않을 뿐이다(패널이 보통 크기로 보인다).
  *
  * 설정 파일은 통째로 쓰므로, 적을 때는 지금 적힌 것을 읽어 이 칸만 바꿔 쓴다 — 다른 설정을 지우지 않는다.
  */
-import { OFFICE_DECO_PANEL, parseOfficePanelSize } from './domain/officePanelSize.ts';
+import { OFFICE_CHAR_PANEL, OFFICE_DECO_PANEL, parseOfficePanelSize } from './domain/officePanelSize.ts';
 import type { OfficePanelSize, OfficePanelSpec } from './domain/officePanelSize.ts';
 import { writeOfficePrefs } from './officePrefsWrite.ts';
 import type { OfficePrefsBridge } from './officeViewPrefs.ts';
 
 /** 크기를 기억하는 패널의 이름(설정의 칸 이름). 다른 옆 패널에 붙일 때 여기에 더한다. */
-export type OfficePanelName = 'deco';
+export type OfficePanelName = 'deco' | 'char';
 
-const SPECS: Readonly<Record<OfficePanelName, OfficePanelSpec>> = { deco: OFFICE_DECO_PANEL };
+const SPECS: Readonly<Record<OfficePanelName, OfficePanelSpec>> = { deco: OFFICE_DECO_PANEL, char: OFFICE_CHAR_PANEL };
 
 const record = (value: unknown): Record<string, unknown> | null => (
   typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null

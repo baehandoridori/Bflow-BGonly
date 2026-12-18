@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Trophy, X, Wind, Timer, Cigarette, MoveUpRight, MoveDownLeft, Orbit, Armchair, Siren, Footprints, Dumbbell,
+  Trophy, Wind, Timer, Cigarette, MoveUpRight, MoveDownLeft, Orbit, Armchair, Siren, Footprints, Dumbbell,
   Pencil, StickyNote, Gamepad2, Users, Crown, Heart, Bot, Check, LockKeyhole, Sparkles, ChevronRight, Medal,
 } from 'lucide-react';
 import { GameMini } from '../club/GameMini';
 import { games, type ClubGame } from '../club/clubRules';
 import { readOfficeRecords, type OfficeRecords, type Tally } from '../domain/officeRecords';
 import { achievements, activities, activityKeys, comparison, matches, pct, quantity, scorecard, total } from '../domain/officeRecordStats';
+import { DecoHead } from './OfficeDecoKit';
 import { example, exampleTeam } from './officeRecordExample';
 import './office-records.css';
 
@@ -18,6 +19,8 @@ const tabs = ['활동 통계','게임 전적','도전과제','칭호 시안'];
 const looks = ['금빛 문장','픽셀 리본','민트 별빛'];
 export type TitleTrial = {title:string;look:number};
 type Person = {name:string; avatar?:string};
+/** '예시 보기'의 숫자는 가상 팀원의 것이다 — 내 이름 · 내 캐릭터를 옆에 두면 내 기록으로 읽힌다. */
+const EXAMPLE_PERSON: Person = {name:'예시 팀원'};
 type Entry = ReturnType<typeof achievements>[number];
 type Props = Person & {userId:string; trial:TitleTrial|null; onTrial:(t:TitleTrial|null)=>void; onClose:()=>void};
 
@@ -50,7 +53,7 @@ function ActivityPage({data,person,items,demo,go}:{data:OfficeRecords; person:Pe
       </div>
     </section>
     <section className="or-activity-list">
-      <div className="or-stats-row or-table-head"><span>활동</span><span>내 기록</span>
+      <div className="or-stats-row or-table-head"><span>활동</span><span>{demo?'예시 기록':'내 기록'}</span>
         {demo && <><span>순위</span><span>상위</span><span>팀 내 비중</span></>}</div>
       {activityKeys.filter(key=>demo || key!=='playSec').map(key=>{
         const n=data.counts[key]??0, Icon=icons[key];
@@ -60,7 +63,7 @@ function ActivityPage({data,person,items,demo,go}:{data:OfficeRecords; person:Pe
           {c && <><span>{c.tied?'공동 ':''}{c.rank}위</span><span>{c.top}</span><span>{c.share}</span></>}
         </div>;
       })}
-      <p className="or-fine">{demo?'예시 팀 20명 기준 · 동점은 공동 순위예요. 비중은 팀 전체 기록 중 내가 차지한 비율이에요.':'내 기록은 이 PC에 쌓여요. 다른 팀원과의 비교는 위에서 예시를 선택하면 볼 수 있어요.'}</p>
+      <p className="or-fine">{demo?'예시 팀 20명 기준 · 동점은 공동 순위예요. 비중은 팀 전체 기록 중 이 예시 팀원이 차지한 비율이에요.':"내 기록은 이 PC에 쌓여요. 아직 팀원과 비교하지는 않아요. 위의 '예시 보기'는 가상의 팀으로 꾸민 비교 화면이에요."}</p>
     </section>
   </div>;
 }
@@ -96,7 +99,7 @@ function GamesPage({data,demo}:{data:OfficeRecords;demo:boolean}) {
       </select>
     </div>
     {people.length===0 && <div className="or-empty"><Users size={28}/><b>{peer?'이 종목에서 함께한 기록이 없어요.':'동료와 끝까지 플레이하면 여기에 전적이 쌓여요.'}</b>
-      <span>연습 게임과 관전, 중도 종료한 판은 제외해요.</span></div>}
+      <span>연습 게임과 관전, 중간에 끝난 판은 제외해요.</span></div>}
     {!peer && people.map(([id,t])=><button type="button" className="or-match-row" key={id} onClick={()=>setPeer(id)}>
       <strong>{t.name}</strong><span>{total(t)}판</span><History t={t}/><b>{pct(t.win,total(t))}</b><ChevronRight size={15}/>
     </button>)}
@@ -166,7 +169,7 @@ export function OfficeRecordPanel({userId,name,avatar,trial,onTrial,onClose}:Pro
   const data=useMemo(()=>demo?example:readOfficeRecords(userId),[demo,userId]);
   const items=achievements(scorecard(data));
   const active=items.find(x=>x.title===selected)??items[0];
-  const person={name:name||'나',avatar};
+  const person=demo?EXAMPLE_PERSON:{name:name||'나',avatar};
   useLayoutEffect(()=>{
     const dlg=ref.current!;
     dlg.showModal();
@@ -178,13 +181,14 @@ export function OfficeRecordPanel({userId,name,avatar,trial,onTrial,onClose}:Pro
   return <dialog ref={ref} className="or-panel" aria-labelledby="or-heading" data-office-keys="" data-demo={demo}
     onKeyDown={e=>e.stopPropagation()} onKeyUp={e=>e.stopPropagation()}
     onCancel={e=>{e.preventDefault();onClose();}}>
+    {/* 머리 줄은 옆 패널과 같은 부품이다: 왼쪽에 이름, 오른쪽에 닫기(Esc 도 같다 — onCancel). */}
     <header>
-      <h2 id="or-heading"><Trophy size={20}/>사무실 기록</h2>
-      <div className="or-mode">
-        <button type="button" aria-pressed={!demo} onClick={()=>setDemo(false)}>내 기록</button>
-        <button type="button" aria-pressed={demo} onClick={()=>setDemo(true)}>예시 보기</button>
-      </div>
-      <button className="or-close" type="button" aria-label="기록 닫기" onClick={onClose}><X size={19}/></button>
+      <DecoHead id="or-heading" title={<><Trophy size={20}/>사무실 기록</>} onClose={onClose}>
+        <div className="or-mode">
+          <button type="button" aria-pressed={!demo} onClick={()=>setDemo(false)}>내 기록</button>
+          <button type="button" aria-pressed={demo} onClick={()=>setDemo(true)}>예시 보기</button>
+        </div>
+      </DecoHead>
     </header>
     <nav className="or-tabs" aria-label="통계 및 도전과제">{tabs.map((tab,i)=>
       <button type="button" key={tab} aria-pressed={page===i} onClick={()=>setPage(i)}>{tab}</button>)}

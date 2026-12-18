@@ -3,7 +3,7 @@
 .office-blocks-shapes { grid-template-columns:auto 1.35fr repeat(3,1fr); align-items:center; padding-top:9px; border-top:1px solid rgb(var(--color-bg-border)); }
 .office-blocks-shapes span { margin-right:4px; }
 .office-blocks button.office-deco-btn { display:flex; justify-content:center; align-items:center; padding:5px 0; min-height:29px; gap:4px; }
-.office-blocks button:disabled { opacity:.45; cursor:default; }
+.office-blocks button:disabled, .office-blocks button[aria-disabled="true"] { opacity:.45; cursor:default; }
 .office-blocks-stage { position:relative; overflow:hidden; background:#181b26; border-radius:8px; border:1px solid rgb(var(--color-bg-border)); aspect-ratio:1.1; max-height:min(42vh,420px); width:100%; }
 .office-blocks-host { position:absolute; inset:0; }
 .office-blocks-host canvas { width:100%; height:100%; display:block; cursor:crosshair; touch-action:none; outline-offset:-2px; }

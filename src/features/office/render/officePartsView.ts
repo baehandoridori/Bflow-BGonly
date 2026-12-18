@@ -89,6 +89,8 @@ export function createPartsView(host: HTMLElement, initial: OfficeParts) {
   let select = (_index: number) => {}, commit = (_next: OfficeParts) => {};
   let report = (_value: PartPreview | null) => {};
   let numeric: FurniturePart | null = null;
+  // 미리 보는 부품의 번호. 판에서 다른 부품을 누르면 고른 번호(selected)가 먼저 바뀐다 — 미리 보기를 거둘 때는 이 번호의 것을 되돌린다.
+  let numericAt = -1;
   let extrusion: Mesh | null = null;
   function showExtrusion(part?: FurniturePart) {
     if (extrusion) {
@@ -263,8 +265,8 @@ export function createPartsView(host: HTMLElement, initial: OfficeParts) {
   function transform(i: number, part: FurniturePart) {
     const mesh = meshes[i], contact = contacts[i];
     const src: FurniturePart = mesh.userData.source;
-    if (axes.some(k => src[sizeKey[k]] !== part[sizeKey[k]] || src[angleField[k]] !== part[angleField[k]])) {
-      // 표면 그림과 음영도 실제 배치와 같게, 크기나 각도가 바뀐 한 부품만 다시 만든다.
+    if (src.color !== part.color || axes.some(k => src[sizeKey[k]] !== part[sizeKey[k]] || src[angleField[k]] !== part[angleField[k]])) {
+      // 표면 그림과 음영도 실제 배치와 같게, 크기나 각도나 색이 바뀐 한 부품만 다시 만든다(색은 꼭짓점에 구워져 있다 — 색 고르는 창을 끄는 동안의 미리 보기).
       const parts = model.parts.slice();
       parts[i] = part;
       mesh.geometry.dispose();
@@ -319,7 +321,7 @@ export function createPartsView(host: HTMLElement, initial: OfficeParts) {
     const key = grip.axis, name = key?.toUpperCase() + '축';
     const part = model.parts[index];
     switch (grip.kind) {
-      case 'orbit': return '시점 회전 · Shift + 우클릭으로 화면 이동 · 휠 클릭으로 초기화';
+      case 'orbit': return '시점 회전 · Shift + 우클릭으로 화면 이동 · 휠 클릭으로 시점을 처음으로';
       case 'uniform': return '비율 유지 · 좌우로 끌어 전체 크기 조절';
       case 'rotate': return name + ' 회전 · 고리를 따라 드래그';
       case 'move': return name + ' 이동 · 화살표 방향으로 드래그';
@@ -534,7 +536,10 @@ export function createPartsView(host: HTMLElement, initial: OfficeParts) {
       else draw();
     },
     preview(part: FurniturePart | null) {
+      // 미리 보던 부품이 지금 고른 것이 아니면(색 고르는 창을 연 채 판에서 다른 부품을 눌렀다) 그것부터 제 모습으로 되돌린다.
+      if (numeric && numericAt !== selected && model.parts[numericAt]) transform(numericAt, model.parts[numericAt]);
       numeric = part;
+      numericAt = part ? selected : -1;
       if (model.parts[selected]) transform(selected, part ?? model.parts[selected]);
       draw();
     },
@@ -542,8 +547,9 @@ export function createPartsView(host: HTMLElement, initial: OfficeParts) {
       if (model !== next || mode !== tool || selected !== index) {
         cancel();
         hover(null);
-        if (numeric && model.parts[selected]) transform(selected, model.parts[selected]);
+        if (numeric && model.parts[numericAt]) transform(numericAt, model.parts[numericAt]);
         numeric = null;
+        numericAt = -1;
       }
       select = onSelect;
       commit = onCommit;

@@ -352,7 +352,10 @@ export class OfficePeople {
 
   inGame(id: string) { return this.boardPlayers.has(id) || this.playing.has(id) || this.freezePlayers.has(id); }
 
-  /** 다른 화면에서 일하는 동료와 실제로 의자에 앉은 동료 모두. 보드게임 자리와 장난을 끈 동료는 제외한다. */
+  /**
+   * 의자를 끌 수 있는 동료: 사무실을 보며 실제로 의자에 앉은 동료와, 사무실 밖(다른 화면)에서 일하는 동료. 보드게임 자리는 뺀다.
+   * 사무실을 보는 동료는 그 사람의 '장난 받기' 설정(같이 있기의 표시)을 따르고, 앱만 켜 둔 동료는 그 설정을 알 길이 없어 끌 수 있다.
+   */
   chairRiders(): Map<string, string> {
     const riders = new Map<string, string>();
     const here = this.here();
@@ -584,7 +587,8 @@ export class OfficePeople {
           const button = document.createElement('button');
           button.type='button';
           button.className='office-board-invite';
-          button.disabled=invite.mine || full;
+          // 내 방 · 정원이 찬 방은 누를 수 없지만 disabled 로 끄지 않는다(꺼진 단추는 포커스를 떨어뜨린다 — 키가 무대로 샌다). 누르면 아래에서 아무 일도 없다.
+          button.setAttribute('aria-disabled',String(invite.mine || full));
           button.setAttribute('aria-label',invite.game+' · '+invite.title+' · '+invite.count+'/'+invite.max+'명 · '+(full?'정원 마감':invite.mine?'모집 중':'참가'));
           button.title=invite.title;
           const room = document.createElement('strong'), meta = document.createElement('span'), action=document.createElement('b');

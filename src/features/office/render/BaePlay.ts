@@ -39,8 +39,19 @@ type GymRequest={spot:Spot;t:number;settle:number;release?:()=>void};
 type GymUse={spot:Spot;t:number;seen:number;since:number;tier:number};
 type Trail={at:Point;start:number}[];
 // 실제 접속자가 함께 있을 때만 짧게 양보를 기다린다. 누락된 내려오기 신호는 갱신 만료로 회복한다.
-const GYM_SETTLE=.32, GYM_REPEAT=3, GYM_TIMEOUT=10;
-export type BaeHUD={activity:string;progress:number;elapsed:number;run:BaeMeter;power:BaeMeter;down:boolean;away:boolean;alarm:boolean;hint:string;outgoing:boolean;};
+// 기구 위의 소식(k:'e' 의 gym)은 GYM_REPEAT 초마다 한 번이고, 속도 단계(b)가 바뀌면 그때 바로 한 번 더 나간다. 받는 쪽(v1.166.0~)은 GYM_TIMEOUT 초
+// 동안 소식이 없으면 그 사람을 기구에서 내리므로 간격은 7초를 넘기지 않는다(전에는 3초 — 켜 둔 채 자리를 비우면 하루 몫을 크게 썼다).
+// 창이 포커스를 잃은 채 GYM_IDLE 초가 지나면 저절로 내려온다(다른 프로그램으로 일하러 간 사람이 몇 시간씩 소식을 보내지 않게).
+const GYM_SETTLE=.32, GYM_REPEAT=6.5, GYM_TIMEOUT=10, GYM_IDLE=120;
+/** 내가 사이렌을 다시 울릴 수 있기까지(초). 보내는 쪽에서만 센다 — 받는 쪽이 거르면 옛 앱과 화면이 갈린다. */
+const SIREN_GAP=30;
+/**
+ * 남의 장외 비행을 남겨 두는 가장 긴 시간(초). 그 사람의 'back' · 다음 움직임 소식 · 떠남이 먼저 오면 그때 끝난다 — 이것은 그 소식을 모두 놓쳤을
+ * 때 영영 누워 있지 않게 하는 상한이다.
+ */
+const FLIGHT_KEEP=60;
+/** 효과 표시(ui/BaeStatus.tsx)에 알리는 것. alarmBy 는 경보를 울린 동료의 이름(내가 울렸으면 ''). */
+export type BaeHUD={activity:string;progress:number;elapsed:number;run:BaeMeter;power:BaeMeter;down:boolean;away:boolean;alarm:boolean;hint:string;outgoing:boolean;alarmBy:string;};
 const meter=(time:number,duration:number):BaeMeter=>({seconds:Math.ceil(time*10)/10,tier:gymTier(time),duration:time>0?Math.ceil(duration*10)/10:0});
 const names:Record<string,string>={treadmill:'러닝머신',benchpress:'벤치프레스',siren:'공습경보!!',meetingtable:'회의실'};
 const seconds=()=>performance.now()/1000;
@@ -48,13 +59,15 @@ const smooth=(p:number)=>{const s=Math.max(0,Math.min(1,p));return s*s*(3-2*s)};
 const direction:OfficeFacing[]=['U','L','D','R'];
 const range=(p:Point,s:Spot)=>Math.hypot(Math.max(0,Math.abs(p.x-s.x)-s.hw),Math.max(0,Math.abs(p.z-s.z)-s.hd));
 export const gymTier=(time:number)=>Math.max(0,Math.min(4,Math.ceil(time/6)));
-export const baeStart:BaeHUD={activity:'',progress:0,elapsed:0,run:meter(0,0),power:meter(0,0),down:false,away:false,alarm:false,hint:'',outgoing:false};
+export const baeStart:BaeHUD={activity:'',progress:0,elapsed:0,run:meter(0,0),power:meter(0,0),down:false,away:false,alarm:false,hint:'',outgoing:false,alarmBy:''};
 
 export class BaePlay {
   private host:HTMLElement;
   private fx:HTMLCanvasElement;
   private me:string;
   private lastTime=0;
+  /** 창이 가려졌다(pauseExercise). 다시 그리는 첫 장은 공백을 재기만 하고 운동 시간에는 더하지 않는다. */
+  private paused=false;
   private run=0;
   private power=0;
   private gym:Spot|null=null;
@@ -98,13 +111,24 @@ export class BaePlay {
   private request:GymRequest|null=null;
   private lastRequest=0;
   private nextReport=0;
+  /** 마지막으로 알린 속도 단계(b). 바뀌면 다음 장에 바로 한 번 알린다. */
+  private toldTier=-1;
+  /** 기구 위에서 창이 포커스를 잃은 때(초). 포커스가 있거나 기구 위가 아니면 0. */
+  private idleSince=0;
+  /** 내가 사이렌을 다시 울릴 수 있는 때(초). */
+  private nextRing=0;
+  /** 지금 울리는 경보를 울린 동료의 이름(내가 울렸으면 ''). */
+  private alarmBy='';
   private send:(deed:Action)=>void;
   private wake:()=>void;
   private message:(s:string)=>void;
   private visible:(x:number,z:number)=>boolean;
-  constructor(host:HTMLElement,me:string,wake:()=>void,message:(s:string)=>void,send:(deed:Action)=>void, visible:(x:number,z:number)=>boolean){
+  private nameOf:(id:string)=>string|null|undefined;
+  /** name 은 동료의 이름(경보를 울린 사람을 알릴 때). 없으면 '동료'라고 적는다. */
+  constructor(host:HTMLElement,me:string,wake:()=>void,message:(s:string)=>void,send:(deed:Action)=>void, visible:(x:number,z:number)=>boolean, name?:(id:string)=>string|null|undefined){
     this.visible=visible;
     this.send=send;
+    this.nameOf=name??(()=>null);
     this.host=host;this.me=me;this.wake=wake;this.message=message;
     this.fx=document.createElement('canvas');this.fx.className='bae-fx';this.fx.setAttribute('aria-hidden','true');
     host.append(this.fx);
@@ -143,10 +167,14 @@ export class BaePlay {
     this.recorded=this.elapsed;
     recordActivity(this.me,this.gym.kind==='treadmill'?'runSec':'liftSec',seconds);
   }
+  /**
+   * 창이 가려져 그리기가 멈춘다: 쌓인 운동 시간만 적어 둔다. 지난 장의 시각(lastTime)은 그대로 둔다 — 다시 그리는 첫 장이 가려져 있던 시간을
+   * 알아야 한다: GYM_TIMEOUT 넘게 가려져 있었으면 그 장에서 운동을 끝낸다(남의 화면은 그동안 소식이 없어 이미 나를 기구에서 내렸다 — v1.167.0
+   * 과 같다). 가려진 시간은 운동 시간에 더하지 않는다(paused — 첫 장의 dt 는 0).
+   */
   pauseExercise(){
     this.flushExercise();
-    // 가려진 동안 흐른 시간을 다시 열린 첫 프레임의 운동 시간으로 더하지 않는다.
-    this.lastTime=0;
+    this.paused=true;
   }
   stop(){
     this.flushExercise();
@@ -164,9 +192,19 @@ export class BaePlay {
   avoidsChair(id:string){return this.airborne(id)||(id===this.me?this.held:this.remoteGym.has(id))}
   inFlight(id:string){return this.flights.has(id)}
   get flying(){return this.inFlight(this.me)}
+  /** 내가 장외로 던져진 자리(날아가기 시작한 곳). 날아가고 있지 않으면 null. 돌아올 자리를 고를 때 쓴다(OfficeStage 의 backFromFlight). */
+  get flightFrom():Point|null{
+    const own=this.flights.get(this.me);
+    return own?{x:own.from.x,z:own.from.z}:null;
+  }
   private get myFlightAge(){
     const own=this.flights.get(this.me);
     return own?this.now-own.start:-1;
+  }
+  /** 다시 그려야 하는 비행이 있는지: 내 것은 돌아올 때까지, 남의 것은 떨어져 누울 때(RETURN)까지 움직인다. 그 뒤의 남은 누운 채 그대로다. */
+  private get flightsMoving(){
+    for(const [id,f] of this.flights)if(id===this.me||this.now-f.start<RETURN)return true;
+    return false;
   }
   get away(){return this.myFlightAge>=RECOVER}
   get landing(){const age=this.myFlightAge;return age>=IMPACT&&age<RECOVER}
@@ -203,7 +241,7 @@ export class BaePlay {
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flights.size>0||this.jumping.size>0;
+      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flightsMoving||this.jumping.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -217,13 +255,41 @@ export class BaePlay {
     if(walk(dest.x,dest.z)){this.pending=spot;this.message(names[spot.kind]+'까지 걸어가는 중')}
     else this.message('가구 앞에 빈자리가 필요해요.');
   }
-  nearest(p:Point){
-    return this.spots.filter(s=>s.kind!=='meetingtable'&&range(p,s)<=1.08&&this.visible(s.x,s.z)).sort((a,b)=>range(p,a)-range(p,b))[0];
+  /** 닿는 기구들(가까운 차례). 회의 탁자와 다른 공간에서 겹쳐 보이는 것은 뺀다. */
+  private inReach(p:Point){
+    return this.spots.filter(s=>s.kind!=='meetingtable'&&range(p,s)<=1.08&&this.visible(s.x,s.z)).sort((a,b)=>range(p,a)-range(p,b));
   }
+  nearest(p:Point){
+    return this.inReach(p)[0];
+  }
+  /**
+   * F 의 차례(domain/officeInteract.ts 의 officeFAction)에 넣을 것: 닿는 비어 있는 운동 기구(gym) · 사이렌(siren), 그리고 남이 쓰고 있는
+   * 기구(busy — F 를 잡지 않고 할 일이 없을 때의 안내에만 쓴다). 저마다 가장 가까운 것 하나의 가구 id 와 종류다. 기구 위에 있거나 쓰러져
+   * 있거나 날아가는 동안에는 모두 없다(그때의 F 는 기구의 일이거나 아무 일도 없다).
+   */
+  reach(p:Point){
+    const near=this.held?[]:this.inReach(p);
+    const pick=(test:(s:Spot)=>boolean)=>{const s=near.find(test);return s?{id:s.id,kind:s.kind}:null};
+    return {
+      gym:pick(s=>s.kind!=='siren'&&!this.taken(s)),
+      siren:pick(s=>s.kind==='siren'),
+      busy:pick(s=>s.kind!=='siren'&&this.taken(s)),
+    };
+  }
+  /** F 로 그 기구(가구 id)를 쓴다: 운동 기구면 올라서기를 청하고, 사이렌이면 울린다. 닿지 않거나 무엇을 하는 중이면 false. */
+  use(w:OfficeWalker,id:string){
+    const s=this.held?undefined:this.inReach(w).find(spot=>spot.id===id);
+    if(!s)return false;
+    this.enter(w,s);
+    return true;
+  }
+  /** 올라선 운동 기구가 정해졌는지(아직 확인받는 중이면 false — occupied 는 둘 다 참이다). */
+  get exercising(){return this.gym!==null}
   hit(point:Pick<OfficeAim,'x'|'z'|'ray'>,edit:boolean){
     const {ray}=point;
     return this.spots.find(s=>{
-      if((edit&&s.kind!=='siren')||s.kind==='meetingtable'||!this.visible(s.x,s.z))return false;
+      // 꾸미는 동안에는 어느 기구도(사이렌도) 누르기를 받지 않는다 — 다른 가구처럼 고르기만 한다.
+      if(edit||s.kind==='meetingtable'||!this.visible(s.x,s.z))return false;
       if(!ray||Math.abs(ray.dy)<.001)return range(point,s)<.04;
       const top=s.kind==='siren'?1.57:s.kind==='benchpress'?1.05:.82;
       for(let y=top;y>=0;y-=.08){
@@ -233,14 +299,10 @@ export class BaePlay {
       return false;
     });
   }
-  prompt(w:Point){
-    if(this.gym)return 'F 운동 끝내기 · 이동 키로 내려오기';
-    if(this.request)return '운동 기구 확인 중 · F 취소';
-    if(this.held)return '';
-    const s=this.nearest(w);
-    if(s&&this.taken(s)) return names[s.kind]+' 사용 중';
-    return s?'F '+names[s.kind]+(s.kind==='siren'?' 울리기':' 시작'):'';
-  }
+  /**
+   * 기구 위면 내려오고(확인받는 중이면 그만두고), 아니면 가장 가까운 기구를 쓴다. 무대의 F 는 기구 위에서만 이것을 부르고, 기구에 오르기 ·
+   * 사이렌 울리기는 use 로 한다 — F 의 차례는 domain/officeInteract.ts 의 officeFAction 하나가 정한다.
+   */
   interact(w:OfficeWalker){
     if(this.occupied){this.stop();this.wake();return true}
     const s=this.nearest(w);
@@ -274,7 +336,7 @@ export class BaePlay {
     req.settle=now+(together?GYM_SETTLE:0);
     if(!together)this.gym=req.spot;
     this.lastTime=now;
-    this.nextReport=req.settle+GYM_REPEAT+.5;
+    this.nextReport=req.settle+GYM_REPEAT;
     this.greet();this.wake();
   }
   private busy(s:Spot){this.message(names[s.kind]+' 사용 중 · 동료가 내려온 뒤에 이용하세요.');this.wake()}
@@ -282,9 +344,13 @@ export class BaePlay {
     for(const use of this.remoteGym.values())if(use.spot===s)return true;
     return false;
   }
+  /** 지금 알릴 속도 단계(러닝머신이면 그 단계, 아니면 0). 기구 위의 소식(greet)이 싣는 b 와 같은 값이다. */
+  private get reportTier(){return this.request?.spot.kind==='treadmill'?this.boost:0}
   greet(){
     const r=this.request;
-    if(r&&r.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t,...(r.spot.kind==='treadmill'&&this.boost?{b:this.boost}:{})});
+    if(!r||r.settle===Infinity)return;
+    this.toldTier=this.reportTier;
+    this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t,...(r.spot.kind==='treadmill'&&this.boost?{b:this.boost}:{})});
   }
   private removeUse(id:string,t:number){
     this.remoteGym.delete(id);
@@ -317,19 +383,36 @@ export class BaePlay {
   hear(id:string,deed:Action){
     if(id===this.me)return;
     if(deed.a==='jump')this.jump(id);
-    if(deed.a==='alarm')this.ring(false);
+    // 남이 울린 경보는 거르지 않고 울린다(간격은 보내는 쪽만 센다). 누가 울렸는지는 보낸 사람(id)으로 안다 — 소식에 새 칸을 싣지 않는다.
+    if(deed.a==='alarm')this.ring(false,this.nameOf(id)||'동료');
     if(deed.a==='back'&&this.flights.delete(id))this.wake();
     if(deed.a==='gym'){
       this.hearGym(id,deed.p,deed.t??0,deed.b??0);
       this.wake();
     }
   }
-  ring(send=true){
-    this.alarmEnd=seconds()+3;this.wake();
+  /**
+   * 날아간 남(id)이 다시 움직였다는 소식이 왔다(같은 소식이 한 번 더 온 것은 아니다 — OfficeStage 의 applyLive): 그 사람의 'back' 을 놓쳤어도
+   * 돌아온 것이다. 떨어지는 동안(IMPACT 전)에 닿은 것은 던져지기 전의 늦은 소식일 수 있어 넘긴다 — 날아가는 사람은 돌아올 때까지 움직임을 보내지 않는다.
+   */
+  moved(id:string){
+    const f=this.flights.get(id);
+    if(id===this.me||!f||seconds()-f.start<IMPACT)return;
+    this.flights.delete(id);this.wake();
+  }
+  /**
+   * 경보를 울린다. send 면 내가 사이렌을 울린 것이다: 앞서 울린 뒤 SIREN_GAP 초가 지나지 않았으면 울리지 않고 남은 시간만 알린다(그때는 기록 ·
+   * 소식도 없다). by 는 남이 울린 경보의 그 사람 이름(덮개에 적는다).
+   */
+  ring(send=true,by=''){
+    const now=seconds();
     if(send){
+      if(now<this.nextRing){this.message(`사이렌은 ${Math.ceil(this.nextRing-now)}초 뒤에 다시 울릴 수 있어요.`);this.wake();return}
+      this.nextRing=now+SIREN_GAP;
       recordActivity(this.me,'alarm');
       this.send({v:1,k:'e',a:'alarm'});
     }
+    this.alarmEnd=now+3;this.alarmBy=send?'':by;this.wake();
   }
   quiet(){this.alarmEnd=0;this.wake()}
   puff(person: OfficePerson) {
@@ -379,16 +462,26 @@ export class BaePlay {
     if(!this.flights.delete(this.me))return;
     this.send({v:1,k:'e',a:'back'});this.wake();
   }
-  frame(w:OfficeWalker,people:OfficePlayPerson[],reduced:boolean,editing:boolean){
+  /**
+   * 한 장. unfocused 는 창이 보이지만 포커스를 잃은 때다(OfficeStage 가 알린다 — 없으면 포커스가 있는 것으로 친다): 기구 위에서 그대로
+   * GYM_IDLE 초가 지나면 내려온다.
+   */
+  frame(w:OfficeWalker,people:OfficePlayPerson[],reduced:boolean,editing:boolean,unfocused=false){
     this.now=seconds();this.reduced=reduced;
     const before=this.active;
     const gap=this.lastTime?this.now-this.lastTime:0;
-    const dt=Math.min(.25,gap);
-    this.lastTime=this.now;
+    const dt=this.paused?0:Math.min(.25,gap);
+    this.lastTime=this.now;this.paused=false;
     this.who.clear();for(const p of people)this.who.set(p.u,p);
     const site=this.request?.spot;
+    if(!site||!unfocused)this.idleSince=0;
+    else if(!this.idleSince)this.idleSince=this.now;
     // 절전 등으로 오래 멈췄다면 이미 다른 사람이 쓸 수 있으므로 지난 요청을 되살리지 않는다.
     if(editing || (site && (gap>GYM_TIMEOUT||!this.visible(site.x,site.z)||this.who.get(this.me)?.seated||range(w,site)>1.8)))this.stop();
+    else if(site&&this.idleSince&&this.now-this.idleSince>=GYM_IDLE){
+      this.stop();this.idleSince=0;
+      this.message('창을 오래 비워 두어 운동 기구에서 내려왔어요.');
+    }
     for(const [id,{spot,seen,since}] of this.remoteGym){
       const p=this.who.get(id);
       if(!p||this.now-seen>GYM_TIMEOUT)this.remoteGym.delete(id);
@@ -401,7 +494,6 @@ export class BaePlay {
       if(this.visible(s.x,s.z)&&range(w,s)<1.12)this.enter(w,s);
     }
     const request=this.request;
-    let charged=false;
     if(request&&!this.gym&&this.now>=request.settle){
       this.gym=request.spot;this.greet();
     }else if(this.gym){
@@ -409,22 +501,26 @@ export class BaePlay {
       if(this.elapsed-this.recorded>=30)this.flushExercise();
       this.charge+=dt;
       if(this.charge>=3){
-        this.charge-=3;charged=true;
+        this.charge-=3;
         if(this.gym.kind==='treadmill'){this.run+=6;this.runDuration=this.run}
         else{this.power+=6;this.powerDuration=this.power}
       }
     }
-    if(this.gym&&(charged||this.now>=this.nextReport)){
-      this.nextReport=this.now+GYM_REPEAT+.5;
+    // 기구 위의 소식: GYM_REPEAT 초마다, 그리고 속도 단계가 바뀐 장에 바로 한 번(충전이 찼다고 보내지는 않는다 — 단계가 그대로면 같은 소식이다).
+    if(this.gym&&(this.reportTier!==this.toldTier||this.now>=this.nextReport)){
+      this.nextReport=this.now+GYM_REPEAT;
       if(people.some(p=>p.u!==this.me&&!p.dummy))this.greet();
+      else this.toldTier=this.reportTier;
     }
     // 운동하는 동안 두 효과를 모두 보존한다. 기구까지 걷는 시간은 평소대로 흐른다.
     if(!this.gym){
       this.run=Math.max(0,this.run-dt);
       this.power=Math.max(0,this.power-dt);
     }
+    // 남의 비행은 그 사람의 'back'(hear) · 다음 움직임(moved) · 떠남 가운데 먼저 오는 것까지 남긴다 — 그때까지 그 사람은 거리에 누워 있다(그 사람의
+    // 화면과 같다. 전에는 떨어진 뒤 바로 지워 남의 화면에서만 테라스에 다시 서 있었다). 그 소식을 모두 놓쳐도 FLIGHT_KEEP 초가 지나면 끝난다.
     for(const [id,f] of this.flights){
-      if(id!==this.me&&(!this.who.has(id)||this.now-f.start>RETURN))this.flights.delete(id);
+      if(id!==this.me&&(!this.who.has(id)||this.now-f.start>FLIGHT_KEEP))this.flights.delete(id);
     }
     for(const [id,start] of this.jumping)if(this.now-start>=JUMP||editing||!this.who.has(id)||this.who.get(id)?.seated)this.jumping.delete(id);
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
@@ -443,7 +539,8 @@ export class BaePlay {
     const focus=this.focusedFlight;
     const snap:BaeHUD={activity:this.gym?names[this.gym.kind]:'',progress:Math.floor(this.charge*10)/10,elapsed:Math.floor(this.elapsed),
       run:meter(this.run,this.runDuration),power:meter(this.power,this.powerDuration),
-      down:this.down||this.landing,alarm:this.alarm,away:this.away, hint:this.pending?names[this.pending.kind]:'',outgoing:!!focus&&!this.flying&&this.now-focus.start<RECOVER};
+      down:this.down||this.landing,alarm:this.alarm,away:this.away, hint:this.pending?names[this.pending.kind]:'',outgoing:!!focus&&!this.flying&&this.now-focus.start<RECOVER,
+      alarmBy:this.alarm?this.alarmBy:''};
     const key=JSON.stringify(snap);
     if(this.lastHUD!==key){this.lastHUD=key;this.host.dispatchEvent(new CustomEvent('bae:hud',{detail:snap,bubbles:true}))}
     this.fading=false;

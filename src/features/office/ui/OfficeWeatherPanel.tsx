@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
 import { ChevronDown, Cloud, CloudRain, Dices, Moon, Pin, Snowflake, Sun, Sunrise, Sunset } from 'lucide-react';
-import { districtLight } from '../render/terraceSky.js';
-import { changeWeather, readWeather, shareTerraceWeather, subscribeWeather } from '../render/terraceWeather';
+import { changeWeather, readWeather, shareTerraceWeather, subscribeWeather, terraceLight } from '../render/terraceWeather';
 import './office-weather.css';
 
 const SKIES = {
@@ -16,16 +15,39 @@ function timeLabel(minutes: number) {
   return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
-export function OfficeWeatherPanel({canEdit, onSettle}:{canEdit:boolean; onSettle:()=>void}) {
+/**
+ * 날씨 창 맨 아래의 한 줄. 고정한 시간과 날씨는 한솔(사무실 주인)이 사무실에 있는 동안만 모두에게 간다 — 한솔이 나가면 다른 사람의 화면은
+ * 서울 현재 시각 · 자동 날씨로 돌아간다(render/terraceWeather.ts 의 shareTerraceWeather). live 가 거짓이면 시각을 고정한 것이다.
+ */
+export function officeWeatherNote(mode: string, live: boolean, canEdit: boolean): string {
+  const auto = mode === 'auto';
+  if (canEdit) {
+    if (auto && live) return '날씨는 서울 시각 기준 30분마다 바뀌어요.';
+    return auto
+      ? '날씨는 서울 시각 기준 30분마다 바뀌어요. 고정한 시각은 한솔이 접속해 있는 동안 모두에게 적용돼요.'
+      : '설정한 시간과 날씨는 한솔이 접속해 있는 동안 모두에게 적용돼요.';
+  }
+  if (auto) return live ? '날씨는 서울 시각 기준 30분마다 바뀌어요.' : '한솔이 시각을 고정했어요. 날씨는 서울 시각 기준 30분마다 바뀌어요.';
+  return live ? '한솔이 날씨를 고정했어요.' : '한솔이 시각과 날씨를 고정했어요.';
+}
+
+/**
+ * 왼쪽 위의 테라스 시간 · 날씨. hidden 이면 단추와 창을 그리지 않는다(꾸미는 동안 — 테라스 바깥이 그려지지 않아 바꿔도 보이지 않는다). 그래도
+ * 패널은 남아 한솔의 날씨를 계속 듣는다(내리면 손님의 화면이 자동 날씨로 돌아간다). ask 가 늘면(꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨
+ * 조절' — OfficeView) 보이게 된 다음 창을 연다.
+ */
+export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0}:{canEdit:boolean; onSettle:()=>void; hidden?:boolean; ask?:number}) {
   const { minutes, live, mode, weather } = useSyncExternalStore(subscribeWeather, readWeather);
   const [open, setOpen] = useState(false);
+  // 감추면 열려 있던 창도 닫는다(꾸미기를 시작할 때).
+  if (hidden && open) setOpen(false);
   const [typing, setTyping] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => shareTerraceWeather(canEdit, window.electronAPI), [canEdit]);
   const toggle = useRef<HTMLButtonElement>(null);
   const now = timeLabel(minutes);
-  const month = new Date(Date.now() + 9 * 3_600_000).getUTCMonth();
-  const { rise, set, n } = districtLight(minutes, weather, month);
+  // 하늘 · 창가 햇빛과 같은 한 함수(서울의 달도 거기서 센다).
+  const { rise, set, n } = terraceLight(minutes, weather);
   const Sky = weather === 'sun' && n > .5 ? Moon : SKIES[weather].Icon;
   // 일출·노을이 가장 선명한 시각은 렌더러와 같은 월별 기준으로 잡는다.
   const presets = [
@@ -40,11 +62,13 @@ export function OfficeWeatherPanel({canEdit, onSettle}:{canEdit:boolean; onSettl
     }
   }
 
+  // 열어 달라는 요청은 보일 때 받는다: 꾸미기가 끝나 단추가 다시 보이는 그림에서 연다.
+  const asked = useRef(ask);
   useEffect(() => {
-    const show = () => setOpen(true);
-    window.addEventListener('office:open-weather', show);
-    return () => window.removeEventListener('office:open-weather', show);
-  }, []);
+    if (hidden || ask === asked.current) return;
+    asked.current = ask;
+    setOpen(true);
+  }, [ask, hidden]);
 
   useEffect(() => {
     if (!open || !canEdit) setTyping(null);
@@ -54,6 +78,8 @@ export function OfficeWeatherPanel({canEdit, onSettle}:{canEdit:boolean; onSettl
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // 이 Esc 는 날씨 창을 닫는 데 썼다고 알린다 — 무대가 같은 Esc 로 든 물건을 내려놓거나 손을 놓지 않게(무대는 막힌 Esc 를 건너뛴다).
+      event.preventDefault();
       if (root.current?.contains(document.activeElement)) toggle.current?.focus({ preventScroll: true });
       setOpen(false);
     };
@@ -65,6 +91,7 @@ export function OfficeWeatherPanel({canEdit, onSettle}:{canEdit:boolean; onSettl
     };
   }, [open, canEdit]);
 
+  if (hidden) return null;
   return (
     <div ref={root} className="office-weather">
       <button type="button" ref={toggle} className="office-weather-toggle" aria-expanded={open}
@@ -122,7 +149,7 @@ export function OfficeWeatherPanel({canEdit, onSettle}:{canEdit:boolean; onSettl
             </button>;
           })}
         </div>}
-        <p className="office-weather-keys">{mode==='auto'?'날씨는 서울 시각 기준 30분마다 바뀌어요.':canEdit?'설정한 시간과 날씨는 모두에게 적용돼요.':'관리자가 날씨를 고정했어요.'}</p>
+        <p className="office-weather-keys">{officeWeatherNote(mode, live, canEdit)}</p>
       </section>}
     </div>
   );

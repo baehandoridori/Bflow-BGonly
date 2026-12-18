@@ -1,10 +1,22 @@
 /**
  * F 와 숫자키의 규칙 — 판단만 한다(무엇을 열고 닫는지는 render/OfficeStage.ts 와 OfficeView.tsx 가 한다).
  *
- * F 의 순서(설계 5.3): 열려 있는 것 닫기 → 손 놓기·던지기(든 물건은 제자리 곁이면 제자리에 두기) → 앉아 있으면 내 자리 화면 또는
- * 일어나기 → 사람 또는 벽의 것(보드 보기, 창문·테라스 문 여닫기) → 바닥의 물건 집기 → 자리에 앉기 → 걸어서 넘는 문 → 남의 책상 보기.
+ * F 의 순서(설계 5.3). 무엇을 할지와 화면 아래의 한 줄은 모두 여기의 officeFAction · officeFPrompt 하나가 정한다 — 무대가 따로 F 를 먼저
+ * 가로채지 않는다(v1.165.0~v1.168.0 의 의자 끌기 · 보드게임 테이블 · 운동 기구 · 사이렌이 그랬다). 새 놀이는 있던 일을 가리지 않게 그 사이에 끼운다:
+ *  1. 열려 있는 것 닫기 · 들림(내려오기 · 손 놓기) · 든 것(던지기 · 든 물건은 제자리 곁이면 제자리에 두기)
+ *  2. 하던 일: 의자를 끄는 중이면 밀기(towing), 운동 기구 위면 그 기구의 일(exercising — 운동 끝내기, 올라서기를 확인받는 중이면 그만두기)
+ *  3. 앉아 있으면 내 자리 화면 또는 일어나기
+ *  4. 보드 보기 · 다른 공간으로 가는 문 · 창문과 테라스 문 여닫기
+ *  5. 내 의자에 남이 앉아 있으면 서서 내 자리 화면
+ *  6. 사람 → 7. 바닥의 물건 집기 → 8. 내 자리에 앉기 → 9. 보드게임 테이블에 앉기 → 10. 비어 있는 운동 기구 타기 → 11. 소파 · 스툴에 앉기
+ *  12. 걸어서 넘는 문 → 13. 남의 책상 보기 · 동료의 의자 끌기 → 14. 맨 끝, 빨간 사이렌 울리기
+ * - 남이 쓰고 있는 운동 기구는 F 를 잡지 않는다: 그 위의 사람이 닿으면 인사가 되고, 달리 할 일이 없으면 'OO 사용 중'만 알린다.
+ * - 일하는 동료의 곁에서는 의자다(13): F 가 닿는 사람(person)이 바로 F 가 닿는 의자(chair)에 앉아 있는 그 동료면 그 사람은 사람으로 치지 않는다 —
+ *   앉은 사람에게 할 일은 인사뿐이고, 사람을 먼저 잡으면 그 의자를 끌 자리가 없다(v1.168.0 도 의자였다). 인사는 그 사람을 눌러서 한다.
+ *   의자를 끌 수 없는 때(놀이가 꺼졌다 · 그 의자를 잡을 수 없다)에는 앉은 동료도 사람이다(6 — 인사). 앱만 켜 둔 동료의 의자도 곁에서 끈다.
+ * - 남의 책상과 동료의 의자가 둘 다 닿으면 보고 있는 쪽이다(spotFace): 그 책상 쪽을 보고 있으면 책상 보기, 아니면 의자 끌기.
  * - 사람과 바닥의 물건이 둘 다 닿으면 가까운 쪽이다(thingFirst): 사람을 늘 먼저 잡으면 동료 곁에서는 발밑의 물건을 F 로 집을 수 없다.
- * - 남의 책상(spot)은 맨 끝이다: 책상 곁은 늘 있는 자리라, 앞에 두면 다른 일을 가린다.
+ * - 남의 책상(spot) · 동료의 의자 · 사이렌은 끝 쪽이다: 책상 곁과 의자 곁은 늘 있는 자리라, 앞에 두면 다른 일을 가린다.
  * - 사람과 벽의 것이 둘 다 가까우면 '보고 있는 쪽'이 먼저다: 그 벽을 보고 있으면 벽의 것, 아니면 사람. 화이트보드 앞은 사람이
  *   모이는 곳이라, 사람을 무조건 먼저 잡으면 보드를 F 로 열 수 없다. 같이 있기가 꺼져 있으면 person 은 늘 null 이다.
  * - 내가 들렸거나 손에 이끌려 가거나 굴러가는 중이면(held) 다른 일은 하지 않는다. 들린 쪽 · 손을 잡힌 쪽의 F 는 내려오기 · 손 놓기다(Esc 도 같다 —
@@ -77,6 +89,20 @@ export interface OfficeFState {
   door?: string | null;
   /** 이동키를 누른 채 걸어서 다른 공간으로 막 넘어온 참인지(officeWalkedThroughLeft). 그동안 door 는 할 일이 아니다. */
   walkedThrough?: boolean;
+  /** 동료의 의자를 끌고 있는지(그때의 F 는 밀기 — domain/officeChairGame.ts). */
+  towing?: boolean;
+  /** 운동 기구 위에 있거나 올라서기를 확인받는 중인지(그때의 F 는 운동 끝내기 · 그만두기 — render/BaePlay.ts). */
+  exercising?: boolean;
+  /** F 가 닿는, 앉을 자리가 남은 보드게임 테이블(가구 id). 없으면 null. */
+  club?: string | null;
+  /** F 가 닿는 비어 있는 운동 기구(가구 id). 남이 쓰고 있는 기구는 넣지 않는다 — 그 위의 사람에게 인사가 된다. */
+  gym?: string | null;
+  /** F 가 닿는 빨간 사이렌(가구 id). 없으면 null. */
+  siren?: string | null;
+  /** F 가 닿는, 동료가 앉아 있는 의자의 그 동료(계정 id). 없으면 null. person 과 같은 사람이면 그 사람은 사람이 아니라 이 의자다(인사는 눌러서). */
+  chair?: string | null;
+  /** 남의 책상(spot)을 마주 보는 쪽. 동료의 의자(chair)와 둘 다 닿을 때 이쪽을 보고 있으면 책상 보기다. */
+  spotFace?: OfficeFacing | null;
 }
 
 export type OfficeFAction =
@@ -102,7 +128,19 @@ export type OfficeFAction =
   /** 바닥의 물건을 집는다. */
   | { type: 'thing'; id: string }
   /** 남의 책상 하나의 창을 연다(id 는 그 주인). */
-  | { type: 'spot'; id: string };
+  | { type: 'spot'; id: string }
+  /** 끌고 있는 의자를 민다. */
+  | { type: 'push' }
+  /** 운동을 끝내고 기구에서 내려온다(올라서기를 확인받는 중이면 그만둔다). */
+  | { type: 'gymOff' }
+  /** 보드게임 테이블(id)에 앉는다. */
+  | { type: 'club'; id: string }
+  /** 비어 있는 운동 기구(id)에 올라선다. */
+  | { type: 'gym'; id: string }
+  /** 동료(id)가 앉아 있는 의자를 끈다. */
+  | { type: 'chair'; id: string }
+  /** 빨간 사이렌(id)을 울린다. */
+  | { type: 'siren'; id: string };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -117,20 +155,42 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.holding === 'thing') return state.homeBeside ? { type: 'home' } : { type: 'toss' };
+  // 하던 일이 먼저다(든 것과 같은 자리): 끌고 있는 의자는 밀고, 올라선 운동 기구에서는 내려온다.
+  if (state.towing) return { type: 'push' };
+  if (state.exercising) return { type: 'gymOff' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
-  if (state.board && (!state.person || state.facing === 'U')) return { type: 'board', id: state.board };
-  if (state.way && !state.person) return { type: 'way', id: state.way };
-  if (state.vent && (!state.person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
+  // 닿는 사람이 바로 그 닿는 의자에 앉아 있는 동료면 사람이 아니라 의자다(13 — v1.168.0 처럼 그 의자가 인사를 이긴다). 앉은 사람에게 할 일은
+  // 인사 하나뿐이라(domain/officePlay.ts 의 acts) 사람으로 먼저 잡으면 그 의자를 끌 자리가 없다 — 바닥을 눌러 설 수 있는 자리(칸의 한가운데)에서
+  // 그 의자에 닿으면(1.35칸) 손도 늘 닿는다(1.25칸).
+  // 그 사람에게 하는 인사는 그 사람을 눌러서 한다(OfficeStage 의 onPlayPress).
+  const person = state.person && state.person === state.chair ? null : state.person;
+  if (state.board && (!person || state.facing === 'U')) return { type: 'board', id: state.board };
+  if (state.way && !person) return { type: 'way', id: state.way };
+  if (state.vent && (!person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
   // 내 의자에 남이 앉아 있으면(내 책상에서 그리는 중) 내 자리 곁의 F 는 그 사람에게 인사가 아니라 내 자리 화면이다 — 서서 연다.
   if (state.nearMySeat && state.mySeatTaken) return { type: 'desk', standing: true };
-  if (state.person && !(state.thing && state.thingFirst)) return { type: 'person', id: state.person };
+  if (person && !(state.thing && state.thingFirst)) return { type: 'person', id: person };
   if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
+  if (state.club) return { type: 'club', id: state.club };
+  if (state.gym) return { type: 'gym', id: state.gym };
   if (state.nearSeat) return { type: 'rest' };
   // 걸어서 넘는 문 곁에서 F 가 헛돌지 않게(예전에는 '…로 가는 문'이라고만 알리고 F 는 아무 일도 하지 않았다).
   if (state.door && !state.walkedThrough) return { type: 'walk', id: state.door };
-  // 맨 끝: 책상 곁은 늘 있는 자리라 다른 일을 가리지 않게.
-  return state.spot ? { type: 'spot', id: state.spot } : null;
+  // 끝 쪽: 책상 곁 · 의자 곁은 늘 있는 자리라 다른 일을 가리지 않게. 둘 다 닿으면 그 책상 쪽을 보고 있을 때만 책상이다.
+  if (state.spot && (!state.chair || state.facing === state.spotFace)) return { type: 'spot', id: state.spot };
+  if (state.chair) return { type: 'chair', id: state.chair };
+  return state.siren ? { type: 'siren', id: state.siren } : null;
+}
+
+/**
+ * 그 F 가 창을 여는지: 보드 · 내 자리 화면(서서 여는 것도) · 남의 책상 하나의 창 · 보드게임 테이블(게임 화면 — 사진 모드도 끝난다).
+ * 사진 모드인 동안 무대는 이런 F 만 받지 않는다(OfficeStage 의 onKeyDown — 찍는 사이에 창이 열려 사진 패널을 가리지 않게). 앉기 · 일어나기 ·
+ * 내려오기 · 손 놓기 · 던지기 · 의자 밀기 · 운동 끝내기처럼 창을 열지 않는 F 는 사진 모드에서도 된다. 사람에게 하는 일의 메뉴는 무대 위의
+ * 작은 고르기라 창으로 치지 않는다(열려 있으면 그 키는 메뉴의 것이다).
+ */
+export function officeFOpensWindow(action: OfficeFAction | null): boolean {
+  return action?.type === 'board' || action?.type === 'desk' || action?.type === 'spot' || action?.type === 'club';
 }
 
 /**
@@ -157,12 +217,18 @@ export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '
  * 화면 아래의 한 줄 안내. names 는 보드·사람·여닫는 곳의 이름과, 그것이 지금 열려 있는지. acts 는 그 사람에게 지금 할 수 있는 것.
  * thing 은 물건을 부르는 말('배한솔 님의 머그컵' · '내 머그컵'), desk 는 책상 주인의 이름, left 는 내 책상에 낙서나 쪽지가 걸려 있는지(그러면 책상을
  * 눌렀을 때 꾸미기가 아니라 온 것이 열린다), carried 는 내가 들려 있는지(그때의 release 는 내려오기다).
+ * 의자(chair)는 person 이 그 동료의 이름이고 again 은 밀어 둔 의자를 다시 잡는 것인지, push 의 power 는 밀 힘의 단계(0 이면 적지 않는다),
+ * gymOff 의 checking 은 아직 올라서기를 확인받는 중인지, gym · siren 의 machine 은 그 가구의 이름이다. busy 는 F 가 할 일이 없을 때만
+ * 쓰는 안내다: 닿는 운동 기구를 남이 쓰고 있으면 그 이름('러닝머신 사용 중').
  */
 export function officeFPrompt(
   action: OfficeFAction | null,
-  names: { board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string; carried?: boolean } = {},
+  names: {
+    board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string; carried?: boolean;
+    again?: boolean; power?: number; checking?: boolean; machine?: string; busy?: string;
+  } = {},
 ): string {
-  if (!action) return '';
+  if (!action) return names.busy ? `${names.busy} 사용 중` : '';
   switch (action.type) {
     case 'close': return 'F 닫기';
     // 손을 잡은 쪽도 잡힌 쪽도 F 와 Esc 가 놓는다. 들린 쪽은 내려온다(이동키로는 빠져나오지 않는다).
@@ -185,6 +251,13 @@ export function officeFPrompt(
     case 'home': return 'F 제자리에 두기 · 바닥을 누르면 던지기 · Esc 내려놓기';
     case 'thing': return `F ${names.thing ?? '물건'} 집기`;
     case 'spot': return `F ${names.desk ?? '동료'} 님 책상 보기`;
+    // 끄는 동안 Esc 는 의자를 바로 제자리에 놓는다.
+    case 'push': return `F 의자 밀기${names.power ? ` · 힘 ${names.power}단계` : ''} · Esc 제자리로`;
+    case 'gymOff': return names.checking ? '운동 기구 확인 중 · F 취소' : 'F 운동 끝내기 · 이동 키로 내려오기';
+    case 'club': return 'F 보드게임 테이블에 앉기';
+    case 'gym': return `F ${names.machine ?? '운동 기구'} 시작`;
+    case 'chair': return `F ${names.person ?? '동료'} 님 의자 ${names.again ? '다시 잡기' : '끌기'}`;
+    case 'siren': return `F ${names.machine ?? '빨간 사이렌'} 울리기`;
   }
 }
 

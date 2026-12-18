@@ -44,8 +44,9 @@ function Chips({state:s,seat,play,names}:Props) {
         const n=i+1,owner=row.indexOf(n),held=owner>=0,me=owner===seat&&held;
         const locked=(held&&chipLocked(s,n))||chipLocked(s,mine);
         const title=locked?'잠긴 칩':me?'칩 반납':held?names[owner]+'의 칩 가져오기':'칩 가져오기';
-        return <button key={n} type="button" disabled={!picking||locked} data-color={s.round} className="gg-chip"
-          aria-label={n+'번 '+title} aria-pressed={me} onClick={()=>play(n)}>
+        const idle=!picking||locked;
+        return <button key={n} type="button" aria-disabled={idle||undefined} data-color={s.round} className="gg-chip"
+          aria-label={n+'번 '+title} aria-pressed={me} onClick={()=>{if(idle)return;play(n)}}>
           <span className="gg-token" key={owner}>{n}{chipLocked(s,n)&&<LockKeyhole aria-hidden size={13}/>}</span>
           <span className="gg-chip-name">{held?me?'나':names[owner]:n===1?'약함':n===s.players?'강함':'·'}</span>
         </button>;
@@ -152,7 +153,7 @@ function OpenCards({state:s,seat,names,play}:Props) {
           <option value={-1}>함께 상의한 답</option>
           {choices.map((v,i)=>v&&<option key={i} value={i}>{v}</option>)}
         </select></label>
-        <button className="gg-action" disabled={guess<0} onClick={()=>{play((valueGuess?cmd.guessValue:cmd.guessKind)+guess);setGuess(-1)}}>답 확정</button></>:
+        <button className="gg-action" aria-disabled={guess<0||undefined} onClick={()=>{if(guess<0)return;play((valueGuess?cmd.guessValue:cmd.guessKind)+guess);setGuess(-1)}}>답 확정</button></>:
         seat>=0?<><span>앞사람과 같거나 더 강해야 해요.</span><button className="gg-action" onClick={()=>play(cmd.flip)}>{s.revealed+1}번 패 공개 <ChevronRight size={14}/></button></>:
         <span>빨간 칩 순서대로 패를 공개해요.</span>}
     </div>
@@ -185,9 +186,9 @@ export function GangBoard(props:Props) {
       {showing?<OpenCards {...props}/>:<><div className="gg-field">
         <Chips {...props}/><Crew {...props}/>
       </div><Hand {...props} key={s.vaults+s.alarms}/></>}
-      {rules&&<div className="gg-overlay" onClick={()=>setRules(false)}>
+      {rules&&<div className="gg-overlay" data-club-layer="" onClick={()=>setRules(false)}>
         <section role="dialog" aria-label="거지갱스터 규칙" onClick={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
-          <header><b>{canSet?'난이도 선택':variant[s.mode]+' 규칙'}</b><button aria-label="닫기" onClick={()=>setRules(false)}><X size={18}/></button></header>
+          <header><b>{canSet?'난이도 선택':variant[s.mode]+' 규칙'}</b><button data-club-dismiss="" aria-label="닫기" onClick={()=>setRules(false)}><X size={18}/></button></header>
           {canSet?variant.map((label,i)=><button type="button" className="gg-pick" aria-pressed={i===s.mode} key={label} onClick={()=>{
             if (i!==s.mode) play(cmd.mode+i);
             setRules(false);

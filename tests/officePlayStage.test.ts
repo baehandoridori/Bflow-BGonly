@@ -267,3 +267,42 @@ test('"no jokes" while I am carried sets me down at once, and is kept for each a
   file = null;
   assert.equal(await saveOfficeNoPlay(bridge, 'u1', true, true), false, 'a file that was there and did not read this once is left alone');
 });
+
+test('with the lab on (v1.165.0~), F is still one order: beside a seated coworker F pulls their chair — from where a press on the floor stands me — a press on them greets, and my own seat comes before it', async (t) => {
+  const { ends, pass, press } = await team({ u1: [6.2, 7.3, 'L'], u2: [3, 7.6, 'U'] }, { terracePreview: true }), [a, b] = ends;
+  t.after(() => { for (const end of ends) end.run.stage.dispose(); });
+  const pulls = () => a.told.flatMap((deed) => (deed.k === 'j' ? [deed.a] : [])), greets = () => a.told.filter((deed) => deed.k === 'a' && deed.a === 'hi' && deed.to === 'u2').length;
+  // 장삐쭈 sits down at their own seat (p-14 — the middle of that chair is 3, 6.5)
+  b.run.deco.replace({ layout: DEFAULT_OFFICE_LAYOUT, mySeat: 'p-14' }); pass(2);
+  press(b, 'KeyF'); pass(6);
+  assert.equal(b.run.dev.stats().seated, true);
+  // a press on the floor stands me in the middle of a cell — beside that seat they are all within hand reach (1.12 cells): F is the chair (as in
+  // v1.168.0), never a greeting that hides it
+  for (const [x, z] of [[2.5, 7.5], [3.5, 7.5]] as const) {
+    a.run.dev.place(x, z, 'U'); pass(2);
+    assert.equal(a.prompts.at(-1), 'F 장삐쭈 님 의자 끌기', `${x}, ${z}`);
+  }
+  a.run.dev.place(6.2, 7.3, 'L'); pass(2);
+  const floor = a.run.dev.toClient(3.5, 7.5)!;
+  a.run.press({ ...floor, button: 0, buttons: 1 }); a.run.release({ ...floor, button: 0 }); pass(150);
+  assert.ok(near(me(a), { x: 3.5, z: 7.5 }, 0.05), `walked to ${me(a).x} ${me(a).z}`);
+  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님 의자 끌기');
+  press(a, 'KeyF'); pass(3);
+  assert.deepEqual([pulls(), greets()], [['tow'], 0]);
+  assert.equal(a.prompts.at(-1), 'F 의자 밀기 · Esc 제자리로');
+  press(a, 'Escape'); pass(10);
+  assert.deepEqual(pulls(), ['tow', 'drop']);
+  // the greeting is a press on them (a seated coworker has nothing else — no menu)
+  const seat = other(a, 'u2'), them = a.run.dev.toClient(seat.x, seat.z, 0.3)!;
+  a.run.press({ ...them, button: 0, buttons: 1 }); a.run.release({ ...them, button: 0 }); pass(3);
+  assert.deepEqual([greets(), pulls(), a.menu], [1, ['tow', 'drop'], null], 'greeted at once, nothing pulled');
+  // beside my own seat (p-15 — its middle is 5, 6.5) as well as theirs (1.2 cells — the coworker and their chair both within reach): I sit down,
+  // the coworker's chair waits
+  a.run.deco.replace({ layout: DEFAULT_OFFICE_LAYOUT, mySeat: 'p-15' }); pass(2);
+  a.run.dev.place(4.2, 6.5, 'L'); pass(2);
+  assert.equal(a.prompts.at(-1), 'F 내 자리에 앉기');
+  press(a, 'KeyF'); pass(3);
+  assert.equal(a.run.dev.stats().seated, true);
+  assert.deepEqual([pulls(), greets()], [['tow', 'drop'], 1]);
+  assert.equal(b.run.dev.stats().seated, true, '장삐쭈 stays where they sat');
+});

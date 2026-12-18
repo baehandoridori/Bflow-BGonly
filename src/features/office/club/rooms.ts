@@ -7,8 +7,9 @@ import {freezeFrame} from './freezeWire.ts';
 import type {ClubInvite} from './clubInvite.ts';
 import {matchRecord,type MatchRecord} from './matchRecords.ts';
 
-export type { ClubGame, ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
-export { games, minPlayers, seatColors } from './clubRules.ts';
+export type { ClubGame, ClubRoom, FreezeWinner, Member, Profile, RoomCommand } from './clubRules.ts';
+export { CLUB_CHAT_NOTE, gameNotes, games, leaveWord, minPlayers, practicePlayers, seatColors } from './clubRules.ts';
+export { CLUB_GONE, CLUB_LIMIT } from './clubNetwork.ts';
 
 // 브라우저 시험만 같은 출처의 탭끼리 연결한다. 배포판은 기존 사무실 로그인·명단·이벤트만 사용한다.
 const previewId=crypto.randomUUID() as string;
@@ -67,6 +68,10 @@ export function configureClub(me:Profile,users:readonly Profile[]) {
   }
 }
 export function refreshClubPeople(users:readonly Profile[]) {network?.setUsers(users)}
+/** 하루 몫의 상태(미리보기는 늘 평소). */
+export function clubLimit():'normal'|'slow'|'spent' {return network?.limit()??'normal'}
+/** 참가하던 방이 남의 사정으로 사라진 까닭. 한 번 읽으면 비운다. */
+export function takeClubNotice() {return network?.takeNotice()??''}
 export function readRooms():ClubRoom[] {
   if(network)return network.read();
   const now=Date.now();
@@ -206,6 +211,9 @@ export function watchClubPlayers(myId:string, notify:(ice:string[], labels:Reado
     if(e.t==='status'&&!e.on){present=[];reports.clear();refresh()}
     if(e.t==='here'){seen=true;present=e.people.map(m=>m.u);refresh()}
     if(e.t!=='club')return;
+    // 게임방 화면을 닫아도 사무실에 있는 동안은 끝난 방의 광고를 듣는다: 방장이 오래 비웠다 돌아와 옛 판을 다시 알리면, 그 방에
+    // 들어 있던 이 PC 가 나가기를 보낸다(clubNetwork 의 overhear — 게임방이 열려 있으면 그쪽이 직접 듣는다). 다른 계정의 통로는 쓰지 않는다.
+    if(network&&present.includes(e.u)&&(!myId||network.me.id===myId))network.overhear(e.u,e.frame);
     const {q}=e.frame, prior=reports.get(e.u);
     if(q[0]===2){
       retired.set(e.u,q[1]);

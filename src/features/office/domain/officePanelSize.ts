@@ -43,6 +43,12 @@ export const OFFICE_PANEL_CAP = 720;
 export const OFFICE_DECO_PANEL: OfficePanelSpec = { base: 300, wideMin: 400, wideDefault: 480 };
 /** 꾸미기 패널이 도트 편집기로 바뀌어 있는 동안(그림을 그리는 중): 보통 폭이 380 이다(office.css 의 .office-deco--wide). 기억하는 값은 꾸미기 패널의 것 하나다. */
 export const OFFICE_DECO_DRAW_PANEL: OfficePanelSpec = { base: 380, wideMin: 400, wideDefault: 480 };
+/**
+ * 내 캐릭터 패널(그림 · 옷장 / 동작 / 시선 — 세 탭이 한 폭). 보통 500 은 ui/office-animator.css 의 .office-char-panel 과 같다:
+ * 시선 탭의 얼굴 칸이 14점으로 보이고(더 좁으면 11 · 9점 — ui/office-eyes.css) 동작 탭의 단추를 작게 줄이지 않는 폭이다.
+ * 크게는 520 부터(처음에는 560). 기억하는 칸은 개인 설정의 officePanelSize.char 다(officePanelPrefs.ts).
+ */
+export const OFFICE_CHAR_PANEL: OfficePanelSpec = { base: 500, wideMin: 520, wideDefault: 560 };
 /** 한 번도 바꾼 적이 없을 때의 크기. */
 export const OFFICE_PANEL_SIZE_DEFAULT: OfficePanelSize = { wide: false, width: OFFICE_DECO_PANEL.wideDefault };
 

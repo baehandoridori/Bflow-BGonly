@@ -8,7 +8,7 @@
 .office-wardrobe-toggle span { margin-left:auto; color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-wardrobe-toggle[aria-expanded="true"] svg:last-child { transform:rotate(180deg); }
 .office-wardrobe-toggle svg:first-child { color:rgb(var(--color-accent-sub)); }
-.office-wardrobe button:hover, .office-char-trace button:not(:disabled):hover, .office-char-copy button:not([aria-disabled="true"]):hover {
+.office-wardrobe button:not([aria-disabled="true"]):hover, .office-char-trace button:not(:disabled):not([aria-disabled="true"]):hover, .office-char-copy button:not([aria-disabled="true"]):hover {
   box-shadow:inset 0 0 0 1px rgb(var(--color-accent));
 }
 .office-wardrobe button:focus-visible, .office-char-copy button:focus-visible, .office-char-trace button:focus-visible { outline-offset:-2px; }
@@ -26,14 +26,14 @@
 .office-wardrobe-actions { min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
 .office-wardrobe-actions b { width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .office-wardrobe-actions .office-deco-btn { padding:4px 7px; font-size:11px; }
-.office-wardrobe-actions .office-wardrobe-remove { border-color:rgb(var(--color-length-down)); }
+.office-wardrobe .office-wardrobe-remove { border-color:rgb(var(--color-length-down)); }
 .office-char-copy { display:grid; grid-template-columns:auto 1fr 44%; align-items:center; gap:3px; }
 .office-char-copy > span, .office-char-trace span { font-size:11px; color:rgb(var(--color-text-secondary)); text-align:center; }
 .office-char-copy > span { height:30px; display:flex; justify-content:center; flex-direction:column; line-height:14px; }
 .office-char-copy > span b { color:rgb(var(--color-text-primary)); }
 .office-char-copy .office-deco-btn { padding:5px; font-size:11px; }
 .office-char-copy .office-deco-step, .office-char-trace .office-deco-step { padding:5px 0; font-size:11px; }
-.office-char-copy [aria-disabled="true"], .office-char-trace :disabled { opacity:0.5; cursor:default; }
+.office-char-copy [aria-disabled="true"], .office-char-trace :disabled, .office-char-trace [aria-disabled="true"] { opacity:0.5; cursor:default; }
 .office-char-trace {
   display:grid; gap:6px; background:rgb(var(--color-bg-primary)); border:1px solid rgb(var(--color-bg-border)); border-radius:8px; padding:7px;
 }
@@ -41,3 +41,14 @@
 .office-char-trace .office-deco-steps { width:147px; }
 .office-char-trace .office-px-range { margin:0; }
 .office-char-trace span:last-child { font-variant-numeric:tabular-nums; }
+.office-wardrobe-actions .office-deco-note { width:100%; margin:3px 0 0; font-size:11px; }
+/* 저절로 넣어 둔 옷(입기 · 기본 캐릭터로 · 밑그림 전의 모습): 내 옷 아래에 접어 둔다. */
+.office-wardrobe-auto { display:grid; gap:6px; margin-top:8px; padding-top:7px; border-top:1px solid rgb(var(--color-bg-border)); }
+.office-wardrobe .office-wardrobe-auto-toggle { display:flex; align-items:center; gap:5px; justify-content:flex-start; padding:4px 8px; font-size:11px; }
+.office-wardrobe-auto-toggle span { margin-left:auto; color:rgb(var(--color-text-secondary)); }
+.office-wardrobe-auto-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
+.office-wardrobe-auto > .office-wardrobe-remove { justify-self:start; padding:4px 8px; font-size:11px; }
+.office-wardrobe-form .office-deco-btn[aria-disabled="true"] { opacity:0.45; cursor:default; }
+/* '보관' 묶음의 저장하지 못한 줄: 글 아래에 강조색 '다시 저장'(쓰지 못했을 때만). 세 탭이 같은 자리 · 같은 모양이다. */
+.office-char-fail { display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
+.office-char-fail > .office-deco-btn { padding:4px 10px; }

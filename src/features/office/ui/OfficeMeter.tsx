@@ -52,12 +52,12 @@ export function OfficeMeter({ users }: { users: readonly { id: string; name: str
               <Line name="받은 신호">{count(meter.received)}번</Line>
               <Line
                 name="움직임으로 쓴 하루 몫" of={[meter.billed, meter.budget]}
-                note="요금이 나가는 선이 아니에요. 앱이 고장 나도 너무 많이 쓰지 않게 스스로 정해 둔 안전선이에요. 다 쓰면 오늘은 내 움직임만 다른 사람에게 안 보이고, 내일 다시 보여요."
+                note="요금이 나가는 선이 아니에요. 앱이 고장 나도 너무 많이 쓰지 않게 스스로 정해 둔 안전선이에요. 다 쓰면 오늘은 내 움직임과 게임 소식이 다른 사람에게 안 보이고, 내일 다시 보여요."
               />
               <Line name="서버에 부른 횟수" of={[meter.requests, meter.requestBudget]} />
             </dl>
-            {meter.pace === 'slow' && <p>하루 몫이 얼마 안 남아서, 내 움직임을 조금 드문드문 보내고 있어요.</p>}
-            {meter.pace === 'spent' && <p className="office-deco-note">오늘 몫을 다 써서 내 움직임은 내일부터 다시 보여요. 다른 사람 보기와 채팅은 그대로예요.</p>}
+            {meter.pace === 'slow' && <p>하루 몫이 얼마 안 남아서, 내 움직임과 얼음땡 소식을 조금 드문드문 보내고 있어요.</p>}
+            {meter.pace === 'spent' && <p className="office-deco-note">오늘 몫을 다 써서 내 움직임과 게임 소식은 내일부터 다시 보여요. 다른 사람 보기와 채팅, 연습 상대와 하는 게임은 그대로예요.</p>}
           </>
         )}
         <DecoHelp>이 PC 것만 센 값이에요. 팀 전체의 정확한 숫자는 Supabase 사용량 화면에 있어요.</DecoHelp>

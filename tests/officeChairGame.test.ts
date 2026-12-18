@@ -81,6 +81,8 @@ test('착석 중 Esc로 놓기, 일어서기, 장난 거절과 접속 종료 때
   const live:OfficeLivePerson={s:'session2',u:'working',j:1,at:{v:1,k:'c',p:'p-1',d:'U',x:3.5,z:4.5}};
   try {
     a.run.stage.applyLive({t:'here',people:[live]});a.run.frames(4);
+    // 사무실에 있는 동료가 곁(1칸 — 손 닿는 데)의 의자에 앉아 있어도 F 는 그 의자다: 그 사람은 사람으로 치지 않는다(인사는 눌러서 — domain/officeInteract.ts 머리말).
+    assert.equal(a.prompt(),'F working 님 의자 끌기');
     a.press('KeyF');a.run.frames(16);
     assert.match(a.prompt(),/의자 밀기/);
     a.press('Escape');

@@ -3,9 +3,9 @@ import { ChevronRight, RotateCcw, Shield, Swords } from 'lucide-react';
 import type { CardProps } from './cardTypes';
 import { PlayingCard } from './PlayingCard';
 import { SpectatorHands } from './SpectatorHands';
-import type { RegicideState } from './regicide';
+import type { RegicideArm, RegicideState } from './regicide';
 import {
-  regicideCounter, regicideGuard, regicideHp, regicideImmune, regicideName, regicidePlan,
+  regicideArmed, regicideCounter, regicideGuard, regicideHp, regicideImmune, regicideName, regicidePlan,
   regicideSuits, regicideValue,
 } from './regicide';
 import './regicide.css';
@@ -118,6 +118,7 @@ function cardHint(card: number) {
 
 export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>) {
   const [pick, setPick] = useState({ply:-1,seat:-1,mask:0});
+  const [arm, setArm] = useState<RegicideArm | null>(null);
   const active = seat >= 0 && s.winners === null && s.turn === seat;
   const choosing = s.phase === 'choose';
   const defending = s.phase === 'defend';
@@ -130,11 +131,20 @@ export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>
   const canYield = s.yields < s.players - 1;
   const riskyYield = canYield && regicidePlan(s, 0).fatal;
   const fatal = active && !choosing && !defending && plan.fatal;
+  const yieldIdle = !canYield, attackIdle = !mask || !plan.legal;
+  const armed = regicideArmed(arm, s, mask);
   const submit = (code:number) => {
     if (!active) return;
     play(code);
     setPick({ply:s.ply, seat, mask:0});
+    setArm(null);
   };
+  // 한 번 누르면 팀이 지는 수는 첫 누름에 표만 남기고(단추 글이 '한 번 더 누르면 …'으로 바뀐다), 같은 단추를 한 번 더 눌러야 보낸다.
+  const press = (act:RegicideArm['act'], risky:boolean, code:number) => {
+    if (risky && armed !== act) { setArm({ply:s.ply, phase:s.phase, mask, act}); return; }
+    submit(code);
+  };
+  const pickCard = (i:number) => { setArm(null); setPick({ply:s.ply,seat,mask:mask ^ (1<<i)}); };
   const summary = () => {
     if (!active) return names[s.turn] + (choosing ? ' 님이 다음 동료를 골라요.' : defending ? ' 님이 반격을 막아요.' : ' 님이 공격할 차례예요.');
     if (choosing) return '면역 해제! 다음으로 공격할 동료를 고르세요.';
@@ -162,7 +172,7 @@ export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>
       {s.hands[seat].map((card,i)=>
         <PlayingCard key={card} card={card} theme="regicide" title={cardHint(card)}
           disabled={!active} selected={!!(mask & (1<<i))}
-          onClick={()=>setPick({ply:s.ply,seat,mask:mask ^ (1<<i)})}/>)}
+          onClick={()=>pickCard(i)}/>)}
       {!s.hands[seat].length && <span>손패가 비었어요.</span>}
     </div> : <div className="rg-companions">
       {names.map((name,i) => {
@@ -176,11 +186,15 @@ export function RegicideBoard({state:s,seat,names,play}:CardProps<RegicideState>
       <span aria-live="polite">{s.winners !== null ? '격파한 적 ' + (12-s.castle.length) + '명 · ' + s.ply + '수 진행' : summary()}</span>
       {active && !choosing && <div className="rg-actions">
         {mask !== 0 && <button title="선택 해제" aria-label="선택 해제" className="rg-clear"
-          onClick={()=>setPick({ply:s.ply,seat,mask:0})}><RotateCcw size={14}/></button>}
-        {!defending && <button disabled={!canYield} title={riskyYield?'양보하면 패배해요.':canYield?'공격을 건너뛰고 반격을 받아요.':'모두가 연달아 양보할 수 없어요.'}
-          onClick={()=>submit(0)}>양보</button>}
-        <button className="rg-act" disabled={!mask || !plan.legal} onClick={()=>submit(mask)}>
-          {defending ? '버리기 '+plan.power+'/'+counter : isJoker ? '광대 내기' : '공격'}<ChevronRight size={15}/>
+          onClick={()=>{setArm(null);setPick({ply:s.ply,seat,mask:0})}}><RotateCcw size={14}/></button>}
+        {!defending && <button aria-disabled={yieldIdle||undefined} aria-pressed={riskyYield ? armed === 'yield' : undefined}
+          title={riskyYield?'양보하면 패배해요.':canYield?'공격을 건너뛰고 반격을 받아요.':'모두가 연달아 양보할 수 없어요.'}
+          onBlur={()=>{if(armed==='yield')setArm(null)}}
+          onClick={()=>{if(yieldIdle)return;press('yield',riskyYield,0)}}>{armed==='yield'?'한 번 더 누르면 양보해요':'양보'}</button>}
+        <button className="rg-act" aria-disabled={attackIdle||undefined} aria-pressed={fatal ? armed === 'attack' : undefined}
+          onBlur={()=>{if(armed==='attack')setArm(null)}}
+          onClick={()=>{if(attackIdle)return;press('attack',fatal,mask)}}>
+          {armed==='attack' ? '한 번 더 누르면 공격해요' : defending ? '버리기 '+plan.power+'/'+counter : isJoker ? '광대 내기' : '공격'}<ChevronRight size={15}/>
         </button>
       </div>}
     </div>

@@ -28,7 +28,6 @@
   white-space:nowrap; font:inherit; font-weight:650; font-size:11px; box-shadow:0 2px 4px #12131c40;
 }
 .freeze-label[hidden] { display:none; }
-.freeze-label:disabled { opacity:1; }
 .freeze-label[data-mine] { z-index:1; }
 .freeze-label[data-role="hunter"] { background:#672e21; border-color:#ffbd81; color:#ffe3bf; }
 .freeze-label[data-role="ice"] { background:#153859; border-color:#88deff; color:#c2efff; }
@@ -38,11 +37,11 @@
 .office-person-name.office-person-name--titled:has(.office-freeze-badge) {
   flex-direction:column; gap:1px; line-height:1.4; color:white; background:#183048ef; padding:2px 7px;
 }
-.freeze-label[data-edge]:disabled::before {
+.freeze-label[data-edge][aria-disabled="true"]::before {
   content:''; width:8px; height:10px; background:currentColor;
   clip-path:polygon(0 0,100% 50%,0 100%,20% 50%); transform:rotate(var(--ice-point));
 }
-.freeze-label:enabled { pointer-events:auto; cursor:pointer; z-index:2; outline:2px solid white; }
+.freeze-label:not([aria-disabled="true"]) { pointer-events:auto; cursor:pointer; z-index:2; outline:2px solid white; }
 .freeze-touch {
   bottom:53px; display:flex; align-items:center; gap:7px; padding:8px 14px; font:inherit; font-size:14px; font-weight:650;
   pointer-events:auto; cursor:pointer; border-color:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); background:rgb(var(--color-accent));

@@ -172,11 +172,18 @@ test('장외 던지기: 먼저 떨어진 사람의 복귀 여부와 무관하게
       assert.equal(lab.flight.target,'two');
     }
     tick(8500);
-    assert.equal(watch.flight,null);
-    assert.equal(one.flight,null);
+    // 떨어진 뒤에도 남의 화면에서 'two' 는 돌아올 때까지 거리에 누워 있다 — 그 사람의 화면과 같다(play-02: 전에는 떨어진 뒤 3.96초에 지워
+    // 남의 화면에서만 테라스에 다시 서 있었다). 끝은 그 사람의 'back' · 다음 움직임 · 떠남(tests/officeAuditPlayLab.test.ts).
+    for(const lab of [one,watch]){
+      assert.equal(lab.flight.target,'two');
+      assert.equal(lab.airborne('two'),true);
+      assert.equal(lab.pose('two',null).streetFall,true);
+    }
     assert.equal(two.away,true);
     two.returnToRoom();
     assert.equal(two.flight,null);
+    for(const lab of [one,watch])lab.hear('two',{v:1,k:'e',a:'back'});
+    for(const lab of clients)assert.equal(lab.flight,null);
     assert.deepEqual(sent,[{v:1,k:'e',a:'back'},{v:1,k:'e',a:'back'}]);
     clients.forEach(lab=>lab.dispose());
   } finally {

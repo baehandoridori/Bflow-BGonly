@@ -83,6 +83,7 @@ import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
 import { OfficeWeatherPanel } from './ui/OfficeWeatherPanel';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
+import type { OfficeCharTab } from './ui/OfficeCharPanel';
 import { OfficeSettleContext } from './ui/OfficeDecoBits';
 import { OfficeDecoPanel } from './ui/OfficeDecoPanel';
 import { OfficeDeskFrame } from './ui/OfficeDeskFrame';
@@ -153,9 +154,19 @@ const noNotice = () => NOTICE_LOADING;
 const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이동 · Q · E로 돌려 보기';
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
+/**
+ * 점프(Space)는 줄의 맨 끝이다 — 같이 있기가 켜져 있으면 채팅 안내의 뒤. 창이 좁으면 뒤에서부터 말줄임이라 이것이 가장 먼저 잘리고, 채팅 ·
+ * 겹친 사람 안내를 밀어내지 않는다(화면 읽기 글에는 늘 적혀 있다).
+ */
+const JUMP_HINT = ' · Space로 점프';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
-const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. 벤치프레스로 힘을 키우면 더 멀리 밀고, 부딪힌 동료와 의자도 밀려납니다. 돌아가기 전 가까이서 F를 누르면 다시 잡습니다. Esc로 끌기를 취소합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
-const CHAR_HINT = '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다';
+const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. 벤치프레스로 힘을 키우면 더 멀리 밀고, 부딪힌 동료와 의자도 밀려납니다. 돌아가기 전 가까이서 F를 누르면 다시 잡습니다. Esc로 끌기를 취소합니다. 앉아 있는 동료는 눌러서 인사합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
+/** 내 캐릭터 패널이 열려 있을 때의 아래 줄 — 보고 있는 탭에 맞춘다(패널의 onTab, 패널이 열릴 때는 늘 '그림 · 옷장'). */
+const CHAR_HINTS: Readonly<Record<OfficeCharTab, string>> = {
+  draw: '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다',
+  animate: '켜 둔 동작은 사무실에서 Ctrl+1~4로 합니다',
+  eyes: "'마우스 시선 사용'을 켜면 서 있을 때 눈동자가 마우스를 따라갑니다",
+};
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
 const BOARD_REREAD_MS = 60_000;
 const NOTICE_MS = 4000;
@@ -306,6 +317,11 @@ export default function OfficeView() {
   /** 꾸미기 패널의 크기('크게 보기'와 그때의 폭 — ui/OfficePanelSize.tsx). 이 PC 에 기억한다. 직접 바꾼 뒤에는 늦게 읽힌 설정으로 덮지 않는다. */
   const [decoSize, setDecoSize] = useState<OfficePanelSize>(OFFICE_PANEL_SIZE_DEFAULT);
   const decoSizeTouched = useRef(false);
+  /** 내 캐릭터 패널의 크기 — 꾸미기와 같은 부품 · 같은 길로 이 PC 에 기억한다(설정의 칸은 officePanelSize.char). */
+  const [charSize, setCharSize] = useState<OfficePanelSize>(() => officePanelSizeFromPrefs(null, 'char'));
+  const charSizeTouched = useRef(false);
+  /** 내 캐릭터 패널이 보고 있는 탭(아래 안내 줄만 쓴다). 패널이 닫히면 '그림 · 옷장'으로 돌아간다 — 패널도 늘 그 탭으로 열린다. */
+  const [charTab, setCharTab] = useState<OfficeCharTab>('draw');
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
   const [seatNames, setSeatNames] = useState(false);
   /** 장난을 받는지('장난 받지 않기'의 반대). 계정마다 이 PC 에 기억한다. */
@@ -347,6 +363,7 @@ export default function OfficeView() {
       setSpotSeen(typeof spotAt === 'string' ? spotAt : null);
       setPlays(!officeNoPlayFromPrefs(prefs, userId));
       if (!decoSizeTouched.current) setDecoSize(officePanelSizeFromPrefs(prefs));
+      if (!charSizeTouched.current) setCharSize(officePanelSizeFromPrefs(prefs, 'char'));
       // 고른 적이 없으면 주인은 끔, 손님은 켬이다(어느 자리가 누구 것인지 바로 보이게).
       if (!seatNamesTouched.current) setSeatNames(officeSeatNamesShown(prefs, canEdit));
       // 고른 시점. 모양이 틀린 값은 기본 시점으로 읽는다. 읽는 사이에 벌써 시점을 바꿨으면(저장을 기다리는 중) 그 값을 두고,
@@ -390,6 +407,16 @@ export default function OfficeView() {
       else say('패널 크기를 저장하지 못했어요. 다음에 열면 예전 크기로 보여요.');
     });
   }, [say]);
+  /** 내 캐릭터 패널의 크기를 바꿨다: 꾸미기 패널과 같다(화면이 먼저 따라오고, 이 PC 에 한 번 적는다). */
+  const changeCharSize = useCallback((next: OfficePanelSize) => {
+    charSizeTouched.current = true;
+    setCharSize(next);
+    void saveOfficePanelSize({ load: loadPreferences, save: savePreferences }, 'char', next, prefsExisted.current).then((ok) => {
+      if (ok) prefsExisted.current = true;
+      else say('패널 크기를 저장하지 못했어요. 다음에 열면 예전 크기로 보여요.');
+    });
+  }, [say]);
+  useEffect(() => { if (!charOpen) setCharTab('draw'); }, [charOpen]);
   /** '장난 받지 않기'(오늘 채팅 패널의 맨 아래)를 바꿨다. 계정마다 이 PC 에 적는다 — 쓰지 못하면 알리고, 지금 고른 것은 그대로 둔다. */
   const changePlays = useCallback((next: boolean) => {
     setPlays(next);
@@ -812,7 +839,10 @@ export default function OfficeView() {
     clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
       stage?.setFreezePlayers(ids);
       stage?.setBoardPlayers(labels,invites,(invite)=>{
-        if(stage?.clubSit())setJoinInvite(invite);
+        // 앉지 못하면 까닭을 알린다(무대의 clubSit 은 조용히 거절한다 — F 의 차례가 그 거절에 기댄다).
+        if(!stage)return;
+        if(stage.clubSit())setJoinInvite(invite);
+        else say(stage.clubBlocked()||'지금은 게임을 열 수 없어요.');
       });
       clubLabels.current=labels;
     }) : null;
@@ -908,27 +938,36 @@ export default function OfficeView() {
   const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
   const leaveClub = useCallback(()=>{ setJoinInvite(undefined); setClub(false); setSide(null); focusStage(); },[focusStage]);
+  /**
+   * 꾸미기를 켜고 끄는 일: 책상을 저장하고(keepMyDesk) 꾸미기를 켜고 끈다. 꾸미기 단추와 꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨 조절'
+   * (finishDecoForWeather)이 부른다 — 꾸미기를 켜고 끄는 곳은 여기 한 곳이다. 무엇으로 눌렀는지(pressed)는 부르는 쪽이 적는다.
+   */
+  const toggleDeco = () => { keepMyDesk(); store?.setOn(!editing); };
+  // 날씨 창을 열어 달라는 요청(늘어나는 수). 꾸미는 동안에는 날씨 단추가 숨으므로 꾸미기가 끝난 다음 그림에서 열린다(OfficeWeatherPanel 의 ask).
+  const [weatherAsk, setWeatherAsk] = useState(0);
   const finishDecoForWeather = () => {
-    // 편집을 끝내는 원래 버튼을 거쳐 책상 저장과 포커스 처리를 그대로 둔다.
-    hostRef.current?.closest('.office-view')?.querySelector<HTMLButtonElement>('.office-deco-toggle[aria-pressed="true"]')?.click();
+    // 꾸미기 단추와 같은 길로 끝낸다(책상 저장). 마우스로 누른 것으로 친다(포커스는 무대로): 패널의 단추는 패널과 함께 사라진다.
+    if (editing) { pressed({ detail: 1 }); toggleDeco(); }
+    setWeatherAsk((n) => n + 1);
   };
+  /** '게임' 단추: 게임 자리에 앉는다. 앉지 못하면 까닭을 알린다(무대의 clubSit 은 조용히 거절한다 — F 의 차례가 그 거절에 기댄다). */
+  const openClub = (stage: OfficeStage) => { if (!stage.clubSit()) say(stage.clubBlocked() || '지금은 게임을 열 수 없어요.'); };
 
   return (
     <section className="office-view" aria-label="사무실" data-record-look={trial?.look}>
       {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
         key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
         trial={trial} onTrial={setTrial} onClose={closeOpen}/>}
-      {trial && !open && !editing && !club && !photo && <button className="or-dismiss" type="button" onClick={()=>{setTrial(null);focusStage();}}>칭호 미리보기 종료</button>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
-      {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} exit={()=>{setPhoto(false);focusStage();}}/>}
+      {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} covered={open !== null} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div
           ref={hostRef}
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -939,8 +978,12 @@ export default function OfficeView() {
           {roomTitle && <p className="office-room" aria-hidden="true"><span key={roomTitle} className="office-room-name">{roomTitle}</span></p>}
           <p className="office-chip">BaeSide</p>
         </div>
+        {/* 운동 · 효과 표시와 장외 안내. 채팅 칸이 열리면 그 위에 선다(ui/bae-status.css). */}
         {activeStage && problem==='none' && <BaeStatus stage={activeStage}/>}
-        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage}/>}
+        {/* 칭호 미리보기를 끝내는 단추: 무대(.office-main) 안이라야 좁은 무대에서 오른쪽으로 비킨다(ui/office-records.css). 아래 가운데의 효과 표시와는 떨어져 있다. */}
+        {trial && !open && !editing && !club && !photo && <button className="or-dismiss" type="button" onClick={()=>{setTrial(null);focusStage();}}>칭호 미리보기 끝내기</button>}
+        {/* 꾸미는 동안(손님 꾸미기도)에는 테라스 바깥을 그리지 않아 날씨를 바꿔도 보이지 않는다: 날씨 단추를 감춘다(hidden — 패널은 남아 날씨를 계속 듣는다). */}
+        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing} ask={weatherAsk}/>}
         <div className="office-actions">
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(viewOpen ? null : 'view'); }}>
@@ -959,9 +1002,10 @@ export default function OfficeView() {
             </button>
           )}
           {quickShown && activeStage && !open && <>
-            <button type="button" className="office-char-toggle bae-menu" onClick={()=>{setSide(null);activeStage.clubSit();}}><Gamepad2 size={16}/>게임</button>
-            <button type="button" className="office-char-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16}/>기록</button>
-            <button type="button" className="office-char-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16}/></button>
+            {/* 다른 화면으로 들어가는 단추(켜고 끄는 단추가 아니라 aria-pressed 가 없다). 모양은 옆의 글자 단추와 같고, 좁은 창 규칙은 .bae-menu 에 걸려 있다. */}
+            <button type="button" className="office-bae-toggle bae-menu" onClick={()=>openClub(activeStage)}><Gamepad2 size={16} aria-hidden/>게임</button>
+            <button type="button" className="office-bae-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16} aria-hidden/>기록</button>
+            <button type="button" className="office-bae-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16} aria-hidden/>사진</button>
           </>}
           {!club && live.button}
           {/* 같이 있기: 사무실을 올리고 보일 사람을 고른다. 주인에게만 있다. */}
@@ -971,7 +1015,7 @@ export default function OfficeView() {
             </button>
           )}
           {canEdit && store && problem === 'none' && (
-            <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={(event) => { keepMyDesk(); pressed(event); store.setOn(!editing); }}>
+            <button type="button" className="office-deco-toggle" aria-pressed={editing} onClick={(event) => { pressed(event); toggleDeco(); }}>
               {editing ? '꾸미기 끝내기' : '꾸미기'}
             </button>
           )}
@@ -979,7 +1023,7 @@ export default function OfficeView() {
           {store && problem === 'none' && guestDeco.button}
           {/* 새 창으로(v1.169.0): 본 창에서만. 사무실은 한 번에 한 창에서만 돌므로 새 창이 열리면 이 자리에는 안내가 뜬다. */}
           {popOut && art && store && problem === 'none' && !editing && (
-            <button type="button" className="office-char-toggle bae-menu" title="사무실을 새 창으로 열기" aria-label="사무실을 새 창으로 열기" onClick={() => { keepMyDesk(); openOfficeWindow(); }}><ExternalLink size={16}/></button>
+            <button type="button" className="office-bae-toggle bae-menu" title="사무실을 새 창으로 열기" aria-label="사무실을 새 창으로 열기" onClick={() => { keepMyDesk(); openOfficeWindow(); }}><ExternalLink size={16} aria-hidden/></button>
           )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}
@@ -996,7 +1040,7 @@ export default function OfficeView() {
           {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). 저장하지 못했다는 알림은 그보다 먼저 보인다(잠깐). */}
           {problem === 'none' && !missed && (editing
             ? <p className="office-hint" role="status">{notice || edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
-            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINT : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT + (live.on ? TALK_HINT : ''))}</p>)}
+            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINTS[charTab] : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT + (live.on ? TALK_HINT : '') + JUMP_HINT)}</p>)}
           {quickShown && (
             <nav className="office-quick" aria-label="바로 열기">
               {OFFICE_QUICK_TARGETS.map((entry) => (
@@ -1028,7 +1072,7 @@ export default function OfficeView() {
       </div>
       {canEdit && store && editing && <OfficeDecoPanel store={store} art={art as OfficeArtStore} desk={desk} note={note} artNote={artNote} userName={userName} people={access ? users : undefined} me={userId} onSettle={focusStage} guest={guestDeco.picked} onWeather={finishDecoForWeather} size={decoSize} onSize={changeDecoSize} />}
       {editing && guestDeco.panel}
-      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar}
+      {charOpen && art && <OfficeCharPanel art={art} reduce={reduce} note={artNote} shared={shared} onClose={closeChar} size={charSize} onSize={changeCharSize} onTab={setCharTab}
         title={canTitle ? { name: userName, value: myTitle, onSet: (title) => changeTitle(userId, title), onSettle: focusStage } : null} />}
       {/* 내 책상 패널. 여는 데에는 권한을 보지 않는다 — canDecorate 는 내 자리가 없을 때의 안내 글만 바꾼다. */}
       {deskOpen && store && art && desk && (

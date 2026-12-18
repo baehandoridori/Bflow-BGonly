@@ -2,7 +2,7 @@
 .gg-layout{position:relative;width:100%;height:100%;margin:auto;max-width:1220px;display:flex;flex-direction:column;gap:1.3cqh;padding:1.8cqh 2cqw 2.3cqh;font-size:clamp(11px,min(1.43cqw,3.1cqh),15px)}
 .gg-layout button,.gg-layout select{font:inherit;color:inherit}
 .gg-layout button:focus-visible,.gg-layout select:focus-visible{outline:2px solid #fdd679;outline-offset:4px}
-.gg-layout button:disabled{cursor:default}
+.gg-layout button[aria-disabled="true"]{cursor:default}
 .gg-layout [data-color="0"]{--token:#f6edd8;--token-low:#ac997a;--token-ink:#372e31}
 .gg-layout [data-color="1"]{--token:#ffce57;--token-low:#b17a1b;--token-ink:#472d16}
 .gg-layout [data-color="2"]{--token:#ff9152;--token-low:#b24d2e;--token-ink:#4f1f19}
@@ -37,7 +37,7 @@
 .gg-token::after{inset:20%;box-shadow:0 0 0 1px var(--token-low)}
 .gg-chip[aria-pressed=true] .gg-token{outline:2px solid #92ffe0;outline-offset:4px}
 .gg-token svg{position:absolute;right:-4px;top:-3px;width:18px;height:18px;border-radius:50%;background:#1b1d2d;color:#ffe2ae;padding:3px}
-.gg-chip:not(:disabled):hover{translate:0 -4px;filter:brightness(1.07)}
+.gg-chip:not([aria-disabled="true"]):hover{translate:0 -4px;filter:brightness(1.07)}
 .gg-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;font-weight:650;font-size:.88em;line-height:1.4}
 .gg-chip[aria-pressed=true] .gg-chip-name{color:#92ffe0}
 .gg-center .gg-hint{margin:0;color:#e9ecdf;font-size:.92em;text-align:center}
@@ -64,8 +64,8 @@
 .gg-secret,.gg-help{gap:.65em}
 .gg-help select,.gg-outcome select{background:#20263a;max-width:16cqw}
 .gg-action{justify-content:center;background:#ffdb88;color:#291d19!important;font-weight:800!important;gap:.2em;white-space:nowrap;border:0;border-radius:5px;padding:.63em 1em;box-shadow:inset 0 1px #fff4be,0 3px #ba7a3e,0 5px #231b2490}
-.gg-action:enabled:hover{background:#ffe9aa}
-.gg-action:disabled{opacity:.58}
+.gg-action:not([aria-disabled="true"]):hover{background:#ffe9aa}
+.gg-action[aria-disabled="true"]{opacity:.58}
 .gg-open{display:flex;flex-direction:column;justify-content:space-evenly;flex:1;gap:1cqh}
 .club-host .gg-open .gg-pool .bs-pc{width:clamp(37px,min(8.4cqw,14.9cqh),76px)}
 .gg-reveals{justify-content:center;gap:.8cqw}

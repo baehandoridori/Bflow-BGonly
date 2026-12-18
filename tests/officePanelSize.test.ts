@@ -261,6 +261,27 @@ test('saving the panel size does not overwrite a settings file that was there an
   assert.deepEqual(file, { theme: 'dark', officePanelSize: { deco: { wide: true, width: 444 } } });
 });
 
+test('the character panel remembers its own size beside 꾸미기 (char, from v1.169.0), with its own first size', async () => {
+  // its first size is its own (560 when widened), not 꾸미기's 480
+  assert.deepEqual(officePanelSizeFromPrefs(null, 'char'), { wide: false, width: 560 });
+  assert.deepEqual(officePanelSizeFromPrefs({ officePanelSize: { deco: { wide: true, width: 600 } } }, 'char'), { wide: false, width: 560 }, 'the other panel is not read for it');
+  assert.deepEqual(officePanelSizeFromPrefs({ officePanelSize: { char: { wide: true, width: 600 } } }, 'char'), { wide: true, width: 600 });
+  // below its own wide start a width is the nearest end (520), not 꾸미기's 400
+  assert.deepEqual(officePanelSizeFromPrefs({ officePanelSize: { char: { wide: true, width: 410 } } }, 'char'), { wide: true, width: 520 });
+  // saving it keeps every other setting and 꾸미기's size, and going back to its first size takes only its entry away
+  const before = { theme: 'dark', officeView: { tilt: 50, fov: 0 }, officePanelSize: { deco: { wide: true, width: 600 } } };
+  let file: Record<string, unknown> | null = { ...before };
+  const bridge = { load: async () => file, save: async (prefs: Record<string, unknown>) => { file = prefs; return true; } };
+  assert.equal(await saveOfficePanelSize(bridge, 'char', { wide: true, width: 640 }, true), true);
+  assert.deepEqual(file, { ...before, officePanelSize: { deco: { wide: true, width: 600 }, char: { wide: true, width: 640 } } });
+  assert.equal(await saveOfficePanelSize(bridge, 'char', { wide: false, width: 560 }, true), true);
+  assert.deepEqual(file, before);
+  // the panel takes its spec from the same place the settings read it, and has the same widen button as 꾸미기
+  const panel = read('../src/features/office/ui/OfficeCharPanel.tsx');
+  assert.match(panel, /import \{ OFFICE_CHAR_PANEL \} from '\.\.\/domain\/officePanelSize';/);
+  assert.match(panel, /<DecoHead id="office-char-title" title="내 캐릭터" onClose=\{onClose\}><OfficePanelSizeButton sizing=\{sizing\} \/><\/DecoHead>/);
+});
+
 test('two quick changes are written one after the other: the last one is what stays, even when the first write is slow', async () => {
   const before = { theme: 'dark', officeSeatNames: true };
   let file: Record<string, unknown> = { ...before };
@@ -313,7 +334,7 @@ test('the decorating panel has a head with the "see it bigger" button and a grip
   // a size that could not be written is said where the eye is while decorating: the notice goes before the line about the last thing done
   assert.match(view, /\(editing\n\s*\? <p className="office-hint" role="status">\{notice \|\| edit\?\.message \|\| OFFICE_TOOL_HINTS\[/);
   // the settings file knows the entry
-  assert.match(read('../src/services/settingsService.ts'), /officePanelSize\?: \{ deco\?: \{ wide: boolean; width: number \} \};/);
+  assert.match(read('../src/services/settingsService.ts'), /officePanelSize\?: \{ deco\?: \{ wide: boolean; width: number \}; char\?: \{ wide: boolean; width: number \} \};/);
 });
 
 test('the grip takes the left mouse button only, tells the screen once on release, and neither it nor the button uses a timer or takes the focus', () => {
@@ -509,7 +530,8 @@ test('the drawing board really is drawn at the size it is handed: the size goes 
   const pane = read('../src/features/office/ui/OfficePixelPane.tsx');
   // handed in (the old size when nothing is; the 64 by 64 board of a desk thing has its own) → passed to the board → the size of one dot
   // the smallest dot is 2 unless asked (the 256-wide monitor doodle asks for 1 in a small window — ui/OfficeSpotPanel.tsx)
-  assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = fine \? FINE_MAX : BOARD_MAX, minCell = 2 \}: OfficePixelPaneProps\)/);
+  // (props without a default may follow — the 동작 탭's history, v1.169.0 점검 — but these two keep their defaults)
+  assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = fine \? FINE_MAX : BOARD_MAX, minCell = 2(?:, \w+)* \}: OfficePixelPaneProps\)/);
   assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} least=\{minCell\} \/>/);
   assert.equal(pane.match(/<Board /g)?.length, 1);
   assert.match(pane, /const cell = Math\.max\(least, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, w\), max\.h \/ Math\.max\(1, h\)\)\)\);/);

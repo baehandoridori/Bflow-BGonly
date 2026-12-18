@@ -24,10 +24,16 @@ const shapes: [BlockSample, string][] = [
   ['shelf', '책장'],
 ];
 
-/** 기존 그림 편집기의 기록과 저장 경로를 사용한다. 블록을 한 번 바꾸면 세 면이 한꺼번에 바뀐다. */
+/**
+ * 기존 그림 편집기의 기록과 저장 경로를 사용한다. 블록을 한 번 바꾸면 세 면이 한꺼번에 바뀐다.
+ * 쓸 수 없는 단추는 끄지 않고(aria-disabled) 누르면 아무 일도 없게 한다. 누른 단추가 사라지면(모양 묻기) 포커스를 편집판으로 옮긴다 —
+ * 꺼지거나 사라진 단추의 포커스는 문서 바닥으로 떨어져, 다음 키(Ctrl+Z · Delete · R)가 사무실 꾸미기로 샌다.
+ */
 export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; editor: OfficePixelEditor }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<ReturnType<typeof createBlockView> | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const ask = useRef<HTMLDivElement>(null);
   const color = useRef<HTMLInputElement>(null);
   const [tool, setTool] = useState<BlockTool>('add'),
     [ink, setInk] = useState(4);
@@ -37,6 +43,12 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const count = model.cells.reduce((n, i) => n + Number(i > 0), 0);
 
+  /** 모양 묻기를 닫는다. 그 안의 단추에 포커스가 있었으면 편집판으로 옮긴다. */
+  const dropReset = useCallback(() => {
+    if (ask.current?.contains(document.activeElement)) (host.current?.querySelector('canvas') ?? root.current)?.focus({ preventScroll: true });
+    setReset(null);
+  }, []);
+
   const save = useCallback(
     (next: OfficeBlocks) => {
       if (next === model) return;
@@ -45,13 +57,21 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
         return;
       }
       setHint('');
-      setReset(null);
+      dropReset();
       const { pixels, side, back } = blockProjections(next),
         keys = OFFICE_ART_FACE_LAYERS;
       editor.replaceAll({ [keys.front]: pixels, [keys.side]: side, [keys.back]: back }, '');
     },
-    [model, editor],
+    [model, editor, dropReset],
   );
+  const history = (redo: boolean) => {
+    const now = editor.getState();
+    if (redo ? !now.canRedo : !now.canUndo) return;
+    dropReset();
+    setHint('');
+    if (redo) editor.redo();
+    else editor.undo();
+  };
 
   useLayoutEffect(() => {
     if (!host.current) return;
@@ -88,16 +108,14 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
   return (
     <div
       className="office-blocks"
+      ref={root}
       data-office-keys=""
       tabIndex={-1}
       onKeyDown={(event) => {
         if (!(event.ctrlKey || event.metaKey) || (event.code !== 'KeyZ' && event.code !== 'KeyY')) return;
         event.stopPropagation();
         event.preventDefault();
-        setReset(null);
-        setHint('');
-        if (event.shiftKey || event.code === 'KeyY') editor.redo();
-        else editor.undo();
+        history(event.shiftKey || event.code === 'KeyY');
       }}
     >
       <div className="office-blocks-tools" role="group" aria-label="블록 도구">
@@ -109,7 +127,7 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
             aria-pressed={tool === id}
             onClick={() => {
               setTool(id);
-              setReset(null);
+              dropReset();
               setHint('');
             }}
           >
@@ -122,26 +140,18 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
           className="office-deco-btn"
           aria-label="되돌리기"
           title="되돌리기 (Ctrl+Z)"
-          disabled={!state.canUndo}
-          onClick={() => {
-            setReset(null);
-            setHint('');
-            editor.undo();
-          }}
+          aria-disabled={!state.canUndo}
+          onClick={() => history(false)}
         >
           <Undo2 size={15} />
         </button>
         <button
           type="button"
           className="office-deco-btn"
-          aria-label="다시 실행"
-          title="다시 실행 (Ctrl+Shift+Z)"
-          disabled={!state.canRedo}
-          onClick={() => {
-            setReset(null);
-            setHint('');
-            editor.redo();
-          }}
+          aria-label="다시 하기"
+          title="다시 하기 (Ctrl+Shift+Z)"
+          aria-disabled={!state.canRedo}
+          onClick={() => history(true)}
         >
           <Redo2 size={15} />
         </button>
@@ -153,8 +163,8 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
         <button
           type="button"
           className="office-deco-btn"
-          aria-label="시점 초기화"
-          title="시점 초기화 (휠 클릭)"
+          aria-label="시점 처음으로"
+          title="시점 처음으로 (휠 클릭)"
           onClick={() => view.current?.reset()}
         >
           <RotateCcw size={14} />
@@ -189,9 +199,9 @@ export function OfficeBlockEditor({ model, editor }: { model: OfficeBlocks; edit
         ))}
       </div>
       {reset && (
-        <div className="office-deco-row">
+        <div className="office-deco-row" ref={ask}>
           <p>현재 모양과 색을 {shapes.find(([id]) => id === reset)?.[1]} 기본값으로 바꿀까요?</p>
-          <button type="button" className="office-deco-btn" onClick={() => setReset(null)}>
+          <button type="button" className="office-deco-btn" onClick={dropReset}>
             취소
           </button>
           <button

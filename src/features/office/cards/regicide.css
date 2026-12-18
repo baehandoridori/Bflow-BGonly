@@ -144,7 +144,7 @@
 .club-host .rg-hand .bs-pc {
   width: min(11.7cqw, clamp(36px, 19.7cqh, 99px));
 }
-.club-host .rg-hand .bs-pc:disabled { opacity:.9; }
+.club-host .rg-hand .bs-pc[aria-disabled="true"] { opacity:.9; }
 .rg-command {
   max-width: 96%;
   min-height: clamp(38px, 10cqh, 56px);
@@ -179,8 +179,9 @@
 .club-host .rg-actions .rg-act { min-width: 7em; background:#88e9bc; color:#0d3534; border-color:#a8ffe2; box-shadow: 0 2px #458474; }
 .club-host .defense .rg-actions .rg-act { background: #ffd79e; color: #4c312e; box-shadow:0 2px #a76a46; }
 .club-host .warning .rg-actions .rg-act { background: #ffb8a3; color: #451927; box-shadow:0 2px #ac5b43; }
-.club-host .rg-actions button:disabled { color:#c2d0ca; background:#23403d; border-color:#ffffff27; box-shadow:none; }
-.club-host .rg-actions button:enabled:hover,.club-host button.rg-friend:hover { filter:brightness(1.2); }
+.club-host .rg-actions button[aria-disabled="true"] { color:#c2d0ca; background:#23403d; border-color:#ffffff27; box-shadow:none; cursor:default; }
+.club-host .rg-command .rg-actions button[aria-pressed="true"] { background:#ff9c86; color:#3d1020; border-color:#ffd9cf; box-shadow:0 2px #a44a3a; }
+.club-host .rg-actions button:not([aria-disabled="true"]):hover,.club-host button.rg-friend:hover { filter:brightness(1.2); }
 .club-host .rg-friend { min-width: 0; flex-direction: column; gap: 3px; padding: .4em .9em; font-size: clamp(11px,1.3cqw,15px); }
 .club-host .rg-friend b { max-width: 15cqw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .club-host .rg-friend span { font-size: .87em; color:#c6d8cb; }

@@ -88,6 +88,15 @@ export function regicidePlan(s: RegicideState, mask: number) {
   return { legal, cards, power, damage, guard, heal, draw, joker, defeat, counter, fatal };
 }
 
+/**
+ * 한 번 누르면 팀이 지는 수(위험한 양보 · 반격에 지는 공격)는 두 번 눌러 보낸다. 첫 누름이 남기는 표이고, 같은 판(ply) · 같은 단계(phase) ·
+ * 같은 고른 카드(mask)에서만 이어진다 — 셋 중 하나라도 바뀌면 그 표로 다른 수가 보내지지 않는다.
+ */
+export interface RegicideArm { ply: number; phase: RegicideState['phase']; mask: number; act: 'yield' | 'attack' }
+export function regicideArmed(arm: RegicideArm | null, s: RegicideState, mask: number): RegicideArm['act'] | null {
+  return arm && arm.ply === s.ply && arm.phase === s.phase && arm.mask === mask ? arm.act : null;
+}
+
 /** 마지막 한 사람마저 카드가 없으면 합법적인 다음 수가 남지 않는다. */
 function advance(s: RegicideState, next: number) {
   s.turn = next;

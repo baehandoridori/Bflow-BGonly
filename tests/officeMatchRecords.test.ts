@@ -52,9 +52,9 @@ test('협동 카드 게임의 빈 승자 목록은 동료와 함께 패배한 �
 
 test('얼음땡의 도망자에게는 술래만, 술래에게는 모든 도망자가 상대다',()=>{
   const r=setup('freeze',roster);
-  for(const message of ['술래 승리!', '도망자 승리!']){
-    const end=changeRoom(r,{type:'finish',message},a)!;
-    const hostWins=message.startsWith('술래');
+  for(const winner of ['hunter', 'runners'] as const){
+    const end=changeRoom(r,{type:'finish',winner},a)!;
+    const hostWins=winner==='hunter';
     assert.deepEqual(matchRecord(end,a.id)?.peers,[b,c].map(p=>({id:p.id,name:p.name,outcome:hostWins?'win':'loss'})));
     assert.deepEqual(matchRecord(end,c.id)?.peers,[{id:a.id,name:a.name,outcome:hostWins?'loss':'win'}]);
   }
@@ -62,12 +62,12 @@ test('얼음땡의 도망자에게는 술래만, 술래에게는 모든 도망�
 
 test('봇과 함께한 판, 같은 계정으로 연 미리보기는 연습에만 포함한다',()=>{
   const mixed=setup('freeze',[a,b,{id:'bot-1',name:'연습 상대 1',bot:true}]);
-  const end=changeRoom(mixed,{type:'finish',message:'술래 승리!'},a)!;
+  const end=changeRoom(mixed,{type:'finish',winner:'hunter'},a)!;
   assert.equal(matchRecord(end,'bot-1'),null);
   assert.equal(matchRecord(end,b.id)?.practice,true);
   assert.deepEqual(matchRecord(end,b.id)?.peers,[]);
   const preview=setup('freeze',[{...a,officeId:'user'},{...b,officeId:'user'}]);
-  const done=changeRoom(preview,{type:'finish',message:'술래 승리!'},a)!;
+  const done=changeRoom(preview,{type:'finish',winner:'hunter'},a)!;
   assert.equal(matchRecord(done,a.id)?.practice,true);
   assert.equal(matchRecord(done,b.id),null);
 });
@@ -135,7 +135,7 @@ test('미리보기 두 탭은 방의 탭 ID 대신 계정 ID로 기록하고 이
     assert.equal(await guest.updateRoom(id,{type:'join'},b.name),'');
     await host.updateRoom(id,{type:'start'},a.name);
     assert.equal(matches.length,0);
-    await host.updateRoom(id,{type:'finish',message:'술래 승리!'},a.name);
+    await host.updateRoom(id,{type:'finish',winner:'hunter'},a.name);
     const key='bflow:preview:office-club:v1';
     const newValue=store.get(key);
     await host.updateRoom(id,{type:'reset'},a.name);

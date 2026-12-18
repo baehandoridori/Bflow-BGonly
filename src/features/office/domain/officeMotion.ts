@@ -30,24 +30,66 @@ function forShare(slot: OfficeAnimationSlot, stride: number): OfficeAnimationSlo
   return { enabled, automatic, length, tracks };
 }
 
-export async function packOfficeMotion(eyes: OfficeEyes, slots: OfficeAnimationSlot[]): Promise<string> {
+/** 묶은 결과: 보낼 글, 키를 몇 개에 하나씩 남겼는지(1 이면 모두), 손으로 그린 동작을 뺐는지. */
+type Packed = { packed: string; stride: number; dropped: boolean };
+async function pack(eyes: OfficeEyes, slots: OfficeAnimationSlot[], dropped = false): Promise<Packed> {
   const layer = eyes.enabled && OFFICE_FACINGS.some(dir => eyes.poses[dir].some(Boolean))
     ? { enabled: true, poses: eyes.poses } : null;
-  if (!layer && !slots.some(slot => slot.enabled)) return '';
+  if (!layer && !slots.some(slot => slot.enabled)) return { packed: '', stride: 1, dropped };
   for (const stride of [1, 2, 4, 8, 16, 32, 48]) {
     const motion = encodeOfficeAnimation(slots.map(slot => forShare(slot, stride)));
     const file = new Blob([JSON.stringify([layer, motion])]);
     if (file.size > MAX_UNPACKED) continue;
     const bytes = await new Response(file.stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
     if (bytes.byteLength <= OFFICE_MOTION_BYTES * 3 / 4) {
-      return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      return { packed: btoa(String.fromCharCode(...new Uint8Array(bytes))), stride, dropped };
     }
   }
   // 비정상적으로 복잡한 그림은 내 캐릭터에만 남기고 자동 숨쉬기와 눈은 유지한다.
   if (slots.some(slot => slot.enabled && !slot.automatic)) {
-    return packOfficeMotion(eyes, slots.map(slot => slot.automatic ? slot : { ...slot, enabled: false }));
+    return pack(eyes, slots.map(slot => slot.automatic ? slot : { ...slot, enabled: false }), true);
   }
+  return { packed: '', stride: 1, dropped: true };
+}
+
+export async function packOfficeMotion(eyes: OfficeEyes, slots: OfficeAnimationSlot[]): Promise<string> {
+  return (await pack(eyes, slots)).packed;
+}
+
+/**
+ * 같이 있는 동료의 화면에 내 동작이 어떻게 가는지 재 본다(보내지는 않는다): 그림이 많으면 키를 stride 개에 하나씩만 남기고,
+ * 그래도 크면 손으로 그린 동작을 뺀다(dropped). 동작 탭이 열려 있고 고치기가 1초 넘게 멈췄을 때 한 번만 부른다 —
+ * 혼자 있을 때 압축하지 않는 보내는 쪽의 뜻은 그대로다(ui/OfficeAnimator.tsx).
+ */
+export async function officeMotionShare(eyes: OfficeEyes, slots: OfficeAnimationSlot[]): Promise<{ stride: number; dropped: boolean }> {
+  const { stride, dropped } = await pack(eyes, slots);
+  return { stride, dropped };
+}
+
+/** 위의 결과를 동작 탭에 알리는 한마디(그림이 많아 줄거나 빠질 때만 — 아니면 빈 글). */
+export function officeMotionShareNote(share: { stride: number; dropped: boolean } | null): string {
+  if (!share) return '';
+  if (share.dropped) return '그림이 많아 같이 있는 동료 화면에는 직접 그린 동작이 보이지 않아요. 키를 줄이면 보여요.';
+  if (share.stride > 1) return `그림이 많아 같이 있는 동료 화면에는 키가 ${share.stride}개에 하나씩만 보여요.`;
   return '';
+}
+
+/**
+ * 내 캐릭터의 동작 · 시선 탭이 열려 있는가(열 때 true, 닫을 때 false 로 짝지어 부른다). 열려 있는 동안 바뀐 동작 묶음은 동료에게 보내지 않고,
+ * 닫을 때 한 번 보낸다(OfficeMotionSender.hold — 그리는 동안 손을 멈출 때마다 묶음 전체가 다시 가던 것을 막는다).
+ */
+let drawing = 0;
+const drawingWatchers = new Set<(on: boolean) => void>();
+export function officeMotionDrawing(on: boolean): void {
+  const was = drawing > 0;
+  drawing = Math.max(0, drawing + (on ? 1 : -1));
+  if (was !== drawing > 0) for (const fn of drawingWatchers) fn(drawing > 0);
+}
+/** 위의 열림을 듣는다. 듣기 시작할 때 지금 값을 한 번 알린다. 돌려준 함수로 그만 듣는다. */
+export function watchOfficeMotionDrawing(fn: (on: boolean) => void): () => void {
+  drawingWatchers.add(fn);
+  fn(drawing > 0);
+  return () => { drawingWatchers.delete(fn); };
 }
 
 export async function unpackOfficeMotion(packed: string): Promise<OfficeMotionProfile> {
@@ -72,7 +114,10 @@ export async function unpackOfficeMotion(packed: string): Promise<OfficeMotionPr
   };
 }
 
-/** 혼자 있을 때는 압축도 하지 않는다. 연속 편집/입장은 마지막 한 번, 시선은 달라진 방향 하나만 보낸다. */
+/**
+ * 혼자 있을 때는 압축도 하지 않는다. 연속 편집/입장은 마지막 한 번, 시선은 달라진 방향 하나만 보낸다.
+ * 시선은 보낸 뒤 적어도 2초(보는 사람이 많으면 더) 지나야 다음 것이 간다. 그리는 동안(hold)에는 바뀐 묶음을 보내지 않는다.
+ */
 export class OfficeMotionSender {
   private readonly send: (frame: OfficeMotionFrame) => void;
   private viewers = 0;
@@ -84,6 +129,8 @@ export class OfficeMotionSender {
   private pending = 0;
   private fresh = false;
   private version = 0;
+  private held = false;
+  private stale = false;
   private preparing?: ReturnType<typeof setTimeout>;
   private trailing?: ReturnType<typeof setTimeout>;
 
@@ -97,7 +144,18 @@ export class OfficeMotionSender {
     this.prepare();
   }
 
+  /**
+   * 그리는 동안(동작 · 시선 탭이 열려 있는 동안): 바뀐 것은 기억만 하고 보내지 않는다 — 시선 · 단축 동작 · 새로 온 동료에게는 마지막으로
+   * 묶은 것이 그대로 간다. 풀릴 때 바뀐 것이 있었으면 한 번 묶어 보낸다.
+   */
+  hold(on: boolean) {
+    if (this.held === on) return;
+    this.held = on;
+    if (!on && this.stale) { this.stale = false; this.edited(); }
+  }
+
   edited() {
+    if (this.held) { this.stale = true; return; }
     this.packed = undefined;
     this.pending = 0;
     if (this.viewers) this.prepare();
@@ -124,7 +182,7 @@ export class OfficeMotionSender {
     clearTimeout(this.trailing);
     this.trailing = undefined;
     this.lastGaze = this.gaze;
-    this.nextGaze = Date.now() + Math.max(1000, (this.viewers + 1) * 200);
+    this.nextGaze = Date.now() + Math.max(2000, (this.viewers + 1) * 200);
     this.send({ v: 1, k: 'm', g: this.gaze, ...extra });
   }
 

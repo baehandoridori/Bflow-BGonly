@@ -95,6 +95,7 @@ test('떨어진 테라스 문을 지나면 탑승자 화면도 테라스로 전�
   t.after(() => run.stage.dispose());
   run.stage.applyLive({ t: 'here', people: [{ u: 'rider', s: 'rider-1', j: 1, at: rider.stage.liveSpot() }] });
   run.frames(6);
+  assert.equal(run.dev.stats().prompt, 'F rider 님 의자 끌기');
   pressF(run);
   rider.frames(2);
   assert.match(run.dev.stats().prompt, /의자 밀기/);

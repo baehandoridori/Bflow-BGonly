@@ -43,6 +43,8 @@ export interface OfficePanelSizing {
   /** 손잡이를 끌고 있는가. */
   dragging: boolean;
   fit: OfficePanelFit;
+  /** 사무실 화면(패널과 무대가 나란히 선 줄)의 세로(화면 점). 재기 전에는 0. 패널 안의 것이 화면 높이에 맞출 때 읽는다(동작 탭의 그림판). */
+  viewHeight: number;
   /** aside 에 줄 폭. 보통 폭이면 없다(office.css 의 폭 그대로다). */
   style: CSSProperties | undefined;
   /** aside 의 클래스: 크게 보는 중이면 office-deco--roomy 가 붙는다. */
@@ -154,7 +156,7 @@ export function useOfficePanelSizing({ size, onSize, spec = OFFICE_DECO_PANEL }:
   const style = useMemo<CSSProperties | undefined>(() => (width === spec.base ? undefined : { flexBasis: width, width }), [width, spec.base]);
   const className = useCallback((base: string) => (fit.roomy ? `${base} office-deco--roomy` : base), [fit.roomy]);
 
-  return { width, wide, canWiden, dragging: dragWidth !== null, fit, style, className, toggle, gripRef, grip };
+  return { width, wide, canWiden, dragging: dragWidth !== null, fit, viewHeight, style, className, toggle, gripRef, grip };
 }
 
 /**
