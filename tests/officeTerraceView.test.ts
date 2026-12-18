@@ -15,8 +15,8 @@ test('the view: each of the four turns looks at the real bearing from the terrac
 
 test('the view: one small picture of material numbers, drawn once (no canvas per minute)', () => {
   const stats = terraceViewStats();
-  assert.equal(stats.bytes, stats.width * stats.height * 2);
-  assert.ok(stats.bytes <= 2_000_000, `about 1.5MB, not more: ${stats.bytes}`);
+  assert.ok(stats.bytes >= stats.width * stats.height * 2, 'the picture plus the two small glow maps');
+  assert.ok(stats.bytes <= 2_000_000, `about 1.7MB with the glow maps, not more: ${stats.bytes}`);
   assert.ok(stats.materials < 256, 'every material fits in the colour table');
 });
 
