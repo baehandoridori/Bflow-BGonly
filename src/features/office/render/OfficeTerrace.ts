@@ -11,12 +11,21 @@ import type {OfficeSpaces} from '../domain/officeSpaces.ts';
 import {buildTerraceDeck,DECK_SCALE} from './terraceDeck.ts';
 import {districtLight} from './terraceSky.js';
 import {TerraceView} from './terraceView.ts';
+import {TERRACE_LIGHT_GLSL,TERRACE_LIGHTS,litTerrace,terraceLightUniforms} from './terraceLight.ts';
 import {TerraceTown} from './TerraceTown.ts';
 import type {TerraceTone} from './terraceSky.js';
-import {readWeather,terraceMonthAt} from './terraceWeather.ts';
+import {readWeather,terraceMonthAt,terraceWeekdayAt} from './terraceWeather.ts';
 import {TerraceStreet, STREET_Y, TERRACE_WALL, TERRACE_RAIL, TERRACE_DEPTH} from './TerraceStreet.ts';
 import type {TerraceInput} from './TerraceStreet.ts';
 
+type Rgb=[number,number,number];
+const rgbOf=(hex:string):Rgb=>[parseInt(hex.slice(1,3),16)/255,parseInt(hex.slice(3,5),16)/255,parseInt(hex.slice(5,7),16)/255];
+const ss=(a:number,b:number,v:number)=>{const k=Math.max(0,Math.min(1,(v-a)/(b-a)));return k*k*(3-2*k);};
+/** 바깥의 빛 값만(재질에 끼울 것). */
+function terraceLightUniformsOf(u:ReturnType<typeof terraceUniforms>){
+ const {tlSun,tlSunColor,tlCloud,tlMisc,tlFog,tlFocus,tlLightPos,tlLightCol,tlLightCount}=u;
+ return {tlSun,tlSunColor,tlCloud,tlMisc,tlFog,tlFocus,tlLightPos,tlLightCol,tlLightCount};
+}
 const TERRACE_CENTER=(TERRACE_WALL+TERRACE_RAIL)/2;
 
 // OfficeStage가 사용한 깊이와 같은 역투영으로 데크만 골라낸다.
@@ -28,6 +37,7 @@ export function terraceUniforms() {
   seconds:{value:0}, sunDirection:{value:0},
   deckEdges:{value:null as DataTexture | null}, deckRect:{value:new Vector4()},
   snowSteps:{value:null as CanvasTexture | null},
+  ...terraceLightUniforms(),
  };
 }
 export const terraceBlit = `
@@ -42,6 +52,7 @@ export const terraceBlit = `
  uniform vec2 rainSnow,screenDots;
  uniform mat4 inverseViewProjection;
  varying vec2 vUv;
+ ${TERRACE_LIGHT_GLSL}
  float rnd(vec2 p){vec3 k=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);}
  float lineStamp(float x,float size){return 1.-smoothstep(size,size+.025,abs(x));}
  void main() {
@@ -53,6 +64,7 @@ export const terraceBlit = `
   vec2 dotPos=floor(vUv*screenDots);
   float depth=texture2D(terraceDepth,vUv).x;
   vec3 rgb=src.rgb;
+  float bay=tlBayer(dotPos);
   if(depth<.999999) {
    vec4 wp=inverseViewProjection*vec4((dotPos+.5)/screenDots*2.-1.,depth*2.-1.,1.);
    vec3 p=wp.xyz/wp.w;
@@ -68,6 +80,8 @@ export const terraceBlit = `
    bool rail=edges.z>.0&&min(abs(edgeDist.w),sideDist)<.18;
    bool wall=edges.z>.0&&abs(edgeDist.y)<.2;
    bool sill=(wall||rail)&&p.y>.0;
+   // 데크 위(사람 · 화분 · 난간 · 벽 포함): 구름 그림자 · 번개 · 벽등이 비추는 곳.
+   bool above=edges.z>.0&&all(greaterThanEqual(edgeDist,vec4(-.4)));
    if(deck||sill||p.y<0.){
     rgb*=mix(vec3(1.),vec3(.49,.55,.82),n);
     rgb+=vec3(.015,.022,.067)*n;
@@ -84,14 +98,18 @@ export const terraceBlit = `
     float shade=lineStamp(fract((x-sunDirection*(railZ-z))*4.)-.5,.07);
     float railMask=smoothstep(.56,.67,railT);
     rgb*=1.-.19*max(shade*railMask,lineStamp(railT-.67,.023))*(1.-over)*(1.-n);
-    rgb+=vec3(.30,.17,.048)*power*pool;
+    rgb+=tlBand(vec3(.30,.17,.048)*power*pool,bay,6.);
     vec2 cell=floor(vec2(x*13.,z*34.));
     float grain=rnd(cell);
     if(rain>.0){
      float glint=(.18+.36*grain+.44*rnd(vec2(cell.y,floor(seconds*9.))));
      rgb+=vec3(.36,.24,.11)*glint*power*exp(-abs(center)*1.9);
-     float drip=rnd(floor(vec2(x*11.,z*24.))+floor(seconds*5.));
-     rgb+=vec3(.25,.32,.36)*step(.982,drip);
+     // 물웅덩이: 어둡고, 벽등이 길게 비치고, 빗방울 물결이 크게 퍼진다. 그 밖에는 작은 물방울이 튄다.
+     float pud=smoothstep(.6,.66,tlNoise(p.xz*.55+3.));
+     rgb=mix(rgb,rgb*.76+vec3(.02,.03,.05),pud*.8);
+     rgb+=tlBand(vec3(.36,.24,.11)*power*exp(-abs(center)*2.2)*pud*1.5,bay,5.);
+     rgb=mix(rgb,vec3(.8,.87,.98),.55*tlSplash(p,2.6));
+     if(pud>.5)rgb=mix(rgb,vec3(.75,.84,.97),.4*tlSplash(p+vec3(.3,0.,.7),1.2));
     }
     if(snow>.0){
      float amount=max(smoothstep(.86,.995,railT),1.-smoothstep(.18,.60,min(sideDist,edgeDist.y)));
@@ -110,21 +128,39 @@ export const terraceBlit = `
     if(abs(sx)<.13&&abs(p.y-2.91)<.043)rgb=mix(rgb,vec3(1.,.91,.65),power);
    }
    if(snow>.0 && ((rail&&p.y>.835)||(p.y>2.98&&sill)))rgb=mix(rgb,vec3(.9,.95,1.),.88);
+   if(above){
+    // 밤: 데크 위의 사람 · 화분도 벽등 빛을 받는다(가까운 등 하나, 다섯 단).
+    if(!deck&&!wall&&p.y>.04&&p.y<2.6){
+     float lx=x-(mod(x+2.,4.)-2.),f=max(0.,1.-length(p-vec3(lx,2.91,wallZ+.2))/3.4);
+     rgb*=1.+tlBand(vec3(1.,.62,.3)*f*f*clamp(n*1.4+dusk*.52+over*.23,0.,1.),bay,5.)*1.2;
+    }
+    // 낮: 구름 그림자가 데크 위를 지나간다.
+    if(tlSun.w>0.){float sh=tlShadow(p,bay);rgb*=1.-.16*tlSun.w+tlSun.w*(1.-sh)*.2;rgb+=tlSunColor*tlSun.w*(1.-sh)*.035;}
+    rgb+=vec3(.7,.75,1.)*tlMisc.x*.25;
+   }
   }
   // 풍경과 같은 저해상도 픽셀 단위의 앞·뒤 강수층.
   if(rain+snow>.5){
-   for(int k=0;k<2;k++){
+   // 비는 세 겹(먼 것은 짧고 옅게, 가까운 것은 길고 진하게), 바람이 셀수록 더 눕는다. 눈은 두 겹.
+   for(int k=0;k<3;k++){
     float f=float(k);
-    float speed=mix(18.+f*13.,165.+f*107.,rain);
-    vec2 pos=dotPos+floor(vec2(seconds*speed*.19+snow*4.*sin(seconds*1.6+f),seconds*speed));
-    if(rain>.5)pos.x-=floor(pos.y*.19);
-    vec2 cellSize=vec2(20.+9.*f,19.+12.*f);
+    if(rain<.5&&k>1)break;
+    float speed=mix(18.+f*13.,150.+f*95.,rain);
+    float slant=rain>.5?.1+.07*tlCloud.w+f*.02:.19;
+    vec2 pos=dotPos+floor(vec2(seconds*speed*slant+snow*4.*sin(seconds*1.6+f),seconds*speed));
+    if(rain>.5)pos.x-=floor(pos.y*slant);
+    float len=4.+f*4.;
+    vec2 cellSize=rain>.5?vec2(11.+8.*f,22.+16.*f):vec2(20.+9.*f,19.+12.*f);
     vec2 id=floor(pos/cellSize)+f*777.;
     vec2 uv=mod(pos,cellSize);
-    vec2 offset=floor(vec2(rnd(id),rnd(id+31.))*(cellSize-vec2(3.,8.)))+1.;
+    vec2 offset=floor(vec2(rnd(id),rnd(id+31.))*(cellSize-vec2(3.,rain>.5?len+2.:8.)))+1.;
     vec2 q=uv-offset;
     if(rain>.5){
-     if(q.x==0.&&q.y>=0.&&q.y<4.+f*3.)rgb=mix(rgb,vec3(.75,.85,.99),.24+.16*f);
+     // 빗줄기: 위는 옅고 아래(떨어지는 머리)는 진하다. 밤에는 푸르스름하게 어둡다.
+     if(q.x==0.&&q.y>=0.&&q.y<len&&rnd(id-5.)>.22){
+      float head=q.y/len;
+      rgb=mix(rgb,mix(vec3(.78,.86,.99),vec3(.52,.6,.8),n*.5),(.13+.1*f)*(.45+.75*head));
+     }
     }else if(rnd(id-12.)>.34){
      if(q.x>=0.&&q.x<=f&&q.y>=0.&&q.y<=f)rgb=mix(rgb,vec3(1.),.69+f*.28);
     }
@@ -273,7 +309,65 @@ export class OfficeTerrace {
   // 모형의 바깥 테두리(골목 · 우리 건물 · 이웃 · 길 건너 줄). 먼 풍경의 지평선은 보는 쪽의 이 테두리에 붙는다.
   const back=Math.min(nearZ-14,...inside.map(r=>r.z),base.z);
   this.extent={x0:Math.min(midX-54,ox0-34),x1:Math.max(midX+48,ox1+33),z0:back,z1:farZ+9};
+  this.lightUp();
  }
+ /** 골목 · 옥상의 빛 없는 재질에 바깥의 빛을 끼우고(불빛 · 전구는 빼고), 밤에 둘레를 비추는 자리를 모은다. */
+ private lightUp(){
+  const glow=new Set<unknown>([this.roofLamp,this.roofBulb,this.lookup.get('#ffe4a4'),this.lookup.get('#fff5a3'),...this.town.glowing()]);
+  const lights=terraceLightUniformsOf(this.uniforms);
+  this.back.updateMatrixWorld(true);
+  const lamps:Vector3[]=[];
+  this.back.traverse(o=>{
+   if(o===this.outlook.mesh||!(o instanceof Mesh))return;
+   for(const m of Array.isArray(o.material)?o.material:[o.material])if(m instanceof MeshBasicMaterial&&!glow.has(m)&&m.depthWrite)litTerrace(m,lights);
+   if(o.material===this.lookup.get('#ffe4a4'))lamps.push(o.getWorldPosition(new Vector3()).add(new Vector3(0,-.15,0)));
+  });
+  this.spots=[
+   ...lamps.map(p=>({p,kind:'lamp' as const,color:[1,.8,.52] as Rgb,reach:6.5})),
+   ...this.town.lightSpots().map(s=>({p:new Vector3(s.x,s.y,s.z),kind:s.kind,color:rgbOf(s.hue),reach:s.kind==='lamp'?6.5:4.8,shop:s.shop})),
+   ...this.roofLights.map(r=>({p:r.p,kind:'roof' as const,color:[1,.78,.45] as Rgb,reach:r.reach})),
+  ];
+ }
+ private spots:{p:Vector3;kind:'lamp'|'shop'|'roof';color:Rgb;reach:number;shop?:{open:[number,number];sunday?:boolean;neon?:boolean}}[]=[];
+ private roofLights:{p:Vector3;reach:number}[]=[];
+ private shadowAt=new Vector2();
+ private lastRun=NaN;
+ /** 장마다: 해 · 구름 그림자 · 번개 · 안개와 밤의 불빛(차는 달리므로 장마다 자리를 다시 잰다). */
+ private shine(tone:TerraceTone,minutes:number,theta:number,focus:{x:number;z:number},t:number){
+  const u=this.uniforms,L=this.outlook.light,n=tone.n;
+  const e=L.e*Math.PI/180,phi=(L.az-153)*Math.PI/180;
+  const strength=ss(-1,8,L.e)*(1-tone.over*.85)*(1-L.cover*.72)*(tone.wet||tone.snow?.3:1)*(1-n);
+  u.tlSun.value.set(Math.cos(e)*Math.cos(phi),Math.sin(e),Math.cos(e)*Math.sin(phi),strength);
+  u.tlSunColor.value.set(L.sunColor[0],L.sunColor[1],L.sunColor[2]);
+  // 구름 그림자는 하늘의 구름과 같은 바람으로, 화면에서 구름이 흐르는 쪽(왼쪽)으로 흐른다.
+  const run=L.run,step=Number.isFinite(this.lastRun)&&Math.abs(run-this.lastRun)<200?run-this.lastRun:0;
+  this.lastRun=run;
+  this.shadowAt.x+=Math.cos(theta)*step*.35*.042;this.shadowAt.y-=Math.sin(theta)*step*.35*.042;
+  this.shadowAt.set(this.shadowAt.x%1000,this.shadowAt.y%1000);
+  u.tlCloud.value.set(this.shadowAt.x,this.shadowAt.y,tone.wet?.7:tone.snow?.62:tone.over>.4?.58:.42,L.wind);
+  u.tlMisc.value.set(L.flash,tone.wet?1:0,t%600,n);
+  u.tlFog.value.set(L.haze[0],L.haze[1],L.haze[2],tone.wet?.55:tone.snow?.5:tone.over*.3+.06+n*.1);
+  u.tlFocus.value.set(focus.x,focus.z);
+  // 밤의 불빛: 가로등 · 옥상 전구 줄 → 달리는 차의 전조등 → 문을 연 가게 앞(1층).
+  const lamps=ss(.15,.45,n),cars=Math.max(ss(.2,.5,n),tone.wet?.7:0),shops=ss(.12,.45,n);
+  const m=((minutes%1440)+1440)%1440,sunday=terraceWeekdayAt()===0;
+  let c=0;
+  const pos=u.tlLightPos.value,col=u.tlLightCol.value;
+  const put=(x:number,y:number,z:number,reach:number,rgb:Rgb,power:number)=>{
+   if(power<.01||c>=TERRACE_LIGHTS)return;
+   pos[c].set(x,y,z,reach);col[c].set(rgb[0]*power,rgb[1]*power,rgb[2]*power,0);c++;
+  };
+  for(const s of this.spots)if(s.kind!=='shop')put(s.p.x,s.p.y,s.p.z,s.reach,s.color,lamps*(s.kind==='roof'?.85:1));
+  if(cars>.01)for(const g of this.vehicles){g.updateWorldMatrix(true,false);const v=g.localToWorld(this.probe.set(2.8,.3,0));put(v.x,v.y+.35,v.z,4.6,[1,.94,.78],cars*.9);}
+  for(const s of this.spots){
+   if(s.kind!=='shop'||!s.shop)continue;
+   const [a,b]=s.shop.open,open=(m>=a&&m<b)||(b>1440&&m<b-1440);
+   if(!open||(s.shop.sunday===false&&sunday))continue;
+   put(s.p.x,s.p.y,s.p.z,s.reach,s.color,shops*(s.shop.neon?1:.75));
+  }
+  u.tlLightCount.value=c;
+ }
+ private probe=new Vector3();
  private extent={x0:-40,x1:60,z0:-10,z1:30};
  /**
   * 테라스를 보는 동안 실내는 그리지 않는다. 그 자리를 우리 건물의 옥상(초록 방수 바닥 · 실외기 · 물탱크 · 계단실)으로 덮어,
@@ -323,7 +417,7 @@ export class OfficeTerrace {
    put(x0+9+k*1.9,0,z0+d*.4+row*2.2+.4,.08,.35,.08,'#8a8f98');
   }
   // 사람 사는 옥상: 평상과 파라솔 · 플라스틱 의자, 그 위로 늘어진 전구 줄(밤에 켜진다), 장독대, 빨래줄, 고무 대야 화분.
-  this.roofSpots=[];this.roofAt={x0,z0};
+  this.roofSpots=[];this.roofAt={x0,z0};this.roofLights=[{p:new Vector3(x0+2.6,top+1.7,z0+1.6+2.4),reach:3.6}];
   this.roofLine?.dispose();this.roofLine=null;
   const front=z1-3.2,panelEnd=w>18&&d>9?x0+9+(Math.min(6,Math.floor((w-14)/1.9))-1)*1.9+1:x0;
   if(w>14&&d>8&&(x1-10>panelEnd||d>=14)){
@@ -339,6 +433,7 @@ export class OfficeTerrace {
    for(const [ox,oz,col] of [[2.9,1.5,'#3f8fd6'],[1.1,1.8,'#4fa36a']] as const){put(px+ox,0,pz+oz,.5,.32,.5,col);put(px+ox,.32,pz+oz-.22,.5,.45,.06,col);}
    put(px+2,0,pz+1.6,.6,.42,.6,'#e9e4d8');
    this.roofSpots.push({x:px,z:pz,r:4.5});
+   this.roofLights.push({p:new Vector3(px+1.4,top+1.9,pz+.2),reach:6.2});
    // 전구 줄: 계단실 모서리에서 파라솔 기둥까지 처지게 걸고 전구 열둘
    const from=new Vector3(x0+4.9,top+2.2,back+.6),to=new Vector3(px+2,top+2.15,pz+.4);
    const pts:number[]=[];
@@ -381,14 +476,14 @@ export class OfficeTerrace {
   for(let k=0;k<W*H/900;k++){const x=(k*137)%W,y=(k*61)%H;r(x,y,3,2,tint(k%3?'#6a9a77':'#4f7a5c'));}
   for(let x=20;x<W;x+=96)r(x,H-10,6,4,tint('#3d4a44'));
   if(t.snow){c.globalAlpha=.85;r(0,0,W,H,'#e3ecf2');c.globalAlpha=1;}
-  else if(t.wet){c.globalAlpha=.25;r(0,0,W,H,'#2a3a46');c.globalAlpha=1;for(let k=0;k<W*H/2500;k++){const h=(n:number)=>{const v=Math.sin(k*12.9898+n*78.233)*43758.5453;return v-Math.floor(v);};c.globalAlpha=.3;r(h(1)*(W-16),h(2)*(H-6),8+h(3)*12,3+h(4)*4,'#9fb4c4');c.globalAlpha=1;}}
+  else if(t.wet){c.globalAlpha=.25;r(0,0,W,H,'#2a3a46');for(let k=0;k<W*H/5000;k++){const h=(n:number)=>{const v=Math.sin(k*12.9898+n*78.233)*43758.5453;return v-Math.floor(v);};
+   // 물웅덩이: 옥상 바닥보다 어둡게 고인 자리(불빛은 바깥의 빛이 비춘다). 두 겹으로 둥글게.
+   const x=h(1)*(W-30),y=h(2)*(H-14),w=14+h(3)*18,d=6+h(4)*6;c.globalAlpha=.22;r(x+2,y,w-4,d,'#16202a');r(x,y+2,w,d-4,'#16202a');}c.globalAlpha=1;}
   // 밤: 계단실 문 위 등과 실외기 줄의 작은 불이 옥상 바닥을 데운다.
   if(t.n>.2){
    const glow=(x:number,y:number,rad:number,a:number)=>{const g=c.createRadialGradient(x,y,0,x,y,rad);g.addColorStop(0,'#ffd79a');g.addColorStop(1,'#ffd79a00');c.globalAlpha=Math.min(1,t.n)*a;c.fillStyle=g;c.fillRect(x-rad,y-rad,rad*2,rad*2);c.globalAlpha=1;};
-   glow(3.2*8,(1.6+1.9)*8,40,.55);
+   // 계단실 등 · 전구 줄은 바깥의 빛(terraceLight)이 비춘다. 여기는 실외기의 작은 불만.
    for(let k=0;k<3;k++)glow((11+k*4)*8,1.6*8,18,.25);
-   // 평상 위 전구 줄의 따뜻한 빛
-   for(const s of this.roofSpots)if(s.r>0)glow((s.x-this.roofAt.x0)*8,(s.z-this.roofAt.z0)*8,s.r*14,.6);
   }
   this.roofBulb.color.copy(officeColor(t.n>.25?'#ffd27a':tint('#f3e6c4')));
   this.roofWire.color.copy(officeColor(tint('#3a3c46')));
@@ -428,8 +523,9 @@ export class OfficeTerrace {
  private plane=new PlaneGeometry(96,48,1,16);
  private roadMat=new ShaderMaterial({
    transparent:true,depthWrite:false,side:DoubleSide,uniforms:{road:{value:this.street.map}},
-   vertexShader:'varying vec2 p; varying vec4 screen;void main(){p=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);screen=gl_Position;}',
-   fragmentShader:'varying vec2 p; varying vec4 screen;uniform sampler2D road;void main(){vec4 col=texture2D(road,p);col.a=1.-smoothstep(.36,.49,abs(p.x-.5));gl_FragColor=col;}'
+   vertexShader:'varying vec2 p;varying vec3 tlW;void main(){p=uv;vec4 w=modelMatrix*vec4(position,1.);tlW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}',
+   fragmentShader:`varying vec2 p;varying vec3 tlW;uniform sampler2D road;${TERRACE_LIGHT_GLSL}
+    void main(){vec4 col=texture2D(road,p);col.a=1.-smoothstep(.36,.49,abs(p.x-.5));col.rgb=terraceLit(col.rgb,tlW,vec3(0.,1.,0.),gl_FragCoord.xy);gl_FragColor=col;}`
  });
  private facade=new MeshBasicMaterial({map:this.lower.map});
  private rearFacade=new MeshBasicMaterial({map:this.rear.map});
@@ -468,6 +564,7 @@ export class OfficeTerrace {
   this.back.add(this.outlook.mesh,this.block,this.pedestrians.group,this.roof,this.town.group);
   this.block.add(this.trees);
   uniforms.snowSteps.value=this.pedestrians.steps.map;
+  Object.assign(this.roadMat.uniforms,terraceLightUniformsOf(uniforms));
   const plane=new Mesh(this.plane,this.roadMat);
   plane.rotation.x=-Math.PI/2;plane.position.set(4,-5.65,12);plane.renderOrder=-10;this.block.add(plane);
   const slab=new MeshBasicMaterial({color:officeColor('#393b54')});
@@ -578,6 +675,7 @@ export class OfficeTerrace {
       g.position.set(4+dir*((t*(2.1+i*.22)+i*14+44)%91-45.5),-5.6,(dir<0?4.1:6.3)-this.roadOffset);
     }
   }
+  this.shine(tone,w.minutes,theta,focus,t);
   this.camera.copy(source);
   this.camera.near=.12;this.camera.far=source.far+260;
   this.camera.updateProjectionMatrix();this.camera.updateMatrixWorld();

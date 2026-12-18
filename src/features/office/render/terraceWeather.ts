@@ -23,6 +23,10 @@ function minuteAt(at:number) {
  * 서울의 이번 달(0~11). 테라스 하늘 · 창가 햇빛 · 날씨 창의 '새벽' · '노을' 시각이 모두 이것 하나를 쓴다 —
  * 따로 세면 한쪽만 바뀌었을 때 '노을'을 눌러도 하늘은 노을이 아니게 된다.
  */
+/** 서울의 요일(0 = 일요일). 일요일에 쉬는 가게의 불빛에 쓴다. */
+export function terraceWeekdayAt(at = Date.now()):number {
+  return seoul(at).getUTCDay();
+}
 export function terraceMonthAt(at = Date.now()):number {
   return seoul(at).getUTCMonth();
 }

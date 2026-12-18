@@ -16,6 +16,7 @@ import type { TerraceTone } from './terraceSky.js';
 const PX = 10;
 const FLOOR = -STREET_Y / 2;
 
+export type TownLight = { kind: 'lamp' | 'shop'; x: number; y: number; z: number; hue: string; shop?: { open: [number, number]; sunday?: boolean; neon?: boolean } };
 type Shop = { name: string; bg: string; fg: string; open: [number, number]; sunday?: boolean; size?: number; neon?: boolean };
 type Lot = {
   dx0: number; dx1: number; floors: number; wall: string; side: 'far' | 'near';
@@ -194,7 +195,8 @@ function paintTop(c: CanvasRenderingContext2D, lot: Lot, p: Paint): void {
   if (tone.snow) { c.globalAlpha = 0.85; r(0, 0, W, H, '#e3ecf2'); c.globalAlpha = 1; }
   else if (tone.wet) {
     c.globalAlpha = 0.22; r(0, 0, W, H, '#1f2c38'); c.globalAlpha = 1;
-    for (let k = 0; k < 6; k++) { c.globalAlpha = 0.4; r(hash(lot.seed, k, 8) * (W - 14), hash(lot.seed, k, 9) * (H - 5), 14, 5, '#9fb4c4'); c.globalAlpha = 1; }
+    // 물웅덩이: 바닥보다 어둡게 고인 자리(비친 불빛은 바깥의 빛이 그린다).
+    for (let k = 0; k < 5; k++) { const x = hash(lot.seed, k, 8) * (W - 18), y = hash(lot.seed, k, 9) * (H - 7); c.globalAlpha = 0.34; r(x + 2, y, 14, 6, '#141d26'); r(x, y + 2, 18, 2, '#141d26'); c.globalAlpha = 1; }
   }
   if (tone.n > 0.2) {
     const g = c.createRadialGradient(W * 0.3, H * 0.45, 0, W * 0.3, H * 0.45, 26);
@@ -220,6 +222,12 @@ export class TerraceTown {
   private props = new Map<string, MeshBasicMaterial>();
   private wires: { line: Line; material: LineBasicMaterial }[] = [];
   private lamps: MeshBasicMaterial[] = [];
+  private spots: TownLight[] = [];
+
+  /** 밤에 둘레를 비추는 자리(세계 좌표): 전봇대의 가로등과 1층 가게 앞. 가게가 문을 열었는지는 OfficeTerrace 가 시각으로 본다. */
+  lightSpots(): readonly TownLight[] { return this.spots; }
+  /** 스스로 빛나는 재질(등) — 바깥의 빛을 받지 않는다. */
+  glowing(): readonly MeshBasicMaterial[] { return this.lamps; }
 
   /**
    * 골목을 테라스에 맞춰 세운다. cx: 테라스 가운데의 x, farZ: 길 건너 건물의 정면, nearZ: 우리 쪽 건물의 정면,
@@ -249,6 +257,13 @@ export class TerraceTown {
       group.add(mesh);
       this.group.add(group);
       this.built.push({ lot, ctx, map, mesh, side, top: roofCanvas.ctx, topMap: roofCanvas.map, group, x0, x1, front: lot.side === 'far' ? z0 : nearZ });
+      // 1층 가게마다 문 앞 보도에 불빛 하나(네온 간판이면 글자 빛깔, 아니면 가게 안의 따뜻한 빛).
+      lot.shops.forEach((shop, i) => {
+        this.spots.push({
+          kind: 'shop', x: x0 + ((i + 0.5) * w) / lot.shops.length, y: STREET_Y + 1.2, z: lot.side === 'far' ? z0 - 1 : nearZ + 1,
+          hue: shop.neon ? shop.fg : mix(shop.bg, '#ffd9a0', 0.6), shop: { open: shop.open, sunday: shop.sunday, neon: shop.neon },
+        });
+      });
       // 옥상: 난간 턱 · 물탱크 · 실외기 · 계단실 · 스티로폼 텃밭
       const top = STREET_Y + h, put = (px: number, py: number, pz: number, bw: number, bh: number, bd: number, color: string) => {
         const m = new Mesh(this.unit, this.prop(color)); m.scale.set(bw, bh, bd); m.position.set(px, top + py + bh / 2, pz); group.add(m);
@@ -279,6 +294,7 @@ export class TerraceTown {
       const lamp = new MeshBasicMaterial({ color: officeColor('#c9c6bb') });
       this.lamps.push(lamp);
       add(px + 0.5, STREET_Y + 4.5, poleZ + 0.75, 0.35, 0.12, 0.3, lamp);
+      this.spots.push({ kind: 'lamp', x: px + 0.5, y: STREET_Y + 4.3, z: poleZ + 0.75, hue: '#ffd9a0' });
     }
     for (let i = 0; i + 1 < poles.length; i++) for (const [y, sag, dz] of [[7.2, 1.1, -0.8], [7.2, 1.4, 0.8], [6.6, 0.9, 0]] as const) {
       const pts: number[] = [];
@@ -337,7 +353,7 @@ export class TerraceTown {
     for (const b of this.built) { b.map.dispose(); b.topMap.dispose(); new Set(b.mesh.material as MeshBasicMaterial[]).forEach((m) => m.dispose()); }
     for (const { line, material } of this.wires) { line.geometry.dispose(); material.dispose(); }
     for (const lamp of this.lamps) lamp.dispose();
-    this.built = []; this.wires = []; this.lamps = [];
+    this.built = []; this.wires = []; this.lamps = []; this.spots = [];
     this.group.clear();
   }
 
