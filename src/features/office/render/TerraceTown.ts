@@ -12,9 +12,32 @@ import { officeColor } from './officeColor.ts';
 import { STREET_Y } from './TerraceStreet.ts';
 import { textPixels } from './terraceView.ts';
 import type { TerraceTone } from './terraceSky.js';
+import type { WebGLProgramParametersWithUniforms } from 'three';
 
 const PX = 10;
 const FLOOR = -STREET_Y / 2;
+/** 카메라를 가리는 건물이 빠지거나 돌아오는 데 걸리는 시간(초). 도트가 4×4 차례로 하나씩 빠진다. */
+const FADE_SECONDS = 0.45;
+const DISSOLVE_GLSL = `uniform float tdFade;
+float tdBayer(vec2 p){
+ const float m[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+ ivec2 q=ivec2(mod(floor(p),4.));return (m[q.x+q.y*4]+.5)/16.;
+}
+`;
+
+/**
+ * 건물 하나의 재질에 '도트로 녹아 사라지기'를 끼운다. 반투명이 아니라 화면의 점을 4×4 차례대로 버리므로
+ * 앞뒤가 꼬이지 않고, 깊이 그림(테라스 빛 · 그림자 계산)도 남은 점끼리 맞는다. fade 는 건물마다 하나다.
+ */
+function dissolvable(material: MeshBasicMaterial, fade: { value: number }): void {
+  material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
+    shader.uniforms.tdFade = fade;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${DISSOLVE_GLSL}`)
+      .replace('#include <clipping_planes_fragment>', 'if(tdBayer(gl_FragCoord.xy)>=tdFade)discard;\n#include <clipping_planes_fragment>');
+  };
+  material.customProgramCacheKey = () => 'town-dissolve';
+}
 
 export type TownLight = { kind: 'lamp' | 'shop'; x: number; y: number; z: number; hue: string; shop?: { open: [number, number]; sunday?: boolean; neon?: boolean } };
 type Shop = { name: string; bg: string; fg: string; open: [number, number]; sunday?: boolean; size?: number; neon?: boolean };
@@ -62,7 +85,7 @@ function hash(a: number, b: number, c: number, d = 0): number {
 }
 
 type Paint = { tone: TerraceTone; minutes: number; lights: number; sunday: boolean };
-type Built = { lot: Lot; ctx: CanvasRenderingContext2D; map: CanvasTexture; mesh: Mesh; side: MeshBasicMaterial; top: CanvasRenderingContext2D; topMap: CanvasTexture; group: Group; x0: number; x1: number; front: number };
+type Built = { lot: Lot; ctx: CanvasRenderingContext2D; map: CanvasTexture; mesh: Mesh; side: MeshBasicMaterial; top: CanvasRenderingContext2D; topMap: CanvasTexture; group: Group; x0: number; x1: number; front: number; fade: { value: number } };
 
 function canvas(w: number, h: number) {
   const c = document.createElement('canvas');
@@ -219,7 +242,9 @@ export class TerraceTown {
   readonly group = new Group();
   private readonly unit = new BoxGeometry(1, 1, 1);
   private built: Built[] = [];
-  private props = new Map<string, MeshBasicMaterial>();
+  /** 소품의 재질 — 건물마다 따로(녹아 사라지는 정도가 건물마다 달라서). 열쇠는 '<건물>|<색>'. */
+  private props = new Map<string, { hex: string; mat: MeshBasicMaterial }>();
+  private lastCull = -1;
   private wires: { line: Line; material: LineBasicMaterial }[] = [];
   private lamps: MeshBasicMaterial[] = [];
   private spots: TownLight[] = [];
@@ -247,6 +272,8 @@ export class TerraceTown {
       const side = new MeshBasicMaterial({ color: officeColor(shade(lot.wall, -22)) });
       const roofCanvas = canvas(Math.round(w * 6), Math.round(d * 6));
       const roof = new MeshBasicMaterial({ map: roofCanvas.map });
+      const fade = { value: 1 }, owner = String(lot.seed);
+      for (const m of [front, side, roof]) dissolvable(m, fade);
       // 면의 순서: +x, -x, 위, 아래, +z, -z. 길 건너 줄은 -z 가, 우리 쪽 이웃은 +z 가 정면이다.
       const mats = lot.side === 'far' ? [side, side, roof, side, side, front] : [side, side, roof, side, front, side];
       const mesh = new Mesh(this.unit, mats);
@@ -256,7 +283,7 @@ export class TerraceTown {
       const group = new Group();
       group.add(mesh);
       this.group.add(group);
-      this.built.push({ lot, ctx, map, mesh, side, top: roofCanvas.ctx, topMap: roofCanvas.map, group, x0, x1, front: lot.side === 'far' ? z0 : nearZ });
+      this.built.push({ lot, ctx, map, mesh, side, top: roofCanvas.ctx, topMap: roofCanvas.map, group, x0, x1, front: lot.side === 'far' ? z0 : nearZ, fade });
       // 1층 가게마다 문 앞 보도에 불빛 하나(네온 간판이면 글자 빛깔, 아니면 가게 안의 따뜻한 빛).
       lot.shops.forEach((shop, i) => {
         this.spots.push({
@@ -266,7 +293,7 @@ export class TerraceTown {
       });
       // 옥상: 난간 턱 · 물탱크 · 실외기 · 계단실 · 스티로폼 텃밭
       const top = STREET_Y + h, put = (px: number, py: number, pz: number, bw: number, bh: number, bd: number, color: string) => {
-        const m = new Mesh(this.unit, this.prop(color)); m.scale.set(bw, bh, bd); m.position.set(px, top + py + bh / 2, pz); group.add(m);
+        const m = new Mesh(this.unit, this.prop(color, owner, fade)); m.scale.set(bw, bh, bd); m.position.set(px, top + py + bh / 2, pz); group.add(m);
       };
       put((x0 + x1) / 2, 0, lot.side === 'far' ? z0 + 0.1 : z0 + d - 0.1, w, 0.3, 0.2, '#c9c4b9');
       (lot.props ?? []).forEach((kind, i) => {
@@ -275,7 +302,7 @@ export class TerraceTown {
         else if (kind === 'ac') { for (let k = 0; k < 3; k++) put(px + k * 0.95, 0, pz, 0.85, 0.6, 0.45, '#e7e3dc'); }
         else if (kind === 'hut') {
           put(px, 0, pz, 2.6, 1.9, 2.2, '#ddd6c9'); put(px, 1.9, pz, 2.8, 0.12, 2.4, '#b9b2a6');
-          const lamp = new MeshBasicMaterial({ color: officeColor('#c9c6bb') }); this.lamps.push(lamp);
+          const lamp = new MeshBasicMaterial({ color: officeColor('#c9c6bb') }); this.lamps.push(lamp); dissolvable(lamp, fade);
           const door = new Mesh(this.unit, lamp); door.scale.set(0.3, 0.14, 0.08); door.position.set(px - 0.6, top + 1.55, pz + (lot.side === 'far' ? -1.12 : 1.12)); group.add(door);
         }
         else { for (let k = 0; k < 3; k++) { put(px + k * 0.9, 0, pz, 0.8, 0.3, 0.55, '#f2f0ea'); put(px + k * 0.9, 0.3, pz, 0.7, 0.16, 0.45, k % 2 ? '#5e9b55' : '#7aa85a'); } }
@@ -315,13 +342,26 @@ export class TerraceTown {
 
   /**
    * 줌아웃한 카메라가 건물 뒤(길 건너 줄을 넘어서거나 이웃 건물 뒤)로 가면 그 건물을 치운다 — 미니어처를 위에서 보듯,
-   * 카메라와 테라스 사이를 막는 건물만 빠진다.
+   * 카메라와 테라스 사이를 막는 건물만 빠진다. 툭 없어지지 않고 FADE_SECONDS 동안 도트로 녹아 빠지고, 돌아올 때도 같다.
+   * now: 초(이어지는 시계), instant: 움직임 최소 — 바로 바뀐다.
    */
-  cull(cameraX: number, cameraZ: number): void {
+  cull(cameraX: number, cameraZ: number, now: number, instant = false): void {
+    const dt = this.lastCull < 0 ? FADE_SECONDS : Math.min(0.1, Math.max(0, now - this.lastCull));
+    this.lastCull = now;
+    const step = instant ? 1 : dt / FADE_SECONDS;
     for (const b of this.built) {
       const inside = cameraX > b.x0 - 4 && cameraX < b.x1 + 4;
-      b.group.visible = !inside || (b.lot.side === 'far' ? cameraZ < b.front + 0.5 : cameraZ > b.front - 0.5);
+      const want = !inside || (b.lot.side === 'far' ? cameraZ < b.front + 0.5 : cameraZ > b.front - 0.5) ? 1 : 0;
+      b.fade.value = want ? Math.min(1, b.fade.value + step) : Math.max(0, b.fade.value - step);
+      b.group.visible = b.fade.value > 0;
     }
+  }
+
+  /** 그림자 지도를 그리는 동안만 모든 건물을 세운다(카메라 때문에 빠진 건물도 그림자는 드리운다). 돌려놓는 함수를 준다. */
+  showAll(): () => void {
+    const off = this.built.filter((b) => !b.group.visible);
+    for (const b of off) b.group.visible = true;
+    return () => { for (const b of off) b.group.visible = false; };
   }
 
   /** 분 · 날씨가 바뀔 때: 정면 그림(창 · 간판 · 가게)과 옆면 · 옥상 · 소품의 빛깔. */
@@ -337,29 +377,32 @@ export class TerraceTown {
       paintTop(b.top, b.lot, p);
       b.topMap.needsUpdate = true;
     }
-    for (const [hex, mat] of this.props) mat.color.copy(officeColor(tone.snow && hex === '#c9c4b9' ? '#e8eef2' : tone.tint(hex, 0.66)));
+    for (const { hex, mat } of this.props.values()) mat.color.copy(officeColor(tone.snow && hex === '#c9c4b9' ? '#e8eef2' : tone.tint(hex, 0.66)));
     for (const { material } of this.wires) material.color.copy(officeColor(tone.tint('#2c2e36', 0.4)));
     const lampOn = tone.n > 0.3;
     for (const lamp of this.lamps) lamp.color.copy(officeColor(lampOn ? '#ffe4a4' : tone.tint('#c9c6bb', 0.66)));
   }
 
-  private prop(color: string): MeshBasicMaterial {
-    let m = this.props.get(color);
-    if (!m) { m = new MeshBasicMaterial({ color: officeColor(color) }); this.props.set(color, m); }
-    return m;
+  private prop(color: string, owner = 'street', fade?: { value: number }): MeshBasicMaterial {
+    const key = owner + '|' + color;
+    let p = this.props.get(key);
+    if (!p) { p = { hex: color, mat: new MeshBasicMaterial({ color: officeColor(color) }) }; if (fade) dissolvable(p.mat, fade); this.props.set(key, p); }
+    return p.mat;
   }
 
   private clear(): void {
     for (const b of this.built) { b.map.dispose(); b.topMap.dispose(); new Set(b.mesh.material as MeshBasicMaterial[]).forEach((m) => m.dispose()); }
     for (const { line, material } of this.wires) { line.geometry.dispose(); material.dispose(); }
     for (const lamp of this.lamps) lamp.dispose();
+    // 건물마다의 소품 재질은 건물과 함께 버린다(다시 세우면 새 건물의 녹는 정도에 묶인다).
+    for (const [key, { mat }] of this.props) if (!key.startsWith('street|')) { mat.dispose(); this.props.delete(key); }
     this.built = []; this.wires = []; this.lamps = []; this.spots = [];
     this.group.clear();
   }
 
   dispose(): void {
     this.clear();
-    for (const m of this.props.values()) m.dispose();
+    for (const { mat } of this.props.values()) mat.dispose();
     this.props.clear();
     this.unit.dispose();
   }

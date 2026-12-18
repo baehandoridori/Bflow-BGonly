@@ -268,100 +268,66 @@ function build(): Built {
 }
 
 /**
- * 도트 구름 한 장(예전 시안의 구름 그리기 그대로): 스물두 기둥으로 부푼 몸통 · 위의 밝은 테 · 아래 그늘 · 밑의 가는 줄.
- * 높이로 나눈 세 층(먼 · 가운데 · 가까운)이 따로 흐른다 — 지평선 가까이(멀리) 있는 구름은 느리고, 위(가까이)는 빠르다.
- * 한 칸 2바이트(16비트)에 세 층을 5비트씩: 아래 3비트는 그림의 값, 위 2비트는 덩이 가장자리에서 안쪽으로 몇 칸인지(0~3).
- * 셰이더는 이 깊이로 덩이를 가장자리부터 도트 무늬로 깎아 — 구름이 천천히 부풀고, 줄고, 흩어지고, 다시 생긴다.
- * 맨 위 1비트는 '흐린 날에만 보이는 큰 구름'(가까운 층)의 표시다.
+ * 도트 구름 한 장 — 코덱스 시안(v1.165.0 terraceSky 의 makeSky)의 구름을 같은 난수 순서 그대로 그린다: 네 방향마다 가는 줄 백 개,
+ * 뭉게구름 여덟(스물두 기둥으로 부푼 몸통 · 위의 밝은 테 · 아래 그늘 · 밑의 가는 줄), 흐린 날에만 더해지는 큰 구름 열둘.
+ * 셋을 높이(멀고 가까움)에 따라 층으로 나눠 따로 흐르게 한다: 가는 줄(먼 층, 느림) · 뭉게구름(가운데) · 흐린 날의 큰 구름(가까운 층, 빠름).
+ * 한 칸 2바이트(16비트)에 세 층을 5비트씩: 아래 3비트는 그림의 값, 위 2비트는 그 구름의 짙기(시안의 알파를 네 단으로).
  * 값: 1 옅은 줄 · 2 밑줄 · 3 그늘 · 4 몸통 · 5 밝은 테.
  */
 function cloudMap(): Uint8Array {
   const N = VIEW_W * CLOUD_H;
-  const tones = [new Uint8Array(N), new Uint8Array(N), new Uint8Array(N)], over = new Uint8Array(N);
-  let seed = 7443;
-  const rnd = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
-  let overcast = false;
-  const set = (L: number, x: number, y: number, w: number, h: number, v: number) => {
-    for (let j = 0; j < h; j++) {
-      const yy = Math.round(y) + j;
-      if (yy < 0 || yy >= CLOUD_H) continue;
-      for (let i = 0; i < w; i++) {
-        const xx = ((Math.round(x) + i) % VIEW_W + VIEW_W) % VIEW_W, k = yy * VIEW_W + xx;
-        tones[L][k] = v;
-        if (L === 2) over[k] = overcast ? 1 : 0;
-      }
-    }
-  };
-  const cloud = (L: number, x: number, y: number, w: number, h: number) => {
-    const a = Math.max(2, Math.round(w / 22)), puffs: number[] = [];
-    for (let j = 0; j < 22; j++) { const u = j / 22; puffs.push(Math.round(((0.24 + 0.65 * Math.sin(Math.PI * u) ** 2 + 0.14 * Math.sin(u * 26)) * h * (0.85 + rnd() * 0.35)) / 2) * 2); }
-    for (let j = 0; j < 22; j++) {
-      const left = x + a * j, top = y - puffs[j], s = Math.round(puffs[j] * 0.3);
-      set(L, left, top, a, puffs[j], 4);
-      set(L, left, top, a, 2 + Math.round(rnd()), 5);
-      set(L, left, y - s, a, s, 3);
-      if (j % 3 === 0) set(L, left - a, y + 2 + Math.floor(rnd() * 3), a * 3, 1, 2);
-    }
-    set(L, x - 8, y, w + 20, 1, 2);
-  };
-  // 시안의 한 화면(640칸)에 놓였던 구름 여덟 — 네 방향에 조금씩 다르게. 지평선에서 37~87줄 위에 뜬다(가운데 층).
-  const skies = [[-35, 35, 112, 24], [82, 50, 76, 14], [182, 19, 65, 8], [225, 63, 100, 12], [355, 42, 83, 12], [515, 34, 161, 33], [468, 65, 74, 9], [20, 69, 63, 11]];
+  const layers = [new Uint8Array(N), new Uint8Array(N), new Uint8Array(N)];
   const LIFT = HZ - 106;
-  for (let s = 0; s < 4; s++) {
-    const x0 = s * 640 + Math.floor(rnd() * 90);
-    // 먼 층: 지평선 바로 위의 옅은 줄과 납작한 작은 구름
-    for (let i = 0; i < 70; i++) set(0, x0 + rnd() * 640, Math.floor(rnd() * 34 + 50) + LIFT, 3 + Math.floor(rnd() * 32), 1, 1);
-    for (let i = 0; i < 9; i++) cloud(0, x0 + rnd() * 640, LIFT + 66 + Math.floor(rnd() * 16), 38 + rnd() * 54, 5 + rnd() * 6);
-    // 가운데 층: 시안의 여덟 덩이와 조금 더
-    for (const [x, y, w, h] of skies) cloud(1, x0 + x + Math.floor(rnd() * 40 - 20), y + LIFT + Math.floor(rnd() * 8 - 4), w, h);
-    for (let i = 0; i < 5; i++) cloud(1, x0 + rnd() * 640, LIFT + 24 + Math.floor(rnd() * 36), 60 + rnd() * 60, 8 + rnd() * 8);
-    // 가까운 층: 흐린 날에만 보이는 큰 구름(먼저 깔고), 그 위에 맑은 날에도 가끔 지나가는 큰 뭉게구름
-    overcast = true;
-    for (let i = 0; i < 10; i++) cloud(2, x0 + rnd() * 750 - 140, LIFT + 10 + rnd() * 66, 130 + rnd() * 89, 15 + rnd() * 17);
-    overcast = false;
-    for (let i = 0; i < 4; i++) cloud(2, x0 + rnd() * 640, LIFT - 20 + rnd() * 50, 140 + rnd() * 110, 20 + rnd() * 18);
-  }
-  // 덩이 가장자리에서 안쪽으로 몇 칸인지(0~3): 여덟 이웃이 모두 구름이면 한 칸 더 깊다(옆은 한 바퀴 이어진다).
-  const out = new Uint8Array(N * 2);
-  const depths = tones.map((tone) => {
-    let d = new Uint8Array(N);
-    for (let level = 1; level <= 3; level++) {
-      const next = d.slice();
-      for (let y = 1; y < CLOUD_H - 1; y++) for (let x = 0; x < VIEW_W; x++) {
-        const k = y * VIEW_W + x;
-        if (!tone[k] || d[k] !== level - 1) continue;
-        let deep = true;
-        for (let j = -1; j <= 1 && deep; j++) for (let i = -1; i <= 1; i++) {
-          const q = (y + j) * VIEW_W + (x + i + VIEW_W) % VIEW_W;
-          if (!tone[q] || d[q] < level - 1) { deep = false; break; }
-        }
-        if (deep) next[k] = level;
-      }
-      d = next;
+  let L = 0, shade = 0;
+  const R = Math.round, F = Math.floor;
+  // 시안의 rect: 칸에 맞춰 반올림한 네모(가로는 한 바퀴 이어진다).
+  const rect = (x: number, y: number, w: number, h: number, v: number) => {
+    const x0 = R(x), y0 = R(y) + LIFT, ww = R(w), hh = R(h);
+    for (let j = 0; j < hh; j++) {
+      const yy = y0 + j;
+      if (yy < 0 || yy >= CLOUD_H) continue;
+      for (let i = 0; i < ww; i++) layers[L][yy * VIEW_W + ((((x0 + i) % VIEW_W) + VIEW_W) % VIEW_W)] = v | (shade << 3);
     }
-    return d;
-  });
+  };
+  for (let s = 0; s < 4; s++) {
+    const ox = s * 640;
+    let seed = 7443 + s * 83;
+    const random = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296);
+    const cloud = (x: number, y: number, w: number, h: number) => {
+      const a = R(w / 22), puffs: number[] = [];
+      for (let j = 0; j < 22; j++) { const u = j / 22; puffs.push(R(((0.24 + 0.65 * Math.sin(Math.PI * u) ** 2 + 0.14 * Math.sin(u * 26)) * h * (0.85 + random() * 0.35)) / 2) * 2); }
+      for (let j = 0; j < 22; j++) {
+        const left = x + a * j, top = y - puffs[j];
+        rect(left, top, a, puffs[j], 4);
+        rect(left, top, a, 2 + R(random()), 5);
+        rect(left, y - R(puffs[j] * 0.3), a, R(puffs[j] * 0.3), 3);
+        if (j % 3 === 0) rect(left - a, y + 2 + F(random() * 3), a * 3, 1, 2);
+      }
+      rect(x - 8, y, w + 20, 1, 2);
+    };
+    // 가는 줄 백 개(먼 층). 짙기 .12~.28.
+    L = 0;
+    for (let i = 0; i < 100; i++) {
+      const x = random() * 640, y = F(random() * 83 + 5);
+      shade = Math.min(3, F(random() * 4));
+      rect(ox + x, y, 3 + random() * 32, 1, 1);
+    }
+    // 뭉게구름 여덟(가운데 층). 짝수 번째는 .96, 홀수 번째는 .8.
+    L = 1;
+    const skies = [[-35, 35, 112, 24], [82, 50, 76, 14], [182, 19, 65, 8], [225, 63, 100, 12], [355, 42, 83, 12], [515, 34, 161, 33], [468, 65, 74, 9], [20, 69, 63, 11]];
+    for (let i = 0; i < skies.length; i++) { shade = i % 2 ? 0 : 3; const [x, y, w, h] = skies[i]; cloud(ox + x, y, w, h); }
+    // 흐린 날의 큰 구름 열둘(가까운 층). 짙기 .43~.87.
+    L = 2;
+    for (let i = 0; i < 12; i++) { shade = Math.min(3, F(random() * 4)); cloud(ox + random() * 750 - 140, random() * 61 + 14, 130 + random() * 89, 15 + random() * 17); }
+  }
+  const out = new Uint8Array(N * 2);
   for (let k = 0; k < N; k++) {
-    let v = 0;
-    for (let L = 0; L < 3; L++) if (tones[L][k]) v |= (tones[L][k] | (depths[L][k] << 3)) << (5 * L);
-    if (over[k] && tones[2][k]) v |= 1 << 15;
+    const v = layers[0][k] | (layers[1][k] << 5) | (layers[2][k] << 10);
     out[k * 2] = v & 255; out[k * 2 + 1] = v >> 8;
   }
   return out;
 }
 
-/** 구름 덩이가 지금 보이는 정도(0~1). 층마다 80칸씩 32 묶음이 53초쯤에 한 번 새 값으로 천천히 옮겨 간다. 셰이더의 presence 와 같다. */
-function chash(x: number): number {
-  x >>>= 0; x ^= x >>> 16; x = Math.imul(x, 0x7feb352d) >>> 0; x ^= x >>> 15; x = Math.imul(x, 0x846ca68b) >>> 0; x ^= x >>> 16;
-  return x >>> 0;
-}
-function h2(i: number, j: number): number { return (chash((i + chash((j + 0x9e37) >>> 0)) >>> 0) & 0xffffff) / 16777216; }
-function cloudPresence(L: number, cx: number, time: number, cover: number): number {
-  const c = (((cx % VIEW_W) + VIEW_W) % VIEW_W) / 80, i = Math.floor(c), sm = (v: number) => v * v * (3 - 2 * v), f = sm(c - i);
-  const e = time + L * 7.3, ei = Math.floor(e), ef = sm(e - ei), i1 = (i + 1) % 32;
-  const a = h2(i + L * 32, ei) * (1 - ef) + h2(i + L * 32, ei + 1) * ef, b = h2(i1 + L * 32, ei) * (1 - ef) + h2(i1 + L * 32, ei + 1) * ef;
-  return Math.max(0, Math.min(1, (a * (1 - f) + b * f - (1 - cover)) * 4 + 0.5));
-}
 /** 바람: 1 을 가운데로 0.3~1.7 배를 오가는 세기(돌풍)의 적분 — 흐른 거리. */
 function windRun(t: number): number {
   return t + (0.45 / 0.031) * (1 - Math.cos(0.031 * t)) + (0.25 / 0.117) * (Math.cos(1) - Math.cos(0.117 * t + 1));
@@ -440,9 +406,16 @@ function seasonLeaf(c: [number, number, number], month: number): [number, number
   return mix3(c, [128, 112, 100], 0.6);                                   // 겨울: 마른 가지
 }
 
-// ── 밤의 하늘: 맑으면 짙은 남색, 흐리면 도시 불빛에 물든 갈색 구름(서울의 밤) ──
-const NIGHT_CLEAR = [[9, 13, 33], [22, 28, 62], [58, 50, 80]];
-const NIGHT_OVER = [[24, 21, 33], [44, 37, 52], [96, 70, 72]];
+// ── 밤의 하늘: 시안의 밤빛(남보라) 그대로, 자정을 지나면 더 짙은 남색으로 가라앉는다(새벽 두세 시가 가장 짙다) ──
+const DEEP: readonly [number, number, number] = [0.7, 0.74, 0.86];
+function deepNight(minutes: number, n: number): number {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  return n * cl(Math.cos(((m - 150) / 1440) * 2 * Math.PI) * 1.3) * 0.75;
+}
+/** 하늘에 그리는 해 · 달의 높이(줄): 하루 가장 높이 뜨는 때가 지평선 위 66줄 — 시안처럼 늘 화면 안에서 움직이고, 지평선에 닿으면 먼 건물 뒤로 진다. */
+function skyRow(e: number, top: number): number {
+  return e <= 0 ? HZ - 2 - e * EV : HZ - 2 - 64 * Math.pow(Math.min(1, e / top), 0.85);
+}
 /** 당인리 발전소 굴뚝 꼭대기(연기가 오르는 곳). */
 const STACKS = [[viewColumn(203.4) + 1, HZ - 44], [viewColumn(204.6) + 1, HZ - 41]];
 
@@ -450,10 +423,9 @@ const VERTEX = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy
 const FRAGMENT = `
  uniform sampler2D viewMap,palette,glowNear,glowWide,cloudMap;
  uniform vec4 frame,sun,moon,plane,bolt,bow,glowLevel,meteor;
- uniform vec3 skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,floorTop,floorDeep;
- uniform vec4 covers;
+ uniform vec3 skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,sunDisc,sunGlow,floorTop,floorDeep;
  uniform vec3 drifts;
- uniform float cloudTime,bob,cloudAlpha,rays,curtain;
+ uniform float bob,cloudAlpha,overcast,curtain;
  uniform float lights,night,dusk,seconds,stars,snow,flash,fog,clock,birds,smoke;
  varying vec2 vUv;
  const float W=${VIEW_W}.,H=${VIEW_H}.,HZ=${HZ}.,SPAN=${SPAN}.,CH=${CLOUD_H}.;
@@ -464,49 +436,33 @@ const FRAGMENT = `
   vec4 g=texture2D(glowNear,uv)+texture2D(glowWide,uv)*wide;
   return g.r*vec3(1.,.45,.66)*glowLevel.x+g.g*vec3(1.,.72,.42)*glowLevel.y+g.b*vec3(1.,.86,.66)*glowLevel.z+g.a*vec3(1.,.58,.36)*glowLevel.w;
  }
- // 하늘: 두 줄씩 끊어 칠한 그러데이션(도트 그림의 하늘).
- vec3 skyAt(float y){float t=clamp(floor(y/2.)*2./(HZ+8.),0.,1.);vec3 c=t<.55?mix(skyTop,skyMid,t/.55):mix(skyMid,skyLow,(t-.55)/.45);
+ // 하늘: 두 줄씩 끊어 칠한 그러데이션(시안 그대로 — 위 · 가운데 · 지평선 세 빛을 지평선 위 104줄에 걸쳐 섞는다).
+ vec3 skyAt(float y){float t=clamp((floor(y/2.)*2.-(HZ-106.))/104.,0.,1.);vec3 c=t<.56?mix(skyTop,skyMid,t/.56):mix(skyMid,skyLow,(t-.56)/.44);
   return c+cityGlow*exp(-max(0.,HZ-y)/26.);}
+ // 시안의 둥근 도트(oval): 줄마다 반올림한 반폭.
+ bool oval(float dx,float dy,float r){return abs(dy)<=r&&abs(dx)<=floor(r*sqrt(max(0.,1.-dy*dy/((r+.35)*(r+.35))))+.5);}
  const float TB[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
  float bayer4(vec2 p){ivec2 q=ivec2(mod(floor(p),4.));return (TB[q.x+q.y*4]+.5)/16.;}
  float vn1(float p){float i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(hash(vec2(i,7.)),hash(vec2(i+1.,7.)),f);}
- // 도트 구름 그림의 한 칸: 세 층이 5비트씩(값 3비트 + 가장자리에서의 깊이 2비트), 맨 위 1비트는 흐린 날에만 보이는 큰 구름.
+ // 도트 구름 그림의 한 칸: 세 층이 5비트씩(값 3비트 + 짙기 2비트).
  int cloudBits(float cx,float cy){
   if(cy<0.||cy>=CH)return 0;
   vec2 s=texture2D(cloudMap,vec2((mod(floor(cx),W)+.5)/W,(cy+.5)/CH)).rg;
   return int(s.r*255.+.5)+(int(s.g*255.+.5)<<8);
  }
- uint chash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
- float h2(float i,float j){return float(chash(uint(i)+chash(uint(j)+0x9e37u))&0xffffffu)/16777216.;}
- // 덩이가 지금 보이는 정도(0~1): 층마다 80칸씩 32 묶음이 53초쯤에 한 번 새 값으로 천천히 옮겨 간다(cloudPresence 와 같다).
- float presence(float L,float cx,float cover){
-  float c=mod(cx,W)/80.,i=floor(c),f=fract(c);f=f*f*(3.-2.*f);
-  float e=cloudTime+L*7.3,ei=floor(e),ef=fract(e);ef=ef*ef*(3.-2.*ef);
-  float i1=mod(i+1.,32.);
-  float a=mix(h2(i+L*32.,ei),h2(i+L*32.,ei+1.),ef),b=mix(h2(i1+L*32.,ei),h2(i1+L*32.,ei+1.),ef);
-  return clamp((mix(a,b,f)-(1.-cover))*4.+.5,0.,1.);
- }
- // 한 층의 구름 값(0 = 없음): 덩이가 보이는 만큼만 남기고, 가장자리부터 도트 무늬로 깎는다 — 부풀고 줄고 흩어지고 다시 생긴다.
- float cloudLayer(float L,float cx,float cy,float cover,float b4){
-  int v=cloudBits(cx,cy);
-  int bits=(v>>(5*int(L)))&31;
+ // 한 층의 구름: x 는 그림의 값(0 = 없음), y 는 그 구름의 짙기(시안의 알파 — 가는 줄 .12~.28, 뭉게구름 .8 · .96, 큰 구름 .43~.87).
+ vec2 cloudLayer(float L,float cx,float cy){
+  int bits=(cloudBits(cx,cy)>>(5*int(L)))&31;
   float tone=float(bits&7);
-  if(tone<.5)return 0.;
-  if(L>1.5&&((v>>15)&1)==1)cover=covers.w;
-  float pr=presence(L,cx,cover);
-  return float(bits>>3)+b4>=(1.-pr)*4.2?tone:0.;
+  if(tone<.5)return vec2(0.);
+  float k=float(bits>>3)+.5;
+  return vec2(tone,L<.5?.12+.04*k:L<1.5?.76+.06*k:.43+.11*k);
  }
- vec3 cloudPaint(vec3 col,float k,float a,float dx,float hz){
-  if(k<.5||a<=0.)return col;
-  vec3 sunLit=sunColor*sun.z*.32*exp(-abs(dx)/110.);
-  vec3 c;float al=.95;
-  if(k<1.5){c=cloudLit;al=.2;}
-  else if(k<2.5){c=cloudLit+sunLit;al=.78;}
-  else if(k<3.5){c=mix(cloudLit,cloudShade,.67)+cityGlow*.9;}
-  else if(k<4.5){c=mix(cloudLit,cloudShade,.35+.46*night)+sunLit*.6+cityGlow*.35;}
-  else c=mix(cloudLit,skyLow,dusk*.38)+sunLit;
-  c=mix(c,hazeColor,hz);
-  return mix(col,c,al*a);
+ // 시안의 구름 색: 흰빛(cloudLit) · 그늘빛(cloudShade)을 섞는다 — 몸통은 밤일수록 그늘빛, 위 테는 노을에 지평선 빛이 돈다.
+ vec3 cloudPaint(vec3 col,vec2 c,float a){
+  if(c.x<.5||a<=0.)return col;
+  vec3 k=c.x<2.5?cloudLit:c.x<3.5?mix(cloudLit,cloudShade,.67):c.x<4.5?mix(cloudLit,cloudShade,.35+.46*night):mix(cloudLit,skyLow,dusk*.38);
+  return mix(col,k,c.y*a);
  }
  // 지평선 아래: 먼 도시 대신 옅은 안개. 두 점 무늬로 끊어 칠하고, 낮게 깔린 안개 줄이 천천히 흐른다.
  vec3 floorAt(float x,float y,float bay,vec2 uv){
@@ -541,18 +497,25 @@ const FRAGMENT = `
    // 별똥별(맑은 밤에 가끔)
    if(meteor.z>0.){vec2 d=vec2(wrapd(x,meteor.x),y-meteor.y);float along=-d.x*.89+d.y*.45,across=abs(d.x*.45+d.y*.89);
     if(across<.8&&along>0.&&along<meteor.w)col+=vec3(.95,.96,1.)*meteor.z*(1.-along/meteor.w);}
-   // 해: 둥근 도트 원반과 옅은 테, 번짐. 낮게 뜰수록 붉고 크게 번진다.
-   float dx=wrapd(x,sun.x),dy=y-sun.y,r=length(vec2(dx,dy));
-   col+=sunColor*sun.z*(.55*exp(-r/(30.+sun.w*40.))+.3*exp(-r/9.));
-   if(r<11.5)col=mix(col,sunColor+vec3(.2),.14*sun.z);
-   if(r<6.6)col=mix(col,sunColor+vec3(.3),sun.z);
-   // 달과 달무리
-   float mdx=wrapd(x,moon.x),mdy=y-moon.y,mr=length(vec2(mdx,mdy));
-   col+=vec3(.55,.6,.75)*moon.z*(.22*exp(-mr/16.)+.1*exp(-mr/50.)*(.4+fog));
-   if(mr<8.5)col=mix(col,vec3(.9,.92,1.),.08*moon.z);
-   if(mr<4.6){float lx=mdx/4.6,edge=sqrt(max(0.,1.-(mdy/4.6)*(mdy/4.6))),c=cos(moon.w*6.2832);
-    float lit=moon.w<.5?step(edge*c,lx):step(lx,-edge*c);
-    col=mix(col,mix(col*1.05,vec3(1.,.97,.86),lit),moon.z);}
+   // 해(시안 그대로): 넓은 번짐 · 옅은 테 · 둥근 도트 원반. 지평선에 닿으면 먼 건물 뒤로 진다.
+   float dx=wrapd(x,sun.x),dy=y-sun.y;
+   if(sun.z>0.){
+    col=mix(col,sunGlow,.43*sun.z*max(0.,1.-length(vec2(dx,dy))/90.));
+    if(oval(dx,dy,19.))col=mix(col,sunDisc,.13*sun.z);
+    if(oval(dx,dy,14.))col=mix(col,sunDisc,sun.z);
+   }
+   // 달(시안 그대로의 크기와 번짐): 오늘의 위상만큼 하늘빛 원으로 가린다(차는 달은 오른쪽, 기우는 달은 왼쪽이 밝다).
+   if(moon.z>0.){
+    float mdx=wrapd(x,moon.x),mdy=y-moon.y;
+    vec3 back=col;
+    col=mix(col,vec3(1.,.97,.93),.43*moon.z*night*max(0.,1.-length(vec2(mdx,mdy))/50.));
+    if(oval(mdx,mdy,15.))col=mix(col,vec3(1.,.97,.86),.13*moon.z);
+    if(oval(mdx,mdy,10.)){
+     float d=mix(1.,20.,1.-abs(moon.w-.5)*2.);
+     vec2 o=floor(vec2(moon.w<.5?-.8:.8,-.6)*d+.5);
+     col=oval(mdx-o.x,mdy-o.y,9.)?mix(col,back,moon.z*.92):mix(col,vec3(1.,.97,.86),moon.z);
+    }
+   }
    // 무지개: 해 반대편 42° 둘레
    if(bow.z>0.){float az=radians(${FROM}.+x*360./W),el=radians((HZ-y)/${EV}.);
     vec3 d=vec3(cos(el)*sin(az),sin(el),cos(el)*cos(az));float aaz=radians(bow.x),ael=radians(bow.y);
@@ -566,13 +529,10 @@ const FRAGMENT = `
      float a=step(dd,1.)*step(.25,puff+.5-dd*.5)*smoothstep(70.,10.,h)*smoke;col=mix(col,mix(vec3(.86,.86,.88)*ambient*1.1,cityGlow*2.+vec3(.12),night),a*.55);}}`).join('\n    ')}
    }
    float b4=bayer4(vec2(x,y));
-   // 빛살: 낮게 뜬 해가 구름 사이로 내리는 빛줄기. 도트 무늬로 끊었고 천천히 돈다(구름이 해를 반쯤 가리면 더 짙다).
-   if(rays>0.&&r>7.){float a=atan(dy,dx);float beam=vn1(a*6.+seconds*.015)*.6+vn1(a*15.-seconds*.02+3.)*.4;
-    if(b4<(beam-.5)*3.2*exp(-r/120.)*rays)col=mix(col,sunColor+vec3(.12),.3);}
-   // 도트 구름: 먼 층 → 가운데 층 → 가까운 층. 층마다 빠르기가 다르고(가까울수록 빠르다), 덩이가 천천히 생기고 흩어진다.
-   col=cloudPaint(col,cloudLayer(0.,x+floor(drifts.x),y,covers.x,b4),cloudAlpha*.92,dx,.22);
-   col=cloudPaint(col,cloudLayer(1.,x+floor(drifts.y),y,covers.y,b4),cloudAlpha,dx,.08);
-   col=cloudPaint(col,cloudLayer(2.,x+floor(drifts.z),y-bob,covers.z,b4),cloudAlpha,dx,0.);
+   // 도트 구름(시안 그대로): 가는 줄(먼 층) → 뭉게구름(가운데 층) → 흐린 날의 큰 구름(가까운 층). 가까울수록 빨리 흐른다.
+   col=cloudPaint(col,cloudLayer(0.,x+floor(drifts.x),y),cloudAlpha);
+   col=cloudPaint(col,cloudLayer(1.,x+floor(drifts.y),y),cloudAlpha);
+   col=cloudPaint(col,cloudLayer(2.,x+floor(drifts.z),y-bob),overcast);
    // 번개: 구름 밑에서 지평선까지 꺾이며 내리친다.
    if(bolt.z>0.&&y>bolt.y&&y<HZ-4.){
     float yy=y-bolt.y,seg=floor(yy/5.),fy=fract(yy/5.);
@@ -588,7 +548,7 @@ const FRAGMENT = `
     float bx=mod(seconds*7.+fi*9.+hash(vec2(fi,2.))*20.,W*.18)+W*.47+fi*3.,by=58.+fi*2.+hash(vec2(fi,5.))*8.+sin(seconds*.7+fi)*2.;
     float ddx=x-floor(bx),ddy=y-floor(by),flap=step(.5,fract(seconds*3.+fi*.37));
     if((ddy==0.&&abs(ddx)<=1.)||(abs(ddx)==2.&&ddy==(flap>.5?-1.:1.)))col=mix(col,vec3(.18,.2,.26),birds);}}
-   col+=glowAt(uv,1.4)*(.3+fog*.55)*night;
+   col+=glowAt(uv,1.4)*(.2+fog*.25)*night;
   }else{
    vec4 base=texture2D(palette,vec2((m+.5)/256.,1./6.));
    vec4 on=texture2D(palette,vec2((m+.5)/256.,.5));
@@ -649,12 +609,13 @@ export class TerraceView {
   private bowFrom = -1e9;
   private sunAz = 0;
   private sunE = -10;
+  private sunRow = 0;
   private rain = false;
-  private covers = [0.6, 0.5, 0.32, 0];
   private over = 0;
+  private overcast = 0;
   private lastFrame = 0;
   /** 바깥의 빛(OfficeTerrace 가 골목 · 옥상 · 데크에 쓴다): 해의 방위 · 높이, 해가 구름에 가린 정도, 번개, 바람, 안개의 빛. */
-  readonly light = { az: 0, e: -10, cover: 0, flash: 0, wind: 1, run: 0, haze: [0.8, 0.85, 0.9] as [number, number, number], sunColor: [1, 0.95, 0.85] as [number, number, number] };
+  readonly light = { az: 0, e: -10, moonAz: 0, moonE: -10, moonLit: 0, cover: 0, flash: 0, wind: 1, run: 0, haze: [0.8, 0.85, 0.9] as [number, number, number], sunColor: [1, 0.95, 0.85] as [number, number, number] };
   private n = 0;
   private clear = false;
   constructor() {
@@ -673,9 +634,9 @@ export class TerraceView {
       uniforms: {
         viewMap: { value: this.map }, palette: { value: this.palette }, glowNear: { value: this.near }, glowWide: { value: this.wide }, cloudMap: { value: this.clouds },
         frame: { value: new Vector4(0, 0, 0.25, 1) },
-        skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), floorTop: v3(), floorDeep: v3(),
-        sun: v4(), moon: v4(), plane: v4(), bolt: v4(), bow: v4(), glowLevel: v4(), meteor: v4(), covers: v4(), drifts: v3(),
-        cloudAlpha: f(1), cloudTime: f(0), bob: f(0), rays: f(0), curtain: f(0),
+        skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), sunDisc: v3(), sunGlow: v3(), floorTop: v3(), floorDeep: v3(),
+        sun: v4(), moon: v4(), plane: v4(), bolt: v4(), bow: v4(), glowLevel: v4(), meteor: v4(), drifts: v3(),
+        cloudAlpha: f(1), overcast: f(0), bob: f(0), curtain: f(0),
         lights: f(0), night: f(0), dusk: f(0), seconds: f(0), stars: f(0), snow: f(0), flash: f(0), fog: f(0), clock: f(0), birds: f(0), smoke: f(1),
       },
     });
@@ -688,30 +649,39 @@ export class TerraceView {
     const u = this.material.uniforms, b = built!;
     const vec = (v: Vector3, c: readonly number[], k = 1 / 255) => v.set(c[0] * k, c[1] * k, c[2] * k);
     const n = tone.n, over = tone.over;
-    const night = NIGHT_CLEAR.map((c, i) => mix3(c, NIGHT_OVER[i], over));
-    const sky = tone.sky.map(hex3);
-    const top = mix3(sky[0], night[0], n), mid = mix3(sky[1], night[1], n), low = mix3(sky[2], night[2], n);
+    // 하늘 · 구름의 빛은 시안의 색표(districtLight) 그대로. 자정이 지나면 한 단 더 짙은 남색으로 가라앉는다.
+    const deep = deepNight(minutes, n), sink = (c: readonly number[]) => mix3(c, [c[0] * DEEP[0], c[1] * DEEP[1], c[2] * DEEP[2]], deep);
+    const sky = tone.sky.map(hex3).map(sink);
+    const top = sky[0], mid = sky[1], low = sky[2];
     vec(u.skyTop.value, top); vec(u.skyMid.value, mid); vec(u.skyLow.value, low);
-    vec(u.cloudLit.value, mix3(mix3(sky[3], sky[2], over * 0.3), [58 + over * 30, 48 + over * 18, 62 + over * 4], n));
-    vec(u.cloudShade.value, mix3(mix3(sky[4], sky[1], 0.25), [18, 18, 32], n));
-    // 서울의 불빛이 지평선 위 하늘과 구름 밑을 물들인다(흐리면 더).
-    vec(u.cityGlow.value, [n * (54 + over * 46), n * (30 + over * 26), n * (18 + over * 10)]);
+    vec(u.cloudLit.value, sky[3]);
+    vec(u.cloudShade.value, sky[4]);
+    // 밤에 서울의 불빛이 지평선 위를 옅은 보랏빛으로 들뜨게 한다(흐리면 조금 더). 갈색으로 물들이지 않는다.
+    vec(u.cityGlow.value, [n * (8 + over * 8) * (1 - deep * 0.5), n * (8 + over * 7) * (1 - deep * 0.5), n * (18 + over * 10) * (1 - deep * 0.5)]);
     const sp = terraceSun(minutes, month);
     this.sunAz = sp.az; this.sunE = sp.e; this.light.az = sp.az; this.light.e = sp.e; this.n = n; this.rain = tone.wet;
     this.clear = weather === 'sun' || weather === 'cloud';
-    const sunSeen = cl((sp.e + 2) / 4) * (1 - over * 0.92);
-    u.sun.value.set(viewColumn(sp.az), HZ - sp.e * EV, sunSeen, ss(18, 0, sp.e));
+    const doy = month * 30.4 + 15, peak = 52.5 + 23.44 * Math.sin((2 * Math.PI * (doy - 81)) / 365);
+    // 해: 시안의 원반과 번짐(흐릴수록 옅다), 하늘에서는 늘 보이는 높이로 그리고 빛과 그림자는 실제 높이로 계산한다.
+    const sunSeen = cl((sp.e + 3) / 3) * (1 - over * 0.99);
+    this.sunRow = Math.round(skyRow(sp.e, peak));
+    u.sun.value.set(Math.round(viewColumn(sp.az)), this.sunRow, sunSeen, 0);
     vec(u.sunColor.value, mix3(hex3(tone.sky[6] ?? '#fff6ce'), [255, 118, 58], ss(16, 0, sp.e)).map((c) => c * 0.9));
+    vec(u.sunDisc.value, mix3(hex3('#ffffeb'), hex3('#fff1ac'), tone.dusk));
+    vec(u.sunGlow.value, hex3('#ffdb80'));
     const phase = moonPhase(at), mp = terraceSun(minutes - phase * 1440, month);
-    const moonUp = mp.e > -2 && phase > 0.06 && phase < 0.94 ? (0.35 + 0.65 * n) * (1 - over * 0.9) : 0;
-    u.moon.value.set(viewColumn(mp.az), HZ - mp.e * EV, moonUp, phase);
-    // 바탕 빛: 낮은 흰빛, 노을은 주황, 흐리면 잿빛, 밤은 달빛 섞인 짙은 파랑(흐린 밤은 도시 불빛이 비친 갈색).
+    const moonUp = mp.e > -3 && phase > 0.06 && phase < 0.94 ? (0.35 + 0.65 * n) * (1 - over * 0.95) * cl((mp.e + 3) / 3) : 0;
+    u.moon.value.set(Math.round(viewColumn(mp.az)), Math.round(skyRow(mp.e, peak)), moonUp, phase);
+    // 달빛(그림자를 드리우는 빛): 보름일수록 · 높이 뜰수록 밝고, 구름에 가리면 약하다.
+    this.light.moonAz = mp.az; this.light.moonE = mp.e;
+    this.light.moonLit = mp.e > 0 && phase > 0.06 && phase < 0.94 ? (0.25 + 0.75 * (1 - Math.abs(phase - 0.5) * 2)) * ss(-1, 8, mp.e) * (1 - over * 0.9) : 0;
+    // 바탕 빛: 낮은 흰빛, 노을은 주황, 흐리면 잿빛, 밤은 달빛 섞인 짙은 파랑.
     let amb = mix3([1, 1, 1], [1, 0.76, 0.6], tone.dusk * 0.85);
     amb = mix3(amb, [0.8, 0.83, 0.9], over * 0.5);
     amb = mix3(amb, [0.15 + moonUp * 0.06 + over * 0.05, 0.18 + moonUp * 0.07 + over * 0.03, 0.31 + moonUp * 0.09], n);
     if (tone.snow) amb = amb.map((c) => c * 1.08) as [number, number, number];
     vec(u.ambient.value, amb, 1);
-    const hazeC = mix3(low, [low[0] + n * 40, low[1] + n * 22, low[2] + n * 12], 0.6);
+    const hazeC = mix3(low, [low[0] + n * 6, low[1] + n * 6, low[2] + n * 14], 0.6);
     vec(u.hazeColor.value, hazeC);
     // 지평선 아래의 안개: 위는 지평선 빛, 아래로 갈수록 잿빛으로 조금 어둡게(물처럼 보이지 않게 파랑을 빼고, 밤은 거의 검은 남색).
     const lum = (hazeC[0] + hazeC[1] + hazeC[2]) / 3;
@@ -721,10 +691,10 @@ export class TerraceView {
     u.dusk.value = tone.dusk;
     u.clock.value = minutes;
     u.stars.value = ss(0.6, 0.95, n) * (1 - over);
-    // 도트 구름이 덮는 정도(먼 · 가운데 · 가까운 층 · 흐린 날의 큰 구름): 맑으면 군데군데, 흐리면 큰 구름이 더해지고, 비 · 눈이면 하늘을 거의 덮는다.
-    this.covers = weather === 'rain' ? [1, 1, 1, 1] : weather === 'snow' ? [0.95, 0.95, 0.9, 0.92] : weather === 'cloud' ? [0.88, 0.85, 0.75, 0.85] : [0.6, 0.5, 0.32, 0];
-    u.covers.value.set(this.covers[0], this.covers[1], this.covers[2], this.covers[3]);
-    u.cloudAlpha.value = weather === 'sun' ? 0.9 : 1;
+    // 흐린 날(흐림 · 비 · 눈)에만 큰 구름 열둘이 더해진다(시안 그대로).
+    this.overcast = over > 0 ? 1 : 0;
+    u.overcast.value = this.overcast;
+    u.cloudAlpha.value = 1;
     u.curtain.value = weather === 'rain' ? 1 : 0;
     this.over = over;
     this.light.haze = hazeC.map((c) => c / 255) as [number, number, number];
@@ -778,23 +748,20 @@ export class TerraceView {
     const u = this.material.uniforms;
     u.frame.value.set(offsetX, 1 - HZ / SPAN - horizon * span, repeatX, span);
     u.seconds.value = seconds % 600;
-    // 구름: 바람은 돌풍처럼 세졌다 약해지고, 층마다 빠르기가 다르다. 덩이의 모양은 53초쯤마다 천천히 바뀐다.
+    // 구름: 바람은 돌풍처럼 세졌다 약해지고, 층마다 빠르기가 다르다(가까울수록 빠르다).
     const run = windRun(seconds) * (this.weather === 'rain' ? 4.6 : 2.6), bob = reduce ? 0 : Math.round(Math.sin(seconds * 0.05) * 1.5);
     const drifts = LAYER_SPEED.map((k) => (run * k) % VIEW_W);
     u.drifts.value.set(drifts[0], drifts[1], drifts[2]);
-    u.cloudTime.value = seconds / 53;
     u.bob.value = bob;
     this.light.wind = windNow(seconds);
     this.light.run = run;
-    // 해가 구름에 가렸나: 해 둘레 다섯 점을 셰이더와 같은 규칙으로 본다. 천천히 따라가 빛이 깜빡이지 않게.
-    const sx = Math.floor(viewColumn(this.sunAz)), sy = Math.floor(HZ - this.sunE * EV);
+    // 해가 구름에 가렸나: 하늘에 그린 해 둘레 다섯 점이 뭉게구름 · 큰 구름의 몸에 덮였나 본다. 천천히 따라가 빛이 깜빡이지 않게.
+    const sx = Math.round(viewColumn(this.sunAz)), sy = this.sunRow;
     let hit = 0;
-    if (this.sunE > -1) for (const [ox, oy] of [[0, 0], [-4, 0], [4, 0], [0, -4], [0, 4]]) if (this.cloudAt(sx + ox, sy + oy, drifts, bob, seconds / 53)) hit++;
+    if (this.sunE > -1) for (const [ox, oy] of [[0, 0], [-7, 0], [7, 0], [0, -7], [0, 7]]) if (this.cloudAt(sx + ox, sy + oy, drifts, bob)) hit++;
     const dt = Math.max(0, Math.min(0.5, seconds - this.lastFrame));
     this.lastFrame = seconds;
     this.light.cover += (hit / 5 - this.light.cover) * Math.min(1, dt * 1.6);
-    // 빛살: 낮게 뜬 해, 맑거나 구름 조금 — 구름이 해를 반쯤 가리면 더 짙다.
-    u.rays.value = this.clear && !reduce ? (1 - this.over) * ss(30, 3, this.sunE) * ss(-1, 2, this.sunE) * (0.45 + 0.9 * Math.min(this.light.cover, 1 - this.light.cover) * 2) : 0;
     // 비행기: 75초마다 남서쪽 하늘에서 김포 쪽(서쪽)으로 내려간다. 비 · 눈이 오면 구름에 가려 안 보인다.
     const cycle = seconds % 75;
     if (this.clear && !reduce && cycle < 46) { const t = cycle / 46; u.plane.value.set(viewColumn(196 + t * 84), 62 + t * 26, Math.min(1, t * 8, (1 - t) * 8), 0); }
@@ -820,15 +787,14 @@ export class TerraceView {
     u.smoke.value = reduce ? 0.6 : 1;
   }
   /** 그림의 한 칸(x, y)이 지금 구름에 덮였나(몸통 · 그늘 · 테만). 해가 가렸는지 볼 때 쓴다. */
-  private cloudAt(x: number, y: number, drifts: number[], bob: number, time: number): boolean {
+  private cloudAt(x: number, y: number, drifts: number[], bob: number): boolean {
     const c = built!.clouds;
-    for (let L = 0; L < 3; L++) {
+    for (let L = 1; L < 3; L++) {
+      if (L === 2 && !this.overcast) continue;
       const cx = x + Math.floor(drifts[L]), cy = y - (L === 2 ? bob : 0);
       if (cy < 0 || cy >= CLOUD_H) continue;
-      const k = (cy * VIEW_W + ((cx % VIEW_W) + VIEW_W) % VIEW_W) * 2, v = c[k] | (c[k + 1] << 8), bits = (v >> (5 * L)) & 31;
-      if ((bits & 7) < 3) continue;
-      const cover = L === 2 && v >> 15 ? this.covers[3] : this.covers[L];
-      if ((bits >> 3) + 0.5 >= (1 - cloudPresence(L, cx, time, cover)) * 4.2) return true;
+      const k = (cy * VIEW_W + ((cx % VIEW_W) + VIEW_W) % VIEW_W) * 2, v = c[k] | (c[k + 1] << 8);
+      if ((((v >> (5 * L)) & 31) & 7) >= 3) return true;
     }
     return false;
   }

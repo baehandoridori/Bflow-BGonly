@@ -2693,8 +2693,15 @@ export class OfficeStage {
       }, this.reduce);
       this.windowsBehind = scene.previewWindows(true, tone.n, tone.dusk, seconds);
       extra = calls;
-    } else if (this.terrace) {
-      scene.previewWindows(false, 0, 0, 0);
+      // 해 · 달이 테라스의 사람에게 드리우는 그림자: 바깥의 빛과 같은 방향 · 세기로(낮게 뜰수록 길다).
+      const light = this.terraceState.tlSun.value, flat = Math.hypot(light.x, light.z);
+      scene.castLight(light.w > 0.01 && light.y > 0.03 && flat > 1e-3
+        ? { dirX: -light.x / flat, dirZ: -light.z / flat, length: Math.min(6, 1.5 * flat / light.y), strength: Math.min(1, light.w * 1.4), clip: this.terraceState.deckRect.value,
+          map: this.terraceState.tlShadowMap.value, matrix: this.terraceState.tlShadowMatrix.value, shade: this.terraceState.tlShade.value }
+        : null);
+    } else {
+      scene.castLight(null);
+      if (this.terrace) scene.previewWindows(false, 0, 0, 0);
     }
     renderer.render(scene.world, this.camera);
     let calls = renderer.info.render.calls + extra;
