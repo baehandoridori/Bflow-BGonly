@@ -36,6 +36,30 @@ const RAIL_H=OFFICE_RAIL_HEIGHT.toFixed(3);
 const LAMP_Y='2.91';
 /** 해 · 달 그림자 지도의 한 변(점). 빛의 방향이 바뀔 때만 다시 그린다. */
 const SHADOW_SIZE=2048;
+/**
+ * 빛 · 그림자를 만들 때 쓰는 해 · 달의 높이(도). 하늘에 그리는 해는 실제 높이 그대로다.
+ * 그림 속 해는 정면 하늘(우리 건물 너머)에 있어서, 실제 높이 그대로 그림자를 드리우면 겨울 한낮(약 29°)에도 우리 건물이
+ * 테라스와 앞 골목을 통째로 덮는다(2026-12-19 한솔: "건물 그림자가 테라스를 너무 많이 덮네"). 그래서 지평선 가까이(2° 아래)는
+ * 그대로 두어 해 뜰 때 · 질 때의 긴 그림자를 살리고, 14° 위부터는 천정까지 남은 각을 0.6 배로 줄인다 —
+ * 겨울 한낮 29° → 53°(벽 3m 의 그림자가 5.4m → 2.3m, 벽 쪽 일부에만), 여름 한낮 76° → 82°.
+ */
+export function terraceShadeElevation(e:number):number{
+ if(!(e>2))return e;
+ return 90-(90-e)*(1-.4*ss(2,14,e));
+}
+/**
+ * 먼 풍경이 화면 높이에 몇 배(300줄 단위) 들어가나 — 클수록 한 점이 작고 촘촘하다(terraceView.ts 의 frame).
+ * 기본 거리 · 기본 기울기(50°)에서는 예전 그대로 1.16 이고, 위에서 내려다볼수록 조금 촘촘하다(1.36 까지 — 예전 그대로).
+ * 멀리 물러날수록(far 배), 기울기를 낮춰 멀리 바라볼수록 더 촘촘해진다 — 2026-12-19 한솔: "크게 축소했을 때 · 기울기를 낮췄을 때
+ * 야경이 더 오밀조밀하고 멀리 보여야지. 지금은 반대야"(그 전에는 물러날수록 도트가 굵어져 화면 점 몇 개를 한 점으로 묶었고,
+ * 기울기를 낮추면 오히려 굵어졌다). 아주 멀리서도 예전의 2.5 배 촘촘함에서 멈춘다(그 너머로는 도트 그림이 아니라 사진처럼 보인다).
+ */
+export function terraceOutlookSpan(pitch:number,far:number):number{
+ const looking=Math.max(.9,Math.min(1.36,1.16+(pitch-.87)*.92));
+ const away=Math.max(1,Number.isFinite(far)?far:1)**.5;
+ const level=Math.max(1,1+(.87-pitch)*.9);
+ return Math.max(1.16,looking)*Math.min(2.5,away*level);
+}
 
 // OfficeStage가 사용한 깊이와 같은 역투영으로 데크만 골라낸다.
 // 캐릭터의 색, 포즈나 방구 계산/가스 그림은 바꾸지 않는다.
@@ -164,10 +188,10 @@ export const terraceBlit = `
      float gl=lampGlint(p,eye,wallZ);
      glow=glow*(1.-.4*pud)+vec3(.40,.27,.12)*gl*(.7+.6*pud);
      if(rnd(cell+floor(seconds*5.)*1.7)>.993)rgb+=vec3(.26,.2,.12)*power*min(gl*1.6,1.);
-     rgb+=tlBand(glow*power,bay,7.);
+     rgb+=tlBand(glow*power,bay,5.);
      rgb=mix(rgb,vec3(.8,.87,.98),.55*tlSplash(p,2.6));
      if(pud>.5)rgb=mix(rgb,vec3(.75,.84,.97),.4*tlSplash(p+vec3(.3,0.,.7),1.2));
-    }else rgb+=tlBand(glow*power,bay,6.);
+    }else rgb+=tlBand(glow*power,bay,4.);
     if(snow>.0){
      float amount=max(smoothstep(.86,.995,railT),1.-smoothstep(.18,.60,min(sideDist,edgeDist.y)));
      rgb=mix(rgb,vec3(.87,.94,.98)-n*.15,clamp(.36+grain*.18+(amount+grain-1.01)*2.5*amount,0.,.93));
@@ -176,9 +200,10 @@ export const terraceBlit = `
      vec4 mark=texture2D(snowSteps,vec2(footprint.x,1.-footprint.y));
      rgb=mix(rgb,mix(vec3(.32,.36,.49),vec3(.97,.99,1.),mark.r)-n*.13,mark.a);
     }
-    if(fall>0.&&rnd(cell*1.31+7.)>.985){
-     // 데크에 내려앉은 꽃잎 · 낙엽(널의 작은 칸마다 드문드문).
-     float h=rnd(cell+2.);
+    // 데크에 내려앉은 꽃잎 · 낙엽: 손바닥만 한 칸(17 × 9cm)마다 드문드문, 칸 안의 둥근 자리만 — 널의 작은 칸 크기면 중간 줌에서 점 하나도 안 됐다.
+    vec2 leafAt=vec2(x*6.,z*11.),leafCell=floor(leafAt),leafIn=(fract(leafAt)-.5)*vec2(1.,1.5);
+    if(fall>0.&&rnd(leafCell*1.31+7.)>.968&&dot(leafIn,leafIn)<.2){
+     float h=rnd(leafCell+2.);
      vec3 pc=fall<1.5?mix(vec3(1.,.78,.85),vec3(1.,.93,.95),h):h<.4?vec3(.86,.36,.18):h<.75?vec3(.93,.56,.2):vec3(.93,.78,.3);
      rgb=mix(rgb,pc*mix(vec3(1.),vec3(.5,.56,.82),n),.85);
     }
@@ -233,10 +258,10 @@ export const terraceBlit = `
     vec2 pos=dotPos+floor(vec2(seconds*speed*slant+snow*4.*sin(seconds*1.6+f)+fall*7.*sin(seconds*1.1+f*2.),seconds*speed));
     if(rain>.5)pos.x-=floor(pos.y*slant);
     float len=4.+f*4.;
-    vec2 cellSize=rain>.5?floor(vec2(11.+8.*f,22.+16.*f)*(1.-.35*storm)):fall>.5?vec2(31.+12.*f,29.+14.*f):vec2(20.+9.*f,19.+12.*f);
+    vec2 cellSize=rain>.5?floor(vec2(11.+8.*f,22.+16.*f)*(1.-.35*storm)):fall>.5?vec2(36.+13.*f,34.+15.*f):vec2(20.+9.*f,19.+12.*f);
     vec2 id=floor(pos/cellSize)+f*777.;
     vec2 uv=mod(pos,cellSize);
-    vec2 offset=floor(vec2(rnd(id),rnd(id+31.))*(cellSize-vec2(3.,rain>.5?len+2.:8.)))+1.;
+    vec2 offset=floor(vec2(rnd(id),rnd(id+31.))*(cellSize-vec2(fall>.5?6.:3.,rain>.5?len+2.:8.)))+1.;
     vec2 q=uv-offset;
     if(rain>.5){
      // 빗줄기: 위는 옅고 아래(떨어지는 머리)는 진하다. 밤에는 푸르스름하게 어둡다.
@@ -246,9 +271,12 @@ export const terraceBlit = `
      }
     }else if(fall>.5){
      // 꽃잎 · 낙엽: 납작한 조각이 뒤집히며(가로 · 세로가 바뀌며) 내린다. 가까운 겹일수록 크다. 뒤집힌 쪽은 조금 어둡다.
+     // 가장 작은 조각도 3 × 2점(그 전에는 2 × 1점이라 중간 줌에서 먼지처럼 보였다). 칸을 조금 넓혀 수는 비슷하게 둔다.
      float flip=step(.5,fract(seconds*(.5+rnd(id+4.))+rnd(id+9.)));
-     vec2 size=mix(vec2(2.+f,1.+f),vec2(1.+f,2.+f),flip);
-     if(rnd(id-12.)>.4&&q.x>=0.&&q.x<=size.x&&q.y>=0.&&q.y<=size.y){
+     vec2 size=mix(vec2(3.+f,2.+f),vec2(2.+f,3.+f),flip);
+     // 네 귀퉁이 한 점씩은 비워 네모가 아니라 잎 모양으로.
+     bool corner=(q.x==0.||q.x==size.x)&&(q.y==0.||q.y==size.y);
+     if(rnd(id-12.)>.4&&!corner&&q.x>=0.&&q.x<=size.x&&q.y>=0.&&q.y<=size.y){
       float h=rnd(id+21.);
       vec3 pc=fall<1.5?mix(vec3(1.,.76,.84),vec3(1.,.94,.96),h):h<.4?vec3(.86,.34,.16):h<.75?vec3(.94,.56,.18):vec3(.95,.8,.3);
       rgb=mix(rgb,pc*(1.-.18*flip)*mix(vec3(1.),vec3(.55,.6,.85),n),.8+f*.1);
@@ -287,9 +315,11 @@ function paintStreet(c:CanvasRenderingContext2D,t:TerraceTone) {
   for(let j=8;j<1024;j+=88){
     box(j,a+2,8,3,tint('#333748'));box(j,a+75,8,3,tint('#303642'));
     if(snow){box(j,a+5,37,2,'#d8e5ee');box(j+28,a+73,54,3,'#d8e5ee');}
-    const grad=c.createRadialGradient(j,a+16,0,j,a+16,28);
-    grad.addColorStop(0,'#ffd37a');grad.addColorStop(1,'#ffd78a00');
-    c.globalAlpha=l*.37;c.fillStyle=grad;c.fillRect(j-28,a-12,56,56);c.globalAlpha=1;
+    // 등 아래 빛: 번진 원이 아니라 도트로 찍은 두 겹의 납작한 원(바깥은 옅게, 안은 조금 더).
+    if(l>.01){c.fillStyle='#ffd37a';for(const [R,k] of [[26,.17],[14,.2]] as const){
+      c.globalAlpha=l*k;
+      for(let dy=-R;dy<=R;dy+=2){const w=Math.round(R*Math.sqrt(1-(dy/R)**2));c.fillRect(j-w,a+16+dy,w*2,2);}
+    }c.globalAlpha=1;}
   }
  }
  // 뒷길에만 건널목이 있다.
@@ -443,7 +473,7 @@ export class OfficeTerrace {
   const sunK=ss(-1,8,L.e)*(1-tone.over*.85)*(1-L.cover*.72)*(tone.storm?.12:tone.wet||tone.snow?.3:tone.fog?.4:1)*(1-n);
   const moonK=L.moonLit*ss(.4,.9,n)*.5*(tone.storm?.15:tone.wet||tone.snow?.4:tone.fog?.35:1);
   const moon=moonK>sunK;
-  const e=(moon?L.moonE:L.e)*Math.PI/180,phi=((moon?L.moonAz:L.az)-153)*Math.PI/180;
+  const e=terraceShadeElevation(moon?L.moonE:L.e)*Math.PI/180,phi=((moon?L.moonAz:L.az)-153)*Math.PI/180;
   u.tlSun.value.set(Math.cos(e)*Math.cos(phi),Math.sin(e),Math.cos(e)*Math.sin(phi),moon?moonK:sunK);
   if(moon)u.tlSunColor.value.set(.6,.72,1);else u.tlSunColor.value.set(L.sunColor[0],L.sunColor[1],L.sunColor[2]);
   this.castShadows(renderer,u.tlSun.value.w>.01&&e>.02);
@@ -468,7 +498,8 @@ export class OfficeTerrace {
    pos[c].set(x,y,z,reach);col[c].set(rgb[0]*power,rgb[1]*power,rgb[2]*power,street?1:0);c++;
   };
   for(const s of this.spots)if(s.kind!=='shop')put(s.p.x,s.p.y,s.p.z,s.reach,s.color,lamps*s.gain*(s.kind==='roof'?.85:1),s.street);
-  if(cars>.01)for(const g of this.vehicles){g.updateWorldMatrix(true,false);const v=g.localToWorld(this.probe.set(2.8,.3,0));put(v.x,v.y+.35,v.z,4.6,[1,.94,.78],cars*.9);}
+  // 차의 전조등: 차 앞쪽에 길(x)을 따라 길쭉한 빛 — 동그란 빛 웅덩이로 두면 먼 줌에서 분홍 원(블롭)으로 보였다.
+  if(cars>.01)for(const g of this.vehicles){g.updateWorldMatrix(true,false);const v=g.localToWorld(this.probe.set(4.2,.3,0));put(v.x,v.y+.35,v.z,4,[1,.94,.78],cars*.9,true);}
   for(const s of this.spots){
    if(s.kind!=='shop'||!s.shop)continue;
    const [a,b]=s.shop.open,open=(m>=a&&m<b)||(b>1440&&m<b-1440);
@@ -800,7 +831,11 @@ export class OfficeTerrace {
  moving(now:number,reduce:boolean):boolean{
   return !reduce||this.pedestrians.moving(now);
  }
- update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput,reduce=false){
+ /**
+  * far: 기본 거리보다 몇 배 멀리 물러나 보나(1 = 기본, 가까이 가면 1 아래). dotScale: 도트 하나가 화면의 실제 점 몇 개인지.
+  * 둘은 먼 풍경 한 점의 크기에만 쓴다(terraceOutlookSpan).
+  */
+ update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput,reduce=false,far=1,dotScale=1){
   const w=readWeather(),month=terraceMonthAt();
   // 움직임 '최소': 차 · 행인 · 비와 눈 · 반짝임을 멈춘 한 장으로 그린다. 하늘 · 빛은 분 · 날씨대로 바뀐다(아래 key).
   if(reduce)this.still??=seconds;else this.still=null;
@@ -862,7 +897,7 @@ export class OfficeTerrace {
   // 정면은 지평선을 벽 꼭대기 바로 위에 — 데크 뒤로 하늘과 먼 건물 줄, 해 · 달이 화면 위를 채운다.
   const wallTop=new Vector3(focus.x,OFFICE_WALL_HEIGHT+.15,u.deckRect.value.y).project(this.camera);
   const horizon=Math.max(-.6,Math.min(1.6,(anchor.y+(wallTop.y-anchor.y)*front+1)/2));
-  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,horizon,arc/4,heightRatio,t,reduce,width,height);
+  this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.011)/4,horizon,arc/4,terraceOutlookSpan(pitch,far),t,reduce,width,height,dotScale);
   this.carpet.frame(this.outlook.horizonPx,this.outlook.dotPx);
   this.town.cull(this.camera.position.x,this.camera.position.z,seconds,reduce);
   this.pedestrians.update(this.camera,tone,seconds,input,reduce);

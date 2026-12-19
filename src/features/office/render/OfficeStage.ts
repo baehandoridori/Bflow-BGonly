@@ -108,7 +108,7 @@ import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
 import {
   OFFICE_DOT_SCALE_MAX, OFFICE_VIEW_DEFAULT, easeOfficeFocus, easeOfficeNear, easeOfficeViewAngle, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
-  officeExpandBounds, officeLowResView, officeNearRange, officeNearStep, officeNearView, officeViewAngle, officeViewFits, officeViewSame, parseOfficeNear,
+  officeExpandBounds, officeLowResView, officeNearRange, officeNearStep, officeNearView, officeTerraceLift, officeViewAngle, officeViewFits, officeViewSame, parseOfficeNear,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
 import { officeFocusShowing } from '../domain/officeCamera';
@@ -2663,6 +2663,11 @@ export class OfficeStage {
     const camera = this.camera;
     camera.position.set(pose.position.x, pose.position.y, pose.position.z);
     camera.fov = pose.fov; camera.aspect = aspect; camera.near = pose.near; camera.far = pose.far;
+    // 테라스 바깥이 보이는 채로 크게 물러나면 야경을 보려는 것이다: 사무실 · 테라스를 화면 아래쪽으로 내려 하늘과 먼 풍경을 넓게 담는다
+    // (2026-12-19 한솔). 화면만 옮기므로 누르기 · 이름표 · 책상 소품도 같은 카메라라 그대로 맞는다. 날아가는 동안은 옮기지 않는다.
+    const skyward = this.terraceOutside() && !track ? Math.round(this.view.lowH * officeTerraceLift(this.terraceFar())) : 0;
+    if (skyward > 0) camera.setViewOffset(this.view.lowW, this.view.lowH, 0, -skyward, this.view.lowW, this.view.lowH);
+    else if (camera.view) camera.clearViewOffset();
     camera.updateProjectionMatrix();
     camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
     camera.updateMatrixWorld();
@@ -2734,7 +2739,7 @@ export class OfficeStage {
     renderer.setClearColor(this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) ? this.skyColor : this.clearColor, 1);
     renderer.setRenderTarget(lowTarget);
     renderer.clear();
-    const exterior = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled||!!this.lab?.flight);
+    const exterior = this.terraceOutside();
     this.terraceState.exterior.value = exterior ? 1 : 0;
     scene.daylight?.update(readWeather(), this.viewSpace === 0);
     let extra = 0;
@@ -2747,7 +2752,7 @@ export class OfficeStage {
         x:this.walker.x,z:this.walker.z,moving:this.walker.moving&&!this.lab?.airborne(this.myId),gasAt:Number.isFinite(this.lastFart)?this.lastFart/1000:-100,
         people:this.playPeople().slice(1).filter(p=>officeSpaceAt(this.grid,this.spaces,p.x,p.z)===this.viewSpace).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
         fall:this.lab?.flight
-      }, this.reduce);
+      }, this.reduce, this.terraceFar(), this.view?.scale ?? 1);
       this.windowsBehind = scene.previewWindows(true, tone.n, tone.dusk, seconds);
       extra = calls;
       // 해 · 달이 테라스의 사람에게 드리우는 그림자: 바깥의 빛과 같은 방향 · 세기로(낮게 뜰수록 길다).
@@ -2872,6 +2877,17 @@ export class OfficeStage {
     this.scene?.fine.lens.value.set(view.offsetX, view.offsetY, scale);
     this.wake();
     this.loop?.invalidate();
+  }
+
+  /** 테라스 바깥(하늘 · 먼 풍경 · 골목)을 그리는 화면인가. */
+  private terraceOutside(): boolean {
+    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flight);
+  }
+
+  /** 기본 거리보다 몇 배 멀리서 보고 있나(1 = 기본, 가까이 가면 1 아래). 거리를 옮겨 가는 중이면 그 중간 값이다. */
+  private terraceFar(): number {
+    const view = this.view;
+    return view ? view.minify * this.nearSpan / view.scale * this.baseScale() : 1;
   }
 
   /** 화면 세로의 절반이 담는 높이(칸). */

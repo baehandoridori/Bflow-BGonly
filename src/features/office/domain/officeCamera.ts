@@ -339,6 +339,17 @@ export function officeNearRange(base: number, thickest: number): { min: number; 
   return { min: 0 - officeZoomMaxStep(base), max: Math.max(0, Math.floor(thickest) - Math.max(1, Math.floor(base))) };
 }
 
+/**
+ * 테라스 바깥(하늘 · 먼 풍경)이 보이는 채로 크게 물러났을 때 화면을 위로 옮기는 정도(화면 높이의 몇 분의 일) — 사무실 · 테라스가 화면
+ * 아래쪽에 오고 위로 야경이 넓게 담긴다(2026-12-19 한솔: "큰 축소 때는 야경을 볼 목적이니까 테라스가 아래로 좀 내려와 있으면").
+ * far 는 기본 거리보다 몇 배 멀리서 보나: 1.4 배까지는 옮기지 않고, 4 배부터 0.22 — 그 사이는 부드럽게.
+ */
+export function officeTerraceLift(far: number): number {
+  if (!Number.isFinite(far)) return 0;
+  const t = clamp((far - 1.4) / 2.6, 0, 1);
+  return 0.22 * t * t * (3 - 2 * t);
+}
+
 /** 이 거리에서의 도트 굵기와 축소 배수. 0 이면 officeZoomView(base, 0) 과 같다. */
 export function officeNearView(base: number, near: number): { scale: number; minify: number } {
   return near > 0 ? { scale: Math.max(1, Math.floor(base)) + Math.floor(near), minify: 1 } : officeZoomView(base, 0 - near);
