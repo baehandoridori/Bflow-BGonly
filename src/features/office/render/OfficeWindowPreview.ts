@@ -68,37 +68,88 @@ function prepare(row: Row): NonNullable<Row['paint']> {
   return { frame, room, map, material, light: '', shown: null, tick: -1 };
 }
 
-function drawRoom(ctx: Ctx, night: number, dusk: number): void {
+/**
+ * 유리 너머의 가구 하나(세계의 좌표 — 사람과 같다): 바닥 네모 · 높이 · 고른 색 · 종류 · 모니터 수.
+ * 장면(OfficeScene.setProps)이 가구를 다시 지을 때마다 통째로 넘긴다.
+ */
+export type OfficeWindowPiece = { x0: number; x1: number; z0: number; z1: number; top: number; color: string; kind: string; screens: number };
+
+/** 윗면이 있는 탁자류의 윗면 높이(가구 템플릿의 top.y 와 같다). 다리와 판으로 그린다. */
+const TABLE_TOPS: Readonly<Record<string, number>> = { desk: 0.77, table: 0.42, lowtable: 0.36, bartable: 1.04, patiotable: 0.73, meetingtable: 0.77 };
+const SEATS = new Set(['chair', 'stool', 'meetingchair']);
+
+function mixHex(a: string, b: string, t: number): string {
+  const p = (h: string, i: number) => parseInt(h.slice(1 + i * 2, 3 + i * 2), 16) || 0;
+  const c = (i: number) => Math.round(p(a, i) + (p(b, i) - p(a, i)) * t).toString(16).padStart(2, '0');
+  return '#' + c(0) + c(1) + c(2);
+}
+
+/**
+ * 유리 너머의 실내(v1.170.0 — 예전에는 실제 방과 상관없는 책상 · 모니터 · 화분 무늬가 4칸마다 되풀이됐다).
+ * 실제로 놓인 가구가 유리에서 떨어진 만큼 위로 올라가고 옅어지며 비친다(먼 것부터 그려 가까운 것이 앞에 온다).
+ * 유리 너머가 실내가 아닌 곳은 어두운 판, 천장등은 세계의 4칸마다(창이 어디 있든 같은 자리) 실내 위에만 켠다.
+ */
+function drawRoom(ctx: Ctx, row: Row, night: number, dusk: number, pieces: readonly OfficeWindowPiece[], indoor: (x: number, z: number) => boolean): void {
   const w = ctx.canvas.width;
   const box = (x: number, y: number, width: number, height: number, color: string) => {
-    ctx.fillStyle = color; ctx.fillRect(x, y, width, height);
+    ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
   };
+  ctx.globalAlpha = 1;
   box(0, 0, w, H, '#7597b0');
   ctx.globalAlpha = dusk * .79; box(0, 0, w, H, '#de987a');
   ctx.globalAlpha = night * .78; box(0, 0, w, H, '#d9a36b');
   ctx.globalAlpha = 1;
   box(0, 0, w, 10, '#232a4940'); box(0, 73, w, 23, '#37345333');
-  for (let x = 0; x < w; x += 4 * DOT) {
+  // 실내는 줄의 어느 쪽인가(줄을 따라 몇 곳에서 양옆을 재 보고, 실내가 더 많은 쪽).
+  const inside = (along: number, off: number) => (row.horizontal ? indoor(along, row.line + off) : indoor(row.line + off, along));
+  let lean = 0;
+  for (let i = 0; i < 9; i++) { const along = row.left + ((row.right - row.left) * (i + 0.5)) / 9; lean += (inside(along, 0.6) ? 1 : 0) - (inside(along, -0.6) ? 1 : 0); }
+  const side = lean >= 0 ? 1 : -1;
+  for (let px = 0; px < w; px += 8) if (!inside(row.left + (px + 4) / DOT, side * 0.6)) box(px, 0, 8, H, '#191829');
+  for (let k = Math.floor((row.left - 4) / 4) * 4; k < row.right + 1; k += 4) {
+    if (!inside(k + 1.5, side * 1.2)) continue;
+    const x = (k - row.left) * DOT;
     ctx.globalAlpha = .4 + night * .4;
     box(x + 30, 15, 65, 4, '#ffe9c1');
     box(x + 31, 16, 63, 1, '#fffceb');
     for (let i = 1; i < 6; i++) box(x + 30 - i * 4, 19 + (i - 1) * 4, 65 + i * 8, 4, '#ffecc22b');
-    ctx.globalAlpha = .45;
-    const steel = '#35415c';
-    box(x + 6, 68, 90, 4, steel);
-    box(x + 10, 72, 3, 19, steel); box(x + 89, 72, 3, 19, steel);
-    for (const offset of [10, 54]) {
-      box(x + offset, 46, 30, 18, steel);
-      box(x + offset + 2, 48, 26, 13, night > .4 ? '#c3f2ff' : '#9bc9e6');
-      box(x + offset + 13, 64, 4, 4, steel);
-      box(x + offset + 6, 62, 19, 16, '#3b425d'); box(x + offset + 3, 76, 25, 4, '#303751');
-      box(x + offset + 14, 80, 3, 8, steel); box(x + offset + 6, 88, 19, 2, steel);
+  }
+  // 가구: 유리에서 가까운 4칸 안의 실내 것만.
+  const near = (p: OfficeWindowPiece) => (row.horizontal ? (side > 0 ? p.z0 - row.line : row.line - p.z1) : (side > 0 ? p.x0 - row.line : row.line - p.x1));
+  const seen = pieces
+    .map((p) => ({ p, depth: near(p), a0: ((row.horizontal ? p.x0 : p.z0) - row.left) * DOT, a1: ((row.horizontal ? p.x1 : p.z1) - row.left) * DOT }))
+    .filter(({ p, depth, a0, a1 }) => depth > -0.3 && depth < 4.2 && a1 > 0 && a0 < w && inside(row.horizontal ? (p.x0 + p.x1) / 2 : (p.z0 + p.z1) / 2, side * (Math.max(0, depth) + 0.3)))
+    .sort((a, b) => b.depth - a.depth);
+  const steel = '#35415c';
+  for (const { p, depth, a0, a1 } of seen) {
+    const d = Math.max(0, depth), unit = DOT * (1 - d * 0.07), floor = H - 2 - d * 9, y = (h: number) => floor - h * unit;
+    const ink = mixHex(p.color, steel, Math.min(0.85, 0.45 + d * 0.08)), c = (a0 + a1) / 2, span = a1 - a0;
+    ctx.globalAlpha = Math.max(0.25, 0.62 - d * 0.08);
+    const table = TABLE_TOPS[p.kind];
+    if (table !== undefined) {
+      const top = y(table);
+      box(a0 + 2, top, span - 4, 4, ink);
+      box(a0 + 5, top + 4, 3, floor - top - 4, ink); box(a1 - 8, top + 4, 3, floor - top - 4, ink);
+      for (let i = 0; i < p.screens; i++) {
+        const sx = a0 + (span * (i + 0.5)) / p.screens, sy = y(table + 0.6);
+        box(sx - 15, sy, 30, 18, steel);
+        box(sx - 13, sy + 2, 26, 13, night > .4 ? '#c3f2ff' : '#9bc9e6');
+        box(sx - 2, sy + 18, 4, top - sy - 18, steel);
+      }
+    } else if (SEATS.has(p.kind)) {
+      const seat = y(0.48);
+      box(c - 12, seat, 24, 4, ink);
+      box(c - 1, seat + 4, 3, floor - seat - 4, ink);
+      if (p.kind !== 'stool') box(c - 10, y(1.05), 20, seat - y(1.05), ink);
+    } else if (p.kind === 'plant' || p.kind === 'tree') {
+      const pot = y(0.35), leaf = y(Math.max(0.6, p.top - 0.15));
+      box(c - 8, pot, 16, floor - pot, '#5e4856');
+      for (const [dx, dy] of [[-10, 6], [-3, -1], [2, 5], [-7, 12], [2, 14]]) { box(c + dx, leaf + dy, 9, 7, '#275253'); box(c + dx + 2, leaf + dy - 2, 5, 2, '#275253'); }
+    } else if (p.top > 0.08) {
+      const top = y(Math.min(p.top, OFFICE_WALL_HEIGHT - 0.2));
+      box(a0 + 2, top, span - 4, floor - top, ink);
+      box(a0 + 2, top, span - 4, 2, mixHex(ink, '#ffffff', 0.25));
     }
-    box(x + 113, 57, 3, 23, steel);
-    for (const [dx, y] of [[103, 52], [110, 45], [115, 51], [106, 58], [115, 60]]) {
-      box(x + dx, y, 9, 7, '#275253'); box(x + dx + 2, y - 2, 5, 2, '#275253');
-    }
-    box(x + 106, 76, 17, 4, '#4d3b48'); box(x + 108, 80, 13, 11, '#5e4856');
   }
   ctx.globalAlpha = 1;
 }
@@ -118,6 +169,14 @@ export class OfficeWindowPreview {
   private readonly rows = new Map<string, Row>();
   private readonly masks = new WeakMap<DataTexture, { version: number; canvas: HTMLCanvasElement }>();
   private readonly frost: { mesh: Mesh<BoxGeometry, Material[]>; base: Material[]; outside: Material[] }[] = [];
+  /** 실내의 가구(장면이 가구를 다시 지을 때마다 통째로 바꾼다). 바뀌면 유리 그림을 다시 칠한다. */
+  private furniture: readonly OfficeWindowPiece[] = [];
+  private furnitureVersion = 0;
+
+  setFurniture(pieces: readonly OfficeWindowPiece[]) {
+    this.furniture = pieces;
+    this.furnitureVersion += 1;
+  }
 
   // 실외는 이미 한 차례 흐린 실루엣을 그린다. 짙은 젖빛은 이때만 한도를 두고 창틀·블라인드는 그대로 둔다.
   addFrost(mesh: Mesh<BoxGeometry, Material[]>, pane: MeshBasicMaterial, lighter: MeshBasicMaterial) {
@@ -161,14 +220,14 @@ export class OfficeWindowPreview {
       }
       const tex = row.paint ??= prepare(row);
       for (const part of row.parts) part.mesh.material = tex.material;
-      const light = Math.round(night * 48) + '/' + Math.round(dusk * 48);
+      const light = Math.round(night * 48) + '/' + Math.round(dusk * 48) + '/' + this.furnitureVersion;
       const ctx = tex.frame, w = ctx.canvas.width;
       const shown = this.figures(row, w, indoor);
       if (tex.light === light && sameFigures(tex.shown, shown)) continue;
       const tick = Math.floor(seconds * 20);
       if (tex.light === light && tex.tick === tick) { behind = true; continue; }
       tex.shown = shown; tex.tick = tick;
-      if (tex.light !== light) { drawRoom(tex.room, night, dusk); tex.light = light; }
+      if (tex.light !== light) { drawRoom(tex.room, row, night, dusk, this.furniture, indoor); tex.light = light; }
       ctx.drawImage(tex.room.canvas, 0, 0);
       for (const { mask, at, depth, lift } of shown) figure(ctx, mask, at, depth, Math.min(.96, (1.85 - depth) * .9), lift);
       // 1~2픽셀 단위로 끊은 반사. 유리창 자체의 프레임과 블라인드가 맨 앞에 놓인다.

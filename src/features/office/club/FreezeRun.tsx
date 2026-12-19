@@ -7,7 +7,7 @@ import type { OfficeWalker } from '../domain/officeMove';
 import type { OfficeStage } from '../render/OfficeStage';
 import { openFreezeChannel } from './rooms';
 import type { ClubRoom } from './rooms';
-import { RUN, ICE, OUT, CARRIED, FLYING, FREEZE_MS, body, spawn, contact, distance, freeze, freezeOutcome,
+import { RUN, ICE, OUT, CARRIED, FLYING, FREEZE_MS, body, spawn, contact, distance, freeze, freezeLineup, freezeOutcome,
   acceptSpot, flightAt, FreezeRequest, isIndoor, liftOrThrow, stepFreeze, targetOf } from './freezeGame';
 import type { Packet, Player, Point, Event as IceEvent } from './freezeGame';
 import type { FreezeWinner } from './clubRules';
@@ -53,6 +53,19 @@ function steer(bot: Bot, grid: OfficeGrid, goals: Point[], all: Player[], rescue
   }
 }
 
+/**
+ * 연습 상대가 술래일 때(v1.170.0 — 술래를 무작위 · 지정으로 고를 수 있다): 얼지 않은 가장 가까운 도망자를 쫓는다. 사람의 걷기(3.6)보다 조금
+ * 느리고 달리기보다 훨씬 느리다 — 연습 판이다. 들기 · 던지기는 하지 않는다.
+ */
+function hunt(bot: Bot, grid: OfficeGrid, all: Player[], now: number) {
+  const w = bot.walker;
+  w.speed = 3.3;
+  bot.thinkAt = now + 320;
+  const prey = all.filter((p) => p.index && p.status === RUN && p.safeUntil <= now).sort((a, b) => distance(w, a) - distance(w, b))[0];
+  if (!prey) { w.path = []; w.goal = null; return; }
+  if (!sendOfficeWalker(w, grid, prey.x, prey.z)) return;
+  if (w.path.some((p) => grid.rooms[officeRoomAt(grid, Math.floor(p.x), Math.floor(p.z))]?.kind === 'terrace')) { w.path = []; w.goal = null; }
+}
 
 export function FreezeRun({ room, me, stage, finish }: {
   room: ClubRoom; me: string; stage: OfficeStage; finish: (winner: FreezeWinner) => void;
@@ -62,13 +75,15 @@ export function FreezeRun({ room, me, stage, finish }: {
   const touch = useRef<() => void>(() => {});
   const complete = useRef(finish);
   complete.current = finish;
-  const mine = room.players.findIndex((p) => p.id === me);
-  const host = room.host === me;
+  // 판의 순서: 술래가 0번(freezeLineup). 판을 다루는 것(연습 상대 · 잡기 판정 · 판 소식)은 늘 방장이고(host), 술래는 그와 따로다(hunting).
+  const lineup = freezeLineup(room.players, room.hunter);
+  const mine = lineup.findIndex((p) => p.id === me);
+  const host = room.host === me, hunting = mine === 0;
   const [hud, setHud] = useState<Hud>({ time: 60, status: room.players.map(() => RUN), target: -1, note: '' });
 
   useLayoutEffect(() => {
     if (mine < 0) return;
-    const members = room.players.slice();
+    const members = freezeLineup(room.players, room.hunter);
     const spots = stage.iceStart(mine, members.map(p => p.id));
     if (!spots) {
       setHud(v => ({ ...v, note:'실내에 출발 자리가 부족해요. 나가서 인원을 줄이거나 가구를 옮겨 주세요.' }));
@@ -87,6 +102,8 @@ export function FreezeRun({ room, me, stage, finish }: {
     const received = all.map(() => 0);
     const bots: Bot[] = host ? all.filter(p => p.index && members[p.index].bot)
       .map(p => ({ index:p.index, walker:createOfficeWalker(p), thinkAt:start + p.index * 95 })) : [];
+    // 연습 상대가 술래면 방장의 화면이 움직인다. 도망자가 흩어지도록 1.5초 늦게 쫓기 시작한다.
+    const chaser: Bot | null = host && members[0].bot ? { index:0, walker:createOfficeWalker(all[0]), thinkAt:start + 1500 } : null;
     let grid = stage.iceWorld()!.grid, goals = host ? indoorGoals(grid) : [];
 
     function announce(event: IceEvent | null) {
@@ -111,6 +128,11 @@ export function FreezeRun({ room, me, stage, finish }: {
       channel.postMessage(packet);
     }
     function advance(now: number, dt: number) {
+      if (chaser) {
+        if (now >= chaser.thinkAt) hunt(chaser, grid, all, now);
+        walkOffice(chaser.walker, grid, { x: 0, z: 0 }, dt);
+        Object.assign(all[0], body(0, chaser.walker));
+      }
       const rescue = new Map<number, Player>();
       for (const frozen of all) {
         if (frozen.status !== ICE || now - frozen.since < 450 || distance(frozen, all[0]) < 2.1) continue;
@@ -157,13 +179,13 @@ export function FreezeRun({ room, me, stage, finish }: {
       const ack = request.poll(now);
       if (ack === 'timeout') {
         all[mine].status = RUN;
-        lastNote = '방장에게서 응답이 없어 얼음을 취소했어요. F로 다시 시도하세요.';
+        lastNote = hunting ? '방장에게서 응답이 없어요. F로 다시 시도하세요.' : '방장에게서 응답이 없어 얼음을 취소했어요. F로 다시 시도하세요.';
         until = now + 2800;
       }
       send(now, ack === 'retry' || ack === 'timeout');
       const time = Math.min(60, Math.max(0, Math.ceil((end - now - offset) / 1000)));
-      const target = host ? targetOf(grid, all) : -1;
-      const status = all.map(p => p.status), note = ack === 'waiting' ? '얼음 요청을 다시 보내고 있어요…' : until > now ? lastNote : '';
+      const target = hunting ? targetOf(grid, all) : -1;
+      const status = all.map(p => p.status), note = ack === 'waiting' ? (hunting ? '들기 요청을 다시 보내고 있어요…' : '얼음 요청을 다시 보내고 있어요…') : until > now ? lastNote : '';
       setHud(v => v.time === time && v.target === target && v.note === note && v.status.every((s,i)=>s===status[i])
         ? v : { time, target, status, note });
     }
@@ -171,8 +193,9 @@ export function FreezeRun({ room, me, stage, finish }: {
     channel.onmessage = ({ data }: MessageEvent<Packet>) => {
       if (!data || done || data.started !== room.started || !Number.isFinite(data.seq)) return;
       if (host && data.type === 'walk') {
+        // 방장이 아닌 사람의 걸음. 통로가 적은 번호(pose.index)는 방의 순서라 판의 순서(i)로 바꿔 쓴다 — 술래가 방장이면 둘이 같다.
         const i = members.findIndex(p => !p.bot && p.id === data.id), pose = data.pose;
-        if (i <= 0 || data.seq <= received[i] || !pose || i !== pose.index || !acceptSpot(grid, pose)
+        if (i < 0 || members[i].id === room.host || data.seq <= received[i] || !pose || !acceptSpot(grid, pose)
           || !['U','D','L','R'].includes(pose.dir) || !Number.isFinite(pose.walkT)
           || !Number.isSafeInteger(data.ice) || data.ice < 0) return;
         const p = all[i], now = Date.now();
@@ -180,7 +203,8 @@ export function FreezeRun({ room, me, stage, finish }: {
         if (p.status === RUN && data.ice >= p.ice && now - p.since > 220) Object.assign(p, body(i, pose));
         if (data.ice > p.ice) {
           p.ice = data.ice;
-          announce(freeze(p, now));
+          // 요청 번호가 오르면: 도망자는 얼음, 방장이 아닌 술래는 곁의 얼음을 들기 · 던지기(판정은 방장의 판에서).
+          announce(i === 0 ? liftOrThrow(grid, all, targetOf(grid, all), now) : freeze(p, now));
           send(now, true);
         } else if (data.ice < p.ice || (p.ice && p.status !== RUN)) {
           // 확인 응답만 유실된 경우, 다음 전송 시간에 방장의 판정을 다시 알려 준다.
@@ -205,10 +229,20 @@ export function FreezeRun({ room, me, stage, finish }: {
     touch.current = () => {
       if (done) return;
       const now = Date.now(), own = all[mine];
-      if (host) {
+      if (host && hunting) {
         const event = liftOrThrow(grid, all, targetOf(grid, all), now);
         if (!event) return;
         announce(event);
+      } else if (hunting) {
+        // 방장이 아닌 술래: 들기 · 던지기를 방장에게 청한다(요청 번호를 올린 걸음 소식). 판은 방장의 답으로 바뀐다.
+        if (targetOf(grid, all) < 0 || request.waiting) return;
+        request.begin(now);
+      } else if (host) {
+        // 방장이 도망자: 판을 다루는 것이 나이므로 바로 언다.
+        if (own.status !== RUN) return;
+        const world = stage.iceWorld(); if (!world) return;
+        Object.assign(own, body(mine, world.walker));
+        announce(freeze(own, now));
       } else {
         if (own.status !== RUN) return;
         const world = stage.iceWorld(); if (!world) return;
@@ -278,12 +312,12 @@ export function FreezeRun({ room, me, stage, finish }: {
       channel.close();
       stage.iceStop();
     };
-  }, [room.id, room.host, room.started, me, mine, stage, host]);
+  }, [room.id, room.host, room.hunter, room.started, me, mine, stage, host]);
 
   const active = hud.status.slice(1).filter(s => s === RUN).length;
   const out = hud.status[mine] === OUT, iced = !out && hud.status[mine] !== RUN;
   const held = hud.status[hud.target] === CARRIED;
-  const hint = host ? (held ? '움직여 방향을 정한 뒤 F로 던져요.' : '도망자에게 닿으면 잡고, 얼음 곁에서 F로 들어요.')
+  const hint = hunting ? (held ? '움직여 방향을 정한 뒤 F로 던져요.' : '도망자에게 닿으면 잡고, 얼음 곁에서 F로 들어요.')
     : out ? '잡혔어요. 남은 동료의 경기를 지켜보세요.'
     : iced ? '얼음! 동료가 닿아야 다시 움직일 수 있어요.'
     : active === 1 ? '마지막 도망자예요. 지금 얼면 구해 줄 사람이 없어 술래가 이겨요.'
@@ -291,13 +325,13 @@ export function FreezeRun({ room, me, stage, finish }: {
   return (
     <section className="freeze-run" aria-label="얼음땡" ref={area}>
       <div className="freeze-hud">
-        <span>{host ? <Crown size={15} aria-hidden /> : <Snowflake size={15} aria-hidden />}
-          {host ? '술래' : out ? '탈락' : iced ? '얼음' : '도망자'}</span>
+        <span>{hunting ? <Crown size={15} aria-hidden /> : <Snowflake size={15} aria-hidden />}
+          {hunting ? '술래' : out ? '탈락' : iced ? '얼음' : '도망자'}</span>
         <b role="timer" data-last={hud.time <= 10 || undefined}>{hud.time === 60 ? '1:00' : '0:' + String(hud.time).padStart(2, '0')}</b>
-        <span>도망 중 {active}/{room.players.length - 1}</span>
+        <span>도망 중 {active}/{lineup.length - 1}</span>
       </div>
       <p className="freeze-tip" role="status">{hud.note || hint}</p>
-      {room.players.map((p, index) => {
+      {lineup.map((p, index) => {
         const status = hud.status[index], caught = status === OUT, frozen = !caught && status !== RUN;
         // 누를 수 없는 이름표는 끄지(disabled) 않고 aria-disabled 로 둔다. 이름표는 키보드로 고르지 않는다(tabIndex -1) — F 와 아래 단추가
         // 같은 일을 하고, 포커스가 이름표에 남으면 그동안 방향키가 무대로 가지 않는다.
@@ -313,9 +347,9 @@ export function FreezeRun({ room, me, stage, finish }: {
           </button>
         );
       })}
-      {(host ? hud.target >= 0 : !out && !iced) && <button type="button" className="freeze-touch"
+      {(hunting ? hud.target >= 0 : !out && !iced) && <button type="button" className="freeze-touch"
         onMouseDown={event => event.preventDefault()} onClick={event => { touch.current(); event.currentTarget.blur(); }}>
-        <kbd>F</kbd> {host ? room.players[hud.target]?.name + (held ? ' 던지기' : ' 들기') : '얼음!'}
+        <kbd>F</kbd> {hunting ? lineup[hud.target]?.name + (held ? ' 던지기' : ' 들기') : '얼음!'}
       </button>}
     </section>
   );

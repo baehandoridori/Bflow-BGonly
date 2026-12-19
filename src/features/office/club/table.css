@@ -135,3 +135,38 @@
   .bt-dock>div:first-child{gap:0}
 }
 @media(prefers-reduced-motion:reduce){.bt-game button{transition:none}}
+
+/* ── 밝은 화면(v1.170.0, 한솔 결정 4) ── 게임 화면의 둘레(위 줄 · 사람 표 · 도구 · 게임 방법 · 아래 줄)만 다른 사무실 창처럼 테마의 색을
+   따른다. 판(.bt-view 의 그림 · 카드 게임의 바닥과 천)은 그대로고, 판 위의 글이 물려받는 .bt-game 의 글 색도 그대로 둔다 —
+   그래서 둘레마다 글 색을 따로 준다. 어두운 화면은 위의 것 그대로다. */
+[data-color-mode="light"] .bt-game {
+  --bt-cream:#7d4a08; --bt-mint:#0b7a5c; --bt-lilac:rgb(var(--color-accent)); --bt-sub:rgb(var(--color-text-secondary)); --bt-line:rgb(var(--color-bg-border));
+  background:rgb(var(--color-bg-primary));
+}
+[data-color-mode="light"] .bt-top { background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] :is(.bt-top button, .bt-guide button, .bt-tools button, .bt-dock>button) {
+  color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-primary)); border-color:var(--bt-line);
+}
+[data-color-mode="light"] :is(.bt-tools, .bt-guide) button { background:none; }
+[data-color-mode="light"] .bt-top button:last-child { color:var(--bt-lilac); }
+[data-color-mode="light"] .bt-game :is(.bt-top,.bt-tools,.bt-guide) button:hover, [data-color-mode="light"] .bt-top button[aria-expanded=true],
+[data-color-mode="light"] .bt-dock>button:hover { color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-border) / .6); }
+[data-color-mode="light"] .bt-game :is(button, input):focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .bt-player { border-color:var(--bt-line); background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .bt-player small { color:var(--bt-sub); }
+[data-color-mode="light"] .bt-player.active { color:var(--bt-mint); background:rgb(11 122 92 / .1); border-color:rgb(11 122 92 / .45); box-shadow:none; }
+[data-color-mode="light"] .bt-player.active small { color:var(--bt-mint); }
+[data-color-mode="light"] .bt-tools { background:rgb(var(--color-bg-card) / .96); border-color:var(--bt-line); }
+[data-color-mode="light"] .bt-tools button:last-child { color:var(--bt-mint); }
+[data-color-mode="light"] .bt-tools button:is(:nth-child(3),:last-child)::before { background:var(--bt-line); }
+[data-color-mode="light"] .bt-guide { background:rgb(var(--color-bg-card)); border-color:var(--bt-line); box-shadow:0 12px 48px rgb(var(--color-shadow) / var(--shadow-alpha)); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .bt-guide button { color:var(--bt-sub); }
+[data-color-mode="light"] .bt-guide p { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .bt-guide p:last-child { color:var(--bt-lilac); }
+[data-color-mode="light"] .bt-dock { background:rgb(var(--color-bg-card)); border-top-color:var(--bt-line); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .bt-message small, [data-color-mode="light"] .bt-side { color:var(--bt-sub); }
+[data-color-mode="light"] .bt-dock .bt-retry, [data-color-mode="light"] .bt-dock .bt-retry:hover { background:var(--bt-mint); color:#fff; }
+[data-color-mode="light"] .bt-dock .bt-retry:hover { background:#096a50; }
+/* 카드 게임의 아래 줄(cards/card-table.css)도 같은 둘레다. 카드 게임 판 위의 자리 이름표(.ct-seats)는 판의 그림이라 그대로 둔다. */
+[data-color-mode="light"] .ct-game .bt-dock>div b { color:var(--bt-mint); }
+[data-color-mode="light"] .ct-game .bt-dock>div span, [data-color-mode="light"] .ct-game .bt-dock small { color:var(--bt-sub); }

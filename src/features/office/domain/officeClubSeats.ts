@@ -32,6 +32,16 @@ export function closestClubSeat(tables:readonly ClubTable[], at:Point, taken:Rea
   return chosen;
 }
 
+/**
+ * 판을 시작할 때 쓸 탁자(위쪽 메뉴로 연 방 — v1.170.0, 한솔 결정 13): 아무도 앉지 않은 탁자 가운데 내게서 가장 가까운 것, 모두 누가 앉아 있으면
+ * 가장 가까운 것. 탁자가 없으면 0(지정하지 않은 방 — 앞 버전처럼 첫 탁자를 쓴다).
+ */
+export function nearestFreeClubTable(tables:readonly ClubTable[], at:Point, busy:ReadonlySet<string>):number {
+  const far=(t:ClubTable)=>Math.min(Math.hypot(t.prop.x-at.x,t.prop.z-at.z),...t.seats.map(s=>Math.hypot(s.x-at.x,s.z-at.z)));
+  const sorted=tables.slice().sort((a,b)=>far(a)-far(b)||a.key-b.key);
+  return (sorted.find(t=>!t.seats.some(s=>busy.has(s.id)))??sorted[0])?.key??0;
+}
+
 /** 두 사람이 동시에 같은 자리를 골랐을 때 한 명만 옮긴다. 양쪽이 다음 자리로 함께 옮겨 다니는 상황을 막는다. */
 export function clubTaken(occupants:readonly ClubSeatOccupant[],mine:string,current:string|null) {
   return new Set(occupants.filter(o=>o.id!==mine && (o.seat!==current || o.id<mine)).map(o=>o.seat));

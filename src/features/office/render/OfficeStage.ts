@@ -133,7 +133,7 @@ import { OFFICE_PLAY, OfficePlay } from '../domain/officePlay';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes';
 import { FreezeIce } from '../club/freezeIce';
 import { freezeStarts } from '../club/freezeGame';
-import { closestClubSeat, clubTaken, officeClubTables, planClubSeats, temporaryClubTable, withClubTable } from '../domain/officeClubSeats';
+import { closestClubSeat, clubTaken, nearestFreeClubTable, officeClubTables, planClubSeats, temporaryClubTable, withClubTable } from '../domain/officeClubSeats';
 import type { ClubSeatPlayer, ClubTable } from '../domain/officeClubSeats';
 import { OfficeMoveReporter } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
@@ -200,6 +200,8 @@ export interface OfficeMember {
   avatar: OfficeArt | null;
   /** 이름 앞에 붙는 칭호. 없으면 null. */
   title?: OfficeTitle | null;
+  /** 계정에 '장난 받지 않기'를 켜 두었다(v1.170.0). 앱만 켜 둔 동안 그 사람의 의자를 끌지 못한다 — 사무실을 보는 동안은 통로의 표시를 따른다. */
+  noPrank?: true;
 }
 
 /** 사람에게 하는 일의 메뉴: 누구에게(계정 id · 이름 · 칭호), 할 수 있는 것(차례 그대로), 지금 가리키는 것의 차례. */
@@ -443,7 +445,16 @@ export class OfficeStage {
   private icePoses = new Map<string, OfficePose>();
   private iceBlocks: FreezeIce | null = null;
   private iceIndex = -1;
+  /**
+   * 게임방(v1.170.0 — 한솔 결정 13): clubOpen 은 게임방이 열려 있는 동안(clubSit → clubExit), clubActive 는 게임방이 화면을 덮어 무대가 키 ·
+   * 누르기를 받지 않는 동안이다(접어 둔 '파티 구함'이면 꺼져 사무실을 돌아다닌다). 탁자에 앉는 것은 보드 · 카드게임이 실제로 시작된
+   * 참가자뿐이고(clubSeated), 앉기 전 자리(clubHome)로 판이 끝나거나 방을 나가면 돌아간다. clubPick 은 F · 누르기로 고른 탁자(방을 만들 때 실린다).
+   */
+  private clubOpen=false;
   private clubActive=false;
+  private clubPick=0;
+  private clubSeated:string|null=null;
+  private clubHome:{x:number;z:number;dir:OfficeFacing;seat:string|null}|null=null;
   private clubBots=0;
   private clubTables:ClubTable[]=[];
   private temporaryTable:OfficeProp|null=null;
@@ -521,8 +532,14 @@ export class OfficeStage {
       return x>=r.x0&&x<=r.x1&&z>=r.z0&&z<=r.z1;
     })?.prop;
   }
+  /** 방을 만들 때 싣는 탁자: F · 누르기로 연 탁자(위쪽 메뉴로 열었으면 0 — 판을 시작할 때 clubNearTable 로 고른다). */
   clubTable(){
-    return this.clubTables.find(t=>t.seats.some(s=>s.id===this.seatId))?.key??0;
+    return this.clubPick;
+  }
+  /** 판을 시작할 때 쓸 탁자(위쪽 메뉴로 연 방): 아무도 앉지 않은 탁자 가운데 내게서 가장 가까운 것. 탁자가 없으면 0. */
+  clubNearTable(){
+    const busy=new Set([...(this.people?.seatsTaken().keys()??[]),...(this.people?.clubOccupants()??[]).map(o=>o.seat)]);
+    return nearestFreeClubTable(this.clubTables,this.walker,busy);
   }
   private nearbyClubTable(){
     const visible=this.clubTables.filter(({prop})=>prop!==this.temporaryTable||this.temporaryShown);
@@ -553,40 +570,66 @@ export class OfficeStage {
     if(lab.down||held==='tumble')return '일어난 뒤에 게임을 열 수 있어요.';
     return '';
   }
+  /**
+   * 게임방을 연다(F · 누르기 · '게임' 단추 · 머리 위 '참가'). 캐릭터는 그 자리에 그대로 있다 — 탁자에 앉는 것은 판이 실제로 시작될 때다(clubHold).
+   * table 은 F · 누르기로 고른 탁자(방을 만들 때 실린다). 이미 열려 있으면(접어 둔 '파티 구함') 다시 펼 뿐이다.
+   */
   clubSit(table?:OfficeProp){
     if(!this.lab||this.lab.held||this.deco.getState().edit.on||this.open||this.iceActive||this.heldState())return false;
-    this.lab.stop();this.dropKeys();this.clubActive=true;this.clubRoom=null;
+    this.lab.stop();this.dropKeys();this.clubOpen=true;this.clubActive=true;
     this.walker.path=[];this.walker.goal=null;this.walker.moving=false;
-    this.syncClubSeats(table);
+    this.clubPick=table?this.clubTables.find(t=>t.prop.id===table.id)?.key??0:0;
     window.dispatchEvent(new Event('bae:club'));this.wake();return true;
   }
+  /** 게임방이 화면을 덮는가(덮는 동안 무대는 키 · 누르기를 받지 않는다). 접어 둔 대기실(파티 구함)이면 끄고 사무실을 돌아다닌다. */
+  clubCover(on:boolean){
+    if(!this.clubOpen||this.disposed||this.clubActive===on)return;
+    this.clubActive=on;
+    if(on){this.dropKeys();this.walker.path=[];this.walker.goal=null;this.walker.moving=false;}
+    this.wake();
+  }
+  /** 판이 시작된 보드 · 카드게임의 참가자를 탁자에 앉힌다. 명단이 비면(대기 · 구경 · 결과 · 얼음땡) 게임 때문에 앉은 자리에서 일어나 앉기 전 자리로 간다. */
   clubHold(key=0,players:readonly (ClubSeatPlayer & {name?:string})[]=[],mine?:number){
-    if(!this.lab||this.disposed)return;
+    if(!this.lab||this.disposed||!this.clubOpen)return;
     if(this.iceActive)this.iceStop();
-    this.clubActive=true;
     this.clubRoom=players.length?{key,players,mine:mine??players.findIndex(p=>p.id===this.myId)}:null;
-    this.dropKeys();
     this.syncClubSeats();
   }
   clubGuests(practiceCount:number){
-    if(!this.clubActive||!this.scene||this.disposed)return;
+    if(!this.clubOpen||!this.scene||this.disposed)return;
     this.clubBots=practiceCount;
     this.syncClubSeats();
   }
-  private syncClubSeats(clicked?:OfficeProp){
+  /** 게임 때문에 앉은 자리에서 일어나 앉기 전 자리로: 그 의자가 비어 있으면 다시 앉고, 아니면 서 있던 곳(막혔으면 일어선 곳)이다. */
+  private clubGoHome(){
+    const home=this.clubHome, seated=this.clubSeated;
+    this.clubHome=null;this.clubSeated=null;this.clubWait=false;
+    if(!seated||this.seatId!==seated)return;
+    this.standUp();
+    const chair=home?.seat?this.seatOf(home.seat):null;
+    if(chair&&!this.people?.seatsTaken().has(chair.id))this.sit(chair);
+    else if(home&&!officeHits(this.grid,home.x,home.z))Object.assign(this.walker,{x:home.x,z:home.z,dir:home.dir,moving:false,walkT:0,path:[],goal:null});
+    this.publishClubSeat();
+  }
+  /** 앉아야 하는데 지금은 앉을 수 없어(넘어짐 · 날아감 · 들림 · 꾸미기) 기다리는 중 — 반복 그리기가 다시 해 본다. */
+  private clubWait=false;
+  private syncClubSeats(){
     if(!this.scene||this.disposed)return;
     const occupants=this.people?.clubOccupants()??[], room=this.clubRoom;
-    if(this.clubActive){
+    if(this.clubOpen||this.clubSeated){
       const taken=clubTaken(occupants,this.myId,this.seatId);
-      const table=clicked&&this.clubTables.find(t=>t.prop.id===clicked.id);
       const roster=room?.players??[];
       const plan=planClubSeats(this.clubTables,room?.key??0,roster,occupants,this.myId,this.seatId);
-      const seat=room?plan.get(roster[room.mine]?.id):
-        (table&&closestClubSeat([table],this.walker,taken))??closestClubSeat(this.clubTables,this.walker,taken);
-      if((seat?.id??null)!==this.seatId){
-        if(seat)this.sit(seat);else this.standUp();
-        this.publishClubSeat();
-      }
+      const seat=room?plan.get(roster[room.mine]?.id):undefined;
+      this.clubWait=false;
+      if(seat&&seat.id!==this.seatId){
+        if(this.deco.getState().edit.on||this.heldState()||this.lab?.down||this.lab?.flying)this.clubWait=true;
+        else{
+          if(!this.clubSeated)this.clubHome={x:this.walker.x,z:this.walker.z,dir:this.walker.dir,seat:this.seatId};
+          this.lab?.stop();this.sit(seat);this.clubSeated=seat.id;
+          this.publishClubSeat();
+        }
+      }else if(!seat&&this.clubSeated)this.clubGoHome();
       const bots=roster.filter(p=>p.bot).slice(0,this.clubBots);
       this.people?.setClubBots(bots.flatMap((bot,i)=>{
         const s=plan.get(bot.id);
@@ -607,10 +650,11 @@ export class OfficeStage {
     this.applyProps();this.wake();
   }
   clubExit(){
-    if(!this.clubActive&&!this.iceActive)return;
-    this.clubActive=false;this.clubBots=0;this.clubRoom=null;this.people?.setClubBots([]);
+    if(!this.clubOpen&&!this.clubActive&&!this.iceActive&&!this.clubSeated)return;
+    this.clubOpen=false;this.clubActive=false;this.clubBots=0;this.clubRoom=null;this.clubPick=0;this.people?.setClubBots([]);
     if(this.iceActive)this.iceStop();
-    this.standUp();this.syncClubSeats();this.publishClubSeat();
+    // 게임 때문에 앉았으면 일어나 앉기 전 자리로(syncClubSeats). 원래 앉아 있던 내 자리 · 소파에서는 일어나지 않는다.
+    this.syncClubSeats();this.publishClubSeat();
     this.host.focus({preventScroll:true});this.wake();
   }
   private lab:BaePlay|null=null;
@@ -1368,8 +1412,8 @@ export class OfficeStage {
     const was = this.members;
     if (members.length === was.length && members.every((one, at) => one === was[at]
       || (one.id === was[at].id && one.name === was[at].name && one.avatar === was[at].avatar && officePersonDeskSame(one.desk, was[at].desk)))) {
-      if (members.every((one, at) => officeTitleSame(one.title, was[at].title))) return;
-      // 칭호만 바뀌었다: 이름표의 글만 다시 적는다(책상 · 가구 · 자리 이름표는 그대로다).
+      if (members.every((one, at) => officeTitleSame(one.title, was[at].title) && !!one.noPrank === !!was[at].noPrank)) return;
+      // 칭호나 '장난 받지 않기'만 바뀌었다: 사람의 목록만 다시 준다(책상 · 가구 · 자리 이름표는 그대로다).
       this.members = members;
       this.people?.sync(members);
       this.stir();
@@ -1431,7 +1475,8 @@ export class OfficeStage {
    */
   applyLive(event: OfficeLiveEvent): void {
     if (this.disposed) return;
-    if(event.t==='status'&&!event.on){this.lab?.disconnect();this.motion?.audience(0,false)}
+    // 통로가 끊겨도(가려지고 20초 · 연결이 끊김) 내 운동은 이어진다 — 남의 기구만 잊는다(돌려 두기가 의도 — render/BaePlay.ts 의 GYM_ 머리말).
+    if(event.t==='status'&&!event.on){this.lab?.offline();this.motion?.audience(0,false)}
     if (event.t === 'motion') { this.people?.apply(event); return; }
     if (event.t === 'deed') { this.hearDeed(event.u, event.deed); return; }
     this.greetNew(event);
@@ -2305,6 +2350,16 @@ export class OfficeStage {
       && this.play?.mine().state === 'none';
   }
 
+  /**
+   * 의자 끌기가 닿았을 곳에 앉은 동료가 '장난 받지 않기'라 끌 수 없으면 그 이름(v1.170.0 — F 안내 줄의 까닭). 끌기와 같은 때만 본다
+   * (labFree 안에서, 내가 장난을 받고 물건을 들지 않았을 때). 사무실을 보는 동료는 통로의 표시, 앱만 켠 동료는 계정에 적힌 설정을 따른다.
+   */
+  private chairRefuserName(): string | undefined {
+    if (!this.plays || this.holdingThing() || !this.people) return undefined;
+    const id = this.chairs.nearest(this.walker, OFFICE_SEAT_REACH, this.people.chairRefusers());
+    return id ? this.nameOf(id) ?? '동료' : undefined;
+  }
+
   /** 배치에 놓인 가구(id)의 이름(사이렌 · 운동 기구의 안내에 쓴다). */
   private propName(id: string | null | undefined): string | undefined {
     const kind = id ? this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind : undefined;
@@ -2464,7 +2519,8 @@ export class OfficeStage {
     // 이동키는 화면 기준이다(위 키 = 화면 위): 돌려 본 화면에서는 그만큼 돌려 세계의 방향으로 바꾼다.
     // 남이 나를 들었거나 손을 이끌거나 내가 굴러가는 중이면(held) 걷지 않는다: 자리는 놀이의 계산이 정한다(아래의 stepPlay).
     const lab=this.lab;
-    // 창이 보이지만 포커스를 잃었는지(그리는 빠르기가 줄어든 때 — officeDrawPace): 기구 위에서 오래 그러면 내려온다.
+    // 창이 보이지만 포커스를 잃었는지(그리는 빠르기가 줄어든 때 — officeDrawPace): 기구 위의 소식만 드물게 보낸다. 기구에서 내리지는 않는다
+    // (돌려 두기가 의도 — render/BaePlay.ts 의 GYM_ 머리말).
     const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
@@ -2521,7 +2577,7 @@ export class OfficeStage {
       this.yieldSeat();
       this.syncClubSeats();
       if (this.shownDrag) this.syncDeco(); else this.syncSeatLabels();
-    }
+    } else if (this.clubWait) this.syncClubSeats();
     // 가스: 흐른 시간을 넘기고(계산은 1/30초마다 돈다), 그림을 옮기고, 내가 선 방의 공기를 알린다.
     const gas = this.gas;
     let gasChanged = false;
@@ -2589,7 +2645,7 @@ export class OfficeStage {
       : ventItem ? { vent: officeVentName(ventItem.kind), ventOpen: !!gas?.ventOpen(ventItem.id) }
         : wayTo ? { way: officeSpaceName(wayTo.toSpace) }
           : walkOut ? { way: officeSpaceName(walkOut.to) }
-            : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id) }
+            : action?.type === 'person' ? { person: this.nameOf(action.id) ?? undefined, acts: this.actsFor(action.id), refuses: this.people?.refuses(action.id) ? this.nameOf(action.id) ?? '동료' : undefined }
               : action?.type === 'thing' ? { thing: this.thingName(action.id) }
                 : action?.type === 'spot' ? { desk: this.nameOf(action.id) ?? undefined }
                   : action?.type === 'desk' ? { myDesk: !!this.deskShown?.view, left: this.leftOnMine() }
@@ -2599,7 +2655,8 @@ export class OfficeStage {
                           : action?.type === 'gymOff' ? { checking: !lab?.exercising }
                             : action?.type === 'gym' || action?.type === 'siren' ? { machine: this.propName(action.id) }
                               // F 가 할 일이 없을 때만: 닿는 운동 기구를 남이 쓰고 있으면 알린다(그 기구는 F 를 잡지 않는다).
-                              : !action && !this.open && this.labFree() ? { busy: this.propName(lab?.reach(this.walker).busy?.id) } : {});
+                              // 끌 수 있었을 의자에 '장난 받지 않기'인 동료가 앉아 있으면 그 까닭도(운동 기구의 안내가 먼저다).
+                              : !action && !this.open && this.labFree() ? { busy: this.propName(lab?.reach(this.walker).busy?.id), refuses: this.chairRefuserName() } : {});
     // 한 줄은 F 의 판단 하나(officeFPrompt)에서 나온다 — 그 위에 따로 얹는 안내가 없다. 날아가는 동안은 비우고, 사람의 메뉴가 열려 있으면 메뉴의 것이다.
     const line = lab?.flying ? '' : this.acting ? '숫자키나 화살표로 골라요 · Esc 닫기' : prompt;
     if (line !== this.prompt) { this.prompt = line; this.options.onPrompt?.(line); }

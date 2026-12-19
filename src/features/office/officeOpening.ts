@@ -57,10 +57,12 @@ export interface OfficeBridge extends OfficeLayoutBridge, OfficeArtBridge {
   officeStickyMove?: (id: string, place: OfficeStickyPlace, as: string) => Promise<OfficeAnswer<OfficeSticky>>;
   /** 손님 그림 묶음(v1.164.0). 없으면 손님의 꾸미기를 보이지 않는다. */
   officeDecoSave?: (userId: string, expected: number, value: OfficeGuestDeco | null, as: string) => Promise<OfficeAnswer<{ version: number }>>;
+  /** 내 '장난 받지 않기'를 계정에도 적는다(v1.170.0). 없으면 이 PC 의 설정과 실시간 표시만 쓴다(앞 버전과 같다). */
+  officeNoPrankSet?: (on: boolean, as: string) => Promise<OfficeAnswer<{ on: boolean }>>;
 }
 /** 같이 있기의 다리 가운데 없어도 되는 것(뒤의 버전에서 더했다). */
 type OfficeBridgeLater = 'officeTitleSet' | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove'
-  | 'officeDecoSave';
+  | 'officeDecoSave' | 'officeNoPrankSet';
 
 export interface OfficeOpening {
   bridge: OfficeBridge | null | undefined;
@@ -306,7 +308,9 @@ function hasSync(bridge: OfficeBridge | null | undefined): bridge is Required<Om
 function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen: (what: Part) => OfficeSavedLayout | OfficeSavedArt | null): OfficeSceneBridge | null {
   if (!hasSync(bridge)) return null;
   const { officeTitleSet, officeDoodleSave, officeDoodleSaveFine, officeStickyAdd, officeStickyRemove, officeLooseSet, officeStickyAddAt, officeStickyMove, officeDecoSave } = bridge;
+  const { officeNoPrankSet } = bridge;
   return {
+    ...(officeNoPrankSet ? { saveNoPrank: (on: boolean) => officeNoPrankSet(on, me) } : {}),
     ...(officeDecoSave ? { saveDeco: (userId, expected, value) => officeDecoSave(userId, expected, value, me) } : {}),
     ...(officeStickyAddAt ? { addStickyAt: (owner, id, text, color, place) => officeStickyAddAt(owner, id, text, color, place, me) } : {}),
     ...(officeStickyMove ? { moveSticky: (id, place) => officeStickyMove(id, place, me) } : {}),
@@ -336,7 +340,11 @@ function syncBridge(bridge: OfficeBridge | null | undefined, me: string, screen:
 
 // ─── 다른 사람들 ───
 
-export interface OfficeOpeningMember { id: string; name: string; desk: OfficePersonDesk | null; avatar: OfficeArtLibrary['avatar']; title: OfficeTitle | null }
+export interface OfficeOpeningMember {
+  id: string; name: string; desk: OfficePersonDesk | null; avatar: OfficeArtLibrary['avatar']; title: OfficeTitle | null;
+  /** 계정에 '장난 받지 않기'를 켜 둔 사람(v1.170.0). 사무실을 안 보고 앱만 켠 동안에도 남이 의자를 끌지 못하게 한다. 끈 사람 · 모르는 사람에게는 칸이 없다. */
+  noPrank?: true;
+}
 const avatars = new WeakMap<OfficeSavedAvatar, OfficeArtLibrary['avatar']>();
 /** 저장된 캐릭터 → 그릴 수 있는 그림. 같은 값이면 늘 같은 객체다(무대가 바뀐 사람만 다시 굽는다). */
 function avatarOf(saved: OfficeSavedAvatar | null): OfficeArtLibrary['avatar'] {
@@ -348,11 +356,11 @@ function avatarOf(saved: OfficeSavedAvatar | null): OfficeArtLibrary['avatar'] {
 /** 무대에 세울 사람들: 들어올 수 있는 사람 가운데 지금 팀원인 사람(나를 뺀다). 이름은 늘 팀원 목록의 것이다. */
 export function officeMembersFrom(
   allowed: readonly string[], users: readonly { id: string; name: string }[], people: ReadonlyMap<string, OfficeScenePerson>, me: string,
-  titles: OfficeTitles | null = null,
+  titles: OfficeTitles | null = null, noPrank: ReadonlySet<string> | null = null,
 ): OfficeOpeningMember[] {
   return allowed.filter((id) => id !== me).flatMap((id) => {
     const user = users.find((one) => one.id === id), person = people.get(id);
-    return user ? [{ id, name: user.name, desk: person?.desk ?? null, avatar: avatarOf(person?.avatar ?? null), title: titles?.get(id) ?? null }] : [];
+    return user ? [{ id, name: user.name, desk: person?.desk ?? null, avatar: avatarOf(person?.avatar ?? null), title: titles?.get(id) ?? null, ...(noPrank?.has(id) ? { noPrank: true as const } : {}) }] : [];
   });
 }
 

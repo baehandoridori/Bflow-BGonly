@@ -201,7 +201,8 @@ test('the menu: arrows and Enter, Esc, F again, walking off and a partner who le
 test('somebody on the old version, or who takes no jokes, or sits: only a greeting, done at once; alone there is nobody to ask', async () => {
   const opened: string[] = [];
   const { ends, pass, press } = await team({ u1: [4, 8.5, 'R'], u2: [5, 8.5, 'L'] }, { onOpenBoard: (board) => opened.push(board.id) }, ['u2']), [a, b] = ends;
-  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님에게 인사');
+  // v1.170.0 (decision 7): the line also says why only a greeting is left. Without the play flag (j) an old version (v1.159.0) reads the same as no jokes.
+  assert.equal(a.prompts.at(-1), 'F 장삐쭈 님에게 인사 · 장난은 받지 않아요');
   press(a, 'KeyF'); pass(3);
   assert.deepEqual([a.menu, a.told.at(-1), b.notes.at(-1)], [null, { v: 1, k: 'a', a: 'hi', to: 'u2' }, '배한솔 님이 인사했어요']);
   // no menu came up: a number key pressed right after it, meant for the menu, opens no board — a moment later it does

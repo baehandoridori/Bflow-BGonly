@@ -17,7 +17,7 @@ const panel = (name: string) => read(`src/features/office/ui/${name}.tsx`);
  * they keep the same words and the same dimmed buttons. Paths, not PANELS — they are not side panels.
  */
 const LATER = [
-  ...['OfficeAnimator', 'OfficeEyes', 'OfficeWardrobe', 'OfficePixelPane', 'OfficePartsEditor', 'OfficeBlockEditor', 'BaePhoto', 'OfficeRecordPanel', 'OfficeWeatherPanel']
+  ...['OfficeAnimator', 'OfficeEyes', 'OfficeWardrobe', 'OfficePixelPane', 'OfficePartsEditor', 'BaePhoto', 'OfficeRecordPanel', 'OfficeWeatherPanel']
     .map((name) => `src/features/office/ui/${name}.tsx`),
   ...['club', 'cards', 'board'].flatMap((dir) => readdirSync(new URL(`../src/features/office/${dir}/`, import.meta.url))
     .filter((name) => name.endsWith('.tsx')).map((name) => `src/features/office/${dir}/${name}`)),

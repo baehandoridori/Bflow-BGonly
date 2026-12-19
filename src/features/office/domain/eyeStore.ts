@@ -9,6 +9,7 @@ import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { fillOfficeRect } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { OFFICE_FACINGS, OFFICE_SPRITE_H as H, OFFICE_SPRITE_W as W, officePoseEmpty } from './officeSprite.ts';
+import { officeKitNoteEdit } from './officeKitEdits.ts';
 
 export type EyeArea = {
   x: number; y: number; w: number; h: number;
@@ -30,6 +31,8 @@ export const OFFICE_EYES_READ_ERROR = '저장해 둔 시선을 읽지 못했어�
 export const OFFICE_EYES_SYNC_ERROR = '다른 창에서 바꾼 시선을 읽지 못했어요. ‘처음으로’를 두 번 누르면 새로 시작해요.';
 export const OFFICE_EYES_WRITE_ERROR = '시선을 이 PC에 저장하지 못했어요. ‘다시 저장’을 눌러 주세요. 저장하지 못한 채 앱을 끄거나 사무실 새 창을 닫으면 방금 바꾼 시선이 사라져요.';
 const KEY = 'bflow:office-eyes:1';
+/** 그 계정의 시선이 이 PC 의 저장소에 있는 열쇠(계정 맞추기 — domain/officeKitLocal.ts 가 같은 것을 읽는다). */
+export const officeEyesKey = (account: string) => KEY + ':' + account;
 const defaults = (): OfficeEyes => ({ enabled: false, poses: { D: [null, null], L: [null, null], R: [null, null], U: [null, null] } });
 const color = (value: unknown) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 const integer = (v: number, max: number) => Number.isInteger(v) && v >= 0 && v <= max;
@@ -126,6 +129,8 @@ export class EyeStore {
       const storage = this.storage();
       if (!storage) throw new Error('저장 공간이 없어요.');
       storage.setItem(this.key, JSON.stringify({ enabled, poses }));
+      // 계정 맞추기가 둘 다 고쳐졌을 때 늦은 쪽을 고르는 데 쓴다(domain/officeKitEdits.ts).
+      officeKitNoteEdit(storage, this.key);
       this.unreadable = false;
       this.update({ enabled, poses });
       return true;
@@ -179,6 +184,22 @@ export class EyeStore {
     const done = this.commit(defaults());
     if (done) this.forget();
     return done;
+  }
+  /** 그 계정에 아직 적지 못한 바꿈이 있다(그동안은 계정과 맞추지 않는다 — 다시 저장이 먼저다). */
+  unsaved(account: string) { return officeEyesKey(account) === this.key && this.state.failed === 'write'; }
+  /**
+   * 계정 맞추기(domain/officeKitSync.ts)가 이 PC 의 저장본을 raw 로 바꾼다. 지금 보고 있는 계정이면 다시 읽고 되돌리기 기록을 비운다
+   * (다른 PC 의 것 위로 이 PC 의 옛 기록을 되돌리지 않게 — 다른 창이 바꿨을 때와 같다). 고친 때는 적지 않는다(부른 쪽이 서버의 것으로 적는다).
+   * 모양이 틀렸거나, 적지 못한 바꿈이 있거나, 쓰지 못했으면 false — 아무것도 바뀌지 않는다.
+   */
+  adopt(account: string, raw: string): boolean {
+    const key = officeEyesKey(account), mine = key === this.key, storage = this.storage();
+    if (!storage || this.unsaved(account)) return false;
+    let next: OfficeEyes;
+    try { next = decodeOfficeEyes(raw); } catch { return false; }
+    try { storage.setItem(key, raw); } catch { return false; }
+    if (mine) { this.unreadable = false; this.forget(); this.update(next); }
+    return true;
   }
   dispose() { if (typeof window !== 'undefined') window.removeEventListener('storage', this.sync); }
 }

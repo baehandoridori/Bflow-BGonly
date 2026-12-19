@@ -398,7 +398,7 @@ const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, a
 channelTest('채널: 열여섯 개이고(v1.163.0 쪽지의 자리 둘 · v1.164.0 손님 그림 하나 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-loose:set', 'office-me:save', 'office-scene:save', 'office-scene:sync',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
     'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);

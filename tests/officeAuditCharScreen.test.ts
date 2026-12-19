@@ -83,7 +83,9 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   const wardrobe = code(ui('OfficeWardrobe.tsx')), panel = code(ui('OfficeCharPanel.tsx')), pane = code(ui('OfficePixelPane.tsx'));
   // the optional mark: read only when it is true, written by protect only (a name given by hand makes it mine)
   assert.match(wardrobe, /type Outfit = \{ name: string; avatar: OfficeSavedAvatar; auto\?: true \};/);
-  assert.match(wardrobe, /return item\.auto === true \? \{ name: item\.name, avatar, auto: true \} : \{ name: item\.name, avatar \};/);
+  // (v1.170.0) 옷장의 읽기는 계정 맞추기와 한 벌이다 — 옷장은 그것을 부른다.
+  assert.match(wardrobe, /export function officeReadCloset\(raw: string\): Outfit\[\] \{\n\s*return officeClosetRead\(raw\);/);
+  assert.match(read('src/features/office/domain/officeKitMerge.ts'), /return item\.auto === true \? \{ name: item\.name, avatar, auto: true \} : \{ name: item\.name, avatar \};/);
   assert.match(wardrobe, /return save\(\[\{ name, avatar, auto: true \}, \.\.\.items\], /);
   assert.match(wardrobe, /item\.name === from \? \{ name, avatar: item\.avatar \} : item/);
   // nothing removes them by itself: no count limit, no slice of the list

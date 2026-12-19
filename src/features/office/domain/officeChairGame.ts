@@ -57,11 +57,12 @@ export class OfficeChairGame {
     return { x, z, dir, lift, roll, moving: false, walkT: 0 };
   }
 
-  nearest(origin: Point, reach: number) {
+  /** 닿는 가장 가까운 의자의 주인. riders 를 주면 그 사람들 가운데서 고른다(장난을 받지 않아 끌 수 없는 사람을 안내할 때 — 규칙은 같다). */
+  nearest(origin: Point, reach: number, riders = this.world.riders()) {
     if (this.towing) return null;
     let found: string | null = null;
     const seats = this.world.seats();
-    for (const [user, id] of this.world.riders()) {
+    for (const [user, id] of riders) {
       const ride = this.rides.get(user);
       if (user === this.world.me() || (ride && !ride.chair.catchable)) continue;
       const seat = seats.find(s => s.id === id);

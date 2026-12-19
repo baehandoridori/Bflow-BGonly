@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
-import { CLUB_LIMIT, clientId, gameNotes, games, leaveWord, practicePlayers, seatColors, minPlayers } from './rooms';
-import type { ClubGame, ClubRoom, RoomCommand } from './rooms';
+import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Footprints, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
+import { CLUB_LIMIT, clientId, gameNotes, games, hunterLegacyNote, leaveWord, practicePlayers, seatColors, minPlayers } from './rooms';
+import type { ClubGame, ClubRoom, HunterPick, RoomCommand } from './rooms';
 import { GameMini } from './GameMini';
 import './lobby.css';
 
@@ -13,8 +13,30 @@ interface Props {
   send: (cmd: RoomCommand, id?: string) => void;
   /** 로비를 닫는다. 방에 있으면 방 나가기(방장은 방 닫기)의 확인을 연다 — 대기실을 떠나는 길은 모두 이것 하나를 거친다. */
   close: () => void;
-  /** 오늘 함께 쓸 수 있는 양(사무실 실시간의 하루 몫). 없으면 평소다. */
+  /** 오늘 게임에 쓸 수 있는 양(게임 소식의 하루 몫 — v1.170.0 부터 걷기와 따로 센다). 없으면 평소다. */
   limit?: 'normal' | 'slow' | 'spent';
+  /** 얼음땡의 술래 고르기(방장만 — v1.170.0). 판을 시작할 때 실린다. */
+  hunter?: HunterPick;
+  onHunter?: (pick: HunterPick) => void;
+  /** 내 방에서 옛 앱을 쓰는 참가자의 이름. 있으면 술래를 고를 수 없고(방장이 술래) 까닭을 보인다. */
+  legacy?: readonly string[];
+  /** 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — v1.170.0). */
+  fold?: () => void;
+}
+/** 술래 고르기의 칸: 방장(나) · 무작위 · 참가자 한 사람. 옛 앱이 낀 방은 방장으로 묶고 까닭을 보인다(끄지 않고 aria-disabled). */
+function HunterPicker({ room, value, set, legacy }: { room: ClubRoom; value: HunterPick; set: (pick: HunterPick) => void; legacy: readonly string[] }) {
+  const locked = legacy.length > 0;
+  const shown = locked || (value !== 'host' && value !== 'random' && !room.players.some(p => p.id === value && p.id !== room.host)) ? 'host' : value;
+  return <>
+    <label className="cl-hunter">술래
+      <select value={shown} aria-disabled={locked || undefined} onChange={e => { if (!locked) set(e.target.value); }}>
+        <option value="host">방장(나)</option>
+        <option value="random">무작위</option>
+        {room.players.filter(p => p.id !== room.host).map(p => <option key={p.id} value={p.id}>{p.name}{p.bot ? ' (연습 상대)' : ''}</option>)}
+      </select><ChevronDown size={14} aria-hidden="true" />
+    </label>
+    {locked && <small className="cl-rule">{hunterLegacyNote(legacy)}</small>}
+  </>;
 }
 const mainGames = Object.keys(games) as ClubGame[];
 const tint = (color: string) => ({ '--cl-tint': color }) as CSSProperties;
@@ -63,8 +85,10 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
   </section>;
 }
 
-export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: Props) {
+export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], fold }: Props) {
   const [game, setGame] = useState<ClubGame>(room?.game ?? 'chess');
+  // 바로 시작하는 얼음땡 연습 판의 술래: 나 · 무작위 · 첫 연습 상대.
+  const [practiceHunter, setPracticeHunter] = useState<HunterPick>('host');
   const [title, setTitle] = useState('');
   const [max, setMax] = useState(room?.max ?? games[game].max);
   const min=minPlayers(room?.game??game);
@@ -77,7 +101,8 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: 
     setGame(next);
     setMax(games[next].max);
   };
-  const create = (quick: boolean) => send({type:'create', game, title:title.trim() || fallback, max, quick});
+  const create = (quick: boolean) => send({type:'create', game, title:title.trim() || fallback, max, quick,
+    ...(quick && game === 'freeze' && practiceHunter !== 'host' ? { hunter: practiceHunter } : {})});
   // 바로 시작하는 연습 판의 연습 상대 수(나를 뺀 사람 수). 얼음땡은 정원을 따르되 정원이 더 커도 4명까지다.
   const practice = practicePlayers(game, max) - 1;
   const fixedMax = games[game].max === 2;
@@ -114,6 +139,13 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: 
                   {Array.from({length:games[game].max-min+1}, (_,i)=><option key={i} value={i+min}>{i+min}명</option>)}
                 </select><ChevronDown size={14}/>
               </label>
+              {game === 'freeze' && <label className="cl-wide">연습 판의 술래
+                <select value={practiceHunter} onChange={e=>setPracticeHunter(e.target.value)}>
+                  <option value="host">나</option>
+                  <option value="random">무작위</option>
+                  <option value="bot-1">연습 상대</option>
+                </select><ChevronDown size={14}/>
+              </label>}
               <div className="cl-commands">
                 <button type="button" className="cl-action cl-practice" onClick={()=>create(true)}
                   title={game==='freeze'?'얼음땡 연습 판은 정원이 더 커도 4명까지예요.':undefined}><Play size={14} fill="currentColor" />연습 상대 {practice}명과 바로 시작</button>
@@ -130,7 +162,8 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: 
             <div className="cl-room-banner">
               <GameMini game={room.game} />
               <div className="cl-text"><span>{games[room.game].name} · {games[room.game].hint}</span><strong>{room.title}</strong>
-                {gameNotes[room.game] && <small className="cl-rule">{gameNotes[room.game]}</small>}</div>
+                {room.game === 'freeze' && host && onHunter ? <HunterPicker room={room} value={hunter} set={onHunter} legacy={legacy} />
+                  : gameNotes[room.game] && <small className="cl-rule">{gameNotes[room.game]}</small>}</div>
             </div>
             <div className="cl-line"><h3>참가자 <em>{room.players.length}/{room.max}</em></h3></div>
             <ol className="cl-seats">
@@ -152,6 +185,8 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal' }: 
                 missing+'명 더 모이면 시작할 수 있어요. 연습 상대를 추가하거나 동료를 기다려 보세요.' :
                 '지금 모인 인원으로 시작할 수 있어요.'}
             </p>
+            {/* 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — Esc 도 같다). 위쪽 작은 표의 '대기실' · '게임' 단추 · 탁자 곁 F 로 다시 연다. */}
+            {fold && <button type="button" className="cl-walk" onClick={fold}><Footprints size={15} aria-hidden="true"/>돌아다니며 기다리기</button>}
           </div>
           <footer className="cl-footer">
             {host&&<button type="button" className="cl-action cl-prime" aria-disabled={missing>0||undefined} onClick={()=>{if(missing>0)return;send({type:'start'})}}><Play size={14} fill="currentColor" />게임 시작</button>}

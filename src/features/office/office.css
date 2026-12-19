@@ -55,6 +55,12 @@
 /* ── 꾸미기 ── 단추와 패널. 색 견본 단추의 바탕색만 가구·방의 색 그대로이고(인라인), 나머지는 토큰이다. */
 .office-actions { position:absolute; top:12px; right:12px; display:flex; gap:8px; }
 .office-actions:empty { display:none; }
+/* 내가 '장난 받지 않기'를 켜 둔 동안 위쪽 단추 줄의 맨 앞에 늘 있는 작은 표시(v1.170.0). 누르면 끈다 — 옆의 단추보다 작고 둥글어 모드 표시로 읽힌다. */
+.office-noprank { display:inline-flex; flex:none; align-items:center; gap:4px; padding:3px 10px; border:1px solid rgb(var(--color-accent-sub)); border-radius:999px;
+  background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.4; white-space:nowrap; cursor:pointer;
+  transition:background-color var(--motion-fast) var(--ease-out); }
+.office-noprank:hover { background:rgb(var(--color-bg-border)); }
+.office-noprank:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
 /* .office-bae-toggle: 게임 · 기록 · 사진 · 새 창(다른 화면으로 들어가는 단추 — 켜고 끄지 않아 aria-pressed 가 없다). 옆의 글자 단추와 같은 모양이다. */
 .office-bae-toggle, .office-together-toggle, .office-deco-toggle, .office-char-toggle, .office-view-toggle { padding:6px 14px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
   background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:13px; line-height:1.4; cursor:pointer; }

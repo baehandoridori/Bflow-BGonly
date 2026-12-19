@@ -56,6 +56,15 @@ export class FreezeRequest {
   }
 }
 
+/**
+ * 얼음땡 판의 순서(v1.170.0): 술래가 0번, 나머지는 방의 참가 순서 그대로다. 판의 계산(all[0] 이 술래)과 출발 자리 · 방장의 판 소식(9)의
+ * 사람 순서가 모두 이 순서다. 술래가 방장이면(없으면) 방의 순서와 같다 — 옛 앱(v1.169.0 이하)과 같은 판이다.
+ */
+export function freezeLineup<T extends { id: string }>(players: readonly T[], hunter: string | undefined): T[] {
+  const at = hunter ? players.findIndex((p) => p.id === hunter) : -1;
+  return at <= 0 ? players.slice() : [players[at], ...players.slice(0, at), ...players.slice(at + 1)];
+}
+
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const starts = [[.5,9.5],[6,9.5],[-5,9.5],[1,1.5],[8,4],[-2,1],[12,10],[-7,-2]];
 const steps = [[0,-1],[1,0],[0,1],[-1,0]];

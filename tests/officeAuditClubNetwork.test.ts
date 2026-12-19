@@ -29,7 +29,7 @@ function office(t: TestContext) {
   const join = (me: Member) => {
     online.add(me.id);
     const net = new ClubNetwork(me, people, {
-      meter: async () => ({ on: online.has(me.id), here: [...online], ...(meters.has(me.id) ? { pace: meters.get(me.id) } : {}) }),
+      meter: async () => ({ on: online.has(me.id), here: [...online], ...(meters.has(me.id) ? { gamePace: meters.get(me.id) } : {}) }),
       listen: (fn) => { sockets.set(me.id, fn); return () => { if (sockets.get(me.id) === fn) sockets.delete(me.id); }; },
       send: (packet) => {
         sent.push({ from: me.id, q: packet.q.slice() });
@@ -44,13 +44,16 @@ function office(t: TestContext) {
   const presence = () => {
     for (const [id, fn] of [...sockets]) fn({ t: 'here', people: online.has(id) ? [...online].filter((p) => p !== id).map((u) => ({ s: '0000000' + u, u, at: { v: 1, k: 's', x: 0, z: 0, d: 'D' } })) : [] });
   };
-  const status = (id: string, pace: 'normal' | 'slow' | 'spent', on = true) => sockets.get(id)?.({ t: 'status', on, pace });
+  /** 게임 몫(game — v1.170.0 부터 걷기 몫 pace 와 따로 센다)의 상태를 알린다. 걷기 몫은 넉넉하다. */
+  const status = (id: string, game: 'normal' | 'slow' | 'spent', on = true) => sockets.get(id)?.({ t: 'status', on, pace: 'normal', ...(game === 'normal' ? {} : { game }) });
+  /** 걷기 몫만 다 썼다(게임 몫은 넉넉하다). */
+  const walked = (id: string) => sockets.get(id)?.({ t: 'status', on: true, pace: 'spent' });
   /** 시간을 잘게 보낸다(타이머가 부르는 때의 시각이 맞게). */
   const tick = (ms: number) => { for (; ms > 0; ms -= 500) t.mock.timers.tick(Math.min(500, ms)); };
   const settle = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
   const open = async (net: ClubNetwork) => { net.open(); await settle(); tick(100); };
   t.after(() => { for (const net of nets) net.dispose(); t.mock.timers.reset(); });
-  return { online, sent, join, presence, status, tick, settle, open, meters };
+  return { online, sent, join, presence, status, walked, tick, settle, open, meters };
 }
 
 /** a 가 연 오목 방에 b 가 들어가 판을 시작한 데까지. */
@@ -229,6 +232,17 @@ test('club-04: 하루 몫을 다 쓴 방장은 관전하러 온 사람을 받지
   const knocking = third.update(w.id, { type: 'spectate' }); w.tick(6_000);
   assert.equal(await knocking, '방장에게 응답이 없어요. 연결을 확인해 주세요.');
   assert.deepEqual(w.host.read()[0].spectators, []);
+});
+
+test('결정 9: 걷기 몫만 다 쓴 사람은 게임을 그대로 한다 — 게임방은 게임 몫만 본다', async (t) => {
+  const w = await playing(t);
+  w.walked(a.id); w.walked(b.id);
+  assert.equal(w.host.limit(), 'normal');
+  assert.equal(w.guest.limit(), 'normal');
+  const room = w.host.read()[0];
+  const move = w.host.update(w.id, play(room)); w.tick(500);
+  assert.equal(await move, '');
+  assert.equal(w.guest.read()[0].state!.ply, room.state!.ply + 1, '수가 참가자에게 닿는다');
 });
 
 test('live-02: 하루 몫은 계기에서도 읽는다(소식을 못 받고 연 게임방) — 다음 날 소식이 오면 다시 보낸다', async (t) => {

@@ -103,16 +103,16 @@ import { useOfficeThings } from './useOfficeThings';
 import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
-import './ui/office-blocks.css';
 import './ui/office-parts.css';
 import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, ExternalLink, Gamepad2, Trophy } from 'lucide-react';
+import { Camera, ExternalLink, Gamepad2, ShieldOff, Trophy } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
+import { useOfficeKit } from './ui/useOfficeKit';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
 import { paintOfficeCanvas } from './ui/OfficePixelPane';
@@ -192,6 +192,8 @@ export default function OfficeView() {
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
   const [club,setClub] = useState(false);
+  // 게임방 대기실을 접어 두고 사무실을 돌아다니며 기다리는 중(파티 구함 — v1.170.0, 한솔 결정 13). 게임방(ClubHost)은 그대로 붙어 있다.
+  const [clubFolded,setClubFolded] = useState(false);
   const [joinInvite,setJoinInvite] = useState<ClubInvite>();
   const clearInvite = useCallback(()=>setJoinInvite(undefined),[]);
   const clubWatch = useRef<ReturnType<typeof watchClubPlayers> | null>(null);
@@ -243,6 +245,8 @@ export default function OfficeView() {
   // 옆 패널(시점 · 내 캐릭터 · 같이 있기 · 채팅)은 꾸미는 동안에는 닫힌다. 한 번에 하나다(side 하나가 정한다).
   const sideShown = !editing && !!store && !!art && problem === 'none' ? side : null;
   const charOpen = sideShown === 'char', viewOpen = sideShown === 'view', togetherOpen = sideShown === 'together' && canEdit;
+  // 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록)을 계정과 맞춘다(v1.170.0 — ui/useOfficeKit.ts). 사무실이 보이는 동안만이다.
+  useOfficeKit(userId, shown ? access : null, charOpen);
   useEffect(() => { if (editing) setSide(null); }, [editing]);
   // 내 책상 패널도 옆 패널이라 한 번에 하나다: 꾸미기를 켜거나 다른 옆 패널을 열면 닫힌다(여는 쪽은 아래의 onOpenMyDesk 가 그것을 닫는다).
   const deskOpen = open?.type === 'mydesk' && !editing && !!store && !!art && !!desk && problem === 'none';
@@ -417,15 +421,20 @@ export default function OfficeView() {
     });
   }, [say]);
   useEffect(() => { if (!charOpen) setCharTab('draw'); }, [charOpen]);
-  /** '장난 받지 않기'(오늘 채팅 패널의 맨 아래)를 바꿨다. 계정마다 이 PC 에 적는다 — 쓰지 못하면 알리고, 지금 고른 것은 그대로 둔다. */
-  const changePlays = useCallback((next: boolean) => {
+  /**
+   * '장난 받지 않기'(오늘 채팅 패널의 맨 아래 · 켜 둔 동안 위쪽 단추 줄의 표시)를 바꿨다. 계정마다 이 PC 에 적는다 — 쓰지 못하면 알리고, 지금 고른 것은
+   * 그대로 둔다. told 가 아니면(사람이 바꿨다) 계정에도 적는다(v1.170.0 — 사무실을 안 보고 앱만 켠 동안에도 남의 화면이 알게). 계정에 적지 못한 것은
+   * 알리지 않는다: 사무실을 보는 동안의 표시와 이 PC 의 설정은 그대로다(앞 버전과 같다).
+   */
+  const changePlays = useCallback((next: boolean, told = false) => {
     setPlays(next);
+    if (!told) void sync?.setNoPrank(!next);
     if (!userId) return;
     void saveOfficeNoPlay({ load: loadPreferences, save: savePreferences }, userId, !next, prefsExisted.current).then((ok) => {
       if (ok) prefsExisted.current = true;
       else say('설정을 저장하지 못했어요. 다음에 열면 예전대로 보여요.');
     });
-  }, [say, userId]);
+  }, [say, userId, sync]);
   const changeSeatNames = useCallback((next: boolean) => {
     seatNamesTouched.current = true;
     setSeatNames(next);
@@ -590,7 +599,10 @@ export default function OfficeView() {
   myTitleRef.current = myTitle;
   const changeTitle = useCallback((id: string, title: OfficeTitle | null) => { void sync?.setTitle(id, title).then((failed) => { if (failed) say(failed); }); }, [sync, say]);
   const canTitle = titles !== null && access?.canSave === true;
-  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId, titles), [allowedIds, users, people, userId, titles]);
+  /** 계정에 적힌 '장난 받지 않기'(v1.170.0). null 이면 이 서버에 그 자리가 없다 — 앱만 켠 동료의 설정을 모른다(앞 버전과 같다). */
+  const noPrankTold = together?.noPrank ?? null;
+  const refusing = useMemo(() => noPrankTold && new Set([...noPrankTold].filter(([, on]) => on).map(([id]) => id)), [noPrankTold]);
+  const members = useMemo(() => officeMembersFrom(allowedIds ?? [], users, people, userId, titles, refusing), [allowedIds, users, people, userId, titles, refusing]);
   const membersRef = useRef(members);
   membersRef.current = members;
   const myId = access ? userId : '';
@@ -747,6 +759,19 @@ export default function OfficeView() {
   seatNamesRef.current = seatNames;
   const playsRef = useRef(plays);
   playsRef.current = plays;
+  /**
+   * 계정에 적힌 내 '장난 받지 않기'(v1.170.0). 계정의 값이 바뀌면(다른 PC 에서 바꿨다 · 처음 읽었다) 이 PC 도 따른다. 계정에 적힌 적이 없으면 — 앞 버전까지는
+   * 이 PC 에만 있었다 — 이 PC 에서 켜 둔 것을 한 번 올린다. 따르는 것은 내 값이 바뀔 때만이다: 계정에 적지 못한 채(인터넷 · 개발 실행) 남의 값만 바뀐
+   * 때 이 PC 에서 고른 것을 되돌리지 않는다. 설정 파일을 읽은 뒤에만 견준다.
+   */
+  const toldMine = useRef<{ user: string; on: boolean | undefined } | null>(null);
+  useEffect(() => {
+    if (!noPrankTold || !userId || !prefsReady) return;
+    const mine = noPrankTold.get(userId), before = toldMine.current?.user === userId ? toldMine.current.on : undefined;
+    toldMine.current = { user: userId, on: mine };
+    if (mine === undefined) { if (!playsRef.current) void sync?.setNoPrank(true); return; }
+    if (mine !== before && mine === playsRef.current) changePlays(!mine, true);
+  }, [noPrankTold, userId, prefsReady, sync, changePlays]);
 
   /**
    * 내 책상 패널을 내리게 되는 누름(위쪽의 내 책상 · 시점 · 내 캐릭터 · 채팅 · 같이 있기 · 꾸미기 단추)의 맨 앞에서 부른다. 방향키를 누른 채 그 단추를 누르면
@@ -846,7 +871,7 @@ export default function OfficeView() {
       });
       clubLabels.current=labels;
     }) : null;
-    const enterClub = () => { setClub(true); setSide(null); setPhoto(false); };
+    const enterClub = () => { setClub(true); setClubFolded(false); setSide(null); setPhoto(false); };
     window.addEventListener('bae:club',enterClub);
     stageRef.current = stage;
     attach(stage);
@@ -867,6 +892,7 @@ export default function OfficeView() {
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
       setClub(false);
+      setClubFolded(false);
       setPhoto(false);
       setPrompt('');
       airSignal.set(null);
@@ -937,7 +963,16 @@ export default function OfficeView() {
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
   const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
-  const leaveClub = useCallback(()=>{ setJoinInvite(undefined); setClub(false); setSide(null); focusStage(); },[focusStage]);
+  // quiet: 접어 둔 채 방이 사라져 닫는 것 — 그 사이 열어 둔 옆 패널과 포커스는 그대로 둔다.
+  const leaveClub = useCallback((quiet?: boolean)=>{ setJoinInvite(undefined); setClub(false); setClubFolded(false); if (!quiet) { setSide(null); focusStage(); } },[focusStage]);
+  /** 게임방 대기실을 접고 펴기(파티 구함). 펼 때는 접어 둔 사이 사무실에서 연 것을 닫는다 — 게임방이 사무실을 덮는다. */
+  const foldClub = useCallback((fold: boolean) => {
+    setClubFolded(fold);
+    if (fold) { focusStage(); return; }
+    setSide(null); setPhoto(false);
+    if (open) { keepMyDesk(); setOpen(null); }
+    if (editing) { keepMyDesk(); store?.setOn(false); }
+  }, [focusStage, open, editing, keepMyDesk, store]);
   /**
    * 꾸미기를 켜고 끄는 일: 책상을 저장하고(keepMyDesk) 꾸미기를 켜고 끈다. 꾸미기 단추와 꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨 조절'
    * (finishDecoForWeather)이 부른다 — 꾸미기를 켜고 끄는 곳은 여기 한 곳이다. 무엇으로 눌렀는지(pressed)는 부르는 쪽이 적는다.
@@ -957,9 +992,11 @@ export default function OfficeView() {
     <section className="office-view" aria-label="사무실" data-record-look={trial?.look}>
       {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
         key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
-        trial={trial} onTrial={setTrial} onClose={closeOpen}/>}
+        trial={trial} onTrial={setTrial} onClose={closeOpen}
+        wear={canTitle ? { value: myTitle, onSet: (title) => changeTitle(userId, title) } : null} design={canEdit}/>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
-        users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button ? <>{live.button}{live.panel}</> : undefined}/>}
+        users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
+        folded={clubFolded} onFold={foldClub} onNotice={say}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} covered={open !== null} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div
@@ -985,6 +1022,12 @@ export default function OfficeView() {
         {/* 꾸미는 동안(손님 꾸미기도)에는 테라스 바깥을 그리지 않아 날씨를 바꿔도 보이지 않는다: 날씨 단추를 감춘다(hidden — 패널은 남아 날씨를 계속 듣는다). */}
         {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing} ask={weatherAsk}/>}
         <div className="office-actions">
+          {/* 내가 '장난 받지 않기'를 켜 둔 동안 늘 보이는 작은 표시(v1.170.0). 누르면 바로 끈다(채팅 패널의 맨 아래 칸과 같은 설정). */}
+          {!plays && problem === 'none' && (
+            <button type="button" className="office-noprank" title="누르면 다시 장난을 받아요" aria-label="장난 받지 않기 끄기" onClick={() => { changePlays(true); focusStage(); }}>
+              <ShieldOff size={14} aria-hidden/>장난 받지 않는 중
+            </button>
+          )}
           {art && store && problem === 'none' && !editing && (
             <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(viewOpen ? null : 'view'); }}>
               시점
@@ -1007,7 +1050,7 @@ export default function OfficeView() {
             <button type="button" className="office-bae-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16} aria-hidden/>기록</button>
             <button type="button" className="office-bae-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16} aria-hidden/>사진</button>
           </>}
-          {!club && live.button}
+          {(!club || clubFolded) && live.button}
           {/* 같이 있기: 사무실을 올리고 보일 사람을 고른다. 주인에게만 있다. */}
           {canShare && art && store && problem === 'none' && !editing && (
             <button type="button" className="office-together-toggle" aria-pressed={togetherOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(togetherOpen ? null : 'together'); }}>
@@ -1090,7 +1133,7 @@ export default function OfficeView() {
           />
         </OfficeSettleContext.Provider>
       )}
-      {!club && live.panel}
+      {(!club || clubFolded) && live.panel}
       {viewOpen && (
         <OfficeViewPanel angle={viewAngle} turn={viewTurn} near={viewNear} nearShown={viewNearShown} onChange={changeViewAngle} onTurn={changeViewTurn} onNear={stepViewNear} onReset={resetView}
           seatNames={seatNames} onSeatNames={changeSeatNames} onSettle={focusStage} onClose={closeView} covered={open !== null}

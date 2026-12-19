@@ -26,7 +26,7 @@ const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\
 // ─── the source ───
 
 test('the 3D editors keep the focus: a button that cannot be used now is dimmed, not switched off, and pressing it does nothing', () => {
-  for (const name of ['OfficePartsEditor', 'OfficeBlockEditor', 'OfficeArtSection']) {
+  for (const name of ['OfficePartsEditor', 'OfficeArtSection']) {
     assert.doesNotMatch(code(ui(name)), /<button[^>]*\sdisabled[=\s>]/, `${name}: no switched-off button`);
   }
   const parts = code(ui('OfficePartsEditor'));
@@ -48,25 +48,17 @@ test('the 3D editors keep the focus: a button that cannot be used now is dimmed,
   // a press on an empty spot of the dialog (a label, the margin) leaves the focus on the dialog, not on the page behind it
   assert.match(parts, /<dialog className="op-editor" aria-labelledby="op-title" ref=\{dialog\} data-office-keys="" tabIndex=\{-1\}/);
   assert.match(read('src/features/office/ui/office-parts.css'), /\.op-editor:focus \{ outline:none; \}/);
-
-  const blocks = code(ui('OfficeBlockEditor'));
-  assert.match(blocks, /aria-disabled=\{!state\.canUndo\}\n\s*onClick=\{\(\) => history\(false\)\}/);
-  assert.match(blocks, /aria-disabled=\{!state\.canRedo\}\n\s*onClick=\{\(\) => history\(true\)\}/);
-  assert.match(blocks, /if \(redo \? !now\.canRedo : !now\.canUndo\) return;/);
-  assert.match(blocks, /const dropReset = useCallback\(\(\) => \{\n\s*if \(ask\.current\?\.contains\(document\.activeElement\)\)/);
-  assert.match(blocks, /onClick=\{dropReset\}>/);
-  assert.doesNotMatch(blocks, /setReset\(null\);\n\s*setHint\(''\);\n\s*editor\.(undo|redo)\(\)/, 'undo and redo go through the guarded history');
+  // (the older block editor is gone in v1.170.0 — tests/officeBlocks.test.ts)
 
   // the stylesheets dim both ways of saying it, and a dimmed button does not light up under the mouse
   const css = read('src/features/office/ui/office-parts.css');
   assert.match(css, /\.op-editor :disabled, \.op-editor \[aria-disabled="true"\] \{ opacity:\.36; cursor:default; \}/);
   assert.match(css, /\.op-editor button:enabled:not\(\[aria-disabled="true"\]\):hover \{/);
-  assert.match(read('src/features/office/ui/office-blocks.css'), /\.office-blocks button:disabled, \.office-blocks button\[aria-disabled="true"\] \{ opacity:\.45; cursor:default; \}/);
 });
 
 test('the 3D editors use the office words: 다시 하기, 지우기, 처음으로, 자석, 닫기, 바꾸기, 끝내기', () => {
   const files = [
-    'src/features/office/ui/OfficePartsEditor.tsx', 'src/features/office/ui/OfficeBlockEditor.tsx', 'src/features/office/ui/OfficeArtSection.tsx',
+    'src/features/office/ui/OfficePartsEditor.tsx', 'src/features/office/ui/OfficeArtSection.tsx',
     'src/features/office/ui/OfficeDecoPanel.tsx', 'src/features/office/render/officePartsView.ts', 'src/features/office/domain/officeDecoStore.ts',
   ];
   for (const file of files) {
@@ -78,9 +70,6 @@ test('the 3D editors use the office words: 다시 하기, 지우기, 처음으�
   assert.match(parts, /aria-label="시점 처음으로" title="시점 처음으로 \(휠 클릭\)"/);
   assert.match(parts, /aria-label="자석"/);
   assert.match(parts, /aria-label="부품 지우기"/);
-  const blocks = code(ui('OfficeBlockEditor'));
-  assert.match(blocks, /aria-label="다시 하기"\n\s*title="다시 하기 \(Ctrl\+Shift\+Z\)"/);
-  assert.match(blocks, /aria-label="시점 처음으로"\n\s*title="시점 처음으로 \(휠 클릭\)"/);
   assert.match(code(read('src/features/office/render/officePartsView.ts')), /휠 클릭으로 시점을 처음으로/);
   assert.match(code(ui('OfficeDecoPanel')), /name: '벽 재질 바꾸기'/);
   assert.match(code(read('src/features/office/domain/officeDecoStore.ts')), /Esc로 놓기 끝내기/);

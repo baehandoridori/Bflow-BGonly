@@ -1,12 +1,24 @@
-.office-view:has(>.club-host)>.bae-strip,.office-view:has(>.club-host)>.office-main>:not(.office-stage),.office-view:has(>.club-host)>.office-deco{display:none!important}
-.office-view:has(>.club-host){padding-bottom:0!important}
+.office-view:has(>.club-host:not(.club-folded))>.bae-strip,.office-view:has(>.club-host:not(.club-folded))>.office-main>:not(.office-stage),.office-view:has(>.club-host:not(.club-folded))>.office-deco{display:none!important}
+.office-view:has(>.club-host:not(.club-folded)){padding-bottom:0!important}
 .office-view:has(>.club-lobby-open)>.office-main{margin-right:min(448px,100%)}
 @media(max-width:715px){.office-view:has(>.club-lobby-open)>.office-main{margin:0}}
 .club-host{position:absolute;inset:0;z-index:18;color:#f5f4f9;isolation:isolate;font-size:13px;--cc:#a995fa}
 .club-host button{cursor:pointer}
 .club-host button:is(:disabled,[aria-disabled="true"]){cursor:default}
 .club-host button:focus-visible,.club-host input:focus-visible{outline:2px solid #b59cff;outline-offset:2px}
-.club-host.club-freezing,.club-host.club-browsing{pointer-events:none}
+.club-host.club-freezing,.club-host.club-browsing,.club-host.club-folded{pointer-events:none}
+/* 접어 둔 대기실(파티 구함 — v1.170.0): 사무실은 그대로 돌아다니고 위쪽 가운데에 작은 표 하나만 남는다. */
+.club-host.club-folded :is(.club-party,.club-summary,.club-error){pointer-events:auto}
+.club-party{position:absolute;top:58px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:7px 8px 7px 13px;border-radius:11px;background:#1b1d29f2;border:1px solid #3b3d55;box-shadow:0 8px 24px #05061036;color:#f1f1f8}
+.club-party>svg{flex:none;color:#b9a7ff}
+.club-party span{display:grid;min-width:0;line-height:1.3}
+.club-party strong{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.club-party small{font-size:12px;color:#ffdc8a;white-space:nowrap}
+.club-party button{flex:none;display:grid;place-items:center;min-height:30px;padding:0 11px;border-radius:7px;font-size:12px;font-weight:650;color:#e9e7ff;background:#323449}
+.club-party button:hover{background:#3e4160}
+.club-party .club-party-open{background:#7461eb;color:#fff}
+.club-party .club-party-open:hover{background:#8371f2}
+.club-party .club-party-leave{padding:0 8px;color:#c9cbe0}
 .club-host.club-browsing .office-chat-toggle,.club-host.club-browsing .office-chat-panel{pointer-events:auto}
 .club-host .club-ice-leave,.club-summary button{border-radius:7px;color:#ebe9ff;background:#323449;padding:9px 16px;font-weight:600}
 .club-ice-leave{position:absolute;top:14px;right:12px;z-index:9;pointer-events:auto}
@@ -19,5 +31,18 @@
 .club-summary .club-primary{background:#7461eb;color:white}
 .bae-links .bae-games{color:#c4bbff;background:#8473f01c}
 .bae-links .bae-games svg{color:#b6a6ff}
+/* 밝은 화면(v1.170.0, 한솔 결정 4): 게임방의 뜨는 창(결과 · 승격 고르기) · 오류 알림 · 얼음땡 나가기 단추도 다른 사무실 창처럼
+   테마의 색(--color-*)을 따른다. 게임 무대 위의 이름표 · 말풍선은 무대의 그림이라 그대로다. 어두운 화면은 위의 것 그대로다. */
+[data-color-mode="light"] .club-host button:focus-visible, [data-color-mode="light"] .club-host input:focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .club-host .club-ice-leave, [data-color-mode="light"] .club-summary button {
+  color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-card)); border:1px solid rgb(var(--color-bg-border));
+}
+[data-color-mode="light"] .club-summary { background:rgb(var(--color-overlay) / var(--overlay-alpha)); }
+[data-color-mode="light"] .club-summary>div { color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-card)); border-color:rgb(var(--color-bg-border)); box-shadow:0 20px 55px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+[data-color-mode="light"] .club-summary p { color:rgb(var(--color-text-secondary)); }
+[data-color-mode="light"] .club-party { color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-card)); border-color:rgb(var(--color-bg-border)); box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+[data-color-mode="light"] .club-party button:not(.club-party-open) { color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-border) / .6); }
+[data-color-mode="light"] .club-summary .club-primary { color:rgb(var(--color-on-accent)); background:rgb(var(--color-accent)); border-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .club-error { background:#fdecec; color:#a32020; border:1px solid #f2b8b5; }
 @container bae (max-width:815px){.bae-tabs .bae-links{gap:0}.bae-tabs .bae-nav{padding-inline:6px}}
 @container bae (max-width:602px){.bae-tabs{flex-wrap:wrap;justify-content:center;padding:4px}.bae-tabs .bae-links{flex-basis:100%;justify-content:space-evenly}.bae-tabs button{font-size:11px;padding:4px 7px;min-height:27px}.bae-line{display:none}.bae-tabs .bae-camera{height:31px}}

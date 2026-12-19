@@ -110,7 +110,7 @@ test('방장 권한, 정원, 중복 참가 금지, 관전자의 대국·기권 �
 
 test('통로는 현재 명단으로 발신자를 정하며 이름·채팅·보낸 쪽의 계정 주장은 전달하지 않는다',()=>{
   const events:OfficeLiveEvent[]=[], sent:unknown[]=[];
-  const usage={day:officeKoreanDay(Date.now()),sent:0,received:0,billed:0,requests:0};
+  const usage:{day:string;sent:number;received:number;billed:number;requests:number;game?:number}={day:officeKoreanDay(Date.now()),sent:0,received:0,billed:0,requests:0};
   const live=new OfficeLiveRoom({me:'a',event:e=>events.push(e),out:p=>sent.push(p),usage});
   live.setPeople(['a','b']);
   live.enter('00000001');
@@ -119,7 +119,9 @@ test('통로는 현재 명단으로 발신자를 정하며 이름·채팅·보�
   const ask={...frame([0]),u:'a',title:'금지',message:'금지'};
   live.deed(ask);
   assert.deepEqual(sent,[{v:1,k:'b',q:[0],s:'00000001'}]);
-  assert.equal(usage.billed,2);
+  // 게임 소식은 걷기와 따로 센 게임 몫에 든다(v1.170.0 — 결정 9).
+  assert.equal(usage.billed,0);
+  assert.equal(usage.game,2);
   live.message({...ask,s:'00000003'});
   live.message({...ask,s:'00000002'});
   assert.deepEqual(events.filter(e=>e.t==='club'),[{t:'club',u:'b',frame:frame([0])}]);

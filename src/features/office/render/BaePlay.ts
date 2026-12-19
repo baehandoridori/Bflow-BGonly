@@ -39,10 +39,20 @@ type GymRequest={spot:Spot;t:number;settle:number;release?:()=>void};
 type GymUse={spot:Spot;t:number;seen:number;since:number;tier:number};
 type Trail={at:Point;start:number}[];
 // 실제 접속자가 함께 있을 때만 짧게 양보를 기다린다. 누락된 내려오기 신호는 갱신 만료로 회복한다.
-// 기구 위의 소식(k:'e' 의 gym)은 GYM_REPEAT 초마다 한 번이고, 속도 단계(b)가 바뀌면 그때 바로 한 번 더 나간다. 받는 쪽(v1.166.0~)은 GYM_TIMEOUT 초
-// 동안 소식이 없으면 그 사람을 기구에서 내리므로 간격은 7초를 넘기지 않는다(전에는 3초 — 켜 둔 채 자리를 비우면 하루 몫을 크게 썼다).
-// 창이 포커스를 잃은 채 GYM_IDLE 초가 지나면 저절로 내려온다(다른 프로그램으로 일하러 간 사람이 몇 시간씩 소식을 보내지 않게).
-const GYM_SETTLE=.32, GYM_REPEAT=6.5, GYM_TIMEOUT=10, GYM_IDLE=120;
+// 기구 위의 소식(k:'e' 의 gym)은 GYM_REPEAT 초마다 한 번이고, 속도 단계(b)가 바뀌면 그때 바로 한 번 더 나간다. 받는 쪽은 GYM_TIMEOUT 초 동안 소식이
+// 없으면 그 사람을 기구에서 내린다 — 이 기준은 v1.165.0 ~ v1.169.0 의 앱도 똑같이 10초다(그 앱들의 frame 의 remoteGym 정리). 그래서 간격은 늘 그보다
+// 넉넉히 짧게 둔다(전에는 3초 — 켜 둔 채 자리를 비우면 하루 몫을 크게 썼다).
+//
+// **돌려 두기가 의도다(v1.170.0 한솔 결정 6)**: 운동 기구는 다른 프로그램으로 일하는 동안 돌려 두라고 있는 것이다. 창이 가려지거나(숨김 · 최소화 ·
+// 다 덮임 · 사무실 새 창이 뒤에 있음) 포커스를 잃어도 기구에서 내려오지 않고, 가려진 시간도 운동 시간으로 센다(효과에 상한이 없다).
+// v1.169.0 이 넣었던 '포커스를 잃고 2분이면 내려오기' · '10초 넘게 가려졌다 돌아오면 내려오기'를 다시 넣지 않는다.
+//  - 그동안의 소식은 GYM_AWAY_REPEAT 초마다로 드물게 보낸다(하루 몫을 아끼려고. 받는 쪽 기준 10초보다 2초 짧다 — 옛 앱이 나를 내리지 않는 가장
+//    느린 간격에 여유를 둔 값이다). 다 가려져 그리지 않는 동안에는 타이머가 보낸다(armAway). 나 말고 보는 사람이 없으면 보내지 않는 것은 그대로다.
+//  - 겹침: 가려졌다 돌아온 첫 장, 또는 아무도 듣지 못한 채 GYM_TIMEOUT 이 지난 뒤 보는 사람이 생기면 새 요청 시각으로 다시 올라선다(reclaim).
+//    남의 화면은 그사이 나를 내렸을 수 있고(메인은 가려지고 20초 뒤 통로를 내려놓는다 — electron/officeLiveChannel.ts), 그 틈에 그 기구에 올라선
+//    사람이 있으면 모든 화면이 같은 순서(hearGym — 요청 시각이 이른 쪽)로 그 사람을 남기고 나는 '사용 중'으로 내려온다. 옛 요청 시각으로 돌아오면
+//    한참 운동하던 그 사람이 쫓겨난다(v1.169.0 이 가려진 뒤 내려오기를 넣은 까닭). 아무도 올라서지 않았으면 새 시각이어도 그대로 이어진다.
+const GYM_SETTLE=.32, GYM_REPEAT=6.5, GYM_AWAY_REPEAT=8, GYM_TIMEOUT=10;
 /** 내가 사이렌을 다시 울릴 수 있기까지(초). 보내는 쪽에서만 센다 — 받는 쪽이 거르면 옛 앱과 화면이 갈린다. */
 const SIREN_GAP=30;
 /**
@@ -66,7 +76,10 @@ export class BaePlay {
   private fx:HTMLCanvasElement;
   private me:string;
   private lastTime=0;
-  /** 창이 가려졌다(pauseExercise). 다시 그리는 첫 장은 공백을 재기만 하고 운동 시간에는 더하지 않는다. */
+  /**
+   * 창이 가려졌다(pauseExercise). 다시 그리는 첫 장은 그 공백을 운동 시간에는 더하고(돌려 두기가 의도), 효과가 줄어드는 것 같은 다른 시간에는
+   * 더하지 않는다. 기구 위였으면 그 장부터 보는 사람이 있을 때 새 요청 시각으로 다시 올라선다(lapsed — reclaim).
+   */
   private paused=false;
   private run=0;
   private power=0;
@@ -113,8 +126,12 @@ export class BaePlay {
   private nextReport=0;
   /** 마지막으로 알린 속도 단계(b). 바뀌면 다음 장에 바로 한 번 알린다. */
   private toldTier=-1;
-  /** 기구 위에서 창이 포커스를 잃은 때(초). 포커스가 있거나 기구 위가 아니면 0. */
-  private idleSince=0;
+  /** 마지막으로 기구 위의 소식을 보는 사람에게 보낸 때(초). 이보다 GYM_TIMEOUT 넘게 지났으면 남의 화면은 나를 이미 내렸다. */
+  private toldAt=0;
+  /** 가려졌다 돌아와 아직 다시 올라서지 않았다(보는 사람이 생기면 그 장에 reclaim). */
+  private lapsed=false;
+  /** 다 가려져 그리지 않는 동안 기구 위의 소식을 보내는 타이머(armAway). */
+  private awayTimer:ReturnType<typeof setTimeout>|null=null;
   /** 내가 사이렌을 다시 울릴 수 있는 때(초). */
   private nextRing=0;
   /** 지금 울리는 경보를 울린 동료의 이름(내가 울렸으면 ''). */
@@ -136,8 +153,17 @@ export class BaePlay {
   dispose(){this.disconnect();this.fx.remove()}
   disconnect(){
     this.stop();
+    this.offline();
+  }
+  /**
+   * 통로가 끊겼다(가려지고 20초가 지나 메인이 내려놓음 · 연결이 끊김 — OfficeStage 의 applyLive 의 status). 남의 기구 · 자취만 잊고, **내 운동은
+   * 이어진다(돌려 두기가 의도 — 위의 GYM_ 머리말)**. 다시 붙어 보는 사람이 생기면 그 장에 새 요청 시각으로 다시 올라선다(lapsed — reclaim).
+   */
+  offline(){
     this.remoteGym.clear();this.peerTrails.clear();
     this.gymReleases.clear();
+    for(const id of [...this.who.keys()])if(id!==this.me)this.who.delete(id);
+    if(this.gym)this.lapsed=true;
   }
   setProps(props:readonly OfficeProp[]){
     if(this.props===props)return;
@@ -168,15 +194,52 @@ export class BaePlay {
     recordActivity(this.me,this.gym.kind==='treadmill'?'runSec':'liftSec',seconds);
   }
   /**
-   * 창이 가려져 그리기가 멈춘다: 쌓인 운동 시간만 적어 둔다. 지난 장의 시각(lastTime)은 그대로 둔다 — 다시 그리는 첫 장이 가려져 있던 시간을
-   * 알아야 한다: GYM_TIMEOUT 넘게 가려져 있었으면 그 장에서 운동을 끝낸다(남의 화면은 그동안 소식이 없어 이미 나를 기구에서 내렸다 — v1.167.0
-   * 과 같다). 가려진 시간은 운동 시간에 더하지 않는다(paused — 첫 장의 dt 는 0).
+   * 창이 가려져 그리기가 멈춘다. **기구에서 내려오지 않는다(돌려 두기가 의도 — 위의 GYM_ 머리말)**: 쌓인 운동 시간을 적어 두고, 그동안의 소식은
+   * 타이머가 GYM_AWAY_REPEAT 초마다 보낸다. 지난 장의 시각(lastTime)은 그대로 둔다 — 다시 그리는 첫 장이 가려져 있던 시간을 운동 시간에 더한다.
    */
   pauseExercise(){
     this.flushExercise();
     this.paused=true;
+    if(this.gym)this.lapsed=true;
+    this.armAway();
+  }
+  /**
+   * 다 가려진 동안의 기구 위 소식. frame 이 오지 않으니 타이머로 보낸다: 마지막 소식에서 GYM_AWAY_REPEAT 초 뒤에 한 번, 그 뒤로 그 간격마다. 보는
+   * 사람은 가려지기 전의 장에서 본 그대로다. 메인이 통로를 내려놓은 뒤(가려지고 20초)의 소식은 나가지 않는다 — 그래서 돌아온 첫 장은 새 시각으로
+   * 다시 올라선다(lapsed).
+   */
+  private armAway(){
+    this.clearAway();
+    if(!this.paused||!this.gym)return;
+    const wait=Math.max(0,this.toldAt+GYM_AWAY_REPEAT-seconds());
+    this.awayTimer=setTimeout(()=>{
+      this.awayTimer=null;
+      if(!this.paused||!this.gym)return;
+      if([...this.who.values()].some(p=>p.u!==this.me&&!p.dummy))this.greet();
+      else this.toldAt=seconds();
+      this.armAway();
+    },wait*1000);
+  }
+  private clearAway(){
+    if(this.awayTimer!==null)clearTimeout(this.awayTimer);
+    this.awayTimer=null;
+  }
+  /**
+   * 소식이 끊겼던 뒤 보는 사람에게 다시 알린다: 요청 시각을 새로 잡아 올라선 것으로 알린다(위의 GYM_ 머리말의 '겹침'). 그사이 그 기구에 먼저 올라선
+   * 사람이 있으면 그 사람의 소식(이나 내 소식을 들은 그 사람의 답)이 오는 대로 hearGym 이 나를 '사용 중'으로 내린다 — 모든 화면이 같은 순서다.
+   */
+  private reclaim(every:number){
+    const r=this.request;
+    if(!r)return;
+    r.t=Math.max(Date.now(),this.lastRequest+1);
+    this.lastRequest=r.t;
+    this.lapsed=false;
+    this.nextReport=this.now+every;
+    this.greet();
   }
   stop(){
+    this.clearAway();
+    this.lapsed=false;
     this.flushExercise();
     this.recorded=0;
     const request=this.request;
@@ -350,6 +413,7 @@ export class BaePlay {
     const r=this.request;
     if(!r||r.settle===Infinity)return;
     this.toldTier=this.reportTier;
+    this.toldAt=seconds();
     this.send({v:1,k:'e',a:'gym',p:r.spot.id,t:r.t,...(r.spot.kind==='treadmill'&&this.boost?{b:this.boost}:{})});
   }
   private removeUse(id:string,t:number){
@@ -463,25 +527,23 @@ export class BaePlay {
     this.send({v:1,k:'e',a:'back'});this.wake();
   }
   /**
-   * 한 장. unfocused 는 창이 보이지만 포커스를 잃은 때다(OfficeStage 가 알린다 — 없으면 포커스가 있는 것으로 친다): 기구 위에서 그대로
-   * GYM_IDLE 초가 지나면 내려온다.
+   * 한 장. unfocused 는 창이 보이지만 포커스를 잃은 때다(OfficeStage 가 알린다 — 없으면 포커스가 있는 것으로 친다): 기구 위의 소식을
+   * GYM_AWAY_REPEAT 초마다로 드물게 보낸다. **포커스를 잃었다고 · 오래 가려졌었다고 기구에서 내리지 않는다(돌려 두기가 의도 — 위의 GYM_ 머리말)**.
    */
   frame(w:OfficeWalker,people:OfficePlayPerson[],reduced:boolean,editing:boolean,unfocused=false){
     this.now=seconds();this.reduced=reduced;
     const before=this.active;
     const gap=this.lastTime?this.now-this.lastTime:0;
-    const dt=this.paused?0:Math.min(.25,gap);
+    // 기구 위의 시간(work)은 가려진 동안도 · 느린 장도 그대로 센다(효과에 상한이 없다). 그 밖의 시간(dt — 효과가 줄어드는 것 · 그림)은 한 장에
+    // 0.25초까지이고 가려진 동안은 흐르지 않는다(예전 그대로).
+    const dt=this.paused?0:Math.min(.25,gap), work=gap;
     this.lastTime=this.now;this.paused=false;
+    this.clearAway();
     this.who.clear();for(const p of people)this.who.set(p.u,p);
     const site=this.request?.spot;
-    if(!site||!unfocused)this.idleSince=0;
-    else if(!this.idleSince)this.idleSince=this.now;
-    // 절전 등으로 오래 멈췄다면 이미 다른 사람이 쓸 수 있으므로 지난 요청을 되살리지 않는다.
-    if(editing || (site && (gap>GYM_TIMEOUT||!this.visible(site.x,site.z)||this.who.get(this.me)?.seated||range(w,site)>1.8)))this.stop();
-    else if(site&&this.idleSince&&this.now-this.idleSince>=GYM_IDLE){
-      this.stop();this.idleSince=0;
-      this.message('창을 오래 비워 두어 운동 기구에서 내려왔어요.');
-    }
+    // 기구에서 내려오는 것은 꾸미기 · 기구가 안 보이는 공간 · 앉음 · 기구에서 멀어짐뿐이다. 오래 멈췄던 장(가려짐 · 절전)도 내리지 않고, 보는 사람이
+    // 있으면 새 요청 시각으로 다시 올라선다(아래의 reclaim — 그사이 올라선 사람이 있으면 그 사람이 먼저다).
+    if(editing || (site && (!this.visible(site.x,site.z)||this.who.get(this.me)?.seated||range(w,site)>1.8)))this.stop();
     for(const [id,{spot,seen,since}] of this.remoteGym){
       const p=this.who.get(id);
       if(!p||this.now-seen>GYM_TIMEOUT)this.remoteGym.delete(id);
@@ -497,20 +559,27 @@ export class BaePlay {
     if(request&&!this.gym&&this.now>=request.settle){
       this.gym=request.spot;this.greet();
     }else if(this.gym){
-      this.elapsed+=dt;
+      this.elapsed+=work;
       if(this.elapsed-this.recorded>=30)this.flushExercise();
-      this.charge+=dt;
-      if(this.charge>=3){
+      // 3초마다 한 칸 — 가려져 있던 장은 그동안의 칸을 한꺼번에 채운다.
+      this.charge+=work;
+      while(this.charge>=3){
         this.charge-=3;
         if(this.gym.kind==='treadmill'){this.run+=6;this.runDuration=this.run}
         else{this.power+=6;this.powerDuration=this.power}
       }
     }
-    // 기구 위의 소식: GYM_REPEAT 초마다, 그리고 속도 단계가 바뀐 장에 바로 한 번(충전이 찼다고 보내지는 않는다 — 단계가 그대로면 같은 소식이다).
-    if(this.gym&&(this.reportTier!==this.toldTier||this.now>=this.nextReport)){
-      this.nextReport=this.now+GYM_REPEAT;
-      if(people.some(p=>p.u!==this.me&&!p.dummy))this.greet();
-      else this.toldTier=this.reportTier;
+    // 기구 위의 소식(보는 사람이 있을 때만): 소식이 끊겼던 뒤(가려졌다 돌아옴 · 아무도 듣지 못한 채 GYM_TIMEOUT 이 지남)면 그 장에 새 요청 시각으로
+    // 다시 올라서고, 아니면 GYM_REPEAT 초(포커스를 잃었으면 GYM_AWAY_REPEAT 초)마다, 그리고 속도 단계가 바뀐 장에 바로 한 번(충전이 찼다고 보내지는
+    // 않는다 — 단계가 그대로면 같은 소식이다).
+    if(this.gym){
+      const every=unfocused?GYM_AWAY_REPEAT:GYM_REPEAT, seen=people.some(p=>p.u!==this.me&&!p.dummy);
+      if(seen&&(this.lapsed||this.now-this.toldAt>GYM_TIMEOUT))this.reclaim(every);
+      else if(this.reportTier!==this.toldTier||this.now>=this.nextReport){
+        this.nextReport=this.now+every;
+        if(seen)this.greet();
+        else this.toldTier=this.reportTier;
+      }
     }
     // 운동하는 동안 두 효과를 모두 보존한다. 기구까지 걷는 시간은 평소대로 흐른다.
     if(!this.gym){

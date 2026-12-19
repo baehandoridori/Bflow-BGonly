@@ -26,9 +26,10 @@ function room(t:TestContext){
     t.after(()=>lab.dispose());
     return {lab,w,notes,sent,enter:()=>lab.interact(w)};
   });
-  function tick(ms:number,online=people){
+  /** 시계를 옮기고 화면마다 한 장. awake 에 든 화면만 그린다(절전으로 멈춘 PC 는 빼고 — 없으면 모두). */
+  function tick(ms:number,online=people,awake=clients){
     now+=ms;
-    for(const {lab,w} of clients)lab.frame(w,online,false,false);
+    for(const {lab,w} of awake)lab.frame(w,online,false,false);
   }
   tick(0);
   return {clients,tick,people};
@@ -143,11 +144,42 @@ test('관련 없는 가구 변경은 운동을 유지하고 기구 이동, 사�
   assert.equal(c.lab.occupied,false);
 });
 
-test('절전 중 임대가 만료되면 기존 이용자가 새로 탑승한 동료를 밀어내지 않는다',t=>{
+// v1.170.0 결정 6(돌려 두기가 의도): 오래 멈췄던 장(절전 · 가려짐)에도 기구에서 내리지 않는다. 대신 새 요청 시각으로 다시 올라서므로
+// 그사이 올라선 동료가 있으면 모든 화면에서 그 동료가 남는다(전에는 멈췄던 쪽이 그 장에서 내려왔다).
+test('절전 중 임대가 만료되면 기존 이용자가 새로 탑승한 동료를 밀어내지 않는다 — 내려오지 않고 새 시각으로 다시 올라서 양보한다',t=>{
+  const {clients:[a,b],tick,people}=room(t);
+  a.enter();tick(450);
+  const first=a.sent.at(-1)!;
+  b.lab.hear('a',first);
+  assert.equal(b.lab.reach(b.w).busy?.id,'run');
+  // a 의 PC 만 11초 멈췄다: b 의 화면은 10초 못 들은 a 를 내렸고, b 가 올라섰다.
+  for(let i=0;i<44;i++)tick(250,people,[b]);
+  assert.ok(b.enter());
+  for(let i=0;i<4;i++)tick(250,people,[b]);
+  assert.equal(b.lab.exercising,true);
+  const theirs=b.sent.at(-1)!;
+  // a 가 깨어난 첫 장: 내려오지 않고 새 시각으로 다시 알린다(내려왔다는 소식 p:null 은 없다).
+  const before=a.sent.length;
+  tick(0,people,[a]);
+  assert.equal(a.lab.occupied,true);
+  const again=a.sent.slice(before);
+  assert.equal(again.length,1);
+  assert.equal(again[0].p,'run');
+  assert.ok(again[0].t!>theirs.t!,'a new claim, later than the colleague who got on meanwhile');
+  // 서로의 소식을 들으면 둘 다 같은 결론: b 가 남고 a 는 '사용 중'으로 내려온다.
+  b.lab.hear('a',again[0]);
+  a.lab.hear('b',b.sent.at(-1)!);
+  assert.equal(b.lab.occupied,true);
+  assert.equal(a.lab.occupied,false);
+  assert.match(a.notes.at(-1)!,/러닝머신 사용 중/);
+  assert.equal(a.sent.at(-1)?.p,null);
+});
+
+test('아무도 올라서지 않았으면 오래 멈췄다 깨어나도 기구 위 그대로다(결정 6)',t=>{
   const {clients:[a],tick}=room(t);
   a.enter();tick(450);tick(11000);
-  assert.equal(a.lab.occupied,false);
-  assert.equal(a.sent.at(-1)?.p,null);
+  assert.equal(a.lab.occupied,true);
+  assert.equal(a.sent.filter(deed=>deed.p===null).length,0);
 });
 
 test('시안에서 같은 계정으로 두 탭을 열어도 한 기구의 잠금은 하나만 유지한다',async t=>{

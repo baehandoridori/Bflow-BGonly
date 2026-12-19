@@ -83,6 +83,8 @@ export interface OfficeSyncHave {
   loose?: true;
   /** 가진 손님 그림 묶음의 번호(사람 → 번호, v1.164.0). 낙서와 같은 규칙이다. 옛 서버는 이 칸을 보지 않는다. */
   deco?: Record<string, number>;
+  /** 참이면 '장난 받지 않기'를 계정에 적은 사람들이 온다(v1.170.0 — 작아서 늘 전부). 옛 서버는 이 칸을 보지 않는다. */
+  noprank?: true;
 }
 /** 봉투만 검사한 답. 안의 배치 · 책상 · 캐릭터는 unknown 이고, 쓰는 쪽이 낱장마다 검사해 어긋난 것만 버린다. */
 export interface OfficeSyncAnswer {
@@ -103,6 +105,17 @@ export interface OfficeSyncAnswer {
   loose?: OfficeLooseRow[] | null;
   /** 손님 그림 묶음(v1.164.0). null 이면 서버에 아직 그 자리가 없다(2026-12-18-office-guest-art.sql 앞) — 손님의 꾸미기를 보이지 않는다. */
   deco?: { now: Record<string, number>; changed: Record<string, OfficeGuestDecoSent> } | null;
+  /**
+   * 계정에 적힌 '장난 받지 않기'(계정 id → 켬/끔, v1.170.0 — 서버 글 2026-12-20-office-noprank.sql). 적은 적 없는 사람은 없다. 물은 앱의 답에만 오고,
+   * 칸이 없으면(그 글 앞의 서버) 이 칸도 없다 — 그때는 앱만 켠 동료의 설정을 모르는 것으로 본다(v1.169.0 과 같다).
+   */
+  noprank?: Record<string, boolean> | null;
+}
+
+/** sync 의 noprank 칸(계정 id → 켬/끔). 모양이 어긋나면 null(모르는 것으로 본다). 켬/끔이 아닌 줄만 버린다. */
+export function readOfficeNoPrank(value: unknown): Record<string, boolean> | null {
+  if (!isRecord(value)) return null;
+  return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean' && entry[0].length > 0 && entry[0].length <= 200));
 }
 
 // ─── 손님 그림 묶음(v1.164.0) ───
@@ -167,6 +180,8 @@ export function readOfficeSync(value: unknown): (Omit<OfficeSyncAnswer, 'access'
     loose: readOfficeLoose(value.loose),
     // 손님 그림 묶음(v1.164.0)은 물은 앱의 답에만 온다: 없으면 칸을 두지 않는다(읽은 값의 모양이 v1.163.0 과 같게).
     ...(value.deco === undefined ? {} : { deco: readOfficeGuestDecos(value.deco) }),
+    // '장난 받지 않기'(v1.170.0)도 같다.
+    ...(value.noprank === undefined ? {} : { noprank: readOfficeNoPrank(value.noprank) }),
   };
 }
 

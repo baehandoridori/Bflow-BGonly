@@ -24,7 +24,7 @@ export type TogetherStep =
   | {
     what: string;
     call: 'access' | 'viewer_set' | 'live_set' | 'sync' | 'scene_save' | 'me_save' | 'title_set' | 'doodle_save' | 'sticky_add' | 'sticky_remove' | 'loose_set' | 'chat_send' | 'chat_read'
-      | 'sticky_add_at' | 'sticky_move' | 'deco_save';
+      | 'sticky_add_at' | 'sticky_move' | 'deco_save' | 'noprank_set';
     who: TogetherWho;
     args?: () => unknown[];
     fails?: TogetherFail;
@@ -317,6 +317,43 @@ export function stickyPlaceCases(people: TogetherPeople, { permanentStickies = f
 
 /** 세운 그림의 옆면 · 뒷면처럼 앞면과 같은 길이의 글. */
 export const togetherFace = (id: string, letter: string) => togetherArt(id, letter).data;
+
+/**
+ * 계정에 적는 '장난 받지 않기'(DEVLOG/migrations/2026-12-20-office-noprank.sql)의 장. 아무것도 없는 서버에서 시작한다.
+ * noprank_set 의 인자는 [누구의, 켬/끔] 이고 답은 {"on": 그 값} 이다. 맞추기는 묻는 앱(have 에 "noprank": true)에게만 { 계정: 켬/끔 } 을 싣는다.
+ */
+export function noPrankCases(people: TogetherPeople): TogetherChapter[] {
+  const { owner, alice, bob, admin } = people;
+  type Call = Extract<TogetherStep, { call: string }>;
+  const go = (call: Call['call'], what: string, who: TogetherWho, args: unknown[], rest: Partial<Call> = {}): TogetherStep => ({ what, call, who, args: () => args, ...rest });
+  const MINE = refused('내 설정만 바꿀 수 있어요.'), BAD = refused('설정의 모양이 올바르지 않아요.');
+  const on = (value: boolean) => (a: any) => assert.deepEqual(a, { on: value });
+  return [{
+    title: '장난 받지 않기: 자기 것만(주인도 남의 것은 22023) · 같은 값은 쓰지 않고 · 묻는 앱에만 적은 사람의 켬/끔이 · 명단 밖의 것은 싣지 않는다',
+    steps: [
+      go('scene_save', '배치를 올린다', 'owner', [{ expected: 0, requestId: randomUUID(), unanswered: [], format: 1, layout: togetherLayout(1), arts: [], drop: [] }], { signals: ['access'] }),
+      go('viewer_set', '앨리스를 고른다', 'owner', [alice.id, true], { signals: ['access'] }), go('viewer_set', '밥을 고른다', 'owner', [bob.id, true], { signals: ['access'] }),
+      go('sync', '아무도 적지 않았으면 빈 것이다(칸은 있다)', 'bob', [{ noprank: true }], { see: (a) => assert.deepEqual(a.noprank, {}) }),
+      go('noprank_set', '앨리스가 켠다', 'alice', [alice.id, true], { signals: ['scene'], see: on(true) }),
+      go('noprank_set', '같은 값: 쓰지 않는다(신호 없음)', 'alice', [alice.id, true], { see: on(true) }),
+      go('noprank_set', '밥은 앨리스의 것을 바꾸지 못한다(22023 — 42501 이면 앱이 사무실을 닫는다)', 'bob', [alice.id, false], { fails: MINE }),
+      go('noprank_set', '주인도 남의 것은 못 바꾼다', 'owner', [alice.id, false], { fails: MINE }),
+      go('noprank_set', '누구의 것인지 없음', 'alice', [null, true], { fails: BAD }),
+      go('noprank_set', '켬/끔이 아니다', 'alice', [alice.id, null], { fails: BAD }),
+      go('noprank_set', '틀린 토큰', 'stranger', [alice.id, true], { fails: { code: '42501', says: '' } }),
+      go('noprank_set', '명단 밖의 관리자는 자기 것도 못 적는다', 'admin', [admin.id, true], { fails: DENIED }),
+      go('noprank_set', '밥이 끈 것도 적힌다(적은 적 없음과 다르다)', 'bob', [bob.id, false], { signals: ['scene'], see: on(false) }),
+      go('noprank_set', '주인도 자기 것은 적는다', 'owner', [owner.id, true], { signals: ['scene'], see: on(true) }),
+      go('sync', '묻는 앱에는 적은 사람 모두의 켬/끔', 'alice', [{ noprank: true }], { see: (a) => assert.deepEqual(a.noprank, { [owner.id]: true, [alice.id]: true, [bob.id]: false }) }),
+      go('sync', '묻지 않은 앱(v1.169.0)의 답에는 그 칸이 아예 없다', 'alice', [{}], { see: (a) => assert.equal('noprank' in a, false) }),
+      go('sync', '참이 아닌 물음도 묻지 않은 것이다', 'alice', [{ noprank: 1 }], { see: (a) => assert.equal('noprank' in a, false) }),
+      go('noprank_set', '앨리스가 끈다', 'alice', [alice.id, false], { signals: ['scene'], see: on(false) }),
+      go('viewer_set', '밥을 뺀다', 'owner', [bob.id, false], { signals: ['access'] }),
+      go('sync', '명단에서 빠진 사람의 것은 싣지 않는다', 'alice', [{ noprank: true }], { see: (a) => assert.deepEqual(a.noprank, { [owner.id]: true, [alice.id]: false }) }),
+      go('noprank_set', '빠진 밥은 못 적는다', 'bob', [bob.id, true], { fails: DENIED }),
+    ],
+  }];
+}
 
 /**
  * 손님 그림 묶음과 세운 그림의 옆면 · 뒷면(DEVLOG/migrations/2026-12-18-office-guest-art.sql)의 장 둘. 아무것도 없는 서버에서 시작하고, 둘째 장은 첫 장에 이어 돈다.

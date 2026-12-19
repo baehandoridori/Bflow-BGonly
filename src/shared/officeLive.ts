@@ -35,7 +35,8 @@ export type OfficeLiveEvent =
   | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4; sky?: OfficeExtraSky; minutes?: number }
   | { t: 'motion'; s: string; frame: OfficeMotionFrame }
   | { t: 'club'; u: string; frame: OfficeClubFrame }
-  | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
+  // pace 는 움직임 · 한 번짜리 일의 하루 몫, game 은 게임 소식(k:'b')의 따로 센 하루 몫(v1.170.0 — 'normal' 이면 싣지 않는다)
+  | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent'; game?: 'slow' | 'spent' }
   | { t: 'here'; people: OfficeLivePerson[] }                  // 나를 뺀 전부. 프레즌스나 명단이 바뀔 때마다
   | { t: 'move'; s: string; move: OfficeLiveMove }
   | { t: 'deed'; u: string; deed: OfficeLiveDeed }             // 남의 한 번짜리 일(u 는 보낸 사람의 계정 id)
@@ -49,14 +50,19 @@ export interface OfficeLiveMeter {
   here: string[];
   /** 세는 날(한국 날짜). billed 는 과금 환산(보낸 1건 = 1 + 다른 사람 수), budget 은 그 하루 몫. */
   day: string; sent: number; received: number; billed: number; budget: number;
+  /** 게임 소식(k:'b')의 과금 환산과 그 하루 몫 · 빠르기(v1.170.0 — billed 와 따로 센다). */
+  game: number; gameBudget: number; gamePace: 'normal' | 'slow' | 'spent';
   /** 오늘 이 PC 가 사무실 때문에 서버에 부른 횟수와 그 하루 몫. */
   requests: number; requestBudget: number;
 }
 
 // ─── 하루의 수 ───
 
-/** 이 PC 가 오늘(한국 날짜) 사무실 때문에 쓴 것. 값 하나를 통로 · 요청 문 · 파일(메인의 officeUsageFile.ts)이 함께 고친다. */
-export interface OfficeLiveUsage { day: string; sent: number; received: number; billed: number; requests: number }
+/**
+ * 이 PC 가 오늘(한국 날짜) 사무실 때문에 쓴 것. 값 하나를 통로 · 요청 문 · 파일(메인의 officeUsageFile.ts)이 함께 고친다.
+ * game 은 게임 소식(k:'b')의 과금 환산이다(v1.170.0 — billed 와 따로 센다). 없어도 되는 칸이다: 옛 파일 · 옛 버전이 다시 쓴 파일에는 없고, 없으면 0 이다.
+ */
+export interface OfficeLiveUsage { day: string; sent: number; received: number; billed: number; requests: number; game?: number }
 
 /** 한국의 오늘(YYYY-MM-DD). */
 export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -64,7 +70,7 @@ export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_0
 /** 날이 바뀌었으면 0부터 다시 센다. 받은 그 객체를 고쳐 돌려준다. */
 export function officeUsageToday(usage: OfficeLiveUsage, at: number): OfficeLiveUsage {
   const day = officeKoreanDay(at);
-  return usage.day === day ? usage : Object.assign(usage, { day, sent: 0, received: 0, billed: 0, requests: 0 });
+  return usage.day === day ? usage : Object.assign(usage, { day, sent: 0, received: 0, billed: 0, requests: 0, game: 0 });
 }
 
 /** 간격을 재는 시계. PC 시각을 뒤로 고쳐도 뒤로 가지 않는다 — 그대로 재면 그만큼 아무것도 못 보낸다. 날짜에는 쓰지 않는다. */
@@ -105,10 +111,19 @@ export function parseOfficeMotionFrame(raw: unknown): OfficeMotionFrame | null {
   return { v: 1, k: 'm', g, ...(typeof a === 'number' ? { a } : {}), ...(typeof p === 'string' ? { p } : {}) };
 }
 
-/** 게임은 움직임과 같은 예산을 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
+/** 게임은 움직임과 따로 센 하루 몫(OFFICE_LIVE.gameBudget)을 쓴다. 단단한 상한(④)은 함께 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
  * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
  */
-export interface OfficeClubFrame { v: 1; k: 'b'; q: number[]; title?: string; table?: number }
+export interface OfficeClubFrame {
+  v: 1; k: 'b'; q: number[]; title?: string; table?: number;
+  /**
+   * 없어도 되는 칸(v1.170.0). 옛 앱(v1.169.0 이하)은 모르는 칸을 버리고 읽으므로 q 의 뜻은 그대로다.
+   *  - hunter: 얼음땡 방 광고(1 · 진행 · 결과)에서 술래의 자리 번호(1~7 — 0 인 방장이 술래면 싣지 않는다).
+   *  - playTable: 위쪽 메뉴로 연 보드 · 카드게임 방 광고(1 · 진행 · 결과)에서 판을 시작할 때 고른 탁자(table 은 방을 만들 때 정해져 바뀌지 않는다).
+   *  - can: 참가(3)에 싣는 '이 앱이 아는 것' 표시. 1 = 술래 고르기를 안다. 이것이 없는 참가자가 있는 방은 방장이 술래로 남는다.
+   */
+  hunter?: number; playTable?: number; can?: number;
+}
 export function officeClubTitle(value: unknown): string {
   return typeof value === 'string'
     ? Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()).slice(0, 20).join('')
@@ -127,7 +142,14 @@ export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
   // 테이블은 방장 공지의 선택 항목이다. q의 순서를 유지해 이전 버전에서도 같은 게임판을 읽는다.
   const table = value.table;
   if (table !== undefined && (q[0] !== 1 || q[3] === 3 || typeof table !== 'number' || !Number.isSafeInteger(table) || table < 1 || table > 2 ** 32)) return null;
-  const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}), ...(typeof table === 'number' ? { table } : {}) };
+  // v1.170.0 의 없어도 되는 칸: 어긋나면 그 칸만 버린다(옛 앱이 이 칸 없이 읽는 것과 같다 — 방까지 버리지 않는다).
+  const whole = (v: unknown, least: number, most: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= least && v <= most;
+  const playing = q[0] === 1 && q[5] !== 0;
+  const hunter = playing && q[3] === 3 && whole(value.hunter, 1, 7) && value.hunter < q[9] ? value.hunter : undefined;
+  const playTable = playing && q[3] !== 3 && whole(value.playTable, 1, 2 ** 32) ? value.playTable : undefined;
+  const can = q[0] === 3 && whole(value.can, 1, 2 ** 31) ? value.can : undefined;
+  const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}), ...(typeof table === 'number' ? { table } : {}),
+    ...(hunter !== undefined ? { hunter } : {}), ...(playTable !== undefined ? { playTable } : {}), ...(can !== undefined ? { can } : {}) };
   return isSmall({ ...frame, s: '00000000' }) ? frame : null;
 }
 
@@ -179,20 +201,29 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 한 건꼴), 그다음 30,000(다 쓴 달의 넘는 몫 약 7.5달러)도 여럿이 오래 같이 있는 날 오후에 거의 차서 한솔이 60,000으로 올렸다(2026-12-15).
  * 한 건이 보는 사람 수만큼 세어지니 **여럿이 놀수록 빨리 찬다**: 쉬지 않고 걸으면 다섯은 약 4시간 30분, 여덟은 약 2시간 50분, 열둘은 약 2시간에
  * 다 차고(30,000 때 흉내의 두 배) 그 5분의 4쯤부터 뜸해진다. 값을 바꾸려면 budget 과 slow(5분의 4)만 고친다 — 요금이 걸린 일이라 한솔이 정한다.
- * 위의 시간은 걷기만 센 어림이다. 게임과 시선 · 동작도 같은 몫에서 쓴다(보낸 한 건 × (1 + 보는 접속 수)):
+ * 위의 시간은 걷기만 센 어림이다. 시선 · 동작 · 운동 기구도 같은 몫에서 쓴다(보낸 한 건 × (1 + 보는 접속 수)).
+ * **게임 소식(k:'b')만은 따로 센 몫(gameBudget · gameSlow, 쓴 양은 usage.game)을 쓴다(v1.170.0 — 한솔 결정 9)**: v1.169.0 까지는 같은 몫이라
+ * 점심에 얼음땡을 한 시간 하면 그날 오후 내내 내 걷는 모습이 남에게 안 보였다. 게임을 많이 해도 걷기가 남도록 둘을 나눴다. 크기는 걷기와 같은
+ * 60,000(48,000 부터 뜸하게)이다: 다섯이 얼음땡을 쉬지 않고 이어도 약 1시간 10분 — 점심 한 번 놀기에 넉넉하고, 그 이상은 하루 안전선의 뜻
+ * 그대로 막는다. 요금 셈: 열두 명이 일하는 날마다 두 몫을 모두 다 쓰는 가장 나쁜 달은 약 3,200만 건, 넘는 몫이 약 67달러다(걷기 몫만이던 때 약
+ * 27.5달러). 실제로는 게임 몫이 차는 날은 여럿이 오래 논 날뿐이다 — 다섯이 한 달에 열흘 다 채워도 300만 건, 약 7.5달러가 더해진다.
+ * 값을 바꾸려면 gameBudget 과 gameSlow(5분의 4)만 고친다 — 요금이 걸린 일이라 한솔이 정한다. 단단한 상한(④)은 게임과 걷기가 함께 쓴다.
  *  - 얼음땡(k:'b' 의 8 · 9)은 사람마다 0.365초에 한 건(FreezeRun) — 걷기 어림의 약 3.7배다. 한 판(1분)에 다섯이면 약 820, 열둘이면 약 1,970
- *    이고, 쉬지 않고 판을 이으면 다섯은 약 1시간 10분, 열둘은 약 30분에 다 찬다(그동안 사무실 걷기도 따로 나가 실제로는 그보다 빠르다).
- *    48,000 부터는 얼음땡 소식도 걷기처럼 0.5초(slowGap)에 마지막 것 하나만 나간다. 평소 간격은 늘리지 않는다 — 방장이 참가자의 걸음으로
+ *    이고, 쉬지 않고 판을 이으면 다섯은 약 1시간 10분, 열둘은 약 30분에 게임 몫이 다 찬다.
+ *    게임 몫 48,000 부터는 얼음땡 소식도 걷기처럼 0.5초(slowGap)에 마지막 것 하나만 나간다. 평소 간격은 늘리지 않는다 — 방장이 참가자의 걸음으로
  *    잡기를 판정하므로 늦은 자리로 판정하게 된다. 소식마다 지금의 자리와 요청을 통째로 실으므로 마지막 것 하나로 충분하다.
  *  - 보드 · 카드게임은 수마다 방 광고 한두 건(놓친 것을 메우는 한 번 더 — 연습 상대하고만 하는 판은 단계가 바뀔 때만)이라 걷기보다 훨씬 적다.
- *    다 쓴 뒤에도 방 닫기(2) · 나가기(5)만은 나간다(걷기의 멈춤처럼) — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게.
+ *    게임 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)만은 나간다(걷기의 멈춤처럼) — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게.
  *  - 시선 · 동작(k:'m')은 둘러보는 동안 정해진 간격에 한 번까지이고 그 간격이 보는 사람 수에 비례해 늘어나서(domain/officeMotion.ts 의
  *    nextGaze — 보는 사람이 적으면 더 길게 쉰다), 쉬지 않고 둘러봐도 사람 수와 상관없이 초당 약 5를 넘지 않는다 — 걷기 어림(다섯은 초당
  *    약 3.7, 열둘은 약 8.3)과 비슷한 정도다. 48,000 부터는 시선만 바뀐 것은 보내지 않는다(그림과 단축 동작만).
- *  - 운동 기구(k:'e' 의 gym)는 기구 위에 있는 동안 6.5초(render/BaePlay.ts 의 GYM_REPEAT)에 한 건이고, 러닝머신 속도 단계가 오르는 장
- *    (달리기 시작하고 6 · 12 · 18초)에 한 건씩 더 나간다. 받는 쪽은 10초(GYM_TIMEOUT) 소식이 없으면 그 사람을 기구에서 내리므로 간격을 7초
- *    넘게 늘리지 않는다. 창이 포커스를 잃은 채 2분(GYM_IDLE)이면 저절로 내려와 소식이 멈춘다. 한 시간 내내 기구 위면 약 560건 × (1 + 보는
- *    접속 수) — 다섯이 보면 약 3,300이다(v1.168.0 까지의 3.5초 보고면 약 6,200). 사이렌 경보는 보내는 쪽에서 30초(SIREN_GAP)에 한 번이다.
+ *  - 운동 기구(k:'e' 의 gym)는 기구 위에 있는 동안 6.5초(render/BaePlay.ts 의 GYM_REPEAT)에 한 건, 창이 포커스를 잃었거나 다 가려진 동안은
+ *    8초(GYM_AWAY_REPEAT)에 한 건이고, 러닝머신 속도 단계가 오르는 장(달리기 시작하고 6 · 12 · 18초)에 한 건씩 더 나간다. 받는 쪽은 10초
+ *    (GYM_TIMEOUT — v1.165.0 ~ v1.169.0 도 같다) 소식이 없으면 그 사람을 기구에서 내리므로 간격을 그보다 늘리지 않는다. 다른 프로그램으로 일하는
+ *    동안 돌려 두는 것이 의도다(v1.170.0 한솔 결정 6 — v1.169.0 의 '포커스를 잃고 2분이면 내려오기'는 되돌렸다): 다 가려지면 20초 뒤 통로를
+ *    내려놓으므로 그 뒤로는 나가지 않지만, 보이는 채 포커스만 잃은 창은 내려올 때까지 나간다. 한 시간에 약 560건(포커스를 잃은 동안 약 450건)
+ *    × (1 + 보는 접속 수) — 다섯이 보면 약 3,300(2,700)이고, 그렇게 여덟 시간 돌려 두면 약 2만 2천이다(v1.168.0 까지의 3.5초 보고면 한 시간
+ *    약 6,200). 사이렌 경보는 보내는 쪽에서 30초(SIREN_GAP)에 한 번이다.
  * 모으기(gather): 달라진 것을 바로 보내지 않고 이만큼 기다렸다 마지막 것 하나만 보낸다. 방향키는 거의 같이 눌리고 떼여서(대각선 · 방향 바꾸기 ·
  * 톡 치기) 하나로 될 것이 둘셋씩 나가고 있었다. 걷는 중의 다음 소식은 **앞의 소식이 늦은 만큼(+ drift)만** 기다린다: 남의 화면은 그만큼 뒤의 나를
  * 그리고 있으므로, 같은 만큼 늦으면 그 화면이 그리던 자리와 꼭 맞는다. 늘 gather 를 다 기다리면 모퉁이를 지나쳤다가 뒤로 미끄러진다.
@@ -203,6 +234,8 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
 export const OFFICE_LIVE = {
   spread: 200, gap: [100, 2000], slowGap: 500, walking: 3000,
   budget: 60_000, slow: 48_000,
+  /** 게임 소식(k:'b')의 따로 센 하루 몫과 뜸해지는 곳(v1.170.0 — 까닭과 요금 셈은 위). */
+  gameBudget: 60_000, gameSlow: 48_000,
   gather: 200, drift: 40,
   second: 8, burst: 12, minute: 240,
   /** 새로 온 사람에게 내 '지금'을 알릴 때 흩는 시간. */
@@ -361,11 +394,11 @@ export class OfficeLiveRoom {
   }
 
   /**
-   * 얼음땡 소식. 평소에는 오는 대로 보낸다(0.365초 간격은 FreezeRun 이 정한다). 하루 몫이 얼마 안 남았으면(slow) 걷기처럼 slowGap 마다
+   * 얼음땡 소식. 평소에는 오는 대로 보낸다(0.365초 간격은 FreezeRun 이 정한다). 게임 몫이 얼마 안 남았으면(slow) 걷기처럼 slowGap 마다
    * 마지막 것 하나만, 다 썼으면 보내지 않는다. 소식마다 그때의 자리와 요청을 통째로 실으므로 앞의 것을 버려도 된다.
    */
   private sendIce(frame: OfficeClubFrame) {
-    const pace = this.pace();
+    const pace = this.gamePace();
     if (pace === 'spent' || !this.s) { this.clearIce(); return; }
     const at = this.time(), wait = pace === 'normal' ? 0 : this.iceOut + OFFICE_LIVE.slowGap - at;
     if (wait > 0) {
@@ -415,8 +448,8 @@ export class OfficeLiveRoom {
       if (!frame || !this.s || !this.seen || !this.others().length) return;
       const kind = frame.q[0];
       if (kind === 8 || kind === 9) { this.sendIce(frame); return; }
-      // 하루 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)는 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게. 단단한 상한(④)은 그대로다.
-      if ((this.pace() !== 'spent' || kind === 2 || kind === 5) && this.allowed(this.time())) this.emit(frame, this.s);
+      // 게임 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)는 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게. 단단한 상한(④)은 그대로다.
+      if ((this.gamePace() !== 'spent' || kind === 2 || kind === 5) && this.allowed(this.time())) this.emit(frame, this.s);
       return;
     }
     const deed = parseOfficeDeed(value);
@@ -492,9 +525,9 @@ export class OfficeLiveRoom {
   }
 
   meter(): Omit<OfficeLiveMeter, 'requestBudget'> {
-    const { day, sent, received, billed, requests } = this.today(), on = this.s !== null;
+    const { day, sent, received, billed, requests, game = 0 } = this.today(), on = this.s !== null;
     const here = on ? [...new Set([this.options.me, ...[...this.links.values()].map((link) => link.u)])] : [];
-    return { on, pace: this.pace(), here, day, sent, received, billed, budget: OFFICE_LIVE.budget, requests };
+    return { on, pace: this.pace(), here, day, sent, received, billed, budget: OFFICE_LIVE.budget, game, gameBudget: OFFICE_LIVE.gameBudget, gamePace: this.gamePace(), requests };
   }
 
   // ── 안쪽: 보내기 ──
@@ -507,6 +540,11 @@ export class OfficeLiveRoom {
   private pace(): OfficeLiveMeter['pace'] {
     const { billed } = this.today();
     return billed >= OFFICE_LIVE.budget ? 'spent' : billed >= OFFICE_LIVE.slow ? 'slow' : 'normal';
+  }
+  /** 게임 소식(k:'b')의 하루 몫(v1.170.0 — 움직임의 몫과 따로 센다). */
+  private gamePace(): OfficeLiveMeter['pace'] {
+    const { game = 0 } = this.today();
+    return game >= OFFICE_LIVE.gameBudget ? 'spent' : game >= OFFICE_LIVE.gameSlow ? 'slow' : 'normal';
   }
   /** ① 보내는 간격. 걷는 사람 = 최근 3초 안에 움직임을 보낸 접속(보내려는 나 포함), 보는 사람 = 붙어 있는 접속. */
   private gap(at: number): number {
@@ -551,7 +589,8 @@ export class OfficeLiveRoom {
   }
   private later(ms: number): void { this.sending = setTimeout(() => this.flush(), ms); }
   private emit(payload: OfficeLiveMove | OfficeLiveDeed | OfficeClubFrame | OfficeMotionFrame, s: string): void {
-    this.count((usage) => { usage.sent += 1; usage.billed += 1 + this.links.size; });
+    // 게임 소식은 따로 센 몫에 적는다(보낸 수 sent 는 함께 센다).
+    this.count((usage) => { usage.sent += 1; if (payload.k === 'b') usage.game = (usage.game ?? 0) + 1 + this.links.size; else usage.billed += 1 + this.links.size; });
     this.options.out({ ...payload, s });
     this.report();
   }
@@ -620,9 +659,9 @@ export class OfficeLiveRoom {
   }
   private tellHere(): void { this.options.event({ t: 'here', people: this.others() }); }
   private report(): void {
-    const on = this.s !== null, pace = this.pace(), text = `${on} ${pace}`;
+    const on = this.s !== null, pace = this.pace(), game = this.gamePace(), text = `${on} ${pace} ${game}`;
     if (text === this.told) return;
     this.told = text;
-    this.options.event({ t: 'status', on, pace });
+    this.options.event({ t: 'status', on, pace, ...(game !== 'normal' ? { game } : {}) });
   }
 }

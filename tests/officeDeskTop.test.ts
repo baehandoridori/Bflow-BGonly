@@ -594,7 +594,9 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   // (and the opener of one desk's window — 낙서 · 쪽지 · 물건 — which a press on a desk or F reaches: the same two lines)
   const spot = /const openSpot = useCallback\(\(person: string\) => \{\n\s*keepMyDesk\(\);\n[^]*?\}, \[keepMyDesk\]\);/.exec(bare)?.[0] ?? '';
   assert.equal(spot.split('keepMyDesk').length - 1, 2);
-  assert.deepEqual([made.length, pressed.length, reach.length], [2, 7, 13], 'two functions, five buttons (with 새 창으로, v1.169.0), the 꾸미기 switch (toggleDeco), the panel\'s own 닫기 · Esc, 채팅, and one desk\'s window — nothing else reaches the save');
+  // (v1.170.0: 게임방 대기실을 펼 때(foldClub — 판이 시작되거나 대기실 단추를 누를 때) 사무실에서 연 창 · 꾸미기를 닫으므로 먼저 저장한다. 계정이 바뀌는 길이 아니다)
+  const club = reach.filter((line) => /^\s*if \((open|editing)\) \{ keepMyDesk\(\); (setOpen\(null\)|store\?\.setOn\(false\)); \}$/.test(line) || /^\s*\}, \[focusStage, open, editing, keepMyDesk, store\]\);$/.test(line));
+  assert.deepEqual([made.length, pressed.length, club.length, reach.length], [2, 7, 3, 16], 'two functions, five buttons (with 새 창으로, v1.169.0), the 꾸미기 switch (toggleDeco), the panel\'s own 닫기 · Esc, 채팅, one desk\'s window, and the unfolding game-room lobby — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
   assert.ok((bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []).length >= 8, 'and the effects were looked at');
   // what that leaves: a drag not yet let go when the screen changes by itself is on the screen but not in the file — the store says so
@@ -638,7 +640,7 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ pressed\(event\); toggleDeco\(\); \}\}>/);
   // 새 창으로(v1.169.0): 사무실이 이 창에서 내려가니 그 누름도 저장부터 한다
   assert.match(view, /onClick=\{\(\) => \{ keepMyDesk\(\); openOfficeWindow\(\); \}\}/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 8, 'the five above, 새 창으로, the opener of 채팅 and the opener of one desk\'s window');
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 10, 'the five above, 새 창으로, the opener of 채팅, the opener of one desk\'s window, and the two lines of the unfolding game-room lobby (v1.170.0)');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
   assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);

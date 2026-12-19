@@ -38,6 +38,7 @@ import type { OfficePanelSize } from '../domain/officePanelSize';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { buildOfficeFrames, officeArtShown, officeDefaultArt, officeEmptyPoses } from '../domain/officeSprite';
 import { OfficeSettleContext } from './OfficeDecoBits';
+import { OfficeKitAsk, useOfficeKitLine } from './OfficeKitNote';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
 import { OfficePanelFitContext, OfficePanelGrip, OfficePanelSizeButton, useOfficePanelSizing } from './OfficePanelSize';
 import { OfficeTitleEdit } from './OfficeTitle';
@@ -110,11 +111,14 @@ function GasColorSection({ art }: { art: OfficeArtStore }) {
   );
 }
 
-/** 탭마다의 자동 저장 안내 — 같은 꼴의 한 줄이다. */
-export function officeCharSaveLine(tab: CharTab, shared: boolean): string {
+/**
+ * 탭마다의 자동 저장 안내 — 같은 꼴의 한 줄이다. kit: 동작 · 시선이 계정에도 저장되는지의 문장(v1.170.0 — domain/officeKitSync.ts 의 officeKitLine).
+ * 이 PC 에 바로 적는 것은 그대로이므로 앞 문장은 늘 '이 PC에 저장'이다.
+ */
+export function officeCharSaveLine(tab: CharTab, shared: boolean, kit = ''): string {
   if (tab === 'draw') return `내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. ${shared ? '함께 보는 사람들 화면에도 이 모습으로 보입니다.' : '아직 다른 사람 화면에는 보이지 않습니다.'}`;
   const what = tab === 'animate' ? '동작은' : '시선은';
-  return `${what} 고칠 때마다 이 PC에 저장됩니다.${shared ? ' 함께 보는 사람들 화면에는 이 탭에서 나올 때 한 번에 바뀌어요.' : ''}`;
+  return `${what} 고칠 때마다 이 PC에 저장됩니다.${kit ? ' ' + kit : ''}${shared ? ' 함께 보는 사람들 화면에는 이 탭에서 나올 때 한 번에 바뀌어요.' : ''}`;
 }
 
 /**
@@ -125,6 +129,7 @@ function CharSaveLine({ tab, note, shared }: { tab: CharTab; note: string; share
   const motion = useSyncExternalStore(officeAnimation.subscribe, () => officeAnimation.getState().error);
   const eyes = useSyncExternalStore(eyeStore.subscribe, eyeStore.getState);
   const motionWrite = motion === OFFICE_ANIMATION_WRITE_ERROR, eyesWrite = eyes.failed === 'write' && !!eyes.error;
+  const part = tab === 'eyes' ? 'eyes' : 'motion', kit = useOfficeKitLine(part);
   return (
     <>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
@@ -140,7 +145,8 @@ function CharSaveLine({ tab, note, shared }: { tab: CharTab; note: string; share
           {eyesWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => eyeStore.save()}>다시 저장</button>}
         </div>
       )}
-      <DecoHelp>{officeCharSaveLine(tab, shared)}</DecoHelp>
+      {tab !== 'draw' && <OfficeKitAsk part={part} />}
+      <DecoHelp>{officeCharSaveLine(tab, shared, tab === 'draw' ? '' : kit)}</DecoHelp>
     </>
   );
 }

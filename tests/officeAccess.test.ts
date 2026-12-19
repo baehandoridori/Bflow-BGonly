@@ -691,7 +691,8 @@ test('decorating is one account\'s: nobody else gets the button, and the store w
   const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
   const panel = readFileSync(new URL('../src/features/office/ui/OfficeDecoPanel.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(stage + panel, /setOn\(/);
-  assert.equal((view.match(/setOn\(/g) ?? []).length, 1);
+  // (v1.170.0: 게임방 대기실이 펴질 때(foldClub) 꾸미기를 끈다 — 끄기만 하므로 켜는 곳은 여전히 꾸미기 단추 하나다)
+  assert.deepEqual(view.match(/setOn\([^)]*\)/g), ['setOn(false)', 'setOn(!editing)']);
   // and even if something called it: a store made for an account that may not decorate stays closed
   const store = new OfficeDecoStore({ initial: { layout: DEFAULT_OFFICE_LAYOUT, mySeat: null }, canEdit: canEditOffice(others[0] as never, false) });
   store.setOn(true);

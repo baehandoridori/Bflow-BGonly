@@ -1,10 +1,14 @@
 /**
+ * 이전 방식(블록 쌓기) 3D 가구 — 코덱스의 중간 시험판에서 만든 것. 그 편집기는 v1.170.0 에 없앴고(한솔 결정 1), 이미 만든 가구가
+ * 계속 보이도록 읽기 · 그리기 · 저장에 쓰는 것만 남았다. 고치려면 새 3D 가구(부품)로 옮긴다(officeBlocksToParts — 원본은 그대로 둔다).
+ *
  * 한 칸은 가로·세로·높이 각 8블록. 사무실 세운 그림의 바닥은 크기와 무관하게 깊이 한 칸이다.
  * 기존 세 면 자료만으로 저장한다. 앞·뒤는 정투영이고 옆은 양쪽에 투명 여백을 둔다.
  * 옆면의 여백 RGB에만 격자를 기록한다(알파는 0). 원본은 canvas/PNG를 거치지 않는 RGBA이다.
  * 세 면이 정확히 재현될 때만 입체로 읽어 구버전에서 덧그린 그림과 일반 그림을 건드리지 않는다.
  */
 import { createOfficePixels, fillOfficeRect, officeHexToRgb, type OfficePixels } from './officePixels.ts';
+import { MAX_PARTS, validOfficeParts, type FurniturePart, type OfficeParts } from './officeParts.ts';
 
 export const BLOCKS_PER_TILE = 8;
 export interface OfficeBlocks {
@@ -14,7 +18,7 @@ export interface OfficeBlocks {
   palette: string[];
 }
 export type BlockPoint = [number, number, number];
-export type BlockTool = 'add' | 'erase' | 'paint';
+/** 견본 모양 — 이제는 시험이 이전 방식 가구를 만들어 보는 데만 쓴다. */
 export type BlockSample = 'chair' | 'table' | 'shelf' | 'single';
 type Projection = { pixels: OfficePixels; side?: OfficePixels | null; back?: OfficePixels | null };
 
@@ -95,16 +99,45 @@ export function blockSample(width: number, height: number, kind: BlockSample): O
   return m;
 }
 
-/** 한 번 누를 때 한 칸만 바꾼다. 길게 누르거나 빙글 돌릴 때 여러 칸이 생기지 않는다. */
-export function changeBlock(m: OfficeBlocks, point: BlockPoint, tool: BlockTool, ink: number): OfficeBlocks {
-  const at = blockIndex(m, point);
-  if (at < 0 || !point.every(Number.isInteger) || !Number.isInteger(ink) || ink < 1 || ink > palette.length) return m;
-  if (tool === 'add' ? m.cells[at] !== 0 : m.cells[at] === 0) return m;
-  const value = tool === 'erase' ? 0 : ink;
-  if (m.cells[at] === value) return m;
-  const cells = m.cells.slice();
-  cells[at] = value;
-  return { ...m, cells };
+/** 블록 한 개의 길이(부품의 단위 — 한 칸 = 100). 12.5 라 부품으로 옮길 때 끝을 반올림한다. */
+const PART_UNIT = 100 / BLOCKS_PER_TILE;
+
+/**
+ * 이전 방식 가구를 새 3D 가구의 부품 목록으로 옮긴다. 같은 색으로 이어진 블록은 상자 하나로 묶는다(가로 → 깊이 → 높이 차례로 넓힌다).
+ * 상자의 끝은 블록 경계를 반올림한 자리라 이웃 상자와 틈도 겹침도 없다. 묶은 상자가 부품 한도(MAX_PARTS)를 넘거나 부품으로 받을 수
+ * 없는 모양이면 null — 그런 가구는 옮기지 않는다(고치려면 지우고 새로 만든다). 받은 것은 바꾸지 않는다.
+ */
+export function officeBlocksToParts(model: OfficeBlocks): OfficeParts | null {
+  if (!validOfficeBlocks(model)) return null;
+  const { width, height, cells } = model, taken = new Uint8Array(cells.length);
+  const free = (x: number, y: number, z: number, ink: number) => {
+    const at = blockIndex(model, [x, y, z]);
+    return at >= 0 && cells[at] === ink && !taken[at];
+  };
+  const edge = (n: number) => Math.round(n * PART_UNIT);
+  const parts: FurniturePart[] = [];
+  for (let y = 0; y < height; y++)
+    for (let z = 0; z < 8; z++)
+      for (let x = 0; x < width; x++) {
+        const ink = cells[blockIndex(model, [x, y, z])];
+        if (!ink || taken[blockIndex(model, [x, y, z])]) continue;
+        let x1 = x + 1;
+        while (free(x1, y, z, ink)) x1++;
+        const row = (j: number, k: number) => { for (let i = x; i < x1; i++) if (!free(i, j, k, ink)) return false; return true; };
+        let z1 = z + 1;
+        while (z1 < 8 && row(y, z1)) z1++;
+        const layer = (j: number) => { for (let k = z; k < z1; k++) if (!row(j, k)) return false; return true; };
+        let y1 = y + 1;
+        while (y1 < height && layer(y1)) y1++;
+        for (let j = y; j < y1; j++) for (let k = z; k < z1; k++) for (let i = x; i < x1; i++) taken[blockIndex(model, [i, j, k])] = 1;
+        if (parts.length >= MAX_PARTS) return null;
+        parts.push({
+          shape: 'box', x: edge(x), y: edge(y), z: edge(z), w: edge(x1) - edge(x), h: edge(y1) - edge(y), d: edge(z1) - edge(z),
+          color: model.palette[ink - 1],
+        });
+      }
+  const out: OfficeParts = { width: width * PART_UNIT, height: height * PART_UNIT, parts };
+  return validOfficeParts(out) ? out : null;
 }
 
 const signature = [66, 70, 51, 68, 1]; // BF3D, 형식 1

@@ -90,7 +90,20 @@
 .or-achievement[data-earned=true] strong {color:var(--gold)}
 .or-achievement>svg {color:var(--soft);flex:none;margin-top:3px}
 .or-achievement[data-earned=true]>svg {color:var(--mint)}
-.or-achievement:hover,.or-options button:hover {border-color:#8589a7;background:#242939}
+.or-options button:hover {border-color:#8589a7;background:#242939}
+/* 내 칭호 줄과 과제의 달기 · 미리 보기 · 시안 단추(v1.170.0). 칭호 표는 이름표와 같은 .office-title(office-live.css)이다. */
+.or-wear {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding:10px 14px;border:1px solid var(--edge);border-radius:10px;background:var(--well);font-size:13px;color:var(--soft)}
+.or-wear>span:first-child {font-weight:650;color:var(--ink)}
+.or-wear .office-title {font-size:13px}
+.or-wear>button {margin-left:auto}
+.or-wear--off {display:block;color:var(--soft)}
+.or-wear-none {color:var(--soft)}
+.or-ach-do {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.or-wear>button,.or-ach-do button {padding:4px 11px;border:1px solid var(--edge);border-radius:7px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:600}
+.or-ach-do .or-ach-wear {border-color:var(--mint);color:var(--mint)}
+.or-wear>button:not([aria-disabled=true]):hover,.or-ach-do button:not([aria-disabled=true]):hover {background:var(--well);border-color:var(--soft)}
+.or-panel [aria-disabled=true] {opacity:.5;cursor:default}
+.or-ach-do button[aria-pressed=true] {opacity:1;background:var(--mint);border-color:var(--mint);color:#10281f}
 .or-ach-info {display:flex;flex-direction:column;flex:1;min-width:0;gap:2px;font-size:12px;color:var(--soft)}
 .or-ach-info strong {font-size:14px;color:#e2e3f0}
 .or-ach-info small {font-size:11px}
@@ -180,3 +193,40 @@
   .or-try button {width:100%}
   .or-try {margin-top:8px;padding-top:9px}
 }
+
+/* ── 밝은 화면(v1.170.0, 한솔 결정 4) ── 다른 사무실 창처럼 테마의 색(--color-*)을 따른다: 창의 바탕 · 칸 · 선 · 글은 토큰, 민트 · 금빛은
+   흰 바탕에서 읽히는 진한 짝. 지붕 그림(.or-roof)과 칭호 시안의 세 모양(data-record-look)은 그림이라 그대로 둔다. 어두운 화면은 그대로다. */
+[data-color-mode="light"] .or-panel {
+  --paper:rgb(var(--color-bg-card)); --well:rgb(var(--color-bg-primary)); --edge:rgb(var(--color-bg-border));
+  --soft:rgb(var(--color-text-secondary)); --ink:rgb(var(--color-text-primary)); --mint:#0b7a5c; --gold:#9a5d0a;
+  color-scheme:light; border-color:rgb(var(--color-bg-border)); box-shadow:0 16px 64px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+[data-color-mode="light"] .or-panel::backdrop { background:rgb(var(--color-overlay) / var(--overlay-alpha)); }
+[data-color-mode="light"] .or-panel :is(button,select):focus-visible, [data-color-mode="light"] .or-dismiss:focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .or-mode { background:rgb(var(--color-bg-border) / .6); }
+[data-color-mode="light"] .or-mode button[aria-pressed=true] { background:rgb(var(--color-bg-card)); color:var(--ink); box-shadow:0 1px 2px rgb(var(--color-shadow) / var(--shadow-alpha)); }
+[data-color-mode="light"] .or-panel[data-demo=true] .or-mode button[aria-pressed=true] { background:#fbecd2; color:var(--gold); }
+[data-color-mode="light"] .or-content, [data-color-mode="light"] .or-panel select { scrollbar-color:rgb(var(--color-bg-border)) transparent; }
+[data-color-mode="light"] .or-panel footer { border-top-color:var(--edge); }
+[data-color-mode="light"] .or-gauge, [data-color-mode="light"] .or-totals .or-ratio { background:rgb(var(--color-bg-border)); }
+[data-color-mode="light"] .or-stats-row { border-bottom-color:var(--edge); color:var(--soft); }
+[data-color-mode="light"] .or-stats-row span:first-child, [data-color-mode="light"] .or-stats-row strong, [data-color-mode="light"] .or-empty b,
+[data-color-mode="light"] .or-achievement:not([data-earned=true]) .or-ach-info strong { color:var(--ink); }
+[data-color-mode="light"] .or-table-head span:first-child { color:var(--soft); }
+[data-color-mode="light"] .or-silhouette { background:#84e1c3; }
+[data-color-mode="light"] .or-stats-row svg { color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .or-filters button { color:var(--soft); }
+[data-color-mode="light"] .or-filters button[aria-pressed=true] { background:rgb(var(--color-accent) / .1); border-color:rgb(var(--color-accent) / .45); color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .or-filters button:hover, [data-color-mode="light"] .or-mode button:hover, [data-color-mode="light"] .or-match-row:is(button):hover,
+[data-color-mode="light"] .or-panel .office-px-head>.office-deco-btn:hover { background:rgb(var(--color-bg-border) / .6); color:var(--ink); }
+[data-color-mode="light"] .or-wdl em { color:rgb(var(--color-length-down)); }
+[data-color-mode="light"] .or-panel select { border-color:var(--edge); background:var(--paper); }
+[data-color-mode="light"] .or-match-row { border-bottom-color:var(--edge); }
+[data-color-mode="light"] .or-achievement { background:var(--well); border-color:var(--edge); }
+[data-color-mode="light"] .or-medal { color:var(--soft); background:rgb(var(--color-bg-border)); }
+[data-color-mode="light"] .or-achievement[data-earned=true] .or-medal { background:#fbecd2; }
+[data-color-mode="light"] .or-options button:hover { border-color:var(--soft); background:var(--paper); }
+[data-color-mode="light"] .or-try button, [data-color-mode="light"] .or-ach-do button[aria-pressed=true] { color:#fff; }
+[data-color-mode="light"] .or-try button:hover { background:#096a50; }
+/* 칭호 미리보기를 끝내는 단추는 무대 위에 뜬다 — 무대의 다른 단추처럼 카드 색. */
+[data-color-mode="light"] .or-dismiss { background:rgb(var(--color-bg-card)); color:#9a5d0a; border-color:#d9b46e; box-shadow:0 4px 14px rgb(var(--color-shadow) / var(--shadow-alpha)); }

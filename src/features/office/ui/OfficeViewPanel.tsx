@@ -51,15 +51,8 @@ interface OfficeViewPanelProps {
 }
 
 const SEAT_NAME_STEPS = [{ value: 1, name: '켬' }, { value: 0, name: '끔' }] as const;
-/**
- * 시점 단추에 보이는 이름. 단추의 글과 마우스를 올렸을 때의 이름이 같아야 하므로 이 패널은 이것만 쓴다 —
- * OFFICE_VIEW_PRESETS 의 name('납작 탑뷰' 등)은 2026-12-11 시안 때의 이름으로 코드 안에만 남아 있다(화면에 내지 않는다).
- */
-const PRESET_LABELS = {
-  flat: '위에서 보기',
-  dp: '기본 2.5D',
-  deep: '깊이감 강조',
-};
+// 시점 단추의 이름은 OFFICE_VIEW_PRESETS 의 name 하나다(납작 탑뷰 · DP식 2.5D · 깊은 원근 — v1.170.0 에 한솔이 이 이름으로 되돌렸다).
+// 단추의 글과 마우스를 올렸을 때의 이름이 같은 곳에서 나오게 이 패널에 이름을 따로 두지 않는다.
 
 /** 원근의 값을 읽는 글. 0 은 '없음'. */
 export function officeFovLabel(fov: number): string {
@@ -84,10 +77,10 @@ export function OfficeViewPanel({ angle, turn, near, nearShown, onChange, onTurn
           {OFFICE_VIEW_PRESETS.map((preset) => (
             <button
               key={preset.id} type="button" className="office-deco-item office-view-preset" aria-pressed={picked === preset.id}
-              title={`${PRESET_LABELS[preset.id]} · 기울기 ${preset.tilt}° · 원근 ${officeFovLabel(preset.fov)}`}
+              title={`${preset.name} · 기울기 ${preset.tilt}° · 원근 ${officeFovLabel(preset.fov)}`}
               onClick={() => onChange({ tilt: preset.tilt, fov: preset.fov }, false)}
             >
-              <b>{PRESET_LABELS[preset.id]}</b>
+              <b>{preset.name}</b>
               <span>기울기 {preset.tilt}° · 원근 {officeFovLabel(preset.fov)}</span>
             </button>
           ))}

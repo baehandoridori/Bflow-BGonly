@@ -28,6 +28,12 @@ export function roomFrames(r:ClubRoom): OfficeClubFrame[] {
     }
     const packet=frame(q,r.title);
     if(r.table)packet.table=r.table;
+    // v1.170.0 의 없어도 되는 칸(옛 앱은 버리고 읽는다): 방장이 아닌 술래의 자리 번호 · 판을 시작할 때 고른 탁자.
+    if(r.phase!=='waiting'){
+      const hunter=r.game==='freeze'&&r.hunter?r.players.findIndex(p=>p.id===r.hunter):-1;
+      if(hunter>0)packet.hunter=hunter;
+      if(r.game!=='freeze'&&!r.table&&r.playTable)packet.playTable=r.playTable;
+    }
     parts.push(packet);
   }
   return parts;
@@ -37,7 +43,7 @@ export class RoomDecoder {
   private chunks = new Map<string,{id:number;revision:number;key:string;parts:Map<number,number[]>}>();
   clear(sender:string){this.chunks.delete(sender)}
   read(sender:string, packet:OfficeClubFrame, people:readonly Profile[], before?:ClubRoom):ClubRoom|null {
-    const {q,title,table}=packet;
+    const {q,title,table,hunter,playTable}=packet;
     const [type,id,revision,g,max,p,started,seed,resultCode,np,ns,length,offset]=q;
     const game=gameIds[g],phase=phases[p];
     if(table!==undefined&&(game==='freeze'||!Number.isSafeInteger(table)||table<1||table>2**32))return null;
@@ -63,7 +69,7 @@ export class RoomDecoder {
     let moves:number[]=[];
     for(const group of data)for(let i=0;i<3&&moves.length<count;i++)moves.push(Math.floor(group/(32768**i))%32768);
     if(length>CHUNK){
-      const key=JSON.stringify([title,table,...q.slice(0,12),...members]);
+      const key=JSON.stringify([title,table,hunter,playTable,...q.slice(0,12),...members]);
       let entry=this.chunks.get(sender);
       if (entry && entry.id===id && entry.revision>revision)return null;
       if (!entry||entry.key!==key){entry={id,revision,key,parts:new Map()};this.chunks.set(sender,entry)}
@@ -75,6 +81,9 @@ export class RoomDecoder {
     this.clear(sender);
     const r:ClubRoom={id:String(id),host:sender,title,revision,game,max,phase,started,players:seats.slice(0,np),
       ...(table?{table}:{}),spectators:seats.slice(np),state:null,resultCode,result:'',updated:Date.now(),moves};
+    // 술래 · 고른 탁자(v1.170.0). 칸이 없으면 앞 버전과 같다(방장이 술래, 방의 탁자).
+    if(game==='freeze'&&phase!=='waiting'&&hunter&&hunter<np)r.hunter=seats[hunter].id;
+    if(game!=='freeze'&&phase!=='waiting'&&!table&&playTable)r.playTable=playTable;
     if(isCardGame(game)){
       if(phase!=='waiting'&&resultCode!==3){
         if(np<minPlayers(game)||!seed)return null;

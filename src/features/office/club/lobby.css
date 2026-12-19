@@ -51,7 +51,7 @@
 .cl-create label>svg{position:absolute;right:10px;bottom:10px;pointer-events:none;color:var(--cl-muted)}
 .cl-create select{appearance:none;cursor:pointer}
 .cl-create select[aria-disabled="true"]{color:var(--cl-muted);cursor:default}
-.cl-commands{grid-column:1/-1}
+.cl-commands,.cl-create .cl-wide{grid-column:1/-1}
 .cl-action{flex:1;justify-content:center;min-height:39px;border:1px solid #494865;border-radius:9px;background:#292938;color:#f3f1ff;font-size:13px;font-weight:650}
 .cl-action:not([aria-disabled="true"]):hover{background:#38384f}
 .cl-action.cl-prime{flex:1.6;background:var(--cl-mint);border-color:transparent;color:#112c24}
@@ -93,6 +93,15 @@
 .cl-room-banner .cl-text span{font-weight:500;color:#c6c7d8;font-size:12px}
 .cl-room-banner .cl-text strong{font-size:17px;letter-spacing:-.03em}
 .cl-room-banner .cl-rule{font-size:12px;color:#ffdc8a}
+/* 얼음땡 술래 고르기(방장 — v1.170.0) */
+.cl-hunter{display:flex;align-items:center;gap:8px;margin-top:7px;position:relative;font-size:12px;font-weight:600;color:#ffdc8a}
+.cl-hunter select{appearance:none;cursor:pointer;height:30px;width:auto;min-width:128px;padding-right:28px}
+.cl-hunter select[aria-disabled="true"]{color:var(--cl-muted);cursor:default}
+.cl-hunter>svg{position:absolute;right:9px;pointer-events:none;color:var(--cl-muted)}
+.cl-room-banner .cl-hunter+.cl-rule{display:block;margin-top:5px;line-height:1.5;word-break:keep-all}
+/* 대기실을 접고 돌아다니며 기다리기(파티 구함 — v1.170.0) */
+.cl-walk{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:12px;min-height:40px;border:1px solid #4d6a62;border-radius:9px;background:#1f2f2c;color:#a8f0d6;font-weight:650}
+.cl-walk:hover{background:#2a403b}
 .cl-seats{display:grid;gap:6px;padding:0;list-style:none}
 .cl-seats li{min-height:48px;padding:7px 11px;border:1px solid #ffffff0d;background:#20222f;border-radius:9px}
 .cl-seats i{flex:none;width:30px;height:30px;display:grid;place-items:center;border-radius:9px;color:var(--cl-tint);background:color-mix(in srgb,var(--cl-tint) 14%,transparent)}
@@ -148,3 +157,42 @@
   .cl-filters button{padding-block:6px}
   .cl-rooms{min-height:92px}
 }
+
+/* ── 밝은 화면(v1.170.0, 한솔 결정 4) ── 로비 · 대기실도 다른 사무실 창처럼 테마의 색(--color-*)을 따른다. 민트 · 금빛은 흰 바탕에서
+   읽히는 진한 짝이고, 자리마다의 색(--cl-tint)과 게임 그림(GameMini)은 그대로다. 어두운 화면은 위의 것 그대로다. */
+[data-color-mode="light"] .club-lobby {
+  --cl-line:rgb(var(--color-bg-border)); --cl-muted:rgb(var(--color-text-secondary)); --cl-purple:rgb(var(--color-accent)); --cl-mint:#0b7a5c;
+  background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary)); box-shadow:-8px 0 28px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+[data-color-mode="light"] .club-lobby :is(button,input,select,a):focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .cl-head, [data-color-mode="light"] .cl-entry { border-bottom-color:var(--cl-line); }
+[data-color-mode="light"] .cl-local { background:rgb(11 122 92 / .08); }
+[data-color-mode="light"] :is(.cl-close, .cl-done):hover, [data-color-mode="light"] .cl-action:not([aria-disabled="true"]):hover { color:rgb(var(--color-text-primary)); background:rgb(var(--color-bg-border) / .6); }
+[data-color-mode="light"] :is(.cl-done, .cl-practice, .cl-create label) { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] :is(.cl-scroll, .cl-room-list) { scrollbar-color:rgb(var(--color-bg-border)) transparent; }
+[data-color-mode="light"] .club-lobby :is(input, select) { background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .club-lobby input::placeholder, [data-color-mode="light"] .cl-create select[aria-disabled="true"] { color:var(--cl-muted); }
+[data-color-mode="light"] .cl-card { color:var(--cl-muted); background:rgb(var(--color-bg-primary)); border-color:var(--cl-line); }
+[data-color-mode="light"] .cl-card:hover { background:rgb(var(--color-bg-border) / .6); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .cl-card b { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .cl-card[aria-pressed=true] { background:rgb(var(--color-accent) / .1); border-color:rgb(var(--color-accent) / .55); color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .cl-card[aria-pressed=true] small { color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .cl-action { border-color:var(--cl-line); background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .cl-action.cl-prime { background:var(--cl-mint); border-color:transparent; color:#fff; }
+[data-color-mode="light"] .cl-action.cl-prime:not([aria-disabled="true"]):hover { background:#096a50; color:#fff; }
+[data-color-mode="light"] .cl-practice { background:transparent; }
+[data-color-mode="light"] .cl-filters button:hover, [data-color-mode="light"] .cl-filters button[aria-pressed=true] { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .cl-game { color:var(--cl-muted); background:rgb(var(--color-bg-primary)); }
+[data-color-mode="light"] .cl-entry small { color:var(--cl-muted); }
+[data-color-mode="light"] .cl-entry[data-playing=false] .cl-join { background:rgb(11 122 92 / .12); color:#096a50; }
+[data-color-mode="light"] .cl-entry[data-playing=false] .cl-join:not([aria-disabled="true"]):hover { background:rgb(11 122 92 / .2); }
+[data-color-mode="light"] .cl-entry[data-playing=true] .cl-join { background:rgb(var(--color-accent) / .12); color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .cl-entry[data-playing=true] .cl-join:not([aria-disabled="true"]):hover { background:rgb(var(--color-accent) / .2); }
+[data-color-mode="light"] .cl-entry .cl-join[aria-disabled="true"] { color:var(--cl-muted); background:rgb(var(--color-bg-primary)); }
+[data-color-mode="light"] .cl-room-banner { background:rgb(var(--color-bg-primary)); border-color:var(--cl-line); }
+[data-color-mode="light"] .cl-room-banner .cl-text span { color:var(--cl-muted); }
+[data-color-mode="light"] .cl-room-banner .cl-rule, [data-color-mode="light"] .cl-seats span { color:#9a5d0a; }
+[data-color-mode="light"] .cl-seats li { border-color:var(--cl-line); background:rgb(var(--color-bg-primary)); }
+[data-color-mode="light"] .cl-add { border-color:var(--cl-line); }
+[data-color-mode="light"] .cl-add:hover { background:rgb(var(--color-accent) / .08); border-color:rgb(var(--color-accent) / .5); }
+[data-color-mode="light"] .club-lobby .cl-limit { background:#fbecd2; color:#7d4a08; }

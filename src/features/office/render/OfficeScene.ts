@@ -38,7 +38,7 @@
  * (방을 다시 지으면 모두 닫힌 그림으로 돌아가므로, 무대가 열려 있는 것을 다시 알려 준다).
  */
 import {
-  BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
+  Box3, BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
   Matrix4, Quaternion, RingGeometry, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
 } from 'three';
 import type { DataTexture, Material, Object3D, Texture } from 'three';
@@ -85,6 +85,7 @@ import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import type { OfficeArtFacesGiven } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { OfficeWindowPreview } from './OfficeWindowPreview.ts';
+import type { OfficeWindowPiece } from './OfficeWindowPreview.ts';
 import { OfficeDaylight } from './OfficeDaylight.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
@@ -1544,11 +1545,27 @@ export class OfficeScene {
       if (rect) this.propSpots.set(prop.id, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 });
     }
     this.kit.collect(null);
+    this.windows.setFurniture(this.windowPieces(props));
     this.layDeskTops(tops);
     // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
     if (this.turn % 2 === 1) this.layShadows(this.propActors);
     this.sweepPaints();
     if (this.viewSpace !== null) this.applySpace();
+  }
+
+  /** 테라스 유리 너머에 비칠 가구(세계 좌표의 바닥 네모와 높이). 러그처럼 바닥에 깐 것은 뺀다. */
+  private windowPieces(props: readonly OfficeProp[]): OfficeWindowPiece[] {
+    const out: OfficeWindowPiece[] = [], box = new Box3();
+    for (const prop of props) {
+      const group = this.propGroups.get(prop.id), template = officeFurniture(prop.kind);
+      if (!group || !template || template.solid === null) continue;
+      group.updateWorldMatrix(true, true);
+      box.setFromObject(group);
+      if (box.isEmpty() || box.max.y < 0.08) continue;
+      const screens = prop.kind === 'desk' ? (prop.look?.screens ?? 1) : 0;
+      out.push({ x0: box.min.x, x1: box.max.x, z0: box.min.z, z1: box.max.z, top: box.max.y, color: prop.tint ?? template.colors[0], kind: prop.kind, screens });
+    }
+    return out;
   }
 
   /**
