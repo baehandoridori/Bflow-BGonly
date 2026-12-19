@@ -44,9 +44,9 @@ import type { OfficePerson, OfficeScene } from './OfficeScene.ts';
 
 /**
  * 세울 수 있는 한 사람: 계정 id, 이름, 그 사람이 그린 캐릭터(아직 안 그렸으면 null — 계정마다 정해진 기본 모습), 이름 옆의 칭호(없으면 null),
- * 이 PC 의 화면에만 있는 시험용 인물인지.
+ * 이 PC 의 화면에만 있는 시험용 인물인지, 계정에 '장난 받지 않기'를 켜 두었는지(v1.170.0 — 앱만 켜 둔 동안에 쓴다. 사무실을 보는 동안은 통로의 표시를 따른다).
  */
-export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null; title?: OfficeTitle | null; dummy?: true }
+export interface OfficeShownPerson { id: string; name: string; avatar: OfficeArt | null; title?: OfficeTitle | null; dummy?: true; noPrank?: true }
 
 /** 무대의 지금. 부를 때마다 새로 묻는다. */
 export interface OfficePeopleAround {
@@ -224,6 +224,8 @@ export class OfficePeople {
   private dummies: readonly OfficeShownPerson[] = [];
   private links = new Map<string, Link>();
   private online: ReadonlySet<string> = new Set();
+  /** 명단 가운데 계정에 '장난 받지 않기'를 켜 둔 사람(v1.170.0). */
+  private refusing: ReadonlySet<string> = new Set();
   private readonly stood = new Map<string, Stood>();
   /** 사람마다 떠 있는 말풍선(오래된 것부터). 짧은 말은 혼자 뜬다 — 채팅이 떠 있으면 짧은 말은 뜨지 않고, 채팅이 오면 짧은 말은 내려간다. */
   private readonly speeches = new Map<string, Speech[]>();
@@ -240,7 +242,10 @@ export class OfficePeople {
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
   /** 세울 수 있는 사람들(명단). 이름과 그림만 본다 — 정말 세울지는 통로의 소식이 정한다. */
-  sync(list: readonly OfficeShownPerson[]): void { this.members = list; this.list = this.dummies.length > 0 ? [...list, ...this.dummies] : list; }
+  sync(list: readonly OfficeShownPerson[]): void {
+    this.members = list; this.list = this.dummies.length > 0 ? [...list, ...this.dummies] : list;
+    this.refusing = new Set(list.filter((one) => one.noPrank).map((one) => one.id));
+  }
   /** 이 PC 의 화면에만 있는 시험용 인물들(domain/officeDummies.ts). 명단과 따로 받아 두어, 명단이 바뀌어도 남는다. */
   syncDummies(list: readonly OfficeShownPerson[]): void { this.dummies = list; this.sync(this.members); }
 
@@ -354,17 +359,25 @@ export class OfficePeople {
 
   /**
    * 의자를 끌 수 있는 동료: 사무실을 보며 실제로 의자에 앉은 동료와, 사무실 밖(다른 화면)에서 일하는 동료. 보드게임 자리는 뺀다.
-   * 사무실을 보는 동료는 그 사람의 '장난 받기' 설정(같이 있기의 표시)을 따르고, 앱만 켜 둔 동료는 그 설정을 알 길이 없어 끌 수 있다.
+   * 사무실을 보는 동료는 그 사람의 '장난 받기' 설정(같이 있기의 표시)을 따르고, 앱만 켜 둔 동료는 계정에 적힌 설정을 따른다(v1.170.0 —
+   * 서버 글 2026-12-20-office-noprank.sql 이 없는 서버에서는 알 길이 없어 v1.169.0 처럼 끌 수 있다).
    */
-  chairRiders(): Map<string, string> {
+  chairRiders(): Map<string, string> { return this.seated(false); }
+  /** 의자에 앉아 있지만 장난을 받지 않아 끌 수 없는 동료(F 안내 줄이 까닭을 알린다). 고르는 규칙은 chairRiders 와 같다. */
+  chairRefusers(): Map<string, string> { return this.seated(true); }
+  /** 그 사람이 장난을 받지 않는가: 사무실을 보는 동안은 통로의 표시, 앱만 켜 둔 동안은 계정에 적힌 설정. */
+  refuses(id: string): boolean {
+    const link = this.here().get(id);
+    return link ? !link.plays : this.refusing.has(id);
+  }
+  private seated(refused: boolean): Map<string, string> {
     const riders = new Map<string, string>();
     const here = this.here();
     for (const [id, one] of this.stood) {
       if (!one.seat || this.inGame(id)) continue;
       const link = here.get(id);
-      if (link ? link.plays && link.remote.seat === one.seat : one.as === 'seat' && this.online.has(id)) {
-        riders.set(id, one.seat);
-      }
+      const sits = link ? link.remote.seat === one.seat : one.as === 'seat' && this.online.has(id);
+      if (sits && (link ? !link.plays : this.refusing.has(id)) === refused) riders.set(id, one.seat);
     }
     return riders;
   }
@@ -589,11 +602,12 @@ export class OfficePeople {
           button.className='office-board-invite';
           // 내 방 · 정원이 찬 방은 누를 수 없지만 disabled 로 끄지 않는다(꺼진 단추는 포커스를 떨어뜨린다 — 키가 무대로 샌다). 누르면 아래에서 아무 일도 없다.
           button.setAttribute('aria-disabled',String(invite.mine || full));
-          button.setAttribute('aria-label',invite.game+' · '+invite.title+' · '+invite.count+'/'+invite.max+'명 · '+(full?'정원 마감':invite.mine?'모집 중':'참가'));
+          button.setAttribute('aria-label',invite.game+' 파티 구함 · '+invite.title+' · '+invite.count+'/'+invite.max+'명 · '+(full?'정원 마감':invite.mine?'모집 중':'참가'));
           button.title=invite.title;
           const room = document.createElement('strong'), meta = document.createElement('span'), action=document.createElement('b');
           room.textContent=invite.title;
-          meta.textContent=invite.game+'  '+invite.count+'/'+invite.max;
+          // 방장은 방을 만든 뒤 사무실을 돌아다니며 모은다(v1.170.0): 머리 위에 '체스 파티 구함 (1/2)'.
+          meta.textContent=invite.game+' 파티 구함 ('+invite.count+'/'+invite.max+')';
           action.textContent=full?'마감':invite.mine?'모집 중':'참가';
           button.appendChild(room);button.appendChild(meta);button.appendChild(action);
           button.onclick=(event)=>{

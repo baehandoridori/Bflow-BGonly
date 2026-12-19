@@ -1,4 +1,7 @@
-/** 사무실 기록 미리보기. 계정마다 이 PC에만 합계를 보관한다. 대화·그림·쪽지 원문은 받지 않는다. */
+/**
+ * 사무실 기록 미리보기. 계정마다 이 PC에 합계를 보관하고, 계정 맞추기(v1.170.0 — domain/officeKitSync.ts)가 그 합계를 계정에도 한 벌 올려
+ * 다른 PC 의 것과 더한다(officeRecordsText · officeRecordsReplace). 대화·그림·쪽지 원문은 받지 않는다.
+ */
 import type { MatchRecord } from '../club/matchRecords.ts';
 
 export type Tally = { win: number; loss: number; draw: number };
@@ -148,6 +151,53 @@ function queue(userId: string): Batch {
 export function addOfficeCount(userId: string, k: string, amount: number): void {
   if (!id(userId) || !validAmount(k, amount) || amount <= 0 || typeof window === 'undefined') return;
   add(queue(userId).counts, k, amount);
+}
+
+// ─── 계정 맞추기(v1.170.0 — domain/officeKitLocal.ts) ───
+
+/** 계정에 올리는 모양: 임시 묶음까지 더한 합계에서 이 PC 의 묶음 표(applied)를 뺀 것 — 묶음을 합쳐도 글이 그대로다. */
+const shared = (sum: Snapshot) => JSON.stringify({ v: 1, since: sum.since, counts: sum.counts, games: sum.games, recent: sum.recent, applied: [] });
+type RecordStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
+/** 묶음을 합치는 일과 같은 잠금(창의 navigator.locks 와 같은 꼴). */
+export type OfficeRecordLocks = { request<T>(name: string, run: () => Promise<T>): Promise<T> };
+const browserLocks = (): OfficeRecordLocks | null => (typeof window !== 'undefined' ? (window.navigator?.locks as unknown as OfficeRecordLocks | undefined) ?? null : null);
+const browserStorage = (): RecordStorage => window.localStorage;
+
+/** 이 PC 의 합계 글(계정에 올리는 모양). 아무것도 적힌 적이 없으면 null, 읽지 못하면 undefined. 아직 묶음으로도 적지 않은 것(메모리의 몫)은 빠진다. */
+export function officeRecordsText(userId: string, storage: RecordStorage = browserStorage()): string | null | undefined {
+  if (!id(userId)) return undefined;
+  const name = keyOf(userId);
+  try {
+    const all = load(storage as Storage, name);
+    return storage.getItem(name) === null && all.applied.length === 0 ? null : shared(all);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 계정 맞추기가 합계를 바꾼다. 묶음을 합치는 일(compact)과 같은 잠금 안에서 지금 글(officeRecordsText 와 같은 모양)을 change 에 주고, 돌려받은
+ * 글을 새 합계로 적은 뒤 그 안에 든 임시 묶음을 지운다. written 은 적은 바로 뒤에 부른다(계정 맞추기가 '맞춘 때'를 그 자리에서 적는다 — 그사이
+ * 창이 닫혀 서버의 몫을 두 번 더하는 일이 없게). change 가 false 를 돌려주거나 글의 모양이 틀렸거나 쓰지 못하면 false — 아무것도 바뀌지 않는다.
+ */
+export async function officeRecordsReplace(userId: string, change: (local: string | null) => string | false,
+  options: { storage?: RecordStorage; locks?: OfficeRecordLocks | null; written?: () => void } = {}): Promise<boolean> {
+  if (!id(userId)) return false;
+  const name = keyOf(userId), storage = options.storage ?? browserStorage(), locks = options.locks === undefined ? browserLocks() : options.locks;
+  const run = async () => {
+    let all: Snapshot;
+    try { all = load(storage as Storage, name); } catch { return false; }
+    const next = change(storage.getItem(name) === null && all.applied.length === 0 ? null : shared(all));
+    if (next === false) return false;
+    let sum: unknown;
+    try { sum = JSON.parse(next); } catch { return false; }
+    if (!validSnapshot(sum)) return false;
+    try { storage.setItem(name, JSON.stringify({ ...sum, applied: all.applied })); } catch { return false; }
+    options.written?.();
+    for (const token of all.applied) storage.removeItem(name + ':' + token);
+    return true;
+  };
+  return locks ? locks.request(name, run).catch(() => false) : run();
 }
 
 export function readOfficeRecords(userId: string): OfficeRecords {

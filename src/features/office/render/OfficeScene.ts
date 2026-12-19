@@ -38,10 +38,10 @@
  * (방을 다시 지으면 모두 닫힌 그림으로 돌아가므로, 무대가 열려 있는 것을 다시 알려 준다).
  */
 import {
-  BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
-  Quaternion, RingGeometry, Scene, ShaderMaterial, Vector3,
+  Box3, BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
+  Matrix4, Quaternion, RingGeometry, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
 } from 'three';
-import type { DataTexture, Material, Object3D, Texture, Vector2 } from 'three';
+import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
@@ -85,6 +85,7 @@ import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
 import type { OfficeArtFacesGiven } from './officeFurnitureMesh.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { OfficeWindowPreview } from './OfficeWindowPreview.ts';
+import type { OfficeWindowPiece } from './OfficeWindowPreview.ts';
 import { OfficeDaylight } from './OfficeDaylight.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
@@ -101,6 +102,8 @@ export type OfficeBoardPainter = (kind: OfficeBoardKind, width: number, height: 
 export interface OfficePerson {
   mesh: Mesh;
   shadow: Mesh;
+  /** 해 · 달이 드리우는 그림자(테라스에서 빛이 있을 때만 보인다 — castLight). 지금 그림의 모양 그대로 빛 반대쪽 바닥에 눕는다. */
+  cast: Mesh;
   /** 지금 그림자의 크기(바닥에 서 있으면 1). */
   shade: number;
   textures: Record<OfficeFrameKey, DataTexture>;
@@ -287,6 +290,14 @@ export class OfficeScene {
   private readonly roomSharp = new Group();
   private roomOwned: OfficeDisposable[] = [];
   private readonly spriteGeometry: PlaneGeometry;
+  /** 해 · 달 그림자가 나눠 쓰는 값: 바닥에서 그림자가 뻗는 쪽(세계 x · z), 길이(사람 키 1.5 기준), 짙기, 잘라 낼 테라스 바닥(x0 · z0 · 폭 · 깊이). */
+  private readonly castShared = {
+    castDir: { value: new Vector2(0, 1) }, castLen: { value: 1 }, castStrength: { value: 0 }, castClip: { value: new Vector4() },
+    /** 건물 그림자 지도(테라스 바깥의 것을 그대로 — 이미 그늘인 바닥에는 사람 그림자를 겹쳐 그리지 않는다). */
+    castMap: { value: null as Texture | null }, castMatrix: { value: new Matrix4() }, castShade: { value: new Vector4() },
+  };
+  /** 모든 사람의 해 · 달 그림자(빛이 없으면 통째로 감춘다). */
+  private readonly casts = new Group();
   private readonly shadowGeometry: CircleGeometry;
   private readonly shadowMaterial: MeshBasicMaterial;
   private readonly punchMaterial: ShaderMaterial;
@@ -397,7 +408,8 @@ export class OfficeScene {
 
   constructor(paintBoard: OfficeBoardPainter) {
     this.paintBoard = paintBoard;
-    this.world.add(this.roomWorld, this.actors);
+    this.world.add(this.roomWorld, this.casts, this.actors);
+    this.casts.visible = false;
     this.sharp.add(this.roomSharp);
     this.spriteGeometry = this.own(new PlaneGeometry(1, 1));
     this.spriteGeometry.translate(0, 0.5, 0);
@@ -492,6 +504,23 @@ export class OfficeScene {
   /** root 아래의 발밑 그림자를 모두 지금 방향에 맞게 눕힌다. 그림자는 모두 같은 원 하나(shadowGeometry)를 쓴다. */
   private layShadows(root: Object3D): void {
     root.traverse((child) => { if ((child as Mesh).geometry === this.shadowGeometry) this.layShadow(child); });
+  }
+
+  /**
+   * 해 · 달이 사람에게 드리우는 그림자(테라스): dirX · dirZ 는 그림자가 뻗는 쪽(빛의 반대, 세계), length 는 키 1.5 인 사람의 그림자 길이,
+   * strength 는 짙기(0~1), clip 은 그림자를 남길 바닥(x0 · z0 · 폭 · 깊이 — 난간 밖 허공에 눕지 않게). null 이면 모두 감춘다(실내 · 빛이 없을 때).
+   */
+  castLight(light: { dirX: number; dirZ: number; length: number; strength: number; clip: Vector4; map: Texture | null; matrix: Matrix4; shade: Vector4 } | null): void {
+    this.casts.visible = !!light && light.strength > 0.01;
+    if (!light) return;
+    const u = this.castShared;
+    u.castDir.value.set(light.dirX, light.dirZ);
+    u.castLen.value = light.length;
+    u.castStrength.value = light.strength;
+    u.castClip.value.copy(light.clip);
+    u.castMap.value = light.map;
+    u.castMatrix.value.copy(light.matrix);
+    u.castShade.value.copy(light.shade);
   }
 
   /** 지금 방을 지어 둔 방향. */
@@ -1322,6 +1351,9 @@ export class OfficeScene {
     shadow.rotation.x = -Math.PI / 2; shadow.scale.set(SHADOW_WIDE, SHADOW_DEEP, 1);
     this.layShadow(shadow);
     this.actors.add(shadow, mesh);
+    const cast = new Mesh(this.spriteGeometry, this.own(castMaterial(textures.D0, this.castShared)));
+    cast.frustumCulled = false;
+    this.casts.add(cast);
     let through: Mesh | null = null, throughGlass: Mesh | null = null;
     if (seeThrough) {
       through = new Mesh(this.spriteGeometry, this.own(officeSpriteThroughMaterial(textures.D0, 1, 1.5, OFFICE_SEE_THROUGH_ALPHA)));
@@ -1330,7 +1362,7 @@ export class OfficeScene {
       throughGlass.frustumCulled = false; throughGlass.renderOrder = THROUGH_GLASS_ORDER; throughGlass.visible = false;
       this.actors.add(through, throughGlass);
     }
-    const person = { mesh, shadow, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
+    const person = { mesh, shadow, cast, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
     if (!seeThrough) this.windows.people.add(person);
     return person;
   }
@@ -1349,7 +1381,8 @@ export class OfficeScene {
     this.smokePerson(person, null);
     const ghosts = [person.mesh, person.through, person.throughGlass].filter((mesh): mesh is Mesh => mesh !== null);
     this.actors.remove(person.shadow, ...ghosts);
-    const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...ghosts.map((mesh) => mesh.material as ShaderMaterial)];
+    this.casts.remove(person.cast);
+    const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...[...ghosts, person.cast].map((mesh) => mesh.material as ShaderMaterial)];
     for (const thing of things) if (this.owned.delete(thing)) thing.dispose();
   }
 
@@ -1391,7 +1424,7 @@ export class OfficeScene {
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
       (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
-      for (const ghost of [person.through, person.throughGlass]) if (ghost) (ghost.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
+      for (const ghost of [person.through, person.throughGlass, person.cast]) if (ghost) (ghost.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
     for (const body of [person.mesh, person.through, person.throughGlass]) if (body) (body.material as ShaderMaterial).uniforms.rot.value = roll;
@@ -1407,6 +1440,10 @@ export class OfficeScene {
     const shown = this.spaceShows(walker.x, walker.z);
     person.mesh.visible = shown;
     person.shadow.visible = shown && !seated && !walker.streetFall;
+    // 해 · 달 그림자: 발밑에서 빛 반대쪽으로. 뜬 만큼 빛 반대쪽으로 밀려난다(높이 뜬 사람의 그림자는 발에서 떨어진다).
+    const off = lift * this.castShared.castLen.value / 1.5, dir = this.castShared.castDir.value;
+    person.cast.position.set(walker.x + dir.x * off, 0.021, walker.z + dir.y * off);
+    person.cast.visible = shown && !walker.streetFall;
     for (const ghost of [person.through, person.throughGlass]) if (ghost) { ghost.position.copy(person.mesh.position); if (!shown) ghost.visible = false; }
   }
 
@@ -1508,11 +1545,27 @@ export class OfficeScene {
       if (rect) this.propSpots.set(prop.id, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 });
     }
     this.kit.collect(null);
+    this.windows.setFurniture(this.windowPieces(props));
     this.layDeskTops(tops);
     // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
     if (this.turn % 2 === 1) this.layShadows(this.propActors);
     this.sweepPaints();
     if (this.viewSpace !== null) this.applySpace();
+  }
+
+  /** 테라스 유리 너머에 비칠 가구(세계 좌표의 바닥 네모와 높이). 러그처럼 바닥에 깐 것은 뺀다. */
+  private windowPieces(props: readonly OfficeProp[]): OfficeWindowPiece[] {
+    const out: OfficeWindowPiece[] = [], box = new Box3();
+    for (const prop of props) {
+      const group = this.propGroups.get(prop.id), template = officeFurniture(prop.kind);
+      if (!group || !template || template.solid === null) continue;
+      group.updateWorldMatrix(true, true);
+      box.setFromObject(group);
+      if (box.isEmpty() || box.max.y < 0.08) continue;
+      const screens = prop.kind === 'desk' ? (prop.look?.screens ?? 1) : 0;
+      out.push({ x0: box.min.x, x1: box.max.x, z0: box.min.z, z1: box.max.z, top: box.max.y, color: prop.tint ?? template.colors[0], kind: prop.kind, screens });
+    }
+    return out;
   }
 
   /**
@@ -1819,4 +1872,39 @@ export class OfficeScene {
     for (const thing of this.owned) thing.dispose();
     this.owned.clear();
   }
+}
+
+/**
+ * 사람 한 명의 해 · 달 그림자 재질. 판의 아래 변(발)은 그 자리에 두고, 위 변(머리)을 빛 반대쪽 바닥으로 눕혀 늘인다. 그림은 지금 걸린
+ * 사람 그림의 모양(투명한 점은 빼고)이고, 테라스 바닥 밖은 잘라 낸다. 색은 그늘의 푸르스름한 빛이다(도트처럼 가장자리를 끊는다).
+ */
+function castMaterial(map: Texture, shared: Record<string, { value: unknown }>): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, ...shared },
+    transparent: true, depthWrite: false,
+    vertexShader: [
+      'uniform vec2 castDir; uniform float castLen; varying vec2 vUv; varying vec2 vAt;',
+      'void main() {',
+      '  vUv = uv;',
+      '  vec4 foot = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
+      '  vec2 side = vec2(-castDir.y, castDir.x);',
+      '  vAt = foot.xz + side * position.x + castDir * position.y * castLen;',
+      '  gl_Position = projectionMatrix * viewMatrix * vec4(vAt.x, foot.y, vAt.y, 1.0);',
+      '}',
+    ].join('\n'),
+    fragmentShader: [
+      'uniform sampler2D map; uniform float castStrength; uniform vec4 castClip; varying vec2 vUv; varying vec2 vAt;',
+      'uniform sampler2D castMap; uniform mat4 castMatrix; uniform vec4 castShade;',
+      'void main() {',
+      '  if (vAt.x < castClip.x || vAt.y < castClip.y || vAt.x > castClip.x + castClip.z || vAt.y > castClip.y + castClip.w) discard;',
+      '  if (texture2D(map, vUv).a < 0.5) discard;',
+      '  if (castShade.x > 0.5) {',
+      '    vec4 s = castMatrix * vec4(vAt.x, castShade.z, vAt.y, 1.0);',
+      '    vec3 q = s.xyz / s.w * 0.5 + 0.5;',
+      '    if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && q.z < 1.0 && texture2D(castMap, q.xy).x + castShade.y < q.z) discard;',
+      '  }',
+      '  gl_FragColor = vec4(0.07, 0.09, 0.2, castStrength * (0.36 - 0.1 * step(0.6, vUv.y)));',
+      '}',
+    ].join('\n'),
+  });
 }

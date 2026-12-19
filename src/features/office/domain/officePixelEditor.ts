@@ -40,6 +40,11 @@ export interface OfficePixelDoc {
   layers: Readonly<Record<string, OfficePixels>>;
   /** 처음 보여 줄 장. */
   cur: string;
+  /**
+   * 이 그림이 캐릭터의 옆모습이다(한 장뿐인 그림 — 동작 탭의 왼쪽 · 오른쪽 칸). 캐릭터(kind 'char')의 L · R 처럼 좌우 대칭으로 그리지 않고
+   * '반대쪽에도 같이'를 보인다. 반대쪽 그림은 이 문서에 없으므로 부른 쪽이 onChange 에서 그린다(ui/OfficeAnimator.tsx). 주지 않으면 예전 그대로다.
+   */
+  side?: boolean;
 }
 
 export interface OfficePixelEditorState {
@@ -79,6 +84,11 @@ export interface OfficePixelEditorOptions {
   onChange?: (doc: OfficePixelDoc, save: boolean, mark?: string) => void;
   /** 기본 색에 없는 색으로 그렸다. */
   onColorUsed?: (hex: string) => void;
+  /**
+   * 한 장짜리 그림(kind 'art')의 좌우 대칭을 켠 채로 시작한다. 주지 않으면 꺼진 채다(직접 그린 그림). 동작 탭은 캐릭터를 그리므로 켠다 —
+   * 그림 탭과 같게(한솔 결정 11). 이 편집기 안에서 바꾼 것은 다른 그림을 열어도 그대로 간다.
+   */
+  mirror?: boolean;
 }
 
 type Snapshot = Record<string, Uint8ClampedArray>;
@@ -123,6 +133,7 @@ export class OfficePixelEditor {
 
   constructor(options: OfficePixelEditorOptions = {}) {
     this.options = options;
+    this.mirrorArt = options.mirror === true;
   }
 
   readonly getState = (): OfficePixelEditorState => this.state;
@@ -489,7 +500,7 @@ export class OfficePixelEditor {
   // ─── 안쪽 ───
 
   private side(): boolean {
-    return this.doc?.kind === 'char' && (this.cur === 'L' || this.cur === 'R');
+    return this.doc?.side === true || (this.doc?.kind === 'char' && (this.cur === 'L' || this.cur === 'R'));
   }
 
   private mirrorOn(): boolean {

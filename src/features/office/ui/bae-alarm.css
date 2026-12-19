@@ -113,3 +113,12 @@
     animation: none !important;
   }
 }
+/* 밝은 화면(v1.170.0, 한솔 결정 4): 빨간 덮개 · 줄무늬 · 사이렌 그림은 경보라 그대로 두고, 글 상자와 끄는 단추만 다른 사무실 창처럼
+   카드 색과 글 색을 따른다(테두리는 경보의 붉은 색). */
+[data-color-mode="light"] .bae-alarm-by { background: rgb(var(--color-bg-card) / 0.94); color: rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .bae-alarm-stop {
+  background: rgb(var(--color-bg-card)); color: rgb(var(--color-text-primary)); border-color: #d9473a;
+  box-shadow: 0 0 0 3px #ffd5cc, 0 5px 0 2px #b8322a;
+}
+[data-color-mode="light"] .bae-alarm-stop:hover { background: #fff0ec; }
+[data-color-mode="light"] .bae-alarm-stop:focus-visible { outline-color: rgb(var(--color-accent)); }

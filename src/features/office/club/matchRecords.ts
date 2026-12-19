@@ -20,9 +20,11 @@ export function matchRecord(room: ClubRoom, clientId: string): MatchRecord | nul
 
   const cooperative = game === 'gang' || game === 'regicide';
   let outcome: Outcome;
+  // 얼음땡의 술래(v1.170.0 — 방장이 고른다. 없으면 방장).
+  const hunter = room.hunter ?? host;
   if (game === 'freeze') {
     if (resultCode !== 1 && resultCode !== 2) return null;
-    outcome = (resultCode === 1) === (host === clientId) ? 'win' : 'loss';
+    outcome = (resultCode === 1) === (hunter === clientId) ? 'win' : 'loss';
   } else {
     const state = cooperative ? room.cards : room.state;
     if (resultCode !== 0 || !state || state.id !== game || !state.winners) return null;
@@ -35,7 +37,7 @@ export function matchRecord(room: ClubRoom, clientId: string): MatchRecord | nul
   if (ids.indexOf(ids[seat]) !== seat) return null;
   const practice = players.some(p => p.bot) || new Set(ids).size !== ids.length;
   const peers = practice ? [] : players.flatMap((p, i) => {
-    if (i === seat || (game === 'freeze' && host !== clientId && p.id !== host)) return [];
+    if (i === seat || (game === 'freeze' && hunter !== clientId && p.id !== hunter)) return [];
     return [{ id: ids[i], name: p.name, outcome }];
   });
   // 같은 방에서 재경기하면 started만 바뀐다. 관전자 퇴장으로 바뀌는 revision은 제외한다.

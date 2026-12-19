@@ -23,7 +23,7 @@ import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimat
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
 import { emptyOfficeSyncFile } from '../src/shared/officeTogether.ts';
 import type { OfficeAccess, OfficeAnswer, OfficeSceneSave } from '../src/shared/officeTogether.ts';
-import { deskFineCases, deskFunCases, guestArtCases, stickyPlaceCases, titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
+import { deskFineCases, deskFunCases, guestArtCases, noPrankCases, stickyPlaceCases, titleCases, togetherArt, togetherAvatar, togetherCases, togetherLayout } from './fixtures/office/together-cases.ts';
 import type { TogetherPeople, TogetherWho } from './fixtures/office/together-cases.ts';
 
 const people: TogetherPeople = { owner: { id: '1', name: '배한솔' }, alice: { id: '2', name: '장삐쭈' }, bob: { id: '3', name: '허혜원' }, admin: { id: '4', name: '다른 관리자' } };
@@ -100,15 +100,15 @@ test('진짜 서버와 같은 표를 하나도 빠짐없이 통과한다 — 답
   const heard: OfficeTogetherSignal[] = [], there: OfficeTogetherSignal[] = [];
   server.subscribe((what) => heard.push(what));
   other.subscribe((what) => there.push(what));
-  const names = { access: 'access', viewer_set: 'viewerSet', live_set: 'liveSet', sync: 'sync', scene_save: 'sceneSave', me_save: 'meSave', title_set: 'titleSet', doodle_save: 'doodleSave', sticky_add: 'stickyAdd', sticky_remove: 'stickyRemove', loose_set: 'looseSet', chat_send: 'chatSend', chat_read: 'chatRead', sticky_add_at: 'stickyAddAt', sticky_move: 'stickyMove', deco_save: 'decoSave' } as const;
+  const names = { access: 'access', viewer_set: 'viewerSet', live_set: 'liveSet', sync: 'sync', scene_save: 'sceneSave', me_save: 'meSave', title_set: 'titleSet', doodle_save: 'doodleSave', sticky_add: 'stickyAdd', sticky_remove: 'stickyRemove', loose_set: 'looseSet', chat_send: 'chatSend', chat_read: 'chatRead', sticky_add_at: 'stickyAddAt', sticky_move: 'stickyMove', deco_save: 'decoSave', noprank_set: 'noprankSet' } as const;
   const idOf = (who: TogetherWho) => (who === 'stranger' ? null : people[who].id);
   const reasons = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' } as const;
   let calls = 0;
   // 칭호의 장과 또렷한 소품의 장, 책상에서 놀기의 첫 장(낙서), 쪽지의 자리의 장, 손님 그림의 첫 장은 앞 장들이 남긴 서버를 비우고 처음부터 돈다.
   const current = { permanentStickies: true };
-  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people), ...deskFunCases(people, current), ...stickyPlaceCases(people, current), ...guestArtCases(people)];
+  const chapters = [...togetherCases(people), ...titleCases(people), ...deskFineCases(people), ...deskFunCases(people, current), ...stickyPlaceCases(people, current), ...guestArtCases(people), ...noPrankCases(people)];
   for (const chapter of chapters) {
-    if (/^(칭호|또렷한|낙서|쪽지의 자리|손님 그림)/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
+    if (/^(칭호|또렷한|낙서|쪽지의 자리|손님 그림|장난 받지 않기)/.test(chapter.title)) { await server.reset(); heard.length = there.length = 0; world.locked.pop(); }
     await t.test(chapter.title, async () => {
       for (const step of chapter.steps) {
         try {
@@ -317,7 +317,7 @@ test('다리: 로그인이 없으면 sign-in, as 가 다르면 보내지 않고 
     await page.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'), await page.api.officeSceneSave(save(), '2'),
     await page.api.officeMeSave('desk', { items: [] }, '2'), await page.api.officeChatSend(randomUUID(), 'x', '2'), await page.api.officeChatRead(0, '2'),
   ]) assert.equal(why(answer), 'held');
-  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, titleSet: 0, doodleSave: 0, stickyAdd: 0, stickyRemove: 0, looseSet: 0, chatSend: 0, chatRead: 0, stickyAddAt: 0, stickyMove: 0, decoSave: 0 });
+  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, titleSet: 0, doodleSave: 0, stickyAdd: 0, stickyRemove: 0, looseSet: 0, chatSend: 0, chatRead: 0, stickyAddAt: 0, stickyMove: 0, decoSave: 0, kitRead: 0, kitSave: 0, noprankSet: 0 });
   const late = page.api.officeSceneSave(save(), '1');
   page.login('2');
   assert.equal(why(await late), 'held', '서버에는 저장됐어도 답은 새 계정의 화면에 가지 않는다');

@@ -724,7 +724,7 @@ timed('채널 셋: 본 창의 지금 로그인만 듣는다 · 그만 보는 것
   assert.deepEqual(channel.sent.map(({ payload }) => payload.x), [4]);
   assert.equal(await call('meter', 'main', 3), null);
   assert.equal(await call('meter', 'popup', 4), null);
-  assert.deepEqual(await call('meter', 'main', 4), { on: true, pace: 'normal', here: ['me', 'ann'], day: '2026-12-14', sent: 1, received: 0, billed: 2, budget: 60_000, requests: 0, requestBudget: 3000 });
+  assert.deepEqual(await call('meter', 'main', 4), { on: true, pace: 'normal', here: ['me', 'ann'], day: '2026-12-14', sent: 1, received: 0, billed: 2, budget: 60_000, game: 0, gameBudget: 60_000, gamePace: 'normal', requests: 0, requestBudget: 3000 });
   session = { userId: 'other', epoch: 5 };
   await call('watch', 'main', false, null, false, 4);
   await pass(20_000);
@@ -807,12 +807,12 @@ inFolder('하루의 수: 1분에 한 번과 뗄 때만 적고, 앱을 다시 켜
   for (let x = 1; x <= 30; x++) { app.live.move(go(x), 4); await pass(1000); }
   assert.deepEqual(files(), {}, '보낼 때마다 적지 않는다');
   await pass(31_000);
-  assert.deepEqual(files(), { 'office-usage.me.json': { version: 1, day: '2026-12-14', sent: 30, received: 0, billed: 60, requests: 0 } });
+  assert.deepEqual(files(), { 'office-usage.me.json': { version: 1, day: '2026-12-14', sent: 30, received: 0, billed: 60, requests: 0, game: 0 } });
   app.live.move(go(31), 4);
   await pass(200);
   channel.hear('broadcast', 'office-scene-changed', {});
   app.live.gone();
-  assert.deepEqual(files()['office-usage.me.json'], { version: 1, day: '2026-12-14', sent: 31, received: 1, billed: 62, requests: 0 }, '뗄 때 바로');
+  assert.deepEqual(files()['office-usage.me.json'], { version: 1, day: '2026-12-14', sent: 31, received: 1, billed: 62, requests: 0, game: 0 }, '뗄 때 바로');
   const again = await open({ folder });
   assert.deepEqual([again.live.meter('me').sent, again.live.meter('me').billed, again.live.meter('me').on], [31, 62, false]);
   await pass(12 * 3_600_000);
@@ -833,7 +833,12 @@ inFolder('하루의 수: 요청 문이 같은 파일로 이어지고(기억 위�
   assert.equal(readdirSync(folder).length, 2, '임시 파일이 남지 않는다');
   for (const text of ['', '{"version":1', 'null', '[]', '{"version":2,"day":"2026-12-14","sent":1,"received":1,"billed":1,"requests":1}', '{"version":1,"day":"2026-12-14","sent":-1,"received":1,"billed":1,"requests":1}', '{"version":1,"day":"2026-12-14","sent":1}']) {
     writeFileSync(join(folder, 'office-usage.me.json'), text);
-    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 0, received: 0, billed: 0, requests: 0 }, text);
+    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 0, received: 0, billed: 0, requests: 0, game: 0 }, text);
+  }
+  // 게임 몫(game, v1.170.0)은 없어도 되는 칸이다: 옛 파일은 0 으로, 어긋난 값은 그 칸만 0 으로 읽는다(걷기 몫은 그대로 이어진다).
+  for (const [game, read] of [[undefined, 0], [700, 700], [-1, 0], ['9', 0], [1.5, 0]] as const) {
+    writeFileSync(join(folder, 'office-usage.me.json'), JSON.stringify({ version: 1, day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, ...(game === undefined ? {} : { game }) }));
+    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, game: read }, String(game));
   }
   assert.equal(officeUsageFileName('배한솔/..'), `office-usage.=${Buffer.from('배한솔/..').toString('hex')}.json`);
   // 하루를 다 쓴 채 껐다 켜도 막혀 있다

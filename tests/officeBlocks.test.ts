@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Vector3 } from 'three';
 import { parseOfficeSavedArt } from '../src/shared/officeArt.ts';
 import {
@@ -8,14 +9,15 @@ import {
   officeArtLibraryFromSaved,
   officeArtLibraryToSaved,
 } from '../src/features/office/domain/officeArtStore.ts';
-import { OfficePixelEditor } from '../src/features/office/domain/officePixelEditor.ts';
 import {
   blockIndex,
   blockProjections,
   blockSample,
-  changeBlock,
+  officeBlocksToParts,
   readOfficeBlocks,
+  type OfficeBlocks,
 } from '../src/features/office/domain/officeBlocks.ts';
+import { MAX_PARTS, readOfficeParts, validOfficeParts } from '../src/features/office/domain/officeParts.ts';
 import { blockGeometry, blockMaterial } from '../src/features/office/render/officeBlockMesh.ts';
 import { OfficeFurnitureKit } from '../src/features/office/render/officeFurnitureMesh.ts';
 
@@ -67,29 +69,79 @@ test('일반 그림 또는 다시 그린 가구는 일반 그림으로 유지하
   assert.throws(() => blockGeometry(model));
 });
 
-test('쌓기·색칠·깎기와 세 방향 동시 되돌리기, 다시 실행', () => {
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('v1.170.0: the old block editor (쌓기 · 칠하기 · 깎기) is gone — the furniture made with it is still read, saved and drawn', () => {
+  for (const gone of ['src/features/office/ui/OfficeBlockEditor.tsx', 'src/features/office/render/officeBlockView.ts', 'src/features/office/ui/office-blocks.css']) {
+    assert.equal(existsSync(new URL(`../${gone}`, import.meta.url)), false, gone);
+  }
+  const section = read('src/features/office/ui/OfficeArtSection.tsx');
+  assert.doesNotMatch(section, /OfficeBlockEditor|'이전 3D 가구'/);
+  assert.doesNotMatch(read('src/features/office/OfficeView.tsx'), /office-blocks\.css/);
+  const blocks = read('src/features/office/domain/officeBlocks.ts');
+  assert.doesNotMatch(blocks, /export function changeBlock|BlockTool/, 'the editor\'s one-block change went with it');
+  // what keeps the old furniture on the floor stays: reading it from its three faces, and its shape in the office
+  assert.match(read('src/features/office/render/officeFurnitureMesh.ts'), /const blocks = model \? null : readOfficeBlocks\(projection\);/);
+  assert.match(read('src/features/office/render/officeFurnitureMesh.ts'), /blocks \? blockGeometry\(blocks\) : null/);
+  // its 고치기 moves it into the new 3D editor as a new piece (the old one stays), or says why it cannot
+  assert.match(section, /const moved = art\.createArt\('stand', piece\.tw, piece\.th, parts\);/);
+  assert.match(section, /onDraw\(moved\.id, true\);/);
+  assert.match(section, /\{old\.get\(piece\.id\) !== null && <button type="button" className="office-deco-btn" onClick=\{\(\) => fix\(piece\)\}>고치기<\/button>\}/);
+  assert.match(section, /export const OFFICE_ART_OLD_FIXED = '이전 방식 가구라 고칠 수 없어요 — 지우고 새로 만들어 주세요\.';/);
+});
+
+/** which box of the parts covers each block (in block steps of 12.5); -1 = none. Fails if two boxes cover one block. */
+function covering(model: OfficeBlocks, parts: NonNullable<ReturnType<typeof officeBlocksToParts>>): Int32Array {
+  const owner = new Int32Array(model.cells.length).fill(-1);
+  parts.parts.forEach((p, n) => {
+    for (let y = 0; y < model.height; y++) for (let z = 0; z < 8; z++) for (let x = 0; x < model.width; x++) {
+      const cx = (x + 0.5) * 12.5, cy = (y + 0.5) * 12.5, cz = (z + 0.5) * 12.5;
+      if (cx > p.x && cx < p.x + p.w && cy > p.y && cy < p.y + p.h && cz > p.z && cz < p.z + p.d) {
+        const at = blockIndex(model, [x, y, z]);
+        assert.equal(owner[at], -1, 'one block, one box');
+        owner[at] = n;
+      }
+    }
+  });
+  return owner;
+}
+
+test('an old block piece moves into new 3D parts: the same blocks in the same colours, boxes of one colour, nothing changed in the original', () => {
+  for (const kind of ['single', 'chair', 'table', 'shelf'] as const) for (const [width, height] of [[8, 8], [16, 8], [8, 16]] as const) {
+    const model = blockSample(width, height, kind), before = model.cells.slice();
+    const parts = officeBlocksToParts(model);
+    if (!parts) { assert.equal(kind, 'shelf', `${kind} ${width}×${height} fits`); continue; }
+    assert.equal(validOfficeParts(parts), true);
+    assert.deepEqual([parts.width, parts.height], [width * 12.5, height * 12.5]);
+    assert.ok(parts.parts.length <= MAX_PARTS);
+    assert.ok(parts.parts.every((p) => p.shape === 'box' && !p.label && !p.finish && !p.rx && !p.ry && !p.rz));
+    const owner = covering(model, parts);
+    model.cells.forEach((ink, at) => {
+      if (!ink) assert.equal(owner[at], -1, 'an empty block stays empty');
+      else assert.equal(parts.parts[owner[at]]?.color, model.palette[ink - 1], 'a full block keeps its colour');
+    });
+    assert.deepEqual(model.cells, before);
+  }
+  // one block is one box; a block in the middle of nothing too
+  assert.equal(officeBlocksToParts(blockSample(8, 8, 'single'))!.parts.length, 1);
+  // more boxes than a piece can hold: not moved (the list says to make it again)
+  assert.equal(officeBlocksToParts(blockSample(16, 16, 'shelf')), null);
+  const checker = blockSample(8, 8, 'single');
+  for (let y = 0; y < 8; y++) for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) checker.cells[blockIndex(checker, [x, y, z])] = 1 + ((x + y + z) % 2);
+  assert.equal(officeBlocksToParts(checker), null);
+});
+
+test('고치기 on an old piece makes a new 3D piece beside it (the new editor opens that one); the old piece is not written over', () => {
   const store = new OfficeArtStore({ initial: emptyOfficeArtLibrary() });
-  const original = blockSample(8, 8, 'single'),
-    piece = store.createArt('stand', 1, 1, original)!;
-  const editor = new OfficePixelEditor({ onChange: (_doc, save) => store.touchArt(piece.id, save) });
-  editor.open(store.artDoc(piece.id)!);
-  const point: [number, number, number] = [3, 1, 3];
-  assert.equal(changeBlock(original, point, 'paint', 10), original);
-  assert.equal(changeBlock(original, [0, 8, 0], 'add', 5), original);
-  const next = changeBlock(original, point, 'add', 10);
-  assert.equal(next.cells[blockIndex(next, point)], 10);
-  assert.equal(changeBlock(next, point, 'add', 1), next);
-  const painted = changeBlock(next, point, 'paint', 8);
-  assert.equal(painted.cells[blockIndex(next, point)], 8);
-  assert.deepEqual(changeBlock(painted, point, 'erase', 1), original);
-  const { pixels, side, back } = blockProjections(painted);
-  editor.replaceAll({ A: pixels, S: side, B: back }, '');
-  assert.deepEqual(readOfficeBlocks(piece), painted);
-  editor.undo();
-  assert.deepEqual(readOfficeBlocks(piece), original);
-  editor.redo();
-  assert.deepEqual(readOfficeBlocks(piece), painted);
-  editor.close();
+  const model = blockSample(8, 8, 'chair'), old = store.createArt('stand', 1, 1, model)!;
+  const oldFaces = [old.pixels.data.slice(), old.side!.data.slice(), old.back!.data.slice()];
+  const moved = store.createArt('stand', old.tw, old.th, officeBlocksToParts(readOfficeBlocks(old)!)!)!;
+  assert.notEqual(moved.id, old.id);
+  assert.ok(readOfficeParts(moved), 'the new one opens in the new 3D editor');
+  assert.equal(readOfficeBlocks(moved), null);
+  const kept = store.piece(old.id)!;
+  assert.deepEqual([kept.pixels.data, kept.side!.data, kept.back!.data], oldFaces);
+  assert.deepEqual(readOfficeBlocks(kept), model, 'the old one still reads (and is drawn) as before');
 });
 
 test('블록 표면만 만들며 윗면을 클릭할 수 있다. 2×2칸 최악의 배치에서도 정점 제한을 지킨다', () => {
@@ -100,7 +152,9 @@ test('블록 표면만 만들며 윗면을 클릭할 수 있다. 2×2칸 최악�
   const hit = pick.intersectObject(mesh, false)[0];
   assert.equal(hit.point.y, 1 / 8);
   assert.equal(hit.face?.normal.y, 1);
-  assert.equal(blockGeometry(changeBlock(single, [3, 1, 3], 'add', 2)).getAttribute('position').count, 40);
+  const stacked = { ...single, cells: single.cells.slice() };
+  stacked.cells[blockIndex(stacked, [3, 1, 3])] = 2;
+  assert.equal(blockGeometry(stacked).getAttribute('position').count, 40);
   const large = blockSample(16, 16, 'shelf');
   for (let y = 0; y < 16; y++)
     for (let z = 0; z < 8; z++) for (let x = 0; x < 16; x++) large.cells[blockIndex(large, [x, y, z])] = (x + y + z) % 2;

@@ -353,6 +353,8 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-scene:save', async (_event, save, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.sceneSave(me, save), asIs));
   ipc.handle('office-me:save', async (_event, part, value, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.meSave(me, part, value), asIs));
   ipc.handle('office-title:set', async (_event, userId, title, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.titleSet(me, userId, title), asIs));
+  // 내 '장난 받지 않기'(v1.170.0). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  ipc.handle('office-noprank:set', async (_event, on, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.noprankSet(me, on), asIs));
   // 남의 책상에 하는 일 넷: 누구의 것인지(owner)는 화면이 말하고, 해도 되는지는 서버가 정한다.
   // fine(또렷한 판, v1.163.0)은 epoch 뒤에 온다 — 예전 화면은 싣지 않는다(그러면 data 만 건다).
   ipc.handle('office-doodle:save', async (_event, owner, expected, data, as, epoch, fine) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.doodleSave(me, owner, expected, data, fine), asIs));
@@ -366,6 +368,9 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-loose:set', async (_event, of, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.looseSet(me, of, at), asIs));
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
+  // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  ipc.handle('office-kit:read', async (_event, have, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.kitRead(me, have), asIs));
+  ipc.handle('office-kit:save', async (_event, part, expected, text, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.kitSave(me, part, expected, text, at), asIs));
 
   return {
     /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */

@@ -13,13 +13,15 @@ const REJOIN_MS = 5_500;
 const PART_MS = 1_000;
 /** 한 방에 그 나가기를 보내는 횟수의 끝. 방장이 받으면 한 번으로 끝나고, 무엇이 어긋나 방장이 계속 나를 담아 알려도 서로 주고받기를 끝없이 잇지 않는다. */
 const PART_TRIES = 3;
+/** 참가(3)에 싣는 '이 앱이 아는 것'(OfficeClubFrame 의 can). 1 = 술래 고르기(v1.170.0). */
+export const CLUB_CAN_HUNTER = 1;
 type Pace = OfficeLiveMeter['pace'];
 type Pending = { id:string; nonce:number; leaving:boolean; resolve:(error:string)=>void; done:(r:ClubRoom)=>boolean; timer:ReturnType<typeof setTimeout> };
 type Bridge = {
   send(frame:OfficeClubFrame):void;
   listen(fn:(event:OfficeLiveEvent)=>void):()=>void;
-  /** pace 는 옛 메인에는 없다(그때는 status 소식으로만 안다). */
-  meter():Promise<{on:boolean;here:string[];pace?:Pace}|null>;
+  /** gamePace 는 게임 소식의 따로 센 하루 몫(v1.170.0). 없으면 status 소식으로만 안다. */
+  meter():Promise<{on:boolean;here:string[];gamePace?:Pace}|null>;
   match?(result:MatchRecord):void;
 };
 /** 참가하던 방이 내가 나가지 않았는데 사라진 까닭. 게임방이 한 번 알린다(takeNotice). */
@@ -27,14 +29,14 @@ export const CLUB_GONE = {
   closed:'방장이 방을 닫았어요.',
   lost:'방장과 연결이 끊겨 방이 닫혔어요.',
   rejoin:'방에 다시 들어가지 못했어요. 그사이 방이 끝난 것 같아요.',
-  // 하루 몫을 다 써서 방장에게 '다시 왔어요'를 보내지 못한 때 — 방은 끝나지 않았으니 rejoin 의 말을 쓰지 않는다.
-  spent:'오늘 함께 쓸 수 있는 양을 다 써서 방에 다시 들어가지 못했어요. 내일 다시 함께할 수 있어요.',
+  // 게임 몫을 다 써서 방장에게 '다시 왔어요'를 보내지 못한 때 — 방은 끝나지 않았으니 rejoin 의 말을 쓰지 않는다.
+  spent:'오늘 게임에 쓸 수 있는 양을 다 써서 방에 다시 들어가지 못했어요. 내일 다시 함께할 수 있어요.',
 } as const;
-/** 하루 몫(사무실 실시간이 하루에 쓸 수 있는 양)에 걸렸을 때의 안내. 게임방의 글은 모두 여기서 고른다. */
+/** 게임 몫(게임 소식이 하루에 쓸 수 있는 양 — v1.170.0 부터 걷기와 따로 센다)에 걸렸을 때의 안내. 게임방의 글은 모두 여기서 고른다. */
 export const CLUB_LIMIT = {
-  spent:'오늘 함께 쓸 수 있는 양을 다 써서 게임 소식을 보낼 수 없어요. 내일 다시 함께할 수 있어요.',
-  practice:'오늘 함께 쓸 수 있는 양을 다 써서 다른 사람과 하는 게임은 내일 다시 할 수 있어요. 연습 상대와는 지금도 할 수 있어요.',
-  slow:'오늘 함께 쓸 수 있는 양이 얼마 남지 않았어요. 다 쓰면 다른 사람과 하는 게임은 내일 다시 할 수 있어요.',
+  spent:'오늘 게임에 쓸 수 있는 양을 다 써서 게임 소식을 보낼 수 없어요. 내일 다시 함께할 수 있어요.',
+  practice:'오늘 게임에 쓸 수 있는 양을 다 써서 다른 사람과 하는 게임은 내일 다시 할 수 있어요. 연습 상대와는 지금도 할 수 있어요.',
+  slow:'오늘 게임에 쓸 수 있는 양이 얼마 남지 않았어요. 다 쓰면 다른 사람과 하는 게임은 내일 다시 할 수 있어요.',
 } as const;
 type Retry = ReturnType<typeof setTimeout>;
 
@@ -61,7 +63,7 @@ export class ClubNetwork {
   private rejoining='';
   private checkRoom:Retry|null=null;
   private wasHere=false;
-  /** 실시간 채널이 붙어 있는지 · 하루 몫의 상태. 보낼 수 있는지(up)는 둘을 함께 본다 — 프레즌스가 바뀌어도 하루 몫을 다 쓴 것은 그대로다. */
+  /** 실시간 채널이 붙어 있는지 · 게임 몫의 상태. 보낼 수 있는지(up)는 둘을 함께 본다 — 프레즌스가 바뀌어도 게임 몫을 다 쓴 것은 그대로다. */
   private on=false;
   private pace:Pace='normal';
   private statusHeard=false;
@@ -77,6 +79,8 @@ export class ClubNetwork {
   /** 방장이 마지막으로 광고한 방의 단계 · 명단(수만 늘어난 광고인지 가른다). */
   private sentShape=new Map<string,string>();
   private receivedPresence=false;
+  /** 참가할 때 술래 고르기를 안다고 알린 사람(v1.170.0). 방장 화면에만 쓴다 — 없는 사람이 낀 방은 방장이 술래로 남는다(legacy). */
+  private modern=new Set<string>();
   private stats:Retry|null=null;
   onFreeze?: (value:unknown)=>void;
 
@@ -108,7 +112,8 @@ export class ClubNetwork {
       }else if(event.t==='status'){
         this.statusHeard=true;
         this.on=event.on;
-        this.pace=event.pace;
+        // 게임은 따로 센 몫을 쓴다(v1.170.0) — 움직임의 몫(event.pace)을 다 써도 게임은 이어지고, 게임 몫을 다 써도 걷기는 보인다.
+        this.pace=event.game??'normal';
         // 하루 몫을 다 써도 받는 것과 누가 있는지는 그대로다 — 사람 목록을 비우면 125초 뒤 남의 방을 지우고 내 방의 사람을 내보낸다.
         if(!event.on)this.here([]);
         else if(this.up)this.discover();
@@ -118,7 +123,7 @@ export class ClubNetwork {
     const subscription=this.off;
     void this.bridge.meter().then(m=>{
       if(!m||this.off!==subscription)return;
-      if(!this.statusHeard&&m.pace)this.pace=m.pace;
+      if(!this.statusHeard&&m.gamePace)this.pace=m.gamePace;
       if(this.receivedPresence){this.notify();return}
       this.on=m.on;
       this.here(m.here.filter(id=>id!==this.me.id));
@@ -205,12 +210,20 @@ export class ClubNetwork {
     if(this.on&&this.present.size&&(this.pace!=='spent'||parting))this.bridge.send(packet);
   }
   sendFreeze(packet:OfficeClubFrame) {this.send(packet)}
-  /** 하루 몫의 상태. 게임방이 안내를 고르는 데 쓴다. */
+  /** 게임 몫의 상태(v1.170.0 — 걷기와 따로 센 하루 몫). 게임방이 안내를 고르는 데 쓴다. */
   limit():Pace {return this.pace}
   /** 참가하던 방이 남의 사정으로 사라진 까닭(CLUB_GONE). 한 번 읽으면 비운다. */
   takeNotice() {const notice=this.notice;this.notice='';return notice}
   /** 남이 보는 방: 사람 참가자나 관전자가 있다. */
   private shared(r:ClubRoom) {return r.spectators.length>0||r.players.some(p=>!p.bot&&p.id!==this.me.id)}
+  /**
+   * 내 방의 참가자 가운데 참가 소식에 '술래 고르기를 안다'(can)가 없던 사람 — 옛 앱(v1.169.0 이하)이다. 그런 앱은 방장이 술래라고 여기므로
+   * 방장이 아닌 술래를 고르면 판이 어긋난다. 방장의 화면만 안다(남의 방이면 빈 목록).
+   */
+  legacy(r:ClubRoom):string[] {
+    if(r.host!==this.me.id)return [];
+    return r.players.filter(p=>!p.bot&&p.id!==this.me.id&&!this.modern.has(p.id)).map(p=>p.id);
+  }
   read():ClubRoom[]{
     const mark=(m:Member):Member=>({
       ...m,...(!m.bot?this.users.find(u=>u.id===m.id):undefined),
@@ -381,6 +394,7 @@ export class ClubNetwork {
       return;
     }
     if(room.host!==this.me.id||!nonce||kind<3||kind>6)return;
+    if(kind===3&&packet.can!==undefined&&(packet.can&CLUB_CAN_HUNTER))this.modern.add(sender);
     // 하루 몫을 다 써 답(광고)을 보낼 수 없으면 남의 요청을 받지 않는다 — 받으면 내 판만 바뀌어 화면끼리 어긋난다.
     // 나가기는 받는다: 떠난 사람이 내 판에 남지 않게(그쪽은 답이 없어도 스스로 나간다).
     if(this.pace==='spent'&&kind!==5)return;
@@ -420,7 +434,8 @@ export class ClubNetwork {
       if(r.host===this.me.id){
         // 남이 보는 방에서 하루 몫을 다 쓰면 방장의 판이 남에게 닿지 않는다. 방 닫기와 얼음땡 끝내기만 한다.
         if(spent&&cmd.type!=='leave'&&cmd.type!=='finish'&&this.shared(r))return CLUB_LIMIT.spent;
-        const changed=changeRoom(r,cmd,this.me);
+        // 옛 앱이 낀 방의 얼음땡은 방장이 술래다(옛 앱은 늘 방장을 술래로 여긴다 — 다른 술래를 고르면 판이 어긋난다).
+        const changed=changeRoom(r,cmd.type==='start'&&cmd.hunter&&this.legacy(r).length?{...cmd,hunter:'host'}:cmd,this.me);
         if(changed!==r)this.commit(changed);
         return '';
       }
@@ -435,6 +450,8 @@ export class ClubNetwork {
       const request=frame(cmd.type==='play'
         ?[6,Number(id),nonce,cmd.started,cmd.ply,isCardGame(r.game)?cmd.action!.to:encodeMove(cmd.action!)]
         :[cmd.type==='join'?3:cmd.type==='spectate'?4:5,Number(id),nonce]);
+      // 참가에는 이 앱이 아는 것을 싣는다(옛 방장은 이 칸을 버리고 읽는다).
+      if(cmd.type==='join')request.can=CLUB_CAN_HUNTER;
       const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||(room.cards??room.state)?.ply!==cmd.ply
         : isMember(room,this.me.id)===(cmd.type!=='leave');
       return new Promise(resolve=>{

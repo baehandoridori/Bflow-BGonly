@@ -23,7 +23,9 @@ export const OFFICE_LIVE_NOTES = {
   off: '지금은 다른 사람이 안 보여요.',
   stayOff: '지금은 다른 사람이 안 보여요. 앱을 다시 켜면 다시 이어져요.',
   gone: '연결이 끊겨 다른 사람이 안 보여요. 잠시 뒤 사무실을 나갔다 다시 들어와 주세요.',
-  spent: '오늘은 내 움직임과 게임 소식이 다른 사람에게 안 보여요.',
+  // 움직임의 하루 몫과 게임 소식의 하루 몫은 따로 센다(v1.170.0) — 알림도 따로다.
+  spent: '오늘은 내 움직임이 다른 사람에게 안 보여요. 게임은 그대로 할 수 있어요.',
+  gameSpent: '오늘 게임에 쓸 수 있는 양을 다 써서 다른 사람과 하는 게임은 내일 다시 할 수 있어요. 걷는 모습은 그대로 보여요.',
 } as const;
 
 /**
@@ -93,6 +95,8 @@ export class OfficeLiveLink {
   private up = false;
   private upAt = 0;
   private pace: 'normal' | 'slow' | 'spent' = 'normal';
+  /** 게임 소식의 하루 몫(v1.170.0 — 움직임의 몫과 따로 센다). */
+  private game: 'normal' | 'slow' | 'spent' = 'normal';
   /** 마지막 '누가 보고 있나'(움직임까지 반영한 지금 자리)와 '앱을 켜 둔 사람'. */
   private here: Extract<OfficeLiveEvent, { t: 'here' }> | null = null;
   private online: Extract<OfficeLiveEvent, { t: 'online' }> | null = null;
@@ -174,7 +178,7 @@ export class OfficeLiveLink {
     } else if (event.t === 'deed') this.noteVents(event.deed);
     else if (event.t === 'status' && !event.on) this.here = null;
     this.stage?.applyLive(event);
-    if (event.t === 'status') this.status(event.on, event.pace);
+    if (event.t === 'status') this.status(event.on, event.pace, event.game ?? 'normal');
   }
 
   /** 내가 하는 일이 달라졌다(무대의 onMove). */
@@ -312,7 +316,7 @@ export class OfficeLiveLink {
 
   // ── 통로의 상태와 안내 ──
 
-  private status(on: boolean, pace: 'normal' | 'slow' | 'spent'): void {
+  private status(on: boolean, pace: 'normal' | 'slow' | 'spent', game: 'normal' | 'slow' | 'spent'): void {
     const was = this.up;
     this.up = on;
     if (on && !was) {
@@ -326,7 +330,8 @@ export class OfficeLiveLink {
       this.offTimer = this.timers.set(() => this.stayed(), OFFICE_LIVE_LINK.stay);
     }
     if (pace === 'spent' && this.pace !== 'spent' && on) this.options.say(OFFICE_LIVE_NOTES.spent);
-    if (on) this.pace = pace;
+    if (game === 'spent' && this.game !== 'spent' && on) this.options.say(OFFICE_LIVE_NOTES.gameSpent);
+    if (on) { this.pace = pace; this.game = game; }
   }
   /** 붙었다 떨어졌다를 짧게 되풀이하는 동안에는 한 번만 알린다. */
   private tellOff(): void {

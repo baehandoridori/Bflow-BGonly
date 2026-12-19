@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
-import { ChevronDown, Cloud, CloudRain, Dices, Moon, Pin, Snowflake, Sun, Sunrise, Sunset } from 'lucide-react';
+import { ChevronDown, Cloud, CloudFog, CloudLightning, CloudRain, Dices, Flower2, Leaf, Moon, Pin, Snowflake, Sun, Sunrise, Sunset } from 'lucide-react';
 import { changeWeather, readWeather, shareTerraceWeather, subscribeWeather, terraceLight } from '../render/terraceWeather';
 import './office-weather.css';
 
@@ -10,6 +10,10 @@ const SKIES = {
   cloud: { name: '흐림', Icon: Cloud },
   rain: { name: '비', Icon: CloudRain },
   snow: { name: '눈', Icon: Snowflake },
+  fog: { name: '안개', Icon: CloudFog },
+  storm: { name: '뇌우', Icon: CloudLightning },
+  petal: { name: '꽃비', Icon: Flower2 },
+  leaf: { name: '낙엽', Icon: Leaf },
 };
 function timeLabel(minutes: number) {
   return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');

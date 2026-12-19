@@ -16,9 +16,21 @@ export type OfficeThrowNear = [u: string, x: number, z: number, fixed: 0 | 1];
 /** 책상 위 물건 하나의 이름: 주인의 계정 id · 종류 · 책상에 적힌 자리(눈금, 정수). 서버의 office_loose 와 같다. */
 export type OfficeThingKey = [u: string, kind: string, x: number, z: number];
 
+/**
+ * 새 날씨(v1.170.0): 안개 · 뇌우 · 꽃비 · 낙엽. 하늘을 보낼 때 m 은 늘 옛 앱이 아는 바탕 날씨의 번호(0 자동 · 1 맑음 · 2 흐림 · 3 비 · 4 눈)이고
+ * 새 날씨의 이름은 w 에 얹는다 — 옛 앱은 모르는 칸 w 를 버리고 바탕 날씨(흐림 · 비 · 맑음)로 본다. 바탕과 맞지 않는 w 는 버린다.
+ */
+export const OFFICE_EXTRA_SKIES = ['fog', 'storm', 'petal', 'leaf'] as const;
+export type OfficeExtraSky = typeof OFFICE_EXTRA_SKIES[number];
+/** 새 날씨의 바탕 날씨. */
+export function officeSkyBase(sky: OfficeExtraSky): 'sun' | 'cloud' | 'rain' {
+  return sky === 'fog' ? 'cloud' : sky === 'storm' ? 'rain' : 'sun';
+}
+const SKY_INDEX = { sun: 1, cloud: 2, rain: 3 } as const;
+
 /** 좌표는 소수 둘째 자리, 방향 i 는 길이 1(소수 셋째 자리). */
 export type OfficeLiveDeed = { v: 1 } & (
-  | { k: 'z'; m: 0 | 1 | 2 | 3 | 4; t?: number }                // 주인만 고르는 하늘과 고정 시각(분). t 생략 시 서울 현재 시각
+  | { k: 'z'; m: 0 | 1 | 2 | 3 | 4; w?: OfficeExtraSky; t?: number }   // 주인만 고르는 하늘과 고정 시각(분). t 생략 시 서울 현재 시각. w 는 새 날씨(위)
   | { k: 'j'; a: 'tow' | 'drop'; to: string }                       // 의자 끌기 시작·취소. 움직임은 기존 걸음으로 따라간다.
   | { k: 'j'; a: 'push'; to: string; x: number; z: number; d: OfficeDir; power?: number }
   | { k: 'e'; a: 'jump' | 'alarm' | 'back' }
@@ -99,8 +111,9 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
     case 'z': {
       const { m, t } = value;
       if (m !== 0 && m !== 1 && m !== 2 && m !== 3 && m !== 4) return null;
-      if (t === undefined) return { v, k: 'z', m };
-      return typeof t === 'number' && Number.isInteger(t) && t >= 0 && t < 1440 ? { v, k: 'z', m, t } : null;
+      const w = (OFFICE_EXTRA_SKIES as readonly unknown[]).includes(value.w) && SKY_INDEX[officeSkyBase(value.w as OfficeExtraSky)] === m ? { w: value.w as OfficeExtraSky } : {};
+      if (t === undefined) return { v, k: 'z', m, ...w };
+      return typeof t === 'number' && Number.isInteger(t) && t >= 0 && t < 1440 ? { v, k: 'z', m, ...w, t } : null;
     }
     case 'e':
       if (value.a === 'gym') {

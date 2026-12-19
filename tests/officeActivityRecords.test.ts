@@ -108,6 +108,7 @@ test('실제 두 참가자에게만 한 차례씩 던지기와 던져짐을 기�
   assert.ok(!canceled.stats.includes('a throw'));
 });
 
+// 가려진 동안도 운동 시간이다(v1.170.0 결정 6 — 돌려 두기가 의도): 숨긴 5초와 돌아온 첫 장(0.25초)이 내려올 때 더해진다(5.25).
 test('운동은 확정된 시간을 모아 전송하고 화면 숨김·기구 변경·종료 때 잔여 시간을 한 번만 더한다', async t=>{
   const bundle=await build({entryPoints:['src/features/office/render/BaePlay.ts'],format:'esm',platform:'node',bundle:true,write:false});
   const {BaePlay}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
@@ -132,7 +133,7 @@ test('운동은 확정된 시간을 모아 전송하고 화면 숨김·기구 �
   lab.ring(); lab.hear('other',{v:1,k:'e',a:'alarm'});
   lab.dispose();
   assert.deepEqual(bus.events, [
-    {userId:'me',key:'runSec',amount:30}, {userId:'me',key:'runSec',amount:1},
+    {userId:'me',key:'runSec',amount:30}, {userId:'me',key:'runSec',amount:1}, {userId:'me',key:'runSec',amount:5.25},
     {userId:'me',key:'alarm',amount:1}, {userId:'me',key:'liftSec',amount:0.75},
   ]);
 });

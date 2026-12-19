@@ -65,7 +65,7 @@ test('club-11 · play-13: 연습 상대 수가 단추에 보이고, 얼음땡 �
   assert.match(lobby({}), /연습 상대 1명과 바로 시작/, '처음 고른 체스는 연습 상대 하나');
   const ice = newRoom({ type: 'create', game: 'freeze', title: '술래잡기', max: 8 }, me);
   const waiting = lobby({ room: ice });
-  assert.match(waiting, /<small class="cl-rule">방을 만든 사람이 술래예요\.<\/small>/);
+  assert.match(waiting, /<small class="cl-rule">술래는 방장이 정해요\.<\/small>/);
   const chess = lobby({ room: newRoom({ type: 'create', game: 'chess', title: '체스', max: 2 }, me) });
   assert.doesNotMatch(chess, /cl-rule/);
   // 얼음땡 연습 판은 정원을 따르되 4명을 넘지 않는다(정원 2 · 3 이면 그 수) — 안내가 '정원과 따로'라고 하지 않는다.
@@ -189,4 +189,28 @@ test('club-12: 팀이 지는 수는 두 번 눌러 보낸다 — 같은 단추, 
   assert.match(text, /한 번 더 누르면 양보해요/);
   assert.match(text, /한 번 더 누르면 공격해요/);
   assert.match(text, /regicideArmed\(arm,\s*s,\s*mask\)/);
+});
+
+test('결정 8 · 13: 얼음땡 대기실의 방장은 술래를 고르고(방장 · 무작위 · 한 사람), 옛 앱이 낀 방은 까닭과 함께 방장으로 묶인다. 대기실을 접어 돌아다닐 수 있다', () => {
+  const mate = { id: 'mate', name: '동료', bot: false };
+  const ice = { ...newRoom({ type: 'create', game: 'freeze', title: '술래잡기', max: 8 }, me), players: [me, mate, { id: 'bot-1', name: '연습 상대 1', bot: true }] } as ClubRoom;
+  const picker = lobby({ room: ice, hunter: 'random', onHunter: noop, fold: noop });
+  assert.match(picker, /<label class="cl-hunter">술래<select>/);
+  assert.match(picker, /<option value="host">방장\(나\)<\/option><option value="random" selected="">무작위<\/option><option value="mate">동료<\/option><option value="bot-1">연습 상대 1 \(연습 상대\)<\/option>/);
+  assert.doesNotMatch(picker, /술래는 방장이 정해요/, '고르는 방장에게는 안내 대신 고르는 칸');
+  assert.match(picker, /<button type="button" class="cl-walk">.*돌아다니며 기다리기<\/button>/);
+  const legacy = lobby({ room: ice, hunter: 'mate', onHunter: noop, legacy: ['동료'] });
+  assert.match(legacy, /<select aria-disabled="true">/);
+  assert.match(legacy, /<option value="host" selected="">방장\(나\)<\/option>/, '고른 사람이 있어도 방장으로 보인다');
+  assert.match(legacy, /<small class="cl-rule">동료 님은 옛 버전 앱이라 이번 판은 방장이 술래예요\.<\/small>/);
+  // 참가자에게는 고르는 칸이 없고 안내 한 줄이다.
+  const guest = lobby({ room: { ...ice, host: mate.id, players: [mate, me] } as ClubRoom, onHunter: noop });
+  assert.doesNotMatch(guest, /cl-hunter/);
+  assert.match(guest, /<small class="cl-rule">술래는 방장이 정해요\.<\/small>/);
+  // 대기실을 접는 단추는 접을 수 있을 때만(fold 를 받았을 때).
+  assert.doesNotMatch(lobby({ room: ice }), /cl-walk/);
+  // 연습 판의 술래: 얼음땡을 고른 만들기 칸에만.
+  const text = source('club/ClubLobby.tsx');
+  assert.match(text, /\{game === 'freeze' && <label className="cl-wide">연습 판의 술래/);
+  assert.match(text, /\.\.\.\(quick && game === 'freeze' && practiceHunter !== 'host' \? \{ hunter: practiceHunter \} : \{\}\)/);
 });

@@ -154,7 +154,8 @@ test('the terrace: cars, rain and the shine stop under 최소 (the sky still fol
   const scene = new OfficeTerrace(uniforms);
   const { grid, spaces } = deckPlace();
   scene.setDeck(grid, spaces, 1);
-  const renderer = { render() {}, clearDepth() {}, info: { render: { calls: 0 } } };
+  // 낮에는 해 그림자 지도를 그리므로 그림판을 바꾸는 손잡이도 있어야 한다(밤에 돌리면 부르지 않는다).
+  const renderer = { render() {}, clearDepth() {}, clear() {}, getRenderTarget() { return null; }, setRenderTarget() {}, info: { render: { calls: 0 } } };
   const camera = terraceCamera();
   const cars = (scene as unknown as { vehicles: { position: { x: number } }[] }).vehicles;
   const where = () => cars.map((car) => car.position.x);

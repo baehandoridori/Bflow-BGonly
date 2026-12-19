@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { DoorOpen, Gamepad2 } from 'lucide-react';
 import type { OfficeStage } from '../render/OfficeStage';
-import { CLUB_LIMIT, clientId, clubLimit, configureClub, readRooms, refreshClubPeople, takeClubNotice, updateRoom, watchRooms } from './rooms';
-import type { Profile, RoomCommand, ClubRoom } from './rooms';
-import { isMember, leaveWord, practicePlayers } from './clubRules';
+import { CLUB_LIMIT, clientId, clubLegacy, clubLimit, configureClub, readRooms, refreshClubPeople, takeClubNotice, updateRoom, watchRooms } from './rooms';
+import type { HunterPick, Profile, RoomCommand, ClubRoom } from './rooms';
+import { games, isMember, leaveWord, practicePlayers } from './clubRules';
 import { invitationError, type ClubInvite } from './clubInvite';
 import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
@@ -15,11 +16,20 @@ import './club.css';
 const CardTable=lazy(async()=>({default:(await import('../cards/CardTable')).CardTable}));
 const GameTable=lazy(async()=>({default:(await import('./GameTable')).GameTable}));
 type Props = {
-  stage: OfficeStage; invite?:ClubInvite; clearInvite:()=>void; onDone:()=>void; userId:string; name:string; avatar?:string;
+  stage: OfficeStage; invite?:ClubInvite; clearInvite:()=>void;
+  /** 게임방을 닫는다. quiet: 접어 둔 채 방이 사라져 닫는 것(열어 둔 옆 패널 · 포커스를 건드리지 않는다). */
+  onDone:(quiet?:boolean)=>void; userId:string; name:string; avatar?:string;
   users:readonly Profile[]; chat?:ReactNode; quickChat?:QuickChat; onRoom:(room?:ClubRoom)=>void;
+  /**
+   * 대기실을 접어 두었나(파티 구함 — v1.170.0, 한솔 결정 13). 접어 둔 동안은 사무실을 그대로 돌아다니고 위쪽에 작은 표만 남는다. 방을 만들거나
+   * 참가하면 접고, 판이 시작되면 편다. 펴고 접는 곳은 화면(OfficeView)이 쥔다 — 접어 둔 동안 사무실의 단추 · 채팅이 다시 보여야 한다.
+   */
+  folded?:boolean; onFold?:(fold:boolean)=>void;
+  /** 접어 둔 사이 방이 사라진 까닭을 사무실 알림으로(게임방의 알림 줄이 보이지 않는다). */
+  onNotice?:(text:string)=>void;
 };
 
-export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,users,chat,quickChat,onRoom}:Props){
+export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,users,chat,quickChat,onRoom,folded=false,onFold,onNotice}:Props){
   const [rooms,refresh]=useState(()=>{
     configureClub({id:userId,name,avatar},users);
     return readRooms();
@@ -27,6 +37,10 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   const [error,setError]=useState('');
   const [confirm,ask]=useState(false);
   const [limit,setLimit]=useState(clubLimit);
+  // 얼음땡의 술래 고르기(방장 — 결정 8). 판을 시작할 때 싣는다.
+  const [hunter,setHunter]=useState<HunterPick>('host');
+  const hunterRef=useRef(hunter);hunterRef.current=hunter;
+  const foldRef=useRef(onFold);foldRef.current=onFold;
   const room=rooms.find(r=>isMember(r,clientId));
   const speech=useTableSpeech(room,quickChat?.lines,userId);
   const id=room?.id;
@@ -45,10 +59,22 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
         setError('실내에 출발 자리가 부족해요. 인원을 줄이거나 가구를 옮겨 주세요.');
         return;
       }
-      const action=cmd.type==='create'&&cmd.game!=='freeze'?{...cmd,table:stage.clubTable()}:cmd;
+      // 탁자: F · 누르기로 연 방은 그 탁자(table — 앞 버전과 같다). 위쪽 메뉴로 연 방은 판이 시작될 때 내게서 가까운 빈 탁자(playTable — 결정 13).
+      let action:RoomCommand=cmd.type==='create'&&cmd.game!=='freeze'?{...cmd,table:stage.clubTable()}:cmd;
+      if(action.type==='create'&&action.quick&&action.game!=='freeze'&&!action.table){const near=stage.clubNearTable();if(near)action={...action,playTable:near}}
+      const r=current.current;
+      if(cmd.type==='start'&&r){
+        // 술래(결정 8): 옛 앱이 낀 방은 방장 그대로다 — 옛 앱은 늘 방장이 술래라고 여겨 판이 어긋난다.
+        if(r.game==='freeze'){const pick=clubLegacy(r).length?'host':hunterRef.current;if(pick!=='host')action={...cmd,hunter:pick}}
+        else if(!r.table){const near=stage.clubNearTable();if(near)action={...cmd,playTable:near}}
+      }
       const error=await updateRoom(to??current.current?.id??'',action,name);
       setError(error);
-      if(!error)ask(false);
+      if(!error){
+        ask(false);
+        // 방을 만들거나 참가하면 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함). 연습 상대와 바로 시작하는 판은 접지 않는다.
+        if((cmd.type==='create'&&!cmd.quick)||cmd.type==='join')foldRef.current?.(true);
+      }
     }catch{setError('방에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.')}
   },[name,stage]);
   useEffect(()=>{
@@ -93,13 +119,38 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   useEffect(()=>{onRoom(room)},[room,onRoom]);
   useEffect(()=>()=>onRoom(),[onRoom]);
   const roster=room?.players;
+  const phase=room?.phase;
+  // 접는 것은 대기 중에만이다: 판이 시작되면(대기실 밖) 편다.
+  const canFold=!!room&&phase==='waiting';
+  const shownFolded=folded&&canFold;
+  const fold=useMemo(()=>canFold&&onFold?()=>onFold(true):undefined,[canFold,onFold]);
+  useEffect(()=>{if(folded&&room&&phase!=='waiting')foldRef.current?.(false)},[folded,room,phase]);
+  // 접어 둔 사이 방이 사라졌다(방장이 닫음 · 내가 나감 · 연결이 끊김): 게임방을 닫고 까닭은 사무실 알림으로.
+  const inRoom=useRef(false);
   useEffect(()=>{
-    if(!ice){
-      stage.clubHold(room?.table,roster,roster?.findIndex(p=>p.id===clientId));
-      stage.clubGuests(roster?.filter(p=>p.bot).length??0);
-    }
+    if(room){inRoom.current=true;return}
+    const was=inRoom.current;inRoom.current=false;
+    if(!was||!folded)return;
+    if(error)onNotice?.(error);
+    stage.clubExit();onDone(true);
+  },[room,folded,error,onNotice,stage,onDone]);
+  // 무대(결정 13): 로비 · 대기실 · 구경 · 게임판이 화면을 덮는 동안은 무대가 키를 받지 않고, 접어 두면 돌아다닌다. 탁자에 앉는 것은 보드 · 카드게임이
+  // 실제로 시작된 참가자뿐이다 — 판이 끝나거나(결과) 방을 나가면 일어나 앉기 전 자리로 돌아간다. 구경하는 사람은 앉지 않고 연습 상대만 탁자에 보인다.
+  // 얼음땡은 FreezeRun 이 무대를 쥔다.
+  const seated=!!room&&phase==='play'&&room.game!=='freeze';
+  const sitting=seated&&!!roster?.some(p=>p.id===clientId);
+  const tableKey=room?.table??room?.playTable;
+  useEffect(()=>{
+    if(ice)return;
+    stage.clubCover(!shownFolded);
+    stage.clubHold(seated?tableKey:0,seated?roster:[],sitting?roster?.findIndex(p=>p.id===clientId):-1);
+    stage.clubGuests(seated?roster?.filter(p=>p.bot).length??0:0);
     if(!id)ask(false);
-  },[stage,ice,roster,room?.table,id]);
+  },[stage,ice,roster,tableKey,id,seated,sitting,shownFolded]);
+  // 대기실의 술래 고르기: 고른 사람이 나가면 방장으로 돌아간다(그 사람이 다시 와도 다시 고른다).
+  useEffect(()=>{
+    if(hunter!=='host'&&hunter!=='random'&&!roster?.some(p=>p.id===hunter))setHunter('host');
+  },[roster,hunter]);
   const close=useCallback(()=>{
     if(invite)return;
     if(current.current){
@@ -139,12 +190,16 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
       const layers=document.querySelectorAll<HTMLElement>('.club-host [data-club-layer]');
       const dismiss=layers[layers.length-1]?.querySelector<HTMLElement>('[data-club-dismiss]');
       if(dismiss){dismiss.click();return}
+      // 대기실의 Esc 는 방을 떠나지 않고 접는다(파티 구함 — 돌아다니며 기다린다). 떠나는 길은 아래 단추 하나다.
+      if(fold){fold();return}
       close();
     };
+    // 접어 둔 동안은 키가 사무실의 것이다(Esc · Enter 채팅도 사무실이 받는다).
+    if(shownFolded)return;
     window.addEventListener('focusin',focus,true);
     window.addEventListener('keydown',key,true);
     return()=>{window.removeEventListener('focusin',focus,true);window.removeEventListener('keydown',key,true)};
-  },[confirm,close]);
+  },[confirm,close,fold,shownFolded]);
   const bot=room?.cards ? room.players.some((p,i)=>p.bot&&(room.cards!.turn<0||room.cards!.turn===i)) :
     room?.state&&room.players[room.state.turn]?.bot;
   const ply=(room?.cards??room?.state)?.ply,started=room?.started;
@@ -159,8 +214,27 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
   // 기다림의 끝을 알린다: 방장이 이만큼 돌아오지 않으면 방이 닫힌다(clubNetwork 의 GRACE 125초).
   const waiting=reconnect&&reconnect.name+' 님이 다시 연결되기를 기다려요.'+(reconnect.id===room?.host?' 2분 안에 돌아오지 않으면 방이 닫혀요.':'');
   const status=error||(limit==='spent'&&shared?CLUB_LIMIT.spent:'')||waiting;
+  const confirmBox=confirm&&<div className="club-summary" role="dialog" aria-modal="true"><div>
+    <h3>{host?'방을 닫을까요?':'방에서 나갈까요?'}</h3>
+    <p>{host&&shared?'다른 참가자도 로비로 돌아가요.':!host&&room?.phase==='play'?'진행 중인 게임은 여기서 끝나요.':'게임 로비로 돌아가요.'}</p>
+    <button onClick={()=>ask(false)}>취소</button>
+    <button className="club-primary" onClick={()=>void send({type:'leave'})}>{leaving||'방 나가기'}</button>
+  </div></div>;
+  // 접어 둔 대기실(파티 구함): 위쪽의 작은 표 하나. 사무실은 그대로 돌아다닌다. 머리 위의 '파티 구함' 표시는 사무실이 띄운다(watchClubPlayers).
+  if(shownFolded&&room)return <div className="club-host club-folded">
+    <div className="club-party" role="group" aria-label={room.title+' 파티 구함'}>
+      <Gamepad2 size={16} aria-hidden="true"/>
+      <span><strong>{room.title}</strong><small>{games[room.game].name} {host?'파티 구함':'대기 중'} ({room.players.length}/{room.max})</small></span>
+      <button type="button" className="club-party-open" onClick={()=>onFold?.(false)}>대기실</button>
+      <button type="button" className="club-party-leave" onClick={close} aria-label={leaving} title={leaving}><DoorOpen size={15} aria-hidden="true"/></button>
+    </div>
+    {status&&<div role="status" className="club-error">{status}</div>}
+    {confirmBox}
+  </div>;
+  const legacyNames=room&&host&&room.game==='freeze'&&lobby?room.players.filter(p=>clubLegacy(room).includes(p.id)).map(p=>p.name):[];
   return <div className={'club-host '+(lobby?'club-lobby-open'+(!room&&!invite?' club-browsing':''):ice?'club-freezing':'club-playing')} data-office-keys="">
-    {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close} limit={limit}/>:
+    {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close} limit={limit}
+      hunter={hunter} onHunter={setHunter} legacy={legacyNames} fold={fold}/>:
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={winner=>void send({type:'finish',winner})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>{leaving}</button></>:
       room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>
@@ -172,16 +246,11 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
         <div className="club-summary"><div><small>경기 끝</small><h2>{room.result}</h2>
           <button onClick={close}>{leaving}</button>
           {host&&<button className="club-primary" onClick={()=>void send({type:'reset'})}>다시 모이기</button>}
-        </div>{freezeEnd&&<MatchFX result={(room.resultCode===1)===host?'win':'loss'}/>}</div>}
+        </div>{freezeEnd&&<MatchFX result={(room.resultCode===1)===((room.hunter??room.host)===clientId)?'win':'loss'}/>}</div>}
     {chat}
     {invite&&!room&&<div className="club-summary" role="status"><div>{invite.title} 참가 중…</div></div>}
     {quickChat&&!quickChat.panelOpen&&!confirm&&<ClubChat chat={quickChat} userId={userId}/>}
     {status&&<div role="status" className="club-error">{status}</div>}
-    {confirm&&<div className="club-summary" role="dialog" aria-modal="true"><div>
-      <h3>{host?'방을 닫을까요?':'방에서 나갈까요?'}</h3>
-      <p>{host&&shared?'다른 참가자도 로비로 돌아가요.':!host&&room?.phase==='play'?'진행 중인 게임은 여기서 끝나요.':'게임 로비로 돌아가요.'}</p>
-      <button onClick={()=>ask(false)}>취소</button>
-      <button className="club-primary" onClick={()=>void send({type:'leave'})}>{leaving||'방 나가기'}</button>
-    </div></div>}
+    {confirmBox}
   </div>
 }

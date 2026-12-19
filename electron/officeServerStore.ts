@@ -3,15 +3,20 @@
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
  * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql ·
- * 2026-12-18-office-guest-art.sql),
- * 주고받는 모양은 src/shared/officeTogether.ts 다.
+ * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql),
+ * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts)다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
  * - 다시 부르는 반복은 없다. 다른 함수의 42501(명단에서 빠졌는지, 로그인이 끝났는지)을 가리는 일은 부르는 쪽(officeServerIpc.ts)이 한다.
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { supabase } from './supabase';
+import {
+  OFFICE_KIT_PACKED_MAX, OFFICE_KIT_SAYS, OFFICE_KIT_TEXT_MAX, isOfficeKitPart, officeKitSaveProblem, readOfficeKitAt, readOfficeKitHave, readOfficeKitSaved,
+  type OfficeKitPage, type OfficeKitPart, type OfficeKitSaved,
+} from '../src/shared/officeKit';
 import {
   OFFICE_ART_VERSION, OFFICE_AVATAR_H, OFFICE_AVATAR_POSES, OFFICE_AVATAR_W, OFFICE_MAX_ARTS, isOfficeBase64Of, isOfficeDoodle, isOfficeDoodleFine, officeArtOut, officeArtShape,
   parseOfficeDeskArts, parseOfficeSavedArt,
@@ -159,6 +164,14 @@ export function createOfficeServerStore(
       return ask(actorId, 'person', 'office_session_title_set', { p_user_id: userId, p_title: text || null, p_tone: text ? (title as unknown as OfficeTitle).tone : null },
         (data) => (isRecord(data) ? readOfficeTitles(data.titles) : null));
     },
+    /**
+     * 내 '장난 받지 않기'를 계정에 적는다(v1.170.0, 서버 글 2026-12-20-office-noprank.sql). 자기 것만이라 누구의 것인지는 세션이 정하고 그 계정 id 를
+     * 그대로 싣는다(서버가 다시 견준다 — 남의 것은 22023). 답은 적힌 값. 아직 이 함수가 없는 서버면 not-ready(화면은 조용히 넘긴다).
+     */
+    noprankSet(actorId: string, on: unknown): Promise<OfficeAnswer<{ on: boolean }>> {
+      if (typeof on !== 'boolean') return refused(OFFICE_SERVER_SAYS.request);
+      return ask(actorId, 'person', 'office_session_noprank_set', { p_user_id: actorId, p_on: on }, (data) => (isRecord(data) && typeof data.on === 'boolean' ? { on: data.on } : null));
+    },
 
     // 아래 넷은 남의 것에 쓰는 일이다(owner 는 그 책상의 주인). 누가 할 수 있는지는 서버가 정한다. 아직 없는 서버면 not-ready.
     /**
@@ -230,7 +243,52 @@ export function createOfficeServerStore(
       if (!isCount(after)) return refused(OFFICE_SERVER_SAYS.request);
       return ask(actorId, 'auto', 'office_session_chat_read', { p_after: after }, readOfficeChatPage);
     },
+
+    // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록, 서버 글 2026-12-20-office-kit.sql). 자기 것만이라 누구의 것인지는 세션이 정하고
+    // 그 계정 id 를 그대로 싣는다(서버가 다시 견준다). 글은 여기서 줄이고 푼다 — 화면은 앱 저장소의 글만 안다. 이 함수가 없는 서버면 not-ready.
+    /** 내 보관의 번호 전부와, have 의 번호와 다른 갈래의 글. 풀지 못한 갈래가 있으면 모양이 어긋난 답이다(조용한 실패). */
+    kitRead(actorId: string, have: unknown): Promise<OfficeAnswer<OfficeKitPage>> {
+      return ask(actorId, 'auto', 'office_session_kit_read', { p_user_id: actorId, p_have: readOfficeKitHave(have) }, kitPage);
+    },
+    /** 한 갈래를 저장한다. expected 는 화면이 마지막으로 본 번호(없으면 0) — 어긋나면 conflict. at 은 그 글을 고친 때(모르면 null). */
+    kitSave(actorId: string, part: unknown, expected: unknown, text: unknown, at: unknown): Promise<OfficeAnswer<OfficeKitSaved>> {
+      const problem = officeKitSaveProblem(part, expected, text, at);
+      if (problem) return refused(problem);
+      const packed = deflateRawSync(Buffer.from(text as string, 'utf8')).toString('base64');
+      if (packed.length > OFFICE_KIT_PACKED_MAX[part as OfficeKitPart]) return refused(OFFICE_KIT_SAYS.big);
+      return ask(actorId, 'person', 'office_session_kit_save', { p_user_id: actorId, p_part: part, p_expected: expected, p_data: packed, p_at: at }, readOfficeKitSaved);
+    },
   };
+}
+
+/** 서버의 읽기 답을 화면의 모양으로: 줄인 글을 푼다. 한 갈래라도 어긋나면 null. */
+function kitPage(data: unknown): OfficeKitPage | null {
+  if (!isRecord(data) || !isRecord(data.now) || !isRecord(data.changed)) return null;
+  const page: OfficeKitPage = { now: {}, changed: {} };
+  for (const [part, version] of Object.entries(data.now)) {
+    if (!isOfficeKitPart(part) || !isCount(version) || version < 1) return null;
+    page.now[part] = version;
+  }
+  for (const [part, row] of Object.entries(data.changed)) {
+    if (!isOfficeKitPart(part) || !isRecord(row) || !isCount(row.version) || row.version !== page.now[part] || typeof row.data !== 'string') return null;
+    const text = officeKitUnpack(part, row.data);
+    if (text === null) return null;
+    page.changed[part] = { version: row.version, text, at: readOfficeKitAt(row.at) };
+  }
+  return page;
+}
+
+/** 서버에 적힌 글(deflate raw + base64)을 푼다. 너무 크거나 풀리지 않거나 JSON 이 아니면 null. */
+export function officeKitUnpack(part: OfficeKitPart, packed: string): string | null {
+  if (packed.length > OFFICE_KIT_PACKED_MAX[part] || !/^[A-Za-z0-9+/]+={0,2}$/.test(packed)) return null;
+  try {
+    const text = inflateRawSync(Buffer.from(packed, 'base64'), { maxOutputLength: OFFICE_KIT_TEXT_MAX[part] * 4 }).toString('utf8');
+    if (text.length > OFFICE_KIT_TEXT_MAX[part]) return null;
+    JSON.parse(text);
+    return text;
+  } catch {
+    return null;
+  }
 }
 export type OfficeServerStore = ReturnType<typeof createOfficeServerStore>;
 
@@ -255,6 +313,8 @@ function syncHave(have: Record<string, unknown>): OfficeSyncHave {
   if (have.loose === true) clean.loose = true;
   // 손님 그림 묶음(v1.164.0). 낙서와 같다 — 이 칸을 빠뜨리면 남이 놓은 그림이 말없이 안 온다.
   if (isRecord(have.deco)) clean.deco = Object.fromEntries(Object.entries(have.deco).filter((entry): entry is [string, number] => isCount(entry[1])));
+  // '장난 받지 않기'를 켠 사람들(v1.170.0). 이 칸을 빠뜨리면 앱만 켠 동료의 설정이 말없이 안 온다(그 사람의 의자를 끌 수 있게 된다).
+  if (have.noprank === true) clean.noprank = true;
   return clean;
 }
 

@@ -87,12 +87,16 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
 
   // 한 획이 끝날 때 그림의 복사본만 그 시점의 키로 보낸다. 캐릭터 원본·다른 키와 배열을 공유하지 않는다.
   // 여기서 쓴 색도 그림 탭처럼 '내 색'에 모인다.
-  const editor = useMemo(() => new OfficePixelEditor({
+  // 좌우 대칭 · 반대쪽에도 같이는 그림 탭처럼 켠 채로 연다(한솔 결정 11). 왼쪽 · 오른쪽 칸에서 '반대쪽에도 같이'가 켜져 있으면 반대쪽 같은 칸에
+  // 뒤집은 그림을 함께 둔다(되돌리기 한 번 — domain/officeAnimation.ts 의 setSides). 이 탭에서 바꾼 것은 칸 · 방향을 옮겨도 그대로다.
+  const editor: OfficePixelEditor = useMemo(() => new OfficePixelEditor({
+    mirror: true,
     onChange: (doc, save) => {
       if (!save) return;
-      const at = target.current;
-      if (officePoseEmpty(doc.layers.frame)) anim.blank(at.slot, at.dir, at.frame);
-      else anim.setPixels(at.slot, at.dir, at.frame, doc.layers.frame);
+      const at = target.current, pixels = doc.layers.frame, empty = officePoseEmpty(pixels);
+      if ((at.dir === 'L' || at.dir === 'R') && editor.getState().link) anim.setSides(at.slot, at.dir, at.frame, empty ? null : pixels);
+      else if (empty) anim.blank(at.slot, at.dir, at.frame);
+      else anim.setPixels(at.slot, at.dir, at.frame, pixels);
       setMessage('');
     },
     onColorUsed: (hex) => art.noteColor(hex),
@@ -101,7 +105,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     editor.pointerUp();
     target.current = { slot, dir, frame };
     const pixels = cloneOfficePixels(anim.pixels(slot, dir, frame, base));
-    editor.open({ kind: 'art', cur: 'frame', layers: { frame: pixels } });
+    editor.open({ kind: 'art', cur: 'frame', layers: { frame: pixels }, side: dir === 'L' || dir === 'R' });
   }, [editor, slot, dir, frame, revision, base]);
   useLayoutEffect(() => () => { editor.close(); anim.flush(); }, [editor]);
   // 이 탭이 열려 있는 동안은 바뀐 동작을 같이 있는 사람에게 보내지 않고 모아 둔다(닫으면 한 번 — domain/officeMotion.ts).

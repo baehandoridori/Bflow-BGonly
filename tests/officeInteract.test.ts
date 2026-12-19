@@ -518,7 +518,7 @@ test('새 놀이의 안내 줄도 같은 판단(officeFPrompt)에서 나오고, 
   assert.equal(officeFPrompt({ type: 'chair', id: 'u3' }), 'F 동료 님 의자 끌기');
   assert.equal(officeFPrompt({ type: 'push' }), 'F 의자 밀기 · Esc 제자리로');
   assert.equal(officeFPrompt({ type: 'push' }, { power: 2 }), 'F 의자 밀기 · 힘 2단계 · Esc 제자리로');
-  assert.equal(officeFPrompt({ type: 'club', id: 't-1' }), 'F 보드게임 테이블에 앉기');
+  assert.equal(officeFPrompt({ type: 'club', id: 't-1' }), 'F 보드게임 열기');
   assert.equal(officeFPrompt({ type: 'gym', id: 'run' }, { machine: '러닝머신' }), 'F 러닝머신 시작');
   assert.equal(officeFPrompt({ type: 'siren', id: 's-1' }, { machine: '빨간 사이렌' }), 'F 빨간 사이렌 울리기');
   assert.equal(officeFPrompt({ type: 'siren', id: 's-1' }), 'F 빨간 사이렌 울리기');

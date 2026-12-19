@@ -7,9 +7,26 @@ import { GameMini } from '../club/GameMini';
 import { games, type ClubGame } from '../club/clubRules';
 import { readOfficeRecords, type OfficeRecords, type Tally } from '../domain/officeRecords';
 import { achievements, activities, activityKeys, comparison, matches, pct, quantity, scorecard, total } from '../domain/officeRecordStats';
+import { officeTitleClean } from '@/shared/officeTogether';
+import type { OfficeTitle } from '@/shared/officeTogether';
 import { DecoHead } from './OfficeDecoKit';
+import { officeKitBoard } from '../domain/officeKitSync';
+import { OfficeTitleTag } from './OfficeTitle';
 import { example, exampleTeam } from './officeRecordExample';
 import './office-records.css';
+
+/**
+ * 얻은 칭호를 내 이름 위에 다는 길(v1.170.0, 한솔 결정 3) — '내 캐릭터' 창의 칭호 칸과 같은 것이다(OfficeView 의 changeTitle →
+ * 서버의 칭호 표, 모두에게 보인다). value 는 지금 단 칭호. 달 수 없으면(같이 있기 명단 밖 · 서버에 칭호가 없음 · 개발 실행) 이것 대신 null 이 오고,
+ * 그때는 전처럼 내 화면의 미리 보기만 된다.
+ */
+export type OfficeRecordWear = { value: OfficeTitle | null; onSet: (title: OfficeTitle | null) => void };
+/** 달 수 없을 때 '내 칭호' 자리에 보이는 까닭. */
+export const OFFICE_RECORD_WEAR_WHY = '지금은 미리 보기만 돼요. 칭호는 같이 있기에 들어와 서버에 이어져 있을 때 달 수 있어요.';
+/** 기록의 칭호를 달 때의 모습: 글은 과제의 칭호(모두 12자 안이다 — 시험이 본다), 색은 지금 단 칭호의 색 그대로(없으면 첫 색). */
+export function officeRecordTitle(text: string, now: OfficeTitle | null): OfficeTitle {
+  return { text: officeTitleClean(text), tone: now?.tone ?? 0 };
+}
 
 const icons = { fart:Wind, smoke:Cigarette, throw:MoveUpRight, thrown:MoveDownLeft, out:Orbit, chair:Armchair, alarm:Siren,
   runSec:Footprints, liftSec:Dumbbell, graffiti:Pencil, note:StickyNote, playSec:Timer, gymSec:Dumbbell,
@@ -22,7 +39,11 @@ type Person = {name:string; avatar?:string};
 /** '예시 보기'의 숫자는 가상 팀원의 것이다 — 내 이름 · 내 캐릭터를 옆에 두면 내 기록으로 읽힌다. */
 const EXAMPLE_PERSON: Person = {name:'예시 팀원'};
 type Entry = ReturnType<typeof achievements>[number];
-type Props = Person & {userId:string; trial:TitleTrial|null; onTrial:(t:TitleTrial|null)=>void; onClose:()=>void};
+/**
+ * wear: 칭호를 다는 길(없으면 미리 보기만). design: 디자인을 견주던 '칭호 시안' 탭과 '예시 보기'를 보일지 — 사무실 주인(꾸미기를 하는 계정)만
+ * 참이다(팀원에게는 내 기록 · 게임 전적 · 도전과제 세 탭).
+ */
+type Props = Person & {userId:string; trial:TitleTrial|null; onTrial:(t:TitleTrial|null)=>void; onClose:()=>void; wear?:OfficeRecordWear|null; design?:boolean};
 
 function Terrace({person, title, look=0}:{person:Person;title?:string;look?:number}) {
   return <div className="or-roof" data-record-look={look}>
@@ -36,10 +57,13 @@ function Progress({value,goal}:{value:number;goal:number}) {
   return <span className="or-gauge" aria-hidden="true"><i style={{width: Math.min(100,100*value/goal)+'%'}}/></span>;
 }
 
-function ActivityPage({data,person,items,demo,go}:{data:OfficeRecords; person:Person;items:Entry[];demo:boolean;go:(n:number)=>void}) {
+function ActivityPage({data,person,items,demo,design,go}:{data:OfficeRecords; person:Person;items:Entry[];demo:boolean;design:boolean;go:(n:number)=>void}) {
   const earned=items.filter(x=>x.earned);
   const next=items.filter(x=>!x.earned).sort((a,b)=>b.value/b.goal-a.value/a.goal)[0];
   const time=data.counts.playSec??0;
+  // 기록이 계정에도 쌓이는지(v1.170.0 — domain/officeKitSync.ts). 계정과 맞추지 못하는 동안은 전처럼 이 PC 에만 쌓인다.
+  // 창을 열 때의 상태 한 번이면 된다(열려 있는 동안 바뀌어도 다음에 열 때 맞는다).
+  const account=officeKitBoard.get().note==='account';
   return <div className="or-activity">
     <section className="or-profile">
       <Terrace person={person}/>
@@ -63,7 +87,7 @@ function ActivityPage({data,person,items,demo,go}:{data:OfficeRecords; person:Pe
           {c && <><span>{c.tied?'공동 ':''}{c.rank}위</span><span>{c.top}</span><span>{c.share}</span></>}
         </div>;
       })}
-      <p className="or-fine">{demo?'예시 팀 20명 기준 · 동점은 공동 순위예요. 비중은 팀 전체 기록 중 이 예시 팀원이 차지한 비율이에요.':"내 기록은 이 PC에 쌓여요. 아직 팀원과 비교하지는 않아요. 위의 '예시 보기'는 가상의 팀으로 꾸민 비교 화면이에요."}</p>
+      <p className="or-fine">{demo?'예시 팀 20명 기준 · 동점은 공동 순위예요. 비중은 팀 전체 기록 중 이 예시 팀원이 차지한 비율이에요.':(account?'내 기록은 계정에 쌓여 다른 PC에서도 같아요.':'내 기록은 이 PC에 쌓여요.')+" 아직 팀원과 비교하지는 않아요."+(design?" 위의 '예시 보기'는 가상의 팀으로 꾸민 비교 화면이에요.":'')}</p>
     </section>
   </div>;
 }
@@ -114,10 +138,32 @@ function GamesPage({data,demo}:{data:OfficeRecords;demo:boolean}) {
   </div>;
 }
 
-function Challenges({items,demo,choose}:{items:Entry[];demo:boolean;choose:(item:Entry)=>void}) {
+/**
+ * '내 칭호' 줄 — '내 캐릭터' 창의 칭호 칸과 같은 낱말 · 같은 결과다: 지금 단 칭호가 보이고 '떼기'로 뗀다(아무것도 없으면 흐린 단추).
+ * 달 수 없으면 까닭 한 줄.
+ */
+function Wearing({wear}:{wear:OfficeRecordWear|null}) {
+  if (!wear) return <p className="or-wear or-wear--off">{OFFICE_RECORD_WEAR_WHY}</p>;
+  const now=wear.value;
+  return <div className="or-wear" role="group" aria-label="내 칭호">
+    <span>내 칭호</span>
+    {now ? <OfficeTitleTag title={now}/> : <span className="or-wear-none">없음</span>}
+    <button type="button" aria-disabled={!now} onClick={()=>{ if (now) wear.onSet(null); }}>떼기</button>
+  </div>;
+}
+
+/**
+ * 도전과제. 달성한 과제의 칭호에는 '달기'(모두에게 보이는 내 칭호로 바로 단다 — 이미 달고 있으면 그 단추가 '달고 있어요'로 흐려진다)가,
+ * 달 수 없을 때는 '미리 보기'(내 화면에만)가 붙는다. 주인에게는 어느 과제에나 '시안'(칭호 시안 탭으로)도 붙는다. 예시 보기의 칭호는 달지 않는다.
+ * 누른 단추는 사라지지 않는다(흐려질 뿐) — 사라진 단추의 포커스는 창 밖으로 떨어진다.
+ */
+export function Challenges({items,demo,design,wear,choose,tryOn}:{items:Entry[];demo:boolean;design:boolean;wear:OfficeRecordWear|null;
+  choose:(item:Entry)=>void;tryOn:(title:string)=>void}) {
   const [filter,setFilter]=useState('전체');
   const done=items.filter(x=>x.earned).length;
+  const worn=wear?.value?.text ?? null;
   return <>
+    {!demo && <Wearing wear={wear}/>}
     <div className="or-ach-top">
       <h3>달성 <span>{done} / {items.length}</span></h3>
       <div className="or-filters">{['전체','달성','진행 중'].map(text=>
@@ -129,15 +175,23 @@ function Challenges({items,demo,choose}:{items:Entry[];demo:boolean;choose:(item
       const {key,title,value,goal,condition,earned}=item;
       const Icon=icons[key];
       const percent=pct(exampleTeam.filter(s=>(s[key]??0)>=goal).length,exampleTeam.length);
-      return <button key={key} className="or-achievement" type="button" data-earned={earned} onClick={()=>choose(item)} title="칭호 미리 보기">
+      const mine=earned && !demo, on=worn===title;
+      return <div key={key} className="or-achievement" data-earned={earned}>
         <span className="or-medal"><Icon size={22}/></span>
         <span className="or-ach-info"><strong>{title}</strong><span>{condition}</span>
           <Progress value={value} goal={goal}/>
-          <small>{quantity(key,value)}{demo?' · 팀 달성률 '+percent:''}</small></span>
+          <small>{quantity(key,value)}{demo?' · 팀 달성률 '+percent:''}</small>
+          {(mine || design) && <span className="or-ach-do">
+            {mine && (wear
+              ? <button type="button" className="or-ach-wear" aria-pressed={on} aria-disabled={on} onClick={()=>{ if (!on) wear.onSet(officeRecordTitle(title, wear.value)); }}>{on?'달고 있어요':'달기'}</button>
+              : <button type="button" className="or-ach-wear" onClick={()=>tryOn(title)}>미리 보기</button>)}
+            {design && <button type="button" onClick={()=>choose(item)}>시안</button>}
+          </span>}
+        </span>
         {earned?<Check size={16} aria-label="달성"/>:<LockKeyhole size={13} aria-label="진행 중"/>}
-      </button>;
+      </div>;
     })}</div>
-    <p className="or-fine">과제를 누르면 받을 칭호를 미리 볼 수 있어요. 연습은 연습 전용 과제에만 반영돼요.</p>
+    <p className="or-fine">{wear?'달성한 과제의 칭호는 달기를 누르면 내 이름 위에 달려 모두에게 보여요.':'달성한 과제의 칭호는 미리 보기로 내 화면에서만 볼 수 있어요.'} 연습은 연습 전용 과제에만 반영돼요.</p>
   </>;
 }
 
@@ -160,10 +214,15 @@ function Titles({person,items,active,look,setLook,setSelected,tryOn}:{person:Per
   </div>;
 }
 
-export function OfficeRecordPanel({userId,name,avatar,trial,onTrial,onClose}:Props) {
+export function OfficeRecordPanel({userId,name,avatar,trial,onTrial,onClose,wear=null,design=false}:Props) {
   const ref=useRef<HTMLDialogElement>(null);
-  const [demo,setDemo]=useState(false);
-  const [page,setPage]=useState(trial?3:0);
+  const [shownDemo,setDemo]=useState(false);
+  // 예시 보기와 칭호 시안 탭은 주인에게만 있다.
+  const demo=design && shownDemo;
+  const [page,setPage]=useState(trial && design?3:0);
+  // 칭호를 달면 미리 보던 것은 끝낸다(미리 보기가 단 칭호를 가린다).
+  const put=useMemo<OfficeRecordWear|null>(()=>wear && {value:wear.value,onSet:(title)=>{onTrial(null);wear.onSet(title);}},[wear,onTrial]);
+  const tryOn=(title:string)=>{onTrial({look:0,title});onClose();};
   const [selected,setSelected]=useState(trial?.title??'');
   const [look,setLook]=useState(trial?.look??0);
   const data=useMemo(()=>demo?example:readOfficeRecords(userId),[demo,userId]);
@@ -178,29 +237,30 @@ export function OfficeRecordPanel({userId,name,avatar,trial,onTrial,onClose}:Pro
   },[]);
   useEffect(()=>{ref.current?.querySelector('.or-content')?.scrollTo(0,0);},[page,demo]);
   const since=data.since?new Date(data.since).toLocaleDateString('ko-KR')+'부터':'기록 시작 전';
+  const kept=officeKitBoard.get().note==='account'?'계정에 저장 · ':'이 PC에만 저장 · ';
   return <dialog ref={ref} className="or-panel" aria-labelledby="or-heading" data-office-keys="" data-demo={demo}
     onKeyDown={e=>e.stopPropagation()} onKeyUp={e=>e.stopPropagation()}
     onCancel={e=>{e.preventDefault();onClose();}}>
     {/* 머리 줄은 옆 패널과 같은 부품이다: 왼쪽에 이름, 오른쪽에 닫기(Esc 도 같다 — onCancel). */}
     <header>
       <DecoHead id="or-heading" title={<><Trophy size={20}/>사무실 기록</>} onClose={onClose}>
-        <div className="or-mode">
+        {design && <div className="or-mode">
           <button type="button" aria-pressed={!demo} onClick={()=>setDemo(false)}>내 기록</button>
           <button type="button" aria-pressed={demo} onClick={()=>setDemo(true)}>예시 보기</button>
-        </div>
+        </div>}
       </DecoHead>
     </header>
-    <nav className="or-tabs" aria-label="통계 및 도전과제">{tabs.map((tab,i)=>
+    <nav className="or-tabs" aria-label="통계 및 도전과제">{(design?tabs:tabs.slice(0,3)).map((tab,i)=>
       <button type="button" key={tab} aria-pressed={page===i} onClick={()=>setPage(i)}>{tab}</button>)}
     </nav>
     <div className="or-content">
       {demo && <div className="or-demo-info">가상 팀원 20명의 예시예요. 내 기록에는 반영되지 않아요.</div>}
-      {page===0 && <ActivityPage {...{data,person,items,demo}} go={setPage}/>}
+      {page===0 && <ActivityPage {...{data,person,items,demo,design}} go={setPage}/>}
       {page===1 && <GamesPage key={String(demo)} {...{data,demo}}/>}
-      {page===2 && <Challenges {...{items,demo}} choose={x=>{setSelected(x.title);setPage(3);}}/>}
-      {page===3 && <Titles {...{person,items,active,look,setLook,setSelected}} tryOn={()=>{onTrial({look,title:active.title});onClose();}}/>}
+      {page===2 && <Challenges {...{items,demo,design,tryOn}} wear={put} choose={x=>{setSelected(x.title);setPage(3);}}/>}
+      {page===3 && design && <Titles {...{person,items,active,look,setLook,setSelected}} tryOn={()=>{onTrial({look,title:active.title});onClose();}}/>}
     </div>
-    <footer>{demo?'예시 데이터 · 실제 팀 순위 아님':'이 PC에만 저장 · '+since}
+    <footer>{demo?'예시 데이터 · 실제 팀 순위 아님':kept+since}
       <span>{page===3?'칭호 디자인 미리보기':'연습과 정식 전적 분리'}</span></footer>
   </dialog>;
 }

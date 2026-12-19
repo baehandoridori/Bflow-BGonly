@@ -97,7 +97,7 @@ test('간격을 재는 시계는 뒤로 가지 않고, 하루의 수는 한국�
   assert.equal(officeUsageToday(usage, midnight - 1), usage);
   assert.equal(usage.billed, 3);
   assert.equal(officeUsageToday(usage, midnight), usage, '같은 객체를 고친다 — 함께 쥔 쪽이 같은 수를 본다');
-  assert.deepEqual(usage, { day: '2026-12-15', sent: 0, received: 0, billed: 0, requests: 0 });
+  assert.deepEqual(usage, { day: '2026-12-15', sent: 0, received: 0, billed: 0, requests: 0, game: 0 });
 });
 
 // ─── 누가 있나 ───
@@ -656,6 +656,8 @@ test('상한은 설계의 숫자 그대로다', () => {
     [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll, OFFICE_LIVE.gather, OFFICE_LIVE.drift],
     [60_000, 48_000, 8, 12, 240, 2, 40, 12, 100, 200, 40],
   );
+  // 게임 소식의 따로 센 몫(v1.170.0 — 한솔 결정 9). 걷기 몫과 같은 크기, 5분의 4부터 뜸하게.
+  assert.deepEqual([OFFICE_LIVE.gameBudget, OFFICE_LIVE.gameSlow], [60_000, 48_000]);
 });
 
 timed('하루 몫을 다 쓴 뒤의 물건: 집었다고 벌써 알린 것의 끝(놓기 · 던지기 · 제자리) 하나만 나가고, 새로 집는 것은 나가지 않는다', () => {
@@ -682,11 +684,11 @@ const ice = (n: number): OfficeClubFrame => ({ v: 1, k: 'b', q: [8, 7, n, 1, 2, 
 const club = (q: number[], title?: string): OfficeClubFrame => ({ v: 1, k: 'b', q, ...(title ? { title } : {}) });
 const clubSent = (app: ReturnType<typeof open>) => (app.sent as unknown as OfficeClubFrame[]).map(({ q }) => q);
 
-timed('얼음땡 소식: 평소에는 오는 대로 보내고, 하루 몫이 얼마 안 남으면 0.5초에 마지막 것 하나만 보낸다', () => {
+timed('얼음땡 소식: 평소에는 오는 대로 보내고, 게임 몫이 얼마 안 남으면 0.5초에 마지막 것 하나만 보낸다', () => {
   const app = open({ [name(1)]: hello('ann') });
   for (let n = 1; n <= 8; n++) { app.live.deed(ice(n)); tick(365); }
   assert.deepEqual(clubSent(app).map((q) => q[2]), [1, 2, 3, 4, 5, 6, 7, 8], '평소 간격(0.365초)은 늘리지 않는다 — 방장이 늦은 자리로 잡기를 판정하게 된다');
-  const slow = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.slow } });
+  const slow = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameSlow } });
   for (let n = 1; n <= 8; n++) { slow.live.deed(ice(n)); tick(365); }
   tick(1000);
   const sent = clubSent(slow).map((q) => q[2]);
@@ -694,7 +696,7 @@ timed('얼음땡 소식: 평소에는 오는 대로 보내고, 하루 몫이 얼
   assert.equal(sent.at(-1), 8, '마지막 소식은 늦게라도 나간다(그때의 자리와 요청을 통째로 싣는다)');
   for (let i = 1; i < slow.times.length; i++) assert.ok(slow.times[i] - slow.times[i - 1] >= OFFICE_LIVE.slowGap, `${i}`);
   // 방장의 판 소식(9)도 같은 줄을 탄다. 게임방의 다른 소식(광고 · 수)은 늦추지 않는다.
-  const host = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.slow } });
+  const host = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameSlow } });
   const state = club([9, 7, ...Array(28).fill(0)]);
   host.live.deed(state); host.live.deed(state);
   host.live.deed(club([6, 7, 99, 1, 1, 3]));
@@ -703,14 +705,42 @@ timed('얼음땡 소식: 평소에는 오는 대로 보내고, 하루 몫이 얼
   assert.deepEqual(clubSent(host).map((q) => q[0]), [9, 6, 9]);
 });
 
-timed('게임방 소식: 하루 몫을 다 쓰면 방 닫기와 나가기만 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게', () => {
-  const spent = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.budget } });
+timed('게임방 소식: 게임 몫을 다 쓰면 방 닫기와 나가기만 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게', () => {
+  const spent = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameBudget } });
   const ad = club([1, 7, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 12345], '점심 대국');
   for (const frame of [ice(1), club([9, 7, ...Array(28).fill(0)]), ad, club([3, 7, 99]), club([6, 7, 99, 1, 1, 3]), club([2, 7]), club([5, 8, 98]), club([0])]) spent.live.deed(frame);
   tick(5000);
   assert.deepEqual(clubSent(spent), [[2, 7], [5, 8, 98]]);
   // 나 말고 보는 사람이 없으면 닫기도 보내지 않는다(받을 사람이 없다).
-  const alone = open({}, { usage: { billed: OFFICE_LIVE.budget } });
+  const alone = open({}, { usage: { game: OFFICE_LIVE.gameBudget } });
   alone.live.deed(club([2, 7]));
   assert.deepEqual(alone.sent, []);
+});
+
+timed('게임 몫과 걷기 몫은 따로 센다(v1.170.0 — 결정 9): 게임을 많이 해도 걷는 모습은 남에게 보이고, 걷기를 다 써도 게임은 이어진다', () => {
+  // 게임 소식은 game 에, 움직임은 billed 에 적는다. 보낸 수(sent)는 함께 센다.
+  const app = open({ [name(1)]: hello('ann') });
+  app.live.deed(club([0]));
+  app.live.send(go(1));
+  tick(OFFICE_LIVE.gather);
+  assert.deepEqual([app.usage.sent, app.usage.billed, app.usage.game], [2, 2, 2]);
+  assert.deepEqual([app.live.meter().game, app.live.meter().gameBudget, app.live.meter().gamePace], [2, 60_000, 'normal']);
+  // 게임 몫을 다 썼다: 게임 소식은 막히지만(닫기 · 나가기 말고) 걷기는 평소대로 나가고, 상태에는 게임 몫만 다 썼다고 실린다.
+  const played = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameBudget } });
+  assert.deepEqual(played.of('status').at(-1), { t: 'status', on: true, pace: 'normal', game: 'spent' });
+  played.live.deed(ice(1)); played.live.deed(club([0]));
+  for (let x = 1; x <= 5; x++) { played.live.send(go(x)); tick(1000); }
+  assert.deepEqual(played.sent.map((one) => (one as { k: string }).k), ['g', 'g', 'g', 'g', 'g'], '걷는 모습은 계속 보인다');
+  assert.equal(played.live.meter().pace, 'normal');
+  // 걷기 몫을 다 썼다: 걷기는 막히지만 게임 소식은 평소대로 나간다.
+  const walked = open({ [name(1)]: hello('ann') }, { usage: { billed: OFFICE_LIVE.budget } });
+  assert.deepEqual(walked.of('status').at(-1), { t: 'status', on: true, pace: 'spent' }, '게임 몫이 넉넉하면 game 칸은 싣지 않는다');
+  walked.live.send(go(1)); tick(1000);
+  for (let n = 1; n <= 3; n++) { walked.live.deed(ice(n)); tick(365); }
+  assert.deepEqual(clubSent(walked).map((q) => q[2]), [1, 2, 3]);
+  assert.equal(walked.usage.billed, OFFICE_LIVE.budget, '게임 소식은 걷기 몫에 적지 않는다');
+  // 게임 몫이 얼마 안 남으면 상태가 알린다.
+  const late = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameSlow - 1 } });
+  late.live.deed(club([0]));
+  assert.deepEqual(late.of('status').at(-1), { t: 'status', on: true, pace: 'normal', game: 'slow' });
 });

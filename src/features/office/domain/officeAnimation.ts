@@ -8,16 +8,19 @@
  * 옛 버전의 읽기는 슬롯 0 밖의 automatic 을 거절한다).
  */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
-import { createOfficePixels } from './officePixels.ts';
+import { createOfficePixels, mirrorOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { OFFICE_FACINGS, OFFICE_SPRITE_H, OFFICE_SPRITE_W, officeDefaultArt } from './officeSprite.ts';
 import type { OfficeArt } from './officeSprite.ts';
 import { packOfficeAnimationPixels, unpackOfficeAnimationPixels } from './officeAnimationCodec.ts';
+import { officeKitNoteEdit } from './officeKitEdits.ts';
 
 export const OFFICE_ANIMATION_FPS = 12;
 export const OFFICE_ANIMATION_MAX = 48;
 export const OFFICE_ANIMATION_SLOTS = 5;
 export const OFFICE_ANIMATION_STORAGE = 'bflow:office-animation:1';
+/** 그 계정의 동작이 이 PC 의 저장소에 있는 열쇠(selectAccount 와 같다 — 계정 맞추기 domain/officeKitLocal.ts 가 같은 것을 읽는다). */
+export const officeAnimationKey = (account: string) => OFFICE_ANIMATION_STORAGE + ':' + account;
 export type OfficeAnimationKind = 'hold' | 'key' | 'blank';
 /** 복사하지 않은 상태와 투명 키(null)를 구별한다. 고정된 픽셀은 도트 편집기의 클립보드와 공유하지 않는다. */
 export interface OfficeAnimationClip { source: number; pixels: OfficePixels | null }
@@ -375,6 +378,21 @@ export class OfficeAnimationStore {
     if (pixels.w !== EMPTY.w || pixels.h !== EMPTY.h || pixels.data.length !== EMPTY.data.length) return;
     this.edit(index, dir, frame, track => { track[frame] = copy(pixels); });
   }
+  /**
+   * 옆모습의 '반대쪽에도 같이'(동작 탭 — 한솔 결정 11): 왼쪽 · 오른쪽의 이 칸에 그림(null 이면 빈 키)을 두고, 반대쪽 같은 칸에는 그것을 좌우로 뒤집은
+   * 것을 둔다. 되돌리기는 한 번이다. 앞 · 뒤면 setPixels · blank 와 같다.
+   */
+  setSides(index: number, dir: OfficeFacing, frame: number, pixels: OfficePixels | null) {
+    const twin: OfficeFacing | null = dir === 'L' ? 'R' : dir === 'R' ? 'L' : null;
+    if (pixels && (pixels.w !== EMPTY.w || pixels.h !== EMPTY.h || pixels.data.length !== EMPTY.data.length)) return;
+    if (!twin) { if (pixels) this.setPixels(index, dir, frame, pixels); else this.blank(index, dir, frame); return; }
+    const slot = this.state.slots[index];
+    if (!slot || !frameOK(frame)) return;
+    const tracks = this.tracks(slot, this.base), mine = { ...tracks[dir] }, other = { ...tracks[twin] };
+    mine[frame] = pixels ? copy(pixels) : null;
+    other[frame] = pixels ? mirrorOfficePixels(pixels) : null;
+    this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, frame + 1), tracks: { ...tracks, [dir]: mine, [twin]: other } }, { dir, frame });
+  }
   copyKey(index: number, dir: OfficeFacing, frame: number, base: OfficeArt): OfficeAnimationClip | null {
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame) || frame >= slot.length || !OFFICE_FACINGS.includes(dir)) return null;
@@ -480,9 +498,35 @@ export class OfficeAnimationStore {
       if (!this.storage) throw new Error('저장 공간이 없어요.');
       this.storage.setItem(this.storageKey, encodeOfficeAnimation(this.state.slots));
       this.dirty = false;
+      // 계정 맞추기가 둘 다 고쳐졌을 때 늦은 쪽을 고르는 데 쓴다(domain/officeKitEdits.ts).
+      officeKitNoteEdit(this.storage, this.storageKey);
     } catch { error = writeError; }
     if (error !== this.state.error) { this.state = { ...this.state, error }; this.emit(); }
     return !error;
+  }
+  /** 그 계정에 아직 적지 못한 바꿈이 있나. 지금 보는 계정이면 먼저 적어 본다(그동안은 계정과 맞추지 않는다). */
+  unsaved(account: string): boolean {
+    if (officeAnimationKey(account) !== this.storageKey) return false;
+    return !this.flush() && this.dirty;
+  }
+  /**
+   * 계정 맞추기(domain/officeKitSync.ts)가 이 PC 의 저장본을 raw 로 바꾼다. 지금 보는 계정이면 다시 읽고 되돌리기 기록을 비운다
+   * (다른 창이 바꿨을 때와 같다). 고친 때는 적지 않는다(부른 쪽이 서버의 것으로 적는다).
+   * 모양이 틀렸거나, 적지 못한 바꿈이 있거나, 쓰지 못했으면 false — 아무것도 바뀌지 않는다.
+   */
+  adopt(account: string, raw: string): boolean {
+    const key = officeAnimationKey(account), mine = key === this.storageKey;
+    if (!this.storage || this.unsaved(account)) return false;
+    let slots: OfficeAnimationSlot[];
+    try { slots = decodeOfficeAnimation(raw); } catch { return false; }
+    try { this.storage.setItem(key, raw); } catch { return false; }
+    if (mine) {
+      this.breathing = this.shown = null;
+      this.forget();
+      this.state = { slots, error: '' };
+      this.emit();
+    }
+    return true;
   }
   dispose() {
     this.flush();

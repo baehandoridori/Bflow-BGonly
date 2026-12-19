@@ -1123,6 +1123,8 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeMeSave?: (part: 'desk' | 'avatar', value: unknown, as: string) => Promise<OfficeAnswer<{ version: number }>>;
   /** 이름 앞에 붙는 칭호를 정하거나(title) 뗀다(null). 자기 것은 자기가, 남의 것은 주인만. 답은 칭호 전부(계정 → 칭호)다. 옛 서버면 not-ready. */
   officeTitleSet?: (userId: string, title: import('../shared/officeTogether').OfficeTitle | null, as: string) => Promise<OfficeAnswer<Record<string, import('../shared/officeTogether').OfficeTitle>>>;
+  /** 내 '장난 받지 않기'를 계정에도 적는다(v1.170.0 — 앱만 켠 동안에도 남의 화면이 알게). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready(화면은 조용히 넘긴다). */
+  officeNoPrankSet?: (on: boolean, as: string) => Promise<OfficeAnswer<{ on: boolean }>>;
   /** 누군가(owner)의 모니터에 낙서를 건다. data 는 officeDoodlePack 의 글이고 null 이면 지운다. expected 는 본 번호(없으면 0). 아래 넷도 옛 서버면 not-ready. 서버는 또렷한 판을 비운다. */
   officeDoodleSave?: (owner: string, expected: number, data: string | null, as: string) => Promise<OfficeAnswer<{ version: number; at: string | null }>>;
   /** 또렷한 판(fine — officeDoodleFinePack, v1.163.0)과 함께 건다. 같은 길이다. 이것이 없는 실행 파일에서는 위의 것으로 data 만 건다. */
@@ -1141,6 +1143,12 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 저장된 줄 하나로 답한다. clientId 는 화면이 만든 번호(UUID) — 같은 번호로 다시 보내도 한 줄이다. */
   officeChatSend?: (clientId: string, body: string, as: string) => Promise<OfficeAnswer<OfficeChatLine>>;
   officeChatRead?: (after: number, as: string) => Promise<OfficeAnswer<OfficeChatPage>>;
+  /**
+   * 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록, v1.170.0)을 계정에서 읽고 쓴다. 자기 것만이다. 글은 앱 저장소의 글 그대로다(메인이 줄여 보낸다).
+   * have 는 이미 가진 번호 — 번호가 다른 갈래만 글이 온다. 이 서버 글(2026-12-20-office-kit.sql)이 없는 서버면 not-ready — 화면은 이 PC 에만 둔다.
+   */
+  officeKitRead?: (have: import('../shared/officeKit').OfficeKitHave, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitPage>>;
+  officeKitSave?: (part: import('../shared/officeKit').OfficeKitPart, expected: number, text: string, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitSaved>>;
   /** 맞춤 표(이 PC 의 office-sync 파일). 받은 값은 readOfficeSyncFile 로 읽는다. */
   officeSyncFileGet?: (as: string) => Promise<unknown>;
   officeSyncFilePut?: (file: OfficeSyncFile, as: string) => Promise<void>;

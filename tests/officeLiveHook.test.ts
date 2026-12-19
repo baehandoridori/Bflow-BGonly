@@ -414,6 +414,18 @@ test('하루 몫을 다 쓴 것은 한 번만 알린다(다시 보기 시작할 
   assert.deepEqual(world.said, [OFFICE_LIVE_NOTES.spent]);
 });
 
+test('게임 몫을 다 쓴 것은 걷기 몫과 따로, 한 번만 알린다(v1.170.0 — 결정 9)', async () => {
+  const world = fixture();
+  await world.enter();
+  for (let again = 0; again < 3; again += 1) world.link.hear({ t: 'status', on: true, pace: 'normal', game: 'spent' });
+  assert.deepEqual(world.said, [OFFICE_LIVE_NOTES.gameSpent]);
+  world.link.hear({ t: 'status', on: true, pace: 'spent', game: 'spent' });
+  assert.deepEqual(world.said, [OFFICE_LIVE_NOTES.gameSpent, OFFICE_LIVE_NOTES.spent]);
+  // 걷기 몫의 알림은 게임을 말하지 않고(게임은 따로 센다), 게임 몫의 알림은 걷는 모습이 그대로라고 말한다.
+  assert.doesNotMatch(OFFICE_LIVE_NOTES.spent, /게임 소식/);
+  assert.match(OFFICE_LIVE_NOTES.gameSpent, /걷는 모습은 그대로/);
+});
+
 test('화면 밖의 말: 지금 이름으로 아래 줄에, 목록에 없는 사람이면 서버가 적은 이름으로. 꺼지면 바로 내린다', async () => {
   const world = fixture({ seen: () => false, names: { bob: '새 이름' } });
   await world.enter();

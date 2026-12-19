@@ -220,15 +220,17 @@ export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '
  * 의자(chair)는 person 이 그 동료의 이름이고 again 은 밀어 둔 의자를 다시 잡는 것인지, push 의 power 는 밀 힘의 단계(0 이면 적지 않는다),
  * gymOff 의 checking 은 아직 올라서기를 확인받는 중인지, gym · siren 의 machine 은 그 가구의 이름이다. busy 는 F 가 할 일이 없을 때만
  * 쓰는 안내다: 닿는 운동 기구를 남이 쓰고 있으면 그 이름('러닝머신 사용 중').
+ * refuses 는 '장난 받지 않기'를 켠 사람의 이름이다(v1.170.0): 사람(person)에게는 인사만 되는 까닭을 덧붙이고, F 가 할 일이 없을 때는 닿는 의자에 앉은
+ * 그 사람을 끌 수 없는 까닭을 알린다(busy 가 먼저다). 내가 장난을 받지 않는 중이라 막힌 것은 여기에 적지 않는다(화면 위의 표시가 알린다).
  */
 export function officeFPrompt(
   action: OfficeFAction | null,
   names: {
     board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string; carried?: boolean;
-    again?: boolean; power?: number; checking?: boolean; machine?: string; busy?: string;
+    again?: boolean; power?: number; checking?: boolean; machine?: string; busy?: string; refuses?: string;
   } = {},
 ): string {
-  if (!action) return names.busy ? `${names.busy} 사용 중` : '';
+  if (!action) return names.busy ? `${names.busy} 사용 중` : names.refuses ? `${names.refuses} 님은 장난을 받지 않아요` : '';
   switch (action.type) {
     case 'close': return 'F 닫기';
     // 손을 잡은 쪽도 잡힌 쪽도 F 와 Esc 가 놓는다. 들린 쪽은 내려온다(이동키로는 빠져나오지 않는다).
@@ -243,7 +245,7 @@ export function officeFPrompt(
     case 'person': {
       const who = `F ${names.person ?? '동료'} 님`, acts = names.acts ?? [];
       // 하이파이브는 메뉴에만 적는다(한 줄에 다 늘어놓으면 길다).
-      return acts.length > 1 ? `${who}과 ${acts.filter((act) => act !== 'five').map((act) => OFFICE_ACT_NAMES[act]).join(' · ')}` : `${who}에게 인사`;
+      return acts.length > 1 ? `${who}과 ${acts.filter((act) => act !== 'five').map((act) => OFFICE_ACT_NAMES[act]).join(' · ')}` : `${who}에게 인사${names.refuses ? ' · 장난은 받지 않아요' : ''}`;
     }
     case 'sit': return 'F 내 자리에 앉기';
     case 'rest': return 'F 앉기';
@@ -254,7 +256,8 @@ export function officeFPrompt(
     // 끄는 동안 Esc 는 의자를 바로 제자리에 놓는다.
     case 'push': return `F 의자 밀기${names.power ? ` · 힘 ${names.power}단계` : ''} · Esc 제자리로`;
     case 'gymOff': return names.checking ? '운동 기구 확인 중 · F 취소' : 'F 운동 끝내기 · 이동 키로 내려오기';
-    case 'club': return 'F 보드게임 테이블에 앉기';
+    // 게임방을 연다(v1.170.0 — 탁자에 앉는 것은 판이 시작될 때다).
+    case 'club': return 'F 보드게임 열기';
     case 'gym': return `F ${names.machine ?? '운동 기구'} 시작`;
     case 'chair': return `F ${names.person ?? '동료'} 님 의자 ${names.again ? '다시 잡기' : '끌기'}`;
     case 'siren': return `F ${names.machine ?? '빨간 사이렌'} 울리기`;

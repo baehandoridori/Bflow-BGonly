@@ -1,5 +1,6 @@
 /**
- * 옷장 — 내 캐릭터의 네 장(앞 · 뒤 · 왼쪽 · 오른쪽)을 한 벌로 이 PC 에 보관한다(계정마다, 사무실의 그림 파일과 따로).
+ * 옷장 — 내 캐릭터의 네 장(앞 · 뒤 · 왼쪽 · 오른쪽)을 한 벌로 이 PC 에 보관한다(계정마다, 사무실의 그림 파일과 따로). v1.170.0 부터 계정 맞추기
+ * (domain/officeKitSync.ts)가 그 글을 계정에도 한 벌 올리고 다른 PC 의 옷과 합친다 — 열쇠와 모양은 그대로다.
  *
  * 입기 · 기본 캐릭터로 · 밑그림처럼 지금 모습을 덮는 일은 먼저 지금 모습을 옷장에 '자동 보관'한다(protect). 보관하지 못하면 덮지 않고
  * 누른 단추 곁에 까닭과 '그래도 바꾸기'를 보인다(why — 그 단추를 가진 쪽이 보인다). 그래도 바꾸면 지금 모습은 그림판의 되돌리기에만
@@ -9,16 +10,19 @@
  * 옛 버전은 auto 를 모르고 버린 채 읽는다(그 버전이 옷장을 다시 쓰면 표시만 빠진다 — 옷은 그대로다).
  * 옷을 갈아입은 뒤에는 예시 그대로인 동작을 새 옷으로 다시 만든다(officeFollowOutfit — domain/officeAnimation.ts 의 follow).
  */
-import { forwardRef, memo, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Shirt } from 'lucide-react';
-import { OFFICE_AVATAR_POSES, OFFICE_SAVED_ART, officeBytesToBase64, parseOfficeSavedArt } from '@/shared/officeArt';
+import { OFFICE_AVATAR_POSES, OFFICE_SAVED_ART, officeBytesToBase64 } from '@/shared/officeArt';
 import type { OfficeSavedArt, OfficeSavedAvatar } from '@/shared/officeArt';
 import { officeAnimation } from '../domain/officeAnimation';
 import { officeArtLibraryFromSaved } from '../domain/officeArtStore';
+import { closetFromAccount } from '../domain/officeKitLocal';
+import { officeClosetRead } from '../domain/officeKitMerge';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import type { OfficePixelEditor } from '../domain/officePixelEditor';
 import { officeArtShown } from '../domain/officeSprite';
 import type { OfficeArt } from '../domain/officeSprite';
+import { OfficeKitAsk, useOfficeKitLine } from './OfficeKitNote';
 import { OfficePixelThumb } from './OfficePixelPane';
 import './office-wardrobe.css';
 
@@ -42,17 +46,12 @@ function snapshot(art: OfficeArt): OfficeSavedAvatar {
   return avatar;
 }
 
-/** 저장된 옷장 글을 읽는다. 모양이 틀리면 throw. auto 는 꼭 true 일 때만 남긴다(다른 값 · 모르는 칸은 버린다). */
+/**
+ * 저장된 옷장 글을 읽는다. 모양이 틀리면 throw. auto 는 꼭 true 일 때만 남긴다(다른 값 · 모르는 칸은 버린다).
+ * 읽기의 본체는 계정 맞추기와 같은 것(domain/officeKitMerge.ts 의 officeClosetRead)이다 — 둘이 다르게 읽으면 맞추기가 옷장을 '읽지 못함'으로 본다.
+ */
 export function officeReadCloset(raw: string): Outfit[] {
-  const data: unknown = JSON.parse(raw);
-  if (!Array.isArray(data)) throw new Error();
-  const names = new Set<string>();
-  return data.map((item) => {
-    const avatar = parseOfficeSavedArt(file(item?.avatar))?.avatar;
-    if (!avatar || typeof item.name !== 'string' || !item.name.trim() || names.has(item.name)) throw new Error();
-    names.add(item.name);
-    return item.auto === true ? { name: item.name, avatar, auto: true } : { name: item.name, avatar };
-  });
+  return officeClosetRead(raw);
 }
 
 function readCloset(key: string): Closet {
@@ -102,6 +101,9 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
 }>(function OfficeWardrobe({ userId, art, editor }, ref) {
   const key = 'bflow:baeside:wardrobe:v1:' + userId;
   const [closet, setCloset] = useState(() => readCloset(key));
+  // 계정 맞추기가 다른 PC 의 옷을 이 PC 의 옷장에 합쳐 적었다(v1.170.0 — domain/officeKitSync.ts): 새 목록을 읽는다.
+  useEffect(() => closetFromAccount(userId, () => setCloset(readCloset(key))), [userId, key]);
+  const kit = useOfficeKitLine('closet');
   const [open, setOpen] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [draft, setDraft] = useState('');
@@ -239,7 +241,8 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
             onChange={(event) => setDraft(event.target.value)} />
           <button type="submit" className="office-deco-btn office-deco-btn--main" aria-disabled={closet.blocked}>옷장에 넣기</button>
         </form>
-        <p className="office-deco-help">지금 모습(앞 · 뒤 · 왼쪽 · 오른쪽)을 이 PC에 한 벌로 넣어 둬요. 입기 · 기본 캐릭터로 · 밑그림 전의 모습은 ‘자동 보관’에 저절로 들어가요.</p>
+        <p className="office-deco-help">지금 모습(앞 · 뒤 · 왼쪽 · 오른쪽)을 이 PC에 한 벌로 넣어 둬요. 입기 · 기본 캐릭터로 · 밑그림 전의 모습은 ‘자동 보관’에 저절로 들어가요. {kit}</p>
+        <OfficeKitAsk part="closet" />
         {notice && <p role="status">{notice}</p>}
         <ul className="office-wardrobe-list">
           {open && named.map(row)}

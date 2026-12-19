@@ -563,6 +563,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeSceneSave: (save: unknown, as: string) => ipcRenderer.invoke('office-scene:save', save, as, canonicalSessionEpoch),
   officeMeSave: (part: 'desk' | 'avatar', value: unknown, as: string) => ipcRenderer.invoke('office-me:save', part, value, as, canonicalSessionEpoch),
   officeTitleSet: (userId: string, title: unknown, as: string) => ipcRenderer.invoke('office-title:set', userId, title, as, canonicalSessionEpoch),
+  // 내 '장난 받지 않기'를 계정에도 적는다(v1.170.0). 자기 것만이다.
+  officeNoPrankSet: (on: boolean, as: string) => ipcRenderer.invoke('office-noprank:set', on, as, canonicalSessionEpoch),
   officeDoodleSave: (owner: string, expected: number, data: string | null, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch),
   // 같은 길에 또렷한 판(fine)을 epoch 뒤에 더 싣는다(v1.163.0). 위의 것은 그 칸이 없다.
   officeDoodleSaveFine: (owner: string, expected: number, data: string, fine: string, as: string) => ipcRenderer.invoke('office-doodle:save', owner, expected, data, as, canonicalSessionEpoch, fine),
@@ -574,6 +576,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeDecoSave: (userId: string, expected: number, value: unknown, as: string) => ipcRenderer.invoke('office-deco:save', userId, expected, value, as, canonicalSessionEpoch),
   officeChatSend: (clientId: string, body: string, as: string) => ipcRenderer.invoke('office-chat:send', clientId, body, as, canonicalSessionEpoch),
   officeChatRead: (after: number, as: string) => ipcRenderer.invoke('office-chat:read', after, as, canonicalSessionEpoch),
+  // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록을 계정에). 글은 앱 저장소의 것 그대로이고 메인이 줄여 보낸다.
+  officeKitRead: (have: unknown, as: string) => ipcRenderer.invoke('office-kit:read', have, as, canonicalSessionEpoch),
+  officeKitSave: (part: string, expected: number, text: string, at: string | null, as: string) => ipcRenderer.invoke('office-kit:save', part, expected, text, at, as, canonicalSessionEpoch),
   officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
   officeSyncFilePut: (file: unknown, as: string) => ipcRenderer.invoke('office-sync-file:put', file, as, canonicalSessionEpoch),
   officeLayoutKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-layout:keep', saved, as, canonicalSessionEpoch),

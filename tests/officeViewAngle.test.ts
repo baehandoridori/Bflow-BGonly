@@ -34,6 +34,14 @@ test('the three views to pick from are the taster\'s, and the default is the app
   assert.equal(officeViewSame({ tilt: 50, fov: 26 }, { tilt: 50, fov: 28 }), false);
 });
 
+test('v1.170.0: the view buttons say the old names (납작 탑뷰 · DP식 2.5D · 깊은 원근), on the button and under the mouse alike, from one place', () => {
+  const panel = read('src/features/office/ui/OfficeViewPanel.tsx').replace(/\r\n/g, '\n');
+  assert.match(panel, /<b>\{preset\.name\}<\/b>/, 'the button shows the preset\'s own name');
+  assert.match(panel, /title=\{`\$\{preset\.name\} · 기울기 \$\{preset\.tilt\}° · 원근 \$\{officeFovLabel\(preset\.fov\)\}`\}/, 'and so does the name under the mouse');
+  assert.doesNotMatch(panel, /PRESET_LABELS/, 'no second list of names in the panel');
+  for (const word of ['위에서 보기', '기본 2.5D', '깊이감 강조']) assert.ok(!panel.includes(word), `the newer name ${word} is gone`);
+});
+
 test('a view is always one the dials can show: cut to the ends, put on the dial\'s marks', () => {
   assert.deepEqual(officeViewAngle(29, -3), { tilt: 30, fov: 0 });
   assert.deepEqual(officeViewAngle(81, 61), { tilt: 80, fov: 60 });

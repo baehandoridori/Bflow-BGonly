@@ -61,6 +61,8 @@ export interface OfficeSceneBridge {
   setLoose?(of: OfficeThingKey, at: { x: number; z: number } | null): Promise<OfficeAnswer<{ ok: true }>>;
   /** 손님 그림 묶음(v1.164.0, null 은 다 치움). 예전 실행 파일에는 없다. */
   saveDeco?(userId: string, expected: number, value: OfficeGuestDeco | null): Promise<OfficeAnswer<{ version: number }>>;
+  /** 내 '장난 받지 않기'를 계정에 적는다(v1.170.0). 예전 실행 파일에는 없다. */
+  saveNoPrank?(on: boolean): Promise<OfficeAnswer<{ on: boolean }>>;
   /** 맞춤 표. 파일이 없거나 깨졌으면 null, **읽지 못했으면 던진다**(그때는 아무것도 보내지도 적지도 않는다). */
   readFile(): Promise<OfficeSyncFile | null>;
   writeFile(file: OfficeSyncFile): Promise<void>;
@@ -109,6 +111,11 @@ export interface OfficeSceneSyncState extends OfficeSceneStatus {
    * null 이면 이 서버에 그 자리가 없다(옛 서버 · 아직 모른다) — 손님의 꾸미기를 보이지 않는다. 달라진 것이 없으면 같은 객체다.
    */
   decos: ReadonlyMap<string, OfficeGuestDecoRead> | null;
+  /**
+   * 계정에 적힌 '장난 받지 않기'(계정 → 켬/끔, 나도 든다, v1.170.0). 적은 적 없는 사람은 없다. null 이면 이 서버에 그 자리가 없다(옛 서버 · 아직
+   * 모른다) — 그때는 앱만 켠 동료의 설정을 모르는 것으로 본다(v1.169.0 과 같다). 달라진 것이 없으면 같은 객체다.
+   */
+  noPrank: ReadonlyMap<string, boolean> | null;
   /** 이 실행이 서버의 답을 읽은 횟수(첫 답과, loose 가 있는 답마다 — 내용이 그대로여도 는다). 0 이면 보이는 것은 지난번에 쥔 사본이다. 무대에는 이 수가 늘 때의 loose 만 준다(useOfficeThings.ts). */
   reads: number;
 }
@@ -450,6 +457,8 @@ export class OfficeSceneSync {
   private decoTold: Map<string, { version: number; deco: OfficeGuestDecoRead | null }> | null = null;
   private readonly decoWishes = new Map<string, ((deco: OfficeGuestDecoRead | null) => OfficeGuestDecoRead | null)[]>();
   private decos: ReadonlyMap<string, OfficeGuestDecoRead> | null = null;
+  /** 계정에 적힌 '장난 받지 않기'(서버가 마지막으로 말한 것 — 내가 적은 것은 답이 온 뒤에 든다). null 이면 이 서버에 없다. */
+  private noPrank: ReadonlyMap<string, boolean> | null = null;
 
   private readonly notes = { scene: '', desk: '', avatar: '' };
   private chatAfter: number | undefined;
@@ -610,6 +619,16 @@ export class OfficeSceneSync {
   /** '내 책상' 창이 열렸다(참) · 닫혔다(거짓). 열려 있는 동안 옮긴 것은 모아 보낸다. 닫을 때 남은 것을 보내는 일은 부르는 쪽의 flush 다. */
   deskOpen(on: boolean): void { this.arranging = on; }
   avatarChanged(): void { this.meChanged('avatar'); }
+
+  /**
+   * 내 '장난 받지 않기'를 계정에 적는다(v1.170.0 — 사무실을 안 보고 앱만 켠 동안에도 남의 화면이 알게). 읽기와 같은 줄에 서므로 옛 답이 방금 적은
+   * 것을 덮지 않는다. 됐으면 빈 글, 안 됐으면 까닭 한 줄(부르는 쪽은 알리지 않는다 — 이 PC 의 설정과 사무실 안의 표시는 그대로 쓴다).
+   */
+  setNoPrank(on: boolean): Promise<string> {
+    const save = this.bridge.saveNoPrank;
+    if (!save || !this.mayWrite()) return Promise.resolve(OFFICE_SYNC_NOTES.errandFailed);
+    return this.jot(() => save(on), (told) => { this.noPrank = sameOr(this.noPrank, new Map(this.noPrank ?? []).set(this.me, told.on)); });
+  }
 
   /** 칭호를 정하거나(null 이면) 뗀다. 화면이 먼저 바뀌고, 저장이 안 되면 되돌린 뒤 까닭 한 줄을 준다(됐으면 빈 글). 누구의 것을 정할 수 있는지는 서버가 정한다. */
   setTitle(userId: string, title: OfficeTitle | null): Promise<string> {
@@ -845,7 +864,7 @@ export class OfficeSceneSync {
     const version = this.server?.version ?? this.file.scene?.version ?? 0, note = this.notes.scene || this.notes.desk || this.notes.avatar;
     const base = {
       phase: this.phase, ask: this.ask, people: this.people, titles: this.titles, doodles: this.doodles, stickies: this.stickies, loose: this.loose,
-      decos: this.decos, reads: this.reads, version, savedAt: this.server?.savedAt ?? null, note,
+      decos: this.decos, noPrank: this.noPrank, reads: this.reads, version, savedAt: this.server?.savedAt ?? null, note,
     };
     if (!this.owner) return { ...base, save: 'none', upload: 'off' };
     if (!this.canSave) return { ...base, save: 'none', upload: 'off' };
@@ -988,6 +1007,8 @@ export class OfficeSceneSync {
     have.stickies = { ...this.stickyMarks };
     have.loose = true;
     have.deco = Object.fromEntries([...(this.decoTold ?? [])].map(([id, { version }]) => [id, version]));
+    // '장난 받지 않기'(v1.170.0). 작아서 늘 전부 받는다.
+    have.noprank = true;
     if (nothing) return { have, data };
     if (this.body) {
       have.scene = this.body.version;
@@ -1034,7 +1055,7 @@ export class OfficeSceneSync {
   private async read(nothing: boolean): Promise<boolean> {
     const { have, data } = this.held(nothing), answer = await safely(() => this.bridge.sync(have));
     if (this.disposed || !answer.ok) return false;
-    const { scene, arts, people, access, chat, titles, doodles, stickies, loose, deco } = answer.value;
+    const { scene, arts, people, access, chat, titles, doodles, stickies, loose, deco, noprank } = answer.value;
     this.unsure = false; this.before = null;
     this.server = { version: scene.version, format: scene.format, savedAt: scene.savedAt, mine: scene.mine };
     if (scene.version === 0) this.body = null;
@@ -1051,6 +1072,7 @@ export class OfficeSceneSync {
     this.keepDoodles(doodles ?? null);
     this.keepStickies(stickies ?? null);
     this.keepDecos(deco ?? null);
+    this.noPrank = noprank ? sameOr(this.noPrank, new Map(Object.entries(noprank))) : null;
     if (JSON.stringify(loose ?? null) !== JSON.stringify(this.loose)) this.loose = loose ?? null;
     this.looseDay = officeKoreanDay(this.clock.now());
     // 물건이 없는 서버의 같은 답은 알릴 것이 없다: 첫 답만 센다.
