@@ -1017,7 +1017,7 @@ export default function OfficeView() {
           className="office-stage"
           role="application"
           tabIndex={0}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. 방구가 짙은 곳에서 담배에 불을 붙이면 방구에 불이 붙습니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
@@ -1087,7 +1087,7 @@ export default function OfficeView() {
         {quickShown && (
           <div className="office-toots">
             <button type="button" className="office-quick-btn office-toot" onClick={(event) => { pressed(event); stageRef.current?.fart(); }}><kbd>G</kbd>방구</button>
-            <button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>
+            <button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} title="담배(C) — 방구가 짙은 곳에서 불을 붙이면 방구에 불이 붙어요" onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>
           </div>
         )}
         {problem === 'none' && <p className="office-prompt" role="status">{prompt}</p>}

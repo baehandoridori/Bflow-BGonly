@@ -212,9 +212,12 @@ test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 �
   assert.deepEqual([at.stats().play.state, at.heard.some((event) => event.t === 'deed' && event.deed.k === 't')], ['none', false], '내려왔으면 던지지 않는다');
   const deeds = () => at.heard.flatMap((event) => (event.t === 'deed' && event.u === D1 ? [event.deed.k === 'k' ? `k${event.deed.t}` : event.deed.k] : []));
   at.heard.length = 0;
-  for (const act of ['fart', 'smoke', 'say', 'hi'] as const) { at.dummies.order(act); at.pass(0.2); }
-  assert.deepEqual(deeds(), ['f', 'k40', 'a']);
+  at.dummies.order('fart'); at.pass(0.2);
   assert.ok(at.stats().gas.live, '구름이 나왔다');
+  for (const act of ['smoke', 'say', 'hi'] as const) { at.dummies.order(act); at.pass(0.2); }
+  assert.deepEqual(deeds(), ['f', 'k40', 'a']);
+  // 막 뀐 방구 곁에서 담배를 물면 라이터에 방구가 탄다(v1.173.0) — 시험용 인물의 불은 이 PC 가 정하고 통로로 알리지 않는다(아래 sent.deeds).
+  assert.ok(at.stats().fire.burnt > 0, '방구에 불이 붙었다');
   assert.ok(at.seat.run.texts('office-person-say').some(({ text }) => text === '안녕하세요, 시험용 인물이에요.'));
   assert.deepEqual(at.sent.deeds, []);
   assert.deepEqual(at.link.away.getState(), []);

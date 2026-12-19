@@ -52,7 +52,10 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'i'; o: 0 | 1 }                                             // 실내 불을 켰다(1) · 껐다(0)
   // 손전등(v1.172.0). 불이 꺼진 실내에서 저절로 켜진다. a 는 비추는 쪽(세계의 16방위 — 0 이 북(-z), 시계 방향으로 하나에 22.5도).
   // 비추는 쪽은 바뀔 때마다가 아니라 16방위가 달라졌을 때만, 그것도 모아서 보낸다(걷기처럼 — 보내는 쪽이 정한다).
-  | { k: 'h'; o: 0 | 1; a?: number });
+  | { k: 'h'; o: 0 | 1; a?: number }
+  // 방구 점화(v1.173.0). 담배를 물 때 켠 라이터가 내 PC 의 짙은 방구 가스에 불을 붙였다 — 받은 PC 는 자기 가스의 그 자리 둘레에 붙인다
+  // (render/OfficeFire.ts). 번지는 것 · 튀어 오르는 사람은 PC 마다 계산한다.
+  | { k: 'x'; x: number; z: number });
 
 /**
  * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
@@ -159,6 +162,10 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       return value.a === 'toss' && i && near && e && e[0] !== null && e[1] !== null ? { v, k: 'o', of, a: 'toss', x, z, i, near, e: [e[0], e[1]], ...power } : null;
     }
     case 'i': return isBit(value.o) ? { v, k: 'i', o: value.o } : null;
+    case 'x': {
+      const x = spot(value.x), z = spot(value.z);
+      return x !== null && z !== null ? { v, k: 'x', x, z } : null;
+    }
     case 'h': {
       if (!isBit(value.o)) return null;
       if (value.a === undefined) return { v, k: 'h', o: value.o };

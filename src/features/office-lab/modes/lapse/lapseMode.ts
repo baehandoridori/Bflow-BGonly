@@ -1,5 +1,5 @@
 /**
- * 오늘의 퇴근 — 첫 출근부터 마지막 퇴근까지, 사무실의 하루를 빨리 감기로 본다(시험용 동료 여덟).
+ * 오늘의 하루(v1.171.0 의 '오늘의 퇴근') — 첫 출근부터 마지막 퇴근까지, 사무실의 하루를 빨리 감기로 본다(시험용 동료 여덟).
  *  - 08:00 → 23:00 을 1배속 75초에. 창으로 드는 해가 바닥을 쓸고 지나가고, 노을이 지고, 밤엔 남은 사람의 모니터만 켜진다.
  *  - 실내와 테라스를 한꺼번에 멀리서 본다. 두 번 누르면(또는 오른쪽 판의 기록을 누르면) 그곳을 확대하고, '전체 보기'로 돌아온다.
  *    끌면 둘러본다(왼쪽 · 가운데 단추). 줌 · 방향 · 시각은 위쪽 줄의 것(시각을 옮기면 그 시각의 사무실로 건너뛴다).
@@ -649,7 +649,7 @@ export function createLapseMode(): LabMode {
       return minutes > best.minutes ? { name: plan.name, minutes } : best;
     }, { name: '', minutes: 0 });
     summary = { first, last, longest, coffee, lunch, happened: { ...happened } };
-    api.notice(`오늘의 퇴근: ${lapseClock(first.at)} ${first.name} 출근 → ${lapseClock(last.at)} ${last.name} 퇴근. 가장 오래 있던 사람은 ${longest.name}(${lapseSpan(longest.minutes)}).`);
+    api.notice(`오늘의 하루: ${lapseClock(first.at)} ${first.name} 출근 → ${lapseClock(last.at)} ${last.name} 퇴근. 가장 오래 있던 사람은 ${longest.name}(${lapseSpan(longest.minutes)}).`);
     publish();
   }
 

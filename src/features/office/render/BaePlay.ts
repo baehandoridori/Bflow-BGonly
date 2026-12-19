@@ -21,7 +21,21 @@ type Point = {x:number;z:number};
 type Flight = {target:string;start:number;from:Point;ix:number;iz:number;rail:number};
 const IMPACT=1.06, BOUNCE=.38, SETTLE=.21, RECOVER=IMPACT+2, RETURN=RECOVER+.9;
 const JUMP=.58;
+/**
+ * 방구 불(render/OfficeFire.ts — v1.173.0)에 튀어 오른 사람: SCORCH_AIR 초 날며 빙글 돌다 엎어져 SCORCH_LIE 초 누웠다가 SCORCH_UP 초에 일어난다.
+ * 그동안은 공기 100% 쓰러짐과 같이 down 이다(걷지 못하고 키를 받지 않는다). 자리는 옮기지 않는다 — 누가 튀었는지는 PC 마다 정하는 꾸밈이다.
+ */
+const SCORCH_AIR=.75, SCORCH_LIE=1.1, SCORCH_UP=.25, SCORCH_END=SCORCH_AIR+SCORCH_LIE+SCORCH_UP;
 const parabola=(t:number)=>4*t*(1-t);
+/** 튀어 오른 지 t 초의 높이와 돌린 각. spin 은 도는 쪽(±1). */
+function scorchAt(t:number,spin:number,reduced:boolean){
+  if(t<SCORCH_AIR){
+    const u=t/SCORCH_AIR;
+    return reduced?{lift:.35*parabola(u),roll:spin*Math.PI*.5*smooth(u)}:{lift:1.3*parabola(u)-.25*smooth((u-.8)/.2),roll:spin*Math.PI*(2*u+.5*smooth(u))};
+  }
+  const up=reduced?1:smooth((SCORCH_END-t)/SCORCH_UP);
+  return {lift:-.25*up,roll:spin*Math.PI*.5*up};
+}
 // 운동량을 유지한 첫 낙하와 훨씬 짧은 두 번의 튀어오름. 지면 높이는 거리와 공유한다.
 function fallAt(f:Flight,age:number,reduced:boolean){
   const t=clamp01(age/IMPACT), a=clamp01((age-IMPACT)/BOUNCE), b=clamp01((age-IMPACT-BOUNCE)/SETTLE);
@@ -94,6 +108,8 @@ export class BaePlay {
   private resetAir=true;
   private who=new Map<string,OfficePlayPerson>();
   private resting=new Set<string>();
+  /** 방구 불에 튀어 오른 사람(계정 id) → 튄 때(초)와 도는 쪽. */
+  private scorched=new Map<string,{start:number;spin:number}>();
   private smokeFlow = new OfficeSmokeFlow();
   private smokeSheet?: HTMLCanvasElement;
   private trail:Trail=[];
@@ -298,13 +314,24 @@ export class BaePlay {
     const follow=smooth((age-.24)/.96)*(this.flying?1:smooth((end-age)/.56));
     return {...fallAt(f,age,false),follow};
   }
-  get down(){return this.resting.has(this.me)&&this.now-this.downSince<2}
+  get down(){return (this.resting.has(this.me)&&this.now-this.downSince<2)||this.scorching(this.me)}
+  private scorching(id:string){const s=this.scorched.get(id);return !!s&&this.now-s.start<SCORCH_END}
+  /** 방구 불에 튀어 오른다(위의 SCORCH_). 장외로 날아가는 중이거나 이미 튀는 중이면 false. */
+  scorch(id:string){
+    this.now=seconds();
+    if(this.inFlight(id)||this.scorching(id))return false;
+    this.scorched.set(id,{start:this.now,spin:Math.random()<.5?-1:1});
+    this.jumping.delete(id);
+    if(id===this.me)this.stop();
+    this.wake();
+    return true;
+  }
   get alarm(){return this.alarmEnd>seconds()}
   get occupied(){return this.request!==null}
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flightsMoving||this.jumping.size>0;
+      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flightsMoving||this.jumping.size>0||this.scorched.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -540,6 +567,7 @@ export class BaePlay {
     this.lastTime=this.now;this.paused=false;
     this.clearAway();
     this.who.clear();for(const p of people)this.who.set(p.u,p);
+    for(const [id,s] of this.scorched)if(this.now-s.start>=SCORCH_END||!this.who.has(id))this.scorched.delete(id);
     const site=this.request?.spot;
     // 기구에서 내려오는 것은 꾸미기 · 기구가 안 보이는 공간 · 앉음 · 기구에서 멀어짐뿐이다. 오래 멈췄던 장(가려짐 · 절전)도 내리지 않고, 보는 사람이
     // 있으면 새 요청 시각으로 다시 올라선다(아래의 reclaim — 그사이 올라선 사람이 있으면 그 사람이 먼저다).
@@ -626,6 +654,8 @@ export class BaePlay {
       const f=fallAt(flight,Math.max(0,this.now-flight.start),this.reduced);
       return {x:f.x,z:f.z,dir:'D',moving:false,walkT:0,lift:f.y-.53*smooth((f.age-.84)/.22),roll:f.roll,streetFall:f.z>=f.rail};
     }
+    const burnt=this.scorched.get(id);
+    if(burnt&&this.now-burnt.start<SCORCH_END)return {...p,moving:false,...scorchAt(this.now-burnt.start,burnt.spin,this.reduced)};
     if(this.resting.has(id)&&this.now-this.downSince<2){
       const t=this.now-this.downSince,k=this.reduced?1:smooth(t/.25)*smooth((2-t)/.24);
       return {...p,moving:false,lift:-.25*k,roll:Math.PI*.5*k};

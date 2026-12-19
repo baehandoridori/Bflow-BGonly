@@ -133,9 +133,36 @@ test('picked up, it goes out — mine and is told, theirs on my screen; hidden o
 test('the button beside the fart one, the names and the grey on the screen', () => {
   const read = (name: string) => fs.readFileSync(new URL(`../src/features/office/${name}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const view = read('OfficeView.tsx'), hud = read('ui/OfficeAirHud.tsx'), css = read('office.css');
-  assert.ok(view.includes(`<button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>`));
+  assert.ok(view.includes(`<button type="button" className="office-quick-btn office-smoke" aria-pressed={smoking} title="담배(C) — 방구가 짙은 곳에서 불을 붙이면 방구에 불이 붙어요" onClick={(event) => { pressed(event); stageRef.current?.smoke(); }}><kbd>C</kbd>담배</button>`));
   assert.ok(view.includes('onSmoke: setSmoking,'));
   assert.ok(hud.includes('(air.smoky ? OFFICE_SMOKE_AIR_NAMES : OFFICE_AIR_NAMES)[air.level]'));
   assert.match(css, /\.office-haze--smoke \{ background:[^}]*--color-text-secondary[^}]*\}/);
   assert.match(css, /\.office-smoke\[aria-pressed="true"\] \{ border-color:rgb\(var\(--color-accent\)\);/);
+});
+
+test('방구 점화(v1.173.0): 내 짙은 방구 곁에서 담배를 물면 불이 붙고 그 자리를 한 번 알린다. 받은 PC 는 자기 가스의 그 자리에 붙이고 다시 알리지 않는다', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  for (let i = 0; i < 3; i++) { assert.equal(me.run.dev.fart(), true); me.run.frames(54); }
+  press(me, 'KeyC'); me.run.frames(90);
+  const lit = me.said.filter((deed): deed is Extract<OfficeLiveDeed, { k: 'x' }> => deed.k === 'x');
+  assert.equal(lit.length, 1, '붙은 자리를 한 번');
+  assert.ok(Math.hypot(lit[0].x - 5, lit[0].z - 8.5) < 2, JSON.stringify(lit[0]));
+  assert.ok(stats(me).fire.burnt > 0);
+  me.run.frames(240);
+  assert.deepEqual([stats(me).fire.burning, stats(me).fire.lighters], [0, 0], '타고 나면 꺼진다');
+  // the other PC: the farts come in, then the spot
+  const other = await side('u2', [9, 8.5, 'L']);
+  tell(other, here(['a', 'u1', 5, 8.5]));
+  for (const deed of me.said.filter(({ k }) => k === 'f')) { tell(other, { t: 'deed', u: 'u1', deed }); other.run.frames(54); }
+  tell(other, { t: 'deed', u: 'u1', deed: smoke(40) });
+  other.run.frames(2);
+  assert.equal(stats(other).fire.lighters, 1, '그 사람 앞에 라이터가 보인다');
+  tell(other, { t: 'deed', u: 'u1', deed: lit[0] });
+  other.run.frames(30);
+  assert.ok(stats(other).fire.burnt > 0, '받은 자리에 붙었다');
+  assert.deepEqual(other.said.filter(({ k }) => k === 'x'), [], '남의 불은 다시 알리지 않는다');
+  // a lighter with no gas around lights nothing
+  const clean = await side('u3', [5, 8.5, 'R']);
+  press(clean, 'KeyC'); clean.run.frames(120);
+  assert.deepEqual([clean.said.filter(({ k }) => k === 'x'), stats(clean).fire.burnt], [[], 0]);
 });

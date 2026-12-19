@@ -73,6 +73,8 @@ import type { OfficeSavedArtPiece } from '@/shared/officeArt';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
+import { OfficeFire } from './OfficeFire.ts';
+import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
 import { readWeather, subscribeWeather } from './terraceWeather.ts';
@@ -165,6 +167,9 @@ import type { ClubInvite } from '../club/clubInvite';
 import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
+
+/** 방구 불에 튀어 오를 때 머리 위에 뜨는 말(실험실과 같다). */
+const OFFICE_HOT_LINES = ['앗 뜨거!', '으악!', '내 머리!', '뜨뜨뜨', '살려줘~'] as const;
 
 /**
  * 테라스(바깥)에 나가 있을 때 그림판을 비우는 바탕색(하늘색 한 가지). 바탕일 뿐이다: 테라스를 보는 동안 바깥 풍경(하늘 · 원경 · 거리 —
@@ -359,6 +364,8 @@ export interface OfficeDevHandle {
     gas: { live: boolean; cells: number; level: number; pct: number; venting: boolean; open: string[]; stepMs: number; steps: number; here: number; color: string };
     /** 담배: 내가 피우는 중인지, 피우는 남들, 내가 선 방의 공기에서 담배 연기가 절반을 넘는지. */
     smoke: { mine: boolean; others: string[]; air: boolean };
+    /** 방구 점화(v1.173.0): 지금 타는 가스 칸, 이 화면에서 지금까지 탄 가스 칸, 켜져 있는 라이터. */
+    fire: { burning: number; burnt: number; lighters: number };
     /** 지금 그리는 시점(기울기 · 원근)과, 고른 시점으로 옮겨 가는 중인지. */
     angle: { tilt: number; fov: number; moving: boolean };
     /** 보는 방향: 고른 방향, 벽을 지어 둔 방향, 지금 그리는 각도(90도 = 1), 돌아가는 중인지. */
@@ -906,6 +913,8 @@ export class OfficeStage {
   private devHandle: OfficeDevHandle | null = null;
   /** 가스의 계산. 방 모양이 바뀌면 새로 만든다(syncDeco). */
   private gas: OfficeGas | null = null;
+  /** 방구 점화(v1.173.0 — render/OfficeFire.ts). 장면을 지을 때 하나 만들고, 가스를 새로 만들 때마다 그 가스를 넘긴다. */
+  private fire: OfficeFire | null = null;
   /** 걸어 다니며 가스를 휘젓는 사람들(1단계에는 나 하나). */
   private movers: Array<{ x: number; z: number }> = [];
   /** 마지막으로 뀐 때(performance.now). */
@@ -1067,6 +1076,7 @@ export class OfficeStage {
       return face.texture;
     });
     if (this.options.terracePreview) this.scene.enableDaylight();
+    this.fire = new OfficeFire(this.scene.world);
     this.scene.fine.low.value = this.lowTarget.depthTexture;
     this.scene.fine.hard.value = renderer.getContext().getContextAttributes()?.antialias ? 0.03 : 0.5;
     // 처음부터 고른 방향으로 짓는다(방은 아래의 syncDeco 가 짓는다).
@@ -1167,6 +1177,7 @@ export class OfficeStage {
           notice: { status: this.boards.notice.status, notes: this.boards.notice.notes.length, fresh: this.boards.notice.fresh },
           gas: this.gasStats(),
           smoke: { mine: this.smoking, others: this.smokers.others(performance.now()), air: !!this.gas?.airAt(this.walker.x, this.walker.z).smoky },
+          fire: this.fire?.stats() ?? { burning: 0, burnt: 0, lighters: 0 },
           angle: { tilt: this.angle.tilt, fov: this.angle.fov, moving: !officeViewSame(this.angle, this.angleGoal) },
           turn: { turn: this.turn, built: this.builtTurn, yaw: this.yaw, moving: this.yaw !== this.yawGoal },
           near: { near: this.viewNear, moving: this.nearSpan !== 1 },
@@ -1611,6 +1622,11 @@ export class OfficeStage {
       if (this.lightsDark) this.wake();
       return;
     }
+    if (deed.k === 'x') {
+      // 남이 방구에 불을 붙였다: 내 가스의 그 자리 둘레에 붙인다. 창이 가려져 있으면(그리지 않는다) 넘긴다 — 돌아왔을 때 지난 불이 붙지 않게.
+      if (this.loop && u !== this.myId && this.people?.knows(u)) { this.fire?.hear(deed.x, deed.z, performance.now() / 1000); this.stir(); }
+      return;
+    }
     if (deed.k === 'f') this.hearFart(u, deed);
     else if (deed.k === 'k') this.hearSmoke(u, deed.t);
     else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
@@ -1916,6 +1932,8 @@ export class OfficeStage {
     liveStages = Math.max(0, liveStages - 1);
     this.light?.dispose();
     this.light = null;
+    this.fire?.dispose();
+    this.fire = null;
     this.loop?.dispose();
     this.loop = null;
     this.offActivity?.();
@@ -2130,6 +2148,7 @@ export class OfficeStage {
         gas.reduce = this.reduce;
         this.gas = gas;
         scene.setGas(gas);
+        this.fire?.setGas(gas);
         for (const vent of gas.vents()) if (vent.open) scene.setVentOpen(vent.id, true);
         this.shownAir = null;
       }
@@ -2663,7 +2682,8 @@ export class OfficeStage {
     const lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
     this.labelPose = mine || lift ? { x: mine?.x ?? this.walker.x, z: mine?.z ?? this.walker.z, lift, roll: mine?.roll ?? 0 } : null;
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
-    const things = this.stepThings(), burning = this.stepSmoke();
+    const things = this.stepThings(), burning = this.stepSmoke(), firing = this.stepFire();
+    if (firing) this.mustDraw = true;
     if (others?.seats) {
       this.yieldSeat();
       this.syncClubSeats();
@@ -2812,6 +2832,8 @@ export class OfficeStage {
     if (others?.moving || talking || playing.busy || things.busy) this.busy = true;
     // 누가 담배를 피우는 동안에도: 다음 모금의 때가 와야 한다.
     if (burning) this.busy = true;
+    // 라이터가 켜져 있거나 방구 불이 타는 동안에도.
+    if (firing) this.busy = true;
     // 이번 장에 놀이에서 풀려났으면 다음 장에 자리를 알린다(위의 mustTell).
     if (this.mustTell) this.busy = true;
     // 걸어서 막 넘은 문의 F 를 쉬는 시간도 흘러야 한다(키를 떼고 서 있어도). 쉬면 남은 시간이 멈춰 안내도 F 도 돌아오지 않는다.
@@ -2926,6 +2948,7 @@ export class OfficeStage {
     const { mode, animating } = light.step({
       dark: this.lightsDark, indoor, fx: this.lightFx, minutes: weather.minutes, weather: weather.weather, blind: weather.blind,
       me: { x: this.walker.x, z: this.walker.z }, hands: lit ? this.lightHands(seated, lift) : [], reduce: this.reduce,
+      fires: lit && this.fire?.active ? this.fire.lights(performance.now() / 1000, this.reduce) : undefined,
     }, dt);
     if (mode !== this.lightMode) {
       this.lightMode = mode;
@@ -3716,6 +3739,8 @@ export class OfficeStage {
     this.lastLit = now;
     this.smokers.light(OFFICE_SMOKE_ME, OFFICE_DEED.smoke, now);
     this.smoking = true;
+    // 불을 붙이는 라이터: 짙은 방구 가스 곁이면 불이 붙는다(내 PC 가 정해 알린다 — stepFire).
+    this.fire?.lighter(this.myId, true, true);
     recordActivity(this.myId, 'smoke');
     this.options.onSmoke?.(true);
     this.options.onDeed?.({ v: 1, k: 'k', t: OFFICE_DEED.smoke });
@@ -3736,7 +3761,11 @@ export class OfficeStage {
   /** 남이 담배를 물었다(seconds 초 동안) · 껐다(0). 창이 가려져 있어도 적어 둔다: 돌아왔을 때 아직 피우고 있으면 그대로 보인다. */
   private hearSmoke(u: string, seconds: number): void {
     if (u === this.myId || !this.people?.knows(u)) return;
-    if (seconds > 0) this.smokers.light(u, seconds, performance.now()); else this.smokers.out(u, performance.now());
+    if (seconds > 0) {
+      // 막 문 담배(한 대 전부 — 새로 온 사람에게 다시 알리는 것은 남은 초라 적다)면 그 사람 앞에 라이터가 켜진다. 불을 붙일지는 그 사람의 PC 가
+      // 정해 알린다(k:'x'). 시험용 인물은 이 화면에만 있으므로 이 PC 가 정하고 알리지 않는다.
+      if (this.smokers.light(u, seconds, performance.now()) && seconds >= OFFICE_DEED.smoke) this.fire?.lighter(u, isOfficeDummy(u), false);
+    } else this.smokers.out(u, performance.now());
     this.stir();
   }
 
@@ -3758,6 +3787,40 @@ export class OfficeStage {
       }
     }
     return held;
+  }
+
+  // ─── 방구 점화(v1.173.0 — 불의 계산은 domain/officeFire.ts, 라이터 · 불꽃 · 불빛은 render/OfficeFire.ts) ───
+
+  /**
+   * 한 장: 라이터 · 불 · 불똥을 진행시킨다. 내 라이터로 불이 붙었으면 알리고(k:'x'), 불길 위에 선 사람(앉지 않고 장난을 받는)을 튀어 오르게 한다
+   * (render/BaePlay.ts 의 scorch — 공기 100% 쓰러짐과 같이 그동안 걷지 못한다). 그릴 것이 있으면 true.
+   */
+  private stepFire(): boolean {
+    const fire = this.fire;
+    if (!fire || !fire.active) return false;
+    const people = this.playPeople().filter((one) => !one.seated && one.plays);
+    const step = fire.step(performance.now() / 1000, (u) => this.fireSpot(u), people, (x, z) => this.scene?.spaceShows(x, z) ?? true, this.lightsDark, this.reduce);
+    if (step.lit) this.options.onDeed?.({ v: 1, k: 'x', x: Math.round(step.lit.x * 100) / 100, z: Math.round(step.lit.z * 100) / 100 });
+    for (const u of step.hit) {
+      if (!this.lab?.scorch(u)) continue;
+      const line = OFFICE_HOT_LINES[Math.floor(Math.random() * OFFICE_HOT_LINES.length)];
+      if (u === this.myId) {
+        // 가던 길과 누르고 있던 이동키를 비운다 — 일어난 뒤 저절로 걷지 않게(쓰러지는 동안 걷지 않는 것은 BaePlay 의 down 이 막는다).
+        const walker = this.walker;
+        walker.path = []; walker.goal = null; walker.moving = false;
+        this.dropKeys();
+        this.say(line);
+      } else this.people?.quip(u, line);
+    }
+    if (step.done !== null && step.done >= 12) this.options.onNotice?.(`와, 방구가 ${Math.round(step.done)}칸이나 한꺼번에 탔어요!`);
+    return true;
+  }
+
+  /** 라이터를 든 사람의 지금 자리(나는 걷는 자리, 남은 놀이 · 걸음의 자리). 보이지 않는 사람이면 null. */
+  private fireSpot(u: string): OfficeFireSpot | null {
+    if (u === this.myId) return this.walker;
+    const at = this.play?.poseOf(u) ?? this.people?.present().find((one) => one.u === u);
+    return at ? { x: at.x, z: at.z, dir: at.dir } : null;
   }
 
   /** 한 모금을 내뿜는다: 지금 서 있는 자리에서 보는 쪽으로. 첫 모금에만 머리 위에 '후우~'가 뜬다. */
