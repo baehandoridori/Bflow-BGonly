@@ -159,11 +159,21 @@ export const terraceBlit = `
    bool sill=(wall||rail)&&p.y>.0;
    // 데크 위(사람 · 화분 · 난간 · 벽 포함): 구름 그림자 · 번개 · 벽등이 비추는 곳.
    bool above=edges.z>.0&&all(greaterThanEqual(edgeDist,vec4(-.4)));
+   // 데크 위에 선 것(사람 · 화분 · 가구) — 바닥 · 벽 · 난간이 아닌 것. 빛은 고른 색(src)에 곱해 받는다.
+   bool figure=above&&!deck&&!wall&&!rail&&p.y>0.;
+   vec3 albedo=src.rgb;
    if(deck||sill||p.y<0.){
     rgb*=mix(vec3(1.),vec3(.49,.55,.82),n);
     rgb+=vec3(.015,.022,.067)*n;
     rgb=mix(rgb,vec3(.30,.39,.55),over*.22);
     rgb+=vec3(.15,.042,-.012)*dusk;
+   }else if(figure){
+    // 밤에는 데크처럼 푸르게 어둡다(조금 덜 — 바닥에 묻히지 않게). 노을 · 흐림은 더하지 않고 곱해 물들인다(고른 색이 보이게).
+    // v1.172.0 까지는 이 갈래가 없어 밤에도 사람 · 가구가 낮의 색 그대로였다.
+    rgb*=mix(vec3(1.),vec3(.5,.56,.83),n);
+    rgb+=vec3(.01,.014,.04)*n;
+    rgb*=mix(vec3(1.),vec3(.82,.87,.95),over*.45);
+    rgb*=1.+vec3(.24,.07,-.05)*dusk;
    }
    if(deck){
     // 벽등은 벽에서 멀어질수록 약해진다. 난간이 꺾인 곳에서도 조명의 폭을 유지한다.
@@ -220,24 +230,40 @@ export const terraceBlit = `
    }
    if(snow>.0 && ((rail&&p.y>.835)||(p.y>2.98&&sill)))rgb=mix(rgb,vec3(.9,.95,1.),.88);
    if(above){
-    // 밤: 데크 위의 사람 · 화분도 벽등 빛을 받는다(가까운 등 하나, 다섯 단).
-    if(!deck&&!wall&&p.y>.04&&p.y<2.6){
-     float lx=x-(mod(x+2.,4.)-2.),f=max(0.,1.-length(p-vec3(lx,2.91,wallZ+.2))/3.4);
-     rgb*=1.+tlBand(vec3(1.,.62,.3)*f*f*clamp(n*1.4+dusk*.52+over*.23,0.,1.),bay,5.)*1.2;
+    // 밤: 데크 위의 사람 · 화분 · 가구도 벽등 빛을 받는다. 등 아래에 서면 고른 색이 따뜻하게 살아나고, 등 사이 · 난간 쪽은 어둡게 남는다.
+    // 등(벽에서 4칸마다, 높이 ${LAMP_Y})은 가까운 셋을 더하고 다섯 단으로 끊는다. 난간은 예전처럼 가까운 등 하나만 곱한다.
+    if(!deck&&!wall&&p.y>0.&&p.y<2.6){
+     float power=clamp(n*1.4+dusk*.52+over*.23,0.,1.);
+     float lx=x-(mod(x+2.,4.)-2.);
+     if(figure){
+      float f=0.;
+      for(int k=-1;k<=1;k++){float g=clamp((4.6-length(p-vec3(lx+float(k)*4.,${LAMP_Y},wallZ+.2)))/2.6,0.,1.);f+=g*g;}
+      rgb+=albedo*tlBand(vec3(1.,.64,.32)*min(f,1.)*.4*power,bay,5.);
+     }else if(p.y>.04){
+      float f=max(0.,1.-length(p-vec3(lx,${LAMP_Y},wallZ+.2))/3.4);
+      rgb*=1.+tlBand(vec3(1.,.62,.3)*f*f*power,bay,5.)*1.2;
+     }
     }
-    // 해 · 달빛: 데크 · 벽은 빛 쪽을 보는 만큼, 사람 · 화분은 거의 늘 볕을 받는다. 우리 건물 · 이웃이 드리운 그림자(그림자 지도),
+    // 해 · 달빛: 데크 · 벽은 빛 쪽을 보는 만큼, 난간은 거의 늘 볕을 받는다. 우리 건물 · 이웃이 드리운 그림자(그림자 지도),
     // 난간의 그림자(빛이 난간 쪽에서 올 때 — 빛의 방향으로 바로 잰다), 구름 그림자 속은 볕이 없다.
     if(tlSun.w>0.){
      vec3 s=tlSun.xyz,nrm=deck?vec3(0.,1.,0.):wall?vec3(0.,0.,1.):s*.6;
-     float k=deck||wall?max(dot(nrm,s),0.):.45+.55*max(s.y,0.);
-     if(deck&&s.z>.02&&s.y>.02){
-      float tt=(railZ-z)/s.z,h=tt*s.y,hx=x+tt*s.x;
-      if(h>0.&&h<${RAIL_H}){
-       float bar=max(step(${RAIL_H}-.125,h),step(h,.095));
-       k*=1.-max(bar,lineStamp(fract(hx*4.)-.5,.09));
+     if(figure){
+      // 사람 · 화분 · 가구: 볕에서는 고른 색 그대로(해 · 달의 빛깔만 아주 조금), 그림자 · 구름 그림자 속은 조금 어둡고 푸르게.
+      // 바닥처럼 볕에 1.4배를 곱하면 고른 색이 바랬다(v1.172.0 까지 — 기본 캐릭터의 피부 #f1c9a5 가 #fff1d7, 옷 #6c5ce7 이 #8172ff).
+      float lit=1.-max(tlShadow(p,bay),tlCast(p,nrm));
+      rgb*=mix(vec3(1.),mix(vec3(.8,.84,.97),vec3(.93)+.09*tlSunColor,lit),tlSun.w);
+     }else{
+      float k=deck||wall?max(dot(nrm,s),0.):.45+.55*max(s.y,0.);
+      if(deck&&s.z>.02&&s.y>.02){
+       float tt=(railZ-z)/s.z,h=tt*s.y,hx=x+tt*s.x;
+       if(h>0.&&h<${RAIL_H}){
+        float bar=max(step(${RAIL_H}-.125,h),step(h,.095));
+        k*=1.-max(bar,lineStamp(fract(hx*4.)-.5,.09));
+       }
       }
+      rgb=tlDirect(rgb,p,nrm,k,bay);
      }
-     rgb=tlDirect(rgb,p,nrm,k,bay);
     }
     rgb+=vec3(.7,.75,1.)*tlMisc.x*.25;
    }
@@ -459,6 +485,8 @@ export class OfficeTerrace {
    ...this.town.lightSpots().map(s=>({p:new Vector3(s.x,s.y,s.z),kind:s.kind,color:rgbOf(s.hue),reach:s.kind==='lamp'?6.5:4.8,gain:1,street:s.kind==='lamp',shop:s.shop})),
    ...this.roofLights.map(r=>({p:r.p,kind:'roof' as const,color:[1,.78,.45] as Rgb,reach:r.reach,gain:r.gain,street:false})),
   ];
+  // 골목의 행인도 밤에 가로등 밑을 지날 때 그 빛을 받는다.
+  this.pedestrians.setLamps(this.spots.filter(s=>s.kind==='lamp').map(s=>s.p));
  }
  private spots:{p:Vector3;kind:'lamp'|'shop'|'roof';color:Rgb;reach:number;gain:number;street:boolean;shop?:{open:[number,number];sunday?:boolean;neon?:boolean}}[]=[];
  private roofLights:{p:Vector3;reach:number;gain:number}[]=[];

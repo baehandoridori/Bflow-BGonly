@@ -203,7 +203,7 @@ class Pedestrian {
 
   /** still: 움직임 '최소' — 걷지 않고 선 모습이다. 놀라면 말풍선만 뜨고(통통 튀거나 깜빡이지 않는다) 정해진 시간 뒤에 내려간다. */
   update(dt: number, now: number, camera: PerspectiveCamera, tone: TerraceTone,
-         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3, still = false): void {
+         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3, still = false, lamps: readonly Vector3[] = []): void {
     const age = now - this.startled;
     const react = age >= 0 && age < STARTLED_SECONDS;
     const p = this.sprite.position;
@@ -221,8 +221,13 @@ class Pedestrian {
     if (!visible) return;
     const mat = this.sprite.material;
     mat.opacity = Math.min(1, (.015 - projected.y) / .205);
-    const n = tone.n * (react ? .17 : .39);
-    mat.color.setRGB(1 - n, 1 - n - tone.dusk * .1, 1 - n * .54 - tone.dusk * .2);
+    // 밤에는 데크 위 사람처럼 푸르게 어둡고, 가로등 밑을 지날 때는 그 빛을 받아 고른 색이 따뜻하게 살아난다(가까운 등들을 더해 네 단으로 끊는다).
+    const n = tone.n * (react ? .17 : .5);
+    let glow = 0;
+    for (const lamp of lamps) { const g = Math.max(0, 1 - Math.hypot(lamp.x - p.x, lamp.z - p.z) / 4.5); glow += g * g; }
+    const power = Math.min(1, Math.max(0, (tone.n - .15) / .3));
+    const warm = Math.round(Math.min(1, glow) * power * 4) / 4 * .45;
+    mat.color.setRGB(1 - n + warm, 1 - n - tone.dusk * .1 + warm * .64, 1 - n * .54 - tone.dusk * .2 + warm * .3);
     const m = camera.matrixWorld.elements;
     const dir = react ? 'D' : Math.abs(m[0]) > .63 ? (m[0] * this.dir > 0 ? 'R' : 'L') :
       (m[8] * this.dir > 0 ? 'D' : 'U');
@@ -252,6 +257,9 @@ export class TerraceStreet {
   private gasAt = -100;
   private walkers: Pedestrian[] = [];
   private rail = TERRACE_RAIL;
+  /** 가로등의 자리(세계 좌표). 밤에 행인이 그 밑을 지나면 따뜻하게 밝아진다. */
+  private lamps: readonly Vector3[] = [];
+  setLamps(lamps: readonly Vector3[]) { this.lamps = lamps; }
   setDeck(deck: TerraceDeck) {
     this.rail = deck.z0 + deck.d;
     this.steps.setDeck(deck);
@@ -315,7 +323,7 @@ export class TerraceStreet {
         if (second) { second.startled = now + .3; second.laugh = true; }
       }
     }
-    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected,still);
+    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected,still,this.lamps);
   }
   dispose() {
     this.shadow.geometry.dispose();this.shadow.material.dispose();
