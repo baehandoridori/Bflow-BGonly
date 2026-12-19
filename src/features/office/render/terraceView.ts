@@ -510,7 +510,7 @@ const FRAGMENT = `
  uniform vec3 farColor,skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,sunDisc,sunGlow,floorTop,floorDeep;
  uniform vec3 drifts;
  uniform float bob,cloudAlpha,overcast,curtain;
- uniform float lights,night,dusk,seconds,stars,snow,flash,fog,clock,birds,smoke;
+ uniform float lights,night,dusk,seconds,stars,snow,flash,fog,clock,birds,smoke,mist;
  varying vec2 vUv;
  const float W=${VIEW_W}.,H=${VIEW_H}.,HZ=${HZ}.,SPAN=${SPAN}.,CH=${CLOUD_H}.;
  float hash(vec2 p){vec3 k=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);}
@@ -625,7 +625,7 @@ const FRAGMENT = `
     if(bd<.8)col=vec3(.96,.94,1.);else if(bd<2.5)col=mix(col,vec3(.72,.68,1.),.4);
    }
    // 비: 구름 밑에서 지평선으로 비스듬히 내리는 먼 빗줄기 커튼.
-   if(curtain>0.&&y>HZ-80.){float rc=x+drifts.y-(HZ-y)*.35;float cv=smoothstep(.42,.72,vn1(rc/48.))*smoothstep(HZ-80.,HZ-42.,y);
+   if(curtain>0.&&y>HZ-80.){float rc=x+drifts.y-(HZ-y)*.35,wide=(curtain-1.)*.6;float cv=smoothstep(.42-wide,.72-wide,vn1(rc/48.))*smoothstep(HZ-80.,HZ-42.,y);
     float hatch=step(mod(x-y*.35+floor(seconds*16.),4.),.9);col=mix(col,cloudShade*1.05+cityGlow*.5,curtain*cv*(.16+.24*hatch*step(b4,.7)));}
    // 새 떼(맑은 낮): 날갯짓하며 지나간다.
    if(birds>0.){for(int i=0;i<6;i++){float fi=float(i);
@@ -675,6 +675,12 @@ const FRAGMENT = `
    if(abs(px+5.)<.6&&abs(py)<.6)col=mix(col,vec3(1.,1.,.92),plane.z*night);
    col+=vec3(1.,.98,.9)*plane.z*night*.35*exp(-length(vec2(px+5.,py))/4.);
   }
+  // 안개: 지평선 둘레가 가장 짙고 위로 옅어진다. 천천히 흐르는 결이 있고, 도트 단(여섯)으로 끊는다.
+  if(mist>0.){
+   float band=1.-smoothstep(0.,130.,abs(y-HZ+18.)),drift=vn1((x+seconds*3.)/70.+floor(y/6.)*.37);
+   float mq=floor(clamp(mist*(.25+.75*band)*(.75+.35*drift),0.,1.)*6.+bay)/6.;
+   col=mix(col,farColor*(1.+night*.15),mq*.85);
+  }
   col+=vec3(.85,.88,1.)*flash*.55;
   gl_FragColor=vec4(col,1.);
  }`;
@@ -706,6 +712,7 @@ export class TerraceView {
   dotPx = 1;
   private sunCol = 0;
   private rain = false;
+  private storm = false;
   private over = 0;
   private overcast = 0;
   private lastFrame = 0;
@@ -731,7 +738,7 @@ export class TerraceView {
         frame: { value: new Vector4(0, 0, 0.25, 1) },
         farColor: v3(), skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), sunDisc: v3(), sunGlow: v3(), floorTop: v3(), floorDeep: v3(),
         sun: v4(), moon: v4(), plane: v4(), bolt: v4(), bow: v4(), glowLevel: v4(), meteor: v4(), drifts: v3(),
-        cloudAlpha: f(1), overcast: f(0), bob: f(0), curtain: f(0),
+        cloudAlpha: f(1), overcast: f(0), bob: f(0), curtain: f(0), mist: f(0),
         lights: f(0), night: f(0), dusk: f(0), seconds: f(0), stars: f(0), snow: f(0), flash: f(0), fog: f(0), clock: f(0), birds: f(0), smoke: f(1),
       },
     });
@@ -759,9 +766,11 @@ export class TerraceView {
     // 그림 속 해는 시안처럼 정면 하늘을 건넌다. 빛과 그림자도 그 방향에서 오고, 높이(그림자의 길이)는 실제 해의 높이다.
     const arc = terraceStageArc(minutes, month);
     this.sunAz = arc.az; this.sunE = sp.e; this.light.az = arc.az; this.light.e = sp.e; this.n = n; this.rain = tone.wet;
-    this.clear = weather === 'sun' || weather === 'cloud';
+    this.clear = weather === 'sun' || weather === 'cloud' || tone.fall > 0;
+    this.storm = tone.storm;
     // 해: 시안의 원반과 번짐(흐릴수록 옅다). 뜨기 전 32분부터 진 뒤 34분까지 구릉 위로 보인다.
-    const sunSeen = arc.seen * (1 - over * 0.99);
+    // 안개 속의 해는 흐린 날보다 또렷한 젖빛 원반이다.
+    const sunSeen = arc.seen * (tone.fog ? 0.42 : 1 - over * 0.99);
     this.sunRow = Math.round(arc.row); this.sunCol = Math.round(arc.column);
     u.sun.value.set(this.sunCol, this.sunRow, sunSeen, 0);
     vec(u.sunColor.value, mix3(hex3(tone.sky[6] ?? '#fff6ce'), [255, 118, 58], ss(16, 0, sp.e)).map((c) => c * 0.9));
@@ -794,20 +803,22 @@ export class TerraceView {
     // 흐린 날(흐림 · 비 · 눈)에만 큰 구름 열둘이 더해진다(시안 그대로).
     this.overcast = over > 0 ? 1 : 0;
     u.overcast.value = this.overcast;
-    u.cloudAlpha.value = 1;
-    u.curtain.value = weather === 'rain' ? 1 : 0;
+    // 안개 속에서는 구름이 흐릿하다.
+    u.cloudAlpha.value = tone.fog ? 0.45 : 1;
+    u.curtain.value = tone.storm ? 1.45 : tone.wet ? 1 : 0;
+    u.mist.value = tone.fog;
     this.over = over;
     this.light.haze = hazeC.map((c) => c / 255) as [number, number, number];
     this.light.sunColor = mix3(hex3(tone.sky[6] ?? '#fff6ce'), [255, 118, 58], ss(16, 0, sp.e)).map((c) => c / 255) as [number, number, number];
     u.snow.value = tone.snow ? 1 : 0;
-    u.fog.value = cl(over * 0.8 + (tone.wet ? 0.3 : 0) + (tone.snow ? 0.2 : 0));
-    u.birds.value = weather === 'sun' ? 1 - ss(0.2, 0.5, n) : 0;
+    u.fog.value = cl(over * 0.8 + (tone.wet ? 0.3 : 0) + (tone.snow ? 0.2 : 0) + tone.fog * 0.3);
+    u.birds.value = weather === 'sun' || tone.fall > 0 ? 1 - ss(0.2, 0.5, n) : 0;
     // 창의 불빛: 저녁에 많고 새벽엔 적다.
     const m = ((minutes % 1440) + 1440) % 1440;
     const band = (a: number, c: number) => ss(a - 40, a + 40, m) * (1 - ss(c - 40, c + 40, m));
     u.lights.value = cl(0.06 + 0.42 * n + 0.12 * band(1020, 1380) - 0.3 * band(60, 330) + over * 0.08, 0.04, 0.75);
     // 비가 그친 뒤 해가 낮게 있으면 해 반대편에 무지개가 선다(10분).
-    if (this.weather === 'rain' && weather !== 'rain' && weather !== 'snow') this.bowFrom = seconds;
+    if ((this.weather === 'rain' || this.weather === 'storm') && !tone.wet && !tone.snow) this.bowFrom = seconds;
     this.weather = weather;
     // 재질 색: 바탕색(알베도) · 켜진 빛 · 안개. 밤의 어둠은 바탕 빛이 정하므로 여기서 어둡게 칠하지 않는다.
     const day = new Date(at + 9 * 3_600_000).getUTCDay();
@@ -821,7 +832,8 @@ export class TerraceView {
     for (let id = 1; id < b.mats.length; id++) {
       const mat = b.mats[id];
       let c: number[] = mat.sky ? mat.sky(sky) : hex3(mat.hex);
-      if (mat.kind === K_TREE) c = seasonLeaf(c as [number, number, number], month);
+      // 꽃비 · 낙엽 날에는 그 철이 아니어도 먼 나무가 벚꽃 · 단풍 빛이다.
+      if (mat.kind === K_TREE) c = seasonLeaf(c as [number, number, number], tone.fall === 1 ? 3 : tone.fall === 2 ? 9 : month);
       if (tone.wet && !mat.sky) c = [c[0] * 0.8, c[1] * 0.82, c[2] * 0.9];
       let level = 0;
       if (mat.kind === K_NEON) level = signs;
@@ -837,7 +849,8 @@ export class TerraceView {
       const o = id * 4, p = (256 + id) * 4, q = (512 + id) * 4;
       d[o] = cl(c[0], 0, 255); d[o + 1] = cl(c[1], 0, 255); d[o + 2] = cl(c[2], 0, 255); d[o + 3] = mat.kind;
       d[p] = on[0]; d[p + 1] = on[1]; d[p + 2] = on[2]; d[p + 3] = Math.round(cl(level) * 255);
-      d[q] = Math.round(cl(haze[mat.layer] * (1 + over * 0.7) + (tone.wet || tone.snow ? haze[mat.layer] * 0.4 : 0)) * 255);
+      // 안개: 뒤 겹은 거의 사라지고 앞 겹 · 간판 · 전봇대도 반쯤 묻힌다.
+      d[q] = Math.round(cl(haze[mat.layer] * (1 + over * 0.7) + (tone.wet || tone.snow ? haze[mat.layer] * 0.4 : 0) + (mat.layer > 0 ? tone.fog * [0, 0.5, 0.52, 0.42, 0.36, 0.32][mat.layer] : 0)) * 255);
       d[q + 1] = mat.sky ? 255 : 0;
     }
     this.palette.needsUpdate = true;
@@ -866,7 +879,7 @@ export class TerraceView {
     u.moon.value.y = Math.max(this.moonRow, Math.ceil(topRow) + 16);
     u.seconds.value = seconds % 600;
     // 구름: 바람은 돌풍처럼 세졌다 약해지고, 층마다 빠르기가 다르다(가까울수록 빠르다).
-    const run = windRun(seconds) * (this.weather === 'rain' ? 4.6 : 2.6), bob = reduce ? 0 : Math.round(Math.sin(seconds * 0.05) * 1.5);
+    const run = windRun(seconds) * (this.storm ? 6.4 : this.weather === 'rain' ? 4.6 : 2.6), bob = reduce ? 0 : Math.round(Math.sin(seconds * 0.05) * 1.5);
     const drifts = LAYER_SPEED.map((k) => (run * k) % VIEW_W);
     u.drifts.value.set(drifts[0], drifts[1], drifts[2]);
     u.bob.value = bob;
@@ -885,15 +898,17 @@ export class TerraceView {
     else u.plane.value.set(0, 0, 0, 0);
     // 별똥별: 맑은 밤, 40초에 한 번쯤 어딘가에.
     const mk = Math.floor(seconds / 40), mr = Math.abs(Math.sin(mk * 78.233) * 43758.5453) % 1, mAge = seconds - mk * 40 - mr * 30;
-    if (this.weather === 'sun' && this.n > 0.7 && !reduce && mAge > 0 && mAge < 0.7) {
+    if ((this.weather === 'sun' || this.weather === 'petal' || this.weather === 'leaf') && this.n > 0.7 && !reduce && mAge > 0 && mAge < 0.7) {
       u.meteor.value.set(viewColumn(mr * 360) + mAge * 60, 20 + mr * 40 + mAge * 30, 1 - mAge / 0.7, 14 + mr * 10);
     } else u.meteor.value.set(0, 0, 0, 0);
     // 번개: 비 오는 날 저녁 · 밤에 가끔 친다.
     let flash = 0, boltSeen = 0, bx = 0, by = 0, key = 0;
-    if (this.rain && !reduce && this.n > 0.25) {
-      key = Math.floor(seconds / 9);
-      const r = Math.abs(Math.sin(key * 12.9898) * 43758.5453) % 1, at = key * 9 + r * 5;
-      if (r < 0.45 && seconds >= at) { const age = seconds - at; flash = Math.exp(-age * 7) * 0.9; boltSeen = age < 0.25 ? 1 : 0; bx = viewColumn(180 + r * 160); by = 12 + r * 30; }
+    // 번개: 비 오는 날 저녁 · 밤에 가끔, 뇌우는 낮에도 자주(5초 마디마다 열에 일곱) 친다.
+    if (this.rain && !reduce && (this.storm || this.n > 0.25)) {
+      const beat = this.storm ? 5 : 9;
+      key = Math.floor(seconds / beat);
+      const r = Math.abs(Math.sin(key * 12.9898) * 43758.5453) % 1, at = key * beat + r * (beat - 1);
+      if (r < (this.storm ? 0.7 : 0.45) && seconds >= at) { const age = seconds - at; flash = Math.exp(-age * 7) * 0.9; boltSeen = age < 0.25 ? 1 : 0; bx = viewColumn(180 + r * 160); by = 12 + r * 30; }
     }
     u.flash.value = flash; u.bolt.value.set(bx, by, boltSeen, key);
     this.light.flash = flash;

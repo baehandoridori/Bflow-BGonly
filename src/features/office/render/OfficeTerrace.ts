@@ -41,7 +41,7 @@ const SHADOW_SIZE=2048;
 // 캐릭터의 색, 포즈나 방구 계산/가스 그림은 바꾸지 않는다.
 export function terraceUniforms() {
  return {
-  exterior:{value:0}, period:{value:new Vector3()}, rainSnow:{value:new Vector2()},
+  exterior:{value:0}, period:{value:new Vector3()}, rainSnow:{value:new Vector2()}, weatherMore:{value:new Vector4()},
   inverseViewProjection:{value:new Matrix4()}, viewProjection:{value:new Matrix4()}, screenDots:{value:new Vector2()},
   seconds:{value:0}, sunDirection:{value:0},
   deckEdges:{value:null as DataTexture | null}, deckRect:{value:new Vector4()},
@@ -59,6 +59,7 @@ export const terraceBlit = `
  uniform float exterior,seconds,sunDirection;
  uniform vec3 period;
  uniform vec2 rainSnow,screenDots;
+ uniform vec4 weatherMore;
  uniform mat4 inverseViewProjection,viewProjection;
  varying vec2 vUv;
  ${TERRACE_LIGHT_GLSL}
@@ -111,6 +112,8 @@ export const terraceBlit = `
   if(exterior<.5)return;
   float n=period.x, dusk=period.y, over=period.z;
   float rain=rainSnow.x, snow=rainSnow.y;
+  // 새 날씨: 뇌우(더 세찬 비), 안개, 내리는 것(1 꽃잎 · 2 낙엽).
+  float storm=weatherMore.x, mist=weatherMore.y, fall=weatherMore.z;
   vec2 dotPos=floor(vUv*screenDots);
   float depth=texture2D(terraceDepth,vUv).x;
   vec3 rgb=src.rgb;
@@ -173,6 +176,12 @@ export const terraceBlit = `
      vec4 mark=texture2D(snowSteps,vec2(footprint.x,1.-footprint.y));
      rgb=mix(rgb,mix(vec3(.32,.36,.49),vec3(.97,.99,1.),mark.r)-n*.13,mark.a);
     }
+    if(fall>0.&&rnd(cell*1.31+7.)>.985){
+     // 데크에 내려앉은 꽃잎 · 낙엽(널의 작은 칸마다 드문드문).
+     float h=rnd(cell+2.);
+     vec3 pc=fall<1.5?mix(vec3(1.,.78,.85),vec3(1.,.93,.95),h):h<.4?vec3(.86,.36,.18):h<.75?vec3(.93,.56,.2):vec3(.93,.78,.3);
+     rgb=mix(rgb,pc*mix(vec3(1.),vec3(.5,.56,.82),n),.85);
+    }
    }
    if(wall && p.y>.0) {
     // 벽등: 갓 아래로 벽을 쓸어내리는 빛과 또렷한 등 한 점(바닥에 비친 등의 주인이 보이게).
@@ -209,17 +218,22 @@ export const terraceBlit = `
    }
   }
   // 풍경과 같은 저해상도 픽셀 단위의 앞·뒤 강수층.
-  if(rain+snow>.5){
+  // 안개: 화면을 천천히 흐르는 옅은 결(도트 단으로 끊는다). 먼 것은 이미 빛 계산의 안개에 묻힌다.
+  if(mist>0.){
+   float wisp=tlNoise(vec2(dotPos.x/150.+seconds*.02,dotPos.y/60.));
+   rgb=mix(rgb,tlFog.rgb,floor(mist*(.1+.24*smoothstep(.42,.8,wisp))*6.+bay)/6.);
+  }
+  if(rain+snow+fall>.5){
    // 비는 세 겹(먼 것은 짧고 옅게, 가까운 것은 길고 진하게), 바람이 셀수록 더 눕는다. 눈은 두 겹.
    for(int k=0;k<3;k++){
     float f=float(k);
     if(rain<.5&&k>1)break;
-    float speed=mix(18.+f*13.,150.+f*95.,rain);
-    float slant=rain>.5?.1+.07*tlCloud.w+f*.02:.19;
-    vec2 pos=dotPos+floor(vec2(seconds*speed*slant+snow*4.*sin(seconds*1.6+f),seconds*speed));
+    float speed=fall>.5?9.+f*7.:mix(18.+f*13.,150.+f*95.,rain)*(1.+.25*storm);
+    float slant=rain>.5?.1+.07*tlCloud.w+f*.02+.06*storm:fall>.5?.3+.1*tlCloud.w:.19;
+    vec2 pos=dotPos+floor(vec2(seconds*speed*slant+snow*4.*sin(seconds*1.6+f)+fall*7.*sin(seconds*1.1+f*2.),seconds*speed));
     if(rain>.5)pos.x-=floor(pos.y*slant);
     float len=4.+f*4.;
-    vec2 cellSize=rain>.5?vec2(11.+8.*f,22.+16.*f):vec2(20.+9.*f,19.+12.*f);
+    vec2 cellSize=rain>.5?floor(vec2(11.+8.*f,22.+16.*f)*(1.-.35*storm)):fall>.5?vec2(31.+12.*f,29.+14.*f):vec2(20.+9.*f,19.+12.*f);
     vec2 id=floor(pos/cellSize)+f*777.;
     vec2 uv=mod(pos,cellSize);
     vec2 offset=floor(vec2(rnd(id),rnd(id+31.))*(cellSize-vec2(3.,rain>.5?len+2.:8.)))+1.;
@@ -228,7 +242,16 @@ export const terraceBlit = `
      // 빗줄기: 위는 옅고 아래(떨어지는 머리)는 진하다. 밤에는 푸르스름하게 어둡다.
      if(q.x==0.&&q.y>=0.&&q.y<len&&rnd(id-5.)>.22){
       float head=q.y/len;
-      rgb=mix(rgb,mix(vec3(.78,.86,.99),vec3(.52,.6,.8),n*.5),(.13+.1*f)*(.45+.75*head));
+      rgb=mix(rgb,mix(vec3(.78,.86,.99),vec3(.52,.6,.8),n*.5),(.13+.1*f)*(1.+.4*storm)*(.45+.75*head));
+     }
+    }else if(fall>.5){
+     // 꽃잎 · 낙엽: 납작한 조각이 뒤집히며(가로 · 세로가 바뀌며) 내린다. 가까운 겹일수록 크다. 뒤집힌 쪽은 조금 어둡다.
+     float flip=step(.5,fract(seconds*(.5+rnd(id+4.))+rnd(id+9.)));
+     vec2 size=mix(vec2(2.+f,1.+f),vec2(1.+f,2.+f),flip);
+     if(rnd(id-12.)>.4&&q.x>=0.&&q.x<=size.x&&q.y>=0.&&q.y<=size.y){
+      float h=rnd(id+21.);
+      vec3 pc=fall<1.5?mix(vec3(1.,.76,.84),vec3(1.,.94,.96),h):h<.4?vec3(.86,.34,.16):h<.75?vec3(.94,.56,.18):vec3(.95,.8,.3);
+      rgb=mix(rgb,pc*(1.-.18*flip)*mix(vec3(1.),vec3(.55,.6,.85),n),.8+f*.1);
      }
     }else if(rnd(id-12.)>.34){
      if(q.x>=0.&&q.x<=f&&q.y>=0.&&q.y<=f)rgb=mix(rgb,vec3(1.),.69+f*.28);
@@ -417,8 +440,8 @@ export class OfficeTerrace {
  private shine(renderer:WebGLRenderer,tone:TerraceTone,minutes:number,theta:number,focus:{x:number;z:number},t:number){
   const u=this.uniforms,L=this.outlook.light,n=tone.n;
   // 해가 지면 달이 그 자리를 잇는다: 보름일수록 · 높이 뜰수록 밝고 푸른 빛, 그림자도 달 반대쪽으로 진다.
-  const sunK=ss(-1,8,L.e)*(1-tone.over*.85)*(1-L.cover*.72)*(tone.wet||tone.snow?.3:1)*(1-n);
-  const moonK=L.moonLit*ss(.4,.9,n)*.5*(tone.wet||tone.snow?.4:1);
+  const sunK=ss(-1,8,L.e)*(1-tone.over*.85)*(1-L.cover*.72)*(tone.storm?.12:tone.wet||tone.snow?.3:tone.fog?.4:1)*(1-n);
+  const moonK=L.moonLit*ss(.4,.9,n)*.5*(tone.storm?.15:tone.wet||tone.snow?.4:tone.fog?.35:1);
   const moon=moonK>sunK;
   const e=(moon?L.moonE:L.e)*Math.PI/180,phi=((moon?L.moonAz:L.az)-153)*Math.PI/180;
   u.tlSun.value.set(Math.cos(e)*Math.cos(phi),Math.sin(e),Math.cos(e)*Math.sin(phi),moon?moonK:sunK);
@@ -430,12 +453,13 @@ export class OfficeTerrace {
   this.shadowAt.x+=Math.cos(theta)*step*.35;this.shadowAt.y-=Math.sin(theta)*step*.35;
   this.shadowAt.set(this.shadowAt.x%256,this.shadowAt.y%256);
   // z: 그림자를 드리우는 구름의 몫(맑으면 열에 넷, 흐리면 여섯, 비 · 눈이면 거의 모두).
-  u.tlCloud.value.set(this.shadowAt.x,this.shadowAt.y,tone.wet?.95:tone.snow?.82:tone.over>.4?.62:.42,L.wind);
+  u.tlCloud.value.set(this.shadowAt.x,this.shadowAt.y,tone.storm?.98:tone.wet?.95:tone.snow?.82:tone.over>.4?.62:.42,L.wind);
   u.tlMisc.value.set(L.flash,tone.wet?1:0,t%600,n);
-  u.tlFog.value.set(L.haze[0],L.haze[1],L.haze[2],tone.wet?.55:tone.snow?.5:tone.over*.3+.06+n*.1);
+  // 안개는 1 을 넘겨 '가까이서부터 짙게'를 알린다(terraceLight.ts 의 안개).
+  u.tlFog.value.set(L.haze[0],L.haze[1],L.haze[2],tone.fog?1.8:tone.storm?.65:tone.wet?.55:tone.snow?.5:tone.over*.3+.06+n*.1);
   u.tlFocus.value.set(focus.x,focus.z);
   // 밤의 불빛: 가로등 · 옥상 전구 줄 → 달리는 차의 전조등 → 문을 연 가게 앞(1층).
-  const lamps=ss(.15,.45,n),cars=Math.max(ss(.2,.5,n),tone.wet?.7:0),shops=ss(.12,.45,n);
+  const lamps=ss(.15,.45,n),cars=Math.max(ss(.2,.5,n),tone.wet||tone.fog?.7:0),shops=ss(.12,.45,n);
   const m=((minutes%1440)+1440)%1440,sunday=terraceWeekdayAt()===0;
   let c=0;
   const pos=u.tlLightPos.value,col=u.tlLightCol.value;
@@ -801,6 +825,7 @@ export class OfficeTerrace {
   this.roof.visible=this.roofOn&&front<.999;
   u.period.value.set(tone.n,tone.dusk,tone.over);
   u.rainSnow.value.set(tone.wet?1:0,tone.snow?1:0);
+  u.weatherMore.value.set(tone.storm?1:0,tone.fog,tone.fall,0);
   u.screenDots.value.set(width,height);
   u.sunDirection.value=Math.max(-1.15,Math.min(1.15,(750-w.minutes)/252));
   u.seconds.value=t%600;

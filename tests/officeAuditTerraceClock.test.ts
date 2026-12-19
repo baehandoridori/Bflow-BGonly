@@ -38,7 +38,9 @@ test('nothing moved: the Seoul month and the weather of every half hour are what
   for (let i = 0; i < 366 * 48; i++) {
     const at = start + i * 1_800_000 + (i * 7919) % 1_800_000;
     assert.equal(terraceMonthAt(at), oldMonth(at), new Date(at).toISOString());
-    assert.equal(terraceSkyAt(at), oldSkyAt(at), new Date(at).toISOString());
+    // 새 날씨(v1.170.0)는 옛 날씨의 같은 구간 안에서만 나온다 — 바탕 날씨로 되돌리면 그대로다.
+    const sky = terraceSkyAt(at), base = sky === 'fog' ? 'cloud' : sky === 'storm' ? 'rain' : sky === 'petal' || sky === 'leaf' ? 'sun' : sky;
+    assert.equal(base, oldSkyAt(at), new Date(at).toISOString());
   }
 });
 

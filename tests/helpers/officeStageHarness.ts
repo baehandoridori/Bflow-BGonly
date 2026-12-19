@@ -119,7 +119,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     autoClear = true; outputColorSpace = ''; capabilities = { getMaxAnisotropy: () => 1 }; info = { memory: { geometries: 0, textures: 0 }, render: { calls: 1 } };
     state = { buffers: { stencil: { setTest() {}, setMask() {}, setFunc() {}, setOp() {}, setLocked() {} } } };
     getContext() { return { isContextLost: () => false, getFramebufferAttachmentParameter: () => 24, getContextAttributes: () => ({ antialias: true, stencil: true }) }; }
-    setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} setClearColor() {} clear() {} clearDepth() {} render() {} dispose() {} forceContextLoss() {}
+    setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} getRenderTarget() { return null; } setClearColor() {} clear() {} clearDepth() {} render() {} dispose() {} forceContextLoss() {}
   }
   Object.assign(glass, { devicePixelRatio: 1 });
   const module = { exports: {} as { OfficeStage: typeof OfficeStage } };

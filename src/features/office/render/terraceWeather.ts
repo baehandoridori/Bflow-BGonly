@@ -1,10 +1,12 @@
 import type { OfficeLiveEvent } from '../../../shared/officeLive.ts';
-import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
+import { OFFICE_EXTRA_SKIES, officeSkyBase } from '../../../shared/officeDeed.ts';
+import type { OfficeExtraSky, OfficeLiveDeed } from '../../../shared/officeDeed.ts';
 import { districtLight } from './terraceSky.js';
 import type { TerraceTone } from './terraceSky.js';
 
+/** 동료에게 보내는 번호(m)는 앞 다섯(옛 앱이 아는 것)뿐이다. 새 날씨는 바탕 날씨의 번호에 이름(w)을 얹어 보낸다(officeDeed.ts). */
 const modes = ['auto','sun','cloud','rain','snow'] as const;
-type Mode = typeof modes[number];
+type Mode = typeof modes[number] | OfficeExtraSky;
 type Sky = Exclude<Mode,'auto'>;
 type WeatherBridge = {
   onOfficeLive?:(callback:(event:OfficeLiveEvent)=>void)=>()=>void;
@@ -34,15 +36,21 @@ export function terraceMonthAt(at = Date.now()):number {
 export function terraceLight(minutes:number, weather:string, at = Date.now()):TerraceTone {
   return districtLight(minutes, weather, terraceMonthAt(at));
 }
-/** 자동으로 되돌려도 서울 시간으로 같은 30분 구간이면 어느 기기에서나 같은 날씨다. */
+/**
+ * 자동으로 되돌려도 서울 시간으로 같은 30분 구간이면 어느 기기에서나 같은 날씨다. 새 날씨(꽃비 · 낙엽 · 안개 · 뇌우)는 철 · 때에 맞는
+ * 바탕 날씨의 몫 안에서만 나오므로, 새 날씨를 모르는 옛 앱도 그 구간을 같은 바탕 날씨(맑음 · 흐림 · 비)로 본다.
+ */
 export function terraceSkyAt(at:number):Sky {
   const local = at + KST;
   const index = Math.floor(local / HALF_HOUR);
   let hash = Math.imul(index,0x45d9f3b);
   hash = Math.imul(hash ^ (hash >>> 16),0x45d9f3b);
   const u = ((hash ^ (hash >>> 16)) >>> 0) / 4294967296;
-  const winter = [11,0,1].includes(terraceMonthAt(at));
-  return u < .53 ? 'sun' : u < .75 ? 'cloud' : u < .96 ? winter ? 'snow' : 'rain' : winter ? 'rain' : 'snow';
+  const month = terraceMonthAt(at), minute = minuteAt(at), winter = [11,0,1].includes(month);
+  if (u < .53) return month === 3 && u < .3 ? 'petal' : (month === 9 || month === 10) && u < .24 ? 'leaf' : 'sun';
+  if (u < .75) return minute >= 300 && minute < 600 && u < .66 ? 'fog' : 'cloud';
+  if (u < .96) return winter ? 'snow' : month >= 5 && month <= 8 && u >= .89 ? 'storm' : 'rain';
+  return winter ? 'rain' : 'snow';
 }
 const first = Date.now();
 let state:TerraceSelection = {enabled:true,blind:0,live:true,minutes:minuteAt(first),mode:'auto',weather:terraceSkyAt(first)};
@@ -81,7 +89,10 @@ export function shareTerraceWeather(canEdit:boolean,api?:WeatherBridge) {
   function cancel(){if(pending!==undefined)clearTimeout(pending);pending=undefined}
   function send(){
     cancel();
-    if(canEdit)api?.officeLiveDeed?.({v:1,k:'z',m:modes.indexOf(mode) as 0|1|2|3|4,...(minutes===undefined?{}:{t:minutes})});
+    if(!canEdit)return;
+    const extra=(OFFICE_EXTRA_SKIES as readonly string[]).includes(mode)?mode as OfficeExtraSky:undefined;
+    const m=modes.indexOf(extra?officeSkyBase(extra):mode as typeof modes[number]) as 0|1|2|3|4;
+    api?.officeLiveDeed?.({v:1,k:'z',m,...(extra?{w:extra}:{}),...(minutes===undefined?{}:{t:minutes})});
   }
   function receive(next:Mode='auto',time?:number){
     if(next===state.mode&&fixed()===time)return;
@@ -91,7 +102,7 @@ export function shareTerraceWeather(canEdit:boolean,api?:WeatherBridge) {
   const unwatch=api.onOfficeLive(event=>{
     if(event.t==='weather'){
       author=event.u;
-      receive(modes[event.mode],event.minutes);
+      receive(event.sky??modes[event.mode],event.minutes);
     }else if(event.t==='status'&&!event.on){
       present.clear();cancel();
       if(!canEdit)receive();

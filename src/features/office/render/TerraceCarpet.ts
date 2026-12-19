@@ -34,7 +34,7 @@ uniform vec4 cpRect;
 vec3 cpGlow=vec3(0.);
 float cpHash(vec3 p){return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);}
 // 지평선에 가까울수록(먼 블록) 안개에 묻힌다 — 먼 풍경의 밑동과 이어지게.
-float cpHaze(){return .55*(1.-.6*tlFog.a)*smoothstep(cpLook.y-cpLook.z*7.,cpLook.y,gl_FragCoord.y);}
+float cpHaze(){return .55*(1.-.6*min(tlFog.a,1.))*smoothstep(cpLook.y-cpLook.z*7.,cpLook.y,gl_FragCoord.y);}
 float cpOut(){vec2 d=max(max(cpRect.xy-tlW.xz,tlW.xz-cpRect.zw),0.);return length(d);}
 // 둘레의 끝과 먼 풍경의 지평선 근처는 4×4 차례로 점을 버려 안개 · 풍경에 녹인다.
 void cpCut(){

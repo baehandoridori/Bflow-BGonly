@@ -9,7 +9,7 @@
  */
 // @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(electron 쪽 검사만 막는다. 화면 쪽 검사에서는 오류가 아니라 expect-error 를 쓸 수 없다).
 import { parseOfficeDeed } from './officeDeed.ts';
-import type { OfficeLiveDeed } from './officeDeed.ts';
+import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';
 
 /** 메시지의 버전. 다르면 서로 안 보일 뿐이다 — 종류를 더할 때는 올리지 않고 새 k 를 쓴다. */
 export const OFFICE_LIVE_V = 1;
@@ -32,7 +32,7 @@ export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?
 
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
-  | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4; minutes?: number }
+  | { t: 'weather'; u: string; mode: 0 | 1 | 2 | 3 | 4; sky?: OfficeExtraSky; minutes?: number }
   | { t: 'motion'; s: string; frame: OfficeMotionFrame }
   | { t: 'club'; u: string; frame: OfficeClubFrame }
   | { t: 'status'; on: boolean; pace: 'normal' | 'slow' | 'spent' }
@@ -457,7 +457,7 @@ export class OfficeLiveRoom {
     }
     const move = parseOfficeMove(raw), deed = move ? null : parseOfficeDeed(raw), mine = link.u === this.options.me;
     if (deed?.k === 'z') {
-      if (link.u === this.options.weatherOwner) this.options.event({ t: 'weather', u: link.u, mode: deed.m, ...(deed.t === undefined ? {} : { minutes: deed.t }) });
+      if (link.u === this.options.weatherOwner) this.options.event({ t: 'weather', u: link.u, mode: deed.m, ...(deed.w ? { sky: deed.w } : {}), ...(deed.t === undefined ? {} : { minutes: deed.t }) });
       return;
     }
     // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.

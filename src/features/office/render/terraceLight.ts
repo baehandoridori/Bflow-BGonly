@@ -198,9 +198,11 @@ export const TERRACE_LIGHT_GLSL = `
   // 빗방울
   if(wet>0.)col=mix(col,vec3(.62,.7,.82),.35*tlSplash(wp,2.2));
   // 안개: 테라스에서 멀어질수록(비 · 눈 · 흐림 · 밤의 도시 불빛)
+  // 안개 날(tlFog.a 가 1 을 넘는 만큼)은 테라스 가까이서부터 짙어지고 둘레 동네도 거의 묻힌다.
   if(tlFog.a>0.){
-   float far=length(wp.xz-tlFocus)-24.;
-   float fq=tlStep(clamp(far/70.,0.,1.)*tlFog.a*TL_FOG_SCALE,bay,6.);
+   float dense=max(tlFog.a-1.,0.);
+   float far=length(wp.xz-tlFocus)-24.*(1.-dense*.9);
+   float fq=tlStep(clamp(far/(70.-45.*dense),0.,1.)*min(tlFog.a,1.)*min(1.,TL_FOG_SCALE+dense),bay,6.);
    col=mix(col,tlFog.rgb,fq);
   }
   return col;

@@ -17,13 +17,31 @@ test('서울 시간 30분 단위가 고정되고 자동을 재선택해도 재�
     seen.add(sky);
     assert.equal(terraceSkyAt(block+1799999),sky);
   }
-  assert.deepEqual([...seen].sort(),['cloud','rain','snow','sun']);
+  for(const base of ['cloud','rain','snow','sun'])assert.ok(seen.has(base),base);
+  for(const sky of seen)assert.ok(['cloud','rain','snow','sun','fog'].includes(sky),sky);
   const sky=terraceSkyAt(Date.now());
   for(let i=0;i<12;i++){
     changeWeather({mode:i%2?'rain':'snow'});
     changeWeather({mode:'auto'});
     assert.equal(readWeather().weather,sky);
   }
+});
+
+test('새 날씨는 옛 앱의 자동 날씨와 같은 바탕 날씨 구간에서만 나온다',()=>{
+  // v1.169.0 까지의 자동 날씨(새 날씨를 모르는 앱이 계산하는 값).
+  const old=(at:number)=>{
+    const index=Math.floor((at+9*3600000)/1800000);
+    let hash=Math.imul(index,0x45d9f3b);hash=Math.imul(hash^(hash>>>16),0x45d9f3b);
+    const u=((hash^(hash>>>16))>>>0)/4294967296, winter=[11,0,1].includes(new Date(at+9*3600000).getUTCMonth());
+    return u<.53?'sun':u<.75?'cloud':u<.96?winter?'snow':'rain':winter?'rain':'snow';
+  };
+  const base:Record<string,string>={fog:'cloud',storm:'rain',petal:'sun',leaf:'sun'};
+  const seen=new Set<string>();
+  for(let at=Date.parse('2026-12-31T15:00:00Z'),end=at+366*86400000;at<end;at+=1800000){
+    const sky=terraceSkyAt(at);seen.add(sky);
+    assert.equal(base[sky]??sky,old(at),new Date(at).toISOString());
+  }
+  assert.deepEqual([...seen].sort(),['cloud','fog','leaf','petal','rain','snow','storm','sun']);
 });
 
 test('날씨와 고정 시각만 공유, 시각 변경은 모아 보내며 손님에게서 재전송되지 않는다',async()=>{
@@ -49,6 +67,12 @@ test('날씨와 고정 시각만 공유, 시각 변경은 모아 보내며 손�
     assert.deepEqual(sent.slice(3),[{v:1,k:'z',m:0,t:0}]);
     changeWeather({live:true});
     assert.deepEqual(sent[4],{v:1,k:'z',m:0});
+    // 새 날씨는 옛 앱이 아는 바탕 번호에 이름을 얹는다.
+    changeWeather({mode:'fog'});
+    assert.deepEqual(sent[5],{v:1,k:'z',m:2,w:'fog'});
+    changeWeather({mode:'petal'});
+    assert.deepEqual(sent[6],{v:1,k:'z',m:1,w:'petal'});
+    changeWeather({mode:'auto'});
   }finally{off?.()}
   const guestOff=shareTerraceWeather(false,api);
   try {
@@ -56,10 +80,12 @@ test('날씨와 고정 시각만 공유, 시각 변경은 모아 보내며 손�
     assert.equal(readWeather().weather,'snow');
     assert.equal(readWeather().minutes,100);
     assert.equal(readWeather().blind,2);
-    assert.equal(sent.length,5);
+    assert.equal(sent.length,8);
     assert.equal(readWeather().live,false);
     hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:4});
     assert.equal(readWeather().live,true);
+    hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:3,sky:'storm'});
+    assert.equal(readWeather().weather,'storm');
     hear({t:'weather',u:OFFICE_OWNER_USER_ID,mode:0,minutes:0});
     assert.equal(readWeather().minutes,0);
     hear({t:'here',people:[]});
@@ -83,6 +109,11 @@ test('받는 쪽도 명단과 실시간 접속을 확인해 주인 외의 날씨
   assert.deepEqual(sent,[]);
   for(const m of [null,undefined,1.5,'auto',-1,5])assert.equal(parseOfficeDeed({...switcher,m}),null);
   for(const t of [-1,1440,null,'12:00',12.5,NaN])assert.equal(parseOfficeDeed({...switcher,t}),null);
+  // 새 날씨 이름은 바탕 번호와 맞을 때만 남고, 맞지 않거나 모르는 이름이면 이름만 버린다(일은 그대로).
+  assert.deepEqual(parseOfficeDeed({...switcher,w:'fog'}),{v:1,k:'z',m:2,w:'fog'});
+  assert.deepEqual(parseOfficeDeed({...switcher,w:'storm'}),{v:1,k:'z',m:2});
+  assert.deepEqual(parseOfficeDeed({...switcher,w:'tornado',t:10}),{v:1,k:'z',m:2,t:10});
+  assert.deepEqual(parseOfficeDeed({v:1,k:'z',m:3,w:'storm',t:5}),{v:1,k:'z',m:3,w:'storm',t:5});
   live.message({...switcher,s:'other001',u:OFFICE_OWNER_USER_ID,t:400});
   live.message({...switcher,s:'owner001',m:77});
   live.message({...switcher,s:'owner001'});
