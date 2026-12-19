@@ -48,6 +48,7 @@ const VIEW_LABELS: Record<ViewMode, string> = {
   'background-library': '배경 라이브러리',
   'bae-gyeong': 'BAE경',
   office: '사무실',
+  'office-lab': '밤 사무실 실험실',
   playground: '배플레이그라운드',
   settings: '설정',
 };
