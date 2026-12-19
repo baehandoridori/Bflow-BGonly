@@ -861,15 +861,18 @@ export class TerraceView {
    * 그리는 장마다: 보는 방향과 흐르는 것들(구름 · 비행기 · 번개 · 무지개 · 별똥별).
    * horizon: 지평선이 화면의 어디에 오나(0 = 아래 끝, 1 = 위 끝). span: 화면 높이에 그림이 몇 배(SPAN 줄 단위) 들어가나.
    */
-  frame(offsetX: number, horizon: number, repeatX: number, span: number, seconds: number, reduce = false, width = 0, height = 0): void {
+  frame(offsetX: number, horizon: number, repeatX: number, span: number, seconds: number, reduce = false, width = 0, height = 0, dotScale = 1): void {
     const u = this.material.uniforms;
+    // 그림 한 점이 화면의 도트 몇 개(k)인지: 화면 높이에 span 배가 들어가게. 단, 한 점은 화면의 실제 점 둘보다 작게 하지 않고(그보다 작으면
+    // 도트 그림이 아니라 사진처럼 보인다), 화면 너비가 360° 그림의 4분의 3을 넘게 담지 않는다(넘으면 같은 거리가 되풀이되어 보인다).
+    const dotsOf = (h: number) => Math.max(1, Math.round(h / (SPAN * span)), Math.ceil(2 / Math.max(1, dotScale)), Math.ceil(width / (VIEW_W * 0.75)));
     // 하늘이 늘 보이게(시안처럼): 지평선을 맞춘 자리에서 화면 맨 윗줄이 시안의 하늘 윗부분(SKY_TOP)보다 아래로 내려가면, 그림을 그만큼
     // 내려 맨 윗줄을 하늘에 붙인다 — 지평선(건물의 밑동)은 사무실 벽 뒤로 숨는다. 줌을 빼 벽이 내려가면 지평선이 다시 벽에 붙는다.
-    const rowsOf = (h: number) => (width > 0 && height > 0 ? h * height / Math.max(1, Math.round(height / (SPAN * span))) : h * span * SPAN);
+    const rowsOf = (h: number) => (width > 0 && height > 0 ? h * height / dotsOf(height) : h * span * SPAN);
     if (HZ - rowsOf(1 - horizon) > SKY_TOP) horizon = 1 - (HZ - SKY_TOP) / rowsOf(1);
     if (width > 0 && height > 0) {
       // 또렷한 도트: 그림의 한 점이 화면의 정수 배(k×k 칸)가 되게 배율을 맞추고, 점의 경계를 화면 칸에 붙인다(고르지 않은 점 너비가 없게).
-      const k = Math.max(1, Math.round(height / (SPAN * span))), centre = offsetX + repeatX / 2;
+      const k = dotsOf(height), centre = offsetX + repeatX / 2;
       repeatX = width / (VIEW_W * k); span = height / (SPAN * k);
       offsetX = Math.round((centre - repeatX / 2) * VIEW_W) / VIEW_W;
       u.frame.value.set(offsetX, 1 - (HZ + Math.round((horizon * height) / k)) / SPAN, repeatX, span);

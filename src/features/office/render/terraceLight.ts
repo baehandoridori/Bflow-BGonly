@@ -190,8 +190,9 @@ export const TERRACE_LIGHT_GLSL = `
    L+=lc.rgb*f*f*face;
   }
   // 등이 바닥을 밝히는 둥근 빛과 젖은 바닥에 길게 비친 빛을 합친 세기로 한 번에 끊는다 — 둘이 한 겹으로 섞인다.
+  // 네 단(웅덩이 둘레 한 겹 + 밝은 가운데). 여섯 단이면 옅은 겹이 여럿 겹쳐 중간 · 먼 줌에서 부드러운 원(블롭)처럼 보였다.
   vec3 Rw=min(R*.42,vec3(.32))*wet;
-  float share=tlShare(max(max(L.r,L.g),L.b)*.3+max(max(Rw.r,Rw.g),Rw.b),bay,6.);
+  float share=tlShare(max(max(L.r,L.g),L.b)*.3+max(max(Rw.r,Rw.g),Rw.b),bay,4.);
   // 밝은 것(흰 간판 · 창)은 덜 밝힌다 — 하얗게 날아가지 않게.
   float lum=max(col.r,max(col.g,col.b));
   col+=(L*(col*1.7+.03)*(1.-lum*.8)+Rw)*share;
