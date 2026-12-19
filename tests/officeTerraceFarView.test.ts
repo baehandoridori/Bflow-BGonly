@@ -68,6 +68,6 @@ test('크게 물러나면 테라스를 화면 아래쪽으로', () => {
   for (let far = 1; far <= 5; far += 0.1) { const lift = officeTerraceLift(far); assert.ok(lift >= prev); prev = lift; }
   const stage = read('src/features/office/render/OfficeStage.ts');
   assert.match(stage, /const skyward = this\.terraceOutside\(\) && !track \? Math\.round\(this\.view\.lowH \* officeTerraceLift\(this\.terraceFar\(\)\)\) : 0;/);
-  assert.match(stage, /if \(skyward > 0\) camera\.setViewOffset\(this\.view\.lowW, this\.view\.lowH, 0, -skyward, this\.view\.lowW, this\.view\.lowH\);\n\s*else if \(camera\.view\) camera\.clearViewOffset\(\);/, '옮기지 않을 때는 지운다');
+  assert.match(stage, /if \(skyward > 0\) camera\.setViewOffset\(this\.view\.lowW, this\.view\.lowH, 0, -skyward, this\.view\.lowW, this\.view\.lowH\);\r?\n\s*else if \(camera\.view\) camera\.clearViewOffset\(\);/, '옮기지 않을 때는 지운다');
   assert.match(stage, /this\.reduce, this\.terraceFar\(\), this\.view\?\.scale \?\? 1\);/, '테라스에 거리와 도트 굵기를 넘긴다');
 });
