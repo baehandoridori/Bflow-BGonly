@@ -164,7 +164,13 @@ export class OfficeDaylight {
   private active=false;
   private dirty=true;
   private backing:MeshBasicMaterial|null=null;
+  /** 불 끈 실내의 동적 조명(v1.172.0)이 창빛을 대신 비추는 동안은 그린 햇빛을 숨긴다. */
+  private beamHidden=false;
   constructor(world:Scene){this.world=world;}
+  hideBeam(hidden:boolean){
+    this.beamHidden=hidden;
+    if(this.beam)this.beam.visible=this.active&&!hidden;
+  }
   layout(grid:OfficeGrid,layout:Layout,veil:MeshBasicMaterial){
     this.grid=grid; this.sources=lightSources(grid,layout);this.backing=veil;
   }
@@ -196,7 +202,7 @@ export class OfficeDaylight {
       this.glass.forEach(paint=>paint(tone,active?state.blind:0));
       this.backing?.color.copy(officeColor(tone&&state.blind!==2?tone.sky[1]:'#15121a'));
     }
-    if(this.beam)this.beam.visible=active;
+    if(this.beam)this.beam.visible=active&&!this.beamHidden;
     if(!tone)return;
     if(!this.beam){
       this.pixels=createOfficePixels(grid.w*dots,grid.d*dots);
@@ -204,6 +210,7 @@ export class OfficeDaylight {
       const mesh=this.beam=new Mesh(new PlaneGeometry(grid.w,grid.d),mat);
       mesh.rotation.x=-Math.PI/2;
       mesh.position.set(grid.x0+grid.w/2,.008,grid.z0+grid.d/2);
+      mesh.visible=!this.beamHidden;
       this.world.add(mesh);
     }
     const px=this.pixels!;

@@ -67,7 +67,9 @@ test('colours go in exactly as written: no conversion on the way in, none on the
   assert.equal('#' + hex2(css.r) + hex2(css.g) + hex2(css.b), '#0f1117');
   assert.equal(OFFICE_OUTPUT_COLOR_SPACE, LinearSRGBColorSpace);
   // every colour in the office's render code is made by officeColor, and no texture is tagged with a colour space
-  const renderFiles = readdirSync(new URL('../src/features/office/render/', import.meta.url)).filter((file) => file !== 'officeColor.ts');
+  // 아래 폴더(light/ — 불 끈 사무실의 조명, v1.172.0)의 것도 같은 규칙이다.
+  const renderFiles = (readdirSync(new URL('../src/features/office/render/', import.meta.url), { recursive: true }) as string[])
+    .map((file) => file.replaceAll('\\', '/')).filter((file) => /\.[jt]sx?$/.test(file) && file !== 'officeColor.ts');
   for (const file of ['OfficeScene.ts', 'OfficeStage.ts', 'officeFurnitureMesh.ts', 'officeTexture.ts']) assert.ok(renderFiles.includes(file), file);
   for (const file of renderFiles) {
     const source = readFileSync(new URL(`../src/features/office/render/${file}`, import.meta.url), 'utf8');

@@ -87,6 +87,8 @@ export class OfficeLiveLink {
   private toldPlays = false;
   /** 지금 열려 있는 창문 · 테라스 문. 아무도 만진 적이 없으면 null(새 무대에 넣을 것도 없다). */
   private vents: ReadonlySet<string> | null = null;
+  /** 사무실 불(v1.172.0): 마지막으로 들은 것 — 꺼짐이면 true. 아무도 만진 적이 없으면 null. */
+  private dark: boolean | null = null;
   /** 내가 물었다고 알린 담배가 저절로 꺼지는 때. 물고 있지 않으면 0. */
   private smokeTill = 0;
   /** 무대를 치우기 앞에 물어 둔 자리. */
@@ -158,6 +160,7 @@ export class OfficeLiveLink {
     if (stage && this.now.live) {
       for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
       if (this.vents) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'n', w: [...this.vents] } });
+      if (this.dark !== null) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'i', o: this.dark ? 0 : 1 } });
     }
     this.aim();
   }
@@ -195,7 +198,8 @@ export class OfficeLiveLink {
     this.options.bridge.deed?.(deed);
   }
   private noteVents(deed: OfficeLiveDeed): void {
-    if (deed.k === 'n') this.vents = new Set(deed.w);
+    if (deed.k === 'i') this.dark = deed.o === 0;
+    else if (deed.k === 'n') this.vents = new Set(deed.w);
     else if (deed.k === 'w') {
       const open = new Set(this.vents);
       if (deed.o) open.add(deed.p); else open.delete(deed.p);

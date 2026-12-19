@@ -494,7 +494,8 @@ export class OfficeLiveRoom {
       return;
     }
     // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.
-    if (deed && (!mine || deed.k === 'w' || deed.k === 'n')) this.options.event({ t: 'deed', u: link.u, deed });
+    // 사무실 불(i)도 같은 까닭으로 준다.
+    if (deed && (!mine || deed.k === 'w' || deed.k === 'n' || deed.k === 'i')) this.options.event({ t: 'deed', u: link.u, deed });
     if (!move) return;
     link.at = move;
     link.movedAt = at;
@@ -604,7 +605,8 @@ export class OfficeLiveRoom {
   private flushDeeds(): void {
     this.deeding = null;
     for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
-      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n' || next.deed.k === 'z';
+      // 창문(w · n)과 사무실 불(i)은 내 다른 PC 에게도 간다 — 한 PC 에만 다르게 남지 않게(message 의 까닭과 같다).
+      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n' || next.deed.k === 'z' || next.deed.k === 'i';
       if (next.deed.k === 'z' && !this.options.canSetWeather?.()) { this.deeds.shift(); continue; }
       if ((vents ? this.links.size : this.others().length) === 0) { this.deeds.shift(); continue; }
       if (this.pace() === 'spent' && next.deed.k === 't') {

@@ -75,12 +75,14 @@ import { officeViewReset } from './domain/officeViewMouse';
 import { officeSeatNamesShown, saveOfficeSeatNames, saveOfficeStartAtDesk } from './officeSeatPrefs';
 import { officeNearFromPrefs, officeTurnFromPrefs, officeViewFromPrefs, saveOfficeView } from './officeViewPrefs';
 import { OfficeStage } from './render/OfficeStage';
+import type { OfficeLightsState } from './render/OfficeStage';
 import { OFFICE_WHITEBOARD_PAPER, officeWhiteboardPaper } from './domain/officeWhiteboard';
 import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
 import { OfficeActMenu, createOfficeActSignal } from './ui/OfficeActMenu';
 import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
 import { OfficeWeatherPanel } from './ui/OfficeWeatherPanel';
+import type { OfficeLightControls } from './ui/OfficeWeatherPanel';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
 import { OfficeCharPanel } from './ui/OfficeCharPanel';
 import type { OfficeCharTab } from './ui/OfficeCharPanel';
@@ -191,6 +193,8 @@ export default function OfficeView() {
   const userId = currentUser?.id ?? '';
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
+  // 사무실 불(v1.172.0)의 지금 — 무대가 알린다(onLights).
+  const [lights, setLights] = useState<OfficeLightsState | null>(null);
   const [club,setClub] = useState(false);
   // 게임방 대기실을 접어 두고 사무실을 돌아다니며 기다리는 중(파티 구함 — v1.170.0, 한솔 결정 13). 게임방(ClubHost)은 그대로 붙어 있다.
   const [clubFolded,setClubFolded] = useState(false);
@@ -845,6 +849,7 @@ export default function OfficeView() {
         onOpenMyDesk: () => { openedByKeys.current = false; setSide(null); setOpen({ type: 'mydesk', from: null }); },
         onClose: () => setOpen(null),
         onNotice: say,
+        onLights: setLights,
         onAir: airSignal.set,
         onSmoke: setSmoking,
         plays: playsRef.current, onActMenu: actSignal.setMenu, onActAt: actSignal.setAt,
@@ -861,6 +866,7 @@ export default function OfficeView() {
       setProblem('unsupported');
     }
     setActiveStage(stage);
+    setLights(stage ? stage.lightsState() : null);
     clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
       stage?.setFreezePlayers(ids);
       stage?.setBoardPlayers(labels,invites,(invite)=>{
@@ -891,6 +897,7 @@ export default function OfficeView() {
       setJoinInvite(undefined);
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
+      setLights(null);
       setClub(false);
       setClubFolded(false);
       setPhoto(false);
@@ -980,6 +987,12 @@ export default function OfficeView() {
   const toggleDeco = () => { keepMyDesk(); store?.setOn(!editing); };
   // 날씨 창을 열어 달라는 요청(늘어나는 수). 꾸미는 동안에는 날씨 단추가 숨으므로 꾸미기가 끝난 다음 그림에서 열린다(OfficeWeatherPanel 의 ask).
   const [weatherAsk, setWeatherAsk] = useState(0);
+  // 사무실 불(v1.172.0): 무대가 알려 온 지금(onLights)과, 날씨 단추 옆 · 날씨 창 맨 아래의 단추가 바꾸는 길.
+  const lightControls = useMemo<OfficeLightControls | undefined>(() => lights ? {
+    ...lights,
+    setDark: (dark) => stageRef.current?.setIndoorLights(!dark),
+    setFx: (on) => stageRef.current?.setLightFx(on),
+  } : undefined, [lights]);
   const finishDecoForWeather = () => {
     // 꾸미기 단추와 같은 길로 끝낸다(책상 저장). 마우스로 누른 것으로 친다(포커스는 무대로): 패널의 단추는 패널과 함께 사라진다.
     if (editing) { pressed({ detail: 1 }); toggleDeco(); }
@@ -1020,7 +1033,7 @@ export default function OfficeView() {
         {/* 칭호 미리보기를 끝내는 단추: 무대(.office-main) 안이라야 좁은 무대에서 오른쪽으로 비킨다(ui/office-records.css). 아래 가운데의 효과 표시와는 떨어져 있다. */}
         {trial && !open && !editing && !club && !photo && <button className="or-dismiss" type="button" onClick={()=>{setTrial(null);focusStage();}}>칭호 미리보기 끝내기</button>}
         {/* 꾸미는 동안(손님 꾸미기도)에는 테라스 바깥을 그리지 않아 날씨를 바꿔도 보이지 않는다: 날씨 단추를 감춘다(hidden — 패널은 남아 날씨를 계속 듣는다). */}
-        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing} ask={weatherAsk}/>}
+        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing} ask={weatherAsk} lights={lightControls}/>}
         <div className="office-actions">
           {/* 내가 '장난 받지 않기'를 켜 둔 동안 늘 보이는 작은 표시(v1.170.0). 누르면 바로 끈다(채팅 패널의 맨 아래 칸과 같은 설정). */}
           {!plays && problem === 'none' && (

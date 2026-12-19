@@ -76,6 +76,9 @@ import { BaePlay } from './BaePlay.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
 import { readWeather, subscribeWeather } from './terraceWeather.ts';
+import { OfficeLighting } from './light/OfficeLighting.ts';
+import type { OfficeLightHand, OfficeLightMode } from './light/OfficeLighting.ts';
+import { officeFacingAim, officeHandAim, officeHandAimVec, officeLightFxOn, officeLightLook, saveOfficeLightFx } from '../domain/officeLightSky.ts';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
@@ -221,6 +224,21 @@ const OFFICE_THING_FAR = '거기까지 갈 수 없어요';
 /** 책상 위에 올릴 것 한 벌로 옮긴다(높이는 그 책상의 윗면). */
 const deskTopOf = (view: OfficeMyDeskView): OfficeDeskTop => ({ id: view.desk.id, y: officeFurniture(view.desk.kind)?.top?.y ?? 0, items: view.items });
 
+/** 내 손전등의 쪽을 알리는 가장 짧은 간격(ms). 조명 효과가 무겁다고 보는 한 장의 간격(ms — 약 22장/초 아래). */
+const OFFICE_HAND_GAP_MS = 400, OFFICE_LIGHT_SLOW_MS = 45;
+
+/** 사무실 불(v1.172.0)의 지금(단추가 그린다). */
+export interface OfficeLightsState {
+  /** 실내 불이 꺼져 있다(같이 있는 모두의 것). */
+  dark: boolean;
+  /** 이 PC 에서 조명 효과(그림자 · 손전등 빛)를 본다. */
+  fx: boolean;
+  /** 지금 실내를 보고 있다(테라스 · 꾸미기가 아니다). */
+  indoor: boolean;
+  /** 내 손전등이 켜져 있다(불이 꺼졌을 때 — L). */
+  hand: boolean;
+}
+
 export interface OfficeStageOptions {
   terracePreview?: boolean;
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
@@ -288,6 +306,8 @@ export interface OfficeStageOptions {
   /** 내가 한 번 하는 일(방구를 뀌었다 · 창문을 여닫았다 · 새로 온 사람에게 지금 열린 창문들을 알린다 · 장난). 같이 보는 사람들의 화면에도 일어나게 알린다. 주지 않으면 사람끼리 하는 일이 없다. */
   onDeed?: (deed: OfficeLiveDeed) => void;
   onMotion?: (frame: OfficeMotionFrame) => void;
+  /** 사무실 불(v1.172.0)의 지금 — 꺼졌나 · 이 PC 의 조명 효과 · 내가 실내에 있나 · 내 손전등. 달라질 때만. */
+  onLights?: (state: OfficeLightsState) => void;
   /**
    * Enter: 채팅 칸을 열어 달라. 주지 않으면 Enter 를 건드리지 않는다. false 를 돌려주면(같이 있기가 꺼져 있다) 주지 않은 것과 같다 —
    * 무대를 새로 만들지 않고도 켜고 끌 수 있게.
@@ -921,6 +941,28 @@ export class OfficeStage {
   /** 내가 있는 공간과, 지금 장면이 보여 주는 공간(꾸미는 중이거나 공간이 하나뿐이면 null = 모두). */
   private space = 0;
   private viewSpace: number | null = null;
+  // ─── 사무실 불(v1.172.0) — 불을 끈 실내의 동적 조명(render/light/OfficeLighting.ts) ───
+  /** 처음 불이 꺼질 때 만든다(불을 끈 적이 없으면 없다 — 그 사무실은 예전 그대로다). */
+  private light: OfficeLighting | null = null;
+  /** 실내 불이 꺼져 있다(같이 있는 모두의 것 — k:'i'). */
+  private lightsDark = false;
+  /** 이 PC 에서 조명 효과를 본다(끄면 어둡게만 — 느린 PC). */
+  private lightFx = officeLightFxOn();
+  private lightMode: OfficeLightMode = 'off';
+  /** 내 손전등을 L 로 껐다. */
+  private handOff = false;
+  /** 남의 손전등: 마지막으로 들은 켜짐과 비추는 쪽(16방위). 들은 적이 없으면 켜짐 · 보는 쪽이다. */
+  private readonly hands = new Map<string, { o: 0 | 1; a?: number }>();
+  /** 마우스가 가리키는 바닥(무대 위에 있을 때만). 내 손전등이 비춘다. */
+  private handAim: { x: number; z: number } | null = null;
+  /** 남들에게 마지막으로 알린 내 손전등의 쪽 · 그때. 아직 알리지 않았으면 null. */
+  private handSent: number | null = null;
+  private handSentAt = 0;
+  /** 조명 효과가 무거운지 재는 값: 한 장의 평균 간격(ms)과, 느렸던 시간 · 들어온 뒤의 시간(초). */
+  private lightPace = 16;
+  private lightSlow = 0;
+  private lightSince = 0;
+  private lightsTold = '';
   /** 보이는 공간의 테두리(카메라가 이 안에 머문다). 모두 보일 때는 null — 사무실 전체의 테두리를 쓴다. */
   private spaceBounds: OfficeBounds | null = null;
   private readonly skyColor = officeColor(OFFICE_SKY);
@@ -1181,6 +1223,39 @@ export class OfficeStage {
       };
       window.__bflowOffice = this.devHandle;
     }
+  }
+
+  // ─── 사무실 불(v1.172.0) ───
+
+  /** 실내 불을 켜거나 끈다(같이 있는 모두에게). 꾸미는 중에도 된다. */
+  setIndoorLights(on: boolean): void {
+    if (this.disposed || on === !this.lightsDark) return;
+    this.applyDark(!on, null);
+    this.options.onDeed?.({ v: 1, k: 'i', o: on ? 1 : 0 });
+  }
+
+  /** 이 PC 에서 조명 효과(그림자 · 손전등 빛)를 볼지. 끄면 불이 꺼져도 어둡게만 보인다. 이 PC 에 기억한다. */
+  setLightFx(on: boolean): void {
+    if (this.disposed) return;
+    saveOfficeLightFx(on);
+    if (this.lightFx === on) return;
+    this.lightFx = on;
+    this.lightSlow = 0; this.lightSince = 0;
+    this.tellLights();
+    this.wake();
+  }
+
+  /** 내 손전등을 켜고 끈다(불이 꺼진 실내에서 — L). 끈 것은 같이 있는 사람들의 화면에서도 꺼진다. */
+  toggleHand(): void {
+    if (this.disposed || !this.lightsDark) return;
+    this.handOff = !this.handOff;
+    this.sendHand(true);
+    this.tellLights();
+    this.wake();
+  }
+
+  lightsState(): OfficeLightsState {
+    return { dark: this.lightsDark, fx: this.lightFx, indoor: this.lightIndoor(), hand: !this.handOff };
   }
 
   setReduceMotion(reduce: boolean): void {
@@ -1487,6 +1562,7 @@ export class OfficeStage {
     if(changed&&(event.t==='here'||event.t==='status'||seatChange))this.syncClubSeats();
     this.yieldSeat();
     if (event.t === 'here' || event.t === 'status') this.smokers.keep((u) => people.knows(u));
+    if (event.t === 'here' || event.t === 'status') for (const u of [...this.hands.keys()]) if (!people.knows(u)) this.hands.delete(u);
     if (changed) this.stir();
     // 장외로 날아간 사람이 정말 다시 움직였다(같은 소식이 한 번 더 온 것이 아니다): 그 사람의 'back' 을 놓쳤어도 돌아온 것이다.
     if (changed && event.t === 'move') { const u = people.linked(event.s)?.u; if (u) this.lab?.moved(u); }
@@ -1516,6 +1592,12 @@ export class OfficeStage {
     this.motion?.audience(people.length, fresh);
     if (burns > 0 && fresh) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
     if (fresh) { this.greetThing(); this.lab?.greet(); }
+    // 사무실 불(v1.172.0): 새로 온 사람에게 내 손전등을 알리고, 불이 꺼져 있으면 그것도 알린다 — 창문과 달리 먼저 와 있던 사람 모두가
+    // 알린다(옛 앱은 불을 모르므로 '가장 앞의 한 사람'을 고를 수 없다. 같은 것을 여럿이 알려도 그대로 맞출 뿐이다).
+    if (fresh && this.lightsDark) {
+      this.sendHand(true);
+      if (settled) this.options.onDeed?.({ v: 1, k: 'i', o: 0 });
+    }
     if (!settled || !this.ventsTouched || !this.gas || people.every((one) => before.has(one.s))) return;
     if (people.some((one) => one.j && before.has(one.s) && one.u < this.myId)) return;
     this.options.onDeed?.({ v: 1, k: 'n', w: this.gas.vents().filter((vent) => vent.open).slice(0, OFFICE_DEED.vents).map((vent) => vent.id) });
@@ -1523,6 +1605,12 @@ export class OfficeStage {
 
   /** 남이 한 번 한 일(u 는 그 사람의 계정 id). 여기서 다시 알리지 않는다. */
   private hearDeed(u: string, deed: OfficeLiveDeed): void {
+    if (deed.k === 'i') { this.applyDark(deed.o === 0, u); return; }
+    if (deed.k === 'h') {
+      if (u !== this.myId) this.hands.set(u, deed.a === undefined ? { o: deed.o } : { o: deed.o, a: deed.a });
+      if (this.lightsDark) this.wake();
+      return;
+    }
     if (deed.k === 'f') this.hearFart(u, deed);
     else if (deed.k === 'k') this.hearSmoke(u, deed.t);
     else if (deed.k === 'w') this.hearVents((id) => (id === deed.p ? deed.o === 1 : null));
@@ -1826,6 +1914,8 @@ export class OfficeStage {
     this.endThings();
     this.disposed = true;
     liveStages = Math.max(0, liveStages - 1);
+    this.light?.dispose();
+    this.light = null;
     this.loop?.dispose();
     this.loop = null;
     this.offActivity?.();
@@ -2008,6 +2098,7 @@ export class OfficeStage {
     if (!scene || this.disposed) return;
     const state = this.deco.getState(), layout = state.deco.layout, before = this.shownLayout;
     this.lab?.setProps(layout.props);
+    this.light?.setLayout(layout);
     const changedEdit=this.clubEditing!==state.edit.on;
     this.clubEditing=state.edit.on;
     let rebuilt = false;
@@ -2698,6 +2789,9 @@ export class OfficeStage {
     if (swung) this.mustDraw = true;
     // 새 거리로 옮겨 가는 동안도 같다.
     if (nearing) this.mustDraw = true;
+    // 사무실 불(v1.172.0): 불 꺼진 실내의 빛을 이번 장에 맞춘다. 형광등이 깜빡이거나 남의 손전등이 도는 동안은 다음 장도 그린다.
+    const lighting = this.stepLight(dt, info, seated, lift);
+    if (lighting) this.mustDraw = true;
     // 보이는 남이 걸었거나, 나타나고 사라졌다.
     if (others?.changed || playing.changed || things.changed) this.mustDraw = true;
     const outside = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && readWeather().enabled;
@@ -2726,10 +2820,141 @@ export class OfficeStage {
     if (this.windowsBehind) { this.mustDraw = true; this.busy = true; }
     if(playingFX||lab?.active)this.busy=true;
     if (sky) this.busy = true;
+    if (lighting) this.busy = true;
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
   };
+
+  // ─── 사무실 불(v1.172.0) — 안쪽 ───
+
+  /** 지금 실내를 보고 있나(테라스 · 꾸미기가 아니다). 공간이 하나뿐이면 늘 실내다. */
+  private lightIndoor(): boolean {
+    if (this.deco.getState().edit.on) return false;
+    return this.viewSpace === null || !officeSpaceOutdoor(this.viewSpace);
+  }
+
+  /** 실내 불이 바뀌었다. u 는 바꾼 사람 — 남이면 알린다(내가 바꿨거나, 통로가 새 무대에 다시 넣어 준 것이면 null 이나 내 id). */
+  private applyDark(dark: boolean, u: string | null): void {
+    if (dark === this.lightsDark) return;
+    this.lightsDark = dark;
+    if (!dark) this.handSent = null;
+    if (u && u !== this.myId) {
+      // 막 들어왔으면(먼저 와 있던 사람들이 알려 준 것) 누가 껐는지가 아니라 꺼져 있다는 것만 알린다.
+      const name = this.nameOf(u) ?? '동료', arrived = this.lineSince !== null && performance.now() - this.lineSince < OFFICE_NEWCOMER_MS * 2;
+      this.options.onNotice?.(!dark ? `${name} 님이 사무실 불을 켰어요` : arrived ? '사무실 불이 꺼져 있어요 · L 로 손전등을 켜고 꺼요' : `${name} 님이 사무실 불을 껐어요 · L 로 손전등을 켜고 꺼요`);
+    }
+    this.tellLights();
+    this.wake();
+  }
+
+  private tellLights(): void {
+    const state = this.lightsState(), key = `${state.dark}${state.fx}${state.indoor}${state.hand}`;
+    if (key === this.lightsTold) return;
+    this.lightsTold = key;
+    this.options.onLights?.(state);
+  }
+
+  /** 마우스가 가리키는 바닥(무대 위에 있을 때 — 카메라가 움직여도 같은 화면 자리를 다시 잰다). */
+  private handPointer: { clientX: number; clientY: number } | null = null;
+
+  /** 내 손전등이 비추는 바닥(마우스가 무대 위에 있고 내게서 조금 떨어진 곳을 가리킬 때). 아니면 null — 보는 쪽을 비춘다. */
+  private myHandAim(): { x: number; z: number } | null {
+    const aim = this.handAim, w = this.walker;
+    return aim && Math.hypot(aim.x - w.x, aim.z - w.z) > 0.3 ? aim : null;
+  }
+
+  /** 내 손전등의 16방위(남들에게 알리는 값). */
+  private myHandIndex(): number {
+    const aim = this.myHandAim(), w = this.walker;
+    return (aim ? officeHandAim(aim.x - w.x, aim.z - w.z) : null) ?? officeFacingAim(w.dir);
+  }
+
+  /**
+   * 내 손전등을 같이 있는 사람들에게 알린다. now 면 바로(켜고 끔 · 새로 온 사람). 아니면 장마다 불려, 쪽이 16방위로 달라졌고 앞서 알린 뒤
+   * 0.4초가 지났을 때만 보낸다(걷기를 모아 보내듯이 — 마우스를 휘저어도 몇 번 나가지 않는다). 참을 돌려주면 아직 보내지 못한 쪽이 있다(다음
+   * 장도 그려 그때 보낸다). 앉아 있으면 남들이 내 손전등을 끈 것으로 보므로 보내지 않는다.
+   */
+  private sendHand(now = false): boolean {
+    if (!this.options.onDeed || !this.lightsDark) return false;
+    const a = this.myHandIndex(), at = performance.now();
+    if (now) {
+      this.handSent = a; this.handSentAt = at;
+      this.options.onDeed({ v: 1, k: 'h', o: this.handOff ? 0 : 1, a });
+      return false;
+    }
+    if (this.handOff || this.seatId !== null || a === this.handSent) return false;
+    if (at - this.handSentAt < OFFICE_HAND_GAP_MS) return true;
+    this.handSent = a; this.handSentAt = at;
+    this.options.onDeed({ v: 1, k: 'h', o: 1, a });
+    return false;
+  }
+
+  /** 손전등을 든 사람들(보이는 실내에 서 있고 켜 둔 사람). 첫째는 나(들고 있으면). */
+  private lightHands(seated: boolean, lift: number): OfficeLightHand[] {
+    const hands: OfficeLightHand[] = [], walker = this.walker;
+    if (!this.handOff && !seated && !this.lab?.airborne(this.myId)) {
+      const aim = this.myHandAim(), [fx, fz] = officeHandAimVec(officeFacingAim(walker.dir));
+      const angle = aim ? Math.atan2(aim.x - walker.x, -(aim.z - walker.z)) : Math.atan2(fx, -fz);
+      hands.push({ u: this.myId, x: walker.x, z: walker.z, angle, lift, aim });
+    }
+    for (const one of this.playPeople().slice(1)) {
+      if (one.seated || this.lab?.airborne(one.u)) continue;
+      if (this.viewSpace !== null && officeSpaceAt(this.grid, this.spaces, one.x, one.z) !== this.viewSpace) continue;
+      const told = this.hands.get(one.u);
+      if (told?.o === 0) continue;
+      const [dx, dz] = officeHandAimVec(told?.a ?? officeFacingAim(one.dir));
+      hands.push({ u: one.u, x: one.x, z: one.z, angle: Math.atan2(dx, -dz), lift: 0 });
+    }
+    return hands;
+  }
+
+  /**
+   * 한 장마다: 불 꺼진 실내의 빛을 맞춘다. 참을 돌려주면 다음 장도 그린다(형광등이 깜빡이는 중 · 남의 손전등이 도는 중).
+   * 불을 끈 적이 없으면 아무것도 만들지 않는다. 조명 효과가 이 PC 에 무거우면(한 장에 45ms 넘게 4초) 저절로 끄고 알린다.
+   */
+  private stepLight(dt: number, info: FrameInfo, seated: boolean, lift: number): boolean {
+    if (!this.lightsDark && !this.light) return false;
+    const light = this.light ??= this.makeLight();
+    const indoor = this.lightIndoor();
+    if (this.handPointer && this.lightsDark) {
+      const point = this.floorPoint(this.handPointer as PointerEvent);
+      this.handAim = point ? { x: point.x, z: point.z } : null;
+    }
+    const weather = readWeather();
+    const lit = this.lightsDark && indoor && this.lightFx;
+    const { mode, animating } = light.step({
+      dark: this.lightsDark, indoor, fx: this.lightFx, minutes: weather.minutes, weather: weather.weather, blind: weather.blind,
+      me: { x: this.walker.x, z: this.walker.z }, hands: lit ? this.lightHands(seated, lift) : [], reduce: this.reduce,
+    }, dt);
+    if (mode !== this.lightMode) {
+      this.lightMode = mode;
+      this.mustDraw = true;
+      this.scene?.daylight?.hideBeam(mode === 'lit');
+      if (mode !== 'lit') light.release();
+      this.lightSince = 0; this.lightSlow = 0; this.lightPace = 16;
+    }
+    const waiting = this.lightsDark && indoor && this.sendHand();
+    this.tellLights();
+    // 무거운지: 창이 보이고 제 빠르기로 그리는 동안의 장 간격만 잰다(처음 3초는 재질을 짓느라 늦으므로 넘긴다).
+    if (mode === 'lit' && info.realDtMs > 0 && this.pace.maxFps === undefined && document.visibilityState === 'visible') {
+      const seconds = info.realDtMs / 1000;
+      this.lightSince += seconds;
+      this.lightPace = this.lightPace * 0.9 + info.realDtMs * 0.1;
+      this.lightSlow = this.lightSince > 3 && this.lightPace > OFFICE_LIGHT_SLOW_MS ? this.lightSlow + seconds : Math.max(0, this.lightSlow - seconds / 2);
+      if (this.lightSlow > 4) {
+        this.setLightFx(false);
+        this.options.onNotice?.('이 PC 에서는 조명 효과가 무거워 껐어요. 왼쪽 위 불 단추에서 다시 켤 수 있어요.');
+      }
+    }
+    return animating || waiting;
+  }
+
+  private makeLight(): OfficeLighting {
+    const light = new OfficeLighting(this.renderer, officeLightLook());
+    light.setLayout(this.deco.getState().deco.layout);
+    return light;
+  }
 
   private draw(): void {
     const { renderer, scene, lowTarget } = this;
@@ -2765,15 +2990,26 @@ export class OfficeStage {
       scene.castLight(null);
       if (this.terrace) scene.previewWindows(false, 0, 0, 0);
     }
+    // 사무실 불(v1.172.0): 불 꺼진 실내를 조명 효과로 보는 동안은 재질을 빛 재질로 맞추고 빛을 넣는다(render/light/OfficeLighting.ts).
+    const light = this.light, mode = light ? this.lightMode : 'off';
+    if (light && mode === 'lit') light.prepare(scene.world);
     renderer.render(scene.world, this.camera);
     let calls = renderer.info.render.calls + extra;
     renderer.setRenderTarget(null);
     renderer.clear();
     renderer.render(scene.sharp, this.camera);
     calls += renderer.info.render.calls;
+    // 화면 해상도로 따로 그리는 보드는 빛 재질로 바꿀 수 없다: 방의 밝기만큼 어둡게 곱한다(그 위를 그림판이 덮고, 보드 자리만 뚫려 보인다).
+    if (light && mode === 'lit') light.dim();
     renderer.render(this.blitScene, this.blitCamera);
     calls += renderer.info.render.calls;
-    if (scene.fineShown()) calls += this.drawFine(renderer, scene);
+    if (scene.fineShown()) {
+      calls += this.drawFine(renderer, scene);
+      // 또렷한 책상 소품도 같은 까닭으로 — 소품이 그려진 점(스텐실)만.
+      if (light && mode === 'lit') light.dim(true);
+    }
+    // 조명 효과를 끈 PC: 그림자 · 손전등 없이 화면 전체를 방의 밝기만큼 어둡게만 한다.
+    if (light && mode === 'dim') light.dim();
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {
@@ -3665,6 +3901,12 @@ export class OfficeStage {
       if (!event.repeat) this.smoke();
       return;
     }
+    // L: 불이 꺼진 실내에서 내 손전등을 켜고 끈다(v1.172.0).
+    if (event.code === 'KeyL' && !editing && this.lightsDark) {
+      event.preventDefault();
+      if (!event.repeat) this.toggleHand();
+      return;
+    }
     // 숫자키 1~3: 보드를 바로 연다(꾸미는 동안에는 받지 않는다). 메뉴 · 놀이 중의 숫자키는 위의 onPlayKey(officeNumberKey)가 먼저 가져간다.
     const quick = editing ? null : officeQuickTarget(event);
     if (quick) {
@@ -3834,6 +4076,9 @@ export class OfficeStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    // 불 꺼진 실내의 내 손전등은 마우스가 가리키는 바닥을 비춘다(v1.172.0).
+    this.handPointer = { clientX: event.clientX, clientY: event.clientY };
+    if (this.lightMode === 'lit' && !this.handOff) this.wake();
     // 오른쪽 단추로 시점을 끄는 동안에는 가리키기(미리 보기 · 손 모양)를 쉰다 — 끌기는 '마우스 시점' 묶음이 듣는다.
     if (this.viewDragging()) return;
     if (this.deco.getState().edit.on) {
@@ -3862,6 +4107,8 @@ export class OfficeStage {
   };
 
   private readonly onPointerLeave = (): void => {
+    this.handPointer = null; this.handAim = null;
+    if (this.lightMode === 'lit') this.wake();
     if (this.deco.getState().edit.on && !this.deco.isDragging()) this.deco.pointerMove(null);
   };
 

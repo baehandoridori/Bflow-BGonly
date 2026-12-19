@@ -15,6 +15,18 @@
 .office-weather-toggle {
   flex:none; display:flex; align-items:center; gap:6px; padding:5px 9px; border-radius:999px; cursor:pointer;
 }
+/* 날씨 단추와 그 옆의 사무실 불 단추(v1.172.0). */
+.office-weather-bar { display:flex; align-items:center; gap:6px; max-width:100%; }
+.office-light-toggle {
+  flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; border-radius:999px; cursor:pointer;
+  pointer-events:auto; color:rgb(var(--color-text-primary)); border:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card) / 0.96);
+}
+.office-light-toggle > svg { color:rgb(var(--color-accent-sub)); }
+.office-light-toggle[data-dark] > svg { color:rgb(var(--color-text-secondary)); }
+.office-weather-light { display:grid; gap:6px; padding-top:9px; border-top:1px solid rgb(var(--color-bg-border)); }
+.office-weather-light .office-deco-steps { width:112px; }
+.office-weather-check { display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; }
+.office-weather-check > input { margin:0; accent-color:rgb(var(--color-accent)); }
 .office-weather-toggle > svg:first-child { color:rgb(var(--color-accent-sub)); }
 .office-weather-toggle[aria-expanded="true"] > svg:last-child { transform:rotate(180deg); }
 .office-weather-panel {
