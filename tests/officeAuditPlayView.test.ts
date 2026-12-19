@@ -80,7 +80,7 @@ test('deco-01-view: 날씨 단추는 꾸미기 단추와 같은 함수로 꾸미
   assert.doesNotMatch(view, /querySelector<HTMLButtonElement>\('\.office-deco-toggle/);
   assert.match(view, /const toggleDeco = \(\) => \{ keepMyDesk\(\); store\?\.setOn\(!editing\); \};/);
   assert.match(view, /const finishDecoForWeather = \(\) => \{\n\s*if \(editing\) \{ pressed\(\{ detail: 1 \}\); toggleDeco\(\); \}\n\s*setWeatherAsk\(\(n\) => n \+ 1\);\n\s*\};/);
-  assert.match(view, /<OfficeWeatherPanel canEdit=\{canEdit\} onSettle=\{focusStage\} hidden=\{editing\} ask=\{weatherAsk\}\/>/);
+  assert.match(view, /<OfficeWeatherPanel canEdit=\{canEdit\} onSettle=\{focusStage\} hidden=\{editing\} ask=\{weatherAsk\}( lights=\{lightControls\})?\/>/);
   const panel = bare(read('src/features/office/ui/OfficeWeatherPanel.tsx'));
   assert.doesNotMatch(panel, /office:open-weather/, 'nobody sends that signal any more');
   assert.match(panel, /if \(hidden && open\) setOpen\(false\);/);

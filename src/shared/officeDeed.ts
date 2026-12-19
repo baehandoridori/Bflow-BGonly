@@ -47,13 +47,18 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'o'; of: OfficeThingKey; a: 'up'; t: number }               // 집었다. t 는 든 지 몇 초(정수, 막 집었으면 0)
   | { k: 'o'; of: OfficeThingKey; a: 'put'; x: number; z: number }   // 바닥에 내려놓았다
   | { k: 'o'; of: OfficeThingKey; a: 'toss'; x: number; z: number; i: [number, number]; near: OfficeThrowNear[]; e: [number, number]; power?: number }   // x · z 에서 i 쪽으로 던졌다. e 는 멈출 자리
-  | { k: 'o'; of: OfficeThingKey; a: 'home' });                      // 제자리(주인의 책상)로 돌아갔다
+  | { k: 'o'; of: OfficeThingKey; a: 'home' }                       // 제자리(주인의 책상)로 돌아갔다
+  // 사무실 불(v1.172.0). 실내 전체의 형광등 하나다 — 테라스는 바깥이라 상관없다. 새로 온 사람에게는 꺼져 있을 때만 한 번 더 알린다(창문 n 처럼).
+  | { k: 'i'; o: 0 | 1 }                                             // 실내 불을 켰다(1) · 껐다(0)
+  // 손전등(v1.172.0). 불이 꺼진 실내에서 저절로 켜진다. a 는 비추는 쪽(세계의 16방위 — 0 이 북(-z), 시계 방향으로 하나에 22.5도).
+  // 비추는 쪽은 바뀔 때마다가 아니라 16방위가 달라졌을 때만, 그것도 모아서 보낸다(걷기처럼 — 보내는 쪽이 정한다).
+  | { k: 'h'; o: 0 | 1; a?: number });
 
 /**
  * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
  * 시간(초 — 하루), 같은 물건을 거의 같이 집었을 때(집은 때의 차이가 이 초 안) 누가 든 것인지를 계정 id 로 가리는 틈.
  */
-export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60, thingHold: 86_400, thingTie: 2 } as const;
+export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60, thingHold: 86_400, thingTie: 2, aims: 16 } as const;
 
 const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/;
 const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] = ['hi', 'five', 'hand', 'lift'];
@@ -152,6 +157,12 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       if (value.a === 'put') return { v, k: 'o', of, a: 'put', x, z };
       const i = officeDeedDirection(value.i), near = nearOf(value.near), e = Array.isArray(value.e) && value.e.length === 2 ? [spot(value.e[0]), spot(value.e[1])] : null;
       return value.a === 'toss' && i && near && e && e[0] !== null && e[1] !== null ? { v, k: 'o', of, a: 'toss', x, z, i, near, e: [e[0], e[1]], ...power } : null;
+    }
+    case 'i': return isBit(value.o) ? { v, k: 'i', o: value.o } : null;
+    case 'h': {
+      if (!isBit(value.o)) return null;
+      if (value.a === undefined) return { v, k: 'h', o: value.o };
+      return Number.isInteger(value.a) && (value.a as number) >= 0 && (value.a as number) < OFFICE_DEED.aims ? { v, k: 'h', o: value.o, a: value.a as number } : null;
     }
     default: return null;
   }

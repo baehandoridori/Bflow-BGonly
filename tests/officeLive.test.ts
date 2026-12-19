@@ -651,6 +651,25 @@ timed('받은 한 번짜리 일: 아는 접속의 바른 것만, 보낸 사람�
   assert.equal(app.of('deed').length - before + app.of('move').length, 12);
 });
 
+timed('사무실 불(i)은 창문처럼 내 다른 PC 에도 가고 내 다른 PC 의 것도 듣는다 — 손전등(h)은 남이 볼 때만 (v1.172.0)', () => {
+  const app = open(), kinds = () => app.sent.map(({ k }) => k as string);
+  app.presence({ [name(1)]: hello('me') });
+  for (const deed of [{ v: 1, k: 'i', o: 0 }, { v: 1, k: 'h', o: 1, a: 3 }] as OfficeLiveDeed[]) app.live.deed(deed);
+  tick(5000);
+  assert.deepEqual(kinds(), ['i'], '나만 있으면 불만 나간다');
+  app.live.message({ v: 1, k: 'i', o: 1, s: name(1) });
+  assert.deepEqual(app.of('deed').pop(), { t: 'deed', u: 'me', deed: { v: 1, k: 'i', o: 1 } });
+  const heard = app.of('deed').length;
+  app.live.message({ v: 1, k: 'h', o: 1, a: 3, s: name(1) });
+  assert.equal(app.of('deed').length, heard, '내 다른 PC 의 손전등은 듣지 않는다');
+  app.presence({ [name(1)]: hello('me'), [name(3)]: hello('ann') });
+  app.live.deed({ v: 1, k: 'h', o: 1, a: 5 });
+  tick(5000);
+  assert.deepEqual(kinds().slice(-1), ['h'], '남이 있으면 손전등도 나간다');
+  app.live.message({ v: 1, k: 'h', o: 0, a: 5, s: name(3) });
+  assert.deepEqual(app.of('deed').pop(), { t: 'deed', u: 'ann', deed: { v: 1, k: 'h', o: 0, a: 5 } });
+});
+
 test('상한은 설계의 숫자 그대로다', () => {
   assert.deepEqual(
     [OFFICE_LIVE.budget, OFFICE_LIVE.slow, OFFICE_LIVE.second, OFFICE_LIVE.burst, OFFICE_LIVE.minute, OFFICE_LIVE.perUser, OFFICE_LIVE.links, OFFICE_LIVE.heard, OFFICE_LIVE.heardAll, OFFICE_LIVE.gather, OFFICE_LIVE.drift],

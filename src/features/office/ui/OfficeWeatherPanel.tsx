@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
-import { ChevronDown, Cloud, CloudFog, CloudLightning, CloudRain, Dices, Flower2, Leaf, Moon, Pin, Snowflake, Sun, Sunrise, Sunset } from 'lucide-react';
+import { ChevronDown, Cloud, CloudFog, CloudLightning, CloudRain, Dices, Flower2, Leaf, Lightbulb, LightbulbOff, Moon, Pin, Snowflake, Sun, Sunrise, Sunset } from 'lucide-react';
 import { changeWeather, readWeather, shareTerraceWeather, subscribeWeather, terraceLight } from '../render/terraceWeather';
 import './office-weather.css';
 
@@ -15,6 +15,18 @@ const SKIES = {
   petal: { name: '꽃비', Icon: Flower2 },
   leaf: { name: '낙엽', Icon: Leaf },
 };
+/** 사무실 불(v1.172.0): 무대가 알려 온 지금과, 바꾸는 길. */
+export interface OfficeLightControls {
+  /** 실내 불이 꺼져 있다(같이 있는 모두의 것). */
+  dark: boolean;
+  /** 이 PC 에서 조명 효과(그림자 · 손전등 빛)를 본다. */
+  fx: boolean;
+  /** 내 손전등이 켜져 있다(불이 꺼졌을 때 — L). */
+  hand: boolean;
+  setDark: (dark: boolean) => void;
+  setFx: (on: boolean) => void;
+}
+
 function timeLabel(minutes: number) {
   return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
@@ -40,7 +52,7 @@ export function officeWeatherNote(mode: string, live: boolean, canEdit: boolean)
  * 패널은 남아 한솔의 날씨를 계속 듣는다(내리면 손님의 화면이 자동 날씨로 돌아간다). ask 가 늘면(꾸미기 패널의 '꾸미기를 끝내고 테라스 시간·날씨
  * 조절' — OfficeView) 보이게 된 다음 창을 연다.
  */
-export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0}:{canEdit:boolean; onSettle:()=>void; hidden?:boolean; ask?:number}) {
+export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0, lights}:{canEdit:boolean; onSettle:()=>void; hidden?:boolean; ask?:number; lights?:OfficeLightControls}) {
   const { minutes, live, mode, weather } = useSyncExternalStore(subscribeWeather, readWeather);
   const [open, setOpen] = useState(false);
   // 감추면 열려 있던 창도 닫는다(꾸미기를 시작할 때).
@@ -98,12 +110,21 @@ export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0}:
   if (hidden) return null;
   return (
     <div ref={root} className="office-weather">
-      <button type="button" ref={toggle} className="office-weather-toggle" aria-expanded={open}
-        aria-label={`테라스 날씨, ${now} ${SKIES[weather].name}${live?'':', 시각 고정'}`}
-        title={canEdit ? '테라스 시간과 날씨 조절' : '테라스 시간과 날씨'}
-        onClick={event=>{setOpen(!open);if(event.detail)onSettle()}}>
-        <Sky size={15} aria-hidden/><b>{now}</b>{!live && <Pin size={12} aria-hidden/>}{SKIES[weather].name}<ChevronDown size={14}/>
-      </button>
+      <div className="office-weather-bar">
+        <button type="button" ref={toggle} className="office-weather-toggle" aria-expanded={open}
+          aria-label={`테라스 날씨, ${now} ${SKIES[weather].name}${live?'':', 시각 고정'}`}
+          title={canEdit ? '테라스 시간과 날씨 조절' : '테라스 시간과 날씨'}
+          onClick={event=>{setOpen(!open);if(event.detail)onSettle()}}>
+          <Sky size={15} aria-hidden/><b>{now}</b>{!live && <Pin size={12} aria-hidden/>}{SKIES[weather].name}<ChevronDown size={14}/>
+        </button>
+        {/* 사무실 불(v1.172.0): 한 번 누르면 실내 불을 끄거나 켠다(같이 있는 모두에게). 자세한 것(조명 효과)은 날씨 창 맨 아래. */}
+        {lights && <button type="button" className="office-light-toggle" data-dark={lights.dark || undefined}
+          aria-label={lights.dark ? '사무실 불 켜기' : '사무실 불 끄기'}
+          title={lights.dark ? '사무실 불 켜기 — 같이 있는 모두에게 켜져요' : '사무실 불 끄기 — 같이 있는 모두에게 꺼져요'}
+          onClick={event=>{lights.setDark(!lights.dark);if(event.detail)onSettle()}}>
+          {lights.dark ? <LightbulbOff size={15} aria-hidden/> : <Lightbulb size={15} aria-hidden/>}
+        </button>}
+      </div>
       {open && <section className="office-weather-panel" aria-label="테라스 날씨"
         onKeyDown={event => {
           if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
@@ -154,6 +175,25 @@ export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0}:
           })}
         </div>}
         <p className="office-weather-keys">{officeWeatherNote(mode, live, canEdit)}</p>
+        {lights && <div className="office-weather-light" role="group" aria-label="사무실 불">
+          <div className="office-weather-row">
+            <strong>사무실 불</strong>
+            <div className="office-deco-steps">
+              <button type="button" className="office-deco-step" aria-pressed={!lights.dark}
+                onClick={event => { if (lights.dark) lights.setDark(false); if (event.detail) onSettle(); }}>켜기</button>
+              <button type="button" className="office-deco-step" aria-pressed={lights.dark}
+                onClick={event => { if (!lights.dark) lights.setDark(true); if (event.detail) onSettle(); }}>끄기</button>
+            </div>
+          </div>
+          <label className="office-weather-check">
+            <input type="checkbox" checked={lights.fx} onChange={event => lights.setFx(event.currentTarget.checked)}/>
+            조명 효과 보기(그림자 · 손전등 빛)
+          </label>
+          <p>
+            불은 같이 있는 모두의 실내에서 꺼져요(테라스는 그대로). 조명 효과는 이 PC 에서만 정해요 — 끄면 어둡게만 보여 가벼워요.
+            {lights.dark && ` L 로 내 손전등을 ${lights.hand ? '꺼요' : '켜요'}.`}
+          </p>
+        </div>}
       </section>}
     </div>
   );
