@@ -26,6 +26,10 @@ const AdminRoleSection = lazy(() => import('@/components/settings/AdminRoleSecti
 const BackgroundEditorSection = lazy(() => import('@/components/settings/BackgroundEditorSection').then(m => ({ default: m.BackgroundEditorSection })));
 // BAE경 — 어드민 전용 사용자 · 검수자 지정 (배경 편집자 옆, 계획 14의 7장)
 const BaeGyeongMemberSection = lazy(() => import('@/components/settings/BaeGyeongMemberSection').then(m => ({ default: m.BaeGyeongMemberSection })));
+// 한솔 계정 전용 — 밤 사무실 실험실의 도트 명암
+const OfficeLabLookSection = lazy(() => import('@/components/settings/OfficeLabLookSection').then(m => ({ default: m.OfficeLabLookSection })));
+import { useAuthStore } from '@/stores/useAuthStore';
+import { canAccessOfficeLab } from '@/features/playground/featureFlag';
 const CharacterFolderRootSection = lazy(() => import('@/components/settings/CharacterFolderRootSection').then(m => ({ default: m.CharacterFolderRootSection })));
 import { loadPreferences } from '@/services/settingsService';
 import {
@@ -37,6 +41,7 @@ import {
 
 export function SettingsView() {
   const [activeTab, setActiveTab] = useState<SettingsTabId>('profile');
+  const labAllowed = useAuthStore((s) => canAccessOfficeLab(s.currentUser));
 
   // 글꼴 크기 상태
   const [fontScale, setFontScale] = useState<FontScale>(DEFAULT_FONT_SCALE);
@@ -114,6 +119,8 @@ export function SettingsView() {
             <CharacterFolderRootSection />
           </div>
         );
+      case 'office-lab':
+        return labAllowed ? <OfficeLabLookSection /> : null;
       default:
         return null;
     }

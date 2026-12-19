@@ -3,11 +3,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Palette, Type, Keyboard, Sparkles, Monitor,
   KeyRound, Database, HelpCircle, UserCircle, Bell,
-  Layers, ShieldCheck,
+  Layers, ShieldCheck, FlaskConical,
 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { loadPreferences, savePreferences } from '@/services/settingsService';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { canAccessOfficeLab } from '@/features/playground/featureFlag';
 import { DisclosureChevron } from '@/components/ui/DisclosureChevron';
 import { SlidingIndicator } from '@/components/ui/SlidingIndicator';
 
@@ -25,7 +26,9 @@ export type SettingsTabId =
   // v1.18.0: 어드민 전용 — 부서별 컴포지터 지정
   | 'compositor'
   // 어드민 전용 — 권한 관리
-  | 'admin-access';
+  | 'admin-access'
+  // 한솔 계정 전용 — 밤 사무실 실험실의 도트 명암
+  | 'office-lab';
 
 interface Tab {
   id: SettingsTabId;
@@ -86,6 +89,15 @@ const ADMIN_GROUP: Group = {
   ],
 };
 
+// 한솔 계정 전용 — 시험 중인 화면의 손잡이(canAccessOfficeLab).
+const LAB_GROUP: Group = {
+  id: 'lab',
+  label: '실험',
+  tabs: [
+    { id: 'office-lab', label: '밤 사무실', icon: <FlaskConical size={16} /> },
+  ],
+};
+
 interface SettingsSidebarProps {
   active: SettingsTabId;
   onChange: (id: SettingsTabId) => void;
@@ -97,7 +109,11 @@ export function SettingsSidebar({ active, onChange }: SettingsSidebarProps) {
   // v1.18.0: 어드민에게만 컴포지터 그룹 노출
   const currentUser = useAuthStore((s) => s.currentUser);
   const isAdmin = currentUser?.role === 'admin';
-  const groups = useMemo(() => (isAdmin ? [...BASE_GROUPS, ADMIN_GROUP] : BASE_GROUPS), [isAdmin]);
+  const labAllowed = canAccessOfficeLab(currentUser);
+  const groups = useMemo(
+    () => [...BASE_GROUPS, ...(isAdmin ? [ADMIN_GROUP] : []), ...(labAllowed ? [LAB_GROUP] : [])],
+    [isAdmin, labAllowed],
+  );
 
   // 탭 ID → 소속 그룹 ID 역인덱스 (선택된 탭이 접힌 그룹에 있으면 자동 펼침)
   const tabToGroup = useMemo<Record<SettingsTabId, string>>(() => {

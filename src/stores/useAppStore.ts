@@ -35,6 +35,7 @@ export type ViewMode =
   | 'background-library'
   | 'bae-gyeong'
   | 'office'
+  | 'office-lab'
   | 'playground'
   | 'settings';
 // v1.30.0~ : 'compositing' = 새 컴포지팅 현황 대시보드 (CompositingDashboardView)

@@ -1737,6 +1737,11 @@ export class OfficeScene {
     this.propGroups.get(id)?.position.set(centerX, 0, centerZ);
   }
 
+  /** 가구 하나의 그려진 묶음(실험실이 숨바꼭질 변장 등에 쓴다). 없으면 null. */
+  propGroup(id: string): Group | null {
+    return this.propGroups.get(id) ?? null;
+  }
+
   /** 놓으려는 것의 미리 보기를 짓는다. parts 의 자리는 묶음의 북서쪽 모서리가 (0, 0) 이다. null 이면 치운다. */
   setGhost(parts: ReadonlyArray<Pick<OfficeProp, 'kind' | 'x' | 'z' | 'rot' | 'tint' | 'look'>> | null): void {
     this.ghost.clear();

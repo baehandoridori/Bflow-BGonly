@@ -77,9 +77,20 @@ export function canEditOffice(
   return canAccessPlayground(user, previewMode);
 }
 
+/**
+ * 밤 사무실 실험실(시험 구현 — 실시간 조명 · 숨바꼭질 · 방구 점화 · 고양이 · 종이비행기 · 녹화). 한솔 계정에게만 메뉴와 화면을 연다.
+ * 이 PC 의 사무실 배치와 내 캐릭터를 읽기만 하고, 서버에 아무것도 보내지 않는다.
+ */
+export function canAccessOfficeLab(
+  user: PlaygroundIdentity,
+  previewMode = isExplicitPlaygroundPreviewMode(),
+): boolean {
+  return canAccessPlayground(user, previewMode);
+}
+
 const KNOWN_VIEWS = new Set<ViewMode>([
   'dashboard', 'episode', 'scenes', 'assignee', 'team', 'calendar', 'schedule', 'vacation',
-  'compositing', 'compositing-revisions', 'retake-hub', 'character-board', 'background-library', 'bae-gyeong', 'office', 'playground', 'settings',
+  'compositing', 'compositing-revisions', 'retake-hub', 'character-board', 'background-library', 'bae-gyeong', 'office', 'office-lab', 'playground', 'settings',
 ]);
 
 export function resolveAllowedView(
@@ -92,5 +103,6 @@ export function resolveAllowedView(
   if (value === 'background-library' && !canAccessBackgroundLibrary(user, previewMode)) return 'dashboard';
   if (value === 'bae-gyeong' && !canAccessBaeGyeong(user, previewMode)) return 'dashboard';
   if (value === 'office' && !canAccessOffice(user, previewMode)) return 'dashboard';
+  if (value === 'office-lab' && !canAccessOfficeLab(user, previewMode)) return 'dashboard';
   return value as ViewMode;
 }
