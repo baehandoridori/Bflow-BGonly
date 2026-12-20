@@ -1,13 +1,14 @@
 /**
- * 방구 점화(v1.173.0, 밤 사무실 실험실의 modes/fire/fireMode.ts 에서 옮겨 옴) — 담배에 불을 붙이는 라이터 불꽃이 짙은 방구 가스에 닿으면 불이
- * 가스를 따라 번진다. 무대(OfficeStage)가 하나를 쥐고 한 장마다 step 을 부른다.
- *  - 라이터: 담배를 물 때(C · '담배' 단추) LIGHTER_SECONDS 초 동안 입 앞에 작은 불꽃이 켜진다. 남이 막 담배를 물었을 때도 그 사람 앞에 보인다.
+ * 방구 점화(v1.173.0, 밤 사무실 실험실의 modes/fire/fireMode.ts 에서 옮겨 옴) — 라이터 불꽃이 짙은 방구 가스에 닿으면 불이 가스를 따라 번진다.
+ * 무대(OfficeStage)가 하나를 쥐고 한 장마다 step 을 부른다.
+ *  - 라이터: L 을 누르면 OFFICE_LIGHTER_SECONDS 초 동안 손 앞에 작은 불꽃이 켜진다(단추는 없다). 남이 켜면({ k:'r' }) 그 사람 앞에도 보인다.
+ *    담배(C)와는 따로다 — 담배를 물어도 라이터는 켜지지 않는다.
  *  - 불을 붙일지는 라이터를 켠 사람의 PC 만 정한다(그 PC 의 가스로). 붙으면 step 이 그 자리(lit)를 돌려주고, 무대가 { k:'x', x, z } 로 알린다.
  *    받은 PC 는 자기 가스의 그 자리 둘레에 붙인다(hear). 구름의 모양은 PC 마다 조금 다르므로(officeGas.ts 머리말) 번지는 넓이도 조금 다를 수 있다.
  *    시험용 인물의 라이터는 이 PC 가 정하고 알리지 않는다(그 사람은 이 화면에만 있다).
  *  - 불(domain/officeFire.ts): 가스 칸에서 칸으로 번지며 그 가스를 태워 없앤다. 벽은 넘지 않고 문으로는 지나간다. 담배 연기는 타지 않는다.
  *  - 불길 위에 선 사람은 step 의 hit 으로 돌려준다 — 무대가 render/BaePlay.ts 의 scorch 로 튀어 올렸다 엎어지게 한다. 누가 튀었는지는 PC 마다 정한다.
- *  - 불 꺼진 실내에서 조명 효과가 켜져 있으면 lights() 의 주황 불빛이 가구를 비춘다(render/light/OfficeLighting.ts 의 fires).
+ *  - 불 꺼진 실내에서 조명 효과가 켜져 있으면 lights() 의 주황 불빛(불길 · 라이터)이 가구를 비춘다(render/light/OfficeLighting.ts 의 fires).
  *  - 움직임 '최소'면 불꽃이 일렁이지 않는다.
  * 서버에 적는 것은 없다. 불이 없으면 그리지도 계산하지도 않는다(active).
  */
@@ -36,13 +37,16 @@ export interface OfficeFireStepResult {
   done: number | null;
 }
 
-interface Lighter { u: string; left: number; decide: boolean; tell: boolean }
+/** 켜진 라이터 하나. at 은 마지막 장에서 불꽃이 있던 자리(불빛용 — 아직 그리지 않았으면 null). */
+interface Lighter { u: string; left: number; decide: boolean; tell: boolean; at: { x: number; y: number; z: number } | null }
 interface Bit { kind: 'spark' | 'smoke'; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; life: number; size: number; seed: number }
 
 const FACE: Readonly<Record<OfficeFacing, readonly [number, number]>> = { D: [0, 1], U: [0, -1], L: [-1, 0], R: [1, 0] };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** 불빛의 색(조명 쪽이 officeColor 로 바꾼다): 막 붙은 불 · 타는 불 · 불씨. */
-const FIRE_FLASH = 0xffa24a, FIRE_BURN = 0xff7a30, FIRE_EMBER = 0xff7a2a;
+const FIRE_FLASH = 0xffa24a, FIRE_BURN = 0xff7a30, FIRE_EMBER = 0xff7a2a, FIRE_LIGHTER = 0xffb35a;
+/** 라이터 불빛을 몇 개까지 비추나(가까운 차례가 아니라 켠 차례). */
+const LIGHTER_LIGHTS = 2;
 
 export class OfficeFire {
   private readonly soft = new OfficeFireLayer(6000, 'soft', 2);
@@ -70,14 +74,19 @@ export class OfficeFire {
   }
 
   /**
-   * u 가 라이터를 켰다(담배를 막 물었다). decide 면 이 PC 가 불을 붙일지 정하고, tell 이면 붙었을 때 step 이 그 자리를 돌려준다(알린다).
+   * u 가 라이터를 켰다(L). decide 면 이 PC 가 불을 붙일지 정하고, tell 이면 붙었을 때 step 이 그 자리를 돌려준다(알린다).
    * 나는 decide · tell, 시험용 인물은 decide 만, 남은 둘 다 아니다(그 사람의 PC 가 정해 알린다).
    */
   lighter(u: string, decide: boolean, tell: boolean): void {
     if (this.disposed) return;
     const one = this.lighters.find((l) => l.u === u);
     if (one) { one.left = OFFICE_LIGHTER_SECONDS; one.decide = decide; one.tell = tell; return; }
-    this.lighters.push({ u, left: OFFICE_LIGHTER_SECONDS, decide, tell });
+    this.lighters.push({ u, left: OFFICE_LIGHTER_SECONDS, decide, tell, at: null });
+  }
+
+  /** u 의 라이터가 지금 켜져 있다. */
+  lit(u: string): boolean {
+    return this.lighters.some((one) => one.u === u);
   }
 
   /** 남의 PC 가 그 자리에서 불을 붙였다: 내 가스의 그 둘레에서 가장 짙은 칸에 붙인다. 붙일 가스가 없으면 불똥만 튄다. */
@@ -115,6 +124,7 @@ export class OfficeFire {
       const one = this.lighters[i], at = this.lighterAt(one.u, spotOf);
       one.left -= dt;
       if (one.left <= 0 || !at) { this.lighters.splice(i, 1); continue; }
+      one.at = shows(at.x, at.z) ? at : null;
       if (!one.decide || !front) continue;
       const near = front.densest(at.x, at.z);
       if (near.k >= 0 && near.value >= OFFICE_FIRE_IGNITE && front.ignite(near.k, now)) {
@@ -173,13 +183,21 @@ export class OfficeFire {
     return { burning: this.front?.active.length ?? 0, burnt: this.burntCells, lighters: this.lighters.length };
   }
 
-  /** 지금의 불빛(조명 효과가 켜진 불 꺼진 실내에서만 쓰인다). 큰 불빛 하나와 작은 불빛 둘까지. */
+  /**
+   * 지금의 불빛(조명 효과가 켜진 불 꺼진 실내에서만 쓰인다). 불길의 큰 불빛 하나, 라이터의 작은 불빛 둘까지, 불씨의 작은 불빛 둘까지 — 이 차례로
+   * 조명의 점광원 자리를 먼저 쓴다(자리가 모자라면 뒤의 것이 빠진다).
+   */
   lights(now: number, reduce: boolean): OfficeFireLight[] {
     const { blast } = this, list: OfficeFireLight[] = [];
-    if (blast.glow <= 0) return list;
     const flick = reduce ? 1 : 0.82 + 0.18 * Math.sin(now * 29) * Math.sin(now * 17 + 1.3);
+    const lighters = this.lighters.filter((one) => one.at).slice(0, LIGHTER_LIGHTS);
+    if (blast.glow <= 0) {
+      for (const one of lighters) list.push(this.lighterLight(one, now, reduce));
+      return list;
+    }
     const burning = this.front?.active.length ?? 0;
     list.push({ x: blast.cx, y: 1.1, z: blast.cz, color: blast.glow > 0.7 ? FIRE_FLASH : FIRE_BURN, power: (5 + Math.min(960, burning) * 0.011) * blast.glow * flick, reach: 11, decay: 1.4 });
+    for (const one of lighters) list.push(this.lighterLight(one, now, reduce));
     this.glows.forEach((glow, i) => list.push({ x: glow.x, y: 0.7, z: glow.z, color: FIRE_EMBER, power: 2.4 * flick * (0.85 + 0.15 * Math.sin(now * 13 + i * 2)), reach: 3.6, decay: 1.6 }));
     return list;
   }
@@ -206,6 +224,14 @@ export class OfficeFire {
   private spark(x: number, z: number, fuel: number, seed: number): void {
     const a = Math.random() * Math.PI * 2, s = 0.4 + Math.random() * 1.1;
     this.addBit({ kind: 'spark', x, y: 0.3, z, vx: Math.cos(a) * s, vy: 1.6 + Math.random() * 2.2 * (0.5 + fuel), vz: Math.sin(a) * s, age: 0, life: 0.45 + Math.random() * 0.45, size: 0.1 + Math.random() * 0.07, seed });
+  }
+
+  /** 라이터 하나의 작은 불빛(켜질 때 잠깐 밝다가 가라앉는다). */
+  private lighterLight(one: Lighter, now: number, reduce: boolean): OfficeFireLight {
+    const at = one.at!, lit = OFFICE_LIGHTER_SECONDS - one.left;
+    const flick = reduce ? 1 : 0.78 + 0.22 * Math.sin(now * 31 + at.x) * Math.sin(now * 19 + at.z);
+    const swell = Math.min(1, lit / 0.08) * Math.min(1, one.left / 0.15);
+    return { x: at.x, y: at.y + 0.1, z: at.z, color: FIRE_LIGHTER, power: 1.6 * flick * swell, reach: 3.2, decay: 1.7 };
   }
 
   private lighterAt(u: string, spotOf: (u: string) => OfficeFireSpot | null): { x: number; y: number; z: number } | null {

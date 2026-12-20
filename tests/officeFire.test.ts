@@ -65,8 +65,10 @@ test('OF-3 on the real gas: a fart cloud catches, burns down and leaves the air 
   assert.ok(gas.total() < before * 0.5, `most of the gas burnt (${before} → ${gas.total()})`);
 });
 
-test('OF-4 the ignition news is a spot on the floor, rounded like the other news', () => {
+test('OF-4 the ignition news is a spot on the floor, rounded like the other news; the lighter news carries nothing', () => {
   assert.deepEqual(parseOfficeDeed({ v: 1, k: 'x', x: 3.14159, z: -2.005, extra: 1 }), { v: 1, k: 'x', x: 3.14, z: -2 });
+  assert.deepEqual(parseOfficeDeed({ v: 1, k: 'r', x: 1 }), { v: 1, k: 'r' }, '라이터를 켠 소식은 빈 몸이다');
+  assert.equal(parseOfficeDeed({ v: 2, k: 'r' }), null);
   for (const bad of [{ v: 1, k: 'x', x: 1 }, { v: 1, k: 'x', x: '1', z: 2 }, { v: 1, k: 'x', x: 1, z: 99999 }, { v: 2, k: 'x', x: 1, z: 2 }]) {
     assert.equal(parseOfficeDeed(bad), null, JSON.stringify(bad));
   }

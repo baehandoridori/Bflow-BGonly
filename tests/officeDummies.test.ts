@@ -214,9 +214,11 @@ test('시켜 보기의 나머지: 손을 잡고 걷다가 놓는다 · 들려 �
   at.heard.length = 0;
   at.dummies.order('fart'); at.pass(0.2);
   assert.ok(at.stats().gas.live, '구름이 나왔다');
-  for (const act of ['smoke', 'say', 'hi'] as const) { at.dummies.order(act); at.pass(0.2); }
-  assert.deepEqual(deeds(), ['f', 'k40', 'a']);
-  // 막 뀐 방구 곁에서 담배를 물면 라이터에 방구가 탄다(v1.173.0) — 시험용 인물의 불은 이 PC 가 정하고 통로로 알리지 않는다(아래 sent.deeds).
+  at.dummies.order('smoke'); at.pass(0.2);
+  assert.equal(at.stats().fire.burnt, 0, '담배로는 불이 붙지 않는다');
+  for (const act of ['lighter', 'say', 'hi'] as const) { at.dummies.order(act); at.pass(0.2); }
+  assert.deepEqual(deeds(), ['f', 'k40', 'r', 'a']);
+  // 막 뀐 방구 곁에서 라이터를 켜면 방구가 탄다(v1.173.0) — 시험용 인물의 라이터 · 불은 이 PC 가 정하고 통로로 알리지 않는다(아래 sent.deeds).
   assert.ok(at.stats().fire.burnt > 0, '방구에 불이 붙었다');
   assert.ok(at.seat.run.texts('office-person-say').some(({ text }) => text === '안녕하세요, 시험용 인물이에요.'));
   assert.deepEqual(at.sent.deeds, []);

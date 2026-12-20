@@ -12,7 +12,7 @@ import { DecoActions, DecoGroup, DecoHelp, DecoRow, DecoSteps } from './OfficeDe
 const ROAM = [{ value: 1, name: '켬' }, { value: 0, name: '끔' }] as const;
 const ACTS: ReadonlyArray<{ act: OfficeDummyAct; name: string }> = [
   { act: 'hi', name: '인사하기' }, { act: 'hand', name: '손잡기' }, { act: 'throw', name: '나를 들어 던지기' },
-  { act: 'fart', name: '방구' }, { act: 'smoke', name: '담배' }, { act: 'say', name: '말하기' },
+  { act: 'fart', name: '방구' }, { act: 'smoke', name: '담배' }, { act: 'lighter', name: '라이터' }, { act: 'say', name: '말하기' },
 ];
 
 export function OfficeDummyBox({ dummies }: { dummies: OfficeDummies }) {

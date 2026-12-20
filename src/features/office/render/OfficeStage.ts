@@ -240,7 +240,7 @@ export interface OfficeLightsState {
   fx: boolean;
   /** 지금 실내를 보고 있다(테라스 · 꾸미기가 아니다). */
   indoor: boolean;
-  /** 내 손전등이 켜져 있다(불이 꺼졌을 때 — L). */
+  /** 내 손전등이 켜져 있다(불이 꺼졌을 때 — 저절로 켜진다. 켜고 끄는 단추 · 키는 아직 없다: toggleHand). */
   hand: boolean;
 }
 
@@ -426,6 +426,8 @@ export interface OfficeDevHandle {
   fart(): boolean;
   /** C 를 누른 것처럼 담배를 물거나 끈다. */
   smoke(): boolean;
+  /** L 을 누른 것처럼 라이터를 켠다. */
+  lighter(): boolean;
   /** 그 창문·테라스 문(벽붙이 id)을 여닫는다. */
   toggleVent(id: string): boolean;
   /** 다른 공간으로 가는 문 앞에서 F 를 누른 것처럼 지나간다. 닿는 문이 없으면 false. */
@@ -958,7 +960,7 @@ export class OfficeStage {
   /** 이 PC 에서 조명 효과를 본다(끄면 어둡게만 — 느린 PC). */
   private lightFx = officeLightFxOn();
   private lightMode: OfficeLightMode = 'off';
-  /** 내 손전등을 L 로 껐다. */
+  /** 내 손전등을 껐다(toggleHand — 켜고 끄는 단추 · 키는 아직 없다). */
   private handOff = false;
   /** 남의 손전등: 마지막으로 들은 켜짐과 비추는 쪽(16방위). 들은 적이 없으면 켜짐 · 보는 쪽이다. */
   private readonly hands = new Map<string, { o: 0 | 1; a?: number }>();
@@ -1220,6 +1222,7 @@ export class OfficeStage {
         quick: (target) => this.quick(target),
         fart: () => this.fart(),
         smoke: () => this.smoke(),
+        lighter: () => this.lighter(),
         toggleVent: (id) => this.toggleVent(id),
         passWay: () => this.passWay(),
         setSpots: (spots) => this.setSpots(spots),
@@ -1256,7 +1259,10 @@ export class OfficeStage {
     this.wake();
   }
 
-  /** 내 손전등을 켜고 끈다(불이 꺼진 실내에서 — L). 끈 것은 같이 있는 사람들의 화면에서도 꺼진다. */
+  /**
+   * 내 손전등을 켜고 끈다(불이 꺼진 실내에서). 끈 것은 같이 있는 사람들의 화면에서도 꺼진다. 손전등은 불이 꺼지면 저절로 켜지고, 이것을 부르는
+   * 단추 · 키는 아직 없다(v1.173.0 — L 은 라이터로 옮겼다. 단추를 달 때 여기만 부르면 된다).
+   */
   toggleHand(): void {
     if (this.disposed || !this.lightsDark) return;
     this.handOff = !this.handOff;
@@ -1620,6 +1626,16 @@ export class OfficeStage {
     if (deed.k === 'h') {
       if (u !== this.myId) this.hands.set(u, deed.a === undefined ? { o: deed.o } : { o: deed.o, a: deed.a });
       if (this.lightsDark) this.wake();
+      return;
+    }
+    if (deed.k === 'r') {
+      // 남이 라이터를 켰다: 그 사람 앞에 불꽃이 켜진다. 불을 붙일지는 그 사람의 PC 가 정해 알린다(k:'x'). 시험용 인물은 이 화면에만 있으므로
+      // 이 PC 가 정하고 알리지 않는다. 창이 가려져 있으면 넘긴다(x 와 같이).
+      if (this.loop && u !== this.myId && this.people?.knows(u)) {
+        this.fire?.lighter(u, isOfficeDummy(u), false);
+        this.people.quip(u, '찰칵');
+        this.stir();
+      }
       return;
     }
     if (deed.k === 'x') {
@@ -2864,7 +2880,7 @@ export class OfficeStage {
     if (u && u !== this.myId) {
       // 막 들어왔으면(먼저 와 있던 사람들이 알려 준 것) 누가 껐는지가 아니라 꺼져 있다는 것만 알린다.
       const name = this.nameOf(u) ?? '동료', arrived = this.lineSince !== null && performance.now() - this.lineSince < OFFICE_NEWCOMER_MS * 2;
-      this.options.onNotice?.(!dark ? `${name} 님이 사무실 불을 켰어요` : arrived ? '사무실 불이 꺼져 있어요 · L 로 손전등을 켜고 꺼요' : `${name} 님이 사무실 불을 껐어요 · L 로 손전등을 켜고 꺼요`);
+      this.options.onNotice?.(!dark ? `${name} 님이 사무실 불을 켰어요` : arrived ? '사무실 불이 꺼져 있어요' : `${name} 님이 사무실 불을 껐어요`);
     }
     this.tellLights();
     this.wake();
@@ -3739,8 +3755,6 @@ export class OfficeStage {
     this.lastLit = now;
     this.smokers.light(OFFICE_SMOKE_ME, OFFICE_DEED.smoke, now);
     this.smoking = true;
-    // 불을 붙이는 라이터: 짙은 방구 가스 곁이면 불이 붙는다(내 PC 가 정해 알린다 — stepFire).
-    this.fire?.lighter(this.myId, true, true);
     recordActivity(this.myId, 'smoke');
     this.options.onSmoke?.(true);
     this.options.onDeed?.({ v: 1, k: 'k', t: OFFICE_DEED.smoke });
@@ -3758,14 +3772,26 @@ export class OfficeStage {
     return true;
   }
 
+  /**
+   * 라이터를 켠다(L — v1.173.0). OFFICE_LIGHTER_SECONDS 초 동안 내 앞에 작은 불꽃이 켜지고, 그 둘레의 방구 가스가 짙으면 불이 붙는다(내 PC 가
+   * 정해 알린다 — stepFire). 켜져 있는 동안 다시 누른 것은 넘긴다(소식을 한 번만). 걷기 · 앉기 · 담배는 그대로 된다. 켰으면 true.
+   */
+  lighter(): boolean {
+    const fire = this.fire;
+    if (!fire || this.disposed || this.lost || this.open || !this.loop || this.deco.getState().edit.on) return false;
+    const held = this.heldState();
+    if (held === 'carried' || held === 'tumble' || fire.lit(this.myId)) return false;
+    fire.lighter(this.myId, true, true);
+    this.say('찰칵');
+    this.options.onDeed?.({ v: 1, k: 'r' });
+    this.wake();
+    return true;
+  }
+
   /** 남이 담배를 물었다(seconds 초 동안) · 껐다(0). 창이 가려져 있어도 적어 둔다: 돌아왔을 때 아직 피우고 있으면 그대로 보인다. */
   private hearSmoke(u: string, seconds: number): void {
     if (u === this.myId || !this.people?.knows(u)) return;
-    if (seconds > 0) {
-      // 막 문 담배(한 대 전부 — 새로 온 사람에게 다시 알리는 것은 남은 초라 적다)면 그 사람 앞에 라이터가 켜진다. 불을 붙일지는 그 사람의 PC 가
-      // 정해 알린다(k:'x'). 시험용 인물은 이 화면에만 있으므로 이 PC 가 정하고 알리지 않는다.
-      if (this.smokers.light(u, seconds, performance.now()) && seconds >= OFFICE_DEED.smoke) this.fire?.lighter(u, isOfficeDummy(u), false);
-    } else this.smokers.out(u, performance.now());
+    if (seconds > 0) this.smokers.light(u, seconds, performance.now()); else this.smokers.out(u, performance.now());
     this.stir();
   }
 
@@ -3964,10 +3990,10 @@ export class OfficeStage {
       if (!event.repeat) this.smoke();
       return;
     }
-    // L: 불이 꺼진 실내에서 내 손전등을 켜고 끈다(v1.172.0).
-    if (event.code === 'KeyL' && !editing && this.lightsDark) {
+    // L: 라이터를 켠다(v1.173.0 — 짙은 방구 곁이면 불이 붙는다). v1.172.0 의 손전등 켜고 끄기는 떼었다(손전등은 불이 꺼지면 저절로 켜진다).
+    if (event.code === 'KeyL' && !editing) {
       event.preventDefault();
-      if (!event.repeat) this.toggleHand();
+      if (!event.repeat) this.lighter();
       return;
     }
     // 숫자키 1~3: 보드를 바로 연다(꾸미는 동안에는 받지 않는다). 메뉴 · 놀이 중의 숫자키는 위의 onPlayKey(officeNumberKey)가 먼저 가져간다.
