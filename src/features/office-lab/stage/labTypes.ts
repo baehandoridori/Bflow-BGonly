@@ -132,11 +132,11 @@ export interface LabApi {
   zoom(k: number): void;
   /** 카메라를 화면에서 옮긴다(세계 칸 — 끌어서 둘러보기). 모드를 떠나거나 위쪽 줄의 '가운데로' 를 누르면 0 으로 돌아간다. */
   panBy(dx: number, dz: number): void;
-  /** 실내와 테라스를 한꺼번에 보이고 카메라 범위를 사무실 전체로(오늘의 퇴근). 모드를 떠나면 끈다. */
+  /** 실내와 테라스를 한꺼번에 보이고 카메라 범위를 사무실 전체로(오늘의 하루). 모드를 떠나면 끈다. */
   showAll(on: boolean): void;
   /** 위쪽 줄의 공통 조작(형광등 · 시각 · 줌 · 방향 …). */
   readonly world: Readonly<LabWorld>;
-  /** 시각을 정한다(놀이의 처음 시각, 오늘의 퇴근의 시계). 위쪽 줄에 바로 보인다. LabAmbience.setHour 가 이것을 부른다. */
+  /** 시각을 정한다(놀이의 처음 시각, 오늘의 하루의 시계). 위쪽 줄에 바로 보인다. LabAmbience.setHour 가 이것을 부른다. */
   setHour(hour: number): void;
   /** 위쪽 줄에서 시각을 못 바꾸게 한다(까닭을 보인다). null 이면 푼다. 모드를 떠나면 풀린다. */
   lockHour(reason: string | null): void;
@@ -163,7 +163,7 @@ export interface LabMode {
   pointer?(kind: 'down' | 'up' | 'move' | 'wheel', pointer: LabPointer, event: PointerEvent | WheelEvent): boolean;
   /**
    * 화면 위 표시에서 온 명령(단추 등). 위쪽 줄에서 시각을 바꾸면 무대가 world.hour 를 바꾼 뒤 command('hour', 시각) 도 부른다 —
-   * 자기 시계가 있는 놀이(오늘의 퇴근)는 이것으로 그 시각으로 건너뛴다.
+   * 자기 시계가 있는 놀이(오늘의 하루)는 이것으로 그 시각으로 건너뛴다.
    */
   command?(name: string, value?: unknown): void;
 }

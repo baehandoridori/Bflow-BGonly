@@ -9,7 +9,7 @@ const KIND_MARK: Record<LapseHappeningKind, string> = { chat: '💬', fart: '�
 const KIND_NAME: Record<LapseHappeningKind, string> = { chat: '수다', fart: '방구', gym: '운동', throw: '던지기' };
 
 /**
- * 오늘의 퇴근의 오른쪽 위 판: 큰 시계 · 하루 막대(출근 ▲ · 퇴근 ▼ 표시) · 멈춤 · 빠르기 · 다시 보기 · 보기(전체 · 확대) ·
+ * 오늘의 하루의 오른쪽 위 판: 큰 시계 · 하루 막대(출근 ▲ · 퇴근 ▼ 표시) · 멈춤 · 빠르기 · 다시 보기 · 보기(전체 · 확대) ·
  * 하루의 일 기록(누르면 그곳을 확대) · 끝난 뒤 정리.
  */
 export function LapseHud({ state, send }: LabHudProps<LapseHudState>) {
@@ -20,7 +20,7 @@ export function LapseHud({ state, send }: LabHudProps<LapseHudState>) {
   return (
     <div className="lab-panel">
       <div className="lab-row">
-        <span className="lab-label">오늘의 퇴근</span>
+        <span className="lab-label">오늘의 하루</span>
         <span className="lab-label">사무실에 {state.present}명</span>
       </div>
       <strong className="lab-clock" style={{ fontSize: 34, lineHeight: 1.1 }}>{lapseClock(state.clock)}</strong>

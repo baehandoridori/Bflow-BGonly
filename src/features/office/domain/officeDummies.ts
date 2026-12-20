@@ -44,7 +44,7 @@ export const OFFICE_DUMMY = {
 } as const;
 
 /** 시켜 보는 일. */
-export type OfficeDummyAct = 'hi' | 'hand' | 'throw' | 'fart' | 'smoke' | 'say';
+export type OfficeDummyAct = 'hi' | 'hand' | 'throw' | 'fart' | 'smoke' | 'lighter' | 'say';
 
 /** 패널의 한 줄. */
 export const OFFICE_DUMMY_NOTES = {
@@ -246,6 +246,7 @@ export class OfficeDummies {
     if (!one || (own && (this.task || world.mine.state !== 'none'))) { this.put({ note: OFFICE_DUMMY_NOTES.busy }); return; }
     if (act === 'say') this.stage?.sayOf(one.u, SAYS[this.said++ % SAYS.length]);
     else if (act === 'smoke') this.tell(one.u, { v: 1, k: 'k', t: OFFICE_DEED.smoke });
+    else if (act === 'lighter') this.tell(one.u, { v: 1, k: 'r' });
     else if (act === 'fart') {
       const { x, z, dir, color } = officeFart(one, OFFICE_GAS_COLORS[LOOKS[numberOf(one.u)].gas]), deed = parseOfficeDeed({ v: 1, k: 'f', x, z, d: dir, h: color });
       if (deed) this.tell(one.u, deed);

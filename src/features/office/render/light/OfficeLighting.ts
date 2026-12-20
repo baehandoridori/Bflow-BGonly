@@ -48,7 +48,12 @@ export interface OfficeLightInput {
   hands: readonly OfficeLightHand[];
   /** 움직임 '최소'. */
   reduce: boolean;
+  /** 방구 불의 불빛(render/OfficeFire.ts — v1.173.0). 빛나는 가구보다 먼저 점광원을 차지한다(그림자는 없다). */
+  fires?: readonly OfficeLightFire[];
 }
+
+/** 불빛 하나: 자리 · 색 · 세기 · 닿는 거리 · 줄어드는 빠르기. */
+export interface OfficeLightFire { x: number; y: number; z: number; color: number; power: number; reach: number; decay: number }
 
 const FLUOR_FLICKER_SECONDS = 0.42;
 /** 조명 효과를 끈 화면(dim)의 가장 어두운 밝기: 모니터 불빛도 손전등도 없으므로, 밤에도 사람과 가구가 보이게 이만큼은 남긴다. */
@@ -194,8 +199,19 @@ export class OfficeLighting {
       OfficeLights.on(spot, sky.sunColor, sky.sun * Math.PI * dark, item.blind || input.blind === 1 ? this.blindCookie : this.windowCookie);
     });
     // 빛나는 가구(켜진 모니터 등). 깜빡이지 않는다 — 불 꺼진 사무실이 가만히 있을 때는 다시 그리지 않게.
+    // 방구 불이 타는 동안에는 그 불빛이 앞의 점광원을 차지하고, 빛나는 가구는 남은 것을 가까운 순서로 쓴다.
+    const fires = input.fires ?? [];
     this.lights.points.forEach((point, i) => {
-      const glow = this.chosenGlows[i];
+      const fire = fires[i];
+      if (fire) {
+        point.position.set(fire.x, fire.y, fire.z);
+        point.color.copy(officeColor(fire.color));
+        point.distance = fire.reach;
+        point.decay = fire.decay;
+        point.intensity = fire.power * dark;
+        return;
+      }
+      const glow = this.chosenGlows[i - fires.length];
       if (!glow) { point.intensity = 0; return; }
       point.position.set(glow.x, glow.y, glow.z);
       point.color.copy(officeColor(glow.color));

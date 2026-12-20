@@ -139,3 +139,63 @@ test('the button beside the fart one, the names and the grey on the screen', () 
   assert.match(css, /\.office-haze--smoke \{ background:[^}]*--color-text-secondary[^}]*\}/);
   assert.match(css, /\.office-smoke\[aria-pressed="true"\] \{ border-color:rgb\(var\(--color-accent\)\);/);
 });
+
+test('방구 점화(v1.173.0): L 로 켠 라이터가 내 짙은 방구 곁이면 불이 붙고 그 자리를 한 번 알린다. 받은 PC 는 자기 가스의 그 자리에 붙이고 다시 알리지 않는다', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  for (let i = 0; i < 3; i++) { assert.equal(me.run.dev.fart(), true); me.run.frames(54); }
+  assert.equal(press(me, 'KeyL').defaultPrevented, true);
+  press(me, 'KeyL', { repeat: true }); press(me, 'KeyL');
+  assert.equal(me.run.dev.lighter(), false, '켜져 있는 동안 다시 켜지 않는다');
+  me.run.frames(90);
+  assert.deepEqual(me.said.filter(({ k }) => k === 'r'), [{ v: 1, k: 'r' }], '켠 것을 한 번');
+  const lit = me.said.filter((deed): deed is Extract<OfficeLiveDeed, { k: 'x' }> => deed.k === 'x');
+  assert.equal(lit.length, 1, '붙은 자리를 한 번');
+  assert.ok(Math.hypot(lit[0].x - 5, lit[0].z - 8.5) < 2, JSON.stringify(lit[0]));
+  assert.ok(stats(me).fire.burnt > 0);
+  me.run.frames(240);
+  assert.deepEqual([stats(me).fire.burning, stats(me).fire.lighters], [0, 0], '타고 나면 꺼진다');
+  assert.equal(me.run.dev.lighter(), true, '꺼진 뒤에는 다시 켠다');
+  // the other PC: the farts come in, then the lighter, then the spot
+  const other = await side('u2', [9, 8.5, 'L']);
+  tell(other, here(['a', 'u1', 5, 8.5]));
+  for (const deed of me.said.filter(({ k }) => k === 'f')) { tell(other, { t: 'deed', u: 'u1', deed }); other.run.frames(54); }
+  tell(other, { t: 'deed', u: 'u1', deed: { v: 1, k: 'r' } });
+  other.run.frames(2);
+  assert.equal(stats(other).fire.lighters, 1, '그 사람 앞에 라이터가 보인다');
+  assert.ok(bubbles(other).includes('찰칵'));
+  tell(other, { t: 'deed', u: 'u1', deed: lit[0] });
+  other.run.frames(30);
+  assert.ok(stats(other).fire.burnt > 0, '받은 자리에 붙었다');
+  assert.deepEqual(other.said.filter(({ k }) => k === 'x' || k === 'r'), [], '남의 불 · 라이터는 다시 알리지 않는다');
+  // a lighter with no gas around lights nothing; not while decorating
+  const clean = await side('u3', [5, 8.5, 'R']);
+  press(clean, 'KeyL'); clean.run.frames(120);
+  assert.deepEqual([clean.said.filter(({ k }) => k === 'x'), stats(clean).fire.burnt, clean.said.filter(({ k }) => k === 'r').length], [[], 0, 1]);
+  clean.said.length = 0;
+  clean.run.deco.setOn(true); press(clean, 'KeyL'); assert.equal(clean.run.dev.lighter(), false);
+  assert.deepEqual(clean.said, []);
+});
+
+test('담배는 라이터와 따로다: 짙은 방구 곁에서 담배를 물어도(내 것 · 남의 것) 라이터가 켜지지 않고 불도 붙지 않는다', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  for (let i = 0; i < 3; i++) { assert.equal(me.run.dev.fart(), true); me.run.frames(54); }
+  press(me, 'KeyC'); me.run.frames(90);
+  assert.deepEqual([stats(me).smoke.mine, stats(me).fire.lighters, stats(me).fire.burnt, me.said.filter(({ k }) => k === 'r' || k === 'x')], [true, 0, 0, []]);
+  const other = await side('u2', [9, 8.5, 'L']);
+  tell(other, here(['a', 'u1', 5, 8.5]));
+  for (const deed of me.said.filter(({ k }) => k === 'f')) { tell(other, { t: 'deed', u: 'u1', deed }); other.run.frames(54); }
+  tell(other, { t: 'deed', u: 'u1', deed: smoke(40) });
+  other.run.frames(30);
+  assert.deepEqual([stats(other).smoke.others, stats(other).fire.lighters, stats(other).fire.burnt], [['u1'], 0, 0]);
+});
+
+test('L 은 라이터다(v1.173.0): 불이 꺼진 실내에서 눌러도 손전등은 그대로 켜져 있고(끄는 키 · 단추는 아직 없다), 꾸미는 중이 아니면 라이터를 켠다', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  // 이 화면 밖 무대는 조명 효과(그림자)를 그리지 못하므로 어둡게만 보는 PC 로 본다 — 키는 같다.
+  me.run.stage.setLightFx(false); me.run.stage.setIndoorLights(false); me.run.frames(5);
+  assert.deepEqual([me.run.stage.lightsState().dark, me.run.stage.lightsState().hand], [true, true], '불이 꺼지면 손전등이 저절로 켜진다');
+  me.said.length = 0;
+  assert.equal(press(me, 'KeyL').defaultPrevented, true);
+  me.run.frames(30);
+  assert.deepEqual([me.said.filter(({ k }) => k === 'r').length, me.said.filter((deed) => deed.k === 'h' && deed.o === 0), me.run.stage.lightsState().hand, stats(me).fire.lighters], [1, [], true, 1]);
+});

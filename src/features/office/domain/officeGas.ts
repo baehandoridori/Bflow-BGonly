@@ -28,6 +28,7 @@ import { officeEdgePassable } from './officeGrid.ts';
 import type { OfficeGrid, OfficeWallRun } from './officeGrid.ts';
 import { officeWallItemRun } from './officeRooms.ts';
 import { officeSpaceOfRoom, officeSpaceOutdoor, officeSpaces } from './officeSpaces.ts';
+import type { OfficeFireCells } from './officeFire.ts';
 
 /** 한 칸을 가로세로 이만큼으로 나눈다. */
 export const OFFICE_GAS_CELLS = 4;
@@ -458,6 +459,19 @@ export class OfficeGas {
     bundle.emits += 1;
     if (!bundle.live) { bundle.live = true; this.relist(); }
     return true;
+  }
+
+  /**
+   * 방구 점화(domain/officeFire.ts — v1.173.0)가 읽고 태우는 가스 칸. 배열은 복사하지 않고 그대로 준다 — 불은 a 를 읽기만 하고, 비우는 것은
+   * burn(그 칸의 양과 색을 0 으로) 하나다. 담배 연기가 절반 넘는 묶음의 칸은 smoky 다(타지 않는다).
+   */
+  fireCells(): OfficeFireCells {
+    const { a, r, g, b, comp, bundles } = this;
+    return {
+      nx: this.nx, nz: this.nz, x0: this.x0, z0: this.z0, a, nW: this.nW, nE: this.nE, nN: this.nN, nS: this.nS, room: this.room,
+      burn: (k) => { a[k] = 0; r[k] = 0; g[k] = 0; b[k] = 0; },
+      smoky: (k) => comp[k] >= 0 && bundles[comp[k]].smoke > 0.5,
+    };
   }
 
   /** 뿜은 만큼 그 묶음에서 담배의 몫을 다시 셈한다. 있던 양은 앞 계산의 끝에 센 것(mean)과 바탕 농도다. */
