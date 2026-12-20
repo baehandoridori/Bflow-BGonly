@@ -74,6 +74,7 @@ import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts'
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
 import { OfficeFire } from './OfficeFire.ts';
+import { officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';
 import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
@@ -772,6 +773,8 @@ export class OfficeStage {
   private blitMaterial: ShaderMaterial | null = null;
   private terrace: OfficeTerrace | null = null;
   private readonly terraceState = terraceUniforms();
+  /** 방구 불 · 라이터가 둘레를 비추는 빛(옮겨 그리는 칸 — officeFireGlow.ts). */
+  private readonly fireGlow = officeFireGlowUniforms();
   private offWeather: (() => void) | null = null;
   private nextSkyFrame = 0;
   /** 테라스에서 본 창 안 그림이 1초 20번 간격 때문에 한 장 늦었다: 다음 장을 한 번 더 그려 따라잡는다(사람이 멈춘 마지막 자리까지). */
@@ -1059,7 +1062,7 @@ export class OfficeStage {
     this.lowTarget = new WebGLRenderTarget(4, 4, { minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true, stencilBuffer: false, generateMipmaps: false, depthTexture: new DepthTexture(4, 4) });
     this.blitGeometry = new PlaneGeometry(2, 2);
     this.blitMaterial = new ShaderMaterial({
-      uniforms: { map: { value: this.lowTarget.texture }, terraceDepth: {value:this.lowTarget.depthTexture}, ...this.terraceState },
+      uniforms: { map: { value: this.lowTarget.texture }, terraceDepth: {value:this.lowTarget.depthTexture}, ...this.terraceState, ...this.fireGlow },
       vertexShader: 'varying vec2 vUv;\nvoid main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: terraceBlit,
       // 그림판에서 투명한 곳(보드 자리의 구멍, 그 위에 걸친 반투명한 가스)의 색은 이미 투명도가 곱해져 있다.
@@ -3032,6 +3035,15 @@ export class OfficeStage {
     // 사무실 불(v1.172.0): 불 꺼진 실내를 조명 효과로 보는 동안은 재질을 빛 재질로 맞추고 빛을 넣는다(render/light/OfficeLighting.ts).
     const light = this.light, mode = light ? this.lightMode : 'off';
     if (light && mode === 'lit') light.prepare(scene.world);
+    // 방구 불 · 라이터의 빛(v1.173.1): 옮겨 그리는 칸이 그림판의 깊이로 둘레를 비춘다(officeFireGlow.ts). 조명 효과로 보는 불 꺼진 실내는
+    // 진짜 점광원이 비추므로(fire.lights) 여기서는 비추지 않는다. 조명 효과를 끈 어두운 화면은 뒤에서 곱해 어두워지는 만큼 미리 키운다.
+    const glows = this.fire?.active && mode !== 'lit' ? this.fire.glowLights(began / 1000, this.reduce) : [];
+    if (setOfficeFireGlow(this.fireGlow, glows, light && mode === 'dim' ? 1 / light.dimLevel : 1) > 0 && !exterior) {
+      // 테라스 바깥을 그릴 때는 OfficeTerrace.update 가 같은 카메라로 이미 맞췄다.
+      this.camera.updateMatrixWorld();
+      this.terraceState.inverseViewProjection.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
+      this.terraceState.screenDots.value.set(lowTarget.width, lowTarget.height);
+    }
     renderer.render(scene.world, this.camera);
     let calls = renderer.info.render.calls + extra;
     renderer.setRenderTarget(null);

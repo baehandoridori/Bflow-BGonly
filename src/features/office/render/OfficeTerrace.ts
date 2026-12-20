@@ -14,6 +14,7 @@ import {buildTerraceDeck,DECK_SCALE} from './terraceDeck.ts';
 import {districtLight} from './terraceSky.js';
 import {TerraceView} from './terraceView.ts';
 import {TERRACE_LIGHT_GLSL,TERRACE_LIGHTS,litTerrace,terraceLightUniforms} from './terraceLight.ts';
+import {OFFICE_FIRE_GLOW_GLSL} from './officeFireGlow.ts';
 import {TerraceTown} from './TerraceTown.ts';
 import {TerraceCarpet} from './TerraceCarpet.ts';
 import type {TerraceTone} from './terraceSky.js';
@@ -87,6 +88,7 @@ export const terraceBlit = `
  uniform mat4 inverseViewProjection,viewProjection;
  varying vec2 vUv;
  ${TERRACE_LIGHT_GLSL}
+ ${OFFICE_FIRE_GLOW_GLSL}
  float rnd(vec2 p){vec3 k=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);}
  float lineStamp(float x,float size){return 1.-smoothstep(size,size+.025,abs(x));}
  // 이 점을 보는 시선의 방향(눈 → 점).
@@ -133,7 +135,11 @@ export const terraceBlit = `
  void main() {
   vec4 src=texture2D(map,vUv);
   gl_FragColor=src;
-  if(exterior<.5)return;
+  if(exterior<.5){
+   // 실내: 방구 불 · 라이터가 둘레를 비춘다(officeFireGlow.ts — 불이 없으면 하지 않는다).
+   if(fireGlowCount>0.)gl_FragColor.rgb=fireGlowLit(src.rgb,src.rgb,src.a,floor(vUv*screenDots));
+   return;
+  }
   float n=period.x, dusk=period.y, over=period.z;
   float rain=rainSnow.x, snow=rainSnow.y;
   // 새 날씨: 뇌우(더 세찬 비), 안개, 내리는 것(1 꽃잎 · 2 낙엽).
@@ -268,6 +274,8 @@ export const terraceBlit = `
     rgb+=vec3(.7,.75,1.)*tlMisc.x*.25;
    }
   }
+  // 테라스에서도 방구 불 · 라이터가 둘레를 비춘다(비 · 눈 · 안개는 그 위에).
+  if(fireGlowCount>0.)rgb=fireGlowLit(rgb,src.rgb,src.a,dotPos);
   // 풍경과 같은 저해상도 픽셀 단위의 앞·뒤 강수층.
   // 안개: 화면을 천천히 흐르는 옅은 결(도트 단으로 끊는다). 먼 것은 이미 빛 계산의 안개에 묻힌다.
   if(mist>0.){

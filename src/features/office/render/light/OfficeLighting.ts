@@ -273,6 +273,12 @@ export class OfficeLighting {
     this.lights.allOff();
   }
 
+  /** 이번 장의 방 밝기(곱하기 색의 가장 밝은 성분, 0~1). 방구 불빛이 뒤의 곱하기만큼 미리 키울 때 쓴다(officeFireGlow.ts). */
+  get dimLevel(): number {
+    const shade = this.shade.value;
+    return Math.max(0.05, shade.r, shade.g, shade.b);
+  }
+
   /** 지금 그림판(또는 화면)에 그려진 것을 방의 밝기만큼 곱한다. fenced 면 또렷한 책상 소품이 그려진 점(스텐실)에만. */
   dim(fenced = false): void {
     const renderer = this.renderer;

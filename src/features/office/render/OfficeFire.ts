@@ -9,6 +9,7 @@
  *  - 불(domain/officeFire.ts): 가스 칸에서 칸으로 번지며 그 가스를 태워 없앤다. 벽은 넘지 않고 문으로는 지나간다. 담배 연기는 타지 않는다.
  *  - 불길 위에 선 사람은 step 의 hit 으로 돌려준다 — 무대가 render/BaePlay.ts 의 scorch 로 튀어 올렸다 엎어지게 한다. 누가 튀었는지는 PC 마다 정한다.
  *  - 불 꺼진 실내에서 조명 효과가 켜져 있으면 lights() 의 주황 불빛(불길 · 라이터)이 가구를 비춘다(render/light/OfficeLighting.ts 의 fires).
+ *    그 밖(불이 켜진 사무실 · 테라스 · 조명 효과를 끈 어두운 사무실)에서는 glowLights() 의 불빛이 바닥 · 벽 · 가구 · 사람을 비춘다(officeFireGlow.ts, v1.173.1).
  *  - 움직임 '최소'면 불꽃이 일렁이지 않는다.
  * 서버에 적는 것은 없다. 불이 없으면 그리지도 계산하지도 않는다(active).
  */
@@ -17,6 +18,8 @@ import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import { OFFICE_FIRE_IGNITE, OFFICE_FIRE_PER_TILE, OFFICE_FIRE_SPREAD_MIN, OfficeFireFront } from '../domain/officeFire.ts';
 import { OfficeFireLayer } from './officeFireLayer.ts';
+import { OFFICE_FIRE_GLOW_MAX } from './officeFireGlow.ts';
+import type { OfficeFireGlow } from './officeFireGlow.ts';
 
 /** 라이터가 켜져 있는 시간(초). */
 export const OFFICE_LIGHTER_SECONDS = 1.6;
@@ -200,6 +203,28 @@ export class OfficeFire {
     for (const one of lighters) list.push(this.lighterLight(one, now, reduce));
     this.glows.forEach((glow, i) => list.push({ x: glow.x, y: 0.7, z: glow.z, color: FIRE_EMBER, power: 2.4 * flick * (0.85 + 0.15 * Math.sin(now * 13 + i * 2)), reach: 3.6, decay: 1.6 }));
     return list;
+  }
+
+  /**
+   * 둘레를 비추는 빛(불이 켜진 사무실 · 테라스 · 조명 효과를 끈 어두운 사무실 — officeFireGlow.ts). 번지는 불길 하나(타는 칸이 많을수록 넓게),
+   * 라이터 둘까지, 불씨 하나 — 이 차례로 넷까지. 불이 꺼지면 불길의 빛은 lights() 처럼 잦아든다(blast.glow).
+   */
+  glowLights(now: number, reduce: boolean): OfficeFireGlow[] {
+    const { blast } = this, list: OfficeFireGlow[] = [];
+    const flick = reduce ? 1 : 0.86 + 0.14 * Math.sin(now * 29) * Math.sin(now * 17 + 1.3);
+    const burning = this.front?.active.length ?? 0;
+    if (blast.glow > 0) {
+      list.push({ x: blast.cx, y: 0.8, z: blast.cz, color: blast.glow > 0.7 ? FIRE_FLASH : FIRE_BURN, strength: (0.75 + Math.min(0.45, burning * 0.004)) * blast.glow * flick, reach: Math.min(7, 2.6 + Math.sqrt(burning) * 0.18) });
+    }
+    for (const one of this.lighters.filter((l) => l.at).slice(0, LIGHTER_LIGHTS)) {
+      const at = one.at!, lit = OFFICE_LIGHTER_SECONDS - one.left;
+      const wave = reduce ? 1 : 0.8 + 0.2 * Math.sin(now * 31 + at.x) * Math.sin(now * 19 + at.z);
+      const swell = Math.min(1, lit / 0.08) * Math.min(1, one.left / 0.15);
+      list.push({ x: at.x, y: at.y + 0.1, z: at.z, color: FIRE_LIGHTER, strength: 0.8 * wave * swell, reach: 2.3 });
+    }
+    const ember = this.glows[0];
+    if (ember && blast.glow > 0) list.push({ x: ember.x, y: 0.5, z: ember.z, color: FIRE_EMBER, strength: 0.5 * flick, reach: 2.4 });
+    return list.slice(0, OFFICE_FIRE_GLOW_MAX);
   }
 
   dispose(): void {
