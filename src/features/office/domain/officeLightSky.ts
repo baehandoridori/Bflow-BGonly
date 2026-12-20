@@ -102,6 +102,14 @@ export const officeGlowOn = (glow: OfficeGlow, sky: OfficeLightSky): boolean => 
 
 // ─── 손전등이 비추는 쪽 ───
 
+/**
+ * 손전등을 쓸 수 있나(v1.173.2 — 한솔 2026-12-21 "구현만 하고 꺼 둬. 아무도 못 쓰게"). 거짓이면 아무도 손전등을 켜지 못한다: 불이 꺼져도
+ * 내 손전등은 켜지지 않고(toggleHand 도 아무것도 하지 않는다), 남의 손전등도 그리지 않는다(옛 앱이 켜 두었다고 알려 와도). 불이 꺼질 때와
+ * 새로 온 사람에게는 '꺼짐'(h, o 0)을 알린다 — 옛 앱(v1.172.0~v1.173.1)은 들은 적 없는 사람의 손전등을 켜진 것으로 그리기 때문이다.
+ * 다시 열 때는 이것만 참으로 바꾸고, 켜고 끄는 단추 · 키를 달 때는 toggleHand 만 부른다.
+ */
+export const OFFICE_HAND_ON: boolean = false;
+
 /** 세계의 방향(x, z)을 16방위로. 0 이 북(-z), 시계 방향(동 = 4, 남 = 8, 서 = 12). 길이가 0 이면 null. */
 export function officeHandAim(dx: number, dz: number): number | null {
   if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.hypot(dx, dz) < 1e-6) return null;
