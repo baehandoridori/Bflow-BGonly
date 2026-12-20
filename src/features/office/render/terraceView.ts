@@ -508,7 +508,8 @@ const STACKS = STACK_SPOTS.map(([b, h]) => [viewColumn(b) + 1, FAR_BASE - h]);
 const VERTEX = 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,.9999,1.);}';
 const FRAGMENT = `
  uniform sampler2D viewMap,palette,glowNear,glowWide,cloudMap;
- uniform vec4 frame,sun,moon,plane,bolt,bow,glowLevel,meteor;
+ uniform vec4 frame,frameOld,sun,moon,plane,bolt,bow,glowLevel,meteor;
+ uniform float dotFade;
  uniform vec3 farColor,skyTop,skyMid,skyLow,cloudLit,cloudShade,cityGlow,ambient,hazeColor,sunColor,sunDisc,sunGlow,floorTop,floorDeep;
  uniform vec3 drifts;
  uniform float bob,cloudAlpha,overcast,curtain;
@@ -562,7 +563,9 @@ const FRAGMENT = `
   return c;
  }
  void main(){
-  float u=frame.x+vUv.x*frame.z, v=frame.y+vUv.y*frame.w;
+  // 먼 풍경 한 점의 굵기가 바뀌는 동안: 4×4 점 차례로 앞의 굵기에서 새 굵기로 녹여 바꾼다(TerraceView.frame).
+  vec4 fr=dotFade<1.&&bayer4(gl_FragCoord.xy)>=dotFade?frameOld:frame;
+  float u=fr.x+vUv.x*fr.z, v=fr.y+vUv.y*fr.w;
   float x=floor(fract(u)*W), y=floor((1.-v)*SPAN);
   float bay=mod(mod(x,2.)*2.+mod(y,2.)*3.,4.)/4.;
   vec2 uv=vec2((x+.5)/W,(clamp(y,0.,H-1.)+.5)/H);
@@ -693,6 +696,32 @@ function glowTexture(data: Uint8Array, w: number, h: number): DataTexture {
   return t;
 }
 
+/** 먼 풍경 한 점의 굵기를 바꾸는 문턱의 여유 — 알맞은 굵기가 지금 굵기에서 반 칸 + 이만큼 벗어나야 바꾼다(문턱 둘레에서 오락가락하지 않게). */
+const DOT_STICK = 0.15;
+/** 굵기가 바뀔 때 앞의 굵기에서 새 굵기로 녹여 바꾸는 시간(초) — 4×4 점 차례로(건물이 녹아 빠지는 것과 같은 결, 룩 규칙 9). */
+export const TERRACE_DOT_FADE = 0.4;
+
+/**
+ * 먼 풍경 한 점의 굵기(그림판의 점 몇 개 — 늘 정수, 룩 규칙 14). ideal 은 알맞은 굵기(소수), lower 는 하한, was 는 지금 굵기(0 = 처음).
+ */
+export function terraceOutlookDots(ideal: number, lower: number, was: number): number {
+  const k = was > 0 && Math.abs(ideal - was) <= 0.5 + DOT_STICK ? was : Math.round(ideal);
+  return Math.max(1, lower, k);
+}
+
+/**
+ * 굵기 k 일 때 먼 풍경의 자리(셰이더의 frame 네 값)와 지평선(그림판의 점, 화면 아래에서). centre 는 화면 가운데가 보는 그림의 가로 자리(0~1 이 한 바퀴),
+ * horizon 은 지평선이 놓일 화면 높이의 몫. 그림 한 점은 k×k 칸 그대로이되 경계는 화면 칸에 붙고, 자리는 화면 한 칸씩 옮긴다.
+ */
+export function terraceOutlookPlace(k: number, horizon: number, centre: number, width: number, height: number): { frame: [number, number, number, number]; horizonPx: number } {
+  const rows = height / k, cols = VIEW_W * k, repeat = width / cols;
+  // 하늘이 늘 보이게(시안처럼): 지평선을 맞춘 자리에서 화면 맨 윗줄이 시안의 하늘 윗부분(SKY_TOP)보다 아래로 내려가면, 그림을 그만큼
+  // 내려 맨 윗줄을 하늘에 붙인다 — 지평선(건물의 밑동)은 사무실 벽 뒤로 숨는다. 줌을 빼 벽이 내려가면 지평선이 다시 벽에 붙는다.
+  if (HZ - rows * (1 - horizon) > SKY_TOP) horizon = 1 - (HZ - SKY_TOP) / rows;
+  const px = Math.round(horizon * height);
+  return { frame: [Math.round((centre - repeat / 2) * cols) / cols, 1 - (HZ + px / k) / SPAN, repeat, height / (SPAN * k)], horizonPx: px };
+}
+
 export class TerraceView {
   readonly mesh: Mesh;
   private readonly material: ShaderMaterial;
@@ -713,6 +742,10 @@ export class TerraceView {
   horizonPx = 1e5;
   dotPx = 1;
   private sunCol = 0;
+  /** 지금 먼 풍경 한 점의 굵기(그림판의 점 몇 개 — 0 은 아직 정하지 않음), 굵기가 바뀌는 중이면 앞의 굵기와 바뀌기 시작한 때(초). */
+  private dots = 0;
+  private dotsFrom = 0;
+  private dotsAt = 0;
   private rain = false;
   private storm = false;
   private over = 0;
@@ -737,7 +770,7 @@ export class TerraceView {
       vertexShader: VERTEX, fragmentShader: FRAGMENT, depthTest: false, depthWrite: false,
       uniforms: {
         viewMap: { value: this.map }, palette: { value: this.palette }, glowNear: { value: this.near }, glowWide: { value: this.wide }, cloudMap: { value: this.clouds },
-        frame: { value: new Vector4(0, 0, 0.25, 1) },
+        frame: { value: new Vector4(0, 0, 0.25, 1) }, frameOld: { value: new Vector4(0, 0, 0.25, 1) }, dotFade: f(1),
         farColor: v3(), skyTop: v3(), skyMid: v3(), skyLow: v3(), cloudLit: v3(), cloudShade: v3(), cityGlow: v3(), ambient: v3(), hazeColor: v3(), sunColor: v3(), sunDisc: v3(), sunGlow: v3(), floorTop: v3(), floorDeep: v3(),
         sun: v4(), moon: v4(), plane: v4(), bolt: v4(), bow: v4(), glowLevel: v4(), meteor: v4(), drifts: v3(),
         cloudAlpha: f(1), overcast: f(0), bob: f(0), curtain: f(0), mist: f(0),
@@ -865,19 +898,25 @@ export class TerraceView {
     const u = this.material.uniforms;
     // 그림 한 점이 화면의 도트 몇 개(k)인지: 화면 높이에 span 배가 들어가게. 단, 한 점은 화면의 실제 점 둘보다 작게 하지 않고(그보다 작으면
     // 도트 그림이 아니라 사진처럼 보인다), 화면 너비가 360° 그림의 4분의 3을 넘게 담지 않는다(넘으면 같은 거리가 되풀이되어 보인다).
-    const dotsOf = (h: number) => Math.max(1, Math.round(h / (SPAN * span)), Math.ceil(2 / Math.max(1, dotScale)), Math.ceil(width / (VIEW_W * 0.75)));
-    // 하늘이 늘 보이게(시안처럼): 지평선을 맞춘 자리에서 화면 맨 윗줄이 시안의 하늘 윗부분(SKY_TOP)보다 아래로 내려가면, 그림을 그만큼
-    // 내려 맨 윗줄을 하늘에 붙인다 — 지평선(건물의 밑동)은 사무실 벽 뒤로 숨는다. 줌을 빼 벽이 내려가면 지평선이 다시 벽에 붙는다.
-    const rowsOf = (h: number) => (width > 0 && height > 0 ? h * height / dotsOf(height) : h * span * SPAN);
-    if (HZ - rowsOf(1 - horizon) > SKY_TOP) horizon = 1 - (HZ - SKY_TOP) / rowsOf(1);
     if (width > 0 && height > 0) {
       // 또렷한 도트: 그림의 한 점이 화면의 정수 배(k×k 칸)가 되게 배율을 맞추고, 점의 경계를 화면 칸에 붙인다(고르지 않은 점 너비가 없게).
-      const k = dotsOf(height), centre = offsetX + repeatX / 2;
-      repeatX = width / (VIEW_W * k); span = height / (SPAN * k);
-      offsetX = Math.round((centre - repeatX / 2) * VIEW_W) / VIEW_W;
-      u.frame.value.set(offsetX, 1 - (HZ + Math.round((horizon * height) / k)) / SPAN, repeatX, span);
-      this.horizonPx = Math.round((horizon * height) / k) * k; this.dotPx = k;
-    } else { u.frame.value.set(offsetX, 1 - HZ / SPAN - horizon * span, repeatX, span); this.horizonPx = horizon * height; this.dotPx = 1; }
+      // 자리(가로 · 지평선)는 그림 한 점이 아니라 화면 한 칸씩 옮기고, k 가 바뀌면 앞의 k 에서 4×4 점 차례로 녹여 바꾼다(v1.173.1 —
+      // 기울이거나 거리를 옮길 때 풍경이 k 칸씩 뚝뚝 뛰고 크기가 툭 바뀌던 것, 한솔 2026-12-20).
+      const lower = Math.max(1, Math.ceil(2 / Math.max(1, dotScale)), Math.ceil(width / (VIEW_W * 0.75)));
+      const k = terraceOutlookDots(height / (SPAN * span), lower, this.dots);
+      if (k !== this.dots) { this.dotsFrom = this.dots > 0 && !reduce ? this.dots : 0; this.dotsAt = seconds; this.dots = k; }
+      const centre = offsetX + repeatX / 2, now = terraceOutlookPlace(k, horizon, centre, width, height);
+      const fade = this.dotsFrom > 0 ? Math.min(1, Math.max(0, (seconds - this.dotsAt) / TERRACE_DOT_FADE)) : 1;
+      if (fade < 1) u.frameOld.value.fromArray(terraceOutlookPlace(this.dotsFrom, horizon, centre, width, height).frame); else this.dotsFrom = 0;
+      u.dotFade.value = fade;
+      u.frame.value.fromArray(now.frame);
+      span = now.frame[3];
+      this.horizonPx = now.horizonPx; this.dotPx = k;
+    } else {
+      // 하늘이 늘 보이게(시안처럼): 맨 윗줄이 시안의 하늘 윗부분(SKY_TOP)보다 아래로 내려가면 그림을 내려 맨 윗줄을 하늘에 붙인다.
+      if (HZ - (1 - horizon) * span * SPAN > SKY_TOP) horizon = 1 - (HZ - SKY_TOP) / (span * SPAN);
+      u.frame.value.set(offsetX, 1 - HZ / SPAN - horizon * span, repeatX, span); this.horizonPx = horizon * height; this.dotPx = 1; u.dotFade.value = 1;
+    }
     // 해 · 달이 화면 위로 벗어나는 높이면 화면 안(맨 윗줄 아래)으로 내려 그린다.
     const topRow = (1 - u.frame.value.y - span) * SPAN;
     u.sun.value.y = Math.max(this.sunRow, Math.ceil(topRow) + 20);
