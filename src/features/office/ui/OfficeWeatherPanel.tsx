@@ -21,7 +21,7 @@ export interface OfficeLightControls {
   dark: boolean;
   /** 이 PC 에서 조명 효과(그림자 · 손전등 빛)를 본다. */
   fx: boolean;
-  /** 내 손전등이 켜져 있다(불이 꺼지면 저절로 켜진다 — 켜고 끄는 단추는 아직 없다). */
+  /** 내 손전등이 켜져 있다(지금은 손전등을 꺼 두어 늘 거짓 — 켜고 끄는 단추는 아직 없다). */
   hand: boolean;
   setDark: (dark: boolean) => void;
   setFx: (on: boolean) => void;
@@ -187,11 +187,10 @@ export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0, 
           </div>
           <label className="office-weather-check">
             <input type="checkbox" checked={lights.fx} onChange={event => lights.setFx(event.currentTarget.checked)}/>
-            조명 효과 보기(그림자 · 손전등 빛)
+            조명 효과 보기(그림자 · 빛)
           </label>
           <p>
             불은 같이 있는 모두의 실내에서 꺼져요(테라스는 그대로). 조명 효과는 이 PC 에서만 정해요 — 끄면 어둡게만 보여 가벼워요.
-            {lights.dark && ' 불이 꺼진 동안에는 손전등이 저절로 켜져요.'}
           </p>
         </div>}
       </section>}

@@ -81,7 +81,7 @@ import { BaeMotion } from './BaeMotion.ts';
 import { readWeather, subscribeWeather } from './terraceWeather.ts';
 import { OfficeLighting } from './light/OfficeLighting.ts';
 import type { OfficeLightHand, OfficeLightMode } from './light/OfficeLighting.ts';
-import { officeFacingAim, officeHandAim, officeHandAimVec, officeLightFxOn, officeLightLook, saveOfficeLightFx } from '../domain/officeLightSky.ts';
+import { OFFICE_HAND_ON, officeFacingAim, officeHandAim, officeHandAimVec, officeLightFxOn, officeLightLook, saveOfficeLightFx } from '../domain/officeLightSky.ts';
 import { officeBoardNumber, officeBoardTitle } from '@/shared/officeBoards';
 import { OFFICE_DEED } from '@/shared/officeDeed';
 import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThingKey } from '@/shared/officeDeed';
@@ -241,7 +241,7 @@ export interface OfficeLightsState {
   fx: boolean;
   /** 지금 실내를 보고 있다(테라스 · 꾸미기가 아니다). */
   indoor: boolean;
-  /** 내 손전등이 켜져 있다(불이 꺼졌을 때 — 저절로 켜진다. 켜고 끄는 단추 · 키는 아직 없다: toggleHand). */
+  /** 내 손전등이 켜져 있다(불이 꺼졌을 때. 지금은 손전등을 꺼 두어 늘 거짓이다 — OFFICE_HAND_ON). */
   hand: boolean;
 }
 
@@ -963,8 +963,8 @@ export class OfficeStage {
   /** 이 PC 에서 조명 효과를 본다(끄면 어둡게만 — 느린 PC). */
   private lightFx = officeLightFxOn();
   private lightMode: OfficeLightMode = 'off';
-  /** 내 손전등을 껐다(toggleHand — 켜고 끄는 단추 · 키는 아직 없다). */
-  private handOff = false;
+  /** 내 손전등을 껐다(toggleHand — 켜고 끄는 단추 · 키는 아직 없다). 손전등을 꺼 둔 동안(OFFICE_HAND_ON 거짓)은 늘 참이다. */
+  private handOff = !OFFICE_HAND_ON;
   /** 남의 손전등: 마지막으로 들은 켜짐과 비추는 쪽(16방위). 들은 적이 없으면 켜짐 · 보는 쪽이다. */
   private readonly hands = new Map<string, { o: 0 | 1; a?: number }>();
   /** 마우스가 가리키는 바닥(무대 위에 있을 때만). 내 손전등이 비춘다. */
@@ -1263,11 +1263,12 @@ export class OfficeStage {
   }
 
   /**
-   * 내 손전등을 켜고 끈다(불이 꺼진 실내에서). 끈 것은 같이 있는 사람들의 화면에서도 꺼진다. 손전등은 불이 꺼지면 저절로 켜지고, 이것을 부르는
-   * 단추 · 키는 아직 없다(v1.173.0 — L 은 라이터로 옮겼다. 단추를 달 때 여기만 부르면 된다).
+   * 내 손전등을 켜고 끈다(불이 꺼진 실내에서). 끈 것은 같이 있는 사람들의 화면에서도 꺼진다. 손전등을 쓸 수 있으면(OFFICE_HAND_ON)
+   * 불이 꺼질 때 저절로 켜지고, 이것을 부르는 단추 · 키는 아직 없다(v1.173.0 — L 은 라이터로 옮겼다. 단추를 달 때 여기만 부르면 된다).
+   * 손전등을 꺼 둔 동안(OFFICE_HAND_ON 거짓 — v1.173.2)은 아무것도 하지 않는다.
    */
   toggleHand(): void {
-    if (this.disposed || !this.lightsDark) return;
+    if (this.disposed || !this.lightsDark || !OFFICE_HAND_ON) return;
     this.handOff = !this.handOff;
     this.sendHand(true);
     this.tellLights();
@@ -2880,6 +2881,8 @@ export class OfficeStage {
     if (dark === this.lightsDark) return;
     this.lightsDark = dark;
     if (!dark) this.handSent = null;
+    // 손전등을 꺼 둔 동안: 불이 꺼지면 내 손전등이 꺼져 있다고 알린다 — 옛 앱(v1.172.0~v1.173.1)은 듣지 못한 사람의 손전등을 켜진 것으로 그린다.
+    else if (!OFFICE_HAND_ON) this.sendHand(true);
     if (u && u !== this.myId) {
       // 막 들어왔으면(먼저 와 있던 사람들이 알려 준 것) 누가 껐는지가 아니라 꺼져 있다는 것만 알린다.
       const name = this.nameOf(u) ?? '동료', arrived = this.lineSince !== null && performance.now() - this.lineSince < OFFICE_NEWCOMER_MS * 2;
@@ -2931,9 +2934,10 @@ export class OfficeStage {
     return false;
   }
 
-  /** 손전등을 든 사람들(보이는 실내에 서 있고 켜 둔 사람). 첫째는 나(들고 있으면). */
+  /** 손전등을 든 사람들(보이는 실내에 서 있고 켜 둔 사람). 첫째는 나(들고 있으면). 손전등을 꺼 둔 동안은 아무도 없다(남이 켰다고 알려 와도). */
   private lightHands(seated: boolean, lift: number): OfficeLightHand[] {
     const hands: OfficeLightHand[] = [], walker = this.walker;
+    if (!OFFICE_HAND_ON) return hands;
     if (!this.handOff && !seated && !this.lab?.airborne(this.myId)) {
       const aim = this.myHandAim(), [fx, fz] = officeHandAimVec(officeFacingAim(walker.dir));
       const angle = aim ? Math.atan2(aim.x - walker.x, -(aim.z - walker.z)) : Math.atan2(fx, -fz);
@@ -4002,7 +4006,7 @@ export class OfficeStage {
       if (!event.repeat) this.smoke();
       return;
     }
-    // L: 라이터를 켠다(v1.173.0 — 짙은 방구 곁이면 불이 붙는다). v1.172.0 의 손전등 켜고 끄기는 떼었다(손전등은 불이 꺼지면 저절로 켜진다).
+    // L: 라이터를 켠다(v1.173.0 — 짙은 방구 곁이면 불이 붙는다). v1.172.0 의 손전등 켜고 끄기는 떼었다(v1.173.2 부터 손전등은 꺼 두었다 — OFFICE_HAND_ON).
     if (event.code === 'KeyL' && !editing) {
       event.preventDefault();
       if (!event.repeat) this.lighter();

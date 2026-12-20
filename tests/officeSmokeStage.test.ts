@@ -189,13 +189,32 @@ test('담배는 라이터와 따로다: 짙은 방구 곁에서 담배를 물어
   assert.deepEqual([stats(other).smoke.others, stats(other).fire.lighters, stats(other).fire.burnt], [['u1'], 0, 0]);
 });
 
-test('L 은 라이터다(v1.173.0): 불이 꺼진 실내에서 눌러도 손전등은 그대로 켜져 있고(끄는 키 · 단추는 아직 없다), 꾸미는 중이 아니면 라이터를 켠다', async () => {
+test('L 은 라이터다(v1.173.0): 불이 꺼진 실내에서 눌러도 손전등과 상관없고, 꾸미는 중이 아니면 라이터를 켠다', async () => {
   const me = await side('u1', [5, 8.5, 'R']);
   // 이 화면 밖 무대는 조명 효과(그림자)를 그리지 못하므로 어둡게만 보는 PC 로 본다 — 키는 같다.
   me.run.stage.setLightFx(false); me.run.stage.setIndoorLights(false); me.run.frames(5);
-  assert.deepEqual([me.run.stage.lightsState().dark, me.run.stage.lightsState().hand], [true, true], '불이 꺼지면 손전등이 저절로 켜진다');
   me.said.length = 0;
   assert.equal(press(me, 'KeyL').defaultPrevented, true);
   me.run.frames(30);
-  assert.deepEqual([me.said.filter(({ k }) => k === 'r').length, me.said.filter((deed) => deed.k === 'h' && deed.o === 0), me.run.stage.lightsState().hand, stats(me).fire.lighters], [1, [], true, 1]);
+  assert.deepEqual([me.said.filter(({ k }) => k === 'r').length, me.said.filter(({ k }) => k === 'h'), stats(me).fire.lighters], [1, [], 1]);
+});
+
+test('손전등은 꺼 두었다(v1.173.2 — 한솔 "구현만 하고 꺼 둬. 아무도 못 쓰게"): 불이 꺼져도 켜지지 않고 켜는 길도 없으며, 옛 앱에게는 꺼짐을 알린다', async () => {
+  const me = await side('u1', [5, 8.5, 'R']);
+  me.run.stage.setLightFx(false); me.run.stage.setIndoorLights(false); me.run.frames(5);
+  assert.deepEqual([me.run.stage.lightsState().dark, me.run.stage.lightsState().hand], [true, false], '불이 꺼져도 손전등은 켜지지 않는다');
+  // 옛 앱(v1.172.0~v1.173.1)은 듣지 못한 사람의 손전등을 켜진 것으로 그리므로, 불이 꺼질 때 꺼짐을 한 번 알린다.
+  assert.deepEqual(me.said.filter(({ k }) => k === 'h').map((deed) => deed.k === 'h' && deed.o), [0]);
+  me.said.length = 0;
+  me.run.stage.toggleHand(); me.run.frames(30);
+  assert.deepEqual([me.run.stage.lightsState().hand, me.said], [false, []], '켜는 길(toggleHand)도 아무것도 하지 않는다');
+  // 걸어 다녀도 쪽을 알리지 않는다(켜진 손전등만 알린다).
+  press(me, 'KeyS'); me.run.frames(30); me.run.key('keyup', { code: 'KeyS' }); me.run.frames(30);
+  assert.deepEqual(me.said.filter(({ k }) => k === 'h'), []);
+  // 새로 온 사람에게도 꺼짐을 알린다.
+  tell(me, here(['b', 'u2', 3, 8.5])); me.run.frames(5);
+  assert.deepEqual(me.said.filter(({ k }) => k === 'h').map((deed) => deed.k === 'h' && deed.o), [0]);
+  // 남이 켰다고 알려 와도 그리지 않는다(이 화면 밖 무대는 빛을 그리지 못하므로 고르는 줄을 본다).
+  const src = fs.readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  assert.match(src, /private lightHands\([^)]*\): OfficeLightHand\[\] \{\s*const hands: OfficeLightHand\[\] = \[\], walker = this\.walker;\s*if \(!OFFICE_HAND_ON\) return hands;/);
 });
