@@ -1,11 +1,12 @@
 /** 미친놈들 아케이드 — 아이템 여덟: 안전화 · 고무장갑 · 청양고추 · 콜라 · 썩은 달걀 · 바나나 껍질 · 약국 봉투 · 소리 없는 방귀. 손에 드는 것과 흩어지는 것도 본다. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { pickWord } from '../src/features/office/crazy/crazyItems.ts';
 import { seesBalloon } from '../src/features/office/crazy/rules/hide.ts';
 import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from '../src/features/office/crazy/rules/tune.ts';
 import { CURSE, ITEM } from '../src/features/office/crazy/rules/types.ts';
-import type { CrazyBalloon, CrazyEvent, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyBalloon, CrazyEvent, CrazyKit, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { speedOf } from '../src/features/office/crazy/rules/walk.ts';
 import { arena, block, blockAt, item, near, put, run, tap } from './helpers/crazyMatch.ts';
 
@@ -201,6 +202,18 @@ test('약국 봉투는 비어 있는 비상용 칸에만 방향제나 마스크�
   assert.equal(match.players[0].kit, 'mask');
 });
 
+test('주워도 얻는 것이 없으면(가득 찬 손 · 있는 비상용 · 끝까지 오른 것 · 이미 탄 것) 그렇다고 알리고, 머리 위의 말도 까닭이다', () => {
+  const { beaker, chili, slipper, boot, poop, banana, pharmacy, cola, hush, egg, mh, pirate } = ITEM;
+  const got = (kit: CrazyKit, ...items: number[]) => { const match = arena(2, { kits: [kit, 'none'] }); return items.flatMap((item) => grantCrazy(match, 0, item)).flatMap((e) => (e.t === 'pick' ? [e.got] : [])); };
+  assert.deepEqual([got('sande', pharmacy), got('none', pharmacy, pharmacy)], [[false], [true, false]]);
+  assert.deepEqual(got('none', poop, banana, poop, poop, banana), [true, true, true, false, false]);
+  assert.deepEqual(got('none', beaker, chili, beaker, chili, boot, boot, slipper), [true, true, false, false, true, false, true]);
+  assert.deepEqual(got('none', mh, mh, pirate, mh, pirate), [true, false, true, false, false]);
+  assert.deepEqual(got('none', cola, cola, hush, hush, egg, egg), [true, true, true, true, true, true]);
+  assert.deepEqual([pickWord(poop, true, 'none'), pickWord(pharmacy, true, 'mask'), pickWord(pharmacy, true, 'spray')], ['응가 +1', '마스크!', '방향제!']);
+  assert.deepEqual([pickWord(poop, false, 'none'), pickWord(pharmacy, false, 'sande'), pickWord(beaker, false, 'none'), pickWord(mh, false, 'none')], ['손이 가득!', '이미 있어요', '이미 최대!', '이미 탔어요']);
+});
+
 // ── 썩은 달걀 ─────────────────────────────────────────────────────────────────
 
 /** 자리 0 이 그 골탕에 막 걸린 판. */
@@ -347,6 +360,6 @@ test('아이템을 밟으면 줍고, 주운 자리에서 바로 먹는다', () =
   const match = field();
   item(match, 4, 5, ITEM.chili);
   const picks = seen(run(match, 30, { 0: { dir: RIGHT } }), 'pick');
-  assert.deepEqual(picks, [{ t: 'pick', seat: 0, x: 4, z: 5, item: ITEM.chili }]);
+  assert.deepEqual(picks, [{ t: 'pick', seat: 0, x: 4, z: 5, item: ITEM.chili, got: true }]);
   assert.equal(match.players[0].reach, CRAZY_FIXED.maxReach);
 });

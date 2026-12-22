@@ -7,7 +7,7 @@ import { crazyPressure } from '../src/features/office/crazy/crazyStage.ts';
 import { ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CURSE, ITEM } from '../src/features/office/crazy/rules/types.ts';
-import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyKit, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena } from './helpers/crazyMatch.ts';
 
 const NAMES = ['한솔', '옆 사람', '뿡대리', '가스과장'];
@@ -64,7 +64,7 @@ test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함�
   const match = arena(2, { kits: ['poop', 'none'] });
   match.tune.poopFrom = 20;
   const mine = () => crazyHud(match, [0], NAMES).mine[0];
-  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, boot: false, glove: false, hand: [ITEM.poop, ITEM.poop], next: -1, lock: 20, kit: 'none', ride: 0, spells: [] });
+  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, boot: false, glove: false, hand: [ITEM.poop, ITEM.poop], next: -1, lock: 20, kit: 'none', ready: false, ride: 0, spells: [] });
   for (const item of [ITEM.pirate, ITEM.boot, ITEM.glove, ITEM.banana]) grantCrazy(match, 0, item);
   const { ride, boot, glove, hand, next } = mine();
   assert.deepEqual({ ride, boot, glove, hand, next }, { ride: 2, boot: true, glove: true, hand: [ITEM.poop, ITEM.poop, ITEM.banana], next: 2 }); // 응가가 잠긴 동안은 바나나부터 쓴다
@@ -72,6 +72,17 @@ test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함�
   assert.equal(mine().lock, 1);
   match.tick = 20 * 60;
   assert.deepEqual([mine().lock, mine().next], [0, 0]);
+});
+
+test('내 아이템: 비상용은 지금 누르면 듣는 때에만 켜져 보인다. 갇히면 방향제, 걸어 다닐 때는 산데비스탄', () => {
+  const ready = (kit: CrazyKit, over: Partial<CrazyMatch['players'][number]> = {}) => {
+    const match = arena(2, { kits: [kit, 'none'] });
+    Object.assign(match.players[0], over);
+    return crazyHud(match, [0], NAMES).mine[0].ready;
+  };
+  assert.deepEqual([ready('spray'), ready('spray', { state: 'caught' })], [false, true]);
+  assert.deepEqual([ready('sande'), ready('sande', { state: 'caught' }), ready('sande', { slide: 4 })], [true, false, false]);
+  assert.deepEqual([ready('mask'), ready('mask', { state: 'caught' }), ready('none')], [false, false, false]); // 마스크는 저절로 쓴다
 });
 
 test('내 아이템: 잠깐 걸려 있는 것은 남은 초, 소리 없는 방귀는 남은 풍선의 수와 함께 보인다', () => {
@@ -137,7 +148,7 @@ test('구경: 이 키보드의 사람이 모두 지고 판이 아직이면 빨�
 
 test('조절판에서 받은 아이템은 주운 것과 같다. 한도를 지키고, 진 사람은 받지 않는다', () => {
   const match = arena(2), p = match.players[0];
-  assert.deepEqual(grantCrazy(match, 0, ITEM.beaker), [{ t: 'pick', seat: 0, x: Math.round(p.x), z: Math.round(p.z), item: ITEM.beaker }]);
+  assert.deepEqual(grantCrazy(match, 0, ITEM.beaker), [{ t: 'pick', seat: 0, x: Math.round(p.x), z: Math.round(p.z), item: ITEM.beaker, got: true }]);
   assert.equal(p.reach, 2);
   for (let i = 0; i < 20; i++) grantCrazy(match, 0, ITEM.potato);
   grantCrazy(match, 0, ITEM.pirate);

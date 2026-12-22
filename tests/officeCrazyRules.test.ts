@@ -162,7 +162,7 @@ test('아이템을 주우면 누가 무엇을 주웠는지 알린다', () => {
   const match = arena();
   put(match, 0, 4, 5); item(match, 5, 5, 4);
   const events = run(match, 12, { 0: { dir: RIGHT } });
-  assert.deepEqual(events.filter((e) => e.t === 'pick'), [{ t: 'pick', seat: 0, x: 5, z: 5, item: 4 }]);
+  assert.deepEqual(events.filter((e) => e.t === 'pick'), [{ t: 'pick', seat: 0, x: 5, z: 5, item: 4, got: true }]);
   assert.equal(itemAt(match, 5, 5), 0);
   assert.deepEqual(match.players[0].taken, [4]);
 });

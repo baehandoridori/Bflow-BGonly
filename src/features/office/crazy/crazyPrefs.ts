@@ -28,16 +28,18 @@ export function readCrazyPrefs(text: string | null): CrazyPrefs {
     const value: unknown = JSON.parse(text ?? 'null');
     if (typeof value === 'object' && value !== null) saved = value as Record<string, unknown>;
   } catch { /* 깨진 글은 없는 것과 같다 */ }
-  const { angle, volume, muted, panel } = saved;
+  const { angle, muted, panel } = saved, volume = typeof saved.volume === 'number' && saved.volume >= 0 && saved.volume <= 1 ? saved.volume : CRAZY_PREFS.volume;
   return {
     tune: readCrazyTune(saved.tune),
     angle: angle === 'b' ? 'b' : CRAZY_PREFS.angle,
-    volume: typeof volume === 'number' && volume >= 0 && volume <= 1 ? volume : CRAZY_PREFS.volume,
-    muted: typeof muted === 'boolean' ? muted : CRAZY_PREFS.muted,
+    volume, muted: volume === 0 || (typeof muted === 'boolean' ? muted : CRAZY_PREFS.muted),
     panel: panel === true,
     styles: readCrazyStyles(saved.styles),
   };
 }
+
+/** 소리 단추. 켤 때 크기가 0 이면 처음 크기로 되돌린다 — 켰는데 아무것도 들리지 않는 일이 없게. */
+export const flipSound = (prefs: CrazyPrefs): CrazyPrefs => ({ ...prefs, muted: !prefs.muted, volume: prefs.muted && prefs.volume === 0 ? CRAZY_PREFS.volume : prefs.volume });
 
 /** 새 열쇠의 글이 없으면 앞 열쇠의 글에서 각도 · 소리 · 펴 둔 것만 옮긴다. 조절판은 새 처음 값이다. */
 export function moveCrazyPrefs(text: string | null, old: string | null): CrazyPrefs {

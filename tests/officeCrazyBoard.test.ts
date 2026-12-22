@@ -89,6 +89,9 @@ test('진 사람은 자기 창문에 서고, 방구를 뀌려 하면 그 줄이 
   put(match, 0, 3, 11); put(match, 1, 9, 11); put(match, 2, 3, 2);
   Object.assign(match.players[2], { state: 'out', window: 1, puffAt: 0 });
   assert.deepEqual(windowSeats(match), [[], [2], [], [], []]);
+  Object.assign(match.players[1], { state: 'away', window: 3 }); // 다시 나올 사람도 그동안은 창문에 있다
+  assert.deepEqual(windowSeats(match), [[], [2], [], [1], []]);
+  match.players[1].state = 'on';
   block(match, 4, 3, BLOCK.wall);
   tap(match, 2, 'drop');
   const marks = floorMarks(match);

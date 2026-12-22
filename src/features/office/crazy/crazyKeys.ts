@@ -53,6 +53,9 @@ export class CrazyKeys {
   /** 모두 뗀 것으로 한다(멈출 때 · 창을 떠날 때). */
   clear(): void { this.pressed = []; }
 
+  /** 준비가 끝날 때: 기다리는 동안 톡 친 것은 버리고, 누르고 있는 것만 남긴다. */
+  settle(): void { this.pressed = this.pressed.filter((key) => !key.gone); }
+
   input(pad: 0 | 1): CrazyInput {
     const mine = this.pressed.filter((key) => key.pad === pad), dirs = mine.flatMap(({ act }) => (typeof act === 'number' ? [act] : []));
     const dir = dirs[dirs.length - 1] ?? 0, has = (act: Act) => mine.some((key) => key.act === act);

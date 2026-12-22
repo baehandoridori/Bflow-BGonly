@@ -40,12 +40,12 @@ export function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: Craz
   spill(match, p, events);
 }
 
-/** 아이템을 놓을 수 있는 칸: 블록 · 아이템 · 방귀 · 사람 · 풍선이 없다. */
+/** 아이템을 놓을 수 있는 칸: 블록 · 아이템 · 방귀 · 사람 · 풍선이 없다. 보물칸은 비워 둔다 — 차 있으면 해적 명훈카와가 나오지 못한다. */
 function emptyCells(match: CrazyMatch): number[] {
-  const gas = gasNow(match);
+  const gas = gasNow(match), { treasure } = CRAZY_MAPS[match.map];
   return match.blocks.flatMap((kind, cell) => {
     const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
-    return kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0
+    return cell !== treasure && kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0
       && !match.balloons.some((b) => b.x === x && b.z === z) ? [cell] : [];
   });
 }
@@ -75,23 +75,27 @@ function spill(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
 /** 이만큼 안에 조여 올 칸으로는 나오지 않는다(틱) · 적어도 이만큼은 돌아다닐 수 있는 칸이어야 한다. */
 const SOON = 4 * CRAZY_TPS, ROOM = 4;
 
+/** 걸어 들어갈 수 있는 칸인지: 블록도 풍선도 없다. */
+export const vacantCell = (match: CrazyMatch, x: number, z: number): boolean => inCrazy(x, z) && match.blocks[cellOf(x, z)] === BLOCK.none && !match.balloons.some((b) => b.x === x && b.z === z);
+
+/** 풍선을 놓고도 피할 데가 있는 칸인지: 거기서 걸어 닿는 빈 칸이 넉넉하다. */
+export function roomy(match: CrazyMatch, cell: number): boolean {
+  const seen = new Set([cell]);
+  for (const at of seen) for (let dir = 1; dir <= 4 && seen.size < ROOM; dir++) {
+    const x = (at % CRAZY_W) + CRAZY_STEP[dir][0], z = Math.floor(at / CRAZY_W) + CRAZY_STEP[dir][1];
+    if (vacantCell(match, x, z)) seen.add(cellOf(x, z));
+  }
+  return seen.size >= ROOM;
+}
+
 /** 다시 나올 칸: 시작 자리에서 가까운 차례로, 방귀가 없고 곧 조여 오지 않으며 풍선을 놓고도 피할 데가 있는 칸. */
 function backCell(match: CrazyMatch, p: CrazyPlayer): number {
-  const [hx, hz] = CRAZY_MAPS[match.map].spawns[p.spot], gas = gasNow(match), balls = new Set(match.balloons.map((b) => cellOf(b.x, b.z)));
-  const free = (x: number, z: number): boolean => inCrazy(x, z) && match.blocks[cellOf(x, z)] === BLOCK.none && !balls.has(cellOf(x, z));
+  const [hx, hz] = CRAZY_MAPS[match.map].spawns[p.spot], gas = gasNow(match);
   const closes = (cell: number): number => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));
-  const roomy = (cell: number): boolean => {
-    const seen = new Set([cell]);
-    for (const at of seen) for (let dir = 1; dir <= 4 && seen.size < ROOM; dir++) {
-      const x = (at % CRAZY_W) + CRAZY_STEP[dir][0], z = Math.floor(at / CRAZY_W) + CRAZY_STEP[dir][1];
-      if (free(x, z)) seen.add(cellOf(x, z));
-    }
-    return seen.size >= ROOM;
-  };
   const far = (cell: number): number => ((cell % CRAZY_W) - hx) ** 2 + (Math.floor(cell / CRAZY_W) - hz) ** 2;
-  const open = Array.from({ length: CRAZY_CELLS }, (_, cell) => cell).filter((cell) => free(cell % CRAZY_W, Math.floor(cell / CRAZY_W))).sort((a, b) => far(a) - far(b) || a - b);
+  const open = Array.from({ length: CRAZY_CELLS }, (_, cell) => cell).filter((cell) => vacantCell(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W))).sort((a, b) => far(a) - far(b) || a - b);
   // 온 판이 방귀면 가장 늦게 찬 칸이다.
-  return open.find((cell) => gas[cell] === GAS.none && closes(cell) > match.tick + SOON && roomy(cell))
+  return open.find((cell) => gas[cell] === GAS.none && closes(cell) > match.tick + SOON && roomy(match, cell))
     ?? open.reduce((best, cell) => (closes(cell) > closes(best) ? cell : best), open[0] ?? cellOf(hx, hz));
 }
 

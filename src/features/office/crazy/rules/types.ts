@@ -341,7 +341,8 @@ export type CrazyEvent =
   | { t: 'break'; x: number; z: number; block: number; item: number }
   | { t: 'crack'; x: number; z: number }
   | { t: 'burn'; x: number; z: number; item: number }
-  | { t: 'pick'; seat: number; x: number; z: number; item: number }
+  /** got: 얻은 것이 있는지. 가득 찬 손 · 있는 비상용 · 끝까지 오른 것이면 거짓이다. */
+  | { t: 'pick'; seat: number; x: number; z: number; item: number; got: boolean }
   | { t: 'caught'; seat: number; by: number; gas: number }
   | { t: 'saved'; seat: number; by: number }
   | { t: 'popped'; seat: number; by: number }

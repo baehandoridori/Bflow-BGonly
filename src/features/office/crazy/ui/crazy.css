@@ -215,7 +215,9 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-bag[data-small] > h3 { color:var(--who); font-weight:700; }
 .cz-bag > * { transition:opacity var(--motion-slow) var(--ease-std); }
 .cz-bag:is([data-state="out"], [data-state="away"]) > :not(h3) { opacity:.35; }
+/* 갇히면 지금 누를 수 있는 것만 켜진다. */
 .cz-bag[data-state="caught"] li[data-next] { box-shadow:0 0 0 2px var(--gas); }
+.cz-bag[data-state="caught"] .cz-hand:not(:has([data-next])) { opacity:.35; }
 .cz-bag li { list-style:none; }
 .cz-bag .cz-icon { width:48px; height:48px; transition:opacity var(--motion-base) var(--ease-std); }
 .cz-bag [data-off] .cz-icon { opacity:.16; filter:grayscale(1); }

@@ -15,6 +15,7 @@ import { CRAZY_TEAM_NAMES } from '../crazyHud';
 import { crazyKeyNames, crazyOwnsKey } from '../crazyKeys';
 import { CrazyLounge } from '../crazyLounge';
 import type { CrazyGuest } from '../crazyLounge';
+import { flipSound } from '../crazyPrefs';
 import type { CrazyPrefs } from '../crazyPrefs';
 import { crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyTalk } from '../crazyRoom';
 import type { CrazyLine, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
@@ -87,10 +88,12 @@ export interface CrazyRoomScreenProps {
   onLeave(): void;
 }
 
-export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
+export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
   const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const log = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null), out = useRef<HTMLButtonElement>(null), tank = useRef<HTMLDivElement>(null);
   const lounge = useRef<CrazyLounge | null>(null), marks = useRef(new Map<number, HTMLElement>());
+  /** 판으로 넘어가는 장면이 시작됐는지. 그때부터 방은 달라지지 않는다 — 판은 그 순간의 방으로 열리고, 이긴 기록도 그 자리의 사람에게 간다. */
+  const gone = useRef(false), change = useCallback((action: CrazyRoomAction) => { if (!gone.current) send(action); }, [send]);
   const sound = useMemo(() => new CrazySound(), []), pick = useMemo(() => new OfficeFocusPick(), []);
   const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [asking, setAsking] = useState<'leave' | 'guide' | null>(null);
   const [aloud, setAloud] = useState<readonly CrazyLine[]>([]), [hint, setHint] = useState<string | null>(null);
@@ -149,8 +152,8 @@ export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs
     return () => clearTimeout(timer);
   }, [next.bot, change]);
 
-  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다. 넘어가는 장면이 시작되면(gone) 더 누를 수 없다.
-  const gone = useRef(false), middle = (el: HTMLElement) => { const a = root.current!.getBoundingClientRect(), b = el.getBoundingClientRect(); return [b.left - a.left + b.width / 2, b.top - a.top + b.height / 2, b.height] as const; };
+  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다.
+  const middle = (el: HTMLElement) => { const a = root.current!.getBoundingClientRect(), b = el.getBoundingClientRect(); return [b.left - a.left + b.width / 2, b.top - a.top + b.height / 2, b.height] as const; };
   const step = useRef<(left: number) => void>(() => undefined);
   useEffect(() => {
     step.current = (left) => {
@@ -203,7 +206,7 @@ export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs
   // ── 키 ────────────────────────────────────────────────────────────────────
 
   useEffect(() => { body.current!.inert = asking !== null; if (asking === 'leave') out.current?.focus(); else if (!asking) root.current?.focus({ preventScroll: true }); }, [asking]);
-  const getReady = (pad: number) => { if (!blocked && !gone.current) change({ type: 'ready', at: mine[pad] }); };
+  const getReady = (pad: number) => { if (!blocked) change({ type: 'ready', at: mine[pad] }); };
   /** 받은 키면 참. 풍선 키가 준비다 — 둘이면 저마다 자기 키로 준비한다. */
   const press = (code: string, at: HTMLElement | null): boolean => {
     if (gone.current) return true;
@@ -297,7 +300,7 @@ export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs
           <Choice label="각도" options={ANGLES} value={angle} onPick={(id) => onPrefs({ ...prefs, angle: id })} />
           <button type="button" className="cz-quiet" onClick={() => change({ type: 'shuffle', seed: createSeed() })}><Shuffle size={14} aria-hidden="true" />자리 섞기</button>
           <button type="button" className="cz-quiet" onClick={() => setAsking('guide')}><BookOpen size={14} aria-hidden="true" />아이템 설명</button>
-          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs({ ...prefs, muted: !muted })}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs(flipSound(prefs))}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
         </header>
 
         <div className="cz-west">

@@ -100,7 +100,6 @@ function pick(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
   if (item === ITEM.none) return;
   match.items[cell] = ITEM.none;
   if (CRAZY_MAPS[match.map].floor[cell] === FLOOR.treasure) match.treasureAt = match.tick + CRAZY_FIXED.treasure;
-  events.push({ t: 'pick', seat: p.seat, x, z, item });
   take(match, p, item, events);
 }
 
@@ -116,7 +115,7 @@ function fillTreasure(match: CrazyMatch, events: CrazyEvent[]): void {
 export function grantCrazy(match: CrazyMatch, seat: number, item: number): CrazyEvent[] {
   const p = match.players[seat];
   if (!onBoard(p)) return [];
-  const events: CrazyEvent[] = [{ t: 'pick', seat, x: Math.round(p.x), z: Math.round(p.z), item }];
+  const events: CrazyEvent[] = [];
   take(match, p, item, events);
   return events;
 }

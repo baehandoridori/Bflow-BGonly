@@ -8,7 +8,7 @@ import { smash } from './blocks.ts';
 import { drawCrazy } from './create.ts';
 import { eachStink } from './gas.ts';
 import { hiding } from './hide.ts';
-import { lose, pluck } from './lives.ts';
+import { lose, pluck, roomy, vacantCell } from './lives.ts';
 import { landing, poopWait } from './poop.ts';
 import { strike } from './trap.ts';
 import { CRAZY_BOSS, CRAZY_FIXED } from './tune.ts';
@@ -47,14 +47,12 @@ function leap(match: CrazyMatch, boss: CrazyBoss, events: CrazyEvent[]): void {
   events.push({ t: 'leap', x, z });
 }
 
-/** 가장 가까운 빈 칸으로 밀려난다. */
+/** 가까운 빈 칸으로 밀려난다. 막힌 구석으로는 밀려나지 않는다 — 동료가 닿지 못하고 풍선을 놓아도 피할 데가 없다. */
 function shove(match: CrazyMatch, p: CrazyPlayer): void {
-  let best = -1, near = Infinity;
-  for (let cell = 0; cell < CRAZY_CELLS; cell++) {
-    const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), far = (x - p.x) ** 2 + (z - p.z) ** 2;
-    if (far < near && match.blocks[cell] === BLOCK.none && !match.balloons.some((b) => b.x === x && b.z === z)) { best = cell; near = far; }
-  }
-  if (best >= 0) Object.assign(p, { x: best % CRAZY_W, z: Math.floor(best / CRAZY_W), slide: 0, push: 0 });
+  const far = (cell: number): number => ((cell % CRAZY_W) - p.x) ** 2 + (Math.floor(cell / CRAZY_W) - p.z) ** 2;
+  const free = Array.from({ length: CRAZY_CELLS }, (_, cell) => cell).filter((cell) => vacantCell(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W))).sort((a, b) => far(a) - far(b) || a - b);
+  const to = free.find((cell) => roomy(match, cell)) ?? free[0];
+  if (to !== undefined) Object.assign(p, { x: to % CRAZY_W, z: Math.floor(to / CRAZY_W), slide: 0, push: 0 });
 }
 
 /** 떨어진 몸에 깔린 사람: 갇혀 있었으면 바로 터지고, 아니면 옆으로 밀려나며 방귀를 뒤집어쓴다. 몸이 걸치기만 했으면 비켜설 뿐이다. */

@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { CrazyKeys, crazyOwnsKey, crazyPlayKey } from '../src/features/office/crazy/crazyKeys.ts';
 import { CrazyNet } from '../src/features/office/crazy/crazyNet.ts';
-import { CRAZY_PREFS, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
+import { CRAZY_PREFS, flipSound, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { IDLE } from './helpers/crazyMatch.ts';
 
 test('혼자면 WASD 와 방향키가 모두 내 것이고, 둘이면 왼쪽과 오른쪽으로 갈린다', () => {
@@ -98,6 +98,13 @@ test('처음 값이 바뀐 뒤: 예전에 바꿔 둔 조절판은 처음 값으�
   const saved = JSON.stringify({ ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
   assert.deepEqual(moveCrazyPrefs(saved, old), { ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
   assert.deepEqual(moveCrazyPrefs(null, null), CRAZY_PREFS);
+});
+
+test('소리 단추: 켰는데 들리지 않는 일이 없다 — 크기를 0 으로 내려 두었으면 처음 크기로 켜진다', () => {
+  assert.deepEqual(flipSound({ ...CRAZY_PREFS, volume: 0, muted: true }), CRAZY_PREFS);
+  assert.deepEqual(flipSound({ ...CRAZY_PREFS, volume: 0.6, muted: true }), { ...CRAZY_PREFS, volume: 0.6 });
+  assert.deepEqual(flipSound({ ...CRAZY_PREFS, volume: 0.6 }), { ...CRAZY_PREFS, volume: 0.6, muted: true });
+  assert.equal(readCrazyPrefs('{"volume":0,"muted":false}').muted, true); // 그렇게 남아 있던 것도 꺼진 것으로 보인다
 });
 
 test('이 PC 에 남긴 값이 없거나 깨져 있으면 처음 값이고, 성한 것만 살린다', () => {

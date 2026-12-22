@@ -20,11 +20,11 @@ const SPELLS: Readonly<Record<CrazySpell['kind'], { art: CrazyArtKey; name: stri
   leak: { art: 'egg', name: CRAZY_CURSES[CURSE.leak].short, about: CRAZY_CURSES[CURSE.leak].about, bad: true },
   clog: { art: 'egg', name: CRAZY_CURSES[CURSE.clog].short, about: CRAZY_CURSES[CURSE.clog].about, bad: true },
 };
-/** 비상용 칸에 남아 있는 것. press 는 눌러서 쓰는지. */
-const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; press: boolean; title(key: string): string }>>> = {
-  spray: { art: 'spray', name: '방향제', press: true, title: (key) => `갇혔을 때 ${key} 를 눌러요` },
-  mask: { art: 'mask', name: '마스크, 저절로 써요', press: false, title: () => '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요' },
-  sande: { art: 'sande', name: '산데비스탄', press: true, title: (key) => `${key} 를 누르면 3초 동안 남들만 느려져요` },
+/** 비상용 칸에 남아 있는 것. */
+const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; title(key: string): string }>>> = {
+  spray: { art: 'spray', name: '방향제', title: (key) => `갇혔을 때 ${key} 를 눌러요` },
+  mask: { art: 'mask', name: '마스크, 저절로 써요', title: () => '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요' },
+  sande: { art: 'sande', name: '산데비스탄', title: (key) => `${key} 를 누르면 3초 동안 남들만 느려져요` },
 };
 
 /** 값이 늘어날 때마다 그림이 한 번 통 튄다. */
@@ -35,7 +35,7 @@ function Art({ name, value }: { name: CrazyArtKey; value: number }) {
 }
 
 export function CrazyBag({ one, keys, name, color }: { one: CrazyMine; keys: CrazyKeyNames; name: string | null; color: string }) {
-  const { state, reach, cap, slippers, boot, glove, hand, next, lock, kit, ride, spells } = one, { maxReach, maxCap, maxSlippers, maxHand } = CRAZY_FIXED;
+  const { state, reach, cap, slippers, boot, glove, hand, next, lock, kit, ready, ride, spells } = one, { maxReach, maxCap, maxSlippers, maxHand } = CRAZY_FIXED;
   const powers = [
     { art: 'beaker', label: '길이', value: reach, most: maxReach, title: `방귀 줄기가 ${reach}칸 뻗어요` },
     { art: 'potato', label: '풍선', value: cap, most: maxCap, title: `풍선을 한꺼번에 ${cap}개까지 놓아요` },
@@ -66,14 +66,14 @@ export function CrazyBag({ one, keys, name, color }: { one: CrazyMine; keys: Cra
         <ol>
           {Array.from({ length: maxHand }, (_, i) => {
             const item = hand[i], info = item === undefined ? null : CRAZY_ITEMS.get(item)!;
-            return <li key={i} data-next={i === next || undefined} data-off={(item === ITEM.poop && lock > 0) || undefined} title={info?.name}>{info && <Art name={info.art} value={1} />}</li>;
+            return <li key={i} data-next={(state === 'on' && i === next) || undefined} data-off={(item === ITEM.poop && lock > 0) || undefined} title={info?.name}>{info && <Art name={info.art} value={1} />}</li>;
           })}
         </ol>
         <small>{waiting ? `응가는 ${lock}초 뒤` : next >= 0 ? CRAZY_ITEMS.get(hand[next])!.name : '빈손'}</small>
       </div>
       <div className="cz-hand" title={spare?.title(keys.use) ?? '비상용이 없어요'}>
         <KeyCap name={keys.use} />
-        <ol><li data-next={spare?.press || undefined}>{spare && <Art name={spare.art} value={1} />}</li></ol>
+        <ol><li data-next={ready || undefined}>{spare && <Art name={spare.art} value={1} />}</li></ol>
         <small>{spare?.name ?? '비상용 없음'}</small>
       </div>
       {spells.length > 0 && (

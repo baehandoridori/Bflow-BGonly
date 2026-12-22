@@ -142,16 +142,24 @@ export function walkCrazy(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, 
   if (p.push === pushed) p.push = 0;
 }
 
-/** 벨트에 실려 간다. 앞이 막혔으면 칸 가운데에서 멈춘다. */
+/**
+ * 벨트에 실려 간다. 줄에서 어긋나 있으면 가운데로 모이며 가고(모퉁이도 이렇게 돈다), 앞이 막혔으면 칸 가운데에서 멈춘다. 가로질러 걷는 사람은 모으지
+ * 않는다 — 내리려는 걸음을 붙잡지 않게.
+ */
 function carry(match: CrazyMatch, p: CrazyPlayer): void {
   const x = Math.round(p.x), z = Math.round(p.z), dir = beltOf(CRAZY_MAPS[match.map].floor[cellOf(x, z)]);
   if (dir === 0) return;
-  const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0, s = along ? sx : sz, a = along ? p.x : p.z, b = along ? p.z : p.x, mid = along ? x : z;
-  let to = a + s / CRAZY_FIXED.belt;
+  const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0, s = along ? sx : sz, pull = 1 / CRAZY_FIXED.belt, a = along ? p.x : p.z, [mid, lane] = along ? [x, z] : [z, x];
+  const going = p.slide !== 0 ? p.slide : p.moving ? p.face : 0;
+  let b = along ? p.z : p.x, to = a + s * pull;
+  if (going === 0 || (CRAZY_STEP[going][0] !== 0) === along) {
+    b = Math.abs(lane - b) <= pull ? lane : b + Math.sign(lane - b) * pull;
+    if (along) p.z = b; else p.x = b;
+  }
   if (Math.abs(to - mid) <= EPS) to = mid;
   else if ((to - mid) * s > 0) {
     // 줄 사이에 걸쳐 있으면 두 줄이 모두 열려 있어야 한다.
-    const open = (lane: number) => (along ? canEnter(match, p.seat, mid + s, lane) : canEnter(match, p.seat, lane, mid + s));
+    const open = (row: number) => (along ? canEnter(match, p.seat, mid + s, row) : canEnter(match, p.seat, row, mid + s));
     if (!open(Math.floor(b + EPS)) || !open(Math.ceil(b - EPS))) to = (a - mid) * s > 0 ? a : mid;
   }
   if (along) p.x = to; else p.z = to;

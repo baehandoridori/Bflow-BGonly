@@ -25,6 +25,8 @@ export interface CrazyMine {
   /** 응가를 던질 수 있게 되기까지 남은 초. 0 이면 던질 수 있다. */
   lock: number;
   kit: CrazyKit;
+  /** 비상용 키가 지금 듣는지. 방향제는 갇혔을 때, 산데비스탄은 걸어 다닐 때다. */
+  ready: boolean;
   ride: CrazyPlayer['ride'];
   spells: readonly CrazySpell[];
 }
@@ -119,7 +121,7 @@ export function crazyHud(match: CrazyMatch, mine: readonly number[], names: read
     air: crazyPressure(match),
     mine: people.map((p) => {
       const { seat, state, reach, cap, slippers, boot, glove, hand, kit, ride } = p;
-      return { seat, state, reach, cap, slippers, boot, glove, hand: [...hand], next: handAt(match, p), lock, kit, ride, spells: spellsOf(match, p) };
+      return { seat, state, reach, cap, slippers, boot, glove, hand: [...hand], next: handAt(match, p), lock, kit, ready: kit === 'spray' ? state === 'caught' : kit === 'sande' && state === 'on' && p.slide === 0, ride, spells: spellsOf(match, p) };
     }),
     alerts: say(alertOf),
     tips: say(tipOf),

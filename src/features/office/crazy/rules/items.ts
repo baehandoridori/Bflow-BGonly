@@ -31,13 +31,22 @@ export function powers(p: CrazyPlayer): void {
   p.glove = count(ITEM.glove) > 0;
 }
 
-/** 손이 가득 찼거나 비상용이 이미 있으면 주워도 버린다(남이 못 줍게는 된다). */
-export function take(match: CrazyMatch, p: CrazyPlayer, item: number, events: CrazyEvent[]): void {
-  if (KEPT.includes(item)) { p.taken.push(item); powers(p); }
-  else if (HELD.includes(item)) { if (p.hand.length < CRAZY_FIXED.maxHand) p.hand.push(item); }
-  else if (item === ITEM.cola) p.colaUntil = match.tick + CRAZY_FIXED.cola;
-  else if (item === ITEM.egg) catchCurse(match, p, (1 + Math.floor(drawCrazy(match) * 3)) as CrazyCurse, -1, events);
-  else if (item === ITEM.pharmacy) { if (p.kit === 'none') p.kit = drawCrazy(match) < 0.5 ? 'spray' : 'mask'; }
+const might = ({ reach, cap, slippers, boot, glove }: CrazyPlayer): string => [reach, cap, slippers, boot, glove].join();
+
+/** 주운 것을 얻는다. 얻은 것이 있으면 참 — 손이 가득 찼거나 비상용이 이미 있으면 버린다(남이 못 줍게는 된다). */
+function gain(match: CrazyMatch, p: CrazyPlayer, item: number, events: CrazyEvent[]): boolean {
+  if (KEPT.includes(item)) { const old = might(p); p.taken.push(item); powers(p); return might(p) !== old; }
+  if (HELD.includes(item)) return p.hand.length < CRAZY_FIXED.maxHand && p.hand.push(item) > 0;
+  if (item === ITEM.pharmacy) { if (p.kit !== 'none') return false; p.kit = drawCrazy(match) < 0.5 ? 'spray' : 'mask'; return true; }
+  if (item === ITEM.mh || item === ITEM.pirate) { const old = p.ride; p.ride = item === ITEM.pirate || old === 2 ? 2 : 1; return p.ride !== old; }
+  if (item === ITEM.cola) p.colaUntil = match.tick + CRAZY_FIXED.cola;
   else if (item === ITEM.hush) p.hush += CRAZY_FIXED.hush;
-  else p.ride = item === ITEM.pirate || p.ride === 2 ? 2 : 1;
+  else catchCurse(match, p, (1 + Math.floor(drawCrazy(match) * 3)) as CrazyCurse, -1, events);
+  return true;
+}
+
+/** 선 자리에서 아이템 하나를 줍는다. 주웠다는 일이 먼저이고 그 때문에 생긴 일(골탕)이 뒤따른다. */
+export function take(match: CrazyMatch, p: CrazyPlayer, item: number, events: CrazyEvent[]): void {
+  const at = events.length, got = gain(match, p, item, events);
+  events.splice(at, 0, { t: 'pick', seat: p.seat, x: Math.round(p.x), z: Math.round(p.z), item, got });
 }

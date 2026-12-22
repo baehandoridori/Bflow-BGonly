@@ -7,7 +7,7 @@ import { officeShade } from '../../domain/officePixels.ts';
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { buildOfficeFrames, officeArtShown } from '../../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../../domain/officeSprite.ts';
-import { CRAZY_CURSES, CRAZY_ITEMS } from '../crazyItems.ts';
+import { CRAZY_CURSES, CRAZY_ITEMS, pickWord } from '../crazyItems.ts';
 import type { CrazyStyle } from '../crazyStyles.ts';
 import { eachArmCell } from '../rules/blast.ts';
 import { bossJets, crossBoss } from '../rules/boss.ts';
@@ -99,9 +99,9 @@ export function balloonShape(b: Pick<CrazyBalloon, 'from' | 'at'>, now: number):
 /** 이름표의 위 끝(도트). lift 는 이름표의 아래 끝이 발에서 얼마나 위인지. 맨 윗줄에서도 판 안에 다 들어온다. */
 export const tagTop = (foot: number, lift: number, tall: number): number => Math.max(0, foot - lift - tall);
 
-/** 창문마다 서 있는 진 사람의 자리 번호. */
+/** 창문마다 서 있는 사람의 자리 번호: 아주 진 사람과, 잠깐 떠나 다시 나올 때를 기다리는 사람. */
 export function windowSeats(match: CrazyMatch): number[][] {
-  return CRAZY_MAPS[match.map].windows.map((_, i) => match.players.filter((p) => p.state === 'out' && p.window === i).map((p) => p.seat));
+  return CRAZY_MAPS[match.map].windows.map((_, i) => match.players.filter((p) => !onBoard(p) && p.window === i).map((p) => p.seat));
 }
 
 /** 팀전이면 팀 색, 개인전이면 시작 자리의 색. */
@@ -403,8 +403,8 @@ export class CrazyBoard {
       const p = at(e.seat), item = CRAZY_ITEMS.get(e.item)!, { kit } = players[e.seat];
       fx.burst(tick, p.x, p.mid, ['#fff6c9', '#ffe08a'], 5, 40, 0);
       if (this.mine.includes(e.seat)) {
-        if (e.item !== ITEM.egg) say(e.seat, e.item === ITEM.pharmacy ? (kit === 'mask' ? '마스크!' : '방향제!') : item.word, '#ffe79a'); // 달걀은 걸린 골탕을 말한다
-        if (e.item !== ITEM.mh && e.item !== ITEM.pirate) fx.lift(tick, art[item.art], p.x, p.top - 13);
+        if (e.item !== ITEM.egg) say(e.seat, pickWord(e.item, e.got, kit), e.got ? '#ffe79a' : '#c9ccd8'); // 달걀은 걸린 골탕을 말한다
+        if (e.got && e.item !== ITEM.mh && e.item !== ITEM.pirate) fx.lift(tick, art[item.art], p.x, p.top - 13);
       }
     } else if (e.t === 'curse') {
       const p = at(e.seat);
@@ -585,7 +585,7 @@ export class CrazyBoard {
     this.room = g.canvas; this.windows = [sprite(art.window), sprite(art.windowOpen)]; this.map = map;
   }
 
-  /** 창문 다섯. 진 사람이 서 있는 창은 열려 있고, 뀌기 직전부터는 돌아서 엉덩이를 내민다. 아래의 줄은 다음에 뀔 수 있을 때까지다. */
+  /** 창문 다섯. 터진 사람이 서 있는 창은 열려 있고, 뀌기 직전부터는 돌아서 엉덩이를 내민다. 아래의 줄은 다음에 뀔 수 있을 때까지(다시 나올 사람은 나올 때까지)다. */
   private paintWindows(match: CrazyMatch, now: number, reduce: boolean): void {
     const g = this.low, seats = windowSeats(match), [shut, open] = this.windows;
     CRAZY_MAPS[match.map].windows.forEach((column, i) => {
@@ -602,11 +602,12 @@ export class CrazyBoard {
         g.drawImage(image, left, top);
       });
       g.restore();
-      if (!match.tune.puffs) return;
       here.forEach((seat, n) => {
-        const left = (match.players[seat].puffAt - now) / (match.tune.puffGap * CRAZY_TPS), y = WINDOW_Y + shut.height - 4 + n * 3;
+        const p = match.players[seat], back = p.state === 'away';
+        if (!back && !match.tune.puffs) return;
+        const left = back ? (p.backAt - now) / CRAZY_FIXED.back : (p.puffAt - now) / (match.tune.puffGap * CRAZY_TPS), y = WINDOW_Y + shut.height - 4 + n * 3;
         g.fillStyle = 'rgba(20,16,30,.55)'; g.fillRect(cx - 12, y, 24, 2);
-        g.fillStyle = left <= 0 ? '#d6ec84' : crazyColor(match, match.players[seat]); g.fillRect(cx - 12, y, Math.round(24 * (1 - Math.min(1, Math.max(0, left)))), 2);
+        g.fillStyle = left <= 0 && !back ? '#d6ec84' : crazyColor(match, p); g.fillRect(cx - 12, y, Math.round(24 * (1 - Math.min(1, Math.max(0, left)))), 2);
       });
     });
   }

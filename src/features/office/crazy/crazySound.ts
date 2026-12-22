@@ -64,7 +64,7 @@ export class CrazySound {
       if (e.t === 'score') { if (mine.includes(e.seat)) this.chime(e.n > 0 ? [880, 1319] : [392, 294], 0.2, 0.08); continue; }
       said.add(e.t);
       if (e.t === 'drop') this.blip('sine', 250, 660, 0.075, 0.5);
-      else if (e.t === 'pick') this.chime(e.item === ITEM.mh || e.item === ITEM.pirate ? [660, 880, 1320] : [780, 1170], 0.2);
+      else if (e.t === 'pick') this.chime(!e.got ? [440, 330] : e.item === ITEM.mh || e.item === ITEM.pirate ? [660, 880, 1320] : [780, 1170], e.got ? 0.2 : 0.13);
       else if (e.t === 'caught') { this.blip('sine', 330, 95, 0.28, 0.5); this.fart(0.16, 150, 0.35, 0.05); }
       else if (e.t === 'saved') { this.blip('sine', 320, 1250, 0.13, 0.55); this.puff(1800, 0.05, 0.25, 0.09); }
       else if (e.t === 'popped') { this.fart(0.3, 190, 0.8); this.puff(900, 0.16, 0.6); }
@@ -99,7 +99,8 @@ export class CrazySound {
       else if (e.t === 'close') this.fart(1.1, 52, 0.75);
       else if (e.t === 'over') {
         const won = mine.some((seat) => match.players[seat].team === e.winner);
-        if (won) this.chime([523, 659, 784, 1047], 0.24, 0.11, 0.25);
+        if (e.winner < 0) this.chime([392, 392, 440, 392], 0.22, 0.14, 0.22);
+        else if (won) this.chime([523, 659, 784, 1047], 0.24, 0.11, 0.25);
         else this.chime([311, 294, 277, 247], 0.3, 0.17, 0.35);
       }
     }

@@ -12,10 +12,11 @@ import { useMotionPref } from '@/hooks/useMotionPref';
 import { createSeed } from '../../../playground/arcade/games/prng';
 import { OfficeFocusPick, isOfficeShortcutChord } from '../../domain/officeInput';
 import type { CrazySkill } from '../bots/brain';
-import { CRAZY_TEAM_NAMES, crazyHud } from '../crazyHud';
+import { CRAZY_TEAM_NAMES, crazyHud, crazyVerdict } from '../crazyHud';
 import type { CrazyHud } from '../crazyHud';
 import { CRAZY_ITEMS } from '../crazyItems';
 import { crazyKeyNames, crazyOwnsKey, crazyPlayKey } from '../crazyKeys';
+import { flipSound } from '../crazyPrefs';
 import type { CrazyPrefs } from '../crazyPrefs';
 import { CrazyRunner } from '../crazyRunner';
 import type { CrazyPhase } from '../crazyRunner';
@@ -104,7 +105,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   }, [lesson]);
 
   // 공기는 판의 둘레에만 머물고 판이 끝나 갈수록 짙어진다. 이기면 맑아지고, 지면 판 위까지 자욱해진다.
-  const over = phase === 'over' ? runner.current?.match.over ?? null : null, won = over !== null && mine.some((seat) => runner.current!.match.players[seat].team === over.winner), lost = over !== null && !won;
+  const over = phase === 'over' ? runner.current?.match.over ?? null : null, tone = over && crazyVerdict(runner.current!.match, mine, names).tone, won = tone === 'win', lost = tone === 'lose';
   const surround = useCallback(() => {
     if (!air) return;
     const host = root.current!, a = host.getBoundingClientRect(), { left, top, width, height } = frame.current!.getBoundingClientRect(), half = lost ? 0.5 : 0;
@@ -115,7 +116,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   useEffect(surround, [surround]);
   useEffect(() => { if (air) air.level = won ? 0 : lost ? 0.8 : hud.air; }, [air, hud.air, won, lost]);
   // 진 판은 이긴 쪽의 방귀로 물든다. 다시 하거나 방으로 가면 내 색으로 돌아온다.
-  const foe = lost ? runner.current!.match.players.findIndex((p) => p.team === over.winner) : -1;
+  const foe = lost ? runner.current!.match.players.findIndex((p) => p.team === over!.winner) : -1;
   useEffect(() => {
     if (!air || foe < 0) return undefined;
     const picks = looks.map((look) => look.style?.hue ?? 0);
@@ -137,9 +138,10 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
     return () => clearTimeout(timer);
   }, [phase, air]);
 
-  // 다른 창으로 가거나 창이 가려지면 멈춘다.
+  // 다른 창으로 가거나 창이 가려지면 멈춘다. 방에서 3 · 2 · 1 을 세는 사이에 떠났으면 멈춘 채로 열린다.
   useEffect(() => {
     const away = () => runner.current?.pause(), hidden = () => { if (document.hidden) away(); };
+    if (document.hidden || !document.hasFocus()) away();
     window.addEventListener('blur', away); document.addEventListener('visibilitychange', hidden);
     return () => { window.removeEventListener('blur', away); document.removeEventListener('visibilitychange', hidden); };
   }, []);
@@ -233,7 +235,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
         <span className="cz-spring" />
         <div className="cz-tools">
           <button type="button" className="cz-quiet" title={`${CRAZY_ANGLES[angle].name} 보기 — 누르거나 V 를 누르면 바뀌어요`} onClick={() => onPrefs({ ...prefs, angle: angle === 'a' ? 'b' : 'a' })}>각도 {angle.toUpperCase()}</button>
-          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs({ ...prefs, muted: !muted })}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs(flipSound(prefs))}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
           <button type="button" className="cz-quiet" aria-pressed={panel} aria-label="규칙 조절판" title="규칙 조절판" onClick={() => onPrefs({ ...prefs, panel: !panel })}><SlidersHorizontal size={16} /></button>
           <button type="button" className="cz-quiet" aria-disabled={phase === 'over' || undefined} aria-label={phase === 'paused' ? '이어 하기' : '멈춤'} title={phase === 'paused' ? '이어 하기 — Esc' : '멈춤 — Esc'} onClick={toggle}>{phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}</button>
         </div>

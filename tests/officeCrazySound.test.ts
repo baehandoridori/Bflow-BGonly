@@ -40,3 +40,10 @@ test('산데비스탄이 켜질 때와 풀릴 때 한 번씩 소리가 바뀐다
   match.players[1].sandeUntil = 0;
   assert.deepEqual(hear(match, []), ['slow']);
 });
+
+test('판이 끝나는 소리는 이김 · 짐 · 비김이 저마다 다르다', () => {
+  const match = arena(2), sound = new CrazySound(), chimes: string[] = [];
+  Object.assign(sound, { ctx: { state: 'running' }, level: 1, chime: (notes: number[]) => { chimes.push(notes.join()); } });
+  for (const winner of [match.players[0].team, match.players[1].team, -1]) sound.hear(match, [{ t: 'over', winner }], [0]);
+  assert.equal(new Set(chimes).size, 3);
+});

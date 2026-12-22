@@ -90,6 +90,27 @@ test('벨트를 따라 걸으면 빠르고 거슬러 걸으면 느리다. 갇힌
   assert.ok(near(match.players[0].x, RIGHTWARD.x + 1.5, 0.01));
 });
 
+test('상자가 늘어선 벨트에서도 걸쳐 선 사람과 갇힌 방울이 줄 가운데로 모이며 실려 가고, 모퉁이를 돌아 한 바퀴를 돈다', () => {
+  const belts = [UP, DOWN, LEFT, RIGHT].flatMap((dir) => cellsOf('belt', dir)).sort((a, b) => a - b);
+  for (const state of ['on', 'caught'] as const) {
+    const match = arena(2, { map: 'belt' }), { x, z } = RIGHTWARD, seen = new Set<number>();
+    match.blocks = [...CRAZY_MAPS.belt.blocks];
+    put(match, 0, x + 2, z + 0.3); put(match, 1, 18, 14);
+    Object.assign(match.players[0], { state, popAt: 99999 });
+    run(match, 60);
+    assert.ok(match.players[0].x > x + 3 && match.players[0].z === z, spot(match).join());
+    for (let i = 0; i < belts.length * 45; i++) { run(match, 1); seen.add(cellOf(Math.round(match.players[0].x), Math.round(match.players[0].z))); }
+    assert.deepEqual([...seen].sort((a, b) => a - b), belts, state);
+  }
+});
+
+test('벨트를 가로질러 걷는 사람은 줄 가운데로 끌려가지 않는다', () => {
+  const match = arena(2, { map: 'belt' }), { x, z } = RIGHTWARD;
+  put(match, 0, x + 5, z); put(match, 1, 18, 14);
+  run(match, 6, { 0: { dir: UP } });
+  assert.ok(near(match.players[0].z, z - (6 * match.tune.walk) / 60), spot(match).join());
+});
+
 test('벨트 위의 풍선은 한 칸씩 실려 가고, 막히면 기다리며, 터지는 때는 그대로다', () => {
   const match = arena(2, { map: 'belt' }), { x, z } = RIGHTWARD;
   put(match, 0, x, z); put(match, 1, 18, 14);
@@ -190,4 +211,15 @@ test('다른 맵에는 보물이 나오지 않는다', () => {
   const match = arena(2, { map: 'office' });
   for (let i = 0; i < 60 * 50; i++) stepCrazy(match, [IDLE, IDLE]);
   assert.equal(match.items.some((kind) => kind !== 0), false);
+});
+
+test('보물칸에는 터진 사람이 흘린 것이 놓이지 않아 해적 명훈카와가 제때 나온다', () => {
+  const match = arena(3, { map: 'ship', goal: { kind: 'lives', count: 3 } }), [treasure] = cellsOf('ship', FLOOR.treasure), { x, z } = at(treasure);
+  match.treasureAt = 60;
+  put(match, 0, x + 1, z); put(match, 1, 0, 0); put(match, 2, 18, 14);
+  Object.assign(match.players[0], { state: 'caught', caughtAt: 0, popAt: 2, taken: new Array(6).fill(ITEM.beaker) });
+  run(match, 10);
+  assert.deepEqual([match.items.filter((one) => one === ITEM.beaker).length, match.items[treasure]], [5, ITEM.none]);
+  run(match, 60);
+  assert.equal(match.items[treasure], ITEM.pirate);
 });

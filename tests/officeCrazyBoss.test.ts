@@ -129,6 +129,17 @@ test('밑에 깔린 사람은 옆으로 밀려나 갇히고, 갇혀 있던 사�
   assert.deepEqual(events.filter((e) => e.t === 'caught' || e.t === 'popped').map((e) => 'by' in e && [e.t, e.seat, e.by]), [['popped', 2, -1], ['caught', 0, -1]]);
 });
 
+test('깔린 사람은 막힌 구석이 아니라 풍선을 놓고도 피할 데가 있는 칸으로 밀려난다', () => {
+  // 바로 옆 (6, 4) 는 한 칸 · 두 칸짜리 막힌 구석이다.
+  for (const walls of [[[6, 3], [6, 5], [7, 4]], [[6, 3], [6, 5], [7, 3], [7, 5], [8, 4]]]) {
+    const match = den();
+    put(match, 0, 4, 4); jump(match); put(match, 0, 5, 4);
+    for (const [x, z] of walls) block(match, x, z, BLOCK.wall);
+    fall(match);
+    assert.deepEqual([match.players[0].state, match.players[0].x, match.players[0].z], ['caught', 5, 2]);
+  }
+});
+
 test('떨어질 자리에 놓아 둔 풍선은 깔리는 순간 터지고 두 배로 졸리게 한다', () => {
   const match = den();
   put(match, 0, 3, 3); jump(match); put(match, 0, 14, 12);
