@@ -43,7 +43,7 @@ import {
 } from 'three';
 import { OfficeFurnitureBatches } from './OfficeFurnitureBatches.ts';
 import { BoxFaceCuller } from './BoxFaceCuller.ts';
-import type { DataTexture, Material, Object3D, Texture } from 'three';
+import type { Camera, DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { OFFICE_WALL_DROP_SECONDS, OFFICE_WALL_HIDE_SIDE, officeWallHides } from '../domain/officeCamera.ts';
@@ -83,8 +83,9 @@ import { officeColor } from './officeColor.ts';
 import { OFFICE_FINE_LAYER, OFFICE_OVER_LAYER, createOfficeFineView } from './officeDeskFine.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
 import { buildOfficeSpot } from './officeSpotMesh.ts';
-import { OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
-import type { OfficeArtFacesGiven } from './officeFurnitureMesh.ts';
+import { OFFICE_TANK_BOX, OfficeFurnitureKit, buildOfficeProp } from './officeFurnitureMesh.ts';
+import type { OfficeArtFacesGiven, OfficeTankPane } from './officeFurnitureMesh.ts';
+import type { OfficeLightLook } from './light/officeLit.ts';
 import { OfficeGasLayer } from './officeGasLayer.ts';
 import { OfficeWindowPreview } from './OfficeWindowPreview.ts';
 import type { OfficeWindowPiece } from './OfficeWindowPreview.ts';
@@ -292,6 +293,8 @@ export class OfficeScene {
   private readonly furniture = new OfficeFurnitureBatches();
   private readonly roomFaces = new BoxFaceCuller();
   private readonly propFaces = new BoxFaceCuller();
+  /** 같은 물체를 가림 처리용으로 그릴 때 쓰는 루트. Three가 장면별로 기록하는 광원 목록을 방의 것과 분리한다. */
+  readonly overlay = new Scene();
   /** 화면 해상도 그대로 그리는 선명한 층(보드). */
   readonly sharp = new Scene();
   /** 사람처럼 움직이는 것들. world 안에 있다. */
@@ -325,6 +328,9 @@ export class OfficeScene {
   /** 세워 둔 그림인 가구(화분). 사람과 같은 방식으로 가려진다. */
   private readonly propActors = new Group();
   private readonly propGroups = new Map<string, Group>();
+  private readonly tankPanes: OfficeTankPane[] = [];
+  private tankFine = false;
+  private tankLit = false;
   private readonly rolling = new Map<string, number>();
 
   /** 실제 배치와 소유권은 건드리지 않고, 의자와 탄 동료만 함께 옮긴다. */
@@ -423,6 +429,10 @@ export class OfficeScene {
 
   constructor(paintBoard: OfficeBoardPainter) {
     this.paintBoard = paintBoard;
+    // 도트 세계에서 계산한 행렬을 그대로 쓴다. 조명 없는 덧칠 층을 그려도 다음 장의
+    // 조명 구성은 바뀌지 않아, 모든 가구의 셰이더를 장마다 다시 찾지 않는다.
+    this.overlay.matrixWorldAutoUpdate = false;
+    this.overlay.add(this.world);
     // Three가 월드 행렬을 갱신한 다음, 그리기 목록을 만들기 직전에만 뒷면을 제외한다.
     this.world.onBeforeRender = (_renderer, _scene, camera) => {
       if (!this.cullBoxFaces || !(camera instanceof PerspectiveCamera)) return;
@@ -1565,6 +1575,8 @@ export class OfficeScene {
     this.propActors.clear();
     this.rolling.clear();
     this.propGroups.clear();
+    this.tankPanes.length = 0;
+    this.tankFine = false;
     this.propSpots.clear();
     // 책상 위의 묶음도 책상과 함께 치워졌다: 올릴 것만 남겨 두고, 새로 지은 책상에 아래에서 다시 올린다.
     const tops = deskTops ?? [...this.desks.values()].map((desk) => desk.top);
@@ -1579,7 +1591,12 @@ export class OfficeScene {
       // 띄우는 높이는 격자(GRID_Y)보다 낮게 묶는다: 러그가 아주 많아도 바닥에서 떠 보이지 않는다.
       const group = buildOfficeProp(this.kit, prop, template.upright ? this.propActors : this.propWorld, template.solid === null ? Math.min(flats++, 20) * 0.0006 : 0);
       if (!group) continue;
+      this.kit.batchBody(group, prop);
       this.propGroups.set(prop.id, group);
+      if (prop.kind === 'aquarium') {
+        const pane = this.kit.aquariumPane(group);
+        if (pane) this.tankPanes.push(pane);
+      }
       const rect = officePropRect(prop);
       if (rect) this.propSpots.set(prop.id, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 });
     }
@@ -1654,6 +1671,11 @@ export class OfficeScene {
 
   /** 또렷한 층에 그릴 소품이 하나라도 보이는지(보이지 않는 공간의 책상은 세지 않는다). 없으면 무대는 그 층의 일을 모두 건너뛴다. */
   fineShown(): boolean {
+    return this.tankFine || this.finePropsShown();
+  }
+
+  /** 직접 빛을 받는 수조 유리와 달리, 방 밝기를 따로 곱해야 하는 책상 소품과 바닥 소품. */
+  finePropsShown(): boolean {
     for (const [id, desk] of this.desks) if (desk.fine > 0 && this.propGroups.get(id)?.visible) return true;
     for (const one of this.loose.values()) if (one.fine && one.group.visible) return true;
     return false;
@@ -1771,6 +1793,56 @@ export class OfficeScene {
   /** 가구가 쥐고 있는 색 · 그림 재질의 수(점검용). */
   furniturePaints(): number {
     return this.kit.paintCount();
+  }
+
+  private readonly tankBounds = new Box3();
+  private readonly tankProjection = new Matrix4();
+
+  /** 유리의 여덟 귀퉁이를 화면에 투영한다. 돌리거나 끌고 있을 때도 지금 그려진 가구 자리를 따른다.
+   * 같은 수조를 여러 개 놓았다면 한 곳이라도 눈앞에 있을 때만 빠르게 갱신한다. */
+  aquariumRate(tanks: readonly {id:string}[], camera: Camera, viewer: {x:number; z:number}, width: number): number {
+    let fps = 0;
+    const [w, h, d, x, y, z] = OFFICE_TANK_BOX;
+    for (const { id } of tanks) {
+      const host = this.propGroups.get(id);
+      if (!host?.visible) continue;
+      host.updateWorldMatrix(true, false);
+      this.tankProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(host.matrixWorld);
+      const box = this.tankBounds;
+      box.min.set(x - w / 2, y, z - d / 2);
+      box.max.set(x + w / 2, y + h, z + d / 2);
+      box.applyMatrix4(this.tankProjection);
+      if (box.max.x <= -1 || box.min.x >= 1 || box.max.y <= -1 || box.min.y >= 1 || box.max.z <= -1 || box.min.z >= 1) continue;
+      const pixels = (box.max.x - box.min.x) * width / 2;
+      if (pixels >= 150 || (pixels >= 24 && Math.hypot(host.position.x - viewer.x, host.position.z - viewer.z) <= 3.5)) return 15;
+      fps = 7.5;
+    }
+    return fps;
+  }
+
+  writeAquarium(front: OfficePixels, side: OfficePixels): boolean {
+    return !this.disposed && this.kit.writeAquarium(front, side);
+  }
+
+  /** 실내등을 끄면 유리는 소품과 같은 층에서 실제 조명과 방을 그릴 때 만든 그림자를 받는다. */
+  setAquariumFine(on: boolean, light?: OfficeLightLook): boolean {
+    const active = on && this.tankPanes.length > 0;
+    const lit = active && !!light;
+    if (active !== this.tankFine || lit !== this.tankLit) {
+      for (const pane of this.tankPanes) {
+        const { glass, basic, fine } = pane;
+        if (active && light) this.kit.lightAquarium(pane, light);
+        if (pane.shadow) pane.shadow.visible = lit;
+        glass.layers.set(active ? OFFICE_FINE_LAYER : 0);
+        glass.material = lit ? pane.lit! : active ? fine : basic;
+        glass.userData.labSkip = active;
+        glass.receiveShadow = lit;
+        glass.castShadow = false;
+      }
+      this.tankFine = active;
+      this.tankLit = lit;
+    }
+    return active;
   }
 
   /** 끄는 동안: 가구 하나만 (차지한 네모의 가운데가) 이 자리에 오게 옮긴다. 다시 짓지 않는다. */
@@ -1915,6 +1987,8 @@ export class OfficeScene {
     this.propWorld.clear();
     this.propActors.clear();
     this.propGroups.clear();
+    this.tankPanes.length = 0;
+    this.tankFine = false;
     this.desks.clear();
     this.loose.clear();
     this.looseWorld.clear();

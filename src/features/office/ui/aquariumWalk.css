@@ -1,0 +1,73 @@
+.office-walk {
+  width:100%; height:100%; min-width:0; min-height:0; overflow:hidden;
+  container:office-walk / size;
+  display:flex; flex-direction:column;
+  background:var(--bg,#111823); color:var(--text,#e9f0f6);
+  font:500 14px/1.45 Pretendard,'Malgun Gothic',sans-serif;
+  letter-spacing:-.015em; user-select:none;
+}
+.office-walk > header {
+  display:flex; align-items:center; gap:9px; height:56px; padding:0 14px 0 18px;
+  flex:none; border-bottom:1px solid #ffffff16; font-size:15px;
+}
+.office-walk > header > svg { width:20px; height:20px; color:#81dbfc }
+.office-walk button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; margin:0; padding:0;
+  background:#1d2b3d; color:#dde9f8; border:1px solid #37475b; border-radius:8px;
+  min-height:36px; min-width:36px; cursor:pointer; font:inherit; font-weight:650; touch-action:none;
+  -webkit-touch-callout:none;
+}
+.office-walk button svg { width:18px; height:18px; pointer-events:none }
+.office-walk button:focus-visible { outline:2px solid #81dbfc; outline-offset:1px }
+.office-walk > header > button { background:none; border-color:transparent }
+.office-walk .walk-people {
+  margin-left:auto; display:flex; gap:2px; padding:2px;
+  border:1px solid #303d4f; border-radius:9px; background:#080f19;
+}
+.office-walk .walk-people button {
+  font-size:13px; color:#a6b3c6; white-space:nowrap; min-height:29px; padding:0 9px;
+  background:transparent; border:0; border-radius:6px; gap:5px;
+}
+.office-walk .walk-people img { image-rendering:pixelated }
+.office-walk .walk-people button[aria-pressed=true] { color:#94e1ff; background:#143850 }
+.office-walk .walk-people button[aria-pressed=false] img { opacity:.72 }
+.office-walk > canvas {
+  flex:1 1 0; display:block; width:100%; min-height:0; outline:none;
+  image-rendering:pixelated; cursor:crosshair; touch-action:none;
+}
+.office-walk > footer {
+  border-top:1px solid #ffffff16; padding:16px 12px 12px; flex:none;
+  display:grid; justify-items:center; gap:12px;
+}
+.office-walk .walk-controls { display:flex; gap:clamp(14px,6cqw,32px) }
+.office-walk .walk-pad, .office-walk .walk-actions { display:grid; gap:5px }
+.office-walk .walk-pad { grid-template-columns:repeat(3,clamp(40px,11cqw,49px)); grid-auto-rows:43px }
+.office-walk .walk-pad button:first-child { grid-column:2 }
+.office-walk .walk-pad button:nth-child(2) { grid-column:1 }
+.office-walk .walk-actions button { padding:0 13px; font-size:13px }
+.office-walk .walk-actions button:first-child { background:#143850; border-color:#255673; color:#94e1ff }
+.office-walk .walk-actions svg { width:15px; height:15px }
+.office-walk > footer p { margin:0; text-align:center; color:#a6b3c6; font-size:12px }
+.office-walk .walk-fail { display:grid; align-content:center; justify-items:center; flex:1; gap:8px }
+.office-walk .walk-fail button { padding:0 16px }
+.office-walk button:hover:not(:disabled) { color:white; background:#2b435c }
+.office-walk button:active:not(:disabled) { color:white; background:#27718e; transform:translateY(1px) }
+@container office-walk (height < 520px) {
+  .office-walk > header { height:40px; padding:0 8px 0 14px }
+  .office-walk > footer { padding:7px 8px }
+  .office-walk > footer p { display:none }
+  .office-walk .walk-pad { grid-auto-rows:36px; gap:3px }
+  .office-walk .walk-actions { gap:3px }
+}
+@container office-walk (width < 350px) {
+  .office-walk > header { gap:5px; padding:0 6px 0 10px; font-size:14px }
+  .office-walk > header > svg { display:none }
+  .office-walk .walk-people button { padding:0 6px }
+}
+@container office-walk (width < 290px) {
+  .office-walk > header {padding:0 3px; gap:2px; font-size:12px; white-space:nowrap}
+  .office-walk .walk-people button {font-size:12px; padding:0 3px}
+  .office-walk .walk-controls {gap:6px}
+  .office-walk .walk-pad {grid-template-columns:repeat(3,36px);gap:2px}
+  .office-walk .walk-actions button {padding:0 5px; gap:4px; font-size:12px}
+}

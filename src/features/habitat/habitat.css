@@ -1,0 +1,237 @@
+/*
+ * 사무실 수족관. 물 위에 뜨는 것(알약 · 단추 · 게이지 · 패널)은 사무실 화면(office.css)과 같은 자리 · 같은 모양 · 같은 토큰을 쓴다.
+ * 수조 아래의 나무 장만 그림이라 색이 정해져 있다 — 멀리 보면 나오는 수조 받침(aquarium/room.ts)과 같은 색이고, 한 점은 3px 이다.
+ */
+.hab-shell {
+  position:absolute; inset:0; display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  isolation:isolate; background:rgb(var(--color-bg-primary));
+}
+.hab-shell.hab-full { position:fixed; z-index:10000 }
+.hab-shell[data-split=true] {grid-template-columns:minmax(0, 39fr) minmax(0, 61fr); gap:2px}
+@media (max-width:1020px) and (orientation:portrait) {
+  .hab-shell[data-split=true] {grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0, 39fr) minmax(0, 61fr)}
+}
+.habitat {
+  --bg:rgb(var(--color-bg-card)); --page:rgb(var(--color-bg-primary)); --text:rgb(var(--color-text-primary)); --dim:rgb(var(--color-text-secondary));
+  --edge:rgb(var(--color-bg-border)); --mark:rgb(var(--color-accent-sub)); --tint:rgb(var(--color-accent) / 0.18); --float:rgb(var(--color-bg-card) / 0.92);
+  --good:rgb(var(--color-length-up)); --warn:var(--status-adjust); --bad:rgb(var(--color-length-down));
+  position:relative; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; isolation:isolate;
+  font:400 13px/1.4 Pretendard,'Malgun Gothic',sans-serif; color:var(--text); background:var(--page);
+  container:habitat / size; color-scheme:dark; user-select:none; text-align:left;
+}
+[data-color-mode="light"] .habitat { --mark:rgb(var(--color-accent)); color-scheme:light }
+.habitat *, .habitat *:before, .habitat *:after { box-sizing:border-box }
+.habitat svg { flex:none; width:15px; height:15px; stroke-width:2 }
+.habitat :is(button, a) { font:inherit; touch-action:manipulation }
+.habitat button { margin:0; padding:0; border:0; background:none; color:inherit; cursor:pointer; appearance:none; white-space:nowrap }
+.habitat button:disabled { opacity:.45; cursor:default }
+.habitat :focus-visible { outline:2px solid var(--mark); outline-offset:2px }
+.habitat kbd {
+  padding:0 5px; border:1px solid var(--edge); border-radius:4px; background:var(--page); color:var(--dim); font:inherit; font-size:11px;
+}
+
+/* ── 무대 ── */
+.hab-stage { position:relative; flex:1; min-height:0; overflow:hidden; background:#09203a; container:tank / size }
+.hab-canvas { display:block; width:100%; height:100%; touch-action:none; image-rendering:pixelated; outline:none; cursor:grab }
+.hab-stage canvas:focus-visible { outline:none }
+.hab-stage:has(> .hab-canvas:focus-visible)::after { content:''; position:absolute; inset:0; border:2px solid var(--mark); pointer-events:none }
+.hab-stage[data-editing=true] .hab-canvas { cursor:pointer }
+
+/* 사무실의 단추(.office-bae-toggle) · 알약(.office-chip)과 같은 결. */
+.tank-btn, .tank-pill, .tank-seg, .tank-pillbox, .tank-gauges, .tank-tip, .tank-hint, .tank-saved, .hab-floor, .tank-follow {
+  border:1px solid var(--edge); background:var(--float); color:var(--text);
+}
+.habitat .tank-btn {
+  display:inline-flex; align-items:center; gap:6px; min-height:32px; padding:0 12px; border:1px solid var(--edge); border-radius:8px;
+  background:var(--float); text-decoration:none; white-space:nowrap;
+}
+.habitat .tank-btn:hover, .habitat .tank-pill:hover { border-color:rgb(var(--color-accent)) }
+.habitat .tank-btn[aria-expanded=true] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)) }
+.habitat .tank-pill { display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:0 10px; border:1px solid var(--edge); border-radius:999px; background:var(--float); font-size:12px; font-variant-numeric:tabular-nums }
+.tank-pill svg:first-child { color:var(--mark) }
+.tank-pill[aria-expanded=true] svg:last-child { transform:rotate(180deg) }
+.tank-seg, .tank-pillbox { display:inline-flex; align-items:center; gap:2px; padding:2px; border-radius:8px }
+.habitat :is(.tank-seg, .tank-pillbox) button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:26px; padding:0 9px; border-radius:6px; color:var(--dim) }
+.habitat :is(.tank-seg, .tank-pillbox, .hab-floor) button:hover:not(:disabled) { color:var(--text); background:var(--tint) }
+.habitat .tank-seg button[aria-pressed=true] { background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600 }
+.habitat .tank-pillbox button { color:var(--text); font-size:12px; font-variant-numeric:tabular-nums }
+.habitat :is(.tank-pillbox, .hab-floor) button[aria-pressed=true] { background:var(--tint); box-shadow:inset 0 0 0 1px rgb(var(--color-accent)) }
+.habitat .tank-pillbox .tank-pct { min-width:46px }
+
+.tank-top { position:absolute; z-index:4; top:12px; left:12px; display:flex; flex-direction:column; align-items:flex-start; gap:8px; pointer-events:none }
+.tank-top > * > *, .tank-actions > * { pointer-events:auto }
+.tank-row { display:flex; align-items:center; gap:8px }
+.tank-saved { padding:4px 10px; border-radius:999px; color:var(--dim); font-size:12px; white-space:nowrap }
+.tank-actions { position:absolute; z-index:3; top:12px; right:12px; display:flex; gap:8px; pointer-events:none }
+
+/* 위쪽 가운데: 사무실의 공기 표시와 같은 자리 · 같은 막대. 그 아래에 지금 필요한 일 한 가지. */
+.tank-care { position:absolute; z-index:2; top:12px; left:50%; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; gap:8px; max-width:calc(100% - 24px); pointer-events:none }
+.tank-care > * { pointer-events:auto }
+.tank-gauges { display:flex; align-items:center; gap:14px; min-height:32px; padding:0 14px; border-radius:999px; font-size:12px; white-space:nowrap }
+.tank-gauge { display:inline-flex; align-items:center; gap:6px; color:var(--dim); --tone:var(--good) }
+.tank-gauge[data-tone=warn] { --tone:var(--warn) }
+.tank-gauge[data-tone=bad] { --tone:var(--bad) }
+.tank-gauge b { min-width:32px; color:var(--text); font-weight:600; font-variant-numeric:tabular-nums }
+.tank-gauge:last-child b { min-width:0 }
+.tank-gauge[data-tone=bad] { color:var(--text) }
+.tank-gauge[data-tone=bad] b { color:var(--bad) }
+.tank-gauge > i { width:56px; height:6px; overflow:hidden; border-radius:999px; background:color-mix(in srgb, var(--dim) 45%, transparent) }
+.tank-gauge > i > i { display:block; height:100%; background:var(--tone); transform-origin:left center; transition:transform var(--motion-base) var(--ease-out) }
+.tank-tip { display:flex; align-items:center; gap:10px; min-height:28px; padding:0 12px; border-radius:999px; font-size:12px; white-space:nowrap }
+.tank-tip[data-fix=true] { min-height:36px; padding-right:5px; border-color:var(--warn); font-size:13px }
+.tank-tip span { overflow:hidden; text-overflow:ellipsis }
+.habitat .tank-tip button { min-height:26px; padding:0 12px; border-radius:999px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600 }
+.habitat .tank-tip button:hover { filter:brightness(1.12) }
+
+/* 맨 아래 한 줄: 왼쪽에 안내, 오른쪽에 보기 단추(사무실의 .office-foot 과 같다). */
+.tank-foot { position:absolute; z-index:2; left:12px; right:12px; bottom:12px; display:flex; align-items:flex-end; justify-content:space-between; gap:8px; pointer-events:none }
+.tank-foot-left { display:flex; flex-direction:column; align-items:flex-start; gap:8px; min-width:0 }
+.tank-quick { display:flex; flex:none; gap:8px }
+.tank-quick > *, .tank-follow { pointer-events:auto }
+.tank-hint { display:flex; align-items:center; gap:8px; max-width:100%; min-height:30px; margin:0; padding:0 12px; border-radius:999px; font-size:12px }
+.tank-hint[data-feedback=true] { border-color:rgb(var(--color-accent)) }
+.tank-hint span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.tank-hint span:empty { display:none }
+.tank-hint b { margin-right:4px; font-weight:600 }
+.habitat .tank-hint button { pointer-events:auto; margin-right:-6px; padding:2px 8px; border-radius:999px; background:var(--tint) }
+.habitat .tank-hint button:hover { background:rgb(var(--color-accent) / .34) }
+.hab-center { position:absolute; z-index:5; top:50%; left:50%; transform:translate(-50%,-50%); max-width:min(420px,calc(100% - 32px)); padding:20px 24px; border:1px solid var(--edge); border-radius:12px; background:var(--bg); font-size:14px; line-height:1.6; text-align:center }
+.hab-center p { margin:0 0 12px }
+.habitat .hab-center button { margin:0 4px; padding:6px 14px; border-radius:8px; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px }
+
+/* ── 꾸미기 ── */
+.hab-floor { display:flex; align-items:center; gap:12px; min-height:36px; padding:0 6px 0 14px; border-radius:999px; font-size:12px; white-space:nowrap }
+.hab-floor strong { font-size:13px; font-weight:600 }
+.hab-floor > span { min-width:138px }
+.hab-floor > div { display:flex; align-items:center; gap:3px; color:var(--dim) }
+.habitat .hab-floor button { min-width:28px; min-height:26px; padding:0 8px; border-radius:999px; color:var(--text) }
+.habitat .hab-floor button[data-hover=true] { box-shadow:inset 0 0 0 1px var(--dim) }
+.hab-stage[data-editing=true] .tank-name { display:none }
+.hab-depth-row {
+  position:absolute; left:4px; transform:translateY(-50%); pointer-events:none; min-width:34px; padding:2px 5px;
+  border:1px solid var(--edge); border-radius:6px; background:var(--float); font-size:12px; text-align:center;
+}
+.hab-depth-row[data-active=true] { border-color:#1d1b26; background:#fff0b4; color:#1d1b26; font-weight:600 }
+
+/* ── 수조 아래의 나무 장 ── 서랍마다 이름표가 붙는다. 밝은 화면에서도 그림은 그대로다. */
+.tank-desk {
+  --ink:#1d1b26; --board:#e0c39a; --lip:#b59874; --gap:#765c50; --wood:#8b735c; --deep:#5c4a40; --face:#cfae84; --shine:#e8cca3; --shade:#a98763; --word:#2a1c17;
+  position:relative; flex:none; display:flex; gap:15px; padding:27px 15px 12px; color:var(--word);
+  background:linear-gradient(var(--ink) 0 3px, var(--shine) 3px 6px, var(--board) 6px 12px, var(--lip) 12px 18px, var(--gap) 18px 21px, var(--wood) 21px);
+}
+.tank-desk[data-night=true] { --board:#a88f86; --shine:#bda295; --lip:#846e6c; --gap:#574650; --wood:#62535a; --deep:#40363f; --face:#bfa080; --shade:#957760 }
+.tank-drawer {
+  position:relative; flex:1 1 0; min-width:0; display:flex; gap:6px; padding:15px 6px 6px; background:var(--deep);
+  box-shadow:0 0 0 3px var(--ink), inset 0 3px 0 rgb(0 0 0 / .22);
+}
+.tank-plate {
+  position:absolute; top:-12px; left:9px; min-width:42px; padding:1px 9px 2px; background:#f6ead0; color:#3b2a22; font-size:12px; font-weight:700; line-height:18px; text-align:center;
+  box-shadow:0 -3px 0 var(--ink), 0 3px 0 var(--ink), -3px 0 0 var(--ink), 3px 0 0 var(--ink);
+}
+.habitat .tank-tile {
+  position:relative; flex:1 1 0; min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; height:72px; padding:3px 2px 5px;
+  background:var(--face); color:var(--word); font-size:12px; font-weight:600; line-height:15px;
+  box-shadow:inset 0 3px 0 var(--shine), inset 0 -3px 0 var(--shade);
+}
+.tank-tile > span { display:flex; align-items:center; gap:4px; max-width:100%; overflow:hidden }
+.tank-tile b { overflow:hidden; font-weight:600; text-overflow:ellipsis }
+.habitat .tank-tile:hover { background:var(--shine) }
+.habitat .tank-tile:active { padding-top:6px; padding-bottom:2px; box-shadow:inset 0 3px 0 var(--shade) }
+.habitat .tank-tile[aria-pressed=true]:not([data-switch]) { background:#fff0b4; box-shadow:inset 0 0 0 3px #f0a03c }
+.habitat .tank-tile[aria-disabled=true] { opacity:.6; cursor:default }
+.habitat .tank-desk button:focus-visible { outline:3px solid #fff; outline-offset:0; z-index:1 }
+.tank-tile small { flex:none; padding:0 4px; background:var(--word); color:#f6ead0; font-size:10px; font-weight:600; line-height:14px }
+.tank-tile[data-switch] small { display:flex; align-items:center; gap:3px }
+.tank-tile[data-switch] small::before { content:''; width:6px; height:6px; background:#8c7f86 }
+.tank-tile[data-switch][aria-pressed=true] small::before { background:#7ff0a2 }
+.tank-tile[data-switch][aria-pressed=false] .tank-icon { opacity:.5; filter:grayscale(1) }
+.habitat .tank-tile kbd { position:absolute; left:6px; top:5px; padding:0; border:0; background:none; color:#5a3d2c; font-size:11px; font-weight:600; line-height:14px }
+.tank-icon { flex:none; image-rendering:pixelated }
+.habitat .tank-done {
+  flex:0 0 84px; align-self:stretch; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; background:#6a55d8; color:#fff; font-weight:700;
+  box-shadow:0 0 0 3px var(--ink), inset 0 3px 0 #a498f0, inset 0 -3px 0 #4d3f8f;
+}
+.habitat .tank-done:hover { background:#7b68e4 }
+.habitat .tank-done svg { width:22px; height:22px; stroke-width:3 }
+.habitat .tank-done kbd { border-color:#ffffff66; background:transparent; color:#fff }
+
+/* ── 도움말 · 설정 ── 사무실의 오른쪽 패널과 같은 결. */
+.hab-shade { position:absolute; z-index:6; inset:0; display:flex; justify-content:flex-end; background:rgb(0 0 0 / .28) }
+.hab-shade aside { width:min(340px,100%); height:100%; overflow:auto; padding:14px 16px 20px; border-left:1px solid var(--edge); background:var(--bg); line-height:1.6 }
+.hab-shade header { display:flex; align-items:center; justify-content:space-between; font-size:15px; font-weight:600 }
+.habitat .hab-shade header button { padding:5px 10px; border:1px solid var(--edge); border-radius:8px; font-size:12px }
+.habitat .hab-shade header button:hover, .habitat .hab-option:hover { border-color:rgb(var(--color-accent)) }
+.hab-shade h3 { margin:20px 0 8px; color:var(--dim); font-size:12px; font-weight:600 }
+.hab-shade p { margin:8px 0 0; word-break:keep-all }
+.hab-shade ol { display:grid; gap:8px; margin:0; padding:0; list-style:none }
+.hab-shade li { display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--edge); border-radius:8px; background:var(--page); word-break:keep-all }
+.hab-shade dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:0 }
+.hab-shade dd { margin:0; color:var(--dim) }
+.hab-shade .tank-seg { display:flex; background:var(--page) }
+.hab-shade .tank-seg button { flex:1 }
+.habitat .hab-option { display:block; width:100%; margin-top:8px; padding:10px 12px; border:1px solid var(--edge); border-radius:8px; background:var(--page); color:var(--dim); text-align:left; white-space:normal; word-break:keep-all }
+.hab-option span { display:block; color:var(--text); font-weight:600 }
+
+.hab-theme-picker {
+  margin:auto; width:min(560px,calc(100vw - 24px)); max-height:94dvh; overflow:auto; padding:0;
+  border:1px solid var(--edge); border-radius:12px; color:var(--text); background:var(--bg); box-shadow:0 12px 40px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+.hab-theme-picker::backdrop { background:rgb(0 0 0 / .45) }
+.hab-theme-picker > div { padding:14px 16px 16px }
+.hab-theme-picker header { display:flex; align-items:center; justify-content:space-between; font-size:15px }
+.habitat .hab-theme-picker header button { padding:5px 10px; border:1px solid var(--edge); border-radius:8px; font-size:12px }
+.hab-theme-picker p { margin:10px 0 0; color:var(--dim); font-size:12px }
+.hab-theme-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px }
+.habitat .hab-theme-options button { overflow:hidden; border:2px solid var(--edge); border-radius:8px; background:var(--page) }
+.habitat .hab-theme-options button:hover { border-color:var(--dim) }
+.habitat .hab-theme-options button[aria-pressed=true] { border-color:rgb(var(--color-accent)) }
+.hab-theme-options canvas { display:block; width:100%; max-height:24dvh; object-fit:cover; image-rendering:pixelated }
+.hab-theme-options span { display:flex; align-items:center; justify-content:center; gap:6px; min-height:34px }
+.hab-theme-options svg { color:var(--mark) }
+
+/* ── 좁은 화면 ── 사무실처럼 가운데 표시가 한 줄 아래로 내려오고, 그다음에는 단추의 글이 그림만 남는다. */
+@container tank (max-width:1240px) {
+  .tank-care { top:52px }
+  .tank-gauges { gap:10px }
+}
+@container tank (max-width:1000px) {
+  .tank-care { top:88px }
+  .tank-gauge > i { width:36px }
+  .tank-actions { gap:6px }
+  .tank-actions .tank-btn > span, .tank-quick .tank-pillbox button > span { display:none }
+  .tank-actions .tank-btn { padding:0 9px }
+}
+@container tank (max-width:720px) {
+  .tank-top { gap:6px }
+  .tank-seg svg, .tank-saved { display:none }
+  .tank-foot { flex-direction:column-reverse; align-items:stretch }
+  .tank-quick { flex-wrap:wrap; justify-content:flex-end }
+  .hab-floor { flex-wrap:wrap; justify-content:center; padding:5px 12px; border-radius:12px; gap:4px 12px }
+  .hab-depth-row { display:none }
+}
+@container tank (max-width:560px) {
+  .tank-gauges { gap:8px; padding:0 10px }
+  .tank-gauge > i, .tank-gauge:last-child { display:none }
+  .tank-tip { white-space:normal }
+}
+@container tank (max-height:360px) { .tank-hint, .hab-depth-row { display:none } }
+@container habitat (max-width:1180px) {
+  .tank-desk { gap:12px; padding-left:12px; padding-right:12px }
+  .tank-drawer { gap:4px; padding-left:4px; padding-right:4px }
+  .habitat .tank-tile { padding-left:0; padding-right:0; font-size:11px; letter-spacing:-.04em }
+  .habitat .tank-tile kbd { display:none }
+  .tank-tile[data-switch] small { position:absolute; right:3px; top:4px; padding:2px; font-size:0 }
+  .tank-tile:not([data-switch]) small { display:none }
+}
+@container habitat (max-width:900px) {
+  .tank-desk { flex-wrap:wrap; gap:21px 12px }
+  .tank-drawer { flex-basis:auto }
+  .tank-desk .tank-tile { flex-basis:66px; height:62px }
+}
+@container habitat (max-height:560px) {
+  .tank-desk { padding-top:24px; padding-bottom:8px }
+  .tank-desk .tank-tile { flex-direction:row; height:42px; gap:4px }
+  .tank-desk .tank-tile small, .tank-desk .tank-tile kbd { display:none }
+}
+.habitat:has(.tank-restore) .tank-desk { display:none }
+.hab-stage:has(> .tank-restore)::after { display:none }

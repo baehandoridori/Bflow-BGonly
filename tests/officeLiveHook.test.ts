@@ -510,5 +510,9 @@ test('서버에는 다리로만 닿고 되풀이해 묻지 않는다. 겉모습�
   for (const file of ['useOfficeLive.tsx', 'domain/officeLiveLink.ts']) assert.doesNotMatch(read(file), /supabase|@liveblocks|setInterval|fetch\(/i, file);
   const css = read('office-live.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(css, /backdrop-filter|animation|transition|#[0-9a-f]{3,8}\b/i);
-  for (const rule of css.match(/[^{}]*office-(?:person-name|person-say)[^{}]*\{[^}]*\}/g) ?? []) assert.doesNotMatch(rule, /transform/, rule);
+  for (const rule of css.match(/[^{}]*office-(?:person-name|person-say)[^{}]*\{[^}]*\}/g) ?? []) {
+    // 위치는 무대 코드가 정한다. will-change의 값은 합성 힌트일 뿐 위치를 변경하지 않는다.
+    assert.doesNotMatch(rule, /(?:^|[{;])\s*(?:-\w+-)?(?:transform(?:-[\w-]+)?|translate|rotate|scale)\s*:/i, rule);
+  }
+  assert.match(css, /\.office-person-name\s*\{[^}]*\bwill-change\s*:\s*transform\s*[;}]/);
 });

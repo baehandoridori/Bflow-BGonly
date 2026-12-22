@@ -1,0 +1,64 @@
+/* 물고기 이름표 · 따라가기 · 감상 · 내 물고기와 데려오기 창. 색은 habitat.css 가 토큰에서 만든 이름만 쓴다. */
+.tank-name {
+  position:absolute; top:0; left:0; pointer-events:none; padding:1px 7px; border:1px solid var(--edge); border-radius:999px;
+  background:var(--float); color:var(--text); font-size:12px; font-weight:600; white-space:nowrap;
+}
+.tank-name.tracking { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-size:13px }
+
+.tank-follow { display:flex; align-items:center; gap:8px; max-width:100%; padding:8px 8px 8px 14px; border-radius:12px; font-size:12px }
+.tank-follow > div { min-width:0 }
+.tank-follow strong { display:block; overflow:hidden; font-size:14px; font-weight:600; text-overflow:ellipsis; white-space:nowrap }
+.tank-follow span { color:var(--dim); white-space:nowrap }
+.tank-follow > div > span + span::before { content:' · ' }
+.habitat .tank-follow button { display:inline-flex; align-items:center; gap:5px; min-height:28px; padding:0 10px; border:1px solid var(--edge); border-radius:8px; background:var(--page) }
+.habitat .tank-follow button:hover { border-color:rgb(var(--color-accent)) }
+
+.tank-artist { display:inline-flex; align-items:center; flex:none; gap:4px; color:var(--dim); white-space:nowrap }
+.tank-artist bdi { max-width:11em; overflow:hidden; color:var(--text); font-weight:600; text-overflow:ellipsis }
+.tank-artist svg { width:12px; height:12px }
+
+.tank-restore { position:absolute; right:12px; bottom:12px; opacity:0; animation:tank-fade 2.7s ease }
+.habitat .tank-restore button { min-height:32px; padding:0 12px; border:1px solid var(--edge); border-radius:8px; background:var(--float) }
+.tank-restore:hover, .tank-restore:focus-within, .tank-restore[data-awake=true] { opacity:1 }
+.habitat:has(.tank-restore) .hab-canvas { cursor:none }
+.habitat:has(.tank-restore[data-awake=true]) .hab-canvas { cursor:grab }
+@keyframes tank-fade { 0%,70% { opacity:1 } 100% { opacity:0 } }
+
+.habitat .tank-book {
+  width:min(790px,95%); max-width:96vw; max-height:92dvh; margin:auto; padding:0; overflow:hidden; color:var(--text); background:var(--bg);
+  border:1px solid var(--edge); border-radius:12px; box-shadow:0 12px 40px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+.habitat .tank-book:has([data-adopting=true]) { width:min(940px,95%) }
+.tank-book::backdrop { background:rgb(0 0 0 / .45) }
+.tank-book > div { display:flex; flex-direction:column; max-height:91dvh }
+.tank-book header { display:flex; align-items:center; gap:10px; padding:12px 14px 12px 18px; border-bottom:1px solid var(--edge) }
+.tank-book header strong { font-size:15px; font-weight:600 }
+.tank-book header small { margin-right:auto; color:var(--dim); font-size:12px }
+.habitat .tank-book header button { padding:5px 10px; border:1px solid var(--edge); border-radius:8px; font-size:12px }
+.tank-book-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(116px,1fr)); gap:8px; min-height:0; padding:14px 16px; overflow:auto; scrollbar-width:thin }
+.habitat .tank-book-grid button { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:0; padding:8px 6px 7px; border:1px solid var(--edge); border-radius:8px; background:var(--page); font-size:12px }
+.habitat .tank-book-grid button:hover { border-color:var(--dim) }
+.habitat .tank-book-grid button[aria-pressed=true] { border-color:rgb(var(--color-accent)); background:var(--tint); box-shadow:inset 0 0 0 1px rgb(var(--color-accent)) }
+/* 물고기 뒤에 물빛을 깔아 어두운 물고기도 외곽선이 보이게 한다. */
+.tank-book-grid canvas { width:100%; max-width:120px; background:#4fa3c4; border-radius:4px; image-rendering:pixelated }
+.tank-book-grid span { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+.tank-book-line { padding:12px 16px 16px; border-top:1px solid var(--edge) }
+.tank-book-detail { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; min-height:30px; margin-bottom:8px; color:var(--dim) }
+.tank-book-detail b { color:var(--text); font-size:14px; font-weight:600; white-space:nowrap }
+.habitat .tank-book-detail .tank-release { display:inline-flex; align-items:center; gap:5px; margin-left:auto; padding:4px 8px; color:var(--bad); font-size:12px }
+.tank-book form, .tank-confirm { display:flex; align-items:center; gap:8px; min-height:36px }
+.tank-name-field { position:relative; flex:1; min-width:0 }
+.tank-name-field input {
+  width:100%; height:36px; padding:0 52px 0 12px; border:1px solid var(--edge); border-radius:8px; background:var(--page); color:var(--text); font:inherit; user-select:text;
+}
+.tank-name-field small { position:absolute; right:12px; top:9px; color:var(--dim); pointer-events:none; font-variant-numeric:tabular-nums }
+.habitat :is(.tank-book form, .tank-confirm) button { display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 14px; border:1px solid var(--edge); border-radius:8px; background:var(--page) }
+.habitat :is(.tank-book form, .tank-confirm) button:hover:not(:disabled) { border-color:rgb(var(--color-accent)) }
+.habitat .tank-book form .tank-save { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600 }
+.tank-confirm span { margin-right:auto }
+.habitat .tank-confirm button:last-child { border-color:var(--bad); color:var(--bad) }
+@container habitat (max-width:620px) {
+  .tank-book-grid { grid-template-columns:repeat(3,minmax(0,1fr)); padding:10px }
+  .tank-book form { flex-wrap:wrap }
+  .tank-name-field { flex-basis:100% }
+}

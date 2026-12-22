@@ -10,8 +10,8 @@
  * 그림마다 텍스처 하나를 쥐고, 편집기로 고치면 그 텍스처에 다시 담는다 — 놓아 둔 것을 다시 짓지 않아도 함께 바뀐다.
  * 받은 적 없는 그림으로 놓은 가구는 건너뛴다.
  */
-import { BoxGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
-import type { BufferGeometry, DataTexture, Material, Object3D, ShaderMaterial } from 'three';
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from 'three';
+import type { DataTexture, Material, Object3D, ShaderMaterial } from 'three';
 import { OFFICE_DESK_ART_SIZE, OFFICE_DESK_FINE_DRAW, OFFICE_DESK_FINE_PHOTO, officeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeArtShape } from '../../../shared/officeArt.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
@@ -20,7 +20,7 @@ import { officeArtOfKey, officeFurniture, officeFurnitureInk, officeFurnitureRai
 import {
   officeBasinPixels, officeCabinetPixels, officeCoffeePixels, officeCounterPixels, officeDrawerPixels, officeFridgePixels, officeMicrowavePixels, officeMirrorPixels,
   officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
-  officeTreePixels, officeWaterPixels, officeTreadmillPixels, officeMeetingTopPixels,
+  officeTreePixels, officeWaterPixels, officeTreadmillPixels, officeMeetingTopPixels, officeAquariumPixels, officeAquariumSurface,
 } from '../domain/officeFurnitureArt.ts';
 import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
@@ -35,14 +35,60 @@ import {
 } from './officeDeskFine.ts';
 import type { OfficeFineView } from './officeDeskFine.ts';
 import { officePixelTexture, officeSpriteMaterial, writeOfficePixelTexture } from './officeTexture.ts';
+import { officeLitTankMaterial, type OfficeLightLook } from './light/officeLit.ts';
 
 interface Disposable { dispose(): void }
 
 /** 종이 위의 그림(picture 의 paper)이 쓰는 밉맵의 끝: 한 장짜리라 옆 그림이 섞일 일이 없다 — 256점 판을 멀리서 16점까지 줄여 본다. */
 const INK_DEEP = 4;
 
+/** 앞뒤 한 장, 양옆 한 장을 모든 수조가 공유한다. */
+const TANK_FRONT = 'aquarium:glass', TANK_SIDE = 'aquarium:side';
+/** 유리 상자의 크기와 바닥 중심. 화면에 보이는지 검사할 때도 이 값을 쓴다. */
+export const OFFICE_TANK_BOX = [1.76, .75, .64, 0, .91, -.05] as const;
+export interface OfficeTankPane { glass: Mesh; basic: Material[]; fine: Material[]; lit?: Material[]; shadow?: Mesh }
+
+type FixedBox = Mesh<BoxGeometry, MeshBasicMaterial[]>;
+
+/** 몸체 상자의 단색 면은 하나로 모으고 그림(모니터, 수납장, 수면)은 원래의 재질마다 나눠 둔다.
+ * 각 상자는 위치만 다르며, 가구의 회전과 이동은 부모 묶음이 맡는다. */
+function fixedBody(boxes: FixedBox[], pictures: MeshBasicMaterial[]): BufferGeometry {
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [];
+  const batches: number[][] = [[], ...pictures.map(() => [])];
+  for (const { geometry, material, position } of boxes) {
+    const offset = positions.length / 3, vertices = geometry.getAttribute('position');
+    for (let i = 0; i < vertices.count; i++) {
+      positions.push(vertices.getX(i) + position.x, vertices.getY(i) + position.y, vertices.getZ(i) + position.z);
+    }
+    normals.push(...geometry.getAttribute('normal').array);
+    uvs.push(...geometry.getAttribute('uv').array);
+    // BoxGeometry의 면끼리는 꼭짓점을 공유하지 않는다. officeColor로 이미 정한 색을 그대로 옮긴다.
+    for (const face of geometry.groups) {
+      const paint = material[face.materialIndex!];
+      const batch = batches[pictures.indexOf(paint) + 1];
+      for (let i = face.start; i < face.start + face.count; i++) {
+        const index = offset + geometry.index!.getX(i);
+        batch.push(index);
+        paint.color.toArray(colors, index * 3);
+      }
+    }
+  }
+  const shape = new BufferGeometry();
+  shape.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  shape.setAttribute('normal', new Float32BufferAttribute(normals, 3));
+  shape.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+  shape.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  shape.setIndex(batches.flat());
+  let first = 0;
+  batches.forEach((indices, i) => {
+    shape.addGroup(first, indices.length, i);
+    first += indices.length;
+  });
+  return shape;
+}
+
 /** 면 하나를 칠하는 것: 색('#rrggbb') 또는 이름 붙은 도트 그림. */
-export type OfficeFace = string | { key: string; paint: () => OfficePixels };
+export type OfficeFace = string | { key: string; paint: () => OfficePixels; emission?: number };
 
 /**
  * 세운 그림의 옆면 · 뒷면(v1.164.0 — 그린 것만, 크기는 앞면과 같다). 없거나 null 이면 그쪽에서도 앞면이 보인다.
@@ -78,7 +124,9 @@ export interface OfficeFurnitureKitParts {
 export class OfficeFurnitureKit {
   private readonly parts: OfficeFurnitureKitParts;
   /** 색 · 그림마다의 재질(그림이면 그 텍스처도). 이름은 색('#rrggbb') 또는 `map:그림 이름`. */
-  private readonly paints = new Map<string, { material: MeshBasicMaterial; texture: DataTexture | null }>();
+  private readonly paints = new Map<string, { material: MeshBasicMaterial; texture: DataTexture | null; fine?: ShaderMaterial; lit?: Material; housing?: BufferGeometry }>();
+  private paneCap: MeshBasicMaterial | null = null;
+  private paneShadow: MeshBasicMaterial | null = null;
   private readonly boxes = new Map<string, BoxGeometry>();
   private readonly planes = new Map<string, PlaneGeometry>();
   private readonly sprites = new Map<string, { material: ShaderMaterial; texture: DataTexture }>();
@@ -119,6 +167,9 @@ export class OfficeFurnitureKit {
       if (keep(key)) continue;
       this.paints.delete(key);
       this.parts.release(held.material);
+      if (held.housing) this.parts.release(held.housing);
+      if (held.fine) this.parts.release(held.fine);
+      if (held.lit) this.parts.release(held.lit);
       if (held.texture) this.parts.release(held.texture);
       dropped++;
     }
@@ -150,13 +201,74 @@ export class OfficeFurnitureKit {
     return this.paints.size + this.sprites.size + this.models.size + this.pictures.size;
   }
 
+  /** 불을 끄면 같은 텍스처가 발광 지도도 겸한다. 놓인 가구나 재질은 다시 만들지 않는다. */
+  writeAquarium(front: OfficePixels, side: OfficePixels): boolean {
+    const a = this.paints.get(`map:${TANK_FRONT}`)?.texture, b = this.paints.get(`map:${TANK_SIDE}`)?.texture;
+    return !!a && !!b && writeOfficeFineTexture(a, front) && writeOfficeFineTexture(b, side);
+  }
+
+  /** 수조의 몸체(테두리 · 뚜껑 · 받침)만 한 덩이로 묶는다. 움직이는 유리와 미리보기는 따로 남긴다.
+   *  책상 · 의자처럼 여러 개 놓는 가구는 OfficeFurnitureBatches 가 묶으므로 여기서 다루지 않는다. */
+  batchBody(group: Group, prop: Pick<OfficeProp, 'kind' | 'tint'>): void {
+    if (prop.kind !== 'aquarium') return;
+    const boxes = group.children.filter((mesh): mesh is FixedBox =>
+      mesh.name !== TANK_FRONT && mesh instanceof Mesh && mesh.geometry instanceof BoxGeometry && Array.isArray(mesh.material));
+    if (!boxes.length) return;
+    const pictures = [...new Set(boxes.flatMap(box => box.material.filter(face => face.map)))];
+    // 같은 색끼리 공유하고, 마지막 수조가 사라지면 sweep에서 해제한다.
+    const key = `body:${prop.kind}:${officePropTint(prop)}`;
+    this.used?.add(key);
+    let frame = this.paints.get(key);
+    if (!frame) {
+      frame = { material: this.parts.own(new MeshBasicMaterial({ vertexColors: true })), texture: null,
+        housing: this.parts.own(fixedBody(boxes, pictures)) };
+      this.paints.set(key, frame);
+    }
+    group.remove(...boxes);
+    group.add(new Mesh(frame.housing, [frame.material, ...pictures]));
+  }
+
+  /** 같은 유리 상자를 또렷한 층에 그릴 때 쓰는 재질. 양끝은 불투명한 테두리에 가려진다. */
+  aquariumPane(group: Group): OfficeTankPane | null {
+    const glass = group.getObjectByName(TANK_FRONT) as Mesh | undefined;
+    const a = this.paints.get(`map:${TANK_FRONT}`), b = this.paints.get(`map:${TANK_SIDE}`);
+    if (!glass || !Array.isArray(glass.material) || !a?.texture || !b?.texture) return null;
+    a.fine ??= this.parts.own(officeDeskModelMaterial(a.texture, this.parts.fine));
+    b.fine ??= this.parts.own(officeDeskModelMaterial(b.texture, this.parts.fine));
+    const cap = this.paneCap ??= this.parts.own(new MeshBasicMaterial({ visible: false }));
+    const geometry = glass.geometry;
+    if (!geometry.hasAttribute('tint')) {
+      const colors = new Float32Array(geometry.getAttribute('position').count * 3).fill(1);
+      geometry.setAttribute('tint', new Float32BufferAttribute(colors, 3));
+    }
+    return { glass, basic: glass.material, fine: [b.fine, b.fine, cap, cap, a.fine, a.fine] };
+  }
+
+  /** 소등 시에도 유리의 같은 그림을 같은 광원으로 비춘다. 그림자를 드리우는 상자는 사무실 층에 남긴다. */
+  lightAquarium(pane: OfficeTankPane, look: OfficeLightLook): void {
+    if (pane.lit) return;
+    const a = this.paints.get(`map:${TANK_FRONT}`)!, b = this.paints.get(`map:${TANK_SIDE}`)!;
+    a.lit ??= this.parts.own(officeLitTankMaterial(look, a.material, this.parts.fine));
+    b.lit ??= this.parts.own(officeLitTankMaterial(look, b.material, this.parts.fine));
+    pane.lit = [b.lit, b.lit, pane.fine[2], pane.fine[3], a.lit, a.lit];
+    const material = this.paneShadow ??= this.parts.own(new MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    const shadow = new Mesh(pane.glass.geometry, material);
+    shadow.position.copy(pane.glass.position);
+    shadow.castShadow = true;
+    shadow.userData.labSkip = true;
+    pane.glass.parent!.add(shadow);
+    pane.shadow = shadow;
+  }
+
   private material(face: OfficeFace): MeshBasicMaterial {
     const key = typeof face === 'string' ? face : `map:${face.key}`;
     this.used?.add(key);
     let held = this.paints.get(key);
     if (!held) {
-      const texture = typeof face === 'string' ? null : this.parts.own(officePixelTexture(face.paint()));
+      const fine = typeof face !== 'string' && (face.key === TANK_FRONT || face.key === TANK_SIDE);
+      const texture = typeof face === 'string' ? null : this.parts.own(fine ? officeFineTexture(face.paint()) : officePixelTexture(face.paint()));
       held = { material: this.parts.own(new MeshBasicMaterial(texture ? { map: texture } : { color: officeColor(face as string) })), texture };
+      if (typeof face !== 'string' && face.emission) held.material.userData.officeEmission = face.emission;
       this.paints.set(key, held);
     }
     return held.material;
@@ -401,6 +513,7 @@ export class OfficeFurnitureKit {
     const list: Material[] = [sideMaterial, sideMaterial, this.material(top), sideMaterial, this.material(front), sideMaterial];
     if (faces) for (const index of Object.keys(faces)) list[Number(index)] = this.material(faces[Number(index)]);
     const mesh = new Mesh(geometry, list);
+    if (typeof front !== 'string' && front.key === TANK_FRONT) mesh.name = TANK_FRONT;
     mesh.position.set(x, y + h / 2, z);
     parent.add(mesh);
   }
@@ -739,6 +852,17 @@ const PREVIEW_BUILDERS: Readonly<Record<string, OfficeFurnitureBuilder>> = {
       kit.box(g, .12, .33, .33, sign * .877, 1.035, -.47, c, f, s);
     }
     kit.box(g, 1.96, .07, .07, 0, 1.165, -.47, ...STEEL);
+  },
+  aquarium(kit, g, c) {
+    kit.box(g, 1.9, .85, .8, 0, 0, -.05, c, { key: `cabinet:${c}`, paint: () => officeCabinetPixels(c) }, officeShade(c,-.48));
+    const glass = { key: TANK_FRONT, paint: () => officeAquariumPixels(), emission: .53 };
+    const side = { key: TANK_SIDE, paint: () => officeAquariumPixels(true), emission: .42 };
+    const water = { key: 'aquarium:surface', paint: officeAquariumSurface, emission: .56 };
+    kit.box(g, 1.82, .06, .72, 0, .85, -.05, ...DARK);
+    kit.box(g, ...OFFICE_TANK_BOX, '#91efff', glass, side, { 3: DARK[2], 5: glass });
+    kit.box(g, 1.82, .06, .72, 0, 1.66, -.05, '#756377', '#453955', '#352e45');
+    kit.box(g, 1.56, .015, .5, 0, 1.72, -.05, water, '#a3ffff', '#447eaf');
+    kit.box(g, .15, .05, .025, .66, 1.665, .315, '#80e7ec', '#94ffc2', '#478694');
   },
   siren(kit, g, c) {
     const f = officeShade(c, -.18), s = officeShade(c, -.32);
