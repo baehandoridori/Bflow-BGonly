@@ -1,6 +1,7 @@
 // 거지갱스터의 금고 · 경보 · 마지막 장면(v1.178.0): 장소의 순서와 이름, 경찰 불빛이 켜지는 때, 마지막까지 버티는 사람, 장면의 길이.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createGang, gangAction as cmd, handRank, inOrder, lastToGo, playGang, policeNear, vaultSite, type GangState } from '../src/features/office/cards/gang.ts';
 import { GANG_ALARM, GANG_NEXT, GANG_OPEN, finaleMs, gangEndMs, gangNextLeft } from '../src/features/office/cards/gangWait.ts';
 import { nameVaults, vaultNames } from '../src/features/office/cards/cardCast.ts';
@@ -71,4 +72,11 @@ test('금고의 주인 이름은 앱에 묶는 파일에서만 온다. 없으면
   assert.equal(vaultNames.length, 3);
   assert.deepEqual(nameVaults(undefined), ['강변 금고', '별빛 타워', '언덕 저택']);
   assert.deepEqual(nameVaults(['나 · 덕은동', '가 · 마포구', '다']), ['마포구 가의 금고', '별빛 타워', '덕은동 나씨의 금고'], '적힌 순서와 무관하게 장소로 찾는다');
+});
+
+test('승패 글자: 거지갱스터는 이어 하는 다음 판에서도 장면부터, 장면이 없는 카드게임은 늘 바로 뜬다', () => {
+  const source = readFileSync(new URL('../src/features/office/cards/CardTable.tsx', import.meta.url), 'utf8');
+  assert.match(source, /useState\(s\.id!=='gang'\|\|!!s\.winners\)/);
+  assert.match(source, /if\(!over\)\{setEnding\(s\.id!=='gang'\);return;\}/);
+  assert.doesNotMatch(source, /setEnding\(false\)/, '무턱대고 지우면 레지사이드의 승패 글자가 아예 뜨지 않는다');
 });

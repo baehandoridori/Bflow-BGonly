@@ -44,8 +44,9 @@ export function CardTable({room,state:s,close,send,speech,talk,userId}:Props) {
   const [ending,setEnding]=useState(s.id!=='gang'||!!s.winners);
   const over=!!s.winners;
   useEffect(()=>{
-    setEnding(false); // 같은 방에서 이어 하는 다음 판도 장면부터
-    if(!over||s.id!=='gang')return;
+    // 같은 방에서 이어 하는 다음 판도 장면부터. 장면이 없는 게임은 늘 바로 띄운다.
+    if(!over){setEnding(s.id!=='gang');return;}
+    if(s.id!=='gang')return;
     const t=setTimeout(()=>setEnding(true),gangEndMs(s));
     return ()=>clearTimeout(t);
   },[over,s.id]); // eslint-disable-line react-hooks/exhaustive-deps
