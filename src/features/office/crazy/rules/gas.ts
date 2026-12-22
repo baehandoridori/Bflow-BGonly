@@ -2,15 +2,69 @@
  * 지금 어느 칸이 위험한지. 갇히는 판정과 화면의 유체가 이 한 곳을 함께 읽는다 — 보이는 것과 판정이 어긋나지 않게(설계 §9).
  */
 import { eachArmCell } from './blast.ts';
-import { CRAZY_CELLS, GAS } from './types.ts';
+import { CRAZY_FIXED } from './tune.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_TPS, CRAZY_W, GAS, cellOf, inCrazy } from './types.ts';
 import type { CrazyMatch } from './types.ts';
 
-/** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 방귀가 나온 틱. */
-export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, owner: number, from: number) => void): void {
-  for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => visit(cell, GAS.jet, jet.owner, jet.from));
+// ── 조여 오기 ─────────────────────────────────────────────────────────────────
+
+/** 바깥에서 몇 번째 겹인지(0~6). 한가운데 한 칸만 7이다. */
+export function closeRing(x: number, z: number): number {
+  return x === (CRAZY_W - 1) / 2 && z === (CRAZY_H - 1) / 2 ? 7 : Math.min(x, z, CRAZY_W - 1 - x, CRAZY_H - 1 - z);
 }
 
-/** 칸마다 지금의 방귀. */
+/** 그 겹에 방귀가 차는 틱. 한가운데는 마지막 겹보다 반 박자 뒤다. */
+export function ringTick(match: CrazyMatch, ring: number): number {
+  const { from, gap } = match.closing ?? { from: Math.round(match.tune.closeAt * CRAZY_TPS), gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
+  return from + Math.round(gap * (ring === 7 ? 6.5 : ring));
+}
+
+export function closeTick(match: CrazyMatch, x: number, z: number): number {
+  return ringTick(match, closeRing(x, z));
+}
+
+/** 지금부터(2초 예고 뒤에) 조여 오게 한다. 이미 조여 오고 있으면 그대로 둔다. */
+export function startClosing(match: CrazyMatch): void {
+  match.closing ??= { from: match.tick + CRAZY_FIXED.closeWarn, gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
+}
+
+/** 조절판의 시각이 되면 예고와 함께 시각을 굳힌다. 판 중간에 지난 시각으로 당겼으면 지금부터 예고한다. */
+export function settleClosing(match: CrazyMatch): void {
+  if (match.closing || match.tick < ringTick(match, 0) - CRAZY_FIXED.closeWarn) return;
+  const from = Math.max(ringTick(match, 0), match.tick + CRAZY_FIXED.closeWarn);
+  startClosing(match);
+  match.closing!.from = from;
+}
+
+// ── 지금의 방귀 ───────────────────────────────────────────────────────────────
+
+/** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 칸에 방귀가 찬 틱. */
+export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, owner: number, from: number) => void): void {
+  const { tick, blocks } = match;
+  for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => visit(cell, GAS.jet, jet.owner, jet.from));
+  for (const poop of match.poops) {
+    if (tick >= poop.until) continue;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const x = poop.x + dx, z = poop.z + dz, ring = Math.max(Math.abs(dx), Math.abs(dz)), from = poop.from + (ring * CRAZY_FIXED.spread) / 2;
+        // 블록이 있는 칸에는 차지 않는다(떨어진 응가 자신의 칸은 찬다 — 거기 서 있던 사람도 갇힌다).
+        if (inCrazy(x, z) && tick >= from && (ring === 0 || blocks[cellOf(x, z)] === BLOCK.none)) visit(cellOf(x, z), GAS.poop, poop.owner, from);
+      }
+    }
+  }
+  for (const puff of match.puffs) {
+    if (tick < puff.from) continue;
+    for (let z = 0; z < puff.len; z++) visit(cellOf(puff.x, z), GAS.puff, puff.owner, puff.from);
+  }
+  if (match.closing && tick >= match.closing.from) {
+    for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+      const at = closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));
+      if (tick >= at && blocks[cell] === BLOCK.none) visit(cell, GAS.close, -1, at);
+    }
+  }
+}
+
+/** 칸마다 지금의 방귀. 겹치면 조여 온 방귀로 친다(그 안에서는 구할 수 없으므로 eachGas 가 맨 나중에 돈다). */
 export function gasNow(match: CrazyMatch): Uint8Array {
   const out = new Uint8Array(CRAZY_CELLS);
   eachGas(match, (cell, kind) => { out[cell] = kind; });

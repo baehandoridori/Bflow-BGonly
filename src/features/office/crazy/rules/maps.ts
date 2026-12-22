@@ -60,3 +60,6 @@ export const CRAZY_TEAM_SPAWNS: readonly (readonly (readonly [number, number])[]
   [[0, 0], [0, 12], [0, 6], [7, 0]],
   [[14, 12], [14, 0], [14, 6], [7, 12]],
 ];
+
+/** 위쪽 벽의 창문 다섯이 놓인 세로줄. 진 사람이 여기서 방구를 뀌어 넣는다(설계 §5.10). */
+export const CRAZY_WINDOWS: readonly number[] = [1, 4, 7, 10, 13];
