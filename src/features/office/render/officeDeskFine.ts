@@ -32,6 +32,8 @@ export const OFFICE_FINE_LAYER = 1;
 export const OFFICE_OVER_LAYER = 2;
 /** 소품을 그린 점의 스텐실 값. */
 export const OFFICE_FINE_MARK = 1;
+/** 첫 비트는 반투명 덧칠용이다. 직접 조명을 받은 유리에는 둘째 비트도 남겨 방 밝기를 두 번 곱하지 않는다. */
+export const OFFICE_LIT_GLASS_MARK = OFFICE_FINE_MARK | 2;
 
 /** 또렷한 층의 재질이 같이 보는 값. 무대가 채운다. */
 export interface OfficeFineView {
@@ -114,6 +116,31 @@ void main() {
 }`;
 
 const STAMP = { stencilWrite: true, stencilFunc: AlwaysStencilFunc, stencilRef: OFFICE_FINE_MARK, stencilZPass: ReplaceStencilOp } as const;
+
+/** 조명을 받는 수조 유리도 일반 소품과 똑같은 깊이 검사와 선명한 그림 읽기를 쓴다.
+ * Lambert의 표면색과 자체 발광에 같은 점을 한 번만 읽어 넣는다. */
+export function officeFineGlassShader(shader: {
+  uniforms: Record<string, { value: unknown }>; vertexShader: string; fragmentShader: string;
+}, view: OfficeFineView): void {
+  shader.uniforms.low = view.low;
+  shader.uniforms.lens = view.lens;
+  shader.vertexShader = `${SPAN_VARYING}
+centroid varying vec2 vAt;
+${shader.vertexShader}`.replace('#include <project_vertex>', `#include <project_vertex>
+    vAt = gl_Position.zw;
+    ${SPAN}`);
+  // map과 vMapUv는 Lambert 재질이 이미 선언한다.
+  const crisp = OFFICE_CRISP.slice(OFFICE_CRISP.indexOf('vec4 officeCrisp')).replace(/\bvUv\b/g, 'vMapUv');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>
+      centroid varying vec2 vAt;
+      ${OFFICE_STAGE_DEPTH}
+      ${crisp}`)
+    .replace('#include <map_fragment>', `vec4 pane = officeCrisp(3.0);
+      if (vAt.x / vAt.y * 0.5 + 0.5 > officeStageDepth()) discard;
+      diffuseColor *= pane;`)
+    .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= pane.rgb;');
+}
 
 /**
  * 상자로 지은 소품의 재질. 그림은 종류마다 한 장(officeDeskModel 의 atlas)이다. deep 은 쓸 수 있는 밉맵의 끝(모은 그림은 ATLAS_DEEP —

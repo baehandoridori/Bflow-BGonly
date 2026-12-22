@@ -1,0 +1,132 @@
+.habitat .fish-painter {
+  position:fixed; inset:0; margin:auto; padding:0; width:min(810px,100vw - 24px);
+  max-width:none; height:fit-content; max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain;
+  color:var(--text); font:inherit; background:#141d2b; border:1px solid #415064;
+  box-shadow:0 20px 70px #0209119c; border-radius:14px;
+}
+.fish-painter::backdrop { background:#02112a9c }
+.fish-painter header, .fish-painter h2, .fp-tools, .fp-controls, .fp-name span {
+  display:flex; align-items:center; gap:6px;
+}
+.fish-painter header { padding:10px 14px 10px 20px; border-bottom:1px solid var(--edge) }
+.fish-painter h2 { margin:0; gap:9px; font-size:17px; font-weight:750; margin-right:auto }
+.fish-painter h2 svg { color:var(--mark); width:20px; height:20px }
+.fish-painter header span { color:var(--dim); font-size:12px }
+.fish-painter header [data-failed=true] { color:#ff9a92 }
+.habitat .fish-painter button { font-size:13px; padding:0 8px }
+.fish-painter button:hover:not(:disabled) { box-shadow:inset 0 0 0 1px #fff3 }
+.fish-painter canvas { display:block; image-rendering:pixelated }
+.fish-painter p { color:#b9c9dd; font-size:13px; margin:0; line-height:1.5; word-break:keep-all }
+.fp-workspace { padding:18px 20px; display:grid; grid-template-columns:minmax(0,480px) minmax(238px,1fr); gap:20px }
+.fp-art, .fp-setup { min-width:0; display:flex; flex-direction:column; gap:12px }
+.fp-samples { display:grid; grid-template-columns:repeat(4,1fr); gap:6px }
+.fish-painter .fp-samples button, .fish-painter .fp-regions button { background:#1e2a3c; color:#dce6f2; border:1px solid var(--edge); min-height:37px }
+.fish-painter .fp-samples button[aria-pressed=true], .fish-painter .fp-regions button[aria-pressed=true] { border-color:#70d3f2 }
+.fp-samples canvas { width:34px; height:26px; object-fit:contain }
+.fish-painter .fp-recent { margin-left:4px; border:1px solid var(--edge); font-size:12px }
+.fp-samples.fp-gallery { grid-template-columns:repeat(6,minmax(0,1fr)) }
+.fish-painter .fp-gallery button { min-width:0; flex-direction:column; padding:3px; font-size:11px; gap:0 }
+.fp-gallery span { width:100%; overflow:hidden; text-overflow:ellipsis }
+.fp-grid { width:100%; height:auto; aspect-ratio:3 / 2; touch-action:none; cursor:crosshair; box-shadow:0 0 0 1px #7cabc860 }
+.fish-painter .fp-grid:focus-visible { outline-offset:1px }
+.fp-tools { gap:3px }
+.fish-painter .fp-tools button { gap:5px; color:#c4d1e0; min-height:34px }
+.fish-painter .fp-tools button:nth-last-child(2) { margin-left:auto }
+.fish-painter .fp-tools button:nth-last-child(-n+2) { border:1px solid var(--edge) }
+.fp-colors { display:grid; grid-template-columns:repeat(12,1fr); gap:5px }
+.fish-painter .fp-colors button { padding:0; min-height:28px; border-radius:5px; border:1px solid #ffffff29 }
+.fish-painter .fp-colors button[aria-pressed=true] { box-shadow:inset 0 0 0 2px #141d2b; border-color:white }
+.fish-painter .fp-colors button:hover:not(:disabled) { box-shadow:inset 0 0 0 2px #141d2b; border-color:white }
+.fp-colors svg { width:15px; height:15px; filter:drop-shadow(0 1px 1px #08162b); color:white; stroke-width:3 }
+.fp-caption { margin-top:auto }
+.fp-preview {
+  position:relative; overflow:hidden; isolation:isolate; border-radius:9px; height:180px;
+  background:linear-gradient(114deg, transparent 22%, #c0ffff33 22% 28%, transparent 28% 31%, #d6ffff2a 31% 45%, transparent 45%),
+             linear-gradient(#38b9d9,#186699 69%,#194675);
+  box-shadow:inset 0 0 0 1px #7cd2f244;
+}
+.fp-preview::after {
+  content:''; position:absolute; z-index:-1; top:2px; left:8px; width:3px; height:3px; color:#d4fbff88;
+  box-shadow:12px 78px,16px 93px,40px 144px,84px 98px,125px 54px,158px 93px,189px 137px,209px 128px,222px 58px,230px 79px;
+  animation:fp-rising 6s linear infinite;
+}
+.fp-preview span { position:absolute; left:12px; top:10px; color:white; text-shadow:0 1px 3px #255b84; font-size:12px; font-weight:750 }
+.fish-painter .fp-preview button { position:absolute; z-index:1; right:7px; top:7px; min-height:27px; background:#122d4870; color:white }
+.fish-painter .fp-preview button[aria-pressed=true] { color:#123954; background:#ddfcff }
+.fp-preview canvas {
+  position:absolute; top:56%; left:50%; transform:translate(-50%,-50%); width:65%; height:67%; max-height:128px;
+  object-fit:contain; animation:fp-swim 3.5s ease-in-out infinite alternate; pointer-events:none;
+}
+@keyframes fp-swim { from { left:45%; top:58% } to { left:55%; top:53% } }
+@keyframes fp-rising { from { opacity:0; transform:translateY(44px) } 50% {opacity:1} to {opacity:0; transform:translateY(-40px)} }
+@media (prefers-reduced-motion:reduce) { .fp-preview canvas, .fp-preview::after { animation:none } }
+.fp-controls { gap:4px; margin-top:4px }
+.fp-controls h3 { margin:0 auto 0 0; font-size:14px; font-weight:700 }
+.fish-painter .fp-controls button { font-size:12px; padding:0 6px; gap:4px; min-height:28px }
+.fp-controls svg, .fp-regions svg { width:14px; height:14px }
+.fp-regions { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+.fish-painter .fp-regions button { justify-content:flex-start; padding:0 10px; gap:8px }
+.fp-regions i { width:10px; height:10px; border-radius:2px; box-shadow:0 0 0 1px #0001 }
+.fp-regions span { margin-left:auto; font-size:11px; font-weight:500; color:#bfd1e6 }
+.fp-name { margin-top:auto; display:block; font-weight:700 }
+.fp-name span { justify-content:space-between; margin-bottom:8px }
+.fp-name small { font-weight:500; font-variant-numeric:tabular-nums; color:var(--dim); font-size:12px }
+.fp-name input {
+  border-radius:7px; background:#0b1420; padding:0 12px; height:39px; width:100%; font:inherit;
+  border:1px solid #34445b; color:white; user-select:text; font-weight:500;
+}
+.fp-name input::placeholder { color:#96a7bc }
+.fish-painter button.fp-release { background:var(--mark); color:#0c293d; min-height:43px; font-size:15px; font-weight:750; gap:8px }
+.fish-painter button.fp-release:hover:not(:disabled) { background:#b0ebff; color:#0a2843 }
+@media (max-width:800px), (max-height:640px) {
+  .fp-workspace { padding:12px; gap:14px }
+  .fp-art, .fp-setup { gap:9px }
+  .fp-preview { height:147px }
+  .fish-painter .fp-samples button, .fish-painter .fp-tools button { padding:0 6px; font-size:12px; gap:4px }
+  .fp-samples canvas { width:28px }
+  .fish-painter header { padding:6px 9px 6px 12px }
+}
+@media (max-width:700px) {
+  .habitat .fish-painter { width:min(506px,100vw - 12px); max-height:calc(100dvh - 12px) }
+  .fp-workspace { grid-template-columns:minmax(0,1fr); gap:12px }
+  .fp-setup { display:grid; grid-template-columns:1fr 1fr }
+  .fp-preview { grid-row:1/3; height:100%; min-height:118px }
+  .fp-controls { margin:0 }
+  .fp-controls h3 { font-size:13px }
+  .fish-painter .fp-controls button { padding:0 5px }
+  .fp-controls svg { display:none }
+  .fish-painter .fp-regions button { justify-content:center; font-size:12px; padding:0 4px; gap:5px; min-height:34px }
+  .fp-regions span { display:none }
+  .fp-setup p, .fp-name, .fp-release { grid-column:1/-1 }
+  .fp-setup p br { display:none }
+  .fp-tools, .fp-samples, .fp-colors { gap:4px }
+  .fish-painter .fp-tools button { padding:0 4px }
+  .fp-caption { min-height:20px }
+}
+@media (max-width:510px) {
+  .fish-painter header:has(.fp-recent) span[data-failed=false] { display:none }
+  .fish-painter header:has([data-failed=true]) { flex-wrap:wrap }
+  .fish-painter header span[data-failed=true] { order:2; flex-basis:100% }
+}
+@media (max-width:435px) {
+  .fp-workspace { padding:10px }
+  .fish-painter h2 { font-size:15px; gap:5px }
+  .fish-painter header span { font-size:11px }
+  .fish-painter .fp-recent { padding:0 5px; font-size:11px; gap:3px }
+  .fish-painter .fp-samples button { flex-direction:column; font-size:11px; gap:0; padding:3px }
+  .fish-painter .fp-samples button:first-child { gap:6px }
+  .fp-samples canvas { width:31px; height:23px }
+  .fish-painter .fp-tools button { flex:1; flex-direction:column; gap:1px; font-size:11px; min-height:41px }
+  .fish-painter .fp-colors button { min-height:25px }
+  .fp-setup { grid-template-columns:minmax(85px,1fr) 164px }
+  .fp-controls h3 { font-size:12px }
+  .fp-preview span { display:none }
+  .fp-preview canvas { width:80%; top:60% }
+  .fish-painter .fp-preview button { padding:0 5px; min-height:22px; top:4px; right:4px }
+  .fish-painter p { font-size:12px }
+}
+@media (max-width:360px) {
+  .fish-painter .fp-recent svg, .fish-painter h2 svg { display:none }
+  .fish-painter header { gap:3px }
+}
+.fp-name .fp-credit {max-width:45%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:#bce8fb}

@@ -395,9 +395,10 @@ const fun = (app: { call(channel: string, ...args: unknown[]): Promise<any> }, a
   app.call('office-doodle:save', 'bob', 0, null, as, 4), app.call('office-sticky:add', 'bob', ID, '글', 'pink', as, 4), app.call('office-sticky:remove', ID, as, 4), app.call('office-loose:set', ['bob', 'mug', 1, 2], null, as, 4),
 ];
 
-channelTest('채널: 열여섯 개이고(v1.163.0 쪽지의 자리 둘 · v1.164.0 손님 그림 하나 포함), 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
+channelTest('채널: 공동 수조 읽기와 저장까지 등록하고, 화면이 또 물으면 기억한 답을 준다(서버에는 한 번)', async () => {
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
+    'habitat:read', 'habitat:save',
     'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
     'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
@@ -1007,20 +1008,25 @@ test('실시간: office-access-changed 신호와, 끊겼다 다시 붙은 첫 �
       } }],
     });
     const { setupRealtimeSubscription } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`);
-    let asks = 0;
+    let asks = 0, habitatChanges = 0;
     const off = () => {};
     const stop = setupRealtimeSubscription({
       onSceneChange: off, onCommentChange: off, onRevisionChange: off, onEpisodeChange: off, onPartChange: off, onCalendarChange: off, onActivityInsert: off, onStatusChange: off,
       onOfficeAccessChange: () => { asks += 1; },
+      onHabitatChange: () => { habitatChanges += 1; },
     });
     states[0]('SUBSCRIBED');
     assert.equal(asks, 0, '첫 연결에서는 묻지 않는다(화면이 켜질 때 이미 묻는다)');
     signals.get('office-access-changed')!();
+    assert.equal(habitatChanges, 0);
+    signals.get('office-habitat-changed')!();
+    assert.equal(habitatChanges, 1);
     assert.equal(asks, 1);
     states[0]('CHANNEL_ERROR');
     states[0]('SUBSCRIBED');
     states[0]('SUBSCRIBED');
     assert.equal(asks, 2);
+    assert.equal(habitatChanges, 2);
     stop();
   } finally {
     mock.restoreAll();
@@ -1045,6 +1051,8 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
   const api = contextBridge.electronAPI as Record<string, (...args: any[]) => any>;
   const save = sceneSave(), desk = { items: [] }, file = { version: 1 }, move = { k: 'stop' }, title = { text: '방구대장', tone: 0 };
   const table: [string, unknown[], unknown[]][] = [
+    ['habitatRead', ['aquarium', 'alice'], ['habitat:read', 'aquarium', 'alice']],
+    ['habitatSave', ['aquarium', 5, file, 'alice'], ['habitat:save', 'aquarium', 5, file, 'alice']],
     ['officeAccessGet', [], ['office-access:get', false]], ['officeAccessGet', [true], ['office-access:get', true]],
     ['officeAccessSetViewer', ['bob', true], ['office-access:set-viewer', 'bob', true]], ['officeAccessSetLive', [false], ['office-access:set-live', false]],
     ['officeSceneSync', [{ scene: 1 }, 'alice'], ['office-scene:sync', { scene: 1 }, 'alice']], ['officeSceneSave', [save, 'alice'], ['office-scene:save', save, 'alice']],
@@ -1085,6 +1093,12 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     off();
     assert.equal(listeners.has(channel), false);
   }
+  let notified = 0;
+  const leave = api.onHabitatChanged((...args: unknown[]) => { assert.deepEqual(args, []); notified++; });
+  listeners.get('habitat:changed')!({}, { ignored: 'payload' });
+  assert.equal(notified, 1);
+  leave();
+  assert.equal(listeners.has('habitat:changed'), false);
   const types = read('src/types/index.ts'), from = types.indexOf("사무실 '같이 있기'(2단계)"), names = [...types.slice(from, types.indexOf('onOfficeLive?', from) + 20).matchAll(/^ {2}(o\w+)\?:/gm)].map((match) => match[1]);
   assert.ok(names.length >= 18, `타입의 다리 ${names.length}개`);
   for (const name of names) assert.equal(typeof api[name], 'function', name);

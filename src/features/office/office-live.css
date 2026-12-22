@@ -6,7 +6,8 @@
 
 /* ── 무대 위의 글(render/officePeople.ts) ── 말풍선의 바탕은 office.css 의 .office-bubble 이다. */
 .office-people { position:absolute; inset:0; overflow:hidden; pointer-events:none; user-select:none; isolation:isolate; }
-.office-person-name { position:absolute; left:0; top:0; max-width:160px; padding:0 6px; border-radius:6px; overflow:hidden; text-overflow:ellipsis;
+/* 걷는 동안 이름표의 글자는 그대로 두고 합성 위치만 옮긴다. */
+.office-person-name { position:absolute; will-change:transform; left:0; top:0; max-width:160px; padding:0 6px; border-radius:6px; overflow:hidden; text-overflow:ellipsis;
   background:rgb(var(--color-bg-card) / 0.82); color:rgb(var(--color-text-primary)); font-size:11px; line-height:16px; white-space:nowrap; }
 .office-person-name[hidden] { display:none; }
 /* 꼬리는 바깥으로 빼지 않고 여백 안에 그린다. 말풍선을 쌓을 때 꼬리의 높이도 함께 잰다. */

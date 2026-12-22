@@ -21,7 +21,7 @@ import { readOfficeRenderSettings } from '../officeRenderSettings.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../../../../shared/officeLayout.ts';
 import { OFFICE_HAND_ON, officeGlowOn, officeLightGlows, officeLightOutside, officeMixHex } from '../../domain/officeLightSky.ts';
 import type { OfficeGlow, OfficeLightSky } from '../../domain/officeLightSky.ts';
-import { OFFICE_FINE_MARK } from '../officeDeskFine.ts';
+import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK } from '../officeDeskFine.ts';
 import { OfficeLitSwap, createOfficeLightLook } from './officeLit.ts';
 import { OfficeLights } from './officeLights.ts';
 import { officeFlashlightCookie, officeWindowCookie } from './officeLightCookies.ts';
@@ -90,7 +90,9 @@ function dimMaterial(stencil: boolean, shade: { value: Color }): ShaderMaterial 
 }
 
 export class OfficeLighting {
-  private readonly look = createOfficeLightLook();
+  readonly look = createOfficeLightLook();
+  /** 수조 유리(또렷한 층)도 이 빛을 받는 중인가. */
+  private lightGlass = false;
   private readonly swap: OfficeLitSwap;
   private readonly lights = new OfficeLights();
   private readonly windowCookie = officeWindowCookie();
@@ -263,9 +265,17 @@ export class OfficeLighting {
   }
 
   /** 그리기 바로 앞(lit 일 때): 빛 묶음을 장면에 넣고 재질을 빛 재질로 맞춘다. 그림자는 이번 장에 한 번만 다시 그린다. */
-  prepare(root: Object3D): void {
+  prepare(root: Object3D, glass = false): void {
     if (this.root && this.root !== root) this.release();
     this.root = root;
+    if (glass !== this.lightGlass) {
+      // 실제 광원을 두 층에서 함께 쓴다. 그림자 지도는 첫 번째(사무실) 층에서만 갱신한다.
+      for (const node of this.lights.group.children) {
+        if (glass) node.layers.enable(OFFICE_FINE_LAYER);
+        else node.layers.disable(OFFICE_FINE_LAYER);
+      }
+      this.lightGlass = glass;
+    }
     if (!this.attached) { root.add(this.lights.group); this.attached = true; }
     // 손전등 기능 자체가 꺼진 버전에서는 빛이 0인 손전등 다섯 개와 빈 그림자 지도 세 장을
     // 셰이더에서 뺀다. 기능을 다시 켠 버전에서는 사람이 드나들 때마다 재질을 새로 짓지 않도록

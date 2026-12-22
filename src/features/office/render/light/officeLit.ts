@@ -13,11 +13,12 @@
  *  - 세워 둔 그림의 그림자는 **빛 쪽을 보고 선 판**으로 그린다: 손전등이 옆에서 비춰도 납작한 선이 아니라 사람 모양 그림자가 진다.
  */
 import {
-  DoubleSide, MeshBasicMaterial, MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, ShaderChunk,
+  AlwaysStencilFunc, DoubleSide, MeshBasicMaterial, MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, ReplaceStencilOp, ShaderChunk,
 } from 'three';
 import type { Color, Material, Mesh, Object3D, ShaderMaterial, Side, Texture, Vector2 } from 'three';
 import { OFFICE_SPRITE_VERTEX, OFFICE_GHOST_GLSL } from '../officeTexture.ts';
 import { readOfficeRenderSettings } from '../officeRenderSettings.ts';
+import { OFFICE_LIT_GLASS_MARK, officeFineGlassShader, type OfficeFineView } from '../officeDeskFine.ts';
 import { OfficeLitNormals } from './officeLitNormals.ts';
 import { OFFICE_LIGHT_LOOK } from '../../domain/officeLightSky.ts';
 
@@ -90,6 +91,21 @@ export function officeLitMaterial(look: OfficeLightLook, params: ConstructorPara
   material.onBeforeCompile = (shader) => injectBands(shader as unknown as Shader, look);
   material.customProgramCacheKey = () => 'office-lit-flat';
   LIT_MADE.add(material);
+  return material;
+}
+
+/** 소등한 사무실의 발광 유리. 일반 가구와 같은 빛·명암·그림자에 소품의 가림 검사만 더한다. */
+export function officeLitTankMaterial(look: OfficeLightLook, source: MeshBasicMaterial, view: OfficeFineView): MeshLambertMaterial {
+  const material = officeLitMaterial(look, {
+    map: source.map, color: source.color, emissiveMap: source.map,
+    stencilWrite: true, stencilFunc: AlwaysStencilFunc, stencilRef: OFFICE_LIT_GLASS_MARK, stencilZPass: ReplaceStencilOp,
+  });
+  material.emissive.setScalar(source.userData.officeEmission);
+  material.onBeforeCompile = shader => {
+    injectBands(shader, look);
+    officeFineGlassShader(shader, view);
+  };
+  material.customProgramCacheKey = () => 'office-lit-tank';
   return material;
 }
 
@@ -290,7 +306,8 @@ export class OfficeLitSwap {
   /** 바꿔 끼우지 못한(모르는) 재질 수 — 확인용. */
   unknown = 0;
 
-  constructor(private readonly look: OfficeLightLook) {}
+  private readonly look: OfficeLightLook;
+  constructor(look: OfficeLightLook) { this.look = look; }
 
   sync(root: Object3D): void {
     const frame = readOfficeRenderSettings().optimized ? ++this.frame : 0;
@@ -393,9 +410,14 @@ export class OfficeLitSwap {
     if ((source as MeshBasicMaterial).isMeshBasicMaterial) {
       const basic = source as MeshBasicMaterial;
       const lit = officeLitMaterial(this.look, {
-        map: basic.map, color: basic.color, transparent: basic.transparent, opacity: basic.opacity, alphaTest: basic.alphaTest,
+        map: basic.map, color: basic.color, vertexColors: basic.vertexColors, transparent: basic.transparent, opacity: basic.opacity, alphaTest: basic.alphaTest,
         side: basic.side, depthWrite: basic.depthWrite, depthTest: basic.depthTest, colorWrite: basic.colorWrite, visible: basic.visible,
       });
+      // 수조 유리는 안쪽 조명에 비친 본래 색을 남기고, 바깥에서 오는 빛을 그 위에 받는다.
+      if (basic.map && basic.userData.officeEmission) {
+        lit.emissiveMap = basic.map;
+        lit.emissive.setScalar(basic.userData.officeEmission);
+      }
       lit.polygonOffset = basic.polygonOffset; lit.polygonOffsetFactor = basic.polygonOffsetFactor; lit.polygonOffsetUnits = basic.polygonOffsetUnits;
       const { r, g, b } = basic.color;
       this.snaps.set(lit, { last: flatSnap(basic), r, g, b, frame: 0 });

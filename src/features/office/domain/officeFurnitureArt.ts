@@ -8,6 +8,84 @@ import type { OfficePixels } from './officePixels.ts';
 
 const px = (cells: number) => Math.max(1, Math.round(cells * OFFICE_TEXEL));
 
+/** 사무실에서 보는 수조. 깊이별 물빛과 비스듬한 창빛은 한 면에 그려 모든 가구가 공유한다. */
+export function officeAquariumPixels(side = false): OfficePixels {
+  const w = side ? 20 : 56, art = createOfficePixels(w, 24);
+  const rect = (hex: string, x: number, y: number, dx = 1, dy = 1) => fillOfficeRect(art, hex, x, y, dx, dy);
+  const water = ['#bcf4e6', '#70dcd8', '#4dc0ce', '#389ebd', '#3479a5', '#385985', '#323e6d', '#292749'];
+  const sun = ['#fff7d6', '#acf6e2', '#83ddd9', '#5dbdce', '#4591b5', '#416f97', '#38537c', '#343663'];
+  for (let y = 0; y < 21; y++) {
+    const band = y < 1 ? 0 : y < 3 ? 1 : y < 6 ? 2 : y < 9 ? 3 : y < 13 ? 4 : y < 16 ? 5 : y < 19 ? 6 : 7;
+    rect(water[band], 0, y, w);
+    for (const [k, span] of [[9, 2], [16, 4], [38, 1], [42, 3], [54, 2]]) {
+      rect(sun[band], k - Math.floor(y * .57), y, span);
+    }
+  }
+  for (const [x, len] of [[2, 4], [9, 7], [24, 3], [32, 8], [48, 5]]) {
+    rect('#ffeecc', x, 0, len);
+    rect('#fffada', x + len - 2, 1, 3);
+    rect('#c2f8e5', x, 2, 2);
+  }
+  // 모래의 높낮이, 수초 아래 남색 그림자, 햇빛을 받은 잎 끝.
+  rect('#c78073', 0, 21, w, 3);
+  for (let x = 0; x < w; x++) {
+    const y = x % 9 < 4 ? 20 : 21;
+    rect('#efb67c', x, y, 1, 23 - y);
+    rect(x % 4 ? '#ffd296' : '#fff0b4', x, y);
+    if (x % 7 === 4) rect('#9d636a', x, 22, 2);
+  }
+  for (const [start, height] of [[0, 13], [4, 9], [w-8, 7], [w-4, 14]]) {
+    rect('#51415d', start - 1, 21, 6);
+    for (let i = 0; i < height; i++) {
+      const x = start + (i % 6 < 3 ? 0 : 1);
+      rect('#183557', x, 21-i, 3);
+      rect(i < 4 ? '#206178' : '#239990', x+1, 20-i, 2);
+      if (i % 3 === 0) {
+        const leaf = i % 2 ? x - 1 : x + 2;
+        rect('#57c798', leaf, 20-i, 2);
+        rect('#afe4a5', leaf, 19-i);
+      }
+    }
+  }
+  for (const x of [6, 22, 46]) {
+    for (const y of [4, 7, 13, 17]) rect('#d3fbf6', x+y%2, y);
+    rect('#96ede7', x+2, 11, 1, 2);
+  }
+  rect('#87deda', 0, 0, 1, 8);
+  rect('#526a89', w-1, 1, 1, 21);
+  rect('#403551', 0, 23, w);
+  // 배경은 한 번만 확대한다. 물고기의 실제 그림을 담을 여유를 두고, 실루엣과 광선은 원래 도트 크기를 유지한다.
+  const pane = createOfficePixels(side ? 48 : 128, 48);
+  const from = new Uint32Array(art.data.buffer), to = new Uint32Array(pane.data.buffer);
+  for (let y = 0; y < pane.h; y++) for (let x = 0; x < pane.w; x++) {
+    to[y*pane.w+x] = from[(y>>1)*w+Math.floor(x*w/pane.w)];
+  }
+  return pane;
+}
+
+/** 위에서 봐도 수면과 유리의 두께가 읽히게 한다. 따뜻한 창 반사 옆에 찬 물결을 남긴다. */
+export function officeAquariumSurface(): OfficePixels {
+  const art = createOfficePixels(50, 16);
+  const rect = (hex: string, x: number, y: number, w: number, h = 1) => fillOfficeRect(art, hex, x, y, w, h);
+  rect('#2d5874', 0, 0, 50, 16);
+  rect('#4499ac', 1, 1, 48, 14);
+  rect('#65c0c6', 2, 3, 46, 11);
+  for (let y = 1; y < 15; y++) {
+    const x = 14 - Math.floor(y * .65);
+    rect('#89dbd2', x, y, 5);
+    rect('#e7ebc7', x+1, y, 2);
+    rect('#a4e9d9', x+7, y, 1);
+    rect('#81d3d1', x+23, y, 4);
+  }
+  for (const [x, y] of [[4, 7], [15, 4], [9, 11], [34, 6], [41, 10], [26, 12]]) {
+    rect('#bcf4e6', x, y, 4);
+    rect('#ebf6de', x+4, y-1, 2);
+  }
+  rect('#ffebc8', 1, 15, 15);
+  rect('#a4ded7', 16, 15, 33);
+  return art;
+}
+
 /** 러닝머신의 고무 발판과 조작부. 가는 홈과 작은 버튼은 입체 상자 대신 표면에 그린다. */
 export function officeTreadmillPixels(panel: boolean, color: string): OfficePixels {
   const w = panel ? 24 : 23, h = panel ? 9 : 52;

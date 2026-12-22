@@ -40,20 +40,32 @@
 
 .office-view .office-main {container-type:inline-size;container-name:officeStage}
 .office-view .office-actions {align-items:center;max-width:calc(100% - 24px);white-space:nowrap}
-@container officeStage (max-width:1300px) {
+/* 채팅 내역을 열면 무대의 container-name이 달라질 수 있어 이름 없이 가장 가까운 무대 너비를 쓴다.
+   수족관과 장난 거부 표시가 있는 긴 단추 줄은 공기 표시와 같은 높이에 두지 않는다. */
+@container (max-width:2110px) {
+  .office-main:has(.bae-menu):has(.office-noprank) .office-air { top:52px }
+}
+@container (max-width:1850px) {
   .office-main:has(.bae-menu) .office-air { top:52px }
 }
-@container officeStage (max-width:800px) {
+@container (max-width:1060px) {
   .office-main .office-actions {gap:4px}
   .office-main .office-actions>button {padding-inline:7px}
   .office-main:has(.bae-menu) .office-top .office-chip {display:none}
 }
-@container officeStage (max-width:590px) {
+@container (max-width:960px) {
   .office-main .office-actions {overflow:auto;scrollbar-width:thin}
+  .office-main .office-actions>button {flex:none}
+  .office-main:has(.office-noprank) .office-top {display:none}
+}
+@container (max-width:880px) {
   .office-main:has(.office-actions) .office-top {display:none}
-  .office-view .office-main:has(.office-actions) .office-air {top:54px;left:auto;right:12px;transform:none;max-width:calc(100% - 160px)}
+  .office-view .office-main:has(.office-actions) .office-air {top:54px;left:auto;right:12px;transform:none;max-width:calc(100% - 210px)}
   .office-main .office-weather{top:54px}
 }
-@container officeStage (max-width:355px) {
-  .office-main .office-air-bar,.office-main .office-air-name {display:none}
+@container (max-width:450px) {
+  .office-main .office-air-bar {display:none}
+}
+@container (max-width:380px) {
+  .office-main .office-air-label,.office-main .office-air-vent,.office-main .office-air-tip {display:none}
 }
