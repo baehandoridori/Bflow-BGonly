@@ -6,8 +6,8 @@ import type { CrazyTune } from './types.ts';
 
 export const CRAZY_TUNE: CrazyTune = {
   fuse: 3, jet: 0.5, trap: 5, saved: 1.2, lost: 1.5, push: 0.3,
-  walk: 4.4, slipper: 0.45, mh: 4.75, pirate: 7.9, trapped: 0.5,
-  itemChance: 0.45, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
+  walk: 3.6, slipper: 0.35, mh: 3.9, pirate: 6.4, trapped: 0.5,
+  itemChance: 0.45, poopStew: 2, poopCreep: 1.2, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
 };
 
 export const CRAZY_FIXED = {
@@ -15,8 +15,8 @@ export const CRAZY_FIXED = {
   reach: 1, cap: 2,
   /** 한도. */
   maxReach: 8, maxCap: 8, maxSlippers: 6, maxPoops: 3,
-  /** 응가: 겨눔 한 칸이 멀어지는 틱 · 가장 먼 칸 · 나는 틱 · 가장자리까지 번지는 틱. */
-  aimStep: 9, aimFar: 6, flight: 48, spread: 24,
+  /** 응가: 겨눔 한 칸이 멀어지는 틱 · 가장 먼 칸 · 나는 틱. */
+  aimStep: 9, aimFar: 6, flight: 48,
   /** 갇힌 직후 아무도 건드리지 못하는 틱. */
   grace: 18,
   /** 조여 올 칸 · 창문 줄이 깜빡이는 틱, 창문 방구의 길이. */
@@ -43,7 +43,9 @@ export const CRAZY_TUNE_RANGES: Readonly<Record<Exclude<CrazyTuneKey, 'puffs'>, 
   mh: { label: '명훈카와 속도', unit: '칸/초', min: 2, max: 12, step: 0.05 },
   pirate: { label: '해적 명훈카와 속도', unit: '칸/초', min: 2, max: 14, step: 0.1 },
   itemChance: { label: '아이템이 나올 확률', unit: '%', min: 0, max: 1, step: 0.05 },
-  poopGas: { label: '응가 가스가 남는 시간', unit: '초', min: 0.5, max: 12, step: 0.5 },
+  poopStew: { label: '응가가 부글거리는 시간', unit: '초', min: 0, max: 6, step: 0.25 },
+  poopCreep: { label: '응가 냄새가 번지는 시간', unit: '초', min: 0, max: 5, step: 0.1 },
+  poopGas: { label: '응가 냄새가 남는 시간', unit: '초', min: 0.5, max: 12, step: 0.5 },
   poopFrom: { label: '응가를 던질 수 있는 때', unit: '초', min: 0, max: 60, step: 1 },
   closeAt: { label: '방귀가 조여 오는 때', unit: '초', min: 10, max: 600, step: 5 },
   closeGap: { label: '한 겹씩 조여 오는 간격', unit: '초', min: 1, max: 20, step: 0.5 },

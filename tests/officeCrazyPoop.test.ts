@@ -12,6 +12,9 @@ import { arena, block, blockAt, item, itemAt, near, put, run, tap } from './help
 const LEFT = 3, RIGHT = 4;
 const BOX = 1, DRAWER = 2, WALL = 3, POOP = 4;
 
+/** 떨어진 뒤 냄새가 나기까지 · 끝까지 번지는 틱. */
+const WAIT = 120, CREEP = 72;
+
 const gasOf = (match: CrazyMatch, kind: number): number[] => [...gasNow(match)].flatMap((k, cell) => (k === kind ? [cell] : []));
 
 /** 응가 셋을 든 자리 0 이 (2,5) 에서 오른쪽을 본다. 나머지는 멀리 있다. */
@@ -68,7 +71,7 @@ test('판이 시작되고 얼마 동안은 응가를 겨눌 수 없다 — 막�
 test('겨누는 동안에는 걷는 속도가 절반이다', () => {
   const match = thrower();
   run(match, 60, { 0: { toss: true, dir: RIGHT } });
-  assert.ok(near(match.players[0].x, 4.2, 0.001), String(match.players[0].x));
+  assert.ok(near(match.players[0].x, 2 + match.tune.walk / 2, 0.001), String(match.players[0].x));
 });
 
 test('응가가 없으면 겨눌 수 없다', () => {
@@ -121,30 +124,58 @@ test('응가는 0.8초 뒤에 떨어져 블록이 되고, 그사이에 자리가
 
 // ── 가스 ──────────────────────────────────────────────────────────────────────
 
-test('가스는 가운데부터 0.4초에 걸쳐 5×5 로 번지고 4초 머문다', () => {
+test('떨어진 응가는 2초 동안 부글거리기만 하다가, 가운데부터 1.2초에 걸쳐 5×5 로 둥글게 번진다', () => {
   const match = landed((m) => block(m, 9, 8, WALL));
+  assert.deepEqual(run(match, WAIT - 1).map((e) => e.t), []);
+  assert.equal(gasOf(match, GAS.poop).length, 0);
+  assert.deepEqual(run(match, 1), [{ t: 'stink', x: 7, z: 6 }]);
   assert.deepEqual(gasOf(match, GAS.poop), [cellOf(7, 6)]);
-  run(match, 12);
-  assert.equal(gasOf(match, GAS.poop).length, 9);
-  run(match, 12);
+  const sizes = new Set<number>();
+  for (let i = 0; i < CREEP; i++) { sizes.add(gasOf(match, GAS.poop).length); run(match, 1); }
+  assert.deepEqual([...sizes], [1, 5, 9, 13, 21]);
   assert.equal(gasOf(match, GAS.poop).length, 24); // 25칸에서 막힌 한 칸을 뺀 것
-  run(match, 215);
-  assert.equal(gasOf(match, GAS.poop).length, 24);
+});
+
+test('냄새는 나기 시작한 뒤로 4초 머물고, 걷히면 굳은 블록이 된다', () => {
+  const match = landed();
+  run(match, WAIT + 239);
+  assert.equal(gasOf(match, GAS.poop).length, 25);
   assert.deepEqual(run(match, 1).map((e) => e.t), ['harden']);
   assert.equal(gasOf(match, GAS.poop).length, 0);
   assert.equal(blockAt(match, 7, 6), POOP);
 });
 
+test('부글거리는 동안 두 번 맞아 부서지면 냄새가 아예 나지 않는다', () => {
+  const match = landed();
+  bomb(match, 8, 6, 10); bomb(match, 6, 6, 60);
+  const events = run(match, 400);
+  assert.deepEqual(events.filter((e) => e.t === 'crack' || e.t === 'break' || e.t === 'stink' || e.t === 'harden').map((e) => e.t), ['crack', 'break']);
+  assert.equal(match.poops.length, 0);
+});
+
+test('부글거리는 시간과 번지는 시간은 떨어질 때 정해진다 — 조절판을 바꿔도 이미 떨어진 응가는 그대로다', () => {
+  const match = landed();
+  match.tune = { ...match.tune, poopStew: 0, poopCreep: 0.2, poopGas: 1 };
+  run(match, WAIT - 1);
+  assert.equal(gasOf(match, GAS.poop).length, 0);
+  run(match, 1 + CREEP);
+  assert.equal(gasOf(match, GAS.poop).length, 25);
+  match.tosses.push({ id: match.nextId++, owner: 1, fromX: 1, fromZ: 12, x: 2, z: 2, from: match.tick, at: match.tick + 1 });
+  assert.ok(run(match, 1).some((e) => e.t === 'stink' && e.x === 2)); // 새로 떨어진 것은 바뀐 값이다: 떨어지자마자 난다
+});
+
 test('응가 가스에는 던진 사람도 갇힌다', () => {
   const match = landed((m) => put(m, 1, 9, 6));
-  const caught = run(match, 30).filter((e) => e.t === 'caught');
+  assert.deepEqual(run(match, WAIT).filter((e) => e.t === 'caught'), []); // 부글거리는 동안에는 괜찮다
+  const caught = run(match, CREEP).filter((e) => e.t === 'caught');
   assert.deepEqual(caught, [{ t: 'caught', seat: 1, by: 1, gas: GAS.poop }]);
   assert.equal(match.players[1].tally.self, 1);
 });
 
 test('응가 가스는 블록을 부수거나 풍선을 터뜨리지 않고 아이템도 그대로 둔다', () => {
   const match = landed((m) => { block(m, 8, 6, BOX); item(m, 6, 6, 1); bomb(m, 7, 5, 9999); });
-  run(match, 100);
+  run(match, WAIT + 100);
+  assert.ok(gasOf(match, GAS.poop).includes(cellOf(6, 6)));
   assert.equal(blockAt(match, 8, 6), BOX);
   assert.equal(itemAt(match, 6, 6), 1);
   assert.equal(match.balloons.length, 1);
@@ -152,6 +183,7 @@ test('응가 가스는 블록을 부수거나 풍선을 터뜨리지 않고 아�
 
 test('가스가 있는 동안의 응가는 두 번 맞아야 부서지고, 부서지면 가스도 바로 걷힌다', () => {
   const match = landed();
+  run(match, WAIT + CREEP);
   bomb(match, 8, 6, 10); bomb(match, 6, 6, 60);
   const first = run(match, 50); // 첫 줄기가 0.5초 머물러도 한 번 맞은 것이다
   assert.deepEqual(first.filter((e) => e.t === 'crack' || e.t === 'break').map((e) => e.t), ['crack']);
@@ -173,9 +205,11 @@ test('가스가 걷힌 응가는 한 번에 부서지고 밀 수 있다. 가스�
   const match = landed();
   match.players[0].safeUntil = 99999;
   put(match, 0, 6, 6);
+  run(match, 60, { 0: { dir: RIGHT } }); // 부글거리는 동안에도 밀리지 않는다
+  run(match, WAIT);
   run(match, 60, { 0: { dir: RIGHT } });
   assert.equal(blockAt(match, 7, 6), POOP);
-  run(match, 180);
+  run(match, 120);
   run(match, 18, { 0: { dir: RIGHT } });
   assert.deepEqual([blockAt(match, 7, 6), blockAt(match, 8, 6)], [0, POOP]);
   put(match, 0, 0, 0);

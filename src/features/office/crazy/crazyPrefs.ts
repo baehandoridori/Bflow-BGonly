@@ -14,7 +14,8 @@ export interface CrazyPrefs {
 }
 
 export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false, panel: false };
-const KEY = 'bflow.officeCrazy.v1';
+/** 처음 값이 바뀌면 열쇠를 하나 올린다 — 예전에 바꿔 둔 조절판 값이 새 처음 값을 가리지 않게. 앞 열쇠의 글은 그대로 둔다. */
+const KEY = 'bflow.officeCrazy.v2', OLD_KEY = 'bflow.officeCrazy.v1';
 
 /** 저장된 글을 읽는다. 없거나 깨져 있으면 처음 값이고, 성한 값만 살린다. */
 export function readCrazyPrefs(text: string | null): CrazyPrefs {
@@ -33,8 +34,13 @@ export function readCrazyPrefs(text: string | null): CrazyPrefs {
   };
 }
 
+/** 새 열쇠의 글이 없으면 앞 열쇠의 글에서 각도 · 소리 · 펴 둔 것만 옮긴다. 조절판은 새 처음 값이다. */
+export function moveCrazyPrefs(text: string | null, old: string | null): CrazyPrefs {
+  return text === null ? { ...readCrazyPrefs(old), tune: { ...CRAZY_TUNE } } : readCrazyPrefs(text);
+}
+
 export function loadCrazyPrefs(): CrazyPrefs {
-  try { return readCrazyPrefs(localStorage.getItem(KEY)); } catch { return readCrazyPrefs(null); }
+  try { return moveCrazyPrefs(localStorage.getItem(KEY), localStorage.getItem(OLD_KEY)); } catch { return readCrazyPrefs(null); }
 }
 
 export function saveCrazyPrefs(prefs: CrazyPrefs): void {

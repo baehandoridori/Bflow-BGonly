@@ -46,6 +46,21 @@ export function puffReach(blocks: readonly number[], x: number): number {
   return len;
 }
 
+// ── 응가 냄새 ─────────────────────────────────────────────────────────────────
+
+/** 응가에서 그만큼 떨어진 칸에 냄새가 닿는 때(번지는 시간 가운데의 몫). 가운데부터 둥글게 번진다. 열쇠는 거리의 제곱이다. */
+const CREEP: Readonly<Record<number, number>> = { 0: 0, 1: 0.3, 2: 0.45, 4: 0.7, 5: 0.8, 8: 1 };
+
+/** 응가의 5×5 칸과 그 칸에 냄새가 닿는 틱. 판 밖은 빼고 준다. 갇히는 판정 · 유체 · 바닥의 예고 · 연습 상대의 예보가 모두 이 셈을 쓴다. */
+export function eachStink(poop: { x: number; z: number; stink: number; spread: number }, visit: (x: number, z: number, from: number) => void): void {
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      const x = poop.x + dx, z = poop.z + dz;
+      if (inCrazy(x, z)) visit(x, z, poop.stink + Math.round(poop.spread * CREEP[dx * dx + dz * dz]));
+    }
+  }
+}
+
 // ── 지금의 방귀 ───────────────────────────────────────────────────────────────
 
 /** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 칸에 방귀가 찬 틱. */
@@ -53,14 +68,11 @@ export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, o
   const { tick, blocks } = match;
   for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => visit(cell, GAS.jet, jet.owner, jet.from));
   for (const poop of match.poops) {
-    if (tick >= poop.until) continue;
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const x = poop.x + dx, z = poop.z + dz, ring = Math.max(Math.abs(dx), Math.abs(dz)), from = poop.from + (ring * CRAZY_FIXED.spread) / 2;
-        // 블록이 있는 칸에는 차지 않는다(떨어진 응가 자신의 칸은 찬다 — 거기 서 있던 사람도 갇힌다).
-        if (inCrazy(x, z) && tick >= from && (ring === 0 || blocks[cellOf(x, z)] === BLOCK.none)) visit(cellOf(x, z), GAS.poop, poop.owner, from);
-      }
-    }
+    if (tick < poop.stink || tick >= poop.until) continue;
+    // 블록이 있는 칸에는 차지 않는다(떨어진 응가 자신의 칸은 찬다 — 거기 서 있던 사람도 갇힌다).
+    eachStink(poop, (x, z, from) => {
+      if (tick >= from && ((x === poop.x && z === poop.z) || blocks[cellOf(x, z)] === BLOCK.none)) visit(cellOf(x, z), GAS.poop, poop.owner, from);
+    });
   }
   for (const puff of match.puffs) {
     if (tick < puff.from) continue;

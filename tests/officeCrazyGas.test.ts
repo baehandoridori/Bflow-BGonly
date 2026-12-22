@@ -22,7 +22,7 @@ const at = (match: CrazyMatch, x: number, z: number) => {
 test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · 응가 · 조여 옴 · 창문', () => {
   const field = crazyGasField(), seen = new Set<number>();
   for (let seed = 1; seed <= 3; seed++) {
-    const tune = { ...CRAZY_TUNE, poopFrom: 0, itemRate: 1, closeAt: 15, closeGap: 3 };
+    const tune = { ...CRAZY_TUNE, poopFrom: 0, poopStew: 0.5, itemChance: 1, closeAt: 15, closeGap: 3 };
     const match = createCrazyMatch({ seed, mode: 'solo', map: 'terrace', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
     const bots = match.players.map((_, seat) => createCrazyBot(seat, { skill: 2, seed: seed * 40 + seat }));
     while (!match.over && match.tick < 1900) {
@@ -77,7 +77,7 @@ test('응가 가스와 조여 온 방귀는 끝날 때까지 짙다', () => {
   const match = arena(2), gas = new CpuGas();
   put(match, 0, 7, 6); put(match, 1, 7, 7);
   match.players[1].team = 1;
-  match.poops.push({ id: match.nextId++, owner: 0, x: 11, z: 9, from: 1, until: 200, cracked: false, pass: 0 });
+  match.poops.push({ id: match.nextId++, owner: 0, x: 11, z: 9, from: 1, stink: 10, spread: 72, until: 200, cracked: false, pass: 0 });
   match.blocks[cellOf(11, 9)] = BLOCK.poop;
   startClosing(match);
   flow(match, gas, 170);

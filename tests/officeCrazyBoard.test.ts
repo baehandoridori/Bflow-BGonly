@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { balloonShape, boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { BLOCK, CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
@@ -40,6 +40,40 @@ test('바닥의 예고: 날아오는 응가의 5×5, 조여 올 겹, 창문 방�
   assert.equal(ring.get(cellOf(0, 7)), 'close');
   run(match, 125);
   assert.equal(floorMarks(match).size, 0); // 찬 뒤에는 예고가 아니라 방귀다
+});
+
+test('떨어진 응가의 5×5 는 냄새가 닿을 때까지 물들어 있고, 닿은 칸부터 예고가 걷힌다', () => {
+  const match = arena(3);
+  put(match, 0, 0, 12); put(match, 1, 14, 12); put(match, 2, 14, 0);
+  match.tosses.push({ id: match.nextId++, owner: 0, fromX: 0, fromZ: 12, x: 7, z: 6, from: 0, at: 1 });
+  run(match, 1);
+  assert.equal(match.tosses.length, 0);
+  assert.equal(floorMarks(match).size, 24); // 응가가 앉은 칸은 블록이다
+  run(match, 120);
+  assert.equal(floorMarks(match).size, 24);
+  run(match, 40);
+  assert.equal(floorMarks(match).size, 16); // 둘레 여덟 칸에는 이미 냄새가 닿았다
+  run(match, 32);
+  assert.equal(floorMarks(match).size, 0);
+});
+
+test('풍선은 천천히 숨 쉬듯 부풀다가 터지기 직전에만 빨라진다 — 판이 얼마나 지났는지와는 상관없다', () => {
+  const early = { from: 0, at: 180 }, late = { from: 9000, at: 9180 };
+  for (let age = 0; age < 180; age += 7) assert.deepEqual(balloonShape(late, 9000 + age), balloonShape(early, age));
+  /** 그 사이에 부풀고 가라앉은 횟수. */
+  const breaths = (from: number, to: number) => {
+    let turns = 0, way = 0;
+    for (let age = from; age < to; age++) {
+      const step = Math.sign(balloonShape(early, age + 1).w - balloonShape(early, age).w);
+      if (step !== 0 && way !== 0 && step !== way) turns++;
+      if (step !== 0) way = step;
+    }
+    return turns / 2;
+  };
+  assert.ok(breaths(20, 120) <= 1.5, `앞의 1.7초에 ${breaths(20, 120)}번`);
+  assert.ok(breaths(130, 180) >= 1.5, `끝의 0.8초에 ${breaths(130, 180)}번`);
+  // 한 장 사이에 툭 튀지 않는다.
+  for (let age = 20; age < 179; age++) assert.ok(Math.abs(balloonShape(early, age + 1).w - balloonShape(early, age).w) < 0.05, String(age));
 });
 
 test('진 사람은 자기 창문에 서고, 방구를 뀌려 하면 그 줄이 물든다', () => {

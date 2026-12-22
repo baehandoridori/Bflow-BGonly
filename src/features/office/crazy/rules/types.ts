@@ -58,6 +58,9 @@ export interface CrazyTune {
   pirate: number;
   trapped: number;
   itemChance: number;
+  /** 응가: 떨어진 뒤 냄새가 나기까지 부글거리는 시간 · 가운데부터 끝까지 번지는 시간 · 나기 시작한 뒤로 머무는 시간. */
+  poopStew: number;
+  poopCreep: number;
   poopGas: number;
   /** 판이 시작되고 이만큼은 응가를 던질 수 없다(막힌 시작 구석에 바로 던지면 피할 길이 없다). */
   poopFrom: number;
@@ -91,13 +94,16 @@ export interface CrazyJet {
   until: number;
 }
 
-/** 떨어진 응가: until 까지 5×5 에 가스가 있고, 그 뒤에는 굳은 블록이다. */
+/** 떨어진 응가: stink 까지 부글거리다가 spread 틱에 걸쳐 5×5 로 냄새가 번지고(rules/gas.ts 의 eachStink), until 뒤에는 굳은 블록이다. */
 export interface CrazyPoop {
   id: number;
   owner: number;
   x: number;
   z: number;
+  /** 떨어진 틱. 아래 셋도 떨어질 때 정하고 조절판을 바꿔도 그대로다. */
   from: number;
+  stink: number;
+  spread: number;
   until: number;
   cracked: boolean;
   pass: number;
@@ -216,6 +222,7 @@ export type CrazyEvent =
   | { t: 'scatter'; seat: number; cells: number[] }
   | { t: 'toss'; seat: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'splat'; seat: number; x: number; z: number }
+  | { t: 'stink'; x: number; z: number }
   | { t: 'harden'; x: number; z: number }
   | { t: 'close-warn'; ring: number }
   | { t: 'close'; ring: number }

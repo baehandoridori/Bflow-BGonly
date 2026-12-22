@@ -53,6 +53,7 @@ export class CrazySound {
       else if (e.t === 'spray' || e.t === 'mask') this.puff(4200, 0.32, 0.4);
       else if (e.t === 'toss') this.sweep(420, 1500, 0.34, 0.35);
       else if (e.t === 'splat') { this.blip('sine', 150, 44, 0.2, 0.9); this.puff(520, 0.18, 0.7); }
+      else if (e.t === 'stink') { this.wind(520, 260, 1.3, 0.4, 0, 0.35); this.fart(1.15, 74, 0.5, 0.05); }
       else if (e.t === 'push') this.puff(340, 0.16, 0.4);
       else if (e.t === 'break') this.puff(1300, 0.09, 0.35);
       else if (e.t === 'crack') this.puff(800, 0.07, 0.35);

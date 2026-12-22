@@ -6,12 +6,12 @@
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { buildOfficeFrames, officeArtShown } from '../../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../../domain/officeSprite.ts';
-import { closeTick, gasNow, puffReach } from '../rules/gas.ts';
+import { closeTick, eachStink, gasNow, puffReach } from '../rules/gas.ts';
 import { CRAZY_WINDOWS } from '../rules/maps.ts';
 import { poopAim } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, cellOf, inCrazy } from '../rules/types.ts';
-import type { CrazyBalloon, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
+import type { CrazyBalloon, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer, CrazyPoop } from '../rules/types.ts';
 import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, crazyArt, crazyBlockKey, crazyRoomArt } from './crazyArt.ts';
 import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
 import { CrazyFx, WORD_LIFE } from './crazyFx.ts';
@@ -44,7 +44,7 @@ export function hiddenBehind(match: CrazyMatch, x: number, z: number): boolean {
 
 export type CrazyMark = 'poop' | 'close' | 'puff';
 
-/** 곧 위험해질 칸: 날아오는 응가의 5×5, 2초 안에 조여 올 겹, 창문 방구가 뻗을 줄. 블록이 있는 칸은 빼고 준다. */
+/** 곧 위험해질 칸: 날아오거나 부글거리는 응가의 5×5(냄새가 닿을 때까지), 2초 안에 조여 올 겹, 창문 방구가 뻗을 줄. 블록이 있는 칸은 빼고 준다. */
 export function floorMarks(match: CrazyMatch): Map<number, CrazyMark> {
   const out = new Map<number, CrazyMark>(), { tick, blocks } = match;
   const mark = (x: number, z: number, kind: CrazyMark) => { if (inCrazy(x, z) && blocks[cellOf(x, z)] === BLOCK.none) out.set(cellOf(x, z), kind); };
@@ -55,8 +55,24 @@ export function floorMarks(match: CrazyMatch): Map<number, CrazyMark> {
     }
   }
   for (const puff of match.puffs) if (tick < puff.from) for (let z = 0; z < puffReach(blocks, puff.x); z++) mark(puff.x, z, 'puff');
-  for (const toss of match.tosses) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) mark(toss.x + dx, toss.z + dz, 'poop');
+  for (const { x, z } of match.tosses) eachStink({ x, z, stink: 0, spread: 0 }, (cx, cz) => mark(cx, cz, 'poop'));
+  for (const poop of match.poops) if (tick < poop.stink + poop.spread) eachStink(poop, (x, z, from) => { if (tick < from) mark(x, z, 'poop'); });
   return out;
+}
+
+/** 숨의 빠르기(1초에 몇 번): 여느 때 · 터지기 직전. 끝의 RUSH 초 동안 뒤의 것으로 빨라진다. */
+const CALM = 0.7, HURRY = 4, RUSH = 0.8;
+
+/** 부풀었다 가라앉는 숨(-1~1)과, 끝이 얼마나 가까운지(0~1). 나이로만 정하므로 판이 길어져도 빨라지지 않는다. 시각은 틱이다. */
+function breathe(from: number, until: number, now: number): { breath: number; rush: number } {
+  const age = Math.max(0, now - from) / CRAZY_TPS, over = Math.max(0, RUSH - Math.max(0, until - now) / CRAZY_TPS);
+  return { breath: Math.sin((CALM * age + ((HURRY - CALM) * over * over) / (2 * RUSH)) * Math.PI * 2), rush: over / RUSH };
+}
+
+/** 풍선의 가로 · 세로 배수: 놓자마자 부풀어 오르고, 천천히 숨 쉬다가, 터지기 직전에 빠르게 떨며 커진다. */
+export function balloonShape(b: Pick<CrazyBalloon, 'from' | 'at'>, now: number): { w: number; h: number } {
+  const { breath, rush } = breathe(b.from, b.at, now), grow = Math.min(1, 0.55 + Math.max(0, now - b.from) / 14) * (1 + 0.12 * rush * rush), sway = breath * (0.05 + 0.03 * rush);
+  return { w: grow * (1 + sway), h: grow * (1 - sway) };
 }
 
 /** 이름표의 위 끝(도트). lift 는 이름표의 아래 끝이 발에서 얼마나 위인지. 맨 윗줄에서도 판 안에 다 들어온다. */
@@ -251,6 +267,7 @@ export class CrazyBoard {
       fx.say(tick, e.seat, p.x, p.top, '칙—!', '#c9f1ff');
     } else if (e.t === 'scatter') for (const cell of e.cells) this.hops.set(cell, tick);
     else if (e.t === 'splat') { fx.burst(tick, ...this.spot(e.x, e.z), SHARDS[BLOCK.poop], 18, 100); fx.shake(tick, 2); }
+    else if (e.t === 'stink') fx.burst(tick, ...this.spot(e.x, e.z), ['#eedea0', '#d0ba62', '#a48c3e'], 16, 70, 0);
     else if (e.t === 'harden') fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#d9c2a5'], 6, 36, 0);
     else if (e.t === 'puff') fx.shake(tick, 2);
   }
@@ -386,9 +403,11 @@ export class CrazyBoard {
       else { px -= Math.round(sx * CRAZY_CELL * Math.min(1, left)); py -= Math.round(sz * cellH * Math.min(1, left)); }
     }
     if (kind === BLOCK.poop) {
+      const poop = match.poops.find((one) => one.x === x && one.z === z);
       this.shadow(px + 16, py - 4, 13, 3);
-      g.drawImage(art.poop, px, py - art.poop.height - 1);
-      if (match.poops.some((poop) => poop.cracked && poop.x === x && poop.z === z && match.tick < poop.until)) {
+      if (poop && now < poop.stink) this.paintStew(poop, px + 16, py - 1, now);
+      else g.drawImage(art.poop, px, py - art.poop.height - 1);
+      if (poop?.cracked && match.tick < poop.until) {
         g.fillStyle = '#2c1a0d';
         for (const [dx, dy] of CRACKS) g.fillRect(px + dx, py - dy, 2, 2);
       }
@@ -397,6 +416,25 @@ export class CrazyBoard {
     const image = art[crazyBlockKey(match.map, cell, kind)];
     g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(px + 2, py, 30, 3);
     g.drawImage(image, px, py - image.height);
+  }
+
+  /** 냄새가 나기 전의 응가: 부글부글 끓듯 들썩이고, 위로 거품이 떠오른다. */
+  private paintStew(poop: CrazyPoop, cx: number, foot: number, now: number): void {
+    const { low: g, art: { poop: image } } = this, { breath, rush } = breathe(poop.from, poop.stink, now), sway = breath * (0.05 + 0.06 * rush);
+    const w = Math.round(image.width * (1 + sway)), h = Math.round(image.height * (1 - sway));
+    g.drawImage(image, cx - (w >> 1), foot - h, w, h);
+    for (let i = 0; i < 4; i++) {
+      const age = (now - poop.from) / 34 + i / 4, up = age % 1, bx = cx + Math.round(Math.sin((Math.floor(age) * 4 + i) * 2.4) * 11), by = Math.round(foot - h * 0.5 - up * 26);
+      if (age < i / 4 + 0.1) continue;
+      if (up > 0.82) { // 터진 거품
+        g.fillStyle = '#eedea0';
+        for (const [dx, dy] of [[-4, 0], [4, 0], [0, -4], [0, 4]]) g.fillRect(bx + dx, by + dy, 2, 2);
+        continue;
+      }
+      g.fillStyle = '#8f7a34'; g.fillRect(bx - 2, by - 3, 5, 7); g.fillRect(bx - 3, by - 2, 7, 5);
+      g.fillStyle = '#d0ba62'; g.fillRect(bx - 2, by - 2, 5, 5);
+      g.fillStyle = '#f6eab8'; g.fillRect(bx - 1, by - 2, 2, 2);
+    }
   }
 
   private paintItem(match: CrazyMatch, x: number, z: number, now: number): void {
@@ -409,11 +447,9 @@ export class CrazyBoard {
     this.low.drawImage(image, cx - (image.width >> 1), Math.round(foot - 13 - image.height + bob + (big ? 6 : 0) - hop));
   }
 
-  /** 곧 터질수록 빠르고 크게 부푼다. */
   private paintBalloon(b: CrazyBalloon, now: number): void {
-    const { cellH } = this.layout, image = this.art[`balloon${b.owner as 0}`], near = Math.min(1, Math.max(0, (now - b.from) / (b.at - b.from)));
-    const grow = Math.min(1, 0.55 + (now - b.from) / 14), k = 1 + Math.sin((now / CRAZY_TPS) * (6 + near * 14)) * (0.05 + near * 0.06);
-    const w = Math.round(image.width * k * grow), h = Math.round(image.height * (2 - k) * grow), cx = LEFT + b.x * CRAZY_CELL + 16, foot = TOP + (b.z + 1) * cellH;
+    const { cellH } = this.layout, image = this.art[`balloon${b.owner as 0}`], shape = balloonShape(b, now);
+    const w = Math.round(image.width * shape.w), h = Math.round(image.height * shape.h), cx = LEFT + b.x * CRAZY_CELL + 16, foot = TOP + (b.z + 1) * cellH;
     this.shadow(cx, foot - 5, 10, 3);
     this.low.drawImage(image, cx - (w >> 1), foot - 3 - h, w, h);
   }

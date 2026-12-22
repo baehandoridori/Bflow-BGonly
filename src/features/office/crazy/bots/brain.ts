@@ -371,10 +371,10 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       if (throwing) return throwOn(match);
       if (match.tick >= nextAt) decide(match, p);
       if (throwing) return throwOn(match);
-      const input = steer(match, p);
-      if (!dropping) return input;
+      if (!dropping) return steer(match, p);
+      // 규칙은 걷고 나서 놓는다. 놓는 틱에 발을 떼면 칸의 경계에서는 옆 칸에 놓여, 달아날 길을 제 풍선이 막는다.
       dropping = false;
-      return { ...input, drop: true };
+      return { ...REST, drop: true };
     },
   };
 }

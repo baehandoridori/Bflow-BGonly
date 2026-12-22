@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { CrazyKeys, crazyOwnsKey, crazyPlayKey } from '../src/features/office/crazy/crazyKeys.ts';
 import { CrazyNet } from '../src/features/office/crazy/crazyNet.ts';
-import { CRAZY_PREFS, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
+import { CRAZY_PREFS, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { IDLE } from './helpers/crazyMatch.ts';
 
 test('혼자면 WASD 와 방향키가 모두 내 것이고, 둘이면 왼쪽과 오른쪽으로 갈린다', () => {
@@ -89,6 +89,15 @@ test('인터넷으로 했다면: 사람마다 바뀐 입력을 세어 1초 · 1�
   for (let tick = 1; tick <= 7200; tick++) steady.note(tick, 0, { ...IDLE, drop: Math.ceil(tick / 30) % 2 === 1 });
   // 2분 동안 0.5초에 한 번: 1분에 120번. 여덟이 하면 한 번이 8건으로 세어지고 하루 몫은 PC 마다 60,000건이다.
   assert.deepEqual(steady.report(), { second: 2, minute: 120, minutesPerDay: 60000 / (120 * 8) });
+});
+
+test('처음 값이 바뀐 뒤: 예전에 바꿔 둔 조절판은 처음 값으로 돌아가고, 각도 · 소리 · 펴 둔 것은 그대로 옮긴다', () => {
+  const old = JSON.stringify({ tune: { ...CRAZY_PREFS.tune, walk: 9, fuse: 1 }, angle: 'b', volume: 0.6, muted: true, panel: true });
+  assert.deepEqual(moveCrazyPrefs(null, old), { tune: CRAZY_PREFS.tune, angle: 'b', volume: 0.6, muted: true, panel: true });
+  // 새로 남긴 것이 있으면 그것만 본다.
+  const saved = JSON.stringify({ ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
+  assert.deepEqual(moveCrazyPrefs(saved, old), { ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
+  assert.deepEqual(moveCrazyPrefs(null, null), CRAZY_PREFS);
 });
 
 test('이 PC 에 남긴 값이 없거나 깨져 있으면 처음 값이고, 성한 것만 살린다', () => {

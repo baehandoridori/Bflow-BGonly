@@ -39,7 +39,10 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
   settlePasses(match);
   landPoops(match, events);
   burst(match, events);
-  for (const poop of match.poops) if (match.tick === poop.until) events.push({ t: 'harden', x: poop.x, z: poop.z });
+  for (const poop of match.poops) {
+    if (match.tick === poop.stink) events.push({ t: 'stink', x: poop.x, z: poop.z });
+    if (match.tick === poop.until) events.push({ t: 'harden', x: poop.x, z: poop.z });
+  }
   close(match, events);
   for (const puff of match.puffs) if (match.tick === puff.from) blow(match, puff, events);
   if (!match.over) {

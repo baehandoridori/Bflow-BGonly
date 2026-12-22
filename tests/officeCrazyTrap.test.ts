@@ -1,6 +1,7 @@
 /** 미친놈들 아케이드 — 규칙(설계 §5.3 · §5.7 · §5.8 · §5.1): 갇힘 · 구출 · 터뜨리기 · 탈것 · 비상용 · 이기고 비기기. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { GAS } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, item, near, put, run, tap } from './helpers/crazyMatch.ts';
@@ -132,8 +133,10 @@ test('명훈카와는 방귀를 한 번 대신 맞고 사라지며, 1.5초 동�
   assert.equal(match.players[0].state, 'caught');
 });
 
-test('타는 동안의 속도는 탈것의 속도이고, 내리면 슬리퍼 속도다', () => {
-  for (const [ride, distance] of [[0, 4.4 + 0.45 * 3], [1, 4.75], [2, 7.9]] as const) {
+test('타는 동안의 속도는 탈것의 속도이고, 내리면 슬리퍼 속도다. 명훈카와는 맨몸보다 조금, 해적은 훨씬 빠르다', () => {
+  const { walk, slipper, mh, pirate } = CRAZY_TUNE;
+  assert.ok(mh > walk && mh < walk * 1.15 && pirate > walk * 1.6);
+  for (const [ride, distance] of [[0, walk + slipper * 3], [1, mh], [2, pirate]] as const) {
     const match = arena(3);
     put(match, 0, 2, 5); put(match, 1, 1, 11); put(match, 2, 9, 11);
     Object.assign(match.players[0], { ride, slippers: 3 });

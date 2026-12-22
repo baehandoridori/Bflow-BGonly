@@ -108,7 +108,7 @@ test('줄기가 남아 있는 칸에 놓은 풍선은 곧바로 터진다 — �
     match.jets.push({ id: match.nextId++, owner: 1, x: 5, z: 5, arms: [1, 1, 1, 1], from: 0, until: 30 });
     if (poop) {
       block(match, 7, 5, 4);
-      match.poops.push({ id: match.nextId++, owner: 1, x: 7, z: 5, from: -60, until: 200, cracked: false, pass: 0 });
+      match.poops.push({ id: match.nextId++, owner: 1, x: 7, z: 5, from: -200, stink: -90, spread: 72, until: 200, cracked: false, pass: 0 });
     }
     const events = run(match, 1, { 0: { drop: true } });
     assert.deepEqual(events.filter((e) => e.t === 'drop' || e.t === 'boom').map((e) => e.t), ['drop', 'boom'], poop ? '응가 가스와 겹친 줄기' : '줄기만');

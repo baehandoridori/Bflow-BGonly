@@ -54,9 +54,10 @@ bool gasHere(vec2 p, out Gas o) {
     o.dye = sin(t * 38.0 + seed + (la > 0.0 ? 1.9 : 0.0) - al * 5.0) > 0.0 ? 1.0 : -1.0; o.stain = al < 0.9 ? 0.5 : 0.06;
   } else if (kind == 2) {
     vec2 r = f.xy + q;
-    float d = length(r) + 0.1, spin = 2.5 * exp(-d * 0.35) * sin(t * 1.7 + d * 2.2), outward = t < 0.6 ? 3.2 : 0.12;
+    // 번지는 동안에는 번지는 빠르기로 밀어내고, 다 번지면 제자리에서 돈다.
+    float d = length(r) + 0.1, spin = 2.5 * exp(-d * 0.35) * sin(t * 1.7 + d * 2.2), outward = t < f.z + 0.2 ? min(3.2, 2.6 / max(0.1, f.z)) : 0.12;
     o.vel = (vec2(-r.y, r.x) * spin + r * outward) / d; o.pull = 0.05;
-    o.full = 0.8; o.fill = t < 0.6 ? 0.2 : 0.08; o.dye = sin(atan(r.y, r.x) * 3.0 + d * 3.2 - t * 2.4 + sin(r.x * 3.1 + t * 1.3) + sin(r.y * 3.7 - t * 1.1)); o.stain = 0.035;
+    o.full = 0.8; o.fill = f.w < 0.5 ? 0.14 : 0.08; o.dye = sin(atan(r.y, r.x) * 3.0 + d * 3.2 - t * 2.4 + sin(r.x * 3.1 + t * 1.3) + sin(r.y * 3.7 - t * 1.1)); o.stain = 0.035;
   } else {
     // 조여 온 방귀는 겹이 달라도 한 덩어리로 이어지게 판 전체의 시각으로 흔든다.
     float wave = sin(p.x * 1.7 + time * 1.9) + sin(p.y * 2.2 - time * 1.5);
@@ -128,7 +129,8 @@ void main() {
     if (calm(c + ivec2(1, 0))) edge = min(edge, 31.0 - l.x);
     if (calm(c - ivec2(0, 1))) edge = min(edge, l.y);
     if (calm(c + ivec2(0, 1))) edge = min(edge, cellH - 1.0 - l.y);
-    if (edge + 1.4 * sin(float(d.x + d.y) * 0.5 + time * 9.0) > 1.6) q = max(q, 0.6 * min(1.0, state.z * 12.0));
+    float age = state.y > 1.5 && state.y < 2.5 ? texelFetch(flows, c, 0).w : state.z;
+    if (edge + 1.4 * sin(float(d.x + d.y) * 0.5 + time * 9.0) > 1.6) q = max(q, 0.6 * min(1.0, age * 12.0));
   } else q = min(q, 0.32); // 위험이 끝난 방귀는 늘 옅다.
   if (q < 0.16 || (q < 0.22 && checker)) discard;
   // 왼쪽 위에서 빛이 드는 것처럼 뭉게뭉게한 결을 더한다.

@@ -2,9 +2,8 @@
  * 방귀 유체에 줄 흐름표 — 칸마다 무슨 방귀가 언제부터 있고 어느 쪽으로 흐르는지. 규칙의 상태만 읽는 순수한 셈이라 그래픽카드
  * 계산(gasGpu.ts)과 CPU 계산(gasCpu.ts)이 같은 표를 읽는다. 위험한 칸은 규칙의 gasNow 와 꼭 같다(tests/officeCrazyGas.test.ts).
  */
-import { closeRing, closeTick } from '../rules/gas.ts';
-import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, cellOf, inCrazy } from '../rules/types.ts';
+import { closeRing, closeTick, eachStink } from '../rules/gas.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, cellOf } from '../rules/types.ts';
 import type { CrazyMatch } from '../rules/types.ts';
 
 export interface CrazyGasField {
@@ -12,7 +11,7 @@ export interface CrazyGasField {
   state: Float32Array;
   /**
    * 칸마다 넷. 줄기 · 창문: 흐르는 쪽 x · z(가운데 칸은 0 · 0), 뿜는 곳에서의 거리, 그 팔의 길이.
-   * 응가: 응가에서 본 이 칸의 자리 x · z. 조여 옴: 도는 쪽 x · z, 몇 번째 겹.
+   * 응가: 응가에서 본 이 칸의 자리 x · z, 끝까지 번지는 시간(초), 이 칸에 닿은 뒤로 지난 시간(초). 조여 옴: 도는 쪽 x · z, 몇 번째 겹.
    */
   flow: Float32Array;
 }
@@ -45,12 +44,11 @@ export function readGasField(match: CrazyMatch, field: CrazyGasField): CrazyGasF
     }
   }
   for (const poop of match.poops) {
-    if (tick >= poop.until) continue;
-    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
-      const x = poop.x + dx, z = poop.z + dz, ring = Math.max(Math.abs(dx), Math.abs(dz));
-      if (!inCrazy(x, z) || tick < poop.from + (ring * CRAZY_FIXED.spread) / 2 || (ring && blocks[cellOf(x, z)] !== BLOCK.none)) continue;
-      set(cellOf(x, z), GAS.poop, poop.from, poop.id, dx, dz, 0, 0);
-    }
+    if (tick < poop.stink || tick >= poop.until) continue;
+    eachStink(poop, (x, z, from) => {
+      const dx = x - poop.x, dz = z - poop.z;
+      if (tick >= from && ((dx === 0 && dz === 0) || blocks[cellOf(x, z)] === BLOCK.none)) set(cellOf(x, z), GAS.poop, poop.stink, poop.id, dx, dz, poop.spread / CRAZY_TPS, (tick - from) / CRAZY_TPS);
+    });
   }
   for (const puff of match.puffs) {
     if (tick < puff.from) continue;

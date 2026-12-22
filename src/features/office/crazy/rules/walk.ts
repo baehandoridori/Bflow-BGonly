@@ -41,7 +41,7 @@ export function canEnter(match: CrazyMatch, seat: number, x: number, z: number):
   return true;
 }
 
-/** 그 칸의 블록을 dir 쪽으로 밀 수 있는지. 가스가 남은 응가 · 누가 걸쳐 있는 응가는 못 민다. */
+/** 그 칸의 블록을 dir 쪽으로 밀 수 있는지. 아직 굳지 않은 응가 · 누가 걸쳐 있는 응가는 못 민다. */
 function pushable(match: CrazyMatch, x: number, z: number, dir: CrazyDir): boolean {
   if (!inCrazy(x, z)) return false;
   const kind = match.blocks[cellOf(x, z)];

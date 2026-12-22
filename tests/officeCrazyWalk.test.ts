@@ -63,11 +63,11 @@ test('저장된 조절판 값이 이상하면 처음 값으로 읽는다', () =>
   assert.equal(readCrazyTune({ fuse: 2 }).fuse, 2);
 });
 
-test('1초 걸으면 4.4칸을 간다', () => {
+test('1초 걸으면 조절판의 걷는 속도만큼 간다', () => {
   const match = arena();
   put(match, 0, 2, 5);
   run(match, 60, { 0: { dir: RIGHT } });
-  assert.ok(near(match.players[0].x, 6.4, 0.08), String(match.players[0].x));
+  assert.ok(near(match.players[0].x, 2 + CRAZY_TUNE.walk, 0.001), String(match.players[0].x));
   assert.equal(match.players[0].z, 5);
   assert.equal(match.players[0].face, RIGHT);
 });

@@ -86,9 +86,10 @@ export class CpuGas implements CrazyGas {
             dye = Math.sin(t * 38 + seed + (la > 0 ? 1.9 : 0) - al * 5) > 0 ? 1 : -1; stain = al < 0.9 ? 0.5 : 0.06;
           }
         } else if (kind === GAS.poop) {
-          const x = f0 + qx, z = f1 + qz, d = Math.hypot(x, z) + 0.1, spin = 2.5 * Math.exp(-d * 0.35) * Math.sin(t * 1.7 + d * 2.2), out = t < 0.6 ? 3.2 : 0.12;
+          // 번지는 동안에는 번지는 빠르기로 밀어내고, 다 번지면 제자리에서 돈다.
+          const x = f0 + qx, z = f1 + qz, d = Math.hypot(x, z) + 0.1, spin = 2.5 * Math.exp(-d * 0.35) * Math.sin(t * 1.7 + d * 2.2), out = t < f2 + 0.2 ? Math.min(3.2, 2.6 / Math.max(0.1, f2)) : 0.12;
           tu = (-z * spin + x * out) / d; tv = (x * spin + z * out) / d; pull = 0.05;
-          full = 0.8; fill = t < 0.6 ? 0.2 : 0.08;
+          full = 0.8; fill = f3 < 0.5 ? 0.14 : 0.08;
           dye = Math.sin(Math.atan2(z, x) * 3 + d * 3.2 - t * 2.4 + Math.sin(x * 3.1 + t * 1.3) + Math.sin(z * 3.7 - t * 1.1)); stain = 0.035;
         } else {
           const x = (x0 + i - 0.5) / N, z = (y0 + j - 0.5) / N, wave = (Math.sin(x * 1.7 + time * 1.9) + Math.sin(z * 2.2 - time * 1.5)) * 1.3;
@@ -182,7 +183,8 @@ export class CpuGas implements CrazyGas {
       if (hot) {
         const lx = px - cx * 32, ly = py - cz * cellH, free = (ox: number, oz: number) => cx + ox < 0 || cz + oz < 0 || cx + ox >= CRAZY_W || cz + oz >= CRAZY_H || !state[((cz + oz) * CRAZY_W + cx + ox) * 4 + 1];
         const edge = Math.min(free(-1, 0) ? lx : 99, free(1, 0) ? 31 - lx : 99, free(0, -1) ? ly : 99, free(0, 1) ? cellH - 1 - ly : 99);
-        if (edge + 1.4 * Math.sin((px + py) * 0.5 + time * 9) > 1.6) q = Math.max(q, 0.6 * Math.min(1, state[cell * 4 + 2] * 12));
+        const age = state[cell * 4 + 1] === GAS.poop ? this.field.flow[cell * 4 + 3] : state[cell * 4 + 2];
+        if (edge + 1.4 * Math.sin((px + py) * 0.5 + time * 9) > 1.6) q = Math.max(q, 0.6 * Math.min(1, age * 12));
       } else q = Math.min(q, 0.32);
       if (q < 0.16 || (q < 0.22 && ((px + py) & 1))) continue;
       const m = dye / Math.max(0.12, den), tone = (this.poopy[cell] ? GAS_TONES.poop : GAS_TONES.fart)[m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3], o = (py * w + px) * 4;

@@ -4,10 +4,9 @@
  * 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
-import { closeRing, closeTick, puffReach, ringTick } from '../rules/gas.ts';
-import { landing, poopBreaks } from '../rules/poop.ts';
-import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf, inCrazy } from '../rules/types.ts';
+import { closeRing, closeTick, eachStink, puffReach, ringTick } from '../rules/gas.ts';
+import { landing, poopBreaks, stewOf } from '../rules/poop.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyMatch, CrazyToss } from '../rules/types.ts';
 
 /** 얼마나 앞까지 보는지(15초). */
@@ -40,7 +39,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   const { tick, tune } = match, jet = Math.round(tune.jet * CRAZY_TPS), until = tick + AHEAD, blocks = [...match.blocks];
   const danger: number[][] = blocks.map(() => []), open = blocks.map((kind) => (kind === BLOCK.none ? [-Infinity, Infinity] : []));
   const mark = (cell: number, from: number, to: number) => { if (from < to) danger[cell].push(from, to); };
-  const poops = match.poops.map(({ x, z, from, until: end, cracked }) => ({ x, z, from, until: end, cracked, gone: false }));
+  const poops = match.poops.map(({ x, z, stink, spread, until: end, cracked }) => ({ x, z, stink, spread, until: end, cracked, gone: false }));
   /** 그 칸의 블록이 부서진다. 응가라면 남은 가스도 그때 걷힌다. */
   const clear = (cell: number, at: number) => {
     const poop = blocks[cell] === BLOCK.poop ? poops.find((o) => cellOf(o.x, o.z) === cell && !o.gone) : undefined;
@@ -74,7 +73,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       const spot = landing(blocks, balloons, toss, { x: toss.fromX, z: toss.fromZ }), cell = cellOf(spot.x, spot.z);
       blocks[cell] = BLOCK.poop;
       open[cell][open[cell].length - 1] = t;
-      poops.push({ ...spot, from: t, until: t + Math.round(tune.poopGas * CRAZY_TPS), cracked: false, gone: false });
+      poops.push({ ...spot, ...stewOf(match, t), cracked: false, gone: false });
     }
     tosses = tosses.filter((o) => o.at > t);
     const first = balloons.filter((b) => b.at <= t);
@@ -107,16 +106,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   const fill = (cell: number, from: number, to: number) => {
     for (let i = 0; i < open[cell].length; i += 2) mark(cell, Math.max(from, open[cell][i]), Math.min(to, open[cell][i + 1]));
   };
-  for (const poop of poops) {
-    for (let dz = -2; dz <= 2; dz++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const x = poop.x + dx, z = poop.z + dz, ring = Math.max(Math.abs(dx), Math.abs(dz));
-        if (!inCrazy(x, z)) continue;
-        if (ring === 0) mark(cellOf(x, z), poop.from, poop.until);
-        else fill(cellOf(x, z), poop.from + (ring * CRAZY_FIXED.spread) / 2, poop.until);
-      }
-    }
-  }
+  for (const poop of poops) eachStink(poop, (x, z, from) => (x === poop.x && z === poop.z ? mark : fill)(cellOf(x, z), from, poop.until));
   if (ringTick(match, 0) < until) {
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const at = closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));

@@ -54,9 +54,15 @@ export function handlePoop(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput,
   events.push({ t: 'toss', seat: p.seat, fromX, fromZ, ...spot });
 }
 
-/** 줄기를 맞은 응가가 부서지는지. 가스가 남아 있는 동안에는 풍선 두 개를 맞아야 하고(한꺼번에 둘도 된다), 굳은 뒤에는 하나면 된다. */
+/** 줄기를 맞은 응가가 부서지는지. 가스가 걷히기 전(부글거리는 동안에도)에는 풍선 두 개를 맞아야 하고(한꺼번에 둘도 된다), 굳은 뒤에는 하나면 된다. */
 export function poopBreaks(poop: { until: number; cracked: boolean }, strikes: number, tick: number): boolean {
   return tick >= poop.until || strikes + (poop.cracked ? 1 : 0) >= 2;
+}
+
+/** at 에 떨어진 응가가 냄새를 풍기기 시작하는 때 · 번지는 데 걸리는 틱 · 걷히는 때. 지금의 조절판으로 정한다. */
+export function stewOf(match: CrazyMatch, at: number): { stink: number; spread: number; until: number } {
+  const { poopStew, poopCreep, poopGas } = match.tune, stink = at + Math.round(poopStew * CRAZY_TPS);
+  return { stink, spread: Math.round(poopCreep * CRAZY_TPS), until: stink + Math.round(poopGas * CRAZY_TPS) };
 }
 
 /** 날아가던 응가가 떨어져 블록이 된다. 그사이에 자리가 막혔으면 가까운 빈 칸에 떨어지고, 밑에 있던 아이템은 깔려 사라진다. */
@@ -65,10 +71,7 @@ export function landPoops(match: CrazyMatch, events: CrazyEvent[]): void {
     const { x, z } = landing(match.blocks, match.balloons, toss, { x: toss.fromX, z: toss.fromZ }), cell = cellOf(x, z);
     match.blocks[cell] = BLOCK.poop;
     match.items[cell] = ITEM.none;
-    match.poops.push({
-      id: match.nextId++, owner: toss.owner, x, z, from: match.tick, until: match.tick + Math.round(match.tune.poopGas * CRAZY_TPS), cracked: false,
-      pass: bodiesOn(match, x, z),
-    });
+    match.poops.push({ id: match.nextId++, owner: toss.owner, x, z, from: match.tick, ...stewOf(match, match.tick), cracked: false, pass: bodiesOn(match, x, z) });
     events.push({ t: 'splat', seat: toss.owner, x, z });
   }
   match.tosses = match.tosses.filter((t) => match.tick < t.at);

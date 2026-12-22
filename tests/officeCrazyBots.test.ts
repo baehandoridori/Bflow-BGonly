@@ -6,7 +6,7 @@ import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import type { CrazySkill } from '../src/features/office/crazy/bots/brain.ts';
 import { dangerAt, forecast } from '../src/features/office/crazy/bots/forecast.ts';
 import { createCrazyMatch, drawCrazy } from '../src/features/office/crazy/rules/create.ts';
-import { gasNow } from '../src/features/office/crazy/rules/gas.ts';
+import { closeTick, gasNow } from '../src/features/office/crazy/rules/gas.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { CRAZY_CELLS, CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
@@ -34,7 +34,9 @@ function clutter(seed: number): CrazyMatch {
   match.tosses.push({ id: match.nextId++, owner: 0, fromX: 0, fromZ: 0, ...free(), from: match.tick, at: match.tick + 1 + roll(47) });
   const poop = free();
   match.blocks[cellOf(poop.x, poop.z)] = 4;
-  match.poops.push({ id: match.nextId++, owner: 1, ...poop, from: match.tick - roll(100), until: match.tick + 1 + roll(200), cracked: roll(2) === 1, pass: 0 });
+  // 부글거리는 것부터 다 번진 것까지.
+  const stink = match.tick + 60 - roll(160);
+  match.poops.push({ id: match.nextId++, owner: 1, ...poop, from: stink - 120, stink, spread: 72, until: Math.max(match.tick, stink) + 1 + roll(200), cracked: roll(2) === 1, pass: 0 });
   match.puffs.push({ id: match.nextId++, owner: 2, x: 7, warn: match.tick, from: match.tick + 1 + roll(47), until: match.tick + 90, len: 0 });
   return match;
 }
@@ -71,7 +73,7 @@ test('예보: 지금 부는 창문 방구는 밑의 풍선을 터뜨리지 않�
   foretold(windy, 160, '창문 방구 밑의 풍선');
   const smoky = still();
   block(smoky, 7, 6, 4);
-  smoky.poops.push({ id: smoky.nextId++, owner: 1, x: 7, z: 6, from: 20, until: 260, cracked: false, pass: 0 });
+  smoky.poops.push({ id: smoky.nextId++, owner: 1, x: 7, z: 6, from: -100, stink: 20, spread: 72, until: 260, cracked: false, pass: 0 });
   smoky.jets.push({ id: smoky.nextId++, owner: 1, x: 9, z: 6, arms: [1, 1, 0, 1], from: 90, until: 120 });
   smoky.balloons.push({ id: smoky.nextId++, owner: 0, x: 9, z: 6, from: 100, at: 220, reach: 3, pass: 0 });
   foretold(smoky, 160, '응가 가스와 겹친 줄기 위의 풍선');
@@ -94,6 +96,16 @@ test('빠져나갈 길이 없는 막다른 곳에서는 풍선을 놓지 않는�
     play(match, [2, null], 400, seed);
     assert.equal(match.balloons.length, 0);
     assert.equal(match.blocks[cellOf(2, 0)], 1);
+  }
+});
+
+test('시작 구석의 첫 풍선에 스스로 갇히지 않는다 — 걷는 속도가 얼마든, 놓기로 한 그 칸에 놓는다', () => {
+  for (const walk of [3, 3.6, 4.4, 5.3]) {
+    for (let seed = 1; seed <= 6; seed++) {
+      const match = createCrazyMatch({ seed, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE, walk }, players: Array.from({ length: 4 }, () => ({ team: 0 as const, kit: 'none' as const })) });
+      play(match, [2, 2, 2, 2], 300, seed);
+      assert.deepEqual(match.players.filter((p) => p.tally.self > 0).map((p) => p.seat), [], `속도 ${walk} · 씨앗 ${seed}`);
+    }
   }
 });
 
@@ -193,10 +205,14 @@ test('적과 겹쳐 서도 멍하니 있지 않는다 — 갇히지 않았는데
   for (const seed of [3, 7]) {
     const stood = Array.from({ length: 8 }, () => 0);
     let most = 0;
-    full(seed, 'solo', 'terrace', 8, 1, (match) => match.players.forEach((p, i) => {
-      stood[i] = p.state === 'on' && !p.moving ? stood[i] + 1 : 0;
-      most = Math.max(most, stood[i]);
-    }));
+    full(seed, 'solo', 'terrace', 8, 1, (match) => {
+      // 끝까지 조여 와서 갈 데가 없어지면 모두 가운데 몇 칸에 모여 선다. 그때는 세지 않는다.
+      const crowded = match.closing !== null && match.tick >= closeTick(match, 5, 5);
+      match.players.forEach((p, i) => {
+        stood[i] = p.state === 'on' && !p.moving && !crowded ? stood[i] + 1 : 0;
+        most = Math.max(most, stood[i]);
+      });
+    });
     assert.ok(most < 300, `씨앗 ${seed}: ${(most / 60).toFixed(1)}초`);
   }
 });
