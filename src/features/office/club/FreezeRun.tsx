@@ -5,6 +5,7 @@ import type { OfficeGrid } from '../domain/officeGrid';
 import { OFFICE_RUN_SPEED, createOfficeWalker, sendOfficeWalker, walkOffice } from '../domain/officeMove';
 import type { OfficeWalker } from '../domain/officeMove';
 import { OFFICE_PLAY } from '../domain/officePlay';
+import { recordActivity } from '../domain/activityRecords';
 import type { OfficeStage } from '../render/OfficeStage';
 import { openFreezeChannel } from './rooms';
 import type { ClubRoom } from './rooms';
@@ -156,6 +157,10 @@ export function FreezeRun({ room, me, stage, finish }: {
       urgent = true;
       const key = ++newsKey.current, own = freezeCall(event.kind, event.who === mine, hunting, key, !!tricks);
       if (own) setCall(own);
+      if (!members.some(p => p.bot) && (event.kind === '퐁당!' || event.kind === '변기로!')) {
+        if (event.who === mine) recordActivity(me, 'sunk');
+        else if (hunting && event.kind === '퐁당!') recordActivity(me, 'plumb');
+      }
       if (event.kind !== '던지기') setNews(list => [...list.slice(-2), { key, name: members[event.who].name, kind: event.kind }]);
     }
     // 실시간 통로 예산을 위해 바뀐 위치나 동작만 보내고, 멈춘 뒤 한 번 더 보낸다.

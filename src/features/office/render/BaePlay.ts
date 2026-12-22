@@ -9,7 +9,7 @@ import type { PerspectiveCamera, ShaderMaterial } from 'three';
 import type { OfficeProp,OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficePlayPerson,OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
-import { OFFICE_FLUSH, officeFlushPose, officeFlushSway } from '../domain/officeFlush.ts';
+import { OFFICE_FLUSH, OFFICE_RISE, officeFlushPose, officeFlushSway, officeRisePose } from '../domain/officeFlush.ts';
 import { officePropRect } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import type { OfficeAim } from '../domain/officeRooms.ts';
@@ -204,7 +204,7 @@ export class BaePlay {
   setMe(id:string){
     if(this.me===id)return;
     this.disconnect();
-    this.me=id; this.run=0; this.power=0; this.flights.clear();this.drains.clear();this.pours=[];this.jumping.clear();
+    this.me=id; this.run=0; this.power=0; this.flights.clear();this.drains.clear();this.rises.clear();this.pours=[];this.jumping.clear();
   }
   /** 확정된 개인 운동 시간만 모은다. 열어 둔 동안은 30초 단위로, 내려올 때는 나머지를 알린다. */
   private flushExercise(){
@@ -276,15 +276,26 @@ export class BaePlay {
   get held(){return this.occupied||this.down||this.flying}
   avoidsChair(id:string){return this.airborne(id)||(id===this.me?this.held:this.remoteGym.has(id))}
   /** 장외로 날아갔거나 변기에 빠져 아직 돌아오지 않았다. */
-  inFlight(id:string){return this.flights.has(id)||this.drains.has(id)}
-  /** 변기에 빠져 있다(다시 솟을 때까지). */
-  draining(id:string){return this.drains.has(id)}
+  inFlight(id:string){return this.flights.has(id)||this.draining(id)}
+  /** 변기에 빠져 있거나, 변기에서 솟아 아직 내려서지 않았다. */
+  draining(id:string){return this.drains.has(id)||this.rises.has(id)}
+  /** 내가 빠진 변기(가구 id). 아니면 null. */
+  get sunkIn(){return this.drains.get(this.me)?.prop??null}
   /** 내가 변기에서 돌아올 때가 됐다 — 장외와 달리 키를 기다리지 않는다. */
   get flushed(){const own=this.drains.get(this.me);return !!own&&this.now-own.start>=OFFICE_FLUSH.back}
   flush(id:string,from:Drain['from'],at:Point,prop:string){
     if(id===this.me)this.stop();
     this.jumping.delete(id);this.scorched.delete(id);
     this.drains.set(id,{start:seconds(),from,at,prop});this.wake();
+  }
+  /** 시험용 인물이 빠졌다 돌아올 때가 됐다(id · 빠진 변기). 돌아올 곳은 무대가 정한다. */
+  surfaced:((id:string,prop:string)=>void)|null=null;
+  /** 변기에서 솟는 사람 · 앉아 있다 튕겨 오른 사람(popped). 내려설 곳은 그 사람이 지금 서 있는 자리다. */
+  private rises=new Map<string,{start:number;at:Point;popped:boolean}>();
+  rise(id:string,at:Point,popped=false){
+    if(id===this.me)this.stop();
+    this.jumping.delete(id);this.scorched.delete(id);
+    this.rises.set(id,{start:seconds(),at,popped});this.wake();
   }
   /** 사람 없이 물만 도는 자리(얼음땡 — 변기로 뛰어들기 · 던져 넣기 · 솟아나기). prop 이 비었으면 변기가 없는 곳이다. 나이는 빠르기(rate)를 곱해 센다. */
   private pours:{start:number;rate:number;at:Point;prop:string}[]=[];
@@ -316,7 +327,7 @@ export class BaePlay {
   /** 다시 그려야 하는 비행이 있는지: 내 것은 돌아올 때까지, 남의 것은 떨어져 누울 때(RETURN)까지 움직인다. 그 뒤의 남은 누운 채 그대로다. */
   private get flightsMoving(){
     for(const [id,f] of this.flights)if(id===this.me||this.now-f.start<RETURN)return true;
-    return this.drains.size>0;
+    return this.drains.size>0||this.rises.size>0;
   }
   get away(){return this.myFlightAge>=RECOVER}
   get landing(){const age=this.myFlightAge;return age>=IMPACT&&age<RECOVER}
@@ -582,10 +593,10 @@ export class BaePlay {
     this.jumping.delete(target);
     this.flights.set(target,{target,start:seconds(),from:{x:from.x,z:from.z},ix,iz,rail});this.wake();
   }
-  returnToRoom(){
+  returnToRoom(prop?:string){
     const flown=this.flights.delete(this.me);
     if(!this.drains.delete(this.me)&&!flown)return;
-    this.send({v:1,k:'e',a:'back'});this.wake();
+    this.send({v:1,k:'e',a:'back',...(prop?{p:prop}:{})});this.wake();
   }
   /**
    * 한 장. unfocused 는 창이 보이지만 포커스를 잃은 때다(OfficeStage 가 알린다 — 없으면 포커스가 있는 것으로 친다): 기구 위의 소식을
@@ -656,8 +667,11 @@ export class BaePlay {
     // 변기에 빠진 사람도 같다. 시험용 인물은 알려 올 사람이 없으므로 때가 되면 스스로 돌아온다.
     for(const [id,d] of this.drains){
       const p=this.who.get(id),age=this.now-d.start;
-      if(id!==this.me&&(!p||age>(p.dummy?OFFICE_FLUSH.back:OFFICE_FLUSH.keep)))this.drains.delete(id);
+      if(id===this.me||p&&age<=(p.dummy?OFFICE_FLUSH.back:OFFICE_FLUSH.keep))continue;
+      this.drains.delete(id);
+      if(p?.dummy)this.surfaced?.(id,d.prop);
     }
+    for(const [id,r] of this.rises)if(!this.who.has(id)||this.now-r.start>=(r.popped?OFFICE_RISE.popped:OFFICE_RISE.out))this.rises.delete(id);
     this.pours=this.pours.filter(p=>(this.now-p.start)*p.rate<OFFICE_FLUSH.burp+.7);
     for(const [id,start] of this.jumping)if(this.now-start>=JUMP||editing||!this.who.has(id)||this.who.get(id)?.seated)this.jumping.delete(id);
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
@@ -696,6 +710,8 @@ export class BaePlay {
     }
     const drain=this.drains.get(id);
     if(drain)return officeFlushPose(drain.from,drain.at,Math.max(0,this.now-drain.start),this.reduced);
+    const rise=this.rises.get(id);
+    if(rise)return officeRisePose(rise.at,current??p,Math.max(0,this.now-rise.start),this.reduced,rise.popped);
     const burnt=this.scorched.get(id);
     if(burnt&&this.now-burnt.start<SCORCH_END)return {...p,moving:false,...scorchAt(this.now-burnt.start,burnt.spin,this.reduced)};
     if(this.resting.has(id)&&this.now-this.downSince<2){

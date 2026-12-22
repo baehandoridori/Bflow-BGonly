@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type CSSProperties} from 'react';
-import {Check, ChevronDown, ChevronRight, ListOrdered, LockKeyhole, Siren, X} from 'lucide-react';
+import {Check, ChevronDown, ChevronRight, ListOrdered, LockKeyhole, Siren, Wind, X} from 'lucide-react';
 import {PlayingCard} from './PlayingCard';
 import { SpectatorHands } from './SpectatorHands';
 import {GangRanks} from './GangRanks';
@@ -8,18 +8,21 @@ import {GangBody,GangCast,Glares} from './GangCast';
 import {stepChip} from './gangLineup';
 import {flipOwner,gangFlipLeft,gangNextLeft,gangWaitLeft} from './gangWait';
 import {useGangGestures} from './useGangGestures';
+import {GangFog} from './GangFog';
 import {isOfficeTextEntry} from '../domain/officeInput';
 import type {OfficeChatEntry} from '../domain/officeChat';
 import {seatColors,type ClubRoom} from '../club/rooms';
 import type {CardProps} from './cardTypes';
 import {
   GANG_WAIT, alarmLimit, canChooseMode, challenges, chipColor, chipHeld, chipLocked, chipsWaiting, experts, face, gangAction as cmd,
-  handRank, inOrder, needsGuess, ranks, targets, variant, variantInfo, waitKey, type GangState,
+  handRank, inOrder, needsGuess, ranks, variant, vaultSite, variantInfo, waitKey, type GangState,
 } from './gang';
+import {vaultNames} from './cardCast';
 import './gang.css';
 
 /** talk 는 사무실 채팅(칩 기록 아래의 최근 대화), talker 는 지금 말풍선이 떠 있는 사람. */
-type Props = CardProps<GangState> & {room:ClubRoom;talk?:readonly OfficeChatEntry[];talker?:string;userId?:string};
+type BoardProps = CardProps<GangState> & {room:ClubRoom;talk?:readonly OfficeChatEntry[];talker?:string;userId?:string};
+type Props = BoardProps & {moves:ReturnType<typeof useGangGestures>};
 
 /** 남은 시간을 0.2초마다 다시 읽는다. key 가 바뀌면 새 기다림이다. */
 function useLeft(read:()=>number,key:string) {
@@ -55,17 +58,32 @@ function Pool({s}:{s:GangState}) {
 }
 
 /** 모두 칩을 고른 뒤의 바꿀 시간: 남은 초 · 줄어드는 띠 · '이대로 좋아요'. */
-function Settle({state:s,seat,play}:Props) {
+function Settle({state:s,seat,play,moves}:Props) {
   const left=useLeft(()=>gangWaitLeft(s),waitKey(s));
   const [from]=useState(left);
   const count=s.ready.filter(Boolean).length;
+  useFartKey(seat>=0&&!moves.farted,moves.fart);
   return <div className="gg-settle" style={{'--from':from/GANG_WAIT,'--left':from+'ms'} as CSSProperties}>
     <b role="timer">{Math.ceil(left/1000)}</b>
     <span><strong>{seat<0?'곧 다음으로 넘어가요':'마음이 바뀌면 지금 바꾸세요!'}</strong>
       <i aria-hidden="true"/></span>
     {seat>=0&&<button type="button" className="gg-action" aria-disabled={s.ready[seat]||undefined} onClick={()=>{if(!s.ready[seat])play(cmd.ready)}}>
       <Check size={14}/>{s.ready[seat]?'동료를 기다려요':'이대로 좋아요'}{count>0&&' '+count}</button>}
+    {seat>=0&&!moves.farted&&<button type="button" className="gg-cancel" title="한 판에 한 번 · 카드가 잠깐 뿌예져요" onClick={moves.fart}><Wind size={14}/>긴장 방구 <kbd>G</kbd></button>}
   </div>;
+}
+
+/** 글을 치는 중이거나 겹창이 떠 있으면 게임판의 키가 아니다. */
+const boardKey=(e:KeyboardEvent)=>!(e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||isOfficeTextEntry(document.activeElement as HTMLElement|null)||
+  document.querySelector('.club-host [data-club-layer],.club-host [aria-modal="true"]'));
+/** 10초를 세는 동안의 G: 긴장 방구. */
+function useFartKey(on:boolean,fart:()=>void) {
+  useEffect(()=>{
+    if (!on) return;
+    const key=(e:KeyboardEvent)=>{if (e.code==='KeyG'&&!e.repeat&&boardKey(e)) {e.preventDefault();fart()}};
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[on,fart]);
 }
 
 /** 방향키로 칩 고르기: ← → 로 옮기면 그 칩 앞으로 뛰어가고 ↓ 로 내려온다. 잇달아 누르는 동안은 지나가는 칩의 사람을 밀지 않고 멈춘 칩만 고른다. */
@@ -79,8 +97,7 @@ function useChipKeys(s:GangState,seat:number,on:boolean,play:(code:number)=>void
     const move=(chip:number)=>{at=chip;setCursor(chip);aim(chip)};
     const key=(e:KeyboardEvent)=>{
       const step=e.code==='ArrowRight'||e.code==='ArrowUp'?1:e.code==='ArrowLeft'?-1:0, down=e.code==='ArrowDown';
-      if (!step&&!down||e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey||isOfficeTextEntry(document.activeElement as HTMLElement|null)||
-        document.querySelector('.club-host [data-club-layer],.club-host [aria-modal="true"]')) return;
+      if (!step&&!down||!boardKey(e)) return;
       e.preventDefault();
       const {s,play}=now.current, mine=chipHeld(s,seat), row=s.chips[s.round];
       if (mine&&chipLocked(s,mine)) return;
@@ -101,10 +118,9 @@ function useChipKeys(s:GangState,seat:number,on:boolean,play:(code:number)=>void
 }
 
 function Chips(props:Props) {
-  const {state:s,seat,play,names,room,talker}=props;
+  const {state:s,seat,play,names,room,talker,moves:{aims,aim,farts}}=props;
   const row=s.chips[s.round], picking=seat>=0&&s.phase==='chips';
   const mine=seat>=0?chipHeld(s,seat):0;
-  const {aims,aim}=useGangGestures(room,seat,s.vaults+'.'+s.alarms+'.'+s.round+s.phase);
   const cursor=useChipKeys(s,seat,picking,play,aim);
   return <div className="gg-center">
     <div className="gg-top">
@@ -114,7 +130,7 @@ function Chips(props:Props) {
     <Pool s={s}/>
     </div>
     <div className="gg-floor" style={{'--n':s.players} as CSSProperties}>
-    <GangCast state={s} crew={room.players} names={names} seat={seat} aims={aims} talker={talker}/>
+    <GangCast state={s} crew={room.players} names={names} seat={seat} aims={aims} farts={farts} talker={talker}/>
     <div className="gg-chipline" role="group" aria-label={chipColor[s.round]+' 칩'} onPointerLeave={()=>aim(0)}>
       {row.map((_,i)=>{
         const n=i+1,owner=row.indexOf(n),held=owner>=0,me=owner===seat&&held;
@@ -273,8 +289,9 @@ function OpenCards(props:Props) {
 }
 
 const RANKS_KEY='bflow:office:gang-ranks';
-export function GangBoard(props:Props) {
-  const {state:s,seat,play}=props;
+export function GangBoard(board:BoardProps) {
+  const {state:s,seat,play,names}=board;
+  const moves=useGangGestures(board.room,seat,s.vaults+'.'+s.alarms+'.'+s.round+s.phase), props:Props={...board,moves};
   const [rules,setRules]=useState(false);
   // 족보는 켜 둔 채로 시작한다. 접으면 이 PC 가 기억한다.
   const [list,setList]=useState(()=>{try{return localStorage.getItem(RANKS_KEY)!=='off'}catch{return true}});
@@ -286,9 +303,9 @@ export function GangBoard(props:Props) {
   return <>
     {list&&<GangRanks mine={seat<0?-1:handRank(s,seat).kind} close={()=>showList(false)}/>}
     <div className="gg-board">
-    <div className="gg-layout">
+    <div className="gg-layout" data-fog={moves.farts.length>0||undefined}>
       <header className="gg-strip">
-        <span className="gg-target"><Safe open={s.phase==='report'&&!s.reason}/><span><small>거지 팀의 목표</small>{targets[s.target]}</span></span>
+        <span className="gg-target"><Safe open={s.phase==='report'&&!s.reason}/><span><small>거지 팀의 목표</small>{vaultNames[vaultSite(s)]}</span></span>
         <div className="gg-track">
           <span aria-label={'금고 '+s.vaults+'개 열림'}>금고 {s.vaults}/3 <span className="gg-cells">
             {[0,1,2].map(i=><i key={i} data-lit={i<s.vaults}/>)}</span>
@@ -317,7 +334,8 @@ export function GangBoard(props:Props) {
           {!canSet&&<p>첫 칩을 고르기 전 방장이 난이도를 정할 수 있어요.</p>}
         </section>
       </div>}
-      <GangShow state={s}/>
+      {moves.farts.length>0&&<GangFog names={moves.farts.map(i=>names[i])}/>}
+      <GangShow state={s} crew={props.room.players} names={props.names}/>
     </div>
   </div></>;
 }

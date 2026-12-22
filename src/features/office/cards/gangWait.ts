@@ -1,8 +1,15 @@
-import {GANG_WAIT,chipsWaiting,gangAction,inOrder,needsGuess,waitKey,type GangState} from './gang.ts';
+import {GANG_WAIT,chipsWaiting,gangAction,inOrder,needsGuess,vaultSite,waitKey,type GangState} from './gang.ts';
 
 /** 자기 패를 뒤집을 시간 · 결과를 보고 다음 금고로 넘어가기까지의 시간. */
 export const GANG_FLIP = 5_000;
 export const GANG_NEXT = 8_000;
+/** 금고가 열리는 장면. 뒤의 금고일수록 문이 크고 오래 걸린다. 그만큼 다음 금고로 넘어가는 때도 늦춘다. */
+export const GANG_OPEN = [3_000,4_000,5_400] as const;
+export const GANG_ALARM = 3_000;
+/** 마지막 장면: 이기면 줄지어 뛰어나가고, 지면 한 사람씩 경찰차에 실린다. */
+export const finaleMs = (s:GangState) => s.winners?.length ? 3_900+s.players*420 : 5_200+s.players*600;
+/** 승패 글자가 뜨기까지: 금고 · 경보 장면과 마지막 장면이 모두 지나간 뒤. */
+export const gangEndMs = (s:GangState) => (s.reason?GANG_ALARM:GANG_OPEN[vaultSite(s)])+finaleMs(s);
 /** '패를 열 시간!' 장면이 지나가는 동안은 첫 사람의 시간에서 뺀다. */
 const FLIP_SCENE = 1_700;
 /** 방장은 남의 화면이 0 을 본 조금 뒤에 대신 뒤집는다. 마지막 순간에 누른 사람의 수와 부딪히지 않게. */
@@ -26,7 +33,7 @@ export const gangWaitLeft = (s:GangState) => left(s.seed+waitKey(s),GANG_WAIT);
 export const flipOwner = (s:GangState) => s.phase==='reveal'&&!needsGuess(s)&&s.revealed<s.players ? inOrder(s)[s.revealed] : -1;
 const heist = (s:GangState) => s.seed+'.'+(s.vaults+s.alarms);
 export const gangFlipLeft = (s:GangState) => left(heist(s)+'f'+s.revealed,GANG_FLIP+(s.revealed?0:FLIP_SCENE));
-export const gangNextLeft = (s:GangState) => left(heist(s)+'n',GANG_NEXT);
+export const gangNextLeft = (s:GangState) => left(heist(s)+'n',GANG_NEXT+(s.reason?0:GANG_OPEN[vaultSite(s)]-GANG_OPEN[0]));
 
 /**
  * 방장의 화면이 대신 넘길 것: 칩을 바꿀 시간이 끝남 · 제때 뒤집지 않은 패 · 다음 금고. key 가 같은 동안은 같은 기다림이다.

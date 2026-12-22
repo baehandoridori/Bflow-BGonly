@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Trophy, Wind, Timer, Cigarette, MoveUpRight, MoveDownLeft, Orbit, Armchair, Siren, Footprints, Dumbbell,
+  Trophy, Wind, Timer, Cigarette, MoveUpRight, MoveDownLeft, Orbit, Armchair, Siren, Footprints, Dumbbell, ShowerHead, Waves,
   Pencil, StickyNote, Gamepad2, Users, Crown, Heart, Bot, Check, LockKeyhole, Sparkles, ChevronRight, Medal,
 } from 'lucide-react';
 import { GameMini } from '../club/GameMini';
@@ -19,7 +19,7 @@ import './office-records.css';
 export type OfficeRecordWear = { value: OfficeRecordBadge | null; onSet: (badge: OfficeRecordBadge | null) => void };
 export const OFFICE_RECORD_WEAR_WHY = '로그인하면 얻은 칭호를 이름표 위에 달 수 있어요.';
 
-const icons = { fart:Wind, smoke:Cigarette, throw:MoveUpRight, thrown:MoveDownLeft, out:Orbit, chair:Armchair, alarm:Siren,
+const icons = { fart:Wind, smoke:Cigarette, throw:MoveUpRight, thrown:MoveDownLeft, out:Orbit, chair:Armchair, alarm:Siren, sunk:Waves, plumb:ShowerHead,
   runSec:Footprints, liftSec:Dumbbell, graffiti:Pencil, note:StickyNote, playSec:Timer, gymSec:Dumbbell,
   games:Gamepad2, win:Trophy, practice:Bot, coop:Heart, chess:Crown };
 const gameIds = Object.keys(games) as ClubGame[];
