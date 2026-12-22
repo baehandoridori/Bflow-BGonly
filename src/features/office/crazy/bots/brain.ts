@@ -87,7 +87,9 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   function eyeOn(id: number): { late: number; at: number; reach: number } {
     let eye = eyes.get(id);
     if (!eye) {
-      eye = { late: knobs.notice * (0.5 - Math.log(1 - roll() * 0.98) * 0.7), at: Math.round((roll() * 2 - 1) * knobs.blur), reach: roll() < knobs.misread ? 1 + Math.floor(roll() * 2) : 0 };
+      // 늦는 정도는 대개 1 안팎이고 가끔 3 을 넘는다. 어느 PC 에서나 같은 값이 나오게 곱셈과 나눗셈만 쓴다.
+      const slow = roll();
+      eye = { late: knobs.notice * (0.5 + (0.7 * slow) / (1.35 - 1.09 * slow)), at: Math.round((roll() * 2 - 1) * knobs.blur), reach: roll() < knobs.misread ? 1 + Math.floor(roll() * 2) : 0 };
       eyes.set(id, eye);
     }
     return eye;
@@ -205,10 +207,12 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       taste = Array.from({ length: CRAZY_CELLS }, () => roll() * knobs.noise);
       tasteUntil = match.tick + 70 + Math.floor(roll() * 60);
     }
+    /** 가던 곳은 조금 더 좋게, 서 있는 자리는 오래 서 있을수록 싫게 친다 — 적과 겹쳐 서면 그 자리가 늘 가장 좋아 보여 떠나지 않는다. */
+    const pull = (cell: number): number => (cell === here && there ? -bored : cell === goal ? 9 : 0);
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const state = routes.refuge(cell);
       if (state < 0) continue;
-      let value = -cost(state) + hits[cell] * 8 * style.box * (spare > 0 ? 1 : 0.5) + taste[cell] + (cell === here && there ? -bored : cell === goal ? 9 : 0);
+      let value = -cost(state) + hits[cell] * 8 * style.box * (spare > 0 ? 1 : 0.5) + taste[cell] + pull(cell);
       if (match.items[cell] !== ITEM.none && routes.direct(cell) === state) value += itemWorth(p, match.items[cell]) * style.item;
       if (free.length > 0) {
         const far = Math.min(...free.map((q) => Math.abs(q.x - xOf(cell)) + Math.abs(q.z - zOf(cell))));
@@ -234,7 +238,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       for (const spot of spots.slice(0, knobs.plans)) {
         const ghost: GhostBalloon = { x: xOf(spot.cell), z: zOf(spot.cell), reach: p.reach, at: Math.round(routes.at[spot.state]) + Math.round(match.tune.fuse * CRAZY_TPS), pass: 0 };
         const tight = squeeze(match, cast, forecast(match, { ...view, ghost }), spot.q);
-        offer(spot.state, nerve(match, p) * (spot.covers * 2 + (tight > 1 ? 90 : tight * 36)) - cost(spot.state) + (spot.cell === goal && !(spot.cell === here && there) ? 9 : 0));
+        offer(spot.state, nerve(match, p) * (spot.covers * 2 + (tight > 1 ? 90 : tight * 36)) - cost(spot.state) + pull(spot.cell));
       }
     }
     if (best < 0) best = routes.nearest();
@@ -292,7 +296,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     const t = throwing!;
     if (!t.facing) { t.facing = true; return { ...REST, dir: t.dir }; }
     // 겨누는 사이에 여기가 위험해지면 그만 던지고 피한다.
-    if (t.hold % 6 === 0 && new CrazyRoutes(match, forecast(match), seat, 30).refuge(cellOf(Math.round(match.players[seat].x), Math.round(match.players[seat].z))) < 0) t.hold = 0;
+    if (t.hold % 6 === 0 && new CrazyRoutes(match, forecast(match, viewOf(match)), seat, 30).refuge(cellOf(Math.round(match.players[seat].x), Math.round(match.players[seat].z))) < 0) t.hold = 0;
     if (t.hold-- > 0) return { ...REST, toss: true };
     throwing = null;
     nextAt = match.tick + 1;

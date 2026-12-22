@@ -141,6 +141,16 @@ export function crazyReady(room: CrazyRoom): { people: boolean; all: boolean } {
   return { people: here.every((seat) => seat.kind === 'bot' || seat.ready), all: crazyBlocked(room) === null && here.every((seat) => seat.ready) };
 }
 
+/**
+ * 가만히 두면 방이 스스로 할 일. bot: 다음에 준비할 연습 상대의 자리(없으면 -1), count: 3 · 2 · 1 을 세는지. 나갈지 묻는(asking) 동안에는 아무것도
+ * 하지 않는다 — 묻는 창이 떠 있는데 판이 열리면, 나가려던 사람이 판에 끌려 들어간다.
+ */
+export function crazyNext(room: CrazyRoom, asking: boolean): { bot: number; count: boolean } {
+  if (asking || crazyBlocked(room) !== null) return { bot: -1, count: false };
+  const { people, all } = crazyReady(room);
+  return { bot: people ? room.seats.findIndex((seat) => seat?.kind === 'bot' && !seat.ready) : -1, count: all };
+}
+
 /** 판에 들어갈 사람들(앉은 차례). mine 은 이 키보드로 하는 사람의 번호이고 첫째가 왼쪽 키다. */
 export function crazyEntry(room: CrazyRoom): { people: readonly CrazySeat[]; players: CrazySetup['players']; mine: readonly number[] } {
   const people = room.seats.flatMap((seat) => (seat ? [seat] : []));

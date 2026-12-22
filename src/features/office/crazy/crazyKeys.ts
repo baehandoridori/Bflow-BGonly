@@ -3,6 +3,7 @@
  * 뜨거나 앱 단축키가 눌린다). 이벤트를 붙이는 일은 ui/CrazyPlay.tsx 가 한다.
  */
 import { isOfficeTextEntry } from '../domain/officeInput.ts';
+import type { CrazyPhase } from './crazyRunner.ts';
 import type { CrazyDir, CrazyInput } from './rules/types.ts';
 
 type Act = CrazyDir | 'drop' | 'toss' | 'use';
@@ -60,6 +61,22 @@ export class CrazyKeys {
     this.pressed = this.pressed.filter((key) => !(key.pad === pad && key.gone));
     return input;
   }
+}
+
+/** 판 화면의 키가 하는 일: 방으로 · 멈추고 이어 하기 · 각도 · 빨리 감기 · 그 자리에 있기 · 판의 조작. */
+export type CrazyPlayKey = 'room' | 'hold' | 'angle' | 'fast' | 'stay' | 'board';
+
+/**
+ * 판 화면에서 그 키가 할 일. null 이면 받지 않는다(단추와 브라우저의 것). 판이 도는 동안에는 Tab 으로 단추에 가지 않는다 — 스치기만 해도 '방으로'
+ * 에 포커스가 가서 다음 풍선 키(Space)가 판을 없앤다. 단추는 멈춘 뒤에 고른다.
+ */
+export function crazyPlayKey(code: string, phase: CrazyPhase, watching: boolean): CrazyPlayKey | null {
+  if (code === 'Escape') return phase === 'over' ? 'room' : 'hold';
+  if (code === 'KeyV') return 'angle';
+  if (code === 'KeyF' && watching) return 'fast';
+  if (code === 'Tab') return phase === 'ready' || phase === 'play' ? 'stay' : null;
+  if (phase === 'over' && (code === 'Enter' || code === 'NumpadEnter')) return 'room';
+  return phase === 'paused' ? null : 'board';
 }
 
 type Focused = { tagName?: string; type?: string; closest?: (selector: string) => unknown } | null | undefined;

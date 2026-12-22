@@ -13,7 +13,7 @@ import { OfficeFocusPick, isOfficeShortcutChord } from '../../domain/officeInput
 import type { CrazySkill } from '../bots/brain';
 import { CRAZY_TEAM_NAMES, crazyHud } from '../crazyHud';
 import type { CrazyMine } from '../crazyHud';
-import { crazyKeyNames, crazyOwnsKey } from '../crazyKeys';
+import { crazyKeyNames, crazyOwnsKey, crazyPlayKey } from '../crazyKeys';
 import type { CrazyKeyNames } from '../crazyKeys';
 import type { CrazyPrefs } from '../crazyPrefs';
 import { CrazyRunner } from '../crazyRunner';
@@ -67,7 +67,7 @@ export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, 
   useEffect(() => {
     const run = new CrazyRunner({
       canvas: canvas.current!, setup, looks, mine, skill, sound, onHud: setHud, onPhase: setPhase,
-      onOver: (winner) => { setFast(false); done.current(winner); },
+      onOver: (winner) => done.current(winner),
     });
     runner.current = run;
     return () => { runner.current = null; run.dispose(); sound.dispose(); };
@@ -78,6 +78,8 @@ export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, 
   useEffect(() => { runner.current?.setSkill(skill); }, [skill]);
   useEffect(() => { if (runner.current) runner.current.reduce = reduce; }, [reduce]);
   useEffect(() => { if (runner.current) runner.current.fast = fast; }, [fast]);
+  // 빨리 감기는 구경하는 동안만이다. 판이 끝나거나 처음부터 다시 하면 꺼진다.
+  useEffect(() => { if (!hud.watching) setFast(false); }, [hud.watching]);
 
   // 판의 비율을 지키며 칸에 꽉 차게.
   useEffect(() => {
@@ -115,12 +117,15 @@ export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, 
 
   /** 받은 키면 참. */
   const press = (code: string, repeat: boolean): boolean => {
-    const act = (go: () => void) => { if (!repeat) go(); return true; };
-    if (code === 'Escape') return act(phase === 'over' ? onLeave : toggle);
-    if (code === 'KeyV') return act(() => onPrefs({ ...prefs, angle: angle === 'a' ? 'b' : 'a' }));
-    if (code === 'KeyF' && hud.watching) return act(() => setFast(!fast));
-    if (phase === 'over' && (code === 'Enter' || code === 'NumpadEnter')) return act(onLeave);
-    return phase !== 'paused' && runner.current!.keys.down(code);
+    const key = crazyPlayKey(code, phase, hud.watching);
+    if (key === null) return false;
+    if (key === 'board') return runner.current!.keys.down(code);
+    if (repeat) return true;
+    if (key === 'room') onLeave();
+    if (key === 'hold') toggle();
+    if (key === 'angle') onPrefs({ ...prefs, angle: angle === 'a' ? 'b' : 'a' });
+    if (key === 'fast') setFast(!fast);
+    return true;
   };
   const latest = useRef(press);
   useEffect(() => { latest.current = press; });

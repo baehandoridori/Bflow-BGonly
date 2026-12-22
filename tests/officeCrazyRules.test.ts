@@ -100,6 +100,21 @@ test('다른 줄기에 닿은 풍선은 같은 순간에 따라 터진다', () =
   assert.equal(match.balloons.length, 0);
 });
 
+test('줄기가 남아 있는 칸에 놓은 풍선은 곧바로 터진다 — 응가 가스가 겹쳐 있어도', () => {
+  for (const poop of [false, true]) {
+    const match = arena();
+    put(match, 0, 5, 5); put(match, 1, 12, 11);
+    match.players[0].safeUntil = 1e9;
+    match.jets.push({ id: match.nextId++, owner: 1, x: 5, z: 5, arms: [1, 1, 1, 1], from: 0, until: 30 });
+    if (poop) {
+      block(match, 7, 5, 4);
+      match.poops.push({ id: match.nextId++, owner: 1, x: 7, z: 5, from: -60, until: 200, cracked: false, pass: 0 });
+    }
+    const events = run(match, 1, { 0: { drop: true } });
+    assert.deepEqual(events.filter((e) => e.t === 'drop' || e.t === 'boom').map((e) => e.t), ['drop', 'boom'], poop ? '응가 가스와 겹친 줄기' : '줄기만');
+  }
+});
+
 test('두 줄기가 한 상자를 같이 때려도 아이템은 하나다', () => {
   const match = arena();
   match.tune.itemChance = 1;

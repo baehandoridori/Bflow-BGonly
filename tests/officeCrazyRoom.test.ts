@@ -7,7 +7,7 @@ import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
+import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
 import { canPlayCrazyArcade } from '../src/features/playground/featureFlag.ts';
 
@@ -62,6 +62,19 @@ test('사람이 모두 준비해야 하고, 연습 상대까지 준비하면 시
   const all = everyone(both);
   assert.deepEqual([ready(all), crazyReady(all)], ['1111----', { people: true, all: true }]);
   assert.equal(ready(after(all, { type: 'ready', at: 3 })), '1000----');
+});
+
+test('방이 스스로 하는 일: 사람이 모두 준비하면 연습 상대가 앞에서부터 하나씩, 다 되면 3 · 2 · 1. 나갈지 묻는 동안에는 아무것도 하지 않는다', () => {
+  const room = open(), mine = after(room, { type: 'ready', at: 0 }), all = everyone(room), rest = { bot: -1, count: false };
+  assert.deepEqual(crazyNext(room, false), rest);
+  assert.deepEqual(crazyNext(mine, false), { bot: 1, count: false });
+  assert.deepEqual(crazyNext(after(mine, { type: 'ready', at: 1 }), false), { bot: 2, count: false });
+  assert.deepEqual(crazyNext(all, false), { bot: -1, count: true });
+  assert.deepEqual([crazyNext(mine, true), crazyNext(all, true)], [rest, rest]);
+  // 시작할 수 없는 방(한쪽 팀이 빔)에서는 준비해 두었어도 연습 상대가 따라 준비하지 않는다.
+  const lopsided = after(open(2), { type: 'mode', mode: 'team' }, { type: 'team', at: 1 }, { type: 'ready', at: 0 });
+  assert.notEqual(crazyBlocked(lopsided), null);
+  assert.deepEqual(crazyNext(lopsided, false), rest);
 });
 
 test('자리 · 팀 · 맵 · 방식을 바꾸면 준비가 풀린다. 비상용과 실력은 그대로 둔다', () => {

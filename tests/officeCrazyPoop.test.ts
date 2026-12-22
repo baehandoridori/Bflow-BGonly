@@ -266,6 +266,24 @@ test('예고가 뜨기 전에는 조절판을 따르고, 뜬 뒤에는 정해진
   assert.deepEqual([closeTick(match, 0, 0), closeTick(match, 1, 1)], [221, 341]);
 });
 
+test('지금부터 조여 오게 해도 첫 겹부터 예고가 난다', () => {
+  const match = late(100);
+  startClosing(match);
+  assert.deepEqual(run(match, 125).filter((e) => e.t === 'close-warn' || e.t === 'close'), [{ t: 'close-warn', ring: 0 }, { t: 'close', ring: 0 }]);
+});
+
+test('판이 끝나면 더 조여 오지 않는다 — 결과를 보는 동안 예고도 없고, 이미 찬 곳은 그대로다', () => {
+  const early = late(8878);
+  early.over = { at: early.tick, winner: 0 };
+  assert.deepEqual(run(early, 300), []);
+  const half = late(8878);
+  run(half, 9000 - 8878);
+  assert.equal(gasOf(half, GAS.close).length, 52);
+  half.over = { at: half.tick, winner: 0 };
+  assert.deepEqual(run(half, 60 * 60), []);
+  assert.equal(gasOf(half, GAS.close).length, 52);
+});
+
 // ── 창문 방구 ─────────────────────────────────────────────────────────────────
 
 /** 자리 0 이 지고 가운데 창문에 서 있는 판. */

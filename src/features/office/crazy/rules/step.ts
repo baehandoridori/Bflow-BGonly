@@ -94,10 +94,11 @@ function take(p: CrazyPlayer, item: number): void {
 
 // ── 터지기 ────────────────────────────────────────────────────────────────────
 
-/** 이번 틱에 터질 풍선을 연쇄까지 모두 찾아 한꺼번에 터뜨린다. */
+/** 이번 틱에 터질 풍선(때가 된 것과 줄기가 남은 칸에 놓인 것)을 연쇄까지 모두 찾아 한꺼번에 터뜨린다. */
 function burst(match: CrazyMatch, events: CrazyEvent[]): void {
-  const gas = gasNow(match);
-  const first = match.balloons.filter((b) => b.at <= match.tick || gas[cellOf(b.x, b.z)] === GAS.jet);
+  const jets = new Set<number>();
+  for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => jets.add(cell));
+  const first = match.balloons.filter((b) => b.at <= match.tick || jets.has(cellOf(b.x, b.z)));
   if (first.length === 0) return;
   const blasts = chainBlasts(match.blocks, match.balloons, first), going = new Set(blasts.map((b) => b.balloon)), burnt = new Set<number>();
   match.balloons = match.balloons.filter((b) => !going.has(b));

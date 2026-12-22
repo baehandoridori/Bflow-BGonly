@@ -23,6 +23,14 @@ test('시계: 조여 오기까지의 시간을 세고, 조여 오는 동안은 �
   assert.deepEqual(clock(), { label: '방귀가 끝까지 찼어요', time: '', hurry: true });
 });
 
+test('시계: 판이 끝나면 더 세지 않는다', () => {
+  for (const tick of [100, 9400]) {
+    const match = arena(2);
+    Object.assign(match, { tick, over: { at: tick, winner: 0 } });
+    assert.deepEqual(crazyHud(match, [0], NAMES).clock, { label: '판이 끝났어요', time: '', hurry: false });
+  }
+});
+
 test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함께 보인다', () => {
   const match = arena(2, { kits: ['poop', 'none'] });
   match.tune.poopFrom = 20;

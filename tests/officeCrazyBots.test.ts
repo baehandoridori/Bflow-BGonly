@@ -1,5 +1,6 @@
 /** 미친놈들 아케이드 — 연습 상대(설계 §8): 앞날의 위험을 맞게 읽고, 피하고, 빠져나갈 길이 있을 때만 놓고, 구하고 터뜨린다. */
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import type { CrazySkill } from '../src/features/office/crazy/bots/brain.ts';
@@ -38,24 +39,48 @@ function clutter(seed: number): CrazyMatch {
   return match;
 }
 
-test('예보한 위험은 실제로 일어나는 일과 틱까지 같다 — 연쇄 · 부서질 블록 뒤 · 응가 · 창문 · 조여 오기', () => {
-  for (let seed = 1; seed <= 40; seed++) {
-    const match = clutter(seed), cast = forecast(match);
-    for (let i = 0; i < 260; i++) {
-      stepCrazy(match, [IDLE, IDLE, IDLE]);
-      const gas = gasNow(match);
-      for (let cell = 0; cell < CRAZY_CELLS; cell++) {
-        if (match.blocks[cell] !== 0) continue;
-        assert.equal(dangerAt(cast, cell, match.tick), gas[cell] !== 0, `씨앗 ${seed} · ${i + 1}틱 뒤 · (${cell % CRAZY_W}, ${Math.floor(cell / CRAZY_W)})`);
-      }
+/** 지금 예보하고 그만큼 돌리며, 블록이 없는 칸마다 예보와 실제가 같은지 본다. */
+function foretold(match: CrazyMatch, ticks: number, name: string): void {
+  const cast = forecast(match);
+  for (let i = 0; i < ticks; i++) {
+    stepCrazy(match, match.players.map(() => IDLE));
+    const gas = gasNow(match);
+    for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+      if (match.blocks[cell] !== 0) continue;
+      assert.equal(dangerAt(cast, cell, match.tick), gas[cell] !== 0, `${name} · ${i + 1}틱 뒤 · (${cell % CRAZY_W}, ${Math.floor(cell / CRAZY_W)})`);
     }
   }
+}
+
+/** 블록도 풍선도 없는 100틱째의 판. 사람은 갇히지 않고 가만히 서 있다. */
+function still(): CrazyMatch {
+  const match = arena(3);
+  match.tick = 100;
+  for (const p of match.players) p.safeUntil = 1e9;
+  return match;
+}
+
+test('예보한 위험은 실제로 일어나는 일과 틱까지 같다 — 연쇄 · 부서질 블록 뒤 · 응가 · 창문 · 조여 오기', () => {
+  for (let seed = 1; seed <= 40; seed++) foretold(clutter(seed), 260, `씨앗 ${seed}`);
+});
+
+test('예보: 지금 부는 창문 방구는 밑의 풍선을 터뜨리지 않고, 남은 줄기는 응가 가스와 겹쳐 있어도 터뜨린다', () => {
+  const windy = still();
+  windy.balloons.push({ id: windy.nextId++, owner: 0, x: 7, z: 2, from: 100, at: 220, reach: 2, pass: 0 });
+  windy.puffs.push({ id: windy.nextId++, owner: 2, x: 7, warn: 51, from: 99, until: 129, len: 6 });
+  foretold(windy, 160, '창문 방구 밑의 풍선');
+  const smoky = still();
+  block(smoky, 7, 6, 4);
+  smoky.poops.push({ id: smoky.nextId++, owner: 1, x: 7, z: 6, from: 20, until: 260, cracked: false, pass: 0 });
+  smoky.jets.push({ id: smoky.nextId++, owner: 1, x: 9, z: 6, arms: [1, 1, 0, 1], from: 90, until: 120 });
+  smoky.balloons.push({ id: smoky.nextId++, owner: 0, x: 9, z: 6, from: 100, at: 220, reach: 3, pass: 0 });
+  foretold(smoky, 160, '응가 가스와 겹친 줄기 위의 풍선');
 });
 
 /** 사람마다 연습 상대를 붙이고 끝까지(또는 몇 틱) 돌린다. */
-function play(match: CrazyMatch, skills: readonly (CrazySkill | null)[], ticks: number, seed = 1): CrazyMatch {
+function play(match: CrazyMatch, skills: readonly (CrazySkill | null)[], ticks: number, seed = 1, watch?: (match: CrazyMatch) => void): CrazyMatch {
   const bots = skills.map((skill, seat) => (skill === null ? null : createCrazyBot(seat, { skill, seed: seed * 31 + seat })));
-  for (let i = 0; i < ticks && !match.over; i++) stepCrazy(match, bots.map((bot) => bot?.think(match) ?? IDLE));
+  for (let i = 0; i < ticks && !match.over; i++) { stepCrazy(match, bots.map((bot) => bot?.think(match) ?? IDLE)); watch?.(match); }
   return match;
 }
 
@@ -135,13 +160,56 @@ test('가까운 아이템을 줍고, 상자를 부순다', () => {
   assert.deepEqual([match.blocks[cellOf(9, 5)], match.blocks[cellOf(9, 7)]], [0, 0]);
 });
 
-function full(seed: number, mode: CrazyMode, map: CrazyMapId, count: number, skill: CrazySkill): CrazyMatch {
+test('응가를 겨누는 동안에도 남이 막 놓은 풍선은 알아채는 데 시간이 걸린다', () => {
+  let threw = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const match = arena(2), bot = createCrazyBot(0, { skill: 0, seed });
+    put(match, 0, 3, 5); put(match, 1, 9, 5);
+    Object.assign(match.players[0], { cap: 0, poops: 3 });
+    let held = 0;
+    for (let i = 0; i < 1200 && (held === 0 || match.players[0].aim > 0); i++) {
+      const input = bot.think(match);
+      stepCrazy(match, [input, IDLE]);
+      if (!input.toss) continue;
+      // 겨누기 시작하자마자 곁에 곧 터질 풍선이 놓인다. 순한 맛은 빨라야 14틱 뒤에 알아챈다.
+      if (held++ === 0) match.balloons.push({ id: match.nextId++, owner: 1, x: 3, z: 6, from: match.tick, at: match.tick + 60, reach: 8, pass: 0 });
+    }
+    if (held === 0) continue; // 줄이 맞지 않아 던지지 않은 판
+    threw++;
+    assert.ok(held >= 14, `씨앗 ${seed}: ${held}틱 만에 알아챘다`);
+  }
+  assert.ok(threw >= 10, String(threw));
+});
+
+function full(seed: number, mode: CrazyMode, map: CrazyMapId, count: number, skill: CrazySkill, watch?: (match: CrazyMatch) => void): CrazyMatch {
   const match = createCrazyMatch({
     seed, mode, map, tune: { ...CRAZY_TUNE },
     players: Array.from({ length: count }, (_, i) => ({ team: (i % 2) as 0 | 1, kit: (['spray', 'mask', 'poop'] as const)[i % 3] })),
   });
-  return play(match, match.players.map(() => skill), 60 * 400, seed);
+  return play(match, match.players.map(() => skill), 60 * 400, seed, watch);
 }
+
+test('적과 겹쳐 서도 멍하니 있지 않는다 — 갇히지 않았는데 5초 넘게 한자리에 서 있는 연습 상대가 없다', () => {
+  for (const seed of [3, 7]) {
+    const stood = Array.from({ length: 8 }, () => 0);
+    let most = 0;
+    full(seed, 'solo', 'terrace', 8, 1, (match) => match.players.forEach((p, i) => {
+      stood[i] = p.state === 'on' && !p.moving ? stood[i] + 1 : 0;
+      most = Math.max(most, stood[i]);
+    }));
+    assert.ok(most < 300, `씨앗 ${seed}: ${(most / 60).toFixed(1)}초`);
+  }
+});
+
+test('규칙과 연습 상대는 어느 PC 에서나 같은 답이 나오는 셈만 쓴다', () => {
+  for (const dir of ['rules', 'bots']) {
+    for (const name of readdirSync(`src/features/office/crazy/${dir}`)) {
+      const text = readFileSync(`src/features/office/crazy/${dir}/${name}`, 'utf8');
+      const odd = text.match(/Math\.(?!(?:abs|ceil|floor|max|min|round|sign)\b)\w+|\bDate\b|\bperformance\b|from 'three/g) ?? [];
+      assert.deepEqual(odd, [], `${dir}/${name}`);
+    }
+  }
+});
 
 test('같은 씨앗이면 끝까지 같은 판이 된다', () => {
   assert.deepEqual(full(5, 'team', 'office', 4, 1), full(5, 'team', 'office', 4, 1));

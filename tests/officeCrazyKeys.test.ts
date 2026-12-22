@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CrazyKeys, crazyOwnsKey } from '../src/features/office/crazy/crazyKeys.ts';
+import { CrazyKeys, crazyOwnsKey, crazyPlayKey } from '../src/features/office/crazy/crazyKeys.ts';
 import { CrazyNet } from '../src/features/office/crazy/crazyNet.ts';
 import { CRAZY_PREFS, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { IDLE } from './helpers/crazyMatch.ts';
@@ -64,6 +64,20 @@ test('키의 주인: 마우스로 만진 막대 · 단추에 포커스가 남아
   }
   assert.deepEqual([crazyOwnsKey('ArrowLeft', slider, true), crazyOwnsKey('KeyD', slider, true)], [false, true]);
   assert.deepEqual([crazyOwnsKey('Space', button, true), crazyOwnsKey('ArrowLeft', button, true)], [false, true]);
+});
+
+test('판의 키: 도는 판에서 Tab 은 어디로도 옮겨 가지 않는다 — 단추로 가면 다음 풍선 키가 그 단추를 누른다. 멈추거나 끝나면 단추를 고른다', () => {
+  for (const phase of ['ready', 'play'] as const) for (const watching of [false, true]) assert.equal(crazyPlayKey('Tab', phase, watching), 'stay');
+  for (const phase of ['paused', 'over'] as const) assert.equal(crazyPlayKey('Tab', phase, false), null);
+});
+
+test('판의 키: Esc 는 멈춤이고 끝난 뒤에는 방으로, V 는 각도, F 는 구경할 때만 빨리 감기, Enter 는 끝난 뒤에만 방으로. 멈춘 동안에는 걷는 키를 받지 않는다', () => {
+  const phases = ['ready', 'play', 'paused', 'over'] as const, all = (code: string, watching = false) => phases.map((phase) => crazyPlayKey(code, phase, watching));
+  assert.deepEqual(all('Escape'), ['hold', 'hold', 'hold', 'room']);
+  assert.deepEqual(all('KeyV'), ['angle', 'angle', 'angle', 'angle']);
+  assert.deepEqual(all('Enter'), ['board', 'board', null, 'room']);
+  assert.deepEqual(all('KeyD'), ['board', 'board', null, 'board']);
+  assert.deepEqual([crazyPlayKey('KeyF', 'play', true), crazyPlayKey('KeyF', 'play', false)], ['fast', 'board']);
 });
 
 test('인터넷으로 했다면: 사람마다 바뀐 입력을 세어 1초 · 1분의 가장 많은 수와 하루에 할 수 있는 시간을 준다', () => {

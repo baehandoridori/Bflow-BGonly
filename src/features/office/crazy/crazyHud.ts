@@ -32,6 +32,7 @@ export interface CrazyHud {
 const RINGS = [0, 1, 2, 3, 4, 5, 6, 7] as const;
 
 function clockOf(match: CrazyMatch): CrazyHud['clock'] {
+  if (match.over) return { label: '판이 끝났어요', time: '', hurry: false };
   const next = RINGS.map((ring) => ringTick(match, ring)).find((at) => at > match.tick);
   if (next === undefined) return { label: '방귀가 끝까지 찼어요', time: '', hurry: true };
   const left = Math.ceil((next - match.tick) / CRAZY_TPS), waiting = match.tick < ringTick(match, 0);

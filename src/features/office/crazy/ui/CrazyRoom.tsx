@@ -13,7 +13,7 @@ import { CRAZY_TEAM_NAMES } from '../crazyHud';
 import { crazyKeyNames, crazyOwnsKey } from '../crazyKeys';
 import type { CrazyKeyNames } from '../crazyKeys';
 import type { CrazyPrefs } from '../crazyPrefs';
-import { crazyBlocked, crazyEntry, crazyReady, crazyTalk } from '../crazyRoom';
+import { crazyBlocked, crazyEntry, crazyNext, crazyReady, crazyTalk } from '../crazyRoom';
 import type { CrazyLine, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
 import { CrazySound } from '../crazySound';
 import { CRAZY_TEAM_COLORS } from '../render/CrazyBoard';
@@ -55,7 +55,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
   const sound = useMemo(() => new CrazySound(), []), pick = useMemo(() => new OfficeFocusPick(), []);
   const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [leaving, setLeaving] = useState(false);
   const [aloud, setAloud] = useState<readonly CrazyLine[]>([]);
-  const { muted, volume } = prefs, blocked = crazyBlocked(room), ready = crazyReady(room), { people } = crazyEntry(room), team = room.mode === 'team';
+  const { muted, volume } = prefs, blocked = crazyBlocked(room), ready = crazyReady(room), next = crazyNext(room, leaving), { people } = crazyEntry(room), team = room.mode === 'team';
   const seatsOf = (kind: CrazySeat['kind']) => room.seats.flatMap((seat, at) => (seat?.kind === kind ? [at] : []));
   const mine = [...seatsOf('me'), ...seatsOf('guest')], bots = seatsOf('bot');
 
@@ -63,18 +63,17 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
   useEffect(() => { sound.setLevel(muted ? 0 : volume); }, [sound, muted, volume]);
 
   // 사람이 모두 준비하면 연습 상대가 하나씩 따라 준비한다.
-  const slow = ready.people && !ready.all && !blocked ? bots.find((at) => !room.seats[at]!.ready) ?? -1 : -1;
   useEffect(() => {
-    if (slow < 0) return undefined;
-    const timer = setTimeout(() => change({ type: 'ready', at: slow }), 160 + Math.random() * 320);
+    if (next.bot < 0) return undefined;
+    const timer = setTimeout(() => change({ type: 'ready', at: next.bot }), 160 + Math.random() * 320);
     return () => clearTimeout(timer);
-  }, [slow, change]);
+  }, [next.bot, change]);
 
-  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀면 멈춘다.
+  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다.
   const start = useRef(onStart);
   useEffect(() => { start.current = onStart; });
   useEffect(() => {
-    if (!ready.all) return undefined;
+    if (!next.count) return undefined;
     let left = 3;
     const tick = () => {
       if (left === 0) { start.current(); return; }
@@ -83,7 +82,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     tick();
     const timer = setInterval(tick, COUNT);
     return () => { clearInterval(timer); setCount(0); };
-  }, [ready.all, sound]);
+  }, [next.count, sound]);
 
   // 새로 나온 말은 머리 위에도 잠깐 띄운다. 방에 들어오기 전의 말은 채팅 줄에만 있다.
   const heard = useRef(room.said);

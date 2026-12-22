@@ -51,14 +51,15 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   const held = new Map<number, { boom: number; pass: number }>(), doomed = new Set<number>();
 
   for (const j of match.jets) eachArmCell(j.x, j.z, j.arms, (cell) => mark(cell, -Infinity, j.until));
-  for (const puff of match.puffs) if (puff.from <= tick) for (let z = 0; z < puff.len; z++) mark(cellOf(puff.x, z), -Infinity, puff.until);
 
   let balloons = match.balloons.flatMap((b) => {
     const seen = view.see ? view.see(b) : b;
     return seen ? [{ x: b.x, z: b.z, reach: seen.reach, at: Math.max(seen.at, tick + 1), pass: b.pass }] : [];
   });
   if (view.ghost) balloons.push({ ...view.ghost });
+  // 줄기가 남은 칸의 풍선은 바로 터진다. 창문 방구는 풍선을 터뜨리지 않으므로 이 뒤에 적는다.
   for (const b of balloons) if (danger[cellOf(b.x, b.z)].some((end, i) => i % 2 === 1 && end > tick + 1)) b.at = tick + 1;
+  for (const puff of match.puffs) if (puff.from <= tick) for (let z = 0; z < puff.len; z++) mark(cellOf(puff.x, z), -Infinity, puff.until);
   let tosses = match.tosses.filter((toss) => !view.miss?.(toss)), puffs = match.puffs.filter((puff) => puff.from > tick);
 
   for (let now = tick; ;) {
