@@ -19,7 +19,8 @@ uniform float gain, rays, warmth, cloud, direction, dawn, solarPhase;
 uniform int lampCount, tetraCount;
 uniform vec2 orbs[13], focus, anchor, tetras[16], jellies[3];
 uniform vec3 impact;
-uniform float zoom;
+uniform float zoom, closeup;
+uniform sampler2D calm;
 varying vec2 vUv;
 float hash(vec2 p) {
   vec3 a=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -123,6 +124,9 @@ void main(){
   }
   vec2 refracted=sampleUV+floor(.5+bend)*texel;
   vec3 base=texture2D(artwork,refracted).rgb;
+  // Close up, sink the scenery into its own averaged water. The fish layer is
+  // untouched, so at the normal distance nothing here changes a pixel.
+  if(closeup>0.) base=mix(base,texture2D(calm,sampleUV).rgb,.62*closeup);
   float ink=smoothstep(.09,.33,max(base.g,base.r*.69));
   float night=1.-sun;
   float h=max(0.,y);
@@ -231,7 +235,7 @@ void main(){
   }
   float power=max(local.r,max(local.g,local.b));
   local*=mix(1.,stepsOf(power,6.,edgeNoise)/max(.001,power),.43);
-  color+=local*(.27+.73*ink);
+  color+=local*(.27+.73*ink)*(1.-.55*closeup);
   color+=vec3(.54,.93,1.)*glow(p-focus*scale,113.)*(.075+.12*night)*ink;
   // Pull busy reef colours back a little and project a narrow contact shadow
   // from the fish alpha. Neither the painted pixels nor the pick mask change.

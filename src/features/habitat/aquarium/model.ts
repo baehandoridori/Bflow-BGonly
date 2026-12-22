@@ -323,7 +323,7 @@ function act(t: Tank, action: Action) {
       t.water = clamp(t.water + (100 - t.water) * .5);
       t.oxygen = clamp(t.oxygen + (100 - t.oxygen) * .32);
       wave(t,'water',.5,.04);
-      return '물을 절반 갈아줬어요. 수질과 산소가 회복돼요';
+      return '물을 절반 갈았어요. 물이 맑아지고 산소도 올라가요';
     case 'clean': {
       const n = t.food.length;
       t.food = [];
@@ -349,10 +349,10 @@ function act(t: Tank, action: Action) {
       if (hasKelp(t,original)) t.clearedKelp=(t.clearedKelp??0)|(1<<original);
       if (index < 0) t.decor.push(o); else t.decor[index] = o;
       if (kind==='kelp') return '긴 해초를 심었어요. 산소가 조금씩 늘어나요';
-      if (kind==='terrace') return o.level+'단 암초를 쌓았어요';
+      if (kind==='terrace') return o.level+'층 바위를 쌓았어요';
       if (kind==='arch') return '조개가 붙은 바위문을 놓았어요';
       if (kind==='vent') return '열수구에서 보글보글 기포가 올라와요';
-      if (kind==='study') return '작은 사무실을 옮겼어요. 책상 사이로 물고기들이 지나다녀요';
+      if (kind==='study') return '작은 사무실을 옮겨 놓았어요. 책상 사이로 물고기들이 지나다녀요';
       if (kind==='coral') return '부채산호를 옮겨 심었어요';
       return kind === 'plant' ? '수초를 심었어요. 산소가 조금씩 늘어나요' : '물속에 등불을 놓았어요. 밤에 더 환해져요';
     }
@@ -445,52 +445,60 @@ export function valid(input: unknown): input is Tank {
       && (o.row===undefined || ROWS.includes(o.row))
       && (o.level===undefined || (o.kind==='terrace' && [1,2,3].includes(o.level))));
 }
+/**
+ * 지금 수조에 필요한 일 한 가지. fix 가 있으면 화면이 그 일을 바로 하는 단추를 함께 띄운다 — 무엇을 눌러야 할지 찾지 않게.
+ * 급한 것부터 본다: 산소 → 물 → 남은 먹이 → 배고픔.
+ */
+export type Advice = { text: string; fix?: { tool: string; label: string; value?: number } };
+export function advice(t: Tank): Advice {
+  if (!t.pump && t.oxygen < 60) return {text:'산소가 부족해요',fix:{tool:'pump',label:'산소 켜기',value:1}};
+  if (t.oxygen < 35) return {text:'물고기가 숨차해요. 물을 갈면 산소가 빨리 올라가요',fix:{tool:'replace',label:'물 갈기'}};
+  if (!t.filter && t.water < 65) return {text:'여과기가 꺼져서 물이 탁해지고 있어요',fix:{tool:'filter',label:'여과기 켜기',value:1}};
+  if (t.water < 50) return {text:'물이 탁해요',fix:{tool:'clean',label:'청소하기'}};
+  if (t.food.length > 12) return {text:'먹고 남은 먹이가 물을 탁하게 해요',fix:{tool:'clean',label:'청소하기'}};
+  const dolphin = t.fish.find(f => t.waves.some(w => w.grew === f.id));
+  if (dolphin) return {text:displayName(dolphin) + (dolphin.age === ADULT_TICKS ? ' · 어른 돌고래로 자랐어요!' : ' · 한 뼘 더 자랐어요!')};
+  if (t.waves.some(w => w.kind === 'birth')) return {text:'새 식구가 들어왔어요!'};
+  if (fullness(t) < 62) return t.food.length ? {text:'물고기들이 먹이를 찾아가고 있어요'}
+    : {text:'물고기들이 배고파요',fix:{tool:'feed',label:'먹이 주기'}};
+  if (t.water <= 64 || t.oxygen <= 59) return {text:'물 맑기 65%, 산소 60%를 넘기면 진주가 다시 자라요'};
+  return {text:(t.fish.length < AUTO_BIRTH_LIMIT ? '모두 건강해요 · 새 식구와 진주까지 ' : '모두 건강해요 · 다음 진주까지 ') + Math.ceil((HEALTHY_TICKS-t.care)/10) + '초'};
+}
 const aquarium: Model<Tank> = {
   presets: [
     {id:'lagoon',label:'산호 만',hint:'아기 돌고래가 자라고 상어와 가오리가 물살을 타요. 마음에 드는 친구에게 이름을 지어 주세요.'},
     {id:'reef',label:'열대 정원',hint:'다섯 어종이 사는 수조예요. 먹이를 뿌리고 헤엄치는 모습을 관찰해요.'},
-    {id:'rescue',label:'산소 부족',hint:'산소와 여과기를 켜고 물갈이로 수면에 모인 물고기를 구해요.'},
+    {id:'rescue',label:'산소 부족',hint:'산소와 여과기를 켜고 물을 갈아 물 위로 모인 물고기를 구해요.'},
     {id:'nursery',label:'치어 탄생',hint:'7초 뒤 첫 진주가 열려요. 바닥의 조개를 지켜보세요.'},
   ],
   create, valid, tick, act,
+  // 화면의 서랍에 놓이는 차례다. 맨 앞이 처음 쥐는 도구 — 들어오자마자 아무 데나 눌러도 먹이가 쏟아지지 않게 둘러보기가 먼저다.
   tools: t => [
-    {id:'feed',label:'먹이',hint:'수면 위에서 먹이를 뿌릴 위치를 눌러요. 한 번에 여섯 알씩 떨어져요',icon:Fish},
-    {id:'inspect',label:'관찰',hint:'물고기를 눌러 가까이 따라가요. 빈 곳을 누르면 전체 수조로 돌아와요',icon:ScanEye},
-    {id:'tap',label:'톡톡',hint:'유리를 톡 두드리면 기포가 떠오르고 물고기들이 흩어져요',icon:Waves},
-    {id:'pump',label:'산소',hint:'산소 공급기를 켜거나 꺼요. 기포가 올라오면 작동 중이에요',icon:Wind,immediate:true,active:t.pump},
-    {id:'filter',label:'여과기',hint:'물이 탁해지면 여과기를 켜 주세요',icon:Fan,immediate:true,active:t.filter},
-    {id:'lamp',label:'수조등',hint:'위쪽 조명을 켜거나 꺼요. 밤에는 수중 등불이 남아요',icon:Lightbulb,immediate:true,active:t.lamp},
-    {id:'replace',label:'물갈이',hint:'물을 절반 교체해 수질과 산소를 회복해요',icon:Droplets,immediate:true},
-    {id:'clean',label:'청소',hint:'남은 먹이와 이끼를 치우고 수질을 개선해요',icon:Brush,immediate:true},
-    {id:'plant',label:'수초',hint:'원하는 위치 아래에 수초를 심어요. 산소 공급을 도와요',icon:Sprout},
-    {id:'kelp',label:'긴 해초',hint:'원하는 바닥 칸에 길게 자란 해초를 심어요. 처음 있던 해초도 치우기로 정리할 수 있어요',icon:Leaf},
-    {id:'lantern',label:'등불',hint:'바닥 칸에 빛을 내는 등불을 놓아요',icon:Lamp},
-    {id:'arch',label:'바위문',hint:'모래 위에 놓을 곳을 눌러요. 같은 자리에 놓으면 교체돼요',icon:Castle},
-    {id:'terrace',label:'단층 암초',hint:'위에서 1~3단 높이를 고르고 바닥 칸을 눌러요',icon:Mountain},
-    {id:'coral',label:'부채산호',hint:'바닥에 붉은 부채산호를 심어요. 같은 자리에 놓으면 교체돼요',icon:Shell},
-    {id:'vent',label:'열수구',hint:'빛과 잔기포가 솟는 해저 열수구를 놓아요',icon:Flame},
-    {id:'study',label:'잠긴 사무실',hint:'모래 바닥에 작은 책상과 책장을 놓아요',icon:Monitor},
-    {id:'erase',label:'치우기',hint:'장식이 있는 바닥 칸을 눌러요. 가장자리의 긴 해초도 치울 수 있어요',icon:Eraser},
-    {id:'adopt',label:'입양',hint:species.length + '종 중에서 골라요. 최대 ' + MAX_FISH + '마리까지 키울 수 있어요',icon:Sparkles,disabled:t.fish.length >= MAX_FISH},
+    {id:'inspect',label:'둘러보기',hint:'물고기를 누르면 가까이 따라가요. 빈 곳을 누르면 전체 수조로 돌아와요',icon:ScanEye},
+    {id:'tap',label:'유리 톡톡',hint:'유리를 톡 두드려 보세요. 물결이 퍼지고 물고기들이 놀라 흩어져요',icon:Waves},
+    {id:'feed',label:'먹이 주기',hint:'먹이를 뿌릴 곳을 물 위에서 눌러 주세요. 한 번에 여섯 알씩 떨어져요',icon:Fish},
+    {id:'clean',label:'청소하기',hint:'누르면 바로 남은 먹이와 이끼를 치워요. 물이 맑아져요',icon:Brush,immediate:true},
+    {id:'replace',label:'물 갈기',hint:'누르면 바로 물을 절반 갈아요. 물 맑기와 산소가 함께 올라가요',icon:Droplets,immediate:true},
+    {id:'pump',label:'산소',hint:'산소 공급기를 켜고 꺼요. 켜 두면 산소가 천천히 차올라요',icon:Wind,immediate:true,active:t.pump},
+    {id:'filter',label:'여과기',hint:'여과기를 켜고 꺼요. 켜 두면 물이 천천히 맑아져요',icon:Fan,immediate:true,active:t.filter},
+    {id:'lamp',label:'수조등',hint:'수조 위쪽 불을 켜고 꺼요. 밤에는 물속 등불이 남아요',icon:Lightbulb,immediate:true,active:t.lamp},
+    {id:'adopt',label:'데려오기',hint:species.length + '종 가운데 골라 새 식구로 데려와요. 모두 ' + MAX_FISH + '마리까지 살 수 있어요',icon:Sparkles,disabled:t.fish.length >= MAX_FISH},
+    {id:'plant',label:'수초 화분',hint:'놓을 바닥 칸을 눌러 주세요. 산소가 조금씩 늘어나요',icon:Sprout},
+    {id:'kelp',label:'긴 해초',hint:'심을 바닥 칸을 눌러 주세요. 산소가 조금씩 늘어나요',icon:Leaf},
+    {id:'coral',label:'부채산호',hint:'놓을 바닥 칸을 눌러 주세요. 장식이 있던 칸이면 바뀌어요',icon:Shell},
+    {id:'arch',label:'바위문',hint:'놓을 바닥 칸을 눌러 주세요. 물고기들이 사이로 지나다녀요',icon:Castle},
+    {id:'terrace',label:'층층 바위',hint:'위에서 높이를 고르고 놓을 바닥 칸을 눌러 주세요',icon:Mountain},
+    {id:'vent',label:'열수구',hint:'놓을 바닥 칸을 눌러 주세요. 빛과 잔기포가 솟아올라요',icon:Flame},
+    {id:'lantern',label:'등불',hint:'놓을 바닥 칸을 눌러 주세요. 밤에 더 환해요',icon:Lamp},
+    {id:'study',label:'작은 사무실',hint:'책상과 책장을 놓을 바닥 칸을 눌러 주세요',icon:Monitor},
+    {id:'erase',label:'치우기',hint:'치울 장식이 있는 칸을 눌러 주세요. 가장자리의 긴 해초도 치울 수 있어요',icon:Eraser},
   ],
   stats: t => [
     {label:'물고기',value:t.fish.length+'마리'},
-    meter('산소', t.oxygen), meter('수질', t.water), meter('포만감', fullness(t)),
+    meter('산소', t.oxygen), meter('물 맑기', t.water), meter('배부름', fullness(t)),
     {label:'진주',value:t.pearls+'개'},
   ],
-  status: t => {
-    if (!t.pump && t.oxygen < 60) return '산소가 부족해요. 산소 공급기를 켜고 물을 갈아 주세요';
-    if (t.oxygen < 35) return '산소를 공급 중이에요. 물갈이를 하면 더 빨리 회복돼요';
-    if (!t.filter && t.water < 65) return '물이 탁해요. 청소 후 여과기를 켜 주세요';
-    if (t.water < 50) return '여과 중이에요. 청소나 물갈이로 수질을 개선해 주세요';
-    if (t.food.length > 12) return '남은 먹이는 물을 탁하게 해요. 청소로 걷어 주세요';
-    const dolphin = t.fish.find(f => t.waves.some(w => w.grew === f.id));
-    if (dolphin) return displayName(dolphin) + (dolphin.age === ADULT_TICKS ? ' · 어른 돌고래로 자랐어요!' : ' · 한 뼘 더 자랐어요!');
-    if (t.waves.some(w => w.kind === 'birth')) return '새 식구가 들어왔어요!';
-    if (fullness(t) < 62) return '포만감이 62% 이상이 되도록 먹이를 조금씩 주세요';
-    if (t.water <= 64 || t.oxygen <= 59) return '수질 65%, 산소 60% 이상으로 유지하면 진주가 자라요';
-    return (t.fish.length < AUTO_BIRTH_LIMIT ? '다음 치어와 진주까지 ' : '다음 진주까지 ') + Math.ceil((HEALTHY_TICKS-t.care)/10) + '초';
-  },
+  status: t => advice(t).text,
   describe: t => ({coordinates:'top left (0,0), bottom right (1,1)', ...t, fullness: fullness(t),
     fish: t.fish.map(f => ({...f, name:f.name ?? (f.art ? '그림 물고기' : species[f.kind]), growth:growthLabel(f),behavior:behavior(t,f)}))}),
 };

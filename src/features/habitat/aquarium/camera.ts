@@ -15,6 +15,11 @@ export class TankCamera {
   private tx = .5;
   private ty = .5;
 
+  /** 확대 · 이동이 끝나 가만히 있는가. 움직이는 동안에는 화면 주사율대로 그린다. */
+  get settled() {
+    return this.zoom === this.goal && (this.follow > 0 || Math.abs(this.x-limit(this.zoom,this.tx)) + Math.abs(this.y-limit(this.zoom,this.ty)) < .002);
+  }
+
   reset() {
     this.follow = 0;
     this.goal = 1;

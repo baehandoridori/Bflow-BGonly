@@ -19,6 +19,7 @@ export class Session<S> {
   private until = 0;
   private lastFrame = 0;
   private lastUI = 0;
+  private shown = '';
   private remainder = 0;
   private message = '';
   readonly team?: SharedWorld<S>;
@@ -155,6 +156,19 @@ export class Session<S> {
     this.tell('30초가 지났어요. ' + this.status);
   }
 
+  /** 화면의 글과 단추에 드러나는 값만 모은 글. 0.2초마다 견주어 달라졌을 때만 화면을 다시 그린다(물고기 정보는 1초에 한 번). */
+  private signature() {
+    const v = this.view, lens = v.tankCamera, team = this.team, cell = v.floorCell;
+    return [
+      this.world && Math.floor(this.world.tick / 10), this.status, this.feedback, this.warning, this.temporary, this.undoStack.length,
+      ...this.stats.map(s => s.value), ...this.tools.map(t => `${t.active}${t.disabled}`),
+      v.tool, v.speed, v.pixel, v.floorRow, v.floorLevel, cell && `${cell.row}/${cell.col}`,
+      lens && [Math.round(lens.zoom * 100), lens.follow, lens.cinema, lens.labels].join(),
+      v.greetings?.map(g => `${g.id}${g.greeting}`).join(),
+      team && [team.notice, team.error, team.dirty, team.resting, team.record?.revision, team.addingFish, team.confirmedSerial].join('|'),
+    ].join('\n');
+  }
+
   private render(now: number) {
     const world = this.world;
     if (!world) return;
@@ -183,7 +197,11 @@ export class Session<S> {
           if (this.team) this.team.advance();
           else if (this.lastFrame) this.advance(Math.min(500, now - this.lastFrame) * this.view.speed);
           this.render(now);
-          if (now - this.lastUI > 200) { this.refresh(); this.lastUI = now; }
+          if (now - this.lastUI > 200) {
+            this.lastUI = now;
+            const shown = this.signature();
+            if (shown !== this.shown) { this.shown = shown; this.refresh(); }
+          }
         }
         this.lastFrame = now;
         handle = requestAnimationFrame(frame);

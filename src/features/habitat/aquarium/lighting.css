@@ -1,42 +1,25 @@
-.tank-clock { z-index:4; font-variant-numeric:tabular-nums }
-.tank-clock .tank-clock-readout {color:#f4f8ff; padding:0 8px; font-size:12px; gap:8px}
-.tank-clock-readout svg {width:15px}
-.tank-clock .tank-clock-readout[aria-expanded=true] {background:#22516b}
+/* 시간과 조명. 사무실의 날씨 단추(office-weather.css)와 같은 자리에서 아래로 펼쳐진다. */
+.tank-clock { position:relative }
 .tank-clock-panel {
-  position:absolute; top:calc(100% + 6px); right:0; width:min(290px, calc(100cqw - 20px));
-  /* The canvas is the size container, so wrapped header and tool rows are already excluded. */
-  max-height:calc(100cqh - 66px); overflow:auto; overscroll-behavior:contain; padding:12px 15px;
-  background:#0b192bef; color:#edf7ff; box-shadow:0 12px 28px #04152e52;
-  border:1px solid #7291b767; border-radius:12px; font-size:13px; scrollbar-width:thin;
+  position:absolute; top:calc(100% + 6px); left:0; width:min(280px, calc(100cqw - 24px)); max-height:calc(100cqh - 100px); overflow:auto; overscroll-behavior:contain;
+  display:grid; gap:8px; padding:12px; border:1px solid var(--edge); border-radius:12px; background:rgb(var(--color-bg-card) / .97); font-size:12px; scrollbar-width:thin;
+  box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha));
 }
-.tank-clock-panel header,.tank-clock-row,.tank-clock-scale {
-  display:flex; align-items:center; justify-content:space-between; gap:7px
-}
-.tank-clock-panel header {
-  position:sticky; top:-12px; z-index:1; margin:-12px -15px 7px; padding:7px 10px 4px 15px;
-  background:#0b192b; font-size:15px;
-}
-.tank-clock-panel header button {padding:0 4px; min-width:32px; min-height:32px}
-.tank-clock-panel button {font-size:12px}
-.tank-clock-panel button svg {width:14px}
-.tank-clock-row span {margin-left:auto;color:#a4cadd;font-size:12px}
-.tank-clock-row button[aria-pressed=true] {color:#9eeaff;background:#1b4359}
-.tank-clock-row strong {color:#b6eaff}
-.tank-clock-panel input {width:100%; min-width:0; margin:0; accent-color:#87dcfa; height:22px; cursor:pointer; touch-action:pan-y}
-.tank-clock-panel>input {display:block; appearance:none; margin:9px 0 6px; background:linear-gradient(90deg,#545caa,#e193a9,#ffecad,#6cc7ff,#fcc67f,#b67687,#545caa); border-radius:6px; height:9px}
-.tank-clock-panel>input::-webkit-slider-thumb {appearance:none; width:10px; height:18px; border:2px solid #fff; border-radius:3px; background:#143858; box-shadow:0 1px 5px #06192c99}
-.tank-clock-panel .tank-clock-scale {font-size:10px; color:#b1c3d7; border-bottom:1px solid #35435a; margin-bottom:6px; padding-bottom:10px}
-.tank-clock-panel label {display:grid; align-items:center; grid-template-columns:48px 1fr 39px; gap:7px; min-height:28px; font-size:12px}
-.tank-clock-panel output {text-align:right; color:#dff5ff}
-.tank-clock-panel p {font-size:11px; color:#b4c9de; padding:6px 0 0; margin:0}
-@container habitat (max-width:970px) {
-  .tank-clock>button {padding:0 5px}
-  .tank-clock .tank-clock-readout {padding:0 4px;gap:4px}
-}
-@container habitat (max-width:740px) {
-  .tank-clock-panel {top:auto;bottom:calc(100% + 6px)}
-}
-@container tank (height < 175px) {
-  .tank-clock-panel {position:fixed; inset:5px 5px 5px auto; max-height:none}
-}
-
+.tank-clock-panel header, .tank-clock-row, .tank-clock-scale { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.tank-clock-panel strong { font-size:13px; font-weight:600 }
+.habitat .tank-clock-panel button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:28px; padding:0 8px; border-radius:7px }
+.habitat .tank-clock-panel button:hover { background:var(--tint) }
+.habitat .tank-clock-panel :is(.tank-clock-auto, .tank-clock-periods button) { border:1px solid var(--edge); background:var(--page) }
+.habitat .tank-clock-panel button[aria-pressed=true] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600 }
+.tank-clock-periods { display:grid; grid-template-columns:repeat(4,1fr); gap:4px }
+.habitat .tank-clock-periods button { padding:0 }
+.tank-clock-panel input { width:100%; min-width:0; height:22px; margin:0; accent-color:rgb(var(--color-accent)); cursor:pointer; touch-action:pan-y }
+.tank-clock-panel > input { appearance:none; height:9px; margin:6px 0 0; border-radius:6px; background:linear-gradient(90deg,#3f4684,#d98ba0,#ffe6a0,#6cbff0,#f7bd76,#a8637c,#3f4684) }
+.tank-clock-panel > input::-webkit-slider-thumb { appearance:none; width:12px; height:20px; border:2px solid #fff; border-radius:3px; background:rgb(var(--color-accent)); box-shadow:0 0 0 1px #1d1b26 }
+.tank-clock-scale { color:var(--dim); font-size:11px }
+.tank-clock-row { padding-top:8px; border-top:1px solid var(--edge) }
+.tank-clock-panel label { display:grid; grid-template-columns:48px 1fr 39px; align-items:center; gap:8px }
+.tank-clock-panel label input { appearance:none; height:6px; border-radius:999px; background:var(--edge) }
+.tank-clock-panel label input::-webkit-slider-thumb { appearance:none; width:14px; height:14px; border-radius:50%; background:rgb(var(--color-accent)) }
+.tank-clock-panel output { text-align:right; font-variant-numeric:tabular-nums }
+.tank-clock-panel p { margin:0; color:var(--dim); line-height:1.5; word-break:keep-all }

@@ -333,11 +333,14 @@ Electron + React 18 + TypeScript + Tailwind CSS + Zustand + react-grid-layout + 
 - 사무실 가구의 유리는 `habitat/glass.ts`를 통해 계정별로 마지막에 고른 공동 또는 개인 수조의 물고기와 직접 그린 그림을 읽는다. 조회만으로 저장·먹이·번식을 실행하지 않는다. `officeTankGlass.ts`가 모든 가구의 앞뒷면·옆면에 쓸 작은 그림 두 장을 갱신한다. `OfficeStage`는 유리가 보일 때만 갱신하며, 일반 실내에서 정지 중이면 이미 그린 방의 색과 깊이를 재사용한다. 수조 배경 테마는 개인별 설정이다.
 - 사무실 조명 효과가 켜져 있어도 정지 중에는 수조 유리만 갱신한다. `OfficeStage`가 직전 방의 색·깊이와 가림 영역을 사용하며 움직임이나 조명이 바뀌면 방 전체를 갱신한다. 가구 편집, 실외 시점, 스텐실 미지원 시 기존 방식으로 그린다.
 - 수조 고정 부분은 `officeFurnitureMesh.ts`에서 단색·수납장·수면 세 묶음으로 그린다. `officeLit.ts`는 정점 색을 유지하며 양쪽 재질의 변경을 확인한다. `OFFICE_HAND_ON`으로 손전등이 비활성화된 빌드에서만 손전등 전용 광원을 생략한다. 점등·소등을 비교할 때는 물고기 갱신과 방 전체 갱신을 구분한다.
-- 설치된 책상·의자·수조는 `batchBody`에서 몸체만 묶는다. 미리보기와 유리·모니터 그림·책상 소품은 분리한다. `OfficeScene.overlay`는 같은 물체와 행렬을 쓰면서 가림 처리의 광원 목록을 방과 분리한다. `OfficeLighting.step`에서 같은 입력을 재사용해도 시간·날씨·블라인드와 배치, 점멸·불꽃·손전등 변화는 계속 반영하고 보행과 그림자 갱신을 유지한다.
-- 수조 안의 `officeDecor.ts`는 사무실 가구의 원본 픽셀을 읽는다. `windowView.ts`는 축소 시에만 창밖을 그린다. `aquarium/outlook`은 2026-12-21 기준 테라스 작업 트리의 원경 10차 모듈 3개를 수족관에 격리한 것이다. 테라스 통합 시 원경 모듈의 일치 여부를 확인하고 공용 경로로 다시 연결한다.
+- `batchBody`는 수조의 몸체만 묶는다. 책상·의자처럼 여러 개 놓는 가구는 `OfficeFurnitureBatches`가 묶는다(두 벌로 묶지 않는다). `OfficeScene.overlay`는 같은 물체와 행렬을 쓰면서 가림 처리의 광원 목록을 방과 분리한다. `OfficeLighting.step`에서 같은 입력을 재사용해도 시간·날씨·블라인드와 배치, 점멸·불꽃·손전등 변화는 계속 반영하고 보행과 그림자 갱신을 유지한다.
+- 수조 안의 `officeDecor.ts`는 사무실 가구의 원본 픽셀을 읽는다. `windowView.ts`는 축소 시에만 창밖을 그리며 사무실의 `render/terraceView.ts`를 그대로 쓴다(사본을 다시 만들지 않는다).
 - `floor.ts`가 바닥 16열과 뒤·중간·앞을 계산한다. `decor[].row`는 0~2, `clearedKelp`는 처음부터 있는 해초 여섯 무리의 제거 여부(0~63)다. 기존 저장에는 둘 다 생략할 수 있다. 공동 수조 검증 SQL과 로컬 판정을 함께 확인한다.
+- 수조 안의 그림(물고기·해초·산호·바위·모래·배경 네 가지·물빛·노을·밤빛)은 처음 만든 그대로 둔다(한솔 결정 2026-12-23 — 사무실 도트 규칙으로 다시 그려 봤으나 처음 것이 낫다고 했다). 사무실 톤에 맞춘다며 다시 그리거나 색·빛을 바꾸지 않는다. 뒤쪽 풍경은 물고기의 절반 횟수로만 다시 그린다(`stage.ts`의 `lastScenery`, 그림은 같다).
+- 확대하면 물고기에 초점을 맞춘다(한솔 결정). `stage.ts`의 `closeup`(확대 1.12~2.02배에서 0→1)이 풍경·장식을 그 풍경을 아주 작게 줄인 색(`calm`)으로 가라앉히고 유리 앞 풀·바위를 걷는다. 물고기 그림은 건드리지 않고, 평상시 배율에서는 값이 0이라 아무것도 바뀌지 않으며, 바닥을 꾸미는 동안에도 0이다.
+- 수족관 화면의 단추는 `Habitat.tsx` 한곳이다. 위쪽은 사무실 화면과 같은 자리·모양, 아래는 이름 붙은 서랍이다. 도구 이름·안내는 `model.ts`의 `tools`, 할 일 단추는 `advice` 하나에서 나온다. 색은 `--color-*`를 쓰고(나무 장만 예외), 화면은 `Session.signature`가 달라졌을 때만 다시 그리므로 화면에 새 값을 보이면 그 글에도 더한다.
 - 실제 공동 수조는 `src/shared/habitat.ts` 계약과 기존 사무실 세션을 사용한다. `officeServerIpc.ts` → `officeServerStore.ts` → `office_session_habitat_read/save`에서 시각과 저장 번호를 받아, 충돌 시 새 상태에 내 조작만 다시 적용한다. 아직 저장되지 않은 치어 번호가 다른 물고기에 배정되면 선택·방생 확인을 초기화한다.
-- 테스트 모드의 공동 저장은 브라우저 내 Web Locks와 localStorage를 사용한다. 개인 연습은 공동 저장과 분리한다. 운영 적용 전 `DEVLOG/migrations/2026-12-21-office-aquarium.sql`과 대응 검증 SQL을 따로 검토한다. 로컬 확인은 `npm run test:habitat`, `npm run test:office`, `npm run demo:aquarium`으로 한다.
+- 테스트 모드의 공동 저장은 브라우저 내 Web Locks와 localStorage를 사용한다. 개인 연습은 공동 저장과 분리한다. 서버 글 `DEVLOG/migrations/2026-12-21-office-aquarium.sql`은 2026-12-23에 운영 DB에 적용했다(적용 번호 `20261222191725`). 고칠 때는 새 파일로 더하고, 대응 검증 SQL(`DEVLOG/verification/2026-12-21-office-aquarium-smoke.sql`)을 끝에서 되돌리는 예행으로 먼저 돌린다. 로컬 확인은 `npm run test:habitat`, `npm run test:office`, `npm run demo:aquarium`으로 한다.
 
 ## 워크플로우 규칙
 

@@ -3,14 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type 
 import type { TerraceSelection } from '../office/render/terraceWeather';
 import { keepTabInside } from '../office/ui/OfficeBoardPanel';
 import {
-  ArrowLeft, Check, ChevronDown, HelpCircle, Fish, FlaskConical, Image as ImageIcon,
-  Maximize, Minimize, MousePointer2, Pause, Play, RotateCcw, Waves,
-  Undo2, User, Users, X, Pencil, BookOpen, Minus, Plus, Tags, MonitorPlay, Footprints,
+  ArrowLeft, Check, Footprints, HelpCircle, Maximize, Minimize, Minus, MonitorPlay, Pause, Play, Plus,
+  Settings, Tags, Undo2, User, Users,
 } from 'lucide-react';
 import type { Action, Tool } from './types';
 import { Session } from './session';
 import { officeRepo, previewRepo } from './repository';
-import aquarium, { isLandscaping, type Tank, MAX_FISH } from './aquarium/model';
+import aquarium, { advice, isLandscaping, type Advice, type Tank, MAX_FISH } from './aquarium/model';
 import { inCell, originalKelp, hasKelp, ROWS, rowName, floorY } from './aquarium/floor';
 import FishPainter from './aquarium/FishPainter';
 import FishBook, { FishStatus } from './aquarium/FishBook';
@@ -20,6 +19,7 @@ import { TankLighting, useTankLighting, type TankLightingState } from './aquariu
 import type { RoomLights } from './aquarium/illumination';
 import { readTankTheme, saveTankTheme, type TankTheme } from './aquarium/themes';
 import { ThemePicker } from './aquarium/ThemePicker';
+import { TankIcon } from './aquarium/TankIcon';
 
 interface Place {
   userId: string;
@@ -33,12 +33,6 @@ interface Place {
     school:MutableRefObject<Tank['fish']|undefined>}>;
   startWalking?: boolean;
 }
-
-const colors: Record<string,string> = {
-  lamp:'#ffcc72', lantern:'#ffcc72', feed:'#ffbf83', inspect:'#adcefb', tap:'#83d7f6', pump:'#99dbff', filter:'#75e3ca',
-  replace:'#6ac9ff', plant:'#84dd9e', kelp:'#4fe1b4', clean:'#e6c3fa', adopt:'#ffcf79', paint:'#ffacb4', book:'#97e1fc',
-  arch:'#d3b395', terrace:'#a2dda7', coral:'#ffa0a0', vent:'#ffc27b', study:'#babaf6', erase:'#cccbdd',
-};
 
 export default function Habitat(place: Place) {
   const [team, chooseTeam] = useState(place.together ?? !!place.onExit);
@@ -95,6 +89,28 @@ interface BoardProps extends Place {
   toggle: () => void;
 }
 
+/** 수조 아래 서랍의 묶음. 하는 일이 같은 것끼리 이름을 붙여 둔다 — 무엇을 하고 싶은지만 알면 어느 서랍인지 보이게. */
+const drawers = [
+  { name:'구경', ids:['inspect','tap'] },
+  { name:'돌보기', ids:['feed','clean','replace'] },
+  { name:'장치', ids:['pump','filter','lamp'] },
+  { name:'물고기', ids:['book','adopt','paint'] },
+  { name:'꾸미기', ids:['deco','theme'] },
+];
+/** 꾸미는 동안에는 같은 자리의 서랍이 장식으로 바뀐다. */
+const decoDrawers = [
+  { name:'심기', ids:['plant','kelp','coral'] },
+  { name:'놓기', ids:['arch','terrace','vent','lantern','study'] },
+  { name:'정리', ids:['erase','edge'] },
+];
+type Entry = { id:string; label:string; hint:string; active?:boolean; states?:readonly [string,string]; note?:string; disabled?:boolean; tool?:Tool };
+
+const gaugeTips: Record<string,string> = {
+  산소:'줄어들면 산소 공급기를 켜거나 물을 갈아 주세요',
+  '물 맑기':'줄어들면 여과기를 켜거나 청소해 주세요',
+  배부름:'줄어들면 먹이를 주세요. 너무 많이 주면 물이 탁해져요',
+};
+
 function Board(props: BoardProps) {
   const { preview, team, name, userId, onExit, setTeam, full, toggle } = props;
   const officePreview = preview && !!onExit;
@@ -102,7 +118,7 @@ function Board(props: BoardProps) {
   const [session, setSession] = useState<Session<Tank>>();
   const [failure, setFailure] = useState('');
   const [attempt, retry] = useState(0);
-  const [panel, setPanel] = useState<'test'|'help'|'book'|'paint'|'adopt'|'theme'>();
+  const [panel, setPanel] = useState<'settings'|'help'|'book'|'paint'|'adopt'|'theme'>();
   const [waking,wake] = useState(false);
   const fade = useRef<ReturnType<typeof setTimeout>>();
   useEffect(()=>()=>clearTimeout(fade.current),[]);
@@ -124,11 +140,13 @@ function Board(props: BoardProps) {
       const close = s.attach(canvas.current!, aquariumStage, setFailure, preview);
       return () => { live = false; close(); };
     } catch (reason) {
-      setFailure('WebGL 2 화면을 열 수 없어요. 그래픽 가속을 켠 Chrome이나 Edge에서 다시 열어 주세요.');
+      setFailure('수조 그림을 열 수 없어요. 앱을 다시 켜도 그대로면 한솔에게 알려 주세요.');
       console.error(reason);
     }
   }, [preview, name, userId, team, attempt, officePreview]);
 
+  // 열거나 수조를 바꾸면 포커스는 무대에 둔다. '사무실로' 단추에 두면 Space 한 번에 사무실로 나가 버린다.
+  useEffect(() => { if (onExit) canvas.current?.focus({preventScroll:true}); }, [!!onExit, attempt]);
   const {light:tankLight} = props.lighting;
   useLayoutEffect(()=>{
     if (!session) return;
@@ -137,7 +155,8 @@ function Board(props: BoardProps) {
   },[session,tankLight,props.theme]);
 
   const tools = session?.tools ?? [];
-  const lens = session?.view.tankCamera;
+  const view = session?.view;
+  const lens = view?.tankCamera;
   const tank = session?.world?.state;
   useLayoutEffect(()=>{
     const {school}=props;
@@ -145,8 +164,9 @@ function Board(props: BoardProps) {
     school.current=tank?.fish;
     return ()=>{school.current=undefined;};
   },[props.school,tank?.fish]);
-  const addingFish = session?.team?.addingFish;
-  const confirmedSerial = session?.team?.confirmedSerial;
+  const shared = session?.team;
+  const addingFish = shared?.addingFish;
+  const confirmedSerial = shared?.confirmedSerial;
   const previousSerial = useRef<number>();
   useLayoutEffect(() => {
     if (lens && previousSerial.current !== undefined && lens.follow > previousSerial.current) lens.reset();
@@ -159,6 +179,7 @@ function Board(props: BoardProps) {
     if(on && lens.follow) lens.reset();
     if(on) reveal();
     refresh();
+    canvas.current?.focus({preventScroll:true});
   };
   const watch = (id:number) => {
     session?.select('inspect');
@@ -185,25 +206,40 @@ function Board(props: BoardProps) {
     if(action.name) lens.labels=true;
     setPanel(undefined);
   }
-  if(tank) tools.push(
-    {id:'paint',label:'그리기',icon:Pencil,hint:'직접 그린 물고기는 내가 수조에 다가가면 알아보고 반겨요'},
-    {id:'book',label:'내 물고기',icon:BookOpen, disabled:addingFish,
-      hint:addingFish ? '새 식구를 저장 중이에요' : '이름을 짓고 성장과 포만감을 확인하거나 한 마리를 따라가요'},
+
+  const editing = !!view && !lens?.cinema && isLandscaping(view.tool);
+  const entries: Entry[] = tools.map(tool => ({
+    ...tool, tool, ...(tool.active === undefined ? {} : { states:['켜짐','꺼짐'] as const }),
+    ...(tool.id === 'adopt' && tool.disabled ? { hint:'수조가 가득 찼어요. 내 물고기에서 한 마리를 바다로 보내면 자리가 나요' } : {}),
+  }));
+  if (tank) entries.push(
+    {id:'book',label:'내 물고기',note:String(tank.fish.length),disabled:addingFish,
+      hint:addingFish ? '새 식구를 저장하고 있어요. 잠시 뒤에 열어 주세요' : '이름을 지어 주고, 얼마나 자랐는지 보고, 한 마리를 따라가요'},
+    {id:'paint',label:'그려 넣기',hint:'물고기를 직접 그려서 풀어 줘요. 그린 사람이 수조 앞에 오면 알아보고 반겨요'},
+    {id:'deco',label:'장식 놓기',note:tank.decor.length+'/12',hint:'해초 · 바위 · 등불을 골라 바닥에 놓아요'},
+    {id:'theme',label:'풍경 바꾸기',hint:'뒤로 보이는 바다 풍경을 골라요. 내 화면에만 적용돼요'},
+    {id:'edge',label:'양쪽 해초',active:tank.clearedKelp!==63,states:['심음','치움'],
+      hint:'양쪽 끝에 처음부터 있던 긴 해초를 한 번에 치우거나 되살려요'},
   );
+  const entry = (id:string) => entries.find(e => e.id === id);
+  const shelf = editing ? decoDrawers : drawers;
+  const order = shelf.flatMap(d => d.ids);
+
   function finishFloor() {
     if(!session)return;
     session.view.floorRow=undefined;
     session.select('inspect');
   }
-  const choose = (tool: Tool) => {
-    if (!session || tool.disabled) return;
-    if (isLandscaping(session.view.tool) && !isLandscaping(tool.id)) finishFloor();
-    if(tank && (tool.id==='paint'||tool.id==='adopt'||tool.id==='book')) {
-      setPanel(tool.id);
-      return;
-    }
-    if (tool.immediate) session.act({ tool: tool.id, value: tool.active === undefined ? undefined : Number(!tool.active) });
-    else session.select(tool.id);
+  const choose = (id:string) => {
+    const pick = entry(id);
+    if (!session || !pick) return;
+    if (pick.disabled) { session.tell(pick.hint); return; }
+    if (id==='edge') { session.act({tool:'edgeKelp',value:pick.active?0:1}); return; }
+    if (editing && !isLandscaping(id)) finishFloor();
+    if (id==='deco') { session.select('plant'); return; }
+    if (id==='paint'||id==='adopt'||id==='book'||id==='theme') { setPanel(id); return; }
+    if (pick.tool?.immediate) session.act({ tool:id, value: pick.active === undefined ? undefined : Number(!pick.active) });
+    else session.select(id);
   };
   function speed(n: number) {
     if (!session || team) return;
@@ -216,9 +252,12 @@ function Board(props: BoardProps) {
       if (panel==='paint' || panel==='book' || panel==='adopt' || panel==='theme' || ev.target instanceof HTMLInputElement) return;
       if (!panel && lens && !ev.ctrlKey && !ev.metaKey && (ev.code==='KeyH'||(ev.key==='Escape' && lens.cinema))) cinema(!lens.cinema);
       else if (ev.key === 'Escape') {
+        // 한 번에 한 단계만 뒤로: 열린 것 → 꾸미기 → 쥔 도구 → 따라가던 물고기 → 크게 보기 → 사무실로.
         if (panel) setPanel(undefined);
+        else if (canvas.current?.closest('.habitat')?.querySelector('.tank-clock-panel')) return;
         else if (isLandscaping(session.view.tool)) finishFloor();
-        else if (canvas.current?.parentElement?.querySelector('.tank-clock-panel')) return;
+        else if (session.view.tool !== 'inspect') session.select('inspect');
+        else if (lens?.follow) { lens.reset(); refresh(); }
         else if (full && !document.fullscreenElement) toggle();
         else if (!full && onExit) onExit();
         else return;
@@ -227,7 +266,7 @@ function Board(props: BoardProps) {
       else if (ev.ctrlKey || ev.metaKey) return;
       else if (ev.code === 'KeyF') toggle();
       else if (ev.code === 'Space' && !team && !(ev.target instanceof HTMLButtonElement && ev.target.matches(':focus-visible'))) speed(session.view.speed ? 0 : 1);
-      else if (/^[1-9]$/.test(ev.key) && tools[Number(ev.key)-1]) choose(tools[Number(ev.key)-1]);
+      else if (/^[1-9]$/.test(ev.key) && order[Number(ev.key)-1]) choose(order[Number(ev.key)-1]);
       else return;
       ev.preventDefault();
       ev.stopPropagation();
@@ -236,161 +275,177 @@ function Board(props: BoardProps) {
     return () => window.removeEventListener('keydown', key, true);
   });
 
-  const view = session?.view;
-  const current = tools.find(t => t.id === view?.tool) ?? tools[0];
-  const editing=!!view && !lens?.cinema && isLandscaping(view.tool);
   const cell=view?.floorCell;
   const here=cell && tank ? tank.decor[inCell(tank,cell)]?.kind ?? (hasKelp(tank,originalKelp(cell))?'kelp':undefined) : undefined;
-  const item=tools.find(t=>t.id===(here==='lamp'?'lantern':here))?.label;
-  const hint = tools.find(t => t.id === hover) ?? current;
-  const shared = session?.team;
-  const stat = session?.stats ?? [];
+  const item=entry(here==='lamp'?'lantern':here ?? '')?.label;
+  const hint = entry(hover) ?? entry(view?.tool ?? '');
   const warn = session?.warning || shared?.error;
   const feedback = shared?.notice || session?.feedback;
   const ready = session?.world && !failure;
-  const sync = shared?.dirty ? '저장 중…' : shared?.resting ? '휴식 중 · 조작하면 다시 시작'
-    : shared?.record ? shared.record.editor + ' 님이 저장' : '';
-  const teamName = preview ? '이 브라우저에서 함께' : '사무실 공동 공간';
+  const gauges = (session?.stats ?? []).filter(s => gaugeTips[s.label]);
+  const tip: Advice | undefined = tank && (shared?.resting
+    ? {text:'한동안 아무도 돌보지 않아 수조가 쉬고 있어요',fix:{tool:'tap',label:'톡톡 깨우기'}} : advice(tank));
+  const saved = shared?.dirty ? '저장하는 중…' : shared?.record ? shared.record.editor + ' 님이 마지막으로 돌봤어요' : '';
+  const holding = !editing && view && view.tool !== 'inspect' ? entry(view.tool) : undefined;
+  // 안내 한 줄. 둘러볼 때는 왼쪽 아래(사무실과 같은 자리), 꾸밀 때는 놓을 자리 표시 바로 아래에 둔다.
+  const note = <p className="tank-hint" data-feedback={!!feedback}>
+    {session?.temporary && <button title="다른 창의 연습 수조를 지키려고 이 창은 저장하지 않아요. 그 창을 닫고 눌러 주세요." onClick={() => retry(i=>i+1)}>저장 안 되는 창 · 다시 불러오기</button>}
+    <span role="status">{feedback}</span>
+    {!feedback && hint && <span>{!editing && <b>{hint.label}</b>} {hint.hint}</span>}
+    {holding && <button onClick={()=>session!.select('inspect')}>그만하기 <kbd>Esc</kbd></button>}
+  </p>;
   return <>
-    <div className="hab-head">
-      {onExit && <button autoFocus className="hab-return" onClick={onExit} title="사무실로 돌아가기 (Esc)" aria-label="사무실로 돌아가기"><ArrowLeft/></button>}
-      <strong className="hab-title"><Fish/>사무실 수족관</strong>
-      <div className="hab-modes" aria-label="저장 공간">
-        <button aria-pressed={!team} title="이 기기에만 저장해요" onClick={() => setTeam(false)}><User/>개인 연습</button>
-        <button aria-pressed={team} title={teamName} onClick={() => setTeam(true)}><Users/>{preview ? '탭 공유' : '함께 키우기'}</button>
-      </div>
-      <div className="hab-head-right">
-        <button className="hab-theme-toggle" aria-haspopup="dialog" aria-label="수조 배경" title="수조 배경"
-          onClick={() => setPanel('theme')}><ImageIcon/><span>배경</span></button>
-        <button className="hab-test" aria-expanded={panel==='test'} onClick={() => setPanel(panel==='test' ? undefined : 'test')}><FlaskConical/>실험실<ChevronDown size={13}/></button>
-        <button title="조작 안내" aria-label="조작 안내" onClick={() => setPanel(panel==='help' ? undefined : 'help')}><HelpCircle/></button>
-        <button title="전체 화면 (F)" aria-label="전체 화면" onClick={toggle}>{full ? <Minimize/> : <Maximize/>}</button>
-      </div>
-    </div>
     <div className="hab-stage" data-editing={editing} onPointerMove={lens?.cinema?reveal:undefined} onPointerDown={lens?.cinema?reveal:undefined}>
       <canvas key={attempt} ref={canvas} className="hab-canvas" aria-label="열대어 수족관" tabIndex={0} />
       {ready && lens?.cinema && <div className="tank-restore" data-awake={waking}>
-        <button onClick={()=>cinema(false)} aria-label="감상 종료">감상 종료 · H</button>
+        <button onClick={()=>cinema(false)} aria-label="감상 종료">메뉴 다시 보기 <kbd>H</kbd></button>
       </div>}
       {ready && editing && lens && lens.zoom===1 && ROWS.map(row=>
         <span key={row} className="hab-depth-row" aria-hidden="true" data-active={row===(cell?.row??view?.floorRow)}
           style={{top:floorY(row)*100+'%'}}>{rowName[row]}</span>)}
-      {ready && editing && session && view && lens && tank && <div className="hab-floor" role="group" aria-label="바닥 꾸미기">
-        <strong>{current?.label}</strong>
-        <div role="group" aria-label="배치할 줄">
-          {ROWS.map(row=><button key={row} aria-pressed={view.floorRow===row} data-hover={cell?.row===row}
-            title={'모래 위 물속을 누르면 '+rowName[row]+' 줄에 배치해요'}
-            onClick={()=>{view.floorRow=view.floorRow===row?undefined:row;refresh();}}>{rowName[row]}</button>)}
-        </div>
-        {view.tool==='terrace' && <div role="group" aria-label="암초 높이">
-          {[1,2,3].map(n=><button key={n} aria-pressed={(view.floorLevel??2)===n}
-            onClick={()=>{view.floorLevel=n;refresh();}}>{n}단</button>)}
-        </div>}
-        {(view.tool==='kelp'||view.tool==='erase') && <button className="hab-edge-kelp"
-          onClick={()=>session.act({tool:'edgeKelp',value:tank.clearedKelp===63?1:0})}>
-          {tank.clearedKelp===63?'기본 해초 복원':'기본 해초 정리'}</button>}
-        <span>{cell ? rowName[cell.row]+' '+(cell.col+1)+'번째 칸 · '+(item??'빈칸') :
-          view.floorRow!==undefined ? '물속을 누르면 '+rowName[view.floorRow]+' 줄에 놓아요' : '바닥 칸을 누르거나 줄을 골라 주세요'}</span>
-        <div className="hab-floor-zoom">
-          <button aria-label="축소" disabled={lens.zoom<=.68} onClick={()=>lens.move(.8,.5,1)}><Minus/></button>
-          <button aria-label="시점 복원" onClick={()=>lens.reset()}>{Math.round(lens.zoom*100)}%</button>
-          <button aria-label="확대" disabled={lens.zoom>=4} onClick={()=>lens.move(1.25,.5,1)}><Plus/></button>
-        </div>
-        <button className="hab-floor-done" aria-label="배치 완료" onClick={finishFloor}><Check/>완료</button>
-      </div>}
-      {ready && !lens?.cinema && !editing && <>
-        <div className="hab-stats">{stat.map(s => <span key={s.label}>{s.label} <b data-tone={s.tone}>{s.value}</b></span>)}</div>
-        <TankLighting state={props.lighting}/>
-        {tank && lens && <>
-          {following && !addingFish && <FishStatus tank={tank} fish={following} greeting={view?.greetings?.some(p=>p.id===following.id && p.greeting)}
-            edit={()=>setPanel('book')} close={()=>lens.reset()}/>}
-          <div className="tank-lens">
-            {props.WalkPanel && !props.split && <button className="tank-walk" title="한쪽에서 걸으며 수조를 봐요" onClick={()=>props.setWalking(true)}><Footprints/>두 화면</button>}
-            {preview && !onExit && !props.split && <button title="내가 수조 앞에 갔을 때의 모습을 시험해요" aria-label="사무실 산책" onClick={()=>previewVisitor(userId)}>산책</button>}
-            <button title="이름표" aria-label="이름표" aria-pressed={lens.labels} onClick={()=>{lens.labels=!lens.labels;refresh();}}><Tags/></button>
-            <button title="축소" aria-label="축소" disabled={lens.zoom<=.68} onClick={()=>lens.move(.8)}><Minus/></button>
-            <button className="tank-pct" title="시점 복원" aria-label="시점 복원" onClick={()=>lens.reset()}>{Math.round(lens.zoom*100)}%</button>
-            <button title="확대" aria-label="확대" disabled={lens.zoom>=4} onClick={()=>lens.move(1.25)}><Plus/></button>
-            <button className="tank-cinema" title="메뉴 숨기기 (H)" onClick={()=>cinema(true)}><MonitorPlay/>감상</button>
+      {!lens?.cinema && <>
+        <div className="tank-top">
+          <div className="tank-row">
+            {onExit && <button className="tank-btn" onClick={onExit} title="사무실로 돌아가기" aria-label="사무실로 돌아가기"><ArrowLeft/>사무실로</button>}
+            <div className="tank-seg" role="group" aria-label="수조 고르기">
+              <button aria-pressed={team} title="사무실 사람들이 함께 키우는 수조예요" onClick={() => setTeam(true)}><Users/>다 같이 수조</button>
+              <button aria-pressed={!team} title="이 PC에만 있는 내 수조예요. 마음껏 시험해 보세요" onClick={() => setTeam(false)}><User/>내 연습 수조</button>
+            </div>
           </div>
-        </>}
-
+          {ready && <div className="tank-row">
+            <TankLighting state={props.lighting}/>
+            {team && saved && <span className="tank-saved">{saved}</span>}
+          </div>}
+        </div>
+        <div className="tank-actions">
+          {props.WalkPanel && !props.split && <button className="tank-btn" title="한쪽에서 걸으며 수조를 봐요" onClick={()=>props.setWalking(true)}><Footprints/>두 화면</button>}
+          {preview && !onExit && !props.split && <button className="tank-btn" title="내가 수조 앞에 갔을 때의 모습을 시험해요" aria-label="사무실 산책" onClick={()=>previewVisitor(userId)}>산책</button>}
+          {preview && !onExit && team && <a className="tank-btn" href={'#aquarium-team'+(userId==='demo' ? '-guest' : '')} target="_blank" rel="noopener noreferrer">테스트 창 열기</a>}
+          <button className="tank-btn" title="메뉴를 숨기고 수조만 봐요 (H)" aria-label="감상하기" onClick={()=>cinema(true)}><MonitorPlay/><span>감상하기</span></button>
+          <button className="tank-btn" title={full ? '원래 크기로 (F)' : '화면 가득 크게 봐요 (F)'} aria-label={full ? '작게 보기' : '크게 보기'} onClick={toggle}>{full ? <Minimize/> : <Maximize/>}<span>{full ? '작게 보기' : '크게 보기'}</span></button>
+          <button className="tank-btn" aria-label="도움말" aria-expanded={panel==='help'} onClick={() => setPanel(panel==='help' ? undefined : 'help')}><HelpCircle/><span>도움말</span></button>
+          <button className="tank-btn" aria-label="설정" aria-expanded={panel==='settings'} onClick={() => setPanel(panel==='settings' ? undefined : 'settings')}><Settings/><span>설정</span></button>
+        </div>
       </>}
+      {ready && editing && session && view && tank && <div className="tank-care">
+        <div className="hab-floor" role="group" aria-label="놓을 자리">
+          <strong>{entry(view.tool)?.label}</strong>
+          <span>{cell ? rowName[cell.row]+'줄 '+(cell.col+1)+'번째 칸 · '+(item??'빈칸') : '바닥의 칸을 눌러 주세요'}</span>
+          {view.tool==='terrace' && <div role="group" aria-label="바위 높이">높이
+            {[1,2,3].map(n=><button key={n} aria-pressed={(view.floorLevel??2)===n}
+              onClick={()=>{view.floorLevel=n;refresh();}}>{n}층</button>)}
+          </div>}
+          <div role="group" aria-label="줄 고정" title="줄을 정해 두면 물속을 눌러도 그 줄에 놓여요">줄 고정
+            {ROWS.map(row=><button key={row} aria-pressed={view.floorRow===row} data-hover={cell?.row===row}
+              onClick={()=>{view.floorRow=view.floorRow===row?undefined:row;refresh();}}>{rowName[row]}</button>)}
+          </div>
+        </div>
+        {note}
+      </div>}
+      {ready && !lens?.cinema && !editing && <div className="tank-care">
+        <div className="tank-gauges" role="group" aria-label="수조 상태">
+          {gauges.map(s => <span key={s.label} className="tank-gauge" data-tone={s.tone} title={gaugeTips[s.label]}>
+            {s.label} <i aria-hidden="true"><i style={{transform:`scaleX(${parseInt(s.value)/100})`}}/></i><b>{s.value}</b></span>)}
+          <span className="tank-gauge" title="세 가지를 넉넉히 채워 두면 바닥의 조개에서 진주가 나와요">진주 <b>{tank?.pearls}개</b></span>
+        </div>
+        {tip && <div className="tank-tip" data-fix={!!tip.fix}>
+          <span>{tip.text}</span>
+          {tip.fix && <button onClick={()=>session.act({tool:tip.fix!.tool,value:tip.fix!.value,x:.5,y:.4})}>{tip.fix.label}</button>}
+        </div>}
+      </div>}
+      {ready && !lens?.cinema && lens && view && <div className="tank-foot">
+        <div className="tank-foot-left">
+          {following && !addingFish && tank && <FishStatus tank={tank} fish={following} greeting={view.greetings?.some(p=>p.id===following.id && p.greeting)}
+            edit={()=>setPanel('book')} close={()=>{lens.reset();refresh();}}/>}
+          {!editing && note}
+        </div>
+        <div className="tank-quick">
+          {!team && <div className="tank-pillbox" role="group" aria-label="연습 수조의 시간">
+            <button title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" disabled={!session?.canUndo} onClick={() => session?.undo()}><Undo2/></button>
+            <button title={view.speed ? '잠깐 멈추기 (Space)' : '다시 움직이기 (Space)'} aria-label={view.speed ? '일시 정지' : '재생'} aria-pressed={view.speed===0} onClick={() => speed(view.speed ? 0 : 1)}>{view.speed ? <Pause/> : <Play/>}</button>
+            {[1,4,16].map(n => <button key={n} title={n===1?'보통 빠르기':n+'배 빠르게'} aria-pressed={view.speed===n} onClick={() => speed(n)}>{n}배</button>)}
+            <button title="30초 뒤로 건너뛰기" onClick={() => session?.skip()}>+30초</button>
+          </div>}
+          <div className="tank-pillbox" role="group" aria-label="보기">
+            <button title="물고기 이름표 보이기" aria-label="이름표" aria-pressed={lens.labels} onClick={()=>{lens.labels=!lens.labels;refresh();}}><Tags/><span>이름표</span></button>
+            <button title="멀리 보기" aria-label="축소" disabled={lens.zoom<=.68} onClick={()=>editing?lens.move(.8,.5,1):lens.move(.8)}><Minus/></button>
+            <button className="tank-pct" title="처음 시점으로" aria-label="시점 복원" onClick={()=>{lens.reset();refresh();}}>{Math.round(lens.zoom*100)}%</button>
+            <button title="가까이 보기" aria-label="확대" disabled={lens.zoom>=4} onClick={()=>editing?lens.move(1.25,.5,1):lens.move(1.25)}><Plus/></button>
+          </div>
+        </div>
+      </div>}
       {!ready && !failure && !warn && <div className="hab-center">수족관을 불러오는 중…</div>}
-      {(failure || warn) && <div className="hab-center" role="alert">{failure || warn}
-        {failure ? <button onClick={() => { setFailure(''); retry(i => i+1); }}>화면 다시 열기</button>
-          : shared ? <><button onClick={() => void shared.retry()}>다시 연결</button><button onClick={() => setTeam(false)}>개인 연습으로</button></>
-          : session?.broken && <button onClick={() => session.start(aquarium.presets[0].id)}>새 연습장</button>}
+      {(failure || warn) && <div className="hab-center" role="alert"><p>{failure || warn}</p>
+        {failure ? <button onClick={() => { setFailure(''); retry(i => i+1); }}>수조 다시 열기</button>
+          : shared ? <><button onClick={() => void shared.retry()}>다시 연결</button><button onClick={() => setTeam(false)}>내 연습 수조로</button></>
+          : session?.broken && <button onClick={() => session.start(aquarium.presets[0].id)}>새 연습 수조</button>}
       </div>}
     </div>
-    <div className="hab-bottom">
-      <div className="hab-line">
-        <div className="hab-news" data-feedback={!!feedback} role="status"><Waves/>
-          {session?.temporary && <button title="다른 창의 연습장을 보호하기 위해 이 창은 저장하지 않아요. 그 창을 닫고 눌러 주세요." onClick={() => retry(i=>i+1)}>임시 연습 · 다시 불러오기</button>}
-          <span title={feedback || session?.status}>{feedback || session?.status}</span>
-        </div>
-        {team ? <div className="hab-sync"><span>{teamName}　{sync}</span>
-          {preview && !onExit && <b>{name}</b>}
-          {preview && !onExit && <a href={'#aquarium-team'+(userId==='demo' ? '-guest' : '')} target="_blank" rel="noopener noreferrer">테스트 창 열기</a>}
-        </div>
-          : <div className="hab-speed">
-            <button title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" disabled={!session?.canUndo} onClick={() => session?.undo()}><Undo2/></button>
-            <button title="재생 / 일시 정지 (Space)" aria-label={view?.speed ? '일시 정지' : '재생'} aria-pressed={view?.speed===0} onClick={() => speed(view?.speed ? 0 : 1)}>{view?.speed ? <Pause/> : <Play/>}</button>
-            {[1,4,16].map(n => <button key={n} aria-pressed={view?.speed===n} onClick={() => speed(n)}>{n}×</button>)}
-            <button title="30초 넘기기" onClick={() => session?.skip()}>+30초</button>
-          </div>}
-      </div>
-      <div className="hab-tools" aria-label="도구" role="group" onPointerLeave={() => hoverTool('')}>
-        {tools.map(({icon:Icon,...tool}, i) =>
-          <button key={tool.id} data-tool={tool.id} title={tool.hint} disabled={tool.disabled}
-            aria-pressed={tool.immediate ? tool.active : view?.tool===tool.id}
-            className={tool.immediate ? 'hab-instant' : ''} onPointerEnter={() => hoverTool(tool.id)}
-            onClick={() => choose({icon:Icon,...tool})}>
-            {i<9 && <kbd>{i+1}</kbd>}<Icon color={colors[tool.id] ?? '#a7c5fb'} size={22}/>{tool.label}
-            {tool.active !== undefined && <i className={tool.active ? 'running' : ''}/>}
-          </button>)}
-      </div>
-      <div className="hab-hint"><MousePointer2/><strong>{hint?.label}</strong><span>{hint?.hint}</span>
-        <small>휠로 확대·축소　·　드래그로 이동　·　H 감상</small></div>
+    <div className="tank-desk" role="group" aria-label={editing ? '장식 고르기' : '수족관 도구'} data-night={tankLight.period==='night'} data-mode={editing?'deco':'care'}
+      onPointerLeave={() => hoverTool('')}>
+      {shelf.map(drawer => <div key={drawer.name} className="tank-drawer" role="group" aria-label={drawer.name} style={{flexGrow:drawer.ids.length}}>
+        <b className="tank-plate" aria-hidden="true">{drawer.name}</b>
+        {drawer.ids.map(id => {
+          const e = entry(id), at = order.indexOf(id);
+          if (!e) return <span key={id} className="tank-tile" aria-hidden="true"/>;
+          return <button key={id} className="tank-tile" data-tool={id} title={e.hint} aria-disabled={e.disabled || undefined}
+            aria-label={e.label}
+            aria-pressed={e.active ?? (e.tool && !e.tool.immediate ? view?.tool===id : undefined)} data-switch={e.active !== undefined || undefined}
+            onPointerEnter={() => hoverTool(id)} onFocus={ev => { if (ev.target.matches(':focus-visible')) hoverTool(id); }} onBlur={() => hoverTool('')}
+            onClick={() => choose(id)}>
+            {at<9 && <kbd aria-hidden="true">{at+1}</kbd>}
+            <TankIcon id={id==='edge'?'kelp':id}/>
+            <span><b>{e.label}</b>{(e.states || e.note) && <small>{e.states ? e.states[e.active?0:1] : e.note}</small>}</span>
+          </button>;
+        })}
+      </div>)}
+      {editing && <button className="tank-done" onClick={finishFloor} aria-label="꾸미기 마치기"><Check/>다 했어요<kbd aria-hidden="true">Esc</kbd></button>}
     </div>
     {panel==='theme' && <ThemePicker current={props.theme} close={()=>setPanel(undefined)} choose={theme=>{
       props.setTheme(theme);
-      if (!saveTankTheme(userId,theme)) session?.tell('이 기기에 배경을 저장하지 못해 이번에만 적용해요.');
+      if (!saveTankTheme(userId,theme)) session?.tell('이 PC에 풍경을 저장하지 못해 지금만 적용돼요.');
       setPanel(undefined);
     }}/>}
     {tank && panel==='paint' && <FishPainter userId={userId} artist={name} full={tank.fish.length>=MAX_FISH}
       onClose={()=>setPanel(undefined)} onSubmit={(art,name)=>updateFish({tool:'paint',art,name,x:.5,y:.43})}/>}
     {tank && (panel==='adopt'||panel==='book') && <FishBook tank={tank} greetings={view?.greetings} adopt={panel==='adopt'} team={team}
       busy={!!shared?.dirty} confirmedSerial={confirmedSerial} close={()=>setPanel(undefined)} focus={lens?.follow ?? 0} watch={watch} update={updateFish}/>}
-    {(panel==='test'||panel==='help') && session && <div className="hab-shade" onClick={() => setPanel(undefined)}>
-      <aside role="dialog" aria-label={panel==='test'?'실험실':'조작 안내'} onClick={ev => ev.stopPropagation()}>
-        <header>{panel==='test' ? '실험실' : '조작 안내'}<button autoFocus aria-label="닫기" onClick={() => setPanel(undefined)}><X/></button></header>
-        {panel === 'test' ? <>
+    {(panel==='settings'||panel==='help') && session && <div className="hab-shade" onClick={() => setPanel(undefined)}>
+      <aside role="dialog" aria-label={panel==='settings'?'설정':'도움말'} onClick={ev => ev.stopPropagation()}>
+        <header>{panel==='settings' ? '설정' : '도움말'}<button autoFocus onClick={() => setPanel(undefined)}>닫기</button></header>
+        {panel === 'settings' ? <>
           <h3>도트 크기</h3>
-          <div className="hab-density">{['작게','기본','크게'].map((label,i) =>
+          <div className="tank-seg">{['작게','보통','크게'].map((label,i) =>
             <button key={label} aria-pressed={view?.pixel===i+1} onClick={() => {session.view.pixel=i+1; refresh();}}>{label}</button>)}</div>
-          <h3>상황별 테스트</h3>
-          {team ? <><p>시간 조절과 초기화는 개인 연습에서만 가능해요. 공동 수조는 그대로 유지돼요.</p>
-            <button className="hab-option" onClick={() => setTeam(false)}>개인 연습으로 돌아가기</button></>
+          <h3>연습해 보기</h3>
+          {team ? <><p>수조가 위험할 때 어떻게 하는지 미리 해 볼 수 있어요. 다 같이 수조는 그대로 두고 내 연습 수조에서 해요.</p>
+            <button className="hab-option" onClick={() => {setPanel(undefined);setTeam(false);}}><span>내 연습 수조로 가기</span></button></>
           : <>{aquarium.presets.map(p => <button key={p.id} className="hab-option" onClick={() => {session.start(p.id);setPanel(undefined);}}>
-            <span><RotateCcw/>{p.label}</span>{p.hint}</button>)}
-            <p>선택한 상황으로 연습장을 새로 시작해요. 직전 상태는 되돌리기로 복원할 수 있어요.</p></>}
+              <span>{p.label}</span>{p.hint}</button>)}
+              <p>누르면 연습 수조가 그 상황으로 새로 시작해요. 아래쪽 되돌리기로 돌아올 수 있어요.</p></>}
         </> : <>
-          <h3>사무실 수족관</h3>
-            <p>입양에서 종을 고르거나 그리기로 새 친구를 그려 보세요. 내 물고기에서는 이름을 짓고 성장 과정을 볼 수 있어요.</p>
-            <p>휠로 확대·축소하고 화면을 끌어 보세요. 배율을 누르면 시점이 돌아와요. H로 감상 화면을 열고 닫아요.</p>
-            <p>물고기를 누르면 가까이 따라가요. 직접 그린 친구는 그린 사람이 수조 앞에 오면 다가와 하트로 인사해요.</p>
-            <p>시계를 누르면 사무실 시간과 날씨를 따라가요. 시각 숫자를 누르면 이 화면에서만 시간을 바꾸고 새벽·낮·노을·밤의 조명을 조절할 수 있어요.</p>
-            <p>오른쪽 위 배경 버튼으로 풍경을 바꿔 보세요. 공동 수조에서도 내 화면에만 적용돼요.</p>
-            <p>바닥 꾸미기 도구를 선택하면 뒤·중간·앞 세 줄이 나타나요. 원하는 칸을 누르면 같은 칸의 장식만 바뀌어요. 줄을 고르면 물속을 눌러도 그 줄에 놓을 수 있어요. 완료나 Esc로 마쳐요.</p>
-            {props.WalkPanel && <p>두 화면을 열면 방향키로 사무실을 걸으며 유리 너머 모습을 볼 수 있어요. 탭 공유에서는 {name} 이름으로 그림을 올려요. 테스트 창을 열면 다른 사람으로 참여해요.</p>}
-          <p>수질과 산소, 포만감을 높게 유지하면 조개에서 진주가 생기고 치어가 태어나요. 초록불이 켜진 장치는 작동 중이에요.</p>
-          <p>산소가 부족하면 물고기가 수면에 모여요. 산소 공급기와 여과기를 켜고 남은 먹이를 치우거나 물을 갈아 주세요.</p>
-          <h3>저장과 공동 플레이</h3>
-          <p>개인 연습은 이 기기에 자동 저장돼요. {preview ? '탭 공유를 누르고 같은 브라우저에서 이 화면을 하나 더 열어 두 창 모두 탭 공유를 선택하세요. 사무실 서버에는 전송하지 않아요.' : '함께 키우기에서는 사무실 멤버가 수조 하나를 같이 돌봐요.'} 공동 수조는 마지막 조작 후 10분이 지나면 다음 조작까지 쉬어요.</p>
+          <h3>처음이라면</h3>
+          <ol>
+            <li><TankIcon id="inspect" width={32} height={32}/><span>물고기를 눌러 보세요. 가까이 따라가며 이름과 기분을 보여 줘요.</span></li>
+            <li><TankIcon id="feed" width={32} height={32}/><span>수조에 필요한 일이 생기면 위쪽 가운데에 <b>단추</b>가 떠요. 그것만 눌러도 잘 자라요.</span></li>
+            <li><TankIcon id="coral" width={32} height={32}/><span><b>장식 놓기</b>를 누르면 아래 서랍이 장식으로 바뀌어요. 하나 골라 바닥의 칸을 누르면 놓여요.</span></li>
+          </ol>
+          <h3>둘러보기</h3>
+          <p>마우스 휠로 가까이 · 멀리, 끌어서 옆으로 움직여요. 오른쪽 아래 숫자를 누르면 처음 시점으로 돌아와요.</p>
+          <h3>물고기와 진주</h3>
+          <p>산소 · 물 맑기 · 배부름을 넉넉히 지키면 바닥의 조개에서 진주가 나오고 새 식구가 태어나요. 직접 그린 물고기는 그린 사람이 수조 앞에 오면 하트로 반겨요.</p>
+          <h3>수조 두 가지</h3>
+          <p><b>다 같이 수조</b>는 {preview ? '같은 브라우저의 창끼리 나눠 봐요(미리보기라 서버에는 보내지 않아요)' : '사무실 사람들이 하나를 함께 돌봐요'}. 10분 동안 아무도 만지지 않으면 그대로 쉬니 물고기가 굶지 않아요.<br/>
+            <b>내 연습 수조</b>는 이 PC에만 있고, 되돌리기와 빨리 감기를 쓸 수 있어요.</p>
           <h3>단축키</h3>
-          <p>1~9　도구 선택　 ·　 F　전체 화면<br/>개인 연습에서 Space　재생·정지　 ·　 Ctrl+Z　되돌리기</p>
-          <button className="hab-option" onClick={() => setPanel(undefined)}><span><Check/>확인</span></button>
+          <dl>
+            <dt><kbd>1</kbd>~<kbd>9</kbd></dt><dd>아래 서랍을 왼쪽부터 차례로</dd>
+            <dt><kbd>Esc</kbd></dt><dd>한 단계씩 뒤로, 마지막은 사무실로</dd>
+            <dt><kbd>H</kbd></dt><dd>감상하기</dd>
+            <dt><kbd>F</kbd></dt><dd>크게 보기</dd>
+            <dt><kbd>Space</kbd></dt><dd>연습 수조 멈추기 · 움직이기</dd>
+            <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>연습 수조 되돌리기</dd>
+          </dl>
         </>}
       </aside>
     </div>}

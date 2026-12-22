@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { paintBackdrop, deepDrifters } from './backdrops';
 import { tankThemes, type TankTheme } from './themes';
 
@@ -29,11 +29,11 @@ export function ThemePicker({current,choose,close}:Props) {
     dialog.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus();
     return ()=>dialog.close();
   },[]);
-  return <dialog ref={ref} className="hab-theme-picker" aria-label="수조 배경"
+  return <dialog ref={ref} className="hab-theme-picker" aria-label="풍경 바꾸기"
     onCancel={ev=>{ev.preventDefault();close();}}
     onClick={ev=>{if(ev.target===ev.currentTarget) close();}}>
     <div>
-      <header><strong>수조 배경</strong><button aria-label="배경 닫기" onClick={close}><X/></button></header>
+      <header><strong>풍경 바꾸기</strong><button onClick={close}>닫기</button></header>
       <div className="hab-theme-options">
         {tankThemes.map(({id,label})=>
           <button key={id} data-theme-id={id} aria-pressed={current===id} onClick={()=>choose(id)}>
@@ -41,7 +41,7 @@ export function ThemePicker({current,choose,close}:Props) {
             <span>{label}{current===id && <Check/>}</span>
           </button>)}
       </div>
-      <p>이 기기에서 내 화면에만 적용돼요.</p>
+      <p>내 화면에만 적용돼요. 동료가 보는 풍경은 그대로예요.</p>
     </div>
   </dialog>;
 }

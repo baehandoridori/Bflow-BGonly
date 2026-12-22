@@ -207,15 +207,16 @@ export class OfficeFurnitureKit {
     return !!a && !!b && writeOfficeFineTexture(a, front) && writeOfficeFineTexture(b, side);
   }
 
-  /** 놓인 가구의 몸체만 묶는다. 미리보기, 수조의 움직이는 유리와 나중에 올리는 책상 소품은 따로 남긴다. */
-  batchBody(group: Group, prop: Pick<OfficeProp, 'kind' | 'tint' | 'look'>): void {
-    if (prop.kind !== 'desk' && prop.kind !== 'chair' && prop.kind !== 'aquarium') return;
+  /** 수조의 몸체(테두리 · 뚜껑 · 받침)만 한 덩이로 묶는다. 움직이는 유리와 미리보기는 따로 남긴다.
+   *  책상 · 의자처럼 여러 개 놓는 가구는 OfficeFurnitureBatches 가 묶으므로 여기서 다루지 않는다. */
+  batchBody(group: Group, prop: Pick<OfficeProp, 'kind' | 'tint'>): void {
+    if (prop.kind !== 'aquarium') return;
     const boxes = group.children.filter((mesh): mesh is FixedBox =>
       mesh.name !== TANK_FRONT && mesh instanceof Mesh && mesh.geometry instanceof BoxGeometry && Array.isArray(mesh.material));
     if (!boxes.length) return;
     const pictures = [...new Set(boxes.flatMap(box => box.material.filter(face => face.map)))];
-    // 같은 종류·색·모니터 수끼리 공유하고, 마지막 가구가 사라지면 sweep에서 해제한다.
-    const key = `body:${prop.kind}:${officePropTint(prop)}:${officePropOption(prop, 'screens')}`;
+    // 같은 색끼리 공유하고, 마지막 수조가 사라지면 sweep에서 해제한다.
+    const key = `body:${prop.kind}:${officePropTint(prop)}`;
     this.used?.add(key);
     let frame = this.paints.get(key);
     if (!frame) {

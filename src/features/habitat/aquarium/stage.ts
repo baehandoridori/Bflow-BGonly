@@ -1,5 +1,5 @@
 import {
-  CanvasTexture, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, Scene,
+  CanvasTexture, LinearFilter, Mesh, NearestFilter, OrthographicCamera, PlaneGeometry, Scene,
   ShaderMaterial, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import type { Frame, StageFactory } from '../types.ts';
@@ -47,12 +47,30 @@ function cascade(c:Brush,x:number,y:number,time:number,n:number,count:number){
   c.globalAlpha=1;
 }
 
-function animateWater(c:Brush,width:number,height:number,t:Tank,time:number,simulation:number) {
+/** 배경과 바닥을 반씩 줄여 가며 섞는다. 한 번에 줄이면 몇 점만 골라 담겨 얼룩이 진다. */
+function soften(c:Brush,...layers:HTMLCanvasElement[]) {
+  const {width,height}=layers[0], work=document.createElement('canvas'), b=work.getContext('2d')!;
+  work.width=width; work.height=height;
+  for(const layer of layers) b.drawImage(layer,0,0);
+  let w=width,h=height;
+  while(w>24) {
+    const nw=Math.max(12,w>>1), nh=Math.max(6,h>>1);
+    b.globalCompositeOperation='copy';
+    b.drawImage(work,0,0,w,h,0,0,nw,nh);
+    w=nw;h=nh;
+  }
+  c.canvas.width=w; c.canvas.height=h;
+  c.drawImage(work,0,0,w,h,0,0,w,h);
+}
+
+function animateWater(c:Brush,width:number,height:number,t:Tank,time:number,simulation:number,closeup:number) {
+  c.globalAlpha=1-closeup*.7;
   for(let i=0;i<84;i++) {
     const x = ((i*i*.041+time*.007)%1)*width;
     const y = ((i*.717-time*.013)%1+1)%1 * height*.75+8;
     dot(c,i%4===0?'#abeced':'#83c7da',x,y);
   }
+  c.globalAlpha=1;
   if(t.pump) {
     cascade(c,width*.16,height*floorY(0),time,.3,79);
     cascade(c,width*.876,height*.62,time,.2,31);
@@ -130,6 +148,9 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
   const c = surface(), bed = surface(true), background = surface(), room = surface(true);
   const swimmers = surface(true), foreground=surface(true);
   const texture = sheet(c), outside = sheet(room), creatures = sheet(swimmers);
+  // 풍경을 아주 작게 줄인 그림. 확대했을 때 뒤를 가라앉힐 물빛이라, 배경마다 색을 따로 정하지 않아도 어울린다.
+  const blur = surface(true), still = sheet(blur);
+  still.minFilter = still.magFilter = LinearFilter;
   const scene = new Scene(), camera = new OrthographicCamera(-1,1,1,-1,0,1);
   const caustics = createCaustics();
   const school = new GreetingSchool();
@@ -150,6 +171,7 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
     dusk:{value:0},lamps:{value:1},algae:{value:0},lampCount:{value:0},
     jellies:{value:Array.from({length:3},()=>new Vector2())},
     orbs:{value:Array.from({length:13},()=>new Vector2())},focus:{value:new Vector2(-1,-1)},
+    closeup:{value:0},calm:{value:still as import('three').Texture},
   };
   const shader = new ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader:fragment,depthTest:false,depthWrite:false});
   const plane = new PlaneGeometry(2,2);
@@ -157,8 +179,8 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
   canvas.style.imageRendering = 'pixelated';
   const tags = new Map<number, HTMLSpanElement>();
   let tank: Tank | undefined, view = new TankCamera(), current: Frame | undefined;
-  let tool = '', lastDraw = -1, initialized = false, ambientOffset = 0;
-  let paintedTheme: TankTheme | undefined;
+  let tool = '', lastDraw = -1, lastScenery = -Infinity, initialized = false, ambientOffset = 0;
+  let paintedTheme: TankTheme | undefined, closeup = 0;
   const pointer = new Vector2(-1,-1);
   const point = (e: PointerEvent | WheelEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -219,7 +241,7 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
     if (current) current.tool='inspect';
     view.track(chosen.id);
     const greeting=current?.greetings?.some(p=>p.id===chosen.id && p.greeting);
-    inform([displayName(chosen),growthLabel(chosen),'포만감 '+Math.round(chosen.full)+'%',behavior(tank,chosen,greeting)].filter(Boolean).join(' · '));
+    inform([displayName(chosen),growthLabel(chosen),'배부름 '+Math.round(chosen.full)+'%',behavior(tank,chosen,greeting)].filter(Boolean).join(' · '));
   };
   const fingers = new Map<number,Vector2>();
   const start = new Vector2();
@@ -302,40 +324,53 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
         outside.needsUpdate=true;
         // Enough samples for a complete aquarium plus the outside shelf.
         renderer.setSize(width*2,height*2,false);
-      } else if (theme===paintedTheme && frame.now-lastDraw < 1/40 && frame.now !== lastDraw) return;
+      } else if (theme===paintedTheme && view.settled && frame.now-lastDraw < 1/40 && frame.now !== lastDraw) return;
       if (theme!==paintedTheme) {
         paintBackdrop(background,theme);
         paintedTheme=theme;
+        lastScenery=-Infinity;
+        soften(blur,background.canvas,bed.canvas);
+        still.dispose();
+        still.needsUpdate=true;
       }
       const visitors=visibleVisitors(frame.now);
       const poses=school.update(t.fish,visitors,frame.now,width/height);
       if (poses.size || frame.greetings?.length) frame.greetings=Array.from(poses,([id,pose])=>({id,...pose}));
       const target = view.follow ? poses.get(view.follow) ?? t.fish.find(f=>f.id===view.follow) : undefined;
       view.update(frame.now-lastDraw,target);
+      // 확대하면 물고기에 초점이 간다. 바닥을 꾸미는 동안에는 놓을 자리와 장식이 보여야 하므로 그대로 둔다.
+      const near=!view.cinema && isLandscaping(tool) ? 0 : Math.max(0,Math.min(1,(view.zoom-1.12)/.9));
+      closeup=lastDraw<0 ? near : closeup+(near-closeup)*(1-Math.exp(-Math.max(0,Math.min(.15,frame.now-lastDraw))*10));
+      if (Math.abs(near-closeup)<.004) closeup=near;
       // The shared tank sleeps after ten minutes. Animate water and fins locally
       // without changing growth, hunger, ripple lifetimes or the shared clock.
       if(frame.resting && lastDraw>=0) ambientOffset+=Math.max(0,frame.now-lastDraw);
       lastDraw = frame.now;
       const time=frame.time+ambientOffset;
-      c.drawImage(background.canvas,0,0);
-      if (theme==='abyss') deepDrifters(c,time,uniforms.jellies.value);
-      drift(c,time);
-      drawVisitors(c,frame.now,visitors);
-      for(let i=0;i<edgePlants.length;i++)if(hasKelp(t,i)){
-        const p=edgePlants[i];
-        kelp(c,p.x*width,p.y*height,p.size*height,time,p.phase,p.shade);
-      }
-      for(let i=0;i<3;i++) {
-        const a=time*(.16+i*.02)+i*4;
-        const x=width*([.12,.87,.9][i]+.035*Math.sin(a));
-        const y=height*([.36,.45,.32][i]+.049*Math.cos(a)+.009*Math.sin(a*10));
-        jelly(c,x,y,a*10);
-        if (theme!=='abyss') uniforms.jellies.value[i].set(x/width,y/height);
-      }
-      c.drawImage(bed.canvas,0,0);
       const light=frame.tankLight ?? initialLight;
-      paintSandLife(c,t,time,poses,light.direction);
-      paintGarden(c,t,width,time);
+      // 뒤쪽 풍경은 1초에 몇 점만 흔들린다. 물고기보다 절반만 자주 그려도 모습이 같고 일은 크게 준다.
+      if (visitors.length || frame.now-lastScenery>=.045 || frame.now<=lastScenery) {
+        lastScenery=frame.now;
+        c.drawImage(background.canvas,0,0);
+        if (theme==='abyss') deepDrifters(c,time,uniforms.jellies.value);
+        drift(c,time);
+        drawVisitors(c,frame.now,visitors);
+        for(let i=0;i<edgePlants.length;i++)if(hasKelp(t,i)){
+          const p=edgePlants[i];
+          kelp(c,p.x*width,p.y*height,p.size*height,time,p.phase,p.shade);
+        }
+        for(let i=0;i<3;i++) {
+          const a=time*(.16+i*.02)+i*4;
+          const x=width*([.12,.87,.9][i]+.035*Math.sin(a));
+          const y=height*([.36,.45,.32][i]+.049*Math.cos(a)+.009*Math.sin(a*10));
+          jelly(c,x,y,a*10);
+          if (theme!=='abyss') uniforms.jellies.value[i].set(x/width,y/height);
+        }
+        c.drawImage(bed.canvas,0,0);
+        paintSandLife(c,t,time,poses,light.direction);
+        paintGarden(c,t,width,time);
+        texture.needsUpdate = true;
+      }
       const dt = Math.max(0,Math.min(.1,frame.time - t.ticks/10));
       swimmers.clearRect(0,0,width,height);
       paintedTime=time;
@@ -374,9 +409,14 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
         tag.remove();
         tags.delete(id);
       }
-      animateWater(swimmers,width,height,t,time,frame.time);
-      paintFront(swimmers,width,time,height);
-      swimmers.drawImage(foreground.canvas,0,0);
+      animateWater(swimmers,width,height,t,time,frame.time,closeup);
+      // 유리 바로 앞의 풀과 바위는 확대하면 지나쳐 들어간 것처럼 걷힌다.
+      if (closeup<1) {
+        swimmers.globalAlpha=1-closeup;
+        paintFront(swimmers,width,time,height);
+        swimmers.drawImage(foreground.canvas,0,0);
+        swimmers.globalAlpha=1;
+      }
       creatures.needsUpdate = true;
       const at=view.world(pointer.x,pointer.y);
       const inside=!view.cinema && at.x>=0 && at.y>=0 && at.x<=1 && at.y<=1 && pointer.x>=0;
@@ -388,7 +428,6 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
         const y = 10;
         for(let i=0;i<3;i++) dot(swimmers,'#fff6c8',x-2+i,y+i,5-i*2);
       }
-      texture.needsUpdate = true;
       uniforms.windowLight.value=light.windowLight;
       uniforms.ambient.value=light.ambient;
       uniforms.ceiling.value=light.ceiling;
@@ -417,6 +456,7 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
       uniforms.algae.value = Math.max(0,1-t.water/88);
       uniforms.tetraCount.value = neon;
       uniforms.zoom.value = view.zoom;
+      uniforms.closeup.value = closeup;
       uniforms.anchor.value.set(view.x,view.y);
       const focus = view.cinema ? undefined : target ?? (inside ? at : undefined);
       uniforms.focus.value.set(focus?.x ?? -1,focus?.y ?? -1);
@@ -448,6 +488,7 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
       caustics.dispose();
       outside.dispose();
       creatures.dispose();
+      still.dispose();
       texture.dispose();
       shader.dispose();
       plane.dispose();

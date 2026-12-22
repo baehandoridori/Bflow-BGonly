@@ -1,5 +1,5 @@
 import { NearestFilter, Scene, WebGLRenderTarget, type Camera, type WebGLRenderer } from 'three';
-import { TerraceView, VIEW_W } from './outlook/terraceView.ts';
+import { TerraceView, VIEW_W } from '../../office/render/terraceView.ts';
 import { terraceLight, terraceMonthAt } from '../../office/render/terraceWeather.ts';
 import type { TankLight } from './illumination.ts';
 

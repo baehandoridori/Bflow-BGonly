@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import {
   BoxSelect, Brush, Check, Eraser, Fish, FlipHorizontal2, History, PaintBucket, Pencil,
-  Pipette, Redo2, Trash2, Undo2, Waves, X,
+  Pipette, Redo2, Trash2, Undo2, Waves,
 } from 'lucide-react';
 import {
   blankFish, cleanFishName, COLS, paintedFrame, PAINTS, ROWS, samples, stroke, validPainting,
@@ -261,11 +261,11 @@ export default function FishPainter({onClose,onSubmit,userId='',artist,full}:Pro
     onCancel={ev => {ev.preventDefault();onClose();}} onKeyDown={keys} onKeyUp={ev=>ev.stopPropagation()}
     onPointerDown={ev=>ev.stopPropagation()} onClick={ev=>ev.stopPropagation()}>
     <header>
-      <h2><Fish/>내 물고기 그리기</h2>
-      <span data-failed={failed}>{failed ? '이 기기에 저장하지 못했어요' : '이 기기에 자동 저장'}</span>
+      <h2>내 물고기 그리기</h2>
+      <span data-failed={failed}>{failed ? '그리던 그림을 이 PC에 남기지 못했어요' : '그리던 그림은 이 PC에 남아 있어요'}</span>
       {gallery.length>0 && <button className="fp-recent" title="최근에 수조에 풀었던 그림 6개" aria-pressed={showRecent}
         onClick={()=>showGallery(v=>!v)}><History/>{showRecent ? '밑그림 보기' : '최근 그림'}</button>}
-      <button aria-label="그림판 닫기" title="닫기 (Esc)" onClick={onClose}><X/></button>
+      <button className="fp-recent" aria-label="그림판 닫기" onClick={onClose}>닫기</button>
     </header>
     <div className="fp-workspace">
       <div className="fp-art">
@@ -320,7 +320,7 @@ export default function FishPainter({onClose,onSubmit,userId='',artist,full}:Pro
         <p>부분을 고른 뒤 그림 위를 끌어 주세요. <br/>오른쪽 버튼으로 지정을 풀어요.</p>
         <label className="fp-name">
           <span>물고기 이름{artist && <small className="fp-credit" title={artist}>그린 사람　{artist}</small>}<small>{Array.from(name).length} / 12</small></span>
-          <input placeholder="이름을 지어 주세요 (선택)" value={name} aria-label="물고기 이름" autoComplete="off"
+          <input placeholder="이름을 지어 줄까요? 비워 둬도 괜찮아요" value={name} aria-label="물고기 이름" autoComplete="off"
             onChange={ev=>setName(cleanFishName(ev.currentTarget.value))}/>
         </label>
         <button className="fp-release" disabled={empty || !!full || !!pending} onClick={release}>

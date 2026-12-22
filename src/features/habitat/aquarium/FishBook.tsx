@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Check, Fish, Pencil, ScanEye, Waves, X } from 'lucide-react';
+import { Check, Pencil, ScanEye, Waves, X } from 'lucide-react';
 import { ADULT_TICKS, behavior, displayName, DOLPHIN, growthLabel, MAX_FISH, species, type Swimmer, type Tank } from './model';
-import { finishingPass } from './scales';
 import { fishFrame, swimmerFrame } from './fish';
+import { finishingPass } from './scales';
 import type { Action, Frame } from '../types';
 import { cleanFishName } from './painting';
 import './tank.css';
@@ -55,8 +55,8 @@ export function FishStatus({tank,fish,greeting,edit,close}:{tank:Tank;fish:Swimm
       <span>{detail(fish)} · {behavior(tank,fish,greeting)}</span>
       {fish.age<ADULT_TICKS && <span>다 자라기까지 {Math.ceil((ADULT_TICKS-fish.age)/10)}초</span>}
     </div>
-    <button onClick={edit} title="이름 짓기"><Pencil/>이름</button>
-    <button onClick={close} title="관찰 종료" aria-label="관찰 종료"><X/></button>
+    <button onClick={edit}><Pencil/>이름 짓기</button>
+    <button onClick={close} title="전체 수조로 돌아가기" aria-label="그만 따라가기"><X/>그만 보기</button>
   </div>;
 }
 
@@ -79,7 +79,7 @@ export default function FishBook({tank,greetings,adopt,focus,team,busy,confirmed
     el.querySelector('button[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
     return ()=>el.close();
   },[]);
-  const title=adopt?'새 식구 입양':'내 물고기';
+  const title=adopt?'새 식구 데려오기':'내 물고기';
   const save=()=>{
     if(adopt) update({tool:'adopt',value:kind,name,x:.5,y:.38});
     else if(current) update({tool:'rename',id:current.id,name});
@@ -87,8 +87,8 @@ export default function FishBook({tank,greetings,adopt,focus,team,busy,confirmed
   return <dialog ref={dialog} aria-label={title} className="tank-book"
     onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===e.currentTarget)close();}}>
     <div data-adopting={adopt}>
-      <header><Fish/><strong>{title}</strong><small>수조 {tank.fish.length} / {MAX_FISH}</small>
-        <button aria-label="닫기" onClick={close}><X/></button></header>
+      <header><strong>{title}</strong><small>지금 {tank.fish.length}마리 · {MAX_FISH}마리까지</small>
+        <button onClick={close}>닫기</button></header>
       <div className="tank-book-grid">
         {adopt ? species.map((label,id)=><button key={label} aria-pressed={id===chosen}
           onClick={()=>pick(id)}><Portrait kind={id}/><span>{label}</span></button>)
@@ -100,7 +100,7 @@ export default function FishBook({tank,greetings,adopt,focus,team,busy,confirmed
         <div className="tank-book-detail">
           <b>{current ? detail(current) : species[kind]}</b>
           {current && <Signature fish={current}/>}
-          {current ? <span>포만감 {Math.round(current.full)}% · {behavior(tank,current,greetings?.some(p=>p.id===current.id && p.greeting))}
+          {current ? <span>배부름 {Math.round(current.full)}% · {behavior(tank,current,greetings?.some(p=>p.id===current.id && p.greeting))}
             {current.age<ADULT_TICKS && ' · 성장 '+Math.floor(100*current.age/ADULT_TICKS)+'%'}</span>
             : <span>{full?'수조에 자리가 없어요.':kind===DOLPHIN?'40초에 한 번, 2분에 한 번 더 자라요.':'작은 모습으로 와서 2분 뒤에 다 자라요.'}</span>}
           {current && <button className="tank-release" disabled={locked || tank.fish.length<=1} onClick={()=>ask(!confirm)}><Waves/>바다로 보내기</button>}
@@ -110,12 +110,14 @@ export default function FishBook({tank,greetings,adopt,focus,team,busy,confirmed
           <button onClick={()=>ask(false)}>취소</button>
           <button disabled={locked} onClick={()=>update({tool:'release',id:current.id})}>보내기</button>
         </div> : <form onSubmit={e=>{e.preventDefault();save();}}>
-          <input aria-label="물고기 이름" placeholder="이름을 지어 주세요 (선택)" value={name}
-            onChange={e=>rename(cleanFishName(e.target.value))}/>
-          <small>{Array.from(name).length}/12</small>
+          <span className="tank-name-field">
+            <input aria-label="물고기 이름" placeholder={adopt?'이름을 지어 줄까요? 비워 둬도 괜찮아요':'이름을 지어 주세요'} value={name}
+              onChange={e=>rename(cleanFishName(e.target.value))}/>
+            <small>{Array.from(name).length}/12</small>
+          </span>
           {current && <button type="button" onClick={()=>watch(current.id)}><ScanEye/>따라가기</button>}
           <button className="tank-save" disabled={locked || (adopt && full)} type="submit"><Check/>
-            {adopt?'입양하기':busy?'저장 중…':'이름 저장'}</button>
+            {adopt?'데려오기':busy?'저장 중…':'이름 저장'}</button>
         </form>}
       </div> : <p>{changed ? '수조가 바뀌었어요. 물고기를 다시 선택해 주세요.' : '수조에서 다른 물고기를 골라 주세요.'}</p>}
     </div>

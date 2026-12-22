@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Mesh, Raycaster, Texture, Vector3 } from 'three';
+import { Mesh, Texture } from 'three';
 import type { Group, MeshBasicMaterial, MeshLambertMaterial } from 'three';
-import { DEFAULT_OFFICE_LAYOUT, type OfficeProp } from '../src/shared/officeLayout.ts';
-import { officeDeskPlaced } from '../src/features/office/domain/officeDeskTop.ts';
+import type { OfficeProp } from '../src/shared/officeLayout.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import { createOfficeLightLook, OfficeLitSwap } from '../src/features/office/render/light/officeLit.ts';
 
-const body = (group: Group) => group.children[0] as Mesh;
-const desk: OfficeProp = { id: 'd', kind: 'desk', x: 2, z: 4, rot: 0 };
-const chair: OfficeProp = { id: 'c', kind: 'chair', x: 2.5, z: 6, rot: 0 };
+const tank: OfficeProp = { id: 't', kind: 'aquarium', x: 2, z: 4, rot: 0 };
+const parts = (group: Group) => group.children.filter((o): o is Mesh => o instanceof Mesh);
 
 // 원래 상자의 각 삼각형과 묶인 삼각형을 같은 좌표계에서 비교한다. 면 순서와 모니터의 UV도 보존돼야 한다.
 function triangles(group: Group) {
@@ -33,67 +31,25 @@ function triangles(group: Group) {
   return result.sort();
 }
 
-test('책상과 의자는 미리보기의 모든 면과 색, 모니터와 선택 위치를 조명 전환 때도 유지한다', t => {
+test('수조의 몸체를 한 덩이로 묶어도 면 · 색 · 그림이 미리보기와 같고, 불을 껐다 켜도 돌아온다', t => {
   const scene = new OfficeScene(() => new Texture()), swap = new OfficeLitSwap(createOfficeLightLook());
   t.after(() => { swap.dispose(); scene.dispose(); });
-  const variants = [chair, ...[0, 1, 2, 3].map(screens => ({ ...desk, id: 'd' + screens, look: { screens } }))];
-  scene.setProps(variants);
-  for (const prop of variants) {
-    const placed = scene.propGroup(prop.id)!;
-    scene.setGhost([prop]);
-    const preview = (scene as unknown as { ghost: Group }).ghost.children[0] as Group;
-    const expected = triangles(preview);
-    assert.equal(expected.length, preview.children.length * 12);
-    assert.equal(placed.children.length, 1);
-    assert.equal(body(placed).geometry.groups.length, 1 + (prop.look?.screens ?? 0));
-    assert.deepEqual(triangles(placed), expected);
-    const ray = new Raycaster(new Vector3(3.04, 3, prop.z + .53), new Vector3(0, -1, 0));
-    const hit = (group: Group) => {
-      group.updateMatrixWorld(true);
-      return ray.intersectObject(group)[0].distance;
-    };
-    assert.ok(Math.abs(hit(preview) - hit(placed)) < 1e-6);
-    swap.sync(scene.world);
-    assert.ok(body(placed).castShadow && body(placed).receiveShadow);
-    assert.deepEqual(triangles(placed), expected);
-    swap.restore(scene.world);
-    assert.deepEqual(triangles(placed), expected);
-  }
+  scene.setGhost([tank]);
+  const preview = (scene as unknown as { ghost: Group }).ghost.children[0] as Group;
+  const expected = triangles(preview), boxes = parts(preview).length;
+  scene.setProps([tank]);
+  const placed = scene.propGroup('t')!;
+  assert.ok(parts(placed).length < boxes && parts(placed).length <= 2);
+  assert.deepEqual(triangles(placed), expected);
+  swap.sync(scene.world);
+  swap.restore(scene.world);
+  assert.deepEqual(triangles(placed), expected);
 });
 
-test('기본 사무실의 책상과 의자 12개는 몸체와 모니터에 그리기 요청 18회만 쓴다', t => {
+test('책상과 의자는 수조처럼 묶지 않는다 — 공용 묶음(OfficeFurnitureBatches)이 맡는다', t => {
   const scene = new OfficeScene(() => new Texture());
   t.after(() => scene.dispose());
-  const props = DEFAULT_OFFICE_LAYOUT.props.filter(p => p.kind === 'desk' || p.kind === 'chair');
-  scene.setProps(props);
-  const meshes = props.map(p => body(scene.propGroup(p.id)!));
-  assert.equal(meshes.length, 12);
-  assert.equal(meshes.reduce((n, mesh) => n + mesh.geometry.groups.length, 0), 18);
-  assert.equal(new Set(meshes.map(mesh => mesh.geometry)).size, 2);
-});
-
-test('공유한 몸체를 움직이거나 소품을 바꿔도 다른 가구에 영향이 없고 마지막 가구를 치울 때 해제한다', t => {
-  const scene = new OfficeScene(() => new Texture());
-  t.after(() => scene.dispose());
-  const other = { ...desk, id: 'rotated', x: 8, rot: 1 as const, look: { screens: 1 } };
-  scene.setProps([desk, other, { ...desk, id: 'blue', tint: '#1050a0' }, chair, { ...chair, id: 'spare', x: 8.5 }]);
-  const group = (id: string) => scene.propGroup(id)!;
-  const shape = body(group('d')).geometry;
-  assert.equal(body(group('rotated')).geometry, shape);
-  assert.notEqual(body(group('blue')).geometry, shape);
-  const old = group('spare').position.clone();
-  scene.rollChair('c', { x: 4, z: 8, angle: .4, lift: .2 });
-  assert.deepEqual(group('spare').position, old);
-  assert.equal(group('c').rotation.y, .4);
-  scene.setDeskTops([{ id: 'd', y: .77, items: officeDeskPlaced({ items: [{ kind: 'pot', x: 4, z: 5 }] }, 1) }]);
-  assert.equal(group('d').children.length, 2);
-  assert.equal(group('rotated').children.length, 1);
-  scene.setDeskTops([]);
-  assert.equal(body(group('d')).geometry, shape);
-  let released = 0;
-  shape.addEventListener('dispose', () => released++);
-  scene.setProps([other]);
-  assert.equal(released, 0);
-  scene.setProps([]);
-  assert.equal(released, 1);
+  const desk: OfficeProp = { id: 'd', kind: 'desk', x: 2, z: 4, rot: 0 };
+  scene.setProps([desk]);
+  assert.ok(parts(scene.propGroup('d')!).every(mesh => mesh.geometry.type === 'BoxGeometry'));
 });
