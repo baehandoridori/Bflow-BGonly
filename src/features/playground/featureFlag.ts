@@ -67,6 +67,14 @@ export function canAccessOffice(
 }
 
 /**
+ * 미친놈들 아케이드(사무실 게임방의 시험판 — docs/superpowers/specs/2026-12-22-crazy-arcade-design.md). 미리보기(?preview=1)에서만 게임방에
+ * 칸이 보인다: 서버 없이 이 PC 안에서만 도는 판이라 배포한 앱에서는 아무에게도(한솔에게도) 보이지 않는다. 공개할 때는 여기만 바꾼다.
+ */
+export function canPlayCrazyArcade(previewMode = isExplicitPlaygroundPreviewMode()): boolean {
+  return previewMode;
+}
+
+/**
  * 사무실 꾸미기(가구 놓기, 방 색 바꾸기). 3단계에 관리자와 '꾸미기 담당' 명단으로 넓히기 전까지는 한솔 계정만 참이다.
  * 2단계의 시험 계정은 사무실에 들어오지만 꾸미지는 못한다. 꾸미기를 여는 조건은 이 함수 하나로 모은다.
  */

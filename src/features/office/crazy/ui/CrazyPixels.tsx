@@ -3,8 +3,9 @@ import { useEffect, useRef } from 'react';
 import type { OfficePixels } from '../../domain/officePixels';
 import { officeArtShown } from '../../domain/officeSprite';
 import type { OfficeArt } from '../../domain/officeSprite';
-import { crazyArt } from '../render/crazyArt';
+import { crazyArt, crazyMapArt } from '../render/crazyArt';
 import type { CrazyArtKey } from '../render/crazyArt';
+import type { CrazyMapId } from '../rules/types';
 
 type Crop = readonly [x: number, y: number, w: number, h: number];
 /** 캐릭터 그림(32×48)에서 얼굴만. */
@@ -25,4 +26,12 @@ let drawn: Record<CrazyArtKey, OfficePixels> | null = null;
 export function CrazyIcon({ name }: { name: CrazyArtKey }) {
   drawn ??= crazyArt('a');
   return <CrazyPixels px={drawn[name]} crop={name === 'mh' || name === 'pirate' ? FACE : undefined} className="cz-icon" />;
+}
+
+const maps = new Map<CrazyMapId, OfficePixels>();
+/** 맵을 위에서 본 작은 그림. */
+export function CrazyMapPicture({ map }: { map: CrazyMapId }) {
+  let px = maps.get(map);
+  if (!px) maps.set(map, px = crazyMapArt(map));
+  return <CrazyPixels px={px} className="cz-map" />;
 }

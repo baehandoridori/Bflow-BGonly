@@ -1008,6 +1008,7 @@ export default function OfficeView() {
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
   const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
+  const myDrawn = useMemo(()=>club ? art?.getState() : undefined,[art,club]);
   // quiet: 접어 둔 채 방이 사라져 닫는 것 — 그 사이 열어 둔 옆 패널과 포커스는 그대로 둔다.
   const leaveClub = useCallback((quiet?: boolean)=>{ setJoinInvite(undefined); setClub(false); setClubFolded(false); if (!quiet) { setSide(null); focusStage(); } },[focusStage]);
   /** 게임방 대기실을 접고 펴기(파티 구함). 펼 때는 접어 둔 사이 사무실에서 연 것을 닫는다 — 게임방이 사무실을 덮는다. */
@@ -1054,7 +1055,7 @@ export default function OfficeView() {
         } } : null} design={canEdit}/>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
-        folded={clubFolded} onFold={foldClub} onNotice={say}/>}
+        folded={clubFolded} onFold={foldClub} onNotice={say} drawn={myDrawn}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} covered={open !== null} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div

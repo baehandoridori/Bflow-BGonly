@@ -633,6 +633,9 @@ export class OfficeStage {
     if(on){this.dropKeys();this.walker.path=[];this.walker.goal=null;this.walker.moving=false;}
     this.wake();
   }
+  /** 화면을 다 덮고 스스로 그리는 게임(미친놈들 아케이드)이 떠 있는 동안 사무실을 그리지 않는다. 창이 가려졌을 때와 같은 길이다(applyPace). */
+  clubRest(on:boolean){this.clubResting=on;this.applyPace();}
+  private clubResting=false;
   /** 판이 시작된 보드 · 카드게임의 참가자를 탁자에 앉힌다. 명단이 비면(대기 · 구경 · 결과 · 얼음땡) 게임 때문에 앉은 자리에서 일어나 앉기 전 자리로 간다. */
   clubHold(key=0,players:readonly (ClubSeatPlayer & {name?:string})[]=[],mine?:number){
     if(!this.lab||this.disposed||!this.clubOpen)return;
@@ -2741,7 +2744,7 @@ export class OfficeStage {
   private applyPace(): void {
     if (this.disposed || this.lost) return;
     const state = readBackgroundActivityState();
-    const pace = officeDrawPace(state);
+    const pace = this.clubResting ? { draw: false, maxFps: undefined } : officeDrawPace(state);
     if (this.loop && pace.draw && pace.maxFps === this.pace.maxFps) return;
     if (!this.loop && !pace.draw) { this.pace = pace; return; }
     this.pace = pace;

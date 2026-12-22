@@ -7,12 +7,12 @@ import type { OfficePixels } from '../../domain/officePixels.ts';
 import { buildOfficeFrames, officeArtShown } from '../../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../../domain/officeSprite.ts';
 import { closeTick, gasNow, puffReach } from '../rules/gas.ts';
-import { CRAZY_MAPS, CRAZY_WINDOWS } from '../rules/maps.ts';
+import { CRAZY_WINDOWS } from '../rules/maps.ts';
 import { poopAim } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, cellOf, inCrazy } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
-import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, crazyArt, crazyRoomArt } from './crazyArt.ts';
+import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, crazyArt, crazyBlockKey, crazyRoomArt } from './crazyArt.ts';
 import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
 import { CrazyFx, WORD_LIFE } from './crazyFx.ts';
 import { createCrazyGas } from './gasGpu.ts';
@@ -391,7 +391,7 @@ export class CrazyBoard {
       }
       return;
     }
-    const image = kind === BLOCK.box ? art.box : kind === BLOCK.drawer ? art.drawer : CRAZY_MAPS[match.map].plants[cell] ? art.planter : art.cabinet;
+    const image = art[crazyBlockKey(match.map, cell, kind)];
     g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(px + 2, py, 30, 3);
     g.drawImage(image, px, py - image.height);
   }

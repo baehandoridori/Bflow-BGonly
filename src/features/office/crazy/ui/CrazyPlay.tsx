@@ -146,7 +146,7 @@ export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, 
   const people = mine.length;
 
   return (
-    <section className="cz-play" data-tuner={panel || undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
+    <section className="cz-screen cz-play" data-tuner={panel || undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
       <header className="cz-top">
         <button type="button" onClick={onLeave}><ArrowLeft size={15} aria-hidden="true" />방으로</button>
         <div className="cz-title"><b>미친놈들 아케이드</b><span>{team ? '팀전' : '개인전'} · {CRAZY_MAPS[setup.map].name}</span></div>
@@ -224,7 +224,7 @@ export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, 
 
 /** 키보드에 적힌 글자. 점 하나로는 알아보기 어려운 셋은 자판처럼 위 글자도 적는다. */
 const CAPS: Readonly<Record<string, string>> = { '/': '/ ?', '.': '. >', ',': ', <' };
-const Key = ({ name }: { name: string }) => <kbd>{CAPS[name] ?? name}</kbd>;
+export const KeyCap = ({ name }: { name: string }) => <kbd>{CAPS[name] ?? name}</kbd>;
 const most = (have: number, limit: number) => (have >= limit ? '최대' : undefined);
 
 /** 한 사람이 가진 것. 둘이 하면 이름을 달고 좁게 선다. */
@@ -244,7 +244,7 @@ function Bag({ one, keys, name }: { one: CrazyMine; keys: CrazyKeyNames; name: s
       <ul>
         {rows.map(({ art, label, value, note, use, empty }) => (
           <li key={art} data-empty={empty || undefined} title={`${label} ${value}${note ? ` (${note})` : ''}`}>
-            <CrazyIcon name={art} /><span>{label}</span><b>{value}</b>{note && <em>{note}</em>}{use && <Key name={use} />}
+            <CrazyIcon name={art} /><span>{label}</span><b>{value}</b>{note && <em>{note}</em>}{use && <KeyCap name={use} />}
           </li>
         ))}
       </ul>
@@ -252,11 +252,12 @@ function Bag({ one, keys, name }: { one: CrazyMine; keys: CrazyKeyNames; name: s
   );
 }
 
-function KeyHelp({ keys, name }: { keys: CrazyKeyNames; name: string | null }) {
+/** 키 안내 한 줄. 방(CrazyRoom.tsx)에서도 보인다. */
+export function KeyHelp({ keys, name }: { keys: CrazyKeyNames; name: string | null }) {
   return (
     <p className="cz-keys">
       {name && <b>{name}</b>}
-      <span><Key name={keys.walk} />걷기</span><span><Key name={keys.drop} />방귀풍선</span><span><Key name={keys.toss} />응가 — 꾹 누르면 멀리</span><span><Key name={keys.use} />비상용</span>
+      <span><KeyCap name={keys.walk} />걷기</span><span><KeyCap name={keys.drop} />방귀풍선</span><span><KeyCap name={keys.toss} />응가 — 꾹 누르면 멀리</span><span><KeyCap name={keys.use} />비상용</span>
     </p>
   );
 }

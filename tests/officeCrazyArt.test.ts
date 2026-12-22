@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CRAZY_ANGLES, crazyArt, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
+import { CRAZY_ANGLES, crazyArt, crazyMapArt, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
 import { crazyCast, crazyDoll, readCrazyCast, withEyepatch } from '../src/features/office/crazy/render/crazyCast.ts';
-import { CRAZY_H, CRAZY_W, ITEM } from '../src/features/office/crazy/rules/types.ts';
+import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
+import { BLOCK, CRAZY_H, CRAZY_W, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
 
@@ -50,6 +51,23 @@ test('맵마다 바닥 · 벽 · 창문이 있고 서로 다르다', () => {
   }
   assert.ok(differ(rooms[0].floor, rooms[1].floor) > 10_000);
   assert.ok(differ(rooms[1].floor, rooms[2].floor) > 10_000);
+});
+
+test('맵의 작은 그림(방에서 고를 때): 빈 칸은 바닥이고, 상자 · 서랍장 · 캐비닛 · 화분은 서로 다르게 보인다', () => {
+  for (const map of ['office', 'store', 'terrace'] as const) {
+    const picture = crazyMapArt(map), size = picture.w / CRAZY_W, { blocks, plants } = CRAZY_MAPS[map];
+    assert.equal(picture.h, size * CRAZY_H);
+    const looks = new Map<string, Set<string>>();
+    blocks.forEach((kind, cell) => {
+      const dots = [];
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) dots.push([...picture.data.slice(((Math.floor(cell / CRAZY_W) * size + y) * picture.w + (cell % CRAZY_W) * size + x) * 4).slice(0, 4)].join());
+      const name = plants[cell] ? 'plant' : String(kind);
+      looks.set(name, (looks.get(name) ?? new Set()).add(dots.join(' ')));
+    });
+    // 같은 것은 어디에 있어도 같은 그림이다(바닥만 두 색으로 번갈아 깐다).
+    for (const [name, seen] of looks) assert.equal(seen.size, name === String(BLOCK.none) ? 2 : 1, `${map} ${name}`);
+    assert.equal(new Set([...looks.values()].flatMap((seen) => [...seen])).size, looks.size + 1);
+  }
 });
 
 test('그림 파일이 없으면(시험 · 다른 PC) 분홍 인형이 대신한다', () => {

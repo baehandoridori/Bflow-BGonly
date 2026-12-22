@@ -7,7 +7,8 @@ import { officeFloorLook, officeFloorSwatch } from '../../domain/officeFloorArt.
 import { createOfficePixels as make, fillOfficeRect as rect, officeShade as shade, outlineOfficePixels as outline } from '../../domain/officePixels.ts';
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { officeVentPixels, officeWallPixels } from '../../domain/officeRoomArt.ts';
-import { CRAZY_H, CRAZY_W } from '../rules/types.ts';
+import { CRAZY_MAPS } from '../rules/maps.ts';
+import { BLOCK, CRAZY_H, CRAZY_W } from '../rules/types.ts';
 import type { CrazyMapId } from '../rules/types.ts';
 import { INK, dot, ellipse } from './crazyBrush.ts';
 import { crazyCast, crazyDoll, withEyepatch } from './crazyCast.ts';
@@ -234,4 +235,28 @@ export function crazyRoomArt(map: CrazyMapId): CrazyRoomArt {
     floor: officeFloorSwatch(look, CRAZY_W * CRAZY_CELL, CRAZY_H * CRAZY_CELL), wall: officeWallPixels(wall), trim: shade(wall, 0.35), side: shade(wall, -0.09),
     window: officeVentPixels('window', wall, 1.5, 1.1), windowOpen: officeVentPixels('window', wall, 1.5, 1.1, true),
   };
+}
+
+/** 상자 · 서랍장 · 막힌 것의 그림. 막힌 것은 맵이 정한 대로 캐비닛이나 화분이다. */
+export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): 'box' | 'drawer' | 'cabinet' | 'planter' {
+  return kind === BLOCK.box ? 'box' : kind === BLOCK.drawer ? 'drawer' : CRAZY_MAPS[map].plants[cell] ? 'planter' : 'cabinet';
+}
+
+/** 작은 그림의 한 칸(점). */
+const MINI = 6;
+/** 맵을 한눈에 보는 작은 그림(방에서 맵을 고를 때). 큰 그림을 줄이면 뭉개지므로 칸마다 6점으로 따로 그린다. */
+export function crazyMapArt(map: CrazyMapId): OfficePixels {
+  const px = make(CRAZY_W * MINI, CRAZY_H * MINI), { floor } = ROOMS[map];
+  CRAZY_MAPS[map].blocks.forEach((kind, cell) => {
+    const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), left = x * MINI, top = z * MINI;
+    const paint = (hex: string, dx: number, dy: number, w: number, h: number) => rect(px, hex, left + dx, top + dy, w, h);
+    if (kind === BLOCK.none) { paint(shade(floor, (x + z) % 2 ? 0.05 : -0.03), 0, 0, MINI, MINI); return; }
+    const key = crazyBlockKey(map, cell, kind), body = { box: '#cf9f66', drawer: '#8cc7ba', cabinet: '#9aa0b6', planter: '#b0704a' }[key];
+    paint(shade(body, 0.24), 0, 0, MINI, 1); paint(body, 0, 1, MINI, 3); paint(shade(body, -0.3), 0, 4, MINI, 2);
+    if (key === 'box') { paint('#ecdcb2', 2, 0, 2, 4); paint('#c4ad75', 2, 4, 2, 1); }
+    else if (key === 'drawer') { paint('#f4f1ea', 1, 1, 3, 2); paint(shade(body, -0.55), 2, 4, 2, 1); }
+    else if (key === 'cabinet') paint(shade(body, -0.52), 3, 4, 1, 2);
+    else { paint('#5b9e57', 0, 0, MINI, 4); paint('#8ed07f', 1, 1, 2, 1); paint('#8ed07f', 4, 2, 1, 1); paint('#3f7a45', 3, 0, 1, 1); paint('#3f7a45', 2, 3, 2, 1); }
+  });
+  return px;
 }
