@@ -1,0 +1,67 @@
+/** 판 위의 짧은 효과: 튀는 조각 · 떠오르는 말 · 날아가는 그림 · 흔들림. 때는 모두 판의 틱으로 재서, 멈추면 같이 멈춘다. 자리는 도트다. */
+import { CRAZY_TPS } from '../rules/types.ts';
+
+interface Bit { x: number; y: number; vx: number; vy: number; fall: number; size: number; color: string; born: number; life: number }
+interface Flyer { image: HTMLCanvasElement; x: number; y: number; vx: number; vy: number; spin: number; born: number; life: number }
+export interface CrazyWord { text: string; x: number; y: number; color: string; born: number }
+
+/** 떠오르는 말이 보이는 틱. */
+export const WORD_LIFE = 54;
+
+export class CrazyFx {
+  private bits: Bit[] = [];
+  private flyers: Flyer[] = [];
+  private words: CrazyWord[] = [];
+  private quake = { from: -99, size: 0 };
+
+  clear(): void { this.bits = []; this.flyers = []; this.words = []; this.quake = { from: -99, size: 0 }; }
+
+  /** (x, y)에서 조각이 튄다. speed 는 초당 도트, fall 은 떨어지는 세기. */
+  burst(tick: number, x: number, y: number, colors: readonly string[], count: number, speed = 70, fall = 260): void {
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random(), pace = speed * (0.5 + Math.random() * 0.7);
+      this.bits.push({
+        x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 8, vx: Math.cos(angle) * pace, vy: Math.sin(angle) * pace * 0.7 - (fall ? 60 : 0),
+        fall, size: 1 + Math.floor(Math.random() * 3), color: colors[i % colors.length], born: tick, life: 20 + Math.random() * 18,
+      });
+    }
+  }
+
+  say(tick: number, x: number, y: number, text: string, color = '#ffffff'): void { this.words.push({ text, x, y, color, born: tick }); }
+
+  /** 그림 하나가 빙글빙글 돌며 날아간다. */
+  fling(tick: number, image: HTMLCanvasElement, x: number, y: number, vx: number, vy: number): void {
+    this.flyers.push({ image, x, y, vx, vy, spin: vx < 0 ? -9 : 9, born: tick, life: 50 });
+  }
+
+  shake(tick: number, size: number): void { if (tick - this.quake.from > 10 || size >= this.quake.size) this.quake = { from: tick, size }; }
+
+  /** 지금 화면이 얼마나 밀려 있는지(도트). */
+  offset(now: number): readonly [number, number] {
+    const left = 1 - (now - this.quake.from) / 12;
+    if (left <= 0 || left > 1) return [0, 0];
+    return [Math.round(Math.sin(now * 2.7) * this.quake.size * left), Math.round(Math.cos(now * 3.3) * this.quake.size * left)];
+  }
+
+  draw(g: CanvasRenderingContext2D, now: number): void {
+    this.bits = this.bits.filter((b) => now < b.born + b.life);
+    this.flyers = this.flyers.filter((f) => now < f.born + f.life);
+    for (const b of this.bits) {
+      const t = (now - b.born) / CRAZY_TPS;
+      g.fillStyle = b.color;
+      g.fillRect(Math.round(b.x + b.vx * t), Math.round(b.y + b.vy * t + b.fall * t * t), b.size, b.size);
+    }
+    for (const f of this.flyers) {
+      const t = (now - f.born) / CRAZY_TPS;
+      g.save();
+      g.translate(Math.round(f.x + f.vx * t), Math.round(f.y + f.vy * t + 150 * t * t));
+      g.rotate(Math.round(f.spin * t / (Math.PI / 8)) * (Math.PI / 8));
+      g.globalAlpha = Math.min(1, (f.born + f.life - now) / 14);
+      g.drawImage(f.image, -(f.image.width >> 1), -(f.image.height >> 1));
+      g.restore();
+    }
+  }
+
+  /** 지금 떠 있는 말. 글자는 도트 그림판이 아니라 큰 그림판에 쓴다. */
+  spoken(now: number): readonly CrazyWord[] { return (this.words = this.words.filter((w) => now < w.born + WORD_LIFE)); }
+}
