@@ -16,3 +16,12 @@ export function gasNow(match: CrazyMatch): Uint8Array {
   eachGas(match, (cell, kind) => { out[cell] = kind; });
   return out;
 }
+
+/** 그 칸의 방귀 하나: 가장 늦게 나온 것. 같은 때 나온 것이 여럿이면 남의 것으로 친다(누가 가뒀는지 셀 때). */
+export function gasAt(match: CrazyMatch, cell: number, seat: number): { kind: number; owner: number } | null {
+  let best: { kind: number; owner: number; from: number } | null = null;
+  eachGas(match, (at, kind, owner, from) => {
+    if (at === cell && (!best || from > best.from || (from === best.from && best.owner === seat))) best = { kind, owner, from };
+  });
+  return best;
+}
