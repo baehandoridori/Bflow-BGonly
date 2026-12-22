@@ -1,0 +1,131 @@
+/**
+ * 걷기 · 모퉁이 미끄러짐 · 블록 밀기.
+ *
+ * 몸은 한 칸짜리 네모다. 앞으로 갈 때 내 줄의 앞칸과 걸친 옆줄의 앞칸을 함께 본다:
+ *  - 둘 다 열렸으면 그대로 나아가고,
+ *  - 내 줄만 열렸으면 줄 가운데로 먼저 미끄러진 뒤 나아가고(모퉁이에서 걸리지 않는다),
+ *  - 옆줄만 열렸고 거기에 어지간히(SLIP) 걸쳤으면 옆줄로 미끄러진다.
+ * 이미 걸쳐 있던 칸 안에서만 옆으로 움직이므로 막힌 칸으로 새로 들어가는 일이 없다.
+ */
+import { BLOCK, CRAZY_STEP, CRAZY_TPS, cellOf, inCrazy } from './types.ts';
+import type { CrazyDir, CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPoop } from './types.ts';
+
+const EPS = 1e-9;
+/** 옆줄로 새는 문턱: 이보다 조금 걸쳤으면 딴 길로 새지 않는다. */
+const SLIP = 0.18;
+/** 몸이 그 칸에서 벗어난 것으로 치는 거리(풍선 지나가기). */
+const CLEAR = 0.98;
+
+export function speedOf(match: CrazyMatch, p: CrazyPlayer): number {
+  const { tune } = match;
+  if (p.state === 'caught') return tune.trapped;
+  const base = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : tune.walk + tune.slipper * p.slippers;
+  return p.aim > 0 ? base / 2 : base;
+}
+
+export function poopAt(match: CrazyMatch, x: number, z: number): CrazyPoop | undefined {
+  return match.poops.find((poop) => poop.x === x && poop.z === z);
+}
+
+/** 그 칸에 몸이 걸쳐 있는지. */
+export function overlapsCell(p: CrazyPlayer, x: number, z: number, reach = CLEAR): boolean {
+  return Math.abs(p.x - x) < reach && Math.abs(p.z - z) < reach;
+}
+
+/** 그 칸에 그 사람이 들어갈 수 있는지. 풍선 · 막 떨어진 응가는 걸쳐 있던 사람만 지나간다. */
+export function canEnter(match: CrazyMatch, seat: number, x: number, z: number): boolean {
+  if (!inCrazy(x, z)) return false;
+  const kind = match.blocks[cellOf(x, z)];
+  if (kind !== BLOCK.none) return kind === BLOCK.poop && ((poopAt(match, x, z)?.pass ?? 0) & (1 << seat)) !== 0;
+  for (const b of match.balloons) if (b.x === x && b.z === z) return (b.pass & (1 << seat)) !== 0;
+  return true;
+}
+
+/** 그 칸의 블록을 dir 쪽으로 밀 수 있는지. 가스가 남은 응가 · 누가 걸쳐 있는 응가는 못 민다. */
+function pushable(match: CrazyMatch, x: number, z: number, dir: CrazyDir): boolean {
+  if (!inCrazy(x, z)) return false;
+  const kind = match.blocks[cellOf(x, z)];
+  if (kind === BLOCK.poop) {
+    const poop = poopAt(match, x, z);
+    if (!poop || match.tick < poop.until || poop.pass !== 0) return false;
+  } else if (kind !== BLOCK.drawer) return false;
+  const nx = x + CRAZY_STEP[dir][0], nz = z + CRAZY_STEP[dir][1];
+  return inCrazy(nx, nz) && match.blocks[cellOf(nx, nz)] === BLOCK.none && !match.balloons.some((b) => b.x === nx && b.z === nz)
+    && !match.players.some((p) => p.state !== 'out' && overlapsCell(p, nx, nz));
+}
+
+/** 앞으로 간다. 조금이라도 움직였으면 참. */
+function go(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number): boolean {
+  const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0, s = along ? sx : sz;
+  let left = distance;
+  for (let guard = 0; guard < 6 && left > EPS; guard++) {
+    const a = along ? p.x : p.z, b = along ? p.z : p.x;
+    const lane = Math.round(b), off = b - lane, side = off > 0 ? lane + 1 : lane - 1;
+    const next = s > 0 ? Math.floor(a + EPS) + 1 : Math.ceil(a - EPS) - 1;
+    const open = (l: number) => (along ? canEnter(match, p.seat, next, l) : canEnter(match, p.seat, l, next));
+    const straight = Math.abs(off) <= EPS, mine = open(lane), beside = straight || open(side);
+    if (mine && beside) {
+      const step = Math.min(left, Math.abs(next - a)), to = step === Math.abs(next - a) ? next : a + s * step;
+      if (along) p.x = to; else p.z = to;
+      left -= step;
+    } else if (mine || (beside && Math.abs(off) >= SLIP)) {
+      const target = mine ? lane : side, gap = Math.abs(target - b), step = Math.min(left, gap);
+      const to = step === gap ? target : b + Math.sign(target - b) * step;
+      if (along) p.z = to; else p.x = to;
+      left -= step;
+    } else break;
+  }
+  p.walked += distance - left;
+  return left < distance - EPS;
+}
+
+/** 앞의 블록에 대고 민다. 민 것으로 치면 참(움직이지 않아도 다른 길로 새지 않는다). */
+function lean(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number, events: CrazyEvent[]): boolean {
+  const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0;
+  const a = along ? p.x : p.z, b = along ? p.z : p.x, lane = Math.round(b);
+  if (Math.abs(a - Math.round(a)) > EPS) return false;
+  const x = along ? Math.round(a) + sx : lane, z = along ? lane : Math.round(a) + sz;
+  if (!pushable(match, x, z, dir)) return false;
+  // 어긋나 있으면 줄 가운데로 맞추며 민다.
+  const gap = Math.abs(lane - b), step = Math.min(distance, gap), to = step === gap ? lane : b + Math.sign(lane - b) * step;
+  if (along) p.z = to; else p.x = to;
+  p.push = p.pushDir === dir ? p.push + 1 : 1;
+  p.pushDir = dir;
+  if (p.push < Math.round(match.tune.push * CRAZY_TPS)) return true;
+  p.push = 0;
+  const from = cellOf(x, z), next = cellOf(x + sx, z + sz), kind = match.blocks[from];
+  match.blocks[from] = BLOCK.none; match.blocks[next] = kind; match.items[next] = 0;
+  const poop = kind === BLOCK.poop ? poopAt(match, x, z) : undefined;
+  if (poop) { poop.x += sx; poop.z += sz; }
+  events.push({ t: 'push', x, z, dir, block: kind });
+  return true;
+}
+
+/** 한 틱 걷는다. 마지막에 누른 방향이 막혔으면 함께 누르고 있던 앞의 방향으로 간다. */
+export function walkCrazy(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, events: CrazyEvent[]): void {
+  const distance = speedOf(match, p) / CRAZY_TPS, dir = input.dir, pushed = p.push;
+  p.moving = false;
+  if (dir === 0) { p.push = 0; return; }
+  p.face = dir;
+  if (go(match, p, dir, distance)) p.moving = true;
+  else if (p.state === 'on' && lean(match, p, dir, distance, events)) return;
+  else if (input.alt !== 0 && input.alt !== dir && go(match, p, input.alt, distance)) { p.moving = true; p.face = input.alt; }
+  if (p.push === pushed) p.push = 0;
+}
+
+/** 칸에서 완전히 벗어난 사람은 그 풍선 · 응가를 더 지나가지 못한다. */
+export function settlePasses(match: CrazyMatch): void {
+  for (const thing of [...match.balloons, ...match.poops]) {
+    if (thing.pass === 0) continue;
+    for (const p of match.players) {
+      if ((thing.pass & (1 << p.seat)) !== 0 && (p.state === 'out' || !overlapsCell(p, thing.x, thing.z))) thing.pass &= ~(1 << p.seat);
+    }
+  }
+}
+
+/** 지금 그 칸에 걸쳐 있는 사람들의 비트. */
+export function bodiesOn(match: CrazyMatch, x: number, z: number): number {
+  let bits = 0;
+  for (const p of match.players) if (p.state !== 'out' && overlapsCell(p, x, z)) bits |= 1 << p.seat;
+  return bits;
+}

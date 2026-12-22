@@ -1,0 +1,67 @@
+/**
+ * 처음 값과 조절판의 범위(설계 §10 · §7.4). 숫자는 모두 여기 한 곳에만 둔다.
+ * 한도(비커 8칸 등)와 짧은 연출 시간은 조절판에 없는 규칙이라 아래의 CRAZY_FIXED 에 둔다.
+ */
+import type { CrazyTune } from './types.ts';
+
+export const CRAZY_TUNE: CrazyTune = {
+  fuse: 3, jet: 0.5, trap: 5, saved: 1.2, lost: 1.5, push: 0.3,
+  walk: 4.4, slipper: 0.45, mh: 4.75, pirate: 7.9, trapped: 0.5,
+  itemChance: 0.45, poopGas: 4, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
+};
+
+export const CRAZY_FIXED = {
+  /** 처음에 들고 있는 것. */
+  reach: 1, cap: 2,
+  /** 한도. */
+  maxReach: 8, maxCap: 8, maxSlippers: 6, maxPoops: 3,
+  /** 응가: 겨눔 한 칸이 멀어지는 틱 · 가장 먼 칸 · 나는 틱 · 가장자리까지 번지는 틱. */
+  aimStep: 9, aimFar: 6, flight: 48, spread: 24,
+  /** 갇힌 직후 아무도 건드리지 못하는 틱. */
+  grace: 18,
+  /** 조여 올 칸 · 창문 줄이 깜빡이는 틱, 창문 방구의 길이. */
+  closeWarn: 120, puffWarn: 48, puffLen: 6,
+  /** 지면 흩어지는 아이템. */
+  scatter: 5,
+  /** 풍선 키를 기억하는 틱. */
+  want: 8,
+} as const;
+
+/** 어떤 아이템이 얼마나 자주 나오는지(비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적). */
+export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 28, 26, 12, 22, 8, 4];
+
+export type CrazyTuneKey = keyof CrazyTune;
+export interface CrazyTuneRange { label: string; unit: string; min: number; max: number; step: number }
+
+/** 조절판의 막대. 차례대로 보인다. puffs 는 켜고 끄는 단추라 여기 없다. */
+export const CRAZY_TUNE_RANGES: Readonly<Record<Exclude<CrazyTuneKey, 'puffs'>, CrazyTuneRange>> = {
+  fuse: { label: '풍선이 터지기까지', unit: '초', min: 1, max: 6, step: 0.1 },
+  jet: { label: '줄기가 남는 시간', unit: '초', min: 0.2, max: 2, step: 0.1 },
+  trap: { label: '갇혀 있는 시간', unit: '초', min: 1, max: 15, step: 0.5 },
+  walk: { label: '걷는 속도', unit: '칸/초', min: 2, max: 9, step: 0.1 },
+  slipper: { label: '슬리퍼 하나의 효과', unit: '칸/초', min: 0, max: 1.5, step: 0.05 },
+  mh: { label: '명훈카와 속도', unit: '칸/초', min: 2, max: 12, step: 0.05 },
+  pirate: { label: '해적 명훈카와 속도', unit: '칸/초', min: 2, max: 14, step: 0.1 },
+  itemChance: { label: '아이템이 나올 확률', unit: '%', min: 0, max: 1, step: 0.05 },
+  poopGas: { label: '응가 가스가 남는 시간', unit: '초', min: 0.5, max: 12, step: 0.5 },
+  closeAt: { label: '방귀가 조여 오는 때', unit: '초', min: 10, max: 600, step: 5 },
+  closeGap: { label: '한 겹씩 조여 오는 간격', unit: '초', min: 1, max: 20, step: 0.5 },
+  puffGap: { label: '창문 방구 간격', unit: '초', min: 1, max: 30, step: 1 },
+  saved: { label: '구출된 뒤 안 갇히는 시간', unit: '초', min: 0, max: 5, step: 0.1 },
+  lost: { label: '탈것을 잃은 뒤 안 갇히는 시간', unit: '초', min: 0, max: 5, step: 0.1 },
+  push: { label: '블록을 미는 시간', unit: '초', min: 0.05, max: 1.5, step: 0.05 },
+  trapped: { label: '갇힌 동안의 속도', unit: '칸/초', min: 0, max: 3, step: 0.1 },
+};
+
+/** 저장된 값을 읽는다. 모르는 이름은 버리고, 숫자가 아니거나 범위를 벗어나면 처음 값으로 읽는다. */
+export function readCrazyTune(value: unknown): CrazyTune {
+  const out: CrazyTune = { ...CRAZY_TUNE };
+  if (typeof value !== 'object' || value === null) return out;
+  const saved = value as Record<string, unknown>;
+  for (const [key, range] of Object.entries(CRAZY_TUNE_RANGES) as [Exclude<CrazyTuneKey, 'puffs'>, CrazyTuneRange][]) {
+    const n = saved[key];
+    if (typeof n === 'number' && n >= range.min && n <= range.max) out[key] = n;
+  }
+  if (typeof saved.puffs === 'boolean') out.puffs = saved.puffs;
+  return out;
+}

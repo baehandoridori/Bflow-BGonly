@@ -1,0 +1,55 @@
+/** 새 판을 만든다. 무작위(누가 어느 모서리인지, 나중의 아이템)는 모두 씨앗 하나에서 나온다. */
+import { nextRandom } from '../../../playground/arcade/games/prng.ts';
+import { CRAZY_MAPS, CRAZY_SPAWNS, CRAZY_TEAM_SPAWNS } from './maps.ts';
+import { CRAZY_FIXED } from './tune.ts';
+import { CRAZY_CELLS } from './types.ts';
+import type { CrazyKit, CrazyMapId, CrazyMatch, CrazyMode, CrazyPlayer, CrazyTune } from './types.ts';
+
+export interface CrazySetup {
+  seed: number;
+  mode: CrazyMode;
+  map: CrazyMapId;
+  tune: CrazyTune;
+  /** 자리 차례대로. 개인전에서는 team 을 보지 않는다. */
+  players: readonly { team: 0 | 1; kit: CrazyKit }[];
+}
+
+/** 0 이상 1 미만의 무작위 하나. 판의 씨앗을 한 칸 옮긴다. */
+export function drawCrazy(match: { rng: number }): number {
+  const { value, next } = nextRandom(match.rng);
+  match.rng = next;
+  return value;
+}
+
+function shuffled<T>(list: readonly T[], match: { rng: number }): T[] {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(drawCrazy(match) * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
+  const { mode, players } = setup;
+  const match: CrazyMatch = {
+    tick: 0, rng: setup.seed | 0, nextId: 1, mode, map: setup.map, tune: { ...setup.tune },
+    blocks: [...CRAZY_MAPS[setup.map].blocks], items: new Array<number>(CRAZY_CELLS).fill(0),
+    balloons: [], jets: [], poops: [], tosses: [], puffs: [], closing: null, players: [], over: null,
+  };
+  // 쓰는 자리는 앞에서부터 정해져 있고(둘이면 마주 보는 모서리), 누가 어느 자리인지만 섞는다.
+  const spots = mode === 'team'
+    ? CRAZY_TEAM_SPAWNS.map((side, team) => shuffled(side.slice(0, players.filter((p) => p.team === team).length), match))
+    : [shuffled(CRAZY_SPAWNS.slice(0, players.length), match)];
+  match.players = players.map((p, seat): CrazyPlayer => {
+    const [x, z] = spots[mode === 'team' ? p.team : 0].pop()!;
+    return {
+      seat, team: mode === 'team' ? p.team : seat, x, z, face: 2, moving: false, walked: 0,
+      state: 'on', safeUntil: 0, caughtAt: 0, popAt: 0, outAt: 0,
+      reach: CRAZY_FIXED.reach, cap: CRAZY_FIXED.cap, slippers: 0, poops: p.kit === 'poop' ? 2 : 0, ride: 0, kit: p.kit === 'poop' ? 'none' : p.kit,
+      taken: [], want: 0, aim: 0, push: 0, pushDir: 0, held: { dir: 0, alt: 0, drop: false, toss: false, use: false },
+      window: 2, puffAt: 0, tally: { caught: 0, self: 0, saved: 0 },
+    };
+  });
+  return match;
+}
