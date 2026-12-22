@@ -7,15 +7,16 @@ import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
+import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
+import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { canPlayCrazyArcade } from '../src/features/playground/featureFlag.ts';
 
 const open = (max = 8, quick = false) => crazyRoom({ title: '점심 내기', max, quick }, '한솔');
 const after = (room: CrazyRoom, ...actions: CrazyRoomAction[]) => actions.reduce(changeCrazyRoom, room);
 const who = (room: CrazyRoom) => room.seats.map((seat) => seat?.name ?? '-').join(' ');
 const kinds = (room: CrazyRoom) => room.seats.map((seat) => seat?.kind ?? '-').join(' ');
-const teams = (room: CrazyRoom) => room.seats.map((seat) => seat?.team ?? '-').join('');
+const teams = (room: CrazyRoom) => room.seats.map((seat, at) => (seat ? CRAZY_SIDES[at] : '-')).join('');
 const ready = (room: CrazyRoom) => room.seats.map((seat) => (seat ? Number(seat.ready) : '-')).join('');
 const everyone = (room: CrazyRoom) => after(room, ...room.seats.flatMap((seat, at): CrazyRoomAction[] => (seat && !seat.ready ? [{ type: 'ready', at }] : [])));
 
@@ -25,11 +26,52 @@ test('처음에는 나와 연습 상대 셋이고, 정원이 작으면 그만큼
   assert.equal(kinds(open(3)), 'me bot bot - - - - -');
   assert.equal(kinds(open(8, true)), 'me bot bot bot bot bot bot bot');
   assert.equal(kinds(open(5, true)), 'me bot bot bot bot - - -');
-  // 이름과 생김새는 겹치지 않고, 팀은 번갈아 나뉜다.
+  // 이름과 생김새는 겹치지 않고, 앞에서부터 채우는 동안 두 편의 수는 하나까지만 벌어진다.
   const full = open(8, true);
   assert.equal(new Set(full.seats.map((seat) => seat!.name)).size, 8);
   assert.equal(new Set(full.seats.map((seat) => seat!.look)).size, 8);
-  assert.equal(teams(full), '01010101');
+  assert.equal(teams(full), '01100101');
+  for (let n = 1; n <= 8; n++) assert.ok(Math.abs(CRAZY_SIDES.slice(0, n).filter((side) => side === 0).length * 2 - n) <= 1, `${n}명`);
+});
+
+test('선 자리가 곧 시작 자리이고 편이다: 빈자리로 옮기고, 누가 있으면 서로 바꾼다', () => {
+  const room = after(open(), { type: 'mode', mode: 'team' });
+  assert.equal(who(after(room, { type: 'move', at: 1, to: 4 })), '한솔 - 가스과장 구린내차장 뿡대리 - - -');
+  assert.equal(who(after(room, { type: 'move', at: 0, to: 2 })), '가스과장 뿡대리 한솔 구린내차장 - - - -');
+  assert.equal(after(room, { type: 'move', at: 0, to: 0 }), room);
+  assert.equal(after(room, { type: 'move', at: 6, to: 1 }), room);
+  // 닫힌 자리로 옮기면 거기까지 열린다.
+  const small = after(open(2), { type: 'move', at: 1, to: 5 });
+  assert.deepEqual([small.max, who(small)], [6, '한솔 - - - - 뿡대리 - -']);
+});
+
+test('팀 바꾸기: 반대편의 첫 빈자리로 가고, 반대편이 꽉 찼으면 그쪽 연습 상대와 바꾼다', () => {
+  const room = after(open(), { type: 'mode', mode: 'team' });
+  assert.equal(who(after(room, { type: 'team', at: 0 })), '- 뿡대리 가스과장 구린내차장 - 한솔 - -');
+  assert.equal(who(after(room, { type: 'team', at: 1 })), '한솔 - 가스과장 구린내차장 뿡대리 - - -');
+  // 정원이 넷이어도 셋 대 하나로 나눌 수 있다(닫힌 자리가 열린다).
+  const four = after(open(4), { type: 'team', at: 0 });
+  assert.deepEqual([four.max, teams(four)], [6, '-110-1--']);
+  const full = after(open(8, true), { type: 'team', at: 0 });
+  assert.equal(teams(full), '01100101');
+  assert.equal(CRAZY_SIDES[full.seats.findIndex((seat) => seat!.kind === 'me')], 1);
+  assert.equal(after(room, { type: 'team', at: 6 }), room);
+});
+
+test('자리 섞기: 같은 사람들이 같은 자리들에 다시 선다. 씨앗이 같으면 결과도 같다', () => {
+  const room = everyone(open(5)), mixed = after(room, { type: 'shuffle', seed: 11 });
+  assert.deepEqual(mixed.seats.map(Boolean), room.seats.map(Boolean));
+  assert.deepEqual(who(mixed).split(' ').sort(), who(room).split(' ').sort());
+  assert.doesNotMatch(ready(mixed), /1/);
+  assert.equal(who(after(room, { type: 'shuffle', seed: 11 })), who(mixed));
+  assert.ok([1, 2, 3, 4, 5].some((seed) => who(after(room, { type: 'shuffle', seed })) !== who(room)));
+});
+
+test('다음에 올 연습 상대를 미리 안다: 빈자리에 비쳐 보이는 사람이 그대로 온다', () => {
+  const room = open(), next = crazyHire(room)!;
+  assert.deepEqual([next.name, next.look], ['뿌직인턴', 4]);
+  assert.equal(after(room, { type: 'bot', at: 6 }).seats[6]!.name, next.name);
+  assert.equal(crazyHire(open(8, true)), null);
 });
 
 test('옆 사람은 한 명까지이고, 빈자리가 없으면 마지막 연습 상대 하나를 대신한다', () => {
@@ -72,7 +114,7 @@ test('방이 스스로 하는 일: 사람이 모두 준비하면 연습 상대�
   assert.deepEqual(crazyNext(all, false), { bot: -1, count: true });
   assert.deepEqual([crazyNext(mine, true), crazyNext(all, true)], [rest, rest]);
   // 시작할 수 없는 방(한쪽 팀이 빔)에서는 준비해 두었어도 연습 상대가 따라 준비하지 않는다.
-  const lopsided = after(open(2), { type: 'mode', mode: 'team' }, { type: 'team', at: 1 }, { type: 'ready', at: 0 });
+  const lopsided = after(open(2), { type: 'mode', mode: 'team' }, { type: 'move', at: 1, to: 3 }, { type: 'ready', at: 0 });
   assert.notEqual(crazyBlocked(lopsided), null);
   assert.deepEqual(crazyNext(lopsided, false), rest);
 });
@@ -80,7 +122,7 @@ test('방이 스스로 하는 일: 사람이 모두 준비하면 연습 상대�
 test('자리 · 팀 · 맵 · 방식을 바꾸면 준비가 풀린다. 비상용과 실력은 그대로 둔다', () => {
   const all = everyone(open(4));
   const changes: CrazyRoomAction[] = [
-    { type: 'leave', at: 2 }, { type: 'guest' }, { type: 'team', at: 1 }, { type: 'map', map: 'store' }, { type: 'mode', mode: 'team' },
+    { type: 'leave', at: 2 }, { type: 'guest' }, { type: 'team', at: 1 }, { type: 'move', at: 0, to: 2 }, { type: 'map', map: 'store' }, { type: 'mode', mode: 'team' },
   ];
   for (const action of changes) assert.doesNotMatch(ready(after(all, action)), /1/, action.type);
   assert.equal(ready(after(all, { type: 'kit', at: 0, kit: 'mask' }, { type: 'skill', skill: 2 })), '1111----');
@@ -90,18 +132,17 @@ test('자리 · 팀 · 맵 · 방식을 바꾸면 준비가 풀린다. 비상용
   assert.equal(ready(after(all, { type: 'start' })), '0000----');
 });
 
-test('시작할 수 없으면 까닭을 말한다: 혼자 · 한쪽 팀이 빔 · 한 팀이 다섯', () => {
+test('시작할 수 없으면 까닭을 말한다: 혼자 · 한쪽 팀이 빔', () => {
   assert.equal(crazyBlocked(open()), null);
   const alone = after(open(2), { type: 'leave', at: 1 });
   assert.match(crazyBlocked(alone)!, /혼자서는/);
   assert.equal(crazyReady(everyone(alone)).all, false);
-  // 넷이 0 1 0 1 로 나뉘어 있다.
-  const oneSide = after(open(), { type: 'mode', mode: 'team' }, { type: 'team', at: 1 }, { type: 'team', at: 3 });
+  // 넷이 둘씩 나뉘어 있다.
+  const oneSide = after(open(), { type: 'mode', mode: 'team' }, { type: 'team', at: 1 }, { type: 'team', at: 2 });
   assert.match(crazyBlocked(oneSide)!, /한쪽 팀이 비어/);
   assert.equal(crazyReady(everyone(oneSide)).all, false);
   assert.equal(crazyBlocked(after(oneSide, { type: 'mode', mode: 'solo' })), null);
-  const five = after(open(8, true), { type: 'mode', mode: 'team' }, { type: 'team', at: 1 });
-  assert.match(crazyBlocked(five)!, /네 명까지/);
+  assert.equal(crazyBlocked(after(open(8, true), { type: 'mode', mode: 'team' })), null);
 });
 
 test('판에는 앉은 차례대로 들어가고, 이 키보드의 사람 번호는 나 · 옆 사람 차례다', () => {
@@ -109,7 +150,8 @@ test('판에는 앉은 차례대로 들어가고, 이 키보드의 사람 번호
   assert.equal(kinds(room), 'me guest bot bot - - - bot');
   const { people, players, mine } = crazyEntry(room);
   assert.deepEqual(people.map((seat) => seat.name), ['한솔', '옆 사람', '가스과장', '구린내차장', '뿡대리']);
-  assert.deepEqual(players[1], { team: 1, kit: 'poop' });
+  assert.deepEqual(players.map(({ team, spot }) => [team, spot]), [[0, 0], [1, 1], [1, 2], [0, 3], [1, 7]]);
+  assert.equal(players[1].kit, 'poop');
   assert.deepEqual(mine, [0, 1]);
   // 옆 사람이 뒤에 앉아도 첫째(왼쪽 키)는 나다.
   assert.deepEqual(crazyEntry(after(open(), { type: 'guest' })).mine, [0, 4]);
@@ -121,7 +163,7 @@ test('판이 끝나면 이긴 횟수가 오르고 준비가 풀리고, 방에 �
   assert.deepEqual([won.seats.map((seat) => seat?.wins ?? '-').join(''), ready(won)], ['0-10----', '0-00----']);
   assert.equal(won.chat.at(-1)!.text, '지난 판 — 가스과장 승리');
   const team = after(everyone(after(open(), { type: 'mode', mode: 'team' })), { type: 'end', winner: 1 });
-  assert.equal(team.seats.map((seat) => seat?.wins ?? '-').join(''), '0101----');
+  assert.equal(team.seats.map((seat) => seat?.wins ?? '-').join(''), '0110----');
   assert.equal(team.chat.at(-1)!.text, '지난 판 — 빨강 팀 승리');
   const draw = after(room, { type: 'end', winner: -1 });
   assert.equal(draw.seats.map((seat) => seat?.wins ?? '-').join(''), '0-00----');
@@ -174,12 +216,13 @@ test('방: 여덟 자리와 고르는 것 · 채팅 · 준비가 있고, 바로 
   const show = (quick: boolean) => renderToStaticMarkup(React.createElement(CrazyGame, { order: { title: '점심 내기', max: 4, quick }, me: { name: '한솔' }, onExit: noop }));
   const room = show(false), play = show(true);
   assert.match(room, /점심 내기/);
-  assert.equal(room.match(/class="cz-seat"/g)!.length, 8);
-  for (const word of ['한솔', '뿡대리', '개인전', '팀전', '사무실', '창고', '테라스', '순한 맛', '방향제', '마스크', '응가 2개', '옆 사람', '준비']) assert.ok(room.includes(word), word);
+  assert.deepEqual([...room.matchAll(/data-spot="(\d)"/g)].map((found) => found[1]).sort(), [...'01234567']); // 시작 자리마다 사람이나 부르기 단추가 하나씩
+  assert.equal(room.match(/연습 상대 부르기/g)!.length, 4);
+  for (const word of ['한솔', '뿡대리', '개인전', '팀전', ...Object.values(CRAZY_MAPS).map(({ short }) => short), '순한 맛', '방향제', '마스크', '응가 2개', '옆 사람', '준비', '자리 섞기', '아이템 설명', '로비로']) assert.ok(room.includes(word), word);
   assert.match(room, /aria-label="방 채팅"/);
   assert.doesNotMatch(room + play, / disabled=""/);
   assert.match(play, /aria-label="놀이판"/);
-  assert.match(play, /방귀가 조여 오기까지/);
+  for (const word of ['방귀가 조여 오기까지', '내 아이템', '길이', '풍선', '속도', '안전화', '장갑', '탈것', '빈손', '규칙 조절판', '방으로']) assert.ok(play.includes(word), word);
 });
 
 test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {

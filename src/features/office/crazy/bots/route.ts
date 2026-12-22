@@ -37,13 +37,14 @@ export class CrazyRoutes {
   private readonly lead: number;
   private readonly floor: readonly number[];
   private readonly toilets: readonly number[];
+  private readonly shun: ReadonlySet<number> | undefined;
   private readonly speed: number;
   /** 지금 선 칸. */
   private readonly here: number;
 
-  /** lead: 위험이 오기 몇 틱 앞까지 비키고 싶은지. */
-  constructor(match: CrazyMatch, cast: CrazyForecast, seat: number, lead: number) {
-    this.match = match; this.cast = cast; this.seat = seat; this.lead = lead;
+  /** lead: 위험이 오기 몇 틱 앞까지 비키고 싶은지. shun: 밟지 않고 돌아갈 칸(지금 선 칸은 빼고). */
+  constructor(match: CrazyMatch, cast: CrazyForecast, seat: number, lead: number, shun?: ReadonlySet<number>) {
+    this.match = match; this.cast = cast; this.seat = seat; this.lead = lead; this.shun = shun;
     const p = match.players[seat];
     this.tick = match.tick;
     ({ floor: this.floor, toilets: this.toilets } = CRAZY_MAPS[match.map]);
@@ -88,6 +89,7 @@ export class CrazyRoutes {
   private windows(cell: number): number[] {
     const known = this.calm[cell];
     if (known) return known;
+    if (cell !== this.here && this.shun?.has(cell)) return (this.calm[cell] = []);
     const { cast, seat, lead, match } = this, out: number[] = [], safe = match.players[seat].safeUntil;
     const spans = cast.danger[cell], open = this.empty(cell);
     for (let i = 0; i < open.length && out.length < MAX * 2; i += 2) {

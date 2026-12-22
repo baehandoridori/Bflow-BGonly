@@ -24,13 +24,14 @@ export interface CrazyMapInfo extends CrazySize {
   toilets: readonly number[];
   /** 보물칸. 없으면 -1. */
   treasure: number;
-  /** 개인전의 시작 자리. 앞에서부터 사람 수만큼 쓴다(둘이면 마주 보는 모서리). */
+  /** 시작 자리 여덟. 개인전은 앞에서부터 사람 수만큼(둘이면 마주 보는 모서리), 팀전은 자기 편(CRAZY_SIDES)의 앞에서부터 쓴다. */
   spawns: readonly Spot[];
-  /** 팀전의 시작 자리: 왼쪽 편과 오른쪽 편(서로 180도). */
-  teams: readonly (readonly Spot[])[];
   /** 위쪽 벽의 창문 다섯이 놓인 세로줄. 진 사람이 여기서 방구를 뀌어 넣는다(설계 §5.10). */
   windows: readonly number[];
 }
+
+/** 시작 자리 여덟의 편: 왼쪽 위의 넷이 0, 그것을 180도 돌린 넷이 1. 앞에서부터 몇 명이 서도 두 편의 수가 하나까지만 벌어진다. */
+export const CRAZY_SIDES: readonly (0 | 1)[] = [0, 1, 1, 0, 0, 1, 0, 1];
 
 const BLOCKS: Readonly<Record<string, number>> = { b: BLOCK.box, d: BLOCK.drawer, X: BLOCK.wall, P: BLOCK.wall };
 const FLOORS: Readonly<Record<string, number>> = { '^': FLOOR.up, v: FLOOR.down, '<': FLOOR.left, '>': FLOOR.right, '~': FLOOR.bush, O: FLOOR.toilet, '*': FLOOR.treasure };
@@ -53,11 +54,10 @@ function build(name: string, short: string, hint: string, top: readonly string[]
     blocks[cell] = BLOCKS[c] ?? BLOCK.none; second[cell] = c === 'P'; floor[cell] = FLOORS[c] ?? FLOOR.none;
     if (c === 'O') { if (z < cz) above.push(cell); else below.unshift(cell); }
   }));
+  const spawns: readonly Spot[] = [[0, 0], [right, low], [right, 0], [0, low], [0, cz], [right, cz], [cx, 0], [cx, low]];
   return {
     name, short, hint, w, h, blocks, second, floor, toilets: [...above, ...below], treasure: floor.indexOf(FLOOR.treasure),
-    spawns: [[0, 0], [right, low], [right, 0], [0, low], [0, cz], [right, cz], [cx, 0], [cx, low]],
-    teams: [[[0, 0], [0, low], [0, cz], [cx, 0]], [[right, low], [right, 0], [right, cz], [cx, low]]],
-    windows: [-2, -1, 0, 1, 2].map((i) => cx + i * gap),
+    spawns, windows: [-2, -1, 0, 1, 2].map((i) => cx + i * gap),
   };
 }
 

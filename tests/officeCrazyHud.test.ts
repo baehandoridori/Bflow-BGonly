@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { crazyHud, crazyVerdict } from '../src/features/office/crazy/crazyHud.ts';
+import { crazyPressure } from '../src/features/office/crazy/crazyStage.ts';
 import { ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
-import { ITEM } from '../src/features/office/crazy/rules/types.ts';
+import { CURSE, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena } from './helpers/crazyMatch.ts';
 
@@ -35,38 +36,65 @@ test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함�
   const match = arena(2, { kits: ['poop', 'none'] });
   match.tune.poopFrom = 20;
   const mine = () => crazyHud(match, [0], NAMES).mine[0];
-  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, poops: 2, lock: 20, kit: 'none', ride: 0 });
-  grantCrazy(match, 0, ITEM.pirate);
-  assert.equal(mine().ride, 2);
+  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, boot: false, glove: false, hand: [ITEM.poop, ITEM.poop], next: -1, lock: 20, kit: 'none', ride: 0, spells: [] });
+  for (const item of [ITEM.pirate, ITEM.boot, ITEM.glove, ITEM.banana]) grantCrazy(match, 0, item);
+  const { ride, boot, glove, hand, next } = mine();
+  assert.deepEqual({ ride, boot, glove, hand, next }, { ride: 2, boot: true, glove: true, hand: [ITEM.poop, ITEM.poop, ITEM.banana], next: 2 }); // 응가가 잠긴 동안은 바나나부터 쓴다
   match.tick = 19 * 60 + 1;
   assert.equal(mine().lock, 1);
   match.tick = 20 * 60;
-  assert.equal(mine().lock, 0);
+  assert.deepEqual([mine().lock, mine().next], [0, 0]);
 });
 
-test('안내: 갇혔을 때와 졌을 때 지금 할 수 있는 일을 말하고, 둘이면 누구의 말인지 붙인다', () => {
-  const solo = arena(3, { kits: ['spray', 'none', 'none'] }), tips = () => crazyHud(solo, [0], NAMES).tips;
-  assert.deepEqual(tips(), []);
-  solo.players[0].state = 'caught';
-  assert.deepEqual(tips(), ['Q 를 누르면 방향제로 바로 빠져나와요']);
-  solo.players[0].kit = 'none';
-  assert.deepEqual(tips(), ['개인전이라 구해 줄 사람이 없어요. 적에게 닿지 않게 버텨 보세요']);
-  solo.players[0].state = 'out';
-  assert.deepEqual(tips(), ['A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요']);
-  solo.tune.puffs = false;
-  assert.deepEqual(tips(), []);
+test('내 아이템: 잠깐 걸려 있는 것은 남은 초, 소리 없는 방귀는 남은 풍선의 수와 함께 보인다', () => {
+  const match = arena(2), spells = () => crazyHud(match, [0], NAMES).mine[0].spells;
+  grantCrazy(match, 0, ITEM.cola); grantCrazy(match, 0, ITEM.hush);
+  Object.assign(match.players[0], { curse: CURSE.turn, curseFrom: 0, curseUntil: 420 });
+  assert.deepEqual(spells(), [{ kind: 'cola', left: 8 }, { kind: 'turn', left: 7 }, { kind: 'hush', left: 3 }]);
+  match.tick = 61;
+  assert.deepEqual(spells().map((one) => one.left), [7, 6, 3]);
+  match.players[0].curse = CURSE.none; match.players[0].hush = 0;
+  match.tick = 480;
+  assert.deepEqual(spells(), []);
+});
 
-  const team = arena(4, { mode: 'team', teams: [0, 0, 1, 1] }), both = () => crazyHud(team, [0, 1], NAMES).tips;
+test('갇힌 사람은 터지기까지 남은 만큼이, 화면의 공기는 판의 짙기가 함께 보인다', () => {
+  const match = arena(3), hud = () => crazyHud(match, [0], NAMES);
+  Object.assign(match.players[1], { state: 'caught', caughtAt: 100, popAt: 400 });
+  match.tick = 100;
+  assert.deepEqual(hud().breath, [1, 1, 1]);
+  match.tick = 250;
+  assert.deepEqual(hud().breath, [1, 0.5, 1]);
+  match.tick = 400;
+  assert.deepEqual(hud().breath, [1, 0, 1]);
+  assert.equal(hud().air, crazyPressure(match));
+});
+
+test('안내: 갇힌 사람에게는 급한 말을, 진 사람에게는 할 일을 따로 말하고, 둘이면 누구의 말인지 붙인다', () => {
+  const solo = arena(3, { kits: ['spray', 'none', 'none'] }), said = (match: CrazyMatch, mine: number[]) => { const { alerts, tips } = crazyHud(match, mine, NAMES); return { alerts, tips }; };
+  assert.deepEqual(said(solo, [0]), { alerts: [], tips: [] });
+  solo.players[0].state = 'caught';
+  assert.deepEqual(said(solo, [0]), { alerts: ['Q 를 누르면 방향제로 바로 빠져나와요'], tips: [] });
+  solo.players[0].kit = 'none';
+  assert.deepEqual(said(solo, [0]), { alerts: ['개인전이라 구해 줄 사람이 없어요. 적에게 닿지 않게 버텨 보세요'], tips: [] });
+  solo.players[0].state = 'out';
+  assert.deepEqual(said(solo, [0]), { alerts: [], tips: ['A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요'] });
+  solo.tune.puffs = false;
+  assert.deepEqual(said(solo, [0]), { alerts: [], tips: [] });
+
+  const team = arena(4, { mode: 'team', teams: [0, 0, 1, 1] }), both = () => said(team, [0, 1]);
   team.players[1].state = 'caught';
-  assert.deepEqual(both(), ['옆 사람: 우리 팀이 와서 닿으면 살아요']);
+  assert.deepEqual(both(), { alerts: ['옆 사람: 우리 팀이 와서 닿으면 살아요'], tips: [] });
   startClosing(team);
   team.tick = ringTick(team, 7);
-  assert.deepEqual(both(), ['옆 사람: 조여 온 방귀 속이라 우리 팀도 구할 수 없어요']);
+  assert.deepEqual(both().alerts, ['옆 사람: 조여 온 방귀 속이라 우리 팀도 구할 수 없어요']);
   team.closing = null;
   team.players[0].state = 'out';
-  assert.deepEqual(both(), ['한솔: A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요', '옆 사람: 구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요']);
+  assert.deepEqual(both(), { alerts: ['옆 사람: 구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요'], tips: ['한솔: A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요'] });
   team.players[1].state = 'out';
-  assert.equal(both()[1], '옆 사람: ← · → 로 창문을 고르고 / 로 방구를 뀌어 넣어요');
+  assert.equal(both().tips[1], '옆 사람: ← · → 로 창문을 고르고 / 로 방구를 뀌어 넣어요');
+  team.over = { at: 1, winner: 1 };
+  assert.deepEqual(both(), { alerts: [], tips: [] });
 });
 
 test('구경: 이 키보드의 사람이 모두 지고 판이 아직이면 빨리 감을 수 있다', () => {

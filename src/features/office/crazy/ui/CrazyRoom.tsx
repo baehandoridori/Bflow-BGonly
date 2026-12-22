@@ -1,66 +1,123 @@
 /**
- * 방 화면(설계 §7.2): 여덟 자리 · 맵과 방식 · 비상용 · 준비 · 채팅. 무엇이 되고 안 되는지는 crazyRoom.ts 가 정하고, 여기는 그리고 때를 잰다
- * (연습 상대가 하나씩 준비하는 때 · 3 · 2 · 1 · 머리 위 말이 사라지는 때). 채팅은 이 방 안에만 있고 어디로도 보내지 않는다.
+ * 방 화면(설계 §7.2): 가운데가 고른 맵의 진짜 판이고, 사람들이 자기 시작 자리에 서서 기다린다(crazyLounge.ts). 왼쪽은 맵과 채팅, 오른쪽은 규칙과
+ * 준비다. 무엇이 되고 안 되는지는 crazyRoom.ts 가 정하고, 여기는 그리고 때를 잰다(연습 상대가 하나씩 준비하는 때 · 3 · 2 · 1 · 머리 위 말이 사라지는 때).
+ * 채팅은 이 방 안에만 있고 어디로도 보내지 않는다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, FormEvent } from 'react';
-import { ArrowLeft, DoorClosed, Plus, SendHorizontal, UserRoundPlus, Volume2, VolumeX, X } from 'lucide-react';
+import type { CSSProperties, FormEvent, PointerEvent as ReactPointer } from 'react';
+import { ArrowLeft, BookOpen, Check, Plus, Shuffle, Volume2, VolumeX } from 'lucide-react';
+import { useMotionPref } from '@/hooks/useMotionPref';
+import { createSeed } from '../../../playground/arcade/games/prng';
 import { OfficeFocusPick, isOfficeShortcutChord, isOfficeTextEntry } from '../../domain/officeInput';
-import { officeArtShown } from '../../domain/officeSprite';
 import type { OfficeArt } from '../../domain/officeSprite';
 import type { CrazySkill } from '../bots/brain';
 import { CRAZY_TEAM_NAMES } from '../crazyHud';
 import { crazyKeyNames, crazyOwnsKey } from '../crazyKeys';
-import type { CrazyKeyNames } from '../crazyKeys';
+import { CrazyLounge } from '../crazyLounge';
+import type { CrazyGuest } from '../crazyLounge';
 import type { CrazyPrefs } from '../crazyPrefs';
-import { crazyBlocked, crazyEntry, crazyNext, crazyReady, crazyTalk } from '../crazyRoom';
+import { crazyBlocked, crazyEntry, crazyHire, crazyNext, crazyReady, crazyTalk } from '../crazyRoom';
 import type { CrazyLine, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
 import { CrazySound } from '../crazySound';
+import { dropSeat, headSpot } from '../crazyStage';
+import { boardLayout } from '../render/CrazyBoard';
+import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
-import type { CrazyArtKey } from '../render/crazyArt';
-import { CRAZY_MAPS } from '../rules/maps';
+import type { CrazyAngle, CrazyArtKey } from '../render/crazyArt';
+import { CRAZY_MAPS, CRAZY_SIDES } from '../rules/maps';
 import type { CrazyKit, CrazyMapId, CrazyMode } from '../rules/types';
-import { CrazyIcon, CrazyMapPhoto, CrazyMapPicture, CrazyPixels } from './CrazyPixels';
-import { KeyCap, KeyHelp } from './CrazyPlay';
+import { CrazyGuide } from './CrazyGuide';
+import { Choice, KeyCap, KeyHelp, useBoardFit } from './CrazyParts';
+import { CrazyIcon } from './CrazyPixels';
 import { CRAZY_SKILL_NAMES } from './CrazyTunePanel';
 
 /** 3 · 2 · 1 의 간격과 머리 위 말이 떠 있는 시간(ms). */
 const COUNT = 650, BUBBLE = 4200;
+/** 맵 이름을 스치기만 할 때는 판을 바꾸지 않는다(ms). */
+const PEEK = 110;
 const MODES: readonly { id: CrazyMode; name: string; hint: string }[] = [
   { id: 'solo', name: '개인전', hint: '끝까지 혼자 버티면 이겨요. 구해 줄 사람은 없어요.' },
   { id: 'team', name: '팀전', hint: '갇힌 우리 팀에 닿으면 살려 줘요. 우리 팀 방귀에도 갇혀요.' },
 ];
 const KITS: readonly { id: CrazyKit; name: string; art: CrazyArtKey; hint: string }[] = [
-  { id: 'spray', name: '방향제', art: 'spray', hint: '갇혔을 때 뿌리면 혼자 빠져나와요' },
-  { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요' },
-  { id: 'poop', name: '응가 2개', art: 'poopItem', hint: '응가 두 개를 들고 시작해요' },
+  { id: 'spray', name: '방향제', art: 'spray', hint: '갇혔을 때 뿌리면 혼자 빠져나와요.' },
+  { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요.' },
+  { id: 'poop', name: '응가 2개', art: 'poopItem', hint: '응가 두 개를 들고 시작해요.' },
 ];
-const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name }));
-const kitOf = (kit: CrazyKit) => KITS.find(({ id }) => id === kit);
+const KIT_PICKS = KITS.map(({ id, name, art, hint }) => ({ id, hint, name: <span className="cz-kit"><CrazyIcon name={art} />{name}</span> }));
+const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name, hint: ['느리고 자주 실수해요.', '제법 피하고 가끔 가둬요.', '빈틈을 보면 바로 가둬요.'][i] }));
+const HANDS: readonly { id: 1 | 2; name: string; hint: string }[] = [
+  { id: 1, name: '혼자', hint: 'WASD 와 방향키를 모두 써요.' },
+  { id: 2, name: '옆 사람과 둘이', hint: '왼쪽은 WASD, 오른쪽은 방향키로 같이 해요.' },
+];
+const ANGLES: readonly { id: CrazyAngle; name: string; title: string }[] = [{ id: 'a', name: 'A', title: '위에서 넓게 보는 각도' }, { id: 'b', name: 'B', title: '비스듬히 보는 각도' }];
+const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
 export interface CrazyRoomScreenProps {
   room: CrazyRoom;
   change(action: CrazyRoomAction): void;
   artOf(look: number): OfficeArt;
+  /** 화면의 공기. 없으면 숫자와 넘어가는 장면을 글과 그냥 바뀌는 것으로 대신한다. */
+  air: CrazyAir | null;
   /** 판을 하고 돌아왔는지. 연습 상대의 첫마디가 달라진다. */
   back: boolean;
   prefs: CrazyPrefs;
   onPrefs(prefs: CrazyPrefs): void;
-  onStart(): void;
+  /** (x, y)는 화면을 덮을 방귀가 터져 나오는 자리다. */
+  onStart(x: number, y: number): void;
   onLeave(): void;
 }
 
-export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
-  const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), log = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null), out = useRef<HTMLButtonElement>(null);
+export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
+  const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
+  const log = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null), out = useRef<HTMLButtonElement>(null), tank = useRef<HTMLDivElement>(null);
+  const lounge = useRef<CrazyLounge | null>(null), marks = useRef(new Map<number, HTMLElement>());
   const sound = useMemo(() => new CrazySound(), []), pick = useMemo(() => new OfficeFocusPick(), []);
-  const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [leaving, setLeaving] = useState(false);
-  const [aloud, setAloud] = useState<readonly CrazyLine[]>([]);
-  const { muted, volume } = prefs, blocked = crazyBlocked(room), ready = crazyReady(room), next = crazyNext(room, leaving), { people } = crazyEntry(room), team = room.mode === 'team';
+  const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [asking, setAsking] = useState<'leave' | 'guide' | null>(null);
+  const [aloud, setAloud] = useState<readonly CrazyLine[]>([]), [hint, setHint] = useState<string | null>(null);
+  /** 스쳐 보는 맵 · 메뉴를 편 사람 · 가리킨 빈자리 · 집어 든 사람과 놓을 자리. */
+  const [peek, setPeek] = useState<CrazyMapId | null>(null), [menu, setMenu] = useState<number | null>(null), [vacant, setVacant] = useState<number | null>(null);
+  const [held, setHeld] = useState<{ look: number; to: number | 'out' | null } | null>(null);
+  const { reduce } = useMotionPref(), { muted, volume, angle } = prefs, map = peek ?? room.map, { name: mapName, hint: mapHint, spawns } = CRAZY_MAPS[map];
+  const blocked = crazyBlocked(room), ready = crazyReady(room), next = crazyNext(room, asking !== null), { people } = crazyEntry(room), team = room.mode === 'team';
   const seatsOf = (kind: CrazySeat['kind']) => room.seats.flatMap((seat, at) => (seat?.kind === kind ? [at] : []));
-  const mine = [...seatsOf('me'), ...seatsOf('guest')], bots = seatsOf('bot');
+  const mine = [...seatsOf('me'), ...seatsOf('guest')], bots = seatsOf('bot'), layout = boardLayout(angle, CRAZY_MAPS[map]);
+  const set = people.filter((seat) => seat.ready).length, fill = set / people.length;
 
   useEffect(() => { root.current?.focus({ preventScroll: true }); return () => sound.dispose(); }, [sound]);
   useEffect(() => { sound.setLevel(muted ? 0 : volume); }, [sound, muted, volume]);
+
+  // ── 무대 ──────────────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    const made = lounge.current = new CrazyLounge(canvas.current!, room.map);
+    made.onMove = (look, x, foot) => { const mark = marks.current.get(look); if (mark) mark.style.transform = `translate(${x}px, ${foot}px)`; };
+    return () => { lounge.current = null; made.dispose(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (lounge.current) lounge.current.reduce = reduce; }, [reduce]);
+  /** 가리킨 빈자리에 비쳐 보일 사람. 누르면 이 사람이 온다. */
+  const hire = vacant !== null && !room.seats[vacant] && !held ? crazyHire(room) : null;
+  const guests = useMemo(() => {
+    const here: CrazyGuest[] = room.seats.flatMap((seat, at) => (seat ? [{ look: seat.look, at, name: seat.name, art: artOf(seat.look), ready: seat.ready, ghost: false }] : []));
+    return hire ? [...here, { look: hire.look, at: vacant!, name: hire.name, art: artOf(hire.look), ready: false, ghost: true }] : here;
+  }, [room, artOf, vacant, hire?.look]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { lounge.current?.show(guests, map, room.mode, angle); }, [guests, map, room.mode, angle]);
+  useBoardFit(table, frame, map, angle, (width) => lounge.current?.resize(width));
+
+  // 공기: 판의 자리를 비워 두고, 준비 단추를 통으로 삼는다.
+  useEffect(() => {
+    if (!air) return undefined;
+    const host = root.current!, board = frame.current!, glass = tank.current!, rect = (el: HTMLElement) => { const a = host.getBoundingClientRect(), b = el.getBoundingClientRect(); return { x: b.left - a.left, y: b.top - a.top, w: b.width, h: b.height }; };
+    const measure = () => { air.around({ x: 0, y: 0, w: host.clientWidth, h: host.clientHeight }, rect(board)); air.tank = { rect: rect(glass), fill: air.tank?.fill ?? 0 }; };
+    air.level = 0.2;
+    measure();
+    const watch = new ResizeObserver(measure);
+    for (const el of [host, board, glass]) watch.observe(el);
+    return () => { watch.disconnect(); air.tank = null; };
+  }, [air]);
+  useEffect(() => { if (air?.tank) air.tank.fill = fill; }, [air, fill]);
+
+  // ── 준비와 시작 ───────────────────────────────────────────────────────────
 
   // 사람이 모두 준비하면 연습 상대가 하나씩 따라 준비한다.
   useEffect(() => {
@@ -69,20 +126,26 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     return () => clearTimeout(timer);
   }, [next.bot, change]);
 
-  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다.
-  const start = useRef(onStart);
-  useEffect(() => { start.current = onStart; });
+  // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다. 넘어가는 장면이 시작되면(gone) 더 누를 수 없다.
+  const gone = useRef(false), middle = (el: HTMLElement) => { const a = root.current!.getBoundingClientRect(), b = el.getBoundingClientRect(); return [b.left - a.left + b.width / 2, b.top - a.top + b.height / 2, b.height] as const; };
+  const step = useRef<(left: number) => void>(() => undefined);
+  useEffect(() => {
+    step.current = (left) => {
+      if (left === 0) { const [x, y] = middle(tank.current!); gone.current = true; onStart(x, y); return; }
+      const [x, y, tall] = middle(frame.current!);
+      setCount(left); sound.start(0); air?.write(String(left), x, y, tall * 0.62, 0.26);
+    };
+  });
   useEffect(() => {
     if (!next.count) return undefined;
     let left = 3;
-    const tick = () => {
-      if (left === 0) { start.current(); return; }
-      setCount(left); sound.start(0); left -= 1;
-    };
+    const tick = () => { if (!gone.current) step.current(left); left -= 1; };
     tick();
     const timer = setInterval(tick, COUNT);
     return () => { clearInterval(timer); setCount(0); };
-  }, [next.count, sound]);
+  }, [next.count]);
+
+  // ── 채팅 ──────────────────────────────────────────────────────────────────
 
   // 새로 나온 말은 머리 위에도 잠깐 띄운다. 방에 들어오기 전의 말은 채팅 줄에만 있다.
   const heard = useRef(room.said);
@@ -93,9 +156,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     setAloud((old) => [...old, ...fresh]);
     setTimeout(() => setAloud((old) => old.filter((line) => !fresh.includes(line))), BUBBLE);
   }, [room.chat, room.said]);
-
-  // 옆 사람이 들어오면 채팅 칸이 낮아진다. 그때도 마지막 말이 보이게.
-  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [room.chat, mine.length]);
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [room.chat]);
 
   // 연습 상대의 말: 들어왔을 때 한마디, 내가 말하면 가끔 대꾸.
   const crowd = useRef(bots);
@@ -105,7 +166,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     if (list.length > 0) change({ type: 'say', at: list[Math.floor(Math.random() * list.length)], text: crazyTalk(kind, Math.random()) });
   }, [change]);
   useEffect(() => {
-    const timer = setTimeout(() => chatter(back ? 'after' : 'hello'), 900);
+    const timer = setTimeout(() => chatter(back ? 'after' : 'hello'), 1400);
     return () => clearTimeout(timer);
   }, [chatter, back]);
   const say = (e: FormEvent) => {
@@ -116,13 +177,20 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     if (Math.random() < 0.6) setTimeout(() => chatter('reply'), 600 + Math.random() * 1100);
   };
 
-  useEffect(() => { body.current!.inert = leaving; if (leaving) out.current?.focus(); else root.current?.focus({ preventScroll: true }); }, [leaving]);
+  // ── 키 ────────────────────────────────────────────────────────────────────
 
-  const getReady = (pad: number) => { if (!blocked) change({ type: 'ready', at: mine[pad] }); };
+  useEffect(() => { body.current!.inert = asking !== null; if (asking === 'leave') out.current?.focus(); else if (!asking) root.current?.focus({ preventScroll: true }); }, [asking]);
+  const getReady = (pad: number) => { if (!blocked && !gone.current) change({ type: 'ready', at: mine[pad] }); };
   /** 받은 키면 참. 풍선 키가 준비다 — 둘이면 저마다 자기 키로 준비한다. */
   const press = (code: string, at: HTMLElement | null): boolean => {
-    if (code === 'Escape') { if (isOfficeTextEntry(at)) root.current?.focus({ preventScroll: true }); else setLeaving(!leaving); return true; }
-    if (leaving || !crazyOwnsKey(code, at, pick.byKeyboard(at))) return false;
+    if (gone.current) return true;
+    if (code === 'Escape') {
+      if (isOfficeTextEntry(at)) root.current?.focus({ preventScroll: true });
+      else if (menu !== null) setMenu(null);
+      else setAsking(asking ? null : 'leave');
+      return true;
+    }
+    if (asking || !crazyOwnsKey(code, at, pick.byKeyboard(at))) return false;
     if (code === 'Space') getReady(0);
     else if (code === 'Slash' && mine.length > 1) getReady(1);
     else if (code === 'Enter' || code === 'NumpadEnter') field.current?.focus();
@@ -146,72 +214,143 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
     return () => { document.removeEventListener('focusin', focused); window.removeEventListener('keydown', down, true); };
   }, [pick, sound]);
 
-  const colorOf = (seat: CrazySeat) => (team ? CRAZY_TEAM_COLORS[seat.team] : CRAZY_SEAT_COLORS[people.indexOf(seat)]);
+  // ── 마우스: 바라보기 · 집어 옮기기 · 맵 스쳐 보기 ────────────────────────
+
+  const grip = useRef<{ look: number; at: number; x: number; y: number; moved: boolean } | null>(null), dragged = useRef(false);
+  const under = (e: ReactPointer) => { const box = frame.current!.getBoundingClientRect(); return lounge.current!.cellAt((e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height); };
+  /** 목덜미를 쥐므로 발은 마우스보다 한 칸 아래다. */
+  const target = ({ x, z }: { x: number; z: number }) => dropSeat(map, x, z + 0.9);
+  const hold = (e: ReactPointer<HTMLElement>, look: number, at: number) => {
+    dragged.current = false;
+    if (e.button !== 0) return;
+    grip.current = { look, at, x: e.clientX, y: e.clientY, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const wander = (e: ReactPointer) => {
+    const at = under(e), hand = grip.current;
+    lounge.current!.look(at);
+    if (!hand) return;
+    if (!hand.moved) {
+      if (Math.hypot(e.clientX - hand.x, e.clientY - hand.y) < 6) return;
+      hand.moved = true; setMenu(null); lounge.current!.grab(hand.look, at.x, at.z);
+    }
+    lounge.current!.drag(at.x, at.z);
+    const to = target(at);
+    if (held?.look !== hand.look || held.to !== to) setHeld({ look: hand.look, to });
+  };
+  const release = (e: ReactPointer) => {
+    const hand = grip.current, to = hand?.moved ? target(under(e)) : null;
+    grip.current = null;
+    if (!hand?.moved) return;
+    dragged.current = true; setHeld(null); lounge.current!.drop();
+    if (e.type === 'pointercancel') return;
+    if (to === 'out') change({ type: 'leave', at: hand.at });
+    else if (to !== null) change({ type: 'move', at: hand.at, to });
+  };
+  const invite = (at: number) => { change({ type: 'open', at }); change({ type: 'bot', at }); setVacant(null); };
+  const glance = useRef<ReturnType<typeof setTimeout>>();
+  const peekAt = (id: CrazyMapId | null, wait = PEEK) => { clearTimeout(glance.current); glance.current = setTimeout(() => setPeek(id), wait); };
+  useEffect(() => () => clearTimeout(glance.current), []);
+
+  const colorOf = (at: number) => (team ? CRAZY_TEAM_COLORS[CRAZY_SIDES[at]] : CRAZY_SEAT_COLORS[at]);
+  const free = room.seats.map((_, at) => at).filter((at) => !room.seats[at]), guestAt = seatsOf('guest')[0];
+  const status = blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 모두 따라 준비해요.');
   return (
-    <section className="cz-screen" aria-label="미친놈들 아케이드 방" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
-      <div className="cz-room" ref={body}>
-        <header className="cz-top">
-          <button type="button" onClick={() => setLeaving(true)}><ArrowLeft size={15} aria-hidden="true" />로비로</button>
-          <div className="cz-logo"><b>{room.title}</b><span>미친놈들 아케이드 · {people.length}/{room.max}명</span></div>
-          <button type="button" className="cz-square" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs({ ...prefs, muted: !muted })}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+    <section
+      className="cz-screen cz-room" aria-label="미친놈들 아케이드 방" tabIndex={-1} ref={root}
+      onPointerDown={(e) => { sound.wake(); if (menu !== null && !(e.target as HTMLElement).closest('.cz-who[data-open]')) setMenu(null); }}
+      onPointerMove={wander} onPointerUp={release} onPointerCancel={release} onPointerLeave={() => lounge.current?.look(null)}
+    >
+      <div className="cz-body" ref={body}>
+        <header className="cz-bar">
+          <button type="button" className="cz-quiet" onClick={() => setAsking('leave')}><ArrowLeft size={15} aria-hidden="true" />로비로</button>
+          <span className="cz-spring" />
+          <Choice label="각도" options={ANGLES} value={angle} onPick={(id) => onPrefs({ ...prefs, angle: id })} />
+          <button type="button" className="cz-quiet" onClick={() => change({ type: 'shuffle', seed: createSeed() })}><Shuffle size={14} aria-hidden="true" />자리 섞기</button>
+          <button type="button" className="cz-quiet" onClick={() => setAsking('guide')}><BookOpen size={14} aria-hidden="true" />아이템 설명</button>
+          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs({ ...prefs, muted: !muted })}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
         </header>
 
-        <div className="cz-lounge">
-          <ol className="cz-seats" aria-label="자리">
-            {room.seats.map((seat, at) => (
-              <Seat
-                key={at} seat={seat} at={at} open={at < room.max} team={team} change={change} color={seat ? colorOf(seat) : ''} px={seat && officeArtShown(artOf(seat.look)).D}
-                line={seat ? aloud.filter((line) => line.at === at && line.name === seat.name).pop() : undefined}
+        <div className="cz-west">
+          <p className="cz-label">{room.title}</p>
+          <h2 className="cz-place" key={map}>{mapName}</h2>
+          <p className="cz-note">{mapHint}</p>
+          <ul className="cz-maps" aria-label="맵 고르기" onPointerLeave={() => peekAt(null, 160)}>
+            {MAPS.map((id) => (
+              <li key={id}>
+                <button type="button" aria-pressed={room.map === id} onClick={() => { change({ type: 'map', map: id }); peekAt(null, 0); }} onPointerEnter={() => peekAt(id === room.map ? null : id)} onFocus={() => peekAt(id, 0)} onBlur={() => peekAt(null, 0)}>
+                  {CRAZY_MAPS[id].short}<small>{CRAZY_MAPS[id].w}×{CRAZY_MAPS[id].h}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <section className="cz-chat" aria-label="방 채팅">
+            <ol ref={log} role="log">
+              {room.chat.length === 0 && <li>이 방에서만 보이는 채팅이에요.</li>}
+              {room.chat.map(({ id, at, name, text }) => <li key={id} data-notice={at === null || undefined}>{at !== null && <b>{name}</b>}{text}</li>)}
+            </ol>
+            <form onSubmit={say}><input ref={field} value={draft} maxLength={80} onChange={(e) => setDraft(e.target.value)} placeholder="Enter 로 채팅" aria-label="방 채팅에 쓸 말" /></form>
+          </section>
+        </div>
+
+        <div className="cz-table" ref={table}>
+          <div className="cz-frame" ref={frame} data-holding={held ? true : undefined}>
+            <canvas ref={canvas} role="img" aria-label={`${mapName}에 모인 사람들`} onPointerDown={(e) => { const { x, z } = under(e); lounge.current!.poke(x, z); }} />
+            {free.map((at) => {
+              const { left, foot } = headSpot(layout, ...spawns[at]);
+              return (
+                <button
+                  key={`free${at}`} type="button" className="cz-vacant" data-spot={at} data-shut={at >= room.max || undefined} data-aim={held?.to === at || undefined} data-team={team || undefined} aria-label={`${at + 1}번 자리에 연습 상대 부르기`}
+                  style={{ left: `${left * 100}%`, top: `${foot * 100}%`, '--who': colorOf(at) } as CSSProperties}
+                  onPointerEnter={() => setVacant(at)} onPointerLeave={() => setVacant(null)} onFocus={() => setVacant(at)} onBlur={() => setVacant(null)} onClick={() => invite(at)}
+                ><Plus size={16} aria-hidden="true" />{hire && vacant === at && <span className="cz-tag">{hire.name} 부르기</span>}</button>
+              );
+            })}
+            {room.seats.map((seat, at) => seat && (
+              <Person
+                key={seat.look} seat={seat} at={at} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined}
+                mark={(el) => { if (el) marks.current.set(seat.look, el); else marks.current.delete(seat.look); }} line={aloud.filter((line) => line.at === at && line.name === seat.name).pop()}
+                open={menu === seat.look} onHold={(e) => hold(e, seat.look, at)} onPress={() => { if (!dragged.current) setMenu(menu === seat.look ? null : seat.look); dragged.current = false; }}
+                change={(action) => { setMenu(null); change(action); }} next={free.find((one) => one > at) ?? free[0]}
               />
             ))}
-          </ol>
-          {count > 0 && <div className="cz-count" role="status" key={count}>{count}</div>}
+            {count > 0 && <div className="cz-count" role="status" key={count} data-air={air ? true : undefined}>{count}</div>}
+          </div>
         </div>
 
-        <section className="cz-panel cz-chat" aria-label="방 채팅">
-          <ol ref={log} role="log">
-            {room.chat.length === 0 && <li className="cz-hint">이 방에서만 보이는 채팅이에요. 사무실에는 보이지 않아요.</li>}
-            {room.chat.map(({ id, at, name, text }) => <li key={id} data-notice={at === null || undefined}>{at !== null && <b>{name}</b>}<span>{text}</span></li>)}
-          </ol>
-          <form onSubmit={say}>
-            <input ref={field} value={draft} maxLength={80} onChange={(e) => setDraft(e.target.value)} placeholder="Enter 로 채팅" aria-label="방 채팅에 쓸 말" />
-            <button type="submit" className="cz-square" aria-label="보내기" title="보내기"><SendHorizontal size={15} /></button>
-          </form>
-        </section>
-        <div className="cz-gears">
-          {mine.map((at, pad) => <Gear key={at} seat={room.seats[at]!} at={at} keys={crazyKeyNames(mine.length, pad)} shared={mine.length > 1} change={change} />)}
-        </div>
-
-        <aside className="cz-rules" aria-label="고르기">
-          <section className="cz-panel cz-mapbox" aria-label="맵">
-            <div className="cz-photo"><CrazyMapPhoto map={room.map} /><p><b>{CRAZY_MAPS[room.map].name}</b><span>{CRAZY_MAPS[room.map].hint}</span></p></div>
-            <div className="cz-maps" role="group" aria-label="맵 고르기">
-              {(Object.keys(CRAZY_MAPS) as CrazyMapId[]).map((id) => (
-                <button key={id} type="button" aria-pressed={room.map === id} title={`${CRAZY_MAPS[id].name} — ${CRAZY_MAPS[id].hint}`} onClick={() => change({ type: 'map', map: id })}><CrazyMapPicture map={id} /><span>{CRAZY_MAPS[id].short}</span></button>
-              ))}
-            </div>
-          </section>
-          <section className="cz-panel cz-options" aria-label="규칙">
-            <Choice label="방식" hint={MODES.find(({ id }) => id === room.mode)!.hint} options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} />
-            <Choice label="연습 상대" options={SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} />
-            {mine.length < 2 && <button type="button" className="cz-beside" onClick={() => change({ type: 'guest' })}><UserRoundPlus size={16} aria-hidden="true" />옆 사람 넣기<small>한 키보드로 둘이</small></button>}
-          </section>
-          <div className="cz-gos">
+        <aside className="cz-east" aria-label="고르기">
+          <div className="cz-rows">
+            <Choice label="방식" options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
+            <Choice label="연습 상대" options={SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
+            <Choice label="사람" options={HANDS} value={mine.length as 1 | 2} onPick={(hands) => { if (hands === 2) change({ type: 'guest' }); else if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); }} onHint={setHint} />
+            {mine.map((at, pad) => <Choice key={at} label={pad === 0 ? '비상용' : '옆 사람 것'} options={KIT_PICKS} value={room.seats[at]!.kit} onPick={(kit) => change({ type: 'kit', at, kit })} onHint={setHint} />)}
+          </div>
+          <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? MODES.find(({ id }) => id === room.mode)!.hint}</p>
+          <span className="cz-spring" />
+          <KeyHelp names={mine.map((at) => room.seats[at]!.name)} />
+          <p className="cz-status" role="status" data-stop={blocked ? true : undefined}>{status}</p>
+          <div className="cz-tank" ref={tank} style={{ '--fill': fill } as CSSProperties} data-air={air ? true : undefined} data-full={fill === 1 || undefined}>
             {mine.map((at, pad) => {
-              const { ready: set, name } = room.seats[at]!;
-              return <button key={at} type="button" className="cz-go" data-set={set || undefined} aria-disabled={blocked !== null || undefined} onClick={() => getReady(pad)}><span>{mine.length > 1 && <small>{name}</small>}{set ? '준비 풀기' : '준비'}</span><KeyCap name={crazyKeyNames(mine.length, pad).drop} /></button>;
+              const { ready: on, name } = room.seats[at]!;
+              return (
+                <button key={at} type="button" aria-pressed={on} aria-disabled={blocked !== null || undefined} onClick={() => getReady(pad)}>
+                  <span>{mine.length > 1 && <small>{name}</small>}{on ? '준비 풀기' : '준비'}</span>
+                  {pad === mine.length - 1 && <output>{set}/{people.length}</output>}
+                  <KeyCap name={crazyKeyNames(mine.length, pad).drop} />
+                </button>
+              );
             })}
-            <p role="status">{blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 시작해요.')}</p>
           </div>
         </aside>
       </div>
-      {leaving && (
+      {asking === 'guide' && <CrazyGuide onClose={() => setAsking(null)} />}
+      {asking === 'leave' && (
         <div className="cz-cover">
           <div className="cz-card" role="dialog" aria-modal="true" aria-label="로비로 나갈까요?">
             <h2>로비로 나갈까요?</h2>
-            <p>이 방의 채팅과 이긴 횟수는 남지 않아요.</p>
-            <div className="cz-buttons">
-              <button type="button" onClick={() => setLeaving(false)}>계속 있기</button>
+            <p className="cz-note">이 방의 채팅과 이긴 횟수는 남지 않아요.</p>
+            <div className="cz-ends">
+              <button type="button" onClick={() => setAsking(null)}>계속 있기</button>
               <button type="button" className="cz-prime" ref={out} onClick={onLeave}>나가기</button>
             </div>
           </div>
@@ -221,71 +360,43 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
   );
 }
 
-interface SeatProps {
-  seat: CrazySeat | null;
+interface PersonProps {
+  seat: CrazySeat;
   at: number;
-  open: boolean;
-  team: boolean;
   color: string;
-  px: ReturnType<typeof officeArtShown>['D'] | null;
+  team: boolean;
+  /** 마우스가 집어 든 사람인지 · 집어 든 사람이 이 자리로 올 참인지. */
+  held: boolean;
+  aim: boolean;
+  /** 판의 왼쪽 · 오른쪽 끝에 서 있으면 말풍선과 메뉴를 안쪽으로 편다. */
+  edge?: 'left' | 'right';
   line: CrazyLine | undefined;
+  open: boolean;
+  /** 메뉴의 '다음 빈자리로' 가 갈 자리. */
+  next: number | undefined;
+  mark(el: HTMLElement | null): void;
+  onHold(e: ReactPointer<HTMLElement>): void;
+  onPress(): void;
   change(action: CrazyRoomAction): void;
 }
 
-function Seat({ seat, at, open, team, color, px, line, change }: SeatProps) {
-  if (!seat || !px) {
-    return (
-      <li className="cz-seat" data-empty={open ? 'open' : 'closed'}>
-        {open
-          ? <button type="button" onClick={() => change({ type: 'bot', at })}><Plus size={15} aria-hidden="true" />연습 상대</button>
-          : <button type="button" onClick={() => change({ type: 'open', at })}><DoorClosed size={15} aria-hidden="true" />자리 열기</button>}
-      </li>
-    );
-  }
-  const { kind, name, kit, wins, ready } = seat, gear = kitOf(kit);
+/** 판에 선 한 사람: 몸을 덮은 단추(누르면 메뉴, 끌면 자리 옮기기) · 이름표 · 말풍선. 자리는 무대가 움직일 때마다 옮겨 준다. */
+function Person({ seat, at, color, team, held, aim, edge, line, open, next, mark, onHold, onPress, change }: PersonProps) {
+  const { kind, name, wins, ready } = seat, side = CRAZY_TEAM_NAMES[CRAZY_SIDES[at]];
   return (
-    <li className="cz-seat" data-ready={ready || undefined} data-mine={kind !== 'bot' || undefined} style={{ '--who': color } as CSSProperties}>
-      <div className="cz-seat-top">
-        {team && <button type="button" className="cz-side-chip" onClick={() => change({ type: 'team', at })} title="누르면 팀이 바뀌어요" aria-label={`${name} — ${CRAZY_TEAM_NAMES[seat.team]}, 팀 바꾸기`}>{CRAZY_TEAM_NAMES[seat.team]}</button>}
-        {wins > 0 && <small>{wins}승</small>}
-        {kind !== 'me' && <button type="button" className="cz-close" aria-label={`${name} 빼기`} title={`${name} 빼기`} onClick={() => change({ type: 'leave', at })}><X size={14} /></button>}
-      </div>
-      <div className="cz-stand">
-        <CrazyPixels key={ready ? 'hop' : 'rest'} px={px} className="cz-doll" />
-        {ready && <strong>준비!</strong>}
-        {line && <p className="cz-say" key={line.id}>{line.text}</p>}
-      </div>
-      <div className="cz-name">{gear && <span title={gear.name}><CrazyIcon name={gear.art} /></span>}<b title={name}>{name}</b>{kind === 'me' && <small>나</small>}</div>
-    </li>
-  );
-}
-
-interface GearProps { seat: CrazySeat; at: number; keys: CrazyKeyNames; shared: boolean; change(action: CrazyRoomAction): void }
-
-/** 한 사람의 비상용 고르기와 키 안내. */
-function Gear({ seat, at, keys, shared, change }: GearProps) {
-  return (
-    <section className="cz-panel cz-gear" data-shared={shared || undefined} aria-label={shared ? `${seat.name}의 비상용` : '비상용'}>
-      <h3>{shared ? seat.name : '비상용'}<small>{shared ? kitOf(seat.kit)?.hint : '하나를 골라 들고 시작해요'}</small></h3>
-      <div className="cz-kits" role="group" aria-label="비상용 고르기">
-        {KITS.map(({ id, name, art, hint }) => (
-          <button key={id} type="button" aria-pressed={seat.kit === id} title={hint} onClick={() => change({ type: 'kit', at, kit: id })}><CrazyIcon name={art} /><b>{name}</b>{!shared && <small>{hint}</small>}</button>
-        ))}
-      </div>
-      <KeyHelp keys={keys} name={null} />
-    </section>
-  );
-}
-
-interface ChoiceProps<T> { label: string; hint?: string; options: readonly { id: T; name: string }[]; value: T; onPick(value: T): void }
-
-/** 이름 하나와 나란한 단추들. */
-function Choice<T extends string | number>({ label, hint, options, value, onPick }: ChoiceProps<T>) {
-  return (
-    <div className="cz-choice" role="group" aria-label={label}>
-      <h3>{label}</h3>
-      <div className="cz-seg">{options.map(({ id, name }) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onPick(id)}>{name}</button>)}</div>
-      {hint && <p className="cz-hint">{hint}</p>}
+    <div className="cz-who" ref={mark} data-spot={at} data-mine={kind !== 'bot' || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} style={{ '--who': color } as CSSProperties}>
+      <button type="button" className="cz-figure" aria-haspopup="menu" aria-expanded={open} aria-label={`${name}${team ? `, ${side}` : ''}${ready ? ', 준비됨' : ''}`} onPointerDown={onHold} onClick={onPress}>
+        <span className="cz-tag">{ready ? <Check size={11} strokeWidth={3.5} aria-hidden="true" /> : <i />}{name}{wins > 0 && <small>{wins}승</small>}</span>
+      </button>
+      {line && <p className="cz-say" key={line.id}>{line.text}</p>}
+      {open && (
+        <div className="cz-menu" role="menu" aria-label={`${name}에게`}>
+          {team && <button type="button" role="menuitem" onClick={() => change({ type: 'team', at })}>반대편으로</button>}
+          {next !== undefined && <button type="button" role="menuitem" onClick={() => change({ type: 'move', at, to: next })}>다음 빈자리로</button>}
+          {kind !== 'me' && <button type="button" role="menuitem" onClick={() => change({ type: 'leave', at })}>방에서 빼기</button>}
+          <p>끌어서 옮길 수도 있어요</p>
+        </div>
+      )}
     </div>
   );
 }

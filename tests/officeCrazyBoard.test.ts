@@ -4,13 +4,15 @@ import test from 'node:test';
 
 import { balloonShape, boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
-import { BalloonPath, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
+import { BalloonPath, SpeedTrail, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
 import { groundOf } from '../src/features/office/crazy/rules/floor.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { BLOCK, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyDir, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, put, run, tap } from './helpers/crazyMatch.ts';
+
+const RIGHT = 4;
 
 test('두 각도의 그림판은 시안의 크기이고, 큰 맵이면 그만큼 크다', () => {
   assert.deepEqual(boardLayout('a', { w: 15, h: 13 }), { w: 496, h: 474, left: 8, top: 50, cellH: 32 });
@@ -203,6 +205,33 @@ test('덤불에 숨은 사람은 이 화면에서 안 보인다 — 우리 편�
   assert.equal(watching(match, [0], { x: 1, z: 3, seat: 1 }), true);
   match.players[0].state = 'on'; match.over = { winner: 0, tick: 0 } as CrazyMatch['over'];
   assert.equal(watching(match, [0], { x: 1, z: 3, seat: 1 }), true);
+});
+
+test('소리 없는 방귀는 놓은 편과 바로 곁의 사람에게만 보인다', () => {
+  const match = arena(2);
+  put(match, 0, 3, 5); put(match, 1, 9, 5);
+  const ball = { x: 3, z: 5, seat: 0, hush: true };
+  assert.deepEqual([watching(match, [0], ball), watching(match, [1], ball), watching(match, [1], { ...ball, hush: false })], [true, false, true]);
+  put(match, 1, 4, 6);
+  assert.equal(watching(match, [1], ball), true);
+});
+
+test('빠르게 지나온 자리에는 잔상이 남고 빠를수록 길다. 여느 걸음에는 남지 않고, 멈추면 곧 사라진다', () => {
+  const trail = (speed: number, rest = 0) => {
+    const match = arena(2), out = new SpeedTrail();
+    put(match, 0, 1, 5); put(match, 1, 1, 12); match.tune.walk = speed;
+    for (let i = 0; i < 50 + rest; i++) {
+      const before = match.players.map(({ x, z }) => ({ x, z }));
+      run(match, 1, i < 50 ? { 0: { dir: RIGHT } } : {});
+      out.note(match, before);
+    }
+    return out.ghosts(match.tick);
+  };
+  assert.equal(trail(4.4).length, 0);
+  const cola = trail(7), slip = trail(9), long = (ghosts: { x: number }[]) => ghosts[ghosts.length - 1].x - ghosts[0].x;
+  assert.ok(cola.length >= 3 && cola.every((ghost, i) => ghost.pose.seat === 0 && (i === 0 || (ghost.x > cola[i - 1].x && ghost.fade > cola[i - 1].fade))));
+  assert.ok(long(slip) > long(cola) * 1.3, `${long(slip)} · ${long(cola)}`);
+  assert.equal(trail(7, 30).length, 0);
 });
 
 test('덤불은 그 안에서 누가 걷거나 풍선이 숨 쉬면 흔들린다', () => {

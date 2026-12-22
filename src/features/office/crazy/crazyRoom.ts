@@ -3,21 +3,23 @@
  * 일(action) 하나에 새 방 하나가 나오고, 달라진 것이 없으면 받은 방을 그대로 준다. 나중에 인터넷으로 같이 하게 되면 방장의 PC 가 이 일들을
  * 차례대로 한다(설계 §9).
  */
+import { nextRandom } from '../../playground/arcade/games/prng.ts';
 import type { CrazySkill } from './bots/brain.ts';
 import { CRAZY_TEAM_NAMES } from './crazyHud.ts';
 import type { CrazySetup } from './rules/create.ts';
+import { CRAZY_SIDES } from './rules/maps.ts';
 import type { CrazyKit, CrazyMapId, CrazyMode } from './rules/types.ts';
 
 /** 로비에서 정한 것. quick 이면 방을 건너뛰고 정원을 채워 바로 판으로 간다. */
 export interface CrazyOrder { title: string; max: number; quick: boolean }
 
+/** 방에 있는 한 사람. 몇 번째 자리에 있는지가 곧 판의 시작 자리이고, 팀전이면 편이다(rules/maps.ts 의 CRAZY_SIDES). */
 export interface CrazySeat {
   /** 나 · 같은 키보드의 옆 사람 · 연습 상대. */
   kind: 'me' | 'guest' | 'bot';
   name: string;
   /** 생김새의 번호(0~7). 방 안에서 겹치지 않고, 0 은 나다. */
   look: number;
-  team: 0 | 1;
   kit: CrazyKit;
   ready: boolean;
   wins: number;
@@ -28,7 +30,7 @@ export interface CrazyLine { id: number; at: number | null; name: string; text: 
 
 export interface CrazyRoom {
   title: string;
-  /** 열린 자리의 수. 자리는 늘 여덟이고 앞에서부터 이만큼 열려 있다. */
+  /** 열린 자리의 수. 자리는 맵의 시작 자리 여덟이고, 앞에서부터 이만큼 열려 있다. */
   max: number;
   mode: CrazyMode;
   map: CrazyMapId;
@@ -41,6 +43,9 @@ export interface CrazyRoom {
 
 export type CrazyRoomAction =
   | { type: 'bot' | 'leave' | 'open' | 'team' | 'ready'; at: number }
+  /** 자리를 옮긴다. 거기에 누가 있으면 서로 바꾸고, 닫힌 자리면 연다. */
+  | { type: 'move'; at: number; to: number }
+  | { type: 'shuffle'; seed: number }
   | { type: 'guest' | 'start' }
   | { type: 'kit'; at: number; kit: CrazyKit }
   | { type: 'map'; map: CrazyMapId }
@@ -50,7 +55,7 @@ export type CrazyRoomAction =
   /** 판이 끝났다. winner 는 이긴 편의 번호(개인전이면 판에 들어간 차례), 비기면 -1. */
   | { type: 'end'; winner: number };
 
-const SEATS = 8, TEAM_MOST = 4, CHAT_KEEP = 50, CHAT_LONG = 80;
+const SEATS = 8, CHAT_KEEP = 50, CHAT_LONG = 80;
 /** 처음에 넣어 두는 연습 상대. */
 const FIRST_BOTS = 3;
 /** 연습 상대. 생김새의 번호는 1부터 이 차례다. */
@@ -61,7 +66,7 @@ const STAFF: readonly (readonly [name: string, kit: CrazyKit])[] = [
 export function crazyRoom(order: CrazyOrder, me: string): CrazyRoom {
   let room: CrazyRoom = {
     title: order.title, max: order.max, mode: 'solo', map: 'office', skill: 1, chat: [], said: 0,
-    seats: Array.from({ length: SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, team: 0, kit: 'spray', ready: false, wins: 0 } : null)),
+    seats: Array.from({ length: SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', ready: false, wins: 0 } : null)),
   };
   for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, FIRST_BOTS + 1)); at++) room = hire(room, at);
   return room;
@@ -69,19 +74,23 @@ export function crazyRoom(order: CrazyOrder, me: string): CrazyRoom {
 
 const sit = (room: CrazyRoom, at: number, seat: CrazySeat | null): CrazyRoom => ({ ...room, seats: room.seats.map((old, i) => (i === at ? seat : old)) });
 const unready = (room: CrazyRoom, who = (_: CrazySeat) => true): CrazyRoom => ({ ...room, seats: room.seats.map((seat) => (seat?.ready && who(seat) ? { ...seat, ready: false } : seat)) });
-const teamSize = (room: CrazyRoom, team: 0 | 1): number => room.seats.filter((seat) => seat?.team === team).length;
-
-/** 새로 온 사람의 편은 적은 쪽이다. */
-function newcomer(room: CrazyRoom, at: number, who: Pick<CrazySeat, 'kind' | 'name' | 'look' | 'kit'>): CrazyRoom {
-  const [blue, red] = [teamSize(room, 0), teamSize(room, 1)];
-  return sit(room, at, { ...who, team: blue === red ? (at % 2 as 0 | 1) : blue < red ? 0 : 1, ready: false, wins: 0 });
-}
-
+const teamSize = (room: CrazyRoom, side: 0 | 1): number => room.seats.filter((seat, at) => seat && CRAZY_SIDES[at] === side).length;
+const newcomer = (room: CrazyRoom, at: number, who: Pick<CrazySeat, 'kind' | 'name' | 'look' | 'kit'>): CrazyRoom => sit(room, at, { ...who, ready: false, wins: 0 });
 const freeLooks = (room: CrazyRoom): number[] => STAFF.map((_, i) => i + 1).filter((look) => !room.seats.some((seat) => seat?.look === look));
 
-function hire(room: CrazyRoom, at: number): CrazyRoom {
-  const look = freeLooks(room)[0], [name, kit] = STAFF[look - 1];
-  return newcomer(room, at, { kind: 'bot', name, look, kit });
+/** 다음에 부르면 올 연습 상대. 여덟이 다 차 있으면 null. */
+export function crazyHire(room: CrazyRoom): Pick<CrazySeat, 'kind' | 'name' | 'look' | 'kit'> | null {
+  const [look] = freeLooks(room);
+  if (look === undefined) return null;
+  const [name, kit] = STAFF[look - 1];
+  return { kind: 'bot', name, look, kit };
+}
+
+const hire = (room: CrazyRoom, at: number): CrazyRoom => { const who = crazyHire(room); return who ? newcomer(room, at, who) : room; };
+
+function move(room: CrazyRoom, at: number, to: number): CrazyRoom {
+  if (at === to || !room.seats[at]) return room;
+  return unready({ ...room, max: Math.max(room.max, to + 1), seats: room.seats.map((seat, i) => (i === at ? room.seats[to] : i === to ? room.seats[at] : seat)) });
 }
 
 function speak(room: CrazyRoom, at: number | null, name: string, text: string): CrazyRoom {
@@ -100,7 +109,21 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     }
     case 'leave': return !seat || seat.kind === 'me' ? room : unready(sit(room, action.at, null));
     case 'open': return action.at < room.max ? room : { ...room, max: action.at + 1 };
-    case 'team': return seat ? unready(sit(room, action.at, { ...seat, team: seat.team === 0 ? 1 : 0 })) : room;
+    case 'move': return move(room, action.at, action.to);
+    case 'team': {
+      const over = room.seats.flatMap((one, i) => (CRAZY_SIDES[i] !== CRAZY_SIDES[action.at] ? [{ one, i }] : []));
+      const to = over.find(({ one }) => !one) ?? over.find(({ one }) => one?.kind === 'bot');
+      return to ? move(room, action.at, to.i) : room;
+    }
+    case 'shuffle': {
+      const here = room.seats.flatMap((one, i) => (one ? [i] : [])), people = here.map((i) => room.seats[i]);
+      let rng = action.seed | 0;
+      for (let i = people.length - 1; i > 0; i--) {
+        const { value, next } = nextRandom(rng), j = Math.floor(value * (i + 1));
+        rng = next; [people[i], people[j]] = [people[j], people[i]];
+      }
+      return unready({ ...room, seats: room.seats.map((one, i) => one && people[here.indexOf(i)]) });
+    }
     case 'ready': {
       if (!seat) return room;
       const next = sit(room, action.at, { ...seat, ready: !seat.ready });
@@ -119,9 +142,9 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     }
     case 'end': {
       const { people } = crazyEntry(room), { winner } = action;
-      const won = (one: CrazySeat) => (room.mode === 'team' ? one.team === winner : people[winner] === one);
+      const won = (one: CrazySeat, at: number) => (room.mode === 'team' ? CRAZY_SIDES[at] === winner : people[winner] === one);
       const word = winner < 0 ? '비겼어요' : `${room.mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : people[winner].name} 승리`;
-      return speak({ ...room, seats: room.seats.map((one) => one && { ...one, ready: false, wins: one.wins + Number(won(one)) }) }, null, '', `지난 판 — ${word}`);
+      return speak({ ...room, seats: room.seats.map((one, at) => one && { ...one, ready: false, wins: one.wins + Number(won(one, at)) }) }, null, '', `지난 판 — ${word}`);
     }
   }
 }
@@ -129,10 +152,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
 /** 시작할 수 없는 까닭. 시작할 수 있으면 null. */
 export function crazyBlocked(room: CrazyRoom): string | null {
   if (room.seats.filter(Boolean).length < 2) return '혼자서는 시작할 수 없어요. 연습 상대나 옆 사람을 넣어 주세요.';
-  if (room.mode === 'solo') return null;
-  const sizes = [teamSize(room, 0), teamSize(room, 1)];
-  if (Math.min(...sizes) === 0) return '한쪽 팀이 비어 있어요. 팀 이름을 눌러 나눠 주세요.';
-  return Math.max(...sizes) > TEAM_MOST ? '한 팀은 네 명까지예요. 팀 이름을 눌러 나눠 주세요.' : null;
+  return room.mode === 'team' && Math.min(teamSize(room, 0), teamSize(room, 1)) === 0 ? '한쪽 팀이 비어 있어요. 사람을 반대편으로 옮겨 주세요.' : null;
 }
 
 /** people: 이 키보드의 사람이 모두 준비했는지. all: 연습 상대까지 모두 준비해 시작할 수 있는지. */
@@ -151,11 +171,11 @@ export function crazyNext(room: CrazyRoom, asking: boolean): { bot: number; coun
   return { bot: people ? room.seats.findIndex((seat) => seat?.kind === 'bot' && !seat.ready) : -1, count: all };
 }
 
-/** 판에 들어갈 사람들(앉은 차례). mine 은 이 키보드로 하는 사람의 번호이고 첫째가 왼쪽 키다. */
+/** 판에 들어갈 사람들(선 자리의 차례). mine 은 이 키보드로 하는 사람의 번호이고 첫째가 왼쪽 키다. */
 export function crazyEntry(room: CrazyRoom): { people: readonly CrazySeat[]; players: CrazySetup['players']; mine: readonly number[] } {
-  const people = room.seats.flatMap((seat) => (seat ? [seat] : []));
+  const here = room.seats.flatMap((seat, spot) => (seat ? [{ seat, spot }] : [])), people = here.map(({ seat }) => seat);
   const mine = (['me', 'guest'] as const).map((kind) => people.findIndex((seat) => seat.kind === kind)).filter((at) => at >= 0);
-  return { people, players: people.map(({ team, kit }) => ({ team, kit })), mine };
+  return { people, players: here.map(({ seat, spot }) => ({ team: CRAZY_SIDES[spot], kit: seat.kit, spot })), mine };
 }
 
 const TALK = {

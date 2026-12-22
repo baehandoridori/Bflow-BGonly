@@ -1,8 +1,10 @@
 /**
- * 미친놈들 아케이드의 문: 방 ↔ 판을 오간다. 게임방(club/ClubHost.tsx)이 화면 가득 띄우고, 나갈 때 로비로 돌아간다.
+ * 미친놈들 아케이드의 문: 방 ↔ 판을 오간다. 게임방(club/ClubHost.tsx)이 화면 가득 띄우고, 나갈 때 로비로 돌아간다. 화면의 공기는 두 화면에 걸쳐
+ * 한 장이고, 판이 열릴 때 준비 단추에서 터진 방귀가 화면을 덮었다가 걷힌다.
  * 서버 · 실시간 통로 · 파일을 쓰지 않는다 — 이 PC 안에서만 돌고, 남기는 것은 조절판 · 각도 · 소리뿐이다(crazyPrefs.ts).
  */
-import { useCallback, useMemo, useReducer, useState } from 'react';
+import { useCallback, useMemo, useReducer, useRef, useState } from 'react';
+import { useMotionPref } from '@/hooks/useMotionPref';
 import { createSeed } from '../../../playground/arcade/games/prng';
 import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette } from '../../domain/officeSprite';
 import type { OfficeArt } from '../../domain/officeSprite';
@@ -11,9 +13,11 @@ import type { CrazyPrefs } from '../crazyPrefs';
 import { changeCrazyRoom, crazyEntry, crazyRoom } from '../crazyRoom';
 import type { CrazyOrder, CrazyRoom } from '../crazyRoom';
 import type { CrazyLook } from '../render/CrazyBoard';
+import type { CrazyAir } from '../render/crazyAir';
 import { crazyCast } from '../render/crazyCast';
 import type { CrazySetup } from '../rules/create';
 import type { CrazyTune } from '../rules/types';
+import { CrazyAirLayer } from './CrazyAirLayer';
 import { CrazyPlay } from './CrazyPlay';
 import { CrazyRoomScreen } from './CrazyRoom';
 import './crazy.css';
@@ -42,24 +46,27 @@ function open(room: CrazyRoom, tune: CrazyTune, artOf: (look: number) => OfficeA
 
 export function CrazyGame({ order, me, onExit }: CrazyGameProps) {
   const [room, change] = useReducer(changeCrazyRoom, null, () => crazyRoom(order, me.name));
-  const [prefs, setPrefs] = useState(loadCrazyPrefs), [back, setBack] = useState(order.quick);
+  const [prefs, setPrefs] = useState(loadCrazyPrefs), [back, setBack] = useState(order.quick), [air, setAir] = useState<CrazyAir | null>(null);
+  const { reduce } = useMotionPref(), known = useRef(new Set<number>());
   // 미리보기의 가짜 계정에는 그린 캐릭터가 없다. 그때는 이 PC 의 그림 파일에 든 것을 쓴다(개발 실행에만 들어 있다).
   const { drawn } = me, myArt = useMemo(() => (drawn?.custom ? drawn.avatar : crazyCast.me ?? drawn?.avatar ?? staffArt(0)), [drawn]);
   const artOf = useCallback((look: number) => (look === 0 ? myArt : staffArt(look)), [myArt]);
   const [game, setGame] = useState<Game | null>(() => (order.quick ? open(room, prefs.tune, artOf) : null));
   const keep = useCallback((next: CrazyPrefs) => { setPrefs(next); saveCrazyPrefs(next); }, []);
+  const start = (x: number, y: number) => {
+    const go = () => { setGame(open(room, prefs.tune, artOf)); change({ type: 'start' }); };
+    if (air) air.cover(x, y, () => { go(); air.clear(); }); else go();
+  };
 
   return (
     <div className="cz-host">
+      <CrazyAirLayer reduce={reduce} onAir={setAir} />
       {game
         ? <CrazyPlay
-            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} skill={room.skill} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep}
+            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} air={air} known={known.current} skill={room.skill} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep}
             onDone={(winner) => change({ type: 'end', winner })} onLeave={() => { setBack(true); setGame(null); }}
           />
-        : <CrazyRoomScreen
-            room={room} change={change} artOf={artOf} back={back} prefs={prefs} onPrefs={keep} onLeave={onExit}
-            onStart={() => { setGame(open(room, prefs.tune, artOf)); change({ type: 'start' }); }}
-          />}
+        : <CrazyRoomScreen room={room} change={change} artOf={artOf} air={air} back={back} prefs={prefs} onPrefs={keep} onLeave={onExit} onStart={start} />}
     </div>
   );
 }

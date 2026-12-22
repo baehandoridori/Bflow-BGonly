@@ -2,10 +2,15 @@
  * 소리. 파일 없이 그 자리에서 만들어 낸다(설계 §7.5). 판의 일(events)을 듣기만 한다.
  * 브라우저는 사람이 누른 뒤에만 소리를 허락하므로 누르기 · 키 안에서 wake() 를 부른다. 소리를 낼 수 없는 PC 라면 조용히 넘어간다.
  */
+import { watching } from './render/crazySpots.ts';
 import { ITEM } from './rules/types.ts';
 import type { CrazyEvent, CrazyMatch } from './rules/types.ts';
 
 type Wave = OscillatorType;
+
+/** 이 화면에 안 보이는 풍선은 놓는 소리도 나지 않는다. */
+const muffled = (match: CrazyMatch, { seat, x, z }: { seat: number; x: number; z: number }, mine: readonly number[]): boolean =>
+  !watching(match, mine, { x, z, seat, hush: match.balloons.some((b) => b.owner === seat && b.x === x && b.z === z && b.hush) });
 
 export class CrazySound {
   private ctx: AudioContext | null = null;
@@ -41,7 +46,7 @@ export class CrazySound {
     if (events.length === 0 || this.level === 0 || this.ctx?.state !== 'running') return;
     const said = new Set<string>(), reach = Math.max(0, ...events.map((e) => (e.t === 'boom' ? e.reach : 0)));
     for (const e of events) {
-      if (said.has(e.t)) continue;
+      if (said.has(e.t) || (e.t === 'drop' && muffled(match, e, mine))) continue;
       said.add(e.t);
       if (e.t === 'boom') this.fart(0.34 + reach * 0.075, Math.max(58, 128 - reach * 9), 0.9);
       else if (e.t === 'drop') this.blip('sine', 250, 660, 0.075, 0.5);
@@ -51,7 +56,13 @@ export class CrazySound {
       else if (e.t === 'popped') { this.fart(0.3, 190, 0.8); this.puff(900, 0.16, 0.6); }
       else if (e.t === 'ride-off') this.blip('square', 940, 260, 0.24, 0.16);
       else if (e.t === 'spray' || e.t === 'mask') this.puff(4200, 0.32, 0.4);
-      else if (e.t === 'toss') this.sweep(420, 1500, 0.34, 0.35);
+      else if (e.t === 'toss' || e.t === 'lob') this.sweep(420, 1500, 0.34, 0.35);
+      else if (e.t === 'land') { this.blip('sine', 210, 90, 0.12, 0.6); this.puff(700, 0.08, 0.35); }
+      else if (e.t === 'kick') { this.blip('triangle', 260, 70, 0.14, 0.9); this.puff(1500, 0.06, 0.6); }
+      else if (e.t === 'burp') this.burp();
+      else if (e.t === 'curse') this.chime([466, 440, 415, 311], 0.18, 0.08);
+      else if (e.t === 'peel') this.puff(2400, 0.07, 0.3);
+      else if (e.t === 'slip') this.blip('sine', 1500, 260, 0.5, 0.4);
       else if (e.t === 'splat') { this.blip('sine', 150, 44, 0.2, 0.9); this.puff(520, 0.18, 0.7); }
       else if (e.t === 'stink') { this.wind(520, 260, 1.3, 0.4, 0, 0.35); this.fart(1.15, 74, 0.5, 0.05); }
       else if (e.t === 'push') this.puff(340, 0.16, 0.4);
@@ -103,6 +114,18 @@ export class CrazySound {
     reed.connect(tone); air.connect(airy).connect(tone);
     tone.connect(gate).connect(loud).connect(this.out!);
     for (const source of [reed, flap, air]) { source.start(at); source.stop(end + 0.02); }
+  }
+
+  /** 꺼어억: 목에서 끓어오르다 뚝 떨어지는 낮은 소리. */
+  private burp(): void {
+    const ctx = this.ctx!, at = ctx.currentTime, seconds = 0.62, reed = ctx.createOscillator(), roll = ctx.createOscillator(), depth = ctx.createGain(), tone = ctx.createBiquadFilter();
+    reed.type = 'sawtooth'; roll.type = 'sawtooth'; tone.type = 'bandpass'; tone.Q.value = 3;
+    reed.frequency.setValueAtTime(92, at); reed.frequency.linearRampToValueAtTime(138, at + seconds * 0.45); reed.frequency.exponentialRampToValueAtTime(64, at + seconds);
+    roll.frequency.setValueAtTime(31, at); roll.frequency.linearRampToValueAtTime(19, at + seconds); depth.gain.value = 26;
+    tone.frequency.setValueAtTime(320, at); tone.frequency.linearRampToValueAtTime(760, at + seconds * 0.4); tone.frequency.exponentialRampToValueAtTime(240, at + seconds);
+    roll.connect(depth).connect(reed.frequency);
+    reed.connect(tone).connect(this.shape(at, seconds, 0.9, 0.04));
+    for (const source of [reed, roll]) { source.start(at); source.stop(at + seconds + 0.02); }
   }
 
   /** 높이가 미끄러지는 짧은 소리. */

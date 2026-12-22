@@ -21,7 +21,8 @@ const CLEAR = 0.98;
 export function speedOf(match: CrazyMatch, p: CrazyPlayer): number {
   const { tune } = match;
   if (p.state === 'caught') return tune.trapped;
-  const base = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : tune.walk + tune.slipper * p.slippers;
+  const own = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : tune.walk + tune.slipper * p.slippers;
+  const base = match.tick < p.colaUntil ? Math.max(own, CRAZY_FIXED.colaSpeed) : own;
   return p.aim > 0 ? base / 2 : base;
 }
 
@@ -43,6 +44,16 @@ export function canEnter(match: CrazyMatch, seat: number, x: number, z: number):
   return true;
 }
 
+/** 그 칸의 바닥에 있던 아이템과 껍질이 깔려 사라진다. */
+export function bury(match: CrazyMatch, cell: number): void {
+  match.items[cell] = 0;
+  match.peels = match.peels.filter((peel) => cellOf(peel.x, peel.z) !== cell);
+}
+
+/** 그 칸이 비었는지: 블록도 풍선도 사람도 없다. */
+const vacant = (match: CrazyMatch, x: number, z: number): boolean => inCrazy(x, z) && match.blocks[cellOf(x, z)] === BLOCK.none
+  && !match.balloons.some((b) => b.x === x && b.z === z) && bodiesOn(match, x, z) === 0;
+
 /** 그 칸의 블록을 dir 쪽으로 밀 수 있는지. 아직 굳지 않은 응가 · 누가 걸쳐 있는 응가는 못 민다. */
 function pushable(match: CrazyMatch, x: number, z: number, dir: CrazyDir): boolean {
   if (!inCrazy(x, z)) return false;
@@ -51,9 +62,7 @@ function pushable(match: CrazyMatch, x: number, z: number, dir: CrazyDir): boole
     const poop = poopAt(match, x, z);
     if (!poop || match.tick < poop.until || poop.pass !== 0) return false;
   } else if (kind !== BLOCK.drawer) return false;
-  const nx = x + CRAZY_STEP[dir][0], nz = z + CRAZY_STEP[dir][1];
-  return inCrazy(nx, nz) && match.blocks[cellOf(nx, nz)] === BLOCK.none && !match.balloons.some((b) => b.x === nx && b.z === nz)
-    && !match.players.some((p) => p.state !== 'out' && overlapsCell(p, nx, nz));
+  return vacant(match, x + CRAZY_STEP[dir][0], z + CRAZY_STEP[dir][1]);
 }
 
 /** 앞으로 간다. 조금이라도 움직였으면 참. */
@@ -81,6 +90,18 @@ function go(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number):
   return left < distance - EPS;
 }
 
+/** 안전화를 신었으면 앞의 풍선을 찬다. 찼으면 참. 너머가 막혀 있거나 이미 그쪽으로 굴러가고 있으면 차지 않는다. */
+function kick(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, events: CrazyEvent[]): boolean {
+  const [sx, sz] = CRAZY_STEP[dir], a = sx !== 0 ? p.x : p.z;
+  if (!p.boot || Math.abs(a - Math.round(a)) > EPS) return false;
+  const x = Math.round(p.x) + sx, z = Math.round(p.z) + sz, b = match.balloons.find((one) => one.x === x && one.z === z);
+  if (!b || b.roll === dir || !vacant(match, x + sx, z + sz)) return false;
+  // 칸 가운데에서 떠나므로 첫 칸은 반 칸만큼이다.
+  b.roll = dir; b.hop = match.tick + Math.ceil(CRAZY_FIXED.kick / 2);
+  events.push({ t: 'kick', seat: p.seat, id: b.id, x, z, dir });
+  return true;
+}
+
 /** 앞의 블록에 대고 민다. 민 것으로 치면 참(움직이지 않아도 다른 길로 새지 않는다). */
 function lean(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number, events: CrazyEvent[]): boolean {
   const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0;
@@ -96,21 +117,22 @@ function lean(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number
   if (p.push < Math.round(match.tune.push * CRAZY_TPS)) return true;
   p.push = 0;
   const from = cellOf(x, z), next = cellOf(x + sx, z + sz), kind = match.blocks[from];
-  match.blocks[from] = BLOCK.none; match.blocks[next] = kind; match.items[next] = 0;
+  match.blocks[from] = BLOCK.none; match.blocks[next] = kind; bury(match, next);
   const poop = kind === BLOCK.poop ? poopAt(match, x, z) : undefined;
   if (poop) { poop.x += sx; poop.z += sz; }
   events.push({ t: 'push', x, z, dir, block: kind });
   return true;
 }
 
-/** 한 틱 걷는다. 마지막에 누른 방향이 막혔으면 함께 누르고 있던 앞의 방향으로 간다. */
+/** 한 틱 걷는다. 마지막에 누른 방향이 막혔으면 함께 누르고 있던 앞의 방향으로 간다. 껍질을 밟았으면 막힐 때까지 미끄러지기만 한다. */
 export function walkCrazy(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, events: CrazyEvent[]): void {
   const distance = speedOf(match, p) / CRAZY_TPS, dir = input.dir, pushed = p.push;
   p.moving = false;
+  if (p.slide !== 0) { p.push = 0; if (!go(match, p, p.slide, CRAZY_FIXED.slide / CRAZY_TPS)) p.slide = 0; return; }
   if (dir === 0) { p.push = 0; return; }
   p.face = dir;
   if (go(match, p, dir, distance)) p.moving = true;
-  else if (p.state === 'on' && lean(match, p, dir, distance, events)) return;
+  else if (p.state === 'on' && (kick(match, p, dir, events) || lean(match, p, dir, distance, events))) return;
   else if (input.alt !== 0 && input.alt !== dir && go(match, p, input.alt, distance)) { p.moving = true; p.face = input.alt; }
   if (p.push === pushed) p.push = 0;
 }
@@ -150,9 +172,9 @@ export function rideFloor(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[
   flush(match, p, events);
 }
 
-/** 칸에서 완전히 벗어난 사람은 그 풍선 · 응가를 더 지나가지 못한다. */
+/** 칸에서 완전히 벗어난 사람은 그 풍선 · 응가를 더 지나가지 못하고, 그 껍질에 미끄러진다. */
 export function settlePasses(match: CrazyMatch): void {
-  for (const thing of [...match.balloons, ...match.poops]) {
+  for (const thing of [...match.balloons, ...match.poops, ...match.peels]) {
     if (thing.pass === 0) continue;
     for (const p of match.players) {
       if ((thing.pass & (1 << p.seat)) !== 0 && (p.state === 'out' || !overlapsCell(p, thing.x, thing.z))) thing.pass &= ~(1 << p.seat);

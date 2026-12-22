@@ -7,21 +7,22 @@ import { officeShade } from '../../domain/officePixels.ts';
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { buildOfficeFrames, officeArtShown } from '../../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../../domain/officeSprite.ts';
+import { CRAZY_CURSES, CRAZY_ITEMS } from '../crazyItems.ts';
 import { groundOf } from '../rules/floor.ts';
 import { closeTick, eachStink, gasNow, puffReach } from '../rules/gas.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { poopAim } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, GAS, ITEM, beltOf, cellOf, inCrazy } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, beltOf, cellOf, inCrazy } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer, CrazyPoop, CrazySize } from '../rules/types.ts';
-import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyInkOn, crazyRoomArt, eachBeltEdge } from './crazyArt.ts';
+import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyRoomArt, eachBeltEdge } from './crazyArt.ts';
 import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
 import { CRAZY_BLOCK_TONES } from './crazyBlockArt.ts';
 import type { CrazyBlockKey } from './crazyBlockArt.ts';
 import { BELT_FRAMES, beltSides, bushKind, crazyFloor } from './crazyFloorArt.ts';
 import { CrazyFx, WORD_LIFE } from './crazyFx.ts';
-import { BalloonPath, rustling, watching } from './crazySpots.ts';
-import type { BalloonSpot } from './crazySpots.ts';
+import { BalloonPath, SpeedTrail, rustling, watching } from './crazySpots.ts';
+import type { BalloonSpot, CrazyGhost } from './crazySpots.ts';
 import { createCrazyGas } from './gasGpu.ts';
 import type { CrazyGas } from './gasShapes.ts';
 
@@ -90,8 +91,8 @@ export function windowSeats(match: CrazyMatch): number[][] {
   return CRAZY_MAPS[match.map].windows.map((_, i) => match.players.filter((p) => p.state === 'out' && p.window === i).map((p) => p.seat));
 }
 
-/** 팀전이면 팀 색, 개인전이면 자리 색. */
-export const crazyColor = (match: CrazyMatch, p: CrazyPlayer): string => (match.mode === 'team' ? CRAZY_TEAM_COLORS[p.team as 0 | 1] : CRAZY_SEAT_COLORS[p.seat]);
+/** 팀전이면 팀 색, 개인전이면 시작 자리의 색. */
+export const crazyColor = (match: CrazyMatch, p: CrazyPlayer): string => (match.mode === 'team' ? CRAZY_TEAM_COLORS[p.team as 0 | 1] : CRAZY_SEAT_COLORS[p.spot]);
 
 // ── 그림판 ────────────────────────────────────────────────────────────────────
 
@@ -136,12 +137,6 @@ function bubbleFrames(): HTMLCanvasElement[] {
   });
 }
 
-const ITEM_ART: Readonly<Record<number, CrazyArtKey>> = {
-  [ITEM.beaker]: 'beaker', [ITEM.potato]: 'potato', [ITEM.poop]: 'poopItem', [ITEM.slipper]: 'slipper', [ITEM.mh]: 'mh', [ITEM.pirate]: 'pirate',
-};
-const ITEM_WORD: Readonly<Record<number, string>> = {
-  [ITEM.beaker]: '길이 +1', [ITEM.potato]: '풍선 +1', [ITEM.poop]: '응가 +1', [ITEM.slipper]: '속도 +1', [ITEM.mh]: '명훈카와!', [ITEM.pirate]: '해적 명훈카와!',
-};
 /** 이름표의 아래 끝이 발에서 얼마나 위인지(도트). */
 const tagLift = (p: CrazyPlayer): number => (p.state === 'caught' ? 53 : p.ride ? 62 : 47) + (p.aim > 0 ? 22 : 0);
 /** 블록이 부서질 때 튀는 조각. */
@@ -161,6 +156,22 @@ const CRACKS = [[17, 31], [16, 29], [17, 27], [19, 25], [18, 23], [16, 21], [17,
 /** 판에 나오는 한 사람의 모습. 자리 차례대로 준다. */
 export interface CrazyLook { name: string; art: OfficeArt }
 
+/** 방의 무대(crazyLounge.ts)에서 정하는 한 사람의 몸짓. 판에서는 쓰지 않는다. */
+export interface CrazyPose { /** 발이 바닥에서 뜬 높이(도트). */ lift: number; /** 0 이면 그리지 않는다. */ alpha: number; /** 집어 든 사람: 블록에 가려지지 않게 맨 나중에 그린다. */ held: boolean }
+
+type Frames = Record<OfficeFrameKey, HTMLCanvasElement>;
+const drawnFrames = new WeakMap<OfficeArt, Frames>();
+/** 한 사람의 걷는 그림들. 같은 그림은 한 번만 굽는다. */
+function framesOf(art: OfficeArt): Frames {
+  let drawn = drawnFrames.get(art);
+  if (!drawn) {
+    const frames = buildOfficeFrames(officeArtShown(art));
+    drawnFrames.set(art, drawn = {} as Frames);
+    for (const key of Object.keys(frames) as OfficeFrameKey[]) drawn[key] = sprite(frames[key]);
+  }
+  return drawn;
+}
+
 /** 앞 틱과 지금 사이를 이어 그릴 자리. */
 interface Shown { p: CrazyPlayer; x: number; z: number; /** 덤불에 숨어 이 화면에 안 보인다. */ unseen: boolean }
 /** 풍선과 그것이 그려질 자리. */
@@ -171,18 +182,23 @@ const RISE = 12;
 export class CrazyBoard {
   /** 이 키보드로 하는 사람의 자리. 이름을 또렷하게 하고, 겨눈 자리와 주운 것을 보여 준다. */
   mine: readonly number[] = [];
+  /** 이름표를 그리는지. 방에서는 누를 수 있는 단추가 그 자리를 대신한다. */
+  tags = true;
+  poses: readonly CrazyPose[] = [];
+  /** 맵이 바뀔 때 그 칸의 블록이 얼마나 떠 있는지: 1 아직 없음 → 0 내려앉음. */
+  fall: ((x: number, z: number) => number) | null = null;
   private readonly out: CanvasRenderingContext2D;
   private low = sheet(1, 1);
   private fog = sheet(1, 1);
-  private readonly gas: CrazyGas = createCrazyGas();
+  private readonly gas: CrazyGas | null;
   private readonly fx = new CrazyFx();
-  private readonly people: { name: string; frames: Record<OfficeFrameKey, HTMLCanvasElement> }[];
+  private people: readonly { name: string; frames: Frames }[] = [];
   private readonly bubbles = bubbleFrames();
   /** 팀전에서 쓰는 그림: 몸과 탈것의 둘레(색마다), 띠를 두른 풍선(자리마다). 처음 쓸 때 만든다. */
   private readonly halos = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
   private readonly banded = new Map<string, HTMLCanvasElement>();
   /** 맵의 크기(칸). 판 하나를 하는 동안 바뀌지 않는다. */
-  private readonly size: CrazySize;
+  private size: CrazySize;
   private angle: CrazyAngle = 'a';
   private layout: ReturnType<typeof boardLayout>;
   private art = {} as Record<CrazyArtKey, HTMLCanvasElement>;
@@ -203,26 +219,31 @@ export class CrazyBoard {
   private readonly hops = new Map<number, number>();
   /** 굴러가고 실려 가는 풍선의 자리 · 변기에서 솟아난 사람(자리마다 그때). */
   private readonly path = new BalloonPath();
+  private readonly trail = new SpeedTrail();
   private readonly risen = new Map<number, number>();
   /** 유체에 아직 흘리지 않은 시간(초). */
   private owed = 0;
 
-  constructor(canvas: HTMLCanvasElement, people: readonly CrazyLook[], size: CrazySize) {
+  /** gas 가 null 이면 방귀가 없는 판이다(방의 무대). */
+  constructor(canvas: HTMLCanvasElement, people: readonly CrazyLook[], size: CrazySize, gas: CrazyGas | null = createCrazyGas()) {
     const out = canvas.getContext('2d');
     if (!out) throw new Error('그림판을 만들 수 없다');
+    this.gas = gas;
+    const art = crazyArt();
+    for (const key of Object.keys(art) as CrazyArtKey[]) this.art[key] = sprite(art[key]);
     this.out = out; this.size = size; this.layout = boardLayout('a', size);
-    this.people = people.map(({ name, art }) => {
-      const frames = buildOfficeFrames(officeArtShown(art)), drawn = {} as Record<OfficeFrameKey, HTMLCanvasElement>;
-      for (const key of Object.keys(frames) as OfficeFrameKey[]) drawn[key] = sprite(frames[key]);
-      return { name, frames: drawn };
-    });
+    this.setPeople(people);
     this.setAngle('a');
   }
 
+  setPeople(people: readonly CrazyLook[]): void { this.people = people.map(({ name, art }) => ({ name, frames: framesOf(art) })); this.labels.clear(); }
+
+  /** 다른 크기의 맵으로 바꾼다. */
+  setSize(size: CrazySize): void { if (size.w !== this.size.w || size.h !== this.size.h) { this.size = size; this.setAngle(this.angle); } }
+
   setAngle(angle: CrazyAngle): void {
     this.angle = angle; this.layout = boardLayout(angle, this.size);
-    const { w, h, cellH } = this.layout, art = crazyArt();
-    for (const key of Object.keys(art) as CrazyArtKey[]) this.art[key] = sprite(art[key]);
+    const { w, h, cellH } = this.layout;
     this.low = sheet(w, h); this.fog = sheet(this.size.w * CRAZY_CELL, this.size.h * cellH);
     this.map = null;
     this.fit(this.scale);
@@ -239,9 +260,9 @@ export class CrazyBoard {
   }
 
   /** 판을 새로 시작한다. */
-  reset(): void { this.fx.clear(); this.gas.reset(); this.slides.clear(); this.hops.clear(); this.path.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
+  reset(): void { this.fx.clear(); this.gas?.reset(); this.slides.clear(); this.hops.clear(); this.path.clear(); this.trail.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
 
-  dispose(): void { this.gas.dispose(); }
+  dispose(): void { this.gas?.dispose(); }
 
   /** 틱을 돌리기 바로 앞에 부른다: 앞자리를 적어 두고 그 사이를 이어 그린다. */
   beforeStep(match: CrazyMatch): void { this.before = match.players.map(({ x, z }) => ({ x, z })); }
@@ -249,6 +270,7 @@ export class CrazyBoard {
   /** 틱을 돌린 뒤에 부른다. */
   afterStep(match: CrazyMatch, events: readonly CrazyEvent[]): void {
     this.owed += 1 / CRAZY_TPS;
+    this.trail.note(match, this.before);
     for (const event of events) this.react(match, event);
   }
 
@@ -268,15 +290,28 @@ export class CrazyBoard {
   }
 
   private balloonOf(match: CrazyMatch, seat: number): HTMLCanvasElement {
-    const band = this.side(match, match.players[seat]);
-    if (!band) return this.art[`balloon${seat as 0}`];
-    let image = this.banded.get(`${seat}|${band}`);
-    if (!image) this.banded.set(`${seat}|${band}`, image = sprite(crazyBalloon(CRAZY_SEAT_COLORS[seat], band)));
+    const { spot } = match.players[seat], band = this.side(match, match.players[seat]);
+    if (!band) return this.art[`balloon${spot as 0}`];
+    let image = this.banded.get(`${spot}|${band}`);
+    if (!image) this.banded.set(`${spot}|${band}`, image = sprite(crazyBalloon(CRAZY_SEAT_COLORS[spot], band)));
     return image;
   }
 
   /** 그 줄에 선 사람의 발. */
   private foot(z: number): number { return TOP + (z + 1) * this.layout.cellH - 4; }
+
+  /** 바닥에서 뿡 하고 튀는 조각. dust 면 방귀가 아니라 발밑의 먼지다. */
+  poof(tick: number, x: number, z: number, dust = false): void {
+    const [cx, cy] = this.spot(x, z);
+    this.fx.burst(tick, cx, cy + 6, dust ? ['#ffffff', '#d9c2a5'] : GREEN, dust ? 6 : 9, dust ? 40 : 56, 0);
+  }
+
+  /** 방에서 나가는 사람: 뿡 하고 돌면서 날아간다. */
+  eject(tick: number, art: OfficeArt, x: number, z: number): void {
+    const [cx, cy] = this.spot(x, z);
+    this.fx.burst(tick, cx, cy - 14, GREEN, 16, 90, 40);
+    this.fx.fling(tick, framesOf(art).D0, cx, cy - 24, x < this.size.w / 2 ? -70 : 70, -230);
+  }
 
   private react(match: CrazyMatch, e: CrazyEvent): void {
     const { fx, art } = this, { tick, players } = match;
@@ -293,12 +328,31 @@ export class CrazyBoard {
     } else if (e.t === 'crack') fx.burst(tick, ...this.spot(e.x, e.z), POOP_SHARDS, 6, 50);
     else if (e.t === 'burn') fx.burst(tick, ...this.spot(e.x, e.z), ['#d9d9d9', '#a8a8a8', '#7d7d7d'], 5, 26, 0);
     else if (e.t === 'pick') {
-      const p = at(e.seat);
+      const p = at(e.seat), item = CRAZY_ITEMS.get(e.item)!, { kit } = players[e.seat];
       fx.burst(tick, p.x, p.mid, ['#fff6c9', '#ffe08a'], 5, 40, 0);
       if (this.mine.includes(e.seat)) {
-        fx.say(tick, e.seat, p.x, p.top, ITEM_WORD[e.item] ?? '', '#ffe79a');
-        if (e.item !== ITEM.mh && e.item !== ITEM.pirate) fx.lift(tick, art[ITEM_ART[e.item]], p.x, p.top - 13);
+        if (e.item !== ITEM.egg) fx.say(tick, e.seat, p.x, p.top, e.item === ITEM.pharmacy ? (kit === 'mask' ? '마스크!' : '방향제!') : item.word, '#ffe79a'); // 달걀은 걸린 골탕을 말한다
+        if (e.item !== ITEM.mh && e.item !== ITEM.pirate) fx.lift(tick, art[item.art], p.x, p.top - 13);
       }
+    } else if (e.t === 'curse') {
+      const p = at(e.seat);
+      fx.burst(tick, p.x, p.mid, ['#a9d35c', '#7fae3a', '#ead9b4'], 14, 70, 0);
+      fx.say(tick, e.seat, p.x, p.top, CRAZY_CURSES[e.kind].word, '#d9f28a');
+      if (e.by >= 0) { const from = at(e.by); fx.say(tick, e.by, from.x, from.top, '휴, 넘겼다!', '#ffffff'); }
+    } else if (e.t === 'kick') {
+      const p = at(e.seat);
+      fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#ffe08a'], 8, 80, 0);
+      fx.say(tick, e.seat, p.x, p.top, '뻥!', '#ffe79a');
+    } else if (e.t === 'lob') { const p = at(e.seat); fx.say(tick, e.seat, p.x, p.top, '읏차!', '#ffc4d2'); }
+    else if (e.t === 'land') fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#d9c2a5'], 7, 44, 0);
+    else if (e.t === 'burp') {
+      const p = at(e.seat);
+      fx.burst(tick, p.x, p.mid - 6, ['#ffffff', '#cfe9f2', '#e8cfa8'], 14, 46, -60);
+      fx.say(tick, e.seat, p.x, p.top, '꺼어억~', '#ffd9b0');
+    } else if (e.t === 'slip') {
+      const p = at(e.seat);
+      fx.burst(tick, ...this.spot(e.x, e.z), ['#ffd93f', '#fff3b0', '#e0a92a'], 12, 80);
+      fx.say(tick, e.seat, p.x, p.top, '미끄덩!', '#ffe79a');
     } else if (e.t === 'caught') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, GREEN, 10, 60, 0);
@@ -343,10 +397,10 @@ export class CrazyBoard {
     if (this.map !== match.map) this.build(match.map);
     const { low: g, fog, layout: { cellH } } = this, now = Math.max(0, match.tick - 1 + alpha), wide = match.w * CRAZY_CELL, tall = match.h * cellH;
     // 유체는 한 번에 1/30초까지만, 한 장에 0.1초까지만 흘린다. 빨리 감거나 화면이 밀려도 흐트러지지 않는다.
-    for (let left = Math.min(this.owed, 0.1); left > 1e-6; left -= 1 / 30) this.gas.step(Math.min(left, 1 / 30), match);
+    for (let left = Math.min(this.owed, 0.1); left > 1e-6; left -= 1 / 30) this.gas?.step(Math.min(left, 1 / 30), match);
     this.owed = 0;
     fog.clearRect(0, 0, wide, tall);
-    this.gas.draw(fog, 0, 0, cellH);
+    this.gas?.draw(fog, 0, 0, cellH);
     g.clearRect(0, 0, g.canvas.width, g.canvas.height);
     if (this.room) g.drawImage(this.room, 0, 0);
     this.paintWindows(match, now, reduce);
@@ -355,20 +409,24 @@ export class CrazyBoard {
     this.paintMarks(match, marks, glow, now, reduce);
     const people = match.players.map((p): Shown => {
       const from = this.before[p.seat] ?? p, k = Math.abs(p.x - from.x) + Math.abs(p.z - from.z) > 1.5 ? 1 : alpha; // 변기로 건너뛴 사이는 잇지 않는다
-      return { p, x: from.x + (p.x - from.x) * k, z: from.z + (p.z - from.z) * k, unseen: p.state === 'on' && !watching(match, this.mine, p) };
+      return { p, x: from.x + (p.x - from.x) * k, z: from.z + (p.z - from.z) * k, unseen: this.poses[p.seat]?.alpha === 0 || (p.state === 'on' && !watching(match, this.mine, { x: p.x, z: p.z, seat: p.seat })) };
     });
-    const ground = groundOf(match), balls = match.balloons.flatMap((b): Ball[] => { const spot = this.path.at(ground, b, now); return watching(match, this.mine, { x: b.x, z: b.z, seat: b.owner }) ? [{ b, spot }] : []; });
+    const ground = groundOf(match), balls = match.balloons.flatMap((b): Ball[] => { const spot = this.path.at(ground, b, now); return watching(match, this.mine, { x: b.x, z: b.z, seat: b.owner, hush: b.hush }) ? [{ b, spot }] : []; });
     this.path.sweep(match.balloons);
+    const peels = match.peels.filter(({ x, z, owner }) => watching(match, this.mine, { x, z, seat: owner })), ghosts = this.trail.ghosts(now).filter(({ x, z, pose }) => watching(match, this.mine, { x, z, seat: pose.seat }));
     // 안에 든 것이 보이는 덤불은 비쳐 보이게 그린다.
     const { floor } = CRAZY_MAPS[match.map], bushy = this.floors.bushes.length > 0 && floor.includes(FLOOR.bush), shake = bushy ? rustling(match) : null, thin = new Set<number>();
     if (bushy) {
       for (const { p, x, z, unseen } of people) if (p.state === 'on' && !unseen) for (const a of [-0.35, 0.35]) for (const b of [-0.35, 0.35]) thin.add(cellOf(Math.round(x + a), Math.round(z + b)));
       for (const { spot } of balls) thin.add(cellOf(Math.round(spot.x), Math.round(spot.z)));
+      for (const { x, z } of peels) thin.add(cellOf(x, z));
     }
     for (let z = 0; z < match.h; z++) {
       for (let x = 0; x < match.w; x++) { this.paintBlock(match, x, z, now); this.paintItem(match, x, z, now); }
+      for (const peel of peels) if (peel.z === z) this.paintPeel(peel.x, z);
+      for (const ghost of ghosts) if (Math.round(ghost.z) === z) this.paintGhost(match, ghost);
       for (const ball of balls) if (Math.round(ball.spot.z) === z) this.paintBalloon(match, ball, now);
-      for (const who of people) if (who.p.state === 'on' && !who.unseen && Math.round(who.z) === z) this.paintPerson(match, who, now, reduce);
+      for (const who of people) if (who.p.state === 'on' && !who.unseen && !this.poses[who.p.seat]?.held && Math.round(who.z) === z) this.paintPerson(match, who, now, reduce);
       if (shake) for (let x = 0; x < match.w; x++) {
         const cell = cellOf(x, z), mark = marks.get(cell);
         if (floor[cell] !== FLOOR.bush || match.blocks[cell] !== BLOCK.none) continue;
@@ -381,6 +439,7 @@ export class CrazyBoard {
     g.drawImage(fog.canvas, 0, tall - LIFT, wide, LIFT, LEFT, TOP + tall - LIFT, wide, LIFT);
     this.paintVeiled(match, people, balls, now, reduce);
     for (const who of people) if (who.p.state === 'caught') this.paintBubble(match, who, now, reduce);
+    for (const who of people) if (this.poses[who.p.seat]?.held) this.paintPerson(match, who, now, reduce);
     this.paintTosses(match, now);
     this.fx.draw(g, now);
     this.show(match, people, now, reduce);
@@ -506,8 +565,9 @@ export class CrazyBoard {
   private paintBlock(match: CrazyMatch, x: number, z: number, now: number): void {
     const cell = cellOf(x, z), kind = match.blocks[cell];
     if (kind === BLOCK.none) return;
-    const { low: g, art } = this, { cellH } = this.layout, slide = this.slides.get(cell);
-    let px = LEFT + x * CRAZY_CELL, py = TOP + (z + 1) * cellH;
+    const { low: g, art } = this, { cellH } = this.layout, slide = this.slides.get(cell), high = this.fall?.(x, z) ?? 0;
+    if (high >= 1) return;
+    let px = LEFT + x * CRAZY_CELL, py = TOP + (z + 1) * cellH - Math.round(high * high * 26);
     if (slide) {
       const left = 1 - (now - slide.tick) / 7, [sx, sz] = CRAZY_STEP[slide.dir];
       if (left <= 0) this.slides.delete(cell);
@@ -525,8 +585,10 @@ export class CrazyBoard {
       return;
     }
     const image = this.blocks[crazyBlockKey(match.map, cell, kind)];
+    g.globalAlpha = Math.min(1, (1 - high) * 2);
     g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(px + 2, py, 30, 3);
     g.drawImage(image, px, py - image.height);
+    g.globalAlpha = 1;
   }
 
   /** 냄새가 나기 전의 응가: 부글부글 끓듯 들썩이고, 위로 거품이 떠오른다. */
@@ -551,35 +613,58 @@ export class CrazyBoard {
   private paintItem(match: CrazyMatch, x: number, z: number, now: number): void {
     const cell = cellOf(x, z), item = match.items[cell];
     if (item === ITEM.none || match.blocks[cell] !== BLOCK.none) return;
-    const { cellH } = this.layout, image = this.art[ITEM_ART[item]], big = item === ITEM.mh || item === ITEM.pirate;
+    const { cellH } = this.layout, image = this.art[CRAZY_ITEMS.get(item)!.art], big = item === ITEM.mh || item === ITEM.pirate;
     const cx = LEFT + x * CRAZY_CELL + 16, foot = TOP + (z + 1) * cellH, since = now - (this.hops.get(cell) ?? -99);
     const hop = since < 18 ? Math.sin((since / 18) * Math.PI) * 16 : 0, bob = Math.round(Math.sin(now * 0.05 + x) * 1.4);
     this.shadow(cx, foot - 5, 9, 2);
     this.low.drawImage(image, cx - (image.width >> 1), Math.round(foot - 13 - image.height + bob + (big ? 6 : 0) - hop));
   }
 
-  private paintBalloon(match: CrazyMatch, { b, spot }: Ball, now: number): void {
-    const { cellH } = this.layout, image = this.balloonOf(match, b.owner), shape = balloonShape(b, now), up = 1 - spot.sink;
-    const w = Math.round(image.width * shape.w), h = Math.round(image.height * shape.h * up), cx = Math.round(LEFT + spot.x * CRAZY_CELL + 16), foot = Math.round(TOP + (spot.z + 1) * cellH);
-    if (h < 2) return;
-    if (up === 1) this.shadow(cx, foot - 5, 10, 3);
-    // 물에 잠긴 만큼은 아래를 잘라 낸다.
-    this.low.drawImage(image, 0, 0, image.width, image.height * up, cx - (w >> 1), foot - 3 - Math.round(6 * spot.sink) - h, w, h);
+  /** 바닥에 납작하게 놓인 껍질. 떠 있는 아이템과 헷갈리지 않게 흔들리지 않는다. */
+  private paintPeel(x: number, z: number): void {
+    const { banana: image } = this.art, foot = TOP + (z + 1) * this.layout.cellH, w = 26, h = 17;
+    this.low.drawImage(image, LEFT + x * CRAZY_CELL + 16 - (w >> 1), foot - 5 - h, w, h);
   }
 
-  private frame(match: CrazyMatch, p: CrazyPlayer): HTMLCanvasElement {
+  /** 빠르게 지나온 자리의 모습: 그 사람의 색으로 찬 그림이 옅어진다. */
+  private paintGhost(match: CrazyMatch, { x, z, pose, fade }: CrazyGhost): void {
+    const g = this.low, color = crazyColor(match, match.players[pose.seat]), image = this.halo(this.frame(match, pose), color), cx = Math.round(LEFT + x * CRAZY_CELL + 16), foot = Math.round(TOP + (z + 1) * this.layout.cellH - 4);
+    g.globalAlpha = 0.55 * fade;
+    if (pose.ride) {
+      g.drawImage(image, 0, 0, 36, 40, cx - 18, foot - 62, 36, 40);
+      g.drawImage(this.halo(pose.ride === 2 ? this.art.pirate : this.art.mh, color), cx - 18, foot - 42);
+    } else g.drawImage(image, cx - 18, foot - 48);
+    g.globalAlpha = 1;
+  }
+
+  private paintBalloon(match: CrazyMatch, { b, spot }: Ball, now: number): void {
+    const { cellH } = this.layout, image = this.balloonOf(match, b.owner), shape = balloonShape(b, now), up = 1 - spot.sink, g = this.low, kept = g.globalAlpha;
+    const w = Math.round(image.width * shape.w), h = Math.round(image.height * shape.h * up), cx = Math.round(LEFT + spot.x * CRAZY_CELL + 16), foot = Math.round(TOP + (spot.z + 1) * cellH);
+    if (h < 2) return;
+    // 소리 없는 방귀는 볼 수 있는 사람에게도 어렴풋하다.
+    if (b.hush) g.globalAlpha = kept * 0.45;
+    if (up === 1) this.shadow(cx, foot - 5, 10, 3);
+    // 물에 잠긴 만큼은 아래를 잘라 낸다.
+    g.drawImage(image, 0, 0, image.width, image.height * up, cx - (w >> 1), foot - 3 - Math.round(6 * spot.sink) - h, w, h);
+    g.globalAlpha = kept;
+  }
+
+  private frame(match: CrazyMatch, p: CrazyGhost['pose']): HTMLCanvasElement {
     const step = p.moving && p.state === 'on' && !p.ride ? [1, 0, 2, 0][Math.floor(p.walked * 2.2) % 4] : 0;
     return this.people[p.seat].frames[`${match.over && p.state === 'on' ? 'D' : FACING[p.face]}${step}` as OfficeFrameKey];
   }
 
   private paintPerson(match: CrazyMatch, { p, x, z }: Shown, now: number, reduce: boolean, ground = true): void {
-    const { low: g, art } = this, { cellH } = this.layout, image = this.frame(match, p), side = this.side(match, p), kept = g.globalAlpha, sunk = Math.max(0, 1 - (now - (this.risen.get(p.seat) ?? -RISE)) / RISE);
+    const { low: g, art } = this, { cellH } = this.layout, image = this.frame(match, p), side = this.side(match, p), pose = this.poses[p.seat], kept = g.globalAlpha * (pose?.alpha ?? 1), sunk = Math.max(0, 1 - (now - (this.risen.get(p.seat) ?? -RISE)) / RISE);
     const cx = Math.round(LEFT + x * CRAZY_CELL + 16), water = Math.round(TOP + (z + 1) * cellH - 4), foot = water + Math.round(sunk * 44);
-    const jump = match.over?.winner === p.team && !reduce, hop = Math.abs(Math.round(jump ? Math.sin(now * 0.16 + p.seat) * 7 : p.ride && p.moving ? Math.sin(now * 0.3) * 3 : 0));
+    const jump = match.over?.winner === p.team && !reduce, hop = pose ? Math.round(pose.lift) : Math.abs(Math.round(jump ? Math.sin(now * 0.16 + p.seat) * 7 : p.ride && p.moving ? Math.sin(now * 0.3) * 3 : 0));
+    g.globalAlpha = kept;
     if (sunk > 0) { g.save(); g.beginPath(); g.rect(cx - 30, water - 100, 60, 98); g.clip(); } // 변기에서 솟아나는 동안은 물 밑이 안 보인다
     else if (ground) { this.pad(match, p, cx, foot); this.shadow(cx, foot - 1, 9, 2); }
     // 잠깐 갇히지 않는 동안은 깜빡인다.
     if (p.safeUntil > now) g.globalAlpha = kept * (reduce ? 0.6 : Math.floor(now / 4) % 2 ? 0.35 : 1);
+    // 껍질을 밟으면 벌러덩 누운 채로 미끄러진다.
+    if (p.slide !== 0) { g.save(); g.translate(cx, foot - 14); g.rotate((p.slide === 3 ? 1 : -1) * Math.PI / 2); g.translate(-cx, 26 - foot); }
     if (p.ride) {
       const mount = p.ride === 2 ? art.pirate : art.mh;
       if (side) { g.drawImage(this.halo(image, side), 0, 0, 36, 40, cx - 18, foot - 62 - hop, 36, 40); g.drawImage(this.halo(mount, side), cx - 18, foot - 42 - hop); }
@@ -589,9 +674,23 @@ export class CrazyBoard {
       if (side) g.drawImage(this.halo(image, side), cx - 18, foot - 48 - hop);
       g.drawImage(image, cx - 16, foot - 46 - hop);
     }
+    if (p.slide !== 0) g.restore();
     if (p.aim > 0) g.drawImage(art.poopItem, cx - (art.poopItem.width >> 1), foot - (p.ride ? 82 : 68) - hop);
     if (sunk > 0) g.restore();
     g.globalAlpha = kept;
+    if (p.curse !== CURSE.none) this.paintCurse(cx, foot - (p.ride ? 58 : 44) - hop, now, reduce);
+    if (pose) g.globalAlpha = kept / pose.alpha;
+  }
+
+  /** 골탕에 걸린 사람의 머리 위를 도는 썩은 달걀과 구린내. */
+  private paintCurse(cx: number, y: number, now: number, reduce: boolean): void {
+    const g = this.low, turn = reduce ? 0.6 : now * 0.11, { egg } = this.art;
+    for (let i = 0; i < 3; i++) {
+      const a = turn + (i * Math.PI * 2) / 3, x = Math.round(cx + Math.cos(a) * 14), top = Math.round(y + Math.sin(a) * 4);
+      if (i === 0) { g.drawImage(egg, x - 8, top - 8, 16, 16); continue; }
+      g.fillStyle = '#5f8a24'; g.fillRect(x - 3, top - 2, 6, 5); g.fillRect(x - 2, top - 3, 4, 7);
+      g.fillStyle = '#b9e05f'; g.fillRect(x - 2, top - 2, 4, 4);
+    }
   }
 
   /** 앞 블록 · 방귀 · 덤불에 가려진 아이템 · 풍선 · 사람과, 앞 블록에 가려진 칸의 방귀를 비쳐 보인다. */
@@ -609,7 +708,7 @@ export class CrazyBoard {
       this.paintItem(match, x, z, now);
     }
     for (const ball of balls) if (veiled(ball.spot.x, ball.spot.z)) this.paintBalloon(match, ball, now);
-    for (const who of people) if (who.p.state === 'on' && !who.unseen && veiled(who.x, who.z)) this.paintPerson(match, who, now, reduce, false);
+    for (const who of people) if (who.p.state === 'on' && !who.unseen && !this.poses[who.p.seat]?.held && veiled(who.x, who.z)) this.paintPerson(match, who, now, reduce, false);
     g.globalAlpha = 1;
   }
 
@@ -632,7 +731,19 @@ export class CrazyBoard {
   }
 
   private paintTosses(match: CrazyMatch, now: number): void {
-    const { cellH } = this.layout, image = this.art.poopItem;
+    const { cellH } = this.layout, image = this.art.poopItem, g = this.low;
+    for (const { ball: b, x: toX, z: toZ, from, at } of match.lobs) {
+      if (!watching(match, this.mine, { x: b.x, z: b.z, seat: b.owner, hush: b.hush })) continue;
+      const t = Math.min(1, Math.max(0, (now - from) / (at - from))), balloon = this.balloonOf(match, b.owner), shape = balloonShape(b, now), w = Math.round(balloon.width * shape.w), h = Math.round(balloon.height * shape.h);
+      const cx = Math.round(LEFT + (b.x + (toX - b.x) * t) * CRAZY_CELL + 16), foot = Math.round(TOP + (b.z + (toZ - b.z) * t + 1) * cellH), left = LEFT + toX * CRAZY_CELL, top = TOP + toZ * cellH;
+      // 떨어질 칸의 네 모서리.
+      g.fillStyle = '#ffe08a';
+      for (const [sx, sz] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { g.fillRect(left + sx * (CRAZY_CELL - 8), top + sz * (cellH - 2), 8, 2); g.fillRect(left + sx * (CRAZY_CELL - 2), top + sz * (cellH - 8), 2, 8); }
+      this.shadow(cx, foot - 5, 8, 2);
+      if (b.hush) g.globalAlpha = 0.45;
+      g.drawImage(balloon, cx - (w >> 1), Math.round(foot - 3 - h - Math.sin(t * Math.PI) * 58), w, h);
+      g.globalAlpha = 1;
+    }
     for (const toss of match.tosses) {
       const t = Math.min(1, Math.max(0, (now - toss.from) / (toss.at - toss.from))), x = toss.fromX + (toss.x - toss.fromX) * t, z = toss.fromZ + (toss.z - toss.fromZ) * t;
       const cx = LEFT + x * CRAZY_CELL + 16, foot = TOP + (z + 1) * cellH - 4;
@@ -648,37 +759,42 @@ export class CrazyBoard {
     out.clearRect(0, 0, out.canvas.width, out.canvas.height);
     out.drawImage(low.canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
     const hushed = this.fx.hushed(now);
-    for (const { p, x, z, unseen } of people) {
+    if (this.tags) for (const { p, x, z, unseen } of people) {
       if (p.state === 'out' || unseen || hushed.includes(p.seat)) continue;
       const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = tagTop(this.foot(z), tagLift(p), label.height / scale);
       out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale));
     }
     out.textAlign = 'center'; out.textBaseline = 'middle'; out.lineJoin = 'round';
-    out.font = `800 ${Math.round(10 * scale)}px ${FONT}`;
+    out.font = `700 ${Math.round(8.4 * scale)}px ${FONT}`;
     for (const word of this.fx.spoken(now)) {
       const t = (now - word.born) / WORD_LIFE, x = (word.x + dx) * scale, y = (Math.max(7, word.y - (reduce ? 8 : 4 + 14 * (1 - (1 - t) ** 3))) + dy) * scale;
       out.globalAlpha = Math.min(1, (1 - t) * 3);
-      out.lineWidth = 3 * scale; out.strokeStyle = 'rgba(22,18,30,.85)'; out.strokeText(word.text, x, y);
+      out.lineWidth = 2.2 * scale; out.strokeStyle = 'rgba(15,17,23,.82)'; out.strokeText(word.text, x, y);
       out.fillStyle = word.color; out.fillText(word.text, x, y);
     }
     out.globalAlpha = 1;
   }
 
-  /** 이름표 한 장: 팀전이면 팀 색, 개인전이면 자리 색으로 꽉 채운다. 글자는 비싸서 한 번 그려 두고 쓴다. 이 키보드로 하는 사람은 밑에 화살표가 달린다. */
+  /**
+   * 이름표 한 장. 사무실의 이름표처럼 짙은 바탕에 흰 글자이고 앞에 그 사람의 색 점이 있다. 팀전이면 팀 색으로 채운다. 이 키보드로 하는 사람은 흰 바탕에
+   * (팀전이면 흰 테) 화살표가 달려 한눈에 보인다. 글자는 비싸서 한 번 그려 두고 쓴다.
+   */
   private label(match: CrazyMatch, p: CrazyPlayer, mine: boolean): HTMLCanvasElement {
     const color = crazyColor(match, p), key = `${p.seat}|${mine}|${color}`, kept = this.labels.get(key);
     if (kept) return kept;
-    const k = this.scale, size = Math.round((mine ? 9 : 7.5) * k), edge = Math.max(1, Math.round(k * 0.8)), g = sheet(1, 1), text = this.people[p.seat].name, font = `800 ${size}px ${FONT}`;
+    const k = this.scale, team = match.mode === 'team', size = Math.round((mine ? 7.4 : 6.5) * k), dot = team ? 0 : Math.round(2 * k), g = sheet(1, 1), text = this.people[p.seat].name, font = `${mine ? 700 : 600} ${size}px ${FONT}`;
     g.font = font;
-    const w = Math.ceil(g.measureText(text).width) + 2 * edge + Math.round(5 * k), tall = Math.round(size * 1.24) + 2 * edge, mid = w / 2;
-    g.canvas.width = w; g.canvas.height = tall + (mine ? 6 * k : 0);
-    const box = (hex: string, inset: number) => { g.fillStyle = hex; g.beginPath(); g.roundRect(inset, inset, w - inset * 2, tall - inset * 2, 2.4 * k - inset); g.fill(); };
-    const arrow = (hex: string, half: number, from: number, to: number) => { g.fillStyle = hex; g.beginPath(); g.moveTo(mid - half * k, tall + from * k); g.lineTo(mid + half * k, tall + from * k); g.lineTo(mid, tall + to * k); g.fill(); };
-    if (mine) arrow('#1d1b26', 6, -1, 6);
-    box('#1d1b26', 0); box(color, edge);
-    if (mine) arrow(color, 4, -1.6, 4);
-    g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillStyle = crazyInkOn(color); g.fillText(text, mid, tall / 2 + size * 0.06);
+    const words = Math.ceil(g.measureText(text).width), gap = dot && Math.round(1.8 * k), w = words + dot * 2 + gap + Math.round(6 * k), tall = Math.round(size * 1.5), mid = w / 2, back = mine && !team ? '#f4f4f8' : team ? color : 'rgba(26,29,39,.88)';
+    g.canvas.width = w; g.canvas.height = tall + (mine ? Math.round(3.4 * k) : 0);
+    g.fillStyle = mine ? '#f4f4f8' : back;
+    g.beginPath(); g.roundRect(0, 0, w, tall, 2.6 * k); g.fill();
+    if (mine) {
+      g.beginPath(); g.moveTo(mid - 3 * k, tall - 1); g.lineTo(mid + 3 * k, tall - 1); g.lineTo(mid, tall + 3.2 * k); g.fill();
+      if (team) { g.fillStyle = color; g.beginPath(); g.roundRect(0.8 * k, 0.8 * k, w - 1.6 * k, tall - 1.6 * k, 1.9 * k); g.fill(); }
+    }
+    if (dot) { g.fillStyle = color; g.beginPath(); g.arc(3 * k + dot, tall / 2, dot, 0, Math.PI * 2); g.fill(); }
+    g.font = font; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.fillStyle = mine && !team ? '#0f1117' : '#ffffff'; g.fillText(text, 3 * k + dot * 2 + gap, tall / 2 + size * 0.05);
     this.labels.set(key, g.canvas);
     return g.canvas;
   }

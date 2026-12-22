@@ -2,22 +2,22 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type { CrazySkill } from '../bots/brain';
+import { CRAZY_ITEMS } from '../crazyItems';
 import { CRAZY_NET_LIMITS } from '../crazyNet';
 import type { CrazyNetReport } from '../crazyNet';
-import type { CrazyArtKey } from '../render/crazyArt';
 import { CRAZY_FIXED, CRAZY_TUNE, CRAZY_TUNE_RANGES } from '../rules/tune';
 import type { CrazyTuneKey } from '../rules/tune';
 import { ITEM } from '../rules/types';
 import type { CrazyTune } from '../rules/types';
+import { Choice } from './CrazyParts';
 import { CrazyIcon } from './CrazyPixels';
 
 export const CRAZY_SKILL_NAMES = ['순한 맛', '보통 맛', '매운맛'] as const;
-export const CRAZY_ITEM_NAMES: readonly (readonly [item: number, name: string, art: CrazyArtKey])[] = [
-  [ITEM.beaker, '비커', 'beaker'], [ITEM.potato, '고구마', 'potato'], [ITEM.poop, '응가', 'poopItem'],
-  [ITEM.slipper, '슬리퍼', 'slipper'], [ITEM.mh, '명훈카와', 'mh'], [ITEM.pirate, '해적', 'pirate'],
-];
+const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name }));
 const KNOBS = Object.keys(CRAZY_TUNE_RANGES) as Exclude<CrazyTuneKey, 'puffs'>[];
-const MOST = Math.max(CRAZY_FIXED.maxReach, CRAZY_FIXED.maxCap, CRAZY_FIXED.maxSlippers, CRAZY_FIXED.maxPoops);
+/** '모두 받기' 로 한도까지 받는 것. 탈것과 골탕은 빼 둔다. */
+const ALL = [ITEM.beaker, ITEM.potato, ITEM.slipper, ITEM.boot, ITEM.glove, ITEM.poop];
+const MOST = Math.max(CRAZY_FIXED.maxReach, CRAZY_FIXED.maxCap, CRAZY_FIXED.maxSlippers, CRAZY_FIXED.maxHand);
 
 const shown = (key: Exclude<CrazyTuneKey, 'puffs'>, value: number): string => {
   const { unit } = CRAZY_TUNE_RANGES[key];
@@ -44,33 +44,26 @@ export function CrazyTunePanel({ tune, onTune, skill, onSkill, onGive, onCloseIn
     <aside className="cz-tuner" aria-label="규칙 조절판" onPointerUp={onRelease}>
       <header>
         <h2>규칙 조절판</h2>
-        <button type="button" className="cz-close" onClick={onClose} aria-label="조절판 닫기" title="조절판 닫기"><X size={16} /></button>
+        <button type="button" className="cz-quiet" onClick={onClose} aria-label="조절판 닫기" title="조절판 닫기"><X size={16} /></button>
       </header>
       <div className="cz-tuner-body">
         <section aria-label="바로 해 보기">
-          <h3>바로 해 보기</h3>
+          <h3>눌러서 받기</h3>
           <div className="cz-gifts">
-            {CRAZY_ITEM_NAMES.map(([item, name, art]) => (
-              <button key={item} type="button" onClick={() => onGive([item], 1)} title={`${name} 받기`}><CrazyIcon name={art} />{name}</button>
-            ))}
+            {[...CRAZY_ITEMS].map(([item, { art, name }]) => <button key={item} type="button" onClick={() => onGive([item], 1)} aria-label={`${name} 받기`} title={name}><CrazyIcon name={art} /></button>)}
           </div>
           <div className="cz-pair">
-            <button type="button" onClick={() => onGive([ITEM.beaker, ITEM.potato, ITEM.poop, ITEM.slipper], MOST)} title="비커 · 고구마 · 응가 · 슬리퍼를 한도까지 받아요">아이템 모두 받기</button>
+            <button type="button" onClick={() => onGive(ALL, MOST)} title="비커 · 고구마 · 슬리퍼 · 안전화 · 장갑 · 응가를 한도까지 받아요">모두 받기</button>
             <button type="button" onClick={onCloseIn} title="2초 뒤에 바깥 칸부터 방귀가 차올라요">지금부터 조여 오기</button>
           </div>
         </section>
-        <section aria-label="연습 상대의 실력">
-          <h3>연습 상대</h3>
-          <div className="cz-seg" role="group" aria-label="연습 상대의 실력">
-            {CRAZY_SKILL_NAMES.map((name, i) => <button key={name} type="button" aria-pressed={skill === i} onClick={() => onSkill(i as CrazySkill)}>{name}</button>)}
-          </div>
-        </section>
+        <Choice label="연습 상대" options={SKILLS} value={skill} onPick={onSkill} />
         <section aria-label="규칙">
-          <div className="cz-line">
+          <header>
             <h3>규칙</h3>
-            <button type="button" className="cz-text-button" aria-disabled={!changed || undefined} onClick={reset}><RotateCcw size={13} aria-hidden="true" />처음 값으로</button>
-          </div>
-          <p className="cz-hint">바로 먹어요. 이미 놓인 풍선과 이미 갇힌 사람은 처음 정한 시각 그대로예요.</p>
+            <button type="button" className="cz-quiet" aria-disabled={!changed || undefined} onClick={reset}><RotateCcw size={13} aria-hidden="true" />처음 값으로</button>
+          </header>
+          <p className="cz-note">바로 먹어요. 이미 놓인 풍선과 이미 갇힌 사람은 처음 정한 시각 그대로예요.</p>
           {KNOBS.map((key) => {
             const { label, min, max, step } = CRAZY_TUNE_RANGES[key], value = tune[key], moved = value !== CRAZY_TUNE[key];
             return (
@@ -102,11 +95,11 @@ function NetReport({ report }: { report(): CrazyNetReport }) {
     <section aria-label="이 판을 인터넷으로 했다면" className="cz-net">
       <h3>이 판을 인터넷으로 했다면</h3>
       <dl>
-        <dt>1초에 가장 많이</dt><dd><b>{second}번</b><small>한도 {a}번, 몰아서 {burst}번 · {verdict(second, a, burst)}</small></dd>
-        <dt>1분에 가장 많이</dt><dd><b>{minute}번</b><small>한도 {b}번 · {verdict(minute, b * 0.8, b)}</small></dd>
+        <dt>1초에 가장 많이</dt><dd><b>{second}번</b><small>한도 {a}번, 몰아서 {burst}번. {verdict(second, a, burst)}</small></dd>
+        <dt>1분에 가장 많이</dt><dd><b>{minute}번</b><small>한도 {b}번. {verdict(minute, b * 0.8, b)}</small></dd>
         <dt>여덟이 하면 하루에</dt><dd><b>{time}</b><small>{day === null ? '10초쯤 움직여 보면 나와요' : '이 빠르기로 할 수 있는 시간'}</small></dd>
       </dl>
-      <p className="cz-hint">세기만 하고 아무것도 보내지 않아요. 키를 누르거나 뗄 때마다 한 번으로 세고, 가장 바쁜 사람의 숫자예요.</p>
+      <p className="cz-note">세기만 하고 아무것도 보내지 않아요. 키를 누르거나 뗄 때마다 한 번으로 세고, 가장 바쁜 사람의 숫자예요.</p>
     </section>
   );
 }

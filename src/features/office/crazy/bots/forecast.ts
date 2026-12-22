@@ -1,16 +1,17 @@
 /**
  * 앞날의 위험: 아무도 새로 손대지 않는다면 어느 칸이 언제 위험하고 언제 비는지. 규칙과 같은 셈(chainBlasts · hopBalloon · landing …)을 시각
- * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 벨트 · 변기 · 발길질로 옮겨 가는 풍선, 부서질 블록 뒤, 날아오는 응가, 조여 올 칸, 창문 방구까지 틱까지
- * 맞는다(사람은 지금 자리에 서 있는 것으로 친다). 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
+ * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 벨트 · 변기 · 발길질로 옮겨 가는 풍선, 부서질 블록 뒤, 날아오는 응가와 풍선, 조여 올 칸, 창문 방구까지
+ * 틱까지 맞는다(사람은 지금 자리에 서 있는 것으로 친다). 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
-import { hopBalloon, restless } from '../rules/floor.ts';
+import { hopBalloon, restOf, restless } from '../rules/floor.ts';
 import type { Roller } from '../rules/floor.ts';
 import { closeRing, closeTick, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { landing, poopBreaks, stewOf } from '../rules/poop.ts';
+import { CRAZY_FIXED } from '../rules/tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf } from '../rules/types.ts';
-import type { CrazyBalloon, CrazyMatch, CrazyToss } from '../rules/types.ts';
+import type { CrazyBalloon, CrazyDir, CrazyMatch, CrazyToss } from '../rules/types.ts';
 import { bodiesOn } from '../rules/walk.ts';
 
 /** 얼마나 앞까지 보는지(15초). */
@@ -33,6 +34,8 @@ export interface CrazyForecast {
 
 export interface CrazyView {
   ghost?: GhostBalloon;
+  /** 지금 이 풍선을 그쪽으로 찬다고 친다. */
+  kick?: { id: number; dir: CrazyDir };
   /** 풍선이 이 사람 눈에 어떻게 보이는지. 아직 못 봤으면 null, 잘못 봤으면 때와 길이가 조금 다르다. */
   see?: (balloon: CrazyBalloon) => { at: number; reach: number } | null;
   /** 날아오는 응가를 아직 못 봤는지. */
@@ -62,10 +65,15 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   /** 풍선 하나: came 은 지금 칸에 온 때. */
   interface Ball extends GhostBalloon { came: number }
   const crowd = (x: number, z: number) => (bodiesOn(match, x, z) & ~(view.me === undefined ? 0 : 1 << view.me)) !== 0;
-  const ground = { ...CRAZY_MAPS[match.map], blocks, crowd, balloons: match.balloons.flatMap((b): Ball[] => {
-    const seen = view.see ? view.see(b) : b;
-    return seen ? [{ x: b.x, z: b.z, roll: b.roll ?? 0, hop: b.hop ?? 0, flushed: b.flushed, reach: seen.reach, at: Math.max(seen.at, tick + 1), pass: b.pass, came: -Infinity }] : [];
-  }) };
+  const look = (b: CrazyBalloon): Ball[] => {
+    const seen = view.see ? view.see(b) : b, kicked = view.kick?.id === b.id;
+    return seen ? [{
+      x: b.x, z: b.z, roll: kicked ? view.kick!.dir : b.roll ?? 0, hop: kicked ? tick + 1 + Math.ceil(CRAZY_FIXED.kick / 2) : b.hop ?? 0, flushed: b.flushed,
+      reach: seen.reach, at: Math.max(seen.at, tick + 1), pass: b.pass, came: -Infinity,
+    }] : [];
+  };
+  const ground = { ...CRAZY_MAPS[match.map], blocks, crowd, balloons: match.balloons.flatMap(look) };
+  let lobs = match.lobs.flatMap(({ ball, x, z, at }) => look(ball).map((b) => ({ ball: b, x, z, at })));
   if (view.ghost) ground.balloons.push({ ...view.ghost, came: -Infinity });
   /** 그 풍선이 지금 칸을 비운다. */
   const vacate = (b: Ball, x: number, z: number, t: number) => { const cell = cellOf(x, z), spans = solid.get(cell); if (spans) spans.push(b.came, t, b.pass); else solid.set(cell, [b.came, t, b.pass]); };
@@ -80,7 +88,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       t = Math.min(t, b.at);
       if (restless(ground, b)) t = Math.min(t, b.hop > now ? b.hop : stirred ? now + 1 : until);
     }
-    for (const toss of tosses) t = Math.min(t, toss.at);
+    for (const flying of [...tosses, ...lobs]) t = Math.min(t, flying.at);
     for (const puff of puffs) t = Math.min(t, puff.from);
     if (ringTick(match, 0) < until) for (let ring = 0; ring <= lastRing(match); ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
     if (t >= until) break;
@@ -93,6 +101,14 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       stirred = true;
     }
     tosses = tosses.filter((o) => o.at > t);
+    for (const { ball, ...to } of lobs.filter((o) => o.at <= t)) {
+      const spot = landing(blocks, ground.balloons, to, ball), cell = cellOf(spot.x, spot.z);
+      Object.assign(ball, spot, { roll: 0, hop: t + restOf(ground.floor[cell]), pass: bodiesOn(match, spot.x, spot.z), came: t });
+      if (lit[cell] > t) ball.at = t;
+      ground.balloons.push(ball);
+      stirred = true;
+    }
+    lobs = lobs.filter((o) => o.at > t);
     for (const b of ground.balloons) {
       const { x, z } = b;
       if (!hopBalloon(ground, b, t)) continue;

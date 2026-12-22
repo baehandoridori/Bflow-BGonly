@@ -45,6 +45,8 @@ export interface CrazyRunnerOptions {
   onPhase(phase: CrazyPhase): void;
   /** 판이 끝난 순간(판마다 한 번). 이긴 편의 번호, 비기면 -1. */
   onOver(winner: number): void;
+  /** 이 키보드의 사람이 아이템을 주웠다. */
+  onPick(item: number): void;
 }
 
 export class CrazyRunner {
@@ -152,6 +154,7 @@ export class CrazyRunner {
   private show(events: readonly CrazyEvent[]): void {
     this.board.afterStep(this.match, events);
     this.options.sound.hear(this.match, events, this.options.mine);
+    for (const e of events) if (e.t === 'pick' && this.options.mine.includes(e.seat)) this.options.onPick(e.item);
   }
 
   private readonly frame = (now: number): void => {

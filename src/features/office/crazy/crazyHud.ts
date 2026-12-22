@@ -1,8 +1,10 @@
 /** 판 둘레에 보일 것을 규칙의 상태에서 고른다(설계 §7.3). 화면(ui/CrazyPlay.tsx)은 이 답이 달라질 때만 다시 그린다. */
 import { crazyKeyNames } from './crazyKeys.ts';
+import type { CrazyKeyNames } from './crazyKeys.ts';
+import { crazyPressure } from './crazyStage.ts';
 import { closeTick, lastRing, ringTick } from './rules/gas.ts';
-import { poopWait } from './rules/poop.ts';
-import { CRAZY_TPS } from './rules/types.ts';
+import { handAt, poopWait } from './rules/poop.ts';
+import { CRAZY_TPS, CURSE } from './rules/types.ts';
 import type { CrazyKit, CrazyMatch, CrazyPlayer } from './rules/types.ts';
 
 /** 이 키보드로 하는 한 사람. */
@@ -12,19 +14,34 @@ export interface CrazyMine {
   reach: number;
   cap: number;
   slippers: number;
-  poops: number;
+  boot: boolean;
+  glove: boolean;
+  /** 손에 든 것과, 그 가운데 지금 쓸 것의 번째(없으면 -1). */
+  hand: readonly number[];
+  next: number;
   /** 응가를 던질 수 있게 되기까지 남은 초. 0 이면 던질 수 있다. */
   lock: number;
   kit: CrazyKit;
   ride: CrazyPlayer['ride'];
+  spells: readonly CrazySpell[];
 }
+
+/** 잠깐 걸려 있는 것. left 는 남은 초이고, 소리 없는 방귀는 남은 풍선의 수다. */
+export interface CrazySpell { kind: 'cola' | 'turn' | 'leak' | 'clog' | 'hush'; left: number }
+const CURSES = { [CURSE.turn]: 'turn', [CURSE.leak]: 'leak', [CURSE.clog]: 'clog' } as const;
 
 export interface CrazyHud {
   clock: { label: string; time: string; hurry: boolean };
   /** 자리마다의 상태. 끝난 판에서는 이긴 편이 모두 won 이다(먼저 터진 우리 팀도). */
   states: readonly (CrazyPlayer['state'] | 'won')[];
+  /** 자리마다 터지기까지 남은 몫(1 → 0). 갇히지 않았으면 1 이다. */
+  breath: readonly number[];
+  /** 판 바깥의 공기가 찬 정도(0~1). */
+  air: number;
   mine: readonly CrazyMine[];
-  /** 지금 할 수 있는 일의 안내. */
+  /** 갇힌 사람이 지금 당장 알아야 할 것. */
+  alerts: readonly string[];
+  /** 진 사람이 할 수 있는 일. */
   tips: readonly string[];
   /** 이 키보드의 사람이 모두 져서 구경만 한다. */
   watching: boolean;
@@ -38,9 +55,7 @@ function clockOf(match: CrazyMatch): CrazyHud['clock'] {
   return { label: waiting ? '방귀가 조여 오기까지' : '다음 칸이 차기까지', time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, hurry: !waiting || left <= 10 };
 }
 
-function tipOf(match: CrazyMatch, p: CrazyPlayer, people: number, pad: number): string | null {
-  const keys = crazyKeyNames(people, pad);
-  if (p.state === 'out') return match.tune.puffs ? `${keys.turn} 로 창문을 고르고 ${keys.drop} 로 방구를 뀌어 넣어요` : null;
+function alertOf(match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string | null {
   if (p.state !== 'caught') return null;
   if (p.kit === 'spray') return `${keys.use} 를 누르면 방향제로 바로 빠져나와요`;
   if (match.mode === 'solo') return '개인전이라 구해 줄 사람이 없어요. 적에게 닿지 않게 버텨 보세요';
@@ -48,16 +63,34 @@ function tipOf(match: CrazyMatch, p: CrazyPlayer, people: number, pad: number): 
   return match.players.some((q) => q.team === p.team && q.state === 'on') ? '우리 팀이 와서 닿으면 살아요' : '구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요';
 }
 
+const tipOf = (match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string | null =>
+  (p.state === 'out' && match.tune.puffs ? `${keys.turn} 로 창문을 고르고 ${keys.drop} 로 방구를 뀌어 넣어요` : null);
+
+function spellsOf(match: CrazyMatch, p: CrazyPlayer): CrazySpell[] {
+  const left = (until: number) => Math.ceil((until - match.tick) / CRAZY_TPS), out: CrazySpell[] = [];
+  if (match.tick < p.colaUntil) out.push({ kind: 'cola', left: left(p.colaUntil) });
+  if (p.curse !== CURSE.none) out.push({ kind: CURSES[p.curse], left: left(p.curseUntil) });
+  if (p.hush > 0) out.push({ kind: 'hush', left: p.hush });
+  return out;
+}
+
 export function crazyHud(match: CrazyMatch, mine: readonly number[], names: readonly string[]): CrazyHud {
   const over = match.over !== null, people = mine.map((seat) => match.players[seat]), lock = Math.ceil(poopWait(match) / CRAZY_TPS);
+  const say = (pick: typeof tipOf) => (over ? [] : people.flatMap((p, pad) => {
+    const text = pick(match, p, crazyKeyNames(people.length, pad));
+    return text === null ? [] : [people.length > 1 ? `${names[p.seat]}: ${text}` : text];
+  }));
   return {
     clock: clockOf(match),
     states: match.players.map((p) => (match.over?.winner === p.team ? 'won' : p.state)),
-    mine: people.map(({ seat, state, reach, cap, slippers, poops, kit, ride }) => ({ seat, state, reach, cap, slippers, poops, lock, kit, ride })),
-    tips: over ? [] : people.flatMap((p, pad) => {
-      const tip = tipOf(match, p, people.length, pad);
-      return tip === null ? [] : [people.length > 1 ? `${names[p.seat]}: ${tip}` : tip];
+    breath: match.players.map((p) => (p.state === 'caught' ? Math.ceil(20 * Math.max(0, (p.popAt - match.tick) / Math.max(1, p.popAt - p.caughtAt))) / 20 : 1)),
+    air: crazyPressure(match),
+    mine: people.map((p) => {
+      const { seat, state, reach, cap, slippers, boot, glove, hand, kit, ride } = p;
+      return { seat, state, reach, cap, slippers, boot, glove, hand: [...hand], next: handAt(match, p), lock, kit, ride, spells: spellsOf(match, p) };
     }),
+    alerts: say(alertOf),
+    tips: say(tipOf),
     watching: !over && people.every((p) => p.state === 'out'),
   };
 }

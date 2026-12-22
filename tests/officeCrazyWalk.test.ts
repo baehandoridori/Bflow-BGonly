@@ -1,7 +1,7 @@
 /** 미친놈들 아케이드 — 판의 뼈대와 걷기. 모퉁이에서 걸리지 않는 것이 이 게임의 손맛이다(설계 §7.3). */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
+import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_TUNE, readCrazyTune } from '../src/features/office/crazy/rules/tune.ts';
 import { CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
@@ -40,9 +40,8 @@ test('큰 판에서는 끝까지 걸어갈 수 있고, 작은 판에서는 그 �
 
 test('시작 자리 여덟은 비어 있고, 저마다 풍선을 피할 만큼 둘레가 비어 있으며, 부서지는 것을 걷으면 모두 이어진다', () => {
   for (const id of maps) {
-    const { blocks: cells, spawns, teams } = CRAZY_MAPS[id];
-    assert.equal(spawns.length, 8);
-    assert.deepEqual([...teams.flat()].map(String).sort(), spawns.map(String).sort(), id);
+    const { blocks: cells, spawns } = CRAZY_MAPS[id];
+    assert.deepEqual([spawns.length, new Set(spawns.map(String)).size, CRAZY_SIDES.length], [8, 8, 8], id);
     const flood = (from: readonly [number, number], open: (kind: number) => boolean) => {
       const seen = new Set([cellOf(from[0], from[1])]), queue = [from];
       while (queue.length) {
@@ -73,6 +72,25 @@ test('팀전에서는 같은 팀이 같은 쪽에서 시작한다', () => {
   const [a, b, c, d] = match.players;
   const far = (p: typeof a, q: typeof a) => Math.abs(p.x - q.x) + Math.abs(p.z - q.z);
   assert.ok(far(a, b) < far(a, c) && far(a, b) < far(a, d) && far(c, d) < far(c, a));
+});
+
+test('설 자리를 정해 주면 씨앗과 상관없이 그 자리에서 시작한다', () => {
+  for (const seed of [1, 2, 3]) for (const mode of ['solo', 'team'] as const) {
+    const { players } = createCrazyMatch({ seed, mode, map: 'office', tune: CRAZY_TUNE, players: [4, 7, 0].map((spot) => ({ team: CRAZY_SIDES[spot], kit: 'none' as const, spot })) });
+    assert.deepEqual(players.map(({ x, z }) => [x, z]), [4, 7, 0].map((spot) => CRAZY_MAPS.office.spawns[spot]));
+    assert.deepEqual(players.map(({ spot }) => spot), [4, 7, 0]);
+  }
+});
+
+test('사람마다 자기 시작 자리의 번호를 안다. 자리를 섞어도 서 있는 곳과 맞고, 팀전이면 자기 편의 자리다', () => {
+  for (const seed of [1, 2, 3]) for (const mode of ['solo', 'team'] as const) {
+    const { players } = createCrazyMatch({ seed, mode, map: 'ship', tune: CRAZY_TUNE, players: [0, 0, 1, 1, 0].map((team) => ({ team: team as 0 | 1, kit: 'none' as const })) });
+    for (const { x, z, spot, team } of players) {
+      assert.deepEqual([x, z], CRAZY_MAPS.ship.spawns[spot]);
+      if (mode === 'team') assert.equal(CRAZY_SIDES[spot], team);
+    }
+    assert.equal(new Set(players.map(({ spot }) => spot)).size, 5);
+  }
 });
 
 test('저장된 조절판 값이 이상하면 처음 값으로 읽는다', () => {

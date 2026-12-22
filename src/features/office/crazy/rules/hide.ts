@@ -1,4 +1,4 @@
-/** 누가 무엇을 볼 수 있는지: 덤불에 숨은 사람과 풍선. 화면(render/CrazyBoard.ts)과 연습 상대가 같은 답을 쓴다. */
+/** 누가 무엇을 볼 수 있는지: 덤불에 숨은 사람 · 풍선 · 껍질과 소리 없는 방귀. 화면(render/CrazyBoard.ts)과 연습 상대가 같은 답을 쓴다. */
 import { CRAZY_MAPS } from './maps.ts';
 import { CRAZY_FIXED } from './tune.ts';
 import { FLOOR, cellOf } from './types.ts';
@@ -17,4 +17,6 @@ export const hiding = (match: CrazyMatch, p: CrazyPlayer): boolean => p.state ==
 
 export const seesPerson = (match: CrazyMatch, seat: number, p: CrazyPlayer): boolean => !hiding(match, p) || close(match, seat, p.seat, p.x, p.z);
 
-export const seesBalloon = (match: CrazyMatch, seat: number, b: Pick<CrazyBalloon, 'x' | 'z' | 'owner'>): boolean => !bushy(match, b.x, b.z) || close(match, seat, b.owner, b.x, b.z);
+/** 풍선이 보이는지. 껍질도 같은 셈으로 본다. */
+export const seesBalloon = (match: CrazyMatch, seat: number, b: Pick<CrazyBalloon, 'x' | 'z' | 'owner' | 'hush'>): boolean =>
+  (!b.hush && !bushy(match, b.x, b.z)) || close(match, seat, b.owner, b.x, b.z);

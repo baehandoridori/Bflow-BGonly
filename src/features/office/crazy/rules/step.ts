@@ -3,10 +3,13 @@ import { chainBlasts, eachArmCell, strikesOf } from './blast.ts';
 import { drawCrazy } from './create.ts';
 import { restOf, rollBalloons } from './floor.ts';
 import { closeRing, closeTick, gasAt, gasNow, lastRing, puffReach, ringTick, settleClosing } from './gas.ts';
+import { take } from './items.ts';
+import { balloonsOf, landLobs, lob } from './lob.ts';
 import { CRAZY_MAPS } from './maps.ts';
-import { handlePoop, landPoops, poopBreaks } from './poop.ts';
+import { handleHand, landPoops, poopBreaks } from './poop.ts';
+import { slip, turned, wear } from './tricks.ts';
 import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, FLOOR, GAS, ITEM, cellOf } from './types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, cellOf } from './types.ts';
 import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPuff } from './types.ts';
 import { bodiesOn, overlapsCell, poopAt, rideFloor, settlePasses, walkCrazy } from './walk.ts';
 
@@ -22,10 +25,10 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
   match.jets = match.jets.filter((jet) => match.tick < jet.until);
   match.puffs = match.puffs.filter((puff) => match.tick < puff.until);
   for (const p of match.players) {
-    const input = inputs[p.seat] ?? REST;
+    const keys = inputs[p.seat] ?? REST, input = p.slide !== 0 ? REST : p.state === 'on' && p.curse === CURSE.turn ? turned(keys) : keys;
     if (p.state === 'on') {
       if (input.drop && !p.held.drop) p.want = CRAZY_FIXED.want;
-      handlePoop(match, p, input, events);
+      handleHand(match, p, input, events);
     }
     if (p.state === 'caught' && p.kit === 'spray' && input.use && !p.held.use) {
       p.kit = 'none';
@@ -34,12 +37,14 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
     }
     if (p.state !== 'out') { walkCrazy(match, p, input, events); rideFloor(match, p, events); }
     else haunt(match, p, input, events);
-    p.held = { ...input };
+    p.held = { ...keys };
   }
   fillTreasure(match, events);
   for (const p of match.players) if (p.state === 'on') { pick(match, p, events); drop(match, p, events); }
   settlePasses(match);
+  slip(match, events);
   landPoops(match, events);
+  landLobs(match, events);
   rollBalloons(match, events);
   burst(match, events);
   for (const poop of match.poops) {
@@ -48,6 +53,7 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
   }
   close(match, events);
   for (const puff of match.puffs) if (match.tick === puff.from) blow(match, puff, events);
+  wear(match, events);
   if (!match.over) {
     trap(match, events);
     touch(match, events);
@@ -59,18 +65,22 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
 
 // ── 풍선 놓기 · 줍기 ──────────────────────────────────────────────────────────
 
-/** 누른 것을 잠깐 기억해 두었다가 놓을 수 있게 되는 순간 놓는다. */
+/** 누른 것을 잠깐 기억해 두었다가 놓을 수 있게 되는 순간 놓는다. 장갑을 꼈으면 내 풍선 위에서 막 누른 것은 던지기다. */
 function drop(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
+  const pressed = p.want === CRAZY_FIXED.want;
+  if (p.curse === CURSE.clog) p.want = 0;
+  if (p.curse === CURSE.leak && p.want === 0) p.want = 1;
   if (p.want === 0) return;
   p.want--;
-  const x = Math.round(p.x), z = Math.round(p.z);
-  if (match.blocks[cellOf(x, z)] !== BLOCK.none || match.balloons.some((b) => b.x === x && b.z === z)) return;
-  if (match.balloons.filter((b) => b.owner === p.seat).length >= p.cap) return;
+  const x = Math.round(p.x), z = Math.round(p.z), here = match.balloons.find((b) => b.x === x && b.z === z);
+  if (here && pressed && p.glove && here.owner === p.seat && lob(match, p, here, events)) p.want = 0;
+  if (here || match.blocks[cellOf(x, z)] !== BLOCK.none || balloonsOf(match, p.seat) >= p.cap) return;
   p.want = 0;
   match.balloons.push({
     id: match.nextId++, owner: p.seat, x, z, from: match.tick, at: match.tick + ticks(match.tune.fuse), reach: p.reach, pass: bodiesOn(match, x, z),
-    roll: 0, hop: match.tick + restOf(CRAZY_MAPS[match.map].floor[cellOf(x, z)]),
+    roll: 0, hop: match.tick + restOf(CRAZY_MAPS[match.map].floor[cellOf(x, z)]), ...(p.hush > 0 ? { hush: true } : {}),
   });
+  if (p.hush > 0) p.hush--;
   events.push({ t: 'drop', seat: p.seat, x, z });
 }
 
@@ -79,8 +89,8 @@ function pick(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
   if (item === ITEM.none) return;
   match.items[cell] = ITEM.none;
   if (CRAZY_MAPS[match.map].floor[cell] === FLOOR.treasure) match.treasureAt = match.tick + CRAZY_FIXED.treasure;
-  take(p, item);
   events.push({ t: 'pick', seat: p.seat, x, z, item });
+  take(match, p, item, events);
 }
 
 /** 비어 있는 보물칸에 때가 되면 해적 명훈카와가 나온다. 막혀 있으면 열릴 때까지 기다린다. */
@@ -95,17 +105,9 @@ function fillTreasure(match: CrazyMatch, events: CrazyEvent[]): void {
 export function grantCrazy(match: CrazyMatch, seat: number, item: number): CrazyEvent[] {
   const p = match.players[seat];
   if (p.state === 'out') return [];
-  take(p, item);
-  return [{ t: 'pick', seat, x: Math.round(p.x), z: Math.round(p.z), item }];
-}
-
-function take(p: CrazyPlayer, item: number): void {
-  p.taken.push(item);
-  if (item === ITEM.beaker) p.reach = Math.min(CRAZY_FIXED.maxReach, p.reach + 1);
-  else if (item === ITEM.potato) p.cap = Math.min(CRAZY_FIXED.maxCap, p.cap + 1);
-  else if (item === ITEM.slipper) p.slippers = Math.min(CRAZY_FIXED.maxSlippers, p.slippers + 1);
-  else if (item === ITEM.poop) p.poops = Math.min(CRAZY_FIXED.maxPoops, p.poops + 1);
-  else p.ride = item === ITEM.pirate ? 2 : 1;
+  const events: CrazyEvent[] = [{ t: 'pick', seat, x: Math.round(p.x), z: Math.round(p.z), item }];
+  take(match, p, item, events);
+  return events;
 }
 
 // ── 터지기 ────────────────────────────────────────────────────────────────────
@@ -130,6 +132,7 @@ function burst(match: CrazyMatch, events: CrazyEvent[]): void {
     events.push({ t: 'burn', x: cell % CRAZY_W, z: Math.floor(cell / CRAZY_W), item: match.items[cell] });
     match.items[cell] = ITEM.none;
   }
+  match.peels = match.peels.filter((peel) => !burnt.has(cellOf(peel.x, peel.z)));
   for (const [cell, strikes] of strikesOf(blasts)) {
     if (match.blocks[cell] === BLOCK.poop) strikePoop(match, cell, strikes, events);
     else smash(match, cell, drawCrazy(match) < match.tune.itemChance ? drawItem(match) : ITEM.none, events);
@@ -226,7 +229,7 @@ function trap(match: CrazyMatch, events: CrazyEvent[]): void {
       continue;
     }
     const hit = gasAt(match, cellOf(Math.round(p.x), Math.round(p.z)), p.seat), by = hit?.owner ?? -1;
-    Object.assign(p, { state: 'caught', caughtAt: match.tick, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0 });
+    Object.assign(p, { state: 'caught', caughtAt: match.tick, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0, slide: 0 });
     if (by === p.seat) p.tally.self++;
     else if (by >= 0 && match.players[by].team !== p.team) match.players[by].tally.caught++;
     events.push({ t: 'caught', seat: p.seat, by, gas: hit?.kind ?? GAS.none });
@@ -254,14 +257,14 @@ function touch(match: CrazyMatch, events: CrazyEvent[]): void {
   }
 }
 
-/** 터져서 진다. 먹었던 아이템 몇 개가 빈 칸에 흩어진다. */
+/** 터져서 진다. 몸에 밴 것과 손에 든 것 가운데 몇 개가 빈 칸에 흩어진다. */
 function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: CrazyEvent[]): void {
-  Object.assign(p, { state: 'out', outAt: match.tick, ride: 0, moving: false });
+  Object.assign(p, { state: 'out', outAt: match.tick, ride: 0, moving: false, colaUntil: 0, curse: CURSE.none });
   // 가까운 창문으로 간다. 막 터진 순간에 연타하던 키가 곧바로 듣지 않게 1초 뒤부터 뀔 수 있다.
   p.window = CRAZY_MAPS[match.map].windows.reduce((best, x, i, all) => (Math.abs(x - p.x) < Math.abs(all[best] - p.x) ? i : best), 0);
   p.puffAt = match.tick + CRAZY_TPS;
   events.push({ t: 'popped', seat: p.seat, by });
-  const gas = gasNow(match), taken = [...p.taken], cells: number[] = [];
+  const gas = gasNow(match), taken = [...p.taken, ...p.hand], cells: number[] = [];
   const empty = match.blocks.flatMap((kind, cell) => {
     const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
     return kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0

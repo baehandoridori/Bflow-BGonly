@@ -14,7 +14,7 @@ export const CRAZY_FIXED = {
   /** 처음에 들고 있는 것. */
   reach: 1, cap: 2,
   /** 한도. */
-  maxReach: 8, maxCap: 8, maxSlippers: 6, maxPoops: 3,
+  maxReach: 8, maxCap: 8, maxSlippers: 6, maxHand: 3,
   /** 응가: 겨눔 한 칸이 멀어지는 틱 · 가장 먼 칸 · 나는 틱. */
   aimStep: 9, aimFar: 6, flight: 48,
   /** 갇힌 직후 아무도 건드리지 못하는 틱. */
@@ -27,12 +27,20 @@ export const CRAZY_FIXED = {
   want: 8,
   /** 벨트가 한 칸을 실어 가는 틱 · 차인 풍선이 한 칸을 구르는 틱 · 변기에 놓인 풍선이 내려가기까지의 틱 · 보물칸이 다시 차기까지의 틱. */
   belt: 40, kick: 7, gulp: 24, treasure: 2400,
-  /** 덤불에 숨은 것이 보이는 거리(칸): 바로 곁. */
+  /** 숨은 것이 보이는 거리(칸): 바로 곁. */
   near: 1.5,
+  /** 집어 던진 풍선: 나가는 칸 · 나는 틱. */
+  lobFar: 4, lob: 30,
+  /** 콜라가 듣는 틱과 그동안의 속도(초당 칸). */
+  cola: 480, colaSpeed: 7,
+  /** 썩은 달걀이 듣는 틱 · 걸린 뒤 남에게 옮기지 못하는 틱. */
+  curse: 420, curseHold: 60,
+  /** 껍질을 밟고 미끄러지는 속도(초당 칸) · 소리 없는 방귀 하나가 숨겨 주는 풍선. */
+  slide: 9, hush: 3,
 } as const;
 
-/** 어떤 아이템이 얼마나 자주 나오는지(비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적). */
-export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 28, 26, 12, 22, 8, 4];
+/** 어떤 아이템이 얼마나 자주 나오는지. 번호는 types.ts 의 ITEM 이다. */
+export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 26, 24, 11, 19, 7, 4, 7, 6, 2, 8, 7, 9, 5, 6];
 
 export type CrazyTuneKey = keyof CrazyTune;
 export interface CrazyTuneRange { label: string; unit: string; min: number; max: number; step: number }

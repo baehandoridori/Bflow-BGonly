@@ -39,9 +39,14 @@ export interface CrazyInput {
 /** 블록: 없음 · 택배 상자(부서짐) · 바퀴 달린 서랍장(부서지고 밀림) · 막힌 것 · 응가. */
 export type CrazyBlock = 0 | 1 | 2 | 3 | 4;
 export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4 } as const;
-/** 아이템: 없음 · 비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적 명훈카와. */
-export type CrazyItem = 0 | 1 | 2 | 3 | 4 | 5 | 6;
-export const ITEM = { none: 0, beaker: 1, potato: 2, poop: 3, slipper: 4, mh: 5, pirate: 6 } as const;
+/** 아이템: 없음 · 비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적 명훈카와 · 안전화 · 고무장갑 · 청양고추 · 콜라 · 썩은 달걀 · 바나나 껍질 · 약국 봉투 · 소리 없는 방귀. */
+export type CrazyItem = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
+export const ITEM = {
+  none: 0, beaker: 1, potato: 2, poop: 3, slipper: 4, mh: 5, pirate: 6, boot: 7, glove: 8, chili: 9, cola: 10, egg: 11, banana: 12, pharmacy: 13, hush: 14,
+} as const;
+/** 썩은 달걀의 골탕: 없음 · 방향키가 거꾸로 · 풍선이 저절로 줄줄 · 풍선이 안 나옴. */
+export type CrazyCurse = 0 | 1 | 2 | 3;
+export const CURSE = { none: 0, turn: 1, leak: 2, clog: 3 } as const;
 /** 바닥에 붙은 것: 없음 · 벨트(위 · 아래 · 왼쪽 · 오른쪽 — 방향과 같은 번호) · 덤불 · 변기 · 보물칸. 맵마다 정해져 있고 바뀌지 않는다. */
 export const FLOOR = { none: 0, up: 1, down: 2, left: 3, right: 4, bush: 5, toilet: 6, treasure: 7 } as const;
 /** 그 바닥이 벨트이면 실어 가는 방향, 아니면 0. */
@@ -97,6 +102,26 @@ export interface CrazyBalloon {
   hop: number;
   /** 변기로 한 번 내려왔는지. 두 번 내려가지는 않는다. */
   flushed?: boolean;
+  /** 소리 없는 방귀: 적에게는 바로 곁에서만 보인다. */
+  hush?: boolean;
+}
+
+/** 집어 던져 날아가는 풍선. 그동안에는 판 위에 없고(떠난 칸이 ball 의 x · z 다), (x, z) 에 떨어진다. */
+export interface CrazyLob {
+  ball: CrazyBalloon;
+  x: number;
+  z: number;
+  from: number;
+  at: number;
+}
+
+/** 바닥에 놓인 바나나 껍질. pass 는 놓을 때 그 칸에 걸쳐 있어, 벗어날 때까지는 밟히지 않는 사람들이다. */
+export interface CrazyPeel {
+  id: number;
+  owner: number;
+  x: number;
+  z: number;
+  pass: number;
 }
 
 /** 터진 줄기 하나: 가운데와 네 방향(위 · 아래 · 왼쪽 · 오른쪽)의 길이. */
@@ -159,6 +184,8 @@ export interface CrazyPlayer {
   seat: number;
   /** 팀 번호. 개인전이면 자리 번호와 같다(모두가 적). */
   team: number;
+  /** 시작 자리의 번호(rules/maps.ts 의 spawns). 개인전의 색이기도 하다. */
+  spot: number;
   x: number;
   z: number;
   face: 1 | 2 | 3 | 4;
@@ -174,10 +201,24 @@ export interface CrazyPlayer {
   reach: number;
   cap: number;
   slippers: number;
-  poops: number;
+  /** 안전화(풍선을 찬다) · 고무장갑(내 풍선을 집어 던진다). */
+  boot: boolean;
+  glove: boolean;
+  /** 손에 든 것(응가 · 바나나 껍질). 앞의 것부터 쓴다. */
+  hand: number[];
+  /** 적에게 안 보이게 놓을 풍선이 몇 개 남았는지. */
+  hush: number;
+  /** 이 틱 앞까지 콜라의 힘으로 달린다. */
+  colaUntil: number;
+  /** 썩은 달걀의 골탕과, 걸린 틱 · 풀리는 틱. */
+  curse: CrazyCurse;
+  curseFrom: number;
+  curseUntil: number;
+  /** 껍질을 밟고 미끄러지는 방향. 0 이면 제 발로 걷는다. */
+  slide: CrazyDir;
   ride: 0 | 1 | 2;
   kit: CrazyKit;
-  /** 먹은 아이템(지면 몇 개가 흩어진다). */
+  /** 몸에 밴 아이템(비커 · 고구마 · 슬리퍼 · 안전화 · 고무장갑 · 청양고추). 지면 손에 든 것과 함께 몇 개가 흩어진다. */
   taken: number[];
   /** 풍선 키를 누른 것을 잠깐 기억한다(남은 틱). */
   want: number;
@@ -216,6 +257,8 @@ export interface CrazyMatch extends CrazySize {
   poops: CrazyPoop[];
   tosses: CrazyToss[];
   puffs: CrazyPuff[];
+  lobs: CrazyLob[];
+  peels: CrazyPeel[];
   /** 보물칸이 다시 차는 틱(보물칸이 있는 맵만 쓴다). */
   treasureAt: number;
   /** 조여 오기: 예고가 뜨면 시작 틱과 간격(틱)을 굳힌다. 그 전에는 null 이라 조절판을 따른다. */
@@ -230,6 +273,14 @@ export type CrazyEvent =
   | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'treasure'; x: number; z: number }
+  | { t: 'kick'; seat: number; id: number; x: number; z: number; dir: CrazyDir }
+  | { t: 'lob'; seat: number; id: number; fromX: number; fromZ: number; x: number; z: number }
+  | { t: 'land'; seat: number; id: number; x: number; z: number }
+  | { t: 'burp'; seat: number }
+  /** by 는 옮긴 사람. 달걀을 먹어서 걸렸으면 -1. */
+  | { t: 'curse'; seat: number; kind: CrazyCurse; by: number }
+  | { t: 'peel'; seat: number; x: number; z: number }
+  | { t: 'slip'; seat: number; x: number; z: number; dir: CrazyDir }
   | { t: 'drop'; seat: number; x: number; z: number }
   | { t: 'boom'; seat: number; x: number; z: number; reach: number; arms: [number, number, number, number] }
   | { t: 'break'; x: number; z: number; block: number; item: number }

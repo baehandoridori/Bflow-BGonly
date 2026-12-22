@@ -10,8 +10,8 @@ import { closeTick, gasNow } from '../src/features/office/crazy/rules/gas.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
-import { CRAZY_CELLS, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
-import type { CrazyMapId, CrazyMatch, CrazyMode } from '../src/features/office/crazy/rules/types.ts';
+import { CRAZY_CELLS, CRAZY_W, CURSE, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyEvent, CrazyMapId, CrazyMatch, CrazyMode } from '../src/features/office/crazy/rules/types.ts';
 import { IDLE, arena, block, item, put } from './helpers/crazyMatch.ts';
 
 const WALL = 3;
@@ -41,6 +41,11 @@ function clutter(seed: number): CrazyMatch {
   if (toilets.length > 0) for (const cell of [toilets[roll(4)], toilets[0]]) { const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W); if (!match.balloons.some((b) => b.x === x && b.z === z)) balloon({ x, z }, roll(3)); }
   if (floor.includes(4)) balloon({ x: 5, z: 3 }, 1);
   match.tosses.push({ id: match.nextId++, owner: 0, fromX: 0, fromZ: 0, ...free(), from: match.tick, at: match.tick + 1 + roll(47) });
+  // 던져져 날아가는 풍선: 떨어지기 전에 때가 지나는 것도 있다.
+  for (let i = 0; i < 2; i++) {
+    const from = free(), to = free();
+    match.lobs.push({ ball: { id: match.nextId++, owner: i, ...from, from: match.tick, at: match.tick + 5 + roll(170), reach: 1 + roll(5), pass: 0, roll: 0, hop: 0 }, ...to, from: match.tick, at: match.tick + 1 + roll(29) });
+  }
   const poop = free();
   match.blocks[cellOf(poop.x, poop.z)] = 4;
   // 부글거리는 것부터 다 번진 것까지.
@@ -226,7 +231,7 @@ test('응가를 겨누는 동안에도 남이 막 놓은 풍선은 알아채는 
   for (let seed = 1; seed <= 20; seed++) {
     const match = arena(2), bot = createCrazyBot(0, { skill: 0, seed });
     put(match, 0, 3, 5); put(match, 1, 9, 5);
-    Object.assign(match.players[0], { cap: 0, poops: 3 });
+    Object.assign(match.players[0], { cap: 0, hand: [ITEM.poop, ITEM.poop, ITEM.poop] });
     let held = 0;
     for (let i = 0; i < 1200 && (held === 0 || match.players[0].aim > 0); i++) {
       const input = bot.think(match);
@@ -240,6 +245,127 @@ test('응가를 겨누는 동안에도 남이 막 놓은 풍선은 알아채는 
     assert.ok(held >= 14, `씨앗 ${seed}: ${held}틱 만에 알아챘다`);
   }
   assert.ok(threw >= 10, String(threw));
+});
+
+// ── 새 아이템 ─────────────────────────────────────────────────────────────────
+
+/** 씨앗마다 판을 차리고 연습 상대 하나를 돌려, 그 일이 일어난 판의 수. 적은 가만히 서 있다. */
+function often(skill: CrazySkill, seeds: number, ticks: number, kind: CrazyEvent['t'], prepare: (match: CrazyMatch) => void): number {
+  let count = 0;
+  for (let seed = 1; seed <= seeds; seed++) {
+    const match = arena(2, { seed }), bot = createCrazyBot(0, { skill, seed });
+    match.tune.closeAt = 600;
+    prepare(match);
+    let hit = false;
+    for (let i = 0; i < ticks && !match.over && !hit; i++) hit = stepCrazy(match, [bot.think(match), IDLE]).some((e) => e.t === kind && 'seat' in e);
+    if (hit) count++;
+  }
+  return count;
+}
+
+test('썩은 달걀과 껍질은 돌아간다. 달아날 길이 그쪽뿐이면 밟고라도 간다', () => {
+  let got = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const match = arena(2, { seed });
+    put(match, 0, 3, 5); put(match, 1, 14, 12);
+    Object.assign(match.players[0], { cap: 0 });
+    item(match, 7, 5, ITEM.chili); item(match, 5, 5, ITEM.egg);
+    match.peels.push({ id: 91, owner: 1, x: 5, z: 4, pass: 0 }, { id: 92, owner: 1, x: 5, z: 6, pass: 0 });
+    play(match, [1, null], 260, seed);
+    assert.deepEqual([match.players[0].curse, match.peels.length, match.items[cellOf(5, 5)]], [CURSE.none, 2, ITEM.egg], `씨앗 ${seed}`);
+    if (match.players[0].reach > 1) got++;
+
+    // (3,0)~(9,0) 의 막힌 굴. 왼쪽 끝에 풍선이 있고 오른쪽으로 나가려면 달걀을 밟아야 한다.
+    const tunnel = arena(2, { seed });
+    for (let x = 2; x <= 9; x++) block(tunnel, x, 1, WALL);
+    block(tunnel, 2, 0, WALL);
+    put(tunnel, 0, 4, 0); put(tunnel, 1, 14, 12);
+    Object.assign(tunnel.players[0], { cap: 0 });
+    item(tunnel, 6, 0, ITEM.egg);
+    // 방향키가 거꾸로인 골탕에 걸려 잠깐 헤매더라도 빠져나갈 만큼의 시간이 있다.
+    tunnel.balloons.push({ id: 90, owner: 1, x: 3, z: 0, from: 0, at: 210, reach: 8, pass: 0, roll: 0, hop: 0 });
+    play(tunnel, [2, null], 230, seed);
+    assert.equal(tunnel.players[0].state, 'on', `씨앗 ${seed}`);
+  }
+  assert.ok(got >= 8, String(got));
+  // 껍질 뒤의 막다른 구석(두 칸)에 있으면 밟고 나온다.
+  const pocket = arena(2);
+  for (const [x, z] of [[0, 1], [1, 1], [2, 1]]) block(pocket, x, z, WALL);
+  put(pocket, 0, 0, 0); put(pocket, 1, 14, 12);
+  Object.assign(pocket.players[0], { cap: 0 });
+  pocket.peels.push({ id: 91, owner: 0, x: 2, z: 0, pass: 0 });
+  play(pocket, [1, null], 300);
+  assert.equal(pocket.peels.length, 0);
+});
+
+test('안전화를 신으면 곁의 풍선을 적 쪽으로 차고, 길을 막은 풍선은 차서 치운다', () => {
+  const kicks = often(2, 20, 240, 'kick', (match) => {
+    put(match, 0, 3, 5); put(match, 1, 9, 5);
+    Object.assign(match.players[0], { cap: 0, boot: true });
+    match.balloons.push({ id: 90, owner: 1, x: 4, z: 5, from: 0, at: 9000, reach: 2, pass: 0, roll: 0, hop: 0 });
+  });
+  assert.ok(kicks >= 14, String(kicks));
+  // 막힌 굴의 끝에 갇혀 있고, 나가는 길을 곧 터질 풍선이 막고 있다.
+  let safe = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const match = arena(2, { seed });
+    for (let x = 0; x <= 5; x++) block(match, x, 1, WALL);
+    put(match, 0, 1, 0); put(match, 1, 14, 12);
+    Object.assign(match.players[0], { cap: 0, boot: true });
+    match.balloons.push({ id: 90, owner: 1, x: 2, z: 0, from: 0, at: 170, reach: 2, pass: 0, roll: 0, hop: 0 });
+    play(match, [2, null], 190, seed);
+    if (match.players[0].state === 'on') safe++;
+  }
+  assert.ok(safe >= 9, String(safe));
+});
+
+test('고무장갑을 끼면 벽 너머의 적에게 풍선을 던지고, 바나나는 적이 가까울 때 좁은 길에 놓는다', () => {
+  const lobs = often(2, 20, 400, 'lob', (match) => {
+    put(match, 0, 3, 5); put(match, 1, 7, 5);
+    for (let z = 0; z < 13; z++) block(match, 5, z, WALL);
+    Object.assign(match.players[0], { glove: true });
+    match.tick = 8000; match.tune.closeAt = 600;
+  });
+  assert.ok(lobs >= 12, String(lobs));
+  const peels = often(1, 20, 400, 'peel', (match) => {
+    put(match, 0, 3, 5); put(match, 1, 6, 5);
+    for (let x = 0; x < 15; x++) { block(match, x, 4, WALL); block(match, x, 6, WALL); }
+    Object.assign(match.players[0], { hand: [ITEM.banana] });
+  });
+  assert.ok(peels >= 12, String(peels));
+});
+
+test('골탕에 걸리면 적에게 옮기러 가고, 방향키가 거꾸로여도 곧 익숙해져 제 길을 간다', () => {
+  let passed = 0, got = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const match = arena(2, { seed });
+    put(match, 0, 3, 5); put(match, 1, 8, 5);
+    Object.assign(match.players[0], { curse: CURSE.clog, curseFrom: 0, curseUntil: 420 });
+    play(match, [1, null], 300, seed);
+    if (match.players[1].curse === CURSE.clog) passed++;
+
+    const dizzy = arena(2, { seed });
+    put(dizzy, 0, 5, 5); put(dizzy, 1, 14, 12);
+    Object.assign(dizzy.players[0], { cap: 0, curse: CURSE.turn, curseFrom: 0, curseUntil: 9000 });
+    item(dizzy, 8, 5, ITEM.beaker);
+    play(dizzy, [1, null], 300, seed);
+    if (dizzy.players[0].reach === 2) got++;
+  }
+  assert.ok(passed >= 16, String(passed));
+  assert.ok(got >= 18, String(got));
+});
+
+test('소리 없는 방귀는 바로 곁에 갈 때까지 모른다', () => {
+  let hurt = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const match = arena(2, { seed });
+    put(match, 0, 6, 5); put(match, 1, 14, 12);
+    Object.assign(match.players[0], { cap: 0 });
+    match.balloons.push({ id: 90, owner: 1, x: 2, z: 5, from: 0, at: 150, reach: 8, pass: 0, roll: 0, hop: 0, hush: true });
+    play(match, [2, null], 170, seed);
+    if (match.players[0].tally.self > 0 || match.players[0].state !== 'on') hurt++;
+  }
+  assert.ok(hurt >= 2, String(hurt));
 });
 
 function full(seed: number, mode: CrazyMode, map: CrazyMapId, count: number, skill: CrazySkill, watch?: (match: CrazyMatch) => void): CrazyMatch {

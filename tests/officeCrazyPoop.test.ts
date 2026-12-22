@@ -5,7 +5,7 @@ import { crazyAwards } from '../src/features/office/crazy/rules/awards.ts';
 import { closeTick, gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { poopAim } from '../src/features/office/crazy/rules/poop.ts';
-import { GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { GAS, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, blockAt, item, itemAt, near, put, run, tap } from './helpers/crazyMatch.ts';
 
@@ -21,7 +21,7 @@ const gasOf = (match: CrazyMatch, kind: number): number[] => [...gasNow(match)].
 function thrower(): CrazyMatch {
   const match = arena(3);
   put(match, 0, 2, 5); put(match, 1, 0, 12); put(match, 2, 14, 12);
-  Object.assign(match.players[0], { face: RIGHT, poops: 3 });
+  Object.assign(match.players[0], { face: RIGHT, hand: [ITEM.poop, ITEM.poop, ITEM.poop] });
   return match;
 }
 
@@ -53,7 +53,7 @@ test('응가 키를 누르고 있으면 겨눈 자리가 1칸에서 6칸까지 �
   run(match, 90, { 0: { toss: true } });
   assert.deepEqual(poopAim(match, 0), { x: 8, z: 5 });
   assert.deepEqual(run(match, 1).filter((e) => e.t === 'toss'), [{ t: 'toss', seat: 0, fromX: 2, fromZ: 5, x: 8, z: 5 }]);
-  assert.equal(match.players[0].poops, 2);
+  assert.equal(match.players[0].hand.length, 2);
   assert.equal(poopAim(match, 0), null);
 });
 
@@ -63,7 +63,7 @@ test('판이 시작되고 얼마 동안은 응가를 겨눌 수 없다 — 막�
   run(match, 119, { 0: { toss: true } });
   assert.equal(poopAim(match, 0), null);
   assert.equal(run(match, 1).filter((e) => e.t === 'toss').length, 0);
-  assert.equal(match.players[0].poops, 3);
+  assert.equal(match.players[0].hand.length, 3);
   run(match, 5, { 0: { toss: true } });
   assert.deepEqual(poopAim(match, 0), { x: 3, z: 5 });
 });
@@ -76,7 +76,7 @@ test('겨누는 동안에는 걷는 속도가 절반이다', () => {
 
 test('응가가 없으면 겨눌 수 없다', () => {
   const match = thrower();
-  match.players[0].poops = 0;
+  match.players[0].hand = [];
   run(match, 20, { 0: { toss: true } });
   assert.equal(poopAim(match, 0), null);
   assert.deepEqual(run(match, 1).filter((e) => e.t === 'toss'), []);
@@ -104,7 +104,7 @@ test('겨누는 중에 갇히면 겨눔이 풀리고, 키를 떼도 던져지지
   assert.equal(poopAim(match, 0), null);
   run(match, 5, { 0: { toss: true } });
   assert.deepEqual(run(match, 1).filter((e) => e.t === 'toss'), []);
-  assert.equal(match.players[0].poops, 3);
+  assert.equal(match.players[0].hand.length, 3);
 });
 
 test('응가는 0.8초 뒤에 떨어져 블록이 되고, 그사이에 자리가 막히면 가까운 빈 칸에 떨어진다', () => {

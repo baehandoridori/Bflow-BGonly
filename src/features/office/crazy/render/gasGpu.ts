@@ -6,6 +6,8 @@
  */
 import { CRAZY_H, CRAZY_W } from '../rules/types.ts';
 import type { CrazyMatch, CrazySize } from '../rules/types.ts';
+import { closeGl, glLayer, glPass, glTexture, openGl } from './crazyGl.ts';
+import type { GlLayer, GlPass } from './crazyGl.ts';
 import { CpuGas } from './gasCpu.ts';
 import { GAS_TONES, crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
@@ -145,24 +147,21 @@ void main() {
 } as const;
 type PassName = keyof typeof PASSES;
 
-interface Pass { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null }
-interface Layer { texture: WebGLTexture; buffer: WebGLFramebuffer }
-
 export class GpuGas implements CrazyGas {
   readonly kind = 'gpu';
   /** 그래픽 장치가 끊겼는지. 끊기면 부르는 쪽이 CPU 로 바꾼다. */
   lost = false;
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
-  private readonly passes = {} as Record<PassName, Pass>;
+  private readonly passes = {} as Record<PassName, GlPass>;
   private readonly field = crazyGasField();
   private readonly cells: WebGLTexture;
   private readonly flows: WebGLTexture;
-  private vel: [Layer, Layer];
-  private gas: [Layer, Layer];
-  private press: [Layer, Layer];
-  private readonly spin: Layer;
-  private readonly diverge: Layer;
+  private vel: [GlLayer, GlLayer];
+  private gas: [GlLayer, GlLayer];
+  private press: [GlLayer, GlLayer];
+  private readonly spin: GlLayer;
+  private readonly diverge: GlLayer;
   /** 지금 맵의 크기. 그림판은 가장 큰 맵에 맞춰 두고 이만큼만 센다. */
   private size: CrazySize = { w: CRAZY_W, h: CRAZY_H };
   private time = 0;
@@ -170,83 +169,36 @@ export class GpuGas implements CrazyGas {
   private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
     this.canvas = canvas; this.gl = gl;
     canvas.addEventListener('webglcontextlost', this.onLost);
-    const quad = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    for (const name of Object.keys(PASSES) as PassName[]) this.passes[name] = this.compile(PASSES[name]);
-    const pair = (format: number, linear: boolean): [Layer, Layer] => [this.layer(format, linear), this.layer(format, linear)];
+    for (const name of Object.keys(PASSES) as PassName[]) this.passes[name] = glPass(gl, PASSES[name]);
+    const layer = (format: number, linear: boolean) => glLayer(gl, format, GRID_W, GRID_H, linear), pair = (format: number, linear: boolean): [GlLayer, GlLayer] => [layer(format, linear), layer(format, linear)];
     this.vel = pair(gl.RG16F, true); this.gas = pair(gl.RGBA16F, true); this.press = pair(gl.R16F, false);
-    this.spin = this.layer(gl.R16F, false); this.diverge = this.layer(gl.R16F, false);
+    this.spin = layer(gl.R16F, false); this.diverge = layer(gl.R16F, false);
     this.cells = this.board(); this.flows = this.board();
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   /** 이 PC 에서 쓸 수 없으면 null. */
   static create(): GpuGas | null {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    const canvas = document.createElement('canvas'), gl = openGl(canvas);
     if (!gl) return null;
-    try {
-      if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('반정밀 그림판을 쓸 수 없다');
-      return new GpuGas(canvas, gl);
-    } catch (error) {
+    try { return new GpuGas(canvas, gl); } catch (error) {
       console.warn('[crazy-arcade] 방귀 유체를 CPU 로 계산합니다:', error);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      closeGl(gl);
       return null;
     }
   }
 
   private readonly onLost = (event: Event) => { event.preventDefault(); this.lost = true; };
 
-  private compile(source: string): Pass {
-    const { gl } = this, program = gl.createProgram();
-    const add = (type: number, text: string) => {
-      const shader = gl.createShader(type);
-      if (!shader) throw new Error('셰이더를 만들 수 없다');
-      gl.shaderSource(shader, text); gl.compileShader(shader);
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? '셰이더 오류');
-      gl.attachShader(program, shader); gl.deleteShader(shader);
-    };
-    add(gl.VERTEX_SHADER, '#version 300 es\nlayout(location = 0) in vec2 at; void main() { gl_Position = vec4(at, 0.0, 1.0); }');
-    add(gl.FRAGMENT_SHADER, source);
-    gl.linkProgram(program);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? '연결 오류');
-    const found = new Map<string, WebGLUniformLocation | null>();
-    return { program, at: (name) => { if (!found.has(name)) found.set(name, gl.getUniformLocation(program, name)); return found.get(name)!; } };
-  }
-
-  private texture(linear: boolean): WebGLTexture {
-    const { gl } = this, texture = gl.createTexture(), filter = linear ? gl.LINEAR : gl.NEAREST;
-    if (!texture) throw new Error('그림판을 만들 수 없다');
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return texture;
-  }
-
-  private layer(format: number, linear: boolean): Layer {
-    const { gl } = this, texture = this.texture(linear), buffer = gl.createFramebuffer();
-    if (!buffer) throw new Error('그림판을 만들 수 없다');
-    gl.texStorage2D(gl.TEXTURE_2D, 1, format, GRID_W, GRID_H);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('그림판을 쓸 수 없다');
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    return { texture, buffer };
-  }
-
   /** 칸마다의 값 넷을 올리는 작은 그림. */
   private board(): WebGLTexture {
-    const texture = this.texture(false);
+    const texture = glTexture(this.gl, false);
     this.gl.texStorage2D(this.gl.TEXTURE_2D, 1, this.gl.RGBA32F, CRAZY_W, CRAZY_H);
     return texture;
   }
 
   /** 한 번 훑는다. inputs 는 셰이더의 그림 이름과 그 그림. */
-  private run(name: PassName, target: Layer | null, inputs: Record<string, WebGLTexture>, set?: (pass: Pass) => void): void {
+  private run(name: PassName, target: GlLayer | null, inputs: Record<string, WebGLTexture>, set?: (pass: GlPass) => void): void {
     const { gl } = this, pass = this.passes[name];
     gl.useProgram(pass.program);
     let unit = 0;
@@ -267,7 +219,7 @@ export class GpuGas implements CrazyGas {
     if (this.lost) return;
     const { gl, spin, diverge } = this;
     this.time += dt;
-    const clock = (pass: Pass) => { gl.uniform1f(pass.at('frames'), dt * 60); gl.uniform1f(pass.at('time'), this.time); };
+    const clock = (pass: GlPass) => { gl.uniform1f(pass.at('frames'), dt * 60); gl.uniform1f(pass.at('time'), this.time); };
     readGasField(match, this.field);
     this.size = { w: match.w, h: match.h };
     gl.activeTexture(gl.TEXTURE0);
@@ -284,7 +236,7 @@ export class GpuGas implements CrazyGas {
     for (let round = 0; round < PRESSURE_ROUNDS; round++) { this.run('pressure', this.press[1], { press: this.press[0].texture, diverge: diverge.texture }); this.press.reverse(); }
     this.run('project', this.vel[1], { vel: this.vel[0].texture, press: this.press[0].texture });
     this.vel.reverse();
-    const carry = (what: number) => (pass: Pass) => { gl.uniform1f(pass.at('dt'), dt); gl.uniform1i(pass.at('what'), what); };
+    const carry = (what: number) => (pass: GlPass) => { gl.uniform1f(pass.at('dt'), dt); gl.uniform1i(pass.at('what'), what); };
     this.run('carry', this.gas[1], { vel: this.vel[0].texture, src: this.gas[0].texture }, carry(1));
     this.gas.reverse();
     this.run('carry', this.vel[1], { vel: this.vel[0].texture, src: this.vel[0].texture }, carry(0));
@@ -313,7 +265,7 @@ export class GpuGas implements CrazyGas {
 
   dispose(): void {
     this.canvas.removeEventListener('webglcontextlost', this.onLost);
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    closeGl(this.gl);
   }
 }
 
