@@ -23,6 +23,7 @@ import { CrazySound } from '../crazySound';
 import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
+import { gasHues } from '../render/gasHues';
 import { createCrazyMatch } from '../rules/create';
 import type { CrazySetup } from '../rules/create';
 import type { CrazyGoal } from '../rules/types';
@@ -113,6 +114,14 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   useBoardFit(table, frame, setup.map, angle, (width) => { runner.current?.resize(width); surround(); });
   useEffect(surround, [surround]);
   useEffect(() => { if (air) air.level = won ? 0 : lost ? 0.8 : hud.air; }, [air, hud.air, won, lost]);
+  // 진 판은 이긴 쪽의 방귀로 물든다. 다시 하거나 방으로 가면 내 색으로 돌아온다.
+  const foe = lost ? runner.current!.match.players.findIndex((p) => p.team === over.winner) : -1;
+  useEffect(() => {
+    if (!air || foe < 0) return undefined;
+    const picks = looks.map((look) => look.style?.hue ?? 0);
+    air.dye(gasHues(runner.current!.match, picks)[foe]);
+    return () => air.dye(picks[mine[0]]);
+  }, [air, foe]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toBoard = useCallback(() => { root.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => { if (phase === 'paused') resume.current?.focus({ preventScroll: true }); else if (phase === 'ready') toBoard(); }, [phase, toBoard]);

@@ -24,6 +24,10 @@ test('맵은 저마다 크기가 있고 180도 대칭이며, 그 바깥은 모�
   }
 });
 
+test('어느 맵에서나 여덟이 나눠 먹을 만큼 상자가 있다', () => {
+  for (const id of maps) assert.ok(CRAZY_MAPS[id].blocks.filter((kind) => kind === BOX || kind === DRAWER).length >= 60, id);
+});
+
 test('위쪽 창문 다섯은 가운데를 맞추고 고르게 벌어진다', () => {
   const windows = (id: CrazyMapId) => CRAZY_MAPS[id].windows;
   assert.deepEqual([windows('office'), windows('toilet'), windows('ship'), windows('roof')], [[1, 4, 7, 10, 13], [2, 5, 8, 11, 14], [1, 5, 9, 13, 17], [1, 6, 11, 16, 21]]);

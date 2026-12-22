@@ -18,7 +18,6 @@ import { CRAZY_HUES } from '../crazyStyles';
 import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { crazyCast } from '../render/crazyCast';
-import { RAINBOW } from '../render/gasHues';
 import type { CrazySetup } from '../rules/create';
 import { CRAZY_PACES } from '../rules/tune';
 import type { CrazyTune } from '../rules/types';
@@ -59,7 +58,7 @@ export function CrazyGame({ order, me, onExit }: CrazyGameProps) {
   const [game, setGame] = useState<Game | null>(() => (order.quick ? open(room, prefs.tune, artOf) : null));
   const keep = useCallback((next: CrazyPrefs) => { setPrefs(next); saveCrazyPrefs(next); }, []);
   const { hue } = room.seats.find((seat) => seat?.kind === 'me')!.style, { dark, light, ink } = CRAZY_HUES[hue];
-  useEffect(() => { air?.dye(dark, hue === RAINBOW); }, [air, dark, hue]);
+  useEffect(() => { air?.dye(hue); }, [air, hue]);
   const start = (x: number, y: number) => {
     const go = () => { setGame(open(room, prefs.tune, artOf)); change({ type: 'start' }); };
     if (air) air.cover(x, y, () => { go(); air.clear(); }); else go();

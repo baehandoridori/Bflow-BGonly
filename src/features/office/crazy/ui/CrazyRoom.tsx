@@ -54,7 +54,7 @@ const MINUTES = [2, 3, 4, 5].map((id) => ({ id, name: `${id}분`, hint: '몇 번
 const PACES = [{ id: 0, name: '느긋', hint: '모든 것이 조금 천천히 움직여요.' }, { id: 1, name: '보통', hint: '모든 것이 제 빠르기로 움직여요.' }, { id: 2, name: '미친', hint: '모든 것이 한 배 반 빨라져요.' }];
 const KITS: readonly { id: CrazyKit; name: string; art: CrazyArtKey; hint: string }[] = [
   { id: 'spray', name: '방향제', art: 'spray', hint: '갇혔을 때 뿌리면 혼자 빠져나와요.' },
-  { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요.' },
+  { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요.' },
   { id: 'poop', name: '응가 2개', art: 'poopItem', hint: '응가 두 개를 들고 시작해요.' },
   { id: 'sande', name: '산데비스탄', art: 'sande', hint: '한 판에 한 번, 3초 동안 나만 그대로고 남들이 느려져요.' },
 ];

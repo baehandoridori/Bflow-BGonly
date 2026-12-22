@@ -26,7 +26,7 @@ export const dragOf = (match: CrazyMatch, seat: number): number => (match.tick >
 export function speedOf(match: CrazyMatch, p: CrazyPlayer): number {
   const { tune } = match;
   if (p.state === 'caught') return tune.trapped;
-  const own = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : tune.walk + tune.slipper * p.slippers;
+  const own = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : (tune.walk + tune.slipper * p.slippers) * (p.kit === 'mask' ? CRAZY_FIXED.maskSlow : 1);
   const base = match.tick < p.colaUntil ? Math.max(own, CRAZY_FIXED.colaSpeed) : own;
   return (p.aim > 0 ? base / 2 : base) * dragOf(match, p.seat);
 }

@@ -1,9 +1,10 @@
 /** 미친놈들 아케이드 — 규칙(설계 §5.3 · §5.7 · §5.8 · §5.1): 갇힘 · 구출 · 터뜨리기 · 탈것 · 비상용 · 이기고 비기기. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
+import { CRAZY_FIXED, CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { GAS } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
+import { speedOf } from '../src/features/office/crazy/rules/walk.ts';
 import { arena, item, near, put, run, tap } from './helpers/crazyMatch.ts';
 
 const RIGHT = 4;
@@ -155,6 +156,18 @@ test('마스크는 처음 닿은 방귀를 저절로 한 번 막고, 탈것이 �
   assert.deepEqual(run(match, 90).map((e) => e.t), ['mask']);
   assert.equal(match.players[0].kit, 'none');
   assert.deepEqual(run(match, 90).map((e) => e.t), ['caught']);
+});
+
+test('마스크를 쓰고 걸으면 숨이 차서 조금 느리다. 탈것 · 콜라의 빠르기는 그대로고, 벗겨지면 제 걸음이 돌아온다', () => {
+  const match = arena(2, { kits: ['mask', 'spray'] }), [p, q] = match.players;
+  p.slippers = q.slippers = 2;
+  assert.ok(near(speedOf(match, p), speedOf(match, q) * CRAZY_FIXED.maskSlow) && CRAZY_FIXED.maskSlow < 0.97, String(speedOf(match, p)));
+  p.ride = 1;
+  assert.equal(speedOf(match, p), match.tune.mh);
+  Object.assign(p, { ride: 0, colaUntil: match.tick + 60 });
+  assert.equal(speedOf(match, p), CRAZY_FIXED.colaSpeed);
+  Object.assign(p, { colaUntil: 0, kit: 'none' });
+  assert.equal(speedOf(match, p), speedOf(match, q));
 });
 
 test('방향제는 갇혔을 때만 쓰이고, 쓰면 빠져나와 1.2초 동안 갇히지 않는다', () => {

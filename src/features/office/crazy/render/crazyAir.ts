@@ -6,6 +6,7 @@
  */
 import { closeGl, glLayer, glPass, glTexture, openGl } from './crazyGl.ts';
 import type { GlLayer, GlPass } from './crazyGl.ts';
+import { GAS_TABLE, RAINBOW } from './gasHues.ts';
 
 export interface AirRect { x: number; y: number; w: number; h: number }
 export type AirTone = readonly [r: number, g: number, b: number];
@@ -200,8 +201,8 @@ export class CrazyAir {
     this.layers = null;
   }
 
-  /** 방귀의 색(#rrggbb). rainbow 면 자리와 때에 따라 색이 돈다. */
-  dye(hex: string, rainbow: boolean): void { this.tone = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as unknown as AirTone; this.rainbow = rainbow; }
+  /** 방귀의 색(gasHues.ts 의 번호). 무지개면 자리와 때에 따라 색이 돈다. */
+  dye(hue: number): void { this.tone = GAS_TABLE[hue][1].map((v) => v / 255) as unknown as AirTone; this.rainbow = hue === RAINBOW; }
 
   /** 지금 새로 피어오를 방귀의 색. */
   private get now(): AirTone { return this.rainbow ? [0, 0.33, 0.67].map((part) => 0.76 + 0.19 * Math.cos(Math.PI * 2 * (this.time * 0.35 + part))) as unknown as AirTone : this.tone; }

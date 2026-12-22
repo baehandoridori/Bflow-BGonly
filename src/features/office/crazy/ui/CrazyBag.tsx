@@ -23,7 +23,7 @@ const SPELLS: Readonly<Record<CrazySpell['kind'], { art: CrazyArtKey; name: stri
 /** 비상용 칸에 남아 있는 것. press 는 눌러서 쓰는지. */
 const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; press: boolean; title(key: string): string }>>> = {
   spray: { art: 'spray', name: '방향제', press: true, title: (key) => `갇혔을 때 ${key} 를 눌러요` },
-  mask: { art: 'mask', name: '마스크, 저절로 써요', press: false, title: () => '처음 닿은 방귀를 저절로 막아요' },
+  mask: { art: 'mask', name: '마스크, 저절로 써요', press: false, title: () => '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요' },
   sande: { art: 'sande', name: '산데비스탄', press: true, title: (key) => `${key} 를 누르면 3초 동안 남들만 느려져요` },
 };
 

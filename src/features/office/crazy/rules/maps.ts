@@ -80,14 +80,14 @@ export const CRAZY_MAPS: Readonly<Record<CrazyMapId, CrazyMapInfo>> = {
     '.bbXb.....bXbb.',
     '..db.......bd..',
   ]),
-  terrace: build('테라스', '테라스', '트여 있고 화분이 많아요', [
-    '...b.b...b.b...',
-    '.P.b.P...P.b.P.',
-    '..b...b.b...b..',
-    'b..P.b...b.P..b',
-    '.b...d...d...b.',
-    '..b.P.....P.b..',
-    '...d.......d...',
+  terrace: build('테라스', '테라스', '상자가 듬성듬성하고 화분이 많아요', [
+    '..b.b.....b.b..',
+    '.P.bP.b.b.Pb.P.',
+    '..bb..b.b..bb..',
+    'bb.P.b.b.b.P.bb',
+    '.b.b.d...d.b.b.',
+    '..P.b.b.b.b.P..',
+    '..bd.......db..',
   ]),
   town: build('서교동 골목', '서교동', '사거리에서 금방 마주치고, 덤불에 들어가면 안 보여요', [
     '..bbXb.b.|.',
