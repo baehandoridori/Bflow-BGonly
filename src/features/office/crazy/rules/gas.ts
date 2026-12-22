@@ -36,6 +36,15 @@ export function settleClosing(match: CrazyMatch): void {
   match.closing!.from = from;
 }
 
+// ── 창문 방구 ─────────────────────────────────────────────────────────────────
+
+/** 창문 방구가 뻗을 칸 수: 위에서 아래로, 블록 앞까지. 화면의 예고와 연습 상대의 예보도 같은 셈을 쓴다. */
+export function puffReach(blocks: readonly number[], x: number): number {
+  let len = 0;
+  while (len < CRAZY_FIXED.puffLen && blocks[cellOf(x, len)] === BLOCK.none) len++;
+  return len;
+}
+
 // ── 지금의 방귀 ───────────────────────────────────────────────────────────────
 
 /** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 칸에 방귀가 찬 틱. */

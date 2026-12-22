@@ -54,6 +54,17 @@ test('응가 키를 누르고 있으면 겨눈 자리가 1칸에서 6칸까지 �
   assert.equal(poopAim(match, 0), null);
 });
 
+test('판이 시작되고 얼마 동안은 응가를 겨눌 수 없다 — 막힌 시작 구석에 바로 던지지 못하게', () => {
+  const match = thrower();
+  match.tune.poopFrom = 2;
+  run(match, 119, { 0: { toss: true } });
+  assert.equal(poopAim(match, 0), null);
+  assert.equal(run(match, 1).filter((e) => e.t === 'toss').length, 0);
+  assert.equal(match.players[0].poops, 3);
+  run(match, 5, { 0: { toss: true } });
+  assert.deepEqual(poopAim(match, 0), { x: 3, z: 5 });
+});
+
 test('겨누는 동안에는 걷는 속도가 절반이다', () => {
   const match = thrower();
   run(match, 60, { 0: { toss: true, dir: RIGHT } });

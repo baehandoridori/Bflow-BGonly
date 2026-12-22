@@ -59,6 +59,8 @@ export interface CrazyTune {
   trapped: number;
   itemChance: number;
   poopGas: number;
+  /** 판이 시작되고 이만큼은 응가를 던질 수 없다(막힌 시작 구석에 바로 던지면 피할 길이 없다). */
+  poopFrom: number;
   closeAt: number;
   closeGap: number;
   puffs: boolean;

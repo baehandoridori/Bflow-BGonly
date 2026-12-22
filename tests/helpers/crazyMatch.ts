@@ -18,6 +18,7 @@ export function arena(players = 2, options: ArenaOptions = {}): CrazyMatch {
   });
   match.blocks.fill(0);
   match.items.fill(0);
+  match.tune.poopFrom = 0; // 시작하자마자 던지지 못하는 규칙은 그것을 보는 시험에서만 켠다
   return match;
 }
 

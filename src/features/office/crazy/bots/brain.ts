@@ -1,0 +1,376 @@
+/**
+ * 연습 상대의 판단(설계 §8). 사람과 똑같이 키 입력만 내놓는다.
+ *
+ * 몇 틱마다 한 번 생각한다: 앞날의 위험(forecast)으로 갈 수 있는 자리를 모두 찾고(route), 자리마다 값을 매겨 가장 좋은 곳으로 간다.
+ * 풍선은 '놓았다고 치고' 다시 예보해 빠져나갈 자리가 있을 때만 놓는다. 실력은 알아채는 빠르기와 실수, 몰아넣기의 값으로, 성격은 무엇을 더
+ * 좋아하는지로 갈린다.
+ */
+import { nextRandom } from '../../../playground/arcade/games/prng.ts';
+import { blastArms, eachArmCell } from '../rules/blast.ts';
+import { closeTick, puffReach } from '../rules/gas.ts';
+import { CRAZY_WINDOWS } from '../rules/maps.ts';
+import { poopWait } from '../rules/poop.ts';
+import { CRAZY_FIXED } from '../rules/tune.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, ITEM, cellOf, inCrazy } from '../rules/types.ts';
+import type { CrazyDir, CrazyInput, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
+import { bodiesOn, speedOf } from '../rules/walk.ts';
+import { dangerAt, forecast } from './forecast.ts';
+import type { CrazyForecast, CrazyView, GhostBalloon } from './forecast.ts';
+import { CrazyRoutes } from './route.ts';
+import type { CrazyHop } from './route.ts';
+
+/** 순한 맛 · 보통 맛 · 매운맛. */
+export type CrazySkill = 0 | 1 | 2;
+
+export interface CrazyBot { think(match: CrazyMatch): CrazyInput }
+
+/** 실력마다의 손잡이. 모두 틱이나 확률이다. */
+export interface CrazyKnobs {
+  /** 남이 한 일(풍선 · 응가)을 알아채기까지. 가끔은 이보다 훨씬 늦다. */
+  notice: number;
+  /** 생각하는 간격과, 위험이 오기 앞에서 비키는 여유. */
+  every: number; lead: number;
+  /** 남의 풍선이 터질 때를 잘못 보는 폭과, 길이를 짧게 볼 확률. */
+  blur: number; misread: number;
+  /** 빠져나갈 길을 확인하지 않고 놓을 확률. */
+  slip: number;
+  /** 적이 가까울 때 몸을 사리는 정도(0~1): 막다른 골목을 피하고, 달아날 자리가 넉넉할 때만 놓는다. */
+  wary: number;
+  /** 몰아넣기의 값, 한 번에 살펴보는 몰아넣을 자리의 수, 판단의 흔들림. */
+  fight: number; plans: number; noise: number;
+  /** 몸이 풀리는 시간(초): 이때까지는 싸우기보다 아이템을 모은다. */
+  warm: number;
+}
+
+/** 순한 맛은 늦게 보고 자주 틀린다. 매운맛은 거의 틀리지 않고 몰아넣는다. */
+export const CRAZY_SKILLS: readonly CrazyKnobs[] = [
+  { notice: 28, every: 14, lead: 4, blur: 24, misread: 0.1, slip: 0.06, wary: 0, fight: 0.6, plans: 1, noise: 9, warm: 180 },
+  { notice: 15, every: 9, lead: 6, blur: 11, misread: 0.03, slip: 0.012, wary: 0.4, fight: 1.1, plans: 3, noise: 4, warm: 150 },
+  { notice: 7, every: 6, lead: 4, blur: 4, misread: 0.006, slip: 0, wary: 1, fight: 1.7, plans: 5, noise: 1.5, warm: 80 },
+];
+
+/** 성격: 싸움 · 아이템 · 상자를 얼마나 좋아하고 적에게 얼마나 다가가는지. */
+const STYLES = [
+  { fight: 0.7, item: 1, box: 1.1, near: -0.4 },
+  { fight: 1.5, item: 0.8, box: 0.8, near: 1 },
+  { fight: 0.9, item: 1.6, box: 1.2, near: 0.2 },
+] as const;
+
+const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
+const xOf = (cell: number): number => cell % CRAZY_W;
+const zOf = (cell: number): number => Math.floor(cell / CRAZY_W);
+
+export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed: number }): CrazyBot {
+  const knobs = CRAZY_SKILLS[options.skill];
+  let rng = options.seed | 0;
+  const roll = (): number => { const draw = nextRandom(rng); rng = draw.next; return draw.value; };
+  const style = STYLES[Math.floor(roll() * STYLES.length)];
+
+  /** 다음에 생각할 틱. 자리마다 어긋나게 시작해 한 틱에 몰리지 않는다. */
+  let nextAt = 1 + (seat * 5) % knobs.every;
+  let path: CrazyHop[] = [];
+  let goal = -1;
+  let dropping = false;
+  let still = 0, lastX = -1, lastZ = -1, movedAt = 0;
+  /** 응가를 던지는 중: 돌아볼 방향과 누르고 있을 틱. */
+  let throwing: { dir: CrazyDir; hold: number; facing: boolean } | null = null;
+  /** 놓아 봤자 빠져나갈 길이 없던 칸(한동안 다시 재지 않는다). */
+  const dead = new Map<number, number>();
+  let sprayAt = 0, tapped = false;
+  /** 칸마다의 취향(판단의 흔들림). 생각할 때마다 새로 뽑으면 제자리에서 떨므로 1~2초씩 그대로 둔다. */
+  let taste: number[] = [], tasteUntil = 0;
+
+  // ── 눈: 늦게 알아채고, 조금씩 잘못 본다 ──────────────────────────────────────
+
+  /** 풍선 · 응가마다 한 번 정한다: 언제 알아챘는지, 터질 때와 길이를 얼마나 잘못 봤는지. */
+  const eyes = new Map<number, { late: number; at: number; reach: number }>();
+  function eyeOn(id: number): { late: number; at: number; reach: number } {
+    let eye = eyes.get(id);
+    if (!eye) {
+      eye = { late: knobs.notice * (0.5 - Math.log(1 - roll() * 0.98) * 0.7), at: Math.round((roll() * 2 - 1) * knobs.blur), reach: roll() < knobs.misread ? 1 + Math.floor(roll() * 2) : 0 };
+      eyes.set(id, eye);
+    }
+    return eye;
+  }
+  const viewOf = (match: CrazyMatch): CrazyView => ({
+    see(b) {
+      if (b.owner === seat) return b;
+      const eye = eyeOn(b.id);
+      return match.tick < b.from + eye.late ? null : { at: b.at + eye.at, reach: Math.max(1, b.reach - eye.reach) };
+    },
+    miss: (toss) => toss.owner !== seat && match.tick < toss.from + eyeOn(toss.id).late,
+  });
+
+  // ── 값 매기기 ───────────────────────────────────────────────────────────────
+
+  function itemWorth(p: CrazyPlayer, item: number): number {
+    if (item === ITEM.beaker) return p.reach >= CRAZY_FIXED.maxReach ? 1 : 16;
+    if (item === ITEM.potato) return p.cap >= CRAZY_FIXED.maxCap ? 1 : 16;
+    if (item === ITEM.slipper) return p.slippers >= CRAZY_FIXED.maxSlippers ? 1 : 15;
+    if (item === ITEM.poop) return p.poops >= CRAZY_FIXED.maxPoops ? 1 : 12;
+    return p.ride === 0 ? 24 : item === ITEM.pirate && p.ride === 1 ? 14 : 2;
+  }
+
+  /** 거기서 터뜨리면 부서질 블록의 수(이미 부서질 것은 빼고). */
+  function boxesFrom(match: CrazyMatch, cast: CrazyForecast, p: CrazyPlayer, cell: number): number {
+    if (match.blocks[cell] !== BLOCK.none) return 0;
+    let count = 0;
+    for (const hit of blastArms(match.blocks, xOf(cell), zOf(cell), p.reach).hits) if (!cast.doomed.has(hit)) count += match.blocks[hit] === BLOCK.poop ? 0.3 : 1;
+    return count;
+  }
+
+  const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+
+  /** 싸울 마음: 처음에는 상자를 까며 아이템을 모으고, 시간이 가고 힘이 붙을수록 덤빈다. */
+  const nerve = (match: CrazyMatch, p: CrazyPlayer): number => {
+    const power = (p.reach + p.cap + p.slippers / 2 - 3) / 8, late = match.tick / CRAZY_TPS / knobs.warm;
+    return knobs.fight * style.fight * Math.min(1, Math.max(0.05, (power + late) / 2 - 0.15));
+  };
+
+  /** 여기에 놓으면 그 사람이 1.5초 안에 숨을 수 있는 곳이 얼마나 주는지(0~1). 숨을 곳이 아예 없어지면 1.5. */
+  function squeeze(match: CrazyMatch, before: CrazyForecast, after: CrazyForecast, q: CrazyPlayer): number {
+    const was = new CrazyRoutes(match, before, q.seat, 1).refuges(90), then = new CrazyRoutes(match, after, q.seat, 1);
+    if (was === 0) return 0;
+    return then.refuges() === 0 ? 1.5 : Math.max(0, 1 - then.refuges(90) / was);
+  }
+
+  /** 그 사람 둘레의 칸: 세 걸음 안에 갈 수 있는 곳. 가까울수록 값이 크다. */
+  function around(match: CrazyMatch, q: CrazyPlayer): Map<number, number> {
+    const out = new Map([[cellOf(Math.round(q.x), Math.round(q.z)), 3]]);
+    for (const [cell, worth] of out) {
+      if (worth <= 0.5) continue;
+      for (let dir = 1; dir <= 4; dir++) {
+        const x = xOf(cell) + CRAZY_STEP[dir][0], z = zOf(cell) + CRAZY_STEP[dir][1], next = cellOf(x, z);
+        if (inCrazy(x, z) && match.blocks[next] === BLOCK.none && !out.has(next) && !match.balloons.some((b) => b.x === x && b.z === z)) out.set(next, worth === 3 ? 2 : worth / 2);
+      }
+    }
+    return out;
+  }
+
+  /** 그 칸에서 나갈 수 있는 쪽의 수. 하나뿐이면 막다른 골목이다. */
+  function exits(match: CrazyMatch, cell: number): number {
+    let count = 0;
+    for (let dir = 1; dir <= 4; dir++) {
+      const x = xOf(cell) + CRAZY_STEP[dir][0], z = zOf(cell) + CRAZY_STEP[dir][1];
+      if (inCrazy(x, z) && match.blocks[cellOf(x, z)] === BLOCK.none && !match.balloons.some((b) => b.x === x && b.z === z)) count++;
+    }
+    return count;
+  }
+
+  /** 그 칸에서 터뜨리면 그 사람 둘레를 얼마나 덮는지. */
+  function cover(match: CrazyMatch, p: CrazyPlayer, cell: number, near: Map<number, number>): number {
+    const blast = blastArms(match.blocks, xOf(cell), zOf(cell), p.reach);
+    let sum = 0;
+    eachArmCell(xOf(cell), zOf(cell), blast.arms, (hit) => { sum += near.get(hit) ?? 0; });
+    return sum;
+  }
+
+  // ── 생각하기 ────────────────────────────────────────────────────────────────
+
+  function decide(match: CrazyMatch, p: CrazyPlayer): void {
+    nextAt = match.tick + knobs.every;
+    const view = viewOf(match);
+    let cast = forecast(match, view), routes = new CrazyRoutes(match, cast, seat, knobs.lead);
+    const here = cellOf(Math.round(p.x), Math.round(p.z)), there = dist(p, { x: xOf(here), z: zOf(here) }) < 0.2;
+    const free = match.players.filter((q) => q.team !== p.team && q.state === 'on');
+    let spare = p.cap - match.balloons.filter((b) => b.owner === seat).length;
+
+    const prey = free.filter((q) => dist(p, q) <= 9).sort((a, b) => dist(p, a) - dist(p, b)).slice(0, 2).map((q) => ({ q, near: around(match, q) }));
+    const drop = spare > 0 ? tryDrop(match, p, cast, here, prey, view) : null;
+    if (drop) {
+      // 놓기로 했으면, 놓은 뒤의 앞날로 이어서 어디로 갈지 고른다(따로 고르면 한 걸음 가다 되돌아선다).
+      dropping = true;
+      spare--;
+      ({ cast, routes } = drop);
+    } else if (tryToss(match, p, routes, here, free)) return;
+
+    let best = -1, top = -Infinity;
+    const offer = (state: number, value: number) => { if (value > top) { top = value; best = state; } };
+    const cost = (state: number) => ((routes.at[state] - match.tick) / routes.step) * 2;
+
+    // 갇힌 사람: 우리 팀이면 구하러, 적이면 터뜨리러.
+    for (const q of match.players) {
+      if (q.state !== 'caught' || q.seat === seat) continue;
+      const friend = q.team === p.team, x = Math.round(q.x), z = Math.round(q.z);
+      if (friend && match.closing && match.tick >= closeTick(match, x, z)) continue;
+      for (const state of CrazyRoutes.states(cellOf(x, z))) {
+        if (routes.at[state] < q.popAt - 2) offer(state, (friend ? 80 : 45 * style.fight + 10) - cost(state));
+      }
+    }
+
+    // 숨을 수 있는 자리마다 아이템 · 부술 상자 · 적과의 거리로 값을 매긴다.
+    const hits = Array.from({ length: CRAZY_CELLS }, (_, cell) => (routes.refuge(cell) < 0 || (dead.get(cell) ?? 0) > match.tick ? 0 : boxesFrom(match, cast, p, cell)));
+    const hunt = style.near + nerve(match, p) * (hits.some((n) => n >= 1) ? 0.8 : 3), bored = Math.min(26, Math.max(0, match.tick - movedAt - 20) * 0.35);
+    if (match.tick >= tasteUntil) {
+      taste = Array.from({ length: CRAZY_CELLS }, () => roll() * knobs.noise);
+      tasteUntil = match.tick + 70 + Math.floor(roll() * 60);
+    }
+    for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+      const state = routes.refuge(cell);
+      if (state < 0) continue;
+      let value = -cost(state) + hits[cell] * 8 * style.box * (spare > 0 ? 1 : 0.5) + taste[cell] + (cell === here && there ? -bored : cell === goal ? 9 : 0);
+      if (match.items[cell] !== ITEM.none && routes.direct(cell) === state) value += itemWorth(p, match.items[cell]) * style.item;
+      if (free.length > 0) {
+        const far = Math.min(...free.map((q) => Math.abs(q.x - xOf(cell)) + Math.abs(q.z - zOf(cell))));
+        if (far <= 6 && exits(match, cell) <= 1) value -= 16 * knobs.wary;
+        value += hunt * Math.max(0, 11 - Math.abs(far - 2));
+      }
+      offer(state, value);
+    }
+
+    // 몰아넣을 자리: 그 사람 둘레를 많이 덮는 칸 몇 곳만 골라, 거기에 놓았다고 치고 얼마나 막히는지 본다.
+    if (spare > 0 && knobs.plans > 0 && prey.length > 0) {
+      const spots: { state: number; cell: number; q: CrazyPlayer; covers: number; score: number }[] = [];
+      for (const { q, near } of prey) {
+        for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+          if (match.blocks[cell] !== BLOCK.none || dist({ x: xOf(cell), z: zOf(cell) }, q) > p.reach + 3 || (dead.get(cell) ?? 0) > match.tick) continue;
+          const state = routes.visit(cell, 45);
+          if (state < 0 || routes.at[state] > match.tick + 110) continue;
+          const covers = cover(match, p, cell, near);
+          if (covers > 0) spots.push({ state, cell, q, covers, score: covers * 3 - cost(state) });
+        }
+      }
+      spots.sort((a, b) => b.score - a.score || a.cell - b.cell);
+      for (const spot of spots.slice(0, knobs.plans)) {
+        const ghost: GhostBalloon = { x: xOf(spot.cell), z: zOf(spot.cell), reach: p.reach, at: Math.round(routes.at[spot.state]) + Math.round(match.tune.fuse * CRAZY_TPS), pass: 0 };
+        const tight = squeeze(match, cast, forecast(match, { ...view, ghost }), spot.q);
+        offer(spot.state, nerve(match, p) * (spot.covers * 2 + (tight > 1 ? 90 : tight * 36)) - cost(spot.state) + (spot.cell === goal && !(spot.cell === here && there) ? 9 : 0));
+      }
+    }
+    if (best < 0) best = routes.nearest();
+    goal = best < 0 ? -1 : CrazyRoutes.cell(best);
+    path = best < 0 ? [] : routes.path(best);
+  }
+
+  /** 여기에 놓을 만한지: 부술 것이나 가둘 사람이 있고, 놓고 나서 빠져나갈 자리가 있어야 한다. */
+  function tryDrop(match: CrazyMatch, p: CrazyPlayer, cast: CrazyForecast, here: number, prey: { q: CrazyPlayer; near: Map<number, number> }[], view: CrazyView): { cast: CrazyForecast; routes: CrazyRoutes } | null {
+    const x = xOf(here), z = zOf(here);
+    if (match.blocks[here] !== BLOCK.none || match.balloons.some((b) => b.x === x && b.z === z) || (dead.get(here) ?? 0) > match.tick) return null;
+    // 줄기 위에서 놓으면 놓자마자 터진다(탈것이 대신 맞아 잠깐 안 갇히는 동안에 그러기 쉽다).
+    if (dangerAt(cast, here, match.tick + 1)) return null;
+    const boxes = boxesFrom(match, cast, p, here), covers = prey.map(({ near }) => cover(match, p, here, near));
+    if (boxes === 0 && covers.every((c) => c === 0)) return null;
+    // 더 좋은 자리로 가는 길이면 상자 하나에 풍선을 쓰지 않는다.
+    let gain = boxes * 10 * style.box * (goal === here || goal < 0 || boxes >= 2 ? 1 : 0.6);
+
+    const ghost: GhostBalloon = { x, z, reach: p.reach, at: match.tick + 1 + Math.round(match.tune.fuse * CRAZY_TPS), pass: bodiesOn(match, x, z) };
+    const after = forecast(match, { ...view, ghost }), routes = new CrazyRoutes(match, after, seat, knobs.lead), refuges = routes.refuges(150);
+    const careless = roll() < knobs.slip;
+    if (refuges === 0 && !careless) { dead.set(here, match.tick + 90); return null; }
+    // 달아날 자리가 몇 곳뿐인데 적이 가까우면 되레 갇힌다.
+    if (!careless && prey.some(({ q }) => dist(p, q) <= 5) && routes.refuges(80) < 3 + 4 * knobs.wary) return null;
+    if (match.mode === 'team' && match.players.some((q) => q.team === p.team && q.seat !== seat && q.state === 'on' && squeeze(match, cast, after, q) > 1)) return null;
+    prey.forEach(({ q }, i) => {
+      if (covers[i] === 0) return;
+      const tight = squeeze(match, cast, after, q);
+      gain += nerve(match, p) * (covers[i] * 2 + (tight > 1 ? 90 : tight * 36));
+    });
+    return gain < 8 ? null : { cast: after, routes };
+  }
+
+  /** 응가: 줄이 맞는 적이 서너 칸 앞에 있으면 겨눠 던진다. 던지는 동안 서 있을 자리가 안전해야 한다. */
+  function tryToss(match: CrazyMatch, p: CrazyPlayer, routes: CrazyRoutes, here: number, free: CrazyPlayer[]): boolean {
+    if (p.poops === 0 || poopWait(match) > 0 || routes.refuge(here) < 0 || roll() > 0.25 * knobs.fight * style.fight + 0.05) return false;
+    const x = xOf(here), z = zOf(here);
+    for (let dir = 1 as CrazyDir; dir <= 4; dir++) {
+      const [sx, sz] = CRAZY_STEP[dir];
+      for (const q of free) {
+        const along = (q.x - x) * sx + (q.z - z) * sz, side = Math.abs((q.x - x) * sz) + Math.abs((q.z - z) * sx);
+        if (along < 3 || along > 7.4 || side > 1.4) continue;
+        const far = Math.min(CRAZY_FIXED.aimFar, Math.round(along)), tx = x + sx * far, tz = z + sz * far;
+        if (match.players.some((o) => o.team === p.team && o.state !== 'out' && Math.max(Math.abs(o.x - tx), Math.abs(o.z - tz)) < 2.6)) continue;
+        if (match.tosses.some((o) => Math.max(Math.abs(o.x - tx), Math.abs(o.z - tz)) < 3)) continue;
+        throwing = { dir: dir as CrazyDir, hold: (far - 1) * CRAZY_FIXED.aimStep + 1, facing: false };
+        path = [];
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function throwOn(match: CrazyMatch): CrazyInput {
+    const t = throwing!;
+    if (!t.facing) { t.facing = true; return { ...REST, dir: t.dir }; }
+    // 겨누는 사이에 여기가 위험해지면 그만 던지고 피한다.
+    if (t.hold % 6 === 0 && new CrazyRoutes(match, forecast(match), seat, 30).refuge(cellOf(Math.round(match.players[seat].x), Math.round(match.players[seat].z))) < 0) t.hold = 0;
+    if (t.hold-- > 0) return { ...REST, toss: true };
+    throwing = null;
+    nextAt = match.tick + 1;
+    return REST;
+  }
+
+  // ── 몸 움직이기 ─────────────────────────────────────────────────────────────
+
+  function steer(match: CrazyMatch, p: CrazyPlayer): CrazyInput {
+    if (p.moving) movedAt = match.tick;
+    const near = Math.max(0.06, speedOf(match, p) / CRAZY_TPS / 2 + 0.005);
+    let dx = 0, dz = 0;
+    while (path.length > 0) {
+      dx = xOf(path[0].cell) - p.x; dz = zOf(path[0].cell) - p.z;
+      if (Math.abs(dx) > near || Math.abs(dz) > near) break;
+      path.shift();
+    }
+    if (path.length === 0 || match.tick + 1 < path[0].depart) { still = 0; return REST; }
+    // 오래 못 움직이면 길이 막힌 것이다(못 본 풍선 등) — 곧바로 다시 생각한다.
+    still = p.x === lastX && p.z === lastZ ? still + 1 : 0;
+    lastX = p.x; lastZ = p.z;
+    if (still > 10) { still = 0; goal = -1; nextAt = match.tick; }
+    const sideways = Math.abs(dx) > near && (Math.abs(dz) <= near || Math.abs(dx) < Math.abs(dz));
+    return { ...REST, dir: sideways ? (dx < 0 ? 3 : 4) : dz < 0 ? 1 : 2 };
+  }
+
+  /** 갇혔을 때: 방향제가 있으면 쓰고, 우리 팀 쪽으로(혼자면 적에게서 멀어지게) 떠간다. */
+  function struggle(match: CrazyMatch, p: CrazyPlayer): CrazyInput {
+    if (sprayAt < p.caughtAt) sprayAt = p.caughtAt + knobs.notice + 20 + Math.floor(roll() * 30);
+    const input: CrazyInput = { ...REST };
+    if (p.kit === 'spray' && match.tick >= sprayAt) { tapped = !tapped; input.use = tapped; }
+    const others = match.players.filter((q) => q.state === 'on'), far = (q: CrazyPlayer) => Math.abs(q.x - p.x) + Math.abs(q.z - p.z);
+    const friend = others.filter((q) => q.team === p.team).sort((a, b) => far(a) - far(b))[0];
+    const foe = others.filter((q) => q.team !== p.team).sort((a, b) => far(a) - far(b))[0];
+    const to = friend ?? foe, sign = friend ? 1 : -1;
+    if (!to) return input;
+    const dx = (to.x - p.x) * sign, dz = (to.z - p.z) * sign;
+    const flat: CrazyDir = dx < 0 ? 3 : 4, tall: CrazyDir = dz < 0 ? 1 : 2;
+    input.dir = Math.abs(dx) > Math.abs(dz) ? flat : tall;
+    input.alt = Math.abs(dx) > Math.abs(dz) ? tall : flat;
+    return input;
+  }
+
+  /** 진 뒤: 적이 창문 아래에 있으면 그 창문으로 가서 방구를 뀐다. */
+  function haunt(match: CrazyMatch, p: CrazyPlayer): CrazyInput {
+    if (tapped) { tapped = false; return REST; }
+    if (!match.tune.puffs || match.tick < p.puffAt || match.tick < nextAt) return REST;
+    nextAt = match.tick + 14;
+    let best = -1, top = 0;
+    CRAZY_WINDOWS.forEach((x, i) => {
+      const reach = puffReach(match.blocks, x);
+      let value = 0;
+      for (const q of match.players) {
+        if (q.state !== 'on' || q.z > reach - 0.5) continue;
+        const off = Math.abs(q.x - x);
+        value += (off < 0.6 ? 3 : off < 1.7 ? 1 : 0) * (q.team === p.team ? -2 : 1);
+      }
+      if (value > top) { top = value; best = i; }
+    });
+    if (best < 0) return REST;
+    tapped = true;
+    return best === p.window ? { ...REST, drop: true } : { ...REST, dir: best < p.window ? 3 : 4 };
+  }
+
+  return {
+    think(match) {
+      const p = match.players[seat];
+      if (match.over) return REST;
+      if (p.state !== 'on') { path = []; goal = -1; throwing = null; dropping = false; }
+      if (p.state === 'out') return haunt(match, p);
+      if (p.state === 'caught') { nextAt = match.tick; return struggle(match, p); }
+      if (throwing) return throwOn(match);
+      if (match.tick >= nextAt) decide(match, p);
+      if (throwing) return throwOn(match);
+      const input = steer(match, p);
+      if (!dropping) return input;
+      dropping = false;
+      return { ...input, drop: true };
+    },
+  };
+}

@@ -1,13 +1,12 @@
 /** 한 틱(1/60초). match 를 그 자리에서 고치고 이번 틱에 일어난 일을 돌려준다. */
-import { blastArms, eachArmCell } from './blast.ts';
-import type { CrazyBlast } from './blast.ts';
+import { chainBlasts, eachArmCell, strikesOf } from './blast.ts';
 import { drawCrazy } from './create.ts';
-import { closeRing, closeTick, gasAt, gasNow, ringTick, settleClosing } from './gas.ts';
+import { closeRing, closeTick, gasAt, gasNow, puffReach, ringTick, settleClosing } from './gas.ts';
 import { CRAZY_WINDOWS } from './maps.ts';
-import { handlePoop, landPoops } from './poop.ts';
+import { handlePoop, landPoops, poopBreaks } from './poop.ts';
 import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from './tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, GAS, ITEM, cellOf } from './types.ts';
-import type { CrazyBalloon, CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPuff } from './types.ts';
+import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPuff } from './types.ts';
 import { bodiesOn, overlapsCell, poopAt, settlePasses, walkCrazy } from './walk.ts';
 
 const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
@@ -83,40 +82,27 @@ function pick(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
 
 // ── 터지기 ────────────────────────────────────────────────────────────────────
 
-/**
- * 이번 틱에 터질 풍선을 연쇄까지 모두 찾아 한꺼번에 터뜨린다. 줄기는 모두 이 틱의 처음 블록으로 셈한 뒤에 부순다 — 한 상자를
- * 두 줄기가 같이 때려도 하나만 부서지고, 부서진 자리로 다른 줄기가 새지 않는다.
- */
+/** 이번 틱에 터질 풍선을 연쇄까지 모두 찾아 한꺼번에 터뜨린다. */
 function burst(match: CrazyMatch, events: CrazyEvent[]): void {
   const gas = gasNow(match);
-  const queue = match.balloons.filter((b) => b.at <= match.tick || gas[cellOf(b.x, b.z)] === GAS.jet);
-  if (queue.length === 0) return;
-  const going = new Set<CrazyBalloon>(queue), burnt = new Set<number>(), hits = new Map<number, number>();
-  const blasts: { balloon: CrazyBalloon; blast: CrazyBlast }[] = [];
-  for (const balloon of queue) {
-    const blast = blastArms(match.blocks, balloon.x, balloon.z, balloon.reach);
-    blasts.push({ balloon, blast });
-    for (const cell of blast.hits) hits.set(cell, (hits.get(cell) ?? 0) + 1);
-    eachArmCell(balloon.x, balloon.z, blast.arms, (cell) => {
-      burnt.add(cell);
-      for (const other of match.balloons) if (cellOf(other.x, other.z) === cell && !going.has(other)) { going.add(other); queue.push(other); }
-    });
-  }
+  const first = match.balloons.filter((b) => b.at <= match.tick || gas[cellOf(b.x, b.z)] === GAS.jet);
+  if (first.length === 0) return;
+  const blasts = chainBlasts(match.blocks, match.balloons, first), going = new Set(blasts.map((b) => b.balloon)), burnt = new Set<number>();
   match.balloons = match.balloons.filter((b) => !going.has(b));
   for (const { balloon, blast } of blasts) {
-    match.jets.push({
-      id: match.nextId++, owner: balloon.owner, x: balloon.x, z: balloon.z, arms: blast.arms, from: match.tick, until: match.tick + ticks(match.tune.jet),
-    });
-    events.push({ t: 'boom', seat: balloon.owner, x: balloon.x, z: balloon.z, reach: balloon.reach, arms: blast.arms });
+    const { owner, x, z, reach } = balloon;
+    match.jets.push({ id: match.nextId++, owner, x, z, arms: blast.arms, from: match.tick, until: match.tick + ticks(match.tune.jet) });
+    events.push({ t: 'boom', seat: owner, x, z, reach, arms: blast.arms });
+    eachArmCell(x, z, blast.arms, (cell) => burnt.add(cell));
   }
-  for (const cell of [...burnt].sort((a, b) => a - b)) {
+  for (const cell of [...burnt].sort((m, n) => m - n)) {
     if (match.items[cell] === ITEM.none) continue;
     events.push({ t: 'burn', x: cell % CRAZY_W, z: Math.floor(cell / CRAZY_W), item: match.items[cell] });
     match.items[cell] = ITEM.none;
   }
-  for (const cell of [...hits.keys()].sort((a, b) => a - b)) {
-    if (match.blocks[cell] !== BLOCK.poop) smash(match, cell, drawCrazy(match) < match.tune.itemChance ? drawItem(match) : ITEM.none, events);
-    else strikePoop(match, cell, hits.get(cell)!, events);
+  for (const [cell, strikes] of strikesOf(blasts)) {
+    if (match.blocks[cell] === BLOCK.poop) strikePoop(match, cell, strikes, events);
+    else smash(match, cell, drawCrazy(match) < match.tune.itemChance ? drawItem(match) : ITEM.none, events);
   }
 }
 
@@ -129,13 +115,12 @@ function smash(match: CrazyMatch, cell: number, item: number, events: CrazyEvent
   events.push({ t: 'break', x, z, block, item });
 }
 
-/** 가스가 남은 응가는 풍선 두 개를 맞아야 부서진다(한 번 맞으면 금이 간다). 굳은 뒤에는 하나면 된다. */
+/** 응가를 때린다: 가스가 남아 있으면 두 번째에 부서지고, 한 번 맞으면 금이 간다. */
 function strikePoop(match: CrazyMatch, cell: number, strikes: number, events: CrazyEvent[]): void {
   const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), poop = poopAt(match, x, z);
-  if (poop && match.tick < poop.until && strikes + (poop.cracked ? 1 : 0) < 2) {
-    poop.cracked = true;
-    events.push({ t: 'crack', x, z });
-  } else smash(match, cell, ITEM.none, events);
+  if (!poop || poopBreaks(poop, strikes, match.tick)) { smash(match, cell, ITEM.none, events); return; }
+  poop.cracked = true;
+  events.push({ t: 'crack', x, z });
 }
 
 function drawItem(match: CrazyMatch): number {
@@ -177,15 +162,8 @@ function haunt(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, events: Cra
   events.push({ t: 'puff-warn', seat: p.seat, x });
 }
 
-/** 창문 방구가 뻗을 칸 수: 위에서 아래로, 블록 앞까지. 화면의 예고도 같은 셈을 쓴다. */
-export function puffReach(match: CrazyMatch, x: number): number {
-  let len = 0;
-  while (len < CRAZY_FIXED.puffLen && match.blocks[cellOf(x, len)] === BLOCK.none) len++;
-  return len;
-}
-
 function blow(match: CrazyMatch, puff: CrazyPuff, events: CrazyEvent[]): void {
-  puff.len = puffReach(match, puff.x);
+  puff.len = puffReach(match.blocks, puff.x);
   events.push({ t: 'puff', seat: puff.owner, x: puff.x, len: puff.len });
 }
 
