@@ -37,7 +37,7 @@ export const OFFICE_LIVE_LINK = { join: 1500, page: 4000, late: 15_000, stay: 18
 
 export interface OfficeLiveLinkBridge extends OfficeChatBridge {
   /** plays 는 장난을 받는지. 보는 동안 그것만 달라졌으면 자리 없이(null) 다시 부른다. */
-  watch(on: boolean, at: OfficeLiveMove | null, plays?: boolean): void;
+  watch(on: boolean, at: OfficeLiveMove | null, plays?: boolean, badge?: string): void;
   move(move: OfficeLiveMove): void;
   /** 옛 실행 파일의 다리에는 없다. */
   deed?(deed: OfficeLiveDeed): void;
@@ -68,7 +68,7 @@ export interface OfficeLiveLinkOptions {
  * 화면이 아는 것. owner: 주인은 이 PC 의 것으로 벌써 열었으므로, 맞추기가 붙기를 잠깐 기다려도 보는 사람이 기다리지 않는다.
  * lost: 주인이 끈 것이 아니라 서버에 닿지 못해 꺼져 있다(출입의 offline 표). plays: 장난을 받는다.
  */
-export interface OfficeLiveNow { live: boolean; lost?: boolean; ready: boolean; visible: boolean; owner: boolean; plays?: boolean }
+export interface OfficeLiveNow { live: boolean; lost?: boolean; ready: boolean; visible: boolean; owner: boolean; plays?: boolean; badge?: string }
 
 const REAL_TIMERS: OfficeChatTimers = {
   set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), now: () => Date.now(),
@@ -85,6 +85,7 @@ export class OfficeLiveLink {
   private watching = false;
   /** 통로에 마지막으로 알린 '장난을 받는다'. */
   private toldPlays = false;
+  private toldBadge?: string;
   /** 지금 열려 있는 창문 · 테라스 문. 아무도 만진 적이 없으면 null(새 무대에 넣을 것도 없다). */
   private vents: ReadonlySet<string> | null = null;
   /** 사무실 불(v1.172.0): 마지막으로 들은 것 — 꺼짐이면 true. 아무도 만진 적이 없으면 null. */
@@ -258,13 +259,14 @@ export class OfficeLiveLink {
   // ── 들고 나기 ──
 
   private aim(): void {
-    const { live, ready, visible, plays = false } = this.now, want = live && ready && visible && !!this.stage, again = want === this.watching;
-    if (again && (!want || plays === this.toldPlays)) return;
+    const { live, ready, visible, plays = false, badge } = this.now, want = live && ready && visible && !!this.stage, again = want === this.watching;
+    if (again && (!want || (plays === this.toldPlays && badge === this.toldBadge))) return;
+    this.toldBadge = badge;
     this.toldPlays = plays;
     // 보는 동안 장난 받기만 달라졌다: 자리는 싣지 않는다(걷는 중에 선 자리로 알리면 남의 화면에서 멈칫한다).
-    if (again) { this.options.bridge.watch(true, null, plays); return; }
+    if (again) { this.options.bridge.watch(true, null, plays, badge); return; }
     this.watching = want;
-    this.options.bridge.watch(want, this.stage?.liveSpot() ?? this.at, plays);
+    this.options.bridge.watch(want, this.stage?.liveSpot() ?? this.at, plays, badge);
     this.stopOff();
     if (want && !this.up) this.offTimer = this.timers.set(() => this.late(), OFFICE_LIVE_LINK.late);
   }

@@ -9,6 +9,8 @@
  */
 // @ts-ignore TS5097 — node --test 가 이 파일을 그대로 읽으므로 .ts 확장자가 있어야 한다(electron 쪽 검사만 막는다. 화면 쪽 검사에서는 오류가 아니라 expect-error 를 쓸 수 없다).
 import { parseOfficeDeed } from './officeDeed.ts';
+// @ts-ignore TS5097 — 앱과 Node 단위 검사에서 같은 목록을 읽는다.
+import { officeBadgeCode } from './officeChallenges.ts';
 import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';
 
 /** 메시지의 버전. 다르면 서로 안 보일 뿐이다 — 종류를 더할 때는 올리지 않고 새 k 를 쓴다. */
@@ -18,7 +20,7 @@ export const OFFICE_LIVE_V = 1;
 export type OfficeDir = 'D' | 'U' | 'L' | 'R';
 
 /** 프레즌스에 한 번 올리는 것: 누구이고(u = 계정 id) 지금 어디에 있나. c 는 앉은 자리 id, j 는 장난을 받는다(v1.160.0 부터이고 설정이 켜져 있다). */
-export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: OfficeDir; c?: string; j?: 1 }
+export interface OfficeLiveHello { v: 1; u: string; x: number; z: number; d: OfficeDir; c?: string; j?: 1; b?: string }
 
 /** 한 사람의 '지금 전부'. 앞의 것을 놓쳐도 이것 하나로 맞는다. 좌표는 소수 둘째 자리까지. 방송에는 { ...move, s } 로 나간다. */
 export type OfficeLiveMove = { v: 1; x: number; z: number } & (
@@ -28,7 +30,7 @@ export type OfficeLiveMove = { v: 1; x: number; z: number } & (
   | { k: 'c'; d: OfficeDir; p: string });      // 앉았다(p = 앉는 자리 id)
 
 /** 지금 사무실을 보고 있는 사람 하나. s 는 이번 접속의 이름(영문 · 숫자 8자), u 는 계정 id. 같은 사람이 두 PC 로 들어오면 둘이다. j 는 장난을 받는다. */
-export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?: 1 }
+export interface OfficeLivePerson { s: string; u: string; at: OfficeLiveMove; j?: 1; b?: string }
 
 /** 메인 → 사무실을 보고 있는 화면 하나. */
 export type OfficeLiveEvent =
@@ -177,7 +179,8 @@ export function parseOfficeHello(value: unknown): OfficeLiveHello | null {
   if (!isRecord(value) || value.v !== OFFICE_LIVE_V || typeof value.u !== 'string' || !value.u || !isDir(value.d)) return null;
   const x = spot(value.x), z = spot(value.z);
   if (x === null || z === null || (value.c !== undefined && !isSeat(value.c))) return null;
-  return { v: OFFICE_LIVE_V, u: value.u, x, z, d: value.d, ...(value.c === undefined ? {} : { c: value.c as string }), ...(value.j === 1 ? { j: 1 as const } : {}) };
+  const badge = officeBadgeCode(value.b);
+  return { v: OFFICE_LIVE_V, u: value.u, x, z, d: value.d, ...(badge ? { b: badge } : {}), ...(value.c === undefined ? {} : { c: value.c as string }), ...(value.j === 1 ? { j: 1 as const } : {}) };
 }
 
 const whereIs = ({ x, z, d, c }: OfficeLiveHello): OfficeLiveMove => (c === undefined ? { v: 1, x, z, k: 's', d } : { v: 1, x, z, k: 'c', d, p: c });
@@ -300,9 +303,10 @@ export class OfficeLiveRoom {
   private seen = false;
   private walking = false;
   /** 나 말고 붙어 있는 접속들(내 다른 PC 도 든다 — 세기만 하고 화면에는 주지 않는다). */
-  private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; movedAt: number; gate: Gate; profile?: OfficeMotionFrame }>();
+  private links = new Map<string, { u: string; at: OfficeLiveMove; j?: 1; b?: string; movedAt: number; gate: Gate; profile?: OfficeMotionFrame }>();
   /** 내가 장난을 받는다(프레즌스의 j). */
   private plays = false;
+  private badge?: string;
   /** 아직 못 보낸 한 번짜리 일들. 앞엣것부터 하나씩 나간다. before 는 그때 모으고 있던 움직임 — 이 일보다 먼저 나가야 한다. */
   private deeds: { deed: OfficeLiveDeed; at: number; before: OfficeLiveMove | null }[] = [];
   private deeding: ReturnType<typeof setTimeout> | null = null;
@@ -343,9 +347,17 @@ export class OfficeLiveRoom {
 
   /** 프레즌스에 올릴 것: 나와 지금 자리. */
   hello(): OfficeLiveHello {
-    const { x, z } = this.at, hello: OfficeLiveHello = { v: OFFICE_LIVE_V, u: this.options.me, x, z, d: facing(this.at), ...(this.at.k === 'c' ? { c: this.at.p } : {}), ...(this.plays ? { j: 1 as const } : {}) };
+    const { x, z } = this.at, hello: OfficeLiveHello = { v: OFFICE_LIVE_V, u: this.options.me, x, z, d: facing(this.at), ...(this.at.k === 'c' ? { c: this.at.p } : {}), ...(this.plays ? { j: 1 as const } : {}), ...(this.badge ? { b: this.badge } : {}) };
     this.placed = whereIs(hello);
     return hello;
+  }
+
+  /** 장난과 칭호가 동시에 바뀌어도 접속 정보는 한 번만 갱신한다. */
+  setProfile(plays: boolean, badge?: unknown): boolean {
+    const next = officeBadgeCode(badge);
+    const changed = this.setPlays(plays) || this.badge !== next;
+    this.badge = next;
+    return changed;
   }
 
   /** 장난을 받을지. 달라졌으면 true — 붙어 있으면 부른 쪽이 hello() 를 프레즌스에 다시 올린다. */
@@ -633,7 +645,7 @@ export class OfficeLiveRoom {
     if (this.s === null) return;
     const state = isRecord(this.state) ? this.state : {}, before = this.links, next: typeof before = new Map(), count = new Map([[this.options.me, 1]]);
     // 화면에 알릴 것이 달라졌나: 누가 있나와, 저마다 장난을 받나.
-    const keys = (links: typeof before) => [...links].filter(([, link]) => link.u !== this.options.me).map(([s, link]) => s + (link.j ?? '')).sort().join(), was = keys(before);
+    const keys = (links: typeof before) => [...links].filter(([, link]) => link.u !== this.options.me).map(([s, link]) => JSON.stringify([s, link.u, link.j, link.b])).sort().join(), was = keys(before);
     let met = false;
     for (const [s, metas] of Object.entries(state).sort(([a], [b]) => Number(before.has(b)) - Number(before.has(a)))) {
       if (s === this.s || !NAME.test(s) || !Array.isArray(metas)) continue;
@@ -644,6 +656,7 @@ export class OfficeLiveRoom {
       met ||= !known && hello.u !== this.options.me;
       const link = known?.u === hello.u ? known : { u: hello.u, at: whereIs(hello), movedAt: -Infinity, gate: new Gate(OFFICE_LIVE.heard, 1000) };
       link.j = hello.j;
+      link.b = hello.b;
       next.set(s, link);
     }
     this.links = next;
@@ -657,7 +670,7 @@ export class OfficeLiveRoom {
     }
   }
   private others(): OfficeLivePerson[] {
-    return [...this.links].filter(([, { u }]) => u !== this.options.me).map(([s, { u, at, j }]) => ({ s, u, at, ...(j ? { j } : {}) }));
+    return [...this.links].filter(([, { u }]) => u !== this.options.me).map(([s, { u, at, j, b }]) => ({ s, u, at, ...(j ? { j } : {}), ...(b ? { b } : {}) }));
   }
   private tellHere(): void { this.options.event({ t: 'here', people: this.others() }); }
   private report(): void {

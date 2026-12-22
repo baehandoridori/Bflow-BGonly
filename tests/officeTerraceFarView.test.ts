@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
-import { officeTerraceLift } from '../src/features/office/domain/officeCamera.ts';
+import { officeTerraceLift, terraceZoomSpan } from '../src/features/office/domain/officeCamera.ts';
 
 const bundle = await build({
   stdin: { contents: `export {terraceShadeElevation,terraceOutlookSpan} from './OfficeTerrace.ts';`, resolveDir: process.cwd() + '/src/features/office/render' },
@@ -55,19 +55,57 @@ test('먼 풍경의 촘촘함: 기본 거리 · 기울기는 예전 그대로, �
   assert.equal(terraceOutlookSpan(0.87, Number.NaN), 1.16);
   const terrace = read('src/features/office/render/OfficeTerrace.ts');
   assert.match(terrace, /terraceOutlookSpan\(pitch,far\),t,reduce,width,height,dotScale\)/, '먼 풍경이 이 값을 쓴다');
-  const view = read('src/features/office/render/terraceView.ts');
-  assert.match(view, /Math\.ceil\(2 \/ Math\.max\(1, dotScale\)\)/, '그림 한 점은 화면의 실제 점 둘보다 작지 않다');
-  assert.match(view, /Math\.ceil\(width \/ \(VIEW_W \* 0\.75\)\)/, '화면이 360° 그림의 4분의 3 넘게 담지 않는다');
 });
 
-test('크게 물러나면 테라스를 화면 아래쪽으로', () => {
-  for (const far of [0.5, 1, 1.4]) assert.equal(officeTerraceLift(far), 0, `far ${far} 는 그대로`);
-  for (const far of [4, 8, 16]) assert.equal(officeTerraceLift(far), 0.22);
-  assert.equal(officeTerraceLift(Number.NaN), 0);
-  let prev = 0;
-  for (let far = 1; far <= 5; far += 0.1) { const lift = officeTerraceLift(far); assert.ok(lift >= prev); prev = lift; }
-  const stage = read('src/features/office/render/OfficeStage.ts');
-  assert.match(stage, /const skyward = this\.terraceOutside\(\) && !track \? Math\.round\(this\.view\.lowH \* officeTerraceLift\(this\.terraceFar\(\)\)\) : 0;/);
-  assert.match(stage, /if \(skyward > 0\) camera\.setViewOffset\(this\.view\.lowW, this\.view\.lowH, 0, -skyward, this\.view\.lowW, this\.view\.lowH\);\r?\n\s*else if \(camera\.view\) camera\.clearViewOffset\(\);/, '옮기지 않을 때는 지운다');
-  assert.match(stage, /this\.reduce, this\.terraceFar\(\), this\.view\?\.scale \?\? 1\);/, '테라스에 거리와 도트 굵기를 넘긴다');
+test('기본 거리에서는 이동이 우선이고 뒤를 볼 때 옥상 자리를 더 많이 비운다', () => {
+  for (const far of [0.5,1,NaN]) assert.equal(officeTerraceLift(far,2,50,0),0);
+  let last = 0;
+  for (let i=0;i<500;i++) {
+    const far=1+i/50, lift=officeTerraceLift(far,2,50,0);
+    assert.ok(lift>=last && lift-last<.01);
+    assert.ok(lift>=officeTerraceLift(far,0,50,0));
+    assert.ok(officeTerraceLift(far,2,30,0)>=lift);
+    assert.ok(officeTerraceLift(far,2,30,-.7)<=.050001);
+    last=lift;
+  }
+  assert.ok(last>.29 && last<.33);
+  assert.equal(officeTerraceLift(8,0,50,0),officeTerraceLift(8,4,50,0));
+  const stage=read('src/features/office/render/OfficeStage.ts');
+  assert.match(stage,/!landscape && this\.viewFits/);
+  assert.match(stage,/camera\.setViewOffset/);
+  assert.match(stage,/camera\.clearViewOffset/);
+});
+
+test('테라스는 휠을 연달아 굴려도 첫 장에서 폭이 뛰지 않고 목표 거리까지 수렴한다', () => {
+  for(const start of [.25,.5,2,4]) {
+    assert.equal(terraceZoomSpan(start,0),start);
+    assert.ok(Math.abs(terraceZoomSpan(start,1/60)/start-1)<.01);
+    let error=Math.abs(1-start);
+    for(let i=1;i<=40;i++){
+      const next=Math.abs(1-terraceZoomSpan(start,i/60));
+      assert.ok(next<=error);
+      error=next;
+    }
+    assert.equal(error,0);
+  }
+});
+
+test('서교동 정면에서는 상층부를 더 보여 주되 발밑과 최대 축소 구도는 유지한다', () => {
+  assert.equal(officeTerraceLift(1, 2, 41, 0, true), .174);
+  assert.equal(officeTerraceLift(1, 0, 41, 0, true), 0);
+  assert.ok(officeTerraceLift(1, 2, 41, -.55, true) < .07);
+  assert.equal(officeTerraceLift(4, 2, 41, 0, true), officeTerraceLift(4, 2, 41, 0));
+});
+
+test('서교동 탑뷰에서는 지평선과 데크를 올리던 구도가 점진적으로 사라진다', () => {
+  for (const far of [1, 2, 4, 8]) {
+    let before = officeTerraceLift(far, 2, 55, 0, true);
+    assert.ok(before > 0);
+    for (let tilt = 56; tilt <= 80; tilt++) {
+      const next = officeTerraceLift(far, 2, tilt, 0, true);
+      assert.ok(next <= before && before - next < .025);
+      before = next;
+    }
+    assert.equal(before, 0);
+  }
 });

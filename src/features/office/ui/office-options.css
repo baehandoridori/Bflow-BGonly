@@ -1,0 +1,164 @@
+.office-main .office-actions > button.office-options-toggle {
+  anchor-name:--office-options; order:1; flex:none;
+  width:34px; height:34px; padding:0; background:rgb(var(--color-bg-card));
+}
+.office-main .office-actions .office-options-toggle:hover { border-color:rgb(var(--color-accent)); }
+.office-main .office-actions .office-options-toggle[aria-expanded="true"] {
+  background:rgb(var(--color-accent));
+  color:rgb(var(--color-on-accent));
+}
+.office-options {
+  position:fixed; inset:86px 12px auto auto; top:calc(anchor(--office-options bottom, 78px) + 8px);
+  box-sizing:border-box; padding:0; margin:0; width:min(374px, calc(100vw - 24px)); max-width:none;
+  max-height:calc(100dvh - 116px); overflow:auto; overscroll-behavior:contain;
+  border:1px solid rgb(var(--color-bg-border)); border-radius:14px; box-shadow:0 16px 54px #080b154d;
+  background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-primary));
+  font-size:13px; font-variant-numeric:tabular-nums; line-height:1.5; word-break:keep-all;
+}
+.office-options::backdrop { background:transparent; }
+.office-options-body { padding:16px 18px 14px; }
+.office-options .office-px-head { display:flex; align-items:center; justify-content:space-between; margin:0 0 12px; }
+.office-options h2, .office-options h3, .office-options label, .office-options button {
+  display:flex; align-items:center; gap:6px; margin:0; font-weight:600;
+}
+.office-options h2 { font-size:16px; }
+.office-options h3, .office-options label { justify-content:space-between; font-size:14px; }
+.office-options h3 span, .office-options p, .office-options dt, .office-options footer {
+  color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400;
+}
+.office-options button { cursor:pointer; justify-content:center; }
+.office-options :is(input, button):focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-options .office-deco-step:focus-visible { outline-offset:-3px; }
+.office-options-tabs { display:flex; overflow:auto; border-bottom:1px solid rgb(var(--color-bg-border)); }
+.office-options-tabs button {
+  flex:1; padding:8px; border:0; border-bottom:2px solid transparent;
+  color:rgb(var(--color-text-secondary)); white-space:nowrap; background:transparent;
+}
+.office-options-tabs button[aria-selected="true"] { color:rgb(var(--color-text-primary)); border-bottom-color:rgb(var(--color-accent)); }
+.office-options-tabs button:focus-visible { outline-offset:-3px; }
+.office-options button:hover { background-color:rgb(var(--color-accent) / .1); }
+.office-options section { padding:16px 0; border-bottom:1px solid rgb(var(--color-bg-border)); }
+.office-options .office-deco-steps { margin-top:10px; }
+.office-options .office-deco-step { min-height:34px; white-space:nowrap; padding:5px 2px; }
+.office-options p { margin:7px 0 0; }
+.office-options dl {
+  display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:12px 0 0; padding:10px 12px;
+  border-radius:8px; background:rgb(var(--color-bg-primary) / .72);
+}
+.office-options dl div + div { padding-left:12px; border-left:1px solid rgb(var(--color-bg-border)); }
+.office-options dd { margin:2px 0 0; font-weight:600; }
+.office-options footer { margin-top:12px; }
+.office-options label { cursor:pointer; }
+.office-options input[type="checkbox"] {
+  appearance:none; flex:none; width:34px; height:20px; border-radius:12px; padding:3px; margin:0;
+  cursor:pointer; background:rgb(var(--color-text-secondary) / .5);
+}
+.office-options input[type="checkbox"]::after {
+  content:''; display:block; width:14px; height:14px; border-radius:50%; background:white; box-shadow:0 1px 3px #0004;
+}
+.office-options input[type="checkbox"]:checked { background:rgb(var(--color-accent)); }
+.office-options input[type="checkbox"]:checked::after { transform:translateX(14px); }
+@media (forced-colors:active) {
+  .office-options input[type="checkbox"] { appearance:auto; }
+  .office-options input[type="checkbox"]::after { display:none; }
+}
+@media (max-width:350px) {
+  .office-options-body { padding-inline:12px; }
+  .office-options .office-deco-step svg { display:none; }
+  .office-options dl { gap:6px; padding-inline:8px; }
+  .office-options dl div + div { padding-left:7px; }
+}
+@media (max-height:510px) {
+  .office-options { inset:12px; margin:auto; max-height:calc(100dvh - 24px); }
+}
+/* 채팅 내역과 사무실 메뉴는 같은 무대의 너비를 참조한다. */
+.office-view .office-main:has(> .office-log) { container-name:officeStage office-main; }
+/* 옵션 단추가 추가된 줄과 가운데 공기 표시가 겹치지 않게 한다. */
+@container officeStage (max-width:1850px) {
+  .office-main:has(.office-options-toggle) .office-air { top:52px; }
+}
+@container officeStage (max-width:1090px) {
+  .office-main .office-actions:has(.office-options-toggle) { gap:4px; }
+  .office-main .office-actions:has(.office-options-toggle) > button:not(.office-options-toggle) { padding-inline:7px; }
+}
+@container officeStage (max-width:960px) {
+  .office-main:has(.office-options-toggle) .office-top .office-chip { display:none; }
+}
+@container officeStage (max-width:800px) {
+  .office-main:has(.office-options-toggle) .office-top { display:none; }
+}
+/* 다른 단추가 가로로 스크롤돼도 톱니바퀴가 오른쪽에 남고, 키보드로 고른 단추는 그 왼쪽까지 드러난다. */
+@container officeStage (max-width:880px) {
+  .office-main .office-actions:has(.office-options-toggle) { overflow-x:auto; scrollbar-width:thin; scroll-padding-right:40px; }
+  .office-main .office-actions:has(.office-options-toggle) > button { flex:none; }
+  .office-main .office-actions > button.office-options-toggle {
+    position:sticky; right:0; z-index:1;
+    box-shadow:-4px 0 6px #0002; outline-offset:-3px;
+  }
+}
+.office-street-credit {
+  position:absolute; left:12px; bottom:49px; pointer-events:none;
+  padding:3px 7px; color:#f2f4ff; background:rgb(15 17 23 / 80%); border-radius:5px;
+  font-size:11px; line-height:1.45; max-width:calc(100% - 176px);
+}
+.office-main:has(.office-chat-input, .office-chat-note) .office-street-credit { bottom:140px; }
+.office-options .office-lookout-enter {
+  width:100%; margin-top:10px; min-height:36px; border:0; border-radius:8px;
+  background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));
+}
+.office-options .office-lookout-enter:hover { background:rgb(var(--color-accent) / .88); }
+/* 채팅, 날씨 등은 구독 상태를 유지한 채 난간을 보는 동안만 감춘다. */
+.office-main:has(> .office-lookout) > :not(.office-stage, .office-street-credit, .office-lookout) { display:none; }
+.office-view .office-main:has(> .office-lookout) > .office-street-credit {
+  bottom:10px; left:10px; max-width:calc(100% - 20px);
+}
+.office-lookout {
+  position:absolute; inset:0; z-index:4; outline:none; cursor:grab; touch-action:none;
+  user-select:none; overscroll-behavior:contain;
+}
+.office-lookout:active { cursor:grabbing; }
+.office-lookout-controls {
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+  box-sizing:border-box; display:flex; align-items:center; gap:8px; padding:5px;
+  width:max-content; max-width:calc(100% - 12px);
+  border-radius:12px; border:1px solid #ffffff26; background:rgb(15 17 23 / .91);
+  color:#f4f5ff; box-shadow:0 3px 12px #0003; cursor:default; font-size:12px; white-space:nowrap;
+}
+.office-lookout-hint { padding-inline:4px; color:#cdd1e1; }
+.office-lookout-views, .office-lookout-camera { display:flex; align-items:center; gap:2px; }
+.office-lookout-controls i { flex:none; height:16px; width:1px; margin:0 4px; background:#ffffff30; }
+.office-lookout-controls button {
+  display:flex; gap:5px; justify-content:center; align-items:center; min-width:0;
+  height:34px; padding:0 9px; color:inherit; border:0; background:transparent;
+  border-radius:7px; font-size:inherit; font-weight:600; cursor:pointer;
+}
+.office-lookout-camera button { width:34px; padding:0; }
+.office-lookout-camera button:nth-of-type(2) { flex:none; width:42px; }
+.office-lookout-views .office-lookout-switch { color:#bdc1d4; font-weight:500; }
+.office-lookout-controls .office-lookout-exit { background:#ffffff10; }
+.office-lookout-controls button:hover { background:#ffffff1c; }
+.office-lookout-views button[aria-pressed="true"] { color:#17182c; background:#c4bdff; font-weight:700; }
+.office-lookout-controls button:focus-visible { outline:2px solid #c4bdff; outline-offset:-2px; }
+.office-lookout-views button[aria-pressed="true"]:focus-visible { outline-color:#5146a5; }
+.office-lookout-controls button[aria-disabled="true"] { opacity:.4; background:transparent; cursor:default; }
+.office-lookout .office-lookout-controls kbd { background:transparent; color:#cdd1e1; border-color:#ffffff38; margin-left:2px; }
+@container (max-width:1480px) {
+  .office-view .office-main:has(> .office-lookout) > .office-street-credit { bottom:auto; top:10px; }
+}
+@container (max-width:850px) {
+  .office-lookout-hint { display:none; }
+}
+@container (max-width:680px) {
+  .office-lookout-controls kbd { display:none; }
+}
+@container (max-width:620px) {
+  .office-lookout-controls { display:grid; grid-template-columns:minmax(0, 1fr) auto; width:364px; gap:4px; }
+  .office-lookout-views { grid-column:1 / -1; }
+  .office-lookout-views button, .office-lookout-camera button { flex:1; padding-inline:0; }
+  .office-lookout-controls button { height:38px; }
+}
+@container (max-width:360px) {
+  .office-lookout-controls .office-lookout-exit { padding-inline:5px; }
+  .office-lookout-exit svg, .office-lookout-camera i { display:none; }
+  .office-lookout-camera button:nth-of-type(2) { width:32px; }
+}

@@ -569,6 +569,14 @@ together('한 번짜리 일과 장난 받기: 남의 방구 · 창문이 계정 
   assert.deepEqual(plays(b.live), [undefined]);
   await a.api.officeLiveWatch(true, null, true);
   assert.deepEqual([plays(b.live), seen(b.live)], [[1], [['1', 1]]]);
+  const badge = () => last(b.live, 'here')!.people[0]?.b;
+  await a.api.officeLiveWatch(true, null, true, 'win.1');
+  assert.equal(badge(), 'win.1');
+  await a.api.officeLiveWatch(true, null, true, 'chess.2');
+  assert.equal(badge(), 'chess.2');
+  await a.api.officeLiveWatch(true, null, true);
+  assert.equal(badge(), undefined);
+  assert.deepEqual([plays(b.live), seen(b.live)], [[1], [['1', 1]]]);
   const told = b.live.filter((event) => event.t === 'here').length;
   await pass(3000);
   assert.equal(b.live.filter((event) => event.t === 'here').length, told, '살아 있다는 말이 되풀이되어도 다시 알리지 않는다');

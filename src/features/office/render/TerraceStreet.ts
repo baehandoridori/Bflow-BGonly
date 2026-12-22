@@ -203,7 +203,7 @@ class Pedestrian {
 
   /** still: 움직임 '최소' — 걷지 않고 선 모습이다. 놀라면 말풍선만 뜨고(통통 튀거나 깜빡이지 않는다) 정해진 시간 뒤에 내려간다. */
   update(dt: number, now: number, camera: PerspectiveCamera, tone: TerraceTone,
-         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3, still = false, lamps: readonly Vector3[] = []): void {
+         frames: ReturnType<typeof buildOfficeFrames>, projected: Vector3, still = false, lamps: readonly Vector3[] = [], rearCut = 0): void {
     const age = now - this.startled;
     const react = age >= 0 && age < STARTLED_SECONDS;
     const p = this.sprite.position;
@@ -215,12 +215,14 @@ class Pedestrian {
       if (p.x < this.left) p.x += this.span;
     }
     projected.copy(p).project(camera);
-    const visible = Math.abs(projected.x) < 1.15 && projected.y < .015 && projected.y > -1.65;
+    // 뒷길을 비우는 정면에서 보행자만 안개 위에 남지 않게, 가려지는 길과 함께 옅어진다.
+    const opacity = this.side < 0 ? 1 - rearCut : 1;
+    const visible = opacity > 0 && Math.abs(projected.x) < 1.15 && projected.y < .015 && projected.y > -1.65;
     this.sprite.visible = visible;
     this.reacting = visible && react;
     if (!visible) return;
     const mat = this.sprite.material;
-    mat.opacity = Math.min(1, (.015 - projected.y) / .205);
+    mat.opacity = opacity * Math.min(1, (.015 - projected.y) / .205);
     // 밤에는 데크 위 사람처럼 푸르게 어둡고, 가로등 밑을 지날 때는 그 빛을 받아 고른 색이 따뜻하게 살아난다(가까운 등들을 더해 네 단으로 끊는다).
     const n = tone.n * (react ? .17 : .5);
     let glow = 0;
@@ -284,7 +286,7 @@ export class TerraceStreet {
     return this.shadowMoved || this.steps.fading
       || this.walkers.some(p => p.reacting || now - p.startled < STARTLED_SECONDS);
   }
-  update(camera: PerspectiveCamera, tone: TerraceTone, now: number, input?: TerraceInput, still = false) {
+  update(camera: PerspectiveCamera, tone: TerraceTone, now: number, input?: TerraceInput, still = false, rearCut = 0) {
     this.steps.update(now,tone.snow,input);
     const fall=input?.fall;
     this.shadow.visible=!!fall&&fall.z>=this.rail;
@@ -323,7 +325,7 @@ export class TerraceStreet {
         if (second) { second.startled = now + .3; second.laugh = true; }
       }
     }
-    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected,still,this.lamps);
+    for (const p of this.walkers) p.update(dt,now,camera,tone,this.frames[p.palette],this.projected,still,this.lamps,rearCut);
   }
   dispose() {
     this.shadow.geometry.dispose();this.shadow.material.dispose();

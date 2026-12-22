@@ -19,14 +19,16 @@
  * 사람끼리 하는 일(들기 · 던지기 …)이 도는 동안에는 걷기 계산 위에 그 모습(OfficePose — poseOf)을 얹어 그린다. 이름 · 말풍선 · 문을 여는 자리도
  * 그 모습의 것이고, 걷기 계산의 자리는 그대로 두었다가 풀려날 때 place 로 옮긴다. 놀이가 띄우는 짧은 말('쿵' · '으아아')은 quip 이다.
  * 둘 다 읽어 주지 않는다(aria-hidden) — 이름은 움직일 때마다 바뀌는 표시이고, 말은 채팅 목록이 읽어 준다.
- * 칭호가 있는 사람의 이름표에는 이름 앞에 작은 색 표가 선다(.office-person-name--titled 안의 .office-title — office-live.css). 좁으면 이름이 먼저
- * 남고 칭호가 줄어든다. 내 머리 위에는 칭호가 있거나 보드게임에 참여하는 동안만 이름표가 뜬다.
+ * 이름 줄에는 접두사(.office-title)를, 그 위에는 도전과제 칭호(.or-title)를 놓는다. 좁으면 이름이 먼저 남고 접두사가 줄어든다.
+ * 내 머리 위에는 접두사나 칭호가 있거나 보드게임에 참여하는 동안만 이름표가 뜬다.
  */
 import { BaePeerMotion } from './BaeMotion.ts';
 import type { ClubInvite } from '../club/clubInvite.ts';
 import type { OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
 import type { OfficeTitle } from '../../../shared/officeTogether.ts';
+import type { OfficeRecordBadge } from '../domain/officeRecordBadge.ts';
+import { decodeOfficeBadge } from '../domain/officeBadgeWire.ts';
 import type { OfficeSeat } from '../domain/officeFurniture.ts';
 import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeGrid } from '../domain/officeGrid.ts';
@@ -102,17 +104,20 @@ const officeTagRoom = (tag: { h: number } | null | undefined): number => (tag?.h
 
 interface Link {
   remote: OfficeRemote;
+  badge: OfficeRecordBadge | null;
   motion?: BaePeerMotion;
   /** 마지막으로 움직인 차례(0 = 아직). */
   order: number;
   /** 장난을 받는다(새 버전이고 '장난 받지 않기'를 켜지 않았다 — 통로가 준 j). */
   plays: boolean;
 }
-/** mark 는 지금 적혀 있는 칭호의 열쇠(없으면 빈 글). text 와 함께 같으면 글을 다시 만들지 않는다. */
+type Nameplate = { name: string; title: OfficeTitle | null; badge: OfficeRecordBadge | null };
+/** mark 에는 이름을 뺀 모든 줄의 내용을 담는다. text 와 함께 같으면 글을 다시 만들지 않는다. */
 interface Tag { el: HTMLElement; text: string; mark: string; w: number; h: number; at: string }
 type ClubBot = { id: string; name: string; x: number; z: number; dir: OfficePlayPerson['dir'] };
 interface Stood {
   source: OfficeArt;
+  badge: OfficeRecordBadge | null;
   motion?: BaePeerMotion;
   as: 'walk' | 'seat'; person: OfficePerson; art: OfficeArt | null;
   x: number; z: number; seated: boolean; seat: string | null; lift: number; roll: number;
@@ -237,7 +242,7 @@ export class OfficePeople {
   private sat: ReadonlyMap<string, 'walk' | 'seat'> = new Map();
   private layer: { root: HTMLElement; names: HTMLElement; says: HTMLElement } | null = null;
   /** 칭호와 게임 상태가 바뀌어도 내 이름표는 하나만 쓴다. */
-  private mine: { name: Tag | null; profile: { name: string; title: OfficeTitle } | null } = { name: null, profile: null };
+  private mine: { name: Tag | null; profile: Nameplate | null } = { name: null, profile: null };
 
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
@@ -250,7 +255,7 @@ export class OfficePeople {
   syncDummies(list: readonly OfficeShownPerson[]): void { this.dummies = list; this.sync(this.members); }
 
   /** 칭호가 없을 때도 보드게임 중에는 이름을 표시한다. */
-  self(mine: { name: string; title: OfficeTitle } | null, name=''): void {
+  self(mine: Nameplate | null, name=''): void {
     this.selfName=name;
     this.mine.profile = mine;
   }
@@ -269,8 +274,9 @@ export class OfficePeople {
     if (event.t === 'here') {
       const next = new Map<string, Link>();
       for (const person of event.people) {
-        const { s, u, at } = person, known = this.links.get(s), link = known?.remote.u === u ? known : { remote: createOfficeRemote({ s, u }, at), order: 0, plays: false };
+        const { s, u, at } = person, known = this.links.get(s), link = known?.remote.u === u ? known : { remote: createOfficeRemote({ s, u }, at), order: 0, plays: false, badge: null };
         link.plays = person.j === 1;
+        link.badge = decodeOfficeBadge(person.b);
         // 이미 아는 접속의 '지금'은 움직임으로도 왔던 것이다: 같은 것을 다시 따르면 걷던 사람이 출발한 자리로 돌아간다.
         if (link !== known) this.follow(link, at);
         else if (!sameMove(link.remote.told, at)) { this.follow(link, at); link.order = ++this.order; }
@@ -410,14 +416,15 @@ export class OfficePeople {
       const game = this.playing.has(id) ? this.options.poseOf?.(id) : null;
       const own = this.own.get(id), as = id === me ? 'none' : bot ? 'seat' : game ? 'walk' : officeShownAs(id, here, this.online, own?.id ?? null, taken);
       if (as === 'none') continue;
-      const remote = as === 'walk' ? here.get(id)?.remote : null;
+      const link = as === 'walk' ? here.get(id) : undefined;
+      const remote = link?.remote;
       const pose = game ?? this.options.chairPose?.(id) ?? (remote ? this.options.poseOf?.(id) ?? null : null);
       const at = bot ?? pose ?? (remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 });
       let one = this.stood.get(id);
       gone.delete(id);
       if (!one) {
         const source = avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id));
-        one = { as, source, person: scene.addPerson(source), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null, hop: 0 };
+        one = { as, source, badge: null, person: scene.addPerson(source), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null, hop: 0 };
         this.stood.set(id, one);
       } else if (!sameArt(one.art, avatar)) {
         one.motion?.reset(one.person);
@@ -431,7 +438,9 @@ export class OfficePeople {
       if (one.hop > 0) { one.hop = Math.max(0, one.hop - dt); moving = true; }
       const lift = one.lift + officeHopLift(one.hop);
       scene.placePerson(one.person, at, one.seated, lift, one.roll);
-      const motion = remote ? here.get(id)?.motion : undefined;
+      // 같은 동료가 두 번 접속하면 위치와 같은 접속의 칭호만 그린다.
+      one.badge = link?.badge ?? null;
+      const motion = link?.motion;
       if (one.motion !== motion) {
         if (one.motion?.reset(one.person)) changed = true;
         one.motion = motion;
@@ -566,9 +575,9 @@ export class OfficePeople {
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
     const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person]));
     const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(selfName ? [me] : [])])].map((id) => [id, this.headOf(id, rect)]));
-    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id) || !!this.options.chairPose?.(id))
-      .map(([id, one]) => ({ id, one, text: one.as === 'walk' || this.options.chairPose?.(id) ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null }));
-    if (selfName) tagged.push({ id: me, one: mine, text: selfName, title: mine.profile?.title ?? null });
+    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null; badge: OfficeRecordBadge | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id) || !!this.options.chairPose?.(id))
+      .map(([id, one]) => ({ id, one, text: one.as === 'walk' || this.options.chairPose?.(id) ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null, badge: one.badge }));
+    if (selfName) tagged.push({ id: me, one: mine, text: selfName, title: mine.profile?.title ?? null, badge: mine.profile?.badge ?? null });
     for (const tag of tagged) {
       const { id, one, title } = tag;
       // 경기 화면은 직접 그린 이름표와 상태를 띄우므로 같은 이름이 두 번 보이지 않게 한다.
@@ -576,7 +585,9 @@ export class OfficePeople {
       const ice = !!text && this.freezePlayers.has(id);
       const board = text && !ice ? this.boardPlayers.get(id) : '';
       const invite = board ? this.invites.get(id) : undefined;
-      const mark = (invite ? JSON.stringify(invite) : '') + (ice ? 'ice ' : board ? 'board ' + board + ' ' : '') + (text && title ? `${title.tone} ${title.text}` : '');
+      const record = text && !ice ? tag.badge : null;
+      const mark = (invite ? JSON.stringify(invite) : '') + (ice ? 'ice ' : board ? 'board ' + board + ' ' : '')
+        + (text && title ? `${title.tone} ${title.text}` : '') + (record ? `\n${record.look} ${record.title}` : '');
       const cover = this.speaking(id) && !board && !ice;
       if (one.name && one.name.el.style.visibility !== (cover ? 'hidden' : '')) one.name.el.style.visibility = cover ? 'hidden' : '';
       if (one.name?.text === text && one.name.mark === mark) continue;
@@ -590,7 +601,9 @@ export class OfficePeople {
       }
       one.name.el.hidden = false;
       one.name.el.textContent = one.name.text = text;
-      if (one.name.mark !== mark) one.name.el.className = mark ? 'office-person-name office-person-name--titled' : 'office-person-name';
+      if (one.name.mark !== mark) {
+        one.name.el.className = 'office-person-name' + (mark ? ' office-person-name--titled' : '') + (record ? ' office-person-name--record' : '');
+      }
       one.name.mark = mark;
       if (mark) {
         const label = one.name.el;
@@ -622,8 +635,15 @@ export class OfficePeople {
           badge.textContent = board || '얼음땡 플레이 중';
           label.appendChild(badge);
         }
-        const line = board ? document.createElement('span') : label;
-        if (board) { line.className = 'office-titled'; label.appendChild(line); }
+        if (record) {
+          const ribbon = document.createElement('span');
+          ribbon.className = 'or-title';
+          ribbon.setAttribute('data-record-look', String(record.look));
+          ribbon.textContent = record.title;
+          label.appendChild(ribbon);
+        }
+        const line = board || record ? document.createElement('span') : label;
+        if (line !== label) { line.className = 'office-titled'; label.appendChild(line); }
         if (title && !ice) {
           const chip = document.createElement('span');
           chip.className = 'office-title';

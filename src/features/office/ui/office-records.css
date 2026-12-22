@@ -91,10 +91,11 @@
 .or-achievement>svg {color:var(--soft);flex:none;margin-top:3px}
 .or-achievement[data-earned=true]>svg {color:var(--mint)}
 .or-options button:hover {border-color:#8589a7;background:#242939}
-/* 내 칭호 줄과 과제의 달기 · 미리 보기 · 시안 단추(v1.170.0). 칭호 표는 이름표와 같은 .office-title(office-live.css)이다. */
+/* 획득한 칭호는 실제 이름표와 같은 모양으로 보인다. */
 .or-wear {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px;padding:10px 14px;border:1px solid var(--edge);border-radius:10px;background:var(--well);font-size:13px;color:var(--soft)}
 .or-wear>span:first-child {font-weight:650;color:var(--ink)}
-.or-wear .office-title {font-size:13px}
+.or-wear .or-title {font-size:13px;margin-bottom:0}
+.or-wear select {border:1px solid var(--edge);color:var(--ink);background:var(--paper);padding:4px 8px;border-radius:7px}
 .or-wear>button {margin-left:auto}
 .or-wear--off {display:block;color:var(--soft)}
 .or-wear-none {color:var(--soft)}
@@ -127,21 +128,22 @@
    좁을 때 오른쪽으로 오는 공기 표시의 아래). 무대의 폭은 단추가 무대(.office-main) 안에 있을 때만 물을 수 있다.
    질의에 무대의 이름(officeStage)을 붙이지 않는다 — 채팅 내역의 규칙이 같은 칸에 다른 이름을 적어, 둘 가운데 나중에 읽힌 이름 하나만 남는다. */
 @container (max-width:760px){.office-main>.or-dismiss{left:auto;right:12px;transform:none}}
-.office-view[data-record-look] .office-person-name[data-record-self]:has(>.office-title) {flex-direction:column;background:none;gap:0;padding:1px 3px;line-height:17px}
-.office-view[data-record-look] [data-record-self]>.office-title+span {background:#171726e8;padding:0 6px;color:white;border-radius:4px}
-.or-title,.office-view[data-record-look] [data-record-self]>.office-title {display:inline-flex;align-items:center;justify-content:center;margin:0 0 3px;padding:0 5px;border-radius:0;white-space:nowrap;font-weight:700;line-height:1.65;overflow:visible;font-size:12px;background:transparent}
+/* 도전과제 칭호 아래에 접두사와 이름을 한 줄로 둔다. 게임 진행·초대 중에는 원래 배지와 배경을 유지한다. */
+.office-person-name.office-person-name--record:has(>.or-title:first-child) {flex-direction:column;background:none;gap:0;padding:1px 3px;line-height:17px;max-width:min(220px,100%)}
+.office-person-name--record>.or-title:first-child+.office-titled {box-sizing:border-box;background:#171726e8;padding:1px 6px;color:white;border-radius:4px}
+.or-title {display:inline-flex;align-items:center;justify-content:center;margin:0 0 3px;padding:0 5px;border-radius:0;white-space:nowrap;font-weight:700;line-height:1.65;overflow:visible;font-size:12px;background:transparent}
 .or-roof .or-title {font-size:clamp(13px,1.38vw,16px)}
-[data-record-look="0"] :is(.or-title,[data-record-self]>.office-title) {color:#ffdf96;font-family:"Batang","Gungsuh",serif;
+:is(.or-roof[data-record-look="0"]>.or-title,.or-title[data-record-look="0"]) {color:#ffdf96;font-family:"Batang","Gungsuh",serif;
   text-shadow:0 2px 1px #352334,1px 0 #352334,-1px 0 #352334,0 -1px #352334;gap:6px}
-[data-record-look="0"] :is(.or-title,[data-record-self]>.office-title):before,
-[data-record-look="0"] :is(.or-title,[data-record-self]>.office-title):after {content:"";background:#ffe6ac;width:1.25em;height:.54em;clip-path:polygon(0 46%,63% 40%,80% 0,100% 50%,80% 100%,63% 60%,0 54%)}
-[data-record-look="0"] :is(.or-title,[data-record-self]>.office-title):after {transform:scaleX(-1)}
-.or-roof[data-record-look="1"] .or-title,.office-view[data-record-look="1"] [data-record-self]>.office-title {
+:is(.or-roof[data-record-look="0"]>.or-title,.or-title[data-record-look="0"]):before,
+:is(.or-roof[data-record-look="0"]>.or-title,.or-title[data-record-look="0"]):after {content:"";background:#ffe6ac;width:1.25em;height:.54em;clip-path:polygon(0 46%,63% 40%,80% 0,100% 50%,80% 100%,63% 60%,0 54%)}
+:is(.or-roof[data-record-look="0"]>.or-title,.or-title[data-record-look="0"]):after {transform:scaleX(-1)}
+:is(.or-roof[data-record-look="1"]>.or-title,.or-title[data-record-look="1"]) {
   color:#fff1fa;background:#653c78;padding:0 1em;box-shadow:inset 0 0 0 2px #e2afd6;text-shadow:1px 1px #291f42;
   clip-path:polygon(0 0,100% 0,calc(100% - 5px) 50%,100% 100%,0 100%,5px 50%)}
-[data-record-look="2"] :is(.or-title,[data-record-self]>.office-title) {color:#aaffeb;gap:6px;text-shadow:1px 1px 0 #142939,1px -1px 0 #142939,-1px 1px 0 #142939,-1px -1px 0 #142939,0 2px #142939}
-[data-record-look="2"] :is(.or-title,[data-record-self]>.office-title):before,
-[data-record-look="2"] :is(.or-title,[data-record-self]>.office-title):after {content:"";width:.64em;height:.64em;background:#aaffeb;clip-path:polygon(40% 0,60% 0,60% 30%,70% 30%,70% 40%,100% 40%,100% 60%,70% 60%,70% 70%,60% 70%,60% 100%,40% 100%,40% 70%,30% 70%,30% 60%,0 60%,0 40%,30% 40%,30% 30%,40% 30%)}
+:is(.or-roof[data-record-look="2"]>.or-title,.or-title[data-record-look="2"]) {color:#aaffeb;gap:6px;text-shadow:1px 1px 0 #142939,1px -1px 0 #142939,-1px 1px 0 #142939,-1px -1px 0 #142939,0 2px #142939}
+:is(.or-roof[data-record-look="2"]>.or-title,.or-title[data-record-look="2"]):before,
+:is(.or-roof[data-record-look="2"]>.or-title,.or-title[data-record-look="2"]):after {content:"";width:.64em;height:.64em;background:#aaffeb;clip-path:polygon(40% 0,60% 0,60% 30%,70% 30%,70% 40%,100% 40%,100% 60%,70% 60%,70% 70%,60% 70%,60% 100%,40% 100%,40% 70%,30% 70%,30% 60%,0 60%,0 40%,30% 40%,30% 30%,40% 30%)}
 @container officeStage (max-width:880px){.office-main .office-actions:has(.bae-menu){overflow-x:auto;scrollbar-width:thin}.office-main .office-actions:has(.bae-menu)>button{flex:none}}
 @media (max-width:800px) {
   .or-activity {grid-template-columns:1fr;gap:16px}

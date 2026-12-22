@@ -2,7 +2,7 @@
 //  - "방구와 라이터에 조명 라이팅 효과가 없네" — v1.173.0 은 불 꺼진 실내를 조명 효과로 볼 때만 불빛이 있었다. 이제 불이 켜진 사무실 ·
 //    테라스 · 조명 효과를 끈 어두운 사무실에서도 옮겨 그리는 칸이 그림판의 깊이로 둘레를 비춘다(render/officeFireGlow.ts).
 //  - "야외 풍경, 기울기나 축소를 했을 때 뒷배경이 부드럽게 움직이지 않는다" — 먼 풍경이 그림 한 점(k 칸)씩 뛰고 굵기가 툭 바뀌었다.
-//    이제 화면 한 칸씩 움직이고, 굵기가 바뀌면 4×4 점 차례로 녹여 바꾼다(render/terraceView.ts 의 frame).
+//    그림판이 바뀌어도 화면에서 보는 원경의 폭과 중심이 같은지 검사한다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ const bundle = await build({
       "export { Group } from 'three';",
       "export { OfficeFire } from './OfficeFire.ts';",
       "export { OFFICE_FIRE_GLOW_MAX, officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';",
-      "export { TERRACE_DOT_FADE, TerraceView, VIEW_W, terraceOutlookDots, terraceOutlookPlace } from './terraceView.ts';",
+      "export { TerraceView, VIEW_W, terraceOutlookDots, terraceOutlookPlace } from './terraceView.ts';",
     ].join('\n'),
     resolveDir: process.cwd() + '/src/features/office/render',
     loader: 'ts',
@@ -29,7 +29,7 @@ const bundle = await build({
 });
 type Render = typeof import('../src/features/office/render/OfficeFire.ts') & typeof import('../src/features/office/render/officeFireGlow.ts')
   & typeof import('../src/features/office/render/terraceView.ts') & { Group: typeof import('three').Group };
-const { Group, OfficeFire, OFFICE_FIRE_GLOW_MAX, officeFireGlowUniforms, setOfficeFireGlow, TERRACE_DOT_FADE, TerraceView, VIEW_W, terraceOutlookDots, terraceOutlookPlace } =
+const { Group, OfficeFire, OFFICE_FIRE_GLOW_MAX, officeFireGlowUniforms, setOfficeFireGlow, TerraceView, VIEW_W, terraceOutlookDots, terraceOutlookPlace } =
   await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')) as Render;
 
 const read = (path: string) => readFileSync(path, 'utf8');
@@ -99,48 +99,56 @@ test('FG-4 the light goes in four at most, and is lifted when the dark screen is
   assert.match(stage, /const glows = this\.fire\?\.active && mode !== 'lit' \? this\.fire\.glowLights\(began \/ 1000, this\.reduce\) : \[\];/);
 });
 
-test('TS-1 the far view keeps whole dots, but moves one screen dot at a time', () => {
-  assert.equal(terraceOutlookDots(2.4, 1, 0), 2, '처음은 반올림');
-  assert.equal(terraceOutlookDots(2.6, 1, 2), 2, '문턱을 조금 넘은 정도로는 바꾸지 않는다');
-  assert.equal(terraceOutlookDots(2.7, 1, 2), 3);
-  assert.equal(terraceOutlookDots(1.3, 1, 2), 1);
-  assert.equal(terraceOutlookDots(1, 3, 1), 3, '하한');
-  // 지평선을 정하는 자리가 하늘 고정(맨 윗줄을 하늘에 붙이기)에 걸리지 않는 범위에서 본다.
-  const width = 1920, height = 1080;
-  for (const k of [1, 2, 3, 4]) {
-    let lastPx: number | null = null, lastCol: number | null = null, moved = 0;
-    for (let i = 0; i < 400; i++) {
-      const horizon = 0.01 + i * 0.0006, centre = 0.37 + i * 0.00002;
-      const { frame, horizonPx } = terraceOutlookPlace(k, horizon, centre, width, height);
-      const span = height / (frame[3] * k);
-      const col = frame[0] * VIEW_W * k, row = (1 - frame[1]) * span * k;
-      assert.ok(Math.abs(col - Math.round(col)) < 1e-6 && Math.abs(row - Math.round(row)) < 1e-4, `점의 경계가 화면 칸에 붙는다 (k ${k})`);
-      assert.ok(Math.abs(frame[2] * VIEW_W * k - width) < 1e-6, 'k×k 그대로');
-      if (lastPx !== null) { assert.ok(Math.abs(horizonPx - lastPx) <= 1, '지평선은 한 칸씩'); moved += Math.abs(horizonPx - lastPx); }
-      if (lastCol !== null) assert.ok(Math.abs(Math.round(col) - lastCol) <= 1, '가로도 한 칸씩');
-      lastPx = horizonPx; lastCol = Math.round(col);
+test('TS-1 원경의 실제 폭과 지평선은 그림판 해상도에 따라 뛰지 않는다', () => {
+  for (const span of [1.16, 1.6, 2.1, 2.9]) {
+    for (const [w,h] of [[1376,834], [1920,1080], [3840,2160], [5120,1440]]) {
+      const ref = terraceOutlookDots(w, h, 1, span);
+      for (const scale of [1, 2, 3, 4, 5, 6]) {
+        const k = terraceOutlookDots(w / scale, h / scale, scale, span);
+        assert.ok(Math.abs(ref - k * scale) < 1e-9);
+        assert.ok(k * scale >= 2);
+        const { frame, horizonPx } = terraceOutlookPlace(k, .341, -.4, w / scale, h / scale);
+        assert.ok(frame[2] <= .7500001);
+        assert.ok(Math.abs((frame[0] + frame[2] / 2 + .4) * VIEW_W * k) <= .50001);
+        assert.ok(Math.abs(horizonPx * scale - h * .341) <= scale / 2 + 1e-8);
+      }
     }
-    assert.ok(moved > 100, '움직이긴 한다');
   }
-  const shader = read('src/features/office/render/terraceView.ts');
-  assert.match(shader, /vec4 fr=dotFade<1\.&&bayer4\(gl_FragCoord\.xy\)>=dotFade\?frameOld:frame;/, '굵기가 바뀌는 동안 4×4 점 차례로 녹여 바꾼다');
 });
 
-test('TS-2 when the dot size changes, the far view dissolves into it (at once with reduced motion)', () => {
+test('TS-2 실제 원경은 첫 휠 장과 급반전에서도 한 위치만 그린다', () => {
   const view = new TerraceView();
   const u = (view.mesh.material as ShaderMaterial).uniforms;
-  view.frame(0, 0.5, 0.25, 1.16, 10, false, 640, 360, 3);
-  assert.equal(view.dotPx, 1);
-  assert.equal(u.dotFade.value, 1, '처음은 바로');
-  view.frame(0, 0.5, 0.25, 0.5, 10.1, false, 640, 360, 3);
-  assert.equal(view.dotPx, 2);
-  assert.equal(u.dotFade.value, 0, '바뀌는 순간은 앞의 굵기');
-  view.frame(0, 0.5, 0.25, 0.5, 10.1 + TERRACE_DOT_FADE / 2, false, 640, 360, 3);
-  assert.ok(Math.abs(u.dotFade.value - 0.5) < 1e-9, '반쯤 녹았다');
-  view.frame(0, 0.5, 0.25, 0.5, 10.1 + TERRACE_DOT_FADE, false, 640, 360, 3);
-  assert.equal(u.dotFade.value, 1, '다 바뀌었다');
-  view.frame(0, 0.5, 0.25, 1.16, 11, true, 640, 360, 3);
-  assert.equal(view.dotPx, 1);
-  assert.equal(u.dotFade.value, 1, "움직임 '최소'면 바로 바꾼다");
-  view.dispose();
+  try {
+    for (const reduce of [false, true]) {
+      let before: number | undefined;
+      for (const scale of [2,1,2,1,2,3,1]) {
+        view.frame(.2,.35,.25,1.16,10,reduce,1376 / scale,834 / scale,scale);
+        const repeat = u.frame.value.z;
+        if (before) assert.ok(Math.abs(repeat - before) < 1e-9);
+        before = repeat;
+        assert.ok(Math.abs(view.horizonPx * scale - .35 * 834) <= scale / 2);
+        assert.equal(u.frameOld, undefined);
+      }
+    }
+  } finally { view.dispose(); }
+});
+
+test('TS-3 기울기와 거리에 따른 원경의 점 간격과 이동은 연속적이다', () => {
+  let previous = 0;
+  for (let i=0;i<400;i++) {
+    const pitch = terraceOutlookDots(1920, 1080, 1, 1.16 + i / 200);
+    if(i) assert.ok(previous >= pitch && previous - pitch < .015);
+    previous = pitch;
+  }
+  for (const k of [1,2,3,4]) {
+    let last = 0;
+    for(let i=0;i<400;i++) {
+      const {frame,horizonPx} = terraceOutlookPlace(k, .01+i*.0006, .37+i*.00002, 1920, 1080);
+      const x = frame[0] * VIEW_W * k;
+      assert.ok(Math.abs(Math.round(x) - x) < 1e-6 && Number.isInteger(horizonPx));
+      if (i) assert.ok(Math.abs(last - x) <= 1.00001);
+      last=x;
+    }
+  }
 });

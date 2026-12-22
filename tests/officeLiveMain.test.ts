@@ -238,6 +238,25 @@ timed('한 번짜리 일: 움직임과 같은 방송으로 차례대로 나가�
   assert.deepEqual([channel.state, channel.sent.length, channel.http.length], ['closed', 3, 0]);
 });
 
+timed('착용한 칭호를 같은 채널에서 바꿀 때 마지막 선택만 보내고, 해제와 임의 문자열은 빈 칸으로 남긴다', async () => {
+  const app = await open();
+  const watch = (code?: string) => app.live.watch({ userId: 'me', epoch: 4 }, null, true, code);
+  app.live.watch({ userId: 'me', epoch: 4 }, AT, true, '승부사');
+  const channel = app.client.last();
+  channel.up();
+  await settle();
+  meet(channel);
+  assert.equal('b' in channel.tracked[0], false);
+  watch('win.1');
+  watch('chess.2');
+  await pass(app.module.OFFICE_LIVE_WAIT.plays);
+  assert.equal(channel.tracked.at(-1)?.b, 'chess.2');
+  watch();
+  await pass(app.module.OFFICE_LIVE_WAIT.plays);
+  assert.deepEqual(channel.tracked.map(({b,j,x})=>[b,j,x]), [[undefined,1,3],['chess.2',1,3],[undefined,1,3]]);
+  assert.equal(app.client.last(), channel);
+});
+
 timed('장난 받기: 프레즌스의 j 로 올리고, 보는 동안 바꾸면 그 채널에 한 번 더 올린다 — 떼었다 붙이지 않는다', async () => {
   const app = await open();
   app.look(AT, true);

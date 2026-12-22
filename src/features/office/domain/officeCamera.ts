@@ -339,15 +339,26 @@ export function officeNearRange(base: number, thickest: number): { min: number; 
   return { min: 0 - officeZoomMaxStep(base), max: Math.max(0, Math.floor(thickest) - Math.max(1, Math.floor(base))) };
 }
 
-/**
- * 테라스 바깥(하늘 · 먼 풍경)이 보이는 채로 크게 물러났을 때 화면을 위로 옮기는 정도(화면 높이의 몇 분의 일) — 사무실 · 테라스가 화면
- * 아래쪽에 오고 위로 야경이 넓게 담긴다(2026-12-19 한솔: "큰 축소 때는 야경을 볼 목적이니까 테라스가 아래로 좀 내려와 있으면").
- * far 는 기본 거리보다 몇 배 멀리서 보나: 1.4 배까지는 옮기지 않고, 4 배부터 0.22 — 그 사이는 부드럽게.
- */
-export function officeTerraceLift(far: number): number {
-  if (!Number.isFinite(far)) return 0;
-  const t = clamp((far - 1.4) / 2.6, 0, 1);
-  return 0.22 * t * t * (3 - 2 * t);
+/** 위에서 길을 내려다볼 때 구도와 원경에 같은 가중치를 쓴다. */
+export function terraceOverhead(tilt: number): number {
+  const t = clamp((tilt - 55) / 23, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** 기본 거리에서는 이동을 우선한다. 화면이 넓어질수록 뒷면의 옥상 대신 도시를 담는다.
+ * 거리 한 단계가 두 배일 수 있어 배율의 로그를 쓰고, 회전 중에는 실제 각도를 쓴다.
+ * feetV 는 이동 중인 인물 발의 화면 높이(중앙 0, 맨 아래 -1). 이름표와 조작 영역을 위해 여백을 둔다. */
+export function officeTerraceLift(far: number, yaw: number, tilt: number, feetV: number, street = false): number {
+  if (!Number.isFinite(far) || far <= 0 || !Number.isFinite(feetV)) return 0;
+  const t = clamp(Math.log2(far) / 2.4, 0, 1);
+  const rear = (1 - Math.cos(yaw * Math.PI / 2)) / 2;
+  const lookingOut = clamp((55 - tilt) / 25, 0, 1);
+  const shift = t * t * (3 - 2 * t) * (0.227 + 0.073 * rear + 0.021 * lookingOut);
+  // 맞은편 상가를 볼 때 아래쪽 지붕 대신 길과 상층부가 보이게 한다.
+  // 시점을 돌리거나 캐릭터에 다가가면 완만하게 줄이고 발밑 16%는 남긴다.
+  const facade = street ? .174 * rear ** 3 * Math.min(1,far) : 0;
+  const lift = Math.max(0, Math.min(Math.max(shift, Math.min(facade, .34 + feetV*.5)), .40 + feetV * .5));
+  return street ? lift * (1 - terraceOverhead(tilt)) : lift;
 }
 
 /** 이 거리에서의 도트 굵기와 축소 배수. 0 이면 officeZoomView(base, 0) 과 같다. */
@@ -366,6 +377,13 @@ export function officeNearStep(near: number, step: number, range: { min: number;
 
 /** 거리를 바꾼 뒤 새 거리로 옮겨 가는 빠르기(1초에 남은 만큼의 몇 배를 좁히는지 — 0.2초 남짓에 다 간다). */
 const NEAR_RATE = 14;
+
+/** 테라스는 급하게 휠을 다시 돌려도 현재 화면 폭에서 이어 간다. 첫 장의 이동량도 제한한다. */
+export function terraceZoomSpan(span: number, elapsed: number): number {
+  if (elapsed >= .58 || !Number.isFinite(span) || span <= 0) return 1;
+  const t = Math.max(0, elapsed) / .58;
+  return Math.exp(Math.log(span) * (1 - t) ** 3 * (1 + 3 * t));
+}
 
 /**
  * 거리를 바꾸면 도트 굵기는 바로 새 값이 되고(정수 배), 화면이 담는 범위는 옛 범위에서 새 범위로 옮겨 간다. span 은 지금 담는 범위 ÷

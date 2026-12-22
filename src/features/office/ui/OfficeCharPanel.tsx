@@ -277,11 +277,11 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
         </DecoGroup>
 
         {title && (
-          <DecoGroup id="office-char-nametag" title="칭호">
+          <DecoGroup id="office-char-nametag" title="접두사">
             <OfficeSettleContext.Provider value={title.onSettle}>
-              <OfficeTitleEdit label="내 칭호" name={title.name} value={title.value} onSet={title.onSet} />
+              <OfficeTitleEdit label="내 접두사" name={title.name} value={title.value} onSet={title.onSet} />
             </OfficeSettleContext.Provider>
-            <DecoHelp>이름 앞에 붙어 함께 보는 사람 모두에게 보여요. 칭호를 달면 내 머리 위에도 이름표가 떠요.</DecoHelp>
+            <DecoHelp>접두사는 이름 앞에 표시돼요. 이름표 위의 칭호는 기록 → 도전과제에서 달 수 있어요.</DecoHelp>
           </DecoGroup>
         )}
 

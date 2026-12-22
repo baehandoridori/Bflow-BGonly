@@ -17,6 +17,7 @@ import {
 } from 'three';
 import type { Color, Material, Mesh, Object3D, ShaderMaterial, Side, Texture, Vector2 } from 'three';
 import { OFFICE_SPRITE_VERTEX } from '../officeTexture.ts';
+import { readOfficeRenderSettings } from '../officeRenderSettings.ts';
 import { OfficeLitNormals } from './officeLitNormals.ts';
 import { OFFICE_LIGHT_LOOK } from '../../domain/officeLightSky.ts';
 
@@ -254,6 +255,17 @@ function flatSnap(material: MeshBasicMaterial | MeshLambertMaterial): FlatSnap {
   };
 }
 
+// 같은 재질이 여러 가구의 여섯 면에 반복된다. 바뀌지 않았을 때는 두 색을 매번
+// 16진수로 변환하고 두 재질의 상태를 새로 복사하지 않고, 직전 원색과 속성을 바로 비교한다.
+type MatchState = { last: FlatSnap; r: number; g: number; b: number; frame: number };
+function unchanged(m: MeshBasicMaterial | MeshLambertMaterial, state: MatchState): boolean {
+  const s = state.last;
+  return m.color.r === state.r && m.color.g === state.g && m.color.b === state.b &&
+    m.map === s.map && m.opacity === s.opacity && m.transparent === s.transparent && m.visible === s.visible &&
+    m.alphaTest === s.alphaTest && m.depthWrite === s.depthWrite && m.depthTest === s.depthTest &&
+    m.colorWrite === s.colorWrite && m.side === s.side;
+}
+
 const SHADER_KEYS = ['map', 'opacity', 'transparent', 'visible', 'alphaTest', 'depthWrite', 'depthTest', 'colorWrite', 'side'] as const;
 
 function isSpriteShader(material: Material): material is ShaderMaterial & { uniforms: OfficeLitSpriteUniforms } {
@@ -268,7 +280,8 @@ export class OfficeLitSwap {
   readonly normals = new OfficeLitNormals();
   private readonly twinOf = new WeakMap<Material, Material>();
   private readonly sourceOf = new WeakMap<Material, Material>();
-  private readonly snaps = new WeakMap<Material, FlatSnap>();
+  private readonly snaps = new WeakMap<Material, MatchState>();
+  private frame = 0;
   private readonly sprites = new WeakMap<Material, OfficeLitSpriteMaterials>();
   private readonly made = new Set<Material>();
   /** 바꿔 끼우지 못한(모르는) 재질 수 — 확인용. */
@@ -277,6 +290,7 @@ export class OfficeLitSwap {
   constructor(private readonly look: OfficeLightLook) {}
 
   sync(root: Object3D): void {
+    const frame = readOfficeRenderSettings().optimized ? ++this.frame : 0;
     let unknown = 0;
     root.traverse((object) => {
       const mesh = object as Mesh;
@@ -305,7 +319,7 @@ export class OfficeLitSwap {
             const fresh = this.twinFor(twins[i]);
             if (fresh) { sources[i] = twins[i]; twins[i] = fresh; }
           }
-          if (twins[i] !== sources[i]) this.match(sources[i], twins[i], mesh, false);
+          if (twins[i] !== sources[i]) this.match(sources[i], twins[i], mesh, false, frame);
         }
       } else {
         let source = this.sourceOf.get(current);
@@ -318,7 +332,7 @@ export class OfficeLitSwap {
           mesh.material = twin;
           this.dress(mesh, source, twin);
         }
-        this.match(source, twin, mesh, true);
+        this.match(source, twin, mesh, true, frame);
       }
       if (mesh.userData.labNoCast) mesh.castShadow = false;
     });
@@ -380,7 +394,8 @@ export class OfficeLitSwap {
         side: basic.side, depthWrite: basic.depthWrite, depthTest: basic.depthTest, colorWrite: basic.colorWrite, visible: basic.visible,
       });
       lit.polygonOffset = basic.polygonOffset; lit.polygonOffsetFactor = basic.polygonOffsetFactor; lit.polygonOffsetUnits = basic.polygonOffsetUnits;
-      this.snaps.set(lit, flatSnap(basic));
+      const { r, g, b } = basic.color;
+      this.snaps.set(lit, { last: flatSnap(basic), r, g, b, frame: 0 });
       twin = lit;
     } else if (isSpriteShader(source)) {
       const set = officeLitSpriteMaterials(this.look, (source as ShaderMaterial & { uniforms: OfficeLitSpriteUniforms }).uniforms);
@@ -410,7 +425,7 @@ export class OfficeLitSwap {
   }
 
   /** 원래 재질과 쌍둥이를 맞춘다. 바뀐 쪽을 따른다. */
-  private match(source: Material, twin: Material, mesh: Mesh, single: boolean): void {
+  private match(source: Material, twin: Material, mesh: Mesh, single: boolean, frame = 0): void {
     const sprite = this.sprites.get(twin);
     if (sprite) {
       const map = sprite.uniforms.map.value;
@@ -422,9 +437,15 @@ export class OfficeLitSwap {
       for (const key of SHADER_KEYS) if (key !== 'map' && key !== 'alphaTest' && key !== 'side') (sprite.lit as unknown as Record<string, unknown>)[key] = (source as unknown as Record<string, unknown>)[key];
       return;
     }
-    const last = this.snaps.get(twin);
-    if (!last) return;
+    const state = this.snaps.get(twin);
+    if (!state) return;
+    const last = state.last;
     const from = source as MeshBasicMaterial, to = twin as MeshLambertMaterial;
+    if (frame) {
+      if (state.frame === frame) return;
+      state.frame = frame;
+      if (unchanged(from, state) && unchanged(to, state)) return;
+    }
     const s = flatSnap(from), t = flatSnap(to);
     let rebuild = false;
     const next = { ...last };
@@ -442,7 +463,8 @@ export class OfficeLitSwap {
       to.needsUpdate = true;
       if (single) mesh.castShadow = !to.transparent && to.colorWrite !== false;
     }
-    this.snaps.set(twin, next);
+    state.last = next;
+    state.r = from.color.r; state.g = from.color.g; state.b = from.color.b;
   }
 
   dispose(): void {

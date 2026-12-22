@@ -692,12 +692,12 @@ function createPreviewLive(options: PreviewLiveOptions) {
   }
   return {
     settle: () => settle(),
-    watch(userId: string | null, at: unknown, plays = false): void {
+    watch(userId: string | null, at: unknown, plays = false, badge?: string): void {
       if (watcher !== null) liveOf(watcher).send(at);
       watcher = userId;
       if (userId === null) { leave(); return; }
       liveOf(userId).send(at);
-      const changed = liveOf(userId).setPlays(plays), before = link;
+      const changed = liveOf(userId).setProfile(plays, badge), before = link;
       settle(true);
       if (changed && link && link === before) { // 붙어 있는 채로 '장난 받기'를 바꿨다: 프레즌스에 다시 올린다
         link.hello = liveOf(userId).hello();
@@ -983,7 +983,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     // 내 '장난 받지 않기'(v1.170.0). 자기 것만 — 누구의 것인지는 세션이 정한다.
     officeNoPrankSet: (on, as) => through('noprankSet', as, (me) => server.noprankSet(me, me, on), (saved) => (isRecord(saved) && typeof saved.on === 'boolean' ? { on: saved.on } : null)),
 
-    officeLiveWatch: async (on, at, plays) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at, plays); },
+    officeLiveWatch: async (on, at, plays, badge) => { listen(); const session = sessionNow(); if (session || !on) live.watch(on ? session!.actor.id : null, at, plays, badge); },
     officeLiveMove: (move) => { const session = sessionNow(); if (session) live.move(session.actor.id, move); },
     officeLiveDeed: (deed) => { const session = sessionNow(); if (session) live.deed(session.actor.id, deed); },
     officeLiveMeter: async () => { const session = sessionNow(); return session && live.meter(session.actor.id); },
