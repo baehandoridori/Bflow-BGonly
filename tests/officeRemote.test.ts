@@ -182,6 +182,56 @@ test('what is told: the first look is silent; a new direction, place, seat or fa
   assert.deepEqual(at, [0, 10]);
 });
 
+test('1인칭의 기울어진 이동은 기존 8방향 규격으로만 전송하고 오차가 커질 때만 보정한다', () => {
+  const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  const reporter = new OfficeMoveReporter(), walker = createOfficeWalker({ x: 2, z: 3, dir: 'R' });
+  const input = { x: 1, z: .35, relative: true } as const;
+  const start = reporter.stand({ walker, seat: null }, 0), remote = remoteAt(start, start, grid);
+  const sent: number[] = [];
+  for (let n = 1; n <= 120; n++) {
+    stepOfficeWalker(walker, grid, input, 1 / 60);
+    const move = reporter.update({ walker, input, seat: null }, n * 1000 / 60);
+    if (move) {
+      assert.deepEqual(parseOfficeMove(move), move);
+      assert.ok(move.k === 'g');
+      assert.deepEqual(move.i, [1, 0]);
+      sent.push(n);
+      applyOfficeMove(remote, move, grid, seats);
+    }
+    stepOfficeRemote(remote, grid, 1 / 60);
+    assert.ok(apart(officeRemoteAt(remote), walker) < OFFICE_REMOTE.jump);
+  }
+  assert.ok(sent.length >= 2 && sent.length <= 4);
+  const stop = reporter.update({ walker, input: { x: 0, z: 0, relative: true }, seat: null }, 2010);
+  assert.ok(stop?.k === 's');
+  applyOfficeMove(remote, stop, grid, seats);
+  pass(remote, .3, 1 / 60, grid);
+  assert.ok(apart(officeRemoteAt(remote), walker) < .01);
+});
+
+test('1인칭 도중 8방향 경계의 작은 흔들림에는 방향 소식을 반복하지 않는다', () => {
+  const reporter = new OfficeMoveReporter(), walker = createOfficeWalker(TWO_ROOMS.spawn);
+  reporter.stand({ walker, seat: null }, 0);
+  const report = (x: number, time: number) => reporter.update({ walker, input: { x, z: -1, relative: true }, seat: null }, time);
+  assert.deepEqual(report(.05, 1), go(walker.x, walker.z, 0, -1));
+  for (let n = 2; n < 30; n++) assert.equal(report(n % 2 ? .42 : .41, n * 20), null);
+  assert.deepEqual(report(.9, 650), go(walker.x, walker.z, 1, -1));
+  assert.deepEqual(report(-.9, 700), go(walker.x, walker.z, -1, -1));
+});
+
+test('1인칭에서 같은 방향으로 벽을 따라 걷거나 벽에 막히면 추가로 보내지 않는다', () => {
+  const reporter = new OfficeMoveReporter(), walker = createOfficeWalker({ x: 4, z: .5, dir: 'U' });
+  const input = { x: 1, z: -1, relative: true } as const, grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
+  reporter.stand({ walker, seat: null }, 0);
+  for (let n = 1; n <= 60; n++) {
+    stepOfficeWalker(walker, grid, input, 1 / 60);
+    const move = reporter.update({ walker, input, seat: null }, n * 1000 / 60);
+    if (n === 1) assert.equal(move?.k, 'g');
+    else assert.equal(move, null);
+  }
+  assert.ok(walker.x > 6 && walker.z < .5);
+});
+
 test('where I stand, asked for: always standing or sitting, never walking — and the walk that goes on after it is told again', () => {
   const me = new Me();
   me.input = { x: 1, z: 0 };

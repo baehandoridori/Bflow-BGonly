@@ -136,7 +136,11 @@ test('the line under the stage: only what can be done now, short enough for one 
   for (const word of ['방구', '보드', '창문']) assert.ok(!walk.includes(word), `${word} has its own button or F line`);
   assert.ok(walk.length <= 50, `one line at 1000 beside four quick buttons: ${walk.length}`);
   // 내 책상 open: with no desk of mine there is nothing to put anything on — the line does not say 'put things on it'
-  assert.match(view, /deskOpen \? \(hasMyDesk \? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT\) : WALK_HINT/);
+  assert.match(view, /deskOpen \? \(hasMyDesk \? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT\)\s*: firstPerson \? FIRST_PERSON_HINT\s*: canWalkTerrace \? TERRACE_WALK_HINT \+ \(live\.on \? ' · Enter로 채팅' : ''\)\s*: WALK_HINT/);
+  const terrace = /const TERRACE_WALK_HINT = '([^']+)';/.exec(view)?.[1] ?? '';
+  const first = /const FIRST_PERSON_HINT = '([^']+)';/.exec(view)?.[1] ?? '';
+  assert.ok(terrace.includes('최대 확대') && terrace.includes('1인칭') && terrace.length <= 50);
+  assert.ok(first.startsWith('WASD') && first.includes('휠 내리기') && first.includes('Esc') && first.length <= 50);
   assert.match(view, /const hasMyDesk = useSyncExternalStore\(store \? store\.subscribe : noStore, \(\) => \{\n\s*if \(!store\) return false;\n\s*const \{ deco \} = store\.getState\(\);\n\s*return !!officeMyDeskOf\(deco\.layout\.props, deco\.mySeat, store\.getGrid\(\)\);/);
   assert.ok(OFFICE_MYDESK_HINT.includes('소품') && !OFFICE_MYDESK_NONE_HINT.includes('소품을 올리'));
   // every line that can stand there is short: none wraps, none is cut at the stage's width (measured in the app's engine — the brief's 1280)

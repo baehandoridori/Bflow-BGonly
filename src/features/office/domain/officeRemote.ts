@@ -13,7 +13,7 @@ import { officeFurniture } from './officeFurniture.ts';
 import type { OfficeSeat } from './officeFurniture.ts';
 import { officeCellWalkable, officeHits, officeSameRoom } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
-import { OFFICE_RUN_SPEED, OFFICE_STRIDE, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from './officeMove.ts';
+import { OFFICE_RUN_SPEED, OFFICE_STRIDE, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeMoveAxis, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker } from './officeMove.ts';
 import type { OfficeMoveInput, OfficeWalker } from './officeMove.ts';
 import { officeCanStep } from './officePath.ts';
 
@@ -50,13 +50,24 @@ function restingMove({ walker, seat }: Omit<OfficeMoveState, 'input'>): OfficeLi
   return seat === null ? { ...at, k: 's', d: walker.dir } : { ...at, k: 'c', d: walker.dir, p: seat };
 }
 
-function moveOf(state: OfficeMoveState): OfficeLiveMove {
-  const { walker, input, seat } = state, ix = Math.sign(input.x), iz = Math.sign(input.z);
+/** 통로는 기존 8방향 그대로다. 22.5도 경계에서 흔들려도 앞서 알린 방향에서 약 26.6도까지는 유지한다. */
+function liveHeading(x: number, z: number, told: OfficeLiveMove | null): [number, number] {
+  if (told?.k === 'g') {
+    const [dx, dz] = told.i;
+    if (Math.abs(x * dz - z * dx) * 2 < x * dx + z * dz) return told.i;
+  }
+  const edge = Math.SQRT2 - 1;
+  return [Math.abs(x) <= edge * Math.abs(z) ? 0 : Math.sign(x), Math.abs(z) <= edge * Math.abs(x) ? 0 : Math.sign(z)];
+}
+
+function moveOf(state: OfficeMoveState, told: OfficeLiveMove | null): OfficeLiveMove {
+  const { walker, input, seat } = state, ix = officeMoveAxis(input.x, input.relative), iz = officeMoveAxis(input.z, input.relative);
   const target = walker.path.length > 0 ? walker.path[walker.path.length - 1] : walker.goal;
   if (seat !== null || (!ix && !iz && !target)) return restingMove(state);
   const boost = state.boost ? { boost:state.boost } : {};
   const at = { v: OFFICE_LIVE_V as 1, x: spot(walker.x), z: spot(walker.z) }, run = (state.running ?? walker.speed > OFFICE_WALK_SPEED) ? { r: 1 as const, ...boost } : boost;
-  return ix || iz ? { ...at, k: 'g', i: [ix + 0, iz + 0], ...run } : { ...at, k: 'p', t: [spot(target!.x), spot(target!.z)], ...run };
+  if (ix || iz) return { ...at, k: 'g', i: input.relative ? liveHeading(ix, iz, told) : [ix + 0, iz + 0], ...run };
+  return { ...at, k: 'p', t: [spot(target!.x), spot(target!.z)], ...run };
 }
 
 /** 같은 일인지: 걷는 중이면 방향 · 목적지와 달리는지만, 서 있거나 앉아 있으면 자리까지 본다. */
@@ -77,11 +88,19 @@ export class OfficeMoveReporter {
 
   /** now 는 ms. 처음 부른 것은 여기서부터 세겠다는 것이라 알리지 않는다(처음 자리는 붙을 때 프레즌스가 알린다). */
   update(state: OfficeMoveState, now: number): OfficeLiveMove | null {
-    const move = moveOf(state), { told, last } = this, { x, z } = state.walker, moved = Math.hypot(x - last.x, z - last.z);
+    const { told, last } = this, move = moveOf(state, told), { x, z } = state.walker, moved = Math.hypot(x - last.x, z - last.z);
     this.last = { x, z };
     if (told && doing(move) === doing(told) && moved <= LEAP * officeBoost(state.boost)) {
       const onward = moved > 0 && (move.k === 'g' || move.k === 'p') && now - this.toldAt >= OFFICE_REMOTE.again;
-      if (!onward) return null;
+      // 시선이 8방향 사이면 남의 화면은 직선에서 벗어난 만큼 틀어진다. 한 칸 가까이 벌어질 때만, 최대 초당 두 번 맞춘다.
+      let drifted = false;
+      if (state.input.relative && moved > 0 && told.k === 'g' && now - this.toldAt >= 500) {
+        const [dx, dz] = told.i;
+        // 정확히 같은 방향이면 벽에 닿아 옆으로 밀려도 받는 쪽에서 그대로 걷는다.
+        drifted = Math.abs(state.input.x * dz - state.input.z * dx) > 1e-9
+          && Math.abs((x - told.x) * dz - (z - told.z) * dx) >= .9 * Math.hypot(dx, dz);
+      }
+      if (!onward && !drifted) return null;
     }
     this.told = move;
     this.toldAt = now;

@@ -159,6 +159,7 @@ test('장외 던지기: 먼저 떨어진 사람의 복귀 여부와 무관하게
     assert.equal(one.away,true);
     assert.equal(two.track().target,'two');
     assert.equal(watch.flight.target,'two');
+    assert.equal(watch.track(),null,'다른 사람의 낙하는 관전자 카메라를 옮기지 않는다');
     assert.ok(one.pose('one',null).lift<0);
     assert.equal(watch.pose('one',null),null);
     const flight=two.pose('two',null);
@@ -171,7 +172,9 @@ test('장외 던지기: 먼저 떨어진 사람의 복귀 여부와 무관하게
       assert.equal(lab.airborne('two'),true);
       assert.equal(lab.flight.target,'two');
     }
+    assert.equal(one.track(),null,'본인이 복귀하면 다른 사람을 대신 따라가지 않는다');
     tick(8500);
+    assert.equal(watch.track(),null,'다른 사람이 복귀를 기다리는 동안에도 카메라는 자유롭다');
     // 떨어진 뒤에도 남의 화면에서 'two' 는 돌아올 때까지 거리에 누워 있다 — 그 사람의 화면과 같다(play-02: 전에는 떨어진 뒤 3.96초에 지워
     // 남의 화면에서만 테라스에 다시 서 있었다). 끝은 그 사람의 'back' · 다음 움직임 · 떠남(tests/officeAuditPlayLab.test.ts).
     for(const lab of [one,watch]){

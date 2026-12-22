@@ -185,7 +185,7 @@ test('the default direction is the camera it always was: the numbers of the defa
   }
   // the stage and the scene take the old path when the direction is 0
   const stage = read('src/features/office/render/OfficeStage.ts'), scene = read('src/features/office/render/OfficeScene.ts');
-  assert.match(stage, /const input = this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
+  assert.match(stage, /const input = this\.firstPerson \? terraceWalkInput\(this\.firstPerson, pressed\)\s*: this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
   assert.match(scene, /const at = this\.turn === 0 \? me : officeTurnPoint\(this\.turn, me\.x, me\.z\), from = eye \? officeTurnEye\(this\.turn, eye\) : eye;/);
   assert.match(scene, /officeWalkerFrame\(this\.turn === 0 \? walker : \{ \.\.\.walker, dir: officeTurnFacing\(this\.turn, walker\.dir\) \}\)/);
   // standing up (with 3-3's sofas and benches): a seat that faces somewhere lets me out in front of it, wherever the camera is;
@@ -247,9 +247,9 @@ test('while it turns the camera swings round what it looks at: the same height a
   assert.match(stage, /import \{[^}]*OFFICE_TURN_SECONDS[^}]*\} from '\.\.\/domain\/officeTurn';/);
   assert.match(stage, /this\.swingT = this\.snapTurn \|\| this\.reduce \? 1 : Math\.min\(1, this\.swingT \+ Math\.max\(0, dt\) \/ OFFICE_TURN_SECONDS\);/);
   assert.match(stage, /const near = officeTurn\(Math\.round\(this\.yaw\)\);\r?\n\s*if \(near !== this\.builtTurn\) this\.buildTurn\(near\);/);
-  assert.match(stage, /const pose = officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov, this\.yaw\);/);
+  assert.match(stage, /const pose = walk \? terraceWalkPose\(walk, this\.walker, aspect, lift\)\s+: officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov, this\.yaw\);/);
   // nothing is drawn after it has arrived: the frame that moved it asks for one drawing, and the loop rests like after any other change
-  assert.match(stage, /const swinging = this\.yaw !== this\.yawGoal;\r?\n\s*if \(swung\) this\.mustDraw = true;/);
+  assert.match(stage, /const swinging = !walk && this\.yaw !== this\.yawGoal;\r?\n\s*if \(swung\) this\.mustDraw = true;/);
   assert.match(stage, /if \(swinging\) this\.busy = true;\r?\n\s*this\.loop\?\.setStill\(!this\.busy\);/);
 });
 
@@ -328,7 +328,7 @@ test('Q and E turn the view: once per press, never with a modifier (but Shift, w
   // lines above it return first)
   const at = stage.indexOf("if (event.code === 'KeyQ' || event.code === 'KeyE') {");
   assert.ok(at > 0 && at < stage.indexOf('if (!isOfficeMoveCode(event.code)) return;', at) && at - stage.lastIndexOf('private readonly onKeyDown = (event: KeyboardEvent)', at) < 6000);
-  assert.match(stage.slice(at, at + 400), /const swing = officeTurnKey\(event\);\r?\n\s*if \(swing !== null\) \{ event\.preventDefault\(\); this\.turnBy\(swing\); \}\r?\n\s*return;/);
+  assert.match(stage.slice(at, at + 400), /const swing = officeTurnKey\(event\);\r?\n\s*if \(swing !== null\) \{\s*event\.preventDefault\(\);\s*if \(this\.firstPerson\) \{ this\.firstPerson\.yaw -= swing; this\.wake\(\); \}\s*else this\.turnBy\(swing\);\s*\}\s*return;/);
 });
 
 test('the direction is kept with the view on this PC: an optional field, written only when turned, and a version that does not know it reads the rest', async () => {

@@ -302,7 +302,7 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
   assert.match(stage, /officeCameraFocus\(bounds, focusAt, halfHeight, aspect, turned\.tilt, turned\.fov, officeTurn\(quarter\)\)/);
   assert.match(stage, /officeCameraPose\(this\.focus, halfHeight, bounds, turned\.tilt, turned\.fov, this\.yaw\)/);
   assert.match(stage, /officeViewFits\(this\.cameraBounds\(\), this\.viewHalfHeight\(view\), view\.lowW \/ view\.lowH, this\.angleGoal\.tilt, this\.angleGoal\.fov, this\.turn\)/);
-  assert.match(stage, /this\.scene\.stepWalls\(focusAt, dt, this\.reduce, pose\.position\)/);
+  assert.match(stage, /this\.scene\.stepWalls\(focusAt, dt, this\.reduce \|\| !!walk, pose\.position, !!walk\)/);
   // while the view is on its way the focus goes with it (no second, slower glide on top of the first)
   assert.match(stage, /const eased = this\.snapCamera \|\| \(turning && this\.focusSettled\) \? \{ \.\.\.target, settled: true \}/);
   // it keeps drawing only until the view has arrived
@@ -322,7 +322,7 @@ test('the stage: the first frame is already the saved view, a dial jumps and a p
 test('the panel: one click away in the office, dials that own their keys, saved after the hand stops, and plain theme colours', () => {
   const view = read('src/features/office/OfficeView.tsx'), panel = read('src/features/office/ui/OfficeViewPanel.tsx'), css = read('src/features/office/office.css');
   // a button beside 'my character', for everyone who is in the office; hidden while decorating, and one panel at a time
-  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); pressed\(event\); setSide\(viewOpen \? null : 'view'\); \}\}>/);
+  assert.match(view, /\{art && store && problem === 'none' && !editing && \(\r?\n\s*<button type="button" className="office-view-toggle" aria-pressed=\{viewOpen\} onClick=\{\(event\) => \{ keepMyDesk\(\); activeStage\?\.setFirstPerson\(false\); pressed\(event\); setSide\(viewOpen \? null : 'view'\); \}\}>/);
   // (one value says which side panel stands — 시점 · 내 캐릭터 · 같이 있기 · 채팅 — so two cannot)
   assert.match(view, /const \[side, setSide\] = useState<OfficeSide \| null>\(null\);/);
   assert.match(view, /const sideShown = !editing && !!store && !!art && problem === 'none' \? side : null;/);

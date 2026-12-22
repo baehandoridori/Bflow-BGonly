@@ -38,8 +38,14 @@ export interface OfficeWalker {
   speed: number;
 }
 
-/** 키로 받은 방향. 각 축이 -1·0·1. */
-export interface OfficeMoveInput { x: number; z: number }
+/** 세계 좌표의 이동 방향. 보통은 각 축이 -1·0·1이고, 1인칭(relative)은 시선으로 돌린 벡터의 각도를 그대로 쓴다. */
+export interface OfficeMoveInput { x: number; z: number; relative?: true }
+
+/** 90도 회전에서 남는 삼각함수의 오차는 벽을 따라 조금씩 움직이는 입력으로 세지 않는다. */
+export function officeMoveAxis(value: number, relative?: true): number {
+  if (!relative) return Math.sign(value);
+  return Number.isFinite(value) && Math.abs(value) > 1e-9 ? value : 0;
+}
 
 export function createOfficeWalker(spawn: OfficeSpawn): OfficeWalker {
   return { x: spawn.x, z: spawn.z, dir: spawn.dir, moving: false, walkT: 0, path: [], goal: null, speed: OFFICE_WALK_SPEED };
@@ -76,7 +82,7 @@ export function stepOfficeWalker(walker: OfficeWalker, grid: OfficeGrid, input: 
     const free = officeNearestFree(grid, walker.x, walker.z);
     if (free) { walker.x = free.x; walker.z = free.z; }
   }
-  const ix = Math.sign(input.x), iz = Math.sign(input.z);
+  const ix = officeMoveAxis(input.x, input.relative), iz = officeMoveAxis(input.z, input.relative);
   if (ix || iz) {
     const length = Math.hypot(ix, iz), vx = ix / length * walker.speed * dt, vz = iz / length * walker.speed * dt;
     walker.path.length = 0; walker.goal = null;

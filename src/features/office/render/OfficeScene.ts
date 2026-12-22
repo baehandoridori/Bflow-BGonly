@@ -1209,7 +1209,7 @@ export class OfficeScene {
    * 가로 벽을 내 캐릭터 자리에 맞춰 내리거나 올린다(한 장마다 부른다). 아직 움직이는 중이면 true — 무대가 계속 그린다.
    * instant(움직임 '최소')이면 바로 끝난 모습으로 바꾼다. eye 는 카메라의 자리 — 벽이 어디까지 가리는지는 시점에 따라 다르다.
    */
-  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean, eye?: OfficeEye | null): boolean {
+  stepWalls(me: { x: number; z: number }, dt: number, instant: boolean, eye?: OfficeEye | null, firstPerson = false): boolean {
     const snap = instant || this.wallsFresh;
     this.wallsFresh = false;
     let moving = false;
@@ -1217,7 +1217,7 @@ export class OfficeScene {
     const at = this.turn === 0 ? me : officeTurnPoint(this.turn, me.x, me.z), from = eye ? officeTurnEye(this.turn, eye) : eye;
     for (const wall of this.dropWalls) {
       // 뒤가 그대로 보이는 벽(난간 · 맑은 유리)은 나를 가려도 내리지 않는다. 꾸미는 동안에는 재질과 상관없이 내려 둔다.
-      const down = this.wallDropOn && ((!wall.clear && officeWallHides(wall, at, from)) || (this.wallsAllDown && wall.interior));
+      const down = !firstPerson && this.wallDropOn && ((!wall.clear && officeWallHides(wall, at, from)) || (this.wallsAllDown && wall.interior));
       const target = down ? 1 : 0;
       if (wall.t !== target) {
         const step = Math.max(0, dt) / OFFICE_WALL_DROP_SECONDS;

@@ -23,6 +23,7 @@ import {TerraceCarpet} from './TerraceCarpet.ts';
 import type {TerraceTone} from './terraceSky.js';
 import {readWeather,terraceMonthAt,terraceWeekdayAt} from './terraceWeather.ts';
 import {routeLength, streetRoute, streetStart} from './terraceJunction.ts';
+import { terraceWalkHorizon } from '../domain/officeTerraceWalk.ts';
 import { terraceOverhead } from '../domain/officeCamera.ts';
 import { streetDepth } from './terraceSite.ts';
 import { createVeranda } from './terraceVeranda.ts';
@@ -973,7 +974,7 @@ export class OfficeTerrace {
   * far: 기본 거리보다 몇 배 멀리 물러나 보나(1 = 기본, 가까이 가면 1 아래). dotScale: 도트 하나가 화면의 실제 점 몇 개인지.
   * 둘은 먼 풍경 한 점의 크기에만 쓴다(terraceOutlookSpan).
   */
- update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput,reduce=false,far=1,dotScale=1){
+ update(renderer:WebGLRenderer,source:PerspectiveCamera,focus:{x:number;z:number},yaw:number,width:number,height:number,seconds:number,input?:TerraceInput,reduce=false,far=1,dotScale=1,firstPerson=false){
   const {optimized,depth}=readOfficeRenderSettings();
   if(depth!==this.depth){
    // 중거리 모형만 교체한다. 구름, 바람, 행인과 자동차의 진행 시각은 유지한다.
@@ -1006,13 +1007,13 @@ export class OfficeTerrace {
   }
   const tone=this.tone!,u=this.uniforms;
   // 정면(벽을 마주 볼 때)에서는 벽 뒤를 점으로 녹여 치우고 하늘 · 먼 풍경을 보인다. 돌리면 옥상과 뒷길이 돌아온다.
-  const front=ss(.6,.95,Math.cos(yaw*Math.PI/2));
+  const front=firstPerson?0:ss(.6,.95,Math.cos(yaw*Math.PI/2));
   const rearCut=ss(.75,1,front);
   u.tlCut.value.set(u.deckRect.value.y-.02,front,rearCut,0);
   const lookout=u.lookoutLens.value.x>.5;
-  this.roof.visible=this.roofOn&&front<.999&&!lookout;
+  this.roof.visible=this.roofOn&&front<.999&&!lookout&&!firstPerson;
   u.skipEmptyDeck.value=optimized?1:0;
-  u.deckFocus.value=terraceDeckFocus()?1.-ss(2,5,far):0;
+  u.deckFocus.value=!firstPerson&&terraceDeckFocus()?1.-ss(2,5,far):0;
   u.period.value.set(tone.n,tone.dusk,tone.over);
   u.rainSnow.value.set(tone.wet?1:0,tone.snow?1:0);
   u.weatherMore.value.set(tone.storm?1:0,tone.fog,tone.fall,0);
@@ -1086,7 +1087,7 @@ export class OfficeTerrace {
   const away=ss(0,2.5,Math.log2(Math.max(1,far)));
   const skyline=.50-.18*away+.10*(pitch-.87);
   // 정면에서 옥상이 사라진 자리에는 노란 안개 대신 먼 건물 밑동이 데크까지 닿는다.
-  const horizon=skyline+Math.tanh((projected-skyline)*3)*(.055-.03*away)-.087*away*front;
+  const horizon=firstPerson?terraceWalkHorizon(pitch,source.fov):skyline+Math.tanh((projected-skyline)*3)*(.055-.03*away)-.087*away*front;
   this.outlook.frame((.5-arc*.5-yaw+(Math.cos(theta)*focus.x-Math.sin(theta)*(focus.z-TERRACE_CENTER))*.003)/4,horizon,arc/4,terraceOutlookSpan(pitch,far),t,reduce,width,height,dotScale);
   // 뒤쪽 높은 동이 첫 축소 단계에서 잘리지 않게 한다. 더 멀어지면 기존처럼 원경에 섞인다.
   const side=Math.abs(Math.sin(theta));
