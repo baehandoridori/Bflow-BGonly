@@ -99,7 +99,7 @@ const ALL_PICK_GROUPS = [
   ...PICK_GROUPS,
 ];
 const SEARCH_HINTS: Readonly<Record<string, string>> = {
-  gameboard:'보드게임판 보드게임탁자 체스 바둑 오목 오셀로 얼음땡', treadmill: '런닝머신 달리기 헬스', benchpress: '헬스 역기', siren: '공습 경보',
+  aquarium: '수조 어항 물고기 상어 돌고래', gameboard:'보드게임판 보드게임탁자 체스 바둑 오목 오셀로 얼음땡', treadmill: '런닝머신 달리기 헬스', benchpress: '헬스 역기', siren: '공습 경보',
   meetingtable: '탁자 회의실테이블 회의실책상 회의책상', meetingchair: '의자 회의실의자', monitor: '화면 스크린 이동식 회의실모니터', desk: '모니터',
 };
 
@@ -394,7 +394,7 @@ export function OfficeDecoPanel({ store, art, desk = null, note, artNote, userNa
             {seat && <DecoHelp>이름표는 &lsquo;시점&rsquo;에서 자리 이름을 켜면 걸어 다닐 때도 보입니다.</DecoHelp>}
             {/* 앉는 가구를 골랐을 때만: 어떻게 앉는지 한 줄. */}
             {selected && template?.rest && <DecoHelp>가까이 가서 <kbd>F</kbd>를 누르면 앉아요.</DecoHelp>}
-            {template?.group === 'play' && <DecoHelp>꾸미기를 마치고 가까이 가서 <kbd>F</kbd>로 {template.kind === 'gameboard' ? '앉아서 게임 방을 열어요.' : template.kind === 'siren' ? '사이렌을 켜세요.' : '운동을 시작하세요.'}</DecoHelp>}
+            {template?.group === 'play' && <DecoHelp>꾸미기를 마치고 가까이 가서 <kbd>F</kbd>로 {template.kind === 'aquarium' ? '수족관을 열어요. 유리 너머로 지나가는 동료가 보여요.' : template.kind === 'gameboard' ? '앉아서 게임 방을 열어요.' : template.kind === 'siren' ? '사이렌을 켜세요.' : '운동을 시작하세요.'}</DecoHelp>}
           </DecoGroup>
         </>
       )}

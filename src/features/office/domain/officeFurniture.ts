@@ -145,6 +145,7 @@ export const OFFICE_ACTIVITY_GROUPS = [
   { key: 'play', name: '운동 · 장난' }, { key: 'meeting', name: '회의실' },
 ] as const;
 export const OFFICE_ACTIVITY_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>> = {
+  aquarium: { kind: 'aquarium', name: '사무실 수족관', group: 'play', w: 2, d: 1, solid: 'full', colors: COUNTER },
   treadmill: { kind: 'treadmill', name: '러닝머신', group: 'play', w: 1, d: 2, solid: 'full', colors: ['#3ca59c', ...METAL] },
   benchpress: { kind: 'benchpress', name: '벤치프레스', group: 'play', w: 2, d: 2, solid: 'full', colors: ['#bc5055', ...SOFA] },
   siren: { kind: 'siren', name: '빨간 사이렌', group: 'play', w: 1, d: 1, solid: 0.25, colors: ['#394259', ...METAL] },

@@ -18,9 +18,9 @@ import {
 import type { Color, Object3D, WebGLRenderer } from 'three';
 import { officeColor } from '../officeColor.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../../../../shared/officeLayout.ts';
-import { officeGlowOn, officeLightGlows, officeLightOutside, officeMixHex } from '../../domain/officeLightSky.ts';
+import { OFFICE_HAND_ON, officeGlowOn, officeLightGlows, officeLightOutside, officeMixHex } from '../../domain/officeLightSky.ts';
 import type { OfficeGlow, OfficeLightSky } from '../../domain/officeLightSky.ts';
-import { OFFICE_FINE_MARK } from '../officeDeskFine.ts';
+import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK } from '../officeDeskFine.ts';
 import { OfficeLitSwap, createOfficeLightLook } from './officeLit.ts';
 import { OfficeLights } from './officeLights.ts';
 import { officeFlashlightCookie, officeWindowCookie } from './officeLightCookies.ts';
@@ -85,17 +85,20 @@ function dimMaterial(stencil: boolean, shade: { value: Color }): ShaderMaterial 
 }
 
 export class OfficeLighting {
-  private readonly look = createOfficeLightLook();
+  readonly look = createOfficeLightLook();
+  private lightGlass = false;
   private readonly swap: OfficeLitSwap;
-  private readonly lights = new OfficeLights();
+  private readonly lights = new OfficeLights(1024, OFFICE_HAND_ON);
   private readonly windowCookie = officeWindowCookie();
   private readonly blindCookie = officeWindowCookie(true);
-  private readonly handCookie = officeFlashlightCookie();
+  private readonly handCookie = OFFICE_HAND_ON ? officeFlashlightCookie() : null;
   private windows: OfficeWallItem[] = [];
   private glows: OfficeGlow[] = [];
   private chosenWindows: OfficeWallItem[] = [];
   private chosenGlows: OfficeGlow[] = [];
   private pickLeft = 0;
+  // 빛의 입력이 같아도 사람과 그림자는 매 장 다시 그린다. 같은 광원 설정만 재사용한다.
+  private lastLight: Pick<OfficeLightInput, 'minutes' | 'weather' | 'blind'> & { fluor: number; mode: OfficeLightMode } | null = null;
   /** 형광등이 켜진 정도(0~1). 처음은 켜져 있다. */
   private fluor = 1;
   private flick = 0;
@@ -154,6 +157,13 @@ export class OfficeLighting {
     }
     const want: OfficeLightMode = !input.indoor || this.fluor >= 1 ? 'off' : input.fx ? 'lit' : 'dim';
     this.mode = want;
+    if (want === 'lit') this.pickLeft -= dt;
+    const steady = !OFFICE_HAND_ON && !input.fires?.length && !animating;
+    const last = this.lastLight;
+    if (steady && last && last.mode === want && last.fluor === this.fluor
+      && last.minutes === input.minutes && last.weather === input.weather && last.blind === input.blind
+      && (want !== 'lit' || this.pickLeft > 0)) return { mode: want, animating };
+    this.lastLight = steady ? { mode: want, fluor: this.fluor, minutes: input.minutes, weather: input.weather, blind: input.blind } : null;
     this.sky = officeLightOutside(input.minutes, input.weather);
     const on = this.fluor, sky = this.sky;
     // 주변광: 불이 켜진 만큼 흰빛(원래 사무실의 색 그대로), 꺼진 만큼 바깥빛.
@@ -174,7 +184,6 @@ export class OfficeLighting {
     if (want !== 'lit') return { mode: want, animating };
 
     const dark = 1 - on, me = input.me;
-    this.pickLeft -= dt;
     if (this.pickLeft <= 0) {
       this.pickLeft = 0.5;
       const near = (x: number, z: number) => (x - me.x) ** 2 + (z - me.z) ** 2;
@@ -219,6 +228,7 @@ export class OfficeLighting {
       point.decay = 1.5;
       point.intensity = glow.power * lerp(0.35, 1, sky.monitors) * dark;
     });
+    if (!OFFICE_HAND_ON) return { mode: want, animating };
     // 손전등: 나와 가까운 사람부터 셋은 그림자가 지고, 그다음 둘은 그림자 없이.
     const hands = [...input.hands].sort((a, b) => (a.x - me.x) ** 2 + (a.z - me.z) ** 2 - ((b.x - me.x) ** 2 + (b.z - me.z) ** 2));
     const spots = [...this.lights.shadowSpots, ...this.lights.handSpots];
@@ -252,9 +262,17 @@ export class OfficeLighting {
   }
 
   /** 그리기 바로 앞(lit 일 때): 빛 묶음을 장면에 넣고 재질을 빛 재질로 맞춘다. 그림자는 이번 장에 한 번만 다시 그린다. */
-  prepare(root: Object3D): void {
+  prepare(root: Object3D, glass = false): void {
     if (this.root && this.root !== root) this.release();
     this.root = root;
+    if (glass !== this.lightGlass) {
+      // 실제 광원을 두 층에서 함께 쓴다. 그림자 지도는 첫 번째(사무실) 층에서만 갱신한다.
+      for (const node of this.lights.group.children) {
+        if (glass) node.layers.enable(OFFICE_FINE_LAYER);
+        else node.layers.disable(OFFICE_FINE_LAYER);
+      }
+      this.lightGlass = glass;
+    }
     if (!this.attached) { root.add(this.lights.group); this.attached = true; }
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
@@ -271,6 +289,7 @@ export class OfficeLighting {
     if (this.swapped) { this.swap.restore(root); this.swapped = false; }
     if (this.attached) { root.remove(this.lights.group); this.attached = false; }
     this.lights.allOff();
+    this.lastLight = null;
   }
 
   /** 이번 장의 방 밝기(곱하기 색의 가장 밝은 성분, 0~1). 방구 불빛이 뒤의 곱하기만큼 미리 키울 때 쓴다(officeFireGlow.ts). */
@@ -295,7 +314,7 @@ export class OfficeLighting {
     this.release();
     this.swap.dispose();
     this.lights.dispose();
-    this.windowCookie.dispose(); this.blindCookie.dispose(); this.handCookie.dispose();
+    this.windowCookie.dispose(); this.blindCookie.dispose(); this.handCookie?.dispose();
     this.dimGeometry.dispose(); this.dimPlain.dispose(); this.dimStencil.dispose();
   }
 }

@@ -65,6 +65,7 @@ export interface OfficePeopleOptions {
   wake?(): void;
   scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'smokePerson'>;
   host: HTMLElement;
+  canvas: HTMLCanvasElement;
   around(): OfficePeopleAround;
   /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
   poseOf?(id: string): OfficePose | null;
@@ -72,8 +73,10 @@ export interface OfficePeopleOptions {
   /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
   emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
-  project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
+  project(x: number, y: number, z: number, up: number, bounds: DOMRect): { x: number; y: number } | null;
 }
+
+interface TagView { rect: DOMRect; canvas: DOMRect; around: OfficePeopleAround }
 
 /** 한 장의 결과: 그린 사람이 아직 움직인다(깨어 있어야 한다) · 보이는 것이 달라졌다(그려야 한다) · 누가 앉거나 일어났다(자리 이름표). */
 export interface OfficePeopleStep { moving: boolean; changed: boolean; seats: boolean }
@@ -216,13 +219,15 @@ export class OfficePeople {
   /** 게임 참여자는 게임의 위치만 덮어쓰고, 기존 아바타와 말풍선을 그대로 그린다. */
   setFreezePlayers(ids: readonly string[]) { this.freezePlayers = new Set(ids); }
   setIceMatch(ids: readonly string[]) { this.playing = new Set(ids); }
-  hasMember(id: string) { return this.list.some(p => p.id === id); }
+  hasMember(id: string) { return this.known.has(id); }
   private readonly options: OfficePeopleOptions;
   private list: readonly OfficeShownPerson[] = [];
+  private known = new Map<string, OfficeShownPerson>();
   /** 위의 list 를 이루는 둘: 명단의 사람들과 시험용 인물들. */
   private members: readonly OfficeShownPerson[] = [];
   private dummies: readonly OfficeShownPerson[] = [];
   private links = new Map<string, Link>();
+  private currentLinks: Map<string, Link> | null = null;
   private online: ReadonlySet<string> = new Set();
   /** 명단 가운데 계정에 '장난 받지 않기'를 켜 둔 사람(v1.170.0). */
   private refusing: ReadonlySet<string> = new Set();
@@ -244,6 +249,7 @@ export class OfficePeople {
   /** 세울 수 있는 사람들(명단). 이름과 그림만 본다 — 정말 세울지는 통로의 소식이 정한다. */
   sync(list: readonly OfficeShownPerson[]): void {
     this.members = list; this.list = this.dummies.length > 0 ? [...list, ...this.dummies] : list;
+    this.known = new Map(this.list.map(person => [person.id, person]));
     this.refusing = new Set(list.filter((one) => one.noPrank).map((one) => one.id));
   }
   /** 이 PC 의 화면에만 있는 시험용 인물들(domain/officeDummies.ts). 명단과 따로 받아 두어, 명단이 바뀌어도 남는다. */
@@ -288,6 +294,7 @@ export class OfficePeople {
     } else if (event.t === 'online') this.online = new Set(event.ids);
     else if (event.t === 'status' && !event.on && this.links.size > 0) this.links.clear();
     else return false;
+    if (event.t !== 'online') this.currentLinks = null;
     return true;
   }
 
@@ -305,8 +312,11 @@ export class OfficePeople {
 
   /** 사람마다 지금 그릴 접속: 같은 사람이 둘로 들어와 있으면 마지막에 움직인 쪽. */
   private here(): Map<string, Link> {
+    // 선택한 접속만 기억한다. 걸음과 위치는 그 접속의 최신 값을 계속 읽는다.
+    if (this.currentLinks) return this.currentLinks;
     const here = new Map<string, Link>();
     for (const link of this.links.values()) if (link.order >= (here.get(link.remote.u)?.order ?? 0)) here.set(link.remote.u, link);
+    this.currentLinks = here;
     return here;
   }
 
@@ -314,13 +324,15 @@ export class OfficePeople {
   present(): OfficePlayPerson[] {
     if (this.links.size === 0) return [];
     const { me } = this.options.around(), here = this.here();
-    return this.list.flatMap(({ id, dummy }) => {
+    const result: OfficePlayPerson[] = [];
+    for (const { id, dummy } of this.list) {
       const link = id === me ? undefined : here.get(id);
-      if (!link) return [];
+      if (!link) continue;
       const told = link.remote.told;
       const boost = told.k === 'g' || told.k === 'p' ? told.boost : undefined;
-      return [{ u: id, ...officeRemoteAt(link.remote), seated: told.k === 'c', plays: link.plays, ...(boost ? { boost } : {}), ...(dummy ? { dummy } : {}) }];
-    });
+      result.push({ u: id, ...officeRemoteAt(link.remote), seated: told.k === 'c', plays: link.plays, ...(boost ? { boost } : {}), ...(dummy ? { dummy } : {}) });
+    }
+    return result;
   }
 
   /** 지금 무대에 그려진 동료의 입과 불씨 위치를 찾을 때만 쓴다. */
@@ -333,7 +345,7 @@ export class OfficePeople {
   }
 
   /** 그 사람이 사무실을 보고 있는지(이름을 아직 몰라도 된다). */
-  knows(id: string): boolean { return [...this.links.values()].some(({ remote }) => remote.u === id); }
+  knows(id: string): boolean { return this.here().has(id); }
 
   /** 그 접속에서 마지막으로 들은 소식. 모르는 접속이면 null. */
   told(s: string): OfficeLiveMove | null { return this.links.get(s)?.remote.told ?? null; }
@@ -398,7 +410,7 @@ export class OfficePeople {
     let moving = false, changed = false;
     for (const link of this.links.values()) {
       const going = stepOfficeRemote(link.remote, grid, dt);
-      if (going && here.get(link.remote.u) === link && this.list.some((one) => one.id === link.remote.u)) moving = true;
+      if (going && here.get(link.remote.u) === link && this.hasMember(link.remote.u)) moving = true;
     }
     play?.();
     if (props !== this.ownFrom) { this.ownFrom = props; this.own = officeSeatsByOwner(props, seats); }
@@ -466,6 +478,20 @@ export class OfficePeople {
   /** 걸어 다니는 남들의 자리(문을 연다). 앱만 켜 둔 사람은 세지 않는다. */
   walkers(): ReadonlyArray<{ x: number; z: number }> { return [...this.stood.values()].filter((one) => one.as === 'walk'); }
 
+  /** 수조 유리에는 실제로 서 있는 동료만 그린다. 더미와 연습 상대는 그림의 작가가 될 수 없다. */
+  aquariumWalkers() {
+    const walkers = [];
+    for (const [id, one] of this.stood) {
+      if (one.as !== 'walk' || one.seated) continue;
+      const member = !this.clubBots.has(id) && !/^bot-\d+$/.test(id) && this.members.some(p => p.id === id && !p.dummy);
+      walkers.push({
+        x: one.x, z: one.z, art: one.source, frame: one.person.frame, lift: one.person.mesh.position.y,
+        userId: member ? id : undefined,
+      });
+    }
+    return walkers;
+  }
+
   /** 남이 앉아 있는 자리들. 'walk' 는 머리 위에 이름이 떠 있는 사람, 'seat' 은 앱만 켜 둔 사람이다. */
   seatsTaken(): ReadonlyMap<string, 'walk' | 'seat'> { return this.sat; }
 
@@ -482,12 +508,17 @@ export class OfficePeople {
     return this.layer = { root, names, says };
   }
 
+  /** 화면마다 한 번씩만 잰다. 그림판의 화면 좌표와 글이 놓이는 무대의 좌표는 서로 다를 수 있다. */
+  private tagView(): TagView {
+    return { rect: this.options.host.getBoundingClientRect(), canvas: this.options.canvas.getBoundingClientRect(), around: this.options.around() };
+  }
+
   /** 그 사람의 머리 위(무대 안의 점). 얼굴이 무대 안에 보이지 않으면 null. */
-  private headOf(id: string, rect: DOMRect, includeOutside=false): { x: number; y: number; face: number } | null {
-    const { me, walker, sitting, pose } = this.options.around(), one = this.stood.get(id);
+  private headOf(id: string, view: TagView, includeOutside=false): { x: number; y: number; face: number } | null {
+    const { rect, canvas, around: { me, walker, sitting, pose } } = view, one = this.stood.get(id);
     const at = id === me ? { x: pose?.x ?? walker.x, z: pose?.z ?? walker.z, seated: sitting !== null, lift: pose?.lift ?? 0, roll: pose?.roll ?? 0 } : one && one.look !== '' ? one : null;
     if (!at) return null;
-    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll));
+    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP, canvas), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll), canvas);
     if (!face || !head || !Number.isFinite(face.x+face.y+head.x+head.y) || !rect.width || !rect.height) return null;
     if (face.x < rect.left || face.x > rect.right || face.y < rect.top || face.y > rect.bottom) {
       return includeOutside && id !== me ? { x:face.x-rect.left, y:face.y-rect.top, face:0 } : null;
@@ -502,7 +533,7 @@ export class OfficePeople {
    */
   say(id: string, text: string): boolean {
     const kept = this.speeches.get(id)?.filter((speech) => !speech.short) ?? [];
-    if (kept.length === 0 || !this.headOf(id, this.options.host.getBoundingClientRect(), true)) { this.hush(id); return this.speak(id, text, false); }
+    if (kept.length === 0 || !this.headOf(id, this.tagView(), true)) { this.hush(id); return this.speak(id, text, false); }
     for (const speech of this.speeches.get(id) ?? []) if (speech.short) speech.el.remove();
     for (const speech of kept.splice(0, Math.max(0, kept.length - OFFICE_SAY_LINES + 1))) speech.el.remove();
     this.speeches.set(id, kept);
@@ -523,7 +554,7 @@ export class OfficePeople {
   }
 
   private speak(id: string, text: string, short: boolean): boolean {
-    if (!this.headOf(id, this.options.host.getBoundingClientRect(), !short)) return false;
+    if (!this.headOf(id, this.tagView(), !short)) return false;
     const el = document.createElement('div'), line = document.createElement('span');
     el.className = 'office-bubble office-person-say';
     line.textContent = text;
@@ -560,15 +591,20 @@ export class OfficePeople {
     }
     const { mine } = this;
     if (!this.stood.size && !this.speeches.size && !mine.name && !mine.profile && !this.boardPlayers.size) return false;
-    const { me } = this.options.around();
+    const view = this.tagView(), { rect, around: { me } } = view;
     const selfName = mine.profile?.name || (this.boardPlayers.has(me) ? this.boardSelfName : '');
     if (!selfName && mine.name) { mine.name.el.remove(); mine.name = null; }
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
-    const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person]));
-    const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(selfName ? [me] : [])])].map((id) => [id, this.headOf(id, rect)]));
-    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id) || !!this.options.chairPose?.(id))
-      .map(([id, one]) => ({ id, one, text: one.as === 'walk' || this.options.chairPose?.(id) ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null }));
+    const { known } = this;
+    const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null }> = [];
+    for (const [id, one] of this.stood) {
+      const named = one.as === 'walk' || !!this.options.chairPose?.(id);
+      if (!named && !one.name && !this.clubBots.has(id)) continue;
+      const member = known.get(id);
+      tagged.push({ id, one, text: (named ? member?.name : this.clubBots.get(id)?.name) ?? '', title: member?.title ?? null });
+    }
     if (selfName) tagged.push({ id: me, one: mine, text: selfName, title: mine.profile?.title ?? null });
+    const measure: Tag[] = [];
     for (const tag of tagged) {
       const { id, one, title } = tag;
       // 경기 화면은 직접 그린 이름표와 상태를 띄우므로 같은 이름이 두 번 보이지 않게 한다.
@@ -635,22 +671,31 @@ export class OfficePeople {
         who.textContent = text;
         line.appendChild(who);
       }
-      one.name.h = text ? one.name.el.offsetHeight || 0 : 0;
-      one.name.w = text ? one.name.el.offsetWidth || 0 : 0;
+      measure.push(one.name);
       one.name.at = 'none';
+    }
+    // 여럿이 함께 들어오거나 칭호가 바뀌어도 이름표마다 문서 배치를 다시 계산하지 않는다.
+    for (const name of measure) {
+      name.h = name.text ? name.el.offsetHeight || 0 : 0;
+      name.w = name.text ? name.el.offsetWidth || 0 : 0;
     }
     const put = (tag: { el: HTMLElement; at: string }, at: string) => {
       if (tag.at === at) return;
       tag.at = at;
-      tag.el.hidden = at === '';
+      if (tag.el.hidden !== (at === '')) tag.el.hidden = at === '';
       if (at) tag.el.style.transform = at;
     };
     const place = (x: number, y: number) => `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
-    const shown = tagged.flatMap(({ id, one }) => {
-      const head = heads.get(id), name = one.name!;
-      if (!head || !name.text) { put(name, ''); return []; }
-      return [{ id, name, ...head, w: name.w, h: name.h }];
-    });
+    // 이름만 떠 있으면 각자 머리 위에 바로 둔다. 겹침을 풀 때만 네모들을 모은다.
+    const simple = this.speeches.size === 0 && tagged.every(({ one }) => !one.name?.mark);
+    const shown: (TextBox & { id: string; name: Tag; face: number; head: { x: number; y: number; face: number } })[] = [];
+    for (const { id, one } of tagged) {
+      const name = one.name!, head = name.text ? this.headOf(id, view) : null;
+      if (!head) { put(name, ''); continue; }
+      if (simple) put(name, place(head.x, head.y));
+      else shown.push({ id, name, ...head, head, w: name.w, h: name.h });
+    }
+    if (simple) return false;
     // 칭호가 붙은 이름표는 길어서 곁에 선 사람의 것을 덮는다: 하나라도 있으면 말풍선과 같은 규칙으로 겹치는 것을 위로 쌓고, 말풍선은 그렇게 놓인
     // 이름표들을 비킨다(말풍선이 떴다고 이름표가 움직이지는 않는다). 칭호가 하나도 없으면 예전 그대로 머리 바로 위다.
     const board = shown.filter(({ id }) => this.boardPlayers.has(id));
@@ -662,11 +707,13 @@ export class OfficePeople {
     const piles = shown.some(({ name }) => name.mark);
     if (piles) officeStackSpeeches(shown).forEach((y, i) => { shown[i].y = y; });
     for (const { name, x, y } of shown) put(name, place(x, y));
+    if (this.speeches.size === 0) return false;
     // 같은 화자의 채팅 묶음은 한 덩어리로 배치해서 다른 사람의 말이 중간에 끼지 않는다.
     const edges:TextBox[]=[];
     const up = [...this.speeches].flatMap(([id, list]) => {
-      const head = heads.get(id);
-      const away = !head && !list[0].short ? this.headOf(id, rect, true) : null;
+      const tag = shown.find(one => one.id === id);
+      const head = tag?.head ?? this.headOf(id, view);
+      const away = !head && !list[0].short ? this.headOf(id, view, true) : null;
       if (!head && !away) { for (const line of list) put(line,''); return []; }
       const who = id === me ? this.selfName || selfName || '나' : known.get(id)?.name || '';
       let w=0,h=0;
@@ -705,12 +752,12 @@ export class OfficePeople {
         return [];
       }
       cloud('bottom');
-      const half = w / 2 + GAP, tag = shown.find((one) => one.id === id);
+      const half = w / 2 + GAP;
       const y = (tag ?? head).y - officeTagRoom(tag);
       let x = tag?.x ?? head.x;
       if (tag && this.boardPlayers.has(id)) for (const other of board) {
         if (id === other.id) continue;
-        const otherHead = heads.get(other.id)!;
+        const otherHead = other.head;
         if (y <= otherHead.y || y - h >= otherHead.y + otherHead.face) continue;
         const side = Math.sign(x - otherHead.x), avoid = otherHead.x + side * (otherHead.face / 2 + half);
         if (side * (avoid - x) > 0 && Math.abs(avoid-tag.x) < tag.w / 2 - GAP) x = avoid;
@@ -746,6 +793,8 @@ export class OfficePeople {
     for (const id of [...this.stood.keys()]) this.drop(id);
     this.hushAll();
     this.links.clear();
+    this.currentLinks = null;
+    this.known.clear();
     this.mine = { name: null, profile: null };
     this.boardPlayers = new Map();
     this.clubBots.clear();

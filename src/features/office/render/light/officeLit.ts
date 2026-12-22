@@ -13,10 +13,11 @@
  *  - 세워 둔 그림의 그림자는 **빛 쪽을 보고 선 판**으로 그린다: 손전등이 옆에서 비춰도 납작한 선이 아니라 사람 모양 그림자가 진다.
  */
 import {
-  DoubleSide, MeshBasicMaterial, MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, ShaderChunk,
+  AlwaysStencilFunc, DoubleSide, MeshBasicMaterial, MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, ReplaceStencilOp, ShaderChunk,
 } from 'three';
 import type { Color, Material, Mesh, Object3D, ShaderMaterial, Side, Texture, Vector2 } from 'three';
 import { OFFICE_SPRITE_VERTEX } from '../officeTexture.ts';
+import { OFFICE_LIT_GLASS_MARK, officeFineGlassShader, type OfficeFineView } from '../officeDeskFine.ts';
 import { OfficeLitNormals } from './officeLitNormals.ts';
 import { OFFICE_LIGHT_LOOK } from '../../domain/officeLightSky.ts';
 
@@ -89,6 +90,21 @@ export function officeLitMaterial(look: OfficeLightLook, params: ConstructorPara
   material.onBeforeCompile = (shader) => injectBands(shader as unknown as Shader, look);
   material.customProgramCacheKey = () => 'office-lit-flat';
   LIT_MADE.add(material);
+  return material;
+}
+
+/** 소등한 사무실의 발광 유리. 일반 가구와 같은 빛·명암·그림자에 소품의 가림 검사만 더한다. */
+export function officeLitTankMaterial(look: OfficeLightLook, source: MeshBasicMaterial, view: OfficeFineView): MeshLambertMaterial {
+  const material = officeLitMaterial(look, {
+    map: source.map, color: source.color, emissiveMap: source.map,
+    stencilWrite: true, stencilFunc: AlwaysStencilFunc, stencilRef: OFFICE_LIT_GLASS_MARK, stencilZPass: ReplaceStencilOp,
+  });
+  material.emissive.setScalar(source.userData.officeEmission);
+  material.onBeforeCompile = shader => {
+    injectBands(shader, look);
+    officeFineGlassShader(shader, view);
+  };
+  material.customProgramCacheKey = () => 'office-lit-tank';
   return material;
 }
 
@@ -243,18 +259,37 @@ function setSpriteNormal(set: OfficeLitSpriteMaterials, normal: Texture | null):
 // ─── 사무실 재질 바꿔 끼우기 ────────────────────────────────────────────────────────────────────
 
 interface FlatSnap {
-  map: Texture | null; color: number; opacity: number; transparent: boolean; visible: boolean; alphaTest: number;
+  map: Texture | null; color: Color; opacity: number; transparent: boolean; visible: boolean; alphaTest: number;
   depthWrite: boolean; depthTest: boolean; colorWrite: boolean; side: Side;
 }
 
 function flatSnap(material: MeshBasicMaterial | MeshLambertMaterial): FlatSnap {
   return {
-    map: material.map, color: material.color.getHex(), opacity: material.opacity, transparent: material.transparent, visible: material.visible,
+    map: material.map, color: material.color.clone(), opacity: material.opacity, transparent: material.transparent, visible: material.visible,
     alphaTest: material.alphaTest, depthWrite: material.depthWrite, depthTest: material.depthTest, colorWrite: material.colorWrite, side: material.side,
   };
 }
 
+// 같은 원본을 여러 가구의 여러 면이 공유한다. 매번 색공간을 바꾸거나 비교용 객체를 만들지 않는다.
+function unchanged(material: MeshBasicMaterial | MeshLambertMaterial, last: FlatSnap): boolean {
+  return material.map === last.map && material.color.equals(last.color) && material.opacity === last.opacity
+    && material.transparent === last.transparent && material.visible === last.visible && material.alphaTest === last.alphaTest
+    && material.depthWrite === last.depthWrite && material.depthTest === last.depthTest
+    && material.colorWrite === last.colorWrite && material.side === last.side;
+}
+
 const SHADER_KEYS = ['map', 'opacity', 'transparent', 'visible', 'alphaTest', 'depthWrite', 'depthTest', 'colorWrite', 'side'] as const;
+
+/** 값 복사와 셰이더 재생성은 별개다. 그림 → 그림 교체만으로는 다시 컴파일하지 않는다. */
+function syncFlatKey<K extends typeof SHADER_KEYS[number]>(key: K, from: FlatSnap, to: FlatSnap, last: FlatSnap): boolean {
+  const previous = last[key];
+  if (from[key] !== previous) to[key] = from[key];
+  else if (to[key] !== previous) from[key] = to[key];
+  else return false;
+  last[key] = to[key];
+  return key === 'transparent' || key === 'side' || key === 'alphaTest'
+    || (key === 'map' && (previous === null) !== (to.map === null));
+}
 
 function isSpriteShader(material: Material): material is ShaderMaterial & { uniforms: OfficeLitSpriteUniforms } {
   const shader = material as ShaderMaterial;
@@ -274,7 +309,8 @@ export class OfficeLitSwap {
   /** 바꿔 끼우지 못한(모르는) 재질 수 — 확인용. */
   unknown = 0;
 
-  constructor(private readonly look: OfficeLightLook) {}
+  private readonly look: OfficeLightLook;
+  constructor(look: OfficeLightLook) { this.look = look; }
 
   sync(root: Object3D): void {
     let unknown = 0;
@@ -376,9 +412,14 @@ export class OfficeLitSwap {
     if ((source as MeshBasicMaterial).isMeshBasicMaterial) {
       const basic = source as MeshBasicMaterial;
       const lit = officeLitMaterial(this.look, {
-        map: basic.map, color: basic.color, transparent: basic.transparent, opacity: basic.opacity, alphaTest: basic.alphaTest,
+        map: basic.map, color: basic.color, vertexColors: basic.vertexColors, transparent: basic.transparent, opacity: basic.opacity, alphaTest: basic.alphaTest,
         side: basic.side, depthWrite: basic.depthWrite, depthTest: basic.depthTest, colorWrite: basic.colorWrite, visible: basic.visible,
       });
+      // 수조 유리는 안쪽 조명에 비친 본래 색을 남기고, 바깥에서 오는 빛을 그 위에 받는다.
+      if (basic.map && basic.userData.officeEmission) {
+        lit.emissiveMap = basic.map;
+        lit.emissive.setScalar(basic.userData.officeEmission);
+      }
       lit.polygonOffset = basic.polygonOffset; lit.polygonOffsetFactor = basic.polygonOffsetFactor; lit.polygonOffsetUnits = basic.polygonOffsetUnits;
       this.snaps.set(lit, flatSnap(basic));
       twin = lit;
@@ -425,24 +466,19 @@ export class OfficeLitSwap {
     const last = this.snaps.get(twin);
     if (!last) return;
     const from = source as MeshBasicMaterial, to = twin as MeshLambertMaterial;
-    const s = flatSnap(from), t = flatSnap(to);
+    if (unchanged(from, last) && unchanged(to, last)) return;
+    // 양쪽을 동시에 고쳤으면 같은 속성만 원본을 우선하고, 다른 속성의 변경은 각각 보존한다.
+    if (!from.color.equals(last.color)) to.color.copy(from.color);
+    else if (!to.color.equals(last.color)) from.color.copy(to.color);
+    last.color.copy(from.color);
     let rebuild = false;
-    const next = { ...last };
-    for (const key of Object.keys(last) as Array<keyof FlatSnap>) {
-      if (s[key] !== last[key]) {
-        if (key === 'color') to.color.copy(from.color as Color); else (to as unknown as Record<string, unknown>)[key] = s[key];
-        (next as Record<string, unknown>)[key] = s[key];
-      } else if (t[key] !== last[key]) {
-        if (key === 'color') from.color.copy(to.color); else (from as unknown as Record<string, unknown>)[key] = t[key];
-        (next as Record<string, unknown>)[key] = t[key];
-      } else continue;
-      if (key === 'transparent' || key === 'side' || key === 'alphaTest' || (key === 'map' && (last.map === null) !== (next.map === null))) rebuild = true;
+    for (const key of SHADER_KEYS) {
+      if (syncFlatKey(key, from, to, last)) rebuild = true;
     }
     if (rebuild) {
       to.needsUpdate = true;
       if (single) mesh.castShadow = !to.transparent && to.colorWrite !== false;
     }
-    this.snaps.set(twin, next);
   }
 
   dispose(): void {

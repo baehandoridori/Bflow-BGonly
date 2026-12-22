@@ -1,5 +1,5 @@
 // 사무실 점검(play-b 갈래): 위쪽 단추 줄 · 게임 열기 · 사진 모드 · 경보 덮개 · 날씨 창 · 효과 표시의 자리 · 장외에서 돌아오기.
-//  - ui-01: 게임 · 기록 · 사진 · 새 창은 제 클래스(office-bae-toggle)를 쓰고 .bae-menu 는 남긴다. '내 캐릭터'의 클래스는 그 단추 하나다
+//  - ui-01: 게임 · 수족관 · 기록 · 사진 · 새 창은 제 클래스(office-bae-toggle)를 쓰고 .bae-menu 는 남긴다. '내 캐릭터'의 클래스는 그 단추 하나다
 //    (옆 패널을 닫을 때 연 단추로 돌아가는 길이 그 클래스로 찾는다). '사진'에도 글자. 켜고 끄는 단추가 아니라 aria-pressed 는 없다.
 //  - club-06: 게임을 열 수 없으면 까닭을 한 줄로(무대의 clubBlocked). 무대의 clubSit 은 그대로 조용히 거절한다(F 의 차례가 기댄다).
 //  - deco-01-view: 꾸미기 패널의 날씨 단추는 DOM 을 찾아 누르지 않고 꾸미기 단추와 같은 함수로 꾸미기를 끝낸 뒤 날씨 창을 연다. 꾸미는 동안
@@ -44,9 +44,10 @@ const ui = { exports: {} as {
 new Function('require', 'module', 'exports', result.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
 const { BaePhoto, photoDial, photoNearSpan, BaeAlarm, officeWeatherNote } = ui.exports;
 
-test('ui-01: 게임 · 기록 · 사진 · 새 창은 제 클래스와 글자 단추 모양 — 내 캐릭터의 클래스를 빌리지 않고, 켜고 끄지 않으니 aria-pressed 가 없다', () => {
+test('ui-01: 게임 · 수족관 · 기록 · 사진 · 새 창은 제 클래스와 글자 단추 모양 — 내 캐릭터의 클래스를 빌리지 않고, 켜고 끄지 않으니 aria-pressed 가 없다', () => {
   const own = view.match(/<button [^\n]*className="office-bae-toggle bae-menu"[^\n]*/g) ?? [];
-  assert.equal(own.length, 4);
+  assert.equal(own.length, 5);
+  assert.ok(own.some(button => button.includes('activeStage.openAquarium()') && button.includes('수족관</button>')));
   for (const button of own) assert.doesNotMatch(button, /aria-pressed/, button);
   assert.doesNotMatch(view, /office-char-toggle bae-menu/);
   assert.equal(view.split('className="office-char-toggle"').length - 1, 1, '내 캐릭터 단추 하나 — 옆 패널을 닫으면 그리로 돌아간다');
@@ -80,7 +81,9 @@ test('deco-01-view: 날씨 단추는 꾸미기 단추와 같은 함수로 꾸미
   assert.doesNotMatch(view, /querySelector<HTMLButtonElement>\('\.office-deco-toggle/);
   assert.match(view, /const toggleDeco = \(\) => \{ keepMyDesk\(\); store\?\.setOn\(!editing\); \};/);
   assert.match(view, /const finishDecoForWeather = \(\) => \{\n\s*if \(editing\) \{ pressed\(\{ detail: 1 \}\); toggleDeco\(\); \}\n\s*setWeatherAsk\(\(n\) => n \+ 1\);\n\s*\};/);
-  assert.match(view, /<OfficeWeatherPanel canEdit=\{canEdit\} onSettle=\{focusStage\} hidden=\{editing\} ask=\{weatherAsk\}( lights=\{lightControls\})?\/>/);
+  assert.match(view, /<OfficeWeatherPanel canEdit=\{canEdit\} onSettle=\{focusStage\} hidden=\{editing \|\| !!habitat\} ask=\{weatherAsk\} lights=\{lightControls\}\/>/);
+  assert.match(view, /<BaeStatus stage=\{activeStage\} covered=\{!!habitat\}\/>/);
+  assert.match(bare(read('src/features/office/ui/BaeStatus.tsx')), /if \(covered\) return null;/);
   const panel = bare(read('src/features/office/ui/OfficeWeatherPanel.tsx'));
   assert.doesNotMatch(panel, /office:open-weather/, 'nobody sends that signal any more');
   assert.match(panel, /if \(hidden && open\) setOpen\(false\);/);

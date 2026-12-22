@@ -166,6 +166,10 @@ import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
 import type { ClubInvite } from '../club/clubInvite';
 import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
+import { officeAquaria, officeAquariumAimed, officeAquariumNear, officeFacesAquarium, officeThroughGlass, type AquariumStand } from '../domain/officeAquarium';
+import type { Visitor } from '../../habitat/aquarium/visitors';
+import type { Swimmer } from '../../habitat/aquarium/model.ts';
+import { OfficeTankGlass } from '../domain/officeTankGlass.ts';
 import type { OfficeShownPerson } from './officePeople';
 import { OfficeSeatLabels } from './officeSeatLabels';
 
@@ -247,6 +251,9 @@ export interface OfficeLightsState {
 
 export interface OfficeStageOptions {
   terracePreview?: boolean;
+  onOpenAquarium?: (standId?: string) => void;
+  /** 화면 안에 수조가 한 대라도 있을 때만 물고기 소식을 받는다. */
+  onAquariumVisible?: (visible: boolean) => void;
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
   deco: OfficeDecoStore;
   /** 내 캐릭터 그림과 직접 그린 그림. 무대는 읽고 지켜보기만 한다. */
@@ -348,6 +355,7 @@ export interface OfficeDevHandle {
     geometries: number; textures: number; live: number;
     /** 놓인 가구 수, 앉아 있는지, 꾸미기 모드인지, F 안내 글. */
     props: number; seated: boolean; editing: boolean; prompt: string;
+    aquarium: { placed: number; visible: boolean; fish: number; custom: number; updates: number; fine: boolean; reused: number; litReused: number; fps: number };
     /** 방의 수, 내려가 있는 가로 벽의 수, 휠로 물러난 단계와 그때의 축소 배수. */
     rooms: number; wallsDown: number; zoom: number; minify: number;
     /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림). */
@@ -551,6 +559,88 @@ export class OfficeStage {
     this.iceBlocks?.dispose(); this.iceBlocks=null;
     this.icePeers([]); this.dropKeys(); this.mustTell=true; this.wake();
   }
+  private aquaria: AquariumStand[] = [];
+  private tankGlass: OfficeTankGlass | null = null;
+  private tankRate: number | null = null;
+  private tankFish = 0;
+  private tankCustom = 0;
+  private tankUpdates = 0;
+  private tankFine = false;
+  private tankReused = 0;
+  private tankLitReused = 0;
+  private tankLast = -Infinity;
+
+  /** 저장소가 보낸 물고기만 쓴다. 비어 있으면 마지막 그림 한 장을 지운 뒤 쉰다. */
+  setAquariumFish(fish: readonly Swimmer[]): void {
+    if (this.disposed || this.lost || (!fish.length && !this.tankFish)) return;
+    this.tankGlass ??= new OfficeTankGlass();
+    this.tankGlass.setFish(fish);
+    this.tankFish = fish.length;
+    this.tankCustom = fish.filter(f => f.art).length;
+    this.tankLast = -Infinity;
+    if (this.tankRate) this.stir();
+  }
+
+  private setTankRate(rate: number): void {
+    const previous = this.tankRate;
+    if (rate === previous) return;
+    this.tankRate = rate;
+    if (previous === null || !!previous !== !!rate) {
+      this.tankLast = -Infinity;
+      this.options.onAquariumVisible?.(rate > 0);
+    }
+  }
+
+  private tankMoving(): boolean {
+    return !!this.tankRate && this.tankFish > 0 && !this.reduce;
+  }
+
+  private paintTank(now: number): boolean {
+    if (!this.tankGlass || !this.tankRate || !this.scene) return false;
+    // 움직임 최소는 새 명단이 왔을 때 한 장. 60Hz에서 4장 또는 8장마다 그릴 때 시각 반올림을 허용한다.
+    if (this.tankLast !== -Infinity && (this.reduce || now - this.tankLast < 1000 / this.tankRate - 1)) return false;
+    this.tankLast = now;
+    const { front, side } = this.tankGlass.paint(now);
+    if (!this.tankFish) this.tankGlass = null;
+    if (!this.scene.writeAquarium(front, side)) return false;
+    this.tankUpdates++;
+    return true;
+  }
+
+  private tankAimed(aim: OfficeAim) {
+    if (!this.options.onOpenAquarium || this.photo) return;
+    return officeAquariumAimed(this.aquaria, aim, stand => !!this.scene?.spaceShows(stand.x, stand.z));
+  }
+
+  /** 메뉴에서는 가까운 수조를 고른다. 가구가 없는 사무실에서도 같은 수조를 열 수 있다. */
+  openAquarium(standId?: string): boolean {
+    if (!this.options.onOpenAquarium || this.disposed || this.lost || this.open || this.photo || this.deco.getState().edit.on
+      || this.iceActive || this.clubActive || this.lab?.down || this.lab?.flying) return false;
+    const chosen = standId ?? officeAquariumNear(this.aquaria, this.grid, this.walker)?.id ?? this.aquaria[0]?.id;
+    this.options.onOpenAquarium(chosen);
+    return true;
+  }
+
+  /** 고른 가구가 치워졌다면 다른 수조 앞 사람으로 바꿔 보여 주지 않는다. */
+  aquariumVisitors(id?: string): Visitor[] {
+    if (this.disposed || !this.me || !id) return [];
+    const tank = this.aquaria.find(t => t.id === id);
+    if (!tank) return [];
+    const visitors: Visitor[] = [];
+    for (const person of this.people?.aquariumWalkers() ?? []) {
+      const visitor = officeThroughGlass(this.grid, tank, person, this.builtTurn);
+      if (visitor) visitors.push({ ...visitor, stayVisible: true });
+    }
+    if (!this.seatId) {
+      const { x, y, z } = this.me.mesh.position;
+      const reflection = officeThroughGlass(this.grid, tank, {
+        x, z, lift: y, art: this.art.getState().avatar, frame: this.me.frame, userId: this.myId || undefined,
+      }, this.builtTurn);
+      if (reflection) visitors.push(reflection);
+    }
+    return visitors;
+  }
+
   private gameTable(aim:OfficeAim){
     return this.clubTables.find(({prop})=>{
       if(prop===this.temporaryTable&&!this.temporaryShown)return false;
@@ -1094,9 +1184,9 @@ export class OfficeStage {
     this.movers = [this.walker];
     this.people = new OfficePeople({
       wake: () => this.stir(),
-      scene: this.scene, host,
+      scene: this.scene, host, canvas: this.canvas,
       around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose }),
-      project: (x, y, z, up) => this.project(x, y, z, up),
+      project: (x, y, z, up, bounds) => this.project(x, y, z, up, 0, bounds),
       chairPose: id => this.chairs.pose(id),
       poseOf: (id) => {
         const ice=this.icePoses.get(id); if(ice)return ice;
@@ -1175,6 +1265,8 @@ export class OfficeStage {
           me: { x: this.walker.x, z: this.walker.z, dir: this.walker.dir, moving: this.walker.moving }, busy: this.busy, pace: this.pace,
           geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, live: liveStages,
           props: this.deco.getState().deco.layout.props.length, seated: this.seatId !== null, editing: this.deco.getState().edit.on, prompt: this.prompt,
+          aquarium: { placed: this.aquaria.length, visible: !!this.tankRate, fish: this.tankFish, custom: this.tankCustom,
+            updates: this.tankUpdates, fine: this.tankFine, reused: this.tankReused, litReused: this.tankLitReused, fps: this.tankMoving() ? this.tankRate! : 0 },
           rooms: this.deco.getState().deco.layout.rooms.length, wallsDown: this.scene?.wallsDown() ?? 0, zoom: this.zoomStep, minify: this.view?.minify ?? 1,
           doors: this.scene?.doorsOpen() ?? [],
           arts: this.art.getState().arts.length, avatarCustom: this.art.getState().custom,
@@ -1852,6 +1944,17 @@ export class OfficeStage {
     if (open !== null) this.quitPlay();
     if (open !== null) this.endViewDrag();
     this.open = open;
+    if (open === 'habitat') {
+      this.setTankRate(0);
+      this.lab?.stop();
+      this.chairs.cancel();
+      this.walker.path.length = 0;
+      this.walker.goal = null;
+      this.walker.moving = false;
+      this.walker.walkT = 0;
+      this.mustTell = true;
+      this.windowsBehind = false;
+    }
     // 열리는 순간 누르고 있던 이동키는 keyup 을 받지 못할 수 있다. 눌린 채로 남지 않게 비운다.
     this.dropKeys();
     this.canvas.style.cursor = '';
@@ -1949,6 +2052,8 @@ export class OfficeStage {
     this.play = null;
     this.endThings();
     this.disposed = true;
+    this.setTankRate(0);
+    this.tankGlass = null;
     liveStages = Math.max(0, liveStages - 1);
     this.light?.dispose();
     this.light = null;
@@ -2144,6 +2249,7 @@ export class OfficeStage {
     if (state.edit.on) this.quitPlay();
     if (layout !== before) {
       this.grid = this.deco.getGrid();
+      this.aquaria = officeAquaria(this.grid, layout.props);
       this.temporaryTable=temporaryClubTable(layout,this.grid);
       this.temporaryShown=false;
       this.clubTables=officeClubTables(this.temporaryTable?[this.temporaryTable]:layout.props);
@@ -2456,6 +2562,7 @@ export class OfficeStage {
     const spot = seated || editing ? null : this.spotInReach();
     // 실험실의 것(보드게임 테이블 · 운동 기구 · 사이렌)과 동료의 의자는 그 차례에 끼워 넣는다 — 무대가 F 를 먼저 가로채지 않는다.
     const free = this.labFree(), lab = free ? this.lab?.reach(this.walker) : null;
+    const tank = free && this.options.onOpenAquarium && officeAquariumNear(this.aquaria, this.grid, this.walker);
     return officeFAction({
       open: this.open, holding: mine === 'carry' || mine === 'hand' ? mine : this.holdingThing() ? 'thing' : null, held: this.heldState(),
       seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
@@ -2465,6 +2572,7 @@ export class OfficeStage {
       homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person),
       spot: spot?.person ?? null, spotFace: spot?.face ?? null,
       towing: this.chairs.towing, exercising: !!this.lab?.occupied,
+      aquarium: tank ? { id: tank.id, ahead: officeFacesAquarium(tank, this.walker) } : null,
       club: free ? this.nearbyClubTable()?.id ?? null : null, gym: lab?.gym?.id ?? null, siren: lab?.siren?.id ?? null,
       chair: free && this.plays && !this.holdingThing() ? this.chairs.nearest(this.walker, OFFICE_SEAT_REACH) : null,
     });
@@ -2528,6 +2636,7 @@ export class OfficeStage {
     // 운동 기구 위에서는 내려오고, 비어 있는 기구에는 올라서고, 사이렌은 울린다. 누르고 있던 이동키로 바로 내려오지 않게 키를 비운다.
     else if (action.type === 'gymOff') { if (this.lab?.interact(this.walker)) this.dropKeys(); }
     else if (action.type === 'gym' || action.type === 'siren') { if (this.lab?.use(this.walker, action.id)) this.dropKeys(); }
+    else if (action.type === 'aquarium') this.openAquarium(action.id);
     else if (action.type === 'club') { const table = this.clubTables.find(({ prop }) => prop.id === action.id)?.prop; if (table) this.clubSit(table); }
   }
 
@@ -2558,9 +2667,9 @@ export class OfficeStage {
    * right 는 화면의 오른쪽으로 옮길 칸 수다 — 그 그림의 폭도 보는 방향과 상관없이 화면에서 잰다(세계의 x 로 벌리면 옆에서 본
    * 방향에서는 화면의 앞뒤가 되어 폭이 0 이 된다).
    */
-  private project(x: number, y: number, z: number, up = 0, right = 0): { x: number; y: number } | null {
+  private project(x: number, y: number, z: number, up = 0, right = 0, bounds?: DOMRect): { x: number; y: number } | null {
     if (!this.view) return null;
-    const rect = this.canvas.getBoundingClientRect(), { scale, lowW, lowH, offsetX, offsetY } = this.view;
+    const rect = bounds ?? this.canvas.getBoundingClientRect(), { scale, lowW, lowH, offsetX, offsetY } = this.view;
     if (rect.width <= 0 || rect.height <= 0 || this.deviceW <= 0 || this.deviceH <= 0) return null;
     const v = this.hit.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
     v.x += right; v.y += up;
@@ -2624,6 +2733,7 @@ export class OfficeStage {
     if (this.disposed || this.lost) return;
     const state = readBackgroundActivityState();
     const pace = officeDrawPace(state);
+    if (!state.visible || !state.focused) this.setTankRate(0);
     if (this.loop && pace.draw && pace.maxFps === this.pace.maxFps) return;
     if (!this.loop && !pace.draw) { this.pace = pace; return; }
     this.pace = pace;
@@ -2640,7 +2750,18 @@ export class OfficeStage {
   private readonly onFrame = (_now: number, info: FrameInfo): boolean => {
     if (this.disposed || this.lost || !this.scene || !this.me) return true;
     // 크기가 아직 0(가려진 탭)이면 그리지 않는다. 크기가 생기면 resize 가 다시 그리게 한다.
-    if (!this.view) { this.loop?.setStill(true); return true; }
+    if (!this.view) { this.setTankRate(0); this.loop?.setStill(true); return true; }
+    // 다른 움직임이 없을 때는 카메라·인물·조명을 다시 계산하지 않는다. 입력이나 배치 변경은 wake/stir가 깨운다.
+    if (!this.busy && !this.mustDraw && this.tankMoving()) {
+      if (this.paintTank(_now)) {
+        if (this.tankFine) {
+          this.tankReused++;
+          if (this.lightMode === 'lit') this.tankLitReused++;
+          this.present(this.renderer, this.scene, performance.now(), 0);
+        } else this.draw();
+      }
+      return false;
+    }
     const dt = info.dtMs / 1000;
     // 보는 방향: 고른 방향으로 돌아간다(움직임 '최소'면 바로).
     const swung = this.stepTurn(dt);
@@ -2830,18 +2951,23 @@ export class OfficeStage {
     // 새 거리로 옮겨 가는 동안도 같다.
     if (nearing) this.mustDraw = true;
     // 사무실 불(v1.172.0): 불 꺼진 실내의 빛을 이번 장에 맞춘다. 형광등이 깜빡이거나 남의 손전등이 도는 동안은 다음 장도 그린다.
-    const lighting = this.stepLight(dt, info, seated, lift);
+    // 수조에 있는 동안 동료의 움직임과 재실은 계속 받되 가려진 사무실의 조명과 렌더링은 쉰다.
+    const lighting = this.open !== 'habitat' && this.stepLight(dt, info, seated, lift);
     if (lighting) this.mustDraw = true;
     // 보이는 남이 걸었거나, 나타나고 사라졌다.
     if (others?.changed || playing.changed || things.changed) this.mustDraw = true;
     const outside = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && readWeather().enabled;
     // 테라스의 다음 장이 이번 장과 달라질 때만 다시 그린다: 움직임 '최소'면 테라스가 멈춘 한 장을 그리고 moving() 으로 답한다(차 · 행인 · 비는 멈추고,
     // 놀라는 행인 · 옅어지는 발자국 · 떨어지는 사람의 그림자만 센다). 분 · 날씨가 바뀐 것은 subscribeWeather → wake() 가 한 장을 그리게 한다.
-    const sky = outside && (this.terrace?.moving(_now / 1000, this.reduce) ?? true);
+    const sky = this.open !== 'habitat' && outside && (this.terrace?.moving(_now / 1000, this.reduce) ?? true);
     if (sky && _now >= this.nextSkyFrame) {
       this.nextSkyFrame = _now + (this.reduce ? 120 : 48);
       this.mustDraw = true;
     }
+    const canSeeTank = this.aquaria.length && this.pace.draw && this.pace.maxFps === undefined && !this.clubActive
+      && (!this.open || this.open === 'mydesk');
+    this.setTankRate(canSeeTank ? this.scene.aquariumRate(this.aquaria, camera, this.walker, this.deviceW / (window.devicePixelRatio || 1)) : 0);
+    if (this.paintTank(_now)) this.mustDraw = true;
     // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
     if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
     this.wasActive = active;
@@ -2863,6 +2989,8 @@ export class OfficeStage {
     if(playingFX||lab?.active)this.busy=true;
     if (sky) this.busy = true;
     if (lighting) this.busy = true;
+    // 사무실 시계는 멈추고 공유 루프에 다음 수조 그림만 요청한다.
+    if (!swinging && !this.busy && this.tankMoving()) { this.loop?.setStill(true); return false; }
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
     return true;
@@ -2962,7 +3090,7 @@ export class OfficeStage {
     if (!this.lightsDark && !this.light) return false;
     const light = this.light ??= this.makeLight();
     const indoor = this.lightIndoor();
-    if (this.handPointer && this.lightsDark) {
+    if (OFFICE_HAND_ON && !this.handOff && this.handPointer && this.lightsDark) {
       const point = this.floorPoint(this.handPointer as PointerEvent);
       this.handAim = point ? { x: point.x, z: point.z } : null;
     }
@@ -3003,6 +3131,7 @@ export class OfficeStage {
   }
 
   private draw(): void {
+    if (this.open === 'habitat') return;
     const { renderer, scene, lowTarget } = this;
     if (!scene || !lowTarget) return;
     const began = performance.now();
@@ -3011,6 +3140,11 @@ export class OfficeStage {
     renderer.setRenderTarget(lowTarget);
     renderer.clear();
     const exterior = this.terraceOutside();
+    // 실제 화면 크기로 그리는 유리는 소품과 같은 깊이 검사와 반투명 겹침 처리를 받는다.
+    // 테라스, 편집 미리보기와 스텐실 없는 장치는 원래 재질을 쓴다.
+    this.tankFine = scene.setAquariumFine(!!this.tankRate && !exterior
+      && !this.deco.getState().edit.on && !!renderer.getContext().getContextAttributes()?.stencil,
+      this.lightMode === 'lit' ? this.light?.look : undefined);
     this.terraceState.exterior.value = exterior ? 1 : 0;
     scene.daylight?.update(readWeather(), this.viewSpace === 0);
     let extra = 0;
@@ -3038,7 +3172,7 @@ export class OfficeStage {
     }
     // 사무실 불(v1.172.0): 불 꺼진 실내를 조명 효과로 보는 동안은 재질을 빛 재질로 맞추고 빛을 넣는다(render/light/OfficeLighting.ts).
     const light = this.light, mode = light ? this.lightMode : 'off';
-    if (light && mode === 'lit') light.prepare(scene.world);
+    if (light && mode === 'lit') light.prepare(scene.world, this.tankFine);
     // 방구 불 · 라이터의 빛(v1.173.1): 옮겨 그리는 칸이 그림판의 깊이로 둘레를 비춘다(officeFireGlow.ts). 조명 효과로 보는 불 꺼진 실내는
     // 진짜 점광원이 비추므로(fire.lights) 여기서는 비추지 않는다. 조명 효과를 끈 어두운 화면은 뒤에서 곱해 어두워지는 만큼 미리 키운다.
     const glows = this.fire?.active && mode !== 'lit' ? this.fire.glowLights(began / 1000, this.reduce) : [];
@@ -3049,7 +3183,12 @@ export class OfficeStage {
       this.terraceState.screenDots.value.set(lowTarget.width, lowTarget.height);
     }
     renderer.render(scene.world, this.camera);
-    let calls = renderer.info.render.calls + extra;
+    this.present(renderer, scene, began, renderer.info.render.calls + extra);
+  }
+
+  /** 사무실이 멈춰 있고 유리만 움직이면 마지막 그림판의 색과 깊이로 화면만 다시 합성한다. */
+  private present(renderer: WebGLRenderer, scene: OfficeScene, began: number, calls: number): void {
+    const light = this.light, mode = light ? this.lightMode : 'off';
     renderer.setRenderTarget(null);
     renderer.clear();
     renderer.render(scene.sharp, this.camera);
@@ -3058,10 +3197,11 @@ export class OfficeStage {
     if (light && mode === 'lit') light.dim();
     renderer.render(this.blitScene, this.blitCamera);
     calls += renderer.info.render.calls;
-    if (scene.fineShown()) {
+    const fineProps = scene.finePropsShown();
+    if (this.tankFine || fineProps) {
       calls += this.drawFine(renderer, scene);
-      // 또렷한 책상 소품도 같은 까닭으로 — 소품이 그려진 점(스텐실)만.
-      if (light && mode === 'lit') light.dim(true);
+      // 유리는 동적 조명을 직접 받는다. 소품이 없는 화면에는 밝기 보정 한 장이 필요 없다.
+      if (light && mode === 'lit' && fineProps) light.dim(true);
     }
     // 조명 효과를 끈 PC: 그림자 · 손전등 없이 화면 전체를 방의 밝기만큼 어둡게만 한다.
     if (light && mode === 'dim') light.dim();
@@ -3092,7 +3232,7 @@ export class OfficeStage {
     world.matrixWorldAutoUpdate = false;
     try {
       layers.set(OFFICE_FINE_LAYER);
-      renderer.render(world, this.camera);
+      renderer.render(this.tankFine ? world : scene.overlay, this.camera);
       const calls = renderer.info.render.calls;
       // 소품이 화면 밖이면 덮을 것도 없다.
       if (calls === 0 || !gl.getContextAttributes()?.stencil) return calls;
@@ -3100,11 +3240,12 @@ export class OfficeStage {
       scene.fine.dots.value.copy(scene.fine.lens.value);
       stencil.setTest(true);
       stencil.setMask(0);
-      stencil.setFunc(gl.EQUAL, OFFICE_FINE_MARK, 0xff);
+      // 일반 소품과 직접 조명된 유리 모두에 반투명 창과 가스를 덧칠한다. 밝기 보정은 소품에만 한다.
+      stencil.setFunc(gl.EQUAL, OFFICE_FINE_MARK, OFFICE_FINE_MARK);
       stencil.setOp(gl.KEEP, gl.KEEP, gl.KEEP);
       // 잠가 두면 재질이 스텐실 시험을 끄지 못한다.
       stencil.setLocked(true);
-      renderer.render(world, this.camera);
+      renderer.render(scene.overlay, this.camera);
       return calls + renderer.info.render.calls;
     } finally {
       stencil.setLocked(false);
@@ -3901,6 +4042,7 @@ export class OfficeStage {
    * 떨어진 뒤의 '아무 키로 돌아오기'와 경보의 Esc — 뿐이고, Ctrl+1~4(동작)는 키의 주인이 무대일 때만 받는다. 글자를 치는 칸이면 아무것도 받지 않는다.
    */
   private readonly onPreviewCapture = (event: KeyboardEvent) => {
+    if (this.open === 'habitat') return;
     if(this.clubActive||!this.lab || event.defaultPrevented || isOfficeTextEntry(document.activeElement as HTMLElement|null))return;
     if (this.lab.flying) {
       // 낙하 중에도 채팅은 열 수 있다. 조합·전송·단추 활성화는 복귀 입력이 아니다.
@@ -3966,6 +4108,7 @@ export class OfficeStage {
     // 패널이 먼저 받아 쓴 Esc(그 패널을 닫았다 — 기본 동작을 막아 알린다)는 무대가 또 쓰지 않는다: 같은 Esc 로 든 물건을 내려놓거나 손을
     // 놓거나 끌던 의자를 놓지 않게. Esc 만이다 — 다른 키는 막혀 있어도 예전처럼 본다.
     if (event.code === 'Escape' && event.defaultPrevented) return;
+    if (this.open === 'habitat') return;
     // 달리기는 키마다 Shift 로 맞춘다 — 아래의 무대 차례에서만 켠다(글자 칸의 Shift 가 아니다).
     this.running = false;
     // 키의 주인은 한 가지 규칙으로 정한다(domain/officeInput.ts 의 officeKeyOwner): 열려 있는 것 → 포커스가 있는 칸 → 무대.
@@ -4094,7 +4237,7 @@ export class OfficeStage {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || this.open === 'habitat') return;
     // 누르는 순간의 Shift 로도 맞춘다: 칸에 있다가 Shift 를 누른 채 바닥을 누르면 달려간다.
     this.running = !!event.shiftKey;
     const point = this.floorPoint(event);
@@ -4110,6 +4253,8 @@ export class OfficeStage {
     if (!this.open && (this.lab?.down || this.lab?.flying || this.clubActive)) return;
     // 화면에 그려진 사람은 발밑의 운동기구·게임판보다 먼저 고른다. 꾸미기에서는 가구를 그대로 누른다.
     if (!editing && !this.open && this.onPlayPress(event, point)) return;
+    const tank = !editing && !this.open && this.tankAimed(point);
+    if (tank && this.openAquarium(tank.id)) return;
     if (this.lab&&!this.open) {
       if(!editing&&!this.iceActive&&!this.seatId){const table=this.gameTable(point);if(table){this.clubSit(table);return}}
       // 꾸미는 동안에는 기구가(사이렌도) 누르기를 받지 않는다(hit 이 없다) — 다른 가구처럼 아래의 꾸미기가 고른다.
@@ -4182,7 +4327,7 @@ export class OfficeStage {
 
   private readonly onPointerMove = (event: PointerEvent): void => {
     // 불 꺼진 실내의 내 손전등은 마우스가 가리키는 바닥을 비춘다(v1.172.0).
-    this.handPointer = { clientX: event.clientX, clientY: event.clientY };
+    if (OFFICE_HAND_ON) this.handPointer = { clientX: event.clientX, clientY: event.clientY };
     if (this.lightMode === 'lit' && !this.handOff) this.wake();
     // 오른쪽 단추로 시점을 끄는 동안에는 가리키기(미리 보기 · 손 모양)를 쉰다 — 끌기는 '마우스 시점' 묶음이 듣는다.
     if (this.viewDragging()) return;
@@ -4196,7 +4341,7 @@ export class OfficeStage {
     }
     // 누르면 열리는 보드 · 내 책상 · 남의 책상, 누르면 여닫는 창문·테라스 문, 누르면 걸어가 지나는 문, 누르면 집는 물건 위에서는 손 모양으로 바꾼다.
     const point = this.open ? null : this.floorPoint(event);
-    const over = !!point && (!!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point) || !!this.personAimed(event)
+    const over = !!point && (!!this.tankAimed(point) || !!this.boardAimed(point) || !!this.ventAimed(point) || !!this.wayAimed(point) || !!this.personAimed(event)
       || this.myDeskSeen(point) || !!this.spaceDoorAimed(point) || this.spotAimed(point) !== null || this.thingAimed(point) !== null);
     this.canvas.style.cursor = over ? 'pointer' : '';
   };
@@ -4220,6 +4365,7 @@ export class OfficeStage {
   private readonly onContextLost = (event: Event): void => {
     event.preventDefault();
     this.lost = true;
+    this.setTankRate(0);
     this.loop?.dispose();
     this.loop = null;
     this.options.onContextLost();

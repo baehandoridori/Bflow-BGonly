@@ -992,7 +992,20 @@ test('furniture colours: dragging through a hundred colours leaves only the ones
       if (before.has(mesh)) continue;
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         const flat = material as unknown as { color?: { r: number; g: number; b: number }; map?: Texture | null };
-        if (flat.color && !flat.map) colours.add(hex2(flat.color.r) + hex2(flat.color.g) + hex2(flat.color.b));
+        if (flat.map || !flat.color) continue;
+        if (!material.vertexColors) {
+          colours.add(hex2(flat.color.r) + hex2(flat.color.g) + hex2(flat.color.b));
+          continue;
+        }
+        // Merged furniture stores the untextured faces in vertex colours. Exclude the monitor's UV group.
+        const { groups, attributes: { color }, index } = mesh.geometry;
+        for (const group of groups) {
+          if (Array.isArray(mesh.material) && mesh.material[group.materialIndex!] !== material) continue;
+          for (let n = group.start; n < group.start + group.count; n++) {
+            const i = index ? index.getX(n) : n;
+            colours.add(hex2(color.getX(i)) + hex2(color.getY(i)) + hex2(color.getZ(i)));
+          }
+        }
       }
     }
     return colours.size;

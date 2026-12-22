@@ -77,7 +77,7 @@ export function officeLightOutside(minutes: number, weather: string): OfficeLigh
   return { ...sky, sun: sky.sun * dim.sun, ambient: sky.ambient * dim.ambient };
 }
 
-/** 가구에서 빛나는 것 하나(모니터 · 음료 냉장고 · 커피 머신 · 복합기). */
+/** 가구에서 빛나는 것 하나(모니터 · 음료 냉장고 · 커피 머신 · 복합기 · 수족관). */
 export interface OfficeGlow { x: number; z: number; y: number; color: number; power: number; reach: number; seed: number }
 
 export function officeLightGlows(props: readonly OfficeProp[]): OfficeGlow[] {
@@ -93,6 +93,8 @@ export function officeLightGlows(props: readonly OfficeProp[]): OfficeGlow[] {
     else if (prop.kind === 'showcase') glows.push({ x, z, y: 1.3, color: 0xcfefff, power: 0.8, reach: 2.8, seed });
     else if (prop.kind === 'coffee') glows.push({ x, z, y: 0.9, color: 0xffa860, power: 0.9, reach: 1.6, seed });
     else if (prop.kind === 'printer') glows.push({ x, z, y: 0.9, color: 0x7dffb0, power: 0.6, reach: 1.4, seed });
+    // 수조등은 사무실 불이 꺼져도 늘 켜져 있다. 기존 광원 수 한도 안에서 가장 가까운 것부터 쓴다.
+    else if (prop.kind === 'aquarium') glows.push({ x, z, y: 1.35, color: 0x66d9f5, power: 1.25, reach: 2.9, seed: 0 });
   });
   return glows;
 }

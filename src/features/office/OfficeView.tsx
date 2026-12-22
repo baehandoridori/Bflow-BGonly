@@ -26,7 +26,9 @@
  * 공지 게시판의 메모지는 서버에 있다(팀이 같이 본다). 사무실에 들어올 때 domain/officeNoticeBoard.ts 의 OfficeNoticeBoard 를 하나 세워
  * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { watchVisitors } from '../habitat/aquarium/visitors';
+import { officeTankFeed, tankPreference } from '../habitat/glass';
 import { officeLiveInPreview } from '@/components/widgets/whiteboard/liveRun';
 import { canEditOffice, isExplicitPlaygroundPreviewMode } from '@/features/playground/featureFlag';
 import { useMotionPref } from '@/hooks/useMotionPref';
@@ -111,7 +113,7 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, ExternalLink, Gamepad2, ShieldOff, Trophy } from 'lucide-react';
+import { Camera, ExternalLink, Fish, Gamepad2, ShieldOff, Trophy } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { useOfficeKit } from './ui/useOfficeKit';
@@ -133,6 +135,7 @@ type OfficeProblem = 'none' | 'unsupported' | 'lost';
  * 또는 책상 하나의 창(spot — 낙서 · 쪽지 · 책상 위 물건. person 은 그 책상의 주인). from 은 그것이 화면에 보이던 자리(거기서부터 커진다).
  */
 type OfficeOpen =
+  | { type: 'habitat'; from: null; stand?: string; viewer: string }
   | { type:'records'; from:null }
   | { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null }
   | { type: 'desk'; from: OfficeScreenRect | null }
@@ -183,6 +186,8 @@ let viewNearKept: number | null = null;
 /** 이 실행에서 사무실이 팀 일정을 받아 둔 계정(domain/officeCalendar.ts 의 officeCalendarNeedsLoad). */
 let calendarPrimedFor: string | null = null;
 
+const Habitat = lazy(() => import('../habitat/Habitat'));
+
 export default function OfficeView() {
   const hostRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<OfficeStage | null>(null);
@@ -193,6 +198,7 @@ export default function OfficeView() {
   const userId = currentUser?.id ?? '';
   const canEdit = canEditOffice(currentUser);
   const [activeStage,setActiveStage] = useState<OfficeStage|null>(null);
+  const [aquariumVisible, setAquariumVisible] = useState(false);
   // 사무실 불(v1.172.0)의 지금 — 무대가 알린다(onLights).
   const [lights, setLights] = useState<OfficeLightsState | null>(null);
   const [club,setClub] = useState(false);
@@ -238,6 +244,20 @@ export default function OfficeView() {
   /** 이 창이 보이는가(최소화 · 가려짐이면 거짓). */
   const shown = useSyncExternalStore(subscribeBackgroundActivity, windowShown);
   const [open, setOpen] = useState<OfficeOpen | null>(null);
+  const habitat = open?.type === 'habitat' && open.viewer === userId ? open : null;
+  const tankPreview = isExplicitPlaygroundPreviewMode();
+  const tankChoice = useMemo(() => {
+    const option = tankPreference(userId, tankPreview);
+    return { ...option, initial: option.read() };
+  }, [userId, tankPreview]);
+  const [tankMode, setTankMode] = useState<{ key: string; team: boolean }>();
+  const tankTeam = tankMode?.key === tankChoice.key ? tankMode.team : tankChoice.initial;
+  const selectTank = (team: boolean) => {
+    setTankMode({ key: tankChoice.key, team });
+    tankChoice.write(team);
+  };
+  const tankFeed = useMemo(() => officeTankFeed(userId, tankPreview, tankTeam), [userId, tankPreview, tankTeam]);
+  const tankAllowed = !!userId && (tankPreview || !tankTeam || !!access?.allowed);
   const [trial, setTrial] = useState<TitleTrial | null>(null);
   const settleRecords = useOfficeRecords(userId, shown && !!activeStage && !!access?.allowed && problem === 'none');
   useEffect(() => { setTrial(null); }, [userId]);
@@ -333,7 +353,9 @@ export default function OfficeView() {
   /** '자리 이름 보기': 걸어 다니는 동안에도 의자 위에 이름표를 보일지(꾸미는 동안에는 늘 보인다). 이 PC 에 기억한다. */
   const [seatNames, setSeatNames] = useState(false);
   /** 장난을 받는지('장난 받지 않기'의 반대). 계정마다 이 PC 에 기억한다. */
-  const [plays, setPlays] = useState(true);
+  const [playPreference, setPlays] = useState(true);
+  // 수조 안에서는 이번 접속의 장난만 막는다. 계정과 기기에 맞추는 playsRef는 원래 설정을 유지한다.
+  const plays = playPreference && !habitat;
   /** 이번에 들어와서 '자리 이름 보기'를 직접 바꿨는가. 바꿨으면 늦게 읽힌 설정으로 덮지 않는다. */
   const seatNamesTouched = useRef(false);
   // 시점(기울기와 원근). 설정을 읽기 전에는 이 실행에서 마지막으로 본 시점, 그것도 없으면 기본 시점이다.
@@ -761,8 +783,8 @@ export default function OfficeView() {
   userNameRef.current = userName;
   const seatNamesRef = useRef(seatNames);
   seatNamesRef.current = seatNames;
-  const playsRef = useRef(plays);
-  playsRef.current = plays;
+  const playsRef = useRef(playPreference);
+  playsRef.current = playPreference;
   /**
    * 계정에 적힌 내 '장난 받지 않기'(v1.170.0). 계정의 값이 바뀌면(다른 PC 에서 바꿨다 · 처음 읽었다) 이 PC 도 따른다. 계정에 적힌 적이 없으면 — 앞 버전까지는
    * 이 PC 에만 있었다 — 이 PC 에서 켜 둔 것을 한 번 올린다. 따르는 것은 내 값이 바뀔 때만이다: 계정에 적지 못한 채(인터넷 · 개발 실행) 남의 값만 바뀐
@@ -844,6 +866,8 @@ export default function OfficeView() {
         viewNear: viewNearRef.current, onViewMouse: keepViewMouse, onViewNear: setViewNearShown, onViewReset: resetView,
         onContextLost: () => setProblem('lost'), onPrompt: setPrompt,
         onOpenBoard: (board, from) => setOpen({ type: 'board', board, from }),
+        onOpenAquarium: stand => { setSide(null); setOpen({ type: 'habitat', from: null, stand, viewer: userId }); },
+        onAquariumVisible: setAquariumVisible,
         onOpenDesk: (from) => setOpen({ type: 'desk', from }),
         // 내 책상 패널: 옆 패널은 한 번에 하나라 열려 있던 것을 닫고 연다. 무대에서 열었으니 닫으면 무대로 돌아간다(단추로 열면 그 단추가 다시 적는다).
         onOpenMyDesk: () => { openedByKeys.current = false; setSide(null); setOpen({ type: 'mydesk', from: null }); },
@@ -928,17 +952,27 @@ export default function OfficeView() {
     stageRef.current?.setReduceMotion(reduce);
   }, [reduce]);
   // '장난 받지 않기'를 켜면 들려 있던 것도 바로 풀린다.
-  useEffect(() => {
-    stageRef.current?.setPlays(plays);
-  }, [plays]);
+  useLayoutEffect(() => {
+    activeStage?.setPlays(plays);
+  }, [plays, activeStage]);
   // 아래 셋은 무대를 세운 뒤에 돈다(위의 effect 가 먼저다): 벽의 판에 그릴 내용, 무엇이 열려 있는지, 그리고 '내 자리 화면부터'.
   useEffect(() => {
     stageRef.current?.setBoards(boards);
   }, [boards, attempt, store, art]);
   const openType = open ? open.type : null;
-  useEffect(() => {
-    stageRef.current?.setOpen(openType);
-  }, [openType, attempt, store, art]);
+  useLayoutEffect(() => {
+    activeStage?.setOpen(openType);
+  }, [openType, activeStage]);
+  useLayoutEffect(() => {
+    if (!habitat || !activeStage) return;
+    return watchVisitors(() => activeStage.aquariumVisitors(habitat.stand));
+  }, [activeStage, habitat]);
+  // 계정·권한·선택이 바뀌면 이전 수조의 그림부터 걷는다. 개인 그림은 내 화면에서만 보인다.
+  useLayoutEffect(() => () => activeStage?.setAquariumFish([]), [activeStage, tankAllowed, tankFeed]);
+  useLayoutEffect(() => {
+    if (!activeStage || !tankAllowed || !aquariumVisible || !shown || habitat || problem !== 'none') return;
+    return tankFeed(fish => activeStage.setAquariumFish(fish));
+  }, [activeStage, tankAllowed, aquariumVisible, shown, habitat, problem, tankFeed]);
   useEffect(() => {
     if (startedRef.current || !prefsReady || !stageRef.current) return;
     startedRef.current = true;
@@ -1000,9 +1034,16 @@ export default function OfficeView() {
   };
   /** '게임' 단추: 게임 자리에 앉는다. 앉지 못하면 까닭을 알린다(무대의 clubSit 은 조용히 거절한다 — F 의 차례가 그 거절에 기댄다). */
   const openClub = (stage: OfficeStage) => { if (!stage.clubSit()) say(stage.clubBlocked() || '지금은 게임을 열 수 없어요.'); };
+  const exitAquarium = useCallback(() => {
+    setOpen(null);
+    requestAnimationFrame(focusStage);
+  }, [focusStage]);
 
   return (
-    <section className="office-view" aria-label="사무실" data-record-look={trial?.look}>
+    <>
+    {/* 숨겨도 무대의 크기와 동료들의 위치 수신은 유지한다. */}
+    <section className="office-view" aria-label="사무실" data-record-look={trial?.look}
+      style={habitat ? { visibility: 'hidden', pointerEvents: 'none' } : undefined}>
       {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
         key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
         trial={trial} onTrial={setTrial} onClose={closeOpen}
@@ -1029,11 +1070,11 @@ export default function OfficeView() {
           <p className="office-chip">BaeSide</p>
         </div>
         {/* 운동 · 효과 표시와 장외 안내. 채팅 칸이 열리면 그 위에 선다(ui/bae-status.css). */}
-        {activeStage && problem==='none' && <BaeStatus stage={activeStage}/>}
+        {activeStage && problem==='none' && <BaeStatus stage={activeStage} covered={!!habitat}/>}
         {/* 칭호 미리보기를 끝내는 단추: 무대(.office-main) 안이라야 좁은 무대에서 오른쪽으로 비킨다(ui/office-records.css). 아래 가운데의 효과 표시와는 떨어져 있다. */}
         {trial && !open && !editing && !club && !photo && <button className="or-dismiss" type="button" onClick={()=>{setTrial(null);focusStage();}}>칭호 미리보기 끝내기</button>}
-        {/* 꾸미는 동안(손님 꾸미기도)에는 테라스 바깥을 그리지 않아 날씨를 바꿔도 보이지 않는다: 날씨 단추를 감춘다(hidden — 패널은 남아 날씨를 계속 듣는다). */}
-        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing} ask={weatherAsk} lights={lightControls}/>}
+        {/* 꾸미거나 수조를 보는 동안에는 날씨 창이 Esc를 가로채지 않게 닫는다. 공동 날씨 수신은 유지한다. */}
+        {problem === 'none' && <OfficeWeatherPanel canEdit={canEdit} onSettle={focusStage} hidden={editing || !!habitat} ask={weatherAsk} lights={lightControls}/>}
         <div className="office-actions">
           {/* 내가 '장난 받지 않기'를 켜 둔 동안 늘 보이는 작은 표시(v1.170.0). 누르면 바로 끈다(채팅 패널의 맨 아래 칸과 같은 설정). */}
           {!plays && problem === 'none' && (
@@ -1060,6 +1101,7 @@ export default function OfficeView() {
           {quickShown && activeStage && !open && <>
             {/* 다른 화면으로 들어가는 단추(켜고 끄는 단추가 아니라 aria-pressed 가 없다). 모양은 옆의 글자 단추와 같고, 좁은 창 규칙은 .bae-menu 에 걸려 있다. */}
             <button type="button" className="office-bae-toggle bae-menu" onClick={()=>openClub(activeStage)}><Gamepad2 size={16} aria-hidden/>게임</button>
+            <button type="button" className="office-bae-toggle bae-menu" title="사무실 수족관" onClick={() => { if (!activeStage.openAquarium()) say('지금은 수족관을 열 수 없어요.'); }}><Fish size={16} aria-hidden/>수족관</button>
             <button type="button" className="office-bae-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16} aria-hidden/>기록</button>
             <button type="button" className="office-bae-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16} aria-hidden/>사진</button>
           </>}
@@ -1204,5 +1246,10 @@ export default function OfficeView() {
         <OfficeWhichDialog ask={together.ask} note={together.note} onChoose={sync.choose.bind(sync)} />
       )}
     </section>
+    {habitat && currentUser && <Suspense fallback={<section className="office-view" role="status">수족관 여는 중…</section>}>
+      <Habitat key={tankChoice.key} userId={userId} name={userName} preview={tankPreview}
+        together={tankTeam} onTeamChange={selectTank} lights={lights} onExit={exitAquarium} />
+    </Suspense>}
+    </>
   );
 }

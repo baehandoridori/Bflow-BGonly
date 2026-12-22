@@ -5,6 +5,7 @@
  * 그림자 그리기 멈춤으로 둔다. 색은 사무실처럼 적은 값 그대로 쓴다. 세기의 눈금: 주변광 1 = 빛 없는 그림과 같은 밝기, 점광원 · 스포트라이트는
  * 한 칸 떨어진 곳에서 세기 ÷ π 만큼 밝힌다(decay 가 0 이면 거리와 상관없이).
  *
+ *  - 손전등 기능을 꺼 둔 빌드에서는 아래의 손전등 전용 광원 5개를 처음부터 만들지 않는다.
  *  - 그림자를 드리우는 스포트라이트 3: 손전등(나와 가까운 사람부터)
  *  - 그림자 없는 스포트라이트 6: 창으로 드는 햇빛 · 달빛 4(창틀 무늬) + 그다음 손전등 2
  *  - 그림자 없는 점광원 10: 모니터 · 냉장고 · 커피 머신 · 복합기 · 담뱃불
@@ -34,11 +35,11 @@ export class OfficeLights {
   /** 빛나는 가구 · 담뱃불. */
   readonly points: PointLight[] = [];
 
-  constructor(shadowSize = 1024) {
+  constructor(shadowSize = 1024, withHands = true) {
     this.group.add(this.ambient, this.hemi);
-    for (let i = 0; i < OFFICE_LIGHT_COUNTS.shadowSpots; i++) this.shadowSpots.push(this.makeSpot(true, shadowSize));
+    for (let i = 0; withHands && i < OFFICE_LIGHT_COUNTS.shadowSpots; i++) this.shadowSpots.push(this.makeSpot(true, shadowSize));
     for (let i = 0; i < OFFICE_LIGHT_COUNTS.windowSpots; i++) this.windowSpots.push(this.makeSpot(false, shadowSize));
-    for (let i = 0; i < OFFICE_LIGHT_COUNTS.handSpots; i++) this.handSpots.push(this.makeSpot(false, shadowSize));
+    for (let i = 0; withHands && i < OFFICE_LIGHT_COUNTS.handSpots; i++) this.handSpots.push(this.makeSpot(false, shadowSize));
     for (let i = 0; i < OFFICE_LIGHT_COUNTS.points; i++) {
       const point = new PointLight(0xffffff, 0, 6, 1.6);
       point.castShadow = false;

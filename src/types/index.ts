@@ -23,6 +23,7 @@ import type {
 import type { OfficeSavedArt } from '../shared/officeArt';
 import type { OfficeSavedLayout } from '../shared/officeLayout';
 import type { OfficeLiveDeed } from '../shared/officeDeed';
+import type { HabitatKind, HabitatRecord } from '../shared/habitat';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveMove } from '../shared/officeLive';
 import type {
   OfficeAccess,
@@ -1114,6 +1115,9 @@ export interface ElectronAPI extends CalendarApiInputContract {
    * 사무실 '같이 있기'(2단계). 모두 없을 수 있다(옛 실행 파일) — 없으면 지금처럼 혼자 쓰는 사무실이다. 모양은 src/shared/officeTogether.ts ·
    * officeLive.ts. 메인은 던지지 않고 OfficeAnswer 로 답하고, 토큰과 방 이름은 메인 밖으로 나오지 않는다. as 는 위의 put 과 같은 표다.
    */
+  habitatRead?: (kind: HabitatKind, as: string) => Promise<OfficeAnswer<HabitatRecord>>;
+  habitatSave?: (kind: HabitatKind, expected: number, snapshot: object, as: string) => Promise<OfficeAnswer<HabitatRecord>>;
+  onHabitatChanged?: (callback: () => void) => () => void;
   officeAccessGet?: (refresh?: boolean) => Promise<OfficeAnswer<OfficeAccess>>;
   officeAccessSetViewer?: (userId: string, on: boolean) => Promise<OfficeAnswer<OfficeAccess>>;
   officeAccessSetLive?: (on: boolean) => Promise<OfficeAnswer<OfficeAccess>>;

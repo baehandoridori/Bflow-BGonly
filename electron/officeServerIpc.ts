@@ -366,6 +366,9 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   // 손님 그림 묶음(v1.164.0). 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
   ipc.handle('office-deco:save', async (_event, userId, expected, value, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.decoSave(me, userId, expected, value), asIs));
   ipc.handle('office-loose:set', async (_event, of, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.looseSet(me, of, at), asIs));
+  // 공동 수조도 기존 출입·세션·개발 실행 제한을 거친다. 별도 서버 글이 아직 없어도 사무실은 계속 연다.
+  ipc.handle('habitat:read', async (_event, kind, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.habitatRead(me, kind), asIs));
+  ipc.handle('habitat:save', async (_event, kind, expected, snapshot, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.habitatSave(me, kind, expected, snapshot), asIs));
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).

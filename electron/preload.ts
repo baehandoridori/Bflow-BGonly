@@ -551,6 +551,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('office-notes:changed', listener);
   },
   // 사무실 '같이 있기'(2단계). 메인은 던지지 않고 안 된 까닭을 값으로 답한다. 누구인지는 메인의 세션이 정하고, as 는 어긋나면 버리는 표다.
+  habitatRead: (kind: string, as: string) => ipcRenderer.invoke('habitat:read', kind, as, canonicalSessionEpoch),
+  habitatSave: (kind: string, expected: number, snapshot: unknown, as: string) => ipcRenderer.invoke('habitat:save', kind, expected, snapshot, as, canonicalSessionEpoch),
+  onHabitatChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('habitat:changed', listener);
+    return () => ipcRenderer.removeListener('habitat:changed', listener);
+  },
   officeAccessGet: (refresh?: boolean) => ipcRenderer.invoke('office-access:get', refresh === true, canonicalSessionEpoch),
   officeAccessSetViewer: (userId: string, on: boolean) => ipcRenderer.invoke('office-access:set-viewer', userId, on, canonicalSessionEpoch),
   officeAccessSetLive: (on: boolean) => ipcRenderer.invoke('office-access:set-live', on, canonicalSessionEpoch),
