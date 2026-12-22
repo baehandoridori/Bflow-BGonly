@@ -165,8 +165,8 @@ export class CrazyRunner {
     if (this.paused) { /* 그림만 다시 그린다 */ } else if (this.hold > 0) {
       this.hold -= delta;
     } else {
-      const speed = this.fast ? FAST : 1;
-      this.owed = Math.min(STEP, advanceFixedStep(this.owed, delta * speed, () => STEP, this.step, 6 * speed));
+      const speed = this.match.pace * (this.fast ? FAST : 1);
+      this.owed = Math.min(STEP, advanceFixedStep(this.owed, delta * speed, () => STEP, this.step, Math.ceil(6 * speed)));
     }
     this.board.paint(this.match, this.owed / STEP, this.reduce);
     this.tell();

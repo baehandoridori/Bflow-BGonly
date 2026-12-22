@@ -30,7 +30,8 @@ export interface CrazyTunePanelProps {
   skill: CrazySkill;
   onSkill(skill: CrazySkill): void;
   onGive(items: readonly number[], times: number): void;
-  onCloseIn(): void;
+  /** 지금부터 조여 오게 한다. 점수전에서는 조여 오지 않으므로 null 이다. */
+  onCloseIn: (() => void) | null;
   report(): CrazyNetReport;
   onClose(): void;
   /** 마우스로 만지고 손을 떼면 키를 판으로 돌려준다 — 바로 걸어도 막대가 움직이지 않는다. */
@@ -54,7 +55,7 @@ export function CrazyTunePanel({ tune, onTune, skill, onSkill, onGive, onCloseIn
           </div>
           <div className="cz-pair">
             <button type="button" onClick={() => onGive(ALL, MOST)} title="비커 · 고구마 · 슬리퍼 · 안전화 · 장갑 · 응가를 한도까지 받아요">모두 받기</button>
-            <button type="button" onClick={onCloseIn} title="2초 뒤에 바깥 칸부터 방귀가 차올라요">지금부터 조여 오기</button>
+            <button type="button" aria-disabled={!onCloseIn || undefined} onClick={() => onCloseIn?.()} title={onCloseIn ? '2초 뒤에 바깥 칸부터 방귀가 차올라요' : '점수전에서는 조여 오지 않아요'}>지금부터 조여 오기</button>
           </div>
         </section>
         <Choice label="연습 상대" options={SKILLS} value={skill} onPick={onSkill} />

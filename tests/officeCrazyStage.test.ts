@@ -62,6 +62,13 @@ test('공기는 조여 올 때가 가까울수록 차오르고, 끝까지 차면
   assert.ok(crazyPressure(match) > 0.3); // 조절판의 '지금부터 조여 오기' 도 따른다
 });
 
+test('점수전에서는 끝나는 때가 가까울수록 공기가 짙어진다', () => {
+  const match = arena(4, { goal: { kind: 'time', count: 2 } }), at = (tick: number) => { match.tick = tick; return crazyPressure(match); };
+  assert.equal(at(60 * 60), at(0));
+  assert.ok(at(115 * 60) > at(90 * 60) && at(90 * 60) > at(0));
+  assert.ok(at(120 * 60) > 0.4 && at(120 * 60) < 0.7);
+});
+
 test('판이 끝나면 공기는 끝난 때의 짙기에 머문다', () => {
   for (const at of [300, 150 * 60 - 60, 170 * 60]) {
     const match = arena(4);

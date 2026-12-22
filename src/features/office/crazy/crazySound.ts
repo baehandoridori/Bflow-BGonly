@@ -47,6 +47,8 @@ export class CrazySound {
     const said = new Set<string>(), reach = Math.max(0, ...events.map((e) => (e.t === 'boom' ? e.reach : 0)));
     for (const e of events) {
       if (said.has(e.t) || (e.t === 'drop' && muffled(match, e, mine))) continue;
+      // 점수는 이 키보드의 사람 것만 들린다.
+      if (e.t === 'score') { if (mine.includes(e.seat)) this.chime(e.n > 0 ? [880, 1319] : [392, 294], 0.2, 0.08); continue; }
       said.add(e.t);
       if (e.t === 'boom') this.fart(0.34 + reach * 0.075, Math.max(58, 128 - reach * 9), 0.9);
       else if (e.t === 'drop') this.blip('sine', 250, 660, 0.075, 0.5);
@@ -72,6 +74,8 @@ export class CrazySound {
       else if (e.t === 'flush') { this.wind(900, 240, 0.7, 0.45, 0, 0.12); this.blip('sine', 190, 520, 0.2, 0.3, 0.5); }
       else if (e.t === 'gulp') { this.blip('sine', 420, 120, 0.16, 0.45); this.wind(700, 260, 0.35, 0.25, 0.05); }
       else if (e.t === 'treasure') this.chime([988, 1319, 1568], 0.16, 0.09);
+      else if (e.t === 'gift') this.blip('sine', 640, 300, 0.09, 0.22, 0.22);
+      else if (e.t === 'back') { this.blip('sine', 240, 720, 0.18, 0.4); this.puff(700, 0.08, 0.3, 0.2); }
       else if (e.t === 'close-warn') this.chime([220, 165, 220, 165], 0.16, 0.16);
       else if (e.t === 'close') this.fart(1.1, 52, 0.75);
       else if (e.t === 'over') {

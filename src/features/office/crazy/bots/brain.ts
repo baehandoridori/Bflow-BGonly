@@ -15,7 +15,7 @@ import { CRAZY_MAPS } from '../rules/maps.ts';
 import { handAt, throwSpot } from '../rules/poop.ts';
 import { turned } from '../rules/tricks.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, ITEM, cellOf, inCrazy } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, ITEM, cellOf, inCrazy, onBoard } from '../rules/types.ts';
 import type { CrazyDir, CrazyInput, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
 import { bodiesOn, speedOf } from '../rules/walk.ts';
 import { dangerAt, forecast } from './forecast.ts';
@@ -372,7 +372,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     let best = 0 as CrazyDir, at = -1, top = 4;
     for (let dir = 1 as CrazyDir; dir <= 4; dir++) {
       const to = throwSpot(match, { x: xOf(here), z: zOf(here) }, dir as CrazyDir, CRAZY_FIXED.lobFar), cell = cellOf(to.x, to.z);
-      if (cell === here || match.players.some((q) => q.team === p.team && q.seat !== seat && q.state !== 'out' && dist(q, to) <= 2)) continue;
+      if (cell === here || match.players.some((q) => q.team === p.team && q.seat !== seat && onBoard(q) && dist(q, to) <= 2)) continue;
       const sum = Math.max(...prey.map(({ near }) => cover(match, p, cell, near)));
       if (sum > top) { top = sum; best = dir as CrazyDir; at = cell; }
     }
@@ -401,7 +401,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
         const along = (q.x - x) * sx + (q.z - z) * sz, side = Math.abs((q.x - x) * sz) + Math.abs((q.z - z) * sx);
         if (along < 3 || along > 7.4 || side > 1.4) continue;
         const far = Math.min(CRAZY_FIXED.aimFar, Math.round(along)), tx = x + sx * far, tz = z + sz * far;
-        if (match.players.some((o) => o.team === p.team && o.state !== 'out' && Math.max(Math.abs(o.x - tx), Math.abs(o.z - tz)) < 2.6)) continue;
+        if (match.players.some((o) => o.team === p.team && onBoard(o) && Math.max(Math.abs(o.x - tx), Math.abs(o.z - tz)) < 2.6)) continue;
         if (match.tosses.some((o) => Math.max(Math.abs(o.x - tx), Math.abs(o.z - tz)) < 3)) continue;
         throwing = { dir: dir as CrazyDir, hold: (far - 1) * CRAZY_FIXED.aimStep + 1, facing: false };
         path = [];
@@ -482,7 +482,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     if (p.state !== 'on' || p.slide !== 0) { path = []; goal = -1; throwing = null; dropping = false; script = []; }
     if (p.state === 'out') return haunt(match, p);
     if (p.state === 'caught') { nextAt = match.tick; return struggle(match, p); }
-    if (p.slide !== 0) { nextAt = match.tick; return REST; }
+    if (p.state === 'away' || p.slide !== 0) { nextAt = match.tick; return REST; }
     if (throwing) return throwOn(match);
     if (script.length === 0 && match.tick >= nextAt) decide(match, p);
     if (throwing) return throwOn(match);

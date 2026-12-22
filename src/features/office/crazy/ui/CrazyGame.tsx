@@ -10,12 +10,13 @@ import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette } from '../../domain/offi
 import type { OfficeArt } from '../../domain/officeSprite';
 import { loadCrazyPrefs, saveCrazyPrefs } from '../crazyPrefs';
 import type { CrazyPrefs } from '../crazyPrefs';
-import { changeCrazyRoom, crazyEntry, crazyRoom } from '../crazyRoom';
+import { changeCrazyRoom, crazyEntry, crazyGoal, crazyRoom } from '../crazyRoom';
 import type { CrazyOrder, CrazyRoom } from '../crazyRoom';
 import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { crazyCast } from '../render/crazyCast';
 import type { CrazySetup } from '../rules/create';
+import { CRAZY_PACES } from '../rules/tune';
 import type { CrazyTune } from '../rules/types';
 import { CrazyAirLayer } from './CrazyAirLayer';
 import { CrazyPlay } from './CrazyPlay';
@@ -41,7 +42,7 @@ function staffArt(look: number): OfficeArt {
 
 function open(room: CrazyRoom, tune: CrazyTune, artOf: (look: number) => OfficeArt): Game {
   const { people, players, mine } = crazyEntry(room), seed = createSeed();
-  return { id: seed, setup: { seed, mode: room.mode, map: room.map, tune, players }, looks: people.map(({ name, look }) => ({ name, art: artOf(look) })), mine };
+  return { id: seed, setup: { seed, mode: room.mode, map: room.map, goal: crazyGoal(room), pace: CRAZY_PACES[room.pace], tune, players }, looks: people.map(({ name, look }) => ({ name, art: artOf(look) })), mine };
 }
 
 export function CrazyGame({ order, me, onExit }: CrazyGameProps) {

@@ -17,9 +17,14 @@ export function closeRing(size: CrazySize, x: number, z: number): number {
   return x === (w - 1) / 2 && z === (h - 1) / 2 ? lastRing(size) : Math.min(x, z, w - 1 - x, h - 1 - z);
 }
 
+/** 조여 오기 시작할 틱. 목숨이 많으면 그만큼 늦고, 점수전에서는 조여 오지 않는다. */
+function closeFrom({ goal, tune }: CrazyMatch): number {
+  return goal.kind === 'time' ? Infinity : Math.round((tune.closeAt + (goal.count - 1) * CRAZY_FIXED.closeLate) * CRAZY_TPS);
+}
+
 /** 그 겹에 방귀가 차는 틱. 한가운데는 마지막 겹보다 반 박자 뒤다. 끝난 판은 더 조여 오지 않으므로 끝날 때까지 차지 않은 겹은 Infinity 다. */
 export function ringTick(match: CrazyMatch, ring: number): number {
-  const { from, gap } = match.closing ?? { from: Math.round(match.tune.closeAt * CRAZY_TPS), gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
+  const { from, gap } = match.closing ?? { from: closeFrom(match), gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
   const at = from + Math.round(gap * (ring === lastRing(match) ? ring - 0.5 : ring));
   return match.over && at > match.over.at ? Infinity : at;
 }
@@ -30,6 +35,7 @@ export function closeTick(match: CrazyMatch, x: number, z: number): number {
 
 /** 다음 틱부터 예고하고 2초 뒤에 조여 오게 한다. 이미 조여 오고 있으면 그대로 둔다. */
 export function startClosing(match: CrazyMatch): void {
+  if (match.goal.kind === 'time') return;
   match.closing ??= { from: match.tick + CRAZY_FIXED.closeWarn + 1, gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
 }
 

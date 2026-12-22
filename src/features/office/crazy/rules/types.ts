@@ -55,6 +55,8 @@ export const beltOf = (floor: number): CrazyDir => (floor >= FLOOR.up && floor <
 export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4 } as const;
 
 export type CrazyMode = 'solo' | 'team';
+/** 승패: 끝까지 버티기(목숨 count 개. 하나면 한 번에 끝이다) · 점수전(count 분 동안 몇 번이든 다시 나온다). */
+export interface CrazyGoal { kind: 'lives' | 'time'; count: number }
 export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof';
 /** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개. */
 export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop';
@@ -178,6 +180,9 @@ export interface CrazyTally {
   caught: number;
   self: number;
   saved: number;
+  /** 터진 수 · 점수(점수전에서만 센다). */
+  fell: number;
+  score: number;
 }
 
 export interface CrazyPlayer {
@@ -192,12 +197,19 @@ export interface CrazyPlayer {
   moving: boolean;
   /** 걸은 거리(걷는 그림의 박자). */
   walked: number;
-  state: 'on' | 'caught' | 'out';
+  /** 판 위 · 갇힘 · 터져서 잠깐 떠남(다시 나온다) · 탈락. */
+  state: 'on' | 'caught' | 'away' | 'out';
+  /** 남은 목숨. 지금 쓰고 있는 것까지 센다. */
+  lives: number;
   /** 이 틱 앞까지는 갇히지 않는다. */
   safeUntil: number;
   caughtAt: number;
+  /** 가둔 방귀를 뀐 사람. 조여 온 방귀면 -1. */
+  caughtBy: number;
   popAt: number;
   outAt: number;
+  /** 떠나 있으면 다시 나올 틱. */
+  backAt: number;
   reach: number;
   cap: number;
   slippers: number;
@@ -237,6 +249,9 @@ export interface CrazyPlayer {
   tally: CrazyTally;
 }
 
+/** 판 위에 몸이 있는지(걸을 수 있거나 방울에 갇혀 있다). */
+export const onBoard = (p: CrazyPlayer): boolean => p.state === 'on' || p.state === 'caught';
+
 export interface CrazyOver {
   at: number;
   /** 이긴 팀 번호(개인전은 자리 번호). 비기면 -1. */
@@ -248,6 +263,9 @@ export interface CrazyMatch extends CrazySize {
   rng: number;
   nextId: number;
   mode: CrazyMode;
+  goal: CrazyGoal;
+  /** 판의 빠르기: 실제 1초에 도는 틱이 이만큼 배가 된다(crazyRunner.ts). 규칙에서는 점수전의 시간만 본다. */
+  pace: number;
   map: CrazyMapId;
   tune: CrazyTune;
   blocks: number[];
@@ -273,6 +291,7 @@ export type CrazyEvent =
   | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'treasure'; x: number; z: number }
+  | { t: 'gift'; x: number; z: number }
   | { t: 'kick'; seat: number; id: number; x: number; z: number; dir: CrazyDir }
   | { t: 'lob'; seat: number; id: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'land'; seat: number; id: number; x: number; z: number }
@@ -290,6 +309,8 @@ export type CrazyEvent =
   | { t: 'caught'; seat: number; by: number; gas: number }
   | { t: 'saved'; seat: number; by: number }
   | { t: 'popped'; seat: number; by: number }
+  | { t: 'back'; seat: number; x: number; z: number }
+  | { t: 'score'; seat: number; n: number }
   | { t: 'ride-off'; seat: number; ride: number }
   | { t: 'mask'; seat: number }
   | { t: 'spray'; seat: number }

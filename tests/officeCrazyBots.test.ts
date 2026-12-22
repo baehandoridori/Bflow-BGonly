@@ -11,7 +11,7 @@ import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { CRAZY_CELLS, CRAZY_W, CURSE, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
-import type { CrazyEvent, CrazyMapId, CrazyMatch, CrazyMode } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyEvent, CrazyGoal, CrazyMapId, CrazyMatch, CrazyMode } from '../src/features/office/crazy/rules/types.ts';
 import { IDLE, arena, block, item, put } from './helpers/crazyMatch.ts';
 
 const WALL = 3;
@@ -368,9 +368,9 @@ test('소리 없는 방귀는 바로 곁에 갈 때까지 모른다', () => {
   assert.ok(hurt >= 2, String(hurt));
 });
 
-function full(seed: number, mode: CrazyMode, map: CrazyMapId, count: number, skill: CrazySkill, watch?: (match: CrazyMatch) => void): CrazyMatch {
+function full(seed: number, mode: CrazyMode, map: CrazyMapId, count: number, skill: CrazySkill, watch?: (match: CrazyMatch) => void, goal?: CrazyGoal): CrazyMatch {
   const match = createCrazyMatch({
-    seed, mode, map, tune: { ...CRAZY_TUNE },
+    seed, mode, map, goal, tune: { ...CRAZY_TUNE },
     players: Array.from({ length: count }, (_, i) => ({ team: (i % 2) as 0 | 1, kit: (['spray', 'mask', 'poop'] as const)[i % 3] })),
   });
   return play(match, match.players.map(() => skill), 60 * 400, seed, watch);
@@ -399,6 +399,33 @@ test('규칙과 연습 상대는 어느 PC 에서나 같은 답이 나오는 셈
       const odd = text.match(/Math\.(?!(?:abs|ceil|floor|max|min|round|sign)\b)\w+|\bDate\b|\bperformance\b|from 'three/g) ?? [];
       assert.deepEqual(odd, [], `${dir}/${name}`);
     }
+  }
+});
+
+test('터져서 떠나 있는 동안에는 아무 키도 누르지 않고, 다시 나오면 곧 움직인다', () => {
+  const match = arena(2, { goal: { kind: 'lives', count: 3 } }), bot = createCrazyBot(0, { skill: 1, seed: 4 }), p = match.players[0];
+  put(match, 0, 5, 5);
+  Object.assign(p, { state: 'caught', caughtAt: 0, popAt: 1 });
+  stepCrazy(match, [IDLE, IDLE]);
+  assert.equal(p.state, 'away');
+  while (p.state === 'away') {
+    const input = bot.think(match);
+    assert.deepEqual(input, IDLE);
+    stepCrazy(match, [input, IDLE]);
+  }
+  const { x, z } = p;
+  play(match, [1, null], 60, 4);
+  assert.ok(Math.abs(p.x - x) + Math.abs(p.z - z) > 0.5 || match.balloons.length > 0);
+});
+
+test('목숨제와 점수전도 연습 상대끼리 끝까지 간다', () => {
+  for (const [mode, map, count] of [['solo', 'office', 4], ['team', 'town', 8]] as const) {
+    const lives = full(31, mode, map, count, 1, undefined, { kind: 'lives', count: 3 });
+    assert.ok(lives.over && lives.over.at <= 330 * 60, `목숨 ${mode} ${map}: ${lives.tick / 60}초`);
+    assert.ok(Math.max(...lives.players.map((p) => p.tally.fell)) === 3);
+    const time = full(32, mode, map, count, 1, undefined, { kind: 'time', count: 2 });
+    assert.equal(time.over!.at, 2 * 60 * 60);
+    assert.ok(time.players.reduce((sum, p) => sum + p.tally.fell, 0) >= 4, `점수 ${mode} ${map}`);
   }
 });
 

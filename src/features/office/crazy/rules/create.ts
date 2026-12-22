@@ -3,13 +3,16 @@ import { nextRandom } from '../../../playground/arcade/games/prng.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from './maps.ts';
 import { CRAZY_FIXED } from './tune.ts';
 import { CRAZY_CELLS, ITEM } from './types.ts';
-import type { CrazyKit, CrazyMapId, CrazyMatch, CrazyMode, CrazyPlayer, CrazyTune } from './types.ts';
+import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMatch, CrazyMode, CrazyPlayer, CrazyTune } from './types.ts';
 
 export interface CrazySetup {
   seed: number;
   mode: CrazyMode;
   map: CrazyMapId;
   tune: CrazyTune;
+  /** 없으면 목숨 하나 · 보통 빠르기다. */
+  goal?: CrazyGoal;
+  pace?: number;
   /** 자리 차례대로. 개인전에서는 team 을 보지 않는다. spot 은 시작 자리의 번호이고, 하나라도 없으면 누가 어디인지를 씨앗이 정한다. */
   players: readonly { team: 0 | 1; kit: CrazyKit; spot?: number }[];
 }
@@ -31,9 +34,9 @@ function shuffled<T>(list: readonly T[], match: { rng: number }): T[] {
 }
 
 export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
-  const { mode, players } = setup, { w, h, blocks, spawns } = CRAZY_MAPS[setup.map];
+  const { mode, players, goal = { kind: 'lives', count: 1 }, pace = 1 } = setup, { w, h, blocks, spawns } = CRAZY_MAPS[setup.map];
   const match: CrazyMatch = {
-    tick: 0, rng: setup.seed | 0, nextId: 1, mode, map: setup.map, w, h, tune: { ...setup.tune },
+    tick: 0, rng: setup.seed | 0, nextId: 1, mode, goal: { ...goal }, pace, map: setup.map, w, h, tune: { ...setup.tune },
     blocks: [...blocks], items: new Array<number>(CRAZY_CELLS).fill(0),
     balloons: [], jets: [], poops: [], tosses: [], puffs: [], lobs: [], peels: [], treasureAt: 0, closing: null, players: [], over: null,
   };
@@ -46,11 +49,11 @@ export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
     const spot = spots ? spots[mode === 'team' ? p.team : 0].pop()! : p.spot!, [x, z] = spawns[spot];
     return {
       seat, team: mode === 'team' ? p.team : seat, spot, x, z, face: 2, moving: false, walked: 0,
-      state: 'on', safeUntil: 0, caughtAt: 0, popAt: 0, outAt: 0,
+      state: 'on', lives: goal.kind === 'lives' ? goal.count : 1, safeUntil: 0, caughtAt: 0, caughtBy: -1, popAt: 0, outAt: 0, backAt: 0,
       reach: CRAZY_FIXED.reach, cap: CRAZY_FIXED.cap, slippers: 0, boot: false, glove: false, hand: p.kit === 'poop' ? [ITEM.poop, ITEM.poop] : [],
       hush: 0, colaUntil: 0, curse: 0, curseFrom: 0, curseUntil: 0, slide: 0, ride: 0, kit: p.kit === 'poop' ? 'none' : p.kit,
       taken: [], want: 0, aim: 0, push: 0, pushDir: 0, flushed: -1, held: { dir: 0, alt: 0, drop: false, toss: false, use: false },
-      window: 2, puffAt: 0, tally: { caught: 0, self: 0, saved: 0 },
+      window: 2, puffAt: 0, tally: { caught: 0, self: 0, saved: 0, fell: 0, score: 0 },
     };
   });
   return match;

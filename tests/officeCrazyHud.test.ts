@@ -24,6 +24,34 @@ test('시계: 조여 오기까지의 시간을 세고, 조여 오는 동안은 �
   assert.deepEqual(clock(), { label: '방귀가 끝까지 찼어요', time: '', hurry: true });
 });
 
+test('시계: 점수전은 남은 시간을 센다. 판이 빠르면 모든 초가 실제 시간으로 보인다', () => {
+  const match = arena(2, { goal: { kind: 'time', count: 3 }, pace: 1.5 }), clock = () => crazyHud(match, [0], NAMES).clock;
+  assert.deepEqual(clock(), { label: '남은 시간', time: '3:00', hurry: false });
+  match.tick = (3 * 60 - 10) * 90;
+  assert.deepEqual(clock(), { label: '남은 시간', time: '0:10', hurry: true });
+  const quick = arena(2, { pace: 1.5 });
+  grantCrazy(quick, 0, ITEM.cola);
+  assert.deepEqual([crazyHud(quick, [0], NAMES).clock.time, crazyHud(quick, [0], NAMES).mine[0].spells[0].left], ['1:40', 6]);
+});
+
+test('사람마다의 수: 목숨이 여럿이면 남은 목숨, 점수전이면 점수이고, 팀전이면 팀의 합도 보인다. 목숨이 하나뿐이면 없다', () => {
+  const counts = (match: CrazyMatch) => { const { counts: each, sums } = crazyHud(match, [0], NAMES); return { each, sums }; }, teams = { mode: 'team', teams: [0, 0, 1, 1] } as const;
+  assert.deepEqual(counts(arena(3)), { each: [null, null, null], sums: null });
+  const lives = arena(4, { ...teams, teams: [...teams.teams], goal: { kind: 'lives', count: 3 } });
+  lives.players[1].lives = 1;
+  assert.deepEqual(counts(lives), { each: [3, 1, 3, 3], sums: [4, 6] });
+  const time = arena(4, { ...teams, teams: [...teams.teams], goal: { kind: 'time', count: 3 } });
+  time.players[0].tally.score = 5; time.players[1].tally.score = -1; time.players[3].tally.score = 2;
+  assert.deepEqual(counts(time), { each: [5, -1, 0, 2], sums: [4, 2] });
+  assert.deepEqual(counts(arena(2, { goal: { kind: 'time', count: 3 } })), { each: [0, 0], sums: null });
+});
+
+test('터져서 떠나 있는 동안에는 언제 다시 나오는지 알린다', () => {
+  const said = (goal: CrazyMatch['goal']) => { const match = arena(2, { goal }); Object.assign(match.players[0], { state: 'away', lives: 2, backAt: 170 }); return crazyHud(match, [0], NAMES).alerts; };
+  assert.deepEqual(said({ kind: 'lives', count: 3 }), ['3초 뒤에 다시 나와요. 남은 목숨은 2개예요']);
+  assert.deepEqual(said({ kind: 'time', count: 3 }), ['3초 뒤에 다시 나와요']);
+});
+
 test('시계: 판이 끝나면 더 세지 않는다', () => {
   for (const tick of [100, 9400]) {
     const match = arena(2);
@@ -136,6 +164,15 @@ test('마지막 사람들이 한꺼번에 터졌는데 이긴 편이 있으면, 
   solo.over = { at: 1, winner: 2 }; team.over = { at: 1, winner: 0 };
   assert.deepEqual(crazyVerdict(solo, [0], NAMES), { tone: 'lose', title: '졌어요', sub: '한꺼번에 터졌어요. 적을 더 많이 가둔 사람: 뿡대리' });
   assert.deepEqual(crazyVerdict(team, [0], NAMES), { tone: 'win', title: '이겼어요!', sub: '한꺼번에 터졌어요. 적을 더 많이 가둔 팀: 파랑 팀' });
+});
+
+test('점수전의 결과: 점수를 높은 쪽부터 적고, 점수가 같았으면 왜 이겼는지 말한다', () => {
+  const score = (match: CrazyMatch, tallies: [score: number, fell: number][], winner: number) => { tallies.forEach(([points, fell], i) => Object.assign(match.players[i].tally, { score: points, fell })); match.over = { at: 1, winner }; return crazyVerdict(match, [0], NAMES); };
+  const goal = { kind: 'time', count: 3 } as const, solo = () => arena(4, { goal }), team = () => arena(4, { mode: 'team', teams: [0, 1, 0, 1], goal });
+  assert.deepEqual(score(solo(), [[2, 0], [5, 0], [-1, 0], [0, 0]], 1), { tone: 'lose', title: '졌어요', sub: '옆 사람 5점 · 한솔 2점 · 가스과장 0점' });
+  assert.deepEqual(score(team(), [[2, 0], [5, 0], [4, 0], [-1, 0]], 0), { tone: 'win', title: '이겼어요!', sub: '파랑 팀 6점 · 빨강 팀 4점' });
+  assert.deepEqual(score(team(), [[2, 1], [5, 2], [3, 0], [0, 2]], 0), { tone: 'win', title: '이겼어요!', sub: '파랑 팀 5점 · 빨강 팀 5점. 덜 터진 쪽이 이겼어요' });
+  assert.deepEqual(score(solo(), [[2, 1], [2, 1], [0, 0], [0, 0]], -1), { tone: 'draw', title: '비겼어요', sub: '점수도 터진 수도 같아요' });
 });
 
 test('끝난 판의 사람 목록: 이긴 편은 탈락이 아니라 이긴 것으로 보인다', () => {

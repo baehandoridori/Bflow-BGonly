@@ -23,6 +23,10 @@ export const CRAZY_FIXED = {
   closeWarn: 120, puffWarn: 48, puffLen: 6,
   /** 지면 흩어지는 아이템. */
   scatter: 5,
+  /** 다시 나오기까지의 틱 · 나온 뒤 안 갇히는 틱 · 목숨이 하나 늘 때마다 조여 오는 때가 늦어지는 초. */
+  back: 180, backSafe: 120, closeLate: 40,
+  /** 한 사람 몫의 아이템이 떨어지는 간격(틱). 여덟이면 2초에 하나꼴이다. */
+  gift: 960,
   /** 풍선 키를 기억하는 틱. */
   want: 8,
   /** 벨트가 한 칸을 실어 가는 틱 · 차인 풍선이 한 칸을 구르는 틱 · 변기에 놓인 풍선이 내려가기까지의 틱 · 보물칸이 다시 차기까지의 틱. */
@@ -41,6 +45,9 @@ export const CRAZY_FIXED = {
 
 /** 어떤 아이템이 얼마나 자주 나오는지. 번호는 types.ts 의 ITEM 이다. */
 export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 26, 24, 11, 19, 7, 4, 7, 6, 2, 8, 7, 9, 5, 6];
+
+/** 판의 빠르기: 느긋 · 보통 · 미친. */
+export const CRAZY_PACES: readonly number[] = [0.8, 1, 1.5];
 
 export type CrazyTuneKey = keyof CrazyTune;
 export interface CrazyTuneRange { label: string; unit: string; min: number; max: number; step: number }

@@ -25,7 +25,7 @@ import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
 import type { CrazyAngle, CrazyArtKey } from '../render/crazyArt';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../rules/maps';
-import type { CrazyKit, CrazyMapId, CrazyMode } from '../rules/types';
+import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode } from '../rules/types';
 import { CrazyGuide } from './CrazyGuide';
 import { Choice, KeyCap, KeyHelp, useBoardFit } from './CrazyParts';
 import { CrazyIcon } from './CrazyPixels';
@@ -39,6 +39,15 @@ const MODES: readonly { id: CrazyMode; name: string; hint: string }[] = [
   { id: 'solo', name: '개인전', hint: '끝까지 혼자 버티면 이겨요. 구해 줄 사람은 없어요.' },
   { id: 'team', name: '팀전', hint: '갇힌 우리 팀에 닿으면 살려 줘요. 우리 팀 방귀에도 갇혀요.' },
 ];
+const GOALS: readonly { id: CrazyGoal['kind']; name: string; hint: string }[] = [
+  { id: 'lives', name: '버티기', hint: '끝까지 남은 쪽이 이겨요.' },
+  { id: 'time', name: '점수전', hint: '시간 안에 적을 많이 터뜨린 쪽이 이겨요. 제 방귀에 터지면 1점 깎여요.' },
+];
+/** 목숨이 둘 이상일 때의 말. */
+const AGAIN = '터져도 3초 뒤에 다시 나와요. 먹은 것은 다섯 개까지 흘려요.';
+const LIVES = [1, 2, 3, 4, 5].map((id) => ({ id, name: String(id), hint: id === 1 ? '한 번 터지면 끝이에요.' : AGAIN }));
+const MINUTES = [2, 3, 4, 5].map((id) => ({ id, name: `${id}분`, hint: '몇 번을 터져도 3초 뒤에 다시 나와요.' }));
+const PACES = [{ id: 0, name: '느긋', hint: '모든 것이 조금 천천히 움직여요.' }, { id: 1, name: '보통', hint: '모든 것이 제 빠르기로 움직여요.' }, { id: 2, name: '미친', hint: '모든 것이 한 배 반 빨라져요.' }];
 const KITS: readonly { id: CrazyKit; name: string; art: CrazyArtKey; hint: string }[] = [
   { id: 'spray', name: '방향제', art: 'spray', hint: '갇혔을 때 뿌리면 혼자 빠져나와요.' },
   { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요.' },
@@ -253,7 +262,7 @@ export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs
   useEffect(() => () => clearTimeout(glance.current), []);
 
   const colorOf = (at: number) => (team ? CRAZY_TEAM_COLORS[CRAZY_SIDES[at]] : CRAZY_SEAT_COLORS[at]);
-  const free = room.seats.map((_, at) => at).filter((at) => !room.seats[at]), guestAt = seatsOf('guest')[0];
+  const timed = room.goal === 'time', free = room.seats.map((_, at) => at).filter((at) => !room.seats[at]), guestAt = seatsOf('guest')[0];
   const status = blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 모두 따라 준비해요.');
   return (
     <section
@@ -321,11 +330,16 @@ export function CrazyRoomScreen({ room, change, artOf, air, back, prefs, onPrefs
         <aside className="cz-east" aria-label="고르기">
           <div className="cz-rows">
             <Choice label="방식" options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
+            <Choice label="승패" options={GOALS} value={room.goal} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />
+            {timed
+              ? <Choice key="time" label="시간" options={MINUTES} value={room.minutes} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />
+              : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
+            <Choice label="빠르기" options={PACES} value={room.pace} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
             <Choice label="연습 상대" options={SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
             <Choice label="사람" options={HANDS} value={mine.length as 1 | 2} onPick={(hands) => { if (hands === 2) change({ type: 'guest' }); else if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); }} onHint={setHint} />
             {mine.map((at, pad) => <Choice key={at} label={pad === 0 ? '비상용' : '옆 사람 것'} options={KIT_PICKS} value={room.seats[at]!.kit} onPick={(kit) => change({ type: 'kit', at, kit })} onHint={setHint} />)}
           </div>
-          <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? MODES.find(({ id }) => id === room.mode)!.hint}</p>
+          <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (timed ? GOALS[1].hint : room.lives > 1 ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
           <span className="cz-spring" />
           <KeyHelp names={mine.map((at) => room.seats[at]!.name)} />
           <p className="cz-status" role="status" data-stop={blocked ? true : undefined}>{status}</p>

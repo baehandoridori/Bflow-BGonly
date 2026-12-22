@@ -1,6 +1,7 @@
 /** 방의 무대(crazyLounge.ts)와 화면의 공기(render/crazyAir.ts)가 쓰는 셈. 화면의 자리는 놀이판 그림의 왼쪽 위에서 잰 몫(0~1)이다. */
 import { boardLayout } from './render/CrazyBoard.ts';
 import { lastRing, ringTick } from './rules/gas.ts';
+import { goalTick } from './rules/lives.ts';
 import { CRAZY_MAPS } from './rules/maps.ts';
 import { CRAZY_TPS } from './rules/types.ts';
 import type { CrazyDir, CrazyMapId, CrazyMatch, CrazySize } from './rules/types.ts';
@@ -37,13 +38,13 @@ export function settle({ w, h }: CrazySize, ms: number, x: number, z: number): n
   return Math.min(1, Math.max(0, 1 - (ms - Math.hypot(x - (w - 1) / 2, z - (h - 1) / 2) * 34) / 240));
 }
 
-/** 공기의 짙기: 처음 · 조여 오기 시작할 때 · 끝까지 찼을 때. 앞의 것은 조여 오기 SOON 초 앞부터 짙어진다. */
-const FRESH = 0.12, CLOSING = 0.36, FULL = 0.85, SOON = 40 * CRAZY_TPS;
+/** 공기의 짙기: 처음 · 조여 오기 시작할 때 · 끝까지 찼을 때 · 점수전이 끝날 때. 조여 오거나 끝나기 SOON 초 앞부터 짙어진다. */
+const FRESH = 0.12, CLOSING = 0.36, FULL = 0.85, LATE = 0.55, SOON = 40 * CRAZY_TPS;
 
-/** 판 바깥의 공기가 얼마나 찼는지(0~1). 조여 올 때가 가까울수록, 조여 올수록 짙고, 끝난 판은 끝난 때 그대로다. */
+/** 판 바깥의 공기가 얼마나 찼는지(0~1). 조여 올 때(점수전이면 끝날 때)가 가까울수록, 조여 올수록 짙고, 끝난 판은 끝난 때 그대로다. */
 export function crazyPressure(match: CrazyMatch): number {
   if (match.over) return crazyPressure({ ...match, tick: match.over.at, over: null });
   const first = ringTick(match, 0), last = ringTick(match, lastRing(match)), { tick } = match, part = (from: number, to: number) => Math.min(1, Math.max(0, (tick - from) / Math.max(1, to - from)));
-  const soon = match.closing ? 1 : part(first - SOON, first), level = FRESH + (CLOSING - FRESH) * soon + (FULL - CLOSING) * (tick > first ? part(first, last) : 0);
+  const end = goalTick(match), soon = match.closing ? 1 : part(first - SOON, first), level = end < Infinity ? FRESH + (LATE - FRESH) * part(end - SOON, end) : FRESH + (CLOSING - FRESH) * soon + (FULL - CLOSING) * (tick > first ? part(first, last) : 0);
   return Math.round(level * 50) / 50;
 }

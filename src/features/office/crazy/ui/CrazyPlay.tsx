@@ -13,6 +13,7 @@ import { createSeed } from '../../../playground/arcade/games/prng';
 import { OfficeFocusPick, isOfficeShortcutChord } from '../../domain/officeInput';
 import type { CrazySkill } from '../bots/brain';
 import { CRAZY_TEAM_NAMES, crazyHud } from '../crazyHud';
+import type { CrazyHud } from '../crazyHud';
 import { CRAZY_ITEMS } from '../crazyItems';
 import { crazyKeyNames, crazyOwnsKey, crazyPlayKey } from '../crazyKeys';
 import type { CrazyPrefs } from '../crazyPrefs';
@@ -24,6 +25,7 @@ import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
 import { createCrazyMatch } from '../rules/create';
 import type { CrazySetup } from '../rules/create';
+import type { CrazyGoal } from '../rules/types';
 import { CrazyBag } from './CrazyBag';
 import { KeyHelp, useBoardFit } from './CrazyParts';
 import { CrazyFace, CrazyIcon } from './CrazyPixels';
@@ -50,9 +52,18 @@ export interface CrazyPlayProps {
 }
 
 const IDLE_NET = { second: 0, minute: 0, minutesPerDay: null };
-const STATE_WORD = { on: '', caught: '갇힘', out: '탈락', won: '승리' } as const;
+const STATE_WORD = { on: '', caught: '갇힘', away: '', out: '탈락', won: '승리' } as const;
 /** 처음 주운 아이템의 설명이 떠 있는 시간(ms). */
 const LESSON = 3200;
+
+/** 이름 옆에 적는 것: 갇힘 · 탈락 · 승리, 아니면 남은 목숨(막대)이나 점수. 점수전이 끝나면 이긴 사람도 점수로 보인다. */
+function Standing({ hud, seat, goal }: { hud: CrazyHud; seat: number; goal: CrazyGoal }) {
+  const state = hud.states[seat], count = hud.counts[seat], timed = goal.kind === 'time';
+  if (STATE_WORD[state] && !(timed && state === 'won')) return <small>{STATE_WORD[state]}</small>;
+  if (count === null) return null;
+  if (timed) return <b data-top={(count > 0 && count === Math.max(...hud.counts.map(Number))) || undefined}>{count}</b>;
+  return <span className="cz-lives" role="img" aria-label={`목숨 ${count}개`}>{Array.from({ length: goal.count }, (_, i) => <i key={i} data-on={i < count || undefined} />)}</span>;
+}
 
 export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, prefs, onPrefs, onLeave, onDone }: CrazyPlayProps) {
   const root = useRef<HTMLElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
@@ -157,7 +168,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   }, [pick, sound]);
 
   const report = useCallback(() => runner.current?.net.report() ?? IDLE_NET, []);
-  const team = setup.mode === 'team', groups = team ? ([0, 1] as const).map((side) => setup.players.flatMap((p, seat) => (p.team === side ? [seat] : []))) : [setup.players.map((_, seat) => seat)];
+  const { goal = { kind: 'lives', count: 1 } } = setup, timed = goal.kind === 'time', team = setup.mode === 'team', groups = team ? ([0, 1] as const).map((side) => setup.players.flatMap((p, seat) => (p.team === side ? [seat] : []))) : [setup.players.map((_, seat) => seat)];
   const people = mine.length, colorOf = (seat: number) => { const { team: side, spot = seat } = setup.players[seat]; return team ? CRAZY_TEAM_COLORS[side] : CRAZY_SEAT_COLORS[spot]; };
   const keys = <KeyHelp names={mine.map((seat) => names[seat])} />, taught = lesson === null ? null : CRAZY_ITEMS.get(lesson)!;
   return (
@@ -168,11 +179,11 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
         <section className="cz-plate cz-folks" aria-label="사람">
           {groups.map((seats, side) => (
             <div key={side} className="cz-group" style={team ? { '--who': CRAZY_TEAM_COLORS[side as 0 | 1] } as CSSProperties : undefined}>
-              {team && <h3>{CRAZY_TEAM_NAMES[side as 0 | 1]}<small>{seats.filter((seat) => hud.states[seat] !== 'out').length}명 남음</small></h3>}
+              {team && <h3>{CRAZY_TEAM_NAMES[side as 0 | 1]}{timed ? <b>{hud.sums![side]}</b> : <small>{hud.sums ? `목숨 ${hud.sums[side]}개` : `${seats.filter((seat) => hud.states[seat] !== 'out').length}명 남음`}</small>}</h3>}
               <ul>
                 {seats.map((seat) => (
                   <li key={seat} data-state={hud.states[seat]} data-mine={mine.includes(seat) || undefined} title={names[seat]} style={{ '--who': colorOf(seat), '--breath': hud.breath[seat] } as CSSProperties}>
-                    <CrazyFace art={looks[seat].art} /><span>{names[seat]}</span>{STATE_WORD[hud.states[seat]] && <small>{STATE_WORD[hud.states[seat]]}</small>}
+                    <CrazyFace art={looks[seat].art} /><span>{names[seat]}</span><Standing hud={hud} seat={seat} goal={goal} />
                   </li>
                 ))}
               </ul>
@@ -213,7 +224,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
       {panel && (
         <CrazyTunePanel
           tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} skill={skill} onSkill={onSkill} report={report} onRelease={toBoard}
-          onGive={(items, times) => runner.current?.give(items, times)} onCloseIn={() => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
+          onGive={(items, times) => runner.current?.give(items, times)} onCloseIn={timed ? null : () => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
         />
       )}
       {phase === 'paused' && (

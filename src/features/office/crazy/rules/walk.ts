@@ -9,7 +9,7 @@
  */
 import { CRAZY_MAPS, nextToilet } from './maps.ts';
 import { CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, beltOf, cellOf, inCrazy } from './types.ts';
+import { BLOCK, CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, beltOf, cellOf, inCrazy, onBoard } from './types.ts';
 import type { CrazyDir, CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPoop } from './types.ts';
 
 const EPS = 1e-9;
@@ -177,7 +177,7 @@ export function settlePasses(match: CrazyMatch): void {
   for (const thing of [...match.balloons, ...match.poops, ...match.peels]) {
     if (thing.pass === 0) continue;
     for (const p of match.players) {
-      if ((thing.pass & (1 << p.seat)) !== 0 && (p.state === 'out' || !overlapsCell(p, thing.x, thing.z))) thing.pass &= ~(1 << p.seat);
+      if ((thing.pass & (1 << p.seat)) !== 0 && (!onBoard(p) || !overlapsCell(p, thing.x, thing.z))) thing.pass &= ~(1 << p.seat);
     }
   }
 }
@@ -185,6 +185,6 @@ export function settlePasses(match: CrazyMatch): void {
 /** 지금 그 칸에 걸쳐 있는 사람들의 비트. */
 export function bodiesOn(match: CrazyMatch, x: number, z: number): number {
   let bits = 0;
-  for (const p of match.players) if (p.state !== 'out' && overlapsCell(p, x, z)) bits |= 1 << p.seat;
+  for (const p of match.players) if (onBoard(p) && overlapsCell(p, x, z)) bits |= 1 << p.seat;
   return bits;
 }

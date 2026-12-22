@@ -3,13 +3,14 @@ import { chainBlasts, eachArmCell, strikesOf } from './blast.ts';
 import { drawCrazy } from './create.ts';
 import { restOf, rollBalloons } from './floor.ts';
 import { closeRing, closeTick, gasAt, gasNow, lastRing, puffReach, ringTick, settleClosing } from './gas.ts';
-import { take } from './items.ts';
+import { drawItem, take } from './items.ts';
+import { comeBack, judge, lose, restock } from './lives.ts';
 import { balloonsOf, landLobs, lob } from './lob.ts';
 import { CRAZY_MAPS } from './maps.ts';
 import { handleHand, landPoops, poopBreaks } from './poop.ts';
 import { slip, turned, wear } from './tricks.ts';
-import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, cellOf } from './types.ts';
+import { CRAZY_FIXED } from './tune.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, cellOf, onBoard } from './types.ts';
 import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPuff } from './types.ts';
 import { bodiesOn, overlapsCell, poopAt, rideFloor, settlePasses, walkCrazy } from './walk.ts';
 
@@ -24,6 +25,7 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
   match.tick++;
   match.jets = match.jets.filter((jet) => match.tick < jet.until);
   match.puffs = match.puffs.filter((puff) => match.tick < puff.until);
+  if (!match.over) comeBack(match, events);
   for (const p of match.players) {
     const keys = inputs[p.seat] ?? REST, input = p.slide !== 0 ? REST : p.state === 'on' && p.curse === CURSE.turn ? turned(keys) : keys;
     if (p.state === 'on') {
@@ -35,11 +37,12 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
       release(match, p, match.tune.saved);
       events.push({ t: 'spray', seat: p.seat });
     }
-    if (p.state !== 'out') { walkCrazy(match, p, input, events); rideFloor(match, p, events); }
-    else haunt(match, p, input, events);
+    if (onBoard(p)) { walkCrazy(match, p, input, events); rideFloor(match, p, events); }
+    else if (p.state === 'out') haunt(match, p, input, events);
     p.held = { ...keys };
   }
   fillTreasure(match, events);
+  if (!match.over) restock(match, events);
   for (const p of match.players) if (p.state === 'on') { pick(match, p, events); drop(match, p, events); }
   settlePasses(match);
   slip(match, events);
@@ -101,10 +104,10 @@ function fillTreasure(match: CrazyMatch, events: CrazyEvent[]): void {
   events.push({ t: 'treasure', x: treasure % CRAZY_W, z: Math.floor(treasure / CRAZY_W) });
 }
 
-/** 조절판의 '아이템 받기': 서 있는 자리에서 주운 것과 같다. 진 사람은 받지 않는다. */
+/** 조절판의 '아이템 받기': 서 있는 자리에서 주운 것과 같다. 판 위에 없는 사람은 받지 않는다. */
 export function grantCrazy(match: CrazyMatch, seat: number, item: number): CrazyEvent[] {
   const p = match.players[seat];
-  if (p.state === 'out') return [];
+  if (!onBoard(p)) return [];
   const events: CrazyEvent[] = [{ t: 'pick', seat, x: Math.round(p.x), z: Math.round(p.z), item }];
   take(match, p, item, events);
   return events;
@@ -154,15 +157,6 @@ function strikePoop(match: CrazyMatch, cell: number, strikes: number, events: Cr
   if (!poop || poopBreaks(poop, strikes, match.tick)) { smash(match, cell, ITEM.none, events); return; }
   poop.cracked = true;
   events.push({ t: 'crack', x, z });
-}
-
-function drawItem(match: CrazyMatch): number {
-  let left = drawCrazy(match) * CRAZY_ITEM_WEIGHTS.reduce((sum, w) => sum + w, 0);
-  for (let item = 1; item < CRAZY_ITEM_WEIGHTS.length; item++) {
-    left -= CRAZY_ITEM_WEIGHTS[item];
-    if (left < 0) return item;
-  }
-  return ITEM.beaker;
 }
 
 // ── 조여 오기 · 창문 방구 ─────────────────────────────────────────────────────
@@ -229,7 +223,7 @@ function trap(match: CrazyMatch, events: CrazyEvent[]): void {
       continue;
     }
     const hit = gasAt(match, cellOf(Math.round(p.x), Math.round(p.z)), p.seat), by = hit?.owner ?? -1;
-    Object.assign(p, { state: 'caught', caughtAt: match.tick, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0, slide: 0 });
+    Object.assign(p, { state: 'caught', caughtAt: match.tick, caughtBy: by, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0, slide: 0 });
     if (by === p.seat) p.tally.self++;
     else if (by >= 0 && match.players[by].team !== p.team) match.players[by].tally.caught++;
     events.push({ t: 'caught', seat: p.seat, by, gas: hit?.kind ?? GAS.none });
@@ -255,41 +249,4 @@ function touch(match: CrazyMatch, events: CrazyEvent[]): void {
       events.push({ t: 'saved', seat: p.seat, by: friend.seat });
     } else if (foe) lose(match, p, foe.seat, events);
   }
-}
-
-/** 터져서 진다. 몸에 밴 것과 손에 든 것 가운데 몇 개가 빈 칸에 흩어진다. */
-function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: CrazyEvent[]): void {
-  Object.assign(p, { state: 'out', outAt: match.tick, ride: 0, moving: false, colaUntil: 0, curse: CURSE.none });
-  // 가까운 창문으로 간다. 막 터진 순간에 연타하던 키가 곧바로 듣지 않게 1초 뒤부터 뀔 수 있다.
-  p.window = CRAZY_MAPS[match.map].windows.reduce((best, x, i, all) => (Math.abs(x - p.x) < Math.abs(all[best] - p.x) ? i : best), 0);
-  p.puffAt = match.tick + CRAZY_TPS;
-  events.push({ t: 'popped', seat: p.seat, by });
-  const gas = gasNow(match), taken = [...p.taken, ...p.hand], cells: number[] = [];
-  const empty = match.blocks.flatMap((kind, cell) => {
-    const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
-    return kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0
-      && !match.balloons.some((b) => b.x === x && b.z === z) ? [cell] : [];
-  });
-  const one = <T>(list: T[]): T => list.splice(Math.floor(drawCrazy(match) * list.length), 1)[0];
-  for (let i = 0; i < CRAZY_FIXED.scatter && taken.length > 0 && empty.length > 0; i++) {
-    const cell = one(empty);
-    match.items[cell] = one(taken);
-    cells.push(cell);
-  }
-  if (cells.length > 0) events.push({ t: 'scatter', seat: p.seat, cells });
-}
-
-/** 한 편만 남았으면 끝이다. 마지막 편들이 같은 순간에 터졌으면 적을 더 많이 가둔 쪽이 이긴다. */
-function judge(match: CrazyMatch, events: CrazyEvent[]): void {
-  const alive = new Set(match.players.filter((p) => p.state !== 'out').map((p) => p.team));
-  if (alive.size > 1) return;
-  let winner = alive.size === 1 ? [...alive][0] : -1;
-  if (alive.size === 0) {
-    const last = [...new Set(match.players.filter((p) => p.outAt === match.tick).map((p) => p.team))];
-    const score = last.map((team) => match.players.reduce((sum, p) => sum + (p.team === team ? p.tally.caught : 0), 0));
-    const best = Math.max(...score);
-    if (score.filter((n) => n === best).length === 1) winner = last[score.indexOf(best)];
-  }
-  match.over = { at: match.tick, winner };
-  events.push({ t: 'over', winner });
 }

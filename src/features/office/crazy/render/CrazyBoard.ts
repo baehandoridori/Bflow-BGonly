@@ -13,7 +13,7 @@ import { closeTick, eachStink, gasNow, puffReach } from '../rules/gas.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { poopAim } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, beltOf, cellOf, inCrazy } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, beltOf, cellOf, inCrazy, onBoard } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer, CrazyPoop, CrazySize } from '../rules/types.ts';
 import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyRoomArt, eachBeltEdge } from './crazyArt.ts';
 import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
@@ -176,8 +176,10 @@ function framesOf(art: OfficeArt): Frames {
 interface Shown { p: CrazyPlayer; x: number; z: number; /** 덤불에 숨어 이 화면에 안 보인다. */ unseen: boolean }
 /** 풍선과 그것이 그려질 자리. */
 interface Ball { b: CrazyBalloon; spot: BalloonSpot }
-/** 사람이 변기에서 솟아나는 틱. */
-const RISE = 12;
+/** 사람이 변기에서 솟아나는 틱 · 위에서 떨어져 내려앉는 틱과 그 높이(도트). */
+const RISE = 12, FALL = 16, HIGH = 96;
+/** 떨어지기 시작하고 since 틱 뒤에 바닥에서 뜬 높이. */
+const falling = (since: number): number => (since < FALL ? (1 - (since / FALL) ** 2) * HIGH : 0);
 
 export class CrazyBoard {
   /** 이 키보드로 하는 사람의 자리. 이름을 또렷하게 하고, 겨눈 자리와 주운 것을 보여 준다. */
@@ -217,6 +219,9 @@ export class CrazyBoard {
   private before: { x: number; z: number }[] = [];
   private readonly slides = new Map<number, { dir: number; tick: number }>();
   private readonly hops = new Map<number, number>();
+  /** 위에서 떨어진 아이템(칸마다)과 다시 나온 사람(자리마다)의 그때. */
+  private readonly gifts = new Map<number, number>();
+  private readonly landed = new Map<number, number>();
   /** 굴러가고 실려 가는 풍선의 자리 · 변기에서 솟아난 사람(자리마다 그때). */
   private readonly path = new BalloonPath();
   private readonly trail = new SpeedTrail();
@@ -260,7 +265,7 @@ export class CrazyBoard {
   }
 
   /** 판을 새로 시작한다. */
-  reset(): void { this.fx.clear(); this.gas?.reset(); this.slides.clear(); this.hops.clear(); this.path.clear(); this.trail.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
+  reset(): void { this.fx.clear(); this.gas?.reset(); this.slides.clear(); this.hops.clear(); this.gifts.clear(); this.landed.clear(); this.path.clear(); this.trail.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
 
   dispose(): void { this.gas?.dispose(); }
 
@@ -297,6 +302,9 @@ export class CrazyBoard {
     return image;
   }
 
+  /** 덤불에 숨어 이 화면에 안 보이는지. */
+  private unseen(match: CrazyMatch, p: CrazyPlayer): boolean { return p.state === 'on' && !watching(match, this.mine, { x: p.x, z: p.z, seat: p.seat }); }
+
   /** 그 줄에 선 사람의 발. */
   private foot(z: number): number { return TOP + (z + 1) * this.layout.cellH - 4; }
 
@@ -317,6 +325,8 @@ export class CrazyBoard {
     const { fx, art } = this, { tick, players } = match;
     // 이름표 위와 몸 가운데.
     const at = (seat: number) => { const p = players[seat], [x, y] = this.spot(p.x, p.z); return { x, top: this.foot(p.z) - tagLift(p) - 13, mid: y - 14 }; };
+    /** 머리 위의 말. 덤불에 숨어 이 화면에 안 보이는 사람의 말은 뜨지 않는다. */
+    const say = (seat: number, text: string, color: string) => { const { x, top } = at(seat); if (!this.unseen(match, players[seat])) fx.say(tick, seat, x, top, text, color); };
     if (e.t === 'push') {
       const [sx, sz] = CRAZY_STEP[e.dir];
       this.slides.set(cellOf(e.x + sx, e.z + sz), { dir: e.dir, tick });
@@ -331,62 +341,65 @@ export class CrazyBoard {
       const p = at(e.seat), item = CRAZY_ITEMS.get(e.item)!, { kit } = players[e.seat];
       fx.burst(tick, p.x, p.mid, ['#fff6c9', '#ffe08a'], 5, 40, 0);
       if (this.mine.includes(e.seat)) {
-        if (e.item !== ITEM.egg) fx.say(tick, e.seat, p.x, p.top, e.item === ITEM.pharmacy ? (kit === 'mask' ? '마스크!' : '방향제!') : item.word, '#ffe79a'); // 달걀은 걸린 골탕을 말한다
+        if (e.item !== ITEM.egg) say(e.seat, e.item === ITEM.pharmacy ? (kit === 'mask' ? '마스크!' : '방향제!') : item.word, '#ffe79a'); // 달걀은 걸린 골탕을 말한다
         if (e.item !== ITEM.mh && e.item !== ITEM.pirate) fx.lift(tick, art[item.art], p.x, p.top - 13);
       }
     } else if (e.t === 'curse') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#a9d35c', '#7fae3a', '#ead9b4'], 14, 70, 0);
-      fx.say(tick, e.seat, p.x, p.top, CRAZY_CURSES[e.kind].word, '#d9f28a');
-      if (e.by >= 0) { const from = at(e.by); fx.say(tick, e.by, from.x, from.top, '휴, 넘겼다!', '#ffffff'); }
+      say(e.seat, CRAZY_CURSES[e.kind].word, '#d9f28a');
+      if (e.by >= 0) say(e.by, '휴, 넘겼다!', '#ffffff');
     } else if (e.t === 'kick') {
-      const p = at(e.seat);
       fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#ffe08a'], 8, 80, 0);
-      fx.say(tick, e.seat, p.x, p.top, '뻥!', '#ffe79a');
-    } else if (e.t === 'lob') { const p = at(e.seat); fx.say(tick, e.seat, p.x, p.top, '읏차!', '#ffc4d2'); }
+      say(e.seat, '뻥!', '#ffe79a');
+    } else if (e.t === 'lob') say(e.seat, '읏차!', '#ffc4d2');
     else if (e.t === 'land') fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#d9c2a5'], 7, 44, 0);
     else if (e.t === 'burp') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid - 6, ['#ffffff', '#cfe9f2', '#e8cfa8'], 14, 46, -60);
-      fx.say(tick, e.seat, p.x, p.top, '꺼어억~', '#ffd9b0');
+      say(e.seat, '꺼어억~', '#ffd9b0');
     } else if (e.t === 'slip') {
-      const p = at(e.seat);
       fx.burst(tick, ...this.spot(e.x, e.z), ['#ffd93f', '#fff3b0', '#e0a92a'], 12, 80);
-      fx.say(tick, e.seat, p.x, p.top, '미끄덩!', '#ffe79a');
+      say(e.seat, '미끄덩!', '#ffe79a');
     } else if (e.t === 'caught') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, GREEN, 10, 60, 0);
-      fx.say(tick, e.seat, p.x, p.top, e.gas === GAS.poop ? '우웩!' : '켁!', '#dff29a');
+      say(e.seat, e.gas === GAS.poop ? '우웩!' : '켁!', '#dff29a');
     } else if (e.t === 'saved') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#d9fff0', '#8fe9c7', '#ffffff'], 14, 80, 0);
-      fx.say(tick, e.seat, p.x, p.top, '살았다!', '#a6f3d6');
+      say(e.seat, '살았다!', '#a6f3d6');
     } else if (e.t === 'popped') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, GREEN, 24, 110, 40);
-      fx.say(tick, e.seat, p.x, p.top, '뿌웅!', '#ecf7ac');
+      say(e.seat, '뿌웅!', '#ecf7ac');
       fx.shake(tick, 2);
       fx.fling(tick, this.people[e.seat].frames.D0, p.x, p.mid - 8, players[e.seat].x < match.w / 2 ? -46 : 46, -230);
     } else if (e.t === 'ride-off') {
       const p = at(e.seat);
       fx.fling(tick, e.ride === 2 ? art.pirate : art.mh, p.x, p.mid, players[e.seat].face === 4 ? -60 : 60, -170);
-      fx.say(tick, e.seat, p.x, p.top, '대신 맞았다!', '#ffd1ff');
+      say(e.seat, '대신 맞았다!', '#ffd1ff');
     } else if (e.t === 'mask') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#ffffff', '#cfe9f2'], 10, 60, 0);
-      fx.say(tick, e.seat, p.x, p.top, '마스크!', '#e6f6ff');
+      say(e.seat, '마스크!', '#e6f6ff');
     } else if (e.t === 'spray') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#dff3fb', '#9fd3e6', '#ffffff'], 18, 90, 0);
-      fx.say(tick, e.seat, p.x, p.top, '칙—!', '#c9f1ff');
-    } else if (e.t === 'scatter') for (const cell of e.cells) this.hops.set(cell, tick);
+      say(e.seat, '칙—!', '#c9f1ff');
+    } else if (e.t === 'back') {
+      this.landed.set(e.seat, tick);
+      fx.burst(tick, at(e.seat).x, this.foot(e.z), ['#ffffff', '#d9c2a5'], 10, 60, 0);
+    } else if (e.t === 'score') say(e.seat, e.n > 0 ? '+1' : '−1', e.n > 0 ? '#ecf7ac' : '#ffb7a0');
+    else if (e.t === 'gift') this.gifts.set(cellOf(e.x, e.z), tick);
+     else if (e.t === 'scatter') for (const cell of e.cells) this.hops.set(cell, tick);
     else if (e.t === 'splat') { fx.burst(tick, ...this.spot(e.x, e.z), POOP_SHARDS, 18, 100); fx.shake(tick, 2); }
     else if (e.t === 'stink') fx.burst(tick, ...this.spot(e.x, e.z), ['#eedea0', '#d0ba62', '#a48c3e'], 16, 70, 0);
     else if (e.t === 'harden') fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#d9c2a5'], 6, 36, 0);
     else if (e.t === 'puff') fx.shake(tick, 2);
     else if (e.t === 'flush' || e.t === 'gulp') {
       for (const [x, z] of [[e.x, e.z], [e.toX, e.toZ]]) fx.burst(tick, ...this.spot(x, z), WATER, 12, 70, 200);
-      if (e.t === 'flush') { this.risen.set(e.seat, tick); if (this.mine.includes(e.seat)) fx.say(tick, e.seat, at(e.seat).x, at(e.seat).top, '쏴아—', '#c9efff'); }
+      if (e.t === 'flush') { this.risen.set(e.seat, tick); if (this.mine.includes(e.seat)) say(e.seat, '쏴아—', '#c9efff'); }
     } else if (e.t === 'treasure') { this.hops.set(cellOf(e.x, e.z), tick); fx.burst(tick, ...this.spot(e.x, e.z), ['#fff6c9', '#ffd76a', '#ffffff'], 18, 80, 0); }
   }
 
@@ -409,7 +422,7 @@ export class CrazyBoard {
     this.paintMarks(match, marks, glow, now, reduce);
     const people = match.players.map((p): Shown => {
       const from = this.before[p.seat] ?? p, k = Math.abs(p.x - from.x) + Math.abs(p.z - from.z) > 1.5 ? 1 : alpha; // 변기로 건너뛴 사이는 잇지 않는다
-      return { p, x: from.x + (p.x - from.x) * k, z: from.z + (p.z - from.z) * k, unseen: this.poses[p.seat]?.alpha === 0 || (p.state === 'on' && !watching(match, this.mine, { x: p.x, z: p.z, seat: p.seat })) };
+      return { p, x: from.x + (p.x - from.x) * k, z: from.z + (p.z - from.z) * k, unseen: this.poses[p.seat]?.alpha === 0 || this.unseen(match, p) };
     });
     const ground = groundOf(match), balls = match.balloons.flatMap((b): Ball[] => { const spot = this.path.at(ground, b, now); return watching(match, this.mine, { x: b.x, z: b.z, seat: b.owner, hush: b.hush }) ? [{ b, spot }] : []; });
     this.path.sweep(match.balloons);
@@ -615,7 +628,7 @@ export class CrazyBoard {
     if (item === ITEM.none || match.blocks[cell] !== BLOCK.none) return;
     const { cellH } = this.layout, image = this.art[CRAZY_ITEMS.get(item)!.art], big = item === ITEM.mh || item === ITEM.pirate;
     const cx = LEFT + x * CRAZY_CELL + 16, foot = TOP + (z + 1) * cellH, since = now - (this.hops.get(cell) ?? -99);
-    const hop = since < 18 ? Math.sin((since / 18) * Math.PI) * 16 : 0, bob = Math.round(Math.sin(now * 0.05 + x) * 1.4);
+    const hop = since < 18 ? Math.sin((since / 18) * Math.PI) * 16 : falling(now - (this.gifts.get(cell) ?? -99)), bob = Math.round(Math.sin(now * 0.05 + x) * 1.4);
     this.shadow(cx, foot - 5, 9, 2);
     this.low.drawImage(image, cx - (image.width >> 1), Math.round(foot - 13 - image.height + bob + (big ? 6 : 0) - hop));
   }
@@ -657,7 +670,7 @@ export class CrazyBoard {
   private paintPerson(match: CrazyMatch, { p, x, z }: Shown, now: number, reduce: boolean, ground = true): void {
     const { low: g, art } = this, { cellH } = this.layout, image = this.frame(match, p), side = this.side(match, p), pose = this.poses[p.seat], kept = g.globalAlpha * (pose?.alpha ?? 1), sunk = Math.max(0, 1 - (now - (this.risen.get(p.seat) ?? -RISE)) / RISE);
     const cx = Math.round(LEFT + x * CRAZY_CELL + 16), water = Math.round(TOP + (z + 1) * cellH - 4), foot = water + Math.round(sunk * 44);
-    const jump = match.over?.winner === p.team && !reduce, hop = pose ? Math.round(pose.lift) : Math.abs(Math.round(jump ? Math.sin(now * 0.16 + p.seat) * 7 : p.ride && p.moving ? Math.sin(now * 0.3) * 3 : 0));
+    const jump = match.over?.winner === p.team && !reduce, hop = pose ? Math.round(pose.lift) : Math.abs(Math.round(jump ? Math.sin(now * 0.16 + p.seat) * 7 : p.ride && p.moving ? Math.sin(now * 0.3) * 3 : falling(now - (this.landed.get(p.seat) ?? -99))));
     g.globalAlpha = kept;
     if (sunk > 0) { g.save(); g.beginPath(); g.rect(cx - 30, water - 100, 60, 98); g.clip(); } // 변기에서 솟아나는 동안은 물 밑이 안 보인다
     else if (ground) { this.pad(match, p, cx, foot); this.shadow(cx, foot - 1, 9, 2); }
@@ -760,7 +773,7 @@ export class CrazyBoard {
     out.drawImage(low.canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
     const hushed = this.fx.hushed(now);
     if (this.tags) for (const { p, x, z, unseen } of people) {
-      if (p.state === 'out' || unseen || hushed.includes(p.seat)) continue;
+      if (!onBoard(p) || unseen || hushed.includes(p.seat)) continue;
       const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = tagTop(this.foot(z), tagLift(p), label.height / scale);
       out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale));
     }

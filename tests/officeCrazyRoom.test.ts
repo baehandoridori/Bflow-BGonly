@@ -7,9 +7,13 @@ import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
+import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
+import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
+import type { CrazyGoal } from '../src/features/office/crazy/rules/types.ts';
+import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { canPlayCrazyArcade } from '../src/features/playground/featureFlag.ts';
 
 const open = (max = 8, quick = false) => crazyRoom({ title: '점심 내기', max, quick }, '한솔');
@@ -123,6 +127,7 @@ test('자리 · 팀 · 맵 · 방식을 바꾸면 준비가 풀린다. 비상용
   const all = everyone(open(4));
   const changes: CrazyRoomAction[] = [
     { type: 'leave', at: 2 }, { type: 'guest' }, { type: 'team', at: 1 }, { type: 'move', at: 0, to: 2 }, { type: 'map', map: 'store' }, { type: 'mode', mode: 'team' },
+    { type: 'goal', goal: 'time' }, { type: 'count', count: 3 }, { type: 'pace', pace: 2 },
   ];
   for (const action of changes) assert.doesNotMatch(ready(after(all, action)), /1/, action.type);
   assert.equal(ready(after(all, { type: 'kit', at: 0, kit: 'mask' }, { type: 'skill', skill: 2 })), '1111----');
@@ -130,6 +135,15 @@ test('자리 · 팀 · 맵 · 방식을 바꾸면 준비가 풀린다. 비상용
   assert.equal(after(all, { type: 'map', map: 'office' }), all);
   // 판에 들어갈 때도 풀린다 — 도중에 방으로 돌아와도 저절로 다시 시작하지 않는다.
   assert.equal(ready(after(all, { type: 'start' })), '0000----');
+});
+
+test('승패와 빠르기: 목숨의 수와 시간은 따로 기억하고, 판에는 고른 쪽만 들어간다', () => {
+  const room = open(), goals = (...actions: CrazyRoomAction[]) => crazyGoal(after(room, ...actions));
+  assert.deepEqual([crazyGoal(room), room.pace], [{ kind: 'lives', count: 1 }, 1]);
+  assert.deepEqual(goals({ type: 'count', count: 3 }), { kind: 'lives', count: 3 });
+  assert.deepEqual(goals({ type: 'count', count: 4 }, { type: 'goal', goal: 'time' }), { kind: 'time', count: 3 });
+  assert.deepEqual(goals({ type: 'goal', goal: 'time' }, { type: 'count', count: 5 }, { type: 'goal', goal: 'lives' }), { kind: 'lives', count: 1 });
+  for (const action of [{ type: 'goal', goal: 'lives' }, { type: 'count', count: 1 }, { type: 'pace', pace: 1 }] as const) assert.equal(after(room, action), room);
 });
 
 test('시작할 수 없으면 까닭을 말한다: 혼자 · 한쪽 팀이 빔', () => {
@@ -188,6 +202,7 @@ const bundle = await build({
     contents: `
       export { ClubLobby } from './src/features/office/club/ClubLobby';
       export { CrazyGame } from './src/features/office/crazy/ui/CrazyGame';
+      export { CrazyPlay } from './src/features/office/crazy/ui/CrazyPlay';
     `, resolveDir: process.cwd(), loader: 'tsx',
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic', packages: 'external', loader: { '.css': 'empty' }, alias: { '@': './src' },
@@ -195,9 +210,10 @@ const bundle = await build({
 const ui = { exports: {} as {
   ClubLobby: typeof import('../src/features/office/club/ClubLobby.tsx').ClubLobby;
   CrazyGame: typeof import('../src/features/office/crazy/ui/CrazyGame.tsx').CrazyGame;
+  CrazyPlay: typeof import('../src/features/office/crazy/ui/CrazyPlay.tsx').CrazyPlay;
 } };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
-const { ClubLobby, CrazyGame } = ui.exports;
+const { ClubLobby, CrazyGame, CrazyPlay } = ui.exports;
 const noop = () => {};
 
 test('로비의 칸은 미리보기에서만 보인다. 없을 때의 로비는 예전 그대로다', () => {
@@ -218,11 +234,26 @@ test('방: 여덟 자리와 고르는 것 · 채팅 · 준비가 있고, 바로 
   assert.match(room, /점심 내기/);
   assert.deepEqual([...room.matchAll(/data-spot="(\d)"/g)].map((found) => found[1]).sort(), [...'01234567']); // 시작 자리마다 사람이나 부르기 단추가 하나씩
   assert.equal(room.match(/연습 상대 부르기/g)!.length, 4);
-  for (const word of ['한솔', '뿡대리', '개인전', '팀전', ...Object.values(CRAZY_MAPS).map(({ short }) => short), '순한 맛', '방향제', '마스크', '응가 2개', '옆 사람', '준비', '자리 섞기', '아이템 설명', '로비로']) assert.ok(room.includes(word), word);
+  for (const word of ['한솔', '뿡대리', '개인전', '팀전', '승패', '버티기', '점수전', '목숨', '빠르기', '느긋', '미친', ...Object.values(CRAZY_MAPS).map(({ short }) => short), '순한 맛', '방향제', '마스크', '응가 2개', '옆 사람', '준비', '자리 섞기', '아이템 설명', '로비로']) assert.ok(room.includes(word), word);
   assert.match(room, /aria-label="방 채팅"/);
   assert.doesNotMatch(room + play, / disabled=""/);
   assert.match(play, /aria-label="놀이판"/);
   for (const word of ['방귀가 조여 오기까지', '내 아이템', '길이', '풍선', '속도', '안전화', '장갑', '탈것', '빈손', '규칙 조절판', '방으로']) assert.ok(play.includes(word), word);
+});
+
+test('판의 사람 목록: 목숨이 여럿이면 남은 목숨이, 점수전이면 점수와 남은 시간이 보인다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리', '가스과장', '트림주임'].map((name) => ({ name, art }));
+  const show = (goal?: CrazyGoal) => renderToStaticMarkup(React.createElement(CrazyPlay, {
+    setup: { seed: 1, mode: 'team', map: 'office', goal, tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: CRAZY_SIDES[spot], kit: 'none', spot })) },
+    looks, mine: [0], air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+  }));
+  const once = show(), lives = show({ kind: 'lives', count: 3 }), time = show({ kind: 'time', count: 2 });
+  assert.match(once, /2명 남음/);
+  assert.doesNotMatch(once, /목숨|점</);
+  assert.equal(lives.match(/aria-label="목숨 3개"/g)!.length, 4);
+  assert.match(lives, /목숨 6개/);
+  assert.match(time, /남은 시간<\/span><b>2:00/);
+  assert.equal(time.split('cz-folks')[1].split('</section>')[0].match(/<b>0<\/b>/g)!.length, 6); // 네 사람과 두 팀
 });
 
 test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {

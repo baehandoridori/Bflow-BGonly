@@ -85,6 +85,8 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-frame { position:relative; }
 .cz-frame > canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:10px; image-rendering:pixelated; }
 .cz-east .cz-rows { display:flex; flex-direction:column; gap:12px; }
+/* 규칙 넷과 사람 셋 사이를 띄운다. */
+.cz-room .cz-rows > :nth-child(5) { margin-top:10px; }
 .cz-room .cz-east > .cz-note { margin-top:14px; min-height:39px; transition:color var(--motion-fast) var(--ease-std); }
 .cz-note[data-live] { color:var(--text); }
 .cz-keys { align-self:flex-start; border-collapse:collapse; font-size:12px; }
@@ -168,9 +170,17 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-folks { display:flex; flex-direction:column; gap:12px; padding:8px; }
 .cz-group > h3 { display:flex; justify-content:space-between; margin:2px 4px 4px; color:var(--who); font-weight:700; }
 .cz-group > h3 > small { color:var(--soft); font-weight:500; }
+.cz-group > h3 > b { margin-right:4px; font-size:22px; line-height:18px; }
 .cz-group li { position:relative; display:flex; align-items:center; gap:9px; height:34px; padding:0 8px 0 4px; border-radius:5px; overflow:hidden; font-size:13px; transition:opacity var(--motion-slow) var(--ease-std); }
 .cz-group li > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cz-group li > small { font-size:11px; }
+.cz-group li > b { font-size:15px; font-weight:600; color:var(--soft); }
+.cz-group li > b[data-top] { color:var(--text); font-weight:800; }
+.cz-group li[data-state="won"] > b { color:var(--gas-ink); }
+.cz-group .cz-lives { flex:none; display:flex; gap:2px; }
+.cz-lives > i { width:4px; height:12px; background:var(--line); transition:background-color var(--motion-slow) var(--ease-std); }
+.cz-lives > i[data-on] { background:var(--text); }
+.cz-group li[data-state="away"] > * { opacity:.5; }
 .cz-group li[data-mine] > span { font-weight:700; }
 .cz-group li::after { content:''; order:-1; flex:none; width:4px; height:16px; margin:0 -3px 0 0; background:var(--who); }
 .cz-group li::before { content:''; position:absolute; inset:0; background:var(--gas); opacity:0; transform:scaleX(var(--breath)); transform-origin:0 0; transition:opacity var(--motion-base) var(--ease-std), transform 260ms linear; }
@@ -188,7 +198,7 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-bag { display:flex; flex-direction:column; gap:12px; }
 .cz-bag[data-small] > h3 { color:var(--who); font-weight:700; }
 .cz-bag > * { transition:opacity var(--motion-slow) var(--ease-std); }
-.cz-bag[data-state="out"] > :not(h3) { opacity:.35; }
+.cz-bag:is([data-state="out"], [data-state="away"]) > :not(h3) { opacity:.35; }
 .cz-bag[data-state="caught"] li[data-next] { box-shadow:0 0 0 2px var(--gas); }
 .cz-bag li { list-style:none; }
 .cz-bag .cz-icon { width:48px; height:48px; transition:opacity var(--motion-base) var(--ease-std); }
