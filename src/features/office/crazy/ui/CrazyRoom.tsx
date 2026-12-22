@@ -90,11 +90,13 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
   useEffect(() => {
     const fresh = room.chat.filter((line) => line.id >= heard.current && line.at !== null);
     heard.current = room.said;
-    log.current?.scrollTo({ top: log.current.scrollHeight });
     if (fresh.length === 0) return;
     setAloud((old) => [...old, ...fresh]);
     setTimeout(() => setAloud((old) => old.filter((line) => !fresh.includes(line))), BUBBLE);
   }, [room.chat, room.said]);
+
+  // 옆 사람이 들어오면 채팅 칸이 낮아진다. 그때도 마지막 말이 보이게.
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [room.chat, mine.length]);
 
   // 연습 상대의 말: 들어왔을 때 한마디, 내가 말하면 가끔 대꾸.
   const crowd = useRef(bots);

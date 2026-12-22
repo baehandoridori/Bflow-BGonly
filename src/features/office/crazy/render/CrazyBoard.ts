@@ -59,6 +59,9 @@ export function floorMarks(match: CrazyMatch): Map<number, CrazyMark> {
   return out;
 }
 
+/** 이름표의 위 끝(도트). lift 는 이름표의 아래 끝이 발에서 얼마나 위인지. 맨 윗줄에서도 판 안에 다 들어온다. */
+export const tagTop = (foot: number, lift: number, tall: number): number => Math.max(0, foot - lift - tall);
+
 /** 창문마다 서 있는 진 사람의 자리 번호. */
 export function windowSeats(match: CrazyMatch): number[][] {
   return CRAZY_WINDOWS.map((_, i) => match.players.filter((p) => p.state === 'out' && p.window === i).map((p) => p.seat));
@@ -219,33 +222,33 @@ export class CrazyBoard {
     else if (e.t === 'pick') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#fff6c9', '#ffe08a'], 5, 40, 0);
-      if (this.mine.includes(e.seat)) fx.say(tick, p.x, p.top, ITEM_WORD[e.item] ?? '', '#ffe79a');
+      if (this.mine.includes(e.seat)) fx.say(tick, e.seat, p.x, p.top, ITEM_WORD[e.item] ?? '', '#ffe79a');
     } else if (e.t === 'caught') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, GREEN, 10, 60, 0);
-      fx.say(tick, p.x, p.top, e.gas === GAS.poop ? '우웩!' : '켁!', '#dff29a');
+      fx.say(tick, e.seat, p.x, p.top, e.gas === GAS.poop ? '우웩!' : '켁!', '#dff29a');
     } else if (e.t === 'saved') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#d9fff0', '#8fe9c7', '#ffffff'], 14, 80, 0);
-      fx.say(tick, p.x, p.top, '살았다!', '#a6f3d6');
+      fx.say(tick, e.seat, p.x, p.top, '살았다!', '#a6f3d6');
     } else if (e.t === 'popped') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, GREEN, 24, 110, 40);
-      fx.say(tick, p.x, p.top, '뿌웅!', '#ecf7ac');
+      fx.say(tick, e.seat, p.x, p.top, '뿌웅!', '#ecf7ac');
       fx.shake(tick, 2);
       fx.fling(tick, this.people[e.seat].frames.D0, p.x, p.mid - 8, players[e.seat].x < CRAZY_W / 2 ? -46 : 46, -230);
     } else if (e.t === 'ride-off') {
       const p = at(e.seat);
       fx.fling(tick, e.ride === 2 ? art.pirate : art.mh, p.x, p.mid, players[e.seat].face === 4 ? -60 : 60, -170);
-      fx.say(tick, p.x, p.top, '대신 맞았다!', '#ffd1ff');
+      fx.say(tick, e.seat, p.x, p.top, '대신 맞았다!', '#ffd1ff');
     } else if (e.t === 'mask') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#ffffff', '#cfe9f2'], 10, 60, 0);
-      fx.say(tick, p.x, p.top, '마스크!', '#e6f6ff');
+      fx.say(tick, e.seat, p.x, p.top, '마스크!', '#e6f6ff');
     } else if (e.t === 'spray') {
       const p = at(e.seat);
       fx.burst(tick, p.x, p.mid, ['#dff3fb', '#9fd3e6', '#ffffff'], 18, 90, 0);
-      fx.say(tick, p.x, p.top, '칙—!', '#c9f1ff');
+      fx.say(tick, e.seat, p.x, p.top, '칙—!', '#c9f1ff');
     } else if (e.t === 'scatter') for (const cell of e.cells) this.hops.set(cell, tick);
     else if (e.t === 'splat') { fx.burst(tick, ...this.spot(e.x, e.z), SHARDS[BLOCK.poop], 18, 100); fx.shake(tick, 2); }
     else if (e.t === 'harden') fx.burst(tick, ...this.spot(e.x, e.z), ['#ffffff', '#d9c2a5'], 6, 36, 0);
@@ -486,11 +489,12 @@ export class CrazyBoard {
     out.imageSmoothingEnabled = false;
     out.clearRect(0, 0, out.canvas.width, out.canvas.height);
     out.drawImage(low.canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
+    const hushed = this.fx.hushed(now);
     for (const { p, x, z } of people) {
-      if (p.state === 'out') continue;
-      const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = this.foot(z) - tagLift(p);
+      if (p.state === 'out' || hushed.includes(p.seat)) continue;
+      const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = tagTop(this.foot(z), tagLift(p), label.height / scale);
       out.globalAlpha = mine ? 1 : 0.86;
-      out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale - label.height));
+      out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale));
     }
     out.textAlign = 'center'; out.textBaseline = 'middle'; out.lineJoin = 'round';
     out.font = `800 ${Math.round(10 * scale)}px ${FONT}`;

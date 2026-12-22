@@ -120,7 +120,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'end': {
       const { people } = crazyEntry(room), { winner } = action;
       const won = (one: CrazySeat) => (room.mode === 'team' ? one.team === winner : people[winner] === one);
-      const word = winner < 0 ? '비겼어요' : room.mode === 'team' ? `${CRAZY_TEAM_NAMES[winner as 0 | 1]} 승리` : `끝까지 버틴 사람: ${people[winner].name}`;
+      const word = winner < 0 ? '비겼어요' : `${room.mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : people[winner].name} 승리`;
       return speak({ ...room, seats: room.seats.map((one) => one && { ...one, ready: false, wins: one.wins + Number(won(one)) }) }, null, '', `지난 판 — ${word}`);
     }
   }

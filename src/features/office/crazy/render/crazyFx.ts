@@ -3,10 +3,13 @@ import { CRAZY_TPS } from '../rules/types.ts';
 
 interface Bit { x: number; y: number; vx: number; vy: number; fall: number; size: number; color: string; born: number; life: number }
 interface Flyer { image: HTMLCanvasElement; x: number; y: number; vx: number; vy: number; spin: number; born: number; life: number }
-export interface CrazyWord { text: string; x: number; y: number; color: string; born: number }
+/** seat: 누구의 머리 위에 뜨는지. */
+export interface CrazyWord { seat: number; text: string; x: number; y: number; color: string; born: number }
 
 /** 떠오르는 말이 보이는 틱. */
 export const WORD_LIFE = 54;
+/** 이보다 위에서 뜨기 시작하면 판의 위 끝에 걸려 이름을 벗어나지 못한다(도트). */
+const WORD_ROOM = 18;
 
 export class CrazyFx {
   private bits: Bit[] = [];
@@ -27,10 +30,11 @@ export class CrazyFx {
     }
   }
 
-  /** 머리 위에 뜨는 말. 한 사람에게 한꺼번에 뜨면 위로 쌓는다. */
-  say(tick: number, x: number, y: number, text: string, color = '#ffffff'): void {
-    const stacked = this.words.filter((word) => word.born === tick && word.x === x).length;
-    this.words.push({ text, x, y: y - stacked * 11, color, born: tick });
+  /** 머리 위에 뜨는 말. 그 사람의 앞말은 사라지고, 한꺼번에 뜨는 말은 위로 쌓인다. */
+  say(tick: number, seat: number, x: number, y: number, text: string, color = '#ffffff'): void {
+    this.words = this.words.filter((word) => word.seat !== seat || word.born === tick);
+    const stacked = this.words.filter((word) => word.seat === seat).length;
+    this.words.push({ seat, text, x, y: y - stacked * 11, color, born: tick });
   }
 
   /** 그림 하나가 빙글빙글 돌며 날아간다. */
@@ -68,4 +72,7 @@ export class CrazyFx {
 
   /** 지금 떠 있는 말. 글자는 도트 그림판이 아니라 큰 그림판에 쓴다. */
   spoken(now: number): readonly CrazyWord[] { return (this.words = this.words.filter((w) => now < w.born + WORD_LIFE)); }
+
+  /** 이름을 잠깐 빼 둘 사람: 맨 윗줄이라 떠 있는 말이 이름을 가린다. */
+  hushed(now: number): number[] { return this.spoken(now).filter((word) => word.y < WORD_ROOM).map((word) => word.seat); }
 }

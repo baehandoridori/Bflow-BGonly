@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { boardLayout, floorMarks, hiddenBehind, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { BLOCK, CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, put, run, tap } from './helpers/crazyMatch.ts';
@@ -50,4 +51,28 @@ test('진 사람은 자기 창문에 서고, 방구를 뀌려 하면 그 줄이 
   tap(match, 2, 'drop');
   const marks = floorMarks(match);
   assert.deepEqual([...marks].sort((a, b) => a[0] - b[0]), [[cellOf(4, 0), 'puff'], [cellOf(4, 1), 'puff'], [cellOf(4, 2), 'puff']]);
+});
+
+test('이름표는 맨 윗줄에서 탈것을 타고 있어도 판 위로 잘리지 않는다', () => {
+  assert.equal(tagTop(200, 47, 19), 134);
+  assert.equal(tagTop(73, 62, 19), 0);
+});
+
+test('맨 윗줄에서는 떠오르는 말이 이름을 가리므로, 말이 떠 있는 동안 그 사람의 이름을 뺀다', () => {
+  const fx = new CrazyFx();
+  fx.say(10, 2, 100, 13, '켁!');
+  fx.say(10, 4, 200, 60, '켁!');
+  assert.deepEqual(fx.hushed(12), [2]);
+  assert.deepEqual(fx.hushed(10 + WORD_LIFE), []);
+});
+
+test('한 사람의 말은 겹쳐 뜨지 않는다: 새 말이 앞말을 밀어내고, 한꺼번에 뜨는 말은 위로 쌓인다', () => {
+  const fx = new CrazyFx(), texts = () => fx.spoken(21).map((word) => word.text);
+  fx.say(10, 1, 100, 80, '켁!');
+  fx.say(20, 1, 104, 80, '살았다!');
+  fx.say(20, 3, 50, 80, '마스크!');
+  assert.deepEqual(texts(), ['살았다!', '마스크!']);
+  fx.say(20, 1, 104, 80, '길이 +1');
+  assert.deepEqual(texts(), ['살았다!', '마스크!', '길이 +1']);
+  assert.deepEqual(fx.spoken(21).filter((word) => word.seat === 1).map((word) => word.y), [80, 69]);
 });

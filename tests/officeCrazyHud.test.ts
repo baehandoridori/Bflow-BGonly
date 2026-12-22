@@ -91,3 +91,21 @@ test('결과의 말: 이 키보드의 사람이 이겼는지, 아니면 누가 �
   assert.deepEqual(say(team, [0], 1), { tone: 'lose', title: '졌어요', sub: '빨강 팀: 옆 사람 · 가스과장' });
   assert.deepEqual(say(team, [0, 1], 1), { tone: 'win', title: '빨강 팀 승리!', sub: '빨강 팀: 옆 사람 · 가스과장' });
 });
+
+test('마지막 사람들이 한꺼번에 터졌는데 이긴 편이 있으면, 버틴 것이 아니라 적을 더 많이 가둔 것이라고 말한다', () => {
+  const solo = arena(3), team = arena(4, { mode: 'team', teams: [0, 1, 0, 1] });
+  for (const match of [solo, team]) for (const p of match.players) p.state = 'out';
+  solo.over = { at: 1, winner: 2 }; team.over = { at: 1, winner: 0 };
+  assert.deepEqual(crazyVerdict(solo, [0], NAMES), { tone: 'lose', title: '졌어요', sub: '한꺼번에 터졌어요. 적을 더 많이 가둔 사람: 뿡대리' });
+  assert.deepEqual(crazyVerdict(team, [0], NAMES), { tone: 'win', title: '이겼어요!', sub: '한꺼번에 터졌어요. 적을 더 많이 가둔 팀: 파랑 팀' });
+});
+
+test('끝난 판의 사람 목록: 이긴 편은 탈락이 아니라 이긴 것으로 보인다', () => {
+  const team = arena(4, { mode: 'team', teams: [0, 1, 0, 1] }), states = () => crazyHud(team, [0], NAMES).states;
+  team.players[2].state = 'out'; team.players[1].state = 'out'; team.players[3].state = 'caught';
+  assert.deepEqual(states(), ['on', 'out', 'out', 'caught']);
+  team.over = { at: 1, winner: 0 };
+  assert.deepEqual(states(), ['won', 'out', 'won', 'caught']);
+  team.over = { at: 1, winner: -1 };
+  assert.deepEqual(states(), ['on', 'out', 'out', 'caught']);
+});

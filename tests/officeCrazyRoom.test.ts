@@ -106,7 +106,7 @@ test('판이 끝나면 이긴 횟수가 오르고 준비가 풀리고, 방에 �
   const room = everyone(after(open(), { type: 'leave', at: 1 }));
   const won = after(room, { type: 'end', winner: 1 });
   assert.deepEqual([won.seats.map((seat) => seat?.wins ?? '-').join(''), ready(won)], ['0-10----', '0-00----']);
-  assert.equal(won.chat.at(-1)!.text, '지난 판 — 끝까지 버틴 사람: 가스과장');
+  assert.equal(won.chat.at(-1)!.text, '지난 판 — 가스과장 승리');
   const team = after(everyone(after(open(), { type: 'mode', mode: 'team' })), { type: 'end', winner: 1 });
   assert.equal(team.seats.map((seat) => seat?.wins ?? '-').join(''), '0101----');
   assert.equal(team.chat.at(-1)!.text, '지난 판 — 빨강 팀 승리');

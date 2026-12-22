@@ -39,7 +39,9 @@
 .cz-screen .cz-seg button { flex:1; min-height:26px; padding:0 9px; font-size:12px; white-space:nowrap; background:none; border-color:transparent; border-radius:6px; }
 .cz-screen .cz-seg button:hover { background:var(--cz-raise); }
 .cz-screen .cz-seg button[aria-pressed=true] { background:#24403c; border-color:#5b998a; }
-.cz-screen input[type=range] { height:18px; margin:0; accent-color:var(--cz-mint); cursor:pointer; }
+/* 앱의 공용 막대 모양(index.css)은 얼마나 찼는지가 보이지 않아, 여기서는 채워지는 원래 막대로 되돌린다. */
+.cz-screen input[type=range] { appearance:auto; height:18px; margin:0; background:none; accent-color:var(--cz-mint); cursor:pointer; }
+.cz-screen input[type=range]::-webkit-slider-thumb { appearance:auto; }
 
 /* ── 위 띠 ── */
 .cz-top { grid-area:top; display:grid; grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr); align-items:center; gap:12px; min-height:54px; padding:8px 14px; background:linear-gradient(100deg,#242335,#1a1c28 40%); border-bottom:1px solid var(--cz-line); }
@@ -154,7 +156,7 @@
 .cz-net dd small { font-size:12px; color:var(--cz-sub); }
 
 /* ── 방 ── 자리 여덟 · 오른쪽에 고르기 · 아래에 채팅과 비상용 · 준비. 인형은 도트가 고르게 보이도록 정수배로만 커진다. */
-.cz-room { --doll:2; position:absolute; inset:0; display:grid; min-height:0; grid-template:'top top top' auto 'lounge lounge rules' minmax(0,1fr) 'chat gears gears' auto / minmax(0,1fr) auto 332px; }
+.cz-room { --doll:2; position:absolute; inset:0; isolation:isolate; display:grid; min-height:0; grid-template:'top top top' auto 'lounge lounge rules' minmax(0,1fr) 'chat gears gears' auto / minmax(0,1fr) auto 332px; }
 .cz-room .cz-top { grid-template-columns:auto minmax(0,1fr) auto; }
 .cz-room ol { list-style:none; margin:0; padding:0; }
 .cz-lounge { grid-area:lounge; position:relative; min-width:0; min-height:0; padding:16px; }

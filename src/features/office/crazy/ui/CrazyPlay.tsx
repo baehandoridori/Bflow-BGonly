@@ -48,7 +48,7 @@ export interface CrazyPlayProps {
 }
 
 const IDLE_NET = { second: 0, minute: 0, minutesPerDay: null };
-const STATE_WORD = { on: '', caught: '갇힘', out: '탈락' } as const;
+const STATE_WORD = { on: '', caught: '갇힘', out: '탈락', won: '승리' } as const;
 
 export function CrazyPlay({ setup, looks, mine, skill, onSkill, prefs, onPrefs, onLeave, onDone }: CrazyPlayProps) {
   const root = useRef<HTMLElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);

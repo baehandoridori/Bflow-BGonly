@@ -20,8 +20,8 @@ export interface CrazyMine {
 
 export interface CrazyHud {
   clock: { label: string; time: string; hurry: boolean };
-  /** 자리마다의 상태. */
-  states: readonly CrazyPlayer['state'][];
+  /** 자리마다의 상태. 끝난 판에서는 이긴 편이 모두 won 이다(먼저 터진 우리 팀도). */
+  states: readonly (CrazyPlayer['state'] | 'won')[];
   mine: readonly CrazyMine[];
   /** 지금 할 수 있는 일의 안내. */
   tips: readonly string[];
@@ -52,7 +52,7 @@ export function crazyHud(match: CrazyMatch, mine: readonly number[], names: read
   const over = match.over !== null, people = mine.map((seat) => match.players[seat]), lock = Math.ceil(poopWait(match) / CRAZY_TPS);
   return {
     clock: clockOf(match),
-    states: match.players.map((p) => p.state),
+    states: match.players.map((p) => (match.over?.winner === p.team ? 'won' : p.state)),
     mine: people.map(({ seat, state, reach, cap, slippers, poops, kit }) => ({ seat, state, reach, cap, slippers, poops, lock, kit })),
     tips: over ? [] : people.flatMap((p, pad) => {
       const tip = tipOf(match, p, people.length, pad);
@@ -73,9 +73,12 @@ export function crazyVerdict(match: CrazyMatch, mine: readonly number[], names: 
   if (winner < 0) return { tone: 'draw', title: '비겼어요', sub: '마지막 사람들이 한꺼번에 터졌어요' };
   const won = match.players.filter((p) => p.team === winner).map((p) => p.seat), ours = mine.filter((seat) => won.includes(seat));
   const who = won.map((seat) => names[seat]).join(' · '), side = match.mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : who;
+  // 마지막 사람들이 한꺼번에 터지면 적을 더 많이 가둔 쪽이 이긴다(rules/step.ts 의 judge). 그때는 버틴 사람이 없다.
+  const last = won.some((seat) => match.players[seat].state !== 'out');
   return {
     tone: ours.length > 0 ? 'win' : 'lose',
     title: ours.length === 0 ? '졌어요' : ours.length === mine.length ? '이겼어요!' : `${side} 승리!`,
-    sub: match.mode === 'team' ? `${side}: ${who}` : `끝까지 버틴 사람: ${who}`,
+    sub: !last ? `한꺼번에 터졌어요. 적을 더 많이 가둔 ${match.mode === 'team' ? '팀' : '사람'}: ${side}`
+      : match.mode === 'team' ? `${side}: ${who}` : `끝까지 버틴 사람: ${who}`,
   };
 }
