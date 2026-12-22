@@ -5,6 +5,7 @@ import type { OfficeRecords, Tally } from './officeRecords.ts';
 export const activities = {
   playSec: '사무실 플레이 시간', fart: '방구 뀐 횟수', smoke: '담배 피운 횟수',
   throw: '동료를 던진 횟수', thrown: '내가 던져진 횟수', out: '장외로 던진 횟수',
+  sunk: '변기에 빠진 횟수', plumb: '변기에 던져 넣은 횟수',
   chair: '일하는 동료 의자 밀기', alarm: '공습경보 울리기', runSec: '러닝머신', liftSec: '벤치프레스',
   graffiti: '동료 PC에 낙서', note: '동료 PC에 포스트잇',
 };

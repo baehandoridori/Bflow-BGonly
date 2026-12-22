@@ -14,8 +14,8 @@ export function GangBody({player,seat,face='D',walking}:{player:Member;seat:numb
     style={{'--f':WALK_AT[face],backgroundImage:sheet?'url('+sheet+')':undefined} as CSSProperties}/>;
 }
 
-type ActorProps = {player:Member;seat:number;name:string;x:number;chip:number;aimX?:number;shove?:Shove;talking:boolean;me:boolean};
-function Actor({player,seat,name,x,chip,aimX,shove,talking,me}:ActorProps) {
+type ActorProps = {player:Member;seat:number;name:string;x:number;chip:number;aimX?:number;shove?:Shove;talking:boolean;me:boolean;toot:boolean};
+function Actor({player,seat,name,x,chip,aimX,shove,talking,me,toot}:ActorProps) {
   const [run,setRun]=useState<{face:Face;ms:number}|null>(null);
   const before=useRef({x,chip}), wait=shove?.wait??0;
   // 자리가 바뀌면 그쪽을 보고 뛰어간다. 처음 그릴 때와 정보만 바뀐 때는 뛰지 않는다.
@@ -33,13 +33,13 @@ function Actor({player,seat,name,x,chip,aimX,shove,talking,me}:ActorProps) {
     data-me={me||undefined} data-off={player.offline||undefined}
     style={{'--x':x,'--ms':(run?.ms??300)+'ms','--wait':wait+'ms'} as CSSProperties}>
     <span className="gg-figure"><GangBody player={player} seat={seat} face={face} walking={!!run&&!shove}/>
-      {shove&&<em className="gg-yelp">어어?</em>}</span>
+      {shove?<em className="gg-yelp">어어?</em>:toot&&<em className="gg-yelp gg-toot">뿡!</em>}</span>
     <b className="gg-tag" title={name}>{player.offline?'접속 끊김':me?'나':name}</b>
   </div>;
 }
 
 /** 칩 앞에 줄 선 사람들과 아래 대기줄. 칩을 고르면 그 앞으로 뛰어가고, 남의 칩을 집으면 그 사람을 밀어낸다. */
-export function GangCast({state:s,crew,names,seat,aims,talker}:{state:GangState;crew:readonly Member[];names:readonly string[];seat:number;aims:readonly number[];talker?:string}) {
+export function GangCast({state:s,crew,names,seat,aims,farts,talker}:{state:GangState;crew:readonly Member[];names:readonly string[];seat:number;aims:readonly number[];farts:readonly number[];talker?:string}) {
   const row=s.chips[s.round];
   const [shoves,setShoves]=useState<Shove[]>([]);
   const last=useRef(s);
@@ -57,7 +57,7 @@ export function GangCast({state:s,crew,names,seat,aims,talker}:{state:GangState;
     {crew.map((player,i)=>{
       const chip=row[i], aim=aims[i]??0;
       return <Actor key={player.id} player={player} seat={i} name={names[i]} me={i===seat} chip={chip} x={castX(s,i,chip)}
-        aimX={aim&&aim!==chip?castX(s,i,aim):undefined} shove={shoves.find(v=>v.seat===i&&!chip)} talking={player.id===talker}/>;
+        aimX={aim&&aim!==chip?castX(s,i,aim):undefined} shove={shoves.find(v=>v.seat===i&&!chip)} talking={player.id===talker} toot={farts.includes(i)}/>;
     })}
     {shoves.map(v=><i key={v.seat+'.'+v.chip+'.'+s.ply} className="gg-pow" aria-hidden="true" style={{'--x':castX(s,v.by,v.chip),'--wait':v.wait+'ms'} as CSSProperties}/>)}
   </div>;

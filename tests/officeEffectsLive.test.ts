@@ -8,7 +8,10 @@ import { OfficeMoveReporter, applyOfficeMove, createOfficeRemote, officeBoost } 
 
 test('사무실 효과: 점프·사이렌·장외 복귀와 운동 시작·중단 신호만 받아들인다', () => {
   const deed = { v:1, k:'e' };
-  for (const a of ['jump','alarm','back']) assert.deepEqual(parseOfficeDeed({...deed,a,p:'unused'}), {...deed,a});
+  for (const a of ['jump','alarm']) assert.deepEqual(parseOfficeDeed({...deed,a,p:'unused'}), {...deed,a});
+  // 돌아왔다는 소식만 솟아난 변기(가구 id)를 함께 싣는다. 이상한 값은 그 칸만 버린다.
+  assert.deepEqual(parseOfficeDeed({...deed,a:'back',p:'t-1'}), {...deed,a:'back',p:'t-1'});
+  for (const p of [undefined,'',3,'x'.repeat(57)]) assert.deepEqual(parseOfficeDeed({...deed,a:'back',p}), {...deed,a:'back'});
   for (const p of ['bs-treadmill-0',null]) assert.deepEqual(parseOfficeDeed({...deed,a:'gym',p}), {...deed,a:'gym',p});
   for (const p of [false,{},'',undefined,'x'.repeat(57)]) assert.equal(parseOfficeDeed({...deed,a:'gym',p}), null);
   assert.equal(parseOfficeDeed({...deed,a:'bad'}), null);

@@ -67,7 +67,7 @@ const opens = (grid: OfficeGrid, from: Spot, to: Spot): boolean => {
 const same = (a: OfficePose | undefined, b: OfficePose): boolean => !!a && a.x === b.x && a.z === b.z && a.dir === b.dir && a.moving === b.moving
   && a.walkT === b.walkT && a.lift === b.lift && a.roll === b.roll;
 
-type PlayOptions = OfficePlayOptions & { onActivity?: (key: 'throw' | 'thrown' | 'out') => void };
+type PlayOptions = OfficePlayOptions & { onActivity?: (key: 'throw' | 'thrown' | 'out' | 'sunk' | 'plumb') => void };
 
 export class OfficePlay implements OfficePlayApi {
   private readonly options: PlayOptions;
@@ -331,6 +331,7 @@ export class OfficePlay implements OfficePlayApi {
         if (flight.age < flight.air) this.recordThrow(flight.by.u, u, false, people);
         say(u, SAYS.flush);
         const { x, z, roll } = officeThrowAt(track, track.to);
+        this.recordFlush(flight.by.u, u, people);
         this.options.flush(u, { x, z, roll }, track.sunk);
       }
       else if (flight.age >= track.to + OFFICE_PLAY.down) { this.rise(u, people); say(u, SAYS.up); }
@@ -460,6 +461,14 @@ export class OfficePlay implements OfficePlayApi {
       onActivity('throw');
       if (out) onActivity('out');
     } else if (to === world.me()) onActivity('thrown');
+  }
+
+  /** 변기에 빠뜨린 사람과 빠진 사람. 시험용 인물이 낀 것은 던지기처럼 세지 않는다. */
+  private recordFlush(by: string, to: string, people: People) {
+    const { world, onActivity } = this.options;
+    if (!onActivity || by === to || people.get(by)?.dummy || people.get(to)?.dummy) return;
+    if (by === world.me()) onActivity('plumb');
+    else if (to === world.me()) onActivity('sunk');
   }
 
   private launch(by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, people: People): void {

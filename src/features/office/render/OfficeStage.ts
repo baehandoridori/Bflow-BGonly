@@ -78,7 +78,7 @@ import type { TerraceWalkView } from '../domain/officeTerraceWalk.ts';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
-import { OFFICE_FLUSH, officeSinks } from '../domain/officeFlush.ts';
+import { OFFICE_FLUSH, officeSinks, type OfficeSink } from '../domain/officeFlush.ts';
 import { FreezeFx } from './FreezeFx.ts';
 import { FLUSH_RATE, TRICK } from '../club/freezeGame.ts';
 import type { Mark } from '../club/freezeGame.ts';
@@ -885,14 +885,99 @@ export class OfficeStage {
   backFromFlight(){
     const drained=!!this.lab?.flushed;
     if(!this.lab||!this.lab.away&&!drained)return;
-    const from=this.lab.flightFrom;
-    this.lab.returnToRoom();this.dropKeys();
+    const from=this.lab.flightFrom, pipe=drained&&!this.iceActive?this.pipeOut(this.lab.sunkIn??''):null;
+    this.lab.returnToRoom(pipe?.id);this.dropKeys();
+    if(pipe&&this.surface(this.myId,pipe)){
+      this.snapCamera=true;this.mustTell=true;this.wake();
+      this.say('푸하!');
+      return;
+    }
     const near=this.flightReturnNear(from);
     const spot=(near&&officeNearestFreeShown(this.grid,this.spaces,0,near.x,near.z,4))??this.deco.getState().deco.layout.spawn;
     Object.assign(this.walker,{...spot,dir:'U',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.wake();
     if(drained)this.say('푸하!');
   }
+  // ─── 배수관 여행과 방구 역류(v1.178.0 — domain/officeFlush.ts · officeGas.ts 의 backflow) ───
+
+  private bowlList: { from: readonly OfficeProp[] | null; sinks: OfficeSink[] } = { from: null, sinks: [] };
+  private bowls(): OfficeSink[] {
+    const { props } = this.deco.getState().deco.layout;
+    if (this.bowlList.from !== props) this.bowlList = { from: props, sinks: officeSinks(props) };
+    return this.bowlList.sinks;
+  }
+  /** 그 변기에서 솟은 사람이 내려설 자리. taken 이면 앉아 있던 사람이 일어설 앞자리를 비켜 옆으로. */
+  private bowlSide(bowl: OfficeSink, taken: boolean): { x: number; z: number } | null {
+    const x = (bowl.x0 + bowl.x1) / 2, z = (bowl.z0 + bowl.z1) / 2;
+    return officeNearestFreeShown(this.grid, this.spaces, null, x + (taken ? 1.1 : 0), z + (taken ? 0.7 : 0.9), 3);
+  }
+  /** 그 변기에 앉아 있는 사람(나도). */
+  private onBowl(bowl: OfficeSink): OfficePlayPerson | undefined {
+    return this.playPeople().find((p) => p.seated && p.x >= bowl.x0 && p.x <= bowl.x1 && p.z >= bowl.z0 && p.z <= bowl.z1);
+  }
+  /** 빠진 변기(from) 말고 솟을 변기 하나. 장난을 받지 않는 사람이 앉은 곳은 피한다. 없으면 null — 예전처럼 내 자리 곁으로 돌아온다. */
+  private pipeOut(from: string): OfficeSink | null {
+    const ways = this.bowls().filter((one) => one.id !== from && this.onBowl(one)?.plays !== false && !!this.bowlSide(one, false));
+    return ways[Math.floor(Math.random() * ways.length)] ?? null;
+  }
+  /** u 가 그 변기에서 솟는다. 앉아 있던 사람은 위로 튕겨 오르고, 일어나는 것은 그 사람의 PC 가 한다. 설 자리가 없으면 false. */
+  private surface(u: string, bowl: OfficeSink): boolean {
+    const sitter = this.onBowl(bowl), spot = this.bowlSide(bowl, !!sitter), at = { x: (bowl.x0 + bowl.x1) / 2, z: (bowl.z0 + bowl.z1) / 2 };
+    if (!spot || !this.lab) return false;
+    if (u === this.myId) Object.assign(this.walker, { ...spot, dir: 'D', moving: false, walkT: 0, path: [], goal: null });
+    else this.people?.place(u, { ...spot, dir: 'D' });
+    this.lab.rise(u, at);
+    this.lab.pour(at, bowl.id, 1, OFFICE_FLUSH.burp);
+    if (sitter && sitter.u !== u && sitter.plays) {
+      if (sitter.u === this.myId) { this.standUp(); this.dropKeys(); this.mustTell = true; this.say('으악!'); }
+      else this.people?.quip(sitter.u, '으악!');
+      this.lab.rise(sitter.u, at, true);
+    }
+    this.stir();
+    return true;
+  }
+  /** 누가 앉아 있던 변기들. 일어나면 물이 내려간다. */
+  private readonly bowlsUsed = new Set<string>();
+  private watchBowls(): void {
+    const taken = this.people?.seatsTaken();
+    for (const bowl of this.bowls()) {
+      // 자리가 하나뿐인 가구라 자리의 이름이 곧 가구의 이름이다(domain/officeFurniture.ts).
+      const used = this.seatId === bowl.id || !!taken?.has(bowl.id);
+      if (used) this.bowlsUsed.add(bowl.id);
+      else if (this.bowlsUsed.delete(bowl.id) && this.loop) {
+        this.lab?.pour({ x: (bowl.x0 + bowl.x1) / 2, z: (bowl.z0 + bowl.z1) / 2 }, bowl.id, 1.15, OFFICE_FLUSH.dive);
+        this.gulpGas(bowl);
+      }
+    }
+  }
+  /** 물을 내린 변기: 둘레에 방구가 두 방쯤 모여 있으면(OFFICE_GULP.least) 빨아들였다가 테라스 문 앞에서 한꺼번에 뿜는다. 테라스가 없으면 다른 변기로 나온다. */
+  private gulpGas(bowl: OfficeSink): void {
+    const gas = this.gas, at = { x: (bowl.x0 + bowl.x1) / 2, z: (bowl.z0 + bowl.z1) / 2 };
+    if (!gas || officeSpaceOutdoor(officeSpaceAt(this.grid, this.spaces, at.x, at.z))) return;
+    const out = this.gasOutlet(at, bowl.id);
+    if (out) gas.backflow(at, out, () => {
+      this.options.onNotice?.(out.sky ? '방구가 배수관을 타고 테라스로 뿜어져 나왔어요!' : '방구가 배수관을 타고 다른 변기로 솟아올랐어요!');
+    });
+  }
+  private gasOutlet(at: { x: number; z: number }, from: string): { x: number; z: number; dx: number; dz: number; sky: boolean } | null {
+    let best: { x: number; z: number; dx: number; dz: number; sky: boolean } | null = null, far = Infinity;
+    const take = (out: { x: number; z: number }, inside: { x: number; z: number }) => {
+      const d = Math.hypot(out.x - at.x, out.z - at.z), x = out.x - inside.x, z = out.z - inside.z;
+      if (d < far) { far = d; best = { x: out.x, z: out.z, dx: Math.abs(x) >= Math.abs(z) ? Math.sign(x) : 0, dz: Math.abs(x) >= Math.abs(z) ? 0 : Math.sign(z), sky: true }; }
+    };
+    for (const way of this.ways) {
+      if (officeSpaceOutdoor(way.otherSpace) && !officeSpaceOutdoor(way.space)) take(way.far, way.near);
+      else if (officeSpaceOutdoor(way.space) && !officeSpaceOutdoor(way.otherSpace)) take(way.near, way.far);
+    }
+    for (const door of this.spaceDoors) {
+      const out = door.sides.find((side) => officeSpaceOutdoor(side.space)), inside = door.sides.find((side) => !officeSpaceOutdoor(side.space));
+      if (out && inside) take(out.front, inside.front);
+    }
+    if (best) return best;
+    const bowl = this.bowls().find((one) => one.id !== from), side = bowl && this.bowlSide(bowl, false);
+    return side ? { ...side, dx: 0, dz: 1, sky: false } : null;
+  }
+
   /** 장외에서 돌아올 곳(빈칸을 찾기 전의 자리). from 은 던져진 자리. 찾을 곳이 없으면 null(처음 자리로 간다). */
   private flightReturnNear(from:{x:number;z:number}|null):{x:number;z:number}|null{
     const space=from?officeSpaceAt(this.grid,this.spaces,from.x,from.z):-1;
@@ -1844,7 +1929,13 @@ export class OfficeStage {
     else if (deed.k === 'j') {
       if (this.loop && u !== this.myId && this.chairs.apply(u, deed)) this.stir();
     }
-    else if (deed.k === 'e') { if (this.loop && this.people?.knows(u)) { if (deed.a === 'back' && this.lab?.draining(u)) this.people.quip(u, '푸하!'); this.lab?.hear(u, deed); } }
+    else if (deed.k === 'e') { if (this.loop && this.people?.knows(u)) {
+      const sunk = deed.a === 'back' && !!this.lab?.draining(u);
+      if (sunk) this.people.quip(u, '푸하!');
+      this.lab?.hear(u, deed);
+      const pipe = sunk && deed.a === 'back' && deed.p ? this.bowls().find((one) => one.id === deed.p) : undefined;
+      if (pipe) this.surface(u, pipe);
+    } }
     else this.playDeed(u, deed);
   }
 
@@ -2915,6 +3006,7 @@ export class OfficeStage {
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
     const things = this.stepThings(), burning = this.stepSmoke(), firing = this.stepFire();
     if (firing) this.mustDraw = true;
+    this.watchBowls();
     if (others?.seats) {
       this.yieldSeat();
       this.syncClubSeats();
@@ -3785,6 +3877,7 @@ export class OfficeStage {
   }
 
   private startPlay(): void {
+    if (this.lab) this.lab.surfaced = (u, from) => { const pipe = this.pipeOut(from); if (pipe) { this.surface(u, pipe); this.people?.quip(u, '푸하!'); } };
     this.play = new OfficePlay({
       sinks: () => officeSinks(this.deco.getState().deco.layout.props),
       flush: (u, at, sink) => {
@@ -3792,6 +3885,8 @@ export class OfficeStage {
         // 남은 변기 앞에 세워 둔다(그 사람이 돌아와 알리는 자리로 옮겨 간다). 나는 돌아올 때 옮긴다(backFromFlight).
         if (u !== this.myId) this.people?.place(u, { x: at.x, z: at.z, dir: 'D' });
         if (rect) this.lab?.flush(u, at, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 }, sink);
+        const bowl = this.bowls().find((one) => one.id === sink);
+        if (bowl) this.gulpGas(bowl);
       },
       onActivity: key => recordActivity(this.myId, key),
       throwPower:()=>this.lab?.strength??0,

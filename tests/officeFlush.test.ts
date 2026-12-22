@@ -9,7 +9,7 @@ import type { OfficeLiveDeed, OfficeThrowNear } from '../src/shared/officeDeed.t
 import { officeFurnitureSolids } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { officeThrow } from '../src/features/office/domain/officeThrow.ts';
-import { OFFICE_FLUSH, officeFlushPose, officeFlushSway, officeSinks } from '../src/features/office/domain/officeFlush.ts';
+import { OFFICE_FLUSH, OFFICE_RISE, officeFlushPose, officeFlushSway, officeRisePose, officeSinks } from '../src/features/office/domain/officeFlush.ts';
 import { OfficePlay } from '../src/features/office/domain/officePlay.ts';
 import type { OfficePlayPerson } from '../src/features/office/domain/officePlayTypes.ts';
 
@@ -96,6 +96,36 @@ test('모습: 거꾸로 꽂혀 돌면서 작아지며 구멍 아래로 사라지
     assert.ok(Math.abs(end.x - at.x) < 0.02);
   }
   assert.equal(officeFlushSway(OFFICE_FLUSH.back, false), 0);
+});
+
+test('솟아나기: 변기에서 나와 설 자리에 똑바로 내려선다. 앉아 있던 사람은 작아지지 않고 더 높이 튕긴다', () => {
+  const at = { x: 10.5, z: 5.5 }, to = { x: 10.5, z: 6.5, dir: 'D' as const };
+  for (const reduce of [false, true]) for (const popped of [false, true]) {
+    const long = popped ? OFFICE_RISE.popped : OFFICE_RISE.out, pose = (age: number) => officeRisePose(at, to, age, reduce, popped), end = pose(long);
+    assert.ok(Math.abs(end.x - to.x) + Math.abs(end.z - to.z) + Math.abs(end.lift) < 1e-9 && end.small === 1 && !end.gone, `${reduce} ${popped}`);
+    assert.ok(Math.abs(Math.sin(end.roll / 2)) < 1e-9, '바로 선다');
+    assert.ok(popped ? pose(0).small === 1 : pose(0).small < 0.4);
+  }
+  const top = (popped: boolean) => Math.max(...Array.from({ length: 50 }, (_, i) => officeRisePose(at, to, i / 40, false, popped).lift));
+  assert.ok(top(true) > top(false) + 0.5);
+});
+
+test('기록: 던져 넣은 사람과 빠진 사람에게만 한 번씩. 시험용 인물과의 일은 세지 않는다', () => {
+  for (const dummy of [false, true]) {
+    const people: OfficePlayPerson[] = [6, 7, 15].map((x, i) => ({
+      u: 'amc'[i], x, z: 5.5, dir: 'R', moving: false, walkT: 0, seated: false, plays: true, ...(dummy && i === 1 ? { dummy: true as const } : {}),
+    }));
+    const wire: [string, OfficeLiveDeed][] = [], counted: string[] = [];
+    const players = people.map(({ u }) => new OfficePlay({
+      world: { me: () => u, grid: () => grid, people: () => people, free: () => true }, sinks: () => sinks,
+      flush: () => {}, send: (one) => wire.push([u, one]), say: () => {}, note: () => {}, tell: () => {}, place: () => {}, onActivity: (key) => counted.push(`${u} ${key}`),
+    }));
+    const pass = () => { for (let one = wire.shift(); one; one = wire.shift()) for (const player of players) player.hear(...one); };
+    assert.ok(players[0].ask('lift', 'm')); pass();
+    assert.ok(players[0].throwTo(1, 0)); pass();
+    for (let t = 0; t < 4; t += 1 / 30) for (const player of players) player.step(1 / 30, false);
+    assert.deepEqual(counted.filter((one) => /plumb|sunk/.test(one)).sort(), dummy ? [] : ['a plumb', 'm sunk']);
+  }
 });
 
 interface Lab {

@@ -6,8 +6,8 @@ import {MatchFX} from '../club/MatchFX';
 import {GangBoard} from './GangBoard';
 import {RegicideBoard} from './RegicideBoard';
 import type {CardState} from './cardRules';
-import {gangRules} from './gang';
-import {GANG_SCENE} from './GangShow';
+import {gangRules,policeNear} from './gang';
+import {gangEndMs} from './gangWait';
 import {regicideRules} from './regicide';
 import {TableSpeech} from '../club/TableSpeech';
 import type {OfficeChatEntry} from '../domain/officeChat';
@@ -44,10 +44,11 @@ export function CardTable({room,state:s,close,send,speech,talk,userId}:Props) {
   const [ending,setEnding]=useState(s.id!=='gang'||!!s.winners);
   const over=!!s.winners;
   useEffect(()=>{
+    setEnding(false); // 같은 방에서 이어 하는 다음 판도 장면부터
     if(!over||s.id!=='gang')return;
-    const t=setTimeout(()=>setEnding(true),GANG_SCENE.open);
+    const t=setTimeout(()=>setEnding(true),gangEndMs(s));
     return ()=>clearTimeout(t);
-  },[over,s.id]);
+  },[over,s.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // 방이 닫히거나 내 좌석이 사라진 순간에도 관전자 명단에 없으면 손패를 노출하지 않는다.
   if(watching&&!room.spectators.some(p=>p.id===clientId))return null;
   const play=(code:number)=>{
@@ -82,6 +83,7 @@ export function CardTable({room,state:s,close,send,speech,talk,userId}:Props) {
           </div>
         </div>
       </div>
+      {s.id==='gang'&&policeNear(s)&&<div className="ct-police" aria-hidden="true"><i/><i/><i/><i/></div>}
       {speech&&!watcherChat&&<TableSpeech room={room} speech={speech} seats={seats} walking={s.id==='gang'}/>}
       <aside className="bt-tools" aria-label="카드판 크기 조절">
         <button title="축소" onClick={()=>zoom(-1)}><Minus size={15}/></button>
