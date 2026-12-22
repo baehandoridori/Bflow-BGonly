@@ -1,5 +1,5 @@
 import {applyCard,botAction,deal,isCardGame,type CardState} from '../cards/cardRules.ts';
-import {gangAction} from '../cards/gang.ts';
+import {chipsWaiting,gangAction,type GangState} from '../cards/gang.ts';
 import { applyAction, chooseAction, createGame } from '../board/index.ts';
 import type { GameAction, GameState } from '../board/types.ts';
 import { officeClubTitle } from '../../../shared/officeLive.ts';
@@ -35,6 +35,13 @@ export function practicePlayers(game:ClubGame, max:number) {
 /** 얼음땡에서 이긴 쪽. 결과 글이 아니라 결과를 만든 곳(freezeOutcome)이 값으로 준다. */
 export type FreezeWinner = 'hunter' | 'runners';
 export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe187','#b7dc72','#ff7a77'];
+/**
+ * '이대로 좋아요'를 보낸 뒤에도 그때의 칩 그대로인 판이면 그 판을, 아니면 null. 이 단추는 여럿이 거의 같은 때에 누르므로, 먼저 닿은 남의 동의로
+ * 수(ply)만 늘었으면 늦게 닿은 동의도 받는다. 칩이 움직였으면(since 가 올랐으면) 다시 눌러야 한다.
+ */
+export function agreeing(cards:CardState|undefined, cmd:{ply:number;action?:GameAction}):GangState|null {
+  return cards?.id==='gang'&&cmd.action?.to===gangAction.ready&&chipsWaiting(cards)&&cards.since<=cmd.ply&&cmd.ply<=cards.ply ? cards : null;
+}
 export type Profile = { id: string; name: string; avatar?: string };
 export type Member = Profile & { bot: boolean; offline?: boolean; officeId?: string };
 export type ClubRoom = {
@@ -163,7 +170,7 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
     }
   } else if(cmd.type==='play' && r.cards) {
     const s=r.cards;
-    if(r.phase!=='play'||r.started!==cmd.started||s.ply!==cmd.ply)return current;
+    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!agreeing(s,cmd)))return current;
     const seat=r.players.findIndex(p=>p.id===actor.id&&!p.bot);
     if(seat<0 || (!cmd.action&&!host))return fail('참가자만 카드를 낼 수 있어요.');
     const action=cmd.action?{seat,code:cmd.action.to}:botAction(s,r.players);

@@ -234,6 +234,28 @@ test('play-11: 장외에서 돌아오면 던져진 테라스로 난 문의 안�
   assert.doesNotMatch(read('src/features/office/render/OfficeStage.ts'), /officeNearestFreeShown\(this\.grid, ?this\.spaces, ?0, ?\.5, ?10\.5/);
 });
 
+test('얼음땡: 변기에 빠졌거나 장외로 날아가 있던 사람도 출발 자리에서 시작하고, 판 도중에 다른 자리로 옮겨지지 않는다(v1.175.0)', async (t) => {
+  const layout: OfficeLayout = {
+    version: 1, spawn: { x: 1.5, z: 1.5, dir: 'D' },
+    rooms: [{ floor: '#8a6f5a', wall: '#cfc8ba', id: 'in', name: '사무실', rects: [{ x: 0, z: 0, w: 14, d: 12 }] }], wallItems: [], props: [],
+  };
+  const run = await runOfficeStage({ myId: 'u1', terracePreview: true }, layout);
+  t.after(() => run.stage.dispose());
+  type Lab = { flush(to: string, from: object, at: object, id: string): void; launch(to: string, x: number, z: number, ix: number, iz: number, power: number): boolean; readonly held: boolean };
+  const lab = (run.stage as unknown as { lab: Lab }).lab;
+  for (const go of [() => lab.flush('u1', { x: 5.5, z: 5.5, roll: 0 }, { x: 6.5, z: 5.5 }, 'wc'), () => lab.launch('u1', 5.5, 5.5, 0, 1, 1)]) {
+    go(); run.frames(20);
+    assert.equal(lab.held, true);
+    const spots = run.stage.iceStart(1, ['u2', 'u1']);
+    assert.ok(spots);
+    assert.equal(lab.held, false, '바로 움직일 수 있다');
+    run.frames(300);
+    const me = run.dev.stats().me;
+    assert.deepEqual([me.x, me.z], [spots[1].x, spots[1].z]);
+    run.stage.iceStop(); run.frames(2);
+  }
+});
+
 test('play-02: 날아가 있는 동안은 장난(들기 · 손잡기)을 받지 않는다 · 다시 움직인 소식이 비행을 끝낸다 · 무대가 포커스를 잃었는지 기구에 알린다', () => {
   const stage = read('src/features/office/render/OfficeStage.ts');
   assert.match(stage, /free: \(\) => [^\n]*&& !this\.holdingThing\(\) && !this\.lab\?\.flying,/);

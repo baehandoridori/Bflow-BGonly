@@ -522,6 +522,9 @@ export class OfficeStage {
     this.clubActive=false;this.iceActive=true;this.iceIndex=index;
     this.people?.setIceMatch([...ids,this.myId]);
     this.iceBlocks = new FreezeIce();
+    // 던져져 날아가는 중이거나 변기 · 장외에 있던 사람도 출발 자리에서 시작한다. 남겨 두면 판 도중에 돌아온 자리로 옮겨진다.
+    if(this.heldState())this.play?.clear();
+    this.lab?.returnToRoom();
     this.standUp();this.syncClubSeats();this.quitPlay();this.dropKeys();this.lab?.stop();
     Object.assign(this.walker,{...spots[index],dir:'D',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.host.focus({preventScroll:true});this.wake();

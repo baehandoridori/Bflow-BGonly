@@ -1,7 +1,7 @@
 import type { OfficeClubFrame, OfficeLiveEvent, OfficeLiveMeter } from '../../../shared/officeLive.ts';
 import { parseOfficeClubFrame } from '../../../shared/officeLive.ts';
 import {isCardGame} from '../cards/cardRules.ts';
-import { changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
+import { agreeing, changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
 import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import { frame, memberKey, roomFrames, RoomDecoder } from './clubWire.ts';
 import { readFreeze } from './freezeWire.ts';
@@ -17,7 +17,7 @@ const PART_TRIES = 3;
 export const CLUB_CAN_HUNTER = 1;
 export const CLUB_CAN_SETTLE = 2;
 type Pace = OfficeLiveMeter['pace'];
-type Pending = { id:string; nonce:number; leaving:boolean; resolve:(error:string)=>void; done:(r:ClubRoom)=>boolean; timer:ReturnType<typeof setTimeout> };
+type Pending = { id:string; nonce:number; leaving:boolean; resolve:(error:string)=>void; done:(r:ClubRoom)=>boolean; redo:(r:ClubRoom)=>ClubRoom; timer:ReturnType<typeof setTimeout> };
 type Bridge = {
   send(frame:OfficeClubFrame):void;
   listen(fn:(event:OfficeLiveEvent)=>void):()=>void;
@@ -371,7 +371,11 @@ export class ClubNetwork {
       this.confirm(next);
       if(involved)this.active=id;
       else if(this.active===id)this.active='';
-      if(this.pending?.id===id&&this.pending.done(next))this.clearPending('');
+      if(this.pending?.id===id){
+        if(this.pending.done(next))this.clearPending('');
+        // 아직 답을 못 받은 내 수는 새로 온 판 위에 다시 얹어 보인다(남이 먼저 '이대로 좋아요'를 눌러도 내 것이 꺼져 보이지 않게).
+        else if(this.optimistic)this.optimistic=this.pending.redo(next);
+      }
       this.notify();
       return;
     }
@@ -454,7 +458,11 @@ export class ClubNetwork {
         :[cmd.type==='join'?3:cmd.type==='spectate'?4:5,Number(id),nonce]);
       // 참가에는 이 앱이 아는 것을 싣는다(옛 방장은 이 칸을 버리고 읽는다).
       if(cmd.type==='join')request.can=CLUB_CAN_HUNTER|CLUB_CAN_SETTLE;
-      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||(room.cards??room.state)?.ply!==cmd.ply
+      // '이대로 좋아요'는 남의 동의로 수가 늘어도 내 것이 실릴 때까지 끝난 것이 아니다(agreeing).
+      const seat=r.players.findIndex(p=>p.id===this.me.id);
+      const redo=(room:ClubRoom)=>{try{return changeRoom(room,cmd,this.me)??room}catch{return room}};
+      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||
+          (agreeing(room.cards,cmd)?.ready[seat]!==false&&(room.cards??room.state)?.ply!==cmd.ply)
         : isMember(room,this.me.id)===(cmd.type!=='leave');
       return new Promise(resolve=>{
         let tries=0;
@@ -465,7 +473,7 @@ export class ClubNetwork {
             else this.clearPending('방장에게 응답이 없어요. 연결을 확인해 주세요.');
             return;
           }
-          this.pending={id,nonce,leaving:cmd.type==='leave',resolve,done,timer:setTimeout(retry,1250+tries*240)};
+          this.pending={id,nonce,leaving:cmd.type==='leave',resolve,done,redo,timer:setTimeout(retry,1250+tries*240)};
           // 참가자의 합법적인 착수는 즉시 보이되, 방장이 확인하지 않은 수를 정본으로 쓰지 않는다.
           if(tries===1&&cmd.type==='play'){this.optimistic=changed;this.notify()}
           this.send(request);

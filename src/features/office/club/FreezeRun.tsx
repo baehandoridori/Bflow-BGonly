@@ -214,7 +214,8 @@ export function FreezeRun({ room, me, stage, finish }: {
       send(now, (host && urgent) || ack === 'retry' || ack === 'timeout');
       urgent = false;
       const time = Math.min(60, Math.max(0, Math.ceil((end - now - offset) / 1000)));
-      const next = Math.max(0, Math.ceil((end - FREEZE_MS - now - offset) / 1000));
+      // 센 수는 줄기만 한다: 늦게 온 방장의 소식이 시계를 조금 되돌려도 '시작'이 두 번 뜨거나 술래가 다시 묶이지 않는다.
+      const left = Math.max(0, Math.ceil((end - FREEZE_MS - now - offset) / 1000)), next = count < 0 ? left : Math.min(count, left);
       if (next !== count) {
         if (count < 0) setCall(freezeCall('role', true, hunting, ++newsKey.current));
         else if (!next) setCall(freezeCall('go', true, hunting, ++newsKey.current));
@@ -265,7 +266,8 @@ export function FreezeRun({ room, me, stage, finish }: {
       }
     };
     touch.current = () => {
-      if (done || (hunting && count > 0)) return;
+      // 세는 동안에는 아무도 잡지 못하므로 도망자의 얼음도 받지 않는다(도망자가 하나뿐이면 얼자마자 진다).
+      if (done || count > 0) return;
       const now = Date.now(), own = all[mine];
       if (host && hunting) {
         const event = liftOrThrow(grid, all, targetOf(grid, all), now);
@@ -387,7 +389,7 @@ export function FreezeRun({ room, me, stage, finish }: {
           </button>
         );
       })}
-      {(hunting ? hud.target >= 0 && !counting : !out && !iced) && <button type="button" className="freeze-touch"
+      {!counting && (hunting ? hud.target >= 0 : !out && !iced) && <button type="button" className="freeze-touch"
         onMouseDown={event => event.preventDefault()} onClick={event => { touch.current(); event.currentTarget.blur(); }}>
         <kbd>F</kbd> {hunting ? lineup[hud.target]?.name + (held ? ' 던지기' : ' 들기') : '얼음!'}
       </button>}

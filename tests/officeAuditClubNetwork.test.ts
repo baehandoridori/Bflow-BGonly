@@ -12,6 +12,7 @@ import type { OfficeLiveEvent } from '../src/shared/officeLive.ts';
 import { CLUB_GONE, CLUB_LIMIT, ClubNetwork } from '../src/features/office/club/clubNetwork.ts';
 import type { ClubRoom, Member } from '../src/features/office/club/clubRules.ts';
 import { legalActions } from '../src/features/office/board/index.ts';
+import { gangAction, type GangState } from '../src/features/office/cards/gang.ts';
 
 const people: Member[] = ['a', 'b', 'c'].map((id, i) => ({ id, name: '사람' + i, bot: false }));
 const [a, b, c] = people;
@@ -277,4 +278,30 @@ test('club-10: 연습 상대하고만 하는 판은 수만 늘어난 광고를 �
   assert.equal(await host.update(id, play(host.read()[0])), ''); world.tick(3_000);
   assert.equal(ads() - watched, 2, '보는 사람이 있으면 지금처럼 한 번 더 보낸다');
   assert.deepEqual(viewer.read()[0].state, host.read()[0].state);
+});
+
+test("거지갱스터: 두 사람이 같은 때에 '이대로 좋아요'를 눌러도 둘 다 실리고, 내 단추는 도중에 꺼져 보이지 않는다(v1.175.0)", async (t) => {
+  const w = office(t);
+  const host = w.join(a), one = w.join(b), two = w.join(c), nets = [host, one, two];
+  for (const net of nets) await w.open(net);
+  await host.update('', { type: 'create', game: 'gang', title: '한 판', max: 3 }); w.tick(100);
+  const id = host.read()[0].id;
+  for (const net of [one, two]) { const joining = net.update(id, { type: 'join' }); w.tick(300); assert.equal(await joining, ''); }
+  assert.equal(await host.update(id, { type: 'start' }), ''); w.tick(2_000);
+  const cards = (net: ClubNetwork) => net.read()[0].cards as GangState;
+  const put = (net: ClubNetwork, to: number) => net.update(id, { type: 'play', started: net.read()[0].started, ply: cards(net).ply, action: { type: 'place', to, label: '' } });
+  for (const [i, net] of nets.entries()) { const done = put(net, i + 1); w.tick(2_000); assert.equal(await done, ''); }
+  const ply = cards(host).ply;
+  const both = [put(one, gangAction.ready), put(two, gangAction.ready)];
+  const seen: boolean[] = [];
+  for (let i = 0; i < 40; i++) { w.tick(50); seen.push(cards(two).ready[2]); }
+  assert.deepEqual(await Promise.all(both), ['', '']);
+  for (const net of nets) assert.deepEqual([cards(net).ply, cards(net).ready], [ply + 2, [false, true, true]]);
+  assert.ok(seen.every(Boolean), '누른 뒤로는 계속 눌린 모습이다');
+  // 칩이 움직인 뒤에 닿은 동의는 받지 않는다: 바뀐 칩을 보고 다시 눌러야 한다.
+  const late = { type: 'play' as const, started: host.read()[0].started, ply: cards(host).ply, action: { type: 'place' as const, to: gangAction.ready, label: '' } };
+  await put(host, 2); w.tick(2_000); await put(host, 1); w.tick(2_000);
+  const before = cards(host);
+  await host.update(id, late);
+  assert.equal(cards(host), before);
 });
