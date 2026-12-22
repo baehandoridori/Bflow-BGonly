@@ -51,6 +51,8 @@ export interface OfficeLightInput {
   reduce: boolean;
   /** 방구 불의 불빛(render/OfficeFire.ts — v1.173.0). 빛나는 가구보다 먼저 점광원을 차지한다(그림자는 없다). */
   fires?: readonly OfficeLightFire[];
+  /** 얼음땡의 정전(v1.177.0): 시각 · 날씨와 상관없이 윤곽만 남을 만큼 어둡게 곱한다. 이때 fx 는 늘 거짓이다(재질을 새로 짓느라 멈칫하지 않게). */
+  gloom?: boolean;
 }
 
 /** 불빛 하나: 자리 · 색 · 세기 · 닿는 거리 · 줄어드는 빠르기. */
@@ -63,6 +65,8 @@ const DIM_FLOOR = 0.42;
 const HAND = { angle: 0.38, intensity: 30.5, tint: 0xfff1d0, distance: 18, decay: 1.3, penumbra: 0.35, reach: 4, height: 1.2, ahead: 0.45 } as const;
 /** 남의 손전등이 새 방향으로 도는 빠르기(1초에 얼마나 따라가나). */
 const HAND_TURN = 9;
+/** 정전의 밝기(곱하기 색). 바로 앞의 가구는 알아보고, 멀리 선 사람은 알아보기 어렵다. */
+const GLOOM = [0.13, 0.14, 0.21] as const;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -170,7 +174,8 @@ export class OfficeLighting {
     this.shade.value.setRGB(Math.min(1, c.r * level + top.r * up), Math.min(1, c.g * level + top.g * up), Math.min(1, c.b * level + top.b * up));
     if (want === 'dim') {
       const shade = this.shade.value, most = Math.max(shade.r, shade.g, shade.b);
-      if (most < DIM_FLOOR) shade.multiplyScalar(DIM_FLOOR / Math.max(most, 0.01));
+      if (input.gloom) shade.setRGB(...GLOOM);
+      else if (most < DIM_FLOOR) shade.multiplyScalar(DIM_FLOOR / Math.max(most, 0.01));
     }
     if (want !== 'lit') return { mode: want, animating };
 
@@ -293,6 +298,9 @@ export class OfficeLighting {
     const shade = this.shade.value;
     return Math.max(0.05, shade.r, shade.g, shade.b);
   }
+
+  /** 이번 장의 곱하기 색(얼음땡의 정전은 옮겨 그리는 칸이 먼저 곱한다 — officeFireGlow.ts 의 fireGlowNight). */
+  get tone(): Color { return this.shade.value; }
 
   /** 지금 그림판(또는 화면)에 그려진 것을 방의 밝기만큼 곱한다. fenced 면 또렷한 책상 소품이 그려진 점(스텐실)에만. */
   dim(fenced = false): void {

@@ -1480,6 +1480,11 @@ export class OfficeScene {
     for (const ghost of [person.through, person.throughGlass]) if (ghost) { ghost.position.copy(person.mesh.position); if (!shown) ghost.visible = false; }
   }
 
+  /** 얼음땡의 방구 유령으로 보인다(반투명). 재질의 값 하나만 바꾸므로 그 사람의 그림은 그대로다. */
+  ghostPerson(person: OfficePerson, on: boolean): void {
+    (person.mesh.material as ShaderMaterial).uniforms.ghost.value = on ? 1 : 0;
+  }
+
   /**
    * 그 사람의 입에 담배를 물린다(placePerson 뒤에 부른다 — 그때의 자리 · 보는 쪽 · 기울기를 따라간다). ember 는 불씨의 밝기(0~1, 음수면 꺼진 재),
    * null 이면 치운다. 물고 있지 않은 사람에게 null 은 아무 일도 아니다.

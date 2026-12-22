@@ -55,11 +55,18 @@ export const OFFICE_SPRITE_VERTEX = [
   '}',
 ].join('\n');
 const SPRITE_VERTEX = OFFICE_SPRITE_VERTEX;
+/**
+ * 얼음땡의 방구 유령(v1.177.0): 그림판의 점을 하나 걸러 비우고 남은 점은 푸르게 물들인다 — 섞지 않으므로 앞뒤(깊이)가 그대로다.
+ * ghost 가 0(보통)이면 아무것도 하지 않는다. 빛 재질(light/officeLit.ts)도 같은 글을 쓴다.
+ */
+export const OFFICE_GHOST_GLSL = (color: string): string =>
+  `if (ghost > 0.5) { if (mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 2.0) < 1.0) discard; ${color} = mix(${color}, vec3(0.74, 0.92, 1.0), 0.5); }`;
 const SPRITE_FRAGMENT = [
-  'uniform sampler2D map; varying vec2 vUv; varying float vDepth;',
+  'uniform sampler2D map; uniform float ghost; varying vec2 vUv; varying float vDepth;',
   'void main() {',
   '  vec4 c = texture2D(map, vUv);',
   '  if (c.a < 0.5 || vDepth > 1.0) discard;',
+  OFFICE_GHOST_GLSL('c.rgb'),
   '  gl_FragDepth = max(vDepth, -1.0) * 0.5 + 0.5;',
   '  gl_FragColor = c;',
   '}',
@@ -71,7 +78,7 @@ const SPRITE_FRAGMENT = [
  */
 export function officeSpriteMaterial(map: Texture, width: number, height: number): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, ghost: { value: 0 } },
     vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
   });
 }

@@ -78,7 +78,11 @@ import type { TerraceWalkView } from '../domain/officeTerraceWalk.ts';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
-import { officeSinks } from '../domain/officeFlush.ts';
+import { OFFICE_FLUSH, officeSinks } from '../domain/officeFlush.ts';
+import { FreezeFx } from './FreezeFx.ts';
+import { FLUSH_RATE, TRICK } from '../club/freezeGame.ts';
+import type { Mark } from '../club/freezeGame.ts';
+import type { OfficeFireGlow } from './officeFireGlow.ts';
 import { OfficeFire } from './OfficeFire.ts';
 import { officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';
 import type { OfficeFireSpot } from './OfficeFire.ts';
@@ -150,7 +154,7 @@ import { FreezeIce } from '../club/freezeIce';
 import { freezeStarts } from '../club/freezeGame';
 import { closestClubSeat, clubTaken, nearestFreeClubTable, officeClubTables, planClubSeats, temporaryClubTable, withClubTable } from '../domain/officeClubSeats';
 import type { ClubSeatPlayer, ClubTable } from '../domain/officeClubSeats';
-import { OfficeMoveReporter } from '../domain/officeRemote';
+import { OfficeMoveReporter, officeBoost } from '../domain/officeRemote';
 import { officeWallItemRun } from '../domain/officeRooms';
 import type { OfficeAim } from '../domain/officeRooms';
 import { officeDoorTop } from '../domain/officeWallSkins';
@@ -480,6 +484,11 @@ const OFFICE_NEWCOMER_MS = 3000;
 /** 사람끼리 하는 일이 없는 한 장. */
 const NO_PLAY: { busy: boolean; changed: boolean } = { busy: false, changed: false };
 
+/** 방구 가속의 빠르기 단계(domain/officeRemote.ts 의 officeBoost). 0.45초에 다섯 칸쯤 간다. */
+const ICE_DASH_BOOST = 3;
+/** 얼음땡 정전의 빛: 술래의 라이터 · 내 발밑(setOfficeFireGlow 가 officeColor 로 바꾼다). */
+const ICE_TORCH = 0xffb35a, ICE_GLEAM = 0x9fc4ff;
+
 let liveStages = 0;
 
 export class OfficeStage {
@@ -487,6 +496,8 @@ export class OfficeStage {
   private icePoses = new Map<string, OfficePose>();
   private iceBlocks: FreezeIce | null = null;
   private iceIndex = -1;
+  /** 유령인 내가 떠 있는 높이(걷기는 그대로다). */
+  private iceFloat = 0;
   /**
    * 게임방(v1.170.0 — 한솔 결정 13): clubOpen 은 게임방이 열려 있는 동안(clubSit → clubExit), clubActive 는 게임방이 화면을 덮어 무대가 키 ·
    * 누르기를 받지 않는 동안이다(접어 둔 '파티 구함'이면 꺼져 사무실을 돌아다닌다). 탁자에 앉는 것은 보드 · 카드게임이 실제로 시작된
@@ -514,7 +525,58 @@ export class OfficeStage {
     this.people?.setFreezePlayers(ids);
     this.wake();
   }
-  iceWorld() { return this.disposed || !this.iceActive ? null : { grid: this.grid, walker: this.walker }; }
+  /** door 는 처음 서는 자리(변기가 하나뿐일 때 솟아나는 곳), sinks 는 실내의 변기들. */
+  iceWorld() {
+    if (this.disposed || !this.iceActive) return null;
+    const { spawn, props } = this.deco.getState().deco.layout;
+    if (this.iceProps !== props) {
+      this.iceProps = props;
+      this.iceSinks = officeSinks(props).filter((s) => !officeSpaceOutdoor(officeSpaceAt(this.grid, this.spaces, (s.x0 + s.x1) / 2, (s.z0 + s.z1) / 2)));
+    }
+    return { grid: this.grid, walker: this.walker, sinks: this.iceSinks, door: spawn, reduce: this.reduce };
+  }
+  // ─── 얼음땡의 기믹(v1.177.0 — 규칙은 club/freezeGame.ts, 언제 무엇을 켤지는 FreezeRun) ───
+  private iceProps: readonly OfficeProp[] | null = null;
+  private iceSinks: ReturnType<typeof officeSinks> = [];
+  private iceFx: FreezeFx | null = null;
+  /** 방구 가속이 끝나는 때(performance.now 의 ms). 이 동안은 키를 놓아도 보던 쪽으로 튀어 나간다. */
+  private iceDash = 0;
+  /** 술래가 콜록거린다: 달리지 못한다(걷기 소식의 r 도 빠지므로 남의 화면도 같은 빠르기로 그린다). */
+  private iceSlow = false;
+  private iceDark = false;
+  private iceGlow: OfficeFireGlow[] = [];
+  private readonly iceGhosts = new Set<OfficePerson>();
+  /** 내 캐릭터가 뿡 하고 튀어 나간다. */
+  iceRush(): void {
+    if (!this.iceActive) return;
+    this.iceDash = performance.now() + TRICK.dash;
+    this.walker.path.length = 0; this.walker.goal = null;
+    this.wake();
+  }
+  /** 물이 튄다: 변기로 빨려 드는 물(out 이 거짓)이거나 솟아나는 물. late 는 그 장면이 이미 지나온 시간(ms). */
+  icePour(at: { x: number; z: number }, out: boolean, late = 0): void {
+    const sink = out ? undefined : this.iceSinks.find((s) => at.x > s.x0 && at.x < s.x1 && at.z > s.z0 && at.z < s.z1);
+    this.lab?.pour(at, sink?.id ?? '', FLUSH_RATE, (out ? OFFICE_FLUSH.burp : 0) + late / 1000 * FLUSH_RATE);
+  }
+  /** 장마다: 바닥의 구름, 술래의 콜록, 정전(hunter 는 불을 든 술래의 자리, me 는 술래가 아닌 내 자리). now 는 판의 시각. */
+  iceEffects(marks: readonly Mark[], now: number, slow: boolean, dark: boolean, hunter: { x: number; z: number; dir: OfficeFacing }, me: { x: number; z: number } | null): void {
+    const scene = this.scene;
+    if (!scene || !this.iceActive) return;
+    this.iceSlow = slow;
+    if (this.iceDark !== dark) { this.iceDark = dark; this.mustDraw = true; }
+    this.iceGlow = [];
+    let torch: { x: number; z: number } | null = null;
+    if (dark) {
+      const step = OFFICE_FACING_STEP[hunter.dir], flick = this.reduce ? 1 : .9 + .1 * Math.sin(now / 34) * Math.sin(now / 59 + 1.3);
+      torch = { x: hunter.x + step.x * .42, z: hunter.z + step.z * .42 };
+      this.iceGlow.push({ x: torch.x, y: 1.05, z: torch.z, color: ICE_TORCH, strength: 2 * flick, reach: 5 });
+      // 도망자는 제 발밑만 겨우 보인다 — 어디로 뛰는지는 알 수 있게.
+      if (me) this.iceGlow.push({ x: me.x, y: .9, z: me.z, color: ICE_GLEAM, strength: .5, reach: 1.9 });
+    }
+    if (!marks.length && !torch && !this.iceFx) return;
+    this.iceFx ??= new FreezeFx(scene.world);
+    if (this.iceFx.draw(marks, now, torch, (x, z) => scene.spaceShows(x, z), this.reduce)) this.mustDraw = true;
+  }
   iceStart(index:number, ids:readonly string[]){
     const spots=this.iceStarts(ids.length);
     if(!spots?.[index])return null;
@@ -532,13 +594,18 @@ export class OfficeStage {
   }
   iceMoves() { return this.people?.present() ?? []; }
   iceLabel(x:number,z:number,lift=0){return this.scene?.spaceShows(x,z)?this.project(x,lift,z,1.72):null}
-  icePeers(peers:readonly (OfficePose & {index:number;id:string;frozen:boolean;blocked:boolean})[]){
+  icePeers(peers:readonly (OfficePose & {index:number;id:string;frozen:boolean;blocked:boolean;ghost?:boolean;small?:number;gone?:boolean})[]){
     const scene=this.scene;if(!scene||this.disposed)return;
     this.icePoses.clear();
     for(const [index,actor] of this.iceActors)if(!peers.some(p=>p.index===index&&!this.people?.hasMember(p.id))){
       scene.removePerson(actor);this.iceActors.delete(index);
     }
     for(const peer of peers){
+      const person = peer.index===this.iceIndex ? this.me : this.people?.smokingActor(peer.id) ?? this.iceActors.get(peer.index);
+      if (person && !!peer.ghost !== this.iceGhosts.has(person)) {
+        scene.ghostPerson(person, !!peer.ghost);
+        if (peer.ghost) this.iceGhosts.add(person); else this.iceGhosts.delete(person);
+      }
       this.iceBlocks?.show(scene.actors, peer.index, peer.frozen, peer.x, peer.z, peer.lift, peer.roll, this.reduce, this.camera);
       if(peer.index===this.iceIndex){
         if(peer.blocked || this.iceSelf){
@@ -547,6 +614,7 @@ export class OfficeStage {
           this.walker.path.length=0;
           this.iceSelf=peer.blocked?peer:null;
         }
+        this.iceFloat=peer.ghost?peer.lift:0;
         continue;
       }
       if(this.people?.hasMember(peer.id)){
@@ -555,13 +623,23 @@ export class OfficeStage {
       }
       // 연습 상대나 명단에 없는 시험 계정만 별도로 만든다.
       let actor=this.iceActors.get(peer.index);
-      if(!actor){actor=scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTES[peer.index%OFFICE_DEFAULT_PALETTES.length]),false);this.iceActors.set(peer.index,actor)}
+      if(!actor){actor=scene.addPerson(officeArtFromPalette(OFFICE_DEFAULT_PALETTES[(peer.index||OFFICE_DEFAULT_PALETTES.length-1)%OFFICE_DEFAULT_PALETTES.length]),false);this.iceActors.set(peer.index,actor)}
       scene.placePerson(actor,peer,false,peer.lift,peer.roll);
     }
     this.wake();
   }
   iceStop(){
+    // 변기 장면이나 들린 채로 판이 끝나면 걸을 수 없는 칸에 서 있을 수 있다. 곁의 빈칸으로 내려선다.
+    const {x,z}=this.walker;
+    if(this.iceSelf&&!officeCellWalkable(this.grid,Math.floor(x),Math.floor(z))){
+      const spot=officeNearestFreeShown(this.grid,this.spaces,0,x,z);
+      if(spot)Object.assign(this.walker,spot);
+    }
     this.iceSelf=null; this.iceIndex=-1; this.iceActive=false;
+    for (const person of this.iceGhosts) this.scene?.ghostPerson(person, false);
+    this.iceGhosts.clear();
+    this.iceFx?.dispose(); this.iceFx=null;
+    this.iceDash=0; this.iceSlow=false; this.iceDark=false; this.iceGlow=[]; this.iceFloat=0; this.iceProps=null;
     this.people?.setIceMatch([]);
     this.iceBlocks?.dispose(); this.iceBlocks=null;
     this.icePeers([]); this.dropKeys(); this.mustTell=true; this.wake();
@@ -2771,17 +2849,24 @@ export class OfficeStage {
     const lab=this.lab;
     // 창이 보이지만 포커스를 잃었는지(그리는 빠르기가 줄어든 때 — officeDrawPace): 기구 위의 소식만 드물게 보낸다. 기구에서 내리지는 않는다
     // (돌려 두기가 의도 — render/BaePlay.ts 의 GYM_ 머리말).
-    const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
+    if (lab) lab.rush = this.iceActive && performance.now() < this.iceDash ? ICE_DASH_BOOST : 0;
+    // 얼음땡에서는 사람을 판의 자리에 그리므로, 발의 불꽃 · 잔상도 그 자리를 따라간다(소식의 자리는 그보다 조금 앞이라 잔상이 몸 앞에 섰다).
+    const shown = this.icePoses.size ? this.playPeople().map((p) => { const at = this.icePoses.get(p.u); return at ? { ...p, x: at.x, z: at.z } : p; }) : this.playPeople();
+    const playingFX=lab?.frame(this.walker,shown,this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
     if(lab?.flushed)this.backFromFlight();
     this.shakeBowls();
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
     const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
-    const input = this.firstPerson ? terraceWalkInput(this.firstPerson, pressed)
+    const dashing = this.iceActive && !held && performance.now() < this.iceDash;
+    const input = dashing && pressed.x === 0 && pressed.z === 0 ? OFFICE_FACING_STEP[this.walker.dir]
+      : this.firstPerson ? terraceWalkInput(this.firstPerson, pressed)
       : this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     // 이동키로 걷든 바닥을 눌러 걷든 Shift 를 누르고 있는 동안에는 달린다.
-    this.walker.speed = this.running ? OFFICE_RUN_SPEED : OFFICE_WALK_SPEED;
+    const running = dashing || (this.running && !(this.iceActive && this.iceSlow));
+    this.walker.speed = running ? OFFICE_RUN_SPEED : OFFICE_WALK_SPEED;
+    if (dashing) this.walker.speed *= officeBoost(ICE_DASH_BOOST);
     if(lab&&!this.iceActive)this.walker.speed*=lab.speed;
     const beforeX = this.walker.x, beforeZ = this.walker.z;
     if (!seated && !held) walkOffice(this.walker, this.grid, input, dt);
@@ -2807,7 +2892,7 @@ export class OfficeStage {
     this.walkedThrough = officeWalkedThroughLeft(this.walkedThrough, this.space !== cameFrom, !seated && (input.x !== 0 || input.z !== 0), dt);
     // 같이 보는 사람들에게: 내가 하는 일이 앞서 알린 것과 달라졌을 때만 하나(이번 장의 걸음까지 계산한 값으로).
     let told = this.options.onMove && (!held || this.iceSelf || lab?.occupied) ? this.reporter.update({
-      walker: this.walker, input, seat: this.seatId, running:this.running, boost:this.iceActive ? 0 : lab?.boost
+      walker: this.walker, input, seat: this.seatId, running, boost:this.iceActive ? (dashing ? ICE_DASH_BOOST : 0) : lab?.boost
     }, performance.now()) : null;
     // 놀이에서 막 풀려났으면 앞서 알린 자리와 같아도 한 번 알린다: 남들은 저마다 계산한 자리에 나를 세워 두었다.
     if (this.mustTell && !held) { if (!told && this.options.onMove) told = this.reporter.stand({ walker: this.walker, seat: this.seatId }, performance.now()); this.mustTell = false; }
@@ -2825,7 +2910,7 @@ export class OfficeStage {
       }
     });
     const mine = this.iceSelf ?? this.chairs.pose(this.myId) ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose;
-    const lift = officeHopLift(this.hop) + (mine?.lift ?? 0);
+    const lift = officeHopLift(this.hop) + (mine?.lift ?? this.iceFloat);
     this.labelPose = mine || lift ? { x: mine?.x ?? this.walker.x, z: mine?.z ?? this.walker.z, lift, roll: mine?.roll ?? 0 } : null;
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
     const things = this.stepThings(), burning = this.stepSmoke(), firing = this.stepFire();
@@ -3112,7 +3197,7 @@ export class OfficeStage {
    * 불을 끈 적이 없으면 아무것도 만들지 않는다. 조명 효과가 이 PC 에 무거우면(한 장에 45ms 넘게 4초) 저절로 끄고 알린다.
    */
   private stepLight(dt: number, info: FrameInfo, seated: boolean, lift: number): boolean {
-    if (!this.lightsDark && !this.light) return false;
+    if (!this.lightsDark && !this.light && !this.iceDark) return false;
     const light = this.light ??= this.makeLight();
     const indoor = this.lightIndoor();
     if (this.handPointer && this.lightsDark) {
@@ -3120,9 +3205,9 @@ export class OfficeStage {
       this.handAim = point ? { x: point.x, z: point.z } : null;
     }
     const weather = readWeather();
-    const lit = this.lightsDark && indoor && this.lightFx;
+    const lit = this.lightsDark && indoor && this.lightFx && !this.iceDark;
     const { mode, animating } = light.step({
-      dark: this.lightsDark, indoor, fx: this.lightFx, minutes: weather.minutes, weather: weather.weather, blind: weather.blind,
+      dark: this.lightsDark || this.iceDark, indoor, fx: this.lightFx && !this.iceDark, gloom: this.iceDark, minutes: weather.minutes, weather: weather.weather, blind: weather.blind,
       me: { x: this.walker.x, z: this.walker.z }, hands: lit ? this.lightHands(seated, lift) : [], reduce: this.reduce,
       fires: lit && this.fire?.active ? this.fire.lights(performance.now() / 1000, this.reduce) : undefined,
     }, dt);
@@ -3216,7 +3301,11 @@ export class OfficeStage {
     // 방구 불 · 라이터의 빛(v1.173.1): 옮겨 그리는 칸이 그림판의 깊이로 둘레를 비춘다(officeFireGlow.ts). 조명 효과로 보는 불 꺼진 실내는
     // 진짜 점광원이 비추므로(fire.lights) 여기서는 비추지 않는다. 조명 효과를 끈 어두운 화면은 뒤에서 곱해 어두워지는 만큼 미리 키운다.
     const glows = this.fire?.active && mode !== 'lit' ? this.fire.glowLights(began / 1000, this.reduce) : [];
-    if (setOfficeFireGlow(this.fireGlow, glows, light && mode === 'dim' ? 1 / light.dimLevel : 1) > 0 && !exterior) {
+    // 얼음땡의 정전: 그림판은 옮겨 그리는 칸이 어둡게 한 뒤 불빛을 더하고(night), 따로 그리는 보드 · 책상 소품은 조명 효과로 볼 때처럼 따로 곱한다.
+    const night = this.iceDark && !!light && mode === 'dim', apart = mode === 'lit' || night;
+    if (night) glows.unshift(...this.iceGlow);
+    if (night) this.fireGlow.fireGlowNight.value.copy(light.tone); else this.fireGlow.fireGlowNight.value.setRGB(1, 1, 1);
+    if (setOfficeFireGlow(this.fireGlow, glows, light && mode === 'dim' && !night ? 1 / light.dimLevel : 1) > 0 && !exterior) {
       // 테라스 바깥을 그릴 때는 OfficeTerrace.update 가 같은 카메라로 이미 맞췄다.
       this.camera.updateMatrixWorld();
       this.terraceState.inverseViewProjection.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
@@ -3234,7 +3323,7 @@ export class OfficeStage {
     renderer.render(scene.sharp, this.camera);
     calls += renderer.info.render.calls;
     // 화면 해상도로 따로 그리는 보드는 빛 재질로 바꿀 수 없다: 방의 밝기만큼 어둡게 곱한다(그 위를 그림판이 덮고, 보드 자리만 뚫려 보인다).
-    if (light && mode === 'lit') light.dim();
+    if (light && apart) light.dim();
     if (exterior && this.terraceState.rainSnow.value.x > 0 && this.view && this.view.scale >= 2 &&
         this.blitGeometry && this.blitMaterial && readOfficeRenderSettings().optimized) {
       this.rainPass ??= new TerraceRainPass(this.blitGeometry);
@@ -3246,10 +3335,10 @@ export class OfficeStage {
     if (scene.fineShown()) {
       calls += this.drawFine(renderer, scene);
       // 또렷한 책상 소품도 같은 까닭으로 — 소품이 그려진 점(스텐실)만.
-      if (light && mode === 'lit') light.dim(true);
+      if (light && apart) light.dim(true);
     }
     // 조명 효과를 끈 PC: 그림자 · 손전등 없이 화면 전체를 방의 밝기만큼 어둡게만 한다.
-    if (light && mode === 'dim') light.dim();
+    if (light && mode === 'dim' && !night) light.dim();
     // 자리 이름표: 도트 세계를 옮긴 그 위에, 같은 카메라로 화면 해상도 그대로 그린다(없으면 부르지 않는다).
     const labels = this.seatLabels;
     if (labels && labels.count > 0) {

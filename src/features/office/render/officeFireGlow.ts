@@ -26,6 +26,8 @@ export function officeFireGlowUniforms() {
     fireGlowCount: { value: 0 },
     /** 그 뒤에 화면 전체를 곱해 어둡게 하면(조명 효과를 끈 불 꺼진 사무실) 그만큼 미리 키워 둔다. */
     fireGlowLift: { value: 1 },
+    /** 얼음땡의 정전(v1.177.0): 불빛을 더하기 앞서 이 색을 곱해 어둡게 한다. 흰색이면 그대로다. 뒤에서 곱하면 불빛도 그만큼 눌려 밝아지지 못한다. */
+    fireGlowNight: { value: officeColor(0xffffff) },
   };
 }
 export type OfficeFireGlowUniforms = ReturnType<typeof officeFireGlowUniforms>;
@@ -50,6 +52,7 @@ export function setOfficeFireGlow(u: OfficeFireGlowUniforms, glows: readonly Off
 export const OFFICE_FIRE_GLOW_GLSL = `
  uniform vec4 fireGlowAt[${OFFICE_FIRE_GLOW_MAX}],fireGlowTint[${OFFICE_FIRE_GLOW_MAX}];
  uniform float fireGlowCount,fireGlowLift;
+ uniform vec3 fireGlowNight;
  // 그림판의 한 점의 세계 자리. 깊이가 비었으면(하늘 · 바탕) w = 0.
  vec4 fireGlowPoint(vec2 dots){
   vec2 uv=(dots+.5)/screenDots;
@@ -58,6 +61,7 @@ export const OFFICE_FIRE_GLOW_GLSL = `
   return vec4(w.xyz/w.w,d<.999999?1.:0.);
  }
  vec3 fireGlowLit(vec3 rgb,vec3 albedo,float alpha,vec2 dots){
+  rgb*=fireGlowNight;
   vec4 c=fireGlowPoint(dots);
   if(c.w<.5)return rgb;
   // 면의 방향: 양옆 · 위아래 가운데 이 점과 더 가까운 쪽으로 잰다(경계 너머의 먼 것을 잇지 않게). 보는 쪽을 향하게 뒤집는다.

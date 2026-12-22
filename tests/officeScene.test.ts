@@ -223,7 +223,7 @@ test('a person: twelve pictures, switched as it walks; the shadow stays under th
   // one size for the drawing (a cell wide, a cell and a half tall); how it is hidden takes nothing from the scene (the sprite shader
   // works it out from the camera, per corner — tests/officeViewVerify.test.ts)
   assert.deepEqual((uniforms.size.value as { x: number; y: number }).x + ',' + (uniforms.size.value as { x: number; y: number }).y, '1,1.5');
-  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
+  assert.deepEqual(Object.keys(uniforms).sort(), ['ghost', 'map', 'rot', 'size']);
   scene.dispose();
 });
 
@@ -626,7 +626,7 @@ test('a picture I drew: drawn like furniture once the scene has it, repainted in
   const uniforms = (sprites[0].material as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
   const size = uniforms.size.value as { x: number; y: number }, texture = uniforms.map.value as DataTexture;
   assert.deepEqual([size.x, size.y], [1, 2], 'a cell wide, two cells tall');
-  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
+  assert.deepEqual(Object.keys(uniforms).sort(), ['ghost', 'map', 'rot', 'size']);
   assert.match((sprites[0].material as unknown as { vertexShader: string }).vertexShader, /float feet = dot\(n, a\.xyz\), here = feet \+ dot\(n\.xy, q\);/, 'hidden behind walls the way people are: a board standing at its feet');
   assert.deepEqual([texture.image.width, texture.image.height, texture.magFilter], [32, 64, NearestFilter]);
   const bytes = texture.image.data as Uint8Array;

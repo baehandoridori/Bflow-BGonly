@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ReactNode } from 'react';
 import { DoorOpen, Gamepad2 } from 'lucide-react';
 import type { OfficeStage } from '../render/OfficeStage';
-import { CLUB_LIMIT, clientId, clubLegacy, clubLimit, configureClub, readRooms, refreshClubPeople, takeClubNotice, updateRoom, watchRooms } from './rooms';
+import { CLUB_CAN_TRICKS, CLUB_LIMIT, clientId, clubLegacy, clubLimit, configureClub, readRooms, refreshClubPeople, takeClubNotice, updateRoom, watchRooms } from './rooms';
 import type { HunterPick, Profile, RoomCommand, ClubRoom } from './rooms';
 import { games, isMember, leaveWord, practicePlayers } from './clubRules';
 import { invitationError, type ClubInvite } from './clubInvite';
@@ -241,9 +241,10 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,wal
     {confirmBox}
   </div>;
   const legacyNames=room&&host&&room.game==='freeze'&&lobby?room.players.filter(p=>clubLegacy(room).includes(p.id)).map(p=>p.name):[];
+  const plainNames=room&&host&&room.game==='freeze'&&lobby?room.players.filter(p=>clubLegacy(room,CLUB_CAN_TRICKS).includes(p.id)).map(p=>p.name):[];
   return <div className={'club-host '+(lobby?'club-lobby-open'+(!room&&!invite?' club-browsing':''):ice?'club-freezing':'club-playing')} data-office-keys="">
     {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close} limit={limit}
-      hunter={hunter} onHunter={setHunter} legacy={legacyNames} fold={fold}/>:
+      hunter={hunter} onHunter={setHunter} legacy={legacyNames} plain={plainNames} fold={fold}/>:
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={winner=>void send({type:'finish',winner})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>{leaving}</button></>:
       room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>
