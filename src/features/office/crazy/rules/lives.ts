@@ -1,4 +1,4 @@
-/** 지기 · 다시 나오기 · 떨어지는 아이템 · 점수 · 승패. 방에서 고른 것(목숨의 수 · 점수전)이 갈리는 곳은 여기와 gas.ts 의 '조여 오는 때' 뿐이다. */
+/** 지기 · 다시 나오기 · 떨어지는 아이템 · 점수 · 승패. 방에서 고른 것(목숨의 수 · 점수전 · 재우기)이 갈리는 곳은 여기와 gas.ts 의 '조여 오는 때' 뿐이다. */
 import { drawCrazy } from './create.ts';
 import { closeTick, gasNow } from './gas.ts';
 import { HELD, drawItem, powers } from './items.ts';
@@ -51,7 +51,7 @@ function emptyCells(match: CrazyMatch): number[] {
 }
 
 /** 하나를 아무렇게나 골라 뺀다. */
-const pluck = <T>(match: CrazyMatch, list: T[]): T => list.splice(Math.floor(drawCrazy(match) * list.length), 1)[0];
+export const pluck = <T>(match: CrazyMatch, list: T[]): T => list.splice(Math.floor(drawCrazy(match) * list.length), 1)[0];
 
 /** 몸에 밴 것과 손에 든 것 가운데 몇 개가 빈 칸에 흩어진다. 아주 졌으면 판 어디로든, 다시 나올 사람이면 그 자리 둘레로 흘리고 나머지는 지닌다. */
 function spill(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
@@ -106,12 +106,12 @@ export function comeBack(match: CrazyMatch, events: CrazyEvent[]): void {
 }
 
 /**
- * 다시 나오는 판은 길어서 상자가 먼저 동난다. 그러면 빈 칸에 아이템이 하나씩 떨어진다: 바닥에 사람 수의 반만큼 있을 때까지, 사람이 많을수록 자주.
+ * 다시 나오는 판과 재우는 판은 길어서 상자가 먼저 동난다. 그러면 빈 칸에 아이템이 하나씩 떨어진다: 바닥에 사람 수의 반만큼 있을 때까지, 사람이 많을수록 자주.
  * 이것이 없으면 뒤로 갈수록 모두 처음처럼 약해진다.
  */
 export function restock(match: CrazyMatch, events: CrazyEvent[]): void {
   const { goal, players, tick } = match, count = players.length;
-  if ((goal.kind === 'lives' && goal.count === 1) || tick % Math.round(CRAZY_FIXED.gift / count) !== 0) return;
+  if ((goal.kind === 'lives' && goal.count === 1 && !match.boss) || tick % Math.round(CRAZY_FIXED.gift / count) !== 0) return;
   const boxes = match.blocks.filter((kind) => kind === BLOCK.box || kind === BLOCK.drawer).length;
   if (boxes >= count * 2 || match.items.filter((item) => item !== ITEM.none).length >= Math.ceil(count / 2)) return;
   const cells = emptyCells(match).filter((cell) => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) > tick + SOON);
@@ -131,13 +131,16 @@ function top(teams: readonly number[], value: (team: number) => number): number[
 
 /**
  * 한 편만 남았으면 끝이다. 마지막 편들이 같은 순간에 터졌으면 적을 더 많이 가둔 쪽이 이긴다. 점수전은 때가 되면 끝나고, 점수가 높은 쪽 ·
- * 덜 터진 쪽의 차례로 가린다.
+ * 덜 터진 쪽의 차례로 가린다. 재우는 판은 거대 명훈카와가 잠들면 이기고, 그 전에 모두 지면 진다.
  */
 export function judge(match: CrazyMatch, events: CrazyEvent[]): void {
   const sum = (team: number, value: (p: CrazyPlayer) => number) => match.players.reduce((all, p) => all + (p.team === team ? value(p) : 0), 0);
   const teamsOf = (list: readonly CrazyPlayer[]) => [...new Set(list.map((p) => p.team))];
   let left: number[];
-  if (match.goal.kind === 'time') {
+  if (match.boss) {
+    if (match.boss.act !== 'sleep' && match.players.some((p) => p.state !== 'out')) return;
+    left = [match.boss.act === 'sleep' ? 0 : 1];
+  } else if (match.goal.kind === 'time') {
     if (match.tick < goalTick(match)) return;
     left = top(top(teamsOf(match.players), (team) => teamScore(match, team)), (team) => -sum(team, (p) => p.tally.fell));
   } else {

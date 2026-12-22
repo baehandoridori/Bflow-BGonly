@@ -10,7 +10,7 @@ import { createCrazyMatch } from './rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from './rules/maps.ts';
 import { CRAZY_TUNE } from './rules/tune.ts';
 import { CRAZY_TPS } from './rules/types.ts';
-import type { CrazyDir, CrazyMapId, CrazyMode } from './rules/types.ts';
+import type { CrazyBoss, CrazyDir, CrazyEvent, CrazyMapId, CrazyMatch, CrazyMode } from './rules/types.ts';
 
 export interface CrazyGuest {
   /** 생김새의 번호. 방 안에서 겹치지 않아 그 사람을 알아보는 데 쓴다. */
@@ -33,11 +33,15 @@ const BORED = 5000;
 const HELD = 13;
 /** 아무 일도 없으면 이 간격으로만 다시 그린다(ms). */
 const IDLE = 50;
+/** 재우기를 고르면 거대 명훈카와가 하늘에서 떨어지는 틱. */
+const PLUNGE = 40;
 
 export class CrazyLounge {
   reduce = false;
   /** 사람이 있는 화면의 자리(css 점, 놀이판의 왼쪽 위에서). 움직일 때마다 부른다. */
   onMove: (look: number, x: number, foot: number) => void = () => undefined;
+  /** 소리로 낼 일. */
+  onEvents: (match: CrazyMatch, events: readonly CrazyEvent[]) => void = () => undefined;
   private readonly board: CrazyBoard;
   private actors: Actor[] = [];
   private map: CrazyMapId;
@@ -91,7 +95,11 @@ export class CrazyLounge {
       return next;
     });
     this.board.setPeople(this.actors);
+    const { boss: old } = this.match;
     this.match = this.stage(mode);
+    const { boss, tick } = this.match;
+    if (boss && old) Object.assign(boss, { act: old.act, from: old.from, until: old.until });
+    else if (boss && !first && !this.reduce) Object.assign(boss, { act: 'leap', from: tick - PLUNGE, until: tick + PLUNGE });
   }
 
   resize(width: number): void { this.width = width; this.board.resize(width, window.devicePixelRatio); this.told = ''; this.wake(); }
@@ -102,8 +110,21 @@ export class CrazyLounge {
   /** 마우스가 있는 곳. 사람들이 그쪽을 바라본다. */
   look(at: { x: number; z: number } | null): void { this.pointer = at && { ...at, at: performance.now() }; this.wake(); }
 
-  /** 바닥을 눌렀다. */
-  poke(x: number, z: number): void { this.board.poof(this.match.tick, x, z); this.wake(); }
+  /** 바닥이나 거대 명훈카와를 눌렀다. */
+  poke(x: number, z: number): void {
+    const { match, match: { boss } } = this;
+    if (boss?.act === 'sit' && Math.abs(x - boss.x) <= 1.5 && Math.abs(z - boss.z) <= 1.5) { this.board.tickle(match); this.onEvents(match, [{ t: 'lull', seat: 0, n: 0 }]); }
+    else this.board.poof(match.tick, x, z);
+    this.wake();
+  }
+
+  /** 거대 명훈카와가 떨어지면 쿵 하고 울리고, 가까운 사람부터 들썩인다. */
+  private thump(boss: CrazyBoss, now: number): void {
+    const { match, match: { tick } } = this, slam: CrazyEvent[] = [{ t: 'slam', x: boss.x, z: boss.z }];
+    Object.assign(boss, { act: 'sit', from: tick, slam: { x: boss.x, z: boss.z, from: tick, until: tick + 30 } });
+    this.board.afterStep(match, slam); this.onEvents(match, slam);
+    for (const actor of this.actors) if (!actor.hop && !actor.ghost) actor.hop = { x: actor.x, z: actor.z, lift: 0, from: now + 24 * Math.hypot(actor.x - boss.x, actor.z - boss.z), span: 280, high: 16 };
+  }
 
   grab(look: number, x: number, z: number): void { this.held = { look, x, z }; this.wake(); }
   drag(x: number, z: number): void { if (this.held) Object.assign(this.held, { x, z }); this.wake(); }
@@ -146,6 +167,9 @@ export class CrazyLounge {
     this.handle = requestAnimationFrame(this.frame);
     const dt = Math.min(100, Math.max(0, now - this.last));
     this.last = now; this.match.tick += (dt * CRAZY_TPS) / 1000;
+    const { boss, tick } = this.match;
+    if (boss?.act === 'leap') { this.wake(); if (tick >= boss.until) this.thump(boss, now); }
+    if (boss?.slam && tick >= boss.slam.until) boss.slam = null;
     for (const actor of this.actors) this.move(actor, now, dt);
     const { board, match, actors } = this, landing = !this.reduce && now - this.changed < 900;
     this.tell();

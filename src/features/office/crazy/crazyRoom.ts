@@ -40,6 +40,7 @@ export interface CrazyRoom {
   /** 판의 빠르기(rules/tune.ts 의 CRAZY_PACES 의 번째). */
   pace: number;
   map: CrazyMapId;
+  /** 연습 상대의 실력. 재우기에서는 거대 명훈카와의 성깔이다. */
   skill: CrazySkill;
   seats: readonly (CrazySeat | null)[];
   chat: readonly CrazyLine[];
@@ -62,7 +63,7 @@ export type CrazyRoomAction =
   | { type: 'pace'; pace: number }
   | { type: 'skill'; skill: CrazySkill }
   | { type: 'say'; at: number; text: string }
-  /** 판이 끝났다. winner 는 이긴 편의 번호(개인전이면 판에 들어간 차례), 비기면 -1. */
+  /** 판이 끝났다. winner 는 이긴 편의 번호(개인전이면 판에 들어간 차례, 재우기면 재웠을 때 0), 비기면 -1. */
   | { type: 'end'; winner: number };
 
 const SEATS = 8, CHAT_KEEP = 50, CHAT_LONG = 80;
@@ -144,7 +145,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'map': return room.map === action.map ? room : unready({ ...room, map: action.map });
     case 'mode': return room.mode === action.mode ? room : unready({ ...room, mode: action.mode });
     case 'goal': return room.goal === action.goal ? room : unready({ ...room, goal: action.goal });
-    case 'count': { const { count } = crazyGoal(room); return count === action.count ? room : unready({ ...room, [room.goal === 'time' ? 'minutes' : 'lives']: action.count }); }
+    case 'count': { const { kind, count } = crazyGoal(room); return count === action.count ? room : unready({ ...room, [kind === 'time' ? 'minutes' : 'lives']: action.count }); }
     case 'pace': return room.pace === action.pace ? room : unready({ ...room, pace: action.pace });
     case 'skill': return room.skill === action.skill ? room : { ...room, skill: action.skill };
     // 판에 들어갈 때 푼다. 도중에 방으로 돌아와도 저절로 다시 시작하지 않는다.
@@ -154,20 +155,23 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
       return seat && text ? speak(room, action.at, seat.name, text) : room;
     }
     case 'end': {
-      const { people } = crazyEntry(room), { winner } = action;
-      const won = (one: CrazySeat, at: number) => (room.mode === 'team' ? CRAZY_SIDES[at] === winner : people[winner] === one);
-      const word = winner < 0 ? '비겼어요' : `${room.mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : people[winner].name} 승리`;
+      const { people } = crazyEntry(room), { winner } = action, { mode } = room;
+      const won = (one: CrazySeat, at: number) => (mode === 'boss' ? winner === 0 : mode === 'team' ? CRAZY_SIDES[at] === winner : people[winner] === one);
+      const word = winner < 0 ? '비겼어요' : mode === 'boss' ? `거대 명훈카와${winner === 0 ? '를 재웠어요' : '에게 졌어요'}` : `${mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : people[winner].name} 승리`;
       return speak({ ...room, seats: room.seats.map((one, at) => one && { ...one, ready: false, wins: one.wins + Number(won(one, at)) }) }, null, '', `지난 판 — ${word}`);
     }
   }
 }
 
-/** 판에 넘길 승패. */
-export const crazyGoal = (room: CrazyRoom): CrazyGoal => ({ kind: room.goal, count: room.goal === 'time' ? room.minutes : room.lives });
+/** 판에 넘길 승패. 재우기는 늘 목숨이다(고른 점수전은 다른 방식으로 돌아올 때까지 남아 있다). */
+export function crazyGoal(room: CrazyRoom): CrazyGoal {
+  const kind = room.mode === 'boss' ? 'lives' : room.goal;
+  return { kind, count: kind === 'time' ? room.minutes : room.lives };
+}
 
 /** 시작할 수 없는 까닭. 시작할 수 있으면 null. */
 export function crazyBlocked(room: CrazyRoom): string | null {
-  if (room.seats.filter(Boolean).length < 2) return '혼자서는 시작할 수 없어요. 연습 상대나 옆 사람을 넣어 주세요.';
+  if (room.mode !== 'boss' && room.seats.filter(Boolean).length < 2) return '혼자서는 시작할 수 없어요. 연습 상대나 옆 사람을 넣어 주세요.';
   return room.mode === 'team' && Math.min(teamSize(room, 0), teamSize(room, 1)) === 0 ? '한쪽 팀이 비어 있어요. 사람을 반대편으로 옮겨 주세요.' : null;
 }
 

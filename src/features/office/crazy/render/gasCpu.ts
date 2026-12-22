@@ -94,6 +94,11 @@ export class CpuGas implements CrazyGas {
           tu = (-z * spin + x * out) / d; tv = (x * spin + z * out) / d; pull = 0.05;
           full = 0.8; fill = f3 < 0.5 ? 0.14 : 0.08;
           dye = Math.sin(Math.atan2(z, x) * 3 + d * 3.2 - t * 2.4 + Math.sin(x * 3.1 + t * 1.3) + Math.sin(z * 3.7 - t * 1.1)); stain = 0.035;
+        } else if (kind === GAS.slam) {
+          // 거대 명훈카와의 엉덩이 밑에서 한꺼번에 뿜어 나와 둘레를 휘감는다.
+          const x = f0 + qx, z = f1 + qz, d = Math.hypot(x, z) + 0.1, out = 0.6 + 10 * Math.exp(-t * 5), spin = 5 * Math.sin(t * 9 + d * 2.3 + seed);
+          tu = (x * out - z * spin) / d; tv = (z * out + x * spin) / d; pull = 0.2;
+          full = 1; fill = 0.28; dye = Math.sin(Math.atan2(z, x) * 7 + d * 5 - t * 24 + seed) > 0 ? 1 : -1; stain = 0.22;
         } else {
           const x = (x0 + i - 0.5) / N, z = (y0 + j - 0.5) / N, wave = (Math.sin(x * 1.7 + time * 1.9) + Math.sin(z * 2.2 - time * 1.5)) * 1.3;
           tu = f0 * 3 - f1 * wave; tv = f1 * 3 + f0 * wave; pull = 0.05;

@@ -25,8 +25,8 @@ import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyTune } from './rules/type
 const STEP = 1000 / CRAZY_TPS;
 /** 판을 시작할 때와 이어 할 때 '준비' 로 서 있는 시간(ms). */
 const READY = 1500, RESUME = 700;
-/** 끝난 뒤 결과를 띄우기까지의 틱. 마지막 터짐과 이긴 사람의 춤을 보여 준다. */
-const LINGER = 110;
+/** 끝난 뒤 결과를 띄우기까지의 틱. 마지막 터짐과 이긴 사람의 춤을, 재우기에서는 잠든 얼굴까지 보여 준다. */
+const LINGER = 110, LULLABY = 190;
 /** 빨리 감기의 배수. */
 const FAST = 4;
 const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
@@ -39,6 +39,7 @@ export interface CrazyRunnerOptions {
   looks: readonly CrazyLook[];
   /** 이 키보드로 하는 사람의 자리. 첫째가 왼쪽 키다. 나머지 자리는 연습 상대다. */
   mine: readonly number[];
+  /** 연습 상대의 실력. 재우기에서는 거대 명훈카와의 성깔이고, 같은 편인 연습 상대는 늘 보통 맛이다. */
   skill: CrazySkill;
   sound: CrazySound;
   onHud(hud: CrazyHud): void;
@@ -77,7 +78,7 @@ export class CrazyRunner {
     this.keys = new CrazyKeys(mine.length === 1 ? 1 : 2);
     this.board = new CrazyBoard(canvas, looks, CRAZY_MAPS[setup.map]);
     this.board.mine = mine;
-    this.match = createCrazyMatch(setup);
+    this.match = createCrazyMatch({ ...setup, temper: skill });
     this.hire(setup.seed);
     this.handle = requestAnimationFrame(this.frame);
   }
@@ -86,7 +87,7 @@ export class CrazyRunner {
 
   /** 같은 사람 · 같은 설정으로 새 판을 시작한다. 조절판과 실력은 지금의 것이다. */
   restart(seed: number): void {
-    this.match = createCrazyMatch({ ...this.options.setup, seed, tune: this.match.tune });
+    this.match = createCrazyMatch({ ...this.options.setup, seed, tune: this.match.tune, temper: this.skill });
     this.hire(seed);
     this.board.reset(); this.keys.clear();
     this.net = new CrazyNet();
@@ -111,7 +112,8 @@ export class CrazyRunner {
   setSkill(skill: CrazySkill): void {
     if (skill === this.skill) return;
     this.skill = skill;
-    this.hire(this.match.rng);
+    if (this.match.boss) this.match.boss.temper = skill;
+    else this.hire(this.match.rng);
   }
   /** 지금부터 방귀가 조여 온다. */
   closeIn(): void { startClosing(this.match); }
@@ -124,8 +126,8 @@ export class CrazyRunner {
   }
 
   private hire(seed: number): void {
-    const seats = this.match.players.map((p) => p.seat).filter((seat) => !this.options.mine.includes(seat));
-    this.bots = new Map(seats.map((seat) => [seat, createCrazyBot(seat, { skill: this.skill, seed: seed + seat * 7919 })]));
+    const seats = this.match.players.map((p) => p.seat).filter((seat) => !this.options.mine.includes(seat)), skill = this.match.boss ? 1 : this.skill;
+    this.bots = new Map(seats.map((seat) => [seat, createCrazyBot(seat, { skill, seed: seed + seat * 7919 })]));
   }
 
   private inputs(): CrazyInput[] {
@@ -135,7 +137,7 @@ export class CrazyRunner {
       const pad = mine.indexOf(seat);
       if (pad < 0) return this.bots.get(seat)!.think(match);
       const input = this.keys.input(pad as 0 | 1);
-      this.net.note(match.tick + 1, seat, input);
+      this.net.note(Math.round((match.tick + 1) / match.pace), seat, input); // 판이 빠르면 1초에 도는 틱이 많다
       return input;
     });
   }
@@ -145,7 +147,7 @@ export class CrazyRunner {
     this.board.beforeStep(match);
     const events = stepCrazy(match, inputs);
     // 빨리 감는 동안에는 터질 때의 흔들림과 소리를 뺀다.
-    this.show(this.fast ? events.filter((e) => e.t !== 'boom') : events);
+    this.show(this.fast ? events.filter((e) => e.t !== 'boom' && e.t !== 'slam') : events);
     if (!events.some((e) => e.t === 'over')) return;
     this.fast = false;
     this.options.onOver(match.over!.winner);
@@ -176,7 +178,7 @@ export class CrazyRunner {
   private tell(): void {
     const { match, options } = this, hud = crazyHud(match, options.mine, this.names), text = JSON.stringify(hud);
     if (text !== this.told) { this.told = text; options.onHud(hud); }
-    const phase = match.over && match.tick - match.over.at >= LINGER ? 'over' : this.paused ? 'paused' : this.hold > 0 ? 'ready' : 'play';
+    const phase = match.over && match.tick - match.over.at >= (match.boss ? LULLABY : LINGER) ? 'over' : this.paused ? 'paused' : this.hold > 0 ? 'ready' : 'play';
     if (phase === this.phase) return;
     if (phase === 'ready') options.sound.start(0);
     else if (this.phase === 'ready' && phase === 'play') options.sound.start(1);

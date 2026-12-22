@@ -41,7 +41,20 @@ export const CRAZY_FIXED = {
   curse: 420, curseHold: 60,
   /** 껍질을 밟고 미끄러지는 속도(초당 칸) · 소리 없는 방귀 하나가 숨겨 주는 풍선. */
   slide: 9, hush: 3,
+  /** 거대 명훈카와: 처음 움직이기까지 · 이어 뛸 때 쉬는 틱 · 힘주는 틱 · 자빠져 있는 틱. */
+  bossFirst: 300, bossHop: 16, bossStrain: 48, bossFlop: 260,
+  /** 잠들기까지의 졸음의 바탕 · 응가를 뿌리는 몫(확률) · 한 번에 뿌리는 수 · 조여 오는 때가 늦어지는 초. */
+  bossFull: 10, bossPoop: 0.35, bossPoops: 3, bossLate: 90,
+  /** 짜증이 난 뒤 떨어질 때 네 방향으로 뿜는 줄기의 길이(둘레 칸 너머로) · 몇 사람이 늘 때마다 한 번 더 이어 뛰는지. */
+  bossJet: 3, bossCrowd: 3,
 } as const;
+
+/** 거대 명훈카와의 성깔(순한 맛 · 보통 맛 · 매운맛): 떠 있는 틱 · 쉬는 틱 · 짜증이 난 뒤 쉬는 틱 · 한 사람마다 더 버티는 졸음 · 이어서 더 뛰는 수. */
+export const CRAZY_BOSS: readonly { leap: number; rest: number; cross: number; each: number; hops: number }[] = [
+  { leap: 96, rest: 250, cross: 140, each: 14, hops: 0 },
+  { leap: 84, rest: 190, cross: 90, each: 20, hops: 0 },
+  { leap: 68, rest: 110, cross: 50, each: 26, hops: 1 },
+];
 
 /** 어떤 아이템이 얼마나 자주 나오는지. 번호는 types.ts 의 ITEM 이다. */
 export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 26, 24, 11, 19, 7, 4, 7, 6, 2, 8, 7, 9, 5, 6];

@@ -64,6 +64,8 @@ const STYLES = [
 interface Prey { q: CrazyPlayer; near: Map<number, number> }
 
 const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
+/** 거대 명훈카와를 맞히는 것은 상자 몇 개를 부수는 것과 같은지. */
+const NAP = 2.5;
 /** 벨트 위에 자리를 잡는 것을 꺼리는 정도: 가만히 있어도 실려 간다. */
 const SLIDE = 14;
 /** 갈 수 있는 자리가 이보다 적으면 구석에 갇힌 것이다. */
@@ -111,6 +113,8 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   const spotted = new Map<number, number>();
   const viewOf = (match: CrazyMatch): CrazyView => ({
     me: seat,
+    // 뛰어오를 때마다 새로 알아챈다. 풍선 · 응가의 번호와 겹치지 않게 음수로 센다.
+    dazed: match.boss?.act === 'leap' && match.tick < match.boss.from + eyeOn(-match.boss.from).late,
     see(b) {
       if (b.owner === seat) return b;
       let since = b.hush || CRAZY_MAPS[match.map].floor.includes(FLOOR.bush) ? spotted.get(b.id) : b.from;
@@ -160,13 +164,16 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   /** 거기에 놓으면 터질 칸: 벨트에 실려 가고 변기로 내려간다. */
   const boomAt = (match: CrazyMatch, cell: number): number => driftOf(match, cell, Math.round(match.tune.fuse * CRAZY_TPS));
 
-  /** 거기에 놓으면 부서질 블록의 수(이미 부서질 것은 빼고). */
+  /** 거기에 놓으면 부서질 블록의 수(이미 부서질 것은 빼고). 거대 명훈카와에 닿으면 상자 몇 개로 친다. */
   function boxesFrom(match: CrazyMatch, cast: CrazyForecast, p: CrazyPlayer, cell: number): number {
     if (match.blocks[cell] !== BLOCK.none) return 0;
     const boom = boomAt(match, cell);
-    let count = 0;
-    for (const hit of blastArms(match.blocks, xOf(boom), zOf(boom), p.reach).hits) if (!cast.doomed.has(hit)) count += match.blocks[hit] === BLOCK.poop ? 0.3 : 1;
-    return count;
+    let count = 0, nap = 0;
+    for (const hit of blastArms(match.blocks, xOf(boom), zOf(boom), p.reach).hits) {
+      if (match.blocks[hit] === BLOCK.boss) nap = NAP;
+      else if (!cast.doomed.has(hit)) count += match.blocks[hit] === BLOCK.poop ? 0.3 : 1;
+    }
+    return count + nap;
   }
 
   /** 거기에 놓았다고 칠 풍선. since 는 놓는 틱. */
@@ -243,7 +250,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     } else if (there && (tryKick(match, p, routes, here, free, view) || (spare > 0 && tryLob(match, p, here, prey, view, shun)) || tryPeel(match, p, here, free))) {
       path = [];
       return;
-    } else if (tryToss(match, p, routes, here, free)) return;
+    } else if (tryToss(match, p, routes, here, match.boss && match.boss.act !== 'leap' ? [match.boss] : free)) return;
 
     let best = -1, top = -Infinity;
     const offer = (state: number, value: number) => { if (value > top) { top = value; best = state; } };
@@ -332,7 +339,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     if (refuges === 0 && !careless) { dead.set(here, match.tick + 90); return null; }
     // 달아날 자리가 몇 곳뿐인데 적이 가까우면 되레 갇힌다.
     if (!careless && prey.some(({ q }) => dist(p, q) <= 5) && routes.refuges(80) < 3 + 4 * knobs.wary) return null;
-    if (match.mode === 'team' && match.players.some((q) => q.team === p.team && q.seat !== seat && q.state === 'on' && squeeze(match, cast, after, q) > 1)) return null;
+    if (match.mode !== 'solo' && match.players.some((q) => q.team === p.team && q.seat !== seat && q.state === 'on' && squeeze(match, cast, after, q) > 1)) return null;
     prey.forEach(({ q }, i) => {
       if (covers[i] === 0) return;
       const tight = squeeze(match, cast, after, q);
@@ -391,8 +398,8 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     return true;
   }
 
-  /** 응가: 줄이 맞는 적이 서너 칸 앞에 있으면 겨눠 던진다. 던지는 동안 서 있을 자리가 안전해야 한다. */
-  function tryToss(match: CrazyMatch, p: CrazyPlayer, routes: CrazyRoutes, here: number, free: CrazyPlayer[]): boolean {
+  /** 응가: 줄이 맞는 적(재우기에서는 거대 명훈카와)이 서너 칸 앞에 있으면 겨눠 던진다. 던지는 동안 서 있을 자리가 안전해야 한다. */
+  function tryToss(match: CrazyMatch, p: CrazyPlayer, routes: CrazyRoutes, here: number, free: readonly { x: number; z: number }[]): boolean {
     if (p.hand[handAt(match, p)] !== ITEM.poop || routes.refuge(here) < 0 || roll() > 0.25 * knobs.fight * style.fight + 0.05) return false;
     const x = xOf(here), z = zOf(here);
     for (let dir = 1 as CrazyDir; dir <= 4; dir++) {

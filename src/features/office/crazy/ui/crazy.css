@@ -85,8 +85,7 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-frame { position:relative; }
 .cz-frame > canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:10px; image-rendering:pixelated; }
 .cz-east .cz-rows { display:flex; flex-direction:column; gap:12px; }
-/* 규칙 넷과 사람 셋 사이를 띄운다. */
-.cz-room .cz-rows > :nth-child(5) { margin-top:10px; }
+.cz-room .cz-rows + .cz-rows { margin-top:22px; }
 .cz-room .cz-east > .cz-note { margin-top:14px; min-height:39px; transition:color var(--motion-fast) var(--ease-std); }
 .cz-note[data-live] { color:var(--text); }
 .cz-keys { align-self:flex-start; border-collapse:collapse; font-size:12px; }
@@ -167,6 +166,16 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-clock > b { font-size:54px; font-weight:600; line-height:1.05; letter-spacing:-.045em; transition:color var(--motion-slow) var(--ease-std); }
 .cz-clock[data-hurry] > b { color:var(--gas-ink); }
 .cz-plate { padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--plate); }
+/* 재우기: 거대 명훈카와가 얼마나 졸린지. 가운데 눈금을 넘으면 짜증을 낸다. */
+.cz-nap { margin-bottom:10px; padding:11px 12px 8px; }
+.cz-nap h3 { display:flex; justify-content:space-between; font-weight:700; }
+.cz-nap small { color:var(--stop); font-size:12px; font-weight:500; }
+.cz-nap:is([data-mood="flop"], [data-mood="sleep"]) small { color:var(--gas-ink); }
+.cz-nap [role="meter"] { position:relative; height:8px; margin:10px 0 6px; border-radius:2px; background:rgb(var(--color-text-primary) / .1); overflow:hidden; }
+.cz-nap i { position:absolute; inset:0; background:var(--gas); transform:scaleX(var(--part)); transform-origin:0 0; transition:transform var(--motion-slow) var(--ease-out); }
+.cz-nap [role="meter"]::after { content:''; position:absolute; left:50%; top:0; bottom:0; width:1px; background:rgb(var(--color-text-primary) / .4); }
+.cz-nap p { display:flex; justify-content:space-between; color:var(--soft); font-size:12px; }
+.cz-nap p b { color:var(--text); font-weight:600; }
 .cz-folks { display:flex; flex-direction:column; gap:12px; padding:8px; }
 .cz-group > h3 { display:flex; justify-content:space-between; margin:2px 4px 4px; color:var(--who); font-weight:700; }
 .cz-group > h3 > small { color:var(--soft); font-weight:500; }
@@ -279,6 +288,8 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-stand > span { animation:cz-land 460ms var(--ease-out) 120ms backwards; }
 .cz-stand > span:nth-child(2) { animation-delay:200ms; } .cz-stand > span:nth-child(3) { animation-delay:280ms; } .cz-stand > span:nth-child(4) { animation-delay:360ms; }
 .cz-stand .cz-pixels { width:128px; height:192px; }
+.cz-giant { left:50%; margin:0 0 -3px -144px; }
+.cz-giant .cz-pixels { width:288px; height:324px; }
 .cz-stand > span:nth-last-child(n + 4), .cz-stand > span:nth-last-child(n + 4) ~ span { margin-right:-28px; }
 @keyframes cz-land { from { opacity:0; transform:translateY(-70px); } 55% { opacity:1; transform:none; } 75% { transform:translateY(-7px); } }
 .cz-result h2 { font-size:46px; font-weight:800; line-height:1.1; letter-spacing:-.04em; }
@@ -317,6 +328,7 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 @container crazy (max-height: 800px) {
   .cz-maps button { height:29px; font-size:14px; }
   .cz-east .cz-rows { gap:4px; }
+  .cz-room .cz-rows + .cz-rows { margin-top:14px; }
   .cz-kit .cz-icon { width:36px; height:36px; }
   .cz-room .cz-east > .cz-note { margin-top:8px; }
   .cz-status { margin-top:10px; }
@@ -325,6 +337,8 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
   .cz-clock > b { font-size:46px; }
   .cz-group li { height:31px; }
   .cz-stand .cz-pixels { width:96px; height:144px; }
+  .cz-giant { margin-left:-96px; }
+  .cz-giant .cz-pixels { width:192px; height:216px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cz-screen *, .cz-screen *::before, .cz-screen *::after { animation:none !important; transition:none !important; }

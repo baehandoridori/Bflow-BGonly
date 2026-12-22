@@ -17,9 +17,9 @@ export function closeRing(size: CrazySize, x: number, z: number): number {
   return x === (w - 1) / 2 && z === (h - 1) / 2 ? lastRing(size) : Math.min(x, z, w - 1 - x, h - 1 - z);
 }
 
-/** 조여 오기 시작할 틱. 목숨이 많으면 그만큼 늦고, 점수전에서는 조여 오지 않는다. */
-function closeFrom({ goal, tune }: CrazyMatch): number {
-  return goal.kind === 'time' ? Infinity : Math.round((tune.closeAt + (goal.count - 1) * CRAZY_FIXED.closeLate) * CRAZY_TPS);
+/** 조여 오기 시작할 틱. 목숨이 많거나 재우는 판이면 그만큼 늦고, 점수전에서는 조여 오지 않는다. */
+function closeFrom({ goal, tune, mode }: CrazyMatch): number {
+  return goal.kind === 'time' ? Infinity : Math.round((tune.closeAt + (goal.count - 1) * CRAZY_FIXED.closeLate + (mode === 'boss' ? CRAZY_FIXED.bossLate : 0)) * CRAZY_TPS);
 }
 
 /** 그 겹에 방귀가 차는 틱. 한가운데는 마지막 겹보다 반 박자 뒤다. 끝난 판은 더 조여 오지 않으므로 끝날 때까지 차지 않은 겹은 Infinity 다. */
@@ -71,11 +71,21 @@ export function eachStink(poop: { x: number; z: number; stink: number; spread: n
   }
 }
 
+// ── 거대 명훈카와가 떨어진 둘레 ───────────────────────────────────────────────
+
+/** 몸(3×3칸)을 두른 한 겹의 칸. (dx, dz) 는 몸의 가운데에서 본 자리다. 판 밖은 빼고 준다. */
+export function eachAround({ x, z }: { x: number; z: number }, visit: (cell: number, dx: number, dz: number) => void): void {
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) if (Math.max(Math.abs(dx), Math.abs(dz)) === 2 && inCrazy(x + dx, z + dz)) visit(cellOf(x + dx, z + dz), dx, dz);
+  }
+}
+
 // ── 지금의 방귀 ───────────────────────────────────────────────────────────────
 
 /** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 칸에 방귀가 찬 틱. */
 export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, owner: number, from: number) => void): void {
-  const { tick, blocks } = match;
+  const { tick, blocks } = match, slam = match.boss?.slam;
+  if (slam) eachAround(slam, (cell) => { if (blocks[cell] === BLOCK.none) visit(cell, GAS.slam, -1, slam.from); });
   for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => visit(cell, GAS.jet, jet.owner, jet.from));
   for (const poop of match.poops) {
     if (tick < poop.stink || tick >= poop.until) continue;

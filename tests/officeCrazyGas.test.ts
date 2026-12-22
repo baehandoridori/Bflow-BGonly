@@ -19,11 +19,11 @@ const at = (match: CrazyMatch, x: number, z: number) => {
   return { kind: field.state[i + 1], age: field.state[i + 2], flow: [field.flow[i], field.flow[i + 1]], along: field.flow[i + 2], reach: field.flow[i + 3] };
 };
 
-test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · 응가 · 조여 옴 · 창문', () => {
+test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · 응가 · 조여 옴 · 창문 · 거대 명훈카와', () => {
   const field = crazyGasField(), seen = new Set<number>();
-  for (let seed = 1; seed <= 3; seed++) {
+  for (let seed = 1; seed <= 4; seed++) {
     const tune = { ...CRAZY_TUNE, poopFrom: 0, poopStew: 0.5, itemChance: 1, closeAt: 15, closeGap: 3 };
-    const match = createCrazyMatch({ seed, mode: 'solo', map: 'terrace', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
+    const match = createCrazyMatch({ seed, mode: seed === 4 ? 'boss' : 'solo', map: 'terrace', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
     const bots = match.players.map((_, seat) => createCrazyBot(seat, { skill: 2, seed: seed * 40 + seat }));
     while (!match.over && match.tick < 1900) {
       stepCrazy(match, bots.map((bot) => bot.think(match)));
@@ -37,7 +37,7 @@ test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · �
       }
     }
   }
-  assert.deepEqual([...seen].sort(), [GAS.jet, GAS.poop, GAS.close, GAS.puff].sort());
+  assert.deepEqual([...seen].sort(), [GAS.jet, GAS.poop, GAS.close, GAS.puff, GAS.slam].sort());
 });
 
 test('줄기는 가운데에서 바깥으로 흐른다', () => {
@@ -55,6 +55,19 @@ test('줄기는 가운데에서 바깥으로 흐른다', () => {
 
 /** 판을 한 틱씩 돌리며 유체도 같이 흘린다. */
 const flow = (match: CrazyMatch, gas: CpuGas, ticks: number) => { for (let i = 0; i < ticks; i++) { run(match, 1); gas.step(1 / 60, match); } };
+
+test('거대 명훈카와가 떨어진 둘레의 방귀는 몸에서 바깥으로 흐르고, 몸 속에는 없다', () => {
+  const match = arena(1, { mode: 'boss' }), boss = match.boss!, gas = new CpuGas();
+  put(match, 0, 0, 12);
+  match.tune.poopFrom = 99; // 아직 아무도 노리지 않아 제자리에서 뛴다
+  Object.assign(boss, { until: 1, hops: 1 });
+  flow(match, gas, 1);
+  flow(match, gas, boss.until - match.tick + 12);
+  assert.deepEqual([at(match, 9, 6).kind, at(match, 9, 6).flow], [GAS.slam, [2, 0]]);
+  assert.deepEqual(at(match, 5, 4).flow, [-2, -2]);
+  for (const [x, z] of [[9, 6], [5, 4], [7, 8]]) assert.ok(gas.density(cellOf(x, z)) > 0.35, `${x},${z}: ${gas.density(cellOf(x, z))}`);
+  assert.equal(gas.density(cellOf(7, 6)), 0);
+});
 
 test('위험한 동안은 칸이 차 있고, 위험이 끝나면 금세 옅어지고, 블록 속에는 없다', () => {
   const match = arena(2), gas = new CpuGas();

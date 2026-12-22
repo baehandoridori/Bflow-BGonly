@@ -2,6 +2,7 @@
 import { crazyKeyNames } from './crazyKeys.ts';
 import type { CrazyKeyNames } from './crazyKeys.ts';
 import { crazyPressure } from './crazyStage.ts';
+import { crossBoss } from './rules/boss.ts';
 import { closeTick, lastRing, ringTick } from './rules/gas.ts';
 import { goalTick, teamScore } from './rules/lives.ts';
 import { handAt, poopWait } from './rules/poop.ts';
@@ -41,6 +42,8 @@ export interface CrazyHud {
   counts: readonly (number | null)[];
   /** 팀전이면 두 팀의 합. 적을 수가 없으면 null. */
   sums: readonly number[] | null;
+  /** 재우기에서 거대 명훈카와: 졸린 몫(0~1)과 지금의 기분(보통 · 짜증 남 · 자빠짐 · 잠듦). */
+  boss: { part: number; mood: 'calm' | 'cross' | 'flop' | 'sleep' } | null;
   /** 판 바깥의 공기가 찬 정도(0~1). */
   air: number;
   mine: readonly CrazyMine[];
@@ -69,9 +72,11 @@ function alertOf(match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string
   if (p.state === 'away') return `${secondsOf(match, p.backAt - match.tick)}초 뒤에 다시 나와요${match.goal.kind === 'lives' ? `. 남은 목숨은 ${p.lives}개예요` : ''}`;
   if (p.state !== 'caught') return null;
   if (p.kit === 'spray') return `${keys.use} 를 누르면 방향제로 바로 빠져나와요`;
+  const friend = match.players.some((q) => q !== p && q.team === p.team && q.state === 'on');
   if (match.mode === 'solo') return '개인전이라 구해 줄 사람이 없어요. 적에게 닿지 않게 버텨 보세요';
   if (match.closing && match.tick >= closeTick(match, Math.round(p.x), Math.round(p.z))) return '조여 온 방귀 속이라 우리 팀도 구할 수 없어요';
-  return match.players.some((q) => q.team === p.team && q.state === 'on') ? '우리 팀이 와서 닿으면 살아요' : '구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요';
+  if (match.boss) return friend ? `우리 편이 와서 닿으면 살아요${crossBoss(match.boss) ? '. 짜증 난 명훈카와가 깔아뭉개러 와요' : ''}` : '구해 줄 사람이 없어요';
+  return friend ? '우리 팀이 와서 닿으면 살아요' : '구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요';
 }
 
 const tipOf = (match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string | null =>
@@ -100,6 +105,7 @@ export function crazyHud(match: CrazyMatch, mine: readonly number[], names: read
     breath: match.players.map((p) => (p.state === 'caught' ? Math.ceil(20 * Math.max(0, (p.popAt - match.tick) / Math.max(1, p.popAt - p.caughtAt))) / 20 : 1)),
     counts,
     sums: match.mode !== 'team' || counts.includes(null) ? null : [0, 1].map((team) => match.players.reduce((sum, p, i) => sum + (p.team === team ? counts[i]! : 0), 0)),
+    boss: match.boss && { part: match.boss.drowsy / match.boss.full, mood: match.boss.act === 'sleep' || match.boss.act === 'flop' ? match.boss.act : crossBoss(match.boss) ? 'cross' : 'calm' },
     air: crazyPressure(match),
     mine: people.map((p) => {
       const { seat, state, reach, cap, slippers, boot, glove, hand, kit, ride } = p;
@@ -127,6 +133,11 @@ export interface CrazyVerdict { tone: 'win' | 'lose' | 'draw'; title: string; su
 /** 끝난 판의 말. 한 키보드의 두 사람이 갈렸으면 '이겼어요' 대신 누가 이겼는지 말한다. */
 export function crazyVerdict(match: CrazyMatch, mine: readonly number[], names: readonly string[]): CrazyVerdict {
   const winner = match.over?.winner ?? -1;
+  if (match.boss) {
+    const seconds = Math.round(match.over!.at / CRAZY_TPS / match.pace), minutes = Math.floor(seconds / 60);
+    if (winner === 0) return { tone: 'win', title: '재웠어요!', sub: `${minutes > 0 ? `${minutes}분 ` : ''}${seconds % 60}초 만에 잠들었어요` };
+    return { tone: 'lose', title: '졌어요', sub: `졸음이 ${Math.floor((100 * match.boss.drowsy) / match.boss.full)}%까지 찼어요` };
+  }
   const timed = match.goal.kind === 'time';
   if (winner < 0) return { tone: 'draw', title: '비겼어요', sub: timed ? '점수도 터진 수도 같아요' : '마지막 사람들이 한꺼번에 터졌어요' };
   const won = match.players.filter((p) => p.team === winner).map((p) => p.seat), ours = mine.filter((seat) => won.includes(seat));

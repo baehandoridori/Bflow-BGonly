@@ -60,6 +60,12 @@ bool gasHere(vec2 p, out Gas o) {
     float d = length(r) + 0.1, spin = 2.5 * exp(-d * 0.35) * sin(t * 1.7 + d * 2.2), outward = t < f.z + 0.2 ? min(3.2, 2.6 / max(0.1, f.z)) : 0.12;
     o.vel = (vec2(-r.y, r.x) * spin + r * outward) / d; o.pull = 0.05;
     o.full = 0.8; o.fill = f.w < 0.5 ? 0.14 : 0.08; o.dye = sin(atan(r.y, r.x) * 3.0 + d * 3.2 - t * 2.4 + sin(r.x * 3.1 + t * 1.3) + sin(r.y * 3.7 - t * 1.1)); o.stain = 0.035;
+  } else if (kind == 5) {
+    // 거대 명훈카와의 엉덩이 밑에서 한꺼번에 뿜어 나와 둘레를 휘감는다.
+    vec2 r = f.xy + q;
+    float d = length(r) + 0.1;
+    o.vel = (r * (0.6 + 10.0 * exp(-t * 5.0)) + vec2(-r.y, r.x) * 5.0 * sin(t * 9.0 + d * 2.3 + seed)) / d; o.pull = 0.2;
+    o.full = 1.0; o.fill = 0.28; o.dye = sin(atan(r.y, r.x) * 7.0 + d * 5.0 - t * 24.0 + seed) > 0.0 ? 1.0 : -1.0; o.stain = 0.22;
   } else {
     // 조여 온 방귀는 겹이 달라도 한 덩어리로 이어지게 판 전체의 시각으로 흔든다.
     float wave = sin(p.x * 1.7 + time * 1.9) + sin(p.y * 2.2 - time * 1.5);

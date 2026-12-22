@@ -4,7 +4,7 @@ import { BLOCK, CRAZY_STEP, cellOf, inCrazy } from './types.ts';
 export interface CrazyBlast {
   /** 위 · 아래 · 왼쪽 · 오른쪽으로 방귀가 차는 칸 수. */
   arms: [number, number, number, number];
-  /** 줄기 끝이 때린 블록(부서지는 것 · 응가)의 칸. */
+  /** 줄기 끝이 때린 블록(부서지는 것 · 응가 · 거대 명훈카와)의 칸. */
   hits: number[];
 }
 

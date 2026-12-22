@@ -1,16 +1,19 @@
 /**
  * 앞날의 위험: 아무도 새로 손대지 않는다면 어느 칸이 언제 위험하고 언제 비는지. 규칙과 같은 셈(chainBlasts · hopBalloon · landing …)을 시각
- * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 벨트 · 변기 · 발길질로 옮겨 가는 풍선, 부서질 블록 뒤, 날아오는 응가와 풍선, 조여 올 칸, 창문 방구까지
- * 틱까지 맞는다(사람은 지금 자리에 서 있는 것으로 친다). 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
+ * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 벨트 · 변기 · 발길질로 옮겨 가는 풍선, 부서질 블록 뒤, 날아오는 응가와 풍선, 조여 올 칸, 창문 방구,
+ * 뛰어오른 거대 명훈카와가 떨어질 자리까지 틱까지 맞는다(사람은 지금 자리에 서 있는 것으로 치고, 거대 명훈카와가 다음에 무엇을 할지는 모른다).
+ * 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
+import { breakable } from '../rules/blocks.ts';
+import { bossJets, crossBoss } from '../rules/boss.ts';
 import { hopBalloon, restOf, restless } from '../rules/floor.ts';
 import type { Roller } from '../rules/floor.ts';
-import { closeRing, closeTick, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
+import { closeRing, closeTick, eachAround, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { landing, poopBreaks, stewOf } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, bossCells, cellOf } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyDir, CrazyMatch, CrazyToss } from '../rules/types.ts';
 import { bodiesOn } from '../rules/walk.ts';
 
@@ -40,6 +43,8 @@ export interface CrazyView {
   see?: (balloon: CrazyBalloon) => { at: number; reach: number } | null;
   /** 날아오는 응가를 아직 못 봤는지. */
   miss?: (toss: CrazyToss) => boolean;
+  /** 거대 명훈카와가 뛰어오른 것을 아직 못 봤는지. */
+  dazed?: boolean;
   /** 이 사람은 비켜설 것으로 친다: 굴러오는 풍선의 길을 막지 않는다. */
   me?: number;
 }
@@ -80,6 +85,9 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   for (const b of ground.balloons) if (lit[cellOf(b.x, b.z)] > tick + 1) b.at = tick + 1;
   for (const puff of match.puffs) if (puff.from <= tick) for (let z = 0; z < puff.len; z++) mark(cellOf(puff.x, z), -Infinity, puff.until);
   let tosses = match.tosses.filter((toss) => !view.miss?.(toss)), puffs = match.puffs.filter((puff) => puff.from > tick);
+  /** 거대 명훈카와: 떨어질 것과, 떨어지며 둘레에 퍼지는 방귀. */
+  let boss = match.boss?.act === 'leap' && !view.dazed ? match.boss : null;
+  const slams = match.boss?.slam ? [match.boss.slam] : [];
 
   // stirred: 앞의 때에 판이 달라졌다. 그러면 길이 막혀 기다리던 풍선이 바로 다음 틱에 움직일 수 있다.
   for (let now = tick, stirred = true; ;) {
@@ -89,10 +97,23 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       if (restless(ground, b)) t = Math.min(t, b.hop > now ? b.hop : stirred ? now + 1 : until);
     }
     for (const flying of [...tosses, ...lobs]) t = Math.min(t, flying.at);
+    if (boss) t = Math.min(t, boss.until);
     for (const puff of puffs) t = Math.min(t, puff.from);
     if (ringTick(match, 0) < until) for (let ring = 0; ring <= lastRing(match); ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
     if (t >= until) break;
     now = t; stirred = false;
+    if (boss && boss.until <= t) {
+      const cells = bossCells(boss);
+      for (const cell of cells) {
+        if (blocks[cell] !== BLOCK.none) clear(cell, t);
+        blocks[cell] = BLOCK.boss;
+        open[cell][open[cell].length - 1] = t;
+      }
+      if (crossBoss(boss)) for (const { x, z, arms } of bossJets(blocks, boss)) eachArmCell(x, z, arms, (cell) => flare(cell, t, t + jet));
+      for (const b of ground.balloons) if (cells.includes(cellOf(b.x, b.z)) || lit[cellOf(b.x, b.z)] > t) b.at = t;
+      slams.push({ x: boss.x, z: boss.z, from: t, until: t + jet });
+      boss = null; stirred = true;
+    }
     for (const toss of tosses.filter((o) => o.at <= t)) {
       const spot = landing(blocks, ground.balloons, toss, { x: toss.fromX, z: toss.fromZ }), cell = cellOf(spot.x, spot.z);
       blocks[cell] = BLOCK.poop;
@@ -127,6 +148,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       ground.balloons = ground.balloons.filter((b) => !gone.has(b));
       stirred = true;
       for (const [cell, strikes] of strikesOf(blasts)) {
+        if (!breakable(blocks[cell])) continue;
         const poop = blocks[cell] === BLOCK.poop ? poops.find((o) => cellOf(o.x, o.z) === cell && !o.gone) : undefined;
         if (poop && !poopBreaks(poop, strikes, t)) { poop.cracked = true; continue; }
         doomed.add(cell);
@@ -136,8 +158,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
     for (let ring = 0; ring <= lastRing(match); ring++) {
       if (ringTick(match, ring) !== t) continue;
       for (let cell = 0; cell < CRAZY_CELLS; cell++) {
-        const kind = blocks[cell];
-        if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) clear(cell, t);
+        if (breakable(blocks[cell]) && closeRing(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) clear(cell, t);
       }
       stirred = true;
     }
@@ -146,11 +167,12 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   }
   for (const b of ground.balloons) vacate(b, b.x, b.z, Infinity);
 
-  /** 블록이 없는 때에만 차는 방귀(응가 · 조여 오기). */
+  /** 블록이 없는 때에만 차는 방귀(응가 · 떨어진 둘레 · 조여 오기). */
   const fill = (cell: number, from: number, to: number) => {
     for (let i = 0; i < open[cell].length; i += 2) mark(cell, Math.max(from, open[cell][i]), Math.min(to, open[cell][i + 1]));
   };
   for (const poop of poops) eachStink(poop, (x, z, from) => (x === poop.x && z === poop.z ? mark : fill)(cellOf(x, z), from, poop.until));
+  for (const slam of slams) eachAround(slam, (cell) => fill(cell, slam.from, slam.until));
   if (ringTick(match, 0) < until) {
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const at = closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));

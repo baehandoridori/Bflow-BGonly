@@ -27,6 +27,8 @@ const shown = (key: Exclude<CrazyTuneKey, 'puffs'>, value: number): string => {
 export interface CrazyTunePanelProps {
   tune: CrazyTune;
   onTune(tune: CrazyTune): void;
+  /** 재우기인지. 그러면 맛은 연습 상대의 실력이 아니라 거대 명훈카와의 성깔이다. */
+  boss: boolean;
   skill: CrazySkill;
   onSkill(skill: CrazySkill): void;
   onGive(items: readonly number[], times: number): void;
@@ -38,7 +40,7 @@ export interface CrazyTunePanelProps {
   onRelease(): void;
 }
 
-export function CrazyTunePanel({ tune, onTune, skill, onSkill, onGive, onCloseIn, report, onClose, onRelease }: CrazyTunePanelProps) {
+export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onCloseIn, report, onClose, onRelease }: CrazyTunePanelProps) {
   const changed = (Object.keys(CRAZY_TUNE) as CrazyTuneKey[]).some((key) => tune[key] !== CRAZY_TUNE[key]);
   const reset = () => { if (changed) onTune({ ...CRAZY_TUNE }); };
   return (
@@ -58,7 +60,7 @@ export function CrazyTunePanel({ tune, onTune, skill, onSkill, onGive, onCloseIn
             <button type="button" aria-disabled={!onCloseIn || undefined} onClick={() => onCloseIn?.()} title={onCloseIn ? '2초 뒤에 바깥 칸부터 방귀가 차올라요' : '점수전에서는 조여 오지 않아요'}>지금부터 조여 오기</button>
           </div>
         </section>
-        <Choice label="연습 상대" options={SKILLS} value={skill} onPick={onSkill} />
+        <Choice label={boss ? '명훈카와 성깔' : '연습 상대'} options={SKILLS} value={skill} onPick={onSkill} />
         <section aria-label="규칙">
           <header>
             <h3>규칙</h3>

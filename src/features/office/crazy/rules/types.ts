@@ -36,9 +36,9 @@ export interface CrazyInput {
   use: boolean;
 }
 
-/** 블록: 없음 · 택배 상자(부서짐) · 바퀴 달린 서랍장(부서지고 밀림) · 막힌 것 · 응가. */
-export type CrazyBlock = 0 | 1 | 2 | 3 | 4;
-export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4 } as const;
+/** 블록: 없음 · 택배 상자(부서짐) · 바퀴 달린 서랍장(부서지고 밀림) · 막힌 것 · 응가 · 거대 명훈카와의 몸(줄기를 막지만 부서지지 않는다). */
+export type CrazyBlock = 0 | 1 | 2 | 3 | 4 | 5;
+export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4, boss: 5 } as const;
 /** 아이템: 없음 · 비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적 명훈카와 · 안전화 · 고무장갑 · 청양고추 · 콜라 · 썩은 달걀 · 바나나 껍질 · 약국 봉투 · 소리 없는 방귀. */
 export type CrazyItem = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
 export const ITEM = {
@@ -51,10 +51,11 @@ export const CURSE = { none: 0, turn: 1, leak: 2, clog: 3 } as const;
 export const FLOOR = { none: 0, up: 1, down: 2, left: 3, right: 4, bush: 5, toilet: 6, treasure: 7 } as const;
 /** 그 바닥이 벨트이면 실어 가는 방향, 아니면 0. */
 export const beltOf = (floor: number): CrazyDir => (floor >= FLOOR.up && floor <= FLOOR.right ? (floor as CrazyDir) : 0);
-/** 방귀의 종류: 없음 · 풍선 줄기 · 응가 가스 · 조여 온 방귀 · 창문 방구. */
-export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4 } as const;
+/** 방귀의 종류: 없음 · 풍선 줄기 · 응가 가스 · 조여 온 방귀 · 창문 방구 · 거대 명훈카와가 떨어지며 둘레에 퍼진 것. */
+export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4, slam: 5 } as const;
 
-export type CrazyMode = 'solo' | 'team';
+/** 개인전 · 팀전 · 재우기(다 같이 한 편이 되어 거대 명훈카와를 방귀로 재운다). */
+export type CrazyMode = 'solo' | 'team' | 'boss';
 /** 승패: 끝까지 버티기(목숨 count 개. 하나면 한 번에 끝이다) · 점수전(count 분 동안 몇 번이든 다시 나온다). */
 export interface CrazyGoal { kind: 'lives' | 'time'; count: number }
 export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof';
@@ -150,9 +151,11 @@ export interface CrazyPoop {
   until: number;
   cracked: boolean;
   pass: number;
+  /** 그 냄새가 거대 명훈카와를 이미 졸리게 했는지. 한 번만 한다. */
+  lulled?: boolean;
 }
 
-/** 날아가는 응가. */
+/** 날아가는 응가. owner 가 -1 이면 거대 명훈카와가 뿌린 것이다. */
 export interface CrazyToss {
   id: number;
   owner: number;
@@ -175,14 +178,41 @@ export interface CrazyPuff {
   len: number;
 }
 
+/** 거대 명훈카와: 몸은 3×3칸이고 (x, z) 가 그 가운데다. 떠 있는 동안에는 (x, z) 가 떨어질 자리이고 판 위에 몸이 없다. */
+export interface CrazyBoss {
+  /** 성깔: 순한 맛 · 보통 맛 · 매운맛. */
+  temper: 0 | 1 | 2;
+  /** 앉아서 쉼 · 뛰어올라 떠 있음 · 힘주는 중(곧 응가를 뿌린다) · 껍질을 밟고 자빠짐 · 잠듦(끝). */
+  act: 'sit' | 'leap' | 'strain' | 'flop' | 'sleep';
+  x: number;
+  z: number;
+  /** 뛰어오른 자리. */
+  fromX: number;
+  fromZ: number;
+  /** 지금 하는 일을 시작한 틱과 마칠 틱. */
+  from: number;
+  until: number;
+  /** 쉬지 않고 이어서 더 뛸 수. */
+  hops: number;
+  /** 지금까지 졸린 만큼과, 이만큼 졸리면 잠든다. */
+  drowsy: number;
+  full: number;
+  /** 떨어지며 둘레에 퍼진 방귀. */
+  slam: { x: number; z: number; from: number; until: number } | null;
+}
+
+/** 거대 명훈카와의 몸이 덮는 아홉 칸. */
+export const bossCells = ({ x, z }: { x: number; z: number }): number[] => [-1, 0, 1].flatMap((dz) => [-1, 0, 1].map((dx) => cellOf(x + dx, z + dz)));
+
 export interface CrazyTally {
   /** 남(적)을 가둔 수 · 내 방귀에 내가 갇힌 수 · 구한 수. */
   caught: number;
   self: number;
   saved: number;
-  /** 터진 수 · 점수(점수전에서만 센다). */
+  /** 터진 수 · 점수(점수전에서만 센다) · 거대 명훈카와를 졸리게 한 만큼. */
   fell: number;
   score: number;
+  lulls: number;
 }
 
 export interface CrazyPlayer {
@@ -254,7 +284,7 @@ export const onBoard = (p: CrazyPlayer): boolean => p.state === 'on' || p.state 
 
 export interface CrazyOver {
   at: number;
-  /** 이긴 팀 번호(개인전은 자리 번호). 비기면 -1. */
+  /** 이긴 팀 번호(개인전은 자리 번호). 비기면 -1. 재우기는 재웠으면 0, 모두 졌으면 1. */
   winner: number;
 }
 
@@ -281,6 +311,8 @@ export interface CrazyMatch extends CrazySize {
   treasureAt: number;
   /** 조여 오기: 예고가 뜨면 시작 틱과 간격(틱)을 굳힌다. 그 전에는 null 이라 조절판을 따른다. */
   closing: { from: number; gap: number } | null;
+  /** 재우기에만 있다. */
+  boss: CrazyBoss | null;
   players: CrazyPlayer[];
   over: CrazyOver | null;
 }
@@ -323,4 +355,12 @@ export type CrazyEvent =
   | { t: 'close'; ring: number }
   | { t: 'puff-warn'; seat: number; x: number }
   | { t: 'puff'; seat: number; x: number; len: number }
+  /** 거대 명훈카와: (x, z) 로 뛰어오름 · 떨어짐 · 껍질에 자빠짐 · 힘줌 · n 만큼 졸림 · 짜증을 내기 시작함 · 잠듦. */
+  | { t: 'leap'; x: number; z: number }
+  | { t: 'slam'; x: number; z: number }
+  | { t: 'flop'; x: number; z: number }
+  | { t: 'strain'; x: number; z: number }
+  | { t: 'lull'; seat: number; n: number }
+  | { t: 'grumpy'; x: number; z: number }
+  | { t: 'sleep'; x: number; z: number }
   | { t: 'over'; winner: number };

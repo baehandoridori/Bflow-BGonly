@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
 import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
+import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import type { CrazyGoal } from '../src/features/office/crazy/rules/types.ts';
@@ -203,6 +204,7 @@ const bundle = await build({
       export { ClubLobby } from './src/features/office/club/ClubLobby';
       export { CrazyGame } from './src/features/office/crazy/ui/CrazyGame';
       export { CrazyPlay } from './src/features/office/crazy/ui/CrazyPlay';
+      export { CrazyResult } from './src/features/office/crazy/ui/CrazyResult';
     `, resolveDir: process.cwd(), loader: 'tsx',
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic', packages: 'external', loader: { '.css': 'empty' }, alias: { '@': './src' },
@@ -211,9 +213,10 @@ const ui = { exports: {} as {
   ClubLobby: typeof import('../src/features/office/club/ClubLobby.tsx').ClubLobby;
   CrazyGame: typeof import('../src/features/office/crazy/ui/CrazyGame.tsx').CrazyGame;
   CrazyPlay: typeof import('../src/features/office/crazy/ui/CrazyPlay.tsx').CrazyPlay;
+  CrazyResult: typeof import('../src/features/office/crazy/ui/CrazyResult.tsx').CrazyResult;
 } };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
-const { ClubLobby, CrazyGame, CrazyPlay } = ui.exports;
+const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult } = ui.exports;
 const noop = () => {};
 
 test('로비의 칸은 미리보기에서만 보인다. 없을 때의 로비는 예전 그대로다', () => {
@@ -254,6 +257,18 @@ test('판의 사람 목록: 목숨이 여럿이면 남은 목숨이, 점수전�
   assert.match(lives, /목숨 6개/);
   assert.match(time, /남은 시간<\/span><b>2:00/);
   assert.equal(time.split('cz-folks')[1].split('</section>')[0].match(/<b>0<\/b>/g)!.length, 6); // 네 사람과 두 팀
+});
+
+test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지면 잠들지 않은 거대 명훈카와가 앉는다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리'].map((name) => ({ name, art }));
+  const standing = (winner: number) => {
+    const match = createCrazyMatch({ seed: 1, mode: 'boss', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map(() => ({ team: 0, kit: 'none' })) });
+    match.over = { at: 10, winner };
+    const html = renderToStaticMarkup(React.createElement(CrazyResult, { match, looks, mine: [0], onRoom: noop, onAgain: noop }));
+    return [...(html.split('cz-stand')[1] ?? '').split('<h2>')[0].matchAll(/width="(\d+)" height="(\d+)"/g)].map((found) => `${found[1]}x${found[2]}`);
+  };
+  assert.deepEqual(standing(0), ['32x48', '32x48']);
+  assert.deepEqual(standing(1), ['96x108']);
 });
 
 test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {

@@ -2,12 +2,12 @@
 import type { CrazyMatch, CrazyTally } from './types.ts';
 
 export interface CrazyAward {
-  id: 'king' | 'self' | 'saver';
+  id: 'lull' | 'king' | 'self' | 'saver';
   seats: number[];
   count: number;
 }
 
-const KINDS: readonly (readonly [CrazyAward['id'], keyof CrazyTally])[] = [['king', 'caught'], ['self', 'self'], ['saver', 'saved']];
+const KINDS: readonly (readonly [CrazyAward['id'], keyof CrazyTally])[] = [['lull', 'lulls'], ['king', 'caught'], ['self', 'self'], ['saver', 'saved']];
 
 export function crazyAwards(match: CrazyMatch): CrazyAward[] {
   return KINDS.flatMap(([id, key]) => {

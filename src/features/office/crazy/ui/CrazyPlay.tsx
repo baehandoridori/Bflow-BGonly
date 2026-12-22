@@ -52,6 +52,8 @@ export interface CrazyPlayProps {
 }
 
 const IDLE_NET = { second: 0, minute: 0, minutesPerDay: null };
+/** 졸음 막대 옆에 적는 거대 명훈카와의 기분. */
+const MOOD_WORD = { calm: '', cross: '짜증 났어요', flop: '자빠졌어요', sleep: '잠들었어요' } as const;
 const STATE_WORD = { on: '', caught: '갇힘', away: '', out: '탈락', won: '승리' } as const;
 /** 처음 주운 아이템의 설명이 떠 있는 시간(ms). */
 const LESSON = 3200;
@@ -176,6 +178,13 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
       <div className="cz-west">
         <button type="button" className="cz-quiet" onClick={onLeave}><ArrowLeft size={15} aria-hidden="true" />방으로</button>
         <div className="cz-clock" data-hurry={hud.clock.hurry || undefined}><span>{hud.clock.label}</span>{hud.clock.time && <b>{hud.clock.time}</b>}</div>
+        {hud.boss && (
+          <section className="cz-plate cz-nap" data-mood={hud.boss.mood} style={{ '--part': hud.boss.part } as CSSProperties}>
+            <h3>거대 명훈카와<small>{MOOD_WORD[hud.boss.mood]}</small></h3>
+            <div role="meter" aria-label="졸음" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(hud.boss.part * 100)}><i /></div>
+            <p><span>졸음</span><b>{Math.floor(hud.boss.part * 100)}%</b></p>
+          </section>
+        )}
         <section className="cz-plate cz-folks" aria-label="사람">
           {groups.map((seats, side) => (
             <div key={side} className="cz-group" style={team ? { '--who': CRAZY_TEAM_COLORS[side as 0 | 1] } as CSSProperties : undefined}>
@@ -223,7 +232,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
 
       {panel && (
         <CrazyTunePanel
-          tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} skill={skill} onSkill={onSkill} report={report} onRelease={toBoard}
+          tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} boss={hud.boss !== null} skill={skill} onSkill={onSkill} report={report} onRelease={toBoard}
           onGive={(items, times) => runner.current?.give(items, times)} onCloseIn={timed ? null : () => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
         />
       )}

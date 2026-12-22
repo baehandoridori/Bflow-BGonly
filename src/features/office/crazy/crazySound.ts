@@ -76,6 +76,13 @@ export class CrazySound {
       else if (e.t === 'treasure') this.chime([988, 1319, 1568], 0.16, 0.09);
       else if (e.t === 'gift') this.blip('sine', 640, 300, 0.09, 0.22, 0.22);
       else if (e.t === 'back') { this.blip('sine', 240, 720, 0.18, 0.4); this.puff(700, 0.08, 0.3, 0.2); }
+      else if (e.t === 'lull') this.blip('sine', 640, 360, 0.24, 0.35);
+      else if (e.t === 'leap') { this.blip('sine', 90, 430, 0.34, 0.6); this.puff(420, 0.2, 0.4); }
+      else if (e.t === 'slam') { this.blip('sine', 120, 32, 0.42, 1); this.puff(240, 0.3, 0.9); this.fart(0.62, 66, 0.8, 0.04); }
+      else if (e.t === 'flop') { this.blip('sine', 1300, 160, 0.6, 0.45); this.blip('sine', 130, 40, 0.3, 0.9, 0.5); }
+      else if (e.t === 'strain') this.fart(0.75, 260, 0.22);
+      else if (e.t === 'grumpy') this.chime([233, 220, 233, 196], 0.26, 0.13, 0.22);
+      else if (e.t === 'sleep') { this.chime([784, 659, 587, 523], 0.18, 0.24, 0.5); for (const later of [1.2, 3, 4.8]) this.wind(150, 95, 1, 0.45, later, 0.55); }
       else if (e.t === 'close-warn') this.chime([220, 165, 220, 165], 0.16, 0.16);
       else if (e.t === 'close') this.fart(1.1, 52, 0.75);
       else if (e.t === 'over') {
