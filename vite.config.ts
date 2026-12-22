@@ -45,10 +45,28 @@ function officeCardCast() {
   return { targets: labels('targets', 3), crew: labels('crew', 6), jokers: labels('jokers', 2) };
 }
 
+/**
+ * '미친놈들 아케이드'의 명훈카와 그림 — GitHub 에 올리지 않기로 해서(한솔 2026-12-22) git 이 무시하는 파일에서 묶을 때만 읽는다.
+ * 이 폴더 → 메인 체크아웃 순서로 찾고, 없으면 코드로 그린 분홍 인형이 대신한다(render/crazyCast.ts). 내 캐릭터는 개발 실행에만 넣는다.
+ */
+function officeCrazyCast(mode: string) {
+  const file = [__dirname, findMainCheckoutRoot(__dirname)].filter(root => root !== null && root !== undefined)
+    .map(root => path.join(root, 'crazy-arcade.local')).find(candidate => fs.existsSync(candidate));
+  if (!file) return null;
+  try {
+    const { mh = null, me = null } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { mh, me: mode === 'production' ? null : me };
+  } catch (error) {
+    console.warn(`[crazy-arcade] ${file} 을 읽지 못해 분홍 인형으로 대신합니다: ${error}`);
+    return null;
+  }
+}
+
 export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BFLOW_CARD_CAST__: JSON.stringify(officeCardCast()),
+    __BFLOW_CRAZY_CAST__: JSON.stringify(officeCrazyCast(mode)),
     __BFLOW_VACATION_TOKEN__: JSON.stringify(vacationTokenFor(mode)),
   },
   plugins: [
