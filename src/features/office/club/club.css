@@ -9,7 +9,7 @@
 .club-host.club-freezing,.club-host.club-browsing,.club-host.club-folded{pointer-events:none}
 /* 접어 둔 대기실(파티 구함 — v1.170.0): 사무실은 그대로 돌아다니고 위쪽 가운데에 작은 표 하나만 남는다. */
 .club-host.club-folded :is(.club-party,.club-summary,.club-error){pointer-events:auto}
-.club-party{position:absolute;top:58px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:7px 8px 7px 13px;border-radius:11px;background:#1b1d29f2;border:1px solid #3b3d55;box-shadow:0 8px 24px #05061036;color:#f1f1f8}
+.club-party{position:absolute;top:88px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:7px 8px 7px 13px;border-radius:11px;background:#1b1d29f2;border:1px solid #3b3d55;box-shadow:0 8px 24px #05061036;color:#f1f1f8}
 .club-party>svg{flex:none;color:#b9a7ff}
 .club-party span{display:grid;min-width:0;line-height:1.3}
 .club-party strong{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

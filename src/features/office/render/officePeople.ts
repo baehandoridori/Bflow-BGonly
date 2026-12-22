@@ -75,6 +75,8 @@ export interface OfficePeopleOptions {
   emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
   project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
+  /** 무대 위에 늘 떠 있는 것들(위쪽 단추 줄 · 공기 표시 · 날씨 · 접어 둔 대기실)의 자리(브라우저 좌표). 파티 구함과 말풍선이 그 밑에 깔리지 않게 비킨다. */
+  covers?(): ReadonlyArray<{ left: number; right: number; top: number; bottom: number }>;
 }
 
 /** 한 장의 결과: 그린 사람이 아직 움직인다(깨어 있어야 한다) · 보이는 것이 달라졌다(그려야 한다) · 누가 앉거나 일어났다(자리 이름표). */
@@ -140,20 +142,46 @@ const sameArt = (a: OfficeArt | null, b: OfficeArt | null) => a === b || (!!a &&
 interface TextBox { x: number; y: number; w: number; h: number }
 
 /**
- * 겹치는 글을 위로 쌓는다. 주는 것은 저마다의 새 아래 끝이다. 화면에서 더 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이
- * 그 위로 올라간다. still 은 벌써 놓여 움직이지 않는 것들(말풍선에게는 이름표)이다: 모두가 그것을 비킨다.
+ * 앞 장에서 쌓은 모습(v1.175.0). 걸어 다니는 사람들의 표시를 장마다 처음부터 다시 쌓으면 한 점 차이로 위아래가 뒤바뀌어 계속 튄다(셋이 파티를
+ * 모으며 1분 걷는 흉내에서 267번). 그래서 쌓는 순서는 뚜렷하게(SWAP) 앞서야 바꾸고, 한번 올라간 것은 넉넉히(ROOM) 비켜야 내려온다.
  */
-export function officeStackSpeeches(boxes: readonly TextBox[], still: readonly TextBox[] = []): number[] {
-  const bottoms = boxes.map((box) => box.y), placed = [...still];
-  for (const at of boxes.map((_, i) => i).sort((a, b) => boxes[b].y - boxes[a].y)) {
-    const { x, w, h } = boxes[at];
+export interface OfficeStackMemory { order: string[]; lifted: Set<string> }
+export const officeStackMemory = (): OfficeStackMemory => ({ order: [], lifted: new Set() });
+const SWAP = 16, ROOM = 14;
+
+/**
+ * 겹치는 글을 위로 쌓는다. 주는 것은 저마다의 새 아래 끝이다. 화면에서 더 아래에 선(가까운) 사람의 것이 제자리를 지키고, 그것을 덮는 것이
+ * 그 위로 올라간다. still 은 벌써 놓여 움직이지 않는 것들(말풍선에게는 이름표)이다: 모두가 그것을 비킨다. memory 와 저마다의 id 를 주면 앞 장의
+ * 모습을 되도록 지킨다.
+ */
+export function officeStackSpeeches(boxes: ReadonlyArray<TextBox & { id?: string }>, still: readonly TextBox[] = [], memory?: OfficeStackMemory): number[] {
+  const bottoms = boxes.map((box) => box.y), placed = [...still], order = boxes.map((_, i) => i).sort((a, b) => boxes[b].y - boxes[a].y);
+  const id = (i: number) => boxes[i].id ?? String(i), lifted = new Set<string>();
+  if (memory) {
+    const known = new Map(memory.order.map((one, rank) => [one, rank]));
+    // 앞 장의 순서에서 시작해 뚜렷하게 앞선 이웃끼리만 바꾼다. 새로 온 것은 제 높이의 자리에 끼운다.
+    const kept = order.filter((i) => known.has(id(i))).sort((a, b) => known.get(id(a))! - known.get(id(b))!);
+    for (let pass = 0; pass < kept.length; pass++) for (let k = 1; k < kept.length; k++) {
+      if (boxes[kept[k]].y - boxes[kept[k - 1]].y > SWAP) [kept[k - 1], kept[k]] = [kept[k], kept[k - 1]];
+    }
+    for (const i of order) if (!known.has(id(i))) {
+      const at = kept.findIndex((other) => boxes[other].y < boxes[i].y);
+      kept.splice(at < 0 ? kept.length : at, 0, i);
+    }
+    order.splice(0, order.length, ...kept);
+    memory.order = order.map(id);
+  }
+  for (const at of order) {
+    const { x, y, w, h } = boxes[at], room = memory?.lifted.has(id(at)) ? ROOM : 0;
     for (;;) {
-      const under = placed.find((other) => Math.abs(other.x - x) < (other.w + w) / 2 && bottoms[at] > other.y - other.h - GAP && bottoms[at] - h < other.y + GAP);
+      const under = placed.find((other) => Math.abs(other.x - x) < (other.w + w) / 2 + room && bottoms[at] > other.y - other.h - GAP && bottoms[at] - h < other.y + GAP);
       if (!under) break;
       bottoms[at] = under.y - under.h - GAP;
     }
+    if (bottoms[at] < y) lifted.add(id(at));
     placed.push({ x, y: bottoms[at], w, h });
   }
+  if (memory) memory.lifted = lifted;
   return bottoms;
 }
 
@@ -243,6 +271,13 @@ export class OfficePeople {
   private layer: { root: HTMLElement; names: HTMLElement; says: HTMLElement } | null = null;
   /** 칭호와 게임 상태가 바뀌어도 내 이름표는 하나만 쓴다. */
   private mine: { name: Tag | null; profile: Nameplate | null } = { name: null, profile: null };
+  /** 이름표와 말풍선을 쌓은 앞 장의 모습. */
+  private readonly piled = { names: officeStackMemory(), says: officeStackMemory() };
+  /** 머리에서 얼마나 떨어져 그려 두었나(열쇠는 이름표 'n' · 말풍선 's' + 계정). 새 자리로는 튀지 않고 미끄러진다. */
+  private readonly offs = new Map<string, { x: number; y: number }>();
+  /** 무대 위에 떠 있는 것들의 자리(무대 안의 점). 0.5초마다 다시 잰다. */
+  private covers: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+  private coversLeft = 0;
 
   constructor(options: OfficePeopleOptions) { this.options = options; }
 
@@ -463,6 +498,7 @@ export class OfficePeople {
     one.motion?.reset(one.person);
     this.options.scene.removePerson(one.person);
     one.name?.el.remove();
+    this.offs.delete('n' + id);
     this.stood.delete(id);
     this.hush(id);
   }
@@ -560,8 +596,21 @@ export class OfficePeople {
   /** 그 사람이 한 말(채팅)의 말풍선이 떠 있는지. 짧은 말은 세지 않는다. */
   speaking(id: string): boolean { return !!this.speeches.get(id)?.some((speech) => !speech.short); }
 
-  /** 이름과 말풍선을 이번 장의 카메라에 맞춰 놓는다. 말풍선이 하나라도 떠 있으면 true — 시간이 흘러야 내려간다. */
-  layTags(dt: number): boolean {
+  /** 머리(at)에서 새 자리(to)까지의 차이를 잠깐에 걸쳐 옮긴다. 처음 놓는 것 · 시간이 흐르지 않은 장 · 움직임 '최소'는 바로다. 아직 옮기는 중이면 moving. */
+  private glide(key: string, at: { x: number; y: number }, to: { x: number; y: number }, dt: number, reduce: boolean): { x: number; y: number; moving: boolean } {
+    const goal = { x: to.x - at.x, y: to.y - at.y }, off = this.offs.get(key);
+    if (off && !reduce) {
+      const keep = Math.exp(-dt / 0.09);
+      off.x = goal.x + (off.x - goal.x) * keep; off.y = goal.y + (off.y - goal.y) * keep;
+      if (Math.hypot(off.x - goal.x, off.y - goal.y) >= 0.6) return { x: at.x + off.x, y: at.y + off.y, moving: true };
+    }
+    this.offs.set(key, goal);
+    return { ...to, moving: false };
+  }
+
+  /** 이름과 말풍선을 이번 장의 카메라에 맞춰 놓는다. 말풍선이 하나라도 떠 있거나 자리를 옮기는 중이면 true — 시간이 흘러야 한다. */
+  layTags(dt: number, reduce = false): boolean {
+    let sliding = false;
     // 말마다 제 시간이 지나면 내려간다(앞의 말이 먼저 내려가고, 남은 말은 머리 쪽으로 내려앉는다).
     for (const [id, list] of [...this.speeches]) {
       const kept = list.filter((speech) => { speech.left -= dt; if (speech.left > 0) return true; speech.el.remove(); return false; });
@@ -601,6 +650,7 @@ export class OfficePeople {
       }
       one.name.el.hidden = false;
       one.name.el.textContent = one.name.text = text;
+      this.offs.delete('n' + id);
       if (one.name.mark !== mark) {
         one.name.el.className = 'office-person-name' + (mark ? ' office-person-name--titled' : '') + (record ? ' office-person-name--record' : '');
       }
@@ -665,23 +715,39 @@ export class OfficePeople {
       tag.el.hidden = at === '';
       if (at) tag.el.style.transform = at;
     };
+    if ((this.coversLeft -= dt) <= 0) {
+      this.coversLeft = 0.5;
+      this.covers = (this.options.covers?.() ?? []).map((one) => ({ left: one.left - rect.left, right: one.right - rect.left, top: one.top - rect.top, bottom: one.bottom - rect.top }))
+        .sort((a, b) => a.top - b.top);
+    }
+    /** 떠 있는 것에 가리지 않는 아래 끝: 가리면 그 바로 밑으로 내린다. */
+    const clear = (x: number, y: number, w: number, h: number) => {
+      for (const one of this.covers) if (x + w / 2 > one.left - GAP && x - w / 2 < one.right + GAP && y > one.top - GAP && y - h < one.bottom + GAP) y = one.bottom + GAP + h;
+      return y;
+    };
     const place = (x: number, y: number) => `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
     const shown = tagged.flatMap(({ id, one }) => {
       const head = heads.get(id), name = one.name!;
-      if (!head || !name.text) { put(name, ''); return []; }
-      return [{ id, name, ...head, w: name.w, h: name.h }];
+      if (!head || !name.text) { put(name, ''); this.offs.delete('n' + id); return []; }
+      return [{ id, name, head, ...head, w: name.w, h: name.h }];
     });
     // 칭호가 붙은 이름표는 길어서 곁에 선 사람의 것을 덮는다: 하나라도 있으면 말풍선과 같은 규칙으로 겹치는 것을 위로 쌓고, 말풍선은 그렇게 놓인
     // 이름표들을 비킨다(말풍선이 떴다고 이름표가 움직이지는 않는다). 칭호가 하나도 없으면 예전 그대로 머리 바로 위다.
     const board = shown.filter(({ id }) => this.boardPlayers.has(id));
     for (const tag of board) if(this.invites.has(tag.id)){
-      tag.y=Math.max(tag.h+GAP,tag.y);
       tag.x=Math.min(rect.width-tag.w/2-GAP,Math.max(tag.w/2+GAP,tag.x));
+      tag.y=clear(tag.x,Math.max(tag.h+GAP,tag.y),tag.w,tag.h);
     }
-    if (board.length > 1) officeBoardLabels(board, rect.width).forEach(({ x,y }, i) => { board[i].x=x; board[i].y=y; });
+    // 옆으로 비키는 것은 탁자에 둘러앉은 사람들뿐이다: 걸어 다니는 사람들(파티 구함)의 것까지 옆자리를 고르면 스칠 때마다 이쪽저쪽으로 튄다.
+    const table = board.filter(({ id }) => id === me ? this.options.around().sitting !== null : !!this.stood.get(id)?.seated);
+    if (table.length > 1) officeBoardLabels(table, rect.width).forEach(({ x,y }, i) => { table[i].x=x; table[i].y=y; });
     const piles = shown.some(({ name }) => name.mark);
-    if (piles) officeStackSpeeches(shown).forEach((y, i) => { shown[i].y = y; });
-    for (const { name, x, y } of shown) put(name, place(x, y));
+    if (piles) officeStackSpeeches(shown, [], this.piled.names).forEach((y, i) => { shown[i].y = y; });
+    for (const { id, name, head, x, y } of shown) {
+      const at = this.glide('n' + id, head, { x, y }, dt, reduce);
+      sliding ||= at.moving;
+      put(name, place(at.x, at.y));
+    }
     // 같은 화자의 채팅 묶음은 한 덩어리로 배치해서 다른 사람의 말이 중간에 끼지 않는다.
     const edges:TextBox[]=[];
     const up = [...this.speeches].flatMap(([id, list]) => {
@@ -728,25 +794,26 @@ export class OfficePeople {
       const half = w / 2 + GAP, tag = shown.find((one) => one.id === id);
       const y = (tag ?? head).y - officeTagRoom(tag);
       let x = tag?.x ?? head.x;
-      if (tag && this.boardPlayers.has(id)) for (const other of board) {
+      if (tag && table.includes(tag)) for (const other of table) {
         if (id === other.id) continue;
         const otherHead = heads.get(other.id)!;
         if (y <= otherHead.y || y - h >= otherHead.y + otherHead.face) continue;
         const side = Math.sign(x - otherHead.x), avoid = otherHead.x + side * (otherHead.face / 2 + half);
         if (side * (avoid - x) > 0 && Math.abs(avoid-tag.x) < tag.w / 2 - GAP) x = avoid;
       }
-      return [{ list, x: Math.max(half, Math.min(rect.width - half, x)), y, w, h }];
+      return [{ id, list, head, x: Math.max(half, Math.min(rect.width - half, x)), y, w, h }];
     });
-    officeStackSpeeches(up, piles ? [...shown,...edges] : edges).forEach((bottom, i) => {
-      const { list,x,h }=up[i];
-      let y=Math.max(bottom,h+GAP);
+    officeStackSpeeches(up, piles ? [...shown,...edges] : edges, this.piled.says).forEach((bottom, i) => {
+      const { id,list,head,h }=up[i], at=this.glide('s'+id,head,{ x:up[i].x, y:clear(up[i].x,Math.max(bottom,h+GAP),up[i].w,h) },dt,reduce), x=at.x;
+      let y=at.y;
       for(let j=list.length-1;j>=0;j--){
         const line=list[j];
         put(line,place(x,y));
         y-=line.h+GAP;
       }
     });
-    return this.speeches.size > 0;
+    for (const key of this.offs.keys()) if (key[0] === 's' && !up.some(({ id }) => key === 's' + id)) this.offs.delete(key);
+    return this.speeches.size > 0 || sliding;
   }
 
   /** 점검용: 그린 사람마다 어떻게 · 어디에 있는지. */

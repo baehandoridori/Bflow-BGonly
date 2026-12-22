@@ -69,3 +69,30 @@ test('가구를 관통하는 보간과 오래된 원격 위치를 배제하고, 
   track.draw(grid,pose,p,2400,1.2);
   assert.equal(pose.x,6);
 });
+
+test('달리는 사람은 한참 늦은 게임 소식의 자리로 끌려가지 않고, 걸음의 소식이 끊기면 게임 소식으로 돌아간다(v1.175.0)',()=>{
+  // 초당 6.3칸으로 달리는데 게임 소식은 0.45초마다, 0.6초 묵은 자리로 온다 — 3.8칸 뒤다.
+  const p=spawn({x:1,z:6},1), pose=body(1,p), track=new FreezeMotion(p,0), speed=6.3, late=600;
+  p.moving=true;p.dir='R';
+  const at=(ms:number)=>1+speed*Math.max(0,ms)/1000;
+  let back=0,jump=0;
+  for(let f=1;f<=130;f++){
+    const now=f*1000/60;
+    if(Math.floor(now/450)>Math.floor((now-1000/60)/450))p.x=at(now-late);
+    const before=pose.x;
+    track.draw(gym,pose,p,now,1/60,{...p,x:at(now),seated:false,moving:true});
+    if(pose.x<before-1e-9)back++;
+    if(Math.abs(pose.x-before)>.4)jump++;
+  }
+  assert.deepEqual([back,jump],[0,0]);
+  assert.ok(at(130*1000/60)-pose.x<.1,'지금 달리고 있는 자리에 그린다');
+  // 걸음의 소식이 끊겨 그 자리에 선 채인데 게임 소식은 다른 데로 가고 있다.
+  const stuck={...p,x:pose.x,seated:false,moving:false};
+  p.x=3;p.z=6;
+  for(let f=1;f<=180;f++){
+    const now=2167+f*1000/60;
+    if(f%27===0)p.x=Math.max(1,p.x-.5);
+    track.draw(gym,pose,p,now,1/60,stuck);
+  }
+  assert.ok(Math.abs(pose.x-p.x)<.6,`게임 소식의 자리로: ${pose.x} / ${p.x}`);
+});

@@ -8,6 +8,10 @@ import type { FreezeWinner } from './clubRules.ts';
 
 export const RUN = 0, ICE = 1, OUT = 2, CARRIED = 3, FLYING = 4;
 export const FREEZE_MS = 60_000;
+/** 시작하고 술래가 눈을 감고 세는 시간(ms, v1.175.0). 도망자는 그동안 흩어진다. 판의 1분은 그 뒤부터 센다. */
+export const FREEZE_LEAD = 4000;
+/** 정기 소식의 간격(ms). 얼음 · 땡 · 잡힘은 기다리지 않고 바로 나간다. */
+export const FREEZE_BEAT = 450;
 export type Point = { x: number; z: number };
 export type Body = Point & { index: number; dir: OfficeFacing; walkT: number; moving: boolean };
 type Launch = Point & { dir: OfficeFacing };
@@ -218,7 +222,7 @@ export function stepFreeze(grid: OfficeGrid, all: Player[], now: number) {
   for (const p of all) {
     if (p.status !== ICE || !helpers.some(friend => contact(grid, p, friend, 0.78))) continue;
     stop(p, RUN, now);
-    p.safeUntil = now + 1400;
+    p.safeUntil = Math.max(p.safeUntil, now + 1400);
     events.push({ who: p.index, kind: '땡!' });
   }
   return events;

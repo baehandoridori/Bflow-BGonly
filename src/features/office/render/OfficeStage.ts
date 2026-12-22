@@ -76,6 +76,7 @@ import { TerraceRainPass } from './TerraceRainPass.ts';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
+import { officeSinks } from '../domain/officeFlush.ts';
 import { OfficeFire } from './OfficeFire.ts';
 import { officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';
 import type { OfficeFireSpot } from './OfficeFire.ts';
@@ -760,13 +761,15 @@ export class OfficeStage {
    * (막혀 있을 수 있어 빈칸 찾기를 거친다). 돌아온 자리는 다음 장에 한 번 알린다(mustTell).
    */
   backFromFlight(){
-    if(!this.lab?.away)return;
+    const drained=!!this.lab?.flushed;
+    if(!this.lab||!this.lab.away&&!drained)return;
     const from=this.lab.flightFrom;
     this.lab.returnToRoom();this.dropKeys();
     const near=this.flightReturnNear(from);
     const spot=(near&&officeNearestFreeShown(this.grid,this.spaces,0,near.x,near.z,4))??this.deco.getState().deco.layout.spawn;
     Object.assign(this.walker,{...spot,dir:'U',moving:false,walkT:0,path:[],goal:null});
     this.snapCamera=true;this.mustTell=true;this.wake();
+    if(drained)this.say('푸하!');
   }
   /** 장외에서 돌아올 곳(빈칸을 찾기 전의 자리). from 은 던져진 자리. 찾을 곳이 없으면 null(처음 자리로 간다). */
   private flightReturnNear(from:{x:number;z:number}|null):{x:number;z:number}|null{
@@ -1150,11 +1153,14 @@ export class OfficeStage {
       scene: this.scene, host,
       around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose }),
       project: (x, y, z, up) => this.project(x, y, z, up),
+      // 숨은 것(display:none)은 크기가 0 이라 빠진다.
+      covers: () => [...(host.closest?.('.office-view')?.querySelectorAll('.office-top, .office-actions, .office-air, .office-weather, .club-party') ?? [])]
+        .map((one) => one.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0),
       chairPose: id => this.chairs.pose(id),
       poseOf: (id) => {
         const ice=this.icePoses.get(id); if(ice)return ice;
         const p=this.play?.poseOf(id)??null;
-        if (!this.space && this.lab?.inFlight(id)) return p;
+        if (!this.space && this.lab?.inFlight(id) && !this.lab.draining(id)) return p;
         return this.lab?.pose(id,p)??p;
       },
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
@@ -1709,7 +1715,7 @@ export class OfficeStage {
     else if (deed.k === 'j') {
       if (this.loop && u !== this.myId && this.chairs.apply(u, deed)) this.stir();
     }
-    else if (deed.k === 'e') { if (this.loop && this.people?.knows(u)) this.lab?.hear(u, deed); }
+    else if (deed.k === 'e') { if (this.loop && this.people?.knows(u)) { if (deed.a === 'back' && this.lab?.draining(u)) this.people.quip(u, '푸하!'); this.lab?.hear(u, deed); } }
     else this.playDeed(u, deed);
   }
 
@@ -2712,6 +2718,8 @@ export class OfficeStage {
     // 창이 보이지만 포커스를 잃었는지(그리는 빠르기가 줄어든 때 — officeDrawPace): 기구 위의 소식만 드물게 보낸다. 기구에서 내리지는 않는다
     // (돌려 두기가 의도 — render/BaePlay.ts 의 GYM_ 머리말).
     const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
+    if(lab?.flushed)this.backFromFlight();
+    this.sinkBowls();
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
     const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
@@ -2888,7 +2896,7 @@ export class OfficeStage {
     const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses()], dt, this.reduce, { me: focusAt, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
-    const talking = !!this.people?.layTags(dt);
+    const talking = !!this.people?.layTags(dt, this.reduce);
     this.stepActs();
     const looking = this.railView?.step(dt, this.reduce) ?? false;
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
@@ -3591,8 +3599,24 @@ export class OfficeStage {
   // 테라스 장외·운동·점프 때에는 걷기 좌표에서 벗어난 아바타를 말풍선도 따라간다.
   private labelPose: Pick<OfficePose,'x'|'z'|'lift'|'roll'> | null = null;
 
+  /** 내려가 있는 변기들(domain/officeFlush.ts)을 옮겨 그린다. 다 솟은 것은 제자리에 되돌린다. */
+  private readonly sunkBowls = new Set<string>();
+  private sinkBowls(): void {
+    const bowls = this.lab?.bowls();
+    if (!bowls || (!bowls.size && !this.sunkBowls.size)) return;
+    for (const [id, { y, sway }] of bowls) { this.sunkBowls.add(id); this.scene?.sinkProp(id, y, sway); }
+    for (const id of this.sunkBowls) if (!bowls.has(id)) { this.sunkBowls.delete(id); this.scene?.sinkProp(id, 0, 0); this.mustDraw = true; }
+  }
+
   private startPlay(): void {
     this.play = new OfficePlay({
+      sinks: () => officeSinks(this.deco.getState().deco.layout.props),
+      flush: (u, at, sink) => {
+        const prop = this.deco.getState().deco.layout.props.find((one) => one.id === sink), rect = prop && officePropRect(prop);
+        // 남은 변기 앞에 세워 둔다(그 사람이 돌아와 알리는 자리로 옮겨 간다). 나는 돌아올 때 옮긴다(backFromFlight).
+        if (u !== this.myId) this.people?.place(u, { x: at.x, z: at.z, dir: 'D' });
+        if (rect) this.lab?.flush(u, at, { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 }, sink);
+      },
       onActivity: key => recordActivity(this.myId, key),
       throwPower:()=>this.lab?.strength??0,
       flyOut:(_by,to,x,z,ix,iz,power)=>{

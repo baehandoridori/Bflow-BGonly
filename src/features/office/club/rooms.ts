@@ -107,7 +107,7 @@ export async function updateRoom(id:string,cmd:RoomCommand,nick:string) {
         const index=rooms.findIndex(r=>r.id===id);
         if(index<0)return '방이 닫혔어요.';
         if(mine&&mine.id!==id)return '이미 다른 방에 참가했어요.';
-        const next=changeRoom(rooms[index],cmd,actor);
+        const next=changeRoom(rooms[index],cmd.type==='start'?{...cmd,settle:true}:cmd,actor);
         if(next)rooms[index]=next;
         else rooms.splice(index,1);
       }

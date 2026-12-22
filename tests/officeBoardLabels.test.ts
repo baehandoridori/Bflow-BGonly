@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runOfficeStage, type OfficeStageRun } from './helpers/officeStageHarness.ts';
 import {speechPlacement} from '../src/features/office/club/speechPlacement.ts';
-import { officeBoardLabels, type OfficePeople } from '../src/features/office/render/officePeople.ts';
+import { officeBoardLabels, officeStackMemory, officeStackSpeeches, type OfficePeople } from '../src/features/office/render/officePeople.ts';
 
 test('6명이 한 탁자에 모이면 위쪽 이름표부터 두 줄씩 양쪽으로 벌려서 얼굴을 비킨다', () => {
   const labels = [[417,270],[486,270],[381,321],[524,321],[417,372],[488,372]]
@@ -130,4 +130,45 @@ test('대화 세 줄은 한 개의 닫힌 곡선으로 그리고 이름은 첫 �
     assert.ok(cloud.label>=4&&cloud.label<cloud.w/4);
     assert.notEqual(cloud.d,speechCloud(rows.slice(1),tail).d);
   }
+});
+
+test('걸어 다니며 겹치는 표시는 한 점 차이로 위아래가 뒤바뀌지 않고, 올라간 것은 넉넉히 비켜야 내려온다(v1.175.0)',()=>{
+  const memory=officeStackMemory();
+  const lay=(ay:number,by:number,bx=40)=>officeStackSpeeches([{id:'a',x:0,y:ay,w:100,h:24},{id:'b',x:bx,y:by,w:100,h:24}],[],memory);
+  assert.deepEqual(lay(101,100),[101,101-24-2].map((v,i)=>i?lay(101,100)[1]:v),'a 가 아래');
+  const up=lay(101,100)[1];
+  assert.ok(up<=101-24);
+  for(const by of [102,99,108,100,115])assert.ok(lay(101,by)[0]===101&&lay(101,by)[1]===up,`${by}: 순서가 그대로다`);
+  assert.equal(lay(101,130)[1],130,'뚜렷하게 앞서면 바꾼다');
+  // 옆으로 스칠 때: 겹침이 막 풀린 자리에서 오르내리지 않는다.
+  const side=officeStackMemory(), at=(bx:number)=>officeStackSpeeches([{id:'a',x:0,y:101,w:100,h:24},{id:'b',x:bx,y:100,w:100,h:24}],[],side)[1];
+  const lifted=at(95);assert.ok(lifted<100);
+  assert.equal(at(103),lifted);assert.equal(at(97),lifted);assert.equal(at(116),100);assert.equal(at(103),100,'내려온 뒤에는 정말 겹칠 때만 올라간다');
+  // 기억을 주지 않으면 예전 그대로다.
+  assert.equal(officeStackSpeeches([{x:0,y:101,w:100,h:24},{x:103,y:100,w:100,h:24}])[1],100);
+});
+
+test('이름표와 말풍선은 무대 위에 떠 있는 단추 줄 밑에 깔리지 않고, 새 자리로는 미끄러진다(v1.175.0)',async()=>{
+  const run=await start();
+  try{
+    const people=cast(run) as unknown as {options:{covers?:()=>object[]};setBoardPlayers:OfficePeople['setBoardPlayers'];layTags:OfficePeople['layTags']};
+    run.page.letters={w:9,h:35};
+    run.stage.applyLive({t:'here',people:[{u:'u2',s:'remote01',at:standing}]});
+    run.frames(3);
+    run.stage.sayOf('u2','여기예요');
+    run.frames(3);
+    const say=()=>run.texts('office-person-say').find(t=>t.shown)!.at,read=(at:string)=>/translate\((-?\d+)px, (-?\d+)px/.exec(at)!.slice(1).map(Number);
+    const [,y]=read(say());
+    people.options.covers=()=>[{left:0,right:5000,top:y-20,bottom:y+6}];
+    people.layTags(.51);people.layTags(.016);
+    const [,mid]=read(say());
+    for(let i=0;i<60;i++)people.layTags(.016);
+    const [,low]=read(say());
+    assert.ok(low-35>=y+6,`떠 있는 것 밑이다 ${low}`);
+    assert.ok(mid>=y&&mid<=low,'한 번에 튀지 않고 옮겨 간다');
+    people.options.covers=()=>[];
+    people.layTags(.51);
+    for(let i=0;i<60;i++)people.layTags(.016);
+    assert.equal(read(say())[1],y,'치우면 제자리로');
+  }finally{run.stage.dispose()}
 });

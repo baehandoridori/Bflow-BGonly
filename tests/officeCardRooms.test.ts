@@ -103,6 +103,19 @@ test('세 참가자 기기와 관전자가 사무실 통로로 칩을 교환하�
     await delay(120);
     for(const client of clients)assert.deepEqual(client.read()[0].cards,read().cards);
   }
-  assert.equal(read().cards?.ply,3);
-  assert.deepEqual(read().moves,[4097,8194,3]);
+  // 판의 첫 수는 '칩을 바꿀 시간을 둔다'(v1.175.0) — 다 골라도 방장이 넘길 때까지 흰 칩 그대로다.
+  assert.deepEqual(read().moves,[gangAction.wait,4097,8194,3]);
+  const table=()=>{const s=read().cards;assert.ok(s?.id==='gang');return s};
+  assert.equal(table().round,0);
+  assert.ok(await b.update(id,move(read(),gangAction.settle)),'참가자가 대신 넘길 수 없다');
+  await delay(120);
+  assert.equal(await c.update(id,move(read(),1)),'');
+  await delay(120);
+  assert.deepEqual(table().chips[0],[3,0,1],'다 고른 뒤에도 남의 칩을 가져올 수 있다');
+  assert.equal(await b.update(id,move(read(),2)),'');
+  await delay(120);
+  assert.equal(await a.update(id,move(read(),gangAction.settle)),'');
+  await delay(120);
+  assert.equal(table().round,1);
+  for(const client of clients)assert.deepEqual(client.read()[0].cards,read().cards);
 });
