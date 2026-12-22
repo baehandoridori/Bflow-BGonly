@@ -294,6 +294,8 @@ export class BaePlay {
     return bowls;
   }
   get flying(){return this.inFlight(this.me)}
+  /** 내가 장외로 날아갔다(변기에 빠진 것은 빼고). 테라스 풍경과 거리의 끝은 이것만 본다. */
+  get overboard(){return this.flights.has(this.me)}
   /** 내가 장외로 던져진 자리(날아가기 시작한 곳). 날아가고 있지 않으면 null. 돌아올 자리를 고를 때 쓴다(OfficeStage 의 backFromFlight). */
   get flightFrom():Point|null{
     const own=this.flights.get(this.me)??this.drains.get(this.me);

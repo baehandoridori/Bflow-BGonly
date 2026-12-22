@@ -3364,7 +3364,7 @@ export class OfficeStage {
 
   /** 테라스 바깥(하늘 · 먼 풍경 · 골목)을 그리는 화면인가. */
   private terraceOutside(): boolean {
-    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flying || !!this.railView);
+    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.overboard || !!this.railView);
   }
 
   /** 기본 거리보다 몇 배 멀리서 보고 있나(1 = 기본, 가까이 가면 1 아래). 거리를 옮겨 가는 중이면 그 중간 값이다. */
@@ -3451,7 +3451,7 @@ export class OfficeStage {
     this.applyView();
     const view = this.view;
     this.nearSpan = view && seen > 0 && !instant && !this.reduce ? seen * view.scale / view.minify : 1;
-    this.terraceZoom = this.nearSpan !== 1 && this.terraceOutside() && !this.lab?.flying
+    this.terraceZoom = this.nearSpan !== 1 && this.terraceOutside() && !this.lab?.overboard
       ? { from: this.nearSpan, elapsed: 0 } : null;
   }
 
@@ -3460,7 +3460,7 @@ export class OfficeStage {
     const view = this.view;
     if (!view || this.lost || this.disposed) return;
     // 테라스 전체가 보인 뒤에도 거리의 마지막 단계까지 야경을 볼 수 있다.
-    const landscape = this.terraceOutside() && !this.deco.getState().edit.on && !this.lab?.flying;
+    const landscape = this.terraceOutside() && !this.deco.getState().edit.on && !this.lab?.overboard;
     const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), !landscape && this.viewFits(view));
     if (next === near) return;
     this.setViewNear(next);
@@ -3471,7 +3471,7 @@ export class OfficeStage {
   private stepNear(dt: number): boolean {
     if (this.nearSpan === 1) return false;
     const zoom = this.terraceZoom;
-    if (zoom && !this.reduce && this.terraceOutside() && !this.lab?.flying) {
+    if (zoom && !this.reduce && this.terraceOutside() && !this.lab?.overboard) {
       zoom.elapsed += dt;
       this.nearSpan = terraceZoomSpan(zoom.from, zoom.elapsed);
     } else {
