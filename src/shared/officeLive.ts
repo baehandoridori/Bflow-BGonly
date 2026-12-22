@@ -115,6 +115,7 @@ export function parseOfficeMotionFrame(raw: unknown): OfficeMotionFrame | null {
 
 /** 게임은 움직임과 따로 센 하루 몫(OFFICE_LIVE.gameBudget)을 쓴다. 단단한 상한(④)은 함께 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
  * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
+ * 10(v1.176.0)은 판을 바꾸지 않는 잠깐의 몸짓이다: [10, 방, 무엇, 값]. 옛 앱은 읽지 않고 버린다 — 놓쳐도 판은 어긋나지 않는다.
  */
 export interface OfficeClubFrame {
   v: 1; k: 'b'; q: number[]; title?: string; table?: number;
@@ -134,10 +135,10 @@ export function officeClubTitle(value: unknown): string {
 export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
   if (!isRecord(value) || value.v !== 1 || value.k !== 'b' || !Array.isArray(value.q)) return null;
   const q = value.q;
-  if (!q.length || q.length > 150 || !q.every(Number.isSafeInteger) || q[0] < 0 || q[0] > 9) return null;
+  if (!q.length || q.length > 150 || !q.every(Number.isSafeInteger) || q[0] < 0 || q[0] > 10) return null;
   if ((q[0] === 0 && q.length !== 1) || (q[0] !== 0 && !(q[1] > 0 && q[1] <= 0xffffffff))) return null;
   if ((q[0] === 2 && q.length !== 2) || ([3,4,5,7].includes(q[0]) && q.length !== 3)
-    || (q[0] === 6 && q.length !== 6) || (q[0] === 8 && q.length !== 10)
+    || (q[0] === 6 && q.length !== 6) || (q[0] === 8 && q.length !== 10) || (q[0] === 10 && (q.length !== 4 || q[2] < 1 || q[3] < 0 || q[3] > 4095))
     || (q[0] === 9 && (q.length < 30 || q.length > 102 || (q.length - 6) % 12 !== 0))) return null;
   const title = q[0] === 1 ? officeClubTitle(value.title) : '';
   if (q[0] === 1 && (!title || q.length < 14 || q[3] < 0 || q[3] > 5 || q[5] < 0 || q[5] > 2)) return null;

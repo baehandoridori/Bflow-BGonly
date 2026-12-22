@@ -9,7 +9,7 @@ import type { PerspectiveCamera, ShaderMaterial } from 'three';
 import type { OfficeProp,OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficePlayPerson,OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
-import { OFFICE_FLUSH, officeFlushBowl, officeFlushPose } from '../domain/officeFlush.ts';
+import { OFFICE_FLUSH, officeFlushPose, officeFlushSway } from '../domain/officeFlush.ts';
 import { officePropRect } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import type { OfficeAim } from '../domain/officeRooms.ts';
@@ -284,13 +284,10 @@ export class BaePlay {
     this.jumping.delete(id);this.scorched.delete(id);
     this.drains.set(id,{start:seconds(),from,at,prop});this.wake();
   }
-  /** 지금 내려가 있거나 흔들리는 변기들(가구 id → 모습). 무대가 그 가구를 옮겨 그린다. */
+  /** 물이 도는 변기들(가구 id → 옆으로 흔들린 거리). 무대가 그 가구를 옮겨 그린다. */
   bowls(){
-    const bowls=new Map<string,{y:number;sway:number}>();
-    for(const d of this.drains.values()){
-      const bowl=officeFlushBowl(Math.max(0,this.now-d.start),this.reduced),old=bowls.get(d.prop);
-      if(!old||bowl.y<old.y)bowls.set(d.prop,bowl);
-    }
+    const bowls=new Map<string,number>();
+    for(const d of this.drains.values())bowls.set(d.prop,officeFlushSway(Math.max(0,this.now-d.start),this.reduced));
     return bowls;
   }
   get flying(){return this.inFlight(this.me)}
@@ -676,7 +673,7 @@ export class BaePlay {
     this.watching=this.fading;
     return before||this.active;
   }
-  pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean;gone?:boolean})|null{
+  pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean;gone?:boolean;small?:number})|null{
     const p=this.who.get(id);
     if(!p)return base;
     const flight=this.flights.get(id);
@@ -776,10 +773,10 @@ export class BaePlay {
         }
       }
     }
-    // 변기: 꽂힐 때와 다시 솟을 때 물이 튀고, 도는 동안 변기 둘레로 물이 감긴다. 다 내려간 자리에는 물방울만 보글거린다.
+    // 변기: 꽂힐 때와 꿀럭 넘칠 때 물이 튀고, 도는 동안 구멍 둘레로 물이 감긴다. 다 내려간 뒤에는 물방울만 보글거린다.
     for(const d of this.drains.values()){
       if(!this.visible(d.at.x,d.at.z))continue;
-      const age=this.now-d.start,{dive,swirl,gone,rise,up}=OFFICE_FLUSH,rim=project(d.at,.44),unit=rim.y-project(d.at,.44,1).y;
+      const age=this.now-d.start,{dive,swirl,gone,burp}=OFFICE_FLUSH,rim=project(d.at,.44),unit=rim.y-project(d.at,.44,1).y;
       const splash=(k:number,count:number,high:number)=>{
         if(k<=0||k>=1)return;
         for(let i=0;i<count;i++){
@@ -789,9 +786,9 @@ export class BaePlay {
       };
       if(!this.reduced){
         splash((age-dive*.8)/.6,18,1.05);
-        splash((age-rise)/.65,14,.8);
+        splash((age-burp)/.65,14,.8);
         if(age>dive&&age<gone){
-          const y=officeFlushBowl(age,false).y,mid=project(d.at,.44+y),wide=unit*.42*(1-.5*smooth((age-swirl)/(gone-swirl)));
+          const mid=rim,wide=unit*.42*(1-.5*smooth((age-swirl)/(gone-swirl)));
           const fade=Math.min(1,(age-dive)/.2)*(1-smooth((age-gone+.2)/.2));
           for(let i=0;i<20;i++){
             const th=age*11-i*.27,near=1-(i%10)*.055;
@@ -799,11 +796,10 @@ export class BaePlay {
           }
         }
       }
-      if(age>gone-.1&&age<up){
-        const floor=project(d.at,.02);
+      if(age>gone-.1&&age<burp+.65){
         for(let i=0;i<5;i++){
           const k=this.reduced?.4:((age*1.7+i*.37)%1),r=(1+(i%3))*dot;
-          box(floor.x+(i-2)*unit*.13-r,floor.y-unit*.5*k-r,2*r,2*r,i%2?'#bfe6fb':'#8fd0f2',(1-k)*(1-smooth((age-rise)/(up-rise))));
+          box(rim.x+(i-2)*unit*.1-r,rim.y-unit*.5*k-r,2*r,2*r,i%2?'#bfe6fb':'#8fd0f2',(1-k)*(1-smooth((age-burp)/.65)));
         }
       }
     }

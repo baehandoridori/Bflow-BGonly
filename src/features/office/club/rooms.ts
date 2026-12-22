@@ -160,6 +160,20 @@ export function openFreezeChannel<T>(room:ClubRoom):FreezeChannel<T> {
   return channel;
 }
 
+/** 같은 방 사람들의 잠깐의 몸짓(노려보기 · 긴장 방구). 판은 바꾸지 않으므로 놓쳐도 된다. */
+export const GESTURE = {aim:1,fart:2} as const;
+export type GestureChannel={send(what:number,value:number):void;close():void};
+export function openGestures(room:ClubRoom,hear:(from:string,what:number,value:number)=>void):GestureChannel {
+  if(network){
+    const live=network;
+    live.onGesture=hear;
+    return {send:(what,value)=>live.sendGesture(what,value),close(){if(live.onGesture===hear)live.onGesture=undefined}};
+  }
+  const channel=new BroadcastChannel(roomsKey+':gesture:'+room.id), me=clientId;
+  channel.onmessage=e=>{const [from,what,value]=e.data as [string,number,number];hear(from,what,value)};
+  return {send:(what,value)=>channel.postMessage([me,what,value]),close:()=>channel.close()};
+}
+
 /** 방을 열지 않은 사람도 동료가 하는 게임을 볼 수 있다. 카드와 기보는 읽지 않는다. */
 export function watchClubPlayers(myId:string, notify:(ice:string[], labels:ReadonlyMap<string,string>, invites:ReadonlyMap<string,ClubInvite>)=>void) {
   type Report = { id:number; revision:number; game:keyof typeof games; playing:boolean; title:string; count:number; max:number; tokens:Set<number> };

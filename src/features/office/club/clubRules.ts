@@ -1,4 +1,4 @@
-import {applyCard,botAction,deal,isCardGame,type CardState} from '../cards/cardRules.ts';
+import {applyCard,botAction,deal,isCardGame,replayCards,type CardState} from '../cards/cardRules.ts';
 import {chipsWaiting,gangAction,type GangState} from '../cards/gang.ts';
 import { applyAction, chooseAction, createGame } from '../board/index.ts';
 import type { GameAction, GameState } from '../board/types.ts';
@@ -42,7 +42,8 @@ export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe
 export function agreeing(cards:CardState|undefined, cmd:{ply:number;action?:GameAction}):GangState|null {
   return cards?.id==='gang'&&cmd.action?.to===gangAction.ready&&chipsWaiting(cards)&&cards.since<=cmd.ply&&cmd.ply<=cards.ply ? cards : null;
 }
-export type Profile = { id: string; name: string; avatar?: string };
+/** walk: 게임판에서 뛰어다니는 그림 한 줄(walkSheet.ts). 이 PC 에서만 만들고 통로에는 싣지 않는다. */
+export type Profile = { id: string; name: string; avatar?: string; walk?: string };
 export type Member = Profile & { bot: boolean; offline?: boolean; officeId?: string };
 export type ClubRoom = {
   id:string; title:string; game:ClubGame; max:number; players:Member[]; spectators:Member[]; host:string;
@@ -70,6 +71,19 @@ export const randomId = () => crypto.getRandomValues(new Uint32Array(1))[0] || 1
 export const isMember = (r:ClubRoom,id:string) => r.players.some(p=>p.id===id)||r.spectators.some(p=>p.id===id);
 export const botOf = (slot:number):Member => ({id:'bot-'+slot,name:'연습 상대 '+slot,bot:true});
 const fail = (error:string):never => {throw new Error(error)};
+/**
+ * 거지갱스터는 차례가 없어 여럿이 거의 같은 때에 칩으로 뛰어간다. 먼저 닿은 남의 수로 번호(ply)만 늘었고 내 칩과 내가 고른 칩이 그때 그대로면
+ * 늦게 닿은 수도 받는다. 그사이 누가 그 칩을 집었거나 나를 밀어냈으면 다시 골라야 한다(먼저 닿은 사람이 임자다).
+ */
+function stillFits(r:ClubRoom, cmd:{ply:number;action?:GameAction}, seat:number):boolean {
+  const s=r.cards, chip=cmd.action?.to??0;
+  if (agreeing(s,cmd)) return true;
+  if (s?.id!=='gang'||s.phase!=='chips'||chip<1||chip>s.players||cmd.ply<0||cmd.ply>=s.ply) return false;
+  const was=replayCards('gang',s.players,s.seed,r.moves.slice(0,cmd.ply));
+  if (was?.id!=='gang'||was.phase!=='chips'||was.round!==s.round||was.vaults+was.alarms!==s.vaults+s.alarms) return false;
+  const old=was.chips[was.round], now=s.chips[s.round];
+  return old[seat]===now[seat]&&old.indexOf(chip)===now.indexOf(chip);
+}
 export function encodeMove(a: GameAction): number {
   if (a.type === 'place' && Number.isInteger(a.to) && a.to >= 0 && a.to < 225) return a.to;
   if (a.type !== 'move' || !Number.isInteger(a.from) || !Number.isInteger(a.to) ||
@@ -170,8 +184,8 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
     }
   } else if(cmd.type==='play' && r.cards) {
     const s=r.cards;
-    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!agreeing(s,cmd)))return current;
     const seat=r.players.findIndex(p=>p.id===actor.id&&!p.bot);
+    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!(seat>=0&&stillFits(r,cmd,seat))))return current;
     if(seat<0 || (!cmd.action&&!host))return fail('참가자만 카드를 낼 수 있어요.');
     const action=cmd.action?{seat,code:cmd.action.to}:botAction(s,r.players);
     if(!action)return current;
