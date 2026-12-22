@@ -1,0 +1,194 @@
+/**
+ * 방귀 유체의 CPU 계산 — 그래픽카드로 계산할 수 없는 PC 에서 대신한다. 화면 시안에서 쓴 풀이 그대로이고 한 칸에 8점이라
+ * 그래픽카드 쪽(gasGpu.ts, 한 칸 16점)보다 성글다. 흐름을 미는 식은 두 곳이 같다 — 한쪽을 고치면 다른 쪽도 고친다.
+ */
+import { CRAZY_CELLS, CRAZY_H, CRAZY_W, GAS } from '../rules/types.ts';
+import type { CrazyMatch } from '../rules/types.ts';
+import { GAS_TONES, crazyGasField, readGasField } from './gasShapes.ts';
+import type { CrazyGas } from './gasShapes.ts';
+
+/** 한 칸의 점 수. */
+const N = 8;
+const NX = CRAZY_W * N, NZ = CRAZY_H * N, W = NX + 2, SIZE = W * (NZ + 2);
+const at = (x: number, y: number) => x + y * W;
+const layer = () => new Float32Array(SIZE);
+
+export class CpuGas implements CrazyGas {
+  readonly kind = 'cpu';
+  private readonly field = crazyGasField();
+  /** 흐름(점/초) · 짙기 · 결(물감). 뒤에 0 이 붙은 것은 실어 나르기 전의 것. */
+  private u = layer(); private v = layer(); private u0 = layer(); private v0 = layer();
+  private a = layer(); private a0 = layer(); private s = layer(); private s0 = layer();
+  private readonly p = layer(); private readonly div = layer(); private readonly curl = layer();
+  /** 막힌 점. 판의 테두리도 막힌 것으로 친다. */
+  private readonly solid = new Uint8Array(SIZE).fill(1);
+  /** 그 칸에 마지막으로 있던 방귀가 응가 가스인지(색). */
+  private readonly poopy = new Uint8Array(CRAZY_CELLS);
+  private time = 0;
+  private sheet: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; image: ImageData } | null = null;
+
+  step(dt: number, match: CrazyMatch): void {
+    readGasField(match, this.field);
+    this.time += dt;
+    this.wall();
+    this.push(dt);
+    this.swirl(dt);
+    this.project();
+    this.carry(dt);
+  }
+
+  /** 그 칸의 평균 짙기. */
+  density(cell: number): number {
+    let sum = 0;
+    const x0 = (cell % CRAZY_W) * N + 1, y0 = Math.floor(cell / CRAZY_W) * N + 1;
+    for (let y = y0; y < y0 + N; y++) for (let x = x0; x < x0 + N; x++) sum += this.a[at(x, y)];
+    return sum / (N * N);
+  }
+
+  reset(): void {
+    for (const f of [this.u, this.v, this.u0, this.v0, this.a, this.a0, this.s, this.s0]) f.fill(0);
+    this.poopy.fill(0);
+  }
+
+  dispose(): void { this.sheet = null; }
+
+  private wall(): void {
+    const { state } = this.field;
+    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) this.solid[at(x, y)] = state[(((y - 1) / N | 0) * CRAZY_W + ((x - 1) / N | 0)) * 4];
+  }
+
+  /** 위험한 칸마다 흐름을 밀고 방귀를 채운다. */
+  private push(dt: number): void {
+    const { state, flow } = this.field, { u, v, a, s, solid, time } = this, frames = dt * 60;
+    for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+      const kind = state[cell * 4 + 1];
+      if (!kind) continue;
+      const t = state[cell * 4 + 2], seed = state[cell * 4 + 3], f0 = flow[cell * 4], f1 = flow[cell * 4 + 1], f2 = flow[cell * 4 + 2], f3 = flow[cell * 4 + 3];
+      this.poopy[cell] = kind === GAS.poop ? 1 : 0;
+      const x0 = (cell % CRAZY_W) * N + 1, y0 = Math.floor(cell / CRAZY_W) * N + 1;
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+        const k = at(x0 + i, y0 + j);
+        if (solid[k]) continue;
+        const qx = (i + 0.5) / N - 0.5, qz = (j + 0.5) / N - 0.5;
+        // 흐름의 목표(칸/초)와 그리로 당기는 세기, 짙기와 채우는 세기, 물감과 물들이는 세기.
+        let tu = 0, tv = 0, pull = 0, full = 0, fill = 0, dye = 0, stain = 0;
+        if (kind === GAS.jet || kind === GAS.puff) {
+          full = 1.05; fill = 0.3; pull = t < 0.42 ? 0.28 : 0.06;
+          if (!f0 && !f1) {
+            const r = Math.hypot(qx, qz) + 0.02, turn = 7 * Math.sin(t * 13 + seed);
+            tu = (qx * 9 - qz * turn) / r; tv = (qz * 9 + qx * turn) / r;
+            dye = Math.sin(Math.atan2(qz, qx) * 2 + r * 11 - t * 30 + seed) > 0 ? 1 : -1; stain = 0.4;
+          } else {
+            const al = f2 + qx * f0 + qz * f1, la = qz * f0 - qx * f1;
+            if (al > t * Math.max(22, f3 / 0.16) || Math.abs(la) > 0.42) continue;
+            const along = al > f3 - 0.15 ? 0.8 : 11 - 24 * Math.abs(la), side = Math.sin(al * 4.4 - t * 24 + seed) * 6.5;
+            tu = f0 * along - f1 * side; tv = f1 * along + f0 * side;
+            dye = Math.sin(t * 38 + seed + (la > 0 ? 1.9 : 0) - al * 5) > 0 ? 1 : -1; stain = al < 0.9 ? 0.5 : 0.06;
+          }
+        } else if (kind === GAS.poop) {
+          const x = f0 + qx, z = f1 + qz, d = Math.hypot(x, z) + 0.1, spin = 2.5 * Math.exp(-d * 0.35) * Math.sin(t * 1.7 + d * 2.2), out = t < 0.6 ? 3.2 : 0.12;
+          tu = (-z * spin + x * out) / d; tv = (x * spin + z * out) / d; pull = 0.05;
+          full = 0.8; fill = t < 0.6 ? 0.2 : 0.08;
+          dye = Math.sin(Math.atan2(z, x) * 3 + d * 3.2 - t * 2.4 + Math.sin(x * 3.1 + t * 1.3) + Math.sin(z * 3.7 - t * 1.1)); stain = 0.035;
+        } else {
+          const x = (x0 + i - 0.5) / N, z = (y0 + j - 0.5) / N, wave = (Math.sin(x * 1.7 + time * 1.9) + Math.sin(z * 2.2 - time * 1.5)) * 1.3;
+          tu = f0 * 3 - f1 * wave; tv = f1 * 3 + f0 * wave; pull = 0.05;
+          full = 0.85; fill = t < 0.6 ? 0.18 : 0.05;
+          dye = Math.sin(x * 1.8 + z * 1.4 + 2.2 * Math.sin(z * 1.7 - time * 1.1) + 1.7 * Math.sin(x * 1.5 + time * 0.9) - time * 2.2); stain = 0.03;
+        }
+        pull = 1 - (1 - pull) ** frames;
+        u[k] += (tu * N - u[k]) * pull; v[k] += (tv * N - v[k]) * pull;
+        a[k] += (full - a[k]) * (1 - (1 - fill) ** frames); s[k] += (dye - s[k]) * (1 - (1 - stain) ** frames);
+      }
+    }
+  }
+
+  /** 퍼지며 사라지는 작은 소용돌이를 다시 돌린다. */
+  private swirl(dt: number): void {
+    const { u, v, curl, solid } = this;
+    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) { const k = at(x, y); curl[k] = solid[k] ? 0 : (v[k + 1] - v[k - 1] - u[k + W] + u[k - W]) * 0.5; }
+    for (let y = 2; y < NZ; y++) for (let x = 2; x < NX; x++) {
+      const k = at(x, y);
+      if (solid[k]) continue;
+      const gx = (Math.abs(curl[k + 1]) - Math.abs(curl[k - 1])) * 0.5, gy = (Math.abs(curl[k + W]) - Math.abs(curl[k - W])) * 0.5, l = Math.hypot(gx, gy) + 1e-4;
+      u[k] += (gy / l) * curl[k] * 9 * dt; v[k] -= (gx / l) * curl[k] * 9 * dt;
+    }
+  }
+
+  /** 모이거나 흩어지는 만큼 눌러 고르게 한다 — 벽에 부딪힌 방귀가 옆으로 도는 것이 여기서 나온다. */
+  private project(): void {
+    const { u, v, p, div, solid } = this;
+    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+      const k = at(x, y);
+      p[k] = 0;
+      if (solid[k]) { u[k] = v[k] = div[k] = 0; continue; }
+      div[k] = -0.5 * (u[k + 1] - u[k - 1] + v[k + W] - v[k - W]);
+    }
+    for (let round = 0; round < 18; round++) for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+      const k = at(x, y);
+      if (solid[k]) continue;
+      const c = p[k];
+      p[k] = (div[k] + (solid[k - 1] ? c : p[k - 1]) + (solid[k + 1] ? c : p[k + 1]) + (solid[k - W] ? c : p[k - W]) + (solid[k + W] ? c : p[k + W])) * 0.25;
+    }
+    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+      const k = at(x, y);
+      if (solid[k]) continue;
+      const c = p[k];
+      u[k] -= 0.5 * ((solid[k + 1] ? c : p[k + 1]) - (solid[k - 1] ? c : p[k - 1]));
+      v[k] -= 0.5 * ((solid[k + W] ? c : p[k + W]) - (solid[k - W] ? c : p[k - W]));
+    }
+  }
+
+  /** 흐름을 따라 실어 나르고, 위험이 끝난 칸은 빨리 옅어지게 한다. */
+  private carry(dt: number): void {
+    [this.u0, this.u] = [this.u, this.u0]; [this.v0, this.v] = [this.v, this.v0]; [this.a0, this.a] = [this.a, this.a0]; [this.s0, this.s] = [this.s, this.s0];
+    const { u, v, a, s, u0, v0, a0, s0, solid } = this, { state } = this.field, drag = Math.exp(-1.5 * dt);
+    const slow = Math.exp(-0.25 * dt), fast = Math.exp(-7 * dt), thin = Math.exp(-3 * dt);
+    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+      const k = at(x, y);
+      if (solid[k]) { u[k] = v[k] = a[k] = s[k] = 0; continue; }
+      let px = Math.min(W - 1.501, Math.max(0.5, x - u0[k] * dt)), py = Math.min(NZ + 0.499, Math.max(0.5, y - v0[k] * dt));
+      if (solid[at(Math.round(px), Math.round(py))]) { px = x; py = y; }
+      const i = px | 0, j = py | 0, fx = px - i, fy = py - j, q = at(i, j);
+      const m0 = (1 - fx) * (1 - fy), m1 = fx * (1 - fy), m2 = (1 - fx) * fy, m3 = fx * fy;
+      u[k] = (u0[q] * m0 + u0[q + 1] * m1 + u0[q + W] * m2 + u0[q + W + 1] * m3) * drag;
+      v[k] = (v0[q] * m0 + v0[q + 1] * m1 + v0[q + W] * m2 + v0[q + W + 1] * m3) * drag;
+      const den = a0[q] * m0 + a0[q + 1] * m1 + a0[q + W] * m2 + a0[q + W + 1] * m3;
+      const fade = state[(((y - 1) / N | 0) * CRAZY_W + ((x - 1) / N | 0)) * 4 + 1] ? slow : den > 0.35 ? fast : thin;
+      a[k] = den * fade; s[k] = (s0[q] * m0 + s0[q + 1] * m1 + s0[q + W] * m2 + s0[q + W + 1] * m3) * fade;
+    }
+  }
+
+  draw(g: CanvasRenderingContext2D, x: number, y: number, cellH: number): void {
+    const w = CRAZY_W * 32, h = CRAZY_H * cellH;
+    if (this.sheet?.canvas.height !== h) {
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const pen = canvas.getContext('2d');
+      if (!pen) return;
+      this.sheet = { canvas, g: pen, image: pen.createImageData(w, h) };
+    }
+    const { canvas, g: pen, image } = this.sheet!, d = image.data, { a, s, time } = this, { state } = this.field;
+    d.fill(0);
+    for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+      const gx = (px + 0.5) * N / 32 + 0.5, gy = (py + 0.5) * N / cellH + 0.5, i = gx | 0, j = gy | 0, k = at(i, j);
+      const cx = px >> 5, cz = (py / cellH) | 0, cell = cz * CRAZY_W + cx, hot = state[cell * 4 + 1] > 0;
+      if (state[cell * 4] || (!hot && a[k] + a[k + 1] + a[k + W] + a[k + W + 1] < 0.08)) continue;
+      const fx = gx - i, fy = gy - j, m0 = (1 - fx) * (1 - fy), m1 = fx * (1 - fy), m2 = (1 - fx) * fy, m3 = fx * fy;
+      const den = a[k] * m0 + a[k + 1] * m1 + a[k + W] * m2 + a[k + W + 1] * m3, dye = s[k] * m0 + s[k + 1] * m1 + s[k + W] * m2 + s[k + W + 1] * m3;
+      const wx = px / 32, wz = py / cellH;
+      let q = den * (1 + 0.12 * Math.sin(wx * 2.3 + time * 0.9) * Math.sin(wz * 2.9 - time * 0.7) + 0.08 * Math.sin((wx + wz) * 4.1 + time * 1.3));
+      // 위험한 칸은 늘 꽉 차 보이고(가장자리 두세 점만 일렁인다), 위험이 끝난 방귀는 늘 옅다.
+      if (hot) {
+        const lx = px - cx * 32, ly = py - cz * cellH, free = (ox: number, oz: number) => cx + ox < 0 || cz + oz < 0 || cx + ox >= CRAZY_W || cz + oz >= CRAZY_H || !state[((cz + oz) * CRAZY_W + cx + ox) * 4 + 1];
+        const edge = Math.min(free(-1, 0) ? lx : 99, free(1, 0) ? 31 - lx : 99, free(0, -1) ? ly : 99, free(0, 1) ? cellH - 1 - ly : 99);
+        if (edge + 1.4 * Math.sin((px + py) * 0.5 + time * 9) > 1.6) q = Math.max(q, 0.6 * Math.min(1, state[cell * 4 + 2] * 12));
+      } else q = Math.min(q, 0.32);
+      if (q < 0.16 || (q < 0.22 && ((px + py) & 1))) continue;
+      const m = dye / Math.max(0.12, den), tone = (this.poopy[cell] ? GAS_TONES.poop : GAS_TONES.fart)[m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3], o = (py * w + px) * 4;
+      d[o] = tone[0]; d[o + 1] = tone[1]; d[o + 2] = tone[2]; d[o + 3] = q < 0.33 ? 92 : q < 0.56 ? 158 : 214;
+    }
+    pen.putImageData(image, 0, 0);
+    g.drawImage(canvas, x, y);
+  }
+}
