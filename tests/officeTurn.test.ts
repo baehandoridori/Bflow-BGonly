@@ -185,7 +185,7 @@ test('the default direction is the camera it always was: the numbers of the defa
   }
   // the stage and the scene take the old path when the direction is 0
   const stage = read('src/features/office/render/OfficeStage.ts'), scene = read('src/features/office/render/OfficeScene.ts');
-  assert.match(stage, /const input = this\.firstPerson \? terraceWalkInput\(this\.firstPerson, pressed\)\s*: this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
+  assert.match(stage, /const input = dashing && pressed\.x === 0 && pressed\.z === 0 \? OFFICE_FACING_STEP\[this\.walker\.dir\]\s*: this\.firstPerson \? terraceWalkInput\(this\.firstPerson, pressed\)\s*: this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
   assert.match(scene, /const at = this\.turn === 0 \? me : officeTurnPoint\(this\.turn, me\.x, me\.z\), from = eye \? officeTurnEye\(this\.turn, eye\) : eye;/);
   assert.match(scene, /officeWalkerFrame\(this\.turn === 0 \? walker : \{ \.\.\.walker, dir: officeTurnFacing\(this\.turn, walker\.dir\) \}\)/);
   // standing up (with 3-3's sofas and benches): a seat that faces somewhere lets me out in front of it, wherever the camera is;

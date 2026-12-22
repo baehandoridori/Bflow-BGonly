@@ -260,7 +260,7 @@ test('play-02: 날아가 있는 동안은 장난(들기 · 손잡기)을 받지 
   const stage = read('src/features/office/render/OfficeStage.ts');
   assert.match(stage, /free: \(\) => [^\n]*&& !this\.holdingThing\(\) && !this\.lab\?\.flying,/);
   assert.match(stage, /if \(changed && event\.t === 'move'\) \{ const u = people\.linked\(event\.s\)\?\.u; if \(u\) this\.lab\?\.moved\(u\); \}/);
-  assert.match(stage, /lab\?\.frame\(this\.walker,this\.playPeople\(\),this\.reduce,this\.deco\.getState\(\)\.edit\.on,this\.pace\.maxFps!==undefined\)/);
+  assert.match(stage, /lab\?\.frame\(this\.walker,shown,this\.reduce,this\.deco\.getState\(\)\.edit\.on,this\.pace\.maxFps!==undefined\)/);
   // OFFICE_SKY 는 바탕색일 뿐이다(terr-02-comment): 바깥 풍경이 그 위를 덮는 때를 적는다
   assert.match(stage, /바깥 풍경\(하늘 · 원경 · 거리 —\n \* terraceView\.ts 의 실제 서교동 360° 풍경과 OfficeTerrace\.ts 의 거리\)/);
 });

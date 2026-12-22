@@ -67,9 +67,10 @@ export class FreezeMotion {
     Object.assign(v, body(p.index,p));
   }
 
-  draw(grid: OfficeGrid, v: Body, p: Player, now: number, dt: number, live?: LiveWalk) {
+  /** roaming: 스스로 걷는 사람인가(뛰는 도망자 · 술래, 기믹이 있는 판의 유령 — freezeGame.ts 의 roams). */
+  draw(grid: OfficeGrid, v: Body, p: Player, now: number, dt: number, live?: LiveWalk, roaming = p.status === RUN) {
     // 얼음·잡힘·들기·던지기에는 중간 걷기를 만들지 않는다. 창이 가려졌다 돌아와도 즉시 복귀한다.
-    if (p.status !== RUN || dt > .45) {
+    if (!roaming || dt > .45) {
       this.follow.reset();
       this.snap(v, p, now);
       return;

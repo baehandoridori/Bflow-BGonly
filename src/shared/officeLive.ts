@@ -116,6 +116,7 @@ export function parseOfficeMotionFrame(raw: unknown): OfficeMotionFrame | null {
 /** 게임은 움직임과 따로 센 하루 몫(OFFICE_LIVE.gameBudget)을 쓴다. 단단한 상한(④)은 함께 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
  * q에는 조작과 판 번호를 정수로 담는다. 제목은 방 목록용 메타데이터에만 허용한다.
  * 10(v1.176.0)은 판을 바꾸지 않는 잠깐의 몸짓이다: [10, 방, 무엇, 값]. 옛 앱은 읽지 않고 버린다 — 놓쳐도 판은 어긋나지 않는다.
+ * 11 · 12(v1.177.0)는 기믹이 있는 얼음땡(방 광고의 tricks)의 걸음과 판이다 — 8 · 9 를 대신한다(모양은 club/freezeWire.ts). 옛 앱이 낀 방은 8 · 9 그대로다.
  */
 export interface OfficeClubFrame {
   v: 1; k: 'b'; q: number[]; title?: string; table?: number;
@@ -126,6 +127,8 @@ export interface OfficeClubFrame {
    *  - can: 참가(3)에 싣는 '이 앱이 아는 것' 표시. 1 = 술래 고르기를 안다. 이것이 없는 참가자가 있는 방은 방장이 술래로 남는다.
    */
   hunter?: number; playTable?: number; can?: number;
+  /** 얼음땡 방 광고(1 · 진행 · 결과): 이 판에는 기믹이 있다(v1.177.0). */
+  tricks?: 1;
 }
 export function officeClubTitle(value: unknown): string {
   return typeof value === 'string'
@@ -135,11 +138,12 @@ export function officeClubTitle(value: unknown): string {
 export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
   if (!isRecord(value) || value.v !== 1 || value.k !== 'b' || !Array.isArray(value.q)) return null;
   const q = value.q;
-  if (!q.length || q.length > 150 || !q.every(Number.isSafeInteger) || q[0] < 0 || q[0] > 10) return null;
+  if (!q.length || q.length > 150 || !q.every(Number.isSafeInteger) || q[0] < 0 || q[0] > 12) return null;
   if ((q[0] === 0 && q.length !== 1) || (q[0] !== 0 && !(q[1] > 0 && q[1] <= 0xffffffff))) return null;
   if ((q[0] === 2 && q.length !== 2) || ([3,4,5,7].includes(q[0]) && q.length !== 3)
     || (q[0] === 6 && q.length !== 6) || (q[0] === 8 && q.length !== 10) || (q[0] === 10 && (q.length !== 4 || q[2] < 1 || q[3] < 0 || q[3] > 4095))
-    || (q[0] === 9 && (q.length < 30 || q.length > 102 || (q.length - 6) % 12 !== 0))) return null;
+    || (q[0] === 9 && (q.length < 30 || q.length > 102 || (q.length - 6) % 12 !== 0))
+    || (q[0] === 11 && q.length !== 11) || (q[0] === 12 && (q[7] < 0 || q[7] > 9 || q.length < 34 + 4 * q[7] || (q.length - 8 - 4 * q[7]) % 13 !== 0))) return null;
   const title = q[0] === 1 ? officeClubTitle(value.title) : '';
   if (q[0] === 1 && (!title || q.length < 14 || q[3] < 0 || q[3] > 5 || q[5] < 0 || q[5] > 2)) return null;
   // 테이블은 방장 공지의 선택 항목이다. q의 순서를 유지해 이전 버전에서도 같은 게임판을 읽는다.
@@ -150,9 +154,10 @@ export function parseOfficeClubFrame(value: unknown): OfficeClubFrame | null {
   const playing = q[0] === 1 && q[5] !== 0;
   const hunter = playing && q[3] === 3 && whole(value.hunter, 1, 7) && value.hunter < q[9] ? value.hunter : undefined;
   const playTable = playing && q[3] !== 3 && whole(value.playTable, 1, 2 ** 32) ? value.playTable : undefined;
+  const tricks = playing && q[3] === 3 && value.tricks === 1;
   const can = q[0] === 3 && whole(value.can, 1, 2 ** 31) ? value.can : undefined;
   const frame: OfficeClubFrame = { v: 1, k: 'b', q: q.slice(), ...(title ? { title } : {}), ...(typeof table === 'number' ? { table } : {}),
-    ...(hunter !== undefined ? { hunter } : {}), ...(playTable !== undefined ? { playTable } : {}), ...(can !== undefined ? { can } : {}) };
+    ...(hunter !== undefined ? { hunter } : {}), ...(playTable !== undefined ? { playTable } : {}), ...(can !== undefined ? { can } : {}), ...(tricks ? { tricks: 1 as const } : {}) };
   return isSmall({ ...frame, s: '00000000' }) ? frame : null;
 }
 
@@ -212,7 +217,7 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 그대로 막는다. 요금 셈: 열두 명이 일하는 날마다 두 몫을 모두 다 쓰는 가장 나쁜 달은 약 3,200만 건, 넘는 몫이 약 67달러다(걷기 몫만이던 때 약
  * 27.5달러). 실제로는 게임 몫이 차는 날은 여럿이 오래 논 날뿐이다 — 다섯이 한 달에 열흘 다 채워도 300만 건, 약 7.5달러가 더해진다.
  * 값을 바꾸려면 gameBudget 과 gameSlow(5분의 4)만 고친다 — 요금이 걸린 일이라 한솔이 정한다. 단단한 상한(④)은 게임과 걷기가 함께 쓴다.
- *  - 얼음땡(k:'b' 의 8 · 9)은 사람마다 0.45초(club/freezeGame.ts 의 FREEZE_BEAT — v1.174.0 까지는 0.365초)에 한 건 — 걷기 어림의 약 3배다. 한 판(1분)에
+ *  - 얼음땡(k:'b' 의 8 · 9, 기믹이 있는 판은 11 · 12)은 사람마다 0.45초(club/freezeGame.ts 의 FREEZE_BEAT — v1.174.0 까지는 0.365초)에 한 건 — 걷기 어림의 약 3배다. 한 판(1분)에
  *    다섯이면 약 670, 열둘이면 약 1,600 에 얼음 · 땡 · 잡힘처럼 바로 나가는 몇 건이 더해지고, 쉬지 않고 판을 이으면 다섯은 약 1시간 25분, 열둘은
  *    약 35분에 게임 몫이 다 찬다.
  *    게임 몫 48,000 부터는 얼음땡 소식도 걷기처럼 0.5초(slowGap)에 마지막 것 하나만 나간다. 평소 간격은 늘리지 않는다 — 방장이 참가자의 걸음으로
@@ -323,7 +328,7 @@ export class OfficeLiveRoom {
   private greeting: ReturnType<typeof setTimeout> | null = null;
   private pendingMotion: OfficeMotionFrame | null = null;
   private motionTimer: ReturnType<typeof setTimeout> | null = null;
-  /** 얼음땡 소식(k:'b' 의 8 · 9): 마지막으로 나간 때 · 하루 몫이 얼마 안 남아 기다리는 마지막 것. */
+  /** 얼음땡 소식(k:'b' 의 8 · 9 · 11 · 12): 마지막으로 나간 때 · 하루 몫이 얼마 안 남아 기다리는 마지막 것. */
   private iceOut = -Infinity;
   private icePending: OfficeClubFrame | null = null;
   private iceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -465,7 +470,7 @@ export class OfficeLiveRoom {
       const frame = parseOfficeClubFrame(value);
       if (!frame || !this.s || !this.seen || !this.others().length) return;
       const kind = frame.q[0];
-      if (kind === 8 || kind === 9) { this.sendIce(frame); return; }
+      if (kind === 8 || kind === 9 || kind === 11 || kind === 12) { this.sendIce(frame); return; }
       // 게임 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)는 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게. 단단한 상한(④)은 그대로다.
       if ((this.gamePace() !== 'spent' || kind === 2 || kind === 5) && this.allowed(this.time())) this.emit(frame, this.s);
       return;

@@ -16,7 +16,7 @@ import {
   DoubleSide, MeshBasicMaterial, MeshDepthMaterial, MeshDistanceMaterial, MeshLambertMaterial, ShaderChunk,
 } from 'three';
 import type { Color, Material, Mesh, Object3D, ShaderMaterial, Side, Texture, Vector2 } from 'three';
-import { OFFICE_SPRITE_VERTEX } from '../officeTexture.ts';
+import { OFFICE_SPRITE_VERTEX, OFFICE_GHOST_GLSL } from '../officeTexture.ts';
 import { readOfficeRenderSettings } from '../officeRenderSettings.ts';
 import { OfficeLitNormals } from './officeLitNormals.ts';
 import { OFFICE_LIGHT_LOOK } from '../../domain/officeLightSky.ts';
@@ -99,6 +99,7 @@ export interface OfficeLitSpriteUniforms {
   map: { value: Texture | null };
   size: { value: Vector2 };
   rot: { value: number };
+  ghost?: { value: number };
 }
 
 const SPRITE_VERTEX_HEAD = 'uniform vec2 size; uniform float rot; varying float vLabDepth; varying vec3 vLabRight; varying vec3 vLabUp;';
@@ -144,13 +145,14 @@ const SPRITE_LAMBERT = ShaderChunk.lights_lambert_pars_fragment.replace(
 );
 
 const SPRITE_FRAGMENT_HEAD = [
-  'varying float vLabDepth; varying vec3 vLabRight; varying vec3 vLabUp;',
+  'uniform float ghost; varying float vLabDepth; varying vec3 vLabRight; varying vec3 vLabUp;',
   '#ifdef LAB_NORMALS', 'uniform sampler2D labNormal;', '#endif',
 ].join('\n');
 
 const SPRITE_DEPTH = [
   '#include <alphatest_fragment>',
   'if (vLabDepth > 1.0) discard;',
+  OFFICE_GHOST_GLSL('diffuseColor.rgb'),
   'gl_FragDepth = max(vLabDepth, -1.0) * 0.5 + 0.5;',
 ].join('\n');
 
@@ -198,6 +200,7 @@ export function officeLitSpriteMaterials(look: OfficeLightLook, uniforms: Office
     const shader = raw as unknown as Shader;
     shader.uniforms.size = uniforms.size;
     shader.uniforms.rot = uniforms.rot;
+    shader.uniforms.ghost = uniforms.ghost ?? { value: 0 };
     shader.uniforms.labNormal = normal;
     injectBands(shader, look);
     shader.vertexShader = shader.vertexShader

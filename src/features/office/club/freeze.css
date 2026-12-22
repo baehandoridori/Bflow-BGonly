@@ -5,7 +5,7 @@
   --freeze-edge:1px solid rgb(var(--color-bg-border));
   --freeze-shadow:0 4px 14px rgb(var(--color-shadow) / var(--shadow-alpha));
 }
-.freeze-hud, .freeze-tip, .freeze-touch {
+.freeze-hud, .freeze-tip {
   position:absolute; z-index:3; left:50%; transform:translateX(-50%); border:var(--freeze-edge);
   border-radius:10px; box-shadow:var(--freeze-shadow); background:var(--freeze-panel);
   font-variant-numeric:tabular-nums; text-align:center;
@@ -35,11 +35,22 @@
   clip-path:polygon(0 0,100% 50%,0 100%,20% 50%); transform:rotate(var(--ice-point));
 }
 .freeze-label:not([aria-disabled="true"]) { pointer-events:auto; cursor:pointer; z-index:2; outline:2px solid white; }
+.freeze-acts { position:absolute; z-index:3; left:50%; bottom:53px; transform:translateX(-50%); display:flex; gap:8px; }
 .freeze-touch {
-  bottom:53px; display:flex; align-items:center; gap:7px; padding:8px 14px; font:inherit; font-size:14px; font-weight:650;
-  pointer-events:auto; cursor:pointer; border-color:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); background:rgb(var(--color-accent));
+  display:flex; align-items:center; gap:7px; padding:8px 14px; font:inherit; font-size:14px; font-weight:650; white-space:nowrap;
+  pointer-events:auto; cursor:pointer; border:1px solid rgb(var(--color-accent)); border-radius:10px; box-shadow:var(--freeze-shadow);
+  color:rgb(var(--color-on-accent)); background:rgb(var(--color-accent));
 }
+/* G 로 하는 기믹(v1.177.0): 방구 빛. 변기로 탈출할 수 있을 때는 물빛이라 한눈에 다르다. */
+.freeze-touch.is-trick { color:#25260c; background:#d8cf62; border-color:#f0e994; }
+.freeze-touch.is-trick[data-act="2"] { color:#08263a; background:#7fd6ff; border-color:#c5efff; }
+.freeze-touch.is-trick[data-act="3"] { color:#3b1405; background:#ffb08c; border-color:#ffd6c2; }
 .freeze-touch kbd { padding:1px 6px; border-radius:5px; border:1px solid currentColor; }
+/* 좁은 창에서는 오른쪽 아래의 채팅을 비켜 남은 폭의 가운데에 선다. */
+@media (max-width:1180px) {
+  .club-host:has(>.club-chat) .freeze-acts, .club-host:has(>.club-chat) .freeze-run .freeze-tip { left:calc(50% - (var(--club-chat-width) + 12px) / 2); }
+  .club-host:has(>.club-chat) .freeze-run .freeze-tip { max-width:calc(100% - var(--club-chat-width) - 36px); }
+}
 @media (max-width:600px) {
   .freeze-run .freeze-tip { font-size:11px; }
 }
