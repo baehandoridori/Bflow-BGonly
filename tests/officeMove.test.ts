@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import { OFFICE_BODY_RADIUS, OFFICE_NORTH_PAD, buildOfficeGrid, officeHits, officeNearestFree, officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
 import {
-  OFFICE_WALK_FRAMES_PER_SECOND, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, officeWalkerFrame, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker,
+  OFFICE_WALK_FRAMES_PER_SECOND, OFFICE_WALK_SPEED, createOfficeWalker, officeFacingFrom, officeWalkerBusy, officeWalkerFrame, rerouteOfficeWalker, sendOfficeWalker, stepOfficeWalker, walkOffice,
 } from '../src/features/office/domain/officeMove.ts';
 
 const grid = buildOfficeGrid(DEFAULT_OFFICE_LAYOUT);
@@ -15,6 +15,32 @@ const run = (walker: ReturnType<typeof createOfficeWalker>, input: { x: number; 
     assert.equal(officeHits(map, walker.x, walker.z), false, `inside something at ${walker.x}, ${walker.z}`);
   }
 };
+
+test('1인칭은 작은 회전각을 유지하고 대각선도 같은 속도로 걷는다', () => {
+  const turn = .05 * Math.PI / 2;
+  for (const length of [1, Math.SQRT2]) {
+    const walker = createOfficeWalker({ x: 4, z: 3, dir: 'D' });
+    const x = Math.sin(turn), z = Math.cos(turn);
+    walkOffice(walker, grid, { x: length * x, z: length * z, relative: true }, 1);
+    near(walker.x, 4 + OFFICE_WALK_SPEED * x);
+    near(walker.z, 3 + OFFICE_WALK_SPEED * z);
+    assert.equal(walker.dir, 'D');
+  }
+  const keys = createOfficeWalker({ x: 4, z: 3, dir: 'D' });
+  walkOffice(keys, grid, { x: .05, z: 1 }, 1);
+  near(keys.x - 4, keys.z - 3, 1e-6);
+});
+
+test('1인칭으로 난간에 비스듬히 다가가면 옆으로만 미끄러지고 놓으면 멈춘다', () => {
+  const walker = createOfficeWalker({ x: 4, z: 10.5, dir: 'D' });
+  const input = { x: .2, z: 1, relative: true } as const;
+  walkOffice(walker, grid, input, 1);
+  near(walker.x, 4 + OFFICE_WALK_SPEED * .2 / Math.hypot(.2, 1));
+  assert.ok(walker.z > 10.5 && walker.z <= 11 - OFFICE_BODY_RADIUS);
+  assert.equal(officeHits(grid, walker.x, walker.z), false);
+  walkOffice(walker, grid, { ...none, relative: true }, 1 / 60);
+  assert.equal(officeWalkerBusy(walker), false);
+});
 
 test('a new walker stands at the spawn, still, facing where the layout says', () => {
   const walker = createOfficeWalker(DEFAULT_OFFICE_LAYOUT.spawn);

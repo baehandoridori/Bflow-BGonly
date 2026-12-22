@@ -402,7 +402,7 @@ test('F in front of a door to another space goes through it; the line under the 
   assert.match(stage, /const way = seated \|\| editing \|\| !this\.ways\.length \? null : officePortalInReach\(this\.grid, this\.ways, this\.walker\);/);
   assert.match(stage, /else if \(action\.type === 'way'\) this\.passWay\(\);/);
   assert.match(stage, /private passWay\(only\?: string\): boolean \{[\s\S]{0,900}?walker\.x = way\.to\.x; walker\.z = way\.to\.z; walker\.dir = way\.dir;[\s\S]{0,300}?this\.pushRoom\(\);/);
-  assert.match(stage, /this\.wayPush = way && toward > 0 \? this\.wayPush \+ dt : 0;\r?\n\s*if \(this\.wayPush >= OFFICE_WAY_PUSH_SECONDS\) this\.passWay\(\);/);
+  assert.match(stage, /this\.wayPush = way && toward > threshold \? this\.wayPush \+ dt : 0;\r?\n\s*if \(this\.wayPush >= OFFICE_WAY_PUSH_SECONDS\) this\.passWay\(\);/);
   // the space follows the room one stands in; the scene is told to show it — and setRoom is not called for that
   assert.match(stage, /if \(space !== this\.space\) \{ this\.space = space; this\.syncSpace\(true\); \}/);
   const sync = stage.slice(stage.indexOf('private syncSpace(fade: boolean): void {'), stage.indexOf('private passWay(only?: string): boolean {'));

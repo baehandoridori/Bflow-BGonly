@@ -59,6 +59,21 @@ test('ui-01: 게임 · 기록 · 사진 · 새 창은 제 클래스와 글자 �
   assert.match(css, /\[data-color-mode="light"\] :is\(\.office-stage, \.office-bae-toggle, /);
 });
 
+test('난간에서 보기는 테라스의 일반 조작이며 서교동 풍경 사진과 분리된다', () => {
+  const guard = /const canWalkTerrace = ([^;]+);/.exec(view)?.[1] ?? '';
+  assert.match(guard, /rooms\?\.\[roomAt\]\?\.kind === 'terrace'/);
+  assert.doesNotMatch(guard, /showStreetCredit|canEdit/);
+  for (const lock of ['!editing', '!photo', '!open']) assert.ok(guard.includes(lock));
+  const button = view.slice(view.indexOf('{canWalkTerrace && activeStage && !lookingOut'), view.indexOf('<div className="office-toots">'));
+  assert.match(button, /activeStage\.setFirstPerson\(!firstPerson\); focusStage\(\);/);
+  assert.match(button, /firstPerson \? '3인칭으로' : '난간에서 보기'/);
+  assert.match(view, /onFirstPerson: on => \{\s*setFirstPerson\(on\);\s*if \(on\) setSide\(current => current === 'view' \? null : current\);/);
+  assert.ok(view.includes('firstPerson && !canWalkTerrace'));
+  assert.ok(view.includes('showStreetCredit && canWalkTerrace'));
+  assert.ok(/activeStage\.setFirstPerson\(false\);\s*setSide\(null\);\s*setLookout\(/.test(view));
+  assert.match(read('src/features/office/ui/OfficeOptions.tsx'), /풍경 사진 보기/);
+});
+
 test('club-06: 게임을 열 수 없으면 까닭을 알린다 — 단추와 초대 모두. 무대의 clubSit 은 조용히 거절한다', async (t) => {
   assert.match(view, /const openClub = \(stage: OfficeStage\) => \{ if \(!stage\.clubSit\(\)\) say\(stage\.clubBlocked\(\) \|\| '지금은 게임을 열 수 없어요\.'\); \};/);
   assert.match(view, /if\(stage\.clubSit\(\)\)setJoinInvite\(invite\);\n\s*else say\(stage\.clubBlocked\(\)\|\|'지금은 게임을 열 수 없어요\.'\);/);

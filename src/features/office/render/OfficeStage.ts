@@ -73,6 +73,8 @@ import type { OfficeSavedArtPiece } from '@/shared/officeArt';
 import { TerraceDeckDetails } from './terraceDeckDetails.ts';
 import { TerraceLookoutCamera } from './terraceLookout.ts';
 import { TerraceRainPass } from './TerraceRainPass.ts';
+import { terraceWalkInput, terraceWalkPose, terraceWalkStart } from '../domain/officeTerraceWalk.ts';
+import type { TerraceWalkView } from '../domain/officeTerraceWalk.ts';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
@@ -255,6 +257,7 @@ export interface OfficeLightsState {
 
 export interface OfficeStageOptions {
   terracePreview?: boolean;
+  onFirstPerson?: (active: boolean) => void;
   /** 배치와 꾸미기 상태. 무대는 읽고 지켜보기만 한다(마우스로 한 일은 이 store 의 함수로 넘긴다). */
   deco: OfficeDecoStore;
   /** 내 캐릭터 그림과 직접 그린 그림. 무대는 읽고 지켜보기만 한다. */
@@ -718,11 +721,49 @@ export class OfficeStage {
   private photo=false;
   private readonly deckDetails = new TerraceDeckDetails();
   private railView?: TerraceLookoutCamera;
+  /** 사진용 고정 시점과 달리 실제 보행자와 같은 공간·좌표를 사용한다. 개인 시점 설정은 바꾸지 않는다. */
+  private firstPerson: TerraceWalkView | null = null;
+
+  private canWalkFirstPerson(): boolean {
+    return !!this.view && !this.lost && !this.open && !this.photo && !this.railView && !this.deco.getState().edit.on
+      && !this.clubActive && !this.iceActive && !this.seatId && !this.lab?.held && !this.heldState()
+      && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace)
+      && officeSpaceAt(this.grid, this.spaces, this.walker.x, this.walker.z) === this.viewSpace;
+  }
+
+  setFirstPerson(on: boolean): void {
+    if (this.disposed || !!this.firstPerson === on) return;
+    if (on && !this.canWalkFirstPerson()) {
+      if (this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace)) this.options.onNotice?.('자리에서 일어나거나 하던 동작을 마친 뒤 다시 눌러 주세요.');
+      return;
+    }
+    this.dropViewDrag();
+    this.dropKeys();
+    this.viewWheel = 0;
+    this.nearSpan = 1;
+    this.terraceZoom = null;
+    this.wayPush = 0;
+    if (on) {
+      this.walker.path.length = 0;
+      this.walker.goal = null;
+      this.walker.moving = false;
+      const room = officeRoomAt(this.grid, Math.floor(this.walker.x), Math.floor(this.walker.z));
+      const looks = officeWallLooksShown(this.grid, this.shownItems, this.deco.getState().deco.layout.wallSkins);
+      this.firstPerson = terraceWalkStart(this.walker, room, this.grid.walls, looks);
+    } else {
+      this.firstPerson = null;
+      this.snapCamera = true;
+    }
+    this.applyView();
+    this.options.onFirstPerson?.(on);
+  }
+
 
   lookout(yaw: number | null, zoom = 0, campus = false, photo: 0 | 1 | 2 = 0): void {
     if (this.disposed) return;
     if (yaw === null) this.railView = undefined;
     else {
+      this.setFirstPerson(false);
       const first = !this.railView;
       if (first) {
         this.endViewDrag();
@@ -738,7 +779,7 @@ export class OfficeStage {
     }
     this.wake();
   }
-  photoMode(on:boolean){this.photo=on}
+  photoMode(on:boolean){if(on)this.setFirstPerson(false);this.photo=on}
   photoView():{tilt:number;fov:number;near:number;turn:number}{return {...this.angleGoal,near:this.viewNear,turn:this.turn}}
   photoSet(v:{tilt:number;fov:number;near:number;turn:number}){
     this.setViewAngle({tilt:v.tilt,fov:v.fov},true);this.setViewNear(v.near,true);this.setViewTurn(officeTurn(v.turn),true);this.wake();
@@ -1392,6 +1433,12 @@ export class OfficeStage {
    * 방향의 것으로 바뀐다(돌아가는 한가운데라 눈에 덜 띈다). 이번 장에 각도가 달라졌으면 true.
    */
   private stepTurn(dt: number): boolean {
+    if (this.firstPerson) {
+      const facing = officeViewDragTurn(this.builtTurn, this.firstPerson.yaw);
+      if (facing === this.builtTurn) return false;
+      this.buildTurn(facing);
+      return true;
+    }
     const before = this.yaw;
     if (this.yaw !== this.yawGoal) {
       this.swingT = this.snapTurn || this.reduce ? 1 : Math.min(1, this.swingT + Math.max(0, dt) / OFFICE_TURN_SECONDS);
@@ -1519,6 +1566,7 @@ export class OfficeStage {
     if (view === this.viewSpace) return;
     const walked = fade && view !== null && this.viewSpace !== null;
     this.viewSpace = view;
+    if (this.firstPerson && !this.canWalkFirstPerson()) this.setFirstPerson(false);
     this.scene?.setSpace(view);
     this.syncSeatLabels();
     if (walked && !this.reduce) {
@@ -1909,6 +1957,7 @@ export class OfficeStage {
   setOpen(open: OfficeOpenKind | null): void {
     if (this.disposed || this.open === open) return;
     // 마우스로 시점을 끌던 중에 무엇이 열리면 그 끌기는 여기서 끝낸다(가까운 방향에 선다).
+    if (open !== null) this.setFirstPerson(false);
     if (open !== null) this.quitPlay();
     if (open !== null) this.endViewDrag();
     this.open = open;
@@ -2630,6 +2679,7 @@ export class OfficeStage {
     const v = this.hit.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse);
     v.x += right; v.y += up;
     v.applyMatrix4(this.camera.projectionMatrix);
+    if (this.firstPerson && (!(v.z >= -1 && v.z <= 1) || (x === this.walker.x && z === this.walker.z))) return null;
     const px = (v.x + 1) / 2 * lowW * scale + offsetX, py = (v.y + 1) / 2 * lowH * scale + offsetY;
     return { x: rect.left + px * rect.width / this.deviceW, y: rect.bottom - py * rect.height / this.deviceH };
   }
@@ -2709,6 +2759,7 @@ export class OfficeStage {
     if (!this.view) { this.loop?.setStill(true); return true; }
     const dt = info.dtMs / 1000;
     // 보는 방향: 고른 방향으로 돌아간다(움직임 '최소'면 바로).
+    if (this.firstPerson && !this.canWalkFirstPerson()) this.setFirstPerson(false);
     const swung = this.stepTurn(dt);
     // 거리: 새 거리로 옮겨 간다(움직임 '최소'면 바로). 아래에서 시점이 바뀐 것과 같게 다룬다(보는 점이 함께 간다).
     const nearing = this.stepNear(dt);
@@ -2723,7 +2774,8 @@ export class OfficeStage {
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
     const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
-    const input = this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
+    const input = this.firstPerson ? terraceWalkInput(this.firstPerson, pressed)
+      : this.builtTurn === 0 ? pressed : officeTurnPointBack(this.builtTurn, pressed.x, pressed.z);
     // 앉아 있는 동안은 걷지 않는다(의자 자리는 길을 막는 곳이라, 걷는 계산에 넣으면 밖으로 밀려난다).
     // 이동키로 걷든 바닥을 눌러 걷든 Shift 를 누르고 있는 동안에는 달린다.
     this.walker.speed = this.running ? OFFICE_RUN_SPEED : OFFICE_WALK_SPEED;
@@ -2739,8 +2791,11 @@ export class OfficeStage {
     // 다른 공간으로 가는 문에 대고 잠깐 걸으면 F 없이도 지나간다(키로 걸을 때 — 문 앞에 서기만 해서는 지나가지 않는다).
     if (!this.iceActive && !seated && this.ways.length > 0 && (input.x !== 0 || input.z !== 0) && !this.open && !this.deco.getState().edit.on) {
       const way = officePortalInReach(this.grid, this.ways, this.walker, OFFICE_WAY_PUSH_REACH);
-      const toward = way ? (way.to.x - way.from.x) * input.x + (way.to.z - way.from.z) * input.z : 0;
-      this.wayPush = way && toward > 0 ? this.wayPush + dt : 0;
+      // 문 안의 착지점은 반 칸씩 보정된다. 옆걸음을 통과 의사로 해석하지 않도록 문 자체의 방향으로 판정한다.
+      const normal = way && OFFICE_FACING_STEP[way.dir];
+      const toward = normal ? normal.x * input.x + normal.z * input.z : 0;
+      const threshold = this.firstPerson ? .4 * Math.hypot(input.x, input.z) : 0;
+      this.wayPush = way && toward > threshold ? this.wayPush + dt : 0;
       if (this.wayPush >= OFFICE_WAY_PUSH_SECONDS) this.passWay();
     } else if (this.wayPush !== 0) this.wayPush = 0;
     const cameFrom = this.space;
@@ -2814,8 +2869,16 @@ export class OfficeStage {
     this.snapCamera = false;
     this.focus = { x: eased.x, z: eased.z };
     this.focusSettled = eased.settled;
-    const pose = officeCameraPose(this.focus, halfHeight, bounds, turned.tilt, turned.fov, this.yaw);
-    this.shotYaw = this.yaw;
+    // 문을 넘은 장부터는 반드시 실내 카메라를 쓴다. 자기 이름표·그림자가 눈앞에 따라오지 않게 한다.
+    if (this.firstPerson && !this.canWalkFirstPerson()) this.setFirstPerson(false);
+    const walk = this.firstPerson;
+    if (walk) {
+      this.me.mesh.visible = this.me.shadow.visible = this.me.cast.visible = false;
+      if (this.me.cigarette) this.me.cigarette.visible = false;
+    }
+    const pose = walk ? terraceWalkPose(walk, this.walker, aspect, lift)
+      : officeCameraPose(this.focus, halfHeight, bounds, turned.tilt, turned.fov, this.yaw);
+    this.shotYaw = walk?.yaw ?? this.yaw;
     // 난간을 넘으면 시선을 아래로 내린다. 원래 회전·확대 설정은 바꾸지 않는다.
     const track = this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) ? lab?.track() : null;
     if (track) {
@@ -2865,7 +2928,7 @@ export class OfficeStage {
     // 테라스 바깥이 보이는 채로 크게 물러나면 야경을 보려는 것이다: 사무실 · 테라스를 화면 아래쪽으로 내려 하늘과 먼 풍경을 넓게 담는다
     // (2026-12-19 한솔). 화면만 옮기므로 누르기 · 이름표 · 책상 소품도 같은 카메라라 그대로 맞는다. 날아가는 동안은 옮기지 않는다.
     let skyward = 0;
-    if (this.terraceOutside() && !track && !this.deco.getState().edit.on) {
+    if (!walk && this.terraceOutside() && !track && !this.deco.getState().edit.on) {
       const theta = this.yaw * Math.PI / 2;
       const dz = (focusAt.x - this.focus.x) * Math.sin(theta) + (focusAt.z - this.focus.z) * Math.cos(theta);
       const foot = officeScreenPoint({ dx: 0, y: 0, dz }, halfHeight, aspect, turned.tilt, pose.fov);
@@ -2890,10 +2953,10 @@ export class OfficeStage {
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
     // 나를 가리는 가로 벽은 낮은 턱으로 내려간다. 내려가고 올라오는 동안은 계속 그린다.
-    const dropping = this.scene.stepWalls(focusAt, dt, this.reduce, pose.position);
+    const dropping = this.scene.stepWalls(focusAt, dt, this.reduce || !!walk, pose.position, !!walk);
     // 문짝은 누가 가까이 가면 열리고 지나가면 닫힌다 — 나와, 걸어 다니는 남들(움직임 '최소'면 바로). 열리고 닫히는 동안은 계속 그린다.
     // 닫힌 나무 · 젖빛 문짝이 나를 가릴 자리에 서 있는 동안에도 열어 둔다(벽 가림과 같은 눈으로 본다).
-    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses()], dt, this.reduce, { me: focusAt, eye: pose.position });
+    const leafing = this.scene.stepDoors([this.walker, ...(this.people?.walkers() ?? []), ...this.chairs.poses()], dt, this.reduce, walk ? undefined : { me: focusAt, eye: pose.position });
     // 세로로 선 벽은 내려가지 않는다: 몸이 그런 벽에 절반 넘게 가려지면 가려진 부분을 벽 위에 옅게 비춘다(켜고 끄는 표시 — 움직임이 아니다).
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
     const talking = !!this.people?.layTags(dt, this.reduce);
@@ -2901,7 +2964,7 @@ export class OfficeStage {
     const looking = this.railView?.step(dt, this.reduce) ?? false;
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
-    const swinging = this.yaw !== this.yawGoal;
+    const swinging = !walk && this.yaw !== this.yawGoal;
     if (swung) this.mustDraw = true;
     // 새 거리로 옮겨 가는 동안도 같다.
     if (nearing) this.mustDraw = true;
@@ -3127,11 +3190,11 @@ export class OfficeStage {
         this.finishDraw(calls + renderer.info.render.calls, began, gpuMs);
         return;
       }
-      const {tone,calls} = terrace.update(renderer, this.camera, this.focus, this.shotYaw, lowTarget.width, lowTarget.height, seconds,{
+      const {tone,calls} = terrace.update(renderer, this.camera, this.firstPerson ? this.walker : this.focus, this.shotYaw, lowTarget.width, lowTarget.height, seconds,{
         x:this.walker.x,z:this.walker.z,moving:this.walker.moving&&!this.lab?.airborne(this.myId),gasAt:Number.isFinite(this.lastFart)?this.lastFart/1000:-100,
         people:this.playPeople().slice(1).filter(p=>officeSpaceAt(this.grid,this.spaces,p.x,p.z)===this.viewSpace).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
         fall:this.lab?.flight
-      }, this.reduce, this.terraceFar(), this.view?.scale ?? 1);
+      }, this.reduce, this.firstPerson ? 1 : this.terraceFar(), this.view?.scale ?? 1, !!this.firstPerson);
       this.windowsBehind = scene.previewWindows(true, tone.n, tone.dusk, seconds);
       extra = calls;
       // 해 · 달이 테라스의 사람에게 드리우는 그림자: 바깥의 빛과 같은 방향 · 세기로(낮게 뜰수록 길다).
@@ -3193,7 +3256,7 @@ export class OfficeStage {
       renderer.render(labels.scene, this.camera);
       calls += renderer.info.render.calls;
     }
-    if(this.lab&&this.me)this.lab.draw(this.camera,this.canvas,this.walker,!!this.space,this.art.getState().avatar[this.me.frame[0] as OfficeFacing],id=>this.people?.trailPixels(id),this.chairs.active?this.chairs.spins():undefined);
+    if(this.lab&&this.me)this.lab.draw(this.camera,this.canvas,this.walker,!!this.space,this.art.getState().avatar[this.me.frame[0] as OfficeFacing],id=>this.people?.trailPixels(id),this.chairs.active?this.chairs.spins():undefined,!!this.firstPerson);
     this.finishDraw(calls, began, gpuMs);
   }
 
@@ -3283,7 +3346,10 @@ export class OfficeStage {
     const limits = this.zoomLimits();
     if (limits.near !== this.nearTold) { this.nearTold = limits.near; this.options.onViewNear?.(limits.near); }
     this.zoomStep = Math.max(limits.min, Math.min(this.zoomStep, limits.max));
-    const zoom = officeNearView(limits.base, limits.near - this.zoomStep), scale = zoom.scale;
+    // 최대 확대 직후에도 눈높이에서는 거리와 난간이 선명하도록 평상시 도트 크기를 쓴다.
+    const zoom = this.firstPerson ? { scale: officeDeviceDotScale(2, window.devicePixelRatio || 1), minify: 1 }
+      : officeNearView(limits.base, limits.near - this.zoomStep);
+    const scale = zoom.scale;
     const view = { scale, minify: zoom.minify, ...officeLowResView(deviceW, deviceH, scale) };
     this.view = view;
     // 휠 조작 중 같은 크기를 다시 쓰면 다음 그리기 전까지 캔버스가 비어 보인다(렌더러 배율은 1).
@@ -3298,7 +3364,7 @@ export class OfficeStage {
 
   /** 테라스 바깥(하늘 · 먼 풍경 · 골목)을 그리는 화면인가. */
   private terraceOutside(): boolean {
-    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flight || !!this.railView);
+    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flying || !!this.railView);
   }
 
   /** 기본 거리보다 몇 배 멀리서 보고 있나(1 = 기본, 가까이 가면 1 아래). 거리를 옮겨 가는 중이면 그 중간 값이다. */
@@ -3385,7 +3451,7 @@ export class OfficeStage {
     this.applyView();
     const view = this.view;
     this.nearSpan = view && seen > 0 && !instant && !this.reduce ? seen * view.scale / view.minify : 1;
-    this.terraceZoom = this.nearSpan !== 1 && this.terraceOutside() && !this.lab?.flight
+    this.terraceZoom = this.nearSpan !== 1 && this.terraceOutside() && !this.lab?.flying
       ? { from: this.nearSpan, elapsed: 0 } : null;
   }
 
@@ -3394,7 +3460,7 @@ export class OfficeStage {
     const view = this.view;
     if (!view || this.lost || this.disposed) return;
     // 테라스 전체가 보인 뒤에도 거리의 마지막 단계까지 야경을 볼 수 있다.
-    const landscape = this.terraceOutside() && !this.deco.getState().edit.on && !this.lab?.flight;
+    const landscape = this.terraceOutside() && !this.deco.getState().edit.on && !this.lab?.flying;
     const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), !landscape && this.viewFits(view));
     if (next === near) return;
     this.setViewNear(next);
@@ -3405,7 +3471,7 @@ export class OfficeStage {
   private stepNear(dt: number): boolean {
     if (this.nearSpan === 1) return false;
     const zoom = this.terraceZoom;
-    if (zoom && !this.reduce && this.terraceOutside() && !this.lab?.flight) {
+    if (zoom && !this.reduce && this.terraceOutside() && !this.lab?.flying) {
       zoom.elapsed += dt;
       this.nearSpan = terraceZoomSpan(zoom.from, zoom.elapsed);
     } else {
@@ -3490,10 +3556,17 @@ export class OfficeStage {
       if (!officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null)) { drag.done = true; return; }
       // 문턱을 넘은 이때부터 끈 것이다. 누른 뒤로 Q · E 의 돌기나 시점이 더 옮겨 갔으면 지금의 값에서 잡는다(뒤로 튀지 않게).
       drag.moved = true;
-      drag.yaw = drag.free ? this.yaw : this.turn;
-      drag.tilt = this.angleGoal.tilt;
+      drag.yaw = this.firstPerson?.yaw ?? (drag.free ? this.yaw : this.turn);
+      drag.tilt = this.firstPerson?.pitch ?? this.angleGoal.tilt;
       at = officeViewDrag(drag, event.clientX - drag.x, event.clientY - drag.y, true);
       this.canvas.style.cursor = 'grabbing';
+    }
+    if (this.firstPerson) {
+      // 손을 뗀 뒤에도 본 방향을 유지한다. 일반 시점과 그 저장값에는 손대지 않는다.
+      this.firstPerson.yaw = drag.yaw - (event.clientX - drag.x) / 270;
+      this.firstPerson.pitch = Math.max(-45, Math.min(68, drag.tilt + (event.clientY - drag.y) / 5));
+      this.wake();
+      return;
     }
     const turn = officeViewDragTurn(this.turn, at.yaw), tilted = at.tilt !== this.angleGoal.tilt, changed = tilted || turn !== this.turn;
     // 방향: 평소에는 손을 따라 어중간한 각도까지 그대로 그리고, 움직임 '최소'에서는 고른 방향으로 바로 넘어간다(그 사이를 그리지 않는다).
@@ -3533,6 +3606,7 @@ export class OfficeStage {
     if (!drag || !drag.moved || drag.done) return;
     drag.done = true;
     this.canvas.style.cursor = this.deco.getState().edit.on ? this.editCursor : '';
+    if (this.firstPerson) return;
     if (drag.free) {
       const end = officeViewDragEnd(this.yawGoal);
       this.turn = end.turn;
@@ -3552,9 +3626,18 @@ export class OfficeStage {
     // 본문이 스크롤되지 않게. 오른쪽 단추로 끄는 동안의 휠은 삼키기만 한다(끌다가 거리까지 바뀌지 않게).
     event.preventDefault();
     if (this.viewDragging()) return;
-    const step = officeViewWheelStep(this.viewWheel, event.deltaY);
+    const step = officeViewWheelStep(this.viewWheel, event.deltaY, event.deltaMode);
     this.viewWheel = step.rest;
-    if (step.near !== 0) this.nearBy(step.near);
+    if (step.near === 0) return;
+    if (this.firstPerson) {
+      if (step.near < 0) this.setFirstPerson(false);
+      return;
+    }
+    if (step.near > 0 && this.canWalkFirstPerson()) {
+      const { base, near } = this.zoomLimits();
+      if (near === this.nearRange(base).max) { this.setFirstPerson(true); return; }
+    }
+    this.nearBy(step.near);
   }
 
   /**
@@ -3569,6 +3652,7 @@ export class OfficeStage {
     const free = officeViewMouseFree(this.open !== null, document.activeElement as HTMLElement | null);
     // 다른 단추를 누른 채 함께 눌린 것은 세지 않는다(가구를 끌거나 시점을 끄는 도중에 화면이 되돌아가지 않게).
     if (!free || this.viewDrag || this.lost || (event.buttons & ~4)) return;
+    if (this.firstPerson) { this.setFirstPerson(false); return; }
     // 사진 모드에서도 하지 않는다: 처음 시점이 개인 설정에 적히면 나간 뒤의 화면과 어긋난다(사진 모드의 '처음 시점' 단추가 그 안에서 되돌린다).
     if (this.photo) return;
     // 꾸미는 동안 휠로 물러나 있었으면 그것도 처음으로(저장하는 값이 아니라 여기서 바로 되돌린다).
@@ -4078,6 +4162,11 @@ export class OfficeStage {
     event.preventDefault();event.stopImmediatePropagation();
   };
   private gameKey(event: KeyboardEvent, editing: boolean): boolean {
+    if (this.firstPerson && event.code === 'Escape') {
+      event.preventDefault();
+      this.setFirstPerson(false);
+      return true;
+    }
     if (this.iceActive) {
       if (event.code === 'KeyF' || event.code === 'Space' || officeQuickTarget(event) || (this.iceSelf && isOfficeMoveCode(event.code))) {
         event.preventDefault(); return true;
@@ -4188,13 +4277,18 @@ export class OfficeStage {
     // Q · E: 보는 방향을 왼쪽 · 오른쪽으로 90도 돌린다(앉아 있어도, 꾸미는 동안에도). 누르고 있어도 한 번이다.
     if (event.code === 'KeyQ' || event.code === 'KeyE') {
       const swing = officeTurnKey(event);
-      if (swing !== null) { event.preventDefault(); this.turnBy(swing); }
+      if (swing !== null) {
+        event.preventDefault();
+        if (this.firstPerson) { this.firstPerson.yaw -= swing; this.wake(); }
+        else this.turnBy(swing);
+      }
       return;
     }
     if (!isOfficeMoveCode(event.code)) return;
     // 방향키로 본문이 스크롤되지 않게. Tab 과 그 밖의 키는 건드리지 않는다.
     event.preventDefault();
-    if (this.keys.has(event.code)) return;
+    // 시점 전환 때 놓은 키를 운영체제의 자동 반복으로 다시 잡으면 문을 거꾸로 넘어간다.
+    if (event.repeat || this.keys.has(event.code)) return;
     if (this.seatId) this.standUp();
     this.keys.add(event.code);
     this.wake();
@@ -4251,7 +4345,7 @@ export class OfficeStage {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
-    if (this.railView) return;
+    if (this.railView || this.firstPerson) return;
     if (event.button !== 0) return;
     // 누르는 순간의 Shift 로도 맞춘다: 칸에 있다가 Shift 를 누른 채 바닥을 누르면 달려간다.
     this.running = !!event.shiftKey;
@@ -4339,6 +4433,7 @@ export class OfficeStage {
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (this.firstPerson) return;
     // 불 꺼진 실내의 내 손전등은 마우스가 가리키는 바닥을 비춘다(v1.172.0).
     this.handPointer = { clientX: event.clientX, clientY: event.clientY };
     if (this.lightMode === 'lit' && !this.handOff) this.wake();

@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Blocks, Gauge, Grid2X2, MapPin, Monitor, ScanEye, Settings } from 'lucide-react';
+import { Blocks, Gauge, Grid2X2, Image, MapPin, Monitor, Settings } from 'lucide-react';
 import { readOfficeRenderSettings, setOfficeRenderSettings, subscribeOfficeRenderSettings } from '../render/officeRenderSettings';
 import { readTerraceQuality, setTerraceQuality, subscribeTerraceQuality, type TerraceMode } from '../render/terraceQualitySetting';
 import { terraceRates } from '../render/terracePerformance';
@@ -42,9 +42,9 @@ function GraphicsOptions({ onLookout }: PanelProps) {
           </button>
         </div>
         {street ? <>
-          <p>{onLookout ? '난간 정면에서 골목까지 둘러보세요. 실제 테라스 사진 두 장의 구도로도 볼 수 있어요.' : '와우산로23길의 상가와 골목을 도트로 재구성했어요. 테라스에서 난간 너머를 바라보세요.'}</p>
+          <p>{onLookout ? '실제 테라스 사진의 구도와 홍문관 풍경을 볼 수 있어요. 직접 걸으려면 테라스 오른쪽 위에서 ‘난간에서 보기’를 누르세요.' : '와우산로23길의 상가와 골목을 도트로 재구성했어요. 테라스에서 난간 너머를 바라보세요.'}</p>
           {onLookout && <button type="button" className="office-lookout-enter" onClick={onLookout}>
-            <ScanEye size={16} aria-hidden/>난간에서 보기
+            <Image size={16} aria-hidden/>풍경 사진 보기
           </button>}
         </> : <p>{depth ? '시점을 돌리면 주변 건물의 옆면과 옥상이 입체적으로 보여요.' : '멀리 있는 건물과 하늘을 도트 그림으로 표현해요.'}</p>}
       </section>

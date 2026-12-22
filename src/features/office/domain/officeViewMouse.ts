@@ -94,8 +94,9 @@ export function officeViewDragEnd(yaw: number): { turn: OfficeTurn; yaw: number 
  * 휠의 굴림(deltaY — 아래로 굴리면 +)을 모아 칸으로 센다. near 는 이번에 움직일 칸: 1 = 가까이(위로 굴렸다), -1 = 멀리, 0 = 아직 한 칸이
  * 안 됐다. rest 는 다음으로 넘길 나머지다(한 칸을 쓰면 0 — 한 번의 굴림에 한 칸까지만 간다). 거꾸로 굴리기 시작하면 앞의 나머지는 버린다.
  */
-export function officeViewWheelStep(sum: number, deltaY: number): { near: -1 | 0 | 1; rest: number } {
-  const delta = finite(deltaY), kept = finite(sum), total = kept * delta < 0 ? delta : kept + delta;
+export function officeViewWheelStep(sum: number, deltaY: number, deltaMode = 0): { near: -1 | 0 | 1; rest: number } {
+  // 브라우저가 줄이나 페이지로 보고하는 휠도 한 눈금으로 센다. 픽셀 단위의 미세한 굴림은 누적한다.
+  const delta = finite(deltaY) * (deltaMode === 1 || deltaMode === 2 ? OFFICE_VIEW_WHEEL_STEP : 1), kept = finite(sum), total = kept * delta < 0 ? delta : kept + delta;
   if (Math.abs(total) < OFFICE_VIEW_WHEEL_STEP) return { near: 0, rest: total };
   return { near: total < 0 ? 1 : -1, rest: 0 };
 }
