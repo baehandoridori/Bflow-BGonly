@@ -4,7 +4,7 @@
  * 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
-import { closeRing, closeTick, eachStink, puffReach, ringTick } from '../rules/gas.ts';
+import { closeRing, closeTick, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
 import { landing, poopBreaks, stewOf } from '../rules/poop.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyMatch, CrazyToss } from '../rules/types.ts';
@@ -66,7 +66,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
     for (const b of balloons) t = Math.min(t, b.at);
     for (const toss of tosses) t = Math.min(t, toss.at);
     for (const puff of puffs) t = Math.min(t, puff.from);
-    if (ringTick(match, 0) < until) for (let ring = 0; ring <= 7; ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
+    if (ringTick(match, 0) < until) for (let ring = 0; ring <= lastRing(match); ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
     if (t >= until) break;
     now = t;
     for (const toss of tosses.filter((o) => o.at <= t)) {
@@ -91,11 +91,11 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
         clear(cell, t);
       }
     }
-    for (let ring = 0; ring <= 7; ring++) {
+    for (let ring = 0; ring <= lastRing(match); ring++) {
       if (ringTick(match, ring) !== t) continue;
       for (let cell = 0; cell < CRAZY_CELLS; cell++) {
         const kind = blocks[cell];
-        if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) clear(cell, t);
+        if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) clear(cell, t);
       }
     }
     for (const puff of puffs.filter((o) => o.from <= t)) for (let z = 0, len = puffReach(blocks, puff.x); z < len; z++) mark(cellOf(puff.x, z), t, puff.until);

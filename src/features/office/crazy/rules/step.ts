@@ -1,8 +1,8 @@
 /** 한 틱(1/60초). match 를 그 자리에서 고치고 이번 틱에 일어난 일을 돌려준다. */
 import { chainBlasts, eachArmCell, strikesOf } from './blast.ts';
 import { drawCrazy } from './create.ts';
-import { closeRing, closeTick, gasAt, gasNow, puffReach, ringTick, settleClosing } from './gas.ts';
-import { CRAZY_WINDOWS } from './maps.ts';
+import { closeRing, closeTick, gasAt, gasNow, lastRing, puffReach, ringTick, settleClosing } from './gas.ts';
+import { CRAZY_MAPS } from './maps.ts';
 import { handlePoop, landPoops, poopBreaks } from './poop.ts';
 import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from './tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, GAS, ITEM, cellOf } from './types.ts';
@@ -154,25 +154,26 @@ function drawItem(match: CrazyMatch): number {
 function close(match: CrazyMatch, events: CrazyEvent[]): void {
   settleClosing(match);
   if (!match.closing) return;
-  for (let ring = 0; ring <= 7; ring++) {
+  for (let ring = 0; ring <= lastRing(match); ring++) {
     const at = ringTick(match, ring);
     if (match.tick === at - CRAZY_FIXED.closeWarn) events.push({ t: 'close-warn', ring });
     if (match.tick !== at) continue;
     events.push({ t: 'close', ring });
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const kind = match.blocks[cell];
-      if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) smash(match, cell, ITEM.none, events);
+      if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) smash(match, cell, ITEM.none, events);
     }
   }
 }
 
 /** 진 사람: 왼쪽 · 오른쪽으로 창문을 옮겨 다니고 풍선 키로 방구를 뀐다. */
 function haunt(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, events: CrazyEvent[]): void {
+  const { windows } = CRAZY_MAPS[match.map];
   if (input.dir !== p.held.dir && (input.dir === 3 || input.dir === 4)) {
-    p.window = Math.min(CRAZY_WINDOWS.length - 1, Math.max(0, p.window + (input.dir === 3 ? -1 : 1)));
+    p.window = Math.min(windows.length - 1, Math.max(0, p.window + (input.dir === 3 ? -1 : 1)));
   }
   if (!input.drop || p.held.drop || !match.tune.puffs || match.tick < p.puffAt || match.over) return;
-  const x = CRAZY_WINDOWS[p.window], from = match.tick + CRAZY_FIXED.puffWarn;
+  const x = windows[p.window], from = match.tick + CRAZY_FIXED.puffWarn;
   p.puffAt = match.tick + ticks(match.tune.puffGap);
   match.puffs.push({ id: match.nextId++, owner: p.seat, x, warn: match.tick, from, until: from + ticks(match.tune.jet), len: 0 });
   events.push({ t: 'puff-warn', seat: p.seat, x });
@@ -243,7 +244,7 @@ function touch(match: CrazyMatch, events: CrazyEvent[]): void {
 function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: CrazyEvent[]): void {
   Object.assign(p, { state: 'out', outAt: match.tick, ride: 0, moving: false });
   // 가까운 창문으로 간다. 막 터진 순간에 연타하던 키가 곧바로 듣지 않게 1초 뒤부터 뀔 수 있다.
-  p.window = CRAZY_WINDOWS.reduce((best, x, i) => (Math.abs(x - p.x) < Math.abs(CRAZY_WINDOWS[best] - p.x) ? i : best), 0);
+  p.window = CRAZY_MAPS[match.map].windows.reduce((best, x, i, all) => (Math.abs(x - p.x) < Math.abs(all[best] - p.x) ? i : best), 0);
   p.puffAt = match.tick + CRAZY_TPS;
   events.push({ t: 'popped', seat: p.seat, by });
   const gas = gasNow(match), taken = [...p.taken], cells: number[] = [];

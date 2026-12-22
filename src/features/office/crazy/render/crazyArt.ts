@@ -8,7 +8,7 @@ import { createOfficePixels as make, fillOfficeRect as rect, officeShade as shad
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { officeVentPixels, officeWallPixels } from '../../domain/officeRoomArt.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
-import { BLOCK, CRAZY_H, CRAZY_W } from '../rules/types.ts';
+import { BLOCK, cellOf } from '../rules/types.ts';
 import type { CrazyMapId } from '../rules/types.ts';
 import { INK, dot, ellipse } from './crazyBrush.ts';
 import { crazyCast, crazyDoll, withEyepatch } from './crazyCast.ts';
@@ -25,8 +25,12 @@ export const CRAZY_ANGLES: Readonly<Record<CrazyAngle, { name: string; cellH: nu
   b: { name: '기울여서', cellH: 25, box: 19, drawer: 19, cabinet: 24 },
 };
 
-/** 자리(0~7)의 색: 풍선과 이름 옆 점. */
+/** 자리(0~7)의 색: 풍선, 그리고 개인전의 이름표와 발밑. */
 export const CRAZY_SEAT_COLORS = ['#ad98ff', '#77d6bd', '#f9b36e', '#ee92b4', '#91c8fc', '#ffe187', '#b7dc72', '#ff7a77'] as const;
+/** 두 팀의 색: 몸 둘레 · 이름표 · 발밑 · 풍선의 띠, 그리고 판 옆의 사람 목록과 방의 자리. 이름은 crazyHud.ts 의 CRAZY_TEAM_NAMES. */
+export const CRAZY_TEAM_COLORS = ['#3f7dff', '#ff4f5e'] as const;
+/** 그 색을 꽉 채운 바탕에 쓸 글자 색. */
+export const crazyInkOn = (hex: string): string => ((CRAZY_TEAM_COLORS as readonly string[]).includes(hex) ? '#ffffff' : '#1d1b26');
 
 export type CrazyArtKey = 'box' | 'drawer' | 'cabinet' | 'planter' | 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'spray' | 'mask' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 
@@ -184,14 +188,16 @@ function mask(): OfficePixels {
   return px;
 }
 
-/** 방귀풍선: 속에서 방귀가 돈다. */
-function balloon(hex: string): OfficePixels {
+/** 방귀풍선: 속에서 방귀가 돈다. band 를 주면 배에 그 색(팀 색)의 굵은 띠를 두른다. */
+export function crazyBalloon(hex: string, band?: string): OfficePixels {
   const px = make(28, 32), cx = 14, cy = 14, r = 12;
   ellipse(px, hex, cx, cy, r, r + 0.6);
   for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
     if (!px.data[(y * px.w + x) * 4 + 3]) continue;
     const dx = (x + 0.5 - cx) / r, dy = (y + 0.5 - cy) / r, k = dx * 0.55 + dy * 0.83;
-    if (k > 0.62) dot(px, shade(hex, -0.3), x, y); else if (k > 0.3) dot(px, shade(hex, -0.14), x, y); else if (k < -0.5) dot(px, shade(hex, 0.24), x, y);
+    const dark = k > 0.62 ? -0.3 : k > 0.3 ? -0.14 : k < -0.5 ? 0.24 : 0, belt = y - (12 + 3.4 * (1 - dx * dx));
+    if (band && belt >= -1 && belt < 9) dot(px, belt < 0 || belt >= 8 ? '#ffffff' : shade(band, dark * 0.8), x, y);
+    else if (dark) dot(px, shade(hex, dark), x, y);
   }
   for (let t = 0; t < 9.5; t += 0.08) { const q = 1.2 + t * 0.62; dot(px, t < 5 ? '#e3f3a0' : '#c3e06f', Math.round(cx + Math.cos(t) * q), Math.round(cy + 1 + Math.sin(t) * q * 0.9)); }
   ellipse(px, '#ffffff', 9, 7.5, 2.1, 2.9); dot(px, '#ffffff', 6, 12);
@@ -203,7 +209,7 @@ function balloon(hex: string): OfficePixels {
 /** 그 각도에서 쓰는 그림 한 벌. */
 export function crazyArt(angle: CrazyAngle): Record<CrazyArtKey, OfficePixels> {
   const { cellH, box: a, drawer: b, cabinet: c } = CRAZY_ANGLES[angle], mh = crazyCast.mh ?? crazyDoll();
-  const balloons = Object.fromEntries(CRAZY_SEAT_COLORS.map((hex, seat) => [`balloon${seat}`, balloon(hex)])) as Record<`balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`, OfficePixels>;
+  const balloons = Object.fromEntries(CRAZY_SEAT_COLORS.map((hex, seat) => [`balloon${seat}`, crazyBalloon(hex)])) as Record<`balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`, OfficePixels>;
   return {
     box: box(cellH, a), drawer: drawer(cellH, b), cabinet: cabinet(cellH, c), planter: planter(cellH, c), poop: poop(true),
     beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(), ...balloons,
@@ -211,7 +217,7 @@ export function crazyArt(angle: CrazyAngle): Record<CrazyArtKey, OfficePixels> {
 }
 
 export interface CrazyRoomArt {
-  /** 바닥 전체(가로 15칸 × 세로 13칸, 한 칸 32점). 각도 b 에서는 세로로 눌러 그린다. */
+  /** 바닥 전체(맵의 크기, 한 칸 32점). 각도 b 에서는 세로로 눌러 그린다. */
   floor: OfficePixels;
   /** 위쪽 벽의 무늬(2점 폭, 이어 붙여 쓴다). */
   wall: OfficePixels;
@@ -226,13 +232,15 @@ const ROOMS: Readonly<Record<CrazyMapId, { floor: string; wall: string; pattern?
   office: { floor: '#c8a27a', wall: '#e9e2d6' },
   store: { floor: '#b6b2a8', wall: '#cdd4da', pattern: { kind: 'tile', size: 2 } },
   terrace: { floor: '#b98d63', wall: '#e8cdb4', pattern: { kind: 'deck', size: 2 } },
+  ship: { floor: '#b98352', wall: '#a9d3e2', pattern: { kind: 'deck', size: 2 } },
+  roof: { floor: '#8fb59d', wall: '#dfe6ec', pattern: { kind: 'tile', size: 2 } },
 };
 
 /** 맵의 바닥 · 벽 · 창문. 바닥은 사무실의 바닥 무늬를 그대로 쓴다. */
 export function crazyRoomArt(map: CrazyMapId): CrazyRoomArt {
-  const { floor, wall, pattern } = ROOMS[map], look = officeFloorLook(pattern ? { floor, pattern } : { floor });
+  const { floor, wall, pattern } = ROOMS[map], { w, h } = CRAZY_MAPS[map], look = officeFloorLook(pattern ? { floor, pattern } : { floor });
   return {
-    floor: officeFloorSwatch(look, CRAZY_W * CRAZY_CELL, CRAZY_H * CRAZY_CELL), wall: officeWallPixels(wall), trim: shade(wall, 0.35), side: shade(wall, -0.09),
+    floor: officeFloorSwatch(look, w * CRAZY_CELL, h * CRAZY_CELL), wall: officeWallPixels(wall), trim: shade(wall, 0.35), side: shade(wall, -0.09),
     window: officeVentPixels('window', wall, 1.5, 1.1), windowOpen: officeVentPixels('window', wall, 1.5, 1.1, true),
   };
 }
@@ -242,21 +250,40 @@ export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): 'box
   return kind === BLOCK.box ? 'box' : kind === BLOCK.drawer ? 'drawer' : CRAZY_MAPS[map].plants[cell] ? 'planter' : 'cabinet';
 }
 
+/** 맨 윗줄 블록의 윗면이 들어갈 자리(점). */
+const PHOTO_TOP = 16;
+/** 맵을 실제 판의 그림 그대로 위에서 본 한 장(한 칸 32점). 방의 큰 미리보기에 쓴다. */
+export function crazyMapPhoto(map: CrazyMapId): OfficePixels {
+  const { w, h, blocks } = CRAZY_MAPS[map], { floor, side } = crazyRoomArt(map), art = crazyArt('a'), px = make(w * CRAZY_CELL, h * CRAZY_CELL + PHOTO_TOP);
+  rect(px, side, 0, 0, px.w, PHOTO_TOP);
+  px.data.set(floor.data.subarray(0, px.w * h * CRAZY_CELL * 4), PHOTO_TOP * px.w * 4);
+  for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
+    const cell = cellOf(x, z);
+    if (blocks[cell] === BLOCK.none) continue;
+    const image = art[crazyBlockKey(map, cell, blocks[cell])], left = x * CRAZY_CELL, top = PHOTO_TOP + (z + 1) * CRAZY_CELL - image.h;
+    for (let y = 0; y < image.h; y++) for (let i = 0; i < image.w; i++) {
+      const from = (y * image.w + i) * 4;
+      if (image.data[from + 3]) px.data.set(image.data.subarray(from, from + 4), ((top + y) * px.w + left + i) * 4);
+    }
+  }
+  return px;
+}
+
 /** 작은 그림의 한 칸(점). */
 const MINI = 6;
 /** 맵을 한눈에 보는 작은 그림(방에서 맵을 고를 때). 큰 그림을 줄이면 뭉개지므로 칸마다 6점으로 따로 그린다. */
 export function crazyMapArt(map: CrazyMapId): OfficePixels {
-  const px = make(CRAZY_W * MINI, CRAZY_H * MINI), { floor } = ROOMS[map];
-  CRAZY_MAPS[map].blocks.forEach((kind, cell) => {
-    const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), left = x * MINI, top = z * MINI;
+  const { w: wide, h: tall, blocks } = CRAZY_MAPS[map], px = make(wide * MINI, tall * MINI), { floor } = ROOMS[map];
+  for (let z = 0; z < tall; z++) for (let x = 0; x < wide; x++) {
+    const cell = cellOf(x, z), kind = blocks[cell], left = x * MINI, top = z * MINI;
     const paint = (hex: string, dx: number, dy: number, w: number, h: number) => rect(px, hex, left + dx, top + dy, w, h);
-    if (kind === BLOCK.none) { paint(shade(floor, (x + z) % 2 ? 0.05 : -0.03), 0, 0, MINI, MINI); return; }
+    if (kind === BLOCK.none) { paint(shade(floor, (x + z) % 2 ? 0.05 : -0.03), 0, 0, MINI, MINI); continue; }
     const key = crazyBlockKey(map, cell, kind), body = { box: '#cf9f66', drawer: '#8cc7ba', cabinet: '#9aa0b6', planter: '#b0704a' }[key];
     paint(shade(body, 0.24), 0, 0, MINI, 1); paint(body, 0, 1, MINI, 3); paint(shade(body, -0.3), 0, 4, MINI, 2);
     if (key === 'box') { paint('#ecdcb2', 2, 0, 2, 4); paint('#c4ad75', 2, 4, 2, 1); }
     else if (key === 'drawer') { paint('#f4f1ea', 1, 1, 3, 2); paint(shade(body, -0.55), 2, 4, 2, 1); }
     else if (key === 'cabinet') paint(shade(body, -0.52), 3, 4, 1, 2);
     else { paint('#5b9e57', 0, 0, MINI, 4); paint('#8ed07f', 1, 1, 2, 1); paint('#8ed07f', 4, 2, 1, 1); paint('#3f7a45', 3, 0, 1, 1); paint('#3f7a45', 2, 3, 2, 1); }
-  });
+  }
   return px;
 }

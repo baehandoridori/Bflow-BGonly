@@ -16,12 +16,11 @@ import type { CrazyPrefs } from '../crazyPrefs';
 import { crazyBlocked, crazyEntry, crazyNext, crazyReady, crazyTalk } from '../crazyRoom';
 import type { CrazyLine, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
 import { CrazySound } from '../crazySound';
-import { CRAZY_TEAM_COLORS } from '../render/CrazyBoard';
-import { CRAZY_SEAT_COLORS } from '../render/crazyArt';
+import { CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
 import type { CrazyArtKey } from '../render/crazyArt';
 import { CRAZY_MAPS } from '../rules/maps';
 import type { CrazyKit, CrazyMapId, CrazyMode } from '../rules/types';
-import { CrazyIcon, CrazyMapPicture, CrazyPixels } from './CrazyPixels';
+import { CrazyIcon, CrazyMapPhoto, CrazyMapPicture, CrazyPixels } from './CrazyPixels';
 import { KeyCap, KeyHelp } from './CrazyPlay';
 import { CRAZY_SKILL_NAMES } from './CrazyTunePanel';
 
@@ -36,6 +35,7 @@ const KITS: readonly { id: CrazyKit; name: string; art: CrazyArtKey; hint: strin
   { id: 'mask', name: '마스크', art: 'mask', hint: '처음 닿은 방귀를 저절로 막아요' },
   { id: 'poop', name: '응가 2개', art: 'poopItem', hint: '응가 두 개를 들고 시작해요' },
 ];
+const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name }));
 const kitOf = (kit: CrazyKit) => KITS.find(({ id }) => id === kit);
 
 export interface CrazyRoomScreenProps {
@@ -152,7 +152,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
       <div className="cz-room" ref={body}>
         <header className="cz-top">
           <button type="button" onClick={() => setLeaving(true)}><ArrowLeft size={15} aria-hidden="true" />로비로</button>
-          <div className="cz-title"><b>{room.title}</b><span>미친놈들 아케이드 · {people.length}/{room.max}명</span></div>
+          <div className="cz-logo"><b>{room.title}</b><span>미친놈들 아케이드 · {people.length}/{room.max}명</span></div>
           <button type="button" className="cz-square" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs({ ...prefs, muted: !muted })}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
         </header>
 
@@ -168,32 +168,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
           {count > 0 && <div className="cz-count" role="status" key={count}>{count}</div>}
         </div>
 
-        <aside className="cz-rules" aria-label="고르기">
-          <section aria-label="방식">
-            <div className="cz-seg" role="group" aria-label="방식">
-              {MODES.map(({ id, name }) => <button key={id} type="button" aria-pressed={room.mode === id} onClick={() => change({ type: 'mode', mode: id })}>{name}</button>)}
-            </div>
-            <p className="cz-hint">{MODES.find(({ id }) => id === room.mode)!.hint}</p>
-          </section>
-          <section aria-label="맵">
-            <h3>맵</h3>
-            <div className="cz-maps" role="group" aria-label="맵">
-              {(Object.keys(CRAZY_MAPS) as CrazyMapId[]).map((id) => (
-                <button key={id} type="button" aria-pressed={room.map === id} title={CRAZY_MAPS[id].hint} onClick={() => change({ type: 'map', map: id })}><CrazyMapPicture map={id} />{CRAZY_MAPS[id].name}</button>
-              ))}
-            </div>
-            <p className="cz-hint">{CRAZY_MAPS[room.map].hint}</p>
-          </section>
-          <section aria-label="연습 상대의 실력">
-            <h3>연습 상대</h3>
-            <div className="cz-seg" role="group" aria-label="연습 상대의 실력">
-              {CRAZY_SKILL_NAMES.map((name, i) => <button key={name} type="button" aria-pressed={room.skill === i} onClick={() => change({ type: 'skill', skill: i as CrazySkill })}>{name}</button>)}
-            </div>
-          </section>
-          {mine.length < 2 && <button type="button" className="cz-beside" onClick={() => change({ type: 'guest' })}><UserRoundPlus size={16} aria-hidden="true" /><span><b>옆 사람 넣기</b><small>한 키보드로 둘이 해요</small></span></button>}
-        </aside>
-
-        <section className="cz-chat" aria-label="방 채팅">
+        <section className="cz-panel cz-chat" aria-label="방 채팅">
           <ol ref={log} role="log">
             {room.chat.length === 0 && <li className="cz-hint">이 방에서만 보이는 채팅이에요. 사무실에는 보이지 않아요.</li>}
             {room.chat.map(({ id, at, name, text }) => <li key={id} data-notice={at === null || undefined}>{at !== null && <b>{name}</b>}<span>{text}</span></li>)}
@@ -203,11 +178,32 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
             <button type="submit" className="cz-square" aria-label="보내기" title="보내기"><SendHorizontal size={15} /></button>
           </form>
         </section>
-
         <div className="cz-gears">
-          {mine.map((at, pad) => <Gear key={at} seat={room.seats[at]!} at={at} keys={crazyKeyNames(mine.length, pad)} shared={mine.length > 1} blocked={blocked !== null} change={change} onReady={() => getReady(pad)} />)}
-          <p className="cz-hint" role="status">{blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 시작해요.')}</p>
+          {mine.map((at, pad) => <Gear key={at} seat={room.seats[at]!} at={at} keys={crazyKeyNames(mine.length, pad)} shared={mine.length > 1} change={change} />)}
         </div>
+
+        <aside className="cz-rules" aria-label="고르기">
+          <section className="cz-panel cz-mapbox" aria-label="맵">
+            <div className="cz-photo"><CrazyMapPhoto map={room.map} /><p><b>{CRAZY_MAPS[room.map].name}</b><span>{CRAZY_MAPS[room.map].hint}</span></p></div>
+            <div className="cz-maps" role="group" aria-label="맵 고르기">
+              {(Object.keys(CRAZY_MAPS) as CrazyMapId[]).map((id) => (
+                <button key={id} type="button" aria-pressed={room.map === id} title={CRAZY_MAPS[id].hint} onClick={() => change({ type: 'map', map: id })}><CrazyMapPicture map={id} /><span>{CRAZY_MAPS[id].name}</span></button>
+              ))}
+            </div>
+          </section>
+          <section className="cz-panel cz-options" aria-label="규칙">
+            <Choice label="방식" hint={MODES.find(({ id }) => id === room.mode)!.hint} options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} />
+            <Choice label="연습 상대" options={SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} />
+            {mine.length < 2 && <button type="button" className="cz-beside" onClick={() => change({ type: 'guest' })}><UserRoundPlus size={16} aria-hidden="true" />옆 사람 넣기<small>한 키보드로 둘이</small></button>}
+          </section>
+          <div className="cz-gos">
+            {mine.map((at, pad) => {
+              const { ready: set, name } = room.seats[at]!;
+              return <button key={at} type="button" className="cz-go" data-set={set || undefined} aria-disabled={blocked !== null || undefined} onClick={() => getReady(pad)}><span>{mine.length > 1 && <small>{name}</small>}{set ? '준비 풀기' : '준비'}</span><KeyCap name={crazyKeyNames(mine.length, pad).drop} /></button>;
+            })}
+            <p role="status">{blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 시작해요.')}</p>
+          </div>
+        </aside>
       </div>
       {leaving && (
         <div className="cz-cover">
@@ -264,20 +260,32 @@ function Seat({ seat, at, open, team, color, px, line, change }: SeatProps) {
   );
 }
 
-interface GearProps { seat: CrazySeat; at: number; keys: CrazyKeyNames; shared: boolean; blocked: boolean; change(action: CrazyRoomAction): void; onReady(): void }
+interface GearProps { seat: CrazySeat; at: number; keys: CrazyKeyNames; shared: boolean; change(action: CrazyRoomAction): void }
 
-/** 한 사람의 비상용 고르기와 준비. */
-function Gear({ seat, at, keys, shared, blocked, change, onReady }: GearProps) {
+/** 한 사람의 비상용 고르기와 키 안내. */
+function Gear({ seat, at, keys, shared, change }: GearProps) {
   return (
-    <section className="cz-gear" data-shared={shared || undefined} aria-label={shared ? `${seat.name}의 비상용` : '비상용'}>
+    <section className="cz-panel cz-gear" data-shared={shared || undefined} aria-label={shared ? `${seat.name}의 비상용` : '비상용'}>
       <h3>{shared ? seat.name : '비상용'}<small>{shared ? kitOf(seat.kit)?.hint : '하나를 골라 들고 시작해요'}</small></h3>
       <div className="cz-kits" role="group" aria-label="비상용 고르기">
         {KITS.map(({ id, name, art, hint }) => (
           <button key={id} type="button" aria-pressed={seat.kit === id} title={hint} onClick={() => change({ type: 'kit', at, kit: id })}><CrazyIcon name={art} /><b>{name}</b>{!shared && <small>{hint}</small>}</button>
         ))}
       </div>
-      <button type="button" className={seat.ready ? 'cz-go' : 'cz-go cz-prime'} aria-disabled={blocked || undefined} onClick={onReady}>{seat.ready ? '준비 풀기' : '준비'}<KeyCap name={keys.drop} /></button>
       <KeyHelp keys={keys} name={null} />
     </section>
+  );
+}
+
+interface ChoiceProps<T> { label: string; hint?: string; options: readonly { id: T; name: string }[]; value: T; onPick(value: T): void }
+
+/** 이름 하나와 나란한 단추들. */
+function Choice<T extends string | number>({ label, hint, options, value, onPick }: ChoiceProps<T>) {
+  return (
+    <div className="cz-choice" role="group" aria-label={label}>
+      <h3>{label}</h3>
+      <div className="cz-seg">{options.map(({ id, name }) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onPick(id)}>{name}</button>)}</div>
+      {hint && <p className="cz-hint">{hint}</p>}
+    </div>
   );
 }

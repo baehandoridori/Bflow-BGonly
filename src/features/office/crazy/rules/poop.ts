@@ -29,7 +29,7 @@ export function poopAim(match: CrazyMatch, seat: number): Spot | null {
   if (p.aim === 0) return null;
   const far = Math.min(CRAZY_FIXED.aimFar, 1 + Math.floor((p.aim - 1) / CRAZY_FIXED.aimStep)), [sx, sz] = CRAZY_STEP[p.face];
   const from = { x: Math.round(p.x), z: Math.round(p.z) };
-  const target = { x: Math.min(CRAZY_W - 1, Math.max(0, from.x + sx * far)), z: Math.min(CRAZY_H - 1, Math.max(0, from.z + sz * far)) };
+  const target = { x: Math.min(match.w - 1, Math.max(0, from.x + sx * far)), z: Math.min(match.h - 1, Math.max(0, from.z + sz * far)) };
   return landing(match.blocks, match.balloons, target, from);
 }
 

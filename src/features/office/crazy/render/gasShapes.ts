@@ -2,9 +2,9 @@
  * 방귀 유체에 줄 흐름표 — 칸마다 무슨 방귀가 언제부터 있고 어느 쪽으로 흐르는지. 규칙의 상태만 읽는 순수한 셈이라 그래픽카드
  * 계산(gasGpu.ts)과 CPU 계산(gasCpu.ts)이 같은 표를 읽는다. 위험한 칸은 규칙의 gasNow 와 꼭 같다(tests/officeCrazyGas.test.ts).
  */
-import { closeRing, closeTick, eachStink } from '../rules/gas.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, cellOf } from '../rules/types.ts';
-import type { CrazyMatch } from '../rules/types.ts';
+import { closeRing, closeTick, eachStink, lastRing } from '../rules/gas.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, cellOf } from '../rules/types.ts';
+import type { CrazyMatch, CrazySize } from '../rules/types.ts';
 
 export interface CrazyGasField {
   /** 칸마다 넷: 막혔는지(0 · 1) · 방귀의 종류(GAS) · 찬 뒤로 지난 시간(초) · 줄기마다 모양이 달라지게 하는 수. */
@@ -19,11 +19,12 @@ export interface CrazyGasField {
 export const crazyGasField = (): CrazyGasField => ({ state: new Float32Array(CRAZY_CELLS * 4), flow: new Float32Array(CRAZY_CELLS * 4) });
 
 /** 조여 온 방귀가 판 둘레를 도는 쪽(시계 방향). */
-function around(x: number, z: number, ring: number): readonly [number, number] {
-  if (ring === 7) return [0, 0];
-  if (z === ring && x < CRAZY_W - 1 - ring) return [1, 0];
-  if (x === CRAZY_W - 1 - ring && z < CRAZY_H - 1 - ring) return [0, 1];
-  if (z === CRAZY_H - 1 - ring && x > ring) return [-1, 0];
+function around(size: CrazySize, x: number, z: number, ring: number): readonly [number, number] {
+  const right = size.w - 1 - ring, low = size.h - 1 - ring;
+  if (ring === lastRing(size)) return [0, 0];
+  if (z === ring && x < right) return [1, 0];
+  if (x === right && z < low) return [0, 1];
+  if (z === low && x > ring) return [-1, 0];
   return [0, -1];
 }
 
@@ -58,7 +59,7 @@ export function readGasField(match: CrazyMatch, field: CrazyGasField): CrazyGasF
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), from = closeTick(match, x, z);
       if (tick < from || blocks[cell] !== BLOCK.none) continue;
-      const ring = closeRing(x, z), [sx, sz] = around(x, z, ring);
+      const ring = closeRing(match, x, z), [sx, sz] = around(match, x, z, ring);
       set(cell, GAS.close, from, ring, sx, sz, ring, 0);
     }
   }

@@ -1,6 +1,6 @@
 /** 새 판을 만든다. 무작위(누가 어느 모서리인지, 나중의 아이템)는 모두 씨앗 하나에서 나온다. */
 import { nextRandom } from '../../../playground/arcade/games/prng.ts';
-import { CRAZY_MAPS, CRAZY_SPAWNS, CRAZY_TEAM_SPAWNS } from './maps.ts';
+import { CRAZY_MAPS } from './maps.ts';
 import { CRAZY_FIXED } from './tune.ts';
 import { CRAZY_CELLS } from './types.ts';
 import type { CrazyKit, CrazyMapId, CrazyMatch, CrazyMode, CrazyPlayer, CrazyTune } from './types.ts';
@@ -31,16 +31,16 @@ function shuffled<T>(list: readonly T[], match: { rng: number }): T[] {
 }
 
 export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
-  const { mode, players } = setup;
+  const { mode, players } = setup, { w, h, blocks, spawns, teams } = CRAZY_MAPS[setup.map];
   const match: CrazyMatch = {
-    tick: 0, rng: setup.seed | 0, nextId: 1, mode, map: setup.map, tune: { ...setup.tune },
-    blocks: [...CRAZY_MAPS[setup.map].blocks], items: new Array<number>(CRAZY_CELLS).fill(0),
+    tick: 0, rng: setup.seed | 0, nextId: 1, mode, map: setup.map, w, h, tune: { ...setup.tune },
+    blocks: [...blocks], items: new Array<number>(CRAZY_CELLS).fill(0),
     balloons: [], jets: [], poops: [], tosses: [], puffs: [], closing: null, players: [], over: null,
   };
   // 쓰는 자리는 앞에서부터 정해져 있고(둘이면 마주 보는 모서리), 누가 어느 자리인지만 섞는다.
   const spots = mode === 'team'
-    ? CRAZY_TEAM_SPAWNS.map((side, team) => shuffled(side.slice(0, players.filter((p) => p.team === team).length), match))
-    : [shuffled(CRAZY_SPAWNS.slice(0, players.length), match)];
+    ? teams.map((side, team) => shuffled(side.slice(0, players.filter((p) => p.team === team).length), match))
+    : [shuffled(spawns.slice(0, players.length), match)];
   match.players = players.map((p, seat): CrazyPlayer => {
     const [x, z] = spots[mode === 'team' ? p.team : 0].pop()!;
     return {

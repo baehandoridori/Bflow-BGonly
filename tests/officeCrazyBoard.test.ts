@@ -5,12 +5,13 @@ import test from 'node:test';
 import { balloonShape, boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
-import { BLOCK, CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { BLOCK, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, put, run, tap } from './helpers/crazyMatch.ts';
 
-test('두 각도의 그림판은 시안의 크기다', () => {
-  assert.deepEqual(boardLayout('a'), { w: 512, h: 482, left: 16, top: 52, cellH: 32 });
-  assert.deepEqual(boardLayout('b'), { w: 512, h: 391, left: 16, top: 52, cellH: 25 });
+test('두 각도의 그림판은 시안의 크기이고, 큰 맵이면 그만큼 크다', () => {
+  assert.deepEqual(boardLayout('a', { w: 15, h: 13 }), { w: 496, h: 474, left: 8, top: 50, cellH: 32 });
+  assert.deepEqual(boardLayout('b', { w: 15, h: 13 }), { w: 496, h: 383, left: 8, top: 50, cellH: 25 });
+  assert.deepEqual(boardLayout('a', { w: 23, h: 17 }), { w: 752, h: 602, left: 8, top: 50, cellH: 32 });
 });
 
 test('앞 칸에 블록이 서 있는 자리만 비쳐 보인다', () => {
@@ -20,7 +21,7 @@ test('앞 칸에 블록이 서 있는 자리만 비쳐 보인다', () => {
   assert.equal(hiddenBehind(match, 3.6, 5.4), true); // 걷는 중이면 가까운 칸으로 본다
   assert.equal(hiddenBehind(match, 3.4, 5), false);
   assert.equal(hiddenBehind(match, 4, 6), false);
-  assert.equal(hiddenBehind(match, 4, CRAZY_H - 1), false); // 맨 아랫줄 앞에는 아무것도 없다
+  assert.equal(hiddenBehind(match, 4, match.h - 1), false); // 맨 아랫줄 앞에는 아무것도 없다(판 밖은 막힌 칸이지만 서 있는 것이 아니다)
 });
 
 test('바닥의 예고: 날아오는 응가의 5×5, 조여 올 겹, 창문 방구의 줄 — 블록이 있는 칸은 빼고', () => {
@@ -36,7 +37,7 @@ test('바닥의 예고: 날아오는 응가의 5×5, 조여 올 겹, 창문 방�
   startClosing(match);
   run(match, 1);
   const ring = floorMarks(match);
-  assert.equal(ring.size, 2 * (CRAZY_W + CRAZY_H) - 4);
+  assert.equal(ring.size, 2 * (match.w + match.h) - 4);
   assert.equal(ring.get(cellOf(0, 7)), 'close');
   run(match, 125);
   assert.equal(floorMarks(match).size, 0); // 찬 뒤에는 예고가 아니라 방귀다

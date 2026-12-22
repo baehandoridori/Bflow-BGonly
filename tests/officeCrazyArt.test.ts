@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CRAZY_ANGLES, crazyArt, crazyMapArt, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
+import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyInkOn, crazyMapArt, crazyMapPhoto, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
 import { crazyCast, crazyDoll, readCrazyCast, withEyepatch } from '../src/features/office/crazy/render/crazyCast.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
-import { BLOCK, CRAZY_H, CRAZY_W, ITEM } from '../src/features/office/crazy/rules/types.ts';
+import { BLOCK, CRAZY_W, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyMapId } from '../src/features/office/crazy/rules/types.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
 
@@ -42,24 +43,47 @@ test('그림이 하나도 비어 있지 않고, 아이템마다 그림이 있다
   assert.deepEqual([art.spray?.w, art.mask?.w], [24, 24]); // 비상용(응가 2개는 응가 그림을 쓴다)
 });
 
+test('팀전의 풍선은 누구의 것이든 팀 색의 굵은 띠를 두르고, 생김새는 그대로다', () => {
+  for (const hex of CRAZY_SEAT_COLORS) for (const [i, band] of CRAZY_TEAM_COLORS.entries()) {
+    const plain = crazyBalloon(hex), team = crazyBalloon(hex, band), warm = (d: Uint8ClampedArray | Uint8Array, at: number) => d[at] - d[at + 2];
+    let belt = 0;
+    for (let at = 0; at < plain.data.length; at += 4) {
+      assert.equal(team.data[at + 3], plain.data[at + 3]);
+      if (team.data[at + 1] !== plain.data[at + 1] && Math.abs(warm(team.data, at)) > 90 && warm(team.data, at) > 0 === (i === 1)) belt++;
+    }
+    assert.ok(belt >= 100, `${hex} ${band}: ${belt}점`);
+  }
+});
+
+test('이름표의 글자는 자리 색에서도 팀 색에서도 잘 읽힌다', () => {
+  const light = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  for (const hex of [...CRAZY_SEAT_COLORS, ...CRAZY_TEAM_COLORS]) {
+    const [a, b] = [light(hex), light(crazyInkOn(hex))].sort((x, y) => y - x);
+    assert.ok((a + 0.05) / (b + 0.05) >= 3.2, `${hex}: ${((a + 0.05) / (b + 0.05)).toFixed(2)}`);
+  }
+});
+
+const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
+
 test('맵마다 바닥 · 벽 · 창문이 있고 서로 다르다', () => {
-  const rooms = (['office', 'store', 'terrace'] as const).map(crazyRoomArt);
-  for (const room of rooms) {
-    assert.deepEqual([room.floor.w, room.floor.h], [CRAZY_W * 32, CRAZY_H * 32]);
+  const rooms = MAPS.map(crazyRoomArt);
+  rooms.forEach((room, i) => {
+    assert.deepEqual([room.floor.w, room.floor.h], [CRAZY_MAPS[MAPS[i]].w * 32, CRAZY_MAPS[MAPS[i]].h * 32]);
     assert.deepEqual([room.window.w, room.window.h], [room.windowOpen.w, room.windowOpen.h]);
     assert.ok(differ(room.window, room.windowOpen) > 100);
-  }
+  });
   assert.ok(differ(rooms[0].floor, rooms[1].floor) > 10_000);
   assert.ok(differ(rooms[1].floor, rooms[2].floor) > 10_000);
 });
 
 test('맵의 작은 그림(방에서 고를 때): 빈 칸은 바닥이고, 상자 · 서랍장 · 캐비닛 · 화분은 서로 다르게 보인다', () => {
-  for (const map of ['office', 'store', 'terrace'] as const) {
-    const picture = crazyMapArt(map), size = picture.w / CRAZY_W, { blocks, plants } = CRAZY_MAPS[map];
-    assert.equal(picture.h, size * CRAZY_H);
+  for (const map of MAPS) {
+    const { w, h, blocks, plants } = CRAZY_MAPS[map], picture = crazyMapArt(map), size = picture.w / w;
+    assert.equal(picture.h, size * h);
     const looks = new Map<string, Set<string>>();
     blocks.forEach((kind, cell) => {
       const dots = [];
+      if (cell % CRAZY_W >= w || cell >= h * CRAZY_W) return; // 맵 바깥은 그리지 않는다
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) dots.push([...picture.data.slice(((Math.floor(cell / CRAZY_W) * size + y) * picture.w + (cell % CRAZY_W) * size + x) * 4).slice(0, 4)].join());
       const name = plants[cell] ? 'plant' : String(kind);
       looks.set(name, (looks.get(name) ?? new Set()).add(dots.join(' ')));
@@ -67,6 +91,19 @@ test('맵의 작은 그림(방에서 고를 때): 빈 칸은 바닥이고, 상�
     // 같은 것은 어디에 있어도 같은 그림이다(바닥만 두 색으로 번갈아 깐다).
     for (const [name, seen] of looks) assert.equal(seen.size, name === String(BLOCK.none) ? 2 : 1, `${map} ${name}`);
     assert.equal(new Set([...looks.values()].flatMap((seen) => [...seen])).size, looks.size + 1);
+  }
+});
+
+test('맵의 큰 그림(방의 미리보기): 실제 판과 같은 바닥에 블록이 제자리에 서 있다', () => {
+  for (const map of MAPS) {
+    const { w, h, blocks } = CRAZY_MAPS[map], photo = crazyMapPhoto(map), { floor } = crazyRoomArt(map), rise = photo.h - h * 32;
+    assert.equal(photo.w, w * 32);
+    assert.ok(rise >= 13 && rise <= 20, String(rise)); // 맨 윗줄 블록의 윗면이 잘리지 않을 만큼
+    for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
+      const at = (x * 32 + 16), same = [4, 12, 28].every((dy) => { const i = ((rise + z * 32 + dy) * photo.w + at) * 4, j = ((z * 32 + dy) * floor.w + at) * 4; return photo.data[i] === floor.data[j] && photo.data[i + 2] === floor.data[j + 2]; });
+      if (blocks[cellOf(x, z)] !== BLOCK.none) assert.equal(same, false, `${map} ${x},${z}`);
+      else if (z === h - 1 || blocks[cellOf(x, z + 1)] === BLOCK.none) assert.equal(same, true, `${map} ${x},${z}`);
+    }
   }
 });
 

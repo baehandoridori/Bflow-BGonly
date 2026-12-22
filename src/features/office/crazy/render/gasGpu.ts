@@ -5,7 +5,7 @@
  * 흐름을 미는 식은 CPU 쪽(gasCpu.ts)과 같다 — 한쪽을 고치면 다른 쪽도 고친다. 못 쓰는 PC 이거나 도중에 그래픽 장치가 끊기면 CPU 가 대신한다.
  */
 import { CRAZY_H, CRAZY_W } from '../rules/types.ts';
-import type { CrazyMatch } from '../rules/types.ts';
+import type { CrazyMatch, CrazySize } from '../rules/types.ts';
 import { CpuGas } from './gasCpu.ts';
 import { GAS_TONES, crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
@@ -163,6 +163,8 @@ export class GpuGas implements CrazyGas {
   private press: [Layer, Layer];
   private readonly spin: Layer;
   private readonly diverge: Layer;
+  /** 지금 맵의 크기. 그림판은 가장 큰 맵에 맞춰 두고 이만큼만 센다. */
+  private size: CrazySize = { w: CRAZY_W, h: CRAZY_H };
   private time = 0;
 
   private constructor(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext) {
@@ -255,7 +257,7 @@ export class GpuGas implements CrazyGas {
     }
     set?.(pass);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.buffer ?? null);
-    gl.viewport(0, 0, target ? GRID_W : this.canvas.width, target ? GRID_H : this.canvas.height);
+    gl.viewport(0, 0, target ? this.size.w * N : this.canvas.width, target ? this.size.h * N : this.canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -267,6 +269,7 @@ export class GpuGas implements CrazyGas {
     this.time += dt;
     const clock = (pass: Pass) => { gl.uniform1f(pass.at('frames'), dt * 60); gl.uniform1f(pass.at('time'), this.time); };
     readGasField(match, this.field);
+    this.size = { w: match.w, h: match.h };
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.cells); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CRAZY_W, CRAZY_H, gl.RGBA, gl.FLOAT, this.field.state);
     gl.bindTexture(gl.TEXTURE_2D, this.flows); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CRAZY_W, CRAZY_H, gl.RGBA, gl.FLOAT, this.field.flow);
@@ -292,7 +295,7 @@ export class GpuGas implements CrazyGas {
 
   draw(g: CanvasRenderingContext2D, x: number, y: number, cellH: number): void {
     if (this.lost) return;
-    const { gl, canvas } = this, w = CRAZY_W * 32, h = CRAZY_H * cellH;
+    const { gl, canvas, size } = this, w = size.w * 32, h = size.h * cellH;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
     const tones = (list: readonly (readonly number[])[]) => new Float32Array(list.flat().map((v) => v / 255));

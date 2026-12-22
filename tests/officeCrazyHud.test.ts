@@ -35,7 +35,9 @@ test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함�
   const match = arena(2, { kits: ['poop', 'none'] });
   match.tune.poopFrom = 20;
   const mine = () => crazyHud(match, [0], NAMES).mine[0];
-  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, poops: 2, lock: 20, kit: 'none' });
+  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, poops: 2, lock: 20, kit: 'none', ride: 0 });
+  grantCrazy(match, 0, ITEM.pirate);
+  assert.equal(mine().ride, 2);
   match.tick = 19 * 60 + 1;
   assert.equal(mine().lock, 1);
   match.tick = 20 * 60;

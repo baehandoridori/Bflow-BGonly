@@ -9,7 +9,7 @@ import type { CrazyGas } from './gasShapes.ts';
 
 /** 한 칸의 점 수. */
 const N = 8;
-const NX = CRAZY_W * N, NZ = CRAZY_H * N, W = NX + 2, SIZE = W * (NZ + 2);
+const W = CRAZY_W * N + 2, SIZE = W * (CRAZY_H * N + 2);
 const at = (x: number, y: number) => x + y * W;
 const layer = () => new Float32Array(SIZE);
 
@@ -20,6 +20,8 @@ export class CpuGas implements CrazyGas {
   private u = layer(); private v = layer(); private u0 = layer(); private v0 = layer();
   private a = layer(); private a0 = layer(); private s = layer(); private s0 = layer();
   private readonly p = layer(); private readonly div = layer(); private readonly curl = layer();
+  /** 지금 맵의 폭과 높이(점). 표는 가장 큰 맵에 맞춰 두고 이만큼만 센다. */
+  private nx = CRAZY_W * N; private nz = CRAZY_H * N;
   /** 막힌 점. 판의 테두리도 막힌 것으로 친다. */
   private readonly solid = new Uint8Array(SIZE).fill(1);
   /** 그 칸에 마지막으로 있던 방귀가 응가 가스인지(색). */
@@ -29,6 +31,7 @@ export class CpuGas implements CrazyGas {
 
   step(dt: number, match: CrazyMatch): void {
     readGasField(match, this.field);
+    this.nx = match.w * N; this.nz = match.h * N;
     this.time += dt;
     this.wall();
     this.push(dt);
@@ -53,8 +56,8 @@ export class CpuGas implements CrazyGas {
   dispose(): void { this.sheet = null; }
 
   private wall(): void {
-    const { state } = this.field;
-    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) this.solid[at(x, y)] = state[(((y - 1) / N | 0) * CRAZY_W + ((x - 1) / N | 0)) * 4];
+    const { nx, nz, field: { state } } = this;
+    for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) this.solid[at(x, y)] = state[(((y - 1) / N | 0) * CRAZY_W + ((x - 1) / N | 0)) * 4];
   }
 
   /** 위험한 칸마다 흐름을 밀고 방귀를 채운다. */
@@ -106,9 +109,9 @@ export class CpuGas implements CrazyGas {
 
   /** 퍼지며 사라지는 작은 소용돌이를 다시 돌린다. */
   private swirl(dt: number): void {
-    const { u, v, curl, solid } = this;
-    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) { const k = at(x, y); curl[k] = solid[k] ? 0 : (v[k + 1] - v[k - 1] - u[k + W] + u[k - W]) * 0.5; }
-    for (let y = 2; y < NZ; y++) for (let x = 2; x < NX; x++) {
+    const { u, v, curl, solid, nx, nz } = this;
+    for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) { const k = at(x, y); curl[k] = solid[k] ? 0 : (v[k + 1] - v[k - 1] - u[k + W] + u[k - W]) * 0.5; }
+    for (let y = 2; y < nz; y++) for (let x = 2; x < nx; x++) {
       const k = at(x, y);
       if (solid[k]) continue;
       const gx = (Math.abs(curl[k + 1]) - Math.abs(curl[k - 1])) * 0.5, gy = (Math.abs(curl[k + W]) - Math.abs(curl[k - W])) * 0.5, l = Math.hypot(gx, gy) + 1e-4;
@@ -118,20 +121,20 @@ export class CpuGas implements CrazyGas {
 
   /** 모이거나 흩어지는 만큼 눌러 고르게 한다 — 벽에 부딪힌 방귀가 옆으로 도는 것이 여기서 나온다. */
   private project(): void {
-    const { u, v, p, div, solid } = this;
-    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+    const { u, v, p, div, solid, nx, nz } = this;
+    for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) {
       const k = at(x, y);
       p[k] = 0;
       if (solid[k]) { u[k] = v[k] = div[k] = 0; continue; }
       div[k] = -0.5 * (u[k + 1] - u[k - 1] + v[k + W] - v[k - W]);
     }
-    for (let round = 0; round < 18; round++) for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+    for (let round = 0; round < 18; round++) for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) {
       const k = at(x, y);
       if (solid[k]) continue;
       const c = p[k];
       p[k] = (div[k] + (solid[k - 1] ? c : p[k - 1]) + (solid[k + 1] ? c : p[k + 1]) + (solid[k - W] ? c : p[k - W]) + (solid[k + W] ? c : p[k + W])) * 0.25;
     }
-    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+    for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) {
       const k = at(x, y);
       if (solid[k]) continue;
       const c = p[k];
@@ -143,12 +146,12 @@ export class CpuGas implements CrazyGas {
   /** 흐름을 따라 실어 나르고, 위험이 끝난 칸은 빨리 옅어지게 한다. */
   private carry(dt: number): void {
     [this.u0, this.u] = [this.u, this.u0]; [this.v0, this.v] = [this.v, this.v0]; [this.a0, this.a] = [this.a, this.a0]; [this.s0, this.s] = [this.s, this.s0];
-    const { u, v, a, s, u0, v0, a0, s0, solid } = this, { state } = this.field, drag = Math.exp(-1.5 * dt);
+    const { u, v, a, s, u0, v0, a0, s0, solid, nx, nz } = this, { state } = this.field, drag = Math.exp(-1.5 * dt);
     const slow = Math.exp(-0.25 * dt), fast = Math.exp(-7 * dt), thin = Math.exp(-3 * dt);
-    for (let y = 1; y <= NZ; y++) for (let x = 1; x <= NX; x++) {
+    for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) {
       const k = at(x, y);
       if (solid[k]) { u[k] = v[k] = a[k] = s[k] = 0; continue; }
-      let px = Math.min(W - 1.501, Math.max(0.5, x - u0[k] * dt)), py = Math.min(NZ + 0.499, Math.max(0.5, y - v0[k] * dt));
+      let px = Math.min(nx + 0.499, Math.max(0.5, x - u0[k] * dt)), py = Math.min(nz + 0.499, Math.max(0.5, y - v0[k] * dt));
       if (solid[at(Math.round(px), Math.round(py))]) { px = x; py = y; }
       const i = px | 0, j = py | 0, fx = px - i, fy = py - j, q = at(i, j);
       const m0 = (1 - fx) * (1 - fy), m1 = fx * (1 - fy), m2 = (1 - fx) * fy, m3 = fx * fy;
@@ -161,8 +164,8 @@ export class CpuGas implements CrazyGas {
   }
 
   draw(g: CanvasRenderingContext2D, x: number, y: number, cellH: number): void {
-    const w = CRAZY_W * 32, h = CRAZY_H * cellH;
-    if (this.sheet?.canvas.height !== h) {
+    const w = (this.nx / N) * 32, h = (this.nz / N) * cellH;
+    if (this.sheet?.canvas.width !== w || this.sheet.canvas.height !== h) {
       const canvas = document.createElement('canvas');
       canvas.width = w; canvas.height = h;
       const pen = canvas.getContext('2d');

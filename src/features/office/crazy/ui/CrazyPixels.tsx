@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { OfficePixels } from '../../domain/officePixels';
 import { officeArtShown } from '../../domain/officeSprite';
 import type { OfficeArt } from '../../domain/officeSprite';
-import { crazyArt, crazyMapArt } from '../render/crazyArt';
+import { crazyArt, crazyMapArt, crazyMapPhoto } from '../render/crazyArt';
 import type { CrazyArtKey } from '../render/crazyArt';
 import type { CrazyMapId } from '../rules/types';
 
@@ -34,4 +34,17 @@ export function CrazyMapPicture({ map }: { map: CrazyMapId }) {
   let px = maps.get(map);
   if (!px) maps.set(map, px = crazyMapArt(map));
   return <CrazyPixels px={px} className="cz-map" />;
+}
+
+/** 맵의 큰 그림(실제 판 그대로). 두 배로 또렷하게 키워 두고 CSS 로 줄인다 — 도트의 크기가 들쭉날쭉해 보이지 않는다. */
+export function CrazyMapPhoto({ map }: { map: CrazyMapId }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const px = crazyMapPhoto(map), from = document.createElement('canvas'), to = canvas.current!;
+    from.width = px.w; from.height = px.h; to.width = px.w * 2; to.height = px.h * 2;
+    from.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.w, px.h), 0, 0);
+    const g = to.getContext('2d')!;
+    g.imageSmoothingEnabled = false; g.drawImage(from, 0, 0, to.width, to.height);
+  }, [map]);
+  return <canvas ref={canvas} aria-hidden="true" />;
 }

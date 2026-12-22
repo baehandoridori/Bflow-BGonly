@@ -3,25 +3,29 @@
  */
 import { eachArmCell } from './blast.ts';
 import { CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_H, CRAZY_TPS, CRAZY_W, GAS, cellOf, inCrazy } from './types.ts';
-import type { CrazyMatch } from './types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, GAS, cellOf, inCrazy } from './types.ts';
+import type { CrazyMatch, CrazySize } from './types.ts';
 
 // ── 조여 오기 ─────────────────────────────────────────────────────────────────
 
-/** 바깥에서 몇 번째 겹인지(0~6). 한가운데 한 칸만 7이다. */
-export function closeRing(x: number, z: number): number {
-  return x === (CRAZY_W - 1) / 2 && z === (CRAZY_H - 1) / 2 ? 7 : Math.min(x, z, CRAZY_W - 1 - x, CRAZY_H - 1 - z);
+/** 마지막 겹의 번호: 한가운데 한 칸. 15×13 이면 7, 23×17 이면 9 다. */
+export const lastRing = ({ w, h }: CrazySize): number => (Math.min(w, h) + 1) / 2;
+
+/** 바깥에서 몇 번째 겹인지(0 부터). 한가운데 한 칸만 그 안쪽의 마지막 겹으로 따로 친다. */
+export function closeRing(size: CrazySize, x: number, z: number): number {
+  const { w, h } = size;
+  return x === (w - 1) / 2 && z === (h - 1) / 2 ? lastRing(size) : Math.min(x, z, w - 1 - x, h - 1 - z);
 }
 
 /** 그 겹에 방귀가 차는 틱. 한가운데는 마지막 겹보다 반 박자 뒤다. 끝난 판은 더 조여 오지 않으므로 끝날 때까지 차지 않은 겹은 Infinity 다. */
 export function ringTick(match: CrazyMatch, ring: number): number {
   const { from, gap } = match.closing ?? { from: Math.round(match.tune.closeAt * CRAZY_TPS), gap: Math.round(match.tune.closeGap * CRAZY_TPS) };
-  const at = from + Math.round(gap * (ring === 7 ? 6.5 : ring));
+  const at = from + Math.round(gap * (ring === lastRing(match) ? ring - 0.5 : ring));
   return match.over && at > match.over.at ? Infinity : at;
 }
 
 export function closeTick(match: CrazyMatch, x: number, z: number): number {
-  return ringTick(match, closeRing(x, z));
+  return ringTick(match, closeRing(match, x, z));
 }
 
 /** 다음 틱부터 예고하고 2초 뒤에 조여 오게 한다. 이미 조여 오고 있으면 그대로 둔다. */

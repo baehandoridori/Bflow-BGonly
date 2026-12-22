@@ -17,6 +17,7 @@ import type { CrazyAngle } from './render/crazyArt.ts';
 import { createCrazyMatch } from './rules/create.ts';
 import type { CrazySetup } from './rules/create.ts';
 import { startClosing } from './rules/gas.ts';
+import { CRAZY_MAPS } from './rules/maps.ts';
 import { grantCrazy, stepCrazy } from './rules/step.ts';
 import { CRAZY_TPS } from './rules/types.ts';
 import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyTune } from './rules/types.ts';
@@ -72,7 +73,7 @@ export class CrazyRunner {
     this.options = options; this.skill = skill;
     this.names = looks.map((look) => look.name);
     this.keys = new CrazyKeys(mine.length === 1 ? 1 : 2);
-    this.board = new CrazyBoard(canvas, looks);
+    this.board = new CrazyBoard(canvas, looks, CRAZY_MAPS[setup.map]);
     this.board.mine = mine;
     this.match = createCrazyMatch(setup);
     this.hire(setup.seed);

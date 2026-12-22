@@ -7,18 +7,20 @@ import type { CrazySkill } from '../src/features/office/crazy/bots/brain.ts';
 import { dangerAt, forecast } from '../src/features/office/crazy/bots/forecast.ts';
 import { createCrazyMatch, drawCrazy } from '../src/features/office/crazy/rules/create.ts';
 import { closeTick, gasNow } from '../src/features/office/crazy/rules/gas.ts';
+import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
-import { CRAZY_CELLS, CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { CRAZY_CELLS, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMapId, CrazyMatch, CrazyMode } from '../src/features/office/crazy/rules/types.ts';
 import { IDLE, arena, block, item, put } from './helpers/crazyMatch.ts';
 
 const WALL = 3;
+const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
 /** 블록 · 풍선 · 응가 · 창문 방구가 아무렇게나 놓인 판. 사람은 구석에 서 있고 갇히지 않는다. */
 function clutter(seed: number): CrazyMatch {
   const match = createCrazyMatch({
-    seed, mode: 'solo', map: (['office', 'store', 'terrace'] as CrazyMapId[])[seed % 3], tune: { ...CRAZY_TUNE },
+    seed, mode: 'solo', map: MAPS[seed % MAPS.length], tune: { ...CRAZY_TUNE },
     players: Array.from({ length: 3 }, () => ({ team: 0 as const, kit: 'none' as const })),
   });
   match.tick = seed % 4 === 0 ? 8800 : 100;
@@ -26,7 +28,7 @@ function clutter(seed: number): CrazyMatch {
   const roll = (n: number) => Math.floor(drawCrazy(match) * n);
   const free = () => {
     for (;;) {
-      const x = roll(CRAZY_W), z = roll(CRAZY_H);
+      const x = roll(match.w), z = roll(match.h);
       if (match.blocks[cellOf(x, z)] === 0 && !match.balloons.some((b) => b.x === x && b.z === z) && !match.players.some((p) => Math.abs(p.x - x) + Math.abs(p.z - z) < 2)) return { x, z };
     }
   };
@@ -37,7 +39,7 @@ function clutter(seed: number): CrazyMatch {
   // 부글거리는 것부터 다 번진 것까지.
   const stink = match.tick + 60 - roll(160);
   match.poops.push({ id: match.nextId++, owner: 1, ...poop, from: stink - 120, stink, spread: 72, until: Math.max(match.tick, stink) + 1 + roll(200), cracked: roll(2) === 1, pass: 0 });
-  match.puffs.push({ id: match.nextId++, owner: 2, x: 7, warn: match.tick, from: match.tick + 1 + roll(47), until: match.tick + 90, len: 0 });
+  match.puffs.push({ id: match.nextId++, owner: 2, x: CRAZY_MAPS[match.map].windows[2], warn: match.tick, from: match.tick + 1 + roll(47), until: match.tick + 90, len: 0 });
   return match;
 }
 
@@ -234,6 +236,7 @@ test('같은 씨앗이면 끝까지 같은 판이 된다', () => {
 test('연습 상대끼리의 판은 모두 3분 30초 안에 끝난다', () => {
   const plans: [CrazyMode, CrazyMapId, number, CrazySkill][] = [
     ['solo', 'office', 4, 1], ['team', 'office', 4, 2], ['solo', 'store', 4, 0], ['team', 'terrace', 4, 1], ['solo', 'terrace', 2, 2], ['team', 'store', 8, 1],
+    ['solo', 'ship', 6, 1], ['team', 'ship', 8, 2], ['solo', 'roof', 8, 1], ['team', 'roof', 6, 0], ['solo', 'roof', 2, 2],
   ];
   plans.forEach(([mode, map, count, skill], i) => {
     const match = full(100 + i, mode, map, count, skill);

@@ -1,6 +1,6 @@
 /** 판 둘레에 보일 것을 규칙의 상태에서 고른다(설계 §7.3). 화면(ui/CrazyPlay.tsx)은 이 답이 달라질 때만 다시 그린다. */
 import { crazyKeyNames } from './crazyKeys.ts';
-import { closeTick, ringTick } from './rules/gas.ts';
+import { closeTick, lastRing, ringTick } from './rules/gas.ts';
 import { poopWait } from './rules/poop.ts';
 import { CRAZY_TPS } from './rules/types.ts';
 import type { CrazyKit, CrazyMatch, CrazyPlayer } from './rules/types.ts';
@@ -16,6 +16,7 @@ export interface CrazyMine {
   /** 응가를 던질 수 있게 되기까지 남은 초. 0 이면 던질 수 있다. */
   lock: number;
   kit: CrazyKit;
+  ride: CrazyPlayer['ride'];
 }
 
 export interface CrazyHud {
@@ -29,11 +30,9 @@ export interface CrazyHud {
   watching: boolean;
 }
 
-const RINGS = [0, 1, 2, 3, 4, 5, 6, 7] as const;
-
 function clockOf(match: CrazyMatch): CrazyHud['clock'] {
   if (match.over) return { label: '판이 끝났어요', time: '', hurry: false };
-  const next = RINGS.map((ring) => ringTick(match, ring)).find((at) => at > match.tick);
+  const next = Array.from({ length: lastRing(match) + 1 }, (_, ring) => ringTick(match, ring)).find((at) => at > match.tick);
   if (next === undefined) return { label: '방귀가 끝까지 찼어요', time: '', hurry: true };
   const left = Math.ceil((next - match.tick) / CRAZY_TPS), waiting = match.tick < ringTick(match, 0);
   return { label: waiting ? '방귀가 조여 오기까지' : '다음 칸이 차기까지', time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, hurry: !waiting || left <= 10 };
@@ -54,7 +53,7 @@ export function crazyHud(match: CrazyMatch, mine: readonly number[], names: read
   return {
     clock: clockOf(match),
     states: match.players.map((p) => (match.over?.winner === p.team ? 'won' : p.state)),
-    mine: people.map(({ seat, state, reach, cap, slippers, poops, kit }) => ({ seat, state, reach, cap, slippers, poops, lock, kit })),
+    mine: people.map(({ seat, state, reach, cap, slippers, poops, kit, ride }) => ({ seat, state, reach, cap, slippers, poops, lock, kit, ride })),
     tips: over ? [] : people.flatMap((p, pad) => {
       const tip = tipOf(match, p, people.length, pad);
       return tip === null ? [] : [people.length > 1 ? `${names[p.seat]}: ${tip}` : tip];
@@ -63,7 +62,7 @@ export function crazyHud(match: CrazyMatch, mine: readonly number[], names: read
   };
 }
 
-/** 팀전의 두 팀. 색은 render/CrazyBoard.ts 의 CRAZY_TEAM_COLORS 와 짝이다. */
+/** 팀전의 두 팀. 색은 render/crazyArt.ts 의 CRAZY_TEAM_COLORS 와 짝이다. */
 export const CRAZY_TEAM_NAMES = ['파랑 팀', '빨강 팀'] as const;
 
 export interface CrazyVerdict { tone: 'win' | 'lose' | 'draw'; title: string; sub: string }

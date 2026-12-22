@@ -1,7 +1,7 @@
 /** 미친놈들 아케이드 — 판의 뼈대와 걷기. 모퉁이에서 걸리지 않는 것이 이 게임의 손맛이다(설계 §7.3). */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CRAZY_MAPS, CRAZY_SPAWNS } from '../src/features/office/crazy/rules/maps.ts';
+import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_TUNE, readCrazyTune } from '../src/features/office/crazy/rules/tune.ts';
 import { CRAZY_H, CRAZY_W, cellOf } from '../src/features/office/crazy/rules/types.ts';
@@ -12,19 +12,37 @@ const UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4;
 const BOX = 1, DRAWER = 2, WALL = 3;
 const maps = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
-test('맵은 셋이고 모두 15×13 이며 180도 대칭이다', () => {
-  assert.equal(maps.length, 3);
+test('맵은 저마다 크기가 있고 180도 대칭이며, 그 바깥은 모두 막힌 칸이다', () => {
+  assert.deepEqual(maps.map((id) => `${id} ${CRAZY_MAPS[id].w}×${CRAZY_MAPS[id].h}`), ['office 15×13', 'store 15×13', 'terrace 15×13', 'ship 19×15', 'roof 23×17']);
   for (const id of maps) {
-    const cells = CRAZY_MAPS[id].blocks;
-    assert.equal(cells.length, CRAZY_W * CRAZY_H, id);
-    for (let i = 0; i < cells.length; i++) assert.equal(cells[i], cells[cells.length - 1 - i], `${id} ${i}`);
+    const { w, h, blocks } = CRAZY_MAPS[id];
+    assert.equal(blocks.length, CRAZY_W * CRAZY_H, id);
+    blocks.forEach((kind, cell) => {
+      const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
+      assert.equal(kind, x < w && z < h ? blocks[cellOf(w - 1 - x, h - 1 - z)] : WALL, `${id} ${x},${z}`);
+    });
+  }
+});
+
+test('위쪽 창문 다섯은 가운데를 맞추고 고르게 벌어진다', () => {
+  const windows = (id: CrazyMapId) => CRAZY_MAPS[id].windows;
+  assert.deepEqual([windows('office'), windows('ship'), windows('roof')], [[1, 4, 7, 10, 13], [1, 5, 9, 13, 17], [1, 6, 11, 16, 21]]);
+});
+
+test('큰 판에서는 끝까지 걸어갈 수 있고, 작은 판에서는 그 판의 끝에서 멈춘다', () => {
+  for (const [map, far] of [['office', 14], ['ship', 18], ['roof', 22]] as const) {
+    const match = arena(2, { map });
+    put(match, 0, 4, 5);
+    run(match, 60 * 7, { 0: { dir: RIGHT } });
+    assert.ok(near(match.players[0].x, far, 0.001), `${map} ${match.players[0].x}`);
   }
 });
 
 test('시작 자리 여덟은 비어 있고, 저마다 풍선을 피할 만큼 둘레가 비어 있으며, 부서지는 것을 걷으면 모두 이어진다', () => {
-  assert.equal(CRAZY_SPAWNS.length, 8);
   for (const id of maps) {
-    const cells = CRAZY_MAPS[id].blocks;
+    const { blocks: cells, spawns, teams } = CRAZY_MAPS[id];
+    assert.equal(spawns.length, 8);
+    assert.deepEqual([...teams.flat()].map(String).sort(), spawns.map(String).sort(), id);
     const flood = (from: readonly [number, number], open: (kind: number) => boolean) => {
       const seen = new Set([cellOf(from[0], from[1])]), queue = [from];
       while (queue.length) {
@@ -37,10 +55,10 @@ test('시작 자리 여덟은 비어 있고, 저마다 풍선을 피할 만큼 �
       }
       return seen;
     };
-    for (const spawn of CRAZY_SPAWNS) {
+    for (const spawn of spawns) {
       assert.equal(cells[cellOf(spawn[0], spawn[1])], 0, id);
       assert.ok(flood(spawn, (kind) => kind === 0).size >= 3, `${id} ${spawn}`);
-      assert.ok(flood(CRAZY_SPAWNS[0], (kind) => kind !== WALL).has(cellOf(spawn[0], spawn[1])), `${id} ${spawn}`);
+      assert.ok(flood(spawns[0], (kind) => kind !== WALL).has(cellOf(spawn[0], spawn[1])), `${id} ${spawn}`);
     }
   }
 });

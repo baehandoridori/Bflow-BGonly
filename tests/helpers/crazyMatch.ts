@@ -3,21 +3,23 @@ import { createCrazyMatch } from '../../src/features/office/crazy/rules/create.t
 import { stepCrazy } from '../../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../../src/features/office/crazy/rules/tune.ts';
 import { cellOf } from '../../src/features/office/crazy/rules/types.ts';
-import type { CrazyBlock, CrazyEvent, CrazyInput, CrazyItem, CrazyKit, CrazyMatch, CrazyMode } from '../../src/features/office/crazy/rules/types.ts';
+import type { CrazyBlock, CrazyEvent, CrazyInput, CrazyItem, CrazyKit, CrazyMapId, CrazyMatch, CrazyMode } from '../../src/features/office/crazy/rules/types.ts';
 
 export const IDLE: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
 export type Presses = Partial<Record<number, Partial<CrazyInput>>>;
 
-export interface ArenaOptions { mode?: CrazyMode; teams?: (0 | 1)[]; kits?: CrazyKit[]; seed?: number }
+export interface ArenaOptions { mode?: CrazyMode; teams?: (0 | 1)[]; kits?: CrazyKit[]; seed?: number; map?: CrazyMapId }
+
+/** 맵 안의 칸 번호 모두. */
+export const inside = ({ w, h }: { w: number; h: number }): number[] => Array.from({ length: w * h }, (_, i) => cellOf(i % w, Math.floor(i / w)));
 
 /** 블록도 아이템도 없는 판. 사람은 서로 멀리 떨어진 시작 자리에 선다. */
 export function arena(players = 2, options: ArenaOptions = {}): CrazyMatch {
   const match = createCrazyMatch({
-    seed: options.seed ?? 7, mode: options.mode ?? 'solo', map: 'office', tune: { ...CRAZY_TUNE },
+    seed: options.seed ?? 7, mode: options.mode ?? 'solo', map: options.map ?? 'office', tune: { ...CRAZY_TUNE },
     players: Array.from({ length: players }, (_, i) => ({ team: options.teams?.[i] ?? (i % 2 ? 1 : 0), kit: options.kits?.[i] ?? 'none' })),
   });
-  match.blocks.fill(0);
-  match.items.fill(0);
+  for (const cell of inside(match)) { match.blocks[cell] = 0; match.items[cell] = 0; }
   match.tune.poopFrom = 0; // 시작하자마자 던지지 못하는 규칙은 그것을 보는 시험에서만 켠다
   return match;
 }

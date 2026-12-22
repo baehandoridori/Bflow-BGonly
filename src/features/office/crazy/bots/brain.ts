@@ -8,7 +8,7 @@
 import { nextRandom } from '../../../playground/arcade/games/prng.ts';
 import { blastArms, eachArmCell } from '../rules/blast.ts';
 import { closeTick, puffReach } from '../rules/gas.ts';
-import { CRAZY_WINDOWS } from '../rules/maps.ts';
+import { CRAZY_MAPS } from '../rules/maps.ts';
 import { poopWait } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, ITEM, cellOf, inCrazy } from '../rules/types.ts';
@@ -204,7 +204,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     const hits = Array.from({ length: CRAZY_CELLS }, (_, cell) => (routes.refuge(cell) < 0 || (dead.get(cell) ?? 0) > match.tick ? 0 : boxesFrom(match, cast, p, cell)));
     const hunt = style.near + nerve(match, p) * (hits.some((n) => n >= 1) ? 0.8 : 3), bored = Math.min(26, Math.max(0, match.tick - movedAt - 20) * 0.35);
     if (match.tick >= tasteUntil) {
-      taste = Array.from({ length: CRAZY_CELLS }, () => roll() * knobs.noise);
+      taste = Array.from({ length: CRAZY_CELLS }, (_, cell) => (xOf(cell) < match.w && zOf(cell) < match.h ? roll() * knobs.noise : 0));
       tasteUntil = match.tick + 70 + Math.floor(roll() * 60);
     }
     /** 가던 곳은 조금 더 좋게, 서 있는 자리는 오래 서 있을수록 싫게 친다 — 적과 겹쳐 서면 그 자리가 늘 가장 좋아 보여 떠나지 않는다. */
@@ -346,7 +346,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     if (!match.tune.puffs || match.tick < p.puffAt || match.tick < nextAt) return REST;
     nextAt = match.tick + 14;
     let best = -1, top = 0;
-    CRAZY_WINDOWS.forEach((x, i) => {
+    CRAZY_MAPS[match.map].windows.forEach((x, i) => {
       const reach = puffReach(match.blocks, x);
       let value = 0;
       for (const q of match.players) {

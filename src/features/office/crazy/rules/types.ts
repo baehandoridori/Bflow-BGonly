@@ -2,13 +2,19 @@
  * 미친놈들 아케이드 — 판의 모양. 규칙(rules/) · 연습 상대(bots/) · 화면(render/ · ui/)이 모두 이 모양 하나를 본다.
  *
  * 판(CrazyMatch)은 JSON 으로 그대로 오갈 수 있는 값만 가진다. 시각은 모두 틱(1/60초)이고, 자리는 칸의 가운데가 정수다
- * (가로 0~14, 세로 0~12). 화면 · 시계 · 밖의 무작위를 모르므로 같은 씨앗과 같은 입력이면 언제나 같은 판이 된다 — 나중에 인터넷으로
+ * (가로 0~w-1, 세로 0~h-1). 화면 · 시계 · 밖의 무작위를 모르므로 같은 씨앗과 같은 입력이면 언제나 같은 판이 된다 — 나중에 인터넷으로
  * 같이 하게 되면 이 성질 위에 얹는다(설계 §9).
  */
 
-export const CRAZY_W = 15;
-export const CRAZY_H = 13;
+/**
+ * 칸 번호를 매기는 폭과 높이 = 가장 큰 맵의 크기. 맵마다의 크기는 CrazyMatch 의 w · h 이고, 작은 맵은 왼쪽 위에 놓여 그 바깥이 모두
+ * 막힌 칸이다. 그래서 걷기 · 줄기 · 던지기는 맵의 크기를 따로 묻지 않아도 판 밖으로 나가지 않는다.
+ */
+export const CRAZY_W = 23;
+export const CRAZY_H = 17;
 export const CRAZY_CELLS = CRAZY_W * CRAZY_H;
+/** 맵의 크기(칸). 둘 다 홀수다. */
+export interface CrazySize { w: number; h: number }
 /** 1초의 틱 수. */
 export const CRAZY_TPS = 60;
 export const cellOf = (x: number, z: number): number => x + z * CRAZY_W;
@@ -40,7 +46,7 @@ export const ITEM = { none: 0, beaker: 1, potato: 2, poop: 3, slipper: 4, mh: 5,
 export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4 } as const;
 
 export type CrazyMode = 'solo' | 'team';
-export type CrazyMapId = 'office' | 'store' | 'terrace';
+export type CrazyMapId = 'office' | 'store' | 'terrace' | 'ship' | 'roof';
 /** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개. */
 export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop';
 
@@ -184,7 +190,7 @@ export interface CrazyOver {
   winner: number;
 }
 
-export interface CrazyMatch {
+export interface CrazyMatch extends CrazySize {
   tick: number;
   rng: number;
   nextId: number;

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { crazyAwards } from '../src/features/office/crazy/rules/awards.ts';
 import { closeTick, gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
-import { CRAZY_WINDOWS } from '../src/features/office/crazy/rules/maps.ts';
+import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
 import { poopAim } from '../src/features/office/crazy/rules/poop.ts';
-import { CRAZY_CELLS, GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, blockAt, item, itemAt, near, put, run, tap } from './helpers/crazyMatch.ts';
 
@@ -248,9 +248,22 @@ test('2분 30초에 바깥 겹이 차고 6초마다 한 겹씩 좁아져 한가�
   assert.equal(gasOf(match, GAS.close).length, 52);
   match.players.forEach((p) => { p.safeUntil = 99999; });
   run(match, 11339 - 9000);
-  assert.equal(gasOf(match, GAS.close).length, CRAZY_CELLS - 1);
+  assert.equal(gasOf(match, GAS.close).length, 15 * 13 - 1);
   run(match, 1);
-  assert.equal(gasOf(match, GAS.close).length, CRAZY_CELLS);
+  assert.equal(gasOf(match, GAS.close).length, 15 * 13);
+});
+
+test('큰 판도 바깥부터 한 겹씩 좁아져 한가운데가 마지막이고, 판 밖에는 방귀가 없다', () => {
+  for (const [map, w, h, rings] of [['ship', 19, 15, 7], ['roof', 23, 17, 8]] as const) {
+    const match = arena(2, { map }), mid = [(w - 1) / 2, (h - 1) / 2] as const;
+    assert.deepEqual([closeTick(match, 0, 0), closeTick(match, w - 1, h - 1), closeTick(match, mid[0] - 1, mid[1]), closeTick(match, ...mid)], [9000, 9000, 9000 + rings * 360, 9000 + rings * 360 + 180], map);
+    for (const p of match.players) p.safeUntil = 99999;
+    startClosing(match);
+    match.tick = match.closing!.from + rings * 360 + 179;
+    assert.equal(gasOf(match, GAS.close).length, w * h - 1, map);
+    match.tick++;
+    assert.equal(gasOf(match, GAS.close).length, w * h, map);
+  }
 });
 
 test('조여 온 자리의 부서지는 블록은 아이템 없이 부서지고, 막힌 블록 · 풍선 · 아이템은 그대로다', () => {
@@ -332,7 +345,7 @@ test('진 사람은 창문을 옮겨 다니며 10초에 한 번 방구를 뀌어
   const match = ghost();
   run(match, 1, { 0: { dir: RIGHT } }); run(match, 1);
   assert.equal(match.players[0].window, 3);
-  assert.deepEqual(run(match, 1, { 0: { drop: true } }), [{ t: 'puff-warn', seat: 0, x: CRAZY_WINDOWS[3] }]);
+  assert.deepEqual(run(match, 1, { 0: { drop: true } }), [{ t: 'puff-warn', seat: 0, x: CRAZY_MAPS.office.windows[3] }]);
   run(match, 47);
   assert.equal(gasOf(match, GAS.puff).length, 0);
   assert.deepEqual(run(match, 1), [{ t: 'puff', seat: 0, x: 10, len: 6 }]);
@@ -346,7 +359,7 @@ test('진 사람은 창문을 옮겨 다니며 10초에 한 번 방구를 뀌어
 
 test('창문은 다섯이고 끝에서 더 가지 않는다', () => {
   const match = ghost();
-  assert.equal(CRAZY_WINDOWS.length, 5);
+  assert.equal(CRAZY_MAPS.office.windows.length, 5);
   for (let i = 0; i < 9; i++) { run(match, 1, { 0: { dir: LEFT } }); run(match, 1); }
   assert.equal(match.players[0].window, 0);
 });
@@ -374,7 +387,7 @@ test('지면 가까운 창문에 서고, 터진 직후 1초는 눌러도 듣지 
   put(match, 0, 5, 5); put(match, 1, 0, 12); put(match, 2, 14, 12);
   Object.assign(match.players[0], { state: 'caught', caughtAt: 0, popAt: 1 });
   run(match, 1);
-  assert.deepEqual([match.players[0].state, CRAZY_WINDOWS[match.players[0].window]], ['out', 4]);
+  assert.deepEqual([match.players[0].state, CRAZY_MAPS.office.windows[match.players[0].window]], ['out', 4]);
   assert.deepEqual(tap(match, 0, 'drop'), []);
   run(match, 60);
   assert.equal(tap(match, 0, 'drop').length, 1);

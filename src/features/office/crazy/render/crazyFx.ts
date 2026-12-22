@@ -3,6 +3,7 @@ import { CRAZY_TPS } from '../rules/types.ts';
 
 interface Bit { x: number; y: number; vx: number; vy: number; fall: number; size: number; color: string; born: number; life: number }
 interface Flyer { image: HTMLCanvasElement; x: number; y: number; vx: number; vy: number; spin: number; born: number; life: number }
+interface Riser { image: HTMLCanvasElement; x: number; y: number; born: number }
 /** seat: 누구의 머리 위에 뜨는지. */
 export interface CrazyWord { seat: number; text: string; x: number; y: number; color: string; born: number }
 
@@ -14,10 +15,11 @@ const WORD_ROOM = 18;
 export class CrazyFx {
   private bits: Bit[] = [];
   private flyers: Flyer[] = [];
+  private risers: Riser[] = [];
   private words: CrazyWord[] = [];
   private quake = { from: -99, size: 0 };
 
-  clear(): void { this.bits = []; this.flyers = []; this.words = []; this.quake = { from: -99, size: 0 }; }
+  clear(): void { this.bits = []; this.flyers = []; this.risers = []; this.words = []; this.quake = { from: -99, size: 0 }; }
 
   /** (x, y)에서 조각이 튄다. speed 는 초당 도트, fall 은 떨어지는 세기. */
   burst(tick: number, x: number, y: number, colors: readonly string[], count: number, speed = 70, fall = 260): void {
@@ -42,6 +44,9 @@ export class CrazyFx {
     this.flyers.push({ image, x, y, vx, vy, spin: vx < 0 ? -9 : 9, born: tick, life: 50 });
   }
 
+  /** 그림이 통 튀어 올라 말과 함께 떠오른다(주운 아이템). */
+  lift(tick: number, image: HTMLCanvasElement, x: number, y: number): void { this.risers = [...this.risers.filter((one) => one.born === tick), { image, x, y, born: tick }]; }
+
   shake(tick: number, size: number): void { if (tick - this.quake.from > 10 || size >= this.quake.size) this.quake = { from: tick, size }; }
 
   /** 지금 화면이 얼마나 밀려 있는지(도트). */
@@ -59,6 +64,13 @@ export class CrazyFx {
       g.fillStyle = b.color;
       g.fillRect(Math.round(b.x + b.vx * t), Math.round(b.y + b.vy * t + b.fall * t * t), b.size, b.size);
     }
+    this.risers = this.risers.filter((r) => now < r.born + WORD_LIFE);
+    for (const r of this.risers) {
+      const t = (now - r.born) / WORD_LIFE, size = t < 0.12 ? 0.5 + t * 7.5 : t < 0.24 ? 1.4 - (t - 0.12) * 3.3 : 1, w = Math.round(r.image.width * size), h = Math.round(r.image.height * size);
+      g.globalAlpha = Math.max(0, Math.min(1, (1 - t) * 3));
+      g.drawImage(r.image, Math.round(r.x - w / 2), Math.round(Math.max(h / 2, r.y - 4 - 14 * (1 - (1 - t) ** 3)) - h / 2), w, h);
+    }
+    g.globalAlpha = 1;
     for (const f of this.flyers) {
       const t = (now - f.born) / CRAZY_TPS;
       g.save();
