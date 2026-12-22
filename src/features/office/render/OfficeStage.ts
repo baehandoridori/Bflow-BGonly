@@ -2773,7 +2773,7 @@ export class OfficeStage {
     // (돌려 두기가 의도 — render/BaePlay.ts 의 GYM_ 머리말).
     const playingFX=lab?.frame(this.walker,this.playPeople(),this.reduce,this.deco.getState().edit.on,this.pace.maxFps!==undefined)??false;
     if(lab?.flushed)this.backFromFlight();
-    this.sinkBowls();
+    this.shakeBowls();
     const held = this.holdStill() || lab?.held || !!this.iceSelf, seated = this.seatId !== null;
     if(playingFX)this.mustDraw=true;
     const pressed = held ? { x: 0, z: 0 } : officeKeyDirection(this.keys);
@@ -3686,13 +3686,13 @@ export class OfficeStage {
   // 테라스 장외·운동·점프 때에는 걷기 좌표에서 벗어난 아바타를 말풍선도 따라간다.
   private labelPose: Pick<OfficePose,'x'|'z'|'lift'|'roll'> | null = null;
 
-  /** 내려가 있는 변기들(domain/officeFlush.ts)을 옮겨 그린다. 다 솟은 것은 제자리에 되돌린다. */
-  private readonly sunkBowls = new Set<string>();
-  private sinkBowls(): void {
+  /** 물이 도는 변기들(domain/officeFlush.ts)을 흔들어 그린다. 끝난 것은 제자리에 되돌린다. */
+  private readonly shakenBowls = new Set<string>();
+  private shakeBowls(): void {
     const bowls = this.lab?.bowls();
-    if (!bowls || (!bowls.size && !this.sunkBowls.size)) return;
-    for (const [id, { y, sway }] of bowls) { this.sunkBowls.add(id); this.scene?.sinkProp(id, y, sway); }
-    for (const id of this.sunkBowls) if (!bowls.has(id)) { this.sunkBowls.delete(id); this.scene?.sinkProp(id, 0, 0); this.mustDraw = true; }
+    if (!bowls || (!bowls.size && !this.shakenBowls.size)) return;
+    for (const [id, sway] of bowls) { this.shakenBowls.add(id); this.scene?.swayProp(id, sway); }
+    for (const id of this.shakenBowls) if (!bowls.has(id)) { this.shakenBowls.delete(id); this.scene?.swayProp(id, 0); this.mustDraw = true; }
   }
 
   private startPlay(): void {

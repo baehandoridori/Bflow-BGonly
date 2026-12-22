@@ -9,8 +9,7 @@ import { invitationError, type ClubInvite } from './clubInvite';
 import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
 import { ClubLobby } from './ClubLobby';
-import { chipsWaiting, gangAction, waitKey } from '../cards/gang';
-import { gangWaitLeft } from '../cards/gangWait';
+import { gangAuto } from '../cards/gangWait';
 import { FreezeRun } from './FreezeRun';
 import { MatchFX } from './MatchFX';
 import './club.css';
@@ -20,7 +19,7 @@ const GameTable=lazy(async()=>({default:(await import('./GameTable')).GameTable}
 type Props = {
   stage: OfficeStage; invite?:ClubInvite; clearInvite:()=>void;
   /** 게임방을 닫는다. quiet: 접어 둔 채 방이 사라져 닫는 것(열어 둔 옆 패널 · 포커스를 건드리지 않는다). */
-  onDone:(quiet?:boolean)=>void; userId:string; name:string; avatar?:string;
+  onDone:(quiet?:boolean)=>void; userId:string; name:string; avatar?:string; walk?:string;
   users:readonly Profile[]; chat?:ReactNode; quickChat?:QuickChat; onRoom:(room?:ClubRoom)=>void;
   /**
    * 대기실을 접어 두었나(파티 구함 — v1.170.0, 한솔 결정 13). 접어 둔 동안은 사무실을 그대로 돌아다니고 위쪽에 작은 표만 남는다. 방을 만들거나
@@ -31,9 +30,9 @@ type Props = {
   onNotice?:(text:string)=>void;
 };
 
-export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,users,chat,quickChat,onRoom,folded=false,onFold,onNotice}:Props){
+export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,walk,users,chat,quickChat,onRoom,folded=false,onFold,onNotice}:Props){
   const [rooms,refresh]=useState(()=>{
-    configureClub({id:userId,name,avatar},users);
+    configureClub({id:userId,name,avatar,walk},users);
     return readRooms();
   });
   const [error,setError]=useState('');
@@ -210,15 +209,14 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
     const t=setTimeout(()=>void send({type:'play',ply,started}),690);
     return()=>clearTimeout(t);
   },[id,bot,ply,started,send,room?.phase,host]);
-  // 거지갱스터: 칩이 다 차면 바꿀 시간을 세고 넘어간다. 재는 것은 방장의 화면 하나다. 사람이 모두 '이대로 좋아요'면 바로 넘어간다.
-  const gang=host&&room?.phase==='play'&&room.cards?.id==='gang'&&chipsWaiting(room.cards)?room.cards:undefined;
-  const settleKey=gang?waitKey(gang):'', agreed=!!gang&&room!.players.every((p,i)=>p.bot||p.offline||gang.ready[i]);
+  // 거지갱스터: 칩을 바꿀 시간이 끝나거나, 제때 뒤집지 않은 패가 있거나, 결과를 다 봤으면 넘긴다. 재는 것은 방장의 화면 하나다(gangWait.ts).
+  const auto=host&&room?.phase==='play'&&room.cards?.id==='gang'?gangAuto(room.cards,room.players):null;
   useEffect(()=>{
-    if(!settleKey||ply===undefined||!started)return;
-    const t=setTimeout(()=>void send({type:'play',ply,started,action:{type:'place',to:gangAction.settle,label:''}}),agreed?450:gangWaitLeft(gang!));
+    if(!auto||ply===undefined||!started)return;
+    const t=setTimeout(()=>void send({type:'play',ply,started,action:{type:'place',to:auto.code,label:''}}),auto.ms);
     return()=>clearTimeout(t);
-  // gang 은 ply 와 함께 바뀐다.
-  },[settleKey,agreed,ply,started,send]);
+  // 같은 기다림(key)이면 그사이 화면이 다시 그려져도 처음에 건 것을 그대로 둔다.
+  },[auto?.key,ply,started,send]); // eslint-disable-line react-hooks/exhaustive-deps
   const reconnect=room?.players.find(p=>p.offline);
   const freezeEnd=room?.game==='freeze'&&room.phase==='result'&&[1,2].includes(room.resultCode);
   const leaving=room?leaveWord(room,clientId):'';
@@ -249,7 +247,7 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={winner=>void send({type:'finish',winner})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>{leaving}</button></>:
       room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>
-        <CardTable speech={speech} key={room.started} room={room} state={room.cards} send={send} close={close}/>
+        <CardTable speech={speech} talk={quickChat?.lines} userId={userId} key={room.started} room={room} state={room.cards} send={send} close={close}/>
       </Suspense>:room.state&&(room.phase==='play'||room.state.winners!==null)?
         <Suspense fallback={<div className="club-summary">게임판 준비 중…</div>}>
           <GameTable speech={speech} key={room.started} room={room} state={room.state} send={send} close={close}/>

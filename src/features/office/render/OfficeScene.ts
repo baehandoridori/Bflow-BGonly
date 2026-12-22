@@ -1446,7 +1446,7 @@ export class OfficeScene {
    * lift 는 바닥에서 뜬 높이(방구를 뀔 때의 들썩임 · 들림 · 날아감), roll 은 그림을 화면에서 돌리는 각(라디안 — 몸의 가운데를 축으로
    * 눕히고 굴린다). 그림자는 바닥에 남고, 높이 뜰수록 작아진다.
    */
-  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'> & {streetFall?: boolean; gone?: boolean}, seated = false, lift = 0, roll = 0): void {
+  placePerson(person: OfficePerson, walker: Pick<OfficeWalker, 'x' | 'z' | 'dir' | 'moving' | 'walkT'> & {streetFall?: boolean; gone?: boolean; small?: number}, seated = false, lift = 0, roll = 0): void {
     // 그림은 화면에서 보이는 쪽으로 고른다: 돌려 본 화면에서 카메라를 등지고 걸으면 등이 보인다.
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
@@ -1454,7 +1454,12 @@ export class OfficeScene {
       for (const ghost of [person.through, person.throughGlass, person.cast]) if (ghost) (ghost.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
     }
-    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) (body.material as ShaderMaterial).uniforms.rot.value = roll;
+    const small = walker.small ?? 1;
+    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) {
+      const { rot, size } = (body.material as ShaderMaterial).uniforms;
+      rot.value = roll;
+      if (size.value.x !== small) size.value.set(small, 1.5 * small);
+    }
     person.mesh.position.set(walker.x, (seated ? SEATED_DROP : 0) + lift, walker.z);
     person.shadow.position.set(walker.x, 0.02, walker.z);
     const shade = officeLiftShade(lift);
@@ -1464,7 +1469,7 @@ export class OfficeScene {
       this.layShadow(person.shadow);
     }
     // 사람을 그릴지는 한 곳에서 정한다: 지금 보는 공간(실내 · 테라스)에 서 있는 사람만 그린다(domain/officeSpaces.ts 의 officeSpaceShown).
-    // 변기와 함께 다 내려간 사람(gone)도 그리지 않는다.
+    // 변기로 다 빨려 내려간 사람(gone)도 그리지 않는다.
     const shown = !walker.gone && this.spaceShows(walker.x, walker.z);
     person.mesh.visible = shown;
     person.shadow.visible = shown && !seated && !walker.streetFall;
@@ -1768,10 +1773,10 @@ export class OfficeScene {
     this.propGroups.get(id)?.position.set(centerX, 0, centerZ);
   }
 
-  /** 가구 하나를 제자리에서 y 만큼 내리고(음수) sway 만큼 옆으로 흔든다(변기 — domain/officeFlush.ts). 0, 0 이면 제자리다. */
-  sinkProp(id: string, y: number, sway: number): void {
+  /** 가구 하나를 제자리에서 sway 만큼 옆으로 흔든다(변기 — domain/officeFlush.ts). 0 이면 제자리다. */
+  swayProp(id: string, sway: number): void {
     const group = this.propGroups.get(id), spot = this.propSpots.get(id);
-    if (group && spot) group.position.set(spot.x + sway, y, spot.z);
+    if (group && spot) group.position.set(spot.x + sway, 0, spot.z);
   }
 
   /** 가구 하나의 그려진 묶음(실험실이 숨바꼭질 변장 등에 쓴다). 없으면 null. */

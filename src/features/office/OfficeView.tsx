@@ -124,6 +124,7 @@ import { useOfficeKit } from './ui/useOfficeKit';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
 import { paintOfficeCanvas } from './ui/OfficePixelPane';
+import { walkSheet } from './club/walkSheet';
 import { officeArtShown, type OfficeArt } from './domain/officeSprite';
 
 function portrait(art: OfficeArt | null | undefined) {
@@ -1006,8 +1007,9 @@ export default function OfficeView() {
   const board = open?.type === 'board' ? open.board : null;
   // 내 책상 패널이 열려 있는 동안에는 무대가 키와 누르기를 받지 않는다: 바로 여는 단추와 방구 단추도 감춘다.
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
-  const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar)})) : [],[members,club]);
+  const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar), ...(person.avatar?{walk:walkSheet(person.avatar)}:{})})) : [],[members,club]);
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
+  const myWalk = useMemo(()=>club && art ? walkSheet(art.getState().avatar) : undefined,[art,club]);
   // quiet: 접어 둔 채 방이 사라져 닫는 것 — 그 사이 열어 둔 옆 패널과 포커스는 그대로 둔다.
   const leaveClub = useCallback((quiet?: boolean)=>{ setJoinInvite(undefined); setClub(false); setClubFolded(false); if (!quiet) { setSide(null); focusStage(); } },[focusStage]);
   /** 게임방 대기실을 접고 펴기(파티 구함). 펼 때는 접어 둔 사이 사무실에서 연 것을 닫는다 — 게임방이 사무실을 덮는다. */
@@ -1053,7 +1055,7 @@ export default function OfficeView() {
           if (!setOfficeRecordBadge(userId, next)) say('칭호를 저장하지 못했어요. 달성한 과제인지 확인하고 다시 시도해 주세요.');
         } } : null} design={canEdit}/>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
-        users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
+        users={profiles} avatar={myPortrait} walk={myWalk} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
         folded={clubFolded} onFold={foldClub} onNotice={say}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} covered={open !== null} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">

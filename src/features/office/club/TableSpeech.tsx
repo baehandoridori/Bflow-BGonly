@@ -11,9 +11,11 @@ type Props = {
   speech:TableLine;
   view?:RefObject<ReturnType<typeof createTable>|null>;
   seats?:RefObject<HTMLDivElement|null>;
+  /** 사람이 판 위를 돌아다닌다(거지갱스터): 말풍선이 떠 있는 동안 얼굴을 따라간다. */
+  walking?:boolean;
 };
 
-export function TableSpeech({room,speech,view,seats}:Props){
+export function TableSpeech({room,speech,view,seats,walking}:Props){
   const ref=useRef<HTMLDivElement>(null);
   const seat=room.players.findIndex(p=>p.id===speech.userId);
   const player=room.players[seat]??room.spectators.find(p=>p.id===speech.userId);
@@ -44,6 +46,15 @@ export function TableSpeech({room,speech,view,seats}:Props){
     if(view){
       // 같은 프레임에 판을 처음 연 경우에도 Three.js 초기화 후 연결한다.
       frame=requestAnimationFrame(()=>{stop=view.current?.watchFace(seat,place)});
+    }else if(walking){
+      let seen='';
+      const follow=()=>{
+        const face=stage.querySelector('[data-body="'+seat+'"]')?.getBoundingClientRect();
+        const spot=face?[face.left,face.top,face.width].map(Math.round).join():'';
+        if(face&&spot!==seen){seen=spot;place({x:face.left+face.width/2,y:face.top+face.height*.3,half:face.width*.46})}
+        frame=requestAnimationFrame(follow);
+      };
+      follow();
     }else{
       const portrait=seats?.current?.children[seat]?.querySelector('canvas');
       if(!portrait)return ()=>size.disconnect();
@@ -57,7 +68,7 @@ export function TableSpeech({room,speech,view,seats}:Props){
       stop=()=>observer.disconnect();
     }
     return ()=>{size.disconnect();cancelAnimationFrame(frame);stop?.()};
-  },[seat,view,seats,speech.clientId,speech.stack?.length,room.id]);
+  },[seat,view,seats,walking,speech.clientId,speech.stack?.length,room.id]);
 
   if(!player)return null;
   return <div key={speech.clientId} ref={ref} className={'bt-speech'+(seat<0?' is-watching':'')}>
