@@ -96,6 +96,24 @@
     box-shadow:-4px 0 6px #0002; outline-offset:-3px;
   }
 }
+/* 가로로 스크롤되는 메뉴 밖에 둬 좁은 화면에서도 톱니바퀴 바로 아래에 보인다. */
+.office-main > .office-first-person {
+  position:absolute; top:54px; right:12px; display:inline-flex; align-items:center; gap:6px;
+  padding-inline:10px; border-color:rgb(var(--color-accent-sub)); white-space:nowrap;
+}
+.office-first-person > svg { color:rgb(var(--color-accent-sub)); }
+.office-first-person:hover, .office-first-person[data-active] {
+  border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));
+}
+.office-first-person:hover > svg, .office-first-person[data-active] > svg { color:inherit; }
+@container officeStage (max-width:880px) {
+  .office-main > .office-first-person { top:62px; }
+}
+@container officeStage (max-width:590px) {
+  /* 공기 표시가 오른쪽으로 오면 한 줄 내린다. */
+  .office-main > .office-first-person { top:92px; }
+  .office-main:has(> .office-first-person) > .or-dismiss { top:132px; }
+}
 .office-street-credit {
   position:absolute; left:12px; bottom:49px; pointer-events:none;
   padding:3px 7px; color:#f2f4ff; background:rgb(15 17 23 / 80%); border-radius:5px;
@@ -107,7 +125,7 @@
   background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent));
 }
 .office-options .office-lookout-enter:hover { background:rgb(var(--color-accent) / .88); }
-/* 채팅, 날씨 등은 구독 상태를 유지한 채 난간을 보는 동안만 감춘다. */
+/* 채팅, 날씨 등은 구독 상태를 유지한 채 풍경 사진을 보는 동안만 감춘다. */
 .office-main:has(> .office-lookout) > :not(.office-stage, .office-street-credit, .office-lookout) { display:none; }
 .office-view .office-main:has(> .office-lookout) > .office-street-credit {
   bottom:10px; left:10px; max-width:calc(100% - 20px);

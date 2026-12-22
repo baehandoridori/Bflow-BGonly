@@ -797,7 +797,7 @@ test('the stage: Shift goes with the press, a dragged group is moved piece by pi
   assert.match(stage, /if \(!press\.act\) return true;[\s\S]{0,700}?else if \(key === 'all'\) this\.deco\.pickAll\(this\.walker\);\r?\n\s*else if \(key === 'copy'\) this\.deco\.duplicateSelected\(\);/);
   // (with the view turned — piece 3-6 — an arrow moves the lot toward that side of the screen, by the rule the walking keys use)
   assert.match(stage, /if \(!nudge \|\| this\.deco\.getState\(\)\.picked\.length < 2\) return false;\r?\n\s*const toward = officeTurnPointBack\(this\.builtTurn, nudge\[0\], nudge\[1\]\);\r?\n\s*return event\.repeat \|\| this\.deco\.nudge\(toward\.x, toward\.z\);/);
-  assert.match(stage, /const input = this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
+  assert.match(stage, /const input = this\.firstPerson \? terraceWalkInput\(this\.firstPerson, pressed\)\s*: this\.builtTurn === 0 \? pressed : officeTurnPointBack\(this\.builtTurn, pressed\.x, pressed\.z\);/);
   for (const turn of OFFICE_TURNS) {
     for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
       const toward = officeTurnPointBack(turn, dx, dz);

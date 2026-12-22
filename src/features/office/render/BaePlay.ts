@@ -287,7 +287,7 @@ export class BaePlay {
   }
   get away(){return this.myFlightAge>=RECOVER}
   get landing(){const age=this.myFlightAge;return age>=IMPACT&&age<RECOVER}
-  // 카메라는 내 장면을 우선하고, 내가 바닥에 있으면 가장 최근에 던져진 사람을 따른다.
+  // 보도 그림자와 알림용. 다른 사람이 날아가도 내 카메라는 움직이지 않는다.
   private get focusedFlight(){
     const own=this.flights.get(this.me);
     if(own)return own;
@@ -306,12 +306,12 @@ export class BaePlay {
     if(id===this.me)this.send({v:1,k:'e',a:'jump'});
     this.wake();
   }
-  // 카메라 옵션을 저장하거나 돌림 상태를 바꾸지 않고 장외 장면에서만 보도를 따라간다.
+  // 내 장외 연출에만 보도를 따라간다. 동료의 낙하는 그 사람이 복귀할 때까지 남아 있을 수 있다.
   track(){
-    const f=this.focusedFlight;
+    const f=this.flights.get(this.me);
     if(!f || this.reduced)return null;
-    const age=Math.max(0,this.now-f.start), end=RETURN;
-    const follow=smooth((age-.24)/.96)*(this.flying?1:smooth((end-age)/.56));
+    const age=Math.max(0,this.now-f.start);
+    const follow=smooth((age-.24)/.96);
     return {...fallAt(f,age,false),follow};
   }
   get down(){return (this.resting.has(this.me)&&this.now-this.downSince<2)||this.scorching(this.me)}
@@ -670,10 +670,12 @@ export class BaePlay {
     if(jump!==undefined&&!base)return {...(current??p),lift:(this.reduced?.3:.94)*parabola(clamp01((this.now-jump)/JUMP)),roll:0};
     return base;
   }
-  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined,spins?:readonly (Point & {angle:number;lift:number;speed:number})[]){
+  draw(camera:PerspectiveCamera,canvas:HTMLCanvasElement,me:OfficeWalker,outside:boolean,pixels:OfficePixels,peerPixels?:(id:string)=>OfficePixels|undefined,spins?:readonly (Point & {angle:number;lift:number;speed:number})[],firstPerson=false){
     const fx=this.fx;
     if(fx.width!==canvas.width||fx.height!==canvas.height){fx.width=canvas.width;fx.height=canvas.height}
     const ctx=fx.getContext('2d')!;ctx.clearRect(0,0,fx.width,fx.height);
+    // 눈높이에서는 발이 카메라 바로 밑에 있어 화면상 키로 효과 크기를 계산할 수 없다.
+    if(firstPerson)return;
     const project=(p:Point,h=0,up=0)=>{
       const v=new Vector3(p.x,h,p.z).applyMatrix4(camera.matrixWorldInverse);
       v.y+=up;v.applyMatrix4(camera.projectionMatrix);

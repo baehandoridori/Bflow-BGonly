@@ -115,7 +115,7 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, ExternalLink, Gamepad2, Settings, ShieldOff, Trophy } from 'lucide-react';
+import { Camera, ExternalLink, Gamepad2, ScanEye, Settings, ShieldOff, Trophy, Undo2 } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { readOfficeRecordBadge, subscribeOfficeRecordBadge, setOfficeRecordBadge } from './domain/officeRecordBadge';
@@ -160,6 +160,8 @@ const noNotice = () => NOTICE_LOADING;
 // 뒤에서부터 말줄임이라, 걷기와 달리기를 앞에 둔다). 방향키로도 걷지만 자리가 모자라 화면 읽기 글(무대의 aria-label)에만 적는다.
 // 방구(G)와 보드(1~3)는 바로 옆에 단추가 있고, 창문 · 문 · 앉기는 가까이 가면 F 줄이 알려 준다 — 여기에 다시 적지 않는다.
 const WALK_HINT = 'WASD로 걷기 · Shift로 달리기 · 바닥을 눌러 이동 · Q · E로 돌려 보기';
+const TERRACE_WALK_HINT = 'WASD로 걷기 · 휠로 최대 확대 후 한 칸 더 올리면 1인칭';
+const FIRST_PERSON_HINT = 'WASD 이동 · 우클릭 드래그나 Q/E로 둘러보기 · 휠 내리기 또는 Esc로 복귀';
 /** 같이 있기가 켜져 있을 때만 위의 줄 뒤에 붙는다. */
 const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
 /**
@@ -167,6 +169,9 @@ const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
  * 겹친 사람 안내를 밀어내지 않는다(화면 읽기 글에는 늘 적혀 있다).
  */
 const JUMP_HINT = ' · Space로 점프';
+const WALK_LABEL = 'WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.';
+const STAGE_KEYS_LABEL = '숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. L을 누르면 라이터를 켜고, 방구가 짙은 곳에서 켜면 방구에 불이 붙습니다.';
+const FIRST_PERSON_LABEL = '테라스 1인칭 시점입니다. WASD나 방향키로 걷고, 마우스 오른쪽 버튼을 누른 채 움직여 둘러봅니다. 휠을 아래로 굴리거나 Esc를 누르면 돌아옵니다. 실내로 들어가면 3인칭으로 바뀝니다.';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
 const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. 벤치프레스로 힘을 키우면 더 멀리 밀고, 부딪힌 동료와 의자도 밀려납니다. 돌아가기 전 가까이서 F를 누르면 다시 잡습니다. Esc로 끌기를 취소합니다. 앉아 있는 동료는 눌러서 인사합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
 /** 내 캐릭터 패널이 열려 있을 때의 아래 줄 — 보고 있는 탭에 맞춘다(패널의 onTab, 패널이 열릴 때는 늘 '그림 · 옷장'). */
@@ -210,6 +215,7 @@ export default function OfficeView() {
   const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
   const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
   const [photo,setPhoto] = useState(false);
+  const [firstPerson, setFirstPerson] = useState(false);
   const [lookout, setLookout] = useState<{ stage: OfficeStage; room: number } | null>(null);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
@@ -768,9 +774,13 @@ export default function OfficeView() {
   const [roomAt, setRoomAt] = useState(-1);
   const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
   const roomTitle = problem === 'none' && rooms ? officeRoomTitle(rooms, roomAt) : '';
-  // 난간 시점은 지금 보고 있는 무대에만 속한다. 배경이나 방, 무대가 바뀌면 다음 진입까지 꺼 둔다.
-  const canLookOut = showStreetCredit && rooms?.[roomAt]?.kind === 'terrace' && problem === 'none'
-    && !!store && !!art && !missed && !editing && !photo && !club && !open;
+  // 걷는 시점은 실제 테라스 어디서나 쓴다. 사진 구도만 서교동 전용이다.
+  const canWalkTerrace = rooms?.[roomAt]?.kind === 'terrace' && problem === 'none'
+    && !!store && !!art && !missed && !editing && !photo && (!club || clubFolded) && !open;
+  useEffect(() => {
+    if (firstPerson && !canWalkTerrace) activeStage?.setFirstPerson(false);
+  }, [activeStage, firstPerson, canWalkTerrace]);
+  const canLookOut = showStreetCredit && canWalkTerrace && !club;
   const lookingOut = canLookOut && side === null && lookout?.room === roomAt && lookout.stage === activeStage ? activeStage : null;
   const returnFromLookout = useRef(false);
   useEffect(() => {
@@ -877,6 +887,10 @@ export default function OfficeView() {
         onSmoke: setSmoking,
         plays: playsRef.current, onActMenu: actSignal.setMenu, onActAt: actSignal.setAt,
         onRoom: setRoomAt,
+        onFirstPerson: on => {
+          setFirstPerson(on);
+          if (on) setSide(current => current === 'view' ? null : current);
+        },
         userName: userNameRef.current, seatNames: seatNamesRef.current,
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
         members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
@@ -920,6 +934,7 @@ export default function OfficeView() {
       setJoinInvite(undefined);
       window.removeEventListener('bae:club',enterClub);
       setActiveStage(null);
+      setFirstPerson(false);
       setLights(null);
       setClub(false);
       setClubFolded(false);
@@ -1027,6 +1042,7 @@ export default function OfficeView() {
   return (
     <section className="office-view" aria-label="사무실">
       {optionsOpen && <OfficeOptions lights={lightControls} onClose={closeOptions} onLookout={canLookOut && activeStage ? () => {
+        activeStage.setFirstPerson(false);
         setSide(null);
         setLookout({ stage: activeStage, room: roomAt });
       } : undefined}/>}
@@ -1047,7 +1063,7 @@ export default function OfficeView() {
           role="application"
           tabIndex={lookingOut ? -1 : 0}
           aria-hidden={lookingOut ? true : undefined}
-          aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. L을 누르면 라이터를 켜고, 방구가 짙은 곳에서 켜면 방구에 불이 붙습니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
+          aria-label={`사무실 화면. ${firstPerson ? FIRST_PERSON_LABEL : WALK_LABEL} Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. ${STAGE_KEYS_LABEL}${live.on && !firstPerson ? PEOPLE_LABEL : ''}`}
         />
         {showStreetCredit && rooms?.[roomAt]?.kind === 'terrace' && <small className="office-street-credit">
           © OpenStreetMap contributors · openstreetmap.org/copyright
@@ -1079,7 +1095,7 @@ export default function OfficeView() {
             </button>
           )}
           {art && store && problem === 'none' && !editing && (
-            <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide(viewOpen ? null : 'view'); }}>
+            <button type="button" className="office-view-toggle" aria-pressed={viewOpen} onClick={(event) => { keepMyDesk(); activeStage?.setFirstPerson(false); pressed(event); setSide(viewOpen ? null : 'view'); }}>
               시점
             </button>
           )}
@@ -1124,6 +1140,14 @@ export default function OfficeView() {
             </button>
           )}
         </div>
+        {canWalkTerrace && activeStage && !lookingOut && (
+          <button type="button" className="office-bae-toggle office-first-person" data-active={firstPerson || undefined}
+            title={firstPerson ? '휠을 아래로 굴리거나 Esc로 돌아가기' : '1인칭으로 걷기 · 휠로 최대 확대 후 한 칸 더 올려도 돼요'}
+            onClick={() => { activeStage.setFirstPerson(!firstPerson); focusStage(); }}>
+            {firstPerson ? <Undo2 size={16} aria-hidden/> : <ScanEye size={16} aria-hidden/>}
+            {firstPerson ? '3인칭으로' : '난간에서 보기'}
+          </button>
+        )}
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}
         {/* 마우스로도 뀔 수 있게(G 와 같다). 누를 때마다 한 번이다. 담배(C)는 물고, 한 번 더 누르면 끈다. */}
         {quickShown && (
@@ -1138,7 +1162,10 @@ export default function OfficeView() {
           {/* 꾸미는 동안에는 방금 한 일을 여기서 알린다(무대 바로 아래라 눈이 가는 자리다). 저장하지 못했다는 알림은 그보다 먼저 보인다(잠깐). */}
           {problem === 'none' && !missed && (editing
             ? <p className="office-hint" role="status">{notice || edit?.message || OFFICE_TOOL_HINTS[edit?.tool ?? 'prop']}</p>
-            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINTS[charTab] : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT) : WALK_HINT + (live.on ? TALK_HINT : '') + JUMP_HINT)}</p>)}
+            : <p className="office-hint" role="status">{notice || (charOpen ? CHAR_HINTS[charTab] : deskOpen ? (hasMyDesk ? OFFICE_MYDESK_HINT : OFFICE_MYDESK_NONE_HINT)
+              : firstPerson ? FIRST_PERSON_HINT
+              : canWalkTerrace ? TERRACE_WALK_HINT + (live.on ? ' · Enter로 채팅' : '')
+              : WALK_HINT + (live.on ? TALK_HINT : '') + JUMP_HINT)}</p>)}
           {quickShown && (
             <nav className="office-quick" aria-label="바로 열기">
               {OFFICE_QUICK_TARGETS.map((entry) => (

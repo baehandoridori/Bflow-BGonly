@@ -97,6 +97,8 @@ test('while dragging, the picked direction changes a little past the middle: a h
 test('the wheel: one notch is one step — up is nearer, down is farther; small rolls are gathered, and turning back starts over', () => {
   assert.deepEqual(officeViewWheelStep(0, -100), { near: 1, rest: 0 });
   assert.deepEqual(officeViewWheelStep(0, 100), { near: -1, rest: 0 });
+  assert.deepEqual(officeViewWheelStep(0, -3, 1), { near: 1, rest: 0 });
+  assert.deepEqual(officeViewWheelStep(0, 1, 2), { near: -1, rest: 0 });
   assert.deepEqual(officeViewWheelStep(0, 20), { near: 0, rest: 20 });
   assert.deepEqual(officeViewWheelStep(40, 20), { near: -1, rest: 0 });
   assert.equal(officeViewWheelStep(0, 5000).near, -1, 'one roll is one step at most');

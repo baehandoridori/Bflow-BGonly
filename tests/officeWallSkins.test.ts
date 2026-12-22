@@ -556,7 +556,7 @@ test('the stage keeps drawing while a leaf folds, and rebuilds the room when a m
   // (the fourth argument — me and the camera — is how a shut leaf that would hide me is opened: tests/officeWallKindsVerify.test.ts)
   // (the first — everybody who walks about, me first: tests/officePeopleStage.test.ts)
   assert.match(stage, /const focusAt = this\.chairs\.pose\(this\.myId\) \?\? this\.walker;/);
-  assert.match(stage, /const leafing = this\.scene\.stepDoors\(\[this\.walker, \.\.\.\(this\.people\?\.walkers\(\) \?\? \[\]\), \.\.\.this\.chairs\.poses\(\)\], dt, this\.reduce, \{ me: focusAt, eye: pose\.position \}\);/);
+  assert.match(stage, /const leafing = this\.scene\.stepDoors\(\[this\.walker, \.\.\.\(this\.people\?\.walkers\(\) \?\? \[\]\), \.\.\.this\.chairs\.poses\(\)\], dt, this\.reduce, walk \? undefined : \{ me: focusAt, eye: pose\.position \}\);/);
   assert.match(stage, /before\.wallSkins !== layout\.wallSkins/);
   // while painting materials the walls stand (the wall tool never drops them), so a stroke is seen at once
   assert.match(stage, /scene\.setWallsAllDown\(state\.edit\.on && tool !== 'wall'\);/);
