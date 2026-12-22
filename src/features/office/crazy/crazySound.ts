@@ -1,0 +1,127 @@
+/**
+ * 소리. 파일 없이 그 자리에서 만들어 낸다(설계 §7.5). 판의 일(events)을 듣기만 한다.
+ * 브라우저는 사람이 누른 뒤에만 소리를 허락하므로 누르기 · 키 안에서 wake() 를 부른다. 소리를 낼 수 없는 PC 라면 조용히 넘어간다.
+ */
+import { ITEM } from './rules/types.ts';
+import type { CrazyEvent, CrazyMatch } from './rules/types.ts';
+
+type Wave = OscillatorType;
+
+export class CrazySound {
+  private ctx: AudioContext | null = null;
+  private out: GainNode | null = null;
+  private hiss: AudioBuffer | null = null;
+  private level = 0;
+
+  /** 0~1. 0 이면 끈 것이다. */
+  setLevel(level: number): void {
+    this.level = level;
+    if (this.ctx && this.out) this.out.gain.setTargetAtTime(level * 0.7, this.ctx.currentTime, 0.02);
+  }
+
+  wake(): void {
+    if (this.level === 0) return;
+    try {
+      if (!this.ctx) {
+        const ctx = new AudioContext(), out = ctx.createGain(), squeeze = ctx.createDynamicsCompressor();
+        out.gain.value = this.level * 0.7;
+        out.connect(squeeze).connect(ctx.destination);
+        const hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), data = hiss.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        this.ctx = ctx; this.out = out; this.hiss = hiss;
+      }
+      if (this.ctx.state === 'suspended') void this.ctx.resume();
+    } catch { this.ctx = null; }
+  }
+
+  dispose(): void { void this.ctx?.close().catch(() => undefined); this.ctx = null; this.out = null; }
+
+  /** 이번 틱의 일을 소리로. 같은 일이 겹치면 한 번만 낸다. mine 은 이 키보드로 하는 사람의 자리다. */
+  hear(match: CrazyMatch, events: readonly CrazyEvent[], mine: readonly number[]): void {
+    if (events.length === 0 || this.level === 0 || this.ctx?.state !== 'running') return;
+    const said = new Set<string>(), reach = Math.max(0, ...events.map((e) => (e.t === 'boom' ? e.reach : 0)));
+    for (const e of events) {
+      if (said.has(e.t)) continue;
+      said.add(e.t);
+      if (e.t === 'boom') this.fart(0.34 + reach * 0.075, Math.max(58, 128 - reach * 9), 0.9);
+      else if (e.t === 'drop') this.blip('sine', 250, 660, 0.075, 0.5);
+      else if (e.t === 'pick') this.chime(e.item === ITEM.mh || e.item === ITEM.pirate ? [660, 880, 1320] : [780, 1170], 0.2);
+      else if (e.t === 'caught') { this.blip('sine', 330, 95, 0.28, 0.5); this.fart(0.16, 150, 0.35, 0.05); }
+      else if (e.t === 'saved') { this.blip('sine', 320, 1250, 0.13, 0.55); this.puff(1800, 0.05, 0.25, 0.09); }
+      else if (e.t === 'popped') { this.fart(0.3, 190, 0.8); this.puff(900, 0.16, 0.6); }
+      else if (e.t === 'ride-off') this.blip('square', 940, 260, 0.24, 0.16);
+      else if (e.t === 'spray' || e.t === 'mask') this.puff(4200, 0.32, 0.4);
+      else if (e.t === 'toss') this.sweep(420, 1500, 0.34, 0.35);
+      else if (e.t === 'splat') { this.blip('sine', 150, 44, 0.2, 0.9); this.puff(520, 0.18, 0.7); }
+      else if (e.t === 'push') this.puff(340, 0.16, 0.4);
+      else if (e.t === 'break') this.puff(1300, 0.09, 0.35);
+      else if (e.t === 'crack') this.puff(800, 0.07, 0.35);
+      else if (e.t === 'puff') this.fart(0.52, 205, 0.75);
+      else if (e.t === 'close-warn') this.chime([220, 165, 220, 165], 0.16, 0.16);
+      else if (e.t === 'close') this.fart(1.1, 52, 0.75);
+      else if (e.t === 'over') {
+        const won = mine.some((seat) => match.players[seat].team === e.winner);
+        if (won) this.chime([523, 659, 784, 1047], 0.24, 0.11, 0.25);
+        else this.chime([311, 294, 277, 247], 0.3, 0.17, 0.35);
+      }
+    }
+  }
+
+  /** 준비(0) · 시작(1). */
+  start(go: 0 | 1): void { if (this.ctx?.state === 'running') this.blip('square', go ? 880 : 440, go ? 880 : 440, go ? 0.3 : 0.12, 0.13); }
+
+  // ── 소리를 만드는 것들 ──────────────────────────────────────────────────────
+
+  /** 시작부터 끝까지의 크기. */
+  private shape(at: number, seconds: number, gain: number, attack = 0.006): GainNode {
+    const node = this.ctx!.createGain();
+    node.gain.setValueAtTime(0.0001, at);
+    node.gain.exponentialRampToValueAtTime(gain, at + attack);
+    node.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+    node.connect(this.out!);
+    return node;
+  }
+
+  /** 뿌우웅: 떨리는 톱니 소리를 낮은 곳만 남기고, 구멍이 열렸다 닫히듯 세기를 흔든다. 길수록 낮게 처진다. */
+  private fart(seconds: number, pitch: number, gain: number, later = 0): void {
+    const ctx = this.ctx!, at = ctx.currentTime + later, end = at + seconds;
+    const reed = ctx.createOscillator(), flap = ctx.createOscillator(), depth = ctx.createGain(), gate = ctx.createGain(), tone = ctx.createBiquadFilter(), air = ctx.createBufferSource(), airy = ctx.createGain(), loud = ctx.createGain();
+    reed.type = 'sawtooth'; flap.type = 'square'; tone.type = 'lowpass'; tone.Q.value = 5;
+    reed.frequency.setValueAtTime(pitch * 1.7, at);
+    for (let t = 0.05; t < seconds; t += 0.035) reed.frequency.linearRampToValueAtTime(pitch * (0.84 + Math.random() * 0.34) * (1.12 - 0.34 * (t / seconds)), at + t);
+    flap.frequency.setValueAtTime(38, at); flap.frequency.linearRampToValueAtTime(17, end);
+    tone.frequency.setValueAtTime(1500, at); tone.frequency.exponentialRampToValueAtTime(430, end);
+    gate.gain.value = 0.62; depth.gain.value = 0.36; airy.gain.value = 0.22;
+    loud.gain.setValueAtTime(0.0001, at); loud.gain.exponentialRampToValueAtTime(gain, at + 0.012);
+    loud.gain.setValueAtTime(gain, at + seconds * 0.62); loud.gain.exponentialRampToValueAtTime(0.0001, end);
+    air.buffer = this.hiss; air.loop = true;
+    flap.connect(depth).connect(gate.gain);
+    reed.connect(tone); air.connect(airy).connect(tone);
+    tone.connect(gate).connect(loud).connect(this.out!);
+    for (const source of [reed, flap, air]) { source.start(at); source.stop(end + 0.02); }
+  }
+
+  /** 높이가 미끄러지는 짧은 소리. */
+  private blip(wave: Wave, from: number, to: number, seconds: number, gain: number, later = 0): void {
+    const ctx = this.ctx!, at = ctx.currentTime + later, osc = ctx.createOscillator();
+    osc.type = wave; osc.frequency.setValueAtTime(from, at); osc.frequency.exponentialRampToValueAtTime(to, at + seconds * 0.8);
+    osc.connect(this.shape(at, seconds, gain)); osc.start(at); osc.stop(at + seconds + 0.02);
+  }
+
+  /** 짧은 가락. */
+  private chime(notes: readonly number[], gain: number, gap = 0.07, seconds = 0.18): void {
+    notes.forEach((note, i) => this.blip('triangle', note, note, seconds, gain * 1.6, i * gap));
+  }
+
+  /** 바람 소리 한 줌. */
+  private puff(pitch: number, seconds: number, gain: number, later = 0): void { this.wind(pitch, pitch * 0.7, seconds, gain, later); }
+  private sweep(from: number, to: number, seconds: number, gain: number): void { this.wind(from, to, seconds, gain, 0, seconds * 0.5); }
+
+  private wind(from: number, to: number, seconds: number, gain: number, later: number, attack = 0.006): void {
+    const ctx = this.ctx!, at = ctx.currentTime + later, air = ctx.createBufferSource(), tone = ctx.createBiquadFilter();
+    air.buffer = this.hiss; air.loop = true;
+    tone.type = 'bandpass'; tone.Q.value = 1.1; tone.frequency.setValueAtTime(from, at); tone.frequency.exponentialRampToValueAtTime(to, at + seconds);
+    air.connect(tone).connect(this.shape(at, seconds, gain, attack));
+    air.start(at, Math.random() * 0.5); air.stop(at + seconds + 0.02);
+  }
+}
