@@ -26,6 +26,12 @@ export function stepCrazy(match: CrazyMatch, inputs: readonly CrazyInput[]): Cra
   match.jets = match.jets.filter((jet) => match.tick < jet.until);
   match.puffs = match.puffs.filter((puff) => match.tick < puff.until);
   if (!match.over) comeBack(match, events);
+  // 켠 틱부터 모두에게 똑같이 들어야 하므로 아무도 걷기 앞에 먼저 본다.
+  for (const p of match.players) {
+    if (p.state !== 'on' || p.kit !== 'sande' || p.slide !== 0 || !inputs[p.seat]?.use || p.held.use) continue;
+    p.kit = 'none'; p.sandeUntil = match.tick + CRAZY_FIXED.sande;
+    events.push({ t: 'sande', seat: p.seat });
+  }
   for (const p of match.players) {
     const keys = inputs[p.seat] ?? REST, input = p.slide !== 0 ? REST : p.state === 'on' && p.curse === CURSE.turn ? turned(keys) : keys;
     if (p.state === 'on') {

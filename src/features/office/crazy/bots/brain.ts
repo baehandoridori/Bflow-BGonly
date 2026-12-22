@@ -92,6 +92,8 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   /** 놓아 봤자 빠져나갈 길이 없던 칸(한동안 다시 재지 않는다). */
   const dead = new Map<number, number>();
   let sprayAt = 0, tapped = false;
+  /** 이번 입력에 비상용 키를 얹는다. 산데비스탄은 하던 걸음을 멈추지 않고 켠다. */
+  let boost = false;
   /** 칸마다의 취향(판단의 흔들림). 생각할 때마다 새로 뽑으면 제자리에서 떨므로 1~2초씩 그대로 둔다. */
   let taste: number[] = [], tasteUntil = 0;
 
@@ -113,8 +115,8 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   const spotted = new Map<number, number>();
   const viewOf = (match: CrazyMatch): CrazyView => ({
     me: seat,
-    // 뛰어오를 때마다 새로 알아챈다. 풍선 · 응가의 번호와 겹치지 않게 음수로 센다.
-    dazed: match.boss?.act === 'leap' && match.tick < match.boss.from + eyeOn(-match.boss.from).late,
+    // 뛰어오를 때마다 새로 알아챈다.
+    dazed: match.boss?.act === 'leap' && match.tick < match.boss.from + eyeOn(match.boss.id).late,
     see(b) {
       if (b.owner === seat) return b;
       let since = b.hush || CRAZY_MAPS[match.map].floor.includes(FLOOR.bush) ? spotted.get(b.id) : b.from;
@@ -251,6 +253,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       path = [];
       return;
     } else if (tryToss(match, p, routes, here, match.boss && match.boss.act !== 'leap' ? [match.boss] : free)) return;
+    boost = p.kit === 'sande' && quickNow(match, p, cast, routes, prey, view, shun);
 
     let best = -1, top = -Infinity;
     const offer = (state: number, value: number) => { if (value > top) { top = value; best = state; } };
@@ -346,6 +349,18 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       gain += nerve(match, p) * (covers[i] * 2 + (tight > 1 ? 90 : tight * 36));
     });
     return gain < 8 ? null : { cast: after, routes };
+  }
+
+  /**
+   * 산데비스탄을 켤 때인지: 그냥 두면 빠져나갈 적이 느려지면 못 빠져나가거나, 내가 피할 데가 없는데 거대 명훈카와가 느려지면 생길 때.
+   * 순한 맛은 재지 않고 곁에 적이 오면 불쑥 켠다.
+   */
+  function quickNow(match: CrazyMatch, p: CrazyPlayer, cast: CrazyForecast, routes: CrazyRoutes, prey: readonly Prey[], view: CrazyView, shun: Set<number>): boolean {
+    const slow: CrazyMatch = { ...match, players: match.players.map((q) => (q.seat === seat ? { ...q, sandeUntil: match.tick + CRAZY_FIXED.sande } : q)) };
+    if (match.boss) return match.boss.act === 'leap' && routes.refuges() === 0 && new CrazyRoutes(slow, forecast(slow, view), seat, knobs.lead, shun).refuges() > 0;
+    if (knobs.wary === 0) return prey.some(({ q }) => dist(p, q) <= 3) && roll() < 0.06;
+    const stuck = (one: CrazyMatch, q: CrazyPlayer) => new CrazyRoutes(one, cast, q.seat, 1).refuges() === 0;
+    return prey.some(({ q }) => q.ride === 0 && stuck(slow, q) && !stuck(match, q));
   }
 
   /** 안전화: 곁의 풍선을 같은 줄의 적 쪽으로 차거나, 숨을 곳이 없으면 길을 막은 풍선을 차서 치운다. */
@@ -502,7 +517,8 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
 
   return {
     think(match) {
-      const input = press(match), p = match.players[seat];
+      const plain = press(match), p = match.players[seat], input = boost ? { ...plain, use: true } : plain;
+      boost = false;
       // 방향키가 거꾸로 듣기 시작하면 한동안 헤매다가 익숙해진다.
       return p.state === 'on' && p.curse === CURSE.turn && match.tick >= p.curseFrom + knobs.notice * 3 ? turned(input) : input;
     },

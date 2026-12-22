@@ -14,7 +14,7 @@ import { strike } from './trap.ts';
 import { CRAZY_BOSS, CRAZY_FIXED } from './tune.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, bossCells, cellOf, inCrazy, onBoard } from './types.ts';
 import type { CrazyBoss, CrazyEvent, CrazyJet, CrazyMatch, CrazyPlayer } from './types.ts';
-import { bury } from './walk.ts';
+import { bury, quickened } from './walk.ts';
 
 /** 짜증이 났는지: 절반 넘게 졸렸다. */
 export const crossBoss = ({ drowsy, full }: Pick<CrazyBoss, 'drowsy' | 'full'>): boolean => drowsy * 2 >= full;
@@ -43,7 +43,7 @@ function leap(match: CrazyMatch, boss: CrazyBoss, events: CrazyEvent[]): void {
   const prey = stuck.length > 0 ? stuck : preyOf(match), p = prey.length > 0 ? pluck(match, prey) : boss, { x: fromX, z: fromZ } = boss;
   const x = Math.min(match.w - 2, Math.max(1, Math.round(p.x))), z = Math.min(match.h - 2, Math.max(1, Math.round(p.z)));
   for (const cell of bossCells(boss)) match.blocks[cell] = BLOCK.none;
-  Object.assign(boss, { act: 'leap', x, z, fromX, fromZ, from: match.tick, until: match.tick + CRAZY_BOSS[boss.temper].leap });
+  Object.assign(boss, { id: match.nextId++, act: 'leap', x, z, fromX, fromZ, from: match.tick, until: match.tick + CRAZY_BOSS[boss.temper].leap });
   events.push({ t: 'leap', x, z });
 }
 
@@ -103,11 +103,23 @@ function fling(match: CrazyMatch, boss: CrazyBoss, events: CrazyEvent[]): void {
   sit(match, boss);
 }
 
+/** 산데비스탄이 켜진 틱마다 하던 일이 뒤로 밀리는 만큼. */
+const LAG = 1 - CRAZY_FIXED.sandeSlow;
+
+/** 떠 있는 몸이 떨어질 틱. 지금 켜진 산데비스탄이 끝까지 가는 것으로 친다. 아래 moveBoss 와 같은 차례로 더해야 틱까지 맞는다. */
+export function landsAt({ tick, boss, players }: CrazyMatch): number {
+  const quick = Math.max(...players.map((p) => p.sandeUntil));
+  let at = tick, { until } = boss!;
+  do { at++; if (at < quick) until += LAG; } while (at < until);
+  return at;
+}
+
 /** 때가 되면 하던 일을 마치고 다음 일을 시작한다. 판이 끝나면 떠 있던 것만 내려앉는다. */
 export function moveBoss(match: CrazyMatch, events: CrazyEvent[]): void {
   const { boss, tick } = match;
   if (!boss) return;
   if (boss.slam && tick >= boss.slam.until) boss.slam = null;
+  if (boss.act !== 'sleep' && quickened(match)) { boss.from += LAG; boss.until += LAG; }
   if (tick < boss.until || boss.act === 'sleep' || (match.over && boss.act !== 'leap')) return;
   if (boss.act === 'leap') land(match, boss, events);
   else if (boss.act === 'strain') fling(match, boss, events);

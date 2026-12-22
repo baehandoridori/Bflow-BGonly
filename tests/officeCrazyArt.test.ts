@@ -93,6 +93,13 @@ test('그림이 하나도 비어 있지 않고, 아이템마다 그림이 있다
   for (const map of MAPS) for (const [key, px] of Object.entries(crazyBlocks(map, 'b'))) assert.ok(filled(px) > 900, `${map} ${key}`);
 });
 
+test('비상용 네 가지의 그림이 서로 다르고, 산데비스탄은 양옆이 청록과 자홍으로 어긋나 있다', () => {
+  const { spray, mask, poopItem, sande } = crazyArt(), all = [spray, mask, poopItem, sande];
+  for (const [i, a] of all.entries()) { assert.deepEqual([a.w, a.h], [24, 24]); for (const b of all.slice(i + 1)) assert.ok(differ(a, b) > 150); }
+  const side = (left: boolean) => { let r = 0, b = 0; for (let y = 0; y < 24; y++) { const xs = Array.from({ length: 24 }, (_, x) => x).filter((x) => sande.data[(y * 24 + x) * 4 + 3]), x = left ? xs[0] : xs[xs.length - 1]; if (x === undefined) continue; r += sande.data[(y * 24 + x) * 4]; b += sande.data[(y * 24 + x) * 4 + 1]; } return r - b; };
+  assert.ok(side(true) < -1000 && side(false) > 1000, `${side(true)} ${side(false)}`);
+});
+
 test('팀전의 풍선은 누구의 것이든 팀 색의 굵은 띠를 두르고, 생김새는 그대로다', () => {
   for (const hex of CRAZY_SEAT_COLORS) for (const [i, band] of CRAZY_TEAM_COLORS.entries()) {
     const plain = crazyBalloon(hex), team = crazyBalloon(hex, band), warm = (d: Uint8ClampedArray | Uint8Array, at: number) => d[at] - d[at + 2];

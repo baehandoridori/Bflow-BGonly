@@ -6,7 +6,7 @@
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
 import { breakable } from '../rules/blocks.ts';
-import { bossJets, crossBoss } from '../rules/boss.ts';
+import { bossJets, crossBoss, landsAt } from '../rules/boss.ts';
 import { hopBalloon, restOf, restless } from '../rules/floor.ts';
 import type { Roller } from '../rules/floor.ts';
 import { closeRing, closeTick, eachAround, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
@@ -87,6 +87,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
   let tosses = match.tosses.filter((toss) => !view.miss?.(toss)), puffs = match.puffs.filter((puff) => puff.from > tick);
   /** 거대 명훈카와: 떨어질 것과, 떨어지며 둘레에 퍼지는 방귀. */
   let boss = match.boss?.act === 'leap' && !view.dazed ? match.boss : null;
+  const crash = boss ? landsAt(match) : 0;
   const slams = match.boss?.slam ? [match.boss.slam] : [];
 
   // stirred: 앞의 때에 판이 달라졌다. 그러면 길이 막혀 기다리던 풍선이 바로 다음 틱에 움직일 수 있다.
@@ -97,12 +98,12 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       if (restless(ground, b)) t = Math.min(t, b.hop > now ? b.hop : stirred ? now + 1 : until);
     }
     for (const flying of [...tosses, ...lobs]) t = Math.min(t, flying.at);
-    if (boss) t = Math.min(t, boss.until);
+    if (boss) t = Math.min(t, crash);
     for (const puff of puffs) t = Math.min(t, puff.from);
     if (ringTick(match, 0) < until) for (let ring = 0; ring <= lastRing(match); ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
     if (t >= until) break;
     now = t; stirred = false;
-    if (boss && boss.until <= t) {
+    if (boss && crash <= t) {
       const cells = bossCells(boss);
       for (const cell of cells) {
         if (blocks[cell] !== BLOCK.none) clear(cell, t);

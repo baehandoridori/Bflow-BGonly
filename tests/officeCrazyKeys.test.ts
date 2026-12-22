@@ -93,7 +93,7 @@ test('인터넷으로 했다면: 사람마다 바뀐 입력을 세어 1초 · 1�
 
 test('처음 값이 바뀐 뒤: 예전에 바꿔 둔 조절판은 처음 값으로 돌아가고, 각도 · 소리 · 펴 둔 것은 그대로 옮긴다', () => {
   const old = JSON.stringify({ tune: { ...CRAZY_PREFS.tune, walk: 9, fuse: 1 }, angle: 'b', volume: 0.6, muted: true, panel: true });
-  assert.deepEqual(moveCrazyPrefs(null, old), { tune: CRAZY_PREFS.tune, angle: 'b', volume: 0.6, muted: true, panel: true });
+  assert.deepEqual(moveCrazyPrefs(null, old), { ...CRAZY_PREFS, angle: 'b', volume: 0.6, muted: true, panel: true });
   // 새로 남긴 것이 있으면 그것만 본다.
   const saved = JSON.stringify({ ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
   assert.deepEqual(moveCrazyPrefs(saved, old), { ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });

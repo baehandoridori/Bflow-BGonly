@@ -85,7 +85,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
       onOver: (winner) => done.current(winner),
       onPick: (item) => { if (!known.has(item)) { known.add(item); setLesson(item); } },
     });
-    runner.current = run;
+    runner.current = run; sound.toots = looks.map((look) => look.style?.toot ?? 1);
     return () => { runner.current = null; run.dispose(); sound.dispose(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -4,7 +4,8 @@
  */
 import { CRAZY_CELLS, CRAZY_H, CRAZY_W, GAS } from '../rules/types.ts';
 import type { CrazyMatch } from '../rules/types.ts';
-import { GAS_TONES, crazyGasField, readGasField } from './gasShapes.ts';
+import { GAS_TABLE, POOP_TONES, RAINBOW, gasTable } from './gasHues.ts';
+import { crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
 
 /** 한 칸의 점 수. */
@@ -12,6 +13,12 @@ const N = 8;
 const W = CRAZY_W * N + 2, SIZE = W * (CRAZY_H * N + 2);
 const at = (x: number, y: number) => x + y * W;
 const layer = () => new Float32Array(SIZE);
+/** q 와 그 오른쪽 · 아래 네 점 가운데 가장 짙은 점. */
+function densest(a: Float32Array, q: number): number {
+  let best = a[q + 1] > a[q] ? q + 1 : q;
+  if (a[q + W] > a[best]) best = q + W;
+  return a[q + W + 1] > a[best] ? q + W + 1 : best;
+}
 
 export class CpuGas implements CrazyGas {
   readonly kind = 'cpu';
@@ -19,6 +26,8 @@ export class CpuGas implements CrazyGas {
   /** 흐름(점/초) · 짙기 · 결(물감). 뒤에 0 이 붙은 것은 실어 나르기 전의 것. */
   private u = layer(); private v = layer(); private u0 = layer(); private v0 = layer();
   private a = layer(); private a0 = layer(); private s = layer(); private s0 = layer();
+  /** 점마다의 색(gasHues.ts 의 색표에서 몇 번째). 흐름을 따라가되 섞이지 않는다. */
+  private c = new Uint8Array(SIZE); private c0 = new Uint8Array(SIZE);
   private readonly p = layer(); private readonly div = layer(); private readonly curl = layer();
   /** 지금 맵의 폭과 높이(점). 표는 가장 큰 맵에 맞춰 두고 이만큼만 센다. */
   private nx = CRAZY_W * N; private nz = CRAZY_H * N;
@@ -29,8 +38,8 @@ export class CpuGas implements CrazyGas {
   private time = 0;
   private sheet: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; image: ImageData } | null = null;
 
-  step(dt: number, match: CrazyMatch): void {
-    readGasField(match, this.field);
+  step(dt: number, match: CrazyMatch, hues?: readonly number[]): void {
+    readGasField(match, this.field, hues);
     this.nx = match.w * N; this.nz = match.h * N;
     this.time += dt;
     this.wall();
@@ -48,8 +57,11 @@ export class CpuGas implements CrazyGas {
     return sum / (N * N);
   }
 
+  /** 그 칸 가운데의 색(색표에서 몇 번째). */
+  hue(cell: number): number { return this.c[at((cell % CRAZY_W) * N + 1 + N / 2, Math.floor(cell / CRAZY_W) * N + 1 + N / 2)]; }
+
   reset(): void {
-    for (const f of [this.u, this.v, this.u0, this.v0, this.a, this.a0, this.s, this.s0]) f.fill(0);
+    for (const f of [this.u, this.v, this.u0, this.v0, this.a, this.a0, this.s, this.s0, this.c, this.c0]) f.fill(0);
     this.poopy.fill(0);
   }
 
@@ -62,7 +74,7 @@ export class CpuGas implements CrazyGas {
 
   /** 위험한 칸마다 흐름을 밀고 방귀를 채운다. */
   private push(dt: number): void {
-    const { state, flow } = this.field, { u, v, a, s, solid, time } = this, frames = dt * 60;
+    const { state, flow, hue } = this.field, { u, v, a, s, c, solid, time } = this, frames = dt * 60;
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const kind = state[cell * 4 + 1];
       if (!kind) continue;
@@ -107,6 +119,9 @@ export class CpuGas implements CrazyGas {
         }
         pull = 1 - (1 - pull) ** frames;
         u[k] += (tu * N - u[k]) * pull; v[k] += (tv * N - v[k]) * pull;
+        // 무지개는 뿜는 곳과 새로 차는 곳에서만 물들고, 그 뒤로는 흐름에 실려 간다.
+        if (hue[cell] !== RAINBOW) c[k] = hue[cell];
+        else if (a[k] < 0.3 || stain > 0.2 || c[k] <= RAINBOW) c[k] = gasTable(RAINBOW, (x0 + i) / N * 0.21 + (y0 + j) / N * 0.17 - time * 0.9);
         a[k] += (full - a[k]) * (1 - (1 - fill) ** frames); s[k] += (dye - s[k]) * (1 - (1 - stain) ** frames);
       }
     }
@@ -150,8 +165,8 @@ export class CpuGas implements CrazyGas {
 
   /** 흐름을 따라 실어 나르고, 위험이 끝난 칸은 빨리 옅어지게 한다. */
   private carry(dt: number): void {
-    [this.u0, this.u] = [this.u, this.u0]; [this.v0, this.v] = [this.v, this.v0]; [this.a0, this.a] = [this.a, this.a0]; [this.s0, this.s] = [this.s, this.s0];
-    const { u, v, a, s, u0, v0, a0, s0, solid, nx, nz } = this, { state } = this.field, drag = Math.exp(-1.5 * dt);
+    [this.u0, this.u] = [this.u, this.u0]; [this.v0, this.v] = [this.v, this.v0]; [this.a0, this.a] = [this.a, this.a0]; [this.s0, this.s] = [this.s, this.s0]; [this.c0, this.c] = [this.c, this.c0];
+    const { u, v, a, s, c, u0, v0, a0, s0, c0, solid, nx, nz } = this, { state } = this.field, drag = Math.exp(-1.5 * dt);
     const slow = Math.exp(-0.25 * dt), fast = Math.exp(-7 * dt), thin = Math.exp(-3 * dt);
     for (let y = 1; y <= nz; y++) for (let x = 1; x <= nx; x++) {
       const k = at(x, y);
@@ -164,6 +179,8 @@ export class CpuGas implements CrazyGas {
       v[k] = (v0[q] * m0 + v0[q + 1] * m1 + v0[q + W] * m2 + v0[q + W + 1] * m3) * drag;
       const den = a0[q] * m0 + a0[q + 1] * m1 + a0[q + W] * m2 + a0[q + W + 1] * m3;
       const fade = state[(((y - 1) / N | 0) * CRAZY_W + ((x - 1) / N | 0)) * 4 + 1] ? slow : den > 0.35 ? fast : thin;
+      // 색은 섞지 않고, 둘레 네 점 가운데 가장 짙은 점의 것을 가져온다.
+      c[k] = c0[densest(a0, q)];
       a[k] = den * fade; s[k] = (s0[q] * m0 + s0[q + 1] * m1 + s0[q + W] * m2 + s0[q + W + 1] * m3) * fade;
     }
   }
@@ -177,7 +194,7 @@ export class CpuGas implements CrazyGas {
       if (!pen) return;
       this.sheet = { canvas, g: pen, image: pen.createImageData(w, h) };
     }
-    const { canvas, g: pen, image } = this.sheet!, d = image.data, { a, s, time } = this, { state } = this.field;
+    const { canvas, g: pen, image } = this.sheet!, d = image.data, { a, s, c, time } = this, { state, hue } = this.field;
     d.fill(0);
     for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
       const gx = (px + 0.5) * N / 32 + 0.5, gy = (py + 0.5) * N / cellH + 0.5, i = gx | 0, j = gy | 0, k = at(i, j);
@@ -195,7 +212,7 @@ export class CpuGas implements CrazyGas {
         if (edge + 1.4 * Math.sin((px + py) * 0.5 + time * 9) > 1.6) q = Math.max(q, 0.6 * Math.min(1, age * 12));
       } else q = Math.min(q, 0.32);
       if (q < 0.16 || (q < 0.22 && ((px + py) & 1))) continue;
-      const m = dye / Math.max(0.12, den), tone = (this.poopy[cell] ? GAS_TONES.poop : GAS_TONES.fart)[m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3], o = (py * w + px) * 4;
+      const m = dye / Math.max(0.12, den), color = den > 0.05 ? c[densest(a, k)] : gasTable(hue[cell], wx * 0.21 + wz * 0.17 - time * 0.9), tone = (this.poopy[cell] ? POOP_TONES : GAS_TABLE[color])[m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3], o = (py * w + px) * 4;
       d[o] = tone[0]; d[o + 1] = tone[1]; d[o + 2] = tone[2]; d[o + 3] = q < 0.33 ? 92 : q < 0.56 ? 158 : 214;
     }
     pen.putImageData(image, 0, 0);

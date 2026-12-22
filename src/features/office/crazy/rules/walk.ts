@@ -18,12 +18,17 @@ const SLIP = 0.18;
 /** 몸이 그 칸에서 벗어난 것으로 치는 거리(풍선 지나가기). */
 const CLEAR = 0.98;
 
+/** 산데비스탄이 켜져 있는지. */
+export const quickened = (match: CrazyMatch): boolean => match.players.some((p) => match.tick < p.sandeUntil);
+/** 남이 켠 산데비스탄에 느려졌으면 그 배수, 아니면 1. 켠 사람은 모두 제 빠르기다. */
+export const dragOf = (match: CrazyMatch, seat: number): number => (match.tick >= match.players[seat].sandeUntil && quickened(match) ? CRAZY_FIXED.sandeSlow : 1);
+
 export function speedOf(match: CrazyMatch, p: CrazyPlayer): number {
   const { tune } = match;
   if (p.state === 'caught') return tune.trapped;
   const own = p.ride === 1 ? tune.mh : p.ride === 2 ? tune.pirate : tune.walk + tune.slipper * p.slippers;
   const base = match.tick < p.colaUntil ? Math.max(own, CRAZY_FIXED.colaSpeed) : own;
-  return p.aim > 0 ? base / 2 : base;
+  return (p.aim > 0 ? base / 2 : base) * dragOf(match, p.seat);
 }
 
 export function poopAt(match: CrazyMatch, x: number, z: number): CrazyPoop | undefined {
@@ -128,7 +133,7 @@ function lean(match: CrazyMatch, p: CrazyPlayer, dir: CrazyDir, distance: number
 export function walkCrazy(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, events: CrazyEvent[]): void {
   const distance = speedOf(match, p) / CRAZY_TPS, dir = input.dir, pushed = p.push;
   p.moving = false;
-  if (p.slide !== 0) { p.push = 0; if (!go(match, p, p.slide, CRAZY_FIXED.slide / CRAZY_TPS)) p.slide = 0; return; }
+  if (p.slide !== 0) { p.push = 0; if (!go(match, p, p.slide, (CRAZY_FIXED.slide / CRAZY_TPS) * dragOf(match, p.seat))) p.slide = 0; return; }
   if (dir === 0) { p.push = 0; return; }
   p.face = dir;
   if (go(match, p, dir, distance)) p.moving = true;

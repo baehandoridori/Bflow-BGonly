@@ -4,7 +4,8 @@ import test from 'node:test';
 
 import { balloonShape, boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
-import { BalloonPath, SpeedTrail, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
+import { BalloonPath, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
+import { GHOST_STEPS, SandeTrail, SpeedTrail, Thrust, ghostKeeps, ghostStep, sandeGlow } from '../src/features/office/crazy/render/crazyTrails.ts';
 import { groundOf } from '../src/features/office/crazy/rules/floor.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
@@ -232,6 +233,66 @@ test('빠르게 지나온 자리에는 잔상이 남고 빠를수록 길다. 여
   assert.ok(cola.length >= 3 && cola.every((ghost, i) => ghost.pose.seat === 0 && (i === 0 || (ghost.x > cola[i - 1].x && ghost.fade > cola[i - 1].fade))));
   assert.ok(long(slip) > long(cola) * 1.3, `${long(slip)} · ${long(cola)}`);
   assert.equal(trail(7, 30).length, 0);
+});
+
+test('샤샤샥 잔상은 도트가 성겨지며 사라진다: 네 단이고, 뒤의 단에 남은 점은 앞의 단에도 있다', () => {
+  assert.deepEqual([1, 0.8, 0.6, 0.4, 0.2, 0.01].map(ghostStep), [0, 0, 1, 2, 3, 3]);
+  const kept = (step: number) => Array.from({ length: 16 }, (_, i) => i).filter((i) => ghostKeeps(step, i % 4, Math.floor(i / 4)));
+  const counts = Array.from({ length: GHOST_STEPS }, (_, step) => kept(step).length);
+  assert.deepEqual(counts, [12, 8, 5, 2]);
+  for (let step = 1; step < GHOST_STEPS; step++) assert.ok(kept(step).every((i) => kept(step - 1).includes(i)));
+});
+
+test('산데비스탄: 켠 사람이 지나온 자리에만 갈라진 모습이 띄엄띄엄 남고, 서 있으면 쌓이지 않고, 풀리면 곧 사라진다', () => {
+  const match = arena(2), out = new SandeTrail();
+  put(match, 0, 1, 5); put(match, 1, 1, 8);
+  match.players[0].sandeUntil = match.tick + 60;
+  const go = (ticks: number, dir: CrazyDir) => { for (let i = 0; i < ticks; i++) { const before = match.players.map(({ x, z }) => ({ x, z })); run(match, 1, { 0: { dir }, 1: { dir: RIGHT } }); out.note(match, before); } };
+  go(40, RIGHT);
+  const ghosts = out.ghosts(match.tick), gaps = ghosts.slice(1).map((ghost, i) => ghost.x - ghosts[i].x);
+  assert.ok(ghosts.length >= 6 && ghosts.every((ghost) => ghost.pose.seat === 0), String(ghosts.length));
+  assert.ok(gaps.every((gap) => gap > 0.2 && gap < 0.5), gaps.join());
+  go(20, 0); // 풀릴 때까지 서 있는다
+  assert.ok(out.ghosts(match.tick).length < ghosts.length);
+  go(40, 0);
+  assert.equal(out.ghosts(match.tick).length, 0);
+});
+
+test('산데비스탄이 켜지면 판의 색이 금세 가라앉고, 끝날 무렵 천천히 돌아온다. 갇혀서 풀리면 바로 돌아온다', () => {
+  const match = arena(3), glow = (now: number) => sandeGlow(match, now);
+  match.tick = 200;
+  assert.equal(glow(200), 0);
+  match.players[1].sandeUntil = 380;
+  assert.deepEqual([glow(200), glow(204), glow(208), glow(300), glow(360), glow(370), glow(380)], [0, 0.5, 1, 1, 1, 0.5, 0]);
+  match.players[2].sandeUntil = 420; // 뒤에 켠 사람이 있으면 이어진다
+  assert.equal(glow(370), 1);
+  match.players[1].sandeUntil = match.players[2].sandeUntil = 0;
+  assert.equal(glow(300), 0);
+});
+
+test('방귀 추진: 걷는 만큼 엉덩이 뒤로 작은 연기가 나오고, 꺾으면 한꺼번에 크게 나온다. 서 있거나 탈것을 타면 나오지 않는다', () => {
+  const match = arena(2), out = new Thrust();
+  put(match, 0, 1, 5); put(match, 1, 1, 9);
+  match.players[1].ride = 1;
+  const go = (ticks: number, dir: CrazyDir) => { for (let i = 0; i < ticks; i++) { const before = match.players.map(({ x, z }) => ({ x, z })); run(match, 1, { 0: { dir }, 1: { dir } }); out.note(match, before); } };
+  go(12, RIGHT);
+  const first = out.wisps(match.tick);
+  assert.ok(first.length >= 1 && first.length <= 2 && first.every((one) => one.seat === 0), String(first.length));
+  assert.ok(first[0].x < match.players[0].x - 0.2 && Math.abs(first[0].z - 5) < 0.1, JSON.stringify(first[0])); // 오른쪽으로 걸으면 왼쪽(엉덩이)에
+  const small = Math.max(...first.map((one) => one.size));
+  assert.ok(small <= 4.5);
+  go(40, 0);
+  assert.equal(out.wisps(match.tick).length, 0);
+  // 곧게 걸으면 두 개까지만 떠 있고, 꺾는 순간에는 셋이 한꺼번에 더 크게 나온다.
+  put(match, 0, 3, 5);
+  let most = 0;
+  for (let i = 0; i < 40; i++) { go(1, RIGHT); most = Math.max(most, out.wisps(match.tick).length); }
+  assert.equal(most, 2);
+  while (match.players[0].face !== 2) go(1, 2);
+  go(2, 2);
+  const turned = out.wisps(match.tick);
+  assert.ok(turned.length >= 3 && Math.max(...out.wisps(match.tick + 8).map((one) => one.size)) > small, JSON.stringify(turned));
+  assert.ok(turned.slice(-3).every((one) => one.z < match.players[0].z && !one.front)); // 아래로 걸으면 엉덩이는 몸 뒤에 있다
 });
 
 test('덤불은 그 안에서 누가 걷거나 풍선이 숨 쉬면 흔들린다', () => {

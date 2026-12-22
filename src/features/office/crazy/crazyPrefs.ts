@@ -1,4 +1,6 @@
-/** 이 PC 에 남기는 것: 조절판에서 바꾼 값 · 보는 각도 · 소리. 서버로도 파일로도 가지 않는다. */
+/** 이 PC 에 남기는 것: 조절판에서 바꾼 값 · 보는 각도 · 소리 · 고른 방귀. 서버로도 파일로도 가지 않는다. */
+import { CRAZY_STYLES, readCrazyStyles } from './crazyStyles.ts';
+import type { CrazyStyle } from './crazyStyles.ts';
 import type { CrazyAngle } from './render/crazyArt.ts';
 import { CRAZY_TUNE, readCrazyTune } from './rules/tune.ts';
 import type { CrazyTune } from './rules/types.ts';
@@ -11,9 +13,11 @@ export interface CrazyPrefs {
   muted: boolean;
   /** 조절판을 펴 두었는지. */
   panel: boolean;
+  /** 나와 옆 사람의 방귀 색과 소리. */
+  styles: readonly CrazyStyle[];
 }
 
-export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false, panel: false };
+export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false, panel: false, styles: CRAZY_STYLES };
 /** 처음 값이 바뀌면 열쇠를 하나 올린다 — 예전에 바꿔 둔 조절판 값이 새 처음 값을 가리지 않게. 앞 열쇠의 글은 그대로 둔다. */
 const KEY = 'bflow.officeCrazy.v2', OLD_KEY = 'bflow.officeCrazy.v1';
 
@@ -31,6 +35,7 @@ export function readCrazyPrefs(text: string | null): CrazyPrefs {
     volume: typeof volume === 'number' && volume >= 0 && volume <= 1 ? volume : CRAZY_PREFS.volume,
     muted: typeof muted === 'boolean' ? muted : CRAZY_PREFS.muted,
     panel: panel === true,
+    styles: readCrazyStyles(saved.styles),
   };
 }
 

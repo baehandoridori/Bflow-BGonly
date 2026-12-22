@@ -8,6 +8,7 @@ import { goalTick, teamScore } from './rules/lives.ts';
 import { handAt, poopWait } from './rules/poop.ts';
 import { CRAZY_TPS, CURSE } from './rules/types.ts';
 import type { CrazyKit, CrazyMatch, CrazyPlayer } from './rules/types.ts';
+import { dragOf } from './rules/walk.ts';
 
 /** 이 키보드로 하는 한 사람. */
 export interface CrazyMine {
@@ -28,8 +29,8 @@ export interface CrazyMine {
   spells: readonly CrazySpell[];
 }
 
-/** 잠깐 걸려 있는 것. left 는 남은 초이고, 소리 없는 방귀는 남은 풍선의 수다. */
-export interface CrazySpell { kind: 'cola' | 'turn' | 'leak' | 'clog' | 'hush'; left: number }
+/** 잠깐 걸려 있는 것(sande 는 내가 켠 산데비스탄, slow 는 남이 켜서 느려진 것). left 는 남은 초이고, 소리 없는 방귀는 남은 풍선의 수다. */
+export interface CrazySpell { kind: 'sande' | 'slow' | 'cola' | 'turn' | 'leak' | 'clog' | 'hush'; left: number }
 const CURSES = { [CURSE.turn]: 'turn', [CURSE.leak]: 'leak', [CURSE.clog]: 'clog' } as const;
 
 export interface CrazyHud {
@@ -68,8 +69,15 @@ function clockOf(match: CrazyMatch): CrazyHud['clock'] {
   return { label: waiting ? '방귀가 조여 오기까지' : '다음 칸이 차기까지', time: clockFace(left), hurry: !waiting || left <= 10 };
 }
 
-function alertOf(match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string | null {
+/** 그 사람을 느려지게 한 사람. 여럿이면 가장 늦게 풀리는 쪽이고, 느려지지 않았으면 null. */
+function quickest(match: CrazyMatch, p: CrazyPlayer): CrazyPlayer | null {
+  if (match.over || p.state !== 'on' || dragOf(match, p.seat) === 1) return null;
+  return match.players.reduce((a, b) => (b.sandeUntil > a.sandeUntil ? b : a));
+}
+
+function alertOf(match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames, names: readonly string[]): string | null {
   if (p.state === 'away') return `${secondsOf(match, p.backAt - match.tick)}초 뒤에 다시 나와요${match.goal.kind === 'lives' ? `. 남은 목숨은 ${p.lives}개예요` : ''}`;
+  if (p.state === 'on') { const quick = quickest(match, p); return quick && `${names[quick.seat]}의 산데비스탄! ${secondsOf(match, quick.sandeUntil - match.tick)}초 동안 느려져요`; }
   if (p.state !== 'caught') return null;
   if (p.kit === 'spray') return `${keys.use} 를 누르면 방향제로 바로 빠져나와요`;
   const friend = match.players.some((q) => q !== p && q.team === p.team && q.state === 'on');
@@ -83,7 +91,9 @@ const tipOf = (match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string |
   (p.state === 'out' && match.tune.puffs ? `${keys.turn} 로 창문을 고르고 ${keys.drop} 로 방구를 뀌어 넣어요` : null);
 
 function spellsOf(match: CrazyMatch, p: CrazyPlayer): CrazySpell[] {
-  const left = (until: number) => secondsOf(match, until - match.tick), out: CrazySpell[] = [];
+  const left = (until: number) => secondsOf(match, until - match.tick), out: CrazySpell[] = [], quick = quickest(match, p);
+  if (match.tick < p.sandeUntil) out.push({ kind: 'sande', left: left(p.sandeUntil) });
+  else if (quick) out.push({ kind: 'slow', left: left(quick.sandeUntil) });
   if (match.tick < p.colaUntil) out.push({ kind: 'cola', left: left(p.colaUntil) });
   if (p.curse !== CURSE.none) out.push({ kind: CURSES[p.curse], left: left(p.curseUntil) });
   if (p.hush > 0) out.push({ kind: 'hush', left: p.hush });
@@ -95,8 +105,8 @@ const countOf = (match: CrazyMatch, p: CrazyPlayer): number | null => (match.goa
 
 export function crazyHud(match: CrazyMatch, mine: readonly number[], names: readonly string[]): CrazyHud {
   const over = match.over !== null, people = mine.map((seat) => match.players[seat]), lock = secondsOf(match, poopWait(match)), counts = match.players.map((p) => countOf(match, p));
-  const say = (pick: typeof tipOf) => (over ? [] : people.flatMap((p, pad) => {
-    const text = pick(match, p, crazyKeyNames(people.length, pad));
+  const say = (pick: typeof alertOf) => (over ? [] : people.flatMap((p, pad) => {
+    const text = pick(match, p, crazyKeyNames(people.length, pad), names);
     return text === null ? [] : [people.length > 1 ? `${names[p.seat]}: ${text}` : text];
   }));
   return {

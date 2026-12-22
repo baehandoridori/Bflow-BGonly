@@ -6,6 +6,8 @@
 import { nextRandom } from '../../playground/arcade/games/prng.ts';
 import type { CrazySkill } from './bots/brain.ts';
 import { CRAZY_TEAM_NAMES } from './crazyHud.ts';
+import { CRAZY_STYLES } from './crazyStyles.ts';
+import type { CrazyStyle } from './crazyStyles.ts';
 import type { CrazySetup } from './rules/create.ts';
 import { CRAZY_SIDES } from './rules/maps.ts';
 import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode } from './rules/types.ts';
@@ -21,6 +23,7 @@ export interface CrazySeat {
   /** 생김새의 번호(0~7). 방 안에서 겹치지 않고, 0 은 나다. */
   look: number;
   kit: CrazyKit;
+  style: CrazyStyle;
   ready: boolean;
   wins: number;
 }
@@ -43,6 +46,8 @@ export interface CrazyRoom {
   /** 연습 상대의 실력. 재우기에서는 거대 명훈카와의 성깔이다. */
   skill: CrazySkill;
   seats: readonly (CrazySeat | null)[];
+  /** 옆 사람이 오면 쓸 방귀 색과 소리. */
+  guest: CrazyStyle;
   chat: readonly CrazyLine[];
   /** 지금까지 오간 말의 수. 다음 말의 번호가 된다. */
   said: number;
@@ -55,6 +60,7 @@ export type CrazyRoomAction =
   | { type: 'shuffle'; seed: number }
   | { type: 'guest' | 'start' }
   | { type: 'kit'; at: number; kit: CrazyKit }
+  | { type: 'style'; at: number; style: CrazyStyle }
   | { type: 'map'; map: CrazyMapId }
   | { type: 'mode'; mode: CrazyMode }
   | { type: 'goal'; goal: CrazyGoal['kind'] }
@@ -70,14 +76,15 @@ const SEATS = 8, CHAT_KEEP = 50, CHAT_LONG = 80;
 /** 처음에 넣어 두는 연습 상대. */
 const FIRST_BOTS = 3;
 /** 연습 상대. 생김새의 번호는 1부터 이 차례다. */
-const STAFF: readonly (readonly [name: string, kit: CrazyKit])[] = [
-  ['뿡대리', 'mask'], ['가스과장', 'spray'], ['구린내차장', 'poop'], ['뿌직인턴', 'mask'], ['방구부장', 'spray'], ['트림주임', 'mask'], ['똥실장', 'poop'],
+const STAFF: readonly (readonly [name: string, kit: CrazyKit, hue: number, toot: number])[] = [
+  ['뿡대리', 'mask', 0, 0], ['가스과장', 'sande', 2, 2], ['구린내차장', 'poop', 3, 3], ['뿌직인턴', 'mask', 1, 3], ['방구부장', 'spray', 0, 1], ['트림주임', 'mask', 4, 2], ['똥실장', 'poop', 3, 1],
 ];
 
-export function crazyRoom(order: CrazyOrder, me: string): CrazyRoom {
+/** styles 는 나와 옆 사람의 방귀 색과 소리다. */
+export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES): CrazyRoom {
   let room: CrazyRoom = {
-    title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, chat: [], said: 0,
-    seats: Array.from({ length: SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', ready: false, wins: 0 } : null)),
+    title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, chat: [], said: 0, guest: styles[1],
+    seats: Array.from({ length: SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', style: styles[0], ready: false, wins: 0 } : null)),
   };
   for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, FIRST_BOTS + 1)); at++) room = hire(room, at);
   return room;
@@ -86,15 +93,15 @@ export function crazyRoom(order: CrazyOrder, me: string): CrazyRoom {
 const sit = (room: CrazyRoom, at: number, seat: CrazySeat | null): CrazyRoom => ({ ...room, seats: room.seats.map((old, i) => (i === at ? seat : old)) });
 const unready = (room: CrazyRoom, who = (_: CrazySeat) => true): CrazyRoom => ({ ...room, seats: room.seats.map((seat) => (seat?.ready && who(seat) ? { ...seat, ready: false } : seat)) });
 const teamSize = (room: CrazyRoom, side: 0 | 1): number => room.seats.filter((seat, at) => seat && CRAZY_SIDES[at] === side).length;
-const newcomer = (room: CrazyRoom, at: number, who: Pick<CrazySeat, 'kind' | 'name' | 'look' | 'kit'>): CrazyRoom => sit(room, at, { ...who, ready: false, wins: 0 });
+const newcomer = (room: CrazyRoom, at: number, who: Omit<CrazySeat, 'ready' | 'wins'>): CrazyRoom => sit(room, at, { ...who, ready: false, wins: 0 });
 const freeLooks = (room: CrazyRoom): number[] => STAFF.map((_, i) => i + 1).filter((look) => !room.seats.some((seat) => seat?.look === look));
 
 /** 다음에 부르면 올 연습 상대. 여덟이 다 차 있으면 null. */
-export function crazyHire(room: CrazyRoom): Pick<CrazySeat, 'kind' | 'name' | 'look' | 'kit'> | null {
+export function crazyHire(room: CrazyRoom): Omit<CrazySeat, 'ready' | 'wins'> | null {
   const [look] = freeLooks(room);
   if (look === undefined) return null;
-  const [name, kit] = STAFF[look - 1];
-  return { kind: 'bot', name, look, kit };
+  const [name, kit, hue, toot] = STAFF[look - 1];
+  return { kind: 'bot', name, look, kit, style: { hue, toot } };
 }
 
 const hire = (room: CrazyRoom, at: number): CrazyRoom => { const who = crazyHire(room); return who ? newcomer(room, at, who) : room; };
@@ -116,7 +123,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
       if (room.seats.some((one) => one?.kind === 'guest')) return room;
       const free = room.seats.findIndex((one, i) => !one && i < room.max), at = free >= 0 ? free : room.seats.map((one) => one?.kind).lastIndexOf('bot');
       const cleared = sit(room, at, null), looks = freeLooks(cleared);
-      return unready(newcomer(cleared, at, { kind: 'guest', name: '옆 사람', look: looks[looks.length - 1], kit: 'spray' }));
+      return unready(newcomer(cleared, at, { kind: 'guest', name: '옆 사람', look: looks[looks.length - 1], kit: 'spray', style: room.guest }));
     }
     case 'leave': return !seat || seat.kind === 'me' ? room : unready(sit(room, action.at, null));
     case 'open': return action.at < room.max ? room : { ...room, max: action.at + 1 };
@@ -142,6 +149,11 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
       return seat.ready && seat.kind !== 'bot' ? unready(next, (one) => one.kind === 'bot') : next;
     }
     case 'kit': return !seat || seat.kit === action.kit ? room : sit(room, action.at, { ...seat, kit: action.kit });
+    case 'style': {
+      const { style } = action;
+      if (!seat || (seat.style.hue === style.hue && seat.style.toot === style.toot)) return room;
+      return sit(seat.kind === 'guest' ? { ...room, guest: style } : room, action.at, { ...seat, style });
+    }
     case 'map': return room.map === action.map ? room : unready({ ...room, map: action.map });
     case 'mode': return room.mode === action.mode ? room : unready({ ...room, mode: action.mode });
     case 'goal': return room.goal === action.goal ? room : unready({ ...room, goal: action.goal });

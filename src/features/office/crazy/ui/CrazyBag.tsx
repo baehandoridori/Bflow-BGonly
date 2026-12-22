@@ -7,15 +7,24 @@ import type { CrazyKeyNames } from '../crazyKeys';
 import type { CrazyArtKey } from '../render/crazyArt';
 import { CRAZY_FIXED } from '../rules/tune';
 import { CURSE, ITEM } from '../rules/types';
+import type { CrazyKit } from '../rules/types';
 import { KeyCap } from './CrazyParts';
 import { CrazyIcon } from './CrazyPixels';
 
-const SPELLS: Readonly<Record<CrazySpell['kind'], { art: CrazyArtKey; name: string; about: string }>> = {
+const SPELLS: Readonly<Record<CrazySpell['kind'], { art: CrazyArtKey; name: string; about: string; bad?: true }>> = {
+  sande: { art: 'sande', name: '산데비스탄', about: '남들만 느려요' },
+  slow: { art: 'sande', name: '느려짐', about: '누가 산데비스탄을 켰어요', bad: true },
   cola: { art: 'cola', name: '콜라', about: '엄청 빨라요' },
   hush: { art: 'hush', name: '소리 없는 풍선', about: '남에게는 안 보여요' },
-  turn: { art: 'egg', name: CRAZY_CURSES[CURSE.turn].short, about: CRAZY_CURSES[CURSE.turn].about },
-  leak: { art: 'egg', name: CRAZY_CURSES[CURSE.leak].short, about: CRAZY_CURSES[CURSE.leak].about },
-  clog: { art: 'egg', name: CRAZY_CURSES[CURSE.clog].short, about: CRAZY_CURSES[CURSE.clog].about },
+  turn: { art: 'egg', name: CRAZY_CURSES[CURSE.turn].short, about: CRAZY_CURSES[CURSE.turn].about, bad: true },
+  leak: { art: 'egg', name: CRAZY_CURSES[CURSE.leak].short, about: CRAZY_CURSES[CURSE.leak].about, bad: true },
+  clog: { art: 'egg', name: CRAZY_CURSES[CURSE.clog].short, about: CRAZY_CURSES[CURSE.clog].about, bad: true },
+};
+/** 비상용 칸에 남아 있는 것. press 는 눌러서 쓰는지. */
+const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; press: boolean; title(key: string): string }>>> = {
+  spray: { art: 'spray', name: '방향제', press: true, title: (key) => `갇혔을 때 ${key} 를 눌러요` },
+  mask: { art: 'mask', name: '마스크, 저절로 써요', press: false, title: () => '처음 닿은 방귀를 저절로 막아요' },
+  sande: { art: 'sande', name: '산데비스탄', press: true, title: (key) => `${key} 를 누르면 3초 동안 남들만 느려져요` },
 };
 
 /** 값이 늘어날 때마다 그림이 한 번 통 튄다. */
@@ -37,7 +46,7 @@ export function CrazyBag({ one, keys, name, color }: { one: CrazyMine; keys: Cra
     { art: 'glove', label: '장갑', on: glove, title: `내 풍선 위에서 ${keys.drop} 를 한 번 더 누르면 던져요` },
     { art: ride === 2 ? 'pirate' : 'mh', label: ride === 2 ? '해적' : ride ? '명훈카와' : '탈것', on: ride > 0, title: '타고 있으면 방귀에 한 번 맞아도 살아요' },
   ] as const;
-  const spare = kit === 'spray' || kit === 'mask' ? kit : null, waiting = lock > 0 && hand.includes(ITEM.poop);
+  const spare = SPARES[kit], waiting = lock > 0 && hand.includes(ITEM.poop);
   return (
     <section className="cz-plate cz-bag" data-small={name !== null || undefined} data-state={state} aria-label={name === null ? '내 아이템' : `${name}의 아이템`} style={{ '--who': color } as CSSProperties}>
       <h3>{name ?? '내 아이템'}</h3>
@@ -62,14 +71,14 @@ export function CrazyBag({ one, keys, name, color }: { one: CrazyMine; keys: Cra
         </ol>
         <small>{waiting ? `응가는 ${lock}초 뒤` : next >= 0 ? CRAZY_ITEMS.get(hand[next])!.name : '빈손'}</small>
       </div>
-      <div className="cz-hand" title={spare === 'mask' ? '처음 닿은 방귀를 저절로 막아요' : spare ? `갇혔을 때 ${keys.use} 를 눌러요` : '비상용이 없어요'}>
+      <div className="cz-hand" title={spare?.title(keys.use) ?? '비상용이 없어요'}>
         <KeyCap name={keys.use} />
-        <ol><li data-next={spare === 'spray' || undefined}>{spare && <Art name={spare} value={1} />}</li></ol>
-        <small>{spare === 'mask' ? '마스크, 저절로 써요' : spare ? '방향제' : '비상용 없음'}</small>
+        <ol><li data-next={spare?.press || undefined}>{spare && <Art name={spare.art} value={1} />}</li></ol>
+        <small>{spare?.name ?? '비상용 없음'}</small>
       </div>
       {spells.length > 0 && (
         <ul className="cz-spells">
-          {spells.map(({ kind, left }) => <li key={kind} data-bad={SPELLS[kind].art === 'egg' || undefined} title={SPELLS[kind].about}><CrazyIcon name={SPELLS[kind].art} /><span>{SPELLS[kind].name}</span><b>{left}{kind === 'hush' ? '개' : '초'}</b></li>)}
+          {spells.map(({ kind, left }) => <li key={kind} data-bad={SPELLS[kind].bad} title={SPELLS[kind].about}><CrazyIcon name={SPELLS[kind].art} /><span>{SPELLS[kind].name}</span><b>{left}{kind === 'hush' ? '개' : '초'}</b></li>)}
         </ul>
       )}
     </section>

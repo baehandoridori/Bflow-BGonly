@@ -1,14 +1,14 @@
 /*
  * 미친놈들 아케이드의 화면(설계 §7). 도트로 그린 판이 주인공이고, 둘레의 글과 단추는 사무실처럼 조용하다: 색은 앱의 토큰뿐이고, 눈에 띄는 색은
- * 방귀 색(--gas) 하나다 — 고른 것의 밑줄 · 준비 · 갇힌 사람 · 시계의 마지막에만 쓴다. 바탕에는 방귀가 흐른다(CrazyAirLayer.tsx).
+ * 내 방귀 색(--gas) 하나다 — 고른 것의 밑줄 · 준비 · 갇힌 사람 · 시계의 마지막에만 쓴다. 값은 crazyStyles.ts 에서 온다. 바탕에는 방귀가 흐른다(CrazyAirLayer.tsx).
  * 쌓이는 차례: 판(0) → 공기(1) → 글과 단추(2) → 창(6) → 화면을 덮는 방귀(9). 그래서 .cz-screen 과 .cz-frame 에는 z-index 를 주지 않는다.
  * --k 는 판의 도트 하나가 차지하는 화면의 점이다(CrazyParts.tsx 의 useBoardFit). --who 는 그 사람의 색이다.
  */
 .cz-host {
-  --gas:#b9d96a; --gas-ink:var(--gas); --glass:rgb(255 255 255 / .04); --stop:#f0b567; --plate:rgb(var(--color-bg-card) / .92); --line:rgb(var(--color-bg-border)); --text:rgb(var(--color-text-primary)); --soft:rgb(var(--color-text-secondary));
+  --gas:var(--gas-dark); --gas-ink:var(--gas); --glass:rgb(255 255 255 / .04); --stop:#f0b567; --plate:rgb(var(--color-bg-card) / .92); --line:rgb(var(--color-bg-border)); --text:rgb(var(--color-text-primary)); --soft:rgb(var(--color-text-secondary));
   position:absolute; inset:0; overflow:hidden; container:crazy / size; background:rgb(var(--color-bg-primary)); color:var(--text); font-size:14px; line-height:1.5; user-select:none;
 }
-[data-color-mode="light"] .cz-host { --gas:#93b63a; --gas-ink:#5d7a12; --glass:#262b36; --stop:#9a5a00; }
+[data-color-mode="light"] .cz-host { --gas:var(--gas-light); --gas-ink:var(--gas-deep); --glass:#262b36; --stop:#9a5a00; }
 .cz-air { position:absolute; inset:0; z-index:1; pointer-events:none; }
 .cz-air:has([data-over]) { z-index:9; }
 .cz-air canvas { position:absolute; left:0; top:0; max-width:none; image-rendering:pixelated; }
@@ -49,10 +49,17 @@
 .cz-picks button::after { content:''; position:absolute; inset:-3px -9px; }
 .cz-picks button:is(:hover, [aria-pressed="true"]) { color:var(--text); }
 .cz-picks > i { position:absolute; left:0; top:-2px; width:1px; height:2px; background:var(--gas); transform-origin:0 0; transition:transform 240ms var(--ease-snap); }
-.cz-kit { display:flex; flex-direction:column; align-items:center; gap:4px; width:58px; padding:4px 0 5px; font-size:12px; }
+.cz-picks:has(.cz-kit) { justify-content:space-between; gap:4px; }
+.cz-picks button:has(.cz-kit)::after { inset:0; }
+.cz-kit { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:48px; padding:4px 0 5px; font-size:12px; }
 .cz-kit .cz-icon { width:48px; height:48px; opacity:.4; transition:opacity var(--motion-fast) var(--ease-std), transform var(--motion-base) var(--ease-spring); }
 button:is(:hover, [aria-pressed="true"]) > .cz-kit .cz-icon { opacity:1; }
 button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
+.cz-picks:has(.cz-swatch) { gap:4px 14px; }
+.cz-picks button:has(.cz-swatch)::after { inset:-3px -7px; }
+.cz-swatch { width:26px; height:26px; opacity:.5; transition:opacity var(--motion-fast) var(--ease-std), transform var(--motion-base) var(--ease-spring); }
+button:is(:hover, [aria-pressed="true"]) > .cz-swatch { opacity:1; }
+button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 
 /* ── 방 ── */
 .cz-body { position:absolute; inset:0; display:grid; grid-template:32px minmax(0,1fr) / clamp(176px, 15cqw, 228px) minmax(0,1fr) clamp(282px, 20cqw, 312px); gap:16px clamp(18px, 2.2cqw, 34px); padding:16px clamp(18px, 1.9cqw, 30px) 26px; }
@@ -328,7 +335,8 @@ button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 @container crazy (max-height: 800px) {
   .cz-maps button { height:29px; font-size:14px; }
   .cz-east .cz-rows { gap:4px; }
-  .cz-room .cz-rows + .cz-rows { margin-top:14px; }
+  .cz-room .cz-rows + .cz-rows { margin-top:10px; }
+  .cz-room .cz-keys :is(th, td) { height:21px; }
   .cz-kit .cz-icon { width:36px; height:36px; }
   .cz-room .cz-east > .cz-note { margin-top:8px; }
   .cz-status { margin-top:10px; }

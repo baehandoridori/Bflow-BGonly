@@ -34,7 +34,7 @@ export function strike(match: CrazyMatch, p: CrazyPlayer, by: number, gas: numbe
     p.safeUntil = match.tick + ticks(match.tune.lost);
     return;
   }
-  Object.assign(p, { state: 'caught', caughtAt: match.tick, caughtBy: by, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0, slide: 0 });
+  Object.assign(p, { state: 'caught', caughtAt: match.tick, caughtBy: by, popAt: match.tick + ticks(match.tune.trap), want: 0, aim: 0, push: 0, slide: 0, sandeUntil: 0 });
   if (by === p.seat) p.tally.self++;
   else if (by >= 0 && match.players[by].team !== p.team) match.players[by].tally.caught++;
   events.push({ t: 'caught', seat: p.seat, by, gas });

@@ -59,8 +59,8 @@ export type CrazyMode = 'solo' | 'team' | 'boss';
 /** 승패: 끝까지 버티기(목숨 count 개. 하나면 한 번에 끝이다) · 점수전(count 분 동안 몇 번이든 다시 나온다). */
 export interface CrazyGoal { kind: 'lives' | 'time'; count: number }
 export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof';
-/** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개. */
-export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop';
+/** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개 · 산데비스탄(잠깐 나만 그대로고 남들이 느려진다). */
+export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop' | 'sande';
 
 /** 조절판에서 바꾸는 값. 시간은 초, 속도는 초당 칸. */
 export interface CrazyTune {
@@ -180,6 +180,8 @@ export interface CrazyPuff {
 
 /** 거대 명훈카와: 몸은 3×3칸이고 (x, z) 가 그 가운데다. 떠 있는 동안에는 (x, z) 가 떨어질 자리이고 판 위에 몸이 없다. */
 export interface CrazyBoss {
+  /** 뛰어오를 때마다 새로 받는 번호(풍선 · 응가의 번호와 겹치지 않는다). */
+  id: number;
   /** 성깔: 순한 맛 · 보통 맛 · 매운맛. */
   temper: 0 | 1 | 2;
   /** 앉아서 쉼 · 뛰어올라 떠 있음 · 힘주는 중(곧 응가를 뿌린다) · 껍질을 밟고 자빠짐 · 잠듦(끝). */
@@ -189,7 +191,7 @@ export interface CrazyBoss {
   /** 뛰어오른 자리. */
   fromX: number;
   fromZ: number;
-  /** 지금 하는 일을 시작한 틱과 마칠 틱. */
+  /** 지금 하는 일을 시작한 틱과 마칠 틱. 산데비스탄으로 느려지는 동안에는 둘이 함께 뒤로 밀린다. */
   from: number;
   until: number;
   /** 쉬지 않고 이어서 더 뛸 수. */
@@ -252,6 +254,8 @@ export interface CrazyPlayer {
   hush: number;
   /** 이 틱 앞까지 콜라의 힘으로 달린다. */
   colaUntil: number;
+  /** 이 틱 앞까지 산데비스탄을 켜고 있다: 켜지 않은 사람은 모두 느려진다. */
+  sandeUntil: number;
   /** 썩은 달걀의 골탕과, 걸린 틱 · 풀리는 틱. */
   curse: CrazyCurse;
   curseFrom: number;
@@ -346,6 +350,7 @@ export type CrazyEvent =
   | { t: 'ride-off'; seat: number; ride: number }
   | { t: 'mask'; seat: number }
   | { t: 'spray'; seat: number }
+  | { t: 'sande'; seat: number }
   | { t: 'scatter'; seat: number; cells: number[] }
   | { t: 'toss'; seat: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'splat'; seat: number; x: number; z: number }

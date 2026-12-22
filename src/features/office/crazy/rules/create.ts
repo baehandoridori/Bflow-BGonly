@@ -53,7 +53,7 @@ export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
       seat, team: mode === 'team' ? p.team : mode === 'boss' ? 0 : seat, spot, x, z, face: 2, moving: false, walked: 0,
       state: 'on', lives: goal.kind === 'lives' ? goal.count : 1, safeUntil: 0, caughtAt: 0, caughtBy: -1, popAt: 0, outAt: 0, backAt: 0,
       reach: CRAZY_FIXED.reach, cap: CRAZY_FIXED.cap, slippers: 0, boot: false, glove: false, hand: p.kit === 'poop' ? [ITEM.poop, ITEM.poop] : [],
-      hush: 0, colaUntil: 0, curse: 0, curseFrom: 0, curseUntil: 0, slide: 0, ride: 0, kit: p.kit === 'poop' ? 'none' : p.kit,
+      hush: 0, colaUntil: 0, sandeUntil: 0, curse: 0, curseFrom: 0, curseUntil: 0, slide: 0, ride: 0, kit: p.kit === 'poop' ? 'none' : p.kit,
       taken: [], want: 0, aim: 0, push: 0, pushDir: 0, flushed: -1, held: { dir: 0, alt: 0, drop: false, toss: false, use: false },
       window: 2, puffAt: 0, tally: { caught: 0, self: 0, saved: 0, fell: 0, score: 0, lulls: 0 },
     };
@@ -61,7 +61,7 @@ export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
   if (mode === 'boss') {
     // 판 한가운데에 앉아서 시작한다. 그 자리의 블록은 깔려 없어진다.
     const x = (w - 1) / 2, z = (h - 1) / 2;
-    match.boss = { temper, act: 'sit', x, z, fromX: x, fromZ: z, from: 0, until: CRAZY_FIXED.bossFirst, hops: 0, drowsy: 0, full: CRAZY_FIXED.bossFull + CRAZY_BOSS[temper].each * players.length, slam: null };
+    match.boss = { id: match.nextId++, temper, act: 'sit', x, z, fromX: x, fromZ: z, from: 0, until: CRAZY_FIXED.bossFirst, hops: 0, drowsy: 0, full: CRAZY_FIXED.bossFull + CRAZY_BOSS[temper].each * players.length, slam: null };
     for (const cell of bossCells(match.boss)) match.blocks[cell] = BLOCK.boss;
   }
   return match;

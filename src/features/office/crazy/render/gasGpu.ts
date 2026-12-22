@@ -9,7 +9,8 @@ import type { CrazyMatch, CrazySize } from '../rules/types.ts';
 import { closeGl, glLayer, glPass, glTexture, openGl } from './crazyGl.ts';
 import type { GlLayer, GlPass } from './crazyGl.ts';
 import { CpuGas } from './gasCpu.ts';
-import { GAS_TONES, crazyGasField, readGasField } from './gasShapes.ts';
+import { BANDS, GAS_TABLE, POOP_TONES, RAINBOW } from './gasHues.ts';
+import { crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
 
 /** 한 칸의 점 수. */
@@ -19,10 +20,18 @@ const PRESSURE_ROUNDS = 22;
 
 const HEAD = `#version 300 es
 precision highp float; precision highp sampler2D; precision highp int;
-uniform sampler2D cells, flows;
+uniform sampler2D cells, flows, hues;
 const ivec2 BOARD = ivec2(${CRAZY_W}, ${CRAZY_H});
 const int N = ${N};
 const float NF = ${N}.0;
+/** 그 칸의 방귀가 색표(gasHues.ts)의 몇 번째 색인지. 무지개는 자리와 시각에 따라 돈다. */
+float hueAt(vec2 p, float time) { float hue = texelFetch(hues, ivec2(floor(p)), 0).x; return hue == ${RAINBOW}.0 ? ${GAS_TABLE.length - BANDS}.0 + floor(fract(p.x * 0.21 + p.y * 0.17 - time * 0.9) * ${BANDS}.0) : hue; }
+/** 섞지 않고 가져올 색: at(점) 둘레 네 점 가운데 가장 짙은 점의 것. */
+float nearHue(sampler2D gas, vec2 at) {
+  ivec2 q = ivec2(floor(at - 0.5)); float best = -1.0, hue = 0.0;
+  for (int i = 0; i < 4; i++) { vec4 v = texelFetch(gas, clamp(q + ivec2(i & 1, i >> 1), ivec2(0), BOARD * N - 1), 0); if (v.x + v.z > best) { best = v.x + v.z; hue = v.w; } }
+  return hue;
+}
 bool wall(ivec2 p) { ivec2 c = p / N; return p.x < 0 || p.y < 0 || c.x >= BOARD.x || c.y >= BOARD.y || texelFetch(cells, c, 0).x > 0.5; }
 `;
 
@@ -81,9 +90,10 @@ const PASSES = {
   /** 흐름 밀기(지금 흐름 위에 섞어 칠한다). */
   push: `${HEAD}${FLOW}uniform float frames; out vec4 o;
 void main() { Gas g; if (!gasHere(gl_FragCoord.xy / NF, g)) discard; o = vec4(g.vel * NF, 0.0, 1.0 - pow(1.0 - g.pull, frames)); }`,
-  /** 짙기(방귀) · 결 · 짙기(응가) 채우기. */
+  /** 짙기(방귀) · 결 · 짙기(응가) · 색 채우기. 무지개는 뿜는 곳과 새로 차는 곳에서만 물들고, 그 뒤로는 흐름에 실려 간다. */
   fill: `${HEAD}${FLOW}uniform sampler2D src; uniform float frames; out vec4 o;
-void main() { o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); Gas g; if (!gasHere(gl_FragCoord.xy / NF, g)) return;
+void main() { vec2 p = gl_FragCoord.xy / NF; o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); Gas g; if (!gasHere(p, g)) return;
+  if (!g.poop && (texelFetch(hues, ivec2(floor(p)), 0).x != ${RAINBOW}.0 || o.x < 0.3 || g.stain > 0.2 || o.w <= ${RAINBOW}.0)) o.w = hueAt(p, time);
   o.xz = mix(o.xz, g.poop ? vec2(0.0, g.full) : vec2(g.full, 0.0), 1.0 - pow(1.0 - g.fill, frames)); o.y = mix(o.y, g.dye, 1.0 - pow(1.0 - g.stain, frames)); }`,
   curl: `${HEAD}uniform sampler2D vel; out vec4 o;
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (wall(p)) { o = vec4(0.0); return; }
@@ -114,9 +124,9 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (wall(p)) { o = vec4(0.0); re
   vec4 v = texture(src, from / vec2(${GRID_W}.0, ${GRID_H}.0));
   if (what == 0) { o = v * exp(-1.5 * dt); return; }
   float den = v.x + v.z;
-  o = v * exp(-(texelFetch(cells, p / N, 0).y > 0.5 ? 0.25 : den > 0.35 ? 7.0 : 3.0) * dt); }`,
+  o = v * exp(-(texelFetch(cells, p / N, 0).y > 0.5 ? 0.25 : den > 0.35 ? 7.0 : 3.0) * dt); o.w = nearHue(src, from); }`,
   /** 도트로 찍기. 한 점이 화면의 도트 하나다. */
-  dots: `${HEAD}uniform sampler2D src; uniform vec2 size; uniform float cellH, time; uniform vec3 fart[4], poop[4]; out vec4 o;
+  dots: `${HEAD}uniform sampler2D src; uniform vec2 size; uniform float cellH, time; uniform vec3 fart[${GAS_TABLE.length * 4}], poop[4]; out vec4 o;
 bool calm(ivec2 c) { return c.x < 0 || c.y < 0 || c.x >= BOARD.x || c.y >= BOARD.y || texelFetch(cells, c, 0).y < 0.5; }
 void main() {
   ivec2 d = ivec2(int(gl_FragCoord.x), int(size.y - gl_FragCoord.y));
@@ -148,10 +158,14 @@ void main() {
   int tone = m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3;
   bool brown = den > 0.02 ? v.z / den > (checker ? 0.42 : 0.58) : state.y > 1.5 && state.y < 2.5;
   float alpha = (q < 0.33 ? 92.0 : q < 0.56 ? 158.0 : 214.0) / 255.0;
-  o = vec4((brown ? poop[tone] : fart[tone]) * alpha, alpha);
+  int hue = int((den > 0.05 ? nearHue(src, uv / px) : hueAt(p, time)) + 0.5);
+  o = vec4((brown ? poop[tone] : fart[hue * 4 + tone]) * alpha, alpha);
 }`,
 } as const;
 type PassName = keyof typeof PASSES;
+
+const tones = (list: readonly (readonly number[])[]): Float32Array => new Float32Array(list.flat().map((v) => v / 255));
+const FART = tones(GAS_TABLE.flat()), POOP = tones(POOP_TONES);
 
 export class GpuGas implements CrazyGas {
   readonly kind = 'gpu';
@@ -163,6 +177,7 @@ export class GpuGas implements CrazyGas {
   private readonly field = crazyGasField();
   private readonly cells: WebGLTexture;
   private readonly flows: WebGLTexture;
+  private readonly hues: WebGLTexture;
   private vel: [GlLayer, GlLayer];
   private gas: [GlLayer, GlLayer];
   private press: [GlLayer, GlLayer];
@@ -179,7 +194,7 @@ export class GpuGas implements CrazyGas {
     const layer = (format: number, linear: boolean) => glLayer(gl, format, GRID_W, GRID_H, linear), pair = (format: number, linear: boolean): [GlLayer, GlLayer] => [layer(format, linear), layer(format, linear)];
     this.vel = pair(gl.RG16F, true); this.gas = pair(gl.RGBA16F, true); this.press = pair(gl.R16F, false);
     this.spin = layer(gl.R16F, false); this.diverge = layer(gl.R16F, false);
-    this.cells = this.board(); this.flows = this.board();
+    this.cells = this.board(gl.RGBA32F); this.flows = this.board(gl.RGBA32F); this.hues = this.board(gl.R32F);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
@@ -196,10 +211,10 @@ export class GpuGas implements CrazyGas {
 
   private readonly onLost = (event: Event) => { event.preventDefault(); this.lost = true; };
 
-  /** 칸마다의 값 넷을 올리는 작은 그림. */
-  private board(): WebGLTexture {
+  /** 칸마다의 값을 올리는 작은 그림. */
+  private board(format: number): WebGLTexture {
     const texture = glTexture(this.gl, false);
-    this.gl.texStorage2D(this.gl.TEXTURE_2D, 1, this.gl.RGBA32F, CRAZY_W, CRAZY_H);
+    this.gl.texStorage2D(this.gl.TEXTURE_2D, 1, format, CRAZY_W, CRAZY_H);
     return texture;
   }
 
@@ -208,7 +223,7 @@ export class GpuGas implements CrazyGas {
     const { gl } = this, pass = this.passes[name];
     gl.useProgram(pass.program);
     let unit = 0;
-    for (const [key, texture] of Object.entries({ cells: this.cells, flows: this.flows, ...inputs })) {
+    for (const [key, texture] of Object.entries({ cells: this.cells, flows: this.flows, hues: this.hues, ...inputs })) {
       const at = pass.at(key);
       if (!at) continue;
       gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(at, unit++);
@@ -221,16 +236,17 @@ export class GpuGas implements CrazyGas {
 
   private blend(on: boolean): void { if (on) this.gl.enable(this.gl.BLEND); else this.gl.disable(this.gl.BLEND); }
 
-  step(dt: number, match: CrazyMatch): void {
+  step(dt: number, match: CrazyMatch, hues?: readonly number[]): void {
     if (this.lost) return;
     const { gl, spin, diverge } = this;
     this.time += dt;
     const clock = (pass: GlPass) => { gl.uniform1f(pass.at('frames'), dt * 60); gl.uniform1f(pass.at('time'), this.time); };
-    readGasField(match, this.field);
+    readGasField(match, this.field, hues);
     this.size = { w: match.w, h: match.h };
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.cells); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CRAZY_W, CRAZY_H, gl.RGBA, gl.FLOAT, this.field.state);
     gl.bindTexture(gl.TEXTURE_2D, this.flows); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CRAZY_W, CRAZY_H, gl.RGBA, gl.FLOAT, this.field.flow);
+    gl.bindTexture(gl.TEXTURE_2D, this.hues); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CRAZY_W, CRAZY_H, gl.RED, gl.FLOAT, this.field.hue);
     this.blend(true);
     this.run('push', this.vel[0], {}, clock);
     this.blend(false);
@@ -256,10 +272,9 @@ export class GpuGas implements CrazyGas {
     const { gl, canvas, size } = this, w = size.w * 32, h = size.h * cellH;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
-    const tones = (list: readonly (readonly number[])[]) => new Float32Array(list.flat().map((v) => v / 255));
     this.run('dots', null, { src: this.gas[0].texture }, (pass) => {
       gl.uniform2f(pass.at('size'), w, h); gl.uniform1f(pass.at('cellH'), cellH); gl.uniform1f(pass.at('time'), this.time);
-      gl.uniform3fv(pass.at('fart'), tones(GAS_TONES.fart)); gl.uniform3fv(pass.at('poop'), tones(GAS_TONES.poop));
+      gl.uniform3fv(pass.at('fart'), FART); gl.uniform3fv(pass.at('poop'), POOP);
     });
     g.drawImage(canvas, x, y);
   }
@@ -280,9 +295,9 @@ class SteadyGas implements CrazyGas {
   private inner: GpuGas | CpuGas;
   constructor(inner: GpuGas) { this.inner = inner; }
   get kind() { return this.inner.kind; }
-  step(dt: number, match: CrazyMatch): void {
+  step(dt: number, match: CrazyMatch, hues?: readonly number[]): void {
     if (this.inner.kind === 'gpu' && this.inner.lost) { this.inner.dispose(); this.inner = new CpuGas(); }
-    this.inner.step(dt, match);
+    this.inner.step(dt, match, hues);
   }
   draw(g: CanvasRenderingContext2D, x: number, y: number, cellH: number): void { this.inner.draw(g, x, y, cellH); }
   reset(): void { this.inner.reset(); }

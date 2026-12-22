@@ -28,7 +28,7 @@ export const CRAZY_SEAT_COLORS = ['#ad98ff', '#77d6bd', '#f9b36e', '#ee92b4', '#
 export const CRAZY_TEAM_COLORS = ['#3f7dff', '#ff4f5e'] as const;
 
 export type CrazyArtKey = 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'boot' | 'glove' | 'chili' | 'cola' | 'egg' | 'banana' | 'pharmacy' | 'hush'
-  | 'spray' | 'mask' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
+  | 'spray' | 'mask' | 'sande' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 
 /** 응가. big 이면 굳은 블록, 아니면 아이템 · 날아가는 응가. */
 function poop(big: boolean): OfficePixels {
@@ -109,6 +109,21 @@ function mask(): OfficePixels {
   return px;
 }
 
+/** 비상용: 산데비스탄. 등뼈에 다는 쇠 마디이고, 켰을 때 지나온 모습처럼 양옆이 청록과 자홍으로 어긋나 있다. */
+function sande(): OfficePixels {
+  const px = make(24, 24), steel = '#c4cedd';
+  [[8, 0], [12, 0], [12, 1], [10, 1], [8, 0], [6, -1], [4, -1]].forEach(([w, sway], i) => {
+    const x = 12 - w / 2 + sway, y = 2 + i * 3;
+    rect(px, shade(steel, -0.45), 11 + sway, y + 2, 2, 1);
+    rect(px, steel, x, y, w, 2); rect(px, '#f4f7fc', x, y, w, 1); rect(px, shade(steel, -0.3), x + w - 2, y + 1, 2, 1);
+    rect(px, '#53e6dc', 11 + sway, y, 2, 2);
+  });
+  outline(px, INK);
+  const solid = Array.from({ length: 24 * 24 }, (_, i) => px.data[i * 4 + 3] !== 0), at = (x: number, y: number) => x >= 0 && x < 24 && solid[y * 24 + x];
+  for (let y = 0; y < 24; y++) for (let x = 0; x < 24; x++) if (!at(x, y)) { if (at(x + 1, y) || at(x + 2, y)) dot(px, '#2fd6d0', x, y); else if (at(x - 1, y) || at(x - 2, y)) dot(px, '#ff4a97', x, y); }
+  return px;
+}
+
 /** 방귀풍선: 속에서 방귀가 돈다. band 를 주면 배에 그 색(팀 색)의 굵은 띠를 두른다. */
 export function crazyBalloon(hex: string, band?: string): OfficePixels {
   const px = make(28, 32), cx = 14, cy = 14, r = 12;
@@ -132,7 +147,7 @@ export function crazyArt(): Record<CrazyArtKey, OfficePixels> {
   const mh = crazyCast.mh ?? crazyDoll();
   const balloons = Object.fromEntries(CRAZY_SEAT_COLORS.map((hex, seat) => [`balloon${seat}`, crazyBalloon(hex)])) as Record<`balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`, OfficePixels>;
   return {
-    poop: poop(true), beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(),
+    poop: poop(true), beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(), sande: sande(),
     boot: boot(), glove: glove(), chili: chili(), cola: cola(), egg: egg(), banana: banana(), pharmacy: pharmacy(), hush: hush(), ...balloons,
   };
 }

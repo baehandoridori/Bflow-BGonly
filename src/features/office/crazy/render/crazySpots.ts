@@ -1,14 +1,14 @@
 /**
- * 화면에 그릴 자리의 셈: 칸에서 칸으로 넘어가는 풍선이 그 사이 어디에 보이는지, 숨은 것이 이 화면에 보이는지, 어느 덤불이 흔들리는지, 빠르게 지나온
- * 자리가 어디인지. 규칙에서 풍선은 늘 칸 하나에 있다 — 여기서는 그것을 부드럽게 이어 보여 줄 뿐이다.
+ * 화면에 그릴 자리의 셈: 칸에서 칸으로 넘어가는 풍선이 그 사이 어디에 보이는지, 숨은 것이 이 화면에 보이는지, 어느 덤불이 흔들리는지.
+ * 규칙에서 풍선은 늘 칸 하나에 있다 — 여기서는 그것을 부드럽게 이어 보여 줄 뿐이다.
  */
 import { hopBalloon } from '../rules/floor.ts';
 import type { CrazyGround } from '../rules/floor.ts';
 import { seesBalloon } from '../rules/hide.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, beltOf, cellOf } from '../rules/types.ts';
-import type { CrazyBalloon, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
+import { CRAZY_STEP, CRAZY_W, FLOOR, beltOf, cellOf } from '../rules/types.ts';
+import type { CrazyBalloon, CrazyMatch } from '../rules/types.ts';
 
 /** 그려질 자리. sink 는 변기 물에 얼마나 잠겼는지(0 떠 있음 ~ 1 다 잠김). */
 export interface BalloonSpot { x: number; z: number; sink: number }
@@ -59,34 +59,6 @@ export class BalloonPath {
 export function watching(match: CrazyMatch, mine: readonly number[], { x, z, seat, hush }: { x: number; z: number; seat: number; hush?: boolean }): boolean {
   const eyes = mine.filter((one) => match.players[one].state !== 'out');
   return match.over !== null || eyes.length === 0 || eyes.some((eye) => seesBalloon(match, eye, { x, z, owner: seat, hush }));
-}
-
-/** 빠르게 지나온 자리에 남는 모습. fade 는 얼마나 또렷한지(1 막 남은 것 ~ 0 사라짐). */
-export interface CrazyGhost { x: number; z: number; pose: Pick<CrazyPlayer, 'seat' | 'face' | 'moving' | 'walked' | 'state' | 'ride'>; fade: number }
-
-/** 이보다 빠르면(초당 칸) 잔상이 남는다. 몇 틱마다 하나씩이다. */
-const FAST = 5.5, EVERY = 3;
-
-/** 샤샤샥: 빠를수록 잔상이 오래 남아 길게 이어진다. */
-export class SpeedTrail {
-  private kept: { x: number; z: number; pose: CrazyGhost['pose']; born: number; life: number }[] = [];
-
-  clear(): void { this.kept = []; }
-
-  /** 틱을 돌린 뒤에 부른다. before 는 돌리기 앞의 자리다. */
-  note(match: CrazyMatch, before: readonly { x: number; z: number }[]): void {
-    this.kept = this.kept.filter((one) => match.tick < one.born + one.life);
-    if (match.tick % EVERY !== 0) return;
-    for (const { seat, x, z, face, walked, state, ride } of match.players) {
-      const from = before[seat], gone = from ? Math.abs(x - from.x) + Math.abs(z - from.z) : 0, speed = gone * CRAZY_TPS;
-      if (state !== 'on' || speed < FAST || gone > 1) continue; // 한 칸 넘게 건너뛴 것은 변기로 내려간 것이다
-      this.kept.push({ x, z, pose: { seat, face, moving: true, walked, state, ride }, born: match.tick, life: Math.min(26, 9 + (speed - FAST) * 4) });
-    }
-  }
-
-  ghosts(now: number): CrazyGhost[] {
-    return this.kept.flatMap(({ x, z, pose, born, life }) => (now < born + life ? [{ x, z, pose, fade: 1 - Math.max(0, now - born) / life }] : []));
-  }
 }
 
 /** 흔들리는 덤불: 칸마다 얼마나(0~1). 안에서 누가 걷거나 풍선이 숨 쉬고 있다. */

@@ -4,6 +4,8 @@ import test from 'node:test';
 
 import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import { CpuGas } from '../src/features/office/crazy/render/gasCpu.ts';
+import { CRAZY_HUES } from '../src/features/office/crazy/crazyStyles.ts';
+import { BANDS, GAS_TABLE, RAINBOW, gasColors, gasHues, gasSwatch, gasTable } from '../src/features/office/crazy/render/gasHues.ts';
 import { crazyGasField, readGasField } from '../src/features/office/crazy/render/gasShapes.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
@@ -99,4 +101,69 @@ test('응가 가스와 조여 온 방귀는 끝날 때까지 짙다', () => {
   for (const [x, z] of [[12, 9], [10, 8], [13, 11], [0, 5], [14, 0], [6, 12]]) assert.ok(gas.density(cellOf(x, z)) > 0.35, `${x},${z}: ${gas.density(cellOf(x, z))}`);
   gas.reset();
   assert.equal(gas.density(cellOf(0, 5)), 0);
+});
+
+/** 사람 눈에 보이는 밝기(0~1). */
+const light = ([r, g, b]: readonly number[]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+test('어느 색 방귀든 밝은 것부터 네 단이고, 단마다의 밝기가 초록 방귀와 비슷하다 — 색 때문에 덜 위험해 보이지 않게', () => {
+  assert.equal(GAS_TABLE.length, 15); // 초록 · 분홍 · 보라 · 불 · 무지개(자리만) · 파랑 팀 · 빨강 팀, 그리고 무지개의 띠 여덟
+  const green = GAS_TABLE[0].map(light);
+  for (const [i, tones] of GAS_TABLE.entries()) {
+    const steps = tones.map(light);
+    assert.equal(steps.length, 4);
+    for (let n = 1; n < 4; n++) assert.ok(steps[n] < steps[n - 1] - 0.08, `${i}: ${steps.map((v) => v.toFixed(2))}`);
+    steps.forEach((step, n) => assert.ok(Math.abs(step - green[n]) < 0.2, `${i} ${n}: ${step.toFixed(2)} ${green[n].toFixed(2)}`));
+  }
+  // 무지개는 자리에 따라 여덟 띠를 돈다.
+  assert.deepEqual(Array.from({ length: 16 }, (_, i) => gasTable(RAINBOW, i / 8 - 1)), [...Array(2)].flatMap(() => [7, 8, 9, 10, 11, 12, 13, 14]));
+  assert.equal(gasTable(2, 0.9), 2);
+  assert.ok(gasColors(1).length === 3 && gasColors(RAINBOW).length === 8 && [...gasColors(1), ...gasColors(RAINBOW)].every((hex) => /^#[0-9a-f]{6}$/.test(hex)));
+});
+
+test('팀전에서는 고른 색보다 팀 색이 먼저다', () => {
+  assert.deepEqual(gasHues(arena(3), [2, 4]), [2, 4, 0]); // 고르지 않은 사람은 초록
+  assert.deepEqual(gasHues(arena(4, { mode: 'team', teams: [0, 1, 1, 0] }), [2, 4, 1, 0]), [5, 6, 6, 5]);
+});
+
+test('방귀에는 뀐 사람의 색이 실리고, 흘러가 옅어질 때까지 그 색이다. 조여 온 방귀는 누구의 것도 아니라 초록이다', () => {
+  const match = arena(2), gas = new CpuGas(), hues = [1, 3], field = crazyGasField();
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  for (const [owner, x] of [[0, 3], [1, 11]]) match.balloons.push({ id: match.nextId++, owner, x, z: 6, from: 0, at: 1, reach: 2, pass: 0 });
+  run(match, 1);
+  readGasField(match, field, hues);
+  assert.deepEqual([field.hue[cellOf(3, 6)], field.hue[cellOf(5, 6)], field.hue[cellOf(11, 4)]], [1, 1, 3]);
+  const go = (ticks: number) => { for (let i = 0; i < ticks; i++) { run(match, 1); gas.step(1 / 60, match, hues); } };
+  go(20);
+  assert.deepEqual([gas.hue(cellOf(4, 6)), gas.hue(cellOf(11, 7))], [1, 3]);
+  go(20); // 위험이 끝난 뒤의 옅은 방귀
+  assert.equal(match.jets.length, 0);
+  assert.deepEqual([gas.hue(cellOf(4, 6)), gas.hue(cellOf(11, 7))], [1, 3]);
+  startClosing(match);
+  go(140);
+  assert.equal(gasNow(match)[cellOf(0, 5)], GAS.close);
+  assert.equal(gas.hue(cellOf(0, 5)), 0);
+  gas.reset();
+  assert.equal(gas.hue(cellOf(4, 6)), 0);
+});
+
+test('무지개 방귀는 한 줄기 안에서도 여러 색이 흐른다', () => {
+  const match = arena(2), gas = new CpuGas();
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  match.balloons.push({ id: match.nextId++, owner: 0, x: 7, z: 6, from: 0, at: 1, reach: 5, pass: 0 });
+  for (let i = 0; i < 24; i++) { run(match, 1); gas.step(1 / 60, match, [RAINBOW, 0]); }
+  const seen = new Set(Array.from({ length: 11 }, (_, i) => gas.hue(cellOf(2 + i, 6))));
+  assert.ok(seen.size >= 3 && [...seen].every((table) => table >= 7), [...seen].join());
+});
+
+test('색 견본: 그 색의 방귀를 한 줌 떠 놓은 것이라, 제 색표의 네 단이 모두 보이고 무지개만 여러 띠가 섞인다', () => {
+  const seen = CRAZY_HUES.map((_, hue) => {
+    const { w, h, data } = gasSwatch(hue), used = new Set<string>();
+    assert.deepEqual([w, h, data.length], [13, 13, 13 * 13 * 4]);
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3]) used.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return used;
+  });
+  for (const hue of [0, 1, 2, 3]) assert.deepEqual([...seen[hue]].sort(), GAS_TABLE[hue].map(String).sort(), String(hue));
+  const bands = GAS_TABLE.slice(-BANDS).filter((tones) => tones.some((tone) => seen[RAINBOW].has(String(tone))));
+  assert.ok(bands.length >= 6, String(bands.length));
 });

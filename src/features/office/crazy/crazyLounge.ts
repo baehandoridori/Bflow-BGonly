@@ -3,6 +3,7 @@
  * 사람의 자리와 몸짓을 여기서 정해 CrazyBoard 로 그린다. 누가 어느 자리인지는 crazyRoom.ts 가 정하고, 이름표와 누르기는 ui/CrazyRoom.tsx 가 한다.
  */
 import type { OfficeArt } from '../domain/officeSprite.ts';
+import type { CrazyStyle } from './crazyStyles.ts';
 import { headSpot, lookToward, settle, underPointer } from './crazyStage.ts';
 import { CrazyBoard, boardLayout } from './render/CrazyBoard.ts';
 import type { CrazyAngle } from './render/crazyArt.ts';
@@ -18,6 +19,7 @@ export interface CrazyGuest {
   at: number;
   name: string;
   art: OfficeArt;
+  style: CrazyStyle;
   ready: boolean;
   /** 빈자리에 비쳐 보이기만 하는 사람(아직 부르지 않았다). */
   ghost: boolean;
@@ -41,6 +43,8 @@ export class CrazyLounge {
   /** 사람이 있는 화면의 자리(css 점, 놀이판의 왼쪽 위에서). 움직일 때마다 부른다. */
   onMove: (look: number, x: number, foot: number) => void = () => undefined;
   /** 소리로 낼 일. */
+  /** 준비하며 뀌었다: 그 사람의 소리로. */
+  onToot: (toot: number) => void = () => undefined;
   onEvents: (match: CrazyMatch, events: readonly CrazyEvent[]) => void = () => undefined;
   private readonly board: CrazyBoard;
   private actors: Actor[] = [];
@@ -81,7 +85,7 @@ export class CrazyLounge {
     this.wake(); this.told = '';
     if (moved) { this.map = map; this.changed = now; this.board.setSize(CRAZY_MAPS[map]); }
     if (angle !== this.angle) { this.angle = angle; this.board.setAngle(angle); }
-    for (const { look, art, x, z, ghost } of this.actors) if (!ghost && !guests.some((one) => one.look === look)) this.board.eject(this.match.tick, art, x, z);
+    for (const { look, art, x, z, ghost, style } of this.actors) if (!ghost && !guests.some((one) => one.look === look)) this.board.eject(this.match.tick, art, x, z, style.hue);
     this.actors = guests.map((guest, i): Actor => {
       const [x, z] = CRAZY_MAPS[map].spawns[guest.at], old = this.actors.find((one) => one.look === guest.look);
       if (!old || (old.ghost && !guest.ghost)) {
@@ -91,7 +95,7 @@ export class CrazyLounge {
       const next: Actor = { ...old, ...guest };
       if (this.held?.look === guest.look) return next;
       if (old.at !== guest.at || moved) next.hop = { x: old.x, z: old.z, lift: old.lift, from: now + (moved ? i * 25 : 0), span: 340, high: 26 };
-      else if (guest.ready && !old.ready) { next.hop = { x: old.x, z: old.z, lift: 0, from: now, span: 280, high: 15 }; this.board.poof(this.match.tick, x, z); }
+      else if (guest.ready && !old.ready) { next.hop = { x: old.x, z: old.z, lift: 0, from: now, span: 280, high: 15 }; this.board.poof(this.match.tick, x, z, guest.style.hue); this.onToot(guest.style.toot); }
       return next;
     });
     this.board.setPeople(this.actors);
@@ -114,7 +118,16 @@ export class CrazyLounge {
   poke(x: number, z: number): void {
     const { match, match: { boss } } = this;
     if (boss?.act === 'sit' && Math.abs(x - boss.x) <= 1.5 && Math.abs(z - boss.z) <= 1.5) { this.board.tickle(match); this.onEvents(match, [{ t: 'lull', seat: 0, n: 0 }]); }
-    else this.board.poof(match.tick, x, z);
+    else this.board.poof(match.tick, x, z, this.actors.find(({ look }) => look === 0)?.style.hue ?? 0);
+    this.wake();
+  }
+
+  /** 그 사람이 시원하게 한 번 뀐다(방귀 색과 소리를 골랐을 때). */
+  toot(look: number): void {
+    const seat = this.actors.findIndex((one) => one.look === look), actor = this.actors[seat];
+    if (!actor || this.held?.look === look) return;
+    this.board.gush(this.match.tick, seat, actor.x, actor.z, actor.face);
+    actor.hop ??= { x: actor.x, z: actor.z, lift: 0, from: performance.now(), span: 240, high: 9 };
     this.wake();
   }
 
@@ -154,7 +167,7 @@ export class CrazyLounge {
         this.busy = now + 900;
         return;
       }
-      if (!actor.ghost) this.board.poof(this.match.tick, x, z, true);
+      if (!actor.ghost) this.board.poof(this.match.tick, x, z, null);
     }
     Object.assign(actor, { x, z, lift: 0, hop: null, landed: true });
     const want = !pointer || actor.ghost || now - pointer.at > BORED ? 2 : lookToward(pointer.x - x, pointer.z - (z - 0.6));

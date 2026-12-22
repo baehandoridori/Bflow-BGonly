@@ -21,7 +21,7 @@ const FADE = 0.34;
 const HEAD = `#version 300 es
 precision highp float; precision highp sampler2D; precision highp int;
 uniform vec2 grid;
-uniform float dt, time;
+uniform float dt, time, rainbow;
 out vec4 o;
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -29,6 +29,8 @@ float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 float cloud(vec2 p) { return noise(p) * 0.55 + noise(p * 2.1 + 7.3) * 0.3 + noise(p * 4.3 + 1.9) * 0.15; }
 /** 가늘게 이어지는 연기 결(0~1). */
 float wisp(vec2 p) { vec2 w = vec2(cloud(p * 0.55 + time * 0.05), cloud(p * 0.55 + 5.2 - time * 0.04)); float n = cloud(p + w * 3.4), r = 1.0 - abs(2.0 * n - 1.0); return r * r * (0.35 + 0.65 * smoothstep(0.35, 0.65, w.x)); }
+/** 무지개: 옅고 부드럽게 도는 색. */
+vec3 wheel(float t) { return 0.76 + 0.19 * cos(6.2832 * (t + vec3(0.0, 0.33, 0.67))); }
 ivec2 inside(ivec2 p) { return clamp(p, ivec2(0), ivec2(grid) - 1); }
 bool rim(ivec2 p) { return p.x <= 0 || p.y <= 0 || p.x >= int(grid.x) - 1 || p.y >= int(grid.y) - 1; }
 `;
@@ -79,19 +81,21 @@ void main() { vec2 p = gl_FragCoord.xy; vec4 v = texelFetch(src, ivec2(p), 0);
   float rate = v.a < want ? 0.7 + level : off > 0.0 ? 0.6 : 2.4, kept = mix(v.a, want, 1.0 - exp(-rate * dt)), more = max(0.0, kept - v.a);
   v = v * (v.a > kept ? kept / max(v.a, 1e-4) : 1.0) + vec4(tone * (0.9 + 0.2 * noise(p * 0.16 + time * 0.2)), 1.0) * more;
   for (int i = 0; i < count; i++) { float g = near(i, p), s = inks[i].a; if (s < 0.0) v *= 1.0 - min(1.0, -s * g); else v += vec4(inks[i].rgb * (0.75 + 0.5 * noise(p * 0.5 + time * 3.0)), 1.0) * s * g; }
-  float mark = texture(glyph, p / grid).r * ink; v = mix(v, vec4(letters, 1.0) * 1.25, min(1.0, mark * 14.0 * dt));
+  vec3 own = mix(tone, wheel(n + p.x * 0.01 + time * 0.03), rainbow);
+  v.rgb = mix(v.rgb, own * v.a, 1.0 - exp(-0.9 * dt)); // 색을 바꾸면 떠 있던 공기도 천천히 물든다
+  float mark = texture(glyph, p / grid).r * ink; v = mix(v, vec4(mix(letters, wheel(p.x * 0.02 + time * 0.1), rainbow), 1.0) * 1.25, min(1.0, mark * 14.0 * dt));
   o = v.a > 1.9 ? v * 1.9 / v.a : v; }`,
   /** 도트로 찍기. 짙기를 몇 단으로 끊고 그 사이는 점을 엇갈려 섞는다. */
   dots: `${HEAD}uniform sampler2D air, glyph; uniform vec2 size, from; uniform vec4 tank; uniform vec3 tone, letters; uniform float ink, cover, lift, filled;
 void main() {
   ivec2 d = ivec2(int(gl_FragCoord.x), int(size.y - gl_FragCoord.y)); vec2 p = vec2(d) + 0.5, uv = p / size, px = 1.0 / grid;
   vec4 v = texture(air, uv); float den = v.a; vec3 hue = den > 0.002 ? v.rgb / den : tone;
-  float n = 0.5, full = 0.0, dim = 1.0, mark = texture(glyph, uv).r;
+  float n = 0.5, full = 0.0, dim = 1.0, mark = texture(glyph, uv).r, turn = p.x * 0.0025 + time * 0.1;
   if (mark > 0.02 && ink > 0.0) { // 글자는 결이 도는 방귀로 쓰고, 연기처럼 풀린다.
     vec2 q = p * 0.024, w = vec2(cloud(q + time * 0.5), cloud(q + 4.7 - time * 0.4));
     n = cloud(q * 1.5 + w * 2.8 - vec2(0.0, time * 0.5));
     full = mark * smoothstep(-0.1, 0.22, ink * 1.3 - n * (1.2 - 0.9 * ink));
-    den = max(den, full * 1.35); hue = mix(hue, letters * (0.62 + 0.3 * smoothstep(0.3, 0.7, n)), full);
+    den = max(den, full * 1.35); hue = mix(hue, mix(letters, wheel(turn + n * 0.4), rainbow) * (0.62 + 0.3 * smoothstep(0.3, 0.7, n)), full);
   }
   if (filled > 0.001) { // 통: 둥근 네모 안에서 왼쪽부터 차오르고 앞 끝이 출렁인다. 위에 글이 얹히므로 어둡게 칠한다.
     vec2 wide = (tank.zw - tank.xy) * 0.5, k = abs(p - tank.xy - wide) - wide + 5.0;
@@ -100,7 +104,7 @@ void main() {
       n = cloud(q * 1.6 + w * 3.0 - vec2(time * 0.22, 0.0));
       float front = mix(tank.x - 10.0, tank.z + 10.0, filled) + (cloud(vec2(p.y * 0.09, time * 0.8)) - 0.5) * 22.0;
       full = smoothstep(3.0, -3.0, p.x - front); dim = mix(1.0, 0.66, full);
-      den = max(den, full * 1.6); hue = mix(hue, tone * (0.5 + 0.34 * smoothstep(0.3, 0.75, n)), full);
+      den = max(den, full * 1.6); hue = mix(hue, mix(tone, wheel(turn + n * 0.9), rainbow) * (0.5 + 0.34 * smoothstep(0.3, 0.75, n)), full);
     }
   }
   if (cover > 0.0) { // 덮을 때는 한 곳에서 퍼지고, 걷힐 때는 온 화면에서 결을 따라 흩어진다.
@@ -108,7 +112,7 @@ void main() {
     vec2 q = p * 0.011, w = vec2(cloud(q + time * 0.16), cloud(q + 4.7 - time * 0.13));
     n = cloud(q * 1.6 + w * 3.2);
     full = lift > 0.5 ? smoothstep(-0.14, 0.14, cover * 1.3 - 0.18 - n) : smoothstep(0.0, 40.0, cover * length(size) * 1.12 - distance(p, from) + (n - 0.5) * 130.0);
-    den = max(den, full * 1.6); hue = mix(hue, tone * (0.5 + 0.34 * smoothstep(0.3, 0.75, n)), full);
+    den = max(den, full * 1.6); hue = mix(hue, mix(tone, wheel(turn + n * 0.9), rainbow) * (0.5 + 0.34 * smoothstep(0.3, 0.75, n)), full);
   }
   int bx = d.x & 3, by = d.y & 3; float bayer = float(((bx ^ by) & 1) * 8 + (by & 1) * 4 + (((bx >> 1) ^ (by >> 1)) & 1) * 2 + ((by >> 1) & 1)) / 16.0 - 0.47;
   float q = den + bayer * 0.09; if (q < 0.08) discard;
@@ -129,8 +133,8 @@ interface Spot { x: number; y: number; dx: number; dy: number; wide: number; ink
 export class CrazyAir {
   /** 바깥 공기가 얼마나 찼는지(0~1). 여기까지 천천히 따라간다. */
   level = 0;
-  /** 방귀의 색. */
-  tone: AirTone = [0.72, 0.85, 0.4];
+  private tone: AirTone = [0.72, 0.85, 0.4];
+  private rainbow = false;
   /** 통의 자리와 얼마나 찼는지(0~1). 여기까지 출렁이며 따라간다. */
   tank: { rect: AirRect; fill: number } | null = null;
   private readonly canvas: HTMLCanvasElement;
@@ -196,17 +200,23 @@ export class CrazyAir {
     this.layers = null;
   }
 
+  /** 방귀의 색(#rrggbb). rainbow 면 자리와 때에 따라 색이 돈다. */
+  dye(hex: string, rainbow: boolean): void { this.tone = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as unknown as AirTone; this.rainbow = rainbow; }
+
+  /** 지금 새로 피어오를 방귀의 색. */
+  private get now(): AirTone { return this.rainbow ? [0, 0.33, 0.67].map((part) => 0.76 + 0.19 * Math.cos(Math.PI * 2 * (this.time * 0.35 + part))) as unknown as AirTone : this.tone; }
+
   /** 공기가 머무는 곳과, 비워 둘 곳(판의 자리). */
   around(room: AirRect, hole: AirRect): void { this.room = room; this.hole = hole; }
 
   /** 손으로 휘젓기: (x, y)를 지나간 마우스가 공기를 밀고, 지나온 길에 옅은 방귀를 남긴다. */
   stir(x: number, y: number, dx: number, dy: number): void {
     const pace = Math.hypot(dx, dy);
-    if (pace > 0.5) this.add({ x: x - dx / 2, y: y - dy / 2, dx: dx * 0.7, dy: dy * 0.7, wide: 17, ink: this.tone, amount: Math.min(0.16, pace * 0.012) });
+    if (pace > 0.5) this.add({ x: x - dx / 2, y: y - dy / 2, dx: dx * 0.7, dy: dy * 0.7, wide: 17, ink: this.now, amount: Math.min(0.16, pace * 0.012) });
   }
 
   /** 뿡. size 는 피어오르는 크기(화면의 점). */
-  puff(x: number, y: number, size: number, tone: AirTone = this.tone, amount = 1): void {
+  puff(x: number, y: number, size: number, tone: AirTone = this.now, amount = 1): void {
     this.add({ x, y, dx: 0, dy: 0, wide: size, ink: tone, amount });
   }
 
@@ -242,7 +252,7 @@ export class CrazyAir {
       const at = pass.at(key);
       if (at) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture); gl.uniform1i(at, unit++); }
     }
-    gl.uniform2f(pass.at('grid'), grid[0], grid[1]); gl.uniform1f(pass.at('time'), this.time);
+    gl.uniform2f(pass.at('grid'), grid[0], grid[1]); gl.uniform1f(pass.at('time'), this.time); gl.uniform1f(pass.at('rainbow'), this.rainbow ? 1 : 0);
     set?.(pass);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target?.buffer ?? null);
     gl.viewport(0, 0, target ? grid[0] : canvas.width, target ? grid[1] : canvas.height);
@@ -265,7 +275,7 @@ export class CrazyAir {
     // 찬 통의 위쪽 틈으로 조금씩 샌다.
     if (this.tank && Math.random() < this.filled * 14 * dt) {
       const { x, y, w } = this.tank.rect;
-      this.add({ x: x + Math.random() * w * this.filled, y: y - 2, dx: 0, dy: -5, wide: 14, ink: this.tone, amount: 0.3 });
+      this.add({ x: x + Math.random() * w * this.filled, y: y - 2, dx: 0, dy: -5, wide: 14, ink: this.now, amount: 0.3 });
     }
     const { gl, layers, time } = this, { vel, air, press, spin, diverge } = layers, step = (pass: GlPass) => gl.uniform1f(pass.at('dt'), dt);
     const spots = this.spots.splice(0), unit = 1 / (DOT * CELL), age = time - this.ink.from, ink = age < this.ink.hold ? Math.min(1, age / 0.08) : Math.max(0, 1 - (age - this.ink.hold) / FADE);

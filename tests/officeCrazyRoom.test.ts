@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
 import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
+import { CRAZY_HUES, CRAZY_STYLES, CRAZY_TOOTS, readCrazyStyles } from '../src/features/office/crazy/crazyStyles.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
@@ -37,6 +38,49 @@ test('처음에는 나와 연습 상대 셋이고, 정원이 작으면 그만큼
   assert.equal(new Set(full.seats.map((seat) => seat!.look)).size, 8);
   assert.equal(teams(full), '01100101');
   for (let n = 1; n <= 8; n++) assert.ok(Math.abs(CRAZY_SIDES.slice(0, n).filter((side) => side === 0).length * 2 - n) <= 1, `${n}명`);
+});
+
+test('처음 방의 네 사람은 비상용 네 가지를 하나씩 들고 있다', () => {
+  assert.deepEqual(open().seats.flatMap((seat) => (seat ? [seat.kit] : [])), ['spray', 'mask', 'sande', 'poop']);
+});
+
+test('방귀 색과 소리: 나와 옆 사람은 고른 것을 쓰고, 바꿔도 준비가 풀리지 않는다. 자리를 옮겨도 따라간다', () => {
+  const styles = [{ hue: 2, toot: 3 }, { hue: 4, toot: 0 }], room = after(crazyRoom({ title: '', max: 8, quick: false }, '한솔', styles), { type: 'guest' });
+  const at = (one: CrazyRoom, kind: string) => one.seats.find((seat) => seat?.kind === kind)!.style;
+  assert.deepEqual([at(room, 'me'), at(room, 'guest')], styles);
+  const all = everyone(room), pink = after(all, { type: 'style', at: 0, style: { hue: 1, toot: 3 } });
+  assert.deepEqual([at(pink, 'me'), at(pink, 'guest'), ready(pink)], [{ hue: 1, toot: 3 }, { hue: 4, toot: 0 }, ready(all)]);
+  assert.equal(after(pink, { type: 'style', at: 0, style: { hue: 1, toot: 3 } }), pink); // 같은 것을 다시 고르면 그대로
+  assert.deepEqual(after(pink, { type: 'move', at: 0, to: 6 }).seats[6]!.style, { hue: 1, toot: 3 });
+  // 고르지 않았으면 처음 값이고, 연습 상대들도 저마다 색과 소리가 있다.
+  const first = open(8, true).seats.map((seat) => seat!.style);
+  assert.deepEqual(first[0], CRAZY_STYLES[0]);
+  assert.ok(new Set(first.map(({ hue }) => hue)).size >= 4 && new Set(first.map(({ toot }) => toot)).size === 4);
+  assert.ok(first.every(({ hue, toot }) => CRAZY_HUES[hue] && CRAZY_TOOTS[toot]));
+});
+
+/** 두 색의 대비(WCAG). */
+const contrast = (a: string, b: string) => {
+  const [x, y] = [a, b].map((hex) => [0, 1, 2].reduce((sum, i) => { const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0));
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
+test('방귀 색의 이름과 화면의 색: 어두운 화면에서도 밝은 화면에서도 글자로 읽힌다', () => {
+  assert.deepEqual(CRAZY_HUES.map(({ name }) => name), ['초록', '분홍', '보라', '불방귀', '무지개']);
+  assert.deepEqual(CRAZY_TOOTS.map(({ name }) => name), ['뽕', '부우욱', '삐이익', '뿌지직']);
+  for (const { name, dark, light, ink } of CRAZY_HUES) {
+    assert.ok(contrast(dark, '#0f1117') >= 7, `${name} ${contrast(dark, '#0f1117').toFixed(1)}`);
+    assert.ok(contrast(light, '#ffffff') >= 2, `${name} ${contrast(light, '#ffffff').toFixed(1)}`);
+    assert.ok(contrast(ink, '#ffffff') >= 4.8, `${name} ${contrast(ink, '#ffffff').toFixed(1)}`);
+  }
+});
+
+test('이 PC 에 남긴 방귀 색과 소리는 성한 것만 살린다', () => {
+  assert.deepEqual(readCrazyStyles(undefined), CRAZY_STYLES);
+  assert.deepEqual(readCrazyStyles([{ hue: 3, toot: 2 }]), [{ hue: 3, toot: 2 }, CRAZY_STYLES[1]]);
+  assert.deepEqual(readCrazyStyles([{ hue: 9, toot: 2 }, { hue: 1, toot: '뽕' }]), [{ hue: CRAZY_STYLES[0].hue, toot: 2 }, { hue: 1, toot: CRAZY_STYLES[1].toot }]);
+  assert.deepEqual(readCrazyStyles([null, 7]), CRAZY_STYLES);
+  assert.deepEqual(readCrazyStyles([{ hue: 1.5, toot: -1 }, {}]), CRAZY_STYLES);
 });
 
 test('선 자리가 곧 시작 자리이고 편이다: 빈자리로 옮기고, 누가 있으면 서로 바꾼다', () => {
@@ -237,7 +281,7 @@ test('방: 여덟 자리와 고르는 것 · 채팅 · 준비가 있고, 바로 
   assert.match(room, /점심 내기/);
   assert.deepEqual([...room.matchAll(/data-spot="(\d)"/g)].map((found) => found[1]).sort(), [...'01234567']); // 시작 자리마다 사람이나 부르기 단추가 하나씩
   assert.equal(room.match(/연습 상대 부르기/g)!.length, 4);
-  for (const word of ['한솔', '뿡대리', '개인전', '팀전', '승패', '버티기', '점수전', '목숨', '빠르기', '느긋', '미친', ...Object.values(CRAZY_MAPS).map(({ short }) => short), '순한 맛', '방향제', '마스크', '응가 2개', '옆 사람', '준비', '자리 섞기', '아이템 설명', '로비로']) assert.ok(room.includes(word), word);
+  for (const word of ['한솔', '뿡대리', '개인전', '팀전', '승패', '버티기', '점수전', '목숨', '빠르기', '느긋', '미친', ...Object.values(CRAZY_MAPS).map(({ short }) => short), '순한 맛', '방향제', '마스크', '산데비스탄', '응가 2개', '옆 사람', '방귀 색', '초록', '무지개', '방귀 소리', '부우욱', '뿌지직', '준비', '자리 섞기', '아이템 설명', '로비로']) assert.ok(room.includes(word), word);
   assert.match(room, /aria-label="방 채팅"/);
   assert.doesNotMatch(room + play, / disabled=""/);
   assert.match(play, /aria-label="놀이판"/);
@@ -257,6 +301,16 @@ test('판의 사람 목록: 목숨이 여럿이면 남은 목숨이, 점수전�
   assert.match(lives, /목숨 6개/);
   assert.match(time, /남은 시간<\/span><b>2:00/);
   assert.equal(time.split('cz-folks')[1].split('</section>')[0].match(/<b>0<\/b>/g)!.length, 6); // 네 사람과 두 팀
+});
+
+test('내 아이템: 비상용 칸에 산데비스탄이 있으면 무엇이 되는지 말한다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리'].map((name) => ({ name, art }));
+  const play = renderToStaticMarkup(React.createElement(CrazyPlay, {
+    setup: { seed: 1, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: spot, kit: 'sande', spot })) },
+    looks, mine: [0], air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+  }));
+  assert.match(play, /title="Q 를 누르면 3초 동안 남들만 느려져요"/);
+  assert.match(play, /<small>산데비스탄<\/small>/);
 });
 
 test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지면 잠들지 않은 거대 명훈카와가 앉는다', () => {
