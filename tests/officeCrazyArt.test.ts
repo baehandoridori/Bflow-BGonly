@@ -38,6 +38,7 @@ test('그림이 하나도 비어 있지 않고, 아이템마다 그림이 있다
   for (const [key, px] of Object.entries(art)) assert.ok(filled(px) > 60, key);
   assert.deepEqual([art.beaker, art.potato, art.poopItem, art.slipper, art.mh, art.pirate].length, Object.keys(ITEM).length - 1);
   assert.equal(Object.keys(art).filter((key) => key.startsWith('balloon')).length, 8);
+  assert.deepEqual([art.spray?.w, art.mask?.w], [24, 24]); // 비상용(응가 2개는 응가 그림을 쓴다)
 });
 
 test('맵마다 바닥 · 벽 · 창문이 있고 서로 다르다', () => {

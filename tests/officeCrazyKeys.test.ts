@@ -84,4 +84,5 @@ test('이 PC 에 남긴 값이 없거나 깨져 있으면 처음 값이고, 성�
   const read = readCrazyPrefs(JSON.stringify({ tune: { fuse: 2.5, walk: '빠름', 모르는것: 1 }, angle: 'c', volume: 7, muted: true }));
   assert.deepEqual(read, { ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, fuse: 2.5 }, muted: true });
   assert.equal(readCrazyPrefs(JSON.stringify({ angle: 'b', volume: 0.4 })).angle, 'b');
+  assert.deepEqual([CRAZY_PREFS.panel, readCrazyPrefs('{"panel":true}').panel, readCrazyPrefs('{"panel":1}').panel], [false, true, false]);
 });

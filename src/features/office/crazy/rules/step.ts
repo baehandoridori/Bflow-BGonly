@@ -71,13 +71,25 @@ function pick(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
   const x = Math.round(p.x), z = Math.round(p.z), cell = cellOf(x, z), item = match.items[cell];
   if (item === ITEM.none) return;
   match.items[cell] = ITEM.none;
+  take(p, item);
+  events.push({ t: 'pick', seat: p.seat, x, z, item });
+}
+
+/** 조절판의 '아이템 받기': 서 있는 자리에서 주운 것과 같다. 진 사람은 받지 않는다. */
+export function grantCrazy(match: CrazyMatch, seat: number, item: number): CrazyEvent[] {
+  const p = match.players[seat];
+  if (p.state === 'out') return [];
+  take(p, item);
+  return [{ t: 'pick', seat, x: Math.round(p.x), z: Math.round(p.z), item }];
+}
+
+function take(p: CrazyPlayer, item: number): void {
   p.taken.push(item);
   if (item === ITEM.beaker) p.reach = Math.min(CRAZY_FIXED.maxReach, p.reach + 1);
   else if (item === ITEM.potato) p.cap = Math.min(CRAZY_FIXED.maxCap, p.cap + 1);
   else if (item === ITEM.slipper) p.slippers = Math.min(CRAZY_FIXED.maxSlippers, p.slippers + 1);
   else if (item === ITEM.poop) p.poops = Math.min(CRAZY_FIXED.maxPoops, p.poops + 1);
   else p.ride = item === ITEM.pirate ? 2 : 1;
-  events.push({ t: 'pick', seat: p.seat, x, z, item });
 }
 
 // ── 터지기 ────────────────────────────────────────────────────────────────────
@@ -236,10 +248,10 @@ function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: CrazyEvent[
     return kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0
       && !match.balloons.some((b) => b.x === x && b.z === z) ? [cell] : [];
   });
-  const take = <T>(list: T[]): T => list.splice(Math.floor(drawCrazy(match) * list.length), 1)[0];
+  const one = <T>(list: T[]): T => list.splice(Math.floor(drawCrazy(match) * list.length), 1)[0];
   for (let i = 0; i < CRAZY_FIXED.scatter && taken.length > 0 && empty.length > 0; i++) {
-    const cell = take(empty);
-    match.items[cell] = take(taken);
+    const cell = one(empty);
+    match.items[cell] = one(taken);
     cells.push(cell);
   }
   if (cells.length > 0) events.push({ t: 'scatter', seat: p.seat, cells });

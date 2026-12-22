@@ -27,7 +27,11 @@ export class CrazyFx {
     }
   }
 
-  say(tick: number, x: number, y: number, text: string, color = '#ffffff'): void { this.words.push({ text, x, y, color, born: tick }); }
+  /** 머리 위에 뜨는 말. 한 사람에게 한꺼번에 뜨면 위로 쌓는다. */
+  say(tick: number, x: number, y: number, text: string, color = '#ffffff'): void {
+    const stacked = this.words.filter((word) => word.born === tick && word.x === x).length;
+    this.words.push({ text, x, y: y - stacked * 11, color, born: tick });
+  }
 
   /** 그림 하나가 빙글빙글 돌며 날아간다. */
   fling(tick: number, image: HTMLCanvasElement, x: number, y: number, vx: number, vy: number): void {

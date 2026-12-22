@@ -9,9 +9,11 @@ export interface CrazyPrefs {
   /** 0~1. 처음에는 작게 켜져 있다. */
   volume: number;
   muted: boolean;
+  /** 조절판을 펴 두었는지. */
+  panel: boolean;
 }
 
-export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false };
+export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false, panel: false };
 const KEY = 'bflow.officeCrazy.v1';
 
 /** 저장된 글을 읽는다. 없거나 깨져 있으면 처음 값이고, 성한 값만 살린다. */
@@ -21,12 +23,13 @@ export function readCrazyPrefs(text: string | null): CrazyPrefs {
     const value: unknown = JSON.parse(text ?? 'null');
     if (typeof value === 'object' && value !== null) saved = value as Record<string, unknown>;
   } catch { /* 깨진 글은 없는 것과 같다 */ }
-  const { angle, volume, muted } = saved;
+  const { angle, volume, muted, panel } = saved;
   return {
     tune: readCrazyTune(saved.tune),
     angle: angle === 'b' ? 'b' : CRAZY_PREFS.angle,
     volume: typeof volume === 'number' && volume >= 0 && volume <= 1 ? volume : CRAZY_PREFS.volume,
     muted: typeof muted === 'boolean' ? muted : CRAZY_PREFS.muted,
+    panel: panel === true,
   };
 }
 

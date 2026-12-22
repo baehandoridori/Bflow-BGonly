@@ -27,7 +27,7 @@ export const CRAZY_ANGLES: Readonly<Record<CrazyAngle, { name: string; cellH: nu
 /** 자리(0~7)의 색: 풍선과 이름 옆 점. */
 export const CRAZY_SEAT_COLORS = ['#ad98ff', '#77d6bd', '#f9b36e', '#ee92b4', '#91c8fc', '#ffe187', '#b7dc72', '#ff7a77'] as const;
 
-export type CrazyArtKey = 'box' | 'drawer' | 'cabinet' | 'planter' | 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
+export type CrazyArtKey = 'box' | 'drawer' | 'cabinet' | 'planter' | 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'spray' | 'mask' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 
 /** 택배 상자: 부서지는 블록. 위(32×top) + 앞(32×front). */
 function box(top: number, front: number): OfficePixels {
@@ -159,6 +159,30 @@ function slipper(): OfficePixels {
   return px;
 }
 
+/** 비상용: 방향제. */
+function spray(): OfficePixels {
+  const px = make(24, 24), can = '#6fc3dc';
+  rect(px, can, 9, 9, 10, 13); rect(px, shade(can, 0.36), 10, 9, 2, 13); rect(px, shade(can, -0.22), 16, 9, 3, 13);
+  rect(px, '#f6f8fb', 9, 13, 10, 6); rect(px, '#d7dfe8', 16, 13, 3, 6);
+  rect(px, '#63a56e', 12, 15, 4, 2); dot(px, '#63a56e', 13, 14); dot(px, '#86c08c', 12, 15); dot(px, '#4f8a5b', 13, 17);
+  rect(px, '#e6ebf2', 10, 6, 8, 3); rect(px, '#c3cbd6', 15, 6, 3, 3);
+  rect(px, '#ff9d8a', 12, 3, 4, 3); rect(px, '#d97a69', 15, 3, 1, 3);
+  outline(px, INK);
+  for (const [x, y, hex] of [[9, 4, '#ffffff'], [7, 3, '#dff6ff'], [7, 5, '#dff6ff'], [5, 2, '#bfe9f7'], [5, 4, '#ffffff'], [5, 6, '#bfe9f7'], [3, 3, '#dff6ff'], [3, 5, '#dff6ff'], [2, 7, '#bfe9f7'], [2, 1, '#bfe9f7']] as const) rect(px, hex, x, y, 1, 1);
+  return px;
+}
+
+/** 비상용: 마스크. */
+function mask(): OfficePixels {
+  const px = make(24, 24), cloth = '#eef5fa';
+  for (const x of [1, 21]) { rect(px, '#ffffff', x, 9, 2, 1); rect(px, '#ffffff', x === 1 ? 1 : 22, 10, 1, 5); rect(px, '#ffffff', x, 15, 2, 1); }
+  rect(px, cloth, 3, 8, 18, 9); rect(px, cloth, 5, 7, 14, 1); rect(px, cloth, 5, 17, 14, 1); rect(px, cloth, 8, 18, 8, 1);
+  rect(px, '#ffffff', 4, 8, 16, 1); rect(px, '#c6d9e6', 3, 11, 18, 1); rect(px, '#c6d9e6', 3, 14, 18, 1); rect(px, '#d9e6ef', 5, 17, 14, 1);
+  rect(px, '#a9c3d4', 9, 8, 6, 1);
+  outline(px, INK);
+  return px;
+}
+
 /** 방귀풍선: 속에서 방귀가 돈다. */
 function balloon(hex: string): OfficePixels {
   const px = make(28, 32), cx = 14, cy = 14, r = 12;
@@ -181,7 +205,7 @@ export function crazyArt(angle: CrazyAngle): Record<CrazyArtKey, OfficePixels> {
   const balloons = Object.fromEntries(CRAZY_SEAT_COLORS.map((hex, seat) => [`balloon${seat}`, balloon(hex)])) as Record<`balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`, OfficePixels>;
   return {
     box: box(cellH, a), drawer: drawer(cellH, b), cabinet: cabinet(cellH, c), planter: planter(cellH, c), poop: poop(true),
-    beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), ...balloons,
+    beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(), ...balloons,
   };
 }
 

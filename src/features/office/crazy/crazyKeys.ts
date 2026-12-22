@@ -10,6 +10,13 @@ const LEFT: Readonly<Record<string, Act>> = { KeyW: 1, KeyS: 2, KeyA: 3, KeyD: 4
 const ARROWS: Readonly<Record<string, Act>> = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 3, ArrowRight: 4 };
 const RIGHT: Readonly<Record<string, Act>> = { ...ARROWS, Slash: 'drop', Period: 'toss', Comma: 'use' };
 
+/** 화면에 적을 키의 이름. turn 은 창문을 옮기는 두 키다. */
+export interface CrazyKeyNames { walk: string; turn: string; drop: string; toss: string; use: string }
+const LEFT_NAMES: CrazyKeyNames = { walk: 'WASD', turn: 'A · D', drop: 'Space', toss: 'E', use: 'Q' };
+export const crazyKeyNames = (people: number, pad: number): CrazyKeyNames => (people === 1
+  ? { ...LEFT_NAMES, walk: 'WASD · 방향키' }
+  : pad === 0 ? LEFT_NAMES : { walk: '방향키', turn: '← · →', drop: '/', toss: '.', use: ',' });
+
 /** 가로와 세로 가운데 어느 쪽인지. */
 const axis = (dir: number): number => (dir + 1) >> 1;
 

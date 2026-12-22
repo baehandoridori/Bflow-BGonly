@@ -1,0 +1,28 @@
+/** 도트 그림 한 장을 화면에 놓는다. 크기는 CSS 가 정하고 도트는 또렷하게 키운다. */
+import { useEffect, useRef } from 'react';
+import type { OfficePixels } from '../../domain/officePixels';
+import { officeArtShown } from '../../domain/officeSprite';
+import type { OfficeArt } from '../../domain/officeSprite';
+import { crazyArt } from '../render/crazyArt';
+import type { CrazyArtKey } from '../render/crazyArt';
+
+type Crop = readonly [x: number, y: number, w: number, h: number];
+/** 캐릭터 그림(32×48)에서 얼굴만. */
+const FACE: Crop = [3, 3, 26, 26];
+
+export function CrazyPixels({ px, crop, className = '' }: { px: OfficePixels; crop?: Crop; className?: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null), [x, y, w, h] = crop ?? [0, 0, px.w, px.h];
+  useEffect(() => { canvas.current?.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(px.data), px.w, px.h), -x, -y); }, [px, x, y, w, h]);
+  return <canvas ref={canvas} width={w} height={h} className={`cz-pixels ${className}`} aria-hidden="true" />;
+}
+
+export function CrazyFace({ art }: { art: OfficeArt }) {
+  return <CrazyPixels px={officeArtShown(art).D} crop={FACE} className="cz-face" />;
+}
+
+let drawn: Record<CrazyArtKey, OfficePixels> | null = null;
+/** 아이템 · 비상용 그림. 탈것은 얼굴만 보인다. */
+export function CrazyIcon({ name }: { name: CrazyArtKey }) {
+  drawn ??= crazyArt('a');
+  return <CrazyPixels px={drawn[name]} crop={name === 'mh' || name === 'pirate' ? FACE : undefined} className="cz-icon" />;
+}

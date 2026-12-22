@@ -1,0 +1,93 @@
+// 판 둘레에 보이는 것: 남은 시간 · 내 아이템 · 지금 할 수 있는 일의 안내, 그리고 조절판의 '아이템 받기'.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { crazyHud, crazyVerdict } from '../src/features/office/crazy/crazyHud.ts';
+import { ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
+import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
+import { ITEM } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
+import { arena } from './helpers/crazyMatch.ts';
+
+const NAMES = ['한솔', '옆 사람', '뿡대리', '가스과장'];
+
+test('시계: 조여 오기까지의 시간을 세고, 조여 오는 동안은 다음 겹까지를 센다', () => {
+  const match = arena(2), clock = () => crazyHud(match, [0], NAMES).clock;
+  assert.deepEqual(clock(), { label: '방귀가 조여 오기까지', time: '2:30', hurry: false });
+  match.tick = 140 * 60 + 1;
+  assert.deepEqual(clock(), { label: '방귀가 조여 오기까지', time: '0:10', hurry: true });
+  startClosing(match);
+  match.tick = match.closing!.from;
+  assert.deepEqual(clock(), { label: '다음 칸이 차기까지', time: '0:06', hurry: true });
+  match.tick = ringTick(match, 7);
+  assert.deepEqual(clock(), { label: '방귀가 끝까지 찼어요', time: '', hurry: true });
+});
+
+test('내 아이템: 응가는 던질 수 있게 되기까지 남은 초가 함께 보인다', () => {
+  const match = arena(2, { kits: ['poop', 'none'] });
+  match.tune.poopFrom = 20;
+  const mine = () => crazyHud(match, [0], NAMES).mine[0];
+  assert.deepEqual(mine(), { seat: 0, state: 'on', reach: 1, cap: 2, slippers: 0, poops: 2, lock: 20, kit: 'none' });
+  match.tick = 19 * 60 + 1;
+  assert.equal(mine().lock, 1);
+  match.tick = 20 * 60;
+  assert.equal(mine().lock, 0);
+});
+
+test('안내: 갇혔을 때와 졌을 때 지금 할 수 있는 일을 말하고, 둘이면 누구의 말인지 붙인다', () => {
+  const solo = arena(3, { kits: ['spray', 'none', 'none'] }), tips = () => crazyHud(solo, [0], NAMES).tips;
+  assert.deepEqual(tips(), []);
+  solo.players[0].state = 'caught';
+  assert.deepEqual(tips(), ['Q 를 누르면 방향제로 바로 빠져나와요']);
+  solo.players[0].kit = 'none';
+  assert.deepEqual(tips(), ['개인전이라 구해 줄 사람이 없어요. 적에게 닿지 않게 버텨 보세요']);
+  solo.players[0].state = 'out';
+  assert.deepEqual(tips(), ['A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요']);
+  solo.tune.puffs = false;
+  assert.deepEqual(tips(), []);
+
+  const team = arena(4, { mode: 'team', teams: [0, 0, 1, 1] }), both = () => crazyHud(team, [0, 1], NAMES).tips;
+  team.players[1].state = 'caught';
+  assert.deepEqual(both(), ['옆 사람: 우리 팀이 와서 닿으면 살아요']);
+  startClosing(team);
+  team.tick = ringTick(team, 7);
+  assert.deepEqual(both(), ['옆 사람: 조여 온 방귀 속이라 우리 팀도 구할 수 없어요']);
+  team.closing = null;
+  team.players[0].state = 'out';
+  assert.deepEqual(both(), ['한솔: A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요', '옆 사람: 구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요']);
+  team.players[1].state = 'out';
+  assert.equal(both()[1], '옆 사람: ← · → 로 창문을 고르고 / 로 방구를 뀌어 넣어요');
+});
+
+test('구경: 이 키보드의 사람이 모두 지고 판이 아직이면 빨리 감을 수 있다', () => {
+  const match = arena(4), watching = () => crazyHud(match, [0, 1], NAMES).watching;
+  match.players[0].state = 'out';
+  assert.equal(watching(), false);
+  match.players[1].state = 'out';
+  assert.equal(watching(), true);
+  match.over = { at: 1, winner: 2 };
+  assert.equal(watching(), false);
+});
+
+test('조절판에서 받은 아이템은 주운 것과 같다. 한도를 지키고, 진 사람은 받지 않는다', () => {
+  const match = arena(2), p = match.players[0];
+  assert.deepEqual(grantCrazy(match, 0, ITEM.beaker), [{ t: 'pick', seat: 0, x: Math.round(p.x), z: Math.round(p.z), item: ITEM.beaker }]);
+  assert.equal(p.reach, 2);
+  for (let i = 0; i < 20; i++) grantCrazy(match, 0, ITEM.potato);
+  grantCrazy(match, 0, ITEM.pirate);
+  assert.deepEqual([p.cap, p.ride], [8, 2]);
+  match.players[1].state = 'out';
+  assert.deepEqual([grantCrazy(match, 1, ITEM.slipper), match.players[1].slippers], [[], 0]);
+});
+
+test('결과의 말: 이 키보드의 사람이 이겼는지, 아니면 누가 이겼는지', () => {
+  const say = (match: CrazyMatch, mine: number[], winner: number) => { match.over = { at: 1, winner }; return crazyVerdict(match, mine, NAMES); };
+  const solo = arena(3), team = arena(4, { mode: 'team', teams: [0, 1, 0, 1] });
+  assert.deepEqual(say(solo, [0], 0), { tone: 'win', title: '이겼어요!', sub: '끝까지 버틴 사람: 한솔' });
+  assert.deepEqual(say(solo, [0], 2), { tone: 'lose', title: '졌어요', sub: '끝까지 버틴 사람: 뿡대리' });
+  assert.deepEqual(say(solo, [0, 1], 1), { tone: 'win', title: '옆 사람 승리!', sub: '끝까지 버틴 사람: 옆 사람' });
+  assert.deepEqual(say(solo, [0], -1), { tone: 'draw', title: '비겼어요', sub: '마지막 사람들이 한꺼번에 터졌어요' });
+  assert.deepEqual(say(team, [0, 2], 0), { tone: 'win', title: '이겼어요!', sub: '파랑 팀: 한솔 · 뿡대리' });
+  assert.deepEqual(say(team, [0], 1), { tone: 'lose', title: '졌어요', sub: '빨강 팀: 옆 사람 · 가스과장' });
+  assert.deepEqual(say(team, [0, 1], 1), { tone: 'win', title: '빨강 팀 승리!', sub: '빨강 팀: 옆 사람 · 가스과장' });
+});

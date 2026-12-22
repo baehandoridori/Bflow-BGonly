@@ -107,6 +107,8 @@ const ITEM_ART: Readonly<Record<number, CrazyArtKey>> = {
 const ITEM_WORD: Readonly<Record<number, string>> = {
   [ITEM.beaker]: '길이 +1', [ITEM.potato]: '풍선 +1', [ITEM.poop]: '응가 +1', [ITEM.slipper]: '속도 +1', [ITEM.mh]: '명훈카와!', [ITEM.pirate]: '해적 명훈카와!',
 };
+/** 이름표의 아래 끝이 발에서 얼마나 위인지(도트). */
+const tagLift = (p: CrazyPlayer): number => (p.state === 'caught' ? 53 : p.ride ? 62 : 47) + (p.aim > 0 ? 22 : 0);
 /** 블록이 부서질 때 튀는 조각. */
 const SHARDS: Readonly<Record<number, readonly string[]>> = {
   [BLOCK.box]: ['#cf9f66', '#a97943', '#ecdcb2'], [BLOCK.drawer]: ['#8cc7ba', '#5f978b', '#f4f1ea'], [BLOCK.poop]: ['#8d5b33', '#6b4122', '#b88350'],
@@ -197,10 +199,13 @@ export class CrazyBoard {
 
   private spot(x: number, z: number): readonly [number, number] { return [LEFT + x * CRAZY_CELL + 16, TOP + z * this.layout.cellH + (this.layout.cellH >> 1)]; }
 
+  /** 그 줄에 선 사람의 발. */
+  private foot(z: number): number { return TOP + (z + 1) * this.layout.cellH - 4; }
+
   private react(match: CrazyMatch, e: CrazyEvent): void {
     const { fx, art } = this, { tick, players } = match;
-    // 머리 위와 몸 가운데.
-    const at = (seat: number) => { const [x, y] = this.spot(players[seat].x, players[seat].z); return { x, top: y - 34, mid: y - 14 }; };
+    // 이름표 위와 몸 가운데.
+    const at = (seat: number) => { const p = players[seat], [x, y] = this.spot(p.x, p.z); return { x, top: this.foot(p.z) - tagLift(p) - 13, mid: y - 14 }; };
     if (e.t === 'push') {
       const [sx, sz] = CRAZY_STEP[e.dir];
       this.slides.set(cellOf(e.x + sx, e.z + sz), { dir: e.dir, tick });
@@ -252,7 +257,7 @@ export class CrazyBoard {
   /** 지금의 판을 그린다. alpha 는 앞 틱과 이번 틱 사이의 어디쯤인지(0~1), reduce 면 흔들림과 깜빡임을 뺀다. */
   paint(match: CrazyMatch, alpha: number, reduce: boolean): void {
     if (this.map !== match.map) this.build(match.map);
-    const { low: g, fog, layout: { cellH } } = this, now = match.tick - 1 + alpha, wide = CRAZY_W * CRAZY_CELL, tall = CRAZY_H * cellH;
+    const { low: g, fog, layout: { cellH } } = this, now = Math.max(0, match.tick - 1 + alpha), wide = CRAZY_W * CRAZY_CELL, tall = CRAZY_H * cellH;
     // 유체는 한 번에 1/30초까지만, 한 장에 0.1초까지만 흘린다. 빨리 감거나 화면이 밀려도 흐트러지지 않는다.
     for (let left = Math.min(this.owed, 0.1); left > 1e-6; left -= 1 / 30) this.gas.step(Math.min(left, 1 / 30), match);
     this.owed = 0;
@@ -477,20 +482,20 @@ export class CrazyBoard {
 
   /** 도트 그림판을 화면으로 키워 옮기고, 이름과 말을 쓴다. */
   private show(match: CrazyMatch, people: readonly Shown[], now: number, reduce: boolean): void {
-    const { out, low, scale, layout: { cellH } } = this, [dx, dy] = reduce ? [0, 0] : this.fx.offset(now);
+    const { out, low, scale } = this, [dx, dy] = reduce ? [0, 0] : this.fx.offset(now);
     out.imageSmoothingEnabled = false;
     out.clearRect(0, 0, out.canvas.width, out.canvas.height);
     out.drawImage(low.canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
     for (const { p, x, z } of people) {
       if (p.state === 'out') continue;
-      const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = TOP + (z + 1) * cellH - 4 - (p.state === 'caught' ? 53 : p.ride ? 62 : 47) - (p.aim > 0 ? 22 : 0);
+      const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = this.foot(z) - tagLift(p);
       out.globalAlpha = mine ? 1 : 0.86;
       out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale - label.height));
     }
     out.textAlign = 'center'; out.textBaseline = 'middle'; out.lineJoin = 'round';
     out.font = `800 ${Math.round(10 * scale)}px ${FONT}`;
     for (const word of this.fx.spoken(now)) {
-      const t = (now - word.born) / WORD_LIFE, x = (word.x + dx) * scale, y = (word.y - (reduce ? 8 : 6 + 16 * (1 - (1 - t) ** 3)) + dy) * scale;
+      const t = (now - word.born) / WORD_LIFE, x = (word.x + dx) * scale, y = (Math.max(7, word.y - (reduce ? 8 : 4 + 14 * (1 - (1 - t) ** 3))) + dy) * scale;
       out.globalAlpha = Math.min(1, (1 - t) * 3);
       out.lineWidth = 3 * scale; out.strokeStyle = 'rgba(22,18,30,.85)'; out.strokeText(word.text, x, y);
       out.fillStyle = word.color; out.fillText(word.text, x, y);
