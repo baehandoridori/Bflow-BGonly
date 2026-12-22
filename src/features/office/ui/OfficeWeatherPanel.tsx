@@ -113,7 +113,7 @@ export function OfficeWeatherPanel({canEdit, onSettle, hidden = false, ask = 0, 
       <div className="office-weather-bar">
         <button type="button" ref={toggle} className="office-weather-toggle" aria-expanded={open}
           aria-label={`테라스 날씨, ${now} ${SKIES[weather].name}${live?'':', 시각 고정'}`}
-          title={canEdit ? '테라스 시간과 날씨 조절' : '테라스 시간과 날씨'}
+          title={canEdit ? '테라스 시간과 날씨 조절' : '테라스 시간과 날씨 보기'}
           onClick={event=>{setOpen(!open);if(event.detail)onSettle()}}>
           <Sky size={15} aria-hidden/><b>{now}</b>{!live && <Pin size={12} aria-hidden/>}{SKIES[weather].name}<ChevronDown size={14}/>
         </button>

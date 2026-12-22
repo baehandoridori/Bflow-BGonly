@@ -12,6 +12,8 @@
 import { parseOfficeSavedArt, OFFICE_AVATAR_POSES, OFFICE_SAVED_ART } from '../../../shared/officeArt.ts';
 import type { OfficeSavedAvatar } from '../../../shared/officeArt.ts';
 import type { OfficeKitPart } from '../../../shared/officeKit.ts';
+import { latestOfficeBadge, officeBadgeChoice } from './officeRecords.ts';
+import type { OfficeBadgeChoice } from './officeRecords.ts';
 
 /** 글의 표식(길이와 FNV-1a 32비트): 같은 글인지만 본다. 없는 글은 ''. */
 export function officeKitMark(text: string | null): string {
@@ -77,7 +79,17 @@ export function decideOfficeKit(s: OfficeKitSituation): OfficeKitVerdict {
   // 번호는 다른데 글이 오지 않았다 — 다음 읽기를 기다린다(덮지 않는다).
   if (!server || server.version !== s.serverVersion) return { do: 'none' };
   if (officeKitMark(server.text) === mark) return { do: 'number' };
-  if (empty || (base && base.mark === mark)) return { do: 'take' };
+  if (empty) return { do: 'take' };
+  if (base && base.mark === mark) {
+    // 옛 앱이 통계만 올려도 이미 동기화한 칭호가 사라지지 않게 한다. '떼기'는 시각이 있는 명시적인 선택이다.
+    if (part === 'records' && local) {
+      const mine = readRecords(local)?.badge, theirs = readRecords(server.text);
+      if (mine && theirs && latestOfficeBadge(mine, theirs.badge) !== theirs.badge) {
+        return { do: 'merge', text: JSON.stringify({ ...theirs, badge: mine }) };
+      }
+    }
+    return { do: 'take' };
+  }
   if (part === 'closet') {
     const text = mergeOfficeCloset(base?.ids ?? [], local!, server.text);
     return text === null ? { do: 'ask' } : { do: 'merge', text };
@@ -101,7 +113,7 @@ export function officeKitEmpty(part: OfficeKitPart, text: string | null): boolea
       if (!isRecord(data) || data.enabled !== false || !isRecord(data.poses)) return false;
       return Object.values(data.poses).every((pair) => Array.isArray(pair) && pair.every((eye) => eye === null));
     }
-    if (part === 'records') return isRecord(data) && isRecord(data.counts) && isRecord(data.games) && Object.keys(data.counts).length === 0 && Object.keys(data.games).length === 0;
+    if (part === 'records') return isRecord(data) && !officeBadgeChoice(data.badge) && isRecord(data.counts) && isRecord(data.games) && Object.keys(data.counts).length === 0 && Object.keys(data.games).length === 0;
   } catch { /* 읽히지 않는 글은 빈 것이 아니다 */ }
   return false;
 }
@@ -164,7 +176,7 @@ export function mergeOfficeCloset(baseIds: readonly string[], local: string, ser
 
 type Tally = { win: number; loss: number; draw: number };
 type Game = { practice: Tally; real: Tally; cooperative: boolean; peers: Record<string, Tally & { name: string }> };
-type Records = { v: 1; since: number; counts: Record<string, number>; games: Record<string, Game>; recent: string[]; applied: string[] };
+type Records = { v: 1; since: number; counts: Record<string, number>; games: Record<string, Game>; recent: string[]; applied: string[]; badge?: OfficeBadgeChoice };
 const KEEP_MATCHES = 256;
 
 /**
@@ -199,7 +211,7 @@ export function mergeOfficeRecords(base: string | null, local: string, server: s
   const recent = [...s.recent];
   for (const id of l.recent) if (!recent.includes(id)) recent.push(id);
   const since = [s.since, l.since].filter((at) => at > 0);
-  const out: Records = { v: 1, since: since.length ? Math.min(...since) : 0, counts, games, recent: recent.slice(-KEEP_MATCHES), applied: [] };
+  const out: Records = { v: 1, since: since.length ? Math.min(...since) : 0, counts, games, recent: recent.slice(-KEEP_MATCHES), applied: [], badge: latestOfficeBadge(l.badge, s.badge) };
   return JSON.stringify(out);
 }
 
@@ -217,7 +229,7 @@ function readRecords(text: string): Records | null {
       if (!Object.values(game.peers).every((peer) => isTally(peer) && typeof (peer as { name?: unknown }).name === 'string')) return null;
     }
     if (!data.recent.every((id) => typeof id === 'string')) return null;
-    return { v: 1, since: data.since, counts: data.counts as Records['counts'], games: data.games as Records['games'], recent: data.recent as string[], applied: [] };
+    return { v: 1, since: data.since, counts: data.counts as Records['counts'], games: data.games as Records['games'], recent: data.recent as string[], applied: [], badge: officeBadgeChoice(data.badge) };
   } catch {
     return null;
   }

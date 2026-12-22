@@ -1,6 +1,8 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { OfficeAccess } from '@/shared/officeTogether';
 import { officeKitLocal } from '../domain/officeKitLocal';
+import { OFFICE_BADGE_CHANGED } from '../domain/officeRecords';
+import type { OfficeBadgeChange } from '../domain/officeRecords';
 import { OfficeKitSync, officeKitBoard } from '../domain/officeKitSync';
 import type { OfficeKitView } from '../domain/officeKitSync';
 
@@ -33,8 +35,15 @@ export function useOfficeKit(userId: string, access: OfficeAccess | null, charOp
     const looks = window.setInterval(() => { void made.push(LOOKS); }, PUSH_MS);
     const records = window.setInterval(() => { void made.push(['records']); }, RECORDS_MS);
     const leave = () => { void made.push(); };
+    // 칭호를 직접 달거나 떼면 다음 기록 주기까지 기다리지 않는다. 서버에서 받은 변경은 다시 보내지 않는다.
+    const badgeChanged = (event: Event) => {
+      const change = (event as CustomEvent<OfficeBadgeChange>).detail;
+      if (change?.local && change.userId === userId) void made.push(['records']);
+    };
+    window.addEventListener(OFFICE_BADGE_CHANGED, badgeChanged);
     window.addEventListener('pagehide', leave);
     return () => {
+      window.removeEventListener(OFFICE_BADGE_CHANGED, badgeChanged);
       window.removeEventListener('pagehide', leave);
       clearInterval(looks);
       clearInterval(records);

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';img-src data: blob:;connect-src 'none';base-uri 'none';form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B flow · 서교동 사무실 산책</title>
+<style>
+:root{color-scheme:dark;--color-bg-primary:22 25 36;--light:#c6c1ff;--line:#ffffff29;--panel:rgb(17 20 32 / 94%);font:14px/1.5 "Pretendard","Malgun Gothic",sans-serif;background:#101420;color:#f8f8ff;user-select:none}
+*{box-sizing:border-box}body{margin:0;overflow:hidden}main,#rail,#start{position:absolute;inset:0;outline:0;touch-action:none}
+.office-canvas{display:block;width:100%;height:100%;image-rendering:pixelated;touch-action:none}
+main>div{pointer-events:none}#rail{cursor:grab}#rail:active{cursor:grabbing}
+[hidden]{display:none!important}
+button,select,input{font:inherit;color:inherit;cursor:pointer;accent-color:#b7aeff}
+button,select{font-weight:600;border:1px solid transparent;background:transparent;border-radius:6px;padding:7px 10px;white-space:nowrap;line-height:1.4}
+button:hover,select:hover{background:#ffffff1f}button:active{transform:translateY(1px)}
+button[aria-pressed=true]{background:#51448b;color:#fff}
+:focus-visible{outline:2px solid #cdc5ff;outline-offset:2px}option{background:#202333}
+#start{display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;overflow:auto;padding:6vw 7vw 9vh;touch-action:auto;
+ background:linear-gradient(0deg,#0e1425f7 0%,#12182ac7 16%,#0e142500 69%),linear-gradient(95deg,#1116297d,transparent 72%),var(--poster) center/cover}
+#start header{position:absolute;top:7vh;left:7vw;display:flex;gap:12px;align-items:center;font-size:21px;font-weight:800;letter-spacing:-.8px}
+header svg{width:32px}header span{border-left:1px solid #ffffff73;padding-left:14px;font-size:13px;font-weight:500;letter-spacing:.02em}
+h1{font-size:clamp(35px,4.6vw,76px);line-height:1.12;letter-spacing:-.065em;margin:12px 0 18px}
+#start p{color:#eef2fc;font-size:clamp(14px,1.17vw,18px);margin:0 0 30px;text-wrap:balance}
+#start button{font-size:16px;padding:14px 23px;background:#151b2faa;border-color:#ffffff55;border-radius:10px}
+#start button:first-child{background:#dedbff;color:#201e3d;border-color:#dedbff}
+#start button:hover{background:white;color:#201e3d}
+#starts{display:flex;gap:10px;flex-wrap:wrap}
+#status{font-size:16px;color:#fff1c8;max-width:42em}
+#start small{margin-top:20px;color:#c3cadb}
+nav,aside,footer,#prompt,#show{position:fixed;display:flex;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #08091a2e}
+nav{left:16px;top:16px;padding:5px;max-width:calc(100vw - 32px);overflow:auto}
+#room{padding:0 14px 0 10px;border-right:1px solid var(--line);margin-right:4px;color:var(--light);white-space:nowrap}
+aside{top:16px;right:16px;padding:5px;gap:4px;max-width:calc(100vw - 32px);flex-wrap:wrap;justify-content:flex-end}
+#settings{position:absolute;right:-1px;top:calc(100% + 8px);display:grid;gap:14px;padding:16px;width:min(326px,calc(100vw - 32px));max-height:calc(100vh - 166px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 7px 20px #08091a35}
+.row{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#clock{font:600 24px/1.1 ui-monospace,Consolas,monospace;letter-spacing:-1px}
+#range{width:100%;margin:0;height:18px}#times button{font-size:13px;flex:1;padding:6px 0;background:#ffffff0f}
+#times button:hover{background:#ffffff24}#weather,#quality{min-width:145px;background:#ffffff0f;border-color:var(--line)}
+#lights{border-top:1px solid var(--line);padding-top:12px}label{font-weight:600}input[type=checkbox]{height:16px;width:16px}
+#env{color:#e8e5ff;font-variant-numeric:tabular-nums;background:#393352}
+#show{right:14px;top:14px;opacity:.65}#show:hover{opacity:1}
+footer,#prompt{left:50%;transform:translateX(-50%);bottom:22px;padding:9px 17px;text-align:center;pointer-events:none;white-space:nowrap;color:#e2e6f5}
+#prompt{bottom:78px;color:#fcf0ba}
+#notice{position:fixed;top:22%;left:50%;transform:translateX(-50%);max-width:min(95%,480px);padding:9px 16px;border-radius:8px;background:var(--panel);color:#ffe9ae;pointer-events:none}
+kbd{font:600 12px/1.45 ui-monospace,Consolas,monospace;background:#ffffff18;border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:white;margin-right:5px}
+.credit{position:fixed;bottom:3px;right:10px;color:white;opacity:.8;font-size:10px;text-shadow:0 1px 3px black;pointer-events:none}
+@media(max-width:935px){nav{top:72px}aside{z-index:2}#settings{max-height:calc(100vh - 160px)}footer{font-size:12px}.wide{display:none}}
+@media(max-width:550px){nav,aside{font-size:12px}button{padding:6px}footer{white-space:normal;width:max-content;max-width:95%}#start button{font-size:14px;padding:12px}#start{padding-bottom:10vh}}
+@media(max-height:490px){#start header,footer{display:none}#start{justify-content:safe flex-end}#prompt{bottom:12px}}
+</style></head>
+<body>
+<main id="stage" tabindex="-1" aria-label="사무실에서 걷기"></main>
+<div id="rail" tabindex="-1" hidden aria-label="난간에서 보기"></div>
+<div id="hud" hidden>
+  <nav id="walk" aria-label="걷는 시점">
+    <b id="room">사무실</b><button id="home">기본 시점</button><button id="turn">회전</button>
+    <button id="sky" hidden>넓은 하늘</button><button id="top">탑뷰</button><button id="enter" hidden>난간에서 보기</button>
+  </nav>
+  <nav id="look" aria-label="난간 시점" hidden>
+    <button data-lens="0">정면</button><button data-lens="1">사진 1</button><button data-lens="2">사진 2</button><button data-lens="3">홍문관</button><button id="exit">걷기 복귀</button>
+  </nav>
+  <aside aria-label="산책 설정">
+    <button id="env" aria-expanded="false" aria-controls="settings">시간과 날씨</button>
+    <button id="hide" title="H 키로 다시 표시">숨기기 H</button><button id="stop">산책 종료</button>
+    <section id="settings" hidden>
+      <div class="row"><label for="range">시간</label><output for="range" id="clock"></output><button id="live" title="서울의 현재 시각을 계속 따라갑니다">서울 현재</button></div>
+      <input id="range" aria-label="하루 중 시각" type="range" min="0" max="1439" step="1">
+      <div id="times" class="row"><button data-time="dawn">새벽</button><button data-time="840">낮</button><button data-time="dusk">노을</button><button data-time="1290">밤</button></div>
+      <div class="row"><label for="weather">날씨</label>
+        <select id="weather"><option value="auto">자동 · 계절 연출</option><option value="sun" selected>맑음</option><option value="cloud">흐림</option><option value="rain">비</option><option value="storm">뇌우</option><option value="snow">눈</option><option value="fog">안개</option><option value="petal">꽃비</option><option value="leaf">낙엽</option></select>
+      </div>
+      <div class="row" id="lights"><label for="light">동적 조명</label><input type="checkbox" id="light" checked></div>
+      <div class="row"><label for="focus">테라스에 초점</label><input type="checkbox" id="focus"></div>
+      <div class="row"><label for="quality">야외 품질</label><select id="quality"><option value="auto">자동</option><option value="high">선명하게</option><option value="balanced">균형</option><option value="eco">절약</option></select></div>
+    </section>
+  </aside>
+  <footer id="move"><span><kbd>WASD</kbd>이동　<kbd>F</kbd>문 통과　<kbd>Q E</kbd>회전　휠로 확대·축소<span class="wide">　우클릭 드래그로 기울기</span></span></footer>
+  <footer id="lens" hidden>좌우 드래그　휠로 확대·축소　Home 정면　Esc 걷기 복귀</footer>
+  <div hidden id="prompt"></div><div hidden id="notice" role="status"></div>
+</div>
+<button id="show" hidden>메뉴 H</button>
+<section id="start">
+  <header><svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#cdc6ff" d="M2 2h8v10h5V7h10v5h5v14h-5v4H2z"/><path fill="#4e4787" d="M10 17h12v7H10z"/></svg>B flow <span>서교동 사무실</span></header>
+  <h1>테라스 산책</h1>
+  <p>유리문 앞에서 F를 눌러 밖으로 나가세요. 오른쪽 위에서 시간과 날씨를 바꿀 수 있어요.</p>
+  <div id="starts"><button id="inside">사무실에서 시작　→</button><button id="outside">테라스에서 시작</button></div>
+  <div id="status" role="status" hidden></div>
+  <small>내 PC에 저장된 사무실 · 동료에게는 보이지 않으며 변경 사항도 저장되지 않습니다.</small>
+</section>
+<small class="credit">© OpenStreetMap contributors · openstreetmap.org/copyright</small>
+<script id="local" type="application/json"></script>
+<script data-app></script></body></html>

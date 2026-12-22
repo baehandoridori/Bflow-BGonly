@@ -188,7 +188,7 @@ test('char-04 · char-12 · live-03: the motion tab undoes per motion, measures 
   assert.match(read('src/features/office/domain/officeMotion.ts'), /this\.nextGaze = Date\.now\(\) \+ Math\.max\(2000, \(this\.viewers \+ 1\) \* 200\);/);
 });
 
-test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-size parts, the boards sized by the panel, 칭호 and 방구 색 outside the tabs', () => {
+test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-size parts, the boards sized by the panel, 접두사 and 방구 색 outside the tabs', () => {
   const panel = code(ui('OfficeCharPanel.tsx'));
   assert.doesNotMatch(panel, /office-char-motion|office-char-eyes/);
   assert.match(panel, /<aside className=\{sizing\.className\('office-deco office-char-panel'\)\} style=\{sizing\.style\} aria-label="내 캐릭터 그리기">/);
@@ -215,7 +215,7 @@ test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-s
   // the tab row stands in a group with a title (no option row alone)
   assert.match(panel, /<DecoGroup id="office-char-part" title="고칠 것">\n\s*<div className="office-deco-steps" role="group" aria-label="캐릭터 편집">/);
   // 칭호 and 방구 색 are after the drawing tab's block, so every tab shows them
-  assert.match(panel, /<DecoGroup id="office-char-keep" title="보관">[\s\S]*<DecoGroup id="office-char-nametag" title="칭호">[\s\S]*<GasColorSection art=\{art\} \/>\n\s*<\/aside>/);
+  assert.match(panel, /<DecoGroup id="office-char-keep" title="보관">[\s\S]*<DecoGroup id="office-char-nametag" title="접두사">[\s\S]*<GasColorSection art=\{art\} \/>\n\s*<\/aside>/);
   const drawing = panel.slice(panel.indexOf('<div className="office-char-drawing"'), panel.indexOf('<DecoGroup id="office-char-keep"'));
   assert.ok(!drawing.includes('office-char-nametag') && !drawing.includes('<GasColorSection'));
   // the motion board is sized by the panel and, on a low office screen, kept small enough to see the time row with it —

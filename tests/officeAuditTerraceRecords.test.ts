@@ -27,7 +27,7 @@ const SHOWN = [RECORDS, 'src/features/office/ui/OfficeViewPanel.tsx', 'src/featu
 test('예시 보기: the example\'s numbers stand under 예시 기록 beside an example person, not beside my name and my character', () => {
   const panel = code(read(RECORDS));
   assert.match(panel, /const EXAMPLE_PERSON: Person = \{name:'예시 팀원'\};/, 'no picture of me: the silhouette');
-  assert.match(panel, /const person=demo\?EXAMPLE_PERSON:\{name:name\|\|'나',avatar\};/);
+  assert.match(panel, /const person=demo\?EXAMPLE_PERSON:\{name:name\|\|'나',avatar,prefix\};/);
   assert.match(panel, /<span>\{demo\?'예시 기록':'내 기록'\}<\/span>/);
   assert.equal(panel.split('<span>내 기록</span>').length - 1, 0, 'the head of the table never says 내 기록 under the example');
   // the line under my own records does not promise a comparison with real teammates

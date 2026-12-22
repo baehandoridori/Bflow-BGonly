@@ -48,6 +48,7 @@ export interface OfficeLiveOptions {
   covered: boolean;
   /** 장난을 받는다(인사만이 아니라 하이파이브 · 손잡기 · 들기까지). '장난 받지 않기'의 반대다. */
   plays: boolean;
+  badge?: string;
   setPlays(next: boolean): void;
   /** 칭호 전부('오늘 채팅' 패널의 이름 앞에 붙는다. 왼쪽 위의 채팅 내역에는 붙이지 않는다). */
   titles?: OfficeTitles | null;
@@ -109,7 +110,7 @@ function backToStage(focusStage: () => void): void {
 }
 
 export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
-  const { access, me, users, ready, editing, chatWanted, covered, plays } = options;
+  const { access, me, users, ready, editing, chatWanted, covered, plays, badge } = options;
   const now = useRef(options);
   now.current = options;
   const on = !!me.id && access?.allowed === true && access.live && bridgeOf() !== null;
@@ -126,8 +127,8 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
   useEffect(() => () => dummies.reset(), [dummies, me.id]);
   const linkRef = useRef<OfficeLiveLink | null>(null);
   const [link, setLink] = useState<OfficeLiveLink | null>(null);
-  const liveNow = useRef({ live: on, lost, ready, owner, plays });
-  liveNow.current = { live: on, lost, ready, owner, plays };
+  const liveNow = useRef({ live: on, lost, ready, owner, plays, badge });
+  liveNow.current = { live: on, lost, ready, owner, plays, badge };
   // 계정마다 하나. 다리가 없으면 세우지 않는다.
   useEffect(() => {
     const bridge = bridgeOf(), id = me.id;
@@ -135,7 +136,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
     const made = new OfficeLiveLink({
       bridge: {
         // 알리지 못해도(메인이 거절) 화면에 할 일은 없다: 남이 안 보일 뿐이고, 그 안내는 link 가 한다.
-        watch: (watching, at, plays) => { bridge.officeLiveWatch(watching, at, plays).catch(() => undefined); },
+        watch: (watching, at, plays, badge) => { bridge.officeLiveWatch(watching, at, plays, badge).catch(() => undefined); },
         move: (move) => bridge.officeLiveMove(move),
         motion: (frame) => bridge.officeLiveDeed?.(frame),
         deed: (deed) => bridge.officeLiveDeed?.(deed),
@@ -166,7 +167,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
       setLink((before) => (before === made ? null : before));
     };
   }, [me.id]);
-  useEffect(() => { link?.settle({ live: on, lost, ready, owner, plays }); }, [link, on, lost, ready, owner, plays]);
+  useEffect(() => { link?.settle({ live: on, lost, ready, owner, plays, badge }); }, [link, on, lost, ready, owner, plays, badge]);
 
   const chat = useSyncExternalStore(link ? link.book.subscribe : noStore, link ? link.book.getState : noChat, noChat);
   const away = useSyncExternalStore(link ? link.away.subscribe : noStore, link ? link.away.getState : noAway, noAway);

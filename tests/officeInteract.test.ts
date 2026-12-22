@@ -408,7 +408,10 @@ test('the stage: G farts once per press and never while something is open or whi
   assert.match(stage, /scene\.setRoom\(this\.grid, \{ wallItems: this\.shownItems, wallSkins: layout\.wallSkins \}, this\.wayIds\);[\s\S]{0,400}?new OfficeGas\(this\.grid, this\.ventItems, this\.gas \?\? undefined\);/);
   assert.match(stage, /this\.ventItems = doors\.size \? items\.filter\(\(item\) => !doors\.has\(item\.id\)\) : items;/);
   // while only gas moves, a frame is drawn only when the calculation ran; the loop rests once the cloud is gone
-  assert.match(stage, /if \(this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged\) \{ this\.mustDraw = false; this\.draw\(\); \}/);
+  assert.match(stage, /const requested = this\.mustDraw \|\| active \|\| this\.wasActive \|\| gasChanged;\s*let draw = requested;\s*if \(outside\)/);
+  // A terrace frame may be deferred, but a changed grid must remain owed until it is drawn.
+  assert.match(stage, /this\.mustDraw = requested && !draw;\s*if \(draw\) \{ this\.draw\(\); \}/);
+  assert.match(stage, /if \(sky \|\| this\.mustDraw\) this\.busy = true;/);
   assert.match(stage, /this\.busy = active \|\| \(!!gas && gas\.live\) \|\| \(this\.shownAir\?\.level \?\? 0\) > 0;/);
   // the time the loop slept is made up on the next frame, without a timer of the stage's own
   assert.match(stage, /if \(this\.gasClock > 0 && slept > 0\.25\) gas\.settle\(slept\);/);

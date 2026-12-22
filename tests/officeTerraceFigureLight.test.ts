@@ -41,8 +41,11 @@ test('낮: 사람 · 가구는 볕에서 고른 색 그대로, 바닥 · 벽 · 
 
 test('골목의 행인도 밤에 가로등 밑에서 밝아진다', () => {
   assert.match(terrace, /this\.pedestrians\.setLamps\(this\.spots\.filter\(s=>s\.kind==='lamp'\)\.map\(s=>s\.p\)\);/, '가로등 자리를 넘긴다');
+  assert.match(terrace, /this\.pedestrians\.update\(this\.camera,tone,seconds,input,reduce,rearCut\)/);
   const street = read('src/features/office/render/TerraceStreet.ts');
   assert.match(street, /setLamps\(lamps: readonly Vector3\[\]\) \{ this\.lamps = lamps; \}/);
-  assert.match(street, /p\.update\(dt,now,camera,tone,this\.frames\[p\.palette\],this\.projected,still,this\.lamps\);/);
+  assert.match(street, /p\.update\(dt,now,camera,tone,this\.frames\[p\.palette\],this\.projected,still,this\.lamps,rearCut\);/);
+  assert.match(street, /const opacity = this\.side < 0 \? 1 - rearCut : 1;/, '뒷길이 사라질 때 뒷길의 행인만 함께 사라진다');
+  assert.match(street, /mat\.opacity = opacity \* Math\.min\(/);
   assert.match(street, /mat\.color\.setRGB\(1 - n \+ warm,/, '빛은 행인의 색에 더해진다');
 });

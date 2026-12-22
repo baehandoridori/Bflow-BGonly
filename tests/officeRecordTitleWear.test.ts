@@ -1,14 +1,12 @@
-// v1.170.0(한솔 결정 3): 기록 창에서 얻은 칭호를 '달기'로 내 이름 위에 바로 단다 — '내 캐릭터' 창의 칭호 칸과 같은 길(OfficeView 의
-// changeTitle → 서버의 칭호 표)이고 같은 낱말(달기 · 떼기 · 내 칭호)이다. 달 수 없으면(같이 있기 명단 밖 · 서버 없음) 전처럼 미리 보기만 되고
-// 까닭 한 줄이 보인다. 디자인을 견주던 '칭호 시안' 탭과 '예시 보기'는 사무실 주인에게만 보인다.
+// 자유 접두사는 계속 이름 앞에, 달성한 도전과제는 이름표 위에 표시한다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import * as React from 'react';
-import { OFFICE_TITLE_MAX, officeTitleClean } from '../src/shared/officeTogether.ts';
-import type { OfficeTitle } from '../src/shared/officeTogether.ts';
+import { encodeOfficeBadge, decodeOfficeBadge } from '../src/features/office/domain/officeBadgeWire.ts';
+import type { OfficeRecordBadge } from '../src/features/office/domain/officeRecordBadge.ts';
 import { achievements, challenges } from '../src/features/office/domain/officeRecordStats.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -29,7 +27,7 @@ const bundle = await build({
 });
 const panel = { exports: {} as Record<string, any> };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)((id: string) => (id === 'react' ? still : require(id)), panel, panel.exports);
-const { Challenges, OfficeRecordPanel, OFFICE_RECORD_WEAR_WHY, officeRecordTitle } = panel.exports;
+const { Challenges, OfficeRecordPanel, OFFICE_RECORD_WEAR_WHY } = panel.exports;
 
 type El = React.ReactElement<Record<string, any>>;
 /** every host element the tree draws, with the function components (DecoHead · Progress · the title tag …) run in place */
@@ -58,21 +56,21 @@ function items(n: number) {
   return achievements(scores);
 }
 
-test('every title the records give fits a name tag: at most 12 letters (the app\'s and the server\'s limit) and nothing to clean', () => {
-  assert.equal(OFFICE_TITLE_MAX, 12);
-  assert.match(read('DEVLOG/migrations/2026-12-15-office-titles.sql'), /IF length\(v_title\) > 12 THEN/, 'the server says the same');
-  for (const [, , , title] of challenges) {
-    assert.ok([...title].length <= OFFICE_TITLE_MAX, title);
-    assert.equal(officeTitleClean(title), title, `${title} is put on as it is`);
+test('위쪽 칭호는 과제 키와 모양만으로 복원하며 접두사 글과 색을 섞지 않는다', () => {
+  for (const [key, , , title] of challenges) {
+    for (let look = 0; look < 3; look++) {
+      const code = encodeOfficeBadge({title,look});
+      assert.equal(code, key + '.' + look);
+      assert.deepEqual(decodeOfficeBadge(code), {title,look});
+    }
   }
-  // the tone of the title already worn stays (the first one when none)
-  assert.deepEqual(officeRecordTitle('승부사', null), { text: '승부사', tone: 0 });
-  assert.deepEqual(officeRecordTitle('승부사', { text: '방구대장', tone: 4 }), { text: '승부사', tone: 4 });
+  for (const bad of [undefined,'','방구대장','win','win.3','chess.-1','unknown.1']) assert.equal(decodeOfficeBadge(bad),null);
+  assert.equal(encodeOfficeBadge(null), undefined);
 });
 
-test('달기 on an earned title puts it on through the same way as 내 캐릭터 (onSet), 떼기 takes it off, a worn one says 달고 있어요', () => {
-  const set: (OfficeTitle | null)[] = [];
-  let wear = { value: null as OfficeTitle | null, onSet: (title: OfficeTitle | null) => { set.push(title); } };
+test('도전과제의 달기와 떼기는 독립된 칭호만 바꾸고, 새 과제를 달아도 선택한 모양을 유지한다', () => {
+  const set: (OfficeRecordBadge | null)[] = [];
+  let wear = { value: null as OfficeRecordBadge | null, onSet: (title: OfficeRecordBadge | null) => { set.push(title); } };
   const draw = (extra: Record<string, unknown> = {}) => walk(Challenges({ items: items(2), demo: false, design: false, wear, choose: () => undefined, tryOn: () => undefined, ...extra }));
   let tree = draw();
   // the two earned ones get 달기; the rest get nothing to press (no 시안 for a teammate)
@@ -80,7 +78,7 @@ test('달기 on an earned title puts it on through the same way as 내 캐릭터
   assert.equal(named(tree, '시안').length, 0);
   assert.equal(named(tree, '미리 보기').length, 0);
   named(tree, '달기')[0].props.onClick();
-  assert.deepEqual(set, [{ text: challenges[0][3], tone: 0 }]);
+  assert.deepEqual(set, [{ title: challenges[0][3], look: 0 }]);
   // 내 칭호: nothing worn yet — 없음, and 떼기 dimmed (pressing it does nothing)
   assert.ok(tree.some((el) => el.props.className === 'or-wear' && words(el).includes('내 칭호') && words(el).includes('없음')));
   const off = named(tree, '떼기')[0];
@@ -89,21 +87,24 @@ test('달기 on an earned title puts it on through the same way as 내 캐릭터
   assert.equal(set.length, 1);
 
   // the server took it: the row shows it, its button says 달고 있어요 (dimmed, still there to keep the focus), 떼기 takes it off
-  wear = { ...wear, value: { text: challenges[0][3], tone: 3 } };
+  wear = { ...wear, value: { title: challenges[0][3], look: 2 } };
   tree = draw();
   assert.ok(tree.some((el) => el.props.className === 'or-wear' && words(el).includes(challenges[0][3])));
+  const select = tree.find(el=>el.props['aria-label']==='칭호 모양')!;
+  select.props.onChange({currentTarget:{value:'1'}});
+  assert.deepEqual(set.pop(), { title: challenges[0][3], look: 1 });
   const worn = named(tree, '달고 있어요');
   assert.equal(worn.length, 1);
   assert.deepEqual([worn[0].props['aria-pressed'], worn[0].props['aria-disabled']], [true, true]);
   worn[0].props.onClick();
   assert.equal(set.length, 1, 'pressing the worn one does nothing');
   named(tree, '달기')[0].props.onClick();
-  assert.deepEqual(set.at(-1), { text: challenges[1][3], tone: 3 }, 'the colour of the worn title stays');
+  assert.deepEqual(set.at(-1), { title: challenges[1][3], look: 2 }, 'the style of the worn title stays');
   named(tree, '떼기')[0].props.onClick();
   assert.equal(set.at(-1), null);
 });
 
-test('when a title cannot be put on (outside 같이 있기, no server) the records preview it on my screen only, and say why', () => {
+test('when a title cannot be put on (no local user) the records preview it on my screen only, and say why', () => {
   const tried: string[] = [];
   const tree = walk(Challenges({ items: items(2), demo: false, design: false, wear: null, choose: () => undefined, tryOn: (title: string) => tried.push(title) }));
   assert.equal(named(tree, '달기').length, 0);
@@ -131,11 +132,11 @@ test('the design tab (칭호 시안) and 예시 보기 are the owner\'s only; a 
   // a teammate with a title preview on does not land on the (hidden) design tab
   const back = walk(OfficeRecordPanel({ ...props, design: false, trial: { title: '승부사', look: 0 } }));
   assert.equal(back.filter((el) => el.props.className === 'or-titles').length, 0);
-  // what the office hands over: the title row's own way (same gate as 내 캐릭터), the owner's word for the design parts
   const view = read('src/features/office/OfficeView.tsx');
-  assert.match(view, /const canTitle = titles !== null && access\?\.canSave === true;/);
-  assert.match(view, /wear=\{canTitle \? \{ value: myTitle, onSet: \(title\) => changeTitle\(userId, title\) \} : null\} design=\{canEdit\}\/>\}/);
-  assert.match(view, /title=\{canTitle \? \{ name: userName, value: myTitle, onSet: \(title\) => changeTitle\(userId, title\)/, '내 캐릭터 uses the same');
+  assert.match(view, /wear=\{userId \? \{ value: badge,/);
+  assert.match(view, /setOfficeRecordBadge\(userId, next\)/);
+  assert.match(view, /setMyTitle\(myTitle, trial \?\? badge\)/);
+  assert.match(view, /title=\{canTitle \? \{ name: userName, value: myTitle, onSet: \(title\) => changeTitle\(userId, title\)/);
   // putting one on ends a preview (the preview would hide it)
   assert.match(read('src/features/office/ui/OfficeRecordPanel.tsx'), /onSet:\(title\)=>\{onTrial\(null\);wear\.onSet\(title\);\}/);
 });

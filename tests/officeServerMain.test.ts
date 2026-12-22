@@ -1061,6 +1061,8 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     await api[name](...args);
     assert.deepEqual(invoked.at(-1), [...expected, 0], name);
   }
+  await api.officeLiveWatch(true, null, false, 'win.1');
+  assert.deepEqual(invoked.at(-1), ['office-live:watch', true, null, false, 0, 'win.1'], '칭호 코드는 세션 번호 뒤의 선택 항목이다');
   // 낙서의 또렷한 판은 같은 통로로, epoch 뒤에 싣는다(옛 앱의 메인은 그 자리를 읽지 않는다 — 넷으로 부른다)
   await api.officeDoodleSaveFine('bob', 2, 'd', 'f', 'alice');
   assert.deepEqual(invoked.at(-1), ['office-doodle:save', 'bob', 2, 'd', 'alice', 0, 'f']);

@@ -17,8 +17,9 @@ import {
 } from 'three';
 import type { Color, Object3D, WebGLRenderer } from 'three';
 import { officeColor } from '../officeColor.ts';
+import { readOfficeRenderSettings } from '../officeRenderSettings.ts';
 import type { OfficeLayout, OfficeProp, OfficeWallItem } from '../../../../shared/officeLayout.ts';
-import { officeGlowOn, officeLightGlows, officeLightOutside, officeMixHex } from '../../domain/officeLightSky.ts';
+import { OFFICE_HAND_ON, officeGlowOn, officeLightGlows, officeLightOutside, officeMixHex } from '../../domain/officeLightSky.ts';
 import type { OfficeGlow, OfficeLightSky } from '../../domain/officeLightSky.ts';
 import { OFFICE_FINE_MARK } from '../officeDeskFine.ts';
 import { OfficeLitSwap, createOfficeLightLook } from './officeLit.ts';
@@ -251,14 +252,28 @@ export class OfficeLighting {
     return { mode: want, animating };
   }
 
+  /** 현재 손전등의 그림자를 받는 물체가 있다면 화면에서 보이지 않는 물체도 빛을 가릴 수 있다. */
+  get activeShadows(): boolean {
+    return this.mode === 'lit' && this.lights.shadowSpots.some(spot => spot.shadow.autoUpdate && spot.intensity > 0);
+  }
+
   /** 그리기 바로 앞(lit 일 때): 빛 묶음을 장면에 넣고 재질을 빛 재질로 맞춘다. 그림자는 이번 장에 한 번만 다시 그린다. */
   prepare(root: Object3D): void {
     if (this.root && this.root !== root) this.release();
     this.root = root;
     if (!this.attached) { root.add(this.lights.group); this.attached = true; }
+    // 손전등 기능 자체가 꺼진 버전에서는 빛이 0인 손전등 다섯 개와 빈 그림자 지도 세 장을
+    // 셰이더에서 뺀다. 기능을 다시 켠 버전에서는 사람이 드나들 때마다 재질을 새로 짓지 않도록
+    // 같은 수를 유지한다. 실제 손전등 입력이 들어오면 기능 설정과 관계없이 빛을 보존한다.
+    const optimized = readOfficeRenderSettings().optimized;
+    const active = this.activeShadows;
+    const includeHands = !optimized || OFFICE_HAND_ON || active || this.lights.handSpots.some(s => s.intensity > 0);
+    for (const spot of this.lights.shadowSpots) spot.visible = includeHands;
+    for (const spot of this.lights.handSpots) spot.visible = includeHands;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = !optimized || active ||
+      (includeHands && this.lights.shadowSpots.some(spot => spot.shadow.needsUpdate));
     this.swap.sync(root);
     this.swapped = true;
     this.unknown = this.swap.unknown;

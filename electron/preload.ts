@@ -585,7 +585,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeArtKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-art:keep', saved, as, canonicalSessionEpoch),
   officeLayoutSavedAt: (as: string) => ipcRenderer.invoke('office-layout:saved-at', as, canonicalSessionEpoch),
   // 실시간의 다리는 이름만 먼저 놓는다 — 받는 채널은 B1 이 등록한다(그전에 부르면 invoke 는 거절된다. 화면은 그때까지 부르지 않는다).
-  officeLiveWatch: (on: boolean, at: unknown, plays = false) => ipcRenderer.invoke('office-live:watch', on, at, plays, canonicalSessionEpoch),
+  officeLiveWatch: (on: boolean, at: unknown, plays = false, badge?: string) => ipcRenderer.invoke('office-live:watch', on, at, plays, canonicalSessionEpoch, ...(badge ? [badge] : [])),
   officeLiveMove: (move: unknown) => ipcRenderer.send('office-live:move', move, canonicalSessionEpoch),
   officeLiveDeed: (deed: unknown) => ipcRenderer.send('office-live:deed', deed, canonicalSessionEpoch),
   officeLiveMeter: () => ipcRenderer.invoke('office-live:meter', canonicalSessionEpoch),

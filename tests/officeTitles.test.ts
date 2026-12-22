@@ -183,11 +183,96 @@ test('내 머리 위: 칭호를 정했을 때만 이름표가 뜨고, 걸으면 
   run.stage.dispose();
 });
 
+test('내 이름 앞의 접두사와 위의 도전과제 칭호는 각각 바꾸고 뗄 수 있다', async () => {
+  const badge = { title: '승부사', look: 0 } as const;
+  const run = await runOfficeStage({ myId: 'u1', userName: '한솔', myTitle: FART, myBadge: badge }, DEFAULT_OFFICE_LAYOUT);
+  try {
+    assert.deepEqual(tags(run), ['승부사방구대장한솔']);
+    assert.equal(run.texts('office-person-name--record').length, 1);
+    assert.equal(run.texts('or-title')[0].text, '승부사');
+    assert.equal(run.texts('office-titled')[0].text, '방구대장한솔');
+    assert.equal(run.texts('office-title')[0].text, '방구대장');
+    // 무대 모형은 만든 요소를 모두 기록한다. 글이 같아도 모양만 바뀌면 딱 한 번 다시 만든다.
+    run.stage.setMyTitle(FART, { ...badge, look: 2 }); run.frames(3);
+    assert.equal(run.texts('or-title').length, 2);
+    run.stage.setMyTitle(FART, { ...badge, look: 2 }); run.frames(2);
+    assert.equal(run.texts('or-title').length, 2);
+    run.stage.setMyTitle(null, badge); run.frames(2);
+    assert.deepEqual(tags(run), ['승부사한솔']);
+    run.stage.setMyTitle(BOSS, badge); run.frames(2);
+    assert.deepEqual(tags(run), ['승부사마감의 신한솔']);
+    run.stage.setMyTitle(BOSS, null); run.frames(2);
+    assert.deepEqual(tags(run), ['마감의 신한솔']);
+    assert.equal(run.texts('office-person-name--record').length, 0);
+    run.stage.setMyTitle(null); run.frames(2);
+    assert.deepEqual(tags(run), []);
+  } finally { run.stage.dispose(); }
+});
+
+test('동료가 서 있는 동안에도 접속 정보에서 칭호 변경과 해제를 읽고 접두사는 그대로 둔다', async () => {
+  const run = await runOfficeStage({ myId: 'u1', members: [member('u2', '동료', BOSS)] }, DEFAULT_OFFICE_LAYOUT);
+  try {
+    const { x, z } = run.dev.stats().me;
+    const person = { s:'aaaaaaaa', u:'u2', at:{ v:1, x:x+1, z, k:'s', d:'D' } } as const;
+    const here = (b?: string) => {
+      run.stage.applyLive({ t:'here', people:[{ ...person, b }] }); run.frames(2);
+      return tags(run);
+    };
+    assert.deepEqual(here('win.1'), ['승부사마감의 신동료']);
+    assert.deepEqual(here('chess.2'), ['세 수 앞을 보는마감의 신동료']);
+    assert.deepEqual(here('bogus.2'), ['마감의 신동료']);
+    assert.deepEqual(here('win.0'), ['승부사마감의 신동료']);
+    assert.deepEqual(here(), ['마감의 신동료']);
+    // 같은 계정의 접속 두 개 중 실제로 그리는 접속의 칭호가 보인다.
+    run.stage.applyLive({ t:'here', people:[{...person, b:'win.1'}, {...person, s:'bbbbbbbb', b:'chess.2'}] }); run.frames(2);
+    assert.deepEqual(tags(run), ['세 수 앞을 보는마감의 신동료']);
+    run.stage.applyLive({ t:'move', s:person.s, move:{ ...person.at, d:'L' } }); run.frames(2);
+    assert.deepEqual(tags(run), ['승부사마감의 신동료']);
+    run.stage.applyLive({ t:'here', people:[] }); run.frames(2);
+    assert.deepEqual(tags(run), []);
+    assert.deepEqual(here(), ['마감의 신동료']);
+  } finally { run.stage.dispose(); }
+});
+
+test('보드게임 모집과 상태는 칭호 위에 남고 얼음땡이 끝나면 원래 이름표가 돌아온다', async () => {
+  const run = await runOfficeStage({ myId:'u1', userName:'한솔', myTitle:FART, myBadge:{title:'승부사', look:1} }, DEFAULT_OFFICE_LAYOUT);
+  try {
+    const labels = new Map([['u1','체스 대기 중']]);
+    const invite = { id:'chess', host:'u1', title:'두실 분', game:'체스', count:1, max:2, mine:true };
+    run.stage.setBoardPlayers(labels, new Map([['u1',invite]]), () => {}); run.frames(2);
+    assert.deepEqual(tags(run), ['두실 분체스 파티 구함 (1/2)모집 중승부사방구대장한솔']);
+    run.stage.setBoardPlayers(labels, new Map(), () => {}); run.frames(2);
+    assert.deepEqual(tags(run), ['체스 대기 중승부사방구대장한솔']);
+    run.stage.setBoardPlayers(new Map(), new Map(), () => {});
+    run.stage.setFreezePlayers(['u1']); run.frames(2);
+    assert.deepEqual(tags(run), ['얼음땡 플레이 중한솔']);
+    run.stage.setFreezePlayers([]); run.frames(2);
+    assert.deepEqual(tags(run), ['승부사방구대장한솔']);
+  } finally { run.stage.dispose(); }
+});
+
 /** 떠 있는 글들의 네모(글자 하나 12 x 20). */
 const boxes = (run: OfficeStageRun, className: string) => run.texts(className).filter((one) => one.shown).map(({ text, at }) => {
   const [, x, y] = /^translate\((-?\d+)px, (-?\d+)px\)/.exec(at)!.map(Number);
   return { text, x, y, w: text.length * 12, h: 20 };
 });
+test('말풍선은 칭호와 이름이 들어간 전체 높이만큼 올라가고 칭호는 대화 뒤에도 남는다', async () => {
+  const run = await runOfficeStage({ myId: 'u1', userName: '한솔' }, DEFAULT_OFFICE_LAYOUT);
+  try {
+    run.page.letters = { w: 10, h: 40 };
+    run.stage.setMyTitle(FART, { title: '승부사', look: 2 });
+    run.frames(2);
+    const tag = boxes(run, 'office-person-name')[0];
+    run.stage.sayOf('u1', '안녕하세요'); run.frames(2);
+    const speech = boxes(run, 'office-bubble')[0];
+    assert.equal(speech.text, '안녕하세요');
+    assert.equal(tag.y - 40 - speech.y, 4);
+    run.frames(360);
+    assert.deepEqual(boxes(run, 'office-bubble'), []);
+    assert.deepEqual(tags(run), ['승부사방구대장한솔']);
+  } finally { run.stage.dispose(); }
+});
+
 const covered = (run: OfficeStageRun) => {
   const all = [...boxes(run, 'office-person-name'), ...boxes(run, 'office-bubble')];
   return all.flatMap((a, i) => all.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 && a.y > b.y - b.h && a.y - a.h < b.y).map((b) => `${a.text} x ${b.text}`));

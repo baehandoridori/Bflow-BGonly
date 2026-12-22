@@ -3,12 +3,15 @@
  * 다른 PC 의 것과 더한다(officeRecordsText · officeRecordsReplace). 대화·그림·쪽지 원문은 받지 않는다.
  */
 import type { MatchRecord } from '../club/matchRecords.ts';
+import { officeBadgeCode } from '../../../shared/officeChallenges.ts';
 
 export type Tally = { win: number; loss: number; draw: number };
 type Game = { practice: Tally; real: Tally; cooperative: boolean; peers: Record<string, Tally & { name: string }> };
 export type OfficeRecords = { counts: Record<string, number>; games: Record<string, Game>; since: number };
-type Snapshot = OfficeRecords & { v: 1; recent: string[]; applied: string[] };
-type Batch = { since: number; counts: Record<string, number>; matches: MatchRecord[] };
+/** 기록에서 얻은 칭호. 떼기도 변경 시각과 함께 남겨 오래된 PC에서 다시 달리지 않게 한다. */
+export type OfficeBadgeChoice = { key: string | null; look: number; at: number };
+type Snapshot = OfficeRecords & { v: 1; recent: string[]; applied: string[]; badge?: OfficeBadgeChoice };
+type Batch = { since: number; counts: Record<string, number>; matches: MatchRecord[]; badge?: OfficeBadgeChoice };
 
 const SAVE_MS = 5000;
 const KEEP_MATCHES = 256;
@@ -24,6 +27,22 @@ const validAmount = (k: string, n: unknown): n is number => key(k) && num(n) && 
 const counts = (x: unknown) => object(x) && Object.entries(x).every(([k, n]) => validAmount(k, n));
 const scores = (x: unknown) => object(x) && [x.win, x.loss, x.draw].every(n => num(n) && Number.isInteger(n));
 const result = (x: unknown) => x === 'win' || x === 'loss' || x === 'draw';
+
+/** 옛 저장본이나 알 수 없는 칭호는 통계를 그대로 두고 칭호만 건너뛴다. */
+export function officeBadgeChoice(x: unknown): OfficeBadgeChoice | undefined {
+  if (!object(x) || !num(x.at) || !Number.isSafeInteger(x.at)) return;
+  if (x.key === null) return { key: null, look: 0, at: x.at };
+  if (typeof x.key !== 'string' || !num(x.look) || !officeBadgeCode(x.key + '.' + x.look)) return;
+  return { key: x.key, look: x.look, at: x.at };
+}
+
+/** 동시 변경은 해제를 우선하고 나머지는 두 PC가 같은 값으로 수렴하게 한다. */
+export function latestOfficeBadge(a?: OfficeBadgeChoice, b?: OfficeBadgeChoice): OfficeBadgeChoice | undefined {
+  if (!a || !b) return a ?? b;
+  if (a.at !== b.at) return a.at > b.at ? a : b;
+  if (a.key === null || b.key === null) return b.key === null ? b : a;
+  return a.key + a.look > b.key + b.look ? a : b;
+}
 
 function isMatch(x: unknown): x is MatchRecord {
   return object(x) && id(x.id) && key(x.game) && typeof x.practice === 'boolean' && typeof x.cooperative === 'boolean'
@@ -45,6 +64,8 @@ function add(counts: Record<string, number>, k: string, amount: number) {
 /** 확정된 묶음 하나를 더한다. 최근 경기 번호만 남겨 결과 화면을 다시 열어도 같은 판을 또 세지 않는다. */
 export function reduceOfficeRecords(before: Snapshot, batch: Batch): Snapshot {
   const out = { ...before, counts: { ...before.counts }, games: { ...before.games }, recent: [...before.recent] };
+  const badge = officeBadgeChoice(batch.badge);
+  if (badge) out.badge = latestOfficeBadge(out.badge, badge);
   if (!out.since || batch.since < out.since) out.since = batch.since;
   for (const [k, n] of Object.entries(batch.counts)) add(out.counts, k, n);
   for (const m of batch.matches) {
@@ -76,6 +97,7 @@ function snapshot(raw: string | null) {
   if (raw === null) return blank();
   const sum: unknown = JSON.parse(raw);
   if (!validSnapshot(sum)) throw new Error('이 버전에서 읽을 수 없는 사무실 기록입니다.');
+  if ('badge' in sum) sum.badge = officeBadgeChoice(sum.badge);
   return sum;
 }
 
@@ -124,18 +146,32 @@ type Queue = { batch: Batch; timer?: ReturnType<typeof setTimeout> };
 const queues = new Map<string, Queue>();
 const watches = new Map<string, { refs: number; close(): void }>();
 
-function flush(userId: string) {
+function flush(userId: string, badge?: OfficeBadgeChoice): boolean {
   const q = queues.get(userId);
-  if (!q) return;
-  clearTimeout(q.timer);
-  q.timer = undefined;
+  if (!q && !badge) return true;
+  if (q) { clearTimeout(q.timer); q.timer = undefined; }
   const name = keyOf(userId);
   try {
     snapshot(window.localStorage.getItem(name)); // 기존 합계가 손상됐을 때는 임시 묶음이 무한히 쌓이지 않게 한다.
-    window.localStorage.setItem(name + ':' + crypto.randomUUID(), JSON.stringify(q.batch));
+    // 막 달성한 과제까지 같은 묶음에 넣는다. 열려 있는 다른 창의 기록이나 계정 맞추기의 합계를 직접 덮지 않는다.
+    const batch = q?.batch ?? { ...empty(), since: Date.now() };
+    window.localStorage.setItem(name + ':' + crypto.randomUUID(), JSON.stringify(badge ? { ...batch, badge } : batch));
     queues.delete(userId);
-  } catch { return; } // 저장 실패 시 메모리에 보관하고 다음 변경이나 종료 때 다시 시도한다.
+  } catch { return false; } // 저장 실패 시 메모리에 보관하고 다음 변경이나 종료 때 다시 시도한다.
   compact(name);
+  return true;
+}
+
+export const OFFICE_BADGE_CHANGED = 'bflow:office-record-badge';
+export type OfficeBadgeChange = { userId: string; local: boolean };
+function changedBadge(userId: string, local: boolean) {
+  if (typeof window !== 'undefined') window.dispatchEvent?.(new CustomEvent<OfficeBadgeChange>(OFFICE_BADGE_CHANGED, { detail: { userId, local } }));
+}
+
+export function saveOfficeBadgeChoice(userId: string, badge: OfficeBadgeChoice): boolean {
+  if (!id(userId) || typeof window === 'undefined' || !officeBadgeChoice(badge) || !flush(userId, badge)) return false;
+  changedBadge(userId, true);
+  return true;
 }
 
 function queue(userId: string): Batch {
@@ -156,7 +192,7 @@ export function addOfficeCount(userId: string, k: string, amount: number): void 
 // ─── 계정 맞추기(v1.170.0 — domain/officeKitLocal.ts) ───
 
 /** 계정에 올리는 모양: 임시 묶음까지 더한 합계에서 이 PC 의 묶음 표(applied)를 뺀 것 — 묶음을 합쳐도 글이 그대로다. */
-const shared = (sum: Snapshot) => JSON.stringify({ v: 1, since: sum.since, counts: sum.counts, games: sum.games, recent: sum.recent, applied: [] });
+const shared = (sum: Snapshot) => JSON.stringify({ v: 1, since: sum.since, counts: sum.counts, games: sum.games, recent: sum.recent, applied: [], badge: sum.badge });
 type RecordStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 /** 묶음을 합치는 일과 같은 잠금(창의 navigator.locks 와 같은 꼴). */
 export type OfficeRecordLocks = { request<T>(name: string, run: () => Promise<T>): Promise<T> };
@@ -195,18 +231,23 @@ export async function officeRecordsReplace(userId: string, change: (local: strin
     try { storage.setItem(name, JSON.stringify({ ...sum, applied: all.applied })); } catch { return false; }
     options.written?.();
     for (const token of all.applied) storage.removeItem(name + ':' + token);
+    if (all.badge || sum.badge) changedBadge(userId, false);
     return true;
   };
   return locks ? locks.request(name, run).catch(() => false) : run();
 }
 
-export function readOfficeRecords(userId: string): OfficeRecords {
+export function officeRecordsWithBadge(userId: string): OfficeRecords & { badge?: OfficeBadgeChoice } {
   let saved = blank();
   if (id(userId) && typeof window !== 'undefined') {
     try { saved = load(window.localStorage, keyOf(userId)); } catch { /* 임시 기록만 표시 */ }
   }
   const q = queues.get(userId);
-  const { since, counts, games } = q ? reduceOfficeRecords(saved, q.batch) : saved;
+  return q ? reduceOfficeRecords(saved, q.batch) : saved;
+}
+
+export function readOfficeRecords(userId: string): OfficeRecords {
+  const { since, counts, games } = officeRecordsWithBadge(userId);
   return { since, counts, games };
 }
 

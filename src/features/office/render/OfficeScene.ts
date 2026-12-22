@@ -39,8 +39,10 @@
  */
 import {
   Box3, BoxGeometry, BufferGeometry, CircleGeometry, DoubleSide, Float32BufferAttribute, Group, LineBasicMaterial, LineLoop, Mesh, MeshBasicMaterial, NoBlending, PlaneGeometry,
-  Matrix4, Quaternion, RingGeometry, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
+  Matrix4, PerspectiveCamera, Quaternion, RingGeometry, Scene, ShaderMaterial, Vector2, Vector3, Vector4,
 } from 'three';
+import { OfficeFurnitureBatches } from './OfficeFurnitureBatches.ts';
+import { BoxFaceCuller } from './BoxFaceCuller.ts';
 import type { DataTexture, Material, Object3D, Texture } from 'three';
 import { OFFICE_MAX_EXTENT, OFFICE_WALL_HEIGHT, isOfficeFloorArtId } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeLayout, OfficeProp, OfficeRoom, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
@@ -275,8 +277,21 @@ const horizontal = (side: OfficeWallSide) => side === 'N' || side === 'S';
 const NO_WAYS: ReadonlySet<string> = new Set();
 
 export class OfficeScene {
+  /** 그림자용 카메라는 눈과 반대 방향도 본다. 그림자가 켜진 장면은 재질 교체를 하지 않는다. */
+  restoreBoxFaces(): void {
+    if (!this.cullBoxFaces) return;
+    this.cullBoxFaces = false;
+    this.roomFaces.restore();
+    this.propFaces.restore();
+    this.furniture.restore();
+  }
+
   /** 낮은 해상도로 그리는 도트 세계. */
   readonly world = new Scene();
+  cullBoxFaces = false;
+  private readonly furniture = new OfficeFurnitureBatches();
+  private readonly roomFaces = new BoxFaceCuller();
+  private readonly propFaces = new BoxFaceCuller();
   /** 화면 해상도 그대로 그리는 선명한 층(보드). */
   readonly sharp = new Scene();
   /** 사람처럼 움직이는 것들. world 안에 있다. */
@@ -408,6 +423,13 @@ export class OfficeScene {
 
   constructor(paintBoard: OfficeBoardPainter) {
     this.paintBoard = paintBoard;
+    // Three가 월드 행렬을 갱신한 다음, 그리기 목록을 만들기 직전에만 뒷면을 제외한다.
+    this.world.onBeforeRender = (_renderer, _scene, camera) => {
+      if (!this.cullBoxFaces || !(camera instanceof PerspectiveCamera)) return;
+      if (this.viewSpace === 0) this.furniture.apply(this.world, camera);
+      this.roomFaces.apply(camera);
+      this.propFaces.apply(camera);
+    };
     this.world.add(this.roomWorld, this.casts, this.actors);
     this.casts.visible = false;
     this.sharp.add(this.roomSharp);
@@ -599,7 +621,9 @@ export class OfficeScene {
         const floor: RoomFloor = { index, cells, uv, material, texture: null, key: '', art: '', room };
         this.floors.push(floor);
         this.paintFloor(floor, room);
-        this.home.add(new Mesh(geometry, material));
+        const floorMesh = new Mesh(geometry, material);
+        floorMesh.userData.terraceFloor = index;
+        this.home.add(floorMesh);
         gridPositions.push(...lines); gridUvs.push(...lineUvs);
       }
     });
@@ -737,6 +761,7 @@ export class OfficeScene {
       tileFaces(geometry, alongX, (a + b) / 2, 0, RAIL, RAIL);
       const frame = paint(officeShade(wallHex, -0.5)), cap = paint(officeShade(wallHex, -0.42));
       const mesh = new Mesh(geometry, alongX ? [frame, frame, cap, frame, bars, bars] : [bars, bars, cap, frame, frame, frame]);
+      mesh.userData.terraceRail = true;
       mesh.position.set(alongX ? (a + b) / 2 : across, RAIL / 2, alongX ? across : (a + b) / 2);
       this.home.add(mesh);
     };
@@ -984,6 +1009,7 @@ export class OfficeScene {
       wall.clear = false;
     }
     this.home = this.roomWorld; this.homeSharp = this.roomSharp;
+    this.roomWorld.traverse(o => { if (o instanceof Mesh) this.roomFaces.add(o); });
     this.applySpace();
   }
 
@@ -1320,6 +1346,7 @@ export class OfficeScene {
     this.floors = [];
     this.vents.clear();
     this.daylight?.clear();
+    this.roomFaces.clear();
     this.roomWorld.clear();
     this.roomSharp.clear();
     this.spaceParts = []; this.veils = [];
@@ -1522,6 +1549,7 @@ export class OfficeScene {
    * 올린다.
    */
   setProps(props: readonly OfficeProp[], deskTops?: readonly OfficeDeskTop[]): void {
+    this.propFaces.clear();
     this.propWorld.clear();
     this.propActors.clear();
     this.rolling.clear();
@@ -1546,6 +1574,8 @@ export class OfficeScene {
     }
     this.kit.collect(null);
     this.windows.setFurniture(this.windowPieces(props));
+    this.furniture.build(this.propWorld);
+    this.propWorld.traverse(o => { if (o instanceof Mesh) this.propFaces.add(o); });
     this.layDeskTops(tops);
     // 옆에서 보는 방향에서 지은 화분 · 세워 둔 그림의 그림자도 화면에서 가로로 눕힌다.
     if (this.turn % 2 === 1) this.layShadows(this.propActors);
@@ -1863,6 +1893,8 @@ export class OfficeScene {
     this.disposed = true;
     this.setGas(null);
     this.clearRoom();
+    this.furniture.clear();
+    this.propFaces.clear();
     this.propWorld.clear();
     this.propActors.clear();
     this.propGroups.clear();

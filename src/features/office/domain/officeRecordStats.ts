@@ -1,3 +1,4 @@
+import { challenges } from '../../../shared/officeChallenges.ts';
 import type { OfficeRecords, Tally } from './officeRecords.ts';
 
 /** 통계와 보상 조건이 같은 단위를 사용한다. 누적 시간이면 초 단위다. */
@@ -61,23 +62,7 @@ export function comparison(mine:number, all:readonly number[]) {
   return { rank, tied, top: pct(rank,all.length), share:pct(mine,sum), mean:sum/all.length };
 }
 
-export const challenges = [
-  ['fart',50,'방구 50회','장 운동이 활발한'],
-  ['chair',10,'동료 의자 10회 밀기','오피스 컬링 선수'],
-  ['throw',30,'동료 30회 던지기','어깨가 남다른'],
-  ['thrown',10,'10회 던져지기','비행에 익숙한'],
-  ['out',5,'장외로 5회 던지기','담장을 넘긴'],
-  ['alarm',3,'공습경보 3회 울리기','고요를 깨는'],
-  ['gymSec',600,'운동 시간 합계 10분','운동에 진심인'],
-  ['note',10,'동료 PC에 포스트잇 10회','한 줄 남기는'],
-  ['graffiti',5,'동료 PC에 낙서 5회','모니터 벽화가'],
-  ['playSec',3600,'플레이 시간 1시간','사무실 지박령'],
-  ['games',10,'동료와 10판 완료','한 판 더 외치는'],
-  ['win',10,'동료와 게임 10승','승부사'],
-  ['chess',3,'체스 3승','세 수 앞을 보는'],
-  ['coop',3,'협동 게임 3승','합이 잘 맞는'],
-  ['practice',5,'연습 게임 5판 완료','몰래 연습한'],
-] as const;
+export { challenges } from '../../../shared/officeChallenges.ts';
 export function achievements(scores: Record<string,number>) {
   return challenges.map(([key, goal, condition, title])=>{
     const value=scores[key]??0;

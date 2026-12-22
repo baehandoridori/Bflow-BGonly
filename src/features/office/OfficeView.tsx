@@ -81,6 +81,10 @@ import type { OfficeBoardTarget, OfficeScreenRect } from './render/OfficeStage';
 import type { OfficeBoardContent, OfficeNoticeFace, OfficeWhiteboardPicture } from './render/officeBoardPaint';
 import { OfficeActMenu, createOfficeActSignal } from './ui/OfficeActMenu';
 import { OfficeAirHud, createOfficeAirSignal } from './ui/OfficeAirHud';
+import { subscribeOfficeRenderSettings } from './render/officeRenderSettings';
+import { terraceStreetStudy } from './render/terraceVariant';
+import { OfficeOptions } from './ui/OfficeOptions';
+import { TerraceLookout } from './ui/TerraceLookout';
 import { OfficeWeatherPanel } from './ui/OfficeWeatherPanel';
 import type { OfficeLightControls } from './ui/OfficeWeatherPanel';
 import { OfficeBoardPanel, OfficeCalendarBody } from './ui/OfficeBoardPanel';
@@ -111,9 +115,11 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
-import { Camera, ExternalLink, Gamepad2, ShieldOff, Trophy } from 'lucide-react';
+import { Camera, ExternalLink, Gamepad2, Settings, ShieldOff, Trophy } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
+import { readOfficeRecordBadge, subscribeOfficeRecordBadge, setOfficeRecordBadge } from './domain/officeRecordBadge';
+import { encodeOfficeBadge } from './domain/officeBadgeWire';
 import { useOfficeKit } from './ui/useOfficeKit';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
@@ -140,7 +146,7 @@ type OfficeOpen =
   | { type: 'spot'; person: string; from: null };
 
 /** 옆 패널. 한 번에 하나만 열린다(내 책상은 무대가 입력을 멈추므로 open 쪽에 있다 — 그것과도 함께 열리지 않는다). */
-type OfficeSide = 'view' | 'char' | 'together' | 'chat';
+type OfficeSide = 'view' | 'char' | 'together' | 'chat' | 'options';
 
 const noStore = () => () => undefined;
 const nothing = () => null;
@@ -204,6 +210,7 @@ export default function OfficeView() {
   const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
   const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
   const [photo,setPhoto] = useState(false);
+  const [lookout, setLookout] = useState<{ stage: OfficeStage; room: number } | null>(null);
   const [store, setStore] = useState<OfficeDecoStore | null>(null);
   const [art, setArt] = useState<OfficeArtStore | null>(null);
   // 손님이 직접 그린 그림을 놓는 동안의 꾸미기 상자(v1.164.0 — useOfficeGuestDeco.tsx). 그동안의 꾸미기 상태는 이 상자에서 읽는다.
@@ -217,6 +224,7 @@ export default function OfficeView() {
   const [problem, setProblem] = useState<OfficeProblem>('none');
   const [attempt, setAttempt] = useState(0);
   // 같이 있기: 서버가 준 출입의 답(없으면 혼자 쓰는 사무실), 함께 보는 사무실과 맞추는 줄, 팀원 목록(이름은 늘 여기서).
+  const showStreetCredit = useSyncExternalStore(subscribeOfficeRenderSettings, terraceStreetStudy);
   const grant = useSyncExternalStore(subscribeOfficeGrant, getOfficeGrant);
   const access = grant && grant.userId === userId ? grant.access : null;
   const accessRef = useRef(access);
@@ -239,6 +247,7 @@ export default function OfficeView() {
   const shown = useSyncExternalStore(subscribeBackgroundActivity, windowShown);
   const [open, setOpen] = useState<OfficeOpen | null>(null);
   const [trial, setTrial] = useState<TitleTrial | null>(null);
+  const badge = useSyncExternalStore(subscribeOfficeRecordBadge, () => readOfficeRecordBadge(userId));
   const settleRecords = useOfficeRecords(userId, shown && !!activeStage && !!access?.allowed && problem === 'none');
   useEffect(() => { setTrial(null); }, [userId]);
   const [notice, setNotice] = useState('');
@@ -246,8 +255,9 @@ export default function OfficeView() {
   const editStore = guestEdit?.deco ?? store;
   const edit = useSyncExternalStore(editStore ? editStore.subscribe : noStore, () => (editStore ? editStore.getState().edit : null));
   const editing = !!edit?.on;
-  // 옆 패널(시점 · 내 캐릭터 · 같이 있기 · 채팅)은 꾸미는 동안에는 닫힌다. 한 번에 하나다(side 하나가 정한다).
+  // 패널(시점 · 내 캐릭터 · 같이 있기 · 채팅 · 옵션)은 꾸미는 동안에는 닫힌다. 한 번에 하나다(side 하나가 정한다).
   const sideShown = !editing && !!store && !!art && problem === 'none' ? side : null;
+  const optionsOpen = sideShown === 'options';
   const charOpen = sideShown === 'char', viewOpen = sideShown === 'view', togetherOpen = sideShown === 'together' && canEdit;
   // 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록)을 계정과 맞춘다(v1.170.0 — ui/useOfficeKit.ts). 사무실이 보이는 동안만이다.
   useOfficeKit(userId, shown ? access : null, charOpen);
@@ -531,6 +541,7 @@ export default function OfficeView() {
     if (opener) opener.focus({ preventScroll: true }); else focusStage();
   }, [focusStage]);
   const closeSide = useCallback((panel: OfficeSide) => { setSide((before) => (before === panel ? null : before)); focusOpener(panel); }, [focusOpener]);
+  const closeOptions = useCallback(() => closeSide('options'), [closeSide]);
   const closeView = useCallback(() => closeSide('view'), [closeSide]);
   const closeChar = useCallback(() => closeSide('char'), [closeSide]);
   const closeTogether = useCallback(() => closeSide('together'), [closeSide]);
@@ -757,6 +768,18 @@ export default function OfficeView() {
   const [roomAt, setRoomAt] = useState(-1);
   const rooms = useSyncExternalStore(store ? store.subscribe : noStore, () => (store ? store.getState().deco.layout.rooms : null));
   const roomTitle = problem === 'none' && rooms ? officeRoomTitle(rooms, roomAt) : '';
+  // 난간 시점은 지금 보고 있는 무대에만 속한다. 배경이나 방, 무대가 바뀌면 다음 진입까지 꺼 둔다.
+  const canLookOut = showStreetCredit && rooms?.[roomAt]?.kind === 'terrace' && problem === 'none'
+    && !!store && !!art && !missed && !editing && !photo && !club && !open;
+  const lookingOut = canLookOut && side === null && lookout?.room === roomAt && lookout.stage === activeStage ? activeStage : null;
+  const returnFromLookout = useRef(false);
+  useEffect(() => {
+    if (lookout && !lookingOut) setLookout(null);
+    if (!lookingOut && returnFromLookout.current) {
+      returnFromLookout.current = false;
+      if (!open && !side) focusOpener('options');
+    }
+  }, [lookout, lookingOut, open, side, focusOpener]);
   const userNameRef = useRef(userName);
   userNameRef.current = userName;
   const seatNamesRef = useRef(seatNames);
@@ -797,7 +820,7 @@ export default function OfficeView() {
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
-    plays, setPlays: changePlays, titles, activity: id=>clubLabels.current.get(id),
+    plays, setPlays: changePlays, titles, badge: encodeOfficeBadge(badge), activity: id=>clubLabels.current.get(id),
     onSending: club ? markPreviewChat : undefined,
   });
   liveRef.current = live;
@@ -914,11 +937,10 @@ export default function OfficeView() {
     stageRef.current?.setMyId(myId);
     stageRef.current?.setMembers(members);
   }, [members, myId]);
-  // 내 칭호를 정하거나 떼면 내 머리 위의 이름표도 바뀐다(이름은 팀원 목록의 것이라 목록이 바뀔 때도 다시 적는다).
-  // 칭호 시안은 내 무대에만 적용한다. 공유 중인 자유 칭호를 덮어쓰지 않는다.
+  // 접두사와 도전과제 칭호는 다른 줄이다. 미리보기는 내 무대의 윗줄만 바꾼다.
   useEffect(() => {
-    activeStage?.setMyTitle(trial ? { text: trial.title, tone: trial.look } : myTitle);
-  }, [myTitle, users, myId, activeStage, trial]);
+    activeStage?.setMyTitle(myTitle, trial ?? badge);
+  }, [myTitle, users, myId, activeStage, trial, badge]);
   // '자리 이름 보기'를 바꾸면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
   useEffect(() => {
     stageRef.current?.setSeatNames(seatNames);
@@ -1002,11 +1024,17 @@ export default function OfficeView() {
   const openClub = (stage: OfficeStage) => { if (!stage.clubSit()) say(stage.clubBlocked() || '지금은 게임을 열 수 없어요.'); };
 
   return (
-    <section className="office-view" aria-label="사무실" data-record-look={trial?.look}>
+    <section className="office-view" aria-label="사무실">
+      {optionsOpen && <OfficeOptions lights={lightControls} onClose={closeOptions} onLookout={canLookOut && activeStage ? () => {
+        setSide(null);
+        setLookout({ stage: activeStage, room: roomAt });
+      } : undefined}/>}
       {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
         key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
-        trial={trial} onTrial={setTrial} onClose={closeOpen}
-        wear={canTitle ? { value: myTitle, onSet: (title) => changeTitle(userId, title) } : null} design={canEdit}/>}
+        prefix={myTitle} trial={trial} onTrial={setTrial} onClose={closeOpen}
+        wear={userId ? { value: badge, onSet: (next) => {
+          if (!setOfficeRecordBadge(userId, next)) say('칭호를 저장하지 못했어요. 달성한 과제인지 확인하고 다시 시도해 주세요.');
+        } } : null} design={canEdit}/>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
         folded={clubFolded} onFold={foldClub} onNotice={say}/>}
@@ -1016,9 +1044,17 @@ export default function OfficeView() {
           ref={hostRef}
           className="office-stage"
           role="application"
-          tabIndex={0}
+          tabIndex={lookingOut ? -1 : 0}
+          aria-hidden={lookingOut ? true : undefined}
           aria-label={`사무실 화면. WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. Shift를 누르고 있으면 달립니다. Space를 누르면 점프합니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. L을 누르면 라이터를 켜고, 방구가 짙은 곳에서 켜면 방구에 불이 붙습니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.${live.on ? PEOPLE_LABEL : ''}`}
         />
+        {showStreetCredit && rooms?.[roomAt]?.kind === 'terrace' && <small className="office-street-credit">
+          © OpenStreetMap contributors · openstreetmap.org/copyright
+        </small>}
+        {lookingOut && <TerraceLookout stage={lookingOut} onClose={() => {
+          returnFromLookout.current = true;
+          setLookout(null);
+        }}/>}
         {/* 공기 표시(위쪽 가운데)와 독해지면 화면을 덮는 누런 기운. 무대 바로 위, 다른 단추들 아래에 깔린다. */}
         {problem === 'none' && <OfficeAirHud signal={airSignal} />}
         <OfficeActMenu signal={actSignal} onPick={(index) => stageRef.current?.act(index)} onAim={(index) => stageRef.current?.aimAct(index)} />
@@ -1080,6 +1116,11 @@ export default function OfficeView() {
           {/* 새 창으로(v1.169.0): 본 창에서만. 사무실은 한 번에 한 창에서만 돌므로 새 창이 열리면 이 자리에는 안내가 뜬다. */}
           {popOut && art && store && problem === 'none' && !editing && (
             <button type="button" className="office-bae-toggle bae-menu" title="사무실을 새 창으로 열기" aria-label="사무실을 새 창으로 열기" onClick={() => { keepMyDesk(); openOfficeWindow(); }}><ExternalLink size={16} aria-hidden/></button>
+          )}
+          {art && store && problem === 'none' && !editing && (
+            <button type="button" className="office-bae-toggle bae-menu office-options-toggle" aria-label="옵션" title="사무실 옵션 · 그래픽 및 최적화" aria-haspopup="dialog" aria-expanded={optionsOpen} onClick={(event) => { keepMyDesk(); pressed(event); setSide('options'); }}>
+              <Settings size={17} aria-hidden/>
+            </button>
           )}
         </div>
         {/* 어디에 서 있든 바로 여는 단추(숫자키 1~3 과 같다 — 내 자리 화면은 단추가 없다: 내 자리에 앉아 F). 꾸미는 동안에는 감춘다. */}

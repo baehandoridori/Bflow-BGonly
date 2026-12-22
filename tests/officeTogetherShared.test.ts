@@ -226,8 +226,8 @@ test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일�
 });
 
 test('공용 규격은 서로의 규격 말고는 가져오지 않고(메인 · 화면 · 미리보기가 같이 쓴다) 어디에서나 있는 것만 쓴다', () => {
-  // 실행할 때 가져오는 것은 통로(officeLive) → 한 번짜리 일(officeDeed) 하나다. 거꾸로는 모양(type)만 — 돌고 돌지 않는다.
-  const known = { 'src/shared/officeTogether.ts': [], 'src/shared/officeLive.ts': ["import { parseOfficeDeed } from './officeDeed.ts';", "import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';"], 'src/shared/officeDeed.ts': ["import type { OfficeDir } from './officeLive.ts';"] };
+  // 접속 정보는 공용 과제 목록의 키만 허용한다. 한 번짜리 일과 과제 규격에만 의존한다. 거꾸로는 모양(type)만 — 돌고 돌지 않는다.
+  const known = { 'src/shared/officeTogether.ts': [], 'src/shared/officeChallenges.ts': [], 'src/shared/officeLive.ts': ["import { officeBadgeCode } from './officeChallenges.ts';", "import { parseOfficeDeed } from './officeDeed.ts';", "import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';"], 'src/shared/officeDeed.ts': ["import type { OfficeDir } from './officeLive.ts';"] };
   for (const [path, imports] of Object.entries(known)) {
     let code = source(path).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
     for (const line of imports) { assert.equal(code.split(line).length, 2, `${path}: ${line}`); code = code.replace(line, ''); }

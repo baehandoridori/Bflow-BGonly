@@ -70,6 +70,9 @@ import {
 } from 'three';
 import { officeArtShape, officeBase64ToBytes, parseOfficeDeskArts } from '@/shared/officeArt';
 import type { OfficeSavedArtPiece } from '@/shared/officeArt';
+import { TerraceDeckDetails } from './terraceDeckDetails.ts';
+import { TerraceLookoutCamera } from './terraceLookout.ts';
+import { TerraceRainPass } from './TerraceRainPass.ts';
 import { OfficeTerrace, terraceBlit, terraceUniforms } from './OfficeTerrace.ts';
 import { recordActivity } from '../domain/activityRecords.ts';
 import { BaePlay } from './BaePlay.ts';
@@ -78,6 +81,9 @@ import { officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';
 import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
+import { readOfficeRenderSettings, subscribeOfficeRenderSettings } from './officeRenderSettings.ts';
+import { TerraceGpuTimer, TerraceLoad, TerracePacer } from './terracePerformance.ts';
+import { readTerraceQuality, reportTerraceLevel, subscribeTerraceQuality } from './terraceQualitySetting.ts';
 import { readWeather, subscribeWeather } from './terraceWeather.ts';
 import { OfficeLighting } from './light/OfficeLighting.ts';
 import type { OfficeLightHand, OfficeLightMode } from './light/OfficeLighting.ts';
@@ -114,7 +120,7 @@ import { createFrameLoop } from '@/utils/frameLoop';
 import type { FrameInfo, FrameLoop } from '@/utils/frameLoop';
 import {
   OFFICE_DOT_SCALE_MAX, OFFICE_VIEW_DEFAULT, easeOfficeFocus, easeOfficeNear, easeOfficeViewAngle, officeCameraFocus, officeCameraPose, officeDeviceDotScale, officeDotScale,
-  officeExpandBounds, officeLowResView, officeNearRange, officeNearStep, officeNearView, officeTerraceLift, officeViewAngle, officeViewFits, officeViewSame, parseOfficeNear,
+  officeExpandBounds, officeLowResView, officeNearRange, officeNearStep, officeNearView, officeScreenPoint, officeTerraceLift, terraceZoomSpan, officeViewAngle, officeViewFits, officeViewSame, parseOfficeNear,
 } from '../domain/officeCamera';
 import type { OfficeBounds, OfficeEye, OfficeViewAngle } from '../domain/officeCamera';
 import { officeFocusShowing } from '../domain/officeCamera';
@@ -155,6 +161,7 @@ import type { OfficeDeskSpot, OfficeDeskThing } from '../domain/officeSpot';
 import type { OfficeArt } from '../domain/officeSprite';
 import { OFFICE_THINGS, OfficeThings, officeThingHand, officeThingId, officeThingOf } from '../domain/officeThings';
 import { officeTitleSame } from '../domain/officeTitles';
+import type { OfficeRecordBadge } from '../domain/officeRecordBadge';
 import { OFFICE_TURN_SECONDS, officeTurn, officeTurnAim, officeTurnEye, officeTurnFacingBack, officeTurnPoint, officeTurnPointBack, officeTurnWallItem, officeTurnedRoom } from '../domain/officeTurn';
 import type { OfficeTurn, OfficeTurnedRoom } from '../domain/officeTurn';
 import { OFFICE_VIEW_MENU_MS, officeViewDrag, officeViewDragEnd, officeViewDragTurn, officeViewMouseFree, officeViewWheelStep } from '../domain/officeViewMouse';
@@ -334,8 +341,9 @@ export interface OfficeStageOptions {
   /** 처음부터 있는 명단의 사람들과 내 계정 id. 뒤에 바꿀 때는 setMembers · setMyId. 없으면 혼자 보는 사무실이다. */
   members?: readonly OfficeMember[];
   myId?: string;
-  /** 내 칭호. 있을 때만 내 머리 위에도 남들이 보는 것과 같은 이름표가 뜬다. 뒤에 바꿀 때는 setMyTitle. */
+  /** 이름 앞에 붙는 자유 접두사와 그 위에 다는 도전과제 칭호. 둘 중 하나만 있어도 내 이름표가 뜬다. */
   myTitle?: OfficeTitle | null;
+  myBadge?: OfficeRecordBadge | null;
   /** 계정 id 의 이름(팀원 목록에서). 명단 밖의 사람도 의자의 주인일 수 있어 따로 묻는다. 모르는 계정이면 null — 그 자리에는 이름표가 없다. */
   nameOf?: (userId: string) => string | null | undefined;
 }
@@ -707,6 +715,28 @@ export class OfficeStage {
    * 남의 책상 · 보드게임 테이블)와 숫자키 1~3 도 받지 않는다 — 앉기 · 일어나기 · 내려오기 같은 F 는 된다(onKeyDown).
    */
   private photo=false;
+  private readonly deckDetails = new TerraceDeckDetails();
+  private railView?: TerraceLookoutCamera;
+
+  lookout(yaw: number | null, zoom = 0, campus = false, photo: 0 | 1 | 2 = 0): void {
+    if (this.disposed) return;
+    if (yaw === null) this.railView = undefined;
+    else {
+      const first = !this.railView;
+      if (first) {
+        this.endViewDrag();
+        this.dropKeys();
+        this.walker.path = [];
+        this.walker.goal = null;
+        this.walker.moving = false;
+      }
+      const view = this.railView ??= new TerraceLookoutCamera();
+      view.aim(yaw, zoom, first || campus !== view.campus || photo !== view.photo);
+      view.photo = campus ? 0 : photo;
+      view.campus = campus;
+    }
+    this.wake();
+  }
   photoMode(on:boolean){this.photo=on}
   photoView():{tilt:number;fov:number;near:number;turn:number}{return {...this.angleGoal,near:this.viewNear,turn:this.turn}}
   photoSet(v:{tilt:number;fov:number;near:number;turn:number}){
@@ -769,6 +799,7 @@ export class OfficeStage {
   private lowTarget: WebGLRenderTarget | null = null;
   private readonly blitScene = new Scene();
   private readonly blitCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private rainPass?: TerraceRainPass;
   private blitGeometry: PlaneGeometry | null = null;
   private blitMaterial: ShaderMaterial | null = null;
   private terrace: OfficeTerrace | null = null;
@@ -776,7 +807,19 @@ export class OfficeStage {
   /** 방구 불 · 라이터가 둘레를 비추는 빛(옮겨 그리는 칸 — officeFireGlow.ts). */
   private readonly fireGlow = officeFireGlowUniforms();
   private offWeather: (() => void) | null = null;
-  private nextSkyFrame = 0;
+  private offRenderSettings?: () => void;
+  private offQuality?: () => void;
+  private readonly terracePacer = new TerracePacer();
+  private readonly terraceLoad = new TerraceLoad();
+  private terraceTimer?: TerraceGpuTimer;
+  private monitoring = false;
+
+  private resetTerracePace() {
+    this.terracePacer.reset();
+    this.terraceLoad.reset();
+    this.terraceTimer?.reset();
+    this.monitoring = false;
+  }
   /** 테라스에서 본 창 안 그림이 1초 20번 간격 때문에 한 장 늦었다: 다음 장을 한 번 더 그려 따라잡는다(사람이 멈춘 마지막 자리까지). */
   private windowsBehind = false;
   private scene: OfficeScene | null = null;
@@ -1071,7 +1114,17 @@ export class OfficeStage {
     const blit = new Mesh(this.blitGeometry, this.blitMaterial);
     blit.frustumCulled = false;
     this.blitScene.add(blit);
-    if (this.options.terracePreview) this.offWeather = subscribeWeather(() => this.wake());
+    if (this.options.terracePreview) {
+      this.offWeather = subscribeWeather(() => this.wake());
+      this.offRenderSettings = subscribeOfficeRenderSettings(() => {
+        this.resetTerracePace();
+        this.wake();
+      });
+      this.offQuality = subscribeTerraceQuality(() => {
+        this.resetTerracePace();
+        this.wake();
+      });
+    }
 
     const anisotropy = renderer.capabilities.getMaxAnisotropy();
     this.scene = new OfficeScene((kind, width, height, id) => {
@@ -1115,7 +1168,7 @@ export class OfficeStage {
     for (const piece of drawn.deskArts) this.scene.setDeskArt(piece.id, piece.pixels);
     // 처음부터 있는 명단의 사람들도: 그린 소품의 그림을 먼저 올려 두고, 책상은 아래의 syncDeco 가 가구와 함께 짓는다.
     if (this.options.members) this.takeMembers(this.options.members);
-    this.setMyTitle(this.options.myTitle ?? null);
+    this.setMyTitle(this.options.myTitle ?? null, this.options.myBadge);
     this.me = this.scene.addPerson(drawn.avatar, true);
     this.offArt = this.art.watch(this.onArt);
     this.offDesk = this.desk?.subscribe(this.syncMyDesk) ?? null;
@@ -1529,10 +1582,11 @@ export class OfficeStage {
     this.syncMembers();
   }
 
-  /** 내 칭호(없으면 null). 이름은 남들이 보는 것과 같은 팀원 목록의 것이다. */
-  setMyTitle(title: OfficeTitle | null): void {
+  /** 내 이름표. 접두사와 도전과제 칭호는 따로 표시하며 미리 보기 중에도 접두사를 유지한다. */
+  setMyTitle(prefix: OfficeTitle | null, badge: OfficeRecordBadge | null = null): void {
     if (this.disposed || !this.people) return;
-    this.people.self(title && { name: this.nameOf(this.myId) ?? '', title }, this.nameOf(this.myId) ?? '');
+    const name = this.nameOf(this.myId) ?? '';
+    this.people.self(prefix || badge ? { name, title: prefix, badge } : null, name);
     this.stir();
   }
 
@@ -1990,11 +2044,13 @@ export class OfficeStage {
     this.iceBlocks?.dispose(); this.iceBlocks=null;
     this.people?.dispose();
     this.people = null;
+    this.deckDetails.dispose();
     this.scene?.dispose();
     this.scene = null;
     this.seatLabels?.dispose();
     this.seatLabels = null;
     this.faces.clear();
+    this.rainPass?.dispose();
     this.blitScene.clear();
     this.blitGeometry?.dispose();
     this.blitMaterial?.dispose();
@@ -2002,6 +2058,9 @@ export class OfficeStage {
     this.chairs.clear();
     this.lab?.dispose();this.lab=null;
     this.offWeather?.();
+    this.offRenderSettings?.();
+    this.offQuality?.();
+    this.resetTerracePace();
     this.terrace?.dispose();
     this.terrace = null;
     this.lowTarget?.dispose();
@@ -2627,6 +2686,7 @@ export class OfficeStage {
     if (this.loop && pace.draw && pace.maxFps === this.pace.maxFps) return;
     if (!this.loop && !pace.draw) { this.pace = pace; return; }
     this.pace = pace;
+    this.resetTerracePace();
     this.loop?.dispose();
     this.loop = null;
     if (!pace.draw) { this.lab?.pauseExercise(); this.chairs.cancel(); this.chairs.clear(); this.putOut(); this.dropThing(); this.people?.hushAll(); this.closeActs(); this.play?.clear(); return; }
@@ -2796,7 +2856,14 @@ export class OfficeStage {
     camera.fov = pose.fov; camera.aspect = aspect; camera.near = pose.near; camera.far = pose.far;
     // 테라스 바깥이 보이는 채로 크게 물러나면 야경을 보려는 것이다: 사무실 · 테라스를 화면 아래쪽으로 내려 하늘과 먼 풍경을 넓게 담는다
     // (2026-12-19 한솔). 화면만 옮기므로 누르기 · 이름표 · 책상 소품도 같은 카메라라 그대로 맞는다. 날아가는 동안은 옮기지 않는다.
-    const skyward = this.terraceOutside() && !track ? Math.round(this.view.lowH * officeTerraceLift(this.terraceFar())) : 0;
+    let skyward = 0;
+    if (this.terraceOutside() && !track && !this.deco.getState().edit.on) {
+      const theta = this.yaw * Math.PI / 2;
+      const dz = (focusAt.x - this.focus.x) * Math.sin(theta) + (focusAt.z - this.focus.z) * Math.cos(theta);
+      const foot = officeScreenPoint({ dx: 0, y: 0, dz }, halfHeight, aspect, turned.tilt, pose.fov);
+      const lift = officeTerraceLift(this.terraceFar(), this.yaw, turned.tilt, foot?.v ?? -1, readOfficeRenderSettings().street);
+      skyward = Math.round(this.view.lowH * lift);
+    }
     if (skyward > 0) camera.setViewOffset(this.view.lowW, this.view.lowH, 0, -skyward, this.view.lowW, this.view.lowH);
     else if (camera.view) camera.clearViewOffset();
     camera.updateProjectionMatrix();
@@ -2823,6 +2890,7 @@ export class OfficeStage {
     this.seeThrough = this.scene.stepSeeThrough(this.me, camera);
     const talking = !!this.people?.layTags(dt);
     this.stepActs();
+    const looking = this.railView?.step(dt, this.reduce) ?? false;
     const active = (!seated && (officeWalkerBusy(this.walker) || input.x !== 0 || input.z !== 0)) || !eased.settled || !turned.settled || marking || dropping || leafing || this.hop > 0;
     // 보는 방향이 이번 장에 돌았으면 그린다. 아직 돌아가는 중이면(swinging) 반복도 세우지 않는다.
     const swinging = this.yaw !== this.yawGoal;
@@ -2834,19 +2902,30 @@ export class OfficeStage {
     if (lighting) this.mustDraw = true;
     // 보이는 남이 걸었거나, 나타나고 사라졌다.
     if (others?.changed || playing.changed || things.changed) this.mustDraw = true;
-    const outside = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && readWeather().enabled;
+    const outside = !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.railView);
     // 테라스의 다음 장이 이번 장과 달라질 때만 다시 그린다: 움직임 '최소'면 테라스가 멈춘 한 장을 그리고 moving() 으로 답한다(차 · 행인 · 비는 멈추고,
     // 놀라는 행인 · 옅어지는 발자국 · 떨어지는 사람의 그림자만 센다). 분 · 날씨가 바뀐 것은 subscribeWeather → wake() 가 한 장을 그리게 한다.
     const sky = outside && (this.terrace?.moving(_now / 1000, this.reduce) ?? true);
-    if (sky && _now >= this.nextSkyFrame) {
-      this.nextSkyFrame = _now + (this.reduce ? 120 : 48);
-      this.mustDraw = true;
-    }
-    // 움직이는 것이 있었거나(끝난 모습까지 한 장 더), 가스의 그림이 바뀌었거나, 무언가 바뀌어 깨운 장에만 그린다.
-    if (this.mustDraw || active || this.wasActive || gasChanged) { this.mustDraw = false; this.draw(); }
+    if (looking) this.mustDraw = true;
+    const requested = this.mustDraw || active || this.wasActive || gasChanged;
+    let draw = requested;
+    if (outside) {
+      const { mode, level } = readTerraceQuality();
+      const blurred = this.pace.maxFps !== undefined;
+      if (!info.realDtMs) this.resetTerracePace(); // 크기 변경은 바로 반영한다.
+      if (mode === 'auto' && !blurred && info.realDtMs > 0) {
+        reportTerraceLevel(this.terraceLoad.tick(_now, info.realDtMs, level));
+        this.monitoring = true;
+      }
+      draw = this.terracePacer.due(_now, readTerraceQuality().level, sky, requested, this.reduce, blurred);
+    } else if (this.monitoring) this.resetTerracePace();
+    // 조작이 끝난 마지막 한 장도 놓치지 않는다. 그리기를 미뤄도 걷기와 입력은 매 프레임 처리한다.
+    this.mustDraw = requested && !draw;
+    if (draw) { this.draw(); }
     this.wasActive = active;
     // 구름이 있는 동안, 그리고 구름이 사라진 뒤에도 내 방의 공기 표시가 '상쾌함'으로 돌아올 때까지는 반복을 세우지 않는다.
     this.busy = active || (!!gas && gas.live) || (this.shownAir?.level ?? 0) > 0;
+    if (looking) this.busy = true;
     if (this.nearSpan !== 1) this.busy = true;
     // 남이 걷는 동안과 말풍선이 떠 있는 동안에도 시간이 흘러야 한다. 모두 서고 말풍선이 내려가면 쉰다.
     if (others?.moving || talking || playing.busy || things.busy) this.busy = true;
@@ -2861,7 +2940,7 @@ export class OfficeStage {
     // 창 안 그림이 간격 때문에 한 장 늦었으면 다음 장도 그린다(따라잡으면 false 가 되어 쉰다).
     if (this.windowsBehind) { this.mustDraw = true; this.busy = true; }
     if(playingFX||lab?.active)this.busy=true;
-    if (sky) this.busy = true;
+    if (sky || this.mustDraw) this.busy = true;
     if (lighting) this.busy = true;
     if (swinging) this.busy = true;
     this.loop?.setStill(!this.busy);
@@ -3006,12 +3085,22 @@ export class OfficeStage {
     const { renderer, scene, lowTarget } = this;
     if (!scene || !lowTarget) return;
     const began = performance.now();
+    let gpuMs: number | undefined;
+    if (this.monitoring) {
+      const gl = renderer.getContext();
+      if ('createQuery' in gl) gpuMs = (this.terraceTimer ??= new TerraceGpuTimer(gl)).begin(began);
+    }
     // 테라스에 나가 있으면 바탕이 하늘이다. 실내와 꾸미는 동안은 앱의 배경색.
     renderer.setClearColor(this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) ? this.skyColor : this.clearColor, 1);
     renderer.setRenderTarget(lowTarget);
     renderer.clear();
     const exterior = this.terraceOutside();
     this.terraceState.exterior.value = exterior ? 1 : 0;
+    this.terraceState.lookoutLens.value.x = 0;
+    const streetDeck = exterior && readOfficeRenderSettings().street && !this.deco.getState().edit.on;
+    this.deckDetails.sync(scene.world, this.grid, this.spaces, streetDeck ? this.viewSpace : null,
+      this.shownItems, this.deco.getState().deco.layout.wallSkins, this.roomBuilds);
+    this.terraceState.glassRail.value = streetDeck ? 1 : 0;
     scene.daylight?.update(readWeather(), this.viewSpace === 0);
     let extra = 0;
     this.windowsBehind = false;
@@ -3019,6 +3108,17 @@ export class OfficeStage {
       const seconds = began / 1000;
       const terrace = this.terrace ??= new OfficeTerrace(this.terraceState);
       terrace.setDeck(this.grid,this.spaces,this.viewSpace);
+      const view = this.railView;
+      if (view && readOfficeRenderSettings().street) {
+        view.place(this.terraceState.deckRect.value, lowTarget.width / lowTarget.height, this.terraceState.lookoutLens.value, terrace.frontZ);
+        const { calls } = terrace.update(renderer, view.camera, view.focus, view.yaw, lowTarget.width, lowTarget.height,
+          seconds, undefined, this.reduce, 1, this.view?.scale ?? 1);
+        renderer.setRenderTarget(null);
+        renderer.clear();
+        renderer.render(this.blitScene, this.blitCamera);
+        this.finishDraw(calls + renderer.info.render.calls, began, gpuMs);
+        return;
+      }
       const {tone,calls} = terrace.update(renderer, this.camera, this.focus, this.shotYaw, lowTarget.width, lowTarget.height, seconds,{
         x:this.walker.x,z:this.walker.z,moving:this.walker.moving&&!this.lab?.airborne(this.myId),gasAt:Number.isFinite(this.lastFart)?this.lastFart/1000:-100,
         people:this.playPeople().slice(1).filter(p=>officeSpaceAt(this.grid,this.spaces,p.x,p.z)===this.viewSpace).map(p=>this.lab?.airborne(p.u)?{...p,moving:false}:p),
@@ -3048,7 +3148,12 @@ export class OfficeStage {
       this.terraceState.inverseViewProjection.value.multiplyMatrices(this.camera.matrixWorld, this.camera.projectionMatrixInverse);
       this.terraceState.screenDots.value.set(lowTarget.width, lowTarget.height);
     }
-    renderer.render(scene.world, this.camera);
+    scene.cullBoxFaces = readOfficeRenderSettings().optimized && !(mode === 'lit' && light?.activeShadows);
+    try {
+      renderer.render(scene.world, this.camera);
+    } finally {
+      scene.restoreBoxFaces();
+    }
     let calls = renderer.info.render.calls + extra;
     renderer.setRenderTarget(null);
     renderer.clear();
@@ -3056,8 +3161,14 @@ export class OfficeStage {
     calls += renderer.info.render.calls;
     // 화면 해상도로 따로 그리는 보드는 빛 재질로 바꿀 수 없다: 방의 밝기만큼 어둡게 곱한다(그 위를 그림판이 덮고, 보드 자리만 뚫려 보인다).
     if (light && mode === 'lit') light.dim();
-    renderer.render(this.blitScene, this.blitCamera);
-    calls += renderer.info.render.calls;
+    if (exterior && this.terraceState.rainSnow.value.x > 0 && this.view && this.view.scale >= 2 &&
+        this.blitGeometry && this.blitMaterial && readOfficeRenderSettings().optimized) {
+      this.rainPass ??= new TerraceRainPass(this.blitGeometry);
+      calls += this.rainPass.draw(renderer, this.blitScene, this.blitCamera, this.blitMaterial, lowTarget.width, lowTarget.height);
+    } else {
+      renderer.render(this.blitScene, this.blitCamera);
+      calls += renderer.info.render.calls;
+    }
     if (scene.fineShown()) {
       calls += this.drawFine(renderer, scene);
       // 또렷한 책상 소품도 같은 까닭으로 — 소품이 그려진 점(스텐실)만.
@@ -3075,9 +3186,15 @@ export class OfficeStage {
       calls += renderer.info.render.calls;
     }
     if(this.lab&&this.me)this.lab.draw(this.camera,this.canvas,this.walker,!!this.space,this.art.getState().avatar[this.me.frame[0] as OfficeFacing],id=>this.people?.trailPixels(id),this.chairs.active?this.chairs.spins():undefined);
+    this.finishDraw(calls, began, gpuMs);
+  }
+
+  private finishDraw(calls: number, began: number, gpuMs?: number): void {
     this.drawCalls = calls;
     // 점검용: 한 장을 그리는 데 든 시간의 평균(최근 장일수록 무겁게 센다).
+    if (this.monitoring) this.terraceTimer?.end();
     const took = performance.now() - began;
+    if (this.monitoring) this.terraceLoad.draw(took, gpuMs);
     this.drawMs = this.draws ? this.drawMs * 0.9 + took * 0.1 : took;
     this.draws += 1;
   }
@@ -3161,7 +3278,8 @@ export class OfficeStage {
     const zoom = officeNearView(limits.base, limits.near - this.zoomStep), scale = zoom.scale;
     const view = { scale, minify: zoom.minify, ...officeLowResView(deviceW, deviceH, scale) };
     this.view = view;
-    this.renderer.setSize(deviceW, deviceH, false);
+    // 휠 조작 중 같은 크기를 다시 쓰면 다음 그리기 전까지 캔버스가 비어 보인다(렌더러 배율은 1).
+    if (this.canvas.width !== deviceW || this.canvas.height !== deviceH) this.renderer.setSize(deviceW, deviceH, false);
     // 그림판을 정수 배로 옮겨 그릴 자리. 화면이 배수로 나누어떨어지지 않으면 가장자리가 조금 화면 밖으로 나간다.
     this.renderer.setViewport(view.offsetX, view.offsetY, view.lowW * scale, view.lowH * scale);
     this.lowTarget?.setSize(view.lowW, view.lowH);
@@ -3172,7 +3290,7 @@ export class OfficeStage {
 
   /** 테라스 바깥(하늘 · 먼 풍경 · 골목)을 그리는 화면인가. */
   private terraceOutside(): boolean {
-    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flight);
+    return !!this.options.terracePreview && this.viewSpace !== null && officeSpaceOutdoor(this.viewSpace) && (readWeather().enabled || !!this.lab?.flight || !!this.railView);
   }
 
   /** 기본 거리보다 몇 배 멀리서 보고 있나(1 = 기본, 가까이 가면 1 아래). 거리를 옮겨 가는 중이면 그 중간 값이다. */
@@ -3206,6 +3324,7 @@ export class OfficeStage {
   }
 
   private readonly onWheel = (event: WheelEvent): void => {
+    if (this.railView) return;
     // 가운데 단추(휠)를 누르는 동안 휠이 같이 구른 것은 굴린 것이 아니다: 세면 '처음으로'가 한 칸 어긋난 거리에 선다. 본문 스크롤만 막는다.
     if (event.buttons & 4) { event.preventDefault(); return; }
     // 걸어 다니는 동안의 휠은 시점의 거리다(아래의 '마우스 시점' 묶음). 꾸미는 동안에는 예전처럼 물러나기다(저장하지 않는다).
@@ -3227,6 +3346,7 @@ export class OfficeStage {
   private nearTold: number | null = null;
   /** 거리를 바꾼 뒤 옮겨 가는 중인 정도: 지금 화면이 담는 범위 ÷ 새 거리가 담는 범위. 다 왔으면 1. */
   private nearSpan = 1;
+  private terraceZoom: { from: number; elapsed: number } | null = null;
 
   /**
    * 이 화면의 기본 도트 굵기(base), 지금 먹는 거리(near — 고른 거리를 갈 수 있는 끝으로 자른 것), 꾸미는 동안 물러날 수 있는 두 끝.
@@ -3257,13 +3377,17 @@ export class OfficeStage {
     this.applyView();
     const view = this.view;
     this.nearSpan = view && seen > 0 && !instant && !this.reduce ? seen * view.scale / view.minify : 1;
+    this.terraceZoom = this.nearSpan !== 1 && this.terraceOutside() && !this.lab?.flight
+      ? { from: this.nearSpan, elapsed: 0 } : null;
   }
 
   /** 한 단계 가까이(1) · 멀리(-1) 가고 알린다 — 휠 한 칸과 시점 패널의 단추가 같은 길이다. 끝에 닿아 있으면 아무 일도 하지 않는다. */
   nearBy(step: -1 | 1): void {
     const view = this.view;
     if (!view || this.lost || this.disposed) return;
-    const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), this.viewFits(view));
+    // 테라스 전체가 보인 뒤에도 거리의 마지막 단계까지 야경을 볼 수 있다.
+    const landscape = this.terraceOutside() && !this.deco.getState().edit.on && !this.lab?.flight;
+    const { base, near } = this.zoomLimits(), next = officeNearStep(near, step, this.nearRange(base), !landscape && this.viewFits(view));
     if (next === near) return;
     this.setViewNear(next);
     if (!this.photo) this.options.onViewMouse?.({ ...this.angleGoal }, this.turn, this.viewNear, false);
@@ -3272,7 +3396,14 @@ export class OfficeStage {
   /** 한 장만큼 새 거리로 옮겨 간다. 이번 장에 담는 범위가 달라졌으면 true. */
   private stepNear(dt: number): boolean {
     if (this.nearSpan === 1) return false;
-    this.nearSpan = easeOfficeNear(this.nearSpan, dt, this.reduce);
+    const zoom = this.terraceZoom;
+    if (zoom && !this.reduce && this.terraceOutside() && !this.lab?.flight) {
+      zoom.elapsed += dt;
+      this.nearSpan = terraceZoomSpan(zoom.from, zoom.elapsed);
+    } else {
+      this.nearSpan = easeOfficeNear(this.nearSpan, dt, this.reduce);
+    }
+    if (this.nearSpan === 1 || !this.terraceOutside()) this.terraceZoom = null;
     return true;
   }
 
@@ -3324,6 +3455,7 @@ export class OfficeStage {
 
   /** 오른쪽 단추를 눌렀다: 끌기를 준비한다. 문턱을 넘겨 끌기 전에는 아무것도 바꾸지 않는다(그냥 눌렀다 떼면 예전과 같다). */
   private readonly onViewDown = (event: PointerEvent): void => {
+    if (this.railView) return;
     // 무엇이 열려 있으면 받지 않는다. 글자를 치는 칸은 여기서 보지 않는다: 포커스는 이 누름이 끝나야 무대로 온다(문턱을 넘을 때 본다).
     if (event.button !== 2 || this.viewDrag || this.lost || !this.view || this.open !== null) return;
     // 움직임 '최소'가 아니면 지금 그리던 각도에서 이어 잡는다(Q · E 로 돌던 중이어도 그 자리에서).
@@ -3966,6 +4098,7 @@ export class OfficeStage {
     // 패널이 먼저 받아 쓴 Esc(그 패널을 닫았다 — 기본 동작을 막아 알린다)는 무대가 또 쓰지 않는다: 같은 Esc 로 든 물건을 내려놓거나 손을
     // 놓거나 끌던 의자를 놓지 않게. Esc 만이다 — 다른 키는 막혀 있어도 예전처럼 본다.
     if (event.code === 'Escape' && event.defaultPrevented) return;
+    if (this.railView) return;
     // 달리기는 키마다 Shift 로 맞춘다 — 아래의 무대 차례에서만 켠다(글자 칸의 Shift 가 아니다).
     this.running = false;
     // 키의 주인은 한 가지 규칙으로 정한다(domain/officeInput.ts 의 officeKeyOwner): 열려 있는 것 → 포커스가 있는 칸 → 무대.
@@ -4094,6 +4227,7 @@ export class OfficeStage {
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
+    if (this.railView) return;
     if (event.button !== 0) return;
     // 누르는 순간의 Shift 로도 맞춘다: 칸에 있다가 Shift 를 누른 채 바닥을 누르면 달려간다.
     this.running = !!event.shiftKey;

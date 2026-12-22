@@ -179,11 +179,11 @@ export function OfficeTogetherPanel({ access, why, scene, here, users, me, seate
   const titleOf = (userId: string) => (onTitle ? titles?.get(userId) ?? null : null);
   /** 사람 줄 끝의 '칭호' 단추와, 누르면 그 줄 아래에 열리는 칸. 줄의 이름표(label) 밖에 둔다 — 안에 두면 누를 때마다 체크가 바뀐다. */
   const titleButton = (userId: string, name: string) => (onTitle && titles ? (
-    <button type="button" className="office-deco-btn office-together-title" title="이름 앞에 붙는 짧은 문구와 색을 정해요" aria-expanded={titling === userId} aria-label={`${name}의 칭호`} onClick={() => setTitling(titling === userId ? null : userId)}>칭호</button>
+    <button type="button" className="office-deco-btn office-together-title" title="이름 앞에 붙는 짧은 문구와 색을 정해요" aria-expanded={titling === userId} aria-label={`${name}의 접두사`} onClick={() => setTitling(titling === userId ? null : userId)}>접두사</button>
   ) : null);
   const titleEdit = (userId: string, name: string) => (onTitle && titles && titling === userId ? (
     <div className="office-together-titling">
-      <OfficeTitleEdit key={userId} label={`${name}의 칭호`} value={titleOf(userId)} onSet={(title) => onTitle(userId, title)} onDone={() => setTitling(null)} />
+      <OfficeTitleEdit key={userId} label={`${name}의 접두사`} value={titleOf(userId)} onSet={(title) => onTitle(userId, title)} onDone={() => setTitling(null)} />
     </div>
   ) : null);
 
