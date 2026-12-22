@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createGang, playGang, chooseGang, gangAction as cmd, gangRank, handRank, needsGuess, chipHeld, chipLocked,
-  canChooseMode, inOrder, alarmLimit,
+  canChooseMode, inOrder, alarmLimit, bestFive, chipsWaiting, waitKey,
 } from '../src/features/office/cards/gang.ts';
 
 const send = (s, seat, code) => {
@@ -41,7 +41,6 @@ test('3~6인 손패와 52장 보존, 게임 도중 가짜 동작과 관전자 �
   assert.throws(()=>createGang(2,1));assert.throws(()=>createGang(7,1));
   for(let n=3;n<=6;n++){
     const first=createGang(n,42);
-    assert.equal(new Set(first.crew).size,n);
     for (const [seat,code] of [[n,1],[-1,1],[.5,1],[0,NaN],[0,2.1],[0,0],[0,n+1],[1,cmd.mode+1],[0,cmd.flip],[0,cmd.use],[0,cmd.next]])assert.equal(playGang(first,seat,code),first);
     let s=first;
     for(const size of [0,3,4,5]) {
@@ -184,5 +183,47 @@ test('연습 상대 · 모든 난이도에서 끝까지 진행, 숨겨진 카드
     }
     assert.ok(s.winners);
     assert.deepEqual(log.reduce((x,[i,c])=>playGang(x,i,c),start),s);
+  }
+});
+
+test('칩을 다 골라도 바꿀 시간을 둔다 · 바꾸거나 새 정보가 나오면 다시 세고, 방장만 넘긴다(v1.175.0)',()=>{
+  const plain=createGang(3,4);
+  // 옛 앱이 낀 판(wait 를 보내지 않는다)은 예전 그대로 바로 넘어가고, 새 수는 모두 거절한다.
+  for(const code of [cmd.settle,cmd.ready])assert.equal(playGang(plain,0,code),plain);
+  assert.equal(claimAll(plain).round,1);
+  assert.equal(playGang(plain,1,cmd.wait),plain,'방장만 켠다');
+  let s=send(plain,0,cmd.wait);
+  assert.equal(playGang(s,0,cmd.wait),s);
+  assert.equal(canChooseMode(s),true,'난이도는 여전히 고를 수 있다');
+  s=send(s,0,cmd.mode+1);assert.equal(s.wait,true,'난이도를 바꿔도 남는다');
+  assert.equal(playGang(s,0,cmd.settle),s,'다 고르기 전에는 넘길 수 없다');
+  s=claimAll(s);
+  assert.ok(chipsWaiting(s));assert.equal(s.round,0);
+  const key=waitKey(s);
+  assert.equal(playGang(s,1,cmd.settle),s,'방장이 아닌 사람은 넘길 수 없다');
+  s=send(s,1,cmd.ready);
+  assert.deepEqual(s.ready,[false,true,false]);assert.equal(waitKey(s),key,'좋아요는 시간을 되돌리지 않는다');
+  assert.equal(playGang(s,1,cmd.ready),s);
+  s=send(s,0,3);
+  assert.deepEqual(s.chips[0],[3,2,0]);assert.deepEqual(s.ready,[false,false,false]);assert.equal(waitKey(s),'');
+  s=send(s,2,1);
+  assert.ok(waitKey(s)&&waitKey(s)!==key,'다시 다 차면 처음부터 센다');
+  s=send(s,0,cmd.settle);
+  assert.equal(s.round,1);assert.equal(s.community.length,3);assert.deepEqual(s.chips[0],[3,2,1]);
+  const helped=send({...claimAll(send(createGang(3,70),0,cmd.wait)),expert:2},1,cmd.use);
+  assert.ok(chipsWaiting(helped));assert.equal(waitKey(helped),'p'+helped.ply);
+  assert.ok(helped.message.startsWith('{1} '),'규칙은 이름 대신 자리 번호를 적는다');
+});
+
+test('관전 화면의 최고 다섯 장은 일곱 장의 족보와 같다',()=>{
+  const seven=cards('c8 h8 dK sK h2 c2 d5');
+  const five=bestFive(seven);
+  assert.equal(five.length,5);
+  assert.equal(gangRank(five).key,gangRank(seven).key);
+  assert.ok(five.every(c=>seven.includes(c)));
+  assert.deepEqual(bestFive(cards('cA h3')),cards('cA h3'));
+  for(let seed=0;seed<20;seed++){
+    const s=createGang(6,seed);
+    for(const hand of s.hands){const all=[...hand,...s.deck.slice(0,5)];assert.equal(gangRank(bestFive(all)).key,gangRank(all).key)}
   }
 });

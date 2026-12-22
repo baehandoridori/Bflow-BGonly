@@ -177,7 +177,7 @@ test('cross-09: 게임방 화면은 진짜로 끈 단추를 쓰지 않는다(카
       assert.equal(tag, 'PlayingCard', `${path}: ${text.slice(match.index! - 60, match.index! + 30)}`);
     }
   }
-  for (const path of ['club/lobby.css', 'club/freeze.css', 'cards/gang.css', 'cards/regicide.css', 'cards/playing-card.css']) {
+  for (const path of ['club/lobby.css', 'club/freeze.css', 'cards/gang.css', 'cards/gang-ranks.css', 'cards/gang-show.css', 'club/freeze-signs.css', 'cards/regicide.css', 'cards/playing-card.css']) {
     assert.doesNotMatch(source(path), /:disabled|:enabled/, path);
   }
 });

@@ -7,6 +7,7 @@ import {GangBoard} from './GangBoard';
 import {RegicideBoard} from './RegicideBoard';
 import type {CardState} from './cardRules';
 import {gangRules} from './gang';
+import {GANG_SCENE} from './GangShow';
 import {regicideRules} from './regicide';
 import {TableSpeech} from '../club/TableSpeech';
 import type {OfficeChatEntry} from '../domain/officeChat';
@@ -39,6 +40,14 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
   const names=room.players.map(p=>p.name);
   const watcherChat=speech&&room.spectators.some(p=>p.id===speech.userId);
   const tag=games[s.id], watching=seat<0, active=s.winners===null;
+  // 거지갱스터의 마지막 금고 · 경보 장면이 지나간 뒤에 승패 글자를 띄운다.
+  const [ending,setEnding]=useState(s.id!=='gang'||!!s.winners);
+  const over=!!s.winners;
+  useEffect(()=>{
+    if(!over||s.id!=='gang')return;
+    const t=setTimeout(()=>setEnding(true),GANG_SCENE.open);
+    return ()=>clearTimeout(t);
+  },[over,s.id]);
   // 방이 닫히거나 내 좌석이 사라진 순간에도 관전자 명단에 없으면 손패를 노출하지 않는다.
   if(watching&&!room.spectators.some(p=>p.id===clientId))return null;
   const play=(code:number)=>{
@@ -47,6 +56,8 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
   const zoom=(sign:number)=>setScale(prev=>Math.min(1.3,Math.max(.78,Math.round((prev+sign*.05)*100)/100)));
   const reset=()=>setScale(1);
   const rules=s.id==='gang'?gangRules:regicideRules;
+  // 규칙 쪽은 이름을 모른다: 글 속의 {자리 번호}를 그 사람의 이름으로 바꾼다.
+  const message=s.message.replace(/\{(\d)\}/g,(all,i)=>names[Number(i)]??all);
   const turnTitle=watching?'관전 중':s.turn<0?'모두 함께':seat===s.turn?'내 차례':names[s.turn]+' 차례';
   return <section className={'bt-game ct-game ct-'+s.id} aria-label={tag.name+' 게임판'}
     onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();reset()}}}
@@ -85,11 +96,11 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
       </aside>}
     </div>
     <footer className="bt-dock">
-      <div><b aria-live="polite">{active?turnTitle:room.result}</b><span>{s.message||'휠을 누르면 기본 크기로 돌아와요.'}</span></div>
+      <div><b aria-live="polite">{active?turnTitle:room.result}</b><span>{message||'휠을 누르면 기본 크기로 돌아와요.'}</span></div>
       {active?<small>관전 {room.spectators.length}명</small>:
         room.host===clientId?<button className="bt-retry" onClick={()=>send({type:'reset'})}>다시 모이기</button>:<button onClick={close}>{leaveWord(room,clientId)}</button>}
     </footer>
     {/* 관전자는 보드게임처럼 '끝'을 본다(함께 하는 판이라 무승부는 없다). */}
-    {s.winners&&<MatchFX result={watching?'end':s.winners.length?'win':'loss'}/>}
+    {s.winners&&ending&&<MatchFX result={watching?'end':s.winners.length?'win':'loss'}/>}
   </section>
 }

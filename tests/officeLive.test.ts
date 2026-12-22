@@ -706,7 +706,7 @@ const clubSent = (app: ReturnType<typeof open>) => (app.sent as unknown as Offic
 timed('얼음땡 소식: 평소에는 오는 대로 보내고, 게임 몫이 얼마 안 남으면 0.5초에 마지막 것 하나만 보낸다', () => {
   const app = open({ [name(1)]: hello('ann') });
   for (let n = 1; n <= 8; n++) { app.live.deed(ice(n)); tick(365); }
-  assert.deepEqual(clubSent(app).map((q) => q[2]), [1, 2, 3, 4, 5, 6, 7, 8], '평소 간격(0.365초)은 늘리지 않는다 — 방장이 늦은 자리로 잡기를 판정하게 된다');
+  assert.deepEqual(clubSent(app).map((q) => q[2]), [1, 2, 3, 4, 5, 6, 7, 8], '평소 간격(FREEZE_BEAT)은 늘리지 않는다 — 방장이 늦은 자리로 잡기를 판정하게 된다');
   const slow = open({ [name(1)]: hello('ann') }, { usage: { game: OFFICE_LIVE.gameSlow } });
   for (let n = 1; n <= 8; n++) { slow.live.deed(ice(n)); tick(365); }
   tick(1000);
@@ -722,6 +722,18 @@ timed('얼음땡 소식: 평소에는 오는 대로 보내고, 게임 몫이 얼
   assert.deepEqual(clubSent(host).map((q) => q[0]), [9, 6]);
   tick(1000);
   assert.deepEqual(clubSent(host).map((q) => q[0]), [9, 6, 9]);
+});
+
+timed('얼음땡을 하는 동안에는 걸음을 짧게만 모은다(v1.175.0) — 끝나고 잠시 뒤면 예전 간격으로 돌아온다', () => {
+  const app = open({ [name(1)]: hello('ann') });
+  const walks = () => (app.sent as Array<{ k: string }>).filter((one) => one.k === 'g').length;
+  app.live.send(go(1)); tick(OFFICE_LIVE.iceGather); assert.equal(walks(), 0, '평소에는 더 모은다');
+  tick(OFFICE_LIVE.gather); assert.equal(walks(), 1);
+  tick(3000);
+  app.live.deed(ice(1)); app.live.send(go(3)); tick(OFFICE_LIVE.iceGather); assert.equal(walks(), 2);
+  tick(OFFICE_LIVE.iceMatch + 3000);
+  app.live.send(go(9)); tick(OFFICE_LIVE.iceGather); assert.equal(walks(), 2);
+  tick(OFFICE_LIVE.gather); assert.equal(walks(), 3);
 });
 
 timed('게임방 소식: 게임 몫을 다 쓰면 방 닫기와 나가기만 나간다 — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게', () => {

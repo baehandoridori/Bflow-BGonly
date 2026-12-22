@@ -14,7 +14,7 @@ import type { OfficeClubFrame, OfficeLiveEvent } from '../src/shared/officeLive.
 import { changeRoom, gameNotes, hunterLegacyNote, newRoom, pickHunter } from '../src/features/office/club/clubRules.ts';
 import type { ClubRoom, Member } from '../src/features/office/club/clubRules.ts';
 import { RoomDecoder, roomFrames } from '../src/features/office/club/clubWire.ts';
-import { CLUB_CAN_HUNTER, ClubNetwork } from '../src/features/office/club/clubNetwork.ts';
+import { CLUB_CAN_HUNTER, CLUB_CAN_SETTLE, ClubNetwork } from '../src/features/office/club/clubNetwork.ts';
 import { freezeLineup } from '../src/features/office/club/freezeGame.ts';
 import { matchRecord } from '../src/features/office/club/matchRecords.ts';
 
@@ -161,7 +161,7 @@ async function gathered(t: TestContext, old: ReadonlySet<string>, guests: Member
 
 test('결정 8: 새 앱끼리는 방장이 고른 술래가 모두에게 같다 — 참가 소식에 "술래 고르기를 안다"를 싣는다', async (t) => {
   const w = await gathered(t, new Set(), [b, c]);
-  assert.ok(w.joins.every((one) => one.can === CLUB_CAN_HUNTER));
+  assert.ok(w.joins.every((one) => one.can! & CLUB_CAN_HUNTER));
   const room = w.host.read()[0];
   assert.deepEqual(w.host.legacy(room), []);
   assert.equal(await w.host.update(w.id, { type: 'start', hunter: c.id }), '');
@@ -181,6 +181,25 @@ test('결정 8: 옛 앱이 낀 방은 방장이 술래로 남는다 — 고른 �
   // 옛 앱이 나가면 다시 고를 수 있다(연습 상대는 늘 이 앱 안이다).
   const left = w.nets[1].update(w.id, { type: 'leave' }); w.tick(300); await left;
   assert.deepEqual(w.host.legacy(w.host.read()[0]), []);
+});
+
+test('거지갱스터의 칩 바꿀 시간(v1.175.0)은 모두가 아는 앱일 때만 쓴다 — 옛 앱이 낀 판은 예전 규칙 그대로다', async (t) => {
+  for (const old of [new Set<string>(), new Set([c.id])]) {
+    const w = office(t, old), host = w.connect(a), nets = [w.connect(b), w.connect(c)];
+    host.open(); for (const net of nets) net.open();
+    await w.settle(); w.tick(100);
+    assert.equal(await host.update('', { type: 'create', game: 'gang', title: '한 판', max: 4 }), '');
+    w.tick(100);
+    const id = host.read()[0].id;
+    for (const net of nets) { const p = net.update(id, { type: 'join' }); w.tick(300); assert.equal(await p, ''); }
+    assert.deepEqual(host.legacy(host.read()[0], CLUB_CAN_SETTLE), [...old]);
+    assert.equal(await host.update(id, { type: 'start', settle: true }), '');
+    w.tick(300);
+    assert.equal(host.read()[0].moves.length, old.size ? 0 : 1);
+    for (const net of nets) assert.deepEqual(net.read()[0].cards, host.read()[0].cards);
+    for (const net of [host, ...nets]) net.dispose();
+    t.mock.timers.reset();
+  }
 });
 
 test('결정 8: 기록 — 얼음땡의 이기고 짐과 상대는 고른 술래 기준이다', () => {

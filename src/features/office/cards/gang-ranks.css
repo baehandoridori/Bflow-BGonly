@@ -1,0 +1,32 @@
+.ct-felt>.gg-ranks{flex:none;width:clamp(148px,17.5cqw,216px);margin:4px 2px 4px 6px;padding:8px 9px 9px;display:flex;flex-direction:column;gap:5px;border-radius:20px 8px 8px 20px;background:#120f1cb8;border:1px solid #ffe6a333;color:#fff5dc;font-size:12px;line-height:1.25;word-break:keep-all;overflow:hidden}
+.gg-ranks header{display:flex;align-items:baseline;gap:6px;padding:0 2px 0 6px}
+.gg-ranks header b{font-size:13.5px;color:#ffda86}
+.gg-ranks header small{flex:1;min-width:0;font-size:10.5px;color:#cfc4c9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gg-ranks header button{align-self:center;padding:3px;border-radius:5px;color:#e6d9dd}
+.gg-ranks header button:hover{background:#fff2}
+.gg-ranks ol{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;margin:0;padding:0;list-style:none}
+.gg-ranks li{display:flex;flex-direction:column;gap:2px;padding:2px 6px;border-radius:6px;border:1px solid transparent}
+.gg-ranks li>b{display:flex;align-items:center;gap:5px;font-weight:650;white-space:nowrap}
+.gg-ranks li>b em{margin-left:auto;padding:0 5px;border-radius:4px;font-style:normal;font-size:10px;font-weight:750;background:#92ffe0;color:#12382f}
+.gg-ranks li[data-mine]{background:#92ffe01c;border-color:#92ffe08c}
+.gg-ranks li[data-mine]>b{color:#aaffe6}
+.gg-ranks li>span{display:flex;gap:2px}
+.gg-ranks i{flex:1;min-width:0;max-width:34px;display:flex;align-items:baseline;justify-content:center;gap:1px;border-radius:3px;background:#fff6df;color:#243349;font:700 10.5px/1.45 Georgia,serif;letter-spacing:-.04em}
+.gg-ranks i u{text-decoration:none;font-size:9px}
+.gg-ranks i[data-red]{color:#b0324b}
+.gg-ranks i[data-dim]{opacity:.42}
+@container board (max-height:640px){
+  .ct-felt>.gg-ranks{padding-block:6px;gap:2px;font-size:11px}
+  .gg-ranks li{padding-block:0;gap:0}
+  .gg-ranks li>b{line-height:1.15}
+  .gg-ranks i{line-height:1.15}
+}
+@container board (max-width:900px) or (max-height:575px){
+  .ct-felt>.gg-ranks{width:118px;padding:6px;font-size:11px;border-radius:14px 6px 6px 14px}
+  .gg-ranks header small,.gg-ranks li>span{display:none}
+}
+@container board (max-width:640px){
+  .ct-felt>.gg-ranks{width:92px;margin-inline:0;font-size:10px}
+  .gg-ranks li{padding-inline:3px}
+  .gg-ranks li>b em{font-size:0;padding:3px;border-radius:50%}
+}

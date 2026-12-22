@@ -1,0 +1,81 @@
+/*
+ * 얼음땡의 큰 표시(FreezeSigns.tsx, v1.175.0) — '시작했나 · 내가 술래인가 · 얼었나 · 탈락했나'가 글을 읽지 않아도 보여야 한다.
+ * 무대 위에 얹는 게임 표시라 밝은 화면에서도 같은 색을 쓴다(판 위의 이름표와 같다). 움직임은 transform · opacity 만이고 되풀이하지 않는다.
+ */
+.freeze-run { --ice-hunter:255 112 67; --ice-runner:92 219 149; --ice-frozen:120 214 255; --ice-out:150 154 172; }
+.freeze-veil { position:absolute; inset:0; z-index:0; pointer-events:none; }
+.freeze-veil[data-me="hunter"] { box-shadow:inset 0 0 0 5px rgb(var(--ice-hunter) / .9), inset 0 0 90px rgb(var(--ice-hunter) / .38); }
+.freeze-veil[data-me="runner"] { box-shadow:inset 0 0 0 3px rgb(var(--ice-runner) / .55); }
+.freeze-veil[data-me="ice"] {
+  box-shadow:inset 0 0 0 7px rgb(var(--ice-frozen) / .95), inset 0 0 130px 30px rgb(var(--ice-frozen) / .55);
+  background:radial-gradient(ellipse at center,transparent 45%,rgb(205 242 255 / .34));
+}
+.freeze-veil[data-me="out"] { background:rgb(20 21 30 / .46); box-shadow:inset 0 0 0 5px rgb(var(--ice-out) / .8); }
+/* 술래가 가까이 있다(도망자에게만 — 짙기는 FreezeRun 이 거리로 정한다). */
+.freeze-veil.is-danger { box-shadow:inset 0 0 110px 26px rgb(224 36 36 / .72); transition:opacity .16s linear; }
+.freeze-blind {
+  position:absolute; inset:0; z-index:4; padding-top:60px; display:grid; place-content:center; justify-items:center; gap:4px;
+  background:rgb(12 10 18 / .95); color:rgb(255 214 189);
+}
+.freeze-blind b { font-size:min(26vh,190px); line-height:1; font-weight:800; font-variant-numeric:tabular-nums; animation:freeze-pop .26s cubic-bezier(.16,1,.3,1); }
+.freeze-blind small { font-size:16px; font-weight:650; }
+.freeze-count {
+  position:absolute; z-index:3; left:50%; top:calc(13% + 122px); margin-left:-60px; width:120px; text-align:center; font-size:74px; line-height:1; font-weight:800;
+  color:#fff; -webkit-text-stroke:6px rgb(20 24 42 / .85); paint-order:stroke fill; animation:freeze-pop .26s cubic-bezier(.16,1,.3,1);
+}
+.freeze-run .freeze-hud { z-index:5; padding:6px 10px 6px 6px; gap:10px; max-width:calc(100% - 150px); border:2px solid rgb(var(--me)); background:rgb(22 24 38 / .95); color:#f6f7ff; }
+.freeze-hud[data-me="hunter"] { --me:var(--ice-hunter); }
+.freeze-hud[data-me="runner"] { --me:var(--ice-runner); }
+.freeze-hud[data-me="ice"] { --me:var(--ice-frozen); }
+.freeze-hud[data-me="out"] { --me:var(--ice-out); }
+.freeze-hud .freeze-role {
+  display:inline-flex; align-items:center; gap:6px; padding:5px 12px; border-radius:7px; font-size:17px; line-height:1.3; font-weight:800;
+  color:rgb(19 21 33); background:rgb(var(--me));
+}
+.freeze-run .freeze-hud b { min-width:76px; padding:0 2px; border:0; font-size:22px; line-height:1.4; }
+.freeze-run .freeze-hud b[data-last] { color:rgb(255 122 104); }
+.freeze-crew { display:flex; flex-wrap:wrap; gap:3px 4px; margin:0; padding:0; list-style:none; }
+.freeze-crew li {
+  display:inline-flex; align-items:center; gap:3px; max-width:92px; padding:2px 6px; border-radius:5px; font-size:11px; font-weight:650; line-height:1.4;
+  color:rgb(var(--look)); background:rgb(var(--look) / .16);
+}
+.freeze-crew li>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:inherit; display:block; }
+.freeze-crew li svg { flex:none; }
+.freeze-crew li[data-look="hunter"] { --look:var(--ice-hunter); }
+.freeze-crew li[data-look="runner"] { --look:var(--ice-runner); }
+.freeze-crew li[data-look="ice"] { --look:var(--ice-frozen); }
+.freeze-crew li[data-look="out"] { --look:var(--ice-out); text-decoration:line-through; }
+.freeze-crew li[data-mine] { outline:1.5px solid rgb(var(--look)); }
+.freeze-news { position:absolute; z-index:3; top:64px; left:50%; transform:translateX(-50%); display:grid; justify-items:center; gap:4px; pointer-events:none; }
+.freeze-news p {
+  margin:0; padding:4px 13px; border-radius:8px; font-size:14px; font-weight:700; white-space:nowrap; color:#fff; background:rgb(22 24 38 / .92);
+  border-left:4px solid rgb(var(--tone)); animation:freeze-news 2.6s ease-out both;
+}
+.freeze-news p[data-kind="out"] { --tone:var(--ice-hunter); }
+.freeze-news p[data-kind="runner"] { --tone:var(--ice-runner); }
+.freeze-news p[data-kind="ice"] { --tone:var(--ice-frozen); }
+.freeze-news p b { color:rgb(var(--tone)); }
+.freeze-call {
+  position:absolute; z-index:5; left:0; right:0; top:13%; display:grid; justify-items:center; gap:2px; padding:12px 0 14px; pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgb(16 17 28 / .82) 28% 72%,transparent); animation:freeze-call 1.7s cubic-bezier(.16,1,.3,1) both;
+}
+.freeze-call strong { font-size:min(12vw,68px); line-height:1.08; font-weight:850; letter-spacing:-.02em; color:rgb(var(--tone)); -webkit-text-stroke:5px rgb(16 17 28 / .9); paint-order:stroke fill; }
+.freeze-call span { font-size:16px; font-weight:650; color:#fff; }
+.freeze-call[data-tone="hunter"] { --tone:var(--ice-hunter); }
+.freeze-call[data-tone="runner"] { --tone:var(--ice-runner); }
+.freeze-call[data-tone="ice"] { --tone:var(--ice-frozen); }
+.freeze-call[data-tone="out"] { --tone:255 138 128; }
+@keyframes freeze-pop { from { opacity:0; transform:scale(1.7); } to { opacity:1; transform:none; } }
+@keyframes freeze-call { 0% { opacity:0; transform:scale(1.35); } 13%,74% { opacity:1; transform:none; } 100% { opacity:0; transform:translateY(-12px); } }
+@keyframes freeze-news { 0% { opacity:0; transform:translateY(-8px); } 8%,82% { opacity:1; transform:none; } 100% { opacity:0; } }
+@media (prefers-reduced-motion:reduce) {
+  .freeze-blind b,.freeze-count { animation:none; }
+  .freeze-call { animation:freeze-hold 1.7s steps(1,end) both; }
+  .freeze-news p { animation:freeze-hold 2.6s steps(1,end) both; }
+}
+@keyframes freeze-hold { 0%,99% { opacity:1; } 100% { opacity:0; } }
+@media (max-width:760px) {
+  .freeze-crew li>span { display:none; }
+  .freeze-run .freeze-hud { gap:6px; }
+  .freeze-hud .freeze-role { font-size:14px; padding:4px 8px; }
+}

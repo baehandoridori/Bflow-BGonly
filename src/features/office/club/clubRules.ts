@@ -1,4 +1,5 @@
 import {applyCard,botAction,deal,isCardGame,type CardState} from '../cards/cardRules.ts';
+import {chipsWaiting,gangAction,type GangState} from '../cards/gang.ts';
 import { applyAction, chooseAction, createGame } from '../board/index.ts';
 import type { GameAction, GameState } from '../board/types.ts';
 import { officeClubTitle } from '../../../shared/officeLive.ts';
@@ -34,6 +35,13 @@ export function practicePlayers(game:ClubGame, max:number) {
 /** 얼음땡에서 이긴 쪽. 결과 글이 아니라 결과를 만든 곳(freezeOutcome)이 값으로 준다. */
 export type FreezeWinner = 'hunter' | 'runners';
 export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe187','#b7dc72','#ff7a77'];
+/**
+ * '이대로 좋아요'를 보낸 뒤에도 그때의 칩 그대로인 판이면 그 판을, 아니면 null. 이 단추는 여럿이 거의 같은 때에 누르므로, 먼저 닿은 남의 동의로
+ * 수(ply)만 늘었으면 늦게 닿은 동의도 받는다. 칩이 움직였으면(since 가 올랐으면) 다시 눌러야 한다.
+ */
+export function agreeing(cards:CardState|undefined, cmd:{ply:number;action?:GameAction}):GangState|null {
+  return cards?.id==='gang'&&cmd.action?.to===gangAction.ready&&chipsWaiting(cards)&&cards.since<=cmd.ply&&cmd.ply<=cards.ply ? cards : null;
+}
 export type Profile = { id: string; name: string; avatar?: string };
 export type Member = Profile & { bot: boolean; offline?: boolean; officeId?: string };
 export type ClubRoom = {
@@ -52,7 +60,8 @@ export type RoomCommand =
   | {type:'create';title:string;game:ClubGame;max:number;quick?:boolean;table?:number;hunter?:HunterPick;playTable?:number}
   | {type:'bot'|'leave'|'join'|'spectate'|'reset';message?:string}
   // 방장만 한다. hunter 는 얼음땡의 술래, playTable 은 방에 탁자가 없을 때 앉을 탁자(둘 다 없어도 된다 — 앞 버전과 같다).
-  | {type:'start';message?:string;hunter?:HunterPick;playTable?:number}
+  // settle: 거지갱스터에서 칩이 다 차도 바로 넘어가지 않고 바꿀 시간을 둔다(v1.175.0). 옛 앱이 낀 방에는 싣지 않는다.
+  | {type:'start';message?:string;hunter?:HunterPick;playTable?:number;settle?:boolean}
   // 얼음땡을 끝내는 것은 방장의 화면뿐이다(통로에는 결과 번호 1 · 2 만 실린다).
   | {type:'finish';winner:FreezeWinner}
   | {type:'play';ply:number;started:number;action?:GameAction};
@@ -85,7 +94,7 @@ export function pickHunter(r:Pick<ClubRoom,'players'|'host'>, pick?:HunterPick, 
   const id = pick==='random' ? r.players[roll()%r.players.length]?.id : pick;
   return id && id!=='host' && id!==r.host && r.players.some(p=>p.id===id) ? id : undefined;
 }
-function start(r:ClubRoom, opts:{hunter?:HunterPick;playTable?:number}={}) {
+function start(r:ClubRoom, opts:{hunter?:HunterPick;playTable?:number;settle?:boolean}={}) {
   if(r.phase!=='waiting' || r.players.length < minPlayers(r.game)) fail(minPlayers(r.game)+'명 이상 모여야 시작할 수 있어요.');
   if (r.players.some(p=>p.offline)) fail('참가자가 다시 연결되면 시작할 수 있어요.');
   delete r.hunter; delete r.playTable;
@@ -101,6 +110,8 @@ function start(r:ClubRoom, opts:{hunter?:HunterPick;playTable?:number}={}) {
   if(isCardGame(r.game)) {
     r.cards=deal(r.game,r.players.length,randomId());
     r.state=null;
+    // 첫 수로 넣어 모두가 같은 규칙으로 재생한다(통로의 모양은 그대로다).
+    if(r.game==='gang'&&opts.settle){r.cards=applyCard(r.cards,0,gangAction.wait);r.moves=[gangAction.wait]}
   }else r.state=r.game==='freeze'?null:createGame(r.game,r.players.length,randomId());
 }
 export function newRoom(cmd:Extract<RoomCommand,{type:'create'}>, actor:Member):ClubRoom {
@@ -116,7 +127,7 @@ export function newRoom(cmd:Extract<RoomCommand,{type:'create'}>, actor:Member):
   if(cmd.quick){
     const players=practicePlayers(cmd.game,r.max);
     while(r.players.length<players)addBot(r);
-    start(r,{hunter:cmd.hunter,playTable:cmd.playTable});
+    start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:true});
   }
   return r;
 }
@@ -159,7 +170,7 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
     }
   } else if(cmd.type==='play' && r.cards) {
     const s=r.cards;
-    if(r.phase!=='play'||r.started!==cmd.started||s.ply!==cmd.ply)return current;
+    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!agreeing(s,cmd)))return current;
     const seat=r.players.findIndex(p=>p.id===actor.id&&!p.bot);
     if(seat<0 || (!cmd.action&&!host))return fail('참가자만 카드를 낼 수 있어요.');
     const action=cmd.action?{seat,code:cmd.action.to}:botAction(s,r.players);
@@ -187,7 +198,7 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
       if (r.phase!=='waiting') fail('이미 게임이 시작됐어요.');
       r.players=r.players.filter(p=>!p.bot||p.id!==cmd.message);
     } else addBot(r);
-  } else if(cmd.type==='start') start(r,{hunter:cmd.hunter,playTable:cmd.playTable});
+  } else if(cmd.type==='start') start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:cmd.settle});
   else if(cmd.type==='reset') {
     if(r.phase!=='result') fail('게임이 끝나면 다시 시작할 수 있어요.');
     r.phase='waiting';r.result='';r.resultCode=0;r.state=null;r.cards=undefined;r.moves=[];r.spectators=[];

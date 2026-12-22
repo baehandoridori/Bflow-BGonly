@@ -7,8 +7,9 @@
  * 숫자는 한솔이 만져 본 맛보기의 값이다(docs/superpowers/mockups/2026-12-10-office-taster.html 의 '던지기').
  */
 import type { OfficeLiveDeed, OfficeThrowNear } from '../../../shared/officeDeed.ts';
-import { officeHits, officeNearestFree } from './officeGrid.ts';
+import { OFFICE_BODY_RADIUS, officeHits, officeNearestFree } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
+import type { OfficeSink } from './officeFlush.ts';
 
 export const OFFICE_THROW = {
   /** 계산 한 걸음(초). */
@@ -42,6 +43,8 @@ export interface OfficeThrowTrack {
   readonly path: readonly number[];
   /** 멈춘 자리. 늘 설 수 있는 자리다. */
   readonly end: { readonly x: number; readonly z: number };
+  /** 변기에 빠졌다(domain/officeFlush.ts): 그 가구의 id. 이때 to 는 닿은 때, end 는 닿은 자리다. */
+  readonly sunk?: string;
 }
 
 /** 소리(말풍선) 하나: 쿵(벽 · 가구에 부딪혔다) · 으악(맞아서 넘어졌다) · 앗(밀리지 않는 사람이 휘청했다). */
@@ -62,6 +65,7 @@ interface Body {
   air: number; roll: number;
   from: number; to: number; path: number[];
   shaken: number;
+  sunk?: string;
 }
 
 /**
@@ -76,8 +80,10 @@ function unstuck(grid: OfficeGrid, x: number, z: number): { x: number; z: number
 /**
  * 던지기 하나. by 는 던진 사람(부딪히는 사람에서 뺀다), deed 는 **방송으로 나간 그 값**이다 — 던진 사람도 반올림된 이 값으로 계산해야 모두와 같다.
  * tune 은 던지는 것의 성질이다: 주지 않으면 사람, 책상 위 물건은 OFFICE_THROW_THING.
+ * sinks 는 빠지는 자리(변기 — domain/officeFlush.ts)다: 던져진 사람이 거기에 부딪히면 튕기지 않고 그 자리에서 궤적이 끝난다(sunk). 누가 앉아 있는
+ * 변기는 여느 가구와 같다 — 앉은 사람도 deed 에 실려 있어 모든 PC 가 같게 안다.
  */
-export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, tune: OfficeThrowTune = OFFICE_THROW): OfficeThrowResult {
+export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, tune: OfficeThrowTune = OFFICE_THROW, sinks: readonly OfficeSink[] = []): OfficeThrowResult {
   const { step, hand, body: reach } = tune, [ix, iz] = deed.i, sounds: OfficeThrowSound[] = [], order: Body[] = [];
   const body = (u: string, x: number, z: number, fixed: boolean): Body => ({
     u, x, z, vx: 0, vz: 0, fixed, rolling: false, thrown: false, thud: false, done: false, air: 0, roll: 0, from: -1, to: -1, path: [], shaken: -1,
@@ -91,6 +97,12 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
     bodies.push(body(u, at.x, at.z, fixed === 1));
   }
   bodies.sort((a, b) => (a.u < b.u ? -1 : 1));
+
+  const inside = (box: OfficeSink, x: number, z: number, pad: number) => x > box.x0 - pad && x < box.x1 + pad && z > box.z0 - pad && z < box.z1 + pad;
+  const open = sinks.filter((sink) => !deed.near.some(([, x, z, fixed]) => fixed === 1 && inside(sink, x, z, 0)));
+  // 부딪힌 것이 정말 변기인지: 변기를 뺀 격자에서는 닿지 않아야 한다(변기 바로 뒤의 벽에 부딪힌 것은 아니다).
+  const bare: OfficeGrid = open.length ? { ...grid, solids: grid.solids.filter((s) => !open.some((one) => one.x0 === s.x0 && one.z0 === s.z0 && one.x1 === s.x1 && one.z1 === s.z1)) } : grid;
+  const sinkAt = (one: Body, x: number, z: number) => (one.thrown && open.length ? open.find((sink) => inside(sink, x, z, OFFICE_BODY_RADIUS) && !officeHits(bare, x, z)) : undefined);
 
   const knock = (one: Body, now: number) => {
     // 멈췄다가 또 맞은 사람: 누워 있던 동안은 그 자리로 채워 궤적 하나로 잇는다.
@@ -121,11 +133,13 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
     for (const one of bodies) {
       if (!one.rolling) continue;
       let x = one.x + one.vx * step, z = one.z + one.vz * step;
+      const sink = open.length ? sinkAt(one, x, one.z) ?? sinkAt(one, officeHits(grid, x, one.z) ? one.x : x, z) : undefined;
+      if (sink) { one.sunk = sink.id; one.rolling = false; one.vx = 0; one.vz = 0; continue; }
       if (officeHits(grid, x, one.z)) { one.vx = -one.vx * tune.wall; x = one.x; thud(one, now); }
       if (officeHits(grid, x, z)) { one.vz = -one.vz * tune.wall; z = one.z; thud(one, now); }
       one.x = x; one.z = z;
       for (const other of bodies) {
-        if (other === one) continue;
+        if (other === one || other.sunk) continue;
         const dx = other.x - one.x, dz = other.z - one.z, d = Math.sqrt(dx * dx + dz * dz);
         if (d >= reach || d < 1e-4) continue;
         const ux = dx / d, uz = dz / d, closing = (one.vx - other.vx) * ux + (one.vz - other.vz) * uz;
@@ -162,6 +176,7 @@ export function officeThrow(grid: OfficeGrid, by: string, deed: Extract<OfficeLi
     tracks: order.map((one) => ({
       u: one.u, from: one.from, to: one.to, thrown: one.thrown, path: one.path,
       end: officeHits(grid, one.x, one.z) ? officeNearestFree(grid, one.x, one.z) ?? { x: one.x, z: one.z } : { x: one.x, z: one.z },
+      ...(one.sunk ? { sunk: one.sunk } : {}),
     })),
   };
 }

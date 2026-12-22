@@ -9,6 +9,8 @@ import { invitationError, type ClubInvite } from './clubInvite';
 import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/officeInput';
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
 import { ClubLobby } from './ClubLobby';
+import { chipsWaiting, gangAction, waitKey } from '../cards/gang';
+import { gangWaitLeft } from '../cards/gangWait';
 import { FreezeRun } from './FreezeRun';
 import { MatchFX } from './MatchFX';
 import './club.css';
@@ -208,6 +210,15 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,use
     const t=setTimeout(()=>void send({type:'play',ply,started}),690);
     return()=>clearTimeout(t);
   },[id,bot,ply,started,send,room?.phase,host]);
+  // 거지갱스터: 칩이 다 차면 바꿀 시간을 세고 넘어간다. 재는 것은 방장의 화면 하나다. 사람이 모두 '이대로 좋아요'면 바로 넘어간다.
+  const gang=host&&room?.phase==='play'&&room.cards?.id==='gang'&&chipsWaiting(room.cards)?room.cards:undefined;
+  const settleKey=gang?waitKey(gang):'', agreed=!!gang&&room!.players.every((p,i)=>p.bot||p.offline||gang.ready[i]);
+  useEffect(()=>{
+    if(!settleKey||ply===undefined||!started)return;
+    const t=setTimeout(()=>void send({type:'play',ply,started,action:{type:'place',to:gangAction.settle,label:''}}),agreed?450:gangWaitLeft(gang!));
+    return()=>clearTimeout(t);
+  // gang 은 ply 와 함께 바뀐다.
+  },[settleKey,agreed,ply,started,send]);
   const reconnect=room?.players.find(p=>p.offline);
   const freezeEnd=room?.game==='freeze'&&room.phase==='result'&&[1,2].includes(room.resultCode);
   const leaving=room?leaveWord(room,clientId):'';

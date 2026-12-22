@@ -39,7 +39,7 @@ export const OFFICE_PLAY = {
 } as const;
 
 /** 머리 위의 말. */
-const SAYS = { hi: '안녕하세요!', five: '짝!', hand: '어디 가요?', lift: '어어?', bye: '다음에 또 봐요', thrown: '으아아', thud: '쿵', hit: '으악', shake: '앗', up: '어지러워요' } as const;
+const SAYS = { hi: '안녕하세요!', five: '짝!', hand: '어디 가요?', lift: '어어?', bye: '다음에 또 봐요', thrown: '으아아', thud: '쿵', hit: '으악', shake: '앗', up: '어지러워요', flush: '꼬르륵…' } as const;
 const FLAT = Math.PI / 2;
 const TOWARD: Readonly<Record<OfficeFacing, readonly [number, number]>> = { U: [0, -1], D: [0, 1], L: [-1, 0], R: [1, 0] };
 
@@ -324,6 +324,15 @@ export class OfficePlay implements OfficePlayApi {
     }
     for (const [u, { flight, track }] of [...this.falls]) {
       if (people.get(u)?.seated !== false) this.falls.delete(u);   // 앉았거나 사라졌다
+      else if (track.sunk && this.options.flush) {
+        if (flight.age < track.to) continue;
+        // 변기에 빠졌다: 여기서부터는 놀이가 아니라 무대가 맡는다(돌아올 때까지). 손을 떠나자마자 빠졌으면 전적은 여기서 센다.
+        this.falls.delete(u);
+        if (flight.age < flight.air) this.recordThrow(flight.by.u, u, false, people);
+        say(u, SAYS.flush);
+        const { x, z, roll } = officeThrowAt(track, track.to);
+        this.options.flush(u, { x, z, roll }, track.sunk);
+      }
       else if (flight.age >= track.to + OFFICE_PLAY.down) { this.rise(u, people); say(u, SAYS.up); }
     }
     this.flights = this.flights.filter((one) => one.age < one.until);
@@ -462,7 +471,7 @@ export class OfficePlay implements OfficePlayApi {
     }
     const tune = power ? { ...OFFICE_THROW, speed: OFFICE_THROW.speed * (1 + .23 * power),
       push: OFFICE_THROW.push + .075 * power, air: OFFICE_THROW.air + .06 * power } : OFFICE_THROW;
-    const result = officeThrow(this.options.world.grid(), by, deed, tune), { x, z, dir } = people.get(by)!;
+    const result = officeThrow(this.options.world.grid(), by, deed, tune, this.options.flush ? this.options.sinks?.() : undefined), { x, z, dir } = people.get(by)!;
     const flight: Flight = { by: { u: by, x, z, dir }, age: 0, air: tune.air, result, started: 1, heard: 0, until: Math.max(...result.tracks.map((one) => one.to)) + OFFICE_PLAY.down };
     this.flights.push(flight);
     const shown = this.poses.get(deed.to) ?? people.get(deed.to)!, track = result.tracks[0];

@@ -207,12 +207,13 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 위의 시간은 걷기만 센 어림이다. 시선 · 동작 · 운동 기구도 같은 몫에서 쓴다(보낸 한 건 × (1 + 보는 접속 수)).
  * **게임 소식(k:'b')만은 따로 센 몫(gameBudget · gameSlow, 쓴 양은 usage.game)을 쓴다(v1.170.0 — 한솔 결정 9)**: v1.169.0 까지는 같은 몫이라
  * 점심에 얼음땡을 한 시간 하면 그날 오후 내내 내 걷는 모습이 남에게 안 보였다. 게임을 많이 해도 걷기가 남도록 둘을 나눴다. 크기는 걷기와 같은
- * 60,000(48,000 부터 뜸하게)이다: 다섯이 얼음땡을 쉬지 않고 이어도 약 1시간 10분 — 점심 한 번 놀기에 넉넉하고, 그 이상은 하루 안전선의 뜻
+ * 60,000(48,000 부터 뜸하게)이다: 다섯이 얼음땡을 쉬지 않고 이어도 약 1시간 25분 — 점심 한 번 놀기에 넉넉하고, 그 이상은 하루 안전선의 뜻
  * 그대로 막는다. 요금 셈: 열두 명이 일하는 날마다 두 몫을 모두 다 쓰는 가장 나쁜 달은 약 3,200만 건, 넘는 몫이 약 67달러다(걷기 몫만이던 때 약
  * 27.5달러). 실제로는 게임 몫이 차는 날은 여럿이 오래 논 날뿐이다 — 다섯이 한 달에 열흘 다 채워도 300만 건, 약 7.5달러가 더해진다.
  * 값을 바꾸려면 gameBudget 과 gameSlow(5분의 4)만 고친다 — 요금이 걸린 일이라 한솔이 정한다. 단단한 상한(④)은 게임과 걷기가 함께 쓴다.
- *  - 얼음땡(k:'b' 의 8 · 9)은 사람마다 0.365초에 한 건(FreezeRun) — 걷기 어림의 약 3.7배다. 한 판(1분)에 다섯이면 약 820, 열둘이면 약 1,970
- *    이고, 쉬지 않고 판을 이으면 다섯은 약 1시간 10분, 열둘은 약 30분에 게임 몫이 다 찬다.
+ *  - 얼음땡(k:'b' 의 8 · 9)은 사람마다 0.45초(club/freezeGame.ts 의 FREEZE_BEAT — v1.174.0 까지는 0.365초)에 한 건 — 걷기 어림의 약 3배다. 한 판(1분)에
+ *    다섯이면 약 670, 열둘이면 약 1,600 에 얼음 · 땡 · 잡힘처럼 바로 나가는 몇 건이 더해지고, 쉬지 않고 판을 이으면 다섯은 약 1시간 25분, 열둘은
+ *    약 35분에 게임 몫이 다 찬다.
  *    게임 몫 48,000 부터는 얼음땡 소식도 걷기처럼 0.5초(slowGap)에 마지막 것 하나만 나간다. 평소 간격은 늘리지 않는다 — 방장이 참가자의 걸음으로
  *    잡기를 판정하므로 늦은 자리로 판정하게 된다. 소식마다 지금의 자리와 요청을 통째로 실으므로 마지막 것 하나로 충분하다.
  *  - 보드 · 카드게임은 수마다 방 광고 한두 건(놓친 것을 메우는 한 번 더 — 연습 상대하고만 하는 판은 단계가 바뀔 때만)이라 걷기보다 훨씬 적다.
@@ -232,6 +233,8 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  * 그리고 있으므로, 같은 만큼 늦으면 그 화면이 그리던 자리와 꼭 맞는다. 늘 gather 를 다 기다리면 모퉁이를 지나쳤다가 뒤로 미끄러진다.
  * 다섯이 17분 노는 시뮬레이션에서 보낸 수가 36% 줄고, 뒤로 밀리는 것과 순간이동은 모으기 전보다 늘지 않았다(달리기 세 판에 13 → 12번).
  * 250 이면 달리는 사람의 어긋남이 순간이동(OFFICE_REMOTE.jump)이 되기 시작한다(57번).
+ * 얼음땡을 하는 동안에는 iceGather 만 모은다(v1.175.0): 달리면 0.12초가 0.75칸이라 '닿지도 않았는데 잡혔다'가 된다. 늘어난 몫은 얼음땡 소식의
+ * 간격(0.365 → 0.45초)에서 뺐다 — 뛰는 사람 하나가 1분에 보내는 수는 흉내에서 249 → 220 으로 오히려 줄었다.
  * 한 번짜리 일은 모으지 않는다. 그 앞에 모으던 움직임이 있으면 그것부터 나간다 — 든 사람 · 던진 사람이 서 있던 자리를 모두가 먼저 알아야 한다.
  */
 export const OFFICE_LIVE = {
@@ -240,6 +243,8 @@ export const OFFICE_LIVE = {
   /** 게임 소식(k:'b')의 따로 센 하루 몫과 뜸해지는 곳(v1.170.0 — 까닭과 요금 셈은 위). */
   gameBudget: 60_000, gameSlow: 48_000,
   gather: 200, drift: 40,
+  /** 얼음땡을 하는 동안의 모으기(v1.175.0)와, 마지막 얼음땡 소식 뒤로 그렇게 치는 시간. */
+  iceGather: 80, iceMatch: 1500,
   second: 8, burst: 12, minute: 240,
   /** 새로 온 사람에게 내 '지금'을 알릴 때 흩는 시간. */
   greet: 600,
@@ -406,7 +411,7 @@ export class OfficeLiveRoom {
   }
 
   /**
-   * 얼음땡 소식. 평소에는 오는 대로 보낸다(0.365초 간격은 FreezeRun 이 정한다). 게임 몫이 얼마 안 남았으면(slow) 걷기처럼 slowGap 마다
+   * 얼음땡 소식. 평소에는 오는 대로 보낸다(0.45초 간격은 FreezeRun 이 정한다). 게임 몫이 얼마 안 남았으면(slow) 걷기처럼 slowGap 마다
    * 마지막 것 하나만, 다 썼으면 보내지 않는다. 소식마다 그때의 자리와 요청을 통째로 실으므로 앞의 것을 버려도 된다.
    */
   private sendIce(frame: OfficeClubFrame) {
@@ -577,7 +582,8 @@ export class OfficeLiveRoom {
   private push(): void {
     if (this.s === null || !this.seen) return;
     this.wanted = this.at;
-    if (this.sending === null) this.later(this.walking ? Math.min(OFFICE_LIVE.gather, this.late + OFFICE_LIVE.drift) : OFFICE_LIVE.gather);
+    const gather = this.time() - this.iceOut < OFFICE_LIVE.iceMatch ? OFFICE_LIVE.iceGather : OFFICE_LIVE.gather;
+    if (this.sending === null) this.later(this.walking ? Math.min(gather, this.late + OFFICE_LIVE.drift) : gather);
   }
   /** early: 뒤에 한 번짜리 일이 서 있다 → 모으기와 간격(①)을 기다리지 않는다. 하루 몫(②)과 단단한 상한(④)은 그대로다. */
   private flush(early = false): void {

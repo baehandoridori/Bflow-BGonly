@@ -1,6 +1,6 @@
 .club-host { --club-chat-width: clamp(250px,27%,370px); }
 .club-host.club-lobby-open { container: waiting / size; }
-.club-host.club-lobby-open .office-chat-toggle { top:12px; right:59px; }
+.club-host.club-lobby-open .office-chat-toggle { top:12px; right:72px; }
 .club-host.club-lobby-open .office-chat-panel { top:12px; right:460px; max-height:calc(100% - 24px); }
 .office-chat-activity { font-size:.92em; font-weight:500; opacity:.84; }
 .club-chat {

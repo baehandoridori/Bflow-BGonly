@@ -11,13 +11,6 @@
   font-variant-numeric:tabular-nums; text-align:center;
 }
 .freeze-hud { top:12px; padding:5px 12px; display:flex; align-items:center; gap:12px; white-space:nowrap; }
-.freeze-hud span { display:inline-flex; align-items:center; gap:6px; font-weight:600; }
-.freeze-hud span:first-child svg { color:rgb(var(--color-accent-sub)); }
-.freeze-hud b {
-  min-width:66px; padding:0 7px; font-size:19px; line-height:1.5;
-  border-inline:var(--freeze-edge); letter-spacing:0.03em;
-}
-.freeze-hud b[data-last] { color:rgb(var(--color-length-down)); }
 .freeze-run .freeze-tip {
   bottom:16px; width:max-content; max-width:calc(100% - 34px); margin:0; padding:4px 10px;
 }
@@ -25,7 +18,7 @@
   position:fixed; top:0; left:0; pointer-events:none; transform:translate(-200%,-200%);
   display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; padding:2px 7px;
   border:1px solid #646782; border-radius:6px; background:#191c29ed; color:#f6f8ff;
-  white-space:nowrap; font:inherit; font-weight:650; font-size:11px; box-shadow:0 2px 4px #12131c40;
+  white-space:nowrap; font:inherit; font-weight:700; font-size:12px; box-shadow:0 2px 4px #12131c40;
 }
 .freeze-label[hidden] { display:none; }
 .freeze-label[data-mine] { z-index:1; }
@@ -33,7 +26,7 @@
 .freeze-label[data-role="ice"] { background:#153859; border-color:#88deff; color:#c2efff; }
 .freeze-label[data-role="out"] { color:#dadbe0; border-color:#878b91; background:#373947ee; }
 .freeze-label > span { display:flex; gap:3px; align-items:center; }
-.freeze-label > small, .office-freeze-badge { font-size:10px; font-weight:600; color:#a9ecff; white-space:nowrap; }
+.office-freeze-badge { font-size:10px; font-weight:600; color:#a9ecff; white-space:nowrap; }
 .office-person-name.office-person-name--titled:has(.office-freeze-badge) {
   flex-direction:column; gap:1px; line-height:1.4; color:white; background:#183048ef; padding:2px 7px;
 }
@@ -48,6 +41,5 @@
 }
 .freeze-touch kbd { padding:1px 6px; border-radius:5px; border:1px solid currentColor; }
 @media (max-width:600px) {
-  .freeze-hud { gap:7px; padding:4px 7px; }
   .freeze-run .freeze-tip { font-size:11px; }
 }
