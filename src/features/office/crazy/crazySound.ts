@@ -58,6 +58,9 @@ export class CrazySound {
       else if (e.t === 'break') this.puff(1300, 0.09, 0.35);
       else if (e.t === 'crack') this.puff(800, 0.07, 0.35);
       else if (e.t === 'puff') this.fart(0.52, 205, 0.75);
+      else if (e.t === 'flush') { this.wind(900, 240, 0.7, 0.45, 0, 0.12); this.blip('sine', 190, 520, 0.2, 0.3, 0.5); }
+      else if (e.t === 'gulp') { this.blip('sine', 420, 120, 0.16, 0.45); this.wind(700, 260, 0.35, 0.25, 0.05); }
+      else if (e.t === 'treasure') this.chime([988, 1319, 1568], 0.16, 0.09);
       else if (e.t === 'close-warn') this.chime([220, 165, 220, 165], 0.16, 0.16);
       else if (e.t === 'close') this.fart(1.1, 52, 0.75);
       else if (e.t === 'over') {

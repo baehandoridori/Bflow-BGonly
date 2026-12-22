@@ -8,22 +8,18 @@ import { createOfficePixels as make, fillOfficeRect as rect, officeShade as shad
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { officeVentPixels, officeWallPixels } from '../../domain/officeRoomArt.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
-import { BLOCK, cellOf } from '../rules/types.ts';
+import { BLOCK, CRAZY_STEP, FLOOR, beltOf, cellOf } from '../rules/types.ts';
 import type { CrazyMapId } from '../rules/types.ts';
+import { CRAZY_ANGLES, CRAZY_CELL } from './crazyAngles.ts';
+import type { CrazyAngle } from './crazyAngles.ts';
+import { CRAZY_BLOCKS, CRAZY_BLOCK_TONES } from './crazyBlockArt.ts';
+import type { CrazyBlockKey } from './crazyBlockArt.ts';
 import { INK, dot, ellipse } from './crazyBrush.ts';
 import { crazyCast, crazyDoll, withEyepatch } from './crazyCast.ts';
+import { BELT_EDGE, beltSides, bushKind, crazyFloor } from './crazyFloorArt.ts';
 
-/** 보는 각도. a: 반듯한 탑뷰, b: 사무실처럼 기울인 뷰. */
-export type CrazyAngle = 'a' | 'b';
-
-/** 한 칸의 가로 점 수. */
-export const CRAZY_CELL = 32;
-
-/** 각도마다 칸의 높이와 블록 앞면의 높이. 앞면이 높을수록 입체로 보이지만 뒤 칸을 더 가린다. */
-export const CRAZY_ANGLES: Readonly<Record<CrazyAngle, { name: string; cellH: number; box: number; drawer: number; cabinet: number }>> = {
-  a: { name: '반듯하게', cellH: 32, box: 10, drawer: 12, cabinet: 13 },
-  b: { name: '기울여서', cellH: 25, box: 19, drawer: 19, cabinet: 24 },
-};
+export { CRAZY_ANGLES, CRAZY_CELL } from './crazyAngles.ts';
+export type { CrazyAngle } from './crazyAngles.ts';
 
 /** 자리(0~7)의 색: 풍선, 그리고 개인전의 이름표와 발밑. */
 export const CRAZY_SEAT_COLORS = ['#ad98ff', '#77d6bd', '#f9b36e', '#ee92b4', '#91c8fc', '#ffe187', '#b7dc72', '#ff7a77'] as const;
@@ -32,82 +28,7 @@ export const CRAZY_TEAM_COLORS = ['#3f7dff', '#ff4f5e'] as const;
 /** 그 색을 꽉 채운 바탕에 쓸 글자 색. */
 export const crazyInkOn = (hex: string): string => ((CRAZY_TEAM_COLORS as readonly string[]).includes(hex) ? '#ffffff' : '#1d1b26');
 
-export type CrazyArtKey = 'box' | 'drawer' | 'cabinet' | 'planter' | 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'spray' | 'mask' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
-
-/** 택배 상자: 부서지는 블록. 위(32×top) + 앞(32×front). */
-function box(top: number, front: number): OfficePixels {
-  const px = make(32, top + front), a = '#cf9f66', b = '#a97943', mid = Math.round(top / 2);
-  rect(px, a, 0, 0, 32, top);
-  rect(px, shade(a, 0.12), 1, 1, 30, 1); rect(px, shade(a, 0.12), 1, 1, 1, top - 2);
-  rect(px, shade(a, -0.24), 0, 0, 32, 1); rect(px, shade(a, -0.24), 0, 0, 1, top); rect(px, shade(a, -0.24), 31, 0, 1, top);
-  rect(px, shade(a, -0.2), 1, mid, 30, 1); rect(px, shade(a, 0.1), 1, mid + 1, 30, 1);
-  rect(px, '#ecdcb2', 12, 1, 8, top - 1); rect(px, '#d9c590', 12, 1, 1, top - 1); rect(px, '#d9c590', 19, 1, 1, top - 1); rect(px, '#d2bd87', 12, mid, 8, 1);
-  rect(px, b, 0, top, 32, front);
-  rect(px, shade(a, 0.22), 1, top, 30, 1);
-  rect(px, '#d3bd85', 12, top, 8, 5); rect(px, '#bda56c', 12, top + 5, 8, 1);
-  rect(px, shade(b, -0.28), 0, top, 1, front); rect(px, shade(b, -0.28), 31, top, 1, front); rect(px, shade(b, -0.34), 0, top + front - 1, 32, 1);
-  // 옆의 '위로' 화살표 두 개.
-  for (const x of [23, 27]) { dot(px, shade(b, -0.34), x + 1, top + 4); rect(px, shade(b, -0.34), x, top + 5, 3, 1); rect(px, shade(b, -0.34), x + 1, top + 6, 1, 4); }
-  rect(px, shade(b, 0.18), 4, top + 5, 6, 1); rect(px, shade(b, 0.18), 4, top + 7, 4, 1);
-  return px;
-}
-
-/** 바퀴 달린 서랍장: 부서지고 밀리는 블록. */
-function drawer(top: number, front: number): OfficePixels {
-  const px = make(32, top + front), a = '#8cc7ba', b = '#5f978b';
-  rect(px, a, 2, 1, 28, top - 2);
-  rect(px, shade(a, 0.22), 3, 2, 26, 1); rect(px, shade(a, 0.22), 3, 2, 1, top - 4);
-  rect(px, shade(a, -0.26), 2, 1, 28, 1); rect(px, shade(a, -0.26), 2, 1, 1, top - 2); rect(px, shade(a, -0.26), 29, 1, 1, top - 2);
-  // 위에 올려 둔 서류와 볼펜.
-  const paper = Math.min(14, top - 14);
-  rect(px, '#f4f1ea', 8, 8, 12, paper); rect(px, '#d9d3c7', 8, 7 + paper, 12, 1);
-  for (let i = 0; i < Math.min(4, (paper - 4) >> 1); i++) rect(px, '#b9b3a6', 10, 11 + i * 2, 8 - (i % 2) * 2, 1);
-  rect(px, '#e0675a', 22, 9, 1, Math.min(9, paper - 1)); dot(px, '#7a2f27', 22, 9 + Math.min(9, paper - 1));
-  rect(px, b, 2, top - 1, 28, front - 2);
-  rect(px, shade(a, 0.3), 3, top - 1, 26, 1);
-  rect(px, shade(b, -0.24), 4, top + 1, 24, 4); rect(px, shade(b, 0.1), 5, top + 2, 22, 2); rect(px, '#e9e6da', 13, top + 2, 6, 1);
-  rect(px, shade(b, -0.24), 4, top + 6, 24, 4); rect(px, shade(b, 0.1), 5, top + 7, 22, 2); rect(px, '#e9e6da', 13, top + 7, 6, 1);
-  rect(px, '#23252e', 4, top + front - 3, 4, 3); rect(px, '#23252e', 24, top + front - 3, 4, 3); dot(px, '#8a8fa0', 5, top + front - 2); dot(px, '#8a8fa0', 25, top + front - 2);
-  return px;
-}
-
-/** 철제 캐비닛: 부서지지도 밀리지도 않는 블록. */
-function cabinet(top: number, front: number): OfficePixels {
-  const px = make(32, top + front), a = '#9aa2b8', b = '#5d6479';
-  rect(px, a, 0, 0, 32, top);
-  rect(px, shade(a, 0.25), 1, 1, 30, 1); rect(px, shade(a, 0.25), 1, 1, 1, top - 2);
-  rect(px, shade(a, -0.34), 0, 0, 32, 1); rect(px, shade(a, -0.34), 0, 0, 1, top); rect(px, shade(a, -0.34), 31, 0, 1, top);
-  rect(px, shade(a, -0.1), 4, 4, 24, top - 8); rect(px, shade(a, 0.1), 5, 5, 22, 1);
-  for (const [x, y] of [[2, 2], [28, 2], [2, top - 4], [28, top - 4]]) { rect(px, shade(a, -0.3), x, y, 2, 2); dot(px, shade(a, 0.35), x, y); }
-  rect(px, b, 0, top, 32, front);
-  rect(px, shade(a, 0.35), 0, top, 32, 1);
-  rect(px, shade(b, -0.34), 15, top + 1, 2, front - 2); rect(px, shade(b, -0.34), 0, top + front - 1, 32, 1);
-  rect(px, shade(b, -0.3), 0, top + 1, 1, front - 1); rect(px, shade(b, -0.3), 31, top + 1, 1, front - 1);
-  for (let i = 0; i < 3; i++) { rect(px, shade(b, -0.28), 4, top + 4 + i * 2, 8, 1); rect(px, shade(b, -0.28), 20, top + 4 + i * 2, 8, 1); }
-  rect(px, '#e3c66d', 12, top + front - 4, 2, 2); rect(px, '#e3c66d', 18, top + front - 4, 2, 2);
-  return px;
-}
-
-/** 네모난 화분: 테라스의 막힌 블록. 캐비닛처럼 칸을 꽉 채워 지나갈 수 없어 보이게 한다. 잎의 색은 사무실 화분과 같다. */
-function planter(top: number, front: number): OfficePixels {
-  const px = make(32, top + front), pot = '#c8664a', wall = shade(pot, -0.2), k = top / 32;
-  rect(px, pot, 0, 0, 32, top);
-  rect(px, shade(pot, 0.24), 1, 1, 30, 1); rect(px, shade(pot, 0.24), 1, 1, 1, top - 2);
-  rect(px, shade(pot, -0.36), 0, 0, 32, 1); rect(px, shade(pot, -0.36), 0, 0, 1, top); rect(px, shade(pot, -0.36), 31, 0, 1, top);
-  rect(px, '#4a3226', 3, 3, 26, top - 6);
-  rect(px, wall, 0, top, 32, front);
-  rect(px, shade(pot, 0.3), 0, top, 32, 1); rect(px, shade(wall, -0.12), 1, top + 3, 30, 1);
-  rect(px, shade(wall, -0.32), 0, top + 1, 1, front - 1); rect(px, shade(wall, -0.32), 31, top + 1, 1, front - 1); rect(px, shade(wall, -0.36), 0, top + front - 1, 32, 1);
-  const deep = '#3c6f49', mid = '#4f8a5b', light = '#63a56e', shine = '#86c08c';
-  const leaf = (hex: string, x: number, y: number, rx: number, ry: number) => ellipse(px, hex, x, y * k, rx, ry * k);
-  for (const [x, y] of [[8, 9], [24, 8], [16, 17], [8, 24], [24, 24]]) leaf(deep, x, y, 7, 7);
-  for (const [x, y] of [[9, 8], [23, 7], [16, 15], [9, 22], [23, 23]]) leaf(mid, x, y, 5.6, 5.2);
-  for (const [x, y] of [[8, 6], [22, 5], [15, 13], [8, 20], [22, 21]]) leaf(light, x, y, 3.2, 2.8);
-  for (const [x, y] of [[7, 5], [21, 4], [14, 12], [7, 19], [21, 20]]) rect(px, shine, x, Math.round(y * k), 2, 1);
-  // 작은 꽃.
-  for (const [hex, x, y] of [['#ffe08a', 12, 9], ['#ffd1dc', 25, 13], ['#ffe08a', 19, 22], ['#ffd1dc', 5, 15]] as const) { const at = Math.round(y * k); rect(px, hex, x - 1, at, 3, 1); rect(px, hex, x, at - 1, 1, 3); dot(px, '#d98a4a', x, at); }
-  return px;
-}
+export type CrazyArtKey = 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'spray' | 'mask' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 
 /** 응가. big 이면 굳은 블록, 아니면 아이템 · 날아가는 응가. */
 function poop(big: boolean): OfficePixels {
@@ -206,14 +127,17 @@ export function crazyBalloon(hex: string, band?: string): OfficePixels {
   return px;
 }
 
-/** 그 각도에서 쓰는 그림 한 벌. */
-export function crazyArt(angle: CrazyAngle): Record<CrazyArtKey, OfficePixels> {
-  const { cellH, box: a, drawer: b, cabinet: c } = CRAZY_ANGLES[angle], mh = crazyCast.mh ?? crazyDoll();
+/** 어느 맵 · 어느 각도에서나 같은 그림 한 벌. */
+export function crazyArt(): Record<CrazyArtKey, OfficePixels> {
+  const mh = crazyCast.mh ?? crazyDoll();
   const balloons = Object.fromEntries(CRAZY_SEAT_COLORS.map((hex, seat) => [`balloon${seat}`, crazyBalloon(hex)])) as Record<`balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`, OfficePixels>;
-  return {
-    box: box(cellH, a), drawer: drawer(cellH, b), cabinet: cabinet(cellH, c), planter: planter(cellH, c), poop: poop(true),
-    beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(), ...balloons,
-  };
+  return { poop: poop(true), beaker: beaker(), potato: potato(), poopItem: poop(false), slipper: slipper(), mh, pirate: withEyepatch(mh), spray: spray(), mask: mask(), ...balloons };
+}
+
+/** 그 맵의 블록 넷. */
+export function crazyBlocks(map: CrazyMapId, angle: CrazyAngle): Record<CrazyBlockKey, OfficePixels> {
+  const { cellH, box, push, hard } = CRAZY_ANGLES[angle], draw = CRAZY_BLOCKS[map];
+  return { box: draw.box(cellH, box), push: draw.push(cellH, push), hard: draw.hard(cellH, hard), post: draw.post(cellH, hard) };
 }
 
 export interface CrazyRoomArt {
@@ -232,7 +156,11 @@ const ROOMS: Readonly<Record<CrazyMapId, { floor: string; wall: string; pattern?
   office: { floor: '#c8a27a', wall: '#e9e2d6' },
   store: { floor: '#b6b2a8', wall: '#cdd4da', pattern: { kind: 'tile', size: 2 } },
   terrace: { floor: '#b98d63', wall: '#e8cdb4', pattern: { kind: 'deck', size: 2 } },
+  town: { floor: '#c3b9a9', wall: '#e2a883', pattern: { kind: 'paver', size: 2 } },
+  belt: { floor: '#aeb5bf', wall: '#c6d0db', pattern: { kind: 'tile', size: 3 } },
+  toilet: { floor: '#d3e6ee', wall: '#bfe0ea', pattern: { kind: 'mosaic', size: 2 } },
   ship: { floor: '#b98352', wall: '#a9d3e2', pattern: { kind: 'deck', size: 2 } },
+  camp: { floor: '#a3cb70', wall: '#b98f63', pattern: { kind: 'carpet', size: 3 } },
   roof: { floor: '#8fb59d', wall: '#dfe6ec', pattern: { kind: 'tile', size: 2 } },
 };
 
@@ -245,45 +173,77 @@ export function crazyRoomArt(map: CrazyMapId): CrazyRoomArt {
   };
 }
 
-/** 상자 · 서랍장 · 막힌 것의 그림. 막힌 것은 맵이 정한 대로 캐비닛이나 화분이다. */
-export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): 'box' | 'drawer' | 'cabinet' | 'planter' {
-  return kind === BLOCK.box ? 'box' : kind === BLOCK.drawer ? 'drawer' : CRAZY_MAPS[map].plants[cell] ? 'planter' : 'cabinet';
+/** 그 칸의 블록이 그 맵의 넷 가운데 무엇인지. 막힌 것 둘은 맵이 정한 대로 나뉜다. */
+export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): CrazyBlockKey {
+  return kind === BLOCK.box ? 'box' : kind === BLOCK.drawer ? 'push' : CRAZY_MAPS[map].second[cell] ? 'post' : 'hard';
 }
 
 /** 맨 윗줄 블록의 윗면이 들어갈 자리(점). */
 const PHOTO_TOP = 16;
 /** 맵을 실제 판의 그림 그대로 위에서 본 한 장(한 칸 32점). 방의 큰 미리보기에 쓴다. */
 export function crazyMapPhoto(map: CrazyMapId): OfficePixels {
-  const { w, h, blocks } = CRAZY_MAPS[map], { floor, side } = crazyRoomArt(map), art = crazyArt('a'), px = make(w * CRAZY_CELL, h * CRAZY_CELL + PHOTO_TOP);
+  const { w, h, blocks, floor: ground, treasure } = CRAZY_MAPS[map], { floor, side } = crazyRoomArt(map), art = crazyBlocks(map, 'a'), { belts, bushes, toilets, treasure: mark } = crazyFloor('a'), px = make(w * CRAZY_CELL, h * CRAZY_CELL + PHOTO_TOP);
+  const put = (image: OfficePixels, x: number, z: number) => {
+    const left = x * CRAZY_CELL, top = PHOTO_TOP + (z + 1) * CRAZY_CELL - image.h;
+    for (let y = 0; y < image.h; y++) for (let i = 0; i < image.w; i++) {
+      const from = (y * image.w + i) * 4;
+      if (image.data[from + 3] > 127) px.data.set(image.data.subarray(from, from + 4), ((top + y) * px.w + left + i) * 4);
+    }
+  };
   rect(px, side, 0, 0, px.w, PHOTO_TOP);
   px.data.set(floor.data.subarray(0, px.w * h * CRAZY_CELL * 4), PHOTO_TOP * px.w * 4);
   for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
+    const cell = cellOf(x, z), dir = beltOf(ground[cell]);
+    if (dir) {
+      put(belts[dir][0], x, z);
+      eachBeltEdge(beltSides(map, cell), CRAZY_CELL, (hex, dx, dy, wide, tall) => rect(px, hex, x * CRAZY_CELL + dx, PHOTO_TOP + z * CRAZY_CELL + dy, wide, tall));
+    } else if (ground[cell] === FLOOR.toilet) put(toilets[0], x, z);
+    if (cell === treasure) put(mark, x, z);
+  }
+  for (let z = 0; z < h; z++) for (let x = 0; x < w; x++) {
     const cell = cellOf(x, z);
-    if (blocks[cell] === BLOCK.none) continue;
-    const image = art[crazyBlockKey(map, cell, blocks[cell])], left = x * CRAZY_CELL, top = PHOTO_TOP + (z + 1) * CRAZY_CELL - image.h;
-    for (let y = 0; y < image.h; y++) for (let i = 0; i < image.w; i++) {
-      const from = (y * image.w + i) * 4;
-      if (image.data[from + 3]) px.data.set(image.data.subarray(from, from + 4), ((top + y) * px.w + left + i) * 4);
-    }
+    if (blocks[cell] !== BLOCK.none) put(art[crazyBlockKey(map, cell, blocks[cell])], x, z);
+    else if (ground[cell] === FLOOR.bush) put(bushes[bushKind(cell)], x, z);
   }
   return px;
+}
+
+/** 벨트 한 칸의 테두리 줄. sides 는 beltSides 의 값, 자리는 칸의 왼쪽 위에서 잰다. */
+export function eachBeltEdge(sides: number, cellH: number, draw: (hex: string, x: number, y: number, w: number, h: number) => void): void {
+  for (const [hex, inset, thick] of [[BELT_EDGE[1], 3, 1], [BELT_EDGE[0], 0, 3]] as const) {
+    if (sides & 1) draw(hex, 0, inset, CRAZY_CELL, thick);
+    if (sides & 2) draw(hex, 0, cellH - inset - thick, CRAZY_CELL, thick);
+    if (sides & 4) draw(hex, inset, 0, thick, cellH);
+    if (sides & 8) draw(hex, CRAZY_CELL - inset - thick, 0, thick, cellH);
+  }
 }
 
 /** 작은 그림의 한 칸(점). */
 const MINI = 6;
 /** 맵을 한눈에 보는 작은 그림(방에서 맵을 고를 때). 큰 그림을 줄이면 뭉개지므로 칸마다 6점으로 따로 그린다. */
 export function crazyMapArt(map: CrazyMapId): OfficePixels {
-  const { w: wide, h: tall, blocks } = CRAZY_MAPS[map], px = make(wide * MINI, tall * MINI), { floor } = ROOMS[map];
+  const { w: wide, h: tall, blocks, floor: ground, treasure } = CRAZY_MAPS[map], px = make(wide * MINI, tall * MINI), { floor } = ROOMS[map];
   for (let z = 0; z < tall; z++) for (let x = 0; x < wide; x++) {
-    const cell = cellOf(x, z), kind = blocks[cell], left = x * MINI, top = z * MINI;
+    const cell = cellOf(x, z), kind = blocks[cell], left = x * MINI, top = z * MINI, dir = beltOf(ground[cell]);
     const paint = (hex: string, dx: number, dy: number, w: number, h: number) => rect(px, hex, left + dx, top + dy, w, h);
-    if (kind === BLOCK.none) { paint(shade(floor, (x + z) % 2 ? 0.05 : -0.03), 0, 0, MINI, MINI); continue; }
-    const key = crazyBlockKey(map, cell, kind), body = { box: '#cf9f66', drawer: '#8cc7ba', cabinet: '#9aa0b6', planter: '#b0704a' }[key];
+    if (kind === BLOCK.none) {
+      if (dir) {
+        // 화살표: 넓은 밑변에서 가는 쪽으로 좁아진다.
+        const [sx, sz] = CRAZY_STEP[dir], back = sx + sz > 0 ? 1 : 4;
+        paint('#5a647c', 0, 0, MINI, MINI);
+        for (let i = 0; i < 3; i++) { const at = back + (sx + sz) * i, half = 2 - Math.min(1, i); paint('#ffd76a', sx ? at : 3 - half, sz ? at : 3 - half, sx ? 1 : half * 2, sz ? 1 : half * 2); }
+      } else if (ground[cell] === FLOOR.bush) { paint('#3d9148', 0, 0, MINI, MINI); paint('#7fd06a', 1, 0, 1, 2); paint('#7fd06a', 4, 1, 1, 2); paint('#7fd06a', 2, 3, 1, 2); paint('#2a6b38', 0, 5, MINI, 1); }
+      else if (ground[cell] === FLOOR.toilet) { paint('#7f9aa8', 0, 0, MINI, MINI); paint('#ffffff', 1, 0, 4, 6); paint('#ffffff', 0, 1, 6, 4); paint('#4e9ccb', 2, 2, 2, 3); }
+      else if (cell === treasure) { paint(shade(floor, -0.2), 0, 0, MINI, MINI); for (let i = 0; i < MINI; i++) { paint('#e0453f', i, i, 1, 1); paint('#e0453f', 5 - i, i, 1, 1); } }
+      else paint(shade(floor, (x + z) % 2 ? 0.05 : -0.03), 0, 0, MINI, MINI);
+      continue;
+    }
+    const key = crazyBlockKey(map, cell, kind), [body, mark] = CRAZY_BLOCK_TONES[map][key];
     paint(shade(body, 0.24), 0, 0, MINI, 1); paint(body, 0, 1, MINI, 3); paint(shade(body, -0.3), 0, 4, MINI, 2);
-    if (key === 'box') { paint('#ecdcb2', 2, 0, 2, 4); paint('#c4ad75', 2, 4, 2, 1); }
-    else if (key === 'drawer') { paint('#f4f1ea', 1, 1, 3, 2); paint(shade(body, -0.55), 2, 4, 2, 1); }
-    else if (key === 'cabinet') paint(shade(body, -0.52), 3, 4, 1, 2);
-    else { paint('#5b9e57', 0, 0, MINI, 4); paint('#8ed07f', 1, 1, 2, 1); paint('#8ed07f', 4, 2, 1, 1); paint('#3f7a45', 3, 0, 1, 1); paint('#3f7a45', 2, 3, 2, 1); }
+    if (key === 'box') { paint(mark, 2, 0, 2, 4); paint(shade(mark, -0.2), 2, 4, 2, 1); }
+    else if (key === 'push') { paint(mark, 1, 1, 3, 2); paint(shade(body, -0.55), 2, 4, 2, 1); }
+    else if (key === 'hard') { paint(mark, 1, 2, 4, 1); paint(shade(body, -0.52), 3, 4, 1, 2); }
+    else { paint(mark, 0, 0, MINI, 4); paint(shade(mark, 0.34), 1, 1, 2, 1); paint(shade(mark, 0.34), 4, 2, 1, 1); paint(shade(mark, -0.3), 3, 0, 1, 1); paint(shade(mark, -0.3), 2, 3, 2, 1); }
   }
   return px;
 }

@@ -42,11 +42,15 @@ export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4 } as const;
 /** 아이템: 없음 · 비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적 명훈카와. */
 export type CrazyItem = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 export const ITEM = { none: 0, beaker: 1, potato: 2, poop: 3, slipper: 4, mh: 5, pirate: 6 } as const;
+/** 바닥에 붙은 것: 없음 · 벨트(위 · 아래 · 왼쪽 · 오른쪽 — 방향과 같은 번호) · 덤불 · 변기 · 보물칸. 맵마다 정해져 있고 바뀌지 않는다. */
+export const FLOOR = { none: 0, up: 1, down: 2, left: 3, right: 4, bush: 5, toilet: 6, treasure: 7 } as const;
+/** 그 바닥이 벨트이면 실어 가는 방향, 아니면 0. */
+export const beltOf = (floor: number): CrazyDir => (floor >= FLOOR.up && floor <= FLOOR.right ? (floor as CrazyDir) : 0);
 /** 방귀의 종류: 없음 · 풍선 줄기 · 응가 가스 · 조여 온 방귀 · 창문 방구. */
 export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4 } as const;
 
 export type CrazyMode = 'solo' | 'team';
-export type CrazyMapId = 'office' | 'store' | 'terrace' | 'ship' | 'roof';
+export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof';
 /** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개. */
 export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop';
 
@@ -87,6 +91,12 @@ export interface CrazyBalloon {
   reach: number;
   /** 지나갈 수 있는 사람(자리 번호의 비트). 놓을 때 그 칸에 몸이 걸쳐 있던 사람이 완전히 벗어날 때까지다. */
   pass: number;
+  /** 굴러가는 방향(차이면). 0 이면 벨트 · 변기 위에서만 움직인다. */
+  roll: CrazyDir;
+  /** 다음 칸으로 넘어갈 수 있는 틱(rules/floor.ts). 풍선은 늘 칸 하나에 있고, 화면만 그 사이를 이어 그린다. */
+  hop: number;
+  /** 변기로 한 번 내려왔는지. 두 번 내려가지는 않는다. */
+  flushed?: boolean;
 }
 
 /** 터진 줄기 하나: 가운데와 네 방향(위 · 아래 · 왼쪽 · 오른쪽)의 길이. */
@@ -176,6 +186,8 @@ export interface CrazyPlayer {
   /** 블록을 민 틱과 방향. */
   push: number;
   pushDir: CrazyDir;
+  /** 솟아나고 아직 벗어나지 않은 변기의 칸. 없으면 -1. 벗어나야 다시 내려갈 수 있다. */
+  flushed: number;
   /** 앞 틱의 입력. */
   held: CrazyInput;
   /** 진 뒤: 서 있는 창문의 번호와 다음에 뀔 수 있는 틱. */
@@ -204,6 +216,8 @@ export interface CrazyMatch extends CrazySize {
   poops: CrazyPoop[];
   tosses: CrazyToss[];
   puffs: CrazyPuff[];
+  /** 보물칸이 다시 차는 틱(보물칸이 있는 맵만 쓴다). */
+  treasureAt: number;
   /** 조여 오기: 예고가 뜨면 시작 틱과 간격(틱)을 굳힌다. 그 전에는 null 이라 조절판을 따른다. */
   closing: { from: number; gap: number } | null;
   players: CrazyPlayer[];
@@ -213,6 +227,9 @@ export interface CrazyMatch extends CrazySize {
 /** 이번 틱에 일어난 일. 화면 · 소리만 읽는다. */
 export type CrazyEvent =
   | { t: 'push'; x: number; z: number; dir: CrazyDir; block: number }
+  | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
+  | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
+  | { t: 'treasure'; x: number; z: number }
   | { t: 'drop'; seat: number; x: number; z: number }
   | { t: 'boom'; seat: number; x: number; z: number; reach: number; arms: [number, number, number, number] }
   | { t: 'break'; x: number; z: number; block: number; item: number }

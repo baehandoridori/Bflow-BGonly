@@ -7,7 +7,9 @@
  *  - 옆줄만 열렸고 거기에 어지간히(SLIP) 걸쳤으면 옆줄로 미끄러진다.
  * 이미 걸쳐 있던 칸 안에서만 옆으로 움직이므로 막힌 칸으로 새로 들어가는 일이 없다.
  */
-import { BLOCK, CRAZY_STEP, CRAZY_TPS, cellOf, inCrazy } from './types.ts';
+import { CRAZY_MAPS, nextToilet } from './maps.ts';
+import { CRAZY_FIXED } from './tune.ts';
+import { BLOCK, CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, beltOf, cellOf, inCrazy } from './types.ts';
 import type { CrazyDir, CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer, CrazyPoop } from './types.ts';
 
 const EPS = 1e-9;
@@ -111,6 +113,41 @@ export function walkCrazy(match: CrazyMatch, p: CrazyPlayer, input: CrazyInput, 
   else if (p.state === 'on' && lean(match, p, dir, distance, events)) return;
   else if (input.alt !== 0 && input.alt !== dir && go(match, p, input.alt, distance)) { p.moving = true; p.face = input.alt; }
   if (p.push === pushed) p.push = 0;
+}
+
+/** 벨트에 실려 간다. 앞이 막혔으면 칸 가운데에서 멈춘다. */
+function carry(match: CrazyMatch, p: CrazyPlayer): void {
+  const x = Math.round(p.x), z = Math.round(p.z), dir = beltOf(CRAZY_MAPS[match.map].floor[cellOf(x, z)]);
+  if (dir === 0) return;
+  const [sx, sz] = CRAZY_STEP[dir], along = sx !== 0, s = along ? sx : sz, a = along ? p.x : p.z, b = along ? p.z : p.x, mid = along ? x : z;
+  let to = a + s / CRAZY_FIXED.belt;
+  if (Math.abs(to - mid) <= EPS) to = mid;
+  else if ((to - mid) * s > 0) {
+    // 줄 사이에 걸쳐 있으면 두 줄이 모두 열려 있어야 한다.
+    const open = (lane: number) => (along ? canEnter(match, p.seat, mid + s, lane) : canEnter(match, p.seat, lane, mid + s));
+    if (!open(Math.floor(b + EPS)) || !open(Math.ceil(b - EPS))) to = (a - mid) * s > 0 ? a : mid;
+  }
+  if (along) p.x = to; else p.z = to;
+}
+
+/** 변기 한가운데에 이만큼 가까이 오면 내려간다(칸). 한 틱에 가는 거리보다 넉넉하다. */
+const BOWL = 0.2;
+
+/** 변기에 들어가면 시계 방향으로 다음 변기에서 솟아난다. 다음 변기가 막혀 있으면(블록 · 풍선) 내려가지 않는다. */
+function flush(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
+  const { floor, toilets } = CRAZY_MAPS[match.map], x = Math.round(p.x), z = Math.round(p.z), cell = cellOf(x, z);
+  if (floor[cell] !== FLOOR.toilet) { p.flushed = -1; return; }
+  if (p.flushed === cell || Math.abs(p.x - x) > BOWL || Math.abs(p.z - z) > BOWL) return;
+  const to = nextToilet(toilets, cell), toX = to % CRAZY_W, toZ = Math.floor(to / CRAZY_W);
+  if (match.blocks[to] !== BLOCK.none || match.balloons.some((b) => b.x === toX && b.z === toZ)) return;
+  Object.assign(p, { x: toX, z: toZ, flushed: to });
+  events.push({ t: 'flush', seat: p.seat, x, z, toX, toZ });
+}
+
+/** 바닥이 하는 일: 벨트가 실어 가고 변기가 삼킨다. 갇힌 방울도 똑같다. */
+export function rideFloor(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
+  carry(match, p);
+  flush(match, p, events);
 }
 
 /** 칸에서 완전히 벗어난 사람은 그 풍선 · 응가를 더 지나가지 못한다. */

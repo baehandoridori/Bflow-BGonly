@@ -13,7 +13,7 @@ const BOX = 1, DRAWER = 2, WALL = 3;
 const maps = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
 test('맵은 저마다 크기가 있고 180도 대칭이며, 그 바깥은 모두 막힌 칸이다', () => {
-  assert.deepEqual(maps.map((id) => `${id} ${CRAZY_MAPS[id].w}×${CRAZY_MAPS[id].h}`), ['office 15×13', 'store 15×13', 'terrace 15×13', 'ship 19×15', 'roof 23×17']);
+  assert.deepEqual(maps.map((id) => `${id} ${CRAZY_MAPS[id].w}×${CRAZY_MAPS[id].h}`), ['office 15×13', 'store 15×13', 'terrace 15×13', 'town 19×15', 'belt 19×15', 'toilet 17×13', 'ship 19×15', 'camp 19×15', 'roof 23×17']);
   for (const id of maps) {
     const { w, h, blocks } = CRAZY_MAPS[id];
     assert.equal(blocks.length, CRAZY_W * CRAZY_H, id);
@@ -26,7 +26,7 @@ test('맵은 저마다 크기가 있고 180도 대칭이며, 그 바깥은 모�
 
 test('위쪽 창문 다섯은 가운데를 맞추고 고르게 벌어진다', () => {
   const windows = (id: CrazyMapId) => CRAZY_MAPS[id].windows;
-  assert.deepEqual([windows('office'), windows('ship'), windows('roof')], [[1, 4, 7, 10, 13], [1, 5, 9, 13, 17], [1, 6, 11, 16, 21]]);
+  assert.deepEqual([windows('office'), windows('toilet'), windows('ship'), windows('roof')], [[1, 4, 7, 10, 13], [2, 5, 8, 11, 14], [1, 5, 9, 13, 17], [1, 6, 11, 16, 21]]);
 });
 
 test('큰 판에서는 끝까지 걸어갈 수 있고, 작은 판에서는 그 판의 끝에서 멈춘다', () => {

@@ -187,7 +187,7 @@ export function CrazyRoomScreen({ room, change, artOf, back, prefs, onPrefs, onS
             <div className="cz-photo"><CrazyMapPhoto map={room.map} /><p><b>{CRAZY_MAPS[room.map].name}</b><span>{CRAZY_MAPS[room.map].hint}</span></p></div>
             <div className="cz-maps" role="group" aria-label="맵 고르기">
               {(Object.keys(CRAZY_MAPS) as CrazyMapId[]).map((id) => (
-                <button key={id} type="button" aria-pressed={room.map === id} title={CRAZY_MAPS[id].hint} onClick={() => change({ type: 'map', map: id })}><CrazyMapPicture map={id} /><span>{CRAZY_MAPS[id].name}</span></button>
+                <button key={id} type="button" aria-pressed={room.map === id} title={`${CRAZY_MAPS[id].name} — ${CRAZY_MAPS[id].hint}`} onClick={() => change({ type: 'map', map: id })}><CrazyMapPicture map={id} /><span>{CRAZY_MAPS[id].short}</span></button>
               ))}
             </div>
           </section>

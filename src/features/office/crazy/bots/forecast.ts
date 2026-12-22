@@ -1,19 +1,23 @@
 /**
- * 앞날의 위험: 아무도 새로 손대지 않는다면 어느 칸이 언제 위험하고 언제 비는지. 규칙과 같은 셈(chainBlasts · landing · poopBreaks …)을 시각
- * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 부서질 블록 뒤, 날아오는 응가, 조여 올 칸, 창문 방구까지 틱까지 맞는다.
- * 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
+ * 앞날의 위험: 아무도 새로 손대지 않는다면 어느 칸이 언제 위험하고 언제 비는지. 규칙과 같은 셈(chainBlasts · hopBalloon · landing …)을 시각
+ * 차례로 돌리므로 연쇄로 앞당겨지는 폭발, 벨트 · 변기 · 발길질로 옮겨 가는 풍선, 부서질 블록 뒤, 날아오는 응가, 조여 올 칸, 창문 방구까지 틱까지
+ * 맞는다(사람은 지금 자리에 서 있는 것으로 친다). 연습 상대만 쓴다 — 규칙을 건너뛰어 상태를 고치는 길은 없다.
  */
 import { chainBlasts, eachArmCell, strikesOf } from '../rules/blast.ts';
+import { hopBalloon, restless } from '../rules/floor.ts';
+import type { Roller } from '../rules/floor.ts';
 import { closeRing, closeTick, eachStink, lastRing, puffReach, ringTick } from '../rules/gas.ts';
+import { CRAZY_MAPS } from '../rules/maps.ts';
 import { landing, poopBreaks, stewOf } from '../rules/poop.ts';
 import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, cellOf } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyMatch, CrazyToss } from '../rules/types.ts';
+import { bodiesOn } from '../rules/walk.ts';
 
 /** 얼마나 앞까지 보는지(15초). */
 const AHEAD = 900;
 
 /** 놓아 볼까 생각만 하는 풍선. */
-export interface GhostBalloon { x: number; z: number; reach: number; at: number; pass: number }
+export interface GhostBalloon extends Roller { reach: number; at: number; pass: number }
 
 export interface CrazyForecast {
   tick: number;
@@ -21,8 +25,8 @@ export interface CrazyForecast {
   danger: number[][];
   /** 칸마다 블록이 없는 때 [시작, 끝, …]. */
   open: number[][];
-  /** 풍선이 막고 있는 칸: 터지는 때와 지나갈 수 있는 사람. */
-  balloons: Map<number, { boom: number; pass: number }>;
+  /** 풍선이 막고 있는 때: 칸마다 [시작, 끝, 지나갈 수 있는 사람의 비트, …]. */
+  solid: Map<number, number[]>;
   /** 지금 놓인 풍선이 부술 블록의 칸. */
   doomed: Set<number>;
 }
@@ -33,6 +37,8 @@ export interface CrazyView {
   see?: (balloon: CrazyBalloon) => { at: number; reach: number } | null;
   /** 날아오는 응가를 아직 못 봤는지. */
   miss?: (toss: CrazyToss) => boolean;
+  /** 이 사람은 비켜설 것으로 친다: 굴러오는 풍선의 길을 막지 않는다. */
+  me?: number;
 }
 
 export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast {
@@ -47,43 +53,63 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
     blocks[cell] = BLOCK.none;
     open[cell].push(at, Infinity);
   };
-  const held = new Map<number, { boom: number; pass: number }>(), doomed = new Set<number>();
+  const solid = new Map<number, number[]>(), doomed = new Set<number>();
+  /** 칸마다 풍선의 줄기가 걷히는 틱. 그 안으로 굴러든 풍선은 바로 터진다(응가 가스 · 창문 방구는 터뜨리지 않는다). */
+  const lit = new Float64Array(CRAZY_CELLS);
+  const flare = (cell: number, from: number, to: number) => { mark(cell, from, to); lit[cell] = Math.max(lit[cell], to); };
+  for (const j of match.jets) eachArmCell(j.x, j.z, j.arms, (cell) => flare(cell, -Infinity, j.until));
 
-  for (const j of match.jets) eachArmCell(j.x, j.z, j.arms, (cell) => mark(cell, -Infinity, j.until));
-
-  let balloons = match.balloons.flatMap((b) => {
+  /** 풍선 하나: came 은 지금 칸에 온 때. */
+  interface Ball extends GhostBalloon { came: number }
+  const crowd = (x: number, z: number) => (bodiesOn(match, x, z) & ~(view.me === undefined ? 0 : 1 << view.me)) !== 0;
+  const ground = { ...CRAZY_MAPS[match.map], blocks, crowd, balloons: match.balloons.flatMap((b): Ball[] => {
     const seen = view.see ? view.see(b) : b;
-    return seen ? [{ x: b.x, z: b.z, reach: seen.reach, at: Math.max(seen.at, tick + 1), pass: b.pass }] : [];
-  });
-  if (view.ghost) balloons.push({ ...view.ghost });
-  // 줄기가 남은 칸의 풍선은 바로 터진다. 창문 방구는 풍선을 터뜨리지 않으므로 이 뒤에 적는다.
-  for (const b of balloons) if (danger[cellOf(b.x, b.z)].some((end, i) => i % 2 === 1 && end > tick + 1)) b.at = tick + 1;
+    return seen ? [{ x: b.x, z: b.z, roll: b.roll ?? 0, hop: b.hop ?? 0, flushed: b.flushed, reach: seen.reach, at: Math.max(seen.at, tick + 1), pass: b.pass, came: -Infinity }] : [];
+  }) };
+  if (view.ghost) ground.balloons.push({ ...view.ghost, came: -Infinity });
+  /** 그 풍선이 지금 칸을 비운다. */
+  const vacate = (b: Ball, x: number, z: number, t: number) => { const cell = cellOf(x, z), spans = solid.get(cell); if (spans) spans.push(b.came, t, b.pass); else solid.set(cell, [b.came, t, b.pass]); };
+  for (const b of ground.balloons) if (lit[cellOf(b.x, b.z)] > tick + 1) b.at = tick + 1;
   for (const puff of match.puffs) if (puff.from <= tick) for (let z = 0; z < puff.len; z++) mark(cellOf(puff.x, z), -Infinity, puff.until);
   let tosses = match.tosses.filter((toss) => !view.miss?.(toss)), puffs = match.puffs.filter((puff) => puff.from > tick);
 
-  for (let now = tick; ;) {
+  // stirred: 앞의 때에 판이 달라졌다. 그러면 길이 막혀 기다리던 풍선이 바로 다음 틱에 움직일 수 있다.
+  for (let now = tick, stirred = true; ;) {
     let t = until;
-    for (const b of balloons) t = Math.min(t, b.at);
+    for (const b of ground.balloons) {
+      t = Math.min(t, b.at);
+      if (restless(ground, b)) t = Math.min(t, b.hop > now ? b.hop : stirred ? now + 1 : until);
+    }
     for (const toss of tosses) t = Math.min(t, toss.at);
     for (const puff of puffs) t = Math.min(t, puff.from);
     if (ringTick(match, 0) < until) for (let ring = 0; ring <= lastRing(match); ring++) { const at = ringTick(match, ring); if (at > now) t = Math.min(t, at); }
     if (t >= until) break;
-    now = t;
+    now = t; stirred = false;
     for (const toss of tosses.filter((o) => o.at <= t)) {
-      const spot = landing(blocks, balloons, toss, { x: toss.fromX, z: toss.fromZ }), cell = cellOf(spot.x, spot.z);
+      const spot = landing(blocks, ground.balloons, toss, { x: toss.fromX, z: toss.fromZ }), cell = cellOf(spot.x, spot.z);
       blocks[cell] = BLOCK.poop;
       open[cell][open[cell].length - 1] = t;
       poops.push({ ...spot, ...stewOf(match, t), cracked: false, gone: false });
+      stirred = true;
     }
     tosses = tosses.filter((o) => o.at > t);
-    const first = balloons.filter((b) => b.at <= t);
+    for (const b of ground.balloons) {
+      const { x, z } = b;
+      if (!hopBalloon(ground, b, t)) continue;
+      vacate(b, x, z, t);
+      b.came = t; b.pass = bodiesOn(match, b.x, b.z);
+      if (lit[cellOf(b.x, b.z)] > t) b.at = t;
+      stirred = true;
+    }
+    const first = ground.balloons.filter((b) => b.at <= t);
     if (first.length > 0) {
-      const blasts = chainBlasts(blocks, balloons, first), gone = new Set(blasts.map((b) => b.balloon));
+      const blasts = chainBlasts(blocks, ground.balloons, first), gone = new Set(blasts.map((b) => b.balloon));
       for (const { balloon, blast } of blasts) {
-        held.set(cellOf(balloon.x, balloon.z), { boom: t, pass: balloon.pass });
-        eachArmCell(balloon.x, balloon.z, blast.arms, (cell) => mark(cell, t, t + jet));
+        vacate(balloon, balloon.x, balloon.z, t);
+        eachArmCell(balloon.x, balloon.z, blast.arms, (cell) => flare(cell, t, t + jet));
       }
-      balloons = balloons.filter((b) => !gone.has(b));
+      ground.balloons = ground.balloons.filter((b) => !gone.has(b));
+      stirred = true;
       for (const [cell, strikes] of strikesOf(blasts)) {
         const poop = blocks[cell] === BLOCK.poop ? poops.find((o) => cellOf(o.x, o.z) === cell && !o.gone) : undefined;
         if (poop && !poopBreaks(poop, strikes, t)) { poop.cracked = true; continue; }
@@ -97,10 +123,12 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
         const kind = blocks[cell];
         if (kind !== BLOCK.none && kind !== BLOCK.wall && closeRing(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) === ring) clear(cell, t);
       }
+      stirred = true;
     }
     for (const puff of puffs.filter((o) => o.from <= t)) for (let z = 0, len = puffReach(blocks, puff.x); z < len; z++) mark(cellOf(puff.x, z), t, puff.until);
     puffs = puffs.filter((o) => o.from > t);
   }
+  for (const b of ground.balloons) vacate(b, b.x, b.z, Infinity);
 
   /** 블록이 없는 때에만 차는 방귀(응가 · 조여 오기). */
   const fill = (cell: number, from: number, to: number) => {
@@ -113,7 +141,7 @@ export function forecast(match: CrazyMatch, view: CrazyView = {}): CrazyForecast
       if (at < until) fill(cell, at, Infinity);
     }
   }
-  return { tick, danger: danger.map(merged), open, balloons: held, doomed };
+  return { tick, danger: danger.map(merged), open, solid, doomed };
 }
 
 /** 시작 차례로 늘어놓고 겹치거나 맞닿은 때를 합친다. */

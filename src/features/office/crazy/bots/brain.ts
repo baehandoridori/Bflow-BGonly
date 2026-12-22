@@ -7,11 +7,13 @@
  */
 import { nextRandom } from '../../../playground/arcade/games/prng.ts';
 import { blastArms, eachArmCell } from '../rules/blast.ts';
+import { driftOf, restOf } from '../rules/floor.ts';
 import { closeTick, puffReach } from '../rules/gas.ts';
+import { hiding, seesBalloon, seesPerson } from '../rules/hide.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
 import { poopWait } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, ITEM, cellOf, inCrazy } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, FLOOR, ITEM, cellOf, inCrazy } from '../rules/types.ts';
 import type { CrazyDir, CrazyInput, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
 import { bodiesOn, speedOf } from '../rules/walk.ts';
 import { dangerAt, forecast } from './forecast.ts';
@@ -57,6 +59,8 @@ const STYLES = [
 ] as const;
 
 const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
+/** 벨트 위에 자리를 잡는 것을 꺼리는 정도: 가만히 있어도 실려 간다. */
+const SLIDE = 14;
 const xOf = (cell: number): number => cell % CRAZY_W;
 const zOf = (cell: number): number => Math.floor(cell / CRAZY_W);
 
@@ -94,14 +98,30 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     }
     return eye;
   }
+  /** 풍선마다 처음 본 때. 덤불에 숨은 풍선은 곁에 갔을 때부터다. */
+  const spotted = new Map<number, number>();
   const viewOf = (match: CrazyMatch): CrazyView => ({
+    me: seat,
     see(b) {
       if (b.owner === seat) return b;
+      let since = CRAZY_MAPS[match.map].floor.includes(FLOOR.bush) ? spotted.get(b.id) : b.from;
+      if (since === undefined) {
+        if (!seesBalloon(match, seat, b)) return null;
+        spotted.set(b.id, since = match.tick - b.from <= knobs.every + 2 ? b.from : match.tick);
+      }
       const eye = eyeOn(b.id);
-      return match.tick < b.from + eye.late ? null : { at: b.at + eye.at, reach: Math.max(1, b.reach - eye.reach) };
+      return match.tick < since + eye.late ? null : { at: b.at + eye.at, reach: Math.max(1, b.reach - eye.reach) };
     },
     miss: (toss) => toss.owner !== seat && match.tick < toss.from + eyeOn(toss.id).late,
   });
+
+  /** 덤불로 숨은 적을 잠깐은 기억한다. */
+  const seen = new Map<number, number>();
+  const RECALL = 45;
+  function knows(match: CrazyMatch, q: CrazyPlayer): boolean {
+    if (seesPerson(match, seat, q)) { seen.set(q.seat, match.tick); return true; }
+    return match.tick - (seen.get(q.seat) ?? -Infinity) < RECALL;
+  }
 
   // ── 값 매기기 ───────────────────────────────────────────────────────────────
 
@@ -113,13 +133,22 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     return p.ride === 0 ? 24 : item === ITEM.pirate && p.ride === 1 ? 14 : 2;
   }
 
-  /** 거기서 터뜨리면 부서질 블록의 수(이미 부서질 것은 빼고). */
+  /** 거기에 놓으면 터질 칸: 벨트에 실려 가고 변기로 내려간다. */
+  const boomAt = (match: CrazyMatch, cell: number): number => driftOf(match, cell, Math.round(match.tune.fuse * CRAZY_TPS));
+
+  /** 거기에 놓으면 부서질 블록의 수(이미 부서질 것은 빼고). */
   function boxesFrom(match: CrazyMatch, cast: CrazyForecast, p: CrazyPlayer, cell: number): number {
     if (match.blocks[cell] !== BLOCK.none) return 0;
+    const boom = boomAt(match, cell);
     let count = 0;
-    for (const hit of blastArms(match.blocks, xOf(cell), zOf(cell), p.reach).hits) if (!cast.doomed.has(hit)) count += match.blocks[hit] === BLOCK.poop ? 0.3 : 1;
+    for (const hit of blastArms(match.blocks, xOf(boom), zOf(boom), p.reach).hits) if (!cast.doomed.has(hit)) count += match.blocks[hit] === BLOCK.poop ? 0.3 : 1;
     return count;
   }
+
+  /** 거기에 놓았다고 칠 풍선. since 는 놓는 틱. */
+  const ghostAt = (match: CrazyMatch, p: CrazyPlayer, cell: number, since: number, pass: number): GhostBalloon => ({
+    x: xOf(cell), z: zOf(cell), reach: p.reach, at: since + Math.round(match.tune.fuse * CRAZY_TPS), pass, roll: 0, hop: since + restOf(CRAZY_MAPS[match.map].floor[cell]),
+  });
 
   const dist = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
 
@@ -159,11 +188,11 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     return count;
   }
 
-  /** 그 칸에서 터뜨리면 그 사람 둘레를 얼마나 덮는지. */
+  /** 그 칸에 놓으면 그 사람 둘레를 얼마나 덮는지. */
   function cover(match: CrazyMatch, p: CrazyPlayer, cell: number, near: Map<number, number>): number {
-    const blast = blastArms(match.blocks, xOf(cell), zOf(cell), p.reach);
+    const boom = boomAt(match, cell), blast = blastArms(match.blocks, xOf(boom), zOf(boom), p.reach);
     let sum = 0;
-    eachArmCell(xOf(cell), zOf(cell), blast.arms, (hit) => { sum += near.get(hit) ?? 0; });
+    eachArmCell(xOf(boom), zOf(boom), blast.arms, (hit) => { sum += near.get(hit) ?? 0; });
     return sum;
   }
 
@@ -174,7 +203,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     const view = viewOf(match);
     let cast = forecast(match, view), routes = new CrazyRoutes(match, cast, seat, knobs.lead);
     const here = cellOf(Math.round(p.x), Math.round(p.z)), there = dist(p, { x: xOf(here), z: zOf(here) }) < 0.2;
-    const free = match.players.filter((q) => q.team !== p.team && q.state === 'on');
+    const free = match.players.filter((q) => q.team !== p.team && q.state === 'on' && knows(match, q));
     let spare = p.cap - match.balloons.filter((b) => b.owner === seat).length;
 
     const prey = free.filter((q) => dist(p, q) <= 9).sort((a, b) => dist(p, a) - dist(p, b)).slice(0, 2).map((q) => ({ q, near: around(match, q) }));
@@ -212,7 +241,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const state = routes.refuge(cell);
       if (state < 0) continue;
-      let value = -cost(state) + hits[cell] * 8 * style.box * (spare > 0 ? 1 : 0.5) + taste[cell] + pull(cell);
+      let value = -cost(state) + hits[cell] * 8 * style.box * (spare > 0 ? 1 : 0.5) + taste[cell] + pull(cell) - (routes.slides(cell) ? SLIDE : 0);
       if (match.items[cell] !== ITEM.none && routes.direct(cell) === state) value += itemWorth(p, match.items[cell]) * style.item;
       if (free.length > 0) {
         const far = Math.min(...free.map((q) => Math.abs(q.x - xOf(cell)) + Math.abs(q.z - zOf(cell))));
@@ -236,7 +265,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       }
       spots.sort((a, b) => b.score - a.score || a.cell - b.cell);
       for (const spot of spots.slice(0, knobs.plans)) {
-        const ghost: GhostBalloon = { x: xOf(spot.cell), z: zOf(spot.cell), reach: p.reach, at: Math.round(routes.at[spot.state]) + Math.round(match.tune.fuse * CRAZY_TPS), pass: 0 };
+        const ghost = ghostAt(match, p, spot.cell, Math.round(routes.at[spot.state]), 0);
         const tight = squeeze(match, cast, forecast(match, { ...view, ghost }), spot.q);
         offer(spot.state, nerve(match, p) * (spot.covers * 2 + (tight > 1 ? 90 : tight * 36)) - cost(spot.state) + pull(spot.cell));
       }
@@ -257,7 +286,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
     // 더 좋은 자리로 가는 길이면 상자 하나에 풍선을 쓰지 않는다.
     let gain = boxes * 10 * style.box * (goal === here || goal < 0 || boxes >= 2 ? 1 : 0.6);
 
-    const ghost: GhostBalloon = { x, z, reach: p.reach, at: match.tick + 1 + Math.round(match.tune.fuse * CRAZY_TPS), pass: bodiesOn(match, x, z) };
+    const ghost = ghostAt(match, p, here, match.tick + 1, bodiesOn(match, x, z));
     const after = forecast(match, { ...view, ghost }), routes = new CrazyRoutes(match, after, seat, knobs.lead), refuges = routes.refuges(150);
     const careless = roll() < knobs.slip;
     if (refuges === 0 && !careless) { dead.set(here, match.tick + 90); return null; }
@@ -308,13 +337,9 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
   function steer(match: CrazyMatch, p: CrazyPlayer): CrazyInput {
     if (p.moving) movedAt = match.tick;
     const near = Math.max(0.06, speedOf(match, p) / CRAZY_TPS / 2 + 0.005);
-    let dx = 0, dz = 0;
-    while (path.length > 0) {
-      dx = xOf(path[0].cell) - p.x; dz = zOf(path[0].cell) - p.z;
-      if (Math.abs(dx) > near || Math.abs(dz) > near) break;
-      path.shift();
-    }
+    while (path.length > 0 && Math.abs(xOf(path[0].cell) - p.x) <= near && Math.abs(zOf(path[0].cell) - p.z) <= near) path.shift();
     if (path.length === 0 || match.tick + 1 < path[0].depart) { still = 0; return REST; }
+    const to = path[0].via ?? path[0].cell, dx = xOf(to) - p.x, dz = zOf(to) - p.z;
     // 오래 못 움직이면 길이 막힌 것이다(못 본 풍선 등) — 곧바로 다시 생각한다.
     still = p.x === lastX && p.z === lastZ ? still + 1 : 0;
     lastX = p.x; lastZ = p.z;
@@ -350,7 +375,7 @@ export function createCrazyBot(seat: number, options: { skill: CrazySkill; seed:
       const reach = puffReach(match.blocks, x);
       let value = 0;
       for (const q of match.players) {
-        if (q.state !== 'on' || q.z > reach - 0.5) continue;
+        if (q.state !== 'on' || q.z > reach - 0.5 || hiding(match, q)) continue;
         const off = Math.abs(q.x - x);
         value += (off < 0.6 ? 3 : off < 1.7 ? 1 : 0) * (q.team === p.team ? -2 : 1);
       }

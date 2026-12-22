@@ -24,7 +24,7 @@ export function CrazyFace({ art }: { art: OfficeArt }) {
 let drawn: Record<CrazyArtKey, OfficePixels> | null = null;
 /** 아이템 · 비상용 그림. 탈것은 얼굴만 보인다. */
 export function CrazyIcon({ name }: { name: CrazyArtKey }) {
-  drawn ??= crazyArt('a');
+  drawn ??= crazyArt();
   return <CrazyPixels px={drawn[name]} crop={name === 'mh' || name === 'pirate' ? FACE : undefined} className="cz-icon" />;
 }
 

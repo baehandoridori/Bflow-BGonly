@@ -32,7 +32,14 @@ function clutter(seed: number): CrazyMatch {
       if (match.blocks[cellOf(x, z)] === 0 && !match.balloons.some((b) => b.x === x && b.z === z) && !match.players.some((p) => Math.abs(p.x - x) + Math.abs(p.z - z) < 2)) return { x, z };
     }
   };
-  for (let i = 0; i < 9; i++) match.balloons.push({ id: match.nextId++, owner: i % 3, ...free(), from: match.tick, at: match.tick + 5 + roll(170), reach: 1 + roll(5), pass: 0 });
+  const { floor, toilets } = CRAZY_MAPS[match.map];
+  const balloon = (spot: { x: number; z: number }, i: number, way = 0) => match.balloons.push({
+    id: match.nextId++, owner: i % 3, ...spot, from: match.tick, at: match.tick + 5 + roll(170), reach: 1 + roll(5), pass: 0, roll: way as 0, hop: match.tick + 1 + (way ? roll(7) : roll(40)),
+  });
+  // 가만히 있는 것 · 벨트에 실려 가는 것 · 차여서 구르는 것.
+  for (let i = 0; i < 9; i++) balloon(free(), i, i % 4 === 3 ? 1 + roll(4) : 0);
+  if (toilets.length > 0) for (const cell of [toilets[roll(4)], toilets[0]]) { const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W); if (!match.balloons.some((b) => b.x === x && b.z === z)) balloon({ x, z }, roll(3)); }
+  if (floor.includes(4)) balloon({ x: 5, z: 3 }, 1);
   match.tosses.push({ id: match.nextId++, owner: 0, fromX: 0, fromZ: 0, ...free(), from: match.tick, at: match.tick + 1 + roll(47) });
   const poop = free();
   match.blocks[cellOf(poop.x, poop.z)] = 4;
@@ -65,7 +72,7 @@ function still(): CrazyMatch {
 }
 
 test('예보한 위험은 실제로 일어나는 일과 틱까지 같다 — 연쇄 · 부서질 블록 뒤 · 응가 · 창문 · 조여 오기', () => {
-  for (let seed = 1; seed <= 40; seed++) foretold(clutter(seed), 260, `씨앗 ${seed}`);
+  for (let seed = 1; seed <= 72; seed++) foretold(clutter(seed), 260, `씨앗 ${seed} ${MAPS[seed % MAPS.length]}`);
 });
 
 test('예보: 지금 부는 창문 방구는 밑의 풍선을 터뜨리지 않고, 남은 줄기는 응가 가스와 겹쳐 있어도 터뜨린다', () => {
@@ -174,6 +181,46 @@ test('가까운 아이템을 줍고, 상자를 부순다', () => {
   assert.deepEqual([match.blocks[cellOf(9, 5)], match.blocks[cellOf(9, 7)]], [0, 0]);
 });
 
+test('덤불에 숨은 사람과 풍선은 바로 곁에 갈 때까지 모른다', () => {
+  // 덤불에 놓인 풍선 곁에 세워 두고 다 터질 때까지 둔다. 보이면 피하고, 안 보이면 맞는다.
+  const hurt = (dx: number) => {
+    let count = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const match = arena(2, { map: 'camp', seed });
+      put(match, 0, 1 + dx, 3); put(match, 1, 18, 14);
+      Object.assign(match.players[0], { cap: 0 });
+      match.balloons.push({ id: 90, owner: 1, x: 1, z: 3, from: 0, at: 150, reach: 6, pass: 0, roll: 0, hop: 0 });
+      play(match, [2, null], 170, seed);
+      if (match.players[0].tally.self > 0 || match.players[0].state !== 'on') count++;
+    }
+    return count;
+  };
+  assert.equal(hurt(1), 0);
+  assert.ok(hurt(4) >= 3, String(hurt(4)));
+});
+
+test('벨트에 실려 가며 멍하니 있지 않고, 달아날 길이 변기뿐이면 변기로 달아난다', () => {
+  const belt = arena(2, { map: 'belt' });
+  put(belt, 0, 6, 3); put(belt, 1, 18, 14);
+  belt.tune.closeAt = 600;
+  let resting = 0;
+  play(belt, [1, null], 600, 3, (match) => { const p = match.players[0]; if (!p.moving && p.state === 'on' && CRAZY_MAPS.belt.floor[cellOf(Math.round(p.x), Math.round(p.z))] !== 0) resting++; });
+  assert.ok(resting < 120, String(resting));
+  let safe = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const match = arena(2, { map: 'toilet', seed }), { toilets } = CRAZY_MAPS.toilet, x = toilets[0] % CRAZY_W, z = Math.floor(toilets[0] / CRAZY_W);
+    // (x-2 ~ x, z) 세 칸짜리 막힌 방의 한쪽 끝이 변기다. 가운데에 풍선이 있다.
+    for (let i = -3; i <= 1; i++) for (const dz of [-1, 1]) if (x + i >= 0) block(match, x + i, z + dz, WALL);
+    block(match, x + 1, z, WALL); block(match, 0, z, WALL);
+    put(match, 0, x - 1, z); put(match, 1, 8, 12);
+    match.players[0].cap = 0;
+    match.balloons.push({ id: 90, owner: 1, x: x - 2, z, from: 0, at: 140, reach: 6, pass: 0, roll: 0, hop: 0 });
+    play(match, [2, null], 160, seed);
+    if (match.players[0].state === 'on') safe++;
+  }
+  assert.equal(safe, 10);
+});
+
 test('응가를 겨누는 동안에도 남이 막 놓은 풍선은 알아채는 데 시간이 걸린다', () => {
   let threw = 0;
   for (let seed = 1; seed <= 20; seed++) {
@@ -237,6 +284,7 @@ test('연습 상대끼리의 판은 모두 3분 30초 안에 끝난다', () => {
   const plans: [CrazyMode, CrazyMapId, number, CrazySkill][] = [
     ['solo', 'office', 4, 1], ['team', 'office', 4, 2], ['solo', 'store', 4, 0], ['team', 'terrace', 4, 1], ['solo', 'terrace', 2, 2], ['team', 'store', 8, 1],
     ['solo', 'ship', 6, 1], ['team', 'ship', 8, 2], ['solo', 'roof', 8, 1], ['team', 'roof', 6, 0], ['solo', 'roof', 2, 2],
+    ['solo', 'town', 8, 1], ['team', 'belt', 6, 1], ['solo', 'belt', 4, 2], ['solo', 'toilet', 6, 1], ['team', 'camp', 8, 1], ['solo', 'camp', 4, 0],
   ];
   plans.forEach(([mode, map, count, skill], i) => {
     const match = full(100 + i, mode, map, count, skill);

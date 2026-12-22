@@ -35,7 +35,7 @@ export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
   const match: CrazyMatch = {
     tick: 0, rng: setup.seed | 0, nextId: 1, mode, map: setup.map, w, h, tune: { ...setup.tune },
     blocks: [...blocks], items: new Array<number>(CRAZY_CELLS).fill(0),
-    balloons: [], jets: [], poops: [], tosses: [], puffs: [], closing: null, players: [], over: null,
+    balloons: [], jets: [], poops: [], tosses: [], puffs: [], treasureAt: 0, closing: null, players: [], over: null,
   };
   // 쓰는 자리는 앞에서부터 정해져 있고(둘이면 마주 보는 모서리), 누가 어느 자리인지만 섞는다.
   const spots = mode === 'team'
@@ -47,7 +47,7 @@ export function createCrazyMatch(setup: CrazySetup): CrazyMatch {
       seat, team: mode === 'team' ? p.team : seat, x, z, face: 2, moving: false, walked: 0,
       state: 'on', safeUntil: 0, caughtAt: 0, popAt: 0, outAt: 0,
       reach: CRAZY_FIXED.reach, cap: CRAZY_FIXED.cap, slippers: 0, poops: p.kit === 'poop' ? 2 : 0, ride: 0, kit: p.kit === 'poop' ? 'none' : p.kit,
-      taken: [], want: 0, aim: 0, push: 0, pushDir: 0, held: { dir: 0, alt: 0, drop: false, toss: false, use: false },
+      taken: [], want: 0, aim: 0, push: 0, pushDir: 0, flushed: -1, held: { dir: 0, alt: 0, drop: false, toss: false, use: false },
       window: 2, puffAt: 0, tally: { caught: 0, self: 0, saved: 0 },
     };
   });
