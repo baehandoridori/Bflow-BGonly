@@ -17,6 +17,18 @@ import type { OfficeFState } from '../src/features/office/domain/officeInteract.
 const idle: OfficeFState = { open: null, holding: null, seated: false, seatIsMine: false, facing: 'D', board: null, vent: null, person: null, nearMySeat: false };
 const f = (patch: Partial<OfficeFState>) => officeFAction({ ...idle, ...patch });
 
+test('사무실 옵션을 열 때 이동과 달리기를 해제하고 뒤의 가구에 F를 전달하지 않는다', () => {
+  const view = readFileSync(new URL('../src/features/office/OfficeView.tsx', import.meta.url), 'utf8');
+  const stage = readFileSync(new URL('../src/features/office/render/OfficeStage.ts', import.meta.url), 'utf8');
+  const dialog = readFileSync(new URL('../src/features/office/ui/OfficeOptions.tsx', import.meta.url), 'utf8');
+  // W + Shift를 누른 채 톱니바퀴를 누르면 키를 놓기 전부터 대화창이 입력을 소유한다.
+  assert.ok(/const openType = optionsOpen \? 'options' : open\?\.type \?\? null;[\s\S]*?setOpen\(openType\)/.test(view));
+  assert.ok(/setOpen\(open: OfficeOpenKind[^]*?this\.open = open;\s*(?:\/\/[^\n]*\n\s*)?this\.dropKeys\(\);/.test(stage));
+  assert.ok(/private dropKeys\(\): void \{\s*this\.keys\.clear\(\);\s*this\.running = false;/.test(stage));
+  assert.ok(!dialog.includes('onKeyUp='), '옵션 안에서 키를 놓아도 무대가 해제 이벤트를 받는다');
+  assert.equal(f({ open: 'options', board: 'whiteboard-1' }), null);
+});
+
 test('F, in order: close what is open, let go or throw, the desk screen or standing up, a person or a board, then the seat', () => {
   // everything at once: each step is taken away in turn and the next one shows
   const all: Partial<OfficeFState> = { open: 'board', holding: 'carry', seated: true, seatIsMine: true, board: 'whiteboard-1', person: 'u2', nearMySeat: true };

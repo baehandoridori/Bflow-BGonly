@@ -957,7 +957,8 @@ export default function OfficeView() {
   useEffect(() => {
     stageRef.current?.setBoards(boards);
   }, [boards, attempt, store, art]);
-  const openType = open ? open.type : null;
+  // 옵션도 모달이다. 창 안에서 키를 놓기 전부터 이동·달리기와 시점 끌기를 끝낸다.
+  const openType = optionsOpen ? 'options' : open?.type ?? null;
   useEffect(() => {
     stageRef.current?.setOpen(openType);
   }, [openType, attempt, store, art]);

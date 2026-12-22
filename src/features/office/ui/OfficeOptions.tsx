@@ -111,7 +111,7 @@ export function OfficeOptions({ onClose, onLookout, lights }: { onClose: () => v
   return (
     <dialog ref={dialog} className="office-options" aria-labelledby={id} data-office-keys=""
       onCancel={event => { event.preventDefault(); onClose(); }}
-      onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}
+      onKeyDown={event => event.stopPropagation()}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="office-options-body">
         <DecoHead id={id} title={<><Settings size={17} aria-hidden/>사무실 옵션</>} onClose={onClose}/>
