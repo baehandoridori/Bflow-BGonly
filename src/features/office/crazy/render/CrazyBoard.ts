@@ -596,7 +596,8 @@ export class CrazyBoard {
     this.paintTosses(match, now);
     if (match.boss) this.paintAloft(match.boss, heavy, reduce);
     if (dusk > 0 && !match.over) this.paintDusk(match, people, split.filter((ghost) => !veiledSplit.includes(ghost)), dusk, now, reduce);
-    for (const { p, x, z } of people) if (onBoard(p)) this.fx.follow(p.seat, LEFT + x * CRAZY_CELL + 16, this.foot(z) - tagLift(p) - 13, this.spot(x, z)[1] - 14);
+    // 머리 위의 말이 따라간다. 덤불에 숨은 사람의 것은 마지막으로 보인 자리에 남는다 — 따라가면 숨은 데가 드러난다.
+    for (const { p, x, z, unseen } of people) if (onBoard(p) && !unseen) this.fx.follow(p.seat, LEFT + x * CRAZY_CELL + 16, this.foot(z) - tagLift(p) - 13, this.spot(x, z)[1] - 14);
     this.fx.draw(g, now);
     this.present(match, people, now, reduce);
   }
