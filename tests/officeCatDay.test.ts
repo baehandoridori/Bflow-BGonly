@@ -50,7 +50,7 @@ test('하루: 시계 · 난수 · 삼각함수를 쓰지 않는다(PC 마다 답
   // catHome.ts is not part of the sum: it is where the clock itself comes from.
   for (const file of readdirSync(dir).filter((name) => name.endsWith('.ts') && name !== 'catHome.ts')) {
     // How a falling thing swings on the way (catFallAt) is only looked at; where and when it lands is not in there.
-    const code = readFileSync(new URL(file, dir), 'utf8').replace(/export function catFallAt[\s\S]*?\n}\n/, '').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    const code = readFileSync(new URL(file, dir), 'utf8').replace(/\r\n/g, '\n').replace(/export function catFallAt[\s\S]*?\n}\n/, '').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     assert.doesNotMatch(code, /Math\.random|Date\.now|new Date\(\)|performance\.now|Math\.(sin|cos|tan|atan2?|exp|log|pow)\b/, file);
   }
 });
