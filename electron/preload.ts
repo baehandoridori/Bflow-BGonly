@@ -591,6 +591,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   officeCatAdd: (done: unknown, as: string) => ipcRenderer.invoke('office-cat:add', done, as, canonicalSessionEpoch),
   officeCatMess: (rows: unknown, index: number | null, count: number | null, as: string) => ipcRenderer.invoke('office-cat:mess', rows, index, count, as, canonicalSessionEpoch),
   officeCatTune: (tune: unknown, as: string) => ipcRenderer.invoke('office-cat:tune', tune, as, canonicalSessionEpoch),
+  // 내 캐릭터의 액팅(v1.187.0): 이 PC 의 조각 파일들(옷 한 벌마다 하나). 글은 화면이 만든 그대로다.
+  officeActsAll: (as: string) => ipcRenderer.invoke('office-acts:all', as, canonicalSessionEpoch),
+  officeActsPut: (piece: string, text: string | null, as: string) => ipcRenderer.invoke('office-acts:put', piece, text, as, canonicalSessionEpoch),
+  // 그것을 계정과 맞추고 동료들의 지금 입은 액팅을 받는 길. seen 은 앞서 받아 이 PC 에 남긴 것이다(서버에 가지 않는다).
+  officeActsRead: (ask: unknown, as: string) => ipcRenderer.invoke('office-acts:read', ask, as, canonicalSessionEpoch),
+  officeActsSave: (piece: string, expected: number, text: string | null, at: string | null, as: string) => ipcRenderer.invoke('office-acts:save', piece, expected, text, at, as, canonicalSessionEpoch),
+  officeActsSeen: (ids: string[], as: string) => ipcRenderer.invoke('office-acts:seen', ids, as, canonicalSessionEpoch),
   officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
   officeSyncFilePut: (file: unknown, as: string) => ipcRenderer.invoke('office-sync-file:put', file, as, canonicalSessionEpoch),
   officeLayoutKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-layout:keep', saved, as, canonicalSessionEpoch),

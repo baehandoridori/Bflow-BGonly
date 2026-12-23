@@ -7,7 +7,7 @@ import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import { decodeOfficeEyes, eyesPixels } from '../src/features/office/domain/eyeStore.ts';
 import type { OfficeEyes } from '../src/features/office/domain/eyeStore.ts';
-import { OfficeAnimationStore, OFFICE_ANIMATION_STORAGE } from '../src/features/office/domain/officeAnimation.ts';
+import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimation.ts';
 import { officeGlassGaze } from '../src/features/office/domain/officeAquarium.ts';
 import { packOfficeMotion } from '../src/features/office/domain/officeMotion.ts';
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
@@ -36,16 +36,9 @@ const eyes = (): OfficeEyes => {
 };
 const pupilAt = (pixels: { w: number; data: Uint8ClampedArray }) => [12, 13, 14].find((x) => pixels.data[(17 * pixels.w + x) * 4 + 1] === 255);
 
-/** 내 동작과 시선을 무대에 입힌다(무대는 따로 묶인 한 벌이라 다른 창이 바꾼 것처럼 알린다). */
-function wear({ glass }: OfficeStageRun, { motion, gaze }: { motion?: (store: OfficeAnimationStore) => void; gaze?: OfficeEyes }) {
-  if (motion) {
-    let raw = '';
-    const store = new OfficeAnimationStore({ getItem: () => null, setItem: (key, value) => { if (key === OFFICE_ANIMATION_STORAGE) raw = value; } });
-    motion(store);
-    store.flush();
-    store.dispose();
-    glass.fire('storage', { key: OFFICE_ANIMATION_STORAGE, newValue: raw });
-  }
+/** 내 동작과 시선을 무대에 입힌다(시선은 다른 창이 바꾼 것처럼 알린다). */
+function wear({ glass, animation }: OfficeStageRun, { motion, gaze }: { motion?: (store: OfficeAnimationStore) => void; gaze?: OfficeEyes }) {
+  motion?.(animation);
   if (gaze) glass.fire('storage', { key: 'bflow:office-eyes:1', newValue: JSON.stringify(gaze) });
 }
 /** 동작 1: 앞 · 뒤에 서로 다른 표시를 한 그림, 24칸 길이. */
@@ -77,18 +70,17 @@ test('어항에 비친 나: 사무실에서 뒤돌아 인사하면 어항에서�
   assert.equal(mine().look!(null)!.pixels, first.pixels, '같은 칸은 새로 만들지 않는다');
 });
 
-test('어항에서 시작하는 동작: 앉아 있으면 까닭을 주고, 꺼 둔 동작이면 켜는 곳을 알려 준다', async (t) => {
+test('어항에서 시작하는 동작: 꺼 둔 동작이면 켜는 곳을 알려 준다', async (t) => {
   const run = await runOfficeStage({ myId: 'self', terracePreview: true, onOpenAquarium() {} }, furnished);
   t.after(() => run.stage.dispose());
   run.frames(2);
   assert.match(run.stage.playMotion(3)!, /동작 3 사용을 켜세요/);
-  const view = read('src/features/office/OfficeView.tsx'), stage = read('src/features/office/render/OfficeStage.ts');
-  assert.match(stage, /if\(this\.seatId\)return '앉아 있을 때는 동작을 할 수 없어요/);
+  const view = read('src/features/office/OfficeView.tsx');
   assert.match(view, /<Habitat [\s\S]*?onMotion=\{[\s\S]*?playMotion\(/);
 });
 
 test('어항에 비친 동료: 받은 동작과 시선을 어항의 방향으로 그린다', async (t) => {
-  const store = new OfficeAnimationStore(null);
+  const store = new OfficeAnimationStore();
   t.after(() => store.dispose());
   store.setPixels(1, 'D', 0, stamp('D', 81));
   store.setPixels(1, 'U', 0, stamp('U', 82));
@@ -117,16 +109,15 @@ test('어항에 비친 동료: 받은 동작과 시선을 어항의 방향으로
 });
 
 test('다른 공간에 있어 사무실 화면에 없는 동료도 어항을 보는 동안에는 재생한다', async () => {
-  const store = new OfficeAnimationStore(null), art = officeDefaultArt(), frame = 'U0' as const;
+  const store = new OfficeAnimationStore(), art = officeDefaultArt(), frame = 'U0' as const;
   wave(store);
-  const texture = { image: { data: new Uint8ClampedArray(art.U.data.length) }, needsUpdate: false };
-  const person = { frame, mesh: { visible: false }, textures: new Proxy({}, { get: () => texture }) } as unknown as OfficePerson;
+  const person = { frame, mesh: { visible: false } } as unknown as OfficePerson;
   const peer = new BaePeerMotion(() => {});
   peer.receive({ v: 1, k: 'm', p: await packOfficeMotion(decodeOfficeEyes(null), store.getState().slots), a: 1, g: 12 });
   store.dispose();
-  for (let i = 0; i < 60 && !peer.through('D0', -1); i++) { await new Promise((done) => setTimeout(done, 10)); peer.step(person, art, true, true); }
+  for (let i = 0; i < 60 && !peer.through('D0', -1); i++) { await new Promise((done) => setTimeout(done, 10)); peer.step(person, art, 'idle', true); }
   assert.equal(peer.through('D0', -1)!.pixels.data[0], 91);
-  peer.step(person, art, true);
+  assert.equal(peer.step(person, art, 'idle'), null);
   assert.equal(peer.through('D0', -1), null, '어항을 닫으면 화면에 없는 사람은 예전처럼 쉰다');
   peer.stop();
 });

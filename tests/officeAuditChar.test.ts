@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { EyeStore, OFFICE_EYES_READ_ERROR, OFFICE_EYES_UNDO_LIMIT, OFFICE_EYES_WRITE_ERROR, decodeOfficeEyes, eyesPixels, officeEyesShift } from '../src/features/office/domain/eyeStore.ts';
 import type { EyeArea, EyePair, OfficeEyes } from '../src/features/office/domain/eyeStore.ts';
 import {
-  OFFICE_ANIMATION_BOARD_ABOVE, OFFICE_ANIMATION_BOARD_MIN, OFFICE_ANIMATION_READ_ERROR, OFFICE_ANIMATION_UNDO_LIMIT, OFFICE_ANIMATION_WRITE_ERROR,
-  OfficeAnimationStore, officeAnimation, officeAnimationBoard, officeAnimationFixedArt,
+  OFFICE_ANIMATION_BOARD_ABOVE, OFFICE_ANIMATION_BOARD_MIN, OFFICE_ANIMATION_UNDO_LIMIT,
+  OfficeAnimationStore, officeAnimation, officeAnimationBoard, officeAnimationFixedArt, officeFreshSlots,
 } from '../src/features/office/domain/officeAnimation.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
-import { OfficeMotionSender, officeGaze, officeMotionDrawing, officeMotionShare, officeMotionShareNote, watchOfficeMotionDrawing } from '../src/features/office/domain/officeMotion.ts';
+import { OfficeMotionSender, officeGaze, officeMotionDrawing, packOfficeMotion, unpackOfficeMotion, watchOfficeMotionDrawing } from '../src/features/office/domain/officeMotion.ts';
+import { OFFICE_MOTION_BYTES } from '../src/shared/officeLive.ts';
 import type { OfficeMotionFrame } from '../src/shared/officeLive.ts';
 import { OfficePixelEditor, officeTraceRestore, officeTraceSave } from '../src/features/office/domain/officePixelEditor.ts';
 import type { OfficePixelDoc } from '../src/features/office/domain/officePixelEditor.ts';
@@ -16,6 +17,8 @@ import { createOfficePixels } from '../src/features/office/domain/officePixels.t
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { OFFICE_DEFAULT_PALETTE, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import type { OfficeArt } from '../src/features/office/domain/officeSprite.ts';
+import { OfficeActsBook } from '../src/features/office/domain/officeActsBook.ts';
+import { officeNarrow } from '../src/features/office/domain/officeWide.ts';
 
 // 2026-12 점검(내 캐릭터 갈래): 그림 · 동작 · 시선 탭의 규칙 가운데 순수한 것. 화면의 글과 모양은 tests/officeAuditCharScreen.test.ts.
 
@@ -74,7 +77,7 @@ test('char-02: the eyes ride on the head — found by matching the eye box of th
 
 test('char-02: on the sample motions the eyes follow the body, and while standing (breathing) they never blink out', () => {
   const art = officeDefaultArt();
-  const store = new OfficeAnimationStore(memory());
+  const store = new OfficeAnimationStore();
   try {
     // breathing is the automatic slot: every frame finds the head, moved down by the breath
     const drops = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0];
@@ -114,57 +117,9 @@ test('char-02: the eyes are drawn where the head went (eyesPixels with the offse
   assert.deepEqual(decodeOfficeEyes(JSON.stringify(eyes)), eyes);
 });
 
-test('char-03: changing clothes remakes the untouched sample motions with the new clothes and keeps what was drawn by hand', () => {
-  const then = officeDefaultArt();
-  const now = officeDefaultArt();
-  // the new clothes: a different shirt on all four sides
-  for (const dir of ['D', 'U', 'L', 'R'] as const) for (let y = 26; y < 34; y++) for (let x = 8; x < 24; x++) {
-    if (now[dir].data[(y * 32 + x) * 4 + 3]) now[dir].data.set([200, 30, 60, 255], (y * 32 + x) * 4);
-  }
-  const store = new OfficeAnimationStore(memory());
-  try {
-    store.selectAccount('me');
-    store.sample(1, then);
-    store.sample(2, then);
-    const hand = officeDefaultArt().D;
-    hand.data.set([9, 9, 9, 255], (40 * 32 + 3) * 4);
-    store.setPixels(2, 'D', 5, hand);
-    const handKey = store.getState().slots[2].tracks.D[5];
-    // what is said counts only motions in use (switched on)
-    store.setEnabled(2, false);
-    assert.equal(store.follow(then), 0, 'a motion switched off is not counted');
-    store.setEnabled(2, true);
-    // nothing to do when the clothes are the same
-    const before = store.getState();
-    assert.equal(store.follow(then, then), 0, 'the same clothes: no motion is left in old clothes');
-    assert.equal(store.getState(), before, 'nothing changed, nothing saved or sent');
-    assert.equal(store.follow(then), 1, 'without the clothes before, the hand-drawn motion in use is counted (as before)');
-    assert.equal(store.getState(), before);
-    assert.equal(store.follow(now, then), 1);
-    const fresh = new OfficeAnimationStore(memory());
-    try {
-      fresh.sample(1, now);
-      fresh.sample(2, now);
-      for (const dir of ['D', 'U', 'L', 'R'] as const) for (let frame = 0; frame < 12; frame++) {
-        assert.ok(sameData(store.pixels(1, dir, frame, now), fresh.pixels(1, dir, frame, now)), `jump ${dir} ${frame}: the new clothes`);
-      }
-      // the motion drawn by hand: the drawn direction stays as it was, the untouched directions follow
-      assert.equal(store.getState().slots[2].tracks.D[5], handKey);
-      assert.ok(!sameData(store.pixels(2, 'D', 0, now), fresh.pixels(2, 'D', 0, now)), 'the drawn direction keeps the old clothes');
-      for (const dir of ['U', 'L', 'R'] as const) assert.ok(sameData(store.pixels(2, dir, 3, now), fresh.pixels(2, dir, 3, now)), `sway ${dir}`);
-    } finally { fresh.dispose(); }
-    // the breathing that follows the clothes by itself is not touched (nor counted), and the stored shape is the old one
-    assert.equal(store.getState().slots[0].automatic, true);
-    assert.ok(store.getState().slots.slice(1).every((slot) => !slot.automatic), 'automatic stays on the breathing slot only (old apps refuse it elsewhere)');
-    // one step back undoes the change of clothes for that motion
-    assert.deepEqual(store.undo(1), { at: null });
-    assert.ok(sameData(store.pixels(1, 'D', 4, now), (() => { const old = new OfficeAnimationStore(memory()); old.sample(1, then); const px = old.pixels(1, 'D', 4, then); old.dispose(); return px; })()));
-  } finally { store.dispose(); }
-});
-
 test('char-03: the breathing follows the drawing even when the picture is changed in place; a sample or clear that changes nothing leaves no step', () => {
   const avatar = officeDefaultArt();
-  const store = new OfficeAnimationStore(memory());
+  const store = new OfficeAnimationStore();
   try {
     const first = store.art(0, 4, avatar);
     assert.equal(store.art(0, 4, avatar), first, 'the same picture is not made twice');
@@ -172,7 +127,7 @@ test('char-03: the breathing follows the drawing even when the picture is change
     avatar.D.data.set([1, 2, 3, 255], (10 * 32 + 15) * 4);
     const second = store.art(0, 4, avatar);
     assert.notEqual(second, first);
-    assert.deepEqual(rgba(second.D, 15, 11), [1, 2, 3, 255], 'the new dot breathes with the rest (one row down on this frame)');
+    assert.deepEqual(rgba(officeNarrow(second.D), 15, 11), [1, 2, 3, 255], 'the new dot breathes with the rest (one row down on this frame)');
     const state = store.getState();
     store.sample(0, avatar);
     store.clear(1);
@@ -195,40 +150,23 @@ function restyled(dirs: readonly ('D' | 'U' | 'L' | 'R')[]): OfficeArt {
 }
 /** 그 옷으로 새로 불러온 점프 예시의 한 칸. */
 function jumpOf(art: OfficeArt, dir: 'D' | 'U' | 'L' | 'R', frame: number): OfficePixels {
-  const fresh = new OfficeAnimationStore(memory());
+  const fresh = new OfficeAnimationStore();
   try { fresh.sample(1, art); return fresh.pixels(1, dir, frame, art); } finally { fresh.dispose(); }
 }
 
-test('char-03: what is said after changing clothes counts a hand-drawn motion only where its drawn side really changed clothes', () => {
-  const then = officeDefaultArt(), backOnly = restyled(['U']);
-  const store = new OfficeAnimationStore(memory());
-  try {
-    store.sample(2, then);
-    const hand = officeDefaultArt().D;
-    hand.data.set([9, 9, 9, 255], (40 * 32 + 3) * 4);
-    store.setPixels(2, 'D', 5, hand);
-    store.setEnabled(2, true);
-    assert.equal(store.follow(backOnly, then), 0, 'the front was drawn by hand, and the front kept its clothes');
-    const fresh = new OfficeAnimationStore(memory());
-    try {
-      fresh.sample(2, backOnly);
-      assert.ok(sameData(store.pixels(2, 'U', 3, backOnly), fresh.pixels(2, 'U', 3, backOnly)), 'the untouched back still follows the new clothes');
-    } finally { fresh.dispose(); }
-    assert.equal(store.follow(restyled(['D', 'U']), backOnly), 1, 'now the drawn front changed clothes: counted');
-  } finally { store.dispose(); }
-});
-
-test('char-03: undoing a change of clothes in the drawing takes the motions back to the old clothes too, redoing brings the new ones (one step for both)', () => {
+test('char-03: undoing a change of clothes in the drawing takes the motions back to the old clothes too, redoing brings the new ones (one step for both)', async () => {
   const then = officeDefaultArt(), now = restyled(['D', 'U', 'L', 'R']);
-  const store = new OfficeAnimationStore(memory());
+  const store = new OfficeAnimationStore();
   // what the character panel does (ui/OfficeCharPanel.tsx): the drawing is my picture itself, and a marked undo follows the clothes
   const art = new OfficeArtStore({ initial: emptyOfficeArtLibrary() });
   const marks: (string | undefined)[] = [];
+  const book = new OfficeActsBook(store);
+  await book.open('me', { all: async () => ({}), put: async () => undefined }, () => art.getState().avatar);
   const editor = new OfficePixelEditor({
     onChange: (_doc, save, mark) => {
       art.touchAvatar(save);
       marks.push(mark);
-      if (mark === 'outfit') store.follow(art.getState().avatar);
+      if (mark === 'outfit') book.wear(art.getState().avatar);
     },
   });
   editor.open(art.avatarDoc('D'));
@@ -236,7 +174,7 @@ test('char-03: undoing a change of clothes in the drawing takes the motions back
     store.sample(1, then);
     assert.ok(sameData(store.pixels(1, 'D', 4, then), jumpOf(then, 'D', 4)));
     // put on the new clothes: the motions follow first (with the clothes before), then the drawing changes with a mark
-    store.follow(now, art.getState().avatar);
+    book.wear(now, art.getState().avatar);
     editor.replaceAll(now, '옷을 입었어요. 되돌리기로 취소할 수 있어요.', 'outfit');
     assert.deepEqual(marks, [undefined], 'doing it carries no mark (the panel already followed)');
     assert.ok(sameData(store.pixels(1, 'D', 4, now), jumpOf(now, 'D', 4)));
@@ -260,11 +198,11 @@ test('char-03: undoing a change of clothes in the drawing takes the motions back
     assert.equal(marks.at(-1), undefined);
     editor.undo();
     assert.equal(marks.at(-1), undefined);
-  } finally { editor.close(); store.dispose(); }
+  } finally { editor.close(); book.close(); store.dispose(); }
 });
 
 test('char-02: a copy the player keeps is not compared dot by dot again for the breathing; the picture being drawn still is', () => {
-  const store = new OfficeAnimationStore(memory());
+  const store = new OfficeAnimationStore();
   const copyOf = (art: OfficeArt): OfficeArt => ({
     D: { ...art.D, data: art.D.data.slice() }, U: { ...art.U, data: art.U.data.slice() },
     L: { ...art.L, data: art.L.data.slice() }, R: { ...art.R, data: art.R.data.slice() },
@@ -282,7 +220,7 @@ test('char-02: a copy the player keeps is not compared dot by dot again for the 
     const next = officeAnimationFixedArt(copyOf(fixed));
     const second = store.art(0, 4, next);
     assert.notEqual(second, first);
-    assert.deepEqual(rgba(second.D, 15, 11), [1, 2, 3, 255]);
+    assert.deepEqual(rgba(officeNarrow(second.D), 15, 11), [1, 2, 3, 255]);
     // a new copy with the same dots keeps the breathing already made
     assert.equal(store.art(0, 4, officeAnimationFixedArt(copyOf(next))).D, second.D);
     // the picture being drawn (not a fixed copy) is compared every time: changed in place, a new breathing
@@ -290,7 +228,7 @@ test('char-02: a copy the player keeps is not compared dot by dot again for the 
     live.D.data.set([4, 5, 6, 255], (10 * 32 + 16) * 4);
     const fourth = store.art(0, 4, live);
     assert.notEqual(fourth, third);
-    assert.deepEqual(rgba(fourth.D, 16, 11), [4, 5, 6, 255]);
+    assert.deepEqual(rgba(officeNarrow(fourth.D), 16, 11), [4, 5, 6, 255]);
   } finally { store.dispose(); }
 });
 
@@ -311,23 +249,17 @@ test('char-02: the player looks at the dots of my picture only when the picture 
   assert.equal(officeMotionRedraw(seen, art, true, 5), false, 'a new rev with the same dots (another kind of change): nothing to remake');
 });
 
-test('cross-07: the motion board follows the panel and, on a low office screen, gets smaller so the time row stays in sight (never below 160×240)', () => {
-  const normal = { w: 256, h: 384 };
-  assert.deepEqual(officeAnimationBoard(normal, 0), normal, 'not measured yet: as the panel gives');
-  assert.deepEqual(officeAnimationBoard(normal, Number.NaN), normal);
-  assert.deepEqual(officeAnimationBoard(normal, 1400), normal, 'a tall screen: as the panel gives');
-  assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 384), normal);
-  assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 300), { w: 200, h: 300 });
+test('cross-07: the motion board follows the panel and, on a low office screen, gets smaller so the time row stays in sight (never below 256×256)', () => {
+  // the motion picture is a square (64×64): as wide as the panel has room for beside the colours
+  const normal = 384, full = { w: 384, h: 384 };
+  assert.deepEqual(officeAnimationBoard(normal, 0), full, 'not measured yet: as the panel gives');
+  assert.deepEqual(officeAnimationBoard(normal, Number.NaN), full);
+  assert.deepEqual(officeAnimationBoard(normal, 1400), full, 'a tall screen: as the panel gives');
+  assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 384), full);
+  assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 300), { w: 300, h: 300 });
+  assert.deepEqual(officeAnimationBoard(600, 944, true), { w: 544, h: 544 }, 'asked to be big: bigger dots, with the time line still beside it once the head is scrolled past');
   assert.deepEqual(officeAnimationBoard(normal, 700), OFFICE_ANIMATION_BOARD_MIN, 'a very low screen: the smallest (the panel scrolls)');
-  // the dot size of the 32×48 character: 8 → 6 → 5, as the old steps by the window height did (but by the office screen, step by step)
-  const cell = (board: { w: number; h: number }) => Math.floor(Math.min(board.w / 32, board.h / 48));
-  assert.deepEqual([1000, 900, 860, 700].map((height) => cell(officeAnimationBoard(normal, height))), [8, 6, 5, 5]);
-  // the bigger board of a widened panel is held to the screen the same way
-  const wide = { w: 330, h: 495 };
-  assert.deepEqual(officeAnimationBoard(wide, 2000), wide);
-  const held = officeAnimationBoard(wide, 1000);
-  assert.equal(held.h, 400);
-  assert.ok(held.w <= wide.w && cell(held) === 8);
+  assert.deepEqual(officeAnimationBoard(128, 2000), OFFICE_ANIMATION_BOARD_MIN, 'a narrow panel: never smaller than four screen dots for one');
 });
 
 test('char-15: the trace is kept by account until this window closes — the office opened again (a new picture store) finds it, another account does not', () => {
@@ -350,11 +282,9 @@ test('char-15: the trace is kept by account until this window closes — the off
 });
 
 test('char-04: undo and redo belong to the motion — they survive moving between frames and cover every key change, 50 steps', () => {
-  const saved = memory();
-  const store = new OfficeAnimationStore(saved);
+  const store = new OfficeAnimationStore();
   const base = officeDefaultArt();
   try {
-    store.selectAccount('me');
     store.setPixels(1, 'D', 3, base.D);
     store.blank(1, 'U', 5);
     store.setEnabled(1, true);
@@ -386,31 +316,9 @@ test('char-04: undo and redo belong to the motion — they survive moving betwee
     let steps = 0;
     while (store.undo(2)) steps++;
     assert.equal(steps, OFFICE_ANIMATION_UNDO_LIMIT);
-    // another account (or another window's change) starts a new record
-    store.selectAccount('other');
+    // another outfit's bundle starts a new record
+    store.load(officeFreshSlots());
     assert.equal(store.canUndo(1), false);
-  } finally { store.dispose(); }
-});
-
-test('char-01 · char-07: the motion store says what failed — a failed read starts fresh, a failed write is retried by 다시 저장', () => {
-  const saved = memory();
-  saved.saved.set('bflow:office-animation:1:bad', '{ not json');
-  const store = new OfficeAnimationStore(saved);
-  try {
-    store.selectAccount('bad');
-    assert.equal(store.getState().error, OFFICE_ANIMATION_READ_ERROR);
-    saved.breakWrites(true);
-    store.setEnabled(1, true);
-    assert.equal(store.flush(), false);
-    assert.equal(store.getState().error, OFFICE_ANIMATION_WRITE_ERROR);
-    assert.ok(OFFICE_ANIMATION_WRITE_ERROR.includes('다시 저장') && !OFFICE_ANIMATION_READ_ERROR.includes('다시 저장'));
-    for (const text of [OFFICE_ANIMATION_WRITE_ERROR, OFFICE_ANIMATION_READ_ERROR]) assert.ok(text.includes('이 PC') && !/브라우저|모션|탭을 닫/.test(text), text);
-    // what makes it save is changing a motion — not refreshing the screen ('새로 고치면' read like that)
-    assert.ok(OFFICE_ANIMATION_READ_ERROR.includes('동작을 고치면') && !OFFICE_ANIMATION_READ_ERROR.includes('새로 고치'), OFFICE_ANIMATION_READ_ERROR);
-    saved.breakWrites(false);
-    assert.equal(store.flush(), true, '다시 저장');
-    assert.equal(store.getState().error, '');
-    assert.ok(saved.saved.has('bflow:office-animation:1:bad'));
   } finally { store.dispose(); }
 });
 
@@ -480,24 +388,22 @@ test('char-01: when 처음으로 cannot write over an unreadable save either, it
   assert.equal(store.setArea('D', 1, eye(20)), true);
 });
 
-test('char-12: how my motions reach the others is measured, not sent, and said only when keys are thinned or the drawing is dropped', async () => {
-  assert.equal(officeMotionShareNote(null), '');
-  assert.equal(officeMotionShareNote({ stride: 1, dropped: false }), '');
-  assert.match(officeMotionShareNote({ stride: 4, dropped: false }), /키가 4개에 하나씩만/);
-  assert.match(officeMotionShareNote({ stride: 1, dropped: true }), /직접 그린 동작이 보이지 않아요/);
+test('char-12: to an app from before the drawings lived in the account, a motion too big for one message goes thinned or not at all', async () => {
   const eyes = decodeOfficeEyes(null);
-  const store = new OfficeAnimationStore(memory());
+  const store = new OfficeAnimationStore();
   try {
     store.sample(1, officeDefaultArt());
     store.setEnabled(1, true);
-    assert.deepEqual(await officeMotionShare(eyes, store.getState().slots), { stride: 1, dropped: false });
+    const whole = (await unpackOfficeMotion(await packOfficeMotion(eyes, store.getState().slots))).animation!;
+    assert.deepEqual(Object.keys(whole.getState().slots[1].tracks.D), Object.keys(store.getState().slots[1].tracks.D), 'a small one goes whole');
     // a motion of noise on every frame cannot fit: it is left out for the others
     let seed = 7;
     const noise = () => { const px = createOfficePixels(32, 48); for (let i = 0; i < px.data.length; i++) px.data[i] = i % 4 === 3 ? 255 : (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24; return px; };
     for (const dir of ['D', 'U', 'L', 'R'] as const) for (let frame = 0; frame < 48; frame++) store.setPixels(1, dir, frame, noise());
-    const share = await officeMotionShare(eyes, store.getState().slots);
-    assert.ok(share.dropped || share.stride > 1, JSON.stringify(share));
-    assert.notEqual(officeMotionShareNote(share), '');
+    const packed = await packOfficeMotion(eyes, store.getState().slots);
+    assert.ok(packed.length <= OFFICE_MOTION_BYTES);
+    const left = packed ? (await unpackOfficeMotion(packed)).animation!.getState().slots[1] : null;
+    assert.ok(!left?.enabled || Object.keys(left.tracks.D).length < 48);
   } finally { store.dispose(); }
 });
 

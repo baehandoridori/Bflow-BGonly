@@ -3,8 +3,8 @@
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
  * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql ·
- * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql · 공동 수조 2026-12-21-office-aquarium.sql · 고양이의 기억 2026-12-23-office-cat.sql),
- * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts · 공동 수조는 src/shared/habitat.ts · 고양이는 src/shared/officeCat.ts)다.
+ * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql · 공동 수조 2026-12-21-office-aquarium.sql · 고양이의 기억 2026-12-23-office-cat.sql · 액팅 2026-12-24-office-acts.sql),
+ * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts · 액팅은 src/shared/officeActs.ts · 공동 수조는 src/shared/habitat.ts · 고양이는 src/shared/officeCat.ts)다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
@@ -14,6 +14,8 @@
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { encodeHabitat, isHabitatKind, readHabitatRecord, type HabitatKind, type HabitatRecord } from '../src/shared/habitat';
 import { supabase } from './supabase';
+import { OFFICE_ACTS_PACKED_MAX, OFFICE_ACTS_SAYS, officeActsSaveProblem, readOfficeActsAsk, readOfficeActsSaved, type OfficeActsSaved } from '../src/shared/officeActs';
+import { officeActsPackText, readOfficeActsPacked, type OfficeActsPacked } from './officeActsPacked';
 import {
   OFFICE_KIT_PACKED_MAX, OFFICE_KIT_SAYS, OFFICE_KIT_TEXT_MAX, isOfficeKitPart, officeKitSaveProblem, readOfficeKitAt, readOfficeKitHave, readOfficeKitSaved,
   type OfficeKitPage, type OfficeKitPart, type OfficeKitSaved,
@@ -281,6 +283,22 @@ export function createOfficeServerStore(
       const packed = deflateRawSync(Buffer.from(text as string, 'utf8')).toString('base64');
       if (packed.length > OFFICE_KIT_PACKED_MAX[part as OfficeKitPart]) return refused(OFFICE_KIT_SAYS.big);
       return ask(actorId, 'person', 'office_session_kit_save', { p_user_id: actorId, p_part: part, p_expected: expected, p_data: packed, p_at: at }, readOfficeKitSaved);
+    },
+    /**
+     * 액팅 읽기: 내 조각 전부와 동료들의 지금 입은 것. 줄인 글 그대로 돌려준다 — 동료 것은 그대로 이 PC 에 남기고(officeActsSeen.ts), 화면에 줄 때 푼다.
+     * lane 이 둘인 까닭: 내 것을 읽는 물음과 동료 것을 읽는 물음이 문 앞에서 서로를 밀어내지 않게 한다.
+     */
+    actsRead(actorId: string, value: unknown): Promise<OfficeAnswer<OfficeActsPacked>> {
+      const p_ask = readOfficeActsAsk(value);
+      return ask(actorId, 'auto', 'office_session_acts_read', { p_user_id: actorId, p_ask }, readOfficeActsPacked, p_ask.mine ? 'acts:mine' : 'acts:others');
+    },
+    /** 액팅 한 조각을 저장한다(null 이면 지운다). expected 는 화면이 마지막으로 본 번호(없으면 0) — 어긋나면 conflict. */
+    async actsSave(actorId: string, piece: unknown, expected: unknown, text: unknown, at: unknown): Promise<OfficeAnswer<OfficeActsSaved>> {
+      const problem = officeActsSaveProblem(piece, expected, text, at);
+      if (problem) return refused(problem);
+      const packed = await officeActsPackText(piece as string, text as string | null);
+      if (packed !== null && packed.length > OFFICE_ACTS_PACKED_MAX) return refused(OFFICE_ACTS_SAYS.big);
+      return ask(actorId, 'person', 'office_session_acts_save', { p_user_id: actorId, p_piece: piece, p_expected: expected, p_data: packed, p_at: at }, readOfficeActsSaved);
     },
 
     // 사무실 고양이의 기억(v1.186.0, 서버 글 2026-12-23-office-cat.sql). 누구의 일인지는 세션이 정하므로 계정 id 를 싣지 않는다.

@@ -272,12 +272,13 @@ export class OfficePixelEditor {
     return true;
   }
 
-  pointerMove(x: number, y: number): void {
+  /** jump: 보이는 데(그림판의 '몸 크게')의 밖을 지나 돌아왔다 — 그 사이를 선으로 잇지 않는다. */
+  pointerMove(x: number, y: number, jump = false): void {
     const layer = this.layer(), gesture = this.gesture;
     if (!layer || !gesture) return;
     if (gesture.type === 'stroke') {
       if (x === gesture.lastX && y === gesture.lastY) return;
-      officeDabLine(layer, gesture.lastX, gesture.lastY, x, y, this.size, this.ink(), this.strokeMirror());
+      officeDabLine(layer, jump ? x : gesture.lastX, jump ? y : gesture.lastY, x, y, this.size, this.ink(), this.strokeMirror());
       gesture.lastX = x; gesture.lastY = y;
       this.commit(false);
     } else if (gesture.type === 'marquee') {

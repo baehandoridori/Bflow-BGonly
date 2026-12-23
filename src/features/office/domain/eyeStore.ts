@@ -4,12 +4,14 @@
  * 읽지 못한 저장본을 덮어쓰지 않는다 — '처음으로'(reset)만 그것 대신 새로 시작한다.
  * 되돌리기는 50단계(바꾸기 전의 네 방향 통째를 참조로 기억한다). 막대를 끄는 동안처럼 이어진 바꿈은 한 단계로 모은다(group).
  * 움직이는 그림(동작) 위의 눈은 officeEyesShift 가 머리가 옮겨 간 만큼 함께 옮긴다 — 찾지 못하면 그 그림에는 그리지 않는다.
+ * 넓은 그림(64×64 — domain/officeWide.ts)이면 몸의 자리(가운데 아래)만큼 옮겨 찾고 그린다. 옮긴 만큼(EyeOffset)은 늘 몸을 기준으로 센다.
  */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { fillOfficeRect } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
 import { OFFICE_FACINGS, OFFICE_SPRITE_H as H, OFFICE_SPRITE_W as W, officePoseEmpty } from './officeSprite.ts';
 import { officeKitNoteEdit } from './officeKitEdits.ts';
+import { OFFICE_BODY_X, OFFICE_BODY_Y, isOfficeWide } from './officeWide.ts';
 
 export type EyeArea = {
   x: number; y: number; w: number; h: number;
@@ -229,13 +231,13 @@ type Moved = ReturnType<typeof shift>;
 /** 눈을 그림 위에 그린다. at: 머리가 서 있는 그림에서 옮겨 간 만큼(동작의 그림 — officeEyesShift). */
 function paint(source: OfficePixels, moves: Moved[], at: EyeOffset = STILL) {
   if (!moves.some(Boolean)) return source;
-  const out = { w: source.w, h: source.h, data: source.data.slice() };
+  const out = { w: source.w, h: source.h, data: source.data.slice() }, body = bodyAt(source);
   for (const move of moves) {
     if (!move) continue;
-    const { area, x, y } = move;
-    if (area.fill) fillOfficeRect(out, area.fill, area.x + at.x, area.y + at.y, area.w, area.h);
+    const { area, x, y } = move, left = area.x + at.x + body.x, top = area.y + at.y + body.y;
+    if (area.fill) fillOfficeRect(out, area.fill, left, top, area.w, area.h);
     for (const k in area.pupil) {
-      fillOfficeRect(out, area.pupil[+k], area.x + at.x + (+k % area.w) + x, area.y + at.y + Math.floor(+k / area.w) + y, 1, 1);
+      fillOfficeRect(out, area.pupil[+k], left + (+k % area.w) + x, top + Math.floor(+k / area.w) + y, 1, 1);
     }
   }
   return out;
@@ -246,7 +248,9 @@ export function previewEyes(pixels: OfficePixels, pair: EyePair, dx: number, dy:
 
 /** 서 있는 그림에서 머리가 옮겨 간 점의 수(오른쪽 · 아래가 양수). */
 export type EyeOffset = { x: number; y: number };
-const STILL: EyeOffset = Object.freeze({ x: 0, y: 0 });
+const STILL: EyeOffset = Object.freeze({ x: 0, y: 0 }), WIDE: EyeOffset = Object.freeze({ x: OFFICE_BODY_X, y: OFFICE_BODY_Y });
+/** 그림 안에서 몸(32×48)이 시작하는 자리. */
+const bodyAt = (pixels: OfficePixels) => (isOfficeWide(pixels) ? WIDE : STILL);
 /** 찾아보는 거리: 기본 동작(점프 6점 · 흔들기 4점 · 인사 8점)보다 조금 넉넉하게. */
 const REACH_X = 8, REACH_Y = 10;
 const SHIFTS: readonly EyeOffset[] = (() => {
@@ -265,7 +269,7 @@ const shifts = new WeakMap<OfficePixels, ShiftCache>();
  */
 export function officeEyesShift(base: OfficePixels, frame: OfficePixels, pair: EyePair): EyeOffset | null {
   if (frame === base) return STILL;
-  if (frame.w !== base.w || frame.h !== base.h) return null;
+  if (!isOfficeWide(frame) && (frame.w !== base.w || frame.h !== base.h)) return null;
   const areas = pair.filter((area): area is EyeArea => !!area);
   if (!areas.length) return STILL;
   const last = shifts.get(frame);
@@ -274,16 +278,16 @@ export function officeEyesShift(base: OfficePixels, frame: OfficePixels, pair: E
   const bottom = Math.min(base.h - 1, Math.max(...areas.map((area) => area.y + area.h - 1)) + 1);
   const left = Math.max(0, Math.min(...areas.map((area) => area.x)) - 1);
   const right = Math.min(base.w - 1, Math.max(...areas.map((area) => area.x + area.w - 1)) + 1);
-  const { w, h } = base, from = base.data, to = frame.data;
+  const { w } = base, body = bodyAt(frame), from = base.data, to = frame.data;
   const fits = ({ x: dx, y: dy }: EyeOffset) => {
     for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
-      const i = (y * w + x) * 4, tx = x + dx, ty = y + dy;
-      if (tx < 0 || ty < 0 || tx >= w || ty >= h) {
+      const i = (y * w + x) * 4, tx = x + dx + body.x, ty = y + dy + body.y;
+      if (tx < 0 || ty < 0 || tx >= frame.w || ty >= frame.h) {
         // 그림 밖으로 나간 점: 서 있는 그림에서도 비어 있어야 한다.
         if (from[i + 3]) return false;
         continue;
       }
-      const j = (ty * w + tx) * 4;
+      const j = (ty * frame.w + tx) * 4;
       if (from[i] !== to[j] || from[i + 1] !== to[j + 1] || from[i + 2] !== to[j + 2] || from[i + 3] !== to[j + 3]) return false;
     }
     return true;
@@ -313,7 +317,7 @@ export function officeEyesMark(dir: OfficeFacing, dx: number, dy: number, config
  * at: 머리가 서 있는 그림에서 옮겨 간 만큼(동작의 그림이면 officeEyesShift 의 답). 주지 않으면 서 있는 그림 그대로의 자리다.
  */
 export function eyesPixels(pixels: OfficePixels, dir: OfficeFacing, dx: number, dy: number, config: OfficeEyes = eyeStore.getState(), at: EyeOffset = STILL): OfficePixels {
-  if (pixels.w !== W || pixels.h !== H) return pixels;
+  if ((pixels.w !== W || pixels.h !== H) && !isOfficeWide(pixels)) return pixels;
   const moves = eyesMoves(dir, dx, dy, config);
   if (!moves.some(Boolean)) return pixels;
   const offset = movesMark(moves) + '@' + at.x + ',' + at.y, kept = cache.get(pixels) ?? [];

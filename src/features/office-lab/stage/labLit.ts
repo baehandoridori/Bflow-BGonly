@@ -104,9 +104,10 @@ export interface LabSpriteUniforms {
   map: { value: Texture | null };
   size: { value: Vector2 };
   rot: { value: number };
+  axis?: { value: number };
 }
 
-const SPRITE_VERTEX_HEAD = 'uniform vec2 size; uniform float rot; varying float vLabDepth; varying vec3 vLabRight; varying vec3 vLabUp;';
+const SPRITE_VERTEX_HEAD = 'uniform vec2 size; uniform float rot; uniform float axis; varying float vLabDepth; varying vec3 vLabRight; varying vec3 vLabUp;';
 
 // 세워 둔 판의 기준: 카메라의 오른쪽(수평) · 위 · 카메라 쪽을 보는 면. 빛 계산은 이 판 위의 점에서 한다.
 const SPRITE_NORMAL = [
@@ -119,9 +120,9 @@ const SPRITE_NORMAL = [
 
 // 사무실 스프라이트와 같은 자리 · 같은 깊이(OFFICE_SPRITE_VERTEX 를 옮겨 적음) + 빛 계산용 세계 자리.
 const SPRITE_PROJECT = [
-  'vec2 labQ = vec2(position.x * size.x, (position.y - 0.5) * size.y);',
+  'vec2 labQ = vec2(position.x * size.x, (position.y - 0.5) * size.y + axis);',
   'float labC = cos(rot), labSn = sin(rot);',
-  'labQ = vec2(labQ.x * labC - labQ.y * labSn, labQ.x * labSn + labQ.y * labC) + vec2(0.0, 0.5 * size.y);',
+  'labQ = vec2(labQ.x * labC - labQ.y * labSn, labQ.x * labSn + labQ.y * labC) + vec2(0.0, 0.5 * size.y - axis);',
   'vec4 labA = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
   'vec4 labBB = projectionMatrix * (labA + vec4(labQ, 0.0, 0.0));',
   'vec3 labToward = vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]);',
@@ -133,7 +134,7 @@ const SPRITE_PROJECT = [
   // 빛은 사람 하나를 한 덩어리로 비춘다: 빛의 거리 · 원뿔은 판 가운데(허리 높이) 한 점에서 잰다 — 원뿔 끝이나 가까운 빛이 몸을
   // 반만 비추지 않게. 그림자는 세로로만 달리 보고(앞의 책상이 다리를 가리는 것), 가로로는 판 가운데 · 조금 카메라 쪽에서 본다 —
   // 빛 쪽을 보고 선 내 그림자 판에 내 몸의 반이 가려지지 않게.
-  'vec3 labLightP = labAnchorW + vec3(0.0, 0.5 * size.y, 0.0) + labNormalW * 0.15;',
+  'vec3 labLightP = labAnchorW + vec3(0.0, 0.5 * size.y - axis, 0.0) + labNormalW * 0.15;',
   // 발 언저리는 바닥과 너무 가까워 바닥에 가린 것으로 잘못 읽힌다 — 무릎 높이(0.4칸) 아래는 무릎 높이에서 본다.
   'vec3 labShadowP = labAnchorW + vec3(0.0, max(labQ.y, 0.4), 0.0) + labNormalW * 0.15;',
   'vec4 mvPosition = viewMatrix * vec4(labLightP, 1.0);',
@@ -167,15 +168,15 @@ const SPRITE_NORMAL_MAP = [
 ].join('\n');
 
 // 그림자 판: 빛(그림자를 그리는 카메라) 쪽을 보고 선다. 그래서 그림자는 늘 그 그림의 모양이다.
-const SHADOW_HEAD = 'uniform vec2 size; uniform float rot;';
+const SHADOW_HEAD = 'uniform vec2 size; uniform float rot; uniform float axis;';
 const SHADOW_PROJECT = [
   'vec3 labAnchorW = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;',
   'vec3 labTo = cameraPosition - labAnchorW;',
   'vec2 labH = labTo.xz; float labHl = length(labH); labH = labHl > 1e-4 ? labH / labHl : vec2(0.0, 1.0);',
   'vec3 labRightW = vec3(labH.y, 0.0, -labH.x);',
-  'vec2 labQ = vec2(position.x * size.x, (position.y - 0.5) * size.y);',
+  'vec2 labQ = vec2(position.x * size.x, (position.y - 0.5) * size.y + axis);',
   'float labC = cos(rot), labSn = sin(rot);',
-  'labQ = vec2(labQ.x * labC - labQ.y * labSn, labQ.x * labSn + labQ.y * labC) + vec2(0.0, 0.5 * size.y);',
+  'labQ = vec2(labQ.x * labC - labQ.y * labSn, labQ.x * labSn + labQ.y * labC) + vec2(0.0, 0.5 * size.y - axis);',
   // 그림자 판은 빛에서 조금 먼 쪽(0.3칸)에 세운다 — 빛이 등 뒤에서 와도 그 사람 자신은 자기 그림자에 가리지 않게.
   'vec3 labWorldP = labAnchorW + labRightW * labQ.x + vec3(0.0, 1.0, 0.0) * labQ.y - vec3(labH.x, 0.0, labH.y) * 0.3;',
   'vec4 mvPosition = viewMatrix * vec4(labWorldP, 1.0);',
@@ -203,6 +204,7 @@ export function labSpriteMaterials(look: LabLook, uniforms: LabSpriteUniforms): 
     const shader = raw as unknown as Shader;
     shader.uniforms.size = uniforms.size;
     shader.uniforms.rot = uniforms.rot;
+    shader.uniforms.axis = uniforms.axis ?? { value: 0 };
     shader.uniforms.labNormal = normal;
     injectBands(shader, look);
     shader.vertexShader = shader.vertexShader
@@ -221,14 +223,14 @@ export function labSpriteMaterials(look: LabLook, uniforms: LabSpriteUniforms): 
   const depth = new MeshDepthMaterial({ map: uniforms.map.value, alphaTest: 0.5, side: DoubleSide });
   depth.onBeforeCompile = (raw) => {
     const shader = raw as unknown as Shader;
-    shader.uniforms.size = uniforms.size; shader.uniforms.rot = uniforms.rot;
+    shader.uniforms.size = uniforms.size; shader.uniforms.rot = uniforms.rot; shader.uniforms.axis = uniforms.axis ?? { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${SHADOW_HEAD}`).replace('#include <project_vertex>', SHADOW_PROJECT);
   };
   depth.customProgramCacheKey = () => 'lab-sprite-depth';
   const distance = new MeshDistanceMaterial({ map: uniforms.map.value, alphaTest: 0.5, side: DoubleSide });
   distance.onBeforeCompile = (raw) => {
     const shader = raw as unknown as Shader;
-    shader.uniforms.size = uniforms.size; shader.uniforms.rot = uniforms.rot;
+    shader.uniforms.size = uniforms.size; shader.uniforms.rot = uniforms.rot; shader.uniforms.axis = uniforms.axis ?? { value: 0 };
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${SHADOW_HEAD}`)
       .replace('#include <project_vertex>', SHADOW_PROJECT).replace('#include <worldpos_vertex>', 'vec4 worldPosition = vec4(labWorldP, 1.0);');
   };

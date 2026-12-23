@@ -18,7 +18,7 @@ test('char-01 · cross-01: no save button of its own in any tab — one line in 
   assert.match(panel, /<\/div>\n\n\s*<DecoGroup id="office-char-keep" title="보관">\n\s*\{tab === 'draw' && \(\n\s*<DecoActions>/);
   assert.match(panel, /<CharSaveLine tab=\{tab\} note=\{note\} shared=\{shared\} \/>\n\s*<\/DecoGroup>/);
   // 다시 저장: an accent button, only when the write failed (a failed read points to 처음으로 or starts fresh)
-  assert.match(panel, /const motionWrite = motion === OFFICE_ANIMATION_WRITE_ERROR, eyesWrite = eyes\.failed === 'write' && !!eyes\.error;/);
+  assert.match(panel, /const motionWrite = motion === OFFICE_ACTS_WRITE_ERROR, eyesWrite = eyes\.failed === 'write' && !!eyes\.error;/);
   assert.match(panel, /\{motionWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick=\{\(\) => officeAnimation\.flush\(\)\}>다시 저장<\/button>\}/);
   assert.match(panel, /\{eyesWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick=\{\(\) => eyeStore\.save\(\)\}>다시 저장<\/button>\}/);
   assert.equal(panel.split('다시 저장</button>').length - 1, 2);
@@ -86,7 +86,7 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   // (v1.170.0) 옷장의 읽기는 계정 맞추기와 한 벌이다 — 옷장은 그것을 부른다.
   assert.match(wardrobe, /export function officeReadCloset\(raw: string\): Outfit\[\] \{\n\s*return officeClosetRead\(raw\);/);
   assert.match(read('src/features/office/domain/officeKitMerge.ts'), /return item\.auto === true \? \{ name: item\.name, avatar, auto: true \} : \{ name: item\.name, avatar \};/);
-  assert.match(wardrobe, /return save\(\[\{ name, avatar, auto: true \}, \.\.\.items\], /);
+  assert.match(wardrobe, /if \(!save\(\[\{ name, avatar, auto: true \}, \.\.\.items\], [^\n]*\)\) return false;/);
   assert.match(wardrobe, /item\.name === from \? \{ name, avatar: item\.avatar \} : item/);
   // nothing removes them by itself: no count limit, no slice of the list
   assert.doesNotMatch(wardrobe, /items\.slice\(|\.length > \d+\)/);
@@ -117,32 +117,32 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   const keys = [...drawing.matchAll(/^\s*<\w+[^\n]*?\skey=\{([^}]+\}?)\}|^\s*key=\{([^\n]+)\}$/gm)].map((m) => m[1] ?? m[2]);
   assert.ok(keys.length >= 2, keys.join(' '));
   assert.equal(new Set(keys).size, keys.length, keys.join(' '));
-  // after a change of clothes the sample motions follow (char-03), once — counting only what is kept back and in use
-  assert.match(wardrobe, /const kept = officeAnimation\.follow\(officeArtShown\(next\), before && officeArtShown\(before\)\);\n\s*return kept > 0 \? `직접 그린 동작 \$\{kept\}개는 옛 옷 그대로예요\.` : '';/);
-  assert.match(wardrobe, /const follow = officeFollowOutfit\(avatar, art\.getState\(\)\.avatar\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
-  assert.match(panel, /const follow = officeFollowOutfit\(base, art\.getState\(\)\.avatar\);\n\s*editor\.replaceAll\(base, [\s\S]*?\(follow \? ' ' \+ follow : ''\), OFFICE_OUTFIT_MARK\);/);
+  // each outfit keeps its own motions: putting it on brings its bundle, once, and says so when it has none (char-03)
+  assert.match(wardrobe, /officeActs\.wear\(next, before, name\);\n\s*return bare;/);
+  assert.match(wardrobe, /const bare = officeWearOutfit\(avatar, art\.getState\(\)\.avatar, item\.name\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
+  assert.match(panel, /const without = officeWearOutfit\(base, art\.getState\(\)\.avatar, '기본 캐릭터'\);\n\s*editor\.replaceAll\(base, [\s\S]*?, OFFICE_OUTFIT_MARK\);\n\s*setBare\(without\);/);
+  // what to do about it is one button under the wardrobe, gone once the change of clothes is undone or something is drawn
+  assert.match(panel, /\{bare && plain && \(\n\s*<div className="office-acts-note office-char-bare" role="status">/);
   // char-03: undoing or redoing the change of clothes in the drawing takes the motions along (so '되돌리기로 취소할 수 있어요' is true of both)
-  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeFollowOutfit\(art\.getState\(\)\.avatar\);\n\s*\},/);
+  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*\},/);
   assert.equal((wardrobe + panel).split('OFFICE_OUTFIT_MARK);').length - 1, 2, 'the two changes of clothes carry the mark (the trace does not)');
   assert.doesNotMatch(pane, /OFFICE_OUTFIT_MARK/);
 });
 
 test('char-06 · key-04-char: the motion tab says the key of each motion (Ctrl+1~4), and one name for a motion on the tab and the switch', () => {
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const SLOTS = \['숨쉬기', '동작 1', '동작 2', '동작 3', '동작 4'\];/);
-  assert.match(animator, /\}\} \/>\{SLOTS\[slot\]\} 사용\n/);
+  // (v1.187.0) the names, the words and the keys come from the one list of acts (domain/officeActs.ts)
+  assert.match(animator, /\}\} \/>\{act\.name\} 사용\n/);
   assert.doesNotMatch(animator, /기본 동작/);
-  assert.match(animator, /const keyName = 'Ctrl\+' \+ slot;/);
   // key-04-char: '켜면 사무실에서 Ctrl+N' (not '켜면 Ctrl+N 으로 써요'), and the breathing that is off says it starts when switched on
-  assert.match(animator, /\{slot === 0 \? howTo\(0, enabled\) : <>\{enabled \? '' : '켜면 '\}사무실에서 <kbd>\{keyName\}<\/kbd><\/>\}/);
-  assert.match(animator, /const howTo = \(index: number, on: boolean\) => \(index\n\s*\? `\$\{on \? '' : '켜면 '\}사무실에서 Ctrl\+\$\{index\}`\n\s*: on \? '서 있으면 저절로 해요' : '켜면 서 있을 때 저절로 해요'\);/);
-  assert.match(animator, /title=\{howTo\(index, slots\[index\]\.enabled\)\}/);
+  assert.match(animator, /<span className="office-anim-key">\{enabled \? '' : '켜면 '\}\{act\.when\}\{act\.key && <> <kbd>\{act\.key\}<\/kbd><\/>\}<\/span>/);
+  assert.match(animator, /title=\{\(on \? '' : '켜면 '\) \+ one\.when \+ \(one\.key \? ' ' \+ one\.key : ''\)\}/);
   assert.doesNotMatch(animator, /으로 써요/);
   // the line under the stage can follow the tab (an optional callback: the screen that opens the panel decides what to say)
   const panel = code(ui('OfficeCharPanel.tsx'));
   assert.match(panel, /export type OfficeCharTab = 'draw' \| 'animate' \| 'eyes';/);
   assert.match(panel, /onTab\?: \(tab: OfficeCharTab\) => void;/);
-  assert.match(panel, /const pick = \(next: CharTab\) => \{ setTab\(next\); setStuck\(null\); onTab\?\.\(next\); \};/);
+  assert.match(panel, /const pick = \(next: CharTab, bringing = false\) => \{ setTab\(next\); setStuck\(null\); setBare\(false\); setBring\(bringing\); onTab\?\.\(next\); \};/);
 });
 
 test('char-09 · cross-02: the eye editor is laid out like the other boards — directions, tool names with their letter, many steps of undo, the same colours', () => {
@@ -178,11 +178,9 @@ test('char-10 · char-13: copy and paste say what they carry, and the paste row 
   assert.match(pane, /const unlink = \(key === 'L' \|\| key === 'R'\) && state\.link;\n\s*if \(unlink\) editor\.toggleLink\(\);\n\s*editor\.paste\(unlink \? '‘반대쪽에도 같이’를 껐어요\./);
 });
 
-test('char-04 · char-12 · live-03: the motion tab undoes per motion, measures what reaches the others after a pause, and holds the package while open', () => {
+test('char-04 · live-03: the motion tab undoes per motion and holds the package while open', () => {
   const animator = code(ui('OfficeAnimator.tsx')), eyes = code(ui('OfficeEyes.tsx'));
   assert.match(animator, /history=\{\{ canUndo: anim\.canUndo\(slot\), canRedo: anim\.canRedo\(slot\), undo: \(\) => travel\('undo'\), redo: \(\) => travel\('redo'\) \}\}/);
-  assert.match(animator, /const timer = window\.setTimeout\(\(\) => \{\n\s*officeMotionShare\(eyeStore\.getState\(\), anim\.getState\(\)\.slots\)/);
-  assert.match(animator, /\}, 1000\);\n\s*return \(\) => \{ gone = true; window\.clearTimeout\(timer\); \};\n\s*\}, \[slots\]\);/);
   for (const text of [animator, eyes]) assert.match(text, /useEffect\(\(\) => \{\n\s*officeMotionDrawing\(true\);\n\s*return \(\) => officeMotionDrawing\(false\);\n\s*\}, \[\]\);/);
   assert.match(read('src/features/office/render/BaeMotion.ts'), /this\.unwatchDrawing = watchOfficeMotionDrawing\(\(on\) => this\.sender\?\.hold\(on\)\);/);
   assert.match(read('src/features/office/domain/officeMotion.ts'), /this\.nextGaze = Date\.now\(\) \+ Math\.max\(2000, \(this\.viewers \+ 1\) \* 200\);/);
@@ -221,9 +219,9 @@ test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-s
   // the motion board is sized by the panel and, on a low office screen, kept small enough to see the time row with it —
   // by the height of the office screen the panel measures (not the window's)
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const size = officeAnimationBoard\(useOfficePanelFit\(\)\.board, viewHeight\);/);
-  assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0 \}: \{ art: OfficeArtStore; viewHeight\?: number \}\)/);
-  assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} \/>/);
+  assert.match(animator, /const size = officeAnimationBoard\(useBoardRoom\(host, roomy\), viewHeight, roomy\);/);
+  assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0, bring = false \}: \{ art: OfficeArtStore; viewHeight\?: number; bring\?: boolean \}\)/);
+  assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} bring=\{bring\} \/>/);
   assert.match(ui('OfficePanelSize.tsx'), /return \{ width, wide, canWiden, dragging: dragWidth !== null, fit, viewHeight, style, className, toggle, gripRef, grip \};/);
   assert.doesNotMatch(animator, /innerHeight|addEventListener\('resize'/);
   // the per-tab widths are gone from the styles

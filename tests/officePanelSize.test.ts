@@ -532,9 +532,10 @@ test('the drawing board really is drawn at the size it is handed: the size goes 
   // the smallest dot is 2 unless asked (the 256-wide monitor doodle asks for 1 in a small window — ui/OfficeSpotPanel.tsx)
   // (props without a default may follow — the 동작 탭's history, v1.169.0 점검 — but these two keep their defaults)
   assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = fine \? FINE_MAX : BOARD_MAX, minCell = 2(?:, \w+)* \}: OfficePixelPaneProps\)/);
-  assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} least=\{minCell\} \/>/);
+  assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} least=\{minCell\} guide=\{guide\} \/>/);
   assert.equal(pane.match(/<Board /g)?.length, 1);
-  assert.match(pane, /const cell = Math\.max\(least, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, w\), max\.h \/ Math\.max\(1, h\)\)\)\);/);
+  // (v1.187.0) the part of the picture the board shows — the whole picture unless the 동작 탭 asks for the body only
+  assert.match(pane, /const view = guide\?\.view \?\? \{ x: 0, y: 0, w, h \};\n\s*const cell = Math\.max\(least, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, view\.w\), max\.h \/ Math\.max\(1, view\.h\)\)\)\);/);
 });
 
 test('sample pictures and arrow keys follow the big layout: whole-step scales, and up · down move by the columns really laid out', () => {

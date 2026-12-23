@@ -11,6 +11,7 @@ import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimat
 import { createOfficePixels } from '../src/features/office/domain/officePixels.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
+import { officeNarrow } from '../src/features/office/domain/officeWide.ts';
 import type { OfficeFacing } from '../src/shared/officeLayout.ts';
 import { OFFICE_ANIMATOR_HELP, officeAnimatorKey } from '../src/features/office/domain/officeAnimatorKeys.ts';
 import type { OfficeAnimatorAct, OfficeAnimatorPlace } from '../src/features/office/domain/officeAnimatorKeys.ts';
@@ -18,7 +19,7 @@ import type { OfficeAnimatorAct, OfficeAnimatorPlace } from '../src/features/off
 const base = officeDefaultArt();
 /** 번호로 알아보는 그림. */
 const shade = (n: number): OfficePixels => { const px = createOfficePixels(32, 48); px.data.set([n, 0, 0, 255], 0); return px; };
-const mark = (px: OfficePixels) => px.data[0];
+const mark = (px: OfficePixels) => officeNarrow(px).data[0];
 function fresh(keys: Record<number, number | null> = {}, length = 12, dir: OfficeFacing = 'D') {
   const store = new OfficeAnimationStore(null);
   store.setLength(1, length);
@@ -62,7 +63,7 @@ test('여러 키를 복사하면 간격을 지켜 다른 방향에 붙고, 첫 �
   assert.equal(mark(store.pixels(1, 'U', 7, base)), 2);
   assert.deepEqual(keysOf(store), [0, 4, 6, 9], '복사한 쪽은 그대로');
   // 복사한 그림을 뒤에 고쳐도 붙인 것은 달라지지 않는다(그림을 나눠 갖지 않는다)
-  clip.keys[1].pixels!.data[0] = 77;
+  clip.keys[1].pixels!.data.fill(77);
   assert.equal(mark(store.pixels(1, 'U', 7, base)), 2);
 });
 
@@ -73,7 +74,7 @@ test('키가 아닌 칸 하나를 복사하면 그 칸에 보이는 그림이 �
   assert.equal(store.copyKeys(1, 'D', 12, 14, base), null);
   assert.equal(store.copyKeys(1, 'D', 8, 30, base)!.span, 4, '고른 끝이 길이를 넘으면 길이까지만');
   // 아무 키도 없는 방향은 서 있는 그림이 담긴다
-  assert.deepEqual(Array.from(store.copyKeys(1, 'L', 0, 0, base)!.keys[0].pixels!.data), Array.from(base.L.data));
+  assert.deepEqual(officeNarrow(store.copyKeys(1, 'L', 0, 0, base)!.keys[0].pixels!), base.L);
 });
 
 test('48칸을 넘는 키는 붙이지 않고 몇 개인지 알린다', () => {
