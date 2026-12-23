@@ -3,6 +3,7 @@ import { createCrazyBot } from '../../src/features/office/crazy/bots/brain.ts';
 import type { CrazyBot } from '../../src/features/office/crazy/bots/brain.ts';
 import { crazyRoom } from '../../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom } from '../../src/features/office/crazy/crazyRoom.ts';
+import type { CrazyStyle } from '../../src/features/office/crazy/crazyStyles.ts';
 import type { CrazyGame, CrazyWatcher } from '../../src/features/office/crazy/online/crazyGame.ts';
 import { CrazyParty } from '../../src/features/office/crazy/online/crazyParty.ts';
 import type { CrazyPartyEnd } from '../../src/features/office/crazy/online/crazyParty.ts';
@@ -32,6 +33,8 @@ export class Pc {
   cut = false;
   frozen = false;
   sent = 0;
+  /** 들어올 때의 방귀와 치장. */
+  style: CrazyStyle = { hue: 0, toot: 0 };
   /** 이 사람은 연습 상대처럼 생각하며 키를 누른다. 거짓이면 가만히 서 있다. */
   plays = true;
   watcher: CrazyWatcher = { mended() {}, stepped() {} };
@@ -46,7 +49,7 @@ export class Pc {
 
   private options(name: string, rules: string) {
     return {
-      me: this.who, user: this.user, name, kit: 'spray' as const, style: { hue: 0, toot: 0 }, rules,
+      me: this.who, user: this.user, name, kit: 'spray' as const, style: this.style, rules,
       send: (note: CrazyNote) => this.net.post(this, note), onRoom: (room: CrazyRoom) => { this.rooms.push(room); }, onGame: (game: CrazyGame) => { this.games.push(game); },
       onEnd: (why: CrazyPartyEnd) => { this.ended = why; }, soon: (ms: number) => { this.due = Math.min(this.due || Infinity, this.net.now + ms); },
     };

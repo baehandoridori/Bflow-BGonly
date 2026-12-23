@@ -5,7 +5,7 @@
  * 방은 두 가지다. 로비에서 만들거나 들어간 방은 **인터넷 방**이라(online/crazySession.ts) 동료가 들어올 수 있고, 둘 이상이면 판도 인터넷으로 한다.
  * '바로 시작' 이거나 · 한 키보드로 둘이 하거나 · 통로를 쓸 수 없으면 **이 PC 안에서만 하는 방**이고 아무것도 보내지 않는다. 혼자 연습 상대와 하는
  * 판은 인터넷 방에서도 이 PC 안에서만 돈다. 새 방은 먼저 이 PC 안의 방으로 보이고, 통로가 열리면 그 방이 그대로 인터넷 방이 된다.
- * 이 PC 에 남기는 것은 조절판 · 각도 · 소리 · 고른 방귀뿐이다(crazyPrefs.ts).
+ * 이 PC 에 남기는 것은 조절판 · 각도 · 소리 · 고른 방귀와 치장이다(crazyPrefs.ts). 치장을 여는 일의 셈만 사무실 기록에 더한다(crazyCloset.ts).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties } from 'react';
@@ -13,12 +13,14 @@ import { useMotionPref } from '@/hooks/useMotionPref';
 import { createSeed } from '../../../playground/arcade/games/prng';
 import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette, officeDefaultPaletteFor } from '../../domain/officeSprite';
 import type { OfficeArt, OfficePalette } from '../../domain/officeSprite';
+import { CrazyCloset } from '../crazyCloset';
 import { loadCrazyPrefs, saveCrazyPrefs } from '../crazyPrefs';
 import type { CrazyPrefs } from '../crazyPrefs';
 import { changeCrazyRoom, crazyCompany, crazyEntry, crazyRoom, crazySetup, crazyUnplug } from '../crazyRoom';
 import type { CrazyOrder, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
-import { CRAZY_HUES } from '../crazyStyles';
+import { CRAZY_HUES, dressed } from '../crazyStyles';
 import { crazyTuned } from '../crazyTuned';
+import { JET, crazySetOf, openedWear, readCrazyWear } from '../crazyWear';
 import type { CrazyGame as CrazyNetGame } from '../online/crazyGame';
 import type { CrazyAd } from '../online/crazyRooms';
 import { CRAZY_END_WORDS, CrazySession, crazyPort } from '../online/crazySession';
@@ -26,6 +28,7 @@ import type { CrazySessionEnd, CrazySessionOptions, CrazySessionView } from '../
 import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { crazyCast } from '../render/crazyCast';
+import { styleHue } from '../render/gasHues';
 import type { CrazySetup } from '../rules/create';
 import { readCrazyTune } from '../rules/tune';
 import type { CrazyTune } from '../rules/types';
@@ -68,8 +71,10 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
   const joining = 'room' in order, quick = 'quick' in order && order.quick;
   const [prefs, setPrefs] = useState(loadCrazyPrefs), [air, setAir] = useState<CrazyAir | null>(null), [notice, setNotice] = useState<string>();
   const [port] = useState(() => (me.user && !quick ? crazyPort() : null));
+  /** 이 계정이 연 치장과, 그 가운데 이 PC 에서 입어 둔 차림(이 계정이 아직 못 연 조각은 벗긴다). */
+  const [closet] = useState(() => new CrazyCloset(me.user)), styles = prefs.styles.map((style) => dressed(style, openedWear(closet.counts, readCrazyWear(style.wear))));
   /** 이 PC 안의 방. 남의 방에 들어가는 동안에는 없다. */
-  const [local, setLocal] = useState<CrazyRoom | null>(() => ('room' in order ? null : crazyRoom(order, me.name, prefs.styles, port ? 0 : undefined, crazyTuned(prefs.tune))));
+  const [local, setLocal] = useState<CrazyRoom | null>(() => ('room' in order ? null : crazyRoom(order, me.name, styles, port ? 0 : undefined, crazyTuned(prefs.tune))));
   /** 열거나 들어갈 인터넷 방. 이 PC 안에서만 하면 null 이다. */
   const [door, setDoor] = useState<'new' | CrazyAd | null>(() => ('room' in order ? order : port ? 'new' : null)), [session, setSession] = useState<CrazySession | null>(null);
   const view = useSyncExternalStore(session?.watch ?? noWatch, session?.look ?? noLook, session?.look ?? noLook), room = session ? view.room : local;
@@ -106,12 +111,12 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
       // 나만 있던 방이면 쫓아내지 않는다. 그 방 그대로 이 PC 안에서 이어 한다.
       const last = made?.view, mine = last ? last.leading && last.others === 0 : door === 'new';
       if (!mine) { latest.current.onExit(CRAZY_END_WORDS[why]); return; }
-      setLocal((old) => crazyCompany(last?.room ? crazyUnplug(last.room, prefs.styles[1]) : old!));
+      setLocal((old) => crazyCompany(last?.room ? crazyUnplug(last.room, styles[1]) : old!));
       setSession(null); setDoor(null); setNotice(why === 'spent' ? CLOSED.spent : CLOSED.off);
       setGame((old) => (old?.net ? null : old));
     };
     if (!port || !me.user) { end('off'); return undefined; }
-    const options: CrazySessionOptions = { port, me: { user: me.user, name: me.name, kit: 'spray', style: prefs.styles[0] }, onEnd: end };
+    const options: CrazySessionOptions = { port, me: { user: me.user, name: me.name, kit: 'spray', style: styles[0] }, onEnd: end };
     void (door === 'new' ? CrazySession.open(options, () => latest.current.local!) : CrazySession.join(options, door.room, door.rules)).then((got) => {
       if (typeof got === 'string') end(got);
       else if (gone) got.leave();
@@ -140,9 +145,9 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
   const tune = useMemo(() => readCrazyTune(room?.tune), [room?.tune]);
   const retune = (next: CrazyTune) => { keep({ ...prefs, tune: next }); change({ type: 'tune', tune: crazyTuned(next) }); };
   /** 옆 사람을 부른다. 한 키보드로 둘이 하면 이 PC 안에서만 하는 방이다. */
-  const pair = () => { setLocal(changeCrazyRoom(crazyUnplug(view.room!, prefs.styles[1]), { type: 'guest' })); setSession(null); setDoor(null); setNotice(CLOSED.pair); };
+  const pair = () => { setLocal(changeCrazyRoom(crazyUnplug(view.room!, styles[1]), { type: 'guest' })); setSession(null); setDoor(null); setNotice(CLOSED.pair); };
 
-  const { hue } = (room?.seats.find((seat) => seat?.kind === 'me')?.style ?? prefs.styles[0]), { dark, light, ink } = CRAZY_HUES[hue];
+  const own = room?.seats.find((seat) => seat?.kind === 'me')?.style ?? styles[0], hue = styleHue(own), { dark, light, ink } = crazySetOf(own.wear, JET) ?? CRAZY_HUES[own.hue];
   useEffect(() => { air?.dye(hue); }, [air, hue]);
 
   /** 지금 도는, 내 자리가 있는 인터넷 판. */
@@ -181,13 +186,13 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
       <CrazyAirLayer reduce={reduce} onAir={setAir} />
       {game
         ? <CrazyPlay
-            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} air={air} known={known.current} skill={room?.skill ?? 1} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep} tune={tune} onTune={retune}
+            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} air={air} known={known.current} closet={closet} skill={room?.skill ?? 1} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep} tune={tune} onTune={retune}
             online={game.net && session ? { session, game: game.net, cut: view.cut } : undefined} visitors={game.net ? 0 : view.others}
             onAgain={() => { session?.alone(true); return !session || session.view.playing; }} onLeave={toRoom}
             onDone={(winner) => { if (session) session.settle(winner); else change({ type: 'end', winner }); }}
           />
         : room?.seats.some((seat) => seat?.kind === 'me')
-          ? <CrazyRoomScreen key={turn} room={room} live={live} notice={notice} change={change} artOf={artOf} air={air} back={back} prefs={prefs} onPrefs={keep} onLeave={() => onExit()} onStart={start} />
+          ? <CrazyRoomScreen key={turn} room={room} live={live} notice={notice} change={change} artOf={artOf} air={air} back={back} prefs={prefs} onPrefs={keep} closet={closet} onLeave={() => onExit()} onStart={start} />
           : <Waiting name={joining ? order.title : ''} onStop={() => onExit()} />}
     </div>
   );

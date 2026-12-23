@@ -6,7 +6,7 @@
 import { nextRandom } from '../../playground/arcade/games/prng.ts';
 import type { CrazySkill } from './bots/brain.ts';
 import { CRAZY_TEAM_NAMES } from './crazyHud.ts';
-import { CRAZY_STYLES } from './crazyStyles.ts';
+import { CRAZY_STYLES, sameCrazyStyle } from './crazyStyles.ts';
 import type { CrazyStyle } from './crazyStyles.ts';
 import type { CrazyTuned } from './crazyTuned.ts';
 import type { CrazySetup } from './rules/create.ts';
@@ -95,7 +95,7 @@ const STAFF: readonly (readonly [name: string, kit: CrazyKit, hue: number, toot:
   ['뿡대리', 'mask', 0, 0], ['가스과장', 'sande', 2, 2], ['구린내차장', 'poop', 3, 3], ['뿌직인턴', 'mask', 1, 3], ['방구부장', 'spray', 0, 1], ['트림주임', 'mask', 4, 2], ['똥실장', 'poop', 3, 1],
 ];
 
-/** styles 는 나와 옆 사람의 방귀 색과 소리, bots 는 처음에 넣어 둘 연습 상대의 수(바로 판으로 가면 정원까지 채운다), tune 은 이 PC 의 조절판에서 바꿔 둔 것이다. */
+/** styles 는 나와 옆 사람의 방귀 색과 소리와 입은 것, bots 는 처음에 넣어 둘 연습 상대의 수(바로 판으로 가면 정원까지 채운다), tune 은 이 PC 의 조절판에서 바꿔 둔 것이다. */
 export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES, bots = FIRST_BOTS, tune?: CrazyTuned): CrazyRoom {
   let room: CrazyRoom = {
     title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, tune, chat: [], said: 0, guest: styles[1],
@@ -176,7 +176,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'kit': return !seat || seat.kit === action.kit ? room : sit(room, action.at, { ...seat, kit: action.kit });
     case 'style': {
       const { style } = action;
-      if (!seat || (seat.style.hue === style.hue && seat.style.toot === style.toot)) return room;
+      if (!seat || sameCrazyStyle(seat.style, style)) return room;
       return sit(seat.kind === 'guest' ? { ...room, guest: style } : room, action.at, { ...seat, style });
     }
     case 'map': return room.map === action.map ? room : unready({ ...room, map: action.map });

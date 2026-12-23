@@ -4,7 +4,7 @@
  */
 import { CRAZY_CELLS, CRAZY_H, CRAZY_W, GAS } from '../rules/types.ts';
 import type { CrazyMatch } from '../rules/types.ts';
-import { GAS_TABLE, POOP_TONES, RAINBOW, gasTable } from './gasHues.ts';
+import { CEL, CEL_LOOK, CHUNK, FIRST_BAND, GAS_LOOK, GAS_TABLE, POOP_TONES, RAINBOW, gasTable } from './gasHues.ts';
 import { crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
 
@@ -36,7 +36,7 @@ export class CpuGas implements CrazyGas {
   /** 그 칸에 마지막으로 있던 방귀가 응가 가스인지(색). */
   private readonly poopy = new Uint8Array(CRAZY_CELLS);
   private time = 0;
-  private sheet: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; image: ImageData } | null = null;
+  private sheet: { canvas: HTMLCanvasElement; g: CanvasRenderingContext2D; image: ImageData; /** 도트마다 무엇이 찍혔는지: 0 빈 데, 1 · 2 셀화의 밝은 톤 · 어두운 톤, 3 다른 방귀. */ mark: Uint8Array } | null = null;
 
   step(dt: number, match: CrazyMatch, hues?: readonly number[]): void {
     readGasField(match, this.field, hues);
@@ -121,7 +121,7 @@ export class CpuGas implements CrazyGas {
         u[k] += (tu * N - u[k]) * pull; v[k] += (tv * N - v[k]) * pull;
         // 무지개는 뿜는 곳과 새로 차는 곳에서만 물들고, 그 뒤로는 흐름에 실려 간다.
         if (hue[cell] !== RAINBOW) c[k] = hue[cell];
-        else if (a[k] < 0.3 || stain > 0.2 || c[k] <= RAINBOW) c[k] = gasTable(RAINBOW, (x0 + i) / N * 0.21 + (y0 + j) / N * 0.17 - time * 0.9);
+        else if (a[k] < 0.3 || stain > 0.2 || c[k] < FIRST_BAND) c[k] = gasTable(RAINBOW, (x0 + i) / N * 0.21 + (y0 + j) / N * 0.17 - time * 0.9);
         a[k] += (full - a[k]) * (1 - (1 - fill) ** frames); s[k] += (dye - s[k]) * (1 - (1 - stain) ** frames);
       }
     }
@@ -192,17 +192,23 @@ export class CpuGas implements CrazyGas {
       canvas.width = w; canvas.height = h;
       const pen = canvas.getContext('2d');
       if (!pen) return;
-      this.sheet = { canvas, g: pen, image: pen.createImageData(w, h) };
+      this.sheet = { canvas, g: pen, image: pen.createImageData(w, h), mark: new Uint8Array(w * h) };
     }
-    const { canvas, g: pen, image } = this.sheet!, d = image.data, { a, s, c, time } = this, { state, hue } = this.field;
-    d.fill(0);
+    const { canvas, g: pen, image, mark } = this.sheet!, d = image.data, { a, s, c, time } = this, { state, hue } = this.field;
+    let lined = false;
+    d.fill(0); mark.fill(0);
     for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
       const gx = (px + 0.5) * N / 32 + 0.5, gy = (py + 0.5) * N / cellH + 0.5, i = gx | 0, j = gy | 0, k = at(i, j);
       const cx = px >> 5, cz = (py / cellH) | 0, cell = cz * CRAZY_W + cx, hot = state[cell * 4 + 1] > 0;
       if (state[cell * 4] || (!hot && a[k] + a[k + 1] + a[k + W] + a[k + W + 1] < 0.08)) continue;
       const fx = gx - i, fy = gy - j, m0 = (1 - fx) * (1 - fy), m1 = fx * (1 - fy), m2 = (1 - fx) * fy, m3 = fx * fy;
-      const den = a[k] * m0 + a[k + 1] * m1 + a[k + W] * m2 + a[k + W + 1] * m3, dye = s[k] * m0 + s[k + 1] * m1 + s[k + W] * m2 + s[k + W + 1] * m3;
-      const wx = px / 32, wz = py / cellH;
+      let den = a[k] * m0 + a[k + 1] * m1 + a[k + W] * m2 + a[k + W + 1] * m3, dye = s[k] * m0 + s[k + 1] * m1 + s[k + W] * m2 + s[k + W + 1] * m3;
+      const wx = px / 32, wz = py / cellH, color = den > 0.05 ? c[densest(a, k)] : gasTable(hue[cell], wx * 0.21 + wz * 0.17 - time * 0.9), { full, look } = GAS_LOOK[color], poopy = this.poopy[cell] > 0;
+      // 깨진 화면: 네 점씩 뭉쳐 한 네모의 가운데를 읽는다.
+      if (look === CHUNK && !poopy) {
+        const bx = ((px & ~3) + 2) * N / 32 + 0.5, by = Math.min(h - 1, (py & ~3) + 2) * N / cellH + 0.5, p = bx | 0, q = by | 0, at0 = at(p, q), u = bx - p, v = by - q, n0 = (1 - u) * (1 - v), n1 = u * (1 - v), n2 = (1 - u) * v, n3 = u * v;
+        den = a[at0] * n0 + a[at0 + 1] * n1 + a[at0 + W] * n2 + a[at0 + W + 1] * n3; dye = s[at0] * n0 + s[at0 + 1] * n1 + s[at0 + W] * n2 + s[at0 + W + 1] * n3;
+      }
       let q = den * (1 + 0.12 * Math.sin(wx * 2.3 + time * 0.9) * Math.sin(wz * 2.9 - time * 0.7) + 0.08 * Math.sin((wx + wz) * 4.1 + time * 1.3));
       // 위험한 칸은 늘 꽉 차 보이고(가장자리 두세 점만 일렁인다), 위험이 끝난 방귀는 늘 옅다.
       if (hot) {
@@ -211,11 +217,24 @@ export class CpuGas implements CrazyGas {
         const age = state[cell * 4 + 1] === GAS.poop ? this.field.flow[cell * 4 + 3] : state[cell * 4 + 2];
         if (edge + 1.4 * Math.sin((px + py) * 0.5 + time * 9) > 1.6) q = Math.max(q, 0.6 * Math.min(1, age * 12));
       } else q = Math.min(q, 0.32);
-      if (q < 0.16 || (q < 0.22 && ((px + py) & 1))) continue;
-      const m = dye / Math.max(0.12, den), color = den > 0.05 ? c[densest(a, k)] : gasTable(hue[cell], wx * 0.21 + wz * 0.17 - time * 0.9), tone = (this.poopy[cell] ? POOP_TONES : GAS_TABLE[color])[m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3], o = (py * w + px) * 4;
-      d[o] = tone[0]; d[o + 1] = tone[1]; d[o + 2] = tone[2]; d[o + 3] = q < 0.33 ? 92 : q < 0.56 ? 158 : 214;
+      if (q < 0.16 || (q < 0.22 && look !== CHUNK && ((px + py) & 1))) continue;
+      const m = dye / Math.max(0.12, den), step = m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3, tone = (poopy ? POOP_TONES : GAS_TABLE[color])[step], cel = look === CEL && !poopy, o = (py * w + px) * 4;
+      d[o] = tone[0]; d[o + 1] = tone[1]; d[o + 2] = tone[2]; d[o + 3] = cel ? (q < 0.33 ? CEL_LOOK.thin : CEL_LOOK.thick) : q < 0.33 ? 92 : q < 0.56 ? 158 : poopy ? 214 : full;
+      mark[o >> 2] = cel ? (step < 2 ? 1 : 2) : 3; lined ||= cel;
     }
+    if (lined) this.outline(d, mark, w, h);
     pen.putImageData(image, 0, 0);
     g.drawImage(canvas, x, y);
+  }
+
+  /** 셀화의 선: 덩이의 가장자리는 진한 파랑, 그늘의 가장자리는 옅은 파랑 색연필. gasGpu.ts 의 dots 와 같은 셈이다. */
+  private outline(d: Uint8ClampedArray, mark: Uint8Array, w: number, h: number): void {
+    for (let i = 0, y = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+      const me = mark[i];
+      if (me === 0 || me === 3) continue;
+      const left = x > 0 ? mark[i - 1] : me, right = x + 1 < w ? mark[i + 1] : me, up = y > 0 ? mark[i - w] : me, down = y + 1 < h ? mark[i + w] : me;
+      const color = !left || !right || !up || !down ? CEL_LOOK.rim : ((right !== me && right !== 3) || (down !== me && down !== 3)) && (x + y) % 3 !== 0 ? CEL_LOOK.fold : null;
+      if (color) { const o = i * 4; d[o] = color[0]; d[o + 1] = color[1]; d[o + 2] = color[2]; d[o + 3] = 255; }
+    }
   }
 }

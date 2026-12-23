@@ -103,6 +103,7 @@ export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onR
       <div className="cz-tuner-body">
         <section aria-label="바로 해 보기">
           <h3>눌러서 받기</h3>
+          <p className="cz-note">여기 단추를 쓴 판은 치장의 도전과제로 세지 않아요.</p>
           <div className="cz-gifts">
             {[...CRAZY_ITEMS].map(([item, { art, name }]) => <button key={item} type="button" onClick={() => onGive([item], 1)} aria-label={`${name} 받기`} title={name}><CrazyIcon name={art} /></button>)}
           </div>

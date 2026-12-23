@@ -6,7 +6,8 @@ import { airDot } from '../src/features/office/crazy/render/crazyAir.ts';
 import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import { CpuGas } from '../src/features/office/crazy/render/gasCpu.ts';
 import { CRAZY_HUES } from '../src/features/office/crazy/crazyStyles.ts';
-import { BANDS, GAS_TABLE, RAINBOW, gasColors, gasHues, gasSwatch, gasTable } from '../src/features/office/crazy/render/gasHues.ts';
+import { CRAZY_SETS } from '../src/features/office/crazy/crazyWear.ts';
+import { BANDS, CEL, CHUNK, FIRST_BAND, GAS_LOOK, GAS_TABLE, RAINBOW, WORN_HUE, gasColors, gasHues, gasSwatch, gasTable, styleHue } from '../src/features/office/crazy/render/gasHues.ts';
 import { crazyGasField, readGasField } from '../src/features/office/crazy/render/gasShapes.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
@@ -110,18 +111,39 @@ test('응가 가스와 조여 온 방귀는 끝날 때까지 짙다', () => {
 const light = ([r, g, b]: readonly number[]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
 
 test('어느 색 방귀든 밝은 것부터 네 단이고, 단마다의 밝기가 초록 방귀와 비슷하다 — 색 때문에 덜 위험해 보이지 않게', () => {
-  assert.equal(GAS_TABLE.length, 15); // 초록 · 분홍 · 보라 · 불 · 무지개(자리만) · 파랑 팀 · 빨강 팀, 그리고 무지개의 띠 여덟
+  // 초록 · 분홍 · 보라 · 불 · 무지개(자리만) · 파랑 팀 · 빨강 팀, 그다음이 치장한 줄기 일곱, 그리고 무지개의 띠 여덟
+  assert.deepEqual([WORN_HUE, FIRST_BAND, GAS_TABLE.length], [7, 7 + CRAZY_SETS.length, 7 + CRAZY_SETS.length + BANDS]);
   const green = GAS_TABLE[0].map(light);
   for (const [i, tones] of GAS_TABLE.entries()) {
+    if (i >= WORN_HUE && i < FIRST_BAND) continue; // 치장은 밝기 대신 짙기로 또렷하다(아래 시험)
     const steps = tones.map(light);
     assert.equal(steps.length, 4);
     for (let n = 1; n < 4; n++) assert.ok(steps[n] < steps[n - 1] - 0.08, `${i}: ${steps.map((v) => v.toFixed(2))}`);
     steps.forEach((step, n) => assert.ok(Math.abs(step - green[n]) < 0.2, `${i} ${n}: ${step.toFixed(2)} ${green[n].toFixed(2)}`));
   }
   // 무지개는 자리에 따라 여덟 띠를 돈다.
-  assert.deepEqual(Array.from({ length: 16 }, (_, i) => gasTable(RAINBOW, i / 8 - 1)), [...Array(2)].flatMap(() => [7, 8, 9, 10, 11, 12, 13, 14]));
+  assert.deepEqual(Array.from({ length: 16 }, (_, i) => gasTable(RAINBOW, i / 8 - 1)), [...Array(2)].flatMap(() => Array.from({ length: BANDS }, (_, i) => FIRST_BAND + i)));
   assert.equal(gasTable(2, 0.9), 2);
   assert.ok(gasColors(1).length === 3 && gasColors(RAINBOW).length === 8 && [...gasColors(1), ...gasColors(RAINBOW)].every((hex) => /^#[0-9a-f]{6}$/.test(hex)));
+});
+
+test('치장한 줄기도 여느 방귀만큼은 짙고, 밝은 톤에서 어두운 톤으로 간다', () => {
+  for (const [n, { id }] of CRAZY_SETS.entries()) {
+    const at = WORN_HUE + n, steps = GAS_TABLE[at].map(light);
+    assert.ok(steps[0] > steps[3] + 0.1, `${id}: ${steps.map((v) => v.toFixed(2))}`);
+    assert.ok(steps.every((step, i) => i === 0 || step <= steps[i - 1]), id);
+    assert.ok(GAS_LOOK[at].full >= GAS_LOOK[0].full, id);
+    assert.equal(GAS_LOOK[at].look, id === 'rough' ? CEL : id === 'error' ? CHUNK : 0, id);
+  }
+  assert.ok(GAS_LOOK.every(({ look }, i) => look === 0 || (i >= WORN_HUE && i < FIRST_BAND)));
+});
+
+test('방귀 줄기를 입으면 그 벌의 색이 고른 색보다 먼저고, 팀전에서는 그것보다 팀 색이 먼저다', () => {
+  const hues = CRAZY_SETS.map((_, n) => styleHue({ hue: 3, toot: 0, wear: [0, 0, n + 1, 0] }));
+  assert.deepEqual(hues, CRAZY_SETS.map((_, n) => WORN_HUE + n));
+  assert.deepEqual([styleHue({ hue: 3, toot: 0, wear: [1, 1, 0, 1] }), styleHue({ hue: 3, toot: 0 }), styleHue()], [3, 3, 0]);
+  assert.deepEqual(gasHues(arena(2), hues), hues.slice(0, 2));
+  assert.deepEqual(gasHues(arena(4, { mode: 'team', teams: [0, 1, 1, 0] }), hues), [5, 6, 6, 5]);
 });
 
 test('팀전에서는 고른 색보다 팀 색이 먼저다', () => {
@@ -156,7 +178,7 @@ test('무지개 방귀는 한 줄기 안에서도 여러 색이 흐른다', () =
   match.balloons.push({ id: match.nextId++, owner: 0, x: 7, z: 6, from: 0, at: 1, reach: 5, pass: 0 });
   for (let i = 0; i < 24; i++) { run(match, 1); gas.step(1 / 60, match, [RAINBOW, 0]); }
   const seen = new Set(Array.from({ length: 11 }, (_, i) => gas.hue(cellOf(2 + i, 6))));
-  assert.ok(seen.size >= 3 && [...seen].every((table) => table >= 7), [...seen].join());
+  assert.ok(seen.size >= 3 && [...seen].every((table) => table >= FIRST_BAND), [...seen].join());
 });
 
 test('색 견본: 그 색의 방귀를 한 줌 떠 놓은 것이라, 제 색표의 네 단이 모두 보이고 무지개만 여러 띠가 섞인다', () => {

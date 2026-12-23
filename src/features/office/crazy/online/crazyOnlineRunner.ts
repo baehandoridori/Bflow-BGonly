@@ -20,7 +20,7 @@ const BEHIND = 20;
 /** 내 자리가 연습 상대의 손에 있다고 알리기까지(ms). 돌아오자마자 돌려받는 동안에는 알리지 않는다. */
 const LOST = 700;
 
-export interface CrazyOnlineOptions extends Pick<CrazyRunnerOptions, 'canvas' | 'looks' | 'mine' | 'sound' | 'onHud' | 'onPhase' | 'onPick'> {
+export interface CrazyOnlineOptions extends Pick<CrazyRunnerOptions, 'canvas' | 'looks' | 'mine' | 'sound' | 'onHud' | 'onPhase' | 'onPick' | 'onEvents'> {
   session: CrazySession;
   game: CrazyGame;
   /** 제 사람이 비워서 연습 상대가 잇고 있는 자리들. */
@@ -70,7 +70,7 @@ export class CrazyOnlineRunner {
   private readonly watcher: CrazyWatcher = {
     mended: (replayed) => this.show.mended(this.options.game.sync.show, replayed),
     stepped: (events) => {
-      const { board, show, options: { game, sound, mine, onPick } } = this, { sync } = game;
+      const { board, show, options: { game, sound, mine, onPick, onEvents } } = this, { sync } = game;
       if (game.time(this.at) - sync.show.tick > BEHIND) { this.skipping = true; show.stepped(sync.show, events, sync.sure.over); return; }
       if (this.skipping) { this.skipping = false; board.reset(); }
       board.beforeStep(show.shown);
@@ -78,6 +78,7 @@ export class CrazyOnlineRunner {
       board.afterStep(show.shown, seen);
       sound.hear(show.shown, seen, mine);
       for (const e of seen) if (e.t === 'pick' && mine.includes(e.seat)) onPick(e.item);
+      onEvents?.(show.shown, seen);
     },
   };
 

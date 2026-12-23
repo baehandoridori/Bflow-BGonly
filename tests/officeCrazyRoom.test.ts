@@ -12,9 +12,11 @@ import { changeCrazyRoom, crazyBlocked, crazyCompany, crazyEntry, crazyGoal, cra
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyAd } from '../src/features/office/crazy/online/crazyRooms.ts';
 import type { CrazyRoomLive } from '../src/features/office/crazy/ui/CrazyRoom.tsx';
+import { CrazyCloset } from '../src/features/office/crazy/crazyCloset.ts';
 import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
 import { CRAZY_HUES, CRAZY_STYLES, CRAZY_TOOTS, readCrazyStyles } from '../src/features/office/crazy/crazyStyles.ts';
 import { crazyTuned, tunedChanges, tunedLine } from '../src/features/office/crazy/crazyTuned.ts';
+import { CRAZY_PARTS, CRAZY_SETS } from '../src/features/office/crazy/crazyWear.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
@@ -297,6 +299,7 @@ const bundle = await build({
       export { CrazyPlay } from './src/features/office/crazy/ui/CrazyPlay';
       export { CrazyResult } from './src/features/office/crazy/ui/CrazyResult';
       export { CrazyRoomScreen } from './src/features/office/crazy/ui/CrazyRoom';
+      export { CrazyWardrobe } from './src/features/office/crazy/ui/CrazyWardrobe';
     `, resolveDir: process.cwd(), loader: 'tsx',
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic', packages: 'external', loader: { '.css': 'empty' }, alias: { '@': './src' },
@@ -307,10 +310,11 @@ const ui = { exports: {} as {
   CrazyPlay: typeof import('../src/features/office/crazy/ui/CrazyPlay.tsx').CrazyPlay;
   CrazyResult: typeof import('../src/features/office/crazy/ui/CrazyResult.tsx').CrazyResult;
   CrazyRoomScreen: typeof import('../src/features/office/crazy/ui/CrazyRoom.tsx').CrazyRoomScreen;
+  CrazyWardrobe: typeof import('../src/features/office/crazy/ui/CrazyWardrobe.tsx').CrazyWardrobe;
 } };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
-const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult, CrazyRoomScreen } = ui.exports;
-const noop = () => {};
+const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult, CrazyRoomScreen, CrazyWardrobe } = ui.exports;
+const noop = () => {}, closet = new CrazyCloset(undefined);
 
 test('로비의 칸은 게임방에 들어온 사람이면 누구에게나 보인다. 닫아 두면 로비는 예전 그대로다', () => {
   assert.equal(canPlayCrazyArcade(), true); // 미리보기 표지가 없는 앱에서도(v1.180.0)
@@ -340,7 +344,7 @@ test('인터넷 방: 방장은 규칙을 고르고, 손님은 보기만 하며 �
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), room = after(crazyRoom({ title: '점심 내기', max: 4, quick: false }, '한솔', undefined, 0), { type: 'join', who: 'pc2', user: 'bob', name: '밥', kit: 'mask', style: { hue: 1, toot: 1 } });
   const show = (more: Partial<CrazyRoomLive>, others = 1) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, {
     room: others ? room : after(room, { type: 'leave', at: 1 }), live: { leading: true, host: 'pc1', others, playing: false, cut: false, opened: false, onBegin: noop, onPair: noop, ...more },
-    change: noop, artOf: () => art, air: null, back: false, prefs: CRAZY_PREFS, onPrefs: noop, onStart: () => true, onLeave: noop,
+    change: noop, artOf: () => art, air: null, back: false, prefs: CRAZY_PREFS, onPrefs: noop, closet, onStart: () => true, onLeave: noop,
   }));
   const lead = show({}), guest = show({ leading: false, host: 'pc2' }), busy = show({ playing: true }), alone = show({}, 0);
   const locked = (html: string) => [...html.matchAll(/<ul class="cz-maps".*?<\/ul>/gs)][0][0].match(/aria-disabled="true"/g)?.length ?? 0;
@@ -360,7 +364,7 @@ test('세부 규칙의 줄: 바꾼 것이 있을 때만 보이고, 방장은 켜
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), tuned = { fuse: 1, gifts: false }, own = { ...CRAZY_PREFS, tune: { ...CRAZY_TUNE, walk: 9 } };
   const show = (tune: typeof tuned | undefined, prefs: typeof CRAZY_PREFS, live?: Partial<CrazyRoomLive>) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, {
     room: { ...open(), tune }, live: live && { leading: true, host: 'pc1', others: 1, playing: false, cut: false, opened: false, onBegin: noop, onPair: noop, ...live },
-    change: noop, artOf: () => art, air: null, back: false, prefs, onPrefs: noop, onStart: () => true, onLeave: noop,
+    change: noop, artOf: () => art, air: null, back: false, prefs, onPrefs: noop, closet, onStart: () => true, onLeave: noop,
   }));
   /** 줄의 고르는 것마다 [글, 골랐는지, 잠겼는지]. 줄이 없으면 null. */
   const row = (html: string) => { const [found] = /aria-label="세부 규칙".*?<\/div>/s.exec(html) ?? []; return found ? [...found.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attrs, name]) => [name, /aria-pressed="true"/.test(attrs), /aria-disabled/.test(attrs)]) : null; };
@@ -386,7 +390,7 @@ test('인터넷 판의 화면: 멈춤 대신 메뉴이고 조절판이 없으며
   kick(net, pcs, 21);
   const { game } = pcs[1].party, { mode, map, goal, pace, tune, players } = game!.sync.sure;
   const show = (cut = false) => renderToStaticMarkup(React.createElement(CrazyPlay, {
-    setup: { seed: 0, mode, map, goal, pace, tune, players: players.map(({ team, kit, spot }) => ({ team: team as 0 | 1, kit, spot })) }, looks: game!.people.map(({ name }) => ({ name, art })), mine: [game!.mine], air: null, known: new Set<number>(), skill: 1, onSkill: noop,
+    setup: { seed: 0, mode, map, goal, pace, tune, players: players.map(({ team, kit, spot }) => ({ team: team as 0 | 1, kit, spot })) }, looks: game!.people.map(({ name }) => ({ name, art })), mine: [game!.mine], air: null, known: new Set<number>(), closet, skill: 1, onSkill: noop,
     prefs: { ...CRAZY_PREFS, panel: true }, onPrefs: noop, tune, onTune: noop, online: { session: {} as never, game: game!, cut }, onLeave: noop, onDone: noop,
   }));
   const ready = show();
@@ -437,7 +441,7 @@ test('판의 사람 목록: 목숨이 여럿이면 남은 목숨이, 점수전�
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리', '가스과장', '트림주임'].map((name) => ({ name, art }));
   const show = (goal?: CrazyGoal) => renderToStaticMarkup(React.createElement(CrazyPlay, {
     setup: { seed: 1, mode: 'team', map: 'office', goal, tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: CRAZY_SIDES[spot], kit: 'none', spot })) },
-    looks, mine: [0], air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+    looks, mine: [0], air: null, known: new Set<number>(), closet, skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
   }));
   const once = show(), lives = show({ kind: 'lives', count: 3 }), time = show({ kind: 'time', count: 2 });
   assert.match(once, /2명 남음/);
@@ -452,7 +456,7 @@ test('내 아이템: 비상용 칸에 산데비스탄이 있으면 무엇이 되
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리'].map((name) => ({ name, art }));
   const play = renderToStaticMarkup(React.createElement(CrazyPlay, {
     setup: { seed: 1, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: spot, kit: 'sande', spot })) },
-    looks, mine: [0], air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+    looks, mine: [0], air: null, known: new Set<number>(), closet, skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
   }));
   assert.match(play, /title="Q 를 누르면 3초 동안 남들만 느려져요"/);
   assert.match(play, /<small>산데비스탄<\/small>/);
@@ -462,12 +466,51 @@ test('둘이 할 때의 아이템 칸은 좁으므로 비상용의 이름을 짧
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '옆 사람'].map((name) => ({ name, art }));
   const show = (mine: number[]) => renderToStaticMarkup(React.createElement(CrazyPlay, {
     setup: { seed: 1, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: spot, kit: 'mask', spot })) },
-    looks, mine, air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+    looks, mine, air: null, known: new Set<number>(), closet, skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
   }));
   assert.match(show([0]), /<small>마스크, 저절로 써요<\/small>/);
   assert.equal(show([0, 1]).match(/<small>마스크<\/small>/g)!.length, 2);
   assert.match(show([0, 1]), /<section class="cz-screen cz-play"[^>]*data-pair/);
   assert.doesNotMatch(show([0]), /data-pair/);
+});
+
+test('치장 창: 벌마다 한 줄 · 조각마다 한 칸이고, 못 연 것은 무엇을 하면 열리는지 말하며 눌러도 입지 않는다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]);
+  const show = (names = ['한솔'], team = false) => renderToStaticMarkup(React.createElement(CrazyWardrobe, {
+    counts: { crazyDone: 1, crazyBoom: 150 }, fresh: [{ set: 2, part: 0 }], look: { name: '한솔', art, style: CRAZY_STYLES[0] }, wear: [1, 0, 0, 0], onWear: noop,
+    names, pad: 0, onPad: noop, team, angle: 'a', reduce: false, onToot: noop, onClose: noop,
+  }));
+  const html = show(), cells = [...html.matchAll(/<button[^>]*class="cz-piece"([^>]*)>(.*?)<\/button>/g)].map(([, attrs, inner]) => ({ name: /aria-label="([^"]*)"/.exec(attrs)![1], on: /aria-pressed="true"/.test(attrs), locked: /aria-disabled="true"/.test(attrs), fresh: inner.includes('새로') }));
+  assert.equal(cells.length, (CRAZY_SETS.length + 1) * CRAZY_PARTS.length);
+  assert.deepEqual(cells.filter(({ on }) => on).map(({ name }) => name), ['기본 풍선', '기본 방귀 줄기', '기본 몸', '별가루 꼬리']);
+  assert.equal(cells.filter(({ locked }) => locked).length, CRAZY_SETS.length * CRAZY_PARTS.length - 2);
+  assert.deepEqual(cells.filter(({ fresh }) => fresh).map(({ name }) => name), ['어니언 스킨']);
+  assert.ok(cells.some(({ name, locked }) => locked && name === `러프 풍선, 아직 못 열었어요: ${CRAZY_SETS[1].pieces[1].feat.goal}`));
+  assert.match(html, /role="dialog" aria-modal="true" aria-label="치장"/);
+  assert.match(html, /28가지 가운데 2가지를 열었어요/);
+  assert.match(html, /지금 입은 것.*별가루 꼬리/s);
+  assert.doesNotMatch(html, / disabled=""|누구 것/);
+  assert.match(show(['한솔', '옆 사람']), /aria-label="누구 것"/);
+});
+
+test('방의 치장 단추: 아직 보지 못한 조각이 있으면 몇 가지인지 알리고, 줄기를 입었으면 방귀 색 줄에 그 색이 골라져 있다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), mine = new CrazyCloset(undefined), room = open(), dressed = after(room, { type: 'style', at: 0, style: { ...CRAZY_STYLES[0], wear: [0, 0, 1, 0] } });
+  mine.add('crazyDone', 5);
+  const show = (at: CrazyRoom, closet: CrazyCloset, seen: number[] = []) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, { room: at, change: noop, artOf: () => art, air: null, back: false, prefs: { ...CRAZY_PREFS, closet: seen }, onPrefs: noop, closet, onStart: () => true, onLeave: noop }));
+  const button = (html: string) => /<\/svg>치장(.*?)<\/button>/.exec(html)![1].replace(/<[^>]*>/g, '');
+  assert.deepEqual([show(room, closet), show(room, mine), show(room, mine, [10]), show(room, mine, [10, 11])].map(button), ['', '새로 2', '새로 1', '']);
+  const hues = (html: string) => [...(/aria-label="방귀 색".*?<\/div>/s.exec(html)![0]).matchAll(/<button([^>]*)>/g)].map(([, attrs]) => /aria-pressed="true"/.test(attrs));
+  assert.deepEqual(hues(show(room, mine)), [true, false, false, false, false]);
+  assert.deepEqual(hues(show(dressed, mine)), [false, false, false, false, false, true]);
+});
+
+test('결과: 이 판에서 열린 치장이 있으면 이름과 입는 곳을 알린다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리'].map((name) => ({ name, art })), match = createCrazyMatch({ seed: 1, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map((_, team) => ({ team, kit: 'none' })) });
+  match.over = { at: 10, winner: 0 };
+  const show = (gained?: { set: number; part: 0 | 1 | 2 | 3 }[]) => renderToStaticMarkup(React.createElement(CrazyResult, { match, looks, mine: [0], gained, onRoom: noop }));
+  assert.doesNotMatch(show(), /새 치장/); assert.doesNotMatch(show([]), /새 치장/);
+  assert.match(show([{ set: 1, part: 0 }, { set: 2, part: 0 }]), /<b>별가루 꼬리 · 어니언 스킨<\/b>새 치장이 열렸어요\. 방의 치장 단추에서 입어요\./);
+  assert.match(show([{ set: 1, part: 0 }, { set: 2, part: 0 }, { set: 3, part: 1 }]), /<b>별가루 꼬리 외 2가지<\/b>/);
 });
 
 test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지면 잠들지 않은 거대 명훈카와가 앉는다', () => {
