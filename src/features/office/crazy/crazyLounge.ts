@@ -23,6 +23,8 @@ export interface CrazyGuest {
   ready: boolean;
   /** 빈자리에 비쳐 보이기만 하는 사람(아직 부르지 않았다). */
   ghost: boolean;
+  /** 나. 바닥을 누르면 내 방귀가 샌다. */
+  mine?: boolean;
 }
 
 /** 한 번 폴짝: 어디에서 언제부터 얼마 동안, 얼마나 높이. */
@@ -118,7 +120,7 @@ export class CrazyLounge {
   poke(x: number, z: number): void {
     const { match, match: { boss } } = this;
     if (boss?.act === 'sit' && Math.abs(x - boss.x) <= 1.5 && Math.abs(z - boss.z) <= 1.5) { this.board.tickle(match); this.onEvents(match, [{ t: 'lull', seat: 0, n: 0 }]); }
-    else this.board.poof(match.tick, x, z, this.actors.find(({ look }) => look === 0)?.style.hue ?? 0);
+    else this.board.poof(match.tick, x, z, this.actors.find(({ mine }) => mine)?.style.hue ?? 0);
     this.wake();
   }
 

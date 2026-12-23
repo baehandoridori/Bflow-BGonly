@@ -8,7 +8,10 @@ import { readFileSync } from 'node:fs';
 import test, { mock } from 'node:test';
 import { build } from 'esbuild';
 
-import { CrazyRooms } from '../src/features/office/crazy/online/crazyRooms.ts';
+import { memberKey } from '../src/features/office/club/clubWire.ts';
+import { crazyRoom } from '../src/features/office/crazy/crazyRoom.ts';
+import { CrazyRooms, crazyInvited, crazyOpen, crazyParties } from '../src/features/office/crazy/online/crazyRooms.ts';
+import type { CrazyAd } from '../src/features/office/crazy/online/crazyRooms.ts';
 import { CRAZY_END_WORDS, CrazySession } from '../src/features/office/crazy/online/crazySession.ts';
 import type { CrazyPort, CrazySessionEnd } from '../src/features/office/crazy/online/crazySession.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
@@ -298,11 +301,11 @@ test('배선: 방 번호만 메인으로 가고, 개발 실행은 다른 방을 
 // ─── 열린 방을 알리는 일 ───
 
 test('방 알림(q)의 모양: 묻기 · 닫힘 · 열림만 받고, 어긋나면 버린다', () => {
-  const ad = { v: 1, k: 'q', r: 77, c: 2, m: 8, t: '점심 내기', p: 0, f: 'abcd1234' };
+  const ad = { v: 1, k: 'q', r: 77, c: 2, m: 8, t: '점심 내기', p: 0, f: 'abcd1234', w: [4294967296, 12, -7] };
   for (const good of [{ v: 1, k: 'q', r: 0 }, { v: 1, k: 'q', r: 77, c: 0 }, ad, { ...ad, p: 1, c: 8 }]) assert.deepEqual(parseOfficeDeed(good), good);
   assert.deepEqual(parseOfficeDeed({ v: 1, k: 'q', r: 0, junk: 1 }), { v: 1, k: 'q', r: 0 });
   assert.equal((parseOfficeDeed({ ...ad, t: ` 한\u202e줄\n${'가'.repeat(40)}` }) as any).t.length, 20);
-  for (const bad of [{ r: -1 }, { r: 2 ** 31 }, { r: 1.5 }, { c: 9 }, { c: 3, m: 2 }, { m: 9 }, { t: '  ' }, { t: 3 }, { p: 2 }, { f: 'NO' }, { f: undefined }]) assert.equal(parseOfficeDeed({ ...ad, ...bad }), null, JSON.stringify(bad));
+  for (const bad of [{ r: -1 }, { r: 2 ** 31 }, { r: 1.5 }, { c: 9 }, { c: 3, m: 2 }, { m: 9 }, { t: '  ' }, { t: 3 }, { p: 2 }, { f: 'NO' }, { f: undefined }, { w: undefined }, { w: [0] }, { w: [1.5] }, { w: ['앤'] }, { w: Array(9).fill(1) }]) assert.equal(parseOfficeDeed({ ...ad, ...bad }), null, JSON.stringify(bad));
 });
 
 test('방 목록: 사무실에 와 있는 사람의 방만 보이고, 방장이 바뀌면 이어지며, 나가면 사라진다', () => {
@@ -310,7 +313,7 @@ test('방 목록: 사무실에 와 있는 사람의 방만 보이고, 방장이 
   let changes = 0;
   const here = (...ids: string[]) => rooms.hear({ t: 'here', people: ids.map((u) => ({ s: u, u, at: { v: 1, x: 0, z: 0, k: 's', d: 'D' } })) } as OfficeLiveEvent);
   const deed = (u: string, one: object) => rooms.hear({ t: 'deed', s: u, u, deed: { v: 1, k: 'q', ...one } } as unknown as OfficeLiveEvent);
-  const ad = (r: number, c = 1, p = 0) => ({ r, c, m: 8, t: `방 ${r}`, p, f: 'abcd1234' });
+  const ad = (r: number, c = 1, p = 0) => ({ r, c, m: 8, t: `방 ${r}`, p, f: 'abcd1234', w: [11, -22] });
   rooms.ask(0);
   assert.deepEqual(told, [], '아무도 없으면 묻지 않는다');
   const late = new CrazyRooms((deed) => told.push(deed), () => undefined);
@@ -320,7 +323,7 @@ test('방 목록: 사무실에 와 있는 사람의 방만 보이고, 방장이 
   rooms.ask(1000); rooms.ask(2000);
   assert.deepEqual(told, [{ v: 1, k: 'q', r: 0 }]);
   deed('ann', ad(7));
-  assert.deepEqual(rooms.list, [{ room: 7, host: 'ann', title: '방 7', count: 1, max: 8, playing: false, rules: 'abcd1234' }]);
+  assert.deepEqual(rooms.list, [{ room: 7, host: 'ann', title: '방 7', count: 1, max: 8, playing: false, rules: 'abcd1234', crew: [11], left: [22] }]);
   deed('ann', ad(7));
   assert.equal(changes, 1, '같은 것이면 알리지 않는다');
   deed('bob', ad(3, 2, 1));
@@ -337,6 +340,21 @@ test('방 목록: 사무실에 와 있는 사람의 방만 보이고, 방장이 
   deed('ann', ad(9));
   rooms.hear({ t: 'status', on: false, pace: 'normal' } as OfficeLiveEvent);
   assert.deepEqual(rooms.list, []);
+});
+
+test('사무실의 머리 위: 방에 와 있는 사람은 모두 하는 일이 보이고, 자리가 있는 방의 방장에게는 파티 구함이 보인다', () => {
+  const ad = (room: number, host: string, more: Partial<CrazyAd> = {}): CrazyAd => ({ room, host, title: `${host}의 방`, count: 1, max: 4, playing: false, rules: 'abcd1234', crew: [memberKey(host)], left: [], ...more });
+  const list = [ad(1, 'ann', { count: 2, crew: ['ann', 'bob'].map(memberKey) }), ad(2, 'cat', { playing: true, left: [memberKey('eve')] }), ad(3, 'dan', { count: 4 })];
+  const { labels, invites } = crazyParties(list, ['ann', 'bob', 'cat', 'dan', 'eve']);
+  assert.deepEqual(Object.fromEntries(labels), { ann: '미친놈들 아케이드 대기 중', bob: '미친놈들 아케이드 대기 중', cat: '미친놈들 아케이드 플레이 중', dan: '미친놈들 아케이드 대기 중' });
+  assert.deepEqual([...invites.keys()], ['ann'], '도는 판과 꽉 찬 방은 부르지 않는다');
+  const invite = invites.get('ann')!;
+  assert.deepEqual({ ...invite, id: '' }, { id: '', host: 'ann', title: 'ann의 방', game: '미친놈들 아케이드', count: 2, max: 4, mine: false });
+  assert.equal(crazyInvited(invite, list), list[0]);
+  assert.equal(crazyInvited(invite, []), undefined, '그새 닫혔다');
+  assert.equal(crazyInvited({ ...invite, id: '1' }, list), null, '다른 게임의 초대다');
+  assert.deepEqual(list.map((one) => crazyOpen(one, 'eve')), [true, true, false], '판에 자리가 남은 사람은 도는 중에도 돌아간다');
+  assert.equal(crazyOpen(list[1], 'ann'), false);
 });
 
 // ─── 화면의 세션 ───
@@ -381,10 +399,10 @@ class Office {
   here(user: string, people: string[]): void { for (const hear of [...this.pcs.find((pc) => pc.user === user)!.office]) hear({ t: 'here', people: people.map((u) => ({ s: u, u, at: { v: 1, x: 0, z: 0, k: 's', d: 'D' } })) } as OfficeLiveEvent); }
   ads(user: string) { return this.told.filter((one) => one.user === user).map(({ deed }) => deed as any); }
 }
-const ORDER = { title: '점심 내기', max: 4, quick: false }, names = (session: CrazySession) => session.view.room!.seats.map((seat) => (seat ? `${seat.kind}:${seat.name}` : '-')).slice(0, session.view.room!.max).join(' ');
+const lunch = () => crazyRoom({ title: '점심 내기', max: 4, quick: false }, '앤', undefined, 0), names = (session: CrazySession) => session.view.room!.seats.map((seat) => (seat ? `${seat.kind}:${seat.name}` : '-')).slice(0, session.view.room!.max).join(' ');
 const watcher = { mended() {}, stepped() {} };
 type Entered = ReturnType<Office['enter']>;
-const open = async (one: Entered, number = 77) => { const session = await CrazySession.open(one.options, ORDER, number); assert.ok(session instanceof CrazySession); return session; };
+const open = async (one: Entered, number = 77) => { const session = await CrazySession.open(one.options, () => ({ ...lunch(), seats: lunch().seats.map((seat) => seat && { ...seat, name: one.options.me.name }) }), number); assert.ok(session instanceof CrazySession); return session; };
 const join = async (one: Entered, number = 77) => { const session = await CrazySession.join(one.options, number, 'abcd1234'); assert.ok(session instanceof CrazySession); return session; };
 
 timed('방을 열면 붙은 뒤에 알리고, 들어온 사람과 함께 준비해 판을 연다', async () => {
@@ -392,7 +410,7 @@ timed('방을 열면 붙은 뒤에 알리고, 들어온 사람과 함께 준비�
   assert.deepEqual([host.view.leading, host.view.others, names(host)], [true, 0, 'me:앤 - - -']);
   assert.deepEqual(office.told, [], '붙기 전에는 들어올 수 없으니 알리지 않는다');
   await office.run(1000);
-  assert.deepEqual(office.ads('ann'), [{ v: 1, k: 'q', r: 77, c: 1, m: 4, t: '점심 내기', p: 0, f: 'abcd1234' }]);
+  assert.deepEqual(office.ads('ann'), [{ v: 1, k: 'q', r: 77, c: 1, m: 4, t: '점심 내기', p: 0, f: 'abcd1234', w: [memberKey('ann')] }]);
   const guest = await join(bob);
   assert.equal(guest.view.room, null);
   await office.run(1000);
@@ -425,7 +443,7 @@ timed('방을 열면 붙은 뒤에 알리고, 들어온 사람과 함께 준비�
 timed('들어가지 못하면 까닭이 온다: 버전 · 통로 · 없는 방 · 꽉 찬 방 · 도는 판 · 같은 계정', async () => {
   const office = new Office(), ann = office.enter('ann'), bob = office.enter('bob');
   assert.equal(await CrazySession.join(bob.options, 77, 'zzzz9999'), 'version');
-  for (const why of ['off', 'spent'] as const) { office.answer = { ok: false, why }; assert.equal(await CrazySession.join(bob.options, 77, 'abcd1234'), why); assert.equal(await CrazySession.open(ann.options, ORDER), why); }
+  for (const why of ['off', 'spent'] as const) { office.answer = { ok: false, why }; assert.equal(await CrazySession.join(bob.options, 77, 'abcd1234'), why); assert.equal(await CrazySession.open(ann.options, lunch), why); }
   office.answer = null;
   const lost = await join(bob);
   await office.run(8000);
@@ -507,6 +525,38 @@ timed('혼자일 때는 이 PC 안에서만 한다: 그동안 아무도 들어�
   assert.equal(host.view.others, 1);
   host.alone(true);
   assert.equal(host.view.playing, false, '다른 사람이 있으면 혼자 하지 못한다');
+});
+
+timed('방을 바꿔 열면 앞의 것이 늦게 답을 받거나 뒤늦게 나가도 새 방을 닫지 않는다', async () => {
+  const office = new Office(), ann = office.enter('ann'), late = CrazySession.open(ann.options, lunch, 5), next = CrazySession.open(ann.options, lunch, 6);
+  assert.equal(await late, 'off', '답을 기다리는 사이에 새 방이 열렸다');
+  const session = await next;
+  assert.ok(session instanceof CrazySession);
+  await office.run(1000);
+  assert.deepEqual([ann.pc.number, session.done, ann.ended, office.ads('ann').map(({ r }) => r)], [6, false, [], [6]]);
+  const newer = await open(ann, 7);
+  session.leave();
+  assert.deepEqual([ann.pc.number, newer.done, office.ads('ann').at(-1)], [7, false, { v: 1, k: 'q', r: 6, c: 0 }]);
+});
+
+timed('도는 판에서 나간 사람은 방 알림에 표시되고, 판이 끝나기 전이면 다시 들어와 제 자리에 앉는다', async () => {
+  const office = new Office(), ann = office.enter('ann'), bob = office.enter('bob'), cat = office.enter('cat'), host = await open(ann);
+  await office.run(1000);
+  const guest = await join(bob);
+  await office.run(1000);
+  host.start(5, CRAZY_TUNE);
+  await office.run(3000);
+  assert.deepEqual(office.ads('ann').at(-1).w, [memberKey('ann'), memberKey('bob')]);
+  guest.leave();
+  await office.run(3000);
+  assert.deepEqual([office.ads('ann').at(-1).w, office.ads('ann').at(-1).c], [[memberKey('ann'), -memberKey('bob')], 1]);
+  await join(cat);
+  await office.run(2000);
+  assert.deepEqual(cat.ended, ['playing'], '그 판에 없던 사람은 끝난 뒤에 들어온다');
+  const back = await join(bob);
+  await office.run(2000);
+  assert.deepEqual([bob.ended, back.view.playing, back.view.game!.g, back.view.game!.mine], [[], true, host.view.game!.g, 1]);
+  assert.deepEqual(office.ads('ann').at(-1).w, [memberKey('ann'), memberKey('bob')]);
 });
 
 timed('오늘 몫을 다 쓰면 방에서는 바로 · 판에서는 끝까지 하고 방으로 돌아온 뒤 나온다', async () => {

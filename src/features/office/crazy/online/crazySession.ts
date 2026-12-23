@@ -8,8 +8,8 @@
 import type { CrazyLiveEvent, CrazyLiveOpened, CrazyPace } from '../../../../shared/crazyLive.ts';
 import type { OfficeLiveDeed } from '../../../../shared/officeDeed.ts';
 import type { OfficeLiveEvent } from '../../../../shared/officeLive.ts';
-import { crazyRoom } from '../crazyRoom.ts';
-import type { CrazyOrder, CrazyRoom, CrazyRoomAction } from '../crazyRoom.ts';
+import { memberKey } from '../../club/clubWire.ts';
+import type { CrazyRoom, CrazyRoomAction } from '../crazyRoom.ts';
 import type { CrazyStyle } from '../crazyStyles.ts';
 import type { CrazyKit, CrazyTune } from '../rules/types.ts';
 import type { CrazyGame, CrazyWatcher } from './crazyGame.ts';
@@ -30,15 +30,25 @@ export interface CrazyPort {
   listenOffice(hear: (event: OfficeLiveEvent) => void): () => void;
 }
 
-/** 앱의 통로. 이 통로가 없는 실행이면 null. */
-export function crazyPort(api: Window['electronAPI'] | undefined = window.electronAPI): CrazyPort | null {
+type Api = Window['electronAPI'] | undefined;
+const ports = new WeakMap<object, CrazyPort>();
+
+/** 앱의 통로. 부를 때마다 같은 것을 준다. 이 통로가 없는 실행이면 null. */
+export function crazyPort(api: Api = typeof window === 'undefined' ? undefined : window.electronAPI): CrazyPort | null {
   const { crazyLiveOpen, crazyLiveSend, crazyLiveClose, onCrazyLive } = api ?? {};
-  if (!crazyLiveOpen || !crazyLiveSend || !crazyLiveClose || !onCrazyLive) return null;
-  return {
-    open: crazyLiveOpen, send: crazyLiveSend, close: crazyLiveClose, listen: onCrazyLive,
-    tell: (deed) => api!.officeLiveDeed?.(deed), listenOffice: (hear) => api!.onOfficeLive?.(hear) ?? (() => undefined),
-  };
+  if (!api || !crazyLiveOpen || !crazyLiveSend || !crazyLiveClose || !onCrazyLive) return null;
+  let port = ports.get(api);
+  if (!port) {
+    ports.set(api, port = {
+      open: crazyLiveOpen, send: crazyLiveSend, close: crazyLiveClose, listen: onCrazyLive,
+      tell: (deed) => api.officeLiveDeed?.(deed), listenOffice: (hear) => api.onOfficeLive?.(hear) ?? (() => undefined),
+    });
+  }
+  return port;
 }
+
+/** 통로마다 마지막에 방을 연 쪽. 통로는 방 하나만 담으므로, 뒤늦게 답을 받은 앞의 것이 새 방에 끼어들거나 닫지 않게 한다. */
+const holders = new WeakMap<CrazyPort, CrazySession>();
 
 /** 방에서 나오게 된 까닭. spent 는 오늘 몫을 다 쓴 것, off 는 같이 있기가 꺼졌거나 로그인이 바뀐 것, moved 는 같은 계정이 다른 PC 에서 들어온 것. */
 export type CrazySessionEnd = CrazyPartyEnd | 'spent' | 'off' | 'moved';
@@ -122,12 +132,11 @@ export class CrazySession {
     this.offs = [options.port.listen(this.hear), options.port.listenOffice(this.hearOffice)];
   }
 
-  /** 방을 새로 연다. 통로를 쓸 수 없으면 그 까닭을 준다. */
-  static async open(options: CrazySessionOptions, order: CrazyOrder, number = 1 + Math.floor(Math.random() * 0x7ffffffe)): Promise<CrazySession | 'off' | 'spent'> {
+  /** 이 PC 안에서만 하던 방을 동료가 들어올 수 있게 연다. room 은 통로가 열린 순간의 방을 준다. 통로를 쓸 수 없으면 그 까닭을 준다. */
+  static async open(options: CrazySessionOptions, room: () => CrazyRoom, number = 1 + Math.floor(Math.random() * 0x7ffffffe)): Promise<CrazySession | 'off' | 'spent'> {
     const session = new CrazySession(options, number, false), why = await session.link();
     if (why) return why;
-    const { name, kit, style } = options.me, room = crazyRoom(order, name, [style, style], 0);
-    session.party = CrazyParty.open(session.partyOptions(), { ...room, seats: room.seats.map((seat) => seat && { ...seat, kit }) }, session.now());
+    session.party = CrazyParty.open(session.partyOptions(), room(), session.now());
     session.refresh();
     return session;
   }
@@ -142,10 +151,12 @@ export class CrazySession {
   }
 
   private async link(): Promise<'off' | 'spent' | null> {
-    const opened = await this.options.port.open(this.number).catch((): CrazyLiveOpened => ({ ok: false, why: 'off' }));
-    if (!opened.ok) { this.stop(); return opened.why; }
-    this.me = opened.me;
-    return null;
+    const { port } = this.options;
+    holders.set(port, this);
+    const opened = await port.open(this.number).catch((): CrazyLiveOpened => ({ ok: false, why: 'off' }));
+    if (opened.ok && holders.get(port) === this) { this.me = opened.me; return null; }
+    this.stop();
+    return opened.ok ? 'off' : opened.why;
   }
 
   private partyOptions(): CrazyPartyOptions {
@@ -197,7 +208,7 @@ export class CrazySession {
     this.refresh();
   }
 
-  private peek(): void { this.do((party, now) => party.hide(this.covered || this.strayed, now)); }
+  private peek(): void { this.do((party, now) => party.hide(this.covered || this.strayed, now, this.strayed)); }
 
   /** 오늘 몫을 다 썼으면 방에서 나온다. 하던 판은 끝까지 하고, 결과를 보고 방으로 돌아온 뒤다. */
   private rest(): void { if (this.view.pace !== 'normal' && this.strayed && this.view.game?.over !== false) this.finish('spent'); }
@@ -241,9 +252,12 @@ export class CrazySession {
 
   /** 방장이면 이 방을 사무실에 알린다: 달라졌거나, 누가 묻거나 새로 왔을 때(again). AD_GAP 에 한 번까지다. */
   private tell(again = false): void {
-    const { view: { room, leading, others, playing } } = this;
+    const { view: { room, leading, others, playing, game } } = this;
     if (!room || !leading || !this.up || this.done) { this.told = ''; return; }
-    const ad: OfficeLiveDeed = { v: 1, k: 'q', r: this.number, c: others + 1, m: Math.max(room.max, others + 1), t: room.title, p: playing ? 1 : 0, f: this.rules }, text = JSON.stringify(ad);
+    const crew = room.seats.flatMap((seat) => (seat?.user ? [seat.user] : [])), left = playing && game ? game.people.flatMap(({ user }) => (user && !crew.includes(user) ? [user] : [])) : [];
+    const ad: OfficeLiveDeed = {
+      v: 1, k: 'q', r: this.number, c: others + 1, m: Math.max(room.max, others + 1), t: room.title, p: playing ? 1 : 0, f: this.rules, w: [...crew.map(memberKey), ...left.map((user) => -memberKey(user))].slice(0, 8),
+    }, text = JSON.stringify(ad);
     if (text === this.told && !again) return;
     this.told = '';
     if (this.telling) return;
@@ -271,7 +285,7 @@ export class CrazySession {
     // 나만 있던 방이면 이제 없는 방이다. 다른 사람이 있으면 다음 방장이 새로 알린다.
     if (this.view.leading && this.view.others === 0) this.options.port.tell({ v: 1, k: 'q', r: this.number, c: 0 });
     this.stop();
-    this.options.port.close();
+    if (holders.get(this.options.port) === this) this.options.port.close();
   }
 
   private stop(): void {

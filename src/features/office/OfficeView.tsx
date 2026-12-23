@@ -117,6 +117,8 @@ import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
+import { crazyParties } from './crazy/online/crazyRooms';
+import { useCrazyRooms } from './useCrazyRooms';
 import { Camera, ExternalLink, Fish, Gamepad2, ScanEye, Settings, ShieldOff, Trophy, Undo2 } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
@@ -220,6 +222,11 @@ export default function OfficeView() {
   const clearInvite = useCallback(()=>setJoinInvite(undefined),[]);
   const clubWatch = useRef<ReturnType<typeof watchClubPlayers> | null>(null);
   const clubLabels = useRef<ReadonlyMap<string,string>>(new Map());
+  // 미친놈들 아케이드의 열린 방들. 머리 위의 표시는 다른 게임의 것과 합쳐 무대에 알린다(showClub).
+  const { list: crazies, ask: askCrazies } = useCrazyRooms(activeStage !== null);
+  const craziesRef = useRef(crazies);
+  craziesRef.current = crazies;
+  const showClub = useRef<() => void>(() => undefined);
   const updateClubRoom = useCallback((room?:ClubRoom)=>clubWatch.current?.update(room),[]);
   const [photo,setPhoto] = useState(false);
   const [firstPerson, setFirstPerson] = useState(false);
@@ -929,15 +936,23 @@ export default function OfficeView() {
     }
     setActiveStage(stage);
     setLights(stage ? stage.lightsState() : null);
-    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
-      stage?.setFreezePlayers(ids);
-      stage?.setBoardPlayers(labels,invites,(invite)=>{
+    let club: { labels: ReadonlyMap<string,string>; invites: ReadonlyMap<string,ClubInvite> } = { labels: new Map(), invites: new Map() };
+    showClub.current = ()=>{
+      const wild=crazyParties(craziesRef.current,membersRef.current.map(({id})=>id)), waiting=[...club.invites.values()].some(({mine})=>mine);
+      const labels=new Map([...club.labels,...wild.labels]);
+      // 내가 다른 게임의 방에서 기다리는 동안에는 들어가자고 하지 않는다.
+      stage?.setBoardPlayers(labels,waiting?club.invites:new Map([...club.invites,...wild.invites]),(invite)=>{
         // 앉지 못하면 까닭을 알린다(무대의 clubSit 은 조용히 거절한다 — F 의 차례가 그 거절에 기댄다).
         if(!stage)return;
         if(stage.clubSit())setJoinInvite(invite);
         else say(stage.clubBlocked()||'지금은 게임을 열 수 없어요.');
       });
       clubLabels.current=labels;
+    };
+    clubWatch.current = stage ? watchClubPlayers(myIdRef.current, (ids,labels,invites)=>{
+      stage?.setFreezePlayers(ids);
+      club={labels,invites};
+      showClub.current();
     }) : null;
     const enterClub = () => { setClub(true); setClubFolded(false); setSide(null); setPhoto(false); };
     window.addEventListener('bae:club',enterClub);
@@ -955,6 +970,7 @@ export default function OfficeView() {
       stage?.dispose();
       clubWatch.current?.stop();
       clubWatch.current=null;
+      showClub.current=()=>undefined;
       clubLabels.current=new Map();
       setJoinInvite(undefined);
       window.removeEventListener('bae:club',enterClub);
@@ -970,6 +986,7 @@ export default function OfficeView() {
       setRoomAt(-1);
     };
   }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot, guestOptions, attachGuests]);
+  useEffect(() => { showClub.current(); }, [crazies, members]);
   // 오늘 휴가인 사람의 책상에 팻말을 세우고 이름표에 알린다.
   useEffect(() => { stageRef.current?.setLeave(leave); }, [leave, attempt, store, art]);
   // 다른 사람들이나 그들의 책상이 바뀌면 무대에 알린다(무대를 새로 세울 때는 그때의 값으로 세운다).
@@ -1045,6 +1062,7 @@ export default function OfficeView() {
   const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
   const myDrawn = useMemo(()=>club ? art?.getState() : undefined,[art,club]);
   const myWalk = useMemo(()=>club && art ? walkSheet(art.getState().avatar) : undefined,[art,club]);
+  const artOf = useCallback((id: string) => membersRef.current.find((one) => one.id === id)?.avatar ?? undefined, []);
   // quiet: 접어 둔 채 방이 사라져 닫는 것 — 그 사이 열어 둔 옆 패널과 포커스는 그대로 둔다.
   const leaveClub = useCallback((quiet?: boolean)=>{ setJoinInvite(undefined); setClub(false); setClubFolded(false); if (!quiet) { setSide(null); focusStage(); } },[focusStage]);
   /** 게임방 대기실을 접고 펴기(파티 구함). 펼 때는 접어 둔 사이 사무실에서 연 것을 닫는다 — 게임방이 사무실을 덮는다. */
@@ -1098,7 +1116,7 @@ export default function OfficeView() {
         } } : null} design={canEdit}/>}
       {activeStage && problem==='none' && club && <ClubHost stage={activeStage} invite={joinInvite} clearInvite={clearInvite} onDone={leaveClub} name={userName} userId={userId}
         users={profiles} avatar={myPortrait} walk={myWalk} onRoom={updateClubRoom} quickChat={live.quickChat} chat={live.button && !clubFolded ? <>{live.button}{live.panel}</> : undefined}
-        folded={clubFolded} onFold={foldClub} onNotice={say} drawn={myDrawn}/>}
+        folded={clubFolded} onFold={foldClub} onNotice={say} drawn={myDrawn} artOf={artOf} crazies={crazies} askCrazies={askCrazies}/>}
       {activeStage && problem==='none' && photo && <BaePhoto stage={activeStage} covered={open !== null} exit={()=>{setPhoto(false);focusStage();}}/>}
       <div className="office-main">
         <div

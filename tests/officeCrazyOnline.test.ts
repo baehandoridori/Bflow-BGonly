@@ -102,6 +102,42 @@ test('방장이 화면을 가리면 바로 다음 사람이 잇고, 모두 가�
   alike(net, pcs);
 });
 
+test('판을 두고 방으로 나와도 판은 이어지고 돌아갈 수 있다. 모두 나오면 판을 접고, 그 방에서 다시 할 수 있다', () => {
+  const net = new Internet(CALM, 15), pcs = gather(net, 3), [a, b, c] = pcs, toRoom = (pc: Pc, on = true) => pc.party.hide(on, net.now, on);
+  kick(net, pcs, 15);
+  net.run(4000);
+  toRoom(a); toRoom(c); net.run(2000);
+  assert.deepEqual([leaders(pcs), ...pcs.map((pc) => pc.party.playing && pc.game.driving)], ['p1', false, true, false]);
+  toRoom(a, false); net.run(1500);
+  assert.ok(a.game.driving, '끝나기 전이면 제 자리로 돌아간다');
+  toRoom(a); net.run(1500);
+  assert.ok(b.party.playing, '하는 사람이 하나라도 있으면 판은 돈다');
+  toRoom(b); net.run(1500);
+  assert.deepEqual(pcs.map((pc) => [pc.party.playing, pc.party.game]), pcs.map(() => [false, null]));
+  for (const pc of pcs) assert.equal(pc.room.chat.at(-1)!.text, '모두 방으로 나와서 판을 접었어요');
+  assert.equal(leaders(pcs).split(',').length, 1);
+  const before = pcs.map((pc) => pc.games.length);
+  for (const pc of pcs) toRoom(pc, false);
+  kick(net, pcs, 16, SHORT);
+  assert.deepEqual(pcs.map((pc) => pc.games.length), before.map((n) => n + 1), '접은 판이 다시 열리지 않는다');
+  finish(net, pcs);
+  alike(net, pcs);
+});
+
+test('판을 하던 마지막 사람이 나가거나 끊기면, 방에 나와 있던 사람이 방장이 되어 판을 접는다', () => {
+  for (const how of ['leave', 'cut'] as const) {
+    const net = new Internet(CALM, 17), pcs = gather(net, 3), [last, ...rest] = pcs;
+    kick(net, pcs, 17);
+    net.run(3000);
+    for (const pc of rest) pc.party.hide(true, net.now, true);
+    net.run(1500);
+    if (how === 'leave') last.party.leave(net.now); else last.cut = true;
+    net.run(20_000);
+    assert.deepEqual(rest.map((pc) => [pc.party.playing, pc.party.game]), rest.map(() => [false, null]), how);
+    assert.equal(leaders(rest), 'p1', how);
+  }
+});
+
 test('손님이 끊기면 연습 상대가 잇고, 나가면 자리가 비며, 새 접속으로 돌아오면 제 자리에 다시 앉는다', () => {
   const net = new Internet(CALM, 7), pcs = gather(net, 4), [host, away, quit, crash] = pcs;
   kick(net, pcs, 7, SHORT);
@@ -202,12 +238,13 @@ test('이 PC 안에서만 하는 판 동안에는 아무도 들어오지 못하�
   const net = new Internet(CALM, 11), host = net.pc('p0').open();
   net.run(30_000);
   assert.equal(host.sent, 0);
-  host.party.act({ type: 'bot', at: 1 }, net.now);
+  host.party.act({ type: 'bot', at: 1 }, net.now); host.party.act({ type: 'ready', at: 0 }, net.now);
   host.party.alone(true, net.now);
   const late = net.pc('p1').join(); net.run(500);
   assert.equal(late.ended, 'playing');
+  assert.equal(host.room.seats[0]!.ready, true, '넘어가는 동안 방의 모습이 바뀌지 않는다');
   host.party.alone(false, net.now); host.party.settle(0, net.now);
-  assert.deepEqual([host.room.seats[0]!.wins, host.party.playing], [1, false]);
+  assert.deepEqual([host.room.seats[0]!.wins, host.room.seats[0]!.ready, host.party.playing], [1, false, false]);
   const next = net.pc('p2').join(); net.run(500);
   assert.equal(names(next), 'p0 뿡대리 *p2 - - - - -');
 });

@@ -62,7 +62,8 @@ export type CrazyRoomAction =
   /** 자리를 옮긴다. 거기에 누가 있으면 서로 바꾸고, 닫힌 자리면 연다. */
   | { type: 'move'; at: number; to: number }
   | { type: 'shuffle'; seed: number }
-  | { type: 'guest' | 'start' }
+  /** start: 판에 들어간다. fold: 모두 판을 두고 방으로 나와서 그 판을 접었다(인터넷 방). */
+  | { type: 'guest' | 'start' | 'fold' }
   | { type: 'kit'; at: number; kit: CrazyKit }
   | { type: 'style'; at: number; style: CrazyStyle }
   | { type: 'map'; map: CrazyMapId }
@@ -182,6 +183,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'skill': return room.skill === action.skill ? room : { ...room, skill: action.skill };
     // 판에 들어갈 때 푼다. 도중에 방으로 돌아와도 저절로 다시 시작하지 않는다.
     case 'start': return unready(room);
+    case 'fold': return speak(unready(room), null, '', '모두 방으로 나와서 판을 접었어요');
     case 'say': {
       const text = [...action.text.trim()].slice(0, CHAT_LONG).join('');
       return seat && text ? speak(room, action.at, seat.name, text) : room;
@@ -230,6 +232,18 @@ export function crazyEntry(room: CrazyRoom): { people: readonly CrazySeat[]; pla
   const mine = (['me', 'guest'] as const).map((kind) => people.findIndex((seat) => seat.kind === kind)).filter((at) => at >= 0);
   return { people, players: here.map(({ seat, spot }) => ({ team: CRAZY_SIDES[spot], kit: seat.kit, spot })), mine };
 }
+
+/** 인터넷 방을 이 PC 안에서만 하는 방으로 바꾼다. 인터넷으로 와 있던 사람의 자리는 빈다. */
+export function crazyUnplug({ title, max, mode, goal, lives, minutes, pace, map, skill, seats, chat, said }: CrazyRoom, guest: CrazyStyle): CrazyRoom {
+  return {
+    title, max, mode, goal, lives, minutes, pace, map, skill, chat, said, guest,
+    seats: seats.map((seat) => (!seat || seat.kind === 'net' ? null : { kind: seat.kind, name: seat.name, look: seat.kind === 'me' ? 0 : seat.look, kit: seat.kit, style: seat.style, ready: false, wins: seat.wins })),
+  };
+}
+
+/** 나밖에 없는 방이면 처음처럼 연습 상대를 넣는다. */
+export const crazyCompany = (room: CrazyRoom): CrazyRoom => (room.seats.filter(Boolean).length > 1 ? room
+  : room.seats.reduce((next, _, at) => (next.seats.filter(Boolean).length > FIRST_BOTS ? next : changeCrazyRoom(next, { type: 'bot', at })), room));
 
 /** 그 방에서 시작할 판. */
 export const crazySetup = (room: CrazyRoom, seed: number, tune: CrazyTune): CrazySetup =>

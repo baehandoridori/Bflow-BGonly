@@ -61,9 +61,10 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'x'; x: number; z: number }
   // 미친놈들 아케이드의 인터넷 방(v1.182.0). 방장이 열었을 때 · 달라졌을 때 · 누가 새로 왔을 때 · 닫을 때만 알린다. r 은 방 번호이고 0 이면 열린 방이
   // 있는지 묻는 것이다. c 는 와 있는 사람 수(0 이면 닫혔다), m 은 정원, t 는 제목, p 는 판이 도는 중, f 는 그 앱의 규칙의 지문 — 다르면 들어가지 못한다.
+  // w 는 그 사람들의 표식(club/clubWire.ts 의 memberKey)이고, 0 보다 작은 것은 도는 판에 앉아 있다가 나간 사람이다 — 판이 도는 중에도 돌아올 수 있다.
   | { k: 'q'; r: 0 }
   | { k: 'q'; r: number; c: 0 }
-  | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string });
+  | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string; w: readonly number[] });
 
 /**
  * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
@@ -177,12 +178,13 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       return x !== null && z !== null ? { v, k: 'x', x, z } : null;
     }
     case 'q': {
-      const { r, c, m, t, p, f } = value, whole = (one: unknown, least: number, most: number): one is number => Number.isInteger(one) && (one as number) >= least && (one as number) <= most;
+      const { r, c, m, t, p, f, w } = value, whole = (one: unknown, least: number, most: number): one is number => Number.isInteger(one) && (one as number) >= least && (one as number) <= most;
       if (r === 0) return { v, k: 'q', r: 0 };
       if (!whole(r, 1, 0x7fffffff)) return null;
       if (c === 0) return { v, k: 'q', r, c: 0 };
       const title = typeof t === 'string' ? Array.from(t.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()).slice(0, 20).join('') : '';
-      return whole(m, 1, 8) && whole(c, 1, m) && title && isBit(p) && typeof f === 'string' && MARK.test(f) ? { v, k: 'q', r, c, m, t: title, p, f } : null;
+      if (!Array.isArray(w) || w.length > 8 || !w.every((one) => whole(one, -0x100000000, 0x100000000) && one !== 0)) return null;
+      return whole(m, 1, 8) && whole(c, 1, m) && title && isBit(p) && typeof f === 'string' && MARK.test(f) ? { v, k: 'q', r, c, m, t: title, p, f, w: [...w] as number[] } : null;
     }
     case 'h': {
       if (!isBit(value.o)) return null;

@@ -70,6 +70,10 @@ export class CrazyParty {
   private pending: { n: number; a: CrazyAsk; at: number }[] = [];
   private asked = 0;
   private hidden = false;
+  /** 판을 두고 방 화면에 와 있는지. */
+  private quit = false;
+  /** 방에서의 내 모습. 다시 들어가게 되면 마지막으로 고른 것으로 들어간다. */
+  private dress: { kit: CrazyKit; style: CrazyStyle };
   private seen = '';
   // 때
   private sentAt = -Infinity;
@@ -87,7 +91,7 @@ export class CrazyParty {
   private readonly line: CrazyLine;
 
   private constructor(options: CrazyPartyOptions, now: number) {
-    this.options = options; this.joinAt = this.leadAt = this.signAt = now;
+    this.options = options; this.dress = { kit: options.kit, style: options.style }; this.joinAt = this.leadAt = this.signAt = now;
     this.line = {
       me: options.me, leading: () => this.leading, cut: () => this.cutOff, term: () => this.e,
       lag: () => (this.lags.length > 0 ? Math.min(...this.lags) : CRAZY_BEAT.lag), send: (note) => this.send(note, this.now),
@@ -100,8 +104,8 @@ export class CrazyParty {
   /** 방을 연다. room 은 이 PC 안에서만 하던 모양의 방이고, 'me' 인 자리가 내 자리가 된다. */
   static open(options: CrazyPartyOptions, room: CrazyRoom, now: number): CrazyParty {
     const party = new CrazyParty(options, now), { me, user } = options;
-    party.now = now; party.e = 1; party.lead = me;
-    party.shared = { ...room, seats: room.seats.map((seat) => (seat?.kind === 'me' ? { ...seat, kind: 'net', who: me, user } : seat)), host: me, rev: 1, games: 0, playing: false, acts: {} };
+    party.now = now; party.e = 1; party.lead = me; party.dress = room.seats.find((seat) => seat?.kind === 'me') ?? party.dress;
+    party.shared = { ...room, seats: room.seats.map((seat) => (seat?.kind === 'me' ? { ...seat, kind: 'net', who: me, user } : seat?.kind === 'bot' ? seat : null)), host: me, rev: 1, games: 0, playing: false, acts: {} };
     party.show();
     return party;
   }
@@ -151,8 +155,9 @@ export class CrazyParty {
     const { shared, options: { me } } = this;
     this.now = now;
     if (!shared || this.done) return;
-    if (this.leading) return this.command(action, now);
     const at = seatOf(shared, me);
+    if ('at' in action && action.at === at) this.dress = { kit: action.type === 'kit' ? action.kit : this.dress.kit, style: action.type === 'style' ? action.style : this.dress.style };
+    if (this.leading) return this.command(action, now);
     if (!('at' in action) || action.at !== at || !this.allowed(at, action)) return;
     const n = ++this.asked;
     this.pending.push({ n, a: action, at: now });
@@ -169,11 +174,11 @@ export class CrazyParty {
     return action.type === 'ready' || action.type === 'team' || (action.type === 'move' && action.to < shared.max && shared.seats[action.to]?.kind !== 'net');
   }
 
-  /** 방장이 하는 것. 옆 사람(같은 키보드)은 인터넷 방에 들이지 않고, 판이 도는 동안에는 말 · 비상용 · 방귀 · 내보내기만 한다. */
+  /** 방장이 하는 것. 옆 사람(같은 키보드)은 인터넷 방에 들이지 않고, 인터넷 판이 도는 동안에는 말 · 비상용 · 방귀 · 내보내기만 한다. */
   private command(action: CrazyRoomAction, now: number): void {
     const { shared, options: { me } } = this, { type } = action;
-    if (!shared || type === 'guest' || type === 'join' || type === 'start' || type === 'end') return;
-    if (shared.playing && !(type === 'say' || type === 'kit' || type === 'style' || type === 'leave')) return;
+    if (!shared || type === 'guest' || type === 'join' || type === 'start' || type === 'end' || type === 'fold') return;
+    if (shared.playing && this.game && !(type === 'say' || type === 'kit' || type === 'style' || type === 'leave')) return;
     if (type === 'leave') {
       const seat = shared.seats[action.at];
       if (!seat || seat.who === me || (shared.playing && seat.kind !== 'net')) return;
@@ -205,7 +210,7 @@ export class CrazyParty {
   start(seed: number, tune: CrazyTune, now: number): CrazyGame | null {
     const { shared } = this;
     this.now = now;
-    if (!this.leading || !shared || shared.playing || crazyBlocked(shared) !== null) return null;
+    if (!this.leading || !shared || shared.playing || this.cutOff || crazyBlocked(shared) !== null) return null;
     const { people } = crazyEntry(shared), g = shared.games + 1, match = createCrazyMatch({ ...crazySetup(shared, seed, tune), temper: shared.skill });
     const note: CrazyWorldNote = {
       k: 'world', g, e: this.e, at: -CRAZY_BEAT.ready * (CRAZY_TPS / 1000) * match.pace, no: 0, skill: shared.skill, match, lanes: match.players.map(() => ({ stint: 0, gone: 0, held: 0, keys: [] })),
@@ -241,23 +246,27 @@ export class CrazyParty {
 
   /** 다른 사람 없이 이 PC 안에서만 판을 한다. 그동안은 아무도 들어오지 못한다. */
   alone(on: boolean, now: number): void {
-    if (!this.shared || this.shared.playing === on || (on && this.others > 0)) return;
+    const { shared } = this;
+    if (!shared || shared.playing === on || (on && this.others > 0)) return;
     this.game = null; // 앞서 끝난 인터넷 판이 이 판의 끝으로 읽히지 않게
-    this.change({ ...this.shared, playing: on } as CrazySharedRoom, now);
+    // 방으로 돌아올 때 준비를 푼다. 도중에 돌아와도 저절로 다시 시작하지 않는다.
+    this.change({ ...(on ? shared : changeCrazyRoom(shared, { type: 'start' })), playing: on } as CrazySharedRoom, now);
   }
   /** 이 PC 안에서만 한 판이 끝났다. */
   settle(winner: number, now: number): void { if (this.shared && this.leading) this.change(changeCrazyRoom(this.shared, { type: 'end', winner }), now); }
 
   /**
    * 판이 안 보이게 됐다(창이 가려졌거나 방 화면으로 갔다) · 다시 보인다. 안 보이는 동안 내 자리는 연습 상대가 잇고, 내가 방장이면 다음 사람이 방장이 된다.
+   * quit 는 판을 두고 방 화면으로 간 것이다. 방장이 그랬는데 판을 하고 있는 사람이 아무도 없으면 그 판을 접는다. 저마다 창만 가린 것이면 판은 기다린다.
    */
-  hide(on: boolean, now: number): void {
-    this.now = now;
-    if (on === this.hidden) return;
-    this.hidden = on;
-    if (!this.running || this.done) return;
-    if (on) this.send({ k: 'away', g: this.game!.g }, now);
-    else this.game!.claim(now, true);
+  hide(on: boolean, now: number, quit = false): void {
+    this.now = now; this.quit = on && quit;
+    if (this.done) return;
+    if (on !== this.hidden) {
+      this.hidden = on;
+      if (this.running) { if (on) this.send({ k: 'away', g: this.game!.g }, now); else this.game!.claim(now, true); }
+    }
+    if (this.quit) this.tick(now);
   }
 
   leave(now: number): void {
@@ -287,9 +296,9 @@ export class CrazyParty {
   // ── 들어가기 ────────────────────────────────────────────────────────────────
 
   private hello(now: number): void {
-    const { name, kit, style, rules } = this.options;
+    const { name, rules } = this.options;
     this.helloAt = now;
-    this.send({ k: 'hello', v: CRAZY_WIRE, rules, name, kit, style }, now);
+    this.send({ k: 'hello', v: CRAZY_WIRE, rules, name, ...this.dress }, now);
   }
 
   /** 방장: 들어오겠다는 사람. 판이 도는 동안에는 그 판에 앉아 있던 사람만 다시 들인다. */
@@ -345,7 +354,7 @@ export class CrazyParty {
       case 'seal': if (this.heed(from, note.e, now)) { this.leadAway = false; if (game?.g === note.g) game.seal(note, now); } break;
       case 'world':
         if (!this.heed(from, note.e, now) || (note.to !== undefined && note.to !== me) || !this.shared) break;
-        if (game && note.g < game.g) break;
+        if (note.g < Math.max(game?.g ?? 0, this.shared.games)) break; // 지난 판이거나 접은 판이다
         if (game?.g === note.g) game.world(note, now);
         else this.opened(this.play(note, now), now);
         break;
@@ -372,6 +381,7 @@ export class CrazyParty {
   private take(room: CrazySharedRoom, now: number): void {
     const { me } = this.options, first = room.chat[0]?.id ?? room.said, old = this.shared?.chat.filter((line) => line.id < first) ?? [], was = this.inside;
     this.shared = { ...room, chat: [...old, ...room.chat].slice(-KEEP) };
+    if (this.running && !room.playing && this.game!.g < room.games) this.game = null; // 방장이 그 판을 접었다
     const heard = room.acts[me] ?? 0;
     this.pending = this.pending.filter(({ n }) => n > heard);
     // 조용하다고 빠졌으면(잠깐 끊겼다 돌아왔다) 다시 들어간다.
@@ -420,10 +430,14 @@ export class CrazyParty {
   }
 
   private keepRoom(now: number): void {
-    const { game } = this, room = this.shared!;
+    const { game, options: { me } } = this, room = this.shared!;
     if (room.playing && game?.over && game.g === room.games) {
       const { over, players } = game.sync.sure, won = game.people.filter((_, seat) => players[seat].team === over!.winner).map(({ look, name }) => ({ look, name }));
       this.change({ ...changeCrazyRoom(room, { type: 'end', winner: over!.winner, won }), playing: false } as CrazySharedRoom, now);
+    } else if (room.playing && this.quit && game && game.owners.every((who) => who === null || who === me)) {
+      // 모두 방으로 나왔다: 판을 접는다. 판의 번호를 하나 건너뛰면 그 판을 아직 가진 사람도 접는다(take).
+      this.game = null;
+      this.change({ ...changeCrazyRoom(room, { type: 'fold' }), games: room.games + 1, playing: false } as CrazySharedRoom, now);
     }
     if (!this.shared!.playing && !this.cutOff) {
       const gone = this.shared!.seats.flatMap((seat) => (seat?.who && seat.who !== this.lead && now - (this.heard.get(seat.who) ?? this.heard.set(seat.who, now).get(seat.who)!) > LOBBY.gone ? [seat.who] : []));
@@ -434,9 +448,10 @@ export class CrazyParty {
 
   private followRoom(now: number): void {
     const { game, running } = this, room = this.shared!;
-    // 방장이 조용하면 자리의 차례대로 이어받는다.
-    const order = this.heirs(now), turn = order.indexOf(this.options.me), { quiet, next } = running ? RUN : LOBBY;
-    if (now - this.leadAt >= quiet + next * (turn < 0 ? order.length : turn) && !(running && this.hidden) && !this.cutOff) return this.takeOver(now);
+    // 방장이 조용하면 자리의 차례대로 이어받는다. 판을 안 보고 있는 사람은 잇지 않지만, 방장이 아주 나갔고 판에 남은 사람도 없으면 방 화면에 있는 사람이 잇는다(이어 판을 접는다).
+    const { me } = this.options, order = this.heirs(now), turn = order.indexOf(me), { quiet, next } = running ? RUN : LOBBY, wait = next * (turn < 0 ? order.length + seatOf(room, me) : turn);
+    const last = () => this.quit && order.length === 0 && (this.leadLeft || now - (this.heard.get(this.lead) ?? -Infinity) >= LOBBY.quiet + wait);
+    if (now - this.leadAt >= quiet + wait && (!(running && this.hidden) || last()) && !this.cutOff) return this.takeOver(now);
     // 판이 도는데 내게 없거나 다른 판이다.
     if (room.playing && game?.g !== room.games) {
       this.lackAt ??= now - CRAZY_BEAT.again + 500;
@@ -464,7 +479,8 @@ export class CrazyParty {
     // 판이 도는 동안에는 말없이 끊긴 방장의 자리를 남겨 둔다(돌아올 수 있다).
     const empty = this.leadLeft || !room.playing, asks = this.pending;
     this.leadLeft = this.leadAway = false; this.pending = [];
-    this.shared = { ...room, host: me };
+    // 아무도 이 판을 가지고 있지 않으면(막 돌아온 사람만 남았다) 판은 없던 것으로 한다.
+    this.shared = { ...room, host: me, playing: room.playing && this.game?.g === room.games };
     this.change({ ...this.shared, seats: room.seats.map((seat): CrazySeat | null => (empty && seat?.who === gone ? null : seat)) }, now);
     for (const { a } of asks) this.command({ ...a, at: seatOf(this.shared, me) }, now);
   }

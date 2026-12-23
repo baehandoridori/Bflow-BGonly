@@ -31,12 +31,14 @@ interface ChoiceProps<T> {
   options: readonly { id: T; name: ReactNode; hint?: string; title?: string }[];
   value: T;
   onPick(value: T): void;
+  /** 지금은 바꿀 수 없는 까닭. 있으면 무엇을 골랐는지만 보인다. */
+  locked?: string;
   /** 가리킨 것의 설명을 한곳에 띄운다. 벗어나면 null. */
   onHint?(hint: string | null): void;
 }
 
 /** 이름 하나와, 글자로 고르는 것들. 고른 것 밑의 줄이 미끄러져 옮겨 간다. */
-export function Choice<T extends string | number>({ label, options, value, onPick, onHint }: ChoiceProps<T>) {
+export function Choice<T extends string | number>({ label, options, value, onPick, locked, onHint }: ChoiceProps<T>) {
   const row = useRef<HTMLDivElement>(null), line = useRef<HTMLElement>(null);
   useEffect(() => {
     const host = row.current!, mark = line.current!;
@@ -55,7 +57,7 @@ export function Choice<T extends string | number>({ label, options, value, onPic
       <div className="cz-picks" ref={row}>
         {options.map(({ id, name, hint, title }) => (
           <button
-            key={id} type="button" aria-pressed={value === id} title={title} onClick={() => onPick(id)}
+            key={id} type="button" aria-pressed={value === id} aria-disabled={locked ? true : undefined} title={title} onClick={() => { if (locked) onHint?.(locked); else onPick(id); }}
             onPointerEnter={() => hint && onHint?.(hint)} onPointerLeave={() => onHint?.(null)} onFocus={() => hint && onHint?.(hint)} onBlur={() => onHint?.(null)}
           >{name}</button>
         ))}

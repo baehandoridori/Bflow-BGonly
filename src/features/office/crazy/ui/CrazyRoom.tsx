@@ -1,7 +1,8 @@
 /**
  * 방 화면(설계 §7.2): 가운데가 고른 맵의 진짜 판이고, 사람들이 자기 시작 자리에 서서 기다린다(crazyLounge.ts). 왼쪽은 맵과 채팅, 오른쪽은 규칙과
  * 준비다. 무엇이 되고 안 되는지는 crazyRoom.ts 가 정하고, 여기는 그리고 때를 잰다(연습 상대가 하나씩 준비하는 때 · 3 · 2 · 1 · 머리 위 말이 사라지는 때).
- * 채팅은 이 방 안에만 있고 어디로도 보내지 않는다.
+ * 인터넷 방(live)이면 맵과 규칙은 방장만 바꾸고 손님은 제 자리의 것만 바꾼다. 연습 상대를 돌보고 판을 여는 것은 방장의 화면 하나가 한다.
+ * 채팅은 이 방 사람에게만 가고 어디에도 남지 않는다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, PointerEvent as ReactPointer } from 'react';
@@ -70,25 +71,50 @@ const HANDS: readonly { id: 1 | 2; name: string; hint: string }[] = [
   { id: 1, name: '혼자', hint: 'WASD 와 방향키를 모두 써요.' },
   { id: 2, name: '옆 사람과 둘이', hint: '왼쪽은 WASD, 오른쪽은 방향키로 같이 해요.' },
 ];
+/** 인터넷 방에서의 같은 것. 한 키보드로 둘이 하면 동료는 들어오지 못한다. */
+const PAIR: typeof HANDS = [HANDS[0], { ...HANDS[1], hint: '이 PC 에서만 하는 방으로 바뀌어요. 다른 PC 의 동료는 들어오지 못해요.' }];
 const ANGLES: readonly { id: CrazyAngle; name: string; title: string }[] = [{ id: 'a', name: 'A', title: '위에서 넓게 보는 각도' }, { id: 'b', name: 'B', title: '비스듬히 보는 각도' }];
 const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
+/** 인터넷 방의 지금(online/crazySession.ts). */
+export interface CrazyRoomLive {
+  leading: boolean;
+  /** 방장의 접속 이름. */
+  host: string;
+  /** 나 말고 와 있는 사람의 수. */
+  others: number;
+  /** 판이 도는 중이다(나는 방에 와 있다). */
+  playing: boolean;
+  /** 내 인터넷이 끊긴 것 같다. */
+  cut: boolean;
+  /** 판이 열렸는데 아직 넘어가지 않았다. */
+  opened: boolean;
+  /** 방장: 3 · 2 · 1 이 끝났다. */
+  onBegin(): void;
+  /** 방장이고 아무도 없을 때: 이 PC 에서만 하는 방으로 바꾸고 옆 사람을 부른다. */
+  onPair(): void;
+}
+
 export interface CrazyRoomScreenProps {
   room: CrazyRoom;
+  /** 없으면 이 PC 안에서만 하는 방이다. */
+  live?: CrazyRoomLive;
+  /** 채팅의 첫 줄에 남겨 둘 안내. */
+  notice?: string;
   change(action: CrazyRoomAction): void;
-  artOf(look: number): OfficeArt;
+  artOf(seat: CrazySeat): OfficeArt;
   /** 화면의 공기. 없으면 숫자와 넘어가는 장면을 글과 그냥 바뀌는 것으로 대신한다. */
   air: CrazyAir | null;
   /** 판을 하고 돌아왔는지. 연습 상대의 첫마디가 달라진다. */
   back: boolean;
   prefs: CrazyPrefs;
   onPrefs(prefs: CrazyPrefs): void;
-  /** (x, y)는 화면을 덮을 방귀가 터져 나오는 자리다. */
-  onStart(x: number, y: number): void;
+  /** 판으로 넘어간다. (x, y)는 화면을 덮을 방귀가 터져 나오는 자리다. 넘어갈 수 없으면 거짓. */
+  onStart(x: number, y: number): boolean;
   onLeave(): void;
 }
 
-export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
+export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
   const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const log = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null), out = useRef<HTMLButtonElement>(null), tank = useRef<HTMLDivElement>(null);
   const lounge = useRef<CrazyLounge | null>(null), marks = useRef(new Map<number, HTMLElement>());
@@ -107,6 +133,10 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
   const set = people.filter((seat) => seat.ready).length, fill = set / people.length;
   /** 비상용 · 방귀를 고르는 사람: 둘이면 '누구 것' 에서 고른 쪽. */
   const pad = mine.length > 1 ? owner : 0, own = mine[pad], { look: ownLook, kit, style } = room.seats[own]!;
+  /** 이 화면이 방을 돌보는지(연습 상대의 준비와 말). 인터넷 방에서는 방장의 화면 하나다. */
+  const keeps = !live || live.leading, guest = live !== undefined && !live.leading, running = live?.playing === true;
+  /** 맵과 규칙을 지금 바꿀 수 없는 까닭. */
+  const locked = running ? '판이 끝나면 바꿀 수 있어요.' : guest ? '맵과 규칙은 방장만 바꿀 수 있어요.' : undefined;
 
   useEffect(() => { root.current?.focus({ preventScroll: true }); return () => sound.dispose(); }, [sound]);
   useEffect(() => { sound.setLevel(muted ? 0 : volume); }, [sound, muted, volume]);
@@ -121,11 +151,11 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
     return () => { lounge.current = null; made.dispose(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (lounge.current) lounge.current.reduce = reduce; }, [reduce]);
-  /** 가리킨 빈자리에 비쳐 보일 사람. 누르면 이 사람이 온다. */
-  const hire = vacant !== null && !room.seats[vacant] && !held ? crazyHire(room) : null;
+  /** 가리킨 빈자리에 비쳐 보일 사람. 누르면 이 사람이 온다 — 손님에게는 저 자신이다. */
+  const hire = vacant === null || room.seats[vacant] || held || running ? null : guest ? { ...room.seats[own]!, look: -1 } : crazyHire(room);
   const guests = useMemo(() => {
-    const here: CrazyGuest[] = room.seats.flatMap((seat, at) => (seat ? [{ look: seat.look, at, name: seat.name, art: artOf(seat.look), style: seat.style, ready: seat.ready, ghost: false }] : []));
-    return hire ? [...here, { look: hire.look, at: vacant!, name: hire.name, art: artOf(hire.look), style: hire.style, ready: false, ghost: true }] : here;
+    const here: CrazyGuest[] = room.seats.flatMap((seat, at) => (seat ? [{ look: seat.look, at, name: seat.name, art: artOf(seat), style: seat.style, ready: seat.ready, ghost: false, mine: seat.kind === 'me' }] : []));
+    return hire ? [...here, { look: hire.look, at: vacant!, name: hire.name, art: artOf({ ...hire, ready: false, wins: 0 }), style: hire.style, ready: false, ghost: true }] : here;
   }, [room, artOf, vacant, hire?.look]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { lounge.current?.show(guests, map, room.mode, angle); }, [guests, map, room.mode, angle]);
   useBoardFit(table, frame, map, angle, (width) => lounge.current?.resize(width));
@@ -147,17 +177,22 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
 
   // 사람이 모두 준비하면 연습 상대가 하나씩 따라 준비한다.
   useEffect(() => {
-    if (next.bot < 0) return undefined;
+    if (next.bot < 0 || !keeps) return undefined;
     const timer = setTimeout(() => change({ type: 'ready', at: next.bot }), 160 + Math.random() * 320);
     return () => clearTimeout(timer);
-  }, [next.bot, change]);
+  }, [next.bot, keeps, change]);
 
   // 모두 준비했으면 3 · 2 · 1. 그 사이에 준비를 풀거나 나가려 하면 멈춘다.
   const middle = (el: HTMLElement) => { const a = root.current!.getBoundingClientRect(), b = el.getBoundingClientRect(); return [b.left - a.left + b.width / 2, b.top - a.top + b.height / 2, b.height] as const; };
+  const go = () => { if (gone.current) return; const [x, y] = middle(tank.current!); gone.current = onStart(x, y); };
   const step = useRef<(left: number) => void>(() => undefined);
   useEffect(() => {
     step.current = (left) => {
-      if (left === 0) { const [x, y] = middle(tank.current!); gone.current = true; onStart(x, y); return; }
+      if (left <= 0) {
+        // 동료가 있으면 판은 방장의 PC 가 열고, 열린 판이 오면 모두 같이 넘어간다. 못 열었으면 다음 박자에 다시 해 본다.
+        if (!live || live.others === 0) go(); else { setCount(0); if (live.leading) live.onBegin(); }
+        return;
+      }
       const [x, y, tall] = middle(frame.current!);
       setCount(left); sound.start(0); air?.write(String(left), x, y, tall * 0.62, 0.26);
     };
@@ -170,6 +205,7 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
     const timer = setInterval(tick, COUNT);
     return () => { clearInterval(timer); setCount(0); };
   }, [next.count]);
+  useEffect(() => { if (live?.opened) go(); }, [live?.opened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── 채팅 ──────────────────────────────────────────────────────────────────
 
@@ -185,8 +221,8 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [room.chat]);
 
   // 연습 상대의 말: 들어왔을 때 한마디, 내가 말하면 가끔 대꾸.
-  const crowd = useRef(bots);
-  useEffect(() => { crowd.current = bots; });
+  const crowd = useRef<readonly number[]>([]);
+  useEffect(() => { crowd.current = keeps ? bots : []; });
   const chatter = useCallback((kind: Parameters<typeof crazyTalk>[0]) => {
     const list = crowd.current;
     if (list.length > 0) change({ type: 'say', at: list[Math.floor(Math.random() * list.length)], text: crazyTalk(kind, Math.random()) });
@@ -206,14 +242,17 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
   // ── 키 ────────────────────────────────────────────────────────────────────
 
   useEffect(() => { body.current!.inert = asking !== null; if (asking === 'leave') out.current?.focus(); else if (!asking) root.current?.focus({ preventScroll: true }); }, [asking]);
-  const getReady = (pad: number) => { if (!blocked) change({ type: 'ready', at: mine[pad] }); };
+  const getReady = (pad: number) => { if (running) go(); else if (!blocked) change({ type: 'ready', at: mine[pad] }); };
+  /** 창을 연다. 인터넷 방에서는 준비를 푼다 — 창을 보고 있는데 모두가 판으로 넘어가지 않게. */
+  const ask = (what: 'leave' | 'guide') => { if (live && !running && room.seats[own]!.ready) change({ type: 'ready', at: own }); setAsking(what); };
   /** 받은 키면 참. 풍선 키가 준비다 — 둘이면 저마다 자기 키로 준비한다. */
   const press = (code: string, at: HTMLElement | null): boolean => {
     if (gone.current) return true;
     if (code === 'Escape') {
       if (isOfficeTextEntry(at)) root.current?.focus({ preventScroll: true });
       else if (menu !== null) setMenu(null);
-      else setAsking(asking ? null : 'leave');
+      else if (asking) setAsking(null);
+      else ask('leave');
       return true;
     }
     if (asking || !crazyOwnsKey(code, at, pick.byKeyboard(at))) return false;
@@ -244,11 +283,14 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
 
   const grip = useRef<{ look: number; at: number; x: number; y: number; moved: boolean } | null>(null), dragged = useRef(false);
   const under = (e: ReactPointer) => { const box = frame.current!.getBoundingClientRect(); return lounge.current!.cellAt((e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height); };
-  /** 목덜미를 쥐므로 발은 마우스보다 한 칸 아래다. */
-  const target = ({ x, z }: { x: number; z: number }) => dropSeat(map, x, z + 0.9);
+  /** 목덜미를 쥐므로 발은 마우스보다 한 칸 아래다. 손님은 열린 빈자리나 연습 상대의 자리로만 간다. */
+  const target = ({ x, z }: { x: number; z: number }) => { const to = dropSeat(map, x, z + 0.9); return guest && (typeof to !== 'number' || to >= room.max || (to !== own && room.seats[to]?.kind === 'net')) ? null : to; };
+  /** 이 화면에서 그 사람의 자리를 옮길 수 있는지 · 내보낼 수 있으면 그 말. */
+  const movable = (seat: CrazySeat) => !running && (!guest || seat.kind === 'me');
+  const farewell = (seat: CrazySeat) => (guest || seat.kind === 'me' || (running && seat.kind !== 'net') ? null : seat.kind === 'net' ? '방에서 내보내기' : '방에서 빼기');
   const hold = (e: ReactPointer<HTMLElement>, look: number, at: number) => {
     dragged.current = false;
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !movable(room.seats[at]!)) return;
     grip.current = { look, at, x: e.clientX, y: e.clientY, moved: false };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -285,8 +327,14 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
   useEffect(() => () => clearTimeout(glance.current), []);
 
   const colorOf = (at: number) => (team ? CRAZY_TEAM_COLORS[CRAZY_SIDES[at]] : CRAZY_SEAT_COLORS[at]);
-  const boss = room.mode === 'boss', timed = crazyGoal(room).kind === 'time', free = room.seats.map((_, at) => at).filter((at) => !room.seats[at]), guestAt = seatsOf('guest')[0];
-  const status = blocked ?? (count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.' : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 모두 따라 준비해요.');
+  const boss = room.mode === 'boss', timed = crazyGoal(room).kind === 'time', guestAt = seatsOf('guest')[0];
+  const free = running ? [] : room.seats.map((_, at) => at).filter((at) => !room.seats[at] && (!guest || at < room.max));
+  const late = people.filter((seat) => seat.kind !== 'bot' && !seat.ready).map((seat) => seat.name);
+  const status = live?.opened ? '판이 열렸어요.' : running ? '판이 돌고 있어요. 내 자리는 연습 상대가 잇고 있어요.' : live?.cut ? '인터넷이 잠깐 끊겼어요. 다시 잇고 있어요.'
+    : blocked ? (live && people.length < 2 ? '혼자서는 시작할 수 없어요. 빈자리를 눌러 연습 상대를 부르거나 동료를 기다려 주세요.' : blocked)
+      : count > 0 ? '곧 시작해요. 준비를 풀면 멈춰요.' : ready.people ? '연습 상대가 준비하고 있어요.'
+        : live && live.others > 0 ? (room.seats[own]!.ready ? `${late.length > 2 ? `${late[0]} 외 ${late.length - 1}명` : late.join(' · ')} 님을 기다리고 있어요.` : '모두 준비하면 시작해요.')
+          : mine.length > 1 ? '두 사람이 모두 준비하면 시작해요.' : '준비하면 모두 따라 준비해요.';
   return (
     <section
       className="cz-screen cz-room" aria-label="미친놈들 아케이드 방" tabIndex={-1} ref={root}
@@ -295,22 +343,22 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
     >
       <div className="cz-body" ref={body}>
         <header className="cz-bar">
-          <button type="button" className="cz-quiet" onClick={() => setAsking('leave')}><ArrowLeft size={15} aria-hidden="true" />로비로</button>
+          <button type="button" className="cz-quiet" onClick={() => ask('leave')}><ArrowLeft size={15} aria-hidden="true" />로비로</button>
           <span className="cz-spring" />
           <Choice label="각도" options={ANGLES} value={angle} onPick={(id) => onPrefs({ ...prefs, angle: id })} />
-          <button type="button" className="cz-quiet" onClick={() => change({ type: 'shuffle', seed: createSeed() })}><Shuffle size={14} aria-hidden="true" />자리 섞기</button>
-          <button type="button" className="cz-quiet" onClick={() => setAsking('guide')}><BookOpen size={14} aria-hidden="true" />아이템 설명</button>
+          {!locked && <button type="button" className="cz-quiet" onClick={() => change({ type: 'shuffle', seed: createSeed() })}><Shuffle size={14} aria-hidden="true" />자리 섞기</button>}
+          <button type="button" className="cz-quiet" onClick={() => ask('guide')}><BookOpen size={14} aria-hidden="true" />아이템 설명</button>
           <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs(flipSound(prefs))}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
         </header>
 
         <div className="cz-west">
-          <p className="cz-label">{room.title}</p>
+          <p className="cz-label">{room.title}{live && ` · ${people.length}/${Math.max(room.max, people.length)}명`}</p>
           <h2 className="cz-place" key={map}>{mapName}</h2>
           <p className="cz-note">{mapHint}</p>
           <ul className="cz-maps" aria-label="맵 고르기" onPointerLeave={() => peekAt(null, 160)}>
             {MAPS.map((id) => (
               <li key={id}>
-                <button type="button" aria-pressed={room.map === id} onClick={() => { change({ type: 'map', map: id }); peekAt(null, 0); }} onPointerEnter={() => peekAt(id === room.map ? null : id)} onFocus={() => peekAt(id, 0)} onBlur={() => peekAt(null, 0)}>
+                <button type="button" aria-pressed={room.map === id} aria-disabled={locked ? true : undefined} title={locked} onClick={() => { if (locked) return; change({ type: 'map', map: id }); peekAt(null, 0); }} onPointerEnter={() => peekAt(id === room.map ? null : id)} onFocus={() => peekAt(id, 0)} onBlur={() => peekAt(null, 0)}>
                   {CRAZY_MAPS[id].short}<small>{CRAZY_MAPS[id].w}×{CRAZY_MAPS[id].h}</small>
                 </button>
               </li>
@@ -318,7 +366,7 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
           </ul>
           <section className="cz-chat" aria-label="방 채팅">
             <ol ref={log} role="log">
-              {room.chat.length === 0 && <li>이 방에서만 보이는 채팅이에요.</li>}
+              {(notice || room.chat.length === 0) && <li>{notice ?? '이 방에서만 보이는 채팅이에요.'}</li>}
               {room.chat.map(({ id, at, name, text }) => <li key={id} data-notice={at === null || undefined}>{at !== null && <b>{name}</b>}{text}</li>)}
             </ol>
             <form onSubmit={say}><input ref={field} value={draft} maxLength={80} onChange={(e) => setDraft(e.target.value)} placeholder="Enter 로 채팅" aria-label="방 채팅에 쓸 말" /></form>
@@ -332,15 +380,15 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
               const { left, foot } = headSpot(layout, ...spawns[at]);
               return (
                 <button
-                  key={`free${at}`} type="button" className="cz-vacant" data-spot={at} data-shut={at >= room.max || undefined} data-aim={held?.to === at || undefined} data-team={team || undefined} aria-label={`${at + 1}번 자리에 연습 상대 부르기`}
+                  key={`free${at}`} type="button" className="cz-vacant" data-spot={at} data-shut={at >= room.max || undefined} data-aim={held?.to === at || undefined} data-team={team || undefined} aria-label={guest ? `${at + 1}번 자리로 옮기기` : `${at + 1}번 자리에 연습 상대 부르기`}
                   style={{ left: `${left * 100}%`, top: `${foot * 100}%`, '--x': `calc(var(--wide) * ${left})`, '--who': colorOf(at) } as CSSProperties}
-                  onPointerEnter={() => setVacant(at)} onPointerLeave={() => setVacant(null)} onFocus={() => setVacant(at)} onBlur={() => setVacant(null)} onClick={() => invite(at)}
-                ><Plus size={16} aria-hidden="true" />{hire && vacant === at && <span className="cz-tag">{hire.name} 부르기</span>}</button>
+                  onPointerEnter={() => setVacant(at)} onPointerLeave={() => setVacant(null)} onFocus={() => setVacant(at)} onBlur={() => setVacant(null)} onClick={() => { if (guest) { change({ type: 'move', at: own, to: at }); setVacant(null); } else invite(at); }}
+                ><Plus size={16} aria-hidden="true" />{hire && vacant === at && <span className="cz-tag">{guest ? '여기로' : `${hire.name} 부르기`}</span>}</button>
               );
             })}
             {room.seats.map((seat, at) => seat && (
               <Person
-                key={seat.look} seat={seat} at={at} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined}
+                key={seat.look} seat={seat} at={at} host={live !== undefined && seat.who === live.host} movable={movable(seat)} farewell={farewell(seat)} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined}
                 mark={(el) => { if (el) marks.current.set(seat.look, el); else marks.current.delete(seat.look); }} line={aloud.filter((line) => line.at === at && line.name === seat.name).pop()}
                 open={menu === seat.look} onHold={(e) => hold(e, seat.look, at)} onPress={() => { if (!dragged.current) setMenu(menu === seat.look ? null : seat.look); dragged.current = false; }}
                 change={(action) => { setMenu(null); change(action); }} next={free.find((one) => one > at) ?? free[0]}
@@ -353,33 +401,38 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
         <aside className="cz-east" aria-label="고르기">
           <div className="cz-picked">
             <div className="cz-rows">
-              <Choice label="방식" options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
-              {!boss && <Choice label="승패" options={GOALS} value={room.goal} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
+              <Choice label="방식" options={MODES} value={room.mode} locked={locked} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
+              {!boss && <Choice label="승패" options={GOALS} value={room.goal} locked={locked} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
               {timed
-                ? <Choice key="time" label="시간" options={MINUTES} value={room.minutes} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />
-                : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
-              <Choice label="빠르기" options={PACES} value={room.pace} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
-              <Choice label={boss ? '성깔' : '연습 상대'} options={boss ? TEMPERS : SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
+                ? <Choice key="time" label="시간" options={MINUTES} value={room.minutes} locked={locked} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />
+                : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} locked={locked} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
+              <Choice label="빠르기" options={PACES} value={room.pace} locked={locked} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
+              <Choice label={boss ? '성깔' : '연습 상대'} options={boss ? TEMPERS : SKILLS} value={room.skill} locked={locked} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
             </div>
             <div className="cz-rows">
-              <Choice label="사람" options={HANDS} value={mine.length as 1 | 2} onPick={(hands) => { if (hands === 2) change({ type: 'guest' }); else if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); }} onHint={setHint} />
+              {(!live || (live.leading && live.others === 0)) && (
+                <Choice
+                  label="사람" options={live ? PAIR : HANDS} value={mine.length as 1 | 2} onHint={setHint}
+                  onPick={(hands) => { if (hands === 1) { if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); } else if (live) live.onPair(); else change({ type: 'guest' }); }}
+                />
+              )}
               {mine.length > 1 && <Choice label="누구 것" options={mine.map((at, id) => ({ id, name: room.seats[at]!.name }))} value={pad} onPick={(id) => setOwner(id)} />}
               <Choice label="비상용" options={KIT_PICKS} value={kit} onPick={(id) => change({ type: 'kit', at: own, kit: id })} onHint={setHint} />
               <Choice label="방귀 색" options={team ? TEAM_HUES : HUES} value={style.hue} onPick={(id) => dress({ hue: id })} onHint={setHint} />
               <Choice label="방귀 소리" options={TOOTS} value={style.toot} onPick={(id) => dress({ toot: id })} onHint={setHint} />
             </div>
-            <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
+            <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? locked ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
           </div>
           <span className="cz-spring" />
           <KeyHelp names={mine.map((at) => room.seats[at]!.name)} />
-          <p className="cz-status" role="status" data-stop={blocked ? true : undefined}>{status}</p>
+          <p className="cz-status" role="status" data-stop={(blocked && !running) || live?.cut ? true : undefined}>{status}</p>
           <div className="cz-tank" ref={tank} style={{ '--fill': fill } as CSSProperties} data-air={air ? true : undefined} data-full={fill === 1 || undefined}>
             {mine.map((at, pad) => {
               const { ready: on, name } = room.seats[at]!;
               return (
-                <button key={at} type="button" aria-pressed={on} aria-disabled={blocked !== null || undefined} onClick={() => getReady(pad)}>
-                  <span>{mine.length > 1 && <small>{name}</small>}{on ? '준비 풀기' : '준비'}</span>
-                  {pad === mine.length - 1 && <output>{set}/{people.length}</output>}
+                <button key={at} type="button" aria-pressed={running ? undefined : on} aria-disabled={(!running && blocked !== null) || undefined} onClick={() => getReady(pad)}>
+                  <span>{mine.length > 1 && <small>{name}</small>}{running ? '판으로 돌아가기' : on ? '준비 풀기' : '준비'}</span>
+                  {!running && pad === mine.length - 1 && <output>{set}/{people.length}</output>}
                   <KeyCap name={crazyKeyNames(mine.length, pad).drop} />
                 </button>
               );
@@ -392,7 +445,7 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
         <div className="cz-cover">
           <div className="cz-card" role="dialog" aria-modal="true" aria-label="로비로 나갈까요?">
             <h2>로비로 나갈까요?</h2>
-            <p className="cz-note">이 방의 채팅과 이긴 횟수는 남지 않아요.</p>
+            <p className="cz-note">{!live ? '이 방의 채팅과 이긴 횟수는 남지 않아요.' : live.others === 0 ? '나가면 방이 닫혀요.' : live.leading ? '나가면 남은 사람 가운데 한 명이 방장을 이어받아요.' : '방이 열려 있는 동안에는 다시 들어올 수 있어요.'}</p>
             <div className="cz-ends">
               <button type="button" onClick={() => setAsking(null)}>계속 있기</button>
               <button type="button" className="cz-prime" ref={out} onClick={onLeave}>나가기</button>
@@ -407,6 +460,10 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
 interface PersonProps {
   seat: CrazySeat;
   at: number;
+  /** 인터넷 방의 방장인지 · 이 화면에서 자리를 옮길 수 있는지 · 내보낼 수 있으면 그 말. */
+  host: boolean;
+  movable: boolean;
+  farewell: string | null;
   color: string;
   team: boolean;
   /** 마우스가 집어 든 사람인지 · 집어 든 사람이 이 자리로 올 참인지. */
@@ -425,20 +482,23 @@ interface PersonProps {
 }
 
 /** 판에 선 한 사람: 몸을 덮은 단추(누르면 메뉴, 끌면 자리 옮기기) · 이름표 · 말풍선. 자리는 무대가 움직일 때마다 옮겨 준다. */
-function Person({ seat, at, color, team, held, aim, edge, line, open, next, mark, onHold, onPress, change }: PersonProps) {
-  const { kind, name, wins, ready } = seat, side = CRAZY_TEAM_NAMES[CRAZY_SIDES[at]];
+function Person({ seat, at, host, movable, farewell, color, team, held, aim, edge, line, open, next, mark, onHold, onPress, change }: PersonProps) {
+  const { kind, name, wins, ready } = seat, side = CRAZY_TEAM_NAMES[CRAZY_SIDES[at]], menu = movable || farewell !== null;
   return (
-    <div className="cz-who" ref={mark} data-spot={at} data-mine={kind !== 'bot' || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} style={{ '--who': color } as CSSProperties}>
-      <button type="button" className="cz-figure" aria-haspopup="menu" aria-expanded={open} aria-label={`${name}${team ? `, ${side}` : ''}${ready ? ', 준비됨' : ''}`} onPointerDown={onHold} onClick={onPress}>
-        <span className="cz-tag">{ready ? <Check size={11} strokeWidth={3.5} aria-hidden="true" /> : <i />}{name}{wins > 0 && <small>{wins}승</small>}</span>
+    <div className="cz-who" ref={mark} data-spot={at} data-mine={kind === 'me' || kind === 'guest' || undefined} data-still={!movable || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} style={{ '--who': color } as CSSProperties}>
+      <button
+        type="button" className="cz-figure" aria-haspopup={menu ? 'menu' : undefined} aria-expanded={menu ? open : undefined} aria-label={`${name}${host ? ', 방장' : ''}${team ? `, ${side}` : ''}${ready ? ', 준비됨' : ''}`}
+        onPointerDown={onHold} onClick={() => { if (menu) onPress(); }}
+      >
+        <span className="cz-tag">{ready ? <Check size={11} strokeWidth={3.5} aria-hidden="true" /> : <i />}{name}{host && <small>방장</small>}{wins > 0 && <small>{wins}승</small>}</span>
       </button>
       {line && <p className="cz-say" key={line.id}>{line.text}</p>}
-      {open && (
+      {open && menu && (
         <div className="cz-menu" role="menu" aria-label={`${name}에게`}>
-          {team && <button type="button" role="menuitem" onClick={() => change({ type: 'team', at })}>반대편으로</button>}
-          {next !== undefined && <button type="button" role="menuitem" onClick={() => change({ type: 'move', at, to: next })}>다음 빈자리로</button>}
-          {kind !== 'me' && <button type="button" role="menuitem" onClick={() => change({ type: 'leave', at })}>방에서 빼기</button>}
-          <p>끌어서 옮길 수도 있어요</p>
+          {movable && team && <button type="button" role="menuitem" onClick={() => change({ type: 'team', at })}>반대편으로</button>}
+          {movable && next !== undefined && <button type="button" role="menuitem" onClick={() => change({ type: 'move', at, to: next })}>다음 빈자리로</button>}
+          {farewell && <button type="button" role="menuitem" onClick={() => change({ type: 'leave', at })}>{farewell}</button>}
+          {movable && <p>끌어서 옮길 수도 있어요</p>}
         </div>
       )}
     </div>
