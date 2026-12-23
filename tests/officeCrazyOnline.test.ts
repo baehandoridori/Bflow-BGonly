@@ -159,7 +159,7 @@ test('손님이 끊기면 연습 상대가 잇고, 나가면 자리가 비며, �
   assert.equal(quit.ended, null); // 스스로 나간 사람에게는 까닭을 말하지 않는다
 });
 
-test('버전이 다르거나 · 꽉 찼거나 · 판이 돌거나 · 내보낸 사람은 들어오지 못하고 까닭을 듣는다. 같은 계정은 나중에 온 쪽만 남는다', () => {
+test('버전이 다르거나 · 꽉 찼거나 · 판이 돌면 들어오지 못하고 까닭을 듣는다. 내보낸 사람도 까닭을 듣고, 다시 들어올 수는 있다. 같은 계정은 나중에 온 쪽만 남는다', () => {
   const net = new Internet(CALM, 8), host = net.pc('p0').open('방', 3), join = (who: string, user?: string, rules?: string) => { const pc = net.pc(who, user).join(rules); net.run(700); return pc; };
   assert.equal(join('p1', undefined, 'r2').ended, 'version');
   const one = join('p2'), again = join('p3', 'u-p2');
@@ -175,6 +175,9 @@ test('버전이 다르거나 · 꽉 찼거나 · 판이 돌거나 · 내보낸 �
   host.party.act({ type: 'leave', at: 2 }, net.now); net.run(400);
   assert.equal(third.ended, 'out');
   assert.equal(names(again), 'p0 *p2 - - - - - -');
+  const back = join('p8', 'u-p5');
+  assert.deepEqual([back.ended, names(host)], [null, '*p0 p2 p8 - - - - -']);
+  host.party.act({ type: 'leave', at: 2 }, net.now); net.run(400);
   kick(net, [host, again], 1, SHORT);
   assert.equal(join('p7').ended, 'playing');
   // 아무도 없는 방에 들어가려 하면 조금 기다렸다가 그만둔다.
