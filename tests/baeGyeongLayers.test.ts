@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { SONAMU_INV, SCENE_W, SCENE_H, sonamuScene, fakeSam, nodeCodec, encodePng, rgbToRgba } from './baeGyeongLayersFixtures.ts';
+import { listenForFetch } from './helpers/listenForFetch.ts';
 
 // BAE경 5단계 '레이어로 나누기' (계획 14d 3-2 · 14b 11-3 5단계). 진짜 키 · 진짜 OpenAI 없음 (127.0.0.1 의 가짜, 0원).
 //  1) 메인이 보내는 레이어 GPT 요청이 HTML v0.4.4 엔진(browserGpt)의 요청과 글자까지 같다 (캡처: tests/fixtures/bae/layers/html_requests.json)
@@ -69,9 +70,7 @@ function fakeOpenAI(o: { plate: Uint8Array; inv?: unknown; pdUsage?: Record<stri
       res.end(JSON.stringify({ data: [{ b64_json: Buffer.from(o.plate).toString('base64') }], usage: o.imageUsage ?? { input_tokens: 2000, output_tokens: 6000, input_tokens_details: { text_tokens: 500, image_tokens: 1500 } } }));
     });
   });
-  return new Promise<{ base: string; calls: typeof calls; raw: typeof raw; close: () => void }>((resolve) => srv.listen(0, '127.0.0.1', () => {
-    resolve({ base: `http://127.0.0.1:${(srv.address() as { port: number }).port}/v1`, calls, raw, close: () => { srv.closeAllConnections?.(); srv.close(); } });
-  }));
+  return listenForFetch(srv).then((port) => ({ base: `http://127.0.0.1:${port}/v1`, calls, raw, close: () => { srv.closeAllConnections?.(); srv.close(); } }));
 }
 
 async function mainLayers(apiBase: string) {
