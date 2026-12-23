@@ -97,6 +97,28 @@ test('우당탕탕: 책상 줄과 책장을 찾고, 셋 모두 정한 만큼 떨
   assert.equal(catCrashNear(land, 'dash', { x: 900, z: 900 }, 10), null, '열 칸 안에 칠 데가 없으면 치지 않는다');
 });
 
+test('우당탕탕: 사고를 치는 동안 고양이는 한 번도 튀지 않고, 줄 위의 물건은 고양이가 지나는 그때 떨어진다', () => {
+  let looked = 0, swept = 0;
+  for (const kind of CAT_BIG_ORDER) for (const spot of catCrashSpots(land, kind)) for (let r = 1; r <= 6; r++) {
+    const play = catPlayOf(world, { k: 'd', c: 0, a: 'crash', n: NOW, t: NOW, r, x: 9.5, z: 8.5, u: 'user-a', m: CAT_BIG_ORDER.indexOf(kind), p: spot.p, to: [9.5, 8.5] });
+    if (!play.crash) continue;
+    const what = `${kind} ${spot.p} r${r}`, follow = new CatFollow();
+    let was = catSeenAt(play.plan, NOW);
+    for (let t = NOW + 16; t < Math.min(play.busy, NOW + 40_000); t += 16) {
+      const now = catSeenAt(play.plan, t), far = Math.hypot(now.x - was.x, now.z - was.z), shown = follow.step(now, t, land);
+      assert.ok(far < 0.24 && Math.abs(now.y - was.y) < 0.2, `${what}: ${now.move} 이(가) ${((t - NOW) / 1000).toFixed(2)}초에 ${far.toFixed(2)}칸 튄다`);
+      assert.equal(shown?.alpha, 1, `${what}: 사라졌다 나타난다`);
+      was = now;
+    }
+    if (kind === 'dash') for (const fall of catCrashFalls(land, play.crash, r, false, [])) {
+      const at = catSeenAt(play.plan, fall.at + 40), far = Math.hypot(at.x - fall.from.x, at.z - fall.from.z);
+      assert.ok(far < 0.75, `${what}: 고양이가 ${far.toFixed(2)}칸 떨어져 있는데 물건이 떨어진다`); swept++;
+    }
+    looked++;
+  }
+  assert.ok(looked >= 12 && swept > 40, `${looked} ${swept}`);
+});
+
 test('우당탕탕: 없어진 책상을 가리켜도 고양이는 멈추지 않는다', () => {
   const play = catPlayOf(world, { k: 'd', c: 0, a: 'crash', n: NOW, t: NOW, r: 3, x: 9.5, z: 8.5, u: 'user-a', m: 0, p: 'gone', to: [9.5, 8.5] });
   assert.ok(play.until > NOW + 45_000); assert.ok(play.plan.steps.length > 0);

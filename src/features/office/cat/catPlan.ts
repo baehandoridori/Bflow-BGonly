@@ -263,9 +263,9 @@ export class CatRoute {
   }
 }
 
-/** 곧은 선들을 길로 만든다(책상 위처럼 길찾기가 필요 없는 곳). */
-export function catLine(...points: readonly CatPoint[]): CatPath {
-  const at = [0];
+/** 곧은 선들을 길로 만든다(책상 위처럼 길찾기가 필요 없는 곳). 점은 지금의 값으로 적어 둔다 — 짓는 중인 길잡이(CatRoute)를 넘겨도 된다. */
+export function catLine(...through: readonly CatPoint[]): CatPath {
+  const points = through.map(({ x, z }) => ({ x, z })), at = [0];
   for (let i = 1; i < points.length; i++) at.push(at[i - 1] + catFar(points[i - 1].x, points[i - 1].z, points[i].x, points[i].z));
   return { points, at, far: at[at.length - 1] };
 }
