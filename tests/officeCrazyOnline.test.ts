@@ -215,6 +215,25 @@ test('손님은 제 자리의 것만 바꾼다. 내 화면에서는 바로 되�
   assert.ok(pcs.every((pc) => pc.room.map === 'toilet' && pc.room.chat[pc.room.chat.length - 1].text === '아야' && pc.room.seats[2]?.name === 'p2'));
 });
 
+test('치장은 들어올 때와 바꿀 때 한 번씩만 오가고, 모두의 방과 판에서 보인다. 판의 규칙에는 들어가지 않는다', () => {
+  const net = new Internet(CALM, 12), host = net.pc('p0').open(), guest = net.pc('p1'), third = net.pc('p2');
+  guest.style = { hue: 1, toot: 0, wear: [1, 0, 2, 0] };
+  for (const pc of [guest, third]) { pc.join(); net.run(400); }
+  net.run(1500);
+  const pcs = [host, guest, third], wears = () => pcs.map((pc) => pc.room.seats[1]!.style.wear);
+  assert.deepEqual(wears(), Array(3).fill([1, 0, 2, 0]));
+  // 입은 것만 바꿔도 전해진다. 부탁 하나와 방장의 답 하나면 된다.
+  const before = pcs.map(({ sent }) => sent);
+  guest.party.act({ type: 'style', at: 1, style: { hue: 1, toot: 0, wear: [7, 7, 7, 7] } }, net.now);
+  net.run(450);
+  assert.deepEqual(wears(), Array(3).fill([7, 7, 7, 7]));
+  assert.ok(pcs.reduce((sum, { sent }, i) => sum + sent - before[i], 0) <= 4, '바꿀 때 말고는 치장 때문에 보내는 것이 없다');
+  // 다음 판에도 그대로 입고 나오고, 판의 규칙은 치장을 모른다.
+  kick(net, pcs, 5, SHORT);
+  assert.deepEqual(pcs.map((pc) => pc.game.people[1].style.wear), Array(3).fill([7, 7, 7, 7]));
+  assert.doesNotMatch(JSON.stringify(host.sure), /wear/);
+});
+
 test('대기실에서 방장이 나가거나 조용하면 다음 사람이 방장이 되고, 조용한 손님은 자리를 비운다', () => {
   const net = new Internet(CALM, 10), pcs = gather(net, 4), [first, second, third, fourth] = pcs;
   first.party.leave(net.now);

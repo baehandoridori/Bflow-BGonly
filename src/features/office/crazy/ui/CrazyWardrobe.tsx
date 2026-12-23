@@ -138,7 +138,10 @@ function About({ aim, wear, counts, team }: { aim: Aim | null; wear: CrazyWear; 
     return say('지금 입은 것', '', worn.length > 0 ? worn.join(' · ') : '아무것도 입지 않았어요', '바닥을 누르면 거기로 가서 풍선을 놓아요.');
   }
   const { set, part } = aim;
-  if (set === 0) return part === null ? say('기본', '', '모두 벗어요', '벗은 것은 언제든 다시 입을 수 있어요.') : say(`기본 ${CRAZY_PARTS[part].name}`, '', '이 조각만 벗어요', part === JET ? '오른쪽에서 고른 방귀 색으로 뀌어요.' : part === BALLOON ? '자리마다 색이 다른 풍선이에요.' : '');
+  if (set === 0) {
+    const bare = part === null ? wear.every((one) => one === 0) : wear[part] === 0;
+    return say(part === null ? '기본' : `기본 ${CRAZY_PARTS[part].name}`, '', bare ? '지금 이 모습이에요' : part === null ? '모두 벗어요' : '이 조각만 벗어요', part === JET ? '방에서 고른 방귀 색으로 뀌어요.' : part === BALLOON ? '자리마다 색이 다른 풍선이에요.' : '벗은 것은 언제든 다시 입을 수 있어요.');
+  }
   const { name, line } = CRAZY_SETS[set - 1];
   if (part === null) {
     const got = PARTS.filter((one) => crazyOpened(counts, set, one.part)).length;

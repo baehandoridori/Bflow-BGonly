@@ -333,7 +333,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-wardrobe { display:grid; grid-template:auto minmax(0,1fr) / minmax(0,1.16fr) minmax(330px,1fr); gap:14px 26px; width:min(1060px, 100%); height:min(640px, 100%); padding:18px 24px 22px; overflow:hidden; }
 .cz-wardrobe > header { grid-column:1 / -1; display:flex; align-items:center; gap:14px; min-height:32px; }
 .cz-wardrobe > header > .cz-note { flex:1; min-width:0; }
-.cz-wardrobe > header > .cz-choice { grid-template-columns:auto auto; gap:12px; }
+.cz-wardrobe > header > .cz-choice { grid-template-columns:auto auto; gap:12px; margin-right:12px; }
 .cz-wardrobe > header > output { flex:none; color:var(--soft); font-size:13px; }
 .cz-wardrobe > header > output > b { color:var(--text); font-size:17px; }
 .cz-glass { min-height:0; display:flex; flex-direction:column; gap:14px; }
@@ -381,7 +381,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-winners { grid-column:2; grid-row:1; display:flex; align-items:center; gap:6px; min-width:0; }
 .cz-awards output { grid-column:3; grid-row:1; font-weight:600; }
 .cz-gained { display:flex; align-items:center; gap:12px; margin-top:4px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; }
-.cz-gained > div { flex:none; display:flex; gap:4px; }
+.cz-gained > div { flex:none; display:flex; gap:8px; }
 .cz-gained .cz-worn { width:44px; height:48px; animation:cz-pop var(--motion-slow) var(--ease-spring) 420ms backwards; }
 .cz-gained p { margin:0; color:var(--soft); text-wrap:pretty; }
 .cz-gained b { display:block; color:var(--text); font-size:15px; font-weight:700; }
