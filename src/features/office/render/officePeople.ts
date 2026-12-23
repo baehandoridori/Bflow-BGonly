@@ -392,6 +392,17 @@ export class OfficePeople {
     });
   }
 
+  /** 통로에 있는 남들이 선 자리와 앉은 자리(고양이의 셈이 본다). 이름을 아직 모르는 사람도 센다 — 떠난 사람으로 여기지 않게. 시험용 인물은 이 화면에만 있으니 뺀다. */
+  spots(): Array<{ u: string; x: number; z: number; seat: string | null }> {
+    if (this.links.size === 0) return [];
+    const { me } = this.options.around(), fake = new Set(this.list.flatMap(({ id, dummy }) => (dummy ? [id] : [])));
+    return [...this.here()].flatMap(([u, { remote }]) => {
+      if (u === me || fake.has(u)) return [];
+      const { x, z } = officeRemoteAt(remote);
+      return [{ u, x, z, seat: remote.seat }];
+    });
+  }
+
   /** 지금 무대에 그려진 동료의 입과 불씨 위치를 찾을 때만 쓴다. */
   smokingActor(id: string) { return this.stood.get(id)?.person; }
 

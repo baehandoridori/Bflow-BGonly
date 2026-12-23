@@ -586,6 +586,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록을 계정에). 글은 앱 저장소의 것 그대로이고 메인이 줄여 보낸다.
   officeKitRead: (have: unknown, as: string) => ipcRenderer.invoke('office-kit:read', have, as, canonicalSessionEpoch),
   officeKitSave: (part: string, expected: number, text: string, at: string | null, as: string) => ipcRenderer.invoke('office-kit:save', part, expected, text, at, as, canonicalSessionEpoch),
+  // 사무실 고양이의 기억(v1.186.0). 우당탕탕이 아니면 index · count 는 null 이다.
+  officeCatRead: (as: string) => ipcRenderer.invoke('office-cat:read', as, canonicalSessionEpoch),
+  officeCatAdd: (done: unknown, as: string) => ipcRenderer.invoke('office-cat:add', done, as, canonicalSessionEpoch),
+  officeCatMess: (rows: unknown, index: number | null, count: number | null, as: string) => ipcRenderer.invoke('office-cat:mess', rows, index, count, as, canonicalSessionEpoch),
+  officeCatTune: (tune: unknown, as: string) => ipcRenderer.invoke('office-cat:tune', tune, as, canonicalSessionEpoch),
   // 내 캐릭터의 액팅(v1.186.0): 이 PC 의 조각 파일들(옷 한 벌마다 하나). 글은 화면이 만든 그대로다.
   officeActsAll: (as: string) => ipcRenderer.invoke('office-acts:all', as, canonicalSessionEpoch),
   officeActsPut: (piece: string, text: string | null, as: string) => ipcRenderer.invoke('office-acts:put', piece, text, as, canonicalSessionEpoch),

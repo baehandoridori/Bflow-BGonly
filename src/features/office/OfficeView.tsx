@@ -23,6 +23,8 @@
  * '어느 사무실을 쓸까요'를 띄운다. 손님은 배치를 받은 뒤에 열리고, 꾸미기 · 같이 있기 단추가 없다. 남의 움직임과 채팅은 useOfficeLive.tsx 가
  * 하고, 여기서는 무대와 옆 패널 자리를 내줄 뿐이다.
  *
+ * 고양이(v1.186.0): 무대에 줄 것 · 이름표 · 수첩은 cat/useOfficeCat.tsx 가 가져온다. 수첩은 보드와 같은 자리에 한 번에 하나로 뜬다(open 의 'cat').
+ *
  * 공지 게시판의 메모지는 서버에 있다(팀이 같이 본다). 사무실에 들어올 때 domain/officeNoticeBoard.ts 의 OfficeNoticeBoard 를 하나 세워
  * 한 번 읽고, 그 뒤로는 바뀌었다는 신호가 올 때만 다시 읽는다. '새 메모' 표시는 이 PC 의 설정에 적어 둔 '마지막으로 본 때'로 센다.
  */
@@ -103,6 +105,7 @@ import { OfficeTogetherPanel } from './ui/OfficeTogetherPanel';
 import { OfficeViewPanel } from './ui/OfficeViewPanel';
 import { OfficeWhichDialog } from './ui/OfficeWhichDialog';
 import { OfficeWhiteboard } from './ui/OfficeWhiteboard';
+import { useOfficeCat } from './cat/useOfficeCat';
 import { useOfficeLeave } from './useOfficeLeave';
 import { useOfficeLive } from './useOfficeLive';
 import type { OfficeLive } from './useOfficeLive';
@@ -118,7 +121,7 @@ import type { ClubInvite } from './club/clubInvite';
 import { watchClubPlayers, markPreviewChat, type ClubRoom } from './club/rooms';
 import { crazyParties } from './crazy/online/crazyRooms';
 import { useCrazyRooms } from './useCrazyRooms';
-import { Camera, ExternalLink, Fish, Gamepad2, ScanEye, Settings, ShieldOff, Trophy, Undo2 } from 'lucide-react';
+import { Camera, Cat, ExternalLink, Fish, Gamepad2, ScanEye, Settings, ShieldOff, Trophy, Undo2 } from 'lucide-react';
 import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { readOfficeRecordBadge, subscribeOfficeRecordBadge, setOfficeRecordBadge } from './domain/officeRecordBadge';
@@ -147,6 +150,7 @@ type OfficeProblem = 'none' | 'unsupported' | 'lost';
 type OfficeOpen =
   | { type: 'habitat'; from: null; stand?: string; viewer: string }
   | { type:'records'; from:null }
+  | { type: 'cat'; from: null }
   | { type: 'board'; board: OfficeBoardTarget; from: OfficeScreenRect | null }
   | { type: 'desk'; from: OfficeScreenRect | null }
   | { type: 'mydesk'; from: null }
@@ -857,13 +861,20 @@ export default function OfficeView() {
     openedByKeys.current = byKeyboard;
     setSide('chat');
   }, [keepMyDesk, closeSide]);
+  // 고양이: 무대에 줄 것과 이름표 · 수첩(cat/useOfficeCat.tsx).
+  const openCat = useCallback(() => { keepMyDesk(); setSide(null); setOpen({ type: 'cat', from: null }); }, [keepMyDesk]);
+  const cat = useOfficeCat({
+    me: userId, owner: canEdit, shown, open: open?.type === 'cat' && problem === 'none', onOpen: openCat, onClose: () => setOpen(null), say,
+    nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name ?? '',
+    artOf: (id) => (id === userId ? art?.getState().avatar : membersRef.current.find((one) => one.id === id)?.avatar) ?? null,
+  });
   // 남의 움직임과 채팅(useOfficeLive.tsx). 무대를 세우는 아래의 effect 보다 먼저 부른다: 떠날 때 무대가 치워지기 전에 선 자리를 알리게.
   // 내 책상 패널은 '덮인 것'이 아니다(무대 옆에 선다).
   const live = useOfficeLive({
     access, me: { id: userId, name: userName }, users, sync, ready: !!store && !!art && !!desk && problem === 'none', editing,
     chatWanted: sideShown === 'chat', setChatWanted, focusStage, say, covered: open !== null && open.type !== 'mydesk',
     plays, setPlays: changePlays, titles, badge: encodeOfficeBadge(badge), activity: id=>clubLabels.current.get(id),
-    onSending: club ? markPreviewChat : undefined,
+    onSending: club ? markPreviewChat : undefined, onJoined: cat.joined,
   });
   liveRef.current = live;
   // 책상 하나의 창(낙서 · 쪽지)과 책상 위 물건, 오늘 휴가인 사람. 속은 모두 훅 셋에 있다(useOfficeSpot.tsx · useOfficeThings.ts · useOfficeLeave.ts).
@@ -893,7 +904,7 @@ export default function OfficeView() {
   });
   // 모두 늘 같은 참조다 — 아래 effect 의 의존에 있어도 무대를 다시 세우지 않는다.
   const { stageOptions, attach } = live, { stageOptions: thingOptions, attach: attachThings } = things, { stageOptions: spotOptions, attach: attachSpot } = spot;
-  const { stageOptions: guestOptions, attach: attachGuests } = guestDeco;
+  const { stageOptions: guestOptions, attach: attachGuests } = guestDeco, { stageOptions: catOptions, attach: attachCat } = cat;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -928,7 +939,7 @@ export default function OfficeView() {
         // 같이 있기: 다른 사람들의 책상과, 자리의 주인 이름(늘 지금의 팀원 목록에서). 손님은 시작 자리 둘레에 한 사람씩 떨어져 선다.
         members: membersRef.current, myId: myIdRef.current, myTitle: myTitleRef.current, nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name,
         ...(canEdit ? {} : { enterAt: officeEntrySpot(store.getGrid(), store.getState().deco.layout.spawn, accessRef.current?.people ?? [], userId) }),
-        ...stageOptions, ...thingOptions, ...spotOptions, ...guestOptions,
+        ...stageOptions, ...thingOptions, ...spotOptions, ...guestOptions, ...catOptions,
       });
       stage.setBoards(boardsRef.current);
       setProblem('none');
@@ -962,7 +973,9 @@ export default function OfficeView() {
     attachThings(stage);
     attachSpot(stage);
     attachGuests(stage);
+    attachCat(stage);
     return () => {
+      attachCat(null);
       attachGuests(null);
       attachSpot(null);
       attachThings(null);
@@ -986,7 +999,7 @@ export default function OfficeView() {
       actSignal.setMenu(null);
       setRoomAt(-1);
     };
-  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot, guestOptions, attachGuests]);
+  }, [attempt, store, art, desk, say, airSignal, actSignal, keepViewTurn, keepViewMouse, resetView, canEdit, userId, stageOptions, attach, thingOptions, attachThings, spotOptions, attachSpot, guestOptions, attachGuests, catOptions, attachCat]);
   useEffect(() => { showClub.current(); }, [crazies, members]);
   // 오늘 휴가인 사람의 책상에 팻말을 세우고 이름표에 알린다.
   useEffect(() => { stageRef.current?.setLeave(leave); }, [leave, attempt, store, art]);
@@ -1133,6 +1146,7 @@ export default function OfficeView() {
         {showStreetCredit && rooms?.[roomAt]?.kind === 'terrace' && <small className="office-street-credit">
           © OpenStreetMap contributors · openstreetmap.org/copyright
         </small>}
+        {activeStage && problem === 'none' && cat.marks}
         {lookingOut && <TerraceLookout stage={lookingOut} onClose={() => {
           returnFromLookout.current = true;
           setLookout(null);
@@ -1179,6 +1193,7 @@ export default function OfficeView() {
             {/* 다른 화면으로 들어가는 단추(켜고 끄는 단추가 아니라 aria-pressed 가 없다). 모양은 옆의 글자 단추와 같고, 좁은 창 규칙은 .bae-menu 에 걸려 있다. */}
             <button type="button" className="office-bae-toggle bae-menu" onClick={()=>openClub(activeStage)}><Gamepad2 size={16} aria-hidden/>게임</button>
             <button type="button" className="office-bae-toggle bae-menu" title="사무실 수족관" onClick={() => { if (!activeStage.openAquarium()) say('지금은 수족관을 열 수 없어요.'); }}><Fish size={16} aria-hidden/>수족관</button>
+            <button type="button" className="office-bae-toggle bae-menu" title="고양이 수첩" onClick={openCat}><Cat size={16} aria-hidden/>고양이</button>
             <button type="button" className="office-bae-toggle bae-menu" title="통계 및 도전과제" aria-label="통계 및 도전과제" onClick={()=>{setSide(null);settleRecords();setOpen({type:'records',from:null});}}><Trophy size={16} aria-hidden/>기록</button>
             <button type="button" className="office-bae-toggle bae-menu" title="사진 찍기" aria-label="사진 찍기" onClick={()=>{setSide(null);setPhoto(true);focusStage();}}><Camera size={16} aria-hidden/>사진</button>
           </>}
@@ -1331,6 +1346,7 @@ export default function OfficeView() {
         </OfficeBoardPanel>
       )}
       {spot.panel}
+      {cat.panel}
       {open?.type === 'desk' && (
         <OfficeDeskFrame from={open.from} reduce={reduce} startAtDesk={startAtDesk} onStartAtDesk={changeStartAtDesk} onClose={close} mine={spot.desk} />
       )}

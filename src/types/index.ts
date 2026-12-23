@@ -1163,6 +1163,17 @@ export interface ElectronAPI extends CalendarApiInputContract {
    */
   officeKitRead?: (have: import('../shared/officeKit').OfficeKitHave, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitPage>>;
   officeKitSave?: (part: import('../shared/officeKit').OfficeKitPart, expected: number, text: string, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitSaved>>;
+  /**
+   * 사무실 고양이의 기억(v1.186.0, 서버 글 2026-12-23-office-cat.sql). 모양은 src/shared/officeCat.ts. 이 서버 글이 없는 서버면 not-ready — 고양이는 기억 없이 산다.
+   * 읽기: 나와의 사이 · 요즘 제일 좋아하는 사람 셋 · 오늘의 우당탕탕 · 조절판 · 서버의 지금.
+   */
+  officeCatRead?: (as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatRead>>;
+  /** 지난번에 알린 뒤로 한 일의 수를 더한다(각 100 까지 — 하루 한도는 서버가 조용히 자른다). 답은 더한 뒤의 내 줄. */
+  officeCatAdd?: (done: import('../shared/officeCat').OfficeCatDone, as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatMe>>;
+  /** 고양이가 떨어뜨린(ax · az) 책상 물건과 제자리로 돌린(없음) 것을 적는다. 우당탕탕일 때만 번호와 개수를 싣는다 — 답의 ok 가 false 면 받아 주지 않은 것이다(아무것도 적히지 않았다). */
+  officeCatMess?: (rows: import('../shared/officeCat').OfficeCatMessRow[], index: number | null, count: number | null, as: string) => Promise<OfficeAnswer<{ ok: boolean; n: number }>>;
+  /** 조절판의 네 숫자. 사무실의 주인만 바꾼다. */
+  officeCatTune?: (tune: import('../shared/officeCat').OfficeCatTune, as: string) => Promise<OfficeAnswer<{ ok: true; tune: import('../shared/officeCat').OfficeCatTune }>>;
   /** 맞춤 표(이 PC 의 office-sync 파일). 받은 값은 readOfficeSyncFile 로 읽는다. */
   officeSyncFileGet?: (as: string) => Promise<unknown>;
   officeSyncFilePut?: (file: OfficeSyncFile, as: string) => Promise<void>;

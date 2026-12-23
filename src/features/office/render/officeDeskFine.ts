@@ -16,8 +16,8 @@
  * 꼭짓점에, 붙이는 그림은 한 장에 모아 담는다.
  */
 import {
-  AlwaysStencilFunc, BoxGeometry, BufferGeometry, CustomBlending, DataTexture, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, OneFactor, PlaneGeometry,
-  ReplaceStencilOp, ShaderMaterial, Sphere, Vector2, Vector3, ZeroFactor,
+  AlwaysStencilFunc, BoxGeometry, BufferGeometry, CustomBlending, DataTexture, Float32BufferAttribute, LinearFilter, LinearMipmapLinearFilter, OneFactor, OneMinusSrcAlphaFactor,
+  PlaneGeometry, ReplaceStencilOp, ShaderMaterial, Sphere, SrcAlphaFactor, Vector2, Vector3, ZeroFactor,
 } from 'three';
 import type { Texture } from 'three';
 import { createOfficePixels, officeHexToRgb } from '../domain/officePixels.ts';
@@ -171,6 +171,94 @@ export function officeFineFace(): PlaneGeometry {
   face.translate(0, 0.5, 0);
   face.boundingSphere = new Sphere(new Vector3(), 1);
   return face;
+}
+
+// ─── 고양이(cat/render/CatSprite.ts) ───
+//
+// 세운 그림과 같은 자리 · 깊이 계산에 둘을 더한다.
+//   shift   그림을 화면의 판 안에서 옮긴 만큼(칸). 고양이의 그림은 발보다 아래(앞으로 나온 발 · 꼬리)까지 있고, 하트는 머리 위에 있다.
+//   vGround 발밑을 지나는 수평면의 깊이. 발보다 아래의 점은 세운 판이면 바닥 속이 되므로 둘 가운데 앞의 것을 쓴다. 카메라가 그 높이보다 낮으면
+//           (1인칭에서 책장 위를 볼 때) 쓰지 않는다.
+const CAT_VERTEX = `uniform vec2 size, shift; varying vec2 vUv; varying float vDepth, vGround;
+${SPAN_VARYING}
+void main() {
+  vUv = uv;
+  vec2 q = vec2(position.x * size.x, position.y * size.y) + shift;
+  vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0), bb = projectionMatrix * (a + vec4(q, 0.0, 0.0));
+  vec3 toward = vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]), up = viewMatrix[1].xyz;
+  vec3 n = toward.x == 0.0 && toward.z > 0.0 ? viewMatrix[2].xyz : mat3(viewMatrix) * normalize(toward);
+  float feet = dot(n, a.xyz), under = dot(up, a.xyz), near = -projectionMatrix[2][2], far = projectionMatrix[3][2] / a.z;
+  vDepth = feet > -1e-4 ? -2.0 : near - far * (feet + dot(n.xy, q)) / feet;
+  vGround = under > -1e-4 ? 2.0 : near - far * (under + dot(up.xy, q)) / under;
+  gl_Position = vec4(bb.xy, 0.0, bb.w);
+${SPAN}
+}`;
+// lead 는 카메라 쪽으로 당긴 만큼(칸), fade 는 1 이 또렷한 것(옅으면 점의 덮인 정도로 낸다), light · lift 는 테라스의 빛(곱하고 더한다).
+const CAT_AT = `varying float vDepth, vGround; uniform float lead, fade;
+${OFFICE_STAGE_DEPTH}
+float catAt(float more) { return clamp(max(min(vDepth, vGround), -1.0) * 0.5 + 0.5 - vCell * (lead + more), 0.0, 1.0); }`;
+const CAT_FRAGMENT = `${CAT_AT}
+uniform float hard; uniform vec3 light, lift;
+${OFFICE_CRISP}
+void main() {
+  vec4 c = officeCrisp(8.0);
+  float at = catAt(0.0);
+  if (c.a * fade < hard || at >= 1.0 || at > officeStageDepth()) discard;
+  gl_FragDepth = at;
+  gl_FragColor = vec4(c.rgb / c.a * light + lift, c.a * fade);
+}`;
+// 눈빛 · 물빛: 투명도가 있는 점은 갈아 끼우고(눈), 0 인 점은 더한다(물빛). 몸보다 아주 조금 앞이다.
+const CAT_GLOW_FRAGMENT = `${CAT_AT}
+uniform float power;
+${OFFICE_CRISP}
+void main() {
+  vec4 c = officeCrisp(8.0) * power * fade;
+  float at = catAt(0.004);
+  if (max(c.a, max(c.r, max(c.g, c.b))) < 0.004 || at >= 1.0 || at > officeStageDepth()) discard;
+  gl_FragDepth = at;
+  gl_FragColor = c;
+}`;
+// 발밑의 그림자: 바닥에 누운 타원(size 의 안쪽)을 고양이의 점 단위로 끊어 그린다. 스텐실을 찍지 않는다 — 방의 어둠을 소품에 한 번 더 곱할 때
+// 바닥까지 어두워진다. 몸보다 아주 조금 뒤라 발을 덮지 않는다.
+const CAT_SHADE_FRAGMENT = `varying float vDepth, vGround; varying vec2 vUv; uniform vec2 size; uniform float ink;
+${OFFICE_STAGE_DEPTH}
+void main() {
+  vec2 at = (floor((vUv - 0.5) * size * 64.0) + 0.5) / (size * 32.0);
+  float deep = max(vGround, -1.0) * 0.5 + 0.5;
+  if (dot(at, at) > 1.0 || deep >= 1.0 || deep > officeStageDepth()) discard;
+  gl_FragDepth = min(1.0, deep + vCell * 0.004);
+  gl_FragColor = vec4(0.071, 0.039, 0.063, ink);
+}`;
+
+/** 고양이와 그 곁의 작은 그림. officeFineFace 의 판에 건다. 바꾸는 값은 uniforms 에 그대로 적는다(size · shift 는 칸). */
+export function officeFineCatMaterial(map: Texture | null, view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: {
+      map: { value: map }, size: { value: new Vector2(1, 1) }, shift: { value: new Vector2() }, lead: { value: 0 }, fade: { value: 1 },
+      light: { value: new Vector3(1, 1, 1) }, lift: { value: new Vector3() }, low: view.low, lens: view.lens, hard: view.hard,
+    },
+    vertexShader: CAT_VERTEX, fragmentShader: CAT_FRAGMENT, alphaToCoverage: true,
+    blending: CustomBlending, blendSrc: OneFactor, blendDst: ZeroFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, ...STAMP,
+  });
+}
+
+/** 어두운 방에서 방의 어둠을 곱한 뒤 따로 얹는 눈빛 · 물빛. 자리와 크기는 몸의 것을 같이 쓴다. */
+export function officeFineCatGlowMaterial(map: Texture | null, body: ShaderMaterial, view: OfficeFineView): ShaderMaterial {
+  const { size, shift, lead, fade } = body.uniforms;
+  return new ShaderMaterial({
+    uniforms: { map: { value: map }, size, shift, lead, fade, power: { value: 1 }, low: view.low, lens: view.lens },
+    vertexShader: CAT_VERTEX, fragmentShader: CAT_GLOW_FRAGMENT, transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
+
+/** 발밑의 그림자. size 는 타원의 가로 · 세로(칸)이고 shift 의 y 는 그 절반만큼 내린다. */
+export function officeFineCatShadeMaterial(view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { size: { value: new Vector2(1, 1) }, shift: { value: new Vector2() }, ink: { value: 0.28 }, low: view.low, lens: view.lens },
+    vertexShader: CAT_VERTEX, fragmentShader: CAT_SHADE_FRAGMENT, transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
 }
 
 /** 줄 순서를 뒤집고(텍스처는 아래 줄부터다) 투명도를 미리 곱해 담는다: 줄여 볼 때 빈 점의 색이 가장자리에 번지지 않게. */

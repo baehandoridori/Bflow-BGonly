@@ -529,8 +529,8 @@ export class OfficeLiveRoom {
       return;
     }
     // 내 다른 PC 가 한 일은 화면에 주지 않는다. 창문만은 준다 — 이 PC 에만 닫힌 채로 남으면, 새로 온 사람에게 그 옛 목록을 알려 모두의 화면에서 닫는다.
-    // 사무실 불(i)도 같은 까닭으로 준다.
-    if (deed && (!mine || deed.k === 'w' || deed.k === 'n' || deed.k === 'i')) this.options.event({ t: 'deed', u: link.u, deed });
+    // 사무실 불(i)과 고양이(d)도 같은 까닭으로 준다 — 고양이는 한 마리라 내 두 화면에서도 같은 자리에 있어야 한다.
+    if (deed && (!mine || deed.k === 'w' || deed.k === 'n' || deed.k === 'i' || deed.k === 'd')) this.options.event({ t: 'deed', u: link.u, deed });
     if (!move) return;
     link.at = move;
     link.movedAt = at;
@@ -641,8 +641,8 @@ export class OfficeLiveRoom {
   private flushDeeds(): void {
     this.deeding = null;
     for (let next = this.deeds[0]; next && this.s !== null; next = this.deeds[0]) {
-      // 창문(w · n)과 사무실 불(i)은 내 다른 PC 에게도 간다 — 한 PC 에만 다르게 남지 않게(message 의 까닭과 같다).
-      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n' || next.deed.k === 'z' || next.deed.k === 'i';
+      // 창문(w · n)과 사무실 불(i) · 고양이(d)는 내 다른 PC 에게도 간다 — 한 PC 에만 다르게 남지 않게(message 의 까닭과 같다).
+      const at = this.time(), vents = next.deed.k === 'w' || next.deed.k === 'n' || next.deed.k === 'z' || next.deed.k === 'i' || next.deed.k === 'd';
       if (next.deed.k === 'z' && !this.options.canSetWeather?.()) { this.deeds.shift(); continue; }
       if ((vents ? this.links.size : this.others().length) === 0) { this.deeds.shift(); continue; }
       if (this.pace() === 'spent' && next.deed.k === 't') {
@@ -652,7 +652,8 @@ export class OfficeLiveRoom {
       }
       const thing = next.deed.k === 'o' ? next.deed.a : null;
       // 게임 방 알림(q)도 나간다: 방을 열고 닫을 때의 몇 건뿐이고, 막으면 남의 화면에 끝난 방이 남는다.
-      if (this.pace() === 'spent' && next.deed.k !== 'l' && next.deed.k !== 'q' && !(this.lifted && thing && thing !== 'up')) { this.deeds.shift(); this.report(); continue; }
+      // 안고 있던 고양이를 내려놓는 것(d 의 sit)도 나간다 — 남의 화면에서 안긴 채로 남지 않게.
+      if (this.pace() === 'spent' && next.deed.k !== 'l' && next.deed.k !== 'q' && !(next.deed.k === 'd' && next.deed.a === 'sit') && !(this.lifted && thing && thing !== 'up')) { this.deeds.shift(); this.report(); continue; }
       if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
       // 이 일보다 먼저 달라진 내 자리를 아직 모으고 있다. 그사이 또 달라졌으면 그것은 이 일의 뒤에 간다.
       if (this.wanted && this.wanted === next.before) this.flush(true);
