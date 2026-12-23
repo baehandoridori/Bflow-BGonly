@@ -7,13 +7,13 @@ import { CRAZY_STEP, CRAZY_TPS } from '../rules/types.ts';
 import type { CrazyDir, CrazyMatch, CrazyPlayer } from '../rules/types.ts';
 
 /** 돌리기 앞의 자리. */
-type Before = readonly { x: number; z: number }[];
+export type Before = readonly { x: number; z: number }[];
 
 /** 지나온 자리에 남은 모습. fade 는 얼마나 또렷한지(1 막 남은 것 ~ 0 사라짐). */
 export interface CrazyGhost { x: number; z: number; pose: Pick<CrazyPlayer, 'seat' | 'face' | 'moving' | 'walked' | 'state' | 'ride'>; fade: number }
 
 /** 한 틱에 간 거리(칸). 한 칸 넘게 건너뛴 것은 변기로 내려간 것이라 가지 않은 것으로 친다. */
-function gone(p: CrazyPlayer, before: Before): number {
+export function gone(p: CrazyPlayer, before: Before): number {
   const from = before[p.seat], far = from ? Math.abs(p.x - from.x) + Math.abs(p.z - from.z) : 0;
   return p.state === 'on' && far <= 1 ? far : 0;
 }
@@ -40,11 +40,12 @@ const FAST = 5.5, EVERY = 3;
 
 /** 샤샤샥: 빠를수록 잔상이 오래 남아 길게 이어진다. */
 export class SpeedTrail extends Ghosts {
-  /** 틱을 돌린 뒤에 부른다. */
-  note(match: CrazyMatch, before: Before): void {
+  /** 틱을 돌린 뒤에 부른다. dressed 는 샤샤샥을 입은 사람(render/wear/) — 여느 잔상 대신 입은 것이 남는다. */
+  note(match: CrazyMatch, before: Before, dressed: (seat: number) => boolean = () => false): void {
     this.sweep(match.tick);
     if (match.tick % EVERY !== 0) return;
     for (const p of match.players) {
+      if (dressed(p.seat)) continue;
       const speed = gone(p, before) * CRAZY_TPS;
       // 산데비스탄을 켠 사람에게는 갈라진 모습이 대신 남는다.
       if (speed >= FAST && match.tick > p.sandeUntil) this.keep(p, match.tick, Math.min(26, 9 + (speed - FAST) * 4));

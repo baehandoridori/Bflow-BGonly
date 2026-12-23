@@ -6,12 +6,13 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, PointerEvent as ReactPointer } from 'react';
-import { ArrowLeft, BookOpen, Check, Plus, Shuffle, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Plus, Shirt, Shuffle, Volume2, VolumeX } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { createSeed } from '../../../playground/arcade/games/prng';
 import { OfficeFocusPick, isOfficeShortcutChord, isOfficeTextEntry } from '../../domain/officeInput';
 import type { OfficeArt } from '../../domain/officeSprite';
 import type { CrazySkill } from '../bots/brain';
+import type { CrazyCloset } from '../crazyCloset';
 import { CRAZY_TEAM_NAMES } from '../crazyHud';
 import { crazyKeyNames, crazyOwnsKey } from '../crazyKeys';
 import { CrazyLounge } from '../crazyLounge';
@@ -22,21 +23,24 @@ import { crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, 
 import type { CrazyLine, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
 import { CrazySound } from '../crazySound';
 import { dropSeat, headSpot } from '../crazyStage';
-import { CRAZY_HUES, CRAZY_TOOTS } from '../crazyStyles';
+import { CRAZY_HUES, CRAZY_TOOTS, dressed, sameCrazyStyle } from '../crazyStyles';
 import type { CrazyStyle } from '../crazyStyles';
 import { crazyTuned, tunedChanges, tunedLine } from '../crazyTuned';
 import type { CrazyTuned } from '../crazyTuned';
+import { JET, crazyOpenPieces, crazyPieceId, crazyPieceName, crazyUnseen, readCrazyWear, wearPiece } from '../crazyWear';
+import type { CrazyWear } from '../crazyWear';
 import { boardLayout } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
 import type { CrazyAngle, CrazyArtKey } from '../render/crazyArt';
-import { gasSwatch } from '../render/gasHues';
+import { WORN_HUE, gasSwatch } from '../render/gasHues';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../rules/maps';
 import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode } from '../rules/types';
 import { CrazyGuide } from './CrazyGuide';
 import { Choice, KeyCap, KeyHelp, useBoardFit } from './CrazyParts';
 import { CrazyIcon, CrazyPixels } from './CrazyPixels';
 import { CRAZY_SKILL_NAMES } from './CrazyTunePanel';
+import { CrazyWardrobe } from './CrazyWardrobe';
 
 /** 3 · 2 · 1 의 간격과 머리 위 말이 떠 있는 시간(ms). */
 const COUNT = 650, BUBBLE = 4200;
@@ -65,7 +69,9 @@ const KITS: readonly { id: CrazyKit; name: string; art: CrazyArtKey; hint: strin
 const KIT_PICKS = KITS.map(({ id, name, art, hint }) => ({ id, hint, name: <span className="cz-kit"><CrazyIcon name={art} />{name}</span> }));
 const HUES = CRAZY_HUES.map(({ name, hint }, id) => ({ id, title: name, hint: `${name}. ${hint}`, name: <CrazyPixels px={gasSwatch(id)} className="cz-swatch" /> }));
 /** 팀전에서는 고른 색이 나오지 않는다. */
-const TEAM_HUES = HUES.map((one) => ({ ...one, hint: `${one.title}. 팀전에서는 두 팀을 알아보게 팀 색으로 뀌어요.` }));
+const TEAM_TINT = '팀전에서는 두 팀을 알아보게 팀 색으로 뀌어요.', TEAM_HUES = HUES.map((one) => ({ ...one, hint: `${one.title}. ${TEAM_TINT}` }));
+/** 방귀 줄기를 입었으면 색 고르는 줄의 끝에 그 줄기의 색이 하나 더 선다. 번호는 벌의 번호의 음수다. */
+const wornHue = (set: number, team: boolean) => { const title = crazyPieceName({ set, part: JET }); return { id: -set, title, hint: `${title}. ${team ? TEAM_TINT : '치장한 방귀 줄기예요. 다른 색을 고르면 벗어요.'}`, name: <CrazyPixels px={gasSwatch(WORN_HUE + set - 1)} className="cz-swatch" /> }; };
 const TOOTS = CRAZY_TOOTS.map(({ name, hint }, id) => ({ id, name, hint }));
 const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name, hint: ['느리고 자주 실수해요.', '제법 피하고 가끔 가둬요.', '빈틈을 보면 바로 가둬요.'][i] }));
 const TEMPERS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name, hint: ['느릿느릿 뛰고 금세 잠들어요.', '사람을 쫓아 뛰고 응가도 뿌려요.', '쉴 틈 없이 두 번씩 뛰고 잘 안 자요.'][i] }));
@@ -114,19 +120,23 @@ export interface CrazyRoomScreenProps {
   back: boolean;
   prefs: CrazyPrefs;
   onPrefs(prefs: CrazyPrefs): void;
+  /** 이 계정이 연 치장. */
+  closet: CrazyCloset;
   /** 판으로 넘어간다. (x, y)는 화면을 덮을 방귀가 터져 나오는 자리다. 넘어갈 수 없으면 거짓. */
   onStart(x: number, y: number): boolean;
   onLeave(): void;
 }
 
-export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, back, prefs, onPrefs, onStart, onLeave }: CrazyRoomScreenProps) {
+export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, back, prefs, onPrefs, closet, onStart, onLeave }: CrazyRoomScreenProps) {
   const root = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null);
   const log = useRef<HTMLOListElement>(null), field = useRef<HTMLInputElement>(null), out = useRef<HTMLButtonElement>(null), tank = useRef<HTMLDivElement>(null);
   const lounge = useRef<CrazyLounge | null>(null), marks = useRef(new Map<number, HTMLElement>());
   /** 판으로 넘어가는 장면이 시작됐는지. 그때부터 방은 달라지지 않는다 — 판은 그 순간의 방으로 열리고, 이긴 기록도 그 자리의 사람에게 간다. */
   const gone = useRef(false), change = useCallback((action: CrazyRoomAction) => { if (!gone.current) send(action); }, [send]);
   const sound = useMemo(() => new CrazySound(), []), pick = useMemo(() => new OfficeFocusPick(), []);
-  const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [asking, setAsking] = useState<'leave' | 'guide' | null>(null);
+  const [count, setCount] = useState(0), [draft, setDraft] = useState(''), [asking, setAsking] = useState<'leave' | 'guide' | 'wear' | null>(null);
+  /** 치장 창에서 고른 것(나 · 옆 사람). 창을 닫을 때 방에 한 번 알린다 — 입어 볼 때마다 보내지 않게. */
+  const [outfits, setOutfits] = useState<readonly CrazyWear[]>([]);
   const [aloud, setAloud] = useState<readonly CrazyLine[]>([]), [hint, setHint] = useState<string | null>(null);
   /** 스쳐 보는 맵 · 메뉴를 편 사람 · 가리킨 빈자리 · 집어 든 사람과 놓을 자리. */
   const [peek, setPeek] = useState<CrazyMapId | null>(null), [menu, setMenu] = useState<number | null>(null), [vacant, setVacant] = useState<number | null>(null);
@@ -137,7 +147,8 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
   const mine = [...seatsOf('me'), ...seatsOf('guest')], bots = seatsOf('bot'), layout = boardLayout(angle, CRAZY_MAPS[map]);
   const set = people.filter((seat) => seat.ready).length, fill = set / people.length;
   /** 비상용 · 방귀를 고르는 사람: 둘이면 '누구 것' 에서 고른 쪽. */
-  const pad = mine.length > 1 ? owner : 0, own = mine[pad], { look: ownLook, kit, style } = room.seats[own]!;
+  const pad = mine.length > 1 ? owner : 0, own = mine[pad], { look: ownLook, kit, style } = room.seats[own]!, worn = readCrazyWear(style.wear), jet = worn[JET];
+  const hues = useMemo(() => { const all = team ? TEAM_HUES : HUES; return jet > 0 ? [...all, wornHue(jet, team)] : all; }, [team, jet]), news = crazyUnseen(closet.counts, prefs.closet);
   /** 이 화면이 방을 돌보는지(연습 상대의 준비와 말). 인터넷 방에서는 방장의 화면 하나다. */
   const keeps = !live || live.leading, guest = live !== undefined && !live.leading, running = live?.playing === true, alone = !live || (live.leading && live.others === 0);
   /** 맵과 규칙을 지금 바꿀 수 없는 까닭. */
@@ -165,7 +176,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
     return hire ? [...here, { look: hire.look, at: vacant!, name: hire.name, art: artOf({ ...hire, ready: false, wins: 0 }), style: hire.style, ready: false, ghost: true }] : here;
   }, [room, artOf, vacant, hire?.look]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { lounge.current?.show(guests, map, room.mode, angle); }, [guests, map, room.mode, angle]);
-  useBoardFit(table, frame, map, angle, (width) => lounge.current?.resize(width));
+  useBoardFit(table, frame, CRAZY_MAPS[map], angle, (width) => lounge.current?.resize(width));
 
   // 공기: 판의 자리를 비워 두고, 준비 단추를 통으로 삼는다.
   useEffect(() => {
@@ -251,14 +262,24 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
   useEffect(() => { body.current!.inert = asking !== null; if (asking === 'leave') out.current?.focus(); else if (!asking) root.current?.focus({ preventScroll: true }); }, [asking]);
   const getReady = (pad: number) => { if (running) go(); else if (!blocked) change({ type: 'ready', at: mine[pad] }); };
   /** 창을 연다. 인터넷 방에서는 준비를 푼다 — 창을 보고 있는데 모두가 판으로 넘어가지 않게. */
-  const ask = (what: 'leave' | 'guide') => { if (live && !running && room.seats[own]!.ready) change({ type: 'ready', at: own }); setAsking(what); };
+  const ask = (what: 'leave' | 'guide' | 'wear') => { if (live && !running && room.seats[own]!.ready) change({ type: 'ready', at: own }); if (what === 'wear') setOutfits(mine.map((at) => readCrazyWear(room.seats[at]!.style.wear))); setAsking(what); };
+  /** 창을 닫는다. 치장 창이면 바꿔 입은 것을 방에 알리고 이 PC 에 남긴다. */
+  const shut = () => {
+    if (asking === 'wear') {
+      const next = mine.map((at, i) => (outfits[i] ? dressed(room.seats[at]!.style, outfits[i]) : room.seats[at]!.style)), changed = next.map((one, i) => !sameCrazyStyle(one, room.seats[mine[i]]!.style));
+      next.forEach((one, i) => { if (changed[i]) change({ type: 'style', at: mine[i], style: one }); });
+      onPrefs({ ...prefs, closet: crazyOpenPieces(closet.counts).map(crazyPieceId), styles: prefs.styles.map((one, i) => (changed[i] ? next[i] : one)) });
+      if (changed[pad]) { lounge.current?.toot(ownLook); sound.toot(next[pad].toot, 3); }
+    }
+    setAsking(null);
+  };
   /** 받은 키면 참. 풍선 키가 준비다 — 둘이면 저마다 자기 키로 준비한다. */
   const press = (code: string, at: HTMLElement | null): boolean => {
     if (gone.current) return true;
     if (code === 'Escape') {
       if (isOfficeTextEntry(at)) root.current?.focus({ preventScroll: true });
       else if (menu !== null) setMenu(null);
-      else if (asking) setAsking(null);
+      else if (asking) shut();
       else ask('leave');
       return true;
     }
@@ -322,9 +343,9 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
     if (to === 'out') change({ type: 'leave', at: hand.at });
     else if (to !== null) change({ type: 'move', at: hand.at, to });
   };
-  /** 방귀 색이나 소리를 고르면 그 사람이 바로 뀌어 본다. */
+  /** 방귀 색이나 소리를 고르면 그 사람이 바로 뀌어 본다. 색을 고르면 입고 있던 방귀 줄기는 벗는다. */
   const dress = (part: Partial<CrazyStyle>) => {
-    const next = { ...style, ...part };
+    const next = dressed({ ...style, ...part }, part.hue === undefined ? worn : wearPiece(worn, { set: 0, part: JET }));
     change({ type: 'style', at: own, style: next }); onPrefs({ ...prefs, styles: prefs.styles.map((one, i) => (i === pad ? next : one)) });
     lounge.current?.toot(ownLook); sound.toot(next.toot, 3);
   };
@@ -333,6 +354,8 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
   const peekAt = (id: CrazyMapId | null, wait = PEEK) => { clearTimeout(glance.current); glance.current = setTimeout(() => setPeek(id), wait); };
   useEffect(() => () => clearTimeout(glance.current), []);
 
+  /** 치장 창에 설 사람들: 나와, 한 키보드로 하면 옆 사람. */
+  const ownLooks = useMemo(() => mine.map((at) => { const seat = room.seats[at]!; return { name: seat.name, art: artOf(seat), style: seat.style }; }), [room.seats, artOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const colorOf = (at: number) => (team ? CRAZY_TEAM_COLORS[CRAZY_SIDES[at]] : CRAZY_SEAT_COLORS[at]);
   const boss = room.mode === 'boss', timed = crazyGoal(room).kind === 'time', guestAt = seatsOf('guest')[0];
   const free = running ? [] : room.seats.map((_, at) => at).filter((at) => !room.seats[at] && (!guest || at < room.max));
@@ -354,6 +377,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
           <span className="cz-spring" />
           <Choice label="각도" options={ANGLES} value={angle} onPick={(id) => onPrefs({ ...prefs, angle: id })} />
           {!locked && <button type="button" className="cz-quiet" onClick={() => change({ type: 'shuffle', seed: createSeed() })}><Shuffle size={14} aria-hidden="true" />자리 섞기</button>}
+          <button type="button" className="cz-quiet" onClick={() => ask('wear')}><Shirt size={14} aria-hidden="true" />치장{news.length > 0 && <small className="cz-fresh">새로 {news.length}</small>}</button>
           <button type="button" className="cz-quiet" onClick={() => ask('guide')}><BookOpen size={14} aria-hidden="true" />아이템 설명</button>
           <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs(flipSound(prefs))}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
         </header>
@@ -426,7 +450,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
               )}
               {mine.length > 1 && <Choice label="누구 것" options={mine.map((at, id) => ({ id, name: room.seats[at]!.name }))} value={pad} onPick={(id) => setOwner(id)} />}
               <Choice label="비상용" options={KIT_PICKS} value={kit} onPick={(id) => change({ type: 'kit', at: own, kit: id })} onHint={setHint} />
-              <Choice label="방귀 색" options={team ? TEAM_HUES : HUES} value={style.hue} onPick={(id) => dress({ hue: id })} onHint={setHint} />
+              <Choice label="방귀 색" options={hues} value={jet > 0 ? -jet : style.hue} onPick={(id) => { if (id >= 0) dress({ hue: id }); }} onHint={setHint} />
               <Choice label="방귀 소리" options={TOOTS} value={style.toot} onPick={(id) => dress({ toot: id })} onHint={setHint} />
             </div>
             <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (room.tune && tunedNote(room.tune)) ?? locked ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
@@ -449,14 +473,20 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
           </div>
         </aside>
       </div>
-      {asking === 'guide' && <CrazyGuide onClose={() => setAsking(null)} />}
+      {asking === 'guide' && <CrazyGuide onClose={shut} />}
+      {asking === 'wear' && (
+        <CrazyWardrobe
+          counts={closet.counts} fresh={news} look={ownLooks[pad]} wear={outfits[pad] ?? worn} onWear={(next) => setOutfits((old) => mine.map((_, i) => (i === pad ? next : old[i])))}
+          names={ownLooks.map(({ name }) => name)} pad={pad} onPad={setOwner} team={team} angle={angle} reduce={reduce} onToot={() => sound.toot(style.toot, 1)} onClose={shut}
+        />
+      )}
       {asking === 'leave' && (
         <div className="cz-cover">
           <div className="cz-card" role="dialog" aria-modal="true" aria-label="로비로 나갈까요?">
             <h2>로비로 나갈까요?</h2>
             <p className="cz-note">{!live ? '이 방의 채팅과 이긴 횟수는 남지 않아요.' : live.others === 0 ? '나가면 방이 닫혀요.' : live.leading ? '나가면 남은 사람 가운데 한 명이 방장을 이어받아요.' : '방이 열려 있는 동안에는 다시 들어올 수 있어요.'}</p>
             <div className="cz-ends">
-              <button type="button" onClick={() => setAsking(null)}>계속 있기</button>
+              <button type="button" onClick={shut}>계속 있기</button>
               <button type="button" className="cz-prime" ref={out} onClick={onLeave}>나가기</button>
             </div>
           </div>

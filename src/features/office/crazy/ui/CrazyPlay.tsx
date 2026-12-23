@@ -8,11 +8,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ArrowLeft, FastForward, Menu, Pause, Play, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { ArrowLeft, FastForward, Menu, Pause, Play, Shirt, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { createSeed } from '../../../playground/arcade/games/prng';
 import { OfficeFocusPick, isOfficeShortcutChord } from '../../domain/officeInput';
 import type { CrazySkill } from '../bots/brain';
+import type { CrazyCloset } from '../crazyCloset';
+import { CrazyFeats } from '../crazyFeats';
 import { CRAZY_TEAM_NAMES, crazyHud, crazyVerdict } from '../crazyHud';
 import type { CrazyHud } from '../crazyHud';
 import { CRAZY_ITEMS } from '../crazyItems';
@@ -22,16 +24,19 @@ import type { CrazyPrefs } from '../crazyPrefs';
 import { CrazyRunner } from '../crazyRunner';
 import type { CrazyPhase } from '../crazyRunner';
 import { CrazySound } from '../crazySound';
+import { crazyPieceName } from '../crazyWear';
+import type { CrazyPieceAt } from '../crazyWear';
 import type { CrazyGame } from '../online/crazyGame';
 import { CrazyOnlineRunner } from '../online/crazyOnlineRunner';
 import type { CrazySession } from '../online/crazySession';
 import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
-import { gasHues } from '../render/gasHues';
+import { gasHues, styleHue } from '../render/gasHues';
 import { createCrazyMatch } from '../rules/create';
 import type { CrazySetup } from '../rules/create';
-import type { CrazyGoal, CrazyTune } from '../rules/types';
+import { CRAZY_MAPS } from '../rules/maps';
+import type { CrazyEvent, CrazyGoal, CrazyMatch, CrazyTune } from '../rules/types';
 import { CrazyBag } from './CrazyBag';
 import { KeyHelp, useBoardFit } from './CrazyParts';
 import { CrazyFace, CrazyIcon } from './CrazyPixels';
@@ -47,6 +52,8 @@ export interface CrazyPlayProps {
   air: CrazyAir | null;
   /** 이미 설명한 아이템. 게임을 켜 둔 동안 처음 주운 것만 무엇을 하는지 알려 준다. */
   known: Set<number>;
+  /** 이 계정이 연 치장. 판에서 한 일을 여기에 더한다. */
+  closet: CrazyCloset;
   skill: CrazySkill;
   onSkill(skill: CrazySkill): void;
   prefs: CrazyPrefs;
@@ -69,7 +76,7 @@ export interface CrazyPlayProps {
 /** 졸음 막대 옆에 적는 거대 명훈카와의 기분. */
 const MOOD_WORD = { calm: '', cross: '짜증 났어요', flop: '자빠졌어요', sleep: '잠들었어요' } as const;
 const STATE_WORD = { on: '', caught: '갇힘', away: '', out: '탈락', won: '승리' } as const;
-/** 처음 주운 아이템의 설명이 떠 있는 시간(ms). */
+/** 처음 주운 아이템의 설명과 새로 열린 치장의 이름이 떠 있는 시간(ms). */
 const LESSON = 3200;
 
 /** 이름 옆에 적는 것: 갇힘 · 탈락 · 승리, 아니면 남은 목숨(막대)이나 점수. 점수전이 끝나면 이긴 사람도 점수로 보인다. */
@@ -81,7 +88,7 @@ function Standing({ hud, seat, goal }: { hud: CrazyHud; seat: number; goal: Craz
   return <span className="cz-lives" role="img" aria-label={`목숨 ${count}개`}>{Array.from({ length: goal.count }, (_, i) => <i key={i} data-on={i < count || undefined} />)}</span>;
 }
 
-export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, prefs, onPrefs, tune, onTune, online, visitors = 0, onAgain, onLeave, onDone }: CrazyPlayProps) {
+export function CrazyPlay({ setup, looks, mine, air, known, closet, skill, onSkill, prefs, onPrefs, tune, onTune, online, visitors = 0, onAgain, onLeave, onDone }: CrazyPlayProps) {
   const root = useRef<HTMLElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null), resume = useRef<HTMLButtonElement>(null), done = useRef(onDone);
   /** 도는 판. solo 는 이 PC 안의 판일 때만 있다 — 멈추기 · 조절판 · 빨리 감기 · 다시 하기는 그쪽에만 있다. */
@@ -93,17 +100,22 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   const [phase, setPhase] = useState<CrazyPhase>(() => (online && online.game.sync.show.tick > 0 ? 'play' : 'ready')), [fast, setFast] = useState(false), [shout, setShout] = useState<'준비' | '시작!' | null>(null), [lesson, setLesson] = useState<number | null>(null);
   /** 인터넷 판: Esc 로 연 창 · 제 사람이 비워서 연습 상대가 잇고 있는 자리들. */
   const [asking, setAsking] = useState(false), [stood, setStood] = useState<readonly number[]>([]);
+  /** 치장을 여는 일을 세는 것(판마다 하나) · 이 판에서 새로 열린 조각들 · 그 가운데 지금 판 위에 알리고 있는 것. */
+  const feats = useRef<CrazyFeats | null>(null), [gained, setGained] = useState<readonly CrazyPieceAt[]>([]), [news, setNews] = useState<readonly CrazyPieceAt[]>([]);
+  const counting = () => new CrazyFeats(mine[0], (key, n) => { const got = closet.add(key, n); if (got.length > 0) { setGained((old) => [...old, ...got]); setNews((old) => [...old, ...got]); } });
   const { reduce } = useMotionPref(), { angle, volume, muted } = prefs, panel = prefs.panel && !online, watching = hud.watching && !online, held = phase === 'paused' || (asking && phase !== 'over');
 
   useEffect(() => { done.current = onDone; }, [onDone]);
 
   // 판은 이 화면이 열릴 때 한 번 만든다.
   useEffect(() => {
-    const options = { canvas: canvas.current!, looks, mine, sound, onHud: setHud, onPhase: setPhase, onPick: (item: number) => { if (!known.has(item)) { known.add(item); setLesson(item); } } };
+    const options = { canvas: canvas.current!, looks, mine, sound, onHud: setHud, onPhase: setPhase, onPick: (item: number) => { if (!known.has(item)) { known.add(item); setLesson(item); } }, onEvents: (match: CrazyMatch, events: readonly CrazyEvent[]) => feats.current!.hear(match, events) };
+    feats.current = counting();
     const run = runner.current = online ? new CrazyOnlineRunner({ ...options, session: online.session, game: online.game, onStood: setStood })
       : solo.current = new CrazyRunner({ ...options, setup, skill, onOver: (winner) => done.current(winner) });
     sound.toots = looks.map((look) => look.style?.toot ?? 1);
-    return () => { runner.current = solo.current = null; run.dispose(); sound.dispose(); };
+    // 결과가 뜨기 전에 나가도 끝난 판은 센다.
+    return () => { feats.current!.over(run.match); runner.current = solo.current = null; run.dispose(); sound.dispose(); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { sound.setLevel(muted ? 0 : volume); sound.wake(); }, [sound, muted, volume]);
@@ -119,6 +131,12 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
     const timer = setTimeout(() => setLesson(null), LESSON);
     return () => clearTimeout(timer);
   }, [lesson]);
+  useEffect(() => {
+    if (news.length === 0) return undefined;
+    const timer = setTimeout(() => setNews([]), LESSON);
+    return () => clearTimeout(timer);
+  }, [news]);
+  useEffect(() => { if (phase === 'over') feats.current!.over(runner.current!.match); }, [phase]);
 
   // 공기는 판의 둘레에만 머물고 판이 끝나 갈수록 짙어진다. 이기면 맑아지고, 지면 판 위까지 자욱해진다.
   const over = phase === 'over' ? runner.current?.match.over ?? null : null, tone = over && crazyVerdict(runner.current!.match, mine, names).tone, won = tone === 'win', lost = tone === 'lose';
@@ -128,14 +146,14 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
     air.around({ x: 0, y: 0, w: host.clientWidth, h: host.clientHeight }, { x: left - a.left + width * half, y: top - a.top + height * half, w: width * (1 - 2 * half), h: height * (1 - 2 * half) });
   }, [air, lost]);
   useEffect(() => { runner.current?.setAngle(angle); }, [angle]);
-  useBoardFit(table, frame, setup.map, angle, (width) => { runner.current?.resize(width); surround(); });
+  useBoardFit(table, frame, CRAZY_MAPS[setup.map], angle, (width) => { runner.current?.resize(width); surround(); });
   useEffect(surround, [surround]);
   useEffect(() => { if (air) air.level = won ? 0 : lost ? 0.8 : hud.air; }, [air, hud.air, won, lost]);
   // 진 판은 이긴 쪽의 방귀로 물든다. 다시 하거나 방으로 가면 내 색으로 돌아온다.
   const foe = lost ? runner.current!.match.players.findIndex((p) => p.team === over!.winner) : -1;
   useEffect(() => {
     if (!air || foe < 0) return undefined;
-    const picks = looks.map((look) => look.style?.hue ?? 0);
+    const picks = looks.map((look) => styleHue(look.style));
     air.dye(gasHues(runner.current!.match, picks)[foe]);
     return () => air.dye(picks[mine[0]]);
   }, [air, foe]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -165,7 +183,13 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
     return () => { window.removeEventListener('blur', away); document.removeEventListener('visibilitychange', hidden); };
   }, []);
 
-  const again = () => { if (onAgain && !onAgain()) onLeave(); else solo.current?.restart(createSeed()); };
+  const again = () => {
+    if (onAgain && !onAgain()) { onLeave(); return; }
+    feats.current = counting(); setGained([]); setNews([]);
+    solo.current?.restart(createSeed());
+  };
+  /** 조절판의 단추로 판을 바꾼다. 그 판은 치장의 도전과제로 세지 않는다. */
+  const meddle = (work: (run: CrazyRunner) => void) => { if (!solo.current) return; feats.current!.spoil(); work(solo.current); };
   const toggle = () => { if (online) setAsking(!asking); else if (phase === 'paused') solo.current?.resume(); else solo.current?.pause(); };
 
   /** 받은 키면 참. */
@@ -247,6 +271,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
           <div className="cz-strip" role="status">
             {phase === 'ready' && keys}
             {phase === 'play' && alerts.map((alert) => <p key={alert} data-alert>{alert}</p>)}
+            {phase === 'play' && news.length > 0 && <p><Shirt size={15} aria-hidden="true" /><b>{news.map(crazyPieceName).join(' · ')}</b>새 치장이 열렸어요</p>}
             {phase === 'play' && taught && <p key={lesson}><CrazyIcon name={taught.art} /><b>{taught.name}</b>{taught.about}</p>}
           </div>
         </div>
@@ -266,7 +291,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
       {panel && (
         <CrazyTunePanel
           tune={tune} onTune={onTune} boss={hud.boss !== null} skill={skill} onSkill={onSkill} onRelease={toBoard}
-          onGive={(items, times) => solo.current?.give(items, times)} onRain={() => solo.current?.rain()} onCloseIn={timed ? null : () => solo.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
+          onGive={(items, times) => meddle((run) => run.give(items, times))} onRain={() => meddle((run) => run.rain())} onCloseIn={timed ? null : () => meddle((run) => run.closeIn())} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
         />
       )}
       {held && (
@@ -284,7 +309,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
           </div>
         </div>
       )}
-      {over && <CrazyResult match={runner.current!.match} looks={looks} mine={mine} note={visitors > 0 ? '방에 동료가 들어와 있어요.' : undefined} onRoom={onLeave} onAgain={online || visitors > 0 ? undefined : again} />}
+      {over && <CrazyResult match={runner.current!.match} looks={looks} mine={mine} gained={gained} note={visitors > 0 ? '방에 동료가 들어와 있어요.' : undefined} onRoom={onLeave} onAgain={online || visitors > 0 ? undefined : again} />}
     </section>
   );
 }

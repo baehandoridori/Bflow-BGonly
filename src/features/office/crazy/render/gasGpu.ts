@@ -9,7 +9,7 @@ import type { CrazyMatch, CrazySize } from '../rules/types.ts';
 import { closeGl, glLayer, glPass, glTexture, openGl } from './crazyGl.ts';
 import type { GlLayer, GlPass } from './crazyGl.ts';
 import { CpuGas } from './gasCpu.ts';
-import { BANDS, GAS_TABLE, POOP_TONES, RAINBOW } from './gasHues.ts';
+import { BANDS, CEL, CEL_LOOK, CHUNK, FIRST_BAND, GAS_LOOK, GAS_TABLE, POOP_TONES, RAINBOW } from './gasHues.ts';
 import { crazyGasField, readGasField } from './gasShapes.ts';
 import type { CrazyGas } from './gasShapes.ts';
 
@@ -25,7 +25,7 @@ const ivec2 BOARD = ivec2(${CRAZY_W}, ${CRAZY_H});
 const int N = ${N};
 const float NF = ${N}.0;
 /** 그 칸의 방귀가 색표(gasHues.ts)의 몇 번째 색인지. 무지개는 자리와 시각에 따라 돈다. */
-float hueAt(vec2 p, float time) { float hue = texelFetch(hues, ivec2(floor(p)), 0).x; return hue == ${RAINBOW}.0 ? ${GAS_TABLE.length - BANDS}.0 + floor(fract(p.x * 0.21 + p.y * 0.17 - time * 0.9) * ${BANDS}.0) : hue; }
+float hueAt(vec2 p, float time) { float hue = texelFetch(hues, ivec2(floor(p)), 0).x; return hue == ${RAINBOW}.0 ? ${FIRST_BAND}.0 + floor(fract(p.x * 0.21 + p.y * 0.17 - time * 0.9) * ${BANDS}.0) : hue; }
 /** 섞지 않고 가져올 색: at(점) 둘레 네 점 가운데 가장 짙은 점의 것. */
 float nearHue(sampler2D gas, vec2 at) {
   ivec2 q = ivec2(floor(at - 0.5)); float best = -1.0, hue = 0.0;
@@ -93,7 +93,7 @@ void main() { Gas g; if (!gasHere(gl_FragCoord.xy / NF, g)) discard; o = vec4(g.
   /** 짙기(방귀) · 결 · 짙기(응가) · 색 채우기. 무지개는 뿜는 곳과 새로 차는 곳에서만 물들고, 그 뒤로는 흐름에 실려 간다. */
   fill: `${HEAD}${FLOW}uniform sampler2D src; uniform float frames; out vec4 o;
 void main() { vec2 p = gl_FragCoord.xy / NF; o = texelFetch(src, ivec2(gl_FragCoord.xy), 0); Gas g; if (!gasHere(p, g)) return;
-  if (!g.poop && (texelFetch(hues, ivec2(floor(p)), 0).x != ${RAINBOW}.0 || o.x < 0.3 || g.stain > 0.2 || o.w <= ${RAINBOW}.0)) o.w = hueAt(p, time);
+  if (!g.poop && (texelFetch(hues, ivec2(floor(p)), 0).x != ${RAINBOW}.0 || o.x < 0.3 || g.stain > 0.2 || o.w < ${FIRST_BAND}.0)) o.w = hueAt(p, time);
   o.xz = mix(o.xz, g.poop ? vec2(0.0, g.full) : vec2(g.full, 0.0), 1.0 - pow(1.0 - g.fill, frames)); o.y = mix(o.y, g.dye, 1.0 - pow(1.0 - g.stain, frames)); }`,
   curl: `${HEAD}uniform sampler2D vel; out vec4 o;
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (wall(p)) { o = vec4(0.0); return; }
@@ -127,18 +127,22 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (wall(p)) { o = vec4(0.0); re
   o = v * exp(-(texelFetch(cells, p / N, 0).y > 0.5 ? 0.25 : den > 0.35 ? 7.0 : 3.0) * dt); o.w = nearHue(src, from); }`,
   /** 도트로 찍기. 한 점이 화면의 도트 하나다. */
   dots: `${HEAD}uniform sampler2D src; uniform vec2 size; uniform float cellH, time; uniform vec3 fart[${GAS_TABLE.length * 4}], poop[4]; out vec4 o;
+const float FULL[${GAS_LOOK.length}] = float[${GAS_LOOK.length}](${GAS_LOOK.map(({ full }) => `${full}.0`).join(', ')});
+const int LOOK[${GAS_LOOK.length}] = int[${GAS_LOOK.length}](${GAS_LOOK.map(({ look }) => look).join(', ')});
+const vec2 PX = 1.0 / vec2(${GRID_W}.0, ${GRID_H}.0);
 bool calm(ivec2 c) { return c.x < 0 || c.y < 0 || c.x >= BOARD.x || c.y >= BOARD.y || texelFetch(cells, c, 0).y < 0.5; }
-void main() {
-  ivec2 d = ivec2(int(gl_FragCoord.x), int(size.y - gl_FragCoord.y));
-  vec2 p = (vec2(d) + 0.5) / vec2(32.0, cellH), uv = p / vec2(BOARD), px = 1.0 / vec2(${GRID_W}.0, ${GRID_H}.0);
+/** 도트 하나의 짙기(q)와 결의 단(tone). chunk 면 네 점씩 뭉쳐 한 네모의 가운데를 읽는다. 찍지 않을 도트면 거짓이다. */
+bool look(ivec2 d, bool chunk, out float q, out int tone) {
+  q = 0.0; tone = 1;
+  if (d.x < 0 || d.y < 0 || d.x >= int(size.x) || d.y >= int(size.y)) return false;
+  vec2 p = (vec2(d) + 0.5) / vec2(32.0, cellH), uv = (chunk ? vec2((d & ivec2(~3)) + 2) / vec2(32.0, cellH) : p) / vec2(BOARD);
   ivec2 c = ivec2(floor(p));
   vec4 state = texelFetch(cells, c, 0), v = texture(src, uv);
   float den = v.x + v.z;
-  if (state.x > 0.5) discard;
+  if (state.x > 0.5) return false;
   bool hot = state.y > 0.5;
-  if (!hot && den < 0.06) discard;
-  float q = den * (1.0 + 0.12 * sin(p.x * 2.3 + time * 0.9) * sin(p.y * 2.9 - time * 0.7) + 0.08 * sin((p.x + p.y) * 4.1 + time * 1.3));
-  bool checker = ((d.x + d.y) & 1) == 1;
+  if (!hot && den < 0.06) return false;
+  q = den * (1.0 + 0.12 * sin(p.x * 2.3 + time * 0.9) * sin(p.y * 2.9 - time * 0.7) + 0.08 * sin((p.x + p.y) * 4.1 + time * 1.3));
   if (hot) {
     // 위험한 칸은 늘 꽉 차 보인다. 가장자리 두세 점만 일렁인다.
     vec2 l = vec2(d) - vec2(c) * vec2(32.0, cellH);
@@ -150,16 +154,33 @@ void main() {
     float age = state.y > 1.5 && state.y < 2.5 ? texelFetch(flows, c, 0).w : state.z;
     if (edge + 1.4 * sin(float(d.x + d.y) * 0.5 + time * 9.0) > 1.6) q = max(q, 0.6 * min(1.0, age * 12.0));
   } else q = min(q, 0.32); // 위험이 끝난 방귀는 늘 옅다.
-  if (q < 0.16 || (q < 0.22 && checker)) discard;
+  if (q < 0.16 || (q < 0.22 && !chunk && ((d.x + d.y) & 1) == 1)) return false;
   // 왼쪽 위에서 빛이 드는 것처럼 뭉게뭉게한 결을 더한다.
-  vec4 a = texture(src, uv - px * 1.5), b = texture(src, uv + px * 1.5);
+  vec4 a = texture(src, uv - PX * 1.5), b = texture(src, uv + PX * 1.5);
   float light = clamp((b.x + b.z - a.x - a.z) * 1.6, -0.5, 0.5);
   float m = v.y / max(0.12, den) + light;
-  int tone = m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3;
-  bool brown = den > 0.02 ? v.z / den > (checker ? 0.42 : 0.58) : state.y > 1.5 && state.y < 2.5;
-  float alpha = (q < 0.33 ? 92.0 : q < 0.56 ? 158.0 : 214.0) / 255.0;
-  int hue = int((den > 0.05 ? nearHue(src, uv / px) : hueAt(p, time)) + 0.5);
-  o = vec4((brown ? poop[tone] : fart[hue * 4 + tone]) * alpha, alpha);
+  tone = m > 0.42 ? 0 : m > -0.12 ? 1 : m > -0.6 ? 2 : 3;
+  return true;
+}
+void main() {
+  ivec2 d = ivec2(int(gl_FragCoord.x), int(size.y - gl_FragCoord.y));
+  vec2 p = (vec2(d) + 0.5) / vec2(32.0, cellH), uv = p / vec2(BOARD);
+  vec4 state = texelFetch(cells, ivec2(floor(p)), 0), v = texture(src, uv);
+  float den = v.x + v.z, q; int tone;
+  bool brown = den > 0.02 ? v.z / den > (((d.x + d.y) & 1) == 1 ? 0.42 : 0.58) : state.y > 1.5 && state.y < 2.5;
+  int hue = int((den > 0.05 ? nearHue(src, uv / PX) : hueAt(p, time)) + 0.5), kind = brown ? 0 : LOOK[hue];
+  if (!look(d, kind == ${CHUNK}, q, tone)) discard;
+  float alpha = (q < 0.33 ? 92.0 : q < 0.56 ? 158.0 : brown ? 214.0 : FULL[hue]) / 255.0;
+  vec3 color = brown ? poop[tone] : fart[hue * 4 + tone];
+  if (kind == ${CEL}) {
+    // 셀화의 선: 덩이의 가장자리는 진한 파랑, 그늘의 가장자리는 옅은 파랑 색연필. gasCpu.ts 의 outline 과 같은 셈이다.
+    alpha = (q < 0.33 ? ${CEL_LOOK.thin}.0 : ${CEL_LOOK.thick}.0) / 255.0;
+    float n; int right = tone, down = tone, none;
+    bool open = !look(d + ivec2(1, 0), false, n, right) || !look(d + ivec2(0, 1), false, n, down) || !look(d - ivec2(1, 0), false, n, none) || !look(d - ivec2(0, 1), false, n, none);
+    if (open) { color = vec3(${CEL_LOOK.rim.join('.0, ')}.0) / 255.0; alpha = 1.0; }
+    else if (((right < 2) != (tone < 2) || (down < 2) != (tone < 2)) && (d.x + d.y) % 3 != 0) { color = vec3(${CEL_LOOK.fold.join('.0, ')}.0) / 255.0; alpha = 1.0; }
+  }
+  o = vec4(color * alpha, alpha);
 }`,
 } as const;
 type PassName = keyof typeof PASSES;

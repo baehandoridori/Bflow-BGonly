@@ -83,7 +83,7 @@ test('앞 버전은 손대지 않은 값까지 통째로 남겼다: 그대로였
   const before = [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], mine = { angle: 'b', volume: 0.6, muted: true, panel: true, styles: [{ hue: 3, toot: 2 }, { hue: 1, toot: 0 }] } as const;
   const old = (tune: object) => JSON.stringify({ ...mine, tune: { ...CRAZY_PREFS.tune, weights: before, ...tune } });
   assert.notDeepEqual(CRAZY_PREFS.tune.weights, before);
-  assert.deepEqual(moveCrazyPrefs(null, old({ walk: 5 })), { ...mine, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
+  assert.deepEqual(moveCrazyPrefs(null, old({ walk: 5 })), { ...mine, closet: [], tune: { ...CRAZY_PREFS.tune, walk: 5 } });
   const odds = before.map((w, item) => (item === 12 ? 30 : w));
   assert.deepEqual(moveCrazyPrefs(null, old({ weights: odds })).tune.weights, odds);
   // 새로 남긴 것이 있으면 그것만 본다.

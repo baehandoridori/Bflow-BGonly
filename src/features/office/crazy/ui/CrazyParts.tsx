@@ -6,8 +6,7 @@ import type { CrazyKeyNames } from '../crazyKeys';
 import { PICK_LINE, pickLine } from '../crazyHud';
 import { boardFit, boardLayout } from '../render/CrazyBoard';
 import type { CrazyAngle } from '../render/crazyArt';
-import { CRAZY_MAPS } from '../rules/maps';
-import type { CrazyMapId } from '../rules/types';
+import type { CrazySize } from '../rules/types';
 
 /** 키보드에 적힌 글자. 점 하나로는 알아보기 어려운 셋은 자판처럼 위 글자도 적는다. */
 const CAPS: Readonly<Record<string, string>> = { '/': '/ ?', '.': '. >', ',': ', <' };
@@ -71,11 +70,11 @@ export function Choice<T extends string | number>({ label, options, value, onPic
  * 놀이판을 그 비율대로 칸에 꽉 채운다. --k 는 도트 하나가 차지하는 화면의 점이고 --wide 는 판의 폭이다. 크기가 달라질 때마다 onFit(폭)을 부른다 — 창의 크기는 그대로인데 화면의
  * 배율만 달라져도(배율이 다른 모니터로 옮김) 부르도록 화면의 점으로 지켜본다.
  */
-export function useBoardFit(area: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, map: CrazyMapId, angle: CrazyAngle, onFit: (width: number) => void): void {
+export function useBoardFit(area: RefObject<HTMLElement | null>, box: RefObject<HTMLElement | null>, size: CrazySize, angle: CrazyAngle, onFit: (width: number) => void): void {
   const told = useRef(onFit);
   useEffect(() => { told.current = onFit; });
   useEffect(() => {
-    const outer = area.current!, inner = box.current!, layout = boardLayout(angle, CRAZY_MAPS[map]);
+    const outer = area.current!, inner = box.current!, layout = boardLayout(angle, size);
     const fit = () => {
       const { width, height } = boardFit(outer.clientWidth, outer.clientHeight, layout, window.devicePixelRatio);
       if (width <= 0) return;
@@ -87,5 +86,5 @@ export function useBoardFit(area: RefObject<HTMLElement | null>, box: RefObject<
     const watch = new ResizeObserver(fit);
     watch.observe(outer, { box: 'device-pixel-content-box' });
     return () => watch.disconnect();
-  }, [area, box, map, angle]);
+  }, [area, box, size, angle]);
 }

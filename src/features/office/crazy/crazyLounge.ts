@@ -5,8 +5,10 @@
 import type { OfficeArt } from '../domain/officeSprite.ts';
 import type { CrazyStyle } from './crazyStyles.ts';
 import { headSpot, lookToward, settle, underPointer } from './crazyStage.ts';
+import { AURA, readCrazyWear } from './crazyWear.ts';
 import { CrazyBoard, boardLayout } from './render/CrazyBoard.ts';
 import type { CrazyAngle } from './render/crazyArt.ts';
+import { styleHue } from './render/gasHues.ts';
 import { createCrazyMatch } from './rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from './rules/maps.ts';
 import { CRAZY_TUNE } from './rules/tune.ts';
@@ -35,8 +37,8 @@ interface Actor extends CrazyGuest { x: number; z: number; lift: number; face: C
 const BORED = 5000;
 /** 집어 든 사람이 뜬 높이(도트). */
 const HELD = 13;
-/** 아무 일도 없으면 이 간격으로만 다시 그린다(ms). */
-const IDLE = 50;
+/** 아무 일도 없으면 이 간격으로만 다시 그린다(ms). 몸에 입은 것이 있으면 그것이 매끄럽게 움직이도록 조금 더 자주. */
+const IDLE = 50, IDLE_DRESSED = 30;
 /** 재우기를 고르면 거대 명훈카와가 하늘에서 떨어지는 틱. */
 const PLUNGE = 40;
 
@@ -59,6 +61,7 @@ export class CrazyLounge {
   /** 맵이 바뀐 때, 무언가 움직여 부지런히 그려야 하는 때까지, 마지막으로 그린 때. */
   private changed = 0;
   private busy = 0;
+  private dressy = false;
   private painted = 0;
   private last = performance.now();
   private handle = 0;
@@ -87,7 +90,7 @@ export class CrazyLounge {
     this.wake(); this.told = '';
     if (moved) { this.map = map; this.changed = now; this.board.setSize(CRAZY_MAPS[map]); }
     if (angle !== this.angle) { this.angle = angle; this.board.setAngle(angle); }
-    for (const { look, art, x, z, ghost, style } of this.actors) if (!ghost && !guests.some((one) => one.look === look)) this.board.eject(this.match.tick, art, x, z, style.hue);
+    for (const { look, art, x, z, ghost, style } of this.actors) if (!ghost && !guests.some((one) => one.look === look)) this.board.eject(this.match.tick, art, x, z, styleHue(style));
     this.actors = guests.map((guest, i): Actor => {
       const [x, z] = CRAZY_MAPS[map].spawns[guest.at], old = this.actors.find((one) => one.look === guest.look);
       if (!old || (old.ghost && !guest.ghost)) {
@@ -97,10 +100,11 @@ export class CrazyLounge {
       const next: Actor = { ...old, ...guest };
       if (this.held?.look === guest.look) return next;
       if (old.at !== guest.at || moved) next.hop = { x: old.x, z: old.z, lift: old.lift, from: now + (moved ? i * 25 : 0), span: 340, high: 26 };
-      else if (guest.ready && !old.ready) { next.hop = { x: old.x, z: old.z, lift: 0, from: now, span: 280, high: 15 }; this.board.poof(this.match.tick, x, z, guest.style.hue); this.onToot(guest.style.toot); }
+      else if (guest.ready && !old.ready) { next.hop = { x: old.x, z: old.z, lift: 0, from: now, span: 280, high: 15 }; this.board.poof(this.match.tick, x, z, styleHue(guest.style)); this.onToot(guest.style.toot); }
       return next;
     });
     this.board.setPeople(this.actors);
+    this.dressy = !this.reduce && this.actors.some(({ style }) => readCrazyWear(style.wear)[AURA] > 0);
     const { boss: old } = this.match;
     this.match = this.stage(mode);
     const { boss, tick } = this.match;
@@ -120,7 +124,7 @@ export class CrazyLounge {
   poke(x: number, z: number): void {
     const { match, match: { boss } } = this;
     if (boss?.act === 'sit' && Math.abs(x - boss.x) <= 1.5 && Math.abs(z - boss.z) <= 1.5) { this.board.tickle(match); this.onEvents(match, [{ t: 'lull', seat: 0, n: 0 }]); }
-    else this.board.poof(match.tick, x, z, this.actors.find(({ mine }) => mine)?.style.hue ?? 0);
+    else this.board.poof(match.tick, x, z, styleHue(this.actors.find(({ mine }) => mine)?.style));
     this.wake();
   }
 
@@ -188,7 +192,7 @@ export class CrazyLounge {
     for (const actor of this.actors) this.move(actor, now, dt);
     const { board, match, actors } = this, landing = !this.reduce && now - this.changed < 900;
     this.tell();
-    if (now > this.busy && !landing && now - this.painted < IDLE) return;
+    if (now > this.busy && !landing && now - this.painted < (this.dressy ? IDLE_DRESSED : IDLE)) return;
     this.painted = now;
     actors.forEach(({ look, x, z, face, walked }, i) => Object.assign(match.players[i], { x, z, face, walked, moving: this.held?.look === look }));
     board.poses = actors.map(({ look, lift, ghost, hop }) => ({ lift, alpha: ghost ? 0.4 : hop && now < hop.from && hop.lift === 90 ? 0 : 1, held: this.held?.look === look || lift > 30 }));
@@ -199,7 +203,7 @@ export class CrazyLounge {
   /** 이름표가 따라다닐 자리. 달라졌을 때만 알린다. */
   private tell(): void {
     const layout = boardLayout(this.angle, CRAZY_MAPS[this.map]), k = this.width / layout.w;
-    const spots = this.actors.map(({ look, x, z, lift }) => { const { left, foot } = headSpot(layout, x, z); return [look, Math.round(left * this.width), Math.round((foot * layout.h - lift) * k)] as const; }), text = spots.join();
+    const spots = this.actors.map(({ look, x, z, lift }, i) => { const { left, foot } = headSpot(layout, x, z); return [look, Math.round(left * this.width), Math.round((foot * layout.h - lift - this.board.crown(i)) * k)] as const; }), text = spots.join();
     if (text === this.told) return;
     this.told = text;
     for (const spot of spots) this.onMove(...spot);

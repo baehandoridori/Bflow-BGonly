@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>미친놈들 아케이드 치장</title>
+<meta name="claude:search" content="사무실 방귀풍선 게임에 넣을 치장 효과 시안입니다. 샤랄라, 작화 러프, 마감 전날, 먹물, 매운 속, 거룩한 방귀, 악취 경보, 파란 화면 여덟 세트마다 달릴 때 남는 샤샤샥 잔상, 풍선, 방귀 줄기, 몸에 두르는 효과가 움직이는 도트 그림으로 있습니다. 왼쪽 판의 캐릭터에게 섞어 입혀 보고, 먼저 · 나중 · 빼기를 골라 완료를 누르는 선택 폼입니다. 어두운 사무실 앱 톤의 화면.">
+<style>
+/*FONT*/
+:root{color-scheme:light;--bg:#eff3fa;--card:#fff;--line:#cdd4e1;--text:#181d28;--soft:#4e586a;--pick:#86a92c;--ink:#55720c;--go:#6c5ce7}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1117;--card:#1a1d27;--line:#2d3041;--text:#e8e8ee;--soft:#a2a4b8;--pick:#b9d96a;--ink:#b9d96a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1117;--card:#1a1d27;--line:#2d3041;--text:#e8e8ee;--soft:#a2a4b8;--pick:#b9d96a;--ink:#b9d96a}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:230px}
+body{margin:0;background:var(--bg);color:var(--text);font:400 16px/1.55 Pretendard,"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere;padding-bottom:calc(92px + env(safe-area-inset-bottom));-webkit-font-smoothing:antialiased}
+.page{max-width:1280px;margin:0 auto;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left))}
+h1,h2,h3,p,ul{margin:0;padding:0}
+h1{font-size:clamp(29px,5vw,42px);font-weight:800;letter-spacing:-.03em;line-height:1.14;text-wrap:balance}
+h2{font-size:27px;font-weight:800;letter-spacing:-.025em;line-height:1.2}
+h3{font-size:20px;font-weight:800;letter-spacing:-.02em;line-height:1.3}
+b{font-weight:700}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;touch-action:manipulation}
+canvas{display:block;width:100%}
+:focus-visible{outline:3px solid var(--go);outline-offset:3px;border-radius:4px}
+.top{padding:30px 0 20px}
+.top p{margin-top:8px;color:var(--soft);font-size:17px;max-width:41em;text-wrap:pretty}
+/* 입혀 보기 */
+.fit{display:contents}
+.view{position:sticky;top:0;z-index:3;margin:0 -16px;background:var(--bg)}
+#stage{aspect-ratio:352/182;max-width:calc(30vh*352/182);margin:0 auto;cursor:pointer}
+#stage:focus-visible{outline-offset:-3px;border-radius:0}
+.hint{margin-top:10px;font-size:14px;color:var(--soft)}
+.hint i{font-style:normal;display:none}
+@media(hover:hover){.hint i{display:inline}}
+.wear{display:grid;grid-template-columns:1fr 1fr;column-gap:18px;margin-top:8px}
+.slot{position:relative;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+.step{flex:none;width:44px;height:54px;display:grid;place-items:center;color:var(--soft);transition:color .12s,transform .12s}
+.step:active{transform:scale(.9)}
+.worn{position:absolute;inset:0 26px;display:grid;align-content:center;text-align:center;line-height:1.3;pointer-events:none}
+.worn small,.name small{font-size:13px;font-weight:400;color:var(--soft)}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px}
+.soft{flex:none;min-height:44px;padding:0 15px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-weight:700;font-size:15px;transition:border-color .12s,transform .12s}
+.soft:active,.go:active{transform:scale(.96)}
+#floors{display:flex;margin-left:auto}
+#floors button,.pick button{min-height:44px;padding:0 9px;font-size:15px;color:var(--soft);background:linear-gradient(var(--pick),var(--pick)) center calc(50% + 14px)/0 2px no-repeat;transition:background-size .16s cubic-bezier(.16,1,.3,1),color .12s}
+#floors [aria-pressed=true],.pick [aria-pressed=true]{color:var(--text);font-weight:700;background-size:34px 2px}
+.pick [data-v=cut][aria-pressed=true]{color:var(--soft);background-image:linear-gradient(var(--soft),var(--soft))}
+@media(hover:hover){.step:hover,#floors button:hover,.pick button:hover{color:var(--text)}.soft:hover{border-color:var(--soft)}.pic:hover canvas{transform:scale(1.035)}}
+/* 세트 */
+.set{padding:34px 0 30px;border-bottom:1px solid var(--line)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
+.head p{margin-top:4px;color:var(--soft)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px 16px}
+.pic{display:block;position:relative;width:100%;border-radius:8px;overflow:hidden}
+.pic canvas{aspect-ratio:5/3;transition:transform .2s cubic-bezier(.16,1,.3,1),opacity .16s}
+.pic::after{content:"";position:absolute;inset:auto 0 0;height:5px;background:var(--pick);transform:scaleX(0);transform-origin:left;transition:transform .2s cubic-bezier(.16,1,.3,1)}
+.item[data-on] .pic::after{transform:none}
+.name{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:8px;font-weight:700;line-height:1.35}
+.name small{flex:none}
+.pick{display:flex;margin:0 -8px}
+.item .pick button{flex:1 1 0}
+.item[data-pick=cut] .pic canvas{opacity:.22}
+.item[data-pick=cut] .name{color:var(--soft);font-weight:400;text-decoration:line-through}
+.foot{display:grid;gap:4px 26px;align-items:center;margin-top:10px}
+.all{display:flex;align-items:center;gap:16px;font-size:14px;color:var(--soft)}
+.all .pick button{padding:0 14px}
+textarea{display:block;width:100%;min-height:46px;padding:10px 2px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--text);font:400 16px/1.5 "Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;resize:vertical}
+textarea:focus{outline:0;border-bottom-color:var(--go);box-shadow:0 1px 0 var(--go)}
+textarea::placeholder{color:var(--soft);opacity:.8}
+/* 나머지 */
+.rest{display:grid;gap:36px;padding:36px 0 8px}
+#gets{display:grid;margin-top:8px}
+#gets button{display:grid;grid-template-columns:1fr 20px;gap:1px 14px;align-items:center;text-align:left;padding:13px 0;border-bottom:1px solid var(--line)}
+#gets svg{grid-area:1/2/3/3;color:var(--ink);transform:scale(.4);opacity:0;transition:transform .2s cubic-bezier(.34,1.56,.64,1),opacity .12s}
+#gets span{color:var(--soft);font-size:15px}
+#gets [aria-pressed=true] svg{transform:none;opacity:1}
+#gets [aria-pressed=false] b{color:var(--soft)}
+#keep{list-style:none;margin-top:8px}
+#keep li{padding:11px 0;border-bottom:1px solid var(--line);font-size:15px;text-wrap:pretty}
+#out{margin-top:20px;padding:16px 18px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
+#out[hidden]{display:none}
+#out p{color:var(--soft)}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:15px}
+.dock{position:fixed;inset:auto 0 0;z-index:4;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.dock .page{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:70px}
+#count{font-size:15px;font-variant-numeric:tabular-nums}
+.go{flex:none;min-height:48px;padding:0 22px;border-radius:8px;background:var(--go);color:#fff;font-weight:700;transition:transform .12s}
+.go:disabled{opacity:.6;cursor:default}
+@media(min-width:680px){
+ html{scroll-padding-top:24px}
+ #stage{max-width:none}
+ .grid{gap:22px 18px}
+ .foot{grid-template-columns:auto 1fr}
+ .rest{grid-template-columns:1fr 1fr;gap:40px 48px}
+ .wide{grid-column:1/-1}
+}
+@media(min-width:680px) and (max-width:999px){
+ html{scroll-padding-top:270px}
+ .fit{display:grid;grid-template-columns:55fr 45fr;gap:0 22px;position:sticky;top:0;z-index:3;padding:10px 0;background:var(--bg);border-bottom:1px solid var(--line)}
+ .view{position:static;margin:0;grid-row:1/4}
+ .wear{column-gap:10px;margin:0}.step{width:44px;height:50px}.worn b{font-size:15px}
+ .tools{margin:4px 0 0}.hint{display:none}
+ .set .grid{grid-template-columns:repeat(4,1fr);column-gap:16px}.name{font-size:15px;gap:6px}
+}
+@media(min-width:1000px){
+ .room{display:grid;grid-template-columns:minmax(0,1.26fr) minmax(0,1fr);gap:44px;align-items:start}
+ .fit{display:block;position:sticky;top:20px}
+ .view{position:static;margin:0;border-radius:10px;overflow:hidden}
+ #stage{max-width:calc((100vh - 290px)*352/182)}
+ #stage:focus-visible{border-radius:10px}
+ .set:first-child{padding-top:0}
+ .foot{grid-template-columns:1fr}
+}
+@media(min-width:1000px) and (max-height:700px){.hint{display:none}}
+@media(max-height:520px){html{scroll-padding-top:16px}#stage{max-width:calc(74vh*352/182)}.view,.fit{position:static!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <h1>미친놈들 아케이드 치장</h1>
+    <p>게임과 같은 도트로 여덟 벌을 그려 봤어요. 그림을 누르면 판의 캐릭터가 입고, 다른 벌끼리 섞어 입혀도 돼요. 마음에 드는 것을 ‘먼저’로 두고 아래 ‘완료’를 눌러 주세요.</p>
+  </header>
+  <div class="room">
+    <section class="fit" aria-label="입혀 보기">
+      <div class="view"><canvas id="stage" tabindex="0" role="application" aria-label="입혀 보기 판. 방향키로 걷고 스페이스로 풍선을 놓아요."></canvas></div>
+      <div class="wear" id="wear"></div>
+      <div class="tools"><button type="button" class="soft" id="mix">섞어 입기</button><button type="button" class="soft" id="bare">벗기</button><button type="button" class="soft" id="pause">멈추기</button><div id="floors" role="group" aria-label="바닥"></div></div>
+      <p class="hint">판을 누르면 그 자리로 가서 풍선을 놓아요. <i>판을 누른 뒤에는 방향키와 스페이스로도 움직여요.</i></p>
+    </section>
+    <main id="sets"></main>
+  </div>
+  <div class="rest">
+    <section><h3>어떻게 얻을까요</h3><div id="gets"></div></section>
+    <section><h3>게임에 넣을 때 지킬 것</h3><ul id="keep"></ul></section>
+    <section class="wide" id="send"><h3>전체 한마디</h3><div id="memobox"></div><div id="out" aria-live="polite" hidden></div></section>
+  </div>
+</div>
+<div class="dock"><div class="page"><span id="count"></span><button type="button" class="go" id="go">완료</button></div></div>
+<script>
+{
+/*JS*/
+}
+</script>
+</body>
+</html>
