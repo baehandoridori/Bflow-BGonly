@@ -12,7 +12,7 @@ import { lose, pluck, roomy, vacantCell } from './lives.ts';
 import { landing, poopWait } from './poop.ts';
 import { strike } from './trap.ts';
 import { CRAZY_BOSS, CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, bossCells, cellOf, inCrazy, onBoard } from './types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, bossCells, cellFar, cellOf, inCrazy, onBoard } from './types.ts';
 import type { CrazyBoss, CrazyEvent, CrazyJet, CrazyMatch, CrazyPlayer } from './types.ts';
 import { bury, quickened } from './walk.ts';
 
@@ -49,7 +49,7 @@ function leap(match: CrazyMatch, boss: CrazyBoss, events: CrazyEvent[]): void {
 
 /** 가까운 빈 칸으로 밀려난다. 막힌 구석으로는 밀려나지 않는다 — 동료가 닿지 못하고 풍선을 놓아도 피할 데가 없다. */
 function shove(match: CrazyMatch, p: CrazyPlayer): void {
-  const far = (cell: number): number => ((cell % CRAZY_W) - p.x) ** 2 + (Math.floor(cell / CRAZY_W) - p.z) ** 2;
+  const far = (cell: number): number => cellFar(cell, p.x, p.z);
   const free = Array.from({ length: CRAZY_CELLS }, (_, cell) => cell).filter((cell) => vacantCell(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W))).sort((a, b) => far(a) - far(b) || a - b);
   const to = free.find((cell) => roomy(match, cell)) ?? free[0];
   if (to !== undefined) Object.assign(p, { x: to % CRAZY_W, z: Math.floor(to / CRAZY_W), slide: 0, push: 0 });

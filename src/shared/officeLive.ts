@@ -63,8 +63,9 @@ export interface OfficeLiveMeter {
 /**
  * 이 PC 가 오늘(한국 날짜) 사무실 때문에 쓴 것. 값 하나를 통로 · 요청 문 · 파일(메인의 officeUsageFile.ts)이 함께 고친다.
  * game 은 게임 소식(k:'b')의 과금 환산이다(v1.170.0 — billed 와 따로 센다). 없어도 되는 칸이다: 옛 파일 · 옛 버전이 다시 쓴 파일에는 없고, 없으면 0 이다.
+ * crazy 는 '미친놈들 아케이드' 인터넷 방의 과금 환산이다(v1.182.0 — 채널도 몫도 따로다, crazyLive.ts). 역시 없어도 되는 칸이다.
  */
-export interface OfficeLiveUsage { day: string; sent: number; received: number; billed: number; requests: number; game?: number }
+export interface OfficeLiveUsage { day: string; sent: number; received: number; billed: number; requests: number; game?: number; crazy?: number }
 
 /** 한국의 오늘(YYYY-MM-DD). */
 export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -72,7 +73,7 @@ export const officeKoreanDay = (at: number): string => new Date(at + 9 * 3_600_0
 /** 날이 바뀌었으면 0부터 다시 센다. 받은 그 객체를 고쳐 돌려준다. */
 export function officeUsageToday(usage: OfficeLiveUsage, at: number): OfficeLiveUsage {
   const day = officeKoreanDay(at);
-  return usage.day === day ? usage : Object.assign(usage, { day, sent: 0, received: 0, billed: 0, requests: 0, game: 0 });
+  return usage.day === day ? usage : Object.assign(usage, { day, sent: 0, received: 0, billed: 0, requests: 0, game: 0, crazy: 0 });
 }
 
 /** 간격을 재는 시계. PC 시각을 뒤로 고쳐도 뒤로 가지 않는다 — 그대로 재면 그만큼 아무것도 못 보낸다. 날짜에는 쓰지 않는다. */
@@ -261,7 +262,7 @@ export const OFFICE_LIVE = {
 } as const;
 
 /** 최근 ms 동안 limit 번까지만 지나가는 문. */
-class Gate {
+export class Gate {
   private readonly times: number[] = [];
   private readonly limit: number;
   private readonly ms: number;
@@ -639,7 +640,8 @@ export class OfficeLiveRoom {
         this.options.event({ t: 'deed', u: to, deed: { v: 1, k: 'l', to: this.options.me } });
       }
       const thing = next.deed.k === 'o' ? next.deed.a : null;
-      if (this.pace() === 'spent' && next.deed.k !== 'l' && !(this.lifted && thing && thing !== 'up')) { this.deeds.shift(); this.report(); continue; }
+      // 게임 방 알림(q)도 나간다: 방을 열고 닫을 때의 몇 건뿐이고, 막으면 남의 화면에 끝난 방이 남는다.
+      if (this.pace() === 'spent' && next.deed.k !== 'l' && next.deed.k !== 'q' && !(this.lifted && thing && thing !== 'up')) { this.deeds.shift(); this.report(); continue; }
       if (at - next.at > OFFICE_LIVE.deedOld) { this.deeds.shift(); continue; }
       // 이 일보다 먼저 달라진 내 자리를 아직 모으고 있다. 그사이 또 달라졌으면 그것은 이 일의 뒤에 간다.
       if (this.wanted && this.wanted === next.before) this.flush(true);

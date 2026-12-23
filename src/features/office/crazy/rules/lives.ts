@@ -4,7 +4,7 @@ import { closeTick, gasNow } from './gas.ts';
 import { HELD, drawItem, powers } from './items.ts';
 import { CRAZY_MAPS } from './maps.ts';
 import { CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, GAS, ITEM, cellOf, inCrazy } from './types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, GAS, ITEM, cellFar, cellOf, inCrazy } from './types.ts';
 import type { CrazyEvent, CrazyMatch, CrazyPlayer } from './types.ts';
 import { bodiesOn } from './walk.ts';
 
@@ -56,7 +56,7 @@ export const pluck = <T>(match: CrazyMatch, list: T[]): T => list.splice(Math.fl
 /** 몸에 밴 것과 손에 든 것 가운데 몇 개가 빈 칸에 흩어진다. 아주 졌으면 판 어디로든, 다시 나올 사람이면 그 자리 둘레로 흘리고 나머지는 지닌다. */
 function spill(match: CrazyMatch, p: CrazyPlayer, events: CrazyEvent[]): void {
   const pool = [...p.taken, ...p.hand], cells: number[] = [], back = p.state === 'away', empty = emptyCells(match);
-  const far = (cell: number) => ((cell % CRAZY_W) - p.x) ** 2 + (Math.floor(cell / CRAZY_W) - p.z) ** 2;
+  const far = (cell: number) => cellFar(cell, p.x, p.z);
   if (back) empty.sort((a, b) => far(a) - far(b) || a - b);
   for (let i = 0; i < CRAZY_FIXED.scatter && pool.length > 0 && empty.length > 0; i++) {
     const cell = back ? empty.shift()! : pluck(match, empty);
@@ -92,7 +92,7 @@ export function roomy(match: CrazyMatch, cell: number): boolean {
 function backCell(match: CrazyMatch, p: CrazyPlayer): number {
   const [hx, hz] = CRAZY_MAPS[match.map].spawns[p.spot], gas = gasNow(match);
   const closes = (cell: number): number => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));
-  const far = (cell: number): number => ((cell % CRAZY_W) - hx) ** 2 + (Math.floor(cell / CRAZY_W) - hz) ** 2;
+  const far = (cell: number): number => cellFar(cell, hx, hz);
   const open = Array.from({ length: CRAZY_CELLS }, (_, cell) => cell).filter((cell) => vacantCell(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W))).sort((a, b) => far(a) - far(b) || a - b);
   // 온 판이 방귀면 가장 늦게 찬 칸이다.
   return open.find((cell) => gas[cell] === GAS.none && closes(cell) > match.tick + SOON && roomy(match, cell))

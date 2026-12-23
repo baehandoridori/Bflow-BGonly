@@ -22,7 +22,9 @@ import { OFFICE_KIT_PARTS, OFFICE_KIT_SAYS, officeKitSaveProblem, readOfficeKitH
 import type { OfficeKitPart } from '../shared/officeKit.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
+import type { CrazyLiveEvent } from '../shared/crazyLive.ts';
 import { createUuid } from '../utils/createUuid.ts';
+import { createCrazyLivePreview } from './crazyLivePreview.ts';
 import { OFFICE_ART_PREVIEW_KEY, OFFICE_PREVIEW_KEY } from './officePreviewStore.ts';
 
 export const OFFICE_TOGETHER_PREVIEW_KEY = 'bflow:preview:office-together:v1';
@@ -757,7 +759,8 @@ export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
   | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove' | 'officeDecoSave'
   | 'officeChatSend' | 'officeChatRead' | 'officeKitRead' | 'officeKitSave' | 'officeNoPrankSet' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
-  | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'>>;
+  | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'
+  | 'crazyLiveOpen' | 'crazyLiveSend' | 'crazyLiveClose' | 'crazyLiveShare' | 'onCrazyLive'>>;
 /**
  * 콘솔과 화면 밖 창의 손잡이(window.__bflowMockOffice). 켜고 끄는 것은 **이 창에만**, 다음 부르기부터 듣고, 새로 고치면 풀린다.
  * (officeAccessGet() 은 기억이 있으면 부르지 않는다 — 출입을 다시 묻게 하려면 officeAccessGet(true).)
@@ -775,6 +778,8 @@ export interface OfficeTogetherHandle {
   signOut(on: boolean): void;
   /** 이 창의 실시간 채널만 끊는다(서버에는 닿는다). 사무실을 보고 있으면 10초 뒤 스스로 다시 붙는다. */
   cutLive(): void;
+  /** 이 창의 미친놈들 아케이드 방만 잠깐 끊는다. ms 뒤 스스로 다시 붙는다(보통 5초). */
+  cutCrazy(ms?: number): void;
   /** 가짜 서버에 적혀 있는 것 그대로. */
   state(): unknown;
   /**
@@ -836,6 +841,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     else if (got.why === 'offline') at.reached = false;
     else if (got.why === 'not-ready' || got.why === 'sign-in') { at.said = null; at.failure = got; }
     live.settle(); // 방 이름만 바뀌면 화면에는 알리지 않지만 채널은 옮겨야 한다
+    crazy.settle();
     const now = accessNow(at), text = JSON.stringify(now);
     if (text !== at.shown) { at.shown = text; for (const listener of [...changed]) listener(now); }
     return now;
@@ -900,16 +906,17 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     if (!usage) usages.set(userId, usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0 });
     return usage;
   }
+  const place = () => {
+    const at = memory && isCurrent(memory.session) ? memory : null, access = at && accessNow(at);
+    return at && access?.live && at.room ? { userId: at.session.actor.id, room: at.room, people: access.people, owner: access.owner } : null;
+  };
+  const openChannel = options.openLive ?? ((name: string) => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name) as unknown as OfficeTogetherChannel));
   const live = createPreviewLive({
-    weatherOwner: server.weatherOwner,
-    place() {
-      const at = memory && isCurrent(memory.session) ? memory : null, access = at && accessNow(at);
-      return at && access?.live && at.room ? { userId: at.session.actor.id, room: at.room, people: access.people, owner: access.owner } : null;
-    },
-    usage: usageOf, now, online: options.online ?? (() => []),
+    weatherOwner: server.weatherOwner, place, usage: usageOf, now, online: options.online ?? (() => []), openChannel,
     event: (event) => { for (const hear of [...hearers]) hear(event); },
-    openChannel: options.openLive ?? ((name) => (typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(name) as unknown as OfficeTogetherChannel)),
   });
+  const crazyHearers = new Set<(event: CrazyLiveEvent) => void>();
+  const crazy = createCrazyLivePreview({ place, usage: usageOf, now, openChannel, event: (event) => { for (const hear of [...crazyHearers]) hear(event); } });
 
   // ── 이 PC 의 파일 몫 ──
 
@@ -988,6 +995,12 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeLiveDeed: (deed) => { const session = sessionNow(); if (session) live.deed(session.actor.id, deed); },
     officeLiveMeter: async () => { const session = sessionNow(); return session && live.meter(session.actor.id); },
     onOfficeLive: (callback) => { hearers.add(callback); return () => { hearers.delete(callback); }; },
+    // 미친놈들 아케이드의 인터넷 방(crazyLivePreview.ts)
+    crazyLiveOpen: async (room) => { listen(); return crazy.open(room); },
+    crazyLiveSend: (note) => crazy.send(note),
+    crazyLiveClose: () => crazy.close(true),
+    crazyLiveShare: async () => { const session = sessionNow(); return session && crazy.share(session.actor.id); },
+    onCrazyLive: (callback) => { crazyHearers.add(callback); return () => { crazyHearers.delete(callback); }; },
 
     officeSyncFileGet: async (as) => {
       const text = storage().getItem(keyFor(OFFICE_SYNC_PREVIEW_KEY, as));
@@ -1010,6 +1023,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     deny: (on) => { fault.deny = on; },
     signOut: (on) => { fault.signOut = on; },
     cutLive: () => live.cut(),
+    cutCrazy: (ms) => crazy.cut(ms),
     state: () => server.state(),
     calls: () => ({ ...counts }),
     reset: async () => {

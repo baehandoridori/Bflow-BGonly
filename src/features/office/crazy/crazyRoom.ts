@@ -1,7 +1,7 @@
 /**
  * 방: 누가 어느 자리에 있고, 무엇을 골랐고, 언제 시작할 수 있는가(설계 §7.2). 그리는 일과 때를 재는 일은 ui/CrazyRoom.tsx 가 한다.
- * 일(action) 하나에 새 방 하나가 나오고, 달라진 것이 없으면 받은 방을 그대로 준다. 나중에 인터넷으로 같이 하게 되면 방장의 PC 가 이 일들을
- * 차례대로 한다(설계 §9).
+ * 일(action) 하나에 새 방 하나가 나오고, 달라진 것이 없으면 받은 방을 그대로 준다. 인터넷으로 같이 하는 방에서는 방장의 PC 가 이 일들을
+ * 차례대로 하고, 손님은 방장에게 부탁한다(online/crazyParty.ts).
  */
 import { nextRandom } from '../../playground/arcade/games/prng.ts';
 import type { CrazySkill } from './bots/brain.ts';
@@ -10,22 +10,26 @@ import { CRAZY_STYLES } from './crazyStyles.ts';
 import type { CrazyStyle } from './crazyStyles.ts';
 import type { CrazySetup } from './rules/create.ts';
 import { CRAZY_SIDES } from './rules/maps.ts';
-import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode } from './rules/types.ts';
+import { CRAZY_PACES } from './rules/tune.ts';
+import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode, CrazyTune } from './rules/types.ts';
 
 /** 로비에서 정한 것. quick 이면 방을 건너뛰고 정원을 채워 바로 판으로 간다. */
 export interface CrazyOrder { title: string; max: number; quick: boolean }
 
 /** 방에 있는 한 사람. 몇 번째 자리에 있는지가 곧 판의 시작 자리이고, 팀전이면 편이다(rules/maps.ts 의 CRAZY_SIDES). */
 export interface CrazySeat {
-  /** 나 · 같은 키보드의 옆 사람 · 연습 상대. */
-  kind: 'me' | 'guest' | 'bot';
+  /** 나 · 같은 키보드의 옆 사람 · 인터넷으로 온 사람 · 연습 상대. */
+  kind: 'me' | 'guest' | 'net' | 'bot';
   name: string;
-  /** 생김새의 번호(0~7). 방 안에서 겹치지 않고, 0 은 나다. */
+  /** 생김새의 번호(0~7). 방 안에서 겹치지 않고, 이 PC 안에서만 하는 방에서는 0 이 나다. */
   look: number;
   kit: CrazyKit;
   style: CrazyStyle;
   ready: boolean;
   wins: number;
+  /** 인터넷 방의 사람에게만: 접속 이름과 계정. */
+  who?: string;
+  user?: string;
 }
 
 /** 채팅 한 줄. at 은 말한 사람의 자리이고, 방이 알리는 말이면 null 이다. */
@@ -58,7 +62,8 @@ export type CrazyRoomAction =
   /** 자리를 옮긴다. 거기에 누가 있으면 서로 바꾸고, 닫힌 자리면 연다. */
   | { type: 'move'; at: number; to: number }
   | { type: 'shuffle'; seed: number }
-  | { type: 'guest' | 'start' }
+  /** start: 판에 들어간다. fold: 모두 판을 두고 방으로 나와서 그 판을 접었다(인터넷 방). */
+  | { type: 'guest' | 'start' | 'fold' }
   | { type: 'kit'; at: number; kit: CrazyKit }
   | { type: 'style'; at: number; style: CrazyStyle }
   | { type: 'map'; map: CrazyMapId }
@@ -69,10 +74,16 @@ export type CrazyRoomAction =
   | { type: 'pace'; pace: number }
   | { type: 'skill'; skill: CrazySkill }
   | { type: 'say'; at: number; text: string }
-  /** 판이 끝났다. winner 는 이긴 편의 번호(개인전이면 판에 들어간 차례, 재우기면 재웠을 때 0), 비기면 -1. */
-  | { type: 'end'; winner: number };
+  /** 인터넷으로 한 사람이 들어온다. 빈자리가 없으면 연습 상대가 비켜 준다. */
+  | { type: 'join'; who: string; user: string; name: string; kit: CrazyKit; style: CrazyStyle }
+  /**
+   * 판이 끝났다. winner 는 이긴 편의 번호(개인전이면 판에 들어간 차례, 재우기면 재웠을 때 0), 비기면 -1. 판이 도는 사이에 방이 달라질 수 있는
+   * 인터넷 방에서는 이긴 사람들(won)을 함께 준다.
+   */
+  | { type: 'end'; winner: number; won?: readonly { look: number; name: string }[] };
 
-const SEATS = 8, CHAT_KEEP = 50, CHAT_LONG = 80;
+export const CRAZY_SEATS = 8;
+const CHAT_KEEP = 50, CHAT_LONG = 80;
 /** 처음에 넣어 두는 연습 상대. */
 const FIRST_BOTS = 3;
 /** 연습 상대. 생김새의 번호는 1부터 이 차례다. */
@@ -80,13 +91,13 @@ const STAFF: readonly (readonly [name: string, kit: CrazyKit, hue: number, toot:
   ['뿡대리', 'mask', 0, 0], ['가스과장', 'sande', 2, 2], ['구린내차장', 'poop', 3, 3], ['뿌직인턴', 'mask', 1, 3], ['방구부장', 'spray', 0, 1], ['트림주임', 'mask', 4, 2], ['똥실장', 'poop', 3, 1],
 ];
 
-/** styles 는 나와 옆 사람의 방귀 색과 소리다. */
-export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES): CrazyRoom {
+/** styles 는 나와 옆 사람의 방귀 색과 소리, bots 는 처음에 넣어 둘 연습 상대의 수다(바로 판으로 가면 정원까지 채운다). */
+export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES, bots = FIRST_BOTS): CrazyRoom {
   let room: CrazyRoom = {
     title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, chat: [], said: 0, guest: styles[1],
-    seats: Array.from({ length: SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', style: styles[0], ready: false, wins: 0 } : null)),
+    seats: Array.from({ length: CRAZY_SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', style: styles[0], ready: false, wins: 0 } : null)),
   };
-  for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, FIRST_BOTS + 1)); at++) room = hire(room, at);
+  for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, bots + 1)); at++) room = hire(room, at);
   return room;
 }
 
@@ -95,6 +106,11 @@ const unready = (room: CrazyRoom, who = (_: CrazySeat) => true): CrazyRoom => ({
 const teamSize = (room: CrazyRoom, side: 0 | 1): number => room.seats.filter((seat, at) => seat && CRAZY_SIDES[at] === side).length;
 const newcomer = (room: CrazyRoom, at: number, who: Omit<CrazySeat, 'ready' | 'wins'>): CrazyRoom => sit(room, at, { ...who, ready: false, wins: 0 });
 const freeLooks = (room: CrazyRoom): number[] => STAFF.map((_, i) => i + 1).filter((look) => !room.seats.some((seat) => seat?.look === look));
+/** 새 사람이 앉을 자리: 열린 빈자리, 없으면 마지막 연습 상대의 자리. 둘 다 없으면 -1. */
+function seatFor(room: CrazyRoom): number {
+  const free = room.seats.findIndex((one, i) => !one && i < room.max);
+  return free >= 0 ? free : room.seats.map((one) => one?.kind).lastIndexOf('bot');
+}
 
 /** 다음에 부르면 올 연습 상대. 여덟이 다 차 있으면 null. */
 export function crazyHire(room: CrazyRoom): Omit<CrazySeat, 'ready' | 'wins'> | null {
@@ -121,9 +137,14 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'bot': return seat || action.at >= room.max ? room : unready(hire(room, action.at));
     case 'guest': {
       if (room.seats.some((one) => one?.kind === 'guest')) return room;
-      const free = room.seats.findIndex((one, i) => !one && i < room.max), at = free >= 0 ? free : room.seats.map((one) => one?.kind).lastIndexOf('bot');
-      const cleared = sit(room, at, null), looks = freeLooks(cleared);
+      const at = seatFor(room), cleared = sit(room, at, null), looks = freeLooks(cleared);
       return unready(newcomer(cleared, at, { kind: 'guest', name: '옆 사람', look: looks[looks.length - 1], kit: 'spray', style: room.guest }));
+    }
+    case 'join': {
+      const at = seatFor(room);
+      if (at < 0) return room;
+      const { who, user, name, kit, style } = action, cleared = sit(room, at, null), looks = freeLooks(cleared);
+      return unready(newcomer(cleared, at, { kind: 'net', name, look: looks[looks.length - 1] ?? 0, kit, style, who, user }));
     }
     case 'leave': return !seat || seat.kind === 'me' ? room : unready(sit(room, action.at, null));
     case 'open': return action.at < room.max ? room : { ...room, max: action.at + 1 };
@@ -162,14 +183,16 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'skill': return room.skill === action.skill ? room : { ...room, skill: action.skill };
     // 판에 들어갈 때 푼다. 도중에 방으로 돌아와도 저절로 다시 시작하지 않는다.
     case 'start': return unready(room);
+    case 'fold': return speak(unready(room), null, '', '모두 방으로 나와서 판을 접었어요');
     case 'say': {
       const text = [...action.text.trim()].slice(0, CHAT_LONG).join('');
       return seat && text ? speak(room, action.at, seat.name, text) : room;
     }
     case 'end': {
-      const { people } = crazyEntry(room), { winner } = action, { mode } = room;
-      const won = (one: CrazySeat, at: number) => (mode === 'boss' ? winner === 0 : mode === 'team' ? CRAZY_SIDES[at] === winner : people[winner] === one);
-      const word = winner < 0 ? '비겼어요' : mode === 'boss' ? `거대 명훈카와${winner === 0 ? '를 재웠어요' : '에게 졌어요'}` : `${mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : people[winner].name} 승리`;
+      const { people } = crazyEntry(room), { winner } = action, { mode } = room, first = action.won ? action.won[0] : people[winner];
+      const won = (one: CrazySeat, at: number) => (action.won ? action.won.some(({ look, name }) => look === one.look && name === one.name)
+        : mode === 'boss' ? winner === 0 : mode === 'team' ? CRAZY_SIDES[at] === winner : people[winner] === one);
+      const word = winner < 0 ? '비겼어요' : mode === 'boss' ? `거대 명훈카와${winner === 0 ? '를 재웠어요' : '에게 졌어요'}` : `${mode === 'team' ? CRAZY_TEAM_NAMES[winner as 0 | 1] : first?.name ?? '?'} 승리`;
       return speak({ ...room, seats: room.seats.map((one, at) => one && { ...one, ready: false, wins: one.wins + Number(won(one, at)) }) }, null, '', `지난 판 — ${word}`);
     }
   }
@@ -187,7 +210,7 @@ export function crazyBlocked(room: CrazyRoom): string | null {
   return room.mode === 'team' && Math.min(teamSize(room, 0), teamSize(room, 1)) === 0 ? '한쪽 팀이 비어 있어요. 사람을 반대편으로 옮겨 주세요.' : null;
 }
 
-/** people: 이 키보드의 사람이 모두 준비했는지. all: 연습 상대까지 모두 준비해 시작할 수 있는지. */
+/** people: 사람이 모두 준비했는지. all: 연습 상대까지 모두 준비해 시작할 수 있는지. */
 export function crazyReady(room: CrazyRoom): { people: boolean; all: boolean } {
   const here = room.seats.flatMap((seat) => (seat ? [seat] : []));
   return { people: here.every((seat) => seat.kind === 'bot' || seat.ready), all: crazyBlocked(room) === null && here.every((seat) => seat.ready) };
@@ -209,6 +232,22 @@ export function crazyEntry(room: CrazyRoom): { people: readonly CrazySeat[]; pla
   const mine = (['me', 'guest'] as const).map((kind) => people.findIndex((seat) => seat.kind === kind)).filter((at) => at >= 0);
   return { people, players: here.map(({ seat, spot }) => ({ team: CRAZY_SIDES[spot], kit: seat.kit, spot })), mine };
 }
+
+/** 인터넷 방을 이 PC 안에서만 하는 방으로 바꾼다. 인터넷으로 와 있던 사람의 자리는 빈다. */
+export function crazyUnplug({ title, max, mode, goal, lives, minutes, pace, map, skill, seats, chat, said }: CrazyRoom, guest: CrazyStyle): CrazyRoom {
+  return {
+    title, max, mode, goal, lives, minutes, pace, map, skill, chat, said, guest,
+    seats: seats.map((seat) => (!seat || seat.kind === 'net' ? null : { kind: seat.kind, name: seat.name, look: seat.kind === 'me' ? 0 : seat.look, kit: seat.kit, style: seat.style, ready: false, wins: seat.wins })),
+  };
+}
+
+/** 나밖에 없는 방이면 처음처럼 연습 상대를 넣는다. */
+export const crazyCompany = (room: CrazyRoom): CrazyRoom => (room.seats.filter(Boolean).length > 1 ? room
+  : room.seats.reduce((next, _, at) => (next.seats.filter(Boolean).length > FIRST_BOTS ? next : changeCrazyRoom(next, { type: 'bot', at })), room));
+
+/** 그 방에서 시작할 판. */
+export const crazySetup = (room: CrazyRoom, seed: number, tune: CrazyTune): CrazySetup =>
+  ({ seed, mode: room.mode, map: room.map, goal: crazyGoal(room), pace: CRAZY_PACES[room.pace], tune, players: crazyEntry(room).players });
 
 const TALK = {
   hello: ['안녕하세요, 점심에 고구마 먹고 왔어요', '저 오늘 진짜 많이 참았어요', '누가 벌써 뀌었어요?', '창문부터 열고 시작할까요?', '냄새로는 안 져요'],

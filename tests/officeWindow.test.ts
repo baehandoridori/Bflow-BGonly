@@ -148,8 +148,8 @@ test('main: 사무실 새 창을 화면형 크기로 열고, 실시간 · 사진
   assert.match(defaults, /\[OFFICE_WINDOW_ID\]: \{ width: 1280, height: 800, alwaysOnTop: false \},/);
   assert.match(main, /if \(widgetId === OFFICE_WINDOW_ID\) watchOfficeWindow\(popupWin\);/);
   assert.match(main, /ipcMain\.handle\(OFFICE_WINDOW_GET, \(\) => officeWindows\.open\(\)\);/);
-  // 실시간 통로와 사진은 사무실 화면의 맨 위 프레임에서 온 요청만 받는다(새 창이 없으면 본 창 — 전과 같다)
-  assert.equal((main.match(/fromScreen: \(event\) => officeWindows\.isScreen\(event\)/g) ?? []).length, 2);
+  // 실시간 통로 둘(사무실 · 미친놈들 아케이드의 방)과 사진은 사무실 화면의 맨 위 프레임에서 온 요청만 받는다(새 창이 없으면 본 창 — 전과 같다)
+  assert.equal((main.match(/fromScreen: \(event\) => officeWindows\.isScreen\(event\)/g) ?? []).length, 3);
   assert.doesNotMatch(main, /fromScreen: \(event\) => [^\n]*mainWindow/, '본 창만 보던 옛 검사가 남지 않는다');
   // 새 창의 첫 읽기는 '떠남'이 아니다 — 다 읽은 뒤부터 새로 읽기를 본다
   const watch = main.slice(main.indexOf('function watchOfficeWindow('), main.indexOf('function flushWindowBeforeClose('));
