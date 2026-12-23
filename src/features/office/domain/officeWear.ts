@@ -50,6 +50,8 @@ export class OfficeWearStore {
     this.forget();
     this.set(saved ? { doc: saved.doc ?? OFFICE_NO_WEAR, now: saved.now ?? OFFICE_BARE, ready: true, locked: !!saved.locked } : { doc: OFFICE_NO_WEAR, now: OFFICE_BARE, heads: {}, ready: false, locked: false });
   }
+  /** 같은 계정의 저장본을 다시 읽는다: 모습은 그대로 두고, 다 읽을 때까지 고치지 않는다(앞에 읽은 것으로 다른 창에서 고친 것을 덮지 않게). */
+  pause() { this.set({ ready: false }); }
   /** 다른 PC 에서 고른 것. */
   loadNow(now: OfficeWearNow) { this.set({ now }); }
   /** 갈아입은 옷의 머리 상자. */
@@ -118,7 +120,14 @@ export class OfficeWearStore {
     if (!step) return null;
     to.push({ doc: this.state.doc, heads: this.state.heads, place: step.place });
     this.apply(step);
+    this.tidy();
     return step.place;
+  }
+  /** 되돌려서 없어진 것은 내려놓는다: 없는 이름표를 계정에 적거나 동료에게 알리지 않게. */
+  private tidy(): void {
+    const { doc, now } = this.state, gear = now.gear.filter((one) => doc.gears.some((item) => item.id === one.slice(1)));
+    const face = doc.faces.some((one) => one.id === now.face) ? now.face : '';
+    if (face !== now.face || gear.length !== now.gear.length) this.wear({ face, gear });
   }
   /** 새 표정 · 새 쓰는 것. 자리가 없거나 고칠 수 없으면 null. art: 처음부터 들어 있을 그림. */
   addFace(name: string, art: OfficeWearArt = {}): string | null {

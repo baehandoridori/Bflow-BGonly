@@ -164,7 +164,7 @@ export class OfficeMotionSender {
     if (text === this.worn) return;
     this.worn = text;
     if (!this.viewers || this.dressing !== undefined) return;
-    const tell = () => { this.dressing = undefined; if (this.viewers && this.worn !== this.toldWorn) this.publish({ w: this.worn || '|' }); };
+    const tell = () => { this.dressing = undefined; if (this.viewers && (this.worn || this.toldWorn) && (this.worn || '|') !== this.toldWorn) this.publish({ w: this.worn || '|' }); };
     const wait = this.nextWorn - Date.now();
     if (wait > 0) this.dressing = setTimeout(tell, wait); else tell();
   }
@@ -217,7 +217,7 @@ export class OfficeMotionSender {
     this.trailing = undefined;
     this.lastGaze = this.gaze;
     this.nextGaze = Date.now() + Math.max(2000, (this.viewers + 1) * 200);
-    if (extra.w) { this.toldWorn = extra.w === '|' ? '' : extra.w; this.nextWorn = Date.now() + WEAR_MS; }
+    if (extra.w) { this.toldWorn = extra.w; this.nextWorn = Date.now() + WEAR_MS; }
     this.send({ v: 1, k: 'm', g: this.gaze, ...extra });
   }
 

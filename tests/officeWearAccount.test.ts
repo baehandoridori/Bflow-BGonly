@@ -43,14 +43,14 @@ async function pc(server = account(), disk: Record<string, string> = {}) {
   let n = 0;
   hat.id = (head) => head + tag + ++n;
   const book = new OfficeActsBook(store, { wear: hat, id: () => `o-${tag}${++n}`, now: () => new Date(clock += 1000).toISOString(), later: (work) => { work(); return null; }, cancel: () => undefined });
-  const files = { all: async () => ({ ...disk }), put: async (piece: string, text: string | null) => { if (text === null) delete disk[piece]; else disk[piece] = text; } };
+  const files = { all: async (): Promise<Record<string, string>> => ({ ...disk }), put: async (piece: string, text: string | null) => { if (text === null) delete disk[piece]; else disk[piece] = text; } };
   const sync = new OfficeActsSync('me', book, server.api, { getItem: (key) => saved.get(key) ?? null, setItem: (key, value) => { saved.set(key, value); } }, { clock: () => clock, retryMs: 1000 });
   book.onSaved = (piece, dressed) => { said.push(piece + (dressed ? '!' : '')); };
   const idle = async () => { while (!book.getState().ready) await breath(); await book.settled(); };
   const open = async () => { await book.open('me', files, () => held.now); await idle(); };
   await open();
   const dress = async (next: typeof red) => { book.wear(next, held.now); held.now = officeArtCopy(next); book.seen(); await idle(); };
-  return { store, hat, book, sync, disk, said, idle, open, dress, look: () => readOfficeActsLook(disk.look), pull: async () => { await sync.pull(); await idle(); }, push: async () => { await sync.push(); await idle(); } };
+  return { store, hat, book, sync, disk, files, said, idle, open, dress, look: () => readOfficeActsLook(disk.look), pull: async () => { await sync.pull(); await idle(); }, push: async () => { await sync.push(); await idle(); } };
 }
 
 test('그림은 wear 에, 지금 고른 것은 look 에 적고 다시 열면 그대로다. 갈아입어도 쓴 채다', async () => {
@@ -91,6 +91,38 @@ test('지우면 내려놓고, 되돌리면 그림이 돌아온다. 열두 개 ·
   assert.equal(hat.pickFace(13), null);
   await idle();
 });
+test('되돌려서 없어진 것은 짓고 쓴 채로 남지 않는다', async () => {
+  const { hat, idle, look } = await pc();
+  hat.setFace(hat.addFace('웃음')!);
+  hat.undo();
+  assert.equal(hat.getState().now.face, '');
+  hat.setGear(hat.addGear('모자')!, '+');
+  hat.undo();
+  assert.deepEqual(hat.getState().now.gear, []);
+  await idle();
+  assert.deepEqual(look()?.wear, { face: '', gear: [] });
+});
+
+test('같은 계정으로 다시 열 때: 다 읽기 전에는 고칠 수 없고, 읽지 못하면 다른 창에서 고친 것을 덮지 않는다', async () => {
+  const { hat, book, disk, files, idle, open } = await pc();
+  hat.addFace('웃음');
+  await idle();
+  const other = { ...readOfficeWearDoc(disk.wear), at: '2027-01-01T00:00:00.000Z' };
+  disk.wear = JSON.stringify({ ...JSON.parse(disk.wear), at: other.at, faces: [{ id: 'other', name: '다른 창', art: {} }] });
+  const theirs = disk.wear, { all } = files;
+  files.all = () => Promise.reject(new Error('읽지 못함'));
+  await book.open('me', files, () => red);
+  assert.equal(hat.getState().doc.faces.length, 1, '모습은 그대로다');
+  assert.equal(hat.addFace('눈물'), null);
+  assert.equal(hat.pickFace(1) && hat.getState().now.face, '');
+  await book.settled();
+  assert.equal(disk.wear, theirs);
+  files.all = all;
+  await open();
+  assert.deepEqual(hat.getState().doc.faces.map((one) => one.name), ['다른 창']);
+  assert.ok(hat.addFace('눈물'));
+});
+
 test('머리 상자는 옷마다 다르고, 고친 옷은 그린 것이 없어도 그 옷만의 벌이다', async () => {
   const a = await pc(), box = { x: 4, y: 2, w: 20, h: 18 };
   assert.ok(a.hat.setHead('D', box));

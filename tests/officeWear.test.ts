@@ -44,6 +44,17 @@ test('두 PC 에서 다르게 고친 것: 늦은 쪽에 없는 것만 자리가 
   assert.deepEqual(merged.gears.map((one) => one.id), ['g1', 'a', 'b', 'c']);
   assert.equal(mergeOfficeWear(doc, doc), doc);
 });
+
+test('두 PC 에서 같은 것을 다르게 그렸다: 진 쪽의 그림도 곁에 남고, 다시 합쳐도 늘지 않는다', () => {
+  const picture = { pixels: DOWN, x: 16, y: 3 }, other: OfficeWearDoc = { ...doc, faces: [{ ...doc.faces[0], name: '아주 기쁜 웃음이다요', art: { D: picture } }, ...doc.faces.slice(1)] };
+  const merged = mergeOfficeWear(doc, other), copy = merged.faces.at(-1)!;
+  assert.equal(merged.faces.length, doc.faces.length + 1);
+  assert.equal(merged.gears, doc.gears);
+  assert.deepEqual([copy.name.length <= 12, copy.name.endsWith('(다른 PC)'), copy.art.D], [true, true, picture]);
+  assert.deepEqual(readOfficeWearDoc(writeOfficeWearDoc(merged)).faces.map((one) => one.id), merged.faces.map((one) => one.id), '적고 읽을 수 있는 이름표다');
+  assert.equal(mergeOfficeWear(merged, other), merged, '이미 남겨 둔 것이다');
+  assert.equal(mergeOfficeWear(doc, { ...doc, faces: doc.faces.map((one) => ({ ...one, art: {} })) }), doc, '진 쪽이 비었으면 남길 것이 없다');
+});
 test('look: 지금 짓고 쓴 것을 함께 적고, 없는 사람의 글은 예전과 글자가 같다', () => {
   const plain = { at: null, outfit: 'o-a', mark: 'm' };
   assert.equal(writeOfficeActsLook(plain), '{"v":1,"at":null,"outfit":"o-a","mark":"m"}');

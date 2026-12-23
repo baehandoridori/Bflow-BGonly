@@ -124,7 +124,7 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   // what to do about it is one button under the wardrobe, gone once the change of clothes is undone or something is drawn
   assert.match(panel, /\{bare && plain && \(\n\s*<div className="office-acts-note office-char-bare" role="status">/);
   // char-03: undoing or redoing the change of clothes in the drawing takes the motions along (so '되돌리기로 취소할 수 있어요' is true of both)
-  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*if \(save\) pins\.edited\(art\.getState\(\)\.avatar\);\n\s*\},/);
+  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*pins\.drawing\(\(\) => art\.touchAvatar\(save\)\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*if \(save\) pins\.edited\(art\.getState\(\)\.avatar\);\n\s*\},/);
   assert.equal((wardrobe + panel).split('OFFICE_OUTFIT_MARK);').length - 1, 2, 'the two changes of clothes carry the mark (the trace does not)');
   assert.doesNotMatch(pane, /OFFICE_OUTFIT_MARK/);
 });

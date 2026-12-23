@@ -61,7 +61,10 @@ export class OfficeActsPeers {
 
   /** 그릴 것이 달라질 수 있다(무대가 듣고 한 장 그린다). */
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  private tell() { for (const listener of [...this.listeners]) listener(); }
+  /** 알릴 때마다 하나씩 는다(화면이 다시 지을 때를 안다). */
+  readonly getRev = () => this.rev;
+  private rev = 0;
+  private tell() { this.rev++; for (const listener of [...this.listeners]) listener(); }
 
   /** 서버와 이어졌다(null 이면 끊겼다 — 받아 둔 것도 내려놓는다. 다음에 열 때 이 PC 에 남긴 것부터 다시 보인다). */
   attach(api: OfficeActsPeersApi | null): void {

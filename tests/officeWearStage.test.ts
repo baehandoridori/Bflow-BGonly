@@ -123,6 +123,14 @@ test('보내기: 바꾸는 순간 한 번, 이어서 바꾸면 마지막 하나,
     sender.audience(2, true);
     await delay(900);
     assert.equal(sent.at(-1)!.w, '|+hat');
+    sender.wearing('|');
+    await delay(700);
+    const told = sent.length;
+    assert.equal(sent.at(-1)!.w, '|');
+    sender.numbered({ look: 1, wear: 2 });
+    await delay(900);
+    assert.deepEqual(sent.slice(told).map((one) => one.w), [undefined], '벗은 것을 이미 알렸으면 다시 싣지 않는다');
+    sender.wearing('|+hat');
     sender.wearing('');
     await delay(700);
     assert.equal(sent.at(-1)!.w, '|', '모두 지웠다');

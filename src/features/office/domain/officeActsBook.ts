@@ -110,7 +110,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper, OfficeWearKeeper {
   /** 이 계정의 보관을 연다(사무실을 열 때마다 파일을 다시 읽는다 — 사무실은 본 창과 새 창을 오간다). avatar: 지금 캐릭터 그림(제자리에서 고쳐지는 그대로). */
   async open(account: string, files: OfficeActsFiles, avatar: () => OfficeArt, old: OfficeActsOld | null = null): Promise<void> {
     this.close();
-    if (this.state.account !== account) { this.store.load(officeFreshSlots()); this.how.wear.load(null); }
+    if (this.state.account !== account) { this.store.load(officeFreshSlots()); this.how.wear.load(null); } else this.how.wear.pause();
     const s: Session = {
       account, files, avatar, pages: new Map(), unread: new Map(), broken: new Set(), brought: old, look: null, outfit: '', doc: officeActsDoc(null),
       busy: true, turn: 0, waiting: [], dirty: false, timer: null, queue: new Map(), writing: null, error: '', last: null,

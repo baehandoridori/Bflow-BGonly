@@ -189,18 +189,20 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
   // 갈아입은 것을 되돌리거나 그 옷에 그리기 시작하면 사라진다(plain — 지금 옷에 그린 것이 없나).
   const [bare, setBare] = useState(false), [bring, setBring] = useState(false);
   const plain = useSyncExternalStore(officeActs.subscribe, () => { const { outfit, outfits } = officeActs.getState(); return !outfits.find((one) => one.id === outfit)?.drawn.length; });
-  const editor = useMemo(() => {
+  const { editor, pins } = useMemo(() => {
     const pins = new OfficeHeadPins(officeWear, () => officeActs.getState().outfit, art.getState().avatar);
-    return new OfficePixelEditor({
+    const editor = new OfficePixelEditor({
       onChange: (_doc, save, mark) => {
-        art.touchAvatar(save);
+        pins.drawing(() => art.touchAvatar(save));
         // 옷을 갈아입은 일을 되돌리거나 다시 했다: 액팅도 지금 그림의 옷의 벌로 돌아간다(한마디는 띄우지 않는다).
         if (mark === OFFICE_OUTFIT_MARK) officeActs.wear(art.getState().avatar);
         if (save) pins.edited(art.getState().avatar);
       },
       onColorUsed: (hex) => art.noteColor(hex),
     });
+    return { editor, pins };
   }, [art]);
+  useEffect(() => art.watch((change) => { if (change.type === 'avatar') pins.received(art.getState().avatar); }), [art, pins]);
   useEffect(() => {
     editor.open(art.avatarDoc('D'));
     return () => editor.close();

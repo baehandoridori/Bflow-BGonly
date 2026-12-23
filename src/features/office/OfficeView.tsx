@@ -1087,7 +1087,8 @@ export default function OfficeView() {
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
   // 게임방을 열 때(접었다 펼 때도) 저마다 지금 지은 표정과 쓴 것을 얹은 모습으로 앉는다.
   const looks = useSyncExternalStore(club ? officeWear.subscribe : noWear, () => (club ? officeWear.getState() : null));
-  const profiles = useMemo(()=>club ? members.map(person=>{ const seen=wornArt(person.id,userId,person.avatar); return {id:person.id, name:person.name, avatar:portrait(seen), ...(seen?{walk:walkSheet(seen)}:{})}; }) : [],[members,club,clubFolded,userId,looks]);
+  const peerLooks = useSyncExternalStore(club ? officeActsPeers.subscribe : noWear, () => (club ? officeActsPeers.getRev() : 0));
+  const profiles = useMemo(()=>club ? members.map(person=>{ const seen=wornArt(person.id,userId,person.avatar); return {id:person.id, name:person.name, avatar:portrait(seen), ...(seen?{walk:walkSheet(seen)}:{})}; }) : [],[members,club,clubFolded,userId,looks,peerLooks]);
   const myDrawn = useMemo(()=>{ if(!club||!art)return undefined; const {avatar,custom}=art.getState(), seen=wornArt(userId,userId,avatar) ?? avatar; return {avatar:seen,custom:custom||seen!==avatar}; },[art,club,userId,looks]);
   const myPortrait = useMemo(()=>portrait(myDrawn?.avatar),[myDrawn]);
   const myWalk = useMemo(()=>myDrawn && walkSheet(myDrawn.avatar),[myDrawn]);

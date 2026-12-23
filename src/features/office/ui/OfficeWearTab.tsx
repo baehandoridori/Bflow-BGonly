@@ -13,6 +13,7 @@ import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import { eyeStore, previewEyes } from '../domain/eyeStore';
 import type { OfficeArtStore } from '../domain/officeArtStore';
+import { officeAnimation } from '../domain/officeAnimation';
 import { officeHeadGuess } from '../domain/officeHead';
 import type { OfficeHeadBox } from '../domain/officeHead';
 import { officeGearSet, officeGearState, officeLayered, officeWearLayers, OFFICE_BARE } from '../domain/officeLook';
@@ -187,13 +188,14 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
     event.preventDefault();
     event.stopPropagation();
   };
+  const unread = useSyncExternalStore(officeAnimation.subscribe, () => !!officeAnimation.getState().error);
   const canUndo = officeWear.canUndo(), canRedo = officeWear.canRedo();
   const history = { canUndo, canRedo, undo: () => travel(false), redo: () => travel(true) };
 
   if (!wear.ready || wear.locked) {
     return (
       <section ref={host} className="office-wear" aria-label="표정과 모자" data-office-keys="" tabIndex={-1}>
-        <p className="office-deco-help" role="status">{wear.locked ? '더 새로운 버전에서 만든 표정과 모자예요. 앱을 업데이트하면 여기서도 고칠 수 있어요.' : '표정과 모자를 여는 중이에요.'}</p>
+        <p className="office-deco-help" role="status">{wear.locked ? '더 새로운 버전에서 만든 표정과 모자예요. 앱을 업데이트하면 여기서도 고칠 수 있어요.' : unread ? '저장해 둔 표정과 모자를 읽지 못해 지금은 고칠 수 없어요. 사무실을 다시 열어 주세요.' : '표정과 모자를 여는 중이에요.'}</p>
       </section>
     );
   }

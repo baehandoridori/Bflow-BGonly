@@ -174,7 +174,7 @@ class Playback {
   }
   /** 서 있거나 앉아 있고 기본 표정일 때만 가끔 눈을 감는다. */
   private blink({ doc, now: { face } }: OfficeWorn, calm: boolean, now: number): { shut: boolean; due: number } {
-    if (!calm || !doc.blink.on || face || !doc.faces.some((one) => one.id === doc.blink.face)) { this.blinkAt = 0; return { shut: false, due: 0 }; }
+    if (!calm || !doc.blink.on || !doc.faces.some((one) => one.id === doc.blink.face) || doc.faces.some((one) => one.id === face)) { this.blinkAt = 0; return { shut: false, due: 0 }; }
     if (!this.blinkAt || now >= this.blinkAt + BLINK.shut) this.blinkAt = now + BLINK.from + Math.random() * (BLINK.to - BLINK.from);
     const shut = now >= this.blinkAt;
     return { shut, due: shut ? this.blinkAt + BLINK.shut : this.blinkAt };

@@ -114,6 +114,21 @@ test('머리 상자 지키기: 캐릭터를 고쳐도 만들어 둔 표정과 �
   pins.edited(art);
   assert.deepEqual(wear.getState().heads, {}, '갈아입은 옷에는 앞 옷의 상자를 적지 않는다');
 });
+
+test('머리 상자 지키기: 다른 PC 에서 온 그림이면 그 그림의 머리에 못 박고, 여기서 그린 것은 받은 것으로 여기지 않는다', () => {
+  const wear = new OfficeWearStore(), art = copyArt();
+  wear.load({ doc: null });
+  wear.addGear('모자');
+  const pins = new OfficeHeadPins(wear, () => 'a', art);
+  fillOfficeRect(art.D, '#112233', 10, 0, 12, 4);
+  pins.received(art);
+  const came = officeHeadGuess(art);
+  assert.notDeepEqual(came, heads);
+  fillOfficeRect(art.L, '#112233', 10, 0, 12, 4);
+  pins.drawing(() => pins.received(art));
+  pins.edited(art);
+  assert.deepEqual(wear.getState().heads, came);
+});
 test('색 뽑기: 빈 점에서는 밑에 비치는 몸의 색을 집는다', () => {
   const used: string[] = [], editor = new OfficePixelEditor({ onChange: () => {}, onColorUsed: (hex) => used.push(hex) });
   editor.open({ kind: 'art', cur: 'A', layers: { A: block('#ff0000', 0, 0, 1, 1) } });

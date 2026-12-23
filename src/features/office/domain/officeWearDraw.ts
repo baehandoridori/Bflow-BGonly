@@ -127,11 +127,16 @@ export class OfficeHeadPins {
   private readonly wear: OfficeWearStore;
   private readonly outfit: () => string;
   private before: { outfit: string; heads: OfficeHeads };
+  private mine = false;
   constructor(wear: OfficeWearStore, outfit: () => string, art: OfficeArt) {
     this.wear = wear;
     this.outfit = outfit;
     this.before = { outfit: outfit(), heads: officeHeadGuess(art) };
   }
+  /** 여기서 그린 것을 그림 보관함에 알리는 동안이다(received 가 이것을 받은 그림으로 여기지 않게). */
+  drawing(work: () => void): void { this.mine = true; try { work(); } finally { this.mine = false; } }
+  /** 그림 보관함의 캐릭터가 바뀌었다. 여기서 그린 것이 아니면(다른 PC 에서 왔다) 그 그림에서 새로 시작한다. */
+  received(art: OfficeArt): void { if (!this.mine) this.before = { outfit: this.outfit(), heads: officeHeadGuess(art) }; }
   /** 캐릭터 그림을 고쳤다(한 획이 끝날 때마다). 옷을 갈아입은 것이면 그 옷에서 새로 시작한다. */
   edited(art: OfficeArt): void {
     const outfit = this.outfit();

@@ -44,6 +44,7 @@ const readAt = (value: unknown) => (typeof value === 'string' && Number.isFinite
 const readName = (value: unknown) => (typeof value === 'string' ? value.slice(0, OFFICE_WEAR_NAME_MAX) : '');
 
 const writeArt = (art: OfficeWearArt) => Object.fromEntries(OFFICE_FACINGS.flatMap((dir) => { const one = art[dir]; return one ? [[dir, [packOfficePixels(one.pixels), one.x, one.y]]] : []; }));
+const drawing = (...arts: OfficeWearArt[]) => arts.map((art) => JSON.stringify(writeArt(art))).join('').replace(/^(\{\})+$/, '');
 export function writeOfficeWearDoc({ at, faces, gears, blink, rest }: OfficeWearDoc): string {
   return JSON.stringify({
     ...rest, v: 1, at,
@@ -93,9 +94,28 @@ export function officeWearSame(a: string, b: string): boolean {
   const what = (text: string) => { const { at: _at, ...more } = JSON.parse(text) as Bag; return JSON.stringify(more); };
   try { return what(a) === what(b); } catch { return false; }
 }
-/** 두 PC 에서 다르게 고쳤다: kept 를 쓰되, lost 에만 있는 표정 · 쓰는 것은 자리가 있는 만큼 뒤에 더한다. 더할 것이 없으면 kept 그대로. */
+/** 진 쪽의 그림을 곁에 남길 때의 이름표: 그림에서 지으므로 두 PC 가 같은 것을 두 번 더하지 않는다. */
+function otherId(head: string, drawn: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < drawn.length; i++) hash = Math.imul(hash ^ drawn.charCodeAt(i), 0x01000193) >>> 0;
+  return head + 'x' + hash.toString(36);
+}
+const OTHER = ' (다른 PC)';
+/**
+ * 두 PC 에서 다르게 고쳤다: kept 를 쓰되, lost 에만 있는 표정 · 쓰는 것은 자리가 있는 만큼 뒤에 더한다. 같은 것을 다르게 그렸으면 진 쪽의 그림도
+ * '이름 (다른 PC)'로 더한다 — 그린 것이 말없이 사라지지 않게. 어느 쪽에서 지웠는지는 모르므로 지운 것도 돌아온다. 더할 것이 없으면 kept 그대로.
+ */
 export function mergeOfficeWear(kept: OfficeWearDoc, lost: OfficeWearDoc): OfficeWearDoc {
-  const more = <T extends { id: string }>(a: readonly T[], b: readonly T[], max: number) => { const extra = b.filter((one) => !a.some((mine) => mine.id === one.id)); return extra.length ? [...a, ...extra].slice(0, max) : a; };
-  const faces = more(kept.faces, lost.faces, OFFICE_FACES_MAX), gears = more(kept.gears, lost.gears, OFFICE_GEARS_MAX);
+  const more = <T extends { id: string; name: string }>(head: string, a: readonly T[], b: readonly T[], max: number, art: (one: T) => string) => {
+    const alone = b.filter((one) => !a.some((mine) => mine.id === one.id));
+    const other = b.flatMap((one) => {
+      const mine = a.find((item) => item.id === one.id), drawn = art(one);
+      if (!mine || !drawn || drawn === art(mine)) return [];
+      const id = otherId(head, drawn);
+      return [...a, ...b].some((item) => item.id === id) ? [] : [{ ...one, id, name: one.name.slice(0, OFFICE_WEAR_NAME_MAX - OTHER.length) + OTHER }];
+    });
+    return alone.length || other.length ? [...a, ...alone, ...other].slice(0, max) : a;
+  };
+  const faces = more('f', kept.faces, lost.faces, OFFICE_FACES_MAX, (one) => drawing(one.art)), gears = more('g', kept.gears, lost.gears, OFFICE_GEARS_MAX, (one) => drawing(one.on, one.off));
   return faces.length === kept.faces.length && gears.length === kept.gears.length ? kept : { ...kept, faces, gears };
 }
