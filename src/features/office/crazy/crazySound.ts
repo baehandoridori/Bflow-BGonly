@@ -86,7 +86,7 @@ export class CrazySound {
       else if (e.t === 'flush') { this.wind(900, 240, 0.7, 0.45, 0, 0.12); this.blip('sine', 190, 520, 0.2, 0.3, 0.5); }
       else if (e.t === 'gulp') { this.blip('sine', 420, 120, 0.16, 0.45); this.wind(700, 260, 0.35, 0.25, 0.05); }
       else if (e.t === 'treasure') this.chime([988, 1319, 1568], 0.16, 0.09);
-      else if (e.t === 'gift') this.blip('sine', 640, 300, 0.09, 0.22, 0.22);
+      else if (e.t === 'gift') for (let i = 0; i < Math.min(4, e.cells.length); i++) this.blip('sine', 640 + i * 70, 300, 0.09, 0.2, 0.24 + i * 0.07); // 후두둑
       else if (e.t === 'back') { this.blip('sine', 240, 720, 0.18, 0.4); this.puff(700, 0.08, 0.3, 0.2); }
       else if (e.t === 'lull') this.blip('sine', 640, 360, 0.24, 0.35);
       else if (e.t === 'leap') { this.blip('sine', 90, 430, 0.34, 0.6); this.puff(420, 0.2, 0.4); }

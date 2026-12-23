@@ -6,12 +6,10 @@ import { useEffect, useRef } from 'react';
 import type { OfficePixels } from '../../domain/officePixels';
 import { officeArtShown } from '../../domain/officeSprite';
 import type { OfficeArt } from '../../domain/officeSprite';
-import { crazyArt } from '../render/crazyArt';
+import { CRAZY_FACE, crazyArt, iconCrop } from '../render/crazyArt';
 import type { CrazyArtKey } from '../render/crazyArt';
 
 type Crop = readonly [x: number, y: number, w: number, h: number];
-/** 캐릭터 그림(32×48)에서 얼굴만. */
-const FACE: Crop = [3, 3, 26, 26];
 
 export function CrazyPixels({ px, crop, up = 4, className = '' }: { px: OfficePixels; crop?: Crop; up?: number; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null), [x, y, w, h] = crop ?? [0, 0, px.w, px.h];
@@ -25,12 +23,12 @@ export function CrazyPixels({ px, crop, up = 4, className = '' }: { px: OfficePi
 }
 
 export function CrazyFace({ art }: { art: OfficeArt }) {
-  return <CrazyPixels px={officeArtShown(art).D} crop={FACE} className="cz-face" />;
+  return <CrazyPixels px={officeArtShown(art).D} crop={CRAZY_FACE} className="cz-face" />;
 }
 
 let drawn: Record<CrazyArtKey, OfficePixels> | null = null;
-/** 아이템 · 비상용 그림. 탈것은 얼굴만 보인다. */
+/** 아이템 · 비상용 그림. */
 export function CrazyIcon({ name }: { name: CrazyArtKey }) {
   drawn ??= crazyArt();
-  return <CrazyPixels px={drawn[name]} crop={name === 'mh' || name === 'pirate' ? FACE : undefined} className="cz-icon" />;
+  return <CrazyPixels px={drawn[name]} crop={iconCrop(name)} className="cz-icon" />;
 }

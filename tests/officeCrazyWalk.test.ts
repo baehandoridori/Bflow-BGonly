@@ -101,6 +101,15 @@ test('저장된 조절판 값이 이상하면 처음 값으로 읽는다', () =>
   assert.deepEqual(readCrazyTune(null), CRAZY_TUNE);
   assert.deepEqual(readCrazyTune({ fuse: 'x', walk: -4, itemChance: 99, nope: 1 }), CRAZY_TUNE);
   assert.equal(readCrazyTune({ fuse: 2 }).fuse, 2);
+  const { gifts, giftGap, giftFrom } = readCrazyTune({ gifts: false, giftGap: 30, giftFrom: 1 });
+  assert.deepEqual([gifts, giftGap, giftFrom], [false, 30, 1]);
+});
+
+test('아이템마다의 몫은 칸마다 읽는다: 성한 것은 살리고, 이상한 칸만 처음 값이다. 나온 몫을 고쳐도 처음 값은 그대로다', () => {
+  const { weights } = CRAZY_TUNE, mine = weights.map((w, item) => (item === 3 ? 40 : item === 12 ? 0 : w));
+  assert.deepEqual(readCrazyTune({ weights: mine }).weights, mine);
+  assert.deepEqual(readCrazyTune({ weights: [9, 7, -1, 999, 'x', null, 5.5] }).weights, weights.map((w, item) => (item === 1 ? 7 : w)));
+  for (const odd of ['x', null, {}, 3, []]) assert.deepEqual(readCrazyTune({ weights: odd }).weights, weights);
 });
 
 test('1초 걸으면 조절판의 걷는 속도만큼 간다', () => {

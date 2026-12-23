@@ -1,7 +1,7 @@
 /** 아이템을 뽑고, 먹었을 때 생기는 일. */
 import { drawCrazy } from './create.ts';
 import { catchCurse } from './tricks.ts';
-import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from './tune.ts';
+import { CRAZY_FIXED } from './tune.ts';
 import { ITEM } from './types.ts';
 import type { CrazyCurse, CrazyEvent, CrazyMatch, CrazyPlayer } from './types.ts';
 
@@ -11,14 +11,11 @@ const KEPT: readonly number[] = [ITEM.beaker, ITEM.potato, ITEM.slipper, ITEM.bo
 /** 손에 들고 있다가 쓰는 것. */
 export const HELD: readonly number[] = [ITEM.poop, ITEM.banana];
 
-/** 상자에서 나올 아이템 하나를 뽑는다. */
+/** 상자에서 나오거나 빈 칸에 떨어질 아이템 하나를 조절판의 몫대로 뽑는다. 몫이 모두 0 이면 없다. */
 export function drawItem(match: CrazyMatch): number {
-  let left = drawCrazy(match) * CRAZY_ITEM_WEIGHTS.reduce((sum, w) => sum + w, 0);
-  for (let item = 1; item < CRAZY_ITEM_WEIGHTS.length; item++) {
-    left -= CRAZY_ITEM_WEIGHTS[item];
-    if (left < 0) return item;
-  }
-  return ITEM.beaker;
+  const { weights } = match.tune;
+  let left = drawCrazy(match) * weights.reduce((sum, w) => sum + w, 0);
+  return Math.max(ITEM.none, weights.findIndex((w) => (left -= w) < 0));
 }
 
 /** 몸에 밴 아이템(taken)에서 길이 · 풍선 수 · 속도 · 신발 · 장갑을 다시 셈한다. */

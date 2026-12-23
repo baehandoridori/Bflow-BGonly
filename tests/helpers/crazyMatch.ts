@@ -20,7 +20,8 @@ export function arena(players = 2, options: ArenaOptions = {}): CrazyMatch {
     players: Array.from({ length: players }, (_, i) => ({ team: options.teams?.[i] ?? (i % 2 ? 1 : 0), kit: options.kits?.[i] ?? 'none' })),
   });
   for (const cell of inside(match)) { if (match.blocks[cell] !== BLOCK.boss) match.blocks[cell] = 0; match.items[cell] = 0; }
-  match.tune.poopFrom = 0; // 시작하자마자 던지지 못하는 규칙은 그것을 보는 시험에서만 켠다
+  // 시작하자마자 응가를 던지지 못하는 것과, 상자가 없으면 아이템이 떨어지는 것은 그것을 보는 시험에서만 켠다.
+  match.tune.poopFrom = 0; match.tune.gifts = false;
   return match;
 }
 

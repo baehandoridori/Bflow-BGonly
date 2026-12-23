@@ -10,7 +10,7 @@ export function CrazyGuide({ onClose }: { onClose(): void }) {
   return (
     <div className="cz-cover" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cz-card cz-guide" role="dialog" aria-modal="true" aria-label="아이템 설명">
-        <header><h2>아이템</h2><p className="cz-note">상자를 터뜨리면 나와요. 방귀에 닿으면 타 버리니 식은 뒤에 주워요.</p><button type="button" className="cz-quiet" ref={shut} onClick={onClose} aria-label="닫기" title="닫기"><X size={16} /></button></header>
+        <header><h2>아이템</h2><p className="cz-note">상자를 터뜨리면 나오고, 상자가 얼마 남지 않으면 빈 곳에도 떨어져요. 방귀에 닿으면 타 버리니 식은 뒤에 주워요.</p><button type="button" className="cz-quiet" ref={shut} onClick={onClose} aria-label="닫기" title="닫기"><X size={16} /></button></header>
         <ul>
           {[...CRAZY_ITEMS].map(([item, { art, name, about }]) => <li key={item}><CrazyIcon name={art} /><div><b>{name}</b><p>{about}</p></div></li>)}
         </ul>
