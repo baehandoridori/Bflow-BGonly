@@ -119,6 +119,8 @@
   padding:3px 7px; color:#f2f4ff; background:rgb(15 17 23 / 80%); border-radius:5px;
   font-size:11px; line-height:1.45; max-width:calc(100% - 176px);
 }
+/* 안내 줄(F …)과 같은 자리다: 안내 줄이 떠 있으면 그 위에 선다. :where 는 아래의 채팅 자리가 이기게 한다. */
+.office-main:has(:where(.office-prompt:not(:empty))) .office-street-credit { bottom:78px; }
 .office-main:has(.office-chat-input, .office-chat-note) .office-street-credit { bottom:140px; }
 .office-options .office-lookout-enter {
   width:100%; margin-top:10px; min-height:36px; border:0; border-radius:8px;
