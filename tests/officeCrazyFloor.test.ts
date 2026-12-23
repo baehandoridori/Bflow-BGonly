@@ -2,13 +2,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
+import { bossJets } from '../src/features/office/crazy/rules/boss.ts';
+import { gasNow, puffReach } from '../src/features/office/crazy/rules/gas.ts';
 import { seesBalloon, seesPerson } from '../src/features/office/crazy/rules/hide.ts';
+import { throwSpot } from '../src/features/office/crazy/rules/poop.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_STEP, CRAZY_W, FLOOR, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyDir, CrazyMapId, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
-import { IDLE, arena, block, itemAt, near, put, run, tap } from './helpers/crazyMatch.ts';
+import { IDLE, arena, block, blockAt, itemAt, near, put, run, tap } from './helpers/crazyMatch.ts';
 
-const UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOX = 1, WALL = 3;
+const UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4, BOX = 1, WALL = 3, FENCE = 6;
 const at = (cell: number) => ({ x: cell % CRAZY_W, z: Math.floor(cell / CRAZY_W) });
 /** 그 맵에서 그 바닥이 깔린 칸 모두. */
 const cellsOf = (map: CrazyMapId, kind: number): number[] => CRAZY_MAPS[map].floor.flatMap((floor, cell) => (floor === kind ? [cell] : []));
@@ -29,10 +32,52 @@ test('벨트는 고리로 이어져 있고, 변기는 넷이 시계 방향이며
   assert.deepEqual([...toilets].sort((a, b) => a - b), cellsOf('toilet', FLOOR.toilet));
   assert.deepEqual(toilets.map((t) => [at(t).x < w / 2 ? 'L' : 'R', at(t).z < h / 2 ? 'T' : 'B'].join('')), ['LT', 'RT', 'RB', 'LB']);
   assert.deepEqual(cellsOf('ship', FLOOR.treasure), [cellOf(9, 7)]);
-  // 덤불은 서교동과 캠핑장에만 있고, 캠핑장은 빈 칸의 절반이 넘는다.
-  assert.deepEqual((Object.keys(CRAZY_MAPS) as CrazyMapId[]).filter((map) => cellsOf(map, FLOOR.bush).length > 0), ['town', 'camp']);
+  // 덤불은 서교동 · 캠핑장 · 훈련장에만 있고, 캠핑장은 빈 칸의 절반이 넘는다.
+  assert.deepEqual((Object.keys(CRAZY_MAPS) as CrazyMapId[]).filter((map) => cellsOf(map, FLOOR.bush).length > 0), ['town', 'camp', 'drill']);
   const camp = CRAZY_MAPS.camp, open = camp.blocks.filter((kind, i) => kind === 0 && at(i).x < camp.w && at(i).z < camp.h).length;
   assert.ok(cellsOf('camp', FLOOR.bush).length > open / 2);
+});
+
+// ── 철조망 ────────────────────────────────────────────────────────────────────
+
+const lone = (x: number, z: number, over: object = {}) => ({ id: 1, owner: 1, x, z, from: 0, at: 1, reach: 4, pass: 0, roll: 0 as const, hop: 0, ...over });
+
+test('철조망: 방귀 줄기는 지나가 너머의 사람을 가두고 상자를 부순다. 철조망은 그대로 남는다', () => {
+  const match = arena(2);
+  put(match, 0, 7, 5); put(match, 1, 14, 12);
+  block(match, 6, 5, FENCE); block(match, 8, 5, BOX);
+  match.balloons.push(lone(5, 5));
+  run(match, 2);
+  assert.deepEqual([match.jets[0].arms[3], blockAt(match, 6, 5), blockAt(match, 8, 5)], [2, FENCE, 0]);
+  assert.deepEqual([match.players[0].state, match.players[0].caughtBy, gasNow(match)[cellOf(7, 5)]], ['caught', 1, 1]);
+});
+
+test('철조망: 사람도 찬 풍선도 지나가지 못하고, 밀거나 부술 수 없다', () => {
+  const match = arena(2);
+  put(match, 0, 3, 5); put(match, 1, 14, 12);
+  match.players[0].boot = true;
+  for (const z of [4, 5, 6]) block(match, 6, z, FENCE);
+  match.balloons.push(lone(4, 5, { owner: 0, at: 300, reach: 1 }));
+  run(match, 90, { 0: { dir: RIGHT } });
+  assert.deepEqual([match.balloons[0].x, match.balloons[0].roll], [5, 0]);
+  match.balloons.length = 0;
+  run(match, 120, { 0: { dir: RIGHT } });
+  assert.deepEqual([spot(match), blockAt(match, 6, 5)], [[5, 5], FENCE]);
+});
+
+test('철조망 너머로 던질 수 있고, 철조망 위에는 아무것도 떨어지지 않는다', () => {
+  const match = arena(2);
+  block(match, 6, 5, FENCE);
+  assert.deepEqual([throwSpot(match, { x: 4, z: 5 }, RIGHT, 2), throwSpot(match, { x: 4, z: 5 }, RIGHT, 4)], [{ x: 7, z: 5 }, { x: 8, z: 5 }]);
+});
+
+test('창문 방구와 거대 명훈카와의 줄기도 철조망을 지나간다', () => {
+  const match = arena(2), free = puffReach(match.blocks, 7);
+  block(match, 7, 2, FENCE);
+  assert.equal(puffReach(match.blocks, 7), free);
+  const boss = arena(1, { mode: 'boss' }), open = bossJets(boss.blocks, boss.boss!);
+  for (const [x, z] of [[9, 6], [7, 9], [4, 6]]) block(boss, x, z, FENCE);
+  assert.deepEqual([open.length, bossJets(boss.blocks, boss.boss!)], [4, open]);
 });
 
 // ── 덤불 ──────────────────────────────────────────────────────────────────────

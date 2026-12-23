@@ -12,7 +12,7 @@ import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { BLOCK, CRAZY_CELLS, GAS, airy, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, put, run } from './helpers/crazyMatch.ts';
 
@@ -23,10 +23,10 @@ const at = (match: CrazyMatch, x: number, z: number) => {
 };
 
 test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · 응가 · 조여 옴 · 창문 · 거대 명훈카와', () => {
-  const field = crazyGasField(), seen = new Set<number>();
+  const field = crazyGasField(), seen = new Set<number>(), wired = new Set<number>();
   for (let seed = 1; seed <= 4; seed++) {
     const tune = { ...CRAZY_TUNE, poopFrom: 0, poopStew: 0.5, itemChance: 1, closeAt: 15, closeGap: 3 };
-    const match = createCrazyMatch({ seed, mode: seed === 4 ? 'boss' : 'solo', map: 'terrace', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
+    const match = createCrazyMatch({ seed, mode: seed === 4 ? 'boss' : 'solo', map: seed % 2 ? 'terrace' : 'drill', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
     const bots = match.players.map((_, seat) => createCrazyBot(seat, { skill: 2, seed: seed * 40 + seat }));
     while (!match.over && match.tick < 1900) {
       stepCrazy(match, bots.map((bot) => bot.think(match)));
@@ -35,12 +35,14 @@ test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · �
       readGasField(match, field);
       for (let cell = 0; cell < CRAZY_CELLS; cell++) {
         assert.equal(field.state[cell * 4 + 1], rule[cell], `씨앗 ${seed} 틱 ${match.tick} 칸 ${cell}`);
-        assert.equal(field.state[cell * 4], match.blocks[cell] === BLOCK.none ? 0 : 1);
+        assert.equal(field.state[cell * 4], airy(match.blocks[cell]) ? 0 : 1);
         if (rule[cell]) seen.add(rule[cell]);
+        if (rule[cell] && match.blocks[cell] === BLOCK.fence) wired.add(rule[cell]);
       }
     }
   }
   assert.deepEqual([...seen].sort(), [GAS.jet, GAS.poop, GAS.close, GAS.puff, GAS.slam].sort());
+  assert.deepEqual([...wired].sort(), [GAS.jet, GAS.poop, GAS.close, GAS.puff, GAS.slam].sort()); // 철조망 칸에도 다섯 가지가 모두 찬다
 });
 
 test('줄기는 가운데에서 바깥으로 흐른다', () => {

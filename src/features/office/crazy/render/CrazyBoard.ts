@@ -14,15 +14,16 @@ import { bossJets, crossBoss } from '../rules/boss.ts';
 import { groundOf } from '../rules/floor.ts';
 import { closeTick, eachAround, eachStink, gasNow, puffReach } from '../rules/gas.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
+import type { CrazyShop } from '../rules/maps.ts';
 import { poopAim } from '../rules/poop.ts';
 import { CRAZY_FIXED } from '../rules/tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, beltOf, bossCells, cellOf, inCrazy, onBoard } from '../rules/types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, CURSE, FLOOR, GAS, ITEM, airy, beltOf, bossCells, cellOf, inCrazy, onBoard } from '../rules/types.ts';
 import type { CrazyBalloon, CrazyBoss, CrazyDir, CrazyEvent, CrazyMapId, CrazyMatch, CrazyPlayer, CrazyPoop, CrazySize } from '../rules/types.ts';
 import { quickened } from '../rules/walk.ts';
-import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyRoomArt, eachBeltEdge, iconCrop } from './crazyArt.ts';
+import { CRAZY_ANGLES, CRAZY_CELL, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyRoomArt, crazyShops, eachBeltEdge, iconCrop, twinAt } from './crazyArt.ts';
 import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
 import { CRAZY_BLOCK_TONES } from './crazyBlockArt.ts';
-import type { CrazyBlockKey } from './crazyBlockArt.ts';
+import type { CrazyPiece } from './crazyBlockArt.ts';
 import { BOSS_H, BossShow } from './crazyBossShow.ts';
 import { BUBBLE_FRAMES, BUBBLE_LEFT, BUBBLE_REEK, BUBBLE_SIZE, BUBBLE_SPENT, bubbleFrame, bubbleVeil } from './crazyBubble.ts';
 import type { BubbleFrame } from './crazyBubble.ts';
@@ -65,18 +66,21 @@ export function boardSheet(width: number, { w }: Sheet, ratio: number): { scale:
   return { scale, up: Number.isInteger(scale) ? scale : Math.min(5, Math.ceil(scale)) };
 }
 
-/** 앞(아래) 칸에 블록이 서 있어 가려지는 자리인지. 그런 자리의 사람 · 풍선 · 아이템은 블록 너머로 비쳐 보인다. */
+/** 앞(아래) 칸에 블록이 서 있어 가려지는 자리인지. 그런 자리의 사람 · 풍선 · 아이템은 블록 너머로 비쳐 보인다. 철조망은 뒤가 그대로 보인다. */
 export function hiddenBehind(match: CrazyMatch, x: number, z: number): boolean {
   const cx = Math.round(x), cz = Math.round(z) + 1;
-  return cz < match.h && match.blocks[cellOf(cx, cz)] !== BLOCK.none;
+  return cz < match.h && !airy(match.blocks[cellOf(cx, cz)]);
 }
+
+/** 가게가 선 칸들. */
+export const shopCells = ({ x, z, w, h }: CrazyShop): number[] => Array.from({ length: w * h }, (_, i) => cellOf(x + (i % w), z + Math.floor(i / w)));
 
 export type CrazyMark = 'poop' | 'close' | 'puff' | 'slam';
 
 /** 곧 위험해질 칸: 날아오거나 부글거리는 응가의 5×5(냄새가 닿을 때까지), 2초 안에 조여 올 겹, 창문 방구가 뻗을 줄, 떠 있는 거대 명훈카와가 떨어질 자리와 그 둘레. 블록이 있는 칸은 빼고 준다. */
 export function floorMarks(match: CrazyMatch): Map<number, CrazyMark> {
   const out = new Map<number, CrazyMark>(), { tick, blocks, boss } = match;
-  const dye = (cell: number, kind: CrazyMark) => { if (blocks[cell] === BLOCK.none) out.set(cell, kind); }, mark = (x: number, z: number, kind: CrazyMark) => { if (inCrazy(x, z)) dye(cellOf(x, z), kind); };
+  const dye = (cell: number, kind: CrazyMark) => { if (airy(blocks[cell])) out.set(cell, kind); }, mark = (x: number, z: number, kind: CrazyMark) => { if (inCrazy(x, z)) dye(cellOf(x, z), kind); };
   if (match.closing) {
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), at = closeTick(match, x, z);
@@ -187,10 +191,12 @@ const SPLIT = ['#22e0dc', '#ff3f96'] as const, DUSK = '#2c8f9c';
 /** 이름표의 아래 끝이 발에서 얼마나 위인지(도트). */
 const tagLift = (p: CrazyPlayer): number => (p.state === 'caught' ? 53 : p.ride ? 62 : 47) + (p.aim > 0 ? 22 : 0);
 /** 블록이 부서질 때 튀는 조각. */
-const POOP_SHARDS = ['#8d5b33', '#6b4122', '#b88350'] as const, POOP_BITS = ['#eedea0', '#d0ba62', '#a48c3e'] as const;
-function shardsOf(map: CrazyMapId, block: number): readonly string[] {
+const WIRE_SHARDS = ['#7d8698', '#2f333d', '#dfe5ee'] as const, SHOP_SHARDS = ['#c96a50', '#78b893', '#e9e4d8'] as const, POOP_SHARDS = ['#8d5b33', '#6b4122', '#b88350'] as const, POOP_BITS = ['#eedea0', '#d0ba62', '#a48c3e'] as const;
+function shardsOf(map: CrazyMapId, cell: number, block: number): readonly string[] {
   if (block === BLOCK.poop) return POOP_SHARDS;
-  const [body, mark] = CRAZY_BLOCK_TONES[map][block === BLOCK.drawer ? 'push' : 'box'];
+  const key = crazyBlockKey(map, cell, block);
+  if (key === 'fence' || key === 'ruin') return key === 'fence' ? WIRE_SHARDS : SHOP_SHARDS;
+  const [body, mark] = CRAZY_BLOCK_TONES[map][key];
   return [body, officeShade(body, -0.24), mark];
 }
 const WATER = ['#ffffff', '#b9e4f5', '#6fb8dc'] as const;
@@ -259,7 +265,8 @@ export class CrazyBoard {
   private map: CrazyMapId | null = null;
   private room: HTMLCanvasElement | null = null;
   private windows: readonly HTMLCanvasElement[] = [];
-  private blocks = {} as Record<CrazyBlockKey, HTMLCanvasElement>;
+  private blocks = {} as Record<CrazyPiece, HTMLCanvasElement>;
+  private shops: readonly HTMLCanvasElement[] = [];
   private floors: Record<'bushes' | 'toilets', readonly HTMLCanvasElement[]> & { belts: readonly (readonly HTMLCanvasElement[])[] } = { belts: [], bushes: [], toilets: [] };
   /** 움직이는 바닥의 칸: 벨트(dir 과 테두리가 있는 쪽)와 변기(dir 0). */
   private moving: readonly { cell: number; dir: number; sides: number }[] = [];
@@ -419,7 +426,7 @@ export class CrazyBoard {
       this.slides.set(cellOf(e.x + sx, e.z + sz), { dir: e.dir, tick });
     } else if (e.t === 'boom') fx.shake(tick, Math.min(4, 1 + e.reach * 0.4));
     else if (e.t === 'break') {
-      fx.burst(tick, ...this.spot(e.x, e.z), shardsOf(match.map, e.block), e.block === BLOCK.poop ? 16 : 11);
+      fx.burst(tick, ...this.spot(e.x, e.z), shardsOf(match.map, cellOf(e.x, e.z), e.block), e.block === BLOCK.poop ? 16 : 11);
       this.slides.delete(cellOf(e.x, e.z));
       if (e.item) this.hops.set(cellOf(e.x, e.z), tick);
     } else if (e.t === 'crack') fx.burst(tick, ...this.spot(e.x, e.z), POOP_SHARDS, 6, 50);
@@ -561,8 +568,11 @@ export class CrazyBoard {
       for (const { spot } of balls) thin.add(cellOf(Math.round(spot.x), Math.round(spot.z)));
       for (const { x, z } of peels) thin.add(cellOf(x, z));
     }
+    // 온전한 가게는 맨 앞줄에서 한 채로 그리고, 한 칸이라도 부서졌으면 남은 칸마다 무너진 벽으로 그린다.
+    const shops = CRAZY_MAPS[match.map].shops.filter((shop) => shopCells(shop).every((cell) => match.blocks[cell] === BLOCK.wall)), whole = new Set(shops.flatMap(shopCells));
     for (let z = 0; z < match.h; z++) {
-      for (let x = 0; x < match.w; x++) { this.paintBlock(match, x, z, now); this.paintItem(match, x, z, now); }
+      for (const shop of shops) if (shop.z + shop.h - 1 === z) this.paintShop(match, shop);
+      for (let x = 0; x < match.w; x++) { if (!whole.has(cellOf(x, z))) this.paintBlock(match, x, z, now); this.paintItem(match, x, z, now); }
       if (match.boss && match.boss.act !== 'leap' && match.boss.z + 1 === z) this.paintBoss(match.boss, heavy, reduce);
       for (const peel of peels) if (peel.z === z) this.paintPeel(peel.x, z);
       for (const ghost of ghosts) if (Math.round(ghost.z) === z) this.paintGhost(match, ghost);
@@ -597,7 +607,8 @@ export class CrazyBoard {
   private build(map: CrazyMapId): void {
     const { w, h, cellH } = this.layout, { size } = this, g = sheet(w, h), art = crazyRoomArt(map), wall = sprite(art.wall);
     const wide = size.w * CRAZY_CELL, tall = size.h * cellH, right = LEFT + wide, bottom = TOP + tall, { floor, treasure } = CRAZY_MAPS[map], blocks = crazyBlocks(map, this.angle), floors = crazyFloor(this.angle);
-    for (const key of Object.keys(blocks) as CrazyBlockKey[]) this.blocks[key] = sprite(blocks[key]);
+    for (const key of Object.keys(blocks) as CrazyPiece[]) this.blocks[key] = sprite(blocks[key]);
+    this.shops = crazyShops(map, this.angle).map(sprite);
     this.floors = { belts: floors.belts.map((frames) => frames.map(sprite)), bushes: floors.bushes.map(sprite), toilets: floors.toilets.map(sprite) };
     this.moving = floor.flatMap((kind, cell) => (beltOf(kind) || kind === FLOOR.toilet ? [{ cell, dir: beltOf(kind), sides: beltOf(kind) ? beltSides(map, cell) : 0 }] : []));
     for (let x = LEFT - 8; x < right + 8; x += 2) g.drawImage(wall, 0, 38, 2, 58, x, 4, 2, TOP - 4);
@@ -733,10 +744,21 @@ export class CrazyBoard {
       }
       return;
     }
-    const image = this.blocks[crazyBlockKey(match.map, cell, kind)];
+    const key = crazyBlockKey(match.map, cell, kind), image = this.blocks[key === 'box' && twinAt(cell) ? 'twin' : key];
     g.globalAlpha = Math.min(1, (1 - high) * 2);
-    g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(px + 2, py, 30, 3);
+    if (kind !== BLOCK.fence) { g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(px + 2, py, 30, 3); }
     g.drawImage(image, px, py - image.height);
+    g.globalAlpha = 1;
+  }
+
+  /** 여러 칸짜리 가게 한 채. 맵이 바뀔 때는 블록들처럼 위에서 내려앉는다. */
+  private paintShop(match: CrazyMatch, shop: CrazyShop): void {
+    const { low: g } = this, image = this.shops[CRAZY_MAPS[match.map].shops.indexOf(shop)], high = this.fall?.(shop.x + (shop.w >> 1), shop.z + shop.h - 1) ?? 0;
+    if (high >= 1 || !image) return;
+    const x = LEFT + shop.x * CRAZY_CELL, y = TOP + (shop.z + shop.h) * this.layout.cellH - Math.round(high * high * 40);
+    g.globalAlpha = Math.min(1, (1 - high) * 2);
+    g.fillStyle = 'rgba(20,14,26,.24)'; g.fillRect(x + 2, y, image.width - 2, 4);
+    g.drawImage(image, x, y - image.height);
     g.globalAlpha = 1;
   }
 
