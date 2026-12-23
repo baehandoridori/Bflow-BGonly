@@ -3,7 +3,8 @@ import { render, ready, three3d, look, pose, mark, baby, clamp, sheet } from './
 import { SCENES } from './scenes.js';
 import { makeYard } from './yard.js';
 import { buildPlan, paintPlan, bookCat } from './plan.js';
-import { buildCrash } from './crash.js';
+import { buildOut } from './out.js';
+import { buildCrash, LEVEL } from './crash.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
@@ -49,7 +50,7 @@ const GROUPS = [
 ];
 const ROWS = GROUPS.flatMap((g) => g.rows), WORD = { add: '넣기', hold: '나중에', cut: '빼기' };
 /** 움직임을 줄인 화면에서 보여 줄 한 장의 때. */
-const STILL = { crash: 2.3, greet: 4.4, gift: 4.2, wait: 8, call: 6, book: 2, night: 4, lap: 6, typing: 4.4, box: 3, dig: 5, stare: 6.6, mill: 5.2, seat: 6.4, aqua: 1.8, sun: 7, puff: 2.4, meet: 7, line: 1.6, heli: 5.4, ride: 3.4, mail: 2.6, cling: 3.8, photo: 5, toy: 1.5, snack: 4, tower: 4 };
+const STILL = { greet: 4.4, gift: 4.2, wait: 8, call: 6, book: 2, night: 4, lap: 6, typing: 4.4, box: 3, dig: 5, stare: 6.6, mill: 5.2, seat: 6.4, aqua: 1.8, sun: 7, puff: 2.4, meet: 7, line: 1.6, heli: 5.4, ride: 3.4, mail: 2.6, cling: 3.8, photo: 5, toy: 1.5, snack: 4, tower: 4 };
 const COATS = [['cheese', '치즈'], ['mackerel', '고등어'], ['black', '까망'], ['tuxedo', '턱시도'], ['calico', '삼색']], KITS = [['tux', '턱시도'], ['tabby', '고등어'], ['cheese', '치즈']];
 const SOUNDS = [['none', '소리 없이', '추천합니다. 일하는 곳이라 조용한 편이 낫습니다.'], ['purr', '골골 소리만', '쓰다듬는 사람에게만 아주 작게 들립니다.'], ['all', '야옹까지', '부르거나 배고플 때 웁니다. 끄는 단추를 둡니다.']];
 
@@ -57,14 +58,15 @@ const SOUNDS = [['none', '소리 없이', '추천합니다. 일하는 곳이라 
 const KEY = 'bflow-cat-pick-1';
 /** 1차에서 고른 답. 여기서 달라진 것만 다시 보낸다. */
 const LATER = ['wait', 'night', 'stare', 'snack'], CHOSEN = { ...Object.fromEntries(ROWS.map(([id]) => [id, LATER.includes(id) ? 'hold' : 'add'])) }, LOOKS = { coat: 'black', kit: 'tux', sound: 'all' };
-const fresh = () => ({ v: 1, picks: { ...CHOSEN }, notes: {}, ...LOOKS, name3: '정대준', baby3: '정대준주니어', fix3: '', sentAt3: '' });
+const fresh = () => ({ v: 1, picks: { ...CHOSEN }, notes: {}, ...LOOKS, name4: '정대준', baby4: '정대준주니어', fix4: '', sentAt4: '', tune4: { tap: 2, big: 2, tank: 2, deck: 2 } });
 let state = null;
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 function adopt(raw) {
   const s = fresh(); if (!raw || typeof raw !== 'object' || raw.v !== 1) return s;
   for (const [id] of ROWS) { if (Object.hasOwn(WORD, raw.picks?.[id])) s.picks[id] = raw.picks[id]; const n = text(raw.notes?.[id], 300); if (n) s.notes[id] = n; }
   if (COATS.some((c) => c[0] === raw.coat)) s.coat = raw.coat; if (KITS.some((c) => c[0] === raw.kit)) s.kit = raw.kit; if (SOUNDS.some((c) => c[0] === raw.sound)) s.sound = raw.sound;
-  for (const [k, max] of [['name3', 8], ['baby3', 8], ['fix3', 1500], ['sentAt3', 40]]) if (typeof raw[k] === 'string') s[k] = text(raw[k], max); return s;
+  for (const [k, max] of [['name4', 8], ['baby4', 8], ['fix4', 1500], ['sentAt4', 40]]) if (typeof raw[k] === 'string') s[k] = text(raw[k], max);
+  for (const k of Object.keys(s.tune4)) if (Number.isInteger(raw.tune4?.[k]) && raw.tune4[k] >= 0 && raw.tune4[k] <= 4) s.tune4[k] = raw.tune4[k]; return s;
 }
 const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* 저장을 못 하면 이 화면에만 둔다 */ } };
 const kept = () => { try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; } };
@@ -100,22 +102,22 @@ function paint() {
     card.querySelector('.pen').classList.toggle('has', !!note(id));
   }
   for (const key of ['coat', 'kit', 'sound']) for (const b of document.querySelectorAll(`[data-${key}]`)) b.setAttribute('aria-pressed', String(b.dataset[key] === state[key]));
-  const fix = state.fix3.trim(), diff = changed().length, sent = !!state.sentAt3;
+  const fix = state.fix4.trim(), diff = changed().length, sent = !!state.sentAt4;
   $('count').textContent = sent ? '보냈습니다' : fix || diff ? '고칠 것이 있어요' : '이제 괜찮으신가요?'; $('count').append(el('span', '', sent ? '고쳐서 다시 보내셔도 됩니다' : fix || diff ? '보내 주시면 고쳐서 다시 보여 드릴게요' : '고칠 것이 없으면 눌러 주세요'));
   $('fillbar').style.transform = `scaleX(${sent ? 1 : 0.62})`; pet.goal = sent ? 1 : 0.62; if (!busy) $('send').textContent = fix || diff ? '고칠 것 보내기' : sent ? '다시 보내기' : '이대로 만들기';
 }
 function fillFields() {
-  $('name').value = state.name3; $('baby').value = state.baby3; $('fix').value = state.fix3;
+  $('name').value = state.name4; $('baby').value = state.baby4; $('fix').value = state.fix4;
   for (const [id] of ROWS) { const t = $(`note-${id}`); t.value = state.notes[id] ?? ''; if (t.value) { t.hidden = false; $(`pen-${id}`).setAttribute('aria-expanded', 'true'); grow(t); } }
 }
 /** 고른 털과 이름을 장면에 입힌다. */
-function dress() { look.coat = state.coat; look.kit = state.kit; look.name = state.name3.trim() || '정대준'; look.baby = state.baby3.trim() || '정대준주니어'; $('bookname').textContent = look.name; if (still.matches) for (const v of live) v.last = -1e9; }
+function dress() { look.coat = state.coat; look.kit = state.kit; look.name = state.name4.trim() || '정대준'; look.baby = state.baby4.trim() || '정대준주니어'; $('bookname').textContent = look.name; if (still.matches) for (const v of live) v.last = -1e9; }
 
 // ─── 움직이기 ─────────────────────────────────────────────────────────────────────────────────────
 const dpr = () => Math.min(3, window.devicePixelRatio || 1);
 const fit = (c) => { const k = dpr(), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k); if (!w || !h) return false; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } return true; };
 const yard = makeYard($('yard')), top = { c: $('yard'), scene: yard.scene, last: -1e9, born: 0, seen: true, top: true };
-const watch = new IntersectionObserver((list) => { for (const e of list) { const v = e.target === top.c ? top : live.find((x) => x.c === e.target); if (!v) continue; if (e.isIntersecting && !v.seen && !v.top) v.born = 0; v.seen = e.isIntersecting; } }, { rootMargin: '40px 0px' });
+const watch = new IntersectionObserver((list) => { for (const e of list) { const v = e.target === top.c ? top : live.find((x) => x.c === e.target); if (!v) continue; if (e.isIntersecting && !v.seen && !v.top) v.born = 0; v.seen = e.isIntersecting; v.near = e.intersectionRatio >= 0.4; } }, { rootMargin: '40px 0px', threshold: [0, 0.4] });
 
 let bookSeen = false; new IntersectionObserver((l) => { bookSeen = l[l.length - 1].isIntersecting; }).observe($('book'));
 
@@ -157,9 +159,11 @@ function frame(now) {
   if (now - bookAt > (still.matches ? 1e9 : 100) && bookSeen) { bookAt = now; const c = $('bookcat'); if (fit(c)) { const mood = bookCat(c, still.matches ? 1 : now / 1000, Math.max(1, Math.round(c.width / 74))); if ($('bookmood').textContent !== mood) $('bookmood').textContent = mood; } }
   for (const v of due) {
     if (!fit(v.c)) continue;
-    if (v.last < 0 && v.done) v.born = now; v.born ||= now; const s = (now - v.born) / 1000, T = v.scene.T; if (v.done && !still.matches) { if (s >= T) { v.done(); continue; } v.tick(s / T); }
-    if (v.top) render(v.c, v.scene, s); else if (still.matches) render(v.c, v.scene, STILL[v.id] ?? T * 0.55); else render(v.c, v.scene, s % T, Math.floor(s / T));
-    v.last = now; if (performance.now() - t0 > 9) break;
+    // 이어지는 장면은 반쯤 보일 때부터 시작한다.
+    if (v.done && (v.last < 0 || !v.near)) v.born = now; v.born ||= now; const s = (now - v.born) / 1000, T = v.scene.T; if (v.done && !still.matches) { if (s >= T) { v.done(); continue; } v.tick(s / T); }
+    const drawn = v.top ? render(v.c, v.scene, s) : still.matches ? render(v.c, v.scene, v.scene.still ?? STILL[v.id] ?? T * 0.55) : render(v.c, v.scene, s % T, Math.floor(s / T));
+    // 바탕 그림을 아직 받는 중이면 처음부터 다시 그린다.
+    v.last = drawn === false ? -1e9 : now; if (performance.now() - t0 > 9) break;
   }
 }
 function portraits() {
@@ -170,13 +174,16 @@ function portraits() {
 
 // ─── 보내기 ───────────────────────────────────────────────────────────────────────────────────────
 const nameOf = (list, id) => list.find((x) => x[0] === id)?.[1] ?? '안 고름';
-/** 1차에서 고른 것과 달라진 것. */
+/** 조절판에서 움직인 것. 고칠 것이 아니라 처음 값이므로, 움직여도 '이대로 만들기'다. */
+const OFTEN = { tap: '툭툭', big: '우당탕탕', tank: '수족관 앞', deck: '테라스' };
+const often = () => Object.keys(OFTEN).filter((k) => state.tune4[k] !== 2).map((k) => `- ${OFTEN[k]}: ${LEVEL[state.tune4[k]]}`);
+/** 앞서 고른 것과 달라진 것. */
 const changed = () => [...ROWS.filter(([id]) => (state.picks[id] ?? '') !== CHOSEN[id] || note(id)).map(([id, t]) => `- ${t} [${WORD[state.picks[id]] ?? '안 고름'}] ${note(id)}`.trim()),
   ...[['coat', '도트 고양이의 털', COATS], ['kit', '아기 고양이의 털', KITS], ['sound', '소리', SOUNDS]].filter(([k]) => state[k] !== LOOKS[k]).map(([k, t, list]) => `- ${t}: ${nameOf(list, state[k])}`)];
 function writeUp() {
-  const fix = state.fix3.trim(), diff = changed(), out = ['[사무실 고양이 설계 다시 확인]', '', fix || diff.length ? '■ 고칠 것이 있습니다' : '■ 이대로 만들기'];
-  if (fix) out.push(fix); if (diff.length) out.push('', '■ 1차 답에서 바꾼 것', ...diff);
-  out.push('', `■ 이름: ${state.name3.trim() || '(비움)'}, ${state.baby3.trim() || '(비움)'}`); return out.join('\n');
+  const fix = state.fix4.trim(), diff = changed(), out = ['[사무실 고양이 설계 세 번째 확인]', '', fix || diff.length ? '■ 고칠 것이 있습니다' : '■ 이대로 만들기'];
+  if (fix) out.push(fix); if (diff.length) out.push('', '■ 바꾼 것', ...diff); if (often().length) out.push('', '■ 빈도는 이렇게 시작', ...often());
+  out.push('', `■ 이름: ${state.name4.trim() || '(비움)'}, ${state.baby4.trim() || '(비움)'}`); return out.join('\n');
 }
 /** 댓글 한 건은 4KB 까지라 줄 단위로 멈춘다. 전부는 저장된 답에 있다. */
 function short(full) { const enc = new TextEncoder(); let out = ''; for (const line of full.split('\n')) { const next = out ? `${out}\n${line}` : line; if (enc.encode(next).length > 3700) return `${out}\n(길어서 여기까지 실었어요. 전부는 저장된 답에 있어요.)`; out = next; } return out; }
@@ -188,16 +195,16 @@ async function sendComment(words) {
   const can = await within(c.canSendToClaude(), 6000, 'off').catch(() => 'off'); if (can !== 'available') return can;
   await within(c.sendToClaude({ anchor: await c.anchorFor($('s-memo')), text: words }), 120000); return 'sent';
 }
-async function saveAnswer(data) { const db = await within(store, 6000, null); if (!db) return false; await within(db.doc('answers/round3').set(data), 15000); return true; }
+async function saveAnswer(data) { const db = await within(store, 6000, null); if (!db) return false; await within(db.doc('answers/round4').set(data), 15000); return true; }
 let busy = false;
 async function send() {
   if (busy) return; busy = true; $('send').disabled = true; $('send').textContent = '보내는 중'; const box = $('result'), full = writeUp(); box.replaceChildren(el('strong', '', '보내고 있어요')); $('s-memo').scrollIntoView({ block: 'end' });
-  const data = { v: 1, round: 3, submittedAt: new Date().toISOString(), ok: !state.fix3.trim() && !changed().length, name: state.name3.trim(), baby: state.baby3.trim(), fix: state.fix3.trim(), changed: changed(), text: full };
+  const data = { v: 1, round: 4, submittedAt: new Date().toISOString(), ok: !state.fix4.trim() && !changed().length, name: state.name4.trim(), baby: state.baby4.trim(), fix: state.fix4.trim(), often: { ...state.tune4 }, changed: changed(), text: full };
   const [a, b] = await Promise.allSettled([sendComment(short(full)), saveAnswer(data)]), sent = a.status === 'fulfilled' && a.value === 'sent', saved = b.status === 'fulfilled' && b.value === true;
   const say = sent ? ['잘 받았어요', data.ok ? '이대로 만들기 시작하겠습니다. 중간중간 화면을 보여 드릴게요.' : '고쳐서 다시 보여 드릴게요.'] : saved ? ['답을 저장했어요', '채팅에 ‘완료’라고만 적어 주세요. 저장된 답을 읽겠습니다.'] : ['보내지 못했어요', '아래 글을 복사해서 채팅에 붙여 주세요.'];
   box.replaceChildren(el('strong', '', say[0]), el('p', '', say[1]));
   if (!sent && !saved) { const t = el('textarea'), copy = el('button', 'plain', '복사'); t.id = 'sent'; t.readOnly = true; t.value = full; copy.type = 'button'; copy.id = 'copy'; copy.style.marginTop = '0'; copy.addEventListener('click', () => { const bad = () => { t.focus(); t.select(); copy.textContent = '글을 길게 눌러 복사해 주세요'; }; try { navigator.clipboard.writeText(full).then(() => { copy.textContent = '복사했어요'; }, bad); } catch { bad(); } }); box.append(t, copy); }
-  if (sent || saved) { state.sentAt3 = data.submittedAt; keep(); pet.mood = 'add'; pet.at = performance.now() / 1000; }
+  if (sent || saved) { state.sentAt4 = data.submittedAt; keep(); pet.mood = 'add'; pet.at = performance.now() / 1000; }
   $('send').disabled = false; busy = false; paint(); $('s-memo').scrollIntoView({ block: 'end' });
 }
 
@@ -213,7 +220,7 @@ function listen() {
   });
   document.addEventListener('input', (e) => {
     const t = e.target; if (t.id.startsWith('note-')) { state.notes[t.id.slice(5)] = t.value; grow(t); $(`pen-${t.id.slice(5)}`).classList.toggle('has', !!t.value.trim()); }
-    else if (t.id === 'fix') { state.fix3 = t.value; grow(t); } else if (t.id === 'name' || t.id === 'baby') { state[`${t.id}3`] = t.value; dress(); } keep(); paint();
+    else if (t.id === 'fix') { state.fix4 = t.value; grow(t); } else if (t.id === 'name' || t.id === 'baby') { state[`${t.id}4`] = t.value; dress(); } keep(); paint();
   });
   $('yard').addEventListener('click', (e) => yard.tap(e)); $('yard').addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') yard.look(e); });
   let wait = 0; addEventListener('resize', () => { clearTimeout(wait); wait = setTimeout(() => { drawBox(); portraits(); for (const v of [top, ...live]) if (still.matches || state.picks[v.id] === 'cut') v.last = -1e9; }, 120); });
@@ -222,7 +229,7 @@ function listen() {
 
 function start(data) {
   if (state) return; state = adopt(data?.v === 1 ? data : kept()); try { window.claude?.hot?.snapshot?.(() => state); } catch { /* 없으면 없는 대로 */ }
-  build(); buildCrash(live, widen); buildPlan(live, widen); fillFields(); dress(); listen(); paint(); for (const v of [top, ...live]) watch.observe(v.c);
+  build(); buildOut(live, widen); buildCrash(live, widen, state.tune4, () => { keep(); paint(); }); buildPlan(live, widen); fillFields(); dress(); listen(); paint(); for (const v of [top, ...live]) watch.observe(v.c);
   ready.then(() => { drawBox(); portraits(); requestAnimationFrame(frame); document.body.dataset.ready = '1'; }); three3d.then(() => { portraits(); if (still.matches) for (const v of live) v.last = -1e9; }); document.fonts?.ready.then(() => { if (still.matches) for (const v of live) v.last = -1e9; });
 }
 const hot = window.claude?.hot;

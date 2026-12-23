@@ -9,7 +9,11 @@ const { PI, sin, cos, abs, max, min, round, floor, hypot, atan2, sqrt } = Math, 
 let THREE = null;
 export const three3d = import('https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js').then((m) => { THREE = m; return true; }, () => false);
 export const FONT = '"Pretendard Variable",Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';
-const P = [[29.0813, -8.36856, -7.02205, 151.35], [0, -23.8363, 17.9619, 124.884], [0, -0.0217931, -0.0182866, 1]];
+/** 바탕 그림마다 카메라가 다르다: 사무실 · 난간 너머 골목을 보는 쪽 · 하늘을 보는 쪽. 진짜 사무실에서 떠낸 그림과 같은 순간에 잰 값이다. */
+const ROOM = [[29.0813, -8.36856, -7.02205, 151.35], [0, -23.8363, 17.9619, 124.884], [0, -0.0217931, -0.0182866, 1]];
+const STREET = [[27.5557, -7.92955, -6.65368, 163.554], [0, -24.2791, 15.5988, 148.804], [0, -0.0206499, -0.0173273, 1]], SKY = [[28.0416, -8.06937, -6.77101, 159.667], [0, -22.9841, 17.3197, 85.3021], [0, -0.021014, -0.0176328, 1]];
+const VIEWS = { 'terr-day': STREET, 'terr-night': STREET, 'terr-dusk': SKY, 'room-dark': ROOM };
+let P = ROOM;
 const dot4 = (r, x, y, z) => r[0] * x + r[1] * y + r[2] * z + r[3];
 export const at2 = (x, y, z) => { const w = dot4(P[2], x, y, z); return [dot4(P[0], x, y, z) / w, dot4(P[1], x, y, z) / w]; };
 export const onFloor = (u, v, y = 0) => { const [a, b, c] = P, a1 = a[0] - u * c[0], a2 = a[2] - u * c[2], b1 = b[0] - v * c[0], b2 = b[2] - v * c[2], k = c[1] * y + c[3], e = u * k - a[1] * y - a[3], f = v * k - b[1] * y - b[3], det = a1 * b2 - a2 * b1; return { x: (e * b2 - a2 * f) / det, z: (a1 * f - e * b1) / det }; };
@@ -19,27 +23,45 @@ export const dotsAt = (z, y = 0) => abs(at2(8.5, y, z)[0] - at2(7.5, y, z)[0]) /
 export const look = { coat: 'cheese', kit: 'tux', name: '도트', baby: '폴리' };
 const load = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 let room = null, room2 = null, people = null, chairs = null, desks = null;
+/** 테라스와 불 꺼진 방은 처음 보일 때 받는다. */
+const backs = new Map();
+function backdrop(name) { if (!backs.has(name)) { backs.set(name, null); load(`${name}.webp`).then((i) => backs.set(name, i)); } return backs.get(name); }
+/** 빛을 곱한 사람 그림. */
+const washed = new Map();
+function washSheet(color) { if (!color) return people; const key = color.join(); if (!washed.has(key)) washed.set(key, wash(people, people.width, people.height, color)); return washed.get(key); }
+function wash(src, w, h, color, into) { const c = into ?? document.createElement('canvas'); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const q = c.getContext('2d'); q.globalCompositeOperation = 'copy'; q.drawImage(src, 0, 0, w, h); q.globalCompositeOperation = 'multiply'; q.fillStyle = `rgb(${color.map((v) => Math.round(v * 255)).join()})`; q.fillRect(0, 0, w, h); q.globalCompositeOperation = 'destination-in'; q.drawImage(src, 0, 0, w, h); q.globalCompositeOperation = 'source-over'; return c; }
 export const ready = Promise.all([load('room.png'), load('people.png'), load('room2.png'), load('chairs.png')]).then(([a, b, c, d]) => { room = a; people = b; room2 = c; chairs = d; if (a) desks = cutDesks(a); return !!a && !!b; });
 /** 책상만 오려 둔다(책상 너머에 앉은 것의 아래쪽을 가린다). */
 function cutDesks(img) { const c = document.createElement('canvas'); c.width = 768; c.height = 472; const q = c.getContext('2d'); q.beginPath(); for (const x of [2, 4, 8]) { const pts = [[x, 4], [x + 2, 4], [x + 2, 6.02], [x, 6.02]].map(([u, v]) => at2(u, 0.77, v)); pts.forEach(([u, v], i) => (i ? q.lineTo(round(u), round(v)) : q.moveTo(round(u), round(v)))); q.closePath(); } q.clip(); q.drawImage(img, 0, 0); return c; }
 // ─── 그림 저장 ────────────────────────────────────────────────────────────────────────────────────
 const kept = new Map(), room4 = Math.max(globalThis.innerWidth || 0, 0) > 900 ? 1500 : 620;
-function catSprite({ m = 'sit', d = 0, t = 0, o = {}, mod = null, coat = look.coat, k = 1, free = false, pitch }) {
-  const fast = ['run', 'leap', 'chase', 'wiggle', 'dig', 'eat', 'puff', 'skid'].includes(m) ? 14 : 10, tick = floor(t * fast + 1e-6), key = [m, d, tick, coat, k.toFixed(2), JSON.stringify(o), mod ? JSON.stringify(mod) : '', free, pitch].join('|'), had = kept.get(key);
+function catSprite({ m = 'sit', d = 0, t = 0, o = {}, mod = null, coat = look.coat, k = 1, free = false, pitch, tint = null, rim = null }) {
+  const fast = ['run', 'leap', 'chase', 'wiggle', 'dig', 'eat', 'puff', 'skid'].includes(m) ? 14 : 10, tick = floor(t * fast + 1e-6), key = [m, d, tick, coat, k.toFixed(2), JSON.stringify(o), mod ? JSON.stringify(mod) : '', free, pitch, tint, rim ? JSON.stringify(rim) : ''].join('|'), had = kept.get(key);
   if (had) { kept.delete(key); kept.set(key, had); return had; }
   let p = MORE[m](tick / fast, o); if (mod) p = { ...p, ...mod, face: mod.face ? { ...p.face, ...mod.face, eyes: { ...p.face.eyes, ...(mod.face.eyes ?? {}) } } : p.face };
-  const px = drawFlat(p, d, COATS[coat], { scale: k, ...(free === false ? {} : { free }), ...(pitch === undefined ? {} : { pitch }) }), c = document.createElement('canvas'); c.width = px.w; c.height = px.h; c.getContext('2d').putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
+  const px = drawFlat(p, d, COATS[coat], { scale: k, ...(free === false ? {} : { free }), ...(pitch === undefined ? {} : { pitch }) }), c = document.createElement('canvas'); if (tint || rim) shine(px, tint, rim); c.width = px.w; c.height = px.h; c.getContext('2d').putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
   const made = { c, ox: px.ox, oy: px.oy, w: px.w, h: px.h, glow: [...new Set(px.g.glow ?? [])] }; kept.set(key, made); if (kept.size > room4) kept.delete(kept.keys().next().value); return made;
 }
-let kit = null;
+/** 둘레의 빛을 입힌다: 전체는 곱하고, 빛이 오는 쪽을 보는 점은 세 단으로 밝힌다. 점마다 살의 방향을 알고 있어서 귀 끝과 등줄기에만 든다. */
+function shine(px, tint, rim) {
+  const { data, g } = px, { own, nx, ny, nz } = g, [r, q, b] = tint ?? [1, 1, 1], n = data.length / 4, L = rim ? rim.dir.map((v) => v / hypot(...rim.dir)) : null;
+  for (let at = 0; at < n; at++) {
+    if (!data[at * 4 + 3]) continue; data[at * 4] *= r; data[at * 4 + 1] *= q; data[at * 4 + 2] *= b;
+    if (!L || own[at] < 0) continue; const len = hypot(nx[at], ny[at], nz[at]) || 1, f = (nx[at] * L[0] + ny[at] * L[1] + nz[at] * L[2]) / len, lit = f < (rim.from ?? 0.12) ? 0 : min(3, 1 + floor((f - (rim.from ?? 0.12)) * (rim.gain ?? 5))) / 3 * (rim.power ?? 1);
+    if (lit) for (let k = 0; k < 3; k++) data[at * 4 + k] += rim.color[k] * lit;
+  }
+}
+let kit = null, kitPad = null;
 function kitten(o, dot) {
   if (!THREE) return null;
-  if (!kit) { const three = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }), scene = new THREE.Scene(), ambient = new THREE.AmbientLight(0xffffff, 2.1), sun = new THREE.DirectionalLight(0xfff4e4, 1.7), one = makeKitten(THREE, look.kit), rim = new THREE.DirectionalLight(0xcdd8ff, 5.5); sun.position.set(-0.5, 1, 0.7); rim.position.set(0.7, 1, -0.9); scene.add(ambient, sun, rim, one.root); kit = { three, scene, one, coat: look.kit, lens: new THREE.PerspectiveCamera(26, 1, 1, 1000) }; }
+  if (!kit) { const three = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }), scene = new THREE.Scene(), ambient = new THREE.AmbientLight(0xffffff, 2.1), sun = new THREE.DirectionalLight(0xfff4e4, 1.7), one = makeKitten(THREE, look.kit), rim = new THREE.DirectionalLight(0xcdd8ff, 5.5); sun.position.set(-0.5, 1, 0.7); rim.position.set(0.7, 1, -0.9); scene.add(ambient, sun, rim, one.root); kit = { three, scene, one, ambient, sun, rim, coat: look.kit, lens: new THREE.PerspectiveCamera(26, 1, 1, 1000) }; }
   if (kit.coat !== look.kit) { kit.coat = look.kit; kit.one.setCoat(look.kit); }
   const { three, scene, one, lens } = kit, BOX = 96, FOOT = 74, far = 230, pitch = 0.36, res = max(32, round(BOX * dot)), lift = (FOOT - BOX / 2) / cos(pitch);
   if (three.domElement.width !== res) three.setSize(res, res, false);
   lens.fov = 2 * Math.atan(BOX / 2 / far) * 180 / PI; lens.updateProjectionMatrix(); lens.position.set(0, lift + sin(pitch) * far, cos(pitch) * far); lens.lookAt(0, lift, 0);
-  poseKitten(one, o.m ?? 'idle', o.t ?? 0, { yaw: o.look ?? 0, hold: o.hold ?? 99, ...(o.o ?? {}) }); if (o.tilt !== undefined) { one.head.rotation.z = o.tilt; } if (o.nod !== undefined) one.head.rotation.x = o.nod; one.root.rotation.order = 'YXZ'; one.root.rotation.y = o.h ?? 0; three.render(scene, lens);
+  poseKitten(one, o.m ?? 'idle', o.t ?? 0, { yaw: o.look ?? 0, hold: o.hold ?? 99, ...(o.o ?? {}) }); if (o.tilt !== undefined) { one.head.rotation.z = o.tilt; } if (o.nod !== undefined) one.head.rotation.x = o.nod; one.root.rotation.order = 'YXZ'; one.root.rotation.y = o.h ?? 0;
+  // 어두운 곳에서는 바탕빛을 낮추고, 빛이 오는 쪽의 빛만 색을 넣어 남긴다.
+  const lamp = o.lamp ?? {}; kit.ambient.intensity = 2.1 * (lamp.ambient ?? 1); kit.ambient.color.set(lamp.tone ?? 0xffffff); kit.sun.intensity = 1.7 * (lamp.sun ?? 1); kit.rim.intensity = 5.5 * (lamp.rim ?? 1); kit.rim.color.set(lamp.color ?? 0xcdd8ff); three.render(scene, lens);
   return { c: three.domElement, res, FOOT, BOX };
 }
 
@@ -83,18 +105,24 @@ export function mark(g, name, x, y, u, a = 1) { const m = EMOTE[name]; g.globalA
 export function baby(canvas, coat, D) { const was = look.kit; look.kit = coat; const made = kitten({ m: 'idle', t: 0.3, h: 0.22 }, D * 1.12); if (made) { const g = canvas.getContext('2d'); g.clearRect(0, 0, canvas.width, canvas.height); g.drawImage(made.c, (canvas.width - made.res) >> 1, canvas.height - round(made.res * made.FOOT / made.BOX) - 3 * D); } look.kit = was; return !!made; }
 
 export function render(canvas, scene, t, n = 0) {
+  P = VIEWS[scene.room] ?? ROOM; try { return paint(canvas, scene, t, n); } finally { P = ROOM; }
+}
+/** 한 장을 그린다. 바탕을 아직 못 받았으면 false 를 돌려준다. */
+function paint(canvas, scene, t, n) {
   const W = canvas.width, H = canvas.height, g = canvas.getContext('2d'), cam = typeof scene.cam === 'function' ? scene.cam(t) : scene.cam, { S, D, ox, oy } = frameOf(canvas, cam), queue = [], over = [];
-  g.imageSmoothingEnabled = false; g.globalAlpha = 1; g.fillStyle = '#0f1117'; g.fillRect(0, 0, W, H); if (!room) return;
-  g.drawImage(scene.room === 2 && room2 ? room2 : room, -ox, -oy, 768 * S, 472 * S);
+  g.imageSmoothingEnabled = false; g.globalAlpha = 1; g.fillStyle = '#0f1117'; g.fillRect(0, 0, W, H); const back = VIEWS[scene.room] ? backdrop(scene.room) : scene.room === 2 && room2 ? room2 : room; if (!back) return false;
+  g.drawImage(back, -ox, -oy, 768 * S, 472 * S); const { tint = null, rim = null, lamp } = scene.light ?? {};
   const put = (x, y, z) => { const [u, v] = at2(x, y, z); return [round(u * S) - ox, round(v * S) - oy]; }, add = (z, draw) => queue.push({ z, draw }), glows = [];
   const poly = (pts, color, step = D) => { g.fillStyle = color; let y0 = 1e9, y1 = -1e9; for (const p of pts) { y0 = min(y0, p[1]); y1 = max(y1, p[1]); } y0 = floor(y0 / step) * step; for (let y = y0; y < y1; y += step) { const yy = y + step / 2, xs = []; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; if ((a[1] <= yy) === (b[1] <= yy)) continue; xs.push(a[0] + (yy - a[1]) / (b[1] - a[1]) * (b[0] - a[0])); } xs.sort((p, q) => p - q); for (let i = 0; i + 1 < xs.length; i += 2) { const a = round(xs[i] / step) * step, b = round(xs[i + 1] / step) * step; if (b > a) g.fillRect(a, y, b - a, step); } } };
   const shade = (x, z, long, short, turn = 0, y = 0, up = 0) => { const k = dotsAt(z), [sx, sy] = put(x, y, z), f = clamp(1 - up * 0.42, 0.35, 1), side = abs(sin(turn)), sw = lerp(short, long, side) * k * f, sh = lerp(short * 0.8, short * 0.55, side) * k * f; g.fillStyle = 'rgba(18,10,16,.28)'; for (let j = -Math.ceil(sh); j <= sh; j++) { const half = round(sqrt(max(0, 1 - (j / sh) ** 2)) * sw); if (half) g.fillRect(sx - half * D, sy + (j - 1) * D, half * 2 * D, D); } };
   const bit = (name, px, py, k = D, turn = false) => { const b = BITS[name], w = b.d[0].length, h = b.d.length; b.d.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '.') return; g.fillStyle = b.c[ch]; g.fillRect(px + ((turn ? w - 1 - i : i) - (w >> 1)) * k, py + (j - h) * k, k, k); })); };
   const api = {
     g, S, D, W, H, t, put, add, poly, shade, bit, over: (fn) => over.push(fn), css: W / (canvas.clientWidth || W),
-    cat(o) { add(o.z + (o.dz ?? 0), () => { const k = round(dotsAt(o.z, o.y ?? 0) * 20) / 20, s = catSprite({ ...o, k }), [x, y] = put(o.x, o.y ?? 0, o.z); if (o.shadow !== false) shade(o.x, o.z, ['walk', 'run', 'stand', 'stretch', 'wiggle', 'leap', 'belly', 'peek', 'dig', 'puff', 'eat', 'stink'].includes(o.m) ? 20 : 15, 11, (o.d ?? 0) * PI / 4, o.ground ?? (o.hop ? 0 : o.y ?? 0), (o.y ?? 0) - (o.ground ?? (o.hop ? 0 : o.y ?? 0))); const flip = o.flip ? -1 : 1; if (o.clip) { g.save(); g.beginPath(); g.rect(...o.clip(x, y)); g.clip(); } if (flip < 0) { g.save(); g.translate(x, 0); g.scale(-1, 1); g.drawImage(s.c, -s.ox * D, y - s.oy * D + (o.dy ?? 0) * D, s.w * D, s.h * D); g.restore(); } else g.drawImage(s.c, x - s.ox * D, y - s.oy * D + (o.dy ?? 0) * D, s.w * D, s.h * D); if (o.clip) g.restore(); if (scene.night) for (const at of s.glow) glows.push([x + ((at % s.w) - s.ox) * D, y + (floor(at / s.w) - s.oy + (o.dy ?? 0)) * D]); o.after?.(x, y, k); }); },
-    tot(o) { add(o.z + (o.dz ?? 0), () => { const k = dotsAt(o.z, o.y ?? 0) * 0.94 * (o.size ?? 1), [x, y] = put(o.x, o.y ?? 0, o.z); if (o.shadow !== false) shade(o.x, o.z, 12, 11, 0, o.ground ?? (o.hop ? 0 : o.y ?? 0), (o.y ?? 0) - (o.ground ?? (o.hop ? 0 : o.y ?? 0))); const made = kitten(o, k * D); if (!made) return; const { c, res, FOOT, BOX } = made; if (o.clip) { g.save(); g.beginPath(); g.rect(...o.clip(x, y)); g.clip(); } g.drawImage(c, x - round(res / 2) + (o.dx ?? 0) * D, y - round(res * FOOT / BOX) + (o.dy ?? 0) * D); if (o.clip) g.restore(); }); },
-    person(o) { add(o.z + (o.dz ?? 0), () => { if (!people) return; const k = max(1, round(S * dotsAt(o.z))), f = o.walk ? [0, 1, 0, 2][floor((o.t ?? t) * 7) % 4] : 0, col = { D: 0, U: 3, L: 6, R: 9 }[o.d ?? 'D'] + f, [x, y] = put(o.x, o.y ?? 0, o.z), h = o.cut ?? 48; if (o.shadow !== false) shade(o.x, o.z, 14, 13, 0); g.globalAlpha = o.alpha ?? 1; g.drawImage(people, col * 32, (o.p ?? 0) * 48, 32, h, x - 16 * k + (o.dx ?? 0) * D, y - 47 * k + (o.dy ?? 0) * D, 32 * k, h * k); g.globalAlpha = 1; }); },
+    /** 바탕 그림의 점이 화면의 어디인지. */
+    low: (u, v) => [round(u * S) - ox, round(v * S) - oy],
+    cat(o) { add(o.z + (o.dz ?? 0), () => { const k = round(dotsAt(o.z, o.y ?? 0) * 20) / 20, s = catSprite({ tint, rim, ...o, k }), [x, y] = put(o.x, o.y ?? 0, o.z); if (o.shadow !== false) shade(o.x, o.z, ['walk', 'run', 'stand', 'stretch', 'wiggle', 'leap', 'belly', 'peek', 'dig', 'puff', 'eat', 'stink'].includes(o.m) ? 20 : 15, 11, (o.d ?? 0) * PI / 4, o.ground ?? (o.hop ? 0 : o.y ?? 0), (o.y ?? 0) - (o.ground ?? (o.hop ? 0 : o.y ?? 0))); const flip = o.flip ? -1 : 1; if (o.clip) { g.save(); g.beginPath(); g.rect(...o.clip(x, y)); g.clip(); } if (flip < 0) { g.save(); g.translate(x, 0); g.scale(-1, 1); g.drawImage(s.c, -s.ox * D, y - s.oy * D + (o.dy ?? 0) * D, s.w * D, s.h * D); g.restore(); } else g.drawImage(s.c, x - s.ox * D, y - s.oy * D + (o.dy ?? 0) * D, s.w * D, s.h * D); if (o.clip) g.restore(); if (scene.night || scene.glow) for (const at of s.glow) glows.push([x + ((at % s.w) - s.ox) * D, y + (floor(at / s.w) - s.oy + (o.dy ?? 0)) * D]); o.after?.(x, y, k); }); },
+    tot(o) { add(o.z + (o.dz ?? 0), () => { const k = dotsAt(o.z, o.y ?? 0) * 0.94 * (o.size ?? 1), [x, y] = put(o.x, o.y ?? 0, o.z); if (o.shadow !== false) shade(o.x, o.z, 12, 11, 0, o.ground ?? (o.hop ? 0 : o.y ?? 0), (o.y ?? 0) - (o.ground ?? (o.hop ? 0 : o.y ?? 0))); const made = kitten({ lamp, ...o }, k * D); if (!made) return; const { res, FOOT, BOX } = made, c = tint && !lamp ? (kitPad = wash(made.c, res, res, tint, kitPad ?? undefined)) : made.c; if (o.clip) { g.save(); g.beginPath(); g.rect(...o.clip(x, y)); g.clip(); } g.drawImage(c, x - round(res / 2) + (o.dx ?? 0) * D, y - round(res * FOOT / BOX) + (o.dy ?? 0) * D); if (o.clip) g.restore(); }); },
+    person(o) { add(o.z + (o.dz ?? 0), () => { if (!people) return; const k = max(1, round(S * dotsAt(o.z))), f = o.walk ? [0, 1, 0, 2][floor((o.t ?? t) * 7) % 4] : 0, col = { D: 0, U: 3, L: 6, R: 9 }[o.d ?? 'D'] + f, [x, y] = put(o.x, o.y ?? 0, o.z), h = o.cut ?? 48; if (o.shadow !== false) shade(o.x, o.z, 14, 13, 0); g.globalAlpha = o.alpha ?? 1; g.drawImage(washSheet(o.tint ?? tint), col * 32, (o.p ?? 0) * 48, 32, h, x - 16 * k + (o.dx ?? 0) * D, y - 47 * k + (o.dy ?? 0) * D, 32 * k, h * k); g.globalAlpha = 1; }); },
     desk(z = 4) { add(z, () => { if (desks) g.drawImage(desks, -ox, -oy, 768 * S, 472 * S); }); },
     /** 선 사람의 정수리가 발에서 몇 점 위인지. */
     crown: (z) => 41 * max(1, round(S * dotsAt(z))) / D,
@@ -115,8 +143,9 @@ export function render(canvas, scene, t, n = 0) {
     tag(text) { over.push(() => { const size = max(round(12 * api.css), round(W * 0.034)); g.font = `600 ${size}px ${FONT}`; g.textBaseline = 'middle'; const tw = Math.ceil(g.measureText(text).width), pad = round(size * 0.6), h = ceilTo(size * 1.8, D), x = 4 * D, y = 4 * D; g.fillStyle = 'rgba(15,17,23,.82)'; g.fillRect(x, y, ceilTo(tw + pad * 2, D), h); g.fillStyle = '#e8e8ee'; g.fillText(text, x + pad, y + h / 2 + size * 0.04); }); },
   };
   scene.play(api, t, n); queue.sort((a, b) => a.z - b.z).forEach((q) => q.draw());
-  if (scene.night) { const lit = typeof scene.night === 'function' ? scene.night(t) : 1; nightPad ??= nightGlow([5]); g.save(); g.globalCompositeOperation = 'multiply'; if (lit) g.drawImage(nightPad, -ox, -oy, 768 * S, 472 * S); else { g.fillStyle = '#141830'; g.fillRect(0, 0, W, H); } g.restore(); g.fillStyle = '#c8ff9a'; for (const [x, y] of glows) g.fillRect(x, y, D, D); }
-  over.forEach((fn) => fn());
+  if (scene.night) { const lit = typeof scene.night === 'function' ? scene.night(t) : 1; nightPad ??= nightGlow([5]); g.save(); g.globalCompositeOperation = 'multiply'; if (lit) g.drawImage(nightPad, -ox, -oy, 768 * S, 472 * S); else { g.fillStyle = '#141830'; g.fillRect(0, 0, W, H); } g.restore(); }
+  g.fillStyle = '#c8ff9a'; for (const [x, y] of glows) g.fillRect(x, y, D, D);
+  over.forEach((fn) => fn()); return true;
 }
 const ceilTo = (v, s) => Math.ceil(v / s) * s;
 export { clamp, lerp };

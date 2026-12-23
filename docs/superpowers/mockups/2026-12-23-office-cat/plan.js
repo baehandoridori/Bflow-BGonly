@@ -1,5 +1,6 @@
 // 설계 확인 — 고양이의 하루 · 친해지는 다섯 사이 · 수첩. 고르는 화면의 장면과 같은 그리개로 그린다.
 import { BITS, clamp, lerp, look, mark, pose } from './stage.js';
+import { AQUA, TERRACE } from './out.js';
 
 const { sin, cos, abs, PI, floor, min, round } = Math;
 const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1), on = (t, a, b) => t >= a && t < b, soft = (k) => k * k * (3 - 2 * k), hop = (k) => 4 * k * (1 - k);
@@ -26,14 +27,15 @@ export const DAY = [
     T: 6.5, night: 1, cam: { x: 12.5, z: 6.9, y: 0.7, w: 142 },
     play(s, t) { s.cat({ x: 13.3, z: 7.05, y: 0.4, d: 1, m: 'curl', t, shadow: false, dz: 0.4 }); zzz(s, 13.55, 0.85, 7.05, t, 0.4); },
   }],
-  ['7시', '7시부터 10시', '기지개를 켜고 방마다 순찰을 돕니다.', {
+  ['7시', '7시부터 9시', '기지개를 켜고 방마다 순찰을 돕니다.', {
     T: 7.5, cam: { x: 8.2, z: 8.5, y: 0.6, w: 140 },
     play(s, t) {
       if (t < 2.1) s.cat({ x: 6.4, z: 8.75, d: 2, m: 'stretch', t: 0.2 + t }); else if (t < 5) go(s, t, 2.1, 5, 6.4, 9.6, 8.75);
       else s.cat({ x: 9.6, z: 8.75, d: t < 6.2 ? 1 : 3, m: 'gaze', t, o: { up: 0.24 } });
     },
   }],
-  ['10시', '10시부터 12시', '책상 사이를 다니며 남의 물건을 건드립니다.', {
+  ['9시', '9시부터 10시', '맑은 날에는 테라스에 나가 새를 봅니다.', TERRACE.day],
+  ['10시', '10시부터 11시', '책상 사이를 다니며 남의 물건을 건드립니다.', {
     T: 7.6, cam: { x: 8.9, z: 6.1, y: 0.62, w: 116 },
     play(s, t) {
       const BEAT = [[0.8, 0.07], [1.5, 0.07], [3.2, 0.07], [4.4, 0.5]], Y = 0.77, edge = 10.02;
@@ -45,6 +47,7 @@ export const DAY = [
       if (on(t, 1.85, 2.8)) s.emote('dots', 8.98, 1.6, 5.66, (t - 1.9) / 0.95);
     },
   }],
+  ['11시', '11시부터 12시', '수족관 앞에 앉아 물고기를 봅니다.', AQUA.day],
   ['12시', '12시부터 1시', '먹을 것이 있는 곳에 가서 사람을 올려다봅니다.', {
     T: 6.5, cam: { x: 12.6, z: 1.6, y: 0.95, w: 128 },
     play(s, t) { s.person({ x: 13.7, z: 1.75, d: t < 3.4 ? 'U' : 'L', p: 1 }); s.cat({ x: 12.55, z: 2, d: 2, m: 'gaze', t, o: { up: 0.42 } }); s.emote('dots', 13.7, 1.72, 1.75, (t - 3.7) / 1.8); },
@@ -60,7 +63,8 @@ export const DAY = [
       else if (t < 4.6) s.cat({ x: 8, z: 8.75, d: 0, m: 'chase', t: t - 1.5, free: true, pitch: 0.7 }); else if (t < 6.4) s.cat({ x: 8, z: 8.75, d: 1, m: 'dizzy', t: t - 4.6 }); else s.cat({ x: 8, z: 8.75, d: 1, m: 'groom', t: t - 6.4 });
     },
   }],
-  ['5시', '5시부터 8시', '일하는 사람 옆자리에 앉아 있습니다.', {
+  ['5시', '5시부터 6시', '해가 질 무렵이면 테라스 벤치에 앉아 있습니다.', TERRACE.dusk],
+  ['6시', '6시부터 8시', '일하는 사람 옆자리에 앉아 있습니다.', {
     T: 7, cam: { x: 4.2, z: 3.9, y: 0.75, w: 116 },
     play(s, t) {
       s.person({ x: 5, z: 3.5, d: 'D', p: 3, shadow: false, dy: 2 }); s.cat({ x: 3.02, z: 3.55, y: 0.46, shadow: false, d: on(t, 2.4, 5) ? 2 : 0, m: 'gaze', t, o: { up: on(t, 2.4, 5) ? 0.24 : 0.02 } }); s.desk(); hearts(s, 5, 1.72, 3.5, t, 3.4, 2);
