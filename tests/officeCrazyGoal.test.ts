@@ -1,10 +1,12 @@
 /** 미친놈들 아케이드 — 승패: 목숨제 · 시간제 점수전 · 판 빠르기. '한 번에 끝' 은 officeCrazyTrap.test.ts 가 본다. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { closeTick, ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { goalTick, teamScore } from '../src/features/office/crazy/rules/lives.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
-import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
+import { grantCrazy, rainCrazy } from '../src/features/office/crazy/rules/step.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { BLOCK, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyGoal, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, inside, put, run } from './helpers/crazyMatch.ts';
@@ -95,21 +97,56 @@ test('다시 나올 사람은 먹은 것 가운데 다섯 개를 터진 자리 �
   assert.deepEqual([p.colaUntil, p.hush, p.ride, p.curse], [0, 0, 0, 0]);
 });
 
-test('다시 나오는 판에서는 상자가 거의 없어지면 빈 칸에 아이템이 하나씩 떨어진다. 바닥에 넉넉하면 멈춘다', () => {
-  const gifts = (goal: CrazyGoal, prepare?: (match: CrazyMatch) => void) => {
-    const match = arena(4, { goal });
-    prepare?.(match);
-    const cells = run(match, 60 * 30).flatMap((e) => (e.t === 'gift' ? [e.x + e.z * 23] : []));
-    return { match, cells };
-  };
-  const { match, cells } = gifts(time(3));
-  assert.deepEqual([...cells].sort((a, b) => a - b), inside(match).filter((cell) => match.items[cell] !== ITEM.none));
-  assert.equal(cells.length, 2);
-  match.items.fill(ITEM.none);
-  assert.equal(run(match, 60 * 30).filter((e) => e.t === 'gift').length, 2);
-  assert.equal(gifts(lives(3)).cells.length, 2);
-  assert.equal(gifts(lives(1)).cells.length, 0);
-  assert.equal(gifts(time(3), (full) => { for (let x = 0; x < 9; x++) block(full, x, 5, BLOCK.box); }).cells.length, 0);
+/** 아이템이 떨어지는 빈 판. */
+const rainy = (players: number, goal = lives(1)): CrazyMatch => { const match = arena(players, { goal }); match.tune.gifts = true; return match; };
+/** 그동안 한꺼번에 떨어진 칸들. */
+const waves = (match: CrazyMatch, seconds: number): number[][] => run(match, 60 * seconds).flatMap((e) => (e.t === 'gift' ? [e.cells] : []));
+const steps = (cell: number, { x, z }: { x: number; z: number }): number => Math.abs((cell % 23) - x) + Math.abs(Math.floor(cell / 23) - z);
+
+test('상자가 얼마 남지 않으면 어떤 판에서든 15초마다, 남은 사람마다 하나씩 조금 걸어가면 되는 빈 칸에 아이템이 떨어진다', () => {
+  for (const goal of [lives(1), lives(3), time(3)]) {
+    const match = rainy(4, goal), fallen = waves(match, 31);
+    assert.deepEqual(fallen.map((cells) => cells.length), [4, 4]);
+    assert.deepEqual(fallen.flat().sort((a, b) => a - b), inside(match).filter((cell) => match.items[cell] !== ITEM.none));
+    for (const cells of fallen) for (const p of match.players) assert.ok(cells.some((cell) => steps(cell, p) >= 2 && steps(cell, p) <= 6), `${p.x},${p.z}: ${cells}`);
+  }
+  const three = rainy(4);
+  three.players[3].state = 'out';
+  assert.deepEqual(waves(three, 16).map((cells) => cells.length), [3]);
+});
+
+test('상자가 처음의 다섯에 하나보다 많이 남아 있으면 떨어지지 않는다', () => {
+  const match = rainy(4), cells = inside(match).filter((cell) => match.players.every((p) => steps(cell, p) > 8)).slice(0, 18); // 사무실은 처음에 86개다
+  for (const cell of cells) match.blocks[cell] = BLOCK.box;
+  assert.deepEqual(waves(match, 31), []);
+  match.blocks[cells[0]] = BLOCK.none;
+  assert.equal(waves(match, 15).length, 1);
+});
+
+test('떨어지는 것은 조절판에서 끄고, 간격과 시작하는 때를 바꿀 수 있다', () => {
+  const count = (tune: Partial<CrazyMatch['tune']>) => { const match = rainy(3); for (let x = 3; x < 12; x++) for (let z = 4; z < 9; z++) block(match, x, z, BLOCK.box); Object.assign(match.tune, tune); return waves(match, 31).length; };
+  assert.equal(count({}), 0); // 45개가 남아 있다
+  assert.equal(count({ giftFrom: 0.6 }), 2);
+  assert.equal(count({ giftFrom: 1, giftGap: 5 }), 6);
+  assert.equal(count({ giftFrom: 1, giftGap: 5, gifts: false }), 0);
+  assert.equal(count({ giftFrom: 1, giftGap: 5, weights: CRAZY_TUNE.weights.map(() => 0) }), 0);
+});
+
+test('바나나 껍질이 깔린 칸에는 떨어지지 않는다: 아이템에 가려 껍질이 안 보이면 안 된다', () => {
+  const match = arena(2), open = [5 + 5 * 23, 9 + 5 * 23];
+  match.peels = inside(match).filter((cell) => !open.includes(cell)).map((cell, i) => ({ id: 900 + i, owner: 0, x: cell % 23, z: Math.floor(cell / 23), pass: 3 }));
+  const [event] = rainCrazy(match);
+  assert.deepEqual(event.t === 'gift' && [...event.cells].sort((a, b) => a - b), open);
+});
+
+test('곧 조여 올 칸에는 떨어지지 않는다. 지금 뿌리기는 상자가 많이 남았어도 바로 떨어진다', () => {
+  const match = rainy(4);
+  match.closing = { from: 1000, gap: 360 };
+  const [cells] = waves(match, 15);
+  assert.equal(cells.length, 4);
+  for (const cell of cells) assert.ok(closeTick(match, cell % 23, Math.floor(cell / 23)) > 1140, String(cell));
+  const full = createCrazyMatch({ seed: 5, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE, gifts: false }, players: Array.from({ length: 4 }, () => ({ team: 0, kit: 'none' })) }), [event] = rainCrazy(full);
+  assert.ok(event.t === 'gift' && event.cells.length === 4 && event.cells.every((cell) => full.blocks[cell] === BLOCK.none && full.items[cell] !== ITEM.none));
 });
 
 test('목숨이 남은 사람이 있는 편은 아직 지지 않았다. 한 편만 남으면 끝이다', () => {

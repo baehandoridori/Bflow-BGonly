@@ -18,7 +18,7 @@ import { createCrazyMatch } from './rules/create.ts';
 import type { CrazySetup } from './rules/create.ts';
 import { startClosing } from './rules/gas.ts';
 import { CRAZY_MAPS } from './rules/maps.ts';
-import { grantCrazy, stepCrazy } from './rules/step.ts';
+import { grantCrazy, rainCrazy, stepCrazy } from './rules/step.ts';
 import { CRAZY_TPS } from './rules/types.ts';
 import type { CrazyEvent, CrazyInput, CrazyMatch, CrazyTune } from './rules/types.ts';
 
@@ -117,6 +117,8 @@ export class CrazyRunner {
   }
   /** 지금부터 방귀가 조여 온다. */
   closeIn(): void { startClosing(this.match); }
+  /** 지금 빈 칸에 아이템을 한 차례 뿌린다. */
+  rain(): void { this.show(rainCrazy(this.match)); }
   /** 이 키보드의 사람 모두에게 아이템을 times 번씩 준다. 여러 번 받아도 한 번 받은 것처럼 보이고 들린다. */
   give(items: readonly number[], times: number): void {
     for (let i = 0; i < times; i++) {

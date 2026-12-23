@@ -30,6 +30,11 @@ export const CRAZY_TEAM_COLORS = ['#3f7dff', '#ff4f5e'] as const;
 export type CrazyArtKey = 'poop' | 'beaker' | 'potato' | 'poopItem' | 'slipper' | 'mh' | 'pirate' | 'boot' | 'glove' | 'chili' | 'cola' | 'egg' | 'banana' | 'pharmacy' | 'hush'
   | 'spray' | 'mask' | 'sande' | `balloon${0 | 1 | 2 | 3 | 4 | 5 | 6 | 7}`;
 
+/** 캐릭터 그림(32×48)에서 얼굴만(x · y · 폭 · 높이). */
+export const CRAZY_FACE = [3, 3, 26, 26] as const;
+/** 작은 칸에 보일 때 그 그림에서 잘라 쓸 자리. 탈것은 얼굴만 보인다. */
+export const iconCrop = (name: CrazyArtKey): typeof CRAZY_FACE | undefined => (name === 'mh' || name === 'pirate' ? CRAZY_FACE : undefined);
+
 /** 응가. big 이면 굳은 블록, 아니면 아이템 · 날아가는 응가. */
 function poop(big: boolean): OfficePixels {
   const w = big ? 32 : 24, h = big ? 34 : 24, px = make(w, h), a = '#8d5b33', d = '#6b4122', l = '#b88350', cx = w / 2, base = h - 2;
