@@ -372,6 +372,8 @@ export class BaePlay {
   }
   get alarm(){return this.alarmEnd>seconds()}
   get occupied(){return this.request!==null}
+  /** 그 운동 기구(배치의 가구 id)를 지금 누가 — 나든 동료든 — 쓰고 있나. */
+  using(id:string){return this.request?.spot.id===id||[...this.remoteGym.values()].some(use=>use.spot.id===id)}
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||

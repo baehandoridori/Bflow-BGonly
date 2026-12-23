@@ -13,11 +13,13 @@ import type { OfficeCatDeed, OfficeCatMessRow, OfficeCatStage, OfficeCatTune } f
 import type { OfficeThingKey } from '../../../../shared/officeDeed.ts';
 import type { OfficeFacing, OfficeProp } from '../../../../shared/officeLayout.ts';
 import { officePropPoint } from '../../domain/officeFurniture.ts';
+import { readBackgroundActivityState } from '../../../../utils/backgroundActivity.ts';
 import type { OfficeCatReach } from '../../domain/officeInteract.ts';
 import { OFFICE_INDOOR } from '../../domain/officeSpaces.ts';
 import type { OfficeFineView } from '../../render/officeDeskFine.ts';
 import { CAT_DOTS, CAT_SIZE } from '../art/catArt.ts';
 import type { CatMove } from '../art/catArt.ts';
+import { CAT_BOX } from '../art/catBox.ts';
 import { CatBrain } from '../catBrain.ts';
 import type { CatOther, CatSelf } from '../catBrain.ts';
 import { catDraw, catLerp, catSoft } from '../catDice.ts';
@@ -25,19 +27,28 @@ import { catDoing } from '../catDoing.ts';
 import type { CatFeeling } from '../catDoing.ts';
 import { CAT_SCOOP, CatFollow, CatHeel } from '../catFollow.ts';
 import type { CatShown } from '../catFollow.ts';
+import { catTypedBy } from '../catHabits.ts';
 import { CAT_STEP } from '../catLand.ts';
 import type { CatDir, CatLand, CatPoint } from '../catLand.ts';
 import { catDeskOfOwner, catDropped, catFallAt } from '../catMess.ts';
 import type { CatDeskThing, CatFall } from '../catMess.ts';
 import { CAT_ACTIVE } from '../catOften.ts';
 import type { CatStep } from '../catPlan.ts';
-import { catBirdBits, catBurst, catEmoteBit, catEmotes, catEmoting, catGiftBit, catHeadOn, catLitterBits, catSnoring, catSplash } from './catExtras.ts';
+import { CatChoir } from '../sound/CatChoir.ts';
+import { CAT_FALL_TAIL, catCuesOf, catCuesOfFall, catHeard, catSinging } from '../sound/catCries.ts';
+import type { CatCue } from '../sound/catCries.ts';
+import type { CatBoxView } from './CatBox.ts';
+import { CatCrateWalk, catCrateHead, catCrateSeen } from './catCrateView.ts';
+import { CAT_DUST, catBirdBits, catBurst, catDigDust, catDust, catEmoteBit, catEmotes, catEmoting, catGiftBit, catHeadOn, catLitterBits, catSnoring, catSplash, catStreaks } from './catExtras.ts';
 import type { CatBit } from './catExtras.ts';
 import { CAT_PLAIN, CAT_WATER_REACH, catRoomLook, catTerraceLook, catWallLine } from './catLight.ts';
 import type { CatLook, CatSky } from './catLight.ts';
 import { CAT_BETWEEN, CAT_TWITCH, catBetween, catPose } from './catManner.ts';
 import type { CatPosed, CatSense } from './catManner.ts';
+import { CatScare } from './catScare.ts';
 import { CatSprite } from './CatSprite.ts';
+import { catSunLit, catSunRay, catSunRim, catSunWarm } from './catSunlight.ts';
+import type { CatRay } from './catSunlight.ts';
 
 type Spot = { x: number; y: number };
 type Mouse = { clientX: number; clientY: number };
@@ -52,6 +63,8 @@ export interface OfficeCatHome {
   /** 이 PC 의 기억. */
   recall(key: string): string | null;
   keep(key: string, value: string): void;
+  /** 고양이의 소리를 켜 두었나(이 PC 의 기억). */
+  readonly loud: boolean;
   /** 이름표를 이 자리(브라우저 좌표 — 머리 위)에 둔다. null 이면 치운다. */
   tag(at: Spot | null): void;
   /** 고양이의 말풍선. text 가 null 이면 치운다. */
@@ -71,6 +84,9 @@ export interface OfficeCatPort {
   doorsBy(at: CatPoint): string;
   self(): Omit<CatSelf, 'sat' | 'active'>;
   others(): readonly CatOther[];
+  /** 그 운동 기구를 지금 누가(나도) 쓰고 있나 · 빨간 사이렌이 울리고 있나. */
+  gym(id: string): boolean;
+  alarm(): boolean;
   owner(u: string): boolean;
   slow(): boolean;
   send(deed: OfficeCatDeed): void;
@@ -85,8 +101,8 @@ export interface OfficeCatPort {
   project(x: number, y: number, z: number, up?: number, right?: number): Spot | null;
   /** 카메라에서 그 자리까지. */
   eyeTo(at: { x: number; y: number; z: number }): number;
-  /** 화면이 돌아간 만큼(90도 단위) · 바닥이 누운 정도(기본 시점이 1) · 방의 밝기(켜진 방이 1) · 테라스의 하늘. */
-  view(): { yaw: number; flat: number; dim: number; sky: CatSky | null };
+  /** 화면이 돌아간 만큼(90도 단위) · 바닥이 누운 정도(기본 시점이 1) · 방의 밝기(켜진 방이 1) · 테라스의 하늘 · 이 화면에 창의 볕이 보이나. */
+  view(): { yaw: number; flat: number; dim: number; sky: CatSky | null; beam: boolean };
   tank(id: string): OfficeProp | null;
   swimmer(n: number): { x: number; z: number; up: number } | null;
   reduce(): boolean;
@@ -127,6 +143,10 @@ const LINGER = 250;
 /** 수조의 물고기 하나를 이만큼(ms)씩 좇는다 · 유리의 반폭 · 바닥과 높이 · 뛰어오른 고양이의 앞발이 유리에 닿는 때(ms)와 높이(칸). */
 const FISH = 4_200, GLASS = { half: 0.79, deep: 0.3, low: 0.54, high: 0.75 } as const, SPLASH = { at: 260, up: 1.12, long: 1_100 } as const;
 const HEART = 1_250;
+/** 파고 있는 앞발은 몸 앞으로 이만큼(칸)에 있다. 벨트가 이보다 빠르면(자세의 빠르기) 속도 줄이 흐른다. */
+const PAWS = 0.36, FAST = 1.3;
+/** 글자가 쳐지는 동안 말풍선을, 우는 동안 입을 이만큼(ms)마다 본다. 한 번 우는 것은 이만큼(ms) 안에 끝난다. */
+const TYPING = 80, SINGING = 40, CRY = 1_150;
 const FAR = `${OFFICE_CAT_NAME}이 있는 곳까지 걸어갈 수 없어요`;
 
 const ALWAYS = { t0: 0, t1: Infinity, x: 0, z: 0, y: 0, dir: 0 } as const;
@@ -144,6 +164,14 @@ export class OfficeCat {
   private readonly sprite: CatSprite;
   private readonly follow = new CatFollow();
   private readonly heel = new CatHeel();
+  private readonly scare = new CatScare();
+  /** 소리와, 지금 줄(cued)에서 날 것들. */
+  private readonly choir = new CatChoir();
+  private cued: CatStep | null = null;
+  private cues: readonly CatCue[] = [];
+  /** 그날의 상자가 서 있는 자리와, 그 모습이 다음에 달라질 때까지(ms). */
+  private readonly walk = new CatCrateWalk();
+  private boxNext = Infinity;
   private dead = false;
   private clock = 0;
   /** 마지막으로 셈한 때 · 가벼운 장에서 다음에 셈할 때(performance.now). */
@@ -186,7 +214,7 @@ export class OfficeCat {
     port.world.add(this.sprite.group);
     this.brain = new CatBrain({
       get me() { return port.me; }, now: () => this.time(), random: Math.random,
-      self: () => this.around().self, others: () => this.around().others, owner: port.owner, slow: port.slow, send: port.send, things: port.things, floor: port.floor,
+      self: () => this.around().self, others: () => this.around().others, gym: port.gym, owner: port.owner, slow: port.slow, send: port.send, things: port.things, floor: port.floor,
       fall: (fall) => this.fall(fall), tidy: port.tidy, mess: (rows, index, count) => home.mess(rows, index, count),
       shown: () => this.follow.at, bond: () => home.bond(), earn: (what, gift) => home.earn(what, gift), recall: (key) => home.recall(key), keep: (key, value) => home.keep(key, value),
       twitch: () => { this.twitched = performance.now(); port.poke(); }, patted: () => { this.pats.push(performance.now()); this.twitched = performance.now(); port.poke(); },
@@ -202,6 +230,7 @@ export class OfficeCat {
       this.dead = true;
       this.shown = this.posed = null;
       this.sprite.show(null);
+      this.choir.hush();
       this.home.tag(null); this.home.say(null, null);
       this.port.wake();
       return other;
@@ -224,10 +253,12 @@ export class OfficeCat {
 
   // ─── 세상과 소식 ───
 
-  setLand(land: CatLand | null, sky: (at: number) => string): void { this.guard(() => { this.brain.setLand(land, sky); this.port.poke(); }, undefined); }
+  setLand(land: CatLand | null, sky: (at: number) => string, clock: number | null = null): void { this.guard(() => { this.brain.setLand(land, sky, clock); this.port.poke(); }, undefined); }
   setState({ tune, used, usedAt, spilled }: OfficeCatState): void { this.guard(() => { this.brain.setTune(tune); this.brain.setBig(used, usedAt, spilled); }, undefined); }
   hear(u: string, deed: OfficeCatDeed): void { this.guard(() => { this.brain.hear(u, deed); this.soon(); }, undefined); }
   welcome(): void { this.guard(() => this.brain.welcome(), undefined); }
+  /** 내가 방구를 뀌었다(at 은 그 자리). */
+  smell(at: CatPoint): void { this.guard(() => { this.brain.smell(at); this.soon(); }, undefined); }
   /** 누가 채팅에서 고양이의 이름을 불렀다. */
   called(u: string): void { this.guard(() => { this.brain.callBy(u); this.soon(); }, undefined); }
   /** 내가 직접 무엇을 했다(걷기 · 누르기 · 채팅): 큰 우당탕은 이런 사람이 있을 때만 친다. */
@@ -257,18 +288,21 @@ export class OfficeCat {
     this.run(perf);
     brain.tick();
     this.near = null;
-    const now = this.time(), view = port.view(), { shown, held } = this.place(now), seen = !!shown && port.shows(shown.x, shown.z);
+    const now = this.time(), view = port.view(), { shown: stood, held } = this.place(now, view.yaw), { box, shown, sink, mid } = this.crate(stood, now, view, dt), seen = !!shown && port.shows(shown.x, shown.z);
     this.shown = shown;
     this.posed = shown ? this.pose(shown, held, view.yaw, now, perf, dt) : null;
+    if (shown && this.posed && sink) this.posed = { ...this.posed, u: this.posed.u + this.aside(shown, sink, mid, this.posed.frame.dir) };
     if (!seen) this.posed = null;
     const { posed } = this;
     if (posed) { const on = catHeadOn(posed.frame); this.head = { u: on.u + posed.u, v: on.v + posed.v }; }
-    const look = shown && posed ? this.look(shown, view) : CAT_PLAIN;
+    const sun = view.beam && brain.land ? catSunRay(brain.plan(now), now, port.reduce()) : null, ray = sun && port.shows(sun.x, sun.z) ? sun : null;
+    const look = shown && posed ? this.look(shown, view, held === null ? ray : null) : CAT_PLAIN;
     const moved = this.sprite.show({
-      cat: shown && posed ? { x: shown.x, y: shown.y, z: shown.z, ground: held === null ? shown.ground : null, alpha: shown.alpha, posed, look } : null,
-      bits: this.bits(now, perf, view.yaw), flat: view.flat,
+      cat: shown && posed ? { x: shown.x, y: shown.y, z: shown.z, ground: held === null && shown.y >= 0 ? shown.ground : null, alpha: shown.alpha, posed, look } : null,
+      bits: this.bits(now, perf, view.yaw), box, ray, flat: view.flat,
     });
-    this.mark(perf);
+    this.mark(perf, now);
+    this.sing(now, view.yaw);
     // 문이 열리고 닫힐 때와, F 가 고양이에게 할 일이 달라진 때(아래 안내 줄이 바뀐다)에는 온전한 한 장이 필요하다.
     const doors = shown ? port.doorsBy(shown) : '', hand = brain.holding() ? 'held' : this.reach() ?? this.reach(true) ?? '', changed = doors !== this.doors || hand !== this.hand;
     this.doors = doors;
@@ -278,10 +312,13 @@ export class OfficeCat {
     return { moved, full: changed || !!this.errand, next };
   }
 
-  /** 화면의 고양이를 어디에 어떤 모습으로 둘까: 품 · 따라가기 · 계획. */
-  private place(now: number): { shown: CatShown | null; held: CatDir | null } {
-    const { brain, follow, heel, port } = this, { land } = brain, tie = brain.tie(now), who = tie && port.pose(tie.u);
+  /** 화면의 고양이를 어디에 어떤 모습으로 둘까: 품 · 사이렌에 놀라기 · 따라가기 · 계획. */
+  private place(now: number, yaw: number): { shown: CatShown | null; held: CatDir | null } {
+    const { brain, follow, heel, port, scare } = this, { land } = brain, tie = brain.tie(now), who = tie && port.pose(tie.u);
     if (!land) { follow.reset(); return { shown: null, held: null }; }
+    const was = this.shown, on = was?.step?.spot?.kind, anchor = brain.playing(now)?.anchor ?? null, safe = tie?.kind === 'lift' || on === 'box' || (anchor?.a === 'lap' && (was?.y ?? 0) > 0.05);
+    const scared = scare.frame(was, { ring: port.alarm(), safe, anchor, now, yaw, land, reduce: port.reduce() });
+    if (scared) { heel.reset(); follow.stay({ x: scared.x, z: scared.z, y: scared.ground }, now); return { shown: scared, held: null }; }
     if (tie && who && tie.kind === 'lift') {
       const { x, z, y, face } = who;
       return { shown: follow.carry({ x, z, y, ground: y, dir: 0, move: 'dangle', t: Math.max(0, now - tie.from) / 1000, step: HANGING }, now), held: FACES[face] };
@@ -294,11 +331,28 @@ export class OfficeCat {
     return { shown: follow.step(brain.seen(now), now, land), held: null };
   }
 
+  /** 그날의 상자를 놓고, 그 안의 고양이를 상자 속으로 내려앉힌다(바닥 아래로 내려간 만큼 앞벽이 가린다). */
+  private crate(shown: CatShown | null, now: number, { yaw, flat }: { yaw: number; flat: number }, dt: number): { box: CatBoxView | null; shown: CatShown | null; sink: number; mid: number } {
+    const { brain, port, walk } = this, home = brain.land?.crate, step = shown?.step && !brain.tie(now) ? shown.step : null;
+    this.boxNext = Infinity;
+    if (!home) return { box: null, shown, sink: 0, mid: 0 };
+    const at = walk.step(home, shown && { x: shown.x, z: shown.z, step }, dt), { view, sink, mid, dir, next } = catCrateSeen(at, step && brain.plan(now), now, { yaw, flat, reduce: port.reduce() });
+    if (port.shows(at.x, at.z)) this.boxNext = walk.away ? 0 : next;
+    return { box: port.shows(at.x, at.z) ? view : null, shown: shown && (sink || dir !== null) ? { ...shown, y: shown.y - sink, dir: dir ?? shown.dir } : shown, sink, mid };
+  }
+  /** 상자 안의 고양이를 옆으로 옮길 만큼(도트): 내려앉은 만큼 원근으로 비켜난 것을 바로잡고, 숨어서 내다볼 때는 머리가 열린 데의 한가운데에 오게 한다. */
+  private aside({ x, y, z }: CatShown, sink: number, mid: number, dir: CatDir): number {
+    const { port } = this, from = port.project(x, y, z), one = port.project(x, y, z, 0, 1), floor = port.project(x, y + sink, z), rim = port.project(x, y + sink + CAT_BOX.high / CAT_DOTS, z);
+    if (!from || !one || !floor || !rim) return 0;
+    const wide = Math.hypot(one.x - from.x, one.y - from.y) / CAT_DOTS;
+    return wide > 0 ? Math.round((catLerp(floor.x, rim.x, mid) - from.x) / wide - catCrateHead(dir).u * mid) : 0;
+  }
+
   private pose(shown: CatShown, held: CatDir | null, yaw: number, now: number, perf: number, dt: number): CatPosed {
     const reduce = this.port.reduce(), twitch = (perf - this.twitched) / 1000, { grip, between } = this, { move } = shown;
     if (between.from !== move) Object.assign(between, { from: move, move: reduce || held !== null ? null : catBetween(between.from, move), until: perf + CAT_BETWEEN });
     const via = between.move && perf < between.until ? { ...shown, move: between.move, t: 3, opts: { awake: 1 }, step: null } : shown;
-    const posed = catPose(via, { yaw, fish: this.fish(shown, now, dt), twitch: twitch < CAT_TWITCH ? twitch : null, held, reduce });
+    const posed = catPose(via, { yaw, fish: this.fish(shown, now, dt), twitch: twitch < CAT_TWITCH ? twitch : null, sing: shown.step ? catSinging(shown.step, now, reduce) : null, held, reduce });
     const step = reduce ? 1 : dt * 1000 / CAT_SCOOP;
     grip.k = held === null ? Math.max(0, grip.k - step) : Math.min(1, grip.k + step);
     if (held !== null) Object.assign(grip, { u: posed.u, v: posed.v, lead: posed.lead });
@@ -326,11 +380,12 @@ export class OfficeCat {
     return { ...this.gaze, close: fish.z > 0.55 && Math.abs(side) < 0.22 };
   }
 
-  private look(shown: CatShown, { yaw, dim, sky }: { yaw: number; dim: number; sky: CatSky | null }): CatLook {
+  private look(shown: CatShown, { yaw, dim, sky }: { yaw: number; dim: number; sky: CatSky | null }, ray: CatRay | null): CatLook {
     const land = this.brain.land as CatLand;
     if (land.space(shown.x, shown.z) !== OFFICE_INDOOR) return sky ? catTerraceLook({ x: shown.x, y: shown.y + 0.4, z: shown.z }, catWallLine(land.space, shown.x, shown.z), sky) : CAT_PLAIN;
     const tank = this.tankBy(shown, CAT_WATER_REACH), turn = yaw * Math.PI / 2, dx = tank ? tank.x - shown.x : 0, dz = tank ? tank.z - shown.z : 0;
-    return catRoomLook(dim, tank && { x: dx * Math.cos(turn) - dz * Math.sin(turn), z: dx * Math.sin(turn) + dz * Math.cos(turn) });
+    const room = catRoomLook(dim, tank && { x: dx * Math.cos(turn) - dz * Math.sin(turn), z: dx * Math.sin(turn) + dz * Math.cos(turn) }), lit = Math.round(catSunLit(ray, shown) * 20) / 20;
+    return ray && lit > 0 ? { ...room, add: catSunWarm(lit), glow: Math.max(room.glow, lit), rim: catSunRim(ray, turn) } : room;
   }
 
   /** 곁의 작은 그림들. 보이는 공간의 것만. */
@@ -346,6 +401,7 @@ export class OfficeCat {
         if (gift) out.push(gift);
         // 유리를 톡 친 자리에서 물방울이 튄다.
         if (step.move === 'swat' && step.to && this.splash?.at !== step.t0 + SPLASH.at && this.tankBy(step.to, 2.4)) { const [fx, fz] = CAT_STEP[step.dir]; this.splash = { at: step.t0 + SPLASH.at, x: step.to.x + fx * 0.32, z: step.to.z + fz * 0.32 }; }
+        if (!reduce) out.push(...this.motes(step, at, right, (now - step.t0) / 1000));
       }
       this.pats.forEach((from, i) => { const heart = catEmoteBit('heart', at, head, (perf - from) / HEART, i % 3 - 1, reduce); if (heart) out.push(heart); });
     }
@@ -361,6 +417,14 @@ export class OfficeCat {
     return out;
   }
 
+  /** 몸짓에 딸린 것: 바닥을 긁어 묻을 때의 흙먼지 · 벨트에서 못 따라갈 때 흘러가는 줄 · 뒤로 떨어졌을 때 이는 먼지. */
+  private motes(step: CatStep, at: { x: number; y: number; z: number }, right: readonly [number, number], since: number): CatBit[] {
+    if (step.move === 'dig') { const [fx, fz] = CAT_STEP[step.dir]; return catDigDust({ x: at.x + fx * PAWS, y: at.y, z: at.z + fz * PAWS }, right, since); }
+    if (step.spot?.kind !== 'belt') return [];
+    if (step.move === 'run' && (step.beat?.[1] ?? 1) >= FAST) return catStreaks(at, step.dir, this.posed?.frame.dir === 2 || this.posed?.frame.dir === 6, since);
+    return step.move === 'belly' && !step.to ? catDust(at, right, since) : [];
+  }
+
   /** 머리 위 한 점(브라우저 좌표). more 는 머리에서 더 위로(도트). */
   private over(more: number): Spot | null {
     const { shown, posed, head } = this;
@@ -368,28 +432,48 @@ export class OfficeCat {
   }
 
   /** 이름표와 말풍선을 머리를 따라 옮긴다. */
-  private mark(perf: number): void {
+  private mark(perf: number, now: number): void {
     const { home, mouse } = this;
     // 마우스는 가만있는데 고양이가 걸어 나갔다.
     if (this.tagUntil === Infinity && (!mouse || this.aim(mouse.event, mouse.floor)?.what !== 'cat')) this.tagUntil = perf + LINGER;
     const at = this.tagHeld || perf < this.tagUntil ? this.over(20) : null;
     if (at || this.tagged) { this.tagged = !!at; home.tag(at); }
-    const text = this.posed && this.shown?.step?.say || '';
+    const step = this.posed && this.shown?.step, typed = step && step.type !== undefined ? catTypedBy(step.type, now - step.t0) : '', text = typed ? `${OFFICE_CAT_NAME}  ${typed}` : step?.say ?? '';
     if (text || this.said) { this.said = text; home.say(text || null, text ? this.over(26) : null); }
+  }
+
+  /** 이번 장에 날 소리: 계획에 적힌 울음 · 자판 · 상자, 바닥에 닿는 것들, 골골. 이 창을 보고 있을 때만 들리고, 나에게서 멀수록 작다. */
+  private sing(now: number, yaw: number): void {
+    const { port, brain, shown, choir, home } = this, { self } = this.around(), [rx, rz] = rightOf(yaw), { visible, focused } = readBackgroundActivityState(), step = shown?.step ?? null;
+    // 줄이 바뀌면 아직 때가 안 된 앞 줄의 소리는 버리고, 막 때가 된 것은 마저 낸다.
+    if (step !== this.cued) { this.cued = step; this.cues = [...this.cues.filter(({ at }) => at <= now && now - at < TICK), ...(step ? catCuesOf(step) : [])]; }
+    const falling = [...this.falls, ...brain.litter.seen(now).map(({ fall }) => fall)].filter((fall) => now < fall.at + fall.long * 1000 + CAT_FALL_TAIL).flatMap(catCuesOfFall);
+    const hear = ({ x, z }: CatPoint) => { const dx = x - self.x, dz = z - self.z; return catHeard(Math.hypot(dx, dz), dx * rx + dz * rz, Number.isFinite(port.far({ x, z })) ? 'room' : port.shows(x, z) ? 'wall' : 'glass'); };
+    // 골골은 곁에서만 들린다.
+    const purr = shown && (step?.purr || this.pats.length) ? hear(shown).gain ** 2 : 0;
+    choir.frame(now, home.loud && visible && focused, falling.length ? [...this.cues, ...falling] : this.cues, purr, hear);
   }
 
   /** 다음에 달라질 때까지(ms). */
   private wait(now: number, perf: number): number {
     const { shown, posed, brain, grip } = this, step = shown?.step;
     if (this.pressing || this.errand || (grip.k > 0 && grip.k < 1) || this.falls.some((fall) => fall.at < now + 100) || brain.litter.busy(now) || this.splash) return 0;
-    let next = TICK;
+    let next = Math.min(TICK, this.boxNext, this.choir.next);
     if (this.tagged && this.tagUntil !== Infinity && !this.tagHeld) next = Math.min(next, this.tagUntil - perf);
     if (!shown || !posed) return Math.max(0, next);
-    if (this.follow.busy || step?.to || step?.bird) return 0;
+    if (this.follow.busy || step?.to || step?.bird || this.scare.moving || (step && this.stirs(step, now))) return 0;
+    if (step?.type !== undefined) next = Math.min(next, TYPING);
+    if (step?.voice?.some(([, late]) => now < step.t0 + late + CRY)) next = Math.min(next, SINGING);
     if (this.between.move && perf < this.between.until) next = Math.min(next, this.between.until - perf);
     if (this.pats.length || (step && (catEmoting(step, now) || catSnoring(step, now)))) next = Math.min(next, 80);
     if (step && step !== HANGING && step !== HEELING) next = Math.min(next, step.t1 - now);
     return Math.max(0, Math.min(next, posed.frame.next * 1000));
+  }
+
+  /** 먼지나 속도 줄이 움직이는 중인가. */
+  private stirs({ move, spot, beat, t0 }: CatStep, now: number): boolean {
+    if (this.port.reduce()) return false;
+    return move === 'dig' || (spot?.kind === 'belt' && ((move === 'run' && (beat?.[1] ?? 1) >= FAST) || (move === 'belly' && now - t0 < CAT_DUST * 1000)));
   }
 
   // ─── 손대기 ───
@@ -486,7 +570,7 @@ export class OfficeCat {
     return CAT_STEP[0];
   }
   /** 사무실이 보이지 않게 됐다 · 떠난다: 나에게 붙어 있던 고양이를 그 자리에 놓는다. */
-  letGo(): void { this.guard(() => { this.pressing = this.errand = this.mouse = null; this.tagUntil = 0; this.tagHeld = false; this.brain.letGo(); }, undefined); }
+  letGo(): void { this.guard(() => { this.pressing = this.errand = this.mouse = null; this.tagUntil = 0; this.tagHeld = false; this.choir.hush(); this.brain.letGo(); }, undefined); }
 
   // ─── 심부름: 멀면 걸어가서 ───
 
@@ -551,10 +635,13 @@ export class OfficeCat {
 
   // ─── 수첩 ───
 
+  /** 소리를 켰다: 짧게 대답해 얼마나 큰지 들려준다. */
+  chirp(): void { this.guard(() => this.choir.say('ask'), undefined); }
+
   /** 수첩에 적을 지금. 고양이가 없으면 null. */
   book(nameOf: (u: string) => string, roomOf: (x: number, z: number) => string): { feeling: CatFeeling; doing: string; spilled: number; fallen: number; tune: OfficeCatTune } | null {
     return this.guard(() => {
-      const { brain } = this, { land } = brain, now = this.time(), seen = brain.seen(now), play = brain.playing(now);
+      const { brain, scare: { step: fright } } = this, { land } = brain, now = this.time(), plain = brain.seen(now), play = fright ? null : brain.playing(now), seen = plain && fright ? { ...plain, move: fright.move, step: fright } : plain;
       if (!land || !seen) return null;
       return { ...catDoing({ seen, play: play && (play.tie || now < play.busy) ? play : null, tie: brain.tie(now), land, me: this.port.me, nameOf, roomOf }), spilled: brain.spilledBy(now), fallen: this.spills().length + brain.litter.seen(now).length, tune: brain.tuned };
     }, null);
@@ -595,6 +682,7 @@ export class OfficeCat {
   dispose(): void {
     this.dead = true;
     this.rouse();
+    this.choir.dispose();
     this.sprite.dispose();
     this.home.tag(null); this.home.say(null, null);
   }

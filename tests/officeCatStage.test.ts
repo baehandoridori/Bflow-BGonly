@@ -6,7 +6,7 @@ import type { OfficeCatHome } from '../src/features/office/cat/render/OfficeCat.
 import type { OfficeStageOptions } from '../src/features/office/render/OfficeStage.ts';
 import { catDice } from '../src/features/office/cat/catDice.ts';
 import { OFFICE_THINGS } from '../src/features/office/domain/officeThings.ts';
-import { catOffice } from './helpers/officeCatWorld.ts';
+import { catOffice, catSlotThat } from './helpers/officeCatWorld.ts';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 
@@ -16,7 +16,10 @@ import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
  */
 
 /** 2026-12-23, 10 in the morning in Seoul. */
-const START = Date.UTC(2026, 11, 23, 1);
+const TEN = Date.UTC(2026, 11, 23, 1);
+/** From then on: when it soon sits still on the floor, in this part of the office. */
+const seated = (x0: number, x1: number) => catSlotThat(({ t0, steps }) => steps.some((step) => step.t0 < t0 + 60_000 && step.t1 - step.t0 > 9_000 && step.y === 0 && !step.to && !step.path && step.move !== 'curl' && step.x > x0 && step.x < x1 && step.z > 1 && step.z < 7.6), TEN);
+const START = seated(2, 14);
 const luck = Math.random;
 test.after(() => { Math.random = luck; });
 
@@ -59,7 +62,8 @@ test('without a cat there is none: the stage goes to sleep as it always did', as
 });
 
 test('while only the cat moves the office is not drawn again: the last picture is put on the screen with the cat on it', async () => {
-  const world = await cats(), { run, dev, cat } = world;
+  const start = catSlotThat(({ t0, steps }) => steps.reduce((sum, step) => sum + (step.path && step.t1 < t0 + 240_000 ? step.t1 - step.t0 : 0), 0) > 12_000, TEN);
+  const world = await cats({ start }), { run, dev, cat } = world;
   let whole = 0, light = 0, walked = 0;
   for (let i = 0; i < 240; i++) {
     const before = dev.stats().draws, reused = cat().reused, { at } = cat();
@@ -165,8 +169,9 @@ test('from afar I walk up to it first; a key of my own ends that', async () => {
 });
 
 test('coming from the front I go round to its side, so that I do not hide it; and there F is already at hand', async () => {
-  const world = await cats(), { run, dev, deeds, cat, until } = world;
-  until(() => { const { at } = cat(); return idle(world)() && !!at && at.z < 8 && at.x > 2 && at.x < 14; });
+  // east of the desks, where I have room to stand before it
+  const world = await cats({ start: seated(8, 13) }), { run, dev, deeds, cat, until } = world;
+  until(() => { const { at } = cat(); return idle(world)() && !!at && at.z < 7.6 && at.x > 8 && at.x < 13; });
   const at = cat().at as { x: number; z: number };
   dev.place(at.x, at.z + 3, 'U'); run.pass(50);
   run.stage.visitCat();
@@ -285,6 +290,42 @@ test('someone called its name: the ears for all, coming for the one who called',
   assert.equal(cat().act, 'call');
   dev.sayOf('user-a', '정대준주니어'); run.pass(100);
   assert.equal(earned.length, 1, 'that is the kitten');
+  run.stage.dispose();
+});
+
+test('I fart near it: it comes and buries that, and only my computer tells; what someone else did is theirs to tell', async () => {
+  const world = await cats(), { run, dev, deeds, others, cat, beside, until } = world;
+  until(idle(world));
+  beside(2);
+  dev.applyLive({ t: 'here', people: [{ s: 's2', u: 'user-b', at: { v: 1, k: 's', x: 6.5, z: 8.5, d: 'D' } }] });
+  dev.applyLive({ t: 'deed', u: 'user-b', deed: { v: 1, k: 'f', x: 6.5, z: 8.5, d: 'D', h: '#88aa44' } }); run.pass(300);
+  assert.deepEqual(deeds, []);
+  const { me } = dev.stats();
+  assert.equal(dev.fart(), true); run.pass(300);
+  assert.equal(others.length, 1, 'the fart itself goes as it always did');
+  assert.deepEqual(deeds.map((one) => one.a), ['bury']);
+  const { to } = deeds[0] as { to?: readonly number[] };
+  assert.ok(to && Math.hypot(to[0] - me.x, to[1] - me.z) < 0.6);
+  assert.equal(cat().act, 'bury');
+  until(() => cat().move === 'dig', 12);
+  const { at } = cat();
+  assert.ok(at && Math.hypot(at.x - to[0], at.z - to[1]) < 1.5);
+  run.stage.dispose();
+});
+
+test('the red siren: every hair on end, away sideways, then a wash as if nothing had been — and not a word of it to anyone', async () => {
+  const world = await cats({ terracePreview: true }), { run, deeds, cat, until } = world, frame = () => String(cat().frame).split('|')[0];
+  until(idle(world));
+  const was = cat().at as { x: number; z: number }, { lab } = run.stage as unknown as { lab: { ring(send: boolean, by: string): void } };
+  lab.ring(false, '나'); run.pass(400);
+  assert.equal(frame(), 'puff');
+  run.pass(2_000);
+  const far = cat().at as { x: number; z: number };
+  assert.ok(Math.hypot(far.x - was.x, far.z - was.z) > 0.25, `${far.x - was.x}, ${far.z - was.z}`);
+  until(() => frame() === 'groom', 5);
+  run.pass(12_000);
+  assert.notEqual(frame(), 'puff');
+  assert.deepEqual(deeds, []);
   run.stage.dispose();
 });
 
