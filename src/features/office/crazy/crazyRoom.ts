@@ -8,10 +8,11 @@ import type { CrazySkill } from './bots/brain.ts';
 import { CRAZY_TEAM_NAMES } from './crazyHud.ts';
 import { CRAZY_STYLES } from './crazyStyles.ts';
 import type { CrazyStyle } from './crazyStyles.ts';
+import type { CrazyTuned } from './crazyTuned.ts';
 import type { CrazySetup } from './rules/create.ts';
 import { CRAZY_SIDES } from './rules/maps.ts';
-import { CRAZY_PACES } from './rules/tune.ts';
-import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode, CrazyTune } from './rules/types.ts';
+import { CRAZY_PACES, readCrazyTune } from './rules/tune.ts';
+import type { CrazyGoal, CrazyKit, CrazyMapId, CrazyMode } from './rules/types.ts';
 
 /** 로비에서 정한 것. quick 이면 방을 건너뛰고 정원을 채워 바로 판으로 간다. */
 export interface CrazyOrder { title: string; max: number; quick: boolean }
@@ -49,6 +50,8 @@ export interface CrazyRoom {
   map: CrazyMapId;
   /** 연습 상대의 실력. 재우기에서는 거대 명훈카와의 성깔이다. */
   skill: CrazySkill;
+  /** 세부 규칙: 방장이 조절판에서 바꾼 것. 없으면 모두 처음 값이다. */
+  tune?: CrazyTuned;
   seats: readonly (CrazySeat | null)[];
   /** 옆 사람이 오면 쓸 방귀 색과 소리. */
   guest: CrazyStyle;
@@ -73,6 +76,7 @@ export type CrazyRoomAction =
   | { type: 'count'; count: number }
   | { type: 'pace'; pace: number }
   | { type: 'skill'; skill: CrazySkill }
+  | { type: 'tune'; tune?: CrazyTuned }
   | { type: 'say'; at: number; text: string }
   /** 인터넷으로 한 사람이 들어온다. 빈자리가 없으면 연습 상대가 비켜 준다. */
   | { type: 'join'; who: string; user: string; name: string; kit: CrazyKit; style: CrazyStyle }
@@ -91,10 +95,10 @@ const STAFF: readonly (readonly [name: string, kit: CrazyKit, hue: number, toot:
   ['뿡대리', 'mask', 0, 0], ['가스과장', 'sande', 2, 2], ['구린내차장', 'poop', 3, 3], ['뿌직인턴', 'mask', 1, 3], ['방구부장', 'spray', 0, 1], ['트림주임', 'mask', 4, 2], ['똥실장', 'poop', 3, 1],
 ];
 
-/** styles 는 나와 옆 사람의 방귀 색과 소리, bots 는 처음에 넣어 둘 연습 상대의 수다(바로 판으로 가면 정원까지 채운다). */
-export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES, bots = FIRST_BOTS): CrazyRoom {
+/** styles 는 나와 옆 사람의 방귀 색과 소리, bots 는 처음에 넣어 둘 연습 상대의 수(바로 판으로 가면 정원까지 채운다), tune 은 이 PC 의 조절판에서 바꿔 둔 것이다. */
+export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES, bots = FIRST_BOTS, tune?: CrazyTuned): CrazyRoom {
   let room: CrazyRoom = {
-    title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, chat: [], said: 0, guest: styles[1],
+    title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, tune, chat: [], said: 0, guest: styles[1],
     seats: Array.from({ length: CRAZY_SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', style: styles[0], ready: false, wins: 0 } : null)),
   };
   for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, bots + 1)); at++) room = hire(room, at);
@@ -181,6 +185,7 @@ export function changeCrazyRoom(room: CrazyRoom, action: CrazyRoomAction): Crazy
     case 'count': { const { kind, count } = crazyGoal(room); return count === action.count ? room : unready({ ...room, [kind === 'time' ? 'minutes' : 'lives']: action.count }); }
     case 'pace': return room.pace === action.pace ? room : unready({ ...room, pace: action.pace });
     case 'skill': return room.skill === action.skill ? room : { ...room, skill: action.skill };
+    case 'tune': return JSON.stringify(room.tune) === JSON.stringify(action.tune) ? room : unready({ ...room, tune: action.tune });
     // 판에 들어갈 때 푼다. 도중에 방으로 돌아와도 저절로 다시 시작하지 않는다.
     case 'start': return unready(room);
     case 'fold': return speak(unready(room), null, '', '모두 방으로 나와서 판을 접었어요');
@@ -234,9 +239,9 @@ export function crazyEntry(room: CrazyRoom): { people: readonly CrazySeat[]; pla
 }
 
 /** 인터넷 방을 이 PC 안에서만 하는 방으로 바꾼다. 인터넷으로 와 있던 사람의 자리는 빈다. */
-export function crazyUnplug({ title, max, mode, goal, lives, minutes, pace, map, skill, seats, chat, said }: CrazyRoom, guest: CrazyStyle): CrazyRoom {
+export function crazyUnplug({ title, max, mode, goal, lives, minutes, pace, map, skill, tune, seats, chat, said }: CrazyRoom, guest: CrazyStyle): CrazyRoom {
   return {
-    title, max, mode, goal, lives, minutes, pace, map, skill, chat, said, guest,
+    title, max, mode, goal, lives, minutes, pace, map, skill, tune, chat, said, guest,
     seats: seats.map((seat) => (!seat || seat.kind === 'net' ? null : { kind: seat.kind, name: seat.name, look: seat.kind === 'me' ? 0 : seat.look, kit: seat.kit, style: seat.style, ready: false, wins: seat.wins })),
   };
 }
@@ -246,8 +251,8 @@ export const crazyCompany = (room: CrazyRoom): CrazyRoom => (room.seats.filter(B
   : room.seats.reduce((next, _, at) => (next.seats.filter(Boolean).length > FIRST_BOTS ? next : changeCrazyRoom(next, { type: 'bot', at })), room));
 
 /** 그 방에서 시작할 판. */
-export const crazySetup = (room: CrazyRoom, seed: number, tune: CrazyTune): CrazySetup =>
-  ({ seed, mode: room.mode, map: room.map, goal: crazyGoal(room), pace: CRAZY_PACES[room.pace], tune, players: crazyEntry(room).players });
+export const crazySetup = (room: CrazyRoom, seed: number): CrazySetup =>
+  ({ seed, mode: room.mode, map: room.map, goal: crazyGoal(room), pace: CRAZY_PACES[room.pace], tune: readCrazyTune(room.tune), players: crazyEntry(room).players });
 
 const TALK = {
   hello: ['안녕하세요, 점심에 고구마 먹고 왔어요', '저 오늘 진짜 많이 참았어요', '누가 벌써 뀌었어요?', '창문부터 열고 시작할까요?', '냄새로는 안 져요'],

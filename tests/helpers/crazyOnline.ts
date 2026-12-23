@@ -8,7 +8,6 @@ import { CrazyParty } from '../../src/features/office/crazy/online/crazyParty.ts
 import type { CrazyPartyEnd } from '../../src/features/office/crazy/online/crazyParty.ts';
 import { packInput, readCrazyNote } from '../../src/features/office/crazy/online/crazyWire.ts';
 import type { CrazyNote } from '../../src/features/office/crazy/online/crazyWire.ts';
-import { CRAZY_TUNE } from '../../src/features/office/crazy/rules/tune.ts';
 import type { CrazyMatch, CrazyTune } from '../../src/features/office/crazy/rules/types.ts';
 
 /** 씨앗 하나에서 나오는 0 이상 1 미만의 무작위. */
@@ -149,9 +148,10 @@ export function gather(net: Internet, count: number, set: (host: Pc) => void = (
   return [host, ...rest];
 }
 
-/** 방장이 판을 시작하고, 모두에게 판이 열릴 때까지 기다린다. */
-export function kick(net: Internet, pcs: readonly Pc[], seed = 5, tune: Partial<CrazyTune> = {}): void {
+/** 방장이 판을 시작하고, 모두에게 판이 열릴 때까지 기다린다. tune 을 주면 방의 세부 규칙부터 그렇게 바꾼다. */
+export function kick(net: Internet, pcs: readonly Pc[], seed = 5, tune?: Partial<CrazyTune>): void {
   const host = pcs.find((pc) => pc.party.leading)!, before = pcs.map((pc) => pc.games.length);
-  host.party.start(seed, { ...CRAZY_TUNE, ...tune }, net.now);
+  if (tune) host.party.act({ type: 'tune', tune }, net.now);
+  host.party.start(seed, net.now);
   net.run(1500, () => pcs.every((pc, i) => pc.games.length > before[i]));
 }

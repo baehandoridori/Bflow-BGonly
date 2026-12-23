@@ -8,16 +8,18 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { memberKey } from '../src/features/office/club/clubWire.ts';
-import { changeCrazyRoom, crazyBlocked, crazyCompany, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk, crazyUnplug } from '../src/features/office/crazy/crazyRoom.ts';
+import { changeCrazyRoom, crazyBlocked, crazyCompany, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazySetup, crazyTalk, crazyUnplug } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyAd } from '../src/features/office/crazy/online/crazyRooms.ts';
 import type { CrazyRoomLive } from '../src/features/office/crazy/ui/CrazyRoom.tsx';
 import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
 import { CRAZY_HUES, CRAZY_STYLES, CRAZY_TOOTS, readCrazyStyles } from '../src/features/office/crazy/crazyStyles.ts';
+import { crazyTuned, tunedChanges, tunedLine } from '../src/features/office/crazy/crazyTuned.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../src/features/office/crazy/rules/maps.ts';
 import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
-import type { CrazyGoal } from '../src/features/office/crazy/rules/types.ts';
+import { ITEM } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyGoal, CrazyTune } from '../src/features/office/crazy/rules/types.ts';
 import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { canPlayCrazyArcade } from '../src/features/playground/featureFlag.ts';
 import { CALM, Internet, gather, kick } from './helpers/crazyOnline.ts';
@@ -258,6 +260,33 @@ test('인터넷 방을 이 PC 안의 방으로 바꾸면 인터넷으로 온 사
   assert.equal(crazyCompany(company), company, '이미 누가 있으면 그대로다');
 });
 
+test('세부 규칙: 조절판에서 바꾼 것만 방이 들고 있고, 판은 방이 가진 그 값으로 열린다. 바꾸면 준비가 풀린다', () => {
+  assert.equal(crazyTuned({ ...CRAZY_TUNE, weights: [...CRAZY_TUNE.weights] }), undefined, '처음 값 그대로면 없다');
+  const tuned = crazyTuned({ ...CRAZY_TUNE, fuse: 1, puffs: false })!, room = everyone(open()), changed = after(room, { type: 'tune', tune: tuned });
+  assert.deepEqual(tuned, { fuse: 1, puffs: false });
+  assert.equal(after(room, { type: 'tune' }), room);
+  assert.equal(after(changed, { type: 'tune', tune: { ...tuned } }), changed, '같은 것을 다시 고르면 그대로');
+  assert.doesNotMatch(ready(changed), /1/);
+  assert.deepEqual([crazySetup(room, 3).tune, crazySetup(changed, 3).tune], [CRAZY_TUNE, { ...CRAZY_TUNE, fuse: 1, puffs: false }]);
+  assert.deepEqual(crazySetup(after(changed, { type: 'tune' }), 3).tune, CRAZY_TUNE);
+  // 새 방은 이 PC 의 조절판에서 바꾼 것으로 열리고, 인터넷 방에서 이 PC 안의 방으로 바뀌어도 규칙은 그대로다.
+  assert.deepEqual(crazyRoom({ title: '', max: 8, quick: true }, '한솔', undefined, undefined, tuned).tune, tuned);
+  assert.deepEqual(crazyUnplug(changed, CRAZY_STYLES[1]).tune, tuned);
+});
+
+test('세부 규칙의 말: 바꾼 것마다 처음 값과 지금 값을 적고, 한 줄로 쓸 때는 앞의 것만 적는다', () => {
+  const tuned = (part: Partial<CrazyTune>) => crazyTuned({ ...CRAZY_TUNE, ...part })!, only = (...items: number[]) => CRAZY_TUNE.weights.map((_, item) => (items.includes(item) ? 10 : 0));
+  assert.deepEqual(tunedChanges(tuned({ itemChance: 1, fuse: 1, walk: 9 })), [
+    { label: '풍선이 터지기까지', from: '3초', to: '1초' }, { label: '걷는 속도', from: '3.6칸/초', to: '9칸/초' }, { label: '상자에서 아이템이 나올 확률', from: '45%', to: '100%' },
+  ]);
+  assert.deepEqual(tunedChanges(tuned({ gifts: false, puffs: false })), [{ label: '빈 곳에 뿌리기', to: '끔' }, { label: '진 사람의 창문 방구', to: '끔' }]);
+  // 아이템의 몫은 몇 가지만 나오면 그 이름을, 아니면 달라졌다고만 적는다.
+  assert.deepEqual([only(ITEM.banana), only(ITEM.banana, ITEM.cola), only(), CRAZY_TUNE.weights.map((w, item) => (item === ITEM.egg ? 40 : w))].map((weights) => tunedChanges(tuned({ weights }))[0]),
+    ['바나나 껍질만', '바나나 껍질, 콜라만', '없음', '확률 바꿈'].map((to) => ({ label: '나오는 아이템', to })));
+  assert.equal(tunedLine(tuned({ fuse: 1, jet: 1, trap: 9, walk: 9 }), 2), '풍선이 터지기까지 3초 → 1초 · 줄기가 남는 시간 0.5초 → 1초 외 2가지');
+  assert.equal(tunedLine(tuned({ fuse: 1, gifts: false }), 2), '풍선이 터지기까지 3초 → 1초 · 빈 곳에 뿌리기 끔');
+});
+
 // ── 화면 ────────────────────────────────────────────────────────────────────
 
 const bundle = await build({
@@ -327,13 +356,38 @@ test('인터넷 방: 방장은 규칙을 고르고, 손님은 보기만 하며 �
   assert.match(show({ cut: true }), /인터넷이 잠깐 끊겼어요/);
 });
 
+test('세부 규칙의 줄: 바꾼 것이 있을 때만 보이고, 방장은 켜고 끄며 손님은 무엇이 바뀌었는지 본다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), tuned = { fuse: 1, gifts: false }, own = { ...CRAZY_PREFS, tune: { ...CRAZY_TUNE, walk: 9 } };
+  const show = (tune: typeof tuned | undefined, prefs: typeof CRAZY_PREFS, live?: Partial<CrazyRoomLive>) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, {
+    room: { ...open(), tune }, live: live && { leading: true, host: 'pc1', others: 1, playing: false, cut: false, opened: false, onBegin: noop, onPair: noop, ...live },
+    change: noop, artOf: () => art, air: null, back: false, prefs, onPrefs: noop, onStart: () => true, onLeave: noop,
+  }));
+  /** 줄의 고르는 것마다 [글, 골랐는지, 잠겼는지]. 줄이 없으면 null. */
+  const row = (html: string) => { const [found] = /aria-label="세부 규칙".*?<\/div>/s.exec(html) ?? []; return found ? [...found.matchAll(/<button([^>]*)>(.*?)<\/button>/g)].map(([, attrs, name]) => [name, /aria-pressed="true"/.test(attrs), /aria-disabled/.test(attrs)]) : null; };
+  assert.equal(row(show(undefined, CRAZY_PREFS)), null, '바꾼 것이 없으면 줄도 없다');
+  // 방장(이 PC 안의 방도): 방이 처음 값이어도 내 조절판에 바꾼 것이 있으면 켤 수 있다.
+  for (const live of [undefined, {}]) {
+    assert.deepEqual(row(show(undefined, own, live)), [['기본', true, false], ['1가지 바꿈', false, false]]);
+    assert.deepEqual(row(show(tuned, own, live)), [['기본', false, false], ['2가지 바꿈', true, false]], '방이 가진 것이 먼저다');
+  }
+  // 손님: 방이 바꾼 규칙으로 할 때만 보이고, 내 조절판은 상관없다.
+  assert.equal(row(show(undefined, own, { leading: false })), null);
+  assert.deepEqual(row(show(tuned, own, { leading: false })), [['기본', false, true], ['2가지 바꿈', true, true]]);
+  // 가리키지 않아도 무엇이 바뀌었는지 적혀 있다.
+  for (const live of [undefined, {}, { leading: false }]) assert.match(show(tuned, own, live), /바꾼 규칙: 풍선이 터지기까지 3초 → 1초 · 빈 곳에 뿌리기 끔</);
+  assert.doesNotMatch(show(undefined, own), /바꾼 규칙:/);
+  // 줄이 열이 되는 방(다른 PC 의 동료가 없을 때)은 먼저 촘촘해진다 — 앱 창의 처음 크기에서 맨 아래의 설명이 가려지지 않게(crazy.css).
+  const long = (html: string) => /class="cz-picked" data-long="(\d)"/.exec(html)?.[1];
+  assert.deepEqual([show(tuned, own), show(tuned, own, { others: 0 }), show(tuned, own, {}), show(undefined, CRAZY_PREFS)].map(long), ['1', '1', undefined, undefined]);
+});
+
 test('인터넷 판의 화면: 멈춤 대신 메뉴이고 조절판이 없으며, 도는 판으로 돌아오면 준비를 거치지 않는다', () => {
   const net = new Internet(CALM, 21), pcs = gather(net, 2), art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]);
   kick(net, pcs, 21);
   const { game } = pcs[1].party, { mode, map, goal, pace, tune, players } = game!.sync.sure;
   const show = (cut = false) => renderToStaticMarkup(React.createElement(CrazyPlay, {
     setup: { seed: 0, mode, map, goal, pace, tune, players: players.map(({ team, kit, spot }) => ({ team: team as 0 | 1, kit, spot })) }, looks: game!.people.map(({ name }) => ({ name, art })), mine: [game!.mine], air: null, known: new Set<number>(), skill: 1, onSkill: noop,
-    prefs: { ...CRAZY_PREFS, panel: true }, onPrefs: noop, online: { session: {} as never, game: game!, cut }, onLeave: noop, onDone: noop,
+    prefs: { ...CRAZY_PREFS, panel: true }, onPrefs: noop, tune, onTune: noop, online: { session: {} as never, game: game!, cut }, onLeave: noop, onDone: noop,
   }));
   const ready = show();
   assert.match(ready, /aria-label="메뉴"/);

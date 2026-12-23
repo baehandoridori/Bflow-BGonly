@@ -11,7 +11,7 @@ import type { CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom.ts';
 import type { CrazyStyle } from '../crazyStyles.ts';
 import { createCrazyMatch } from '../rules/create.ts';
 import { CRAZY_TPS } from '../rules/types.ts';
-import type { CrazyKit, CrazyTune } from '../rules/types.ts';
+import type { CrazyKit } from '../rules/types.ts';
 import { CRAZY_BEAT, CrazyGame } from './crazyGame.ts';
 import type { CrazyLine, CrazyWatcher } from './crazyGame.ts';
 import { CRAZY_WIRE } from './crazyWire.ts';
@@ -207,11 +207,11 @@ export class CrazyParty {
   }
 
   /** 방장: 판을 시작한다. 시작할 수 없으면 null. */
-  start(seed: number, tune: CrazyTune, now: number): CrazyGame | null {
+  start(seed: number, now: number): CrazyGame | null {
     const { shared } = this;
     this.now = now;
     if (!this.leading || !shared || shared.playing || this.cutOff || crazyBlocked(shared) !== null) return null;
-    const { people } = crazyEntry(shared), g = shared.games + 1, match = createCrazyMatch({ ...crazySetup(shared, seed, tune), temper: shared.skill });
+    const { people } = crazyEntry(shared), g = shared.games + 1, match = createCrazyMatch({ ...crazySetup(shared, seed), temper: shared.skill });
     const note: CrazyWorldNote = {
       k: 'world', g, e: this.e, at: -CRAZY_BEAT.ready * (CRAZY_TPS / 1000) * match.pace, no: 0, skill: shared.skill, match, lanes: match.players.map(() => ({ stint: 0, gone: 0, held: 0, keys: [] })),
       owners: people.map(({ who }) => who ?? null), people: people.map(({ name, look, style, who, user }) => ({ name, look, style, who: who ?? null, user: user ?? null })),
