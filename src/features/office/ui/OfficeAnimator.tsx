@@ -2,16 +2,19 @@
  * 내 캐릭터 → 동작 탭. 동작(숨쉬기 · 동작 1~4)마다 네 방향의 칸(초당 12장)을 그린다.
  *
  * 저장은 바꿀 때마다 이 PC 에 저절로 된다(domain/officeAnimation.ts — 저장 상태와 '다시 저장'은 패널 아래의 한 줄, ui/OfficeCharPanel.tsx).
- * 되돌리기 · 다시 하기는 동작마다의 기록이다: 칸이나 방향을 옮겨도 남고, 키 바꾸기(F5 · F6 · F7 · 키 지우기 · 붙여넣기 · 길이)도 되돌린다.
+ * 되돌리기 · 다시 하기는 동작마다의 기록이다: 칸이나 방향을 옮겨도 남고, 키 바꾸기(늘리기 · 빼기 · 지우기 · 옮기기 · 붙여넣기 · 길이)도 되돌린다.
+ * 무슨 키가 무슨 일인지는 domain/officeAnimatorKeys.ts 하나가 정하고, 칸을 누르고 · 고르고 · 끄는 것은 ui/OfficeTimeline.tsx 가 받는다.
  * 동작 1~4 는 사무실에서 Ctrl+1~4 로 한다(켜 둔 것만) — 그 키를 켜기 칸 옆에 적어 둔다.
  * 그림이 많아 같이 있는 동료 화면에 칸이 줄거나 빠지면 그렇게 알린다(고치기가 1초 멈춘 뒤 한 번 재 본다 — 보내지는 않는다).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { HelpCircle, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import { officeAnimation as anim, officeAnimationBoard, OFFICE_ANIMATION_FPS as FPS, OFFICE_ANIMATION_MAX as LIMIT } from '../domain/officeAnimation';
 import type { OfficeAnimationClip } from '../domain/officeAnimation';
+import { OFFICE_ANIMATOR_HELP, officeAnimatorKey } from '../domain/officeAnimatorKeys';
+import type { OfficeAnimatorAct, OfficeAnimatorOn, OfficeAnimatorPlace } from '../domain/officeAnimatorKeys';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { eyeStore } from '../domain/eyeStore';
 import { officeMotionDrawing, officeMotionShare, officeMotionShareNote } from '../domain/officeMotion';
@@ -22,6 +25,8 @@ import type { OfficePixels } from '../domain/officePixels';
 import { officeArtShown, officePoseEmpty } from '../domain/officeSprite';
 import { OfficePixelPane } from './OfficePixelPane';
 import { useOfficePanelFit } from './OfficePanelSize';
+import { OfficeTimeline } from './OfficeTimeline';
+import type { OfficePicked, OfficeTimelineKind } from './OfficeTimeline';
 import './office-animator.css';
 
 const SLOTS = ['숨쉬기', '동작 1', '동작 2', '동작 3', '동작 4'];
@@ -30,6 +35,14 @@ const POSES = [['D', '앞'], ['U', '뒤'], ['L', '왼쪽'], ['R', '오른쪽']] 
 const FRAMES = Array.from({ length: LIMIT }, (_, i) => i);
 const seconds = (frame: number) => (frame / FPS).toFixed(2) + '초';
 const kindText = { key: '키프레임', blank: '빈 키프레임', hold: '이전 그림 유지', future: '길이 밖' };
+
+/** 포커스가 있는 곳: 어느 자리 안의, 무엇 위인가(domain/officeAnimatorKeys.ts 가 이것으로 키를 가른다). 시간 줄의 막대는 다른 막대로 세지 않는다. */
+function placeOf(node: HTMLElement): [OfficeAnimatorPlace, OfficeAnimatorOn] {
+  const on = node.closest('button, input[type=checkbox]') ? 'button'
+    : node.closest('[role=slider], input[type=range]') && !node.closest('.office-anim-track') ? 'slider' : null;
+  if (node.closest('input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=true]')) return ['text', on];
+  return [node.closest('.office-px') ? 'board' : node.closest('.office-anim-time') ? 'time' : 'other', on];
+}
 
 /** 불투명한 옷 위에도 바뀐 점이 보이도록 전경에 그린다. 같은 점은 경계만 남겨 바탕의 색을 지킨다. */
 function onionLayer(previous: OfficePixels | null, next: OfficePixels | null, current: OfficePixels) {
@@ -75,6 +88,9 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   const [onion, setOnion] = useState(false);
   const [opacity, setOpacity] = useState(75);
   const [clipboard, setClipboard] = useState<{ clip: OfficeAnimationClip; label: string } | null>(null);
+  // 시간 줄에서 고른 칸들. 다른 칸으로 가거나 방향 · 동작을 바꾸면 풀린다(그때는 보는 칸 하나가 고른 것이다).
+  const [picked, setPicked] = useState<OfficePicked | null>(null);
+  const [help, setHelp] = useState(false);
   const [revision, setRevision] = useState(0);
   // 한 번 누른 단추(예시로 바꾸기 · 비우기). 같은 단추를 한 번 더 누르면 한다. 다른 데로 가면 풀린다.
   const [doomed, setDoomed] = useState<'sample' | 'clear' | null>(null);
@@ -84,6 +100,8 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   const { length, enabled, tracks } = active;
   const current = playing ? playhead : frame;
   const target = useRef({ slot, dir, frame });
+  /** 키보드로 키를 옮기던 중인가. 그 사이에 다른 일을 하면(seek) 끝난다. */
+  const nudging = useRef(false);
 
   // 한 획이 끝날 때 그림의 복사본만 그 시점의 키로 보낸다. 캐릭터 원본·다른 키와 배열을 공유하지 않는다.
   // 여기서 쓴 색도 그림 탭처럼 '내 색'에 모인다.
@@ -142,14 +160,18 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     const { previous, next } = anim.onion(slot, dir, frame, base);
     return onionLayer(previous, next, anim.pixels(slot, dir, frame, base));
   }, [onion, playing, slot, dir, frame, base, active, revision]);
-  const kind = (i: number): keyof typeof kindText => i >= length ? 'future' : anim.kind(slot, dir, i);
-  const seek = (to: number) => {
+  const kind = (i: number): OfficeTimelineKind => i >= length ? 'future' : anim.kind(slot, dir, i);
+  const seek = (to: number, keep: OfficePicked | null = null) => {
     editor.pointerUp();
+    nudging.current = false;
     setDoomed(null);
     setMessage('');
     setPlaying(false);
+    setPicked(keep);
     setFrame(Math.max(0, Math.min(LIMIT - 1, to)));
   };
+  /** 고른 칸들 안의 키. 고른 것이 없으면 보는 칸. */
+  const chosen = () => anim.keysIn(slot, dir, picked?.from ?? current, picked?.to ?? current);
   const togglePlay = () => {
     if (playing) { seek(current); return; }
     editor.pointerUp();
@@ -167,65 +189,101 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     setRevision((n) => n + 1);
     setMessage(way === 'undo' ? '한 단계 되돌렸어요.' : '한 단계 다시 했어요.');
   };
-  const changeKey = (code: 'F5' | 'F6' | 'F7' | 'remove') => {
+  const jump = (way: -1 | 1) => {
+    const to = anim.nextKey(slot, dir, current, way);
+    seek(to ?? current);
+    if (to === null) setMessage(way < 0 ? '앞에는 키가 없어요.' : '뒤에는 키가 없어요.');
+  };
+  const changeKey = (act: 'hold' | 'pull' | 'key' | 'blank') => {
     seek(current);
-    if (code === 'F5') {
+    if (act === 'hold') {
       if (!anim.hold(slot, dir, current)) {
         setMessage('최대 48칸이에요. 마지막 칸이나 키를 살펴봐 주세요.');
         return;
       }
       setFrame(Math.min(current + 1, LIMIT - 1));
-    } else if (code === 'F6') anim.key(slot, dir, current, base);
-    else if (code === 'F7') anim.blank(slot, dir, current);
-    else anim.removeKey(slot, dir, current);
+    } else if (act === 'pull') {
+      // 늘리기의 반대라 보는 칸도 하나 앞으로 간다. 키 위에서는 그 자리에 머문다(뒤가 당겨져 온다).
+      const at = kind(current) === 'hold' ? Math.max(0, current - 1) : current;
+      if (!anim.pull(slot, dir, current)) {
+        setMessage('이 칸 뒤에는 당길 키가 없어요. 전체 길이는 아래 막대로 줄여요.');
+        return;
+      }
+      setFrame(Math.min(at, anim.getState().slots[slot].length - 1));
+    } else if (act === 'key') anim.key(slot, dir, current, base);
+    else anim.blank(slot, dir, current);
     setRevision((n) => n + 1);
   };
-  const copyFrame = () => {
+  const removePicked = () => {
+    const keys = chosen();
     seek(current);
-    const clip = anim.copyKey(slot, dir, current, base);
+    if (!anim.removeKeys(slot, dir, keys, base)) { setMessage('지울 키가 없어요. 점이 있는 칸을 골라 주세요.'); return; }
+    setRevision((n) => n + 1);
+    setMessage(keys.length > 1 ? '키 ' + keys.length + '개를 지웠어요.' : (keys[0] + 1) + '칸의 키를 지웠어요.');
+  };
+  const copyFrames = (cut: boolean) => {
+    const from = Math.min(picked?.from ?? current, picked?.to ?? current), to = Math.max(picked?.from ?? current, picked?.to ?? current), keys = chosen();
+    seek(current, picked);
+    if (cut && !keys.length) { setMessage('자를 키가 없어요. 점이 있는 칸을 골라 주세요.'); return; }
+    const clip = anim.copyKeys(slot, dir, from, to, base);
     if (!clip) { setMessage('동작 길이 안에서 복사할 칸을 골라 주세요.'); return; }
     const direction = POSES.find(([key]) => key === dir)?.[1];
-    const label = SLOTS[slot] + ' · ' + direction + ' · ' + (clip.source + 1) + '칸' + (clip.pixels ? '' : ' · 빈 키');
-    setClipboard({ clip, label });
-    setMessage('붙여넣을 동작과 방향, 칸을 골라 주세요.');
+    const where = clip.span > 1 ? (from + 1) + '~' + (from + clip.span) + '칸 · 키 ' + clip.keys.length + '개' : (from + 1) + '칸' + (clip.keys[0].pixels ? '' : ' · 빈 키');
+    setClipboard({ clip, label: SLOTS[slot] + ' · ' + direction + ' · ' + where });
+    if (cut) {
+      anim.removeKeys(slot, dir, keys, base);
+      setRevision((n) => n + 1);
+    }
+    setMessage((cut ? '잘라 뒀어요. ' : '') + '붙여넣을 동작과 방향, 칸을 골라 주세요.');
   };
-  const pasteFrame = () => {
+  const pasteFrames = () => {
     if (!clipboard) { setMessage('먼저 ‘키 복사’로 옮길 칸을 복사해 주세요.'); return; }
-    seek(current);
-    anim.pasteKey(slot, dir, current, clipboard.clip, base);
+    const { clip } = clipboard;
+    // 붙인 것을 고른 채로 둔다: 바로 끌거나 Alt+방향키로 자리를 맞춘다.
+    seek(current, { from: current, to: Math.min(LIMIT - 1, current + clip.span - 1) });
+    const lost = anim.pasteKeys(slot, dir, current, clip, base);
     setRevision((n) => n + 1);
-    setMessage((current + 1) + '칸에 ' + (clipboard.clip.pixels ? '키프레임' : '빈 키프레임') + '을 붙여넣었어요.');
+    const what = clip.keys.length > 1 ? '키 ' + (clip.keys.length - lost) + '개를' : clip.keys[0].pixels ? '키프레임을' : '빈 키프레임을';
+    setMessage((current + 1) + '칸' + (clip.keys.length > 1 ? '부터 ' : '에 ') + what + ' 붙여넣었어요.' + (lost ? ' 48칸을 넘는 ' + lost + '개는 빠졌어요.' : ''));
+  };
+  /** 고른 키들(없으면 보는 칸의 키)을 옮긴다. 고른 것과 보는 칸이 따라간다. typed: 키보드로 — 이어서 누르면 한 번에 옮긴 것과 같다. */
+  const nudge = (by: number, typed = false) => {
+    const keys = chosen(), run = typed && nudging.current;
+    seek(current, picked);
+    if (!keys.length) { setMessage('옮길 키가 없어요. 점이 있는 칸을 골라 주세요.'); return; }
+    const step = anim.moveKeys(slot, dir, keys, by, base, run);
+    nudging.current = typed;
+    if (!step) { setMessage(by < 0 ? '맨 앞이에요. 더 옮길 수 없어요.' : '맨 뒤예요. 더 옮길 수 없어요.'); return; }
+    const from = keys[0] + step, to = keys[keys.length - 1] + step;
+    setPicked({ from, to });
+    setFrame(Math.max(from, Math.min(to, current + step)));
+    setRevision((n) => n + 1);
+  };
+  const run = (act: OfficeAnimatorAct) => {
+    if (act === 'prev') seek(current - 1);
+    else if (act === 'next') seek(current + 1);
+    else if (act === 'prevKey') jump(-1);
+    else if (act === 'nextKey') jump(1);
+    else if (act === 'first') seek(0);
+    else if (act === 'last') seek(length - 1);
+    else if (act === 'play') togglePlay();
+    else if (act === 'undo' || act === 'redo') travel(act);
+    else if (act === 'copy' || act === 'cut') copyFrames(act === 'cut');
+    else if (act === 'paste') pasteFrames();
+    else if (act === 'left' || act === 'right') nudge(act === 'left' ? -1 : 1, true);
+    else if (act === 'remove') removePicked();
+    else changeKey(act);
   };
   const shortcut = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return;
-    const code = event.code;
-    const node = event.target as HTMLElement;
-    if (node.closest('input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable=true]')) {
-      if (code === 'F5' || code === 'F6' || code === 'F7') event.preventDefault();
-      return;
-    }
-    // 되돌리기 · 다시 하기는 이 동작의 기록으로(그림판 안에서도 — 칸을 옮겨도 남는 기록이다).
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && (code === 'KeyZ' || (code === 'KeyY' && !event.shiftKey))) {
-      event.preventDefault();
-      event.stopPropagation();
-      travel(code === 'KeyZ' && !event.shiftKey ? 'undo' : 'redo');
-      return;
-    }
-    if (event.shiftKey) return;
-    // 도트 그림판의 Ctrl+C/V는 기존 픽셀 선택 복사에 맡긴다. Alt+C/V는 어느 쪽에서도 키 단위로 동작한다.
-    if (event.altKey || event.ctrlKey || event.metaKey) {
-      if ((code !== 'KeyC' && code !== 'KeyV') || (event.altKey && (event.ctrlKey || event.metaKey))) return;
-      if (!event.altKey && node.closest('.office-px')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) code === 'KeyC' ? copyFrame() : pasteFrame();
-      return;
-    }
-    if (code === 'F5' || code === 'F6' || code === 'F7') changeKey(code);
-    else if (code === 'Space' && !(event.target as HTMLElement).closest('button,input')) togglePlay();
-    else return;
+    const act = officeAnimatorKey(event.nativeEvent, ...placeOf(event.target as HTMLElement));
+    if (!act) return;
     event.preventDefault();
+    if (act === 'swallow') return;
     event.stopPropagation();
+    // 칸 빼기를 누르고 있으면 키에 닿을 때까지만 이어진다(뒤의 키들이 줄줄이 지워지지 않게).
+    if (act === 'pull' && event.repeat && kind(current) !== 'hold') return;
+    run(act);
   };
   const filled = Object.values(tracks).some((track) => Object.keys(track).length > 0);
   /** 예시로 바꾸기 · 비우기: 지울 그림이 있으면 같은 단추를 한 번 더 눌러야 한다(되돌리기로도 되살린다). */
@@ -298,30 +356,33 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
           <label className="office-px-check" title="이전 키는 파랑, 다음 키는 주황으로 비쳐요.">
             <input type="checkbox" checked={onion} onChange={(event) => setOnion(event.currentTarget.checked)} />어니언 스킨
           </label>
+          <button type="button" className="office-deco-btn" aria-label="단축키 보기" title="단축키 보기" aria-expanded={help} aria-controls="office-anim-help"
+            onClick={() => setHelp((on) => !on)}><HelpCircle size={13} aria-hidden /></button>
         </div>
-        <div className="office-anim-track">
-          <div className="office-anim-ruler" aria-hidden>{[0, 1, 2, 3, 4].map((n) => <span key={n}>{n}초</span>)}</div>
-          <div className="office-anim-frames" aria-hidden>
-            {FRAMES.map((i) => <i key={i} data-kind={kind(i)} data-current={current === i || undefined} />)}
+        {help && (
+          <div id="office-anim-help" className="office-anim-help">
+            <dl>{OFFICE_ANIMATOR_HELP.map(({ keys, does }) => (
+              <div key={keys}><dt>{keys.split('  ').map((key) => <kbd key={key}>{key}</kbd>)}</dt><dd>{does}</dd></div>
+            ))}</dl>
+            <p>키를 눌러 고른 뒤 끌면 옮겨져요. Shift 를 누른 채 누르면 여러 칸을 골라요.</p>
           </div>
-          <input type="range" min={0} max={LIMIT - 1} step={1} value={current} aria-label="시간 스크럽"
-            aria-valuetext={seconds(current) + ' · ' + (current + 1) + '번째 칸 · ' + kindText[kind(current)]}
-            onChange={(event) => seek(event.currentTarget.valueAsNumber)} />
-        </div>
+        )}
+        <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked}
+          label={seconds(current) + ' · ' + (current + 1) + '번째 칸 · ' + kindText[kind(current)]}
+          onSeek={(to) => seek(to)} onPick={(next, at) => seek(at, next)} onMove={(by) => nudge(by)} />
         <div className="office-anim-options office-anim-keys">
-          <button type="button" className="office-deco-btn" aria-keyshortcuts="F5" onClick={() => changeKey('F5')}>프레임 연장 <kbd>F5</kbd></button>
-          <button type="button" className="office-deco-btn" aria-keyshortcuts="F6" onClick={() => changeKey('F6')}>키프레임 <kbd>F6</kbd></button>
-          <button type="button" className="office-deco-btn" aria-keyshortcuts="F7" onClick={() => changeKey('F7')}>빈 키프레임 <kbd>F7</kbd></button>
-          <button type="button" className="office-deco-btn" onClick={() => {
-            if (kind(current) === 'key' || kind(current) === 'blank') changeKey('remove');
-          }} aria-disabled={kind(current) === 'hold' || kind(current) === 'future'}>키 지우기</button>
-        </div>
-        <div className="office-anim-options office-anim-copy">
+          <button type="button" className="office-deco-btn" aria-keyshortcuts="F5" onClick={() => changeKey('hold')}>프레임 연장 <kbd>F5</kbd></button>
+          <button type="button" className="office-deco-btn" aria-keyshortcuts="Shift+F5" title="이 칸을 빼고 뒤의 키를 한 칸씩 당겨요." onClick={() => changeKey('pull')}>프레임 빼기 <kbd>Shift+F5</kbd></button>
+          <button type="button" className="office-deco-btn" aria-keyshortcuts="F6" onClick={() => changeKey('key')}>키프레임 <kbd>F6</kbd></button>
+          <button type="button" className="office-deco-btn" aria-keyshortcuts="F7" onClick={() => changeKey('blank')}>빈 키프레임 <kbd>F7</kbd></button>
+          <button type="button" className="office-deco-btn" aria-keyshortcuts="Shift+F6 Delete" onClick={removePicked}
+            aria-disabled={!chosen().length}>키 지우기 <kbd>Shift+F6</kbd></button>
           <button type="button" className="office-deco-btn" aria-label="키 복사" aria-keyshortcuts="Alt+C Control+C"
-            title="선택한 칸을 통째로 복사해요(빈 키도). 타임라인에서는 Ctrl+C도 쓸 수 있어요." onClick={copyFrame}>키 복사 <kbd>Alt+C</kbd></button>
+            title="고른 칸을 보이는 그대로 복사해요(빈 키도). 시간 줄에서는 Ctrl+C도 쓸 수 있어요." onClick={() => copyFrames(false)}>키 복사 <kbd>Alt+C</kbd></button>
+          <button type="button" className="office-deco-btn" aria-label="키 자르기" aria-keyshortcuts="Alt+X Control+X"
+            title="고른 키를 담고 지워요. 시간 줄에서는 Ctrl+X도 쓸 수 있어요." aria-disabled={!chosen().length} onClick={() => copyFrames(true)}>키 자르기 <kbd>Alt+X</kbd></button>
           <button type="button" className="office-deco-btn" aria-label="키 붙여넣기" aria-keyshortcuts="Alt+V Control+V"
-            title="현재 방향의 선택한 칸만 바꿔요. 타임라인에서는 Ctrl+V도 쓸 수 있어요." aria-disabled={!clipboard} onClick={pasteFrame}>키 붙여넣기 <kbd>Alt+V</kbd></button>
-          <span title={clipboard?.label}>{clipboard?.label ?? '칸을 통째로 다른 동작 · 방향에 옮겨요'}</span>
+            title={clipboard ? '복사해 둔 것: ' + clipboard.label : '먼저 키를 복사해 주세요.'} aria-disabled={!clipboard} onClick={pasteFrames}>키 붙여넣기 <kbd>Alt+V</kbd></button>
         </div>
         <label className="office-anim-options">
           길이 <input className="office-px-range" aria-label="동작 길이" aria-valuetext={seconds(length)} type="range" min={1} max={LIMIT} step={1} value={length}
@@ -342,7 +403,8 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
           </div>
         )}
       </div>
-      <p className="office-deco-help office-anim-say" role="status">{message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.' : '점은 키, 선은 이전 그림 유지')}</p>
+      <p className="office-deco-help office-anim-say" role="status">{message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.'
+        : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지')}</p>
       {officeMotionShareNote(share) && <p className="office-deco-note">{officeMotionShareNote(share)}</p>}
       <fieldset className="office-anim-board" disabled={playing}>
         <OfficePixelPane editor={editor} art={art} boardMax={size} onion={ghost} onionOpacity={opacity / 100}

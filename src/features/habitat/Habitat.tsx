@@ -29,6 +29,8 @@ interface Place {
   lights?: RoomLights | null;
   together?: boolean;
   onTeamChange?: (team: boolean) => void;
+  /** 내 캐릭터의 동작 1~4 를 한다(유리에 비친 내 모습도 그 동작을 한다). 할 수 없으면 까닭을 돌려준다. */
+  onMotion?: (slot: number) => string | null;
   WalkPanel?: ComponentType<{onClose:()=>void; minutes?:number; weather?:TerraceSelection['weather'];
     school:MutableRefObject<Tank['fish']|undefined>}>;
   startWalking?: boolean;
@@ -112,7 +114,7 @@ const gaugeTips: Record<string,string> = {
 };
 
 function Board(props: BoardProps) {
-  const { preview, team, name, userId, onExit, setTeam, full, toggle } = props;
+  const { preview, team, name, userId, onExit, onMotion, setTeam, full, toggle } = props;
   const officePreview = preview && !!onExit;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [session, setSession] = useState<Session<Tank>>();
@@ -248,7 +250,17 @@ function Board(props: BoardProps) {
   }
   useEffect(() => {
     const key = (ev: KeyboardEvent) => {
-      if (ev.defaultPrevented || ev.isComposing || ev.repeat || ev.altKey || !session) return;
+      if (ev.defaultPrevented) return;
+      // 내 동작(Ctrl+1~4)은 할 수 없을 때도 여기서 멈춘다. 흘려보내면 앱의 화면 이동 단축키가 되어 사무실에서 나가 버린다.
+      if (onMotion && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey && /^(Digit|Numpad)[1-4]$/.test(ev.code)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.repeat || panel || !session || isLandscaping(session.view.tool)) return;
+        const why = onMotion(Number(ev.code.slice(-1)));
+        if (why) session.tell(why);
+        return;
+      }
+      if (ev.isComposing || ev.repeat || ev.altKey || !session) return;
       if (panel==='paint' || panel==='book' || panel==='adopt' || panel==='theme' || ev.target instanceof HTMLInputElement) return;
       if (!panel && lens && !ev.ctrlKey && !ev.metaKey && (ev.code==='KeyH'||(ev.key==='Escape' && lens.cinema))) cinema(!lens.cinema);
       else if (ev.key === 'Escape') {
@@ -444,6 +456,7 @@ function Board(props: BoardProps) {
             <dt><kbd>H</kbd></dt><dd>감상하기</dd>
             <dt><kbd>F</kbd></dt><dd>크게 보기</dd>
             <dt><kbd>Space</kbd></dt><dd>연습 수조 멈추기 · 움직이기</dd>
+            {onMotion && <><dt><kbd>Ctrl</kbd> <kbd>1</kbd>~<kbd>4</kbd></dt><dd>내 캐릭터의 동작 하기 — 유리에 비친 모습도 따라 해요</dd></>}
             <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>연습 수조 되돌리기</dd>
           </dl>
         </>}
