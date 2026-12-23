@@ -22,6 +22,15 @@ function dig(t, o = {}) {
 function stink(t, o = {}) { const base = MOVES.stand(t, { eyes: { open: 0.5, pupil: 0.74 }, mouth: 'tongue', ...o }), k = ease(clamp(t / 0.3, 0, 1)); return over(base, { hp: 0.16 * k, head: [16.4, 31.4, 0], earL: { flat: 0.4 * k, turn: 0.4 * k }, earR: { flat: 0.4 * k, turn: 0.4 * k } }); }
 /** 고개를 내려 밥을 먹는다. */
 function eat(t, o = {}) { const base = MOVES.stand(t, { eyes: { style: 'happy' }, ...o }), k = abs(sin(t * 9)); return over(base, { chest: [9.4, 14.6, 0], head: [18.4, 16.6 - k * 1.4, 0], hp: -0.44, fl: { root: [9, 12, 3.7] }, fr: { root: [9, 12, -3.7] } }); }
+/** 끼익: 앞발을 뻗고 엉덩이를 낮춰 버티지만 미끄러진다. */
+function skid(t, o = {}) {
+  const base = MOVES.stand(t, { eyes: { open: 1, pupil: 1.06 }, ...o }), w = sin(t * 34) * 0.4;
+  return over(base, {
+    hip: [-10.4, 11.4 + w * 0.4, 0], belly: [-1.4, 13.4, 0], chest: [7.4, 17 + w * 0.3, 0], head: [13.6, 28.6, 0], hp: 0.08, earL: { flat: 0.95, turn: 0 }, earR: { flat: 0.95, turn: 0 },
+    fl: { root: [8.4, 14, 3.7], foot: [20.4 + w, 0, 4] }, fr: { root: [8.4, 14, -3.7], foot: [18.4 - w, 0, -4] }, bl: { root: [-9.6, 9, 4.4], foot: [-1.4 + w, 0, 5] }, br: { root: [-9.6, 9, -4.4], foot: [-3 - w, 0, -5] },
+    thighs: SIDES.map((side) => ({ c: [-10, 9.6, side * 4.8], r: [6.8, 6.6, 4], side })), tail: tailChain([-16, 13.4, 0], [-0.7, 0.9, 0], 32, (k) => [0.02 - k * 0.05, sin(t * 22 - k * 3) * 0.05]),
+  });
+}
 /** 앉아서 올려다보기. */
 function gaze(t, { up = 0.34, side = 0, ...o } = {}) { const base = MOVES.sit(t, o); return { ...base, hp: up, hy: side, keepHead: true, head: [4.8, 32.4 + sin(t * 2.1) * 0.28, 0] }; }
-export const MORE = { ...MOVES, puff, dig, stink, eat, gaze };
+export const MORE = { ...MOVES, puff, dig, stink, eat, gaze, skid };

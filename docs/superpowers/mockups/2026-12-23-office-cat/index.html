@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>사무실 고양이 고르기</title>
-<meta name="claude:search" content="도트 사무실에 넣을 까만 고양이의 설계를 그림으로 확인하는 화면. 하루 동안 무엇을 하는지 시간별 도트 장면, 친해지는 다섯 단계, 선물을 모으는 고양이 수첩이 있고, 고칠 것을 적거나 이대로 만들기를 누르면 답이 보내진다. 어두운 바탕의 픽셀 아트.">
+<meta name="claude:search" content="도트 사무실에 넣을 까만 고양이 정대준의 설계를 그림으로 확인하는 화면. 책상 위 물건을 우당탕탕 떨어뜨리는 장면과 날마다 다른 한 주의 사고 기록, 시간별 하루 장면, 친해지는 다섯 단계, 선물을 모으는 고양이 수첩이 있고, 고칠 것을 적거나 이대로 만들기를 누르면 답이 보내진다. 어두운 바탕의 픽셀 아트.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
@@ -115,13 +115,39 @@ details p{color:var(--dim)}
 #send{height:46px;padding:0 24px;border:0;border-radius:10px;background:var(--go);color:#fff;font-weight:700;transition:filter .16s,transform .12s}
 #send:hover{filter:brightness(1.1)}
 #send:disabled{filter:saturate(.3) brightness(.8);cursor:default}
-#day{width:100%;aspect-ratio:12/5;margin-top:28px;border-radius:14px;background:#171922}
+.wide{width:100%;aspect-ratio:12/5;margin-top:28px;border-radius:14px;background:#171922}
 .hours{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-top:12px}
 .hours button{position:relative;overflow:hidden;height:46px;padding:0;border:0;border-radius:10px;background:var(--card);color:#c3c5d4;font-weight:600;font-variant-numeric:tabular-nums;transition:background .16s,color .16s,transform .12s}
 @media(hover:hover){.hours button:hover{background:#262a39}}
-.hours button:active{transform:scale(.97)}
-.hours i{position:absolute;inset:0;background:var(--go);transform-origin:0 50%;transform:scaleX(0)}
-.hours span{position:relative}
+.hours button:active,.fills:active{transform:scale(.97)}
+.hours i,.fills i{position:absolute;inset:0;background:var(--go);transform-origin:0 50%;transform:scaleX(0)}
+.hours span,.fills span{position:relative}
+.fills{position:relative;overflow:hidden;flex:none;height:46px;padding:0 20px;border:0;border-radius:10px;background:var(--card);font-weight:600;transition:background .16s,transform .12s}
+@media(hover:hover){.fills:hover{background:#262a39}}
+.under{display:flex;align-items:flex-start;justify-content:space-between;gap:16px 28px;margin-top:14px}
+#crashword{min-height:3.2em;font-size:18px;color:#c3c5d4}
+#crashword b{margin-right:4px;color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums}
+#week{list-style:none;margin:26px 0 0;padding:0}
+#week li,.axis{display:grid;grid-template-columns:28px minmax(0,1fr) 92px 104px;gap:0 14px;align-items:end}
+#week li{height:58px}
+#week li>*{align-self:end;line-height:1;padding-bottom:1px}
+#week li>span{color:#c3c5d4}
+#week em{font-style:normal;text-align:right;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
+#week .line{position:relative;height:46px;padding:0;border-bottom:1px solid #454a66;touch-action:pan-y}
+#week .line>*{position:absolute;bottom:0;width:3px;margin-left:-1.5px;padding:0;border:0;border-radius:1.5px 1.5px 0 0;background:#6d7190}
+#week .line button{width:7px;margin-left:-3.5px;border-radius:3px 3px 0 0;background:#8f7ff5;box-shadow:0 0 0 2px var(--bg);z-index:1}
+#week .line button::after{content:"";position:absolute;inset:auto -9px 0;height:46px}
+#week .line button[aria-pressed=true]{background:#fff;z-index:2}
+@media(hover:hover){#week .line button:hover{background:#c6bdff}}
+.axis div{grid-column:2;display:flex;justify-content:space-between;padding-top:7px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums}
+.axis span{width:0;white-space:nowrap;display:flex;justify-content:center}
+.keys{align-items:center;margin-top:16px}
+.keys p{color:#c3c5d4}
+.keys i{display:inline-block;width:3px;height:14px;margin:0 7px 0 0;border-radius:1.5px 1.5px 0 0;background:#6d7190;vertical-align:-2px}
+.keys i.big{width:7px;height:20px;margin-left:16px;border-radius:3px 3px 0 0;background:#8f7ff5}
+.keys p span{margin-left:16px;color:var(--dim)}
+.mess{display:flex;align-items:center;gap:10px}
+.mess span{padding:3px 10px;border-radius:7px;background:#2b2f42;font-size:13px;font-weight:600;line-height:1.5}
 .hours [aria-pressed=true]{background:#373163;color:#fff}
 #dayword{margin-top:14px;font-size:18px;color:#c3c5d4}
 #dayword b{margin-right:4px;color:var(--ink);font-weight:700}
@@ -157,7 +183,7 @@ details p{color:var(--dim)}
 .again>summary{padding:20px 0;font-size:18px}
 .again section:first-child{padding-top:20px}
 @media(max-width:1039px){.five{grid-template-columns:minmax(0,1fr);gap:16px}.five li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;align-items:center}.five .hearts{margin-top:0}}
-@media(max-width:760px){#day{aspect-ratio:4/3}.hours{grid-template-columns:repeat(4,minmax(0,1fr))}.top,.set,.two,.side{grid-template-columns:minmax(0,1fr)}.top{padding-top:24px;gap:14px}section{padding-top:60px}.grid{gap:40px}}
+@media(max-width:760px){.wide{aspect-ratio:4/3}#week li{grid-template-columns:28px minmax(0,1fr) auto;height:auto;padding-top:18px}#week .line{grid-area:2/1/3/-1}#week li>*{padding-bottom:4px}.axis{display:block}.keys p span{display:block;margin:2px 0 0}#crashword{min-height:4.8em;font-size:17px}.under:not(.keys){display:block}.under:not(.keys) .fills{width:100%;margin-top:10px}.hours{grid-template-columns:repeat(4,minmax(0,1fr))}.top,.set,.two,.side{grid-template-columns:minmax(0,1fr)}.top{padding-top:24px;gap:14px}section{padding-top:60px}.grid{gap:40px}}
 @media(max-width:480px){.bb{grid-template-columns:112px minmax(0,1fr);gap:14px;padding:14px}.por canvas{width:112px;height:112px}.rank canvas{width:38px;height:38px}#gifts{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:560px){#count span{display:none}#next{padding:0 10px}.in{min-height:66px}}
 @media(prefers-reduced-motion:reduce){*,html{scroll-behavior:auto;transition:none!important}}
@@ -169,17 +195,39 @@ details p{color:var(--dim)}
   <div class="wrap top">
     <h1>사무실 고양이,<br>이렇게 만들겠습니다</h1>
     <div>
-      <p>고르신 답을 설계로 옮겼습니다. 까만 고양이 한 마리가 먼저 오고, 엉뚱한 버릇과 소리가 그다음, 아기 고양이가 마지막입니다.</p>
-      <p style="margin-top:8px">고칠 것이 있으면 맨 아래에 적어 주세요. 없으면 ‘이대로 만들기’를 눌러 주세요.</p>
+      <p>물건을 더 자주, 더 제멋대로 떨어뜨리게 고쳤습니다. 바로 아래에서 보실 수 있습니다. 이름은 정대준, 정대준주니어로 적었습니다.</p>
+      <p style="margin-top:8px">더 고칠 것이 있으면 맨 아래에 적어 주세요. 없으면 ‘이대로 만들기’를 눌러 주세요.</p>
     </div>
   </div>
 </header>
 
 <main class="wrap">
+  <section id="s-crash">
+    <h2>우당탕탕</h2>
+    <p>언제, 몇 개를, 어떻게 떨어뜨릴지 매번 새로 뽑습니다. 아래는 그 규칙으로 뽑아 본 한 주입니다. 보라색을 누르면 그때의 사고가 보입니다.</p>
+    <canvas id="crash" class="wide" aria-hidden="true"></canvas>
+    <div class="under"><p id="crashword"></p><button type="button" class="fills" id="other"><i></i><span>다음 사고</span></button></div>
+    <ol id="week"></ol>
+    <div class="axis" aria-hidden="true"><div><span>10시</span><span>12시</span><span>14시</span><span>16시</span><span>18시</span><span>20시</span></div></div>
+    <div class="under keys"><p><i></i>툭툭 <i class="big"></i>우당탕탕 <span>키가 클수록 많이 떨어뜨린 것입니다.</span></p><button type="button" class="fills" id="nextweek"><span>다른 한 주</span></button></div>
+    <div class="set">
+      <ul class="rule">
+        <li><b>정해진 간격이 없습니다</b><span>연달아 떨어뜨리기도 하고, 한 시간 가까이 얌전하기도 합니다. 보통 날 활발한 시간에는 평균 7분에 한 번쯤입니다.</span></li>
+        <li><b>한 번에 하나부터 열 개까지입니다</b><span>떨어지는 쪽, 튀는 모양, 그다음에 짓는 표정까지 매번 다릅니다.</span></li>
+        <li><b>그래도 모두 같은 사고를 봅니다</b><span>모든 PC가 같은 시계로 뽑기 때문에, 누구 화면에서나 같은 순간에 떨어집니다.</span></li>
+      </ul>
+      <ul class="rule">
+        <li><b>한꺼번에 치울 수 있습니다</b><span>하나씩 눌러도 되고, 수첩에서 ‘모두 제자리로’를 눌러도 됩니다. 그대로 두어도 다음 날이면 제자리입니다.</span></li>
+        <li><b>책상 물건은 바닥에 열두 개까지입니다</b><span>그다음부터는 종이나 책 같은 잡동사니만 날립니다. 잡동사니는 3분쯤 지나면 사라집니다.</span></li>
+        <li><b>건드리지 않는 책상도 있습니다</b><span>‘장난 받지 않기’를 켠 사람의 책상은 지나칩니다. 보는 사람이 아무도 없을 때도 책상 물건은 그대로 둡니다.</span></li>
+      </ul>
+    </div>
+  </section>
+
   <section id="s-day">
     <h2>하루 시간표</h2>
     <p>모든 PC가 같은 시계와 같은 시간표로 계산합니다. 그래서 누가 언제 들어와도 고양이는 같은 자리에서 같은 일을 합니다. 시간을 눌러 보세요.</p>
-    <canvas id="day" aria-hidden="true"></canvas>
+    <canvas id="day" class="wide" aria-hidden="true"></canvas>
     <div class="hours" id="hours" role="group" aria-label="시간"></div>
     <p id="dayword"></p>
   </section>
@@ -194,7 +242,7 @@ details p{color:var(--dim)}
     <h2>고양이 수첩</h2>
     <p>사무실 위쪽 단추나 고양이의 이름표로 엽니다.</p>
     <div class="side">
-      <div class="book" id="book" role="img" aria-label="수첩의 예. 고양이 그림과 기분, 지금 하는 일, 요즘 제일 좋아하는 사람 셋, 나와의 사이, 받은 선물 여덟 칸이 있습니다.">
+      <div class="book" id="book" role="img" aria-label="수첩의 예. 고양이 그림과 기분, 지금 하는 일, 요즘 제일 좋아하는 사람 셋, 나와의 사이, 오늘 떨어뜨린 물건의 수와 모두 제자리로 단추, 받은 선물 여덟 칸이 있습니다.">
         <div class="bh">고양이 수첩</div>
         <div class="bb">
           <div><div class="por"><canvas id="bookcat"></canvas></div><p class="who"><b id="bookname"></b><span id="bookmood">느긋함</span></p></div>
@@ -202,6 +250,7 @@ details p{color:var(--dim)}
             <dt>지금</dt><dd>사무실 바닥에 앉아 있어요</dd>
             <dt>요즘 제일 좋아하는 사람</dt><dd class="rank"><span><canvas data-face="0"></canvas>1</span><span><canvas data-face="4"></canvas>2</span><span><canvas data-face="2"></canvas>3</span></dd>
             <dt>나와는</dt><dd><canvas id="bookhearts"></canvas>책상에서 자는 사이</dd>
+            <dt>오늘 떨어뜨린 물건</dt><dd class="mess">23개<span>모두 제자리로</span></dd>
           </dl>
         </div>
         <div class="gifts"><p>받은 선물</p><ul id="gifts"></ul></div>
@@ -221,7 +270,7 @@ details p{color:var(--dim)}
       <ul class="rule">
         <li><b>누르면 쓰다듬고, 꾹 누르면 안아 듭니다</b><span>F 키로도 됩니다. 고양이를 바로 앞에 두고 보고 있을 때만 잡으므로, 자리에 앉거나 창문을 열 때 방해하지 않습니다. 남이 안고 있는 고양이는 쓰다듬기만 됩니다.</span></li>
         <li><b>너무 만지면 가 버립니다</b><span>30초에 여섯 번을 넘기면 앞발로 툭 치고 새침하게 걸어갑니다.</span></li>
-        <li><b>물건은 가끔만 떨어뜨립니다</b><span>20분에 하나, 바닥에 셋까지입니다. 보는 사람이 없으면 떨어뜨리지 않습니다.</span></li>
+        <li><b>이름은 줄여 불러도 됩니다</b><span>채팅에 ‘대준아’라고만 써도 돌아봅니다. ‘주니어’라고 쓰면 아기 고양이가 돌아봅니다.</span></li>
       </ul>
       <ul class="rule">
         <li><b>불을 끄면 두 눈만 보입니다</b><span>‘야근 동무’는 나중으로 미루셨지만, 까만 고양이라 불을 끄면 안 보여서 눈빛만 먼저 넣습니다.</span></li>
@@ -233,14 +282,14 @@ details p{color:var(--dim)}
 
   <section id="s-name">
     <h2>이름</h2>
-    <p>‘네로’는 이탈리아어로 검정입니다. 동요 ‘검은 고양이 네로’의 그 이름이기도 합니다. 다른 이름이 좋으면 고쳐 주세요.</p>
+    <p>보내 주신 이름입니다. 마음이 바뀌면 고쳐 주세요.</p>
     <div class="names"><label>까만 고양이<input type="text" id="name" maxlength="8" autocomplete="off"></label><label>아기 고양이<input type="text" id="baby" maxlength="8" autocomplete="off"></label></div>
   </section>
 
   <section id="s-memo">
     <h2>고칠 것</h2>
     <p>비워 두고 누르시면 이대로 만들겠습니다.</p>
-    <textarea class="long" id="fix" maxlength="1500" aria-label="고칠 것" placeholder="예: 물건은 더 자주 떨어뜨려도 돼"></textarea>
+    <textarea class="long" id="fix" maxlength="1500" aria-label="고칠 것" placeholder="예: 수족관 앞에 더 자주 있으면 좋겠어"></textarea>
     <div id="result" aria-live="polite"></div>
   </section>
 
