@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
 import { OFFICE_CAT_GIFTS, OFFICE_CAT_LEVELS, OFFICE_CAT_NAME, OFFICE_CAT_STAGES } from '@/shared/officeCat';
 import type { OfficeCatTune } from '@/shared/officeCat';
 import { useMotionPref } from '@/hooks/useMotionPref';
@@ -32,6 +33,8 @@ export interface CatBookView {
   gifts: readonly number[];
   /** 주인에게만: 조절판의 네 숫자. 주인이 아니면 null. */
   tune: OfficeCatTune | null;
+  /** 고양이의 소리를 켜 두었나(이 PC 에서만). */
+  loud: boolean;
 }
 
 export interface CatBookProps {
@@ -45,16 +48,20 @@ export interface CatBookProps {
   /** 고양이를 눌렀다: 창을 닫고 그 곁으로 걸어간다(닫기는 부르는 쪽이 한다). */
   onVisit(): void;
   onTidy(): void;
+  onLoud(on: boolean): void;
   /** 막대를 놓았을 때 한 번. 놓은 뒤의 막대는 view.tune 을 그대로 보이므로, 부르는 쪽은 먼저 바꾸고 못 적었으면 되돌린다. */
   onTune(next: OfficeCatTune): void;
   onClose(): void;
 }
 
-export function CatBook({ view, paintCat, paintFace, paintGift, onVisit, onTidy, onTune, onClose }: CatBookProps) {
+export function CatBook({ view, paintCat, paintFace, paintGift, onVisit, onTidy, onLoud, onTune, onClose }: CatBookProps) {
   const { reduce } = useMotionPref();
   const known = view.memory === 'ready', got = known ? view.gifts.filter((count) => count > 0).length : 0;
   return (
-    <OfficeBoardPanel title="고양이 수첩" size="small" from={null} reduce={reduce} onClose={onClose}>
+    <OfficeBoardPanel
+      title="고양이 수첩" size="small" from={null} reduce={reduce} onClose={onClose}
+      actions={<button type="button" className="office-deco-btn office-cat-loud" title="이 PC에서만 바뀌어요" onClick={() => onLoud(!view.loud)}>{view.loud ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}{view.loud ? '소리 끄기' : '소리 켜기'}</button>}
+    >
       <div className="office-cat">
         <div className="office-cat-page">
           <div className="office-cat-who">

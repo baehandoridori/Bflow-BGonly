@@ -26,9 +26,9 @@ async function load(file: string, { react = React, ...given }: Record<string, an
 const VIEW = {
   mood: 'sleepy', doing: '소파에서 자고 있어요', memory: 'ready',
   top: [{ id: 'a', name: '가온' }, { id: 'b', name: '나래', me: true }, { id: 'c', name: '다솜' }],
-  stage: 4, points: 74, next: 46, spilled: 23, fallen: 3, gifts: [2, 0, 1, 0, 0, 0, 0, 1], tune: null as readonly number[] | null,
+  stage: 4, points: 74, next: 46, spilled: 23, fallen: 3, gifts: [2, 0, 1, 0, 0, 0, 0, 1], tune: null as readonly number[] | null, loud: true,
 };
-const NOTHING = { paintCat() {}, paintFace() {}, paintGift() {}, onVisit() {}, onTidy() {}, onTune() {}, onClose() {} };
+const NOTHING = { paintCat() {}, paintFace() {}, paintGift() {}, onVisit() {}, onTidy() {}, onLoud() {}, onTune() {}, onClose() {} };
 
 const flat = load('CatBook', { react: { ...React, useLayoutEffect: () => undefined } });
 const page = async (view: object = {}) => renderToStaticMarkup(React.createElement((await flat).CatBook, { ...NOTHING, view: { ...VIEW, ...view } }));
@@ -176,6 +176,16 @@ test('고양이를 누르면 곁으로 간다 · 바닥에 물건이 있을 때�
   assert.deepEqual(done, ['닫기', '닫기', '닫기'], '창 안을 누른 것은 닫기가 아니다');
   book.leave();
   assert.equal(book.document.activeElement, book.opener, '닫으면 연 자리로 돌아간다');
+});
+
+test('소리: 누구에게나 끄고 켜는 단추가 있고, 누르면 할 일이 적혀 있다', async () => {
+  assert.match(await page(), /title="이 PC에서만 바뀌어요"[^>]*>.*?소리 끄기</);
+  assert.match(await page({ loud: false }), />소리 켜기</);
+  const told: boolean[] = [], book = await stand('CatBook', { ...NOTHING, view: VIEW, onLoud: (on: boolean) => told.push(on) });
+  book.press('소리 끄기');
+  book.props.view = { ...VIEW, loud: false }; book.draw();
+  book.press('소리 켜기');
+  assert.deepEqual(told, [false, true]);
 });
 
 test('얼마나 자주: 주인이 아니면 없고, 주인은 눌러서 편다 — 다섯 단계의 막대 넷', async () => {

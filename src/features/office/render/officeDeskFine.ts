@@ -230,6 +230,37 @@ void main() {
   gl_FragColor = vec4(0.071, 0.039, 0.063, ink);
 }`;
 
+// 바닥에 누운 네모의 그림자(고양이의 상자): 고양이의 점 단위로 끊고 바깥 두 점은 옅다. 고양이의 그림자처럼 스텐실을 찍지 않는다.
+const FLOOR_SHADE_VERTEX = `varying vec2 vUv; centroid varying vec2 vAt;
+${SPAN_VARYING}
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vAt = gl_Position.zw;
+${SPAN}
+}`;
+const FLOOR_SHADE_FRAGMENT = `varying vec2 vUv; centroid varying vec2 vAt; uniform vec2 size; uniform float ink;
+${OFFICE_STAGE_DEPTH}
+void main() {
+  vec2 all = size * 64.0, at = floor(vUv * all), side = min(at, all - 1.0 - at);
+  if (side.x + side.y < 3.0 || vAt.x / vAt.y * 0.5 + 0.5 > officeStageDepth()) discard;
+  gl_FragColor = vec4(0.071, 0.039, 0.063, min(side.x, side.y) < 2.0 ? ink * 0.5 : ink);
+}`;
+
+// 바닥이나 소파에 드는 볕 한 조각(고양이가 누운 데): 벽에서 멀어질수록 lean 만큼 옆으로 밀린 네모이고, 창살 하나가 가운데를 가른다. 점의 크기는 바닥의
+// 햇빛(OfficeDaylight.ts)의 절반이다. 고양이의 몸과 그림자보다 아주 조금 뒤에 놓는다.
+const SUN_FRAGMENT = `varying vec2 vUv; centroid varying vec2 vAt; uniform vec2 size, ray; uniform float lean, ink;
+${OFFICE_STAGE_DEPTH}
+void main() {
+  vec2 at = floor((vUv - 0.5) * size * 32.0) + 0.5;
+  at.x = abs(at.x - floor(lean * at.y + 0.5));
+  vec2 side = ray * 16.0 - vec2(at.x, abs(at.y));
+  if (side.x < 0.0 || side.y < 0.0 || side.x + side.y < 1.5 || vAt.x / vAt.y * 0.5 + 0.5 > officeStageDepth()) discard;
+  float pane = at.x < 1.0 ? 0.25 : 1.0, edge = min(side.x, side.y) < 1.0 ? 0.55 : 1.0;
+  gl_FragDepth = min(1.0, vAt.x / vAt.y * 0.5 + 0.5 + vCell * 0.012);
+  gl_FragColor = vec4(1.0, 0.9, 0.62, ink * pane * edge);
+}`;
+
 /** 고양이와 그 곁의 작은 그림. officeFineFace 의 판에 건다. 바꾸는 값은 uniforms 에 그대로 적는다(size · shift 는 칸). */
 export function officeFineCatMaterial(map: Texture | null, view: OfficeFineView): ShaderMaterial {
   return new ShaderMaterial({
@@ -257,6 +288,24 @@ export function officeFineCatShadeMaterial(view: OfficeFineView): ShaderMaterial
   return new ShaderMaterial({
     uniforms: { size: { value: new Vector2(1, 1) }, shift: { value: new Vector2() }, ink: { value: 0.28 }, low: view.low, lens: view.lens },
     vertexShader: CAT_VERTEX, fragmentShader: CAT_SHADE_FRAGMENT, transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
+
+/** 바닥에 눕힌 1x1 판에 거는 네모 그림자. 가로 · 세로(칸)는 판을 늘인 크기와 같게 준다. */
+export function officeFineFloorShadeMaterial(width: number, depth: number, view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { size: { value: new Vector2(width, depth) }, ink: { value: 0.28 }, low: view.low, lens: view.lens },
+    vertexShader: FLOOR_SHADE_VERTEX, fragmentShader: FLOOR_SHADE_FRAGMENT, transparent: true, depthWrite: false,
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
+  });
+}
+
+/** 바닥에 눕힌 1x1 판에 거는 볕 한 조각. size 는 판을 늘인 크기, ray 는 볕의 폭과 길이(칸), lean 은 판의 위쪽(uv 의 +y)으로 한 칸 갈 때 옆으로 밀리는 만큼이다. */
+export function officeFineSunMaterial(view: OfficeFineView): ShaderMaterial {
+  return new ShaderMaterial({
+    uniforms: { size: { value: new Vector2(1, 1) }, ray: { value: new Vector2(1, 1) }, lean: { value: 0 }, ink: { value: 0 }, low: view.low, lens: view.lens },
+    vertexShader: FLOOR_SHADE_VERTEX, fragmentShader: SUN_FRAGMENT, transparent: true, depthWrite: false,
     blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
   });
 }

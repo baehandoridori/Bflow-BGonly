@@ -6,10 +6,14 @@ import { officeThingKeyOf } from '../../src/shared/officeDeed.ts';
 import type { OfficeThingKey } from '../../src/shared/officeDeed.ts';
 import { CatBrain } from '../../src/features/office/cat/catBrain.ts';
 import type { CatHost, CatSelf } from '../../src/features/office/cat/catBrain.ts';
+import { catDayOf, catSlotOf, catSlotPlan } from '../../src/features/office/cat/catDay.ts';
 import { catDice, catFar } from '../../src/features/office/cat/catDice.ts';
 import { buildCatLand } from '../../src/features/office/cat/catLand.ts';
 import type { CatLand, CatPoint } from '../../src/features/office/cat/catLand.ts';
 import type { CatDeskThing, CatFall } from '../../src/features/office/cat/catMess.ts';
+import { CAT_SLOT } from '../../src/features/office/cat/catOften.ts';
+import type { CatPlan } from '../../src/features/office/cat/catPlan.ts';
+import { terraceSkyAt } from '../../src/features/office/render/terraceWeather.ts';
 
 /**
  * An office for the cat and six computers that look at it. The office has what the timetable asks for (rows of desks with owners, shelves, a
@@ -48,6 +52,25 @@ export function catOffice(change: Partial<OfficeLayout> = {}): OfficeLayout {
     spawn: { x: 9.5, z: 8.5, dir: 'U' },
     ...change,
   };
+}
+
+/** The same office with light from every side: windows west, north and east, and a wall of glass to the terrace. */
+export function catSunOffice(): OfficeLayout {
+  const office = catOffice();
+  return catOffice({
+    wallItems: [...office.wallItems, { id: 'window-w', kind: 'window', side: 'W', line: 0, from: 6, to: 10, y0: 0.9, y1: 2.3 }, { id: 'window-n', kind: 'window', side: 'N', line: -7, from: 4, to: 8, y0: 0.9, y1: 2.3 }],
+    wallSkins: [...office.wallSkins ?? [], { dir: 'h', line: 11, from: 0, to: 20, kind: 'glass' }],
+  });
+}
+
+/**
+ * When the first ten minutes begin whose timetable has what a test needs. The day is dealt out anew whenever a rule of it changes (CAT_RULES), so a
+ * test asks for what the cat should be doing instead of for an hour of the clock.
+ */
+export function catSlotThat(fits: (plan: CatPlan) => boolean, from: number): number {
+  const world = { land: buildCatLand(catOffice()), tune: OFFICE_CAT_TUNE, sky: terraceSkyAt };
+  for (let at = from; at < from + 3 * 86_400_000; at += CAT_SLOT) { const plan = catSlotPlan(world, catDayOf(at), catSlotOf(at)); if (plan && fits(plan)) return plan.t0; }
+  throw new Error('no such ten minutes in three days');
 }
 
 /** A made-up office: one to four rooms in a row with doors between them and things strewn about. */
@@ -102,6 +125,8 @@ export class CatNet {
   billed = 0;
   readonly server = { used: 0, usedAt: -Infinity, loose: new Map<string, OfficeCatMessRow>(), calls: 0, spilled: 0 };
   readonly land: CatLand;
+  /** Gym machines somebody is on. */
+  readonly gyms = new Set<string>();
   private queue: Array<{ when: number; run: () => void }> = [];
   private readonly options: CatNetOptions;
 
@@ -116,7 +141,7 @@ export class CatNet {
 
   private make(u: string, i: number, land: CatLand): CatPc {
     const { options } = this, pc = {
-      u, on: true, skew: options.exact ? 0 : (this.dice() - 0.5) * 600, self: { x: 9.5 + i * 0.6, z: 8.5, seat: null, sat: 0, lap: false, gym: false, ready: true, active: false, since: 0 },
+      u, on: true, skew: options.exact ? 0 : (this.dice() - 0.5) * 600, self: { x: 9.5 + i * 0.6, z: 8.5, seat: null, sat: 0, lap: false, gym: false, plays: true, ready: true, active: false, since: 0 },
       bond: { stage: (1 + i % 5) as OfficeCatStage, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }, floor: new Map(), falls: [], notes: new Map(), patted: 0, twitched: 0,
     } as unknown as CatPc;
     const things = (id: string): CatDeskThing[] => {
@@ -127,7 +152,7 @@ export class CatNet {
       me: u, now: () => this.clock + pc.skew, random: this.dice,
       self: () => ({ ...pc.self, sat: pc.self.seat ? this.clock - pc.self.since : 0 }),
       others: () => this.pcs.filter((one) => one !== pc && one.on).map((one) => ({ u: one.u, x: one.self.x, z: one.self.z, seat: one.self.seat })),
-      owner: (id) => id === CAT_PEOPLE[0], slow: () => false, send: (deed) => this.send(pc, deed), things, floor: () => [...pc.floor.values()],
+      gym: (id) => this.gyms.has(id), owner: (id) => id === CAT_PEOPLE[0], slow: () => false, send: (deed) => this.send(pc, deed), things, floor: () => [...pc.floor.values()],
       fall: (fall) => { pc.falls.push(fall); const of = fall.of as OfficeThingKey; pc.floor.set(of.join('|'), { of, at: fall.to }); },
       tidy: (of) => { for (const key of of) pc.floor.delete(key.join('|')); }, mess: (rows, index, count) => this.mess(rows, index, count),
       shown: () => {

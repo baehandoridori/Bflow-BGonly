@@ -25,6 +25,9 @@
 import { BaePeerMotion } from './BaeMotion.ts';
 import { officeActsPeers } from '../domain/officeActsPeers.ts';
 import type { OfficeActsPeers } from '../domain/officeActsPeers.ts';
+import type { OfficeOnce } from '../domain/officeActs.ts';
+import { OFFICE_IDLE } from '../domain/officeActsTurn.ts';
+import type { OfficeDoing } from '../domain/officeActsTurn.ts';
 import type { ClubInvite } from '../club/clubInvite.ts';
 import { OFFICE_TEXEL } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeProp } from '../../../shared/officeLayout.ts';
@@ -37,7 +40,7 @@ import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts'
 import type { OfficeGrid } from '../domain/officeGrid.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import {
-  applyOfficeMove, createOfficeRemote, officeRemoteAt, officeRemoteGoing, officeSeatsByOwner, officeShownAs, rerouteOfficeRemote, stepOfficeRemote,
+  applyOfficeMove, createOfficeRemote, officeRemoteAt, officeRemoteGoing, officeRemoteRunning, officeRemoteStopped, officeSeatsByOwner, officeShownAs, rerouteOfficeRemote, stepOfficeRemote,
 } from '../domain/officeRemote.ts';
 import type { OfficeRemote } from '../domain/officeRemote.ts';
 import { OFFICE_FACINGS, officeArtFromPalette, officeDefaultPaletteFor } from '../domain/officeSprite.ts';
@@ -85,6 +88,8 @@ export interface OfficePeopleOptions {
   chairPose?(id: string): OfficePose | null;
   /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
   emberOf?(id: string): number | null;
+  /** 걷기 · 앉기 말고 그 사람이 지금 하고 있는 일(그린 동작을 고르는 데만 쓴다 — domain/officeActsTurn.ts). */
+  doingOf?(id: string): Pick<OfficeDoing, 'scene' | 'jump' | 'smoking'>;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
   project(x: number, y: number, z: number, up: number, bounds?: DOMRect): { x: number; y: number } | null;
   /** 무대 위에 늘 떠 있는 것들(위쪽 단추 줄 · 공기 표시 · 날씨 · 접어 둔 대기실)의 자리(브라우저 좌표). 파티 구함과 말풍선이 그 밑에 깔리지 않게 비킨다. */
@@ -517,11 +522,10 @@ export class OfficePeople {
       if (acts && link) link.motion ??= new BaePeerMotion(() => this.options.wake?.());
       const motion = link ? link.motion : acts ? one.own ??= new BaePeerMotion(() => this.options.wake?.()) : undefined;
       if (one.motion !== motion) { one.motion?.reset(); one.motion = motion; }
-      // 의자에 있으면(끌려가는 의자도) 앉아 있기, 가만히 서 있으면 서 있기. 들리거나 구르거나 들썩이는 동안에는 재생하지 않는다.
-      const state = one.seated && (!pose || pose === chair) ? 'seat' : at.moving ? 'moving' : pose || one.seated || lift ? 'busy' : 'idle';
-      if (scene.showPerson(one.person, motion?.step(one.person, one.source, state, glass, reduce, acts) ?? null)) changed = true;
+      const doing = { ...OFFICE_IDLE, ...(remote ? this.options.doingOf?.(id) : null), moving: at.moving, running: !!remote && officeRemoteRunning(remote), seated: one.seated };
+      if (scene.showPerson(one.person, motion?.step(one.person, one.source, doing, glass, reduce, acts) ?? null)) changed = true;
       const ember = remote ? this.options.emberOf?.(id) ?? null : null;
-      scene.smokePerson(one.person, ember);
+      scene.smokePerson(one.person, ember, motion?.smokes);
       const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
@@ -619,6 +623,15 @@ export class OfficePeople {
   hop(id: string): void {
     const one = this.stood.get(id);
     if (one) one.hop = OFFICE_HOP_SECONDS;
+  }
+
+  /**
+   * 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다. standing: 서서 하는 일이다 — 섰다고 알려 왔는데 우리 화면에서만
+   * 아직 걷는 중이면 멈출 때까지 잠깐 기다린다. 정말 걸으며 한 일이면 그 사람의 화면에서처럼 걷기에 밀려 버린다.
+   */
+  did(id: string, once: OfficeOnce, standing: boolean): void {
+    const link = this.here().get(id);
+    this.stood.get(id)?.motion?.did(once, standing && !!link && officeRemoteStopped(link.remote));
   }
 
   private speak(id: string, text: string, short: boolean): boolean {

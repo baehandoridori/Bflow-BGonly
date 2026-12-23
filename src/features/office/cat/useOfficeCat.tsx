@@ -140,7 +140,7 @@ function CatNotebook({ home, stage, me, owner, nameOf, artOf, say, onClose }: { 
         mood: seen.feeling, doing: seen.doing, memory: memory.state,
         top: memory.top.map(({ id }) => ({ id, name: nameOf(id) || '동료', me: id === me })),
         stage: bond, points, next: bond === 5 ? null : OFFICE_CAT_STAGES[bond].points - points,
-        spilled: seen.spilled, fallen: seen.fallen, gifts: memory.gifts, tune: owner ? wanted ?? seen.tune : null,
+        spilled: seen.spilled, fallen: seen.fallen, gifts: memory.gifts, tune: owner ? wanted ?? seen.tune : null, loud: home.loud,
       }}
       paintCat={(canvas, seconds) => paintCatMood(canvas, seconds, seen.feeling)}
       paintFace={(canvas, id) => paintCatFace(canvas, id, artOf(id))}
@@ -152,6 +152,7 @@ function CatNotebook({ home, stage, me, owner, nameOf, artOf, say, onClose }: { 
         onClose();
       }}
       onTidy={() => { stage?.tidyCat(); look((n) => n + 1); }}
+      onLoud={(on) => { home.setLoud(on); if (on) stage?.chirpCat(); look((n) => n + 1); }}
       onTune={retune}
       onClose={onClose}
     />

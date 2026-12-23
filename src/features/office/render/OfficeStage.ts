@@ -93,6 +93,8 @@ import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
 import { officePlayClip } from '../domain/officeActs.ts';
+import type { OfficeOnce } from '../domain/officeActs.ts';
+import type { OfficeDoing } from '../domain/officeActsTurn.ts';
 import { officeAnimation } from '../domain/officeAnimation.ts';
 import { readOfficeRenderSettings, subscribeOfficeRenderSettings } from './officeRenderSettings.ts';
 import { TerraceGpuTimer, TerraceLoad, TerracePacer } from './terracePerformance.ts';
@@ -901,6 +903,7 @@ export class OfficeStage {
   /** 내 동작을 시작한다(Ctrl+1~4). 어항 화면에서도 부른다. 할 수 없으면 그 까닭을 돌려준다. */
   playMotion(slot:number):string|null{
     const seated=!!this.seatId;
+    if(this.iceActive)return '얼음땡이 끝난 뒤에 다시 눌러 주세요.';
     if(!this.motion||this.lab?.held||this.play?.mine().state!=='none')return '하던 동작을 마친 뒤 다시 눌러 주세요.';
     if(!this.motion.trigger(slot,seated)){
       if(!seated)return '내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.';
@@ -1493,6 +1496,7 @@ export class OfficeStage {
         return this.lab?.pose(id,p)??p;
       },
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
+      doingOf: (id) => this.doingOf(id),
     });
     this.startPlay();
     this.startCat();
@@ -2045,6 +2049,7 @@ export class OfficeStage {
       if (this.loop && u !== this.myId && this.people?.knows(u)) {
         this.fire?.lighter(u, isOfficeDummy(u), false);
         this.people.quip(u, '찰칵');
+        this.did(u, 'lighter');
         this.stir();
       }
       return;
@@ -2080,6 +2085,7 @@ export class OfficeStage {
     if (!this.gas.fart(fart)) return;
     this.people?.quip(u, '뿡~');
     if (!this.reduce) this.people?.hop(u);
+    this.did(u, 'fart');
     this.stir();
   }
 
@@ -2214,8 +2220,10 @@ export class OfficeStage {
     recordActivity(this.myId, 'fart');
     if (!this.reduce) this.hop = OFFICE_HOP_SECONDS;
     this.say('뿡~');
+    this.did(this.myId, 'fart');
     this.wake();
     this.options.onDeed?.({ v: 1, k: 'f', x: fart.x, z: fart.z, d: fart.dir, h: fart.color });
+    this.cat?.smell(fart);
     return true;
   }
 
@@ -3296,14 +3304,15 @@ export class OfficeStage {
     if (this.motion) {
       const p = this.me.mesh.position;
       const face = this.motion.tracksEyes ? this.project(p.x, p.y, p.z, 1.02) : null;
-      // 의자에 있으면(게임 탁자 · 끌려가는 의자도) 앉아 있기다. 앉은 채 들썩여도 이어진다. 꾸미는 동안에는 재생하지 않는다.
-      const editing = this.deco.getState().edit.on;
-      const state = seated && !editing && (!mine || mine === chairPose) ? 'seat'
-        : this.walker.moving || mine?.moving ? 'moving' : seated || held || mine || this.hop || editing ? 'busy' : 'idle';
+      // 의자에 있으면(게임 탁자 · 끌려가는 의자도) 앉아 있기다. 꾸미는 동안에는 그린 동작을 쓰지 않는다.
+      const doing: OfficeDoing = { ...this.doingOf(this.myId), moving: this.walker.moving || !!mine?.moving, running, seated };
+      if (this.deco.getState().edit.on) doing.scene = 'keep';
       // 그림 창고의 rev 를 넘긴다: 내 그림이 바뀌었는지는 rev 가 바뀐 때만 점으로 본다(한 장마다 보지 않는다).
       const drawn = this.art.getState();
-      if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, state, face, this.reduce, drawn.rev))) this.mustDraw = true;
+      if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, doing, face, this.reduce, drawn.rev))) this.mustDraw = true;
     }
+    // 담배 동작이 도는 동안에는 입에 물린 담배를 그리지 않는다. 연기가 나는 자리는 그대로다(stepSmoke).
+    this.scene.smokePerson(this.me, this.myEmber, this.motion?.smokes);
     // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
@@ -4133,7 +4142,25 @@ export class OfficeStage {
         this.wake();
       },
       tell: () => { this.mustTell = true; this.wake(); },
+      did: (u, act) => this.did(u, act),
     });
+  }
+
+  /**
+   * 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다. 일은 이미 일어난 뒤에 부른다 — 그림을 기다리는 일은 없다.
+   * 동료의 걸음은 우리 화면에서 조금 늦게 멈추므로, 서서 하는 일(인사 · 하이파이브 · 던지기)은 멈출 때까지 잠깐 기다려 준다(officePeople.ts 의 did).
+   */
+  private did(u: string, once: Exclude<OfficeOnce, number>): void {
+    if (u === this.myId) this.motion?.did(once);
+    else this.people?.did(u, once, once !== 'fart' && once !== 'lighter');
+  }
+
+  /** 걷기 · 앉기 말고 그 사람이 지금 하고 있는 일 — 그린 동작을 고르는 데만 쓴다(차례는 domain/officeActsTurn.ts). 모습을 정하는 poseOf 와 같은 것을 본다. */
+  private doingOf(id: string): Pick<OfficeDoing, 'scene' | 'jump' | 'smoking'> {
+    const mine = id === this.myId, smoking = mine ? this.smoking : this.smokers.burning(id, performance.now());
+    if (mine ? this.iceActive : this.icePoses.has(id)) return { scene: 'keep', jump: false, smoking };
+    const role = this.play?.roleOf(id) ?? null, lab = this.lab?.sceneOf(id, !!this.play?.poseOf(id));
+    return { scene: lab?.scene ?? (role === 'fallen' ? 'keep' : role), jump: lab?.jump ?? false, smoking };
   }
 
   private playPeople(): OfficePlayPerson[] {
@@ -4451,6 +4478,7 @@ export class OfficeStage {
     if (held === 'carried' || held === 'tumble' || fire.lit(this.myId)) return false;
     fire.lighter(this.myId, true, true);
     this.say('찰칵');
+    this.did(this.myId, 'lighter');
     this.options.onDeed?.({ v: 1, k: 'r' });
     this.wake();
     return true;
@@ -4472,7 +4500,6 @@ export class OfficeStage {
     if (this.smoking && !smokers.burning(OFFICE_SMOKE_ME, now)) { this.smoking = false; this.options.onSmoke?.(false); }
     const ember = smokers.ember(OFFICE_SMOKE_ME, now, this.reduce);
     if (ember !== this.myEmber) { this.myEmber = ember; this.mustDraw = true; }
-    if (this.me) this.scene?.smokePerson(this.me, ember);
     if (this.lab) {
       if (this.me && this.smoking) this.lab.smoke(this.me, this.builtTurn);
       for (const u of smokingPeers) {
@@ -5346,9 +5373,9 @@ export class OfficeStage {
       shows: (x, z) => scene.spaceShows(x, z), doorsBy: (at) => scene.doorsBy(at),
       self: () => {
         const { seatId } = this, id = seatId?.split('#')[0], kind = id && this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind;
-        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, ready: this.catReady() };
+        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, plays: this.plays, ready: this.catReady() };
       },
-      others: () => this.people?.spots() ?? [],
+      others: () => this.people?.spots() ?? [], gym: (id) => !!this.lab?.using(id), alarm: () => !!this.lab?.alarm,
       owner: (u) => u === OFFICE_OWNER_USER_ID, slow: () => this.livePace !== 'normal',
       send: (deed) => this.options.onDeed?.({ v: 1, ...deed }),
       things: (desk) => this.catThings(desk), floor: () => this.things.floor(),
@@ -5364,11 +5391,12 @@ export class OfficeStage {
       view: () => {
         const { elements: e } = this.camera.matrixWorld, { light, catSky: tone } = this, sun = this.terraceState.tlSun.value, tint = this.terraceState.tlSunColor.value;
         const sky: CatSky | null = tone && this.terraceOutside() ? { n: tone.n, dusk: tone.dusk, over: tone.over, sun: sun.w, sunColor: [tint.x, tint.y, tint.z] } : null;
-        return { yaw: this.shotYaw, flat: Math.hypot(e[4], e[6]) / OFFICE_CAT_FLAT, dim: light && this.lightMode !== 'off' ? light.dimLevel : 1, sky };
+        return { yaw: this.shotYaw, flat: Math.hypot(e[4], e[6]) / OFFICE_CAT_FLAT, dim: light && this.lightMode !== 'off' ? light.dimLevel : 1, sky, beam: !!this.options.terracePreview && readWeather().enabled && readWeather().blind !== 2 };
       },
       tank: (id) => this.deco.getState().deco.layout.props.find((prop) => prop.id === id) ?? null,
       swimmer: (n) => this.tankGlass?.swimmer(n) ?? null,
       reduce: () => this.reduce, calm: () => this.pace.maxFps !== undefined || this.open !== null, free: () => this.catFree(),
+      onScreen: () => this.catShows() && !this.clubActive,
       far: (at) => (officeSameRoom(this.grid, walker, at) ? Math.hypot(at.x - walker.x, at.z - walker.z) : Infinity),
       facing: (at) => { const dx = at.x - walker.x, dz = at.z - walker.z, far = Math.hypot(dx, dz), ahead = OFFICE_FACING_STEP[walker.dir]; return far < 0.45 || (dx * ahead.x + dz * ahead.z) / far >= 0.5; },
       face: (at) => { if (!this.seatId && !officeWalkerBusy(walker) && Math.hypot(at.x - walker.x, at.z - walker.z) > 0.1) { walker.dir = officeFacingFrom(at.x - walker.x, at.z - walker.z); this.wake(); } },
@@ -5406,10 +5434,10 @@ export class OfficeStage {
   private syncCat(): void {
     const { cat } = this, { edit, deco: { layout } } = this.deco.getState(), weather = readWeather();
     if (!cat || edit.on) return;
-    const shy = layout.props.flatMap(({ seat }) => (seat?.owner && (seat.owner === this.myId ? !this.plays : this.people?.refuses(seat.owner)) ? [seat.owner] : [])), key = [weather.mode, ...shy].join('|');
+    const shy = layout.props.flatMap(({ seat }) => (seat?.owner && (seat.owner === this.myId ? !this.plays : this.people?.refuses(seat.owner)) ? [seat.owner] : [])), clock = weather.live ? null : weather.minutes, key = [weather.mode, clock, ...shy].join('|');
     if (this.catFrom?.layout === layout && this.catFrom.key === key) return;
     this.catFrom = { layout, key };
-    cat.setLand(buildCatLand(layout, new Set(shy)), (at) => { const { mode } = readWeather(); return mode === 'auto' ? terraceSkyAt(at) : mode; });
+    cat.setLand(buildCatLand(layout, new Set(shy)), (at) => { const { mode } = readWeather(); return mode === 'auto' ? terraceSkyAt(at) : mode; }, clock);
   }
 
   /** 그 책상에 지금 올라가 있는 소품들과 세계의 자리(고양이가 칠 수 있는 것). */
@@ -5438,6 +5466,8 @@ export class OfficeStage {
   /** 수첩에서: 고양이 곁으로 걸어간다 · 떨어뜨린 것을 모두 제자리로 · 조절판을 바꾼다(주인). */
   visitCat(): void { this.cat?.visit(); }
   tidyCat(): void { this.cat?.tidy(); }
+  /** 수첩에서 소리를 켰다: 고양이가 짧게 대답한다. */
+  chirpCat(): void { this.cat?.chirp(); }
   tuneCat(tune: OfficeCatTune): void { this.cat?.retune(tune); }
   /** 마우스가 이름표 위에 있다(떠났다). */
   holdCatTag(over: boolean): void { this.cat?.holdTag(over); }

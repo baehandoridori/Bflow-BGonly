@@ -47,6 +47,8 @@ export interface OfficePlayOptions {
   /** 머리 위의 짧은 말('으아아' · '쿵' · '짝!' · '안녕하세요'). */
   say(u: string, text: string): void;
   note(note: OfficePlayNote): void;
+  /** 그 사람이 방금 이 일을 했다(그린 동작의 첫 칸 — 일은 이미 일어났고 그림을 기다리지 않는다). */
+  did?(u: string, act: 'hi' | 'five' | 'throw'): void;
   /**
    * 그 사람이 놀이에서 풀려나 여기에 섰다. 나면 걷기 계산의 나를 세우고 모두에게 알린다(다음 장의 움직임 소식). 남이면 걷기 계산의 그 사람을
    * 그 자리로 옮기기만 한다 — 그 사람의 PC 가 보내는 다음 소식이 올 때까지 옛 자리로 튀지 않게.
@@ -71,6 +73,9 @@ export interface OfficePose {
  */
 export type OfficeMyPlay = 'none' | 'ask' | 'carry' | 'hand' | 'carried' | 'led' | 'tumble';
 
+/** 놀이에서 그 사람의 자리: 들려 있다 · 던져져 날아간다(일어설 때까지) · 맞아서 구른다 · 들고 있다 · 손을 잡고 있다(둘 다). */
+export type OfficePlayRole = 'carried' | 'flung' | 'fallen' | 'carry' | 'hand';
+
 export interface OfficePlayApi {
   /** 남의 일 하나(a · y · l · t 만 본다). from 은 보낸 사람의 계정 id. */
   hear(from: string, deed: OfficeLiveDeed): void;
@@ -93,6 +98,7 @@ export interface OfficePlayApi {
   step(dt: number, reduce: boolean): { busy: boolean; changed: boolean };
   mine(): { state: OfficeMyPlay; who: string | null };
   poseOf(u: string): OfficePose | null;
+  roleOf(u: string): OfficePlayRole | null;
   /** 새로 들어온 사람이 있다: 내가 들려 있거나 이끌려 가는 중이면 그 사실을 한 번 더 알린다. */
   greet(): void;
   /** 통로가 끊겼거나 창이 가려졌거나 사무실을 떠난다: 모두 제자리에 내려놓는다(보낼 수 있으면 놓았다고 알린다). */

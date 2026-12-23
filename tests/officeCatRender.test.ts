@@ -188,14 +188,14 @@ test('머리 위의 표시는 때가 되면 떠올랐다 사라지고, 자는 �
 
 test('앞 장과 같으면 다시 그리지 않고, 없어지면 한 번만 알린다', () => {
   const sprite = new CatSprite(createOfficeFineView()), posed = catPose(shown(), SENSE);
-  const view = (x: number, bits: CatView['bits'] = []): CatView => ({ cat: { x, y: 0, z: 4, ground: 0, alpha: 1, posed, look: CAT_PLAIN }, bits, flat: 1 });
+  const view = (x: number, bits: CatView['bits'] = []): CatView => ({ cat: { x, y: 0, z: 4, ground: 0, alpha: 1, posed, look: CAT_PLAIN }, bits, box: null, ray: null, flat: 1 });
   assert.equal(sprite.visible, false);
   assert.equal(sprite.show(view(3)), true); assert.equal(sprite.visible, true); assert.equal(sprite.glowing, false);
   assert.equal(sprite.show(view(3)), false, '같은 모습');
   assert.equal(sprite.show(view(3.01)), true, '자리가 달라졌다');
   assert.equal(sprite.show(view(3.01, [{ art: 'emote.heart', x: 3, y: 0, z: 4 }])), true);
   assert.equal(sprite.group.children.filter((child) => child.visible).length, 3, '몸 · 그림자 · 하트');
-  assert.equal(sprite.show({ cat: null, bits: [], flat: 1 }), true); assert.equal(sprite.visible, false);
+  assert.equal(sprite.show({ cat: null, bits: [], box: null, ray: null, flat: 1 }), true); assert.equal(sprite.visible, false);
   assert.equal(sprite.show(null), false);
   assert.equal(sprite.frames.drawn, 1);
   const dark = view(3);

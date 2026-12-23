@@ -8,6 +8,7 @@ import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
 import { decodeOfficeEyes, eyesPixels } from '../src/features/office/domain/eyeStore.ts';
 import type { OfficeEyes } from '../src/features/office/domain/eyeStore.ts';
 import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimation.ts';
+import { OFFICE_IDLE } from '../src/features/office/domain/officeActsTurn.ts';
 import { officeGlassGaze } from '../src/features/office/domain/officeAquarium.ts';
 import { packOfficeMotion } from '../src/features/office/domain/officeMotion.ts';
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
@@ -115,9 +116,9 @@ test('다른 공간에 있어 사무실 화면에 없는 동료도 어항을 보
   const peer = new BaePeerMotion(() => {});
   peer.receive({ v: 1, k: 'm', p: await packOfficeMotion(decodeOfficeEyes(null), store.getState().slots), a: 1, g: 12 });
   store.dispose();
-  for (let i = 0; i < 60 && !peer.through('D0', -1); i++) { await new Promise((done) => setTimeout(done, 10)); peer.step(person, art, 'idle', true); }
+  for (let i = 0; i < 60 && !peer.through('D0', -1); i++) { await new Promise((done) => setTimeout(done, 10)); peer.step(person, art, OFFICE_IDLE, true); }
   assert.equal(peer.through('D0', -1)!.pixels.data[0], 91);
-  assert.equal(peer.step(person, art, 'idle'), null);
+  assert.equal(peer.step(person, art, OFFICE_IDLE), null);
   assert.equal(peer.through('D0', -1), null, '어항을 닫으면 화면에 없는 사람은 예전처럼 쉰다');
   peer.stop();
 });

@@ -21,6 +21,13 @@ test('고양이 소식: 아는 칸만 남기고, 하나라도 어긋나면 버�
   assert.equal('u' in (parseOfficeDeed({ ...base, u: 'user-b' }) ?? {}), false, '다시 알리는 것이 아니면 처음 한 사람은 보낸 사람이다');
 });
 
+test('고양이 소식: 방구 묻기와 자리 뺏기도 같은 칸에 담긴다', () => {
+  const near = { ...base, y: 0.48 };
+  assert.deepEqual(parseOfficeDeed({ ...base, a: 'bury', to: [4.504, 2] }), { ...base, a: 'bury', to: [4.5, 2] });
+  assert.deepEqual(parseOfficeDeed({ ...base, a: 'seat', p: 'chair-1', w: 180, to: [9, 9] }), { ...base, a: 'seat', p: 'chair-1', w: 180, to: [9, 9] });
+  assert.deepEqual(parseOfficeDeed({ ...near, a: 'seat', p: 'chair-1', m: 1, w: 20, to: [3, 3] }), { ...near, a: 'seat', p: 'chair-1', m: 1, w: 20, to: [3, 3] });
+});
+
 test('고양이 소식: 기준점이 아닌 넷', () => {
   const of = [['user-a', 'mug', 0, 1], ['user-b', 'pot', -2, 3]], head = { v: 1, k: 'd' };
   assert.deepEqual(parseOfficeDeed({ ...head, a: 'pat', x: 1 }), { ...head, a: 'pat' });

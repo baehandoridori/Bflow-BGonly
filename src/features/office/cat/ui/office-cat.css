@@ -8,6 +8,8 @@
 .office-cat :is(p, dl, dd, h3) { margin:0; }
 .office-cat :is(ol, ul) { margin:0; padding:0; list-style:none; }
 .office-cat .is-soft { color:rgb(var(--color-text-secondary)); font-weight:400; }
+/* 제목 옆의 소리 단추: 켜고 끌 때 폭이 흔들리지 않는다(두 글의 길이가 같다). */
+.office-deco-btn.office-cat-loud { display:inline-flex; align-items:center; gap:5px; }
 
 /* ── 위: 왼쪽에 고양이, 오른쪽에 지금과 사이 ── */
 .office-cat-page { display:grid; grid-template-columns:150px minmax(0, 1fr); gap:18px; padding:16px; }
