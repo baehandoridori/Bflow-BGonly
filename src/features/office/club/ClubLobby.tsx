@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Footprints, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, X } from 'lucide-react';
+import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Footprints, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, Wind, X } from 'lucide-react';
 import { CLUB_LIMIT, clientId, freezeTricks, gameNotes, games, hunterLegacyNote, leaveWord, practicePlayers, seatColors, minPlayers, tricksLegacyNote } from './rooms';
 import type { ClubGame, ClubRoom, HunterPick, RoomCommand } from './rooms';
 import { GameMini } from './GameMini';
@@ -24,7 +24,13 @@ interface Props {
   plain?: readonly string[];
   /** 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — v1.170.0). */
   fold?: () => void;
+  /**
+   * 미친놈들 아케이드(시험판)를 연다. 주지 않으면 칸이 보이지 않고 로비는 예전 그대로다. 서버도 방 목록도 쓰지 않는 게임이라 games 에 넣지
+   * 않고 따로 고른다(전용 방은 crazy/ui/CrazyGame.tsx).
+   */
+  crazy?: (order: { title: string; max: number; quick: boolean }) => void;
 }
+const CRAZY = '미친놈들 아케이드';
 /** 술래 고르기의 칸: 방장(나) · 무작위 · 참가자 한 사람. 옛 앱이 낀 방은 방장으로 묶고 까닭을 보인다(끄지 않고 aria-disabled). */
 function HunterPicker({ room, value, set, legacy }: { room: ClubRoom; value: HunterPick; set: (pick: HunterPick) => void; legacy: readonly string[] }) {
   const locked = legacy.length > 0;
@@ -87,27 +93,29 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
   </section>;
 }
 
-export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], plain = [], fold }: Props) {
+export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], plain = [], fold, crazy }: Props) {
   const [game, setGame] = useState<ClubGame>(room?.game ?? 'chess');
   // 바로 시작하는 얼음땡 연습 판의 술래: 나 · 무작위 · 첫 연습 상대.
   const [practiceHunter, setPracticeHunter] = useState<HunterPick>('host');
   const [title, setTitle] = useState('');
   const [max, setMax] = useState(room?.max ?? games[game].max);
-  const min=minPlayers(room?.game??game);
+  const [wild, setWild] = useState(false); // 미친놈들 아케이드를 골랐나. 그동안 game 은 처음 값이라 얼음땡의 칸이 뜨지 않는다.
+  const min=wild&&!room?2:minPlayers(room?.game??game), most=wild?8:games[game].max;
   const missing=room?min-room.players.length:0;
   if (room && room.phase !== 'waiting') return null;
   const host = room?.host === clientId;
-  const fallback = games[game].name + ' 한 판';
+  const fallback = (wild ? CRAZY : games[game].name) + ' 한 판';
   const selectGame = (next: ClubGame) => {
-    if (next === game) return;
+    if (next === game && !wild) return;
+    setWild(false);
     setGame(next);
     setMax(games[next].max);
   };
-  const create = (quick: boolean) => send({type:'create', game, title:title.trim() || fallback, max, quick,
+  const create = (quick: boolean) => wild ? crazy?.({title:title.trim() || fallback, max, quick}) : send({type:'create', game, title:title.trim() || fallback, max, quick,
     ...(quick && game === 'freeze' && practiceHunter !== 'host' ? { hunter: practiceHunter } : {})});
   // 바로 시작하는 연습 판의 연습 상대 수(나를 뺀 사람 수). 얼음땡은 정원을 따르되 정원이 더 커도 4명까지다.
-  const practice = practicePlayers(game, max) - 1;
-  const fixedMax = games[game].max === 2;
+  const practice = wild ? max - 1 : practicePlayers(game, max) - 1;
+  const fixedMax = most === 2;
   return (
     <aside className="club-lobby" aria-label="게임 로비" data-office-keys="">
       <header className="cl-head">
@@ -122,7 +130,7 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hu
           <div className="cl-setup">
             <div className="cl-grid" role="group" aria-label="게임 선택">
               {mainGames.map(key => {
-                const item = games[key], selected = key === game;
+                const item = games[key], selected = key === game && !wild;
                 return (
                   <button key={key} type="button" className="cl-card" aria-pressed={selected} aria-label={item.name} title={item.name+' '+item.hint+' · '+(item.max===2?'2':minPlayers(key)+'–'+item.max)+'인'+(gameNotes[key]?' · '+gameNotes[key]:'')}
                     onClick={() => selectGame(key)}>
@@ -133,12 +141,19 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hu
                   </button>
                 );
               })}
+              {crazy && <button type="button" className="cl-card" style={{gridColumn:'1/-1'}} aria-pressed={wild} aria-label={CRAZY} title={CRAZY+' · 2–8인 · 시험판'}
+                onClick={() => {if (wild) return; setGame('chess'); setWild(true); setMax(8);}}>
+                <Wind size={21} strokeWidth={1.6} aria-hidden="true" focusable="false" />
+                <b>{CRAZY}</b>
+                <small>방귀풍선으로 가두고 터뜨리기 · 이 PC 에서만 하는 시험판</small>
+                {wild && <Check size={13} strokeWidth={2.5} aria-hidden="true" />}
+              </button>}
             </div>
             <form className="cl-create" onSubmit={e=>{e.preventDefault();create(false)}}>
               <label>방 제목<input value={title} maxLength={20} onChange={e=>setTitle(e.target.value)} placeholder={fallback} /></label>
               <label>정원
                 <select value={max} aria-disabled={fixedMax||undefined} onChange={e=>{if(fixedMax)return;setMax(Number(e.target.value))}}>
-                  {Array.from({length:games[game].max-min+1}, (_,i)=><option key={i} value={i+min}>{i+min}명</option>)}
+                  {Array.from({length:most-min+1}, (_,i)=><option key={i} value={i+min}>{i+min}명</option>)}
                 </select><ChevronDown size={14}/>
               </label>
               {game === 'freeze' && <label className="cl-wide">연습 판의 술래

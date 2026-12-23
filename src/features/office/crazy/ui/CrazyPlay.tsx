@@ -1,0 +1,269 @@
+/**
+ * 판 화면(설계 §7.3): 가운데 판을 크게, 왼쪽에 시간과 사람, 오른쪽에 내 아이템. 판은 crazyRunner.ts 가 돌리고, 여기는 보일 것이 달라졌다는 말을
+ * 들을 때만 다시 그린다. 판이 끝나 갈수록 바깥의 공기(CrazyAirLayer.tsx)가 짙어진다.
+ *
+ * 키는 창에서 먼저 받는다(capture). 멈춤 창과 결과 창이 떠 있는 동안 걷기 · 풍선 키는 판으로 가지 않는다. 다른 창으로 가면 저절로 멈춘다 —
+ * 멈추면서 누르고 있던 키를 모두 뗀 것으로 하므로 돌아왔을 때 혼자 걷지 않는다.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { ArrowLeft, FastForward, Pause, Play, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { useMotionPref } from '@/hooks/useMotionPref';
+import { createSeed } from '../../../playground/arcade/games/prng';
+import { OfficeFocusPick, isOfficeShortcutChord } from '../../domain/officeInput';
+import type { CrazySkill } from '../bots/brain';
+import { CRAZY_TEAM_NAMES, crazyHud, crazyVerdict } from '../crazyHud';
+import type { CrazyHud } from '../crazyHud';
+import { CRAZY_ITEMS } from '../crazyItems';
+import { crazyKeyNames, crazyOwnsKey, crazyPlayKey } from '../crazyKeys';
+import { flipSound } from '../crazyPrefs';
+import type { CrazyPrefs } from '../crazyPrefs';
+import { CrazyRunner } from '../crazyRunner';
+import type { CrazyPhase } from '../crazyRunner';
+import { CrazySound } from '../crazySound';
+import type { CrazyLook } from '../render/CrazyBoard';
+import type { CrazyAir } from '../render/crazyAir';
+import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
+import { gasHues } from '../render/gasHues';
+import { createCrazyMatch } from '../rules/create';
+import type { CrazySetup } from '../rules/create';
+import type { CrazyGoal } from '../rules/types';
+import { CrazyBag } from './CrazyBag';
+import { KeyHelp, useBoardFit } from './CrazyParts';
+import { CrazyFace, CrazyIcon } from './CrazyPixels';
+import { CrazyResult } from './CrazyResult';
+import { CrazyTunePanel } from './CrazyTunePanel';
+
+export interface CrazyPlayProps {
+  /** 판이 도는 동안에는 바뀌지 않는다. 새 판은 부르는 쪽이 key 를 바꿔 새로 연다. */
+  setup: CrazySetup;
+  looks: readonly CrazyLook[];
+  /** 이 키보드로 하는 사람의 자리. 첫째가 왼쪽 키다. */
+  mine: readonly number[];
+  air: CrazyAir | null;
+  /** 이미 설명한 아이템. 게임을 켜 둔 동안 처음 주운 것만 무엇을 하는지 알려 준다. */
+  known: Set<number>;
+  skill: CrazySkill;
+  onSkill(skill: CrazySkill): void;
+  prefs: CrazyPrefs;
+  onPrefs(prefs: CrazyPrefs): void;
+  /** 방으로 돌아간다(한 판 더 · 나가기). */
+  onLeave(): void;
+  /** 판이 끝난 순간(판마다 한 번). 이긴 편의 번호, 비기면 -1. */
+  onDone(winner: number): void;
+}
+
+const IDLE_NET = { second: 0, minute: 0, minutesPerDay: null };
+/** 졸음 막대 옆에 적는 거대 명훈카와의 기분. */
+const MOOD_WORD = { calm: '', cross: '짜증 났어요', flop: '자빠졌어요', sleep: '잠들었어요' } as const;
+const STATE_WORD = { on: '', caught: '갇힘', away: '', out: '탈락', won: '승리' } as const;
+/** 처음 주운 아이템의 설명이 떠 있는 시간(ms). */
+const LESSON = 3200;
+
+/** 이름 옆에 적는 것: 갇힘 · 탈락 · 승리, 아니면 남은 목숨(막대)이나 점수. 점수전이 끝나면 이긴 사람도 점수로 보인다. */
+function Standing({ hud, seat, goal }: { hud: CrazyHud; seat: number; goal: CrazyGoal }) {
+  const state = hud.states[seat], count = hud.counts[seat], timed = goal.kind === 'time';
+  if (STATE_WORD[state] && !(timed && state === 'won')) return <small>{STATE_WORD[state]}</small>;
+  if (count === null) return null;
+  if (timed) return <b data-top={(count > 0 && count === Math.max(...hud.counts.map(Number))) || undefined}>{count}</b>;
+  return <span className="cz-lives" role="img" aria-label={`목숨 ${count}개`}>{Array.from({ length: goal.count }, (_, i) => <i key={i} data-on={i < count || undefined} />)}</span>;
+}
+
+export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, prefs, onPrefs, onLeave, onDone }: CrazyPlayProps) {
+  const root = useRef<HTMLElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null), runner = useRef<CrazyRunner | null>(null), resume = useRef<HTMLButtonElement>(null), done = useRef(onDone);
+  const names = useMemo(() => looks.map((look) => look.name), [looks]);
+  const sound = useMemo(() => new CrazySound(), []), pick = useMemo(() => new OfficeFocusPick(), []);
+  const [hud, setHud] = useState(() => crazyHud(createCrazyMatch(setup), mine, names));
+  const [phase, setPhase] = useState<CrazyPhase>('ready'), [fast, setFast] = useState(false), [shout, setShout] = useState<'준비' | '시작!' | null>(null), [lesson, setLesson] = useState<number | null>(null);
+  const { reduce } = useMotionPref(), { angle, tune, volume, muted, panel } = prefs;
+
+  useEffect(() => { done.current = onDone; }, [onDone]);
+
+  // 판은 이 화면이 열릴 때 한 번 만든다.
+  useEffect(() => {
+    const run = new CrazyRunner({
+      canvas: canvas.current!, setup, looks, mine, skill, sound, onHud: setHud, onPhase: setPhase,
+      onOver: (winner) => done.current(winner),
+      onPick: (item) => { if (!known.has(item)) { known.add(item); setLesson(item); } },
+    });
+    runner.current = run; sound.toots = looks.map((look) => look.style?.toot ?? 1);
+    return () => { runner.current = null; run.dispose(); sound.dispose(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { sound.setLevel(muted ? 0 : volume); sound.wake(); }, [sound, muted, volume]);
+  useEffect(() => { runner.current?.setTune(tune); }, [tune]);
+  useEffect(() => { runner.current?.setSkill(skill); }, [skill]);
+  useEffect(() => { if (runner.current) runner.current.reduce = reduce; }, [reduce]);
+  useEffect(() => { if (runner.current) runner.current.fast = fast; }, [fast]);
+  // 빨리 감기는 구경하는 동안만이다. 판이 끝나거나 처음부터 다시 하면 꺼진다.
+  useEffect(() => { if (!hud.watching) setFast(false); }, [hud.watching]);
+  useEffect(() => {
+    if (lesson === null) return undefined;
+    const timer = setTimeout(() => setLesson(null), LESSON);
+    return () => clearTimeout(timer);
+  }, [lesson]);
+
+  // 공기는 판의 둘레에만 머물고 판이 끝나 갈수록 짙어진다. 이기면 맑아지고, 지면 판 위까지 자욱해진다.
+  const over = phase === 'over' ? runner.current?.match.over ?? null : null, tone = over && crazyVerdict(runner.current!.match, mine, names).tone, won = tone === 'win', lost = tone === 'lose';
+  const surround = useCallback(() => {
+    if (!air) return;
+    const host = root.current!, a = host.getBoundingClientRect(), { left, top, width, height } = frame.current!.getBoundingClientRect(), half = lost ? 0.5 : 0;
+    air.around({ x: 0, y: 0, w: host.clientWidth, h: host.clientHeight }, { x: left - a.left + width * half, y: top - a.top + height * half, w: width * (1 - 2 * half), h: height * (1 - 2 * half) });
+  }, [air, lost]);
+  useEffect(() => { runner.current?.setAngle(angle); }, [angle]);
+  useBoardFit(table, frame, setup.map, angle, (width) => { runner.current?.resize(width); surround(); });
+  useEffect(surround, [surround]);
+  useEffect(() => { if (air) air.level = won ? 0 : lost ? 0.8 : hud.air; }, [air, hud.air, won, lost]);
+  // 진 판은 이긴 쪽의 방귀로 물든다. 다시 하거나 방으로 가면 내 색으로 돌아온다.
+  const foe = lost ? runner.current!.match.players.findIndex((p) => p.team === over!.winner) : -1;
+  useEffect(() => {
+    if (!air || foe < 0) return undefined;
+    const picks = looks.map((look) => look.style?.hue ?? 0);
+    air.dye(gasHues(runner.current!.match, picks)[foe]);
+    return () => air.dye(picks[mine[0]]);
+  }, [air, foe]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toBoard = useCallback(() => { root.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (phase === 'paused') resume.current?.focus({ preventScroll: true }); else if (phase === 'ready') toBoard(); }, [phase, toBoard]);
+  useEffect(() => {
+    if (phase !== 'play') { setShout(phase === 'ready' ? '준비' : null); return undefined; }
+    if (air) {
+      const a = root.current!.getBoundingClientRect(), b = frame.current!.getBoundingClientRect();
+      setShout(null); air.write('시작!', b.left - a.left + b.width / 2, b.top - a.top + b.height / 2, Math.min(b.width * 0.26, b.height * 0.36), 0.22);
+      return undefined;
+    }
+    setShout('시작!');
+    const timer = setTimeout(() => setShout(null), 650);
+    return () => clearTimeout(timer);
+  }, [phase, air]);
+
+  // 다른 창으로 가거나 창이 가려지면 멈춘다. 방에서 3 · 2 · 1 을 세는 사이에 떠났으면 멈춘 채로 열린다.
+  useEffect(() => {
+    const away = () => runner.current?.pause(), hidden = () => { if (document.hidden) away(); };
+    if (document.hidden || !document.hasFocus()) away();
+    window.addEventListener('blur', away); document.addEventListener('visibilitychange', hidden);
+    return () => { window.removeEventListener('blur', away); document.removeEventListener('visibilitychange', hidden); };
+  }, []);
+
+  const again = () => runner.current?.restart(createSeed());
+  const toggle = () => { if (phase === 'paused') runner.current?.resume(); else runner.current?.pause(); };
+
+  /** 받은 키면 참. */
+  const press = (code: string, repeat: boolean): boolean => {
+    const key = crazyPlayKey(code, phase, hud.watching);
+    if (key === null) return false;
+    if (key === 'board') return runner.current!.keys.down(code);
+    if (repeat) return true;
+    if (key === 'room') onLeave();
+    if (key === 'hold') toggle();
+    if (key === 'angle') onPrefs({ ...prefs, angle: angle === 'a' ? 'b' : 'a' });
+    if (key === 'fast') setFast(!fast);
+    return true;
+  };
+  const latest = useRef(press);
+  useEffect(() => { latest.current = press; });
+  useEffect(() => {
+    const focused = (e: FocusEvent) => pick.enter(e.target as HTMLElement);
+    const down = (e: KeyboardEvent) => {
+      const at = document.activeElement as HTMLElement | null;
+      sound.wake();
+      if (isOfficeShortcutChord(e) || !crazyOwnsKey(e.code, at, pick.byKeyboard(at)) || !latest.current(e.code, e.repeat)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+    };
+    const up = (e: KeyboardEvent) => runner.current?.keys.up(e.code);
+    document.addEventListener('focusin', focused);
+    window.addEventListener('keydown', down, true); window.addEventListener('keyup', up, true);
+    return () => {
+      document.removeEventListener('focusin', focused);
+      window.removeEventListener('keydown', down, true); window.removeEventListener('keyup', up, true);
+    };
+  }, [pick, sound]);
+
+  const report = useCallback(() => runner.current?.net.report() ?? IDLE_NET, []);
+  const { goal = { kind: 'lives', count: 1 } } = setup, timed = goal.kind === 'time', team = setup.mode === 'team', groups = team ? ([0, 1] as const).map((side) => setup.players.flatMap((p, seat) => (p.team === side ? [seat] : []))) : [setup.players.map((_, seat) => seat)];
+  const people = mine.length, colorOf = (seat: number) => { const { team: side, spot = seat } = setup.players[seat]; return team ? CRAZY_TEAM_COLORS[side] : CRAZY_SEAT_COLORS[spot]; };
+  const keys = <KeyHelp names={mine.map((seat) => names[seat])} />, taught = lesson === null ? null : CRAZY_ITEMS.get(lesson)!;
+  return (
+    <section className="cz-screen cz-play" data-pair={people > 1 || undefined} data-tuner={panel || undefined} data-over={over ? true : undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
+      <div className="cz-west">
+        <div className="cz-head">
+          <button type="button" className="cz-quiet" onClick={onLeave}><ArrowLeft size={15} aria-hidden="true" />방으로</button>
+          <div className="cz-clock" data-hurry={hud.clock.hurry || undefined}><span>{hud.clock.label}</span>{hud.clock.time && <b>{hud.clock.time}</b>}</div>
+        </div>
+        {hud.boss && (
+          <section className="cz-plate cz-nap" data-mood={hud.boss.mood} style={{ '--part': hud.boss.part } as CSSProperties}>
+            <h3>거대 명훈카와<small>{MOOD_WORD[hud.boss.mood]}</small></h3>
+            <div role="meter" aria-label="졸음" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(hud.boss.part * 100)}><i /></div>
+            <p><span>졸음</span><b>{Math.floor(hud.boss.part * 100)}%</b></p>
+          </section>
+        )}
+        <section className="cz-plate cz-folks" aria-label="사람">
+          {groups.map((seats, side) => (
+            <div key={side} className="cz-group" style={team ? { '--who': CRAZY_TEAM_COLORS[side as 0 | 1] } as CSSProperties : undefined}>
+              {team && <h3>{CRAZY_TEAM_NAMES[side as 0 | 1]}{timed ? <b>{hud.sums![side]}</b> : <small>{hud.sums ? `목숨 ${hud.sums[side]}개` : `${seats.filter((seat) => hud.states[seat] !== 'out').length}명 남음`}</small>}</h3>}
+              <ul>
+                {seats.map((seat) => (
+                  <li key={seat} data-state={hud.states[seat]} data-mine={mine.includes(seat) || undefined} title={names[seat]} style={{ '--who': colorOf(seat), '--breath': hud.breath[seat] } as CSSProperties}>
+                    <CrazyFace art={looks[seat].art} /><span>{names[seat]}</span><Standing hud={hud} seat={seat} goal={goal} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+        {(hud.tips.length > 0 || hud.watching) && (
+          <div className="cz-aside" role="status">
+            {hud.tips.map((tip) => <p key={tip} className="cz-note">{tip}</p>)}
+            {hud.watching && <button type="button" aria-pressed={fast} onClick={() => setFast(!fast)}><FastForward size={15} aria-hidden="true" />네 배로 빨리 감기<kbd>F</kbd></button>}
+          </div>
+        )}
+      </div>
+
+      <div className="cz-table" ref={table}>
+        <div className="cz-frame" ref={frame}>
+          <canvas ref={canvas} role="img" aria-label="놀이판" />
+          {shout && <span key={shout} className="cz-shout" role="status" data-air={air ? true : undefined}>{shout}</span>}
+          <div className="cz-strip" role="status">
+            {phase === 'ready' && keys}
+            {phase === 'play' && hud.alerts.map((alert) => <p key={alert} data-alert>{alert}</p>)}
+            {phase === 'play' && taught && <p key={lesson}><CrazyIcon name={taught.art} /><b>{taught.name}</b>{taught.about}</p>}
+          </div>
+        </div>
+      </div>
+
+      <div className="cz-east">
+        {hud.mine.map((one, pad) => <CrazyBag key={one.seat} one={one} keys={crazyKeyNames(people, pad)} name={people > 1 ? names[one.seat] : null} color={colorOf(one.seat)} />)}
+        <span className="cz-spring" />
+        <div className="cz-tools">
+          <button type="button" className="cz-quiet" title={`${CRAZY_ANGLES[angle].name} 보기 — 누르거나 V 를 누르면 바뀌어요`} onClick={() => onPrefs({ ...prefs, angle: angle === 'a' ? 'b' : 'a' })}>각도 {angle.toUpperCase()}</button>
+          <button type="button" className="cz-quiet" aria-label={muted ? '소리 켜기' : '소리 끄기'} title={muted ? '소리 켜기' : '소리 끄기'} onClick={() => onPrefs(flipSound(prefs))}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+          <button type="button" className="cz-quiet" aria-pressed={panel} aria-label="규칙 조절판" title="규칙 조절판" onClick={() => onPrefs({ ...prefs, panel: !panel })}><SlidersHorizontal size={16} /></button>
+          <button type="button" className="cz-quiet" aria-disabled={phase === 'over' || undefined} aria-label={phase === 'paused' ? '이어 하기' : '멈춤'} title={phase === 'paused' ? '이어 하기 — Esc' : '멈춤 — Esc'} onClick={toggle}>{phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}</button>
+        </div>
+      </div>
+
+      {panel && (
+        <CrazyTunePanel
+          tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} boss={hud.boss !== null} skill={skill} onSkill={onSkill} report={report} onRelease={toBoard}
+          onGive={(items, times) => runner.current?.give(items, times)} onCloseIn={timed ? null : () => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
+        />
+      )}
+      {phase === 'paused' && (
+        <div className="cz-cover">
+          <div className="cz-card cz-pause" role="dialog" aria-label="잠깐 멈췄어요">
+            <h2>잠깐 멈췄어요</h2>
+            <div className="cz-rows">
+              <button type="button" className="cz-prime" ref={resume} onClick={toggle}>이어 하기<kbd>Esc</kbd></button>
+              <button type="button" onClick={again}>처음부터 다시</button>
+              <button type="button" onClick={onLeave}>방으로</button>
+            </div>
+            <label className="cz-volume">소리<input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} aria-label="소리 크기" onChange={(e) => onPrefs({ ...prefs, volume: Number(e.target.value), muted: Number(e.target.value) === 0 })} /></label>
+            {keys}
+          </div>
+        </div>
+      )}
+      {over && <CrazyResult match={runner.current!.match} looks={looks} mine={mine} onRoom={onLeave} onAgain={again} />}
+    </section>
+  );
+}

@@ -67,6 +67,14 @@ export function canAccessOffice(
 }
 
 /**
+ * 미친놈들 아케이드(사무실 게임방의 시험판 — docs/superpowers/specs/2026-12-22-crazy-arcade-design.md). v1.180.0 부터 게임방에 들어온 사람이면
+ * 누구에게나 칸이 보인다 — 게임방은 사무실 안에 있어 canAccessOffice 를 지난 사람만 온다. 다시 닫을 때는 여기만 거짓으로 바꾼다.
+ */
+export function canPlayCrazyArcade(): boolean {
+  return true;
+}
+
+/**
  * 사무실 꾸미기(가구 놓기, 방 색 바꾸기). 3단계에 관리자와 '꾸미기 담당' 명단으로 넓히기 전까지는 한솔 계정만 참이다.
  * 2단계의 시험 계정은 사무실에 들어오지만 꾸미지는 못한다. 꾸미기를 여는 조건은 이 함수 하나로 모은다.
  */

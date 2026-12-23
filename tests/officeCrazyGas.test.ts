@@ -1,0 +1,179 @@
+// 방귀 유체: 규칙의 위험한 칸과 그림이 어긋나지 않는지(설계 §9). 그래픽카드 쪽은 앱 엔진에서 눈으로 본다 — 두 계산이 같은 흐름표를 읽는다.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { airDot } from '../src/features/office/crazy/render/crazyAir.ts';
+import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
+import { CpuGas } from '../src/features/office/crazy/render/gasCpu.ts';
+import { CRAZY_HUES } from '../src/features/office/crazy/crazyStyles.ts';
+import { BANDS, GAS_TABLE, RAINBOW, gasColors, gasHues, gasSwatch, gasTable } from '../src/features/office/crazy/render/gasHues.ts';
+import { crazyGasField, readGasField } from '../src/features/office/crazy/render/gasShapes.ts';
+import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
+import { gasNow, startClosing } from '../src/features/office/crazy/rules/gas.ts';
+import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
+import { BLOCK, CRAZY_CELLS, GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
+import { arena, block, put, run } from './helpers/crazyMatch.ts';
+
+/** 흐름표의 한 칸을 읽기 좋게. */
+const at = (match: CrazyMatch, x: number, z: number) => {
+  const field = readGasField(match, crazyGasField()), i = cellOf(x, z) * 4;
+  return { kind: field.state[i + 1], age: field.state[i + 2], flow: [field.flow[i], field.flow[i + 1]], along: field.flow[i + 2], reach: field.flow[i + 3] };
+};
+
+test('흐름표의 칸은 규칙의 위험한 칸과 꼭 같다 — 줄기 · 응가 · 조여 옴 · 창문 · 거대 명훈카와', () => {
+  const field = crazyGasField(), seen = new Set<number>();
+  for (let seed = 1; seed <= 4; seed++) {
+    const tune = { ...CRAZY_TUNE, poopFrom: 0, poopStew: 0.5, itemChance: 1, closeAt: 15, closeGap: 3 };
+    const match = createCrazyMatch({ seed, mode: seed === 4 ? 'boss' : 'solo', map: 'terrace', tune, players: Array.from({ length: 8 }, () => ({ team: 0, kit: 'poop' as const })) });
+    const bots = match.players.map((_, seat) => createCrazyBot(seat, { skill: 2, seed: seed * 40 + seat }));
+    while (!match.over && match.tick < 1900) {
+      stepCrazy(match, bots.map((bot) => bot.think(match)));
+      if (match.tick % 7) continue;
+      const rule = gasNow(match);
+      readGasField(match, field);
+      for (let cell = 0; cell < CRAZY_CELLS; cell++) {
+        assert.equal(field.state[cell * 4 + 1], rule[cell], `씨앗 ${seed} 틱 ${match.tick} 칸 ${cell}`);
+        assert.equal(field.state[cell * 4], match.blocks[cell] === BLOCK.none ? 0 : 1);
+        if (rule[cell]) seen.add(rule[cell]);
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), [GAS.jet, GAS.poop, GAS.close, GAS.puff, GAS.slam].sort());
+});
+
+test('줄기는 가운데에서 바깥으로 흐른다', () => {
+  const match = arena(2);
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  match.balloons.push({ id: match.nextId++, owner: 0, x: 6, z: 6, from: 0, at: 1, reach: 3, pass: 0 });
+  block(match, 6, 4, BLOCK.wall);
+  run(match, 7);
+  assert.deepEqual(at(match, 8, 6), { kind: GAS.jet, age: Math.fround(0.1), flow: [1, 0], along: 2, reach: 3 });
+  assert.deepEqual(at(match, 6, 5).flow, [0, -1]);
+  assert.equal(at(match, 6, 5).reach, 1); // 벽에 막힌 쪽은 거기까지
+  assert.deepEqual(at(match, 6, 6).flow, [0, 0]);
+  assert.equal(at(match, 6, 4).kind, GAS.none);
+});
+
+/** 판을 한 틱씩 돌리며 유체도 같이 흘린다. */
+const flow = (match: CrazyMatch, gas: CpuGas, ticks: number) => { for (let i = 0; i < ticks; i++) { run(match, 1); gas.step(1 / 60, match); } };
+
+test('거대 명훈카와가 떨어진 둘레의 방귀는 몸에서 바깥으로 흐르고, 몸 속에는 없다', () => {
+  const match = arena(1, { mode: 'boss' }), boss = match.boss!, gas = new CpuGas();
+  put(match, 0, 0, 12);
+  match.tune.poopFrom = 99; // 아직 아무도 노리지 않아 제자리에서 뛴다
+  Object.assign(boss, { until: 1, hops: 1 });
+  flow(match, gas, 1);
+  flow(match, gas, boss.until - match.tick + 12);
+  assert.deepEqual([at(match, 9, 6).kind, at(match, 9, 6).flow], [GAS.slam, [2, 0]]);
+  assert.deepEqual(at(match, 5, 4).flow, [-2, -2]);
+  for (const [x, z] of [[9, 6], [5, 4], [7, 8]]) assert.ok(gas.density(cellOf(x, z)) > 0.35, `${x},${z}: ${gas.density(cellOf(x, z))}`);
+  assert.equal(gas.density(cellOf(7, 6)), 0);
+});
+
+test('위험한 동안은 칸이 차 있고, 위험이 끝나면 금세 옅어지고, 블록 속에는 없다', () => {
+  const match = arena(2), gas = new CpuGas();
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  block(match, 9, 7, BLOCK.wall);
+  match.balloons.push({ id: match.nextId++, owner: 0, x: 7, z: 6, from: 0, at: 1, reach: 4, pass: 0 });
+  flow(match, gas, 13); // 터지고 0.2초
+  const hot = [...gasNow(match)].flatMap((kind, cell) => (kind ? [cell] : []));
+  assert.equal(hot.length, 17);
+  for (const cell of hot) assert.ok(gas.density(cell) > 0.3, `${cell}: ${gas.density(cell)}`);
+  assert.equal(gas.density(cellOf(9, 7)), 0);
+  assert.ok(gas.density(cellOf(3, 2)) < 0.02);
+  flow(match, gas, 18);
+  assert.equal(match.jets.length, 0);
+  flow(match, gas, 36); // 끝나고 0.6초
+  for (const cell of hot) assert.ok(gas.density(cell) < 0.12, `${cell}: ${gas.density(cell)}`);
+});
+
+test('응가 가스와 조여 온 방귀는 끝날 때까지 짙다', () => {
+  const match = arena(2), gas = new CpuGas();
+  put(match, 0, 7, 6); put(match, 1, 7, 7);
+  match.players[1].team = 1;
+  match.poops.push({ id: match.nextId++, owner: 0, x: 11, z: 9, from: 1, stink: 10, spread: 72, until: 200, cracked: false, pass: 0 });
+  match.blocks[cellOf(11, 9)] = BLOCK.poop;
+  startClosing(match);
+  flow(match, gas, 170);
+  const rule = gasNow(match);
+  assert.equal(rule[cellOf(12, 9)], GAS.poop); assert.equal(rule[cellOf(0, 5)], GAS.close);
+  for (const [x, z] of [[12, 9], [10, 8], [13, 11], [0, 5], [14, 0], [6, 12]]) assert.ok(gas.density(cellOf(x, z)) > 0.35, `${x},${z}: ${gas.density(cellOf(x, z))}`);
+  gas.reset();
+  assert.equal(gas.density(cellOf(0, 5)), 0);
+});
+
+/** 사람 눈에 보이는 밝기(0~1). */
+const light = ([r, g, b]: readonly number[]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+
+test('어느 색 방귀든 밝은 것부터 네 단이고, 단마다의 밝기가 초록 방귀와 비슷하다 — 색 때문에 덜 위험해 보이지 않게', () => {
+  assert.equal(GAS_TABLE.length, 15); // 초록 · 분홍 · 보라 · 불 · 무지개(자리만) · 파랑 팀 · 빨강 팀, 그리고 무지개의 띠 여덟
+  const green = GAS_TABLE[0].map(light);
+  for (const [i, tones] of GAS_TABLE.entries()) {
+    const steps = tones.map(light);
+    assert.equal(steps.length, 4);
+    for (let n = 1; n < 4; n++) assert.ok(steps[n] < steps[n - 1] - 0.08, `${i}: ${steps.map((v) => v.toFixed(2))}`);
+    steps.forEach((step, n) => assert.ok(Math.abs(step - green[n]) < 0.2, `${i} ${n}: ${step.toFixed(2)} ${green[n].toFixed(2)}`));
+  }
+  // 무지개는 자리에 따라 여덟 띠를 돈다.
+  assert.deepEqual(Array.from({ length: 16 }, (_, i) => gasTable(RAINBOW, i / 8 - 1)), [...Array(2)].flatMap(() => [7, 8, 9, 10, 11, 12, 13, 14]));
+  assert.equal(gasTable(2, 0.9), 2);
+  assert.ok(gasColors(1).length === 3 && gasColors(RAINBOW).length === 8 && [...gasColors(1), ...gasColors(RAINBOW)].every((hex) => /^#[0-9a-f]{6}$/.test(hex)));
+});
+
+test('팀전에서는 고른 색보다 팀 색이 먼저다', () => {
+  assert.deepEqual(gasHues(arena(3), [2, 4]), [2, 4, 0]); // 고르지 않은 사람은 초록
+  assert.deepEqual(gasHues(arena(4, { mode: 'team', teams: [0, 1, 1, 0] }), [2, 4, 1, 0]), [5, 6, 6, 5]);
+});
+
+test('방귀에는 뀐 사람의 색이 실리고, 흘러가 옅어질 때까지 그 색이다. 조여 온 방귀는 누구의 것도 아니라 초록이다', () => {
+  const match = arena(2), gas = new CpuGas(), hues = [1, 3], field = crazyGasField();
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  for (const [owner, x] of [[0, 3], [1, 11]]) match.balloons.push({ id: match.nextId++, owner, x, z: 6, from: 0, at: 1, reach: 2, pass: 0 });
+  run(match, 1);
+  readGasField(match, field, hues);
+  assert.deepEqual([field.hue[cellOf(3, 6)], field.hue[cellOf(5, 6)], field.hue[cellOf(11, 4)]], [1, 1, 3]);
+  const go = (ticks: number) => { for (let i = 0; i < ticks; i++) { run(match, 1); gas.step(1 / 60, match, hues); } };
+  go(20);
+  assert.deepEqual([gas.hue(cellOf(4, 6)), gas.hue(cellOf(11, 7))], [1, 3]);
+  go(20); // 위험이 끝난 뒤의 옅은 방귀
+  assert.equal(match.jets.length, 0);
+  assert.deepEqual([gas.hue(cellOf(4, 6)), gas.hue(cellOf(11, 7))], [1, 3]);
+  startClosing(match);
+  go(140);
+  assert.equal(gasNow(match)[cellOf(0, 5)], GAS.close);
+  assert.equal(gas.hue(cellOf(0, 5)), 0);
+  gas.reset();
+  assert.equal(gas.hue(cellOf(4, 6)), 0);
+});
+
+test('무지개 방귀는 한 줄기 안에서도 여러 색이 흐른다', () => {
+  const match = arena(2), gas = new CpuGas();
+  put(match, 0, 0, 12); put(match, 1, 14, 0);
+  match.balloons.push({ id: match.nextId++, owner: 0, x: 7, z: 6, from: 0, at: 1, reach: 5, pass: 0 });
+  for (let i = 0; i < 24; i++) { run(match, 1); gas.step(1 / 60, match, [RAINBOW, 0]); }
+  const seen = new Set(Array.from({ length: 11 }, (_, i) => gas.hue(cellOf(2 + i, 6))));
+  assert.ok(seen.size >= 3 && [...seen].every((table) => table >= 7), [...seen].join());
+});
+
+test('색 견본: 그 색의 방귀를 한 줌 떠 놓은 것이라, 제 색표의 네 단이 모두 보이고 무지개만 여러 띠가 섞인다', () => {
+  const seen = CRAZY_HUES.map((_, hue) => {
+    const { w, h, data } = gasSwatch(hue), used = new Set<string>();
+    assert.deepEqual([w, h, data.length], [13, 13, 13 * 13 * 4]);
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3]) used.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+    return used;
+  });
+  for (const hue of [0, 1, 2, 3]) assert.deepEqual([...seen[hue]].sort(), GAS_TABLE[hue].map(String).sort(), String(hue));
+  const bands = GAS_TABLE.slice(-BANDS).filter((tones) => tones.some((tone) => seen[RAINBOW].has(String(tone))));
+  assert.ok(bands.length >= 6, String(bands.length));
+});
+
+test('화면의 공기: 도트 하나가 어느 배율에서도 화면의 점 몇 개에 딱 맞고, 크기는 어디서나 비슷하다', () => {
+  for (const ratio of [1, 1.1, 1.25, 1.5, 1.75, 2, 2.25, 3]) {
+    const dot = airDot(ratio), points = dot * ratio;
+    assert.ok(Math.abs(points - Math.round(points)) < 1e-9, `${ratio}배: 도트 하나가 화면의 점 ${points}개`);
+    assert.ok(dot >= 1.75 && dot <= 2.5, `${ratio}배: ${dot}`);
+  }
+  assert.equal(airDot(1), 2);
+});
