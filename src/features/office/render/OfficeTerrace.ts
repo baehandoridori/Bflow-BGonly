@@ -16,7 +16,7 @@ import {terraceCrown,terraceLeaves} from './terraceCanopy.ts';
 import {readOfficeRenderSettings} from './officeRenderSettings.ts';
 import {terraceDeckFocus,terraceDepthEnabled,terraceStreetStudy} from './terraceVariant.ts';
 import {TerraceView} from './terraceView.ts';
-import {TERRACE_LIGHT_GLSL,TERRACE_LIGHTS,indexTerraceLights,litTerrace,terraceLightUniforms} from './terraceLight.ts';
+import {TERRACE_FIGURE,TERRACE_LAMP_Y,TERRACE_LIGHT_GLSL,TERRACE_LIGHTS,glNum,glVec,indexTerraceLights,litTerrace,terraceLightUniforms} from './terraceLight.ts';
 import {OFFICE_FIRE_GLOW_GLSL} from './officeFireGlow.ts';
 import {TerraceTown} from './TerraceTown.ts';
 import {TerraceCarpet} from './TerraceCarpet.ts';
@@ -42,7 +42,8 @@ const TERRACE_CENTER=(TERRACE_WALL+TERRACE_RAIL)/2;
 /** 테라스 난간의 높이(사무실 장면의 난간과 같다). */
 const RAIL_H=OFFICE_RAIL_HEIGHT.toFixed(3);
 /** 테라스 벽등의 높이(벽에서 4칸마다). */
-const LAMP_Y='2.91';
+const LAMP_Y=glNum(TERRACE_LAMP_Y);
+const FIGURE=TERRACE_FIGURE,LAMP=FIGURE.lamp;
 /** 해 · 달 그림자 지도의 한 변(점). 빛의 방향이 바뀔 때만 다시 그린다. */
 const SHADOW_SIZE=2048;
 /**
@@ -264,10 +265,10 @@ export const terraceBlit = `
    }else if(figure){
     // 밤에는 데크처럼 푸르게 어둡다(조금 덜 — 바닥에 묻히지 않게). 노을 · 흐림은 더하지 않고 곱해 물들인다(고른 색이 보이게).
     // v1.172.0 까지는 이 갈래가 없어 밤에도 사람 · 가구가 낮의 색 그대로였다.
-    rgb*=mix(vec3(1.),vec3(.5,.56,.83),n);
-    rgb+=vec3(.01,.014,.04)*n;
-    rgb*=mix(vec3(1.),vec3(.82,.87,.95),over*.45);
-    rgb*=1.+vec3(.24,.07,-.05)*dusk;
+    rgb*=mix(vec3(1.),${glVec(FIGURE.night)},n);
+    rgb+=${glVec(FIGURE.lift)}*n;
+    rgb*=mix(vec3(1.),${glVec(FIGURE.over)},over*${glNum(FIGURE.overcast)});
+    rgb*=1.+${glVec(FIGURE.dusk)}*dusk;
    }
    if(deck){
     // 벽등은 벽에서 멀어질수록 약해진다. 난간이 꺾인 곳에서도 조명의 폭을 유지한다.
@@ -330,12 +331,12 @@ export const terraceBlit = `
     // 밤: 데크 위의 사람 · 화분 · 가구도 벽등 빛을 받는다. 등 아래에 서면 고른 색이 따뜻하게 살아나고, 등 사이 · 난간 쪽은 어둡게 남는다.
     // 등(벽에서 4칸마다, 높이 ${LAMP_Y})은 가까운 셋을 더하고 다섯 단으로 끊는다. 난간은 예전처럼 가까운 등 하나만 곱한다.
     if(!deck&&!wall&&p.y>0.&&p.y<2.6){
-     float power=clamp(n*1.4+dusk*.52+over*.23,0.,1.);
+     float power=clamp(n*${glNum(LAMP.night)}+dusk*${glNum(LAMP.dusk)}+over*${glNum(LAMP.over)},0.,1.);
      float lx=x-(mod(x+2.,4.)-2.);
      if(figure){
       float f=0.;
-      for(int k=-1;k<=1;k++){float g=clamp((4.6-length(p-vec3(lx+float(k)*4.,${LAMP_Y},wallZ+.2)))/2.6,0.,1.);f+=g*g;}
-      rgb+=albedo*tlBand(vec3(1.,.64,.32)*min(f,1.)*.4*power,bay,5.);
+      for(int k=-1;k<=1;k++){float g=clamp((${glNum(LAMP.far)}-length(p-vec3(lx+float(k)*4.,${LAMP_Y},wallZ+.2)))/${glNum(LAMP.wide)},0.,1.);f+=g*g;}
+      rgb+=albedo*tlBand(${glVec(LAMP.color)}*min(f,1.)*${glNum(LAMP.power)}*power,bay,${glNum(LAMP.bands)});
      }else if(p.y>.04){
       float f=max(0.,1.-length(p-vec3(lx,${LAMP_Y},wallZ+.2))/3.4);
       rgb*=1.+tlBand(vec3(1.,.62,.3)*f*f*power,bay,5.)*1.2;
@@ -349,7 +350,7 @@ export const terraceBlit = `
       // 사람 · 화분 · 가구: 볕에서는 고른 색 그대로(해 · 달의 빛깔만 아주 조금), 그림자 · 구름 그림자 속은 조금 어둡고 푸르게.
       // 바닥처럼 볕에 1.4배를 곱하면 고른 색이 바랬다(v1.172.0 까지 — 기본 캐릭터의 피부 #f1c9a5 가 #fff1d7, 옷 #6c5ce7 이 #8172ff).
       float lit=1.-max(tlShadow(p,bay),tlCast(p,nrm));
-      rgb*=mix(vec3(1.),mix(vec3(.8,.84,.97),vec3(.93)+.09*tlSunColor,lit),tlSun.w);
+      rgb*=mix(vec3(1.),mix(${glVec(FIGURE.shade)},vec3(${glNum(FIGURE.sunlit)})+${glNum(FIGURE.sunColor)}*tlSunColor,lit),tlSun.w);
      }else{
       float k=deck||wall?max(dot(nrm,s),0.):.45+.55*max(s.y,0.);
       if(deck&&s.z>.02&&s.y>.02){

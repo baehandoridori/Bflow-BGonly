@@ -6,10 +6,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { TERRACE_FIGURE, glNum, glVec } from '../src/features/office/render/terraceLight.ts';
 
 const read = (path: string) => readFileSync(path, 'utf8');
 const terrace = read('src/features/office/render/OfficeTerrace.ts');
-const blit = terrace.slice(terrace.indexOf('export const terraceBlit'), terrace.indexOf('function paintMap'));
+// 사람 · 가구가 받는 빛의 숫자는 terraceLight.ts 한 곳에 있고(고양이도 같은 것을 쓴다) 셰이더의 글에는 끼워 넣는다: 끼운 뒤의 글로 본다.
+const FIGURE = TERRACE_FIGURE, LAMP = FIGURE.lamp;
+const NUMBERS: Record<string, unknown> = { FIGURE, LAMP };
+const pick = (path: string) => path.split('.').reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], NUMBERS);
+const blit = terrace.slice(terrace.indexOf('export const terraceBlit'), terrace.indexOf('function paintMap'))
+  .replace(/\$\{glVec\(([\w.]+)\)\}/g, (_, path: string) => glVec(pick(path) as number[])).replace(/\$\{glNum\(([\w.]+)\)\}/g, (_, path: string) => glNum(pick(path) as number));
 
 test('데크 위에 선 것은 바닥 · 벽 · 난간과 따로 빛을 받는다', () => {
   assert.match(blit, /bool figure=above&&!deck&&!wall&&!rail&&p\.y>0\.;/, '사람 · 화분 · 가구를 가르는 줄');

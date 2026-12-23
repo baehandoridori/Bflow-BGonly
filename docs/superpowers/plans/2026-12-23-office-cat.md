@@ -47,7 +47,7 @@
 
 ### 작업 4: 고양이 그리기
 
-**Files:** Create `cat/render/catManner.ts` · `cat/render/catFrames.ts` · `cat/render/catGlow.ts` · `cat/render/CatSprite.ts`; Modify `render/officeDeskFine.ts`(재질 셋) · `render/OfficeScene.ts`(또렷한 층이 보이는지) · `render/terraceLight.ts`(빛의 숫자를 한 곳에); Test `tests/officeCatRender.test.ts`
+**Files:** Create `cat/render/catManner.ts` · `cat/render/catFrames.ts` · `cat/render/catLight.ts` · `cat/render/catExtras.ts` · `cat/render/CatSprite.ts`; Modify `render/officeDeskFine.ts`(재질 셋) · `render/OfficeScene.ts`(또렷한 층이 보이는지) · `render/terraceLight.ts`(빛의 숫자를 한 곳에); Test `tests/officeCatRender.test.ts`
 
 **Interfaces:**
 - Consumes: `CatShown`(`catFollow.ts`) · `drawCat` · `CAT_SIZE` · `CAT_DOTS`(`art/catArt.ts`) · `CatFallSeen`(`catMess.ts`)

@@ -5,7 +5,7 @@
  * 그림은 한솔이 확정한 시안(docs/superpowers/mockups/2026-12-23-office-cat/)과 점 하나까지 같다. 다시 그리거나 숫자를 바꾸지 않는다 —
  * tests/officeCatArt.test.ts 가 시안의 소스를 직접 불러 견준다.
  */
-import { paintCat } from './catFlat.ts';
+import { onPicture, paintCat } from './catFlat.ts';
 import type { CatAngle } from './catFlat.ts';
 import type { CatFace, CatPose } from './catKit.ts';
 import { CAT_POSES } from './catPoses.ts';
@@ -52,6 +52,11 @@ export function drawCat(move: CatMove, t: number, dir: CatDir, opts: CatPoseOpti
   const face = mod.face as Partial<CatFace> | null | undefined;
   return paintCat({ ...pose, ...mod, face: face ? { ...pose.face, ...face, eyes: { ...pose.face.eyes, ...face.eyes } } : pose.face }, dir, view);
 }
+
+/** 그 자세의 머리 한가운데(고양이 좌표의 앞 · 위 · 왼쪽, 도트). 머리 위에 뜨는 것의 자리에 쓴다. 그리지는 않는다. */
+export const catHeadOf = (move: CatMove, t: number, opts: CatPoseOptions = {}): readonly [number, number, number] => { const [x, y, z] = POSES[move](t, opts).head; return [x, y, z]; };
+/** 고양이 좌표의 한 점이 그림에서 발밑의 점에서 오른쪽 · 위 · 보는 쪽으로 몇 점인지. */
+export const catOnPicture = (dir: CatDir, [x, y, z]: readonly [number, number, number]): readonly [number, number, number] => { const [u, v, w] = onPicture(dir, [x, y, z]); return [u, v, w]; };
 
 /** 수조의 물빛처럼 한쪽에서 오는 빛을 세 단으로 입힌다(빛이 오는 쪽을 보는 점만 — 귀 끝과 등줄기에 든다). picture.data 를 고치므로 한 그림에 한 번만 부른다. */
 export function shineCat(

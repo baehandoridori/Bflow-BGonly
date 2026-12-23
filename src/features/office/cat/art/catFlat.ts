@@ -177,6 +177,9 @@ function paintFace(data: Uint8ClampedArray, { depth, own }: CatRelief, { head, f
 /** 보는 각도(라디안): 고양이가 향한 쪽(0 = 보는 사람)과 카메라가 내려다보는 각. */
 export interface CatAngle { yaw: number; pitch: number }
 
+/** 고양이 좌표의 한 점(앞 · 위 · 왼쪽)이 그림에서 발밑의 점에서 오른쪽 · 위로 몇 점인지. */
+export const onPicture = (dir: number, point: CatVec): CatVec => viewOf(YAWS[dir], PITCH).dir(point);
+
 /** 자세 하나를 여덟 방향 가운데 하나로 그린다. angle 을 주면 방향 대신 그 각도에서 자세 그대로 그린다. */
 export function paintCat(pose: CatPose, dir: number, angle?: CatAngle): CatPicture {
   const view = angle ? viewOf(angle.yaw, angle.pitch) : viewOf(YAWS[dir], PITCH);
