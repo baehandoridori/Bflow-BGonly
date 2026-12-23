@@ -215,7 +215,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-group li[data-state="out"] { opacity:.38; }
 .cz-group li[data-state="out"] .cz-face { filter:grayscale(1); }
 .cz-group li[data-state="won"] > small { color:var(--gas-ink); font-weight:700; }
-.cz-aside { flex:none; display:grid; gap:10px; margin-top:14px; animation:cz-rise var(--motion-slow) var(--ease-out); }
+.cz-aside { flex:none; display:grid; grid-template-columns:minmax(0,1fr); gap:10px; margin-top:14px; animation:cz-rise var(--motion-slow) var(--ease-out); }
 .cz-tools { flex:none; display:flex; justify-content:space-between; margin:0 -6px; }
 .cz-tools .cz-quiet { height:36px; }
 
@@ -399,6 +399,11 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-bag[data-small] > .cz-gears { top:5px; right:10px; }
   .cz-east > .cz-bag + .cz-bag { margin-top:8px; }
 }
+/* 진 뒤의 안내와 빨리 감기가 사람 목록 아래에 서면 여덟 줄이 들어가지 않는 높이. */
+@container crazy (max-height: 560px) and (min-aspect-ratio: 1/1) {
+  .cz-west:has(.cz-aside) .cz-group li { height:20px; }
+  .cz-west:has(.cz-aside) .cz-group .cz-face { width:18px; height:18px; }
+}
 /* 결과 카드가 둘레의 칸에 걸치는 폭이면 판만 남긴다. */
 @container crazy (max-width: 1180px) and (min-aspect-ratio: 7/10) { .cz-play[data-over] :is(.cz-folks, .cz-nap, .cz-bag) { visibility:hidden; } }
 
@@ -430,7 +435,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-play { --items:186px; grid-template-columns:148px minmax(0,1fr) var(--items); gap:10px; padding-inline:12px; }
   .cz-play[data-tuner] { grid-template-columns:148px minmax(0,1fr) var(--items); padding-right:12px; }
   .cz-play > .cz-tuner { position:absolute; inset:0 0 0 auto; z-index:5; width:288px; }
-  .cz-play .cz-face { display:none; }
+  .cz-play .cz-face, .cz-aside > button > svg { display:none; }
   .cz-bag:not([data-small]) { --slot:40px; }
 }
 
@@ -460,7 +465,9 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-group { flex:1; min-width:0; }
   .cz-group ul { display:grid; grid-template-columns:repeat(auto-fill, minmax(148px, 1fr)); gap:0 10px; }
   .cz-group li { gap:7px; }
-  .cz-aside { position:absolute; top:14px; left:112px; right:196px; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 12px; margin:0; }
+  .cz-aside { position:absolute; top:14px; left:112px; right:196px; display:flex; justify-content:center; align-items:center; gap:12px; margin:0; }
+  .cz-aside > .cz-note { line-height:1.3; }
+  .cz-aside > button { flex:none; }
   .cz-play .cz-tools { position:absolute; top:14px; right:14px; gap:2px; margin:0; }
   .cz-play[data-tuner] .cz-aside { right:484px; }
   .cz-play[data-tuner] .cz-tools { right:302px; }

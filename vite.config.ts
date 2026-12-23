@@ -52,6 +52,7 @@ function officeCardCast() {
 function officeCrazyCast(mode: string) {
   const file = [__dirname, findMainCheckoutRoot(__dirname)].filter(root => root !== null && root !== undefined)
     .map(root => path.join(root, 'crazy-arcade.local')).find(candidate => fs.existsSync(candidate));
+  if (mode === 'production') console.info(`[crazy-arcade] 명훈카와 그림: ${file ?? '파일이 없어 분홍 인형으로 대신합니다(배포 전에 crazy-arcade.local 을 확인하세요)'}`);
   if (!file) return null;
   try {
     const { mh = null, me = null } = JSON.parse(fs.readFileSync(file, 'utf8'));

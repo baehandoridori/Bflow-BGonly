@@ -263,9 +263,8 @@ new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createR
 const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult } = ui.exports;
 const noop = () => {};
 
-test('로비의 칸은 미리보기에서만 보인다. 없을 때의 로비는 예전 그대로다', () => {
-  assert.equal(canPlayCrazyArcade(), false); // 앱 · 시험에는 미리보기 표지가 없다
-  assert.equal(canPlayCrazyArcade(true), true);
+test('로비의 칸은 게임방에 들어온 사람이면 누구에게나 보인다. 닫아 두면 로비는 예전 그대로다', () => {
+  assert.equal(canPlayCrazyArcade(), true); // 미리보기 표지가 없는 앱에서도(v1.180.0)
   const lobby = (crazy?: () => void) => renderToStaticMarkup(React.createElement(ClubLobby, { room: undefined, rooms: [], nick: '한솔', send: noop, close: noop, crazy }));
   const plain = lobby(), withTile = lobby(noop);
   assert.doesNotMatch(plain, /미친놈들/);

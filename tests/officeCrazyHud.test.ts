@@ -129,9 +129,9 @@ test('안내: 갇힌 사람에게는 급한 말을, 진 사람에게는 할 일�
   assert.deepEqual(both().alerts, ['옆 사람: 조여 온 방귀 속이라 우리 팀도 구할 수 없어요']);
   team.closing = null;
   team.players[0].state = 'out';
-  assert.deepEqual(both(), { alerts: ['옆 사람: 구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요'], tips: ['한솔: A · D 로 창문을 고르고 Space 로 방구를 뀌어 넣어요'] });
+  assert.deepEqual(both(), { alerts: ['옆 사람: 구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요'], tips: ['한솔: A · D 창문, Space 방구'] });
   team.players[1].state = 'out';
-  assert.equal(both().tips[1], '옆 사람: ← · → 로 창문을 고르고 / 로 방구를 뀌어 넣어요');
+  assert.equal(both().tips[1], '옆 사람: ← · → 창문, / 방구'); // 둘의 안내가 나란히 서므로 짧게 적는다
   team.over = { at: 1, winner: 1 };
   assert.deepEqual(both(), { alerts: [], tips: [] });
 });

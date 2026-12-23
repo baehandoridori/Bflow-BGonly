@@ -89,8 +89,9 @@ function alertOf(match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames, names: 
   return friend ? '우리 팀이 와서 닿으면 살아요' : '구해 줄 우리 팀이 없어요. 적에게 닿지 않게 버텨 보세요';
 }
 
-const tipOf = (match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames): string | null =>
-  (p.state === 'out' && match.tune.puffs ? `${keys.turn} 로 창문을 고르고 ${keys.drop} 로 방구를 뀌어 넣어요` : null);
+/** 진 사람의 안내. 둘이 하면 두 줄이 나란히 서므로 짧게 적는다. */
+const tipOf = (match: CrazyMatch, p: CrazyPlayer, keys: CrazyKeyNames, _names: readonly string[], pair: boolean): string | null =>
+  (p.state !== 'out' || !match.tune.puffs ? null : pair ? `${keys.turn} 창문, ${keys.drop} 방구` : `${keys.turn} 로 창문을 고르고 ${keys.drop} 로 방구를 뀌어 넣어요`);
 
 function spellsOf(match: CrazyMatch, p: CrazyPlayer): CrazySpell[] {
   const left = (until: number) => secondsOf(match, until - match.tick), out: CrazySpell[] = [], quick = quickest(match, p);
@@ -107,8 +108,8 @@ const countOf = (match: CrazyMatch, p: CrazyPlayer): number | null => (match.goa
 
 export function crazyHud(match: CrazyMatch, mine: readonly number[], names: readonly string[]): CrazyHud {
   const over = match.over !== null, people = mine.map((seat) => match.players[seat]), lock = secondsOf(match, poopWait(match)), counts = match.players.map((p) => countOf(match, p));
-  const say = (pick: typeof alertOf) => (over ? [] : people.flatMap((p, pad) => {
-    const text = pick(match, p, crazyKeyNames(people.length, pad), names);
+  const say = (pick: typeof tipOf) => (over ? [] : people.flatMap((p, pad) => {
+    const text = pick(match, p, crazyKeyNames(people.length, pad), names, people.length > 1);
     return text === null ? [] : [people.length > 1 ? `${names[p.seat]}: ${text}` : text];
   }));
   return {

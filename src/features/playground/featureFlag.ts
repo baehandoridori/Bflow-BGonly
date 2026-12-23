@@ -67,11 +67,11 @@ export function canAccessOffice(
 }
 
 /**
- * 미친놈들 아케이드(사무실 게임방의 시험판 — docs/superpowers/specs/2026-12-22-crazy-arcade-design.md). 미리보기(?preview=1)에서만 게임방에
- * 칸이 보인다: 서버 없이 이 PC 안에서만 도는 판이라 배포한 앱에서는 아무에게도(한솔에게도) 보이지 않는다. 공개할 때는 여기만 바꾼다.
+ * 미친놈들 아케이드(사무실 게임방의 시험판 — docs/superpowers/specs/2026-12-22-crazy-arcade-design.md). v1.180.0 부터 게임방에 들어온 사람이면
+ * 누구에게나 칸이 보인다 — 게임방은 사무실 안에 있어 canAccessOffice 를 지난 사람만 온다. 다시 닫을 때는 여기만 거짓으로 바꾼다.
  */
-export function canPlayCrazyArcade(previewMode = isExplicitPlaygroundPreviewMode()): boolean {
-  return previewMode;
+export function canPlayCrazyArcade(): boolean {
+  return true;
 }
 
 /**
