@@ -193,6 +193,8 @@ export class BaeMotion extends Playback {
   private unwatchDrawing: () => void;
   private sender?: OfficeMotionSender;
   private cursor: { x: number; y: number } | null = null;
+  /** 어항에 비친 눈의 자리: 마우스가 움직였을 때만 새로 적는다(through). */
+  private glance: { cursor: object | null; eyes: string } = { cursor: null, eyes: '' };
   private readonly point = (e: PointerEvent) => {
     if (!eyeStore.getState().enabled || e.pointerType === 'touch') return;
     this.cursor = { x: e.clientX, y: e.clientY };
@@ -226,12 +228,13 @@ export class BaeMotion extends Playback {
   /**
    * 어항에 비친 내 모습. face: 비친 내 얼굴이 있는 창의 자리.
    * stir 은 누른 동작의 칸과 눈이 놓인 자리다 — 바뀌는 동안에는 비친 모습이 사라지지 않는다. 저절로 도는 숨쉬기는 넣지 않는다
-   * (넣으면 숨쉬기를 켠 사람의 모습이 영영 남아 어항을 가린다).
+   * (넣으면 숨쉬기를 켠 사람의 모습이 영영 남아 어항을 가린다). 마우스는 가만히 있는데 화면이 물고기를 따라가 눈의 방향만 바뀐 것도 넣지 않는다.
    */
   through(key: OfficeFrameKey, face: { x: number; y: number } | null): { pixels: OfficePixels; stir: string } | null {
     const { now } = this, { dx, dy } = this.toward(face), pixels = this.reflect(key, dx, dy);
     if (!now || !pixels) return null;
-    const act = now.active && now.slot ? now.start + ':' + now.frame : '', eyes = officeEyesMark(key[0] as OfficeFacing, dx, dy, now.profile.eyes);
+    if (this.glance.cursor !== this.cursor) this.glance = { cursor: this.cursor, eyes: officeEyesMark(key[0] as OfficeFacing, dx, dy, now.profile.eyes) };
+    const act = now.active && now.slot ? now.start + ':' + now.frame : '', { eyes } = this.glance;
     return { pixels, stir: act || eyes ? act + '|' + eyes : '' };
   }
   audience(count: number, fresh: boolean) { this.sender?.audience(count, fresh); }

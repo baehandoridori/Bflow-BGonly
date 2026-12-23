@@ -250,14 +250,19 @@ function Board(props: BoardProps) {
   }
   useEffect(() => {
     const key = (ev: KeyboardEvent) => {
-      if (ev.defaultPrevented || ev.isComposing || ev.repeat || ev.altKey || !session) return;
-      if (panel==='paint' || panel==='book' || panel==='adopt' || panel==='theme' || ev.target instanceof HTMLInputElement) return;
-      if (ev.ctrlKey && !ev.shiftKey && !ev.metaKey && /^(Digit|Numpad)[1-4]$/.test(ev.code)) {
-        if (panel || !onMotion || isLandscaping(session.view.tool)) return;
+      if (ev.defaultPrevented) return;
+      // 내 동작(Ctrl+1~4)은 할 수 없을 때도 여기서 멈춘다. 흘려보내면 앱의 화면 이동 단축키가 되어 사무실에서 나가 버린다.
+      if (onMotion && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey && /^(Digit|Numpad)[1-4]$/.test(ev.code)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.repeat || panel || !session || isLandscaping(session.view.tool)) return;
         const why = onMotion(Number(ev.code.slice(-1)));
         if (why) session.tell(why);
+        return;
       }
-      else if (!panel && lens && !ev.ctrlKey && !ev.metaKey && (ev.code==='KeyH'||(ev.key==='Escape' && lens.cinema))) cinema(!lens.cinema);
+      if (ev.isComposing || ev.repeat || ev.altKey || !session) return;
+      if (panel==='paint' || panel==='book' || panel==='adopt' || panel==='theme' || ev.target instanceof HTMLInputElement) return;
+      if (!panel && lens && !ev.ctrlKey && !ev.metaKey && (ev.code==='KeyH'||(ev.key==='Escape' && lens.cinema))) cinema(!lens.cinema);
       else if (ev.key === 'Escape') {
         // 한 번에 한 단계만 뒤로: 열린 것 → 꾸미기 → 쥔 도구 → 따라가던 물고기 → 크게 보기 → 사무실로.
         if (panel) setPanel(undefined);

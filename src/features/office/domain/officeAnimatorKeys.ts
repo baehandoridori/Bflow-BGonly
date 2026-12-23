@@ -36,7 +36,7 @@ export function officeAnimatorKey(event: KeyLike, place: OfficeAnimatorPlace, on
   } else act = alt ? (shift ? undefined : ALT[code]) : (shift ? SHIFT : PLAIN)[code];
   if (!act) return null;
   if (code === 'Delete' && (place !== 'time' || on === 'slider')) return null;
-  if (on && act === 'play') return null;
+  if (on === 'button' && act === 'play') return null;
   if (on === 'slider' && (act === 'first' || act === 'last')) return null;
   return repeat && ONCE.has(act) ? 'swallow' : act;
 }

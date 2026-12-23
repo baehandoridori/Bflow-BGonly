@@ -30,7 +30,7 @@ export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, 
   onMove: (by: number) => void;
 }) {
   const frames = useRef<HTMLDivElement>(null), bar = useRef<HTMLInputElement>(null);
-  const drag = useRef<{ mode: 'scrub' | 'range' | 'move'; id: number; from: number; at: number; moved: boolean; cells: boolean; carry: number } | null>(null);
+  const drag = useRef<{ mode: 'scrub' | 'range' | 'move'; id: number; from: number; at: number; moved: boolean; cells: boolean; carry: number; picked: OfficePicked | null } | null>(null);
   /** 고른 키를 끄는 동안 옮겨 갈 칸 수(놓기 전에는 비추기만 한다). */
   const [carry, setCarry] = useState(0);
   const last = kinds.length - 1;
@@ -42,6 +42,9 @@ export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, 
     const { left, width } = frames.current!.getBoundingClientRect();
     return Math.max(0, Math.min(last, Math.floor((event.clientX - left) / Math.max(1, width) * kinds.length)));
   };
+  const cancel = () => { drag.current = null; setCarry(0); };
+  /** 키를 끄는 동안 키보드로 다른 일을 해 고른 것이 바뀌었다: 그 끌기는 없던 일이다(엉뚱한 키를 옮기지 않게). */
+  const dropped = (held: { mode: string; picked: OfficePicked | null }) => held.mode === 'move' && held.picked !== picked;
   const down = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -50,13 +53,14 @@ export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, 
     const at = frameAt(event), cells = frames.current!.contains(event.target as Node);
     const grab = picked && !event.shiftKey && inside(picked, at) && isKey(at) && cells;
     const from = event.shiftKey && cells ? picked?.from ?? current : at;
-    drag.current = { mode: grab ? 'move' : event.shiftKey && cells ? 'range' : 'scrub', id: event.pointerId, from, at, moved: false, cells, carry: 0 };
+    drag.current = { mode: grab ? 'move' : event.shiftKey && cells ? 'range' : 'scrub', id: event.pointerId, from, at, moved: false, cells, carry: 0, picked };
     if (drag.current.mode === 'range') onPick({ from, to: at }, at);
     else if (!grab) onSeek(at);
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const held = drag.current;
     if (!held || held.id !== event.pointerId) return;
+    if (dropped(held)) { cancel(); return; }
     const at = frameAt(event);
     if (at === held.at) return;
     held.at = at;
@@ -68,13 +72,11 @@ export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, 
   const up = (event: PointerEvent<HTMLDivElement>) => {
     const held = drag.current;
     if (!held || held.id !== event.pointerId) return;
-    drag.current = null;
-    setCarry(0);
+    cancel();
+    if (dropped(held)) return;
     if (held.moved) { if (held.carry) onMove(held.carry); }
     else if (held.mode !== 'range' && held.cells && isKey(held.at)) onPick({ from: held.at, to: held.at }, held.at);
   };
-  const cancel = () => { drag.current = null; setCarry(0); };
-
   return (
     <div className="office-anim-track" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div className="office-anim-ruler" aria-hidden>{[0, 1, 2, 3, 4].map((n) => <span key={n}>{n}초</span>)}</div>

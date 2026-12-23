@@ -109,6 +109,34 @@ test('키 옮기기: 0칸과 47칸에서 멈추고, 묶음의 간격은 줄지 �
   assert.equal(store.getState().slots[1], before, '바뀐 것이 없으면 기록하지 않는다');
 });
 
+test('Alt+방향키로 이어서 옮기면 한 번에 옮긴 것과 같다: 지나간 칸의 키는 그대로 있고 되돌리기도 한 번이다', () => {
+  const store = fresh({ 1: 1, 3: 2, 4: 3, 6: 4 });
+  const nudge = (at: number, by: number, run = true) => store.moveKeys(1, 'D', [at], by, base, run);
+  oneStep(store, () => {
+    assert.equal(nudge(1, 1, false), 1);
+    for (let at = 2; at < 5; at++) assert.equal(nudge(at, 1), 1);
+    assert.deepEqual([keysOf(store), mark(store.pixels(1, 'D', 5, base))], [[3, 4, 5, 6], 1]);
+    // 다른 키 위에 멈추면 새것이 자리를 차지하고, 더 가면 그 키가 돌아온다
+    assert.equal(nudge(5, 1), 1);
+    assert.deepEqual([keysOf(store), mark(store.pixels(1, 'D', 6, base))], [[3, 4, 6], 1]);
+    assert.equal(nudge(6, 1), 1);
+    assert.deepEqual([keysOf(store), mark(store.pixels(1, 'D', 6, base))], [[3, 4, 6, 7], 4]);
+  });
+  // 끝까지 갔다가 처음 자리로 돌아오면 길이도 처음 그대로다
+  const before = store.getState().slots[1];
+  store.moveKeys(1, 'D', [7], 1, base);
+  assert.equal(nudge(8, 60), 39);
+  assert.equal(nudge(47, 1), 0);
+  assert.equal(nudge(47, -40), -40);
+  assert.equal(store.getState().slots[1], before);
+  assert.equal(nudge(7, 1), 1);
+  assert.deepEqual(keysOf(store), [3, 4, 6, 8]);
+  // 그 사이에 다른 일을 했으면 새로 시작한다
+  store.removeKeys(1, 'D', [3], base);
+  oneStep(store, () => { assert.equal(nudge(8, -1), -1); });
+  assert.deepEqual(keysOf(store), [4, 6, 7]);
+});
+
 test('처음의 숨쉬기(지금 옷을 따라가는 것)를 옮기거나 지우면 보통 동작으로 굳고 다른 방향의 키가 그대로 남는다', () => {
   const store = new OfficeAnimationStore(null);
   const was = store.pixels(0, 'L', 8, base);
@@ -150,6 +178,14 @@ test('칸 빼기: 키가 있는 칸이면 그 키는 남고 뒤가 당겨지며,
   assert.equal(store.getState().slots[1], before);
   const single = fresh({ 0: 1 }, 1);
   assert.equal(single.pull(1, 'D', 0), false);
+  // 길이를 줄여 가려 둔 키는 당겨져 되살아나지 않는다
+  const trimmed = fresh({ 0: 1, 4: 2, 9: 3 });
+  trimmed.setLength(1, 8);
+  assert.equal(trimmed.pull(1, 'D', 2), true);
+  assert.equal(trimmed.pull(1, 'D', 1), true);
+  assert.deepEqual([keysOf(trimmed), trimmed.getState().slots[1].length], [[0, 2], 8]);
+  trimmed.setLength(1, 12);
+  assert.deepEqual(keysOf(trimmed), [0, 2, 9], '다시 늘리면 제자리에 있다');
 });
 
 // ─── 키 ───
@@ -203,7 +239,7 @@ test('단축키: 다른 막대(색 · 길이)의 Home · End 는 그 막대의 �
     assert.equal(officeAnimatorKey(press('End'), place, 'slider'), null);
     assert.equal(officeAnimatorKey(press('Comma'), place, 'slider'), 'prev');
     assert.equal(officeAnimatorKey(press('Space'), place, 'button'), null);
-    assert.equal(officeAnimatorKey(press('Space'), place, 'slider'), null);
+    assert.equal(officeAnimatorKey(press('Space'), place, 'slider'), 'play', '색을 고른 바로 뒤에도 재생된다');
   }
   for (const place of ['board', 'time', 'other'] as const) assert.equal(officeAnimatorKey(press('Space'), place), 'play', place);
 });

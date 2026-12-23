@@ -100,6 +100,8 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   const { length, enabled, tracks } = active;
   const current = playing ? playhead : frame;
   const target = useRef({ slot, dir, frame });
+  /** 키보드로 키를 옮기던 중인가. 그 사이에 다른 일을 하면(seek) 끝난다. */
+  const nudging = useRef(false);
 
   // 한 획이 끝날 때 그림의 복사본만 그 시점의 키로 보낸다. 캐릭터 원본·다른 키와 배열을 공유하지 않는다.
   // 여기서 쓴 색도 그림 탭처럼 '내 색'에 모인다.
@@ -161,6 +163,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   const kind = (i: number): OfficeTimelineKind => i >= length ? 'future' : anim.kind(slot, dir, i);
   const seek = (to: number, keep: OfficePicked | null = null) => {
     editor.pointerUp();
+    nudging.current = false;
     setDoomed(null);
     setMessage('');
     setPlaying(false);
@@ -206,7 +209,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
         setMessage('이 칸 뒤에는 당길 키가 없어요. 전체 길이는 아래 막대로 줄여요.');
         return;
       }
-      setFrame(at);
+      setFrame(Math.min(at, anim.getState().slots[slot].length - 1));
     } else if (act === 'key') anim.key(slot, dir, current, base);
     else anim.blank(slot, dir, current);
     setRevision((n) => n + 1);
@@ -243,12 +246,13 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     const what = clip.keys.length > 1 ? '키 ' + (clip.keys.length - lost) + '개를' : clip.keys[0].pixels ? '키프레임을' : '빈 키프레임을';
     setMessage((current + 1) + '칸' + (clip.keys.length > 1 ? '부터 ' : '에 ') + what + ' 붙여넣었어요.' + (lost ? ' 48칸을 넘는 ' + lost + '개는 빠졌어요.' : ''));
   };
-  /** 고른 키들(없으면 보는 칸의 키)을 옮긴다. 고른 것과 보는 칸이 따라간다. */
-  const nudge = (by: number) => {
-    const keys = chosen();
+  /** 고른 키들(없으면 보는 칸의 키)을 옮긴다. 고른 것과 보는 칸이 따라간다. typed: 키보드로 — 이어서 누르면 한 번에 옮긴 것과 같다. */
+  const nudge = (by: number, typed = false) => {
+    const keys = chosen(), run = typed && nudging.current;
     seek(current, picked);
     if (!keys.length) { setMessage('옮길 키가 없어요. 점이 있는 칸을 골라 주세요.'); return; }
-    const step = anim.moveKeys(slot, dir, keys, by, base);
+    const step = anim.moveKeys(slot, dir, keys, by, base, run);
+    nudging.current = typed;
     if (!step) { setMessage(by < 0 ? '맨 앞이에요. 더 옮길 수 없어요.' : '맨 뒤예요. 더 옮길 수 없어요.'); return; }
     const from = keys[0] + step, to = keys[keys.length - 1] + step;
     setPicked({ from, to });
@@ -266,7 +270,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     else if (act === 'undo' || act === 'redo') travel(act);
     else if (act === 'copy' || act === 'cut') copyFrames(act === 'cut');
     else if (act === 'paste') pasteFrames();
-    else if (act === 'left' || act === 'right') nudge(act === 'left' ? -1 : 1);
+    else if (act === 'left' || act === 'right') nudge(act === 'left' ? -1 : 1, true);
     else if (act === 'remove') removePicked();
     else changeKey(act);
   };
@@ -277,6 +281,8 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     event.preventDefault();
     if (act === 'swallow') return;
     event.stopPropagation();
+    // 칸 빼기를 누르고 있으면 키에 닿을 때까지만 이어진다(뒤의 키들이 줄줄이 지워지지 않게).
+    if (act === 'pull' && event.repeat && kind(current) !== 'hold') return;
     run(act);
   };
   const filled = Object.values(tracks).some((track) => Object.keys(track).length > 0);
@@ -363,7 +369,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
         )}
         <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked}
           label={seconds(current) + ' · ' + (current + 1) + '번째 칸 · ' + kindText[kind(current)]}
-          onSeek={(to) => seek(to)} onPick={(next, at) => seek(at, next)} onMove={nudge} />
+          onSeek={(to) => seek(to)} onPick={(next, at) => seek(at, next)} onMove={(by) => nudge(by)} />
         <div className="office-anim-options office-anim-keys">
           <button type="button" className="office-deco-btn" aria-keyshortcuts="F5" onClick={() => changeKey('hold')}>프레임 연장 <kbd>F5</kbd></button>
           <button type="button" className="office-deco-btn" aria-keyshortcuts="Shift+F5" title="이 칸을 빼고 뒤의 키를 한 칸씩 당겨요." onClick={() => changeKey('pull')}>프레임 빼기 <kbd>Shift+F5</kbd></button>

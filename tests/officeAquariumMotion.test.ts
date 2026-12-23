@@ -152,8 +152,13 @@ test('내 눈은 어항에 비친 내 얼굴에서 마우스를 따라간다', a
   const right = mine().look!({ x: 200, y: 300 })!, left = mine().look!({ x: 900, y: 300 })!;
   assert.equal(pupilAt(right.pixels), 14, '마우스가 얼굴의 오른쪽이면 화면 오른쪽을 본다');
   assert.equal(pupilAt(left.pixels), 12);
-  assert.notEqual(right.stir, left.stir);
-  assert.equal(mine().look!({ x: 210, y: 300 })!.stir, right.stir, '눈이 실제로 옮겨 가지 않으면 그대로다');
+  assert.equal(left.stir, right.stir, '마우스는 가만히 있고 화면만 물고기를 따라가면 다시 나타날 까닭이 아니다');
+  const aim = (clientX: number) => {
+    run.glass.fire('pointermove', { clientX, clientY: 300, pointerType: 'mouse' });
+    return mine().look!({ x: 200, y: 300 })!.stir;
+  };
+  assert.equal(aim(510), right.stir, '눈이 실제로 옮겨 가지 않으면 그대로다');
+  assert.notEqual(aim(0), right.stir);
 });
 
 test('같은 그림을 두 시선으로 번갈아 그려도 그때마다 새로 만들지 않는다(사무실과 어항)', () => {
@@ -210,7 +215,8 @@ test('어항 화면의 Ctrl+1~4: 도구를 고르는 숫자키보다 먼저 보�
   const keys = habitat.slice(habitat.indexOf('const key = (ev: KeyboardEvent)'), habitat.indexOf("window.addEventListener('keydown', key, true)"));
   const at = keys.indexOf('(Digit|Numpad)[1-4]');
   assert.ok(at > 0 && at < keys.indexOf("ev.code==='KeyH'"));
-  assert.match(keys, /if \(panel \|\| !onMotion \|\| isLandscaping\(session\.view\.tool\)\) return;/);
+  // 누르고 있거나 창이 열려 있어도 앱의 화면 이동 단축키로 새지 않는다: 막는 것이 돌아가는 것보다 먼저다.
+  assert.match(keys.slice(at), /^[^\n]*\n\s*ev\.preventDefault\(\);\n\s*ev\.stopPropagation\(\);\n\s*if \(ev\.repeat \|\| panel \|\| !session \|\| isLandscaping\(session\.view\.tool\)\) return;/);
   assert.match(keys, /const why = onMotion\(Number\(ev\.code\.slice\(-1\)\)\);\n\s*if \(why\) session\.tell\(why\);/);
   assert.match(habitat, /<kbd>Ctrl<\/kbd> <kbd>1<\/kbd>~<kbd>4<\/kbd><\/dt><dd>/);
 });
