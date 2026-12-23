@@ -359,7 +359,7 @@ test('char-04: undo and redo belong to the motion — they survive moving betwee
     store.blank(1, 'U', 5);
     store.setEnabled(1, true);
     store.key(1, 'L', 2, base);
-    store.removeKey(1, 'L', 2);
+    store.removeKeys(1, 'L', [2]);
     store.hold(1, 'D', 3);
     for (const length of [20, 24, 30]) store.setLength(1, length);
     assert.equal(store.getState().slots[1].length, 30);
@@ -376,8 +376,8 @@ test('char-04: undo and redo belong to the motion — they survive moving betwee
     assert.deepEqual(store.redo(1), { at: { dir: 'U', frame: 5 } });
     assert.equal(store.kind(1, 'U', 5), 'blank');
     // a paste is one step too
-    const clip = store.copyKey(1, 'D', 3, base)!;
-    store.pasteKey(1, 'R', 7, clip, base);
+    const clip = store.copyKeys(1, 'D', 3, 3, base)!;
+    store.pasteKeys(1, 'R', 7, clip, base);
     assert.equal(store.canRedo(1), false, 'a new change drops what could be redone');
     assert.deepEqual(store.undo(1), { at: { dir: 'R', frame: 7 } });
     // each motion has its own record
