@@ -4,8 +4,9 @@
  *
  * 조각 하나 = 이 PC 의 파일 하나(office-acts.<계정>.<조각>.json) = 서버의 한 줄(office_acts):
  *   o-<이름>  옷 한 벌의 액팅(모양은 src/features/office/domain/officeActsDoc.ts)
- *   look      지금 입은 벌 { v: 1, at, outfit, mark } — 작아서 줄이지 않고 그대로 적는다(서버가 이것으로 '지금 입은 벌'을 안다)
- *   wear      표정과 쓰는 것(다음 묶음에서 쓴다 — 자리만 정해 둔다)
+ *   look      지금 입은 벌 { v: 1, at, outfit, mark, face?, gear? } — 작아서 줄이지 않고 그대로 적는다(서버가 이것으로 '지금 입은 벌'을 안다)
+ *             v1.190.0 부터 지금 짓고 쓰고 있는 것(face · gear)이 함께 있다. 옛 앱이 다시 쓰면 그 둘은 빠진다
+ *   wear      표정과 쓰는 것의 그림(모양은 src/features/office/domain/officeWearDoc.ts)
  * 규칙의 정본은 서버 글이다: DEVLOG/migrations/2026-12-24-office-acts.sql. 한도는 거기의 수와 같다(테스트가 견준다).
  */
 
@@ -21,7 +22,7 @@ export const OFFICE_ACTS_PIECES = 60;
 export const OFFICE_ACTS_ASK = 40;
 export const OFFICE_ACTS_BODY = 2_000_000;
 
-export const OFFICE_ACTS_LOOK = 'look';
+export const OFFICE_ACTS_LOOK = 'look', OFFICE_ACTS_WEAR = 'wear';
 /** 조각의 이름(글자의 모양은 isOfficeActsPiece 가 본다). 파일 이름과 서버의 열쇠에 그대로 쓰인다. */
 export type OfficeActsPiece = string;
 export function isOfficeActsPiece(value: unknown): value is OfficeActsPiece {
@@ -48,7 +49,7 @@ export function officeActsFileProblem(piece: unknown, text: unknown): string | n
 export type OfficeActsHave = Record<string, number>;
 /** 서버의 한 조각. text 가 null 이면 지운 자리다. */
 export interface OfficeActsRow { version: number; text: string | null; at: string | null }
-/** now: 서버에 있는 조각의 번호 전부(동료의 것은 look 과 지금 입은 벌만). changed: 가진 번호와 다른 것의 본문. */
+/** now: 서버에 있는 조각의 번호 전부(동료의 것은 look · wear 와 지금 입은 벌만). changed: 가진 번호와 다른 것의 본문. */
 export interface OfficeActsPage { now: OfficeActsHave; changed: Record<string, OfficeActsRow> }
 /** 물음: 내 것(null 이면 묻지 않는다)과 동료들의 것. */
 export interface OfficeActsAsk { mine: OfficeActsHave | null; others: Record<string, OfficeActsHave> }
@@ -117,16 +118,37 @@ export const OFFICE_ACTS_SAYS = {
 
 // ─── look ───
 
-/** 지금 입은 벌. mark 는 그 벌을 입은 그림의 표식(domain/officeActsDoc.ts 의 officeArtMark): 동료는 그 그림이 온 때부터 이 벌로 바꾼다. */
-export interface OfficeActsLook { at: string | null; outfit: string; mark: string }
+/** 표정 · 쓰는 것 하나의 이름표(domain/officeWearDoc.ts). */
+export const isOfficeWearId = (value: unknown): value is string => typeof value === 'string' && /^[a-z0-9]{1,12}$/.test(value);
+/** 쓰는 것의 상태: '+id' 쓰고 있다 · '-id' 벗었다(벗었을 때 그림이 보인다). 적혀 있지 않으면 빼 둔 것이다. */
+export const isOfficeGearState = (value: unknown): value is string => typeof value === 'string' && (value[0] === '+' || value[0] === '-') && isOfficeWearId(value.slice(1));
+/** 지금 짓고 쓰고 있는 것. face 가 '' 이면 기본 표정이다. */
+export interface OfficeWearNow { face: string; gear: readonly string[] }
+export const OFFICE_GEAR_STATES = 8;
+/** 실시간으로 알리는 글: '표정|+id|-id'(소식 k:'m' 의 w). 아무것도 없으면 '|' — 없는 칸(옛 앱)과 다르다. */
+export const officeWearText = ({ face, gear }: OfficeWearNow): string => [face, ...(gear.length ? gear : [''])].join('|');
+export function readOfficeWearText(value: unknown): OfficeWearNow | null {
+  if (typeof value !== 'string' || value.length > 160) return null;
+  const [face, ...gear] = value.split('|');
+  if ((face && !isOfficeWearId(face)) || !gear.length || gear.length > OFFICE_GEAR_STATES) return null;
+  if (gear.length === 1 && gear[0] === '') return { face, gear: [] };
+  return gear.every(isOfficeGearState) ? { face, gear } : null;
+}
+
+/**
+ * 지금 입은 벌. mark 는 그 벌을 입은 그림의 표식(domain/officeActsDoc.ts 의 officeArtMark): 동료는 그 그림이 온 때부터 이 벌로 바꾼다.
+ * wear(v1.190.0): 지금 짓고 쓰고 있는 것. 옛 앱이 다시 쓴 look 에는 없다 — 없으면(undefined) 이 PC 의 것을 지킨다. 한 번도 만들지 않은 사람은 적지 않는다.
+ */
+export interface OfficeActsLook { at: string | null; outfit: string; mark: string; wear?: OfficeWearNow }
 export function readOfficeActsLook(text: string | null | undefined): OfficeActsLook | null {
   if (!text || text.length > OFFICE_ACTS_LOOK_MAX) return null;
   try {
     const data: unknown = JSON.parse(text);
     if (!isRecord(data) || data.v !== 1 || !isOfficeOutfitPiece(data.outfit)) return null;
-    return { at: readOfficeActsAt(data.at), outfit: data.outfit, mark: typeof data.mark === 'string' && data.mark.length <= 64 ? data.mark : '' };
+    const wear = typeof data.face === 'string' && Array.isArray(data.gear) ? readOfficeWearText(officeWearText({ face: data.face, gear: data.gear.map(String) })) : null;
+    return { at: readOfficeActsAt(data.at), outfit: data.outfit, mark: typeof data.mark === 'string' && data.mark.length <= 64 ? data.mark : '', ...(wear ? { wear } : {}) };
   } catch {
     return null;
   }
 }
-export const writeOfficeActsLook = ({ at, outfit, mark }: OfficeActsLook): string => JSON.stringify({ v: 1, at, outfit, mark });
+export const writeOfficeActsLook = ({ at, outfit, mark, wear }: OfficeActsLook): string => JSON.stringify({ v: 1, at, outfit, mark, ...(wear ? { face: wear.face, gear: wear.gear } : {}) });

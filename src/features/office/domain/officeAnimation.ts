@@ -8,6 +8,9 @@
  * 숨쉬기(automatic)는 지금 캐릭터 그림을 따라간다 — 캐릭터 그림은 한 획마다 같은 객체가 제자리에서 고쳐지므로 객체가 아니라 점으로 비교한다.
  * 옷을 갈아입으면 예시 그대로인 동작도 새 옷으로 다시 만든다(officeRestyled — 부르는 쪽은 domain/officeActsBook.ts).
  *
+ * 표정 줄(face) · 쓰는 것 줄(gear)은 모든 방향에 한 줄이고 키는 그림이 아니라 글자다(무엇이 되는지는 domain/officeLook.ts). 줄만 있고 몸을 그리지
+ * 않은 행동도 돈다(made) — 몸은 원래 그림 그대로다. 머리의 자리를 손으로 맞춘 것(head)은 키 그림에 붙어 있어 옮기고 복사해도 따라간다.
+ *
  * 저장은 여기서 하지 않는다: 바뀔 때마다 keeper(domain/officeActsBook.ts — 옷마다의 문서)에 알린다.
  * encode/decodeOfficeAnimation 은 옛 앱의 모양(앞의 다섯 · 32×48)이다 — 옛 저장본을 옮겨 올 때와 옛 앱에게 보낼 때만 쓴다.
  */
@@ -32,24 +35,40 @@ export interface OfficeAnimationClip {
   /** 고른 칸의 수. 붙인 자리에서 이만큼이 복사한 것으로 바뀐다. */
   span: number;
   /** at: 고른 첫 칸에서 몇 칸 뒤인가. 첫 칸은 늘 들어 있다(키가 아니었으면 그 칸에 보이던 그림). */
-  keys: { at: number; pixels: OfficePixels | null }[];
+  keys: { at: number; pixels: OfficeKeyPixels | null }[];
 }
+/** 손으로 맞춘 머리의 자리: 서 있는 그림의 머리에서 옮겨 간 점의 수. */
+export interface OfficeHeadPlace { x: number; y: number }
+/** 키 그림. head: 표정 · 모자를 놓을 자리를 손으로 맞춘 것 — null 이면 이 그림에는 감춘다. 없으면 그림에서 찾는다(domain/officeHead.ts). */
+export interface OfficeKeyPixels extends OfficePixels { head?: OfficeHeadPlace | null }
 /** 없는 번호는 직전 그림을 유지하고 null은 투명한 키다. */
-export type OfficeAnimationTrack = Record<number, OfficePixels | null>;
+export type OfficeAnimationTrack = Record<number, OfficeKeyPixels | null>;
+/** 표정 줄 · 쓰는 것 줄: 칸 → 글자. 없는 번호는 앞의 것 그대로, 첫 키 앞은 지금 상태 그대로다. */
+export type OfficeAnimationRow = Record<number, string>;
+export type OfficeRowKind = 'face' | 'gear';
+export const OFFICE_ROWS: readonly OfficeRowKind[] = ['face', 'gear'];
 export interface OfficeAnimationSlot {
   enabled: boolean;
   length: number;
   tracks: Record<OfficeFacing, OfficeAnimationTrack>;
   /** 처음 열 때의 숨쉬기는 현재 옷과 머리색을 따라간다. 편집하면 일반 키로 바뀐다. */
   automatic?: boolean;
+  /** 표정 줄(표정의 id · '' 기본 · '*' 지금대로)과 쓰는 것 줄('*' 지금대로 · '+id' 쓰기 · '-id' 벗기). 비면 칸 자체가 없다. */
+  face?: OfficeAnimationRow;
+  gear?: OfficeAnimationRow;
 }
+/** 이 줄에 길이 안의 키가 있나. */
+export const officeHasRow = (slot: OfficeAnimationSlot, row?: OfficeRowKind): boolean => (row ? [row] : OFFICE_ROWS).some((one) => { for (const at in slot[one]) if (Number(at) < slot.length) return true; return false; });
 export interface OfficeAnimationState { slots: OfficeAnimationSlot[]; error: string }
 /** 되돌리기로 돌아간 곳(그 방향 · 칸). 슬롯 통째가 바뀐 일(예시 · 비우기 · 길이 · 옷 따라가기)이면 null. */
 export interface OfficeAnimationPlace { dir: OfficeFacing; frame: number }
 export const OFFICE_ANIMATION_UNDO_LIMIT = 50;
 interface AnimationStep { slot: OfficeAnimationSlot; at: OfficeAnimationPlace | null }
 const EMPTY = createOfficePixels(OFFICE_WIDE, OFFICE_WIDE);
-const copy = (p: OfficePixels): OfficePixels => ({ w: p.w, h: p.h, data: p.data.slice() });
+const copy = (p: OfficeKeyPixels): OfficeKeyPixels => placed({ w: p.w, h: p.h, data: p.data.slice() }, p.head);
+/** 맞춘 자리를 붙인 그림(맞춘 것이 없으면 그대로). */
+const placed = (p: OfficePixels, head: OfficeHeadPlace | null | undefined): OfficeKeyPixels => (head === undefined ? p : { ...p, head });
+const sameHead = (a: OfficeKeyPixels, b: OfficeKeyPixels) => a.head === b.head || (!!a.head && !!b.head && a.head.x === b.head.x && a.head.y === b.head.y);
 const sameData = (a: ArrayLike<number>, b: ArrayLike<number>) => {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -65,7 +84,7 @@ const sameTrack = (a: OfficeAnimationTrack, b: OfficeAnimationTrack) => {
   return keys.every((key) => {
     const x = a[Number(key)], y = b[Number(key)];
     if (x === undefined || y === undefined) return false;
-    return x === null || y === null ? x === y : sameData(x.data, y.data);
+    return x === null || y === null ? x === y : sameHead(x, y) && sameData(x.data, y.data);
   });
 };
 /**
@@ -101,7 +120,7 @@ export function officeAnimationBoard(room: number, viewHeight: number, roomy = f
 const freshHistory = () => OFFICE_CLIPS.map((): AnimationStep[] => []);
 /** 받을 수 있는 그림: 넓은 그림, 또는 몸만 그린 32×48(가운데 아래에 놓는다). */
 const fits = (pixels: OfficePixels) => isOfficeWide(pixels) || isOfficeBody(pixels);
-const held = (pixels: OfficePixels) => (isOfficeWide(pixels) ? copy(pixels) : officeWiden(pixels));
+const held = (pixels: OfficeKeyPixels): OfficeKeyPixels => (isOfficeWide(pixels) ? copy(pixels) : officeWiden(pixels));
 const frameOK = (i: number) => Number.isInteger(i) && i >= 0 && i < OFFICE_ANIMATION_MAX;
 const duration = (n: number) => Math.min(OFFICE_ANIMATION_MAX, Math.max(1, Math.round(n)));
 const freshTracks = () => ({ D: {}, U: {}, L: {}, R: {} }) as OfficeAnimationSlot['tracks'];
@@ -111,7 +130,7 @@ export const officeFreshSlots = (): OfficeAnimationSlot[] => OFFICE_CLIPS.map(({
 }));
 
 /** 이 프레임을 덮는 키 번호. -1이면 원래 캐릭터를 쓴다. */
-export function officeAnimationExposure(track: OfficeAnimationTrack, frame: number): number {
+export function officeAnimationExposure(track: OfficeAnimationTrack | OfficeAnimationRow, frame: number): number {
   for (let i = Math.min(OFFICE_ANIMATION_MAX - 1, Math.floor(frame)); i >= 0; i--) if (track[i] !== undefined) return i;
   return -1;
 }
@@ -177,8 +196,8 @@ function sampleArt(slot: OfficeAnimationSlot): OfficeArt | null {
   }
   return then;
 }
-/** 직접 그린 것이 있는 칸 줄의 번호들(손대지 않은 예시 · 저절로 만드는 숨쉬기는 세지 않는다). */
-export const officeHandDrawn = (slots: readonly OfficeAnimationSlot[]): number[] => slots.flatMap((slot, index) => (handDirs(index, slot).length ? [index] : []));
+/** 직접 그린 것(표정 줄 · 쓰는 것 줄도)이 있는 칸 줄의 번호들(손대지 않은 예시 · 저절로 만드는 숨쉬기는 세지 않는다). */
+export const officeHandDrawn = (slots: readonly OfficeAnimationSlot[]): number[] => slots.flatMap((slot, index) => (handDirs(index, slot).length || OFFICE_ROWS.some((row) => slot[row]) ? [index] : []));
 
 // 한 그림을 여러 방향·프레임·슬롯에서 써도 한 번만 적는다. 일반 칸에는 그림을 저장하지 않는다.
 /** 옛 앱의 모양으로: 앞의 다섯 칸 줄만, 그림은 몸의 자리(32×48)만 잘라서. */
@@ -347,6 +366,11 @@ export class OfficeAnimationStore {
     this.shown = { slot, frame, base, tracks, art };
     return art;
   }
+  /** 그 방향의 키들(숨쉬기면 지금 캐릭터로 만든 것). 머리를 찾을 때 쓴다. */
+  track(index: number, dir: OfficeFacing, base: OfficeArt): OfficeAnimationTrack {
+    const slot = this.state.slots[index];
+    return slot ? this.tracks(slot, base)[dir] : {};
+  }
   onion(index: number, dir: OfficeFacing, frame: number, base: OfficeArt): { previous: OfficePixels | null; next: OfficePixels | null } {
     const slot = this.state.slots[index];
     if (!slot) return { previous: null, next: null };
@@ -375,6 +399,11 @@ export class OfficeAnimationStore {
     for (const at in slot.tracks[dir]) if (Number(at) < slot.length) return true;
     return false;
   }
+  /** 돌릴 것이 있나: 그 방향에 그린 것, 또는 어느 방향에서나 나오는 표정 줄 · 쓰는 것 줄. */
+  made(index: number, dir?: OfficeFacing): boolean {
+    const slot = this.state.slots[index];
+    return !!slot && (officeHasRow(slot) || this.drawn(index, dir));
+  }
   /** 재생이 frame 에서 몇 칸 뒤에 그림을 바꾸나(되풀이할 때 — 어느 방향이든). 바뀌지 않으면 0: 깨울 까닭이 없다. */
   nextChange(index: number, frame: number): number {
     const slot = this.state.slots[index];
@@ -384,6 +413,7 @@ export class OfficeAnimationStore {
       const tracks = slot.automatic ? null : slot.tracks;
       marks = Array.from({ length: slot.length }, (_, at) => at).filter((at) => {
         const before = at ? at - 1 : slot.length - 1;
+        if (at !== before && OFFICE_ROWS.some((row) => slot[row] && officeAnimationExposure(slot[row]!, at) !== officeAnimationExposure(slot[row]!, before))) return true;
         if (!tracks) return at !== before && (at ? breathKeys.includes(at) : slot.length > breathKeys[1]);
         return at !== before && OFFICE_FACINGS.some((dir) => officeAnimationExposure(tracks[dir], at) !== officeAnimationExposure(tracks[dir], before));
       });
@@ -420,7 +450,12 @@ export class OfficeAnimationStore {
   }
   setPixels(index: number, dir: OfficeFacing, frame: number, pixels: OfficePixels) {
     if (!fits(pixels)) return;
-    this.edit(index, dir, frame, track => { track[frame] = held(pixels); });
+    this.edit(index, dir, frame, track => { track[frame] = this.kept(track, frame, pixels); });
+  }
+  /** 이 칸을 새로 그린 그림: 보이던 그림에 손으로 맞춰 둔 머리의 자리가 있으면 이어 받는다. */
+  private kept(track: OfficeAnimationTrack, frame: number, pixels: OfficePixels): OfficeKeyPixels {
+    const from = officeAnimationExposure(track, frame), head = from < 0 ? undefined : track[from]?.head;
+    return placed(held(pixels), head);
   }
   /**
    * 옆모습의 '반대쪽에도 같이'(동작 탭 — 한솔 결정 11): 왼쪽 · 오른쪽의 이 칸에 그림(null 이면 빈 키)을 두고, 반대쪽 같은 칸에는 그것을 좌우로 뒤집은
@@ -433,8 +468,9 @@ export class OfficeAnimationStore {
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame)) return;
     const tracks = this.tracks(slot, this.base), mine = { ...tracks[dir] }, other = { ...tracks[twin] };
-    mine[frame] = pixels ? held(pixels) : null;
-    other[frame] = pixels ? mirrorOfficePixels(officeWiden(pixels)) : null;
+    const kept = pixels && this.kept(mine, frame, pixels);
+    mine[frame] = kept;
+    other[frame] = kept && placed(mirrorOfficePixels(kept), kept.head && { x: -kept.head.x || 0, y: kept.head.y });
     this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, frame + 1), tracks: { ...tracks, [dir]: mine, [twin]: other } }, { dir, frame });
   }
   /** 이 구간에 있는 키들(빈 키도). 동작 길이 안에서만 본다. 순서를 바꿔 주어도 같다. */
@@ -452,7 +488,7 @@ export class OfficeAnimationStore {
     const slot = this.state.slots[index], first = Math.min(from, to), last = Math.min(Math.max(from, to), (slot?.length ?? 0) - 1);
     if (!slot || !frameOK(first) || first > last || !OFFICE_FACINGS.includes(dir)) return null;
     const track = this.tracks(slot, base)[dir], source = officeAnimationExposure(track, first);
-    const kept = (pixels: OfficePixels | null) => (pixels === null ? null : copy(pixels));
+    const kept = (pixels: OfficeKeyPixels | null) => (pixels === null ? null : copy(pixels));
     const keys = [{ at: 0, pixels: kept(source < 0 ? this.wide(base).art[dir] : track[source]) }];
     for (let i = first + 1; i <= last; i++) if (track[i] !== undefined) keys.push({ at: i - first, pixels: kept(track[i]) });
     return { span: last - first + 1, keys };
@@ -473,6 +509,33 @@ export class OfficeAnimationStore {
   }
   blank(index: number, dir: OfficeFacing, frame: number) {
     this.edit(index, dir, frame, track => { track[frame] = null; });
+  }
+  /**
+   * 표정 · 모자를 놓을 머리의 자리를 이 칸에 보이는 키에 맞춘다. null: 감춘다 · undefined: 다시 저절로 찾는다. group 이 참이면 앞의 맞추기에 이어진 것이라
+   * 되돌리기 한 번으로 모은다(끄는 동안). 키가 없는 칸(서 있는 그림)에는 이 칸에 키를 만든다.
+   */
+  setHead(index: number, dir: OfficeFacing, frame: number, head: OfficeHeadPlace | null | undefined, base: OfficeArt, group = false) {
+    const slot = this.state.slots[index];
+    if (!slot || !frameOK(frame)) return;
+    const track = this.tracks(slot, base)[dir], from = officeAnimationExposure(track, Math.min(frame, slot.length - 1)), at = from < 0 ? frame : from;
+    const picture = from < 0 ? this.wide(base).art[dir] : track[from];
+    if (!picture) return;
+    const next: OfficeKeyPixels = { w: picture.w, h: picture.h, data: picture.data, ...(head === undefined ? {} : { head: head && { x: Math.round(head.x), y: Math.round(head.y) } }) };
+    if (from >= 0 && sameHead(next, picture)) return;
+    const tracks = this.tracks(slot, base);
+    this.replace(index, { ...slot, automatic: false, tracks: { ...tracks, [dir]: { ...tracks[dir], [at]: next } } }, group && this.headRun === slot ? undefined : { dir, frame: at });
+    this.headRun = this.state.slots[index];
+  }
+  /** 앞의 맞추기가 만든 동작(그 뒤에 다른 것을 고치지 않았으면 지금 동작이다). */
+  private headRun: OfficeAnimationSlot | null = null;
+  /** 표정 줄 · 쓰는 것 줄의 이 칸에 키를 둔다. null 이면 이 칸의 키를 지운다(앞의 것이 이어진다). 길이 밖의 칸이면 그만큼 늘린다. */
+  setRow(index: number, row: OfficeRowKind, frame: number, value: string | null) {
+    const slot = this.state.slots[index];
+    if (!slot || !frameOK(frame) || (slot[row]?.[frame] ?? null) === value) return;
+    const next = { ...slot[row] };
+    if (value === null) delete next[frame]; else next[frame] = value;
+    const { [row]: _old, ...more } = slot;
+    this.replace(index, { ...more, ...(Object.keys(next).length ? { [row]: next } : {}), length: value === null ? slot.length : Math.max(slot.length, frame + 1) }, { dir: 'D', frame });
   }
   /** 고른 칸들의 키를 지운다. 지운 수를 돌려주고, 지울 것이 없으면 기록하지 않는다. */
   removeKeys(index: number, dir: OfficeFacing, frames: readonly number[], base = this.base): number {
@@ -531,7 +594,8 @@ export class OfficeAnimationStore {
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame) || frame >= slot.length || !OFFICE_FACINGS.includes(dir)) return false;
     const tracks = this.tracks(slot, this.base), before = tracks[dir], end = slot.length - 1;
-    const shorter = end > 0 && (frame === end || before[end] !== undefined) && OFFICE_FACINGS.every((other) => other === dir || tracks[other][end] === undefined);
+    const shorter = end > 0 && (frame === end || before[end] !== undefined) && OFFICE_FACINGS.every((other) => other === dir || tracks[other][end] === undefined)
+      && OFFICE_ROWS.every((row) => slot[row]?.[end] === undefined);
     if (frame === end ? !shorter : !this.keysIn(index, dir, frame + 1, end).length) return false;
     const track: OfficeAnimationTrack = {};
     for (const [key, pixel] of Object.entries(before)) {
@@ -553,8 +617,8 @@ export class OfficeAnimationStore {
   clear(index: number) {
     const slot = this.state.slots[index];
     // 이미 빈 동작은 그대로 둔다(되돌리기 기록에 빈 단계를 남기지 않는다).
-    if (slot && (slot.automatic || OFFICE_FACINGS.some((dir) => Object.keys(slot.tracks[dir]).length > 0))) {
-      this.replace(index, { ...slot, tracks: freshTracks(), automatic: false }, null);
+    if (slot && (slot.automatic || OFFICE_ROWS.some((row) => slot[row]) || OFFICE_FACINGS.some((dir) => Object.keys(slot.tracks[dir]).length > 0))) {
+      this.replace(index, { enabled: slot.enabled, length: slot.length, tracks: freshTracks(), automatic: false }, null);
     }
   }
   /** 여러 칸 줄을 한꺼번에 바꾼다(색 맞춰 가져오기). 바뀐 칸 줄마다 되돌리기 한 단계가 남는다. */
@@ -586,6 +650,8 @@ export class OfficeAnimationStore {
  */
 export function officeRestyled(slots: readonly OfficeAnimationSlot[], base: OfficeArt, drop = false): OfficeAnimationSlot[] {
   const next = slots.map((slot, index) => {
+    // 표정 줄 · 쓰는 것 줄도 이 옷의 것이다: 새 옷의 첫 벌에는 가져가지 않는다.
+    if (drop && OFFICE_ROWS.some((row) => slot[row]) && !handDirs(index, slot).length) { const { face: _face, gear: _gear, ...plain } = slot; slot = plain; }
     if (slot.automatic) return slot;
     const dirs = OFFICE_FACINGS.filter((dir) => Object.keys(slot.tracks[dir]).length > 0);
     if (!dirs.length) return slot;
