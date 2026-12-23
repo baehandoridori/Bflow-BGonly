@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>사무실 고양이 고르기</title>
+<meta name="claude:search" content="도트 사무실에 넣을 까만 고양이의 설계를 그림으로 확인하는 화면. 하루 동안 무엇을 하는지 시간별 도트 장면, 친해지는 다섯 단계, 선물을 모으는 고양이 수첩이 있고, 고칠 것을 적거나 이대로 만들기를 누르면 답이 보내진다. 어두운 바탕의 픽셀 아트.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:dark;--bg:#0f1117;--card:#1b1e29;--line:#2d3041;--ink:#e8e8ee;--dim:#a4a6ba;--go:#6c5ce7;--soft:#b9afff;--bar:104px}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding:20px 0 calc(var(--bar) + 80px);-webkit-text-size-adjust:100%}
+body{margin:0;padding-bottom:calc(var(--bar) + 90px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:16px/1.6 'Pretendard Variable',Pretendard,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;word-break:keep-all;overflow-wrap:break-word;overflow-x:clip}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+canvas{display:block;image-rendering:pixelated}
+:focus-visible{outline:2px solid var(--soft);outline-offset:3px}
+h1,h2,h3,p{margin:0}
+.wrap{width:min(1240px,100%);margin-inline:auto;padding-inline:max(18px,env(safe-area-inset-left)) max(18px,env(safe-area-inset-right))}
+
+#yard{width:100%;height:clamp(250px,42vh,440px);cursor:pointer;touch-action:pan-y}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px 56px;align-items:start;padding-top:32px}
+h1{font-size:clamp(31px,5.4vw,50px);line-height:1.14;letter-spacing:-.025em;font-weight:750}
+.top p{color:var(--dim);max-width:33em}
+.plain{height:46px;margin-top:18px;padding:0 20px;border:1px solid #454a66;border-radius:10px;background:none;font-weight:600;transition:background .16s,transform .12s}
+.plain:hover{background:var(--card)}
+.plain:active,.seg button:active,#send:active{transform:scale(.97)}
+
+section{padding-top:76px}
+h2{font-size:clamp(24px,3.4vw,32px);line-height:1.25;letter-spacing:-.02em;font-weight:720}
+h2+p{margin-top:8px;color:var(--dim);max-width:44em}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:44px 24px;margin-top:28px}
+article{display:grid;grid-template-rows:auto auto 1fr auto auto;scroll-margin:24px}
+article canvas{width:100%;aspect-ratio:4/3;border-radius:14px;background:#171922;transition:filter .28s}
+article h3{margin-top:15px;font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.01em;transition:color .2s}
+article h3 span{margin-left:8px;font-size:14px;font-weight:600;letter-spacing:0;color:var(--soft)}
+article>p{margin-top:4px;color:#c3c5d4;transition:color .2s}
+article[data-v=hold] canvas{filter:saturate(.4) brightness(.72)}
+article[data-v=cut] canvas{filter:grayscale(1) brightness(.42)}
+article[data-v=cut] h3,article[data-v=cut]>p{color:#7d8096}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 46px;gap:6px;margin-top:14px}
+.seg button{height:46px;padding:0;border:0;border-radius:10px;background:var(--card);color:#c3c5d4;font-weight:600;transition:background .16s,color .16s,transform .12s}
+@media(hover:hover){.seg button:hover{background:#262a39}}
+.seg [aria-pressed=true]{color:#fff}
+.seg [data-v=add][aria-pressed=true]{background:var(--go)}
+.seg [data-v=hold][aria-pressed=true]{background:#4a4f6e}
+.seg [data-v=cut][aria-pressed=true]{background:#70394a}
+.pen svg{display:block;margin:auto;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.seg .pen.has{color:var(--soft)}
+textarea,input[type=text]{display:block;width:100%;padding:11px 14px;border:1px solid var(--line);border-radius:10px;background:#141722;font-size:16px;line-height:1.5;resize:none}
+textarea::placeholder,input::placeholder{color:#8385a0}
+article textarea{margin-top:8px}
+
+/* 마지막 카드가 혼자 남는 묶음은 첫 장면을 넓게 펼친다 */
+@media(min-width:680px) and (max-width:1039px){
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  article:first-child:nth-last-child(odd){grid-column:1/-1}
+  article:first-child:nth-last-child(odd) canvas{aspect-ratio:2/1}
+  article:first-child:nth-last-child(odd) :is(.seg,textarea){max-width:440px}
+}
+@media(min-width:1040px){
+  .grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  article:first-child:nth-last-child(3n+1){grid-column:1/-1;grid-template:1fr auto auto auto auto 1fr/calc((100% - 48px)/3*2 + 24px) minmax(0,1fr);column-gap:24px}
+  article:first-child:nth-last-child(3n+1)>*{grid-column:2}
+  article:first-child:nth-last-child(3n+1) canvas{grid-area:1/1/-1/2;aspect-ratio:16/9}
+  article:first-child:nth-last-child(3n+1) h3{grid-row:2;margin:0;font-size:24px}
+  article:first-child:nth-last-child(3n+1)>p{grid-row:3;margin-top:8px}
+  article:first-child:nth-last-child(3n+1) .seg{grid-row:4;margin-top:22px}
+  article:first-child:nth-last-child(3n+1) textarea{grid-row:5}
+}
+
+.set{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px 48px;margin-top:28px}
+.set h3{font-size:18px;font-weight:700}
+.set h3+p{color:var(--dim);margin-top:2px}
+.furs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:14px;max-width:520px}
+.furs button{padding:0 0 9px;border:0;border-radius:12px;background:var(--card);color:var(--dim);font-size:14px;font-weight:600;transition:background .16s,color .16s,transform .12s}
+.furs button:active{transform:scale(.96)}
+.furs canvas{width:100%;aspect-ratio:1/1;margin-bottom:2px}
+.furs [aria-pressed=true]{background:var(--go);color:#fff}
+.names{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px;max-width:520px}
+.names label{color:var(--dim);font-size:15px}
+.names input{margin-top:4px;color:var(--ink);font-weight:600}
+.sounds{display:grid;gap:8px;margin-top:14px;max-width:520px}
+.sounds button{min-height:52px;padding:10px 16px;border:0;border-radius:10px;background:var(--card);text-align:left;font-weight:600;transition:background .16s}
+.sounds span{display:block;color:var(--dim);font-weight:400;font-size:15px;line-height:1.45}
+.sounds [aria-pressed=true]{background:var(--go);color:#fff}
+.sounds [aria-pressed=true] span{color:#e4e0ff}
+
+.two{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px 48px;margin-top:24px;align-items:start}
+.rule{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.rule li{padding:14px 0;border-bottom:1px solid var(--line)}
+.rule b{display:block;font-weight:700}
+.rule span{color:var(--dim)}
+.long{min-height:132px}
+#fix{margin-top:16px}
+details{margin-top:14px}
+summary{padding:12px 0;font-weight:600;color:var(--soft);cursor:pointer}
+details p{color:var(--dim)}
+#result{margin-top:24px}
+#result strong{display:block;font-size:20px;line-height:1.4}
+#result p{color:var(--dim)}
+#result textarea{margin:14px 0 10px;height:200px}
+
+#bar{position:fixed;inset:auto 0 0;z-index:5;background:#151822;padding-bottom:env(safe-area-inset-bottom)}
+#walk{position:absolute;left:0;right:0;bottom:100%;height:72px;pointer-events:none;background:linear-gradient(to top,var(--bg) 30%,#0f111700)}
+#walk canvas{position:absolute;bottom:0;left:0}
+#track{height:4px;background:var(--line)}
+#track i{display:block;height:100%;background:var(--go);transform-origin:0 50%;transform:scaleX(0);transition:transform .35s cubic-bezier(.16,1,.3,1)}
+.in{display:flex;align-items:center;gap:10px;min-height:72px;padding-right:max(72px,env(safe-area-inset-right))}
+#count{flex:1;font-weight:650;line-height:1.35;font-variant-numeric:tabular-nums}
+#count span{display:block;color:var(--dim);font-weight:400;font-size:14px;white-space:nowrap}
+#next{height:46px;padding:0 14px;border:0;border-radius:10px;background:none;color:var(--soft);font-weight:600}
+#send{height:46px;padding:0 24px;border:0;border-radius:10px;background:var(--go);color:#fff;font-weight:700;transition:filter .16s,transform .12s}
+#send:hover{filter:brightness(1.1)}
+#send:disabled{filter:saturate(.3) brightness(.8);cursor:default}
+#day{width:100%;aspect-ratio:12/5;margin-top:28px;border-radius:14px;background:#171922}
+.hours{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-top:12px}
+.hours button{position:relative;overflow:hidden;height:46px;padding:0;border:0;border-radius:10px;background:var(--card);color:#c3c5d4;font-weight:600;font-variant-numeric:tabular-nums;transition:background .16s,color .16s,transform .12s}
+@media(hover:hover){.hours button:hover{background:#262a39}}
+.hours button:active{transform:scale(.97)}
+.hours i{position:absolute;inset:0;background:var(--go);transform-origin:0 50%;transform:scaleX(0)}
+.hours span{position:relative}
+.hours [aria-pressed=true]{background:#373163;color:#fff}
+#dayword{margin-top:14px;font-size:18px;color:#c3c5d4}
+#dayword b{margin-right:4px;color:var(--ink);font-weight:700}
+.five{list-style:none;margin:28px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:24px 18px}
+.five li>canvas{width:100%;aspect-ratio:1/1;border-radius:14px;background:#171922}
+.five .hearts{margin-top:15px;height:auto}
+.five h3{margin-top:8px;font-size:18px;line-height:1.35;font-weight:700;letter-spacing:-.01em}
+.five p{margin-top:4px;color:#c3c5d4}
+.side{display:grid;grid-template-columns:minmax(0,500px) minmax(0,1fr);gap:28px 56px;margin-top:28px;align-items:center}
+.book{border:1px solid var(--line);border-radius:12px;background:#1a1d27;overflow:hidden}
+.bh{padding:12px 16px;border-bottom:1px solid var(--line);font-size:15px;font-weight:600}
+.bb{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;padding:16px}
+.por{align-self:start;border-radius:8px;overflow:hidden;background:linear-gradient(#cbb58e 0 82%,#b99f74 82%)}
+.por canvas{width:150px;height:150px}
+.who{margin-top:9px;text-align:center;font-weight:700}
+.who span,.bb dt{display:block;color:var(--dim);font-weight:400;font-size:14px}
+.bb dl,.bb dd{margin:0}
+.bb dd{margin:3px 0 13px;font-weight:650}
+.bb dd:last-child{margin-bottom:0}
+.rank{display:flex;gap:9px}
+.rank span{display:grid;justify-items:center;font-size:13px;font-weight:600;color:var(--dim)}
+.rank canvas{width:44px;height:44px;border-radius:6px;background:#232737}
+.rank span:first-child canvas{background:var(--go)}
+.rank span:first-child{color:var(--ink)}
+#bookhearts{margin:5px 0 6px}
+.gifts{padding:13px 16px 16px;border-top:1px solid var(--line)}
+.gifts p{color:var(--dim);font-size:14px}
+#gifts{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px}
+#gifts li{font-size:12px;text-align:center;color:#c3c5d4;white-space:nowrap}
+#gifts canvas{width:100%;aspect-ratio:1/1;border-radius:6px;background:#141722}
+#gifts span{display:block;min-height:1.5em;margin-top:3px}
+.again{margin-top:76px;border-top:1px solid var(--line)}
+.again>summary{padding:20px 0;font-size:18px}
+.again section:first-child{padding-top:20px}
+@media(max-width:1039px){.five{grid-template-columns:minmax(0,1fr);gap:16px}.five li{display:grid;grid-template-columns:132px minmax(0,1fr);gap:16px;align-items:center}.five .hearts{margin-top:0}}
+@media(max-width:760px){#day{aspect-ratio:4/3}.hours{grid-template-columns:repeat(4,minmax(0,1fr))}.top,.set,.two,.side{grid-template-columns:minmax(0,1fr)}.top{padding-top:24px;gap:14px}section{padding-top:60px}.grid{gap:40px}}
+@media(max-width:480px){.bb{grid-template-columns:112px minmax(0,1fr);gap:14px;padding:14px}.por canvas{width:112px;height:112px}.rank canvas{width:38px;height:38px}#gifts{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:560px){#count span{display:none}#next{padding:0 10px}.in{min-height:66px}}
+@media(prefers-reduced-motion:reduce){*,html{scroll-behavior:auto;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <canvas id="yard" role="img" aria-label="사무실에서 노는 고양이 두 마리. 바닥을 누르면 그리로 뛰어오고, 고양이를 누르면 좋아합니다."></canvas>
+  <div class="wrap top">
+    <h1>사무실 고양이,<br>이렇게 만들겠습니다</h1>
+    <div>
+      <p>고르신 답을 설계로 옮겼습니다. 까만 고양이 한 마리가 먼저 오고, 엉뚱한 버릇과 소리가 그다음, 아기 고양이가 마지막입니다.</p>
+      <p style="margin-top:8px">고칠 것이 있으면 맨 아래에 적어 주세요. 없으면 ‘이대로 만들기’를 눌러 주세요.</p>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="s-day">
+    <h2>하루 시간표</h2>
+    <p>모든 PC가 같은 시계와 같은 시간표로 계산합니다. 그래서 누가 언제 들어와도 고양이는 같은 자리에서 같은 일을 합니다. 시간을 눌러 보세요.</p>
+    <canvas id="day" aria-hidden="true"></canvas>
+    <div class="hours" id="hours" role="group" aria-label="시간"></div>
+    <p id="dayword"></p>
+  </section>
+
+  <section id="s-bond">
+    <h2>친해지는 다섯 단계</h2>
+    <p>쓰다듬고, 이름을 부르고, 선물을 받고, 무릎에 재우면 친해집니다. 하루에 오르는 양이 정해져 있어서 끝까지 가려면 빨라도 이 주쯤 걸립니다. 한번 친해진 것은 줄지 않습니다.</p>
+    <ol class="five" id="five"></ol>
+  </section>
+
+  <section id="s-book">
+    <h2>고양이 수첩</h2>
+    <p>사무실 위쪽 단추나 고양이의 이름표로 엽니다.</p>
+    <div class="side">
+      <div class="book" id="book" role="img" aria-label="수첩의 예. 고양이 그림과 기분, 지금 하는 일, 요즘 제일 좋아하는 사람 셋, 나와의 사이, 받은 선물 여덟 칸이 있습니다.">
+        <div class="bh">고양이 수첩</div>
+        <div class="bb">
+          <div><div class="por"><canvas id="bookcat"></canvas></div><p class="who"><b id="bookname"></b><span id="bookmood">느긋함</span></p></div>
+          <dl>
+            <dt>지금</dt><dd>사무실 바닥에 앉아 있어요</dd>
+            <dt>요즘 제일 좋아하는 사람</dt><dd class="rank"><span><canvas data-face="0"></canvas>1</span><span><canvas data-face="4"></canvas>2</span><span><canvas data-face="2"></canvas>3</span></dd>
+            <dt>나와는</dt><dd><canvas id="bookhearts"></canvas>책상에서 자는 사이</dd>
+          </dl>
+        </div>
+        <div class="gifts"><p>받은 선물</p><ul id="gifts"></ul></div>
+      </div>
+      <ul class="rule">
+        <li><b>선물은 여덟 가지입니다</b><span>하루에 하나까지, 아직 없는 것부터 물어 옵니다. 못 받은 것은 윤곽만 보입니다.</span></li>
+        <li><b>셋까지 보여 줍니다</b><span>요즘 자주 놀아 준 순서입니다. 며칠 안 놀아 주면 순위는 내려가지만 친한 정도는 그대로입니다.</span></li>
+        <li><b>찾으러 다니지 않아도 됩니다</b><span>수첩에서 고양이 그림을 누르면 그 곁으로 걸어갑니다.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s-how">
+    <h2>새로 정한 것</h2>
+    <p>폼에 없던 것이라 제가 정했습니다. 아니다 싶은 것이 있으면 알려 주세요.</p>
+    <div class="set">
+      <ul class="rule">
+        <li><b>누르면 쓰다듬고, 꾹 누르면 안아 듭니다</b><span>F 키로도 됩니다. 고양이를 바로 앞에 두고 보고 있을 때만 잡으므로, 자리에 앉거나 창문을 열 때 방해하지 않습니다. 남이 안고 있는 고양이는 쓰다듬기만 됩니다.</span></li>
+        <li><b>너무 만지면 가 버립니다</b><span>30초에 여섯 번을 넘기면 앞발로 툭 치고 새침하게 걸어갑니다.</span></li>
+        <li><b>물건은 가끔만 떨어뜨립니다</b><span>20분에 하나, 바닥에 셋까지입니다. 보는 사람이 없으면 떨어뜨리지 않습니다.</span></li>
+      </ul>
+      <ul class="rule">
+        <li><b>불을 끄면 두 눈만 보입니다</b><span>‘야근 동무’는 나중으로 미루셨지만, 까만 고양이라 불을 끄면 안 보여서 눈빛만 먼저 넣습니다.</span></li>
+        <li><b>실내에서만 삽니다</b><span>안고 테라스로 나가면 문턱에서 뛰어내립니다. 화장실에도 스스로는 안 갑니다.</span></li>
+        <li><b>‘장난 받지 않기’를 켠 사람에게는 먼저 안 갑니다</b><span>그 사람이 부르거나 쓰다듬으면 그때는 반응합니다.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="s-name">
+    <h2>이름</h2>
+    <p>‘네로’는 이탈리아어로 검정입니다. 동요 ‘검은 고양이 네로’의 그 이름이기도 합니다. 다른 이름이 좋으면 고쳐 주세요.</p>
+    <div class="names"><label>까만 고양이<input type="text" id="name" maxlength="8" autocomplete="off"></label><label>아기 고양이<input type="text" id="baby" maxlength="8" autocomplete="off"></label></div>
+  </section>
+
+  <section id="s-memo">
+    <h2>고칠 것</h2>
+    <p>비워 두고 누르시면 이대로 만들겠습니다.</p>
+    <textarea class="long" id="fix" maxlength="1500" aria-label="고칠 것" placeholder="예: 물건은 더 자주 떨어뜨려도 돼"></textarea>
+    <div id="result" aria-live="polite"></div>
+  </section>
+
+  <details class="again" id="again"><summary>고르신 것 다시 보기</summary>
+  <div id="groups"></div>
+
+  <section id="s-set">
+    <h2>모습과 소리</h2>
+    <p>바꾸면 위의 장면이 모두 바로 바뀝니다.</p>
+    <div class="set">
+      <div><h3 id="l-coat">도트 고양이의 털</h3><div class="furs" id="coats" role="group" aria-labelledby="l-coat"></div></div>
+      <div><h3 id="l-kit">아기 고양이의 털</h3><div class="furs" id="kits" role="group" aria-labelledby="l-kit"></div></div>
+      <div>
+        <h3 id="l-sound">소리</h3><p>지금 사무실에는 소리가 전혀 없습니다.</p>
+        <div class="sounds" id="sounds" role="group" aria-labelledby="l-sound"></div>
+      </div>
+    </div>
+  </section>
+
+  </details>
+</main>
+
+<footer id="bar">
+  <div id="walk" aria-hidden="true"><canvas id="boxBack"></canvas><canvas id="pet"></canvas><canvas id="boxFront"></canvas></div>
+  <div id="track"><i id="fillbar"></i></div>
+  <div class="wrap in"><p id="count" role="status"></p><button id="send" type="button">이대로 만들기</button></div>
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
