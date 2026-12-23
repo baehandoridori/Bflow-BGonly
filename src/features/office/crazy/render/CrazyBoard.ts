@@ -491,9 +491,10 @@ export class CrazyBoard {
       fx.burst(tick, at(e.seat).x, this.foot(e.z), ['#ffffff', '#d9c2a5'], 10, 60, 0);
     } else if (e.t === 'score') say(e.seat, e.n > 0 ? '+1' : '−1', e.n > 0 ? '#ecf7ac' : '#ffb7a0');
     else if (e.t === 'gift') e.cells.forEach((cell, i) => {
-      const from = tick + i * PATTER;
+      // 덤은 받을 사람의 색으로 튄다. 그 사람이 덤불에 숨어 이 화면에 안 보이면 자리가 드러나지 않게 여느 것과 같다.
+      const from = tick + i * PATTER, more = i >= e.cells.length - e.more && !this.unseen(match, players[e.to]);
       this.gifts.set(cell, from);
-      fx.burst(from + FALL, ...this.spot(cell % CRAZY_W, Math.floor(cell / CRAZY_W)), ['#ffffff', '#ffe08a'], 6, 44, 0);
+      fx.burst(from + FALL, ...this.spot(cell % CRAZY_W, Math.floor(cell / CRAZY_W)), ['#ffffff', more ? crazyColor(match, players[e.to]) : '#ffe08a'], more ? 12 : 6, more ? 60 : 44, 0);
     });
     else if (e.t === 'scatter') for (const cell of e.cells) this.hops.set(cell, tick);
     else if (e.t === 'splat') { fx.burst(tick, ...this.spot(e.x, e.z), POOP_SHARDS, 18, 100); fx.shake(tick, 2); }

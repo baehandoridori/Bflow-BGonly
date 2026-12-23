@@ -15,7 +15,7 @@ import { CrazyIcon } from './CrazyPixels';
 export const CRAZY_SKILL_NAMES = ['순한 맛', '보통 맛', '매운맛'] as const;
 const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name }));
 /** 묶음마다의 값: '처음 값으로' 는 그 묶음만 되돌린다. */
-const ODDS: readonly CrazyTuneKey[] = ['itemChance', 'weights'], RAIN: readonly CrazyTuneKey[] = ['gifts', 'giftGap', 'giftFrom'];
+const ODDS: readonly CrazyTuneKey[] = ['itemChance', 'weights'], RAIN: readonly CrazyTuneKey[] = ['gifts', 'giftGap', 'giftFrom', 'giftMore'];
 const RULES = (Object.keys(CRAZY_TUNE) as CrazyTuneKey[]).filter((key) => !ODDS.includes(key) && !RAIN.includes(key));
 const KNOBS = (Object.keys(CRAZY_TUNE_RANGES) as CrazyKnob[]).filter((key) => RULES.includes(key));
 /** '모두 받기' 로 한도까지 받는 것. 탈것과 골탕은 빼 둔다. */
@@ -108,15 +108,16 @@ export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onR
           </div>
           <div className="cz-trio">
             <button type="button" onClick={() => onGive(ALL, MOST)} title="비커 · 고구마 · 슬리퍼 · 안전화 · 장갑 · 응가를 한도까지 받아요">모두 받기</button>
-            <button type="button" onClick={onRain} title="남은 사람마다 하나씩 빈 곳에 아이템이 떨어져요">지금 뿌리기</button>
+            <button type="button" onClick={onRain} title="남은 사람마다 하나씩, 뒤처진 사람에게는 덤까지 빈 곳에 떨어져요">지금 뿌리기</button>
             <button type="button" aria-disabled={!onCloseIn || undefined} onClick={() => onCloseIn?.()} title={onCloseIn ? '2초 뒤에 바깥 칸부터 방귀가 차올라요' : '점수전에서는 조여 오지 않아요'}>조여 오기</button>
           </div>
         </section>
         <Choice label={boss ? '명훈카와 성깔' : '연습 상대'} options={SKILLS} value={skill} onPick={onSkill} />
-        <Group title="빈 곳에 뿌리기" keys={RAIN} note="남은 사람마다 하나씩, 가까운 빈 곳에 떨어져요." {...tuning}>
+        <Group title="빈 곳에 뿌리기" keys={RAIN} note="남은 사람마다 하나씩 가까운 빈 곳에 떨어지고, 가장 뒤처진 사람 곁에는 덤이 더 떨어져요." {...tuning}>
           <Switch id="gifts" label="상자가 얼마 남지 않으면 뿌리기" {...tuning} />
           <Knob id="giftGap" off={!tune.gifts} {...tuning} />
           <Knob id="giftFrom" off={!tune.gifts} {...tuning} />
+          <Knob id="giftMore" {...tuning} />
         </Group>
         <Group title="아이템이 나올 확률" keys={ODDS} note="하나를 올리면 나머지가 그만큼 줄어요. 뿌려지는 아이템도 같은 확률이에요." {...tuning}>
           <Knob id="itemChance" {...tuning} />
