@@ -7,7 +7,7 @@ import type { CrazyTune } from './types.ts';
 export const CRAZY_TUNE: CrazyTune = {
   fuse: 3, jet: 0.5, trap: 5, saved: 1.2, lost: 1.5, push: 0.3,
   walk: 3.6, slipper: 0.35, mh: 3.9, pirate: 6.4, trapped: 0.5,
-  itemChance: 0.45, weights: [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], gifts: true, giftGap: 15, giftFrom: 0.2, giftMore: 1,
+  itemChance: 0.45, weights: [0, 23, 21, 7, 17, 5, 2, 4, 4, 1, 4, 3, 4, 3, 2], gifts: true, giftGap: 15, giftFrom: 0.2, giftMore: 1,
   poopStew: 2, poopCreep: 1.2, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
 };
 
