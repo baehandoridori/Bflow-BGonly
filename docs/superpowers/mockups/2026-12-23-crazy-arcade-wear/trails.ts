@@ -1,5 +1,5 @@
 // 샤샤샥: 지나온 자리에 남는 것. step 은 한 틱마다, under 는 사람보다 먼저, over 는 사람 뒤에 그린다.
-import { Bits, FEATHER, FEATHER_R, GOLD_TWINKLE, HEART, INK, NOTES, SHEET, STARS, TAU, TWINKLES, art, drawAt, dyed, flame, fly, numberTag, oval, put, reek, rnd, sketch, stepped } from './kit.ts';
+import { Bits, FEATHER, FEATHER_R, GOLD_TWINKLE, HEART, INK, NOTES, SHEET, STARS, TAU, TWINKLES, art, drawAt, dyed, flame, fly, numberTag, oval, put, reek, rnd, sheet, sketch, stepped } from './kit.ts';
 import type { Face, Pen, Pic } from './kit.ts';
 
 export interface Walker { x: number; /** 발의 자리 */ y: number; dx: number; dy: number; moving: boolean; face: Face; walked: number; tick: number; pic: Pic }
@@ -164,11 +164,24 @@ class Flies implements Trail {
 }
 
 const ARROW = art('k........ kk....... kwk...... kwwk..... kwwwk.... kwwwwk... kwwwwwk.. kwwwkkkk. kwkwk.... kk.kwk... k..kwk... ....kk...', { k: INK, w: '#ffffff' });
-/** 렉: 화면이 굳은 듯 제 모습이 또렷하게 겹겹이 남는다. 꼬리부터 하나씩 지워진다. */
+/** 겹쳐 그린 모습들. 겹쳐도 짙어지지 않고 맨 위의 것만 그 옅기로 남아, 뒤의 풍선 · 방귀가 늘 비친다. */
+const film = sheet(1, 1);
+function veil(g: Pen, list: readonly { x: number; y: number; pic: Pic; alpha: number }[]): void {
+  if (list.length === 0) return;
+  const x0 = Math.min(...list.map((o) => o.x)), y0 = Math.min(...list.map((o) => o.y)), w = Math.max(...list.map((o) => o.x + o.pic.width)) - x0, h = Math.max(...list.map((o) => o.y + o.pic.height)) - y0, c = film.canvas;
+  if (c.width < w || c.height < h) { c.width = Math.max(c.width, w); c.height = Math.max(c.height, h); }
+  film.globalCompositeOperation = 'source-over'; film.globalAlpha = 1; film.clearRect(0, 0, w, h);
+  for (const o of list) {
+    film.globalCompositeOperation = 'destination-out'; film.globalAlpha = 1; film.drawImage(o.pic, o.x - x0, o.y - y0);
+    film.globalCompositeOperation = 'source-over'; film.globalAlpha = o.alpha; film.drawImage(o.pic, o.x - x0, o.y - y0);
+  }
+  g.drawImage(c, 0, 0, w, h, x0, y0, w, h);
+}
+/** 렉: 화면이 굳은 듯 제 모습이 겹겹이 남는다. 앞이 비치게 옅고, 꼬리로 갈수록 더 옅다. 꼬리부터 하나씩 지워진다. */
 class Lag implements Trail {
   private list: Ghost[] = []; private pace = new Pace(7); private no = 0;
   step(w: Walker): void { if (this.pace.go(w)) this.list.push({ x: w.x, y: w.y, pic: w.pic, born: w.tick, no: this.no++ }); if (this.list.length > 12 || (!w.moving && w.tick % 3 === 0)) this.list.shift(); }
-  under(g: Pen): void { for (const o of this.list) g.drawImage(o.pic, Math.round(o.x) - 16, Math.round(o.y) - 46); }
+  under(g: Pen): void { const n = this.list.length; veil(g, this.list.map((o, i) => ({ x: Math.round(o.x) - 16, y: Math.round(o.y) - 46, pic: o.pic, alpha: 0.18 + 0.32 * ((i + 13 - n) / 12) }))); }
   over(g: Pen, w: Walker): void { if (w.moving) g.drawImage(ARROW, Math.round(w.x) + 8, Math.round(w.y) - 28); }
 }
 
