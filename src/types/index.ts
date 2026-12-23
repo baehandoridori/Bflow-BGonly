@@ -1094,7 +1094,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 데스크톱에서만 제공. 메인이 바탕 화면에 PNG를 저장하고 클립보드에 복사한다. */
   officePhotoSave?: (png: Uint8Array) => Promise<{ name: string | null; copied: boolean }>;
   officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt, as?: string) => Promise<void>;
-  /** 내 캐릭터의 액팅(v1.186.0): 이 PC 의 조각들(옷 한 벌마다 하나). as 는 메인이 자기 세션과 견주는 값이다. */
+  /** 내 캐릭터의 액팅(v1.187.0): 이 PC 의 조각들(옷 한 벌마다 하나). as 는 메인이 자기 세션과 견주는 값이다. */
   officeActsAll?: (as: string) => Promise<Record<string, string>>;
   /** 조각 하나를 적는다. null 이면 지운다. */
   officeActsPut?: (piece: string, text: string | null, as: string) => Promise<void>;

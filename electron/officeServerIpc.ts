@@ -377,7 +377,7 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
-  // 액팅의 보관(v1.186.0): 저장은 내 것만, 읽기는 내 것 전부와 동료의 지금 입은 것. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  // 액팅의 보관(v1.187.0): 저장은 내 것만, 읽기는 내 것 전부와 동료의 지금 입은 것. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
   // 동료의 것은 줄인 글 그대로 이 PC 에 남기고 화면에는 풀어서 준다. 토큰도, 줄인 글도 화면으로 가지 않는다.
   ipc.handle('office-acts:read', async (_event, ask, as, epoch) => {
     const got = await call({ epoch, claim: { as }, write: false, later: true }, (me) => store.actsRead(me, ask), asIs);

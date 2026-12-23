@@ -1,5 +1,5 @@
 /**
- * 내 캐릭터 보관(옷장 · 시선 · 기록 — 동작은 v1.186.0 부터 domain/officeActsSync.ts)을 계정과 맞춘다(v1.170.0, 한솔 결정 10). 서버 글은 DEVLOG/migrations/2026-12-20-office-kit.sql,
+ * 내 캐릭터 보관(옷장 · 시선 · 기록 — 동작은 v1.187.0 부터 domain/officeActsSync.ts)을 계정과 맞춘다(v1.170.0, 한솔 결정 10). 서버 글은 DEVLOG/migrations/2026-12-20-office-kit.sql,
  * 주고받는 모양은 src/shared/officeKit.ts, 무엇을 할지의 규칙은 domain/officeKitMerge.ts(순수), 이 PC 의 것을 읽고 바꾸는 길은 domain/officeKitLocal.ts 다.
  *
  * - **이 PC 의 저장이 먼저다**: 보관들은 전처럼 이 PC 에 바로 적고(그래서 바로 열린다), 여기서는 그 글을 계정과 맞출 뿐이다. 서버가 없거나

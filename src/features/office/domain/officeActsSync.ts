@@ -1,5 +1,5 @@
 /**
- * 내 액팅(옷마다 한 벌 · 지금 입은 벌)을 계정과 맞춘다(v1.186.0). 서버 글은 DEVLOG/migrations/2026-12-24-office-acts.sql, 주고받는 모양은
+ * 내 액팅(옷마다 한 벌 · 지금 입은 벌)을 계정과 맞춘다(v1.187.0). 서버 글은 DEVLOG/migrations/2026-12-24-office-acts.sql, 주고받는 모양은
  * src/shared/officeActs.ts, 이 PC 의 것은 domain/officeActsBook.ts 다. 옷장 · 시선 · 기록을 맞추는 domain/officeKitSync.ts 와 같은 뜻으로 돈다.
  *
  * - **이 PC 의 저장이 먼저다**: 그리기와 재생은 이것을 기다리지 않는다. 서버가 없거나(서버 글 적용 전 · 실패 · 늦음) 명단 밖이면 아무것도 바꾸지 않는다.

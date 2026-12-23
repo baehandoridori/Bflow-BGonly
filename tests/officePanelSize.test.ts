@@ -534,7 +534,7 @@ test('the drawing board really is drawn at the size it is handed: the size goes 
   assert.match(pane, /export function OfficePixelPane\(\{[^}]*\bboardMax = fine \? FINE_MAX : BOARD_MAX, minCell = 2(?:, \w+)* \}: OfficePixelPaneProps\)/);
   assert.match(pane, /<Board editor=\{editor\}[^\n]* max=\{boardMax\} least=\{minCell\} guide=\{guide\} \/>/);
   assert.equal(pane.match(/<Board /g)?.length, 1);
-  // (v1.186.0) the part of the picture the board shows — the whole picture unless the 동작 탭 asks for the body only
+  // (v1.187.0) the part of the picture the board shows — the whole picture unless the 동작 탭 asks for the body only
   assert.match(pane, /const view = guide\?\.view \?\? \{ x: 0, y: 0, w, h \};\n\s*const cell = Math\.max\(least, Math\.floor\(Math\.min\(max\.w \/ Math\.max\(1, view\.w\), max\.h \/ Math\.max\(1, view\.h\)\)\)\);/);
 });
 

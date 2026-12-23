@@ -5,7 +5,7 @@ import type { OfficeActsFileSystem } from './officeActsFiles';
 import { readOfficeActsPackedPage } from './officeActsPacked';
 import type { OfficeActsPackedPage } from './officeActsPacked';
 
-// 동료들의 액팅 가운데 지금 입은 것을 번호와 함께 이 PC 에 남긴다(v1.186.0): 사무실을 열 때마다 다시 받지 않게.
+// 동료들의 액팅 가운데 지금 입은 것을 번호와 함께 이 PC 에 남긴다(v1.187.0): 사무실을 열 때마다 다시 받지 않게.
 // 파일은 계정마다 하나(office-acts-seen.<계정>.json)이고 서버에서 온 줄인 글을 그대로 담는다. 잃어도 되는 사본이라 실패는 모두 삼킨다 — 다시 받을 뿐이다.
 // 한 번에 하나씩, 온 차례대로 한다.
 

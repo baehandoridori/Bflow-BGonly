@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isOfficeActsPiece, officeActsFileHead, officeActsFileName, officeActsFileProblem } from '../src/shared/officeActs';
 import type { OfficeActsPiece } from '../src/shared/officeActs';
 
-// 사무실 '내 캐릭터' 액팅의 이 PC 보관(v1.186.0): 옷 한 벌이 파일 하나(office-acts.<계정>.<조각>.json), 그림 파일(office-art)과 같은 폴더.
+// 사무실 '내 캐릭터' 액팅의 이 PC 보관(v1.187.0): 옷 한 벌이 파일 하나(office-acts.<계정>.<조각>.json), 그림 파일(office-art)과 같은 폴더.
 // 글은 화면이 만든 그대로 적는다 — 모르는 칸을 지키는 일은 화면의 몫이다(src/features/office/domain/officeActsDoc.ts). 그래서 그림 파일의 .last 사본은 두지 않는다.
 // 지우는 것만은 되돌릴 수 있게 <파일>.kept-<시각>-<번호> 로 옮겨 두고, 한 계정에 다섯 개까지만 남긴다(되살리기는 손으로: 앱을 끄고 본 이름으로 바꾼다).
 // 계정은 메인의 세션이 정한다. 한 번에 하나씩, 온 차례대로 한다.

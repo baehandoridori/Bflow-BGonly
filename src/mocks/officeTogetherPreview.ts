@@ -88,7 +88,7 @@ interface Tables {
    * 여기서는 앱 저장소의 글 그대로 둔다(줄이고 푸는 일은 진짜 메인의 몫이다). 이 칸이 생기기 전에 적힌 글에는 없다.
    */
   kit?: Record<string, Partial<Record<OfficeKitPart, { version: number; text: string; at: string | null }>>>;
-  /** 액팅(표 office_acts, v1.186.0 — 서버 글 2026-12-24-office-acts.sql). 사람 → 조각 → 한 줄. text 가 null 이면 지운 자리다. 여기서도 글을 줄이지 않는다. */
+  /** 액팅(표 office_acts, v1.187.0 — 서버 글 2026-12-24-office-acts.sql). 사람 → 조각 → 한 줄. text 가 null 이면 지운 자리다. 여기서도 글을 줄이지 않는다. */
   acts?: Record<string, Record<string, { version: number; text: string | null; at: string | null }>>;
   /** 고양이의 기억(v1.186.0 — 서버 글 2026-12-23-office-cat.sql). 이 칸이 생기기 전에 적힌 글에는 없다. 떨어진 물건은 위의 loose 에 적는다. */
   cat?: { bonds: Record<string, CatBond>; state: CatState };
@@ -1119,7 +1119,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     // 내 캐릭터 보관(v1.170.0). 진짜 메인처럼 누구의 것인지는 세션이 정한다(그 계정 id 를 그대로 싣는다). 글은 줄이지 않는다.
     officeKitRead: (have, as) => through('kitRead', as, (me) => server.kitRead(me, me, have), readOfficeKitPage),
     officeKitSave: (part, expected, text, at, as) => through('kitSave', as, (me) => server.kitSave(me, me, part, expected, text, at), readOfficeKitSaved),
-    // 액팅의 보관(v1.186.0). 앞서 받아 남긴 것(seen)은 여기서는 두지 않는다 — 열 때마다 다시 받는다.
+    // 액팅의 보관(v1.187.0). 앞서 받아 남긴 것(seen)은 여기서는 두지 않는다 — 열 때마다 다시 받는다.
     officeActsRead: (ask, as) => through('actsRead', as, (me) => server.actsRead(me, me, ask), readOfficeActsAnswer),
     officeActsSave: (piece, expected, text, at, as) => through('actsSave', as, (me) => server.actsSave(me, me, piece, expected, text, at), readOfficeActsSaved),
     officeActsSeen: async () => ({}),

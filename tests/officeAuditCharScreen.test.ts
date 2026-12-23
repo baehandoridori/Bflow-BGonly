@@ -131,7 +131,7 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
 
 test('char-06 · key-04-char: the motion tab says the key of each motion (Ctrl+1~4), and one name for a motion on the tab and the switch', () => {
   const animator = code(ui('OfficeAnimator.tsx'));
-  // (v1.186.0) the names, the words and the keys come from the one list of acts (domain/officeActs.ts)
+  // (v1.187.0) the names, the words and the keys come from the one list of acts (domain/officeActs.ts)
   assert.match(animator, /\}\} \/>\{act\.name\} 사용\n/);
   assert.doesNotMatch(animator, /기본 동작/);
   // key-04-char: '켜면 사무실에서 Ctrl+N' (not '켜면 Ctrl+N 으로 써요'), and the breathing that is off says it starts when switched on
