@@ -38,6 +38,8 @@ export class CatHome implements OfficeCatHome {
   private readonly shelf: Pick<Storage, 'getItem' | 'setItem'> | null;
   /** 이번 접속에 적은 것. 저장소에 적지 못하는 PC 에서도 하루에 한 번뿐인 일이 되풀이되지 않는다. */
   private readonly kept = new Map<string, string>();
+  /** 고양이의 소리를 켜 두었나. 이 PC 에만 적고, 처음에는 켜져 있다. */
+  loud: boolean;
   private stage: CatHomeStage | null = null;
   private state: OfficeCatState = { tune: OFFICE_CAT_TUNE, used: 0, usedAt: null, spilled: 0 };
   /** performance.now() 에 더하면 서버의 지금이 된다. 서버를 읽기 전에는 이 PC 의 시계다. */
@@ -47,6 +49,7 @@ export class CatHome implements OfficeCatHome {
 
   constructor(me: string, bridge: CatHomeBridge | null, shelf: Pick<Storage, 'getItem' | 'setItem'> | null) {
     this.me = me; this.bridge = bridge; this.shelf = shelf;
+    this.loud = this.recall('sound') !== '0';
     this.memory = new CatBond({ now: () => this.now(), read: () => this.ask((to) => to.read()), add: (done) => this.ask((to) => to.add(done)) });
   }
 
@@ -90,6 +93,9 @@ export class CatHome implements OfficeCatHome {
     this.stage?.tuneCat(said.tune);
     return true;
   }
+
+  /** 소리를 켜고 끈다(이 PC 의 기억). */
+  setLoud(on: boolean): void { this.loud = on; this.keep('sound', on ? '1' : '0'); }
 
   // ─── 무대의 고양이가 부르는 것 ───
 

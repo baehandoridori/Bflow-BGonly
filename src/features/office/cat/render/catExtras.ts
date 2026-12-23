@@ -115,6 +115,35 @@ export function catSplash(at: Anchor, right: readonly [number, number], since: n
   return bits;
 }
 
+// ─── 먼지와 속도 줄 ───
+
+/** 바닥의 흙빛 둘. */
+const DUST = [[232, 214, 180], [166, 140, 100]] as const satisfies readonly CatRgb[];
+/** 한 번 인 먼지가 떠 있는 시간(초). */
+export const CAT_DUST = 0.6;
+/** 먼지: 그 자리에서 둥글게 퍼지며 떴다 가라앉는다. since 는 인 뒤(초), right 는 화면의 오른쪽(세계의 방향), tone 은 흙빛의 번호, big 은 점의 크기에 더할 만큼. */
+export function catDust({ x, y, z }: Anchor, right: readonly [number, number], since: number, tone: 0 | 1 = 0, count = 6, big = 0): CatBit[] {
+  const u = since / CAT_DUST;
+  if (u <= 0 || u >= 1) return [];
+  return Array.from({ length: count }, (_, i) => {
+    const angle = i / count * Math.PI * 2 + 0.4 + tone, side = Math.cos(angle) * u * 0.42, near = Math.sin(angle) * u * 0.2 + 0.12;
+    return { art: 'dot', x: x + right[0] * side - right[1] * near, y: y + 0.03 + Math.sin(u * Math.PI) * 0.14 * (1 + i % 2), z: z + right[1] * side + right[0] * near, k: 2 + i % 2 + big, color: DUST[tone], fade: 1 - u * u, lead: 0.1 };
+  });
+}
+/** 바닥을 긁어 묻는 동안 앞발 밑에서 자꾸 이는 먼지. paws 는 앞발이 닿는 자리, since 는 파기 시작한 뒤(초). */
+export function catDigDust(paws: Anchor, right: readonly [number, number], since: number): CatBit[] {
+  return [0, 1, 2].flatMap((i) => { const at = since * 1.6 + i / 3; return at < 1 ? [] : catDust(paws, right, (at % 1) * CAT_DUST, i % 2 ? 1 : 0, 5, 1); });
+}
+
+/** 못 따라가게 빨라졌을 때 몸 뒤로 흘러가는 흰 줄 셋. dir 은 고양이가 보는 쪽(세계), flat 은 화면에서 옆을 보나, since 는 초. */
+export function catStreaks({ x, y, z }: Anchor, dir: CatDir, sideways: boolean, since: number): CatBit[] {
+  const [fx, fz] = CAT_STEP[dir];
+  return [0, 1, 2].map((i) => {
+    const k = (since * 5 + i * 0.4) % 1, back = 0.62 + k * 0.5, aside = sideways ? 0 : (i - 1) * 0.14;
+    return { art: 'dash', turn: sideways ? 0 : 1, x: x - fx * back + fz * aside, y: y + 0.16 + (sideways ? i * 0.12 : 0.1), z: z - fz * back - fx * aside, color: [255, 255, 255] as const, fade: 0.6 * Math.min(1, (1 - k) * 3) };
+  });
+}
+
 // ─── 잡동사니 ───
 
 /** 바닥에 닿는 순간 튀는 점 다섯. hit 는 0~1. */

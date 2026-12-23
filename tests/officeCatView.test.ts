@@ -151,6 +151,15 @@ test('a small memory of this computer: per account, and for this visit even wher
   assert.equal(full.recall('greet'), '8');
 });
 
+test('its voice is heard until this computer turns it off, and stays off after the office is opened again', (t) => {
+  const { cat, shelf } = home(t), open = () => new CatHome('a', null, { getItem: (key) => shelf.get(key) ?? null, setItem: (key, value) => { shelf.set(key, value); } });
+  assert.equal(cat.loud, true);
+  cat.setLoud(false);
+  assert.deepEqual([cat.loud, open().loud, shelf.get('bflow.officeCat.a.sound')], [false, false, '0']);
+  cat.setLoud(true);
+  assert.equal(open().loud, true);
+});
+
 test('the name and the words over its head are told as they come, move and go', (t) => {
   const { cat } = home(t), seen: unknown[] = [];
   cat.onMark = () => { seen.push([cat.label?.x ?? null, cat.words?.text ?? null]); };

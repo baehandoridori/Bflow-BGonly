@@ -40,7 +40,7 @@ export const OFFICE_CLIPS: readonly OfficeClip[] = [
   clip('seat2', 'once', true, 12, 2),
   clip('seat3', 'once', true, 12),
   clip('seat4', 'once', true, 12),
-  // ─── v1.188.0 부터. 문서에는 손댄 것만 적는다(OFFICE_KEPT_CLIPS). ───
+  // ─── v1.189.0 부터. 문서에는 손댄 것만 적는다(OFFICE_KEPT_CLIPS). ───
   clip('habit', 'once', false, 12),
   clip('seatHabit', 'once', true, 12),
   clip('walk', 'loop', false, 8, 5),
