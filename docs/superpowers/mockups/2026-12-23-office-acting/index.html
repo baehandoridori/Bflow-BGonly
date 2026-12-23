@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사무실 액팅 만져 보기</title>
+<meta name="claude:search" content="2.5D 도트 사무실 캐릭터의 액팅 기능을 직접 만져 보는 시안. 옷을 갈아입었을 때 그려 둔 동작을 옷마다 따로 둘지 한 벌로 쓸지 두 사무실을 나란히 놓고 비교하고, 색 맞춰 복사, 어항에 비친 모습, 키프레임 단축키, 넓은 그림판, 행동마다 동작, 모자 겹쳐 그리기를 눌러 본 뒤 답을 고른다. 도트 애니메이션 프로토타입, 설계 확인 페이지.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1117);--band:light-dark(#f1f0f6,#161923);--ink:light-dark(#1e2332,#e8e8ee);--soft:light-dark(#5c6072,#a3a5b8);
+--line:light-dark(#d9dae4,#2d3041);--key:light-dark(#ffffff,#1f2331);--acc:#6c5ce7;--accink:light-dark(#5243c9,#b3a9ff);--bad:light-dark(#b23a2c,#ff9b8a);--badbg:light-dark(#fbe6e2,#3a1f1f);--floor:#8a6f5a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 'Pretendard Variable',Pretendard,system-ui,'Malgun Gothic',sans-serif;overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere}
+.band{padding-block:clamp(36px,5vw,72px);padding-inline:max(4vw,16px)}
+.band>*{max-width:1200px;margin-inline:auto}
+.band.alt{background:var(--band)}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.12;letter-spacing:-.025em;font-weight:800;margin:0 0 10px;text-wrap:balance}
+h2{font-size:clamp(25px,3.2vw,36px);line-height:1.2;letter-spacing:-.02em;font-weight:800;margin:0 0 8px;text-wrap:balance}
+h3{font-size:19px;line-height:1.3;font-weight:700;margin:0 0 4px}
+p{margin:0;max-width:62ch}
+.lead{font-size:17px;color:var(--soft);margin-bottom:22px}
+.soft{color:var(--soft)}
+canvas{display:block;width:100%;image-rendering:pixelated;background:var(--floor)}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--key);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:8px 14px;cursor:pointer;transition:transform .12s cubic-bezier(.16,1,.3,1),background-color .18s,border-color .18s}
+button:hover{border-color:var(--soft)}button:active{transform:translateY(1px) scale(.985)}
+button:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accink);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:7px;flex:none}
+/* 물음 */
+#ask{padding-top:clamp(24px,3.4vw,44px);padding-bottom:clamp(28px,4vw,56px)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,2vw,28px)}
+.way{display:flex;flex-direction:column}
+.way h2{font-size:clamp(19px,2.2vw,25px);margin:0 0 10px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.way h2 small{font-size:14px;font-weight:600;letter-spacing:0;color:var(--accink)}
+.way canvas{border-radius:10px}
+.see{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 12px;font-size:15px}
+.see div{padding:8px 12px;border-radius:8px;background:var(--band);line-height:1.35;transition:background-color .18s,color .18s}
+.see small{display:block;font-size:13px;color:var(--soft)}
+.see b{font-weight:700}
+.see .off{background:var(--badbg);color:var(--bad)}.see .off small{color:inherit}
+.way ul{margin:0 0 14px;padding:0;list-style:none;font-size:16px}
+.way li{padding:7px 0;border-top:1px solid var(--line)}
+.way button.pick{margin-top:auto;width:100%;min-height:50px;font-size:17px}
+.deck{display:flex;flex-wrap:wrap;gap:12px 28px;margin-bottom:18px}
+.deck fieldset{border:0;padding:0;margin:0}.deck legend{font-size:14px;color:var(--soft);padding:0;margin-bottom:5px}
+/* 복사 */
+.sheet{display:grid;gap:14px}
+.outfit{display:grid;grid-template-columns:minmax(170px,1fr) minmax(0,3.2fr);gap:clamp(12px,2vw,28px);align-items:center}
+.outfit .acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+.outfit .acts canvas:first-child{border-radius:10px 0 0 10px}.outfit .acts canvas:last-child{border-radius:0 10px 10px 0}
+.outfit p{font-size:15px;color:var(--soft);margin:2px 0 10px}
+.big{font-size:34px;font-weight:800;letter-spacing:-.02em;line-height:1.1;font-variant-numeric:tabular-nums}
+/* 순서 */
+.now{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(8px,1.4vw,18px)}
+figure{margin:0}figcaption{font-size:15px;color:var(--soft);padding-top:8px;line-height:1.45}figcaption b{color:var(--ink)}
+.now canvas{border-radius:10px}
+.two{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:center;margin-top:28px}
+.two.flip{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
+.line{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));margin:12px 0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--key)}
+.line button{border:0;border-right:1px solid var(--line);border-radius:0;padding:0;min-height:52px;background:none;position:relative;font-size:13px;font-weight:500;color:var(--soft);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding-block:6px 9px}
+.line button:last-child{border-right:0}
+.line i{width:10px;height:10px;border-radius:50%;background:transparent}
+.line .key i{background:var(--ink)}
+.line .cover{background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.line [aria-current=true]{background:var(--acc);color:#fff}.line [aria-current=true].key i{background:#fff}
+kbd{font:600 13px/1 'Pretendard Variable',Pretendard,system-ui,sans-serif;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:4px 6px;background:var(--bg);color:var(--ink);white-space:nowrap}
+.keys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.keys button{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;font-weight:500;text-align:left}
+.keys button.hit{background:color-mix(in srgb,var(--acc) 22%,var(--key))}
+@media(min-width:1000px){.now.four{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* 그려 보기 */
+.draw{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(18px,2.6vw,40px);align-items:start}
+#pad{touch-action:none;cursor:crosshair;border-radius:10px;background:#d8c6b2}
+.inks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.inks button{width:44px;padding:0;border-radius:8px}
+.cast{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;border-radius:10px;overflow:hidden}
+.cast div{position:relative}.cast span{position:absolute;left:8px;bottom:6px;font-size:13px;font-weight:600;color:#fff;background:rgba(20,18,28,.72);border-radius:20px;padding:2px 9px}
+.lay{position:relative;height:clamp(230px,30vw,320px);perspective:1100px;overflow:hidden}
+.lay canvas{position:absolute;left:50%;top:50%;width:clamp(170px,22vw,240px);margin:calc(clamp(170px,22vw,240px)/-2) 0 0 calc(clamp(170px,22vw,240px)/-2);background:color-mix(in srgb,var(--ink) 4%,transparent);outline:1px solid var(--line);
+transform:rotateY(calc(var(--g)*-50deg)) rotateX(calc(var(--g)*6deg)) translateZ(calc(var(--i)*var(--g)*190px))}
+.lay{transform-style:preserve-3d}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+/* 마무리 */
+textarea{width:100%;font:inherit;color:var(--ink);background:var(--key);border:1px solid var(--line);border-radius:8px;padding:12px;min-height:92px;resize:vertical}
+.end{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,48px);align-items:start}
+.q{margin-bottom:20px}.q p{margin-bottom:8px;font-weight:700}
+#said{font-weight:600;margin-top:12px}
+@media(max-width:820px){.two,.two.flip,.draw,.end{grid-template-columns:minmax(0,1fr)}.two.flip>:first-child{order:2}#tlView{max-width:460px}}
+@media(max-width:680px){.pair{grid-template-columns:minmax(0,1fr);gap:30px}}
+@media(max-width:600px){.outfit{grid-template-columns:minmax(0,1fr);gap:8px}.keys{grid-template-columns:minmax(0,1fr)}.line button{font-size:13px;min-height:48px}.now figcaption{font-size:14px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+
+<section class="band" id="ask">
+  <h1>옷을 갈아입으면 그려 둔 동작은?</h1>
+  <p class="lead">같은 사람이 같은 행동을 하는 두 사무실이에요. 옷을 바꾸고 움직여 보면 차이가 보여요.</p>
+  <div class="deck">
+    <fieldset><legend>입은 옷</legend><div class="row" id="wear"></div></fieldset>
+    <fieldset><legend>하는 일</legend><div class="row" id="doing"></div></fieldset>
+  </div>
+  <div class="pair">
+    <div class="way">
+      <h2>옷마다 따로 <small>추천</small></h2>
+      <canvas id="stageA" role="img" aria-label="옷마다 동작을 따로 그린 사무실. 어떤 행동을 해도 입은 옷 그대로 보인다."></canvas>
+      <div class="see" id="seeA"></div>
+      <ul><li>늘 입은 옷 그대로 움직여요.</li><li>옷이 늘면 그릴 것도 늘어요. 바로 아래에 줄이는 방법이 있어요.</li></ul>
+      <button class="pick" data-pick="each" aria-pressed="false">옷마다 따로</button>
+    </div>
+    <div class="way">
+      <h2>한 벌로 같이</h2>
+      <canvas id="stageB" role="img" aria-label="동작을 보라 티 한 벌로만 그린 사무실. 움직일 때마다 보라 티로 바뀌어 보인다."></canvas>
+      <div class="see" id="seeB"></div>
+      <ul><li>한 번만 그리면 돼요.</li><li>서 있을 때만 입은 옷이고, 움직이면 동작을 그릴 때의 보라 티로 보여요.</li></ul>
+      <button class="pick" data-pick="one" aria-pressed="false">한 벌로 같이</button>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="copy">
+  <h2>색까지 맞춰 복사하면 옷마다 다시 그리지 않아도 돼요</h2>
+  <p class="lead">새 제안이에요. 두 옷의 서 있는 그림을 견주어 어느 색이 어느 색으로 바뀌었는지 알아내고, 복사한 동작에 그 색을 입혀요. 아래는 이 화면이 실제로 계산한 결과예요.</p>
+  <div class="sheet" id="sheet"></div>
+</section>
+
+<section class="band" id="first">
+  <h2>첫 번째 업데이트: 어항에 비친 나, 단축키</h2>
+  <p class="lead">어항 뒤에 서면 지금은 굳은 채로 비쳐요. 다음부터는 인사도 시선도 그대로 비쳐요. 마우스를 움직이면 눈이 따라와요.</p>
+  <div class="now" id="tanks">
+    <figure><canvas id="tankNow" role="img" aria-label="지금: 어항 뒤의 캐릭터가 움직이지 않는다"></canvas><figcaption><b>지금</b> 인사해도 가만히 서 있어요</figcaption></figure>
+    <figure><canvas id="tankNext" role="img" aria-label="다음: 어항 뒤의 캐릭터가 팔을 흔들고 눈이 마우스를 따라간다"></canvas><figcaption><b>다음</b> 인사와 시선이 비쳐요</figcaption></figure>
+  </div>
+  <div class="row" style="margin-top:14px"><button id="hello" class="go">인사하기</button><span class="soft" style="font-size:14px">어항 그림은 설명용이에요. 실제 수조 그림은 바꾸지 않아요.</span></div>
+  <div class="two">
+    <div id="tl" tabindex="0" role="group" aria-label="시간 줄. 단축키를 눌러 볼 수 있다">
+      <h3>시간 줄을 누르고 키보드로 해 보세요</h3>
+      <p class="soft" style="font-size:15px">점이 찍힌 칸이 그림을 넣은 칸이에요. 단추를 눌러도 똑같이 돼요.</p>
+      <div class="line" id="line"></div>
+      <div class="keys" id="keys"></div>
+    </div>
+    <figure><canvas id="tlView" role="img" aria-label="시간 줄이 가리키는 칸의 그림" style="border-radius:10px"></canvas><figcaption id="tlSay" aria-live="polite"></figcaption></figure>
+  </div>
+</section>
+
+<section class="band alt" id="second">
+  <h2>두 번째 업데이트: 팔을 다 뻗고, 앉아서도 움직여요</h2>
+  <p class="lead">그림판이 양옆과 위로 넓어져요. 안쪽 네모가 지금 크기예요. 지금은 네모 밖으로 나간 팔이 잘려요.</p>
+  <div class="now four">
+    <figure><canvas id="clipNow" role="img" aria-label="지금: 흔드는 손이 그림판 밖에서 잘린다"></canvas><figcaption><b>지금</b> 가로 32, 세로 48점. 흔드는 손이 잘려요</figcaption></figure>
+    <figure><canvas id="clipNext" role="img" aria-label="다음: 넓은 그림판 안에서 팔을 다 뻗어 흔든다"></canvas><figcaption><b>다음</b> 가로 64, 세로 64점. 팔을 다 뻗어요</figcaption></figure>
+    <figure><canvas id="sitNow" role="img" aria-label="지금: 의자에 서 있는 그림이 조금 내려간 채 멈춰 있다"></canvas><figcaption><b>지금</b> 앉으면 서 있는 그림이 조금 내려간 채 멈춰요</figcaption></figure>
+    <figure><canvas id="sitNext" role="img" aria-label="다음: 의자에 앉아 다리를 굽히고 키보드를 친다"></canvas><figcaption><b>다음</b> 앉은 모습을 그려서 일하는 동안 계속 움직여요</figcaption></figure>
+  </div>
+</section>
+
+<section class="band" id="third">
+  <h2>세 번째 업데이트: 행동마다 내가 그린 연기가 나와요</h2>
+  <p class="lead">걷기, 달리기, 점프, 방구, 하이파이브, 담배까지 스무 가지가 넘어요. 그리지 않은 행동은 지금 모습 그대로예요.</p>
+  <div class="row" id="which" style="margin-bottom:14px"></div>
+  <div class="now">
+    <figure><canvas id="actNow" role="img" aria-label="지금 모습"></canvas><figcaption id="actNowSay"></figcaption></figure>
+    <figure><canvas id="actNext" role="img" aria-label="그린 동작이 나오는 모습"></canvas><figcaption id="actNextSay"></figcaption></figure>
+  </div>
+</section>
+
+<section class="band alt" id="fourth">
+  <h2>네 번째 업데이트: 모자를 한 번 그리면 모든 동작에 씌워져요</h2>
+  <p class="lead">머리 위에 직접 그려 보세요. 여섯 동작이 바로 그 모자를 써요. 고르신 겹쳐 그리기가 이렇게 움직여요.</p>
+  <div class="draw">
+    <div>
+      <canvas id="pad" role="img" aria-label="모자를 그리는 그림판. 누르거나 끌어서 점을 찍는다"></canvas>
+      <div class="inks" id="inks"></div>
+      <div class="row" id="hats"></div>
+      <h3 style="margin-top:20px">표정</h3>
+      <div class="row" id="faces"></div>
+    </div>
+    <div>
+      <div class="cast" id="cast"></div>
+    </div>
+  </div>
+  <div class="two">
+    <div class="lay" id="lay" style="--g:.72"><canvas id="layBody" style="--i:-1"></canvas><canvas id="layFace" style="--i:0"></canvas><canvas id="layHat" style="--i:1"></canvas></div>
+    <div>
+      <h3>세 장을 따로 그려서 겹쳐요</h3>
+      <p class="soft">그래서 모자를 쓰고 벗어도, 표정을 바꿔도 몸 동작은 다시 그리지 않아요.</p>
+      <label for="gap" class="soft" style="font-size:15px;display:block;margin-top:14px">펼치거나 겹쳐 보세요</label>
+      <input type="range" id="gap" min="0" max="100" value="72">
+      <p class="soft" style="font-size:15px">옆모습과 뒷모습은 한 장씩 더 그려요. 머리를 새로 그린 칸은 모자 자리를 손으로 맞출 수 있어요.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="done">
+  <h2>고르신 것을 알려 주세요</h2>
+  <p class="lead">답을 받으면 설계 문서를 마무리하고, 첫 번째 업데이트부터 만들 준비를 할게요.</p>
+  <div class="end">
+    <div>
+      <div class="q"><p>옷을 갈아입으면 그려 둔 동작은?</p><div class="row"><button data-pick="each" aria-pressed="false">옷마다 따로</button><button data-pick="one" aria-pressed="false">한 벌로 같이</button></div></div>
+      <div class="q" id="copyQ"><p>색까지 맞춰 복사하기도 넣을까요?</p><div class="row"><button data-copy="yes" aria-pressed="false">넣기</button><button data-copy="later" aria-pressed="false">나중에</button></div></div>
+    </div>
+    <div>
+      <label for="note" style="font-weight:700;display:block;margin-bottom:8px">더 하고 싶은 말</label>
+      <textarea id="note" placeholder="바꾸고 싶은 점이나 더 보고 싶은 동작"></textarea>
+      <div class="row" style="margin-top:12px"><button id="send" class="go" disabled>답 저장하기</button></div>
+      <p id="said" role="status"></p>
+    </div>
+  </div>
+</section>
+
+<script>
+/*
+ * 시안용 캐릭터. 서 있는 그림은 앱의 기본 캐릭터(src/features/office/domain/officeSprite.ts)와 점까지 같고,
+ * 동작의 칸은 이 시안에서만 쓰는 예시 그림이다. 그림판은 64×64 이고 지금 그림(32×48)은 가운데 아래(16,16)에 놓인다.
+ */
+const SKIN = '#f1c9a5', BLUSH = '#d9b595', HAIR = '#2f2a35', HAIRHI = '#5d5961', PANTS = '#3a3d52', PANTSD = '#2d3042', SHOE = '#2b2d3a', INK = '#1d1b26';
+const OUTFITS = {
+  tee: { name: '보라 티', s: '#6c5ce7', d: '#594bbd', far: '#4c40a3' },
+  green: { name: '초록 티', s: '#1f9e8f', d: '#198275', far: '#146b60' },
+  coat: { name: '빨간 코트', s: '#c8473f', d: '#9c342f', far: '#7d2925', coat: true, k: '#f3e6c4', kd: '#d3c196' },
+};
+const RGB = {};
+const rgb = (c) => RGB[c] ??= [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+
+class Px {
+  constructor(w = 64, h = 64, ox = 16, oy = 16) { this.w = w; this.h = h; this.ox = ox; this.oy = oy; this.d = new Uint8ClampedArray(w * h * 4); }
+  r(c, x, y, w = 1, h = 1) {
+    const [R, G, B] = rgb(c), x0 = Math.round(x) + this.ox, y0 = Math.round(y) + this.oy;
+    for (let yy = Math.max(0, y0); yy < Math.min(this.h, y0 + h); yy++) for (let xx = Math.max(0, x0); xx < Math.min(this.w, x0 + w); xx++) {
+      const i = (yy * this.w + xx) * 4; this.d[i] = R; this.d[i + 1] = G; this.d[i + 2] = B; this.d[i + 3] = 255;
+    }
+  }
+  on(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h && this.d[(y * this.w + x) * 4 + 3] > 0; }
+  outline(c = INK) {
+    const put = [];
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) if (!this.on(x, y) && (this.on(x - 1, y) || this.on(x + 1, y) || this.on(x, y - 1) || this.on(x, y + 1))) put.push([x, y]);
+    for (const [x, y] of put) this.r(c, x - this.ox, y - this.oy);
+    return this;
+  }
+  limb(c, a, b, w = 3) {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]))));
+    for (let i = 0; i <= n; i++) this.r(c, a[0] + (b[0] - a[0]) * i / n - 1, a[1] + (b[1] - a[1]) * i / n - 1, w, w);
+  }
+  arm(c, pts, hand = true) {
+    for (let i = 1; i < pts.length; i++) this.limb(c, pts[i - 1], pts[i]);
+    const e = pts[pts.length - 1]; if (hand) this.r(SKIN, e[0] - 1, e[1] - 1, 3, 3);
+  }
+  /** 머리에 얹는 그림을 머리가 간 만큼 옮겨 붙인다. tilt 는 정수리가 기운 점 수다. */
+  put(src, dx = 0, dy = 0, tilt = 0) {
+    for (let y = 0; y < src.h; y++) {
+      const by = y - src.oy, sh = dx + Math.round(tilt * Math.max(0, Math.min(1.3, (24 - by) / 20)));
+      for (let x = 0; x < src.w; x++) {
+        const s = (y * src.w + x) * 4; if (!src.d[s + 3]) continue;
+        const X = x - src.ox + sh + this.ox, Y = by + dy + this.oy; if (X < 0 || Y < 0 || X >= this.w || Y >= this.h) continue;
+        const o = (Y * this.w + X) * 4; this.d[o] = src.d[s]; this.d[o + 1] = src.d[s + 1]; this.d[o + 2] = src.d[s + 2]; this.d[o + 3] = 255;
+      }
+    }
+    return this;
+  }
+  mirror() { const o = new Px(this.w, this.h, this.ox, this.oy); for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) for (let k = 0; k < 4; k++) o.d[(y * this.w + this.w - 1 - x) * 4 + k] = this.d[(y * this.w + x) * 4 + k]; return o; }
+  canvas() { const c = document.createElement('canvas'); c.width = this.w; c.height = this.h; c.getContext('2d').putImageData(new ImageData(this.d, this.w, this.h), 0, 0); return c; }
+}
+
+/* ── 머리 ── */
+const heads = {};
+function headPx(f) {
+  if (heads[f]) return heads[f];
+  const p = new Px();
+  p.r(HAIR, 8, 4, 16, 2); p.r(HAIR, 6, 6, 20, 18);
+  if (f === 'U') p.r(SKIN, 12, 22, 8, 2);
+  else if (f === 'R') { p.r(SKIN, 14, 12, 12, 12); p.r(HAIR, 14, 12, 4, 4); p.r(INK, 22, 16, 2, 4); }
+  else { p.r(SKIN, 8, 12, 16, 12); p.r(HAIR, 8, 12, 2, 4); p.r(HAIR, 22, 12, 2, 4); p.r(INK, 10, 16, 2, 4); p.r(INK, 20, 16, 2, 4); p.r(BLUSH, 8, 20, 2, 2); p.r(BLUSH, 22, 20, 2, 2); }
+  p.r(HAIRHI, 10, 6, 6, 2);
+  return heads[f] = p;
+}
+
+/* ── 표정: 얼굴 위에 그린 점만 덮는다 ── */
+const FACES = { base: '기본', smile: '웃음', wow: '놀람', sleepy: '졸림', wink: '윙크', shut: '눈 감기' };
+const MOUTH = '#a4574f', WHITE = '#fff7ee', PINK = '#ec9c8c';
+const facePx = {};
+function face(name, f = 'D', gx = 0, gy = 0) {
+  const key = name + f + gx + ',' + gy;
+  if (facePx[key]) return facePx[key];
+  const p = new Px(), side = f === 'R';
+  if (f === 'U') return facePx[key] = p;
+  const eyes = side ? [22] : [10, 20];
+  const wipe = (x) => p.r(SKIN, x, 16, 2, 4);
+  if (gx || gy) for (const x of eyes) { wipe(x); p.r(INK, x + gx, 16 + gy, 2, 4); }
+  if (name === 'smile') {
+    for (const x of eyes) { wipe(x); p.r(INK, x, 16, 2, 1); p.r(INK, x - 1, 17, 1, 2); p.r(INK, x + 2, 17, 1, 2); }
+    if (side) { p.r(MOUTH, 23, 21, 3, 1); } else { p.r(MOUTH, 13, 20, 6, 1); p.r(MOUTH, 14, 21, 4, 1); p.r(PINK, 8, 20, 3, 2); p.r(PINK, 21, 20, 3, 2); }
+  } else if (name === 'wow') {
+    for (const x of eyes) { p.r(INK, x - 1, 15, side ? 3 : 4, 5); p.r(WHITE, x, 16, 1, 2); }
+    p.r(MOUTH, side ? 23 : 15, 21, 2, 3);
+  } else if (name === 'sleepy') {
+    for (const x of eyes) { wipe(x); p.r(INK, x - 1, 18, side ? 3 : 4, 1); p.r(BLUSH, x - 1, 17, side ? 3 : 4, 1); }
+    p.r(MOUTH, side ? 23 : 15, 22, 2, 1);
+  } else if (name === 'wink') {
+    if (!side) { wipe(20); p.r(INK, 19, 18, 4, 1); p.r(INK, 22, 17, 1, 1); p.r(MOUTH, 14, 21, 4, 1); p.r(MOUTH, 18, 20, 1, 1); }
+    else { wipe(22); p.r(INK, 21, 18, 4, 1); }
+  } else if (name === 'shut') for (const x of eyes) { wipe(x); p.r(INK, x - 1, 18, side ? 3 : 4, 1); }
+  else if (name === 'yawn') { for (const x of eyes) { wipe(x); p.r(INK, x - 1, 17, 4, 1); } p.r(MOUTH, 14, 20, 4, 4); }
+  else if (name === 'strain') {
+    for (const x of eyes) { wipe(x); } p.r(INK, 9, 16, 2, 1); p.r(INK, 11, 17, 1, 2); p.r(INK, 9, 19, 2, 1); p.r(INK, 21, 16, 2, 1); p.r(INK, 20, 17, 1, 2); p.r(INK, 21, 19, 2, 1);
+    p.r(PINK, 8, 20, 3, 2); p.r(PINK, 21, 20, 3, 2); p.r(MOUTH, 14, 22, 4, 1);
+  }
+  return facePx[key] = p;
+}
+
+/* ── 몸 ── */
+function front(p, c, s, up) {
+  const y = s.y || 0, a = s.a || [0, 0], lift = s.lift || [0, 0], sp = s.spread || 0;
+  if (s.sit) {
+    const k = s.kick || [0, 0];
+    for (const i of [0, 1]) { const x = i ? 17 : 8; p.r(PANTSD, x + 1, 41, 5, 3); p.r(SHOE, x + (i ? 1 : 0), 44 - k[i], 6, 2); }
+  } else for (const i of [0, 1]) {
+    const x = (i ? 16 + sp : 10 - sp), top = 37 + y, foot = 44 - lift[i];
+    p.r(PANTS, x, top, 6, Math.max(1, foot - top)); p.r(SHOE, x, foot, 6, 2);
+  }
+  p.r(c.s, 8, 24 + y, 16, 14);
+  if (c.coat) { p.r(c.s, 7, 30 + y, 18, 10); p.r(c.d, 15, 26 + y, 2, 14); if (!up) { p.r(c.k, 12, 31 + y, 1, 1); p.r(c.k, 12, 35 + y, 1, 1); } }
+  if (s.sit) { for (const x of [8, 17]) { p.r(PANTS, x, 36, 7, 5); p.r(PANTSD, x, 40, 7, 1); } if (c.coat) p.r(c.s, 7, 34 + y, 18, 4); }
+  if (!s.la) { p.r(c.s, c.coat ? 5 : 6, 24 + y, c.coat ? 3 : 2, 10 + a[0]); p.r(SKIN, 6, 34 + y + a[0], 2, 2); }
+  if (!s.ra) { p.r(c.s, 24, 24 + y, c.coat ? 3 : 2, 10 + a[1]); p.r(SKIN, 24, 34 + y + a[1], 2, 2); }
+  if (!up) p.r(c.d, 14, 24 + y, 4, 2);
+}
+function side(p, c, s) {
+  const y = s.y || 0, lean = s.lean || 0;
+  const legs = s.legs || null, at = (pt) => [pt[0], pt[1] + y];
+  if (s.far) p.arm(c.far, s.far.map(at));
+  if (s.sit) {
+    p.r(PANTSD, 21, 40, 5, 4); p.r(SHOE, 21, 44, 8, 2);
+    p.r(c.s, 10, 24 + y, 12, 13); p.r(PANTS, 11, 35, 16, 5); p.r(PANTS, 22, 39, 5, 5); p.r(SHOE, 22, 44, 8, 2);
+    if (c.coat) { p.r(c.s, 9, 32 + y, 13, 7); p.r(c.s, 19, 34, 4, 4); }
+  } else {
+    if (!legs) { p.r(PANTS, 12, 37 + y, 8, 7 - y); p.r(SHOE, 12, 44, 10, 2); }
+    else for (const [i, l] of legs.entries()) {
+      const col = i ? PANTS : PANTSD, foot = 44 - l[1];
+      for (let yy = 37 + y; yy < foot; yy++) p.r(col, 13 + l[0] * (yy - 37 - y) / Math.max(1, foot - 37 - y), yy, 6, 1);
+      p.r(SHOE, 13 + l[0], foot, 8, 2);
+    }
+    for (let i = 0; i < 14; i++) p.r(c.s, 10 + Math.round(lean * (14 - i) / 14), 24 + y + i, 12, 1);
+    if (c.coat) { p.r(c.s, 9, 32 + y, 14, 8); p.r(c.d, 21, 26 + y, 1, 14); }
+  }
+  if (s.near) p.arm(c.d, s.near.map(at)); else { p.r(c.d, 14, 26 + y, 4, 8); p.r(SKIN, 14, 34 + y, 4, 2); }
+}
+function scarf(p, c, f, s) {
+  if (!c.coat) return;
+  const y = (s.y || 0), lean = f === 'R' ? (s.lean || 0) : 0;
+  if (f === 'R') { p.r(c.k, 9 + lean, 23 + y, 14, 3); p.r(c.kd, 9 + lean, 25 + y, 14, 1); p.r(c.k, 7 + lean - (s.wind || 0), 25 + y, 4, 5); p.r(c.kd, 7 + lean - (s.wind || 0), 29 + y, 4, 1); }
+  else { p.r(c.k, 8, 23 + y, 16, 3); p.r(c.kd, 8, 25 + y, 16, 1); if (f !== 'U') { p.r(c.k, 18, 25 + y, 4, 7); p.r(c.kd, 18, 31 + y, 4, 1); } }
+}
+
+/** 자세 하나 → 몸(머리 포함) 그림. 표정과 쓰는 것은 여기에 넣지 않고 위에 겹친다. */
+function body(outfit, s) {
+  const p = new Px(), c = OUTFITS[outfit], f = s.f === 'L' ? 'R' : s.f, y = s.y || 0;
+  if (f === 'R') side(p, c, s); else front(p, c, s, f === 'U');
+  p.put(headPx(f), (s.hx || 0) + (f === 'R' ? (s.lean || 0) : 0), y + (s.hy || 0), s.tilt || 0);
+  if (!(s.hy > 2)) scarf(p, c, f, s);
+  if (s.la) p.arm(c.s, s.la.map((q) => [q[0], q[1] + y]));
+  if (s.ra) p.arm(c.s, s.ra.map((q) => [q[0], q[1] + y]));
+  return p.outline();
+}
+
+/* ── 동작: 칸 번호(1초 12칸) → 자세 ── */
+const at = (list, n) => list[((n % list.length) + list.length) % list.length];
+const ACTS = {
+  idle: { name: '서 있기', len: 24, pose: (n) => ({ f: 'D', y: n % 24 > 9 && n % 24 < 20 ? 1 : 0 }) },
+  walk: { name: '걷기', len: 8, pose: (n) => { const c = n % 8, l = [2, 4, 3, 0][c % 4], left = c < 4; return { f: 'D', y: c % 4 === 3 ? 1 : 0, lift: left ? [l, 0] : [0, l], a: left ? [1, -3] : [-3, 1], hx: left ? 0 : 0, tilt: left ? 1 : -1 }; } },
+  walkR: { name: '걷기', len: 8, pose: (n) => { const a = n % 8 / 8 * Math.PI * 2, k = (q) => [Math.round(-5 * Math.cos(q)), Math.round(3 * Math.max(0, Math.sin(q)))], A = k(a), B = k(a + Math.PI), sw = Math.round(5 * Math.cos(a)); return { f: 'R', y: n % 4 === 0 ? 1 : 0, legs: [A, B], near: [[15, 27], [15 + sw * 0.5, 31], [15 + sw * 1.3, 35 - Math.abs(sw) * 0.4]], far: [[17, 27], [17 - sw * 0.5, 31], [17 - sw * 1.3, 35 - Math.abs(sw) * 0.4]], wind: n % 8 < 4 ? 1 : 2 }; } },
+  run: { name: '달리기', len: 6, pose: (n) => { const a = n % 6 / 6 * Math.PI * 2, k = (q) => [Math.round(-8 * Math.cos(q)), Math.round(6 * Math.max(0, Math.sin(q)))], A = k(a), B = k(a + Math.PI), sw = Math.round(6 * Math.cos(a)); return { f: 'R', y: n % 3 === 0 ? 1 : -1, lean: 3, tilt: 2, legs: [A, B], near: [[17, 27], [15 + sw * 0.7, 32], [19 + sw, 29]], far: [[19, 27], [17 - sw * 0.7, 32], [21 - sw, 29]], wind: 3 + n % 2 }; } },
+  sitR: { name: '앉아서 일하기', len: 24, pose: (n) => { const t = n % 24, tap = n % 4 < 2; return { f: 'R', sit: 1, y: -2, hy: t > 15 && t < 19 ? 1 : 0, near: [[16, 27], [18, 33], [27, tap ? 33 : 34]], far: [[18, 27], [21, 33], [29, tap ? 34 : 33]] }; } },
+  sit: { name: '앉아 있기', len: 24, pose: (n) => { const t = n % 24; return { f: 'D', sit: 1, y: -2, hy: t > 11 ? 1 : 0, a: [-1, -1], kick: t < 12 ? [at([0, 1, 1, 0], t >> 1), 0] : [0, at([0, 1, 1, 0], t >> 1)] }; } },
+  wave: { name: '팔 인사', len: 16, face: 'smile', pose: (n) => { const sw = at([0, 4, 6, 4, 0, -3, -4, -2], n); return { f: 'D', ra: [[25, 26], [31, 20], [32 + sw, 7 + Math.abs(sw) * 0.3]], tilt: at([0, 1, 2, 1, 0, 0, 0, 0], n), a: [0, 0], y: n % 8 < 4 ? 0 : 1 }; } },
+  sway: { name: '머리 흔들어 인사', len: 16, face: 'smile', pose: (n) => ({ f: 'D', tilt: at([0, 3, 6, 6, 3, 0, 0, -3, -6, -6, -3, 0], n), hx: at([0, 1, 2, 2, 1, 0, 0, -1, -2, -2, -1, 0], n), y: n % 6 < 3 ? 0 : 1 }) },
+  jump: { name: '점프', len: 20, face: 'wow', pose: (n) => { const t = n % 20; const up = t > 2 && t < 11; return { f: 'D', y: up ? -1 : t < 3 || t === 11 || t === 12 ? 3 : 0, up: up ? at([3, 8, 12, 14, 14, 12, 8, 3], t - 3) : 0, lift: up ? [3, 1] : [0, 0], ...(up ? { la: [[7, 26], [1, 21], [0, 12]], ra: [[24, 26], [30, 21], [31, 12]] } : { a: [1, 1] }) }; } },
+  fart: { name: '방구', len: 36, pose: (n) => { const t = n % 36; const f = t < 4 ? 'D' : 'D', q = t > 3 && t < 14; return { f, y: t < 2 ? 1 : t < 24 ? 4 : 0, spread: t < 24 ? 2 : 0, tilt: q ? (t % 2 ? 2 : -2) : t === 14 ? 0 : 0, a: t < 24 ? [-3, -3] : [0, 0], face: t < 14 ? 'strain' : t < 30 ? 'smile' : 'base', gas: t >= 14 ? (t - 14) / 12 : -1 }; } },
+  stretch: { name: '기지개', len: 40, pose: (n) => { const t = n % 40; if (t < 6) return { f: 'D', y: 1, a: [-2, -2], face: 'sleepy' }; if (t < 28) { const w = t % 6 < 3 ? 0 : 1; return { f: 'D', y: -1, la: [[7, 26], [1, 18], [4 + w, 5 - w]], ra: [[24, 26], [30, 18], [27 + w, 5 - w]], tilt: t > 12 && t < 20 ? 2 : t >= 20 ? -2 : 0, face: 'yawn' }; } return { f: 'D', y: 0, face: t < 36 ? 'smile' : 'base' }; } },
+};
+const still = (f = 'D') => ({ f });
+
+/** 지금 앱이 걷는 그림을 만드는 방법(officeSprite.ts 의 deriveOfficeWalkFrame) — 다리 줄만 옮긴다. */
+function legsOnly(src, f, frame) {
+  const o = new Px(); if (!frame) { o.d.set(src.d); return o; }
+  const sd = f === 'R' || f === 'L';
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const bx = x - 16, by = y - 16; let sx = x, sy = y;
+    if (by >= 38) { if (sd) { if (by >= 40) { if (by >= 42 && bx >= 14 && bx < 18) continue; sx = x + (bx < 16 ? 2 : -2); } } else if ((frame === 1) === (bx < 16)) sy = y + 2; }
+    if (sx < 0 || sx > 63 || sy > 63) continue;
+    for (let k = 0; k < 4; k++) o.d[(y * 64 + x) * 4 + k] = src.d[(sy * 64 + sx) * 4 + k];
+  }
+  return o;
+}
+
+/* ── 색 맞춰 복사: 두 옷의 서 있는 그림에서 같은 자리의 점을 견주어 색을 짝지운다 ── */
+const maps = {};
+function colorMap(from, to) {
+  if (maps[from + to]) return maps[from + to];
+  const votes = {};
+  for (const f of ['D', 'R', 'U']) {
+    const a = body(from, still(f)).d, b = body(to, still(f)).d;
+    for (let i = 0; i < a.length; i += 4) if (a[i + 3] && b[i + 3]) { const k = a[i] << 16 | a[i + 1] << 8 | a[i + 2], v = b[i] << 16 | b[i + 1] << 8 | b[i + 2]; (votes[k] ??= {})[v] = (votes[k][v] || 0) + 1; }
+  }
+  const m = new Map();
+  for (const k in votes) m.set(+k, +Object.entries(votes[k]).sort((x, y) => y[1] - x[1])[0][0]);
+  return maps[from + to] = m;
+}
+const parts = (v) => [v >> 16, v >> 8 & 255, v & 255];
+/** 서 있는 그림에 없던 색(팔 그늘 같은)은 가장 가까운 색의 짝에서 밝기만 맞춰 만든다. */
+function mapped(m, v) {
+  if (m.has(v)) return m.get(v);
+  const p = parts(v); let best = v, gap = 1e9;
+  for (const k of m.keys()) { const q = parts(k), g = q.reduce((a, x, i) => a + Math.abs(x - p[i]), 0); if (g < gap) { gap = g; best = k; } }
+  const sum = (x) => x[0] + x[1] + x[2] + 1, r = sum(p) / sum(parts(best)), t = parts(m.get(best)).map((x) => Math.min(255, Math.round(x * r)));
+  const out = t[0] << 16 | t[1] << 8 | t[2]; m.set(v, out); return out;
+}
+function recolor(px, m) {
+  const o = new Px(); o.d.set(px.d);
+  for (let i = 0; i < o.d.length; i += 4) if (o.d[i + 3]) { const v = mapped(m, o.d[i] << 16 | o.d[i + 1] << 8 | o.d[i + 2]); o.d[i] = v >> 16; o.d[i + 1] = v >> 8 & 255; o.d[i + 2] = v & 255; }
+  return o;
+}
+/** 같은 자리에 (눈으로 가를 수 없을 만큼) 같은 색이 놓인 점의 수와, 다른 점의 자리. */
+function compare(a, b) {
+  let all = 0, same = 0; const diff = [];
+  for (let i = 0; i < a.d.length; i += 4) { const A = a.d[i + 3], B = b.d[i + 3]; if (!A && !B) continue; all++; if (A && B && [0, 1, 2].every((k) => Math.abs(a.d[i + k] - b.d[i + k]) < 14)) same++; else diff.push(i >> 2); }
+  return { all, same, diff };
+}
+
+/* ── 완성된 한 장(몸 → 표정 → 쓰는 것) ── */
+const sprites = new Map();
+function sprite(outfit, act, n, o = {}) {
+  const A = ACTS[act], fr = ((n % A.len) + A.len) % A.len, s = A.pose(fr);
+  const key = [outfit, act, fr, o.face, o.gx, o.gy, o.hat?.v, o.flip, o.clip, o.only].join('|');
+  let c = sprites.get(key);
+  if (!c) {
+    const f = s.f, p = o.only && o.only !== 'body' ? new Px() : body(outfit, s);
+    const hx = (s.hx || 0) + (f === 'R' ? (s.lean || 0) : 0), hy = (s.y || 0) + (s.hy || 0), t = s.tilt || 0;
+    if (!o.only || o.only === 'face') { const nm = o.face && o.face !== 'auto' ? o.face : s.face || A.face || 'base'; p.put(face(nm, f, nm === 'base' ? o.gx || 0 : 0, nm === 'base' ? o.gy || 0 : 0), hx, hy, t); }
+    if (o.hat && (!o.only || o.only === 'hat')) p.put(o.hat.px, hx, hy, t);
+    const q = o.flip ? p.mirror() : p;
+    if (o.clip) for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) if (y < 16 || x < 16 || x > 47) q.d[(y * 64 + x) * 4 + 3] = 0;
+    c = q.canvas(); if (sprites.size > 1500) sprites.clear(); sprites.set(key, c);
+  }
+  c.up = s.up || 0; c.gas = s.gas ?? -1;
+  return c;
+}
+/** 지금 앱의 모습: 서 있는 그림 + 다리만. */
+function plain(outfit, f, frame = 0, flip = false, gx = 0) {
+  const key = ['now', outfit, f, frame, flip, gx].join('|'); let c = sprites.get(key);
+  if (!c) { let p = legsOnly(body(outfit, still(f)), f, frame); if (gx) p.put(face('base', f, gx, 0)); if (flip) p = p.mirror(); c = p.canvas(); sprites.set(key, c); }
+  c.up = 0; c.gas = -1; return c;
+}
+
+/* ── 모자(앞모습) ── */
+const HATS = {
+  beanie: (p) => { p.r('#e2a23b', 7, 1, 18, 9); p.r('#e2a23b', 10, -1, 12, 2); p.r('#c2822a', 5, 8, 22, 4); for (let x = 7; x < 27; x += 4) p.r('#a96e20', x, 8, 1, 4); p.r('#fbe7bd', 14, -5, 4, 4); },
+  cap: (p) => { p.r('#2f86e0', 7, 2, 18, 8); p.r('#2f86e0', 10, 0, 12, 2); p.r('#2368b3', 4, 9, 24, 3); p.r('#ffffff', 14, 4, 4, 4); },
+  hood: (p) => { p.r('#59607c', 6, 1, 20, 4); p.r('#59607c', 3, 4, 26, 20); p.r('#464c65', 5, 24, 22, 3); p.r('#464c65', 7, 9, 18, 2); },
+  crown: (p) => { p.r('#f2c230', 7, 2, 18, 5); for (const x of [7, 14, 22]) p.r('#f2c230', x, -3, 3, 5); p.r('#d1402f', 15, 3, 2, 2); p.r('#c4951b', 7, 6, 18, 1); },
+};
+let hatVersion = 0;
+function makeHat(name) {
+  const p = new Px(); if (HATS[name]) { HATS[name](p); p.outline(); if (name === 'hood') { for (let y = 11; y < 24; y++) for (let x = 7; x < 25; x++) p.d[((y + 16) * 64 + x + 16) * 4 + 3] = 0; for (let y = 11; y < 24; y++) { p.r(INK, 7, y); p.r(INK, 24, y); } p.r(INK, 8, 10, 16, 1); } }
+  return { px: p, v: ++hatVersion };
+}
+</script>
+<script>
+const $ = (id) => document.getElementById(id);
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const state = { choice: '', copy: '', note: '', saved: false };
+
+/* ── 그림판: 도트 한 점이 늘 화면의 정수 배가 되게 맞춘다 ── */
+const views = [];
+const seen = new IntersectionObserver((list) => { for (const e of list) { const v = views.find((q) => q.cv === e.target); if (v) v.on = e.isIntersecting; } }, { rootMargin: '120px' });
+function view(id, minW, h, draw) {
+  const cv = typeof id === 'string' ? $(id) : id, v = { cv, g: cv.getContext('2d'), minW, h, draw, on: true, k: 1, W: minW, dw: 0 };
+  views.push(v); seen.observe(cv); return v;
+}
+function paint(v, T) {
+  const dpr = Math.min(3, window.devicePixelRatio || 1), dw = Math.max(1, Math.round(v.cv.clientWidth * dpr));
+  if (dw !== v.dw) {
+    v.dw = dw; v.k = Math.max(1, Math.floor(dw / v.minW)); v.W = Math.ceil(dw / v.k);
+    v.cv.width = dw; v.cv.height = v.h * v.k; v.cv.style.height = v.h * v.k / dpr + 'px'; v.dpr = dpr; v.bg = null;
+  }
+  v.g.setTransform(v.k, 0, 0, v.k, 0, 0); v.g.imageSmoothingEnabled = false; v.g.globalAlpha = 1;
+  v.g.clearRect(0, 0, v.W, v.h); v.draw(v.g, v.W, v.h, T, v);
+}
+let clock = 0, last = 0, acc = 0;
+const paintAll = () => { for (const v of views) if (v.on) paint(v, clock); };
+function loop(now) {
+  const dt = Math.min(0.1, (now - last) / 1000 || 0); last = now; acc += dt;
+  if (acc > 1 / 32) { clock += acc; step(acc); acc = 0; paintAll(); }
+  requestAnimationFrame(loop);
+}
+const refresh = () => { if (RM) paintAll(); };
+const N = (T, speed = 1) => Math.floor(T * 12 * speed);
+
+/* ── 사무실 그리기 ── */
+const box = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
+function planks(g, W, y0, H, off = 0) {
+  const tone = ['#8a6f5a', '#866b56', '#8d725d', '#886d58'];
+  box(g, tone[0], 0, y0, W, H - y0);
+  for (let r = 0, y = y0, h = 5; y < H; r++, y += h, h = Math.min(11, h + 1)) {
+    const L = 62, st = -((off + r * 23) % L + L) % L;
+    for (let x = st, i = Math.floor((off + r * 23) / L); x < W; x += L, i++) { box(g, tone[Math.abs(i * 7 + r * 3) % 4], x, y, L, h - 1); box(g, '#785d48', x, y, 1, h - 1); }
+    box(g, '#7b604b', 0, y + h - 1, W, 1);
+  }
+}
+const shadow = (g, x, y, w = 24) => { g.fillStyle = 'rgba(30,20,20,.28)'; g.fillRect(x - w / 2, y - 1, w, 3); g.fillRect(x - w / 2 + 3, y - 2, w - 6, 5); };
+function chair(g, x, fy) {
+  box(g, '#3f4560', x - 13, fy - 24, 4, 19); box(g, '#565d7e', x - 12, fy - 23, 2, 17);
+  box(g, '#3f4560', x - 11, fy - 6, 20, 3); box(g, '#6a7296', x - 11, fy - 7, 20, 2);
+  box(g, '#2d3040', x - 2, fy - 3, 3, 3); box(g, '#2d3040', x - 8, fy, 15, 2);
+}
+function desk(g, x, fy, W, T) {
+  const w = Math.max(30, W - x + 6);
+  box(g, '#6b5238', x + 3, fy - 10, 3, 11); box(g, '#6b5238', x + w - 14, fy - 10, 3, 11);
+  box(g, '#dcb98a', x, fy - 17, w, 5); box(g, '#e8c99d', x, fy - 17, w, 1); box(g, '#b48d5c', x, fy - 12, w, 3);
+  box(g, '#1d1b26', x + 14, fy - 21, 8, 4); box(g, '#1d1b26', x + 16, fy - 25, 4, 6);
+  box(g, '#1d1b26', x + 14, fy - 43, 6, 22); box(g, '#8fe3f2', x + 14, fy - 42, 1, 20); box(g, '#2f3446', x + 17, fy - 42, 2, 20);
+  if (Math.floor(T * 5) % 3) { g.globalAlpha = .16; box(g, '#8fe3f2', x + 6, fy - 40, 8, 18); g.globalAlpha = 1; }
+  box(g, '#e8e8ee', x + 2, fy - 18, 9, 1); box(g, '#c8473f', x + 27, fy - 21, 5, 4); box(g, '#ffffff', x + 28, fy - 22, 3, 1);
+}
+function garment(g, k, x, y) {
+  const c = OUTFITS[k], h = c.coat ? 17 : 12;
+  box(g, '#d8d3c8', x + 5, y - 3, 1, 3); box(g, INK, x, y, 11, h + 1); box(g, c.s, x + 1, y + 1, 9, h - 1);
+  box(g, INK, x - 1, y + 1, 1, 8); box(g, INK, x + 11, y + 1, 1, 8); box(g, c.d, x + 4, y + 1, 3, 1);
+  if (c.coat) { box(g, c.d, x + 5, y + 3, 1, h - 3); box(g, c.k, x + 2, y + 1, 7, 2); box(g, c.k, x + 7, y + 3, 2, 5); }
+}
+function room(v, W, H) {
+  if (v.bg) return v.bg;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), wy = 50;
+  box(g, '#d2cabe', 0, 0, W, wy); box(g, '#e6dfd3', 0, 0, W, 3); box(g, '#c4bbad', 0, 3, W, 1); box(g, '#c9c0b3', 0, wy - 12, W, 8); box(g, '#5f564c', 0, wy - 4, W, 4);
+  const wx = Math.round(W * .5) - 24;
+  box(g, '#5d6470', wx, 8, 48, 27); box(g, '#9fd3e6', wx + 2, 10, 44, 23); box(g, '#b9e2ef', wx + 2, 10, 44, 7); box(g, '#ffffff', wx + 8, 17, 12, 3); box(g, '#ffffff', wx + 11, 15, 6, 2); box(g, '#ffffff', wx + 30, 21, 10, 2);
+  box(g, '#5d6470', wx + 23, 10, 2, 23); box(g, '#ece6db', wx - 2, 35, 52, 3);
+  const bx = W - 46; box(g, '#7c8290', bx, 9, 36, 25); box(g, '#f7f5ef', bx + 2, 11, 32, 21); box(g, '#6c5ce7', bx + 5, 14, 12, 2); box(g, '#b9b5c4', bx + 5, 19, 20, 1); box(g, '#b9b5c4', bx + 5, 22, 15, 1); box(g, '#c8473f', bx + 24, 24, 6, 1); box(g, '#c8473f', bx + 26, 22, 2, 5);
+  planks(g, W, wy, H);
+  g.globalAlpha = .13; g.fillStyle = '#ffe9b8'; g.beginPath(); g.moveTo(wx - 2, wy); g.lineTo(wx + 44, wy); g.lineTo(wx + 24, H); g.lineTo(wx - 34, H); g.fill(); g.globalAlpha = 1;
+  return v.bg = c;
+}
+function tag(v, text, x, y) {
+  const g = v.g, d = v.dpr || 1; g.setTransform(1, 0, 0, 1, 0, 0); g.font = `600 ${12.5 * d}px 'Pretendard Variable',Pretendard,sans-serif`;
+  const w = g.measureText(text).width + 16 * d, X = x * v.k, Y = y * v.k; g.fillStyle = 'rgba(20,18,28,.78)'; g.beginPath(); g.roundRect(X - w / 2, Y - 21 * d, w, 20 * d, 10 * d); g.fill();
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, X, Y - 10.5 * d); g.setTransform(v.k, 0, 0, v.k, 0, 0);
+}
+const stand = (g, c, x, fy, lift = 0) => g.drawImage(c, Math.round(x) - 32, Math.round(fy) - 62 - lift);
+function puff(g, x, y, t) {
+  if (t < 0) return;
+  for (let i = 0; i < 9; i++) { const a = t * (.5 + i * .09), r = 2 + a * 5 + i % 3, dx = 9 + a * 15 + Math.sin(i * 2.1) * (4 + a * 6), dy = -a * 9 - Math.cos(i * 1.7) * (3 + a * 5); g.globalAlpha = Math.max(0, .75 - a * .42); box(g, ['#a9c45c', '#93b04b', '#bfd57a'][i % 3], x + dx - r / 2, y + dy - r / 2, r, r); }
+  g.globalAlpha = 1;
+}
+
+/* ── 물음: 두 사무실의 같은 사람 ── */
+const me = { x: .3, f: 'R', act: 'walkR', t: 0, wear: 'coat', mode: 'auto', queue: [], hand: false };
+const PLAN = {
+  auto: () => [{ go: 1 }, { act: 'sitR', s: 3.2 }, { act: 'wave', s: 2.7 }, { go: 0 }, { act: 'idle', s: 1.6 }, { next: 1 }],
+  walk: () => [{ go: 1 }, { go: 0 }], sit: () => [{ go: 1 }, { act: 'sitR', s: 60 }], wave: () => [{ act: 'wave', s: 60 }], idle: () => [{ act: 'idle', s: 60 }],
+};
+let speed = .4;
+const setAct = (a) => { if (me.act !== a) { me.act = a; me.t = 0; } };
+function step(dt) {
+  me.t += dt;
+  if (!me.queue.length) me.queue = PLAN[me.mode]();
+  const q = me.queue[0];
+  if (q.go !== undefined) { const d = q.go - me.x; if (Math.abs(d) <= speed * dt) { me.x = q.go; me.queue.shift(); } else { me.f = d > 0 ? 'R' : 'L'; me.x += Math.sign(d) * speed * dt; setAct('walkR'); } }
+  else if (q.next) { me.queue.shift(); if (!me.hand) wear(me.wear === 'coat' ? 'green' : 'coat'); }
+  else { if (!q.on) { q.on = 1; setAct(q.act); } if (me.t > q.s) me.queue.shift(); }
+  if (tl.play) { tl.t += dt; const c = Math.floor(tl.t * 8) % 12; if (c !== tl.at) { tl.at = c; drawLine(); } }
+  for (const r of rows) if (r.st === 1 && (r.t += dt) > 2.1) { r.st = 2; drawRow(r); }
+}
+const drawn = { idle: false, walkR: true, sitR: true, wave: true };
+const shown = (one) => (one && drawn[me.act] ? 'tee' : me.wear);
+function stage(id, one) {
+  return view(id, 150, 118, (g, W, H, T, v) => {
+    const fy = H - 11, xL = W < 175 ? 56 : 62, xR = W - (W < 175 ? 54 : 60), x = xL + me.x * (xR - xL);
+    if (!one) speed = 36 / Math.max(20, xR - xL);
+    g.drawImage(room(v, W, H), 0, 0);
+    shadow(g, 25, fy - 9, 40); box(g, '#3b3f52', 5, fy - 46, 40, 2); box(g, '#3b3f52', 5, fy - 46, 2, 38); box(g, '#3b3f52', 43, fy - 46, 2, 38); box(g, '#2d3040', 2, fy - 9, 8, 2); box(g, '#2d3040', 40, fy - 9, 8, 2);
+    Object.keys(OUTFITS).forEach((k, i) => { if (k !== me.wear) garment(g, k, 7 + i * 12.5 | 0, fy - 41); else box(g, '#d8d3c8', 12 + i * 12.5 | 0, fy - 44, 1, 4); });
+    shadow(g, xR, fy, 26); chair(g, xR, fy);
+    if (me.act !== 'sitR') shadow(g, x, fy);
+    const c = sprite(shown(one), me.act, N(me.t), { flip: me.f === 'L' && me.act === 'walkR' });
+    stand(g, c, x, fy); shadow(g, xR + 32, fy, 44); desk(g, xR + 13, fy, W, T);
+    tag(v, '나', x, fy - 46);
+    const key = me.wear + shown(one); if (v.key !== key) { v.key = key; see(one ? 'seeB' : 'seeA', me.wear, shown(one)); }
+  });
+}
+const chip = (k) => `<b><i class="sw" style="background:${OUTFITS[k].s}"></i>${OUTFITS[k].name}</b>`;
+function see(id, worn, now) { $(id).innerHTML = `<div><small>입은 옷</small>${chip(worn)}</div><div class="${worn === now ? '' : 'off'}"><small>${worn === now ? '보이는 옷' : '보이는 옷이 달라요'}</small>${chip(now)}</div>`; }
+function wear(k) { me.wear = k; for (const b of $('wear').children) b.setAttribute('aria-pressed', b.dataset.k === k); refresh(); }
+$('wear').innerHTML = Object.keys(OUTFITS).map((k) => `<button data-k="${k}"><i class="sw" style="background:${OUTFITS[k].s}"></i>${OUTFITS[k].name}</button>`).join('');
+$('wear').onclick = (e) => { const b = e.target.closest('button'); if (b) { me.hand = true; wear(b.dataset.k); } };
+const MODES = { auto: '번갈아 보기', walk: '걷기', sit: '앉아서 일하기', wave: '인사', idle: '서 있기' };
+$('doing').innerHTML = Object.keys(MODES).map((k) => `<button data-k="${k}">${MODES[k]}</button>`).join('');
+function mode(k) {
+  me.mode = k; me.queue = []; for (const b of $('doing').children) b.setAttribute('aria-pressed', b.dataset.k === k);
+  if (RM) { me.act = { auto: 'walkR', walk: 'walkR', sit: 'sitR', wave: 'wave', idle: 'idle' }[k]; me.t = .15; me.x = k === 'sit' ? 1 : .45; paintAll(); }
+}
+$('doing').onclick = (e) => { const b = e.target.closest('button'); if (b) mode(b.dataset.k); };
+
+/* ── 색 맞춰 복사 ── */
+const CELLS = ['walkR', 'sitR', 'wave'];
+const rows = [{ k: 'tee', st: 9, t: 0 }, { k: 'green', st: 0, t: 0 }, { k: 'coat', st: 0, t: 0 }];
+const copies = new Map();
+function copied(k, act, n) {
+  const fr = n % ACTS[act].len, key = k + act + fr; let r = copies.get(key);
+  if (!r) {
+    const s = ACTS[act].pose(fr), src = body('tee', s), out = recolor(src, colorMap('tee', k)), real = body(k, s), f = face(s.face || ACTS[act].face || 'base', s.f), hy = (s.y || 0) + (s.hy || 0);
+    r = { cmp: compare(out, real), src: src.put(f, s.hx || 0, hy, s.tilt || 0).canvas(), out: out.put(f, s.hx || 0, hy, s.tilt || 0).canvas() }; copies.set(key, r);
+  }
+  return r;
+}
+function score(k) { let a = 0, s = 0; for (const act of CELLS) for (let n = 0; n < ACTS[act].len; n++) { const c = copied(k, act, n).cmp; a += c.all; s += c.same; } return Math.floor(s / a * 100); }
+function floorCell(g, W, H, off = 0) { planks(g, W, 0, H, off); }
+$('sheet').innerHTML = rows.map((r, i) => `<div class="outfit"><div id="row${i}"></div><div class="acts">${CELLS.map((a) => `<canvas id="c${i}${a}" role="img" aria-label="${OUTFITS[r.k].name}, ${ACTS[a].name}"></canvas>`).join('')}</div></div>`).join('');
+rows.forEach((r, i) => CELLS.forEach((act) => view(`c${i}${act}`, 72, 62, (g, W, H, T) => {
+  const fy = H - 6, x = Math.round(W / 2) - (act === 'sitR' ? 6 : 0), n = N(T);
+  floorCell(g, W, H, act === 'walkR' ? Math.floor(T * 30) : 0); shadow(g, x, fy);
+  if (act === 'sitR') chair(g, x, fy);
+  if (r.st === 9 || r.st === 3) stand(g, sprite(r.k, act, n), x, fy);
+  else if (r.st === 0) { g.globalAlpha = .92; const c = act === 'walkR' ? plain(r.k, 'R', [0, 1, 0, 2][n >> 1 & 3]) : plain(r.k, act === 'sitR' ? 'R' : 'D'); if (act === 'sitR') { g.save(); g.beginPath(); g.rect(0, 0, W, fy); g.clip(); stand(g, c, x, fy + 6); g.restore(); } else stand(g, c, x, fy); }
+  else {
+    const q = copied(r.k, act, n), p = r.st === 2 ? 1 : Math.max(0, Math.min(1, (r.t - .7) / 1.2)), cut = Math.round(12 + p * 52);
+    stand(g, q.src, x, fy);
+    if (p > 0) { g.save(); g.beginPath(); g.rect(0, 0, W, fy - 62 + cut); g.clip(); g.clearRect(x - 32, fy - 62, 0, 0); stand(g, q.out, x, fy); g.restore(); if (p < 1) box(g, '#ffffff', x - 20, fy - 62 + cut, 40, 1); }
+    if (r.st === 2 && r.k === 'coat' && Math.floor(T * 3) % 2) { g.globalAlpha = .9; for (const d of q.cmp.diff) if ((d % 64 + (d >> 6)) % 2) box(g, '#fff1a8', x - 32 + d % 64, fy - 62 + (d >> 6), 1, 1); g.globalAlpha = 1; }
+  }
+  if (act === 'sitR') { box(g, '#dcb98a', x + 13, fy - 17, 30, 5); box(g, '#b48d5c', x + 13, fy - 12, 30, 3); box(g, '#6b5238', x + 16, fy - 9, 3, 9); }
+})));
+function drawRow(r) {
+  const i = rows.indexOf(r), el = $('row' + i), name = `<h3><i class="sw" style="background:${OUTFITS[r.k].s}"></i>${OUTFITS[r.k].name}</h3>`;
+  if (r.st === 9) el.innerHTML = name + '<p>직접 그린 동작이에요.</p>';
+  else if (r.st === 0) el.innerHTML = name + `<p>아직 안 그려서 지금처럼 다리만 움직여요.</p><button class="go" data-copyrow="${i}">보라 티 동작 복사하기</button>`;
+  else if (r.st === 1) el.innerHTML = name + '<p>색을 맞추는 중이에요.</p><button disabled>복사하는 중</button>';
+  else if (r.k === 'green') el.innerHTML = name + `<div class="big">${score(r.k)}%</div><p>모양이 같고 색만 다른 옷은 그대로 끝나요.</p><button data-reset="${i}">처음부터 다시 보기</button>`;
+  else if (r.st === 2) el.innerHTML = name + `<div class="big">${score(r.k)}%</div><p>깜빡이는 점만 직접 그리면 돼요. 목도리, 자락, 단추예요.</p><button class="go" data-finish="${i}">다 그린 모습 보기</button>`;
+  else el.innerHTML = name + `<p>목도리와 자락까지 그린 모습이에요.</p><button data-reset="${i}">처음부터 다시 보기</button>`;
+}
+rows.forEach(drawRow);
+const startCopy = (r) => { r.st = RM ? 2 : 1; r.t = 0; drawRow(r); refresh(); };
+$('sheet').onclick = (e) => { const d = e.target.dataset; if (d.copyrow) startCopy(rows[d.copyrow]); if (d.finish) { rows[d.finish].st = 3; drawRow(rows[d.finish]); } if (d.reset) { rows[d.reset].st = 0; drawRow(rows[d.reset]); } refresh(); };
+const once = new IntersectionObserver((l) => { if (l[0].isIntersecting && rows[1].st === 0) { once.disconnect(); setTimeout(() => rows[1].st === 0 && startCopy(rows[1]), RM ? 0 : 900); } }, { threshold: .6 });
+once.observe($('c1walkR'));
+
+/* ── 어항 ── */
+let greet = -9, mouse = null;
+const tinted = new Map();
+function wet(c) { let o = tinted.get(c); if (!o) { o = document.createElement('canvas'); o.width = o.height = 64; const g = o.getContext('2d'); g.drawImage(c, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(38,112,146,.42)'; g.fillRect(0, 0, 64, 64); if (tinted.size > 300) tinted.clear(); tinted.set(c, o); } return o; }
+function tank(id, next) {
+  view(id, 118, 88, (g, W, H, T, v) => {
+    const bands = ['#2f7f9e', '#2a7594', '#266b8a', '#226180', '#1f5776', '#1c4e6c'];
+    bands.forEach((c, i) => box(g, c, 0, i * H / 6, W, H / 6 + 1));
+    const n = Math.floor((T - greet) * 12), wave = n >= 0 && n < 34, c = !next ? plain('tee', 'D') : wave ? sprite('tee', 'wave', n, { face: 'base', ...gaze(v) }) : sprite('tee', 'idle', N(T), { face: 'base', ...gaze(v) });
+    const w = wet(c), x = Math.round(W / 2) - 32, y = H - 74; g.globalAlpha = .8;
+    for (let r = 0; r < 64; r++) g.drawImage(w, 0, r, 64, 1, x + Math.round(Math.sin(r * .28 + T * 1.8) * .8), y + r, 64, 1);
+    g.globalAlpha = .1; g.fillStyle = '#e6fbff'; for (let i = 0; i < 4; i++) { const q = W * (.08 + i * .27) + Math.sin(T * .4 + i) * 4; g.beginPath(); g.moveTo(q, 0); g.lineTo(q + 10, 0); g.lineTo(q - 8, H); g.lineTo(q - 28, H); g.fill(); } g.globalAlpha = 1;
+    box(g, '#cdb385', 0, H - 9, W, 9); box(g, '#dcc597', 0, H - 9, W, 2); for (let i = 0; i < W; i += 7) box(g, '#b89c6c', i + (i * 3) % 5, H - 5 + i % 3, 2, 1);
+    for (const [px, h, k] of [[.07, 34, 0], [.13, 24, 2], [.9, 40, 1], [.84, 22, 3]]) for (let s = 0; s < h; s += 2) box(g, s % 4 ? '#3f9a5f' : '#2f7f4d', W * px + Math.sin(T * 1.3 + k + s * .16) * s * .09, H - 9 - s, 3, 2);
+    [['#f2a03d', '#d97f1e', .34, 20, 7], ['#e8e3f7', '#a99be0', .22, 40, 5], ['#f26d5b', '#c84a3c', .75, 55, 6]].forEach(([a, b, o, fy, sp], i) => {
+      const span = W + 30, r = (T * sp + o * span * 2) % (span * 2), back = r > span, fx = (back ? span * 2 - r : r) - 15, yy = fy + Math.sin(T * 1.1 + i * 2) * 2, d = back ? -1 : 1;
+      box(g, a, fx - 4, yy - 2, 9, 5); box(g, a, fx - 2, yy - 3, 5, 7); box(g, b, fx - d * 7 - (d < 0 ? -0 : 0), yy - 3 + (Math.floor(T * 6) % 2), 3, 5); box(g, INK, fx + d * 3, yy - 1, 1, 1);
+    });
+    box(g, 'rgba(255,255,255,.5)', 0, 0, W, 1); box(g, '#2b2d3a', 0, H - 1, W, 1); box(g, 'rgba(255,255,255,.22)', 3, 5, 1, 30); box(g, 'rgba(255,255,255,.22)', 5, 5, 1, 14);
+  });
+}
+function gaze(v) {
+  if (!mouse) return { gx: [0, 1, 1, 0, -1, -1][Math.floor(clock * .7) % 6], gy: 0 };
+  const b = v.cv.getBoundingClientRect(), dx = mouse[0] - b.left - b.width / 2, dy = mouse[1] - b.top - b.height * .45;
+  return { gx: Math.max(-2, Math.min(2, Math.round(dx / 90))), gy: Math.max(-1, Math.min(1, Math.round(dy / 130))) };
+}
+addEventListener('pointermove', (e) => { mouse = [e.clientX, e.clientY]; }, { passive: true });
+$('hello').onclick = () => { greet = RM ? clock - .2 : clock; refresh(); };
+
+/* ── 시간 줄 ── */
+const tl = { at: 0, play: !RM, t: 0, keys: new Map([[0, 0], [2, 1], [4, 2], [6, 3], [8, 5], [10, 6]]), clip: null, past: [], say: '' };
+const cover = (i) => { while (i >= 0 && !tl.keys.has(i)) i--; return i; };
+const COMMANDS = [
+  ['이전 칸', ',', () => { tl.at = Math.max(0, tl.at - 1); }], ['다음 칸', '.', () => { tl.at = Math.min(11, tl.at + 1); }],
+  ['이전 그림으로', 'Shift+,', () => { const k = [...tl.keys.keys()].filter((q) => q < tl.at); if (k.length) tl.at = Math.max(...k); }],
+  ['다음 그림으로', 'Shift+.', () => { const k = [...tl.keys.keys()].filter((q) => q > tl.at); if (k.length) tl.at = Math.min(...k); }],
+  ['그림 복사', 'Alt+C', () => { const k = cover(tl.at); if (k >= 0) { tl.clip = tl.keys.get(k); return `${k + 1}번 칸의 그림을 복사했어요.`; } return '복사할 그림이 없어요.'; }],
+  ['붙여넣기', 'Alt+V', () => { if (tl.clip === null) return '먼저 그림을 복사해 주세요.'; keep(); tl.keys.set(tl.at, tl.clip); return `${tl.at + 1}번 칸에 붙였어요.`; }],
+  ['그림을 한 칸 뒤로', 'Alt+→', () => { if (!tl.keys.has(tl.at) || tl.at > 10) return '점이 찍힌 칸에서 눌러 주세요.'; keep(); const p = tl.keys.get(tl.at); tl.keys.delete(tl.at); tl.at++; tl.keys.set(tl.at, p); return `${tl.at + 1}번 칸으로 옮겼어요.`; }],
+  ['그림 지우기', 'Shift+F6', () => { if (!tl.keys.has(tl.at)) return '점이 찍힌 칸에서 눌러 주세요.'; keep(); tl.keys.delete(tl.at); return `${tl.at + 1}번 칸의 그림을 지웠어요.`; }],
+  ['되돌리기', 'Ctrl+Z', () => { const p = tl.past.pop(); if (!p) return '되돌릴 것이 없어요.'; tl.keys = p; return '되돌렸어요.'; }],
+  ['재생 · 멈춤', '', () => { tl.play = !tl.play; tl.t = tl.at / 8; }],
+];
+const keep = () => tl.past.push(new Map(tl.keys));
+$('line').innerHTML = Array.from({ length: 12 }, (_, i) => `<button tabindex="-1" data-i="${i}" aria-label="${i + 1}번 칸">${i + 1}<i></i></button>`).join('');
+$('keys').innerHTML = COMMANDS.map(([name, key], i) => `<button data-c="${i}">${name}${key ? `<kbd>${key}</kbd>` : ''}</button>`).join('');
+function drawLine() {
+  const k = cover(tl.at); let end = tl.at; while (end < 11 && !tl.keys.has(end + 1)) end++;
+  [...$('line').children].forEach((b, i) => { b.className = (tl.keys.has(i) ? 'key ' : '') + (k >= 0 && i >= k && i <= end ? 'cover' : ''); b.setAttribute('aria-current', i === tl.at); });
+  if (!tl.play) $('tlSay').innerHTML = `<b>${tl.at + 1}번 칸</b> ${tl.say || (k === tl.at ? '여기에 넣은 그림이에요.' : k >= 0 ? `${k + 1}번 칸의 그림이 이어져요.` : '앞에 그림이 없어 기본 모습이에요.')}`;
+  else $('tlSay').innerHTML = '<b>재생 중</b> 단축키를 누르면 멈추고 그 칸을 보여요.';
+}
+function run(i) { if (i !== 9) tl.play = false; tl.say = COMMANDS[i][2]() || ''; drawLine(); const b = $('keys').children[i]; b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 160); refresh(); }
+$('keys').onclick = (e) => { const b = e.target.closest('button'); if (b) run(+b.dataset.c); };
+$('line').onclick = (e) => { const b = e.target.closest('button'); if (b) { tl.play = false; tl.say = ''; tl.at = +b.dataset.i; drawLine(); $('tl').focus({ preventScroll: true }); refresh(); } };
+$('tl').onkeydown = (e) => {
+  const c = e.code, s = e.shiftKey, a = e.altKey, m = e.ctrlKey || e.metaKey;
+  const i = c === 'Comma' ? (s ? 2 : 0) : c === 'Period' ? (s ? 3 : 1) : a && c === 'KeyC' ? 4 : a && c === 'KeyV' ? 5 : a && c === 'ArrowRight' ? 6 : (s && c === 'F6') || (c === 'Delete') ? 7 : m && c === 'KeyZ' ? 8 : -1;
+  if (i >= 0) { e.preventDefault(); e.stopPropagation(); run(i); }
+};
+view('tlView', 96, 72, (g, W, H) => { floorCell(g, W, H); const x = Math.round(W / 2); shadow(g, x, H - 7); const k = cover(tl.at); stand(g, k < 0 ? sprite('tee', 'idle', 0) : sprite('tee', 'wave', tl.keys.get(k)), x, H - 7); });
+
+/* ── 넓은 그림판, 앉은 동작 ── */
+function board(id, clip) {
+  view(id, 72, 72, (g, W, H, T) => {
+    box(g, '#d8c6b2', 0, 0, W, H); const x = Math.round(W / 2), y = 4; g.globalAlpha = .5; for (let i = 0; i < 9; i++) { box(g, '#c9b49d', x - 32 + i * 8, y, 1, 64); box(g, '#c9b49d', x - 32, y + i * 8, 65, 1); } g.globalAlpha = 1;
+    const edge = (c, a, b, w, h, dash) => { for (let i = 0; i < w; i++) if (!dash || i % 4 < 2) { box(g, c, a + i, b, 1, 1); box(g, c, a + i, b + h, 1, 1); } for (let i = 0; i <= h; i++) if (!dash || i % 4 < 2) { box(g, c, a, b + i, 1, 1); box(g, c, a + w, b + i, 1, 1); } };
+    if (clip) { g.fillStyle = 'rgba(70,52,40,.35)'; g.fillRect(0, 0, W, H); box(g, '#d8c6b2', x - 16, y + 16, 32, 48); }
+    g.drawImage(sprite('tee', 'wave', N(T), { clip }), x - 32, y);
+    if (clip) edge('#b23a2c', x - 17, y + 15, 33, 49); else { edge('#8a7360', x - 17, y + 15, 33, 49, true); edge('#6c5ce7', x - 33, y - 1, 65, 65); }
+  });
+}
+function seat(id, next) {
+  view(id, 84, 66, (g, W, H, T) => {
+    const fy = H - 8, x = Math.round(W / 2) - 14; floorCell(g, W, H); shadow(g, x, fy, 26); chair(g, x, fy);
+    if (next) stand(g, sprite('tee', 'sitR', N(T)), x, fy); else { g.save(); g.beginPath(); g.rect(0, 0, W, fy); g.clip(); stand(g, plain('tee', 'R'), x, fy + 6); g.restore(); }
+    desk(g, x + 13, fy, W, T);
+  });
+}
+
+/* ── 행동마다 ── */
+const SHOW = {
+  fart: ['방구', '서 있는 그대로 방구만 나와요', '힘주고, 뀌고, 시원해해요'],
+  run: ['달리기', '걷는 다리를 빨리 움직여요', '몸을 숙이고 팔을 저어요'],
+  jump: ['점프', '서 있는 그림이 그대로 떠올라요', '웅크렸다가 팔을 벌리고 뛰어요'],
+  stretch: ['가끔 하는 버릇', '가만히 서 있으면 아무 일도 없어요', '서 있은 지 20초에서 60초 사이에 저절로 기지개를 켜요'],
+};
+let act = 'fart', actAt = 0;
+$('which').innerHTML = Object.entries(SHOW).map(([k, v]) => `<button data-k="${k}">${v[0]}</button>`).join('');
+function choose(k) { act = k; actAt = clock; for (const b of $('which').children) b.setAttribute('aria-pressed', b.dataset.k === k); $('actNowSay').innerHTML = `<b>지금</b> ${SHOW[k][1]}`; $('actNextSay').innerHTML = `<b>다음</b> ${SHOW[k][2]}`; refresh(); }
+$('which').onclick = (e) => { const b = e.target.closest('button'); if (b) choose(b.dataset.k); };
+for (const [id, next] of [['actNow', false], ['actNext', true]]) view(id, 124, 80, (g, W, H, T) => {
+  const n = RM ? (act === 'fart' ? 18 : 5) : N(T - actAt), x = Math.round(W / 2), fy = H - 9, s = sprite('tee', act, n); floorCell(g, W, H, act === 'run' ? Math.floor((RM ? 0 : T) * 78) : 0); shadow(g, x, fy, s.up ? 24 - s.up * .7 : 24);
+  if (next) stand(g, s, x, fy, s.up); else stand(g, act === 'run' ? plain('tee', 'R', [0, 1, 0, 2][n >> 1 & 3]) : plain('tee', 'D'), x, fy, act === 'jump' ? s.up : 0);
+  if (act === 'fart') puff(g, x, fy - 10, s.gas);
+});
+
+/* ── 모자 그리기 ── */
+let hat = makeHat('beanie'), ink = '#e2a23b', mood = 'smile', strokes = [], pen = null;
+const PADX = 12, PADY = 7;
+const pad = view('pad', 40, 30, (g, W, H, T, v) => {
+  const ox = v.ox = Math.floor((W - 40) / 2); box(g, '#d8c6b2', 0, 0, W, H);
+  g.drawImage(sprite('tee', 'idle', 0, { face: mood }), ox - PADX, -PADY); g.drawImage(hatPic(), ox - PADX, -PADY);
+  g.fillStyle = 'rgba(60,44,32,.13)'; const q = 1 / v.k; for (let x = 0; x <= W; x++) g.fillRect(x, 0, q, H); for (let y = 0; y <= H; y++) g.fillRect(0, y, W, q);
+});
+let pic = null; function hatPic() { if (!pic || pic.v !== hat.v) { pic = hat.px.canvas(); pic.v = hat.v; } return pic; }
+const INKS = ['#e2a23b', '#c8473f', '#6c5ce7', '#2f86e0', '#1f9e8f', '#fff7ee', INK];
+$('inks').innerHTML = INKS.map((c, i) => `<button data-c="${c}" aria-label="${['노랑', '빨강', '보라', '파랑', '초록', '흰색', '검정'][i]}" style="background:${c}"></button>`).join('') + '<button data-c="" style="width:auto;padding:0 14px">지우개</button><button data-undo="1" style="width:auto;padding:0 14px">되돌리기</button>';
+const inkOn = () => { for (const b of $('inks').children) if (b.dataset.c !== undefined) { const on = b.dataset.c === ink; b.setAttribute('aria-pressed', on); b.style.outline = on ? '3px solid var(--ink)' : ''; b.style.outlineOffset = on ? '-6px' : ''; if (b.dataset.c) b.style.boxShadow = on ? 'inset 0 0 0 3px var(--bg)' : ''; } };
+$('inks').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.undo) { const d = strokes.pop(); if (d) { hat.px.d.set(d); hat.v = ++hatVersion; } } else ink = b.dataset.c; inkOn(); refresh(); };
+const saveStroke = () => { strokes.push(hat.px.d.slice()); if (strokes.length > 40) strokes.shift(); };
+$('hats').innerHTML = [['beanie', '비니'], ['cap', '캡'], ['hood', '후드'], ['crown', '왕관'], ['', '비우기']].map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
+$('hats').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; saveStroke(); const h = makeHat(b.dataset.k); hat.px.d.set(h.px.d); hat.v = h.v; refresh(); };
+$('faces').innerHTML = Object.entries(FACES).map(([k, n]) => `<button data-k="${k}">${n}</button>`).join('');
+const moodOn = (k) => { mood = k; for (const b of $('faces').children) b.setAttribute('aria-pressed', b.dataset.k === k); refresh(); };
+$('faces').onclick = (e) => { const b = e.target.closest('button'); if (b) moodOn(b.dataset.k); };
+function dot(e) {
+  const b = pad.cv.getBoundingClientRect(), s = pad.dpr / pad.k, to = [Math.floor((e.clientX - b.left) * s) - pad.ox, Math.floor((e.clientY - b.top) * s)], from = pen || to, n = Math.max(1, Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1]));
+  for (let i = 0; i <= n; i++) {
+    const x = Math.round(from[0] + (to[0] - from[0]) * i / n) + PADX, y = Math.round(from[1] + (to[1] - from[1]) * i / n) + PADY; if (x < 0 || y < 0 || x > 63 || y > 63) continue;
+    if (ink) hat.px.r(ink, x - 16, y - 16); else hat.px.d[(y * 64 + x) * 4 + 3] = 0;
+  }
+  pen = to; hat.v = ++hatVersion; refresh();
+}
+pad.cv.onpointerdown = (e) => { e.preventDefault(); saveStroke(); pen = null; try { pad.cv.setPointerCapture(e.pointerId); } catch { /* 시험용 누르기 */ } dot(e); };
+pad.cv.onpointermove = (e) => { if (pen) dot(e); };
+pad.cv.onpointerup = pad.cv.onpointercancel = () => { pen = null; };
+const CAST = ['walk', 'sit', 'wave', 'sway', 'jump', 'fart'];
+$('cast').innerHTML = CAST.map((a) => `<div><canvas id="k${a}" role="img" aria-label="${ACTS[a].name}"></canvas><span>${ACTS[a].name}</span></div>`).join('');
+CAST.forEach((a, i) => view('k' + a, 54, 76, (g, W, H, T) => { const x = Math.round(W / 2), fy = H - 10, n = RM ? 6 : N(T) + i * 5, s = sprite('tee', a, n, { hat, face: mood }); floorCell(g, W, H, i * 11); shadow(g, x, fy, s.up ? 16 : 24); if (a === 'sit') { box(g, '#3f4560', x - 11, fy - 27, 22, 22); box(g, '#565d7e', x - 9, fy - 25, 18, 18); box(g, '#6a7296', x - 12, fy - 8, 24, 4); box(g, '#2d3040', x - 2, fy - 4, 4, 4); } stand(g, s, x, fy, s.up); if (a === 'fart') puff(g, x, fy - 10, s.gas); }));
+for (const [id, only, name] of [['layBody', 'body', '몸'], ['layFace', 'face', '표정'], ['layHat', 'hat', '모자']]) view(id, 64, 68, (g, W, H, T, v) => { g.drawImage(sprite('tee', 'sway', RM ? 0 : N(T, .7), { only, hat, face: mood }), Math.round(W / 2) - 32, 3); tag(v, name, 8, 8); });
+$('gap').oninput = (e) => $('lay').style.setProperty('--g', e.target.value / 100);
+
+/* ── 답 ── */
+function drawAnswer() {
+  for (const b of document.querySelectorAll('[data-pick]')) { const on = b.dataset.pick === state.choice; b.setAttribute('aria-pressed', on); }
+  for (const b of document.querySelectorAll('[data-copy]')) b.setAttribute('aria-pressed', b.dataset.copy === state.copy);
+  $('copyQ').hidden = state.choice === 'one'; $('send').disabled = !state.choice;
+}
+addEventListener('click', (e) => { const b = e.target.closest?.('[data-pick],[data-copy]'); if (!b) return; if (b.dataset.pick) state.choice = b.dataset.pick; if (b.dataset.copy) state.copy = b.dataset.copy; state.saved = false; $('said').textContent = ''; drawAnswer(); if (b.classList.contains('pick')) $('done').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); });
+$('note').oninput = (e) => { state.note = e.target.value; };
+const store = window.claude?.use ? window.claude.use('db').catch(() => null) : Promise.resolve(null);
+$('send').onclick = async () => {
+  const say = (t) => { $('said').textContent = t; }, name = state.choice === 'each' ? '옷마다 따로' : '한 벌로 같이';
+  $('send').disabled = true; say('저장하는 중이에요.');
+  const db = await Promise.race([store, new Promise((r) => setTimeout(r, 10000, null))]);
+  try { if (!db) throw 0; await db.doc('answers/round1').set({ choice: state.choice, choiceName: name, recolorCopy: state.choice === 'one' ? '' : state.copy, note: state.note, at: new Date().toString() }); say('저장했어요. 채팅에 “골랐어”라고 남겨 주시면 이어서 할게요.'); }
+  catch { say(`저장하지 못했어요. 채팅에 “${name}”라고 적어 주세요.`); }
+  $('send').disabled = false;
+};
+
+/* ── 시작 ── */
+stage('stageA', false); stage('stageB', true); tank('tankNow', false); tank('tankNext', true); board('clipNow', true); board('clipNext', false); seat('sitNow', false); seat('sitNext', true);
+function start(old) {
+  Object.assign(state, old?.state || {}); if (state.note) $('note').value = state.note;
+  wear('coat'); mode('auto'); me.hand = false; drawLine(); choose('fart'); inkOn(); moodOn('smile'); drawAnswer();
+  if (RM) { rows[1].st = 2; drawRow(rows[1]); paintAll(); addEventListener('resize', paintAll); } else requestAnimationFrame(loop);
+}
+window.claude?.hot?.snapshot?.(() => ({ state }));
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start({});
+</script>
+</body>
+</html>
