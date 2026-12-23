@@ -19,7 +19,7 @@ import {
   decideOfficeKit, mergeOfficeCloset, mergeOfficeRecords, officeClosetIds, officeClosetRead, officeKitEmpty, officeKitMark,
 } from '../src/features/office/domain/officeKitMerge.ts';
 import type { OfficeKitSituation } from '../src/features/office/domain/officeKitMerge.ts';
-import { OfficeKitSync, officeKitBaseKey, officeKitKeptKey, officeKitLine } from '../src/features/office/domain/officeKitSync.ts';
+import { OfficeKitSync, officeKitBaseKey, officeKitKeptKey, officeKitLine, officeKitSynced } from '../src/features/office/domain/officeKitSync.ts';
 import type { OfficeKitServerApi } from '../src/features/office/domain/officeKitSync.ts';
 import type { OfficeKitLocalPart } from '../src/features/office/domain/officeKitLocal.ts';
 import { officeClosetKey, officeKitLocal } from '../src/features/office/domain/officeKitLocal.ts';
@@ -420,19 +420,30 @@ test('이 PC 의 길: 시선 · 옷장 · 기록의 열쇠를 그대로 읽고, 
   eyeStore.dispose();
 });
 
-test('옛 동작(motion): 이 앱은 맞추지 않고 번호만 적어 두 번 받지 않으며, 새 PC 에 한 번 건넨다', async () => {
+test('옛 동작(motion): 이 앱은 맞추지 않고 건네기만 하며, 다 옮겼다고 해야 번호를 적는다 · 옛 앱이 보는 기록은 고치지 않는다', async () => {
   const store = memory(), asked: number[] = [], spare: string[] = [];
+  let finish = () => undefined as void;
   const server = {
     read: async (have: { motion?: number }) => { asked.push(have.motion ?? 0); return { ok: true as const, value: { now: { motion: 4 }, changed: have.motion === 4 ? {} : { motion: { version: 4, text: '{"old":1}', at: null } } } }; },
     save: async () => { throw new Error('보내지 않는다'); },
   };
   const { motion: _none, ...local } = { motion: null, ...officeKitLocal('me', { storage: store, eyes: new EyeStore(store), locks: null, tell: () => undefined }) };
-  const kit = new OfficeKitSync('me', local, server as never, store, { spare: (part, text) => { spare.push(part + text); } });
+  // 옛 앱이 마지막으로 맞춘 기록
+  store.setItem(officeKitBaseKey('me'), JSON.stringify({ v: 1, parts: { motion: { version: 3, mark: officeKitMark('{"old":0}') } } }));
+  const start = () => new OfficeKitSync('me', local, server as never, store, { spare: (part, text, _at, done) => { spare.push(part + text); finish = done; } });
+  const kit = start();
   await kit.pull();
   await kit.pull();
   await kit.push();
-  assert.deepEqual([asked, spare], [[0, 4], ['motion{"old":1}']]);
+  assert.deepEqual([asked, spare], [[3, 4], ['motion{"old":1}']], '켜 둔 동안에는 한 번만');
   assert.deepEqual(kit.getView().unreadable, []);
+  await start().pull();
+  assert.deepEqual([asked, spare.length], [[3, 4, 3], 2], '옮기지 못한 채 껐으면 다시 온다');
+  finish();
+  await start().pull();
+  assert.deepEqual([asked, spare.length], [[3, 4, 3, 4], 2]);
+  assert.equal(JSON.parse(store.getItem(officeKitBaseKey('me'))!).parts.motion.version, 3);
+  assert.deepEqual([officeKitSynced(store, 'me', 'motion', '{"old":0}'), officeKitSynced(store, 'me', 'motion', '{"old":2}')], [true, false]);
 });
 
 test('이 PC 의 길: 아직 적지 못한 바꿈이 있으면 맞추지 않는다(다시 저장이 먼저다)', async () => {

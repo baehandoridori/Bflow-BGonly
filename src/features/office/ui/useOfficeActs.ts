@@ -9,6 +9,7 @@ import type { OfficeActsView } from '../domain/officeActsSync';
 import { officeAnimationKey } from '../domain/officeAnimation';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { officeKitEditedAt } from '../domain/officeKitEdits';
+import { officeKitSynced } from '../domain/officeKitSync';
 
 /** 고친 것을 올려 보는 간격(고친 것이 없으면 아무것도 부르지 않는다)과, 갈아입은 뒤 모으는 시간. */
 const PUSH_MS = 60_000, LOOK_MS = 800;
@@ -17,7 +18,7 @@ const PUSH_MS = 60_000, LOOK_MS = 800;
 function oldActs(userId: string): OfficeActsOld | null {
   try {
     const key = officeAnimationKey(userId), raw = window.localStorage.getItem(key);
-    return raw === null ? null : { raw, at: officeKitEditedAt(window.localStorage, key) };
+    return raw === null ? null : { raw, at: officeKitEditedAt(window.localStorage, key), synced: officeKitSynced(window.localStorage, userId, 'motion', raw) };
   } catch {
     return null;
   }

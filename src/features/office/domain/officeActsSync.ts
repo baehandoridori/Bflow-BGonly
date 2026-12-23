@@ -12,8 +12,9 @@
 import { isOfficeOutfitPiece, readOfficeActsLook, OFFICE_ACTS_LOOK, OFFICE_ACTS_OUTFITS, OFFICE_ACTS_SAYS } from '../../../shared/officeActs.ts';
 import type { OfficeActsAnswer, OfficeActsAsk, OfficeActsHave, OfficeActsRow, OfficeActsSaved } from '../../../shared/officeActs.ts';
 import type { OfficeAnswer } from '../../../shared/officeTogether.ts';
+import { OFFICE_FIRST_OUTFIT } from './officeActsBook.ts';
 import type { OfficeActsBook } from './officeActsBook.ts';
-import { officeActsSameDrawing, readOfficeActsHead } from './officeActsDoc.ts';
+import { officeActsSameDrawing, readOfficeActsHead, OFFICE_ACTS_READS } from './officeActsDoc.ts';
 import { officeKitMark } from './officeKitMerge.ts';
 import { officeKitNoteLine } from './officeKitSync.ts';
 import type { OfficeKitNote } from './officeKitSync.ts';
@@ -26,10 +27,14 @@ export interface OfficeActsServerApi {
 export interface OfficeActsView { note: OfficeKitNote; refused: Readonly<Record<string, string>>; numbers: OfficeActsHave | null }
 export const officeActsView = (note: OfficeKitNote): OfficeActsView => ({ note, refused: {}, numbers: null });
 
-/** 맞춘 때의 번호와 글의 표식('' 이면 지운 자리). outfit: look 이 가리키는 벌. */
-interface Base { version: number; mark: string; outfit?: string }
-/** gone: 이 PC 에서 지웠고 아직 전하지 못한 조각. other: 이 버전이 다루지 않는 조각(wear)의 번호 — 본문을 다시 받지 않으려고만 적는다. */
-interface Stored { v: 1; pieces: Record<string, Base>; gone: string[]; other: OfficeActsHave }
+/** 맞춘 때의 번호와 글의 표식('' 이면 지운 자리). outfit: look 이 가리키는 벌. sent: 받은 것이 아니라 이 PC 가 올린 것. */
+interface Base { version: number; mark: string; outfit?: string; sent?: true }
+/**
+ * gone: 이 PC 에서 지웠고 아직 전하지 못한 조각. 아래 둘은 본문을 다시 받지 않으려고만 적는 번호다 — other: 이 버전이 다루지 않는 조각(wear),
+ * foreign: 이 버전이 읽지 못하는 글(더 새 앱의 것)이 있는 조각. 이런 조각은 올리지도 받지도 않는다. reads 는 그때 이 앱이 읽던 형식이고, 달라졌으면
+ * foreign 을 잊고 다시 받는다.
+ */
+interface Stored { v: 1; pieces: Record<string, Base>; gone: string[]; other: OfficeActsHave; foreign: OfficeActsHave; reads: number }
 type Step = 'ok' | 'again' | 'stop';
 
 export const officeActsBaseKey = (account: string) => 'bflow:office-acts-sync:1:' + account;
@@ -45,8 +50,8 @@ export class OfficeActsSync {
   private chain: Promise<void> = Promise.resolve();
   private stored: Stored;
   private refused: Record<string, string> = {};
-  /** 더 새 앱이 적은 글이 있는 조각: 이 버전은 읽지 못하므로 건드리지 않는다. */
-  private readonly foreign = new Set<string>();
+  /** 깨진 이 PC 의 것을 계정의 것으로 채워 본 조각(그것도 읽지 못했으면 다시 받지 않게). */
+  private readonly filled = new Set<string>();
   private retryAt = 0;
   private closed = false;
 
@@ -97,7 +102,7 @@ export class OfficeActsSync {
       if (!local) return;
       let again = false;
       for (const piece of inTurn([...Object.keys(local), ...this.stored.gone])) {
-        if (!this.dirty(piece, local[piece] ?? null)) continue;
+        if (!this.edited(piece, local[piece] ?? null) || this.held(piece, local[piece] ?? null)) continue;
         const step = await this.send(piece, this.stored.pieces[piece]?.version ?? 0, local[piece] ?? null, local);
         if (step === 'stop') return;
         again ||= step === 'again';
@@ -127,11 +132,13 @@ export class OfficeActsSync {
     }
   }
   /** 마지막으로 맞춘 뒤 이 PC 에서 고쳤나. 파일이 없는 것은 고친 것이 아니다(지웠다고 적힌 것만). */
-  private dirty(piece: string, text: string | null): boolean {
-    if (this.foreign.has(piece) || this.book.unreadable().has(piece) || this.refused[piece] === officeKitMark(text)) return false;
+  private edited(piece: string, text: string | null): boolean {
+    if (this.stored.foreign[piece] || this.book.unread().has(piece)) return false;
     if (text === null) return this.stored.gone.includes(piece);
     return this.stored.pieces[piece]?.mark !== officeKitMark(text);
   }
+  /** 서버가 받지 않은 그대로다: 고친 것이지만 다시 보내지 않는다. */
+  private held(piece: string, text: string | null): boolean { return text !== null && this.refused[piece] === officeKitMark(text); }
 
   private async pullNow(round = 0): Promise<void> {
     const local = await this.local();
@@ -139,6 +146,7 @@ export class OfficeActsSync {
     // 이 PC 에 있거나 지운 자리로 아는 것만 가진 번호로 적는다: 파일을 잃은 조각은 본문을 다시 받는다.
     const have: OfficeActsHave = { ...this.stored.other };
     for (const [piece, { version, mark }] of Object.entries(this.stored.pieces)) if (local[piece] !== undefined || !mark || this.stored.gone.includes(piece)) have[piece] = version;
+    Object.assign(have, this.stored.foreign);
     const answer = await this.server.read({ mine: have, others: {} });
     if (!answer.ok) return this.fail(answer.why);
     const page = answer.value.mine;
@@ -156,48 +164,55 @@ export class OfficeActsSync {
     }
     this.keep();
     this.emit();
-    // 계정의 새 보관이 비어 있으면 옛 앱이 올려 둔 동작을 옮겨 올 수 있다.
-    if (!Object.keys(page.now).some(isOfficeOutfitPiece)) this.book.vacant(this.account);
+    // 계정의 새 보관에 다른 PC 가 올린 벌이 없으면 옛 앱이 올려 둔 동작을 옮겨 올 수 있다.
+    if (!waiting) this.book.checked(this.account, Object.keys(page.now).every((piece) => !isOfficeOutfitPiece(piece) || (piece === OFFICE_FIRST_OUTFIT && !!this.stored.pieces[piece]?.sent)));
     if (waiting || (round < 2 && again)) await this.pullNow(round + 1);
   }
 
   private async settle(piece: string, version: number, row: OfficeActsRow | null): Promise<Step> {
     const local = await this.local();
     if (!local) return 'stop';
-    if (this.book.unreadable().has(piece)) return 'ok';
-    const text = local[piece] ?? null, dirty = this.dirty(piece, text), before = this.stored.pieces[piece];
+    const unread = this.book.unread().get(piece);
+    // 읽지 못하는 글은 번호만 적어 두고 건드리지 않는다: 더 새 앱의 것이거나, 계정의 것으로 채워도 읽지 못했다.
+    if (row && row.text !== null && (!this.known(piece, row.text) || unread === 'newer' || (unread && this.filled.has(piece)))) { this.stored.foreign[piece] = version; return 'ok'; }
+    if (unread && !row?.text) { if (row) this.based(piece, version, null); return 'ok'; }
+    if (row || version === 0) delete this.stored.foreign[piece];
+    const text = local[piece] ?? null, edited = this.edited(piece, text), held = this.held(piece, text), before = this.stored.pieces[piece];
     if (version === 0) {
       // 계정에 없다: 이 PC 의 것을 올린다. 지운 것이면 더 할 일이 없다.
-      if (text !== null) return this.refused[piece] === officeKitMark(text) ? 'ok' : this.send(piece, 0, text, local);
+      if (text !== null) return held ? 'ok' : this.send(piece, 0, text, local);
       this.forget(piece);
       return 'ok';
     }
-    if (!row) return dirty && before?.version === version ? this.send(piece, version, text, local) : 'ok';
-    if (row.text !== null && !this.known(piece, row.text)) { this.foreign.add(piece); return 'ok'; }
-    this.foreign.delete(piece);
+    if (!row) return edited && !held && before?.version === version ? this.send(piece, version, text, local) : 'ok';
     if (row.text === text) { this.based(piece, version, text); return 'ok'; }
     const take = (keep: boolean): Step => {
       if (!this.book.adopt(piece, row.text, text)) return 'again';
+      if (unread) this.filled.add(piece);
       if (keep && text !== null) this.book.aside(text);
       // 받은 글은 이 PC 의 모양으로 다시 적힐 수 있다(look): 표식은 적힌 것으로 잡는다.
       this.based(piece, version, piece === OFFICE_ACTS_LOOK ? (this.book.pieces()?.[piece] ?? row.text) : row.text);
       return 'ok';
     };
-    if (!dirty || text === null) return take(false);
-    if (row.text === null) return this.send(piece, version, text, local);
-    const same = piece === OFFICE_ACTS_LOOK || officeActsSameDrawing(text, row.text);
-    if (time(editedAt(piece, text)) < time(row.at ?? editedAt(piece, row.text))) return take(!same);
-    const step = await this.send(piece, version, text, local);
-    if (step === 'ok' && !same) this.book.aside(row.text);
+    if (!edited || text === null) return take(false);
+    const same = row.text !== null && (piece === OFFICE_ACTS_LOOK || officeActsSameDrawing(text, row.text));
+    if (row.text !== null && time(editedAt(piece, text)) < time(row.at ?? editedAt(piece, row.text))) return take(!same);
+    // 이 PC 의 것을 쓴다. 서버가 받지 않은 것이면 보내지 않고, 서버의 번호와 글을 맞춘 때로만 적는다(고친 채로 남는다).
+    if (held) this.stored.pieces[piece] = { version, mark: officeKitMark(row.text) };
+    const step = held ? 'ok' : await this.send(piece, version, text, local);
+    if (step === 'ok' && row.text !== null && !same) this.book.aside(row.text);
     return step;
   }
   private known(piece: string, text: string): boolean { return piece === OFFICE_ACTS_LOOK ? readOfficeActsLook(text) !== null : readOfficeActsHead(text) !== null; }
 
   private async send(piece: string, expected: number, text: string | null, local: Readonly<Record<string, string>>): Promise<Step> {
-    if (text !== null && !this.stored.pieces[piece] && isOfficeOutfitPiece(piece) && this.crowded(text, local)) { this.refuse(piece, text, OFFICE_ACTS_SAYS.many); return 'ok'; }
+    if (text !== null && !this.stored.pieces[piece]?.mark && isOfficeOutfitPiece(piece) && this.crowded(text, local)) { this.refuse(piece, text, OFFICE_ACTS_SAYS.many); return 'ok'; }
     const answer = await this.server.save(piece, expected, text, text === null ? new Date(this.clock()).toISOString() : editedAt(piece, text));
     if (answer.ok) {
       this.based(piece, answer.value.version, text);
+      this.stored.pieces[piece].sent = true;
+      // 벌을 지워 자리가 났다: 자리가 없어 못 올린 벌을 다시 올려 본다.
+      if (text === null) this.refused = Object.fromEntries(Object.entries(this.refused).filter(([one]) => this.says[one] !== OFFICE_ACTS_SAYS.many));
       this.keep();
       this.emit();
       return 'ok';
@@ -230,13 +245,15 @@ export class OfficeActsSync {
   // ─── 이 PC 의 기록 ───
 
   private load(): Stored {
-    const empty: Stored = { v: 1, pieces: {}, gone: [], other: {} };
+    const empty: Stored = { v: 1, pieces: {}, gone: [], other: {}, foreign: {}, reads: OFFICE_ACTS_READS };
     try {
       const data = JSON.parse(this.storage.getItem(officeActsBaseKey(this.account)) ?? 'null') as Partial<Stored> | null;
       if (data?.v !== 1 || typeof data.pieces !== 'object') return empty;
       for (const [piece, base] of Object.entries(data.pieces ?? {})) if (mine(piece) && Number.isSafeInteger(base?.version) && base.version >= 1 && typeof base.mark === 'string') empty.pieces[piece] = base;
       if (Array.isArray(data.gone)) empty.gone = data.gone.filter((piece) => isOfficeOutfitPiece(piece));
-      for (const [piece, version] of Object.entries(data.other ?? {})) if (Number.isSafeInteger(version)) empty.other[piece] = version;
+      // 이 버전이 다루게 된 조각은 다시 받는다.
+      for (const [piece, version] of Object.entries(data.other ?? {})) if (!mine(piece) && Number.isSafeInteger(version)) empty.other[piece] = version;
+      if (data.reads === OFFICE_ACTS_READS) for (const [piece, version] of Object.entries(data.foreign ?? {})) if (mine(piece) && Number.isSafeInteger(version)) empty.foreign[piece] = version;
     } catch { /* 처음 맞추는 것처럼 한다 */ }
     return empty;
   }

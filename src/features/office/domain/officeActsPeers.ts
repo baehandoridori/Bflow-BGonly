@@ -31,7 +31,7 @@ interface Peer {
   now: Shown | null; next: Shown | null;
   avatar: OfficeArt | null; mark: string;
 }
-/** 알림을 모으는 시간 · 새 옷의 그림을 기다리는 시간 · 닿지 못했을 때 다시 묻는 간격 · 다시 보일 때 모두를 다시 묻는 간격(ms). */
+/** 알림을 모으는 시간 · 새 옷의 그림을 기다리는 시간 · 닿지 못했을 때 다시 묻는 간격(되풀이되면 배로 늘려 STALE_MS 까지) · 다시 보일 때 모두를 다시 묻는 간격(ms). */
 const GATHER_MS = 400, ART_MS = 10_000, AGAIN_MS = 60_000, STALE_MS = 600_000, ROUNDS = 12;
 
 export class OfficeActsPeers {
@@ -42,6 +42,7 @@ export class OfficeActsPeers {
   private timer: unknown = null;
   private reading = false;
   private rounds = 0;
+  private fails = 0;
   private readAt = -Infinity;
   private readonly listeners = new Set<() => void>();
   private readonly how: Required<OfficeActsPeersOptions>;
@@ -60,6 +61,7 @@ export class OfficeActsPeers {
     this.timer = null;
     this.api = api;
     this.reading = false;
+    this.fails = 0;
     this.wanted.clear();
     this.peers.clear();
     const ids = [...this.members];
@@ -104,9 +106,10 @@ export class OfficeActsPeers {
     this.reading = false;
     if (!answer?.ok) {
       // 서버 글이 없거나 들어올 수 없으면 묻기를 그만둔다(옛 묶음으로 보인다). 그 밖에는 조금 뒤에 다시 묻는다.
-      if (answer?.why !== 'not-ready' && answer?.why !== 'denied' && answer?.why !== 'sign-in') this.ask(all, AGAIN_MS);
+      if (answer?.why !== 'not-ready' && answer?.why !== 'denied' && answer?.why !== 'sign-in') this.ask(all, Math.min(AGAIN_MS * 2 ** this.fails++, STALE_MS));
       return;
     }
+    this.fails = 0;
     if (ids.length === this.members.size) this.readAt = this.how.now();
     const more: string[] = [];
     let got = 0;

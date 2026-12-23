@@ -12,7 +12,7 @@
  *
  * **모르는 것은 버리지 않는다**: 모르는 행동 · 칸은 읽은 그대로 들고 있다가 다시 적는다(새 버전이 더한 것을 옛 버전이 지우지 않게).
  * 그림 번호는 적을 때마다 새로 매기므로 **그림 번호를 적는 자리는 tracks 와 start · end 의 tracks 뿐이다** — 다른 자리에 적으려면 v 를 올린다.
- * v 가 다른 글은 읽지 못한 것으로 보고 건드리지 않는다.
+ * v 가 더 큰 글은 더 새 앱의 것이라 건드리지 않는다. v 를 올리면 OFFICE_ACTS_READS 도 올린다 — 전에 읽지 못해 넘긴 글을 계정에서 다시 받는다.
  */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { OFFICE_CLIPS } from './officeActs.ts';
@@ -24,6 +24,8 @@ import { OFFICE_FACINGS, OFFICE_SPRITE_H, OFFICE_SPRITE_W } from './officeSprite
 import type { OfficeArt } from './officeSprite.ts';
 import { OFFICE_WIDE } from './officeWide.ts';
 
+/** 이 앱이 읽는 문서의 형식(v). */
+export const OFFICE_ACTS_READS = 1;
 type Bag = Record<string, unknown>;
 type Tracks = Record<OfficeFacing, OfficeAnimationTrack>;
 /** 행동 하나의 한 토막. rest: 이 버전이 모르는 칸. */
@@ -207,6 +209,10 @@ export function readOfficeActsHead(text: string): OfficeActsHead | null {
   } catch {
     return null;
   }
+}
+/** 더 새 앱이 적은 글인가(읽지 못하는 글이 깨진 것인지, 이 앱이 모르는 것인지 가린다). */
+export function officeActsNewer(text: string): boolean {
+  try { const { v } = JSON.parse(text) as { v?: unknown }; return typeof v === 'number' && v > OFFICE_ACTS_READS; } catch { return false; }
 }
 /** 그린 것이 같은 두 글인가(고친 때 · 이름 · 표식은 보지 않는다). */
 export function officeActsSameDrawing(a: string, b: string): boolean {

@@ -30,8 +30,8 @@ export function useOfficeKit(userId: string, access: OfficeAccess | null, charOp
       read: (have) => read(have, userId),
       save: (part, expected, text, at) => save(part, expected, text, at, userId),
     }, window.localStorage, {
-      // 옛 앱이 계정에 올려 둔 동작: 이 PC 에도 새 보관에도 아무것도 없을 때 옮겨 온다.
-      spare: (part, text, at) => { if (part === 'motion') officeActs.offer(userId, { raw: text, at }); },
+      // 옛 앱이 계정에 올려 둔 동작: 새 보관으로 옮겨 온다(domain/officeActsBook.ts 의 moveIn).
+      spare: (part, text, at, done) => { if (part === 'motion') officeActs.offer(userId, { raw: text, at }, done); },
     });
     sync.current = made;
     officeKitBoard.attach(made);

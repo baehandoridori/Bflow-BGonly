@@ -8,13 +8,14 @@
  *  - 옷장에 있는 옷을 고쳐 새 이름으로 넣으면(added) 새 벌: 지금 액팅을 색까지 맞춰 복사하고, 원래 옷의 벌은 그대로 둔다.
  *
  * 고치기 · 재생은 이 보관을 기다리지 않는다. 벌을 푸는 동안(수십 ms)은 지금 모습이고, 그사이에 온 일은 푼 뒤에 차례로 한다(run).
- * 쓰지 못한 것은 줄에 남아 다음에 고칠 때와 '다시 저장'(flush)에서 다시 쓴다. **읽지 못한 파일은 건드리지 않는다**(더 새 앱이 만든 것일 수 있다).
+ * 쓰지 못한 것은 줄에 남아 다음에 고칠 때와 '다시 저장'(flush)에서 다시 쓴다. **읽지 못한 파일은 건드리지 않는다.** 깨진 것만(더 새 앱의 것은 아니다)
+ * 계정에 멀쩡한 것이 있을 때 그것으로 채우고, 깨진 파일은 옮겨 둔다(pump).
  * 계정이 바뀌면 묶음(Session)째 새로 만든다: 앞 사람의 남은 쓰기는 앞 사람의 길로 끝난다.
  */
 import { readOfficeActsLook, writeOfficeActsLook, isOfficeOutfitPiece, OFFICE_ACTS_LOOK } from '../../../shared/officeActs.ts';
 import type { OfficeActsLook } from '../../../shared/officeActs.ts';
 import { officeColorPlan, officeColorsOf, officeSlotPictures, recolorOfficeSlots } from './officeActsColors.ts';
-import { officeActsDoc, officeActsDrawn, officeActsFromOld, officeArtCopy, officeArtMark, readOfficeActsDoc, readOfficeActsHead, writeOfficeActsDoc } from './officeActsDoc.ts';
+import { officeActsDoc, officeActsDrawn, officeActsFromOld, officeActsNewer, officeArtCopy, officeArtMark, readOfficeActsDoc, readOfficeActsHead, writeOfficeActsDoc } from './officeActsDoc.ts';
 import type { OfficeActsDoc, OfficeActsHead } from './officeActsDoc.ts';
 import { officeAnimation, officeFreshSlots, officeRestyled } from './officeAnimation.ts';
 import type { OfficeAnimationKeeper, OfficeAnimationSlot, OfficeAnimationStore } from './officeAnimation.ts';
@@ -23,8 +24,8 @@ import type { OfficeArt } from './officeSprite.ts';
 
 /** 조각들이 있는 곳(앱에서는 메인이 쓰는 파일, 미리보기에서는 브라우저의 저장소). put 의 null 은 지우기다. */
 export interface OfficeActsFiles { all(): Promise<Record<string, string>>; put(piece: string, text: string | null): Promise<void> }
-/** 옛 앱의 저장본: 글과, 이 PC 에서 고친 때. */
-export interface OfficeActsOld { raw: string; at: string | null }
+/** 옛 앱의 저장본: 글과, 이 PC 에서 고친 때. synced: 옛 앱이 계정과 맞춘 뒤 고치지 않은 글이다(다른 PC 의 더 늦은 것에 져도 남길 것이 없다). */
+export interface OfficeActsOld { raw: string; at: string | null; synced?: boolean }
 
 export const OFFICE_ACTS_WRITE_ERROR = '동작을 이 PC에 저장하지 못했어요. ‘다시 저장’을 눌러 주세요. 저장하지 못한 채 앱을 끄거나 사무실 새 창을 닫으면 방금 그린 동작이 사라져요.';
 export const OFFICE_ACTS_READ_ERROR = '저장해 둔 동작을 읽지 못했어요. 읽지 못한 것은 그대로 두었어요 — 사무실을 다시 열면 다시 읽어 봐요.';
@@ -37,7 +38,11 @@ export interface OfficeOutfitInfo extends OfficeActsHead { id: string; /** 저�
 export interface OfficeActsBookState { ready: boolean; account: string; outfit: string; outfits: readonly OfficeOutfitInfo[]; unread: number }
 interface Page { text: string; head: OfficeActsHead }
 interface Session {
-  account: string; files: OfficeActsFiles; avatar: () => OfficeArt; pages: Map<string, Page>; unread: Set<string>;
+  account: string; files: OfficeActsFiles; avatar: () => OfficeArt; pages: Map<string, Page>;
+  /** 읽지 못한 조각: 더 새 앱의 것인지, 깨진 것인지. broken: 깨진 파일이 아직 그 자리에 있는 조각. */
+  unread: Map<string, 'newer' | 'broken'>; broken: Set<string>;
+  /** 옛 앱이 이 PC 에 남긴 동작(첫 벌로 옮겨 온 것). */
+  brought: OfficeActsOld | null;
   look: OfficeActsLook | null; outfit: string; doc: OfficeActsDoc;
   /** 읽는 중(파일 · 벌)이면 참 — 그동안 온 일은 waiting 에 선다. */
   busy: boolean; turn: number; waiting: Array<() => void>; dirty: boolean; timer: unknown;
@@ -61,9 +66,9 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   private readonly how: Required<OfficeActsBookOptions>;
   /** 앞서 닫은 묶음: 같은 계정을 다시 열면 그 쓰기가 끝난 뒤에 읽고, 쓰지 못한 것은 이어받는다. */
   private left: Session | null = null;
-  /** 옛 앱이 계정에 올려 둔 동작(offer)과, 계정의 새 보관이 비어 있는 것을 확인한 계정(vacant). */
-  private old: { account: string; from: OfficeActsOld } | null = null;
-  private empty = '';
+  /** 옛 앱이 계정에 올려 둔 동작(offer)과, 계정의 새 보관을 읽어 본 결과(checked). */
+  private old: { account: string; from: OfficeActsOld; done: () => void } | null = null;
+  private server: { account: string; free: boolean } | null = null;
   /** 벌이나 지금 입은 벌이 바뀌었다(계정 맞추기가 듣는다 — domain/officeActsSync.ts). 받은 것을 적을 때는 부르지 않는다. */
   onSaved: ((piece: string) => void) | null = null;
   /** 사람이 벌을 지웠다(onSaved 바로 앞에 부른다). */
@@ -94,7 +99,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.close();
     if (this.state.account !== account) this.store.load(officeFreshSlots());
     const s: Session = {
-      account, files, avatar, pages: new Map(), unread: new Set(), look: null, outfit: '', doc: officeActsDoc(null),
+      account, files, avatar, pages: new Map(), unread: new Map(), broken: new Set(), brought: old, look: null, outfit: '', doc: officeActsDoc(null),
       busy: true, turn: 0, waiting: [], dirty: false, timer: null, queue: new Map(), writing: null, error: '', last: null,
     };
     this.s = s;
@@ -112,6 +117,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (this.s !== s) return;
     if (left?.account === account && left.queue.size) {
       s.queue = left.queue;
+      s.broken = left.broken;
       s.error = left.error;
       for (const [piece, text] of left.queue) if (text === null) delete texts[piece]; else texts[piece] = text;
     }
@@ -129,23 +135,40 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (this.s === s) this.wearing(s);
     this.moveIn();
   }
-  /** 옛 앱이 계정에 올려 둔 동작이 있다(ui/useOfficeKit.ts). 이 PC 에도 계정의 새 보관에도 아무것도 없을 때만 옮긴다. */
-  offer(account: string, from: OfficeActsOld): void { this.old = { account, from }; this.moveIn(); }
-  /** 계정의 새 보관이 비어 있다(domain/officeActsSync.ts 가 읽어 보고 알린다). */
-  vacant(account: string): void { this.empty = account; this.moveIn(); }
+  /**
+   * 옛 앱이 계정에 올려 둔 동작이 있다(ui/useOfficeKit.ts). 계정의 새 보관을 읽어 본 뒤에 옮길지 정하고, 다 정했으면(옮겨 적었거나 옮길 일이 없다) done 을
+   * 부른다 — 그 전에 앱을 끄면 다음에 다시 온다.
+   */
+  offer(account: string, from: OfficeActsOld, done: () => void = () => undefined): void { this.old = { account, from, done }; this.moveIn(); }
+  /** 계정의 새 보관을 읽어 보았다(domain/officeActsSync.ts). free: 다른 PC 가 올린 벌이 없다(비었거나, 이 PC 가 올린 첫 벌뿐이다). */
+  checked(account: string, free: boolean): void { this.server = { account, free }; this.moveIn(); }
+  /**
+   * 계정의 옛 동작을 옮긴다. 이 PC 가 비었으면 첫 벌로, 이 PC 의 옛 저장본을 옮긴 그대로의 첫 벌뿐이고 계정의 것이 더 늦으면(오래 안 쓴 PC) 그 벌을 바꾸고,
+   * 이미 고친 것이 있으면 '쓰는 옷이 없는 벌'로 남긴다. 계정에 다른 PC 의 벌이 있으면 그 PC 가 이미 옮겼다.
+   */
   private moveIn(): void {
     this.run((s) => {
-      const { old } = this;
-      if (!old || old.account !== s.account || this.empty !== s.account || s.pages.size || s.unread.size || s.dirty) return;
+      const { old, server } = this;
+      if (!old || old.account !== s.account || server?.account !== s.account) return;
+      this.save(s);
+      const { brought } = s, { from } = old, first = s.pages.get(OFFICE_FIRST_OUTFIT);
+      if (server.free && brought?.raw !== from.raw) {
+        if (!s.pages.size && s.unread.size) return;
+        const later = !brought?.at || !from.at || time(from.at) > time(brought.at);
+        const asBrought = !!brought && !!from.at && s.pages.size === 1 && s.outfit === OFFICE_FIRST_OUTFIT && first?.head.at === brought.at;
+        try {
+          const doc = officeActsFromOld(from.raw, officeArtShown(s.avatar()), from.at);
+          if (!s.pages.size || (asBrought && later)) {
+            doc.marks = [officeArtMark(s.avatar())];
+            this.fresh(s, doc, OFFICE_FIRST_OUTFIT);
+            this.put(s, OFFICE_FIRST_OUTFIT, doc);
+            this.wearing(s);
+            this.tell();
+          } else if (later) this.aside(writeOfficeActsDoc(doc));
+        } catch { /* 읽을 수 없는 옛 글이다 — 서버에 그대로 있다 */ }
+      }
       this.old = null;
-      try {
-        const doc = officeActsFromOld(old.from.raw, officeArtShown(s.avatar()), old.from.at);
-        doc.marks = [officeArtMark(s.avatar())];
-        this.fresh(s, doc, OFFICE_FIRST_OUTFIT);
-        this.put(s, OFFICE_FIRST_OUTFIT, doc);
-        this.wearing(s);
-        this.tell();
-      } catch { /* 읽을 수 없는 옛 글이다 — 서버에 그대로 있다 */ }
+      void (async () => { while (s.writing) await s.writing; if (!s.queue.size) old.done(); })();
     });
   }
   /** 그만 본다. 남은 것은 적는다. */
@@ -161,7 +184,13 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (piece === OFFICE_ACTS_LOOK) { s.look = readOfficeActsLook(text); return; }
     if (!isOfficeOutfitPiece(piece)) return;
     const head = readOfficeActsHead(text);
-    if (head) { s.pages.set(piece, { text, head }); s.unread.delete(piece); } else { s.pages.delete(piece); s.unread.add(piece); }
+    if (head) { s.pages.set(piece, { text, head }); s.unread.delete(piece); } else this.unreadable(s, piece, text);
+  }
+  private unreadable(s: Session, piece: string, text: string): void {
+    const newer = officeActsNewer(text);
+    s.pages.delete(piece);
+    s.unread.set(piece, newer ? 'newer' : 'broken');
+    if (!newer) s.broken.add(piece);
   }
   /** 지금 그림과 '지금 입은 벌'의 기록으로 벌을 정해 올린다(처음 · 다른 PC 의 것을 받은 뒤). */
   private async settle(s: Session): Promise<void> {
@@ -196,8 +225,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
       if (this.s !== s || turn !== s.turn) return;
     }
     if (!doc) {
-      s.pages.delete(id);
-      s.unread.add(id);
+      this.unreadable(s, id, page.text);
       this.blank(s);
       return;
     }
@@ -287,7 +315,12 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
       while (s.queue.size && !failed) {
         const [piece, text] = s.queue.entries().next().value!;
         s.queue.delete(piece);
-        try { await s.files.put(piece, text); } catch {
+        try {
+          // 깨진 파일 위에 적을 때는 그 파일을 먼저 옮겨 둔다(지우기 = `.kept-…` 로 옮기기 — electron/officeActsFiles.ts).
+          if (s.broken.has(piece) && text !== null) await s.files.put(piece, null);
+          s.broken.delete(piece);
+          await s.files.put(piece, text);
+        } catch {
           if (!s.queue.has(piece)) s.queue.set(piece, text);
           failed = true;
         }
@@ -452,8 +485,8 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.save(s);
     return { ...Object.fromEntries([...s.pages].map(([id, { text }]) => [id, text])), ...(s.look ? { [OFFICE_ACTS_LOOK]: writeOfficeActsLook(s.look) } : {}) };
   }
-  /** 이 앱이 읽지 못해 그대로 둔 조각들: 없는 것이 아니므로 계정과 맞추지 않는다. */
-  unreadable(): ReadonlySet<string> { return this.s?.unread ?? new Set(); }
+  /** 이 앱이 읽지 못해 그대로 둔 조각들: 없는 것이 아니다. 깨진 것(broken)은 계정의 것으로 채울 수 있다(adopt). */
+  unread(): ReadonlyMap<string, 'newer' | 'broken'> { return this.s?.unread ?? new Map(); }
   /** 서버의 것을 받아 적는다(null 이면 지운다). was: 맞추기가 견주어 본 이 PC 의 글 — 그사이 고쳤으면 받지 않는다(false). */
   adopt(piece: string, text: string | null, was: string | null): boolean {
     const s = this.s;
@@ -479,7 +512,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   /** 두 PC 에서 다르게 그렸을 때 쓰지 않게 된 쪽을 '쓰는 옷이 없는 벌'로 남긴다. 그린 것이 없으면 남기지 않는다. */
   aside(text: string): void {
     const s = this.s, head = readOfficeActsHead(text);
-    if (!s || !head?.drawn.length) return;
+    if (!s || !head?.drawn.length || (s.brought?.synced && s.brought.at === head.at)) return;
     this.write(s, this.how.id(), JSON.stringify({ ...JSON.parse(text), marks: [], name: `${head.name || '이름 없는 옷'} (다른 PC와 겹친 것)`.slice(0, 60) }));
     this.tell();
   }

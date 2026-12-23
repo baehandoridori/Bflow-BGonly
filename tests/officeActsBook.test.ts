@@ -264,7 +264,7 @@ test('새 PC: 옛 앱이 계정에 올린 동작은 계정의 새 보관이 비�
   s.book.offer('me', from);
   await s.idle();
   assert.deepEqual(s.disk, {}, '계정의 것을 아직 모른다');
-  s.book.vacant('me');
+  s.book.checked('me', true);
   await s.idle();
   assert.deepEqual(s.drawn(), ['act1']);
   assert.equal(s.store.getState().slots[1].enabled, true);
@@ -273,9 +273,65 @@ test('새 PC: 옛 앱이 계정에 올린 동작은 계정의 새 보관이 비�
   await t.open();
   t.draw(2);
   await t.idle();
-  t.book.vacant('me'); t.book.offer('me', from);
+  let done = 0;
+  t.book.checked('me', false); t.book.offer('me', from, () => { done++; });
   await t.idle();
-  assert.deepEqual(t.drawn(), ['act2'], '이미 그린 것이 있으면 옮기지 않는다');
+  assert.deepEqual([t.drawn(), t.book.getState().outfits.length, done], [['act2'], 1, 1], '다른 PC 가 이미 옮겼으면 옮길 일이 없다');
+  t.book.checked('me', true); t.book.offer('me', from, () => { done++; });
+  await t.idle();
+  assert.deepEqual([t.drawn(), t.book.getState().outfits.map(({ drawn, marks }) => [drawn, marks.length]), done], [['act2'], [[['act2'], 1], [['act1'], 0]], 2], '이미 그린 것이 있으면 덮지 않고 따로 남긴다');
+});
+
+test('오래 안 쓴 PC: 옛 저장본을 옮긴 그대로의 첫 벌은 계정의 더 늦은 옛 동작으로 바뀐다. 고쳤으면 덮지 않는다', async () => {
+  const raw = (index: number) => { const one = new OfficeAnimationStore(); one.setPixels(index, 'D', 2, green.D); one.setEnabled(index, true); return encodeOfficeAnimation(one.getState().slots); };
+  const stale = { raw: raw(3), at: '2026-12-01T00:00:00.000Z' }, recent = { raw: raw(1), at: '2026-12-20T00:00:00.000Z' };
+  const run = async (from: typeof stale, edit = false, own = stale) => {
+    const s = setup();
+    let done = 0;
+    await s.open('me', own);
+    if (edit) s.draw(4);
+    await s.idle();
+    s.book.offer('me', from, () => { done++; });
+    await s.idle();
+    assert.equal(done, 0, '계정을 읽어 보기 전에는 정하지 않는다');
+    s.book.checked('me', true);
+    await s.idle();
+    await breath();
+    assert.equal(done, 1);
+    return s.book.getState().outfits.map(({ drawn }) => drawn.join());
+  };
+  assert.deepEqual(await run(recent), ['act1']);
+  assert.deepEqual(await run(recent, true), ['act3,act4', 'act1']);
+  assert.deepEqual(await run(stale, false, recent), ['act1'], '이 PC 의 것이 더 늦으면 그대로');
+  assert.deepEqual(await run(stale), ['act3']);
+});
+
+test('옮겨 온 것을 적지 못했으면 다 옮겼다고 하지 않는다', async () => {
+  const old = new OfficeAnimationStore(), s = setup();
+  old.setPixels(1, 'D', 2, green.D); old.setEnabled(1, true);
+  let done = 0;
+  await s.open();
+  s.held.broken = true;
+  s.book.checked('me', true);
+  s.book.offer('me', { raw: encodeOfficeAnimation(old.getState().slots), at: null }, () => { done++; });
+  await s.idle();
+  await breath();
+  assert.deepEqual([s.drawn(), done], [['act1'], 0]);
+});
+
+test('깨진 파일은 계정의 것으로 채우고 옮겨 둔다. 더 새 앱의 파일은 그대로 둔다', async () => {
+  const source = setup();
+  await source.open();
+  source.draw(1);
+  await source.idle();
+  const good = source.disk[OFFICE_FIRST_OUTFIT], newer = '{"v":2,"acts":{},"images":[]}', s = setup({ [OFFICE_FIRST_OUTFIT]: '{broken', 'o-later': newer }), puts: string[] = [];
+  const put = s.io.put;
+  s.io.put = (piece, text) => { puts.push(`${piece} ${text === null ? '옮기기' : '적기'}`); return put(piece, text); };
+  await s.open();
+  assert.deepEqual([...s.book.unread()], [[OFFICE_FIRST_OUTFIT, 'broken'], ['o-later', 'newer']]);
+  assert.ok(s.book.adopt(OFFICE_FIRST_OUTFIT, good, null));
+  await s.idle();
+  assert.deepEqual([puts, s.disk[OFFICE_FIRST_OUTFIT], s.disk['o-later'], s.book.getState().unread], [[`${OFFICE_FIRST_OUTFIT} 옮기기`, `${OFFICE_FIRST_OUTFIT} 적기`], good, newer, 1]);
 });
 
 test('사무실을 닫았다 바로 열어도 방금 그린 것이 남고, 쓰지 못한 것은 이어받는다', async () => {

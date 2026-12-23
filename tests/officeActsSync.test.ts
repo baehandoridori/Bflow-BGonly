@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFICE_CLIP } from '../src/features/office/domain/officeActs.ts';
 import { OFFICE_FIRST_OUTFIT, OfficeActsBook } from '../src/features/office/domain/officeActsBook.ts';
+import type { OfficeActsOld } from '../src/features/office/domain/officeActsBook.ts';
 import { officeArtCopy, officeArtMark, readOfficeActsHead } from '../src/features/office/domain/officeActsDoc.ts';
 import { OfficeActsSync, officeActsBaseKey, officeActsLine } from '../src/features/office/domain/officeActsSync.ts';
 import type { OfficeActsServerApi } from '../src/features/office/domain/officeActsSync.ts';
@@ -23,7 +24,9 @@ let clock = Date.parse('2026-12-24T00:00:00.000Z');
 
 /** 가짜 계정: 서버 글의 저장 · 읽기 규칙(번호 · 충돌 · 같은 글)만. */
 function account() {
-  const rows: Record<string, OfficeActsRow> = {}, calls: string[] = [], how = { why: '' as '' | 'offline' | 'not-ready' | 'denied' | 'refused', body: Infinity };
+  const rows: Record<string, OfficeActsRow> = {}, calls: string[] = [], how = { why: '' as '' | 'offline' | 'not-ready' | 'denied' | 'refused', body: Infinity, refuse: (_text: string) => false };
+  /** 조각마다 본문을 보낸 횟수. */
+  const sent: Record<string, number> = {};
   const no = () => ({ ok: false as const, why: how.why as 'offline', message: how.why === 'refused' ? OFFICE_ACTS_SAYS.big : '' });
   const api: OfficeActsServerApi = {
     read: async ({ mine }) => {
@@ -32,12 +35,14 @@ function account() {
       if (how.why && how.why !== 'refused') return no();
       let left = how.body;
       const pieces = Object.keys(rows).sort(), changed = pieces.filter((piece) => mine![piece] !== rows[piece].version && (piece === 'look' || left-- > 0));
+      for (const piece of changed) sent[piece] = (sent[piece] ?? 0) + 1;
       return { ok: true, value: { mine: { now: Object.fromEntries(pieces.map((piece) => [piece, rows[piece].version])), changed: Object.fromEntries(changed.map((piece) => [piece, { ...rows[piece] }])) }, others: {} } };
     },
     save: async (piece, expected, text, at) => {
       calls.push(`${text === null ? 'drop' : 'save'} ${piece}`);
       await breath();
       if (how.why && !(how.why === 'refused' && piece === 'look')) return no();
+      if (text !== null && how.refuse(text)) return { ok: false, why: 'refused', message: OFFICE_ACTS_SAYS.big };
       const row = rows[piece];
       if (row && row.text === text) return { ok: true, value: { version: row.version, at: row.at } };
       if ((row?.version ?? 0) !== expected) return { ok: false, why: 'conflict', message: '' };
@@ -45,11 +50,11 @@ function account() {
       return { ok: true, value: { version: expected + 1, at } };
     },
   };
-  return { rows, calls, how, api };
+  return { rows, calls, how, sent, api };
 }
 
 /** PC 한 대: 파일 · 저장소 · 보관 · 맞추기. */
-async function pc(server: ReturnType<typeof account>, avatar: OfficeArt = red, disk: Record<string, string> = {}, saved = new Map<string, string>()) {
+async function pc(server: ReturnType<typeof account>, avatar: OfficeArt = red, disk: Record<string, string> = {}, saved = new Map<string, string>(), old: OfficeActsOld | null = null) {
   const store = new OfficeAnimationStore(), held = { now: officeArtCopy(avatar) }, tag = Math.random().toString(36).slice(2, 7);
   let n = 0;
   const book = new OfficeActsBook(store, { id: () => `o-${tag}${++n}`, now: () => new Date(clock += 1000).toISOString(), later: (work) => { work(); return null; }, cancel: () => undefined });
@@ -57,7 +62,7 @@ async function pc(server: ReturnType<typeof account>, avatar: OfficeArt = red, d
   const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } };
   const sync = new OfficeActsSync('me', book, server.api, storage, { clock: () => clock, retryMs: 1000 });
   book.onDropped = (piece) => sync.dropped(piece);
-  await book.open('me', files, () => held.now);
+  await book.open('me', files, () => held.now, old);
   const idle = async () => { while (!book.getState().ready) await breath(); await book.settled(); };
   await idle();
   const draw = (index: number, color = '#f1c9a5') => {
@@ -180,6 +185,124 @@ test('받지 않은 크기: 까닭을 보이고, 고치기 전에는 다시 보�
   a.draw(2);
   await a.push();
   assert.deepEqual([a.sync.getView().refused[outfit], a.sync.getView().numbers?.[outfit]], [undefined, 1]);
+});
+
+test('받지 않은 크기의 벌은 다른 PC 가 같은 벌을 고치거나 지워도 잃지 않고, 받은 것을 되풀이해 받지도 않는다', async () => {
+  const big = (count: number) => (text: string) => (readOfficeActsHead(text)?.drawn.length ?? 0) >= count, first = OFFICE_FIRST_OUTFIT;
+  const start = async () => {
+    const server = account(), a = await pc(server);
+    a.draw(1);
+    await a.pull();
+    const b = await pc(server);
+    await b.pull();
+    server.how.refuse = big(3);
+    a.draw(2);
+    a.draw(3);
+    await a.push();
+    assert.ok(a.sync.getView().refused[first]);
+    return { server, a, b, drawn: (one: typeof a) => one.book.getState().outfits.map(({ drawn }) => drawn.join()).sort() };
+  };
+  // 다른 PC 가 더 늦게 고쳤다: 그것을 쓰고 이 PC 의 것을 남긴다.
+  const later = await start();
+  later.b.draw(4);
+  await later.b.push();
+  await later.a.pull();
+  assert.deepEqual([later.a.drawn(), later.drawn(later.a)], [['act1', 'act4'], ['act1,act2,act3', 'act1,act4']]);
+  // 이 PC 가 더 늦게 고쳤다: 그대로 쓰고 다른 PC 의 것을 남긴다. 받은 글을 또 받지 않고, 줄이면 올라간다.
+  const mine = await start();
+  mine.b.draw(4);
+  await mine.b.push();
+  mine.a.draw(2, '#123456');
+  await mine.a.push();
+  await mine.a.pull();
+  const { [first]: got } = mine.server.sent;
+  await mine.a.pull();
+  assert.deepEqual([mine.a.drawn(), mine.drawn(mine.a), mine.server.sent[first]], [['act1', 'act2', 'act3'], ['act1,act2,act3', 'act1,act4'], got]);
+  mine.server.how.refuse = big(9);
+  mine.a.draw(2);
+  await mine.a.push();
+  assert.deepEqual(readOfficeActsHead(mine.server.rows[first].text!)?.drawn, ['act1', 'act2', 'act3']);
+  // 다른 PC 가 지웠다
+  const gone = await start();
+  await gone.b.wear(green);
+  gone.b.draw(1);
+  await gone.b.push();
+  await gone.b.wear(green);
+  assert.ok(gone.b.book.drop(first));
+  await gone.b.push();
+  assert.equal(gone.server.rows[first].text, null);
+  await gone.a.pull();
+  assert.ok(gone.drawn(gone.a).includes('act1,act2,act3'));
+});
+
+test('새 PC 의 첫 읽기가 실패해도, 오래 안 쓴 PC 가 먼저 열어도 계정의 옛 동작은 옮겨진다', async () => {
+  const raw = (index: number) => { const one = new OfficeAnimationStore(); one.setPixels(index, 'D', 2, green.D); one.setEnabled(index, true); return encodeOfficeAnimation(one.getState().slots); };
+  const motion = { raw: raw(1), at: '2026-12-20T00:00:00.000Z' }, server = account(), disk = {}, saved = new Map<string, string>();
+  let done = 0;
+  const open = async (one: Awaited<ReturnType<typeof pc>>) => { one.book.offer('me', motion, () => { done++; }); await one.pull(); await one.push(); };
+  server.how.why = 'offline';
+  const failed = await pc(server, red, disk, saved);
+  await open(failed);
+  assert.deepEqual([failed.drawn(), done], [[], 0]);
+  failed.book.close();
+  server.how.why = '';
+  const again = await pc(server, red, disk, saved);
+  await open(again);
+  assert.deepEqual([again.drawn(), done], [['act1'], 1]);
+  // 다른 PC 는 그 벌을 받을 뿐, 옛 동작을 또 만들지 않는다. 계정과 맞춘 그대로였던 낡은 옛 글도 남기지 않는다.
+  const other = await pc(server);
+  await open(other);
+  const synced = await pc(server, red, {}, new Map(), { raw: raw(3), at: '2026-12-01T00:00:00.000Z', synced: true });
+  await open(synced);
+  for (const one of [other, synced]) assert.deepEqual([one.drawn(), one.book.getState().outfits.length], [['act1'], 1]);
+  // 오래 안 쓴 PC 가 처음으로 새 앱을 열었다: 낡은 것이 먼저 올라가고 앱을 껐다 켰더라도 계정의 더 늦은 것으로 바뀐다.
+  const empty = account(), own = { raw: raw(3), at: '2026-12-01T00:00:00.000Z' }, before = await pc(empty, red, {}, new Map(), own);
+  await before.pull();
+  before.book.close();
+  const stale = await pc(empty, red, before.disk, before.saved, own);
+  assert.deepEqual(readOfficeActsHead(empty.rows[OFFICE_FIRST_OUTFIT].text!)?.drawn, ['act3']);
+  await open(stale);
+  assert.deepEqual([stale.drawn(), readOfficeActsHead(empty.rows[OFFICE_FIRST_OUTFIT].text!)?.drawn], [['act1'], ['act1']]);
+});
+
+test('읽지 못하는 글은 한 번만 받고, 깨진 이 PC 의 파일은 계정의 것으로 채운다', async () => {
+  const server = account(), a = await pc(server);
+  a.draw(1);
+  await a.pull();
+  server.rows['o-later'] = { version: 1, text: '{"v":2,"later":true}', at: null };
+  for (let i = 0; i < 3; i++) await a.pull();
+  a.book.close();
+  const again = await pc(server, red, a.disk, a.saved);
+  await again.pull();
+  assert.equal(server.sent['o-later'], 1, '앱을 다시 켜도');
+  // 앱이 새 형식을 읽게 되면(reads 가 달라진다) 다시 받는다.
+  const key = officeActsBaseKey('me'), stored = JSON.parse(a.saved.get(key)!);
+  const upgraded = await pc(server, red, a.disk, new Map([[key, JSON.stringify({ ...stored, reads: 0 })]]));
+  await upgraded.pull();
+  assert.equal(server.sent['o-later'], 2);
+  const good = a.disk[OFFICE_FIRST_OUTFIT], broken = await pc(server, red, { ...a.disk, [OFFICE_FIRST_OUTFIT]: '{broken' }, new Map(a.saved));
+  assert.equal(broken.book.getState().unread, 1);
+  await broken.pull();
+  assert.deepEqual([broken.drawn(), broken.disk[OFFICE_FIRST_OUTFIT], broken.book.getState().unread], [['act1'], good, 0]);
+  // 계정의 것도 풀리지 않으면 그만 받는다.
+  server.rows[OFFICE_FIRST_OUTFIT] = { version: 7, text: '{"v":1,"at":null,"marks":[],"drawn":["act1"],"acts":{"act1":3},"images":[]}', at: null };
+  const hopeless = await pc(server, red, { ...a.disk, [OFFICE_FIRST_OUTFIT]: '{broken' }, new Map(a.saved));
+  for (let i = 0; i < 5; i++) await hopeless.pull();
+  const sent = server.sent[OFFICE_FIRST_OUTFIT];
+  await hopeless.pull();
+  assert.equal(server.sent[OFFICE_FIRST_OUTFIT], sent);
+});
+
+test('자리가 없어 올리지 못한 벌은 다른 벌을 지우면 올라간다', async () => {
+  const server = account(), a = await pc(server);
+  await a.pull();
+  for (let i = 0; i <= OFFICE_ACTS_OUTFITS; i++) { await a.wear(art(`#${(0x101010 + i * 0x050301).toString(16)}`), `옷 ${i}`); a.draw(1); await a.push(); }
+  const { outfit, outfits } = a.book.getState();
+  assert.equal(a.sync.getView().refused[outfit], OFFICE_ACTS_SAYS.many);
+  assert.ok(a.book.drop(outfits.find(({ id }) => id !== outfit)!.id));
+  await a.push();
+  await a.push();
+  assert.deepEqual([a.sync.getView().refused, !!server.rows[outfit]?.text], [{}, true]);
 });
 
 test(`그린 것이 있는 벌은 ${OFFICE_ACTS_OUTFITS}벌까지 계정에 둔다. 넘는 것은 이 PC 에만`, async () => {

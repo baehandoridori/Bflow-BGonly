@@ -52,6 +52,14 @@ type Step = 'ok' | 'again' | 'stop';
 export const officeKitBaseKey = (account: string) => 'bflow:office-kit:1:' + account;
 export const officeKitKeptKey = (account: string, part: OfficeKitPart) => 'bflow:office-kit-other:1:' + account + ':' + part;
 
+/** 이 글이 마지막으로 계정과 맞춘 그대로인가(옛 동작을 옮길 때 — ui/useOfficeActs.ts). */
+export function officeKitSynced(storage: Pick<Storage, 'getItem'>, account: string, part: OfficeKitPart, text: string): boolean {
+  try { return (JSON.parse(storage.getItem(officeKitBaseKey(account)) ?? 'null') as Stored | null)?.parts?.[part]?.mark === officeKitMark(text); } catch { return false; }
+}
+export type OfficeKitSpare = (part: OfficeKitPart, text: string, at: string | null, done: () => void) => void;
+/** 이 앱이 맞추지 않는 갈래(옛 동작)에서 다 옮긴 번호. 맞춘 기록(위)에 적으면 옛 앱으로 되돌렸을 때 그 앱이 '맞춘 뒤 이 PC 에서 고쳤다'로 잘못 안다. */
+export const officeKitSpareKey = (account: string) => 'bflow:office-kit-spare:1:' + account;
+
 export class OfficeKitSync {
   private view: OfficeKitView = officeKitView('checking');
   private readonly listeners = new Set<() => void>();
@@ -65,20 +73,22 @@ export class OfficeKitSync {
   private readonly local: Readonly<Partial<Record<OfficeKitPart, OfficeKitLocalPart>>>;
   /** 이 앱이 맞추는 갈래(이 PC 의 것을 읽고 바꿀 길이 있는 것). */
   private readonly parts: readonly OfficeKitPart[];
-  private readonly spare: ((part: OfficeKitPart, text: string, at: string | null) => void) | undefined;
+  private readonly spare: OfficeKitSpare | undefined;
   private readonly server: OfficeKitServerApi;
   private readonly storage: KitStorage;
   private readonly clock: () => number;
   private readonly retryMs: number;
   /** 닿지 못했거나 요청이 몰렸을 때, 이때까지는 올리기에서 다시 읽지 않는다(앱의 하루 요청 몫을 헛되이 쓰지 않게). */
   private retryAt = 0;
+  /** 이번에 켠 동안 건넨, 이 앱이 맞추지 않는 갈래의 번호(건넨 것을 또 받지 않게). */
+  private readonly given: OfficeKitHave = {};
 
   /**
    * options.clock: 시계(시험용), options.retryMs: 닿지 못한 뒤 다시 읽어 보기까지(기본 5분). options.spare: 이 앱이 맞추지 않는 갈래(옛 동작)의 글이
-   * 서버에서 왔다 — 이 PC 가 아직 모르는 번호일 때 한 번만 온다(새 PC 에서 옛 동작을 옮겨 오는 데 쓴다).
+   * 서버에서 왔다(새 PC 에서 옛 동작을 옮겨 오는 데 쓴다). **다 옮겼을 때 done 을 불러야** 번호를 적는다 — 그 전에 앱을 끄면 다음에 다시 온다.
    */
   constructor(account: string, local: Readonly<Partial<Record<OfficeKitPart, OfficeKitLocalPart>>>, server: OfficeKitServerApi, storage: KitStorage,
-    options: { clock?: () => number; retryMs?: number; spare?: (part: OfficeKitPart, text: string, at: string | null) => void } = {}) {
+    options: { clock?: () => number; retryMs?: number; spare?: OfficeKitSpare } = {}) {
     this.account = account;
     this.local = local;
     this.parts = OFFICE_KIT_PARTS.filter((part) => local[part]);
@@ -180,14 +190,18 @@ export class OfficeKitSync {
   private async pullNow(parts: readonly OfficeKitPart[], round = 0): Promise<void> {
     const stored = this.stored();
     const have: OfficeKitHave = {};
-    for (const part of OFFICE_KIT_PARTS) have[part] = stored.parts[part]?.version ?? 0;
+    const spent = this.spent();
+    for (const part of OFFICE_KIT_PARTS) have[part] = (this.local[part] ? undefined : this.given[part] ?? spent[part]) ?? stored.parts[part]?.version ?? 0;
     const answer = await this.server.read(have);
     if (!answer.ok) return this.fail(answer.why);
     this.view = { ...this.view, note: 'account' };
-    // 이 앱이 맞추지 않는 갈래는 번호만 적는다(다음부터 그 글을 다시 받지 않는다).
+    // 이 앱이 맞추지 않는 갈래는 건네기만 하고, 다 옮겼다는 답이 오면 번호를 적는다(다음부터 그 글을 다시 받지 않는다).
     for (const part of OFFICE_KIT_PARTS) {
       const row = this.local[part] ? null : answer.value.changed[part];
-      if (row) { this.setBase(part, row.version, row.text); this.spare?.(part, row.text, row.at); }
+      if (!row) continue;
+      this.given[part] = row.version;
+      const done = () => { this.write(officeKitSpareKey(this.account), JSON.stringify({ ...this.spent(), [part]: row.version })); };
+      if (this.spare) this.spare(part, row.text, row.at, done); else done();
     }
     const again: OfficeKitPart[] = [];
     for (const part of parts) {
@@ -292,6 +306,15 @@ export class OfficeKitSync {
       }
     } catch { /* 처음 맞추는 것처럼 한다(덮지 않고 묻거나 합친다) */ }
     return { v: 1, parts: {} };
+  }
+  private spent(): OfficeKitHave {
+    try {
+      const data = JSON.parse(this.storage.getItem(officeKitSpareKey(this.account)) ?? 'null') as OfficeKitHave | null, out: OfficeKitHave = {};
+      for (const part of OFFICE_KIT_PARTS) if (Number.isSafeInteger(data?.[part])) out[part] = data![part];
+      return out;
+    } catch {
+      return {};
+    }
   }
   private base(part: OfficeKitPart): OfficeKitBase | null {
     return this.stored().parts[part] ?? null;

@@ -151,7 +151,7 @@ test('깨진 문서 · 더 새 앱의 문서는 그 사람만 지금 모습이�
   assert.ok(await w.of('ann', red));
 });
 
-test('끊기면 1분 뒤에 다시 묻고, 서버 글이 없으면 그만 묻는다. 명단에서 빠진 사람의 것은 치운다', async () => {
+test('끊기면 1분 뒤에 다시 묻고(되풀이되면 배로, 10분까지), 서버 글이 없으면 그만 묻는다. 명단에서 빠진 사람의 것은 치운다', async () => {
   const w = world();
   w.row('ann', 'look', 1, look('o-1', red)); w.row('ann', 'o-1', 1, doc(red, 1));
   w.how.why = 'offline';
@@ -161,6 +161,11 @@ test('끊기면 1분 뒤에 다시 묻고, 서버 글이 없으면 그만 묻는
   w.timers.splice(0)[0].work();
   await breath();
   assert.equal(w.timers[0]?.ms, 60_000);
+  for (const minutes of [2, 4, 8, 10, 10]) {
+    w.timers.splice(0)[0].work();
+    await breath();
+    assert.equal(w.timers[0]?.ms, minutes * 60_000);
+  }
   w.how.why = '';
   await w.run();
   assert.ok(await w.of('ann', red));
