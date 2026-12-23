@@ -7,6 +7,7 @@ import { CRAZY_BEAT } from '../src/features/office/crazy/online/crazyGame.ts';
 import { crazyRulesMark } from '../src/features/office/crazy/online/crazyRules.ts';
 import { crazyMark, packInput, readCrazyNote, unpackInput } from '../src/features/office/crazy/online/crazyWire.ts';
 import type { CrazyNote } from '../src/features/office/crazy/online/crazyWire.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import type { CrazyTune } from '../src/features/office/crazy/rules/types.ts';
 import { CALM, Internet, ROUGH, gather, kick } from './helpers/crazyOnline.ts';
 import type { Pc } from './helpers/crazyOnline.ts';
@@ -40,7 +41,7 @@ test('여덟이 잔잔하지 않은 인터넷에서 한 판을 끝까지 해도 
   assert.equal(pcs[0].room.seats.reduce((sum, seat) => sum + seat!.wins, 0), over!.winner < 0 ? 0 : 1);
   if (over!.winner >= 0) assert.equal(players[over!.winner].state === 'out', false);
   // 다음 판도 그대로 이어 할 수 있다.
-  kick(net, pcs, 4, SHORT);
+  kick(net, pcs, 4, SHORT); net.run(500); // 판이 도는 중이라는 방의 소식은 판보다 조금 뒤에 닿는다
   assert.ok(pcs.every((pc) => pc.game.g === 2 && pc.party.playing && pc.game.driving));
 });
 
@@ -250,6 +251,39 @@ test('이 PC 안에서만 하는 판 동안에는 아무도 들어오지 못하�
   assert.deepEqual([host.room.seats[0]!.wins, host.room.seats[0]!.ready, host.party.playing], [1, false, false]);
   const next = net.pc('p2').join(); net.run(500);
   assert.equal(names(next), 'p0 뿡대리 *p2 - - - - -');
+});
+
+test('방장이 바꾼 규칙은 방에 실려 모두에게 보이고, 판은 보이는 그 값으로 열린다. 방장이 바뀌어도 방의 규칙이고 손님은 바꾸지 못한다', () => {
+  const net = new Internet(CALM, 18), pcs = gather(net, 3), [host, second, third] = pcs, tune = { gifts: false, closeAt: 25, closeGap: 1 }, seen = (list: readonly Pc[]) => list.map((pc) => pc.room.tune);
+  assert.deepEqual(seen(pcs), [undefined, undefined, undefined]);
+  host.party.act({ type: 'ready', at: 0 }, net.now);
+  host.party.act({ type: 'tune', tune }, net.now); net.run(500);
+  assert.deepEqual(seen(pcs), [tune, tune, tune]);
+  assert.equal(third.room.seats[0]!.ready, false, '규칙이 바뀌면 준비가 풀린다');
+  second.party.act({ type: 'tune' }, net.now); net.run(500);
+  assert.deepEqual(seen(pcs), [tune, tune, tune], '손님은 바꾸지 못한다');
+  kick(net, pcs, 18);
+  assert.deepEqual(pcs.map((pc) => pc.sure.tune), pcs.map(() => ({ ...CRAZY_TUNE, ...tune })));
+  host.party.act({ type: 'tune' }, net.now); net.run(500);
+  assert.deepEqual(seen(pcs), [tune, tune, tune], '판이 도는 동안에는 바뀌지 않는다');
+  finish(net, pcs); alike(net, pcs);
+  host.party.leave(net.now); net.run(3000);
+  assert.deepEqual([leaders([second, third]), seen([second, third])], ['p1', [tune, tune]]);
+  kick(net, [second, third], 19);
+  assert.deepEqual([second, third].map((pc) => pc.sure.tune.closeAt), [25, 25]);
+  finish(net, [second, third]);
+  second.party.act({ type: 'tune' }, net.now); net.run(500);
+  assert.deepEqual(seen([second, third]), [undefined, undefined], '새 방장은 처음 값으로 되돌릴 수 있다');
+});
+
+test('방의 세부 규칙은 성한 값만 받는다. 이상한 값이 섞여도 방은 그대로 받고, 앞 버전의 방처럼 아예 없어도 된다', () => {
+  const net = new Internet(CALM, 19), [host] = gather(net, 2), { post } = net;
+  let room: Record<string, unknown> | null = null;
+  net.post = (from, note) => { if (note.k === 'room') room = JSON.parse(JSON.stringify(note.room)); post.call(net, from, note); };
+  host.party.act({ type: 'map', map: 'camp' }, net.now); net.run(500);
+  const read = (tune: unknown) => { const note = readCrazyNote({ k: 'room', e: 1, room: { ...room, tune } }); assert.ok(note?.k === 'room'); return note.room.tune; };
+  assert.deepEqual([undefined, null, 'x', [], { fuse: 99, walk: '빠름', 모르는것: 1 }, { ...CRAZY_TUNE }].map(read), Array(6).fill(undefined));
+  assert.deepEqual(read({ fuse: 2, walk: 99, puffs: false, weights: 'x' }), { fuse: 2, puffs: false });
 });
 
 test('여덟이 가만히 있는 방은 1분에 오백 건, 판은 1분에 만 이천 건을 넘지 않는다', () => {

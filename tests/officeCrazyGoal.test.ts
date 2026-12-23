@@ -100,7 +100,12 @@ test('다시 나올 사람은 먹은 것 가운데 다섯 개를 터진 자리 �
 /** 아이템이 떨어지는 빈 판. */
 const rainy = (players: number, goal = lives(1)): CrazyMatch => { const match = arena(players, { goal }); match.tune.gifts = true; return match; };
 /** 그동안 한꺼번에 떨어진 칸들. */
-const waves = (match: CrazyMatch, seconds: number): number[][] => run(match, 60 * seconds).flatMap((e) => (e.t === 'gift' ? [e.cells] : []));
+const showers = (match: CrazyMatch, seconds: number) => run(match, 60 * seconds).flatMap((e) => (e.t === 'gift' ? [e] : []));
+const waves = (match: CrazyMatch, seconds: number): number[][] => showers(match, seconds).map((e) => e.cells);
+/** 저마다 몸에 밴 아이템의 수를 정한다. */
+const bags = (match: CrazyMatch, counts: readonly number[]): CrazyMatch => { counts.forEach((n, seat) => { match.players[seat].taken = Array<number>(n).fill(ITEM.beaker); }); return match; };
+/** 지금 한 차례 뿌린다. */
+const shower = (match: CrazyMatch) => { const [e] = rainCrazy(match); assert.ok(e.t === 'gift'); return e; };
 const steps = (cell: number, { x, z }: { x: number; z: number }): number => Math.abs((cell % 23) - x) + Math.abs(Math.floor(cell / 23) - z);
 
 test('상자가 얼마 남지 않으면 어떤 판에서든 15초마다, 남은 사람마다 하나씩 조금 걸어가면 되는 빈 칸에 아이템이 떨어진다', () => {
@@ -147,6 +152,61 @@ test('곧 조여 올 칸에는 떨어지지 않는다. 지금 뿌리기는 상�
   for (const cell of cells) assert.ok(closeTick(match, cell % 23, Math.floor(cell / 23)) > 1140, String(cell));
   const full = createCrazyMatch({ seed: 5, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE, gifts: false }, players: Array.from({ length: 4 }, () => ({ team: 0, kit: 'none' })) }), [event] = rainCrazy(full);
   assert.ok(event.t === 'gift' && event.cells.length === 4 && event.cells.every((cell) => full.blocks[cell] === BLOCK.none && full.items[cell] !== ITEM.none));
+});
+
+test('뒤처진 사람 덤: 지닌 아이템이 가장 적은 사람의 바로 곁에 하나 더 떨어진다. 손에 든 것과 탈것도 센다. 모두 같으면 덤은 없다', () => {
+  const match = bags(rainy(4), [5, 3, 1, 4]), [{ cells, more, to }] = showers(match, 16);
+  assert.deepEqual([cells.length, more, to], [5, 1, 2]);
+  assert.ok(steps(cells[4], match.players[2]) >= 2 && steps(cells[4], match.players[2]) <= 3, String(cells));
+  const held = bags(arena(3), [2, 2, 2]);
+  held.players[0].hand = [ITEM.poop]; held.players[2].ride = 1;
+  assert.equal(shower(held).to, 1);
+  const even = shower(bags(arena(4), [2, 2, 2, 2]));
+  assert.deepEqual([even.cells.length, even.more, even.to], [4, 0, -1]);
+});
+
+test('똑같이 뒤처진 사람이 여럿이면 그때마다 하나를 뽑는다. 진 사람은 뽑히지 않는다', () => {
+  const chosen = Array.from({ length: 24 }, (_, seed) => { const match = bags(arena(5, { seed }), [3, 1, 3, 1, 0]); match.players[4].state = 'out'; return shower(match).to; });
+  assert.deepEqual([...new Set(chosen)].sort(), [1, 3]);
+});
+
+test('팀전의 덤은 밀리는 편에서 지닌 것이 가장 적은 사람에게 간다: 남은 목숨이, 점수전이면 점수가 적은 쪽이다. 비기고 있으면 모두 가운데서 찾는다', () => {
+  const duel = (goal: CrazyGoal) => bags(arena(4, { mode: 'team', teams: [0, 0, 1, 1], goal }), [1, 6, 5, 4]);
+  assert.equal(shower(duel(lives(2))).to, 0);
+  const hurt = duel(lives(2)), scored = duel(time(3));
+  hurt.players[2].lives = 1; scored.players[1].tally.score = 2;
+  assert.equal(shower(hurt).to, 3);
+  assert.equal(shower(scored).to, 3);
+});
+
+test('덤은 조절판에서 0개부터 3개까지 바꾼다', () => {
+  for (const giftMore of [0, 1, 3]) {
+    const match = bags(arena(4), [5, 3, 1, 4]);
+    match.tune.giftMore = giftMore;
+    const { cells, more } = shower(match);
+    assert.deepEqual([cells.length, more], [4 + giftMore, giftMore]);
+  }
+});
+
+test('바로 곁이 막혀 있으면 덤은 조금 떨어진 곳에, 거기도 막혔으면 아무 빈 칸에 떨어진다', () => {
+  const fall = (open: (n: number) => boolean) => {
+    const match = bags(arena(2), [2, 0]), p = match.players[1];
+    for (const cell of inside(match)) if (match.blocks[cell] === BLOCK.none && steps(cell, p) > 0 && steps(cell, p) < 9 && !open(steps(cell, p))) match.blocks[cell] = BLOCK.box;
+    const { cells, more } = shower(match);
+    assert.equal(more, 1);
+    return steps(cells[2], p);
+  };
+  assert.ok(fall((n) => n > 3) <= 6);
+  assert.ok(fall(() => false) >= 9);
+});
+
+test('다시 나올 사람의 몫은 터진 자리가 아니라 나올 자리 곁에 떨어진다', () => {
+  const match = bags(arena(2, { goal: lives(3) }), [3, 0]), p = match.players[1], [hx, hz] = home(match, 1);
+  put(match, 0, 7, 5); put(match, 1, 7, 6);
+  Object.assign(p, { state: 'away', backAt: match.tick + 90 });
+  const { cells, to } = shower(match);
+  assert.equal(to, 1);
+  for (const cell of cells.slice(1)) assert.ok(steps(cell, { x: hx, z: hz }) >= 2 && steps(cell, { x: hx, z: hz }) <= 6, `${hx},${hz}: ${cells}`);
 });
 
 test('목숨이 남은 사람이 있는 편은 아직 지지 않았다. 한 편만 남으면 끝이다', () => {

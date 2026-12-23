@@ -7,7 +7,7 @@ import type { CrazyTune } from './types.ts';
 export const CRAZY_TUNE: CrazyTune = {
   fuse: 3, jet: 0.5, trap: 5, saved: 1.2, lost: 1.5, push: 0.3,
   walk: 3.6, slipper: 0.35, mh: 3.9, pirate: 6.4, trapped: 0.5,
-  itemChance: 0.45, weights: [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], gifts: true, giftGap: 15, giftFrom: 0.2,
+  itemChance: 0.45, weights: [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], gifts: true, giftGap: 15, giftFrom: 0.2, giftMore: 1,
   poopStew: 2, poopCreep: 1.2, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
 };
 
@@ -26,8 +26,8 @@ export const CRAZY_FIXED = {
   scatter: 5,
   /** 다시 나오기까지의 틱 · 나온 뒤 안 갇히는 틱 · 목숨이 하나 늘 때마다 조여 오는 때가 늦어지는 초. */
   back: 180, backSafe: 120, closeLate: 40,
-  /** 떨어지는 아이템이 그 사람에게서 떨어져 있는 칸(가장 가깝게 · 가장 멀게). */
-  giftNear: 2, giftFar: 6,
+  /** 떨어지는 아이템이 그 사람에게서 떨어져 있는 칸(가장 가깝게 · 가장 멀게 · 덤은 가장 멀게). */
+  giftNear: 2, giftFar: 6, moreFar: 3,
   /** 풍선 키를 기억하는 틱. */
   want: 8,
   /** 벨트가 한 칸을 실어 가는 틱 · 차인 풍선이 한 칸을 구르는 틱 · 변기에 놓인 풍선이 내려가기까지의 틱 · 보물칸이 다시 차기까지의 틱. */
@@ -89,6 +89,7 @@ export const CRAZY_TUNE_RANGES: Readonly<Record<CrazyKnob, CrazyTuneRange>> = {
   itemChance: { label: '상자에서 아이템이 나올 확률', unit: '%', min: 0, max: 1, step: 0.05 },
   giftGap: { label: '떨어지는 간격', unit: '초', min: 3, max: 60, step: 1 },
   giftFrom: { label: '상자가 이만큼 남으면 시작', unit: '%', min: 0, max: 1, step: 0.05 },
+  giftMore: { label: '뒤처진 사람 덤', unit: '개', min: 0, max: 3, step: 1 },
   poopStew: { label: '응가가 부글거리는 시간', unit: '초', min: 0, max: 6, step: 0.25 },
   poopCreep: { label: '응가 냄새가 번지는 시간', unit: '초', min: 0, max: 5, step: 0.1 },
   poopGas: { label: '응가 냄새가 남는 시간', unit: '초', min: 0.5, max: 12, step: 0.5 },

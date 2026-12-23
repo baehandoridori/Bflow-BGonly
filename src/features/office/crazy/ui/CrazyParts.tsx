@@ -57,7 +57,7 @@ export function Choice<T extends string | number>({ label, options, value, onPic
       <div className="cz-picks" ref={row}>
         {options.map(({ id, name, hint, title }) => (
           <button
-            key={id} type="button" aria-pressed={value === id} aria-disabled={locked ? true : undefined} title={title} onClick={() => { if (locked) onHint?.(locked); else onPick(id); }}
+            key={id} type="button" aria-pressed={value === id} aria-disabled={locked ? true : undefined} title={title} onClick={() => { if (!locked) onPick(id); else if (id !== value) onHint?.(locked); }}
             onPointerEnter={() => hint && onHint?.(hint)} onPointerLeave={() => onHint?.(null)} onFocus={() => hint && onHint?.(hint)} onBlur={() => onHint?.(null)}
           >{name}</button>
         ))}

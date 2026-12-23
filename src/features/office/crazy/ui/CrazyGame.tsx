@@ -18,6 +18,7 @@ import type { CrazyPrefs } from '../crazyPrefs';
 import { changeCrazyRoom, crazyCompany, crazyEntry, crazyRoom, crazySetup, crazyUnplug } from '../crazyRoom';
 import type { CrazyOrder, CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom';
 import { CRAZY_HUES } from '../crazyStyles';
+import { crazyTuned } from '../crazyTuned';
 import type { CrazyGame as CrazyNetGame } from '../online/crazyGame';
 import type { CrazyAd } from '../online/crazyRooms';
 import { CRAZY_END_WORDS, CrazySession, crazyPort } from '../online/crazySession';
@@ -26,6 +27,8 @@ import type { CrazyLook } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { crazyCast } from '../render/crazyCast';
 import type { CrazySetup } from '../rules/create';
+import { readCrazyTune } from '../rules/tune';
+import type { CrazyTune } from '../rules/types';
 import { CrazyAirLayer } from './CrazyAirLayer';
 import { CrazyPlay } from './CrazyPlay';
 import { CrazyRoomScreen } from './CrazyRoom';
@@ -66,7 +69,7 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
   const [prefs, setPrefs] = useState(loadCrazyPrefs), [air, setAir] = useState<CrazyAir | null>(null), [notice, setNotice] = useState<string>();
   const [port] = useState(() => (me.user && !quick ? crazyPort() : null));
   /** 이 PC 안의 방. 남의 방에 들어가는 동안에는 없다. */
-  const [local, setLocal] = useState<CrazyRoom | null>(() => ('room' in order ? null : crazyRoom(order, me.name, prefs.styles, port ? 0 : undefined)));
+  const [local, setLocal] = useState<CrazyRoom | null>(() => ('room' in order ? null : crazyRoom(order, me.name, prefs.styles, port ? 0 : undefined, crazyTuned(prefs.tune))));
   /** 열거나 들어갈 인터넷 방. 이 PC 안에서만 하면 null 이다. */
   const [door, setDoor] = useState<'new' | CrazyAd | null>(() => ('room' in order ? order : port ? 'new' : null)), [session, setSession] = useState<CrazySession | null>(null);
   const view = useSyncExternalStore(session?.watch ?? noWatch, session?.look ?? noLook, session?.look ?? noLook), room = session ? view.room : local;
@@ -79,7 +82,7 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
   /** 이 PC 안에서 돌 판. */
   const solo = (from: CrazyRoom): Game => {
     const { people, mine } = crazyEntry(from), seed = createSeed();
-    return { id: String(seed), setup: crazySetup(from, seed, prefs.tune), looks: people.map((seat) => ({ name: seat.name, art: artOf(seat), style: seat.style })), mine };
+    return { id: String(seed), setup: crazySetup(from, seed), looks: people.map((seat) => ({ name: seat.name, art: artOf(seat), style: seat.style })), mine };
   };
   const shared = (net: CrazyNetGame): Game => {
     const { mode, map, goal, pace, tune, players } = net.sync.sure, { mine } = net;
@@ -133,6 +136,9 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
     setLocal((old) => old && changeCrazyRoom(old, action));
     if (port && action.type === 'leave' && latest.current.local?.seats[action.at]?.kind === 'guest') { setNotice(undefined); setDoor('new'); }
   }, [session, port]);
+  /** 조절판에서 바꾼 값은 이 방의 세부 규칙이 되고, 다음에 여는 방에도 쓰게 이 PC 에 남는다. */
+  const tune = useMemo(() => readCrazyTune(room?.tune), [room?.tune]);
+  const retune = (next: CrazyTune) => { keep({ ...prefs, tune: next }); change({ type: 'tune', tune: crazyTuned(next) }); };
   /** 옆 사람을 부른다. 한 키보드로 둘이 하면 이 PC 안에서만 하는 방이다. */
   const pair = () => { setLocal(changeCrazyRoom(crazyUnplug(view.room!, prefs.styles[1]), { type: 'guest' })); setSession(null); setDoor(null); setNotice(CLOSED.pair); };
 
@@ -168,14 +174,14 @@ export function CrazyGame({ order, me, artOf: friend, onExit }: CrazyGameProps) 
 
   const live: CrazyRoomLive | undefined = session ? {
     leading: view.leading, host: view.host, others: view.others, cut: view.cut, opened, playing: view.playing && !opened && (!view.leading || view.game !== null),
-    onBegin: () => session.start(createSeed(), prefs.tune), onPair: pair,
+    onBegin: () => session.start(createSeed()), onPair: pair,
   } : undefined;
   return (
     <div className="cz-host" style={{ '--gas-dark': dark, '--gas-light': light, '--gas-deep': ink } as CSSProperties}>
       <CrazyAirLayer reduce={reduce} onAir={setAir} />
       {game
         ? <CrazyPlay
-            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} air={air} known={known.current} skill={room?.skill ?? 1} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep}
+            key={game.id} setup={game.setup} looks={game.looks} mine={game.mine} air={air} known={known.current} skill={room?.skill ?? 1} onSkill={(skill) => change({ type: 'skill', skill })} prefs={prefs} onPrefs={keep} tune={tune} onTune={retune}
             online={game.net && session ? { session, game: game.net, cut: view.cut } : undefined} visitors={game.net ? 0 : view.others}
             onAgain={() => { session?.alone(true); return !session || session.view.playing; }} onLeave={toRoom}
             onDone={(winner) => { if (session) session.settle(winner); else change({ type: 'end', winner }); }}

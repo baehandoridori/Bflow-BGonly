@@ -64,7 +64,7 @@ test('준비하는 동안 톡 친 키는 시작하자마자 나가지 않고, �
 
 test('인터넷 판: 방장의 시계로 넘기고, 창을 연 동안은 걷지 않으며, 자리를 잃었다가 찾으면 알리고, 끝은 확정된 뒤 한 번만 알린다', () => {
   const net = new Internet(CALM, 31), pcs = gather(net, 2), [host, me] = pcs;
-  kick(net, pcs, 31, { closeAt: 9, closeGap: 1 });
+  kick(net, pcs, 31, { closeAt: 10, closeGap: 1 });
   me.frozen = true; host.plays = false; // 내 화면은 아래의 돌리개가 넘기고, 방장은 가만히 서 있다
   const { game } = me, { mine } = game, phases: CrazyPhase[] = [], stood: (readonly number[])[] = [], heard: string[] = [], starts: number[] = [];
   const session = { done: false, get view() { return { game: me.party.game, leading: me.party.leading }; }, frame: (at: number, press: () => number, watcher: never) => me.party.frame(at, press, watcher) } as unknown as CrazySession;

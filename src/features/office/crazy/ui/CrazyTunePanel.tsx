@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type { CrazySkill } from '../bots/brain';
 import { CRAZY_ITEMS } from '../crazyItems';
+import { crazyMoved, knobText, percentText } from '../crazyTuned';
 import { CRAZY_FIXED, CRAZY_TUNE, CRAZY_TUNE_RANGES, CRAZY_WEIGHT_MAX, itemShare } from '../rules/tune';
 import type { CrazyKnob, CrazyTuneKey } from '../rules/tune';
 import { ITEM } from '../rules/types';
@@ -14,19 +15,12 @@ import { CrazyIcon } from './CrazyPixels';
 export const CRAZY_SKILL_NAMES = ['순한 맛', '보통 맛', '매운맛'] as const;
 const SKILLS = CRAZY_SKILL_NAMES.map((name, i) => ({ id: i as CrazySkill, name }));
 /** 묶음마다의 값: '처음 값으로' 는 그 묶음만 되돌린다. */
-const ODDS: readonly CrazyTuneKey[] = ['itemChance', 'weights'], RAIN: readonly CrazyTuneKey[] = ['gifts', 'giftGap', 'giftFrom'];
+const ODDS: readonly CrazyTuneKey[] = ['itemChance', 'weights'], RAIN: readonly CrazyTuneKey[] = ['gifts', 'giftGap', 'giftFrom', 'giftMore'];
 const RULES = (Object.keys(CRAZY_TUNE) as CrazyTuneKey[]).filter((key) => !ODDS.includes(key) && !RAIN.includes(key));
 const KNOBS = (Object.keys(CRAZY_TUNE_RANGES) as CrazyKnob[]).filter((key) => RULES.includes(key));
 /** '모두 받기' 로 한도까지 받는 것. 탈것과 골탕은 빼 둔다. */
 const ALL = [ITEM.beaker, ITEM.potato, ITEM.slipper, ITEM.boot, ITEM.glove, ITEM.poop];
 const MOST = Math.max(CRAZY_FIXED.maxReach, CRAZY_FIXED.maxCap, CRAZY_FIXED.maxSlippers, CRAZY_FIXED.maxHand);
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-const percent = (share: number): string => `${share > 0 && share < 0.01 ? (share * 100).toFixed(1) : Math.round(share * 100)}%`;
-const shown = (key: CrazyKnob, value: number): string => {
-  const { unit } = CRAZY_TUNE_RANGES[key];
-  return unit === '%' ? percent(value) : `${Number(value.toFixed(2))}${unit}`;
-};
 
 export interface CrazyTunePanelProps {
   tune: CrazyTune;
@@ -48,7 +42,7 @@ type Tuning = Pick<CrazyTunePanelProps, 'tune' | 'onTune'>;
 
 /** 제목과 '처음 값으로' 가 있는 묶음. */
 function Group({ title, keys, note, tune, onTune, children }: Tuning & { title: string; keys: readonly CrazyTuneKey[]; note: string; children: ReactNode }) {
-  const moved = keys.filter((key) => !same(tune[key], CRAZY_TUNE[key]));
+  const moved = crazyMoved(tune, keys);
   const reset = () => { if (moved.length > 0) onTune({ ...tune, ...Object.fromEntries(moved.map((key) => [key, CRAZY_TUNE[key]])) }); };
   return (
     <section aria-label={title}>
@@ -68,8 +62,8 @@ function Knob({ id, off, tune, onTune }: Tuning & { id: CrazyKnob; off?: boolean
   return (
     <label className="cz-knob" data-moved={moved || undefined} data-off={off || undefined}>
       <span>{label}</span>
-      <output title={moved ? `처음 값 ${shown(id, CRAZY_TUNE[id])}` : undefined}>{shown(id, value)}</output>
-      <input type="range" disabled={off} min={min} max={max} step={step} value={value} aria-valuetext={shown(id, value)} onChange={(e) => onTune({ ...tune, [id]: Number(e.target.value) })} />
+      <output title={moved ? `처음 값 ${knobText(id, CRAZY_TUNE[id])}` : undefined}>{knobText(id, value)}</output>
+      <input type="range" disabled={off} min={min} max={max} step={step} value={value} aria-valuetext={knobText(id, value)} onChange={(e) => onTune({ ...tune, [id]: Number(e.target.value) })} />
     </label>
   );
 }
@@ -85,11 +79,11 @@ function Odds({ tune, onTune }: Tuning) {
       {[...CRAZY_ITEMS].map(([item, { art, name, short = name }]) => {
         const w = tune.weights[item], share = itemShare(tune.weights, item);
         return (
-          <li key={item} data-moved={w !== CRAZY_TUNE.weights[item] || undefined} data-off={w === 0 || undefined} title={`${name}: 상자 하나를 터뜨렸을 때 ${percent(tune.itemChance * share)}`}>
+          <li key={item} data-moved={w !== CRAZY_TUNE.weights[item] || undefined} data-off={w === 0 || undefined} title={`${name}: 상자 하나를 터뜨렸을 때 ${percentText(tune.itemChance * share)}`}>
             <label>
               <CrazyIcon name={art} /><span>{short}</span>
-              <input type="range" min={0} max={CRAZY_WEIGHT_MAX} step={1} value={w} aria-valuetext={percent(share)} onChange={(e) => onTune({ ...tune, weights: tune.weights.map((one, at) => (at === item ? Number(e.target.value) : one)) })} />
-              <output>{percent(share)}</output>
+              <input type="range" min={0} max={CRAZY_WEIGHT_MAX} step={1} value={w} aria-valuetext={percentText(share)} onChange={(e) => onTune({ ...tune, weights: tune.weights.map((one, at) => (at === item ? Number(e.target.value) : one)) })} />
+              <output>{percentText(share)}</output>
             </label>
           </li>
         );
@@ -114,15 +108,16 @@ export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onR
           </div>
           <div className="cz-trio">
             <button type="button" onClick={() => onGive(ALL, MOST)} title="비커 · 고구마 · 슬리퍼 · 안전화 · 장갑 · 응가를 한도까지 받아요">모두 받기</button>
-            <button type="button" onClick={onRain} title="남은 사람마다 하나씩 빈 곳에 아이템이 떨어져요">지금 뿌리기</button>
+            <button type="button" onClick={onRain} title="남은 사람마다 하나씩, 뒤처진 사람에게는 덤까지 빈 곳에 떨어져요">지금 뿌리기</button>
             <button type="button" aria-disabled={!onCloseIn || undefined} onClick={() => onCloseIn?.()} title={onCloseIn ? '2초 뒤에 바깥 칸부터 방귀가 차올라요' : '점수전에서는 조여 오지 않아요'}>조여 오기</button>
           </div>
         </section>
         <Choice label={boss ? '명훈카와 성깔' : '연습 상대'} options={SKILLS} value={skill} onPick={onSkill} />
-        <Group title="빈 곳에 뿌리기" keys={RAIN} note="남은 사람마다 하나씩, 가까운 빈 곳에 떨어져요." {...tuning}>
+        <Group title="빈 곳에 뿌리기" keys={RAIN} note="남은 사람마다 하나씩 가까운 빈 곳에 떨어지고, 가장 뒤처진 사람 곁에는 덤이 더 떨어져요." {...tuning}>
           <Switch id="gifts" label="상자가 얼마 남지 않으면 뿌리기" {...tuning} />
           <Knob id="giftGap" off={!tune.gifts} {...tuning} />
           <Knob id="giftFrom" off={!tune.gifts} {...tuning} />
+          <Knob id="giftMore" {...tuning} />
         </Group>
         <Group title="아이템이 나올 확률" keys={ODDS} note="하나를 올리면 나머지가 그만큼 줄어요. 뿌려지는 아이템도 같은 확률이에요." {...tuning}>
           <Knob id="itemChance" {...tuning} />
