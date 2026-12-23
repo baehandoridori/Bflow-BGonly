@@ -1338,7 +1338,8 @@ export default function OfficeView() {
     </section>
     {habitat && currentUser && <Suspense fallback={<section className="office-view" role="status">수족관 여는 중…</section>}>
       <Habitat key={tankChoice.key} userId={userId} name={userName} preview={tankPreview}
-        together={tankTeam} onTeamChange={selectTank} lights={lights} onExit={exitAquarium} />
+        together={tankTeam} onTeamChange={selectTank} lights={lights} onExit={exitAquarium}
+        onMotion={(slot) => activeStage?.playMotion(slot) ?? null} />
     </Suspense>}
     </>
   );

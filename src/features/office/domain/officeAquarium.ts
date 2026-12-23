@@ -53,6 +53,9 @@ export function officeFacesAquarium(tank:AquariumStand, me:Position & {dir:Offic
   return Math.abs(z) <= .5 && face === (x > 0 ? 'L':'R');
 }
 
+/** 화면에서 오른쪽을 보는 눈이 어항에서는 어느 쪽인가: 유리 너머로 마주 보면 좌우가 뒤집히고, 화면이 어항의 뒤쪽에서 보고 있으면 그대로다. */
+export const officeGlassGaze = (tank:Pick<AquariumStand,'rot'>, camera:OfficeTurn): 1 | -1 => officeTurn(tank.rot-camera) === 2 ? 1 : -1;
+
 /** 화면을 돌려도 수조의 축은 가구와 함께 돈다. 앞과 뒤에서 각각 유리 너머로 마주보는 모습으로 바꾼다. */
 export function officeThroughGlass(grid:OfficeGrid, tank:AquariumStand, person:OutsidePerson, camera:OfficeTurn): Visitor | null {
   if (!/^[UDLR][012]$/.test(person.frame) || !officeSameRoom(grid, tank, person)) return null;

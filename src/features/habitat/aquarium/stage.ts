@@ -333,7 +333,10 @@ const aquariumStage: StageFactory<Tank> = (canvas,dispatch,inform) => {
         still.dispose();
         still.needsUpdate=true;
       }
-      const visitors=visibleVisitors(frame.now);
+      const visitors=visibleVisitors(frame.now, (u,v) => {
+        const pane=canvas.getBoundingClientRect();
+        return { x:pane.left+pane.width*((u-view.x)*view.zoom+.5), y:pane.top+pane.height*((v-view.y)*view.zoom+.5) };
+      });
       const poses=school.update(t.fish,visitors,frame.now,width/height);
       if (poses.size || frame.greetings?.length) frame.greetings=Array.from(poses,([id,pose])=>({id,...pose}));
       const target = view.follow ? poses.get(view.follow) ?? t.fish.find(f=>f.id===view.follow) : undefined;
