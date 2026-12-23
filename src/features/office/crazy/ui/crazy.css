@@ -2,7 +2,9 @@
  * 미친놈들 아케이드의 화면(설계 §7). 도트로 그린 판이 주인공이고, 둘레의 글과 단추는 사무실처럼 조용하다: 색은 앱의 토큰뿐이고, 눈에 띄는 색은
  * 내 방귀 색(--gas) 하나다 — 고른 것의 밑줄 · 준비 · 갇힌 사람 · 시계의 마지막에만 쓴다. 값은 crazyStyles.ts 에서 온다. 바탕에는 방귀가 흐른다(CrazyAirLayer.tsx).
  * 쌓이는 차례: 판(0) → 공기(1) → 글과 단추(2) → 창(6) → 화면을 덮는 방귀(9). 그래서 .cz-screen 과 .cz-frame 에는 z-index 를 주지 않는다.
- * --k 는 판의 도트 하나가 차지하는 화면의 점이다(CrazyParts.tsx 의 useBoardFit). --who 는 그 사람의 색이다.
+ * --k 는 판의 도트 하나가 차지하는 화면의 점이고 --wide 는 판의 폭이다(CrazyParts.tsx 의 useBoardFit). --who 는 그 사람의 색이다.
+ * 창의 모양은 넷이다(맨 아래): 보통(가로로 넓은 창) · 낮은 창 · 네모난 창 · 세로 창. 배율이 커지면 창은 그만큼 낮고 좁아진다 — FHD 화면을 150%로 쓰면 이 화면의
+ * 높이는 584 다. 어느 모양에서도 준비 단추와 도구 단추는 화면 안에 있다. 판이 도는 동안 생겼다 없어지는 것이 판의 크기를 바꾸지 않게 한다.
  */
 .cz-host {
   --gas:var(--gas-dark); --gas-ink:var(--gas); --glass:rgb(255 255 255 / .04); --stop:#f0b567; --plate:rgb(var(--color-bg-card) / .92); --line:rgb(var(--color-bg-border)); --text:rgb(var(--color-text-primary)); --soft:rgb(var(--color-text-secondary));
@@ -12,8 +14,8 @@
 .cz-air { position:absolute; inset:0; z-index:1; pointer-events:none; }
 .cz-air:has([data-over]) { z-index:9; }
 .cz-air canvas { position:absolute; left:0; top:0; max-width:none; image-rendering:pixelated; }
-.cz-screen { position:absolute; inset:0; outline:none; }
-.cz-pixels { display:block; image-rendering:pixelated; }
+.cz-screen { position:absolute; inset:0; outline:none; word-break:keep-all; }
+.cz-pixels { display:block; }
 .cz-icon { width:24px; height:24px; }
 .cz-face { width:26px; height:26px; }
 
@@ -41,7 +43,7 @@
 .cz-screen button.cz-prime:hover { background:color-mix(in srgb, rgb(var(--color-accent)) 88%, white); }
 .cz-screen .cz-prime kbd { border-color:rgb(var(--color-on-accent) / .4); color:inherit; }
 
-/* ── 글자로 고르는 줄 ── 고른 것 밑의 줄이 미끄러진다. 줄의 길이는 1px 짜리를 늘린 것이다. */
+/* ── 글자로 고르는 줄 ── 고른 것 밑의 줄이 미끄러진다. 줄은 긴 것 하나를 줄여 쓴다(crazyHud.ts 의 pickLine). */
 .cz-choice { display:grid; grid-template-columns:66px minmax(0,1fr); align-items:start; }
 .cz-choice > .cz-label { line-height:32px; }
 .cz-picks { position:relative; display:flex; flex-wrap:wrap; gap:4px 18px; }
@@ -62,7 +64,7 @@ button:is(:hover, [aria-pressed="true"]) > .cz-swatch { opacity:1; }
 button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 
 /* ── 방 ── */
-.cz-body { position:absolute; inset:0; display:grid; grid-template:32px minmax(0,1fr) / clamp(176px, 15cqw, 228px) minmax(0,1fr) clamp(282px, 20cqw, 312px); gap:16px clamp(18px, 2.2cqw, 34px); padding:16px clamp(18px, 1.9cqw, 30px) 26px; }
+.cz-body { position:absolute; inset:0; display:grid; grid-template:32px minmax(0,1fr) / clamp(176px, 15cqw, 228px) minmax(0, 135cqh) clamp(282px, 20cqw, 312px); justify-content:center; gap:16px clamp(18px, 2.2cqw, 34px); padding:16px clamp(18px, 1.9cqw, 30px) 26px; }
 .cz-bar { grid-column:1 / -1; z-index:2; display:flex; align-items:center; gap:4px; margin:0 -9px; }
 .cz-bar .cz-choice { grid-template-columns:auto auto; gap:12px; margin-right:14px; }
 .cz-bar .cz-picks { gap:0 14px; }
@@ -73,7 +75,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-screen .cz-place { font-weight:800; }
 @keyframes cz-rise { from { opacity:0; transform:translateY(8px); } }
 .cz-west > .cz-note { min-height:39px; }
-.cz-maps { flex:none; margin:18px 0 0 -12px; }
+.cz-maps { min-height:0; margin:18px 0 0 -12px; overflow:hidden auto; scrollbar-width:none; }
 .cz-maps button { position:relative; display:flex; align-items:center; width:100%; height:34px; padding:0 12px; color:var(--soft); font-size:15px; text-align:left; }
 .cz-maps button::before { content:''; width:6px; height:6px; margin-right:-6px; background:var(--gas); scale:0; transition:scale var(--motion-base) var(--ease-spring), margin var(--motion-base) var(--ease-out); }
 .cz-maps button:is(:hover, [aria-pressed="true"]) { color:var(--text); }
@@ -90,12 +92,16 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-chat input:focus { border-color:var(--gas); }
 .cz-table { position:relative; min-width:0; min-height:0; display:grid; place-items:center; }
 .cz-frame { position:relative; }
-.cz-frame > canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:10px; image-rendering:pixelated; }
+.cz-frame > canvas { position:absolute; inset:0; width:100%; height:100%; border-radius:10px; }
 .cz-east .cz-rows { display:flex; flex-direction:column; gap:12px; }
-.cz-room .cz-rows + .cz-rows { margin-top:22px; }
-.cz-room .cz-east > .cz-note { margin-top:14px; min-height:39px; transition:color var(--motion-fast) var(--ease-std); }
+.cz-picked > .cz-rows + .cz-rows { margin-top:22px; }
+.cz-picked > .cz-note { margin-top:14px; min-height:39px; transition:color var(--motion-fast) var(--ease-std); }
+/* 고르는 줄이 창보다 길면 이 칸만 굴러간다. 아래에 더 있는 동안에는 아래 끝이 흐리다. */
+.cz-picked { min-height:0; margin:-5px -6px 0; padding:5px 6px 0; overflow:hidden auto; scrollbar-width:none; mask:linear-gradient(#000 calc(100% - var(--more)), transparent); animation:cz-more linear; animation-timeline:scroll(self); }
+@property --more { syntax:'<length>'; inherits:false; initial-value:0px; }
+@keyframes cz-more { from { --more:44px; } to { --more:0px; } }
 .cz-note[data-live] { color:var(--text); }
-.cz-keys { align-self:flex-start; border-collapse:collapse; font-size:12px; }
+.cz-keys { flex:none; align-self:flex-start; border-collapse:collapse; font-size:12px; }
 .cz-keys :is(th, td) { height:24px; padding:0 18px 0 0; color:var(--soft); font-weight:400; text-align:left; white-space:nowrap; }
 .cz-keys kbd { display:inline-block; }
 .cz-status { margin:18px 0 8px; font-size:13px; text-wrap:pretty; }
@@ -127,7 +133,9 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-screen .cz-figure { cursor:grab; }
 .cz-screen .cz-figure:active { scale:none; }
 .cz-frame[data-holding], .cz-frame[data-holding] .cz-figure { cursor:grabbing; }
-.cz-tag { position:absolute; left:50%; bottom:100%; translate:-50% 0; display:flex; align-items:center; gap:5px; height:20px; padding:0 7px; border-radius:6px; background:rgb(var(--color-bg-card) / .88); color:var(--text); font-size:12px; font-weight:500; white-space:nowrap; transition:background-color var(--motion-fast) var(--ease-std); }
+/* 이름표는 판의 양 끝을 넘지 않는다. --x 는 판의 왼쪽 끝에서 그 사람까지다. 집어 든 동안에는 손을 따라 판 밖으로도 나간다. */
+.cz-tag { position:absolute; left:50%; bottom:100%; translate:clamp(calc(2px - var(--x)), -50%, calc(var(--wide) - 2px - var(--x) - 100%)) 0; display:flex; align-items:center; gap:5px; height:20px; padding:0 7px; border-radius:6px; background:rgb(var(--color-bg-card) / .88); color:var(--text); font-size:12px; font-weight:500; white-space:nowrap; transition:background-color var(--motion-fast) var(--ease-std); }
+.cz-who[data-held] .cz-tag { translate:-50% 0; }
 .cz-tag > i { width:6px; height:6px; background:var(--who); }
 .cz-tag > svg { color:var(--gas-ink); }
 .cz-tag > small { font-size:11px; opacity:.75; }
@@ -164,10 +172,12 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-count[data-air], .cz-shout[data-air] { opacity:0; animation:none; }
 
 /* ── 판 ── */
-.cz-play { display:grid; grid-template-columns:clamp(172px, 12.6cqw, 200px) minmax(0,1fr) 210px; gap:clamp(14px, 1.4cqw, 22px); padding:14px clamp(14px, 1.3cqw, 20px) 16px; }
-.cz-play[data-tuner] { grid-template-columns:clamp(160px, 11cqw, 190px) minmax(0,1fr) 210px 288px; padding-right:0; padding-block:0; }
+.cz-play { --items:210px; display:grid; grid-template-columns:clamp(172px, 12.6cqw, 200px) minmax(0, 135cqh) var(--items); justify-content:center; gap:clamp(14px, 1.4cqw, 22px); padding:14px clamp(14px, 1.3cqw, 20px) 16px; }
+.cz-play[data-pair] { --items:244px; }
+.cz-play[data-tuner] { grid-template-columns:clamp(172px, 11cqw, 190px) minmax(0,1fr) var(--items) 288px; padding-right:0; padding-block:0; }
 .cz-play[data-tuner] > :is(.cz-west, .cz-table, .cz-east) { margin-block:14px 16px; }
-.cz-play .cz-west > .cz-quiet { align-self:flex-start; margin-left:-9px; }
+.cz-head { flex:none; }
+.cz-head > .cz-quiet { margin-left:-9px; }
 .cz-clock { display:flex; flex-direction:column; margin:20px 0 22px; }
 .cz-clock > span { color:var(--soft); font-size:12px; }
 .cz-clock > b { font-size:54px; font-weight:600; line-height:1.05; letter-spacing:-.045em; transition:color var(--motion-slow) var(--ease-std); }
@@ -183,7 +193,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-nap [role="meter"]::after { content:''; position:absolute; left:50%; top:0; bottom:0; width:1px; background:rgb(var(--color-text-primary) / .4); }
 .cz-nap p { display:flex; justify-content:space-between; color:var(--soft); font-size:12px; }
 .cz-nap p b { color:var(--text); font-weight:600; }
-.cz-folks { display:flex; flex-direction:column; gap:12px; padding:8px; }
+.cz-folks { min-height:0; display:flex; flex-direction:column; gap:12px; padding:8px; overflow:hidden; }
 .cz-group > h3 { display:flex; justify-content:space-between; margin:2px 4px 4px; color:var(--who); font-weight:700; }
 .cz-group > h3 > small { color:var(--soft); font-weight:500; }
 .cz-group > h3 > b { margin-right:4px; font-size:22px; line-height:18px; }
@@ -205,27 +215,26 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-group li[data-state="out"] { opacity:.38; }
 .cz-group li[data-state="out"] .cz-face { filter:grayscale(1); }
 .cz-group li[data-state="won"] > small { color:var(--gas-ink); font-weight:700; }
-.cz-aside { display:grid; gap:10px; margin-top:14px; animation:cz-rise var(--motion-slow) var(--ease-out); }
-.cz-tools { display:flex; justify-content:space-between; margin:0 -6px; }
+.cz-aside { flex:none; display:grid; gap:10px; margin-top:14px; animation:cz-rise var(--motion-slow) var(--ease-out); }
+.cz-tools { flex:none; display:flex; justify-content:space-between; margin:0 -6px; }
 .cz-tools .cz-quiet { height:36px; }
 
 /* 내 아이템 */
 .cz-east > .cz-bag + .cz-bag { margin-top:12px; }
-.cz-bag { display:flex; flex-direction:column; gap:12px; }
-.cz-bag[data-small] > h3 { color:var(--who); font-weight:700; }
+.cz-bag { --slot:48px; display:flex; flex-direction:column; gap:12px; }
 .cz-bag > * { transition:opacity var(--motion-slow) var(--ease-std); }
 .cz-bag:is([data-state="out"], [data-state="away"]) > :not(h3) { opacity:.35; }
 /* 갇히면 지금 누를 수 있는 것만 켜진다. */
 .cz-bag[data-state="caught"] li[data-next] { box-shadow:0 0 0 2px var(--gas); }
 .cz-bag[data-state="caught"] .cz-hand:not(:has([data-next])) { opacity:.35; }
 .cz-bag li { list-style:none; }
-.cz-bag .cz-icon { width:48px; height:48px; transition:opacity var(--motion-base) var(--ease-std); }
+.cz-bag .cz-icon { width:var(--slot); height:var(--slot); transition:opacity var(--motion-base) var(--ease-std); }
 .cz-bag [data-off] .cz-icon { opacity:.16; filter:grayscale(1); }
 .cz-art { display:block; }
 .cz-art[data-pop] { animation:cz-bounce 320ms var(--ease-out); }
 @keyframes cz-bounce { 30% { transform:translateY(-7px) scale(1.08); } }
 .cz-powers { display:flex; flex-direction:column; gap:4px; margin-left:-4px; }
-.cz-powers li { display:grid; grid-template:auto 5px / 48px 1fr auto; column-gap:8px; align-items:end; align-content:center; height:48px; }
+.cz-powers li { display:grid; grid-template:auto 5px / var(--slot) 1fr auto; column-gap:8px; align-items:end; align-content:center; height:var(--slot); }
 .cz-powers .cz-art { grid-row:1 / 3; }
 .cz-powers span:not(.cz-art) { color:var(--soft); font-size:12px; line-height:20px; }
 .cz-powers b { font-size:19px; font-weight:700; line-height:24px; }
@@ -236,16 +245,24 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-gears [data-off] small { opacity:.55; }
 .cz-hand { display:grid; grid-template-columns:22px minmax(0,1fr); gap:2px 8px; align-items:center; }
 .cz-hand ol { display:flex; gap:4px; }
-.cz-hand li { box-sizing:border-box; width:48px; height:48px; border-radius:6px; background:rgb(var(--color-text-primary) / .05); transition:background-color var(--motion-fast) var(--ease-std); }
+.cz-hand li { box-sizing:border-box; width:var(--slot); height:var(--slot); border-radius:6px; background:rgb(var(--color-text-primary) / .05); transition:background-color var(--motion-fast) var(--ease-std); }
 .cz-hand li[data-next] { background:rgb(var(--color-text-primary) / .1); box-shadow:inset 0 -2px var(--gas); }
-.cz-hand > small { grid-column:2; color:var(--soft); font-size:11px; }
+.cz-hand > small { grid-column:2; color:var(--soft); font-size:11px; white-space:nowrap; }
 .cz-spells { display:flex; flex-direction:column; gap:4px; }
 .cz-spells li { display:flex; align-items:center; gap:6px; padding:4px 8px 4px 5px; border-radius:6px; background:rgb(var(--color-text-primary) / .08); font-size:12px; animation:cz-pop var(--motion-base) var(--ease-out); }
 .cz-spells li[data-bad] { background:color-mix(in srgb, var(--stop) 20%, transparent); }
 .cz-spells .cz-icon { width:24px; height:24px; }
 .cz-spells b { margin-left:auto; }
-.cz-bag[data-small] { gap:8px; }
-.cz-bag[data-small] .cz-powers { display:grid; grid-template-columns:repeat(3, 1fr); margin:0; }
+/* 둘이 하면 좁게 두 개가 선다: 이름과 장비가 한 줄, 손에 든 것과 비상용이 한 줄. 걸린 것의 줄은 늘 비워 두어, 생겼다 없어져도 아래 칸이 들썩이지 않는다. */
+.cz-bag[data-small] { --slot:36px; position:relative; display:grid; grid-template:24px auto auto minmax(30px, auto) / auto auto; justify-content:space-between; gap:8px; padding:9px 11px; }
+.cz-bag[data-small] > h3 { align-self:center; color:var(--who); font-weight:700; }
+.cz-bag[data-small] > .cz-gears { position:absolute; top:9px; right:11px; display:flex; gap:6px; }
+.cz-bag[data-small] > .cz-gears small { display:none; }
+.cz-bag[data-small] > .cz-hand { grid-area:3 / 1; grid-template-columns:auto auto; gap:2px 5px; }
+.cz-bag[data-small] > .cz-hand + .cz-hand { grid-area:3 / 2; }
+.cz-bag[data-small] > .cz-hand + .cz-hand > small { grid-column:1 / -1; justify-self:end; }
+.cz-bag[data-small] > .cz-spells { grid-area:4 / 1 / 5 / 3; }
+.cz-bag[data-small] .cz-powers { grid-area:2 / 1 / 3 / 3; display:grid; grid-template-columns:repeat(3, 1fr); margin:0; }
 .cz-bag[data-small] .cz-powers li { grid-template:24px 3px / 24px 1fr; column-gap:4px; row-gap:4px; height:auto; }
 .cz-bag[data-small] .cz-powers .cz-art { grid-row:auto; }
 .cz-bag[data-small] .cz-powers span:not(.cz-art) { display:none; }
@@ -264,7 +281,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-strip > p[data-alert] { border-color:var(--gas); font-weight:600; }
 .cz-strip > .cz-keys { display:block; }
 .cz-strip > .cz-keys > thead { display:none; }
-.cz-strip > .cz-keys > tbody { display:flex; gap:20px; }
+.cz-strip > .cz-keys > tbody { display:flex; flex-wrap:wrap; justify-content:center; gap:4px 20px; }
 .cz-strip > .cz-keys tr { display:flex; align-items:center; gap:7px; }
 .cz-strip > .cz-keys :is(th, td) { height:auto; padding:0; }
 
@@ -289,7 +306,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-guide b { font-weight:600; }
 .cz-guide li p { margin:0; color:var(--soft); font-size:12px; line-height:1.45; text-wrap:pretty; }
 /* 결과: 판만 어둡게 하고 그 위로 공기가 흐른다(이기면 맑고 지면 자욱하다). 둘레의 사람 목록은 그대로 보이고, 할 일은 카드에 다 있으므로 나머지는 비킨다. */
-.cz-play[data-over] :is(.cz-west > .cz-quiet, .cz-clock, .cz-tools) { visibility:hidden; }
+.cz-play[data-over] :is(.cz-head, .cz-tools) { visibility:hidden; }
 .cz-cover[data-result] { z-index:auto; background:none; }
 .cz-cover[data-result]::before { content:''; position:absolute; inset:0; background:rgb(var(--color-bg-primary) / .58); }
 .cz-result { position:relative; z-index:6; width:min(460px, 100%); margin-top:150px; padding:24px 28px 28px; overflow:visible; }
@@ -333,22 +350,132 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-net dd { margin:0; }
 .cz-net dd > small { display:block; color:var(--soft); font-size:11px; }
 
-/* ── 낮은 창 ── */
+/* ── 낮은 창 ── FHD 화면을 125%로 쓰면 728, 150%로 쓰면 584 다. */
 @container crazy (max-height: 800px) {
+  .cz-body { row-gap:10px; padding-block:12px 14px; }
   .cz-maps button { height:29px; font-size:14px; }
   .cz-east .cz-rows { gap:4px; }
-  .cz-room .cz-rows + .cz-rows { margin-top:10px; }
+  .cz-picked > .cz-rows + .cz-rows { margin-top:10px; }
   .cz-room .cz-keys :is(th, td) { height:21px; }
   .cz-kit .cz-icon { width:36px; height:36px; }
-  .cz-room .cz-east > .cz-note { margin-top:8px; }
+  .cz-picked > .cz-note { margin-top:8px; }
   .cz-status { margin-top:10px; }
-  .cz-bag { gap:8px; padding:10px 12px; }
+  .cz-bag:not([data-small]) { gap:8px; padding:10px 12px; }
   .cz-clock { margin:10px 0 14px; }
   .cz-clock > b { font-size:46px; }
   .cz-group li { height:31px; }
+  .cz-result { width:min(680px, 100%); margin-top:110px; padding:18px 26px 22px; }
+  .cz-result h2 { font-size:38px; }
+  .cz-result .cz-ends { margin-top:14px; }
+  .cz-awards { display:grid; grid-template-columns:repeat(auto-fit, minmax(270px, 1fr)); gap:0 28px; margin-top:14px; }
   .cz-stand .cz-pixels { width:96px; height:144px; }
-  .cz-giant { margin-left:-96px; }
-  .cz-giant .cz-pixels { width:192px; height:216px; }
+  .cz-giant { margin-left:-80px; }
+  .cz-giant .cz-pixels { width:160px; height:180px; }
+}
+/* 키 안내는 판을 시작할 때 판 위에 뜨므로 방에서는 뺀다. */
+@container crazy (max-height: 720px) {
+  .cz-room .cz-keys { display:none; }
+  .cz-room .cz-east .cz-rows { gap:2px; }
+  .cz-picked > .cz-rows + .cz-rows { margin-top:8px; }
+  .cz-room .cz-east .cz-picks button { min-height:30px; }
+  .cz-room .cz-east .cz-label { line-height:30px; }
+  .cz-kit .cz-icon { width:30px; height:30px; }
+  .cz-tank { height:52px; }
+  .cz-maps { margin-top:10px; }
+  .cz-chat { min-height:40px; margin-top:8px; }
+  .cz-bag:not([data-small]) { --slot:40px; }
+  .cz-bag:not([data-small]) .cz-spells { flex-flow:row wrap; }
+  .cz-nap { padding-block:8px 5px; }
+  .cz-group li { height:26px; }
+  .cz-group .cz-face { width:22px; height:22px; }
+  .cz-aside { gap:6px; margin-top:8px; }
+}
+/* 아주 낮은 창(FHD 를 175%로): 아이템 칸에서 그림만으로 알 수 있는 글을 뺀다. */
+@container crazy (max-height: 540px) {
+  .cz-tools .cz-quiet { height:32px; }
+  .cz-bag:not([data-small]) { --slot:32px; gap:6px; padding:8px 12px; }
+  .cz-bag:not([data-small]) > h3, .cz-bag:not([data-small]) .cz-gears small { display:none; }
+  .cz-bag[data-small] { --slot:32px; gap:5px 8px; padding:5px 10px; }
+  .cz-bag[data-small] > .cz-gears { top:5px; right:10px; }
+  .cz-east > .cz-bag + .cz-bag { margin-top:8px; }
+}
+/* 결과 카드가 둘레의 칸에 걸치는 폭이면 판만 남긴다. */
+@container crazy (max-width: 1180px) and (min-aspect-ratio: 7/10) { .cz-play[data-over] :is(.cz-folks, .cz-nap, .cz-bag) { visibility:hidden; } }
+
+/* 네모난 창 · 세로 창은 고르는 칸이 좁다. 비상용 넷이 한 줄에 서게 한다. */
+@container crazy (max-aspect-ratio: 3/2) {
+  .cz-room .cz-east .cz-choice { grid-template-columns:54px minmax(0,1fr); }
+  .cz-kit { min-width:46px; }
+}
+/* ── 네모난 창 ── 양옆에 칸을 두면 판이 작아진다. 방: 맵은 판 아래에 한 줄로 서고, 고르는 줄만 오른쪽에 남는다. */
+@container crazy (min-aspect-ratio: 7/10) and (max-aspect-ratio: 3/2) {
+  .cz-body { grid-template:32px minmax(0,1fr) auto / minmax(0,1fr) clamp(270px, 28cqw, 312px); }
+  .cz-room .cz-table { grid-area:2 / 1; }
+  .cz-room .cz-west { grid-area:3 / 1; display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:0 12px; }
+  .cz-room .cz-east { grid-area:2 / 2 / 4; }
+  .cz-room .cz-west > .cz-label { display:none; }
+  .cz-place { margin:0; font-size:22px; }
+  .cz-room .cz-west > .cz-note { display:flex; align-items:center; }
+  .cz-maps, .cz-chat { grid-column:1 / -1; }
+  .cz-maps { display:flex; flex-wrap:wrap; margin:2px 0 0 -10px; }
+  .cz-maps button { width:auto; height:30px; padding:0 10px; font-size:14px; }
+  .cz-maps button::before { position:absolute; left:0; }
+  .cz-maps small { display:none; }
+  .cz-chat { min-height:0; margin-top:2px; }
+  .cz-chat ol { height:64px; }
+}
+@container crazy (min-aspect-ratio: 7/10) and (max-aspect-ratio: 3/2) and (max-height: 720px) { .cz-chat ol { display:none; } }
+/* 판: 양옆의 칸을 좁힌다. 규칙 조절판은 아이템 칸을 덮는다. */
+@container crazy (min-aspect-ratio: 1/1) and (max-width: 1000px) {
+  .cz-play { --items:186px; grid-template-columns:148px minmax(0,1fr) var(--items); gap:10px; padding-inline:12px; }
+  .cz-play[data-tuner] { grid-template-columns:148px minmax(0,1fr) var(--items); padding-right:12px; }
+  .cz-play > .cz-tuner { position:absolute; inset:0 0 0 auto; z-index:5; width:288px; }
+  .cz-play .cz-face { display:none; }
+  .cz-bag:not([data-small]) { --slot:40px; }
+}
+
+/* ── 세로 창 ── 방: 판이 위에 가득 차고, 맵과 고르는 줄이 그 아래에 나란히 선다. */
+@container crazy (max-aspect-ratio: 7/10) {
+  .cz-body { grid-template:32px minmax(0,1fr) auto / minmax(0,1fr) clamp(270px, 40cqw, 312px); }
+  .cz-room .cz-table { grid-area:2 / 1 / 3 / 3; }
+}
+@container crazy (max-aspect-ratio: 7/10) and (max-height: 1250px) {
+  .cz-room .cz-keys { display:none; }
+  .cz-east .cz-rows { gap:4px; }
+  .cz-picked > .cz-rows + .cz-rows { margin-top:10px; }
+  .cz-kit .cz-icon { width:36px; height:36px; }
+}
+/* 판: 사람은 판 위에, 아이템은 판 아래에 가로로 선다. 도구 단추와 알려 줄 말은 맨 윗줄에 있다. */
+@container crazy (max-aspect-ratio: 1/1) {
+  .cz-play { grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); gap:12px; }
+  .cz-play[data-tuner] { grid-template-columns:minmax(0,1fr) 288px; padding-block:14px 16px; }
+  .cz-play[data-tuner] > :is(.cz-west, .cz-table, .cz-east) { margin-block:0; }
+  .cz-play > .cz-tuner { grid-area:1 / 2 / 4; margin-block:-14px -16px; }
+  .cz-play > :is(.cz-west, .cz-east) { position:static; flex-direction:row; gap:12px; }
+  .cz-play .cz-spring { display:none; }
+  .cz-clock { min-width:112px; margin:12px 0 0; }
+  .cz-play :is(.cz-nap, .cz-folks) { align-self:flex-start; margin:44px 0 0; }
+  .cz-nap { flex:none; box-sizing:border-box; width:206px; }
+  .cz-folks { flex:1; min-width:0; flex-direction:row; }
+  .cz-group { flex:1; min-width:0; }
+  .cz-group ul { display:grid; grid-template-columns:repeat(auto-fill, minmax(148px, 1fr)); gap:0 10px; }
+  .cz-group li { gap:7px; }
+  .cz-aside { position:absolute; top:14px; left:112px; right:196px; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px 12px; margin:0; }
+  .cz-play .cz-tools { position:absolute; top:14px; right:14px; gap:2px; margin:0; }
+  .cz-play[data-tuner] .cz-aside { right:484px; }
+  .cz-play[data-tuner] .cz-tools { right:302px; }
+  .cz-bag { flex:1; min-width:0; }
+  .cz-east > .cz-bag + .cz-bag { margin-top:0; }
+  .cz-bag:not([data-small]) { --slot:40px; position:relative; flex-flow:row wrap; align-items:center; justify-content:space-evenly; gap:8px 14px; padding:10px 12px 46px; }
+  .cz-bag:not([data-small]) > h3, .cz-bag:not([data-small]) .cz-powers span:not(.cz-art) { display:none; }
+  .cz-bag:not([data-small]) .cz-powers { flex-direction:row; gap:14px; margin:0; }
+  .cz-bag:not([data-small]) .cz-powers li { grid-template-columns:var(--slot) auto; min-width:78px; }
+  .cz-bag:not([data-small]) .cz-gears { gap:8px; }
+  .cz-bag:not([data-small]) .cz-spells { position:absolute; left:12px; right:12px; bottom:9px; flex-direction:row; justify-content:center; }
+}
+@container crazy (max-aspect-ratio: 1/1) and (max-width: 780px) {
+  .cz-play[data-tuner] { grid-template-columns:minmax(0,1fr); padding-right:14px; }
+  .cz-play > .cz-tuner { position:absolute; inset:0 0 0 auto; z-index:5; width:288px; margin:0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cz-screen *, .cz-screen *::before, .cz-screen *::after { animation:none !important; transition:none !important; }

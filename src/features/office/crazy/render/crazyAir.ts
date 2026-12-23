@@ -2,7 +2,7 @@
  * 화면의 공기 — 판 바깥을 떠도는 옅은 방귀다. 판과 같은 유체이고, 이 게임의 화면에서 스스로 움직이는 것은 이것 하나다.
  * 하는 일: 판이 끝나 갈수록 바깥에서 판 쪽으로 차오르고(level), 마우스가 지나간 길에 옅게 남고(stir), 뀌면 뭉게뭉게 피어오르고(puff), 준비 단추를 통 삼아
  * 준비한 만큼 차고(tank), 3 · 2 · 1 을 방귀로 쓰고(write), 화면이 바뀔 때 한 번 덮었다 걷힌다(cover · clear). 못 쓰는 PC 면 없는 채로 돈다 — 알려 줄
- * 것은 모두 글로도 있다. 자리는 모두 화면의 점(css)이고, 방귀는 도트 하나가 화면의 DOT 점이다.
+ * 것은 모두 글로도 있다. 자리는 모두 화면의 점(css)이고, 방귀의 도트 하나는 그 점으로 둘쯤이다(airDot).
  */
 import { closeGl, glLayer, glPass, glTexture, openGl } from './crazyGl.ts';
 import type { GlLayer, GlPass } from './crazyGl.ts';
@@ -11,8 +11,10 @@ import { GAS_TABLE, RAINBOW } from './gasHues.ts';
 export interface AirRect { x: number; y: number; w: number; h: number }
 export type AirTone = readonly [r: number, g: number, b: number];
 
-/** 도트 하나의 크기(화면의 점)와, 흐름을 셈하는 칸 하나가 도트 몇 개인지. */
-const DOT = 2, CELL = 4;
+/** 도트 하나의 크기(css 점). 배율이 125 · 175%여도 모니터의 점 몇 개에 딱 맞아야 도트의 크기가 고르다. */
+export const airDot = (ratio: number): number => Math.max(1, Math.round(2 * ratio)) / ratio;
+/** 흐름을 셈하는 칸 하나가 도트 몇 개인지. */
+const CELL = 4;
 const ROUNDS = 18, SPOTS = 12;
 /** 덮는 시간과 걷히는 시간(초). */
 const COVER = 0.46, CLEAR = 0.7;
@@ -156,6 +158,7 @@ export class CrazyAir {
   private time = 0;
   private last = 0;
   private lost = false;
+  private dot = 2;
 
   /** 이 PC 에서 쓸 수 없으면 null. */
   static open(canvas: HTMLCanvasElement): CrazyAir | null {
@@ -182,11 +185,11 @@ export class CrazyAir {
   private readonly onLost = (event: Event) => { event.preventDefault(); this.lost = true; };
 
   resize(width: number, height: number): void {
-    const { gl, canvas } = this, w = Math.max(CELL, Math.ceil(width / DOT / CELL) * CELL), h = Math.max(CELL, Math.ceil(height / DOT / CELL) * CELL);
+    const dot = this.dot = airDot(window.devicePixelRatio), { gl, canvas } = this, w = Math.max(CELL, Math.ceil(width / dot / CELL) * CELL), h = Math.max(CELL, Math.ceil(height / dot / CELL) * CELL);
+    // 그림판이 도트의 정수 배가 되게 조금 넘겨 놓는다(넘친 만큼은 부모가 자른다).
+    canvas.style.width = `${w * dot}px`; canvas.style.height = `${h * dot}px`;
     if (this.lost || (this.layers && canvas.width === w && canvas.height === h)) return;
     canvas.width = w; canvas.height = h;
-    // 그림판이 도트의 정수 배가 되게 조금 넘겨 놓는다(넘친 만큼은 부모가 자른다).
-    canvas.style.width = `${w * DOT}px`; canvas.style.height = `${h * DOT}px`;
     this.drop();
     const gw = w / CELL, gh = h / CELL, pair = (format: number, linear: boolean): [GlLayer, GlLayer] => [glLayer(gl, format, gw, gh, linear), glLayer(gl, format, gw, gh, linear)];
     this.grid = [gw, gh];
@@ -237,10 +240,10 @@ export class CrazyAir {
   private add(spot: Spot): void { if (this.spots.length < SPOTS) this.spots.push(spot); }
 
   private print(text: string, x: number, y: number, size: number): void {
-    const { gl, pen, canvas } = this;
+    const { gl, pen, canvas, dot } = this;
     pen.canvas.width = canvas.width; pen.canvas.height = canvas.height;
-    pen.fillStyle = '#fff'; pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.font = `900 ${size / DOT}px ${getComputedStyle(canvas).fontFamily}`;
-    pen.fillText(text, x / DOT, y / DOT);
+    pen.fillStyle = '#fff'; pen.textAlign = 'center'; pen.textBaseline = 'middle'; pen.font = `900 ${size / dot}px ${getComputedStyle(canvas).fontFamily}`;
+    pen.fillText(text, x / dot, y / dot);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.glyph);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pen.canvas);
   }
@@ -278,8 +281,8 @@ export class CrazyAir {
       const { x, y, w } = this.tank.rect;
       this.add({ x: x + Math.random() * w * this.filled, y: y - 2, dx: 0, dy: -5, wide: 14, ink: this.now, amount: 0.3 });
     }
-    const { gl, layers, time } = this, { vel, air, press, spin, diverge } = layers, step = (pass: GlPass) => gl.uniform1f(pass.at('dt'), dt);
-    const spots = this.spots.splice(0), unit = 1 / (DOT * CELL), age = time - this.ink.from, ink = age < this.ink.hold ? Math.min(1, age / 0.08) : Math.max(0, 1 - (age - this.ink.hold) / FADE);
+    const { gl, layers, time, dot } = this, { vel, air, press, spin, diverge } = layers, step = (pass: GlPass) => gl.uniform1f(pass.at('dt'), dt);
+    const spots = this.spots.splice(0), unit = 1 / (dot * CELL), age = time - this.ink.from, ink = age < this.ink.hold ? Math.min(1, age / 0.08) : Math.max(0, 1 - (age - this.ink.hold) / FADE);
     const throwIn = (pass: GlPass) => {
       step(pass);
       gl.uniform1i(pass.at('count'), spots.length);
@@ -307,11 +310,11 @@ export class CrazyAir {
     const { veil } = this, passed = veil ? (time - veil.from) / (veil.lift ? CLEAR : COVER) : 0, cover = !veil ? 0 : veil.lift ? Math.max(0, 1 - passed) : Math.min(1, passed);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clear(gl.COLOR_BUFFER_BIT);
     this.run('dots', null, { air: air[0].texture, glyph: this.glyph }, (pass) => {
-      gl.uniform2f(pass.at('size'), this.canvas.width, this.canvas.height); gl.uniform2f(pass.at('from'), (veil?.x ?? 0) / DOT, (veil?.y ?? 0) / DOT);
+      gl.uniform2f(pass.at('size'), this.canvas.width, this.canvas.height); gl.uniform2f(pass.at('from'), (veil?.x ?? 0) / dot, (veil?.y ?? 0) / dot);
       gl.uniform3f(pass.at('tone'), ...this.tone); gl.uniform3f(pass.at('letters'), ...this.letters); gl.uniform1f(pass.at('ink'), ink);
       gl.uniform1f(pass.at('cover'), cover); gl.uniform1f(pass.at('lift'), veil?.lift ? 1 : 0);
       const { x, y, w, h } = this.tank?.rect ?? { x: 0, y: 0, w: 0, h: 0 };
-      gl.uniform4f(pass.at('tank'), x / DOT, y / DOT, (x + w) / DOT, (y + h) / DOT); gl.uniform1f(pass.at('filled'), this.tank ? this.filled : 0);
+      gl.uniform4f(pass.at('tank'), x / dot, y / dot, (x + w) / dot, (y + h) / dot); gl.uniform1f(pass.at('filled'), this.tank ? this.filled : 0);
     });
     if (!veil || passed < 1) return;
     if (veil.lift) { this.veil = null; delete this.canvas.dataset.over; }

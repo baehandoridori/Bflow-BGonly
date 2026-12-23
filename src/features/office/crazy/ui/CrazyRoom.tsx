@@ -115,7 +115,7 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
 
   useEffect(() => {
     const made = lounge.current = new CrazyLounge(canvas.current!, room.map);
-    made.onMove = (look, x, foot) => { const mark = marks.current.get(look); if (mark) mark.style.transform = `translate(${x}px, ${foot}px)`; };
+    made.onMove = (look, x, foot) => { const mark = marks.current.get(look); if (mark) { mark.style.transform = `translate(${x}px, ${foot}px)`; mark.style.setProperty('--x', `${x}px`); } };
     made.onEvents = (match, events) => sound.hear(match, events, []);
     made.onToot = (toot) => sound.toot(toot, 1);
     return () => { lounge.current = null; made.dispose(); };
@@ -333,7 +333,7 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
               return (
                 <button
                   key={`free${at}`} type="button" className="cz-vacant" data-spot={at} data-shut={at >= room.max || undefined} data-aim={held?.to === at || undefined} data-team={team || undefined} aria-label={`${at + 1}번 자리에 연습 상대 부르기`}
-                  style={{ left: `${left * 100}%`, top: `${foot * 100}%`, '--who': colorOf(at) } as CSSProperties}
+                  style={{ left: `${left * 100}%`, top: `${foot * 100}%`, '--x': `calc(var(--wide) * ${left})`, '--who': colorOf(at) } as CSSProperties}
                   onPointerEnter={() => setVacant(at)} onPointerLeave={() => setVacant(null)} onFocus={() => setVacant(at)} onBlur={() => setVacant(null)} onClick={() => invite(at)}
                 ><Plus size={16} aria-hidden="true" />{hire && vacant === at && <span className="cz-tag">{hire.name} 부르기</span>}</button>
               );
@@ -351,23 +351,25 @@ export function CrazyRoomScreen({ room, change: send, artOf, air, back, prefs, o
         </div>
 
         <aside className="cz-east" aria-label="고르기">
-          <div className="cz-rows">
-            <Choice label="방식" options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
-            {!boss && <Choice label="승패" options={GOALS} value={room.goal} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
-            {timed
-              ? <Choice key="time" label="시간" options={MINUTES} value={room.minutes} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />
-              : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
-            <Choice label="빠르기" options={PACES} value={room.pace} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
-            <Choice label={boss ? '성깔' : '연습 상대'} options={boss ? TEMPERS : SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
+          <div className="cz-picked">
+            <div className="cz-rows">
+              <Choice label="방식" options={MODES} value={room.mode} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
+              {!boss && <Choice label="승패" options={GOALS} value={room.goal} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
+              {timed
+                ? <Choice key="time" label="시간" options={MINUTES} value={room.minutes} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />
+                : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
+              <Choice label="빠르기" options={PACES} value={room.pace} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
+              <Choice label={boss ? '성깔' : '연습 상대'} options={boss ? TEMPERS : SKILLS} value={room.skill} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
+            </div>
+            <div className="cz-rows">
+              <Choice label="사람" options={HANDS} value={mine.length as 1 | 2} onPick={(hands) => { if (hands === 2) change({ type: 'guest' }); else if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); }} onHint={setHint} />
+              {mine.length > 1 && <Choice label="누구 것" options={mine.map((at, id) => ({ id, name: room.seats[at]!.name }))} value={pad} onPick={(id) => setOwner(id)} />}
+              <Choice label="비상용" options={KIT_PICKS} value={kit} onPick={(id) => change({ type: 'kit', at: own, kit: id })} onHint={setHint} />
+              <Choice label="방귀 색" options={team ? TEAM_HUES : HUES} value={style.hue} onPick={(id) => dress({ hue: id })} onHint={setHint} />
+              <Choice label="방귀 소리" options={TOOTS} value={style.toot} onPick={(id) => dress({ toot: id })} onHint={setHint} />
+            </div>
+            <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
           </div>
-          <div className="cz-rows">
-            <Choice label="사람" options={HANDS} value={mine.length as 1 | 2} onPick={(hands) => { if (hands === 2) change({ type: 'guest' }); else if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); }} onHint={setHint} />
-            {mine.length > 1 && <Choice label="누구 것" options={mine.map((at, id) => ({ id, name: room.seats[at]!.name }))} value={pad} onPick={(id) => setOwner(id)} />}
-            <Choice label="비상용" options={KIT_PICKS} value={kit} onPick={(id) => change({ type: 'kit', at: own, kit: id })} onHint={setHint} />
-            <Choice label="방귀 색" options={team ? TEAM_HUES : HUES} value={style.hue} onPick={(id) => dress({ hue: id })} onHint={setHint} />
-            <Choice label="방귀 소리" options={TOOTS} value={style.toot} onPick={(id) => dress({ toot: id })} onHint={setHint} />
-          </div>
-          <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
           <span className="cz-spring" />
           <KeyHelp names={mine.map((at) => room.seats[at]!.name)} />
           <p className="cz-status" role="status" data-stop={blocked ? true : undefined}>{status}</p>

@@ -20,7 +20,7 @@ export function CrazyAirLayer({ reduce, onAir }: { reduce: boolean; onAir(air: C
     const leave = () => { before = null; };
     const fit = () => air.resize(host.clientWidth, host.clientHeight), watch = new ResizeObserver(fit);
     const loop = (now: number) => { handle = requestAnimationFrame(loop); air.frame(now); };
-    fit(); watch.observe(host);
+    fit(); watch.observe(host, { box: 'device-pixel-content-box' }); // 창의 크기가 그대로여도 배율이 다른 모니터로 가면 다시 맞춘다
     host.addEventListener('pointermove', move); host.addEventListener('pointerdown', press); host.addEventListener('pointerleave', leave);
     handle = requestAnimationFrame(loop);
     onAir(air);

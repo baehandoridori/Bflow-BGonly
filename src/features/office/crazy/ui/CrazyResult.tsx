@@ -36,8 +36,8 @@ export function CrazyResult({ match, looks, mine, onRoom, onAgain }: CrazyResult
   return (
     <div className="cz-cover" data-result={tone}>
       <div className="cz-card cz-result" role="dialog" aria-label="판이 끝났어요" tabIndex={-1} ref={card}>
-        {giant && <div className="cz-stand cz-giant" aria-hidden="true"><span><CrazyPixels px={giant} /></span></div>}
-        {winners.length > 0 && <div className="cz-stand" aria-hidden="true">{winners.map((p) => <span key={p.seat}><CrazyPixels px={officeArtShown(looks[p.seat].art).D} /></span>)}</div>}
+        {giant && <div className="cz-stand cz-giant" aria-hidden="true"><span><CrazyPixels px={giant} up={6} /></span></div>}
+        {winners.length > 0 && <div className="cz-stand" aria-hidden="true">{winners.map((p) => <span key={p.seat}><CrazyPixels px={officeArtShown(looks[p.seat].art).D} up={8} /></span>)}</div>}
         <h2>{title}</h2>
         <p className="cz-note">{sub}</p>
         {awards.length > 0 && (

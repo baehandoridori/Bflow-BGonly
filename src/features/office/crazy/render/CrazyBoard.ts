@@ -52,6 +52,18 @@ export function boardLayout(angle: CrazyAngle, size: CrazySize): { w: number; h:
   return { w: LEFT * 2 + size.w * CRAZY_CELL, h: TOP + size.h * cellH + BOTTOM, left: LEFT, top: TOP, cellH };
 }
 
+type Sheet = { readonly w: number; readonly h: number };
+/** 놀이판을 칸(css 점)에 꽉 채운 크기. ratio 는 화면의 배율이고, 화면의 점으로 세면 늘 정수다. */
+export function boardFit(roomW: number, roomH: number, { w, h }: Sheet, ratio: number): { width: number; height: number } {
+  const wide = Math.floor(Math.min(roomW, (roomH * w) / h) * ratio);
+  return { width: wide / ratio, height: Math.round((wide * h) / w) / ratio };
+}
+/** 폭이 width(css 점)인 판의 도트 하나가 차지하는 화면의 점(scale)과, 그 크기로 줄이기 전에 도트를 키워 둘 정수배(up). */
+export function boardSheet(width: number, { w }: Sheet, ratio: number): { scale: number; up: number } {
+  const scale = Math.round(width * ratio) / w;
+  return { scale, up: Number.isInteger(scale) ? scale : Math.min(5, Math.ceil(scale)) };
+}
+
 /** 앞(아래) 칸에 블록이 서 있어 가려지는 자리인지. 그런 자리의 사람 · 풍선 · 아이템은 블록 너머로 비쳐 보인다. */
 export function hiddenBehind(match: CrazyMatch, x: number, z: number): boolean {
   const cx = Math.round(x), cz = Math.round(z) + 1;
@@ -98,6 +110,10 @@ export function balloonShape(b: Pick<CrazyBalloon, 'from' | 'at'>, now: number):
 
 /** 이름표의 위 끝(도트). lift 는 이름표의 아래 끝이 발에서 얼마나 위인지. 맨 윗줄에서도 판 안에 다 들어온다. */
 export const tagTop = (foot: number, lift: number, tall: number): number => Math.max(0, foot - lift - tall);
+/** 이름표의 왼쪽 끝. 판의 양 끝에 서 있어도 판 안에 다 들어온다. */
+export const tagLeft = (center: number, wide: number, board: number): number => Math.max(1, Math.min(board - wide - 1, center - wide / 2));
+/** 이름표 글자의 크기(도트). dot 은 도트 하나가 차지하는 화면의 점: 판이 작게 보이면 글자만은 화면에서 읽을 만하게 키운다. */
+export const tagFont = (mine: boolean, dot: number): number => Math.max(mine ? 7.4 : 6.5, Math.min(14, (mine ? 11.5 : 10.5) / dot));
 
 /** 창문마다 서 있는 사람의 자리 번호: 아주 진 사람과, 잠깐 떠나 다시 나올 때를 기다리는 사람. */
 export function windowSeats(match: CrazyMatch): number[][] {
@@ -252,8 +268,13 @@ export class CrazyBoard {
   private floors: Record<'bushes' | 'toilets', readonly HTMLCanvasElement[]> & { belts: readonly (readonly HTMLCanvasElement[])[] } = { belts: [], bushes: [], toilets: [] };
   /** 움직이는 바닥의 칸: 벨트(dir 과 테두리가 있는 쪽)와 변기(dir 0). */
   private moving: readonly { cell: number; dir: number; sides: number }[] = [];
-  /** 화면의 그림판은 도트 그림판의 몇 배인지. */
+  /** 도트 하나가 차지하는 화면의 점(소수일 수 있다)과, 도트를 먼저 키워 두는 정수배. */
   private scale = 2;
+  private up = 2;
+  /** 도트를 up 배로 키운 그림판. scale 이 정수면 바로 키우면 되므로 없다. */
+  private big: CanvasRenderingContext2D | null = null;
+  /** 도트 하나가 차지하는 css 점. */
+  private dot = 2;
   private readonly labels = new Map<string, HTMLCanvasElement>();
   /** 앞 틱의 자리 · 미끄러지는 블록 · 튀어나온 아이템. */
   private before: { x: number; z: number }[] = [];
@@ -295,17 +316,26 @@ export class CrazyBoard {
     const { w, h, cellH } = this.layout;
     this.low = sheet(w, h); this.fog = sheet(this.size.w * CRAZY_CELL, this.size.h * cellH);
     this.map = null;
-    this.fit(this.scale);
+    this.fit(this.scale, this.up);
   }
 
-  /** 화면에 보이는 폭(css 점)에 맞춰 그림판의 배수를 고른다. 도트는 정수배로 키우고, 나머지는 화면이 부드럽게 줄인다. */
-  resize(width: number, ratio: number): void { this.fit(Math.min(5, Math.max(2, Math.ceil((width * ratio) / this.layout.w)))); }
+  /**
+   * 화면에 보이는 폭(css 점)과 화면의 배율에 그림판을 맞춘다. 그림판의 점과 화면의 점이 하나씩 맞으므로 글자가 또렷하고, 도트는 정수배로 키웠다가 그 크기로
+   * 부드럽게 줄여 어느 배율에서도 고르다(그대로 늘리면 어떤 도트는 한 점, 어떤 도트는 두 점이 된다).
+   */
+  resize(width: number, ratio: number): void {
+    const dot = width / this.layout.w, { scale, up } = boardSheet(width, this.layout, ratio);
+    if (dot !== this.dot) { this.dot = dot; this.labels.clear(); }
+    this.fit(scale, up);
+  }
 
-  private fit(scale: number): void {
-    const { w, h } = this.layout, { canvas } = this.out;
+  private fit(scale: number, up: number): void {
+    const { w, h } = this.layout, { canvas } = this.out, wide = Math.round(w * scale), tall = Math.round(h * scale);
     if (this.scale !== scale) this.labels.clear();
-    this.scale = scale;
-    if (canvas.width !== w * scale || canvas.height !== h * scale) { canvas.width = w * scale; canvas.height = h * scale; }
+    this.scale = scale; this.up = up;
+    if (canvas.width !== wide || canvas.height !== tall) { canvas.width = wide; canvas.height = tall; }
+    if (up === scale) this.big = null;
+    else if (this.big?.canvas.width !== w * up || this.big.canvas.height !== h * up) { this.big = sheet(w * up, h * up); this.big.globalCompositeOperation = 'copy'; }
   }
 
   /** 판을 새로 시작한다. */
@@ -939,18 +969,19 @@ export class CrazyBoard {
 
   /** 도트 그림판을 화면으로 키워 옮기고, 이름과 말을 쓴다. */
   private present(match: CrazyMatch, people: readonly Shown[], now: number, reduce: boolean): void {
-    const { out, low, scale } = this, [dx, dy] = reduce ? [0, 0] : this.fx.offset(now);
-    out.imageSmoothingEnabled = false;
+    const { out, low, big, scale } = this, [dx, dy] = reduce ? [0, 0] : this.fx.offset(now);
+    big?.drawImage(low.canvas, 0, 0, big.canvas.width, big.canvas.height);
+    out.imageSmoothingEnabled = big !== null;
     out.clearRect(0, 0, out.canvas.width, out.canvas.height);
-    out.drawImage(low.canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
+    out.drawImage((big ?? low).canvas, dx * scale, dy * scale, low.canvas.width * scale, low.canvas.height * scale);
     const hushed = this.fx.hushed(now);
     if (this.tags) for (const { p, x, z, unseen } of people) {
       if (!onBoard(p) || unseen || hushed.includes(p.seat)) continue;
       const mine = this.mine.includes(p.seat), label = this.label(match, p, mine), top = tagTop(this.foot(z), tagLift(p), label.height / scale);
-      out.drawImage(label, Math.round((LEFT + x * CRAZY_CELL + 16 + dx) * scale - label.width / 2), Math.round((top + dy) * scale));
+      out.drawImage(label, Math.round(tagLeft((LEFT + x * CRAZY_CELL + 16 + dx) * scale, label.width, this.layout.w * scale)), Math.round((top + dy) * scale));
     }
     out.textAlign = 'center'; out.textBaseline = 'middle'; out.lineJoin = 'round';
-    out.font = `700 ${Math.round(8.4 * scale)}px ${FONT}`;
+    out.font = `700 ${Math.round(Math.max(8.4, 11.5 / this.dot) * scale)}px ${FONT}`;
     for (const word of this.fx.spoken(now)) {
       const t = (now - word.born) / WORD_LIFE, x = (word.x + dx) * scale, y = (Math.max(7, word.y - (reduce ? 8 : 4 + 14 * (1 - (1 - t) ** 3))) + dy) * scale;
       out.globalAlpha = Math.min(1, (1 - t) * 3);
@@ -967,7 +998,7 @@ export class CrazyBoard {
   private label(match: CrazyMatch, p: CrazyPlayer, mine: boolean): HTMLCanvasElement {
     const color = crazyColor(match, p), key = `${p.seat}|${mine}|${color}`, kept = this.labels.get(key);
     if (kept) return kept;
-    const k = this.scale, team = match.mode === 'team', size = Math.round((mine ? 7.4 : 6.5) * k), dot = team ? 0 : Math.round(2 * k), g = sheet(1, 1), text = this.people[p.seat].name, font = `${mine ? 700 : 600} ${size}px ${FONT}`;
+    const k = this.scale, team = match.mode === 'team', size = Math.round(tagFont(mine, this.dot) * k), dot = team ? 0 : Math.round(2 * k), g = sheet(1, 1), text = this.people[p.seat].name, font = `${mine ? 700 : 600} ${size}px ${FONT}`;
     g.font = font;
     const words = Math.ceil(g.measureText(text).width), gap = dot && Math.round(1.8 * k), w = words + dot * 2 + gap + Math.round(6 * k), tall = Math.round(size * 1.5), mid = w / 2, back = mine && !team ? '#f4f4f8' : team ? color : 'rgba(26,29,39,.88)';
     g.canvas.width = w; g.canvas.height = tall + (mine ? Math.round(3.4 * k) : 0);

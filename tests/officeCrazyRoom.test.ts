@@ -288,6 +288,19 @@ test('방: 여덟 자리와 고르는 것 · 채팅 · 준비가 있고, 바로 
   for (const word of ['방귀가 조여 오기까지', '내 아이템', '길이', '풍선', '속도', '안전화', '장갑', '탈것', '빈손', '규칙 조절판', '방으로']) assert.ok(play.includes(word), word);
 });
 
+test('낮은 창에서 굴러가는 것은 고르는 줄뿐이다: 안내 한 줄과 준비 단추는 그 밖에 남아 늘 보인다', () => {
+  const room = renderToStaticMarkup(React.createElement(CrazyGame, { order: { title: '점심 내기', max: 4, quick: false }, me: { name: '한솔' }, onExit: noop }));
+  const [, rolls, stays] = /class="cz-picked">(.*?)<\/div><span class="cz-spring">(.*)/s.exec(room.split('<aside')[1])!;
+  for (const word of ['방식', '승패', '목숨', '빠르기', '연습 상대', '사람', '비상용', '방귀 색', '방귀 소리']) assert.ok(rolls.includes(`aria-label="${word}"`), word);
+  assert.doesNotMatch(rolls, /cz-tank|cz-status/);
+  assert.match(stays, /class="cz-status".*class="cz-tank"/s);
+});
+
+test('판과 아이템 그림을 도트째로 늘리지 않는다: 배율 125 · 175%에서 글자가 깨지고 도트의 크기가 들쭉날쭉해진다', () => {
+  const css = readFileSync('src/features/office/crazy/ui/crazy.css', 'utf8');
+  for (const [rule] of css.matchAll(/[^{}]*\{[^{}]*image-rendering[^{}]*\}/g)) assert.doesNotMatch(rule, /cz-frame|cz-pixels|cz-icon|cz-face|cz-swatch|cz-stand/);
+});
+
 test('판의 사람 목록: 목숨이 여럿이면 남은 목숨이, 점수전이면 점수와 남은 시간이 보인다', () => {
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리', '가스과장', '트림주임'].map((name) => ({ name, art }));
   const show = (goal?: CrazyGoal) => renderToStaticMarkup(React.createElement(CrazyPlay, {
@@ -313,6 +326,18 @@ test('내 아이템: 비상용 칸에 산데비스탄이 있으면 무엇이 되
   assert.match(play, /<small>산데비스탄<\/small>/);
 });
 
+test('둘이 할 때의 아이템 칸은 좁으므로 비상용의 이름을 짧게 적는다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '옆 사람'].map((name) => ({ name, art }));
+  const show = (mine: number[]) => renderToStaticMarkup(React.createElement(CrazyPlay, {
+    setup: { seed: 1, mode: 'solo', map: 'office', tune: { ...CRAZY_TUNE }, players: looks.map((_, spot) => ({ team: spot, kit: 'mask', spot })) },
+    looks, mine, air: null, known: new Set<number>(), skill: 1, onSkill: noop, prefs: CRAZY_PREFS, onPrefs: noop, onLeave: noop, onDone: noop,
+  }));
+  assert.match(show([0]), /<small>마스크, 저절로 써요<\/small>/);
+  assert.equal(show([0, 1]).match(/<small>마스크<\/small>/g)!.length, 2);
+  assert.match(show([0, 1]), /<section class="cz-screen cz-play"[^>]*data-pair/);
+  assert.doesNotMatch(show([0]), /data-pair/);
+});
+
 test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지면 잠들지 않은 거대 명훈카와가 앉는다', () => {
   const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), looks = ['한솔', '뿡대리'].map((name) => ({ name, art }));
   const standing = (winner: number) => {
@@ -321,8 +346,8 @@ test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지�
     const html = renderToStaticMarkup(React.createElement(CrazyResult, { match, looks, mine: [0], onRoom: noop, onAgain: noop }));
     return [...(html.split('cz-stand')[1] ?? '').split('<h2>')[0].matchAll(/width="(\d+)" height="(\d+)"/g)].map((found) => `${found[1]}x${found[2]}`);
   };
-  assert.deepEqual(standing(0), ['32x48', '32x48']);
-  assert.deepEqual(standing(1), ['96x108']);
+  assert.deepEqual(standing(0), ['256x384', '256x384']); // 32×48 도트를 여덟 배로
+  assert.deepEqual(standing(1), ['576x648']); // 96×108 도트를 여섯 배로
 });
 
 test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {

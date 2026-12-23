@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { airDot } from '../src/features/office/crazy/render/crazyAir.ts';
 import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import { CpuGas } from '../src/features/office/crazy/render/gasCpu.ts';
 import { CRAZY_HUES } from '../src/features/office/crazy/crazyStyles.ts';
@@ -166,4 +167,13 @@ test('색 견본: 그 색의 방귀를 한 줌 떠 놓은 것이라, 제 색표�
   for (const hue of [0, 1, 2, 3]) assert.deepEqual([...seen[hue]].sort(), GAS_TABLE[hue].map(String).sort(), String(hue));
   const bands = GAS_TABLE.slice(-BANDS).filter((tones) => tones.some((tone) => seen[RAINBOW].has(String(tone))));
   assert.ok(bands.length >= 6, String(bands.length));
+});
+
+test('화면의 공기: 도트 하나가 어느 배율에서도 화면의 점 몇 개에 딱 맞고, 크기는 어디서나 비슷하다', () => {
+  for (const ratio of [1, 1.1, 1.25, 1.5, 1.75, 2, 2.25, 3]) {
+    const dot = airDot(ratio), points = dot * ratio;
+    assert.ok(Math.abs(points - Math.round(points)) < 1e-9, `${ratio}배: 도트 하나가 화면의 점 ${points}개`);
+    assert.ok(dot >= 1.75 && dot <= 2.5, `${ratio}배: ${dot}`);
+  }
+  assert.equal(airDot(1), 2);
 });

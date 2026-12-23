@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { balloonShape, boardLayout, floorMarks, hiddenBehind, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { balloonShape, boardFit, boardLayout, boardSheet, floorMarks, hiddenBehind, tagFont, tagLeft, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
 import { BalloonPath, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
 import { GHOST_STEPS, SandeTrail, SpeedTrail, Thrust, ghostKeeps, ghostStep, sandeGlow } from '../src/features/office/crazy/render/crazyTrails.ts';
@@ -101,6 +101,30 @@ test('진 사람은 자기 창문에 서고, 방구를 뀌려 하면 그 줄이 
 test('이름표는 맨 윗줄에서 탈것을 타고 있어도 판 위로 잘리지 않는다', () => {
   assert.equal(tagTop(200, 47, 19), 134);
   assert.equal(tagTop(73, 62, 19), 0);
+});
+
+test('놀이판은 어느 배율 · 어느 창에서도 칸에 꽉 차고, 그림판의 점과 화면의 점이 하나씩 맞는다', () => {
+  for (const ratio of [1, 1.25, 1.5, 1.75, 2, 2.25]) for (const [w, h] of [[1402, 914], [811, 698.4], [642, 554], [377, 301], [2560, 2064]]) for (const map of ['office', 'roof'] as const) for (const angle of ['a', 'b'] as const) {
+    const layout = boardLayout(angle, CRAZY_MAPS[map]), { width, height } = boardFit(w, h, layout, ratio), { scale, up } = boardSheet(width, layout, ratio), where = `${ratio * 100}% ${w}x${h} ${map} ${angle}`;
+    assert.ok(width <= w && height <= h + 1, `${where}: 칸을 넘는다`);
+    assert.ok(w - width < 1.01 || h - height < 2, `${where}: 칸이 남는다`);
+    assert.ok(Math.abs(width * ratio - Math.round(width * ratio)) < 1e-6 && Math.abs(height * ratio - Math.round(height * ratio)) < 1e-6, `${where}: 화면의 점에 걸친다`);
+    assert.equal(Math.round(layout.w * scale), Math.round(width * ratio), where);
+    assert.ok(Number.isInteger(up) && up >= Math.min(5, scale - 1e-6), `${where}: ${scale}배로 보일 도트를 ${up}배로 키워 둔다`);
+  }
+});
+
+test('판의 왼쪽 · 오른쪽 끝에 선 사람의 이름표도 판 안에 다 들어온다', () => {
+  assert.equal(tagLeft(300, 60, 624), 270);
+  assert.equal(tagLeft(24, 60, 624), 1);
+  assert.equal(tagLeft(610, 60, 624), 563);
+});
+
+test('이름표의 글자: 창이 작거나 맵이 커서 판이 작게 보여도 화면에서 읽을 만한 크기를 지킨다', () => {
+  assert.equal(tagFont(true, 2), 7.4); assert.equal(tagFont(false, 2), 6.5);
+  for (const mine of [true, false]) for (const k of [0.9, 1.03, 1.3, 1.5]) assert.ok(tagFont(mine, k) * k >= 10, `도트 하나가 ${k}점인 판에서 ${(tagFont(mine, k) * k).toFixed(1)}점`);
+  assert.ok(tagFont(true, 1) > tagFont(false, 1), '내 이름이 더 크다');
+  assert.ok(tagFont(true, 0.3) <= 14, '아주 작은 판에서도 이름표가 판을 덮지 않는다');
 });
 
 test('맨 윗줄에서는 떠오르는 말이 이름을 가리므로, 말이 떠 있는 동안 그 사람의 이름을 뺀다', () => {

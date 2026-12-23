@@ -20,10 +20,10 @@ const SPELLS: Readonly<Record<CrazySpell['kind'], { art: CrazyArtKey; name: stri
   leak: { art: 'egg', name: CRAZY_CURSES[CURSE.leak].short, about: CRAZY_CURSES[CURSE.leak].about, bad: true },
   clog: { art: 'egg', name: CRAZY_CURSES[CURSE.clog].short, about: CRAZY_CURSES[CURSE.clog].about, bad: true },
 };
-/** 비상용 칸에 남아 있는 것. */
-const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; title(key: string): string }>>> = {
+/** 비상용 칸에 남아 있는 것. more 는 넓은 칸(혼자 할 때)에만 이어 적는다. */
+const SPARES: Readonly<Partial<Record<CrazyKit, { art: CrazyArtKey; name: string; more?: string; title(key: string): string }>>> = {
   spray: { art: 'spray', name: '방향제', title: (key) => `갇혔을 때 ${key} 를 눌러요` },
-  mask: { art: 'mask', name: '마스크, 저절로 써요', title: () => '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요' },
+  mask: { art: 'mask', name: '마스크', more: ', 저절로 써요', title: () => '처음 닿은 방귀를 저절로 막아요. 쓰고 있는 동안은 숨이 차서 조금 느려요' },
   sande: { art: 'sande', name: '산데비스탄', title: (key) => `${key} 를 누르면 3초 동안 남들만 느려져요` },
 };
 
@@ -74,7 +74,7 @@ export function CrazyBag({ one, keys, name, color }: { one: CrazyMine; keys: Cra
       <div className="cz-hand" title={spare?.title(keys.use) ?? '비상용이 없어요'}>
         <KeyCap name={keys.use} />
         <ol><li data-next={ready || undefined}>{spare && <Art name={spare.art} value={1} />}</li></ol>
-        <small>{spare?.name ?? '비상용 없음'}</small>
+        <small>{spare ? spare.name + (name === null && spare.more || '') : '비상용 없음'}</small>
       </div>
       {spells.length > 0 && (
         <ul className="cz-spells">

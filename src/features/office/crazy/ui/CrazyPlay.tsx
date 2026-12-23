@@ -185,10 +185,12 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   const people = mine.length, colorOf = (seat: number) => { const { team: side, spot = seat } = setup.players[seat]; return team ? CRAZY_TEAM_COLORS[side] : CRAZY_SEAT_COLORS[spot]; };
   const keys = <KeyHelp names={mine.map((seat) => names[seat])} />, taught = lesson === null ? null : CRAZY_ITEMS.get(lesson)!;
   return (
-    <section className="cz-screen cz-play" data-tuner={panel || undefined} data-over={over ? true : undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
+    <section className="cz-screen cz-play" data-pair={people > 1 || undefined} data-tuner={panel || undefined} data-over={over ? true : undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
       <div className="cz-west">
-        <button type="button" className="cz-quiet" onClick={onLeave}><ArrowLeft size={15} aria-hidden="true" />방으로</button>
-        <div className="cz-clock" data-hurry={hud.clock.hurry || undefined}><span>{hud.clock.label}</span>{hud.clock.time && <b>{hud.clock.time}</b>}</div>
+        <div className="cz-head">
+          <button type="button" className="cz-quiet" onClick={onLeave}><ArrowLeft size={15} aria-hidden="true" />방으로</button>
+          <div className="cz-clock" data-hurry={hud.clock.hurry || undefined}><span>{hud.clock.label}</span>{hud.clock.time && <b>{hud.clock.time}</b>}</div>
+        </div>
         {hud.boss && (
           <section className="cz-plate cz-nap" data-mood={hud.boss.mood} style={{ '--part': hud.boss.part } as CSSProperties}>
             <h3>거대 명훈카와<small>{MOOD_WORD[hud.boss.mood]}</small></h3>
