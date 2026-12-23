@@ -2216,6 +2216,7 @@ export class OfficeStage {
     this.say('뿡~');
     this.wake();
     this.options.onDeed?.({ v: 1, k: 'f', x: fart.x, z: fart.z, d: fart.dir, h: fart.color });
+    this.cat?.smell(fart);
     return true;
   }
 
@@ -5346,9 +5347,9 @@ export class OfficeStage {
       shows: (x, z) => scene.spaceShows(x, z), doorsBy: (at) => scene.doorsBy(at),
       self: () => {
         const { seatId } = this, id = seatId?.split('#')[0], kind = id && this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind;
-        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, ready: this.catReady() };
+        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, plays: this.plays, ready: this.catReady() };
       },
-      others: () => this.people?.spots() ?? [],
+      others: () => this.people?.spots() ?? [], gym: (id) => !!this.lab?.using(id), alarm: () => !!this.lab?.alarm,
       owner: (u) => u === OFFICE_OWNER_USER_ID, slow: () => this.livePace !== 'normal',
       send: (deed) => this.options.onDeed?.({ v: 1, ...deed }),
       things: (desk) => this.catThings(desk), floor: () => this.things.floor(),
@@ -5364,11 +5365,12 @@ export class OfficeStage {
       view: () => {
         const { elements: e } = this.camera.matrixWorld, { light, catSky: tone } = this, sun = this.terraceState.tlSun.value, tint = this.terraceState.tlSunColor.value;
         const sky: CatSky | null = tone && this.terraceOutside() ? { n: tone.n, dusk: tone.dusk, over: tone.over, sun: sun.w, sunColor: [tint.x, tint.y, tint.z] } : null;
-        return { yaw: this.shotYaw, flat: Math.hypot(e[4], e[6]) / OFFICE_CAT_FLAT, dim: light && this.lightMode !== 'off' ? light.dimLevel : 1, sky };
+        return { yaw: this.shotYaw, flat: Math.hypot(e[4], e[6]) / OFFICE_CAT_FLAT, dim: light && this.lightMode !== 'off' ? light.dimLevel : 1, sky, beam: !!this.options.terracePreview && readWeather().enabled && readWeather().blind !== 2 };
       },
       tank: (id) => this.deco.getState().deco.layout.props.find((prop) => prop.id === id) ?? null,
       swimmer: (n) => this.tankGlass?.swimmer(n) ?? null,
       reduce: () => this.reduce, calm: () => this.pace.maxFps !== undefined || this.open !== null, free: () => this.catFree(),
+      onScreen: () => this.catShows() && !this.clubActive,
       far: (at) => (officeSameRoom(this.grid, walker, at) ? Math.hypot(at.x - walker.x, at.z - walker.z) : Infinity),
       facing: (at) => { const dx = at.x - walker.x, dz = at.z - walker.z, far = Math.hypot(dx, dz), ahead = OFFICE_FACING_STEP[walker.dir]; return far < 0.45 || (dx * ahead.x + dz * ahead.z) / far >= 0.5; },
       face: (at) => { if (!this.seatId && !officeWalkerBusy(walker) && Math.hypot(at.x - walker.x, at.z - walker.z) > 0.1) { walker.dir = officeFacingFrom(at.x - walker.x, at.z - walker.z); this.wake(); } },
@@ -5406,10 +5408,10 @@ export class OfficeStage {
   private syncCat(): void {
     const { cat } = this, { edit, deco: { layout } } = this.deco.getState(), weather = readWeather();
     if (!cat || edit.on) return;
-    const shy = layout.props.flatMap(({ seat }) => (seat?.owner && (seat.owner === this.myId ? !this.plays : this.people?.refuses(seat.owner)) ? [seat.owner] : [])), key = [weather.mode, ...shy].join('|');
+    const shy = layout.props.flatMap(({ seat }) => (seat?.owner && (seat.owner === this.myId ? !this.plays : this.people?.refuses(seat.owner)) ? [seat.owner] : [])), clock = weather.live ? null : weather.minutes, key = [weather.mode, clock, ...shy].join('|');
     if (this.catFrom?.layout === layout && this.catFrom.key === key) return;
     this.catFrom = { layout, key };
-    cat.setLand(buildCatLand(layout, new Set(shy)), (at) => { const { mode } = readWeather(); return mode === 'auto' ? terraceSkyAt(at) : mode; });
+    cat.setLand(buildCatLand(layout, new Set(shy)), (at) => { const { mode } = readWeather(); return mode === 'auto' ? terraceSkyAt(at) : mode; }, clock);
   }
 
   /** 그 책상에 지금 올라가 있는 소품들과 세계의 자리(고양이가 칠 수 있는 것). */
@@ -5438,6 +5440,8 @@ export class OfficeStage {
   /** 수첩에서: 고양이 곁으로 걸어간다 · 떨어뜨린 것을 모두 제자리로 · 조절판을 바꾼다(주인). */
   visitCat(): void { this.cat?.visit(); }
   tidyCat(): void { this.cat?.tidy(); }
+  /** 수첩에서 소리를 켰다: 고양이가 짧게 대답한다. */
+  chirpCat(): void { this.cat?.chirp(); }
   tuneCat(tune: OfficeCatTune): void { this.cat?.retune(tune); }
   /** 마우스가 이름표 위에 있다(떠났다). */
   holdCatTag(over: boolean): void { this.cat?.holdTag(over); }

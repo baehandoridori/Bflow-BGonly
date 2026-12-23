@@ -8,6 +8,7 @@ import { CAT_STEP } from '../catLand.ts';
 import type { CatDir } from '../catLand.ts';
 import { catClamp, catSoft } from '../catDice.ts';
 import { catAsleep } from '../catPlan.ts';
+import type { CatSinging } from '../sound/catCries.ts';
 import { catFrameOf, catScreenDir } from './catFrames.ts';
 import type { CatFrame } from './catFrames.ts';
 
@@ -18,6 +19,8 @@ export interface CatSense {
   fish: { side: number; up: number; close: boolean } | null;
   /** 이름을 불리거나 자다가 쓰다듬어져 귀가 까딱한 지(초). 아니면 null. */
   twitch: number | null;
+  /** 울고 있으면 그 입과 눈. */
+  sing: CatSinging | null;
   /** 품에 있으면 안은 사람이 화면에서 보는 쪽(0 앞 · 2 오른쪽 · 4 뒤 · 6 왼쪽). */
   held: CatDir | null;
   /** 움직임 '최소': 자세가 바뀔 때만 그림이 바뀐다. */
@@ -96,6 +99,7 @@ export function catPose(shown: CatShown, sense: CatSense): CatPosed {
     } else if (step.watch === 'window' && move === 'gaze') opts = { ...opts, side: Math.sin(since * 0.45) * 0.3, up: 0.3 + Math.sin(since * 0.9) * 0.08 };
   }
   if (sense.twitch !== null && sense.twitch < CAT_TWITCH) mod = { ...mod, ...flick(sense.twitch) };
+  if (sense.sing) { const { mouth, eyes } = sense.sing; opts = { ...opts, ...(mouth === 'w' ? {} : { mouth }), ...(eyes ? { eyes: { ...(opts.eyes as object | undefined), ...eyes } } : {}) }; }
 
   let time = t, pace = paceOf(shown);
   if (sense.reduce) {
