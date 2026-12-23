@@ -1,25 +1,30 @@
 /**
- * 계정별 캐릭터 동작. 프레임 번호는 0부터 세며, 그림은 수정하지 않고 교체한다.
+ * 캐릭터 동작의 편집과 재생. 프레임 번호는 0부터 세며, 그림은 수정하지 않고 교체한다.
  *
- * 되돌리기는 동작(슬롯)마다 따로 50단계다: 슬롯 통째를 참조로 기억한다(키 그림은 고치지 않고 갈아 끼우므로 복사하지 않는다).
- * 칸 · 방향을 옮겨도 기록은 남고, 켜고 끄기(체크 칸)는 기록하지 않는다. 저장은 늘 그렇듯 바뀐 뒤 180ms 에 한 번이다.
+ * 칸 줄(슬롯)의 차례는 domain/officeActs.ts 의 OFFICE_CLIPS 다(서 있기 · 동작 1~4 · 앉아 있기의 세 토막 · 앉아서 동작 1~4).
+ * 키 그림은 모두 넓은 그림(64×64 — domain/officeWide.ts)으로 든다. base 로 받는 캐릭터 그림은 32×48 그대로이고, 여기서 가운데 아래에 놓아 쓴다.
+ * 되돌리기는 칸 줄마다 따로 50단계다: 통째를 참조로 기억한다(키 그림은 고치지 않고 갈아 끼우므로 복사하지 않는다).
+ * 칸 · 방향을 옮겨도 기록은 남고, 켜고 끄기(체크 칸)는 기록하지 않는다.
  * 숨쉬기(automatic)는 지금 캐릭터 그림을 따라간다 — 캐릭터 그림은 한 획마다 같은 객체가 제자리에서 고쳐지므로 객체가 아니라 점으로 비교한다.
- * 옷을 갈아입으면(follow) 예시 그대로인 동작도 새 옷으로 다시 만든다. 저장 형식은 그대로다(숨쉬기 말고는 '따라가기' 표시를 적지 않는다 —
- * 옛 버전의 읽기는 슬롯 0 밖의 automatic 을 거절한다).
+ * 옷을 갈아입으면 예시 그대로인 동작도 새 옷으로 다시 만든다(officeRestyled — 부르는 쪽은 domain/officeActsBook.ts).
+ *
+ * 저장은 여기서 하지 않는다: 바뀔 때마다 keeper(domain/officeActsBook.ts — 옷마다의 문서)에 알린다.
+ * encode/decodeOfficeAnimation 은 옛 앱의 모양(앞의 다섯 · 32×48)이다 — 옛 저장본을 옮겨 올 때와 옛 앱에게 보낼 때만 쓴다.
  */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { createOfficePixels, mirrorOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
-import { OFFICE_FACINGS, OFFICE_SPRITE_H, OFFICE_SPRITE_W, officeDefaultArt } from './officeSprite.ts';
+import { OFFICE_CLIP, OFFICE_CLIPS, OFFICE_OLD_CLIPS, officeClipsOf } from './officeActs.ts';
+import type { OfficeSample } from './officeActs.ts';
+import { OFFICE_FACINGS, officeDefaultArt } from './officeSprite.ts';
 import type { OfficeArt } from './officeSprite.ts';
 import { packOfficeAnimationPixels, unpackOfficeAnimationPixels } from './officeAnimationCodec.ts';
-import { officeKitNoteEdit } from './officeKitEdits.ts';
+import { OFFICE_WIDE, isOfficeBody, isOfficeWide, officeNarrow, officeRise, officeSpills, officeTrimsTo, officeWideArt, officeWiden } from './officeWide.ts';
 
 export const OFFICE_ANIMATION_FPS = 12;
 export const OFFICE_ANIMATION_MAX = 48;
-export const OFFICE_ANIMATION_SLOTS = 5;
+/** 옛 앱의 동작이 이 PC 의 저장소에 있던 열쇠(옮겨 올 때 한 번 읽는다 — 지우지도 고치지도 않는다). */
 export const OFFICE_ANIMATION_STORAGE = 'bflow:office-animation:1';
-/** 그 계정의 동작이 이 PC 의 저장소에 있는 열쇠(selectAccount 와 같다 — 계정 맞추기 domain/officeKitLocal.ts 가 같은 것을 읽는다). */
 export const officeAnimationKey = (account: string) => OFFICE_ANIMATION_STORAGE + ':' + account;
 export type OfficeAnimationKind = 'hold' | 'key' | 'blank';
 /** 복사하지 않은 상태와 투명 키(null)를 구별한다. 고정된 픽셀은 도트 편집기의 클립보드와 공유하지 않는다. */
@@ -43,7 +48,7 @@ export interface OfficeAnimationState { slots: OfficeAnimationSlot[]; error: str
 export interface OfficeAnimationPlace { dir: OfficeFacing; frame: number }
 export const OFFICE_ANIMATION_UNDO_LIMIT = 50;
 interface AnimationStep { slot: OfficeAnimationSlot; at: OfficeAnimationPlace | null }
-const EMPTY = createOfficePixels(OFFICE_SPRITE_W, OFFICE_SPRITE_H);
+const EMPTY = createOfficePixels(OFFICE_WIDE, OFFICE_WIDE);
 const copy = (p: OfficePixels): OfficePixels => ({ w: p.w, h: p.h, data: p.data.slice() });
 const sameData = (a: ArrayLike<number>, b: ArrayLike<number>) => {
   if (a.length !== b.length) return false;
@@ -77,27 +82,30 @@ export function officeAnimationFixedArt(art: OfficeArt): OfficeArt {
 
 /** 동작 탭의 그림판 위에 놓이는 것(패널 머리 · 탭 · 켜기 · 예시 · 방향 · 시간 줄 · 알림 줄 · 도구 · 굵기)과 그림판 테두리의 높이(화면 점, 어림). */
 export const OFFICE_ANIMATION_BOARD_ABOVE = 600;
-/** 동작 탭 그림판의 가장 작은 크기: 32×48 그림의 점 하나가 5점(낮은 창에서 예전 버전이 쓰던 크기). */
-export const OFFICE_ANIMATION_BOARD_MIN = { w: 160, h: 240 } as const;
+/** 동작 탭 그림판의 가장 작은 크기: 64×64 그림의 점 하나가 4점. */
+export const OFFICE_ANIMATION_BOARD_MIN = { w: 256, h: 256 } as const;
 /**
- * 동작 탭의 그림판 크기: 패널이 주는 크기(board — 크게 보면 커진다)를 따르되, 사무실 화면이 낮으면(viewHeight) 그림판 위의 시간 줄 ·
- * 단추들을 뺀 높이까지 줄인다 — 창이 낮아도 패널을 내리지 않고 시간 줄과 그림판을 함께 본다. 가장 작아도 160×240(그보다 낮은 창에서는
+ * 동작 탭의 그림판 크기(정사각형 — 64×64 그림): 패널이 주는 크기(board — 크게 보면 커진다)를 따르되, 사무실 화면이 낮으면(viewHeight) 그림판 위의
+ * 시간 줄 · 단추들을 뺀 높이까지 줄인다 — 창이 낮아도 패널을 내리지 않고 시간 줄과 그림판을 함께 본다. 가장 작아도 256(그보다 낮은 창에서는
  * 패널을 내려 본다). 세로를 아직 모르면(0 · 틀린 값) 패널이 주는 그대로다. 창의 높이(innerHeight)가 아니라 사무실 화면의 높이를 본다.
  */
 export function officeAnimationBoard(board: { w: number; h: number }, viewHeight: number): { w: number; h: number } {
-  if (!Number.isFinite(viewHeight) || viewHeight <= 0) return board;
-  const room = Math.floor(viewHeight) - OFFICE_ANIMATION_BOARD_ABOVE;
-  if (room >= board.h) return board;
-  const h = Math.max(OFFICE_ANIMATION_BOARD_MIN.h, room);
-  return { w: Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(board.w, Math.round(h * 2 / 3))), h };
+  const full = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(board.w, board.h));
+  if (!Number.isFinite(viewHeight) || viewHeight <= 0) return { w: full, h: full };
+  const side = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(full, Math.floor(viewHeight) - OFFICE_ANIMATION_BOARD_ABOVE));
+  return { w: side, h: side };
 }
 
-const freshHistory = () => Array.from({ length: OFFICE_ANIMATION_SLOTS }, (): AnimationStep[] => []);
+const freshHistory = () => OFFICE_CLIPS.map((): AnimationStep[] => []);
+/** 받을 수 있는 그림: 넓은 그림, 또는 몸만 그린 32×48(가운데 아래에 놓는다). */
+const fits = (pixels: OfficePixels) => isOfficeWide(pixels) || isOfficeBody(pixels);
+const held = (pixels: OfficePixels) => (isOfficeWide(pixels) ? copy(pixels) : officeWiden(pixels));
 const frameOK = (i: number) => Number.isInteger(i) && i >= 0 && i < OFFICE_ANIMATION_MAX;
 const duration = (n: number) => Math.min(OFFICE_ANIMATION_MAX, Math.max(1, Math.round(n)));
 const freshTracks = () => ({ D: {}, U: {}, L: {}, R: {} }) as OfficeAnimationSlot['tracks'];
-const freshSlots = () => Array.from({ length: OFFICE_ANIMATION_SLOTS }, (_, i): OfficeAnimationSlot => ({
-  enabled: false, length: i === 0 ? 24 : 12, tracks: freshTracks(), automatic: i === 0,
+/** 아무것도 그리지 않은 처음의 칸 줄들: 모두 꺼져 있고, 서 있기는 지금 캐릭터를 따라가는 숨쉬기다. */
+export const officeFreshSlots = (): OfficeAnimationSlot[] => OFFICE_CLIPS.map(({ length }, i): OfficeAnimationSlot => ({
+  enabled: false, length, tracks: freshTracks(), automatic: i === 0,
 }));
 
 /** 이 프레임을 덮는 키 번호. -1이면 원래 캐릭터를 쓴다. */
@@ -107,7 +115,8 @@ export function officeAnimationExposure(track: OfficeAnimationTrack, frame: numb
 }
 
 const breathKeys = [0, 4, 8, 14, 18, 22];
-function motion(slot: number, base: OfficeArt): Pick<OfficeAnimationSlot, 'length' | 'tracks'> {
+/** 예시: 32×48 캐릭터 그림에서 만들어 넓은 그림에 놓는다(옛 앱이 만들던 것과 점까지 같다). */
+function motion(slot: OfficeSample, base: OfficeArt): Pick<OfficeAnimationSlot, 'length' | 'tracks'> {
   const tracks = freshTracks();
   const spin: OfficeFacing[] = ['D', 'L', 'U', 'R'];
   const keys = slot === 0 ? breathKeys : slot === 4 ? [0, 2, 4, 6, 8, 10] : Array.from({ length: 12 }, (_, t) => t);
@@ -118,7 +127,7 @@ function motion(slot: number, base: OfficeArt): Pick<OfficeAnimationSlot, 'lengt
     for (const [index, frame] of keys.entries()) {
       if (slot === 4) {
         const turn = [0, 1, 2, 3, 0, 0][index];
-        tracks[dir][frame] = copy(base[spin[(spin.indexOf(dir) + turn) % 4]]);
+        tracks[dir][frame] = officeWiden(base[spin[(spin.indexOf(dir) + turn) % 4]]);
         continue;
       }
       const lift = slot === 1 ? Math.min(top, [0, 0, 1, 3, 5, 6, 6, 5, 3, 1, 0, 0][index]) : 0;
@@ -137,20 +146,45 @@ function motion(slot: number, base: OfficeArt): Pick<OfficeAnimationSlot, 'lengt
         const from = sy * src.w + Math.max(0, -dx), to = y * src.w + Math.max(0, dx);
         out.data.set(src.data.subarray(from * 4, (from + src.w - Math.abs(dx)) * 4), to * 4);
       }
-      tracks[dir][frame] = out;
+      tracks[dir][frame] = officeWiden(out);
     }
   }
   return { length: slot === 0 ? 24 : 12, tracks };
 }
 
+/** 이 칸 줄에서 손으로 그린 방향들: 예시 그대로가 아닌 키가 있는 방향. 예시의 첫 칸은 늘 그때의 서 있는 그림이라 그것으로 예시를 다시 만들어 견준다. */
+function handDirs(index: number, slot: OfficeAnimationSlot): OfficeFacing[] {
+  if (slot.automatic) return [];
+  const dirs = OFFICE_FACINGS.filter((dir) => Object.keys(slot.tracks[dir]).length > 0), { sample } = OFFICE_CLIPS[index];
+  if (!dirs.length || sample === null) return dirs;
+  const then = sampleArt(slot);
+  if (!then) return dirs;
+  const was = motion(sample, then).tracks;
+  return dirs.filter((dir) => !slot.tracks[dir][0] || !sameTrack(slot.tracks[dir], was[dir]));
+}
+/** 첫 칸들로 되살린 그때의 서 있는 그림(첫 칸이 없는 방향은 빈 그림). 첫 칸이 몸 밖까지 그려져 있으면 예시가 아니다 — null. */
+function sampleArt(slot: OfficeAnimationSlot): OfficeArt | null {
+  const then = {} as OfficeArt;
+  for (const dir of OFFICE_FACINGS) {
+    const first = slot.tracks[dir][0] ?? EMPTY;
+    if (officeSpills(first)) return null;
+    then[dir] = officeNarrow(first);
+  }
+  return then;
+}
+/** 직접 그린 것이 있는 칸 줄의 번호들(손대지 않은 예시 · 저절로 만드는 숨쉬기는 세지 않는다). */
+export const officeHandDrawn = (slots: readonly OfficeAnimationSlot[]): number[] => slots.flatMap((slot, index) => (handDirs(index, slot).length ? [index] : []));
+
 // 한 그림을 여러 방향·프레임·슬롯에서 써도 한 번만 적는다. 일반 칸에는 그림을 저장하지 않는다.
-export function encodeOfficeAnimation(slots: readonly OfficeAnimationSlot[]): string {
+/** 옛 앱의 모양으로: 앞의 다섯 칸 줄만, 그림은 몸의 자리(32×48)만 잘라서. */
+export function encodeOfficeAnimation(all: readonly OfficeAnimationSlot[]): string {
+  const slots = all.slice(0, OFFICE_OLD_CLIPS);
   const images = new Map<string, number>();
   const clips = slots.map(slot => ({
     enabled: slot.enabled, length: slot.length, automatic: !!slot.automatic,
     tracks: OFFICE_FACINGS.map(dir => Object.entries(slot.tracks[dir]).map(([key, pixels]) => {
       if (!pixels) return [Number(key), -1];
-      const data = packOfficeAnimationPixels(pixels);
+      const data = packOfficeAnimationPixels(officeNarrow(pixels));
       if (!images.has(data)) images.set(data, images.size);
       return [Number(key), images.get(data)];
     })),
@@ -158,15 +192,16 @@ export function encodeOfficeAnimation(slots: readonly OfficeAnimationSlot[]): st
   return JSON.stringify({ version: 1, clips, images: [...images.keys()] });
 }
 
+/** 옛 앱의 모양을 읽는다(그림은 넓은 그림의 가운데 아래에 놓고, 옛 앱이 모르는 칸 줄은 빈 채로 둔다). */
 export function decodeOfficeAnimation(raw: string): OfficeAnimationSlot[] {
   const bad = () => new Error('애니메이션 파일의 형식이 맞지 않아요.');
   if (raw.length > 9_000_000) throw bad();
   const data = JSON.parse(raw);
-  if (!data || data.version !== 1 || !Array.isArray(data.clips) || data.clips.length !== OFFICE_ANIMATION_SLOTS
-    || !Array.isArray(data.images) || data.images.length > OFFICE_ANIMATION_MAX * OFFICE_FACINGS.length * OFFICE_ANIMATION_SLOTS) throw bad();
-  const pictures: OfficePixels[] = data.images.map(unpackOfficeAnimationPixels);
-  const slots = freshSlots();
-  for (const [index, slot] of slots.entries()) {
+  if (!data || data.version !== 1 || !Array.isArray(data.clips) || data.clips.length !== OFFICE_OLD_CLIPS
+    || !Array.isArray(data.images) || data.images.length > OFFICE_ANIMATION_MAX * OFFICE_FACINGS.length * OFFICE_OLD_CLIPS) throw bad();
+  const pictures: OfficePixels[] = data.images.map((image: unknown) => officeWiden(unpackOfficeAnimationPixels(image)));
+  const slots = officeFreshSlots();
+  for (const [index, slot] of slots.slice(0, OFFICE_OLD_CLIPS).entries()) {
     const clip = data.clips[index];
     if (!clip || typeof clip.enabled !== 'boolean' || !frameOK(clip.length - 1) || typeof clip.length !== 'number'
       || typeof clip.automatic !== 'boolean' || (clip.automatic && index !== 0)
@@ -187,95 +222,45 @@ export function decodeOfficeAnimation(raw: string): OfficeAnimationSlot[] {
   return slots;
 }
 
-type AnimationStorage = Pick<Storage, 'getItem' | 'setItem'>;
-/**
- * 읽지 못했을 때: 처음 상태로 연 것이다('다시 저장'으로는 풀리지 않는다 — 동작을 고치면 그것이 저장된다).
- * 쓰지 못했을 때: 화면의 '다시 저장'이 다시 쓴다(다시 고치기 전에는 다시 쓰는 길이 그것뿐이다).
- * ('새로 고치면'이라고 쓰지 않는다 — 화면을 새로 고치라는 말로 읽힌다.)
- */
-export const OFFICE_ANIMATION_READ_ERROR = '저장해 둔 동작을 읽지 못해 처음 상태로 열었어요. 동작을 고치면 읽지 못한 것 대신 지금 동작이 이 PC에 저장돼요.';
-export const OFFICE_ANIMATION_WRITE_ERROR = '동작을 이 PC에 저장하지 못했어요. ‘다시 저장’을 눌러 주세요. 저장하지 못한 채 앱을 끄거나 사무실 새 창을 닫으면 방금 바꾼 동작이 사라져요.';
-const readError = OFFICE_ANIMATION_READ_ERROR;
-const writeError = OFFICE_ANIMATION_WRITE_ERROR;
+/** 바뀐 동작을 적는 쪽(domain/officeActsBook.ts). edited: 바뀌었다(적는 때는 그쪽이 정한다). flush: 지금 적는다 — 적지 못했으면 false. */
+export interface OfficeAnimationKeeper { edited(): void; flush(): boolean }
+/** 지금 캐릭터 그림을 넓은 판에 놓은 것과, 그 그림을 따라가는 숨쉬기(물어볼 때 만든다). */
+interface WideBase { base: OfficeArt; stamp: Uint8ClampedArray[]; art: OfficeArt; breathing: OfficeAnimationSlot['tracks'] | null }
 
 export class OfficeAnimationStore {
-  private state: OfficeAnimationState = { slots: freshSlots(), error: '' };
+  private state: OfficeAnimationState = { slots: officeFreshSlots(), error: '' };
   private listeners = new Set<() => void>();
   private base: OfficeArt = officeDefaultArt();
-  /** 지금 옷을 따라가는 숨쉬기: 만든 그림(base — 마지막으로 물어본 그림), 그때의 점, 만든 키. */
-  private breathing: { base: OfficeArt; stamp: Uint8ClampedArray[]; tracks: OfficeAnimationSlot['tracks'] } | null = null;
+  private widened: WideBase | null = null;
   private shown: { slot: OfficeAnimationSlot; base: OfficeArt; frame: number; tracks: OfficeAnimationSlot['tracks']; art: OfficeArt } | null = null;
-  private storage: AnimationStorage | null = null;
-  private saving?: ReturnType<typeof setTimeout>;
-  private dirty = false;
   private past = freshHistory();
   private future = freshHistory();
   /** 마지막 기록이 길이 바꾸기였던 슬롯: 길이 막대를 끄는 동안의 여러 값을 한 번으로 되돌린다. */
   private lengthRun = -1;
   /** 키보드로 이어서 옮기는 중인 키들(moveKeys 의 run). after 가 지금 동작이 아니면 끝난 것이다. */
   private moveRun: { before: OfficeAnimationSlot; after: OfficeAnimationSlot; dir: OfficeFacing; keys: number[]; by: number } | null = null;
+  /** 바뀐 동작을 적는 쪽. 없으면(읽기 전용 재생 · 시험) 어디에도 적지 않는다. */
+  keeper: OfficeAnimationKeeper | null = null;
 
-  private storageKey = OFFICE_ANIMATION_STORAGE;
-  selectAccount(id: string) {
-    const key = OFFICE_ANIMATION_STORAGE + ':' + id;
-    if (this.storageKey === key) return;
-    this.flush();
-    this.dirty = false;
-    this.storageKey = key;
-    this.breathing = this.shown = null;
+  constructor(slots?: OfficeAnimationSlot[]) { if (slots) this.state = { slots, error: '' }; }
+  /** 옛 앱이 보낸 동료의 동작: 읽기 전용 재생에만 쓰고 내 것이나 저장에는 닿지 않는다. */
+  static playback(raw: string): OfficeAnimationStore { return new OfficeAnimationStore(decodeOfficeAnimation(raw)); }
+  /** 다른 문서로 바꾼다(옷을 갈아입었다 · 다른 PC 의 것을 받았다 · 계정이 바뀌었다). 앞 문서의 되돌리기 기록은 비운다. 적지 않는다. */
+  load(slots: OfficeAnimationSlot[], error = '') {
+    this.shown = null;
     this.forget();
-    this.base = officeDefaultArt();
-    this.state = { slots: freshSlots(), error: '' };
-    try {
-      const raw = this.storage?.getItem(key);
-      if (raw) this.state.slots = decodeOfficeAnimation(raw);
-    } catch { this.state.error = readError; }
+    this.state = { slots, error };
     this.emit();
   }
-  /** 다른 사람의 동작은 읽기 전용 재생에만 쓰고 내 계정이나 저장소에는 닿지 않는다. */
-  static playback(raw: string): OfficeAnimationStore {
-    const store = new OfficeAnimationStore(null);
-    store.state.slots = decodeOfficeAnimation(raw);
-    return store;
-  }
-  constructor(storage?: AnimationStorage | null) {
-    try {
-      if (storage === undefined && typeof window !== 'undefined') {
-        // 옷장과 같은 계정별 로컬 저장소에 보관한다.
-        this.storage = window.localStorage;
-        this.browser = true;
-      } else this.storage = storage ?? null;
-      const raw = this.storage?.getItem(this.storageKey);
-      if (raw != null) this.state = { slots: decodeOfficeAnimation(raw), error: '' };
-    } catch { this.state = { slots: freshSlots(), error: readError }; }
-  }
-  private readonly sync = (event: StorageEvent) => {
-    if (event.key !== this.storageKey || this.dirty || event.storageArea !== this.storage) return;
-    try {
-      this.state = { slots: event.newValue === null ? freshSlots() : decodeOfficeAnimation(event.newValue), error: '' };
-      // 다른 창이 바꾼 동작 위로 이 창의 옛 기록을 되돌리지 않는다.
-      this.forget();
-    } catch { this.state = { ...this.state, error: readError }; }
+  /** 적지 못했다는 알림을 보이거나('' 이면) 지운다. */
+  setError(error: string) {
+    if (error === this.state.error) return;
+    this.state = { ...this.state, error };
     this.emit();
-  };
-  private readonly flushOnExit = () => { this.flush(); };
-
-  private browser = false;
+  }
   readonly subscribe = (fn: () => void) => {
-    if (this.browser && this.listeners.size === 0) {
-      window.addEventListener('pagehide', this.flushOnExit);
-      window.addEventListener('storage', this.sync);
-      if (!this.dirty) try {
-        const raw = this.storage?.getItem(this.storageKey);
-        this.state = { slots: raw ? decodeOfficeAnimation(raw) : freshSlots(), error: '' };
-        this.forget();
-      } catch { this.state = { ...this.state, error: readError }; }
-    }
     this.listeners.add(fn);
-    return () => {
-      this.listeners.delete(fn);
-      if (this.browser && !this.listeners.size) this.dispose();
-    };
+    return () => { this.listeners.delete(fn); };
   };
   readonly getState = (): OfficeAnimationState => this.state;
   private emit() { for (const fn of this.listeners) fn(); }
@@ -287,8 +272,8 @@ export class OfficeAnimationStore {
     const slots = this.state.slots.slice();
     slots[index] = slot;
     this.state = { ...this.state, slots };
-    this.schedule();
     this.emit();
+    this.keeper?.edited();
   }
   private record(index: number, before: OfficeAnimationSlot, at: OfficeAnimationPlace | null) {
     const past = this.past[index];
@@ -298,7 +283,7 @@ export class OfficeAnimationStore {
     this.future[index] = [];
     this.lengthRun = -1;
   }
-  private forget() { this.past = freshHistory(); this.future = freshHistory(); this.lengthRun = -1; }
+  private forget() { this.past = freshHistory(); this.future = freshHistory(); this.lengthRun = -1; this.moveRun = null; }
   canUndo(index: number): boolean { return (this.past[index]?.length ?? 0) > 0; }
   canRedo(index: number): boolean { return (this.future[index]?.length ?? 0) > 0; }
   /** 이 동작의 마지막 바꿈을 되돌린다. 되돌린 것이 없으면 null, 있으면 그 바꿈이 있던 곳(슬롯 통째였으면 at: null). */
@@ -314,16 +299,22 @@ export class OfficeAnimationStore {
     this.replace(index, { ...step.slot, enabled: now.enabled });
     return { at: step.at };
   }
-  private tracks(slot: OfficeAnimationSlot, base: OfficeArt) {
+  /** 캐릭터 그림을 넓은 판에 놓은 것. 재생기의 사본(officeAnimationFixedArt)을 같은 것으로 다시 물으면 점을 보지 않는다. 그 밖에는 점으로 본다(그림판의 그림은 제자리에서 고쳐진다). */
+  private wide(base: OfficeArt): WideBase {
     this.base = base;
-    if (!slot.automatic) return slot.tracks;
-    const held = this.breathing;
-    // 재생기의 사본(officeAnimationFixedArt)을 같은 것으로 다시 물으면 점을 보지 않는다. 그 밖에는 점으로 본다(그림판의 그림은 제자리에서 고쳐진다).
-    if (held && held.base === base && fixedArts.has(base)) return held.tracks;
-    if (held && sameStamp(base, held.stamp)) { held.base = base; return held.tracks; }
-    const made = { base, stamp: stampOf(base), tracks: motion(0, base).tracks };
-    this.breathing = made;
-    return made.tracks;
+    const held = this.widened;
+    if (held && held.base === base && fixedArts.has(base)) return held;
+    if (held && sameStamp(base, held.stamp)) {
+      if (held.base !== base) { held.base = base; for (const dir of OFFICE_FACINGS) officeTrimsTo(held.art[dir], base[dir]); }
+      return held;
+    }
+    const art = officeWideArt(base);
+    for (const dir of OFFICE_FACINGS) officeTrimsTo(art[dir], base[dir]);
+    return this.widened = { base, stamp: stampOf(base), art, breathing: null };
+  }
+  private tracks(slot: OfficeAnimationSlot, base: OfficeArt) {
+    const wide = this.wide(base);
+    return slot.automatic ? wide.breathing ??= motion(0, base).tracks : slot.tracks;
   }
   kind(index: number, dir: OfficeFacing, frame: number): OfficeAnimationKind {
     const slot = this.state.slots[index];
@@ -332,16 +323,17 @@ export class OfficeAnimationStore {
     const key = slot.tracks[dir][frame];
     return key === undefined ? 'hold' : key === null ? 'blank' : 'key';
   }
+  /** 그 칸에 보이는 그림(늘 64×64). 키가 없으면 서 있는 그림이다. */
   pixels(index: number, dir: OfficeFacing, frame: number, base: OfficeArt): OfficePixels {
     const slot = this.state.slots[index];
-    if (!slot) return base[dir];
+    if (!slot) return this.wide(base).art[dir];
     const track = this.tracks(slot, base)[dir];
     const key = officeAnimationExposure(track, Math.min(frame, slot.length - 1));
-    return key < 0 ? base[dir] : track[key] ?? EMPTY;
+    return key < 0 ? this.wide(base).art[dir] : track[key] ?? EMPTY;
   }
   art(index: number, frame: number, base: OfficeArt): OfficeArt {
     const slot = this.state.slots[index], cache = this.shown;
-    if (!slot) return base;
+    if (!slot) return this.wide(base).art;
     // 숨쉬기의 그림은 캐릭터를 고치면 새로 만들어지므로 그 트랙까지 같아야 같은 그림이다.
     const tracks = this.tracks(slot, base);
     if (cache && cache.slot === slot && cache.frame === frame && cache.base === base && cache.tracks === tracks) return cache.art;
@@ -358,13 +350,49 @@ export class OfficeAnimationStore {
     let after = frame + 1;
     while (after < slot.length && track[after] === undefined) after++;
     return {
-      previous: earlier < 0 ? frame > 0 ? base[dir] : null : track[earlier],
+      previous: earlier < 0 ? frame > 0 ? this.wide(base).art[dir] : null : track[earlier],
       next: after < slot.length ? track[after] : null,
     };
   }
+  /** 켜고 끄기. 앉아 있기는 세 토막(앉을 때 · 앉아 있는 동안 · 일어설 때)이 함께다. */
   setEnabled(index: number, enabled: boolean) {
+    const clip = OFFICE_CLIPS[index];
+    if (clip) for (const one of officeClipsOf(clip.act)) {
+      const slot = this.state.slots[one];
+      if (slot.enabled !== enabled) this.replace(one, { ...slot, enabled });
+    }
+  }
+  /** 이 칸 줄에 그린 것이 있나(저절로 만드는 숨쉬기도 센다). */
+  drawn(index: number): boolean {
     const slot = this.state.slots[index];
-    if (slot && slot.enabled !== enabled) this.replace(index, { ...slot, enabled });
+    return !!slot && (!!slot.automatic || OFFICE_FACINGS.some((dir) => Object.keys(slot.tracks[dir]).length > 0));
+  }
+  /** 재생이 frame 에서 몇 칸 뒤에 그림을 바꾸나(되풀이할 때 — 어느 방향이든). 바뀌지 않으면 0: 깨울 까닭이 없다. */
+  nextChange(index: number, frame: number): number {
+    const slot = this.state.slots[index];
+    if (!slot) return 0;
+    let marks = this.changes.get(slot);
+    if (!marks) {
+      const tracks = slot.automatic ? null : slot.tracks;
+      marks = Array.from({ length: slot.length }, (_, at) => at).filter((at) => {
+        const before = at ? at - 1 : slot.length - 1;
+        if (!tracks) return at !== before && (at ? breathKeys.includes(at) : slot.length > breathKeys[1]);
+        return at !== before && OFFICE_FACINGS.some((dir) => officeAnimationExposure(tracks[dir], at) !== officeAnimationExposure(tracks[dir], before));
+      });
+      this.changes.set(slot, marks);
+    }
+    if (!marks.length) return 0;
+    const next = marks.find((at) => at > frame);
+    return next === undefined ? slot.length - frame + marks[0] : next - frame;
+  }
+  private readonly changes = new WeakMap<OfficeAnimationSlot, number[]>();
+  /** 이 동작이 도는 동안 몸의 맨 위보다 가장 높이 올라가는 점의 수(이름표 · 말풍선의 자리). */
+  rise(index: number, dir: OfficeFacing): number {
+    const slot = this.state.slots[index];
+    if (!slot || slot.automatic) return 0;
+    let top = 0;
+    for (const [key, pixels] of Object.entries(slot.tracks[dir])) if (Number(key) < slot.length && pixels) top = Math.max(top, officeRise(pixels));
+    return top;
   }
   setLength(index: number, length: number) {
     const slot = this.state.slots[index];
@@ -383,8 +411,8 @@ export class OfficeAnimationStore {
     this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, duration(end)), tracks: { ...tracks, [dir]: track } }, { dir, frame });
   }
   setPixels(index: number, dir: OfficeFacing, frame: number, pixels: OfficePixels) {
-    if (pixels.w !== EMPTY.w || pixels.h !== EMPTY.h || pixels.data.length !== EMPTY.data.length) return;
-    this.edit(index, dir, frame, track => { track[frame] = copy(pixels); });
+    if (!fits(pixels)) return;
+    this.edit(index, dir, frame, track => { track[frame] = held(pixels); });
   }
   /**
    * 옆모습의 '반대쪽에도 같이'(동작 탭 — 한솔 결정 11): 왼쪽 · 오른쪽의 이 칸에 그림(null 이면 빈 키)을 두고, 반대쪽 같은 칸에는 그것을 좌우로 뒤집은
@@ -392,13 +420,13 @@ export class OfficeAnimationStore {
    */
   setSides(index: number, dir: OfficeFacing, frame: number, pixels: OfficePixels | null) {
     const twin: OfficeFacing | null = dir === 'L' ? 'R' : dir === 'R' ? 'L' : null;
-    if (pixels && (pixels.w !== EMPTY.w || pixels.h !== EMPTY.h || pixels.data.length !== EMPTY.data.length)) return;
+    if (pixels && !fits(pixels)) return;
     if (!twin) { if (pixels) this.setPixels(index, dir, frame, pixels); else this.blank(index, dir, frame); return; }
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame)) return;
     const tracks = this.tracks(slot, this.base), mine = { ...tracks[dir] }, other = { ...tracks[twin] };
-    mine[frame] = pixels ? copy(pixels) : null;
-    other[frame] = pixels ? mirrorOfficePixels(pixels) : null;
+    mine[frame] = pixels ? held(pixels) : null;
+    other[frame] = pixels ? mirrorOfficePixels(officeWiden(pixels)) : null;
     this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, frame + 1), tracks: { ...tracks, [dir]: mine, [twin]: other } }, { dir, frame });
   }
   /** 이 구간에 있는 키들(빈 키도). 동작 길이 안에서만 본다. 순서를 바꿔 주어도 같다. */
@@ -416,9 +444,9 @@ export class OfficeAnimationStore {
     const slot = this.state.slots[index], first = Math.min(from, to), last = Math.min(Math.max(from, to), (slot?.length ?? 0) - 1);
     if (!slot || !frameOK(first) || first > last || !OFFICE_FACINGS.includes(dir)) return null;
     const track = this.tracks(slot, base)[dir], source = officeAnimationExposure(track, first);
-    const held = (pixels: OfficePixels | null) => (pixels === null ? null : copy(pixels));
-    const keys = [{ at: 0, pixels: held(source < 0 ? base[dir] : track[source]) }];
-    for (let i = first + 1; i <= last; i++) if (track[i] !== undefined) keys.push({ at: i - first, pixels: held(track[i]) });
+    const kept = (pixels: OfficePixels | null) => (pixels === null ? null : copy(pixels));
+    const keys = [{ at: 0, pixels: kept(source < 0 ? this.wide(base).art[dir] : track[source]) }];
+    for (let i = first + 1; i <= last; i++) if (track[i] !== undefined) keys.push({ at: i - first, pixels: kept(track[i]) });
     return { span: last - first + 1, keys };
   }
   /** 복사한 칸들을 이 칸부터 놓는다. 그 길이 안에 있던 키는 새것으로 바뀐다. 마지막 칸을 넘어 놓지 못한 키의 수를 돌려준다. */
@@ -426,7 +454,7 @@ export class OfficeAnimationStore {
     const fits = clip.keys.filter((key) => frameOK(frame + key.at));
     this.edit(index, dir, frame, (track) => {
       for (let i = 0; i < clip.span; i++) delete track[frame + i];
-      for (const { at, pixels } of fits) track[frame + at] = pixels === null ? null : copy(pixels);
+      for (const { at, pixels } of fits) track[frame + at] = pixels === null ? null : held(pixels);
     }, base, frame + clip.span);
     return clip.keys.length - fits.length;
   }
@@ -507,12 +535,12 @@ export class OfficeAnimationStore {
     return true;
   }
   sample(index: number, base: OfficeArt) {
-    const slot = this.state.slots[index];
-    if (!slot) return;
-    // 숨쉬기 예시는 처음과 같은 '지금 옷을 따라가는 숨쉬기'로 돌아간다(저장 모양도 처음 그대로다).
+    const slot = this.state.slots[index], kind = OFFICE_CLIPS[index]?.sample ?? null;
+    if (!slot || kind === null) return;
+    // 서 있기의 예시는 처음과 같은 '지금 옷을 따라가는 숨쉬기'로 돌아간다.
     if (index === 0) {
       if (!slot.automatic || slot.length !== 24) this.replace(index, { ...slot, length: 24, tracks: freshTracks(), automatic: true }, null);
-    } else this.replace(index, { ...slot, ...motion(index, base), automatic: false }, null);
+    } else this.replace(index, { ...slot, ...motion(kind, base), automatic: false }, null);
   }
   clear(index: number) {
     const slot = this.state.slots[index];
@@ -521,96 +549,52 @@ export class OfficeAnimationStore {
       this.replace(index, { ...slot, tracks: freshTracks(), automatic: false }, null);
     }
   }
-  /**
-   * 옷을 갈아입은 뒤(옷장의 '입기', '기본 캐릭터로'): 예시를 넣은 그대로인 방향은 새 옷으로 다시 만들고, 손으로 고친 방향은 그대로 둔다.
-   * 예시의 첫 칸(0)은 늘 그때의 서 있는 그림이라, 첫 칸들로 그때의 옷을 되살려 예시를 다시 만들어 보고 점까지 같은지 본다.
-   * 돌려주는 값: 손으로 고친 것이 있어 옛 옷 그대로 남은 동작의 수 — 사무실에서 쓰는(켜 둔) 동작 가운데, 손으로 고친 방향의 옷이 실제로
-   * 바뀐 것만 센다(before: 갈아입기 전의 모습 — 주지 않으면 옷이 바뀐 것으로 본다). 숨쉬기를 고치지 않았으면 늘 지금 옷을 따라가므로
-   * 세지 않는다. 세는 것과 무관하게 다시 만드는 일은 늘 한다(꺼 둔 동작도 켜면 새 옷이다).
-   * 한 획마다 부르지 않는다 — 바뀐 동작은 같이 있는 사람에게 통째로 다시 가므로 옷을 갈아입을 때(과 그것을 되돌릴 때) 한 번만 부른다.
-   */
-  follow(base: OfficeArt, before?: OfficeArt): number {
-    let kept = 0, changed = false;
+  /** 여러 칸 줄을 한꺼번에 바꾼다(색 맞춰 가져오기). 바뀐 칸 줄마다 되돌리기 한 단계가 남는다. */
+  assign(changed: ReadonlyMap<number, OfficeAnimationSlot>) {
     const slots = this.state.slots.slice();
-    const restyled = (dir: OfficeFacing) => !before || !sameData(before[dir].data, base[dir].data);
-    for (const [index, slot] of slots.entries()) {
-      if (slot.automatic) continue;
-      const dirs = OFFICE_FACINGS.filter((dir) => Object.keys(slot.tracks[dir]).length > 0);
-      if (!dirs.length) continue;
-      const then = {} as OfficeArt;
-      for (const dir of OFFICE_FACINGS) then[dir] = slot.tracks[dir][0] ?? base[dir];
-      const was = motion(index, then).tracks, now = motion(index, base).tracks;
-      const tracks = { ...slot.tracks };
-      let hand = false, moved = false;
-      for (const dir of dirs) {
-        if (!slot.tracks[dir][0] || !sameTrack(slot.tracks[dir], was[dir])) { if (restyled(dir)) hand = true; continue; }
-        if (!sameTrack(slot.tracks[dir], now[dir])) { tracks[dir] = now[dir]; moved = true; }
-      }
-      if (hand && slot.enabled) kept++;
-      if (!moved) continue;
-      this.record(index, slot, null);
-      slots[index] = { ...slot, tracks };
-      changed = true;
+    let any = false;
+    for (const [index, slot] of changed) {
+      if (!slots[index] || slots[index] === slot) continue;
+      this.record(index, slots[index], null);
+      slots[index] = slot;
+      any = true;
     }
-    if (changed) {
-      this.state = { ...this.state, slots };
-      this.schedule();
-      this.emit();
-    }
-    return kept;
+    if (!any) return;
+    this.state = { ...this.state, slots };
+    this.emit();
+    this.keeper?.edited();
   }
-  private schedule() {
-    this.dirty = true;
-    if (this.saving !== undefined) clearTimeout(this.saving);
-    this.saving = setTimeout(() => this.flush(), 180);
-  }
-  flush(): boolean {
-    if (this.saving !== undefined) clearTimeout(this.saving);
-    this.saving = undefined;
-    if (!this.dirty) return !this.state.error;
-    let error = '';
-    try {
-      if (!this.storage) throw new Error('저장 공간이 없어요.');
-      this.storage.setItem(this.storageKey, encodeOfficeAnimation(this.state.slots));
-      this.dirty = false;
-      // 계정 맞추기가 둘 다 고쳐졌을 때 늦은 쪽을 고르는 데 쓴다(domain/officeKitEdits.ts).
-      officeKitNoteEdit(this.storage, this.storageKey);
-    } catch { error = writeError; }
-    if (error !== this.state.error) { this.state = { ...this.state, error }; this.emit(); }
-    return !error;
-  }
-  /** 그 계정에 아직 적지 못한 바꿈이 있나. 지금 보는 계정이면 먼저 적어 본다(그동안은 계정과 맞추지 않는다). */
-  unsaved(account: string): boolean {
-    if (officeAnimationKey(account) !== this.storageKey) return false;
-    return !this.flush() && this.dirty;
-  }
-  /**
-   * 계정 맞추기(domain/officeKitSync.ts)가 이 PC 의 저장본을 raw 로 바꾼다. 지금 보는 계정이면 다시 읽고 되돌리기 기록을 비운다
-   * (다른 창이 바꿨을 때와 같다). 고친 때는 적지 않는다(부른 쪽이 서버의 것으로 적는다).
-   * 모양이 틀렸거나, 적지 못한 바꿈이 있거나, 쓰지 못했으면 false — 아무것도 바뀌지 않는다.
-   */
-  adopt(account: string, raw: string): boolean {
-    const key = officeAnimationKey(account), mine = key === this.storageKey;
-    if (!this.storage || this.unsaved(account)) return false;
-    let slots: OfficeAnimationSlot[];
-    try { slots = decodeOfficeAnimation(raw); } catch { return false; }
-    try { this.storage.setItem(key, raw); } catch { return false; }
-    if (mine) {
-      this.breathing = this.shown = null;
-      this.forget();
-      this.state = { slots, error: '' };
-      this.emit();
-    }
-    return true;
-  }
+  /** 지금 적는다(적는 쪽이 없으면 할 일이 없다). 적지 못했으면 false. */
+  flush(): boolean { return this.keeper?.flush() ?? true; }
   dispose() {
     this.flush();
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('pagehide', this.flushOnExit);
-      window.removeEventListener('storage', this.sync);
-    }
     this.listeners.clear();
   }
 }
 
+/**
+ * 다른 옷으로: 예시를 넣은 그대로인 방향은 새 옷(base)으로 다시 만들고, 손으로 그린 방향은 그대로 둔다(또는 drop 이면 비운다 — 새 옷의 첫 벌).
+ * 첫 칸들로 그때의 옷을 되살려 예시를 다시 만들어 보고 점까지 같은지 본다. 숨쉬기는 스스로 지금 옷을 따라간다. 바뀐 것이 없는 칸 줄은 같은 객체다.
+ */
+export function officeRestyled(slots: readonly OfficeAnimationSlot[], base: OfficeArt, drop = false): OfficeAnimationSlot[] {
+  const next = slots.map((slot, index) => {
+    if (slot.automatic) return slot;
+    const dirs = OFFICE_FACINGS.filter((dir) => Object.keys(slot.tracks[dir]).length > 0);
+    if (!dirs.length) return slot;
+    const hand = handDirs(index, slot), { sample } = OFFICE_CLIPS[index];
+    // 손으로 그린 서 있기 자리에는 저절로 만드는 숨쉬기가 들어간다(켜 두었으면 켜진 채로).
+    if (drop && hand.length) return { ...officeFreshSlots()[index], enabled: index === OFFICE_CLIP.STAND && slot.enabled };
+    if (sample === null || hand.length === dirs.length) return slot;
+    const now = motion(sample, base).tracks, tracks = { ...slot.tracks };
+    let moved = false;
+    for (const dir of dirs) if (!hand.includes(dir) && !sameTrack(slot.tracks[dir], now[dir])) { tracks[dir] = now[dir]; moved = true; }
+    return moved ? { ...slot, tracks } : slot;
+  });
+  // 앉아 있기의 세 토막은 함께 켜고 끈다.
+  const { enabled } = next[OFFICE_CLIP.SIT];
+  for (const index of [OFFICE_CLIP.SIT_START, OFFICE_CLIP.SIT_END]) if (next[index].enabled !== enabled) next[index] = { ...next[index], enabled };
+  return next;
+}
+
+/** 내 캐릭터의 동작(지금 입은 옷의 것 — domain/officeActsBook.ts 가 채우고 적는다). */
 export const officeAnimation = new OfficeAnimationStore();

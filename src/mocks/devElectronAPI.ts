@@ -22,8 +22,8 @@ import { createBackgroundPreviewGateway, notifyBackgroundPreview, subscribeBackg
 import { KEPT_EDITS, KEPT_EDITS_REFUSAL, keptEntriesOf, keptEntryProblem } from '../shared/backgroundKeptEdits';
 import type { KeptMapEdit } from '../shared/backgroundKeptEdits';
 import {
-  createOfficeNotesPreviewStore, listPreviewOfficeSnapshots, readPreviewOfficeArt, readPreviewOfficeBoard, readPreviewOfficeLayout, readPreviewOfficeSnapshot,
-  savePreviewOfficeSnapshot, writePreviewOfficeArt, writePreviewOfficeBoard, writePreviewOfficeLayout,
+  createOfficeNotesPreviewStore, listPreviewOfficeSnapshots, readPreviewOfficeActs, readPreviewOfficeArt, readPreviewOfficeBoard, readPreviewOfficeLayout, readPreviewOfficeSnapshot,
+  savePreviewOfficeSnapshot, writePreviewOfficeActs, writePreviewOfficeArt, writePreviewOfficeBoard, writePreviewOfficeLayout,
 } from './officePreviewStore';
 import type { OfficeNotesPreviewStore } from './officePreviewStore';
 import { createOfficeTogetherBridge, createOfficeTogetherPreview, stampPreviewOfficeSavedAt, type OfficeTogetherHandle } from './officeTogetherPreview';
@@ -4232,6 +4232,8 @@ export function installDevElectronAPI(): void {
     // 내 캐릭터 그림과 직접 그린 그림: 같은 방식으로 값 하나 더.
     officeArtGet: async () => { const { actor, assertCurrent } = requireOfficePreviewSession(); const saved = readPreviewOfficeArt(window.localStorage, actor.id); assertCurrent(); return saved; },
     officeArtPut: async (saved, as) => { const { actor, assertCurrent } = requireOfficePreviewSession(as); assertCurrent(); writePreviewOfficeArt(window.localStorage, actor.id, saved); },
+    officeActsAll: async (as) => { const { actor, assertCurrent } = requireOfficePreviewSession(as); assertCurrent(); return readPreviewOfficeActs(window.localStorage, actor.id); },
+    officeActsPut: async (piece, text, as) => { const { actor, assertCurrent } = requireOfficePreviewSession(as); assertCurrent(); writePreviewOfficeActs(window.localStorage, actor.id, piece, text); },
     // 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일을 번호마다 localStorage 값 하나로, 보관함은 이 탭의 기억에만 둔다(새로 고치면 비워진다).
     officeBoardRead: async (board) => { requireOfficePreviewSession(); return readPreviewOfficeBoard(window.localStorage, board); },
     officeBoardWrite: async (board, data) => { const { assertCurrent } = requireOfficePreviewSession(); assertCurrent(); writePreviewOfficeBoard(window.localStorage, board, data); },

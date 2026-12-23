@@ -19,7 +19,7 @@
  * officePanelSize.char — officePanelPrefs.ts), 아니면 이 실행 동안만 기억한다.
  *
  * 옷을 갈아입는 일(입기 · 기본 캐릭터로)은 그림판의 되돌리기에 이름표(OFFICE_OUTFIT_MARK)를 붙인다: 그 일을 되돌리거나 다시 하면
- * 그때 옷을 따라 다시 만든 동작도 지금 그림의 옷을 따라간다(되돌리기 한 번으로 그림과 동작이 함께 돌아온다).
+ * 액팅도 그 옷의 벌로 돌아간다(되돌리기 한 번으로 그림과 동작이 함께 돌아온다 — domain/officeActsBook.ts).
  *
  * 저장: 세 탭 모두 바꿀 때마다 저절로 저장되고, 그것을 '보관' 묶음의 같은 자리에 같은 꼴로 알린다. 쓰지 못했을 때만 '다시 저장'이 선다
  * (동작은 다음에 고칠 때까지, 시선은 다시 바꿀 때까지 다시 쓰지 않으므로 이 단추가 다시 쓰는 길이다). 읽지 못했을 때는 그 탭이 안내한다.
@@ -30,7 +30,8 @@ import { useAuthStore } from '@/stores/useAuthStore';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import type { OfficeTitle } from '@/shared/officeTogether';
 import { eyeStore } from '../domain/eyeStore';
-import { officeAnimation, OFFICE_ANIMATION_WRITE_ERROR } from '../domain/officeAnimation';
+import { officeActs, OFFICE_ACTS_WRITE_ERROR } from '../domain/officeActsBook';
+import { officeAnimation } from '../domain/officeAnimation';
 import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_GAS_COLORS, OFFICE_GAS_DEFAULT_COLOR } from '../domain/officeGas';
 import { OFFICE_CHAR_PANEL } from '../domain/officePanelSize';
@@ -43,7 +44,7 @@ import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
 import { OfficePanelFitContext, OfficePanelGrip, OfficePanelSizeButton, useOfficePanelSizing } from './OfficePanelSize';
 import { OfficeTitleEdit } from './OfficeTitle';
 import { OfficePixelPane, OfficePixelThumb } from './OfficePixelPane';
-import { OfficeWardrobe, OFFICE_OUTFIT_MARK, OFFICE_WARDROBE_FORCE_NOTE, officeFollowOutfit } from './OfficeWardrobe';
+import { OfficeWardrobe, OFFICE_OUTFIT_MARK, OFFICE_WARDROBE_FORCE_NOTE, officeWearOutfit } from './OfficeWardrobe';
 import type { OfficeWardrobeHandle } from './OfficeWardrobe';
 import { OfficeAnimator } from './OfficeAnimator';
 import { OfficeEyes } from './OfficeEyes';
@@ -128,7 +129,7 @@ export function officeCharSaveLine(tab: CharTab, shared: boolean, kit = ''): str
 function CharSaveLine({ tab, note, shared }: { tab: CharTab; note: string; shared: boolean }) {
   const motion = useSyncExternalStore(officeAnimation.subscribe, () => officeAnimation.getState().error);
   const eyes = useSyncExternalStore(eyeStore.subscribe, eyeStore.getState);
-  const motionWrite = motion === OFFICE_ANIMATION_WRITE_ERROR, eyesWrite = eyes.failed === 'write' && !!eyes.error;
+  const motionWrite = motion === OFFICE_ACTS_WRITE_ERROR, eyesWrite = eyes.failed === 'write' && !!eyes.error;
   const part = tab === 'eyes' ? 'eyes' : 'motion', kit = useOfficeKitLine(part);
   return (
     <>
@@ -178,8 +179,8 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save, mark) => {
       art.touchAvatar(save);
-      // 옷을 갈아입은 일을 되돌리거나 다시 했다: 그때 옷을 따라 다시 만든 동작도 지금 그림의 옷을 따라간다(한마디는 띄우지 않는다).
-      if (mark === OFFICE_OUTFIT_MARK) officeFollowOutfit(art.getState().avatar);
+      // 옷을 갈아입은 일을 되돌리거나 다시 했다: 액팅도 지금 그림의 옷의 벌로 돌아간다(한마디는 띄우지 않는다).
+      if (mark === OFFICE_OUTFIT_MARK) officeActs.wear(art.getState().avatar);
     },
     onColorUsed: (hex) => art.noteColor(hex),
   }), [art]);
@@ -203,7 +204,7 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
       return;
     }
     setStuck(null);
-    const follow = officeFollowOutfit(base, art.getState().avatar);
+    const follow = officeWearOutfit(base, art.getState().avatar, '기본 캐릭터');
     editor.replaceAll(base, (force
       ? '기본 캐릭터로 바꿨어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.'
       : '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.') + (follow ? ' ' + follow : ''), OFFICE_OUTFIT_MARK);

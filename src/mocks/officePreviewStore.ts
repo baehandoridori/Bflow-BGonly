@@ -9,6 +9,7 @@ import {
   parseOfficeSnapshotName,
 } from '../shared/officeBoards.ts';
 import type { OfficeSnapshotInfo } from '../shared/officeBoards.ts';
+import { isOfficeActsPiece, officeActsFileProblem } from '../shared/officeActs.ts';
 import { officeSavedArtProblem, parseOfficeSavedArt } from '../shared/officeArt.ts';
 import type { OfficeSavedArt } from '../shared/officeArt.ts';
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
@@ -65,6 +66,23 @@ export function writePreviewOfficeArt(storage: PreviewStorage, userId: string, v
   const problem = officeSavedArtProblem(value);
   if (problem) throw new Error(problem);
   storage.setItem(artKeyOf(userId), JSON.stringify(parseOfficeSavedArt(value)));
+}
+
+// ─── 내 캐릭터의 액팅(electron/officeActsFiles.ts 의 흉내): 조각마다 값 하나 ───
+export const OFFICE_ACTS_PREVIEW_KEY = 'bflow:preview:office-acts:';
+const actsHeadOf = (userId: string) => OFFICE_ACTS_PREVIEW_KEY + encodeURIComponent(userId) + ':';
+export function readPreviewOfficeActs(storage: PreviewStorage & Pick<Storage, 'key' | 'length'>, userId: string): Record<string, string> {
+  const head = actsHeadOf(userId), texts: Record<string, string> = {};
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i), piece = key?.startsWith(head) ? key.slice(head.length) : '';
+    if (isOfficeActsPiece(piece)) texts[piece] = storage.getItem(key!) ?? '';
+  }
+  return texts;
+}
+export function writePreviewOfficeActs(storage: PreviewStorage, userId: string, piece: string, text: string | null): void {
+  const problem = text === null && isOfficeActsPiece(piece) ? null : officeActsFileProblem(piece, text);
+  if (problem) throw new Error(problem);
+  if (text === null) storage.removeItem(actsHeadOf(userId) + piece); else storage.setItem(actsHeadOf(userId) + piece, text);
 }
 
 // ─── 벽의 화이트보드(electron/officeBoardFiles.ts 의 흉내) ───

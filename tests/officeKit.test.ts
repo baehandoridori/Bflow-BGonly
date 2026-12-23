@@ -386,12 +386,12 @@ test('맞추기: 서버가 받지 않으면(너무 큼) 그 갈래만 이 PC 에
 
 // ─── 이 PC 의 길: 진짜 보관 ───
 
-test('이 PC 의 길: 시선 · 동작 · 옷장 · 기록의 열쇠를 그대로 읽고, 받은 것은 보관을 거쳐 적어 화면도 따라온다', async () => {
+test('이 PC 의 길: 시선 · 옷장 · 기록의 열쇠를 그대로 읽고, 받은 것은 보관을 거쳐 적어 화면도 따라온다', async () => {
   const store = memory();
-  const eyeStore = new EyeStore(store), motion = new OfficeAnimationStore(store);
-  eyeStore.selectAccount('me'); motion.selectAccount('me');
+  const eyeStore = new EyeStore(store);
+  eyeStore.selectAccount('me');
   const told: string[] = [];
-  const local = officeKitLocal('me', { storage: store, eyes: eyeStore, motion, locks: null, tell: (part) => told.push(part) });
+  const local = officeKitLocal('me', { storage: store, eyes: eyeStore, locks: null, tell: (part) => told.push(part) });
   // 시선: 고치면 이 PC 에 적히고 고친 때가 남는다
   assert.equal(await local.eyes.read(), null);
   eyeStore.setEnabled(true);
@@ -400,18 +400,6 @@ test('이 PC 의 길: 시선 · 동작 · 옷장 · 기록의 열쇠를 그대�
   assert.ok(await local.eyes.replace(() => eyes(true, 5)));
   assert.equal(eyeStore.getState().poses.D[0]?.x, 5, '보관의 상태도 바뀐다');
   assert.equal(await local.eyes.replace(() => '{"enabled":3}'), false, '모양이 틀리면 적지 않는다');
-  // 동작
-  motion.setEnabled(1, true);
-  motion.flush();
-  const raw = store.getItem(officeAnimationKey('me'))!;
-  assert.equal(await local.motion.read(), raw);
-  assert.ok(officeKitEditedAt(store, officeAnimationKey('me')));
-  const other = new OfficeAnimationStore(memory());
-  other.selectAccount('x');
-  other.setEnabled(2, true);
-  const fresh = encodeOfficeAnimation(other.getState().slots);
-  assert.ok(await local.motion.replace(() => fresh));
-  assert.equal(motion.getState().slots[2].enabled, true);
   // 옷장
   assert.ok(await local.closet.replace(() => closet(outfit('월요일', 1))));
   assert.equal(store.getItem(officeClosetKey('me')), closet(outfit('월요일', 1)));
@@ -428,8 +416,23 @@ test('이 PC 의 길: 시선 · 동작 · 옷장 · 기록의 열쇠를 그대�
   assert.ok(wrote);
   assert.equal(store.getItem(name + ':t1'), null);
   assert.deepEqual(JSON.parse(store.getItem(name)!).counts, { playSec: 42 });
-  assert.deepEqual(told, ['eyes', 'motion', 'closet', 'records']);
-  eyeStore.dispose(); motion.dispose(); other.dispose();
+  assert.deepEqual(told, ['eyes', 'closet', 'records']);
+  eyeStore.dispose();
+});
+
+test('옛 동작(motion): 이 앱은 맞추지 않고 번호만 적어 두 번 받지 않으며, 새 PC 에 한 번 건넨다', async () => {
+  const store = memory(), asked: number[] = [], spare: string[] = [];
+  const server = {
+    read: async (have: { motion?: number }) => { asked.push(have.motion ?? 0); return { ok: true as const, value: { now: { motion: 4 }, changed: have.motion === 4 ? {} : { motion: { version: 4, text: '{"old":1}', at: null } } } }; },
+    save: async () => { throw new Error('보내지 않는다'); },
+  };
+  const { motion: _none, ...local } = { motion: null, ...officeKitLocal('me', { storage: store, eyes: new EyeStore(store), locks: null, tell: () => undefined }) };
+  const kit = new OfficeKitSync('me', local, server as never, store, { spare: (part, text) => { spare.push(part + text); } });
+  await kit.pull();
+  await kit.pull();
+  await kit.push();
+  assert.deepEqual([asked, spare], [[0, 4], ['motion{"old":1}']]);
+  assert.deepEqual(kit.getView().unreadable, []);
 });
 
 test('이 PC 의 길: 아직 적지 못한 바꿈이 있으면 맞추지 않는다(다시 저장이 먼저다)', async () => {
@@ -439,7 +442,7 @@ test('이 PC 의 길: 아직 적지 못한 바꿈이 있으면 맞추지 않는�
   store.room = 0; // 이제 쓰지 못한다
   eyeStore.setEnabled(false);
   assert.equal(eyeStore.getState().failed, 'write');
-  const local = officeKitLocal('me', { storage: store, eyes: eyeStore, motion: new OfficeAnimationStore(null), locks: null, tell: () => undefined });
+  const local = officeKitLocal('me', { storage: store, eyes: eyeStore, locks: null, tell: () => undefined });
   assert.equal(await local.eyes.read(), undefined);
   assert.equal(eyeStore.adopt('me', eyes(true, 3)), false);
   eyeStore.dispose();

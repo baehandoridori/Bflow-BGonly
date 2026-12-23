@@ -29,6 +29,7 @@ import { registerWorkFolderSuggestIpc } from './workFolderSuggestIpc';
 import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
 import { createOfficeArtFileStore, createOfficeLayoutStore, createOfficeSyncFileStore, registerOfficeArtIpc, registerOfficeLayoutIpc, registerOfficeTogetherFilesIpc } from './officeLayoutStore';
+import { createOfficeActsFiles, registerOfficeActsFilesIpc } from './officeActsFiles';
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
 import { registerOfficePhotoIpc } from './officePhoto';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
@@ -2634,6 +2635,9 @@ registerOfficeArtIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeArts 
 // '같이 있기'(2단계)의 맞춤 표(office-sync.<계정>.json)와, 고르지 않은 쪽을 이 PC 에 남기는 길.
 const officeSyncs = createOfficeSyncFileStore(getDataPath());
 registerOfficeTogetherFilesIpc({ ipc: ipcMain, getSessionOriginOrThrow, layouts: officeLayouts, arts: officeArts, syncs: officeSyncs, canWrite: officeMayWrite(app.isPackaged) });
+// 내 캐릭터의 액팅: 옷 한 벌마다 파일 하나(office-acts.<계정>.<조각>.json).
+const officeActsFiles = createOfficeActsFiles(getDataPath());
+registerOfficeActsFilesIpc({ ipc: ipcMain, getSessionOriginOrThrow, store: officeActsFiles });
 // 사무실 벽의 화이트보드: 기존 공유 화이트보드 파일과 같은 폴더(보드 번호마다 파일 하나)와 그 안의 보관함(PNG).
 // 넷째 인자: 그 폴더가 공유 드라이브 쪽인지 — getSharedWhiteboardDir 가 공유 드라이브를 고를 때 돌려주는 바로 그 값과 견준다.
 // 드라이브가 안 붙어 이 PC 의 shared-whiteboard 폴더를 고른 동안에는 2번부터의 보드를 읽지도 쓰지도 않는다(electron/officeBoardFiles.ts).
@@ -5943,8 +5947,8 @@ app.on('before-quit', (e) => {
 
       // 배경 도면의 보관 파일: 창이 마저 보낸 쓰기까지 끝난 뒤에 끈다(최대 2초).
       await finishKeptEditsBeforeExit({ rendererFlush, store: backgroundKeptEdits });
-      // 사무실 배치 파일과 그림 파일, 맞춤 표도 마저 쓴 뒤에 끈다(셋을 함께 기다려 합쳐서 최대 2초 — flush 는 던지지 않는다).
-      await Promise.all([officeLayouts.flush(), officeArts.flush(), officeSyncs.flush()]);
+      // 사무실 배치 파일과 그림 파일, 맞춤 표, 액팅의 조각들도 마저 쓴 뒤에 끈다(함께 기다려 합쳐서 최대 2초 — flush 는 던지지 않는다).
+      await Promise.all([officeLayouts.flush(), officeArts.flush(), officeSyncs.flush(), officeActsFiles.flush()]);
 
       // ★ 자동 업데이트 적용 (마지막 step)
       // "지금 업데이트"는 즉시 installer helper를 띄워 최신 버전으로 연다.

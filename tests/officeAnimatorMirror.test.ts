@@ -13,6 +13,7 @@ import { officeGetPixel } from '../src/features/office/domain/officePixelEdit.ts
 import { OfficePixelEditor } from '../src/features/office/domain/officePixelEditor.ts';
 import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimation.ts';
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
+import { officeNarrow } from '../src/features/office/domain/officeWide.ts';
 
 const lit = (px: OfficePixels, x: number, y: number) => (officeGetPixel(px, x, y)?.[3] ?? 0) > 0;
 
@@ -42,16 +43,14 @@ test('그림판: 옆모습 표시(side)면 대칭으로 그리지 않고 반대�
 });
 
 test('동작: setSides 는 왼쪽 칸에 그림을, 오른쪽 같은 칸에 뒤집은 그림을 두고 되돌리기 한 번에 둘 다 돌아간다', () => {
-  const saved = new Map<string, string>();
-  const anim = new OfficeAnimationStore({ getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v) });
+  const anim = new OfficeAnimationStore();
   const base = officeDefaultArt();
-  anim.selectAccount('me');
   anim.setEnabled(1, true);
   const pixels = createOfficePixels(32, 48);
   pixels.data.set([255, 0, 0, 255], (10 * 32 + 3) * 4);
   anim.setSides(1, 'L', 2, pixels);
   assert.deepEqual([anim.kind(1, 'L', 2), anim.kind(1, 'R', 2)], ['key', 'key']);
-  assert.deepEqual(Array.from(anim.pixels(1, 'R', 2, base).data), Array.from(mirrorOfficePixels(pixels).data));
+  assert.deepEqual(officeNarrow(anim.pixels(1, 'R', 2, base)), mirrorOfficePixels(pixels));
   anim.setSides(1, 'R', 3, null);
   assert.deepEqual([anim.kind(1, 'R', 3), anim.kind(1, 'L', 3)], ['blank', 'blank'], '지운 것(빈 키)도 함께');
   anim.undo(1);

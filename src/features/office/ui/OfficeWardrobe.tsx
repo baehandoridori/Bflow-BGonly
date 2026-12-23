@@ -8,13 +8,14 @@
  * 자동 보관한 옷은 없어도 되는 표시 auto 로 가른다(이름으로 가르지 않는다 — 사람이 같은 이름을 붙일 수 있다). 저절로 지우지 않는다:
  * 그 모습의 하나뿐인 사본일 수 있다. 접힌 '자동 보관' 묶음에 모아 두고, '자동 보관 정리'는 같은 단추를 한 번 더 눌러야 지운다.
  * 옛 버전은 auto 를 모르고 버린 채 읽는다(그 버전이 옷장을 다시 쓰면 표시만 빠진다 — 옷은 그대로다).
- * 옷을 갈아입은 뒤에는 예시 그대로인 동작을 새 옷으로 다시 만든다(officeFollowOutfit — domain/officeAnimation.ts 의 follow).
+ * 액팅은 옷마다 한 벌이다: 옷을 갈아입으면 그 옷의 벌로 바뀌고, 옷장의 옷을 고쳐 새 이름으로 넣으면 색을 맞춘 새 벌이 생긴다
+ * (domain/officeActsBook.ts). 옷을 지워도 그 옷의 동작은 지우지 않는다(동작 탭의 크기 막대 곁에서 직접 지운다).
  */
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Shirt } from 'lucide-react';
 import { OFFICE_AVATAR_POSES, OFFICE_SAVED_ART, officeBytesToBase64 } from '@/shared/officeArt';
 import type { OfficeSavedArt, OfficeSavedAvatar } from '@/shared/officeArt';
-import { officeAnimation } from '../domain/officeAnimation';
+import { officeActs } from '../domain/officeActsBook';
 import { officeArtLibraryFromSaved } from '../domain/officeArtStore';
 import { closetFromAccount } from '../domain/officeKitLocal';
 import { officeClosetRead } from '../domain/officeKitMerge';
@@ -30,6 +31,8 @@ import './office-wardrobe.css';
 type Outfit = { name: string; avatar: OfficeSavedAvatar; auto?: true };
 type Closet = { raw: string | null; items: Outfit[]; blocked?: boolean };
 const file = (avatar: OfficeSavedAvatar): OfficeSavedArt => ({ version: OFFICE_SAVED_ART.version, avatar, arts: [], colors: [] });
+
+const artOf = (item: Outfit): OfficeArt | null => officeArtLibraryFromSaved(file(item.avatar)).avatar ?? null;
 
 /** 보관하지 못한 까닭(누른 단추 곁에 보인다). */
 export const OFFICE_WARDROBE_BLOCKED = '옷장을 읽지 못해 지금 모습을 옷장에 보관하지 못했어요.';
@@ -66,14 +69,14 @@ function readCloset(key: string): Closet {
 }
 
 /**
- * 옷을 갈아입은 뒤(입기 · 기본 캐릭터로): 예시를 불러온 뒤 손대지 않은 동작은 새 옷으로 다시 만든다. 손으로 고친 동작이 남았으면
- * 그렇게 알리는 한마디를, 없으면 빈 글을 돌려준다. 한 획마다 부르지 않는다(바뀐 동작은 같이 있는 사람에게 통째로 다시 간다).
- * before: 갈아입기 전의 모습(지금 그림판의 그림) — 주면 옷이 실제로 바뀐 방향을 손으로 고친 켜 둔 동작만 센다.
- * 갈아입은 일을 그림판의 되돌리기 · 다시 하기로 무를 때도 부른다(OFFICE_OUTFIT_MARK — 동작도 그때의 옷으로 돌아간다).
+ * 옷을 갈아입는다(입기 · 기본 캐릭터로 — 그림판의 그림을 바꾸기 바로 앞에 부른다): 액팅도 그 옷의 벌로 바뀐다. 지금 옷에는 그린 동작이 있는데
+ * 그 옷에는 없으면 그렇게 알리는 한마디를, 아니면 빈 글을 돌려준다. before: 갈아입기 전의 모습(지금 그림판의 그림).
  */
-export function officeFollowOutfit(next: OfficeArt, before?: OfficeArt): string {
-  const kept = officeAnimation.follow(officeArtShown(next), before && officeArtShown(before));
-  return kept > 0 ? `직접 그린 동작 ${kept}개는 옛 옷 그대로예요.` : '';
+export function officeWearOutfit(next: OfficeArt, before: OfficeArt, name: string): string {
+  const had = officeActs.drawnFor(before).length > 0 || !!officeActs.getState().outfits.find((one) => one.id === officeActs.getState().outfit)?.drawn.length;
+  const bare = had && officeActs.drawnFor(next).length === 0;
+  officeActs.wear(next, before, name);
+  return bare ? '이 옷에는 그린 동작이 없어요. ‘동작 애니메이션’에서 다른 옷의 동작을 색 맞춰 가져올 수 있어요.' : '';
 }
 
 /** 옷을 갈아입는 일(입기 · 기본 캐릭터로)에 붙이는 그림판의 이름표: 그 일을 되돌리면 동작도 따라 무른다(ui/OfficeCharPanel.tsx). */
@@ -151,7 +154,9 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
     if (items.some((item) => OFFICE_AVATAR_POSES.every((dir) => avatar[dir] === item.avatar[dir]))) return true;
     let name = label;
     for (let n = 2; items.some((item) => item.name === name); n++) name = label + ' ' + n;
-    return save([{ name, avatar, auto: true }, ...items], '지금 모습을 ‘' + name + '’ 이름으로 자동 보관했어요.', true);
+    if (!save([{ name, avatar, auto: true }, ...items], '지금 모습을 ‘' + name + '’ 이름으로 자동 보관했어요.', true)) return false;
+    officeActs.kept(art.getState().avatar);
+    return true;
   }
   useImperativeHandle(ref, () => ({ protect, why: () => lastWhy.current }));
 
@@ -162,21 +167,31 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
     if (items.some((item) => item.name === name && item.name !== from)) return fail('같은 이름의 옷이 있어요. 다른 이름으로 넣어 주세요.', false);
     if (from) {
       // 이름을 붙이면 자동 보관이 아니라 내 옷이다.
-      if (save(items.map((item) => item.name === from ? { name, avatar: item.avatar } : item), '옷 이름을 바꿨어요.')) setEdit(null);
+      if (save(items.map((item) => item.name === from ? { name, avatar: item.avatar } : item), '옷 이름을 바꿨어요.')) {
+        setEdit(null);
+        const renamed = artOf(items.find((item) => item.name === from)!);
+        if (renamed) officeActs.renamed(renamed, name);
+      }
     } else {
       const avatar = snapshot(art.getState().avatar);
-      if (save([{ name, avatar }, ...items], '앞 · 뒤 · 왼쪽 · 오른쪽을 한 벌로 옷장에 넣었어요.')) setDraft('');
+      const said = '앞 · 뒤 · 왼쪽 · 오른쪽을 한 벌로 옷장에 넣었어요.';
+      if (save([{ name, avatar }, ...items], said)) {
+        setDraft('');
+        officeActs.added(art.getState().avatar, name, named.flatMap((item) => artOf(item) ?? []), (copied) => {
+          if (copied) setNotice(said + ' 그려 둔 동작도 색을 맞춰 이 옷의 것으로 따로 복사했어요.');
+        });
+      }
     }
     return true;
   };
   const wear = (item: Outfit, force = false) => {
-    const avatar = officeArtLibraryFromSaved(file(item.avatar)).avatar;
+    const avatar = artOf(item);
     if (!avatar) return;
     setEdit(null);
     setDoomed('');
     if (!force && !protect('갈아입기 전')) { setStuck({ name: item.name, why: lastWhy.current }); return; }
     setStuck(null);
-    const follow = officeFollowOutfit(avatar, art.getState().avatar);
+    const follow = officeWearOutfit(avatar, art.getState().avatar, item.name);
     editor.replaceAll(avatar, force ? '옷을 입었어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.' : '옷을 입었어요. 되돌리기로 취소할 수 있어요.', OFFICE_OUTFIT_MARK);
     setError('');
     setNotice('‘' + item.name + '’ 옷을 입었어요.' + (follow ? ' ' + follow : ''));

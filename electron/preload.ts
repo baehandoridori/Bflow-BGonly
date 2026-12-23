@@ -586,6 +586,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록을 계정에). 글은 앱 저장소의 것 그대로이고 메인이 줄여 보낸다.
   officeKitRead: (have: unknown, as: string) => ipcRenderer.invoke('office-kit:read', have, as, canonicalSessionEpoch),
   officeKitSave: (part: string, expected: number, text: string, at: string | null, as: string) => ipcRenderer.invoke('office-kit:save', part, expected, text, at, as, canonicalSessionEpoch),
+  // 내 캐릭터의 액팅(v1.186.0): 이 PC 의 조각 파일들(옷 한 벌마다 하나). 글은 화면이 만든 그대로다.
+  officeActsAll: (as: string) => ipcRenderer.invoke('office-acts:all', as, canonicalSessionEpoch),
+  officeActsPut: (piece: string, text: string | null, as: string) => ipcRenderer.invoke('office-acts:put', piece, text, as, canonicalSessionEpoch),
   officeSyncFileGet: (as: string) => ipcRenderer.invoke('office-sync-file:get', as, canonicalSessionEpoch),
   officeSyncFilePut: (file: unknown, as: string) => ipcRenderer.invoke('office-sync-file:put', file, as, canonicalSessionEpoch),
   officeLayoutKeep: (saved: unknown, as: string) => ipcRenderer.invoke('office-layout:keep', saved, as, canonicalSessionEpoch),

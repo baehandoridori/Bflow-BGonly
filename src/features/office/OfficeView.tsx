@@ -112,7 +112,6 @@ import { useOfficeGuestDeco } from './useOfficeGuestDeco';
 import type { OfficeGuestEdit } from './useOfficeGuestDeco';
 import './office.css';
 import './ui/office-parts.css';
-import { officeAnimation } from './domain/officeAnimation';
 import { eyeStore } from './domain/eyeStore';
 import { ClubHost } from './club/ClubHost';
 import type { ClubInvite } from './club/clubInvite';
@@ -124,6 +123,7 @@ import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { readOfficeRecordBadge, subscribeOfficeRecordBadge, setOfficeRecordBadge } from './domain/officeRecordBadge';
 import { encodeOfficeBadge } from './domain/officeBadgeWire';
+import { useOfficeActs } from './ui/useOfficeActs';
 import { useOfficeKit } from './ui/useOfficeKit';
 import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
@@ -293,7 +293,8 @@ export default function OfficeView() {
   const sideShown = !editing && !!store && !!art && problem === 'none' ? side : null;
   const optionsOpen = sideShown === 'options';
   const charOpen = sideShown === 'char', viewOpen = sideShown === 'view', togetherOpen = sideShown === 'together' && canEdit;
-  // 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록)을 계정과 맞춘다(v1.170.0 — ui/useOfficeKit.ts). 사무실이 보이는 동안만이다.
+  // 내 캐릭터의 액팅(옷마다 한 벌)을 연다(ui/useOfficeActs.ts). 옷장 · 시선 · 기록은 계정과 맞춘다(v1.170.0 — ui/useOfficeKit.ts, 사무실이 보이는 동안만).
+  useOfficeActs(userId, art);
   useOfficeKit(userId, shown ? access : null, charOpen);
   useEffect(() => { if (editing) setSide(null); }, [editing]);
   // 내 책상 패널도 옆 패널이라 한 번에 하나다: 꾸미기를 켜거나 다른 옆 패널을 열면 닫힌다(여는 쪽은 아래의 onOpenMyDesk 가 그것을 닫는다).
@@ -898,7 +899,6 @@ export default function OfficeView() {
     if (!host || !store || !art || !desk) return undefined;
     let stage: OfficeStage | null = null;
     try {
-      officeAnimation.selectAccount(userId);
       eyeStore.selectAccount(userId);
       stage = new OfficeStage(host, {
         terracePreview: true,
