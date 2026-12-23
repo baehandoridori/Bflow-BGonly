@@ -7,6 +7,7 @@ import type { OfficeLayout } from '../../src/shared/officeLayout.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary } from '../../src/features/office/domain/officeArtStore.ts';
 import { OfficeDecoStore } from '../../src/features/office/domain/officeDecoStore.ts';
 import type { OfficeAnimationStore } from '../../src/features/office/domain/officeAnimation.ts';
+import type { OfficeWearStore } from '../../src/features/office/domain/officeWear.ts';
 import type { OfficeDevHandle, OfficeStage, OfficeStageOptions } from '../../src/features/office/render/OfficeStage.ts';
 
 /**
@@ -60,13 +61,15 @@ let bundled: Promise<string> | null = null;
 /** The stage's own file as one script (three stays outside, so that only its renderer is stood in for). Built once. */
 const stageScript = () => bundled ??= build({
   // With my motions beside it: the stage plays the one store of the bundle, and a test draws into that one.
-  stdin: { contents: "export { OfficeStage } from './render/OfficeStage.ts'; export { officeAnimation } from './domain/officeAnimation.ts';", resolveDir: fileURLToPath(new URL('../../src/features/office/', import.meta.url)) },
+  stdin: { contents: "export { OfficeStage } from './render/OfficeStage.ts'; export { officeAnimation } from './domain/officeAnimation.ts'; export { officeWear } from './domain/officeWear.ts';", resolveDir: fileURLToPath(new URL('../../src/features/office/', import.meta.url)) },
   bundle: true, format: 'cjs', platform: 'neutral', write: false, external: ['three'], define: { 'import.meta.env.DEV': 'true' },
 }).then((result) => result.outputFiles[0].text);
 
 export interface OfficeStageRun {
   /** My motions, as the stage plays them. */
   animation: OfficeAnimationStore;
+  /** The faces and hats of the stage under test. */
+  wear: OfficeWearStore;
   stage: OfficeStage; deco: OfficeDecoStore; dev: OfficeDevHandle; canvas: FakeElement;
   /** The window itself: what the stage hears there rather than on its canvas (the keys, the right-click menu) is fired here. */
   glass: FakeElement;
@@ -131,7 +134,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     setPixelRatio() {} setSize() {} setViewport() {} setRenderTarget() {} getRenderTarget() { return null; } setClearColor() {} clear() {} clearDepth() {} render() {} dispose() {} forceContextLoss() {}
   }
   Object.assign(glass, { devicePixelRatio: 1 });
-  const module = { exports: {} as { OfficeStage: typeof OfficeStage; officeAnimation: OfficeAnimationStore } };
+  const module = { exports: {} as { OfficeStage: typeof OfficeStage; officeAnimation: OfficeAnimationStore; officeWear: OfficeWearStore } };
   const scope: Record<string, unknown> = {
     module, exports: module.exports, require: (name: string) => name === 'three' ? { ...three, WebGLRenderer: FakeRenderer } : require(name), window: glass, document: fakeDocument,
     ResizeObserver: class { constructor(call: (entries: unknown[]) => void) { onResize = () => call([]); } observe() {} disconnect() {} },
@@ -149,7 +152,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
   const canvas = made.find((one) => one.tagName === 'CANVAS') as FakeElement;
   const pointer = (at: OfficePress) => ({ pointerId: 1, clientX: at.x, clientY: at.y, button: at.button ?? -1, buttons: at.buttons ?? 0 });
   const run: OfficeStageRun = {
-    animation: module.exports.officeAnimation, stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, glass, told, page,
+    animation: module.exports.officeAnimation, wear: module.exports.officeWear, stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, glass, told, page,
     frames(count) { for (let i = 0; i < count && asked; i++) { const { call } = asked; asked = null; now += 1000 / 60; call(now); } },
     asks: () => asked !== null,
     clock: () => now,

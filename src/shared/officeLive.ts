@@ -12,7 +12,7 @@ import { parseOfficeDeed } from './officeDeed.ts';
 // @ts-ignore TS5097 — 앱과 Node 단위 검사에서 같은 목록을 읽는다.
 import { officeBadgeCode } from './officeChallenges.ts';
 // @ts-ignore TS5097 — 위와 같다.
-import { isOfficeActsPiece } from './officeActs.ts';
+import { isOfficeActsPiece, readOfficeWearText } from './officeActs.ts';
 import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';
 
 /** 메시지의 버전. 다르면 서로 안 보일 뿐이다 — 종류를 더할 때는 올리지 않고 새 k 를 쓴다. */
@@ -106,9 +106,10 @@ const isSmall = (value: unknown): boolean => new TextEncoder().encode(JSON.strin
  * 입장/편집 때만 p에 압축한 눈 레이어와 키 그림을 붙인다. 빈 문자열은 해제다.
  * 여러 조각으로 나누면 한 조각만 유실돼도 재생이 불가능하고 방송 건수도 늘어난다.
  * n(v1.187.0)은 계정에 올려 둔 액팅의 번호다(조각 → 번호, 4개까지): 받은 앱이 가진 번호와 다르면 계정에서 다시 읽는다. 옛 앱은 모르는 칸이라 버린다.
+ * w(v1.190.0)는 지금 짓고 쓴 것('표정|+모자' — shared/officeActs.ts 의 officeWearText)이다: 모양이 어긋나면 그 칸만 버리고, 옛 앱은 모르는 칸이라 버린다.
  * 새 앱끼리만 있으면 p 에는 눈만 들어 있고, 옛 앱이 있거나 아직 계정에 올리지 못했으면 예전처럼 동작까지 들어 있다(domain/officeMotion.ts). */
 export const OFFICE_MOTION_BYTES = 32_768;
-export interface OfficeMotionFrame { v: 1; k: 'm'; g: number; a?: number; p?: string; n?: Record<string, number> }
+export interface OfficeMotionFrame { v: 1; k: 'm'; g: number; a?: number; p?: string; n?: Record<string, number>; w?: string }
 /** 번호표의 모양. 어긋난 칸은 버리고, 남은 것이 없으면 없는 것으로 읽는다. */
 function motionNumbers(value: unknown): Record<string, number> | undefined {
   if (!isRecord(value)) return undefined;
@@ -121,8 +122,8 @@ export function parseOfficeMotionFrame(raw: unknown): OfficeMotionFrame | null {
   if (typeof g !== 'number' || !Number.isInteger(g) || g < 0 || g > 24) return null;
   if (a !== undefined && (typeof a !== 'number' || !Number.isInteger(a) || a < 1 || a > 4)) return null;
   if (p !== undefined && (typeof p !== 'string' || p.length > OFFICE_MOTION_BYTES || p.length % 4 !== 0 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(p))) return null;
-  const n = motionNumbers(raw.n);
-  return { v: 1, k: 'm', g, ...(typeof a === 'number' ? { a } : {}), ...(typeof p === 'string' ? { p } : {}), ...(n ? { n } : {}) };
+  const n = motionNumbers(raw.n), w = readOfficeWearText(raw.w) ? (raw.w as string) : undefined;
+  return { v: 1, k: 'm', g, ...(typeof a === 'number' ? { a } : {}), ...(typeof p === 'string' ? { p } : {}), ...(n ? { n } : {}), ...(w ? { w } : {}) };
 }
 
 /** 게임은 움직임과 따로 센 하루 몫(OFFICE_LIVE.gameBudget)을 쓴다. 단단한 상한(④)은 함께 쓴다. 발신자·닉네임·채팅·그림은 싣지 않는다.
@@ -238,7 +239,7 @@ const same = (a: OfficeLiveMove | null, b: OfficeLiveMove | null): boolean => JS
  *    게임 몫을 다 쓴 뒤에도 방 닫기(2) · 나가기(5)만은 나간다(걷기의 멈춤처럼) — 남의 화면에 끝난 방이나 떠난 사람이 남지 않게.
  *  - 시선 · 동작(k:'m')은 둘러보는 동안 정해진 간격에 한 번까지이고 그 간격이 보는 사람 수에 비례해 늘어나서(domain/officeMotion.ts 의
  *    nextGaze — 보는 사람이 적으면 더 길게 쉰다), 쉬지 않고 둘러봐도 사람 수와 상관없이 초당 약 5를 넘지 않는다 — 걷기 어림(다섯은 초당
- *    약 3.7, 열둘은 약 8.3)과 비슷한 정도다. 48,000 부터는 시선만 바뀐 것은 보내지 않는다(그림과 단축 동작만).
+ *    약 3.7, 열둘은 약 8.3)과 비슷한 정도다. 48,000 부터는 시선만 바뀐 것은 보내지 않는다(그림과 단축 동작, 표정 · 모자를 바꾼 것만 — 이어서 바꾸면 0.6초에 마지막 하나다).
  *  - 운동 기구(k:'e' 의 gym)는 기구 위에 있는 동안 6.5초(render/BaePlay.ts 의 GYM_REPEAT)에 한 건, 창이 포커스를 잃었거나 다 가려진 동안은
  *    8초(GYM_AWAY_REPEAT)에 한 건이고, 러닝머신 속도 단계가 오르는 장(달리기 시작하고 6 · 12 · 18초)에 한 건씩 더 나간다. 받는 쪽은 10초
  *    (GYM_TIMEOUT — v1.165.0 ~ v1.169.0 도 같다) 소식이 없으면 그 사람을 기구에서 내리므로 간격을 그보다 늘리지 않는다. 다른 프로그램으로 일하는
@@ -455,12 +456,13 @@ export class OfficeLiveRoom {
   /** 프레임을 쌓지 않고 설정(빈 문자열로 해제 포함) 하나만 보관한다. 뒤늦은 단축 동작은 재생하지 않는다. */
   private sendMotion(frame: OfficeMotionFrame) {
     if (!this.s || !this.others().length || this.pace() === 'spent') { this.clearMotion(); return; }
-    const p = frame.p ?? this.pendingMotion?.p, n = frame.n ?? this.pendingMotion?.n, kept = { ...(p === undefined ? {} : { p }), ...(n ? { n } : {}) };
-    if (p === undefined && !n && !frame.a && this.pace() !== 'normal') return;
+    const p = frame.p ?? this.pendingMotion?.p, n = frame.n ?? this.pendingMotion?.n, w = frame.w ?? this.pendingMotion?.w;
+    const kept = { ...(p === undefined ? {} : { p }), ...(n ? { n } : {}), ...(w ? { w } : {}) };
+    if (p === undefined && !n && !w && !frame.a && this.pace() !== 'normal') return;
     if (this.seen && this.allowed(this.time())) {
       this.clearMotion();
       this.emit({ ...frame, ...kept }, this.s);
-    } else if (p !== undefined || n) {
+    } else if (p !== undefined || n || w) {
       this.pendingMotion = { v: 1, k: 'm', g: frame.g, ...kept };
       if (this.seen && this.motionTimer === null) {
         this.motionTimer = setTimeout(() => {
@@ -512,8 +514,8 @@ export class OfficeLiveRoom {
       if (link.u === this.options.me) return;
       const frame = parseOfficeMotionFrame(raw);
       if (!frame) return;
-      const p = frame.p ?? link.profile?.p, n = frame.n ?? link.profile?.n;
-      link.profile = p || n ? { v: 1, k: 'm', g: frame.g, ...(p ? { p } : {}), ...(n ? { n } : {}) } : undefined;
+      const p = frame.p ?? link.profile?.p, n = frame.n ?? link.profile?.n, w = frame.w ?? link.profile?.w;
+      link.profile = p || n || w ? { v: 1, k: 'm', g: frame.g, ...(p ? { p } : {}), ...(n ? { n } : {}), ...(w ? { w } : {}) } : undefined;
       this.options.event({ t: 'motion', s: raw.s, frame });
       return;
     }

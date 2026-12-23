@@ -1,0 +1,166 @@
+/** 표정과 쓰는 것이 사무실에서 보이는 모습: 재생기(render/BaeMotion.ts) · 키(render/OfficeStage.ts) · 실시간(domain/officeMotion.ts · shared/officeLive.ts). */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runOfficeStage } from './helpers/officeStageHarness.ts';
+import { officeWearText } from '../src/shared/officeActs.ts';
+import { DEFAULT_OFFICE_LAYOUT } from '../src/shared/officeLayout.ts';
+import type { OfficeLayout } from '../src/shared/officeLayout.ts';
+import { OfficeLiveRoom, officeKoreanDay, parseOfficeMotionFrame } from '../src/shared/officeLive.ts';
+import type { OfficeLiveEvent, OfficeMotionFrame } from '../src/shared/officeLive.ts';
+import { OFFICE_CLIP } from '../src/features/office/domain/officeActs.ts';
+import { OFFICE_IDLE } from '../src/features/office/domain/officeActsTurn.ts';
+import { OfficeAnimationStore } from '../src/features/office/domain/officeAnimation.ts';
+import { officeHeadAnchor, officeHeadGuess } from '../src/features/office/domain/officeHead.ts';
+import { OFFICE_BARE } from '../src/features/office/domain/officeLook.ts';
+import type { OfficeWorn } from '../src/features/office/domain/officeLook.ts';
+import { OfficeMotionSender } from '../src/features/office/domain/officeMotion.ts';
+import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
+import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
+import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
+import type { OfficeWearArt } from '../src/features/office/domain/officeWearDoc.ts';
+import { officeWiden } from '../src/features/office/domain/officeWide.ts';
+import { BaePeerMotion } from '../src/features/office/render/BaeMotion.ts';
+import type { OfficePerson } from '../src/features/office/render/OfficeScene.ts';
+
+const base = officeDefaultArt(), at = officeHeadAnchor(officeHeadGuess(base).D!), delay = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+const block = (color: string, x: number, y: number, w: number, h: number): OfficeWearArt => { const pixels = createOfficePixels(64, 64); fillOfficeRect(pixels, color, x + 16, y + 16, w, h); return { D: { pixels, ...at } }; };
+const HAT = block('#ff0000', 6, -4, 20, 8), SMILE = block('#00ff00', 10, 14, 12, 4), SHUT = block('#0000ff', 10, 14, 12, 2);
+const dot = (pixels: OfficePixels | null, x: number, y: number) => { if (!pixels) return null; const off = pixels.w === 64 ? 16 : 0, i = ((y + off) * pixels.w + x + off) * 4; return [...pixels.data.subarray(i, i + 3)].join(); };
+const RED = '255,0,0', GREEN = '0,255,0', BLUE = '0,0,255';
+const worn = (now = OFFICE_BARE, on = false): OfficeWorn => ({ now, heads: {}, doc: { at: null, rest: {}, blink: { face: 'shut', on }, faces: [{ id: 'smile', name: '', art: SMILE, rest: {} }, { id: 'shut', name: '', art: SHUT, rest: {} }], gears: [{ id: 'hat', name: '모자', on: HAT, off: {}, rest: {} }] } });
+const person = (frame = 'D0') => ({ frame, mesh: { visible: true } }) as unknown as OfficePerson;
+
+test('동료: 그린 동작이 없어도 표정과 모자가 얹히고, 걸어도 머리에 붙어 있다. 만든 것이 없으면 예전 그대로다', () => {
+  const motion = new BaePeerMotion(() => undefined), step = (one: OfficeWorn | null, frame = 'D0', doing = {}) => motion.step(person(frame), base, { ...OFFICE_IDLE, ...doing }, false, true, null, one);
+  assert.equal(step(null), null);
+  assert.equal(step(worn()), null, '기본 표정이고 벗었으면 그림도 그대로');
+  const now = worn({ face: 'smile', gear: ['+hat'] }), stand = step(now);
+  assert.deepEqual([dot(stand, 14, 15), dot(stand, 14, -3)], [GREEN, RED]);
+  assert.equal(step(now), stand, '바뀌지 않으면 같은 그림이다');
+  const walk = step(now, 'D1', { moving: true });
+  assert.deepEqual([dot(walk, 14, 15), dot(walk, 14, -3)], [GREEN, RED]);
+  assert.ok(motion.rise('D') >= 4, '모자의 높이만큼 이름표가 비킨다');
+  assert.equal(step(now, 'U0'), null, '그 방향을 그리지 않았으면 얹지 않는다');
+  motion.reset();
+});
+test('동작: 머리를 따라가고, 표정 줄과 쓰는 것 줄이 그 칸 동안만 바꾼다. 줄만 그린 행동도 한다', () => {
+  const acts = new OfficeAnimationStore(), body = officeWiden(base.D), up = createOfficePixels(64, 64);
+  // 머리째 세 점 올라간 그림.
+  for (let y = 3; y < 64; y++) up.data.set(body.data.subarray(y * 256, (y + 1) * 256), (y - 3) * 256);
+  acts.setPixels(OFFICE_CLIP.WALK, 'D', 0, up);
+  acts.setEnabled(OFFICE_CLIP.WALK, true);
+  acts.setRow(OFFICE_CLIP.WEAR, 'face', 0, 'smile');
+  acts.setRow(OFFICE_CLIP.WEAR, 'gear', 0, '-hat');
+  acts.setEnabled(OFFICE_CLIP.WEAR, true);
+  const motion = new BaePeerMotion(() => undefined), step = (gear: string[], doing = {}) => motion.step(person(), base, { ...OFFICE_IDLE, ...doing }, false, true, acts, worn({ face: '', gear }));
+  assert.equal(dot(step(['+hat'], { moving: true }), 14, -7), RED, '올라간 머리 위에 있다');
+  assert.equal(dot(step(['+hat']), 14, -3), RED);
+  assert.equal(dot(step([]), 14, 15), GREEN, '벗자마자 쓰고 벗기 동작이 돈다 — 표정 줄');
+  assert.equal(dot(step(['+hat']), 14, -3) === RED, false, '쓰는 것 줄이 그 칸 동안 이긴다');
+  motion.reset();
+});
+test('실시간으로 온 것이 계정의 것보다 먼저다. 모르는 이름표면 얹지 않을 뿐이다', () => {
+  const motion = new BaePeerMotion(() => undefined), account = worn({ face: 'smile', gear: [] }), step = () => motion.step(person(), base, OFFICE_IDLE, false, true, null, account);
+  assert.equal(dot(step(), 14, 15), GREEN);
+  motion.receive({ v: 1, k: 'm', g: 12, w: '|+hat' });
+  assert.deepEqual([dot(step(), 14, 15) === GREEN, dot(step(), 14, -3)], [false, RED]);
+  motion.receive({ v: 1, k: 'm', g: 7 });
+  assert.equal(dot(step(), 14, -3), RED, '눈만 온 소식은 쓴 것을 바꾸지 않는다');
+  motion.receive({ v: 1, k: 'm', g: 12, w: 'later|+later' });
+  assert.equal(step(), null);
+  motion.reset();
+});
+test('가끔 저절로 깜빡이기: 켠 사람만, 기본 표정으로 서 있을 때만, 움직임을 줄이면 하지 않는다', (t) => {
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+  const motion = new BaePeerMotion(() => undefined), step = (one: OfficeWorn, doing = {}, reduce = false) => dot(motion.step(person(), base, { ...OFFICE_IDLE, ...doing }, false, reduce, null, one), 14, 14);
+  const later = (one: OfficeWorn, doing = {}, reduce = false) => { motion.reset(); step(one, doing, reduce); now += 2510; return step(one, doing, reduce); };
+  assert.equal(later(worn(OFFICE_BARE, true)), BLUE);
+  now += 200;
+  assert.notEqual(step(worn(OFFICE_BARE, true)), BLUE, '두 칸 뒤에 뜬다');
+  assert.notEqual(later(worn()), BLUE);
+  assert.notEqual(later(worn({ face: 'smile', gear: [] }, true)), BLUE);
+  assert.notEqual(later(worn(OFFICE_BARE, true), { moving: true }), BLUE);
+  assert.notEqual(later(worn(OFFICE_BARE, true), {}, true), BLUE);
+  motion.reset();
+});
+
+test('소식의 새 칸 w: 어긋나면 그 칸만 버리고, 보낼 것이 밀리거나 사무실을 다시 열어도 마지막 것이 남는다', () => {
+  assert.deepEqual(parseOfficeMotionFrame({ v: 1, k: 'm', g: 12, w: 'smile|+hat' }), { v: 1, k: 'm', g: 12, w: 'smile|+hat' });
+  for (const w of [3, '', 'A|', 'smile', '|x']) assert.deepEqual(parseOfficeMotionFrame({ v: 1, k: 'm', g: 12, w }), { v: 1, k: 'm', g: 12 });
+  const events: OfficeLiveEvent[] = [], out: unknown[] = [];
+  const room = new OfficeLiveRoom({ me: 'me', usage: { day: officeKoreanDay(Date.now()), sent: 0, billed: 0, received: 0, requests: 0 }, event: (event) => events.push(event), out: (frame) => out.push(frame) });
+  room.setPeople(['me', 'a']);
+  room.enter('session0');
+  const hello = room.hello();
+  room.presence({ session0: [hello], session1: [{ ...hello, u: 'a' }] });
+  room.deed({ v: 1, k: 'm', g: 12, w: '|+hat' });
+  assert.equal((out.at(-1) as { w?: string }).w, '|+hat');
+  room.message({ v: 1, k: 'm', g: 12, w: 'smile|', s: 'session1' });
+  room.message({ v: 1, k: 'm', g: 3, s: 'session1' });
+  events.length = 0;
+  room.tell();
+  assert.ok(events.some((event) => event.t === 'motion' && event.frame.w === 'smile|'));
+  room.dispose();
+});
+test('보내기: 바꾸는 순간 한 번, 이어서 바꾸면 마지막 하나, 새로 온 사람에게는 지금 것. 만든 것이 없는 사람은 보내지 않는다', async () => {
+  const sent: OfficeMotionFrame[] = [], sender = new OfficeMotionSender((frame) => { sent.push(frame); });
+  try {
+    sender.numbered({ look: 1 });
+    sender.wearing('|');
+    sender.audience(1, true);
+    await delay(900);
+    assert.deepEqual(sent.map((one) => one.w), ['|']);
+    sender.wearing('|+hat');
+    assert.equal(sent.length, 1, '방금 보냈으면 잠깐 모은다');
+    sender.wearing('smile|+hat');
+    await delay(1300);
+    assert.deepEqual(sent.map((one) => one.w), ['|', 'smile|+hat']);
+    sender.wearing('|+hat');
+    assert.equal(sent.at(-1)!.w, '|+hat', '사이가 떴으면 그 자리에서 보낸다');
+    assert.ok(!('p' in sent.at(-1)!), '그림은 다시 싣지 않는다');
+    sender.audience(2, true);
+    await delay(900);
+    assert.equal(sent.at(-1)!.w, '|+hat');
+    sender.wearing('');
+    await delay(700);
+    assert.equal(sent.at(-1)!.w, '|', '모두 지웠다');
+    const { length } = sent;
+    sender.audience(3, true);
+    await delay(900);
+    assert.ok(sent.slice(length).every((one) => one.w === undefined));
+  } finally { sender.dispose(); }
+});
+
+test('무대의 키: H 는 첫째 것을 쓰고 벗고 Alt+숫자는 표정이다. 누르는 순간 바뀌고, 없으면 만드는 곳을 알려 준다', async (t) => {
+  const told: string[] = [], layout = { ...DEFAULT_OFFICE_LAYOUT, props: DEFAULT_OFFICE_LAYOUT.props.map((prop) => (prop.id === 'p-2' ? { ...prop, kind: 'aquarium' } : prop)) } as OfficeLayout;
+  const run = await runOfficeStage({ myId: 'self', terracePreview: true, onOpenAquarium() {}, onNotice: (why) => { told.push(why); } }, layout);
+  t.after(() => run.stage.dispose());
+  const key = (code: string, more = {}) => run.key('keydown', { code, stopImmediatePropagation() {}, ...more }).defaultPrevented;
+  run.wear.load({ doc: null });
+  assert.equal(key('KeyH'), true);
+  assert.equal(key('Digit3', { altKey: true }), true);
+  assert.match(told[0], /표정 · 모자에서/);
+  assert.match(told[1], /표정 3은 아직 없어요/);
+  run.wear.load({ doc: worn().doc });
+  run.dev.place(15, 1.9, 'U');
+  run.stage.setOpen('habitat');
+  run.frames(3);
+  const mine = () => run.stage.aquariumVisitors('p-2').find((one) => one.userId === 'self')!.look!(null)!;
+  assert.equal(mine().stir, '');
+  run.stage.setOpen(null);
+  key('KeyH'); key('Digit1', { altKey: true });
+  assert.equal(officeWearText(run.wear.getState().now), 'smile|+hat');
+  run.stage.setOpen('habitat');
+  run.frames(1);
+  assert.deepEqual([dot(mine().pixels, 14, 15), dot(mine().pixels, 14, -3)], [GREEN, RED], '어항에도 그대로 비친다');
+  assert.notEqual(mine().stir, '');
+  assert.equal(run.stage.playFace(0), null);
+  assert.equal(run.wear.getState().now.face, '');
+  run.stage.setOpen(null);
+  key('KeyH', { repeat: true });
+  assert.deepEqual(run.wear.getState().now.gear, ['+hat'], '누르고 있어도 한 번이다');
+  key('KeyH');
+  assert.deepEqual(run.wear.getState().now.gear, ['-hat']);
+});

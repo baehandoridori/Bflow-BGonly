@@ -106,8 +106,9 @@ export async function unpackOfficeMotion(packed: string): Promise<OfficeMotionSh
  * 혼자 있을 때는 압축도 하지 않는다. 연속 편집/입장은 마지막 한 번, 시선은 달라진 방향 하나만 보낸다.
  * 시선은 보낸 뒤 적어도 2초(보는 사람이 많으면 더) 지나야 다음 것이 간다. 그리는 동안(hold)에는 바뀐 묶음을 보내지 않는다.
  * numbers 는 계정에 올라가 있는 내 액팅의 번호다: null 이면 올라가 있지 않다(동작까지 묶어 보낸다), undefined 면 아직 맞추는 중이다(잠깐 기다린다).
+ * 지금 짓고 쓴 것(wearing)은 바꾸는 순간 보낸다 — 그림은 계정에 있고 여기로는 이름표만 간다.
  */
-const WAIT_MS = 4000;
+const WAIT_MS = 4000, WEAR_MS = 600;
 export class OfficeMotionSender {
   private readonly send: (frame: OfficeMotionFrame) => void;
   private viewers = 0;
@@ -128,6 +129,11 @@ export class OfficeMotionSender {
   /** 마지막으로 알린 번호. */
   private told = '';
   private until = 0;
+  /** 지금 짓고 쓴 것의 글(만든 것이 없으면 '')과, 마지막으로 알린 것 · 다음에 보내도 되는 때. */
+  private worn = '';
+  private toldWorn = '';
+  private nextWorn = 0;
+  private dressing?: ReturnType<typeof setTimeout>;
   private preparing?: ReturnType<typeof setTimeout>;
   private trailing?: ReturnType<typeof setTimeout>;
 
@@ -151,6 +157,16 @@ export class OfficeMotionSender {
     this.numbers = numbers;
     if (this.held && !!before === !!numbers && before?.[OFFICE_ACTS_LOOK] === numbers?.[OFFICE_ACTS_LOOK]) { this.stale = true; return; }
     if (this.viewers) this.prepare();
+  }
+
+  /** 표정 · 쓰는 것을 바꿨다('표정|+모자', 만든 것이 하나도 없으면 ''). 이어서 바꾸면 0.6초에 마지막 하나만 나간다. */
+  wearing(text: string) {
+    if (text === this.worn) return;
+    this.worn = text;
+    if (!this.viewers || this.dressing !== undefined) return;
+    const tell = () => { this.dressing = undefined; if (this.viewers && this.worn !== this.toldWorn) this.publish({ w: this.worn || '|' }); };
+    const wait = this.nextWorn - Date.now();
+    if (wait > 0) this.dressing = setTimeout(tell, wait); else tell();
   }
 
   /**
@@ -185,21 +201,23 @@ export class OfficeMotionSender {
       this.whole = whole;
       const n = this.numbers && Object.keys(this.numbers).length ? this.numbers : undefined, told = n ? JSON.stringify(n) : this.told;
       const anew = this.previous !== packed || (this.fresh && !!packed);
-      if (anew || told !== this.told || (this.fresh && n) || this.pending) {
+      const w = this.worn && (this.fresh || this.worn !== this.toldWorn) ? this.worn : undefined;
+      if (anew || told !== this.told || (this.fresh && n) || w || this.pending) {
         this.previous = packed;
         this.told = told;
-        this.publish({ ...(anew || this.pending ? { p: packed } : {}), ...(n ? { n } : {}), ...(this.pending ? { a: this.pending } : {}) });
+        this.publish({ ...(anew || this.pending ? { p: packed } : {}), ...(n ? { n } : {}), ...(w ? { w } : {}), ...(this.pending ? { a: this.pending } : {}) });
       }
       this.pending = 0;
       this.fresh = false;
     }, 700);
   }
 
-  private publish(extra: Pick<OfficeMotionFrame, 'a' | 'p' | 'n'>) {
+  private publish(extra: Pick<OfficeMotionFrame, 'a' | 'p' | 'n' | 'w'>) {
     clearTimeout(this.trailing);
     this.trailing = undefined;
     this.lastGaze = this.gaze;
     this.nextGaze = Date.now() + Math.max(2000, (this.viewers + 1) * 200);
+    if (extra.w) { this.toldWorn = extra.w === '|' ? '' : extra.w; this.nextWorn = Date.now() + WEAR_MS; }
     this.send({ v: 1, k: 'm', g: this.gaze, ...extra });
   }
 
@@ -230,8 +248,10 @@ export class OfficeMotionSender {
   dispose() {
     this.version++;
     this.viewers = this.pending = 0;
-    this.previous = this.told = '';
+    this.previous = this.told = this.toldWorn = '';
     this.fresh = false;
+    clearTimeout(this.dressing);
+    this.dressing = undefined;
     clearTimeout(this.preparing);
     clearTimeout(this.trailing);
     this.preparing = this.trailing = undefined;

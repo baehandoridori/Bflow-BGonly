@@ -31,6 +31,8 @@ interface Place {
   onTeamChange?: (team: boolean) => void;
   /** 내 캐릭터의 동작 1~4 를 한다(유리에 비친 내 모습도 그 동작을 한다). 할 수 없으면 까닭을 돌려준다. */
   onMotion?: (slot: number) => string | null;
+  /** 내 캐릭터의 표정을 바꾼다(0 은 기본). 할 수 없으면 까닭을 돌려준다. */
+  onFace?: (n: number) => string | null;
   WalkPanel?: ComponentType<{onClose:()=>void; minutes?:number; weather?:TerraceSelection['weather'];
     school:MutableRefObject<Tank['fish']|undefined>}>;
   startWalking?: boolean;
@@ -114,7 +116,7 @@ const gaugeTips: Record<string,string> = {
 };
 
 function Board(props: BoardProps) {
-  const { preview, team, name, userId, onExit, onMotion, setTeam, full, toggle } = props;
+  const { preview, team, name, userId, onExit, onMotion, onFace, setTeam, full, toggle } = props;
   const officePreview = preview && !!onExit;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [session, setSession] = useState<Session<Tank>>();
@@ -257,6 +259,14 @@ function Board(props: BoardProps) {
         ev.stopPropagation();
         if (ev.repeat || panel || !session || isLandscaping(session.view.tool)) return;
         const why = onMotion(Number(ev.code.slice(-1)));
+        if (why) session.tell(why);
+        return;
+      }
+      if (onFace && ev.altKey && !ev.ctrlKey && !ev.shiftKey && !ev.metaKey && /^Digit[0-9]$/.test(ev.code)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.repeat || panel || !session || isLandscaping(session.view.tool)) return;
+        const why = onFace(Number(ev.code.slice(-1)));
         if (why) session.tell(why);
         return;
       }
@@ -457,6 +467,7 @@ function Board(props: BoardProps) {
             <dt><kbd>F</kbd></dt><dd>크게 보기</dd>
             <dt><kbd>Space</kbd></dt><dd>연습 수조 멈추기 · 움직이기</dd>
             {onMotion && <><dt><kbd>Ctrl</kbd> <kbd>1</kbd>~<kbd>4</kbd></dt><dd>내 캐릭터의 동작 하기 — 유리에 비친 모습도 따라 해요</dd></>}
+            {onFace && <><dt><kbd>Alt</kbd> <kbd>1</kbd>~<kbd>9</kbd></dt><dd>내 캐릭터의 표정 바꾸기 — <kbd>Alt</kbd> <kbd>0</kbd>은 기본 표정이에요</dd></>}
             <dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>연습 수조 되돌리기</dd>
           </dl>
         </>}

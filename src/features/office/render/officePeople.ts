@@ -74,10 +74,11 @@ export interface OfficePeopleAround {
   rise?: number;
 }
 
+type OfficePeopleActs = Pick<OfficeActsPeers, 'of' | 'heard' | 'subscribe'> & Partial<Pick<OfficeActsPeers, 'worn'>>;
 export interface OfficePeopleOptions {
   wake?(): void;
   /** 동료들의 액팅을 내주는 곳(기본은 사무실의 하나 — domain/officeActsPeers.ts). */
-  acts?: Pick<OfficeActsPeers, 'of' | 'heard' | 'subscribe'>;
+  acts?: OfficePeopleActs;
   scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'showPerson' | 'smokePerson'>;
   host: HTMLElement;
   /** 그림판. 이름표를 놓을 때 그 자리를 한 장에 한 번만 재려고 받는다(없으면 project 가 부를 때마다 잰다). */
@@ -303,7 +304,7 @@ export class OfficePeople {
   private covers: Array<{ left: number; right: number; top: number; bottom: number }> = [];
   private coversLeft = 0;
 
-  private readonly acts: Pick<OfficeActsPeers, 'of' | 'heard' | 'subscribe'>;
+  private readonly acts: OfficePeopleActs;
   private readonly unwatchActs: () => void;
 
   constructor(options: OfficePeopleOptions) {
@@ -518,12 +519,12 @@ export class OfficePeople {
       scene.placePerson(one.person, at, one.seated, lift, one.roll);
       // 같은 동료가 두 번 접속하면 위치와 같은 접속의 칭호만 그린다.
       one.badge = link?.badge ?? null;
-      const acts = bot || (link && !link.keeps) ? null : this.acts.of(id, one.source);
-      if (acts && link) link.motion ??= new BaePeerMotion(() => this.options.wake?.());
-      const motion = link ? link.motion : acts ? one.own ??= new BaePeerMotion(() => this.options.wake?.()) : undefined;
+      const none = !!bot || (!!link && !link.keeps), acts = none ? null : this.acts.of(id, one.source), worn = none ? null : this.acts.worn?.(id, one.source) ?? null;
+      if ((acts || worn) && link) link.motion ??= new BaePeerMotion(() => this.options.wake?.());
+      const motion = link ? link.motion : acts || worn ? one.own ??= new BaePeerMotion(() => this.options.wake?.()) : undefined;
       if (one.motion !== motion) { one.motion?.reset(); one.motion = motion; }
       const doing = { ...OFFICE_IDLE, ...(remote ? this.options.doingOf?.(id) : null), moving: at.moving, running: !!remote && officeRemoteRunning(remote), seated: one.seated };
-      if (scene.showPerson(one.person, motion?.step(one.person, one.source, doing, glass, reduce, acts) ?? null)) changed = true;
+      if (scene.showPerson(one.person, motion?.step(one.person, one.source, doing, glass, reduce, acts, worn) ?? null)) changed = true;
       const ember = remote ? this.options.emberOf?.(id) ?? null : null;
       scene.smokePerson(one.person, ember, motion?.smokes);
       const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
