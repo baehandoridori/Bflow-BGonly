@@ -31,7 +31,7 @@
 --   앞 파일들을 다시 실행해도 이 파일은 다시 실행하지 않아도 된다(앞 파일들은 이 표와 두 래퍼를 건드리지 않는다).
 --   이 파일을 다시 실행해도 저장된 줄은 그대로다.
 -- 서버 글이 먼저, 앱 배포가 나중이다. 새 앱은 이 글이 없는 서버에서 not-ready(42883 · PGRST202)를 받고 이 PC 에만 저장하며, 동료에게는 예전 묶음을 보낸다.
--- 운영 적용: 아직.
+-- 운영 적용: 20261223180351 (2026-12-24 — 예행을 통과한 글 그대로다. 함수 본문의 md5 가 이 파일과 같다).
 -- 되돌리기(이 파일이 만든 것만 지운다 — 지우기 전에 남길 것: SELECT user_id, piece, version, length(data), edited_at FROM public.office_acts;):
 --   DROP FUNCTION IF EXISTS public.office_session_acts_read(TEXT, TEXT, JSONB);
 --   DROP FUNCTION IF EXISTS public.office_session_acts_save(TEXT, TEXT, TEXT, INTEGER, TEXT, TIMESTAMPTZ);
