@@ -258,4 +258,5 @@ Get-Content -LiteralPath $log -Tail 40
 - [ ] `npm run test:auto-update`를 통과했다.
 - [ ] 정식 빌드 로그에서 휴가 연동 토큰 확인 두 줄(`[vacation-token]`, `[generate-manifest] … 화면 묶음 2곳`)을 봤다.
 - [ ] 정식 빌드 로그에서 `[generate-manifest] 앱 묶음 확인` 줄을 봤고, `BFLOW-Setup.exe` 크기가 직전 배포와 비슷하다(v1.129.1 기준 약 115MB).
+- [ ] 정식 빌드 로그의 `[crazy-arcade] 명훈카와 그림:` 줄에 파일 경로가 나왔다(v1.180.0~). '파일이 없어'라고 나와도 빌드는 성공하지만, 사무실 게임 '미친놈들 아케이드'의 그 캐릭터가 코드로 그린 분홍 인형으로 나간다. `crazy-arcade.local` 을 묶는 폴더나 메인 체크아웃에 둔다(GitHub 에는 올리지 않는다).
 - [ ] 실제 업데이트 테스트에서 설치 버전, 최신 버전 열림, `installer-pending` 정리, `swap.log`를 확인했다.
