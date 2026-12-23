@@ -69,6 +69,10 @@
 .office-cat-often input[type="range"]::-webkit-slider-thumb { width:14px; height:14px; margin-top:-5px; box-shadow:0 0 0 3px rgb(var(--color-bg-card)); }
 .office-cat-often input[type="range"]:focus-visible::-webkit-slider-thumb { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:3px; }
 
+/* ── 무대 위의 자리 ── 이름표와 말풍선을 담는 칸(무대와 같은 크기). 말풍선의 모양은 사람의 것(office-live.css 의 .office-person-say)이다. */
+.office-cat-marks { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+.office-bubble.office-cat-say { translate:-50% -100%; will-change:transform; }
+
 /* ── 고양이의 이름표 ── 사람의 이름표(.office-person-name)와 같은 톤이고, 누를 수 있어 조금 크다. 자리는 부르는 쪽이 transform 으로 옮긴다:
    여기에 transform · animation · transition 을 걸지 않고, 가운데 아래를 그 점에 맞추는 것은 translate 로 한다(둘은 더해진다). 아래 4px 은 머리와의 틈이다 —
    단추에 들어 있어서 고양이에서 이름표로 옮겨 가는 동안 마우스가 빈 곳을 지나지 않는다. */

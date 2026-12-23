@@ -149,6 +149,20 @@ test('from afar I walk up to it first; a key of my own ends that', async () => {
   run.stage.dispose();
 });
 
+test('coming from the front I go round to its side, so that I do not hide it; and there F is already at hand', async () => {
+  const world = await cats(), { run, dev, deeds, cat, until } = world;
+  until(() => { const { at } = cat(); return idle(world)() && !!at && at.z < 8 && at.x > 2 && at.x < 14; });
+  const at = cat().at as { x: number; z: number };
+  dev.place(at.x, at.z + 3, 'U'); run.pass(50);
+  run.stage.visitCat();
+  until(() => cat().errand === null, 12); run.pass(500);
+  const { me, prompt } = dev.stats();
+  assert.ok(Math.abs(me.x - at.x) >= 0.6 && Math.abs(me.z - at.z) <= 1, `beside it, not before it: ${me.x - at.x}, ${me.z - at.z}`);
+  assert.equal(prompt, 'F 정대준 쓰다듬기 · 꾹 누르면 안기');
+  assert.deepEqual(deeds, []);
+  run.stage.dispose();
+});
+
 test('F: a tap pets, held it takes the cat up, F and Esc put it down', async () => {
   const world = await cats({ stage: 4 }), { run, dev, deeds, cat, beside, until, last } = world;
   until(idle(world));
@@ -169,6 +183,57 @@ test('F: a tap pets, held it takes the cat up, F and Esc put it down', async () 
     assert.equal(last().a, 'sit');
     run.pass(6_000);
   }
+  run.stage.dispose();
+});
+
+test('the line below follows the cat while I only stand there: what F does changes when it slips out of my arms, and when it walks away', async () => {
+  const world = await cats({ stage: 1 }), { run, dev, cat, beside, until } = world;
+  until(idle(world));
+  beside(0.8);
+  dev.catDo('lift'); run.pass(300);
+  assert.equal(cat().tie?.kind, 'lift');
+  assert.equal(dev.stats().prompt, 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에');
+  // four seconds is all it bears from someone it hardly knows
+  until(() => cat().tie === null, 6); run.pass(100);
+  assert.notEqual(dev.stats().prompt, 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에');
+  until(() => { const { at } = cat(), { me } = dev.stats(); return !!at && Math.hypot(at.x - me.x, at.z - me.z) > 2; });
+  assert.equal(dev.stats().prompt, '');
+  run.stage.dispose();
+});
+
+test('a present by my feet: F takes it, and right after that F is for the cat again', async () => {
+  const world = await cats({ stage: 4 }), { run, dev, deeds, cat, beside, until } = world;
+  until(idle(world));
+  beside(0.8);
+  const brain = (run.stage as unknown as { cat: { brain: { act(a: string, more: object): unknown } } }).cat.brain, { me } = dev.stats();
+  brain.act('gift', { l: 4, to: [me.x, me.z], g: 3 });
+  until(() => dev.stats().prompt === 'F 정대준의 선물 받기', 20);
+  run.key('keydown', { code: 'KeyF' }); run.key('keyup', { code: 'KeyF' });
+  // I may have to walk the last steps to it
+  until(() => cat().act === 'took', 5); run.pass(200);
+  assert.equal(deeds.at(-1)?.a, 'took');
+  assert.equal(dev.stats().prompt, 'F 정대준 쓰다듬기 · 꾹 누르면 안기');
+  run.stage.dispose();
+});
+
+test('a cat that came to me sits at my side: F is for it although I look elsewhere', async () => {
+  const world = await cats({ stage: 4 }), { run, dev, earned, cat, beside, until } = world;
+  until(idle(world));
+  beside(0.8);
+  // away from desks and chairs, so that F has nothing else to do; I look away from where it sits
+  const brain = (run.stage as unknown as { cat: { brain: { act(a: string, more: object): unknown } } }).cat.brain, free = { x: 10.5, z: 5.5 };
+  dev.place(free.x, free.z, 'U'); run.pass(100);
+  assert.equal(dev.stats().prompt, '', 'nothing for F here');
+  brain.act('visit', { l: 4, to: [free.x, free.z], w: 25 });
+  until(() => { const { at, act, move } = cat(); return act === 'visit' && !!at && Math.hypot(at.x - free.x, at.z - free.z) < 1.3 && (move === 'gaze' || move === 'sit'); }, 40);
+  const { at } = cat();
+  assert.ok(at);
+  dev.place(free.x, free.z, at.x > free.x ? 'L' : 'R'); run.pass(200);
+  assert.equal(dev.stats().prompt, 'F 정대준 쓰다듬기 · 꾹 누르면 안기');
+  const pets = earned.length;
+  run.key('keydown', { code: 'KeyF' }); run.key('keyup', { code: 'KeyF' });
+  until(() => earned.length > pets, 5);
+  assert.equal(earned.at(-1), 'pet');
   run.stage.dispose();
 });
 
@@ -252,6 +317,20 @@ test('a thing the cat knocked off a desk goes back with one press; one a person 
   run.press(floorOf(13.5, 9.5)); run.pass(2_500);
   assert.equal(deeds.length, 1, 'nothing more of the cat');
   assert.deepEqual(others.flatMap((one) => (one.k === 'o' ? [one.a] : [])), ['up']);
+  run.stage.dispose();
+});
+
+test('a clock that was minutes ahead is put right: the cat goes on with its day, not waiting for what was done back then', async () => {
+  let ahead = 180_000, run: OfficeStageRun | null = null;
+  const world = await cats({ home: { now: () => START + ahead + (run?.clock() ?? 0) } }), { dev, cat, beside, until } = world;
+  run = world.run;
+  until(idle(world));
+  beside(); dev.catDo('pet'); run.pass(300);
+  assert.equal(cat().act, 'pet');
+  ahead = 0; run.pass(1_500);
+  const { act, step, now } = cat();
+  assert.equal(act, null);
+  assert.ok(step && step.t0 <= now && now < step.t1);
   run.stage.dispose();
 });
 

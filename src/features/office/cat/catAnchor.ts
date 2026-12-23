@@ -46,13 +46,13 @@ export const catHoldFor = (stage: OfficeCatStage | undefined): number => OFFICE_
 const hearts = (count: number, from = 300): Array<readonly [CatEmoteName, number]> => Array.from({ length: count }, (_, i) => ['heart', from + i * 420] as const);
 const point = (to: readonly [number, number] | undefined): CatPoint | null => (to ? { x: to[0], z: to[1] } : null);
 
-/** 다리를 감고 돈다: 그 사람 둘레를 한 바퀴. 막힌 데가 있으면 false. */
+/** 다리를 감고 돈다: 그 사람 둘레를 한 바퀴 돌고 있던 자리로. 막힌 데가 있으면 false. */
 function aroundLegs(route: CatRoute, who: CatPoint, emotes: Array<readonly [CatEmoteName, number]>): boolean {
   const ring = CAT_STEP.map(([dx, dz]) => ({ x: who.x + dx * 0.52, z: who.z + dz * 0.52 }));
   if (!ring.every((at) => route.land.clear(at.x, at.z))) return false;
   let first = 0;
   ring.forEach((at, i) => { if (catFar(at.x, at.z, route.x, route.z) < catFar(ring[first].x, ring[first].z, route.x, route.z)) first = i; });
-  const path = catLine({ x: route.x, z: route.z }, ...Array.from({ length: 9 }, (_, i) => ring[(first + i) % 8]));
+  const home = { x: route.x, z: route.z }, path = catLine(home, ...Array.from({ length: 9 }, (_, i) => ring[(first + i) % 8]), home);
   route.along(path, 'walk', path.far / 1.35 * 1000, { emotes });
   return true;
 }

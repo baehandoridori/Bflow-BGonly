@@ -94,7 +94,7 @@ export class CatFollow {
     if (far <= NEAR) return;
     const from = land.near(last.x, last.z, 2), to = land.near(target.x, target.z, 2), path = far <= RUN && from && to ? land.path({ x: last.x, z: last.z }, to) ?? land.path(from, to) : null;
     if (path && path.far < RUN * 1.7) { this.chase = { path, far: 0, end: to as CatPoint, t: 0 }; return; }
-    this.fade = { at: now, ...last, shown: { ...this.shown, alpha: 1 } as CatShown };
+    this.fade = { ...last, at: now, shown: { ...this.shown, alpha: 1 } as CatShown };
   }
   private shown: CatShown | null = null;
 

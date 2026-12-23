@@ -71,6 +71,10 @@ test('the cat right in front of me comes after what F did before it, and before 
   assert.deepEqual(f({ ...near, thing: 'mug' }), { type: 'thing', id: 'mug' });
   assert.deepEqual(f({ ...near, seated: true }), { type: 'stand' });
   // in my arms: down, whatever else is there; an open window still closes first
+  // a cat that came and sits at my side while I look elsewhere: F is for it only when F has nothing else to do
+  assert.deepEqual(f({ catBeside: 'hold' }), { type: 'cat', does: 'hold' });
+  assert.deepEqual(f({ catBeside: 'hold', siren: 'siren-1' }), { type: 'siren', id: 'siren-1' });
+  assert.deepEqual(f({ catBeside: 'hold', spot: 'u3' }), { type: 'spot', id: 'u3' });
   const held: Partial<OfficeFState> = { ...near, holding: 'cat', person: 'u2', board: 'whiteboard-1', nearMySeat: true };
   assert.deepEqual(f(held), { type: 'catDown' });
   assert.deepEqual(f({ ...held, open: 'board' }), { type: 'close' });

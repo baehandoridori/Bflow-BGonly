@@ -42,10 +42,10 @@
 .office-view .office-actions {align-items:center;max-width:calc(100% - 24px);white-space:nowrap}
 /* 채팅 내역을 열면 무대의 container-name이 달라질 수 있어 이름 없이 가장 가까운 무대 너비를 쓴다.
    수족관과 장난 거부 표시가 있는 긴 단추 줄은 공기 표시와 같은 높이에 두지 않는다. */
-@container (max-width:2110px) {
+@container (max-width:2280px) {
   .office-main:has(.bae-menu):has(.office-noprank) .office-air { top:52px }
 }
-@container (max-width:1850px) {
+@container (max-width:2020px) {
   .office-main:has(.bae-menu) .office-air { top:52px }
 }
 @container (max-width:1060px) {

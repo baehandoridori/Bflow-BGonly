@@ -47,7 +47,8 @@ test('하루: 같은 날짜 · 칸 · 배치면 늘 같은 계획이다', () => 
 
 test('하루: 시계 · 난수 · 삼각함수를 쓰지 않는다(PC 마다 답이 갈릴 수 있는 것)', () => {
   const dir = new URL('../src/features/office/cat/', import.meta.url);
-  for (const file of readdirSync(dir).filter((name) => name.endsWith('.ts'))) {
+  // catHome.ts is not part of the sum: it is where the clock itself comes from.
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.ts') && name !== 'catHome.ts')) {
     // How a falling thing swings on the way (catFallAt) is only looked at; where and when it lands is not in there.
     const code = readFileSync(new URL(file, dir), 'utf8').replace(/export function catFallAt[\s\S]*?\n}\n/, '').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     assert.doesNotMatch(code, /Math\.random|Date\.now|new Date\(\)|performance\.now|Math\.(sin|cos|tan|atan2?|exp|log|pow)\b/, file);

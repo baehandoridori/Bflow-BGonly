@@ -2891,7 +2891,7 @@ export class OfficeStage {
       seated, seatIsMine: seated && !editing && this.seatId === deco.mySeat,
       facing: this.walker.dir, board: pick === 'board' && board && !doorFirst ? board.id : null, vent: pick === 'vent' && vent ? { id: vent.id, side: vent.side } : null,
       person, nearMySeat: !seated && !!this.nearMySeat(), mySeatTaken: !seated && this.people?.seatsTaken().get(deco.mySeat ?? '') === 'walk', nearSeat: !seated && !!this.nearOpenSeat(),
-      cat: !seated && this.cat && this.catFree() ? this.cat.reach() : null,
+      cat: !seated && this.cat && this.catFree() ? this.cat.reach() : null, catBeside: !seated && this.cat && this.catFree() ? this.cat.reach(true) : null,
       way: way ? way.portal.id : null, door: this.doorBeside()?.door.id ?? null, walkedThrough: this.walkedThrough > 0,
       homeBeside: this.thingHomeBeside(), thing: thing?.id ?? null, thingFirst: !!thing && person !== null && thing.far < this.farFrom(person),
       spot: spot?.person ?? null, spotFace: spot?.face ?? null,
@@ -3364,6 +3364,8 @@ export class OfficeStage {
     if (this.walkedThrough > 0) this.busy = true;
     // 창 안 그림이 간격 때문에 한 장 늦었으면 다음 장도 그린다(따라잡으면 false 가 되어 쉰다).
     if (this.windowsBehind) { this.mustDraw = true; this.busy = true; }
+    // F 의 안내 줄과 문은 고양이보다 먼저 셈했다: 이번 장에 그 답이 달라졌으면 한 장 더.
+    if (cat?.full) this.mustDraw = true;
     if(playingFX||lab?.active)this.busy=true;
     if (sky || this.mustDraw) this.busy = true;
     if (lighting) this.busy = true;
@@ -5303,8 +5305,11 @@ export class OfficeStage {
     return this.things.floor().length > 0;
   }
 
-  /** 통로가 이 무대를 놓기 바로 앞에 묻는다(domain/officeLiveLink.ts): 내가 들고 있던 것이 있으면 남들에게 알릴 것. 치운 뒤에 물어도 같은 답이다. */
-  parting(): OfficeLiveDeed | null { return this.things.parting(); }
+  /**
+   * 통로가 이 무대를 놓기 바로 앞에 묻는다(domain/officeLiveLink.ts): 내가 들고 있던 것이 있으면 남들에게 알릴 것. 치운 뒤에 물어도 같은 답이다.
+   * 안고 있던 고양이는 그 자리에서 내려놓는다(그 소식은 여느 때처럼 onDeed 로 나간다).
+   */
+  parting(): OfficeLiveDeed | null { this.cat?.letGo(); return this.things.parting(); }
 
   /** 떠난다. 물건에는 아무 일도 하지 않는다 — 든 채로 떠나면 집기 전 자리로 돌아가는 것이 규칙이다(남들에게는 parting 이 알린다). */
   private endThings(): void { this.thingErrand = null; }
@@ -5316,7 +5321,6 @@ export class OfficeStage {
   private catFrom: { layout: OfficeLayout; key: string } | null = null;
   /** 이번 소식으로 장난 받지 않기가 달라졌을 수 있다. */
   private catHears = false;
-  /** 쉬고 있는 무대를 고양이의 다음 모습에 깨우는 시계. */
   /** 고양이만 움직여 화면만 다시 얹은 횟수(점검용). */
   private catReused = 0;
   /** 마지막으로 그린 테라스의 빛깔(밤 · 노을 · 흐림). */

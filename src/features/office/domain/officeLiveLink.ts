@@ -13,6 +13,8 @@
  *   이어지는지를 한 번 알린다(그 뒤에도 화면이 출입을 다시 묻는 때가 있다 — officeOpening.ts 의 reaskOffice 와, 창으로 돌아왔을 때).
  * - 되풀이 타이머가 없다(모두 한 번짜리다).
  */
+import { officeCatIsAnchor, officeCatLater } from '../../../shared/officeCat.ts';
+import type { OfficeCatAnchor } from '../../../shared/officeCat.ts';
 import type { OfficeLiveDeed } from '../../../shared/officeDeed.ts';
 import type { OfficeLiveEvent, OfficeLiveMove, OfficeMotionFrame } from '../../../shared/officeLive.ts';
 import type { OfficeChatPage } from '../../../shared/officeTogether.ts';
@@ -60,6 +62,8 @@ export interface OfficeLiveLinkOptions {
   say(text: string): void;
   /** 배치가 바뀌었을 수 있다(서버의 신호 · 다시 붙음). */
   sceneSignal(): void;
+  /** 통로에 붙었다(처음과 다시 붙은 때마다). */
+  arrived?(): void;
   newId: () => string;
   timers?: OfficeChatTimers;
   activity?(id: string): string | undefined;
@@ -90,6 +94,8 @@ export class OfficeLiveLink {
   private vents: ReadonlySet<string> | null = null;
   /** 사무실 불(v1.172.0): 마지막으로 들은 것 — 꺼짐이면 true. 아무도 만진 적이 없으면 null. */
   private dark: boolean | null = null;
+  /** 고양이가 마지막으로 사람에게 반응한 일(v1.183.0 — 처음 한 사람과 함께). 새 무대의 고양이도 모두와 같은 데에 있게 한다. */
+  private cat: (OfficeCatAnchor & { u: string }) | null = null;
   /** 내가 물었다고 알린 담배가 저절로 꺼지는 때. 물고 있지 않으면 0. */
   private smokeTill = 0;
   /** 무대를 치우기 앞에 물어 둔 자리. */
@@ -162,6 +168,7 @@ export class OfficeLiveLink {
       for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
       if (this.vents) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'n', w: [...this.vents] } });
       if (this.dark !== null) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'i', o: this.dark ? 0 : 1 } });
+      if (this.cat) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, ...this.cat, again: 1 } });
     }
     this.aim();
   }
@@ -179,7 +186,7 @@ export class OfficeLiveLink {
     else if (event.t === 'online') this.online = event;
     else if (event.t === 'move' && this.here) {
       this.here = { t: 'here', people: this.here.people.map((one) => (one.s === event.s ? { ...one, at: event.move } : one)) };
-    } else if (event.t === 'deed') this.noteVents(event.deed);
+    } else if (event.t === 'deed') this.note(event.u, event.deed);
     else if (event.t === 'status' && !event.on) this.here = null;
     this.stage?.applyLive(event);
     if (event.t === 'status') this.status(event.on, event.pace, event.game ?? 'normal');
@@ -193,13 +200,18 @@ export class OfficeLiveLink {
 
   /** 내가 한 번 한 일(무대의 onDeed). 창을 가리는 바로 그때의 것(들고 있던 사람을 내려놓았다)까지 보낸다 — 붙어 있는지는 메인이 본다. */
   deed(deed: OfficeLiveDeed): void {
-    this.noteVents(deed);
+    this.note(this.options.me.id, deed);
     if (!this.now.live || !(this.watching || this.up)) return;
     if (deed.k === 'k') this.smokeTill = deed.t > 0 ? this.timers.now() + deed.t * 1000 : 0;
     this.options.bridge.deed?.(deed);
   }
-  private noteVents(deed: OfficeLiveDeed): void {
-    if (deed.k === 'i') this.dark = deed.o === 0;
+  /** 새 무대에 다시 넣을 것을 적어 둔다: 창문 · 불 · 고양이. */
+  private note(u: string, deed: OfficeLiveDeed): void {
+    if (deed.k === 'd') {
+      if (!officeCatIsAnchor(deed)) return;
+      const { again, u: first, ...rest } = deed, anchor = { ...rest, u: again && first ? first : u };
+      if (!this.cat || officeCatLater(anchor, this.cat)) this.cat = anchor;
+    } else if (deed.k === 'i') this.dark = deed.o === 0;
     else if (deed.k === 'n') this.vents = new Set(deed.w);
     else if (deed.k === 'w') {
       const open = new Set(this.vents);
@@ -364,6 +376,7 @@ export class OfficeLiveLink {
 
   /** 붙었다. 맞추기가 기다리고 있었으면 그 답에 첫 쪽이 온다. 아니면 붙기 전에 놓친 것을 한 번 다시 읽는다. */
   private arrived(): void {
+    this.options.arrived?.();
     if (this.waiters.length > 0) {
       for (const waiter of [...this.waiters]) waiter.done(this.book.last());
       this.stopPage();

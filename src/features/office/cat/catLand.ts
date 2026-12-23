@@ -345,11 +345,18 @@ export function catAlong(path: CatPath, far: number): { x: number; z: number; di
 export const catSpotAt = (land: CatLand, x: number, z: number, y = 0): CatSpot | null =>
   land.spots.find((spot) => Math.abs(spot.x - x) < 0.06 && Math.abs(spot.z - z) < 0.06 && Math.abs(spot.y - y) < 0.06) ?? null;
 
-/** 그 사람 곁에 설 자리: 둘레 여덟 쪽 가운데 갈 수 있고 from 에서 가장 가까운 곳. 없으면 가까운 바닥. */
+/**
+ * 사람 곁의 자리와 그 자리의 흠(칸 — 그만큼 더 걸어서라도 흠이 적은 자리로 간다). 보통의 시점(남쪽에서 본다)에서 그 사람의 그림에 가리지 않고 고양이의 얼굴이
+ * 보이는 비스듬한 옆이 가장 좋고, 바로 등 뒤는 다른 데가 모두 막혔을 때뿐이다.
+ */
+const NEXT_TO: ReadonlyArray<readonly [number, number, number]> = [
+  [0.9, -0.44, 0], [-0.9, -0.44, 0], [1, 0, 0.4], [-1, 0, 0.4], [HALF, -HALF, 1.6], [-HALF, -HALF, 1.6], [HALF, HALF, 2], [-HALF, HALF, 2], [0, 1, 2.6], [0, -1, 5],
+];
+/** 그 사람 곁에 설 자리: 갈 수 있는 곳 가운데 잘 보이고 from 에서 가까운 곳. 없으면 가까운 바닥. */
 export function catBeside(land: CatLand, who: CatPoint, from: CatPoint, far = 0.8): CatPoint | null {
   let best: CatPoint | null = null, score = Infinity;
-  for (const [dx, dz] of CAT_STEP) {
-    const at = { x: Math.round((who.x + dx * far) * 100) / 100, z: Math.round((who.z + dz * far) * 100) / 100 }, d = catFar(at.x, at.z, from.x, from.z);
+  for (const [dx, dz, worse] of NEXT_TO) {
+    const at = { x: Math.round((who.x + dx * far) * 100) / 100, z: Math.round((who.z + dz * far) * 100) / 100 }, d = catFar(at.x, at.z, from.x, from.z) + worse;
     if (d < score && land.clear(at.x, at.z) && land.ground(Math.floor(at.x), Math.floor(at.z)) && land.space(at.x, at.z) === land.space(who.x, who.z)) { score = d; best = at; }
   }
   return best ?? land.near(who.x, who.z, 3);

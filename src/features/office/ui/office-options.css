@@ -74,7 +74,7 @@
 /* 채팅 내역과 사무실 메뉴는 같은 무대의 너비를 참조한다. */
 .office-view .office-main:has(> .office-log) { container-name:officeStage office-main; }
 /* 옵션 단추가 추가된 줄과 가운데 공기 표시가 겹치지 않게 한다. */
-@container officeStage (max-width:1850px) {
+@container officeStage (max-width:2020px) {
   .office-main:has(.office-options-toggle) .office-air { top:52px; }
 }
 @container officeStage (max-width:1090px) {

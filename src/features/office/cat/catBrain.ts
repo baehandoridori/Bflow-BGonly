@@ -194,6 +194,11 @@ export class CatBrain {
     if (play.tie) return play.tie.u;
     return (play.anchor.a === 'lap' || play.anchor.a === 'gift') && t < play.busy ? play.anchor.u : null;
   }
+  /** 나에게 와 있는 고양이인가: 찾아왔거나 마중 · 부름 · 선물 · 쓰다듬기로 내 곁에 있고, 아직 제 할 일로 돌아가지 않았다. */
+  came(): boolean {
+    const t = this.host.now(), play = this.playing(t);
+    return !!play && play.anchor.u === this.host.me && t < play.busy && play.anchor.a !== 'crash' && play.anchor.a !== 'enough';
+  }
   asleep(t: number): boolean { const seen = this.seen(t); return !!seen && !this.tie(t) && catAsleep(seen.step); }
   /** 시간표대로 지내는 중인가(반응이 끝났다). */
   private free(t: number): boolean { const play = this.playing(t); return !play || (!play.tie && t >= play.busy); }
@@ -352,6 +357,8 @@ export class CatBrain {
     if (!this.world?.land.alive || !this.plan(t)) return;
     this.since ||= t;
     this.turnDay();
+    // 이 PC 의 시계가 뒤로 고쳐졌다: 앞날의 기준점은 버린다(그때까지 고양이가 멈춰 서 있지 않게).
+    if (this.play && this.play.anchor.t - t > EARLY) { this.play = null; this.rev++; }
     this.endTie(t);
     if (this.tellAt && t >= this.tellAt) this.tell(t);
     this.tapping(t);

@@ -52,8 +52,8 @@ import { officeWallItemRun } from './officeRooms.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
-/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건). */
-export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options' | 'habitat';
+/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건), cat 은 고양이 수첩. */
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options' | 'habitat' | 'cat';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
@@ -109,6 +109,8 @@ export interface OfficeFState {
   spotFace?: OfficeFacing | null;
   /** 바로 앞의 고양이에게 F 로 할 일: 쓰다듬기만(pet — 남에게 안겨 있거나 높은 데 있다) · 꾹 누르면 안기도(hold) · 나에게 가져온 선물 받기(gift). */
   cat?: OfficeCatReach | null;
+  /** 앞은 아니지만 곁에 와 있는, 나에게 온 고양이(찾아왔다 · 마중 나왔다 · 선물을 가져왔다). 달리 할 일이 없을 때만 F 다. */
+  catBeside?: OfficeCatReach | null;
 }
 
 export type OfficeCatReach = 'pet' | 'hold' | 'gift';
@@ -197,7 +199,8 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   // 끝 쪽: 책상 곁 · 의자 곁은 늘 있는 자리라 다른 일을 가리지 않게. 둘 다 닿으면 그 책상 쪽을 보고 있을 때만 책상이다.
   if (state.spot && (!state.chair || state.facing === state.spotFace)) return { type: 'spot', id: state.spot };
   if (state.chair) return { type: 'chair', id: state.chair };
-  return state.siren ? { type: 'siren', id: state.siren } : null;
+  if (state.siren) return { type: 'siren', id: state.siren };
+  return state.catBeside ? { type: 'cat', does: state.catBeside } : null;
 }
 
 /**

@@ -131,6 +131,8 @@ const FAR = `${OFFICE_CAT_NAME}이 있는 곳까지 걸어갈 수 없어요`;
 const ALWAYS = { t0: 0, t1: Infinity, x: 0, z: 0, y: 0, dir: 0 } as const;
 const HANGING: CatStep = { ...ALWAYS, move: 'dangle' }, HEELING: CatStep = { ...ALWAYS, move: 'gaze' };
 const FACES: Readonly<Record<OfficeFacing, CatDir>> = { D: 0, R: 2, U: 4, L: 6 };
+/** 화면의 오른쪽(칸의 x · z). yaw 는 사분의 몇 바퀴 돌려 보는지. */
+const rightOf = (yaw: number): readonly [number, number] => [Math.cos(yaw * Math.PI / 2), -Math.sin(yaw * Math.PI / 2)];
 const REST: OfficeCatTurn = { moved: false, full: false, next: 1000 };
 type What = 'pet' | 'lift' | 'gift' | 'visit';
 
@@ -161,6 +163,8 @@ export class OfficeCat {
   private falls: CatFall[] = [];
   private splash: { at: number; x: number; z: number } | null = null;
   private doors = '';
+  /** F 가 고양이에게 할 일(안고 있으면 'held'). */
+  private hand = '';
   /** 꾹 누르는 중(마우스 · F). */
   private pressing: { at: number; key: boolean } | null = null;
   private errand: { what: What; until: number; to: CatPoint | null; end: CatPoint | null } | null = null;
@@ -262,11 +266,13 @@ export class OfficeCat {
       bits: this.bits(now, perf, view.yaw), flat: view.flat,
     });
     this.mark(perf);
-    const doors = shown ? port.doorsBy(shown) : '', opened = doors !== this.doors;
+    // 문이 열리고 닫힐 때와, F 가 고양이에게 할 일이 달라진 때(아래 안내 줄이 바뀐다)에는 온전한 한 장이 필요하다.
+    const doors = shown ? port.doorsBy(shown) : '', hand = brain.holding() ? 'held' : this.reach() ?? this.reach(true) ?? '', changed = doors !== this.doors || hand !== this.hand;
     this.doors = doors;
+    this.hand = hand;
     const next = this.wait(now, perf);
     this.due = perf + Math.max(next, port.calm() ? CALM : BEAT);
-    return { moved, full: opened || !!this.errand, next };
+    return { moved, full: changed || !!this.errand, next };
   }
 
   /** 화면의 고양이를 어디에 어떤 모습으로 둘까: 품 · 따라가기 · 계획. */
@@ -324,7 +330,7 @@ export class OfficeCat {
 
   /** 곁의 작은 그림들. 보이는 공간의 것만. */
   private bits(now: number, perf: number, yaw: number): CatBit[] {
-    const { brain, port, shown, posed, head } = this, reduce = port.reduce(), right = [Math.cos(yaw * Math.PI / 2), -Math.sin(yaw * Math.PI / 2)] as const, out: CatBit[] = [], step = shown?.step;
+    const { brain, port, shown, posed, head } = this, reduce = port.reduce(), right = rightOf(yaw), out: CatBit[] = [], step = shown?.step;
     this.pats = this.pats.filter((at) => perf - at < HEART);
     this.falls = this.falls.filter((fall) => now < fall.at + fall.long * 1000);
     if (shown && posed) {
@@ -438,13 +444,13 @@ export class OfficeCat {
     }, undefined);
   }
 
-  /** F 가 닿는 고양이에게 할 일. 바로 앞에 두고 보고 있을 때만. */
-  reach(): OfficeCatReach | null {
+  /** F 가 닿는 고양이에게 할 일. 바로 앞에 두고 보고 있을 때만 — beside 면 내 곁에 와 있는 고양이는 다른 쪽을 보고 있어도. */
+  reach(beside = false): OfficeCatReach | null {
     return this.guard(() => {
-      const { brain, port, shown, posed } = this, gift = brain.gift();
-      if (!shown || !posed || shown.alpha < 1 || brain.holding()) return null;
-      if (gift && port.far(gift.at) <= REACH.floor && (port.facing(gift.at) || port.facing(shown))) return 'gift';
-      if (port.far(shown) > (shown.y > 0.3 ? REACH.keyTop : REACH.key) || !port.facing(shown)) return null;
+      const { brain, port, shown, posed } = this, gift = brain.gift(), ahead = (at: CatPoint) => beside || port.facing(at);
+      if (!shown || !posed || shown.alpha < 1 || brain.holding() || (beside && !brain.came())) return null;
+      if (gift && port.far(gift.at) <= REACH.floor && (ahead(gift.at) || ahead(shown))) return 'gift';
+      if (port.far(shown) > (shown.y > 0.3 ? REACH.keyTop : REACH.key) || !ahead(shown)) return null;
       return brain.liftBar() ? 'pet' : 'hold';
     }, null);
   }
@@ -495,10 +501,12 @@ export class OfficeCat {
     if (!errand) return;
     const { what } = errand, gift = what === 'gift' ? brain.gift()?.at : null, target: CatPoint | null = what === 'gift' ? gift ?? null : shown;
     if (!target || !shown || perf > errand.until || !port.free() || port.keyed()) { this.errand = null; return; }
-    const reach = what === 'visit' ? REACH.visit : what !== 'gift' && shown.y > 0.3 ? REACH.top : REACH.floor;
-    if (port.far(target) <= reach) {
+    const high = what !== 'gift' && shown.y > 0.3, close = high ? REACH.keyTop : REACH.key, reach = what === 'visit' ? REACH.visit : high ? REACH.top : REACH.floor;
+    // 놓은 길을 걷는 중이면 고양이 옆까지 마저 간다. 돌아다니는 고양이는 손이 닿는 대로 만진다.
+    const end = port.end(), going = errand.end !== null && end !== null, far = port.far(target);
+    if (far <= (what === 'visit' && !errand.to ? close : reach) && (!going || shown.move === 'walk' || shown.move === 'run')) {
       this.errand = null;
-      if (errand.end) port.stop();
+      if (going) port.stop();
       port.face(target);
       this.touch();
       if (what === 'pet') brain.pet();
@@ -507,13 +515,14 @@ export class OfficeCat {
       return;
     }
     if (port.stand()) return;
-    const end = port.end();
     // 다른 데를 눌러 길이 달라졌다.
     if (errand.end && end && Math.hypot(end.x - errand.end.x, end.z - errand.end.z) > 0.01) { this.errand = null; return; }
     if (errand.to && end && Math.hypot(errand.to.x - target.x, errand.to.z - target.z) < 0.9) return;
-    if (!port.walkNear(target, (at) => { const far = Math.hypot(at.x - target.x, at.z - target.z); return far >= 0.35 && far <= reach - 0.05; })) {
+    // 화면에서 고양이의 옆자리부터: 앞에 서면 사람의 등에 고양이가 가린다.
+    const [rx, rz] = rightOf(port.view().yaw), within = (at: CatPoint, most: number) => { const away = Math.hypot(at.x - target.x, at.z - target.z); return away >= 0.35 && away <= most - 0.05; };
+    if (!port.walkNear(target, (at) => within(at, close) && Math.abs((at.x - target.x) * rx + (at.z - target.z) * rz) >= 0.6) && !port.walkNear(target, (at) => within(at, reach))) {
       this.errand = null;
-      port.note(FAR);
+      if (far > reach) port.note(FAR);
       return;
     }
     errand.to = { x: target.x, z: target.z };
