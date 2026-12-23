@@ -294,27 +294,34 @@ export function officeEyesShift(base: OfficePixels, frame: OfficePixels, pair: E
 }
 
 type Cache = { config: OfficeEyes; dir: OfficeFacing; offset: string; original: Uint8ClampedArray; rendered: OfficePixels };
-const cache = new WeakMap<OfficePixels, Cache>();
+/** 그림마다 최근 둘: 어항을 보는 동안에는 사무실(그 방향의 시선)과 어항에 비친 모습(뒤집힌 시선)이 같은 그림을 번갈아 묻는다. */
+const cache = new WeakMap<OfficePixels, Cache[]>();
 function unchanged(a: Uint8ClampedArray, b: Uint8ClampedArray) {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
+}
+const eyesMoves = (dir: OfficeFacing, dx: number, dy: number, { enabled, poses }: OfficeEyes) => (enabled ? poses[dir].map((area) => shift(area, dx, dy)) : []);
+const movesMark = (moves: Moved[]) => moves.map((move) => move ? move.x + ',' + move.y : '').join('/');
+/** 이 시선에서 두 눈이 놓이는 자리(그릴 눈이 없으면 ''). 눈이 실제로 옮겨 갔는지 볼 때 쓴다. */
+export function officeEyesMark(dir: OfficeFacing, dx: number, dy: number, config: OfficeEyes): string {
+  const moves = eyesMoves(dir, dx, dy, config);
+  return moves.some(Boolean) ? movesMark(moves) : '';
 }
 /**
  * 무대용. 화면 오른쪽/아래가 양수이고, 시선은 각 축 -1~1에서만 움직인다.
  * at: 머리가 서 있는 그림에서 옮겨 간 만큼(동작의 그림이면 officeEyesShift 의 답). 주지 않으면 서 있는 그림 그대로의 자리다.
  */
 export function eyesPixels(pixels: OfficePixels, dir: OfficeFacing, dx: number, dy: number, config: OfficeEyes = eyeStore.getState(), at: EyeOffset = STILL): OfficePixels {
-  const { enabled, poses } = config;
-  if (!enabled || pixels.w !== W || pixels.h !== H || !poses[dir]?.some(Boolean)) return pixels;
-  const moves = poses[dir].map((area) => shift(area, dx, dy));
+  if (pixels.w !== W || pixels.h !== H) return pixels;
+  const moves = eyesMoves(dir, dx, dy, config);
   if (!moves.some(Boolean)) return pixels;
-  const offset = moves.map((move) => move ? move.x + ',' + move.y : '').join('/') + '@' + at.x + ',' + at.y;
-  const last = cache.get(pixels);
+  const offset = movesMark(moves) + '@' + at.x + ',' + at.y, kept = cache.get(pixels) ?? [];
   // 기존 편집기가 같은 배열을 계속 수정할 수 있어 객체가 같아도 원본 픽셀까지 확인한다.
-  if (last && last.config === config && last.dir === dir && last.offset === offset && unchanged(last.original, pixels.data)) return last.rendered;
+  const last = kept.find((one) => one.config === config && one.dir === dir && one.offset === offset);
+  if (last && unchanged(last.original, pixels.data)) return last.rendered;
   if (officePoseEmpty(pixels)) return pixels;
   const rendered = paint(pixels, moves, at);
-  cache.set(pixels, { config, dir, offset, rendered, original: pixels.data.slice() });
+  cache.set(pixels, [{ config, dir, offset, rendered, original: pixels.data.slice() }, ...kept.filter((one) => one !== last)].slice(0, 2));
   return rendered;
 }

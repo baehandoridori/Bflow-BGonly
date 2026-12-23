@@ -23,7 +23,12 @@ export const OFFICE_ANIMATION_STORAGE = 'bflow:office-animation:1';
 export const officeAnimationKey = (account: string) => OFFICE_ANIMATION_STORAGE + ':' + account;
 export type OfficeAnimationKind = 'hold' | 'key' | 'blank';
 /** 복사하지 않은 상태와 투명 키(null)를 구별한다. 고정된 픽셀은 도트 편집기의 클립보드와 공유하지 않는다. */
-export interface OfficeAnimationClip { source: number; pixels: OfficePixels | null }
+export interface OfficeAnimationClip {
+  /** 고른 칸의 수. 붙인 자리에서 이만큼이 복사한 것으로 바뀐다. */
+  span: number;
+  /** at: 고른 첫 칸에서 몇 칸 뒤인가. 첫 칸은 늘 들어 있다(키가 아니었으면 그 칸에 보이던 그림). */
+  keys: { at: number; pixels: OfficePixels | null }[];
+}
 /** 없는 번호는 직전 그림을 유지하고 null은 투명한 키다. */
 export type OfficeAnimationTrack = Record<number, OfficePixels | null>;
 export interface OfficeAnimationSlot {
@@ -207,6 +212,8 @@ export class OfficeAnimationStore {
   private future = freshHistory();
   /** 마지막 기록이 길이 바꾸기였던 슬롯: 길이 막대를 끄는 동안의 여러 값을 한 번으로 되돌린다. */
   private lengthRun = -1;
+  /** 키보드로 이어서 옮기는 중인 키들(moveKeys 의 run). after 가 지금 동작이 아니면 끝난 것이다. */
+  private moveRun: { before: OfficeAnimationSlot; after: OfficeAnimationSlot; dir: OfficeFacing; keys: number[]; by: number } | null = null;
 
   private storageKey = OFFICE_ANIMATION_STORAGE;
   selectAccount(id: string) {
@@ -367,12 +374,13 @@ export class OfficeAnimationStore {
     this.replace(index, { ...slot, length: duration(length) }, run ? undefined : null);
     this.lengthRun = index;
   }
-  private edit(index: number, dir: OfficeFacing, frame: number, change: (track: OfficeAnimationTrack) => void, base = this.base) {
+  /** end: 바꾼 뒤 동작이 적어도 이만큼은 길어야 한다(칸의 수). */
+  private edit(index: number, dir: OfficeFacing, frame: number, change: (track: OfficeAnimationTrack) => void, base = this.base, end = frame + 1) {
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame) || !OFFICE_FACINGS.includes(dir)) return;
     const tracks = this.tracks(slot, base), track = { ...tracks[dir] };
     change(track);
-    this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, frame + 1), tracks: { ...tracks, [dir]: track } }, { dir, frame });
+    this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, duration(end)), tracks: { ...tracks, [dir]: track } }, { dir, frame });
   }
   setPixels(index: number, dir: OfficeFacing, frame: number, pixels: OfficePixels) {
     if (pixels.w !== EMPTY.w || pixels.h !== EMPTY.h || pixels.data.length !== EMPTY.data.length) return;
@@ -393,16 +401,34 @@ export class OfficeAnimationStore {
     other[frame] = pixels ? mirrorOfficePixels(pixels) : null;
     this.replace(index, { ...slot, automatic: false, length: Math.max(slot.length, frame + 1), tracks: { ...tracks, [dir]: mine, [twin]: other } }, { dir, frame });
   }
-  copyKey(index: number, dir: OfficeFacing, frame: number, base: OfficeArt): OfficeAnimationClip | null {
-    const slot = this.state.slots[index];
-    if (!slot || !frameOK(frame) || frame >= slot.length || !OFFICE_FACINGS.includes(dir)) return null;
-    const track = this.tracks(slot, base)[dir];
-    const source = officeAnimationExposure(track, frame);
-    const pixels = source < 0 ? base[dir] : track[source];
-    return { source: source < 0 ? frame : source, pixels: pixels === null ? null : copy(pixels) };
+  /** 이 구간에 있는 키들(빈 키도). 동작 길이 안에서만 본다. 순서를 바꿔 주어도 같다. */
+  keysIn(index: number, dir: OfficeFacing, from: number, to: number): number[] {
+    const last = Math.min(Math.max(from, to), (this.state.slots[index]?.length ?? 0) - 1), found: number[] = [];
+    for (let i = Math.max(0, Math.min(from, to)); i <= last; i++) if (this.kind(index, dir, i) !== 'hold') found.push(i);
+    return found;
   }
-  pasteKey(index: number, dir: OfficeFacing, frame: number, clip: OfficeAnimationClip, base: OfficeArt) {
-    this.edit(index, dir, frame, (track) => { track[frame] = clip.pixels === null ? null : copy(clip.pixels); }, base);
+  /** 이 칸의 앞(-1) · 뒤(1)에 있는 가장 가까운 키. 없으면 null. */
+  nextKey(index: number, dir: OfficeFacing, frame: number, way: -1 | 1): number | null {
+    return (way > 0 ? this.keysIn(index, dir, frame + 1, OFFICE_ANIMATION_MAX) : frame > 0 ? this.keysIn(index, dir, 0, frame - 1).reverse() : [])[0] ?? null;
+  }
+  /** 고른 칸들을 보이는 그대로 담는다: 첫 칸은 키가 아니어도 그 칸에 보이는 그림으로, 나머지는 그 안의 키만. 길이 밖에서 시작하면 null. */
+  copyKeys(index: number, dir: OfficeFacing, from: number, to: number, base: OfficeArt): OfficeAnimationClip | null {
+    const slot = this.state.slots[index], first = Math.min(from, to), last = Math.min(Math.max(from, to), (slot?.length ?? 0) - 1);
+    if (!slot || !frameOK(first) || first > last || !OFFICE_FACINGS.includes(dir)) return null;
+    const track = this.tracks(slot, base)[dir], source = officeAnimationExposure(track, first);
+    const held = (pixels: OfficePixels | null) => (pixels === null ? null : copy(pixels));
+    const keys = [{ at: 0, pixels: held(source < 0 ? base[dir] : track[source]) }];
+    for (let i = first + 1; i <= last; i++) if (track[i] !== undefined) keys.push({ at: i - first, pixels: held(track[i]) });
+    return { span: last - first + 1, keys };
+  }
+  /** 복사한 칸들을 이 칸부터 놓는다. 그 길이 안에 있던 키는 새것으로 바뀐다. 마지막 칸을 넘어 놓지 못한 키의 수를 돌려준다. */
+  pasteKeys(index: number, dir: OfficeFacing, frame: number, clip: OfficeAnimationClip, base: OfficeArt): number {
+    const fits = clip.keys.filter((key) => frameOK(frame + key.at));
+    this.edit(index, dir, frame, (track) => {
+      for (let i = 0; i < clip.span; i++) delete track[frame + i];
+      for (const { at, pixels } of fits) track[frame + at] = pixels === null ? null : copy(pixels);
+    }, base, frame + clip.span);
+    return clip.keys.length - fits.length;
   }
   key(index: number, dir: OfficeFacing, frame: number, base: OfficeArt) {
     if (this.kind(index, dir, frame) === 'key') return;
@@ -412,8 +438,37 @@ export class OfficeAnimationStore {
   blank(index: number, dir: OfficeFacing, frame: number) {
     this.edit(index, dir, frame, track => { track[frame] = null; });
   }
-  removeKey(index: number, dir: OfficeFacing, frame: number) {
-    if (this.kind(index, dir, frame) !== 'hold') this.edit(index, dir, frame, track => { delete track[frame]; });
+  /** 고른 칸들의 키를 지운다. 지운 수를 돌려주고, 지울 것이 없으면 기록하지 않는다. */
+  removeKeys(index: number, dir: OfficeFacing, frames: readonly number[], base = this.base): number {
+    const keys = frames.filter((frame) => this.kind(index, dir, frame) !== 'hold');
+    if (keys.length) this.edit(index, dir, keys[0], (track) => { for (const key of keys) delete track[key]; }, base);
+    return keys.length;
+  }
+  /**
+   * 고른 키들을 함께 by 칸 옮긴다. 0칸 · 마지막 칸에서 멈추므로 묶음의 간격은 그대로다. 옮긴 자리의 키는 새것으로 바뀐다.
+   * 실제로 옮긴 칸 수를 돌려주고, 옮긴 것이 없으면 기록하지 않는다.
+   * run: 바로 앞의 옮기기에 이어서 옮긴다(Alt+방향키). 처음 자리에서 한 번에 옮긴 것과 같다 — 지나간 칸의 키는 그대로 있고, 되돌리기도 한 번이다.
+   */
+  moveKeys(index: number, dir: OfficeFacing, frames: readonly number[], by: number, base = this.base, run = false): number {
+    const slot = this.state.slots[index], held = this.moveRun;
+    const going = run && held && held.after === slot && held.dir === dir ? held : null;
+    const keys = going?.keys ?? frames.filter((frame) => this.kind(index, dir, frame) !== 'hold'), done = going?.by ?? 0;
+    if (!slot || !keys.length) return 0;
+    const first = Math.min(...keys), last = Math.max(...keys);
+    const step = Math.max(-first, Math.min(OFFICE_ANIMATION_MAX - 1 - last, done + Math.round(by)));
+    if (step === done) return 0;
+    const before = going?.before ?? slot;
+    if (going) {
+      if (done) this.past[index].pop();
+      this.replace(index, before);
+    }
+    if (step) this.edit(index, dir, first, (track) => {
+      const moved = keys.map((key) => track[key]);
+      for (const key of keys) delete track[key];
+      keys.forEach((key, i) => { track[key + step] = moved[i]; });
+    }, base, last + step + 1);
+    this.moveRun = { before, after: this.state.slots[index], dir, keys, by: step };
+    return step - done;
   }
   hold(index: number, dir: OfficeFacing, frame: number) {
     const slot = this.state.slots[index];
@@ -429,6 +484,26 @@ export class OfficeAnimationStore {
       if (at === slot.length - 1 && at > frame) length++;
     }
     this.replace(index, { ...slot, automatic: false, length: duration(length), tracks: { ...tracks, [dir]: track } }, { dir, frame });
+    return true;
+  }
+  /**
+   * 이 칸 하나를 빼고 뒤의 키를 한 칸씩 당긴다(hold 의 반대). 이 칸이 키이고 바로 뒤도 키면 뒤의 것이 자리를 차지한다.
+   * 길이를 줄여 가려 둔 끝 칸 뒤의 키는 당기지 않는다(당기면 줄인 동작 끝에 되살아난다).
+   * 길이는 끝 칸을 뺐거나 이 방향의 끝 칸에 있던 키가 당겨졌을 때만 준다 — 다른 방향의 키가 끝 칸에 있으면 그 키가 보이지 않게 되므로 두고 본다.
+   */
+  pull(index: number, dir: OfficeFacing, frame: number): boolean {
+    const slot = this.state.slots[index];
+    if (!slot || !frameOK(frame) || frame >= slot.length || !OFFICE_FACINGS.includes(dir)) return false;
+    const tracks = this.tracks(slot, this.base), before = tracks[dir], end = slot.length - 1;
+    const shorter = end > 0 && (frame === end || before[end] !== undefined) && OFFICE_FACINGS.every((other) => other === dir || tracks[other][end] === undefined);
+    if (frame === end ? !shorter : !this.keysIn(index, dir, frame + 1, end).length) return false;
+    const track: OfficeAnimationTrack = {};
+    for (const [key, pixel] of Object.entries(before)) {
+      const at = Number(key);
+      if (at === frame && (frame === end || before[frame + 1] !== undefined)) continue;
+      track[at > frame && at <= end ? at - 1 : at] = pixel;
+    }
+    this.replace(index, { ...slot, automatic: false, length: shorter ? end : slot.length, tracks: { ...tracks, [dir]: track } }, { dir, frame });
     return true;
   }
   sample(index: number, base: OfficeArt) {
