@@ -62,6 +62,8 @@
 button:is(:hover, [aria-pressed="true"]) > .cz-kit .cz-icon { opacity:1; }
 button[aria-pressed="true"] > .cz-kit .cz-icon { transform:translateY(-2px); }
 .cz-picks:has(.cz-swatch) { gap:4px 14px; }
+/* 방귀 줄기를 입어 색이 하나 더 서도 한 줄이다. */
+.cz-picks:has(> button:nth-of-type(6) .cz-swatch) { gap:4px 9px; }
 .cz-picks button:has(.cz-swatch)::after { inset:-3px -7px; }
 .cz-swatch { width:26px; height:26px; opacity:.5; transition:opacity var(--motion-fast) var(--ease-std), transform var(--motion-base) var(--ease-spring); }
 button:is(:hover, [aria-pressed="true"]) > .cz-swatch { opacity:1; }
@@ -326,6 +328,36 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-guide .cz-icon { flex:none; width:48px; height:48px; }
 .cz-guide b { font-weight:600; }
 .cz-guide li p { margin:0; color:var(--soft); font-size:12px; line-height:1.45; text-wrap:pretty; }
+/* ── 치장 ── 왼쪽은 고른 것을 걸치고 뛰어다니는 거울, 오른쪽은 벌마다 한 줄인 표다. 못 연 조각은 색이 없고 해낸 만큼 아래에서부터 방귀 색이 찬다(CrazyPixels.tsx 의 WearIcon). */
+.cz-fresh { color:var(--gas-ink); font-size:11px; font-weight:700; }
+.cz-wardrobe { display:grid; grid-template:auto minmax(0,1fr) / minmax(0,1.16fr) minmax(330px,1fr); gap:14px 26px; width:min(1060px, 100%); height:min(640px, 100%); padding:18px 24px 22px; overflow:hidden; }
+.cz-wardrobe > header { grid-column:1 / -1; display:flex; align-items:center; gap:14px; min-height:32px; }
+.cz-wardrobe > header > .cz-note { flex:1; min-width:0; }
+.cz-wardrobe > header > .cz-choice { grid-template-columns:auto auto; gap:12px; }
+.cz-wardrobe > header > output { flex:none; color:var(--soft); font-size:13px; }
+.cz-wardrobe > header > output > b { color:var(--text); font-size:17px; }
+.cz-glass { min-height:0; display:flex; flex-direction:column; gap:14px; }
+.cz-stage { flex:1; min-height:0; display:grid; place-items:center; }
+.cz-stage canvas { cursor:pointer; }
+.cz-about { flex:none; min-height:76px; }
+.cz-about > p { display:flex; align-items:center; gap:7px; min-height:24px; margin:0; }
+.cz-about > p:first-child > b { font-size:18px; }
+.cz-about > p:first-child > span { color:var(--soft); font-size:12px; }
+.cz-about svg { color:var(--gas-ink); }
+.cz-way { flex:1; display:flex; align-items:center; gap:10px; }
+.cz-way > i { flex:1; max-width:240px; height:4px; border-radius:2px; background:linear-gradient(90deg, var(--gas) calc(var(--part) * 100%), rgb(var(--color-text-primary) / .14) 0); }
+.cz-closet { min-height:0; display:grid; grid-template:22px repeat(8, minmax(36px,1fr)) / minmax(76px,auto) repeat(4, minmax(0,1fr)); gap:3px 4px; overflow:hidden auto; scrollbar-width:none; }
+.cz-closet > .cz-label { text-align:center; }
+.cz-outfit { grid-column:1 / -1; display:grid; grid-template-columns:subgrid; }
+.cz-outfit > button { position:relative; border-radius:8px; }
+.cz-outfit > button:first-child { padding:0 12px 0 10px; color:var(--soft); font-size:14px; text-align:left; white-space:nowrap; }
+.cz-outfit > button:first-child:is(:hover, :focus-visible) { color:var(--text); }
+.cz-outfit > button:is(:hover, :focus-visible) { background:rgb(var(--color-text-primary) / .06); }
+.cz-piece[aria-pressed="true"] { background:rgb(var(--color-text-primary) / .1); box-shadow:inset 0 -2px var(--gas); }
+.cz-screen .cz-piece[aria-disabled="true"] { opacity:1; }
+.cz-piece > .cz-worn { position:absolute; left:50%; top:50%; width:auto; height:min(100% - 6px, 58px); translate:-50% -50%; transition:scale var(--motion-base) var(--ease-spring); }
+.cz-piece:is(:hover, :focus-visible) > .cz-worn { scale:1.08; }
+.cz-piece > .cz-fresh { position:absolute; left:7px; top:3px; }
 /* 결과: 판만 어둡게 하고 그 위로 공기가 흐른다(이기면 맑고 지면 자욱하다). 둘레의 사람 목록은 그대로 보이고, 할 일은 카드에 다 있으므로 나머지는 비킨다. */
 .cz-play[data-over] :is(.cz-head, .cz-tools) { visibility:hidden; }
 .cz-cover[data-result] { z-index:auto; background:none; }
@@ -348,6 +380,11 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-awards li > span:not(.cz-winners) { grid-column:2; grid-row:2; color:var(--soft); font-size:12px; }
 .cz-winners { grid-column:2; grid-row:1; display:flex; align-items:center; gap:6px; min-width:0; }
 .cz-awards output { grid-column:3; grid-row:1; font-weight:600; }
+.cz-gained { display:flex; align-items:center; gap:12px; margin-top:4px; padding-top:12px; border-top:1px solid var(--line); font-size:13px; }
+.cz-gained > div { flex:none; display:flex; gap:4px; }
+.cz-gained .cz-worn { width:44px; height:48px; animation:cz-pop var(--motion-slow) var(--ease-spring) 420ms backwards; }
+.cz-gained p { margin:0; color:var(--soft); text-wrap:pretty; }
+.cz-gained b { display:block; color:var(--text); font-size:15px; font-weight:700; }
 
 /* ── 규칙 조절판 ── */
 .cz-tuner { z-index:2; min-height:0; display:flex; flex-direction:column; border-left:1px solid var(--line); background:rgb(var(--color-bg-card)); font-size:12px; }
@@ -483,6 +520,10 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-east .cz-rows { gap:4px; }
   .cz-picked > .cz-rows + .cz-rows { margin-top:10px; }
   .cz-kit .cz-icon { width:36px; height:36px; }
+}
+/* 치장: 거울이 위에, 표가 그 아래에 선다. */
+@container crazy (max-aspect-ratio: 1/1) {
+  .cz-wardrobe { grid-template:auto minmax(0,1fr) minmax(330px,1.1fr) / minmax(0,1fr); width:min(660px, 100%); height:min(1000px, 100%); }
 }
 /* 판: 사람은 판 위에, 아이템은 판 아래에 가로로 선다. 도구 단추와 알려 줄 말은 맨 윗줄에 있다. */
 @container crazy (max-aspect-ratio: 1/1) {

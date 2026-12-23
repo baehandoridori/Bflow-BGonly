@@ -100,6 +100,8 @@ const fits = (value: unknown): value is number => typeof value === 'number' && N
 export const readCrazyWear = (saved: unknown): CrazyWear => CRAZY_BARE.map((_, part) => { const value: unknown = Array.isArray(saved) ? saved[part] : 0; return fits(value) ? value : 0; }) as unknown as CrazyWear;
 /** 그 조각에 입은 벌. 기본이면 null. */
 export const crazySetOf = (wear: CrazyWear | undefined, part: CrazyPart): (typeof CRAZY_SETS)[number] | null => CRAZY_SETS[(wear?.[part] ?? 0) - 1] ?? null;
+/** 그 조각만 바꿔 입은 것. */
+export const wearPiece = (wear: CrazyWear, { set, part }: CrazyPieceAt): CrazyWear => wear.map((old, i) => (i === part ? set : old)) as unknown as CrazyWear;
 export const sameWear = (a: CrazyWear | undefined, b: CrazyWear | undefined): boolean => CRAZY_BARE.every((_, part) => (a?.[part] ?? 0) === (b?.[part] ?? 0));
 
 /** 사무실 기록의 셈. */
@@ -109,6 +111,8 @@ export const crazyFeatOf = (set: number, part: CrazyPart): CrazyFeat => CRAZY_SE
 export const crazyOpened = (counts: CrazyCounts, set: number, part: CrazyPart): boolean => { if (set === 0) return true; const { key, need } = crazyFeatOf(set, part); return (counts[key] ?? 0) >= need; };
 /** 아직 열지 못한 조각은 벗긴 것. */
 export const openedWear = (counts: CrazyCounts, wear: CrazyWear): CrazyWear => wear.map((set, part) => (crazyOpened(counts, set, part as CrazyPart) ? set : 0)) as unknown as CrazyWear;
+/** 한 벌로 맞춰 입은 것. 그 벌에서 아직 열지 못한 조각은 입던 것을 그대로 둔다(0 이면 모두 벗는다). */
+export const crazySetWear = (counts: CrazyCounts, wear: CrazyWear, set: number): CrazyWear => wear.map((old, part) => (crazyOpened(counts, set, part as CrazyPart) ? set : old)) as unknown as CrazyWear;
 
 /** 조각 하나: 몇 번째 벌의 몇 번째 조각인지. */
 export interface CrazyPieceAt { set: number; part: CrazyPart }
@@ -117,4 +121,8 @@ const EVERY: readonly CrazyPieceAt[] = CRAZY_SETS.flatMap((_, i) => CRAZY_PARTS.
 export const crazyOpenPieces = (counts: CrazyCounts): CrazyPieceAt[] => EVERY.filter(({ set, part }) => crazyOpened(counts, set, part));
 /** 그사이 새로 열린 조각들. */
 export const crazyNewPieces = (before: CrazyCounts, after: CrazyCounts): CrazyPieceAt[] => EVERY.filter(({ set, part }) => !crazyOpened(before, set, part) && crazyOpened(after, set, part));
+/** 조각의 번호: 벌과 조각의 번호를 이은 것. */
+export const crazyPieceId = ({ set, part }: CrazyPieceAt): number => set * 10 + part;
+/** 열려 있지만 치장 창에서 아직 보지 못한 조각들. seen 은 본 조각의 번호다. */
+export const crazyUnseen = (counts: CrazyCounts, seen: readonly number[]): CrazyPieceAt[] => crazyOpenPieces(counts).filter((at) => !seen.includes(crazyPieceId(at)));
 export const crazyPieceName = ({ set, part }: CrazyPieceAt): string => CRAZY_SETS[set - 1].pieces[part].name;

@@ -47,6 +47,8 @@ export interface CrazyRunnerOptions {
   onOver(winner: number): void;
   /** 이 키보드의 사람이 아이템을 주웠다. */
   onPick(item: number): void;
+  /** 한 틱에 일어난 일. 조절판의 단추로 한 것과, 창이 가려져 건너뛴 사이의 것은 없다. */
+  onEvents?(match: CrazyMatch, events: readonly CrazyEvent[]): void;
 }
 
 export class CrazyRunner {
@@ -142,6 +144,7 @@ export class CrazyRunner {
     const { match } = this, inputs = this.inputs();
     this.board.beforeStep(match);
     const events = stepCrazy(match, inputs);
+    this.options.onEvents?.(match, events);
     // 빨리 감는 동안에는 터질 때의 흔들림과 소리를 뺀다.
     this.show(this.fast ? events.filter((e) => e.t !== 'boom' && e.t !== 'slam') : events);
     if (!events.some((e) => e.t === 'over')) return;

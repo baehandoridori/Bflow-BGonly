@@ -2,13 +2,15 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { officeArtShown } from '../../domain/officeSprite';
 import { crazyVerdict } from '../crazyHud';
+import { crazyPieceName } from '../crazyWear';
+import type { CrazyPieceAt } from '../crazyWear';
 import type { CrazyLook } from '../render/CrazyBoard';
 import { crazyBossArt } from '../render/crazyBossArt';
 import { crazyCast, crazyDoll } from '../render/crazyCast';
 import { crazyAwards } from '../rules/awards';
 import type { CrazyAward } from '../rules/awards';
 import type { CrazyMatch } from '../rules/types';
-import { CrazyFace, CrazyPixels } from './CrazyPixels';
+import { CrazyFace, CrazyPixels, WearIcon } from './CrazyPixels';
 
 const AWARDS: Readonly<Record<CrazyAward['id'], { name: string; why: string }>> = {
   lull: { name: '자장가왕', why: '거대 명훈카와를 가장 많이 재웠어요' },
@@ -21,6 +23,8 @@ export interface CrazyResultProps {
   match: CrazyMatch;
   looks: readonly CrazyLook[];
   mine: readonly number[];
+  /** 이 판에서 새로 열린 치장. */
+  gained?: readonly CrazyPieceAt[];
   /** 한 판 더: 같은 사람 · 같은 설정으로 방에 돌아간다. */
   onRoom(): void;
   /** 방을 거치지 않고 바로 다시. 인터넷 판에는 없다 — 다시 할지는 방에서 모두 정한다. */
@@ -29,7 +33,7 @@ export interface CrazyResultProps {
   note?: string;
 }
 
-export function CrazyResult({ match, looks, mine, note, onRoom, onAgain }: CrazyResultProps) {
+export function CrazyResult({ match, looks, mine, gained = [], note, onRoom, onAgain }: CrazyResultProps) {
   const card = useRef<HTMLDivElement>(null), names = looks.map((look) => look.name), { tone, title, sub } = crazyVerdict(match, mine, names), awards = crazyAwards(match);
   const beaten = match.mode === 'boss' && match.over?.winner !== 0, giant = useMemo(() => (beaten ? crazyBossArt(crazyCast.mh ?? crazyDoll(), 'smile') : null), [beaten]);
   const winners = match.players.filter((p) => p.team === match.over?.winner);
@@ -52,6 +56,12 @@ export function CrazyResult({ match, looks, mine, note, onRoom, onAgain }: Crazy
               </li>
             ))}
           </ul>
+        )}
+        {gained.length > 0 && (
+          <div className="cz-gained" role="status">
+            <div>{gained.slice(0, 4).map((at) => <WearIcon key={`${at.set}${at.part}`} at={at} art={looks[mine[0]].art} hue={looks[mine[0]].style?.hue ?? 0} />)}</div>
+            <p><b>{gained.length > 2 ? `${crazyPieceName(gained[0])} 외 ${gained.length - 1}가지` : gained.map(crazyPieceName).join(' · ')}</b>새 치장이 열렸어요. 방의 치장 단추에서 입어요.</p>
+          </div>
         )}
         {note && <p className="cz-note" role="status">{note}</p>}
         <div className="cz-ends">
