@@ -8,15 +8,17 @@ import { createOfficePixels as make, fillOfficeRect as rect, officeShade as shad
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import { officeVentPixels, officeWallPixels } from '../../domain/officeRoomArt.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
-import { BLOCK } from '../rules/types.ts';
+import type { CrazyShop } from '../rules/maps.ts';
+import { BLOCK, CRAZY_W } from '../rules/types.ts';
 import type { CrazyMapId } from '../rules/types.ts';
 import { CRAZY_ANGLES, CRAZY_CELL } from './crazyAngles.ts';
 import type { CrazyAngle } from './crazyAngles.ts';
 import { CRAZY_BLOCKS } from './crazyBlockArt.ts';
-import type { CrazyBlockKey } from './crazyBlockArt.ts';
+import type { CrazyPiece } from './crazyBlockArt.ts';
 import { INK, dot, ellipse } from './crazyBrush.ts';
 import { crazyCast, crazyDoll, withEyepatch } from './crazyCast.ts';
 import { BELT_EDGE } from './crazyFloorArt.ts';
+import { CRAZY_PAINT, crazyFence, crazyRuin, crazyShop } from './crazyPlaceArt.ts';
 import { banana, boot, chili, cola, egg, glove, hush, pharmacy } from './crazyItemArt.ts';
 
 export { CRAZY_ANGLES, CRAZY_CELL } from './crazyAngles.ts';
@@ -157,10 +159,16 @@ export function crazyArt(): Record<CrazyArtKey, OfficePixels> {
   };
 }
 
-/** 그 맵의 블록 넷. */
-export function crazyBlocks(map: CrazyMapId, angle: CrazyAngle): Record<CrazyBlockKey, OfficePixels> {
+/** 그 맵의 블록 넷과, 어느 맵에서나 같은 철조망 · 무너진 가게의 벽. */
+export function crazyBlocks(map: CrazyMapId, angle: CrazyAngle): Record<CrazyPiece, OfficePixels> {
   const { cellH, box, push, hard } = CRAZY_ANGLES[angle], draw = CRAZY_BLOCKS[map];
-  return { box: draw.box(cellH, box), push: draw.push(cellH, push), hard: draw.hard(cellH, hard), post: draw.post(cellH, hard) };
+  return { box: draw.box(cellH, box), twin: draw.box(cellH, box, true), push: draw.push(cellH, push), hard: draw.hard(cellH, hard), post: draw.post(cellH, hard), fence: crazyFence(cellH, hard), ruin: crazyRuin(cellH, hard) };
+}
+
+/** 그 맵의 여러 칸짜리 가게들. 차례는 CRAZY_MAPS 의 shops 와 같다. */
+export function crazyShops(map: CrazyMapId, angle: CrazyAngle): OfficePixels[] {
+  const { cellH, hard } = CRAZY_ANGLES[angle];
+  return CRAZY_MAPS[map].shops.map(({ w, h }, i) => crazyShop(i, w, h, cellH, hard));
 }
 
 export interface CrazyRoomArt {
@@ -185,20 +193,36 @@ const ROOMS: Readonly<Record<CrazyMapId, { floor: string; wall: string; pattern?
   ship: { floor: '#b98352', wall: '#a9d3e2', pattern: { kind: 'deck', size: 2 } },
   camp: { floor: '#a3cb70', wall: '#b98f63', pattern: { kind: 'carpet', size: 3 } },
   roof: { floor: '#8fb59d', wall: '#dfe6ec', pattern: { kind: 'tile', size: 2 } },
+  drill: { floor: '#c2bd7c', wall: '#8f9a6a', pattern: { kind: 'carpet', size: 3 } },
+  road: { floor: '#bcc2c8', wall: '#8fa9c4', pattern: { kind: 'paver', size: 1 } },
+  beach: { floor: '#f0deac', wall: '#9ad6e2', pattern: { kind: 'carpet', size: 2 } },
+  chicken: { floor: '#d6a98a', wall: '#f0c98a', pattern: { kind: 'paver', size: 2 } },
 };
 
-/** 맵의 바닥 · 벽 · 창문. 바닥은 사무실의 바닥 무늬를 그대로 쓴다. */
+/** 맵의 바닥 · 벽 · 창문. 바닥은 사무실의 바닥 무늬를 그대로 쓰고, 길이나 물결이 있는 맵은 그 위에 덧칠한다. */
 export function crazyRoomArt(map: CrazyMapId): CrazyRoomArt {
-  const { floor, wall, pattern } = ROOMS[map], { w, h } = CRAZY_MAPS[map], look = officeFloorLook(pattern ? { floor, pattern } : { floor });
+  const { floor, wall, pattern } = ROOMS[map], { w, h } = CRAZY_MAPS[map], look = officeFloorLook(pattern ? { floor, pattern } : { floor }), ground = officeFloorSwatch(look, w * CRAZY_CELL, h * CRAZY_CELL);
+  CRAZY_PAINT[map]?.(ground);
   return {
-    floor: officeFloorSwatch(look, w * CRAZY_CELL, h * CRAZY_CELL), wall: officeWallPixels(wall), trim: shade(wall, 0.35), side: shade(wall, -0.09),
+    floor: ground, wall: officeWallPixels(wall), trim: shade(wall, 0.35), side: shade(wall, -0.09),
     window: officeVentPixels('window', wall, 1.5, 1.1), windowOpen: officeVentPixels('window', wall, 1.5, 1.1, true),
   };
 }
 
-/** 그 칸의 블록이 그 맵의 넷 가운데 무엇인지. 막힌 것 둘은 맵이 정한 대로 나뉜다. */
-export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): CrazyBlockKey {
-  return kind === BLOCK.box ? 'box' : kind === BLOCK.drawer ? 'push' : CRAZY_MAPS[map].second[cell] ? 'post' : 'hard';
+/** 그 칸의 블록을 무엇으로 그리는지. 막힌 것 둘은 맵이 정한 대로 나뉘고, 가게가 섰던 칸이 홀로 남았으면 무너진 벽이다. */
+export function crazyBlockKey(map: CrazyMapId, cell: number, kind: number): Exclude<CrazyPiece, 'twin'> {
+  if (kind === BLOCK.fence) return 'fence';
+  if (kind === BLOCK.box || kind === BLOCK.drawer) return kind === BLOCK.box ? 'box' : 'push';
+  return shopAt(map, cell) ? 'ruin' : CRAZY_MAPS[map].second[cell] ? 'post' : 'hard';
+}
+
+/** 부서지는 것 셋에 하나쯤을 다른 모습으로 그린다. 밀리지 않으므로 그 칸에서는 늘 같다. */
+export const twinAt = (cell: number): boolean => { const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W); return (x * 5 + z * 7 + (x & z)) % 3 === 0; };
+
+/** 그 칸이 어느 가게의 자리인지. 아니면 undefined. */
+export function shopAt(map: CrazyMapId, cell: number): CrazyShop | undefined {
+  const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
+  return CRAZY_MAPS[map].shops.find((shop) => x >= shop.x && x < shop.x + shop.w && z >= shop.z && z < shop.z + shop.h);
 }
 
 /** 벨트 한 칸의 테두리 줄. sides 는 beltSides 의 값, 자리는 칸의 왼쪽 위에서 잰다. */

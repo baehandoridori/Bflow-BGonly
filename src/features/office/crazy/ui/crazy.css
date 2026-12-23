@@ -76,7 +76,8 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-west, .cz-east { position:relative; z-index:2; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .cz-room .cz-west > .cz-label { margin-top:4px; }
 .cz-place { margin:2px 0 8px; font-size:clamp(30px, 2.9cqw, 42px); line-height:1.12; letter-spacing:-.03em; animation:cz-rise var(--motion-slow) var(--ease-out); }
-.cz-screen .cz-place { font-weight:800; }
+/* 이름은 늘 한 줄이다: 두 줄이 되면 아래의 맵 목록이 밀려, 가리키던 맵이 포인터 밑에서 바뀌며 깜빡인다. */
+.cz-screen .cz-place { font-weight:800; text-wrap:nowrap; }
 @keyframes cz-rise { from { opacity:0; transform:translateY(8px); } }
 .cz-west > .cz-note { min-height:39px; }
 .cz-maps { min-height:0; margin:18px 0 0 -12px; overflow:hidden auto; scrollbar-width:none; }

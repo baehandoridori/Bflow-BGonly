@@ -3,7 +3,7 @@
  * 계산(gasGpu.ts)과 CPU 계산(gasCpu.ts)이 같은 표를 읽는다. 위험한 칸은 규칙의 gasNow 와 꼭 같다(tests/officeCrazyGas.test.ts).
  */
 import { closeRing, closeTick, eachAround, eachStink, lastRing } from '../rules/gas.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, cellOf } from '../rules/types.ts';
+import { CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, airy, cellOf } from '../rules/types.ts';
 import type { CrazyMatch, CrazySize } from '../rules/types.ts';
 
 export interface CrazyGasField {
@@ -34,7 +34,7 @@ function around(size: CrazySize, x: number, z: number, ring: number): readonly [
 /** 지금 판의 흐름표. field 를 고쳐서 돌려준다(장마다 새로 만들지 않으려고). 겹치면 gasNow 와 같은 차례로 나중 것이 이긴다. hues 는 자리마다의 방귀 색이다. */
 export function readGasField(match: CrazyMatch, field: CrazyGasField, hues: readonly number[] = []): CrazyGasField {
   const { state, flow, hue } = field, { tick, blocks } = match;
-  for (let cell = 0; cell < CRAZY_CELLS; cell++) { state[cell * 4] = blocks[cell] === BLOCK.none ? 0 : 1; state[cell * 4 + 1] = 0; }
+  for (let cell = 0; cell < CRAZY_CELLS; cell++) { state[cell * 4] = airy(blocks[cell]) ? 0 : 1; state[cell * 4 + 1] = 0; }
   const set = (cell: number, kind: number, from: number, seed: number, a: number, b: number, c: number, d: number, owner = -1) => {
     const i = cell * 4;
     hue[cell] = hues[owner] ?? 0;
@@ -42,7 +42,7 @@ export function readGasField(match: CrazyMatch, field: CrazyGasField, hues: read
     flow[i] = a; flow[i + 1] = b; flow[i + 2] = c; flow[i + 3] = d;
   };
   const slam = match.boss?.slam;
-  if (slam) eachAround(slam, (cell, dx, dz) => { if (blocks[cell] === BLOCK.none) set(cell, GAS.slam, slam.from, slam.from, dx, dz, 0, 0); });
+  if (slam) eachAround(slam, (cell, dx, dz) => { if (airy(blocks[cell])) set(cell, GAS.slam, slam.from, slam.from, dx, dz, 0, 0); });
   for (const jet of match.jets) {
     set(cellOf(jet.x, jet.z), GAS.jet, jet.from, jet.id, 0, 0, 0, Math.max(...jet.arms), jet.owner);
     for (let dir = 1; dir <= 4; dir++) {
@@ -54,7 +54,7 @@ export function readGasField(match: CrazyMatch, field: CrazyGasField, hues: read
     if (tick < poop.stink || tick >= poop.until) continue;
     eachStink(poop, (x, z, from) => {
       const dx = x - poop.x, dz = z - poop.z;
-      if (tick >= from && ((dx === 0 && dz === 0) || blocks[cellOf(x, z)] === BLOCK.none)) set(cellOf(x, z), GAS.poop, poop.stink, poop.id, dx, dz, poop.spread / CRAZY_TPS, (tick - from) / CRAZY_TPS);
+      if (tick >= from && ((dx === 0 && dz === 0) || airy(blocks[cellOf(x, z)]))) set(cellOf(x, z), GAS.poop, poop.stink, poop.id, dx, dz, poop.spread / CRAZY_TPS, (tick - from) / CRAZY_TPS);
     });
   }
   for (const puff of match.puffs) {
@@ -64,7 +64,7 @@ export function readGasField(match: CrazyMatch, field: CrazyGasField, hues: read
   if (match.closing && tick >= match.closing.from) {
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W), from = closeTick(match, x, z);
-      if (tick < from || blocks[cell] !== BLOCK.none) continue;
+      if (tick < from || !airy(blocks[cell])) continue;
       const ring = closeRing(match, x, z), [sx, sz] = around(match, x, z, ring);
       set(cell, GAS.close, from, ring, sx, sz, ring, 0);
     }

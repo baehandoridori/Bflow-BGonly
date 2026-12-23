@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CrazyKeys, crazyOwnsKey, crazyPlayKey } from '../src/features/office/crazy/crazyKeys.ts';
-import { CRAZY_PREFS, flipSound, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
+import { CRAZY_PREFS, crazyPrefsText, flipSound, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { IDLE } from './helpers/crazyMatch.ts';
 
 test('혼자면 WASD 와 방향키가 모두 내 것이고, 둘이면 왼쪽과 오른쪽으로 갈린다', () => {
@@ -79,13 +79,23 @@ test('판의 키: Esc 는 멈춤이고 끝난 뒤에는 방으로, V 는 각도,
   assert.deepEqual([crazyPlayKey('KeyF', 'play', true), crazyPlayKey('KeyF', 'play', false)], ['fast', 'board']);
 });
 
-test('처음 값이 바뀐 뒤: 예전에 바꿔 둔 조절판은 처음 값으로 돌아가고, 각도 · 소리 · 펴 둔 것은 그대로 옮긴다', () => {
-  const old = JSON.stringify({ tune: { ...CRAZY_PREFS.tune, walk: 9, fuse: 1 }, angle: 'b', volume: 0.6, muted: true, panel: true });
-  assert.deepEqual(moveCrazyPrefs(null, old), { ...CRAZY_PREFS, angle: 'b', volume: 0.6, muted: true, panel: true });
+test('앞 버전은 손대지 않은 값까지 통째로 남겼다: 그대로였던 아이템 몫은 새 처음 값이 되고, 제 손으로 바꾼 것과 각도 · 소리 · 방귀는 그대로 옮긴다', () => {
+  const before = [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], mine = { angle: 'b', volume: 0.6, muted: true, panel: true, styles: [{ hue: 3, toot: 2 }, { hue: 1, toot: 0 }] } as const;
+  const old = (tune: object) => JSON.stringify({ ...mine, tune: { ...CRAZY_PREFS.tune, weights: before, ...tune } });
+  assert.notDeepEqual(CRAZY_PREFS.tune.weights, before);
+  assert.deepEqual(moveCrazyPrefs(null, old({ walk: 5 })), { ...mine, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
+  const odds = before.map((w, item) => (item === 12 ? 30 : w));
+  assert.deepEqual(moveCrazyPrefs(null, old({ weights: odds })).tune.weights, odds);
   // 새로 남긴 것이 있으면 그것만 본다.
-  const saved = JSON.stringify({ ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
-  assert.deepEqual(moveCrazyPrefs(saved, old), { ...CRAZY_PREFS, tune: { ...CRAZY_PREFS.tune, walk: 5 } });
+  assert.deepEqual(moveCrazyPrefs(crazyPrefsText(CRAZY_PREFS), old({ walk: 5 })), CRAZY_PREFS);
   assert.deepEqual(moveCrazyPrefs(null, null), CRAZY_PREFS);
+});
+
+test('남기는 글에는 조절판에서 바꾼 것만 들어간다: 처음 값이 또 바뀌어도 손대지 않은 것은 새 값을 따른다', () => {
+  const mine = { ...CRAZY_PREFS, angle: 'b' as const, tune: { ...CRAZY_PREFS.tune, walk: 5 } };
+  assert.deepEqual(JSON.parse(crazyPrefsText(mine)).tune, { walk: 5 });
+  assert.equal(JSON.parse(crazyPrefsText(CRAZY_PREFS)).tune, undefined);
+  for (const prefs of [mine, CRAZY_PREFS]) assert.deepEqual(readCrazyPrefs(crazyPrefsText(prefs)), prefs);
 });
 
 test('소리 단추: 켰는데 들리지 않는 일이 없다 — 크기를 0 으로 내려 두었으면 처음 크기로 켜진다', () => {

@@ -5,27 +5,15 @@
 import { createOfficePixels as make, fillOfficeRect as rect, officeShade as shade } from '../../domain/officePixels.ts';
 import type { OfficePixels } from '../../domain/officePixels.ts';
 import type { CrazyMapId } from '../rules/types.ts';
-import { dot, ellipse } from './crazyBrush.ts';
+import { dot, ellipse, leaves, slab, wheels } from './crazyBrush.ts';
+import { BEACH, CHICKEN, DRILL, ROAD } from './crazyPlaceArt.ts';
 
 export type CrazyBlockKey = 'box' | 'push' | 'hard' | 'post';
-type Draw = (top: number, front: number) => OfficePixels;
-
-/** 위와 앞을 칠하고 모서리를 두른 네모 덩이. */
-function slab(top: number, front: number, a: string, b: string): OfficePixels {
-  const px = make(32, top + front);
-  rect(px, a, 0, 0, 32, top);
-  rect(px, shade(a, 0.22), 1, 1, 30, 1); rect(px, shade(a, 0.22), 1, 1, 1, top - 2);
-  rect(px, shade(a, -0.32), 0, 0, 32, 1); rect(px, shade(a, -0.32), 0, 0, 1, top); rect(px, shade(a, -0.32), 31, 0, 1, top);
-  rect(px, b, 0, top, 32, front);
-  rect(px, shade(a, 0.3), 0, top, 32, 1);
-  rect(px, shade(b, -0.32), 0, top + 1, 1, front - 1); rect(px, shade(b, -0.32), 31, top + 1, 1, front - 1); rect(px, shade(b, -0.36), 0, top + front - 1, 32, 1);
-  return px;
-}
-
-/** 바퀴 둘. */
-function wheels(px: OfficePixels, low: number, left = 4, right = 24): void {
-  for (const x of [left, right]) { rect(px, '#23252e', x, low - 3, 4, 3); dot(px, '#8a8fa0', x + 1, low - 2); }
-}
+/** 판에 서는 것 모두: 맵마다의 넷과 부서지는 것의 다른 모습 · 철조망 · 무너진 가게의 벽. */
+export type CrazyPiece = CrazyBlockKey | 'twin' | 'fence' | 'ruin';
+/** 위에서 본 면과 앞면의 높이로 한 장을 그린다. twin 이면 같은 블록의 다른 모습(부서지는 것만, 없는 맵은 같은 그림이다). */
+export type CrazyDraw = (top: number, front: number, twin?: boolean) => OfficePixels;
+type Draw = CrazyDraw;
 
 // ── 사무실 · 창고 · 테라스 ────────────────────────────────────────────────────
 
@@ -92,15 +80,6 @@ const planter: Draw = (top, front) => {
   for (const [hex, x, y] of [['#ffe08a', 12, 9], ['#ffd1dc', 25, 13], ['#ffe08a', 19, 22], ['#ffd1dc', 5, 15]] as const) { const at = Math.round(y * k); rect(px, hex, x - 1, at, 3, 1); rect(px, hex, x, at - 1, 1, 3); dot(px, '#d98a4a', x, at); }
   return px;
 };
-
-/** 칸 하나를 덮는 잎 무더기. k 는 세로로 눌린 만큼. */
-function leaves(px: OfficePixels, k: number, [deep, mid, light, shine] = ['#3c6f49', '#4f8a5b', '#63a56e', '#86c08c']): void {
-  const leaf = (hex: string, x: number, y: number, rx: number, ry: number) => ellipse(px, hex, x, y * k, rx, ry * k);
-  for (const [x, y] of [[8, 9], [24, 8], [16, 17], [8, 24], [24, 24]]) leaf(deep, x, y, 7, 7);
-  for (const [x, y] of [[9, 8], [23, 7], [16, 15], [9, 22], [23, 23]]) leaf(mid, x, y, 5.6, 5.2);
-  for (const [x, y] of [[8, 6], [22, 5], [15, 13], [8, 20], [22, 21]]) leaf(light, x, y, 3.2, 2.8);
-  for (const [x, y] of [[7, 5], [21, 4], [14, 12], [7, 19], [21, 20]]) rect(px, shine, x, Math.round(y * k), 2, 1);
-}
 
 // ── 서교동 골목 ───────────────────────────────────────────────────────────────
 
@@ -380,9 +359,10 @@ export const CRAZY_BLOCKS: Readonly<Record<CrazyMapId, Readonly<Record<CrazyBloc
   ship: { box: crate, push: barrel, hard: cannon, post: planter },
   camp: { box: logs, push: cooler, hard: tent, post: tree },
   roof: { box: beer, push: keg, hard: outdoor, post: planter },
+  drill: DRILL, road: ROAD, beach: BEACH, chicken: CHICKEN,
 };
 
-/** 맵을 고르는 작은 그림의 색: 몸 · 무늬. 부서질 때 튀는 조각도 이 색이다. */
+/** 부서질 때 튀는 조각의 색: 몸 · 무늬. */
 type Tones = readonly [body: string, mark: string];
 const OFFICE_TONES: Readonly<Record<CrazyBlockKey, Tones>> = { box: ['#cf9f66', '#ecdcb2'], push: ['#8cc7ba', '#f4f1ea'], hard: ['#9aa0b6', '#4b5063'], post: ['#b0704a', '#5b9e57'] };
 export const CRAZY_BLOCK_TONES: Readonly<Record<CrazyMapId, Readonly<Record<CrazyBlockKey, Tones>>>> = {
@@ -393,4 +373,8 @@ export const CRAZY_BLOCK_TONES: Readonly<Record<CrazyMapId, Readonly<Record<Craz
   ship: { box: ['#c98f52', '#8a5a2c'], push: ['#8a5527', '#aeb7c8'], hard: ['#3b4152', '#e8b23c'], post: ['#b0704a', '#5b9e57'] },
   camp: { box: ['#8a5a32', '#e2b984'], push: ['#3d8fd1', '#f2f6f9'], hard: ['#ef8a3c', '#fff0d0'], post: ['#5e3f27', '#1f4d2d'] },
   roof: { box: ['#f4c430', '#7a5410'], push: ['#a9b4c4', '#ffffff'], hard: ['#dfe5ec', '#4a5262'], post: ['#b0704a', '#5b9e57'] },
+  drill: { box: ['#98a05a', '#b98a52'], push: ['#e8604a', '#f6efdf'], hard: ['#c3c6bf', '#8fa36a'], post: ['#454853', '#f2c14a'] },
+  road: { box: ['#f58f36', '#fff4e2'], push: ['#ffcd3c', '#48617a'], hard: ['#93a6bf', '#ffe49a'], post: ['#58a854', '#c3ea93'] },
+  beach: { box: ['#dba052', '#f7dba4'], push: ['#ef5b4c', '#fffdf4'], hard: ['#93a1ae', '#d5dde4'], post: ['#f0574b', '#fff6e4'] },
+  chicken: { box: ['#fff0cc', '#e2483d'], push: ['#e8483c', '#2b2d36'], hard: ['#e2483d', '#3f8ad8'], post: ['#ffd23f', '#d8352f'] },
 };

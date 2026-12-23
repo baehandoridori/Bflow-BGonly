@@ -3,7 +3,7 @@
  */
 import { eachArmCell } from './blast.ts';
 import { CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_TPS, CRAZY_W, GAS, cellOf, inCrazy } from './types.ts';
+import { CRAZY_CELLS, CRAZY_TPS, CRAZY_W, GAS, airy, cellOf, inCrazy } from './types.ts';
 import type { CrazyMatch, CrazySize } from './types.ts';
 
 // ── 조여 오기 ─────────────────────────────────────────────────────────────────
@@ -52,7 +52,7 @@ export function settleClosing(match: CrazyMatch): void {
 /** 창문 방구가 뻗을 칸 수: 위에서 아래로, 블록 앞까지. 화면의 예고와 연습 상대의 예보도 같은 셈을 쓴다. */
 export function puffReach(blocks: readonly number[], x: number): number {
   let len = 0;
-  while (len < CRAZY_FIXED.puffLen && blocks[cellOf(x, len)] === BLOCK.none) len++;
+  while (len < CRAZY_FIXED.puffLen && airy(blocks[cellOf(x, len)])) len++;
   return len;
 }
 
@@ -85,13 +85,13 @@ export function eachAround({ x, z }: { x: number; z: number }, visit: (cell: num
 /** 지금 방귀가 있는 칸을 모두 돈다. owner 는 뀐 사람의 자리(-1 이면 아무도 아님), from 은 그 칸에 방귀가 찬 틱. */
 export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, owner: number, from: number) => void): void {
   const { tick, blocks } = match, slam = match.boss?.slam;
-  if (slam) eachAround(slam, (cell) => { if (blocks[cell] === BLOCK.none) visit(cell, GAS.slam, -1, slam.from); });
+  if (slam) eachAround(slam, (cell) => { if (airy(blocks[cell])) visit(cell, GAS.slam, -1, slam.from); });
   for (const jet of match.jets) eachArmCell(jet.x, jet.z, jet.arms, (cell) => visit(cell, GAS.jet, jet.owner, jet.from));
   for (const poop of match.poops) {
     if (tick < poop.stink || tick >= poop.until) continue;
     // 블록이 있는 칸에는 차지 않는다(떨어진 응가 자신의 칸은 찬다 — 거기 서 있던 사람도 갇힌다).
     eachStink(poop, (x, z, from) => {
-      if (tick >= from && ((x === poop.x && z === poop.z) || blocks[cellOf(x, z)] === BLOCK.none)) visit(cellOf(x, z), GAS.poop, poop.owner, from);
+      if (tick >= from && ((x === poop.x && z === poop.z) || airy(blocks[cellOf(x, z)]))) visit(cellOf(x, z), GAS.poop, poop.owner, from);
     });
   }
   for (const puff of match.puffs) {
@@ -101,7 +101,7 @@ export function eachGas(match: CrazyMatch, visit: (cell: number, kind: number, o
   if (match.closing && tick >= match.closing.from) {
     for (let cell = 0; cell < CRAZY_CELLS; cell++) {
       const at = closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W));
-      if (tick >= at && blocks[cell] === BLOCK.none) visit(cell, GAS.close, -1, at);
+      if (tick >= at && airy(blocks[cell])) visit(cell, GAS.close, -1, at);
     }
   }
 }
