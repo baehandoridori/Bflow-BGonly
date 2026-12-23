@@ -596,7 +596,7 @@ test('leaving the panel never saves: a drag is saved when the hand lets go or th
   assert.equal(spot.split('keepMyDesk').length - 1, 2);
   // (v1.170.0: 게임방 대기실을 펼 때(foldClub — 판이 시작되거나 대기실 단추를 누를 때) 사무실에서 연 창 · 꾸미기를 닫으므로 먼저 저장한다. 계정이 바뀌는 길이 아니다)
   const club = reach.filter((line) => /^\s*if \((open|editing)\) \{ keepMyDesk\(\); (setOpen\(null\)|store\?\.setOn\(false\)); \}$/.test(line) || /^\s*\}, \[focusStage, open, editing, keepMyDesk, store\]\);$/.test(line));
-  // (v1.183.0: the opener of the cat's notebook — its button above the stage and its name over the cat — in one line)
+  // (v1.186.0: the opener of the cat's notebook — its button above the stage and its name over the cat — in one line)
   const cat = reach.filter((line) => line.trim() === "const openCat = useCallback(() => { keepMyDesk(); setSide(null); setOpen({ type: 'cat', from: null }); }, [keepMyDesk]);");
   assert.deepEqual([made.length, pressed.length, club.length, cat.length, reach.length], [2, 8, 3, 1, 18], 'two functions, six buttons (including 새 창으로 and 옵션), the 꾸미기 switch (toggleDeco), the panel\'s own 닫기 · Esc, 채팅, one desk\'s window, the unfolding game-room lobby, and the cat\'s notebook — nothing else reaches the save');
   for (const effect of bare.match(/useEffect\(\(\) => \{[\s\S]*?\n {2}\}, \[[^\]]*\]\);/g) ?? []) assert.doesNotMatch(effect, /commit\(|keepMyDesk|closeMyDesk/, 'no effect saves the desk');
@@ -643,7 +643,7 @@ test('a press that takes my desk panel down saves first: an arrow key still held
   assert.match(view, /className="office-deco-toggle" aria-pressed=\{editing\} onClick=\{\(event\) => \{ pressed\(event\); toggleDeco\(\); \}\}>/);
   // 새 창으로(v1.169.0): 사무실이 이 창에서 내려가니 그 누름도 저장부터 한다
   assert.match(view, /onClick=\{\(\) => \{ keepMyDesk\(\); openOfficeWindow\(\); \}\}/);
-  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 12, 'the six above, 새 창으로, the opener of 채팅, the opener of one desk\'s window, the two lines of the unfolding game-room lobby (v1.170.0), and the opener of the cat\'s notebook (v1.183.0)');
+  assert.equal((view.match(/keepMyDesk\(\);/g) ?? []).length, 12, 'the six above, 새 창으로, the opener of 채팅, the opener of one desk\'s window, the two lines of the unfolding game-room lobby (v1.170.0), and the opener of the cat\'s notebook (v1.186.0)');
   // the ways the panel goes down that are not a press of the office's own stay as they were — nothing is saved there (the test above):
   // the effect that closes it when another panel opens, and the one that empties the screen when the account changes
   assert.match(view, /if \(editing \|\| side\) setOpen\(\(before\) => \(before\?\.type === 'mydesk' \? null : before\)\);/);

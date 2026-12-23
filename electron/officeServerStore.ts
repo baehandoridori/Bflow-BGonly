@@ -283,7 +283,7 @@ export function createOfficeServerStore(
       return ask(actorId, 'person', 'office_session_kit_save', { p_user_id: actorId, p_part: part, p_expected: expected, p_data: packed, p_at: at }, readOfficeKitSaved);
     },
 
-    // 사무실 고양이의 기억(v1.183.0, 서버 글 2026-12-23-office-cat.sql). 누구의 일인지는 세션이 정하므로 계정 id 를 싣지 않는다.
+    // 사무실 고양이의 기억(v1.186.0, 서버 글 2026-12-23-office-cat.sql). 누구의 일인지는 세션이 정하므로 계정 id 를 싣지 않는다.
     // 이 함수가 없는 서버면 not-ready — 고양이는 기억 없이 산다.
     /** 나와의 사이 · 요즘 제일 좋아하는 사람 셋 · 오늘의 우당탕탕 · 조절판. 서버의 지금(now)으로 시계도 맞춘다. */
     catRead: (actorId: string): Promise<OfficeAnswer<OfficeCatRead>> =>

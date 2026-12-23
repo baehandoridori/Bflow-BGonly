@@ -1154,7 +1154,7 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeKitRead?: (have: import('../shared/officeKit').OfficeKitHave, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitPage>>;
   officeKitSave?: (part: import('../shared/officeKit').OfficeKitPart, expected: number, text: string, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitSaved>>;
   /**
-   * 사무실 고양이의 기억(v1.183.0, 서버 글 2026-12-23-office-cat.sql). 모양은 src/shared/officeCat.ts. 이 서버 글이 없는 서버면 not-ready — 고양이는 기억 없이 산다.
+   * 사무실 고양이의 기억(v1.186.0, 서버 글 2026-12-23-office-cat.sql). 모양은 src/shared/officeCat.ts. 이 서버 글이 없는 서버면 not-ready — 고양이는 기억 없이 산다.
    * 읽기: 나와의 사이 · 요즘 제일 좋아하는 사람 셋 · 오늘의 우당탕탕 · 조절판 · 서버의 지금.
    */
   officeCatRead?: (as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatRead>>;

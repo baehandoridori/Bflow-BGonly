@@ -2,7 +2,7 @@
 
 > **이 계획을 따르는 사람에게:** 이 세션에서 바로 만든다(superpowers:executing-plans 의 방식). 단계는 `- [ ]` 로 적었다. 실행 방법을 다시 묻지 않는다 — 한솔이 설계를 '이대로 만들기'로 승인했다(2026-12-23).
 
-**Goal:** 까만 고양이 '정대준'이 진짜 사무실에 살며, 모든 PC 에서 같은 시각에 같은 일을 하고, 사람을 기억한다(v1.183.0).
+**Goal:** 까만 고양이 '정대준'이 진짜 사무실에 살며, 모든 PC 에서 같은 시각에 같은 일을 하고, 사람을 기억한다(v1.186.0).
 
 **Architecture:** 고양이의 하루는 날짜의 씨앗 · 배치 · 빈도 · 날씨로 정해지는 순수한 계산이다(`cat/*.ts`). 사람이 만졌을 때만 소식 `k: 'd'` 하나를 보내고, 받은 PC 가 똑같이 계산한다. 무대에는 얇은 갈고리만 두고, 그리기 · 손대기 · 기억은 `cat/render/` 의 묶음 하나(`OfficeCat`)가 맡는다. 고양이는 책상 소품의 또렷한 층에 그려, 고양이만 움직일 때는 사무실을 다시 그리지 않는다.
 
@@ -89,5 +89,5 @@
 
 - [ ] `origin/main` 합치기 → `k: 'd'` 가 겹치지 않는지 확인
 - [ ] 서버 글 예행 · 적용 · 확인, 머리말에 적용 번호
-- [ ] CLAUDE.md · AGENTS.md · `DEVLOG/update-notes.json` · `package.json` 1.183.0
+- [ ] CLAUDE.md · AGENTS.md · `DEVLOG/update-notes.json` · `package.json` 1.186.0
 - [ ] `npm run build:vite` → PR · 머지 → `C:\Bflow-release` 에서 `npm run build` → 공유 드라이브(manifest 는 마지막) → 해시 확인

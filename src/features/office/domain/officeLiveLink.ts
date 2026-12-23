@@ -94,7 +94,7 @@ export class OfficeLiveLink {
   private vents: ReadonlySet<string> | null = null;
   /** 사무실 불(v1.172.0): 마지막으로 들은 것 — 꺼짐이면 true. 아무도 만진 적이 없으면 null. */
   private dark: boolean | null = null;
-  /** 고양이가 마지막으로 사람에게 반응한 일(v1.183.0 — 처음 한 사람과 함께). 새 무대의 고양이도 모두와 같은 데에 있게 한다. */
+  /** 고양이가 마지막으로 사람에게 반응한 일(v1.186.0 — 처음 한 사람과 함께). 새 무대의 고양이도 모두와 같은 데에 있게 한다. */
   private cat: (OfficeCatAnchor & { u: string }) | null = null;
   /** 내가 물었다고 알린 담배가 저절로 꺼지는 때. 물고 있지 않으면 0. */
   private smokeTill = 0;

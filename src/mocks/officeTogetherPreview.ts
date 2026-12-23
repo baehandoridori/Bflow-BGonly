@@ -86,7 +86,7 @@ interface Tables {
    * 여기서는 앱 저장소의 글 그대로 둔다(줄이고 푸는 일은 진짜 메인의 몫이다). 이 칸이 생기기 전에 적힌 글에는 없다.
    */
   kit?: Record<string, Partial<Record<OfficeKitPart, { version: number; text: string; at: string | null }>>>;
-  /** 고양이의 기억(v1.183.0 — 서버 글 2026-12-23-office-cat.sql). 이 칸이 생기기 전에 적힌 글에는 없다. 떨어진 물건은 위의 loose 에 적는다. */
+  /** 고양이의 기억(v1.186.0 — 서버 글 2026-12-23-office-cat.sql). 이 칸이 생기기 전에 적힌 글에는 없다. 떨어진 물건은 위의 loose 에 적는다. */
   cat?: { bonds: Record<string, CatBond>; state: CatState };
 }
 
@@ -1079,7 +1079,7 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     officeKitSave: (part, expected, text, at, as) => through('kitSave', as, (me) => server.kitSave(me, me, part, expected, text, at), readOfficeKitSaved),
     // 내 '장난 받지 않기'(v1.170.0). 자기 것만 — 누구의 것인지는 세션이 정한다.
     officeNoPrankSet: (on, as) => through('noprankSet', as, (me) => server.noprankSet(me, me, on), (saved) => (isRecord(saved) && typeof saved.on === 'boolean' ? { on: saved.on } : null)),
-    // 고양이의 기억(v1.183.0). 답을 읽는 법은 진짜 메인(electron/officeServerStore.ts)과 같다.
+    // 고양이의 기억(v1.186.0). 답을 읽는 법은 진짜 메인(electron/officeServerStore.ts)과 같다.
     officeCatRead: (as) => through('catRead', as, (me) => server.catRead(me), parseOfficeCatRead),
     officeCatAdd: (done, as) => through('catAdd', as, (me) => server.catAdd(me, done), parseOfficeCatMe),
     officeCatMess: (rows, index, count, as) => through('catMess', as, (me) => server.catMess(me, rows, index, count), (said) => (isRecord(said) && typeof said.ok === 'boolean' && isInteger(said.n) ? { ok: said.ok, n: said.n } : null)),

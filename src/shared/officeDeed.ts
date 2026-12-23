@@ -68,7 +68,7 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'q'; r: 0 }
   | { k: 'q'; r: number; c: 0 }
   | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string; w: readonly number[] }
-  // 사무실 고양이(v1.183.0): 사람이 고양이에게 한 일과 떨어진 책상 물건. 모양과 검사는 officeCat.ts 에 있다.
+  // 사무실 고양이(v1.186.0): 사람이 고양이에게 한 일과 떨어진 책상 물건. 모양과 검사는 officeCat.ts 에 있다.
   | OfficeCatDeed);
 
 /**
