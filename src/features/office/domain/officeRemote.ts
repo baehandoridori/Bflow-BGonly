@@ -205,6 +205,12 @@ export function officeRemoteGoing({ walker, input }: Pick<OfficeRemote, 'walker'
   return input.x !== 0 || input.z !== 0 || walker.path.length > 0 || walker.goal !== null;
 }
 
+/** 달린다고 알려 온 채인가(걷는 중인지는 officeRemoteGoing). */
+export const officeRemoteRunning = ({ told }: Pick<OfficeRemote, 'told'>): boolean => (told.k === 'g' || told.k === 'p') && told.r === 1;
+
+/** 섰다(앉았다)고 알려 온 채인가 — 우리 화면에서는 아직 거기까지 가는 중일 수 있다. */
+export const officeRemoteStopped = ({ told }: Pick<OfficeRemote, 'told'>): boolean => told.k === 's' || told.k === 'c';
+
 /** dt 초만큼 걷게 한다. 아직 움직이는 중이면 true — 무대가 깨어 있어야 한다. */
 export function stepOfficeRemote(remote: OfficeRemote, grid: OfficeGrid, dt: number): boolean {
   const { walker, lag } = remote;

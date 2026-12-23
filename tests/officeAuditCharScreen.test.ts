@@ -136,7 +136,7 @@ test('char-06 · key-04-char: the motion tab says the key of each motion (Ctrl+1
   assert.doesNotMatch(animator, /기본 동작/);
   // key-04-char: '켜면 사무실에서 Ctrl+N' (not '켜면 Ctrl+N 으로 써요'), and the breathing that is off says it starts when switched on
   assert.match(animator, /<span className="office-anim-key">\{enabled \? '' : '켜면 '\}\{act\.when\}\{act\.key && <> <kbd>\{act\.key\}<\/kbd><\/>\}<\/span>/);
-  assert.match(animator, /title=\{\(on \? '' : '켜면 '\) \+ one\.when \+ \(one\.key \? ' ' \+ one\.key : ''\)\}/);
+  assert.match(code(ui('OfficeActPicker.tsx')), /\.enabled \? '' : '켜면 '\) \+ one\.when \+ \(one\.key \? ' ' \+ one\.key : ''\)\}/);
   assert.doesNotMatch(animator, /으로 써요/);
   // the line under the stage can follow the tab (an optional callback: the screen that opens the panel decides what to say)
   const panel = code(ui('OfficeCharPanel.tsx'));

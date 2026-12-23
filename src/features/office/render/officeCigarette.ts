@@ -80,10 +80,12 @@ const FRAGMENT = [
   '}',
 ].join('\n');
 
+/** 담배 그림판의 크기(칸). */
+export const OFFICE_CIGARETTE_WIDE = SIZE / OFFICE_SPRITE_W;
 /** 담배의 재질. 사람과 같은 1×1 판(OfficeScene 의 spriteGeometry)에 건다. */
 export function officeCigaretteMaterial(map: DataTexture): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(SIZE / OFFICE_SPRITE_W, SIZE / OFFICE_SPRITE_W) }, rot: { value: 0 }, axis: { value: 0 }, shift: { value: new Vector2() }, ember: { value: 0 } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(OFFICE_CIGARETTE_WIDE, OFFICE_CIGARETTE_WIDE) }, rot: { value: 0 }, axis: { value: 0 }, shift: { value: new Vector2() }, ember: { value: 0 } },
     vertexShader: OFFICE_SPRITE_VERTEX, fragmentShader: FRAGMENT,
   });
 }

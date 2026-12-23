@@ -701,6 +701,16 @@ export class BaePlay {
     this.watching=this.fading;
     return before||this.active;
   }
+  /**
+   * 그 사람이 여기서 무엇을 하는지 — 그린 동작을 고르는 데만 쓴다(차례는 아래의 pose 와 같다). posed: 사람끼리의 놀이가 이미 모습을 정했다.
+   * keep: 장외 · 변기 · 불에 튀어 오름 · 공기 100% 쓰러짐은 몸을 눕히고 돌리는 계산이 장면이라 그린 동작을 쓰지 않는다.
+   */
+  sceneOf(id:string,posed:boolean):{scene:'keep'|'treadmill'|'bench'|null;jump:boolean}{
+    if(!this.who.has(id))return {scene:null,jump:false};
+    if(this.inFlight(id)||this.scorching(id)||(this.resting.has(id)&&this.now-this.downSince<2))return {scene:'keep',jump:false};
+    const spot=posed?undefined:id===this.me?this.gym:this.remoteGym.get(id)?.spot;
+    return spot?{scene:spot.kind==='treadmill'?'treadmill':'bench',jump:false}:{scene:null,jump:!posed&&this.jumping.has(id)};
+  }
   pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean;gone?:boolean;small?:number})|null{
     const p=this.who.get(id);
     if(!p)return base;

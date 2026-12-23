@@ -4,6 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as released from './fixtures/office/released/officeActsDoc.v1187.mjs';
 import { OFFICE_ACTS, OFFICE_CLIP, OFFICE_CLIPS, officeClipsOf, officePlayClip } from '../src/features/office/domain/officeActs.ts';
 import { matchOfficeColors, officeColorPlan, officeColorsOf, officeSlotPictures, recolorOfficePixels, recolorOfficeSlots } from '../src/features/office/domain/officeActsColors.ts';
 import { officeActsDoc, officeActsFromOld, officeArtMark, readOfficeActsDoc, writeOfficeActsDoc } from '../src/features/office/domain/officeActsDoc.ts';
@@ -105,7 +106,7 @@ test('문서: 더 새 버전이 더한 행동 · 칸 · 토막은 읽고 고쳐 
   const image = data.images[0];
   data.images.unshift(JSON.parse(writeOfficeActsDoc(officeActsDoc(red, (() => { const s = new OfficeAnimationStore(); s.setPixels(1, 'D', 0, green.D); return s.getState().slots; })()))).images[0]);
   data.acts.act1.tracks.D[0] = 1;
-  data.acts.run = { on: true, length: 6, tracks: { D: { 0: 0, 3: null } }, speed: 'fast' };
+  data.acts.dance = { on: true, length: 6, tracks: { D: { 0: 0, 3: null } }, speed: 'fast' };
   data.acts.stand.start = { length: 2, tracks: { L: { 1: 1 } } };
   data.acts.act1.head = { 0: [1, 2] };
   data.hat = 'cap';
@@ -115,10 +116,40 @@ test('문서: 더 새 버전이 더한 행동 · 칸 · 토막은 읽고 고쳐 
   const next = JSON.parse(writeOfficeActsDoc({ ...doc, slots: edited.getState().slots }));
   assert.equal(next.hat, 'cap');
   assert.deepEqual(next.acts.act1.head, { 0: [1, 2] });
-  assert.equal(next.acts.run.speed, 'fast');
-  assert.equal(next.acts.run.tracks.D[3], null);
-  assert.equal(next.images[next.acts.run.tracks.D[0]], data.images[0]);
+  assert.equal(next.acts.dance.speed, 'fast');
+  assert.equal(next.acts.dance.tracks.D[3], null);
+  assert.equal(next.images[next.acts.dance.tracks.D[0]], data.images[0]);
   assert.equal(next.images[next.acts.stand.start.tracks.L[1]], image);
+});
+
+test('문서: 새 행동을 그리지 않았으면 v1.187.0 이 적은 글과 글자까지 같다. 한 가지라도 손댔으면 그 행동만 더 적는다', async () => {
+  const store = new OfficeAnimationStore();
+  store.setPixels(1, 'D', 0, wave(red.D)); store.setEnabled(1, true);
+  store.setPixels(OFFICE_CLIP.SIT_END, 'U', 1, red.U);
+  const text = writeOfficeActsDoc(officeActsDoc(red, store.getState().slots, ['a'], '옷'));
+  assert.equal(released.writeOfficeActsDoc(await released.readOfficeActsDoc(text)), text);
+  assert.deepEqual(Object.keys(JSON.parse(text).acts), ['stand', 'act1', 'act2', 'act3', 'act4', 'sit', 'seat1', 'seat2', 'seat3', 'seat4']);
+  const keys = (change: (one: OfficeAnimationStore) => void) => {
+    const one = new OfficeAnimationStore();
+    change(one);
+    return Object.keys(JSON.parse(writeOfficeActsDoc(officeActsDoc(red, one.getState().slots))).acts).slice(10);
+  };
+  assert.deepEqual(keys((one) => one.setLength(OFFICE_CLIP.WALK, 9)), ['walk']);
+  assert.deepEqual(keys((one) => one.setEnabled(OFFICE_CLIP.JUMP, true)), ['jump']);
+  assert.deepEqual(keys((one) => one.setPixels(OFFICE_CLIP.SMOKE_END, 'L', 0, red.L)), ['smoke']);
+});
+
+test('문서: v1.187.0 이 새 행동이 든 글을 읽고 고쳐 적어도 새 행동의 그림 · 켬 · 길이가 그대로다', async () => {
+  const store = new OfficeAnimationStore();
+  for (const [index] of OFFICE_CLIPS.entries()) { store.setPixels(index, 'R', 2, index % 2 ? wave(red.R, index % 12) : green.R); store.blank(index, 'D', 1); store.setLength(index, 5 + index); store.setEnabled(index, index % 3 > 0); }
+  const text = writeOfficeActsDoc(officeActsDoc(red, store.getState().slots, ['a'])), old = await released.readOfficeActsDoc(text);
+  assert.equal(old.slots.length, 12, '옛 버전은 새 행동을 모른다');
+  assert.equal(released.writeOfficeActsDoc(old), text, '읽고 다시 적으면 글자까지 같다');
+  // 옛 버전에서 동작 1을 비우고 저장한다.
+  old.slots[1] = { ...old.slots[1], tracks: { D: {}, U: {}, L: {}, R: {} } };
+  const back = await readOfficeActsDoc(released.writeOfficeActsDoc(old)), mine = store.getState().slots;
+  assert.deepEqual(back.slots.slice(2), mine.slice(2).map((slot) => ({ ...slot, automatic: false })));
+  assert.deepEqual(released.officeActsDrawn(old).filter((id: string) => id !== 'act1').sort(), [...new Set(OFFICE_CLIPS.map((one) => one.act))].filter((id) => id !== 'act1').sort(), '그린 것이 있는 벌로 센다');
 });
 
 test('문서: 깨진 글 · 다른 판의 글은 던진다', async () => {
