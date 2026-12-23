@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { CrazyCloset } from '../src/features/office/crazy/crazyCloset.ts';
 import { CrazyFeats } from '../src/features/office/crazy/crazyFeats.ts';
+import { MIRROR, MirrorWalker, mirrorMatch } from '../src/features/office/crazy/crazyMirror.ts';
 import { CRAZY_PREFS, crazyPrefsText, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { changeCrazyRoom, crazyRoom } from '../src/features/office/crazy/crazyRoom.ts';
 import { dressed, readCrazyStyles, sameCrazyStyle } from '../src/features/office/crazy/crazyStyles.ts';
@@ -11,6 +12,7 @@ import { AURA, BALLOON, CRAZY_BARE, CRAZY_PARTS, CRAZY_SETS, JET, TRAIL, crazyFe
 import type { CrazyPart, CrazyWear } from '../src/features/office/crazy/crazyWear.ts';
 import { isCrazyStyle } from '../src/features/office/crazy/online/crazyWire.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
+import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { GAS, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyEvent, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, put, run } from './helpers/crazyMatch.ts';
@@ -186,4 +188,60 @@ test('옷장은 새로 열린 것을 그 자리에서 알려 주고, 치장 창�
   assert.deepEqual(crazyOpenPieces(closet.counts).map(crazyPieceName), ['별가루 꼬리', '어니언 스킨']);
   // 치장 창에서 본 것은 새것이 아니다.
   assert.deepEqual(crazyUnseen(closet.counts, [crazyPieceId({ set: 1, part: TRAIL })]).map(crazyPieceName), ['어니언 스킨']);
+});
+
+// ── 치장 창의 거울 ──────────────────────────────────────────────────────────
+
+/** 거울을 n 틱 돌린다. 화면이 하는 것과 같은 차례다(crazyMirror.ts 의 step). */
+function reflect(match: CrazyMatch, walker: MirrorWalker, n: number, each: (events: readonly CrazyEvent[]) => void = () => undefined): void {
+  const [p] = match.players;
+  for (let i = 0; i < n; i++) {
+    const input = walker.input(match);
+    p.safeUntil = match.tick + 2;
+    const events = stepCrazy(match, [input]);
+    p.safeUntil = 0;
+    if (events.some((e) => e.t === 'drop')) walker.laid(match);
+    each(events);
+  }
+}
+const spot = ({ players: [p] }: CrazyMatch) => [Math.round(p.x), Math.round(p.z)];
+
+test('거울: 저 혼자 쉬지 않고 돌며 풍선을 놓는다. 방귀에 갇히지도, 끝나지도, 어디에 끼지도 않는다', () => {
+  const match = mirrorMatch(), walker = new MirrorWalker(), been = new Set<string>();
+  let drops = 0, still = 0, longest = 0;
+  reflect(match, walker, 60 * 60, (events) => {
+    const [p] = match.players;
+    drops += events.filter((e) => e.t === 'drop').length; been.add(spot(match).join()); still = p.moving ? 0 : still + 1; longest = Math.max(longest, still);
+    assert.equal(p.state, 'on'); assert.ok(p.x >= 0 && p.z >= 0 && p.x <= MIRROR.w - 1 && p.z <= MIRROR.h - 1);
+  });
+  assert.equal(match.over, null);
+  assert.ok(drops > 15, `${drops}`); assert.ok(been.size >= 22, `${been.size}`); assert.ok(longest < 60, `${longest}`);
+});
+
+test('거울의 바닥을 누르면 거기로 가서 풍선을 놓고 다시 돈다. 기둥이나 판 밖은 갈 수 없다', () => {
+  const match = mirrorMatch(), walker = new MirrorWalker();
+  assert.deepEqual([walker.send(match, 4, 2), walker.send(match, MIRROR.w, 0), walker.send(match, -1, 0)], [false, false, false]);
+  for (const to of [[8, 5], [0, 0], [5, 3], [3, 2]]) {
+    assert.equal(walker.send(match, to[0], to[1]), true);
+    let at: number[] | null = null;
+    reflect(match, walker, 260, (events) => { if (!at && events.some((e) => e.t === 'drop')) at = spot(match); });
+    assert.deepEqual(at, to);
+  }
+  const from = spot(match).join();
+  reflect(match, walker, 60);
+  assert.notEqual(spot(match).join(), from);
+});
+
+test('거울: 움직임을 줄였으면 서 있기만 하고, 풍선을 보여 달라면 놓고 옆으로 비켜선다. 줄기를 보여 달라면 금세 터진다', () => {
+  const match = mirrorMatch(), walker = new MirrorWalker();
+  walker.still = true;
+  reflect(match, walker, 200);
+  assert.deepEqual([spot(match), match.balloons.length], [[0, 1], 0]);
+  walker.show(match, BALLOON); reflect(match, walker, 60);
+  assert.deepEqual([spot(match), match.balloons.map(({ x, z }) => [x, z])], [[2, 1], [[0, 1]]]);
+  reflect(match, walker, 200);
+  walker.show(match, JET);
+  let popped = 0;
+  reflect(match, walker, 40, (events) => { popped += events.filter((e) => e.t === 'boom').length; });
+  assert.equal(popped, 1);
 });

@@ -41,8 +41,15 @@ const EMBLEM: Partial<Readonly<Record<CrazySetId, (g: Pen) => void>>> = {
   stink: (g) => { drawAt(g, SKULL(), CX, CY); },
 };
 
+/** 먹은 어두운 화면에서 안 보이므로 한지를 한 장 깐다. */
+function hanji(g: Pen, top: number, bottom: number): void {
+  g.fillStyle = '#e9dec5';
+  for (let x = 1; x < ICON_W - 1; x++) { const from = top + Math.round(1 + Math.sin(x * 0.7)), to = bottom - Math.round(1 + Math.sin(x * 0.55 + 2)); g.fillRect(x, from, 1, to - from); }
+}
+
 function draw(g: Pen, set: number, part: CrazyPart, frames: Frames, hue: number): void {
   const id = CRAZY_SETS[set - 1]?.id ?? null;
+  if (id === 'ink' && part === TRAIL) hanji(g, 19, 46); else if (id === 'ink' && part === AURA) hanji(g, 5, ICON_H);
   if (part === TRAIL) {
     // 오른쪽으로 달려 지나가는 참이다.
     const x = ICON_W + 1, pic = frames.R1, walker = (tick: number): Walker => ({ x: x - (52 - tick) * 3, y: FOOT, dx: 3, dy: 0, moving: true, tick, pic });

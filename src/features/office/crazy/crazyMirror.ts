@@ -72,11 +72,12 @@ export class MirrorWalker {
     else this.rest = 0;
   }
 
-  /** 풍선을 놓은 뒤에 부른다: 방금 놓은 풍선의 때를 맞춘다. */
+  /** 풍선을 놓은 뒤에 부른다: 방금 놓은 풍선의 때를 맞춘다. 서 있기만 할 때는 풍선이 몸에 가리지 않게 옆으로 비켜선다. */
   laid(match: CrazyMatch): void {
     const last = match.balloons[match.balloons.length - 1];
     if (last) last.at = last.from + this.fuse;
     this.fuse = FUSE; this.want = false;
+    if (this.still && last) { this.way = this.route(match, (x, z) => z === last.z && Math.abs(x - last.x) === 2) ?? []; this.rest = 0; }
   }
 
   input(match: CrazyMatch): CrazyInput {

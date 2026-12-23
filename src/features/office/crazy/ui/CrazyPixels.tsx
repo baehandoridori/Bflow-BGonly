@@ -42,7 +42,7 @@ export function WearIcon({ at: { set, part }, art, hue, filled = 1, up = 3 }: { 
   useEffect(() => {
     const pic = wearIcon(set, part, framesOf(art), hue), out = canvas.current!.getContext('2d')!, line = Math.round(ICON_H * (1 - filled));
     out.imageSmoothingEnabled = false; out.globalCompositeOperation = 'source-over'; out.clearRect(0, 0, ICON_W * up, ICON_H * up);
-    out.filter = filled < 1 ? 'grayscale(1) opacity(.34)' : 'none'; out.drawImage(pic, 0, 0, ICON_W * up, ICON_H * up);
+    out.filter = filled < 1 ? 'grayscale(1) opacity(.42)' : 'none'; out.drawImage(pic, 0, 0, ICON_W * up, ICON_H * up);
     if (filled >= 1 || line >= ICON_H) return;
     // 차오른 데까지: 조금 더 또렷하게 한 번 더 놓고, 그 위에만 방귀 색을 얹는다.
     const wide = ICON_W * up, top = line * up, tall = (ICON_H - line) * up;
