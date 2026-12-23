@@ -374,6 +374,11 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
   ipc.handle('office-kit:read', async (_event, have, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.kitRead(me, have), asIs));
   ipc.handle('office-kit:save', async (_event, part, expected, text, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.kitSave(me, part, expected, text, at), asIs));
+  // 사무실 고양이의 기억(v1.183.0 — 사이 · 어지른 물건 · 조절판). 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later) — 고양이는 기억 없이 산다.
+  ipc.handle('office-cat:read', async (_event, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.catRead(me), asIs));
+  ipc.handle('office-cat:add', async (_event, done, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catAdd(me, done), asIs));
+  ipc.handle('office-cat:mess', async (_event, rows, index, count, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catMess(me, rows, index, count), asIs));
+  ipc.handle('office-cat:tune', async (_event, tune, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catTune(me, tune), asIs));
 
   return {
     /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */
