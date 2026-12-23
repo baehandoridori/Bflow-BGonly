@@ -106,7 +106,7 @@ const isSmall = (value: unknown): boolean => new TextEncoder().encode(JSON.strin
  * 입장/편집 때만 p에 압축한 눈 레이어와 키 그림을 붙인다. 빈 문자열은 해제다.
  * 여러 조각으로 나누면 한 조각만 유실돼도 재생이 불가능하고 방송 건수도 늘어난다.
  * n(v1.187.0)은 계정에 올려 둔 액팅의 번호다(조각 → 번호, 4개까지): 받은 앱이 가진 번호와 다르면 계정에서 다시 읽는다. 옛 앱은 모르는 칸이라 버린다.
- * w(v1.190.0)는 지금 짓고 쓴 것('표정|+모자' — shared/officeActs.ts 의 officeWearText)이다: 모양이 어긋나면 그 칸만 버리고, 옛 앱은 모르는 칸이라 버린다.
+ * w(v1.191.0)는 지금 짓고 쓴 것('표정|+모자' — shared/officeActs.ts 의 officeWearText)이다: 모양이 어긋나면 그 칸만 버리고, 옛 앱은 모르는 칸이라 버린다.
  * 새 앱끼리만 있으면 p 에는 눈만 들어 있고, 옛 앱이 있거나 아직 계정에 올리지 못했으면 예전처럼 동작까지 들어 있다(domain/officeMotion.ts). */
 export const OFFICE_MOTION_BYTES = 32_768;
 export interface OfficeMotionFrame { v: 1; k: 'm'; g: number; a?: number; p?: string; n?: Record<string, number>; w?: string }

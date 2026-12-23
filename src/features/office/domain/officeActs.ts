@@ -61,7 +61,7 @@ export const OFFICE_CLIPS: readonly OfficeClip[] = [
   clip('smoke', 'end', false, 8),
   clip('treadmill', 'loop', false, 8),
   clip('bench', 'loop', false, 12),
-  // ─── v1.190.0 부터 ───
+  // ─── v1.191.0 부터 ───
   clip('wear', 'once', false, 8),
 ];
 /** 자주 부르는 칸 줄의 번호. 서서 하는 동작 n 은 n, 앉아서 하는 동작 n 은 SEAT + n. */

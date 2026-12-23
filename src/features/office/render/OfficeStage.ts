@@ -4712,7 +4712,7 @@ export class OfficeStage {
       if (!event.repeat) this.lighter();
       return;
     }
-    // H: 첫째 모자 · 후드를 쓰고 벗는다(v1.190.0).
+    // H: 첫째 모자 · 후드를 쓰고 벗는다(v1.191.0).
     if (event.code === 'KeyH' && !editing && this.motion) {
       event.preventDefault();
       if (!event.repeat) this.wearHat();

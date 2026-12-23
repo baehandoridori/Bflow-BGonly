@@ -6,7 +6,7 @@
  *     heads?: { D, U, L, R }, images: [...] }
  *
  * - tracks 의 한 방향은 { 칸: 그림 번호 | null }(null 은 빈 키, 없는 칸은 앞 그림을 유지). start · end 는 { length, tracks } 토막이다(앉아 있기 · 담배).
- * - v1.190.0 부터(없어도 되는 칸): face · gear 는 { 칸: 글자 }(표정 줄 · 쓰는 것 줄), place 는 방향마다 { 칸: [x, y] | null }(손으로 맞춘 머리의 자리 —
+ * - v1.191.0 부터(없어도 되는 칸): face · gear 는 { 칸: 글자 }(표정 줄 · 쓰는 것 줄), place 는 방향마다 { 칸: [x, y] | null }(손으로 맞춘 머리의 자리 —
  *   그 칸의 키 그림에 붙는다), heads 는 이 옷에서 고친 머리 상자 { x, y, w, h }다(domain/officeHead.ts). 토막에도 face · gear · place 가 있을 수 있다.
  * - images 는 64×64 그림의 묶은 글(domain/officeAnimationCodec.ts)이고 같은 그림은 한 번만 적는다. base 는 32×48 — 이 벌의 색이 맞춰진 서 있는 그림.
  * - marks 는 이 벌을 쓰는 옷(그림 네 장)의 표식들. at 은 이 PC 에서 마지막으로 고친 때.

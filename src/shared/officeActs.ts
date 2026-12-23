@@ -5,7 +5,7 @@
  * 조각 하나 = 이 PC 의 파일 하나(office-acts.<계정>.<조각>.json) = 서버의 한 줄(office_acts):
  *   o-<이름>  옷 한 벌의 액팅(모양은 src/features/office/domain/officeActsDoc.ts)
  *   look      지금 입은 벌 { v: 1, at, outfit, mark, face?, gear? } — 작아서 줄이지 않고 그대로 적는다(서버가 이것으로 '지금 입은 벌'을 안다)
- *             v1.190.0 부터 지금 짓고 쓰고 있는 것(face · gear)이 함께 있다. 옛 앱이 다시 쓰면 그 둘은 빠진다
+ *             v1.191.0 부터 지금 짓고 쓰고 있는 것(face · gear)이 함께 있다. 옛 앱이 다시 쓰면 그 둘은 빠진다
  *   wear      표정과 쓰는 것의 그림(모양은 src/features/office/domain/officeWearDoc.ts)
  * 규칙의 정본은 서버 글이다: DEVLOG/migrations/2026-12-24-office-acts.sql. 한도는 거기의 수와 같다(테스트가 견준다).
  */
@@ -137,7 +137,7 @@ export function readOfficeWearText(value: unknown): OfficeWearNow | null {
 
 /**
  * 지금 입은 벌. mark 는 그 벌을 입은 그림의 표식(domain/officeActsDoc.ts 의 officeArtMark): 동료는 그 그림이 온 때부터 이 벌로 바꾼다.
- * wear(v1.190.0): 지금 짓고 쓰고 있는 것. 옛 앱이 다시 쓴 look 에는 없다 — 없으면(undefined) 이 PC 의 것을 지킨다. 한 번도 만들지 않은 사람은 적지 않는다.
+ * wear(v1.191.0): 지금 짓고 쓰고 있는 것. 옛 앱이 다시 쓴 look 에는 없다 — 없으면(undefined) 이 PC 의 것을 지킨다. 한 번도 만들지 않은 사람은 적지 않는다.
  */
 export interface OfficeActsLook { at: string | null; outfit: string; mark: string; wear?: OfficeWearNow }
 export function readOfficeActsLook(text: string | null | undefined): OfficeActsLook | null {
