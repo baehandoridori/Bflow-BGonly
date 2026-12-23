@@ -42,6 +42,8 @@
 .cz-screen button.cz-prime { border-color:transparent; background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600; }
 .cz-screen button.cz-prime:hover { background:color-mix(in srgb, rgb(var(--color-accent)) 88%, white); }
 .cz-screen .cz-prime kbd { border-color:rgb(var(--color-on-accent) / .4); color:inherit; }
+/* 밝은 화면의 키 모양은 바탕이 밝다. 짙은 단추 안에서는 글자가 희므로 바탕을 비운다. */
+[data-color-mode="light"] .cz-screen :is(.cz-prime, .cz-tank) kbd { background:none; }
 
 /* ── 글자로 고르는 줄 ── 고른 것 밑의 줄이 미끄러진다. 줄은 긴 것 하나를 줄여 쓴다(crazyHud.ts 의 pickLine). */
 .cz-choice { display:grid; grid-template-columns:66px minmax(0,1fr); align-items:start; }
@@ -159,6 +161,8 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 @keyframes cz-pop { from { opacity:0; transform:scale(.8); } }
 .cz-menu { position:absolute; left:calc(17 * var(--k) + 4px); top:calc(-44 * var(--k)); z-index:2; width:max-content; padding:6px; border:1px solid var(--line); border-radius:10px; background:rgb(var(--color-bg-card) / .97); font-size:13px; transform-origin:0 20%; animation:cz-pop var(--motion-fast) var(--ease-out); }
 .cz-who[data-edge="right"] .cz-menu { left:auto; right:calc(17 * var(--k) + 4px); transform-origin:100% 20%; }
+.cz-who[data-low] .cz-menu { top:auto; bottom:calc(-5 * var(--k)); transform-origin:0 80%; }
+.cz-who[data-low][data-edge="right"] .cz-menu { transform-origin:100% 80%; }
 .cz-menu button { display:block; width:100%; height:32px; padding:0 10px; border-radius:5px; text-align:left; }
 .cz-menu button:is(:hover, :focus-visible) { background:rgb(var(--color-text-primary) / .08); }
 .cz-menu p { margin:4px 10px 2px; color:var(--soft); font-size:11px; }
@@ -203,6 +207,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-group li { position:relative; display:flex; align-items:center; gap:9px; height:34px; padding:0 8px 0 4px; border-radius:5px; overflow:hidden; font-size:13px; transition:opacity var(--motion-slow) var(--ease-std); }
 .cz-group li > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cz-group li > small { font-size:11px; }
+.cz-group li > small[data-stood] { color:var(--soft); }
 .cz-group li > b { font-size:15px; font-weight:600; color:var(--soft); }
 .cz-group li > b[data-top] { color:var(--text); font-weight:800; }
 .cz-group li[data-state="won"] > b { color:var(--gas-ink); }

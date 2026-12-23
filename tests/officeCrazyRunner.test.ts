@@ -66,12 +66,12 @@ test('인터넷 판: 방장의 시계로 넘기고, 창을 연 동안은 걷지 
   const net = new Internet(CALM, 31), pcs = gather(net, 2), [host, me] = pcs;
   kick(net, pcs, 31, { closeAt: 9, closeGap: 1 });
   me.frozen = true; host.plays = false; // 내 화면은 아래의 돌리개가 넘기고, 방장은 가만히 서 있다
-  const { game } = me, { mine } = game, phases: CrazyPhase[] = [], seats: boolean[] = [], heard: string[] = [], starts: number[] = [];
+  const { game } = me, { mine } = game, phases: CrazyPhase[] = [], stood: (readonly number[])[] = [], heard: string[] = [], starts: number[] = [];
   const session = { done: false, get view() { return { game: me.party.game, leading: me.party.leading }; }, frame: (at: number, press: () => number, watcher: never) => me.party.frame(at, press, watcher) } as unknown as CrazySession;
   const run = new CrazyOnlineRunner({
     canvas: fakeCanvas(), looks: [{ name: '남', art }, { name: '나', art }], mine: [mine], session, game,
     sound: { hear: (_: unknown, events: { t: string }[]) => heard.push(...events.map(({ t }) => t)), start: (step: number) => starts.push(step) } as unknown as CrazySound,
-    onHud() {}, onPhase: (phase) => phases.push(phase), onPick() {}, onSeat: (driving) => seats.push(driving),
+    onHud() {}, onPhase: (phase) => phases.push(phase), onPick() {}, onStood: (seats) => stood.push(seats),
   });
   /** slow: 화면을 그만큼 띄엄띄엄 넘긴다. */
   const go = (ms: number, until: () => boolean = () => false, slow = 1) => { for (const end = net.now + ms; net.now < end && !until();) { net.run(slow * 16); now = net.now; const list = frames; frames = []; for (const one of list) one(now); } };
@@ -93,13 +93,18 @@ test('인터넷 판: 방장의 시계로 넘기고, 창을 연 동안은 걷지 
   net.run(2500); go(20);
   assert.ok(Math.abs(run.match.tick - host.game.sync.show.tick) < 8, '따라잡았다');
   assert.ok(heard.length - before <= 3, `${heard.length - before}가지를 한꺼번에 들려줬다`);
-  assert.deepEqual(seats, []);
+  assert.deepEqual(stood, []);
   me.party.hide(true, net.now); go(500);
-  assert.deepEqual(seats, [], '잠깐은 말하지 않는다');
+  assert.deepEqual(stood, [], '잠깐은 알리지 않는다');
   go(800);
-  assert.deepEqual(seats, [false]);
+  assert.deepEqual(stood, [[mine]]);
   me.party.hide(false, net.now); go(600);
-  assert.deepEqual(seats, [false, true]);
+  assert.deepEqual(stood, [[mine], []]);
+  // 남이 자리를 비우면 바로 알린다(방장이었으면 내가 이어받는다).
+  host.party.hide(true, net.now); go(600);
+  assert.deepEqual(stood.slice(2), [[1 - mine]]);
+  host.party.hide(false, net.now); go(600);
+  assert.deepEqual(stood.slice(3), [[]]);
   go(120_000, () => phases.at(-1) === 'over', 8);
   assert.deepEqual(phases, ['ready', 'play', 'over']);
   go(1000);

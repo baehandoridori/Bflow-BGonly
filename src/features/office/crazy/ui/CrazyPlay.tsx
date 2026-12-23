@@ -88,8 +88,8 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   const [hud, setHud] = useState(() => crazyHud(online ? online.game.sync.show : createCrazyMatch(setup), mine, names));
   // 도는 판으로 돌아온 것이면 '준비' 를 거치지 않는다.
   const [phase, setPhase] = useState<CrazyPhase>(() => (online && online.game.sync.show.tick > 0 ? 'play' : 'ready')), [fast, setFast] = useState(false), [shout, setShout] = useState<'준비' | '시작!' | null>(null), [lesson, setLesson] = useState<number | null>(null);
-  /** 인터넷 판: Esc 로 연 창 · 내 자리를 내가 누르고 있는지. */
-  const [asking, setAsking] = useState(false), [driving, setDriving] = useState(true);
+  /** 인터넷 판: Esc 로 연 창 · 제 사람이 비워서 연습 상대가 잇고 있는 자리들. */
+  const [asking, setAsking] = useState(false), [stood, setStood] = useState<readonly number[]>([]);
   const { reduce } = useMotionPref(), { angle, tune, volume, muted } = prefs, panel = prefs.panel && !online, watching = hud.watching && !online, held = phase === 'paused' || (asking && phase !== 'over');
 
   useEffect(() => { done.current = onDone; }, [onDone]);
@@ -97,7 +97,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   // 판은 이 화면이 열릴 때 한 번 만든다.
   useEffect(() => {
     const options = { canvas: canvas.current!, looks, mine, sound, onHud: setHud, onPhase: setPhase, onPick: (item: number) => { if (!known.has(item)) { known.add(item); setLesson(item); } } };
-    const run = runner.current = online ? new CrazyOnlineRunner({ ...options, session: online.session, game: online.game, onSeat: setDriving })
+    const run = runner.current = online ? new CrazyOnlineRunner({ ...options, session: online.session, game: online.game, onStood: setStood })
       : solo.current = new CrazyRunner({ ...options, setup, skill, onOver: (winner) => done.current(winner) });
     sound.toots = looks.map((look) => look.style?.toot ?? 1);
     return () => { runner.current = solo.current = null; run.dispose(); sound.dispose(); };
@@ -200,7 +200,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   const people = mine.length, colorOf = (seat: number) => { const { team: side, spot = seat } = setup.players[seat]; return team ? CRAZY_TEAM_COLORS[side] : CRAZY_SEAT_COLORS[spot]; };
   const keys = <KeyHelp names={mine.map((seat) => names[seat])} />, taught = lesson === null ? null : CRAZY_ITEMS.get(lesson)!, menu = online ? '메뉴' : phase === 'paused' ? '이어 하기' : '멈춤';
   /** 판 위에 알릴 것: 인터넷이 먼저고, 그다음이 갇혔거나 떠나 있는 내 사정이다. */
-  const alerts = online?.cut ? ['인터넷이 잠깐 끊겼어요. 다시 잇고 있어요'] : online && !driving ? ['내 자리는 연습 상대가 잇고 있어요'] : hud.alerts;
+  const alerts = online?.cut ? ['인터넷이 잠깐 끊겼어요. 다시 잇고 있어요'] : stood.includes(mine[0]) ? ['내 자리는 연습 상대가 잇고 있어요'] : hud.alerts;
   return (
     <section className="cz-screen cz-play" data-pair={people > 1 || undefined} data-tuner={panel || undefined} data-over={over ? true : undefined} aria-label="미친놈들 아케이드" tabIndex={-1} ref={root} onPointerDown={() => sound.wake()}>
       <div className="cz-west">
@@ -221,8 +221,8 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
               {team && <h3>{CRAZY_TEAM_NAMES[side as 0 | 1]}{timed ? <b>{hud.sums![side]}</b> : <small>{hud.sums ? `목숨 ${hud.sums[side]}개` : `${seats.filter((seat) => hud.states[seat] !== 'out').length}명 남음`}</small>}</h3>}
               <ul>
                 {seats.map((seat) => (
-                  <li key={seat} data-state={hud.states[seat]} data-mine={mine.includes(seat) || undefined} title={names[seat]} style={{ '--who': colorOf(seat), '--breath': hud.breath[seat] } as CSSProperties}>
-                    <CrazyFace art={looks[seat].art} /><span>{names[seat]}</span><Standing hud={hud} seat={seat} goal={goal} />
+                  <li key={seat} data-state={hud.states[seat]} data-mine={mine.includes(seat) || undefined} title={stood.includes(seat) ? `${names[seat]} — 자리를 비워서 연습 상대가 잇고 있어요` : names[seat]} style={{ '--who': colorOf(seat), '--breath': hud.breath[seat] } as CSSProperties}>
+                    <CrazyFace art={looks[seat].art} /><span>{names[seat]}</span>{stood.includes(seat) && hud.states[seat] !== 'out' && <small data-stood>비움</small>}<Standing hud={hud} seat={seat} goal={goal} />
                   </li>
                 ))}
               </ul>

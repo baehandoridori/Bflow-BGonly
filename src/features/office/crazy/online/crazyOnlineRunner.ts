@@ -17,14 +17,14 @@ import { packInput } from './crazyWire.ts';
 
 /** 한꺼번에 이만큼(틱) 넘게 따라잡을 때(창이 가려졌다 돌아왔다)는 그사이의 일을 보이지도 들려주지도 않는다. */
 const BEHIND = 20;
-/** 내 자리가 연습 상대의 손에 있다고 말하기까지(ms). 돌아오자마자 돌려받는 동안에는 말하지 않는다. */
+/** 내 자리가 연습 상대의 손에 있다고 알리기까지(ms). 돌아오자마자 돌려받는 동안에는 알리지 않는다. */
 const LOST = 700;
 
 export interface CrazyOnlineOptions extends Pick<CrazyRunnerOptions, 'canvas' | 'looks' | 'mine' | 'sound' | 'onHud' | 'onPhase' | 'onPick'> {
   session: CrazySession;
   game: CrazyGame;
-  /** 내 자리를 내가 누르고 있는지. */
-  onSeat(driving: boolean): void;
+  /** 제 사람이 비워서 연습 상대가 잇고 있는 자리들. */
+  onStood(seats: readonly number[]): void;
 }
 
 export class CrazyOnlineRunner {
@@ -44,7 +44,7 @@ export class CrazyOnlineRunner {
   private told = '';
   private phase: CrazyPhase | null = null;
   private lostAt: number | null = null;
-  private driving = true;
+  private stood = '';
 
   constructor(options: CrazyOnlineOptions) {
     const { canvas, looks, mine, session, game } = options;
@@ -94,11 +94,11 @@ export class CrazyOnlineRunner {
 
   /** 달라진 것만 알린다. */
   private tell(now: number): void {
-    const { options: { game, mine, sound, onHud, onPhase, onSeat } } = this, hud = crazyHud(this.match, mine, this.names), text = JSON.stringify(hud);
+    const { options: { game, mine, sound, onHud, onPhase, onStood } } = this, hud = crazyHud(this.match, mine, this.names), text = JSON.stringify(hud);
     if (text !== this.told) { this.told = text; onHud(hud); }
     this.lostAt = game.driving || game.over ? null : this.lostAt ?? now;
-    const driving = this.lostAt === null || now - this.lostAt < LOST;
-    if (driving !== this.driving) { this.driving = driving; onSeat(driving); }
+    const lost = this.lostAt !== null && now - this.lostAt >= LOST, seats = game.over ? [] : game.people.flatMap(({ who }, seat) => ((seat === game.mine ? lost : who !== null && game.owners[seat] === null) ? [seat] : []));
+    if (seats.join() !== this.stood) { this.stood = seats.join(); onStood(seats); }
     const { sure, show } = game.sync, phase = sure.over && show.tick - sure.over.at >= (sure.boss ? LULLABY : LINGER) ? 'over' : game.time(now) < 0 ? 'ready' : 'play';
     if (phase === this.phase) return;
     if (phase === 'ready') sound.start(0); else if (this.phase === 'ready' && phase === 'play') sound.start(1);

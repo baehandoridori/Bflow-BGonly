@@ -388,7 +388,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
             })}
             {room.seats.map((seat, at) => seat && (
               <Person
-                key={seat.look} seat={seat} at={at} host={live !== undefined && seat.who === live.host} movable={movable(seat)} farewell={farewell(seat)} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined}
+                key={seat.look} seat={seat} at={at} host={live !== undefined && seat.who === live.host} movable={movable(seat)} farewell={farewell(seat)} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined} low={spawns[at][1] > CRAZY_MAPS[map].h - 5}
                 mark={(el) => { if (el) marks.current.set(seat.look, el); else marks.current.delete(seat.look); }} line={aloud.filter((line) => line.at === at && line.name === seat.name).pop()}
                 open={menu === seat.look} onHold={(e) => hold(e, seat.look, at)} onPress={() => { if (!dragged.current) setMenu(menu === seat.look ? null : seat.look); dragged.current = false; }}
                 change={(action) => { setMenu(null); change(action); }} next={free.find((one) => one > at) ?? free[0]}
@@ -471,6 +471,8 @@ interface PersonProps {
   aim: boolean;
   /** 판의 왼쪽 · 오른쪽 끝에 서 있으면 말풍선과 메뉴를 안쪽으로 편다. */
   edge?: 'left' | 'right';
+  /** 아래쪽에 서 있으면 메뉴를 위로 편다(화면 아래로 잘리지 않게). */
+  low: boolean;
   line: CrazyLine | undefined;
   open: boolean;
   /** 메뉴의 '다음 빈자리로' 가 갈 자리. */
@@ -482,10 +484,10 @@ interface PersonProps {
 }
 
 /** 판에 선 한 사람: 몸을 덮은 단추(누르면 메뉴, 끌면 자리 옮기기) · 이름표 · 말풍선. 자리는 무대가 움직일 때마다 옮겨 준다. */
-function Person({ seat, at, host, movable, farewell, color, team, held, aim, edge, line, open, next, mark, onHold, onPress, change }: PersonProps) {
+function Person({ seat, at, host, movable, farewell, color, team, held, aim, edge, low, line, open, next, mark, onHold, onPress, change }: PersonProps) {
   const { kind, name, wins, ready } = seat, side = CRAZY_TEAM_NAMES[CRAZY_SIDES[at]], menu = movable || farewell !== null;
   return (
-    <div className="cz-who" ref={mark} data-spot={at} data-mine={kind === 'me' || kind === 'guest' || undefined} data-still={!movable || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} style={{ '--who': color } as CSSProperties}>
+    <div className="cz-who" ref={mark} data-spot={at} data-mine={kind === 'me' || kind === 'guest' || undefined} data-still={!movable || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} data-low={low || undefined} style={{ '--who': color } as CSSProperties}>
       <button
         type="button" className="cz-figure" aria-haspopup={menu ? 'menu' : undefined} aria-expanded={menu ? open : undefined} aria-label={`${name}${host ? ', 방장' : ''}${team ? `, ${side}` : ''}${ready ? ', 준비됨' : ''}`}
         onPointerDown={onHold} onClick={() => { if (menu) onPress(); }}
