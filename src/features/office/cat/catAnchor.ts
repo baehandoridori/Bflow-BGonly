@@ -9,16 +9,18 @@
  */
 import type { OfficeCatAnchor, OfficeCatStage } from '../../../shared/officeCat.ts';
 import { OFFICE_CAT_STAGES } from '../../../shared/officeCat.ts';
+import { catToday } from './catCrate.ts';
 import { catClamp, catDice, catDraw, catFar } from './catDice.ts';
 import { catCrashSteps, catSpotOf } from './catCrash.ts';
 import type { CatCrashDone } from './catCrash.ts';
 import { catBigCount, catDayOf, catSlotOf, catSlotPlan, catSlotStart } from './catDay.ts';
 import type { CatBigKind, CatWorld } from './catDay.ts';
+import { catBoxAt } from './catHabits.ts';
 import { CAT_STEP, catBeside, catDirOf, catDirOfFacing, catSpotAt } from './catLand.ts';
 import type { CatDir, CatLand, CatPoint } from './catLand.ts';
 import { CAT_FOLLOW, CAT_GIFT_WAIT, CAT_LAP, CAT_SLOT } from './catOften.ts';
-import { CatRoute, catLine } from './catPlan.ts';
-import type { CatEmoteName, CatPlan } from './catPlan.ts';
+import { CAT_LEAP, CatRoute, catLine } from './catPlan.ts';
+import type { CatEmoteName, CatPlan, CatStep } from './catPlan.ts';
 
 /** 받은 기준점: 처음 한 사람(u)이 늘 있다. */
 export interface CatAnchor extends OfficeCatAnchor { u: string }
@@ -47,28 +49,32 @@ const hearts = (count: number, from = 300): Array<readonly [CatEmoteName, number
 const point = (to: readonly [number, number] | undefined): CatPoint | null => (to ? { x: to[0], z: to[1] } : null);
 
 /** 다리를 감고 돈다: 그 사람 둘레를 한 바퀴 돌고 있던 자리로. 막힌 데가 있으면 false. */
-function aroundLegs(route: CatRoute, who: CatPoint, emotes: Array<readonly [CatEmoteName, number]>): boolean {
+function aroundLegs(route: CatRoute, who: CatPoint, emotes: Array<readonly [CatEmoteName, number]>, more: Pick<CatStep, 'voice' | 'purr'> = {}): boolean {
   const ring = CAT_STEP.map(([dx, dz]) => ({ x: who.x + dx * 0.52, z: who.z + dz * 0.52 }));
   if (!ring.every((at) => route.land.clear(at.x, at.z))) return false;
   let first = 0;
   ring.forEach((at, i) => { if (catFar(at.x, at.z, route.x, route.z) < catFar(ring[first].x, ring[first].z, route.x, route.z)) first = i; });
   const home = { x: route.x, z: route.z }, path = catLine(home, ...Array.from({ length: 9 }, (_, i) => ring[(first + i) % 8]), home);
-  route.along(path, 'walk', path.far / 1.35 * 1000, { emotes });
+  route.along(path, 'walk', path.far / 1.35 * 1000, { emotes, ...more });
   return true;
 }
 
 /** 쓰다듬으면: 친한 만큼 다르게 군다. */
 function petted(route: CatRoute, a: CatAnchor, who: CatPoint): void {
   const toward = catDirOf(who.x - route.x, who.z - route.z, route.dir), stage = a.l ?? 1, u = catDraw(a.r, 'pet');
+  // 아는 손이면 골골거리고, 세 번에 두 번은 짧게 대답한다.
+  const glad = (late: number): Pick<CatStep, 'voice' | 'purr'> => ({ purr: true, ...(catDraw(a.r, 'ask') < 2 / 3 ? { voice: [['ask', late]] } : {}) });
   if (route.y > CAT_REACH_Y) { route.act('peek', 2600, { dir: toward, emotes: stage >= 3 ? hearts(1, 700) : [] }); return; }
+  // 상자 안에서는 드러누우면 보이지 않는다: 낯선 손에는 뚜껑을 덮고 숨고, 아는 손에는 고개를 내밀고 비빈다.
+  if (route.spot?.kind === 'box') { route.act('gaze', 3000, stage === 1 ? { dir: 0, tuck: 'lid' } : { dir: 0, way: stage === 2 ? 'sniff' : 'rub', opts: { up: 0.24 }, emotes: hearts(stage > 3 ? 3 : stage - 1), ...glad(260) }); return; }
   if (stage === 1) {
     route.act('loaf', 1900, { dir: toward, way: 'shy', opts: { awake: 1, eyes: { open: 1, pupil: 1.02 } } });
     // 세 번에 한 번은 슬쩍 피한다.
     if (u < 1 / 3) slipAway(route, who, 2.6, a.r);
-  } else if (stage === 2) route.act(route.y > 0 ? 'gaze' : 'stand', 2600, { dir: toward, way: 'sniff', emotes: hearts(1, 1200) });
-  else if (stage === 5 || (stage === 3 && u < 0.22)) route.act('belly', 5200, { dir: route.y > 0 ? route.dir : toward, opts: { awake: 1 }, emotes: hearts(stage === 5 ? 4 : 3) });
-  else if (stage === 4 && route.y === 0 && catFar(who.x, who.z, route.x, route.z) < 1.8 && aroundLegs(route, who, hearts(3))) route.act('gaze', 1800, { dir: catDirOf(who.x - route.x, who.z - route.z, 0), way: 'rub', opts: { up: 0.3 } });
-  else route.act('gaze', 3000, { dir: toward, way: 'rub', opts: { up: 0.24 }, emotes: hearts(stage === 4 ? 3 : 2) });
+  } else if (stage === 2) route.act(route.y > 0 ? 'gaze' : 'stand', 2600, { dir: toward, way: 'sniff', emotes: hearts(1, 1200), ...glad(1100) });
+  else if (stage === 5 || (stage === 3 && u < 0.22)) route.act('belly', 5200, { dir: route.y > 0 ? route.dir : toward, opts: { awake: 1 }, emotes: hearts(stage === 5 ? 4 : 3), ...glad(260) });
+  else if (stage === 4 && route.y === 0 && catFar(who.x, who.z, route.x, route.z) < 1.8 && aroundLegs(route, who, hearts(3), glad(260))) route.act('gaze', 1800, { dir: catDirOf(who.x - route.x, who.z - route.z, 0), way: 'rub', opts: { up: 0.3 }, purr: true });
+  else route.act('gaze', 3000, { dir: toward, way: 'rub', opts: { up: 0.24 }, emotes: hearts(stage === 4 ? 3 : 2), ...glad(260) });
 }
 
 /** 몇 칸 비켜 앉는다. */
@@ -109,9 +115,16 @@ export function catLapOf(land: CatLand, id: string | undefined): { x: number; z:
   return { x: seat.x + dx * 0.2, z: seat.z + dz * 0.2, y: 0.5, dir };
 }
 
+/** 의자를 차지한다: 올라앉아 한 바퀴 둘러보고, 털을 고르고, 눌러앉아 존다. */
+function squat(route: CatRoute, ms: number, r: number): void {
+  const { dir } = route, dice = catDice(r ^ 0x3c6e), end = route.t + ms;
+  route.act('gaze', 2600, { opts: { up: 0.14 } }).act('gaze', 3400, { look: Math.floor(dice() * 0x7fffffff) }).act('groom', 5200, { dir: 1 }).act('loaf', 9000, { dir, opts: { awake: 1 } });
+  if (end - route.t > 9000) route.act('curl', end - route.t - 5600, { dir: 1 }).act('stretch', 3200, { dir }).act('yawn', 2400, { dir });
+}
+
 /** 기준점 하나를 푼다. */
 export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
-  const { land } = world, y = a.y ?? 0, spot = catSpotAt(land, a.x, a.z, y), who = point(a.to) ?? { x: a.x, z: a.z + 1 };
+  const land = catToday(world.land, catDayOf(a.t)), y = a.y ?? 0, spot = catBoxAt(land, a.x, a.z, y) ?? catSpotAt(land, a.x, a.z, y), who = point(a.to) ?? { x: a.x, z: a.z + 1 };
   const route = new CatRoute(land, a.t, { x: a.x, z: a.z, y, dir: spot?.dir ?? catDirOf(who.x - a.x, who.z - a.z, 0), spot }), stay = (a.w ?? 0) * 1000, stage = a.l ?? 1;
   let tie: CatTie | null = null, crash: CatCrashDone | null = null;
 
@@ -119,15 +132,16 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
     case 'pet': petted(route, a, who); if (stay) rest(route, stay, a.r); break;
     case 'enough': {
       const toward = facing(route, who);
-      route.act('swat', 700, { dir: toward, beat: [0.42, 1], emotes: [['bang', 120]] });
+      route.act('swat', 700, { dir: toward, beat: [0.42, 1], emotes: [['bang', 120]], voice: [['hiss', 90]] });
       slipAway(route, who, 4.2, a.r);
       route.act('sit', 5200, { dir: catDirOf(route.x - who.x, route.z - who.z, 0), way: 'proud' }).act('groom', 5200, { dir: 1 });
       break;
     }
     case 'call':
-      if (a.m) route.act('yawn', 2000, { way: 'twitch' }); else route.act(route.y > 0 || spot ? 'gaze' : 'stand', 500, { way: 'twitch', dir: facing(route, who) });
+      // 자다가 불리면 하품부터 한다. 아직 서먹하면 대답만 하고 딴 데를 본다.
+      if (a.m) route.act('yawn', 2000, { way: 'twitch' }); else route.act(route.y > 0 || spot ? 'gaze' : 'stand', 500, { way: 'twitch', dir: facing(route, who), voice: [['ask', 160]] });
       if (stage < 3) { const dir = facing(route, who); route.act('gaze', 2600, { dir, way: 'proud', opts: { up: 0.02, side: catDraw(a.r, 'side') < 0.5 ? -1.5 : 1.5 } }); break; }
-      if (comeTo(route, who)) route.act('gaze', 2600, { dir: facing(route, who), opts: { up: 0.34 }, emotes: hearts(2) });
+      if (comeTo(route, who)) route.act('gaze', 2600, { dir: facing(route, who), opts: { up: 0.34 }, emotes: hearts(2), voice: [['meow', 200]] });
       rest(route, Math.max(8000, stay), a.r);
       break;
     case 'visit': {
@@ -152,14 +166,14 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
     case 'greet':
       route.act(route.y > 0 || spot ? 'gaze' : 'stand', 420, { dir: facing(route, who), emotes: [['bang', 0]] });
       comeTo(route, who, {}, 'run');
-      route.act('gaze', 1500, { dir: facing(route, who), opts: { up: 0.34 }, emotes: hearts(4, 100) });
+      route.act('gaze', 1500, { dir: facing(route, who), opts: { up: 0.34 }, emotes: hearts(4, 100), voice: [['ask', 120]] });
       tie = { kind: 'greet', u: a.u, from: route.t, until: route.t + CAT_FOLLOW * 1000 };
       break;
     case 'gift': {
       const g = a.g ?? 0;
       comeTo(route, who, { way: 'carry', gift: { g } }, 'walk');
       const dir = facing(route, who), [dx, dz] = CAT_STEP[dir], at = { x: route.x + dx * 0.4, z: route.z + dz * 0.4 }, down = { g, at }, end = route.t + CAT_GIFT_WAIT * 1000;
-      route.act('stand', 480, { dir, way: 'carry', gift: { g } }).act('gaze', 5200, { dir, opts: { up: 0.32 }, gift: down });
+      route.act('stand', 480, { dir, way: 'carry', gift: { g } }).act('gaze', 5200, { dir, opts: { up: 0.32 }, gift: down, voice: [['ask', 420]] });
       for (let i = 0; route.t < end; i++) {
         // 받을 때까지 빤히 보고, 앞발로 조금 밀어 준다.
         if (i < 4 || i % 3 === 0) route.act('tap', 1500, { dir, gift: down, tap: { key: 'nudge', desk: '', beats: [700], r: a.r } });
@@ -170,7 +184,7 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
       break;
     }
     case 'took':
-      route.act('gaze', 2800, { dir: facing(route, who), way: 'rub', opts: { up: 0.3 }, emotes: hearts(3) });
+      route.act('gaze', 2800, { dir: facing(route, who), way: 'rub', opts: { up: 0.3 }, emotes: hearts(3), purr: true });
       rest(route, Math.max(6000, stay), a.r);
       break;
     case 'lap': {
@@ -178,8 +192,8 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
       if (!lap) break;
       const [dx, dz] = CAT_STEP[lap.dir], foot = land.near(lap.x + dx * 0.75, lap.z + dz * 0.75, 2);
       if (!foot || !route.floor(foot)) break;
-      route.act('wiggle', 700, { dir: catDirOf(lap.x - route.x, lap.z - route.z, 4) }).leap(lap, 460, 0.3).act('stand', 420, { dir: catDirOf(-dx, -dz, 4) }).act('gaze', 1500, { dir: lap.dir, opts: { up: 0.3 }, emotes: hearts(2) });
-      route.act('curl', CAT_LAP.most - (route.t - a.t), { dir: lap.dir === 4 ? 4 : lap.dir === 6 ? 7 : 1 });
+      route.act('wiggle', 700, { dir: catDirOf(lap.x - route.x, lap.z - route.z, 4) }).leap(lap, 460, 0.3).act('stand', 420, { dir: catDirOf(-dx, -dz, 4) }).act('gaze', 1500, { dir: lap.dir, opts: { up: 0.3 }, emotes: hearts(2), purr: true });
+      route.act('curl', CAT_LAP.most - (route.t - a.t), { dir: lap.dir === 4 ? 4 : lap.dir === 6 ? 7 : 1, purr: true });
       route.act('stretch', 2400, { dir: lap.dir }).leap({ ...foot, y: 0 }, 360, 0.14);
       break;
     }
@@ -190,6 +204,32 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
       if (a.m === 1) route.act('puff', 420, { dir: facing(route, who) }).act('groom', 2600, { dir: 1 }); else route.act('stand', 420);
       if (stay) rest(route, stay, a.r);
       break;
+    case 'bury': {
+      // 냄새를 맡으러 갔다가 굳고, 바닥을 긁어 묻는다. 그러고는 모르는 얼굴로 간다.
+      route.act(route.y > 0 || spot ? 'gaze' : 'stand', 560, { way: 'twitch', dir: facing(route, who) });
+      const at = catBeside(land, who, route, 1.02);
+      if (!at || !route.floor(at)) break;
+      const dir = facing(route, who);
+      route.act('stand', 1000, { dir, way: 'sniff' }).act('stink', 1700, { dir }).act('dig', 2600 + Math.floor(catDraw(a.r, 'dig') * 1400), { dir }).act('stand', 380, { dir, way: 'sniff' });
+      slipAway(route, who, 2.6, a.r);
+      route.act('gaze', 2000, { dir: catDirOf(route.x - who.x, route.z - who.z, route.dir), way: 'proud', opts: { up: 0.02 } });
+      break;
+    }
+    case 'seat': {
+      const chair = land.by.chair.find((one) => one.seat === a.p);
+      if (!chair) break;
+      if (a.m === 1) {
+        // 주인이 돌아와 앉는다: 책상 위로 비켜 주고 빤히 내려다본다.
+        const desk = land.desks.find((one) => one.chair === a.p), tops = desk ? land.by.desk.filter((one) => one.prop === desk.id) : [], top = tops[Math.floor(catDraw(a.r, 'top') * tops.length)];
+        if (!top) break;
+        if (spot?.seat === a.p) { route.leap(top, CAT_LEAP.up, 0.42, 'leap', { spot: top }); route.spot = top; } else if (!route.goto(top)) break;
+        route.act('gaze', 3600, { dir: facing(route, who), opts: { up: 0.2 }, voice: [['ask', 300]] });
+        rest(route, Math.max(8000, stay), a.r);
+        break;
+      }
+      if (route.goto(chair)) squat(route, stay, a.r);
+      break;
+    }
     case 'crash': {
       const kind = CAT_BIG_ORDER[a.m ?? 0] ?? 'dash';
       crash = catCrashSteps(route, kind, a.p ?? '', catBigCount(kind, a.r), a.r, who);

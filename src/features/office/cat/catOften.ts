@@ -5,7 +5,7 @@
  * 시간표의 셈에 드는 숫자(아래 '시간표' 묶음)를 바꾸면 옛 앱과 새 앱이 이틀쯤 다른 고양이를 본다. CAT_RULES 를 하나 올려 씨앗을 바꾼다 —
  * 어정쩡하게 비슷한 두 고양이보다 낫다. 만지는 순간에는 어느 쪽이든 같은 자리로 모인다.
  */
-export const CAT_RULES = 1;
+export const CAT_RULES = 2;
 
 export const CAT_MINUTE = 60_000;
 /** 하루를 나누는 칸: 10분씩 144칸. */
@@ -44,6 +44,23 @@ export const catPace = (h: number): { sleep: number; roam: number; zoom: number 
     : h < 13 ? { sleep: 0.1, roam: 0.35, zoom: 0.03 } : h < 15 ? { sleep: 0.84, roam: 0.05, zoom: 0.01 } : h < 17 ? { sleep: 0.05, roam: 0.35, zoom: 0.2 }
       : h < 20 ? { sleep: 0.12, roam: 0.3, zoom: 0.05 } : h < 22 ? { sleep: 0.4, roam: 0.2, zoom: 0.03 } : { sleep: 0.66, roam: 0.1, zoom: 0.02 });
 
+/** 상자: 사무실에 상자가 있는 날의 몫(사흘에 하루쯤)과, 그날 한 칸을 상자에서 보낼 몫(깨어 있을 때 · 낮잠 때). 밤에는 들어가지 않는다. */
+export const CAT_BOX_DAYS = 1 / 3;
+export const catBoxShare = (h: number): number => (h < 8 || h >= 20 ? 0 : h >= 13 && h < 15 ? 0.5 : 0.3);
+/** 상자에 든 칸에서 상자째 걸어 다닐 몫. */
+export const CAT_BOX_CREEP = 0.5;
+
+/** 볕을 고를 때 창가의 소파에 얹는 값(0~1 의 뽑기에 더한다): 소파가 있으면 거기를 더 자주 고른다. */
+export const CAT_SUN_SOFA = 0.3;
+/** 햇볕: 맑은 낮 한 칸을 창가의 볕에서 보낼 몫(낮잠 때 · 그 밖). 볕이 드는 때와 자리는 catSun.ts 가 안다. */
+export const catSunShare = (h: number): number => (h >= 13 && h < 15 ? 0.65 : 0.15);
+/** 러닝머신: 깨어 있는 때 한 칸을 러닝머신에서 보낼 몫. */
+export const catGymShare = (h: number): number => ((h >= 9 && h < 12) || (h >= 15 && h < 20) ? 0.12 : 0);
+/** 키보드에 눕기: 일하는 때, 딴 데 가 있지 않은 칸마다의 몫(딴 데 가 있는 칸까지 치면 한 시간에 한 번쯤이다). */
+export const catKeysShare = (h: number): number => ((h >= 10 && h < 12) || (h >= 15 && h < 19) ? 0.36 : 0);
+/** 냉장고 앞에서 밥을 달라고 우는 칸: 12시와 18시 무렵. */
+export const CAT_HUNGRY: readonly number[] = [72, 108];
+
 /** 우당탕탕을 칠 마음이 드는 때(시): 이 사이에서 뽑는다. */
 export const CAT_BIG_FROM = 10, CAT_BIG_SPAN = 9.4;
 /** 하루에 드는 마음의 한도(조절판을 끝까지 올린 정신없는 날에도). */
@@ -79,6 +96,13 @@ export const CAT_LAP = { after: 20_000, most: 30 * CAT_MINUTE, rest: 20 * CAT_MI
 export const CAT_GIFT_WAIT = 300, CAT_FOLLOW = 40;
 /** 30초에 이만큼 넘게 쓰다듬으면 싫어한다. */
 export const CAT_PET_MOST = 6, CAT_PET_WINDOW = 30_000;
+
+// ─── 사람에게 반응하는 버릇(그 사람의 PC 가 정한다) ───
+
+/** 방구 묻기: 같은 방에서 이 칸 수 안에 있는 고양이가 다가온다. 한 번 묻고 나면 이만큼(ms)은 못 들은 척한다. */
+export const CAT_BURY = { reach: 6, gap: 25_000 } as const;
+/** 자리 뺏기: 제 의자에서 일어나 이만큼(칸) 멀어질 때마다 이만큼의 몫으로, 이만큼(ms) 만에 한 번, 이만큼(칸) 안에 있던 고양이가 그 의자를 차지한다. stay 는 초. */
+export const CAT_STEAL = { far: 4, odds: 0.4, gap: 20 * CAT_MINUTE, reach: 18, stay: [120, 300] } as const;
 
 // ─── 책상 물건 ───
 

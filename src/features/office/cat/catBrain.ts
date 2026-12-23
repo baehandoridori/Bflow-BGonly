@@ -5,7 +5,7 @@
  * 계획은 셋 가운데 하나다: 보통 시간표(catDay) · 기준점에서 이어 지은 것(catAnchor) · 사람에게 붙어 있기(tie). 무엇을 받아들일지는
  * officeCatLater 하나가 정하므로 소식이 어떤 차례로 와도 모두 같은 답에 이른다.
  *
- * 누가 정하나: 어느 사람에게 하는 일(찾아가기 · 마중 · 선물 · 무릎 · 부르면 오기)과 우당탕탕은 그 사람의 PC 가, 고양이가 혼자 하는 일 가운데 알려야 하는 것
+ * 누가 정하나: 어느 사람에게 하는 일(찾아가기 · 마중 · 선물 · 무릎 · 부르면 오기 · 방구 묻기 · 자리 뺏기)과 우당탕탕은 그 사람의 PC 가, 고양이가 혼자 하는 일 가운데 알려야 하는 것
  * (책상 물건 떨어뜨리기 · 새로 온 사람에게 알리기 · 사라진 사람 대신 내려놓기)은 계정 id 순서대로 0.4초씩 양보해 한 PC 만 한다.
  */
 import { OFFICE_CAT_LOAD, OFFICE_CAT_MESS, OFFICE_CAT_TUNE, officeCatIsAnchor, officeCatLater, parseOfficeCatDeed } from '../../../shared/officeCat.ts';
@@ -18,13 +18,16 @@ import { catGiftNext } from './catBond.ts';
 import { catCrashNear, catCrashSpots } from './catCrash.ts';
 import { catBigCount, catDayOf, catMood, catSlotOf, catSlotStart, catTapBeats, catTapped, catVisits } from './catDay.ts';
 import type { CatWorld } from './catDay.ts';
+import { catToday } from './catCrate.ts';
 import { catFar } from './catDice.ts';
+import { CAT_GYM } from './catLand.ts';
 import type { CatLand, CatPoint } from './catLand.ts';
 import { CatLitter, catCrashFalls, catDeskOfOwner, catLandsAt, catPickThings, catRoomLeft, catTapFalls, catTapSeated, catThingFall } from './catMess.ts';
 import type { CatDeskThing, CatFall } from './catMess.ts';
 import {
-  CAT_BIG_GAP, CAT_BIG_REACH, CAT_DESK_NAP, CAT_GIFT_ODDS, CAT_GREET_GAP, CAT_LAP, CAT_MINUTE, CAT_PET_MOST, CAT_PET_WINDOW, CAT_SLOT, CAT_TAP_AHEAD, CAT_VISIT_STAY,
+  CAT_BIG_GAP, CAT_BIG_REACH, CAT_BURY, CAT_DESK_NAP, CAT_GIFT_ODDS, CAT_GREET_GAP, CAT_LAP, CAT_MINUTE, CAT_PET_MOST, CAT_PET_WINDOW, CAT_SLOT, CAT_STEAL, CAT_TAP_AHEAD, CAT_VISIT_STAY,
 } from './catOften.ts';
+import { officeSameRoom } from '../domain/officeGrid.ts';
 import { catAsleep, catSeenAt, catYield } from './catPlan.ts';
 import type { CatPlan, CatSeen } from './catPlan.ts';
 
@@ -50,6 +53,8 @@ export interface CatHost {
   self(): CatSelf;
   /** 같이 보고 있는 남들(통로의 사람 — 시험용 인물은 빼고). */
   others(): readonly CatOther[];
+  /** 그 운동 기구를 지금 누가(나도) 쓰고 있나. */
+  gym(id: string): boolean;
   /** 그 사람이 사무실의 주인인가(조절판). */
   owner(u: string): boolean;
   /** 오늘 보낼 몫이 얼마 안 남았다. */
@@ -110,6 +115,10 @@ export class CatBrain {
   private lapped = -Infinity;
   private called = -Infinity;
   private giftSaid = -Infinity;
+  /** 방구를 묻으러 온 때 · 내 의자 곁에 있었나 · 마지막으로 의자를 빼앗긴 때. */
+  private buried = -Infinity;
+  private home = false;
+  private stolen = -Infinity;
   /** 우당탕탕: 오늘 쓴 번호 · 마지막에 친 때 · 이 PC 가 물어본 번호 · 이번에 터뜨릴 때. */
   private big = { day: 0, used: 0, at: -Infinity, spilled: 0 };
   private bigAsked = 0;
@@ -126,9 +135,9 @@ export class CatBrain {
 
   // ─── 세상 ───
 
-  /** 배치 · 날씨가 달라졌다. 하던 반응도 새 땅에서 다시 짓는다. 땅이 없으면 고양이가 없다. */
-  setLand(land: CatLand | null, sky: (at: number) => string): void {
-    this.world = land ? { land, sky, tune: this.tune } : null;
+  /** 배치 · 날씨가 달라졌다. 하던 반응도 새 땅에서 다시 짓는다. 땅이 없으면 고양이가 없다. clock 은 주인이 고정해 둔 테라스의 시각(분)이다. */
+  setLand(land: CatLand | null, sky: (at: number) => string, clock: number | null = null): void {
+    this.world = land ? { land, sky, clock, tune: this.tune } : null;
     this.daily = null;
     if (this.play && this.world) this.play = catPlayOf(this.world, this.play.anchor);
     this.rev++;
@@ -161,7 +170,8 @@ export class CatBrain {
 
   // ─── 지금 ───
 
-  get land(): CatLand | null { return this.world?.land ?? null; }
+  /** 오늘의 땅(상자가 있는 날이면 상자까지). */
+  get land(): CatLand | null { return this.world && catToday(this.world.land, catDayOf(this.host.now())); }
   /** 지금의 기준점과 그 계획(끝났으면 null). 사람에게 붙어 있는 것은 상한이 지나도 뗄 때까지(endTie) 이어진다. */
   playing(t: number): CatPlay | null { return this.play && (this.play.tie || t < this.play.until) ? this.play : null; }
 
@@ -183,7 +193,9 @@ export class CatBrain {
     const plan = this.plan(t);
     return plan && catYield(catSeenAt(plan, t), (seat) => this.taken(seat));
   }
-  private taken(seat: string): boolean { return this.host.self().seat === seat || this.host.others().some((one) => one.seat === seat); }
+  private taken(seat: string): boolean {
+    return seat.startsWith(CAT_GYM) ? this.host.gym(seat.slice(CAT_GYM.length)) : this.host.self().seat === seat || this.host.others().some((one) => one.seat === seat);
+  }
 
   /** 사람에게 붙어 있는 중인가(들려 있거나 따라간다). */
   tie(t: number): CatPlay['tie'] { const tie = this.playing(t)?.tie; return tie && t >= tie.from ? tie : null; }
@@ -197,7 +209,7 @@ export class CatBrain {
   /** 나에게 와 있는 고양이인가: 찾아왔거나 마중 · 부름 · 선물 · 쓰다듬기로 내 곁에 있고, 아직 제 할 일로 돌아가지 않았다. */
   came(): boolean {
     const t = this.host.now(), play = this.playing(t);
-    return !!play && play.anchor.u === this.host.me && t < play.busy && play.anchor.a !== 'crash' && play.anchor.a !== 'enough';
+    return !!play && play.anchor.u === this.host.me && t < play.busy && !(['crash', 'enough', 'bury', 'seat'] as readonly OfficeCatAct[]).includes(play.anchor.a);
   }
   asleep(t: number): boolean { const seen = this.seen(t); return !!seen && !this.tie(t) && catAsleep(seen.step); }
   /** 시간표대로 지내는 중인가(반응이 끝났다). */
@@ -370,6 +382,7 @@ export class CatBrain {
     if (!self.ready) { this.bigDue = null; return; }
     this.greet(t);
     this.sitOn(t, self);
+    this.steal(t, self);
     this.visit(t, self);
     this.riot(t, self);
   }
@@ -418,6 +431,27 @@ export class CatBrain {
     const made = this.act('lap', { l: stage, p: self.seat, to: this.here });
     // 거기까지 갈 길이 없으면 오지 못한다: 세지 않는다.
     if (made && this.play && this.play.busy - t > 60_000) this.host.earn('lap'); else this.lapped = t;
+  }
+
+  /** 자리 뺏기: 내 의자에서 일어나 네 칸 넘게 멀어지면 가끔 그 의자를 차지하고, 내가 돌아와 앉으면 책상 위로 비켜 준다. */
+  private steal(t: number, self: CatSelf): void {
+    const { host, land } = this, chair = land && catDeskOfOwner(land, host.me)?.chair, seat = chair && land?.seats.find((one) => one.id === chair), play = this.playing(t);
+    if (!land || !chair || !seat) { this.home = false; return; }
+    if (self.seat === chair && play?.anchor.a === 'seat' && play.anchor.p === chair && !play.anchor.m && t < play.busy) {
+      // 의자 위에 있었으면 바닥을 거치지 않고 거기서 곧장 책상으로 뛴다.
+      const { step } = catSeenAt(play.plan, t), up = step.spot?.seat === chair && (step.to?.y ?? step.y) > 0 ? step.spot : null;
+      this.act('seat', { p: chair, m: 1, to: this.here, w: 20, ...(up ? { x: up.x, z: up.z, y: up.y } : {}) });
+      return;
+    }
+    const far = catFar(seat.x, seat.z, self.x, self.z);
+    if (self.seat === chair || far < 1.2) this.home = true;
+    if (!this.home || far < CAT_STEAL.far) return;
+    // 일어날 때마다 한 번만 뽑는다.
+    this.home = false;
+    const seen = this.seen(t);
+    if (t - this.stolen < CAT_STEAL.gap || host.random() >= CAT_STEAL.odds || !seen || catFar(seen.x, seen.z, seat.x, seat.z) > CAT_STEAL.reach || this.taken(chair) || this.bound(t) || !this.free(t) || this.asleep(t) || host.slow()) return;
+    this.stolen = t;
+    this.act('seat', { p: chair, to: this.here, w: Math.floor(CAT_STEAL.stay[0] + host.random() * (CAT_STEAL.stay[1] - CAT_STEAL.stay[0])) });
   }
 
   private visit(t: number, self: CatSelf): void {
@@ -533,6 +567,15 @@ export class CatBrain {
     if (asleep && stage < 3) return;
     this.called = t;
     this.act('call', { l: stage, to: this.here, ...(asleep ? { m: 1 } : {}), ...(stage >= 3 ? { w: 20 + Math.floor(host.random() * 25) } : {}) });
+  }
+
+  /** 내가 방구를 뀌었다(at 은 그 자리): 가까이에 깨어 있던 고양이가 와서 묻는다. */
+  smell(at: CatPoint): void {
+    const { host, land } = this, t = host.now(), seen = this.seen(t);
+    if (!land || !seen || !host.self().ready || t - this.buried < CAT_BURY.gap || catFar(seen.x, seen.z, at.x, at.z) > CAT_BURY.reach || !officeSameRoom(land.grid, seen, at)) return;
+    if (this.bound(t) || !(this.free(t) || this.came()) || this.asleep(t) || host.slow()) return;
+    this.buried = t;
+    this.act('bury', { to: [at.x, at.z] });
   }
 
   /** 고양이가 떨어뜨린 것을 제자리로(누른 것 하나 또는 모두). 바닥에 있는 것 가운데 사람이 던진 것은 그대로다. */

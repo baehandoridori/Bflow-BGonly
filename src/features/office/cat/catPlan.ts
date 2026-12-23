@@ -28,6 +28,9 @@ export interface CatTap {
   stare?: true; books?: true;
 }
 
+/** 소리 내어 우는 것: 야옹 · 짧은 대답 · 하악. 어느 목소리인지는 화면 쪽(sound/catCries.ts)이 안다. */
+export type CatCry = 'meow' | 'ask' | 'hiss';
+
 /** 덧씌우는 몸짓(고개 · 귀): 고개 비비기 · 손 냄새 맡기 · 겁내기 · 귀 까딱 · 입에 물기 · 새침. 셈은 화면 쪽(render/catManner.ts)이다. */
 export type CatManner = 'rub' | 'sniff' | 'shy' | 'twitch' | 'carry' | 'proud';
 
@@ -59,9 +62,17 @@ export interface CatStep {
   emotes?: ReadonlyArray<readonly [CatEmoteName, number]>;
   /** 하는 소리(글자). */
   say?: string;
+  /** 내는 소리: [무엇, 그 줄이 시작한 뒤 ms]. 입도 그때 벌어진다. */
+  voice?: ReadonlyArray<readonly [CatCry, number]>;
+  /** 골골거린다(쓰다듬을 때 · 무릎에서). */
+  purr?: true;
+  /** 키보드를 깔고 누워 쳐지는 글자의 씨앗(catHabits.ts 의 catTyped). */
+  type?: number;
   way?: CatManner;
   /** 물고 온 선물: 몇 번째 것이 어디에. 자리가 없으면 입에 물고 있다. */
   gift?: { g: number; at?: CatPoint };
+  /** 상자 안에서 얼마나 숨었나: 눈만 내민다 · 뚜껑을 덮고 숨는다. 없으면 앉은 키대로 보인다(화면의 셈은 render/catCrateView.ts). */
+  tuck?: 'eyes' | 'lid';
 }
 
 export interface CatPlan { t0: number; t1: number; steps: readonly CatStep[] }
@@ -142,13 +153,14 @@ export function catStepSeen(step: CatStep, t: number): CatSeen {
 export const catAsleep = (step: CatStep): boolean => step.move === 'curl' || ((step.move === 'loaf' || step.move === 'belly') && !step.opts?.awake);
 
 /**
- * 사람이 앉아 있는 자리의 고양이: 같은 일을 곁의 바닥에서 한다. 뛰어오르고 내리는 줄은 바닥에 그대로 서 있는다.
- * taken 은 지금 누가 앉아 있는 자리(의자 · 소파의 자리 id)인가.
+ * 사람이 앉아 있는 자리의 고양이: 같은 일을 곁의 바닥에서 한다. 뛰어오르고 내리는 줄은 바닥에 그대로 서 있는다. 누가 쓰고 있는 러닝머신이면 멈추게
+ * 하지 않고 뒤에 앉아 구경한다. taken 은 지금 누가 앉아 있는 자리(의자 · 소파의 자리 id, 러닝머신이면 CAT_GYM 과 가구의 id)인가.
  */
 export function catYield(seen: CatSeen, taken: (seat: string) => boolean): CatSeen {
-  const { spot, to } = seen.step;
+  const { step } = seen, { spot, to } = step;
   if (!spot?.seat || !taken(spot.seat)) return seen;
   const at = { ...seen, x: spot.stand.x, z: spot.stand.z, y: 0, ground: 0 };
+  if (spot.kind === 'belt') return { ...at, move: 'gaze', dir: spot.dir, opts: { up: 0.24 }, step: { t0: step.t0, t1: step.t1, move: 'gaze', x: at.x, z: at.z, y: 0, dir: spot.dir, spot } };
   return to ? { ...at, move: 'stand', opts: undefined } : at;
 }
 
@@ -156,7 +168,9 @@ export function catYield(seen: CatSeen, taken: (seat: string) => boolean): CatSe
 
 /** 뛰어오르기와 내리기의 시간(ms). */
 export const CAT_LEAP = { ready: 620, up: 430, down: 380, land: 160 } as const;
-type More = Partial<Pick<CatStep, 'opts' | 'watch' | 'tap' | 'beat' | 'look' | 'emotes' | 'say' | 'bird' | 'dir' | 'way' | 'gift'>>;
+type More = Partial<Pick<CatStep, 'opts' | 'watch' | 'tap' | 'beat' | 'look' | 'emotes' | 'say' | 'bird' | 'dir' | 'way' | 'gift' | 'tuck' | 'voice' | 'purr' | 'type'>>;
+/** 뛰어드는 시간(ms)과 높이(칸): 상자의 벽을 넘는다. */
+export const CAT_INTO_BOX = { up: 500, down: 440, hop: 0.72, out: 0.6 } as const;
 export type CatGait = 'walk' | 'run';
 
 /** 계획을 앞에서부터 지어 나간다: 지금의 시각과 자리를 들고, 한 일마다 한 줄씩 붙인다. */
@@ -202,7 +216,7 @@ export class CatRoute {
   }
 
   /** 정해 둔 길을 고른 빠르기로 간다(책상 위를 달릴 때도 쓴다). */
-  along(path: CatPath, move: CatMove, ms: number, more: More = {}): this {
+  along(path: CatPath, move: CatMove, ms: number, more: More & { spot?: CatSpot } = {}): this {
     const end = path.points[path.points.length - 1];
     this.push({ move, x: this.x, z: this.z, y: this.y, dir: this.dir, path, ...more }, ms);
     this.walked += ms;
@@ -214,8 +228,8 @@ export class CatRoute {
   /** 높은 데 있으면 곁의 바닥으로 뛰어내린다. */
   down(): this {
     if (this.y <= 0) return this;
-    const spot = this.spot ?? catSpotAt(this.land, this.x, this.z, this.y), foot = spot?.stand ?? this.land.near(this.x, this.z, 4) ?? { x: this.x, z: this.z };
-    return this.leap({ x: foot.x, z: foot.z, y: 0 }, CAT_LEAP.down, 0.16, 'leap', spot ? { spot } : {}).act('stand', CAT_LEAP.land);
+    const spot = this.spot ?? catSpotAt(this.land, this.x, this.z, this.y), foot = spot?.stand ?? this.land.near(this.x, this.z, 4) ?? { x: this.x, z: this.z }, box = spot?.kind === 'box';
+    return this.leap({ x: foot.x, z: foot.z, y: 0 }, box ? CAT_INTO_BOX.down : CAT_LEAP.down, box ? CAT_INTO_BOX.out : 0.16, 'leap', spot ? { spot } : {}).act('stand', CAT_LEAP.land);
   }
 
   /** 바닥의 그 자리까지 간다. 길이 없으면 false(내려오기만 한다). */
@@ -238,7 +252,8 @@ export class CatRoute {
       return true;
     }
     if (!this.floor(spot.stand, gait)) return false;
-    if (spot.y > 0) this.act('wiggle', CAT_LEAP.ready, { dir: catDirOf(spot.x - this.x, spot.z - this.z, this.dir) }).leap(spot, CAT_LEAP.up, 0.34, 'leap', { spot });
+    const box = spot.kind === 'box';
+    if (spot.y > 0) this.act('wiggle', CAT_LEAP.ready, { dir: catDirOf(spot.x - this.x, spot.z - this.z, this.dir) }).leap(spot, box ? CAT_INTO_BOX.up : CAT_LEAP.up, box ? CAT_INTO_BOX.hop : 0.34, 'leap', { spot });
     this.spot = spot;
     this.dir = spot.dir;
     return true;

@@ -10,18 +10,27 @@
 import type { OfficeCatTune } from '../../../shared/officeCat.ts';
 import { OFFICE_RAIL_HEIGHT } from '../domain/officeWallSkins.ts';
 import { OFFICE_WALL_THICKNESS } from '../domain/officeWalls.ts';
+import { catMidnight, catToday } from './catCrate.ts';
 import { catClamp, catCount, catDice, catDraw, catFar, catSeed } from './catDice.ts';
 import type { CatDice } from './catDice.ts';
+import { CAT_BOX_BACK, atMill, begging, catBoxHome, inBox, inSun, lying } from './catHabits.ts';
+import type { CatTricks } from './catHabits.ts';
 import type { CatDir, CatLand, CatPoint, CatSpot, CatSpotKind } from './catLand.ts';
 import {
-  CAT_BIG_FROM, CAT_BIG_KINDS, CAT_BIG_MOST, CAT_BIG_SPAN, CAT_BIG_WAIT, CAT_MINUTE, CAT_MUCH, CAT_NEARBY_MOST, CAT_RULES, CAT_SLOT, CAT_SLOTS, CAT_TAP_MOST, CAT_TEMPERS, CAT_VISITS,
-  catNearby, catPace, catTapRate, catTapSize, catVisitOdds,
+  CAT_BIG_FROM, CAT_BIG_KINDS, CAT_BIG_MOST, CAT_BIG_SPAN, CAT_BIG_WAIT, CAT_BOX_CREEP, CAT_GAIT, CAT_HUNGRY, CAT_MINUTE, CAT_MUCH, CAT_NEARBY_MOST, CAT_RULES, CAT_SLOT, CAT_SLOTS, CAT_SUN_SOFA, CAT_TAP_MOST, CAT_TEMPERS, CAT_VISITS,
+  catBoxShare, catGymShare, catKeysShare, catNearby, catPace, catSunShare, catTapRate, catTapSize, catVisitOdds,
 } from './catOften.ts';
-import { CatRoute } from './catPlan.ts';
+import { CatRoute, catLine } from './catPlan.ts';
 import type { CatPlace, CatPlan } from './catPlan.ts';
+import { catBright, catSunny } from './catSun.ts';
+import type { CatSunPlace } from './catSun.ts';
 
 /** 시간표에 드는 것: 땅(배치에서) · 빈도 · 그 시각의 날씨. 모든 PC 가 이미 같이 갖고 있는 것뿐이다. */
-export interface CatWorld { land: CatLand; tune: OfficeCatTune; sky(at: number): string }
+export interface CatWorld {
+  land: CatLand; tune: OfficeCatTune; sky(at: number): string;
+  /** 주인이 고정해 둔 테라스의 시각(분). 볕의 자리에만 쓴다. 흐르는 시각 그대로면 null. */
+  clock?: number | null;
+}
 
 const DAY = CAT_SLOTS * CAT_SLOT, KST = 9 * 60 * CAT_MINUTE;
 /** 한국 날짜의 번호와 그날의 칸. */
@@ -96,11 +105,24 @@ export function catVisits(n: number, k: number): CatVisitAt[] {
 
 // ─── 칸의 일과 자리 ───
 
-export type CatSlotKind = 'tank' | 'deck' | 'window' | 'sleep' | 'roam' | 'zoom' | 'sit';
+export type CatSlotKind = 'tank' | 'deck' | 'window' | 'box' | 'sun' | 'gym' | 'sleep' | 'roam' | 'zoom' | 'sit';
 
 /** 낮잠 · 밤잠의 때: 세 칸(30분)을 한 묶음으로 뽑아 길게 잔다. */
 const nappy = (k: number): boolean => { const h = k / 6; return h < 7 || (h >= 13 && h < 15) || h >= 20; };
 const bunch = (k: number): number => (nappy(k) ? Math.floor(k / 3) * 3 : k);
+
+/** 그 칸에 누울 볕(옮겨 갈 다섯 자리). 묶음 안에서는 같은 곳이다(볕은 묶음의 한가운데 시각으로 본다). 흐리거나 볕이 옅은 때면 null. */
+function sunPlace(world: CatWorld, n: number, k: number): CatSunPlace | null {
+  const first = bunch(k);
+  if (!catBright(world.sky(catSlotStart(n, first)))) return null;
+  // 창을 먼저 고르고(넓은 창이라고 더 자주 고르지 않는다) 그 창의 볕에서 자리를 고른다.
+  let best: CatSunPlace | null = null, high = -1, spot = -1;
+  for (const place of catSunny(catToday(world.land, n), n, world.clock ?? (first + (nappy(k) ? 1.5 : 0.5)) * 10)) {
+    const u = draw('sunny', n, first, place[0].ray?.pane ?? '') + (place[0].y > 0 ? CAT_SUN_SOFA : 0), v = draw('sunspot', n, first, place[0].id);
+    if (u > high || (u === high && v > spot)) { high = u; spot = v; best = place; }
+  }
+  return best;
+}
 
 /** 그 칸에 할 일. 수족관 앞과 테라스를 먼저 뽑고(조절판이 곱한다), 아니면 그 때의 모습대로. */
 export function catSlotKind(world: CatWorld, n: number, k: number): CatSlotKind {
@@ -111,6 +133,9 @@ export function catSlotKind(world: CatWorld, n: number, k: number): CatSlotKind 
     if (outside && !wet) return 'deck';
     if (land.by.window.length || land.by.high.length) return 'window';
   }
+  if (draw('inbox', n, bunch(k)) < catBoxShare(h) && catToday(land, n).crate) return 'box';
+  if (draw('insun', n, bunch(k)) < catSunShare(h) && sunPlace(world, n, k)) return 'sun';
+  if (draw('ingym', n, k) < catGymShare(h) && catToday(land, n).by.mill.length) return 'gym';
   const pace = catPace(h), v = draw('pace', n, bunch(k));
   return v < pace.sleep ? 'sleep' : v < pace.sleep + pace.roam ? 'roam' : v < pace.sleep + pace.roam + pace.zoom ? 'zoom' : 'sit';
 }
@@ -164,11 +189,15 @@ function deckSpot(land: CatLand, n: number, k: number): CatSpot | null {
 
 /** 칸 k 를 시작하는 자리. 날짜와 칸 번호와 땅만으로 정해진다. 자리가 하나도 없으면 null. */
 export function catHome(world: CatWorld, day: number, slot: number): CatSpot | null {
-  const { land } = world, [n, k] = fold(day, slot), kind = catSlotKind(world, n, k), h = k / 6;
+  const [n, k] = fold(day, slot), land = k ? catToday(world.land, n) : catMidnight(world.land, n), kind = catSlotKind(world, n, k), h = k / 6;
   if (kind === 'deck') return deckSpot(land, n, k);
   // 나가 있을 때 비가 오기 시작하면 놀라서 뛰어 들어온다: 그 칸은 나가 있던 자리에서 시작한다.
   const [pn, pk] = fold(n, k - 1);
   if (catWet(world.sky(catSlotStart(n, k))) && catSlotKind(world, pn, pk) === 'deck') return deckSpot(land, pn, pk);
+  if (kind === 'box') return land.by.box[0];
+  if (kind === 'gym') return choose(land.by.mill, seed('gym', n, k));
+  // 낮잠이면 세 칸에 걸쳐 볕을 따라간다: 칸마다 두 자리씩.
+  if (kind === 'sun') return (sunPlace(world, n, k) as CatSunPlace)[nappy(k) ? (k - bunch(k)) * 2 : 0];
   if (kind === 'tank') return choose(land.by.tank, seed('tank', n, k)) ?? choose(land.spots, seed('any', n, k));
   if (kind === 'window') return chooseOf(land, [['window', 0.8], ['high', 0.2]], seed('window', n, k), null);
   // 한 시간 동안은 정해 둔 한 자리의 둘레에서 논다(칸마다 온 사무실을 가로지르지 않게). 가끔은 딴 데로 샌다.
@@ -214,7 +243,8 @@ export function catNap(route: CatRoute, dice: CatDice, left: number, wake: boole
   const end = route.t + sleep, soft = route.spot?.kind === 'soft' || route.y === 0;
   if (sleep > 9000 && dice() < 0.35) { route.act('yawn', 2400); sleep -= 2400; }
   while (end - route.t > 1) {
-    const what = pickOf(dice, [['curl', 0.62], ['loaf', 0.24], ['belly', soft ? 0.14 : 0.04]] as const), rest = end - route.t;
+    // 상자 안에서는 배를 까지 않는다(상자보다 길다).
+    const what = pickOf(dice, [['curl', 0.62], ['loaf', 0.24], ['belly', route.spot?.kind === 'box' ? 0 : soft ? 0.14 : 0.04]] as const), rest = end - route.t;
     let ms = between(dice, 80000, 260000);
     if (rest - ms < 40000) ms = rest;
     route.act(what, ms, { dir: what === 'curl' ? ([0, 1, 7, 6] as const)[Math.floor(dice() * 4)] : what === 'belly' ? (dice() < 0.5 ? 1 : 7) : route.dir });
@@ -253,11 +283,12 @@ function birdOver(route: CatRoute, dice: CatDice, land: CatLand): void {
   const flat = spot.dir === 0 || spot.dir === 4, side = dice() < 0.5 ? -1 : 1, rail = railLine(land, spot);
   const perch: CatPoint = flat ? { x: spot.x + side * between(dice, 1.2, 1.7), z: rail } : { x: rail, z: spot.z + side * between(dice, 1.2, 1.7) };
   const bird = { t0: route.t + 1400, x: perch.x, z: perch.z, y: OFFICE_RAIL_HEIGHT, r: Math.floor(dice() * 0x7fffffff) }, back = spot.dir, toward = (flat ? (side > 0 ? 2 : 6) : side > 0 ? 0 : 4) as CatDir;
-  const near = { x: catClamp(perch.x, spot.x - 1.05, spot.x + 1.05), z: catClamp(perch.z, spot.z - 1.05, spot.z + 1.05) }, land2 = land.clear(near.x, near.z) ? near : { x: spot.x, z: spot.z };
+  // 새 쪽으로 뛰어든다. 난간 모퉁이에 걸려 곧게 돌아올 수 없으면 반만 뛰고, 그래도 걸리면 제자리에서 뛴다.
+  const near = [1.05, 0.55].map((far) => ({ x: catClamp(perch.x, spot.x - far, spot.x + far), z: catClamp(perch.z, spot.z - far, spot.z + far) })).find((at) => land.clear(at.x, at.z) && land.straight(at, spot)), down = near ?? { x: spot.x, z: spot.z };
   route.act('gaze', 1600, { bird, look: bird.r }).act('gaze', 1100, { bird, dir: back, opts: { up: 0.24, side: side * -0.6, eyes: { open: 1, pupil: 1.06 } } });
-  route.act('wiggle', 2020, { bird, dir: toward, say: '까까깍' }).leap({ ...land2, y: 0 }, 330, 0.5, 'leap', { bird });
+  route.act('wiggle', 2020, { bird, dir: toward, say: '까까깍' }).leap({ ...down, y: 0 }, 330, 0.5, 'leap', { bird });
   route.act('gaze', 1350, { bird, dir: toward, opts: { up: 0.42, eyes: { open: 1, pupil: 1.04 } } }).act('groom', 2600, { bird, dir: 1 });
-  if (land2 === near) route.along({ points: [near, { x: spot.x, z: spot.z }], at: [0, catFar(near.x, near.z, spot.x, spot.z)], far: catFar(near.x, near.z, spot.x, spot.z) }, 'walk', catFar(near.x, near.z, spot.x, spot.z) / 1.6 * 1000);
+  if (near) { const way = catLine(near, spot); route.along(way, 'walk', way.far / CAT_GAIT.walk * 1000); }
   route.spot = spot; route.dir = back;
 }
 /** 그 자리에서 보는 쪽의 난간이 선 줄(바깥벽이라 방의 끝에서 두께의 절반만큼 밖이다). */
@@ -297,7 +328,6 @@ function stroll(route: CatRoute, dice: CatDice, mix: Mix): CatSpot | null {
 
 /** 톡톡 치기 앞뒤의 시간(ms): 물건을 보는 동안 · 하나마다 · 다 떨어뜨리고 내려다보는 동안. */
 export const CAT_TAP = { ready: 700, each: 1450, after: 1300 } as const;
-const tapLong = (size: number): number => CAT_TAP.ready + size * CAT_TAP.each + CAT_TAP.after;
 /** 씨앗에서 나오는 톡톡의 때들(그 줄이 시작한 뒤 ms). 소식에는 씨앗과 개수만 실리므로, 그 줄이 없는 PC 도 같은 때를 안다. */
 export function catTapBeats(r: number, size: number): number[] {
   const dice = catDice(r);
@@ -311,8 +341,8 @@ function tapping(route: CatRoute, spot: CatSpot, tap: CatTapAt): void {
 }
 
 /** 이 칸의 툭툭이 벌어질 책상 자리들: 가까운 책상 두세 곳으로 묶는다(칸마다 온 사무실을 돌지 않게). */
-function tapSpots(world: CatWorld, n: number, k: number, taps: readonly CatTapAt[], at: CatPoint): CatSpot[] {
-  const desks = world.land.by.desk;
+function tapSpots(land: CatLand, n: number, k: number, taps: readonly CatTapAt[], at: CatPoint): CatSpot[] {
+  const desks = land.by.desk;
   if (!desks.length) return [];
   let first: CatSpot | null = null, high = -Infinity;
   for (const spot of desks) { const score = draw('tapdesk', n, k, spot.id) - catFar(spot.x, spot.z, at.x, at.z) / 16; if (score > high) { high = score; first = spot; } }
@@ -320,19 +350,36 @@ function tapSpots(world: CatWorld, n: number, k: number, taps: readonly CatTapAt
   return taps.map((tap, i) => (i === 0 ? home : choose(near, seed('tapspot', tap.r, Math.floor(i / 2))) ?? home));
 }
 
+/** 칸의 어느 때에 어느 자리에서 꼭 할 일 하나: 툭툭 · 키보드에 눕기 · 냉장고 앞. up 은 그때를 기다리며 보는 높이다. */
+interface CatJob { at: number; long: number; spot: CatSpot; up: number; run(route: CatRoute): void }
+function job(land: CatLand, at: number, spot: CatSpot, up: number, run: (route: CatRoute) => void): CatJob {
+  const probe = new CatRoute(land, 0, { x: spot.x, z: spot.z, y: spot.y, dir: spot.dir, spot });
+  run(probe);
+  return { at, long: probe.t, spot, up, run };
+}
+
+/** 이 칸에 키보드에 눕는다면 어느 책상인가: 가까운 데(툭툭이 있으면 그 둘레)와, 주인이 있는 책상이 잘 뽑힌다. */
+function keysSpot(land: CatLand, n: number, k: number, at: CatPoint): CatSpot | null {
+  let best: CatSpot | null = null, high = -Infinity;
+  for (const spot of land.by.keys) { const score = draw('keysat', n, k, spot.id) - catFar(spot.x, spot.z, at.x, at.z) / 12 + (land.desks.find((desk) => desk.id === spot.prop)?.owner ? 0.3 : 0); if (score > high) { high = score; best = spot; } }
+  return best;
+}
+
 /** 다시 이어 지을 때의 처음: 그 시각과 그 자리. salt 는 이어 짓게 한 일의 씨앗이다(일마다 다르게 논다). */
 export interface CatFrom { t: number; at: CatPlace & { dir: CatDir; spot?: CatSpot | null }; salt: number }
 
 /**
  * 칸 하나의 계획. from 이 있으면 그 시각 · 그 자리에서 이 칸의 끝까지(사람이 만진 뒤 시간표로 돌아가는 길).
- * 툭툭을 먼저 놓고 나머지 일을 그 사이에 채운다. 끝은 늘 다음 칸이 시작하는 자리다. 자리가 하나도 없는 배치면 null.
+ * 툭툭처럼 때가 있는 일(CatJob)을 먼저 놓고 나머지를 그 사이에 채운다. 끝은 늘 다음 칸이 시작하는 자리다. 자리가 하나도 없는 배치면 null.
  */
 export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: CatFrom): CatPlan | null {
-  const { land } = world, [n, k] = fold(day, slot), home = catHome(world, n, k), next = catHome(world, n, k + 1), t0 = catSlotStart(n, k), t1 = t0 + CAT_SLOT;
+  const [n, k] = fold(day, slot), land = catToday(world.land, n), home = catHome(world, n, k), next = catHome(world, n, k + 1), t0 = catSlotStart(n, k), t1 = t0 + CAT_SLOT;
   if (!home || !next) return null;
   const h = k / 6, kind = catSlotKind(world, n, k), dice = catDice(seed('live', n, k, from?.salt ?? 0)), mood = catMood(n, world.tune);
   const route = from ? new CatRoute(land, from.t, from.at) : new CatRoute(land, t0, { x: home.x, z: home.z, y: home.y, dir: home.dir, spot: home });
   const wet = catWet(world.sky(Math.max(t0, route.t)));
+  // 상자째 걷던 중이었으면 상자부터 제자리로 돌려놓는다.
+  catBoxHome(route);
 
   // 비를 맞고 있으면 안으로 뛰어 들어간다.
   if (wet && land.space(route.x, route.z) > 0) {
@@ -341,27 +388,41 @@ export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: C
     if (inside && inside.space === 0 && route.goto(inside, 'run')) route.act('groom', 5200);
   }
 
-  // 툭툭의 때: 수족관 앞 · 테라스에 있는 칸이면 거기서 나온 뒤로 민다. 끝나고 다음 칸의 자리에 닿을 수 있게 앞으로 당긴다.
-  let taps = catTaps(n, k, world.tune).filter((tap) => tap.at > route.t + (from ? 6000 : -1)), spots = tapSpots(world, n, k, taps, route);
-  if (!spots.length) taps = [];
-  const away = kind === 'tank' || kind === 'deck';
-  if (away && taps.length) {
-    const need = taps.reduce((sum, tap) => sum + tapLong(tap.size) + 9000, 24000), hold = Math.min(CAT_SLOT * between(dice, 0.45, 0.65), CAT_SLOT - need), open = Math.max(route.t, t0 + hold), wide = Math.max(0, t1 - 24000 - open);
-    taps = taps.map((tap) => ({ ...tap, at: Math.floor(open + (tap.at - t0) / CAT_SLOT * wide) }));
+  // 때가 있는 일들: 툭툭, 키보드에 눕기, 밥때의 냉장고 앞. 이어 지을 때는 아직 오지 않은 것만.
+  const ahead = (at: number) => at > route.t + (from ? 6000 : -1), away = kind === 'tank' || kind === 'deck' || kind === 'box' || kind === 'sun' || kind === 'gym';
+  const taps = catTaps(n, k, world.tune).filter((tap) => ahead(tap.at)), spots = tapSpots(land, n, k, taps, route);
+  let jobs: CatJob[] = spots.map((spot, i) => job(land, taps[i].at, spot, -0.16, (on) => tapping(on, spot, taps[i])));
+  const keys = !away && kind !== 'sleep' && draw('keys', n, k) < catKeysShare(h) ? keysSpot(land, n, k, spots[0] ?? route) : null, keysAt = t0 + Math.floor((0.08 + draw('keyswhen', n, k) * 0.6) * CAT_SLOT);
+  if (keys && ahead(keysAt)) jobs.push(job(land, keysAt, keys, -0.1, (on) => lying(on, seed('lying', n, k))));
+  const cold = CAT_HUNGRY.includes(k) ? choose(land.by.cold, seed('cold', n, k)) : null, coldAt = t0 + Math.floor((0.06 + draw('coldwhen', n, k) * 0.3) * CAT_SLOT);
+  if (cold && ahead(coldAt)) jobs.push(job(land, coldAt, cold, 0.36, (on) => begging(on, seed('begging', n, k))));
+  jobs.sort((a, b) => a.at - b.at);
+  // 일에서 일로 옮겨 가는 시간까지 셈해, 다 하고도 다음 칸의 자리에 닿을 수 있게 앞으로 당긴다. 수족관 앞 · 테라스 · 상자 · 볕 · 러닝머신에 가 있는 칸이면 거기서 나온 뒤로 민다.
+  const steps = route.probe(), moves = jobs.map((one) => { const was = steps.t; steps.goto(one.spot); return steps.t - was; });
+  const need = (i: number, slack: number) => jobs.slice(i).reduce((sum, one, at) => sum + one.long + slack + (at ? moves[i + at] : 0), 0);
+  if (away && jobs.length) {
+    const hold = Math.min(CAT_SLOT * between(dice, 0.45, 0.65), CAT_SLOT - need(0, 9000) - 24000), open = Math.max(route.t, t0 + hold), wide = Math.max(0, t1 - 24000 - open);
+    jobs = jobs.map((one) => ({ ...one, at: Math.floor(open + (one.at - t0) / CAT_SLOT * wide) }));
   }
+  const crate = kind === 'box' ? land.by.box[0] : null;
   if (from && away && route.t < t1 - 60000 && route.spot?.id !== home.id && route.via(home, next) < t1 - route.t - 20000) route.goto(home);
 
   /** to 에 until 까지 닿게 하면서 그 사이를 채운다. 우다다는 한 칸에 한 번. */
   let zoomed = false;
+  const tricks: CatTricks = { creep: draw('creep', n, k) < CAT_BOX_CREEP, rides: 1 + Math.floor(draw('rides', n, k) * 2) }, sun = kind === 'sun' ? sunPlace(world, n, k) : null;
   const live = (to: CatSpot, until: number, what: CatSlotKind) => {
     let rested = true;
     for (let guard = 0; guard < 80; guard++) {
       const left = until - route.t - route.cost(to);
       if (!(left > 1500)) break;
-      if (what === 'sleep') { catNap(route, dice, left, route.spot?.id !== to.id || taps.length > 0); break; }
+      if (what === 'sleep') { catNap(route, dice, left, route.spot?.id !== to.id || jobs.length > 0); break; }
       if (what === 'tank' && route.spot?.kind === 'tank') { atTank(route, dice, left); continue; }
       if (what === 'deck' && route.spot && route.spot.space > 0) { onDeck(route, dice, left, h, land); continue; }
       if (what === 'window' && route.spot?.kind === 'window') { atWindow(route, dice, left); continue; }
+      if (what === 'box' && route.spot?.kind === 'box') { if (nappy(k)) { catNap(route, dice, left, route.spot.id !== to.id || jobs.length > 0); break; } inBox(route, dice, left, tricks); continue; }
+      if (sun && what === 'sun' && sun.some((spot) => spot.id === route.spot?.id)) { inSun(route, dice, left, sun, to); continue; }
+      if (what === 'gym' && route.spot?.kind === 'mill') { atMill(route, dice, left, tricks); continue; }
+      if (crate && what === 'box' && left > CAT_BOX_BACK && route.via(crate, to) - route.cost(to) + CAT_BOX_BACK / 2 < left && route.goto(crate)) continue;
       if (what === 'zoom' && !zoomed && left > 24000) { zoomed = true; zoomies(route, dice, until, to); continue; }
       // 자리를 옮긴다: 돌아다니는 때면 자주, 앉아 있는 때면 가끔. 한 칸에 걷는 시간에는 한도가 있다.
       if (rested && left > 9000 && route.walked < mood.walk * 0.55 && dice() < (what === 'roam' ? 0.4 : 0.12)) {
@@ -375,19 +436,18 @@ export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: C
     if (left > 0 && Number.isFinite(left)) route.act('sit', left);
   };
 
-  taps.forEach((tap, i) => {
-    const spot = spots[i], ahead = route.probe();
-    if (!ahead.goto(spot)) return;
-    const last = t1 - ahead.cost(next);
+  jobs.forEach((one, i) => {
+    const probe = route.probe();
+    if (!probe.goto(one.spot)) return;
     // 마지막 것이 칸의 끝에 걸리면 다 하고 돌아갈 만큼 앞으로 당긴다.
-    const rest = taps.slice(i).reduce((sum, one) => sum + tapLong(one.size) + 2500, 0), at = Math.max(route.t, Math.min(tap.at, last - rest - 6000));
-    live(spot, at, i === 0 ? kind : away ? 'sit' : kind);
-    route.goto(spot);
-    if (t1 - route.t - tapLong(tap.size) - route.cost(next) < 0) return;
-    if (at > route.t) route.act('gaze', at - route.t, { opts: { up: -0.16 } });
-    tapping(route, spot, tap);
+    const last = t1 - probe.cost(next), at = Math.max(route.t, Math.min(one.at, last - need(i, 2500) - 6000));
+    live(one.spot, at, i === 0 ? kind : away ? 'sit' : kind);
+    route.goto(one.spot);
+    if (t1 - route.t - one.long - route.cost(next) < 0) return;
+    if (at > route.t) route.act('gaze', at - route.t, { opts: { up: one.up } });
+    one.run(route);
   });
-  live(next, t1, taps.length && away ? 'sit' : kind);
+  live(next, t1, jobs.length && away ? 'sit' : kind);
   route.goto(next, t1 - route.t < route.cost(next) ? 'run' : 'walk');
   if (route.t < t1) route.act('sit', t1 - route.t);
   return route.plan();

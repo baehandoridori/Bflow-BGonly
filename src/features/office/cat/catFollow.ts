@@ -23,6 +23,8 @@ export interface CatShown {
 
 /** 어긋남이 이 안이면 부드럽게 잇는다 · 이 안이면 달려간다(칸). 뒤쫓는 빠르기(초당 칸). */
 const NEAR = 1.3, RUN = 6.5, FAST = 7.5;
+/** 제멋대로 있던 데서 이 안에 있는 제자리로는 걸어서 돌아간다: 거리(칸)와 빠르기(초당 칸). 이만큼 안이면 온 것이다. */
+const STROLL = { far: 2.6, speed: 1.9, near: 0.1 } as const;
 /** 이만큼 만에 다시 그리면(창이 가려졌다 돌아왔다) 이을 것 없이 바로 그 자리다(ms). */
 const SLEPT = 1200;
 const VANISH = 100;
@@ -34,17 +36,26 @@ export class CatFollow {
   private goal: { x: number; z: number; y: number } | null = null;
   /** 화면의 자리 - 계산한 자리. */
   private off = { x: 0, z: 0, y: 0 };
-  private chase: { path: CatPath; far: number; end: CatPoint; t: number } | null = null;
+  private chase: { path: CatPath; far: number; end: CatPoint; t: number; walk: boolean } | null = null;
   private fade: { at: number; x: number; z: number; y: number; shown: CatShown } | null = null;
   /** 품에 안긴 때. 안겨 있지 않으면 null. */
   private held: number | null = null;
+  /** 앞 장까지 계획을 떠나 있었다(stay). */
+  private strayed = false;
 
   /** 지금 화면의 자리(붙어 있기를 끝낼 때 쓴다). */
   get at(): { x: number; z: number; y: number } | null { return this.last && { x: this.last.x, z: this.last.z, y: this.last.y }; }
   /** 계산한 자리로 가는 중인가(잇기 · 달려가기 · 사라졌다 나타나기 · 안아 드는 순간). 그동안은 같은 자세여도 자꾸 그린다. */
   get busy(): boolean { return !!this.chase || !!this.fade || this.off.x !== 0 || this.off.z !== 0 || this.off.y !== 0; }
 
-  reset(): void { this.last = this.goal = this.chase = this.fade = this.held = null; this.off = { x: 0, z: 0, y: 0 }; }
+  reset(): void { this.last = this.goal = this.chase = this.fade = this.held = null; this.off = { x: 0, z: 0, y: 0 }; this.strayed = false; }
+
+  /** 화면의 고양이가 계획을 떠나 이 자리에 있다(사이렌에 놀랐다 — render/catScare.ts). 다시 step 을 부르면 여기서부터 계획을 따라잡는다. */
+  stay({ x, z, y }: { x: number; z: number; y: number }, now: number): void {
+    this.reset();
+    this.last = { x, z, y, at: now };
+    this.strayed = true;
+  }
 
   /** 품에 안겨 있다: 안은 사람이 그려진 자리가 곧 고양이의 자리다. 안아 드는 순간만 있던 데서 미끄러져 온다. */
   carry(target: CatSeen, now: number): CatShown {
@@ -69,10 +80,12 @@ export class CatFollow {
     if (!last || now - last.at > SLEPT) { this.reset(); return this.put(target, target, now, 1, target.step); }
 
     // 계산한 자리가 걸음보다 크게 뛰었다: 계획이 바뀐 것이다.
-    if (this.goal) {
-      const jump = catFar(this.goal.x, this.goal.z, target.x, target.z), stepped = CAT_GAIT.run * 1.3 * dt + 0.22;
-      if (jump > stepped || Math.abs(this.goal.y - target.y) > 0.5 + dt * 6) { this.off = { x: last.x - target.x, z: last.z - target.z, y: last.y - target.y }; this.chase = null; this.settle(target, last, now, land); }
+    const from = this.strayed ? last : this.goal, { strayed } = this;
+    if (from) {
+      const jump = catFar(from.x, from.z, target.x, target.z), stepped = CAT_GAIT.run * 1.3 * dt + 0.22;
+      if (strayed || jump > stepped || Math.abs(from.y - target.y) > 0.5 + dt * 6) { this.off = { x: last.x - target.x, z: last.z - target.z, y: last.y - target.y }; this.chase = null; this.settle(target, last, now, land, strayed); }
     }
+    this.strayed = false;
     this.goal = { x: target.x, z: target.z, y: target.y };
 
     if (this.fade) {
@@ -88,32 +101,35 @@ export class CatFollow {
     return this.put(target, { x: target.x + this.off.x, z: target.z + this.off.z, y: target.y + this.off.y }, now, 1, target.step);
   }
 
-  /** 어긋난 만큼 어떻게 이을지 정한다. */
-  private settle(target: CatSeen, last: { x: number; z: number; y: number }, now: number, land: CatLand): void {
-    const far = Math.hypot(this.off.x, this.off.z);
+  /** 어긋난 만큼 어떻게 이을지 정한다. strayed 면 화면에서만 떠나 있던 것이라, 가까우면 걸어서 돌아간다. */
+  private settle(target: CatSeen, last: { x: number; z: number; y: number }, now: number, land: CatLand, strayed: boolean): void {
+    const far = Math.hypot(this.off.x, this.off.z), walk = strayed && far < STROLL.far && !target.step.to && !target.step.path && target.y < 0.05;
+    if (far <= (walk ? STROLL.near : NEAR)) return;
+    const from = land.near(last.x, last.z, 2), to = walk ? { x: target.x, z: target.z } : land.near(target.x, target.z, 2), path = far <= RUN && from && to ? land.path({ x: last.x, z: last.z }, to) ?? land.path(from, to) : null;
+    if (path && path.far < RUN * 1.7) { this.chase = { path, far: 0, end: to as CatPoint, t: 0, walk }; return; }
     if (far <= NEAR) return;
-    const from = land.near(last.x, last.z, 2), to = land.near(target.x, target.z, 2), path = far <= RUN && from && to ? land.path({ x: last.x, z: last.z }, to) ?? land.path(from, to) : null;
-    if (path && path.far < RUN * 1.7) { this.chase = { path, far: 0, end: to as CatPoint, t: 0 }; return; }
     this.fade = { ...last, at: now, shown: { ...this.shown, alpha: 1 } as CatShown };
   }
   private shown: CatShown | null = null;
 
   private run(target: CatSeen, last: { x: number; z: number; y: number }, now: number, dt: number, land: CatLand): CatShown {
     const chase = this.chase as NonNullable<CatFollow['chase']>;
-    // 가려던 자리가 옮겨 갔다: 길을 다시 찾는다.
-    if (catFar(chase.end.x, chase.end.z, target.x, target.z) > 1.1) {
+    // 가려던 자리가 옮겨 갔다: 길을 다시 찾는다. 걸어가던 중이었으면 이제 뛴다.
+    if (catFar(chase.end.x, chase.end.z, target.x, target.z) > (chase.walk ? 0.2 : 1.1)) {
       const to = land.near(target.x, target.z, 2), path = to && land.path({ x: last.x, z: last.z }, to);
       if (path) { chase.path = path; chase.far = 0; chase.end = to; }
+      if (chase.walk) { chase.walk = false; chase.t = 0; }
     }
-    chase.far += FAST * dt; chase.t += dt * CAT_RUN_BEAT;
+    const { walk } = chase;
+    chase.far += (walk ? STROLL.speed : FAST) * dt; chase.t += walk ? STROLL.speed * dt * CAT_WALK.perCell : dt * CAT_RUN_BEAT;
     const at = catAlong(chase.path, chase.far);
-    if (chase.far >= chase.path.far || catFar(at.x, at.z, target.x, target.z) < 0.5) {
+    if (chase.far >= chase.path.far || catFar(at.x, at.z, target.x, target.z) < (walk ? STROLL.near : 0.5)) {
       this.chase = null;
       this.off = { x: at.x - target.x, z: at.z - target.z, y: -target.y };
       if (Math.hypot(this.off.x, this.off.z) > NEAR) this.off = { x: 0, z: 0, y: 0 };
       return this.put(target, { x: target.x + this.off.x, z: target.z + this.off.z, y: target.y + this.off.y }, now, 1, target.step);
     }
-    return this.put({ ...target, move: 'run', dir: at.dir, t: chase.t, opts: undefined, ground: 0 }, { x: at.x, z: at.z, y: 0 }, now, 1, null);
+    return this.put({ ...target, move: walk ? 'walk' : 'run', dir: at.dir, t: chase.t, opts: walk ? { reach: CAT_WALK.reach } : undefined, ground: 0 }, { x: at.x, z: at.z, y: 0 }, now, 1, null);
   }
 
   private put(seen: CatSeen, at: { x: number; z: number; y: number }, now: number, alpha: number, step: CatStep | null): CatShown {

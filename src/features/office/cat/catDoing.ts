@@ -39,12 +39,30 @@ export function catDoing(now: CatNow): { feeling: CatFeeling; doing: string } {
   if (anchor?.a === 'crash' && (step.tap?.stare || step.tap?.books)) return say('excited', step.tap.books ? '책장 위에서 책을 밀어내고 있어요' : `${who(anchor.u, '나', '')}${anchor.u === me ? '를' : '을'} 빤히 보면서 물건을 밀고 있어요`);
   if (anchor?.a === 'crash' && RUNNING.has(move)) return say('excited', '우당탕탕 사고를 치고 있어요');
   if (anchor?.a === 'pet' && !asleep) return say(step.way === 'shy' ? 'aloof' : 'relaxed', step.way === 'shy' ? '낯을 가리며 살피고 있어요' : who(anchor.u, '내 손길을 받고 있어요', '의 손길을 받고 있어요'));
-  if (step.way === 'proud') return say('aloof', '새침하게 돌아앉아 있어요');
+  if (anchor?.a === 'bury' && step.way === 'sniff') return say('aloof', '이상한 냄새를 킁킁 맡고 있어요');
+  if (move === 'stink') return say('aloof', '방구 냄새에 그대로 굳어 버렸어요');
+  if (move === 'dig') return say('aloof', `${anchor ? who(anchor.u, '내', '의') : '누군가의'} 방구를 열심히 묻고 있어요`);
+  if (anchor?.a === 'seat' && !step.spot) return say('excited', `${who(anchor.u, '내', '')} 의자를 노리고 있어요`);
+  if (anchor?.a === 'seat' && anchor.m && (step.to || move === 'gaze')) return say('aloof', who(anchor.u, '나에게 의자를 비켜 주고 빤히 보고 있어요', '에게 의자를 비켜 주고 빤히 보고 있어요'));
+
+  const { spot } = step, at = placeOf(now);
+  // 러닝머신: 뛰고, 실려 나가고, 굴러떨어지고, 원래 내리려던 척한다. 누가 쓰고 있으면 뒤에서 구경한다.
+  if (spot?.kind === 'belt' && move !== 'wiggle' && move !== 'leap') {
+    if (seen.y === 0 && move === 'gaze') return say('bored', '러닝머신 하는 사람을 구경하고 있어요');
+    return say('excited', move === 'belly' || move === 'dizzy' ? '러닝머신에서 굴러떨어졌어요' : step.to ? '러닝머신에 실려 뒤로 밀려나고 있어요' : '러닝머신에서 뛰고 있어요');
+  }
+  if (step.way === 'proud') return say('aloof', spot?.kind === 'mill' ? '원래 내리려던 참이었던 척하고 있어요' : spot?.kind === 'cold' ? '배고프지 않은 척하고 있어요' : '새침하게 돌아앉아 있어요');
 
   if (step.tap && step.tap.desk) return say('excited', '책상 위에서 물건을 툭툭 치고 있어요');
   if (step.bird) return say('excited', '테라스에서 새를 노리고 있어요');
-  const { spot } = step, at = placeOf(now);
+  if (step.type !== undefined) return say('excited', `${at}에 드러누워 뭔가 치고 있어요`);
+  if (spot?.kind === 'box' && step.path) return say('excited', '상자를 뒤집어쓰고 살금살금 걷고 있어요');
+  if (step.tuck) return say('excited', step.tuck === 'lid' ? '상자 안에 숨어서 없는 척하고 있어요' : '상자에서 눈만 내놓고 있어요');
   if (asleep) return say('sleepy', `${at}에서 자고 있어요`);
+  if (spot?.kind === 'sun' && step.path) return say('sleepy', '볕을 따라 자리를 옮기고 있어요');
+  if (spot?.kind === 'cold' && move === 'gaze') return say('bored', '냉장고 앞에서 밥 달라고 울고 있어요');
+  if (spot?.kind === 'chair' && move === 'gaze') return say('aloof', `${at}를 차지하고 앉아 있어요`);
+  if (spot?.kind === 'mill' && move === 'gaze') return say('bored', '러닝머신을 빤히 보고 있어요');
   if (spot?.kind === 'tank' && move === 'swat') return say('excited', '수족관 유리를 툭 쳤어요');
   if (step.watch === 'tank') return say('relaxed', '수족관 앞에서 물고기를 보고 있어요');
   if (step.watch === 'deck') return say('relaxed', '테라스에서 구경하고 있어요');
@@ -76,7 +94,8 @@ const josa = (word: string): string => { const at = word.charCodeAt(word.length 
 function placeOf({ seen, land, me, nameOf, roomOf }: CatNow): string {
   const { spot } = seen.step, room = roomOf(seen.x, seen.z);
   if (!spot || spot.kind === 'floor') return room || '바닥';
-  const owner = spot.kind === 'desk' ? land.desks.find((desk) => desk.id === spot.prop)?.owner : null;
-  if (owner) return owner === me ? '내 책상 위' : `${nameOf(owner)} 님 책상 위`;
+  const chair = spot.kind === 'chair', owner = chair || spot.kind === 'desk' || spot.kind === 'keys' ? land.desks.find((desk) => (chair ? desk.chair === spot.seat : desk.id === spot.prop))?.owner : null;
+  if (owner) return `${owner === me ? '내' : `${nameOf(owner)} 님`} ${chair ? '의자' : spot.say}`;
+  if (chair) return '의자';
   return room && !spot.say.includes(room) && !spot.say.startsWith('테라스') && spot.kind !== 'tank' ? `${room} ${spot.say}` : spot.say;
 }

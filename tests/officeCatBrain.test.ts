@@ -3,8 +3,11 @@ import test from 'node:test';
 import type { OfficeCatAnchor, OfficeCatStage } from '../src/shared/officeCat.ts';
 import { catFar } from '../src/features/office/cat/catDice.ts';
 import { catDayOf, catMood, catSlotStart, catTaps } from '../src/features/office/cat/catDay.ts';
-import { CAT_BIG_GAP, CAT_MESS } from '../src/features/office/cat/catOften.ts';
-import { CatNet } from './helpers/officeCatWorld.ts';
+import { buildCatLand } from '../src/features/office/cat/catLand.ts';
+import { CAT_BIG_GAP, CAT_BURY, CAT_MESS, CAT_STEAL } from '../src/features/office/cat/catOften.ts';
+import type { CatPlan } from '../src/features/office/cat/catPlan.ts';
+import { officeSameRoom } from '../src/features/office/domain/officeGrid.ts';
+import { catOffice, CatNet } from './helpers/officeCatWorld.ts';
 import type { CatPc } from './helpers/officeCatWorld.ts';
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -32,6 +35,7 @@ function busy(net: CatNet, much = 1): void {
       const cat = pc.brain.seen(net.clock + pc.skew);
       if (cat) { stand(pc, cat.x + 0.5, cat.z); if (dice() < 0.25) pc.brain.lift(); else pc.brain.pet(); }
     } else if (roll > 0.99995) for (const one of net.pcs) if (one.on) one.brain.callBy(pc.u);
+    if (dice() < 0.0004 * much) pc.brain.smell({ x: pc.self.x, z: pc.self.z });
     if (dice() < 0.003) pc.self.active = i % 2 === 0;
     if (pc.brain.holding() && dice() < 0.01) pc.brain.putDown({ x: pc.self.x + 0.4, z: pc.self.z });
     if (pc.brain.gift() && dice() < 0.02) pc.brain.takeGift();
@@ -66,15 +70,20 @@ test('소식의 수: 혼자 보면 0, 여섯이 보기만 하면 조절판 보�
 test('책상 물건: 한 PC 만 알리고, 모두의 바닥이 같고, 고양이 몫은 열둘에서 멈춘다', async () => {
   const net = new CatNet({ seed: 6, start: at(10), exact: true, tune: [4, 0, 0, 0] });
   for (const pc of net.pcs) pc.bond.stage = 1;
-  await net.run(2 * HOUR);
+  let junk = 0;
+  await net.run(2 * HOUR, (now) => {
+    if (now.clock % 5000 >= 100) return;
+    const [first, ...rest] = now.pcs.map((pc) => pc.brain.litter.seen(now.clock).map((one) => one.fall.id).join());
+    for (const one of rest) assert.equal(one, first, '잡동사니도 모두에게 같다');
+    if (first) junk++;
+  });
   const drops = net.sent.filter((one) => one.deed.a === 'drop'), seeds = drops.map((one) => (one.deed as { r: number }).r);
   assert.ok(drops.length > 2); assert.equal(new Set(seeds).size, seeds.length, '같은 툭툭을 두 PC 가 알리지 않는다');
   const floors = net.pcs.map((pc) => [...pc.floor.entries()].map(([key, one]) => `${key}@${one.at.x},${one.at.z}`).sort());
   for (const floor of floors) assert.deepEqual(floor, floors[0]);
   assert.equal(floors[0].length, CAT_MESS.cat);
   assert.equal(net.server.loose.size, CAT_MESS.cat);
-  assert.ok(net.pcs[0].brain.litter.seen(net.clock).length > 0, '모자란 만큼은 잡동사니다');
-  assert.deepEqual(net.pcs[0].brain.litter.seen(net.clock).map((one) => one.fall.id), net.pcs[3].brain.litter.seen(net.clock).map((one) => one.fall.id), '잡동사니도 모두에게 같다');
+  assert.ok(junk > 0, '모자란 만큼은 잡동사니다');
   // Pressed back to where they belong: everywhere, and on the server.
   net.pcs[2].brain.tidy([...net.pcs[2].floor.values()].map((one) => one.of));
   await net.run(2000);
@@ -282,6 +291,112 @@ test('이름 부르기: 귀는 모두의 화면에서, 오는 것은 하트 셋�
   await net.run(16_000);
   const seen = net.pcs[5].brain.seen(net.clock);
   assert.ok(seen && catFar(seen.x, seen.z, me.self.x, me.self.z) < 1.6, `곁에 와 있다: ${seen && catFar(seen.x, seen.z, me.self.x, me.self.z).toFixed(1)}`);
+});
+
+/** Until the cat is awake on the floor, with nothing begun by anyone. */
+const awake = async (net: CatNet) => {
+  const { brain } = net.pcs[0], ready = () => { const seen = brain.seen(net.clock); return !!seen && seen.y === 0 && !brain.asleep(net.clock) && !brain.liftBar() && !seen.step.path; };
+  for (let i = 0; i < 2000 && !ready(); i++) await net.run(1000);
+  assert.ok(ready());
+};
+/** Something only this person's own computer may begin, while everything else it does by itself stays off. */
+const once = (pc: CatPc, what: () => void) => { pc.self.ready = true; what(); pc.self.ready = false; };
+
+test('방구 묻기: 여섯 칸 안에 깨어 있던 고양이가 와서 냄새를 맡고 굳었다가 묻는다 — 모두의 화면에서 똑같이', async () => {
+  const net = new CatNet({ seed: 24, start: at(9), exact: true, tune: [0, 0, 0, 0] }), [me, other] = net.pcs, { land } = net;
+  still(net);
+  await awake(net);
+  const cat = me.brain.seen(net.clock) as { x: number; z: number }, floor = land.by.floor.filter((spot) => officeSameRoom(land.grid, spot, cat) && catFar(spot.x, spot.z, cat.x, cat.z) > 2.5);
+  const near = floor.find((spot) => catFar(spot.x, spot.z, cat.x, cat.z) < 5), far = land.by.floor.find((spot) => catFar(spot.x, spot.z, cat.x, cat.z) > CAT_BURY.reach + 0.5);
+  assert.ok(near && far);
+  once(me, () => me.brain.smell(far));
+  assert.equal(net.count('bury'), 0, '멀면 못 맡는다');
+  me.brain.smell(near);
+  assert.equal(net.count('bury'), 0, '막 켠 PC 는 아직 아무것도 하지 않는다');
+  once(me, () => me.brain.smell(near));
+  assert.equal(net.count('bury'), 1);
+  assert.deepEqual(anchors(net, 'bury')[0].deed.to, [near.x, near.z]);
+  await net.run(700);
+  once(other, () => other.brain.smell(near));
+  assert.equal(net.count('bury'), 1, '묻는 중에는 또 부르지 않는다');
+  const moves = (pc: CatPc) => (pc.brain.plan(net.clock) as CatPlan).steps.map((step) => `${step.move}/${step.way ?? ''}`);
+  for (const pc of net.pcs) assert.deepEqual(moves(pc), moves(me));
+  const order = moves(me), sniff = order.indexOf('stand/sniff');
+  assert.deepEqual(order.slice(sniff, sniff + 4), ['stand/sniff', 'stink/', 'dig/', 'stand/sniff']);
+  const dig = (other.brain.plan(net.clock) as CatPlan).steps.find((step) => step.move === 'dig');
+  assert.ok(dig && catFar(dig.x, dig.z, near.x, near.z) < 1.5, '그 자리의 바로 곁이다');
+  assert.ok(net.apart() < 0.05);
+  await net.run(20_000);
+  const play = me.brain.playing(net.clock);
+  assert.ok(play && net.clock >= play.busy, '다 묻고 제 할 일로 돌아갔다');
+  if (!me.brain.asleep(net.clock)) { const seen = me.brain.seen(net.clock) as { x: number; z: number }; once(me, () => me.brain.smell({ x: seen.x + 0.5, z: seen.z })); assert.equal(net.count('bury'), 1, '막 묻었으면 못 들은 척한다'); }
+});
+
+test('방구 묻기: 자고 있거나 누가 안고 있으면 오지 않는다', async () => {
+  const night = new CatNet({ seed: 25, start: at(3), exact: true }), [me] = night.pcs;
+  still(night);
+  let guard = 0;
+  while (!me.brain.asleep(night.clock) && guard++ < 400) await night.run(5000);
+  const asleep = me.brain.seen(night.clock) as { x: number; z: number };
+  once(me, () => me.brain.smell({ x: asleep.x + 1, z: asleep.z }));
+  assert.equal(night.count('bury'), 0);
+  const day = new CatNet({ seed: 26, start: at(9), exact: true }), [a, b] = day.pcs;
+  still(day);
+  await low(day);
+  a.bond.stage = 5;
+  a.brain.lift();
+  await day.run(1000);
+  for (const pc of [a, b]) once(pc, () => pc.brain.smell({ x: a.self.x + 1, z: a.self.z }));
+  assert.equal(day.count('bury'), 0);
+});
+
+test('자리 뺏기: 제 자리에서 멀어지면 가끔 그 의자를 차지하고, 돌아와 앉으면 의자에서 곧장 책상 위로 비켜 준다', async () => {
+  const chair = 'chair-n0', net = new CatNet({ seed: 27, start: at(10), exact: true, tune: [0, 0, 0, 0] }), [me, other] = net.pcs, seat = net.land.seats.find((one) => one.id === chair) as { x: number; z: number };
+  still(net);
+  // The same luck for what it does by itself: only the chair is left to it.
+  const leave = async (pc: CatPc) => { sitOn(net, pc, chair); pc.self.ready = true; await net.run(400); stand(pc, 9.5, 8.5); await net.run(400); pc.self.ready = false; };
+  me.notes.set('greet', String(net.clock)); me.bond.given = true;
+  let tries = 0;
+  while (net.count('seat') === 0 && tries++ < 60) { await awake(net); await leave(me); }
+  assert.equal(net.count('seat'), 1, `${tries}번 일어나는 동안`);
+  assert.deepEqual([anchors(net, 'seat')[0].deed.p, anchors(net, 'seat')[0].deed.m], [chair, undefined]);
+  let guard = 0;
+  while (guard++ < 40 && catFar(other.brain.seen(net.clock)?.x ?? 0, other.brain.seen(net.clock)?.z ?? 0, seat.x, seat.z) > 0.3) await net.run(1000);
+  await net.run(2000);
+  for (const pc of net.pcs) { const seen = pc.brain.seen(net.clock); assert.ok(seen && seen.y > 0.4 && catFar(seen.x, seen.z, seat.x, seat.z) < 0.3, '의자 위에 있다'); }
+  // Somebody else sits down there first: it waits on the floor beside it.
+  Object.assign(other.self, { seat: chair });
+  for (const pc of net.pcs) assert.equal(pc.brain.seen(net.clock)?.y, 0);
+  Object.assign(other.self, { seat: null });
+
+  sitOn(net, me, chair); me.self.ready = true;
+  await net.run(500);
+  me.self.ready = false;
+  assert.equal(anchors(net, 'seat')[1]?.deed.m, 1);
+  const { steps } = net.pcs[4].brain.plan(net.clock) as CatPlan, [hop, look] = steps;
+  assert.ok(hop.to && hop.y > 0.4 && hop.to.y > 0.7, '바닥을 거치지 않는다'); assert.equal(look.move, 'gaze'); assert.equal(look.spot?.prop, 'desk-n0');
+  await net.run(3000);
+  for (const pc of net.pcs) assert.ok((pc.brain.seen(net.clock)?.y ?? 0) > 0.7, '책상 위다');
+  assert.ok(net.apart() < 0.05);
+
+  // One theft in twenty minutes, however often I get up.
+  const stolen = anchors(net, 'seat')[0].at;
+  while (net.clock < stolen + CAT_STEAL.gap - 5000) { await awake(net); if (net.clock < stolen + CAT_STEAL.gap - 5000) await leave(me); await net.run(20_000); }
+  assert.equal(net.count('seat'), 2);
+});
+
+test('자리 뺏기: 장난을 받지 않는 사람의 자리 · 누가 앉은 자리는 건드리지 않고, 가까이 있으면 넘보지 않는다', async () => {
+  const chair = 'chair-n0', tries = async (change: (net: CatNet) => void, away: readonly [number, number]) => {
+    const net = new CatNet({ seed: 28, start: at(10), exact: true, tune: [0, 0, 0, 0] }), [me] = net.pcs;
+    still(net); me.notes.set('greet', String(net.clock)); me.bond.given = true;
+    change(net);
+    for (let i = 0; i < 30; i++) { await awake(net); sitOn(net, me, chair); me.self.ready = true; await net.run(400); stand(me, ...away); await net.run(400); me.self.ready = false; }
+    return net.count('seat');
+  };
+  assert.equal(await tries((net) => { const land = buildCatLand(catOffice(), new Set(['user-a'])); for (const pc of net.pcs) pc.brain.setLand(land, () => 'sun'); }, [9.5, 8.5]), 0, '장난 받지 않기');
+  assert.equal(await tries((net) => { Object.assign(net.pcs[3].self, { seat: chair }); }, [9.5, 8.5]), 0, '누가 앉아 있다');
+  assert.equal(await tries(() => undefined, [4.5, 2.5]), 0, '네 칸이 안 된다');
+  assert.ok(await tries(() => undefined, [9.5, 8.5]) > 0);
 });
 
 test('조절판: 주인의 것만 받고, 다음 칸부터 모든 PC 가 같은 시간표다', async () => {
