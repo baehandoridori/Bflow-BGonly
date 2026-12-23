@@ -17,12 +17,14 @@ export type OfficeTimelineKind = OfficeAnimationKind | 'future';
 
 const inside = ({ from, to }: OfficePicked, at: number) => at >= Math.min(from, to) && at <= Math.max(from, to);
 
-export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, onMove }: {
+export function OfficeTimeline({ kinds, current, picked, label, begins = false, onSeek, onPick, onMove }: {
   kinds: readonly OfficeTimelineKind[];
   current: number;
   picked: OfficePicked | null;
   /** 지금 칸을 읽어 주는 말. */
   label: string;
+  /** 누르거나 움직여서 시작하는 행동이다: 첫 칸에 그 순간의 표시를 단다. */
+  begins?: boolean;
   onSeek: (frame: number) => void;
   /** 고른 칸이 바뀌었다. at: 보는 칸. */
   onPick: (picked: OfficePicked, at: number) => void;
@@ -80,7 +82,7 @@ export function OfficeTimeline({ kinds, current, picked, label, onSeek, onPick, 
   return (
     <div className="office-anim-track" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel}>
       <div className="office-anim-ruler" aria-hidden>{[0, 1, 2, 3, 4].map((n) => <span key={n}>{n}초</span>)}</div>
-      <div ref={frames} className="office-anim-frames" aria-hidden data-carrying={carry !== 0 || undefined}>
+      <div ref={frames} className="office-anim-frames" aria-hidden data-carrying={carry !== 0 || undefined} data-begins={begins || undefined}>
         {kinds.map((kind, at) => (
           <i key={at} data-kind={kind} data-current={current === at || undefined}
             data-picked={(picked && inside(picked, at)) || undefined} data-landing={landing.has(at) || undefined} />

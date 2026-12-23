@@ -1094,6 +1094,16 @@ export interface ElectronAPI extends CalendarApiInputContract {
   /** 데스크톱에서만 제공. 메인이 바탕 화면에 PNG를 저장하고 클립보드에 복사한다. */
   officePhotoSave?: (png: Uint8Array) => Promise<{ name: string | null; copied: boolean }>;
   officeArtPut: (saved: import('../shared/officeArt').OfficeSavedArt, as?: string) => Promise<void>;
+  /** 내 캐릭터의 액팅(v1.187.0): 이 PC 의 조각들(옷 한 벌마다 하나). as 는 메인이 자기 세션과 견주는 값이다. */
+  officeActsAll?: (as: string) => Promise<Record<string, string>>;
+  /** 조각 하나를 적는다. null 이면 지운다. */
+  officeActsPut?: (piece: string, text: string | null, as: string) => Promise<void>;
+  /** 계정의 액팅 읽기: 내 조각 전부와 동료들의 지금 입은 것. 가진 번호를 함께 보내면 번호가 다른 것만 본문이 온다. 서버 글(2026-12-24-office-acts.sql)이 없으면 not-ready. */
+  officeActsRead?: (ask: import('../shared/officeActs').OfficeActsAsk, as: string) => Promise<OfficeAnswer<import('../shared/officeActs').OfficeActsAnswer>>;
+  /** 내 조각 하나를 계정에 저장한다(text 가 null 이면 지운다). 번호가 어긋나면 conflict. */
+  officeActsSave?: (piece: string, expected: number, text: string | null, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeActs').OfficeActsSaved>>;
+  /** 앞서 받아 이 PC 에 남긴 동료들의 것(서버에 가지 않는다). ids 는 지금 명단의 사람들 — 빠진 사람의 것은 치운다. */
+  officeActsSeen?: (ids: string[], as: string) => Promise<Record<string, import('../shared/officeActs').OfficeActsPage>>;
   /** 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일(1번 = 기존 공유 화이트보드 파일). 저장한 것이 없으면 null. */
   officeBoardRead: (board: number) => Promise<unknown | null>;
   officeBoardWrite: (board: number, data: import('./whiteboard').WhiteboardData) => Promise<void>;
@@ -1153,6 +1163,17 @@ export interface ElectronAPI extends CalendarApiInputContract {
    */
   officeKitRead?: (have: import('../shared/officeKit').OfficeKitHave, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitPage>>;
   officeKitSave?: (part: import('../shared/officeKit').OfficeKitPart, expected: number, text: string, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeKit').OfficeKitSaved>>;
+  /**
+   * 사무실 고양이의 기억(v1.186.0, 서버 글 2026-12-23-office-cat.sql). 모양은 src/shared/officeCat.ts. 이 서버 글이 없는 서버면 not-ready — 고양이는 기억 없이 산다.
+   * 읽기: 나와의 사이 · 요즘 제일 좋아하는 사람 셋 · 오늘의 우당탕탕 · 조절판 · 서버의 지금.
+   */
+  officeCatRead?: (as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatRead>>;
+  /** 지난번에 알린 뒤로 한 일의 수를 더한다(각 100 까지 — 하루 한도는 서버가 조용히 자른다). 답은 더한 뒤의 내 줄. */
+  officeCatAdd?: (done: import('../shared/officeCat').OfficeCatDone, as: string) => Promise<OfficeAnswer<import('../shared/officeCat').OfficeCatMe>>;
+  /** 고양이가 떨어뜨린(ax · az) 책상 물건과 제자리로 돌린(없음) 것을 적는다. 우당탕탕일 때만 번호와 개수를 싣는다 — 답의 ok 가 false 면 받아 주지 않은 것이다(아무것도 적히지 않았다). */
+  officeCatMess?: (rows: import('../shared/officeCat').OfficeCatMessRow[], index: number | null, count: number | null, as: string) => Promise<OfficeAnswer<{ ok: boolean; n: number }>>;
+  /** 조절판의 네 숫자. 사무실의 주인만 바꾼다. */
+  officeCatTune?: (tune: import('../shared/officeCat').OfficeCatTune, as: string) => Promise<OfficeAnswer<{ ok: true; tune: import('../shared/officeCat').OfficeCatTune }>>;
   /** 맞춤 표(이 PC 의 office-sync 파일). 받은 값은 readOfficeSyncFile 로 읽는다. */
   officeSyncFileGet?: (as: string) => Promise<unknown>;
   officeSyncFilePut?: (file: OfficeSyncFile, as: string) => Promise<void>;

@@ -228,7 +228,7 @@ test('마이그레이션은 새것을 더하기만 한다: 지우는 문장이 �
   for (const [name, args] of Object.entries(WRAPPERS)) assert.ok(head.includes(`DROP FUNCTION IF EXISTS public.${name}(${args});`), name);
   assert.ok(head.includes('DROP FUNCTION IF EXISTS public.office_notes_notify_change();'));
   // 검토한 사무실 변경만 허용한다. 포스트잇 만료 해제는 officeStickyRetentionDatabase.test.ts에서 따로 확인한다.
-  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)).sort(), ['2026-12-11-office-notes.sql', '2026-12-14-office-live-off.sql', '2026-12-14-office-together.sql', '2026-12-15-office-desk-fine.sql', '2026-12-15-office-titles.sql', '2026-12-16-office-desk-fun.sql', '2026-12-17-office-doodle-fine.sql', '2026-12-17-office-sticky-place.sql', '2026-12-18-office-guest-art.sql', '2026-12-19-office-sticky-retention.sql', '2026-12-20-office-kit.sql', '2026-12-20-office-noprank.sql', '2026-12-21-office-aquarium.sql']);
+  assert.deepEqual(readdirSync('DEVLOG/migrations').filter((name) => /office/i.test(name)).sort(), ['2026-12-11-office-notes.sql', '2026-12-14-office-live-off.sql', '2026-12-14-office-together.sql', '2026-12-15-office-desk-fine.sql', '2026-12-15-office-titles.sql', '2026-12-16-office-desk-fun.sql', '2026-12-17-office-doodle-fine.sql', '2026-12-17-office-sticky-place.sql', '2026-12-18-office-guest-art.sql', '2026-12-19-office-sticky-retention.sql', '2026-12-20-office-kit.sql', '2026-12-20-office-noprank.sql', '2026-12-21-office-aquarium.sql', '2026-12-23-office-cat.sql', '2026-12-24-office-acts.sql']);
 });
 
 test('확인용 SQL: 한 묶음 · ROLLBACK · anon 직접 접근 거부 · 권한 표', () => {

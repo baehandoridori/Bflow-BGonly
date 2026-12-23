@@ -93,6 +93,12 @@ export class OfficeTankGlass {
     });
   }
 
+  /** n 번째로 고른 물고기가 지금 유리 너머 어디에 있나(고양이가 눈으로 좇는다): 가로 · 앞으로 -1~1, 높이는 0(바닥)~1(수면). 빈 수조면 null. */
+  swimmer(n: number): { x: number; z: number; up: number } | null {
+    const p = this.school[n % Math.max(1, this.school.length)];
+    return p ? { x: p.x, z: p.z, up: 1 - p.y / this.base.front.h } : null;
+  }
+
   paint(nowMs: number) {
     const {front, side} = this.result;
     front.data.set(this.base.front.data);

@@ -1,15 +1,15 @@
 /**
- * 내 캐릭터 보관 넷(옷장 · 동작 · 시선 · 기록)의 '이 PC 의 것'을 계정 맞추기(domain/officeKitSync.ts)가 읽고 바꾸는 길.
+ * 내 캐릭터 보관 셋(옷장 · 시선 · 기록)의 '이 PC 의 것'을 계정 맞추기(domain/officeKitSync.ts)가 읽고 바꾸는 길.
  * 저장소의 열쇠와 읽기는 각 보관의 것을 그대로 쓰고(열쇠를 옮기지 않는다 — 지금 있는 것이 사라진다), 바꿀 때는 그 보관을 거쳐 화면도 따라온다.
  *
- * replace 는 '지금 글을 보고 바꾸기'다: change 가 지금 글을 받아 새 글(또는 false — 그사이 바뀌었으니 그만둔다)을 돌려준다. 시선 · 동작 · 옷장은
+ * 동작(motion)은 v1.187.0 부터 여기에 없다 — 옷마다 한 벌씩 따로 맞춘다(domain/officeActsSync.ts). 서버에 남은 옛 글은 옛 앱의 것이라 고치지 않는다.
+ *
+ * replace 는 '지금 글을 보고 바꾸기'다: change 가 지금 글을 받아 새 글(또는 false — 그사이 바뀌었으니 그만둔다)을 돌려준다. 시선 · 옷장은
  * 읽고 쓰는 사이에 다른 일이 끼지 않고(한 번에 도는 코드), 기록은 묶음을 합치는 일과 같은 잠금 안에서 한다.
  */
 import type { OfficeKitPart } from '../../../shared/officeKit.ts';
 import { decodeOfficeEyes, eyeStore, officeEyesKey } from './eyeStore.ts';
 import type { EyeStore } from './eyeStore.ts';
-import { decodeOfficeAnimation, officeAnimation, officeAnimationKey } from './officeAnimation.ts';
-import type { OfficeAnimationStore } from './officeAnimation.ts';
 import { officeKitEditedAt, officeKitSetEdited } from './officeKitEdits.ts';
 import { officeClosetRead } from './officeKitMerge.ts';
 import { officeRecordsReplace, officeRecordsText } from './officeRecords.ts';
@@ -46,15 +46,14 @@ type LocalStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' |
 export interface OfficeKitLocalOptions {
   storage?: LocalStorage;
   eyes?: Pick<EyeStore, 'unsaved' | 'adopt'>;
-  motion?: Pick<OfficeAnimationStore, 'unsaved' | 'adopt'>;
   /** 기록의 잠금(null 이면 잠그지 않고 바로). 주지 않으면 창의 것. */
   locks?: OfficeRecordLocks | null;
   /** 바꿨다는 알림. 주지 않으면 창의 이벤트. */
   tell?: (part: OfficeKitPart) => void;
 }
 
-export function officeKitLocal(account: string, options: OfficeKitLocalOptions = {}): Record<OfficeKitPart, OfficeKitLocalPart> {
-  const storage = options.storage ?? window.localStorage, eyes = options.eyes ?? eyeStore, motion = options.motion ?? officeAnimation;
+export function officeKitLocal(account: string, options: OfficeKitLocalOptions = {}): Record<Exclude<OfficeKitPart, 'motion'>, OfficeKitLocalPart> {
+  const storage = options.storage ?? window.localStorage, eyes = options.eyes ?? eyeStore;
   const tell = options.tell ?? ((part: OfficeKitPart) => {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(OFFICE_KIT_LOCAL_EVENT, { detail: { part, account } }));
   });
@@ -83,11 +82,9 @@ export function officeKitLocal(account: string, options: OfficeKitLocalOptions =
   const never = { editedAt: () => null, setEditedAt: () => undefined };
 
   const eyesRead = () => (eyes.unsaved(account) ? undefined : raw(officeEyesKey(account), (text) => decodeOfficeEyes(text)));
-  const motionRead = () => (motion.unsaved(account) ? undefined : raw(officeAnimationKey(account), (text) => decodeOfficeAnimation(text)));
   const closetRead = () => raw(officeClosetKey(account), officeClosetRead);
   return {
     eyes: { read: async () => eyesRead(), replace: swap(eyesRead, (text) => eyes.adopt(account, text), 'eyes'), ...times(officeEyesKey(account)) },
-    motion: { read: async () => motionRead(), replace: swap(motionRead, (text) => motion.adopt(account, text), 'motion'), ...times(officeAnimationKey(account)) },
     closet: {
       read: async () => closetRead(),
       replace: swap(closetRead, (text) => {

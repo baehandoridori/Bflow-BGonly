@@ -8,8 +8,11 @@
  * 던지지 않고 OfficeAnswer 로 답한다. 빈 message 는 '화면에 보일 것이 없는 실패'다. 토큰과 방 이름은 어느 답에도 실리지 않고 로그에도 남지 않는다.
  */
 import { ipcMain } from 'electron';
+import { readOfficeActsAsk, type OfficeActsAnswer, type OfficeActsPage } from '../src/shared/officeActs';
 import { officeKoreanDay } from '../src/shared/officeLive';
 import { OFFICE_ACCESS_CLOSED, type OfficeAccess, type OfficeAccessAnswer, type OfficeAnswer, type OfficeSyncAnswer } from '../src/shared/officeTogether';
+import { officeActsUnpackPage } from './officeActsPacked';
+import type { OfficeActsSeenStore } from './officeActsSeen';
 import {
   OFFICE_SERVER_SAYS, OFFICE_SYNC_LANE, createOfficeServerStore, isOfficeNo, officeNo,
   type OfficeAsker, type OfficeNo, type OfficeServerRpcClient, type OfficeServerSessionResolver,
@@ -262,6 +265,8 @@ export interface OfficeServerIpcDependencies {
   /** 요청 문의 하루 수를 파일로 잇는 자리(officeUsageFile.ts 의 gate). */
   load?: () => OfficeRequestDay | null;
   save?: (count: OfficeRequestDay) => void;
+  /** 받은 동료들의 액팅을 이 PC 에 남기는 자리(officeActsSeen.ts). 없으면 열 때마다 다시 받는다. */
+  actsSeen?: OfficeActsSeenStore;
   /** 테스트가 Electron 과 DB 없이 돌 수 있게 넣는 자리. */
   ipc?: { handle(channel: string, handler: (_event: unknown, ...args: unknown[]) => Promise<unknown>): void };
   client?: OfficeServerRpcClient;
@@ -372,8 +377,33 @@ export function registerOfficeServerIpc(deps: OfficeServerIpcDependencies) {
   ipc.handle('office-chat:send', async (_event, clientId, body, as, epoch) => call({ epoch, claim: { as }, write: true }, (me) => store.chatSend(me, clientId, body), asIs));
   ipc.handle('office-chat:read', async (_event, after, as, epoch) => call({ epoch, claim: { as }, write: false }, (me) => store.chatRead(me, after), asIs));
   // 내 캐릭터 보관(v1.170.0 — 옷장 · 동작 · 시선 · 기록). 자기 것만이다. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  // 액팅의 보관(v1.187.0): 저장은 내 것만, 읽기는 내 것 전부와 동료의 지금 입은 것. 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later).
+  // 동료의 것은 줄인 글 그대로 이 PC 에 남기고 화면에는 풀어서 준다. 토큰도, 줄인 글도 화면으로 가지 않는다.
+  ipc.handle('office-acts:read', async (_event, ask, as, epoch) => {
+    const got = await call({ epoch, claim: { as }, write: false, later: true }, (me) => store.actsRead(me, ask), asIs);
+    if (isOfficeNo(got)) return got;
+    const { mine, others } = got.value, asked = Object.keys(readOfficeActsAsk(ask).others);
+    if (asked.length) void deps.actsSeen?.learn(as as string, asked, others);
+    const answer: OfficeActsAnswer = { mine: mine && await officeActsUnpackPage(mine), others: {} };
+    for (const [id, page] of Object.entries(others)) answer.others[id] = await officeActsUnpackPage(page);
+    return { ok: true, value: answer };
+  });
+  ipc.handle('office-acts:save', async (_event, piece, expected, text, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.actsSave(me, piece, expected, text, at), asIs));
+  // 앞서 받아 둔 동료들의 것(서버에 가지 않는다). ids: 지금 명단의 사람들 — 빠진 사람의 것은 이때 치운다.
+  ipc.handle('office-acts:seen', async (_event, ids, as, epoch): Promise<Record<string, OfficeActsPage>> => {
+    const from = enter(epoch), out: Record<string, OfficeActsPage> = {};
+    if (isOfficeNo(from) || as !== from.userId || !deps.actsSeen) return out;
+    const keep = Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+    for (const [id, page] of Object.entries(await deps.actsSeen.all(from.userId, keep))) out[id] = await officeActsUnpackPage(page);
+    return moved(from) ? {} : out;
+  });
   ipc.handle('office-kit:read', async (_event, have, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.kitRead(me, have), asIs));
   ipc.handle('office-kit:save', async (_event, part, expected, text, at, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.kitSave(me, part, expected, text, at), asIs));
+  // 사무실 고양이의 기억(v1.186.0 — 사이 · 어지른 물건 · 조절판). 이 서버 글이 없는 서버면 not-ready 이고, 그것으로 사무실을 닫지 않는다(later) — 고양이는 기억 없이 산다.
+  ipc.handle('office-cat:read', async (_event, as, epoch) => call({ epoch, claim: { as }, write: false, later: true }, (me) => store.catRead(me), asIs));
+  ipc.handle('office-cat:add', async (_event, done, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catAdd(me, done), asIs));
+  ipc.handle('office-cat:mess', async (_event, rows, index, count, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catMess(me, rows, index, count), asIs));
+  ipc.handle('office-cat:tune', async (_event, tune, as, epoch) => call({ epoch, claim: { as }, write: true, later: true }, (me) => store.catTune(me, tune), asIs));
 
   return {
     /** 서버가 '출입이 바뀌었을 수 있다'고 했거나 실시간이 다시 붙었다. */

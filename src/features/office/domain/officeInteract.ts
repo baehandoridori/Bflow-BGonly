@@ -3,15 +3,17 @@
  *
  * F 의 순서(설계 5.3). 무엇을 할지와 화면 아래의 한 줄은 모두 여기의 officeFAction · officeFPrompt 하나가 정한다 — 무대가 따로 F 를 먼저
  * 가로채지 않는다(v1.165.0~v1.168.0 의 의자 끌기 · 보드게임 테이블 · 운동 기구 · 사이렌이 그랬다). 새 놀이는 있던 일을 가리지 않게 그 사이에 끼운다:
- *  1. 열려 있는 것 닫기 · 들림(내려오기 · 손 놓기) · 든 것(던지기 · 든 물건은 제자리 곁이면 제자리에 두기)
+ *  1. 열려 있는 것 닫기 · 들림(내려오기 · 손 놓기) · 든 것(던지기 · 든 물건은 제자리 곁이면 제자리에 두기 · 안은 고양이는 내려놓기)
  *  2. 하던 일: 의자를 끄는 중이면 밀기(towing), 운동 기구 위면 그 기구의 일(exercising — 운동 끝내기, 올라서기를 확인받는 중이면 그만두기)
  *  3. 앉아 있으면 내 자리 화면 또는 일어나기
  *  4. 보드 보기 · 다른 공간으로 가는 문 · 창문과 테라스 문 여닫기
  *  5. 내 의자에 남이 앉아 있으면 서서 내 자리 화면
- *  6. 사람 → 7. 바닥의 물건 집기 → 8. 내 자리에 앉기 → 9. 보드게임 테이블에 앉기 → 10. 비어 있는 운동 기구 타기 → 11. 소파 · 스툴에 앉기
- *  12. 걸어서 넘는 문 → 13. 남의 책상 보기 · 동료의 의자 끌기 → 14. 맨 끝, 빨간 사이렌 울리기
+ *  6. 사람 → 7. 바닥의 물건 집기 → 8. 내 자리에 앉기 → 9. 고양이 → 10. 보드게임 테이블에 앉기 → 11. 비어 있는 운동 기구 타기 → 12. 소파 · 스툴에 앉기
+ *  13. 걸어서 넘는 문 → 14. 남의 책상 보기 · 동료의 의자 끌기 → 15. 맨 끝, 빨간 사이렌 울리기
+ * - 고양이(9)는 바로 앞에 두고 보고 있을 때만 닿는다(cat/render/OfficeCat.ts 의 reach). 짧게 누르면 쓰다듬고 꾹 누르면 안는다 — 어느 쪽인지는
+ *   키를 떼거나 0.45초가 지날 때 정해진다. 소파 위 · 남의 책상 위의 고양이도 앉기 · 책상 보기보다 먼저다.
  * - 남이 쓰고 있는 운동 기구는 F 를 잡지 않는다: 그 위의 사람이 닿으면 인사가 되고, 달리 할 일이 없으면 'OO 사용 중'만 알린다.
- * - 일하는 동료의 곁에서는 의자다(13): F 가 닿는 사람(person)이 바로 F 가 닿는 의자(chair)에 앉아 있는 그 동료면 그 사람은 사람으로 치지 않는다 —
+ * - 일하는 동료의 곁에서는 의자다(14): F 가 닿는 사람(person)이 바로 F 가 닿는 의자(chair)에 앉아 있는 그 동료면 그 사람은 사람으로 치지 않는다 —
  *   앉은 사람에게 할 일은 인사뿐이고, 사람을 먼저 잡으면 그 의자를 끌 자리가 없다(v1.168.0 도 의자였다). 인사는 그 사람을 눌러서 한다.
  *   의자를 끌 수 없는 때(놀이가 꺼졌다 · 그 의자를 잡을 수 없다)에는 앉은 동료도 사람이다(6 — 인사). 앱만 켜 둔 동료의 의자도 곁에서 끈다.
  * - 남의 책상과 동료의 의자가 둘 다 닿으면 보고 있는 쪽이다(spotFace): 그 책상 쪽을 보고 있으면 책상 보기, 아니면 의자 끌기.
@@ -37,6 +39,7 @@
 import { OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
 import type { OfficeFacing, OfficeWallItem, OfficeWallSide } from '../../../shared/officeLayout.ts';
 import { isOfficeBoardKind, officeBoardNumber } from '../../../shared/officeBoards.ts';
+import { OFFICE_CAT_NAME } from '../../../shared/officeCat.ts';
 import type { OfficeBoardKind } from '../../../shared/officeBoards.ts';
 import type { OfficeDeedAsk } from '../../../shared/officeDeed.ts';
 import type { OfficePlayNote } from './officePlayTypes.ts';
@@ -49,13 +52,13 @@ import { officeWallItemRun } from './officeRooms.ts';
 import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
-/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건). */
-export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options' | 'habitat';
+/** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건), cat 은 고양이 수첩. */
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options' | 'habitat' | 'cat';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
-  /** 손을 잡고 있거나(hand) 사람을 들고 있다(carry). thing 은 책상 위 물건을 들고 있다. */
-  holding: 'hand' | 'carry' | 'thing' | null;
+  /** 손을 잡고 있거나(hand) 사람을 들고 있다(carry). thing 은 책상 위 물건을 들고 있고, cat 은 고양이를 안고 있다. */
+  holding: 'hand' | 'carry' | 'thing' | 'cat' | null;
   /** 들고 있는 물건의 제자리(주인의 책상) 곁인지. */
   homeBeside?: boolean;
   /** 남이 나를 들었거나(carried) 내 손을 이끈다(led), 또는 날아가거나 누워 있다(tumble). */
@@ -104,7 +107,13 @@ export interface OfficeFState {
   chair?: string | null;
   /** 남의 책상(spot)을 마주 보는 쪽. 동료의 의자(chair)와 둘 다 닿을 때 이쪽을 보고 있으면 책상 보기다. */
   spotFace?: OfficeFacing | null;
+  /** 바로 앞의 고양이에게 F 로 할 일: 쓰다듬기만(pet — 남에게 안겨 있거나 높은 데 있다) · 꾹 누르면 안기도(hold) · 나에게 가져온 선물 받기(gift). */
+  cat?: OfficeCatReach | null;
+  /** 앞은 아니지만 곁에 와 있는, 나에게 온 고양이(찾아왔다 · 마중 나왔다 · 선물을 가져왔다). 달리 할 일이 없을 때만 F 다. */
+  catBeside?: OfficeCatReach | null;
 }
+
+export type OfficeCatReach = 'pet' | 'hold' | 'gift';
 
 export type OfficeFAction =
   | { type: 'close' }
@@ -142,7 +151,11 @@ export type OfficeFAction =
   /** 동료(id)가 앉아 있는 의자를 끈다. */
   | { type: 'chair'; id: string }
   /** 빨간 사이렌(id)을 울린다. */
-  | { type: 'siren'; id: string };
+  | { type: 'siren'; id: string }
+  /** 앞의 고양이를 쓰다듬는다(does 가 hold 면 꾹 눌러 안을 수도 있다) · 선물을 받는다. */
+  | { type: 'cat'; does: OfficeCatReach }
+  /** 안고 있는 고양이를 내려놓는다. */
+  | { type: 'catDown' };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -157,11 +170,12 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.holding === 'hand') return { type: 'release' };
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.holding === 'thing') return state.homeBeside ? { type: 'home' } : { type: 'toss' };
+  if (state.holding === 'cat') return { type: 'catDown' };
   // 하던 일이 먼저다(든 것과 같은 자리): 끌고 있는 의자는 밀고, 올라선 운동 기구에서는 내려온다.
   if (state.towing) return { type: 'push' };
   if (state.exercising) return { type: 'gymOff' };
   if (state.seated) return state.seatIsMine ? { type: 'desk' } : { type: 'stand' };
-  // 닿는 사람이 바로 그 닿는 의자에 앉아 있는 동료면 사람이 아니라 의자다(13 — v1.168.0 처럼 그 의자가 인사를 이긴다). 앉은 사람에게 할 일은
+  // 닿는 사람이 바로 그 닿는 의자에 앉아 있는 동료면 사람이 아니라 의자다(14 — v1.168.0 처럼 그 의자가 인사를 이긴다). 앉은 사람에게 할 일은
   // 인사 하나뿐이라(domain/officePlay.ts 의 acts) 사람으로 먼저 잡으면 그 의자를 끌 자리가 없다 — 바닥을 눌러 설 수 있는 자리(칸의 한가운데)에서
   // 그 의자에 닿으면(1.35칸) 손도 늘 닿는다(1.25칸).
   // 그 사람에게 하는 인사는 그 사람을 눌러서 한다(OfficeStage 의 onPlayPress).
@@ -175,6 +189,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (person && !(state.thing && state.thingFirst)) return { type: 'person', id: person };
   if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
+  if (state.cat) return { type: 'cat', does: state.cat };
   if (state.aquarium) return { type: 'aquarium', id: state.aquarium.id };
   if (state.club) return { type: 'club', id: state.club };
   if (state.gym) return { type: 'gym', id: state.gym };
@@ -184,7 +199,8 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   // 끝 쪽: 책상 곁 · 의자 곁은 늘 있는 자리라 다른 일을 가리지 않게. 둘 다 닿으면 그 책상 쪽을 보고 있을 때만 책상이다.
   if (state.spot && (!state.chair || state.facing === state.spotFace)) return { type: 'spot', id: state.spot };
   if (state.chair) return { type: 'chair', id: state.chair };
-  return state.siren ? { type: 'siren', id: state.siren } : null;
+  if (state.siren) return { type: 'siren', id: state.siren };
+  return state.catBeside ? { type: 'cat', does: state.catBeside } : null;
 }
 
 /**
@@ -266,6 +282,8 @@ export function officeFPrompt(
     case 'gym': return `F ${names.machine ?? '운동 기구'} 시작`;
     case 'chair': return `F ${names.person ?? '동료'} 님 의자 ${names.again ? '다시 잡기' : '끌기'}`;
     case 'siren': return `F ${names.machine ?? '빨간 사이렌'} 울리기`;
+    case 'cat': return action.does === 'gift' ? `F ${OFFICE_CAT_NAME}의 선물 받기` : `F ${OFFICE_CAT_NAME} 쓰다듬기${action.does === 'hold' ? ' · 꾹 누르면 안기' : ''}`;
+    case 'catDown': return 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에';
   }
 }
 

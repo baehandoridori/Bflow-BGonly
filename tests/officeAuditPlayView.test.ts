@@ -44,9 +44,9 @@ const ui = { exports: {} as {
 new Function('require', 'module', 'exports', result.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
 const { BaePhoto, photoDial, photoNearSpan, BaeAlarm, officeWeatherNote } = ui.exports;
 
-test('ui-01: 게임 · 수족관 · 기록 · 사진 · 새 창은 제 클래스와 글자 단추 모양 — 내 캐릭터의 클래스를 빌리지 않고, 켜고 끄지 않으니 aria-pressed 가 없다', () => {
+test('ui-01: 게임 · 수족관 · 고양이 · 기록 · 사진 · 새 창은 제 클래스와 글자 단추 모양 — 내 캐릭터의 클래스를 빌리지 않고, 켜고 끄지 않으니 aria-pressed 가 없다', () => {
   const own = view.match(/<button [^\n]*className="office-bae-toggle bae-menu"[^\n]*/g) ?? [];
-  assert.equal(own.length, 5);
+  assert.equal(own.length, 6);
   assert.ok(own.some(button => button.includes('activeStage.openAquarium()') && button.includes('수족관</button>')));
   for (const button of own) assert.doesNotMatch(button, /aria-pressed/, button);
   assert.doesNotMatch(view, /office-char-toggle bae-menu/);

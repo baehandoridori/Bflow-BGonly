@@ -1,40 +1,67 @@
 /**
- * 내 캐릭터 → 동작 탭. 동작(숨쉬기 · 동작 1~4)마다 네 방향의 칸(초당 12장)을 그린다.
+ * 내 캐릭터 → 동작 탭. 행동(서 있기 · 동작 1~4 · 앉아 있기 · 앉아서 1~4 — domain/officeActs.ts 의 목록)마다 네 방향의 칸(초당 12장)을 그린다.
+ *
+ * 그림은 64×64 넓은 그림이고 가운데 아래(옅은 네모)가 지금 몸의 자리다. 넓어서 점이 작으므로 '몸 크게'로 몸의 자리만 크게 놓고 그릴 수 있다.
+ * 앉은 행동에는 의자 높이 선을 보인다. 액팅은 옷마다 한 벌이고(domain/officeActsBook.ts), 다른 옷의 것은 색을 맞춰 가져온다(ui/OfficeActsImport.tsx).
+ * 벌을 여는 동안(수십 ms)과 읽지 못했을 때는 그림판 대신 그렇게 알린다 — 그때 고친 것은 적히지 않기 때문이다.
  *
  * 저장은 바꿀 때마다 이 PC 에 저절로 된다(domain/officeAnimation.ts — 저장 상태와 '다시 저장'은 패널 아래의 한 줄, ui/OfficeCharPanel.tsx).
  * 되돌리기 · 다시 하기는 동작마다의 기록이다: 칸이나 방향을 옮겨도 남고, 키 바꾸기(늘리기 · 빼기 · 지우기 · 옮기기 · 붙여넣기 · 길이)도 되돌린다.
  * 무슨 키가 무슨 일인지는 domain/officeAnimatorKeys.ts 하나가 정하고, 칸을 누르고 · 고르고 · 끄는 것은 ui/OfficeTimeline.tsx 가 받는다.
- * 동작 1~4 는 사무실에서 Ctrl+1~4 로 한다(켜 둔 것만) — 그 키를 켜기 칸 옆에 적어 둔다.
- * 그림이 많아 같이 있는 동료 화면에 칸이 줄거나 빠지면 그렇게 알린다(고치기가 1초 멈춘 뒤 한 번 재 본다 — 보내지는 않는다).
+ * 동작 1~4 와 앉아서 1~4 는 사무실에서 Ctrl+1~4 로 한다(켜 둔 것만) — 그 키를 켜기 칸 옆에 적어 둔다.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { HelpCircle, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import { officeAnimation as anim, officeAnimationBoard, OFFICE_ANIMATION_FPS as FPS, OFFICE_ANIMATION_MAX as LIMIT } from '../domain/officeAnimation';
 import type { OfficeAnimationClip } from '../domain/officeAnimation';
 import { OFFICE_ANIMATOR_HELP, officeAnimatorKey } from '../domain/officeAnimatorKeys';
 import type { OfficeAnimatorAct, OfficeAnimatorOn, OfficeAnimatorPlace } from '../domain/officeAnimatorKeys';
+import { OFFICE_ACT_GROUPS, OFFICE_CLIP_BEGINS, OFFICE_CLIP_PARTS, OFFICE_CLIPS, OFFICE_SAMPLE_NAMES, officeActInfo, officeClipName, officeClipsOf } from '../domain/officeActs';
+import type { OfficeActId } from '../domain/officeActs';
+import { officeActs } from '../domain/officeActsBook';
+import { officeClosetKey, officeClosetMarks, officeOtherOutfits } from '../domain/officeActsCloset';
 import type { OfficeArtStore } from '../domain/officeArtStore';
-import { eyeStore } from '../domain/eyeStore';
-import { officeMotionDrawing, officeMotionShare, officeMotionShareNote } from '../domain/officeMotion';
+import { officeMotionDrawing } from '../domain/officeMotion';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { cloneOfficePixels } from '../domain/officePixelEdit';
 import { createOfficePixels } from '../domain/officePixels';
 import type { OfficePixels } from '../domain/officePixels';
-import { officeArtShown, officePoseEmpty } from '../domain/officeSprite';
+import { OFFICE_SPRITE_H, OFFICE_SPRITE_W, officeArtShown, officePoseEmpty } from '../domain/officeSprite';
+import { OFFICE_BODY_X, OFFICE_BODY_Y, OFFICE_SEAT_Y } from '../domain/officeWide';
+import { OfficeActsImport } from './OfficeActsImport';
+import type { OfficeActsTaken } from './OfficeActsImport';
+import { OfficeActsShelf } from './OfficeActsShelf';
 import { OfficePixelPane } from './OfficePixelPane';
 import { useOfficePanelFit } from './OfficePanelSize';
 import { OfficeTimeline } from './OfficeTimeline';
 import type { OfficePicked, OfficeTimelineKind } from './OfficeTimeline';
 import './office-animator.css';
 
-const SLOTS = ['숨쉬기', '동작 1', '동작 2', '동작 3', '동작 4'];
-const SAMPLES = ['숨쉬기', '점프', '좌우 흔들기', '인사', '한 바퀴 돌기'];
+/** 넓은 그림 안의 몸의 자리(32×48). */
+const BODY = { x: OFFICE_BODY_X, y: OFFICE_BODY_Y, w: OFFICE_SPRITE_W, h: OFFICE_SPRITE_H };
 const POSES = [['D', '앞'], ['U', '뒤'], ['L', '왼쪽'], ['R', '오른쪽']] as const;
 const FRAMES = Array.from({ length: LIMIT }, (_, i) => i);
 const seconds = (frame: number) => (frame / FPS).toFixed(2) + '초';
 const kindText = { key: '키프레임', blank: '빈 키프레임', hold: '이전 그림 유지', future: '길이 밖' };
+/** '몸 크게'를 이 실행 동안 기억한다(탭을 오가도 남는다). */
+let runClose = false;
+
+/** 그림판이 쓸 수 있는 가로: 이 탭의 안쪽 폭에서 옆의 색 견본(기본 색 두 줄 · 내 색 한 줄)과 그림판 테두리를 뺀 것. 재기 전에는 0. */
+function useBoardRoom(host: RefObject<HTMLElement>, roomy: boolean): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return undefined;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [host]);
+  return width ? width - (roomy ? 86 : 74) : 0;
+}
 
 /** 포커스가 있는 곳: 어느 자리 안의, 무엇 위인가(domain/officeAnimatorKeys.ts 가 이것으로 키를 가른다). 시간 줄의 막대는 다른 막대로 세지 않는다. */
 function placeOf(node: HTMLElement): [OfficeAnimatorPlace, OfficeAnimatorOn] {
@@ -73,13 +100,28 @@ function onionLayer(previous: OfficePixels | null, next: OfficePixels | null, cu
   return ghost;
 }
 
-/** viewHeight: 사무실 화면의 세로(ui/OfficePanelSize.tsx 가 잰 것 — 모르면 0). 낮으면 그림판을 줄여 시간 줄과 함께 보이게 한다. */
-export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; viewHeight?: number }) {
-  const { slots } = useSyncExternalStore(anim.subscribe, anim.getState);
+/**
+ * viewHeight: 사무실 화면의 세로(ui/OfficePanelSize.tsx 가 잰 것 — 모르면 0). 낮으면 그림판을 줄여 시간 줄과 함께 보이게 한다.
+ * bring: 열자마자 '다른 옷에서 가져오기'를 보인다(옷을 갈아입은 뒤 '색 맞춰 가져오기'를 눌렀다 — ui/OfficeCharPanel.tsx).
+ */
+export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: OfficeArtStore; viewHeight?: number; bring?: boolean }) {
+  const { slots, error } = useSyncExternalStore(anim.subscribe, anim.getState);
+  const book = useSyncExternalStore(officeActs.subscribe, officeActs.getState);
   const drawn = useSyncExternalStore(art.subscribe, art.getState);
   const base = useMemo(() => officeArtShown(drawn.avatar), [drawn.avatar, drawn.rev]);
-  // 그림판의 크기는 패널이 정하고(크게 보면 커진다), 사무실 화면이 낮으면 시간 줄 · 단추를 뺀 높이까지 줄인다(창의 높이가 아니라 화면의 높이를 본다).
-  const size = officeAnimationBoard(useOfficePanelFit().board, viewHeight);
+  // 그림판의 크기는 패널의 폭이 정하고(크게 보면 커진다), 사무실 화면이 낮으면 시간 줄 · 단추를 뺀 높이까지 줄인다(창의 높이가 아니라 화면의 높이를 본다).
+  const host = useRef<HTMLElement>(null);
+  const { roomy } = useOfficePanelFit();
+  const size = officeAnimationBoard(useBoardRoom(host, roomy), viewHeight, roomy);
+  const [close, setClose] = useState(runClose);
+  // 다른 옷에서 가져오기 · 지금 그림 색에 맞추기를 보는 중인가. 그사이 옷이 바뀌면(다른 PC) 없던 일이다.
+  const [asked, setAsked] = useState<{ mode: 'bring' | 'match'; outfit: string } | null>(() => (bring ? { mode: 'bring', outfit: book.outfit } : null));
+  const [taken, setTaken] = useState<OfficeActsTaken | null>(null);
+  // 옷장의 옷들(벌의 이름과, 쓰는 옷이 없는 벌을 가리는 데). 이 탭에서는 옷장이 바뀌지 않는다.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const closet = useMemo(() => { try { return officeClosetMarks(localStorage.getItem(officeClosetKey(book.account))); } catch { return null; } }, [book.account, book.outfits.length]);
+  const others = useMemo(() => officeOtherOutfits(book.outfits, book.outfit), [book.outfits, book.outfit]);
+  const asking = asked && asked.outfit === book.outfit && (asked.mode === 'match' || others.length > 0) ? asked.mode : null;
   const [slot, setSlot] = useState(0);
   const [dir, setDir] = useState<OfficeFacing>('D');
   const [frame, setFrame] = useState(0);
@@ -95,7 +137,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   // 한 번 누른 단추(예시로 바꾸기 · 비우기). 같은 단추를 한 번 더 누르면 한다. 다른 데로 가면 풀린다.
   const [doomed, setDoomed] = useState<'sample' | 'clear' | null>(null);
   const [message, setMessage] = useState('');
-  const [share, setShare] = useState<{ stride: number; dropped: boolean } | null>(null);
+  const clip = OFFICE_CLIPS[slot], act = officeActInfo(clip.act);
   const active = slots[slot];
   const { length, enabled, tracks } = active;
   const current = playing ? playhead : frame;
@@ -110,7 +152,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
   const editor: OfficePixelEditor = useMemo(() => new OfficePixelEditor({
     mirror: true,
     onChange: (doc, save) => {
-      if (!save) return;
+      if (!save || !officeActs.getState().ready) return;
       const at = target.current, pixels = doc.layers.frame, empty = officePoseEmpty(pixels);
       if ((at.dir === 'L' || at.dir === 'R') && editor.getState().link) anim.setSides(at.slot, at.dir, at.frame, empty ? null : pixels);
       else if (empty) anim.blank(at.slot, at.dir, at.frame);
@@ -124,7 +166,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     target.current = { slot, dir, frame };
     const pixels = cloneOfficePixels(anim.pixels(slot, dir, frame, base));
     editor.open({ kind: 'art', cur: 'frame', layers: { frame: pixels }, side: dir === 'L' || dir === 'R' });
-  }, [editor, slot, dir, frame, revision, base]);
+  }, [editor, slot, dir, frame, revision, base, book.outfit, book.ready]);
   useLayoutEffect(() => () => { editor.close(); anim.flush(); }, [editor]);
   // 이 탭이 열려 있는 동안은 바뀐 동작을 같이 있는 사람에게 보내지 않고 모아 둔다(닫으면 한 번 — domain/officeMotion.ts).
   useEffect(() => {
@@ -145,15 +187,6 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
   }, [playing, frame, length]);
-
-  // 동료 화면에 가는 크기: 이 탭이 열려 있고 고치기가 1초 멈췄을 때 한 번 재 본다(보내지는 않는다 — 보내는 양은 그대로다).
-  useEffect(() => {
-    let gone = false;
-    const timer = window.setTimeout(() => {
-      officeMotionShare(eyeStore.getState(), anim.getState().slots).then((result) => { if (!gone) setShare(result); }, () => undefined);
-    }, 1000);
-    return () => { gone = true; window.clearTimeout(timer); };
-  }, [slots]);
 
   const ghost = useMemo(() => {
     if (!onion || playing) return null;
@@ -229,7 +262,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     if (!clip) { setMessage('동작 길이 안에서 복사할 칸을 골라 주세요.'); return; }
     const direction = POSES.find(([key]) => key === dir)?.[1];
     const where = clip.span > 1 ? (from + 1) + '~' + (from + clip.span) + '칸 · 키 ' + clip.keys.length + '개' : (from + 1) + '칸' + (clip.keys[0].pixels ? '' : ' · 빈 키');
-    setClipboard({ clip, label: SLOTS[slot] + ' · ' + direction + ' · ' + where });
+    setClipboard({ clip, label: officeClipName(slot) + ' · ' + direction + ' · ' + where });
     if (cut) {
       anim.removeKeys(slot, dir, keys, base);
       setRevision((n) => n + 1);
@@ -275,7 +308,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     else changeKey(act);
   };
   const shortcut = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || asking || !book.ready) return;
     const act = officeAnimatorKey(event.nativeEvent, ...placeOf(event.target as HTMLElement));
     if (!act) return;
     event.preventDefault();
@@ -298,37 +331,89 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
     else anim.clear(slot);
     setRevision((n) => n + 1);
   };
-  const keyName = 'Ctrl+' + slot;
-  /** 동작을 쓰는 법(탭의 풍선 도움말): 숨쉬기는 서 있을 때 저절로, 동작 1~4 는 사무실에서 Ctrl+번호. 꺼 둔 것은 '켜면'으로 시작한다. */
-  const howTo = (index: number, on: boolean) => (index
-    ? `${on ? '' : '켜면 '}사무실에서 Ctrl+${index}`
-    : on ? '서 있으면 저절로 해요' : '켜면 서 있을 때 저절로 해요');
+  /** 그 행동의 칸 줄 가운데 저절로 되풀이되거나 눌러서 하는 것(앉아 있기는 '앉아 있는 동안'). */
+  const mainClip = (id: OfficeActId) => officeClipsOf(id).find((index) => OFFICE_CLIPS[index].part === 'loop' || OFFICE_CLIPS[index].part === 'once')!;
+  /** 켜 둔 것은 꽉 찬 점, 그려 두고 꺼 둔 것은 빈 점. */
+  const dot = (indexes: readonly number[]) => (!indexes.some((index) => anim.drawn(index)) ? undefined : slots[indexes[0]].enabled ? 'on' : 'off');
+  const open = (index: number) => { seek(0); setSlot(index); };
+  const ask = (mode: 'bring' | 'match') => { seek(current); setTaken(null); setAsked({ mode, outfit: book.outfit }); };
+  const bare = !book.outfits.find((one) => one.id === book.outfit)?.drawn.length;
+  const parts = officeClipsOf(clip.act);
+  const says = message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.'
+    : parts.length > 1 && clip.part !== 'loop' && !anim.drawn(slot) ? '비워 두면 이 토막 없이 바로 이어져요.'
+      : current === 0 && clip.part !== 'loop' ? OFFICE_CLIP_BEGINS[clip.part]
+        : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지');
 
+  if (!book.ready || asking) {
+    return (
+      <section ref={host} className="office-animator" aria-label="동작 애니메이션" data-office-keys="" tabIndex={-1}>
+        {!book.ready ? <p className="office-deco-help" role="status">{error ? '동작을 읽지 못해 지금은 고칠 수 없어요.' : '이 옷의 동작을 여는 중이에요.'}</p>
+          : asking && (
+            <OfficeActsImport key={asking} mode={asking} art={base} closet={closet ?? []} onClose={() => setAsked(null)}
+              onTaken={(next) => { setAsked(null); setTaken(next); setRevision((n) => n + 1); }} />
+          )}
+      </section>
+    );
+  }
   return (
-    <section className="office-animator" aria-label="동작 애니메이션" data-office-keys="" tabIndex={-1} onKeyDownCapture={shortcut}>
-      <div className="office-deco-steps office-anim-slots" role="group" aria-label="동작 선택">
-        {SLOTS.map((name, index) => (
-          <button key={name} type="button" className="office-deco-step" aria-pressed={slot === index}
-            title={howTo(index, slots[index].enabled)}
-            data-active={slots[index].enabled || undefined} onClick={() => { seek(0); setSlot(index); }}>{name}</button>
+    <section ref={host} className="office-animator" aria-label="동작 애니메이션" data-office-keys="" tabIndex={-1} onKeyDownCapture={shortcut}>
+      {bare && others.length > 0 && !taken && (
+        <div className="office-acts-note">
+          <span>이 옷에는 그린 동작이 없어요.</span>
+          <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => ask('bring')}>색 맞춰 가져오기</button>
+        </div>
+      )}
+      {taken && taken.kept() && (
+        <div className="office-acts-note" role="status">
+          <span>{taken.says}</span>
+          <button type="button" className="office-deco-btn" onClick={() => { taken.undo(); setTaken(null); setRevision((n) => n + 1); }}>되돌리기</button>
+        </div>
+      )}
+      <div className="office-anim-acts">
+        {OFFICE_ACT_GROUPS.map((group) => (
+          <div key={group.name} className="office-anim-group" role="group" aria-label={group.name + '의 동작'}>
+            <span>{group.name}</span>
+            <div className="office-deco-steps office-anim-slots">
+              {group.acts.map((one) => {
+                const index = mainClip(one.act), on = slots[index].enabled;
+                return (
+                  <button key={one.act} type="button" className="office-deco-step" aria-pressed={clip.act === one.act}
+                    title={(on ? '' : '켜면 ') + one.when + (one.key ? ' ' + one.key : '')}
+                    data-dot={dot(officeClipsOf(one.act))} onClick={() => open(index)}>{one.name}</button>
+                );
+              })}
+            </div>
+          </div>
         ))}
+        {parts.length > 1 && (
+          <div className="office-anim-group" role="group" aria-label={act.name + '의 토막'}>
+            <span>차례</span>
+            <div className="office-deco-steps office-anim-slots">
+              {OFFICE_CLIP_PARTS.map(({ part, name }) => {
+                const index = parts.find((one) => OFFICE_CLIPS[one].part === part)!;
+                return (
+                  <button key={part} type="button" className="office-deco-step" aria-pressed={slot === index}
+                    data-dot={dot([index])} onClick={() => open(index)}>{name}</button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
-      <div className="office-anim-options">
+      <div className="office-anim-options office-anim-use">
         <label className="office-px-check">
           <input type="checkbox" checked={enabled} onChange={(event) => {
             anim.setEnabled(slot, event.currentTarget.checked);
             setMessage('');
-          }} />{SLOTS[slot]} 사용
+          }} />{act.name} 사용
         </label>
-        <span className="office-anim-key">
-          {slot === 0 ? howTo(0, enabled) : <>{enabled ? '' : '켜면 '}사무실에서 <kbd>{keyName}</kbd></>}
-        </span>
-      </div>
-      <div className="office-anim-options">
-        <button type="button" className="office-deco-btn" aria-pressed={doomed === 'sample'}
-          onClick={() => replace('sample')} onBlur={() => setDoomed((was) => (was === 'sample' ? null : was))}>
-          {doomed === 'sample' ? '한 번 더 누르면 바꿔요' : `${SAMPLES[slot]} 예시 불러오기`}
-        </button>
+        <span className="office-anim-key">{enabled ? '' : '켜면 '}{act.when}{act.key && <> <kbd>{act.key}</kbd></>}</span>
+        {clip.sample !== null && (
+          <button type="button" className="office-deco-btn" aria-pressed={doomed === 'sample'}
+            onClick={() => replace('sample')} onBlur={() => setDoomed((was) => (was === 'sample' ? null : was))}>
+            {doomed === 'sample' ? '한 번 더 누르면 바꿔요' : `${OFFICE_SAMPLE_NAMES[clip.sample]} 예시 불러오기`}
+          </button>
+        )}
         <button type="button" className="office-deco-btn" aria-pressed={doomed === 'clear'}
           onClick={() => replace('clear')} onBlur={() => setDoomed((was) => (was === 'clear' ? null : was))}>
           {doomed === 'clear' ? '한 번 더 누르면 지워요' : '비우기'}
@@ -339,11 +424,19 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
           {doomed === 'sample' ? '이 동작의 네 방향이 예시로 바뀌어요.' : '이 동작의 네 방향을 모두 비워요.'} 되돌리기로 되살릴 수 있어요.
         </p>
       )}
-      <div className="office-deco-steps" role="group" aria-label="애니메이션 방향">
-        {POSES.map(([key, label]) => (
-          <button key={key} type="button" className="office-deco-step" aria-pressed={dir === key}
-            onClick={() => { seek(current); setDir(key); }}>{label}</button>
-        ))}
+      <div className="office-anim-aim">
+        <div className="office-deco-steps" role="group" aria-label="애니메이션 방향">
+          {POSES.map(([key, label]) => (
+            <button key={key} type="button" className="office-deco-step" aria-pressed={dir === key}
+              onClick={() => { seek(current); setDir(key); }}>{label}</button>
+          ))}
+        </div>
+        <div className="office-deco-steps" role="group" aria-label="그림판에 보이는 데">
+          {([[false, '전체'], [true, '몸 크게']] as const).map(([on, label]) => (
+            <button key={label} type="button" className="office-deco-step" aria-pressed={close === on}
+              onClick={() => { editor.pointerUp(); runClose = on; setClose(on); }}>{label}</button>
+          ))}
+        </div>
       </div>
       <div className="office-anim-time">
         <div className="office-anim-options">
@@ -367,7 +460,7 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
             <p>키를 눌러 고른 뒤 끌면 옮겨져요. Shift 를 누른 채 누르면 여러 칸을 골라요.</p>
           </div>
         )}
-        <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked}
+        <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked} begins={clip.part !== 'loop'}
           label={seconds(current) + ' · ' + (current + 1) + '번째 칸 · ' + kindText[kind(current)]}
           onSeek={(to) => seek(to)} onPick={(next, at) => seek(at, next)} onMove={(by) => nudge(by)} />
         <div className="office-anim-options office-anim-keys">
@@ -403,15 +496,14 @@ export function OfficeAnimator({ art, viewHeight = 0 }: { art: OfficeArtStore; v
           </div>
         )}
       </div>
-      <p className="office-deco-help office-anim-say" role="status">{message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.'
-        : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지')}</p>
-      {officeMotionShareNote(share) && <p className="office-deco-note">{officeMotionShareNote(share)}</p>}
+      <p className="office-deco-help office-anim-say" role="status">{says}</p>
       <fieldset className="office-anim-board" disabled={playing}>
-        <OfficePixelPane editor={editor} art={art} boardMax={size} onion={ghost} onionOpacity={opacity / 100}
+        <OfficePixelPane editor={editor} art={art} boardMax={size} guide={{ body: BODY, seat: clip.seated ? OFFICE_SEAT_Y : null, view: close ? BODY : null }} onion={ghost} onionOpacity={opacity / 100}
           playback={playing ? anim.pixels(slot, dir, current, base) : null}
           history={{ canUndo: anim.canUndo(slot), canRedo: anim.canRedo(slot), undo: () => travel('undo'), redo: () => travel('redo') }}
           hint={onion ? ghost ? '색 윤곽은 미리보기에만 표시돼요.' : '앞뒤에 그림이 있는 키를 추가해 보세요.' : '그림을 고치면 이 칸에 새 키가 생겨요.'} />
       </fieldset>
+      <OfficeActsShelf book={book} closet={closet} others={others.length} onAsk={ask} />
     </section>
   );
 }

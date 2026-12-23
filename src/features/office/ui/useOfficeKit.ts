@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { OfficeAccess } from '@/shared/officeTogether';
+import { officeActs } from '../domain/officeActsBook';
 import { officeKitLocal } from '../domain/officeKitLocal';
 import { OFFICE_BADGE_CHANGED } from '../domain/officeRecords';
 import type { OfficeBadgeChange } from '../domain/officeRecords';
@@ -8,10 +9,10 @@ import type { OfficeKitView } from '../domain/officeKitSync';
 
 /** 고친 것을 올려 보는 간격(고친 것이 없으면 아무것도 부르지 않는다). 기록은 쉬지 않고 쌓이므로 드물게. */
 const PUSH_MS = 60_000, RECORDS_MS = 600_000;
-const LOOKS = ['closet', 'motion', 'eyes'] as const;
+const LOOKS = ['closet', 'eyes'] as const;
 
 /**
- * 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록)을 계정과 맞춘다(v1.170.0 — domain/officeKitSync.ts). 사무실이 보이고 들어올 수 있는 동안만 붙는다:
+ * 내 캐릭터 보관(옷장 · 시선 · 기록)을 계정과 맞춘다(v1.170.0 — domain/officeKitSync.ts). 사무실이 보이고 들어올 수 있는 동안만 붙는다:
  * 붙을 때와 '내 캐릭터' 창을 열 때 읽고, 창을 닫을 때 · 사무실을 나갈 때 · 1분마다(기록은 10분마다) 고친 것만 올린다.
  * access 가 없거나(명단 밖 · 서버 글 없음 · 닿지 못함) 개발용 앱이면 붙지 않는다 — 앞 버전처럼 이 PC 에만 있다.
  */
@@ -28,7 +29,10 @@ export function useOfficeKit(userId: string, access: OfficeAccess | null, charOp
     const made = new OfficeKitSync(userId, officeKitLocal(userId), {
       read: (have) => read(have, userId),
       save: (part, expected, text, at) => save(part, expected, text, at, userId),
-    }, window.localStorage);
+    }, window.localStorage, {
+      // 옛 앱이 계정에 올려 둔 동작: 새 보관으로 옮겨 온다(domain/officeActsBook.ts 의 moveIn).
+      spare: (part, text, at, done) => { if (part === 'motion') officeActs.offer(userId, { raw: text, at }, done); },
+    });
     sync.current = made;
     officeKitBoard.attach(made);
     void made.pull();

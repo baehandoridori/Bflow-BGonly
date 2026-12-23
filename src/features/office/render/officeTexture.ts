@@ -27,6 +27,11 @@ export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels):
   return true;
 }
 
+/** 그 사람에게 지금 걸려 있는 그림: 걸친 동작 그림이 있으면 그것, 없으면 걷는 그림(OfficeScene 의 showPerson). */
+export function officePersonTexture(person: { acting: { texture: DataTexture } | null; textures: Readonly<Record<string, DataTexture>>; frame: string }): DataTexture {
+  return person.acting?.texture ?? person.textures[person.frame];
+}
+
 // 도트 스프라이트: 화면을 향해 세우되, 가려짐은 '발밑에 똑바로 선 판'처럼 계산한다(그냥 세우면 뒤에 있는 의자 등받이가
 // 사람을 가린다). 점마다 '그 점을 지나는 시선이 그 판과 만나는 자리'의 깊이를 쓴다. 원근이 있으면 그 자리의 높이는 화면의 어디에
 // 서 있느냐에 따라 다르다(화면 아래쪽일수록 높다) — 기울기 하나로 정한 높이를 쓰면 화면 아래쪽에서는 바로 뒤에 있는 벽에 허리가
@@ -37,14 +42,16 @@ export function writeOfficePixelTexture(texture: DataTexture, px: OfficePixels):
 // 남쪽(화면 밖)에 놓일 수 있다 — 그 판은 어떤 시선과도 만나지 않으므로 통째로 맨 앞에 그린다(그보다 남쪽에 보이는 것은 없다).
 // 보는 방향을 돌리면(domain/officeTurn.ts) 판은 그 방향의 카메라 쪽을 향해 선다: toward 는 카메라가 보는 점에서 카메라 쪽을
 // 가리키는 수평 방향(세계의 값)이다. 돌리지 않은 화면(카메라가 정확히 남쪽)에서는 예전 식 그대로다 — 한 점도 달라지지 않게.
-// rot 은 눕히거나 굴릴 때 쓴다. 색 변환은 넣지 않는다(officeColor.ts).
+// rot 은 눕히거나 굴릴 때 쓴다. 도는 축은 판의 가운데에서 axis 칸 아래다 — 넓은 동작 그림(domain/officeWide.ts)은 몸이 판의 가운데 아래에
+// 있으므로 0.25 를 주어 몸의 가운데를 축으로 돌고, 나머지는 0 이다. 같은 글을 쓰는 재질은 모두 axis 를 적는다(적지 않으면 앞에 그린
+// 재질의 값이 남는다). 색 변환은 넣지 않는다(officeColor.ts).
 export const OFFICE_SPRITE_VERTEX = [
-  'uniform vec2 size; uniform float rot; varying vec2 vUv; varying float vDepth;',
+  'uniform vec2 size; uniform float rot; uniform float axis; varying vec2 vUv; varying float vDepth;',
   'void main() {',
   '  vUv = uv;',
-  '  vec2 q = vec2(position.x * size.x, (position.y - 0.5) * size.y);',
+  '  vec2 q = vec2(position.x * size.x, (position.y - 0.5) * size.y + axis);',
   '  float c = cos(rot), s = sin(rot);',
-  '  q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) + vec2(0.0, 0.5 * size.y);',
+  '  q = vec2(q.x * c - q.y * s, q.x * s + q.y * c) + vec2(0.0, 0.5 * size.y - axis);',
   '  vec4 a = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
   '  vec4 bb = projectionMatrix * (a + vec4(q, 0.0, 0.0));',
   '  vec3 toward = vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]);',
@@ -78,7 +85,7 @@ const SPRITE_FRAGMENT = [
  */
 export function officeSpriteMaterial(map: Texture, width: number, height: number): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, ghost: { value: 0 } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, axis: { value: 0 }, ghost: { value: 0 } },
     vertexShader: SPRITE_VERTEX, fragmentShader: SPRITE_FRAGMENT,
   });
 }
@@ -101,7 +108,7 @@ const THROUGH_FRAGMENT = [
  */
 export function officeSpriteThroughMaterial(map: Texture, width: number, height: number, fade: number): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, fade: { value: fade } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, axis: { value: 0 }, fade: { value: fade } },
     vertexShader: SPRITE_VERTEX, fragmentShader: THROUGH_FRAGMENT,
     depthFunc: GreaterDepth, depthWrite: false,
     blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
@@ -119,7 +126,7 @@ const OVER_GLASS_FRAGMENT = THROUGH_FRAGMENT.replace('* 0.5 + 0.5;', '* 0.5 + 0.
  */
 export function officeSpriteOverGlassMaterial(map: Texture, width: number, height: number, fade: number): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, fade: { value: fade } },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, axis: { value: 0 }, fade: { value: fade } },
     vertexShader: SPRITE_VERTEX, fragmentShader: OVER_GLASS_FRAGMENT,
     transparent: true, depthWrite: false,
     blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,

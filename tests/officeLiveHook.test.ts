@@ -65,7 +65,7 @@ function fixture(options: { seen?: (id: string) => boolean; names?: Record<strin
   const timers = fakeTimers(), me = { id: `me-${++accounts}`, name: '한솔' };
   const watched: Array<[boolean, number | undefined]> = [], plays: Array<boolean | undefined> = [], deeds: OfficeLiveDeed[] = [], moved: number[] = [], said: string[] = [], reads: number[] = [];
   const server = { rows: [] as OfficeChatLine[], down: false, serial: 0 };
-  let scenes = 0;
+  let scenes = 0, arrivals = 0;
   const link: OfficeLiveLink = new OfficeLiveLink({
     bridge: {
       watch: (on, spot, does) => { watched.push([on, spot?.x]); plays.push(does); },
@@ -82,13 +82,14 @@ function fixture(options: { seen?: (id: string) => boolean; names?: Record<strin
         return server.down ? { ok: false, why: 'offline', message: '' } : { ok: true, value: page(...server.rows.filter((row) => row.id > after)) };
       },
     },
-    me, nameOf: (id) => options.names?.[id] ?? '', say: (text) => said.push(text), sceneSignal: () => { scenes += 1; },
+    me, nameOf: (id) => options.names?.[id] ?? '', say: (text) => said.push(text), sceneSignal: () => { scenes += 1; }, arrived: () => { arrivals += 1; },
     newId: () => uuid(900 + ++server.serial), timers,
   });
   const stage = fakeStage(at(3), () => link, options.seen);
   return {
     link, stage, timers, watched, plays, deeds, moved, said, reads, server, me,
     get scenes() { return scenes; },
+    get arrivals() { return arrivals; },
     /** 무대까지 서고 통로에 붙었다. */
     async enter() {
       link.attach(stage);
@@ -225,6 +226,36 @@ test('열린 창문: 무대를 새로 세우면 지금 열려 있는 것들을 �
   link.attach(null);
   link.hear({ t: 'deed', u: 'bob', deed: { v: 1, k: 'w', p: 'window-1', o: 0 } }); // 무대가 없는 사이에 닫았다
   assert.deepEqual(again(), [{ t: 'deed', u: world.me.id, deed: { v: 1, k: 'n', w: ['terrace-1', 'window-2'] } }]);
+});
+
+test('고양이: 무대를 새로 세우면 마지막으로 사람에게 반응한 일을, 처음 한 사람과 함께 넣어 준다. 늦게 온 옛일과 물건 소식은 적지 않는다', async () => {
+  const world = fixture();
+  await world.enter();
+  const { link, me } = world, again = () => { const fresh = fakeStage(at(0), () => link); link.attach(null); link.attach(fresh); return fresh.heard.filter((event) => event.t === 'deed'); };
+  const pet = (n: number, more: object = {}) => ({ v: 1, k: 'd', a: 'pet', c: 0, n, t: n, r: 7, x: 3, z: 4, ...more }) as OfficeLiveDeed;
+  assert.deepEqual(again(), []);
+  link.hear({ t: 'deed', u: 'bob', deed: pet(2000) });
+  assert.deepEqual(again(), [{ t: 'deed', u: me.id, deed: pet(2000, { u: 'bob', again: 1 }) }]);
+  link.hear({ t: 'deed', u: 'amy', deed: pet(1500) });
+  link.hear({ t: 'deed', u: 'amy', deed: { v: 1, k: 'd', a: 'pat' } as OfficeLiveDeed });
+  assert.deepEqual(again(), [{ t: 'deed', u: me.id, deed: pet(2000, { u: 'bob', again: 1 }) }], '앞선 일이 남는다');
+  // 다시 알린 소식은 알린 사람이 아니라 처음 한 사람의 일이다
+  link.hear({ t: 'deed', u: 'amy', deed: pet(2500, { u: 'cho', again: 1 }) });
+  assert.deepEqual(again(), [{ t: 'deed', u: me.id, deed: pet(2500, { u: 'cho', again: 1 }) }]);
+  link.deed(pet(3000));
+  assert.deepEqual(again(), [{ t: 'deed', u: me.id, deed: pet(3000, { u: me.id, again: 1 }) }]);
+});
+
+test('통로에 붙을 때마다 한 번씩 알린다(고양이가 서버의 기억을 다시 읽는다)', async () => {
+  const world = fixture(), { link } = world;
+  assert.equal(world.arrivals, 0);
+  await world.enter();
+  assert.equal(world.arrivals, 1);
+  link.hear(status(true, 'slow'));
+  assert.equal(world.arrivals, 1);
+  link.settle({ visible: false }); link.hear(status(false));
+  link.settle({ visible: true }); link.hear(status(true));
+  assert.equal(world.arrivals, 2);
 });
 
 test('채팅의 차례: 첫 쪽이 오기 전의 신호는 모아 두었다가, 첫 쪽(옛글 · 말풍선 없음) 뒤에 읽는다', async () => {
