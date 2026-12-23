@@ -207,6 +207,24 @@ test('쓰다듬기: 자고 있으면 깨지 않고, 30초에 여섯 번을 넘�
   assert.ok(day.apart() < 0.05);
 });
 
+test('쓰다듬기: 마중 나와 나를 따라오는 고양이는 내 손에 온전히 반응하고, 남이 쓰다듬으면 가벼운 소식만이다', async () => {
+  const net = new CatNet({ seed: 23, start: at(9.2), exact: true }), [me, other] = net.pcs;
+  still(net);
+  for (const pc of net.pcs) { pc.bond.stage = 1; pc.notes.clear(); }
+  await low(net);
+  me.bond.stage = 5; stand(me, 9.5, 8.5); me.self.ready = true;
+  let guard = 0;
+  while (net.count('greet') === 0 && guard++ < 60) await net.run(500);
+  assert.equal(net.count('greet'), 1);
+  while (me.brain.tie(net.clock)?.kind !== 'greet' && guard++ < 120) await net.run(500);
+  assert.equal(me.brain.tie(net.clock)?.u, me.u, '나를 따라온다');
+  assert.equal(other.brain.pet(), 'pat');
+  assert.equal(me.brain.pet(), 'pet');
+  await net.run(1500);
+  assert.equal(other.brain.seen(net.clock)?.move, 'belly', '하트 다섯이면 배를 보인다');
+  assert.ok(net.apart() < 0.05);
+});
+
 test('선물: 바로 앞에 놓고 기다리고, 받으면 그 사람의 것이 되고, 5분을 안 받으면 물고 간다', async () => {
   const wait = async (take: boolean) => {
     const net = new CatNet({ seed: 17, start: at(9), exact: true, tune: [0, 0, 0, 0] }), [me] = net.pcs;

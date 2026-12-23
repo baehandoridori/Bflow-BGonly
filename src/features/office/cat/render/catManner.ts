@@ -39,6 +39,17 @@ const HOLD = { up: 31, side: 22, lead: 0.2 } as const;
 /** '최소'에서 자세마다 보이는 한 순간(초). 적지 않은 것은 3초(눈을 뜨고 있는 때다). */
 const STILL: Partial<Record<CatMove, number>> = { stretch: 1.6, swat: 0.85, yawn: 1.2, groom: 0.35, dizzy: 0.5, spot: 1, walk: 0, run: 0, chase: 0 };
 
+/** 누운 몸 · 가는 몸 · 앉은 몸. */
+const LYING: ReadonlySet<CatMove> = new Set(['belly', 'curl']), GOING: ReadonlySet<CatMove> = new Set(['walk', 'run']), SITTING: ReadonlySet<CatMove> = new Set(['sit', 'gaze', 'groom', 'loaf']);
+/** 자세와 자세 사이를 지나는 시간(ms). 두 장쯤이다. */
+export const CAT_BETWEEN = 150;
+/** 한 번에 바뀌면 튀어 보이는 두 자세 사이에 잠깐 지나는 자세: 누울 때와 일어날 때는 웅크리고, 걷다가 앉을 때는 멈춰 선다. 없으면 null. */
+export function catBetween(from: CatMove | null, to: CatMove): 'loaf' | 'stand' | null {
+  if (from === null || from === to) return null;
+  if (LYING.has(from) !== LYING.has(to)) return from === 'loaf' || to === 'loaf' ? null : 'loaf';
+  return GOING.has(from) && SITTING.has(to) ? 'stand' : null;
+}
+
 const ears = (flat: number, turn: number): CatPoseMod => ({ earL: { flat, turn }, earR: { flat, turn } });
 const flick = (t: number): CatPoseMod => ({ earR: { flat: 0.1, turn: Math.round(Math.abs(Math.sin(t * 7)) * 9) / 10 } });
 

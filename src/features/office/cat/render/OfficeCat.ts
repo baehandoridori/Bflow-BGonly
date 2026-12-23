@@ -17,6 +17,7 @@ import type { OfficeCatReach } from '../../domain/officeInteract.ts';
 import { OFFICE_INDOOR } from '../../domain/officeSpaces.ts';
 import type { OfficeFineView } from '../../render/officeDeskFine.ts';
 import { CAT_DOTS, CAT_SIZE } from '../art/catArt.ts';
+import type { CatMove } from '../art/catArt.ts';
 import { CatBrain } from '../catBrain.ts';
 import type { CatOther, CatSelf } from '../catBrain.ts';
 import { catDraw, catLerp, catSoft } from '../catDice.ts';
@@ -34,7 +35,7 @@ import { catBirdBits, catBurst, catEmoteBit, catEmotes, catEmoting, catGiftBit, 
 import type { CatBit } from './catExtras.ts';
 import { CAT_PLAIN, CAT_WATER_REACH, catRoomLook, catTerraceLook, catWallLine } from './catLight.ts';
 import type { CatLook, CatSky } from './catLight.ts';
-import { CAT_TWITCH, catPose } from './catManner.ts';
+import { CAT_BETWEEN, CAT_TWITCH, catBetween, catPose } from './catManner.ts';
 import type { CatPosed, CatSense } from './catManner.ts';
 import { CatSprite } from './CatSprite.ts';
 
@@ -157,6 +158,8 @@ export class OfficeCat {
   private head = { u: 0, v: 0 };
   /** 품에 들린 정도(0~1)와 그때 판에서 비킨 만큼: 안아 드는 순간과 내려놓는 순간을 잇는다. */
   private grip = { k: 0, u: 0, v: 0, lead: 0 };
+  /** 앞 장의 자세와, 거기서 지금 자세로 넘어가며 잠깐 지나는 자세 · 그 끝(ms, performance.now()). */
+  private between: { from: CatMove | null; move: CatMove | null; until: number } = { from: null, move: null, until: 0 };
   private gaze: { side: number; up: number } | null = null;
   private twitched = -Infinity;
   private pats: number[] = [];
@@ -292,8 +295,10 @@ export class OfficeCat {
   }
 
   private pose(shown: CatShown, held: CatDir | null, yaw: number, now: number, perf: number, dt: number): CatPosed {
-    const reduce = this.port.reduce(), twitch = (perf - this.twitched) / 1000, { grip } = this;
-    const posed = catPose(shown, { yaw, fish: this.fish(shown, now, dt), twitch: twitch < CAT_TWITCH ? twitch : null, held, reduce });
+    const reduce = this.port.reduce(), twitch = (perf - this.twitched) / 1000, { grip, between } = this, { move } = shown;
+    if (between.from !== move) Object.assign(between, { from: move, move: reduce || held !== null ? null : catBetween(between.from, move), until: perf + CAT_BETWEEN });
+    const via = between.move && perf < between.until ? { ...shown, move: between.move, t: 3, opts: { awake: 1 }, step: null } : shown;
+    const posed = catPose(via, { yaw, fish: this.fish(shown, now, dt), twitch: twitch < CAT_TWITCH ? twitch : null, held, reduce });
     const step = reduce ? 1 : dt * 1000 / CAT_SCOOP;
     grip.k = held === null ? Math.max(0, grip.k - step) : Math.min(1, grip.k + step);
     if (held !== null) Object.assign(grip, { u: posed.u, v: posed.v, lead: posed.lead });
@@ -381,6 +386,7 @@ export class OfficeCat {
     if (this.tagged && this.tagUntil !== Infinity && !this.tagHeld) next = Math.min(next, this.tagUntil - perf);
     if (!shown || !posed) return Math.max(0, next);
     if (this.follow.busy || step?.to || step?.bird) return 0;
+    if (this.between.move && perf < this.between.until) next = Math.min(next, this.between.until - perf);
     if (this.pats.length || (step && (catEmoting(step, now) || catSnoring(step, now)))) next = Math.min(next, 80);
     if (step && step !== HANGING && step !== HEELING) next = Math.min(next, step.t1 - now);
     return Math.max(0, Math.min(next, posed.frame.next * 1000));

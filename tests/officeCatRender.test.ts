@@ -13,7 +13,7 @@ import { catBirdBits, catEmotes, catGiftBit } from '../src/features/office/cat/r
 import { CAT_KEPT, CatFrames, catFrameOf, catScreenDir } from '../src/features/office/cat/render/catFrames.ts';
 import { CAT_PLAIN, catRoomLook, catTerraceLook, catWallLine } from '../src/features/office/cat/render/catLight.ts';
 import type { CatRgb, CatSky } from '../src/features/office/cat/render/catLight.ts';
-import { catPose } from '../src/features/office/cat/render/catManner.ts';
+import { catBetween, catPose } from '../src/features/office/cat/render/catManner.ts';
 import type { CatSense } from '../src/features/office/cat/render/catManner.ts';
 
 const step = (more: Partial<CatStep> = {}): CatStep => ({ t0: 0, t1: 5000, move: 'gaze', x: 3, z: 4, y: 0, dir: 0, ...more });
@@ -101,6 +101,12 @@ test('몸짓은 화면에만 덧씌운다', () => {
   assert.ok(Math.abs(Number(fish.frame.opts.side) - 0.65) < 0.051); assert.equal(fish.frame.mod?.hr, 0.3);
   assert.ok(catPose(shown(), { ...SENSE, twitch: 0.4 }).frame.mod?.earR, '귀 까딱');
   assert.equal(catPose(shown(), { ...SENSE, twitch: 2 }).frame.mod, null);
+});
+
+test('누울 때와 일어날 때는 웅크리고, 걷다가 앉을 때는 멈춰 선다', () => {
+  assert.deepEqual([catBetween('gaze', 'belly'), catBetween('belly', 'gaze'), catBetween('sit', 'curl'), catBetween('walk', 'curl'), catBetween('curl', 'stretch')], ['loaf', 'loaf', 'loaf', 'loaf', 'loaf']);
+  assert.deepEqual([catBetween('walk', 'gaze'), catBetween('run', 'sit'), catBetween('walk', 'loaf')], ['stand', 'stand', 'stand']);
+  assert.deepEqual([catBetween(null, 'belly'), catBetween('belly', 'curl'), catBetween('loaf', 'curl'), catBetween('gaze', 'walk'), catBetween('gaze', 'gaze'), catBetween('leap', 'gaze')], [null, null, null, null, null, null]);
 });
 
 test('자면 1초에 두 장, 앉아 있으면 여섯 장, 둘러보면 열한 장이고, 움직임 최소면 자세가 바뀔 때만 바뀐다', () => {

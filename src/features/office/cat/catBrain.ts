@@ -471,13 +471,14 @@ export class CatBrain {
 
   // ─── 손대기 ───
 
-  /** 쓰다듬는다. 자고 있거나 누구의 품 · 무릎에 있으면 가벼운 소식만(귀 까딱 · 하트). */
+  /** 쓰다듬는다. 자고 있거나 누구에게 매여 있으면 가벼운 소식만(귀 까딱 · 하트). 마중 나와 나를 따라오던 고양이는 온전히 반응하고 그 자리에 머문다. */
   pet(): 'pet' | 'pat' | 'enough' | null {
     const { host } = this, t = host.now(), seen = this.seen(t), { stage } = host.bond();
     if (!seen) return null;
     host.earn('pet');
     this.pets = [...this.pets.filter((at) => t - at < CAT_PET_WINDOW), t];
-    if (this.bound(t)) { host.send({ k: 'd', a: 'pat' }); host.patted(host.me); return 'pat'; }
+    const u = this.bound(t), mine = u === host.me && this.playing(t)?.anchor.a === 'greet';
+    if (u && !mine) { host.send({ k: 'd', a: 'pat' }); host.patted(host.me); return 'pat'; }
     if (this.pets.length > CAT_PET_MOST) { this.pets = []; this.act('enough', { l: stage, to: this.here }); return 'enough'; }
     if (this.asleep(t)) { host.send({ k: 'd', a: 'pat' }); host.patted(host.me); return 'pat'; }
     this.act('pet', { l: stage, to: this.here, ...(stage >= 4 ? { w: 10 } : stage >= 2 ? { w: 4 } : {}) });

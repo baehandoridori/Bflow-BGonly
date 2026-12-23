@@ -91,6 +91,21 @@ test('a door opens for the cat, and shuts behind it', async () => {
   run.stage.dispose();
 });
 
+test('it lies down and gets up by way of a crouch; with motion at its least it just does', async () => {
+  for (const reduce of [false, true]) {
+    const world = await cats({ stage: 5, reduceMotion: reduce }), { run, dev, cat, until, beside } = world, seen: string[] = [];
+    until(idle(world));
+    beside();
+    const look = (ms: number) => { for (let i = 0; i < ms / 40; i++) { run.pass(40); const move = String(cat().frame).split('|')[0]; if (seen[seen.length - 1] !== move) seen.push(move); } };
+    look(200); seen.length = 0;
+    assert.ok(dev.catDo('pet')); look(7000);
+    const lay = seen.indexOf('belly');
+    assert.ok(lay >= 0, seen.join(' '));
+    assert.equal(seen[lay - 1] === 'loaf', !reduce, seen.join(' ')); assert.equal(seen[lay + 1] === 'loaf', !reduce, seen.join(' '));
+    run.stage.dispose();
+  }
+});
+
 test('a press on the cat pets it; held, it is taken up; a press on the floor puts it down on that side', async () => {
   const world = await cats(), { run, deeds, earned, cat, middle, beside, until, floorOf, last, notes } = world;
   until(idle(world));
