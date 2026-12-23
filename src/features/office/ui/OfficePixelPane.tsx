@@ -55,6 +55,13 @@ export function OfficePixelThumb({ pixels, rev, scale, className }: { pixels: Of
   return <canvas ref={ref} className={className} width={pixels.w} height={pixels.h} style={{ width: pixels.w * scale, height: pixels.h * scale }} aria-hidden="true" />;
 }
 
+/** 그림판의 그림 위에 얹어 보이는 것(동작 탭의 표정과 모자). 점은 그 아래 그림에 찍힌다. */
+function OfficePixelCover({ pixels }: { pixels: OfficePixels }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { paintOfficeCanvas(ref.current, pixels); }, [pixels]);
+  return <canvas ref={ref} className="office-px-layer" width={pixels.w} height={pixels.h} aria-hidden="true" />;
+}
+
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
 /** 그림판의 안내선과 보이는 데(동작 탭의 넓은 그림 — ui/OfficeAnimator.tsx). 자리는 모두 그림의 점이다. */
@@ -67,7 +74,7 @@ export interface OfficeBoardGuide {
   view: OfficePixelRect | null;
 }
 
-function Board({ editor, backdrop, backOn, backStrength, max, least, playback, guide }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number; playback?: OfficePixels | null; guide?: OfficeBoardGuide }) {
+function Board({ editor, backdrop, backOn, backStrength, max, least, playback, guide, cover }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number; playback?: OfficePixels | null; guide?: OfficeBoardGuide; cover?: OfficePixels | null }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const boardRef = useRef<HTMLCanvasElement>(null), backRef = useRef<HTMLCanvasElement>(null);
   const { w, h, selection } = state;
@@ -123,6 +130,7 @@ function Board({ editor, backdrop, backOn, backStrength, max, least, playback, g
         <div className="office-px-sheet" style={{ left: -view.x * cell, top: -view.y * cell, width: w * cell, height: h * cell }}>
           <canvas ref={backRef} className="office-px-layer" width={w} height={h} style={{ opacity: shown ? backStrength : 0 }} aria-hidden="true" />
           <canvas ref={boardRef} className="office-px-layer" width={w} height={h} aria-hidden="true" />
+          {!playback && cover && <OfficePixelCover pixels={cover} />}
           {!playback && <div className="office-px-grid" data-wide={(guide && cell < 7) || undefined} aria-hidden="true" />}
           {!playback && guide && !guide.view && <div className="office-px-body" style={place(guide.body)} aria-hidden="true" />}
           {!playback && guide && guide.seat !== null && <div className="office-px-seat" style={place({ ...guide.body, y: guide.seat, h: 0 })} aria-hidden="true"><span>의자</span></div>}
@@ -251,6 +259,10 @@ export interface OfficePixelPaneProps {
   boardMax?: { w: number; h: number };
   /** 그림판의 안내선과 보이는 데(동작 탭). 주지 않으면 그림 전체를 안내선 없이 보인다. */
   guide?: OfficeBoardGuide;
+  /** 그림이 얹힐 몸(표정 · 모자 — ui/OfficeWearTab.tsx): 뼈대 뒷판 자리에 그대로 진하게 보인다. 진하기는 줄일 수 있다. */
+  body?: OfficePixels;
+  /** 그림 위에 얹어 보일 것(동작 탭의 표정과 모자). 재생 중에는 보이지 않는다(그때는 playback 이 다 얹은 그림이다). */
+  cover?: OfficePixels | null;
   /** 또렷한 소품의 64점 판이다(ui/OfficeMyDeskPanel.tsx): 그림판이 더 크고 붓 굵기가 1·2·4·8이다. 주지 않으면 예전 그대로다. */
   fine?: boolean;
   /** 점 하나의 가장 작은 크기(화면 점). 주지 않으면 2(예전 그대로). 모니터 낙서(256점 폭)는 작은 창에서 1까지 준다. */
@@ -271,11 +283,11 @@ export interface OfficePixelPaneProps {
 /** 그림판 밖의 되돌리기 기록. */
 export interface OfficePixelHistory { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void }
 
-export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWhy, poses, onion, onionOpacity = 0.75, playback, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2, guide, history, traceKey }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWhy, poses, onion, onionOpacity = 0.75, playback, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2, guide, body, cover, history, traceKey }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
-  const [backStrength, setBackStrength] = useState(0.35);
+  const [backStrength, setBackStrength] = useState(body ? 1 : 0.35);
   // 밑그림('현재 그림을 밑그림으로'): 원본은 옷장에 자동 보관되어 있다(보관하지 못해 '그래도 바꾸기'로 바꿨으면 그림판의 되돌리기에만 남는다).
   const keep = onTrace && traceKey !== undefined ? traceKey : null;
   const [traces, setTraces] = useState<Readonly<Record<string, OfficePixels>>>(() => (keep === null ? {} : officeTraceRestore(keep).traces));
@@ -392,7 +404,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWh
       )}
       {/* 색 견본은 그림판 바로 옆에 세로로 둔다: 그리는 동안 패널을 내리지 않고 색을 바꾼다. */}
       <div className="office-px-stage" data-onion={!!onion || undefined}>
-        <Board editor={editor} backdrop={onion ?? (showTrace && trace ? trace : backdrop)} backOn={backOn} backStrength={onion ? onionOpacity : backStrength} playback={playback} max={boardMax} least={minCell} guide={guide} />
+        <Board editor={editor} backdrop={onion ?? (showTrace && trace ? trace : body ?? backdrop)} backOn={backOn} backStrength={onion ? onionOpacity : backStrength} playback={playback} max={boardMax} least={minCell} guide={guide} cover={cover} />
         <OfficeColorPalette label="기본 색" colors={OFFICE_BASE_COLORS} value={state.color} onPick={(hex) => editor.setColor(hex)} />
         {mine.length > 0 && <OfficeColorPalette label="내 색" colors={mine} value={state.color} onPick={(hex) => editor.setColor(hex)} />}
       </div>
@@ -426,13 +438,13 @@ export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWh
           </div>
         </div>
       )}
-      {backdrop && !onTrace && (
+      {(body ?? backdrop) && !onTrace && (
         <div className="office-deco-row">
           <label className="office-px-check">
-            <input type="checkbox" checked={backOn} onChange={(event) => setBackOn(event.currentTarget.checked)} /> 뼈대 뒷판
+            <input type="checkbox" checked={backOn} onChange={(event) => setBackOn(event.currentTarget.checked)} /> {body ? '몸 보이기' : '뼈대 뒷판'}
           </label>
           <input
-            type="range" className="office-px-range" min={10} max={80} step={5} value={Math.round(backStrength * 100)} aria-disabled={!backOn} aria-label="뼈대 뒷판 진하기"
+            type="range" className="office-px-range" min={10} max={body ? 100 : 80} step={5} value={Math.round(backStrength * 100)} aria-disabled={!backOn} aria-label={body ? '몸 진하기' : '뼈대 뒷판 진하기'}
             onChange={(event) => { if (backOn) setBackStrength(Number(event.currentTarget.value) / 100); }}
           />
         </div>

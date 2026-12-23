@@ -111,6 +111,8 @@ const CLOSED: OfficePixelEditorState = {
 
 export class OfficePixelEditor {
   private readonly options: OfficePixelEditorOptions;
+  /** 그림 밑에 비치는 그림(표정 · 모자를 그릴 때의 몸). 색 뽑기가 빈 점에서는 여기의 색을 집는다. 같은 크기여야 한다. */
+  under: OfficePixels | null = null;
   private doc: OfficePixelDoc | null = null;
   private cur = '';
   private tool: OfficePixelTool = 'pen';
@@ -243,7 +245,7 @@ export class OfficePixelEditor {
     // 앞의 끌기가 끝났다는 소식을 못 받았으면(두 번째 손가락, 놓친 뗌) 여기서 끝낸다.
     this.pointerUp();
     if (this.tool === 'pick') {
-      const c = officeGetPixel(layer, x, y);
+      const own = officeGetPixel(layer, x, y), c = own?.[3] || !this.under ? own : officeGetPixel(this.under, x, y);
       if (!c || c[3] === 0) this.setTool('erase'); else this.setColor(officeRgbToHex(c[0], c[1], c[2]));
       return false;
     }

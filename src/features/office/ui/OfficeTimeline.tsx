@@ -17,7 +17,7 @@ export type OfficeTimelineKind = OfficeAnimationKind | 'future';
 
 const inside = ({ from, to }: OfficePicked, at: number) => at >= Math.min(from, to) && at <= Math.max(from, to);
 
-export function OfficeTimeline({ kinds, current, picked, label, begins = false, onSeek, onPick, onMove }: {
+export function OfficeTimeline({ kinds, current, picked, label, begins = false, lost, onSeek, onPick, onMove }: {
   kinds: readonly OfficeTimelineKind[];
   current: number;
   picked: OfficePicked | null;
@@ -25,6 +25,8 @@ export function OfficeTimeline({ kinds, current, picked, label, begins = false, 
   label: string;
   /** 누르거나 움직여서 시작하는 행동이다: 첫 칸에 그 순간의 표시를 단다. */
   begins?: boolean;
+  /** 표정과 모자를 놓을 머리를 못 찾은 키들(점의 색이 다르다 — ui/OfficeWearRows.tsx). */
+  lost?: ReadonlySet<number>;
   onSeek: (frame: number) => void;
   /** 고른 칸이 바뀌었다. at: 보는 칸. */
   onPick: (picked: OfficePicked, at: number) => void;
@@ -85,7 +87,7 @@ export function OfficeTimeline({ kinds, current, picked, label, begins = false, 
       <div ref={frames} className="office-anim-frames" aria-hidden data-carrying={carry !== 0 || undefined} data-begins={begins || undefined}>
         {kinds.map((kind, at) => (
           <i key={at} data-kind={kind} data-current={current === at || undefined}
-            data-picked={(picked && inside(picked, at)) || undefined} data-landing={landing.has(at) || undefined} />
+            data-picked={(picked && inside(picked, at)) || undefined} data-landing={landing.has(at) || undefined} data-lost={lost?.has(at) || undefined} />
         ))}
       </div>
       <input ref={bar} type="range" min={0} max={last} step={1} value={current} aria-label="시간 스크럽"

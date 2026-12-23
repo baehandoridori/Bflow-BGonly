@@ -9,6 +9,7 @@
 import { isOfficeWearId } from '../../../shared/officeActs.ts';
 import type { OfficeWearNow } from '../../../shared/officeActs.ts';
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
+import { OFFICE_FACINGS } from './officeSprite.ts';
 import type { OfficeHeadBox, OfficeHeads } from './officeHead.ts';
 import { OFFICE_BARE, officeGearSet, officeGearState } from './officeLook.ts';
 import type { OfficeWorn } from './officeLook.ts';
@@ -170,6 +171,16 @@ export class OfficeWearStore {
     const { heads } = this.state, next = { ...heads };
     if (box) next[dir] = box; else delete next[dir];
     return (!!box || !!heads[dir]) && this.change({ heads: next }, { kind: 'head', id: '', dir });
+  }
+  /**
+   * 고치지 않은 방향의 머리 상자를 이것으로 못 박는다(domain/officeWearDraw.ts 의 OfficeHeadPins — 캐릭터를 고쳐도 표정과 모자가 그 자리에 있게).
+   * 만든 것이 없으면 하지 않고, 되돌리기에 남기지 않는다(되돌려도 못 박은 채다).
+   */
+  pin(guess: OfficeHeads): void {
+    const { doc, heads } = this.state, pinned = (own: OfficeHeads): OfficeHeads => ({ ...guess, ...own });
+    if (!this.canEdit || !(doc.faces.length || doc.gears.length) || OFFICE_FACINGS.every((dir) => heads[dir] || !guess[dir])) return;
+    for (const step of [...this.past, ...this.future]) step.heads = pinned(step.heads);
+    this.apply({ heads: pinned(heads) });
   }
 }
 

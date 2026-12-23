@@ -321,7 +321,7 @@ export const officeActsBoard = {
   detach(sync: OfficeActsSync) { if (board.sync === sync) officeActsBoard.attach(null); },
 };
 
-/** 지금 입은 옷의 동작이 어디에 저장되는지의 한 줄. */
-export function officeActsLine(view: OfficeActsView, outfit: string): string {
-  return view.refused[outfit] ? `${view.refused[outfit]} 이 옷의 동작은 이 PC에만 저장되고, 동료에게는 보이지 않을 수 있어요.` : officeKitNoteLine(view.note);
+/** 지금 입은 옷의 동작(piece: 그 옷의 조각)이나 표정 · 쓰는 것(OFFICE_ACTS_WEAR)이 어디에 저장되는지의 한 줄. */
+export function officeActsLine(view: OfficeActsView, piece: string): string {
+  return view.refused[piece] ? `${view.refused[piece]} ${piece === OFFICE_ACTS_WEAR ? '표정과 모자는' : '이 옷의 동작은'} 이 PC에만 저장되고, 동료에게는 보이지 않을 수 있어요.` : officeKitNoteLine(view.note);
 }

@@ -1,6 +1,6 @@
 /**
  * 내 캐릭터 그리기 패널 — 서 있는 그림 네 장(앞·뒤·왼쪽·오른쪽)을 도트 편집기로 고친다. 걷는 그림은 그 네 장에서 계산으로
- * 만들어지고(domain/officeSprite.ts), 아래의 걷는 미리 보기가 그것을 보여 준다. 탭 셋: 그림 · 옷장 / 동작 애니메이션 / 시선.
+ * 만들어지고(domain/officeSprite.ts), 아래의 걷는 미리 보기가 그것을 보여 준다. 탭 넷: 그림 · 옷장 / 동작 애니메이션 / 표정 · 모자 / 시선.
  *
  * 그리는 그림판은 domain/officeArtStore.ts 가 쥔 내 캐릭터 바로 그것이다: 점을 찍으면 편집기가 store 에 알리고(touchAvatar),
  * 무대가 그것을 듣고 사무실의 내 캐릭터를 다시 그린다. 한 획이 끝날 때마다 이 PC 에 저장된다.
@@ -12,7 +12,7 @@
  * 표시하고 한 줄로 알린다. 그 한 줄은 그림판 아래의 알림 줄에 띄운다(편집기가 할 말이 없을 때) — 그림판 위에 두면 빈 방향에 첫 점을
  * 찍는 순간 줄이 사라지면서 그림판이 밀려 올라가, 긋던 획이 세 점 아래로 꺾였다. 걷는 미리 보기도 사무실과 같은 그림을 보여 준다.
  *
- * 패널의 폭은 세 탭이 같다(탭마다 바뀌면 옆의 사무실 화면까지 함께 줄었다 늘었다 했다). 보통 폭은 이 패널의 것(domain/officePanelSize.ts 의 OFFICE_CHAR_PANEL —
+ * 패널의 폭은 네 탭이 같다(탭마다 바뀌면 옆의 사무실 화면까지 함께 줄었다 늘었다 했다). 보통 폭은 이 패널의 것(domain/officePanelSize.ts 의 OFFICE_CHAR_PANEL —
  * 시선 탭의 얼굴 칸이 줄지 않고 동작 탭의 단추도 줄이지 않는 500, 좁은 창에서는 380 — ui/office-animator.css)이다. 머리의 '크게 보기'나
  * 왼쪽 가장자리 끌기로 크게 볼 수 있고(ui/OfficePanelSize.tsx — 꾸미기 패널과 같은 부품), 그림판들은 그 크기를 따른다(동작 탭의 그림판은 사무실 화면이 낮으면 시간 줄이 함께
  * 보이게 더 작아진다 — domain/officeAnimation.ts 의 officeAnimationBoard). 크기는 size · onSize 를 받으면 그것(개인 설정의
@@ -21,12 +21,13 @@
  * 옷을 갈아입는 일(입기 · 기본 캐릭터로)은 그림판의 되돌리기에 이름표(OFFICE_OUTFIT_MARK)를 붙인다: 그 일을 되돌리거나 다시 하면
  * 액팅도 그 옷의 벌로 돌아간다(되돌리기 한 번으로 그림과 동작이 함께 돌아온다 — domain/officeActsBook.ts).
  *
- * 저장: 세 탭 모두 바꿀 때마다 저절로 저장되고, 그것을 '보관' 묶음의 같은 자리에 같은 꼴로 알린다. 쓰지 못했을 때만 '다시 저장'이 선다
+ * 저장: 네 탭 모두 바꿀 때마다 저절로 저장되고, 그것을 '보관' 묶음의 같은 자리에 같은 꼴로 알린다. 쓰지 못했을 때만 '다시 저장'이 선다
  * (동작은 다음에 고칠 때까지, 시선은 다시 바꿀 때까지 다시 쓰지 않으므로 이 단추가 다시 쓰는 길이다). 읽지 못했을 때는 그 탭이 안내한다.
  * 칭호와 내 방구 색은 그림과 무관하므로 탭 밖의 공통 자리(맨 아래)에 둔다. 내 방구 색도 내 캐릭터와 같은 파일에 저장된다.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAuthStore } from '@/stores/useAuthStore';
+import { OFFICE_ACTS_WEAR } from '@/shared/officeActs';
 import type { OfficeFacing } from '@/shared/officeLayout';
 import type { OfficeTitle } from '@/shared/officeTogether';
 import { eyeStore } from '../domain/eyeStore';
@@ -39,6 +40,9 @@ import { OFFICE_CHAR_PANEL } from '../domain/officePanelSize';
 import type { OfficePanelSize } from '../domain/officePanelSize';
 import { OfficePixelEditor } from '../domain/officePixelEditor';
 import { buildOfficeFrames, officeArtShown, officeDefaultArt, officeEmptyPoses } from '../domain/officeSprite';
+import type { OfficeArt } from '../domain/officeSprite';
+import { officeWear } from '../domain/officeWear';
+import { OfficeHeadPins } from '../domain/officeWearDraw';
 import { OfficeSettleContext } from './OfficeDecoBits';
 import { OfficeKitAsk, useOfficeKitLine } from './OfficeKitNote';
 import { DecoActions, DecoGroup, DecoHead, DecoHelp } from './OfficeDecoKit';
@@ -49,6 +53,7 @@ import { OfficeWardrobe, OFFICE_OUTFIT_MARK, OFFICE_WARDROBE_FORCE_NOTE, officeW
 import type { OfficeWardrobeHandle } from './OfficeWardrobe';
 import { OfficeAnimator } from './OfficeAnimator';
 import { OfficeEyes } from './OfficeEyes';
+import { OfficeWearTab } from './OfficeWearTab';
 import { useOfficeActsView } from './useOfficeActs';
 
 const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
@@ -56,8 +61,8 @@ const POSES: ReadonlyArray<{ key: OfficeFacing; name: string }> = [
 ];
 /** 걷는 미리 보기의 장 순서(한 발, 서기, 다른 발, 서기)와 한 장의 시간. */
 const WALK_ORDER = [1, 0, 2, 0] as const, WALK_STEP_MS = 160;
-/** 패널의 세 탭(그림 · 옷장 / 동작 애니메이션 / 시선). */
-export type OfficeCharTab = 'draw' | 'animate' | 'eyes';
+/** 패널의 네 탭(그림 · 옷장 / 동작 애니메이션 / 표정 · 모자 / 시선). */
+export type OfficeCharTab = 'draw' | 'animate' | 'wear' | 'eyes';
 type CharTab = OfficeCharTab;
 /** 개인 설정을 받지 않을 때 이 실행 동안 기억하는 크기(패널을 닫았다 열어도 남는다). */
 let runSize: OfficePanelSize = { wide: false, width: OFFICE_CHAR_PANEL.wideDefault };
@@ -121,8 +126,8 @@ function GasColorSection({ art }: { art: OfficeArtStore }) {
  */
 export function officeCharSaveLine(tab: CharTab, shared: boolean, kit = ''): string {
   if (tab === 'draw') return `내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다. ${shared ? '함께 보는 사람들 화면에도 이 모습으로 보입니다.' : '아직 다른 사람 화면에는 보이지 않습니다.'}`;
-  const what = tab === 'animate' ? '동작은' : '시선은';
-  return `${what} 고칠 때마다 이 PC에 저장됩니다.${kit ? ' ' + kit : ''}${shared ? ` 함께 보는 사람들 화면에는 ${tab === 'animate' ? '이 창을 닫을 때' : '이 탭에서 나올 때'} 한 번에 바뀌어요.` : ''}`;
+  const what = tab === 'animate' ? '동작은' : tab === 'wear' ? '표정과 모자는' : '시선은';
+  return `${what} 고칠 때마다 이 PC에 저장됩니다.${kit ? ' ' + kit : ''}${shared ? ` 함께 보는 사람들 화면에는 ${tab === 'eyes' ? '이 탭에서 나올 때' : '이 창을 닫을 때'} 한 번에 바뀌어요.` : ''}`;
 }
 
 /**
@@ -134,11 +139,11 @@ function CharSaveLine({ tab, note, shared }: { tab: CharTab; note: string; share
   const eyes = useSyncExternalStore(eyeStore.subscribe, eyeStore.getState);
   const motionWrite = motion === OFFICE_ACTS_WRITE_ERROR, eyesWrite = eyes.failed === 'write' && !!eyes.error;
   const outfit = useSyncExternalStore(officeActs.subscribe, () => officeActs.getState().outfit);
-  const eyesLine = useOfficeKitLine('eyes'), actsLine = officeActsLine(useOfficeActsView(), outfit);
+  const eyesLine = useOfficeKitLine('eyes'), actsLine = officeActsLine(useOfficeActsView(), tab === 'wear' ? OFFICE_ACTS_WEAR : outfit);
   return (
     <>
       {note && <p className="office-deco-note" role="alert">{note}</p>}
-      {motion && (motionWrite || tab === 'animate') && (
+      {motion && (motionWrite || tab === 'animate' || tab === 'wear') && (
         <div className="office-deco-note office-char-fail" role="alert">
           <span>{motion}</span>
           {motionWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick={() => officeAnimation.flush()}>다시 저장</button>}
@@ -151,7 +156,7 @@ function CharSaveLine({ tab, note, shared }: { tab: CharTab; note: string; share
         </div>
       )}
       {tab === 'eyes' && <OfficeKitAsk part="eyes" />}
-      <DecoHelp>{officeCharSaveLine(tab, shared, tab === 'eyes' ? eyesLine : tab === 'animate' ? actsLine : '')}</DecoHelp>
+      <DecoHelp>{officeCharSaveLine(tab, shared, tab === 'eyes' ? eyesLine : tab === 'draw' ? '' : actsLine)}</DecoHelp>
     </>
   );
 }
@@ -184,14 +189,18 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
   // 갈아입은 것을 되돌리거나 그 옷에 그리기 시작하면 사라진다(plain — 지금 옷에 그린 것이 없나).
   const [bare, setBare] = useState(false), [bring, setBring] = useState(false);
   const plain = useSyncExternalStore(officeActs.subscribe, () => { const { outfit, outfits } = officeActs.getState(); return !outfits.find((one) => one.id === outfit)?.drawn.length; });
-  const editor = useMemo(() => new OfficePixelEditor({
-    onChange: (_doc, save, mark) => {
-      art.touchAvatar(save);
-      // 옷을 갈아입은 일을 되돌리거나 다시 했다: 액팅도 지금 그림의 옷의 벌로 돌아간다(한마디는 띄우지 않는다).
-      if (mark === OFFICE_OUTFIT_MARK) officeActs.wear(art.getState().avatar);
-    },
-    onColorUsed: (hex) => art.noteColor(hex),
-  }), [art]);
+  const editor = useMemo(() => {
+    const pins = new OfficeHeadPins(officeWear, () => officeActs.getState().outfit, art.getState().avatar);
+    return new OfficePixelEditor({
+      onChange: (_doc, save, mark) => {
+        art.touchAvatar(save);
+        // 옷을 갈아입은 일을 되돌리거나 다시 했다: 액팅도 지금 그림의 옷의 벌로 돌아간다(한마디는 띄우지 않는다).
+        if (mark === OFFICE_OUTFIT_MARK) officeActs.wear(art.getState().avatar);
+        if (save) pins.edited(art.getState().avatar);
+      },
+      onColorUsed: (hex) => art.noteColor(hex),
+    });
+  }, [art]);
   useEffect(() => {
     editor.open(art.avatarDoc('D'));
     return () => editor.close();
@@ -219,6 +228,13 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
     setBare(without);
   };
 
+  /** 표정 · 모자 탭의 '기본 그림에서 떼어 오기'(ui/OfficeWearTab.tsx): 지금 모습을 옷장에 남긴 뒤 그림을 바꾼다. 하지 못했으면 그 까닭. */
+  const tear = (next: OfficeArt, force: boolean): string => {
+    if (!force && !(wardrobe.current?.protect('모자 떼기 전') ?? false)) return wardrobe.current?.why?.() || '옷장에 보관하지 못했어요.';
+    editor.replaceAll(next, '모자를 떼어 냈어요. 벗은 머리를 그려 주세요.');
+    return '';
+  };
+
   return (
     <OfficePanelFitContext.Provider value={sizing.fit}>
       <OfficePanelGrip sizing={sizing} />
@@ -228,10 +244,12 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
           <div className="office-deco-steps" role="group" aria-label="캐릭터 편집">
             <button type="button" className="office-deco-step" aria-pressed={tab === 'draw'} onClick={() => pick('draw')}>그림 · 옷장</button>
             <button type="button" className="office-deco-step" data-bae-animate="" aria-pressed={tab === 'animate'} onClick={() => pick('animate')}>동작 애니메이션</button>
+            <button type="button" className="office-deco-step" data-bae-wear="" aria-pressed={tab === 'wear'} onClick={() => pick('wear')}>표정 · 모자</button>
             <button type="button" className="office-deco-step" data-bae-eyes="" aria-pressed={tab === 'eyes'} onClick={() => pick('eyes')}>시선</button>
           </div>
         </DecoGroup>
         {tab === 'animate' && <OfficeAnimator key={userId} art={art} viewHeight={sizing.viewHeight} bring={bring} />}
+        {tab === 'wear' && <OfficeWearTab key={userId} art={art} tear={tear} />}
         {tab === 'eyes' && <OfficeEyes key={userId} art={art} />}
         {/* 동작 탭을 오갈 때도 그리던 밑그림과 옷 이름 입력값을 지키기 위해 화면만 감춘다. */}
         <div className="office-char-drawing" hidden={tab !== 'draw'}>
@@ -280,7 +298,7 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
         </DecoGroup>
         </div>
 
-        {/* 세 탭이 같은 자리: 저장 안내와 저장하지 못한 것. '기본 캐릭터로'는 그림 탭에서만. */}
+        {/* 네 탭이 같은 자리: 저장 안내와 저장하지 못한 것. '기본 캐릭터로'는 그림 탭에서만. */}
         <DecoGroup id="office-char-keep" title="보관">
           {tab === 'draw' && (
             <DecoActions>

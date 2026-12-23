@@ -199,6 +199,7 @@ const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌�
 const CHAR_HINTS: Readonly<Record<OfficeCharTab, string>> = {
   draw: '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다',
   animate: '켜 둔 동작은 Ctrl+1~4로 합니다. 앉아 있으면 앉아서 하는 것이 나옵니다',
+  wear: '사무실에서 Alt+숫자로 표정을 짓고, H로 모자를 쓰고 벗습니다',
   eyes: "'마우스 시선 사용'을 켜면 서 있을 때 눈동자가 마우스를 따라갑니다",
 };
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */

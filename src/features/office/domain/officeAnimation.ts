@@ -528,14 +528,14 @@ export class OfficeAnimationStore {
   }
   /** 앞의 맞추기가 만든 동작(그 뒤에 다른 것을 고치지 않았으면 지금 동작이다). */
   private headRun: OfficeAnimationSlot | null = null;
-  /** 표정 줄 · 쓰는 것 줄의 이 칸에 키를 둔다. null 이면 이 칸의 키를 지운다(앞의 것이 이어진다). 길이 밖의 칸이면 그만큼 늘린다. */
-  setRow(index: number, row: OfficeRowKind, frame: number, value: string | null) {
+  /** 표정 줄 · 쓰는 것 줄의 이 칸에 키를 둔다. null 이면 이 칸의 키를 지운다(앞의 것이 이어진다). 길이 밖의 칸이면 그만큼 늘린다. dir: 되돌릴 때 보여 줄 방향. */
+  setRow(index: number, row: OfficeRowKind, frame: number, value: string | null, dir: OfficeFacing = 'D') {
     const slot = this.state.slots[index];
     if (!slot || !frameOK(frame) || (slot[row]?.[frame] ?? null) === value) return;
     const next = { ...slot[row] };
     if (value === null) delete next[frame]; else next[frame] = value;
     const { [row]: _old, ...more } = slot;
-    this.replace(index, { ...more, ...(Object.keys(next).length ? { [row]: next } : {}), length: value === null ? slot.length : Math.max(slot.length, frame + 1) }, { dir: 'D', frame });
+    this.replace(index, { ...more, ...(Object.keys(next).length ? { [row]: next } : {}), length: value === null ? slot.length : Math.max(slot.length, frame + 1) }, { dir, frame });
   }
   /** 고른 칸들의 키를 지운다. 지운 수를 돌려주고, 지울 것이 없으면 기록하지 않는다. */
   removeKeys(index: number, dir: OfficeFacing, frames: readonly number[], base = this.base): number {
