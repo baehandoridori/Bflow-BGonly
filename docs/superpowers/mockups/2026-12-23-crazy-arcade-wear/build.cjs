@@ -1,0 +1,5 @@
+// 묶기. 맵의 글자판은 이 시안에 쓰이지 않으므로 빈 것으로 바꿔 넣는다.
+const path = require('path'), fs = require('fs'), [, , name, root, min] = process.argv, src = root + '/src', office = src + '/features/office';
+const maps = fs.readFileSync(office + '/crazy/rules/maps.ts', 'utf8'), names = [...maps.matchAll(/export (?:const|function) (\w+)/g)].map((m) => m[1]);
+const empty = { name: 'empty-maps', setup(b) { b.onLoad({ filter: /crazy[\\/]rules[\\/]maps\.ts$/ }, () => ({ loader: 'js', contents: names.map((n) => `export const ${n} = new Proxy({}, { get: () => undefined });`).join('\n') })); } };
+require(root + '/node_modules/esbuild').build({ entryPoints: [path.join(__dirname, name + '.ts')], bundle: true, format: 'iife', target: 'chrome110', charset: 'utf8', minify: min === 'min', outfile: path.join(__dirname, name + '.js'), alias: { '@crazy': office + '/crazy', '@office': office, '@': src }, nodePaths: [root + '/node_modules'], plugins: [empty], logLevel: 'warning' }).then(() => { if (name === 'lab') fs.writeFileSync(path.join(__dirname, 'lab.html'), '<!doctype html><meta charset="utf-8"><body><script src="lab.js"></script>'); }, () => process.exit(1));
