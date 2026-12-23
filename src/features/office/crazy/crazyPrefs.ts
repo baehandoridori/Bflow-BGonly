@@ -1,6 +1,7 @@
 /** 이 PC 에 남기는 것: 조절판에서 바꾼 값 · 보는 각도 · 소리 · 고른 방귀. 서버로도 파일로도 가지 않는다. */
 import { CRAZY_STYLES, readCrazyStyles } from './crazyStyles.ts';
 import type { CrazyStyle } from './crazyStyles.ts';
+import { crazyTuned } from './crazyTuned.ts';
 import type { CrazyAngle } from './render/crazyArt.ts';
 import { CRAZY_TUNE, readCrazyTune } from './rules/tune.ts';
 import type { CrazyTune } from './rules/types.ts';
@@ -18,8 +19,10 @@ export interface CrazyPrefs {
 }
 
 export const CRAZY_PREFS: CrazyPrefs = { tune: CRAZY_TUNE, angle: 'a', volume: 0.35, muted: false, panel: false, styles: CRAZY_STYLES };
-/** 처음 값이 바뀌면 열쇠를 하나 올린다 — 예전에 바꿔 둔 조절판 값이 새 처음 값을 가리지 않게. 앞 열쇠의 글은 그대로 둔다. */
-const KEY = 'bflow.officeCrazy.v2', OLD_KEY = 'bflow.officeCrazy.v1';
+/** 조절판은 처음 값에서 바꾼 것만 남기므로 처음 값을 고쳐도 열쇠를 올리지 않는다. 앞 열쇠의 글은 그대로 둔다. */
+const KEY = 'bflow.officeCrazy.v3', OLD_KEY = 'bflow.officeCrazy.v2';
+/** 앞 열쇠의 글에는 손대지 않은 값까지 모두 들어 있다. 그때와 처음 값이 달라진 것은 아이템마다의 몫뿐이다. */
+const OLD_WEIGHTS = '0,19,17,8,14,5,3,5,4,1,6,5,6,3,4';
 
 /** 저장된 글을 읽는다. 없거나 깨져 있으면 처음 값이고, 성한 값만 살린다. */
 export function readCrazyPrefs(text: string | null): CrazyPrefs {
@@ -41,9 +44,13 @@ export function readCrazyPrefs(text: string | null): CrazyPrefs {
 /** 소리 단추. 켤 때 크기가 0 이면 처음 크기로 되돌린다 — 켰는데 아무것도 들리지 않는 일이 없게. */
 export const flipSound = (prefs: CrazyPrefs): CrazyPrefs => ({ ...prefs, muted: !prefs.muted, volume: prefs.muted && prefs.volume === 0 ? CRAZY_PREFS.volume : prefs.volume });
 
-/** 새 열쇠의 글이 없으면 앞 열쇠의 글에서 각도 · 소리 · 펴 둔 것만 옮긴다. 조절판은 새 처음 값이다. */
+/** 남길 글. */
+export const crazyPrefsText = (prefs: CrazyPrefs): string => JSON.stringify({ ...prefs, tune: crazyTuned(prefs.tune) });
+
+/** 새 열쇠의 글이 없으면 앞 열쇠의 글을 옮긴다. 손대지 않은 아이템 몫이 새 처음 값을 가리지 않게 한다. */
 export function moveCrazyPrefs(text: string | null, old: string | null): CrazyPrefs {
-  return text === null ? { ...readCrazyPrefs(old), tune: { ...CRAZY_TUNE } } : readCrazyPrefs(text);
+  const prefs = readCrazyPrefs(text ?? old), { tune } = prefs;
+  return text === null && String(tune.weights) === OLD_WEIGHTS ? { ...prefs, tune: { ...tune, weights: CRAZY_TUNE.weights } } : prefs;
 }
 
 export function loadCrazyPrefs(): CrazyPrefs {
@@ -51,5 +58,5 @@ export function loadCrazyPrefs(): CrazyPrefs {
 }
 
 export function saveCrazyPrefs(prefs: CrazyPrefs): void {
-  try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* 남기지 못해도 지금 판은 그대로다 */ }
+  try { localStorage.setItem(KEY, crazyPrefsText(prefs)); } catch { /* 남기지 못해도 지금 판은 그대로다 */ }
 }

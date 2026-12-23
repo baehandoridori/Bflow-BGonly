@@ -109,22 +109,39 @@ export function comeBack(match: CrazyMatch, events: CrazyEvent[]): void {
   }
 }
 
-/** 남은 사람마다 하나씩, 조금 걸어가면 되는 빈 칸에 아이템이 떨어진다. 그런 칸이 없으면 아무 빈 칸이고, 곧 조여 올 칸에는 떨어지지 않는다. */
+// ── 빈 칸에 떨어지는 아이템 ───────────────────────────────────────────────────
+
+/** 지닌 아이템의 수: 몸에 밴 것 · 손에 든 것 · 탈것. */
+const holding = ({ taken, hand, ride }: CrazyPlayer): number => taken.length + hand.length + (ride === 0 ? 0 : 1);
+
+/** 남은 사람(left) 가운데 가장 뒤처진 사람: 지닌 것이 가장 적은 사람이고, 여럿이면 하나를 뽑는다. 팀전이면 밀리는 편(남은 목숨 · 점수가 적은 쪽)에서 찾는다. 모두 같으면 없다. */
+function behind(match: CrazyMatch, left: readonly CrazyPlayer[]): CrazyPlayer | null {
+  const standing = (team: number): number => (match.goal.kind === 'time' ? teamScore(match, team) : left.reduce((sum, p) => sum + (p.team === team ? p.lives : 0), 0));
+  const low = match.mode === 'team' ? top(teamsOf(left), (team) => -standing(team)) : teamsOf(left), pool = left.filter((p) => low.includes(p.team));
+  const least = Math.min(...pool.map(holding)), last = pool.filter((p) => holding(p) === least);
+  return last.length === left.length ? null : pluck(match, last);
+}
+
+/**
+ * 남은 사람마다 하나씩, 조금 걸어가면 되는 빈 칸에 아이템이 떨어지고, 가장 뒤처진 사람의 바로 곁에는 덤이 더 떨어진다. 다시 나올 사람의 몫은
+ * 나올 자리 곁이다. 그런 칸이 없으면 아무 빈 칸이고, 곧 조여 올 칸에는 떨어지지 않는다.
+ */
 export function rain(match: CrazyMatch, events: CrazyEvent[]): void {
+  const left = match.players.filter((p) => p.state !== 'out'), last = behind(match, left);
   const cells: number[] = [], empty = emptyCells(match).filter((cell) => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) > match.tick + SOON);
-  for (const p of match.players) {
-    if (p.state === 'out') continue;
-    const free = empty.filter((cell) => !cells.includes(cell)), near = free.filter((cell) => {
-      const steps = Math.abs((cell % CRAZY_W) - p.x) + Math.abs(Math.floor(cell / CRAZY_W) - p.z);
-      return steps >= CRAZY_FIXED.giftNear && steps <= CRAZY_FIXED.giftFar;
+  for (const [i, p] of (last ? [...left, ...Array.from({ length: match.tune.giftMore }, () => last)] : left).entries()) {
+    const at = p.state === 'away' ? backCell(match, p) : -1, x = at < 0 ? p.x : at % CRAZY_W, z = at < 0 ? p.z : Math.floor(at / CRAZY_W);
+    const free = empty.filter((cell) => !cells.includes(cell)), within = (far: number): number[] => free.filter((cell) => {
+      const steps = Math.abs((cell % CRAZY_W) - x) + Math.abs(Math.floor(cell / CRAZY_W) - z);
+      return steps >= CRAZY_FIXED.giftNear && steps <= far;
     });
     const item = drawItem(match);
     if (free.length === 0 || item === ITEM.none) break;
-    const cell = pluck(match, near.length > 0 ? near : free);
+    const spots = [within(i < left.length ? CRAZY_FIXED.giftFar : CRAZY_FIXED.moreFar), within(CRAZY_FIXED.giftFar), free].find((list) => list.length > 0)!, cell = pluck(match, spots);
     match.items[cell] = item;
     cells.push(cell);
   }
-  if (cells.length > 0) events.push({ t: 'gift', cells });
+  if (cells.length > 0) events.push({ t: 'gift', cells, more: Math.max(0, cells.length - left.length), to: last?.seat ?? -1 });
 }
 
 /** 상자가 얼마 남지 않으면 조절판의 간격마다 한 차례씩 떨어진다. 이것이 없으면 상자가 동난 뒤로 주울 것이 끊겨, 뒤진 사람이 따라잡을 길이 없다. */
@@ -134,6 +151,8 @@ export function restock(match: CrazyMatch, events: CrazyEvent[]): void {
 }
 
 // ── 승패 ──────────────────────────────────────────────────────────────────────
+
+const teamsOf = (list: readonly CrazyPlayer[]): number[] => [...new Set(list.map((p) => p.team))];
 
 /** 값이 가장 큰 편들. */
 function top(teams: readonly number[], value: (team: number) => number): number[] {
@@ -147,7 +166,6 @@ function top(teams: readonly number[], value: (team: number) => number): number[
  */
 export function judge(match: CrazyMatch, events: CrazyEvent[]): void {
   const sum = (team: number, value: (p: CrazyPlayer) => number) => match.players.reduce((all, p) => all + (p.team === team ? value(p) : 0), 0);
-  const teamsOf = (list: readonly CrazyPlayer[]) => [...new Set(list.map((p) => p.team))];
   let left: number[];
   if (match.boss) {
     if (match.boss.act !== 'sleep' && match.players.some((p) => p.state !== 'out')) return;

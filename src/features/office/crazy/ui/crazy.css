@@ -76,7 +76,8 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-west, .cz-east { position:relative; z-index:2; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .cz-room .cz-west > .cz-label { margin-top:4px; }
 .cz-place { margin:2px 0 8px; font-size:clamp(30px, 2.9cqw, 42px); line-height:1.12; letter-spacing:-.03em; animation:cz-rise var(--motion-slow) var(--ease-out); }
-.cz-screen .cz-place { font-weight:800; }
+/* 이름은 늘 한 줄이다: 두 줄이 되면 아래의 맵 목록이 밀려, 가리키던 맵이 포인터 밑에서 바뀌며 깜빡인다. */
+.cz-screen .cz-place { font-weight:800; text-wrap:nowrap; }
 @keyframes cz-rise { from { opacity:0; transform:translateY(8px); } }
 .cz-west > .cz-note { min-height:39px; }
 .cz-maps { min-height:0; margin:18px 0 0 -12px; overflow:hidden auto; scrollbar-width:none; }
@@ -113,6 +114,11 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 /* 준비 단추는 준비한 만큼 방귀가 차는 통이다. 통의 바닥(0) → 공기(1) → 글(2) 의 차례로 쌓이도록 오른쪽 줄과 통에는 z-index 를 주지 않는다. */
 .cz-room .cz-east { z-index:auto; }
 .cz-room .cz-east > :not(.cz-tank) { position:relative; z-index:2; }
+.cz-room .cz-east > .cz-changes { position:absolute; right:calc(100% + 8px); z-index:3; width:max-content; max-width:calc(100cqw - 340px); padding:8px 14px 9px; border:1px solid var(--line); border-radius:10px; border-collapse:separate; border-spacing:0; background:rgb(var(--color-bg-card) / .97); font-size:13px; pointer-events:none; transform-origin:100% 20px; animation:cz-pop var(--motion-fast) var(--ease-out); }
+.cz-changes :is(th, td) { padding:3px 0; font-weight:400; text-align:left; font-variant-numeric:tabular-nums; }
+.cz-changes th { padding-right:28px; }
+.cz-changes td { color:var(--soft); text-align:right; white-space:nowrap; }
+.cz-changes b { color:var(--text); font-weight:600; }
 .cz-tank { position:relative; flex:none; display:flex; height:66px; border:1px solid var(--line); border-radius:12px; overflow:hidden; color:#f3f5ea; transition:border-color var(--motion-base) var(--ease-std); }
 .cz-tank:hover { border-color:color-mix(in srgb, var(--gas) 55%, var(--line)); }
 .cz-tank[data-full] { border-color:var(--gas); }
@@ -406,6 +412,17 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-group li { height:26px; }
   .cz-group .cz-face { width:22px; height:22px; }
   .cz-aside { gap:6px; margin-top:8px; }
+}
+/* 고르는 줄이 열(한 키보드로 둘이면 열하나)인 방: 세부 규칙을 바꿨고 다른 PC 의 동료는 없을 때다. 맨 아래의 설명이 가려지지 않게 먼저 촘촘해진다. 앱 창의 처음 크기에서 804 다. */
+@container crazy (800px < height <= 920px) {
+  .cz-picked[data-long] > .cz-rows { gap:4px; }
+  .cz-picked[data-long] > .cz-rows + .cz-rows { margin-top:10px; }
+  .cz-picked[data-long] > .cz-note { margin-top:8px; }
+  .cz-picked[data-long] .cz-kit .cz-icon { width:36px; height:36px; }
+}
+@container crazy (max-height: 760px) {
+  .cz-picked[data-long="2"] > .cz-rows { gap:1px; }
+  .cz-picked[data-long="2"] > :is(.cz-rows + .cz-rows, .cz-note) { margin-top:4px; }
 }
 /* 아주 낮은 창(FHD 를 175%로): 아이템 칸에서 그림만으로 알 수 있는 글을 뺀다. */
 @container crazy (max-height: 540px) {

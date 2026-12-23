@@ -12,7 +12,7 @@ import { lose, pluck, roomy, vacantCell } from './lives.ts';
 import { landing, poopWait } from './poop.ts';
 import { strike } from './trap.ts';
 import { CRAZY_BOSS, CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, bossCells, cellFar, cellOf, inCrazy, onBoard } from './types.ts';
+import { BLOCK, CRAZY_CELLS, CRAZY_STEP, CRAZY_TPS, CRAZY_W, GAS, ITEM, airy, bossCells, cellFar, cellOf, inCrazy, onBoard } from './types.ts';
 import type { CrazyBoss, CrazyEvent, CrazyJet, CrazyMatch, CrazyPlayer } from './types.ts';
 import { bury, quickened } from './walk.ts';
 
@@ -23,7 +23,7 @@ export const crossBoss = ({ drowsy, full }: Pick<CrazyBoss, 'drowsy' | 'full'>):
 export function bossJets(blocks: readonly number[], { x, z }: { x: number; z: number }): Pick<CrazyJet, 'x' | 'z' | 'arms'>[] {
   return [1, 2, 3, 4].flatMap((dir) => {
     const [sx, sz] = CRAZY_STEP[dir], from = { x: x + sx * 2, z: z + sz * 2 };
-    if (!inCrazy(from.x, from.z) || blocks[cellOf(from.x, from.z)] !== BLOCK.none) return [];
+    if (!inCrazy(from.x, from.z) || !airy(blocks[cellOf(from.x, from.z)])) return [];
     const far = blastArms(blocks, from.x, from.z, CRAZY_FIXED.bossJet).arms[dir - 1];
     return [{ ...from, arms: [1, 2, 3, 4].map((one) => (one === dir ? far : 0)) as CrazyJet['arms'] }];
   });

@@ -72,6 +72,13 @@ test('아이템은 열네 가지가 모두 나오고 청양고추가 가장 드�
   for (const item of CRAZY_ITEMS.keys()) assert.ok(near(itemShare(CRAZY_TUNE.weights, item), CRAZY_TUNE.weights[item] / 100));
 });
 
+test('몸에 배는 기본 셋(비커 · 고구마 · 슬리퍼)이 열에 여섯이라 누구나 고르게 크고, 하나로 판을 뒤집는 해적은 명훈카와보다 훨씬 드물다', () => {
+  const { weights } = CRAZY_TUNE, basic = [ITEM.beaker, ITEM.potato, ITEM.slipper], rest = [...CRAZY_ITEMS.keys()].filter((item) => !basic.includes(item));
+  assert.ok(basic.reduce((sum, item) => sum + weights[item], 0) >= 60);
+  assert.ok(Math.min(...basic.map((item) => weights[item])) > 2 * Math.max(...rest.map((item) => weights[item])));
+  assert.ok(weights[ITEM.pirate] * 2 <= weights[ITEM.mh]);
+});
+
 test('조절판에서 정한 몫대로 나온다: 0 이면 나오지 않고, 하나를 올리면 나머지가 그만큼 줄며, 모두 0 이면 빈손이다', () => {
   const draw = (weights: readonly number[]) => {
     const match = arena(2), count = weights.map(() => 0);

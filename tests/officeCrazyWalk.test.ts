@@ -9,11 +9,11 @@ import type { CrazyMapId } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, blockAt, item, itemAt, near, put, run } from './helpers/crazyMatch.ts';
 
 const UP = 1, DOWN = 2, LEFT = 3, RIGHT = 4;
-const BOX = 1, DRAWER = 2, WALL = 3;
+const BOX = 1, DRAWER = 2, WALL = 3, FENCE = 6;
 const maps = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
 test('맵은 저마다 크기가 있고 180도 대칭이며, 그 바깥은 모두 막힌 칸이다', () => {
-  assert.deepEqual(maps.map((id) => `${id} ${CRAZY_MAPS[id].w}×${CRAZY_MAPS[id].h}`), ['office 15×13', 'store 15×13', 'terrace 15×13', 'town 19×15', 'belt 19×15', 'toilet 17×13', 'ship 19×15', 'camp 19×15', 'roof 23×17']);
+  assert.deepEqual(maps.map((id) => `${id} ${CRAZY_MAPS[id].w}×${CRAZY_MAPS[id].h}`), ['office 15×13', 'store 15×13', 'terrace 15×13', 'town 19×15', 'belt 19×15', 'toilet 17×13', 'ship 19×15', 'camp 19×15', 'roof 23×17', 'drill 21×15', 'road 19×15', 'beach 17×15', 'chicken 19×15']);
   for (const id of maps) {
     const { w, h, blocks } = CRAZY_MAPS[id];
     assert.equal(blocks.length, CRAZY_W * CRAZY_H, id);
@@ -61,8 +61,26 @@ test('시작 자리 여덟은 비어 있고, 저마다 풍선을 피할 만큼 �
     for (const spawn of spawns) {
       assert.equal(cells[cellOf(spawn[0], spawn[1])], 0, id);
       assert.ok(flood(spawn, (kind) => kind === 0).size >= 3, `${id} ${spawn}`);
-      assert.ok(flood(spawns[0], (kind) => kind !== WALL).has(cellOf(spawn[0], spawn[1])), `${id} ${spawn}`);
+      assert.ok(flood(spawns[0], (kind) => kind !== WALL && kind !== FENCE).has(cellOf(spawn[0], spawn[1])), `${id} ${spawn}`);
     }
+  }
+});
+
+test('훈련장의 철조망은 판을 두 편으로 나누고, 위 · 아래 · 한가운데의 틈으로만 건너간다', () => {
+  const { w, h, blocks } = CRAZY_MAPS.drill, mid = (w - 1) / 2, fence = blocks.flatMap((kind, cell) => (kind === FENCE ? [cell] : []));
+  assert.deepEqual(fence.map((cell) => [cell % CRAZY_W, Math.floor(cell / CRAZY_W)]), [3, 4, 5, 6, 8, 9, 10, 11].map((z) => [mid, z]));
+  const gaps = Array.from({ length: h }, (_, z) => z).filter((z) => blocks[cellOf(mid, z)] !== FENCE && blocks[cellOf(mid, z)] !== WALL);
+  assert.ok(gaps.includes(0) && gaps.includes((h - 1) / 2) && gaps.includes(h - 1), String(gaps));
+  for (const id of maps) assert.equal(CRAZY_MAPS[id].blocks.includes(FENCE), id === 'drill', id);
+});
+
+test('여러 칸짜리 가게는 통닭 골목에만 둘이고, 온 칸이 막혀 있으며 거대 명훈카와가 앉는 자리에 걸치지 않는다', () => {
+  assert.deepEqual(maps.filter((id) => CRAZY_MAPS[id].shops.length > 0), ['chicken']);
+  const { w, h, blocks, shops } = CRAZY_MAPS.chicken, cx = (w - 1) / 2, cz = (h - 1) / 2;
+  assert.deepEqual(shops, [{ x: 2, z: 2, w: 5, h: 3 }, { x: 12, z: 10, w: 5, h: 3 }]);
+  for (const shop of shops) for (let z = shop.z; z < shop.z + shop.h; z++) for (let x = shop.x; x < shop.x + shop.w; x++) {
+    assert.equal(blocks[cellOf(x, z)], WALL);
+    assert.ok(Math.max(Math.abs(x - cx), Math.abs(z - cz)) > 1, `${x},${z}`);
   }
 });
 
@@ -101,8 +119,9 @@ test('저장된 조절판 값이 이상하면 처음 값으로 읽는다', () =>
   assert.deepEqual(readCrazyTune(null), CRAZY_TUNE);
   assert.deepEqual(readCrazyTune({ fuse: 'x', walk: -4, itemChance: 99, nope: 1 }), CRAZY_TUNE);
   assert.equal(readCrazyTune({ fuse: 2 }).fuse, 2);
-  const { gifts, giftGap, giftFrom } = readCrazyTune({ gifts: false, giftGap: 30, giftFrom: 1 });
-  assert.deepEqual([gifts, giftGap, giftFrom], [false, 30, 1]);
+  const { gifts, giftGap, giftFrom, giftMore } = readCrazyTune({ gifts: false, giftGap: 30, giftFrom: 1, giftMore: 3 });
+  assert.deepEqual([gifts, giftGap, giftFrom, giftMore], [false, 30, 1, 3]);
+  assert.equal(readCrazyTune({ giftMore: 9 }).giftMore, CRAZY_TUNE.giftMore);
 });
 
 test('아이템마다의 몫은 칸마다 읽는다: 성한 것은 살리고, 이상한 칸만 처음 값이다. 나온 몫을 고쳐도 처음 값은 그대로다', () => {

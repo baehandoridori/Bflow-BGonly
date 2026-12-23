@@ -43,9 +43,11 @@ export interface CrazyInput {
   use: boolean;
 }
 
-/** 블록: 없음 · 택배 상자(부서짐) · 바퀴 달린 서랍장(부서지고 밀림) · 막힌 것 · 응가 · 거대 명훈카와의 몸(줄기를 막지만 부서지지 않는다). */
-export type CrazyBlock = 0 | 1 | 2 | 3 | 4 | 5;
-export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4, boss: 5 } as const;
+/** 블록: 없음 · 택배 상자(부서짐) · 바퀴 달린 서랍장(부서지고 밀림) · 막힌 것 · 응가 · 거대 명훈카와의 몸(줄기를 막지만 부서지지 않는다) · 철조망(사람과 풍선은 막고 방귀는 지나간다). */
+export type CrazyBlock = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export const BLOCK = { none: 0, box: 1, drawer: 2, wall: 3, poop: 4, boss: 5, fence: 6 } as const;
+/** 방귀가 지나가는 칸인지. 사람이 설 수 있는 칸은 여전히 BLOCK.none 뿐이다. */
+export const airy = (kind: number): boolean => kind === BLOCK.none || kind === BLOCK.fence;
 /** 아이템: 없음 · 비커 · 고구마 · 응가 · 슬리퍼 · 명훈카와 · 해적 명훈카와 · 안전화 · 고무장갑 · 청양고추 · 콜라 · 썩은 달걀 · 바나나 껍질 · 약국 봉투 · 소리 없는 방귀. */
 export type CrazyItem = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
 export const ITEM = {
@@ -65,7 +67,7 @@ export const GAS = { none: 0, jet: 1, poop: 2, close: 3, puff: 4, slam: 5 } as c
 export type CrazyMode = 'solo' | 'team' | 'boss';
 /** 승패: 끝까지 버티기(목숨 count 개. 하나면 한 번에 끝이다) · 점수전(count 분 동안 몇 번이든 다시 나온다). */
 export interface CrazyGoal { kind: 'lives' | 'time'; count: number }
-export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof';
+export type CrazyMapId = 'office' | 'store' | 'terrace' | 'town' | 'belt' | 'toilet' | 'ship' | 'camp' | 'roof' | 'drill' | 'road' | 'beach' | 'chicken';
 /** 비상용(장착): 없음 · 방향제 · 마스크 · 응가 2개 · 산데비스탄(잠깐 나만 그대로고 남들이 느려진다). */
 export type CrazyKit = 'none' | 'spray' | 'mask' | 'poop' | 'sande';
 
@@ -85,10 +87,14 @@ export interface CrazyTune {
   /** 상자에서 아이템이 나올 확률(0~1)과, 나온다면 무엇일지의 몫. 몫의 번호는 ITEM 이고 0번은 쓰지 않는다. */
   itemChance: number;
   weights: readonly number[];
-  /** 상자가 처음의 giftFrom(0~1)만큼만 남으면 giftGap 초마다 빈 칸에 아이템이 떨어진다. gifts 는 켜고 끄는 것이다. */
+  /**
+   * 상자가 처음의 giftFrom(0~1)만큼만 남으면 giftGap 초마다 빈 칸에 아이템이 떨어진다. gifts 는 켜고 끄는 것이고, giftMore 는 가장 뒤처진
+   * 사람 곁에 더 떨어지는 수(덤)다.
+   */
   gifts: boolean;
   giftGap: number;
   giftFrom: number;
+  giftMore: number;
   /** 응가: 떨어진 뒤 냄새가 나기까지 부글거리는 시간 · 가운데부터 끝까지 번지는 시간 · 나기 시작한 뒤로 머무는 시간. */
   poopStew: number;
   poopCreep: number;
@@ -340,8 +346,8 @@ export type CrazyEvent =
   | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'treasure'; x: number; z: number }
-  /** 빈 칸에 한 차례 떨어졌다. */
-  | { t: 'gift'; cells: number[] }
+  /** 빈 칸에 한 차례 떨어졌다. 끝의 more 개는 가장 뒤처진 사람(자리 to, 없으면 -1)의 덤이다. */
+  | { t: 'gift'; cells: number[]; more: number; to: number }
   | { t: 'kick'; seat: number; id: number; x: number; z: number; dir: CrazyDir }
   | { t: 'lob'; seat: number; id: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'land'; seat: number; id: number; x: number; z: number }

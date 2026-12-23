@@ -59,6 +59,8 @@ export interface OfficePeopleAround {
   me: string;
   sitting: string | null;
   walker: Pick<OfficeWalker, 'x' | 'z'>;
+  /** 어항을 보고 있다: 다른 공간에 있어 화면에 없는 사람의 동작도 재생한다(그 어항에 비칠 수 있다). */
+  glass?: boolean;
   /** 내가 뜬 높이(놀이 · 들썩임)와 누운 각. */
   pose?: Pick<OfficePose, 'lift' | 'roll'> & Partial<Pick<OfficePose, 'x' | 'z'>> | null;
 }
@@ -448,7 +450,7 @@ export class OfficePeople {
    */
   step(dt: number, play?: () => void): OfficePeopleStep {
     if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0 && this.playing.size === 0 && !this.clubBots.size) { play?.(); return { moving: false, changed: false, seats: false }; }
-    const { scene } = this.options, { grid, seats, props, me, sitting } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
+    const { scene } = this.options, { grid, seats, props, me, sitting, glass } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
     let moving = false, changed = false;
     for (const link of this.links.values()) {
       const going = stepOfficeRemote(link.remote, grid, dt);
@@ -493,7 +495,7 @@ export class OfficePeople {
         if (one.motion?.reset(one.person)) changed = true;
         one.motion = motion;
       }
-      if (motion?.step(one.person, one.source, !pose && !at.moving && !one.seated && !lift)) changed = true;
+      if (motion?.step(one.person, one.source, !pose && !at.moving && !one.seated && !lift, glass)) changed = true;
       const ember = remote ? this.options.emberOf?.(id) ?? null : null;
       scene.smokePerson(one.person, ember);
       const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
@@ -532,7 +534,7 @@ export class OfficePeople {
       const member = !this.clubBots.has(id) && !/^bot-[0-9]+$/.test(id) && this.members.some(p => p.id === id && !p.dummy);
       walkers.push({
         x: one.x, z: one.z, art: one.source, frame: one.person.frame, lift: one.person.mesh.position.y,
-        userId: member ? id : undefined,
+        userId: member ? id : undefined, motion: one.motion,
       });
     }
     return walkers;

@@ -31,7 +31,7 @@ import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/cr
 import { gasHues } from '../render/gasHues';
 import { createCrazyMatch } from '../rules/create';
 import type { CrazySetup } from '../rules/create';
-import type { CrazyGoal } from '../rules/types';
+import type { CrazyGoal, CrazyTune } from '../rules/types';
 import { CrazyBag } from './CrazyBag';
 import { KeyHelp, useBoardFit } from './CrazyParts';
 import { CrazyFace, CrazyIcon } from './CrazyPixels';
@@ -51,6 +51,9 @@ export interface CrazyPlayProps {
   onSkill(skill: CrazySkill): void;
   prefs: CrazyPrefs;
   onPrefs(prefs: CrazyPrefs): void;
+  /** 조절판의 값: 이 방의 규칙이다. */
+  tune: CrazyTune;
+  onTune(tune: CrazyTune): void;
   /** 인터넷 판이면 그 판과, 내 인터넷이 끊긴 것 같은지. */
   online?: { session: CrazySession; game: CrazyGame; cut: boolean };
   /** 이 PC 안에서 판을 하는 사이에 방에 들어온 동료의 수. */
@@ -78,7 +81,7 @@ function Standing({ hud, seat, goal }: { hud: CrazyHud; seat: number; goal: Craz
   return <span className="cz-lives" role="img" aria-label={`목숨 ${count}개`}>{Array.from({ length: goal.count }, (_, i) => <i key={i} data-on={i < count || undefined} />)}</span>;
 }
 
-export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, prefs, onPrefs, online, visitors = 0, onAgain, onLeave, onDone }: CrazyPlayProps) {
+export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, prefs, onPrefs, tune, onTune, online, visitors = 0, onAgain, onLeave, onDone }: CrazyPlayProps) {
   const root = useRef<HTMLElement>(null), table = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null), resume = useRef<HTMLButtonElement>(null), done = useRef(onDone);
   /** 도는 판. solo 는 이 PC 안의 판일 때만 있다 — 멈추기 · 조절판 · 빨리 감기 · 다시 하기는 그쪽에만 있다. */
@@ -90,7 +93,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
   const [phase, setPhase] = useState<CrazyPhase>(() => (online && online.game.sync.show.tick > 0 ? 'play' : 'ready')), [fast, setFast] = useState(false), [shout, setShout] = useState<'준비' | '시작!' | null>(null), [lesson, setLesson] = useState<number | null>(null);
   /** 인터넷 판: Esc 로 연 창 · 제 사람이 비워서 연습 상대가 잇고 있는 자리들. */
   const [asking, setAsking] = useState(false), [stood, setStood] = useState<readonly number[]>([]);
-  const { reduce } = useMotionPref(), { angle, tune, volume, muted } = prefs, panel = prefs.panel && !online, watching = hud.watching && !online, held = phase === 'paused' || (asking && phase !== 'over');
+  const { reduce } = useMotionPref(), { angle, volume, muted } = prefs, panel = prefs.panel && !online, watching = hud.watching && !online, held = phase === 'paused' || (asking && phase !== 'over');
 
   useEffect(() => { done.current = onDone; }, [onDone]);
 
@@ -262,7 +265,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
 
       {panel && (
         <CrazyTunePanel
-          tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} boss={hud.boss !== null} skill={skill} onSkill={onSkill} onRelease={toBoard}
+          tune={tune} onTune={onTune} boss={hud.boss !== null} skill={skill} onSkill={onSkill} onRelease={toBoard}
           onGive={(items, times) => solo.current?.give(items, times)} onRain={() => solo.current?.rain()} onCloseIn={timed ? null : () => solo.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
         />
       )}

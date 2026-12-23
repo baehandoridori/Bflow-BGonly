@@ -1,5 +1,5 @@
 /** 풍선 하나가 터질 때 네 방향으로 어디까지 뻗고 무엇을 때리는지. 판을 고치지 않는 셈이라 연습 상대의 예보와 화면도 같이 쓴다. */
-import { BLOCK, CRAZY_STEP, cellOf, inCrazy } from './types.ts';
+import { BLOCK, CRAZY_STEP, airy, cellOf, inCrazy } from './types.ts';
 
 export interface CrazyBlast {
   /** 위 · 아래 · 왼쪽 · 오른쪽으로 방귀가 차는 칸 수. */
@@ -16,7 +16,7 @@ export function blastArms(blocks: readonly number[], x: number, z: number, reach
       const nx = x + sx * i, nz = z + sz * i;
       if (!inCrazy(nx, nz)) break;
       const kind = blocks[cellOf(nx, nz)];
-      if (kind === BLOCK.none) { arms[dir - 1] = i; continue; }
+      if (airy(kind)) { arms[dir - 1] = i; continue; }
       if (kind !== BLOCK.wall) hits.push(cellOf(nx, nz));
       break;
     }

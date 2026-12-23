@@ -253,8 +253,8 @@ test('Ctrl+1~4 (the motions) follow the key owner: a field that uses keys itself
 
 test('Ctrl+1~4 while seated says why: sitting, not a motion to finish (char-06)', () => {
   const stage = read('src/features/office/render/OfficeStage.ts').replace(/\r\n/g, '\n');
-  const start = stage.slice(stage.indexOf('private startMotion(slot:number){'), stage.indexOf('private shotYaw'));
-  assert.match(start, /if\(this\.seatId\)\{this\.options\.onNotice\?\.\('앉아 있을 때는 동작을 할 수 없어요\. 일어난 뒤 다시 눌러 주세요\.'\);return;\}\n\s*if\(!this\.motion\|\|this\.lab\?\.held\|\|/);
+  const start = stage.slice(stage.indexOf('playMotion(slot:number):string|null{'), stage.indexOf('private shotYaw'));
+  assert.match(start, /if\(this\.seatId\)return '앉아 있을 때는 동작을 할 수 없어요\. 일어난 뒤 다시 눌러 주세요\.';\n\s*if\(!this\.motion\|\|this\.lab\?\.held\|\|/);
   // the key owner is asked in one place, and a modal dialog counts as open
   assert.equal(stage.split('officeKeyOwner(').length - 1, 1);
   assert.match(stage, /return officeKeyOwner\(this\.open !== null \|\| officeModalOpen\(document\), document\.activeElement as HTMLElement \| null\);/);

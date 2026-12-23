@@ -40,7 +40,7 @@ test('char-07 · char-14 · cross-04 · cross-10 · cross-12 · store-01: the wo
     }
   }
   const animator = code(ui('OfficeAnimator.tsx')), eyes = code(ui('OfficeEyes.tsx')), wardrobe = code(ui('OfficeWardrobe.tsx'));
-  assert.match(animator, /aria-disabled=\{kind\(current\) === 'hold' \|\| kind\(current\) === 'future'\}>키 지우기<\/button>/);
+  assert.match(animator, /aria-disabled=\{!chosen\(\)\.length\}>키 지우기 <kbd>Shift\+F6<\/kbd><\/button>/);
   assert.match(animator, /\{doomed === 'clear' \? '한 번 더 누르면 지워요' : '비우기'\}/);
   assert.match(eyes, /\{doomed \? '한 번 더 누르면 지워요' : '처음으로'\}/);
   assert.match(wardrobe, /\{doomed === item\.name \? '한 번 더 누르면 지워요' : '지우기'\}/);

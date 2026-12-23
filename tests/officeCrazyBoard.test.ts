@@ -29,6 +29,8 @@ test('앞 칸에 블록이 서 있는 자리만 비쳐 보인다', () => {
   assert.equal(hiddenBehind(match, 3.4, 5), false);
   assert.equal(hiddenBehind(match, 4, 6), false);
   assert.equal(hiddenBehind(match, 4, match.h - 1), false); // 맨 아랫줄 앞에는 아무것도 없다(판 밖은 막힌 칸이지만 서 있는 것이 아니다)
+  block(match, 4, 6, BLOCK.fence);
+  assert.equal(hiddenBehind(match, 4, 5), false); // 철조망은 뒤가 그대로 보인다
 });
 
 test('바닥의 예고: 날아오는 응가의 5×5, 조여 올 겹, 창문 방구의 줄 — 블록이 있는 칸은 빼고', () => {
@@ -40,6 +42,9 @@ test('바닥의 예고: 날아오는 응가의 5×5, 조여 올 겹, 창문 방�
   const poop = floorMarks(match);
   assert.equal(poop.size, 24);
   assert.deepEqual([poop.get(cellOf(2, 3)), poop.get(cellOf(6, 7)), poop.get(cellOf(5, 5)), poop.get(cellOf(7, 5))], ['poop', 'poop', undefined, undefined]);
+  block(match, 5, 5, BLOCK.fence);
+  assert.equal(floorMarks(match).get(cellOf(5, 5)), 'poop'); // 방귀는 철조망을 지나간다
+  block(match, 5, 5, BLOCK.wall);
   match.tosses = [];
   startClosing(match);
   run(match, 1);

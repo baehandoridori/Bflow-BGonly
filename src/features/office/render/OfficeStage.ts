@@ -192,7 +192,7 @@ import { OFFICE_OUTPUT_COLOR_SPACE, officeColor } from './officeColor';
 import { OFFICE_FINE_LAYER, OFFICE_FINE_MARK, OFFICE_OVER_LAYER } from './officeDeskFine';
 import type { ClubInvite } from '../club/clubInvite';
 import { OFFICE_HOP_SECONDS, OfficePeople, officeHopLift } from './officePeople';
-import { officeAquaria, officeAquariumAimed, officeAquariumNear, officeFacesAquarium, officeThroughGlass, type AquariumStand } from '../domain/officeAquarium';
+import { officeAquaria, officeAquariumAimed, officeAquariumNear, officeFacesAquarium, officeGlassGaze, officeThroughGlass, type AquariumStand } from '../domain/officeAquarium';
 import type { Visitor } from '../../habitat/aquarium/visitors';
 import type { Swimmer } from '../../habitat/aquarium/model.ts';
 import { OfficeTankGlass } from '../domain/officeTankGlass.ts';
@@ -740,17 +740,17 @@ export class OfficeStage {
     if (this.disposed || !this.me || !id) return [];
     const tank = this.aquaria.find(t => t.id === id);
     if (!tank) return [];
-    const visitors: Visitor[] = [];
-    for (const person of this.people?.aquariumWalkers() ?? []) {
+    const visitors: Visitor[] = [], side = officeGlassGaze(tank, this.builtTurn);
+    for (const { motion, ...person } of this.people?.aquariumWalkers() ?? []) {
       const visitor = officeThroughGlass(this.grid, tank, person, this.builtTurn);
-      if (visitor) visitors.push({ ...visitor, stayVisible: true });
+      if (visitor) visitors.push({ ...visitor, stayVisible: true, look: () => motion?.through(visitor.frame, side) ?? null });
     }
     if (!this.seatId) {
       const { x, y, z } = this.me.mesh.position;
       const reflection = officeThroughGlass(this.grid, tank, {
         x, z, lift: y, art: this.art.getState().avatar, frame: this.me.frame, userId: this.myId || undefined,
       }, this.builtTurn);
-      if (reflection) visitors.push(reflection);
+      if (reflection) visitors.push({ ...reflection, look: (face) => this.motion?.through(reflection.frame, face) ?? null });
     }
     return visitors;
   }
@@ -896,16 +896,18 @@ export class OfficeStage {
   }
   private lab:BaePlay|null=null;
   private motion:BaeMotion|null=null;
-  private startMotion(slot:number){
+  /** 내 동작을 시작한다(Ctrl+1~4). 어항 화면에서도 부른다. 할 수 없으면 그 까닭을 돌려준다. */
+  playMotion(slot:number):string|null{
     // 앉아 있으면 그 까닭을 따로 알린다(하지도 않은 '하던 동작'을 마치라고 하지 않는다).
-    if(this.seatId){this.options.onNotice?.('앉아 있을 때는 동작을 할 수 없어요. 일어난 뒤 다시 눌러 주세요.');return;}
-    if(!this.motion||this.lab?.held||this.play?.mine().state!=='none'){
-      this.options.onNotice?.('하던 동작을 마친 뒤 다시 눌러 주세요.');return;
-    }
-    if(!this.motion.trigger(slot)){
-      this.options.onNotice?.('내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.');return;
-    }
+    if(this.seatId)return '앉아 있을 때는 동작을 할 수 없어요. 일어난 뒤 다시 눌러 주세요.';
+    if(!this.motion||this.lab?.held||this.play?.mine().state!=='none')return '하던 동작을 마친 뒤 다시 눌러 주세요.';
+    if(!this.motion.trigger(slot))return '내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.';
     this.dropKeys();this.walker.path=[];this.walker.goal=null;this.walker.moving=false;this.walker.walkT=0;
+    return null;
+  }
+  private startMotion(slot:number){
+    const why=this.playMotion(slot);
+    if(why)this.options.onNotice?.(why);
   }
   private shotYaw=0;
   /**
@@ -1472,7 +1474,7 @@ export class OfficeStage {
     this.people = new OfficePeople({
       wake: () => this.stir(),
       scene: this.scene, host, canvas: this.canvas,
-      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose }),
+      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose, glass: this.open === 'habitat' }),
       project: (x, y, z, up, bounds) => this.project(x, y, z, up, 0, bounds),
       // 숨은 것(display:none)은 크기가 0 이라 빠진다.
       covers: () => [...(host.closest?.('.office-view')?.querySelectorAll('.office-top, .office-actions, .office-air, .office-weather, .club-party') ?? [])]

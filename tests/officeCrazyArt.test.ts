@@ -6,11 +6,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { CRAZY_ITEMS } from '../src/features/office/crazy/crazyItems.ts';
-import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlocks, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
+import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlockKey, crazyBlocks, crazyRoomArt, crazyShops, twinAt } from '../src/features/office/crazy/render/crazyArt.ts';
+import { BUBBLE_FRAMES, BUBBLE_SIZE, bubbleFrame, bubbleVeil } from '../src/features/office/crazy/render/crazyBubble.ts';
 import { crazyCast, crazyDoll, readCrazyCast, withEyepatch } from '../src/features/office/crazy/render/crazyCast.ts';
 import { beltSides, crazyFloor } from '../src/features/office/crazy/render/crazyFloorArt.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
-import { ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import { BLOCK, ITEM, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyMapId } from '../src/features/office/crazy/rules/types.ts';
 import type { OfficePixels } from '../src/features/office/domain/officePixels.ts';
 import { officeBytesToBase64 } from '../src/shared/officeArt.ts';
@@ -21,17 +22,17 @@ const differ = (a: OfficePixels, b: OfficePixels) => { let n = 0; for (let i = 0
 const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
 test('블록의 높이는 칸 높이에 앞면을 더한 것이다 — A 는 10 · 12 · 13, B 는 19 · 19 · 24', () => {
-  const heights = (angle: 'a' | 'b') => MAPS.map((map) => { const { box, push, hard, post } = crazyBlocks(map, angle); return [box, push, hard, post].map((px) => `${px.w}:${px.h - CRAZY_ANGLES[angle].cellH}`).join(' '); });
-  assert.deepEqual(new Set(heights('a')), new Set(['32:10 32:12 32:13 32:13']));
-  assert.deepEqual(new Set(heights('b')), new Set(['32:19 32:19 32:24 32:24']));
+  const heights = (angle: 'a' | 'b') => MAPS.map((map) => { const { box, twin, push, hard, post, fence, ruin } = crazyBlocks(map, angle); return [box, twin, push, hard, post, fence, ruin].map((px) => `${px.w}:${px.h - CRAZY_ANGLES[angle].cellH}`).join(' '); });
+  assert.deepEqual(new Set(heights('a')), new Set(['32:10 32:10 32:12 32:13 32:13 32:13 32:13']));
+  assert.deepEqual(new Set(heights('b')), new Set(['32:19 32:19 32:19 32:24 32:24 32:24 32:24']));
   assert.equal(CRAZY_ANGLES.a.cellH, 32);
   assert.equal(CRAZY_ANGLES.b.cellH, 25);
 });
 
 test('부서지는 것 · 막힌 것은 칸을 꽉 채운다 — 지나갈 수 있어 보이면 안 된다', () => {
   for (const map of MAPS) for (const angle of ['a', 'b'] as const) {
-    const { box, hard, post } = crazyBlocks(map, angle), { cellH } = CRAZY_ANGLES[angle];
-    for (const px of [box, hard, post]) {
+    const { box, twin, hard, post, ruin } = crazyBlocks(map, angle), { cellH } = CRAZY_ANGLES[angle];
+    for (const px of [box, twin, hard, post, ruin]) {
       let holes = 0;
       for (let y = px.h - cellH; y < px.h; y++) for (let x = 0; x < 32; x++) if (!px.data[(y * px.w + x) * 4 + 3]) holes++;
       assert.ok(holes <= 24, `${map} ${angle}: 빈 점 ${holes}`);
@@ -41,13 +42,47 @@ test('부서지는 것 · 막힌 것은 칸을 꽉 채운다 — 지나갈 수 �
 
 test('맵마다 부서지는 것 · 밀리는 것 · 막힌 것이 한눈에 서로 다르다', () => {
   for (const map of MAPS) for (const angle of ['a', 'b'] as const) {
-    const { box, push, hard, post } = crazyBlocks(map, angle), { cellH } = CRAZY_ANGLES[angle], tops = [box, push, hard, post];
-    for (const [i, a] of tops.entries()) for (const b of tops.slice(i + 1)) {
+    const { box, twin, push, hard, post } = crazyBlocks(map, angle), { cellH } = CRAZY_ANGLES[angle], tops = [box, twin, push, hard, post];
+    // 부서지는 것의 두 모습끼리만 닮아도 된다.
+    for (const [i, a] of tops.entries()) for (const b of tops.slice(Math.max(i + 1, 2))) {
       let n = 0;
       for (let at = 0; at < 32 * cellH * 4; at += 4) if (Math.abs(a.data[at] - b.data[at]) + Math.abs(a.data[at + 1] - b.data[at + 1]) + Math.abs(a.data[at + 2] - b.data[at + 2]) > 60) n++;
       assert.ok(n > 32 * cellH * 0.45, `${map} ${angle}: ${n}`);
     }
   }
+});
+
+test('부서지는 것 셋에 하나쯤은 다른 모습이고, 어느 칸인지는 늘 같다', () => {
+  for (const map of MAPS) {
+    const { box, twin } = crazyBlocks(map, 'a'), { w, h, blocks } = CRAZY_MAPS[map];
+    if (differ(box, twin) === 0) continue;
+    const boxes = Array.from({ length: w * h }, (_, i) => cellOf(i % w, Math.floor(i / w))).filter((cell) => blocks[cell] === BLOCK.box), twins = boxes.filter(twinAt).length;
+    assert.ok(twins > boxes.length * 0.2 && twins < boxes.length * 0.5, `${map}: ${twins} / ${boxes.length}`);
+  }
+  assert.deepEqual(MAPS.filter((map) => differ(crazyBlocks(map, 'a').box, crazyBlocks(map, 'a').twin) > 200), ['drill', 'road', 'beach', 'chicken']);
+});
+
+test('철조망은 뒤가 비쳐 보이고, 여러 칸짜리 가게는 제 칸들을 빈틈없이 덮는다', () => {
+  for (const angle of ['a', 'b'] as const) {
+    const { cellH, hard } = CRAZY_ANGLES[angle], { fence } = crazyBlocks('drill', angle);
+    let solid = 0;
+    for (let i = fence.data.length - 32 * cellH * 4; i < fence.data.length; i += 4) if (fence.data[i + 3] > 200) solid++;
+    assert.ok(solid > 32 * cellH * 0.12 && solid < 32 * cellH * 0.5, `${angle}: ${solid}`);
+    const shops = crazyShops('chicken', angle);
+    assert.deepEqual(shops.map(({ w, h }) => [w, h]), CRAZY_MAPS.chicken.shops.map(({ w, h }) => [w * 32, h * cellH + hard]));
+    for (const shop of shops) assert.equal(filled(shop), shop.w * shop.h);
+    assert.ok(differ(shops[0], shops[1]) > 1500);
+  }
+  assert.deepEqual(MAPS.filter((map) => crazyShops(map, 'a').length > 0), ['chicken']);
+});
+
+test('가게의 한 칸만 남으면 무너진 벽으로 그린다', () => {
+  const { x, z, w, h } = CRAZY_MAPS.chicken.shops[0];
+  assert.equal(crazyBlockKey('chicken', cellOf(x, z), BLOCK.wall), 'ruin');
+  assert.equal(crazyBlockKey('chicken', cellOf(x + w - 1, z + h - 1), BLOCK.wall), 'ruin');
+  assert.equal(crazyBlockKey('chicken', cellOf(x + w, z), BLOCK.box), 'box');
+  assert.equal(crazyBlockKey('chicken', cellOf(1, 1), BLOCK.wall), 'post');
+  assert.equal(crazyBlockKey('drill', cellOf(10, 4), BLOCK.fence), 'fence');
 });
 
 test('바닥 장치: 벨트는 네 방향으로 여덟 장이 이어 돌고, 덤불은 칸보다 높고, 변기와 보물칸은 바닥에 붙어 있다', () => {
@@ -90,7 +125,7 @@ test('그림이 하나도 비어 있지 않고, 아이템마다 그림이 있다
   assert.ok(items.every(({ name, short, word, about }) => (short ?? name).length <= 5 && word && about.length <= 40));
   assert.equal(Object.keys(art).filter((key) => key.startsWith('balloon')).length, 8);
   assert.deepEqual([art.spray?.w, art.mask?.w], [24, 24]); // 비상용(응가 2개는 응가 그림을 쓴다)
-  for (const map of MAPS) for (const [key, px] of Object.entries(crazyBlocks(map, 'b'))) assert.ok(filled(px) > 900, `${map} ${key}`);
+  for (const map of MAPS) for (const [key, px] of Object.entries(crazyBlocks(map, 'b'))) assert.ok(filled(px) > (key === 'fence' ? 300 : 900), `${map} ${key}`);
 });
 
 test('비상용 네 가지의 그림이 서로 다르고, 산데비스탄은 양옆이 청록과 자홍으로 어긋나 있다', () => {
@@ -110,6 +145,26 @@ test('팀전의 풍선은 누구의 것이든 팀 색의 굵은 띠를 두르고
     }
     assert.ok(belt >= 100, `${hex} ${band}: ${belt}점`);
   }
+});
+
+test('갇힌 방울: 바닥을 다 덮는 누런 방귀색이고, 얼굴이 있는 가운데는 옅으며, 갈수록 짙어진다', () => {
+  const mid = BUBBLE_SIZE >> 1, first = bubbleFrame(0);
+  assert.deepEqual([bubbleFrame(BUBBLE_FRAMES).rim.length, first.back.length], [first.rim.length, BUBBLE_SIZE * BUBBLE_SIZE * 4]);
+  for (const frame of [0, 9, 23]) {
+    const { back, front, rim } = bubbleFrame(frame), veil = { face: 0, edge: 0 };
+    for (let y = 0; y < BUBBLE_SIZE; y++) for (let x = 0; x < BUBBLE_SIZE; x++) {
+      const i = (y * BUBBLE_SIZE + x) * 4, far = Math.hypot(x - mid, y - mid), [r, g, b, a] = back.slice(i, i + 4);
+      if (far > 23) continue;
+      assert.ok(a >= 230, `뒤가 비친다 ${x},${y}`);
+      // 초록 풀밭 · 하늘색 타일 · 갈색 마루와 갈라지는 누런빛: 빨강과 초록이 비슷하고 파랑이 훨씬 적다.
+      assert.ok(Math.abs(r - g) <= 16 && g - b >= 60, `${r},${g},${b}`);
+      if (far < 9) veil.face += front[i + 3] / 249; else if (far > 19) veil.edge += front[i + 3] / 544;
+    }
+    assert.ok(veil.edge > veil.face * 1.4, JSON.stringify(veil));
+    // 남은 시간의 줄은 끊기지 않고 한 바퀴를 돈다.
+    assert.equal(new Set(rim.map(({ at }) => Math.floor(at * 60))).size, 60);
+  }
+  assert.ok(bubbleVeil(1) < bubbleVeil(0.5) && bubbleVeil(0.5) < bubbleVeil(0) && bubbleVeil(0) === 1 && bubbleVeil(1) > 0.4);
 });
 
 test('맵마다 바닥 · 벽 · 창문이 있고 서로 다르다', () => {

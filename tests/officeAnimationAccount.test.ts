@@ -14,12 +14,12 @@ test('동작 편집기는 4초 제한과 빈 프레임 복사를 지키며 계�
   editor.setLength(1,96);
   assert.equal(editor.getState().slots[1].length,48);
   editor.blank(1,'D',1);
-  const empty=editor.copyKey(1,'D',1,base)!;
-  editor.pasteKey(1,'D',12,empty,base);
+  const empty=editor.copyKeys(1,'D',1,1,base)!;
+  editor.pasteKeys(1,'D',12,empty,base);
   assert.equal(editor.kind(1,'D',12),'blank');
   editor.setPixels(1,'D',4,base.D);
-  const clip=editor.copyKey(1,'D',4,base)!;
-  editor.pasteKey(1,'D',8,clip,base);
+  const clip=editor.copyKeys(1,'D',4,4,base)!;
+  editor.pasteKeys(1,'D',8,clip,base);
   assert.equal(editor.kind(1,'D',8),'key');
   assert.ok(editor.onion(1,'D',6,base).previous);
   assert.ok(editor.onion(1,'D',6,base).next);
