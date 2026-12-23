@@ -3,8 +3,8 @@
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
  * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql ·
- * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql),
- * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts)다.
+ * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql · 공동 수조 2026-12-21-office-aquarium.sql),
+ * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts · 공동 수조는 src/shared/habitat.ts)다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
  * - 여기서 걸러지는 입력은 서버에 가지 않는다. 번호 자리에 UUID 가 아닌 글이나 너무 큰 수가 가면 서버가 저장을 통째로 거절하기 때문이다(22P02 · 22003).
@@ -12,6 +12,7 @@
  * - 답에는 방 이름(room)이 들어 있을 수 있다 — 화면에 주기 전에 부르는 쪽이 뺀다.
  */
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { encodeHabitat, isHabitatKind, readHabitatRecord, type HabitatKind, type HabitatRecord } from '../src/shared/habitat';
 import { supabase } from './supabase';
 import {
   OFFICE_KIT_PACKED_MAX, OFFICE_KIT_SAYS, OFFICE_KIT_TEXT_MAX, isOfficeKitPart, officeKitSaveProblem, readOfficeKitAt, readOfficeKitHave, readOfficeKitSaved,
@@ -121,6 +122,9 @@ export function createOfficeServerStore(
       return officeNo('offline', OFFICE_SERVER_SAYS.offline);
     }
   }
+  const readWorld = (actorId: string, kind: HabitatKind, conflict = false) =>
+    ask(actorId, conflict ? 'person' : 'auto', 'office_session_habitat_read', { p_kind: kind },
+      (data) => readHabitatRecord(kind, data, conflict), 'habitat:' + kind);
   const refused = async (message: string): Promise<OfficeNo> => officeNo('refused', message);
   /** 주인만 부르는 둘의 답은 늘 '들어올 수 있음'이다. 아니면 모양이 어긋난 답이다(그것으로 주인의 사무실을 닫지 않는다). */
   const ownerAccess = (data: unknown): OfficeAccessAnswer | null => { const access = readOfficeAccess(data); return access.allowed ? access : null; };
@@ -231,6 +235,22 @@ export function createOfficeServerStore(
       const [owner, kind, x, z] = key, spot = at as { x: number; z: number } | null;
       return ask(actorId, 'person', 'office_session_loose_set', { p_owner_id: owner, p_kind: kind, p_x: x, p_z: z, p_at_x: spot?.x ?? null, p_at_z: spot?.z ?? null },
         (data) => (isRecord(data) ? { ok: true as const } : null));
+    },
+
+    habitatRead(actorId: string, kind: unknown): Promise<OfficeAnswer<HabitatRecord>> {
+      return isHabitatKind(kind) ? readWorld(actorId, kind) : refused(OFFICE_SERVER_SAYS.request);
+    },
+    async habitatSave(actorId: string, kind: unknown, expected: unknown, snapshot: unknown): Promise<OfficeAnswer<HabitatRecord>> {
+      if (!isHabitatKind(kind) || !isCount(expected) || expected === Number.MAX_SAFE_INTEGER) return refused(OFFICE_SERVER_SAYS.request);
+      const text = encodeHabitat(kind, snapshot);
+      if (!text) return refused('공동 수조의 저장 형식이나 크기를 확인해 주세요.');
+      const answer = await ask(actorId, 'person', 'office_session_habitat_save',
+        { p_kind: kind, p_expected: expected, p_snapshot: text }, (data) => {
+          const row = readHabitatRecord(kind, data);
+          return row?.revision === expected + 1 ? row : null;
+        });
+      // 네트워크 실패는 성공 여부가 불명확하다. 서버가 쓰지 않았다고 확답한 PT409 에서만 한 차례 새로 읽는다.
+      return isOfficeNo(answer) && answer.why === 'conflict' ? readWorld(actorId, kind, true) : answer;
     },
 
     chatSend(actorId: string, clientId: unknown, body: unknown): Promise<OfficeAnswer<OfficeChatLine>> {

@@ -1,0 +1,45 @@
+/* 거지갱스터의 마지막 장면. 옮기는 것은 모두 transform · opacity 다. 한 사람은 .6초(이기면 .42초) 간격으로 나온다. */
+.gf-show{--w:clamp(34px,min(8cqw,15cqh),92px);position:absolute;inset:0;z-index:5;overflow:hidden;border-radius:12px;pointer-events:none;color:#fff8e2;background:#151a3c;animation:gf-hold var(--all) linear both}
+.ga-place{position:absolute;inset:0 0 16%;width:100%;height:84%}
+.gf-road{position:absolute;inset:auto 0 0;height:20%;background:linear-gradient(#3b3a52 0 6%,#26263a 6% 100%)}
+.gf-road:before{content:'';position:absolute;inset:52% 0 auto;height:5%;background:repeating-linear-gradient(90deg,#f1d99a 0 5cqw,transparent 5cqw 10cqw);opacity:.6}
+.gf-words{position:absolute;inset:9% 0 auto;z-index:4;display:grid;gap:4px;justify-items:center;text-align:center;text-shadow:0 2px 0 #0c0a18,0 0 14px #0c0a18}
+.gf-words b{font-size:clamp(28px,9cqh,60px);font-weight:850;line-height:1.1;letter-spacing:-.03em;color:#ffd76f;animation:gf-pop .4s cubic-bezier(.2,1.4,.5,1) both}
+.gf-words span{font-size:clamp(13px,3cqh,19px);font-weight:650}
+.gf-show:not([data-won]) .gf-words b{color:#ff8a7c}
+.gf-one{position:absolute;left:0;bottom:48%;width:0;display:grid;justify-items:center;z-index:2}
+.gf-one>b{order:-1;padding:.05em .5em;border-radius:4px;background:#1a1424d9;font-size:clamp(11px,2.3cqh,14px);font-weight:700;white-space:nowrap}
+.gf-figure{position:relative;display:block}
+.gf-show .gg-body{width:var(--w)}
+.ga-bag{position:absolute;right:58%;top:38%;width:62%;animation:gf-bounce .24s ease-in-out infinite alternate}
+.gf-show[data-won] .gf-one{animation:gf-run 2.9s calc(var(--i)*.42s + .35s) linear both}
+.gf-car{position:absolute;right:4%;bottom:34%;width:clamp(150px,34cqw,340px);z-index:3;animation:gf-drive 1.2s calc(var(--n)*.6s + 3s) cubic-bezier(.6,0,.9,.6) both}
+.ga-car{display:block;width:100%;height:auto}
+.ga-red{animation:gf-blink .5s step-end infinite}.ga-blue{animation:gf-blink .5s .25s step-end infinite}
+.gf-show:not([data-won]) .gf-one{animation:gf-board 1.5s calc(var(--i)*.6s + .3s) linear both}
+.gf-show .gf-one[data-last]{animation:gf-resist calc(3.2s) calc((var(--n) - 1)*.6s + .3s) linear both;z-index:4}
+.gf-one[data-last] .gf-figure{animation:gf-shake .16s calc((var(--n) - 1)*.6s + 1.1s) 14 alternate ease-in-out}
+.gf-one[data-last] em{position:absolute;left:60%;bottom:94%;padding:.2em .7em;border-radius:10px 10px 10px 2px;background:#fffbef;color:#322e43;font-size:clamp(14px,3.4cqh,22px);font-style:normal;font-weight:800;white-space:nowrap;box-shadow:0 0 0 2px #322e43;opacity:0;animation:gf-say 1.9s calc((var(--n) - 1)*.6s + 1.2s) both}
+.gf-officer{position:absolute;left:0;bottom:46%;width:0;z-index:4;animation:gf-officer 3.2s calc((var(--n) - 1)*.6s + .3s) linear both}
+.ga-officer{display:block;width:calc(var(--w)*.92);margin-left:calc(var(--w)*-.46)}
+@keyframes gf-hold{0%,95%{opacity:1}100%{opacity:0}}
+@keyframes gf-pop{from{opacity:0;transform:scale(1.6)}to{opacity:1;transform:none}}
+@keyframes gf-bounce{from{transform:rotate(-7deg)}to{transform:translateY(-9%) rotate(5deg)}}
+@keyframes gf-run{from{transform:translateX(-12cqw)}to{transform:translateX(114cqw)}}
+@keyframes gf-board{0%{transform:translateX(-12cqw);opacity:1}88%{transform:translateX(72cqw);opacity:1}100%{transform:translateX(76cqw) scale(.7);opacity:0}}
+@keyframes gf-resist{0%{transform:translateX(-12cqw)}24%,64%{transform:translateX(34cqw)}96%{transform:translateX(74cqw);opacity:1}100%{transform:translateX(77cqw) scale(.7);opacity:0}}
+@keyframes gf-officer{0%,28%{transform:translateX(72cqw);opacity:0}30%{transform:translateX(70cqw);opacity:1}52%,64%{transform:translateX(calc(34cqw + var(--w)*.92));opacity:1}94%{transform:translateX(calc(72cqw + var(--w)*.92));opacity:1}100%{transform:translateX(calc(77cqw + var(--w)*.92));opacity:0}}
+/* 끌려가는 쪽을 등지고 버틴다. */
+@keyframes gf-shake{from{transform:scaleX(-1) rotate(-4deg)}to{transform:scaleX(-1) rotate(9deg) translateX(3%)}}
+@keyframes gf-say{0%{opacity:0;transform:scale(.5)}10%,90%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+@keyframes gf-drive{to{transform:translateX(60cqw)}}
+@keyframes gf-blink{50%{opacity:.25}}
+/* 동작 줄이기: 뛰지 않고 모두 한 줄로 서 있는 그림으로 보여 준다. */
+@media(prefers-reduced-motion:reduce){
+  .gf-show,.gf-words b,.ga-bag,.ga-red,.ga-blue,.gf-car,.gf-show .gg-body[data-walking]{animation:none!important}
+  .gf-show[data-won] .gf-one{animation:none;transform:translateX(calc((var(--i) + .6)*88cqw/var(--n)))}
+  .gf-show:not([data-won]) .gf-one,.gf-show .gf-one[data-last]{animation:none;transform:translateX(calc((var(--i) + .6)*58cqw/var(--n)))}
+  .gf-one[data-last] .gf-figure{animation:none}
+  .gf-one[data-last] em{animation:none;opacity:1}
+  .gf-officer{display:none}
+}

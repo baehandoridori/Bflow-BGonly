@@ -35,7 +35,7 @@ function lightRules(text: string) {
   return rules;
 }
 
-const FILES = ['club/lobby.css', 'club/table.css', 'club/club.css', 'ui/office-records.css', 'ui/bae-alarm.css'];
+const FILES = ['club/lobby.css', 'club/clubChat.css', 'club/table.css', 'club/club.css', 'ui/office-records.css', 'ui/bae-alarm.css'];
 
 test('light-01: 게임방 · 기록 · 경보는 밝은 화면 규칙을 갖고, 모든 선택자가 [data-color-mode="light"] 로 시작한다(다른 사무실 창과 같은 방식)', () => {
   for (const path of FILES) {
@@ -82,7 +82,7 @@ test('light-03: 판 · 카드 · 천 · 판 위의 이름표 · 경기 효과 ·
       for (const selector of rule.selectors) assert.doesNotMatch(selector, art, `${path}: '${selector}' 는 그림을 건드리지 않는다`);
     }
   }
-  for (const path of ['cards/playing-card.css', 'cards/gang.css', 'cards/regicide.css', 'cards/spectator-hands.css', 'cards/gang-ranks.css', 'cards/gang-show.css', 'club/freeze-signs.css', 'club/table-speech.css', 'club/match-fx.css', 'club/freeze.css']) {
+  for (const path of ['cards/playing-card.css', 'cards/gang.css', 'cards/gang-cast.css', 'cards/regicide.css', 'cards/spectator-hands.css', 'cards/gang-ranks.css', 'cards/gang-show.css', 'club/freeze-signs.css', 'club/table-speech.css', 'club/match-fx.css', 'club/freeze.css']) {
     assert.doesNotMatch(css(path), /data-color-mode/, `${path}: 판 · 카드 그림은 밝은 화면 규칙이 없다`);
   }
 });

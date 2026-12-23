@@ -1,7 +1,8 @@
 import type { OfficeClubFrame, OfficeLiveEvent, OfficeLiveMeter } from '../../../shared/officeLive.ts';
 import { parseOfficeClubFrame } from '../../../shared/officeLive.ts';
 import {isCardGame} from '../cards/cardRules.ts';
-import { agreeing, changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
+import {gangAction} from '../cards/gang.ts';
+import { changeRoom, decodeMove, encodeMove, isMember, newRoom, randomId } from './clubRules.ts';
 import type { ClubRoom, Member, Profile, RoomCommand } from './clubRules.ts';
 import { frame, memberKey, roomFrames, RoomDecoder } from './clubWire.ts';
 import { readFreeze } from './freezeWire.ts';
@@ -13,9 +14,11 @@ const REJOIN_MS = 5_500;
 const PART_MS = 1_000;
 /** 한 방에 그 나가기를 보내는 횟수의 끝. 방장이 받으면 한 번으로 끝나고, 무엇이 어긋나 방장이 계속 나를 담아 알려도 서로 주고받기를 끝없이 잇지 않는다. */
 const PART_TRIES = 3;
-/** 참가(3)에 싣는 '이 앱이 아는 것'(OfficeClubFrame 의 can). 1 = 술래 고르기(v1.170.0) · 2 = 거지갱스터에서 칩을 바꿀 시간(v1.175.0). */
+/** 참가(3)에 싣는 '이 앱이 아는 것'(OfficeClubFrame 의 can). 1 = 술래 고르기(v1.170.0) · 2 = 거지갱스터에서 칩을 바꿀 시간(v1.175.0) ·
+ * 4 = 얼음땡의 기믹(v1.177.0). */
 export const CLUB_CAN_HUNTER = 1;
 export const CLUB_CAN_SETTLE = 2;
+export const CLUB_CAN_TRICKS = 4;
 type Pace = OfficeLiveMeter['pace'];
 type Pending = { id:string; nonce:number; leaving:boolean; resolve:(error:string)=>void; done:(r:ClubRoom)=>boolean; redo:(r:ClubRoom)=>ClubRoom; timer:ReturnType<typeof setTimeout> };
 type Bridge = {
@@ -84,6 +87,8 @@ export class ClubNetwork {
   private modern=new Map<string,number>();
   private stats:Retry|null=null;
   onFreeze?: (value:unknown)=>void;
+  /** 같은 방 사람의 잠깐의 몸짓(통로의 10 — 판을 바꾸지 않는다). */
+  onGesture?: (from:string,what:number,value:number)=>void;
 
   constructor(me:Profile, users:readonly Profile[], bridge:Bridge){
     this.me={ ...me, bot:false };
@@ -211,6 +216,11 @@ export class ClubNetwork {
     if(this.on&&this.present.size&&(this.pace!=='spent'||parting))this.bridge.send(packet);
   }
   sendFreeze(packet:OfficeClubFrame) {this.send(packet)}
+  /** 잠깐의 몸짓을 같은 방에 알린다. 남이 보지 않는 판이거나 하루 몫이 얼마 남지 않았으면 보내지 않는다. */
+  sendGesture(what:number,value:number) {
+    const room=this.rooms.get(this.active);
+    if(room&&this.pace==='normal'&&this.shared(room))this.send(frame([10,Number(room.id),what,value]));
+  }
   /** 게임 몫의 상태(v1.170.0 — 걷기와 따로 센 하루 몫). 게임방이 안내를 고르는 데 쓴다. */
   limit():Pace {return this.pace}
   /** 참가하던 방이 남의 사정으로 사라진 까닭(CLUB_GONE). 한 번 읽으면 비운다. */
@@ -386,11 +396,15 @@ export class ClubNetwork {
       return;
     }
     if(!room)return;
-    if(kind===8||kind===9) {
+    if(kind===8||kind===9||kind===11||kind===12) {
       if(this.active===id&&this.onFreeze){
         const data=readFreeze(room,this.me.id,sender,q);
         if(data)this.onFreeze(data);
       }
+      return;
+    }
+    if(kind===10){
+      if(this.active===id&&room.players.some(p=>p.id===sender))this.onGesture?.(sender,nonce,q[3]);
       return;
     }
     if(kind===7 && sender===room.host && this.pending && this.pending.nonce===nonce && this.pending.id===id){
@@ -441,7 +455,7 @@ export class ClubNetwork {
         if(spent&&cmd.type!=='leave'&&cmd.type!=='finish'&&this.shared(r))return CLUB_LIMIT.spent;
         // 옛 앱이 낀 방의 얼음땡은 방장이 술래다(옛 앱은 늘 방장을 술래로 여긴다 — 다른 술래를 고르면 판이 어긋난다).
         // 거지갱스터의 칩 바꿀 시간도 모두가 아는 앱일 때만 쓴다(옛 앱은 그 수를 몰라 판을 읽지 못한다).
-        const changed=changeRoom(r,cmd.type==='start'?{...cmd,...(cmd.hunter&&this.legacy(r).length?{hunter:'host'}:{}),settle:!this.legacy(r,CLUB_CAN_SETTLE).length}:cmd,this.me);
+        const changed=changeRoom(r,cmd.type==='start'?{...cmd,...(cmd.hunter&&this.legacy(r).length?{hunter:'host'}:{}),settle:!this.legacy(r,CLUB_CAN_SETTLE).length,tricks:!this.legacy(r,CLUB_CAN_TRICKS).length}:cmd,this.me);
         if(changed!==r)this.commit(changed);
         return '';
       }
@@ -457,12 +471,14 @@ export class ClubNetwork {
         ?[6,Number(id),nonce,cmd.started,cmd.ply,isCardGame(r.game)?cmd.action!.to:encodeMove(cmd.action!)]
         :[cmd.type==='join'?3:cmd.type==='spectate'?4:5,Number(id),nonce]);
       // 참가에는 이 앱이 아는 것을 싣는다(옛 방장은 이 칸을 버리고 읽는다).
-      if(cmd.type==='join')request.can=CLUB_CAN_HUNTER|CLUB_CAN_SETTLE;
-      // '이대로 좋아요'는 남의 동의로 수가 늘어도 내 것이 실릴 때까지 끝난 것이 아니다(agreeing).
-      const seat=r.players.findIndex(p=>p.id===this.me.id);
+      if(cmd.type==='join')request.can=CLUB_CAN_HUNTER|CLUB_CAN_SETTLE|CLUB_CAN_TRICKS;
+      // 거지갱스터의 칩과 '이대로 좋아요'는 남의 수로 번호가 늘어도 내 것이 실릴 때까지 끝난 것이 아니다 — 여럿이 거의 같은 때에 누른다(clubRules 의 stillFits).
+      // 패 뒤집기 · 다음 금고는 누가 했든 넘어갔으면 끝난 것이다.
+      const seat=r.players.findIndex(p=>p.id===this.me.id),to=cmd.type==='play'?cmd.action?.to??0:0;
+      const own=r.game==='gang'&&to>0&&(to<=r.players.length||to===gangAction.ready);
       const redo=(room:ClubRoom)=>{try{return changeRoom(room,cmd,this.me)??room}catch{return room}};
-      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||
-          (agreeing(room.cards,cmd)?.ready[seat]!==false&&(room.cards??room.state)?.ply!==cmd.ply)
+      const done=(room:ClubRoom)=>cmd.type==='play' ? room.started!==cmd.started||room.phase!=='play'||
+          (own?room.moves.indexOf(seat*4096+to,cmd.ply)>=0:(room.cards??room.state)?.ply!==cmd.ply)
         : isMember(room,this.me.id)===(cmd.type!=='leave');
       return new Promise(resolve=>{
         let tries=0;

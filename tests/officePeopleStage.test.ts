@@ -149,6 +149,41 @@ test('my own picture is never put up a second time, even when I am on the list',
   assert.deepEqual(people(run).map(({ id }) => id), ['u2']);
 });
 
+test('19 walking peers share one canvas read per label pass and follow the current canvas offset', async t => {
+  const peers = Array.from({ length: 19 }, (_, i) => member('crowd' + i, '동료 ' + i));
+  const run = await start({ members: [TEAM[0], ...peers] });
+  t.after(() => run.stage.dispose());
+  tell(run, here(...peers.map(({ id }, i): [string, string, OfficeLiveMove] =>
+    [String(i).padStart(8, '0'), id, go(2 + i % 7, 7.5 + Math.floor(i / 7), 1, 0)])));
+  const labels = () => run.texts('office-person-name').filter(label => label.shown);
+  const first = labels();
+  assert.equal(first.length, peers.length);
+  const { people } = run.stage as unknown as { people: { layTags(dt: number): boolean } };
+  let reads = 0, x = 13;
+  const previous = run.canvas.getBoundingClientRect as () => DOMRect;
+  run.canvas.getBoundingClientRect = () => {
+    reads++;
+    const rect = previous();
+    return { ...rect, left: rect.left + x, right: rect.right + x };
+  };
+  const shifted = (at: string) => at.replace(/^translate\((-?\d+)px/, (_, left) => 'translate(' + (Number(left) + x) + 'px');
+  for (x of [13, -11]) {
+    reads = 0;
+    assert.equal(people.layTags(0), false);
+    assert.equal(reads, 1);
+    assert.deepEqual(labels(), first.map(label => ({ ...label, at: shifted(label.at) })));
+  }
+  run.stage.sayOf(peers[7].id, '같이 걸어요');
+  reads = 0;
+  assert.equal(people.layTags(0), true);
+  assert.equal(reads, 1);
+  run.frames(10);
+  assert.ok(labels().every((label, i) => label.at !== shifted(first[i].at)));
+  run.stage.setMembers([TEAM[0], member(peers[7].id, '새 이름')]);
+  run.frames(2);
+  assert.deepEqual(labels().map(label => label.text), ['새 이름']);
+});
+
 test('two links of the same person are one person, the one that moved last; a list that repeats what is known moves nobody', async () => {
   const run = await start();
   tell(run, here(['a', 'u2', still(5, 8)], ['b', 'u2', still(12, 9)]));

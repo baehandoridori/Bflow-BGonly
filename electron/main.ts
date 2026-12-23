@@ -3573,6 +3573,7 @@ function startSupabaseRealtime() {
     },
     onThreadTodosChange: () => broadcastToAllWindows('thread-todos:changed', {}),
     onOfficeNotesChange: () => broadcastToAllWindows('office-notes:changed', {}),
+    onHabitatChange: () => officeWindows.screen()?.webContents.send('habitat:changed'),
     // 누가 사무실을 볼 수 있는지 · 같이 있기를 켰는지가 바뀌었을 수 있다 → 1~3초 모아 내 출입을 한 번 다시 묻는다.
     onOfficeAccessChange: () => officeServer?.signal(),
     // 알림은 본 창만 만든다(위젯 창은 댓글 캐시만 고친다) — 본 창에만 '내 줄을 다시 읽어라'.

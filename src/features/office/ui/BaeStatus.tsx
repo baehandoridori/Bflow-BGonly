@@ -46,7 +46,7 @@ function Workout({hud}:{hud:BaeHUD}) {
   </div>;
 }
 
-export function BaeStatus({stage}:{stage:OfficeStage}) {
+export function BaeStatus({stage, covered = false}:{stage:OfficeStage; covered?:boolean}) {
   const [hud,set]=useState(baeStart);
   const stop = useCallback(()=>stage.quietAlarm(),[stage]);
   useEffect(()=>{
@@ -54,6 +54,8 @@ export function BaeStatus({stage}:{stage:OfficeStage}) {
     window.addEventListener('bae:hud',hear);
     return ()=>window.removeEventListener('bae:hud',hear);
   },[stage]);
+  // 표시가 가려진 동안에도 남은 시간은 듣되, 보이지 않는 경보가 Esc를 쓰지 않도록 한다.
+  if (covered) return null;
   return <>
     {hud.activity&&<Workout hud={hud}/>}
     <div className="bae-status" data-paused={!!hud.activity}>

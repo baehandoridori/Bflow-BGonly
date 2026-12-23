@@ -9,7 +9,7 @@ import type { PerspectiveCamera, ShaderMaterial } from 'three';
 import type { OfficeProp,OfficeFacing } from '../../../shared/officeLayout.ts';
 import type { OfficePlayPerson,OfficePose } from '../domain/officePlayTypes.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
-import { OFFICE_FLUSH, officeFlushBowl, officeFlushPose } from '../domain/officeFlush.ts';
+import { OFFICE_FLUSH, OFFICE_RISE, officeFlushPose, officeFlushSway, officeRisePose } from '../domain/officeFlush.ts';
 import { officePropRect } from '../domain/officeFurniture.ts';
 import type { OfficeGas } from '../domain/officeGas.ts';
 import type { OfficeAim } from '../domain/officeRooms.ts';
@@ -204,7 +204,7 @@ export class BaePlay {
   setMe(id:string){
     if(this.me===id)return;
     this.disconnect();
-    this.me=id; this.run=0; this.power=0; this.flights.clear();this.drains.clear();this.jumping.clear();
+    this.me=id; this.run=0; this.power=0; this.flights.clear();this.drains.clear();this.rises.clear();this.pours=[];this.jumping.clear();
   }
   /** 확정된 개인 운동 시간만 모은다. 열어 둔 동안은 30초 단위로, 내려올 때는 나머지를 알린다. */
   private flushExercise(){
@@ -268,15 +268,19 @@ export class BaePlay {
     request?.release?.();
     if(request&&request.settle!==Infinity)this.send({v:1,k:'e',a:'gym',p:null,t:request.t});
   }
+  /** 얼음땡의 방구 가속 중(무대가 장마다 맞춘다): 발의 불꽃과 잔상만 켠다 — 속도와 알리는 단계는 무대가 정한다. */
+  rush=0;
   get boost(){return gymTier(this.run)}
   get speed(){return officeBoost(this.boost)}
   get strength(){return gymTier(this.power)}
   get held(){return this.occupied||this.down||this.flying}
   avoidsChair(id:string){return this.airborne(id)||(id===this.me?this.held:this.remoteGym.has(id))}
   /** 장외로 날아갔거나 변기에 빠져 아직 돌아오지 않았다. */
-  inFlight(id:string){return this.flights.has(id)||this.drains.has(id)}
-  /** 변기에 빠져 있다(다시 솟을 때까지). */
-  draining(id:string){return this.drains.has(id)}
+  inFlight(id:string){return this.flights.has(id)||this.draining(id)}
+  /** 변기에 빠져 있거나, 변기에서 솟아 아직 내려서지 않았다. */
+  draining(id:string){return this.drains.has(id)||this.rises.has(id)}
+  /** 내가 빠진 변기(가구 id). 아니면 null. */
+  get sunkIn(){return this.drains.get(this.me)?.prop??null}
   /** 내가 변기에서 돌아올 때가 됐다 — 장외와 달리 키를 기다리지 않는다. */
   get flushed(){const own=this.drains.get(this.me);return !!own&&this.now-own.start>=OFFICE_FLUSH.back}
   flush(id:string,from:Drain['from'],at:Point,prop:string){
@@ -284,13 +288,28 @@ export class BaePlay {
     this.jumping.delete(id);this.scorched.delete(id);
     this.drains.set(id,{start:seconds(),from,at,prop});this.wake();
   }
-  /** 지금 내려가 있거나 흔들리는 변기들(가구 id → 모습). 무대가 그 가구를 옮겨 그린다. */
+  /** 시험용 인물이 빠졌다 돌아올 때가 됐다(id · 빠진 변기). 돌아올 곳은 무대가 정한다. */
+  surfaced:((id:string,prop:string)=>void)|null=null;
+  /** 변기에서 솟는 사람 · 앉아 있다 튕겨 오른 사람(popped). 내려설 곳은 그 사람이 지금 서 있는 자리다. */
+  private rises=new Map<string,{start:number;at:Point;popped:boolean}>();
+  rise(id:string,at:Point,popped=false){
+    if(id===this.me)this.stop();
+    this.jumping.delete(id);this.scorched.delete(id);
+    this.rises.set(id,{start:seconds(),at,popped});this.wake();
+  }
+  /** 사람 없이 물만 도는 자리(얼음땡 — 변기로 뛰어들기 · 던져 넣기 · 솟아나기). prop 이 비었으면 변기가 없는 곳이다. 나이는 빠르기(rate)를 곱해 센다. */
+  private pours:{start:number;rate:number;at:Point;prop:string}[]=[];
+  pour(at:Point,prop:string,rate=1,from=0){
+    this.pours.push({start:seconds()-from/rate,rate,at,prop});this.wake();
+  }
+  private *waters():Generator<{age:number;at:Point;prop:string}>{
+    for(const d of this.drains.values())yield {age:this.now-d.start,at:d.at,prop:d.prop};
+    for(const p of this.pours)yield {age:(this.now-p.start)*p.rate,at:p.at,prop:p.prop};
+  }
+  /** 물이 도는 변기들(가구 id → 옆으로 흔들린 거리). 무대가 그 가구를 옮겨 그린다. */
   bowls(){
-    const bowls=new Map<string,{y:number;sway:number}>();
-    for(const d of this.drains.values()){
-      const bowl=officeFlushBowl(Math.max(0,this.now-d.start),this.reduced),old=bowls.get(d.prop);
-      if(!old||bowl.y<old.y)bowls.set(d.prop,bowl);
-    }
+    const bowls=new Map<string,number>();
+    for(const d of this.waters())if(d.prop)bowls.set(d.prop,officeFlushSway(Math.max(0,d.age),this.reduced));
     return bowls;
   }
   get flying(){return this.inFlight(this.me)}
@@ -308,7 +327,7 @@ export class BaePlay {
   /** 다시 그려야 하는 비행이 있는지: 내 것은 돌아올 때까지, 남의 것은 떨어져 누울 때(RETURN)까지 움직인다. 그 뒤의 남은 누운 채 그대로다. */
   private get flightsMoving(){
     for(const [id,f] of this.flights)if(id===this.me||this.now-f.start<RETURN)return true;
-    return this.drains.size>0;
+    return this.drains.size>0||this.rises.size>0;
   }
   get away(){return this.myFlightAge>=RECOVER}
   get landing(){const age=this.myFlightAge;return age>=IMPACT&&age<RECOVER}
@@ -356,7 +375,7 @@ export class BaePlay {
   get travel(){return !!this.pending}
   get active(){
     return this.fading || this.occupied||this.remoteGym.size>0||!!this.pending||this.run>0||this.power>0||this.alarm||this.now-this.downSince<2||
-      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flightsMoving||this.jumping.size>0||this.scorched.size>0;
+      this.smokeFlow.active||this.trail.length>0||this.peerTrails.size>0||this.flightsMoving||this.pours.length>0||this.jumping.size>0||this.scorched.size>0;
   }
   front(s:Spot){
     const r=s.rot;return {x:s.x+(r===1?1:r===3?-1:0)*(s.hw+.5),z:s.z+(r===0?1:r===2?-1:0)*(s.hd+.5)};
@@ -574,10 +593,10 @@ export class BaePlay {
     this.jumping.delete(target);
     this.flights.set(target,{target,start:seconds(),from:{x:from.x,z:from.z},ix,iz,rail});this.wake();
   }
-  returnToRoom(){
+  returnToRoom(prop?:string){
     const flown=this.flights.delete(this.me);
     if(!this.drains.delete(this.me)&&!flown)return;
-    this.send({v:1,k:'e',a:'back'});this.wake();
+    this.send({v:1,k:'e',a:'back',...(prop?{p:prop}:{})});this.wake();
   }
   /**
    * 한 장. unfocused 는 창이 보이지만 포커스를 잃은 때다(OfficeStage 가 알린다 — 없으면 포커스가 있는 것으로 친다): 기구 위의 소식을
@@ -648,11 +667,15 @@ export class BaePlay {
     // 변기에 빠진 사람도 같다. 시험용 인물은 알려 올 사람이 없으므로 때가 되면 스스로 돌아온다.
     for(const [id,d] of this.drains){
       const p=this.who.get(id),age=this.now-d.start;
-      if(id!==this.me&&(!p||age>(p.dummy?OFFICE_FLUSH.back:OFFICE_FLUSH.keep)))this.drains.delete(id);
+      if(id===this.me||p&&age<=(p.dummy?OFFICE_FLUSH.back:OFFICE_FLUSH.keep))continue;
+      this.drains.delete(id);
+      if(p?.dummy)this.surfaced?.(id,d.prop);
     }
+    for(const [id,r] of this.rises)if(!this.who.has(id)||this.now-r.start>=(r.popped?OFFICE_RISE.popped:OFFICE_RISE.out))this.rises.delete(id);
+    this.pours=this.pours.filter(p=>(this.now-p.start)*p.rate<OFFICE_FLUSH.burp+.7);
     for(const [id,start] of this.jumping)if(this.now-start>=JUMP||editing||!this.who.has(id)||this.who.get(id)?.seated)this.jumping.delete(id);
     this.trail=this.trail.filter(t=>this.now-t.start<.34);
-    if(this.run>0&&w.moving&&this.now-(this.trail.at(-1)?.start??0)>.037)this.trail.push({at:{x:w.x,z:w.z},start:this.now});
+    if((this.run>0||this.rush>0)&&w.moving&&this.now-(this.trail.at(-1)?.start??0)>.037)this.trail.push({at:{x:w.x,z:w.z},start:this.now});
     for(const [id,trail] of this.peerTrails){
       while(trail.length&&this.now-trail[0].start>=.34)trail.shift();
       if(!trail.length||!this.who.has(id))this.peerTrails.delete(id);
@@ -676,7 +699,7 @@ export class BaePlay {
     this.watching=this.fading;
     return before||this.active;
   }
-  pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean;gone?:boolean})|null{
+  pose(id:string,base:OfficePose|null,current?:OfficeWalker):(OfficePose & {streetFall?:boolean;gone?:boolean;small?:number})|null{
     const p=this.who.get(id);
     if(!p)return base;
     const flight=this.flights.get(id);
@@ -687,6 +710,8 @@ export class BaePlay {
     }
     const drain=this.drains.get(id);
     if(drain)return officeFlushPose(drain.from,drain.at,Math.max(0,this.now-drain.start),this.reduced);
+    const rise=this.rises.get(id);
+    if(rise)return officeRisePose(rise.at,current??p,Math.max(0,this.now-rise.start),this.reduced,rise.popped);
     const burnt=this.scorched.get(id);
     if(burnt&&this.now-burnt.start<SCORCH_END)return {...p,moving:false,...scorchAt(this.now-burnt.start,burnt.spin,this.reduced)};
     if(this.resting.has(id)&&this.now-this.downSince<2){
@@ -776,10 +801,10 @@ export class BaePlay {
         }
       }
     }
-    // 변기: 꽂힐 때와 다시 솟을 때 물이 튀고, 도는 동안 변기 둘레로 물이 감긴다. 다 내려간 자리에는 물방울만 보글거린다.
-    for(const d of this.drains.values()){
+    // 변기: 꽂힐 때와 꿀럭 넘칠 때 물이 튀고, 도는 동안 구멍 둘레로 물이 감긴다. 다 내려간 뒤에는 물방울만 보글거린다.
+    for(const d of this.waters()){
       if(!this.visible(d.at.x,d.at.z))continue;
-      const age=this.now-d.start,{dive,swirl,gone,rise,up}=OFFICE_FLUSH,rim=project(d.at,.44),unit=rim.y-project(d.at,.44,1).y;
+      const {age}=d,{dive,swirl,gone,burp}=OFFICE_FLUSH,rim=project(d.at,.44),unit=rim.y-project(d.at,.44,1).y;
       const splash=(k:number,count:number,high:number)=>{
         if(k<=0||k>=1)return;
         for(let i=0;i<count;i++){
@@ -789,9 +814,9 @@ export class BaePlay {
       };
       if(!this.reduced){
         splash((age-dive*.8)/.6,18,1.05);
-        splash((age-rise)/.65,14,.8);
+        splash((age-burp)/.65,14,.8);
         if(age>dive&&age<gone){
-          const y=officeFlushBowl(age,false).y,mid=project(d.at,.44+y),wide=unit*.42*(1-.5*smooth((age-swirl)/(gone-swirl)));
+          const mid=rim,wide=unit*.42*(1-.5*smooth((age-swirl)/(gone-swirl)));
           const fade=Math.min(1,(age-dive)/.2)*(1-smooth((age-gone+.2)/.2));
           for(let i=0;i<20;i++){
             const th=age*11-i*.27,near=1-(i%10)*.055;
@@ -799,11 +824,10 @@ export class BaePlay {
           }
         }
       }
-      if(age>gone-.1&&age<up){
-        const floor=project(d.at,.02);
+      if(age>gone-.1&&age<burp+.65){
         for(let i=0;i<5;i++){
           const k=this.reduced?.4:((age*1.7+i*.37)%1),r=(1+(i%3))*dot;
-          box(floor.x+(i-2)*unit*.13-r,floor.y-unit*.5*k-r,2*r,2*r,i%2?'#bfe6fb':'#8fd0f2',(1-k)*(1-smooth((age-rise)/(up-rise))));
+          box(rim.x+(i-2)*unit*.1-r,rim.y-unit*.5*k-r,2*r,2*r,i%2?'#bfe6fb':'#8fd0f2',(1-k)*(1-smooth((age-burp)/.65)));
         }
       }
     }
@@ -894,7 +918,7 @@ export class BaePlay {
         }
       }
     };
-    if(!this.flying&&!this.down)exercise(foot,size,this.gym,this.boost,me.moving,this.trail,pixels);
+    if(!this.flying&&!this.down)exercise(foot,size,this.gym,this.rush||this.boost,me.moving,this.trail,pixels);
     // 다른 사람의 불꽃과 잔상은 이동·운동 신호로 여기서 그린다. 궤적을 전송하지 않는다.
     if(peerPixels)for(const [id,p] of this.who){
       if(id===this.me||p.seated||this.inFlight(id)||!this.visible(p.x,p.z)||(this.down&&this.resting.has(id)))continue;

@@ -32,6 +32,7 @@ export function roomFrames(r:ClubRoom): OfficeClubFrame[] {
     if(r.phase!=='waiting'){
       const hunter=r.game==='freeze'&&r.hunter?r.players.findIndex(p=>p.id===r.hunter):-1;
       if(hunter>0)packet.hunter=hunter;
+      if(r.game==='freeze'&&r.tricks)packet.tricks=1;
       if(r.game!=='freeze'&&!r.table&&r.playTable)packet.playTable=r.playTable;
     }
     parts.push(packet);
@@ -43,7 +44,7 @@ export class RoomDecoder {
   private chunks = new Map<string,{id:number;revision:number;key:string;parts:Map<number,number[]>}>();
   clear(sender:string){this.chunks.delete(sender)}
   read(sender:string, packet:OfficeClubFrame, people:readonly Profile[], before?:ClubRoom):ClubRoom|null {
-    const {q,title,table,hunter,playTable}=packet;
+    const {q,title,table,hunter,playTable,tricks}=packet;
     const [type,id,revision,g,max,p,started,seed,resultCode,np,ns,length,offset]=q;
     const game=gameIds[g],phase=phases[p];
     if(table!==undefined&&(game==='freeze'||!Number.isSafeInteger(table)||table<1||table>2**32))return null;
@@ -83,6 +84,7 @@ export class RoomDecoder {
       ...(table?{table}:{}),spectators:seats.slice(np),state:null,resultCode,result:'',updated:Date.now(),moves};
     // 술래 · 고른 탁자(v1.170.0). 칸이 없으면 앞 버전과 같다(방장이 술래, 방의 탁자).
     if(game==='freeze'&&phase!=='waiting'&&hunter&&hunter<np)r.hunter=seats[hunter].id;
+    if(game==='freeze'&&phase!=='waiting'&&tricks)r.tricks=true;
     if(game!=='freeze'&&phase!=='waiting'&&!table&&playTable)r.playTable=playTable;
     if(isCardGame(game)){
       if(phase!=='waiting'&&resultCode!==3){

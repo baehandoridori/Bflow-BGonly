@@ -223,7 +223,7 @@ test('a person: twelve pictures, switched as it walks; the shadow stays under th
   // one size for the drawing (a cell wide, a cell and a half tall); how it is hidden takes nothing from the scene (the sprite shader
   // works it out from the camera, per corner — tests/officeViewVerify.test.ts)
   assert.deepEqual((uniforms.size.value as { x: number; y: number }).x + ',' + (uniforms.size.value as { x: number; y: number }).y, '1,1.5');
-  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
+  assert.deepEqual(Object.keys(uniforms).sort(), ['ghost', 'map', 'rot', 'size']);
   scene.dispose();
 });
 
@@ -626,7 +626,7 @@ test('a picture I drew: drawn like furniture once the scene has it, repainted in
   const uniforms = (sprites[0].material as unknown as { uniforms: Record<string, { value: unknown }> }).uniforms;
   const size = uniforms.size.value as { x: number; y: number }, texture = uniforms.map.value as DataTexture;
   assert.deepEqual([size.x, size.y], [1, 2], 'a cell wide, two cells tall');
-  assert.deepEqual(Object.keys(uniforms).sort(), ['map', 'rot', 'size']);
+  assert.deepEqual(Object.keys(uniforms).sort(), ['ghost', 'map', 'rot', 'size']);
   assert.match((sprites[0].material as unknown as { vertexShader: string }).vertexShader, /float feet = dot\(n, a\.xyz\), here = feet \+ dot\(n\.xy, q\);/, 'hidden behind walls the way people are: a board standing at its feet');
   assert.deepEqual([texture.image.width, texture.image.height, texture.magFilter], [32, 64, NearestFilter]);
   const bytes = texture.image.data as Uint8Array;
@@ -992,7 +992,20 @@ test('furniture colours: dragging through a hundred colours leaves only the ones
       if (before.has(mesh)) continue;
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         const flat = material as unknown as { color?: { r: number; g: number; b: number }; map?: Texture | null };
-        if (flat.color && !flat.map) colours.add(hex2(flat.color.r) + hex2(flat.color.g) + hex2(flat.color.b));
+        if (flat.map || !flat.color) continue;
+        if (!material.vertexColors) {
+          colours.add(hex2(flat.color.r) + hex2(flat.color.g) + hex2(flat.color.b));
+          continue;
+        }
+        // Merged furniture stores the untextured faces in vertex colours. Exclude the monitor's UV group.
+        const { groups, attributes: { color }, index } = mesh.geometry;
+        for (const group of groups) {
+          if (Array.isArray(mesh.material) && mesh.material[group.materialIndex!] !== material) continue;
+          for (let n = group.start; n < group.start + group.count; n++) {
+            const i = index ? index.getX(n) : n;
+            colours.add(hex2(color.getX(i)) + hex2(color.getY(i)) + hex2(color.getZ(i)));
+          }
+        }
       }
     }
     return colours.size;

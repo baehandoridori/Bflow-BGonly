@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Footprints, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, Wind, X } from 'lucide-react';
-import { CLUB_LIMIT, clientId, gameNotes, games, hunterLegacyNote, leaveWord, practicePlayers, seatColors, minPlayers } from './rooms';
+import { CLUB_LIMIT, clientId, freezeTricks, gameNotes, games, hunterLegacyNote, leaveWord, practicePlayers, seatColors, minPlayers, tricksLegacyNote } from './rooms';
 import type { ClubGame, ClubRoom, HunterPick, RoomCommand } from './rooms';
 import { GameMini } from './GameMini';
 import './lobby.css';
@@ -20,6 +20,8 @@ interface Props {
   onHunter?: (pick: HunterPick) => void;
   /** 내 방에서 옛 앱을 쓰는 참가자의 이름. 있으면 술래를 고를 수 없고(방장이 술래) 까닭을 보인다. */
   legacy?: readonly string[];
+  /** 내 얼음땡 방에서 기믹(v1.177.0)을 모르는 앱을 쓰는 참가자의 이름. 있으면 기본 규칙으로 한다. */
+  plain?: readonly string[];
   /** 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — v1.170.0). */
   fold?: () => void;
   /**
@@ -91,7 +93,7 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
   </section>;
 }
 
-export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], fold, crazy }: Props) {
+export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], plain = [], fold, crazy }: Props) {
   const [game, setGame] = useState<ClubGame>(room?.game ?? 'chess');
   // 바로 시작하는 얼음땡 연습 판의 술래: 나 · 무작위 · 첫 연습 상대.
   const [practiceHunter, setPracticeHunter] = useState<HunterPick>('host');
@@ -200,6 +202,8 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hu
                 missing+'명 더 모이면 시작할 수 있어요. 연습 상대를 추가하거나 동료를 기다려 보세요.' :
                 '지금 모인 인원으로 시작할 수 있어요.'}
             </p>
+            {room.game==='freeze' && (plain.length ? <p className="cl-note">{tricksLegacyNote(plain)}</p> :
+              <dl className="cl-tricks">{freezeTricks.map(([name,text])=><div key={name}><dt>{name}</dt><dd>{text}</dd></div>)}</dl>)}
             {/* 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — Esc 도 같다). 위쪽 작은 표의 '대기실' · '게임' 단추 · 탁자 곁 F 로 다시 연다. */}
             {fold && <button type="button" className="cl-walk" onClick={fold}><Footprints size={15} aria-hidden="true"/>돌아다니며 기다리기</button>}
           </div>

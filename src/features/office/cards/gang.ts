@@ -1,8 +1,6 @@
 import { randomSource, shuffled } from '../board/types.ts';
 import type { CardBase } from './cardTypes.ts';
 
-import { targets } from './cardCast.ts';
-export { targets } from './cardCast.ts';
 export const chipColor = ['흰색', '노랑', '주황', '빨강'];
 export const variant = ['기본', '고급', '프로', '전설'];
 export const variantInfo = [
@@ -41,11 +39,11 @@ export const experts = [
   ['보디빌더', '같은 족보를 가진 사람들 중 내 패가 가장 강해져요.'],
 ];
 export const gangRules = [
-  '거지 팀이 부자의 금고 세 개를 열면 함께 이겨요. 경보가 세 번 울리면 실패해요.',
+  '거지 팀이 세 곳의 금고를 차례로 모두 열면 함께 이겨요. 경보가 세 번 울리면 실패해요.',
   '각자 손패 두 장을 받아요. 패의 내용이나 힌트를 채팅으로 말하지 말고 칩으로만 신호를 주세요.',
-  '약하면 1번, 강할수록 큰 번호를 골라요. 순서 없이 남의 칩도 가져올 수 있고 내 칩을 다시 누르면 내려놓아요. 전원이 하나씩 가지면 10초를 세고, 그사이에는 마음을 바꿀 수 있어요. 모두 \'이대로 좋아요\'를 누르면 바로 넘어가요.',
+  '약하면 1번, 강할수록 큰 번호를 골라요. 순서 없이 남의 칩도 가져올 수 있고 내 칩을 다시 누르면 내려놓아요. 전원이 하나씩 가지면 10초를 세고, 그사이에는 마음을 바꿀 수 있어요. 모두 \'이대로 좋아요\'를 누르면 바로 넘어가요. 방향키 ← → 로도 옮기고 ↓ 로 내려와요. 이 10초 동안 G 를 누르면 한 판에 한 번 긴장 방구가 나와요(카드만 뿌예질 뿐 도움은 안 돼요).',
   '흰색 → 노랑 → 주황 → 빨강 순서로 공용 카드가 0장, 3장, 4장, 5장씩 보여요.',
-  '손패를 꼭 쓰지 않아도 돼요. 전체 카드 중 가장 강한 다섯 장을 봐요. 빨간 칩 1번부터 공개해 앞사람보다 강하거나 같아야 성공이에요.',
+  '손패를 꼭 쓰지 않아도 돼요. 전체 카드 중 가장 강한 다섯 장을 봐요. 빨간 칩 1번부터 자기 패를 자기가 뒤집어요. 5초 동안 안 누르면 저절로 뒤집혀요. 앞사람보다 강하거나 같아야 성공이에요.',
   '약한 순서 · ' + ranks.join(' → '),
   '같은 족보라면 조합을 만든 숫자부터, 남는 숫자는 큰 순서대로 비교해요. A는 가장 높지만 A 2 3 4 5도 돼요. 무늬는 순위에 영향이 없어요.',
   '첫 칩을 누르기 전 방장이 난이도를 고를 수 있어요. 전문가의 도움은 팀과 의논해 한 번만 사용해요. 추리할 때 최고 칩 보유자는 답을 알려 줄 수 없어요.',
@@ -119,7 +117,7 @@ export function bestFive(cards:number[]):number[] {
 }
 
 export type GangState = CardBase<'gang'> & {
-  mode:number; firstTaken:boolean; target:number; phase:'chips'|'exchange'|'discard'|'reveal'|'report';
+  mode:number; firstTaken:boolean; phase:'chips'|'exchange'|'discard'|'reveal'|'report';
   vaults:number; alarms:number; round:number;
   hands:number[][]; community:number[]; deck:number[];
   chips:number[][]; revealed:number; reason:string;
@@ -132,6 +130,8 @@ export type GangState = CardBase<'gang'> & {
   ready:boolean[];
   /** 바꿀 시간을 처음부터 다시 센 수의 번호(ply): 칩이 새로 다 찼거나, 전문가의 도움으로 새 정보가 나온 때. */
   since:number;
+  /** 사람마다 패를 뒤집었더니 앞사람보다 약했던 횟수. 지는 장면에서 가장 많이 틀린 사람이 마지막까지 버틴다. */
+  wrong:number[];
 };
 /** 모두 칩을 가진 뒤 바꿀 수 있는 시간. 방장의 화면이 재고 끝나면 settle 을 보낸다. */
 export const GANG_WAIT = 10_000;
@@ -141,6 +141,17 @@ export const chipsWaiting = (s:GangState) => s.wait && !s.winners && s.phase==='
 export const waitKey = (s:GangState) => chipsWaiting(s) ? 'p'+s.since : '';
 const restartWait = (s:GangState) => {s.since=s.ply;s.ready.fill(false)};
 export const alarmLimit = (s:GangState)=> s.mode===3?2:3;
+/** 다음 경보면 끝난다: 보통은 두 번째 경보부터, 두 번이면 끝나는 '전설'은 첫 경보부터. 화면 가장자리에 경찰 불빛이 돈다. */
+export const policeNear = (s:GangState) => !s.winners && s.alarms>=alarmLimit(s)-1;
+/** 지금 털고 있는(방금 연) 금고: 0 · 1 · 2. */
+export const vaultSite = (s:GangState) => Math.min(2,s.vaults-Number(s.phase==='report'&&!s.reason));
+/** 끌려갈 때 마지막까지 버티는 사람: 가장 많이 틀린 사람. 같으면 이번에 틀린 사람, 아무도 틀리지 않았으면 가장 큰 칩을 든 사람. */
+export function lastToGo(s:GangState):number {
+  const most=Math.max(...s.wrong), order=inOrder(s);
+  if (!most) return order[s.players-1];
+  const worst=order.filter(p=>s.wrong[p]===most);
+  return worst.find(p=>{const i=order.indexOf(p);return i>0&&handRank(s,p).key<handRank(s,order[i-1]).key}) ?? worst[0];
+}
 export const chipHeld = (s:GangState, seat:number) => s.chips[s.round][seat];
 export const chipLocked = (s:GangState, value:number) => s.round<3 &&
   ((value===1 && s.challenges.includes(2)) || (value===s.players && s.challenges.includes(6)));
@@ -213,13 +224,12 @@ function deal(s:GangState, won:boolean) {
 
 export function createGang(players:number,seed:number):GangState {
   if (!Number.isInteger(players)||players<3||players>6) throw new RangeError('거지갱스터는 3~6명이 함께해요.');
-  const rng=randomSource(seed ^ 0xe42de756);
   return deal({
     id:'gang',players,seed:seed>>>0,turn:-1,ply:0,winners:null,message:'',
-    mode:0,firstTaken:false,target:rng(targets.length),
+    mode:0,firstTaken:false,
     vaults:0,alarms:0,phase:'chips',round:0,hands:[],community:[],deck:[],chips:[],revealed:0,reason:'',
     challenges:[],expert:0,used:false,picks:[],clues:[],secret:null,muscle:-1,guessedKind:-1,guessedValue:-1,
-    wait:false,ready:[],since:0,
+    wait:false,ready:[],since:0,wrong:Array(players).fill(0),
   },false);
 }
 
@@ -337,6 +347,7 @@ function showdown(s:GangState,seat:number,code:number) {
   }
   const results=order.map(p=>handRank(s,p));
   const error=results.findIndex((r,i)=>i>0 && r.key<results[i-1].key);
+  if (error>=0) s.wrong[order[error]]++;
   if (error>=0) s.reason=error+'번보다 '+(error+1)+'번 패가 더 약해요.';
   else if(s.guessedValue>=0&&!top.some(c=>rankOf(c)===s.guessedValue)) s.reason='각막 인식 실패 · 손패에 '+face[s.guessedValue]+'가 없어요.';
   else if(s.guessedKind>=0&&results[s.players-1].kind!==s.guessedKind) s.reason='지문 인식 실패 · '+ranks[s.guessedKind]+' 예측이 빗나갔어요.';
@@ -355,7 +366,7 @@ export function playGang(state:GangState, seat:number, code:number):GangState {
   if (state.winners||!Number.isInteger(seat)||seat<0||seat>=state.players||
       !Number.isInteger(code)||code<1||code>4095||(state.turn>=0&&state.turn!==seat)) return state;
   const s: GangState={...state, ply:state.ply+1, chips:state.chips.map(row=>row.slice()), hands:state.hands.map(h=>h.slice()),
-    deck:state.deck.slice(),community:state.community.slice(),picks:state.picks.slice(),clues:state.clues.slice(),ready:state.ready.slice()};
+    deck:state.deck.slice(),community:state.community.slice(),picks:state.picks.slice(),clues:state.clues.slice(),ready:state.ready.slice(),wrong:state.wrong.slice()};
   if (code===gangAction.wait) {
     // 판을 시작할 때 방장이 맨 먼저 한 번 넣는다.
     if (state.wait||state.ply||seat!==0) return state;

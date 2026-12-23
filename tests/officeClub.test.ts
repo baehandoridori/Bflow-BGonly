@@ -181,7 +181,7 @@ test('얼음땡은 참가자 위치만 방장에게, 전체 신호는 방장에�
   assert.deepEqual(readFreeze(r,a.id,b.id,q),walk);
   assert.equal(readFreeze(r,a.id,c.id,q),null);
   assert.equal(readFreeze({...r,started:now+2},a.id,b.id,q),null);
-  const player={...pose,ice:0,status:4,safeUntil:0,since:now,launch:{x:1,z:1,dir:'D'}};
+  const player={...pose,ice:0,used:0,status:4,safeUntil:0,since:now,launch:{x:1,z:1,dir:'D'}};
   const state={type:'state',id:a.id,started:r.started,seq:now,at:now,end:now+60000,players:[{...player,index:0},player]};
   const packet=freezeFrame(r,a.id,state)!;
   assert.ok(parseOfficeClubFrame(packet));

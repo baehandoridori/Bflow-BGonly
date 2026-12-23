@@ -33,7 +33,8 @@ export type OfficeLiveDeed = { v: 1 } & (
   | { k: 'z'; m: 0 | 1 | 2 | 3 | 4; w?: OfficeExtraSky; t?: number }   // 주인만 고르는 하늘과 고정 시각(분). t 생략 시 서울 현재 시각. w 는 새 날씨(위)
   | { k: 'j'; a: 'tow' | 'drop'; to: string }                       // 의자 끌기 시작·취소. 움직임은 기존 걸음으로 따라간다.
   | { k: 'j'; a: 'push'; to: string; x: number; z: number; d: OfficeDir; power?: number }
-  | { k: 'e'; a: 'jump' | 'alarm' | 'back' }
+  | { k: 'e'; a: 'jump' | 'alarm' }
+  | { k: 'e'; a: 'back'; p?: string }                                // 장외 · 변기에서 돌아왔다. p 는 배수관을 타고 솟아난 변기(가구 id, v1.178.0 — 옛 앱은 이 칸을 버린다)
   | { k: 'e'; a: 'gym'; p: string | null; t?: number; b?: number }             // 운동 기구 id(내려오면 null)와 탑승을 요청한 시각(ms)
   | { k: 'f'; x: number; z: number; d: OfficeDir; h: string }       // 방구: 어디서 · 어느 쪽을 보고 · 색(#rrggbb 소문자)
   | { k: 'k'; t: number }                                            // 담배: 지금부터 t 초 동안 피운다(정수). 0 이면 껐다. 새로 온 사람에게는 남은 초로 한 번 더 알린다
@@ -135,7 +136,8 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
         if (b !== undefined && (typeof b !== 'number' || !Number.isInteger(b) || b < 1 || b > 4)) return null;
         return isText(p, ITEM_CHARS) ? { v, k: 'e', a: 'gym', p, ...stamp, ...(typeof b === 'number' ? { b } : {}) } : null;
       }
-      return value.a === 'jump' || value.a === 'alarm' || value.a === 'back' ? { v, k: 'e', a: value.a } : null;
+      if (value.a === 'back') return { v, k: 'e', a: 'back', ...(isText(value.p, ITEM_CHARS) ? { p: value.p } : {}) };
+      return value.a === 'jump' || value.a === 'alarm' ? { v, k: 'e', a: value.a } : null;
     case 'f': {
       const x = spot(value.x), z = spot(value.z);
       return x !== null && z !== null && DIRS.includes(value.d) && typeof value.h === 'string' && HEX.test(value.h)

@@ -1,0 +1,25 @@
+/* 시간과 조명. 사무실의 날씨 단추(office-weather.css)와 같은 자리에서 아래로 펼쳐진다. */
+.tank-clock { position:relative }
+.tank-clock-panel {
+  position:absolute; top:calc(100% + 6px); left:0; width:min(280px, calc(100cqw - 24px)); max-height:calc(100cqh - 100px); overflow:auto; overscroll-behavior:contain;
+  display:grid; gap:8px; padding:12px; border:1px solid var(--edge); border-radius:12px; background:rgb(var(--color-bg-card) / .97); font-size:12px; scrollbar-width:thin;
+  box-shadow:0 8px 24px rgb(var(--color-shadow) / var(--shadow-alpha));
+}
+.tank-clock-panel header, .tank-clock-row, .tank-clock-scale { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.tank-clock-panel strong { font-size:13px; font-weight:600 }
+.habitat .tank-clock-panel button { display:inline-flex; align-items:center; justify-content:center; gap:5px; min-height:28px; padding:0 8px; border-radius:7px }
+.habitat .tank-clock-panel button:hover { background:var(--tint) }
+.habitat .tank-clock-panel :is(.tank-clock-auto, .tank-clock-periods button) { border:1px solid var(--edge); background:var(--page) }
+.habitat .tank-clock-panel button[aria-pressed=true] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); font-weight:600 }
+.tank-clock-periods { display:grid; grid-template-columns:repeat(4,1fr); gap:4px }
+.habitat .tank-clock-periods button { padding:0 }
+.tank-clock-panel input { width:100%; min-width:0; height:22px; margin:0; accent-color:rgb(var(--color-accent)); cursor:pointer; touch-action:pan-y }
+.tank-clock-panel > input { appearance:none; height:9px; margin:6px 0 0; border-radius:6px; background:linear-gradient(90deg,#3f4684,#d98ba0,#ffe6a0,#6cbff0,#f7bd76,#a8637c,#3f4684) }
+.tank-clock-panel > input::-webkit-slider-thumb { appearance:none; width:12px; height:20px; border:2px solid #fff; border-radius:3px; background:rgb(var(--color-accent)); box-shadow:0 0 0 1px #1d1b26 }
+.tank-clock-scale { color:var(--dim); font-size:11px }
+.tank-clock-row { padding-top:8px; border-top:1px solid var(--edge) }
+.tank-clock-panel label { display:grid; grid-template-columns:48px 1fr 39px; align-items:center; gap:8px }
+.tank-clock-panel label input { appearance:none; height:6px; border-radius:999px; background:var(--edge) }
+.tank-clock-panel label input::-webkit-slider-thumb { appearance:none; width:14px; height:14px; border-radius:50%; background:rgb(var(--color-accent)) }
+.tank-clock-panel output { text-align:right; font-variant-numeric:tabular-nums }
+.tank-clock-panel p { margin:0; color:var(--dim); line-height:1.5; word-break:keep-all }

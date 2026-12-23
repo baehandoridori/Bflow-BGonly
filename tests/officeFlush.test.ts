@@ -1,4 +1,4 @@
-// 변기에 던지기(v1.175.0): 누가 빠지는지는 던지기의 계산이 정해 모든 PC 가 같고, 빠진 사람은 변기와 함께 내려가 사라졌다가 스스로 돌아온다.
+// 변기에 던지기(v1.175.0): 누가 빠지는지는 던지기의 계산이 정해 모든 PC 가 같고, 빠진 사람은 빙글빙글 빨려 내려가 사라졌다가 스스로 돌아온다. 변기는 그대로 있다(v1.176.0).
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import type { OfficeLiveDeed, OfficeThrowNear } from '../src/shared/officeDeed.t
 import { officeFurnitureSolids } from '../src/features/office/domain/officeFurniture.ts';
 import { buildOfficeGrid, officeHits } from '../src/features/office/domain/officeGrid.ts';
 import { officeThrow } from '../src/features/office/domain/officeThrow.ts';
-import { OFFICE_FLUSH, officeFlushBowl, officeFlushPose, officeSinks } from '../src/features/office/domain/officeFlush.ts';
+import { OFFICE_FLUSH, OFFICE_RISE, officeFlushPose, officeFlushSway, officeRisePose, officeSinks } from '../src/features/office/domain/officeFlush.ts';
 import { OfficePlay } from '../src/features/office/domain/officePlay.ts';
 import type { OfficePlayPerson } from '../src/features/office/domain/officePlayTypes.ts';
 
@@ -76,28 +76,61 @@ test('놀이: 닿는 순간 무대에 넘기고, 그 뒤로는 구르지도 일�
   assert.equal((runs[0][0] as unknown[])[2], 'wc');
 });
 
-test('모습: 거꾸로 꽂혀 변기와 함께 내려가 사라지고, 변기는 제자리로 돌아온다', () => {
+test('모습: 거꾸로 꽂혀 돌면서 작아지며 구멍 아래로 사라지고, 변기는 제자리에서 덜컹거리기만 한다', () => {
   const from = { x: 9.7, z: 5.5, roll: 5 }, at = { x: 10.5, z: 5.5 }, pose = (age: number, reduce = false) => officeFlushPose(from, at, age, reduce);
   const start = pose(0);
-  assert.deepEqual([start.x, start.z, start.lift, start.roll], [9.7, 5.5, 0, 5], '닿은 모습에서 이어진다');
+  assert.deepEqual([start.x, start.z, start.lift, start.roll, start.small], [9.7, 5.5, 0, 5, 1], '닿은 모습에서 이어진다');
+  const turns = pose(OFFICE_FLUSH.swirl, true).roll / Math.PI;
+  assert.equal(Math.abs(Math.round(turns)) % 2, 1, '거꾸로');
   for (const reduce of [false, true]) {
-    const turns = pose(OFFICE_FLUSH.swirl, true).roll / Math.PI;
-    assert.equal(Math.abs(Math.round(turns)) % 2, 1, '거꾸로');
-    let last = 0;
+    let last = pose(0, reduce);
     for (let age = 0; age <= OFFICE_FLUSH.back; age += 0.01) {
-      const bowl = officeFlushBowl(age, reduce);
-      assert.ok(bowl.y > -1.2 && bowl.y < 0.17 && Math.abs(bowl.y - last) < 0.12, `뚝 끊기지 않는다 ${age} ${last} ${bowl.y}`);
-      last = bowl.y;
-      assert.equal(pose(age, reduce).gone, age >= OFFICE_FLUSH.gone);
+      const now = pose(age, reduce);
+      assert.ok(Math.abs(now.lift - last.lift) < 0.12 && Math.hypot(now.x - last.x, now.z - last.z) < 0.06 && now.small <= last.small, `뚝 끊기지 않는다 ${age}`);
+      last = now;
+      assert.equal(now.gone, age >= OFFICE_FLUSH.gone);
+      assert.ok(Math.abs(officeFlushSway(age, reduce)) <= (reduce ? 0 : 0.06));
     }
-    assert.ok(officeFlushBowl(OFFICE_FLUSH.gone, reduce).y < -1 && pose(OFFICE_FLUSH.gone - 0.01, reduce).lift < -1.5);
-    assert.deepEqual(officeFlushBowl(OFFICE_FLUSH.up, reduce), { y: 0, sway: 0 });
+    const end = pose(OFFICE_FLUSH.gone - 0.01, reduce);
+    assert.ok(end.lift + 1.5 * end.small < 0.2, '머리끝까지 변기 안으로 들어갔다');
+    assert.ok(Math.abs(end.x - at.x) < 0.02);
+  }
+  assert.equal(officeFlushSway(OFFICE_FLUSH.back, false), 0);
+});
+
+test('솟아나기: 변기에서 나와 설 자리에 똑바로 내려선다. 앉아 있던 사람은 작아지지 않고 더 높이 튕긴다', () => {
+  const at = { x: 10.5, z: 5.5 }, to = { x: 10.5, z: 6.5, dir: 'D' as const };
+  for (const reduce of [false, true]) for (const popped of [false, true]) {
+    const long = popped ? OFFICE_RISE.popped : OFFICE_RISE.out, pose = (age: number) => officeRisePose(at, to, age, reduce, popped), end = pose(long);
+    assert.ok(Math.abs(end.x - to.x) + Math.abs(end.z - to.z) + Math.abs(end.lift) < 1e-9 && end.small === 1 && !end.gone, `${reduce} ${popped}`);
+    assert.ok(Math.abs(Math.sin(end.roll / 2)) < 1e-9, '바로 선다');
+    assert.ok(popped ? pose(0).small === 1 : pose(0).small < 0.4);
+  }
+  const top = (popped: boolean) => Math.max(...Array.from({ length: 50 }, (_, i) => officeRisePose(at, to, i / 40, false, popped).lift));
+  assert.ok(top(true) > top(false) + 0.5);
+});
+
+test('기록: 던져 넣은 사람과 빠진 사람에게만 한 번씩. 시험용 인물과의 일은 세지 않는다', () => {
+  for (const dummy of [false, true]) {
+    const people: OfficePlayPerson[] = [6, 7, 15].map((x, i) => ({
+      u: 'amc'[i], x, z: 5.5, dir: 'R', moving: false, walkT: 0, seated: false, plays: true, ...(dummy && i === 1 ? { dummy: true as const } : {}),
+    }));
+    const wire: [string, OfficeLiveDeed][] = [], counted: string[] = [];
+    const players = people.map(({ u }) => new OfficePlay({
+      world: { me: () => u, grid: () => grid, people: () => people, free: () => true }, sinks: () => sinks,
+      flush: () => {}, send: (one) => wire.push([u, one]), say: () => {}, note: () => {}, tell: () => {}, place: () => {}, onActivity: (key) => counted.push(`${u} ${key}`),
+    }));
+    const pass = () => { for (let one = wire.shift(); one; one = wire.shift()) for (const player of players) player.hear(...one); };
+    assert.ok(players[0].ask('lift', 'm')); pass();
+    assert.ok(players[0].throwTo(1, 0)); pass();
+    for (let t = 0; t < 4; t += 1 / 30) for (const player of players) player.step(1 / 30, false);
+    assert.deepEqual(counted.filter((one) => /plumb|sunk/.test(one)).sort(), dummy ? [] : ['a plumb', 'm sunk']);
   }
 });
 
 interface Lab {
   frame(w: unknown, people: unknown[], reduced: boolean, editing: boolean): boolean; flush(id: string, from: object, at: object, prop: string): void;
-  bowls(): Map<string, { y: number }>; hear(id: string, deed: unknown): void; moved(id: string): void; inFlight(id: string): boolean; returnToRoom(): void; dispose(): void;
+  bowls(): Map<string, number>; hear(id: string, deed: unknown): void; moved(id: string): void; inFlight(id: string): boolean; returnToRoom(): void; dispose(): void;
   readonly flushed: boolean; readonly away: boolean; readonly held: boolean; readonly flight: unknown; readonly flightFrom: unknown;
 }
 async function labOf(t: TestContext) {
@@ -124,7 +157,7 @@ test('돌아오기: 나는 때가 되면 스스로 — 장외의 화면(거리 �
   frame(1);
   assert.deepEqual([lab.held, lab.inFlight('me'), lab.flushed, lab.away, lab.flight], [true, true, false, false, null]);
   frame(1.5);
-  assert.ok(lab.bowls().get('wc')!.y < -1);
+  assert.deepEqual([...lab.bowls().keys()], ['wc']);
   frame(1.2);
   assert.deepEqual([lab.flushed, lab.away, lab.flightFrom], [true, false, { x: 9.7, z: 5.5 }]);
   lab.returnToRoom();

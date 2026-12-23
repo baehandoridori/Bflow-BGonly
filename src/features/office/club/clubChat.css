@@ -52,3 +52,14 @@
   .club-playing .club-compose { flex:1; min-width:45%; }
   .club-playing .club-recent { max-width:52%; }
 }
+/* 밝은 화면: 최근 채팅이 흰 바탕에 묻히지 않게(v1.176.0). */
+[data-color-mode="light"] .club-chat { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .club-recent span { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .club-recent b { color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .club-recent .is-me b { color:#0b7a5c; }
+[data-color-mode="light"] .club-compose { color:rgb(var(--color-text-secondary)); background:rgb(var(--color-bg-primary)); border-color:rgb(var(--color-bg-border)); }
+[data-color-mode="light"] .club-compose:focus-within { color:rgb(var(--color-accent)); background:rgb(var(--color-bg-card)); border-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .club-chat .office-chat-field input.office-deco-input { color:rgb(var(--color-text-primary)); }
+[data-color-mode="light"] .club-compose input::placeholder { color:rgb(var(--color-text-secondary)); }
+[data-color-mode="light"] .club-chat .office-chat-left { color:#9a5d0a; }
+[data-color-mode="light"] :is(.club-lobby-open, .club-freezing, .club-playing:not(:has(.bt-dock))) .club-recent:not(:empty) { background:rgb(var(--color-bg-card)); }

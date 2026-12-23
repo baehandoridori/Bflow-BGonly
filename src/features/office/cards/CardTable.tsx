@@ -6,8 +6,8 @@ import {MatchFX} from '../club/MatchFX';
 import {GangBoard} from './GangBoard';
 import {RegicideBoard} from './RegicideBoard';
 import type {CardState} from './cardRules';
-import {gangRules} from './gang';
-import {GANG_SCENE} from './GangShow';
+import {gangRules,policeNear} from './gang';
+import {gangEndMs} from './gangWait';
 import {regicideRules} from './regicide';
 import {TableSpeech} from '../club/TableSpeech';
 import type {OfficeChatEntry} from '../domain/officeChat';
@@ -31,8 +31,8 @@ function Seat({player}:{player:Member}){
   },[player.id,player.avatar]);
   return <canvas ref={ref} aria-hidden/>;
 }
-interface Props { room:ClubRoom; state:CardState; close:()=>void; send:(cmd:RoomCommand)=>void; speech?:OfficeChatEntry }
-export function CardTable({room,state:s,close,send,speech}:Props) {
+interface Props { room:ClubRoom; state:CardState; close:()=>void; send:(cmd:RoomCommand)=>void; speech?:OfficeChatEntry; talk?:readonly OfficeChatEntry[]; userId?:string }
+export function CardTable({room,state:s,close,send,speech,talk,userId}:Props) {
   const [guide,setGuide]=useState(false);
   const seats=useRef<HTMLDivElement>(null);
   const [scale,setScale]=useState(1);
@@ -44,10 +44,12 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
   const [ending,setEnding]=useState(s.id!=='gang'||!!s.winners);
   const over=!!s.winners;
   useEffect(()=>{
-    if(!over||s.id!=='gang')return;
-    const t=setTimeout(()=>setEnding(true),GANG_SCENE.open);
+    // 같은 방에서 이어 하는 다음 판도 장면부터. 장면이 없는 게임은 늘 바로 띄운다.
+    if(!over){setEnding(s.id!=='gang');return;}
+    if(s.id!=='gang')return;
+    const t=setTimeout(()=>setEnding(true),gangEndMs(s));
     return ()=>clearTimeout(t);
-  },[over,s.id]);
+  },[over,s.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // 방이 닫히거나 내 좌석이 사라진 순간에도 관전자 명단에 없으면 손패를 노출하지 않는다.
   if(watching&&!room.spectators.some(p=>p.id===clientId))return null;
   const play=(code:number)=>{
@@ -58,7 +60,7 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
   const rules=s.id==='gang'?gangRules:regicideRules;
   // 규칙 쪽은 이름을 모른다: 글 속의 {자리 번호}를 그 사람의 이름으로 바꾼다.
   const message=s.message.replace(/\{(\d)\}/g,(all,i)=>names[Number(i)]??all);
-  const turnTitle=watching?'관전 중':s.turn<0?'모두 함께':seat===s.turn?'내 차례':names[s.turn]+' 차례';
+  const turnTitle=watching?'관전 중':s.id==='gang'&&s.phase==='report'?'결과 확인':s.turn<0?'모두 함께':seat===s.turn?'내 차례':names[s.turn]+' 차례';
   return <section className={'bt-game ct-game ct-'+s.id} aria-label={tag.name+' 게임판'}
     onMouseDownCapture={e=>{if(e.button===1){e.preventDefault();reset()}}}
     onAuxClick={e=>{if(e.button===1)e.preventDefault()}}>
@@ -70,18 +72,20 @@ export function CardTable({room,state:s,close,send,speech}:Props) {
     {watcherChat&&<TableSpeech room={room} speech={speech}/>}
     <div className="ct-stage" onWheel={e=>{if(!guide&&!e.ctrlKey)zoom(-Math.sign(e.deltaY))}}>
       <div className="ct-desk" data-view={scale===1?'home':'custom'}>
-        <div ref={seats} className="ct-seats">
+        {/* 거지갱스터는 사람들이 칩 앞에 직접 선다(GangCast) — 위쪽 자리 줄이 없다. */}
+        {s.id!=='gang'&&<div ref={seats} className="ct-seats">
           {room.players.map((p,i)=><div key={p.id} className={(s.turn===i&&active?'is-turn ':'')+(i===seat?'is-you':'')}>
             <Seat player={p}/><span><b>{p.name}{seat===i?' (나)':''}</b><small>{p.offline?'접속 끊김':s.hands[i].length+'장'}</small></span>
           </div>)}
-        </div>
+        </div>}
         <div className="ct-board-window" data-enlarged={scale>1}>
           <div className="ct-felt" style={{transform:'scale('+scale+')'}}>
-            {s.id==='gang'?<GangBoard state={s} seat={seat} names={names} play={play}/>:<RegicideBoard state={s} seat={seat} names={names} play={play}/>}
+            {s.id==='gang'?<GangBoard state={s} seat={seat} names={names} play={play} room={room} talk={talk} userId={userId} talker={speech?.userId}/>:<RegicideBoard state={s} seat={seat} names={names} play={play}/>}
           </div>
         </div>
       </div>
-      {speech&&!watcherChat&&<TableSpeech room={room} speech={speech} seats={seats}/>}
+      {s.id==='gang'&&policeNear(s)&&<div className="ct-police" aria-hidden="true"><i/><i/><i/><i/></div>}
+      {speech&&!watcherChat&&<TableSpeech room={room} speech={speech} seats={seats} walking={s.id==='gang'}/>}
       <aside className="bt-tools" aria-label="카드판 크기 조절">
         <button title="축소" onClick={()=>zoom(-1)}><Minus size={15}/></button>
         <button title="확대" onClick={()=>zoom(1)}><Plus size={15}/></button>

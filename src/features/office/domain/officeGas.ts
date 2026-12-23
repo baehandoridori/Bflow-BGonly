@@ -61,6 +61,8 @@ export const OFFICE_GAS_DEFAULT_COLOR: string = OFFICE_GAS_COLORS[0];
 export const OFFICE_PUFF_AMOUNT = 4.4;
 export const OFFICE_PUFF_SECONDS = 0.7;
 export const OFFICE_SMOKE_COLOR = '#d3d6dc';
+/** 방구 역류: 변기가 빨아들이는 둘레(칸) · 빠르기(초당 칸) · 시간, 배수관을 지나는 시간, 저쪽에서 뿜는 시간(초), 물이 끌어가는 가장 적은 양(방구 두 방쯤). */
+export const OFFICE_GULP = { reach: 4, speed: 5, secs: 1.5, pipe: 0.7, spew: 0.5, least: 20 } as const;
 /** 서 있는 자리의 가스가 이보다 짙으면 기침한다. */
 export const OFFICE_COUGH_AT = 0.11;
 /** 한 묶음에 이보다 짙은 칸이 하나도 없으면 보이지 않는다 — 그 묶음의 격자 계산을 멈춘다. */
@@ -156,6 +158,8 @@ const CLEAN_AIR: OfficeAir = { air: 0, level: 0, pct: 0, venting: false, ventabl
 interface Vent extends OfficeGasVent { comp: number; cells: Int32Array; bit: number }
 /** push · burst: 공기를 미는 빠르기(초당 가스 칸)와, 처음에 더 세게 미는 만큼. secs: 나오는 시간. smoke: 담배 연기면 1, 방구면 0. */
 interface Emit { k: number; dx: number; dz: number; c: readonly [number, number, number]; left: number; rate: number; t: number; secs: number; push: number; burst: number; smoke: 0 | 1 }
+/** 빨아들이는 변기(k)와 뿜을 곳(to · dx · dz), 지난 시간, 모은 양(seen — 보이던 것, thin — 바탕 농도)과 색(양이 곱해진 값). */
+interface Gulp { k: number; to: number; dx: number; dz: number; t: number; seen: number; thin: number; c: [number, number, number]; smoke: 0 | 1; done?: (amount: number) => void }
 interface Bundle {
   cells: number; live: boolean; emits: number; vents: number; open: number; /** 바깥(테라스)의 묶음이면 1, 아니면 0. */ sky: number;
   /** 이 묶음의 가스 가운데 담배 연기의 몫(0~1)과, 이번 계산에서 벌써 뿜은 양(다음 계산부터는 mean 에 든다). */
@@ -231,6 +235,8 @@ export class OfficeGas {
   private readonly keep: Float64Array;
   private readonly ventList: Vent[] = [];
   private emits: Emit[] = [];
+  /** 물을 내린 변기가 빨아들이는 중인 것(backflow). */
+  private gulps: Gulp[] = [];
   /** 지나가며 공기를 휘젓는 사람들의 지난 자리와 빠르기(칸/초). */
   private prev: number[] = [];
   private vel: number[] = [];
@@ -381,7 +387,7 @@ export class OfficeGas {
 
   /** 격자 계산이 돌고 있는지(보일 만큼 짙은 가스가 어딘가에 있다). */
   get live(): boolean {
-    return this.count > 0;
+    return this.count > 0 || this.gulps.length > 0;
   }
 
   /** 지금 계산하는 가스 칸의 수. */
@@ -462,6 +468,70 @@ export class OfficeGas {
   }
 
   /**
+   * 방구 역류(v1.178.0): at 의 변기가 둘레(OFFICE_GULP.reach 칸, 같은 방)의 가스를 빨아들였다가, 배수관을 지나 out 에서 dx · dz 쪽으로 한꺼번에
+   * 뿜는다. 양은 그대로 옮겨 간다. 둘 가운데 하나라도 바닥이 아니거나 빨아들일 가스가 없으면 false. done 은 뿜기 시작할 때 한 번 그 양을 알린다.
+   */
+  backflow(at: { x: number; z: number }, out: { x: number; z: number; dx: number; dz: number }, done?: (amount: number) => void): boolean {
+    const k = this.cellAt(at.x, at.z), to = this.cellAt(out.x, out.z);
+    if (k < 0 || to < 0 || !this.bundles[this.comp[k]].live || this.gulps.some((one) => one.k === k) || this.around(k) < OFFICE_GULP.least) return false;
+    this.gulps.push({ k, to, dx: out.dx, dz: out.dz, t: 0, seen: 0, thin: 0, c: [0, 0, 0], smoke: this.bundles[this.comp[k]].smoke > 0.5 ? 1 : 0, done });
+    return true;
+  }
+
+  /** 변기 둘레(OFFICE_GULP.reach, 같은 방)에 모여 있는 가스의 양. */
+  private around(k: number): number {
+    const { a, nx, nz, zone, bg } = this, reach = OFFICE_GULP.reach * OFFICE_GAS_CELLS, ci = k % nx, cj = (k - ci) / nx;
+    let sum = 0;
+    for (let j = Math.max(0, cj - reach); j <= Math.min(nz - 1, cj + reach); j++) for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
+      const at = j * nx + i;
+      if (zone[at] === zone[k] && Math.hypot(i - ci, j - cj) <= reach) sum += a[at] + bg[zone[k]];
+    }
+    return sum;
+  }
+
+  /** 빨아들이기와 뿜기 한 번. 당기기: 둘레의 가스를 한 걸음씩 구멍 쪽으로 옮기고, 그러면서 준 양을 색과 함께 모은다. */
+  private drink(dt: number): void {
+    const { a, r, g, b, tmp, nx, nz, zone, bg, zoneCells } = this, reach = OFFICE_GULP.reach * OFFICE_GAS_CELLS, step = OFFICE_GULP.speed * OFFICE_GAS_CELLS * dt;
+    for (const gulp of this.gulps) {
+      gulp.t += dt;
+      if (gulp.t <= OFFICE_GULP.secs) {
+        const ci = gulp.k % nx, cj = (gulp.k - ci) / nx, home = zone[gulp.k];
+        const pull = (field: Float32Array): number => {
+          tmp.set(field);
+          let lost = 0;
+          for (let j = Math.max(0, cj - reach); j <= Math.min(nz - 1, cj + reach); j++) for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
+            const k = j * nx + i, far = Math.hypot(i - ci, j - cj);
+            if (zone[k] !== home || far > reach) continue;
+            let next = 0;
+            if (far > 1.5) {
+              // 한 칸 바깥쪽에서 온다. 닿는 곳의 끝 · 벽 너머에서는 오지 않는다.
+              const fi = ci + Math.round((i - ci) * (1 + 1 / far)), fj = cj + Math.round((j - cj) * (1 + 1 / far));
+              const from = fi >= 0 && fj >= 0 && fi < nx && fj < nz && Math.hypot(fi - ci, fj - cj) <= reach ? fj * nx + fi : -1;
+              next = tmp[k] * (1 - step) + (from >= 0 && zone[from] === home ? tmp[from] : 0) * step;
+            }
+            lost += tmp[k] - next; field[k] = next;
+          }
+          return lost;
+        };
+        gulp.seen += pull(a); gulp.c[0] += pull(r); gulp.c[1] += pull(g); gulp.c[2] += pull(b);
+        const thin = bg[home] * Math.min(1, dt * 1.6);
+        bg[home] -= thin; gulp.thin += thin * zoneCells[home];
+      } else if (gulp.t >= OFFICE_GULP.secs + OFFICE_GULP.pipe) {
+        const amount = gulp.seen + gulp.thin, bundle = this.bundles[this.comp[gulp.to]];
+        if (gulp.seen > 0.5) {
+          const c = gulp.c.map((one) => Math.max(0, Math.min(1, one / gulp.seen))) as [number, number, number];
+          this.emits.push({ k: gulp.to, dx: gulp.dx, dz: gulp.dz, c, left: amount, rate: amount / OFFICE_GULP.spew, t: OFFICE_GULP.spew, secs: OFFICE_GULP.spew, push: 30, burst: 90, smoke: gulp.smoke });
+          bundle.emits += 1;
+          if (!bundle.live) { bundle.live = true; this.relist(); }
+          gulp.done?.(amount);
+        }
+        gulp.k = -1;
+      }
+    }
+    this.gulps = this.gulps.filter((one) => one.k >= 0);
+  }
+
+  /**
    * 방구 점화(domain/officeFire.ts — v1.173.0)가 읽고 태우는 가스 칸. 배열은 복사하지 않고 그대로 준다 — 불은 a 를 읽기만 하고, 비우는 것은
    * burn(그 칸의 양과 색을 0 으로) 하나다. 담배 연기가 절반 넘는 묶음의 칸은 smoky 다(타지 않는다).
    */
@@ -500,6 +570,7 @@ export class OfficeGas {
     let steps = 0;
     while (this.acc >= OFFICE_GAS_STEP) {
       this.acc -= OFFICE_GAS_STEP;
+      if (this.gulps.length > 0) this.drink(OFFICE_GAS_STEP);
       if (this.count > 0) { this.step(OFFICE_GAS_STEP); steps += 1; }
     }
     this.settle(dt);

@@ -8,8 +8,8 @@ import type {ClubInvite} from './clubInvite.ts';
 import {matchRecord,type MatchRecord} from './matchRecords.ts';
 
 export type { ClubGame, ClubRoom, FreezeWinner, HunterPick, Member, Profile, RoomCommand } from './clubRules.ts';
-export { CLUB_CHAT_NOTE, gameNotes, games, hunterLegacyNote, leaveWord, minPlayers, practicePlayers, seatColors } from './clubRules.ts';
-export { CLUB_GONE, CLUB_LIMIT } from './clubNetwork.ts';
+export { CLUB_CHAT_NOTE, freezeTricks, gameNotes, games, hunterLegacyNote, leaveWord, minPlayers, practicePlayers, seatColors, tricksLegacyNote } from './clubRules.ts';
+export { CLUB_CAN_TRICKS, CLUB_GONE, CLUB_LIMIT } from './clubNetwork.ts';
 
 // 브라우저 시험만 같은 출처의 탭끼리 연결한다. 배포판은 기존 사무실 로그인·명단·이벤트만 사용한다.
 const previewId=crypto.randomUUID() as string;
@@ -69,7 +69,7 @@ export function configureClub(me:Profile,users:readonly Profile[]) {
 }
 export function refreshClubPeople(users:readonly Profile[]) {network?.setUsers(users)}
 /** 내 방에서 옛 앱(술래 고르기를 모름)을 쓰는 참가자의 id(v1.170.0). 미리보기의 탭은 모두 같은 버전이라 늘 빈 목록이다. */
-export function clubLegacy(room:ClubRoom):string[] {return network?.legacy(room)??[]}
+export function clubLegacy(room:ClubRoom,bit?:number):string[] {return network?.legacy(room,bit)??[]}
 /** 게임 몫의 상태(미리보기는 늘 평소). */
 export function clubLimit():'normal'|'slow'|'spent' {return network?.limit()??'normal'}
 /** 참가하던 방이 남의 사정으로 사라진 까닭. 한 번 읽으면 비운다. */
@@ -107,7 +107,7 @@ export async function updateRoom(id:string,cmd:RoomCommand,nick:string) {
         const index=rooms.findIndex(r=>r.id===id);
         if(index<0)return '방이 닫혔어요.';
         if(mine&&mine.id!==id)return '이미 다른 방에 참가했어요.';
-        const next=changeRoom(rooms[index],cmd.type==='start'?{...cmd,settle:true}:cmd,actor);
+        const next=changeRoom(rooms[index],cmd.type==='start'?{...cmd,settle:true,tricks:true}:cmd,actor);
         if(next)rooms[index]=next;
         else rooms.splice(index,1);
       }
@@ -158,6 +158,20 @@ export function openFreezeChannel<T>(room:ClubRoom):FreezeChannel<T> {
   };
   live.onFreeze=hear;
   return channel;
+}
+
+/** 같은 방 사람들의 잠깐의 몸짓(노려보기 · 긴장 방구). 판은 바꾸지 않으므로 놓쳐도 된다. */
+export const GESTURE = {aim:1,fart:2} as const;
+export type GestureChannel={send(what:number,value:number):void;close():void};
+export function openGestures(room:ClubRoom,hear:(from:string,what:number,value:number)=>void):GestureChannel {
+  if(network){
+    const live=network;
+    live.onGesture=hear;
+    return {send:(what,value)=>live.sendGesture(what,value),close(){if(live.onGesture===hear)live.onGesture=undefined}};
+  }
+  const channel=new BroadcastChannel(roomsKey+':gesture:'+room.id), me=clientId;
+  channel.onmessage=e=>{const [from,what,value]=e.data as [string,number,number];hear(from,what,value)};
+  return {send:(what,value)=>channel.postMessage([me,what,value]),close:()=>channel.close()};
 }
 
 /** 방을 열지 않은 사람도 동료가 하는 게임을 볼 수 있다. 카드와 기보는 읽지 않는다. */

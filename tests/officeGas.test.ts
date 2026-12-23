@@ -7,7 +7,7 @@ import { buildOfficeGrid } from '../src/features/office/domain/officeGrid.ts';
 import { officeFloorPaint, officeRoomsMerge } from '../src/features/office/domain/officeRooms.ts';
 import {
   OFFICE_AIR_AT, OFFICE_AIR_NAMES, OFFICE_FART_AMOUNT, OFFICE_FART_COOLDOWN, OFFICE_FART_MAX_AMOUNT, OFFICE_GAS_CELLS, OFFICE_GAS_COLORS,
-  OFFICE_GAS_DEFAULT_COLOR, OFFICE_GAS_STEP, OFFICE_HAZE_MAX, OfficeGas, officeAirLevel, officeFart, parseOfficeFart,
+  OFFICE_GAS_DEFAULT_COLOR, OFFICE_GAS_STEP, OFFICE_GULP, OFFICE_HAZE_MAX, OfficeGas, officeAirLevel, officeFart, parseOfficeFart,
 } from '../src/features/office/domain/officeGas.ts';
 
 const room = (id: string, rects: Array<[number, number, number, number]>) => ({ id, name: id, rects: rects.map(([x, z, w, d]) => ({ x, z, w, d })), floor: '#8a6f5a', wall: '#cfc8ba' });
@@ -472,4 +472,29 @@ test('joined floor is one body of air with the room it joined; the wall to the r
   const one = rebuilt(merged.deco, open);
   close(one.total(), open.total());
   close(one.airAt(9, 2.5).air, one.airAt(3, 7).air);
+});
+
+test('방구 역류: 변기 둘레의 가스가 사라졌다가 다른 방에서 같은 양 · 같은 색으로 한꺼번에 나온다', () => {
+  const gas = gasOf(TWO), bowl = { x: 3, z: 2.5 }, out = { x: 9, z: 1, dx: 0, dz: 1 }, done: number[] = [];
+  const run = (one: OfficeGas, seconds: number) => { for (let i = 0, n = steps(seconds); i < n; i++) one.tick(OFFICE_GAS_STEP); };
+  assert.equal(gas.backflow(bowl, out), false, '가스가 없으면 아무 일도 없다');
+  const fart = () => { gas.fart(officeFart({ x: 3, z: 3.2, dir: 'D' }, '#f0a6c8')); run(gas, OFFICE_FART_COOLDOWN); };
+  fart();
+  assert.equal(gas.backflow(bowl, out), false, '한 방으로는 모자라다');
+  fart(); fart(); fart();
+  const all = gas.total(), here = () => gas.roomTotal(0), there = () => gas.roomTotal(1), before = here();
+  assert.equal(there(), 0);
+  assert.equal(gas.backflow(bowl, out, (amount) => done.push(amount)), true);
+  assert.equal(gas.backflow(bowl, out), false, '빨아들이는 동안 또 빨아들이지 않는다');
+  run(gas, OFFICE_GULP.secs + OFFICE_GULP.pipe * 0.5);
+  assert.ok(here() < before * 0.1, `안에 남은 것 ${here()} / ${before}`);
+  assert.equal(there(), 0, '배수관을 지나는 중');
+  assert.deepEqual(done, []);
+  run(gas, OFFICE_GULP.pipe * 0.5 + OFFICE_GULP.spew + 0.2);
+  assert.equal(done.length, 1);
+  assert.ok(there() > all * 0.8 && gas.total() <= all + 1e-3, `나온 것 ${there()} / ${all}`);
+  let k = -1;
+  for (let i = 3; i < gas.pixels.length; i += 4) if (gas.pixels[i] > (k < 0 ? 0 : gas.pixels[k])) k = i;
+  const [r, g, b] = [gas.pixels[k - 3], gas.pixels[k - 2], gas.pixels[k - 1]];
+  assert.ok(r > g && b > g, `색 ${r} ${g} ${b}`);
 });

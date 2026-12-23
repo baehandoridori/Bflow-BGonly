@@ -1,0 +1,10 @@
+/* 긴장 방구: 도트 구름이 카드 위로 피어올라 6초 뒤 걷힌다. 누르기는 막지 않는다. */
+.gg-fog{position:absolute;inset:0;z-index:4;overflow:hidden;border-radius:12px;pointer-events:none;animation:gg-fog 6.4s linear both}
+.gg-fog svg{position:absolute;left:var(--x);top:var(--y);width:calc(clamp(76px,17cqw,190px)*var(--k));margin:calc(clamp(76px,17cqw,190px)*var(--k)*-.43) 0 0 calc(clamp(76px,17cqw,190px)*var(--k)*-.5);opacity:.8;animation:gg-puff 6s calc(var(--i)*45ms) ease-out both}
+.gg-fog b{position:absolute;left:41.5%;top:17%;padding:.3em 1em;border-radius:999px;transform:translateX(-50%);background:#2c3514e6;color:#e8f5b4;font-size:clamp(14px,3.1cqh,20px);font-weight:750;white-space:nowrap}
+.gg-layout[data-fog] .bs-pc{filter:blur(2.6px) saturate(.6)}
+.gg-layout .bs-pc{transition:filter .5s ease}
+.gg-toot{background:#e8f5b4;color:#38451a;box-shadow:0 0 0 2px #38451a}
+@keyframes gg-fog{0%,84%{opacity:1}100%{opacity:0}}
+@keyframes gg-puff{0%{opacity:0;transform:translateY(46%) scale(.3)}12%{opacity:.88;transform:none}100%{opacity:.72;transform:translate(calc(var(--way)*13%),-12%) scale(1.14)}}
+@media(prefers-reduced-motion:reduce){.gg-fog,.gg-fog svg{animation:none}.gg-layout .bs-pc{transition:none}}

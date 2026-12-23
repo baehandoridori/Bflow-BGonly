@@ -50,7 +50,7 @@ import { OFFICE_WALL_THICKNESS } from './officeWalls.ts';
 import type { OfficeAim, OfficeRay } from './officeRooms.ts';
 
 /** 사무실 위에 열려 있는 것. board 는 보드 패널, desk 는 내 자리 화면, mydesk 는 내 책상 꾸미기(옆 패널 — 3차 3-5), spot 은 책상 하나의 창(낙서 · 쪽지 · 책상 위 물건). */
-export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options';
+export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 'options' | 'habitat';
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
@@ -95,6 +95,7 @@ export interface OfficeFState {
   exercising?: boolean;
   /** F 가 닿는, 앉을 자리가 남은 보드게임 테이블(가구 id). 없으면 null. */
   club?: string | null;
+  aquarium?: {id:string; ahead:boolean} | null;
   /** F 가 닿는 비어 있는 운동 기구(가구 id). 남이 쓰고 있는 기구는 넣지 않는다 — 그 위의 사람에게 인사가 된다. */
   gym?: string | null;
   /** F 가 닿는 빨간 사이렌(가구 id). 없으면 null. */
@@ -135,6 +136,7 @@ export type OfficeFAction =
   | { type: 'gymOff' }
   /** 보드게임 테이블(id)에 앉는다. */
   | { type: 'club'; id: string }
+  | { type: 'aquarium'; id: string }
   /** 비어 있는 운동 기구(id)에 올라선다. */
   | { type: 'gym'; id: string }
   /** 동료(id)가 앉아 있는 의자를 끈다. */
@@ -164,6 +166,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   // 그 의자에 닿으면(1.35칸) 손도 늘 닿는다(1.25칸).
   // 그 사람에게 하는 인사는 그 사람을 눌러서 한다(OfficeStage 의 onPlayPress).
   const person = state.person && state.person === state.chair ? null : state.person;
+  if (state.aquarium?.ahead && !person) return { type:'aquarium', id:state.aquarium.id };
   if (state.board && (!person || state.facing === 'U')) return { type: 'board', id: state.board };
   if (state.way && !person) return { type: 'way', id: state.way };
   if (state.vent && (!person || state.facing === FACING_WALL[state.vent.side])) return { type: 'vent', id: state.vent.id };
@@ -172,6 +175,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (person && !(state.thing && state.thingFirst)) return { type: 'person', id: person };
   if (state.thing) return { type: 'thing', id: state.thing };
   if (state.nearMySeat) return { type: 'sit' };
+  if (state.aquarium) return { type: 'aquarium', id: state.aquarium.id };
   if (state.club) return { type: 'club', id: state.club };
   if (state.gym) return { type: 'gym', id: state.gym };
   if (state.nearSeat) return { type: 'rest' };
@@ -190,7 +194,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
  * 작은 고르기라 창으로 치지 않는다(열려 있으면 그 키는 메뉴의 것이다).
  */
 export function officeFOpensWindow(action: OfficeFAction | null): boolean {
-  return action?.type === 'board' || action?.type === 'desk' || action?.type === 'spot' || action?.type === 'club';
+  return action?.type === 'board' || action?.type === 'desk' || action?.type === 'spot' || action?.type === 'club' || action?.type === 'aquarium';
 }
 
 /**
@@ -237,6 +241,7 @@ export function officeFPrompt(
     case 'release': return names.carried ? 'F · Esc 내려오기' : 'F · Esc 손 놓기';
     case 'throw': return 'F 던지기 · 바닥을 누르면 그쪽으로 · Esc 내려놓기';
     case 'stand': return 'F 일어나기';
+    case 'aquarium': return 'F 사무실 수족관 보기';
     // 내 자리 앞에 내 책상이 있으면(myDesk) 책상을 눌러 꾸밀 수 있다는 것도 알린다. 서서 열 때(내 의자에 남이 앉아 있다)는 일어날 것이 없다.
     case 'desk': return `F 내 자리 화면 열기${names.myDesk ? ` · 책상을 누르면 ${names.left ? '온 것 보기' : '책상 꾸미기'}` : ''}${action.standing ? '' : ' · 움직이면 일어납니다'}`;
     case 'board': return `F ${names.board ?? '보드'} 보기`;

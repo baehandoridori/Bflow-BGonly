@@ -67,6 +67,8 @@ export interface OfficePeopleOptions {
   wake?(): void;
   scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'smokePerson'>;
   host: HTMLElement;
+  /** 그림판. 이름표를 놓을 때 그 자리를 한 장에 한 번만 재려고 받는다(없으면 project 가 부를 때마다 잰다). */
+  canvas?: HTMLCanvasElement;
   around(): OfficePeopleAround;
   /** 놀이 중인 사람의 모습(domain/officePlay.ts). 놀이 중이 아니면 null — 걷기 계산 그대로 그린다. */
   poseOf?(id: string): OfficePose | null;
@@ -74,7 +76,7 @@ export interface OfficePeopleOptions {
   /** 그 사람이 문 담배의 불씨(domain/officeSmoke.ts). 물고 있지 않으면 null. */
   emberOf?(id: string): number | null;
   /** 세계의 한 점이 화면의 어디인지(브라우저 좌표). up 은 화면의 위쪽으로 올릴 칸 수. 아직 그린 적이 없으면 null. */
-  project(x: number, y: number, z: number, up: number): { x: number; y: number } | null;
+  project(x: number, y: number, z: number, up: number, bounds?: DOMRect): { x: number; y: number } | null;
   /** 무대 위에 늘 떠 있는 것들(위쪽 단추 줄 · 공기 표시 · 날씨 · 접어 둔 대기실)의 자리(브라우저 좌표). 파티 구함과 말풍선이 그 밑에 깔리지 않게 비킨다. */
   covers?(): ReadonlyArray<{ left: number; right: number; top: number; bottom: number }>;
 }
@@ -511,6 +513,20 @@ export class OfficePeople {
   /** 걸어 다니는 남들의 자리(문을 연다). 앱만 켜 둔 사람은 세지 않는다. */
   walkers(): ReadonlyArray<{ x: number; z: number }> { return [...this.stood.values()].filter((one) => one.as === 'walk'); }
 
+  /** 수조 유리에는 실제로 서 있는 동료만 그린다. 더미와 연습 상대는 그림의 작가가 될 수 없다. */
+  aquariumWalkers() {
+    const walkers = [];
+    for (const [id, one] of this.stood) {
+      if (one.as !== 'walk' || one.seated) continue;
+      const member = !this.clubBots.has(id) && !/^bot-[0-9]+$/.test(id) && this.members.some(p => p.id === id && !p.dummy);
+      walkers.push({
+        x: one.x, z: one.z, art: one.source, frame: one.person.frame, lift: one.person.mesh.position.y,
+        userId: member ? id : undefined,
+      });
+    }
+    return walkers;
+  }
+
   /** 남이 앉아 있는 자리들. 'walk' 는 머리 위에 이름이 떠 있는 사람, 'seat' 은 앱만 켜 둔 사람이다. */
   seatsTaken(): ReadonlyMap<string, 'walk' | 'seat'> { return this.sat; }
 
@@ -528,11 +544,11 @@ export class OfficePeople {
   }
 
   /** 그 사람의 머리 위(무대 안의 점). 얼굴이 무대 안에 보이지 않으면 null. */
-  private headOf(id: string, rect: DOMRect, includeOutside=false): { x: number; y: number; face: number } | null {
+  private headOf(id: string, rect: DOMRect, includeOutside=false, bounds?: DOMRect): { x: number; y: number; face: number } | null {
     const { me, walker, sitting, pose } = this.options.around(), one = this.stood.get(id);
     const at = id === me ? { x: pose?.x ?? walker.x, z: pose?.z ?? walker.z, seated: sitting !== null, lift: pose?.lift ?? 0, roll: pose?.roll ?? 0 } : one && one.look !== '' ? one : null;
     if (!at) return null;
-    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll));
+    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP, bounds), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll), bounds);
     if (!face || !head || !Number.isFinite(face.x+face.y+head.x+head.y) || !rect.width || !rect.height) return null;
     if (face.x < rect.left || face.x > rect.right || face.y < rect.top || face.y > rect.bottom) {
       return includeOutside && id !== me ? { x:face.x-rect.left, y:face.y-rect.top, face:0 } : null;
@@ -622,8 +638,8 @@ export class OfficePeople {
     const selfName = mine.profile?.name || (this.boardPlayers.has(me) ? this.boardSelfName : '');
     if (!selfName && mine.name) { mine.name.el.remove(); mine.name = null; }
     // 먼저 모두 재고 나서 옮긴다(옮기고 재기를 번갈아 하면 그때마다 화면의 배치를 다시 잰다).
-    const rect = this.options.host.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person]));
-    const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(selfName ? [me] : [])])].map((id) => [id, this.headOf(id, rect)]));
+    const rect = this.options.host.getBoundingClientRect(), bounds = this.options.canvas?.getBoundingClientRect(), known = new Map(this.list.map((person) => [person.id, person]));
+    const heads = new Map([...new Set([...this.stood.keys(), ...this.speeches.keys(), ...(selfName ? [me] : [])])].map((id) => [id, this.headOf(id, rect, false, bounds)]));
     const tagged: Array<{ id: string; one: { name: Tag | null }; text: string; title: OfficeTitle | null; badge: OfficeRecordBadge | null }> = [...this.stood].filter(([id, one]) => one.as === 'walk' || one.name || this.clubBots.has(id) || !!this.options.chairPose?.(id))
       .map(([id, one]) => ({ id, one, text: one.as === 'walk' || this.options.chairPose?.(id) ? known.get(id)?.name ?? '' : this.clubBots.get(id)?.name ?? '', title: known.get(id)?.title ?? null, badge: one.badge }));
     if (selfName) tagged.push({ id: me, one: mine, text: selfName, title: mine.profile?.title ?? null, badge: mine.profile?.badge ?? null });
@@ -752,7 +768,7 @@ export class OfficePeople {
     const edges:TextBox[]=[];
     const up = [...this.speeches].flatMap(([id, list]) => {
       const head = heads.get(id);
-      const away = !head && !list[0].short ? this.headOf(id, rect, true) : null;
+      const away = !head && !list[0].short ? this.headOf(id, rect, true, bounds) : null;
       if (!head && !away) { for (const line of list) put(line,''); return []; }
       const who = id === me ? this.selfName || selfName || '나' : known.get(id)?.name || '';
       let w=0,h=0;

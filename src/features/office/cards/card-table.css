@@ -41,3 +41,17 @@
  .ct-game .ct-desk{top:40px;right:14px}
  .ct-game .bt-guide{max-height:calc(100% - 50px)}
 }
+/* 다음 경보면 끝날 때: 탁자 둘레를 빨강 · 파랑 불빛이 천천히 돈다. 바뀌는 것은 투명도뿐이다. */
+.ct-police{position:absolute;inset:0;z-index:3;pointer-events:none;--turn:4.8s}
+.ct-police i{position:absolute}
+.ct-police i:nth-child(1){inset:0 0 auto;height:92px;--to:to bottom;--k:0}
+.ct-police i:nth-child(2){inset:0 0 0 auto;width:110px;--to:to left;--k:1}
+.ct-police i:nth-child(3){inset:auto 0 0;height:92px;--to:to top;--k:2}
+.ct-police i:nth-child(4){inset:0 auto 0 0;width:110px;--to:to right;--k:3}
+.ct-police i:before,.ct-police i:after{content:'';position:absolute;inset:0;opacity:0;background:linear-gradient(var(--to),#ff3b46b8,#ff3b4633 45%,transparent);animation:ct-police var(--turn) calc(var(--turn)*(var(--k)/4 - 1)) ease-in-out infinite}
+.ct-police i:after{background:linear-gradient(var(--to),#3d7dffc2,#3d7dff33 45%,transparent);animation-delay:calc(var(--turn)*(var(--k)/4 - .5))}
+@keyframes ct-police{0%,50%,100%{opacity:0}25%{opacity:1}}
+@media(prefers-reduced-motion:reduce){
+ .ct-police i:before,.ct-police i:after{animation:none}
+ .ct-police i:nth-child(odd):before,.ct-police i:nth-child(even):after{opacity:.6}
+}

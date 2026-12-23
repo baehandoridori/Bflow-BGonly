@@ -196,3 +196,7 @@
 [data-color-mode="light"] .cl-add { border-color:var(--cl-line); }
 [data-color-mode="light"] .cl-add:hover { background:rgb(var(--color-accent) / .08); border-color:rgb(var(--color-accent) / .5); }
 [data-color-mode="light"] .club-lobby .cl-limit { background:#fbecd2; color:#7d4a08; }
+.cl-tricks{display:grid;gap:7px;margin:12px 0 0;padding:11px 12px;border:1px solid #ffffff0d;border-radius:9px;background:#20222f;font-size:12px;line-height:1.5}
+.cl-tricks>div{display:grid;grid-template-columns:62px 1fr;gap:8px}
+.cl-tricks dt{color:#ffdc8a;font-weight:700}
+.cl-tricks dd{margin:0;color:#d3d5e6;word-break:keep-all}

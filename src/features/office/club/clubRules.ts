@@ -1,4 +1,4 @@
-import {applyCard,botAction,deal,isCardGame,type CardState} from '../cards/cardRules.ts';
+import {applyCard,botAction,deal,isCardGame,replayCards,type CardState} from '../cards/cardRules.ts';
 import {chipsWaiting,gangAction,type GangState} from '../cards/gang.ts';
 import { applyAction, chooseAction, createGame } from '../board/index.ts';
 import type { GameAction, GameState } from '../board/types.ts';
@@ -23,6 +23,14 @@ export const gameNotes: Partial<Record<ClubGame,string>> = { freeze:'술래는 �
 export type HunterPick = 'host' | 'random' | string;
 /** 옛 앱이 낀 방에서 술래를 고를 수 없는 까닭(names: 옛 앱을 쓰는 사람들). */
 export const hunterLegacyNote = (names:readonly string[]) => names.join(', ')+' 님은 옛 버전 앱이라 이번 판은 방장이 술래예요.';
+/** 얼음땡의 기믹(v1.177.0) — 대기실에서 읽는 짧은 안내. 하는 법은 판의 아래 안내 줄이 그때그때 알려 준다. */
+export const freezeTricks: readonly (readonly [string,string])[] = [
+  ['방구 가속','도망자는 한 판에 한 번 G로 뿡! 구름을 밟은 술래는 2초 동안 콜록거려요.'],
+  ['변기','도망자는 변기 곁에서 G로 탈출해요. 술래가 얼음을 변기에 던져 넣으면 탈락이에요.'],
+  ['얼음','술래는 G로 얼음을 밀 수 있어요. 나란히 붙은 얼음은 한 번에 줄줄이 풀려요.'],
+  ['끝까지','잡히면 방구 유령이 되고, 마지막 10초에는 불이 꺼져요.'],
+];
+export const tricksLegacyNote = (names:readonly string[]) => names.join(', ')+' 님이 옛 버전 앱이라 이번 판은 기믹 없이 기본 규칙으로 해요.';
 /** '게임 방법' 창의 끝에 모든 게임이 같은 문장으로 싣는 채팅 안내. */
 export const CLUB_CHAT_NOTE = 'Enter로 보내는 채팅은 사무실 전체에 보여요.';
 /** 방을 떠나는 단추의 이름: 방장이 떠나면 방이 닫히므로 '방 닫기'. 어디서 누르든 같은 이름과 같은 확인을 거친다. */
@@ -42,7 +50,8 @@ export const seatColors=['#ad98ff','#77d6bd','#f9b36e','#ee92b4','#91c8fc','#ffe
 export function agreeing(cards:CardState|undefined, cmd:{ply:number;action?:GameAction}):GangState|null {
   return cards?.id==='gang'&&cmd.action?.to===gangAction.ready&&chipsWaiting(cards)&&cards.since<=cmd.ply&&cmd.ply<=cards.ply ? cards : null;
 }
-export type Profile = { id: string; name: string; avatar?: string };
+/** walk: 게임판에서 뛰어다니는 그림 한 줄(walkSheet.ts). 이 PC 에서만 만들고 통로에는 싣지 않는다. */
+export type Profile = { id: string; name: string; avatar?: string; walk?: string };
 export type Member = Profile & { bot: boolean; offline?: boolean; officeId?: string };
 export type ClubRoom = {
   id:string; title:string; game:ClubGame; max:number; players:Member[]; spectators:Member[]; host:string;
@@ -53,6 +62,8 @@ export type ClubRoom = {
   hunter?:string;
   /** 위쪽 메뉴로 연 방(table 이 없다)이 판을 시작할 때 고른 탁자(v1.170.0). '다시 모이기'에서 지운다. */
   playTable?:number;
+  /** 얼음땡에 기믹(방구 가속 · 유령 · 정전 · 변기 …)이 있는 판(v1.177.0). 모두가 아는 앱일 때만 켠다. '다시 모이기'에서 지운다. */
+  tricks?:boolean;
   revision:number; moves:number[]; resultCode:number;
 };
 export type RoomCommand =
@@ -60,8 +71,9 @@ export type RoomCommand =
   | {type:'create';title:string;game:ClubGame;max:number;quick?:boolean;table?:number;hunter?:HunterPick;playTable?:number}
   | {type:'bot'|'leave'|'join'|'spectate'|'reset';message?:string}
   // 방장만 한다. hunter 는 얼음땡의 술래, playTable 은 방에 탁자가 없을 때 앉을 탁자(둘 다 없어도 된다 — 앞 버전과 같다).
+  // tricks: 얼음땡의 기믹(v1.177.0). settle 처럼 옛 앱이 낀 방에는 싣지 않는다.
   // settle: 거지갱스터에서 칩이 다 차도 바로 넘어가지 않고 바꿀 시간을 둔다(v1.175.0). 옛 앱이 낀 방에는 싣지 않는다.
-  | {type:'start';message?:string;hunter?:HunterPick;playTable?:number;settle?:boolean}
+  | {type:'start';message?:string;hunter?:HunterPick;playTable?:number;settle?:boolean;tricks?:boolean}
   // 얼음땡을 끝내는 것은 방장의 화면뿐이다(통로에는 결과 번호 1 · 2 만 실린다).
   | {type:'finish';winner:FreezeWinner}
   | {type:'play';ply:number;started:number;action?:GameAction};
@@ -70,6 +82,19 @@ export const randomId = () => crypto.getRandomValues(new Uint32Array(1))[0] || 1
 export const isMember = (r:ClubRoom,id:string) => r.players.some(p=>p.id===id)||r.spectators.some(p=>p.id===id);
 export const botOf = (slot:number):Member => ({id:'bot-'+slot,name:'연습 상대 '+slot,bot:true});
 const fail = (error:string):never => {throw new Error(error)};
+/**
+ * 거지갱스터는 차례가 없어 여럿이 거의 같은 때에 칩으로 뛰어간다. 먼저 닿은 남의 수로 번호(ply)만 늘었고 내 칩과 내가 고른 칩이 그때 그대로면
+ * 늦게 닿은 수도 받는다. 그사이 누가 그 칩을 집었거나 나를 밀어냈으면 다시 골라야 한다(먼저 닿은 사람이 임자다).
+ */
+function stillFits(r:ClubRoom, cmd:{ply:number;action?:GameAction}, seat:number):boolean {
+  const s=r.cards, chip=cmd.action?.to??0;
+  if (agreeing(s,cmd)) return true;
+  if (s?.id!=='gang'||s.phase!=='chips'||chip<1||chip>s.players||cmd.ply<0||cmd.ply>=s.ply) return false;
+  const was=replayCards('gang',s.players,s.seed,r.moves.slice(0,cmd.ply));
+  if (was?.id!=='gang'||was.phase!=='chips'||was.round!==s.round||was.vaults+was.alarms!==s.vaults+s.alarms) return false;
+  const old=was.chips[was.round], now=s.chips[s.round];
+  return old[seat]===now[seat]&&old.indexOf(chip)===now.indexOf(chip);
+}
 export function encodeMove(a: GameAction): number {
   if (a.type === 'place' && Number.isInteger(a.to) && a.to >= 0 && a.to < 225) return a.to;
   if (a.type !== 'move' || !Number.isInteger(a.from) || !Number.isInteger(a.to) ||
@@ -94,10 +119,11 @@ export function pickHunter(r:Pick<ClubRoom,'players'|'host'>, pick?:HunterPick, 
   const id = pick==='random' ? r.players[roll()%r.players.length]?.id : pick;
   return id && id!=='host' && id!==r.host && r.players.some(p=>p.id===id) ? id : undefined;
 }
-function start(r:ClubRoom, opts:{hunter?:HunterPick;playTable?:number;settle?:boolean}={}) {
+function start(r:ClubRoom, opts:{hunter?:HunterPick;playTable?:number;settle?:boolean;tricks?:boolean}={}) {
   if(r.phase!=='waiting' || r.players.length < minPlayers(r.game)) fail(minPlayers(r.game)+'명 이상 모여야 시작할 수 있어요.');
   if (r.players.some(p=>p.offline)) fail('참가자가 다시 연결되면 시작할 수 있어요.');
-  delete r.hunter; delete r.playTable;
+  delete r.hunter; delete r.playTable; delete r.tricks;
+  if(r.game==='freeze'&&opts.tricks)r.tricks=true;
   const hunter = r.game==='freeze' ? pickHunter(r,opts.hunter) : undefined;
   if(hunter)r.hunter=hunter;
   if(r.game!=='freeze' && !r.table && isTable(opts.playTable))r.playTable=opts.playTable;
@@ -127,7 +153,7 @@ export function newRoom(cmd:Extract<RoomCommand,{type:'create'}>, actor:Member):
   if(cmd.quick){
     const players=practicePlayers(cmd.game,r.max);
     while(r.players.length<players)addBot(r);
-    start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:true});
+    start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:true,tricks:true});
   }
   return r;
 }
@@ -170,8 +196,8 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
     }
   } else if(cmd.type==='play' && r.cards) {
     const s=r.cards;
-    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!agreeing(s,cmd)))return current;
     const seat=r.players.findIndex(p=>p.id===actor.id&&!p.bot);
+    if(r.phase!=='play'||r.started!==cmd.started||(s.ply!==cmd.ply&&!(seat>=0&&stillFits(r,cmd,seat))))return current;
     if(seat<0 || (!cmd.action&&!host))return fail('참가자만 카드를 낼 수 있어요.');
     const action=cmd.action?{seat,code:cmd.action.to}:botAction(s,r.players);
     if(!action)return current;
@@ -198,11 +224,11 @@ export function changeRoom(current:ClubRoom, cmd:RoomCommand, actor:Member): Clu
       if (r.phase!=='waiting') fail('이미 게임이 시작됐어요.');
       r.players=r.players.filter(p=>!p.bot||p.id!==cmd.message);
     } else addBot(r);
-  } else if(cmd.type==='start') start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:cmd.settle});
+  } else if(cmd.type==='start') start(r,{hunter:cmd.hunter,playTable:cmd.playTable,settle:cmd.settle,tricks:cmd.tricks});
   else if(cmd.type==='reset') {
     if(r.phase!=='result') fail('게임이 끝나면 다시 시작할 수 있어요.');
     r.phase='waiting';r.result='';r.resultCode=0;r.state=null;r.cards=undefined;r.moves=[];r.spectators=[];
-    delete r.hunter;delete r.playTable;
+    delete r.hunter;delete r.playTable;delete r.tricks;
     r.players=r.players.filter(p=>!p.offline);
   } else if(cmd.type==='finish' && r.game==='freeze' && r.phase==='play' && (cmd.winner==='hunter'||cmd.winner==='runners')){
     // 이긴 쪽은 결과 글의 앞머리가 아니라 값으로 받는다. 화면의 글은 모두가 같은 번호로 다시 만든다(자세한 글은 싣지 않는다).
