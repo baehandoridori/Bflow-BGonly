@@ -397,7 +397,9 @@ test('규칙과 연습 상대는 어느 PC 에서나 같은 답이 나오는 셈
     for (const name of readdirSync(`src/features/office/crazy/${dir}`)) {
       const text = readFileSync(`src/features/office/crazy/${dir}/${name}`, 'utf8');
       const odd = text.match(/Math\.(?!(?:abs|ceil|floor|max|min|round|sign)\b)\w+|\bDate\b|\bperformance\b|from 'three/g) ?? [];
-      assert.deepEqual(odd, [], `${dir}/${name}`);
+      // 거듭제곱(별표 둘)도 엔진마다 끝자리가 다를 수 있다. 설명글의 별표는 빼고 본다.
+      const power = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '').match(/.*\*\*.*/g) ?? [];
+      assert.deepEqual([...odd, ...power], [], `${dir}/${name}`);
     }
   }
 });

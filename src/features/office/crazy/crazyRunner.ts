@@ -1,7 +1,7 @@
 /**
- * 판 하나를 돌린다: 입력(키보드 · 연습 상대) → 규칙 → 그림 · 소리. 화면(ui/CrazyPlay.tsx)은 이것을 만들고, 보일 것이 달라졌다는 말만 듣는다.
+ * 이 PC 안에서 판 하나를 돌린다: 입력(키보드 · 연습 상대) → 규칙 → 그림 · 소리. 화면(ui/CrazyPlay.tsx)은 이것을 만들고, 보일 것이 달라졌다는 말만 듣는다.
  * 규칙은 1/60초마다 한 틱이고 그림은 모니터에 맞춘다. 멈추면 틱만 서고 그림은 다시 그린다(멈춘 채로 각도와 창 크기를 바꿀 수 있다).
- * 나중에 인터넷 상대가 생기면 inputs() 의 갈래 하나로 들어온다(설계 §9).
+ * 동료와 인터넷으로 하는 판은 online/crazyOnlineRunner.ts 가 같은 모양으로 돌린다.
  */
 import { advanceFixedStep } from '../../playground/arcade/games/loop.ts';
 import { createCrazyBot } from './bots/brain.ts';
@@ -9,7 +9,6 @@ import type { CrazyBot, CrazySkill } from './bots/brain.ts';
 import { crazyHud } from './crazyHud.ts';
 import type { CrazyHud } from './crazyHud.ts';
 import { CrazyKeys } from './crazyKeys.ts';
-import { CrazyNet } from './crazyNet.ts';
 import type { CrazySound } from './crazySound.ts';
 import { CrazyBoard } from './render/CrazyBoard.ts';
 import type { CrazyLook } from './render/CrazyBoard.ts';
@@ -26,7 +25,7 @@ const STEP = 1000 / CRAZY_TPS;
 /** 판을 시작할 때와 이어 할 때 '준비' 로 서 있는 시간(ms). */
 const READY = 1500, RESUME = 700;
 /** 끝난 뒤 결과를 띄우기까지의 틱. 마지막 터짐과 이긴 사람의 춤을, 재우기에서는 잠든 얼굴까지 보여 준다. */
-const LINGER = 110, LULLABY = 190;
+export const LINGER = 110, LULLABY = 190;
 /** 빨리 감기의 배수. */
 const FAST = 4;
 const REST: CrazyInput = { dir: 0, alt: 0, drop: false, toss: false, use: false };
@@ -52,7 +51,6 @@ export interface CrazyRunnerOptions {
 
 export class CrazyRunner {
   match: CrazyMatch;
-  net = new CrazyNet();
   /** 흔들림과 깜빡임을 뺀다. */
   reduce = false;
   /** 사람이 모두 진 뒤의 빨리 감기. */
@@ -90,7 +88,6 @@ export class CrazyRunner {
     this.match = createCrazyMatch({ ...this.options.setup, seed, tune: this.match.tune, temper: this.skill });
     this.hire(seed);
     this.board.reset(); this.keys.clear();
-    this.net = new CrazyNet();
     this.paused = false; this.fast = false; this.hold = READY; this.owed = 0;
   }
 
@@ -137,10 +134,7 @@ export class CrazyRunner {
     return match.players.map(({ seat }) => {
       if (match.over) return REST;
       const pad = mine.indexOf(seat);
-      if (pad < 0) return this.bots.get(seat)!.think(match);
-      const input = this.keys.input(pad as 0 | 1);
-      this.net.note(Math.round((match.tick + 1) / match.pace), seat, input); // 판이 빠르면 1초에 도는 틱이 많다
-      return input;
+      return pad < 0 ? this.bots.get(seat)!.think(match) : this.keys.input(pad as 0 | 1);
     });
   }
 

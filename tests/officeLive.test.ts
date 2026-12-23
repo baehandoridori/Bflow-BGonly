@@ -97,7 +97,7 @@ test('간격을 재는 시계는 뒤로 가지 않고, 하루의 수는 한국�
   assert.equal(officeUsageToday(usage, midnight - 1), usage);
   assert.equal(usage.billed, 3);
   assert.equal(officeUsageToday(usage, midnight), usage, '같은 객체를 고친다 — 함께 쥔 쪽이 같은 수를 본다');
-  assert.deepEqual(usage, { day: '2026-12-15', sent: 0, received: 0, billed: 0, requests: 0, game: 0 });
+  assert.deepEqual(usage, { day: '2026-12-15', sent: 0, received: 0, billed: 0, requests: 0, game: 0, crazy: 0 });
 });
 
 // ─── 누가 있나 ───

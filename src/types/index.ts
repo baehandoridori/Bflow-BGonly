@@ -1168,6 +1168,13 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeLiveDeed?: (deed: OfficeLiveDeed | import('../shared/officeLive').OfficeClubFrame | import('../shared/officeLive').OfficeMotionFrame) => void;
   officeLiveMeter?: () => Promise<OfficeLiveMeter | null>;
   onOfficeLive?: (callback: (event: OfficeLiveEvent) => void) => () => void;
+  /** '미친놈들 아케이드'의 인터넷 방(electron/crazyChannel.ts). 방 하나를 열거나 들어간다 — 있던 방에서는 나온다. */
+  crazyLiveOpen?: (room: number) => Promise<import('../shared/crazyLive').CrazyLiveOpened>;
+  crazyLiveSend?: (note: unknown) => void;
+  crazyLiveClose?: () => void;
+  /** 오늘 얼마나 썼는지. */
+  crazyLiveShare?: () => Promise<import('../shared/crazyLive').CrazyShare | null>;
+  onCrazyLive?: (callback: (event: import('../shared/crazyLive').CrazyLiveEvent) => void) => () => void;
   backgroundPickImages?: () => Promise<File[] | undefined>;
   getPathForFile: (file: File) => string;
   calendarFeedStatus: (calendarId: string) => Promise<import('../shared/calendarSubscription').CalendarFeedStatus>;

@@ -10,6 +10,8 @@ import { OfficeFocusPick, isOfficeChatKey, isOfficeTextEntry } from '../domain/o
 import { ClubChat, useTableSpeech, type QuickChat } from './ClubChat';
 import { ClubLobby } from './ClubLobby';
 import type { CrazyOrder } from '../crazy/crazyRoom';
+import { crazyInvited } from '../crazy/online/crazyRooms';
+import type { CrazyAd } from '../crazy/online/crazyRooms';
 import type { OfficeArt } from '../domain/officeSprite';
 import { canPlayCrazyArcade } from '../../playground/featureFlag';
 import { gangAuto } from '../cards/gangWait';
@@ -32,11 +34,13 @@ type Props = {
   folded?:boolean; onFold?:(fold:boolean)=>void;
   /** 접어 둔 사이 방이 사라진 까닭을 사무실 알림으로(게임방의 알림 줄이 보이지 않는다). */
   onNotice?:(text:string)=>void;
-  /** 내 캐릭터의 네 방향 그림(미친놈들 아케이드의 내 모습). */
-  drawn?:{avatar:OfficeArt;custom:boolean};
+  /** 내 캐릭터의 네 방향 그림(미친놈들 아케이드의 내 모습) · 동료의 것(아직 그리지 않았으면 없다. 늘 같은 함수다). */
+  drawn?:{avatar:OfficeArt;custom:boolean}; artOf?:(user:string)=>OfficeArt|undefined;
+  /** 동료들이 열어 둔 미친놈들 아케이드의 방과, 열린 방이 있는지 묻기(useCrazyRooms.ts). */
+  crazies?:readonly CrazyAd[]; askCrazies?:()=>void;
 };
 
-export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,walk,users,chat,quickChat,onRoom,folded=false,onFold,onNotice,drawn}:Props){
+export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,walk,users,chat,quickChat,onRoom,folded=false,onFold,onNotice,drawn,artOf,crazies,askCrazies}:Props){
   const [rooms,refresh]=useState(()=>{
     configureClub({id:userId,name,avatar,walk},users);
     return readRooms();
@@ -44,8 +48,9 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,wal
   const [error,setError]=useState('');
   const [confirm,ask]=useState(false);
   const [limit,setLimit]=useState(clubLimit);
-  // 미친놈들 아케이드(시험판): 서버도 방 목록도 쓰지 않아 아래의 방(room)과 따로 산다. 떠 있는 동안 키는 모두 그 게임의 것이고, 덮인 사무실은 그리지 않는다.
-  const [crazy,setCrazy]=useState<CrazyOrder>();
+  // 미친놈들 아케이드: 방도 통로도 따로라 아래의 방(room)과 섞이지 않는다. 떠 있는 동안 키는 모두 그 게임의 것이고, 덮인 사무실은 그리지 않는다.
+  const [crazy,setCrazy]=useState<CrazyOrder|CrazyAd>();
+  useEffect(()=>{askCrazies?.()},[askCrazies]);
   useEffect(()=>{if(!crazy)return;stage.clubRest(true);return()=>stage.clubRest(false)},[stage,crazy]);
   // 얼음땡의 술래 고르기(방장 — 결정 8). 판을 시작할 때 싣는다.
   const [hunter,setHunter]=useState<HunterPick>('host');
@@ -104,6 +109,13 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,wal
   // 사무실에서 본 방 제목만 믿고 참가시키지 않는다. 로비가 현재 방 정보를 다시 받으면
   // 방장과 모집 상태를 대조한 후 기존 참가 경로로 한 번만 요청한다.
   const requested=useRef<ClubInvite>();
+  // 미친놈들 아케이드의 방장을 눌러 온 것이면 그 방으로 바로 들어간다. 자리가 있는지는 방장이 정한다.
+  useEffect(()=>{
+    const ad=invite&&!room?crazyInvited(invite,crazies??[]):null;
+    if(ad===null)return;
+    clearInvite();
+    if(ad)setCrazy(ad);else setError('모집이 끝났거나 방장과 연결되지 않아요.');
+  },[invite,crazies,room,clearInvite]);
   useEffect(()=>{
     if(!invite||requested.current===invite)return;
     if(room){clearInvite();return}
@@ -124,7 +136,7 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,wal
   },[invite,clearInvite]);
   useEffect(()=>{
     if(!error)return;
-    const t=setTimeout(()=>setError(''),3800);return()=>clearTimeout(t);
+    const t=setTimeout(()=>setError(''),Math.max(3800,error.length*110));return()=>clearTimeout(t); // 긴 까닭은 읽을 만큼 둔다
   },[error]);
   useEffect(()=>{onRoom(room)},[room,onRoom]);
   useEffect(()=>()=>onRoom(),[onRoom]);
@@ -250,13 +262,15 @@ export function ClubHost({stage,invite,clearInvite,onDone,userId,name,avatar,wal
     {confirmBox}
   </div>;
   if(crazy)return <div className="club-host" data-office-keys="">
-    <Suspense fallback={<div className="club-summary">방귀를 모으고 있어요…</div>}><CrazyGame order={crazy} me={{name,drawn}} onExit={()=>setCrazy(undefined)}/></Suspense>
+    <Suspense fallback={<div className="club-summary">방귀를 모으고 있어요…</div>}><CrazyGame order={crazy} me={{name,user:userId,drawn}} artOf={artOf} onExit={why=>{setCrazy(undefined);if(why)setError(why);askCrazies?.()}}/></Suspense>
   </div>;
+  const nameOf=(user:string)=>users.find(one=>one.id===user)?.name??'동료';
   const legacyNames=room&&host&&room.game==='freeze'&&lobby?room.players.filter(p=>clubLegacy(room).includes(p.id)).map(p=>p.name):[];
   const plainNames=room&&host&&room.game==='freeze'&&lobby?room.players.filter(p=>clubLegacy(room,CLUB_CAN_TRICKS).includes(p.id)).map(p=>p.name):[];
   return <div className={'club-host '+(lobby?'club-lobby-open'+(!room&&!invite?' club-browsing':''):ice?'club-freezing':'club-playing')} data-office-keys="">
     {lobby?<ClubLobby rooms={rooms} room={room} nick={name} send={send} close={close} limit={limit}
-      hunter={hunter} onHunter={setHunter} legacy={legacyNames} plain={plainNames} fold={fold} crazy={canPlayCrazyArcade()?setCrazy:undefined}/>:
+      hunter={hunter} onHunter={setHunter} legacy={legacyNames} plain={plainNames} fold={fold} crazy={canPlayCrazyArcade()?setCrazy:undefined}
+      crazies={crazies} nameOf={nameOf} me={userId}/>:
       ice?<><FreezeRun key={room.started} room={room} me={clientId} stage={stage} finish={winner=>void send({type:'finish',winner})}/>
         <button className="club-ice-leave" style={{right:chat?64:12}} onClick={close}>{leaving}</button></>:
       room.cards?<Suspense fallback={<div className="club-summary">카드를 섞고 있어요…</div>}>

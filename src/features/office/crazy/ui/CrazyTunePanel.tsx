@@ -1,11 +1,9 @@
-/** 규칙 조절판(설계 §7.4). 판 옆에 서고, 바꾼 값은 그 자리에서 먹는다. 맨 아래는 '이 판을 인터넷으로 했다면' 의 숫자다. */
-import { Fragment, useEffect, useState } from 'react';
+/** 규칙 조절판(설계 §7.4). 판 옆에 서고, 바꾼 값은 그 자리에서 먹는다. */
+import { Fragment } from 'react';
 import type { ReactNode } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import type { CrazySkill } from '../bots/brain';
 import { CRAZY_ITEMS } from '../crazyItems';
-import { CRAZY_NET_LIMITS } from '../crazyNet';
-import type { CrazyNetReport } from '../crazyNet';
 import { CRAZY_FIXED, CRAZY_TUNE, CRAZY_TUNE_RANGES, CRAZY_WEIGHT_MAX, itemShare } from '../rules/tune';
 import type { CrazyKnob, CrazyTuneKey } from '../rules/tune';
 import { ITEM } from '../rules/types';
@@ -41,7 +39,6 @@ export interface CrazyTunePanelProps {
   onRain(): void;
   /** 지금부터 조여 오게 한다. 점수전에서는 조여 오지 않으므로 null 이다. */
   onCloseIn: (() => void) | null;
-  report(): CrazyNetReport;
   onClose(): void;
   /** 마우스로 만지고 손을 떼면 키를 판으로 돌려준다 — 바로 걸어도 막대가 움직이지 않는다. */
   onRelease(): void;
@@ -101,7 +98,7 @@ function Odds({ tune, onTune }: Tuning) {
   );
 }
 
-export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onRain, onCloseIn, report, onClose, onRelease }: CrazyTunePanelProps) {
+export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onRain, onCloseIn, onClose, onRelease }: CrazyTunePanelProps) {
   const tuning = { tune, onTune };
   return (
     <aside className="cz-tuner" aria-label="규칙 조절판" onPointerUp={onRelease}>
@@ -139,28 +136,7 @@ export function CrazyTunePanel({ tune, onTune, boss, skill, onSkill, onGive, onR
             </Fragment>
           ))}
         </Group>
-        <NetReport report={report} />
       </div>
     </aside>
-  );
-}
-
-const verdict = (n: number, tight: number, limit: number) => (n > limit ? '넘쳐요' : n > tight ? '빠듯해요' : '괜찮아요');
-
-function NetReport({ report }: { report(): CrazyNetReport }) {
-  const [now, setNow] = useState(report);
-  useEffect(() => { const timer = setInterval(() => setNow(report()), 1000); return () => clearInterval(timer); }, [report]);
-  const { second, minute, minutesPerDay: day } = now, { second: a, burst, minute: b } = CRAZY_NET_LIMITS;
-  const time = day === null ? '아직 몰라요' : day >= 60 ? `${Math.floor(day / 60)}시간 ${Math.round(day % 60)}분` : `${Math.round(day)}분`;
-  return (
-    <section aria-label="이 판을 인터넷으로 했다면" className="cz-net">
-      <h3>이 판을 인터넷으로 했다면</h3>
-      <dl>
-        <dt>1초에 가장 많이</dt><dd><b>{second}번</b><small>한도 {a}번, 몰아서 {burst}번. {verdict(second, a, burst)}</small></dd>
-        <dt>1분에 가장 많이</dt><dd><b>{minute}번</b><small>한도 {b}번. {verdict(minute, b * 0.8, b)}</small></dd>
-        <dt>여덟이 하면 하루에</dt><dd><b>{time}</b><small>{day === null ? '10초쯤 움직여 보면 나와요' : '이 빠르기로 할 수 있는 시간'}</small></dd>
-      </dl>
-      <p className="cz-note">세기만 하고 아무것도 보내지 않아요. 키를 누르거나 뗄 때마다 한 번으로 세고, 가장 바쁜 사람의 숫자예요.</p>
-    </section>
   );
 }

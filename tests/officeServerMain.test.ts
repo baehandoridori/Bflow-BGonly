@@ -1064,6 +1064,7 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     ['officeSyncFilePut', [file, 'alice'], ['office-sync-file:put', file, 'alice']], ['officeLayoutKeep', [null, 'alice'], ['office-layout:keep', null, 'alice']],
     ['officeArtKeep', [null, 'alice'], ['office-art:keep', null, 'alice']], ['officeLayoutSavedAt', ['alice'], ['office-layout:saved-at', 'alice']],
     ['officeLiveWatch', [true, null], ['office-live:watch', true, null, false]], ['officeLiveWatch', [true, null, true], ['office-live:watch', true, null, true]], ['officeLiveMeter', [], ['office-live:meter']],
+    ['crazyLiveOpen', [77], ['crazy-live:open', 77]], ['crazyLiveShare', [], ['crazy-live:share']],
   ];
   for (const [name, args, expected] of table) {
     await api[name](...args);
@@ -1078,6 +1079,10 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
   assert.deepEqual(sent.at(-1), ['office-live:move', move, 0], '움직임은 답을 기다리지 않는다');
   api.officeLiveDeed(move);
   assert.deepEqual(sent.at(-1), ['office-live:deed', move, 0]);
+  api.crazyLiveSend(move);
+  assert.deepEqual(sent.at(-1), ['crazy-live:send', move, 0]);
+  api.crazyLiveClose();
+  assert.deepEqual(sent.at(-1), ['crazy-live:close']);
   // 예전부터 있던 저장 둘은 epoch 뒤에 as 를 더 싣는다(안 주면 없는 것이다)
   for (const name of ['officeLayoutPut', 'officeArtPut']) {
     const channel = name === 'officeLayoutPut' ? 'office-layout:put' : 'office-art:put';
@@ -1086,7 +1091,7 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     await api[name](file, 'alice');
     assert.deepEqual(invoked.at(-1), [channel, file, 0, 'alice']);
   }
-  for (const [name, channel] of [['onOfficeAccessChanged', 'office-access:changed'], ['onOfficeLive', 'office-live:event']]) {
+  for (const [name, channel] of [['onOfficeAccessChanged', 'office-access:changed'], ['onOfficeLive', 'office-live:event'], ['onCrazyLive', 'crazy-live:event']]) {
     const got: unknown[] = [], off = api[name]((value: unknown) => got.push(value));
     listeners.get(channel)!({}, { live: true });
     assert.deepEqual(got, [{ live: true }], '받는 쪽은 내용만 받는다(Electron 의 이벤트는 넘기지 않는다)');

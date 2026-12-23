@@ -23,11 +23,13 @@ export interface CrazyResultProps {
   mine: readonly number[];
   /** 한 판 더: 같은 사람 · 같은 설정으로 방에 돌아간다. */
   onRoom(): void;
-  /** 방을 거치지 않고 바로 다시. */
-  onAgain(): void;
+  /** 방을 거치지 않고 바로 다시. 인터넷 판에는 없다 — 다시 할지는 방에서 모두 정한다. */
+  onAgain?(): void;
+  /** 단추 위에 적을 말. */
+  note?: string;
 }
 
-export function CrazyResult({ match, looks, mine, onRoom, onAgain }: CrazyResultProps) {
+export function CrazyResult({ match, looks, mine, note, onRoom, onAgain }: CrazyResultProps) {
   const card = useRef<HTMLDivElement>(null), names = looks.map((look) => look.name), { tone, title, sub } = crazyVerdict(match, mine, names), awards = crazyAwards(match);
   const beaten = match.mode === 'boss' && match.over?.winner !== 0, giant = useMemo(() => (beaten ? crazyBossArt(crazyCast.mh ?? crazyDoll(), 'smile') : null), [beaten]);
   const winners = match.players.filter((p) => p.team === match.over?.winner);
@@ -51,8 +53,9 @@ export function CrazyResult({ match, looks, mine, onRoom, onAgain }: CrazyResult
             ))}
           </ul>
         )}
+        {note && <p className="cz-note" role="status">{note}</p>}
         <div className="cz-ends">
-          <button type="button" onClick={onAgain}>바로 다시</button>
+          {onAgain && <button type="button" onClick={onAgain}>바로 다시</button>}
           <button type="button" className="cz-prime" onClick={onRoom}>한 판 더<kbd>Enter</kbd></button>
         </div>
       </div>

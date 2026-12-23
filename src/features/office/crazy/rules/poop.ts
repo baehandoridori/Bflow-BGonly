@@ -1,7 +1,7 @@
 /** 손에 든 것 쓰기와 응가: 겨누기 · 던지기 · 떨어지기. 화면의 표시와 실제로 떨어질 자리가 같은 셈(poopAim)에서 나온다(설계 §5.6). */
 import { putPeel } from './tricks.ts';
 import { CRAZY_FIXED } from './tune.ts';
-import { BLOCK, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, ITEM, cellOf } from './types.ts';
+import { BLOCK, CRAZY_H, CRAZY_STEP, CRAZY_TPS, CRAZY_W, ITEM, cellOf, farOf } from './types.ts';
 import type { CrazyDir, CrazyEvent, CrazyInput, CrazyMatch, CrazyPlayer } from './types.ts';
 import { bodiesOn, bury } from './walk.ts';
 
@@ -16,8 +16,8 @@ export function landing(blocks: readonly number[], balloons: readonly Spot[], ta
   for (let z = 0; z < CRAZY_H; z++) {
     for (let x = 0; x < CRAZY_W; x++) {
       if ((x === from.x && z === from.z) || blocks[cellOf(x, z)] !== BLOCK.none || balloons.some((b) => b.x === x && b.z === z)) continue;
-      const far = (x - from.x) ** 2 + (z - from.z) ** 2, line = x === from.x || z === from.z ? 0 : 1;
-      const cost = ((x - target.x) ** 2 + (z - target.z) ** 2) * 1000 + line * 500 - far;
+      const far = farOf(x - from.x, z - from.z), line = x === from.x || z === from.z ? 0 : 1;
+      const cost = farOf(x - target.x, z - target.z) * 1000 + line * 500 - far;
       if (cost < score) { score = cost; best = { x, z }; }
     }
   }

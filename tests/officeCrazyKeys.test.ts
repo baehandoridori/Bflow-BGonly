@@ -1,9 +1,8 @@
-// 조작과 이 PC 의 것: 키 → 입력, 키의 주인, 인터넷으로 했다면 나갔을 수, 저장된 값 읽기.
+// 조작과 이 PC 의 것: 키 → 입력, 키의 주인, 저장된 값 읽기.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { CrazyKeys, crazyOwnsKey, crazyPlayKey } from '../src/features/office/crazy/crazyKeys.ts';
-import { CrazyNet } from '../src/features/office/crazy/crazyNet.ts';
 import { CRAZY_PREFS, flipSound, moveCrazyPrefs, readCrazyPrefs } from '../src/features/office/crazy/crazyPrefs.ts';
 import { IDLE } from './helpers/crazyMatch.ts';
 
@@ -78,17 +77,6 @@ test('판의 키: Esc 는 멈춤이고 끝난 뒤에는 방으로, V 는 각도,
   assert.deepEqual(all('Enter'), ['board', 'board', null, 'room']);
   assert.deepEqual(all('KeyD'), ['board', 'board', null, 'board']);
   assert.deepEqual([crazyPlayKey('KeyF', 'play', true), crazyPlayKey('KeyF', 'play', false)], ['fast', 'board']);
-});
-
-test('인터넷으로 했다면: 사람마다 바뀐 입력을 세어 1초 · 1분의 가장 많은 수와 하루에 할 수 있는 시간을 준다', () => {
-  const quick = new CrazyNet();
-  for (let tick = 1; tick <= 9; tick++) { quick.note(tick, 0, { ...IDLE, drop: tick % 2 === 1 }); quick.note(tick, 1, IDLE); }
-  assert.deepEqual(quick.report(), { second: 9, minute: 9, minutesPerDay: null }); // 10초는 해 봐야 빠르기를 안다
-
-  const steady = new CrazyNet();
-  for (let tick = 1; tick <= 7200; tick++) steady.note(tick, 0, { ...IDLE, drop: Math.ceil(tick / 30) % 2 === 1 });
-  // 2분 동안 0.5초에 한 번: 1분에 120번. 여덟이 하면 한 번이 8건으로 세어지고 하루 몫은 PC 마다 60,000건이다.
-  assert.deepEqual(steady.report(), { second: 2, minute: 120, minutesPerDay: 60000 / (120 * 8) });
 });
 
 test('처음 값이 바뀐 뒤: 예전에 바꿔 둔 조절판은 처음 값으로 돌아가고, 각도 · 소리 · 펴 둔 것은 그대로 옮긴다', () => {
