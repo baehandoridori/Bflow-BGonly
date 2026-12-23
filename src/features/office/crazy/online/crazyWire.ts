@@ -10,8 +10,9 @@ import { CRAZY_SEATS } from '../crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction, CrazySeat } from '../crazyRoom.ts';
 import { CRAZY_HUES, CRAZY_TOOTS } from '../crazyStyles.ts';
 import type { CrazyStyle } from '../crazyStyles.ts';
+import { crazyTuned } from '../crazyTuned.ts';
 import { CRAZY_MAPS } from '../rules/maps.ts';
-import { CRAZY_PACES } from '../rules/tune.ts';
+import { CRAZY_PACES, readCrazyTune } from '../rules/tune.ts';
 import { CRAZY_CELLS } from '../rules/types.ts';
 import type { CrazyDir, CrazyInput, CrazyKit, CrazyMapId, CrazyMatch, CrazyMode } from '../rules/types.ts';
 
@@ -163,6 +164,12 @@ function isRoom(v: unknown): v is CrazySharedRoom {
     && isRecord(v.acts) && Object.values(v.acts).every((n) => whole(n, 0, 1e9));
 }
 
+/** 세부 규칙은 성한 값만 살린다. 없어도 되는 칸이라(v1.182.0 의 방에는 없다) 어긋나도 방까지 버리지 않는다. */
+function readRoom({ tune, ...room }: CrazySharedRoom): CrazySharedRoom {
+  const tuned = crazyTuned(readCrazyTune(tune));
+  return tuned ? { ...room, tune: tuned } : room;
+}
+
 function isAsk(v: unknown): v is CrazyAsk {
   if (!isRecord(v) || !whole(v.at, 0, CRAZY_SEATS - 1)) return false;
   return v.type === 'ready' || v.type === 'team' || (v.type === 'move' && whole(v.to, 0, CRAZY_SEATS - 1)) || (v.type === 'kit' && isCrazyKit(v.kit)) || (v.type === 'style' && isCrazyStyle(v.style)) || (v.type === 'say' && text(v.text, SAID));
@@ -189,5 +196,7 @@ export function readCrazyNote(v: unknown): CrazyNote | null {
       default: return false;
     }
   })();
-  return ok ? (v as unknown as CrazyNote) : null;
+  if (!ok) return null;
+  const note = v as unknown as CrazyNote;
+  return note.k === 'room' ? { ...note, room: readRoom(note.room) } : note;
 }

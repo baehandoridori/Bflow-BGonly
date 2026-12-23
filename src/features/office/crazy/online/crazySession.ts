@@ -11,7 +11,7 @@ import type { OfficeLiveEvent } from '../../../../shared/officeLive.ts';
 import { memberKey } from '../../club/clubWire.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../crazyRoom.ts';
 import type { CrazyStyle } from '../crazyStyles.ts';
-import type { CrazyKit, CrazyTune } from '../rules/types.ts';
+import type { CrazyKit } from '../rules/types.ts';
 import type { CrazyGame, CrazyWatcher } from './crazyGame.ts';
 import { CrazyParty } from './crazyParty.ts';
 import type { CrazyPartyEnd, CrazyPartyOptions } from './crazyParty.ts';
@@ -181,7 +181,7 @@ export class CrazySession {
 
   act(action: CrazyRoomAction): void { this.do((party, now) => party.act(action, now)); }
   /** 방장: 판을 시작한다. 다른 사람이 있을 때만 — 혼자면 alone 으로 이 PC 안에서 한다. */
-  start(seed: number, tune: CrazyTune): void { this.do((party, now) => { if (this.view.pace === 'normal') party.start(seed, tune, now); }); }
+  start(seed: number): void { this.do((party, now) => { if (this.view.pace === 'normal') party.start(seed, now); }); }
   /** 다른 사람이 아직 없을 때 이 PC 안에서만 연습 상대와 한다. 그동안은 아무도 들어오지 못한다. */
   alone(on: boolean): void { this.do((party, now) => party.alone(on, now)); }
   /** 그 판이 끝났다. */

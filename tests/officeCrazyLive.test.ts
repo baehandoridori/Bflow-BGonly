@@ -14,7 +14,6 @@ import { CrazyRooms, crazyInvited, crazyOpen, crazyParties } from '../src/featur
 import type { CrazyAd } from '../src/features/office/crazy/online/crazyRooms.ts';
 import { CRAZY_END_WORDS, CrazySession } from '../src/features/office/crazy/online/crazySession.ts';
 import type { CrazyPort, CrazySessionEnd } from '../src/features/office/crazy/online/crazySession.ts';
-import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { createCrazyLivePreview } from '../src/mocks/crazyLivePreview.ts';
 import { CRAZY_LIVE } from '../src/shared/crazyLive.ts';
 import type { CrazyLiveEvent, CrazyLiveOpened, CrazyPace } from '../src/shared/crazyLive.ts';
@@ -447,7 +446,7 @@ timed('방을 열면 붙은 뒤에 알리고, 들어온 사람과 함께 준비�
   await office.run(1000);
   assert.equal(host.view.room!.seats[1]!.ready, true);
   host.act({ type: 'ready', at: 0 });
-  host.start(5, CRAZY_TUNE);
+  host.start(5);
   await office.run(1000);
   assert.ok(host.view.game && guest.view.game);
   assert.deepEqual([host.view.game.mine, guest.view.game.mine, host.view.playing, guest.view.playing], [0, 1, true, true]);
@@ -491,7 +490,7 @@ timed('들어가지 못하면 까닭이 온다: 버전 · 통로 · 없는 방 �
   host.act({ type: 'leave', at: host.view.room!.seats.findIndex((seat) => seat?.name === 'e') });
   await office.run(1000);
   assert.deepEqual(guests[2].ended, ['out']);
-  host.start(3, CRAZY_TUNE);
+  host.start(3);
   await office.run(1000);
   await join(bob, 5);
   await office.run(2000);
@@ -580,7 +579,7 @@ timed('도는 판에서 나간 사람은 방 알림에 표시되고, 판이 끝�
   await office.run(1000);
   const guest = await join(bob);
   await office.run(1000);
-  host.start(5, CRAZY_TUNE);
+  host.start(5);
   await office.run(3000);
   assert.deepEqual(office.ads('ann').at(-1).w, [memberKey('ann'), memberKey('bob')]);
   guest.leave();
@@ -600,7 +599,8 @@ timed('오늘 몫을 다 쓰면 방에서는 바로 · 판에서는 끝까지 �
   await office.run(1000);
   const guest = await join(bob);
   await office.run(1000);
-  host.start(5, { ...CRAZY_TUNE, closeAt: 1, closeGap: 1 });
+  host.act({ type: 'tune', tune: { closeAt: 10, closeGap: 1 } });
+  host.start(5);
   await office.run(1000);
   let heard = 0;
   host.watch(() => { heard++; });
@@ -631,7 +631,7 @@ timed('도는 판을 두고 방으로 가면 연습 상대가 잇고, 돌아오�
   await office.run(1000);
   const guest = await join(bob);
   await office.run(1000);
-  host.start(5, CRAZY_TUNE);
+  host.start(5);
   const play = async (ms: number) => { for (let i = 0; i < ms / 16; i++) { mock.timers.tick(16); if (i % 6 === 0) await settle(); const now = Date.now(); host.frame(now, () => 0, watcher); guest.frame(now, () => 0, watcher); } };
   await play(4000);
   assert.deepEqual([host.view.game!.driving, guest.view.game!.driving], [true, true]);

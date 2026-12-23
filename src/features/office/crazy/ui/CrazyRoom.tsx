@@ -4,7 +4,7 @@
  * 인터넷 방(live)이면 맵과 규칙은 방장만 바꾸고 손님은 제 자리의 것만 바꾼다. 연습 상대를 돌보고 판을 여는 것은 방장의 화면 하나가 한다.
  * 채팅은 이 방 사람에게만 가고 어디에도 남지 않는다.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, FormEvent, PointerEvent as ReactPointer } from 'react';
 import { ArrowLeft, BookOpen, Check, Plus, Shuffle, Volume2, VolumeX } from 'lucide-react';
 import { useMotionPref } from '@/hooks/useMotionPref';
@@ -24,6 +24,8 @@ import { CrazySound } from '../crazySound';
 import { dropSeat, headSpot } from '../crazyStage';
 import { CRAZY_HUES, CRAZY_TOOTS } from '../crazyStyles';
 import type { CrazyStyle } from '../crazyStyles';
+import { crazyTuned, tunedChanges, tunedLine } from '../crazyTuned';
+import type { CrazyTuned } from '../crazyTuned';
 import { boardLayout } from '../render/CrazyBoard';
 import type { CrazyAir } from '../render/crazyAir';
 import { CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS } from '../render/crazyArt';
@@ -73,6 +75,9 @@ const HANDS: readonly { id: 1 | 2; name: string; hint: string }[] = [
 ];
 /** 인터넷 방에서의 같은 것. 한 키보드로 둘이 하면 동료는 들어오지 못한다. */
 const PAIR: typeof HANDS = [HANDS[0], { ...HANDS[1], hint: '이 PC 에서만 하는 방으로 바뀌어요. 다른 PC 의 동료는 들어오지 못해요.' }];
+/** 세부 규칙: 조절판에서 바꾼 것으로 할지. 바꾼 것 전부는 가리키는 동안 옆에 뜬다(Changes). */
+const TUNE = '세부 규칙', tunedNote = (tuned: CrazyTuned) => `바꾼 규칙: ${tunedLine(tuned, 2)}`;
+const tunePicks = (tuned: CrazyTuned) => [{ id: 0, name: '기본', hint: '모두 처음 정한 값으로 해요.' }, { id: 1, name: `${Object.keys(tuned).length}가지 바꿈`, hint: tunedNote(tuned) }];
 const ANGLES: readonly { id: CrazyAngle; name: string; title: string }[] = [{ id: 'a', name: 'A', title: '위에서 넓게 보는 각도' }, { id: 'b', name: 'B', title: '비스듬히 보는 각도' }];
 const MAPS = Object.keys(CRAZY_MAPS) as CrazyMapId[];
 
@@ -134,9 +139,11 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
   /** 비상용 · 방귀를 고르는 사람: 둘이면 '누구 것' 에서 고른 쪽. */
   const pad = mine.length > 1 ? owner : 0, own = mine[pad], { look: ownLook, kit, style } = room.seats[own]!;
   /** 이 화면이 방을 돌보는지(연습 상대의 준비와 말). 인터넷 방에서는 방장의 화면 하나다. */
-  const keeps = !live || live.leading, guest = live !== undefined && !live.leading, running = live?.playing === true;
+  const keeps = !live || live.leading, guest = live !== undefined && !live.leading, running = live?.playing === true, alone = !live || (live.leading && live.others === 0);
   /** 맵과 규칙을 지금 바꿀 수 없는 까닭. */
   const locked = running ? '판이 끝나면 바꿀 수 있어요.' : guest ? '맵과 규칙은 방장만 바꿀 수 있어요.' : undefined;
+  /** 바꾼 세부 규칙: 방이 쓰는 것이 먼저고, 방이 처음 값이면 내 조절판에 남아 있는 것이다(손님의 것은 이 방과 상관없다). */
+  const kept = useMemo(() => crazyTuned(prefs.tune), [prefs.tune]), tuned = room.tune ?? (guest ? undefined : kept), tunes = useMemo(() => tuned && tunePicks(tuned), [tuned]);
 
   useEffect(() => { root.current?.focus({ preventScroll: true }); return () => sound.dispose(); }, [sound]);
   useEffect(() => { sound.setLevel(muted ? 0 : volume); }, [sound, muted, volume]);
@@ -399,7 +406,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
         </div>
 
         <aside className="cz-east" aria-label="고르기">
-          <div className="cz-picked">
+          <div className="cz-picked" data-long={tunes && alone ? mine.length : undefined}>
             <div className="cz-rows">
               <Choice label="방식" options={MODES} value={room.mode} locked={locked} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
               {!boss && <Choice label="승패" options={GOALS} value={room.goal} locked={locked} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
@@ -408,9 +415,10 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
                 : <Choice key="lives" label="목숨" options={LIVES} value={room.lives} locked={locked} onPick={(count) => change({ type: 'count', count })} onHint={setHint} />}
               <Choice label="빠르기" options={PACES} value={room.pace} locked={locked} onPick={(pace) => change({ type: 'pace', pace })} onHint={setHint} />
               <Choice label={boss ? '성깔' : '연습 상대'} options={boss ? TEMPERS : SKILLS} value={room.skill} locked={locked} onPick={(skill) => change({ type: 'skill', skill })} onHint={setHint} />
+              {tunes && <Choice label={TUNE} options={tunes} value={room.tune ? 1 : 0} locked={locked} onPick={(on) => change({ type: 'tune', tune: on ? tuned : undefined })} onHint={setHint} />}
             </div>
             <div className="cz-rows">
-              {(!live || (live.leading && live.others === 0)) && (
+              {alone && (
                 <Choice
                   label="사람" options={live ? PAIR : HANDS} value={mine.length as 1 | 2} onHint={setHint}
                   onPick={(hands) => { if (hands === 1) { if (guestAt !== undefined) change({ type: 'leave', at: guestAt }); } else if (live) live.onPair(); else change({ type: 'guest' }); }}
@@ -421,8 +429,9 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
               <Choice label="방귀 색" options={team ? TEAM_HUES : HUES} value={style.hue} onPick={(id) => dress({ hue: id })} onHint={setHint} />
               <Choice label="방귀 소리" options={TOOTS} value={style.toot} onPick={(id) => dress({ toot: id })} onHint={setHint} />
             </div>
-            <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? locked ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
+            <p className="cz-note" data-live={hint ? true : undefined}>{hint ?? (room.tune && tunedNote(room.tune)) ?? locked ?? (timed ? GOALS[1].hint : room.lives > 1 && !boss ? AGAIN : MODES.find(({ id }) => id === room.mode)!.hint)}</p>
           </div>
+          {tunes && hint === tunes[1].hint && <Changes tuned={tuned!} />}
           <span className="cz-spring" />
           <KeyHelp names={mine.map((at) => room.seats[at]!.name)} />
           <p className="cz-status" role="status" data-stop={(blocked && !running) || live?.cut ? true : undefined}>{status}</p>
@@ -454,6 +463,20 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
         </div>
       )}
     </section>
+  );
+}
+
+/** 바꾼 세부 규칙의 전부. 그 줄을 가리키는 동안 고르는 칸의 왼쪽에, 줄과 같은 높이로 뜬다. */
+function Changes({ tuned }: { tuned: CrazyTuned }) {
+  const box = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current!, column = el.parentElement!, row = column.querySelector(`[aria-label="${TUNE}"]`)!;
+    el.style.top = `${Math.min(row.getBoundingClientRect().top - column.getBoundingClientRect().top - 6, column.clientHeight - el.offsetHeight)}px`;
+  }, [tuned]);
+  return (
+    <table className="cz-changes" ref={box} aria-label="바꾼 규칙">
+      <tbody>{tunedChanges(tuned).map(({ label, from, to }) => <tr key={label}><th scope="row">{label}</th><td>{from && `${from} → `}<b>{to}</b></td></tr>)}</tbody>
+    </table>
   );
 }
 
