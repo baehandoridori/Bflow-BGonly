@@ -16,7 +16,7 @@ import { CAT_BIG_ORDER, CAT_REACH_Y, catDaily, catPlayOf } from './catAnchor.ts'
 import type { CatAnchor, CatPlay } from './catAnchor.ts';
 import { catGiftNext } from './catBond.ts';
 import { catCrashNear, catCrashSpots } from './catCrash.ts';
-import { catBigCount, catDayOf, catMood, catSlotOf, catSlotStart, catTapBeats, catVisits } from './catDay.ts';
+import { catBigCount, catDayOf, catMood, catSlotOf, catSlotStart, catTapBeats, catTapped, catVisits } from './catDay.ts';
 import type { CatWorld } from './catDay.ts';
 import { catFar } from './catDice.ts';
 import type { CatLand, CatPoint } from './catLand.ts';
@@ -151,6 +151,8 @@ export class CatBrain {
     if (used >= this.big.used) this.big = { ...this.big, used, at: Math.max(this.big.at, at ?? -Infinity), spilled: Math.max(spilled, this.big.spilled) };
   }
   get spilled(): number { this.turnDay(); return this.big.spilled; }
+  /** 오늘 이 시각까지 떨어뜨린 수: 시간표의 툭툭과 서버가 센 우당탕탕. 모든 PC 가 같은 수다. */
+  spilledBy(t: number): number { return (this.world ? catTapped(this.world, t) : 0) + this.spilled; }
 
   private turnDay(): void {
     const day = catDayOf(this.host.now());

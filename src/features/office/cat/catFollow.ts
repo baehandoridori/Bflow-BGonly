@@ -5,7 +5,7 @@
  * 여기 있다: 자리가 그 사람이 화면에 보이는 자리에서 나오므로 PC 마다 조금 다르고, 그래도 된다.
  */
 import type { CatMove, CatPoseOptions } from './art/catArt.ts';
-import { catFar } from './catDice.ts';
+import { catClamp, catFar, catSoft } from './catDice.ts';
 import { catAlong, catDirOf } from './catLand.ts';
 import type { CatDir, CatLand, CatPath, CatPoint } from './catLand.ts';
 import { CAT_GAIT } from './catOften.ts';
@@ -26,6 +26,8 @@ const NEAR = 1.3, RUN = 6.5, FAST = 7.5;
 /** 이만큼 만에 다시 그리면(창이 가려졌다 돌아왔다) 이을 것 없이 바로 그 자리다(ms). */
 const SLEPT = 1200;
 const VANISH = 100;
+/** 안아 들 때 있던 데서 품까지, 내려놓을 때 품에서 바닥까지 가는 시간(ms). */
+export const CAT_SCOOP = 140;
 
 export class CatFollow {
   private last: { x: number; z: number; y: number; at: number } | null = null;
@@ -34,15 +36,35 @@ export class CatFollow {
   private off = { x: 0, z: 0, y: 0 };
   private chase: { path: CatPath; far: number; end: CatPoint; t: number } | null = null;
   private fade: { at: number; x: number; z: number; y: number; shown: CatShown } | null = null;
+  /** 품에 안긴 때. 안겨 있지 않으면 null. */
+  private held: number | null = null;
 
   /** 지금 화면의 자리(붙어 있기를 끝낼 때 쓴다). */
   get at(): { x: number; z: number; y: number } | null { return this.last && { x: this.last.x, z: this.last.z, y: this.last.y }; }
+  /** 계산한 자리로 가는 중인가(잇기 · 달려가기 · 사라졌다 나타나기 · 안아 드는 순간). 그동안은 같은 자세여도 자꾸 그린다. */
+  get busy(): boolean { return !!this.chase || !!this.fade || this.off.x !== 0 || this.off.z !== 0 || this.off.y !== 0; }
 
-  reset(): void { this.last = this.goal = this.chase = this.fade = null; this.off = { x: 0, z: 0, y: 0 }; }
+  reset(): void { this.last = this.goal = this.chase = this.fade = this.held = null; this.off = { x: 0, z: 0, y: 0 }; }
 
-  /** now 는 뒤로 가지 않는 시계(ms). hold 면 자리를 바로 따른다(품에 안겨 있을 때는 사람의 손이 곧 자리다). */
+  /** 품에 안겨 있다: 안은 사람이 그려진 자리가 곧 고양이의 자리다. 안아 드는 순간만 있던 데서 미끄러져 온다. */
+  carry(target: CatSeen, now: number): CatShown {
+    const { last } = this;
+    if (this.held === null) {
+      const near = last && now - last.at <= SLEPT && catFar(last.x, last.z, target.x, target.z) < 3 ? last : null;
+      this.chase = this.fade = null;
+      this.held = now;
+      this.off = near ? { x: near.x - target.x, z: near.z - target.z, y: near.y - target.y } : { x: 0, z: 0, y: 0 };
+    }
+    const keep = 1 - catSoft(catClamp((now - this.held) / CAT_SCOOP, 0, 1));
+    if (keep === 0) this.off = { x: 0, z: 0, y: 0 };
+    this.goal = { x: target.x, z: target.z, y: target.y };
+    return this.put(target, { x: target.x + this.off.x * keep, z: target.z + this.off.z * keep, y: target.y + this.off.y * keep }, now, 1, target.step);
+  }
+
+  /** now 는 뒤로 가지 않는 시계(ms). 품에 안겨 있는 동안에는 carry 를 부른다. */
   step(target: CatSeen | null, now: number, land: CatLand): CatShown | null {
     if (!target) { this.reset(); return null; }
+    if (this.held !== null) { this.held = null; this.off = { x: 0, z: 0, y: 0 }; }
     const { last } = this, dt = last ? Math.min(0.2, Math.max(0, now - last.at) / 1000) : 0;
     if (!last || now - last.at > SLEPT) { this.reset(); return this.put(target, target, now, 1, target.step); }
 

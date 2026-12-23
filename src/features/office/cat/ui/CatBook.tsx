@@ -11,13 +11,13 @@ import { OFFICE_CAT_GIFTS, OFFICE_CAT_LEVELS, OFFICE_CAT_NAME, OFFICE_CAT_STAGES
 import type { OfficeCatTune } from '@/shared/officeCat';
 import { useMotionPref } from '@/hooks/useMotionPref';
 import { OfficeBoardPanel } from '../../ui/OfficeBoardPanel';
+import type { CatFeeling } from '../catDoing';
 import './office-cat.css';
 
-export type CatMood = 'sleepy' | 'excited' | 'bored' | 'aloof' | 'relaxed';
-const MOODS: Readonly<Record<CatMood, string>> = { sleepy: '졸림', excited: '신남', bored: '심심함', aloof: '새침함', relaxed: '느긋함' };
+const MOODS: Readonly<Record<CatFeeling, string>> = { sleepy: '졸림', excited: '신남', bored: '심심함', aloof: '새침함', relaxed: '느긋함' };
 
 export interface CatBookView {
-  mood: CatMood;
+  mood: CatFeeling;
   /** 지금 하는 일 한 줄. 예: "소파에서 자고 있어요" */
   doing: string;
   /** 기억: 읽는 중 · 읽었음 · 불러올 수 없음(그때는 그렇다고 알리고, 기억에서 오지 않는 것은 그대로 보인다). */

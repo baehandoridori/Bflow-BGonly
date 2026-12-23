@@ -255,6 +255,12 @@ interface DoorLeaf {
   t: number;
 }
 
+/** 화면에서 본 틀의 그 자리에 선 사람(고양이) 앞에서 이 문이 열리는가. */
+function besideDoor(door: DoorLeaf, at: { x: number; z: number }): boolean {
+  const along = door.alongX ? at.x : at.z, cross = door.alongX ? at.z : at.x;
+  return Math.abs(along - door.mid) <= door.half + DOOR_SIDE_REACH && Math.abs(cross - door.line) <= OFFICE_DOOR_OPEN_REACH;
+}
+
 /** 방 하나의 바닥: 꼭짓점의 칸 자리와, 지금 깔려 있는 그림(방마다 한 장). */
 interface RoomFloor {
   /** 방의 번호(칸 지도의 순서). */
@@ -1274,10 +1280,7 @@ export class OfficeScene {
     // 꾸미는 동안 내려 둔 방 사이 벽의 문짝은 접어 둔다: 문틀은 서 있어 문이 어디인지 보이고, 닫힌 문짝이 그 뒤의 바닥을 가리지 않는다.
     const tucked = this.wallDropOn && this.wallsAllDown;
     for (const door of this.doorLeaves) {
-      const near = (tucked && door.drops) || seen.some((person) => {
-        const along = door.alongX ? person.x : person.z, cross = door.alongX ? person.z : person.x;
-        return Math.abs(along - door.mid) <= door.half + DOOR_SIDE_REACH && Math.abs(cross - door.line) <= OFFICE_DOOR_OPEN_REACH;
-      }) || (!!me && door.solid && officeWallHides({ line: door.line, from: door.mid - door.half + trim, to: door.mid + door.half - trim }, me, eye, door.top));
+      const near = (tucked && door.drops) || seen.some((person) => besideDoor(door, person)) || (!!me && door.solid && officeWallHides({ line: door.line, from: door.mid - door.half + trim, to: door.mid + door.half - trim }, me, eye, door.top));
       const target = near ? 1 : 0;
       if (door.t === target) continue;
       const step = Math.max(0, dt) / DOOR_SECONDS;
@@ -1303,6 +1306,12 @@ export class OfficeScene {
   /** 벽 너머로 비춰 보이기를 끄고 켠다(점검용: 끄면 고치기 전의 그림과 같다). */
   setSeeThroughEnabled(on: boolean): void {
     this.seeThroughOn = on;
+  }
+
+  /** 그 자리에서 열리는 문들(차례). 고양이만 움직이는 가벼운 장에서, 문이 열리고 닫힐 때가 되면 무대가 온전한 한 장을 그리게 한다. */
+  doorsBy(at: { x: number; z: number }): string {
+    const seen = this.turn === 0 ? at : officeTurnPoint(this.turn, at.x, at.z);
+    return this.doorLeaves.flatMap((door, i) => (besideDoor(door, seen) ? [i] : [])).join();
   }
 
   /** 문짝마다 얼마나 열려 있는지(0 닫힘 ~ 1 다 열림. 점검용). */

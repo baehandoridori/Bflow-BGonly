@@ -78,6 +78,10 @@ export interface OfficeStageRun {
   frames(count: number): void;
   /** Is another frame asked for? (false: the stage rests) */
   asks(): boolean;
+  /** The stage's clock (performance.now). */
+  clock(): number;
+  /** Lets this much time (ms) go by whether or not a frame is asked for, and gives the frames that are. With `cat` in the options the stage's timers ring on this clock too. */
+  pass(ms: number): void;
   /** The window got another size. */
   resize(width: number, height: number): void;
   press(at: OfficePress): void; move(at: OfficePress): void; release(at: OfficePress): void;
@@ -115,6 +119,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
   };
   let now = 1000, handle = 0, onResize: (() => void) | null = null;
   let asked: { id: number; call: (at: number) => void } | null = null;
+  const timers = new Map<number, { at: number; call: () => void }>();
   class FakeRenderer {
     autoClear = true; outputColorSpace = ''; capabilities = { getMaxAnisotropy: () => 1 }; info = { memory: { geometries: 0, textures: 0 }, render: { calls: 1 } };
     state = { buffers: { stencil: { setTest() {}, setMask() {}, setFunc() {}, setOp() {}, setLocked() {} } } };
@@ -129,6 +134,7 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     MutationObserver: class { observe() {} disconnect() {} },
     getComputedStyle: () => ({ backgroundColor: 'rgb(15, 17, 23)', fontFamily: 'sans-serif' }), performance: { now: () => now },
     requestAnimationFrame: (call: (at: number) => void) => { asked = { id: ++handle, call }; return handle; }, cancelAnimationFrame: (id: number) => { if (asked?.id === id) asked = null; },
+    ...(options.cat ? { setTimeout: (call: () => void, ms = 0) => { timers.set(++handle, { at: now + ms, call }); return handle; }, clearTimeout: (id: number) => { timers.delete(id); } } : {}),
   };
   new Function(...Object.keys(scope), await stageScript())(...Object.values(scope));
   const deco = new OfficeDecoStore({ initial: { layout, mySeat: null }, canEdit: true }), tell = (name: string) => (...values: unknown[]) => { told.push([name, ...values]); };
@@ -142,6 +148,14 @@ export async function runOfficeStage(options: Partial<OfficeStageOptions> = {}, 
     stage, deco, dev: (glass as unknown as { __bflowOffice: OfficeDevHandle }).__bflowOffice, canvas, glass, told, page,
     frames(count) { for (let i = 0; i < count && asked; i++) { const { call } = asked; asked = null; now += 1000 / 60; call(now); } },
     asks: () => asked !== null,
+    clock: () => now,
+    pass(ms) {
+      for (const until = now + ms; now < until;) {
+        now += 1000 / 60;
+        for (const [id, { at, call }] of [...timers]) if (at <= now && timers.delete(id)) call();
+        if (asked) { const { call } = asked; asked = null; call(now); }
+      }
+    },
     resize(width, height) { page.width = width; page.height = height; fit(host); fit(canvas); onResize?.(); },
     // as the browser does it: pointerdown, then mousedown, then (unless that was prevented) the focus goes to what was pressed
     press(at) { canvas.fire('pointerdown', pointer(at)); if (!canvas.fire('mousedown', pointer(at)).defaultPrevented) (host.focus as () => void)(); },

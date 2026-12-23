@@ -108,6 +108,15 @@ export class CatSprite {
   get visible(): boolean { return this.group.visible; }
   get glowing(): boolean { return this.group.visible && this.shine.visible; }
 
+  /** 지금 그린 몸의 그 점(그림의 왼쪽 · 아래에서 잰 도트) 둘레 r 안에 꽉 찬 점이 있나: 마우스가 고양이를 가리키는지 볼 때. */
+  solid(col: number, row: number, r: number): boolean {
+    const { w, h } = CAT_SIZE, rows = (this.bodyMap.image as unknown as { data: Uint8Array }).data;
+    for (let y = Math.max(0, Math.floor(row - r)); y <= Math.min(h - 1, row + r); y++) for (let x = Math.max(0, Math.floor(col - r)); x <= Math.min(w - 1, col + r); x++) {
+      if ((x + 0.5 - col) ** 2 + (y + 0.5 - row) ** 2 <= r * r && rows[(y * w + x) * 4 + 3]) return true;
+    }
+    return false;
+  }
+
   /** 이 모습으로 맞춘다. 화면이 달라졌으면 true. */
   show(view: CatView | null): boolean {
     const name = view && (view.cat || view.bits.length) ? nameOf(view) : '';

@@ -59,6 +59,25 @@ test('with my desk screen open F does nothing (the dashboard owns the letter key
   assert.deepEqual(f({ open: 'board', seated: true, seatIsMine: true }), { type: 'close' });
 });
 
+test('the cat right in front of me comes after what F did before it, and before chairs, sofas and desks; in my arms F only puts it down', () => {
+  const near: Partial<OfficeFState> = { cat: 'hold', aquarium: { id: 'tank-1', name: '수족관' }, club: 'table-1', gym: 'mill-1', lounge: 'sofa-1', walkway: true, spot: 'u3', chair: 'u4', siren: 'siren-1' } as Partial<OfficeFState>;
+  assert.deepEqual(f(near), { type: 'cat', does: 'hold' });
+  assert.deepEqual(f({ ...near, cat: 'gift' }), { type: 'cat', does: 'gift' });
+  assert.deepEqual(f({ ...near, cat: null }), { type: 'aquarium', id: 'tank-1' });
+  // what was there before it keeps F
+  assert.deepEqual(f({ ...near, nearMySeat: true }), { type: 'sit' });
+  assert.deepEqual(f({ ...near, person: 'u2' }), { type: 'person', id: 'u2' });
+  assert.deepEqual(f({ ...near, board: 'whiteboard-1' }), { type: 'board', id: 'whiteboard-1' });
+  assert.deepEqual(f({ ...near, thing: 'mug' }), { type: 'thing', id: 'mug' });
+  assert.deepEqual(f({ ...near, seated: true }), { type: 'stand' });
+  // in my arms: down, whatever else is there; an open window still closes first
+  const held: Partial<OfficeFState> = { ...near, holding: 'cat', person: 'u2', board: 'whiteboard-1', nearMySeat: true };
+  assert.deepEqual(f(held), { type: 'catDown' });
+  assert.deepEqual(f({ ...held, open: 'board' }), { type: 'close' });
+  assert.deepEqual(([{ type: 'cat', does: 'pet' }, { type: 'cat', does: 'hold' }, { type: 'cat', does: 'gift' }, { type: 'catDown' }] as const).map((one) => officeFPrompt(one)),
+    ['F 정대준 쓰다듬기', 'F 정대준 쓰다듬기 · 꾹 누르면 안기', 'F 정대준의 선물 받기', 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에']);
+});
+
 test('the one line under the stage says what F will do', () => {
   assert.equal(officeFPrompt(null), '');
   assert.equal(officeFPrompt({ type: 'board', id: 'whiteboard-2' }, { board: '화이트보드 2' }), 'F 화이트보드 2 보기');
