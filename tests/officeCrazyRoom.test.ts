@@ -349,12 +349,13 @@ test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지�
   assert.deepEqual(standing(1), ['576x648']); // 96×108 도트를 여섯 배로
 });
 
-test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {
+test('새 폴더의 글: 통로는 crazySession.ts 하나로만 쓰고 서버도 파일도 부르지 않으며, 앱에서 쓰지 않기로 한 말이 없다', () => {
   const files = (readdirSync('src/features/office/crazy', { recursive: true }) as string[]).filter((name) => /\.(ts|tsx|css)$/.test(name));
   assert.ok(files.length > 25);
   for (const name of files) {
     const text = readFileSync(`src/features/office/crazy/${name}`, 'utf8');
-    assert.doesNotMatch(text, /electronAPI|supabase|(?<![a-z])fetch\(|WebSocket|liveblocks|officeLiveClient|sendDeed/i, name);
+    assert.doesNotMatch(text, /supabase|(?<![a-z])fetch\(|WebSocket|liveblocks|officeLiveClient|sendDeed/i, name);
+    if (!name.endsWith('crazySession.ts')) assert.doesNotMatch(text, /electronAPI/, name);
     // 주석은 빼고 본다.
     const shown = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     for (const word of ['치우기', '치웁니다', '치웠', '삭제', '없애기', '초기화', '모션', '이 브라우저', '다시 실행', '종료', 'font-style:italic']) assert.ok(!shown.includes(word), `${name}: ${word}`);

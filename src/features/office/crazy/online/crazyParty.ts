@@ -240,7 +240,11 @@ export class CrazyParty {
   }
 
   /** 다른 사람 없이 이 PC 안에서만 판을 한다. 그동안은 아무도 들어오지 못한다. */
-  alone(on: boolean, now: number): void { if (this.shared && this.shared.playing !== on) this.change({ ...this.shared, playing: on } as CrazySharedRoom, now); }
+  alone(on: boolean, now: number): void {
+    if (!this.shared || this.shared.playing === on || (on && this.others > 0)) return;
+    this.game = null; // 앞서 끝난 인터넷 판이 이 판의 끝으로 읽히지 않게
+    this.change({ ...this.shared, playing: on } as CrazySharedRoom, now);
+  }
   /** 이 PC 안에서만 한 판이 끝났다. */
   settle(winner: number, now: number): void { if (this.shared && this.leading) this.change(changeCrazyRoom(this.shared, { type: 'end', winner }), now); }
 
@@ -253,7 +257,7 @@ export class CrazyParty {
     this.hidden = on;
     if (!this.running || this.done) return;
     if (on) this.send({ k: 'away', g: this.game!.g }, now);
-    else this.game!.claim(now);
+    else this.game!.claim(now, true);
   }
 
   leave(now: number): void {

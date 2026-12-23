@@ -63,7 +63,7 @@ export interface OfficeLiveMeter {
 /**
  * 이 PC 가 오늘(한국 날짜) 사무실 때문에 쓴 것. 값 하나를 통로 · 요청 문 · 파일(메인의 officeUsageFile.ts)이 함께 고친다.
  * game 은 게임 소식(k:'b')의 과금 환산이다(v1.170.0 — billed 와 따로 센다). 없어도 되는 칸이다: 옛 파일 · 옛 버전이 다시 쓴 파일에는 없고, 없으면 0 이다.
- * crazy 는 '미친놈들 아케이드' 인터넷 방의 과금 환산이다(v1.181.0 — 채널도 몫도 따로다, crazyLive.ts). 역시 없어도 되는 칸이다.
+ * crazy 는 '미친놈들 아케이드' 인터넷 방의 과금 환산이다(v1.182.0 — 채널도 몫도 따로다, crazyLive.ts). 역시 없어도 되는 칸이다.
  */
 export interface OfficeLiveUsage { day: string; sent: number; received: number; billed: number; requests: number; game?: number; crazy?: number }
 

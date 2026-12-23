@@ -165,8 +165,11 @@ export class CrazyGame {
     if (this.queue.length > 0 && now - this.sentAt >= CRAZY_BEAT.keys) this.flush(now);
   }
 
-  /** 내 자리가 내 것이 아니면(비운 사이 연습 상대가 앉았으면) 돌려 달라고 한다. 화면이 보이는 동안에만 부른다. */
-  claim(now: number): void { if (!this.over && this.mine >= 0 && !this.driving) this.need(now); }
+  /** 내 자리가 내 것이 아니면(비운 사이 연습 상대가 앉았으면) 돌려 달라고 한다. 화면이 보이는 동안에만 부른다. back 이면 막 돌아온 것이라 조르던 간격을 잊는다. */
+  claim(now: number, back = false): void {
+    if (back) this.askedAt = -Infinity;
+    if (!this.over && this.mine >= 0 && !this.driving) this.need(now);
+  }
 
   private push(key: CrazyKey | null): void { if (key) this.queue.push(key); }
   private send(note: CrazyNote, now: number): void { this.sentAt = now; this.line.send(note); }

@@ -1,6 +1,6 @@
 /**
  * 인터넷 판에서 오가는 소식의 모양과, 받은 것을 읽는 법. 누가 언제 보내는지는 crazyGame.ts(판)와 crazyParty.ts(방)가 정하고, 실어 나르는 길은
- * crazyLink.ts 다. 저마다 제 PC 에서 같은 판을 돌리고 **누른 키만** 나눈다 — 왜 이렇게 하고 얼마나 드는지는
+ * crazySession.ts 다. 저마다 제 PC 에서 같은 판을 돌리고 **누른 키만** 나눈다 — 왜 이렇게 하고 얼마나 드는지는
  * docs/superpowers/specs/2026-12-23-crazy-arcade-online.md.
  *
  * 받은 것은 여기서 모양을 보고, 어긋나면 통째로 버린다. 모양을 바꾸면 CRAZY_WIRE 를 올린다(다른 번호의 앱은 방에 들어오지 못한다).

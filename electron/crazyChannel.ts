@@ -101,14 +101,14 @@ export function createCrazyChannel(deps: CrazyChannelDependencies) {
     settle();
   }
 
-  /** 방에서 나온다(화면이 사라진 것도). 같이 있던 사람들이 조용한 것을 기다리지 않게 나간다고 말하고 뗀다. */
-  function close(): void {
+  /** 방에서 나온다. 화면이 말없이 사라졌으면(quiet 가 아니면) 같이 있던 사람들이 기다리지 않게 대신 나간다고 말하고 뗀다. */
+  function close(quiet = false): void {
     const old = room;
     if (!old) return;
     room = null;
     clearInterval(old.beat);
     if (again !== null) { clearTimeout(again); again = null; }
-    if (old.live.others() > 0) old.live.send({ k: 'bye' });
+    if (!quiet && old.live.others() > 0) old.live.send({ k: 'bye' });
     detach('방에서 나옴');
   }
 
@@ -174,7 +174,8 @@ export function registerCrazyLiveIpc({ ipc, live, getSessionOriginOrThrow, fromS
     return from ? live.open(from, number) : { ok: false, why: 'off' };
   });
   ipc.on('crazy-live:send', (event, note, epoch) => { if (fromScreen(event)) live.send(note, epoch); });
-  ipc.on('crazy-live:close', (event) => { if (fromScreen(event)) live.close(); });
+  // 화면이 스스로 나올 때는 인사를 이미 했다(crazyParty.ts 의 leave).
+  ipc.on('crazy-live:close', (event) => { if (fromScreen(event)) live.close(true); });
   ipc.handle('crazy-live:share', async (event, epoch) => {
     const from = sessionOf(event, epoch);
     return from && live.share(from.userId);

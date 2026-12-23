@@ -90,13 +90,13 @@ const STAFF: readonly (readonly [name: string, kit: CrazyKit, hue: number, toot:
   ['뿡대리', 'mask', 0, 0], ['가스과장', 'sande', 2, 2], ['구린내차장', 'poop', 3, 3], ['뿌직인턴', 'mask', 1, 3], ['방구부장', 'spray', 0, 1], ['트림주임', 'mask', 4, 2], ['똥실장', 'poop', 3, 1],
 ];
 
-/** styles 는 나와 옆 사람의 방귀 색과 소리다. */
-export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES): CrazyRoom {
+/** styles 는 나와 옆 사람의 방귀 색과 소리, bots 는 처음에 넣어 둘 연습 상대의 수다(바로 판으로 가면 정원까지 채운다). */
+export function crazyRoom(order: CrazyOrder, me: string, styles: readonly CrazyStyle[] = CRAZY_STYLES, bots = FIRST_BOTS): CrazyRoom {
   let room: CrazyRoom = {
     title: order.title, max: order.max, mode: 'solo', goal: 'lives', lives: 1, minutes: 3, pace: 1, map: 'office', skill: 1, chat: [], said: 0, guest: styles[1],
     seats: Array.from({ length: CRAZY_SEATS }, (_, at) => (at === 0 ? { kind: 'me', name: me, look: 0, kit: 'spray', style: styles[0], ready: false, wins: 0 } : null)),
   };
-  for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, FIRST_BOTS + 1)); at++) room = hire(room, at);
+  for (let at = 1; at < (order.quick ? order.max : Math.min(order.max, bots + 1)); at++) room = hire(room, at);
   return room;
 }
 
