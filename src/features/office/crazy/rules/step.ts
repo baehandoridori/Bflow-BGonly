@@ -6,7 +6,7 @@ import { drawCrazy } from './create.ts';
 import { restOf, rollBalloons } from './floor.ts';
 import { closeRing, lastRing, puffReach, ringTick, settleClosing } from './gas.ts';
 import { drawItem, take } from './items.ts';
-import { comeBack, judge, lose, restock } from './lives.ts';
+import { comeBack, judge, lose, rain, restock } from './lives.ts';
 import { balloonsOf, landLobs, lob } from './lob.ts';
 import { CRAZY_MAPS } from './maps.ts';
 import { handleHand, landPoops, poopBreaks } from './poop.ts';
@@ -117,6 +117,13 @@ export function grantCrazy(match: CrazyMatch, seat: number, item: number): Crazy
   if (!onBoard(p)) return [];
   const events: CrazyEvent[] = [];
   take(match, p, item, events);
+  return events;
+}
+
+/** 조절판의 '지금 뿌리기': 때가 되지 않았어도 빈 칸에 한 차례 떨어진다. */
+export function rainCrazy(match: CrazyMatch): CrazyEvent[] {
+  const events: CrazyEvent[] = [];
+  if (!match.over) rain(match, events);
   return events;
 }
 

@@ -6,7 +6,7 @@ import { nextRandom } from '../../../playground/arcade/games/prng.ts';
 import { createCrazyMatch } from '../rules/create.ts';
 import { CRAZY_MAPS, CRAZY_SIDES } from '../rules/maps.ts';
 import { stepCrazy } from '../rules/step.ts';
-import { CRAZY_BOSS, CRAZY_FIXED, CRAZY_ITEM_WEIGHTS, CRAZY_TUNE } from '../rules/tune.ts';
+import { CRAZY_BOSS, CRAZY_FIXED, CRAZY_TUNE } from '../rules/tune.ts';
 import type { CrazyKit, CrazyMapId, CrazyMode } from '../rules/types.ts';
 import { crazyMark, unpackInput } from './crazyWire.ts';
 
@@ -19,9 +19,9 @@ let known = '';
 export function crazyRulesMark(): string {
   if (known) return known;
   const marks = (Object.keys(CRAZY_MAPS) as CrazyMapId[]).map((map, i) => {
-    // 풍선이 빨리 터지고 방귀가 일찍 조여 오게 해, 짧은 동안에 여러 규칙을 지나가게 한다.
+    // 풍선이 빨리 터지고 방귀가 일찍 조여 오고 아이템이 자주 떨어지게 해, 짧은 동안에 여러 규칙을 지나가게 한다.
     const match = createCrazyMatch({
-      seed: 1000 + i, mode: MODES[i % 3], map, tune: { ...CRAZY_TUNE, fuse: 0.6, trap: 0.6, lost: 0.5, poopFrom: 0, closeAt: 2, closeGap: 0.4, puffGap: 0.5 }, goal: i % 2 ? { kind: 'time', count: 1 } : { kind: 'lives', count: 2 }, temper: 2,
+      seed: 1000 + i, mode: MODES[i % 3], map, tune: { ...CRAZY_TUNE, fuse: 0.6, trap: 0.6, lost: 0.5, poopFrom: 0, closeAt: 2, closeGap: 0.4, puffGap: 0.5, giftFrom: 1, giftGap: 1 }, goal: i % 2 ? { kind: 'time', count: 1 } : { kind: 'lives', count: 2 }, temper: 2,
       players: CRAZY_SIDES.slice(0, 6).map((team, spot) => ({ team, kit: KITS[(spot + i) % 5], spot })),
     });
     const keys = match.players.map(() => 0);
@@ -36,5 +36,5 @@ export function crazyRulesMark(): string {
     }
     return crazyMark(match);
   });
-  return known = crazyMark([marks, CRAZY_TUNE, CRAZY_FIXED, CRAZY_BOSS, CRAZY_ITEM_WEIGHTS, CRAZY_MAPS]);
+  return known = crazyMark([marks, CRAZY_TUNE, CRAZY_FIXED, CRAZY_BOSS, CRAZY_MAPS]);
 }

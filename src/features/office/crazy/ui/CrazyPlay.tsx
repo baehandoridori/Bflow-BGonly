@@ -246,7 +246,7 @@ export function CrazyPlay({ setup, looks, mine, air, known, skill, onSkill, pref
       {panel && (
         <CrazyTunePanel
           tune={tune} onTune={(next) => onPrefs({ ...prefs, tune: next })} boss={hud.boss !== null} skill={skill} onSkill={onSkill} report={report} onRelease={toBoard}
-          onGive={(items, times) => runner.current?.give(items, times)} onCloseIn={timed ? null : () => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
+          onGive={(items, times) => runner.current?.give(items, times)} onRain={() => runner.current?.rain()} onCloseIn={timed ? null : () => runner.current?.closeIn()} onClose={() => { onPrefs({ ...prefs, panel: false }); toBoard(); }}
         />
       )}
       {phase === 'paused' && (

@@ -40,13 +40,13 @@ export function lose(match: CrazyMatch, p: CrazyPlayer, by: number, events: Craz
   spill(match, p, events);
 }
 
-/** 아이템을 놓을 수 있는 칸: 블록 · 아이템 · 방귀 · 사람 · 풍선이 없다. 보물칸은 비워 둔다 — 차 있으면 해적 명훈카와가 나오지 못한다. */
+/** 아이템을 놓을 수 있는 칸: 블록 · 아이템 · 방귀 · 사람 · 풍선 · 바나나 껍질이 없다. 보물칸은 비워 둔다 — 차 있으면 해적 명훈카와가 나오지 못한다. */
 function emptyCells(match: CrazyMatch): number[] {
   const gas = gasNow(match), { treasure } = CRAZY_MAPS[match.map];
   return match.blocks.flatMap((kind, cell) => {
     const x = cell % CRAZY_W, z = Math.floor(cell / CRAZY_W);
     return cell !== treasure && kind === BLOCK.none && match.items[cell] === ITEM.none && gas[cell] === GAS.none && bodiesOn(match, x, z) === 0
-      && !match.balloons.some((b) => b.x === x && b.z === z) ? [cell] : [];
+      && ![...match.balloons, ...match.peels].some((one) => one.x === x && one.z === z) ? [cell] : [];
   });
 }
 
@@ -109,20 +109,28 @@ export function comeBack(match: CrazyMatch, events: CrazyEvent[]): void {
   }
 }
 
-/**
- * 다시 나오는 판과 재우는 판은 길어서 상자가 먼저 동난다. 그러면 빈 칸에 아이템이 하나씩 떨어진다: 바닥에 사람 수의 반만큼 있을 때까지, 사람이 많을수록 자주.
- * 이것이 없으면 뒤로 갈수록 모두 처음처럼 약해진다.
- */
+/** 남은 사람마다 하나씩, 조금 걸어가면 되는 빈 칸에 아이템이 떨어진다. 그런 칸이 없으면 아무 빈 칸이고, 곧 조여 올 칸에는 떨어지지 않는다. */
+export function rain(match: CrazyMatch, events: CrazyEvent[]): void {
+  const cells: number[] = [], empty = emptyCells(match).filter((cell) => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) > match.tick + SOON);
+  for (const p of match.players) {
+    if (p.state === 'out') continue;
+    const free = empty.filter((cell) => !cells.includes(cell)), near = free.filter((cell) => {
+      const steps = Math.abs((cell % CRAZY_W) - p.x) + Math.abs(Math.floor(cell / CRAZY_W) - p.z);
+      return steps >= CRAZY_FIXED.giftNear && steps <= CRAZY_FIXED.giftFar;
+    });
+    const item = drawItem(match);
+    if (free.length === 0 || item === ITEM.none) break;
+    const cell = pluck(match, near.length > 0 ? near : free);
+    match.items[cell] = item;
+    cells.push(cell);
+  }
+  if (cells.length > 0) events.push({ t: 'gift', cells });
+}
+
+/** 상자가 얼마 남지 않으면 조절판의 간격마다 한 차례씩 떨어진다. 이것이 없으면 상자가 동난 뒤로 주울 것이 끊겨, 뒤진 사람이 따라잡을 길이 없다. */
 export function restock(match: CrazyMatch, events: CrazyEvent[]): void {
-  const { goal, players, tick } = match, count = players.length;
-  if ((goal.kind === 'lives' && goal.count === 1 && !match.boss) || tick % Math.round(CRAZY_FIXED.gift / count) !== 0) return;
-  const boxes = match.blocks.filter((kind) => kind === BLOCK.box || kind === BLOCK.drawer).length;
-  if (boxes >= count * 2 || match.items.filter((item) => item !== ITEM.none).length >= Math.ceil(count / 2)) return;
-  const cells = emptyCells(match).filter((cell) => closeTick(match, cell % CRAZY_W, Math.floor(cell / CRAZY_W)) > tick + SOON);
-  if (cells.length === 0) return;
-  const cell = pluck(match, cells);
-  match.items[cell] = drawItem(match);
-  events.push({ t: 'gift', x: cell % CRAZY_W, z: Math.floor(cell / CRAZY_W) });
+  const { gifts, giftGap, giftFrom } = match.tune, boxes = (blocks: readonly number[]) => blocks.filter((kind) => kind === BLOCK.box || kind === BLOCK.drawer).length;
+  if (gifts && match.tick % Math.round(giftGap * CRAZY_TPS) === 0 && boxes(match.blocks) <= boxes(CRAZY_MAPS[match.map].blocks) * giftFrom) rain(match, events);
 }
 
 // ── 승패 ──────────────────────────────────────────────────────────────────────

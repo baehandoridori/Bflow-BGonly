@@ -82,7 +82,13 @@ export interface CrazyTune {
   mh: number;
   pirate: number;
   trapped: number;
+  /** 상자에서 아이템이 나올 확률(0~1)과, 나온다면 무엇일지의 몫. 몫의 번호는 ITEM 이고 0번은 쓰지 않는다. */
   itemChance: number;
+  weights: readonly number[];
+  /** 상자가 처음의 giftFrom(0~1)만큼만 남으면 giftGap 초마다 빈 칸에 아이템이 떨어진다. gifts 는 켜고 끄는 것이다. */
+  gifts: boolean;
+  giftGap: number;
+  giftFrom: number;
   /** 응가: 떨어진 뒤 냄새가 나기까지 부글거리는 시간 · 가운데부터 끝까지 번지는 시간 · 나기 시작한 뒤로 머무는 시간. */
   poopStew: number;
   poopCreep: number;
@@ -334,7 +340,8 @@ export type CrazyEvent =
   | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'treasure'; x: number; z: number }
-  | { t: 'gift'; x: number; z: number }
+  /** 빈 칸에 한 차례 떨어졌다. */
+  | { t: 'gift'; cells: number[] }
   | { t: 'kick'; seat: number; id: number; x: number; z: number; dir: CrazyDir }
   | { t: 'lob'; seat: number; id: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'land'; seat: number; id: number; x: number; z: number }
