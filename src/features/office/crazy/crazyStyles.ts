@@ -1,5 +1,9 @@
-/** 저마다 고르는 방귀: 색과 소리. 화면과 소리만의 것이라 규칙은 모른다. 팀전에서는 고른 색보다 팀 색이 먼저다(render/gasHues.ts). */
-export interface CrazyStyle { hue: number; toot: number }
+/** 저마다 고르는 방귀: 색과 소리와 치장. 화면과 소리만의 것이라 규칙은 모른다. 팀전에서는 고른 색보다 팀 색이 먼저다(render/gasHues.ts). */
+import { CRAZY_BARE, readCrazyWear, sameWear } from './crazyWear.ts';
+import type { CrazyWear } from './crazyWear.ts';
+
+/** wear 는 입은 것(crazyWear.ts)이고 하나도 입지 않았으면 없다. 치장을 모르는 버전(v1.187.0 이하)이 보낸 것에도 없다. */
+export interface CrazyStyle { hue: number; toot: number; wear?: CrazyWear }
 
 /** 색의 번호는 차례이고 render/gasHues.ts 의 색표와 짝이다. dark · light · ink 는 방과 판에서 눈에 띄게 쓰는 색(어두운 화면 · 밝은 화면 · 밝은 화면의 글자). */
 export const CRAZY_HUES = [
@@ -23,10 +27,14 @@ export const CRAZY_STYLES: readonly CrazyStyle[] = [{ hue: 0, toot: 1 }, { hue: 
 
 const pick = (value: unknown, list: readonly unknown[], first: number): number => (typeof value === 'number' && Number.isInteger(value) && list[value] !== undefined ? value : first);
 
+/** 입은 것을 바꾼 것. 하나도 입지 않았으면 칸을 두지 않는다. */
+export function dressed({ hue, toot }: CrazyStyle, wear: CrazyWear): CrazyStyle { return sameWear(wear, CRAZY_BARE) ? { hue, toot } : { hue, toot, wear }; }
+export const sameCrazyStyle = (a: CrazyStyle, b: CrazyStyle): boolean => a.hue === b.hue && a.toot === b.toot && sameWear(a.wear, b.wear);
+
 /** 이 PC 에 남긴 것을 읽는다. 성한 값만 살린다. */
 export function readCrazyStyles(saved: unknown): CrazyStyle[] {
   return CRAZY_STYLES.map((first, i) => {
-    const one: unknown = Array.isArray(saved) ? saved[i] : null, { hue, toot } = (typeof one === 'object' && one !== null ? one : {}) as Record<string, unknown>;
-    return { hue: pick(hue, CRAZY_HUES, first.hue), toot: pick(toot, CRAZY_TOOTS, first.toot) };
+    const one: unknown = Array.isArray(saved) ? saved[i] : null, { hue, toot, wear } = (typeof one === 'object' && one !== null ? one : {}) as Record<string, unknown>;
+    return dressed({ hue: pick(hue, CRAZY_HUES, first.hue), toot: pick(toot, CRAZY_TOOTS, first.toot) }, readCrazyWear(wear));
   });
 }
