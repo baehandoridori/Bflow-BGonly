@@ -1,7 +1,7 @@
 /**
  * 캐릭터 동작의 편집과 재생. 프레임 번호는 0부터 세며, 그림은 수정하지 않고 교체한다.
  *
- * 칸 줄(슬롯)의 차례는 domain/officeActs.ts 의 OFFICE_CLIPS 다(서 있기 · 동작 1~4 · 앉아 있기의 세 토막 · 앉아서 동작 1~4).
+ * 칸 줄(슬롯)의 차례는 domain/officeActs.ts 의 OFFICE_CLIPS 다(서 있기 · 동작 1~4 · 앉아 있기의 세 토막 · 앉아서 동작 1~4 · 걷기 등 나머지 행동).
  * 키 그림은 모두 넓은 그림(64×64 — domain/officeWide.ts)으로 든다. base 로 받는 캐릭터 그림은 32×48 그대로이고, 여기서 가운데 아래에 놓아 쓴다.
  * 되돌리기는 칸 줄마다 따로 50단계다: 통째를 참조로 기억한다(키 그림은 고치지 않고 갈아 끼우므로 복사하지 않는다).
  * 칸 · 방향을 옮겨도 기록은 남고, 켜고 끄기(체크 칸)는 기록하지 않는다.
@@ -14,9 +14,9 @@
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { createOfficePixels, mirrorOfficePixels } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
-import { OFFICE_CLIP, OFFICE_CLIPS, OFFICE_OLD_CLIPS, officeClipsOf } from './officeActs.ts';
+import { OFFICE_CLIP, OFFICE_CLIPS, OFFICE_OLD_CLIPS, officeClipsOf, officeMainClip } from './officeActs.ts';
 import type { OfficeSample } from './officeActs.ts';
-import { OFFICE_FACINGS, officeDefaultArt } from './officeSprite.ts';
+import { OFFICE_FACINGS, deriveOfficeWalkFrame, officeDefaultArt } from './officeSprite.ts';
 import type { OfficeArt } from './officeSprite.ts';
 import { packOfficeAnimationPixels, unpackOfficeAnimationPixels } from './officeAnimationCodec.ts';
 import { OFFICE_WIDE, isOfficeBody, isOfficeWide, officeNarrow, officeRise, officeSpills, officeTrimsTo, officeWideArt, officeWiden } from './officeWide.ts';
@@ -117,16 +117,19 @@ export function officeAnimationExposure(track: OfficeAnimationTrack, frame: numb
 }
 
 const breathKeys = [0, 4, 8, 14, 18, 22];
+/** 걷기 예시의 키와 그 다리(0 서 있음 · 1 · 2). 여섯 칸 = 0.5초로, 그리지 않았을 때의 걸음과 같은 빠르기다. */
+const walkKeys = [0, 1, 3, 4], walkLegs = [0, 1, 0, 2] as const;
 /** 예시: 32×48 캐릭터 그림에서 만들어 넓은 그림에 놓는다(옛 앱이 만들던 것과 점까지 같다). */
 function motion(slot: OfficeSample, base: OfficeArt): Pick<OfficeAnimationSlot, 'length' | 'tracks'> {
   const tracks = freshTracks();
   const spin: OfficeFacing[] = ['D', 'L', 'U', 'R'];
-  const keys = slot === 0 ? breathKeys : slot === 4 ? [0, 2, 4, 6, 8, 10] : Array.from({ length: 12 }, (_, t) => t);
+  const keys = slot === 0 ? breathKeys : slot === 5 ? walkKeys : slot === 4 ? [0, 2, 4, 6, 8, 10] : Array.from({ length: 12 }, (_, t) => t);
   for (const dir of OFFICE_FACINGS) {
     const src = base[dir];
     let top = 0;
     while (top < src.h && !src.data.subarray(top * src.w * 4, (top + 1) * src.w * 4).some((v, i) => i % 4 === 3 && v > 0)) top++;
     for (const [index, frame] of keys.entries()) {
+      if (slot === 5) { tracks[dir][frame] = officeWiden(deriveOfficeWalkFrame(src, dir, walkLegs[index])); continue; }
       if (slot === 4) {
         const turn = [0, 1, 2, 3, 0, 0][index];
         tracks[dir][frame] = officeWiden(base[spin[(spin.indexOf(dir) + turn) % 4]]);
@@ -151,7 +154,7 @@ function motion(slot: OfficeSample, base: OfficeArt): Pick<OfficeAnimationSlot, 
       tracks[dir][frame] = officeWiden(out);
     }
   }
-  return { length: slot === 0 ? 24 : 12, tracks };
+  return { length: slot === 0 ? 24 : slot === 5 ? 6 : 12, tracks };
 }
 
 /** 이 칸 줄에서 손으로 그린 방향들: 예시 그대로가 아닌 키가 있는 방향. 예시의 첫 칸은 늘 그때의 서 있는 그림이라 그것으로 예시를 다시 만들어 견준다. */
@@ -356,7 +359,7 @@ export class OfficeAnimationStore {
       next: after < slot.length ? track[after] : null,
     };
   }
-  /** 켜고 끄기. 앉아 있기는 세 토막(앉을 때 · 앉아 있는 동안 · 일어설 때)이 함께다. */
+  /** 켜고 끄기. 토막이 여럿인 행동(앉아 있기 · 담배)은 시작 · 반복 · 끝이 함께다. */
   setEnabled(index: number, enabled: boolean) {
     const clip = OFFICE_CLIPS[index];
     if (clip) for (const one of officeClipsOf(clip.act)) {
@@ -592,10 +595,11 @@ export function officeRestyled(slots: readonly OfficeAnimationSlot[], base: Offi
     for (const dir of dirs) if (!hand.includes(dir) && !sameTrack(slot.tracks[dir], now[dir])) { tracks[dir] = now[dir]; moved = true; }
     return moved ? { ...slot, tracks } : slot;
   });
-  // 앉아 있기의 세 토막은 함께 켜고 끈다.
-  const { enabled } = next[OFFICE_CLIP.SIT];
-  for (const index of [OFFICE_CLIP.SIT_START, OFFICE_CLIP.SIT_END]) if (next[index].enabled !== enabled) next[index] = { ...next[index], enabled };
-  return next;
+  // 한 행동의 토막들은 함께 켜고 끈다.
+  return next.map((slot, index) => {
+    const { enabled } = next[officeMainClip(OFFICE_CLIPS[index].act)];
+    return slot.enabled === enabled ? slot : { ...slot, enabled };
+  });
 }
 
 /** 내 캐릭터의 동작(지금 입은 옷의 것 — domain/officeActsBook.ts 가 채우고 적는다). */

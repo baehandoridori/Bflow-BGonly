@@ -14,7 +14,7 @@ import type { OfficeDeedAsk, OfficeLiveDeed, OfficeThrowNear } from '../../../sh
 import { officeHits, officeNearestFree, officeSameRoom, officeSegmentHits } from './officeGrid.ts';
 import type { OfficeGrid } from './officeGrid.ts';
 import { officeFacingFrom } from './officeMove.ts';
-import type { OfficeMyPlay, OfficePlayApi, OfficePlayOptions, OfficePlayPerson, OfficePose } from './officePlayTypes.ts';
+import type { OfficeMyPlay, OfficePlayApi, OfficePlayOptions, OfficePlayPerson, OfficePlayRole, OfficePose } from './officePlayTypes.ts';
 import { OFFICE_THROW, officeThrow, officeThrowAt } from './officeThrow.ts';
 import type { OfficeThrowResult, OfficeThrowTrack } from './officeThrow.ts';
 
@@ -123,6 +123,7 @@ export class OfficePlay implements OfficePlayApi {
     const { world, send, say, note } = this.options, me = world.me(), by = people.get(from)!, one = people.get(to)!;
     if (a === 'hi') {
       say(from, SAYS.hi);
+      this.options.did?.(from, 'hi');
       if (to === me) note({ kind: 'hi', u: from });
       return;
     }
@@ -203,7 +204,7 @@ export class OfficePlay implements OfficePlayApi {
     if (a !== 'hi' && !this.reaches(me, one, OFFICE_PLAY.menuReach)) return false;
     send({ v: 1, k: 'a', a, to });
     this.face(me, one);
-    if (a === 'hi') say(me.u, SAYS.hi);
+    if (a === 'hi') { say(me.u, SAYS.hi); this.options.did?.(me.u, 'hi'); }
     else if (a === 'five') this.five(me.u, to);
     else { this.gaveUp = null; this.pending = { a, to, left: OFFICE_PLAY.wait }; }
     this.refresh();
@@ -360,6 +361,13 @@ export class OfficePlay implements OfficePlayApi {
 
   poseOf(u: string): OfficePose | null { return this.poses.get(u) ?? null; }
 
+  roleOf(u: string): OfficePlayRole | null {
+    const fall = this.falls.get(u), tie = fall ? null : this.tieOf(u);
+    if (fall) return fall.track.thrown ? 'flung' : 'fallen';
+    if (!tie) return null;
+    return tie.a === 'hand' ? 'hand' : tie.held === u ? 'carried' : 'carry';
+  }
+
   // ─── 안의 것 ───
 
   private people(): People {
@@ -399,6 +407,8 @@ export class OfficePlay implements OfficePlayApi {
     this.fives.push({ a, b, age: 0 });
     this.options.say(a, SAYS.five);
     this.options.say(b, SAYS.five);
+    this.options.did?.(a, 'five');
+    this.options.did?.(b, 'five');
   }
 
   private unask(): void {
@@ -473,6 +483,7 @@ export class OfficePlay implements OfficePlayApi {
 
   private launch(by: string, deed: Extract<OfficeLiveDeed, { k: 't' }>, people: People): void {
     const power = deed.power ?? 0;
+    this.options.did?.(by, 'throw');
     if(this.options.flyOut?.(by,deed.to,deed.x,deed.z,deed.i[0],deed.i[1],power)){
       this.ties.delete(deed.to);
       this.recordThrow(by, deed.to, true, people);

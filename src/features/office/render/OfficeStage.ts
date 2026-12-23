@@ -93,6 +93,8 @@ import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
 import { officePlayClip } from '../domain/officeActs.ts';
+import type { OfficeOnce } from '../domain/officeActs.ts';
+import type { OfficeDoing } from '../domain/officeActsTurn.ts';
 import { officeAnimation } from '../domain/officeAnimation.ts';
 import { readOfficeRenderSettings, subscribeOfficeRenderSettings } from './officeRenderSettings.ts';
 import { TerraceGpuTimer, TerraceLoad, TerracePacer } from './terracePerformance.ts';
@@ -1493,6 +1495,7 @@ export class OfficeStage {
         return this.lab?.pose(id,p)??p;
       },
       emberOf: (id) => this.smokers.ember(id, performance.now(), this.reduce),
+      doingOf: (id) => this.doingOf(id),
     });
     this.startPlay();
     this.startCat();
@@ -2045,6 +2048,7 @@ export class OfficeStage {
       if (this.loop && u !== this.myId && this.people?.knows(u)) {
         this.fire?.lighter(u, isOfficeDummy(u), false);
         this.people.quip(u, '찰칵');
+        this.did(u, 'lighter');
         this.stir();
       }
       return;
@@ -2080,6 +2084,7 @@ export class OfficeStage {
     if (!this.gas.fart(fart)) return;
     this.people?.quip(u, '뿡~');
     if (!this.reduce) this.people?.hop(u);
+    this.did(u, 'fart');
     this.stir();
   }
 
@@ -2214,6 +2219,7 @@ export class OfficeStage {
     recordActivity(this.myId, 'fart');
     if (!this.reduce) this.hop = OFFICE_HOP_SECONDS;
     this.say('뿡~');
+    this.did(this.myId, 'fart');
     this.wake();
     this.options.onDeed?.({ v: 1, k: 'f', x: fart.x, z: fart.z, d: fart.dir, h: fart.color });
     return true;
@@ -3296,14 +3302,15 @@ export class OfficeStage {
     if (this.motion) {
       const p = this.me.mesh.position;
       const face = this.motion.tracksEyes ? this.project(p.x, p.y, p.z, 1.02) : null;
-      // 의자에 있으면(게임 탁자 · 끌려가는 의자도) 앉아 있기다. 앉은 채 들썩여도 이어진다. 꾸미는 동안에는 재생하지 않는다.
-      const editing = this.deco.getState().edit.on;
-      const state = seated && !editing && (!mine || mine === chairPose) ? 'seat'
-        : this.walker.moving || mine?.moving ? 'moving' : seated || held || mine || this.hop || editing ? 'busy' : 'idle';
+      // 의자에 있으면(게임 탁자 · 끌려가는 의자도) 앉아 있기다. 꾸미는 동안에는 그린 동작을 쓰지 않는다.
+      const doing: OfficeDoing = { ...this.doingOf(this.myId), moving: this.walker.moving || !!mine?.moving, running, seated };
+      if (this.deco.getState().edit.on) doing.scene = 'keep';
       // 그림 창고의 rev 를 넘긴다: 내 그림이 바뀌었는지는 rev 가 바뀐 때만 점으로 본다(한 장마다 보지 않는다).
       const drawn = this.art.getState();
-      if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, state, face, this.reduce, drawn.rev))) this.mustDraw = true;
+      if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, doing, face, this.reduce, drawn.rev))) this.mustDraw = true;
     }
+    // 담배 동작이 도는 동안에는 입에 물린 담배를 그리지 않는다. 연기가 나는 자리는 그대로다(stepSmoke).
+    this.scene.smokePerson(this.me, this.motion?.smokes ? null : this.myEmber);
     // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
@@ -4133,7 +4140,25 @@ export class OfficeStage {
         this.wake();
       },
       tell: () => { this.mustTell = true; this.wake(); },
+      did: (u, act) => this.did(u, act),
     });
+  }
+
+  /**
+   * 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다. 일은 이미 일어난 뒤에 부른다 — 그림을 기다리는 일은 없다.
+   * 동료의 걸음은 우리 화면에서 조금 늦게 멈추므로, 서서 하는 일(인사 · 하이파이브 · 던지기)은 걸음이 멈출 때까지 잠깐 기다려 준다.
+   */
+  private did(u: string, once: Exclude<OfficeOnce, number>): void {
+    if (u === this.myId) this.motion?.did(once);
+    else this.people?.did(u, once, once !== 'fart' && once !== 'lighter');
+  }
+
+  /** 걷기 · 앉기 말고 그 사람이 지금 하고 있는 일 — 그린 동작을 고르는 데만 쓴다(차례는 domain/officeActsTurn.ts). 모습을 정하는 poseOf 와 같은 것을 본다. */
+  private doingOf(id: string): Pick<OfficeDoing, 'scene' | 'jump' | 'smoking'> {
+    const mine = id === this.myId, smoking = mine ? this.smoking : this.smokers.burning(id, performance.now());
+    if (mine ? this.iceSelf : this.icePoses.has(id)) return { scene: 'keep', jump: false, smoking };
+    const role = this.play?.roleOf(id) ?? null, lab = this.lab?.sceneOf(id, !!this.play?.poseOf(id));
+    return { scene: lab?.scene ?? (role === 'fallen' ? 'keep' : role), jump: lab?.jump ?? false, smoking };
   }
 
   private playPeople(): OfficePlayPerson[] {
@@ -4451,6 +4476,7 @@ export class OfficeStage {
     if (held === 'carried' || held === 'tumble' || fire.lit(this.myId)) return false;
     fire.lighter(this.myId, true, true);
     this.say('찰칵');
+    this.did(this.myId, 'lighter');
     this.options.onDeed?.({ v: 1, k: 'r' });
     this.wake();
     return true;
@@ -4472,7 +4498,6 @@ export class OfficeStage {
     if (this.smoking && !smokers.burning(OFFICE_SMOKE_ME, now)) { this.smoking = false; this.options.onSmoke?.(false); }
     const ember = smokers.ember(OFFICE_SMOKE_ME, now, this.reduce);
     if (ember !== this.myEmber) { this.myEmber = ember; this.mustDraw = true; }
-    if (this.me) this.scene?.smokePerson(this.me, ember);
     if (this.lab) {
       if (this.me && this.smoking) this.lab.smoke(this.me, this.builtTurn);
       for (const u of smokingPeers) {

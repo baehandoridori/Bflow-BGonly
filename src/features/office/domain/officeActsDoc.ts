@@ -5,9 +5,11 @@
  *     acts: { "<행동>": { on, length, auto?, tracks: { D, U, L, R }, start?, end? } },
  *     images: [...] }
  *
- * - tracks 의 한 방향은 { 칸: 그림 번호 | null }(null 은 빈 키, 없는 칸은 앞 그림을 유지). start · end 는 { length, tracks } 토막이다(앉아 있기).
+ * - tracks 의 한 방향은 { 칸: 그림 번호 | null }(null 은 빈 키, 없는 칸은 앞 그림을 유지). start · end 는 { length, tracks } 토막이다(앉아 있기 · 담배).
  * - images 는 64×64 그림의 묶은 글(domain/officeAnimationCodec.ts)이고 같은 그림은 한 번만 적는다. base 는 32×48 — 이 벌의 색이 맞춰진 서 있는 그림.
  * - marks 는 이 벌을 쓰는 옷(그림 네 장)의 표식들. at 은 이 PC 에서 마지막으로 고친 때.
+ * - acts 에는 앞의 열두 칸 줄(v1.187.0 이 알던 것)의 행동을 늘 적고, 그 뒤에 더한 행동은 손댄 것만 적는다 — 아무것도 더 그리지 않았으면
+ *   v1.187.0 이 적은 글과 글자까지 같아, 새 앱으로 바꿨다고 모두가 벌을 다시 올리지 않는다.
  * - drawn 은 직접 그린 행동의 이름들(손대지 않은 예시 · 숨쉬기는 빼고). 그림을 풀지 않고도 '그린 것이 있는 벌인지' 알게 적을 때마다 센다.
  *
  * **모르는 것은 버리지 않는다**: 모르는 행동 · 칸은 읽은 그대로 들고 있다가 다시 적는다(새 버전이 더한 것을 옛 버전이 지우지 않게).
@@ -15,7 +17,7 @@
  * v 가 더 큰 글은 더 새 앱의 것이라 건드리지 않는다. v 를 올리면 OFFICE_ACTS_READS 도 올린다 — 전에 읽지 못해 넘긴 글을 계정에서 다시 받는다.
  */
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
-import { OFFICE_CLIPS } from './officeActs.ts';
+import { OFFICE_CLIPS, OFFICE_KEPT_CLIPS, officeClipsOf } from './officeActs.ts';
 import { decodeOfficeAnimation, officeFreshSlots, officeHandDrawn, OFFICE_ANIMATION_MAX } from './officeAnimation.ts';
 import type { OfficeAnimationSlot, OfficeAnimationTrack } from './officeAnimation.ts';
 import { packOfficePixels, unpackOfficePixels } from './officeAnimationCodec.ts';
@@ -43,7 +45,7 @@ export interface OfficeActsDoc {
   /** 이 버전이 모르는 행동과, 아는 행동의 모르는 칸, 문서의 모르는 칸 — 그대로 다시 적는다. */
   others: Record<string, Act>;
   rests: Record<string, Bag>;
-  /** 아는 행동에 붙은, 이 버전이 모르는 토막(앉아 있기 말고 다른 행동의 시작 · 끝). */
+  /** 아는 행동에 붙은, 이 버전이 모르는 토막(앉아 있기 · 담배 말고 다른 행동의 시작 · 끝). */
   parts: Record<string, { start: Part | null; end: Part | null }>;
   rest: Bag;
 }
@@ -93,8 +95,11 @@ export function writeOfficeActsDoc(doc: OfficeActsDoc): string {
     ...one.rest, on: one.on, length: one.length, ...(one.auto ? { auto: true } : {}), tracks: tracks(one.tracks),
     ...(one.start ? { start: part(one.start) } : {}), ...(one.end ? { end: part(one.end) } : {}),
   });
+  const fresh = officeFreshSlots();
   for (const [index, { act: id, part: which }] of OFFICE_CLIPS.entries()) {
     const slot = doc.slots[index];
+    if (index >= OFFICE_KEPT_CLIPS && !acts[id] && !slot.enabled && slot.length === fresh[index].length && !doc.rests[id] && !doc.parts[id]
+      && officeClipsOf(id).every((one) => !hasKeys(doc.slots[one].tracks))) continue;
     if (which === 'start' || which === 'end') {
       if (hasKeys(slot.tracks)) (acts[id] as Bag)[which] = part({ length: slot.length, tracks: slot.tracks, rest: (doc.rests[id]?.[which] as Bag) ?? {} });
     } else {

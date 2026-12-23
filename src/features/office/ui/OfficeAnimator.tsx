@@ -1,5 +1,5 @@
 /**
- * 내 캐릭터 → 동작 탭. 행동(서 있기 · 동작 1~4 · 앉아 있기 · 앉아서 1~4 — domain/officeActs.ts 의 목록)마다 네 방향의 칸(초당 12장)을 그린다.
+ * 내 캐릭터 → 동작 탭. 행동(domain/officeActs.ts 의 목록 — 고르는 자리는 ui/OfficeActPicker.tsx)마다 네 방향의 칸(초당 12장)을 그린다.
  *
  * 그림은 64×64 넓은 그림이고 가운데 아래(옅은 네모)가 지금 몸의 자리다. 넓어서 점이 작으므로 '몸 크게'로 몸의 자리만 크게 놓고 그릴 수 있다.
  * 앉은 행동에는 의자 높이 선을 보인다. 액팅은 옷마다 한 벌이고(domain/officeActsBook.ts), 다른 옷의 것은 색을 맞춰 가져온다(ui/OfficeActsImport.tsx).
@@ -18,8 +18,7 @@ import { officeAnimation as anim, officeAnimationBoard, OFFICE_ANIMATION_FPS as 
 import type { OfficeAnimationClip } from '../domain/officeAnimation';
 import { OFFICE_ANIMATOR_HELP, officeAnimatorKey } from '../domain/officeAnimatorKeys';
 import type { OfficeAnimatorAct, OfficeAnimatorOn, OfficeAnimatorPlace } from '../domain/officeAnimatorKeys';
-import { OFFICE_ACT_GROUPS, OFFICE_CLIP_BEGINS, OFFICE_CLIP_PARTS, OFFICE_CLIPS, OFFICE_SAMPLE_NAMES, officeActInfo, officeClipName, officeClipsOf } from '../domain/officeActs';
-import type { OfficeActId } from '../domain/officeActs';
+import { OFFICE_CLIPS, OFFICE_SAMPLE_NAMES, officeActInfo, officeClipBegins, officeClipName, officePartsOf } from '../domain/officeActs';
 import { officeActs } from '../domain/officeActsBook';
 import { officeClosetKey, officeClosetMarks, officeOtherOutfits } from '../domain/officeActsCloset';
 import type { OfficeArtStore } from '../domain/officeArtStore';
@@ -30,6 +29,7 @@ import { createOfficePixels } from '../domain/officePixels';
 import type { OfficePixels } from '../domain/officePixels';
 import { OFFICE_SPRITE_H, OFFICE_SPRITE_W, officeArtShown, officePoseEmpty } from '../domain/officeSprite';
 import { OFFICE_BODY_X, OFFICE_BODY_Y, OFFICE_SEAT_Y } from '../domain/officeWide';
+import { OfficeActPicker } from './OfficeActPicker';
 import { OfficeActsImport } from './OfficeActsImport';
 import type { OfficeActsTaken } from './OfficeActsImport';
 import { OfficeActsShelf } from './OfficeActsShelf';
@@ -331,18 +331,15 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
     else anim.clear(slot);
     setRevision((n) => n + 1);
   };
-  /** 그 행동의 칸 줄 가운데 저절로 되풀이되거나 눌러서 하는 것(앉아 있기는 '앉아 있는 동안'). */
-  const mainClip = (id: OfficeActId) => officeClipsOf(id).find((index) => OFFICE_CLIPS[index].part === 'loop' || OFFICE_CLIPS[index].part === 'once')!;
-  /** 켜 둔 것은 꽉 찬 점, 그려 두고 꺼 둔 것은 빈 점. */
-  const dot = (indexes: readonly number[]) => (!indexes.some((index) => anim.drawn(index)) ? undefined : slots[indexes[0]].enabled ? 'on' : 'off');
   const open = (index: number) => { seek(0); setSlot(index); };
   const ask = (mode: 'bring' | 'match') => { seek(current); setTaken(null); setAsked({ mode, outfit: book.outfit }); };
   const bare = !book.outfits.find((one) => one.id === book.outfit)?.drawn.length;
-  const parts = officeClipsOf(clip.act);
+  const begins = officeClipBegins(slot);
   const says = message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.'
-    : parts.length > 1 && clip.part !== 'loop' && !anim.drawn(slot) ? '비워 두면 이 토막 없이 바로 이어져요.'
-      : current === 0 && clip.part !== 'loop' ? OFFICE_CLIP_BEGINS[clip.part]
-        : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지');
+    : officePartsOf(clip.act).length > 0 && clip.part !== 'loop' && !anim.drawn(slot) ? '비워 두면 이 토막 없이 바로 이어져요.'
+      : act.lying && current === 0 ? '서 있는 모습으로 그려요. 사무실에서는 몸이 눕혀져 보여요.'
+        : current === 0 && begins ? begins
+          : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지');
 
   if (!book.ready || asking) {
     return (
@@ -369,37 +366,7 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
           <button type="button" className="office-deco-btn" onClick={() => { taken.undo(); setTaken(null); setRevision((n) => n + 1); }}>되돌리기</button>
         </div>
       )}
-      <div className="office-anim-acts">
-        {OFFICE_ACT_GROUPS.map((group) => (
-          <div key={group.name} className="office-anim-group" role="group" aria-label={group.name + '의 동작'}>
-            <span>{group.name}</span>
-            <div className="office-deco-steps office-anim-slots">
-              {group.acts.map((one) => {
-                const index = mainClip(one.act), on = slots[index].enabled;
-                return (
-                  <button key={one.act} type="button" className="office-deco-step" aria-pressed={clip.act === one.act}
-                    title={(on ? '' : '켜면 ') + one.when + (one.key ? ' ' + one.key : '')}
-                    data-dot={dot(officeClipsOf(one.act))} onClick={() => open(index)}>{one.name}</button>
-                );
-              })}
-            </div>
-          </div>
-        ))}
-        {parts.length > 1 && (
-          <div className="office-anim-group" role="group" aria-label={act.name + '의 토막'}>
-            <span>차례</span>
-            <div className="office-deco-steps office-anim-slots">
-              {OFFICE_CLIP_PARTS.map(({ part, name }) => {
-                const index = parts.find((one) => OFFICE_CLIPS[one].part === part)!;
-                return (
-                  <button key={part} type="button" className="office-deco-step" aria-pressed={slot === index}
-                    data-dot={dot([index])} onClick={() => open(index)}>{name}</button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
+      <OfficeActPicker slot={slot} slots={slots} onOpen={open} />
       <div className="office-anim-options office-anim-use">
         <label className="office-px-check">
           <input type="checkbox" checked={enabled} onChange={(event) => {
@@ -460,7 +427,7 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
             <p>키를 눌러 고른 뒤 끌면 옮겨져요. Shift 를 누른 채 누르면 여러 칸을 골라요.</p>
           </div>
         )}
-        <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked} begins={clip.part !== 'loop'}
+        <OfficeTimeline kinds={FRAMES.map(kind)} current={current} picked={picked} begins={!!begins}
           label={seconds(current) + ' · ' + (current + 1) + '번째 칸 · ' + kindText[kind(current)]}
           onSeek={(to) => seek(to)} onPick={(next, at) => seek(at, next)} onMove={(by) => nudge(by)} />
         <div className="office-anim-options office-anim-keys">

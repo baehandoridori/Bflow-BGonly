@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OFFICE_ACTS, OFFICE_ACT_GROUPS, OFFICE_CLIPS, OFFICE_CLIP_BEGINS, OFFICE_CLIP_PARTS, officeClipName, officeClipsOf } from '../src/features/office/domain/officeActs.ts';
+import { OFFICE_ACTS, OFFICE_ACT_GROUPS, OFFICE_CLIP, OFFICE_CLIPS, officeClipBegins, officeClipName, officeClipsOf, officeMainClip, officePartsOf } from '../src/features/office/domain/officeActs.ts';
 import { officeClosetMarks, officeLooseOutfits, officeOtherOutfits, officeOutfitName } from '../src/features/office/domain/officeActsCloset.ts';
 import type { OfficeOutfitInfo } from '../src/features/office/domain/officeActsBook.ts';
 import { officeColorFit, officeColorPlan, officeColorsOf } from '../src/features/office/domain/officeActsColors.ts';
@@ -24,18 +24,29 @@ const red = art('#d63031'), blue = art('#0984e3');
 const saved = (from: ReturnType<typeof art>) => Object.fromEntries(OFFICE_AVATAR_POSES.map((dir) => [dir, officeBytesToBase64(from[dir].data)])) as unknown as OfficeSavedAvatar;
 
 test('행동의 목록: 모든 칸 줄이 한 번씩 보이고, 누르는 것에는 키가, 저절로 나오는 것에는 때가 적힌다', () => {
-  assert.deepEqual(OFFICE_ACT_GROUPS.map((group) => [group.name, group.acts.length]), [['서 있을 때', 5], ['앉아 있을 때', 5]]);
+  assert.deepEqual(OFFICE_ACT_GROUPS.map((group) => [group.name, group.acts.length]), [['서 있기', 6], ['앉기', 6], ['이동', 3], ['사람과', 7], ['혼자', 5]]);
   assert.deepEqual(OFFICE_ACTS.flatMap((one) => officeClipsOf(one.act)).sort((a, b) => a - b), OFFICE_CLIPS.map((_, index) => index));
-  for (const { act, when, key } of OFFICE_ACTS) {
-    const once = officeClipsOf(act).some((index) => OFFICE_CLIPS[index].part === 'once');
-    assert.equal(!!key, once, act);
-    assert.match(when, once ? /^사무실에서( 앉은 채)?$/ : /저절로 나와요$/, act);
-  }
+  assert.deepEqual(OFFICE_ACTS.flatMap(({ act, key }) => (key ? [act + ' ' + key] : [])), [
+    'act1 Ctrl+1', 'act2 Ctrl+2', 'act3 Ctrl+3', 'act4 Ctrl+4', 'seat1 Ctrl+1', 'seat2 Ctrl+2', 'seat3 Ctrl+3', 'seat4 Ctrl+4', 'jump Space', 'fart G', 'lighter L', 'smoke C',
+  ]);
+  // 키가 있으면 '사무실에서 Ctrl+1' 처럼 이어 읽히고, 없으면 언제 나오는지를 끝까지 적는다.
+  for (const { act, when, key } of OFFICE_ACTS) assert.match(when, key && act !== 'smoke' ? /^사무실에서( 앉은 채)?$/ : /나와요|해요/, act);
+  assert.deepEqual(OFFICE_ACTS.filter((one) => one.lying).map((one) => one.act), ['carried', 'flung', 'bench'], '사무실이 몸을 눕혀 보여 주는 것');
   assert.equal(officeClipName(1), '동작 1');
   assert.deepEqual(officeClipsOf('sit').map(officeClipName).sort(), ['앉아 있기 · 앉아 있는 동안', '앉아 있기 · 앉을 때', '앉아 있기 · 일어설 때']);
-  assert.deepEqual(OFFICE_CLIP_PARTS.map((one) => one.part), ['start', 'loop', 'end'], '일어나는 차례');
-  assert.equal(OFFICE_CLIP_BEGINS.loop, '');
-  for (const part of ['once', 'start', 'end'] as const) assert.match(OFFICE_CLIP_BEGINS[part], /^첫 칸은 .*바로 그 순간이에요\./);
+  assert.deepEqual(OFFICE_ACTS.filter((one) => officePartsOf(one.act).length).map((one) => one.act), ['sit', 'smoke']);
+  assert.deepEqual(officePartsOf('sit').map((one) => one.index), [OFFICE_CLIP.SIT_START, OFFICE_CLIP.SIT, OFFICE_CLIP.SIT_END], '일어나는 차례');
+  assert.equal(officeMainClip('smoke'), OFFICE_CLIP.SMOKE);
+  OFFICE_CLIPS.forEach(({ act, part }, index) => assert.match(officeClipBegins(index), part === 'loop' || /abit$/.test(act) ? /^$/ : /^첫 칸은 .*바로 그 순간이에요\./, act));
+});
+
+test('행동 고르는 자리: 묶음 한 줄과 펼친 묶음의 행동만 보이고, 목록은 자료에서 나온다', () => {
+  const picker = read('src/features/office/ui/OfficeActPicker.tsx'), animator = read('src/features/office/ui/OfficeAnimator.tsx');
+  assert.match(animator, /<OfficeActPicker slot=\{slot\} slots=\{slots\} onOpen=\{open\} \/>/);
+  assert.match(animator, /const open = \(index: number\) => \{ seek\(0\); setSlot\(index\); \};/);
+  assert.match(picker, /\{group\.acts\.map\(/, '펼친 묶음만');
+  assert.match(picker, /onOpen\(officeMainClip\(seen\.get\(name\) \?\? acts\[0\]\.act\)\)/, '묶음을 누르면 거기서 마지막으로 보던 행동');
+  for (const { name } of OFFICE_ACTS) assert.ok(!picker.includes(`'${name}'`), '이름을 화면에 다시 적지 않는다: ' + name);
 });
 
 test('의자 높이 선: 화면에서 잰 줄이다 — 앉았을 때의 높이나 의자의 높이를 바꾸면 다시 잰다', () => {
