@@ -17,11 +17,11 @@
   font-size:12px; white-space:nowrap; cursor:pointer;
 }
 .office-act-list button[aria-pressed="true"] { background:rgb(var(--color-accent) / 0.18); color:rgb(var(--color-text-primary)); font-weight:600; }
-.office-act-picker [data-dot]::before {
+.office-animator [data-dot]::before {
   content:''; display:inline-block; box-sizing:border-box; width:6px; height:6px; margin-right:4px; border-radius:50%;
   border:1px solid rgb(var(--color-accent-sub)); vertical-align:middle;
 }
-.office-act-picker [data-dot="on"]::before { background:rgb(var(--color-accent-sub)); }
+.office-animator [data-dot="on"]::before { background:rgb(var(--color-accent-sub)); }
 .office-anim-aim { display:grid; grid-template-columns:minmax(0, 1fr) 132px; gap:8px; }
 .office-anim-options { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:26px; }
 .office-anim-options > label:first-child { margin-right:auto; }

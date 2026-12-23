@@ -82,12 +82,16 @@ test('라이터, 그리고 하던 한 번 도중의 새 한 번: 새것이 앞�
 test('담배: 붙이기 → 피우기 → 끄기. 도는 동안 입에 물린 담배 그림만 감추고 연기는 그대로 난다. 그리지 않았으면 지금처럼 물고 있다', async (t) => {
   const run = await runOfficeStage({ myId: 'me', terracePreview: true });
   t.after(() => run.stage.dispose());
-  const lit = () => run.dev.stats().smoke.mine, held = () => (inside(run).me as unknown as { cigarette: unknown }).cigarette !== null;
+  const lit = () => run.dev.stats().smoke.mine, mesh = () => (inside(run).me as unknown as { cigarette: { material: { uniforms: { size: { value: { x: number } } } } } | null }).cigarette;
+  const held = () => (mesh()?.material.uniforms.size.value.x ?? 0) > 0;
   run.dev.smoke(); go(run, 5);
   assert.deepEqual([worn(run), lit(), held()], [null, true, true], '아무것도 그리지 않은 사람은 지금 그대로');
   draw(run.animation, [C.SMOKE_START, C.SMOKE, C.SMOKE_END]);
   go(run, 1);
   assert.deepEqual([worn(run), held()], [C.SMOKE, false]);
+  const kept = mesh();
+  run.key('keydown', { code: 'KeyA' }); go(run, 3); run.key('keyup', { code: 'KeyA' }); go(run, 20);
+  assert.ok(kept && mesh() === kept, '걷고 설 때마다 재질을 새로 만들지 않는다');
   run.dev.smoke();
   assert.deepEqual([lit(), watch(run, 60)], [false, [C.SMOKE_END, null]], '끈 것은 누른 그때다 — 끄는 토막을 기다리지 않는다');
   run.dev.smoke(); go(run, 1);
@@ -227,6 +231,71 @@ test('둘이서: 인사 · 하이파이브 · 손잡기 · 들기 · 던지기�
   assert.deepEqual(see().u2, [C.SMOKE_START, C.SMOKE_START]);
   pass(40);
   assert.deepEqual(see().u2, [C.SMOKE, C.SMOKE]);
+});
+
+test('앞만 그린 걷기: 옆으로 걸을 때 선 채 미끄러지지 않고 원래의 걷는 그림이 나온다 — 내 화면도 동료의 화면도', async (t) => {
+  const { a, b, pass, see } = await pair(t, [], [[4, 8.5, 'D'], [5, 10.5, 'L']]);
+  const acts = inside(b.run).people.acts as { of(): OfficeAnimationStore };
+  for (const store of [a.run.animation, acts.of()]) {
+    for (let at = 0; at < 6; at++) store.setPixels(C.WALK, 'D', at, shade(100 + C.WALK));
+    store.setLength(C.WALK, 6);
+    store.setEnabled(C.WALK, true);
+  }
+  a.run.key('keydown', { code: 'KeyS' }); pass(20);
+  assert.deepEqual(see().u1, [C.WALK, C.WALK]);
+  a.run.key('keyup', { code: 'KeyS' }); pass(30);
+  const frames = new Set<string>();
+  a.run.key('keydown', { code: 'KeyD' }); pass(12);
+  for (let i = 0; i < 40; i++) {
+    pass(1); frames.add(inside(a.run).me.frame);
+    assert.deepEqual([inside(a.run).me, [...inside(b.run).people.stood.values()][0].person].map((person) => person.acting), [null, null], '아무 동작도 걸치지 않았다');
+  }
+  assert.ok(frames.size > 1, '걷는 그림이 바뀐다');
+  a.run.key('keyup', { code: 'KeyD' });
+});
+
+test('돌아서며 하는 인사: 상대를 보는 쪽만 그려도 그 첫 장부터 두 화면 모두에서 나온다', async (t) => {
+  const { a, b, pass, see } = await pair(t, [], [[4, 8.5, 'U'], [5, 8.5, 'U']]);
+  const acts = inside(b.run).people.acts as { of(): OfficeAnimationStore };
+  for (const store of [a.run.animation, acts.of()]) {
+    for (let at = 0; at < 8; at++) store.setPixels(C.HI, 'R', at, shade(100 + C.HI));
+    store.setLength(C.HI, 8);
+    store.setEnabled(C.HI, true);
+  }
+  assert.ok(inside(a.run).play.ask('hi', 'u2')); pass(2);
+  assert.equal(inside(a.run).me.frame[0], 'R');
+  assert.deepEqual(see().u1, [C.HI, C.HI]);
+  pass(60);
+  assert.deepEqual(see().u1, [null, null]);
+});
+
+test('달리며 던지면 던지기는 달리기에 밀려 사라진다 — 동료의 화면에서도 멈춘 뒤에 뒤늦게 나오지 않는다', async (t) => {
+  const { a, pass, see } = await pair(t, [C.STAND, C.WALK, C.RUN, C.THROW], [[4, 8.5, 'R'], [5, 8.5, 'L']]);
+  const { play } = inside(a.run), seen: (number | null)[][] = [];
+  const look = (frames: number) => { for (let i = 0; i < frames; i++) { pass(1); seen.push(see().u1); } };
+  assert.ok(play.ask('lift', 'u2')); pass(12);
+  a.run.key('keydown', { code: 'KeyA' }); pass(15);
+  assert.ok(play.throwTo(1, 0)); look(12);
+  a.run.key('keyup', { code: 'KeyA' }); look(60);
+  assert.deepEqual(seen.filter((two) => two.includes(C.THROW)), []);
+  assert.deepEqual(see().u1, [C.STAND, C.STAND]);
+});
+
+test('얼음땡 동안에는 나도 동료처럼 그린 동작이 없고, 동작 단축키도 받지 않는다', async (t) => {
+  const run = await runOfficeStage({ myId: 'me', terracePreview: true });
+  t.after(() => run.stage.dispose());
+  draw(run.animation);
+  go(run, 2);
+  assert.equal(worn(run), C.STAND);
+  const { iceStart, iceStop } = run.stage as unknown as { iceStart(index: number, ids: string[]): unknown; iceStop(): void };
+  assert.ok(iceStart.call(run.stage, 0, ['me', 'u2'])); go(run, 3);
+  assert.equal(worn(run), null);
+  assert.match(run.stage.playMotion(1) ?? '', /얼음땡/);
+  run.key('keydown', { code: 'KeyD' }); go(run, 5);
+  assert.equal(worn(run), null);
+  run.key('keyup', { code: 'KeyD' });
+  iceStop.call(run.stage); go(run, 30);
+  assert.equal(worn(run), C.STAND);
 });
 
 test('들기를 그리지 않은 사람이 든 채 걸으면 걷기이고, 들린 사람은 그리지 않았으면 서 있기로 대신하지 않는다', async (t) => {

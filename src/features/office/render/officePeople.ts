@@ -40,7 +40,7 @@ import type { OfficePlayPerson, OfficePose } from '../domain/officePlayTypes.ts'
 import type { OfficeGrid } from '../domain/officeGrid.ts';
 import type { OfficeWalker } from '../domain/officeMove.ts';
 import {
-  applyOfficeMove, createOfficeRemote, officeRemoteAt, officeRemoteGoing, officeRemoteRunning, officeSeatsByOwner, officeShownAs, rerouteOfficeRemote, stepOfficeRemote,
+  applyOfficeMove, createOfficeRemote, officeRemoteAt, officeRemoteGoing, officeRemoteRunning, officeRemoteStopped, officeSeatsByOwner, officeShownAs, rerouteOfficeRemote, stepOfficeRemote,
 } from '../domain/officeRemote.ts';
 import type { OfficeRemote } from '../domain/officeRemote.ts';
 import { OFFICE_FACINGS, officeArtFromPalette, officeDefaultPaletteFor } from '../domain/officeSprite.ts';
@@ -525,7 +525,7 @@ export class OfficePeople {
       const doing = { ...OFFICE_IDLE, ...(remote ? this.options.doingOf?.(id) : null), moving: at.moving, running: !!remote && officeRemoteRunning(remote), seated: one.seated };
       if (scene.showPerson(one.person, motion?.step(one.person, one.source, doing, glass, reduce, acts) ?? null)) changed = true;
       const ember = remote ? this.options.emberOf?.(id) ?? null : null;
-      scene.smokePerson(one.person, motion?.smokes ? null : ember);
+      scene.smokePerson(one.person, ember, motion?.smokes);
       const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
       if (look !== one.look) { one.look = look; changed = true; }
     }
@@ -625,8 +625,14 @@ export class OfficePeople {
     if (one) one.hop = OFFICE_HOP_SECONDS;
   }
 
-  /** 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다(서 있지 않으면 아무 일도 없다). wait 은 BaeMotion 의 did 와 같다. */
-  did(id: string, once: OfficeOnce, wait: boolean): void { this.stood.get(id)?.motion?.did(once, wait); }
+  /**
+   * 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다. standing: 서서 하는 일이다 — 섰다고 알려 왔는데 우리 화면에서만
+   * 아직 걷는 중이면 멈출 때까지 잠깐 기다린다. 정말 걸으며 한 일이면 그 사람의 화면에서처럼 걷기에 밀려 버린다.
+   */
+  did(id: string, once: OfficeOnce, standing: boolean): void {
+    const link = this.here().get(id);
+    this.stood.get(id)?.motion?.did(once, standing && !!link && officeRemoteStopped(link.remote));
+  }
 
   private speak(id: string, text: string, short: boolean): boolean {
     if (!this.headOf(id, this.options.host.getBoundingClientRect(), !short)) return false;

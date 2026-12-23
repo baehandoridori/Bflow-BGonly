@@ -91,7 +91,7 @@ import { OfficeGasLayer } from './officeGasLayer.ts';
 import { OfficeWindowPreview } from './OfficeWindowPreview.ts';
 import type { OfficeWindowPiece } from './OfficeWindowPreview.ts';
 import { OfficeDaylight } from './OfficeDaylight.ts';
-import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
+import { OFFICE_CIGARETTE_WIDE, officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
 import { officePersonTexture, officePixelTexture, officeSpriteMaterial, officeSpriteOverGlassMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
@@ -1541,9 +1541,10 @@ export class OfficeScene {
 
   /**
    * 그 사람의 입에 담배를 물린다(placePerson 뒤에 부른다 — 그때의 자리 · 보는 쪽 · 기울기를 따라간다). ember 는 불씨의 밝기(0~1, 음수면 꺼진 재),
-   * null 이면 치운다. 물고 있지 않은 사람에게 null 은 아무 일도 아니다.
+   * null 이면 치운다. 물고 있지 않은 사람에게 null 은 아무 일도 아니다. hidden: 손에 든 담배를 그린 동작이 도는 동안 — 치우지 않고 크기만 0 으로 둔다
+   * (치웠다 만들면 걷고 설 때마다 재질과 셰이더를 새로 만들어 그 장이 늦는다).
    */
-  smokePerson(person: OfficePerson, ember: number | null): void {
+  smokePerson(person: OfficePerson, ember: number | null, hidden = false): void {
     if (ember === null || this.disposed) {
       const gone = person.cigarette;
       if (!gone) return;
@@ -1566,6 +1567,7 @@ export class OfficeScene {
     const { uniforms } = mesh.material as ShaderMaterial, shift = officeCigaretteShift(person.mouths[dir]);
     uniforms.map.value = map; uniforms.ember.value = ember; uniforms.rot.value = (person.mesh.material as ShaderMaterial).uniforms.rot.value;
     (uniforms.shift.value as Vector2).set(shift.x, shift.y);
+    (uniforms.size.value as Vector2).setScalar(hidden ? 0 : OFFICE_CIGARETTE_WIDE);
     mesh.position.copy(person.mesh.position);
     mesh.visible = person.mesh.visible;
   }

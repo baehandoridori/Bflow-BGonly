@@ -367,10 +367,13 @@ export class OfficeAnimationStore {
       if (slot.enabled !== enabled) this.replace(one, { ...slot, enabled });
     }
   }
-  /** 이 칸 줄에 그린 것이 있나(저절로 만드는 숨쉬기도 센다). */
-  drawn(index: number): boolean {
+  /** 이 칸 줄에 그린 것이 있나(저절로 만드는 숨쉬기도 센다). dir 을 주면 그 방향의, 길이 안에 있는 것만. */
+  drawn(index: number, dir?: OfficeFacing): boolean {
     const slot = this.state.slots[index];
-    return !!slot && (!!slot.automatic || OFFICE_FACINGS.some((dir) => Object.keys(slot.tracks[dir]).length > 0));
+    if (!slot || slot.automatic) return !!slot;
+    if (!dir) return OFFICE_FACINGS.some((one) => Object.keys(slot.tracks[one]).length > 0);
+    for (const at in slot.tracks[dir]) if (Number(at) < slot.length) return true;
+    return false;
   }
   /** 재생이 frame 에서 몇 칸 뒤에 그림을 바꾸나(되풀이할 때 — 어느 방향이든). 바뀌지 않으면 0: 깨울 까닭이 없다. */
   nextChange(index: number, frame: number): number {

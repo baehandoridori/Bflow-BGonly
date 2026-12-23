@@ -903,6 +903,7 @@ export class OfficeStage {
   /** 내 동작을 시작한다(Ctrl+1~4). 어항 화면에서도 부른다. 할 수 없으면 그 까닭을 돌려준다. */
   playMotion(slot:number):string|null{
     const seated=!!this.seatId;
+    if(this.iceActive)return '얼음땡이 끝난 뒤에 다시 눌러 주세요.';
     if(!this.motion||this.lab?.held||this.play?.mine().state!=='none')return '하던 동작을 마친 뒤 다시 눌러 주세요.';
     if(!this.motion.trigger(slot,seated)){
       if(!seated)return '내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.';
@@ -3310,7 +3311,7 @@ export class OfficeStage {
       if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, doing, face, this.reduce, drawn.rev))) this.mustDraw = true;
     }
     // 담배 동작이 도는 동안에는 입에 물린 담배를 그리지 않는다. 연기가 나는 자리는 그대로다(stepSmoke).
-    this.scene.smokePerson(this.me, this.motion?.smokes ? null : this.myEmber);
+    this.scene.smokePerson(this.me, this.myEmber, this.motion?.smokes);
     // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);
     const marking = this.scene.stepMark(dt, this.reduce);
@@ -4146,7 +4147,7 @@ export class OfficeStage {
 
   /**
    * 그 사람이 방금 이 일을 했다: 그린 동작이 있으면 다음 장에 첫 칸부터 돈다. 일은 이미 일어난 뒤에 부른다 — 그림을 기다리는 일은 없다.
-   * 동료의 걸음은 우리 화면에서 조금 늦게 멈추므로, 서서 하는 일(인사 · 하이파이브 · 던지기)은 걸음이 멈출 때까지 잠깐 기다려 준다.
+   * 동료의 걸음은 우리 화면에서 조금 늦게 멈추므로, 서서 하는 일(인사 · 하이파이브 · 던지기)은 멈출 때까지 잠깐 기다려 준다(officePeople.ts 의 did).
    */
   private did(u: string, once: Exclude<OfficeOnce, number>): void {
     if (u === this.myId) this.motion?.did(once);
@@ -4156,7 +4157,7 @@ export class OfficeStage {
   /** 걷기 · 앉기 말고 그 사람이 지금 하고 있는 일 — 그린 동작을 고르는 데만 쓴다(차례는 domain/officeActsTurn.ts). 모습을 정하는 poseOf 와 같은 것을 본다. */
   private doingOf(id: string): Pick<OfficeDoing, 'scene' | 'jump' | 'smoking'> {
     const mine = id === this.myId, smoking = mine ? this.smoking : this.smokers.burning(id, performance.now());
-    if (mine ? this.iceSelf : this.icePoses.has(id)) return { scene: 'keep', jump: false, smoking };
+    if (mine ? this.iceActive : this.icePoses.has(id)) return { scene: 'keep', jump: false, smoking };
     const role = this.play?.roleOf(id) ?? null, lab = this.lab?.sceneOf(id, !!this.play?.poseOf(id));
     return { scene: lab?.scene ?? (role === 'fallen' ? 'keep' : role), jump: lab?.jump ?? false, smoking };
   }

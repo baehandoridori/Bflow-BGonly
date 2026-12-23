@@ -5,6 +5,7 @@
  * 일을 시작하거나 미루거나 끝낼 길이 없다. 그린 것이 짧으면 다음 차례로 돌아가고, 길면 일이 끝날 때 잘린다.
  *
  * 차례(위가 이긴다). 그리지 않은 것은 건너뛰고 다음을 본다 — 다만 '여기까지'인 줄은 그리지 않았어도 거기서 멈춘다(지금 그림 그대로).
+ * 그렸는지는 **지금 화면에 보이는 방향**으로 본다: 앞만 그린 걷기로 옆을 걸으면 선 채 미끄러지지 않고 원래의 걷는 그림이 나온다.
  *   1 그대로 두는 장면(keep)                                              여기까지
  *   2 들려 있기 · 날아가기(여기까지), 들기
  *   3 러닝머신(없으면 달리기 → 걷기) · 벤치프레스                             여기까지
@@ -20,6 +21,7 @@ import { OFFICE_CLIP, OFFICE_CLIPS, officeOnceClip } from './officeActs.ts';
 import type { OfficeOnce } from './officeActs.ts';
 import { OFFICE_ANIMATION_FPS } from './officeAnimation.ts';
 import type { OfficeAnimationSlot, OfficeAnimationStore } from './officeAnimation.ts';
+import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 
 /** keep: 쓰러짐 · 튀어 오름 · 장외 · 변기 · 얼음땡 · 맞아 구르기 · 꾸미는 동안(그린 것을 쓰지 않는다). */
 export type OfficeScene = 'keep' | 'carried' | 'flung' | 'carry' | 'treadmill' | 'bench' | 'hand';
@@ -47,8 +49,8 @@ const CELL_MS = 1000 / OFFICE_ANIMATION_FPS;
 export const officeTicks = (ms: number) => Math.floor(ms / CELL_MS + 1e-6);
 /** 걸음이 늦게 멈추는 동료를 기다려 주는 시간. */
 const WISH_MS = 1000;
-/** 버릇이 나오는 사이(ms). */
-export const OFFICE_HABIT = { from: 20_000, to: 60_000 } as const;
+/** 버릇이 나오는 사이(ms). 정한 때에서 이만큼(late) 넘게 지났으면 가려져 있던 것이다 — 돌아온 첫 장에 모두가 한꺼번에 하지 않게 다시 정한다. */
+export const OFFICE_HABIT = { from: 20_000, to: 60_000, late: 1000 } as const;
 /** 달리기를 걷기로 대신할 때의 빠르기. */
 export const OFFICE_RUN_RATE = 1.6;
 
@@ -72,10 +74,10 @@ export class OfficeActsTurn {
     this.habitAt = 0;
   }
 
-  /** 이 장에 돌 것. null 이면 걷는 그림 · 서 있는 그림 그대로다. */
-  step(doing: OfficeDoing, animation: OfficeAnimationStore, now: number, reduce: boolean): OfficeActRun | null {
+  /** 이 장에 돌 것. null 이면 걷는 그림 · 서 있는 그림 그대로다. dir: 지금 화면에 보이는 방향. */
+  step(doing: OfficeDoing, dir: OfficeFacing, animation: OfficeAnimationStore, now: number, reduce: boolean): OfficeActRun | null {
     const { slots } = animation.getState(), { was } = this, { seated, smoking } = doing;
-    const has = (clip: number) => !!slots[clip]?.enabled && animation.drawn(clip);
+    const has = (clip: number) => !!slots[clip]?.enabled && animation.drawn(clip, dir);
     const start = (clip: number, more: Partial<OfficeActRun> = {}): OfficeActRun => ({ clip, once: false, auto: false, shared: false, rate: 1, start: now, slot: slots[clip], ...more });
     const over = (run: OfficeActRun) => officeTicks(now - run.start) >= run.slot.length;
     // 고쳤거나 다른 옷의 동작으로 바뀌었다.
@@ -100,7 +102,8 @@ export class OfficeActsTurn {
     // 앞 장에 위의 차례였거나 앉고 일어섰으면, 하던 것은 거기서 잘렸다.
     const cut = !was?.open || was.seated !== seated;
     if (cut) this.run = null;
-    if (this.run?.once && over(this.run)) this.run = null;
+    // 다 했거나, 도중에 그리지 않은 쪽으로 돌아섰다.
+    if (this.run?.once && (over(this.run) || !has(this.run.clip))) this.run = null;
     if (this.wish) {
       const clip = officeOnceClip(this.wish.once, seated);
       if (now <= this.wish.by && has(clip) && !(seated && !OFFICE_CLIPS[clip].seated && has(OFFICE_CLIP.SIT))) this.run = start(clip, { once: true });
@@ -120,7 +123,7 @@ export class OfficeActsTurn {
     }
     const habit = seated ? OFFICE_CLIP.SEAT_HABIT : OFFICE_CLIP.HABIT;
     if (this.run.once || !shared || reduce || !has(habit)) this.habitAt = 0;
-    else if (!this.habitAt) this.habitAt = now + OFFICE_HABIT.from + Math.random() * (OFFICE_HABIT.to - OFFICE_HABIT.from);
+    else if (!this.habitAt || now > this.habitAt + OFFICE_HABIT.late) this.habitAt = now + OFFICE_HABIT.from + Math.random() * (OFFICE_HABIT.to - OFFICE_HABIT.from);
     else if (now >= this.habitAt) { this.run = start(habit, { once: true, auto: true }); this.habitAt = 0; }
     return this.run.once || has(this.run.clip) ? this.run : null;
   }

@@ -337,6 +337,7 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
   const begins = officeClipBegins(slot);
   const says = message || (current >= length ? '이 칸에 그리면 동작 길이가 늘어나요.'
     : officePartsOf(clip.act).length > 0 && clip.part !== 'loop' && !anim.drawn(slot) ? '비워 두면 이 토막 없이 바로 이어져요.'
+      : anim.drawn(slot) && !anim.drawn(slot, dir) ? '이 방향은 비어 있어요. 이쪽을 볼 때는 이 동작이 나오지 않아요.'
       : act.lying && current === 0 ? '서 있는 모습으로 그려요. 사무실에서는 몸이 눕혀져 보여요.'
         : current === 0 && begins ? begins
           : clipboard ? '복사해 둔 것 · ' + clipboard.label : '점은 키, 선은 이전 그림 유지');
@@ -394,7 +395,7 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
       <div className="office-anim-aim">
         <div className="office-deco-steps" role="group" aria-label="애니메이션 방향">
           {POSES.map(([key, label]) => (
-            <button key={key} type="button" className="office-deco-step" aria-pressed={dir === key}
+            <button key={key} type="button" className="office-deco-step" aria-pressed={dir === key} data-dot={anim.drawn(slot, key) ? (enabled ? 'on' : 'off') : undefined}
               onClick={() => { seek(current); setDir(key); }}>{label}</button>
           ))}
         </div>

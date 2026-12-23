@@ -82,10 +82,12 @@ class Playback {
   /** 그 칸을 key 의 방향으로 그린 그림(몸 밖에 그린 것이 있을 때만 64×64). 사무실의 그림과 어항에 비친 그림이 함께 쓴다. */
   private picture(key: OfficeFrameKey, { profile: { animation, eyes }, run, frame }: OfficeMotionNow, dx: number, dy: number): OfficePixels {
     const dir = key[0] as OfficeFacing;
-    const pixels = run ? officeTrim(animation.pixels(run.clip, dir, frame, this.base!)) : this.normal(key);
+    // 유리에는 다른 쪽이 비친다 — 그쪽을 그리지 않은 동작이면 걷고 서 있는 그림 그대로다.
+    const acting = !!run && animation.drawn(run.clip, dir);
+    const pixels = acting ? officeTrim(animation.pixels(run.clip, dir, frame, this.base!)) : this.normal(key);
     if (!eyes.enabled) return pixels;
     // 걷는 그림은 다리만 바뀌므로 서 있는 자리 그대로다. 동작의 그림은 머리가 옮겨 간 만큼 — 못 찾으면 눈을 그리지 않는다.
-    const at = run ? officeEyesShift(this.base![dir], pixels, eyes.poses[dir]) : undefined;
+    const at = acting ? officeEyesShift(this.base![dir], pixels, eyes.poses[dir]) : undefined;
     return at === null ? pixels : eyesPixels(pixels, dir, dx, dy, eyes, at);
   }
   protected reflect(key: OfficeFrameKey, dx: number, dy: number): OfficePixels | null {
@@ -123,7 +125,7 @@ class Playback {
       this.walking.clear();
     } else if (this.seen) this.seen.rev = rev;
     const { animation } = profile, now = performance.now(), key = person.frame as OfficeFrameKey;
-    const run = this.turn.step(doing, animation, now, reduce);
+    const run = this.turn.step(doing, key[0] as OfficeFacing, animation, now, reduce);
     this.now = { profile, run, frame: run ? this.turn.frame(run, now, reduce) : 0 };
     this.sleep(now, this.turn.due(run, now, reduce, animation));
     const drawn = this.picture(key, this.now, dx, dy);

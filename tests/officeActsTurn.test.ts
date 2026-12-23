@@ -22,13 +22,13 @@ function drawn(clips: Record<number, number>): OfficeAnimationStore {
   return store;
 }
 class Body {
-  now = 10_000; reduce = false; readonly turn = new OfficeActsTurn();
+  now = 10_000; reduce = false; dir: OfficeFacing = 'D'; readonly turn = new OfficeActsTurn();
   private readonly acts: OfficeAnimationStore;
   constructor(acts: OfficeAnimationStore) { this.acts = acts; }
   /** 한 장: [도는 칸 줄, 칸]. 아무것도 돌지 않으면 null. */
   see(doing: Partial<OfficeDoing> = {}, ms = 16): [number, number] | null {
     this.now += ms;
-    const run = this.turn.step({ ...OFFICE_IDLE, ...doing }, this.acts, this.now, this.reduce);
+    const run = this.turn.step({ ...OFFICE_IDLE, ...doing }, this.dir, this.acts, this.now, this.reduce);
     return run && [run.clip, this.turn.frame(run, this.now, this.reduce)];
   }
   /** 이만큼(ms) 흘리며 차례로 돈 칸 줄들. */
@@ -38,7 +38,7 @@ class Body {
     return seen;
   }
   did(once: OfficeOnce, wait = false) { this.turn.want(once, this.now, wait); }
-  get due() { return this.turn.due(this.turn.step({ ...OFFICE_IDLE }, this.acts, this.now, this.reduce), this.now, this.reduce, this.acts); }
+  get due() { return this.turn.due(this.turn.step({ ...OFFICE_IDLE }, this.dir, this.acts, this.now, this.reduce), this.now, this.reduce, this.acts); }
 }
 const everything = () => drawn(Object.fromEntries(OFFICE_CLIPS.map((_, index) => [index, 3])));
 
@@ -183,6 +183,29 @@ test('버릇: 가만히 있은 지 20~60초에 한 번, 무엇에든 밀리고, 
   assert.equal(still.due, 0);
 });
 
+test('일부 방향만 그린 동작: 그리지 않은 쪽을 볼 때는 그리지 않은 것으로 친다. 길이 밖에 남은 그림도 세지 않는다', () => {
+  const store = drawn({ [C.WALK]: 6, [C.STAND]: 3 });
+  for (const dir of ['D', 'R'] as const) store.setPixels(C.RUN, dir, dir === 'D' ? 0 : 9, art.D);
+  store.setLength(C.RUN, 6);
+  store.setEnabled(C.RUN, true);
+  const body = new Body(store), run = { moving: true, running: true };
+  assert.equal(body.see(run)![0], C.RUN);
+  body.dir = 'L';
+  assert.equal(body.see(run)![0], C.WALK, '왼쪽 달리기는 비어 있다 — 걷기로');
+  body.dir = 'R';
+  assert.equal(body.see(run)![0], C.WALK, '길이 밖의 그림은 나오지 않으므로 없는 것이다');
+  assert.deepEqual([store.drawn(C.RUN), store.drawn(C.RUN, 'D'), store.drawn(C.RUN, 'L')], [true, true, false]);
+});
+
+test('버릇: 창이 가려져 때를 놓쳤으면 돌아온 첫 장에 하지 않고 다시 정한다', () => {
+  const body = new Body(drawn({ [C.STAND]: 3, [C.HABIT]: 6 }));
+  body.see();
+  assert.equal(body.see({}, 600_000)![0], C.STAND);
+  const back = body.now;
+  while (body.see()![0] !== C.HABIT) assert.ok(body.now - back < OFFICE_HABIT.to + 50);
+  assert.ok(body.now - back >= OFFICE_HABIT.from - 50);
+});
+
 test('저절로 도는 반복은 모두의 눈금에서, 움직여 시작한 반복은 그 순간부터 센다. 그대로인 칸에서는 깨우지 않는다', () => {
   const store = new OfficeAnimationStore();
   for (const clip of [C.STAND, C.WALK]) {
@@ -191,11 +214,11 @@ test('저절로 도는 반복은 모두의 눈금에서, 움직여 시작한 반
     store.setEnabled(clip, true);
   }
   const turn = new OfficeActsTurn(), cell = 1000 / 12;
-  let run = turn.step(OFFICE_IDLE, store, 10_010, false);
+  let run = turn.step(OFFICE_IDLE, 'D', store, 10_010, false);
   assert.equal(run!.shared, true);
   const beat = turn.due(run, 10_010, false, store) / cell;
   assert.ok(Math.abs(beat - Math.round(beat)) < 1e-6, '눈금 위에서 깨운다');
-  run = turn.step({ ...OFFICE_IDLE, moving: true }, store, 10_030, false);
+  run = turn.step({ ...OFFICE_IDLE, moving: true }, 'D', store, 10_030, false);
   assert.ok(Math.abs(turn.due(run, 10_030, false, store) - (10_030 + 6 * cell)) < 1e-6);
 });
 
