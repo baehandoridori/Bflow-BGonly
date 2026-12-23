@@ -20,6 +20,8 @@ import { OFFICE_DOODLE_CHARS, OFFICE_DOODLE_FINE_CHARS, officeArtOut, officeSave
 import { officeSavedLayoutProblem, parseOfficeSavedLayout } from '../shared/officeLayout.ts';
 import { OFFICE_KIT_PARTS, OFFICE_KIT_SAYS, officeKitSaveProblem, readOfficeKitHave, readOfficeKitPage, readOfficeKitSaved } from '../shared/officeKit.ts';
 import type { OfficeKitPart } from '../shared/officeKit.ts';
+import { OFFICE_ACTS_BODY, OFFICE_ACTS_PIECES, OFFICE_ACTS_SAYS, officeActsSaveProblem, readOfficeActsAnswer, readOfficeActsAsk, readOfficeActsLook, readOfficeActsSaved } from '../shared/officeActs.ts';
+import type { OfficeActsHave } from '../shared/officeActs.ts';
 import { OfficeLiveRoom, officeKoreanDay, officeUsageToday } from '../shared/officeLive.ts';
 import type { OfficeLiveEvent, OfficeLiveMeter, OfficeLiveUsage } from '../shared/officeLive.ts';
 import type { CrazyLiveEvent } from '../shared/crazyLive.ts';
@@ -79,6 +81,8 @@ interface Tables {
    * 여기서는 앱 저장소의 글 그대로 둔다(줄이고 푸는 일은 진짜 메인의 몫이다). 이 칸이 생기기 전에 적힌 글에는 없다.
    */
   kit?: Record<string, Partial<Record<OfficeKitPart, { version: number; text: string; at: string | null }>>>;
+  /** 액팅(표 office_acts, v1.186.0 — 서버 글 2026-12-24-office-acts.sql). 사람 → 조각 → 한 줄. text 가 null 이면 지운 자리다. 여기서도 글을 줄이지 않는다. */
+  acts?: Record<string, Record<string, { version: number; text: string | null; at: string | null }>>;
 }
 
 /** 서버의 RAISE EXCEPTION. 던지면 그 부르기가 고친 것은 하나도 남지 않는다. */
@@ -558,6 +562,45 @@ export function createOfficeTogetherPreview(options: OfficeTogetherPreviewOption
       return { version: row.version, at: when };
     }),
 
+    /** 액팅 읽기(서버의 office_session_acts_read). 내 조각 전부와, 들어올 수 있는 동료의 지금 입은 것(look · wear · 그 벌). 본문은 한 번에 OFFICE_ACTS_BODY 쯤에서 끊는다. */
+    actsRead: (me: string | null, userId: unknown, value: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      const caller = person(tables, me);
+      if (userId !== caller) return refuse('로그인한 계정이 달라요.');
+      const ask = readOfficeActsAsk(value);
+      let left = OFFICE_ACTS_BODY;
+      const page = (id: string, have: OfficeActsHave, all: boolean) => {
+        const rows = tables.acts?.[id] ?? {}, worn = readOfficeActsLook(rows.look?.text)?.outfit, out: { now: OfficeActsHave; changed: Record<string, unknown> } = { now: {}, changed: {} };
+        for (const [piece, row] of Object.entries(rows).sort(([a], [b]) => Number(b === 'look') - Number(a === 'look') || (a < b ? -1 : 1))) {
+          if (!all && piece !== 'look' && piece !== 'wear' && piece !== worn) continue;
+          out.now[piece] = row.version;
+          if (have[piece] !== row.version && left > 0) { out.changed[piece] = { ...row }; left -= row.text?.length ?? 0; }
+        }
+        return out;
+      };
+      const mine = ask.mine && page(caller, ask.mine, true), others: Record<string, unknown> = {};
+      for (const [id, have] of Object.entries(ask.others).sort(([a], [b]) => (a < b ? -1 : 1))) if (options.users().some((user) => user.id === id) && canEnter(tables, id)) others[id] = page(id, have, false);
+      return { mine, others };
+    }),
+    /** 액팅 한 조각 저장 · 지우기(서버의 office_session_acts_save). 신호는 없다 — 같이 있는 사람에게는 보낸 쪽이 실시간으로 번호를 알린다. */
+    actsSave: (me: string | null, userId: unknown, piece: unknown, expected: unknown, text: unknown, at: unknown): Promise<OfficeAnswer<unknown>> => call((tables) => {
+      const caller = person(tables, me);
+      if (userId !== caller) return refuse(OFFICE_ACTS_SAYS.mine);
+      const problem = officeActsSaveProblem(piece, expected, text, at);
+      if (problem) return refuse(problem);
+      const when = at === null ? null : new Date(Math.min(Date.parse(at as string), now())).toISOString();
+      const mine = (tables.acts ??= {})[caller] ??= {}, row = mine[piece as string];
+      if (!row) {
+        if (expected !== 0) throw new Refusal('conflict', CONFLICT);
+        if (Object.keys(mine).length >= OFFICE_ACTS_PIECES) return refuse(OFFICE_ACTS_SAYS.many);
+        mine[piece as string] = { version: 1, text: text as string | null, at: when };
+        return { version: 1, at: when };
+      }
+      if (row.text === text) return { version: row.version, at: row.at };
+      if (row.version !== expected) throw new Refusal('conflict', CONFLICT);
+      Object.assign(row, { version: row.version + 1, text, at: when });
+      return { version: row.version, at: when };
+    }),
+
     chatSend: (me: string | null, clientId: unknown, body: unknown): Promise<OfficeAnswer<unknown>> => call((tables, signal) => {
       const caller = person(tables, me), id = uuid(clientId);
       const text = typeof body === 'string' ? body.replace(/[\s\p{Cc}\p{Cs}]+/gu, ' ').trim() : '';
@@ -738,9 +781,9 @@ const HELD = '로그인 세션이 변경되었습니다. 화면을 다시 열어
 const OFFLINE = '서버에 닿지 못했어요. 인터넷 연결을 확인해 주세요.';
 const NOT_READY = '서버에 같이 있기 자리가 아직 준비되지 않았어요.';
 
-const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove', 'decoSave', 'kitRead', 'kitSave', 'noprankSet'] as const;
+const CALLS = ['access', 'viewerSet', 'liveSet', 'sync', 'sceneSave', 'meSave', 'titleSet', 'doodleSave', 'stickyAdd', 'stickyRemove', 'looseSet', 'chatSend', 'chatRead', 'stickyAddAt', 'stickyMove', 'decoSave', 'kitRead', 'kitSave', 'noprankSet', 'actsRead', 'actsSave'] as const;
 type ServerCall = (typeof CALLS)[number];
-const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead', 'kitRead'];
+const READS: readonly ServerCall[] = ['access', 'sync', 'chatRead', 'kitRead', 'actsRead'];
 
 /** 로그인한 계정. assertCurrent 는 그 로그인이 끝났으면 던진다. */
 export interface OfficePreviewSession { actor: { id: string }; assertCurrent(): void }
@@ -758,7 +801,7 @@ export interface OfficeTogetherBridgeOptions {
 export type OfficeTogetherBridgeApi = Required<Pick<ElectronAPI,
   | 'officeAccessGet' | 'officeAccessSetViewer' | 'officeAccessSetLive' | 'onOfficeAccessChanged' | 'officeSceneSync' | 'officeSceneSave' | 'officeMeSave' | 'officeTitleSet'
   | 'officeDoodleSave' | 'officeDoodleSaveFine' | 'officeStickyAdd' | 'officeStickyRemove' | 'officeLooseSet' | 'officeStickyAddAt' | 'officeStickyMove' | 'officeDecoSave'
-  | 'officeChatSend' | 'officeChatRead' | 'officeKitRead' | 'officeKitSave' | 'officeNoPrankSet' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
+  | 'officeChatSend' | 'officeChatRead' | 'officeKitRead' | 'officeKitSave' | 'officeActsRead' | 'officeActsSave' | 'officeActsSeen' | 'officeNoPrankSet' | 'officeSyncFileGet' | 'officeSyncFilePut' | 'officeLayoutKeep' | 'officeArtKeep' | 'officeLayoutSavedAt'
   | 'officeLiveWatch' | 'officeLiveMove' | 'officeLiveDeed' | 'officeLiveMeter' | 'onOfficeLive'
   | 'crazyLiveOpen' | 'crazyLiveSend' | 'crazyLiveClose' | 'crazyLiveShare' | 'onCrazyLive'>>;
 /**
@@ -987,6 +1030,10 @@ export function createOfficeTogetherBridge(options: OfficeTogetherBridgeOptions)
     // 내 캐릭터 보관(v1.170.0). 진짜 메인처럼 누구의 것인지는 세션이 정한다(그 계정 id 를 그대로 싣는다). 글은 줄이지 않는다.
     officeKitRead: (have, as) => through('kitRead', as, (me) => server.kitRead(me, me, have), readOfficeKitPage),
     officeKitSave: (part, expected, text, at, as) => through('kitSave', as, (me) => server.kitSave(me, me, part, expected, text, at), readOfficeKitSaved),
+    // 액팅의 보관(v1.186.0). 앞서 받아 남긴 것(seen)은 여기서는 두지 않는다 — 열 때마다 다시 받는다.
+    officeActsRead: (ask, as) => through('actsRead', as, (me) => server.actsRead(me, me, ask), readOfficeActsAnswer),
+    officeActsSave: (piece, expected, text, at, as) => through('actsSave', as, (me) => server.actsSave(me, me, piece, expected, text, at), readOfficeActsSaved),
+    officeActsSeen: async () => ({}),
     // 내 '장난 받지 않기'(v1.170.0). 자기 것만 — 누구의 것인지는 세션이 정한다.
     officeNoPrankSet: (on, as) => through('noprankSet', as, (me) => server.noprankSet(me, me, on), (saved) => (isRecord(saved) && typeof saved.on === 'boolean' ? { on: saved.on } : null)),
 

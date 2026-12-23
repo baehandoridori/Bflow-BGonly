@@ -377,7 +377,11 @@ export function officeKitLine(view: OfficeKitView, part: OfficeKitPart): string 
   if (view.refused[part]) return `${view.refused[part]} ${what}은 이 PC에만 저장돼요.`;
   if (view.unreadable.includes(part)) return `이 PC의 ${what}을 읽지 못해 계정과 맞추지 않았어요.`;
   if (view.ask.includes(part)) return `계정의 ${what}과 이 PC의 ${what}이 달라요. 어느 쪽을 쓸지 골라 주세요.`;
-  switch (view.note) {
+  return officeKitNoteLine(view.note);
+}
+/** 어디에 저장되는지의 까닭만(액팅의 한 줄도 같은 글이다 — domain/officeActsSync.ts). */
+export function officeKitNoteLine(note: OfficeKitNote): string {
+  switch (note) {
     case 'account': return '계정에도 저장돼 다른 PC에서도 같아요.';
     case 'checking': return '계정과 맞추는 중이에요.';
     case 'dev': return '개발용 앱이라 이 PC에만 저장돼요.';

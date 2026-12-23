@@ -1987,7 +1987,7 @@ export class OfficeStage {
     this.thingsHere(new Set(event.people.map((one) => one.u)));
     // 내가 피우는 담배와 내가 든 물건은 나만 안다: 새로 온 사람에게 한 번 알린다(창문과 달리 저마다 제 것을).
     const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now()), fresh = people.some((one) => one.u !== this.myId && !before.has(one.s));
-    this.motion?.audience(people.length, fresh);
+    this.motion?.audience(people.length, fresh, people.some((one) => !one.m));
     if (burns > 0 && fresh) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
     if (fresh) { this.greetThing(); this.lab?.greet(); }
     // 사무실 불(v1.172.0): 새로 온 사람에게 내 손전등을 알리고, 불이 꺼져 있으면 그것도 알린다 — 창문과 달리 먼저 와 있던 사람 모두가

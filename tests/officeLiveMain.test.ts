@@ -187,7 +187,7 @@ timed('개발 실행은 이름 뒤에 -dev 를 붙인 다른 방이다', async (
 
 timed('붙으면 누구이고 어디에 있는지를 한 번만 올리고, 걸어도 다시 올리지 않는다 · 붙을 때마다 새 이름이다', async () => {
   const app = await open(), channel = await app.enter(), s = channel.config.config.presence.key;
-  assert.deepEqual(channel.tracked, [{ v: 1, u: 'me', x: 3, z: 4, d: 'D' }]);
+  assert.deepEqual(channel.tracked, [{ v: 1, u: 'me', x: 3, z: 4, d: 'D', m: 1 }]);
   meet(channel);
   for (let x = 0; x < 20; x++) { app.live.move(go(x), 4); await pass(1000); }
   assert.equal(channel.tracked.length, 1);
@@ -199,7 +199,7 @@ timed('붙으면 누구이고 어디에 있는지를 한 번만 올리고, 걸�
   const next = app.client.last();
   next.up();
   assert.notEqual(next.config.config.presence.key, s);
-  assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 3, z: 4, d: 'D' }], '화면이 말한 지금 자리로 올린다');
+  assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 3, z: 4, d: 'D', m: 1 }], '화면이 말한 지금 자리로 올린다');
 });
 
 timed('붙기 전과 뗀 뒤에는 하나도 보내지 않는다(SDK 는 붙지 않은 채널의 보내기를 HTTP 요청으로 바꾼다)', async () => {
@@ -291,7 +291,7 @@ timed('선이 조용히 죽어 소켓이 닫히는 중이면, 채널이 아직 �
   const next = app.client.last();
   next.up();
   await settle();
-  assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 11, z: 0, d: 'R' }]);
+  assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 11, z: 0, d: 'R', m: 1 }]);
   meet(next);
   app.live.move(go(12), 4);
   await pass(200);
@@ -646,7 +646,7 @@ timed('프레즌스 호출은 본 채널의 편집 표시와 합쳐 센다: 30�
     assert.equal(next.tracked.length, 0, '처음 것이 30초를 벗어날 때까지');
     app.live.move(go(50), 4);
     await pass(1);
-    assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 50, z: 0, d: 'R' }], '기다린 뒤 그때의 자리로 올린다');
+    assert.deepEqual(next.tracked, [{ v: 1, u: 'me', x: 50, z: 0, d: 'R', m: 1 }], '기다린 뒤 그때의 자리로 올린다');
   } finally { delete (globalThis as any).__officeLiveClient; }
 });
 

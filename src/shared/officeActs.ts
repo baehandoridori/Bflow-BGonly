@@ -17,8 +17,9 @@ export const OFFICE_ACTS_LOOK_MAX = 500;
 /** 그린 것이 있는 벌의 수 · 한 계정의 조각 수(지운 자리도 센다). */
 export const OFFICE_ACTS_OUTFITS = 12;
 export const OFFICE_ACTS_PIECES = 60;
-/** 한 번에 물을 수 있는 동료의 수(본문이 한꺼번에 오므로 적게). */
-export const OFFICE_ACTS_ASK = 4;
+/** 한 번에 물을 수 있는 동료의 수. 본문은 서버가 한 번에 이만큼쯤(줄인 글의 글자)에서 끊으므로, 번호만 온 것은 다시 묻는다. */
+export const OFFICE_ACTS_ASK = 40;
+export const OFFICE_ACTS_BODY = 2_000_000;
 
 export const OFFICE_ACTS_LOOK = 'look';
 /** 조각의 이름(글자의 모양은 isOfficeActsPiece 가 본다). 파일 이름과 서버의 열쇠에 그대로 쓰인다. */
@@ -82,7 +83,7 @@ export function readOfficeActsPage(value: unknown): OfficeActsPage | null {
   for (const [piece, row] of Object.entries(value.changed)) {
     if (page.now[piece] === undefined || !isRecord(row) || row.version !== page.now[piece]) continue;
     if (row.text !== null && (typeof row.text !== 'string' || !fits(piece, row.text))) continue;
-    page.changed[piece] = { version: row.version as number, text: row.text, at: readOfficeActsAt(row.at) };
+    page.changed[piece] = { version: row.version as number, text: row.text as string | null, at: readOfficeActsAt(row.at) };
   }
   return page;
 }

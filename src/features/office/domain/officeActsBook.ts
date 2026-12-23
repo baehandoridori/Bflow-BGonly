@@ -66,6 +66,8 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   private empty = '';
   /** 벌이나 지금 입은 벌이 바뀌었다(계정 맞추기가 듣는다 — domain/officeActsSync.ts). 받은 것을 적을 때는 부르지 않는다. */
   onSaved: ((piece: string) => void) | null = null;
+  /** 사람이 벌을 지웠다(onSaved 바로 앞에 부른다). */
+  onDropped: ((piece: string) => void) | null = null;
 
   constructor(store: OfficeAnimationStore, options: OfficeActsBookOptions = {}) {
     this.store = store;
@@ -426,6 +428,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (!s || s.busy || id === s.outfit || !s.pages.has(id)) return false;
     if (s.last?.id === id) s.last = null;
     this.write(s, id, null);
+    this.onDropped?.(id);
     this.onSaved?.(id);
     this.tell();
     return true;
@@ -449,6 +452,8 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.save(s);
     return { ...Object.fromEntries([...s.pages].map(([id, { text }]) => [id, text])), ...(s.look ? { [OFFICE_ACTS_LOOK]: writeOfficeActsLook(s.look) } : {}) };
   }
+  /** 이 앱이 읽지 못해 그대로 둔 조각들: 없는 것이 아니므로 계정과 맞추지 않는다. */
+  unreadable(): ReadonlySet<string> { return this.s?.unread ?? new Set(); }
   /** 서버의 것을 받아 적는다(null 이면 지운다). was: 맞추기가 견주어 본 이 PC 의 글 — 그사이 고쳤으면 받지 않는다(false). */
   adopt(piece: string, text: string | null, was: string | null): boolean {
     const s = this.s;

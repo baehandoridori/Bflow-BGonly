@@ -399,7 +399,7 @@ channelTest('채널: 공동 수조 읽기와 저장까지 등록하고, 화면�
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
     'habitat:read', 'habitat:save',
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-acts:read', 'office-acts:save', 'office-acts:seen', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
     'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);

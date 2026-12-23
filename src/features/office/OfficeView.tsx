@@ -123,6 +123,7 @@ import { OfficeRecordPanel, type TitleTrial } from './ui/OfficeRecordPanel';
 import { useOfficeRecords } from './ui/useOfficeRecords';
 import { readOfficeRecordBadge, subscribeOfficeRecordBadge, setOfficeRecordBadge } from './domain/officeRecordBadge';
 import { encodeOfficeBadge } from './domain/officeBadgeWire';
+import { officeActsPeers } from './domain/officeActsPeers';
 import { useOfficeActs } from './ui/useOfficeActs';
 import { useOfficeKit } from './ui/useOfficeKit';
 import { BaeStatus } from './ui/BaeStatus';
@@ -294,7 +295,7 @@ export default function OfficeView() {
   const optionsOpen = sideShown === 'options';
   const charOpen = sideShown === 'char', viewOpen = sideShown === 'view', togetherOpen = sideShown === 'together' && canEdit;
   // 내 캐릭터의 액팅(옷마다 한 벌)을 연다(ui/useOfficeActs.ts). 옷장 · 시선 · 기록은 계정과 맞춘다(v1.170.0 — ui/useOfficeKit.ts, 사무실이 보이는 동안만).
-  useOfficeActs(userId, art);
+  useOfficeActs(userId, art, access, shown, charOpen);
   useOfficeKit(userId, shown ? access : null, charOpen);
   useEffect(() => { if (editing) setSide(null); }, [editing]);
   // 내 책상 패널도 옆 패널이라 한 번에 하나다: 꾸미기를 켜거나 다른 옆 패널을 열면 닫힌다(여는 쪽은 아래의 onOpenMyDesk 가 그것을 닫는다).
@@ -993,6 +994,8 @@ export default function OfficeView() {
   useEffect(() => {
     stageRef.current?.setMyId(myId);
     stageRef.current?.setMembers(members);
+    // 그 사람들의 액팅(지금 입은 벌)을 받는다.
+    officeActsPeers.people(members.map(({ id }) => id).filter((id) => id !== myId));
   }, [members, myId]);
   // 접두사와 도전과제 칭호는 다른 줄이다. 미리보기는 내 무대의 윗줄만 바꾼다.
   useEffect(() => {

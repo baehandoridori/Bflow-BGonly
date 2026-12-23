@@ -30,6 +30,7 @@ import { isSharedDrivePath } from '../src/shared/sharedDrivePath';
 import { createKeptEditsStore, finishKeptEditsBeforeExit, registerKeptEditsIpc } from './backgroundKeptEdits';
 import { createOfficeArtFileStore, createOfficeLayoutStore, createOfficeSyncFileStore, registerOfficeArtIpc, registerOfficeLayoutIpc, registerOfficeTogetherFilesIpc } from './officeLayoutStore';
 import { createOfficeActsFiles, registerOfficeActsFilesIpc } from './officeActsFiles';
+import { createOfficeActsSeen } from './officeActsSeen';
 import { createOfficeBoardFiles, registerOfficeBoardIpc } from './officeBoardFiles';
 import { registerOfficePhotoIpc } from './officePhoto';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
@@ -2733,6 +2734,7 @@ officeServer = registerOfficeServerIpc({
   getSessionOriginOrThrow,
   packaged: app.isPackaged,
   ...officeUsage.gate(() => getSessionOriginOrThrow().userId),
+  actsSeen: createOfficeActsSeen(getDataPath()),
   // 본 창(메뉴 · 화면의 문)과, 열려 있으면 사무실 새 창(그 창의 사무실)이 함께 받는다.
   send: (access) => {
     for (const win of new Set([mainWindow, officeWindows.screen()])) if (win && !win.isDestroyed()) win.webContents.send('office-access:changed', access);

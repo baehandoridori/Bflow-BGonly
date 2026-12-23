@@ -1098,6 +1098,12 @@ export interface ElectronAPI extends CalendarApiInputContract {
   officeActsAll?: (as: string) => Promise<Record<string, string>>;
   /** 조각 하나를 적는다. null 이면 지운다. */
   officeActsPut?: (piece: string, text: string | null, as: string) => Promise<void>;
+  /** 계정의 액팅 읽기: 내 조각 전부와 동료들의 지금 입은 것. 가진 번호를 함께 보내면 번호가 다른 것만 본문이 온다. 서버 글(2026-12-24-office-acts.sql)이 없으면 not-ready. */
+  officeActsRead?: (ask: import('../shared/officeActs').OfficeActsAsk, as: string) => Promise<OfficeAnswer<import('../shared/officeActs').OfficeActsAnswer>>;
+  /** 내 조각 하나를 계정에 저장한다(text 가 null 이면 지운다). 번호가 어긋나면 conflict. */
+  officeActsSave?: (piece: string, expected: number, text: string | null, at: string | null, as: string) => Promise<OfficeAnswer<import('../shared/officeActs').OfficeActsSaved>>;
+  /** 앞서 받아 이 PC 에 남긴 동료들의 것(서버에 가지 않는다). ids 는 지금 명단의 사람들 — 빠진 사람의 것은 치운다. */
+  officeActsSeen?: (ids: string[], as: string) => Promise<Record<string, import('../shared/officeActs').OfficeActsPage>>;
   /** 사무실 벽의 화이트보드: 공유 폴더의 번호별 파일(1번 = 기존 공유 화이트보드 파일). 저장한 것이 없으면 null. */
   officeBoardRead: (board: number) => Promise<unknown | null>;
   officeBoardWrite: (board: number, data: import('./whiteboard').WhiteboardData) => Promise<void>;

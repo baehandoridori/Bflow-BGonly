@@ -227,7 +227,7 @@ timed('서버의 신호는 무엇이 바뀌었는지만 화면에 준다', () =>
 
 timed('보내기: 이번 접속의 이름만 싣고 계정 id 는 싣지 않는다 · 앞과 같은 것과 어긋난 것은 보내지 않는다', () => {
   const app = open({ [name(1)]: hello('ann') });
-  assert.deepEqual(app.hello, { v: 1, u: 'me', x: 0, z: 0, d: 'D' });
+  assert.deepEqual(app.hello, { v: 1, u: 'me', x: 0, z: 0, d: 'D', m: 1 });
   app.live.send({ ...go(1.23456), u: 'me' });
   tick(OFFICE_LIVE.gather);
   assert.deepEqual(app.sent, [{ ...go(1.23), s: name(0) }]);
@@ -243,7 +243,7 @@ timed('붙기 전 · 내 이름이 프레즌스에 보이기 전 · 떨어진 �
   live.send(stand(1));
   live.enter(name(0));
   live.send(sit('sofa-1'));
-  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 1, z: 2, d: 'U', c: 'sofa-1' }, '마지막 자리로 올린다');
+  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 1, z: 2, d: 'U', c: 'sofa-1', m: 1 }, '마지막 자리로 올린다');
   live.send(go(2, [0, -1]));
   tick(5000);
   live.presence({ [name(1)]: [hello('ann')] });
@@ -257,7 +257,7 @@ timed('붙기 전 · 내 이름이 프레즌스에 보이기 전 · 떨어진 �
   tick(5000);
   assert.equal(sent.length, 1);
   live.enter(name(9));
-  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 3, z: 0, d: 'L' }, '걷던 중이면 가던 쪽을 보고 선 모습으로 올린다');
+  assert.deepEqual(live.hello(), { v: 1, u: 'me', x: 3, z: 0, d: 'L', m: 1 }, '걷던 중이면 가던 쪽을 보고 선 모습으로 올린다');
 });
 
 timed('새로 온 사람에게: 올려 둔 자리에서 움직인 사람만 0~0.6초 흩어 한 번 알린다', () => {

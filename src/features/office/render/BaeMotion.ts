@@ -7,12 +7,13 @@
  * 어항에 비친 모습(through)도 같은 재생기가 만든다: 사무실에서 마지막으로 그린 그 칸을 어항에서 보이는 방향으로 그린다.
  */
 import { OFFICE_CLIP, officePlayClip, officeRestClip } from '../domain/officeActs.ts';
-import { officeAnimation, officeAnimationFixedArt, OFFICE_ANIMATION_FPS } from '../domain/officeAnimation.ts';
-import type { OfficeAnimationSlot, OfficeAnimationStore } from '../domain/officeAnimation.ts';
+import { officeActsBoard } from '../domain/officeActsSync.ts';
+import { OfficeAnimationStore, officeAnimation, officeAnimationFixedArt, OFFICE_ANIMATION_FPS } from '../domain/officeAnimation.ts';
+import type { OfficeAnimationSlot } from '../domain/officeAnimation.ts';
 import type { OfficePerson } from './OfficeScene.ts';
-import { eyeStore, eyesPixels, officeEyesMark, officeEyesShift } from '../domain/eyeStore.ts';
+import { decodeOfficeEyes, eyeStore, eyesPixels, officeEyesMark, officeEyesShift } from '../domain/eyeStore.ts';
 import { OfficeMotionSender, unpackOfficeMotion, watchOfficeMotionDrawing } from '../domain/officeMotion.ts';
-import type { OfficeMotionProfile } from '../domain/officeMotion.ts';
+import type { OfficeMotionProfile, OfficeMotionShared } from '../domain/officeMotion.ts';
 import { OFFICE_FACINGS, deriveOfficeWalkFrame, officeArtShown } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
@@ -180,31 +181,40 @@ class Playback {
   }
 }
 
-/** 접속별로 그림을 한 번만 풀고 뒤따르는 동작 번호와 방향을 재생한다. */
+/** 눈도 동작도 켜지 않은 것(온 것에 한쪽만 있을 때 나머지 자리에 쓴다). */
+const NO_EYES = decodeOfficeEyes(null), NO_ACTS = new OfficeAnimationStore();
+/**
+ * 동료 한 사람의 재생. 실시간으로 온 눈 · 동작 번호 · 방향과, 계정에서 받은 액팅(step 의 acts — domain/officeActsPeers.ts)을 함께 쓴다.
+ * 액팅을 계정에서 받지 못한 사람(옛 앱 · 아직 못 올린 사람)은 실시간으로 온 묶음의 동작이다.
+ */
 export class BaePeerMotion extends Playback {
   // 동료의 그림은 바뀔 때 새 객체로 온다(render/officePeople.ts — 같은 객체면 같은 그림으로 본다).
   protected override readonly inPlace = false;
   private packed = '';
-  private profile?: OfficeMotionProfile;
+  private shared?: OfficeMotionShared;
+  private profile: OfficeMotionProfile | null = null;
   private gaze = 12;
   receive({ p, a, g }: OfficeMotionFrame) {
     this.gaze = g;
     if (p !== undefined && p !== this.packed) {
       this.packed = p;
-      this.profile = undefined;
-      if (p) void unpackOfficeMotion(p).then(profile => {
+      this.shared = undefined;
+      if (p) void unpackOfficeMotion(p).then(shared => {
         if (this.packed !== p) return;
-        this.profile = profile;
+        this.shared = shared;
         this.wake();
       }).catch(() => { if (this.packed === p) this.packed = ''; });
     }
-    if (a && this.packed) this.want(a);
+    if (a) this.want(a);
     this.wake();
   }
   private get look() { return { dx: (this.gaze % 5 - 2) / 2, dy: (Math.floor(this.gaze / 5) - 2) / 2 }; }
-  /** 이 장에 걸칠 그림(없으면 null). watched: 화면에 없는 사람도 재생한다(어항 너머로 보고 있다). */
-  step(person: OfficePerson, avatar: OfficeArt, state: OfficeMotionState, watched = false, reduce = false): OfficePixels | null {
-    if (!this.profile || !(person.mesh.visible || watched)) { this.reset(); return null; }
+  /** 이 장에 걸칠 그림(없으면 null). acts: 계정에서 받은 액팅. watched: 화면에 없는 사람도 재생한다(어항 너머로 보고 있다). */
+  step(person: OfficePerson, avatar: OfficeArt, state: OfficeMotionState, watched = false, reduce = false, acts: OfficeAnimationStore | null = null): OfficePixels | null {
+    const animation = acts ?? this.shared?.animation ?? null, eyes = this.shared?.eyes ?? NO_EYES;
+    // 재생할 것이 아직 없다. 그사이 온 동작 번호는 버리지 않는다 — 곧(1초 안에) 풀리면 그때 시작한다.
+    if (!(animation || this.shared) || !(person.mesh.visible || watched)) { if (this.now) this.reset(); return null; }
+    if (this.profile?.eyes !== eyes || this.profile.animation !== (animation ?? NO_ACTS)) this.profile = { eyes, animation: animation ?? NO_ACTS };
     const { dx, dy } = this.look;
     return this.draw(person, avatar, state, this.profile, dx, dy, reduce);
   }
@@ -219,6 +229,7 @@ export class BaeMotion extends Playback {
   private unsubscribe: () => void;
   private unwatchEye: () => void;
   private unwatchDrawing: () => void;
+  private unwatchNumbers: () => void;
   private sender?: OfficeMotionSender;
   private cursor: { x: number; y: number } | null = null;
   /** 어항에 비친 눈의 자리: 마우스가 움직였을 때만 새로 적는다(through). */
@@ -246,6 +257,10 @@ export class BaeMotion extends Playback {
     this.unsubscribe = officeAnimation.subscribe(() => { this.sender?.edited(); this.wake(); });
     // 동작 · 시선 탭이 열려 있는 동안은 바뀐 묶음을 보내지 않고 닫을 때 한 번 보낸다.
     this.unwatchDrawing = watchOfficeMotionDrawing((on) => this.sender?.hold(on));
+    // 계정에 올라간 액팅의 번호. 아직 맞추는 중이면 undefined 다.
+    const numbered = () => { const { note, numbers } = officeActsBoard.get(); this.sender?.numbered(note === 'checking' ? undefined : numbers); };
+    this.unwatchNumbers = officeActsBoard.subscribe(numbered);
+    numbered();
   }
   /** 얼굴(창의 자리)에서 마우스 쪽. 마우스를 모르면 앞을 본다. */
   private toward(face: { x: number; y: number } | null) {
@@ -265,11 +280,13 @@ export class BaeMotion extends Playback {
     const act = now.run?.once ? now.run.start + ':' + now.frame : '', { eyes } = this.glance;
     return { pixels, stir: act || eyes ? act + '|' + eyes : '' };
   }
-  audience(count: number, fresh: boolean) { this.sender?.audience(count, fresh); }
+  /** old: 액팅을 계정에서 받지 못하는 옛 앱이 함께 있다. */
+  audience(count: number, fresh: boolean, old = false) { this.sender?.audience(count, fresh, old); }
   dispose() {
     this.unsubscribe();
     this.unwatchEye();
     this.unwatchDrawing();
+    this.unwatchNumbers();
     this.stop();
     this.sender?.dispose();
     window.removeEventListener('pointermove', this.point, true);
