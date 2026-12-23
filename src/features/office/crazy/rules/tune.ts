@@ -7,7 +7,8 @@ import type { CrazyTune } from './types.ts';
 export const CRAZY_TUNE: CrazyTune = {
   fuse: 3, jet: 0.5, trap: 5, saved: 1.2, lost: 1.5, push: 0.3,
   walk: 3.6, slipper: 0.35, mh: 3.9, pirate: 6.4, trapped: 0.5,
-  itemChance: 0.45, poopStew: 2, poopCreep: 1.2, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
+  itemChance: 0.45, weights: [0, 19, 17, 8, 14, 5, 3, 5, 4, 1, 6, 5, 6, 3, 4], gifts: true, giftGap: 15, giftFrom: 0.2,
+  poopStew: 2, poopCreep: 1.2, poopGas: 4, poopFrom: 20, closeAt: 150, closeGap: 6, puffs: true, puffGap: 10,
 };
 
 export const CRAZY_FIXED = {
@@ -25,8 +26,8 @@ export const CRAZY_FIXED = {
   scatter: 5,
   /** 다시 나오기까지의 틱 · 나온 뒤 안 갇히는 틱 · 목숨이 하나 늘 때마다 조여 오는 때가 늦어지는 초. */
   back: 180, backSafe: 120, closeLate: 40,
-  /** 한 사람 몫의 아이템이 떨어지는 간격(틱). 여덟이면 2초에 하나꼴이다. */
-  gift: 960,
+  /** 떨어지는 아이템이 그 사람에게서 떨어져 있는 칸(가장 가깝게 · 가장 멀게). */
+  giftNear: 2, giftFar: 6,
   /** 풍선 키를 기억하는 틱. */
   want: 8,
   /** 벨트가 한 칸을 실어 가는 틱 · 차인 풍선이 한 칸을 구르는 틱 · 변기에 놓인 풍선이 내려가기까지의 틱 · 보물칸이 다시 차기까지의 틱. */
@@ -60,17 +61,24 @@ export const CRAZY_BOSS: readonly { leap: number; rest: number; cross: number; e
   { leap: 68, rest: 110, cross: 50, each: 26, hops: 1 },
 ];
 
-/** 어떤 아이템이 얼마나 자주 나오는지. 번호는 types.ts 의 ITEM 이다. */
-export const CRAZY_ITEM_WEIGHTS: readonly number[] = [0, 26, 24, 11, 19, 7, 4, 7, 6, 2, 8, 7, 9, 5, 6];
+/** 한 아이템의 몫으로 정할 수 있는 가장 큰 수. 처음 값은 더하면 100 이라 그대로 % 다. */
+export const CRAZY_WEIGHT_MAX = 40;
+/** 아이템이 나온다면 그것일 확률(0~1). */
+export function itemShare(weights: readonly number[], item: number): number {
+  const sum = weights.reduce((all, w) => all + w, 0);
+  return sum > 0 ? weights[item] / sum : 0;
+}
 
 /** 판의 빠르기: 느긋 · 보통 · 미친. */
 export const CRAZY_PACES: readonly number[] = [0.8, 1, 1.5];
 
 export type CrazyTuneKey = keyof CrazyTune;
+/** 막대 하나로 바꾸는 값. 켜고 끄는 것과 아이템마다의 몫은 따로 보인다. */
+export type CrazyKnob = Exclude<CrazyTuneKey, 'puffs' | 'gifts' | 'weights'>;
 export interface CrazyTuneRange { label: string; unit: string; min: number; max: number; step: number }
 
-/** 조절판의 막대. 차례대로 보인다. puffs 는 켜고 끄는 단추라 여기 없다. */
-export const CRAZY_TUNE_RANGES: Readonly<Record<Exclude<CrazyTuneKey, 'puffs'>, CrazyTuneRange>> = {
+/** 조절판의 막대. 차례대로 보인다. */
+export const CRAZY_TUNE_RANGES: Readonly<Record<CrazyKnob, CrazyTuneRange>> = {
   fuse: { label: '풍선이 터지기까지', unit: '초', min: 1, max: 6, step: 0.1 },
   jet: { label: '줄기가 남는 시간', unit: '초', min: 0.2, max: 2, step: 0.1 },
   trap: { label: '갇혀 있는 시간', unit: '초', min: 1, max: 15, step: 0.5 },
@@ -78,7 +86,9 @@ export const CRAZY_TUNE_RANGES: Readonly<Record<Exclude<CrazyTuneKey, 'puffs'>, 
   slipper: { label: '슬리퍼 하나의 효과', unit: '칸/초', min: 0, max: 1.5, step: 0.05 },
   mh: { label: '명훈카와 속도', unit: '칸/초', min: 2, max: 12, step: 0.05 },
   pirate: { label: '해적 명훈카와 속도', unit: '칸/초', min: 2, max: 14, step: 0.1 },
-  itemChance: { label: '아이템이 나올 확률', unit: '%', min: 0, max: 1, step: 0.05 },
+  itemChance: { label: '상자에서 아이템이 나올 확률', unit: '%', min: 0, max: 1, step: 0.05 },
+  giftGap: { label: '떨어지는 간격', unit: '초', min: 3, max: 60, step: 1 },
+  giftFrom: { label: '상자가 이만큼 남으면 시작', unit: '%', min: 0, max: 1, step: 0.05 },
   poopStew: { label: '응가가 부글거리는 시간', unit: '초', min: 0, max: 6, step: 0.25 },
   poopCreep: { label: '응가 냄새가 번지는 시간', unit: '초', min: 0, max: 5, step: 0.1 },
   poopGas: { label: '응가 냄새가 남는 시간', unit: '초', min: 0.5, max: 12, step: 0.5 },
@@ -97,10 +107,12 @@ export function readCrazyTune(value: unknown): CrazyTune {
   const out: CrazyTune = { ...CRAZY_TUNE };
   if (typeof value !== 'object' || value === null) return out;
   const saved = value as Record<string, unknown>;
-  for (const [key, range] of Object.entries(CRAZY_TUNE_RANGES) as [Exclude<CrazyTuneKey, 'puffs'>, CrazyTuneRange][]) {
+  for (const [key, range] of Object.entries(CRAZY_TUNE_RANGES) as [CrazyKnob, CrazyTuneRange][]) {
     const n = saved[key];
     if (typeof n === 'number' && n >= range.min && n <= range.max) out[key] = n;
   }
-  if (typeof saved.puffs === 'boolean') out.puffs = saved.puffs;
+  for (const key of ['puffs', 'gifts'] as const) { const on = saved[key]; if (typeof on === 'boolean') out[key] = on; }
+  const mine: readonly unknown[] = Array.isArray(saved.weights) ? saved.weights : [];
+  out.weights = CRAZY_TUNE.weights.map((w, item) => { const n = mine[item]; return item > 0 && Number.isInteger(n) && (n as number) >= 0 && (n as number) <= CRAZY_WEIGHT_MAX ? n as number : w; });
   return out;
 }

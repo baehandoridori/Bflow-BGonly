@@ -146,6 +146,20 @@ test('한 사람의 말은 겹쳐 뜨지 않는다: 새 말이 앞말을 밀어�
   assert.deepEqual(fx.spoken(21).filter((word) => word.seat === 1).map((word) => word.y), [80, 69]);
 });
 
+test('머리 위의 말은 그 사람을 따라다닌다: 주운 자리에 남아 바닥에 놓인 아이템처럼 보이지 않는다', () => {
+  const fx = new CrazyFx(), told = () => fx.spoken(12).map(({ seat, x, y }) => [seat, x, y]);
+  fx.say(10, 1, 100, 80, '풍선 +1', '#fff', 'potato');
+  fx.say(10, 2, 300, 40, '켁!');
+  fx.follow(1, 140, 60, 95);
+  assert.deepEqual(told(), [[1, 140, 60], [2, 300, 40]]);
+  assert.deepEqual(fx.spoken(12).map(({ icon }) => icon), ['potato', undefined]);
+  // 그림이 있는 말은 키가 커서 그만큼 더 비켜 쌓이고, 쌓인 채로 따라다닌다.
+  fx.say(10, 1, 140, 60, '살았다!');
+  assert.deepEqual(told(), [[1, 140, 60], [2, 300, 40], [1, 140, 44]]);
+  fx.follow(1, 150, 70, 105);
+  assert.deepEqual(told(), [[1, 150, 70], [2, 300, 40], [1, 150, 54]]);
+});
+
 const lay = (match: CrazyMatch, x: number, z: number, more: { roll?: CrazyDir; at?: number } = {}) => {
   const b = { id: match.nextId++, owner: 1, x, z, from: match.tick, at: match.tick + (more.at ?? 900), reach: 1, pass: 0, roll: more.roll ?? 0 as CrazyDir, hop: match.tick + (more.roll ? 4 : 20) };
   match.balloons.push(b);

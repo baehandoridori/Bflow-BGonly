@@ -7,8 +7,11 @@ import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { changeCrazyRoom, crazyBlocked, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk } from '../src/features/office/crazy/crazyRoom.ts';
+import { memberKey } from '../src/features/office/club/clubWire.ts';
+import { changeCrazyRoom, crazyBlocked, crazyCompany, crazyEntry, crazyGoal, crazyHire, crazyNext, crazyReady, crazyRoom, crazyTalk, crazyUnplug } from '../src/features/office/crazy/crazyRoom.ts';
 import type { CrazyRoom, CrazyRoomAction } from '../src/features/office/crazy/crazyRoom.ts';
+import type { CrazyAd } from '../src/features/office/crazy/online/crazyRooms.ts';
+import type { CrazyRoomLive } from '../src/features/office/crazy/ui/CrazyRoom.tsx';
 import { CRAZY_PREFS } from '../src/features/office/crazy/crazyPrefs.ts';
 import { CRAZY_HUES, CRAZY_STYLES, CRAZY_TOOTS, readCrazyStyles } from '../src/features/office/crazy/crazyStyles.ts';
 import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
@@ -17,6 +20,7 @@ import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import type { CrazyGoal } from '../src/features/office/crazy/rules/types.ts';
 import { OFFICE_DEFAULT_PALETTES, officeArtFromPalette } from '../src/features/office/domain/officeSprite.ts';
 import { canPlayCrazyArcade } from '../src/features/playground/featureFlag.ts';
+import { CALM, Internet, gather, kick } from './helpers/crazyOnline.ts';
 
 const open = (max = 8, quick = false) => crazyRoom({ title: '점심 내기', max, quick }, '한솔');
 const after = (room: CrazyRoom, ...actions: CrazyRoomAction[]) => actions.reduce(changeCrazyRoom, room);
@@ -240,6 +244,20 @@ test('채팅: 빈 말은 남지 않고, 긴 말은 자르고, 최근 것만 남�
   for (const kind of ['hello', 'reply', 'after'] as const) for (const pick of [0, 0.5, 0.999]) assert.ok(crazyTalk(kind, pick).length > 1);
 });
 
+test('인터넷 방을 이 PC 안의 방으로 바꾸면 인터넷으로 온 사람만 빠지고, 나만 남았으면 연습 상대가 온다', () => {
+  const alone = crazyRoom({ title: '점심 내기', max: 4, quick: false }, '한솔', [{ hue: 3, toot: 2 }, { hue: 4, toot: 0 }], 0);
+  assert.equal(alone.seats.filter(Boolean).length, 1, '인터넷 방은 연습 상대 없이 연다');
+  const shared = after({ ...alone, seats: alone.seats.map((seat) => seat && { ...seat, who: 'pc1', user: 'me', ready: true, wins: 2 }) }, { type: 'join', who: 'pc2', user: 'bob', name: '밥', kit: 'mask', style: { hue: 1, toot: 1 } }, { type: 'map', map: 'camp' });
+  const more = { ...shared, host: 'pc1', rev: 9, games: 3, playing: true, acts: {} }, plain = crazyUnplug(more, { hue: 4, toot: 0 });
+  assert.deepEqual(Object.keys(plain).sort(), Object.keys(alone).sort(), '인터넷 방의 칸이 남지 않는다');
+  assert.deepEqual([plain.title, plain.map, plain.seats.filter(Boolean).length], ['점심 내기', 'camp', 1]);
+  assert.deepEqual(plain.seats[0], { ...alone.seats[0], wins: 2 });
+  const company = crazyCompany(plain);
+  assert.deepEqual(company.seats.map((seat) => seat?.kind ?? '-').join(' '), 'me bot bot bot - - - -');
+  assert.equal(crazyBlocked(company), null);
+  assert.equal(crazyCompany(company), company, '이미 누가 있으면 그대로다');
+});
+
 // ── 화면 ────────────────────────────────────────────────────────────────────
 
 const bundle = await build({
@@ -249,6 +267,7 @@ const bundle = await build({
       export { CrazyGame } from './src/features/office/crazy/ui/CrazyGame';
       export { CrazyPlay } from './src/features/office/crazy/ui/CrazyPlay';
       export { CrazyResult } from './src/features/office/crazy/ui/CrazyResult';
+      export { CrazyRoomScreen } from './src/features/office/crazy/ui/CrazyRoom';
     `, resolveDir: process.cwd(), loader: 'tsx',
   },
   bundle: true, platform: 'node', format: 'cjs', write: false, jsx: 'automatic', packages: 'external', loader: { '.css': 'empty' }, alias: { '@': './src' },
@@ -258,9 +277,10 @@ const ui = { exports: {} as {
   CrazyGame: typeof import('../src/features/office/crazy/ui/CrazyGame.tsx').CrazyGame;
   CrazyPlay: typeof import('../src/features/office/crazy/ui/CrazyPlay.tsx').CrazyPlay;
   CrazyResult: typeof import('../src/features/office/crazy/ui/CrazyResult.tsx').CrazyResult;
+  CrazyRoomScreen: typeof import('../src/features/office/crazy/ui/CrazyRoom.tsx').CrazyRoomScreen;
 } };
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), ui, ui.exports);
-const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult } = ui.exports;
+const { ClubLobby, CrazyGame, CrazyPlay, CrazyResult, CrazyRoomScreen } = ui.exports;
 const noop = () => {};
 
 test('로비의 칸은 게임방에 들어온 사람이면 누구에게나 보인다. 닫아 두면 로비는 예전 그대로다', () => {
@@ -272,6 +292,65 @@ test('로비의 칸은 게임방에 들어온 사람이면 누구에게나 보�
   assert.equal(withTile.replace(/<button[^>]*aria-label="미친놈들 아케이드".*?<\/button>/, ''), plain);
   const host = readFileSync('src/features/office/club/ClubHost.tsx', 'utf8');
   assert.match(host, /crazy=\{canPlayCrazyArcade\(\)\?/);
+});
+
+test('로비의 목록: 동료가 연 방이 다른 게임의 방과 함께 보이고, 들어갈 수 없으면 까닭이 보인다', () => {
+  const ad = (room: number, more: Partial<CrazyAd> = {}): CrazyAd => ({ room, host: 'bob', title: `방 ${room}`, count: 1, max: 4, playing: false, rules: 'x', crew: [], left: [], ...more });
+  const show = (crazies: CrazyAd[]) => renderToStaticMarkup(React.createElement(ClubLobby, { room: undefined, rooms: [], nick: '한솔', send: noop, close: noop, crazy: noop, crazies, nameOf: () => '밥', me: 'me' }));
+  const rows = (html: string) => [...html.matchAll(/class="cl-entry".*?<strong[^>]*>(.*?)<\/strong><span>(.*?)<\/span><\/div><small>(.*?)<\/small><button([^>]*)>(.*?)<\/button>/g)].map(([, title, who, count, attrs, word]) => [title, who, count, /aria-disabled/.test(attrs), word.replace(/<svg.*?<\/svg>/, '')]);
+  const html = show([ad(1, { count: 4 }), ad(2, { count: 3 }), ad(3, { playing: true, count: 2 }), ad(4, { playing: true, left: [memberKey('me')] })]);
+  assert.deepEqual(rows(html), [
+    ['방 2', '미친놈들 아케이드 · 밥 외 2명', '3/4명', false, '참가'], ['방 4', '미친놈들 아케이드 · 밥', '1/4명', false, '돌아가기'],
+    ['방 1', '미친놈들 아케이드 · 밥 외 3명', '4/4명', true, '정원 마감'], ['방 3', '미친놈들 아케이드 · 밥 외 1명', '2/4명', true, '하는 중'],
+  ]);
+  assert.match(html, /전체 <span>4<\/span>.*모집 중 <span>2<\/span>.*진행 중 <span>2<\/span>/);
+  assert.match(show([]), /아직 열린 방이 없어요/);
+});
+
+test('인터넷 방: 방장은 규칙을 고르고, 손님은 보기만 하며 제 자리의 것만 고른다. 판이 도는 중이면 돌아갈 수 있다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), room = after(crazyRoom({ title: '점심 내기', max: 4, quick: false }, '한솔', undefined, 0), { type: 'join', who: 'pc2', user: 'bob', name: '밥', kit: 'mask', style: { hue: 1, toot: 1 } });
+  const show = (more: Partial<CrazyRoomLive>, others = 1) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, {
+    room: others ? room : after(room, { type: 'leave', at: 1 }), live: { leading: true, host: 'pc1', others, playing: false, cut: false, opened: false, onBegin: noop, onPair: noop, ...more },
+    change: noop, artOf: () => art, air: null, back: false, prefs: CRAZY_PREFS, onPrefs: noop, onStart: () => true, onLeave: noop,
+  }));
+  const lead = show({}), guest = show({ leading: false, host: 'pc2' }), busy = show({ playing: true }), alone = show({}, 0);
+  const locked = (html: string) => [...html.matchAll(/<ul class="cz-maps".*?<\/ul>/gs)][0][0].match(/aria-disabled="true"/g)?.length ?? 0;
+  assert.deepEqual([locked(lead), locked(guest), locked(busy)], [0, Object.keys(CRAZY_MAPS).length, Object.keys(CRAZY_MAPS).length]);
+  assert.match(lead, /점심 내기 · 2\/4명/);
+  assert.match(lead, /자리 섞기/); assert.doesNotMatch(guest, /자리 섞기/);
+  assert.match(guest, /맵과 규칙은 방장만 바꿀 수 있어요\./);
+  assert.match(guest, /자리로 옮기기/); assert.doesNotMatch(guest, /연습 상대 부르기/);
+  assert.match(busy, /판으로 돌아가기/); assert.match(busy, /내 자리는 연습 상대가 잇고 있어요/);
+  // 한 키보드로 둘이 하기는 아무도 없을 때만 고를 수 있다.
+  assert.doesNotMatch(lead + guest, /옆 사람과 둘이/); assert.match(alone, /옆 사람과 둘이/);
+  assert.match(alone, /혼자서는 시작할 수 없어요/);
+  assert.match(show({ cut: true }), /인터넷이 잠깐 끊겼어요/);
+});
+
+test('인터넷 판의 화면: 멈춤 대신 메뉴이고 조절판이 없으며, 도는 판으로 돌아오면 준비를 거치지 않는다', () => {
+  const net = new Internet(CALM, 21), pcs = gather(net, 2), art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]);
+  kick(net, pcs, 21);
+  const { game } = pcs[1].party, { mode, map, goal, pace, tune, players } = game!.sync.sure;
+  const show = (cut = false) => renderToStaticMarkup(React.createElement(CrazyPlay, {
+    setup: { seed: 0, mode, map, goal, pace, tune, players: players.map(({ team, kit, spot }) => ({ team: team as 0 | 1, kit, spot })) }, looks: game!.people.map(({ name }) => ({ name, art })), mine: [game!.mine], air: null, known: new Set<number>(), skill: 1, onSkill: noop,
+    prefs: { ...CRAZY_PREFS, panel: true }, onPrefs: noop, online: { session: {} as never, game: game!, cut }, onLeave: noop, onDone: noop,
+  }));
+  const ready = show();
+  assert.match(ready, /aria-label="메뉴"/);
+  assert.doesNotMatch(ready, /조절판|멈춤|빨리 감기/);
+  assert.match(ready, /data-mine="true" title="p1"/);
+  assert.match(ready, /방귀가 조여 오기까지/);
+  assert.match(ready, /cz-keys/, '시작하기 전에는 키를 알려 준다');
+  net.run(4000);
+  assert.doesNotMatch(show(), /cz-keys/, '돌아온 판은 바로 이어진다');
+  assert.match(show(true), /인터넷이 잠깐 끊겼어요/);
+});
+
+test('남의 방에 들어가는 동안에는 기다리는 화면이 뜨고 그만둘 수 있다', () => {
+  const html = renderToStaticMarkup(React.createElement(CrazyGame, { order: { room: 7, host: 'bob', title: '밥의 방', count: 1, max: 4, playing: false, rules: 'x', crew: [], left: [] }, me: { name: '한솔', user: 'me' }, onExit: noop }));
+  assert.match(html, /밥의 방<\/b>방에 들어가고 있어요/);
+  assert.match(html, /그만두기/);
+  assert.doesNotMatch(html, /놀이판|방 채팅/);
 });
 
 test('방: 여덟 자리와 고르는 것 · 채팅 · 준비가 있고, 바로 시작이면 판이 열린다', () => {
@@ -349,12 +428,13 @@ test('재우기의 결과: 이기면 우리가 카드 위에 올라서고, 지�
   assert.deepEqual(standing(1), ['576x648']); // 96×108 도트를 여섯 배로
 });
 
-test('새 폴더의 글: 서버도 실시간 통로도 파일도 부르지 않고, 앱에서 쓰지 않기로 한 말이 없다', () => {
+test('새 폴더의 글: 통로는 crazySession.ts 하나로만 쓰고 서버도 파일도 부르지 않으며, 앱에서 쓰지 않기로 한 말이 없다', () => {
   const files = (readdirSync('src/features/office/crazy', { recursive: true }) as string[]).filter((name) => /\.(ts|tsx|css)$/.test(name));
   assert.ok(files.length > 25);
   for (const name of files) {
     const text = readFileSync(`src/features/office/crazy/${name}`, 'utf8');
-    assert.doesNotMatch(text, /electronAPI|supabase|(?<![a-z])fetch\(|WebSocket|liveblocks|officeLiveClient|sendDeed/i, name);
+    assert.doesNotMatch(text, /supabase|(?<![a-z])fetch\(|WebSocket|liveblocks|officeLiveClient|sendDeed/i, name);
+    if (!name.endsWith('crazySession.ts')) assert.doesNotMatch(text, /electronAPI/, name);
     // 주석은 빼고 본다.
     const shown = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     for (const word of ['치우기', '치웁니다', '치웠', '삭제', '없애기', '초기화', '모션', '이 브라우저', '다시 실행', '종료', 'font-style:italic']) assert.ok(!shown.includes(word), `${name}: ${word}`);

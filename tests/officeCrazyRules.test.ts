@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { blastArms } from '../src/features/office/crazy/rules/blast.ts';
 import { gasNow } from '../src/features/office/crazy/rules/gas.ts';
-import { CRAZY_ITEM_WEIGHTS } from '../src/features/office/crazy/rules/tune.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
 import { GAS, cellOf } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyItem, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, block, blockAt, item, itemAt, put, run, tap } from './helpers/crazyMatch.ts';
@@ -168,7 +168,7 @@ test('아이템을 주우면 누가 무엇을 주웠는지 알린다', () => {
 });
 
 test('확률이 0이면 아이템이 없고 1이면 늘 나오며, 탈것은 앞의 셋보다 드물다', () => {
-  const seen = CRAZY_ITEM_WEIGHTS.map(() => 0);
+  const seen = CRAZY_TUNE.weights.map(() => 0);
   for (let seed = 1; seed <= 300; seed++) {
     for (const chance of [0, 1]) {
       const match = arena(2, { seed });

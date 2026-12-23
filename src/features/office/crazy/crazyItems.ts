@@ -33,11 +33,11 @@ const LIST: readonly (readonly [item: number, info: CrazyItemInfo])[] = [
 
 export const CRAZY_ITEMS: ReadonlyMap<number, CrazyItemInfo> = new Map(LIST);
 
-/** 주웠을 때 머리 위에 뜨는 말. kit 은 주운 뒤의 비상용이다 — 약국 봉투는 무엇이 들어왔는지를 말한다. */
-export function pickWord(item: number, got: boolean, kit: CrazyKit): string {
-  const { word, full = word } = CRAZY_ITEMS.get(item)!;
-  if (!got) return full;
-  return item === ITEM.pharmacy ? (kit === 'mask' ? '마스크!' : '방향제!') : word;
+/** 주웠을 때 머리 위에 뜨는 것: 방금 먹은 그 아이템의 그림과 달라진 것. kit 은 주운 뒤의 비상용이다 — 약국 봉투는 그 안에 들어 있던 것을 보인다. */
+export function pickNote(item: number, got: boolean, kit: CrazyKit): { art: CrazyArtKey; word: string } {
+  const { art, word, full = word } = CRAZY_ITEMS.get(item)!;
+  if (got && item === ITEM.pharmacy) return kit === 'mask' ? { art: 'mask', word: '마스크!' } : { art: 'spray', word: '방향제!' };
+  return { art, word: got ? word : full };
 }
 
 /** 썩은 달걀의 골탕: 걸렸을 때의 말과 내 아이템 칸에 적을 말. */

@@ -601,6 +601,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('office-live:event', listener);
     return () => ipcRenderer.removeListener('office-live:event', listener);
   },
+  // '미친놈들 아케이드'의 인터넷 방(v1.182.0). 방 번호만 보낸다 — 채널의 이름은 메인이 짓는다(electron/crazyChannel.ts).
+  crazyLiveOpen: (room: number) => ipcRenderer.invoke('crazy-live:open', room, canonicalSessionEpoch),
+  crazyLiveSend: (note: unknown) => ipcRenderer.send('crazy-live:send', note, canonicalSessionEpoch),
+  crazyLiveClose: () => ipcRenderer.send('crazy-live:close'),
+  crazyLiveShare: () => ipcRenderer.invoke('crazy-live:share', canonicalSessionEpoch),
+  onCrazyLive: (callback: (event: import('../src/shared/crazyLive').CrazyLiveEvent) => void) => {
+    const listener = (_event: unknown, live: import('../src/shared/crazyLive').CrazyLiveEvent) => callback(live);
+    ipcRenderer.on('crazy-live:event', listener);
+    return () => ipcRenderer.removeListener('crazy-live:event', listener);
+  },
   // 사무실 새 창(v1.169.0): 지금 열려 있는지와, 열리고 닫힐 때(본 창이 사무실 자리에 안내를 띄운다).
   officeWindowOpen: () => ipcRenderer.invoke(OFFICE_WINDOW_GET) as Promise<boolean>,
   onOfficeWindowChanged: (callback: (open: boolean) => void) => {

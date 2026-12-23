@@ -320,8 +320,9 @@ test('방귀는 4분에 조여 오기 시작하고, 조여 와도 몸은 그대�
   assert.equal(body(match).length, 9);
 });
 
-test('목숨이 하나여도 상자가 동나면 아이템이 떨어진다', () => {
+test('재우는 판에서도 상자가 동나면 아이템이 떨어진다', () => {
   const match = den(4);
+  match.tune.gifts = true;
   assert.ok(run(match, 1000).some((e) => e.t === 'gift'));
 });
 

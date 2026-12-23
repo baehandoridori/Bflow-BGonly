@@ -34,6 +34,7 @@ import { registerOfficePhotoIpc } from './officePhoto';
 import { registerOfficeNotesIpc } from './officeNotesIpc';
 import { setOfficeNotesSessionTokenResolver } from './officeNotesStore';
 import { createOfficeLiveChannel, leaveOfficeWithWindow, registerOfficeLiveIpc, type OfficeLiveChannel } from './officeLiveChannel';
+import { createCrazyChannel, registerCrazyLiveIpc, type CrazyChannel } from './crazyChannel';
 import { OFFICE_REQUESTS, officeMayWrite, registerOfficeServerIpc, type OfficeServerHandle } from './officeServerIpc';
 import { setOfficeServerSessionTokenResolver } from './officeServerStore';
 import { createOfficeUsageStore } from './officeUsageFile';
@@ -173,8 +174,8 @@ let isQuitting = false;
 const officeWindows = createOfficeWindows<BrowserWindow>({
   main: () => mainWindow,
   tell: (open) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(OFFICE_WINDOW_CHANGED, open); },
-  gone: () => officeLive?.gone(),
-  handOver: () => officeLive?.watch(null),
+  gone: () => { officeLive?.gone(); crazyLive?.close(); },
+  handOver: () => { officeLive?.watch(null); crazyLive?.close(); },
 });
 let tray: Tray | null = null;
 let trayFailed = false;
@@ -910,7 +911,7 @@ function createWindow(): void {
   bindDeepLinkWindow(mainWindow);
   const officeWindow = mainWindow;
   // 본 창의 화면이 사라질 때 통로를 떼는 것은 본 창이 사무실 화면일 때만이다(사무실 새 창이 열려 있으면 그 창의 것이다).
-  leaveOfficeWithWindow(officeWindow, () => mainWindow === officeWindow && officeWindows.mainIsScreen(officeWindow), () => officeLive?.gone());
+  leaveOfficeWithWindow(officeWindow, () => mainWindow === officeWindow && officeWindows.mainIsScreen(officeWindow), () => { officeLive?.gone(); crazyLive?.close(); });
   if (process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
     mainWindow.webContents.openDevTools();
@@ -1528,6 +1529,8 @@ let editingPresence: EditingPresenceHandle | null = null;
 let officeServer: OfficeServerHandle | null = null;
 // 그 실시간 채널(사무실을 보고 있을 때만 붙는다).
 let officeLive: OfficeLiveChannel | null = null;
+// '미친놈들 아케이드'의 인터넷 방 채널(그 게임의 방에 있을 때만 붙는다).
+let crazyLive: CrazyChannel | null = null;
 let sceneWorkLinkCache: SupabaseSceneWorkLink[] = [];
 // 마지막 병합 프레즌스 스냅샷 — 새 렌더러/창이 마운트 시 replay로 현재 편집자를 즉시 반영.
 let lastPresenceSnapshot: PresenceSnapshotBundle = {};
@@ -2730,7 +2733,7 @@ officeServer = registerOfficeServerIpc({
   send: (access) => {
     for (const win of new Set([mainWindow, officeWindows.screen()])) if (win && !win.isDestroyed()) win.webContents.send('office-access:changed', access);
   },
-  onRoomChange: (now) => officeLive?.room(now),
+  onRoomChange: (now) => { officeLive?.room(now); crazyLive?.room(now); },
 });
 registerOfficePhotoIpc({
   ipc: ipcMain, getSessionOriginOrThrow,
@@ -2758,6 +2761,18 @@ officeLive = createOfficeLiveChannel({
 });
 registerOfficeLiveIpc({
   ipc: ipcMain, live: officeLive, getSessionOriginOrThrow,
+  fromScreen: (event) => officeWindows.isScreen(event),
+});
+// '미친놈들 아케이드'의 인터넷 방(electron/crazyChannel.ts). 채널도 하루 몫도 사무실 통로와 따로다.
+crazyLive = createCrazyChannel({
+  client: supabaseClient,
+  access: () => officeServer?.access() ?? null,
+  usage: officeUsage,
+  event: (event) => { const win = officeWindows.screen(); if (win) win.webContents.send('crazy-live:event', event); },
+  dev: !app.isPackaged,
+});
+registerCrazyLiveIpc({
+  ipc: ipcMain, live: crazyLive, getSessionOriginOrThrow,
   fromScreen: (event) => officeWindows.isScreen(event),
 });
 
@@ -3618,6 +3633,7 @@ function startSupabaseRealtime() {
         if (!win.isDestroyed()) win.webContents.send('supabase:status', status, metadata);
       }
       officeLive?.mainStatus(status); // 본 채널이 끊기면 사무실 채널이 먼저 빠진다
+      crazyLive?.mainStatus(status);
       rebuildTrayMenu();
     },
   });
@@ -5842,6 +5858,7 @@ app.on('before-quit', (e) => {
   try { compositingStatesRealtimeCleanup?.(); compositingStatesRealtimeCleanup = null; } catch { /* ignore */ }
   stopEditingPresenceService();
   officeLive?.dispose();
+  crazyLive?.dispose();
   teardownRealtime();
 
   // 위젯 위치 즉시 저장 (closed 이벤트보다 먼저 실행)

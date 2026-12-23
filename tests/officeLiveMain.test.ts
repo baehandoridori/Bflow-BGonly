@@ -826,12 +826,12 @@ inFolder('하루의 수: 1분에 한 번과 뗄 때만 적고, 앱을 다시 켜
   for (let x = 1; x <= 30; x++) { app.live.move(go(x), 4); await pass(1000); }
   assert.deepEqual(files(), {}, '보낼 때마다 적지 않는다');
   await pass(31_000);
-  assert.deepEqual(files(), { 'office-usage.me.json': { version: 1, day: '2026-12-14', sent: 30, received: 0, billed: 60, requests: 0, game: 0 } });
+  assert.deepEqual(files(), { 'office-usage.me.json': { version: 1, day: '2026-12-14', sent: 30, received: 0, billed: 60, requests: 0, game: 0, crazy: 0 } });
   app.live.move(go(31), 4);
   await pass(200);
   channel.hear('broadcast', 'office-scene-changed', {});
   app.live.gone();
-  assert.deepEqual(files()['office-usage.me.json'], { version: 1, day: '2026-12-14', sent: 31, received: 1, billed: 62, requests: 0, game: 0 }, '뗄 때 바로');
+  assert.deepEqual(files()['office-usage.me.json'], { version: 1, day: '2026-12-14', sent: 31, received: 1, billed: 62, requests: 0, game: 0, crazy: 0 }, '뗄 때 바로');
   const again = await open({ folder });
   assert.deepEqual([again.live.meter('me').sent, again.live.meter('me').billed, again.live.meter('me').on], [31, 62, false]);
   await pass(12 * 3_600_000);
@@ -852,12 +852,12 @@ inFolder('하루의 수: 요청 문이 같은 파일로 이어지고(기억 위�
   assert.equal(readdirSync(folder).length, 2, '임시 파일이 남지 않는다');
   for (const text of ['', '{"version":1', 'null', '[]', '{"version":2,"day":"2026-12-14","sent":1,"received":1,"billed":1,"requests":1}', '{"version":1,"day":"2026-12-14","sent":-1,"received":1,"billed":1,"requests":1}', '{"version":1,"day":"2026-12-14","sent":1}']) {
     writeFileSync(join(folder, 'office-usage.me.json'), text);
-    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 0, received: 0, billed: 0, requests: 0, game: 0 }, text);
+    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 0, received: 0, billed: 0, requests: 0, game: 0, crazy: 0 }, text);
   }
-  // 게임 몫(game, v1.170.0)은 없어도 되는 칸이다: 옛 파일은 0 으로, 어긋난 값은 그 칸만 0 으로 읽는다(걷기 몫은 그대로 이어진다).
+  // 게임 몫(game, v1.170.0)과 미친놈들 아케이드의 몫(crazy, v1.182.0)은 없어도 되는 칸이다: 옛 파일은 0 으로, 어긋난 값은 그 칸만 0 으로 읽는다(걷기 몫은 그대로 이어진다).
   for (const [game, read] of [[undefined, 0], [700, 700], [-1, 0], ['9', 0], [1.5, 0]] as const) {
-    writeFileSync(join(folder, 'office-usage.me.json'), JSON.stringify({ version: 1, day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, ...(game === undefined ? {} : { game }) }));
-    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, game: read }, String(game));
+    writeFileSync(join(folder, 'office-usage.me.json'), JSON.stringify({ version: 1, day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, ...(game === undefined ? {} : { game, crazy: game }) }));
+    assert.deepEqual({ ...createOfficeUsageStore(folder).of('me') }, { day: '2026-12-14', sent: 3, received: 4, billed: 5, requests: 6, game: read, crazy: read }, String(game));
   }
   assert.equal(officeUsageFileName('배한솔/..'), `office-usage.=${Buffer.from('배한솔/..').toString('hex')}.json`);
   // 하루를 다 쓴 채 껐다 켜도 막혀 있다
@@ -891,16 +891,16 @@ timed('하루의 수: 적지 못해도 던지지 않고 다음에 다시 적는�
 test('배선: 본 채널의 상태와 프레즌스, 출입의 바뀜, 창과 앱의 끝이 모두 이어져 있다', () => {
   const main = read('electron/main.ts'), realtime = read('electron/realtime.ts');
   assert.match(main, /\.\.\.officeUsage\.gate\(\(\) => getSessionOriginOrThrow\(\)\.userId\),/);
-  assert.match(main, /onRoomChange: \(now\) => officeLive\?\.room\(now\),/);
+  assert.match(main, /onRoomChange: \(now\) => \{ officeLive\?\.room\(now\); crazyLive\?\.room\(now\); \},/);
   assert.match(main, /access: \(\) => officeServer\?\.access\(\) \?\? null,\n {2}refresh: async \(\) => officeServer\?\.refresh\(\) \?\? false,/);
   assert.match(main, /dev: !app\.isPackaged,/);
   // 사무실 화면의 맨 위 프레임만 — 사무실 새 창(v1.169.0)이 열려 있으면 그 창, 아니면 본 창(electron/officeWindow.ts)
   assert.match(main, /fromScreen: \(event\) => officeWindows\.isScreen\(event\),/);
   assert.match(read('electron/officeWindow.ts'), /sender === win\.webContents && senderFrame === sender\.mainFrame/);
-  assert.match(main, /bindDeepLinkWindow\(mainWindow\);\n {2}const officeWindow = mainWindow;\n(?: {2}\/\/[^\n]*\n)? {2}leaveOfficeWithWindow\(officeWindow, \(\) => mainWindow === officeWindow && officeWindows\.mainIsScreen\(officeWindow\), \(\) => officeLive\?\.gone\(\)\);/);
+  assert.match(main, /bindDeepLinkWindow\(mainWindow\);\n {2}const officeWindow = mainWindow;\n(?: {2}\/\/[^\n]*\n)? {2}leaveOfficeWithWindow\(officeWindow, \(\) => mainWindow === officeWindow && officeWindows\.mainIsScreen\(officeWindow\), \(\) => \{ officeLive\?\.gone\(\); crazyLive\?\.close\(\); \}\);/);
   assert.match(main, /onPresenceSync: \(state\) => \{[\s\S]{0,200}officeLive\?\.mainPresence\(state\);\n {4}\},/);
   assert.match(main, /onStatusChange: \(status, metadata\) => \{[\s\S]{0,900}officeLive\?\.mainStatus\(status\);/);
-  assert.match(main, /officeLive\?\.dispose\(\);\n {2}teardownRealtime\(\);/, '본 채널을 내리기 전에');
+  assert.match(main, /officeLive\?\.dispose\(\);\n {2}crazyLive\?\.dispose\(\);\n {2}teardownRealtime\(\);/, '본 채널을 내리기 전에');
   assert.doesNotMatch(main, /B1:/);
   assert.match(realtime, /function attemptTrackPresence\(\): void \{\n[^\n]*\n {2}notePresenceCall\(\);[^\n]*\n {2}channel\.track\(/);
 });

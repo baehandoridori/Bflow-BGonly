@@ -2,8 +2,8 @@
  * 미친놈들 아케이드 — 판의 모양. 규칙(rules/) · 연습 상대(bots/) · 화면(render/ · ui/)이 모두 이 모양 하나를 본다.
  *
  * 판(CrazyMatch)은 JSON 으로 그대로 오갈 수 있는 값만 가진다. 시각은 모두 틱(1/60초)이고, 자리는 칸의 가운데가 정수다
- * (가로 0~w-1, 세로 0~h-1). 화면 · 시계 · 밖의 무작위를 모르므로 같은 씨앗과 같은 입력이면 언제나 같은 판이 된다 — 나중에 인터넷으로
- * 같이 하게 되면 이 성질 위에 얹는다(설계 §9).
+ * (가로 0~w-1, 세로 0~h-1). 화면 · 시계 · 밖의 무작위를 모르므로 같은 씨앗과 같은 입력이면 언제나 같은 판이 된다 — 인터넷으로 같이
+ * 하는 판(online/)이 누른 키만 나누고 PC 마다 같은 판을 돌리는 것이 이 성질 덕분이다(설계 §9).
  */
 
 /**
@@ -19,6 +19,13 @@ export interface CrazySize { w: number; h: number }
 export const CRAZY_TPS = 60;
 export const cellOf = (x: number, z: number): number => x + z * CRAZY_W;
 export const inCrazy = (x: number, z: number): boolean => x >= 0 && z >= 0 && x < CRAZY_W && z < CRAZY_H;
+/**
+ * 두 자리 사이 거리의 제곱. 규칙에서는 거듭제곱을 쓰지 않는다 — 엔진마다 끝자리가 다를 수 있는 셈이라, PC 마다 똑같은 판을
+ * 돌려야 하는 인터넷 판(online/)이 갈릴 수 있다. 곱하기는 어디에서나 같다.
+ */
+export const farOf = (dx: number, dz: number): number => dx * dx + dz * dz;
+/** 칸에서 그 자리까지 거리의 제곱. */
+export const cellFar = (cell: number, x: number, z: number): number => farOf((cell % CRAZY_W) - x, Math.floor(cell / CRAZY_W) - z);
 
 /** 방향: 없음 · 위 · 아래 · 왼쪽 · 오른쪽. */
 export type CrazyDir = 0 | 1 | 2 | 3 | 4;
@@ -75,7 +82,13 @@ export interface CrazyTune {
   mh: number;
   pirate: number;
   trapped: number;
+  /** 상자에서 아이템이 나올 확률(0~1)과, 나온다면 무엇일지의 몫. 몫의 번호는 ITEM 이고 0번은 쓰지 않는다. */
   itemChance: number;
+  weights: readonly number[];
+  /** 상자가 처음의 giftFrom(0~1)만큼만 남으면 giftGap 초마다 빈 칸에 아이템이 떨어진다. gifts 는 켜고 끄는 것이다. */
+  gifts: boolean;
+  giftGap: number;
+  giftFrom: number;
   /** 응가: 떨어진 뒤 냄새가 나기까지 부글거리는 시간 · 가운데부터 끝까지 번지는 시간 · 나기 시작한 뒤로 머무는 시간. */
   poopStew: number;
   poopCreep: number;
@@ -327,7 +340,8 @@ export type CrazyEvent =
   | { t: 'flush'; seat: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'gulp'; id: number; x: number; z: number; toX: number; toZ: number }
   | { t: 'treasure'; x: number; z: number }
-  | { t: 'gift'; x: number; z: number }
+  /** 빈 칸에 한 차례 떨어졌다. */
+  | { t: 'gift'; cells: number[] }
   | { t: 'kick'; seat: number; id: number; x: number; z: number; dir: CrazyDir }
   | { t: 'lob'; seat: number; id: number; fromX: number; fromZ: number; x: number; z: number }
   | { t: 'land'; seat: number; id: number; x: number; z: number }

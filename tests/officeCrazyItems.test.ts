@@ -1,10 +1,11 @@
 /** 미친놈들 아케이드 — 아이템 여덟: 안전화 · 고무장갑 · 청양고추 · 콜라 · 썩은 달걀 · 바나나 껍질 · 약국 봉투 · 소리 없는 방귀. 손에 드는 것과 흩어지는 것도 본다. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pickWord } from '../src/features/office/crazy/crazyItems.ts';
+import { CRAZY_ITEMS, pickNote } from '../src/features/office/crazy/crazyItems.ts';
 import { seesBalloon } from '../src/features/office/crazy/rules/hide.ts';
+import { drawItem } from '../src/features/office/crazy/rules/items.ts';
 import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
-import { CRAZY_FIXED, CRAZY_ITEM_WEIGHTS } from '../src/features/office/crazy/rules/tune.ts';
+import { CRAZY_FIXED, CRAZY_TUNE, itemShare } from '../src/features/office/crazy/rules/tune.ts';
 import { CURSE, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyBalloon, CrazyEvent, CrazyKit, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { speedOf } from '../src/features/office/crazy/rules/walk.ts';
@@ -62,12 +63,27 @@ test('지면 몸에 밴 것과 손에 든 것만 흩어진다 — 탈것 · 콜�
   assert.deepEqual(scatter.cells.map((cell) => match.items[cell]).sort((a, b) => a - b), [ITEM.boot, ITEM.banana]);
 });
 
-test('아이템은 열네 가지가 모두 나오고, 청양고추가 가장 드물다', () => {
-  assert.equal(CRAZY_ITEM_WEIGHTS.length, 15);
-  const weights = CRAZY_ITEM_WEIGHTS.slice(1);
-  assert.ok(weights.every((w) => w > 0));
-  assert.equal(weights.indexOf(Math.min(...weights)) + 1, ITEM.chili);
-  assert.equal(weights.filter((w) => w === Math.min(...weights)).length, 1);
+test('아이템은 열네 가지가 모두 나오고 청양고추가 가장 드물다. 처음 몫은 더하면 100이라 그대로 %다', () => {
+  assert.equal(CRAZY_TUNE.weights.length, 15);
+  const weights = CRAZY_TUNE.weights.slice(1), least = Math.min(...weights);
+  assert.ok(least > 0);
+  assert.deepEqual(weights.flatMap((w, i) => (w === least ? [i + 1] : [])), [ITEM.chili]);
+  assert.equal(weights.reduce((sum, w) => sum + w, 0), 100);
+  for (const item of CRAZY_ITEMS.keys()) assert.ok(near(itemShare(CRAZY_TUNE.weights, item), CRAZY_TUNE.weights[item] / 100));
+});
+
+test('조절판에서 정한 몫대로 나온다: 0 이면 나오지 않고, 하나를 올리면 나머지가 그만큼 줄며, 모두 0 이면 빈손이다', () => {
+  const draw = (weights: readonly number[]) => {
+    const match = arena(2), count = weights.map(() => 0);
+    match.tune.weights = weights;
+    for (let i = 0; i < 6000; i++) count[drawItem(match)]++;
+    return count.map((n) => n / 6000);
+  };
+  const mine = CRAZY_TUNE.weights.map((w, item) => (item === ITEM.beaker ? 0 : item === ITEM.banana ? 40 : w)), seen = draw(mine);
+  mine.forEach((_, item) => assert.ok(near(seen[item], itemShare(mine, item), 0.02), `${item}: ${seen[item]}`));
+  assert.equal(seen[ITEM.beaker], 0);
+  assert.ok(itemShare(mine, ITEM.potato) < itemShare(CRAZY_TUNE.weights, ITEM.potato));
+  assert.deepEqual([draw(mine.map(() => 0))[ITEM.none], itemShare(mine.map(() => 0), ITEM.potato)], [1, 0]);
 });
 
 // ── 안전화 ────────────────────────────────────────────────────────────────────
@@ -210,8 +226,15 @@ test('주워도 얻는 것이 없으면(가득 찬 손 · 있는 비상용 · �
   assert.deepEqual(got('none', beaker, chili, beaker, chili, boot, boot, slipper), [true, true, false, false, true, false, true]);
   assert.deepEqual(got('none', mh, mh, pirate, mh, pirate), [true, false, true, false, false]);
   assert.deepEqual(got('none', cola, cola, hush, hush, egg, egg), [true, true, true, true, true, true]);
-  assert.deepEqual([pickWord(poop, true, 'none'), pickWord(pharmacy, true, 'mask'), pickWord(pharmacy, true, 'spray')], ['응가 +1', '마스크!', '방향제!']);
-  assert.deepEqual([pickWord(poop, false, 'none'), pickWord(pharmacy, false, 'sande'), pickWord(beaker, false, 'none'), pickWord(mh, false, 'none')], ['손이 가득!', '이미 있어요', '이미 최대!', '이미 탔어요']);
+  assert.deepEqual([pickNote(poop, false, 'none'), pickNote(pharmacy, false, 'sande'), pickNote(beaker, false, 'none'), pickNote(mh, false, 'none')].map(({ word }) => word), ['손이 가득!', '이미 있어요', '이미 최대!', '이미 탔어요']);
+});
+
+test('머리 위에 뜨는 그림은 방금 먹은 바로 그 아이템이다. 약국 봉투만 그 안에 들어 있던 것을 보인다', () => {
+  for (const [item, { art, word }] of CRAZY_ITEMS) {
+    assert.equal(pickNote(item, false, 'sande').art, art);
+    if (item !== ITEM.pharmacy) assert.deepEqual(pickNote(item, true, 'none'), { art, word });
+  }
+  assert.deepEqual([pickNote(ITEM.pharmacy, true, 'mask'), pickNote(ITEM.pharmacy, true, 'spray')], [{ art: 'mask', word: '마스크!' }, { art: 'spray', word: '방향제!' }]);
 });
 
 // ── 썩은 달걀 ─────────────────────────────────────────────────────────────────

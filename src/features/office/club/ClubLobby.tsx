@@ -3,6 +3,8 @@ import type { CSSProperties } from 'react';
 import { Bot, Check, ChevronDown, Crown, DoorOpen, Eye, Footprints, Gamepad2, LogIn, Play, Plus, UserRound, UsersRound, Wind, X } from 'lucide-react';
 import { CLUB_LIMIT, clientId, freezeTricks, gameNotes, games, hunterLegacyNote, leaveWord, practicePlayers, seatColors, minPlayers, tricksLegacyNote } from './rooms';
 import type { ClubGame, ClubRoom, HunterPick, RoomCommand } from './rooms';
+import { CRAZY_NAME as CRAZY, crazyOpen } from '../crazy/online/crazyRooms';
+import type { CrazyAd } from '../crazy/online/crazyRooms';
 import { GameMini } from './GameMini';
 import './lobby.css';
 
@@ -25,12 +27,16 @@ interface Props {
   /** 대기실을 접고 사무실을 돌아다니며 기다린다(파티 구함 — v1.170.0). */
   fold?: () => void;
   /**
-   * 미친놈들 아케이드(시험판)를 연다. 주지 않으면 칸이 보이지 않고 로비는 예전 그대로다. 서버도 방 목록도 쓰지 않는 게임이라 games 에 넣지
-   * 않고 따로 고른다(전용 방은 crazy/ui/CrazyGame.tsx).
+   * 미친놈들 아케이드의 방을 만들거나(제목 · 정원) 열린 방에 들어간다(CrazyAd). 주지 않으면 칸이 보이지 않고 로비는 예전 그대로다. 방도 통로도 이
+   * 로비의 다른 게임과 따로라 games 에 넣지 않고 따로 고른다(전용 방은 crazy/ui/CrazyGame.tsx).
    */
-  crazy?: (order: { title: string; max: number; quick: boolean }) => void;
+  crazy?: (order: { title: string; max: number; quick: boolean } | CrazyAd) => void;
+  /** 동료들이 열어 둔 미친놈들 아케이드의 방. */
+  crazies?: readonly CrazyAd[];
+  /** 그 방의 방장 이름을 찾는다 · 내 계정(하던 판으로 돌아갈 수 있는지 볼 때 쓴다). */
+  nameOf?: (user: string) => string;
+  me?: string;
 }
-const CRAZY = '미친놈들 아케이드';
 /** 술래 고르기의 칸: 방장(나) · 무작위 · 참가자 한 사람. 옛 앱이 낀 방은 방장으로 묶고 까닭을 보인다(끄지 않고 aria-disabled). */
 function HunterPicker({ room, value, set, legacy }: { room: ClubRoom; value: HunterPick; set: (pick: HunterPick) => void; legacy: readonly string[] }) {
   const locked = legacy.length > 0;
@@ -53,13 +59,35 @@ const filters = {all:'전체',waiting:'모집 중',play:'진행 중'} as const;
 const isFull = (room: ClubRoom) => room.phase === 'waiting'
   ? room.players.length >= room.max : room.spectators.length >= 36;
 
-function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
+const NO_CRAZIES: readonly CrazyAd[] = [];
+const nobody = () => '동료';
+/** 미친놈들 아케이드의 방 한 줄. 도는 판에는 들어가지 못하고, 판에 내 자리가 남아 있으면 돌아갈 수 있다. */
+function CrazyEntry({ad,owner,mine,enter}:{ad:CrazyAd;owner:string;mine:boolean;enter:()=>void}) {
+  return <div className="cl-entry" role="group" aria-label={ad.title} data-playing={ad.playing}>
+    <div className="cl-game"><Wind size={19} strokeWidth={1.6} aria-hidden="true"/></div>
+    <div className="cl-text">
+      <strong title={ad.title}>{ad.title}</strong>
+      <span>{CRAZY} · {owner}{ad.count>1 && ' 외 '+(ad.count-1)+'명'}</span>
+    </div>
+    <small>{ad.count+'/'+ad.max+'명'}</small>
+    <button type="button" className="cl-join" aria-disabled={!mine||undefined} title={ad.playing&&!mine?'판이 끝나면 들어갈 수 있어요':undefined}
+      onClick={()=>{if(mine)enter()}}>
+      {ad.playing ? (mine?<><LogIn size={14}/>돌아가기</>:'하는 중') : mine ? <><LogIn size={14}/>참가</> : '정원 마감'}
+    </button>
+  </div>;
+}
+
+function RoomList({rooms,send,crazy,crazies=NO_CRAZIES,nameOf=nobody,me=''}:Pick<Props,'rooms'|'send'|'crazy'|'crazies'|'nameOf'|'me'>) {
   const [filter,setFilter] = useState<Filter>('all');
   const waiting = rooms.filter(r=>r.phase==='waiting').sort((a,b)=>
     Number(isFull(a))-Number(isFull(b)) || b.updated-a.updated);
   // 턴마다 목록이 움직이지 않게 시작 시각 순으로 정렬한다. 얼음땡은 진행 도중 입장할 수 없다.
   const play = rooms.filter(r=>r.phase==='play' && r.game!=='freeze').sort((a,b)=>b.started-a.started);
   const lists = { all:[...waiting,...play], waiting, play };
+  const ads = { all:crazies, waiting:crazies.filter(ad=>!ad.playing), play:crazies.filter(ad=>ad.playing) };
+  // 들어갈 수 있는 방은 위에, 꽉 찼거나 하는 중인 방은 아래에 둔다.
+  const crazyRows=(open:boolean)=>crazy&&ads[filter].filter(ad=>crazyOpen(ad,me)===open).map(ad=>
+    <CrazyEntry key={'crazy-'+ad.room} ad={ad} owner={nameOf(ad.host)} mine={open} enter={()=>crazy(ad)}/>);
   const empty = {
     all:'아직 열린 방이 없어요. 첫 방을 만들어 보세요.',
     waiting:'지금은 모집 중인 방이 없어요.',
@@ -68,10 +96,11 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
   return <section className="cl-rooms" aria-label="게임방 목록">
     <div className="cl-filters" role="group" aria-label="방 상태">
       {(Object.keys(filters) as Filter[]).map(key=><button key={key} type="button" aria-pressed={filter===key}
-        onClick={()=>setFilter(key)}>{filters[key]} <span>{lists[key].length}</span></button>)}
+        onClick={()=>setFilter(key)}>{filters[key]} <span>{lists[key].length+ads[key].length}</span></button>)}
     </div>
     <div className="cl-room-list" key={filter}>
-      {!lists[filter].length && <p className="cl-empty"><UsersRound size={19}/>{empty[filter]}</p>}
+      {!lists[filter].length && !ads[filter].length && <p className="cl-empty"><UsersRound size={19}/>{empty[filter]}</p>}
+      {crazyRows(true)}
       {lists[filter].map(r=>{
         const live=r.phase==='play', full=isFull(r);
         const people=r.players.map(p=>p.name).join(' · ');
@@ -89,11 +118,12 @@ function RoomList({rooms,send}:Pick<Props,'rooms'|'send'>) {
           </button>
         </div>;
       })}
+      {crazyRows(false)}
     </div>
   </section>;
 }
 
-export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], plain = [], fold, crazy }: Props) {
+export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hunter = 'host', onHunter, legacy = [], plain = [], fold, crazy, crazies, nameOf, me }: Props) {
   const [game, setGame] = useState<ClubGame>(room?.game ?? 'chess');
   // 바로 시작하는 얼음땡 연습 판의 술래: 나 · 무작위 · 첫 연습 상대.
   const [practiceHunter, setPracticeHunter] = useState<HunterPick>('host');
@@ -141,11 +171,11 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hu
                   </button>
                 );
               })}
-              {crazy && <button type="button" className="cl-card" style={{gridColumn:'1/-1'}} aria-pressed={wild} aria-label={CRAZY} title={CRAZY+' · 2–8인 · 시험판'}
+              {crazy && <button type="button" className="cl-card" style={{gridColumn:'1/-1'}} aria-pressed={wild} aria-label={CRAZY} title={CRAZY+' · 2–8인'}
                 onClick={() => {if (wild) return; setGame('chess'); setWild(true); setMax(8);}}>
                 <Wind size={21} strokeWidth={1.6} aria-hidden="true" focusable="false" />
                 <b>{CRAZY}</b>
-                <small>방귀풍선으로 가두고 터뜨리기 · 이 PC 에서만 하는 시험판</small>
+                <small>방귀풍선으로 가두고 터뜨리기 · 동료와 여덟 명까지</small>
                 {wild && <Check size={13} strokeWidth={2.5} aria-hidden="true" />}
               </button>}
             </div>
@@ -171,7 +201,7 @@ export function ClubLobby({ rooms, room, nick, send, close, limit = 'normal', hu
             </form>
             {limit !== 'normal' && <p className="cl-limit" role="status">{limit === 'spent' ? CLUB_LIMIT.practice : CLUB_LIMIT.slow}</p>}
           </div>
-          <RoomList rooms={rooms} send={send}/>
+          <RoomList rooms={rooms} send={send} crazy={crazy} crazies={crazies} nameOf={nameOf} me={me}/>
         </div>
       ) : (
         <>
