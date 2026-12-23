@@ -234,7 +234,7 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
       )}
 
       {kind === 'face' && face && (
-        <label className="office-px-check"><input type="checkbox" checked={doc.blink.on && doc.blink.face === id} onChange={(event) => { officeWear.setBlink(id, event.currentTarget.checked); }} />가만히 있을 때 가끔 이 표정으로 깜빡이기</label>
+        <label className="office-px-check"><input type="checkbox" checked={doc.blink.on && doc.blink.face === id} onChange={(event) => { officeWear.setBlink(id, event.currentTarget.checked); }} />기본 얼굴로 가만히 있을 때 가끔 이 표정으로 깜빡이기</label>
       )}
 
       {item && (
