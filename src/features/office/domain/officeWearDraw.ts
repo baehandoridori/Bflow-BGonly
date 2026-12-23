@@ -139,3 +139,7 @@ export class OfficeHeadPins {
     this.before = { outfit, heads: officeHeadGuess(art) };
   }
 }
+
+/** 캐릭터 네 방향의 사본(그림은 제자리에서 고쳐진다). */
+export const officeArtCopy = (art: OfficeArt): OfficeArt => ({ D: cloneOfficePixels(art.D), U: cloneOfficePixels(art.U), L: cloneOfficePixels(art.L), R: cloneOfficePixels(art.R) });
+export const officeArtEqual = (a: OfficeArt, b: OfficeArt): boolean => OFFICE_FACINGS.every((dir) => a[dir].data.length === b[dir].data.length && a[dir].data.every((one, i) => one === b[dir].data[i]));

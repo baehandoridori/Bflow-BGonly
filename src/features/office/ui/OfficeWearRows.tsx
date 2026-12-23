@@ -122,7 +122,7 @@ export function OfficeWearRows({ dress, slot, active, dir, frame, placing, shown
 
 /** 한 줄: 칸마다 무엇인지 이름을 적은 띠. 누르거나 끌면 그 칸으로 간다(고르는 것은 아래의 목록이다). */
 function Strip({ name, row, length, frame, says: label, onSeek }: { name: string; row: OfficeAnimationRow; length: number; frame: number; says: (value: string) => string; onSeek: (frame: number) => void }) {
-  const keys = Object.keys(row).map(Number).filter((at) => at < length).sort((a, b) => a - b), starts = keys[0] === 0 ? keys : [0, ...keys], held = useRef<number | null>(null);
+  const keys = Object.keys(row).map(Number).filter((at) => at < length).sort((a, b) => a - b), held = useRef<number | null>(null);
   const seek = (event: { clientX: number; currentTarget: HTMLElement }) => {
     const { left, width } = event.currentTarget.getBoundingClientRect(), to = Math.max(0, Math.min(LIMIT - 1, Math.floor((event.clientX - left) / Math.max(1, width) * LIMIT)));
     if (to !== held.current) { held.current = to; onSeek(to); }
@@ -131,12 +131,9 @@ function Strip({ name, row, length, frame, says: label, onSeek }: { name: string
     <div className="office-wear-strip" aria-hidden
       onPointerDown={(event) => { if (event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); held.current = null; seek(event); }}
       onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(event); }}>
-      {starts.map((at, n) => (
-        <span key={at} data-key={row[at] !== undefined || undefined} style={{ left: `${at / LIMIT * 100}%`, width: `${((starts[n + 1] ?? length) - at) / LIMIT * 100}%` }}>
-          {n === 0 && <b>{name}</b>}{row[at] === undefined ? '' : label(row[at])}
-        </span>
-      ))}
+      {keys.map((at, n) => <span key={at} style={{ left: `${at / LIMIT * 100}%`, width: `${((keys[n + 1] ?? length) - at) / LIMIT * 100}%` }}>{label(row[at])}</span>)}
       <i style={{ left: `${frame / LIMIT * 100}%` }} />
+      <b>{name}</b>
     </div>
   );
 }

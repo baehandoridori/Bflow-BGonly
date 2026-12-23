@@ -228,10 +228,10 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
     setBare(without);
   };
 
-  /** 표정 · 모자 탭의 '기본 그림에서 떼어 오기'(ui/OfficeWearTab.tsx): 지금 모습을 옷장에 남긴 뒤 그림을 바꾼다. 하지 못했으면 그 까닭. */
-  const tear = (next: OfficeArt, force: boolean): string => {
+  /** 표정 · 모자 탭의 '기본 그림에서 떼어 오기'(ui/OfficeWearTab.tsx): 지금 모습을 옷장에 남긴 뒤 그림을 바꾼다(force 면 남기지 않는다 — back 은 떼어 온 일을 되돌릴 때). 하지 못했으면 그 까닭. */
+  const tear = (next: OfficeArt, force: boolean, back = false): string => {
     if (!force && !(wardrobe.current?.protect('모자 떼기 전') ?? false)) return wardrobe.current?.why?.() || '옷장에 보관하지 못했어요.';
-    editor.replaceAll(next, '모자를 떼어 냈어요. 벗은 머리를 그려 주세요.');
+    editor.replaceAll(next, back ? '떼어 낸 모자를 되돌렸어요.' : '모자를 떼어 냈어요. 벗은 머리를 그려 주세요.');
     return '';
   };
 

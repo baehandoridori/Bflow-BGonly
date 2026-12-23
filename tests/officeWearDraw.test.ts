@@ -12,7 +12,7 @@ import type { OfficePixels } from '../src/features/office/domain/officePixels.ts
 import { officeDefaultArt } from '../src/features/office/domain/officeSprite.ts';
 import type { OfficeArt } from '../src/features/office/domain/officeSprite.ts';
 import { OfficeWearStore } from '../src/features/office/domain/officeWear.ts';
-import { officeClosedEyes, officeHasEyes, OfficeHeadPins, officeHeadView, officeTearCount, officeTearMark, officeTorn, officeWearKept, officeWearOpened, officeWearTwin } from '../src/features/office/domain/officeWearDraw.ts';
+import { officeArtCopy, officeArtEqual, officeClosedEyes, officeHasEyes, OfficeHeadPins, officeHeadView, officeTearCount, officeTearMark, officeTorn, officeWearKept, officeWearOpened, officeWearTwin } from '../src/features/office/domain/officeWearDraw.ts';
 import { officeWiden } from '../src/features/office/domain/officeWide.ts';
 
 const base = officeDefaultArt(), heads = officeHeadGuess(base), box = heads.D!;
@@ -76,6 +76,19 @@ test('떼어 오기: 점이 옮겨 갈 뿐이라 다시 얹으면 처음 그림�
   const more = officeTorn(art, { D: marks }, { D: officeWearKept(block('#00ff00', box.x, box.y - 6, 4, 2), box)! }, heads);
   assert.equal(officeWearOpened(more.on.D, box).data[((box.y - 6 + 16) * 64 + box.x + 16) * 4 + 1], 255);
   assert.deepEqual(officeTorn(art, {}, {}, heads), { art, on: {} });
+  // 되돌리기 · 다시 하기가 떼기 앞 · 뒤의 캐릭터를 함께 돌려준다(화면이 그 뒤에 고쳤는지 보고 돌려놓는다)
+  const wear = new OfficeWearStore();
+  wear.load({ doc: null });
+  const id = wear.addGear('모자')!, tie = { from: officeArtCopy(art), to: officeArtCopy(torn.art) };
+  wear.draw('on', id, torn.on, tie);
+  assert.equal(wear.undo()?.torn, tie);
+  assert.deepEqual(wear.getState().doc.gears[0].on, {});
+  assert.equal(wear.redo()?.torn, tie);
+  wear.draw('on', id, { U: null });
+  assert.equal(wear.undo()?.torn, undefined);
+  assert.ok(officeArtEqual(tie.from, art) && !officeArtEqual(tie.to, art));
+  art.D.data[3] ^= 255;
+  assert.ok(!officeArtEqual(tie.from, art), '사본이라 뒤에 고친 것이 섞이지 않는다');
 });
 test('머리 상자 지키기: 캐릭터를 고쳐도 만들어 둔 표정과 모자가 그 자리에 있고, 갈아입으면 그 옷에서 새로 시작한다', () => {
   const wear = new OfficeWearStore(), art = copyArt();

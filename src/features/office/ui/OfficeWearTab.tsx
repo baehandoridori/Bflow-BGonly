@@ -27,7 +27,7 @@ import { officeWear } from '../domain/officeWear';
 import type { OfficeWearPart, OfficeWearPlace } from '../domain/officeWear';
 import { OFFICE_FACES_MAX, OFFICE_FACE_DIRS, OFFICE_GEARS_MAX, OFFICE_WEAR_NAME_MAX } from '../domain/officeWearDoc';
 import type { OfficeWearDoc, OfficeWearPicture } from '../domain/officeWearDoc';
-import { officeClosedEyes, officeHasEyes, officeHeadView, officeTearCount, officeTearMark, officeTearShown, officeTorn, officeWearKept, officeWearOpened, officeWearTwin } from '../domain/officeWearDraw';
+import { officeArtCopy, officeArtEqual, officeClosedEyes, officeHasEyes, officeHeadView, officeTearCount, officeTearMark, officeTearShown, officeTorn, officeWearKept, officeWearOpened, officeWearTwin } from '../domain/officeWearDraw';
 import type { OfficeTearMarks } from '../domain/officeWearDraw';
 import { OFFICE_BODY_X, OFFICE_BODY_Y, OFFICE_WIDE, officeWiden } from '../domain/officeWide';
 import { DecoText } from './OfficeDecoKit';
@@ -48,7 +48,7 @@ type Mode = 'draw' | 'head' | 'tear';
 const run: { kind: Kind; gear: string; close: boolean } = { kind: 'face', gear: '', close: true };
 
 /** 캐릭터의 점을 다른 그림으로 바꾼다(ui/OfficeCharPanel.tsx — 옷장에 남긴 뒤 그림 탭의 그림판으로). 하지 못했으면 그 까닭을 돌려준다. */
-export type OfficeWearTear = (next: OfficeArt, force: boolean) => string;
+export type OfficeWearTear = (next: OfficeArt, force: boolean, back?: boolean) => string;
 
 const artOf = (doc: OfficeWearDoc, part: OfficeWearPart, id: string): Partial<Record<OfficeFacing, OfficeWearPicture>> =>
   (part === 'face' ? doc.faces.find((one) => one.id === id)?.art : doc.gears.find((one) => one.id === id)?.[part]) ?? {};
@@ -136,6 +136,8 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
 
   // ─── 하는 일 ───
   const say = (text: string) => { setNotice(text); setMode('draw'); };
+  /** 머리 자리 맞추기 · 떼어 오기를 열고, 한 번 더 누르면 닫는다. 떼어 온 것은 '썼을 때' 그림이다. */
+  const turn = (to: Mode) => { editor.pointerUp(); setNotice(''); setMode(mode === to ? 'draw' : to); if (to === 'tear') setOff(false); };
   /** 되돌린 일이 있던 표정 · 모자와 방향으로 간다. */
   const show = ({ kind: what, id: at, part: where, dir: facing }: OfficeWearPlace) => {
     if (what === 'face') { setKind('face'); if (officeWear.getState().doc.faces.some((one) => one.id === at)) officeWear.setFace(at); }
@@ -147,7 +149,11 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
     const at = redo ? officeWear.redo() : officeWear.undo();
     if (!at) return;
     show(at);
-    say(redo ? '한 단계 다시 했어요.' : '한 단계 되돌렸어요.');
+    // 떼어 온 일이면 캐릭터 그림도 함께 간다. 그 뒤에 캐릭터를 고쳤으면 고친 그림을 덮지 않는다.
+    const { torn } = at, moved = !!torn && officeArtEqual(art.getState().avatar, redo ? torn.from : torn.to);
+    if (moved) tear(redo ? torn.to : torn.from, true, !redo);
+    setMode(at.kind === 'head' ? 'head' : 'draw');
+    setNotice(torn && !moved ? '모자만 되돌렸어요. 캐릭터는 그 뒤에 고친 그대로예요 — 떼기 전 모습은 옷장의 ‘모자 떼기 전’에 있어요.' : redo ? '한 단계 다시 했어요.' : '한 단계 되돌렸어요.');
   };
   const full = kind === 'face' ? doc.faces.length >= OFFICE_FACES_MAX : doc.gears.length >= OFFICE_GEARS_MAX;
   const add = () => {
@@ -156,7 +162,7 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
     const made = kind === 'face' ? officeWear.addFace('표정 ' + (doc.faces.length + 1)) : officeWear.addGear(doc.gears.length ? '쓰는 것 ' + (doc.gears.length + 1) : '모자');
     if (!made) return;
     if (kind === 'face') officeWear.setFace(made); else { setGearId(made); setOff(false); officeWear.setGear(made, '+'); }
-    say(kind === 'face' ? '얼굴 위에 그려 보세요. 그린 점만 얼굴을 덮어요.' : '머리 위에 그려 보세요. 이미 그려 넣은 모자가 있으면 아래에서 떼어 올 수 있어요.');
+    say(kind === 'face' ? '얼굴 위에 그려 보세요. 그린 점만 얼굴을 덮어요.' : '머리 위에 그려 보세요. 캐릭터에 이미 그려 넣은 모자는 ‘기본 그림에서 떼어 오기’로 옮겨요.');
   };
   const closeEyes = () => {
     if (full) return;
@@ -227,6 +233,10 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
         </div>
       )}
 
+      {kind === 'face' && face && (
+        <label className="office-px-check"><input type="checkbox" checked={doc.blink.on && doc.blink.face === id} onChange={(event) => { officeWear.setBlink(id, event.currentTarget.checked); }} />가만히 있을 때 가끔 이 표정으로 깜빡이기</label>
+      )}
+
       {item && (
         <div className="office-wear-aim">
           <div className="office-deco-steps" role="group" aria-label="그리는 방향">
@@ -234,33 +244,44 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
               <button key={value} type="button" className="office-deco-step" data-dot={pictures[value] ? 'on' : undefined} aria-pressed={dir === value} onClick={() => { editor.pointerUp(); setDir(value); setNotice(''); }}>{name}</button>
             ))}
           </div>
-          {kind === 'gear' && mode !== 'tear' && (
+          {kind === 'gear' && (
             <div className="office-deco-steps" role="group" aria-label="그릴 때">
               {([[false, '썼을 때'], [true, '벗었을 때']] as const).map(([value, name]) => (
                 <button key={name} type="button" className="office-deco-step" data-dot={Object.keys(value ? gear!.off : gear!.on).length ? 'on' : undefined} aria-pressed={off === value}
-                  onClick={() => { editor.pointerUp(); setOff(value); setNotice(''); }}>{name}</button>
+                  onClick={() => { editor.pointerUp(); setOff(value); setNotice(''); if (value && mode === 'tear') setMode('draw'); }}>{name}</button>
               ))}
             </div>
           )}
-          <div className="office-deco-steps" role="group" aria-label="그림판에 보이는 데">
-            {([[true, '머리 크게'], [false, '전체']] as const).map(([value, name]) => (
-              <button key={name} type="button" className="office-deco-step" aria-pressed={close === value} onClick={() => { editor.pointerUp(); setClose(value); }}>{name}</button>
-            ))}
-          </div>
+        </div>
+      )}
+
+      {(item || kind === 'face') && (
+        <div className="office-wear-more">
+          {kind === 'face' && officeHasEyes(eyes.poses) && <button type="button" className="office-deco-btn" aria-disabled={full} onClick={closeEyes}>눈 감은 표정 만들기</button>}
+          {kind === 'gear' && gear && <button type="button" className="office-deco-btn" aria-pressed={mode === 'tear'} onClick={() => turn('tear')}>기본 그림에서 떼어 오기</button>}
+          {item && <button type="button" className="office-deco-btn" aria-pressed={mode === 'head'} onClick={() => turn('head')}>머리 자리 맞추기</button>}
+          {item && (
+            <div className="office-deco-steps" role="group" aria-label="그림판에 보이는 데">
+              {([[true, '머리 크게'], [false, '전체']] as const).map(([value, name]) => (
+                <button key={name} type="button" className="office-deco-step" aria-pressed={close === value} onClick={() => { editor.pointerUp(); setClose(value); }}>{name}</button>
+              ))}
+            </div>
+          )}
+          {kind === 'face' && !face && !officeHasEyes(eyes.poses) && <p className="office-deco-help">시선 탭에서 눈 자리를 잡아 두면 눈 감은 표정을 저절로 만들어 드려요.</p>}
         </div>
       )}
 
       {item && mode === 'head' && (
-        <HeadBox key={dir} pixels={dressed(dir, kind === 'gear' ? officeGearSet({ face: now.face, gear: [] }, id, off ? '-' : '+') : { face: id, gear: [] })} view={close ? officeHeadView(box, 10) : WHOLE} side={side} box={box}
+        <HeadBox key={dir} pixels={dressed(dir, kind === 'gear' ? officeGearSet({ face: now.face, gear: [] }, id, off ? '-' : '+') : { face: id, gear: [] })} view={close ? officeHeadView(box, 10) : WHOLE} side={side} box={box} history={history}
           onBox={(next) => { officeWear.setHead(dir, next); }} onDone={() => say('')} onGuess={() => { const guess = officeHeadGuess(base)[dir]; if (guess) officeWear.setHead(dir, guess); }} />
       )}
       {item && kind === 'gear' && mode === 'tear' && (
         <Tear art={drawn.avatar} dir={dir} view={close ? officeHeadView(box, 6) : BODY} side={side}
           onDone={() => say('')}
           onTake={(marks, force) => {
-            const torn = officeTorn(art.getState().avatar, marks, gear!.on, heads), why = tear(torn.art, force);
+            const from = officeArtCopy(art.getState().avatar), torn = officeTorn(from, marks, gear!.on, heads), why = tear(torn.art, force);
             if (why) return why;
-            officeWear.draw('on', id, torn.on);
+            officeWear.draw('on', id, torn.on, { from, to: officeArtCopy(torn.art) });
             officeWear.setGear(id, '+');
             setOff(false);
             say('모자로 옮겼어요. 벗은 머리는 ‘그림 · 옷장’에서 그려 주세요. 옮기기 전 모습은 옷장에 있어요.');
@@ -282,20 +303,6 @@ export function OfficeWearTab({ art, tear }: { art: OfficeArtStore; tear: Office
           )}
         </>
       )}
-
-      {(item || kind === 'face') && mode === 'draw' && (
-        <div className="office-wear-more">
-          {kind === 'face' && face && (
-            <label className="office-px-check"><input type="checkbox" checked={doc.blink.on && doc.blink.face === id} onChange={(event) => { officeWear.setBlink(id, event.currentTarget.checked); }} />가만히 있을 때 가끔 이 표정으로 깜빡이기</label>
-          )}
-          <div className="office-deco-row">
-            {kind === 'face' && officeHasEyes(eyes.poses) && <button type="button" className="office-deco-btn" aria-disabled={full} onClick={closeEyes}>눈 감은 표정 만들기</button>}
-            {kind === 'gear' && gear && !off && <button type="button" className="office-deco-btn" onClick={() => { setNotice(''); setMode('tear'); }}>기본 그림에서 떼어 오기</button>}
-            {item && <button type="button" className="office-deco-btn" onClick={() => { setNotice(''); setMode('head'); }}>머리 자리 맞추기</button>}
-          </div>
-          {kind === 'face' && !officeHasEyes(eyes.poses) && <p className="office-deco-help">시선 탭에서 눈 자리를 잡아 두면 눈 감은 표정을 저절로 만들어 드려요.</p>}
-        </div>
-      )}
     </section>
   );
 }
@@ -312,8 +319,9 @@ function WearCard({ name, hint, pixels, pressed, worn, onPick }: { name: string;
 }
 
 /** 머리 자리: 상자 안을 끌면 옮기고, 밖에서 끌면 새로 그린다. */
-function HeadBox({ pixels, view, side, box, onBox, onGuess, onDone }: {
-  pixels: OfficePixels; view: OfficePixelRect; side: number; box: OfficeHeadBox; onBox: (box: OfficeHeadBox) => void; onGuess: () => void; onDone: () => void;
+function HeadBox({ pixels, view, side, box, history, onBox, onGuess, onDone }: {
+  pixels: OfficePixels; view: OfficePixelRect; side: number; box: OfficeHeadBox; history: { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void };
+  onBox: (box: OfficeHeadBox) => void; onGuess: () => void; onDone: () => void;
 }) {
   const [draft, setDraft] = useState<OfficeHeadBox | null>(null), held = useRef<{ x: number; y: number; from: OfficeHeadBox | null } | null>(null), last = useRef<OfficeHeadBox | null>(null);
   const shown = draft ?? box;
@@ -339,6 +347,8 @@ function HeadBox({ pixels, view, side, box, onBox, onGuess, onDone }: {
       <div className="office-deco-row">
         <button type="button" className="office-deco-btn office-deco-btn--main" onClick={onDone}>다 했어요</button>
         <button type="button" className="office-deco-btn" onClick={onGuess}>그림에서 다시 잡기</button>
+        <button type="button" className="office-deco-btn" aria-disabled={!history.canUndo} onClick={history.undo}>되돌리기</button>
+        <button type="button" className="office-deco-btn" aria-disabled={!history.canRedo} onClick={history.redo}>다시 하기</button>
       </div>
     </>
   );

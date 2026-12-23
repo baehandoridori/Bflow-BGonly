@@ -31,9 +31,10 @@
 .office-wear-item { display:flex; align-items:center; gap:6px; }
 .office-wear-item > .office-deco-text { flex:1; min-width:0; }
 .office-wear-aim { display:flex; flex-wrap:wrap; gap:8px; }
-.office-wear-aim > .office-deco-steps { flex:1 1 130px; }
-.office-wear-aim > .office-deco-steps:first-child { flex:2 1 180px; }
-.office-wear-more { display:grid; gap:8px; padding-top:10px; border-top:1px solid rgb(var(--color-bg-border)); }
+.office-wear-aim > .office-deco-steps { flex:1 1 140px; }
+.office-wear-aim > .office-deco-steps:first-child { flex:2 1 220px; }
+.office-wear-more { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.office-wear-more > .office-deco-steps { width:130px; margin-left:auto; }
 .office-wear-frame { justify-self:center; }
 .office-wear-frame .office-px-board[data-grab] { cursor:grab; }
 .office-wear-frame .office-px-board[data-grab]:active { cursor:grabbing; }
@@ -47,10 +48,11 @@
   font-size:10px; line-height:15px; user-select:none; touch-action:none; cursor:ew-resize;
 }
 .office-wear-strip > span {
-  position:absolute; top:0; bottom:0; box-sizing:border-box; padding-left:4px; overflow:hidden; color:rgb(var(--color-text-secondary)); white-space:nowrap; text-overflow:clip;
+  position:absolute; top:0; bottom:0; box-sizing:border-box; padding-left:4px; overflow:hidden; border-left:2px solid rgb(var(--color-accent-sub));
+  background:rgb(var(--color-accent) / 0.2); color:rgb(var(--color-text-primary)); white-space:nowrap; text-overflow:clip;
 }
-.office-wear-strip > span[data-key] { border-left:2px solid rgb(var(--color-accent-sub)); background:rgb(var(--color-accent) / 0.2); color:rgb(var(--color-text-primary)); }
-.office-wear-strip b { margin-right:5px; font-weight:600; color:rgb(var(--color-text-secondary)); }
+/* 줄의 이름은 오른쪽 끝에 떠 있다(짧은 동작에서 잘리지 않고, 지금 칸의 표시와 겹치지 않는다). */
+.office-wear-strip > b { position:absolute; top:0; bottom:0; right:0; padding:0 5px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-secondary)); font-weight:500; pointer-events:none; }
 .office-wear-strip > i { position:absolute; top:0; bottom:0; width:calc(100% / 48); background:rgb(var(--color-accent) / 0.45); pointer-events:none; }
 .office-wear-picks { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:4px 10px; margin-top:3px; }
 .office-wear-picks label { display:flex; align-items:center; gap:6px; min-width:0; color:rgb(var(--color-text-secondary)); font-size:11px; white-space:nowrap; }

@@ -10,6 +10,7 @@ import { isOfficeWearId } from '../../../shared/officeActs.ts';
 import type { OfficeWearNow } from '../../../shared/officeActs.ts';
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 import { OFFICE_FACINGS } from './officeSprite.ts';
+import type { OfficeArt } from './officeSprite.ts';
 import type { OfficeHeadBox, OfficeHeads } from './officeHead.ts';
 import { OFFICE_BARE, officeGearSet, officeGearState } from './officeLook.ts';
 import type { OfficeWorn } from './officeLook.ts';
@@ -19,7 +20,9 @@ import type { OfficeWearArt, OfficeWearDoc, OfficeWearPicture } from './officeWe
 /** 그림이 있는 자리: 표정, 쓰는 것을 썼을 때, 벗었을 때. */
 export type OfficeWearPart = 'face' | 'on' | 'off';
 /** 고친 자리(되돌리면 화면이 그리로 간다). */
-export interface OfficeWearPlace { kind: 'face' | 'gear' | 'head'; id: string; part?: OfficeWearPart; dir?: OfficeFacing }
+export interface OfficeWearPlace { kind: 'face' | 'gear' | 'head'; id: string; part?: OfficeWearPart; dir?: OfficeFacing; torn?: OfficeWearTorn }
+/** 캐릭터 그림에서 떼어 온 일이면 떼기 앞 · 뒤의 캐릭터(사본). 되돌리면 화면이 캐릭터도 함께 돌려놓는다. */
+export interface OfficeWearTorn { from: OfficeArt; to: OfficeArt }
 /** ready: 저장해 둔 것을 읽었다(그 전에는 고칠 수 없다). locked: 더 새 앱이 만든 것이라 이 앱은 고치지 않는다. */
 export interface OfficeWearState extends OfficeWorn { ready: boolean; locked: boolean }
 export interface OfficeWearKeeper { wore(what: 'doc' | 'now' | 'heads'): void }
@@ -154,11 +157,11 @@ export class OfficeWearStore {
     return (faces !== doc.faces || gears !== doc.gears) && this.change({ doc: { ...doc, faces, gears } }, { kind, id });
   }
   /** 그 방향들의 그림을 갈아 끼운다(null 이면 비운다). 한 번이 되돌리기 한 번이다. */
-  draw(part: OfficeWearPart, id: string, pictures: Partial<Record<OfficeFacing, OfficeWearPicture | null>>): boolean {
+  draw(part: OfficeWearPart, id: string, pictures: Partial<Record<OfficeFacing, OfficeWearPicture | null>>, torn?: OfficeWearTorn): boolean {
     const { doc } = this.state, dir = (Object.keys(pictures) as OfficeFacing[])[0];
     const put = (art: OfficeWearArt): OfficeWearArt => { const next = { ...art }; for (const [key, one] of Object.entries(pictures) as [OfficeFacing, OfficeWearPicture | null][]) if (one) next[key] = one; else delete next[key]; return next; };
     if (part === 'face') return doc.faces.some((one) => one.id === id) && this.change({ doc: { ...doc, faces: doc.faces.map((one) => (one.id === id ? { ...one, art: put(one.art) } : one)) } }, { kind: 'face', id, part, dir });
-    return doc.gears.some((one) => one.id === id) && this.change({ doc: { ...doc, gears: doc.gears.map((one) => (one.id === id ? { ...one, [part]: put(one[part]) } : one)) } }, { kind: 'gear', id, part, dir });
+    return doc.gears.some((one) => one.id === id) && this.change({ doc: { ...doc, gears: doc.gears.map((one) => (one.id === id ? { ...one, [part]: put(one[part]) } : one)) } }, { kind: 'gear', id, part, dir, torn });
   }
   /** 가끔 저절로 깜빡이기. face 는 눈 감은 표정이다. */
   setBlink(face: string, on: boolean): boolean {
