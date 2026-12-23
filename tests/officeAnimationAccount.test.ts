@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {OfficeAnimationStore} from '../src/features/office/domain/officeAnimation.ts';
+import {OfficeAnimationStore, officeFreshSlots} from '../src/features/office/domain/officeAnimation.ts';
+import {OFFICE_CLIPS} from '../src/features/office/domain/officeActs.ts';
 import {officeDefaultArt} from '../src/features/office/domain/officeSprite.ts';
+import {officeNarrow} from '../src/features/office/domain/officeWide.ts';
 
-test('동작 편집기는 4초 제한과 빈 프레임 복사를 지키며 계정을 바꿔도 이전 모션이 섞이지 않는다', () => {
-  const saved = new Map<string,string>();
-  const editor = new OfficeAnimationStore({getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)});
+test('동작 편집기는 4초 제한과 빈 프레임 복사를 지키고, 다른 벌을 올려도 앞의 벌은 그대로다', () => {
+  const editor = new OfficeAnimationStore();
   const base=officeDefaultArt();
-  editor.selectAccount('one');
-  assert.equal(editor.getState().slots.length,5);
+  assert.equal(editor.getState().slots.length,OFFICE_CLIPS.length);
   assert.ok(editor.getState().slots.every(slot=>!slot.enabled));
   editor.setEnabled(1,true);
   editor.setLength(1,96);
@@ -23,11 +23,14 @@ test('동작 편집기는 4초 제한과 빈 프레임 복사를 지키며 계�
   assert.equal(editor.kind(1,'D',8),'key');
   assert.ok(editor.onion(1,'D',6,base).previous);
   assert.ok(editor.onion(1,'D',6,base).next);
-  editor.selectAccount('two');
+  const mine=editor.getState().slots;
+  editor.load(officeFreshSlots());
   assert.ok(editor.getState().slots.every(slot=>!slot.enabled));
-  editor.selectAccount('one');
+  assert.equal(editor.undo(1),null,'다른 벌로 바꾸면 되돌리기 기록도 비운다');
+  editor.setPixels(1,'D',8,base.U);
+  editor.load(mine);
   assert.equal(editor.getState().slots[1].enabled,true);
   assert.equal(editor.kind(1,'D',12),'blank');
-  assert.deepEqual(editor.pixels(1,'D',8,base),base.D);
+  assert.deepEqual(officeNarrow(editor.pixels(1,'D',8,base)),base.D);
   editor.dispose();
 });

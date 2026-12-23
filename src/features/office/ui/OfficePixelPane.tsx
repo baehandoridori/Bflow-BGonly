@@ -16,6 +16,7 @@ import type { OfficeArtStore } from '../domain/officeArtStore';
 import { OFFICE_BASE_COLORS, officeTraceRestore, officeTraceSave } from '../domain/officePixelEditor';
 import type { OfficeBrushSize, OfficePixelEditor, OfficePixelTool } from '../domain/officePixelEditor';
 import { cloneOfficePixels } from '../domain/officePixelEdit';
+import type { OfficePixelRect } from '../domain/officePixelEdit';
 import { createOfficePixels } from '../domain/officePixels';
 import { officePoseEmpty } from '../domain/officeSprite';
 import type { OfficePixels } from '../domain/officePixels';
@@ -56,11 +57,22 @@ export function OfficePixelThumb({ pixels, rev, scale, className }: { pixels: Of
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-function Board({ editor, backdrop, backOn, backStrength, max, least, playback }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number; playback?: OfficePixels | null }) {
+/** 그림판의 안내선과 보이는 데(동작 탭의 넓은 그림 — ui/OfficeAnimator.tsx). 자리는 모두 그림의 점이다. */
+export interface OfficeBoardGuide {
+  /** 서 있는 그림이 놓이는 자리(옅은 네모). */
+  body: OfficePixelRect;
+  /** 앉았을 때 의자의 앉는 자리가 놓이는 줄. 앉은 행동에만 준다. */
+  seat: number | null;
+  /** 이 네모만 크게 보인다. 마우스로 그리는 것도 보이는 데까지다. 없으면 그림 전체. */
+  view: OfficePixelRect | null;
+}
+
+function Board({ editor, backdrop, backOn, backStrength, max, least, playback, guide }: { editor: OfficePixelEditor; backdrop: OfficePixels | null; backOn: boolean; backStrength: number; max: { w: number; h: number }; least: number; playback?: OfficePixels | null; guide?: OfficeBoardGuide }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const boardRef = useRef<HTMLCanvasElement>(null), backRef = useRef<HTMLCanvasElement>(null);
   const { w, h, selection } = state;
-  const cell = Math.max(least, Math.floor(Math.min(max.w / Math.max(1, w), max.h / Math.max(1, h))));
+  const view = guide?.view ?? { x: 0, y: 0, w, h };
+  const cell = Math.max(least, Math.floor(Math.min(max.w / Math.max(1, view.w), max.h / Math.max(1, view.h))));
   const shown = !playback && backOn && !!backdrop && backdrop.w === w && backdrop.h === h;
   useEffect(() => { paintOfficeCanvas(boardRef.current, playback ?? editor.layer()); }, [editor, playback, state.rev, state.cur, w, h]);
   useEffect(() => { paintOfficeCanvas(backRef.current, shown ? backdrop : null); }, [backdrop, shown, w, h]);
@@ -70,20 +82,29 @@ function Board({ editor, backdrop, backOn, backStrength, max, least, playback }:
 
   const at = (event: ReactPointerEvent<HTMLDivElement>): [number, number] => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return [Math.floor((event.clientX - rect.left) / Math.max(1, rect.width) * w), Math.floor((event.clientY - rect.top) / Math.max(1, rect.height) * h)];
+    return [view.x + Math.floor((event.clientX - rect.left) / Math.max(1, rect.width) * view.w), view.y + Math.floor((event.clientY - rect.top) / Math.max(1, rect.height) * view.h)];
   };
+  /** 끌다가 보이는 데(view) 밖으로 나가 있다: 나간 자리에는 그리지 않고, 돌아오면 거기서부터 다시 잇는다. */
+  const away = useRef(false);
   const onDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (playback || event.button !== 0) return;
     event.currentTarget.focus({ preventScroll: true });
     const [x, y] = at(event);
+    away.current = false;
     if (editor.pointerDown(x, y)) event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!(event.buttons & 1)) return;
     const [x, y] = at(event);
-    editor.pointerMove(x, y);
+    if (!guide?.view) { editor.pointerMove(x, y); return; }
+    const nearX = Math.max(view.x, Math.min(view.x + view.w - 1, x)), nearY = Math.max(view.y, Math.min(view.y + view.h - 1, y));
+    const out = nearX !== x || nearY !== y;
+    if (state.tool === 'select') { editor.pointerMove(nearX, nearY); return; }
+    if (!out || !away.current) editor.pointerMove(nearX, nearY, away.current);
+    away.current = out;
   };
-  const style = { width: w * cell, height: h * cell, '--office-px-cell': `${cell}px` } as CSSProperties;
+  const place = (rect: OfficePixelRect): CSSProperties => ({ left: rect.x * cell, top: rect.y * cell, width: rect.w * cell, height: rect.h * cell });
+  const style = { width: view.w * cell, height: view.h * cell, '--office-px-cell': `${cell}px` } as CSSProperties;
   return (
     <div className="office-px-frame">
       <div
@@ -99,11 +120,15 @@ function Board({ editor, backdrop, backOn, backStrength, max, least, playback }:
         onPointerCancel={() => editor.pointerCancel()}
         onLostPointerCapture={() => editor.pointerCancel()}
       >
-        <canvas ref={backRef} className="office-px-layer" width={w} height={h} style={{ opacity: shown ? backStrength : 0 }} aria-hidden="true" />
-        <canvas ref={boardRef} className="office-px-layer" width={w} height={h} aria-hidden="true" />
-        {!playback && <div className="office-px-grid" aria-hidden="true" />}
-        {!playback && state.mirror && !state.side && <div className="office-px-axis" aria-hidden="true" />}
-        {!playback && selection && <div className="office-px-sel" style={{ left: selection.x * cell, top: selection.y * cell, width: selection.w * cell, height: selection.h * cell }} aria-hidden="true" />}
+        <div className="office-px-sheet" style={{ left: -view.x * cell, top: -view.y * cell, width: w * cell, height: h * cell }}>
+          <canvas ref={backRef} className="office-px-layer" width={w} height={h} style={{ opacity: shown ? backStrength : 0 }} aria-hidden="true" />
+          <canvas ref={boardRef} className="office-px-layer" width={w} height={h} aria-hidden="true" />
+          {!playback && <div className="office-px-grid" data-wide={(guide && cell < 7) || undefined} aria-hidden="true" />}
+          {!playback && guide && !guide.view && <div className="office-px-body" style={place(guide.body)} aria-hidden="true" />}
+          {!playback && guide && guide.seat !== null && <div className="office-px-seat" style={place({ ...guide.body, y: guide.seat, h: 0 })} aria-hidden="true"><span>의자</span></div>}
+          {!playback && state.mirror && !state.side && <div className="office-px-axis" aria-hidden="true" />}
+          {!playback && selection && <div className="office-px-sel" style={place(selection)} aria-hidden="true" />}
+        </div>
       </div>
     </div>
   );
@@ -224,6 +249,8 @@ export interface OfficePixelPaneProps {
    * (ui/OfficePanelSize.tsx) — 점 하나는 여기에 들어가는 가장 큰 정수 배다.
    */
   boardMax?: { w: number; h: number };
+  /** 그림판의 안내선과 보이는 데(동작 탭). 주지 않으면 그림 전체를 안내선 없이 보인다. */
+  guide?: OfficeBoardGuide;
   /** 또렷한 소품의 64점 판이다(ui/OfficeMyDeskPanel.tsx): 그림판이 더 크고 붓 굵기가 1·2·4·8이다. 주지 않으면 예전 그대로다. */
   fine?: boolean;
   /** 점 하나의 가장 작은 크기(화면 점). 주지 않으면 2(예전 그대로). 모니터 낙서(256점 폭)는 작은 창에서 1까지 준다. */
@@ -244,7 +271,7 @@ export interface OfficePixelPaneProps {
 /** 그림판 밖의 되돌리기 기록. */
 export interface OfficePixelHistory { canUndo: boolean; canRedo: boolean; undo: () => void; redo: () => void }
 
-export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWhy, poses, onion, onionOpacity = 0.75, playback, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2, history, traceKey }: OfficePixelPaneProps) {
+export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWhy, poses, onion, onionOpacity = 0.75, playback, above, hint = '', fine = false, boardMax = fine ? FINE_MAX : BOARD_MAX, minCell = 2, guide, history, traceKey }: OfficePixelPaneProps) {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const mine = useSyncExternalStore(art.subscribe, art.getState).colors;
   const [backOn, setBackOn] = useState(true);
@@ -365,7 +392,7 @@ export function OfficePixelPane({ editor, art, backdrop = null, onTrace, traceWh
       )}
       {/* 색 견본은 그림판 바로 옆에 세로로 둔다: 그리는 동안 패널을 내리지 않고 색을 바꾼다. */}
       <div className="office-px-stage" data-onion={!!onion || undefined}>
-        <Board editor={editor} backdrop={onion ?? (showTrace && trace ? trace : backdrop)} backOn={backOn} backStrength={onion ? onionOpacity : backStrength} playback={playback} max={boardMax} least={minCell} />
+        <Board editor={editor} backdrop={onion ?? (showTrace && trace ? trace : backdrop)} backOn={backOn} backStrength={onion ? onionOpacity : backStrength} playback={playback} max={boardMax} least={minCell} guide={guide} />
         <OfficeColorPalette label="기본 색" colors={OFFICE_BASE_COLORS} value={state.color} onPick={(hex) => editor.setColor(hex)} />
         {mine.length > 0 && <OfficeColorPalette label="내 색" colors={mine} value={state.color} onPick={(hex) => editor.setColor(hex)} />}
       </div>

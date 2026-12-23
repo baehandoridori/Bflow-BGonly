@@ -92,6 +92,8 @@ import { officeFireGlowUniforms, setOfficeFireGlow } from './officeFireGlow.ts';
 import type { OfficeFireSpot } from './OfficeFire.ts';
 import { officeArtFromPalette, OFFICE_DEFAULT_PALETTES } from '../domain/officeSprite.ts';
 import { BaeMotion } from './BaeMotion.ts';
+import { officePlayClip } from '../domain/officeActs.ts';
+import { officeAnimation } from '../domain/officeAnimation.ts';
 import { readOfficeRenderSettings, subscribeOfficeRenderSettings } from './officeRenderSettings.ts';
 import { TerraceGpuTimer, TerraceLoad, TerracePacer } from './terracePerformance.ts';
 import { readTerraceQuality, reportTerraceLevel, subscribeTerraceQuality } from './terraceQualitySetting.ts';
@@ -898,10 +900,14 @@ export class OfficeStage {
   private motion:BaeMotion|null=null;
   /** 내 동작을 시작한다(Ctrl+1~4). 어항 화면에서도 부른다. 할 수 없으면 그 까닭을 돌려준다. */
   playMotion(slot:number):string|null{
-    // 앉아 있으면 그 까닭을 따로 알린다(하지도 않은 '하던 동작'을 마치라고 하지 않는다).
-    if(this.seatId)return '앉아 있을 때는 동작을 할 수 없어요. 일어난 뒤 다시 눌러 주세요.';
+    const seated=!!this.seatId;
     if(!this.motion||this.lab?.held||this.play?.mine().state!=='none')return '하던 동작을 마친 뒤 다시 눌러 주세요.';
-    if(!this.motion.trigger(slot))return '내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.';
+    if(!this.motion.trigger(slot,seated)){
+      if(!seated)return '내 캐릭터 → 동작 애니메이션에서 동작 '+slot+' 사용을 켜세요.';
+      return officeAnimation.drawn(officePlayClip(slot,true))?'내 캐릭터 → 동작 애니메이션에서 앉아서 '+slot+' 사용을 켜세요.'
+        :'앉아서 하는 동작 '+slot+(slot%2?'을':'를')+' 아직 그리지 않았어요.';
+    }
+    if(seated)return null;
     this.dropKeys();this.walker.path=[];this.walker.goal=null;this.walker.moving=false;this.walker.walkT=0;
     return null;
   }
@@ -1474,7 +1480,7 @@ export class OfficeStage {
     this.people = new OfficePeople({
       wake: () => this.stir(),
       scene: this.scene, host, canvas: this.canvas,
-      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose, glass: this.open === 'habitat' }),
+      around: () => ({ grid: this.grid, seats: this.seats(), props: this.deco.getState().deco.layout.props, me: this.myId, sitting: this.seatId, walker: this.walker, pose: this.labelPose, glass: this.open === 'habitat', reduce: this.reduce, rise: this.me ? this.motion?.rise(this.me.frame[0] as OfficeFacing) : 0 }),
       project: (x, y, z, up, bounds) => this.project(x, y, z, up, 0, bounds),
       // 숨은 것(display:none)은 크기가 0 이라 빠진다.
       covers: () => [...(host.closest?.('.office-view')?.querySelectorAll('.office-top, .office-actions, .office-air, .office-weather, .club-party') ?? [])]
@@ -2009,7 +2015,7 @@ export class OfficeStage {
     this.thingsHere(new Set(event.people.map((one) => one.u)));
     // 내가 피우는 담배와 내가 든 물건은 나만 안다: 새로 온 사람에게 한 번 알린다(창문과 달리 저마다 제 것을).
     const burns = this.smokers.left(OFFICE_SMOKE_ME, performance.now()), fresh = people.some((one) => one.u !== this.myId && !before.has(one.s));
-    this.motion?.audience(people.length, fresh);
+    this.motion?.audience(people.length, fresh, people.some((one) => !one.m));
     if (burns > 0 && fresh) this.options.onDeed?.({ v: 1, k: 'k', t: burns });
     if (fresh) { this.greetThing(); this.lab?.greet(); this.cat?.welcome(); }
     // 사무실 불(v1.172.0): 새로 온 사람에게 내 손전등을 알리고, 불이 꺼져 있으면 그것도 알린다 — 창문과 달리 먼저 와 있던 사람 모두가
@@ -3168,7 +3174,7 @@ export class OfficeStage {
         playing = { busy: true, changed: true };
       }
     });
-    const mine = this.iceSelf ?? this.chairs.pose(this.myId) ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose;
+    const chairPose = this.chairs.pose(this.myId), mine = this.iceSelf ?? chairPose ?? lab?.pose(this.myId, this.myPose, this.walker) ?? this.myPose;
     const lift = officeHopLift(this.hop) + (mine?.lift ?? this.iceFloat);
     this.labelPose = mine || lift ? { x: mine?.x ?? this.walker.x, z: mine?.z ?? this.walker.z, lift, roll: mine?.roll ?? 0 } : null;
     this.scene.placePerson(this.me, mine ?? this.walker, seated, lift, mine?.roll ?? 0);
@@ -3291,11 +3297,13 @@ export class OfficeStage {
     if (this.motion) {
       const p = this.me.mesh.position;
       const face = this.motion.tracksEyes ? this.project(p.x, p.y, p.z, 1.02) : null;
-      const state = this.walker.moving || mine?.moving ? 'moving'
-        : seated || held || mine || this.hop || this.deco.getState().edit.on ? 'busy' : 'idle';
+      // 의자에 있으면(게임 탁자 · 끌려가는 의자도) 앉아 있기다. 앉은 채 들썩여도 이어진다. 꾸미는 동안에는 재생하지 않는다.
+      const editing = this.deco.getState().edit.on;
+      const state = seated && !editing && (!mine || mine === chairPose) ? 'seat'
+        : this.walker.moving || mine?.moving ? 'moving' : seated || held || mine || this.hop || editing ? 'busy' : 'idle';
       // 그림 창고의 rev 를 넘긴다: 내 그림이 바뀌었는지는 rev 가 바뀐 때만 점으로 본다(한 장마다 보지 않는다).
       const drawn = this.art.getState();
-      if (this.motion.step(this.me, drawn.avatar, state, face, drawn.rev)) this.mustDraw = true;
+      if (this.scene.showPerson(this.me, this.motion.step(this.me, drawn.avatar, state, face, this.reduce, drawn.rev))) this.mustDraw = true;
     }
     // 원근이 거의 없으면 옆벽의 창이 화면에 서지 않는다: 그때만 벽 윗면에 유리 띠를 보인다.
     this.scene.setFlatView(pose.fov <= OFFICE_FLAT_FOV_DEG);

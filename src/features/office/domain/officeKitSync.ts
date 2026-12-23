@@ -1,12 +1,12 @@
 /**
- * 내 캐릭터 보관(옷장 · 동작 · 시선 · 기록)을 계정과 맞춘다(v1.170.0, 한솔 결정 10). 서버 글은 DEVLOG/migrations/2026-12-20-office-kit.sql,
+ * 내 캐릭터 보관(옷장 · 시선 · 기록 — 동작은 v1.187.0 부터 domain/officeActsSync.ts)을 계정과 맞춘다(v1.170.0, 한솔 결정 10). 서버 글은 DEVLOG/migrations/2026-12-20-office-kit.sql,
  * 주고받는 모양은 src/shared/officeKit.ts, 무엇을 할지의 규칙은 domain/officeKitMerge.ts(순수), 이 PC 의 것을 읽고 바꾸는 길은 domain/officeKitLocal.ts 다.
  *
  * - **이 PC 의 저장이 먼저다**: 보관들은 전처럼 이 PC 에 바로 적고(그래서 바로 열린다), 여기서는 그 글을 계정과 맞출 뿐이다. 서버가 없거나
  *   (서버 글 적용 전 · 실패 · 늦음) 명단 밖이면 아무것도 바꾸지 않는다 — 앞 버전과 똑같이 이 PC 에만 있다.
  * - **보내는 때를 늘리지 않는다**: 읽기는 사무실을 열 때와 '내 캐릭터' 창을 열 때 한 번씩, 올리기는 이 PC 에서 고친 것이 있을 때만
  *   (창을 닫을 때 · 사무실을 나갈 때 · 1분마다, 기록은 10분마다) 한다(ui/useOfficeKit.ts). 실시간 신호는 없다.
- * - **덮기 전에 남긴다**: 동작 · 시선을 서로 다르게 고쳤으면 늦게 고친 쪽을 쓰고 덮이는 쪽을 이 PC 에 한 벌 남긴다(남기지 못하면 덮지 않는다).
+ * - **덮기 전에 남긴다**: 시선을 서로 다르게 고쳤으면 늦게 고친 쪽을 쓰고 덮이는 쪽을 이 PC 에 한 벌 남긴다(남기지 못하면 덮지 않는다).
  *   어느 쪽이 늦은지 모르면 묻는다(ask). 옷장 · 기록은 합친다.
  * - 마지막으로 맞춘 때(번호 · 표식)는 이 PC 의 `bflow:office-kit:1:<계정>` 에, 남긴 한 벌은 `bflow:office-kit-other:1:<계정>:<갈래>` 에 둔다.
  */
@@ -52,6 +52,14 @@ type Step = 'ok' | 'again' | 'stop';
 export const officeKitBaseKey = (account: string) => 'bflow:office-kit:1:' + account;
 export const officeKitKeptKey = (account: string, part: OfficeKitPart) => 'bflow:office-kit-other:1:' + account + ':' + part;
 
+/** 이 글이 마지막으로 계정과 맞춘 그대로인가(옛 동작을 옮길 때 — ui/useOfficeActs.ts). */
+export function officeKitSynced(storage: Pick<Storage, 'getItem'>, account: string, part: OfficeKitPart, text: string): boolean {
+  try { return (JSON.parse(storage.getItem(officeKitBaseKey(account)) ?? 'null') as Stored | null)?.parts?.[part]?.mark === officeKitMark(text); } catch { return false; }
+}
+export type OfficeKitSpare = (part: OfficeKitPart, text: string, at: string | null, done: () => void) => void;
+/** 이 앱이 맞추지 않는 갈래(옛 동작)에서 다 옮긴 번호. 맞춘 기록(위)에 적으면 옛 앱으로 되돌렸을 때 그 앱이 '맞춘 뒤 이 PC 에서 고쳤다'로 잘못 안다. */
+export const officeKitSpareKey = (account: string) => 'bflow:office-kit-spare:1:' + account;
+
 export class OfficeKitSync {
   private view: OfficeKitView = officeKitView('checking');
   private readonly listeners = new Set<() => void>();
@@ -62,19 +70,29 @@ export class OfficeKitSync {
   private readonly refused: Partial<Record<OfficeKitPart, string>> = {};
 
   private readonly account: string;
-  private readonly local: Readonly<Record<OfficeKitPart, OfficeKitLocalPart>>;
+  private readonly local: Readonly<Partial<Record<OfficeKitPart, OfficeKitLocalPart>>>;
+  /** 이 앱이 맞추는 갈래(이 PC 의 것을 읽고 바꿀 길이 있는 것). */
+  private readonly parts: readonly OfficeKitPart[];
+  private readonly spare: OfficeKitSpare | undefined;
   private readonly server: OfficeKitServerApi;
   private readonly storage: KitStorage;
   private readonly clock: () => number;
   private readonly retryMs: number;
   /** 닿지 못했거나 요청이 몰렸을 때, 이때까지는 올리기에서 다시 읽지 않는다(앱의 하루 요청 몫을 헛되이 쓰지 않게). */
   private retryAt = 0;
+  /** 이번에 켠 동안 건넨, 이 앱이 맞추지 않는 갈래의 번호(건넨 것을 또 받지 않게). */
+  private readonly given: OfficeKitHave = {};
 
-  /** options.clock: 시계(시험용), options.retryMs: 닿지 못한 뒤 다시 읽어 보기까지(기본 5분). */
-  constructor(account: string, local: Readonly<Record<OfficeKitPart, OfficeKitLocalPart>>, server: OfficeKitServerApi, storage: KitStorage,
-    options: { clock?: () => number; retryMs?: number } = {}) {
+  /**
+   * options.clock: 시계(시험용), options.retryMs: 닿지 못한 뒤 다시 읽어 보기까지(기본 5분). options.spare: 이 앱이 맞추지 않는 갈래(옛 동작)의 글이
+   * 서버에서 왔다(새 PC 에서 옛 동작을 옮겨 오는 데 쓴다). **다 옮겼을 때 done 을 불러야** 번호를 적는다 — 그 전에 앱을 끄면 다음에 다시 온다.
+   */
+  constructor(account: string, local: Readonly<Partial<Record<OfficeKitPart, OfficeKitLocalPart>>>, server: OfficeKitServerApi, storage: KitStorage,
+    options: { clock?: () => number; retryMs?: number; spare?: OfficeKitSpare } = {}) {
     this.account = account;
     this.local = local;
+    this.parts = OFFICE_KIT_PARTS.filter((part) => local[part]);
+    this.spare = options.spare;
     this.server = server;
     this.storage = storage;
     this.clock = options.clock ?? Date.now;
@@ -87,14 +105,14 @@ export class OfficeKitSync {
   getView = () => this.view;
 
   /** 서버를 읽고 갈래마다 맞춘다(사무실 · '내 캐릭터' 창을 열 때). */
-  pull(parts: readonly OfficeKitPart[] = OFFICE_KIT_PARTS): Promise<void> {
+  pull(parts: readonly OfficeKitPart[] = this.parts): Promise<void> {
     return this.queue(() => this.pullNow(parts));
   }
   /**
    * 이 PC 에서 고친 것만 올린다. 고친 것이 없으면 아무것도 부르지 않는다. 서버를 먼저 읽지 않고 마지막으로 맞춘 번호로 보내며,
    * 그사이 다른 PC 가 올렸으면(PT409) 그때 읽어 맞춘다. 서버 글이 없거나 명단 밖이면 하지 않고, 앞서 닿지 못했으면 몇 분 뒤에 읽기부터 다시 한다.
    */
-  push(parts: readonly OfficeKitPart[] = OFFICE_KIT_PARTS): Promise<void> {
+  push(parts: readonly OfficeKitPart[] = this.parts): Promise<void> {
     return this.queue(async () => {
       const note = this.view.note;
       if (note === 'not-ready' || note === 'outside') return;
@@ -102,7 +120,7 @@ export class OfficeKitSync {
       let again = false;
       for (const part of parts) {
         if (this.asks.has(part)) continue;
-        const text = await this.local[part].read();
+        const text = await this.local[part]!.read();
         if (text === undefined || text === null) continue;
         const base = this.base(part);
         if (base ? officeKitMark(text) === base.mark : officeKitEmpty(part, text)) continue;
@@ -118,7 +136,7 @@ export class OfficeKitSync {
     return this.queue(async () => {
       const server = this.asks.get(part);
       if (!server) return;
-      const local = this.local[part];
+      const local = this.local[part]!;
       if (side === 'account') {
         const done = await local.replace((now) => (now === null || this.keep(part, now, 'pc', local.editedAt()) ? server.text : false), () => {
           this.setBase(part, server.version, server.text);
@@ -139,8 +157,8 @@ export class OfficeKitSync {
   restore(part: OfficeKitPart): Promise<void> {
     return this.queue(async () => {
       const kept = this.kept(part);
-      if (!kept) return;
       const local = this.local[part];
+      if (!kept || !local) return;
       const done = await local.replace((now) => {
         if (now !== null && !this.keep(part, now, kept.from === 'pc' ? 'account' : 'pc', local.editedAt())) return false;
         return kept.text;
@@ -172,10 +190,19 @@ export class OfficeKitSync {
   private async pullNow(parts: readonly OfficeKitPart[], round = 0): Promise<void> {
     const stored = this.stored();
     const have: OfficeKitHave = {};
-    for (const part of OFFICE_KIT_PARTS) have[part] = stored.parts[part]?.version ?? 0;
+    const spent = this.spent();
+    for (const part of OFFICE_KIT_PARTS) have[part] = (this.local[part] ? undefined : this.given[part] ?? spent[part]) ?? stored.parts[part]?.version ?? 0;
     const answer = await this.server.read(have);
     if (!answer.ok) return this.fail(answer.why);
     this.view = { ...this.view, note: 'account' };
+    // 이 앱이 맞추지 않는 갈래는 건네기만 하고, 다 옮겼다는 답이 오면 번호를 적는다(다음부터 그 글을 다시 받지 않는다).
+    for (const part of OFFICE_KIT_PARTS) {
+      const row = this.local[part] ? null : answer.value.changed[part];
+      if (!row) continue;
+      this.given[part] = row.version;
+      const done = () => { this.write(officeKitSpareKey(this.account), JSON.stringify({ ...this.spent(), [part]: row.version })); };
+      if (this.spare) this.spare(part, row.text, row.at, done); else done();
+    }
     const again: OfficeKitPart[] = [];
     for (const part of parts) {
       const row = answer.value.changed[part];
@@ -188,7 +215,7 @@ export class OfficeKitSync {
   }
 
   private async settle(part: OfficeKitPart, serverVersion: number, server: OfficeKitServer | null): Promise<Step> {
-    const local = this.local[part];
+    const local = this.local[part]!;
     const text = await local.read();
     const base = this.base(part);
     const verdict = decideOfficeKit({ part, local: text, localAt: local.editedAt(), base, serverVersion, server });
@@ -243,7 +270,7 @@ export class OfficeKitSync {
   }
 
   private async send(part: OfficeKitPart, expected: number, text: string): Promise<Step> {
-    const answer = await this.server.save(part, expected, text, this.local[part].editedAt());
+    const answer = await this.server.save(part, expected, text, this.local[part]!.editedAt());
     if (answer.ok) {
       this.setBase(part, answer.value.version, text);
       delete this.refused[part];
@@ -280,6 +307,15 @@ export class OfficeKitSync {
     } catch { /* 처음 맞추는 것처럼 한다(덮지 않고 묻거나 합친다) */ }
     return { v: 1, parts: {} };
   }
+  private spent(): OfficeKitHave {
+    try {
+      const data = JSON.parse(this.storage.getItem(officeKitSpareKey(this.account)) ?? 'null') as OfficeKitHave | null, out: OfficeKitHave = {};
+      for (const part of OFFICE_KIT_PARTS) if (Number.isSafeInteger(data?.[part])) out[part] = data![part];
+      return out;
+    } catch {
+      return {};
+    }
+  }
   private base(part: OfficeKitPart): OfficeKitBase | null {
     return this.stored().parts[part] ?? null;
   }
@@ -313,7 +349,7 @@ export class OfficeKitSync {
   }
   private keptList(): OfficeKitView['kept'] {
     const out: { part: OfficeKitPart; from: Kept['from'] }[] = [];
-    for (const part of OFFICE_KIT_PARTS) { const kept = this.kept(part); if (kept && !kept.seen) out.push({ part, from: kept.from }); }
+    for (const part of this.parts) { const kept = this.kept(part); if (kept && !kept.seen) out.push({ part, from: kept.from }); }
     return out;
   }
   private write(key: string, value: string): boolean {
@@ -323,9 +359,9 @@ export class OfficeKitSync {
   private emit() {
     this.view = {
       note: this.view.note,
-      ask: OFFICE_KIT_PARTS.filter((part) => this.asks.has(part)),
+      ask: this.parts.filter((part) => this.asks.has(part)),
       kept: this.keptList(),
-      unreadable: OFFICE_KIT_PARTS.filter((part) => this.unreadable.has(part)),
+      unreadable: this.parts.filter((part) => this.unreadable.has(part)),
       refused: { ...this.refused },
     };
     for (const listener of [...this.listeners]) listener();
@@ -364,7 +400,11 @@ export function officeKitLine(view: OfficeKitView, part: OfficeKitPart): string 
   if (view.refused[part]) return `${view.refused[part]} ${what}은 이 PC에만 저장돼요.`;
   if (view.unreadable.includes(part)) return `이 PC의 ${what}을 읽지 못해 계정과 맞추지 않았어요.`;
   if (view.ask.includes(part)) return `계정의 ${what}과 이 PC의 ${what}이 달라요. 어느 쪽을 쓸지 골라 주세요.`;
-  switch (view.note) {
+  return officeKitNoteLine(view.note);
+}
+/** 어디에 저장되는지의 까닭만(액팅의 한 줄도 같은 글이다 — domain/officeActsSync.ts). */
+export function officeKitNoteLine(note: OfficeKitNote): string {
+  switch (note) {
     case 'account': return '계정에도 저장돼 다른 PC에서도 같아요.';
     case 'checking': return '계정과 맞추는 중이에요.';
     case 'dev': return '개발용 앱이라 이 PC에만 저장돼요.';

@@ -138,6 +138,12 @@
 .office-px-layer { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; pointer-events:none; }
 .office-px-grid { position:absolute; inset:0; pointer-events:none; background-size:var(--office-px-cell) var(--office-px-cell);
   background-image:linear-gradient(to right, rgb(var(--color-text-secondary) / 0.16) 1px, transparent 1px), linear-gradient(to bottom, rgb(var(--color-text-secondary) / 0.16) 1px, transparent 1px); }
+/* 넓은 동작 그림(ui/OfficeAnimator.tsx): 그림은 이 판째로 놓이고(크게 볼 때는 보이는 데만큼 밀린다), 점이 작으면 줄은 네 점마다, 몸의 자리와 의자 높이는 옅은 선이다. */
+.office-px-sheet { position:absolute; }
+.office-px-grid[data-wide] { background-size:calc(var(--office-px-cell) * 4) calc(var(--office-px-cell) * 4); }
+.office-px-body { position:absolute; box-sizing:border-box; border:1px dashed rgb(var(--color-text-secondary) / 0.75); pointer-events:none; }
+.office-px-seat { position:absolute; border-top:1px solid rgb(var(--color-accent-sub)); pointer-events:none; }
+.office-px-seat span { position:absolute; right:2px; top:1px; font-size:9px; line-height:1; color:rgb(var(--color-text-secondary)); }
 .office-px-axis { position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgb(var(--color-accent) / 0.85); pointer-events:none; }
 .office-px-sel { position:absolute; box-sizing:border-box; border:1px dashed rgb(var(--color-text-primary)); outline:1px dashed rgb(var(--color-bg-primary)); outline-offset:-2px; pointer-events:none; }
 .office-px-check { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
