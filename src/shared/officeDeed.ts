@@ -58,7 +58,12 @@ export type OfficeLiveDeed = { v: 1 } & (
   // OFFICE_LIGHTER_SECONDS). x 는 그 라이터가 내 PC 의 짙은 방구 가스에 불을 붙였다 — 받은 PC 는 자기 가스의 그 자리 둘레에 붙인다.
   // 번지는 것 · 튀어 오르는 사람은 PC 마다 계산한다.
   | { k: 'r' }
-  | { k: 'x'; x: number; z: number });
+  | { k: 'x'; x: number; z: number }
+  // 미친놈들 아케이드의 인터넷 방(v1.181.0). 방장이 열었을 때 · 달라졌을 때 · 누가 새로 왔을 때 · 닫을 때만 알린다. r 은 방 번호이고 0 이면 열린 방이
+  // 있는지 묻는 것이다. c 는 와 있는 사람 수(0 이면 닫혔다), m 은 정원, t 는 제목, p 는 판이 도는 중, f 는 그 앱의 규칙의 지문 — 다르면 들어가지 못한다.
+  | { k: 'q'; r: 0 }
+  | { k: 'q'; r: number; c: 0 }
+  | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string });
 
 /**
  * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
@@ -66,7 +71,7 @@ export type OfficeLiveDeed = { v: 1 } & (
  */
 export const OFFICE_DEED = { near: 10, vents: 24, smoke: 40, smokeMax: 60, thingHold: 86_400, thingTie: 2, aims: 16 } as const;
 
-const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/;
+const EDGE = 1088, ID_CHARS = 64, ITEM_CHARS = 56, HEX = /^#[0-9a-f]{6}$/, MARK = /^[0-9a-z]{4,32}$/;
 const DIRS: readonly unknown[] = ['D', 'U', 'L', 'R'], ASKS: readonly unknown[] = ['hi', 'five', 'hand', 'lift'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -170,6 +175,14 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
     case 'x': {
       const x = spot(value.x), z = spot(value.z);
       return x !== null && z !== null ? { v, k: 'x', x, z } : null;
+    }
+    case 'q': {
+      const { r, c, m, t, p, f } = value, whole = (one: unknown, least: number, most: number): one is number => Number.isInteger(one) && (one as number) >= least && (one as number) <= most;
+      if (r === 0) return { v, k: 'q', r: 0 };
+      if (!whole(r, 1, 0x7fffffff)) return null;
+      if (c === 0) return { v, k: 'q', r, c: 0 };
+      const title = typeof t === 'string' ? Array.from(t.replace(/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, ' ').trim()).slice(0, 20).join('') : '';
+      return whole(m, 1, 8) && whole(c, 1, m) && title && isBit(p) && typeof f === 'string' && MARK.test(f) ? { v, k: 'q', r, c, m, t: title, p, f } : null;
     }
     case 'h': {
       if (!isBit(value.o)) return null;

@@ -20,12 +20,13 @@ const isCount = (count: unknown): count is number => Number.isSafeInteger(count)
 /**
  * game(게임 소식의 하루 몫, v1.170.0)은 없어도 되는 칸이다: 옛 파일 · 옛 버전이 다시 쓴 파일에는 없고, 없거나 어긋나면 0 으로 읽는다(파일 전체를
  * 버리지 않는다 — 버리면 걷기 몫까지 0 으로 돌아간다). 옛 버전은 이 칸을 모르고 읽어 그대로 걷기 몫만 센다. 형식 번호(version)는 1 그대로다.
+ * crazy('미친놈들 아케이드' 인터넷 방, v1.181.0)도 같다.
  */
 function readUsage(text: string): OfficeLiveUsage {
-  const { version, day, sent, received, billed, requests, game } = JSON.parse(text) as Record<string, unknown>;
+  const { version, day, sent, received, billed, requests, game, crazy } = JSON.parse(text) as Record<string, unknown>;
   const counts = [sent, received, billed, requests];
   if (version !== 1 || typeof day !== 'string' || !counts.every(isCount)) throw new Error('모르는 모양');
-  return { day, sent, received, billed, requests, game: isCount(game) ? game : 0 } as OfficeLiveUsage;
+  return { day, sent, received, billed, requests, game: isCount(game) ? game : 0, crazy: isCount(crazy) ? crazy : 0 } as OfficeLiveUsage;
 }
 
 export type OfficeUsageFiles = Pick<typeof import('node:fs'), 'readFileSync' | 'mkdirSync' | 'writeFileSync' | 'renameSync'>;
@@ -39,7 +40,7 @@ export function createOfficeUsageStore(folder: string, files: OfficeUsageFiles =
     let usage = held.get(userId);
     if (!usage) {
       try { usage = readUsage(files.readFileSync(path.join(folder, officeUsageFileName(userId)), 'utf8')); }
-      catch { usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0, game: 0 }; }
+      catch { usage = { day: '', sent: 0, received: 0, billed: 0, requests: 0, game: 0, crazy: 0 }; }
       held.set(userId, usage);
     }
     return officeUsageToday(usage, now());
