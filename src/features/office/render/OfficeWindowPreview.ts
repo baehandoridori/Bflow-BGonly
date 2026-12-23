@@ -5,10 +5,10 @@
 import { CanvasTexture, MeshBasicMaterial, NearestFilter } from 'three';
 import type { BoxGeometry, DataTexture, Material, Mesh } from 'three';
 import { OFFICE_TEXEL, OFFICE_WALL_HEIGHT } from '../../../shared/officeLayout.ts';
-import type { OfficeFrameKey } from '../domain/officeSprite.ts';
 import { officeTurnPointBack } from '../domain/officeTurn.ts';
 import type { OfficeTurn } from '../domain/officeTurn.ts';
 import type { OfficePerson } from './OfficeScene.ts';
+import { officePersonTexture } from './officeTexture.ts';
 
 const DOT = OFFICE_TEXEL, H = DOT * OFFICE_WALL_HEIGHT;
 type Panel = Mesh<BoxGeometry, MeshBasicMaterial>;
@@ -154,9 +154,11 @@ function drawRoom(ctx: Ctx, row: Row, night: number, dusk: number, pieces: reado
   ctx.globalAlpha = 1;
 }
 
+/** 넓은 동작 그림(64×64 — 몸은 가운데 아래)은 몸이 같은 크기 · 같은 발 자리가 되게 가로 두 배, 세로 4/3 배로 놓는다. */
 function figure(ctx: Ctx, mask: HTMLCanvasElement, x: number, depth: number, opacity: number, lift = 0) {
-  const h = Math.round((2.12 - depth * .15) * DOT), w = Math.round(h * .56);
-  const left = Math.round(x - w / 2), top = Math.round(H - h - 2 - depth * 9 - lift * DOT);
+  const body = Math.round((2.12 - depth * .15) * DOT), wide = mask.width > mask.height * .8;
+  const h = wide ? Math.round(body * 4 / 3) : body, w = Math.round(body * .56) * (wide ? 2 : 1);
+  const left = Math.round(x - w / 2), top = Math.round(H - body - 2 - depth * 9 - lift * DOT) - (h - body);
   ctx.globalAlpha = opacity * .19;
   ctx.drawImage(mask, left - 1, top, w + 2, h);
   ctx.globalAlpha = opacity;
@@ -248,7 +250,7 @@ export class OfficeWindowPreview {
       const depth = Math.abs((row.horizontal ? z : x) - row.line);
       const at = ((row.horizontal ? x : z) - row.left) * DOT;
       if (depth >= 1.85 || at < -DOT || at > w + DOT || !indoor(x, z)) continue;
-      const sprite = person.textures[person.frame as OfficeFrameKey];
+      const sprite = officePersonTexture(person);
       let mask = this.masks.get(sprite);
       if (!mask || mask.version !== sprite.version) {
         const { data, width, height } = sprite.image as { data: Uint8Array; width: number; height: number };

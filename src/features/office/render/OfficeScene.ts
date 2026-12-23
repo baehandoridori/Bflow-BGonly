@@ -79,6 +79,7 @@ import { OFFICE_WALL_THICKNESS, officeWallPlan } from '../domain/officeWalls.ts'
 import type { OfficeWallSkinSpan } from '../domain/officeWalls.ts';
 import { OFFICE_FRAME_KEYS, buildOfficeFrames, officeArtShown } from '../domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../domain/officeSprite.ts';
+import { isOfficeWide } from '../domain/officeWide.ts';
 import { officeColor } from './officeColor.ts';
 import { OFFICE_FINE_LAYER, OFFICE_OVER_LAYER, createOfficeFineView } from './officeDeskFine.ts';
 import { buildOfficeDeskItems } from './officeDeskItemMesh.ts';
@@ -92,7 +93,7 @@ import type { OfficeWindowPiece } from './OfficeWindowPreview.ts';
 import { OfficeDaylight } from './OfficeDaylight.ts';
 import { officeCigaretteMaterial, officeCigarettePixels, officeCigaretteShift, officeMouths } from './officeCigarette.ts';
 import type { OfficeMouths } from './officeCigarette.ts';
-import { officePixelTexture, officeSpriteMaterial, officeSpriteOverGlassMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
+import { officePersonTexture, officePixelTexture, officeSpriteMaterial, officeSpriteOverGlassMaterial, officeSpriteThroughMaterial, writeOfficePixelTexture } from './officeTexture.ts';
 
 export { officePixelTexture };
 
@@ -109,9 +110,17 @@ export interface OfficePerson {
   cast: Mesh;
   /** 지금 그림자의 크기(바닥에 서 있으면 1). */
   shade: number;
+  /** 몸이 줄어든 만큼(변기로 빨려 들어갈 때 — 보통은 1). */
+  small: number;
   textures: Record<OfficeFrameKey, DataTexture>;
-  /** 지금 걸려 있는 그림의 이름. */
+  /** 지금 걸려 있는 걷는 그림의 이름. */
   frame: string;
+  /**
+   * 걷는 그림 대신 걸친 동작 · 시선의 그림(없으면 null — showPerson). 몸만 그린 것은 32×48, 몸 밖까지 그린 것은 64×64(domain/officeWide.ts)이고
+   * 크기마다 텍스처 하나를 두고 다시 쓴다. 걷는 그림 열두 장은 덮어쓰지 않는다.
+   */
+  acting: { pixels: OfficePixels; texture: DataTexture } | null;
+  boards: { body?: DataTexture; wide?: DataTexture };
   /** 벽 너머로 비춰 보이는 같은 그림(내 캐릭터만 — 없으면 null). 몸이 벽에 절반 넘게 가려졌을 때만 보인다(stepSeeThrough). */
   through: Mesh | null;
   /** 유리 면 너머로 비춰 보이는 같은 그림(through 와 함께 켜지고 꺼진다). 유리 면은 깊이를 적지 않아 따로 그린다. */
@@ -1399,7 +1408,7 @@ export class OfficeScene {
       throughGlass.frustumCulled = false; throughGlass.renderOrder = THROUGH_GLASS_ORDER; throughGlass.visible = false;
       this.actors.add(through, throughGlass);
     }
-    const person = { mesh, shadow, cast, shade: 1, textures, frame: 'D0', through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
+    const person: OfficePerson = { mesh, shadow, cast, shade: 1, small: 1, textures, frame: 'D0', acting: null, boards: {}, through, throughGlass, mouths: officeMouths(officeArtShown(art)), cigarette: null };
     if (!seeThrough) this.windows.people.add(person);
     return person;
   }
@@ -1412,6 +1421,36 @@ export class OfficeScene {
     person.mouths = officeMouths(officeArtShown(art));
   }
 
+  /**
+   * 동작 · 시선의 그림을 걸친다(null 이면 벗고 걷는 그림으로). 같은 그림이면 아무 일도 없고 false. 비침 둘과 해 · 달 그림자도 같은 그림이다.
+   * 넓은 그림이면 판이 2×2칸으로 커진다: 발의 자리와 도는 축(몸의 가운데)은 그대로다. 누르기 · 걷기 · 부딪힘은 판을 보지 않는다.
+   */
+  showPerson(person: OfficePerson, pixels: OfficePixels | null): boolean {
+    if (this.disposed || pixels === (person.acting?.pixels ?? null)) return false;
+    if (!pixels) person.acting = null;
+    else {
+      const board = isOfficeWide(pixels) ? 'wide' : 'body', held = person.boards[board];
+      if (held) writeOfficePixelTexture(held, pixels);
+      person.acting = { pixels, texture: held ?? (person.boards[board] = this.own(officePixelTexture(pixels))) };
+    }
+    this.dressPerson(person);
+    return true;
+  }
+
+  /** 지금 그림을 몸 · 비침 둘 · 그림자에 걸고, 판의 크기와 도는 축을 그 그림에 맞춘다. */
+  private dressPerson(person: OfficePerson): void {
+    const map = officePersonTexture(person), wide = !!person.acting && isOfficeWide(person.acting.pixels), { small } = person;
+    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) {
+      const { uniforms } = body.material as ShaderMaterial;
+      uniforms.map.value = map;
+      uniforms.size.value.set(wide ? 2 * small : small, (wide ? 2 : 1.5) * small);
+      uniforms.axis.value = wide ? 0.25 * small : 0;
+    }
+    const cast = (person.cast.material as ShaderMaterial).uniforms;
+    cast.map.value = map;
+    cast.reach.value.set(wide ? 2 : 1, wide ? 4 / 3 : 1);
+  }
+
   /** 세워 둔 사람을 치운다: 장면에서 빼고, 그 사람의 그림 열두 장과 재질을 돌려준다(모두가 같이 쓰는 판과 그림자의 재질은 그대로다). */
   removePerson(person: OfficePerson): void {
     this.windows.people.delete(person);
@@ -1419,7 +1458,7 @@ export class OfficeScene {
     const ghosts = [person.mesh, person.through, person.throughGlass].filter((mesh): mesh is Mesh => mesh !== null);
     this.actors.remove(person.shadow, ...ghosts);
     this.casts.remove(person.cast);
-    const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...[...ghosts, person.cast].map((mesh) => mesh.material as ShaderMaterial)];
+    const things: OfficeDisposable[] = [...OFFICE_FRAME_KEYS.map((key) => person.textures[key]), ...Object.values(person.boards), ...[...ghosts, person.cast].map((mesh) => mesh.material as ShaderMaterial)];
     for (const thing of things) if (this.owned.delete(thing)) thing.dispose();
   }
 
@@ -1460,16 +1499,12 @@ export class OfficeScene {
     // 그림은 화면에서 보이는 쪽으로 고른다: 돌려 본 화면에서 카메라를 등지고 걸으면 등이 보인다.
     const frame = officeWalkerFrame(this.turn === 0 ? walker : { ...walker, dir: officeTurnFacing(this.turn, walker.dir) }) as OfficeFrameKey;
     if (frame !== person.frame) {
-      (person.mesh.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
-      for (const ghost of [person.through, person.throughGlass, person.cast]) if (ghost) (ghost.material as ShaderMaterial).uniforms.map.value = person.textures[frame];
       person.frame = frame;
+      this.dressPerson(person);
     }
     const small = walker.small ?? 1;
-    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) {
-      const { rot, size } = (body.material as ShaderMaterial).uniforms;
-      rot.value = roll;
-      if (size.value.x !== small) size.value.set(small, 1.5 * small);
-    }
+    if (small !== person.small) { person.small = small; this.dressPerson(person); }
+    for (const body of [person.mesh, person.through, person.throughGlass]) if (body) (body.material as ShaderMaterial).uniforms.rot.value = roll;
     person.mesh.position.set(walker.x, (seated ? SEATED_DROP : 0) + lift, walker.z);
     person.shadow.position.set(walker.x, 0.02, walker.z);
     const shade = officeLiftShade(lift);
@@ -2004,24 +2039,24 @@ export class OfficeScene {
 
 /**
  * 사람 한 명의 해 · 달 그림자 재질. 판의 아래 변(발)은 그 자리에 두고, 위 변(머리)을 빛 반대쪽 바닥으로 눕혀 늘인다. 그림은 지금 걸린
- * 사람 그림의 모양(투명한 점은 빼고)이고, 테라스 바닥 밖은 잘라 낸다. 색은 그늘의 푸르스름한 빛이다(도트처럼 가장자리를 끊는다).
+ * 사람 그림의 모양(투명한 점은 빼고)이고, 테라스 바닥 밖은 잘라 낸다. reach 는 판이 몸(1×1.5칸)의 몇 배인가다(넓은 동작 그림이면 2 · 4/3). 색은 그늘의 푸르스름한 빛이다(도트처럼 가장자리를 끊는다).
  */
 function castMaterial(map: Texture, shared: Record<string, { value: unknown }>): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, ...shared },
+    uniforms: { map: { value: map }, reach: { value: new Vector2(1, 1) }, ...shared },
     transparent: true, depthWrite: false,
     vertexShader: [
-      'uniform vec2 castDir; uniform float castLen; varying vec2 vUv; varying vec2 vAt;',
+      'uniform vec2 castDir; uniform float castLen; uniform vec2 reach; varying vec2 vUv; varying vec2 vAt;',
       'void main() {',
       '  vUv = uv;',
       '  vec4 foot = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);',
       '  vec2 side = vec2(-castDir.y, castDir.x);',
-      '  vAt = foot.xz + side * position.x + castDir * position.y * castLen;',
+      '  vAt = foot.xz + side * position.x * reach.x + castDir * position.y * reach.y * castLen;',
       '  gl_Position = projectionMatrix * viewMatrix * vec4(vAt.x, foot.y, vAt.y, 1.0);',
       '}',
     ].join('\n'),
     fragmentShader: [
-      'uniform sampler2D map; uniform float castStrength; uniform vec4 castClip; varying vec2 vUv; varying vec2 vAt;',
+      'uniform sampler2D map; uniform float castStrength; uniform vec4 castClip; uniform vec2 reach; varying vec2 vUv; varying vec2 vAt;',
       'uniform sampler2D castMap; uniform mat4 castMatrix; uniform vec4 castShade;',
       'void main() {',
       '  if (vAt.x < castClip.x || vAt.y < castClip.y || vAt.x > castClip.x + castClip.z || vAt.y > castClip.y + castClip.w) discard;',
@@ -2031,7 +2066,7 @@ function castMaterial(map: Texture, shared: Record<string, { value: unknown }>):
       '    vec3 q = s.xyz / s.w * 0.5 + 0.5;',
       '    if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && q.z < 1.0 && texture2D(castMap, q.xy).x + castShade.y < q.z) discard;',
       '  }',
-      '  gl_FragColor = vec4(0.07, 0.09, 0.2, castStrength * (0.36 - 0.1 * step(0.6, vUv.y)));',
+      '  gl_FragColor = vec4(0.07, 0.09, 0.2, castStrength * (0.36 - 0.1 * step(0.6, vUv.y * reach.y)));',
       '}',
     ].join('\n'),
   });

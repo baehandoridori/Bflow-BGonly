@@ -159,7 +159,7 @@ export function officeDeskModelMaterial(map: Texture, view: OfficeFineView, deep
  */
 export function officeFineArtMaterial(map: Texture, width: number, height: number, view: OfficeFineView): ShaderMaterial {
   return new ShaderMaterial({
-    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, low: view.low, lens: view.lens, hard: view.hard },
+    uniforms: { map: { value: map }, size: { value: new Vector2(width, height) }, rot: { value: 0 }, axis: { value: 0 }, low: view.low, lens: view.lens, hard: view.hard },
     vertexShader: ART_VERTEX, fragmentShader: ART_FRAGMENT, alphaToCoverage: true,
     blending: CustomBlending, blendSrc: OneFactor, blendDst: ZeroFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, ...STAMP,
   });

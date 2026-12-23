@@ -24,7 +24,8 @@
  */
 import { BaePeerMotion } from './BaeMotion.ts';
 import type { ClubInvite } from '../club/clubInvite.ts';
-import type { OfficeProp } from '../../../shared/officeLayout.ts';
+import { OFFICE_TEXEL } from '../../../shared/officeLayout.ts';
+import type { OfficeFacing, OfficeProp } from '../../../shared/officeLayout.ts';
 import type { OfficeLiveEvent, OfficeLiveMove } from '../../../shared/officeLive.ts';
 import type { OfficeTitle } from '../../../shared/officeTogether.ts';
 import type { OfficeRecordBadge } from '../domain/officeRecordBadge.ts';
@@ -63,11 +64,14 @@ export interface OfficePeopleAround {
   glass?: boolean;
   /** 내가 뜬 높이(놀이 · 들썩임)와 누운 각. */
   pose?: Pick<OfficePose, 'lift' | 'roll'> & Partial<Pick<OfficePose, 'x' | 'z'>> | null;
+  /** 움직임을 줄였는가. 내 동작의 그림이 몸 위로 올라간 점의 수(내 이름표 · 말풍선이 비킨다). */
+  reduce?: boolean;
+  rise?: number;
 }
 
 export interface OfficePeopleOptions {
   wake?(): void;
-  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'smokePerson'>;
+  scene: Pick<OfficeScene, 'addPerson' | 'removePerson' | 'setPersonArt' | 'placePerson' | 'showPerson' | 'smokePerson'>;
   host: HTMLElement;
   /** 그림판. 이름표를 놓을 때 그 자리를 한 장에 한 번만 재려고 받는다(없으면 project 가 부를 때마다 잰다). */
   canvas?: HTMLCanvasElement;
@@ -101,8 +105,11 @@ export const officeHopLift = (left: number): number => (left > 0 ? Math.sin(left
 const HEAD_UP = 1.4, FACE_UP = 0.9;
 /** 몸이 도는 축(발에서 몸의 가운데까지)과 몸 너비의 절반(칸). */
 const MIDDLE_UP = 0.75, HALF_WIDE = 0.37;
-/** 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지. 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다. */
-export const officeHeadUp = (roll = 0): number => (roll === 0 ? HEAD_UP : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
+/**
+ * 글의 아래 끝을 발에서 화면의 위쪽으로 몇 칸에 둘지. 누우면 몸의 위 끝이 낮아지고, 구르는 동안에는 몸을 따라간다.
+ * rise: 도는 동작의 그림이 몸의 맨 위(1.5칸)보다 올라가는 점의 수 — 가장 높은 점 바로 위에 둔다.
+ */
+export const officeHeadUp = (roll = 0, rise = 0): number => (roll === 0 ? (rise ? 1.5 + rise / OFFICE_TEXEL : HEAD_UP) : MIDDLE_UP + (HEAD_UP - MIDDLE_UP) * Math.abs(Math.cos(roll)) + HALF_WIDE * Math.abs(Math.sin(roll)));
 /** 글끼리, 글과 무대 가장자리 사이의 틈(px). */
 const GAP = 4;
 /** 이름표 하나가 말풍선 아래에서 차지하는 높이(틈 2px 까지). 이름표가 없으면 0. */
@@ -430,7 +437,7 @@ export class OfficePeople {
   /** 그 사람을 지금 그려 둔 자리와 모습. 화면에 그려져 있지 않으면 null. */
   shownAt(id: string): { x: number; z: number; y: number; up: number } | null {
     const one = this.stood.get(id);
-    return one && one.look !== '' ? { x: one.x, z: one.z, y: (one.seated ? SEATED_DROP : 0) + one.lift, up: officeHeadUp(one.roll) } : null;
+    return one && one.look !== '' ? { x: one.x, z: one.z, y: (one.seated ? SEATED_DROP : 0) + one.lift, up: officeHeadUp(one.roll, one.motion?.rise(one.person.frame[0] as OfficeFacing)) } : null;
   }
 
   /**
@@ -439,7 +446,7 @@ export class OfficePeople {
    */
   step(dt: number, play?: () => void): OfficePeopleStep {
     if (this.links.size === 0 && this.online.size === 0 && this.stood.size === 0 && this.playing.size === 0 && !this.clubBots.size) { play?.(); return { moving: false, changed: false, seats: false }; }
-    const { scene } = this.options, { grid, seats, props, me, sitting, glass } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
+    const { scene } = this.options, { grid, seats, props, me, sitting, glass, reduce } = this.options.around(), here = this.here(), gone = new Set(this.stood.keys());
     let moving = false, changed = false;
     for (const link of this.links.values()) {
       const going = stepOfficeRemote(link.remote, grid, dt);
@@ -457,7 +464,7 @@ export class OfficePeople {
       if (as === 'none') continue;
       const link = as === 'walk' ? here.get(id) : undefined;
       const remote = link?.remote;
-      const pose = game ?? this.options.chairPose?.(id) ?? (remote ? this.options.poseOf?.(id) ?? null : null);
+      const chair = game ? null : this.options.chairPose?.(id) ?? null, pose = game ?? chair ?? (remote ? this.options.poseOf?.(id) ?? null : null);
       const at = bot ?? pose ?? (remote ? officeRemoteAt(remote) : { x: own!.x, z: own!.z, dir: own!.face ?? 'D' as const, moving: false, walkT: 0 });
       let one = this.stood.get(id);
       gone.delete(id);
@@ -466,7 +473,6 @@ export class OfficePeople {
         one = { as, source, badge: null, person: scene.addPerson(source), art: avatar, x: 0, z: 0, seated: false, seat: null, lift: 0, roll: 0, look: '', name: null, hop: 0 };
         this.stood.set(id, one);
       } else if (!sameArt(one.art, avatar)) {
-        one.motion?.reset(one.person);
         one.source = avatar ?? officeArtFromPalette(officeDefaultPaletteFor(id));
         scene.setPersonArt(one.person, one.source);
         changed = true;
@@ -480,11 +486,10 @@ export class OfficePeople {
       // 같은 동료가 두 번 접속하면 위치와 같은 접속의 칭호만 그린다.
       one.badge = link?.badge ?? null;
       const motion = link?.motion;
-      if (one.motion !== motion) {
-        if (one.motion?.reset(one.person)) changed = true;
-        one.motion = motion;
-      }
-      if (motion?.step(one.person, one.source, !pose && !at.moving && !one.seated && !lift, glass)) changed = true;
+      if (one.motion !== motion) { one.motion?.reset(); one.motion = motion; }
+      // 의자에 있으면(끌려가는 의자도) 앉아 있기, 가만히 서 있으면 서 있기. 들리거나 구르거나 들썩이는 동안에는 재생하지 않는다.
+      const state = one.seated && (!pose || pose === chair) ? 'seat' : at.moving ? 'moving' : pose || one.seated || lift ? 'busy' : 'idle';
+      if (scene.showPerson(one.person, motion?.step(one.person, one.source, state, glass, reduce) ?? null)) changed = true;
       const ember = remote ? this.options.emberOf?.(id) ?? null : null;
       scene.smokePerson(one.person, ember);
       const look = one.person.mesh.visible ? `${at.x} ${at.z} ${one.person.frame} ${one.seated} ${lift} ${one.roll} ${ember}` : '';
@@ -499,7 +504,7 @@ export class OfficePeople {
   private drop(id: string): void {
     const one = this.stood.get(id);
     if (!one) return;
-    one.motion?.reset(one.person);
+    one.motion?.reset();
     this.options.scene.removePerson(one.person);
     one.name?.el.remove();
     this.offs.delete('n' + id);
@@ -550,7 +555,8 @@ export class OfficePeople {
     const { me, walker, sitting, pose } = this.options.around(), one = this.stood.get(id);
     const at = id === me ? { x: pose?.x ?? walker.x, z: pose?.z ?? walker.z, seated: sitting !== null, lift: pose?.lift ?? 0, roll: pose?.roll ?? 0 } : one && one.look !== '' ? one : null;
     if (!at) return null;
-    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP, bounds), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll), bounds);
+    const rise = id === me ? this.options.around().rise : one?.motion?.rise(one.person.frame[0] as OfficeFacing);
+    const y = (at.seated ? SEATED_DROP : 0) + at.lift, face = this.options.project(at.x, y, at.z, FACE_UP, bounds), head = this.options.project(at.x, y, at.z, officeHeadUp(at.roll, rise), bounds);
     if (!face || !head || !Number.isFinite(face.x+face.y+head.x+head.y) || !rect.width || !rect.height) return null;
     if (face.x < rect.left || face.x > rect.right || face.y < rect.top || face.y > rect.bottom) {
       return includeOutside && id !== me ? { x:face.x-rect.left, y:face.y-rect.top, face:0 } : null;

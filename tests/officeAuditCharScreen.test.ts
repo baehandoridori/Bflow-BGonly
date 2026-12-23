@@ -18,7 +18,7 @@ test('char-01 · cross-01: no save button of its own in any tab — one line in 
   assert.match(panel, /<\/div>\n\n\s*<DecoGroup id="office-char-keep" title="보관">\n\s*\{tab === 'draw' && \(\n\s*<DecoActions>/);
   assert.match(panel, /<CharSaveLine tab=\{tab\} note=\{note\} shared=\{shared\} \/>\n\s*<\/DecoGroup>/);
   // 다시 저장: an accent button, only when the write failed (a failed read points to 처음으로 or starts fresh)
-  assert.match(panel, /const motionWrite = motion === OFFICE_ANIMATION_WRITE_ERROR, eyesWrite = eyes\.failed === 'write' && !!eyes\.error;/);
+  assert.match(panel, /const motionWrite = motion === OFFICE_ACTS_WRITE_ERROR, eyesWrite = eyes\.failed === 'write' && !!eyes\.error;/);
   assert.match(panel, /\{motionWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick=\{\(\) => officeAnimation\.flush\(\)\}>다시 저장<\/button>\}/);
   assert.match(panel, /\{eyesWrite && <button type="button" className="office-deco-btn office-deco-btn--main" onClick=\{\(\) => eyeStore\.save\(\)\}>다시 저장<\/button>\}/);
   assert.equal(panel.split('다시 저장</button>').length - 1, 2);
@@ -86,7 +86,7 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   // (v1.170.0) 옷장의 읽기는 계정 맞추기와 한 벌이다 — 옷장은 그것을 부른다.
   assert.match(wardrobe, /export function officeReadCloset\(raw: string\): Outfit\[\] \{\n\s*return officeClosetRead\(raw\);/);
   assert.match(read('src/features/office/domain/officeKitMerge.ts'), /return item\.auto === true \? \{ name: item\.name, avatar, auto: true \} : \{ name: item\.name, avatar \};/);
-  assert.match(wardrobe, /return save\(\[\{ name, avatar, auto: true \}, \.\.\.items\], /);
+  assert.match(wardrobe, /if \(!save\(\[\{ name, avatar, auto: true \}, \.\.\.items\], [^\n]*\)\) return false;/);
   assert.match(wardrobe, /item\.name === from \? \{ name, avatar: item\.avatar \} : item/);
   // nothing removes them by itself: no count limit, no slice of the list
   assert.doesNotMatch(wardrobe, /items\.slice\(|\.length > \d+\)/);
@@ -117,12 +117,12 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   const keys = [...drawing.matchAll(/^\s*<\w+[^\n]*?\skey=\{([^}]+\}?)\}|^\s*key=\{([^\n]+)\}$/gm)].map((m) => m[1] ?? m[2]);
   assert.ok(keys.length >= 2, keys.join(' '));
   assert.equal(new Set(keys).size, keys.length, keys.join(' '));
-  // after a change of clothes the sample motions follow (char-03), once — counting only what is kept back and in use
-  assert.match(wardrobe, /const kept = officeAnimation\.follow\(officeArtShown\(next\), before && officeArtShown\(before\)\);\n\s*return kept > 0 \? `직접 그린 동작 \$\{kept\}개는 옛 옷 그대로예요\.` : '';/);
-  assert.match(wardrobe, /const follow = officeFollowOutfit\(avatar, art\.getState\(\)\.avatar\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
-  assert.match(panel, /const follow = officeFollowOutfit\(base, art\.getState\(\)\.avatar\);\n\s*editor\.replaceAll\(base, [\s\S]*?\(follow \? ' ' \+ follow : ''\), OFFICE_OUTFIT_MARK\);/);
+  // each outfit keeps its own motions: putting it on brings its bundle, once, and says so when it has none (char-03)
+  assert.match(wardrobe, /officeActs\.wear\(next, before, name\);\n\s*return bare \? '이 옷에는 그린 동작이 없어요\./);
+  assert.match(wardrobe, /const follow = officeWearOutfit\(avatar, art\.getState\(\)\.avatar, item\.name\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
+  assert.match(panel, /const follow = officeWearOutfit\(base, art\.getState\(\)\.avatar, '기본 캐릭터'\);\n\s*editor\.replaceAll\(base, [\s\S]*?\(follow \? ' ' \+ follow : ''\), OFFICE_OUTFIT_MARK\);/);
   // char-03: undoing or redoing the change of clothes in the drawing takes the motions along (so '되돌리기로 취소할 수 있어요' is true of both)
-  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeFollowOutfit\(art\.getState\(\)\.avatar\);\n\s*\},/);
+  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*\},/);
   assert.equal((wardrobe + panel).split('OFFICE_OUTFIT_MARK);').length - 1, 2, 'the two changes of clothes carry the mark (the trace does not)');
   assert.doesNotMatch(pane, /OFFICE_OUTFIT_MARK/);
 });

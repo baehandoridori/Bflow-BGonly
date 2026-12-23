@@ -1,5 +1,5 @@
 import type { OfficePixels } from '../../office/domain/officePixels.ts';
-import { deriveOfficeWalkFrame, officeDefaultArt, officePoseEmpty } from '../../office/domain/officeSprite.ts';
+import { OFFICE_SPRITE_H, deriveOfficeWalkFrame, officeDefaultArt, officePoseEmpty } from '../../office/domain/officeSprite.ts';
 import type { OfficeArt, OfficeFrameKey } from '../../office/domain/officeSprite.ts';
 import type { OfficeFacing } from '../../../shared/officeLayout.ts';
 
@@ -128,10 +128,11 @@ export function drawVisitors(c: CanvasRenderingContext2D, now: number, people:Vi
     const { u, distance, lift, frame } = person;
     const depth = Math.min(1, distance / 3.7);
     const sheet = sprite(person);
-    const h = Math.round(height * tall(distance));
+    // 넓은 동작 그림(64×64 — 몸은 가운데 아래)은 몸의 크기와 발의 자리를 그대로 두고 양옆과 위로만 커진다.
+    const body = Math.round(height * tall(distance)), h = Math.round(body * sheet.height / OFFICE_SPRITE_H);
     const w = Math.round(h * sheet.width / sheet.height);
     const x = Math.round(width * u - w / 2);
-    const y = Math.round(height * .41 - h * (.35 + lift / 1.5) - (frame[1] !== '0' ? h / 64 : 0));
+    const y = Math.round(height * .41 - body * (.35 + lift / 1.5) - (frame[1] !== '0' ? body / 64 : 0)) - (h - body);
     c.globalAlpha = .58 * (person.visibility ?? 1) * (1 - depth * depth) * Math.min(1, (u + .32)*5, (1.32 - u)*5);
     for (let row = 0; row < sheet.height; row++) {
       const top = Math.round(h * row / sheet.height);
