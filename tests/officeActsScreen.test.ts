@@ -30,7 +30,7 @@ test('행동의 목록: 모든 칸 줄이 한 번씩 보이고, 누르는 것에
     'act1 Ctrl+1', 'act2 Ctrl+2', 'act3 Ctrl+3', 'act4 Ctrl+4', 'seat1 Ctrl+1', 'seat2 Ctrl+2', 'seat3 Ctrl+3', 'seat4 Ctrl+4', 'jump Space', 'fart G', 'lighter L', 'smoke C',
   ]);
   // 키가 있으면 '사무실에서 Ctrl+1' 처럼 이어 읽히고, 없으면 언제 나오는지를 끝까지 적는다.
-  for (const { act, when, key } of OFFICE_ACTS) assert.match(when, key && act !== 'smoke' ? /^사무실에서( 앉은 채)?$/ : /나와요|해요/, act);
+  for (const { act, when, key } of OFFICE_ACTS) assert.match(when, key && act !== 'smoke' ? /^사무실에서( 앉은 채)?$/ : /^(?!.*[가-힣]면 [^.]*나와요).*나와요/, act);
   assert.deepEqual(OFFICE_ACTS.filter((one) => one.lying).map((one) => one.act), ['carried', 'flung', 'bench'], '사무실이 몸을 눕혀 보여 주는 것');
   assert.equal(officeClipName(1), '동작 1');
   assert.deepEqual(officeClipsOf('sit').map(officeClipName).sort(), ['앉아 있기 · 앉아 있는 동안', '앉아 있기 · 앉을 때', '앉아 있기 · 일어설 때']);

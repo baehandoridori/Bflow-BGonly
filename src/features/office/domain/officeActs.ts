@@ -84,15 +84,15 @@ export const officeOnceClip = (once: OfficeOnce, seated: boolean): number => (ty
 /** 동작 n(1~4)을 누르면 도는 칸 줄. */
 export const officePlayClip = (n: number, seated: boolean): number => officeOnceClip(n as OfficeOnce, seated);
 
-/** when: 언제 나오는지. key: 누르는 키(있으면 when 바로 뒤에 온다). lying: 그림은 서 있는 채로 그리고 사무실이 눕혀 보여 준다. */
+/** when: 언제 나오는지(꺼 두었으면 앞에 '켜면 '이 붙는다 — '~하면'으로 쓰지 않는다). key: 누르는 키(있으면 when 바로 뒤에 온다). lying: 그림은 서 있는 채로 그리고 사무실이 눕혀 보여 준다. */
 export interface OfficeActInfo { act: OfficeActId; name: string; when: string; key?: string; lying?: true }
 /** 편집기의 목록(묶음마다). */
 export const OFFICE_ACT_GROUPS: ReadonlyArray<{ name: string; acts: readonly OfficeActInfo[] }> = [
   {
     name: '서 있기',
     acts: [
-      { act: 'stand', name: '서 있기', when: '가만히 서 있으면 저절로 나와요' },
-      { act: 'habit', name: '가끔 하는 버릇', when: '서 있으면 20~60초마다 한 번 저절로 나와요' },
+      { act: 'stand', name: '서 있기', when: '가만히 서 있을 때 저절로 나와요' },
+      { act: 'habit', name: '가끔 하는 버릇', when: '서 있을 때 20~60초마다 한 번 저절로 나와요' },
       { act: 'act1', name: '동작 1', when: '사무실에서', key: 'Ctrl+1' },
       { act: 'act2', name: '동작 2', when: '사무실에서', key: 'Ctrl+2' },
       { act: 'act3', name: '동작 3', when: '사무실에서', key: 'Ctrl+3' },
@@ -102,8 +102,8 @@ export const OFFICE_ACT_GROUPS: ReadonlyArray<{ name: string; acts: readonly Off
   {
     name: '앉기',
     acts: [
-      { act: 'sit', name: '앉아 있기', when: '앉아 있으면 저절로 나와요' },
-      { act: 'seatHabit', name: '앉아서 하는 버릇', when: '앉아 있으면 20~60초마다 한 번 저절로 나와요' },
+      { act: 'sit', name: '앉아 있기', when: '앉아 있을 때 저절로 나와요' },
+      { act: 'seatHabit', name: '앉아서 하는 버릇', when: '앉아 있을 때 20~60초마다 한 번 저절로 나와요' },
       { act: 'seat1', name: '앉아서 1', when: '사무실에서 앉은 채', key: 'Ctrl+1' },
       { act: 'seat2', name: '앉아서 2', when: '사무실에서 앉은 채', key: 'Ctrl+2' },
       { act: 'seat3', name: '앉아서 3', when: '사무실에서 앉은 채', key: 'Ctrl+3' },
@@ -113,21 +113,21 @@ export const OFFICE_ACT_GROUPS: ReadonlyArray<{ name: string; acts: readonly Off
   {
     name: '이동',
     acts: [
-      { act: 'walk', name: '걷기', when: '걸으면 나와요' },
-      { act: 'run', name: '달리기', when: '달리면 나와요. 없으면 걷기를 빠르게 해요' },
+      { act: 'walk', name: '걷기', when: '걸을 때 나와요' },
+      { act: 'run', name: '달리기', when: '달릴 때 나와요. 없으면 걷기를 빠르게 해요' },
       { act: 'jump', name: '점프', when: '사무실에서', key: 'Space' },
     ],
   },
   {
     name: '사람과',
     acts: [
-      { act: 'hi', name: '인사', when: '동료에게 인사하면 나와요' },
-      { act: 'five', name: '하이파이브', when: '하이파이브하면 나와요. 받을 때도 나와요' },
-      { act: 'hand', name: '손잡기', when: '손을 잡고 서 있으면 나와요' },
-      { act: 'carry', name: '들기', when: '동료를 들고 있으면 나와요. 든 채 걸어도 나와요' },
-      { act: 'carried', name: '들려 있기', when: '동료가 나를 들고 있으면 나와요', lying: true },
-      { act: 'throw', name: '던지기', when: '들고 있던 동료를 던지면 나와요' },
-      { act: 'flung', name: '날아가기', when: '던져지면 일어설 때까지 나와요', lying: true },
+      { act: 'hi', name: '인사', when: '동료에게 인사할 때 나와요' },
+      { act: 'five', name: '하이파이브', when: '하이파이브할 때 나와요. 받을 때도 나와요' },
+      { act: 'hand', name: '손잡기', when: '손을 잡고 서 있을 때 나와요' },
+      { act: 'carry', name: '들기', when: '동료를 들고 있을 때 나와요. 든 채 걸어도 나와요' },
+      { act: 'carried', name: '들려 있기', when: '동료가 나를 들고 있을 때 나와요', lying: true },
+      { act: 'throw', name: '던지기', when: '들고 있던 동료를 던질 때 나와요' },
+      { act: 'flung', name: '날아가기', when: '던져져서 일어설 때까지 나와요', lying: true },
     ],
   },
   {
@@ -137,7 +137,7 @@ export const OFFICE_ACT_GROUPS: ReadonlyArray<{ name: string; acts: readonly Off
       { act: 'lighter', name: '라이터', when: '사무실에서', key: 'L' },
       { act: 'smoke', name: '담배', when: '서서 피우는 동안 나와요', key: 'C' },
       { act: 'treadmill', name: '러닝머신', when: '러닝머신 위에서 나와요. 없으면 달리기 · 걷기로 해요' },
-      { act: 'bench', name: '벤치프레스', when: '벤치프레스에 누워 있으면 나와요', lying: true },
+      { act: 'bench', name: '벤치프레스', when: '벤치프레스에 누워 있을 때 나와요', lying: true },
     ],
   },
 ];
