@@ -24,6 +24,8 @@ import type { CrazyAngle, CrazyArtKey } from './crazyArt.ts';
 import { CRAZY_BLOCK_TONES } from './crazyBlockArt.ts';
 import type { CrazyBlockKey } from './crazyBlockArt.ts';
 import { BOSS_H, BossShow } from './crazyBossShow.ts';
+import { BUBBLE_FRAMES, BUBBLE_LEFT, BUBBLE_REEK, BUBBLE_SIZE, BUBBLE_SPENT, bubbleFrame, bubbleVeil } from './crazyBubble.ts';
+import type { BubbleFrame } from './crazyBubble.ts';
 import { BELT_FRAMES, beltSides, bushKind, crazyFloor } from './crazyFloorArt.ts';
 import { CrazyFx, WORD_LIFE } from './crazyFx.ts';
 import type { CrazyWord } from './crazyFx.ts';
@@ -39,8 +41,6 @@ import type { CrazyGas } from './gasShapes.ts';
 const LEFT = 8, TOP = 50, BOTTOM = 8, WINDOW_Y = 10;
 /** 방귀는 바닥에서 조금 떠 있다. */
 const LIFT = 5;
-/** 갇힌 방울의 반지름. */
-const BUBBLE = 25;
 /** 바라보는 쪽(1 위 · 2 아래 · 3 왼쪽 · 4 오른쪽)의 그림. */
 const FACING = ['D', 'U', 'D', 'L', 'R'] as const;
 const FONT = '"Pretendard Variable", Pretendard, "Noto Sans KR", "Malgun Gothic", sans-serif';
@@ -170,20 +170,12 @@ function thinned(image: HTMLCanvasElement, hex: string, step: number): HTMLCanva
   return g.canvas;
 }
 
-/** 갇힌 사람을 감싸고 도는 방귀 방울 한 바퀴. 가둔 사람의 방귀 색이다. */
-function bubbleFrames(hue: number): HTMLCanvasElement[] {
-  const size = BUBBLE * 2 + 1;
-  return Array.from({ length: 24 }, (_, frame) => {
-    const g = sheet(size, size), turn = (frame / 24) * Math.PI * 2, image = g.createImageData(size, size);
-    for (let y = -BUBBLE; y <= BUBBLE; y++) for (let x = -BUBBLE; x <= BUBBLE; x++) {
-      const e = Math.hypot(x, y) / BUBBLE;
-      if (e > 0.97) continue;
-      const angle = Math.atan2(y, x), swirl = Math.sin(angle * 3 + e * 7 - turn), [tone, alpha] = e > 0.62 && swirl > 0.1 ? [2, 143] : swirl > 0.55 ? [0, 117] : [1, 71];
-      image.data.set([...GAS_TABLE[gasTable(hue, (angle - turn) / (Math.PI * 2))][tone], alpha], ((BUBBLE + y) * size + BUBBLE + x) * 4);
-    }
-    g.putImageData(image, 0, 0);
-    g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(BUBBLE - 14, BUBBLE - 15, 5, 3); g.fillRect(BUBBLE - 16, BUBBLE - 11, 2, 4);
-    return g.canvas;
+/** 갇힌 사람을 감싸고 도는 방귀 방울 한 바퀴의 그림. 처음 쓸 때 한 번만 굽는다. */
+let bubbles: readonly { back: HTMLCanvasElement; front: HTMLCanvasElement; rim: BubbleFrame['rim'] }[] | null = null;
+function bubbleArt(): NonNullable<typeof bubbles> {
+  return bubbles ??= Array.from({ length: BUBBLE_FRAMES }, (_, frame) => {
+    const { back, front, rim } = bubbleFrame(frame), bake = (data: Uint8ClampedArray) => sprite({ w: BUBBLE_SIZE, h: BUBBLE_SIZE, data });
+    return { back: bake(back), front: bake(front), rim };
   });
 }
 
@@ -253,8 +245,6 @@ export class CrazyBoard {
   private readonly gas: CrazyGas | null;
   private readonly fx = new CrazyFx();
   private people: readonly { name: string; frames: Frames; hue: number }[] = [];
-  /** 방귀 색마다의 방울. 처음 쓸 때 만든다. */
-  private readonly bubbles = new Map<number, HTMLCanvasElement[]>();
   /** 팀전에서 쓰는 그림: 몸과 탈것의 둘레(색마다), 띠를 두른 풍선(자리마다). 처음 쓸 때 만든다. */
   private readonly halos = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
   private readonly banded = new Map<string, HTMLCanvasElement>();
@@ -592,7 +582,7 @@ export class CrazyBoard {
     // 방귀를 조금 띄워 그린 만큼 맨 아래가 비므로 한 번 더 댄다.
     g.drawImage(fog.canvas, 0, tall - LIFT, wide, LIFT, LEFT, TOP + tall - LIFT, wide, LIFT);
     this.paintVeiled(match, people, balls, now, reduce);
-    for (const who of people) if (who.p.state === 'caught') this.paintBubble(match, who, now, reduce, hues[who.p.caughtBy] ?? 0);
+    for (const who of people) if (who.p.state === 'caught') this.paintBubble(match, who, now, reduce);
     for (const who of people) if (this.poses[who.p.seat]?.held) this.paintPerson(match, who, now, reduce);
     this.paintTosses(match, now);
     if (match.boss) this.paintAloft(match.boss, heavy, reduce);
@@ -938,23 +928,32 @@ export class CrazyBoard {
     g.globalAlpha = 1;
   }
 
-  /** 갇힌 사람: 도는 방귀 방울 안. 테두리의 밝은 줄이 줄어들어 다 없어지면 터진다. */
-  private paintBubble(match: CrazyMatch, { p, x, z }: Shown, now: number, reduce: boolean, hue: number): void {
+  /** 갇힌 사람: 방귀 방울 안. 앞을 가리는 가스가 갈수록 짙어지고, 둘레의 밝은 줄(팀전이면 갇힌 사람의 팀 색)이 줄어들어 다 없어지면 터진다. */
+  private paintBubble(match: CrazyMatch, { p, x, z }: Shown, now: number, reduce: boolean): void {
     const g = this.low, { cellH } = this.layout, left = Math.max(0, (p.popAt - now) / Math.max(1, p.popAt - p.caughtAt)), hurry = p.popAt - now < 90 && !reduce;
     const wobble = reduce ? 0 : Math.round(Math.sin(now * 0.05 + p.seat) * 1.5), jitter = hurry ? Math.round(Math.sin(now * 1.7)) : 0;
-    const cx = Math.round(LEFT + x * CRAZY_CELL + 16) + jitter, foot = Math.round(TOP + (z + 1) * cellH - 4), by = foot - 26 + wobble;
-    const image = this.frame(match, p), side = this.side(match, p), frames = this.bubbles.get(hue) ?? bubbleFrames(hue);
-    this.bubbles.set(hue, frames);
+    const cx = Math.round(LEFT + x * CRAZY_CELL + 16) + jitter, foot = Math.round(TOP + (z + 1) * cellH - 4), mid = foot - 26 + wobble, at = cx - (BUBBLE_SIZE >> 1), top = mid - (BUBBLE_SIZE >> 1);
+    const image = this.frame(match, p), side = this.side(match, p), { back, front, rim } = bubbleArt()[Math.floor(Math.max(0, now) * 0.2) % BUBBLE_FRAMES];
     this.pad(match, p, cx, foot);
     this.shadow(cx, foot - 1, 12, 3);
+    g.drawImage(back, at, top);
     if (side) g.drawImage(this.halo(image, side), cx - 18, foot - 50 + wobble);
     g.drawImage(image, cx - 16, foot - 48 + wobble);
-    g.drawImage(frames[Math.floor(Math.max(0, now) * 0.25) % frames.length], cx - BUBBLE, by - BUBBLE);
-    for (let i = 0; i < 160; i++) {
-      const a = (i / 160) * Math.PI * 2 - Math.PI / 2, tones = TONES[gasTable(hue, i / 160)];
-      g.fillStyle = i / 160 >= left ? tones[3] : hurry && Math.floor(now / 5) % 2 ? '#ffffff' : tones[0];
-      g.fillRect(Math.round(cx + Math.cos(a) * BUBBLE), Math.round(by + Math.sin(a) * BUBBLE), 1, 1);
+    g.globalAlpha = bubbleVeil(left);
+    g.drawImage(front, at, top);
+    g.globalAlpha = 1;
+    for (const dot of rim) {
+      g.fillStyle = dot.at >= left ? BUBBLE_SPENT : hurry && Math.floor(now / 5) % 2 ? '#ffffff' : side ?? BUBBLE_LEFT;
+      g.fillRect(at + dot.x, top + dot.y, 1, 1);
     }
+    // 어깨 위로 김이 샌다.
+    if (!reduce) for (const [i, shoulder] of [-19, 20, 13].entries()) {
+      const up = (now / 66 + i / 3 + p.seat * 0.29) % 1, fat = up < 0.35 ? 4 : up < 0.7 ? 3 : 2, bx = cx + shoulder + Math.round(Math.sin(up * 7 + i) * 2), by = Math.round(mid - 17 - up * 15);
+      g.globalAlpha = 1 - up * up;
+      g.fillStyle = BUBBLE_REEK[1]; g.fillRect(bx - (fat >> 1), by, fat, fat);
+      g.fillStyle = BUBBLE_REEK[0]; g.fillRect(bx - (fat >> 1), by, fat - 1, fat - 1);
+    }
+    g.globalAlpha = 1;
   }
 
   private paintTosses(match: CrazyMatch, now: number): void {

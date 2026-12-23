@@ -7,6 +7,7 @@ import test from 'node:test';
 
 import { CRAZY_ITEMS } from '../src/features/office/crazy/crazyItems.ts';
 import { CRAZY_ANGLES, CRAZY_SEAT_COLORS, CRAZY_TEAM_COLORS, crazyArt, crazyBalloon, crazyBlocks, crazyRoomArt } from '../src/features/office/crazy/render/crazyArt.ts';
+import { BUBBLE_FRAMES, BUBBLE_SIZE, bubbleFrame, bubbleVeil } from '../src/features/office/crazy/render/crazyBubble.ts';
 import { crazyCast, crazyDoll, readCrazyCast, withEyepatch } from '../src/features/office/crazy/render/crazyCast.ts';
 import { beltSides, crazyFloor } from '../src/features/office/crazy/render/crazyFloorArt.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
@@ -110,6 +111,26 @@ test('팀전의 풍선은 누구의 것이든 팀 색의 굵은 띠를 두르고
     }
     assert.ok(belt >= 100, `${hex} ${band}: ${belt}점`);
   }
+});
+
+test('갇힌 방울: 바닥을 다 덮는 누런 방귀색이고, 얼굴이 있는 가운데는 옅으며, 갈수록 짙어진다', () => {
+  const mid = BUBBLE_SIZE >> 1, first = bubbleFrame(0);
+  assert.deepEqual([bubbleFrame(BUBBLE_FRAMES).rim.length, first.back.length], [first.rim.length, BUBBLE_SIZE * BUBBLE_SIZE * 4]);
+  for (const frame of [0, 9, 23]) {
+    const { back, front, rim } = bubbleFrame(frame), veil = { face: 0, edge: 0 };
+    for (let y = 0; y < BUBBLE_SIZE; y++) for (let x = 0; x < BUBBLE_SIZE; x++) {
+      const i = (y * BUBBLE_SIZE + x) * 4, far = Math.hypot(x - mid, y - mid), [r, g, b, a] = back.slice(i, i + 4);
+      if (far > 23) continue;
+      assert.ok(a >= 230, `뒤가 비친다 ${x},${y}`);
+      // 초록 풀밭 · 하늘색 타일 · 갈색 마루와 갈라지는 누런빛: 빨강과 초록이 비슷하고 파랑이 훨씬 적다.
+      assert.ok(Math.abs(r - g) <= 16 && g - b >= 60, `${r},${g},${b}`);
+      if (far < 9) veil.face += front[i + 3] / 249; else if (far > 19) veil.edge += front[i + 3] / 544;
+    }
+    assert.ok(veil.edge > veil.face * 1.4, JSON.stringify(veil));
+    // 남은 시간의 줄은 끊기지 않고 한 바퀴를 돈다.
+    assert.equal(new Set(rim.map(({ at }) => Math.floor(at * 60))).size, 60);
+  }
+  assert.ok(bubbleVeil(1) < bubbleVeil(0.5) && bubbleVeil(0.5) < bubbleVeil(0) && bubbleVeil(0) === 1 && bubbleVeil(1) > 0.4);
 });
 
 test('맵마다 바닥 · 벽 · 창문이 있고 서로 다르다', () => {
