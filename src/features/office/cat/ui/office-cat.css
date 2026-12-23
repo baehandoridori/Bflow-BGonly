@@ -1,0 +1,101 @@
+/*
+ * 고양이 수첩(CatBook.tsx)과 이름표(CatTag.tsx). 창의 틀은 office.css 의 .office-panel--small, 단추는 .office-deco-btn 이다.
+ * 색은 토큰만이다. 예외는 둘: 고양이 뒤의 벽과 바닥(까만 고양이가 두 화면에서 다 보이게 사무실 그림의 색 그대로)과 도트 하트.
+ * 이 파일은 office.css 보다 먼저 실릴 수 있다: office.css 의 규칙을 덮는 것은 두 클래스로 적는다.
+ */
+.office-cat { container:office-cat / inline-size; font-size:14px; line-height:1.5; word-break:keep-all; }
+.office-cat canvas { display:block; image-rendering:pixelated; }
+.office-cat :is(p, dl, dd, h3) { margin:0; }
+.office-cat :is(ol, ul) { margin:0; padding:0; list-style:none; }
+.office-cat .is-soft { color:rgb(var(--color-text-secondary)); font-weight:400; }
+
+/* ── 위: 왼쪽에 고양이, 오른쪽에 지금과 사이 ── */
+.office-cat-page { display:grid; grid-template-columns:150px minmax(0, 1fr); gap:18px; padding:16px; }
+.office-cat-who { text-align:center; }
+.office-cat-who > button { position:relative; display:block; width:100%; margin-bottom:10px; border-radius:8px; overflow:hidden; background:linear-gradient(#cbb58e 82%, #b99f74 0); cursor:pointer; }
+.office-cat-who > b { display:block; font-weight:700; }
+.office-cat-who > p { color:rgb(var(--color-text-secondary)); font-size:12px; }
+/* 고양이에 마우스를 올리면 머리 위에 뜬다. 사무실의 이름표와 같은 꼴이다. */
+.office-cat-who > button > span { position:absolute; left:50%; top:14px; padding:0 8px; border-radius:6px; background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary));
+  font-size:12px; line-height:22px; white-space:nowrap; opacity:0; transform:translate(-50%, 4px); transition:opacity var(--motion-base) var(--ease-out), transform var(--motion-base) var(--ease-out); }
+.office-cat-who > button:is(:hover, :focus-visible) > span { opacity:1; transform:translate(-50%, 0); }
+
+.office-cat-facts { display:flex; flex-direction:column; gap:12px; min-width:0; }
+.office-cat-facts dt { color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-cat-facts dd { margin-top:2px; font-weight:600; text-wrap:pretty; }
+.office-cat-facts small { display:block; color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400; }
+.office-cat-top { display:flex; gap:14px; }
+.office-cat-top li { flex:none; width:48px; }
+.office-cat-top :is(canvas, i) { display:block; width:48px; height:48px; margin:4px 0; border-radius:6px; background:rgb(var(--color-bg-primary)); }
+.office-cat-top li:first-child > canvas { background:rgb(var(--color-accent)); }
+.office-cat-top li > span { display:block; margin:0 -7px; overflow:hidden; color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
+.office-cat-top li:first-child > span, .office-cat-top b { color:rgb(var(--color-text-primary)); }
+.office-cat-top b { font-weight:600; font-variant-numeric:tabular-nums; }
+.office-cat-hearts { display:block; margin:5px 0 4px; }
+.office-cat-hearts .is-a { fill:#ff6b81; }
+.office-cat-hearts .is-b { fill:#ffb3bf; }
+.office-cat-hearts .is-o { fill:#7c2338; }
+.office-cat-spilled { display:flex; align-items:center; gap:10px; font-variant-numeric:tabular-nums; }
+
+/* ── 받은 선물 ── 칸은 서로 붙어 있고 여백은 칸 안에 있다: 옆 칸으로 옮겨 가는 동안 글이 깜빡이지 않는다. */
+.office-cat-gifts { position:relative; padding:12px 16px 14px; border-top:1px solid rgb(var(--color-bg-border)); font-size:12px; }
+.office-cat-gifts h3 { color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400; }
+.office-cat-gifts > p, .office-cat-gifts li > span { position:absolute; top:12px; right:16px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.office-cat-gifts > p { color:rgb(var(--color-text-secondary)); }
+.office-cat-gifts li > span, .office-cat-gifts:has(li:hover) > p { opacity:0; }
+.office-cat-gifts li:hover > span { opacity:1; }
+.office-cat-gifts ul { display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); margin:0 -3px; padding-top:5px; }
+.office-cat-gifts li { padding:3px; border-radius:9px; background:rgb(var(--color-bg-primary)) content-box; }
+.office-cat-gifts canvas { transition:transform var(--motion-fast) var(--ease-out); }
+.office-cat-gifts li[data-got]:hover > canvas { transform:translateY(-2px); }
+
+/* ── 얼마나 자주 ── */
+.office-cat-often { border-top:1px solid rgb(var(--color-bg-border)); }
+.office-cat-often > button { display:flex; align-items:center; justify-content:space-between; width:100%; padding:11px 18px 11px 16px; color:rgb(var(--color-text-secondary)); font-size:12px; cursor:pointer; }
+.office-cat-often > button:is(:hover, [aria-expanded="true"]) { color:rgb(var(--color-text-primary)); }
+.office-cat .office-cat-often > button:focus-visible { outline-offset:-3px; border-radius:6px; }
+.office-cat-often > button > i { width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:translateY(-2px) rotate(45deg); transition:transform var(--motion-base) var(--ease-snap); }
+.office-cat-often > button[aria-expanded="true"] > i { transform:translateY(2px) rotate(225deg); }
+.office-cat-often > div { padding:0 16px 14px; animation:office-cat-open var(--motion-base) var(--ease-out); }
+@keyframes office-cat-open { from { opacity:0; transform:translateY(-4px); } }
+.office-cat-often label { display:grid; grid-template-columns:64px minmax(0, 1fr) 56px; align-items:center; gap:12px; font-size:13px; }
+.office-cat-often output { color:rgb(var(--color-text-secondary)); font-size:12px; text-align:right; }
+.office-cat-often label[data-off] > span { color:rgb(var(--color-text-secondary)); }
+.office-cat-often p { margin-top:8px; color:rgb(var(--color-text-secondary)); font-size:12px; }
+/* 막대: 채워진 줄이 손잡이의 가운데에서 끝난다(손잡이 14px). index.css 의 input[type="range"] 가 바탕을 칠하므로 한 단 더 붙여 이긴다. */
+.office-cat-often input[type="range"] { display:block; width:100%; height:34px; margin:0; background:none; cursor:pointer; }
+.office-cat-often input[type="range"]::-webkit-slider-runnable-track { height:4px; border-radius:2px;
+  background:linear-gradient(to right, rgb(var(--color-accent)) calc(7px + (100% - 14px) * var(--at)), rgb(var(--color-bg-border)) 0); }
+.office-cat-often input[type="range"]::-webkit-slider-thumb { width:14px; height:14px; margin-top:-5px; box-shadow:0 0 0 3px rgb(var(--color-bg-card)); }
+.office-cat-often input[type="range"]:focus-visible::-webkit-slider-thumb { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:3px; }
+
+/* ── 고양이의 이름표 ── 사람의 이름표(.office-person-name)와 같은 톤이고, 누를 수 있어 조금 크다. 자리는 부르는 쪽이 transform 으로 옮긴다:
+   여기에 transform · animation · transition 을 걸지 않고, 가운데 아래를 그 점에 맞추는 것은 translate 로 한다(둘은 더해진다). 아래 4px 은 머리와의 틈이다 —
+   단추에 들어 있어서 고양이에서 이름표로 옮겨 가는 동안 마우스가 빈 곳을 지나지 않는다. */
+button.office-cat-tag { position:absolute; left:0; top:0; padding:0 0 4px; translate:-50% -100%; will-change:transform; pointer-events:auto; user-select:none; cursor:pointer; }
+button.office-cat-tag[hidden] { display:none; }
+.office-cat-tag > span { display:block; padding:2px 8px; border-radius:6px; background:rgb(var(--color-bg-card) / 0.92); color:rgb(var(--color-text-primary)); font-size:11px; line-height:16px; text-align:center; white-space:nowrap; }
+.office-cat-tag:hover > span { background:rgb(var(--color-bg-card)); }
+.office-cat-tag b { font-weight:600; }
+.office-cat-tag small { display:block; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-cat-tag:focus-visible { outline:none; }
+.office-cat-tag:focus-visible > span { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
+
+/* ── 좁은 창 ── */
+@container office-cat (max-width:380px) {
+  .office-cat-page { grid-template-columns:112px minmax(0, 1fr); gap:14px; padding:14px; }
+  .office-cat-gifts ul { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+}
+
+/* ── 밝은 화면 ── 포커스 테두리는 짙은 쪽의 색으로, 못 받은 선물의 윤곽은 흰 바탕에서 옅게. */
+[data-color-mode="light"] .office-cat button:focus-visible { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .office-cat-often input[type="range"]:focus-visible::-webkit-slider-thumb { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .office-cat-tag:focus-visible > span { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .office-cat-gifts li:not([data-got]) > canvas { opacity:0.3; }
+
+/* 움직임 '최소'·OS 동작 줄이기: 자리는 움직이지 않는다(빌드 때 '최소' 짝이 만들어진다). */
+@media (prefers-reduced-motion: reduce) {
+  .office-cat-who > button > span, .office-cat-gifts canvas, .office-cat-often > button > i { transition:none; }
+  .office-cat-gifts li[data-got]:hover > canvas { transform:none; }
+  .office-cat-often > div { animation:none; }
+}
