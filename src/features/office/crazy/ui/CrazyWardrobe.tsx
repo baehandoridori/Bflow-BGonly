@@ -84,7 +84,9 @@ export function CrazyWardrobe({ counts, fresh, look, wear, onWear, names, pad, o
     e.preventDefault();
     grid.current!.querySelector<HTMLElement>(`[data-at="${row + step[0]},${column + step[1]}"]`)?.focus();
   };
-  const aiming = (at: Aim) => ({ onPointerEnter: () => setAim(at), onFocus: () => setAim(at), onBlur: () => setAim(null), onClick: () => pick(at) });
+  /** 이미 가리키고 있는 것이면 그대로 둔다. 누를 때 포커스가 옮겨 오면서 거울 속의 사람이 풍선을 하나 더 놓지 않게. */
+  const aimAt = ({ set, part }: Aim) => setAim((old) => (old?.set === set && old.part === part ? old : { set, part }));
+  const aiming = (at: Aim) => ({ onPointerEnter: () => aimAt(at), onFocus: () => aimAt(at), onBlur: () => setAim(null), onClick: () => pick(at) });
 
   return (
     <div className="cz-cover" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>

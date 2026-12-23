@@ -11,6 +11,7 @@ import { dressed, readCrazyStyles, sameCrazyStyle } from '../src/features/office
 import { AURA, BALLOON, CRAZY_BARE, CRAZY_PARTS, CRAZY_SETS, JET, TRAIL, crazyFeatOf, crazyNewPieces, crazyOpenPieces, crazyOpened, crazyPieceId, crazyPieceName, crazySetOf, crazySetWear, crazyUnseen, openedWear, readCrazyWear, sameWear, wearPiece } from '../src/features/office/crazy/crazyWear.ts';
 import type { CrazyPart, CrazyWear } from '../src/features/office/crazy/crazyWear.ts';
 import { isCrazyStyle } from '../src/features/office/crazy/online/crazyWire.ts';
+import { JETS } from '../src/features/office/crazy/render/wear/jets.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { GAS, ITEM } from '../src/features/office/crazy/rules/types.ts';
@@ -177,6 +178,14 @@ test('조절판의 단추로 아이템을 받은 판은 그때부터 끝까지 �
   assert.deepEqual(counts, { crazyBoom: 1 }); assert.ok(feats.spoiled);
 });
 
+test('판이 끝나는 그 틱에 센다: 끝난 뒤에 조절판의 단추를 눌러도 그 판은 그대로이고, 끝난 뒤에 터지는 풍선은 세지 않는다', () => {
+  const match = arena(2), { counts, hear, feats, later } = counting(match), done = { crazyBoom: 1, crazyCatch: 1, crazyDone: 1, crazyWin: 1, crazyClean: 1 };
+  later(4000); over(match, 0); hear(boom(0), caught(1, 0), { t: 'over', winner: 0 });
+  assert.deepEqual(counts, done);
+  hear(boom(0), boom(0), boom(0)); feats.spoil(); feats.over(match); // 결과가 뜨기 전의 짧은 사이
+  assert.deepEqual(counts, done);
+});
+
 // ── 옷장 ──────────────────────────────────────────────────────────────────────
 
 test('옷장은 새로 열린 것을 그 자리에서 알려 주고, 치장 창에서 볼 때까지 새것으로 남긴다', () => {
@@ -188,6 +197,25 @@ test('옷장은 새로 열린 것을 그 자리에서 알려 주고, 치장 창�
   assert.deepEqual(crazyOpenPieces(closet.counts).map(crazyPieceName), ['별가루 꼬리', '어니언 스킨']);
   // 치장 창에서 본 것은 새것이 아니다.
   assert.deepEqual(crazyUnseen(closet.counts, [crazyPieceId({ set: 1, part: TRAIL })]).map(crazyPieceName), ['어니언 스킨']);
+});
+
+// ── 빛기둥 ────────────────────────────────────────────────────────────────────
+
+/** 캔버스처럼 0~1 밖의 투명도는 무시하면서, 칠한 네모를 적어 두는 붓. */
+function notes() {
+  const rects: { a: number; y: number; h: number }[] = [];
+  let a = 1;
+  const pen = { fillStyle: '', get globalAlpha() { return a; }, set globalAlpha(v: number) { if (v >= 0 && v <= 1) a = v; }, fillRect: (_x: number, y: number, _w: number, h: number) => { rects.push({ a, y, h }); } };
+  return { rects, pen: pen as unknown as CanvasRenderingContext2D };
+}
+
+test('빛기둥: 위 칸으로 솟는 빛은 바닥에 그려서 그 칸의 풍선과 사람을 가리지 않고, 터지는 순간의 한 장도 번쩍이지 않는다', () => {
+  const at = { cx: 100, cy: 100, ch: 32, arms: [0, 0, 0, 0], born: 0 }, cut = at.cy - at.ch / 2;
+  const below = notes(); JETS.holy.under!(below.pen, at, 20);
+  assert.ok(below.rects.length > 0 && below.rects.every(({ y, h }) => y + h <= cut), JSON.stringify(below.rects.slice(0, 3)));
+  const above = notes(); JETS.holy.over!(above.pen, at, 28, 28, false); // 고리가 사라진 뒤라 빛만 남는다
+  assert.ok(above.rects.length > 0 && above.rects.every(({ y }) => y >= cut), JSON.stringify(above.rects.slice(0, 3)));
+  for (const age of [-1, -0.5, 0]) { const first = notes(); JETS.holy.under!(first.pen, at, age); assert.ok(first.rects.every(({ a }) => a === 0), `${age}`); assert.equal(first.pen.globalAlpha, 1); }
 });
 
 // ── 치장 창의 거울 ──────────────────────────────────────────────────────────

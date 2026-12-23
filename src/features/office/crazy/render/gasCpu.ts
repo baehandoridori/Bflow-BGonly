@@ -234,7 +234,7 @@ export class CpuGas implements CrazyGas {
       if (me === 0 || me === 3) continue;
       const left = x > 0 ? mark[i - 1] : me, right = x + 1 < w ? mark[i + 1] : me, up = y > 0 ? mark[i - w] : me, down = y + 1 < h ? mark[i + w] : me;
       const color = !left || !right || !up || !down ? CEL_LOOK.rim : ((right !== me && right !== 3) || (down !== me && down !== 3)) && (x + y) % 3 !== 0 ? CEL_LOOK.fold : null;
-      if (color) d.set([...color, 255], i * 4);
+      if (color) { const o = i * 4; d[o] = color[0]; d[o + 1] = color[1]; d[o + 2] = color[2]; d[o + 3] = 255; }
     }
   }
 }

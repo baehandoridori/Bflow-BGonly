@@ -36,10 +36,26 @@ export function CrazyIcon({ name }: { name: CrazyArtKey }) {
   return <CrazyPixels px={drawn[name]} crop={iconCrop(name)} className="cz-icon" />;
 }
 
+/** 치장 창에는 그림이 서른두 장이라 한꺼번에 그리면 여는 순간이 멈칫한다. 화면이 한 번 바뀔 때마다 이만큼(ms)씩만 그린다. */
+const SPARE = 6;
+const waiting = new Set<() => void>();
+function paintSome(): void {
+  if (waiting.size === 0) return;
+  requestAnimationFrame(paintSome);
+  const until = performance.now() + SPARE;
+  for (const job of waiting) { waiting.delete(job); job(); if (performance.now() > until) return; }
+}
+/** 차례가 오면 그린다. 돌려준 것을 부르면 그만둔다. */
+function later(job: () => void): () => void {
+  if (waiting.size === 0) requestAnimationFrame(paintSome);
+  waiting.add(job);
+  return () => { waiting.delete(job); };
+}
+
 /** 치장 한 조각의 그림. art 는 입을 사람이고 hue 는 기본 방귀 줄기의 색이다. filled 가 1 보다 작으면 아직 못 연 것이라 색이 없고, 온 만큼 아래에서부터 내 방귀 색이 차오른다. 제 색은 열어야 나온다. */
 export function WearIcon({ at: { set, part }, art, hue, filled = 1, up = 3 }: { at: CrazyPieceAt; art: OfficeArt; hue: number; filled?: number; up?: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
+  useEffect(() => later(() => {
     const pic = wearIcon(set, part, framesOf(art), hue), out = canvas.current!.getContext('2d')!, line = Math.round(ICON_H * (1 - filled));
     out.imageSmoothingEnabled = false; out.globalCompositeOperation = 'source-over'; out.clearRect(0, 0, ICON_W * up, ICON_H * up);
     out.filter = filled < 1 ? 'grayscale(1) opacity(.42)' : 'none'; out.drawImage(pic, 0, 0, ICON_W * up, ICON_H * up);
@@ -49,6 +65,6 @@ export function WearIcon({ at: { set, part }, art, hue, filled = 1, up = 3 }: { 
     out.drawImage(pic, 0, line, ICON_W, ICON_H - line, 0, top, wide, tall);
     out.filter = 'none'; out.globalCompositeOperation = 'source-atop'; out.globalAlpha = 0.6; out.fillStyle = getComputedStyle(out.canvas).getPropertyValue('--gas').trim() || '#b9d96a';
     out.fillRect(0, top, wide, tall); out.globalAlpha = 1;
-  }, [set, part, art, hue, filled, up]);
+  }), [set, part, art, hue, filled, up]);
   return <canvas ref={canvas} width={ICON_W * up} height={ICON_H * up} className="cz-pixels cz-worn" aria-hidden="true" />;
 }

@@ -35,6 +35,23 @@ const along = (b: Burst, gap: number, fn: (x: number, y: number, dx: number, dy:
 const cells = (b: Burst, fn: (x: number, y: number, i: number) => void): void => { let i = 0; fn(b.cx, b.cy, i++); DIRS.forEach(([dx, dy], d) => { for (let n = 1; n <= b.arms[d]; n++) fn(b.cx + dx * n * 32, b.cy + dy * n * b.ch, i++); }); };
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 
+/** 빛기둥의 폭 · 색 · 진하기, 그리고 위로 갈수록 옅어지는 세 토막. */
+const BEAMS = [[22, '#fff3c0', 0.26], [12, '#fffbe6', 0.36], [4, '#ffffff', 0.55]] as const, RISES = [[0, 0.55, 1], [0.55, 0.78, 0.55], [0.78, 1, 0.22]] as const;
+/** 칸마다 솟는 빛. 위험한 칸을 넘어 솟는 데(above)는 바닥에 그린다 — 바로 위 칸에 있는 풍선과 사람을 가리지 않게. */
+function pillars(g: Pen, b: Burst, age: number, above: boolean): void {
+  if (age > LAST + 14) return;
+  const on = age < 5 ? Math.max(0, age) / 5 : age > LAST ? 1 - (age - LAST) / 14 : 1, base = g.globalAlpha;
+  cells(b, (x, y, i) => {
+    const tall = 44 + rnd(i) * 12, foot = Math.round(y + 12), cut = Math.round(y - b.ch / 2);
+    for (const [w, hex, a] of BEAMS) for (const [from, to, fade] of RISES) {
+      const high = foot - Math.round(tall * to), low = foot - Math.round(tall * from), top = above ? high : Math.max(high, cut), bottom = above ? Math.min(low, cut) : low;
+      if (bottom <= top) continue;
+      g.globalAlpha = base * a * on * fade; put(g, hex, x - w / 2, top, w, bottom - top);
+    }
+  });
+  g.globalAlpha = base;
+}
+
 const SHOCK = '#e2474b';
 const GLYPH = ['#ff3fa4', '#22d3ee', '#ffffff', '#ffe14a'];
 const FACE = lazy(() => art('.ww......www .ww.....ww.. .......ww... .......ww... .......ww... .ww....ww... .ww.....ww.. .........www', { w: '#ffffff' }));
@@ -87,13 +104,8 @@ export const JETS: Readonly<Record<CrazySetId, JetSkin>> = {
       if (age < 40 && age % 4 === 0) { const p = within(b); bits.add({ pic: [pick([FEATHER(), FEATHER_R()])], x: p.x, y: p.y - 34, vy: 0.3, fall: 0.008, sway: 5, floor: p.y + 8, life: 84 }); }
       if (age < 46 && age % 3 === 0) { const p = within(b); bits.add({ pic: GOLD_TWINKLE(), x: p.x, y: p.y - 8, vy: -0.5, life: 26, rate: 4, seed: 0.75 }); }
     },
-    over(g, b, age) {
-      if (age > LAST + 14) return;
-      const on = age < 5 ? age / 5 : age > LAST ? 1 - (age - LAST) / 14 : 1, base = g.globalAlpha;
-      cells(b, (x, y, i) => { for (const [w, hex, a] of [[22, '#fff3c0', 0.26], [12, '#fffbe6', 0.36], [4, '#ffffff', 0.55]] as const) { const tall = 44 + rnd(i) * 12; for (const [from, to, fade] of [[0, 0.55, 1], [0.55, 0.78, 0.55], [0.78, 1, 0.22]] as const) { g.globalAlpha = base * a * on * fade; put(g, hex, x - w / 2, Math.round(y + 12 - tall * to), w, Math.round(tall * to) - Math.round(tall * from)); } } });
-      g.globalAlpha = base;
-      if (age < 26) halo(g, b.cx, b.cy, 6 + Math.floor(age) * 2);
-    },
+    under(g, b, age) { pillars(g, b, age, true); },
+    over(g, b, age) { pillars(g, b, age, false); if (age < 26) halo(g, b.cx, b.cy, 6 + Math.floor(age) * 2); },
   },
   stink: {
     start(bits, b) { for (let i = 0; i < 5; i++) { const p = i ? within(b) : { x: b.cx, y: b.cy }; bits.add({ pic: [SKULL()], x: p.x, y: p.y, vy: -0.42, sway: 2.5, life: 74, fade: 0.45, wait: i * 5 }); } },

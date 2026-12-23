@@ -29,9 +29,9 @@ export class CrazyFeats {
   /** 조절판의 단추를 썼다. 이 판은 이제 세지 않는다. */
   spoil(): void { this.spoiled = true; }
 
-  /** 틱을 돌린 뒤에, 그 틱에 일어난 일로 부른다. */
+  /** 틱을 돌린 뒤에, 그 틱에 일어난 일로 부른다. 판이 끝난 틱이면 끝도 센다 — 그 뒤에 터지는 풍선이나 누른 단추는 이 판의 것이 아니다. */
   hear(match: CrazyMatch, events: readonly CrazyEvent[]): void {
-    if (this.spoiled) return;
+    if (this.spoiled || this.done) return;
     const { seat: me, count } = this, { tick, players } = match, mine = players[me];
     let booms = 0;
     for (const e of events) {
@@ -49,6 +49,7 @@ export class CrazyFeats {
     }
     if (booms > 0) count('crazyBoom', booms);
     if (booms >= MANY) count('crazyChain', 1); // 이어 터지는 것은 모두 같은 틱이다
+    if (events.some((e) => e.t === 'over')) this.over(match);
   }
 
   private hit(tick: number, gas: number, sande: boolean): void {
