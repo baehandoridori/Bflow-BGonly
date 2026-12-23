@@ -48,7 +48,7 @@
 .cz-picks button { position:relative; min-height:32px; color:var(--soft); white-space:nowrap; }
 .cz-picks button::after { content:''; position:absolute; inset:-3px -9px; }
 .cz-picks button:is(:hover, [aria-pressed="true"]) { color:var(--text); }
-.cz-picks > i { position:absolute; left:0; top:-2px; width:1px; height:2px; background:var(--gas); transform-origin:0 0; transition:transform 240ms var(--ease-snap); }
+.cz-picks > i { position:absolute; left:0; top:-2px; height:2px; background:var(--gas); transform-origin:0 0; transition:transform 240ms var(--ease-snap); }
 .cz-picks:has(.cz-kit) { justify-content:space-between; gap:4px; }
 .cz-picks button:has(.cz-kit)::after { inset:0; }
 .cz-kit { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:48px; padding:4px 0 5px; font-size:12px; }

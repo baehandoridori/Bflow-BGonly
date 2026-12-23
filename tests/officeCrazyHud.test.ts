@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { crazyHud, crazyVerdict } from '../src/features/office/crazy/crazyHud.ts';
+import { crazyHud, crazyVerdict, PICK_LINE, pickLine } from '../src/features/office/crazy/crazyHud.ts';
 import { crazyPressure } from '../src/features/office/crazy/crazyStage.ts';
 import { ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { grantCrazy } from '../src/features/office/crazy/rules/step.ts';
@@ -194,4 +194,13 @@ test('끝난 판의 사람 목록: 이긴 편은 탈락이 아니라 이긴 것�
   assert.deepEqual(states(), ['won', 'out', 'won', 'caught']);
   team.over = { at: 1, winner: -1 };
   assert.deepEqual(states(), ['on', 'out', 'out', 'caught']);
+});
+
+test('고른 글자 밑의 줄: 화면 배율이 125 · 150 · 175%여도 글자와 길이가 같다', () => {
+  // 화면은 조각의 폭을 먼저 화면의 점에 맞춘 다음 늘린다. 1점짜리를 늘리면 150% 에서 2점이 되어 1.3배 길어졌다.
+  for (const ratio of [1, 1.25, 1.5, 1.75, 2]) for (let width = 8; width <= 120; width++) {
+    const drawn = Math.round(PICK_LINE * ratio) * Number(/scaleX\(([\d.]+)\)/.exec(pickLine(4, 32, width))![1]);
+    assert.ok(Math.abs(drawn - width * ratio) < 1, `${ratio}배 화면에서 ${width}짜리 글자 밑의 줄이 ${drawn / ratio}`);
+  }
+  assert.match(pickLine(4, 32, 40), /^translate\(4px, 32px\) /);
 });

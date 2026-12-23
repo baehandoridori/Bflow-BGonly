@@ -163,3 +163,10 @@ export function crazyVerdict(match: CrazyMatch, mine: readonly number[], names: 
       : match.mode === 'team' ? `${side}: ${who}` : `끝까지 버틴 사람: ${who}`,
   };
 }
+
+/**
+ * 고른 글자 밑의 줄: 폭이 PICK_LINE 인 조각을 글자만 하게 줄여 놓는다.
+ * 1점짜리를 늘리지 않는다 — 배율 150% 화면에서는 그 1점이 먼저 2점으로 맞춰진 뒤 늘어나 글자보다 길어진다.
+ */
+export const PICK_LINE = 100;
+export const pickLine = (left: number, bottom: number, width: number): string => `translate(${left}px, ${bottom}px) scaleX(${width / PICK_LINE})`;

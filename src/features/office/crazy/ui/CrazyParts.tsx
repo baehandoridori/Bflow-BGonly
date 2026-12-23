@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { crazyKeyNames } from '../crazyKeys';
 import type { CrazyKeyNames } from '../crazyKeys';
+import { PICK_LINE, pickLine } from '../crazyHud';
 import { boardLayout } from '../render/CrazyBoard';
 import type { CrazyAngle } from '../render/crazyArt';
 import { CRAZY_MAPS } from '../rules/maps';
@@ -41,7 +42,7 @@ export function Choice<T extends string | number>({ label, options, value, onPic
     const host = row.current!, mark = line.current!;
     const slide = () => {
       const picked = host.querySelector<HTMLElement>('[aria-pressed="true"]');
-      mark.style.transform = picked ? `translate(${picked.offsetLeft}px, ${picked.offsetTop + picked.offsetHeight}px) scaleX(${picked.offsetWidth})` : 'scaleX(0)';
+      mark.style.transform = picked ? pickLine(picked.offsetLeft, picked.offsetTop + picked.offsetHeight, picked.offsetWidth) : 'scaleX(0)';
     };
     slide();
     const watch = new ResizeObserver(slide);
@@ -58,7 +59,7 @@ export function Choice<T extends string | number>({ label, options, value, onPic
             onPointerEnter={() => hint && onHint?.(hint)} onPointerLeave={() => onHint?.(null)} onFocus={() => hint && onHint?.(hint)} onBlur={() => onHint?.(null)}
           >{name}</button>
         ))}
-        <i ref={line} aria-hidden="true" />
+        <i ref={line} style={{ width: PICK_LINE }} aria-hidden="true" />
       </div>
     </div>
   );
