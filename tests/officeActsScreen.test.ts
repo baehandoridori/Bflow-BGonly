@@ -24,10 +24,10 @@ const red = art('#d63031'), blue = art('#0984e3');
 const saved = (from: ReturnType<typeof art>) => Object.fromEntries(OFFICE_AVATAR_POSES.map((dir) => [dir, officeBytesToBase64(from[dir].data)])) as unknown as OfficeSavedAvatar;
 
 test('행동의 목록: 모든 칸 줄이 한 번씩 보이고, 누르는 것에는 키가, 저절로 나오는 것에는 때가 적힌다', () => {
-  assert.deepEqual(OFFICE_ACT_GROUPS.map((group) => [group.name, group.acts.length]), [['서 있기', 6], ['앉기', 6], ['이동', 3], ['사람과', 7], ['혼자', 5]]);
+  assert.deepEqual(OFFICE_ACT_GROUPS.map((group) => [group.name, group.acts.length]), [['서 있기', 6], ['앉기', 6], ['이동', 3], ['사람과', 7], ['혼자', 6]]);
   assert.deepEqual(OFFICE_ACTS.flatMap((one) => officeClipsOf(one.act)).sort((a, b) => a - b), OFFICE_CLIPS.map((_, index) => index));
   assert.deepEqual(OFFICE_ACTS.flatMap(({ act, key }) => (key ? [act + ' ' + key] : [])), [
-    'act1 Ctrl+1', 'act2 Ctrl+2', 'act3 Ctrl+3', 'act4 Ctrl+4', 'seat1 Ctrl+1', 'seat2 Ctrl+2', 'seat3 Ctrl+3', 'seat4 Ctrl+4', 'jump Space', 'fart G', 'lighter L', 'smoke C',
+    'act1 Ctrl+1', 'act2 Ctrl+2', 'act3 Ctrl+3', 'act4 Ctrl+4', 'seat1 Ctrl+1', 'seat2 Ctrl+2', 'seat3 Ctrl+3', 'seat4 Ctrl+4', 'jump Space', 'fart G', 'lighter L', 'wear H', 'smoke C',
   ]);
   // 키가 있으면 '사무실에서 Ctrl+1' 처럼 이어 읽히고, 없으면 언제 나오는지를 끝까지 적는다.
   for (const { act, when, key } of OFFICE_ACTS) assert.match(when, key && act !== 'smoke' ? /^사무실에서( 앉은 채)?$/ : /^(?!.*[가-힣]면 [^.]*나와요).*나와요/, act);

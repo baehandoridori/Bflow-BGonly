@@ -7,20 +7,28 @@
  *  - **그린 것이 없는 벌은 어느 옷에나 맞으므로 하나면 된다**: 새로 만들지 않고 새 옷으로 옮겨 쓴다. 그래서 그런 벌의 표식은 늘 지금 옷 하나뿐이다.
  *  - 옷장에 있는 옷을 고쳐 새 이름으로 넣으면(added) 새 벌: 지금 액팅을 색까지 맞춰 복사하고, 원래 옷의 벌은 그대로 둔다.
  *
+ * 표정과 쓰는 것(domain/officeWear.ts)도 여기서 읽고 적는다: 그림은 조각 wear(옷과 상관없이 하나), 지금 고른 것은 look, 머리 상자는 지금 옷의 벌이다.
+ * 머리 상자를 고친 벌은 그린 것이 없어도 그 옷만의 벌이다.
+ *
  * 고치기 · 재생은 이 보관을 기다리지 않는다. 벌을 푸는 동안(수십 ms)은 지금 모습이고, 그사이에 온 일은 푼 뒤에 차례로 한다(run).
  * 쓰지 못한 것은 줄에 남아 다음에 고칠 때와 '다시 저장'(flush)에서 다시 쓴다. **읽지 못한 파일은 건드리지 않는다.** 깨진 것만(더 새 앱의 것은 아니다)
  * 계정에 멀쩡한 것이 있을 때 그것으로 채우고, 깨진 파일은 옮겨 둔다(pump).
  * 계정이 바뀌면 묶음(Session)째 새로 만든다: 앞 사람의 남은 쓰기는 앞 사람의 길로 끝난다.
  */
-import { readOfficeActsLook, writeOfficeActsLook, isOfficeOutfitPiece, OFFICE_ACTS_LOOK } from '../../../shared/officeActs.ts';
+import { readOfficeActsLook, writeOfficeActsLook, isOfficeOutfitPiece, officeWearText, OFFICE_ACTS_LOOK, OFFICE_ACTS_WEAR } from '../../../shared/officeActs.ts';
 import type { OfficeActsLook } from '../../../shared/officeActs.ts';
 import { officeColorPlan, officeColorsOf, officeSlotPictures, recolorOfficeSlots } from './officeActsColors.ts';
-import { officeActsDoc, officeActsDrawn, officeActsFromOld, officeActsNewer, officeArtCopy, officeArtMark, readOfficeActsDoc, readOfficeActsHead, writeOfficeActsDoc } from './officeActsDoc.ts';
+import { officeActsDoc, officeActsDrawn, officeActsFromOld, officeActsNewer, officeArtCopy, officeArtMark, officeHasHeads, readOfficeActsDoc, readOfficeActsHead, writeOfficeActsDoc } from './officeActsDoc.ts';
 import type { OfficeActsDoc, OfficeActsHead } from './officeActsDoc.ts';
 import { officeAnimation, officeFreshSlots, officeRestyled } from './officeAnimation.ts';
 import type { OfficeAnimationKeeper, OfficeAnimationSlot, OfficeAnimationStore } from './officeAnimation.ts';
 import { officeArtShown } from './officeSprite.ts';
 import type { OfficeArt } from './officeSprite.ts';
+import { OfficeWearStore, officeWear } from './officeWear.ts';
+import type { OfficeWearKeeper } from './officeWear.ts';
+import { OFFICE_BARE } from './officeLook.ts';
+import { readOfficeWearDoc, writeOfficeWearDoc } from './officeWearDoc.ts';
+import type { OfficeWearDoc } from './officeWearDoc.ts';
 
 /** 조각들이 있는 곳(앱에서는 메인이 쓰는 파일, 미리보기에서는 브라우저의 저장소). put 의 null 은 지우기다. */
 export interface OfficeActsFiles { all(): Promise<Record<string, string>>; put(piece: string, text: string | null): Promise<void> }
@@ -46,6 +54,8 @@ interface Session {
   look: OfficeActsLook | null; outfit: string; doc: OfficeActsDoc;
   /** 읽는 중(파일 · 벌)이면 참 — 그동안 온 일은 waiting 에 선다. */
   busy: boolean; turn: number; waiting: Array<() => void>; dirty: boolean; timer: unknown;
+  /** 표정 · 쓰는 것의 글. dirtyWear: 그림을, dirtyNow: 지금 고른 것을 고치고 아직 적지 않았다. */
+  wear: string | null; dirtyWear: boolean; dirtyNow: boolean;
   queue: Map<string, string | null>; writing: Promise<void> | null; error: string;
   /** 바로 앞에 입었던 벌(되돌리면 다시 풀지 않는다). */
   last: { id: string; doc: OfficeActsDoc } | null;
@@ -53,12 +63,14 @@ interface Session {
 export interface OfficeActsBookOptions {
   now?: () => string; id?: () => string;
   later?: (work: () => void, ms: number) => unknown; cancel?: (timer: unknown) => void;
+  /** 표정과 쓰는 것이 있는 곳. */
+  wear?: OfficeWearStore;
 }
 const later = (work: () => void, ms: number): unknown => { const timer = setTimeout(work, ms); (timer as { unref?: () => void }).unref?.(); return timer; };
 const randomId = () => { let id = 'o-'; for (let i = 0; i < 12; i++) id += Math.floor(Math.random() * 36).toString(36); return id; };
 const time = (at: string | null) => (at ? Date.parse(at) : 0);
 
-export class OfficeActsBook implements OfficeAnimationKeeper {
+export class OfficeActsBook implements OfficeAnimationKeeper, OfficeWearKeeper {
   private s: Session | null = null;
   private state: OfficeActsBookState = { ready: false, account: '', outfit: '', outfits: [], unread: 0 };
   private readonly listeners = new Set<() => void>();
@@ -69,15 +81,16 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   /** 옛 앱이 계정에 올려 둔 동작(offer)과, 계정의 새 보관을 읽어 본 결과(checked). */
   private old: { account: string; from: OfficeActsOld; done: () => void } | null = null;
   private server: { account: string; free: boolean } | null = null;
-  /** 벌이나 지금 입은 벌이 바뀌었다(계정 맞추기가 듣는다 — domain/officeActsSync.ts). 받은 것을 적을 때는 부르지 않는다. */
-  onSaved: ((piece: string) => void) | null = null;
+  /** 벌이나 지금 입은 벌이 바뀌었다(계정 맞추기가 듣는다 — domain/officeActsSync.ts). 받은 것을 적을 때는 부르지 않는다. dressed: 옷을 갈아입었다(표정 · 모자만 바꾼 것이면 거짓). */
+  onSaved: ((piece: string, dressed?: boolean) => void) | null = null;
   /** 사람이 벌을 지웠다(onSaved 바로 앞에 부른다). */
   onDropped: ((piece: string) => void) | null = null;
 
   constructor(store: OfficeAnimationStore, options: OfficeActsBookOptions = {}) {
     this.store = store;
     store.keeper = this;
-    this.how = { now: () => new Date().toISOString(), id: randomId, later, cancel: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), ...options };
+    this.how = { now: () => new Date().toISOString(), id: randomId, later, cancel: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>), wear: new OfficeWearStore(), ...options };
+    this.how.wear.keeper = this;
   }
   readonly getState = (): OfficeActsBookState => this.state;
   readonly subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
@@ -97,10 +110,11 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   /** 이 계정의 보관을 연다(사무실을 열 때마다 파일을 다시 읽는다 — 사무실은 본 창과 새 창을 오간다). avatar: 지금 캐릭터 그림(제자리에서 고쳐지는 그대로). */
   async open(account: string, files: OfficeActsFiles, avatar: () => OfficeArt, old: OfficeActsOld | null = null): Promise<void> {
     this.close();
-    if (this.state.account !== account) this.store.load(officeFreshSlots());
+    if (this.state.account !== account) { this.store.load(officeFreshSlots()); this.how.wear.load(null); } else this.how.wear.pause();
     const s: Session = {
       account, files, avatar, pages: new Map(), unread: new Map(), broken: new Set(), brought: old, look: null, outfit: '', doc: officeActsDoc(null),
       busy: true, turn: 0, waiting: [], dirty: false, timer: null, queue: new Map(), writing: null, error: '', last: null,
+      wear: null, dirtyWear: false, dirtyNow: false,
     };
     this.s = s;
     this.tell();
@@ -122,7 +136,9 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
       for (const [piece, text] of left.queue) if (text === null) delete texts[piece]; else texts[piece] = text;
     }
     this.left = null;
-    for (const [piece, text] of Object.entries(texts)) this.take(s, piece, text);
+    let made: OfficeWearDoc | null = null;
+    for (const [piece, text] of Object.entries(texts)) made = this.take(s, piece, text) ?? made;
+    this.how.wear.load({ doc: made, now: s.look?.wear, locked: s.unread.get(OFFICE_ACTS_WEAR) === 'newer' });
     if (!s.pages.size && !s.unread.size && old) {
       try {
         const doc = officeActsFromOld(old.raw, officeArtShown(avatar()), old.at);
@@ -180,11 +196,16 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.s = null;
     this.tell();
   }
-  private take(s: Session, piece: string, text: string): void {
-    if (piece === OFFICE_ACTS_LOOK) { s.look = readOfficeActsLook(text); return; }
-    if (!isOfficeOutfitPiece(piece)) return;
+  /** 조각 하나의 글을 들고 있는다. 표정 · 쓰는 것이면 푼 것을 돌려준다. */
+  private take(s: Session, piece: string, text: string): OfficeWearDoc | null {
+    if (piece === OFFICE_ACTS_LOOK) { s.look = readOfficeActsLook(text); return null; }
+    if (piece === OFFICE_ACTS_WEAR) {
+      try { const doc = readOfficeWearDoc(text); s.wear = text; s.unread.delete(piece); return doc; } catch { s.wear = null; this.unreadable(s, piece, text); return null; }
+    }
+    if (!isOfficeOutfitPiece(piece)) return null;
     const head = readOfficeActsHead(text);
     if (head) { s.pages.set(piece, { text, head }); s.unread.delete(piece); } else this.unreadable(s, piece, text);
+    return null;
   }
   private unreadable(s: Session, piece: string, text: string): void {
     const newer = officeActsNewer(text);
@@ -220,6 +241,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (!doc) {
       const [stand, ...rest] = officeFreshSlots();
       this.store.load([{ ...stand, enabled: this.store.getState().slots[0].enabled }, ...rest], s.error);
+      this.how.wear.loadHeads({});
       this.tell();
       try { doc = await readOfficeActsDoc(page.text); } catch { /* 아래에서 */ }
       if (this.s !== s || turn !== s.turn) return;
@@ -232,6 +254,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     s.last = null;
     s.doc = doc;
     this.store.load(restyle ? officeRestyled(doc.slots, restyle) : doc.slots, s.error);
+    this.how.wear.loadHeads(doc.heads);
     this.ready(s, then);
   }
   /** 아직 적지 않은 새 벌을 올린다(처음 고칠 때 적힌다). */
@@ -239,6 +262,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     s.outfit = id;
     s.doc = doc;
     this.store.load(doc.slots, s.error);
+    this.how.wear.loadHeads(doc.heads);
     this.ready(s);
   }
   private ready(s: Session, then?: () => void): void {
@@ -246,6 +270,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     then?.();
     this.tell();
     while (this.s === s && !s.busy && s.waiting.length) s.waiting.shift()!();
+    if (this.s === s && !s.busy && s.dirtyNow) this.soon(s);
   }
   /** 지금 할 수 있으면 지금, 벌을 푸는 중이면 푼 뒤에 차례로. */
   private run(work: (s: Session) => void): void {
@@ -261,7 +286,17 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     const s = this.s;
     if (!s || s.busy) return;
     s.dirty = true;
-    if (s.timer === null) s.timer = this.how.later(() => { s.timer = null; this.save(s); }, SAVE_MS);
+    this.soon(s);
+  }
+  private soon(s: Session): void { if (s.timer === null) s.timer = this.how.later(() => { s.timer = null; this.save(s); }, SAVE_MS); }
+  /** officeWear 가 부른다: 표정 · 쓰는 것의 그림(doc)이나 지금 고른 것(now), 지금 옷의 머리 상자(heads)를 고쳤다. */
+  wore(what: 'doc' | 'now' | 'heads'): void {
+    const s = this.s;
+    if (!s || (what === 'heads' && s.busy)) return;
+    if (what === 'doc') s.dirtyWear = true;
+    else if (what === 'now') s.dirtyNow = true;
+    else { s.doc.heads = this.how.wear.getState().heads; s.dirty = true; }
+    this.soon(s);
   }
   /** 남은 것을 지금 적기 시작한다. 앞의 쓰기가 실패한 채면 false. 끝난 때는 settled 가 안다. */
   flush(): boolean {
@@ -278,10 +313,38 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.flush();
     while (s?.writing) await s.writing;
   }
-  private plain(s: Session): boolean { return officeActsDrawn({ ...s.doc, slots: this.store.getState().slots }).length === 0; }
+  private plain(s: Session): boolean { return !officeHasHeads(s.doc.heads) && officeActsDrawn({ ...s.doc, slots: this.store.getState().slots }).length === 0; }
   private save(s: Session): void {
     if (s.timer !== null) { this.how.cancel(s.timer); s.timer = null; }
-    if (!s.dirty || this.s !== s || s.busy) return;
+    if (this.s !== s) return;
+    if (s.dirtyWear) {
+      s.dirtyWear = false;
+      s.wear = writeOfficeWearDoc({ ...this.how.wear.getState().doc, at: this.how.now() });
+      s.unread.delete(OFFICE_ACTS_WEAR);
+      this.write(s, OFFICE_ACTS_WEAR, s.wear);
+      this.onSaved?.(OFFICE_ACTS_WEAR);
+    }
+    if (s.busy) return;
+    if (s.dirty) this.saveOutfit(s);
+    if (s.dirtyNow) this.saveNow(s);
+  }
+  /** 지금 짓고 쓴 것을 look 에 적는다. look 은 벌을 가리키므로, 벌이 하나도 없는 사람이면 빈 벌부터 적는다. */
+  private saveNow(s: Session): void {
+    s.dirtyNow = false;
+    const { now } = this.how.wear.getState();
+    if (s.look?.outfit === s.outfit && s.look.wear && officeWearText(s.look.wear) === officeWearText(now)) return;
+    if (!s.pages.has(s.outfit)) { s.doc = { ...s.doc, at: this.how.now() }; this.put(s, s.outfit, s.doc); }
+    this.dress(s, s.look?.outfit === s.outfit ? s.look.mark : officeArtMark(s.avatar()), false);
+    this.tell();
+  }
+  /** look 을 새로 적는다. 표정 · 쓰는 것을 만든 적이 없는 사람의 글은 예전과 같다. */
+  private dress(s: Session, mark: string, dressed = true): void {
+    const { doc, now } = this.how.wear.getState(), wears = doc.faces.length > 0 || doc.gears.length > 0 || !!s.look?.wear;
+    s.look = { at: this.how.now(), outfit: s.outfit, mark, ...(wears ? { wear: now } : {}) };
+    this.write(s, OFFICE_ACTS_LOOK, writeOfficeActsLook(s.look));
+    this.onSaved?.(OFFICE_ACTS_LOOK, dressed);
+  }
+  private saveOutfit(s: Session): void {
     s.dirty = false;
     // 아직 그린 것이 없던 벌에 처음 그렸으면, 색 맞추기의 기준은 그 그림을 그릴 때의 모습이다.
     if (!s.pages.get(s.outfit)?.head.drawn.length) s.doc.base = officeArtCopy(officeArtShown(s.avatar()));
@@ -297,16 +360,14 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     this.onSaved?.(id);
   }
   private write(s: Session, piece: string, text: string | null): void {
-    if (piece !== OFFICE_ACTS_LOOK) { if (text === null) s.pages.delete(piece); else this.take(s, piece, text); }
+    if (isOfficeOutfitPiece(piece)) { if (text === null) s.pages.delete(piece); else this.take(s, piece, text); }
     s.queue.set(piece, text);
     this.pump(s);
   }
   /** '지금 입은 벌'의 기록을 지금 그림의 표식과 함께 적는다. 달라진 것이 없으면 적지 않는다. */
   private wearing(s: Session): void {
     if (!s.pages.has(s.outfit) || s.look?.outfit === s.outfit) return;
-    s.look = { at: this.how.now(), outfit: s.outfit, mark: officeArtMark(s.avatar()) };
-    this.write(s, OFFICE_ACTS_LOOK, writeOfficeActsLook(s.look));
-    this.onSaved?.(OFFICE_ACTS_LOOK);
+    this.dress(s, officeArtMark(s.avatar()));
   }
   private pump(s: Session): void {
     if (s.writing || !s.queue.size) return;
@@ -366,7 +427,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
       }
       if (!found && !plain) {
         // 그린 것이 없는 벌이 이미 있으면 그것을 이 옷으로 옮겨 쓴다.
-        const slots = officeRestyled(this.store.getState().slots, art, true), spare = [...s.pages].find(([id, { head }]) => id !== s.outfit && !head.drawn.length)?.[0];
+        const slots = officeRestyled(this.store.getState().slots, art, true), spare = [...s.pages].find(([id, { head }]) => id !== s.outfit && !head.drawn.length && !head.heads)?.[0];
         this.leave(s);
         if (spare) void this.show(s, spare, art, () => { s.doc.marks = [mark]; s.doc.name = name; s.dirty = true; this.save(s); });
         else {
@@ -394,9 +455,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
   /** 갈아입은 그림의 표식을 '지금 입은 벌'에 적는다(동료는 그 그림이 온 때부터 새 벌을 쓴다). */
   private looked(s: Session, mark: string): void {
     if (!s.pages.has(s.outfit) || (s.look?.outfit === s.outfit && s.look.mark === mark)) return;
-    s.look = { at: this.how.now(), outfit: s.outfit, mark };
-    this.write(s, OFFICE_ACTS_LOOK, writeOfficeActsLook(s.look));
-    this.onSaved?.(OFFICE_ACTS_LOOK);
+    this.dress(s, mark);
     this.tell();
   }
   /** 지금 모습이 자동 보관됐다(밑그림을 덮기 전처럼): 나중에 다시 입어도 이 벌이다. */
@@ -423,8 +482,8 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
       const { slots } = this.store.getState(), from = s.doc.base;
       if (known) { s.doc.marks = s.doc.marks.filter((one) => one !== mark); s.dirty = true; }
       this.leave(s);
-      const { others: more, rests, parts, rest } = s.doc;
-      const copy = { ...officeActsDoc(art, officeRestyled(from ? recolored(slots, from, art) : slots, art), [mark], name), others: more, rests, parts, rest };
+      const { others: more, rests, parts, rest, heads } = s.doc;
+      const copy = { ...officeActsDoc(art, officeRestyled(from ? recolored(slots, from, art) : slots, art), [mark], name), others: more, rests, parts, rest, heads };
       this.fresh(s, copy, this.how.id());
       s.dirty = true;
       this.save(s);
@@ -483,7 +542,7 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     const s = this.s;
     if (!s || s.busy) return null;
     this.save(s);
-    return { ...Object.fromEntries([...s.pages].map(([id, { text }]) => [id, text])), ...(s.look ? { [OFFICE_ACTS_LOOK]: writeOfficeActsLook(s.look) } : {}) };
+    return { ...Object.fromEntries([...s.pages].map(([id, { text }]) => [id, text])), ...(s.wear ? { [OFFICE_ACTS_WEAR]: s.wear } : {}), ...(s.look ? { [OFFICE_ACTS_LOOK]: writeOfficeActsLook(s.look) } : {}) };
   }
   /** 이 앱이 읽지 못해 그대로 둔 조각들: 없는 것이 아니다. 깨진 것(broken)은 계정의 것으로 채울 수 있다(adopt). */
   unread(): ReadonlyMap<string, 'newer' | 'broken'> { return this.s?.unread ?? new Map(); }
@@ -495,8 +554,19 @@ export class OfficeActsBook implements OfficeAnimationKeeper {
     if (piece === OFFICE_ACTS_LOOK) {
       const look = readOfficeActsLook(text);
       if (!look) return false;
-      s.look = look;
-      this.write(s, piece, writeOfficeActsLook(look));
+      // 표정 · 쓰는 것을 모르는 옛 앱이 다시 쓴 것이면 이 PC 의 것을 지킨다.
+      s.look = { ...look, ...(!look.wear && s.look?.wear ? { wear: s.look.wear } : {}) };
+      this.how.wear.loadNow(s.look.wear ?? OFFICE_BARE);
+      this.write(s, piece, writeOfficeActsLook(s.look));
+    } else if (piece === OFFICE_ACTS_WEAR) {
+      let doc: OfficeWearDoc | null = null;
+      try { doc = text === null ? null : readOfficeWearDoc(text); } catch { return false; }
+      s.wear = text;
+      s.unread.delete(piece);
+      this.write(s, piece, text);
+      this.how.wear.load({ doc, now: this.how.wear.getState().now });
+      this.tell();
+      return true;
     } else {
       if (text !== null && !readOfficeActsHead(text)) return false;
       if (s.last?.id === piece) s.last = null;
@@ -524,4 +594,4 @@ export function recolored(slots: readonly OfficeAnimationSlot[], from: OfficeArt
 }
 
 /** 내 캐릭터의 액팅 보관(officeAnimation 이 고친 것을 여기에 알린다). */
-export const officeActs = new OfficeActsBook(officeAnimation);
+export const officeActs = new OfficeActsBook(officeAnimation, { wear: officeWear });

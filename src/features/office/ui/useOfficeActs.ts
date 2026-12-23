@@ -52,8 +52,9 @@ export function useOfficeActs(userId: string, art: OfficeArtStore | null, access
     void made.pull();
     let look: number | undefined;
     officeActs.onDropped = (piece) => { made.dropped(piece); };
-    officeActs.onSaved = (piece) => {
-      if (piece !== OFFICE_ACTS_LOOK) return;
+    officeActs.onSaved = (piece, dressed) => {
+      // 표정 · 모자만 바꾼 것은 실시간으로 이미 알렸다: 계정에는 1분 모음에 싣는다.
+      if (piece !== OFFICE_ACTS_LOOK || !dressed) return;
       window.clearTimeout(look);
       look = window.setTimeout(() => { void made.push(); }, LOOK_MS);
     };

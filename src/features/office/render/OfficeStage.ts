@@ -96,6 +96,7 @@ import { officePlayClip } from '../domain/officeActs.ts';
 import type { OfficeOnce } from '../domain/officeActs.ts';
 import type { OfficeDoing } from '../domain/officeActsTurn.ts';
 import { officeAnimation } from '../domain/officeAnimation.ts';
+import { officeWear } from '../domain/officeWear.ts';
 import { readOfficeRenderSettings, subscribeOfficeRenderSettings } from './officeRenderSettings.ts';
 import { TerraceGpuTimer, TerraceLoad, TerracePacer } from './terracePerformance.ts';
 import { readTerraceQuality, reportTerraceLevel, subscribeTerraceQuality } from './terraceQualitySetting.ts';
@@ -917,6 +918,14 @@ export class OfficeStage {
   private startMotion(slot:number){
     const why=this.playMotion(slot);
     if(why)this.options.onNotice?.(why);
+  }
+  /** 표정을 짓는다(Alt+1~9, Alt+0 은 기본). 어항 화면에서도 부른다. 아직 만들지 않은 번호면 그 까닭을 돌려준다. 걷거나 앉은 채로도 된다. */
+  playFace(n:number):string|null{
+    return !officeWear.getState().ready||officeWear.pickFace(n)!==null?null:'표정 '+n+(n===2||n===4||n===5||n===9?'는':'은')+' 아직 없어요. 내 캐릭터 → 표정 · 모자에서 만들 수 있어요.';
+  }
+  /** 첫째 모자 · 후드를 쓰고 벗는다(H). 누르는 순간 바뀌고, 그린 동작이 있으면 그 위에 돈다(render/BaeMotion.ts). */
+  private wearHat():void{
+    if(officeWear.getState().ready&&!officeWear.toggle())this.options.onNotice?.('쓰고 벗을 것이 아직 없어요. 내 캐릭터 → 표정 · 모자에서 만들 수 있어요.');
   }
   private shotYaw=0;
   /**
@@ -4577,7 +4586,7 @@ export class OfficeStage {
 
   /**
    * 무대가 키의 주인을 묻기 전에 창에서 먼저 받는 키(머리말의 규칙은 domain/officeInput.ts). 키의 주인을 따르지 않는 것은 의도한 예외 둘 —
-   * 떨어진 뒤의 '아무 키로 돌아오기'와 경보의 Esc — 뿐이고, Ctrl+1~4(동작)는 키의 주인이 무대일 때만 받는다. 글자를 치는 칸이면 아무것도 받지 않는다.
+   * 떨어진 뒤의 '아무 키로 돌아오기'와 경보의 Esc — 뿐이고, Ctrl+1~4(동작) · Alt+0~9(표정)는 키의 주인이 무대일 때만 받는다. 글자를 치는 칸이면 아무것도 받지 않는다.
    */
   private readonly onPreviewCapture = (event: KeyboardEvent) => {
     if (this.open === 'habitat') return;
@@ -4598,6 +4607,10 @@ export class OfficeStage {
     // Ctrl+1~4 동작: 키의 주인이 무대일 때만(열려 있는 것이 없고, 포커스가 키를 스스로 쓰는 칸이 아닐 때). 아니면 건드리지 않고 넘긴다.
     else if(this.keyOwner()==='stage'&&!this.deco.getState().edit.on&&event.ctrlKey&&!event.altKey&&!event.shiftKey&&!event.metaKey&&/^(Digit|Numpad)[1-4]$/.test(event.code)){
       if(!event.repeat)this.startMotion(Number(event.code.slice(-1)));
+    // Alt+0~9 표정. 같은 문을 지난다(옆 숫자판은 받지 않는다 — Alt 와 함께 누르면 윈도우가 글자로 바꾼다).
+    }else if(this.keyOwner()==='stage'&&!this.deco.getState().edit.on&&event.altKey&&!event.ctrlKey&&!event.shiftKey&&!event.metaKey&&/^Digit[0-9]$/.test(event.code)){
+      const why=event.repeat?null:this.playFace(Number(event.code.slice(-1)));
+      if(why)this.options.onNotice?.(why);
     }else return;
     event.preventDefault();event.stopImmediatePropagation();
   };
@@ -4697,6 +4710,12 @@ export class OfficeStage {
     if (event.code === 'KeyL' && !editing) {
       event.preventDefault();
       if (!event.repeat) this.lighter();
+      return;
+    }
+    // H: 첫째 모자 · 후드를 쓰고 벗는다(v1.191.0).
+    if (event.code === 'KeyH' && !editing && this.motion) {
+      event.preventDefault();
+      if (!event.repeat) this.wearHat();
       return;
     }
     // 숫자키 1~3: 보드를 바로 연다(꾸미는 동안에는 받지 않는다). 메뉴 · 놀이 중의 숫자키는 위의 onPlayKey(officeNumberKey)가 먼저 가져간다.

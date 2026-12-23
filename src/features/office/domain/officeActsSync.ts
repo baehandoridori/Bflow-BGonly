@@ -1,15 +1,16 @@
 /**
- * 내 액팅(옷마다 한 벌 · 지금 입은 벌)을 계정과 맞춘다(v1.187.0). 서버 글은 DEVLOG/migrations/2026-12-24-office-acts.sql, 주고받는 모양은
+ * 내 액팅(옷마다 한 벌 · 표정과 쓰는 것 · 지금 입은 벌)을 계정과 맞춘다(v1.187.0). 서버 글은 DEVLOG/migrations/2026-12-24-office-acts.sql, 주고받는 모양은
  * src/shared/officeActs.ts, 이 PC 의 것은 domain/officeActsBook.ts 다. 옷장 · 시선 · 기록을 맞추는 domain/officeKitSync.ts 와 같은 뜻으로 돈다.
  *
  * - **이 PC 의 저장이 먼저다**: 그리기와 재생은 이것을 기다리지 않는다. 서버가 없거나(서버 글 적용 전 · 실패 · 늦음) 명단 밖이면 아무것도 바꾸지 않는다.
  * - 조각마다 따로 본다: 두 PC 에서 서로 다른 옷의 액팅을 고쳐도 덮지 않는다. 같은 조각을 다르게 고쳤으면 늦게 고친 쪽(때를 모르면 아는 쪽)을 쓰고,
  *   그린 것이 있는 진 쪽은 '쓰는 옷이 없는 벌'로 남긴다(OfficeActsBook.aside) — 묻지 않아도 잃는 것이 없다.
+ *   표정과 쓰는 것(wear)은 한 조각이라 늦은 쪽을 쓰되 진 쪽에만 있는 표정 · 물건을 더한다(mixed).
  * - 지우기는 사람이 지웠을 때(dropped)만 계정에 전한다. 이 PC 의 파일이 없어진 것은 지운 것이 아니다 — 계정의 것을 다시 받는다.
  * - 마지막으로 맞춘 번호와 표식은 이 PC 의 `bflow:office-acts-sync:1:<계정>` 에 둔다. 잃으면 처음 맞추는 것처럼 한다(덮지 않는다).
  * - 동료에게 알릴 번호는 numbers 다: 계정에 실제로 올라가 있는 '지금 입은 벌'의 번호. 올라가 있지 않으면 null — 그때는 옛 묶음을 보낸다.
  */
-import { isOfficeOutfitPiece, readOfficeActsLook, OFFICE_ACTS_LOOK, OFFICE_ACTS_OUTFITS, OFFICE_ACTS_SAYS } from '../../../shared/officeActs.ts';
+import { isOfficeOutfitPiece, readOfficeActsLook, OFFICE_ACTS_LOOK, OFFICE_ACTS_OUTFITS, OFFICE_ACTS_SAYS, OFFICE_ACTS_WEAR } from '../../../shared/officeActs.ts';
 import type { OfficeActsAnswer, OfficeActsAsk, OfficeActsHave, OfficeActsRow, OfficeActsSaved } from '../../../shared/officeActs.ts';
 import type { OfficeAnswer } from '../../../shared/officeTogether.ts';
 import { OFFICE_FIRST_OUTFIT } from './officeActsBook.ts';
@@ -18,6 +19,7 @@ import { officeActsSameDrawing, readOfficeActsHead, OFFICE_ACTS_READS } from './
 import { officeKitMark } from './officeKitMerge.ts';
 import { officeKitNoteLine } from './officeKitSync.ts';
 import type { OfficeKitNote } from './officeKitSync.ts';
+import { mergeOfficeWear, readOfficeWearAt, readOfficeWearDoc, writeOfficeWearDoc } from './officeWearDoc.ts';
 
 export interface OfficeActsServerApi {
   read(ask: OfficeActsAsk): Promise<OfficeAnswer<OfficeActsAnswer>>;
@@ -30,7 +32,7 @@ export const officeActsView = (note: OfficeKitNote): OfficeActsView => ({ note, 
 /** 맞춘 때의 번호와 글의 표식('' 이면 지운 자리). outfit: look 이 가리키는 벌. sent: 받은 것이 아니라 이 PC 가 올린 것. */
 interface Base { version: number; mark: string; outfit?: string; sent?: true }
 /**
- * gone: 이 PC 에서 지웠고 아직 전하지 못한 조각. 아래 둘은 본문을 다시 받지 않으려고만 적는 번호다 — other: 이 버전이 다루지 않는 조각(wear),
+ * gone: 이 PC 에서 지웠고 아직 전하지 못한 조각. 아래 둘은 본문을 다시 받지 않으려고만 적는 번호다 — other: 이 버전이 다루지 않는 조각,
  * foreign: 이 버전이 읽지 못하는 글(더 새 앱의 것)이 있는 조각. 이런 조각은 올리지도 받지도 않는다. reads 는 그때 이 앱이 읽던 형식이고, 달라졌으면
  * foreign 을 잊고 다시 받는다.
  */
@@ -38,9 +40,9 @@ interface Stored { v: 1; pieces: Record<string, Base>; gone: string[]; other: Of
 type Step = 'ok' | 'again' | 'stop';
 
 export const officeActsBaseKey = (account: string) => 'bflow:office-acts-sync:1:' + account;
-const editedAt = (piece: string, text: string): string | null => (piece === OFFICE_ACTS_LOOK ? readOfficeActsLook(text)?.at : readOfficeActsHead(text)?.at) ?? null;
+const editedAt = (piece: string, text: string): string | null => (piece === OFFICE_ACTS_LOOK ? readOfficeActsLook(text)?.at : piece === OFFICE_ACTS_WEAR ? readOfficeWearAt(text)?.at : readOfficeActsHead(text)?.at) ?? null;
 const time = (at: string | null) => (at ? Date.parse(at) : -Infinity);
-const mine = (piece: string) => piece === OFFICE_ACTS_LOOK || isOfficeOutfitPiece(piece);
+const mine = (piece: string) => piece === OFFICE_ACTS_LOOK || piece === OFFICE_ACTS_WEAR || isOfficeOutfitPiece(piece);
 /** 벌을 먼저, look 은 맨 뒤에: 계정과 다른 PC 에서 look 이 가리키는 벌이 늘 먼저 있게. */
 const inTurn = (pieces: Iterable<string>) => [...new Set(pieces)].filter(mine).sort((a, b) => Number(a === OFFICE_ACTS_LOOK) - Number(b === OFFICE_ACTS_LOOK) || (a < b ? -1 : 1));
 
@@ -191,10 +193,13 @@ export class OfficeActsSync {
       if (unread) this.filled.add(piece);
       if (keep && text !== null) this.book.aside(text);
       // 받은 글은 이 PC 의 모양으로 다시 적힐 수 있다(look): 표식은 적힌 것으로 잡는다.
-      this.based(piece, version, piece === OFFICE_ACTS_LOOK ? (this.book.pieces()?.[piece] ?? row.text) : row.text);
+      const now = this.book.pieces()?.[piece] ?? row.text;
+      // 표정 · 쓰는 것을 모르는 옛 앱의 look 에 이 PC 의 것을 되붙였으면 고친 것으로 남겨 다시 올린다.
+      this.based(piece, version, piece !== OFFICE_ACTS_LOOK || (readOfficeActsLook(now)?.wear && !readOfficeActsLook(row.text)?.wear) ? row.text : now);
       return 'ok';
     };
     if (!edited || text === null) return take(false);
+    if (piece === OFFICE_ACTS_WEAR && row.text !== null) return this.mixed(version, row.text, text, held, local);
     const same = row.text !== null && (piece === OFFICE_ACTS_LOOK || officeActsSameDrawing(text, row.text));
     if (row.text !== null && time(editedAt(piece, text)) < time(row.at ?? editedAt(piece, row.text))) return take(!same);
     // 이 PC 의 것을 쓴다. 서버가 받지 않은 것이면 보내지 않고, 서버의 번호와 글을 맞춘 때로만 적는다(고친 채로 남는다).
@@ -203,7 +208,18 @@ export class OfficeActsSync {
     if (step === 'ok' && row.text !== null && !same) this.book.aside(row.text);
     return step;
   }
-  private known(piece: string, text: string): boolean { return piece === OFFICE_ACTS_LOOK ? readOfficeActsLook(text) !== null : readOfficeActsHead(text) !== null; }
+  private known(piece: string, text: string): boolean {
+    if (piece === OFFICE_ACTS_WEAR) { try { readOfficeWearDoc(text); return true; } catch { return false; } }
+    return piece === OFFICE_ACTS_LOOK ? readOfficeActsLook(text) !== null : readOfficeActsHead(text) !== null;
+  }
+  /** 두 PC 에서 표정 · 쓰는 것을 다르게 고쳤다: 늦은 쪽을 쓰고, 진 쪽에만 있는 것은 자리가 있는 만큼 더한다. */
+  private async mixed(version: number, theirs: string, text: string, held: boolean, local: Readonly<Record<string, string>>): Promise<Step> {
+    const piece = OFFICE_ACTS_WEAR, a = readOfficeWearDoc(text), b = readOfficeWearDoc(theirs), [kept, lost] = time(a.at) < time(b.at) ? [b, a] : [a, b];
+    const both = mergeOfficeWear(kept, lost), next = both === b ? theirs : both === a ? text : writeOfficeWearDoc(both);
+    if (next !== text && !this.book.adopt(piece, next, text)) return 'again';
+    this.stored.pieces[piece] = { version, mark: officeKitMark(theirs) };
+    return next === theirs || (held && next === text) ? 'ok' : this.send(piece, version, next, local);
+  }
 
   private async send(piece: string, expected: number, text: string | null, local: Readonly<Record<string, string>>): Promise<Step> {
     if (text !== null && !this.stored.pieces[piece]?.mark && isOfficeOutfitPiece(piece) && this.crowded(text, local)) { this.refuse(piece, text, OFFICE_ACTS_SAYS.many); return 'ok'; }
@@ -276,7 +292,8 @@ export class OfficeActsSync {
     // 그린 것도 켠 것도 없는 사람은 올린 것이 없다: 알릴 번호도 없지만 '옛 묶음을 보내야 하는 사람'도 아니다.
     if (!look?.outfit) return this.book.getState().outfits.length ? null : {};
     const worn = this.stored.pieces[look.outfit];
-    return worn?.mark ? { [OFFICE_ACTS_LOOK]: look.version, [look.outfit]: worn.version } : null;
+    const { wear } = this.stored.pieces;
+    return worn?.mark ? { [OFFICE_ACTS_LOOK]: look.version, [look.outfit]: worn.version, ...(wear?.mark ? { [OFFICE_ACTS_WEAR]: wear.version } : {}) } : null;
   }
   private emit() {
     this.view = { note: this.view.note, refused: Object.fromEntries(Object.keys(this.refused).map((piece) => [piece, this.says[piece] ?? OFFICE_ACTS_SAYS.shape])), numbers: this.numbers() };
@@ -304,7 +321,7 @@ export const officeActsBoard = {
   detach(sync: OfficeActsSync) { if (board.sync === sync) officeActsBoard.attach(null); },
 };
 
-/** 지금 입은 옷의 동작이 어디에 저장되는지의 한 줄. */
-export function officeActsLine(view: OfficeActsView, outfit: string): string {
-  return view.refused[outfit] ? `${view.refused[outfit]} 이 옷의 동작은 이 PC에만 저장되고, 동료에게는 보이지 않을 수 있어요.` : officeKitNoteLine(view.note);
+/** 지금 입은 옷의 동작(piece: 그 옷의 조각)이나 표정 · 쓰는 것(OFFICE_ACTS_WEAR)이 어디에 저장되는지의 한 줄. */
+export function officeActsLine(view: OfficeActsView, piece: string): string {
+  return view.refused[piece] ? `${view.refused[piece]} ${piece === OFFICE_ACTS_WEAR ? '표정과 모자는' : '이 옷의 동작은'} 이 PC에만 저장되고, 동료에게는 보이지 않을 수 있어요.` : officeKitNoteLine(view.note);
 }

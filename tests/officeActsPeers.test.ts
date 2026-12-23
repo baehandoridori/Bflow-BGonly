@@ -38,7 +38,7 @@ function store(...clips: number[]) {
   }
   return made;
 }
-const doc = (base: OfficeArt, ...clips: number[]) => writeOfficeActsDoc({ at: AT, name: '', marks: [officeArtMark(base)], base, slots: store(...clips).getState().slots, parts: {}, rests: {}, others: {}, rest: {} });
+const doc = (base: OfficeArt, ...clips: number[]) => writeOfficeActsDoc({ at: AT, name: '', marks: [officeArtMark(base)], base, slots: store(...clips).getState().slots, heads: {}, parts: {}, rests: {}, others: {}, rest: {} });
 const look = (outfit: string, worn: OfficeArt) => writeOfficeActsLook({ v: 1, at: AT, outfit, mark: officeArtMark(worn), hat: true, hood: false });
 
 /** 가짜 계정: 사람마다 조각과 번호. 입은 것(look 이 가리키는 벌)만 고르는 것은 서버 글의 몫이라 여기서는 준 것을 그대로 낸다. */

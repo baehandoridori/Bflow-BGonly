@@ -133,7 +133,9 @@ import { BaeStatus } from './ui/BaeStatus';
 import { BaePhoto } from './ui/BaePhoto';
 import { paintOfficeCanvas } from './ui/OfficePixelPane';
 import { walkSheet } from './club/walkSheet';
-import { officeArtShown, type OfficeArt } from './domain/officeSprite';
+import { officeArtFromPalette, officeArtShown, officeDefaultPaletteFor, type OfficeArt } from './domain/officeSprite';
+import { officeWornArt } from './domain/officeLook';
+import { officeWear } from './domain/officeWear';
 
 function portrait(art: OfficeArt | null | undefined) {
   if (!art) return undefined;
@@ -141,6 +143,14 @@ function portrait(art: OfficeArt | null | undefined) {
   paintOfficeCanvas(canvas, officeArtShown(art).D);
   return canvas.toDataURL('image/png');
 }
+
+/** 얼굴 그림과 게임방에 쓰는 모습: 캐릭터 그림에 지금 지은 표정과 쓴 것을 얹는다(없으면 받은 그림 그대로다). */
+function wornArt(id: string, me: string, avatar: OfficeArt | null | undefined): OfficeArt | undefined {
+  const drawn = avatar ? officeArtShown(avatar) : officeArtFromPalette(officeDefaultPaletteFor(id));
+  const seen = officeWornArt(drawn, id === me ? officeWear.getState() : officeActsPeers.worn(id, avatar ?? drawn));
+  return seen === drawn ? avatar ?? undefined : seen;
+}
+const noWear = () => () => undefined;
 
 type OfficeProblem = 'none' | 'unsupported' | 'lost';
 /**
@@ -181,7 +191,7 @@ const TALK_HINT = ' · Enter로 채팅 · 겹친 사람은 Alt+클릭';
  */
 const JUMP_HINT = ' · Space로 점프';
 const WALK_LABEL = 'WASD나 방향키로 걷고, 바닥을 누르면 그 자리로 갑니다. 보드 앞에서 F를 누르거나 보드를 누르면 열립니다. 내 자리에 앉아 F를 누르면 내 자리 화면이 열립니다. 창문과 테라스 문은 앞에서 F를 누르거나 눌러서 여닫습니다.';
-const STAGE_KEYS_LABEL = '숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. L을 누르면 라이터를 켜고, 방구가 짙은 곳에서 켜면 방구에 불이 붙습니다.';
+const STAGE_KEYS_LABEL = '숫자키 1부터 3으로 화이트보드 · 공지 게시판 · 일정표를 바로 엽니다. Q와 E로 보는 방향을 돌립니다. G를 누르면 방구를 뀝니다. C를 누르면 담배를 피우고, 한 번 더 누르면 끕니다. L을 누르면 라이터를 켜고, 방구가 짙은 곳에서 켜면 방구에 불이 붙습니다. H를 누르면 만들어 둔 모자나 후드를 쓰고 벗고, Alt+1부터 9로 만들어 둔 표정을 짓습니다. Alt+0은 기본 표정입니다.';
 const FIRST_PERSON_LABEL = '테라스 1인칭 시점입니다. WASD나 방향키로 걷고, 마우스 오른쪽 버튼을 누른 채 움직여 둘러봅니다. 휠을 아래로 굴리거나 Esc를 누르면 돌아옵니다. 실내로 들어가면 3인칭으로 바뀝니다.';
 /** 같은 때에 화면 읽기 글 뒤에 붙는다. */
 const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌고, 다시 F를 누르면 앞으로 밉니다. 벤치프레스로 힘을 키우면 더 멀리 밀고, 부딪힌 동료와 의자도 밀려납니다. 돌아가기 전 가까이서 F를 누르면 다시 잡습니다. Esc로 끌기를 취소합니다. 앉아 있는 동료는 눌러서 인사합니다. 서 있는 동료 앞에서 F를 누르면 인사하거나 손을 잡거나 들어 올립니다.';
@@ -189,6 +199,7 @@ const PEOPLE_LABEL = ' 일하는 동료 옆에서 F를 누르면 의자를 끌�
 const CHAR_HINTS: Readonly<Record<OfficeCharTab, string>> = {
   draw: '그림판에 그리면 사무실의 내 캐릭터가 바로 바뀝니다',
   animate: '켜 둔 동작은 Ctrl+1~4로 합니다. 앉아 있으면 앉아서 하는 것이 나옵니다',
+  wear: '사무실에서 Alt+숫자로 표정을 짓고, H로 모자를 쓰고 벗습니다',
   eyes: "'마우스 시선 사용'을 켜면 서 있을 때 눈동자가 마우스를 따라갑니다",
 };
 /** 창으로 돌아왔을 때 벽의 화이트보드를 다시 읽는 가장 짧은 간격. */
@@ -866,7 +877,7 @@ export default function OfficeView() {
   const cat = useOfficeCat({
     me: userId, owner: canEdit, shown, open: open?.type === 'cat' && problem === 'none', onOpen: openCat, onClose: () => setOpen(null), say,
     nameOf: (id) => usersRef.current.find((one) => one.id === id)?.name ?? '',
-    artOf: (id) => (id === userId ? art?.getState().avatar : membersRef.current.find((one) => one.id === id)?.avatar) ?? null,
+    artOf: (id) => wornArt(id, userId, id === userId ? art?.getState().avatar : membersRef.current.find((one) => one.id === id)?.avatar) ?? null,
   });
   // 남의 움직임과 채팅(useOfficeLive.tsx). 무대를 세우는 아래의 effect 보다 먼저 부른다: 떠날 때 무대가 치워지기 전에 선 자리를 알리게.
   // 내 책상 패널은 '덮인 것'이 아니다(무대 옆에 선다).
@@ -1074,11 +1085,14 @@ export default function OfficeView() {
   const board = open?.type === 'board' ? open.board : null;
   // 내 책상 패널이 열려 있는 동안에는 무대가 키와 누르기를 받지 않는다: 바로 여는 단추와 방구 단추도 감춘다.
   const quickShown = !!store && !!art && problem === 'none' && !editing && !deskOpen;
-  const profiles = useMemo(()=>club ? members.map(person=>({id:person.id, name:person.name, avatar:portrait(person.avatar), ...(person.avatar?{walk:walkSheet(person.avatar)}:{})})) : [],[members,club]);
-  const myPortrait = useMemo(()=>club ? portrait(art?.getState().avatar) : undefined,[art,club]);
-  const myDrawn = useMemo(()=>club ? art?.getState() : undefined,[art,club]);
-  const myWalk = useMemo(()=>club && art ? walkSheet(art.getState().avatar) : undefined,[art,club]);
-  const artOf = useCallback((id: string) => membersRef.current.find((one) => one.id === id)?.avatar ?? undefined, []);
+  // 게임방을 열 때(접었다 펼 때도) 저마다 지금 지은 표정과 쓴 것을 얹은 모습으로 앉는다.
+  const looks = useSyncExternalStore(club ? officeWear.subscribe : noWear, () => (club ? officeWear.getState() : null));
+  const peerLooks = useSyncExternalStore(club ? officeActsPeers.subscribe : noWear, () => (club ? officeActsPeers.getRev() : 0));
+  const profiles = useMemo(()=>club ? members.map(person=>{ const seen=wornArt(person.id,userId,person.avatar); return {id:person.id, name:person.name, avatar:portrait(seen), ...(seen?{walk:walkSheet(seen)}:{})}; }) : [],[members,club,clubFolded,userId,looks,peerLooks]);
+  const myDrawn = useMemo(()=>{ if(!club||!art)return undefined; const {avatar,custom}=art.getState(), seen=wornArt(userId,userId,avatar) ?? avatar; return {avatar:seen,custom:custom||seen!==avatar}; },[art,club,userId,looks]);
+  const myPortrait = useMemo(()=>portrait(myDrawn?.avatar),[myDrawn]);
+  const myWalk = useMemo(()=>myDrawn && walkSheet(myDrawn.avatar),[myDrawn]);
+  const artOf = useCallback((id: string) => wornArt(id, userId, membersRef.current.find((one) => one.id === id)?.avatar), [userId]);
   // quiet: 접어 둔 채 방이 사라져 닫는 것 — 그 사이 열어 둔 옆 패널과 포커스는 그대로 둔다.
   const leaveClub = useCallback((quiet?: boolean)=>{ setJoinInvite(undefined); setClub(false); setClubFolded(false); if (!quiet) { setSide(null); focusStage(); } },[focusStage]);
   /** 게임방 대기실을 접고 펴기(파티 구함). 펼 때는 접어 둔 사이 사무실에서 연 것을 닫는다 — 게임방이 사무실을 덮는다. */
@@ -1125,7 +1139,7 @@ export default function OfficeView() {
         setLookout({ stage: activeStage, room: roomAt });
       } : undefined}/>}
       {open?.type === 'records' && activeStage && problem === 'none' && <OfficeRecordPanel
-        key={userId} userId={userId} name={userName} avatar={portrait(art?.getState().avatar)}
+        key={userId} userId={userId} name={userName} avatar={portrait(wornArt(userId, userId, art?.getState().avatar))}
         prefix={myTitle} trial={trial} onTrial={setTrial} onClose={closeOpen}
         wear={userId ? { value: badge, onSet: (next) => {
           if (!setOfficeRecordBadge(userId, next)) say('칭호를 저장하지 못했어요. 달성한 과제인지 확인하고 다시 시도해 주세요.');
@@ -1358,7 +1372,7 @@ export default function OfficeView() {
     {habitat && currentUser && <Suspense fallback={<section className="office-view" role="status">수족관 여는 중…</section>}>
       <Habitat key={tankChoice.key} userId={userId} name={userName} preview={tankPreview}
         together={tankTeam} onTeamChange={selectTank} lights={lights} onExit={exitAquarium}
-        onMotion={(slot) => activeStage?.playMotion(slot) ?? null} />
+        onMotion={(slot) => activeStage?.playMotion(slot) ?? null} onFace={(n) => activeStage?.playFace(n) ?? null} />
     </Suspense>}
     </>
   );

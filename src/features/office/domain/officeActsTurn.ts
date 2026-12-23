@@ -5,7 +5,7 @@
  * 일을 시작하거나 미루거나 끝낼 길이 없다. 그린 것이 짧으면 다음 차례로 돌아가고, 길면 일이 끝날 때 잘린다.
  *
  * 차례(위가 이긴다). 그리지 않은 것은 건너뛰고 다음을 본다 — 다만 '여기까지'인 줄은 그리지 않았어도 거기서 멈춘다(지금 그림 그대로).
- * 그렸는지는 **지금 화면에 보이는 방향**으로 본다: 앞만 그린 걷기로 옆을 걸으면 선 채 미끄러지지 않고 원래의 걷는 그림이 나온다.
+ * 그렸는지는 **지금 화면에 보이는 방향**으로 본다(표정 줄 · 쓰는 것 줄은 모든 방향의 것이다 — 줄만 있으면 몸은 원래 그림 그대로다): 앞만 그린 걷기로 옆을 걸으면 선 채 미끄러지지 않고 원래의 걷는 그림이 나온다.
  *   1 그대로 두는 장면(keep)                                              여기까지
  *   2 들려 있기 · 날아가기(여기까지), 들기
  *   3 러닝머신(없으면 달리기 → 걷기) · 벤치프레스                             여기까지
@@ -77,7 +77,7 @@ export class OfficeActsTurn {
   /** 이 장에 돌 것. null 이면 걷는 그림 · 서 있는 그림 그대로다. dir: 지금 화면에 보이는 방향. */
   step(doing: OfficeDoing, dir: OfficeFacing, animation: OfficeAnimationStore, now: number, reduce: boolean): OfficeActRun | null {
     const { slots } = animation.getState(), { was } = this, { seated, smoking } = doing;
-    const has = (clip: number) => !!slots[clip]?.enabled && animation.drawn(clip, dir);
+    const has = (clip: number) => !!slots[clip]?.enabled && animation.made(clip, dir);
     const start = (clip: number, more: Partial<OfficeActRun> = {}): OfficeActRun => ({ clip, once: false, auto: false, shared: false, rate: 1, start: now, slot: slots[clip], ...more });
     const over = (run: OfficeActRun) => officeTicks(now - run.start) >= run.slot.length;
     // 고쳤거나 다른 옷의 동작으로 바뀌었다.

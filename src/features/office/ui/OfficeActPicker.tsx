@@ -16,7 +16,7 @@ type Dot = 'on' | 'off' | undefined;
 
 export function OfficeActPicker({ slot, slots, onOpen }: { slot: number; slots: readonly OfficeAnimationSlot[]; onOpen(index: number): void }) {
   const { act } = OFFICE_CLIPS[slot], group = OFFICE_ACT_GROUPS.find((one) => one.acts.some((info) => info.act === act))!, parts = officePartsOf(act);
-  const dot = (indexes: readonly number[]): Dot => (!indexes.some((index) => anim.drawn(index)) ? undefined : slots[indexes[0]].enabled ? 'on' : 'off');
+  const dot = (indexes: readonly number[]): Dot => (!indexes.some((index) => anim.made(index)) ? undefined : slots[indexes[0]].enabled ? 'on' : 'off');
   const dots = new Map(OFFICE_ACT_GROUPS.flatMap(({ acts }) => acts.map((one) => [one.act, dot(officeClipsOf(one.act))] as const)));
   const groupDot = (acts: readonly { act: OfficeActId }[]): Dot => (['on', 'off'] as const).find((want) => acts.some((one) => dots.get(one.act) === want));
   seen.set(group.name, act);

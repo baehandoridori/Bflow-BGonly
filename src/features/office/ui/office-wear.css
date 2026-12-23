@@ -1,0 +1,63 @@
+/* 내 캐릭터의 표정과 쓰는 것(ui/OfficeWearTab.tsx · ui/OfficeWearBoard.tsx)과, 동작 탭의 표정 줄 · 쓰는 것 줄(ui/OfficeWearRows.tsx). 색은 토큰만 쓴다. */
+.office-wear { display:grid; grid-template-columns:minmax(0, 1fr); gap:10px; outline:none; }
+.office-wear p { margin:0; }
+.office-wear .office-deco-step { padding:5px 4px; white-space:nowrap; }
+.office-wear .office-deco-step small { margin-left:3px; font-size:10px; opacity:0.75; font-variant-numeric:tabular-nums; }
+.office-wear .office-deco-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
+.office-wear button:hover:not([aria-disabled="true"]) { box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
+.office-wear [data-dot]::before {
+  content:''; display:inline-block; box-sizing:border-box; width:6px; height:6px; margin-right:4px; border-radius:50%;
+  border:1px solid rgb(var(--color-accent-sub)); vertical-align:middle;
+}
+.office-wear [data-dot="on"]::before { background:rgb(var(--color-accent-sub)); }
+
+/* 고르는 칸: 머리만 보이는 작은 그림 · 이름 · 사무실에서 누를 키. */
+.office-wear-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(72px, 1fr)); gap:6px; }
+.office-wear-card {
+  display:grid; justify-items:center; align-content:start; gap:3px; min-width:0; padding:7px 4px 6px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:11px; line-height:1.3; cursor:pointer;
+}
+.office-wear-card[aria-pressed="true"] { border-color:rgb(var(--color-accent)); background:rgb(var(--color-accent) / 0.18); }
+.office-wear-card[aria-disabled="true"] { opacity:0.45; cursor:default; }
+.office-wear-card:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
+.office-wear-card canvas { display:block; max-width:100%; image-rendering:pixelated; }
+.office-wear-card b { max-width:100%; overflow:hidden; font-weight:600; white-space:nowrap; text-overflow:ellipsis; }
+.office-wear-card kbd {
+  padding:0 3px; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; color:rgb(var(--color-text-secondary)); font-family:inherit; font-size:10px; line-height:1.4;
+}
+.office-wear-new { border-style:dashed; color:rgb(var(--color-text-secondary)); }
+.office-wear-new > span { display:grid; place-items:center; width:48px; height:48px; }
+
+.office-wear-item { display:flex; align-items:center; gap:6px; }
+.office-wear-item > .office-deco-text { flex:1; min-width:0; }
+.office-wear-aim { display:flex; flex-wrap:wrap; gap:8px; }
+.office-wear-aim > .office-deco-steps { flex:1 1 140px; }
+.office-wear-aim > .office-deco-steps:first-child { flex:2 1 220px; }
+.office-wear-more { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.office-wear-more > .office-deco-steps { width:130px; margin-left:auto; }
+.office-wear-frame { justify-self:center; }
+.office-wear-frame .office-px-board[data-grab] { cursor:grab; }
+.office-wear-frame .office-px-board[data-grab]:active { cursor:grabbing; }
+.office-wear-frame .office-px-board:focus-visible { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-wear-tint { opacity:0.55; }
+
+/* 동작 탭: 시간 줄과 같은 폭의 띠 두 줄(칸이 위의 시간 줄과 맞는다). */
+.office-wear-rows { display:grid; grid-template-columns:minmax(0, 1fr); gap:3px; }
+.office-wear-strip {
+  position:relative; height:17px; overflow:hidden; border:1px solid rgb(var(--color-bg-border)); border-radius:4px; background:rgb(var(--color-bg-card));
+  font-size:10px; line-height:15px; user-select:none; touch-action:none; cursor:ew-resize;
+}
+.office-wear-strip > span {
+  position:absolute; top:0; bottom:0; box-sizing:border-box; padding-left:4px; overflow:hidden; border-left:2px solid rgb(var(--color-accent-sub));
+  background:rgb(var(--color-accent) / 0.2); color:rgb(var(--color-text-primary)); white-space:nowrap; text-overflow:clip;
+}
+/* 줄의 이름은 오른쪽 끝에 떠 있다(짧은 동작에서 잘리지 않고, 지금 칸의 표시와 겹치지 않는다). */
+.office-wear-strip > b { position:absolute; top:0; bottom:0; right:0; padding:0 5px; background:rgb(var(--color-bg-card)); color:rgb(var(--color-text-secondary)); font-weight:500; pointer-events:none; }
+.office-wear-strip > i { position:absolute; top:0; bottom:0; width:calc(100% / 48); background:rgb(var(--color-accent) / 0.45); pointer-events:none; }
+.office-wear-picks { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:4px 10px; margin-top:3px; }
+.office-wear-picks label { display:flex; align-items:center; gap:6px; min-width:0; color:rgb(var(--color-text-secondary)); font-size:11px; white-space:nowrap; }
+.office-wear-picks .office-deco-select { flex:1; min-width:0; padding:3px 4px; font-size:11px; }
+.office-wear-head > span { flex:1; min-width:0; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-wear-head > span[data-lost] { color:rgb(var(--color-length-down)); }
+/* 머리를 못 찾은 키(ui/OfficeTimeline.tsx): 키의 점이 이 색이다. */
+.office-anim-frames [data-lost][data-kind="key"]::after { border-color:rgb(var(--color-length-down)); background:rgb(var(--color-length-down)); }

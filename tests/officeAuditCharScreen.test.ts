@@ -8,7 +8,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 const ui = (name: string) => read(`src/features/office/ui/${name}`);
 /** 주석을 뺀 글(화면에 나오는 것만 — 무엇이라고 설명하는 말은 빼고). */
 const code = (text: string) => text.replace(/\{\/\*[\s\S]*?\*\/\}/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-const FILES = ['OfficeCharPanel.tsx', 'OfficeAnimator.tsx', 'OfficeEyes.tsx', 'OfficeWardrobe.tsx', 'OfficePixelPane.tsx'] as const;
+const FILES = ['OfficeCharPanel.tsx', 'OfficeAnimator.tsx', 'OfficeWearTab.tsx', 'OfficeWearRows.tsx', 'OfficeWearBoard.tsx', 'OfficeEyes.tsx', 'OfficeWardrobe.tsx', 'OfficePixelPane.tsx'] as const;
 
 test('char-01 · cross-01: no save button of its own in any tab — one line in one place says it saves by itself, and 다시 저장 only after a failed write', () => {
   const animator = code(ui('OfficeAnimator.tsx')), eyes = code(ui('OfficeEyes.tsx')), panel = code(ui('OfficeCharPanel.tsx'));
@@ -25,11 +25,11 @@ test('char-01 · cross-01: no save button of its own in any tab — one line in 
   assert.equal(panel.split('<div className="office-deco-note office-char-fail" role="alert">').length - 1, 2);
   assert.match(ui('office-wardrobe.css'), /\.office-char-fail \{ display:flex; flex-direction:column;/);
   // a failed write is shown in every tab; a failed read only in its own tab
-  assert.match(panel, /\{motion && \(motionWrite \|\| tab === 'animate'\) && \(/);
+  assert.match(panel, /\{motion && \(motionWrite \|\| tab === 'animate' \|\| tab === 'wear'\) && \(/);
   assert.match(panel, /\{eyes\.error && \(eyesWrite \|\| tab === 'eyes'\) && \(/);
   // the line, the same shape for the three tabs
   assert.match(panel, /if \(tab === 'draw'\) return `내 캐릭터는 한 획을 그릴 때마다 이 PC에 저장됩니다\. /);
-  assert.match(panel, /const what = tab === 'animate' \? '동작은' : '시선은';\n\s*return `\$\{what\} 고칠 때마다 이 PC에 저장됩니다\./);
+  assert.match(panel, /const what = tab === 'animate' \? '동작은' : tab === 'wear' \? '표정과 모자는' : '시선은';\n\s*return `\$\{what\} 고칠 때마다 이 PC에 저장됩니다\./);
 });
 
 test('char-07 · char-14 · cross-04 · cross-10 · cross-12 · store-01: the words of the table — 이 PC, 동작, 지우기, 처음으로, 비우기, 바꾸기, 그만두기', () => {
@@ -124,7 +124,7 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   // what to do about it is one button under the wardrobe, gone once the change of clothes is undone or something is drawn
   assert.match(panel, /\{bare && plain && \(\n\s*<div className="office-acts-note office-char-bare" role="status">/);
   // char-03: undoing or redoing the change of clothes in the drawing takes the motions along (so '되돌리기로 취소할 수 있어요' is true of both)
-  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*\},/);
+  assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*pins\.drawing\(\(\) => art\.touchAvatar\(save\)\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*if \(save\) pins\.edited\(art\.getState\(\)\.avatar\);\n\s*\},/);
   assert.equal((wardrobe + panel).split('OFFICE_OUTFIT_MARK);').length - 1, 2, 'the two changes of clothes carry the mark (the trace does not)');
   assert.doesNotMatch(pane, /OFFICE_OUTFIT_MARK/);
 });
@@ -140,7 +140,7 @@ test('char-06 · key-04-char: the motion tab says the key of each motion (Ctrl+1
   assert.doesNotMatch(animator, /으로 써요/);
   // the line under the stage can follow the tab (an optional callback: the screen that opens the panel decides what to say)
   const panel = code(ui('OfficeCharPanel.tsx'));
-  assert.match(panel, /export type OfficeCharTab = 'draw' \| 'animate' \| 'eyes';/);
+  assert.match(panel, /export type OfficeCharTab = 'draw' \| 'animate' \| 'wear' \| 'eyes';/);
   assert.match(panel, /onTab\?: \(tab: OfficeCharTab\) => void;/);
   assert.match(panel, /const pick = \(next: CharTab, bringing = false\) => \{ setTab\(next\); setStuck\(null\); setBare\(false\); setBring\(bringing\); onTab\?\.\(next\); \};/);
 });
@@ -219,7 +219,7 @@ test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-s
   // the motion board is sized by the panel and, on a low office screen, kept small enough to see the time row with it —
   // by the height of the office screen the panel measures (not the window's)
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const size = officeAnimationBoard\(useBoardRoom\(host, roomy\), viewHeight, roomy\);/);
+  assert.match(animator, /const size = officeAnimationBoard\(room, dress && viewHeight > ROWS_HEIGHT \? viewHeight - ROWS_HEIGHT : viewHeight, roomy\);/);
   assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0, bring = false \}: \{ art: OfficeArtStore; viewHeight\?: number; bring\?: boolean \}\)/);
   assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} bring=\{bring\} \/>/);
   assert.match(ui('OfficePanelSize.tsx'), /return \{ width, wide, canWiden, dragging: dragWidth !== null, fit, viewHeight, style, className, toggle, gripRef, grip \};/);
@@ -236,10 +236,10 @@ test('cross-07 · char-06: the office remembers the character panel\'s size like
   assert.match(view, /void saveOfficePanelSize\(\{ load: loadPreferences, save: savePreferences \}, 'char', next, prefsExisted\.current\)/);
   assert.match(view, /<OfficeCharPanel [^\n]*size=\{charSize\} onSize=\{changeCharSize\} onTab=\{setCharTab\}/);
   // the hint: one line per tab, back to the drawing tab whenever the panel closes (it opens there too)
-  assert.match(view, /const CHAR_HINTS: Readonly<Record<OfficeCharTab, string>> = \{\n\s*draw: '[^']+',\n\s*animate: '[^']*Ctrl\+1~4[^']*',\n\s*eyes: "'마우스 시선 사용'[^"]*",\n\};/);
+  assert.match(view, /const CHAR_HINTS: Readonly<Record<OfficeCharTab, string>> = \{\n\s*draw: '[^']+',\n\s*animate: '[^']*Ctrl\+1~4[^']*',\n\s*wear: '[^']*Alt\+숫자[^']*',\n\s*eyes: "'마우스 시선 사용'[^"]*",\n\};/);
   assert.match(view, /useEffect\(\(\) => \{ if \(!charOpen\) setCharTab\('draw'\); \}, \[charOpen\]\);/);
   assert.match(view, /\{notice \|\| \(charOpen \? CHAR_HINTS\[charTab\] : deskOpen/);
-  for (const hint of view.match(/^\s+(?:draw|animate|eyes): ['"](.+)['"],$/gm) ?? []) assert.ok(hint.trim().length <= 62, hint);
+  for (const hint of view.match(/^\s+(?:draw|animate|wear|eyes): ['"](.+)['"],$/gm) ?? []) assert.ok(hint.trim().length <= 62, hint);
   // the check box the eye hint names is the one on the tab
   assert.match(ui('OfficeEyes.tsx'), />마우스 시선 사용<\/label>/);
 });

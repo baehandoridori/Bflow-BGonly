@@ -10,7 +10,8 @@ export type OfficeActId = 'stand' | 'habit' | 'act1' | 'act2' | 'act3' | 'act4'
   | 'sit' | 'seatHabit' | 'seat1' | 'seat2' | 'seat3' | 'seat4'
   | 'walk' | 'run' | 'jump'
   | 'hi' | 'five' | 'hand' | 'carry' | 'carried' | 'throw' | 'flung'
-  | 'fart' | 'lighter' | 'smoke' | 'treadmill' | 'bench';
+  | 'fart' | 'lighter' | 'smoke' | 'treadmill' | 'bench'
+  | 'wear';
 /** loop: 그 상태인 동안 되풀이 · once: 한 번 · start/end: 그 상태로 들어가고 나올 때 한 번. */
 export type OfficeClipPart = 'loop' | 'once' | 'start' | 'end';
 /** 예시의 종류(domain/officeAnimation.ts 의 motion): 0 숨쉬기 · 1 점프 · 2 좌우 흔들기 · 3 인사 · 4 한 바퀴 돌기 · 5 걷기. */
@@ -60,11 +61,13 @@ export const OFFICE_CLIPS: readonly OfficeClip[] = [
   clip('smoke', 'end', false, 8),
   clip('treadmill', 'loop', false, 8),
   clip('bench', 'loop', false, 12),
+  // ─── v1.191.0 부터 ───
+  clip('wear', 'once', false, 8),
 ];
 /** 자주 부르는 칸 줄의 번호. 서서 하는 동작 n 은 n, 앉아서 하는 동작 n 은 SEAT + n. */
 export const OFFICE_CLIP = {
   STAND: 0, SIT: 5, SIT_START: 6, SIT_END: 7, SEAT: 7, HABIT: 12, SEAT_HABIT: 13, WALK: 14, RUN: 15, JUMP: 16, HI: 17, FIVE: 18, HAND: 19,
-  CARRY: 20, CARRIED: 21, THROW: 22, FLUNG: 23, FART: 24, LIGHTER: 25, SMOKE: 26, SMOKE_START: 27, SMOKE_END: 28, TREADMILL: 29, BENCH: 30,
+  CARRY: 20, CARRIED: 21, THROW: 22, FLUNG: 23, FART: 24, LIGHTER: 25, SMOKE: 26, SMOKE_START: 27, SMOKE_END: 28, TREADMILL: 29, BENCH: 30, WEAR: 31,
 } as const;
 /** 옛 앱이 아는 칸 줄의 수(0~4). */
 export const OFFICE_OLD_CLIPS = 5;
@@ -76,9 +79,9 @@ export const officeClipsOf = (act: OfficeActId): number[] => OFFICE_CLIPS.flatMa
 /** 그 행동에서 되풀이되거나 한 번 하는 칸 줄(토막이 여럿이면 가운데). */
 export const officeMainClip = (act: OfficeActId): number => OFFICE_CLIPS.findIndex((one) => one.act === act && (one.part === 'loop' || one.part === 'once'));
 
-/** 방금 한 일: 동작 1~4 를 눌렀다 · 인사했다 · 하이파이브했다 · 던졌다 · 방구를 뀌었다 · 라이터를 켰다. */
-export type OfficeOnce = 1 | 2 | 3 | 4 | 'hi' | 'five' | 'throw' | 'fart' | 'lighter';
-const ONCE = { hi: OFFICE_CLIP.HI, five: OFFICE_CLIP.FIVE, throw: OFFICE_CLIP.THROW, fart: OFFICE_CLIP.FART, lighter: OFFICE_CLIP.LIGHTER } as const;
+/** 방금 한 일: 동작 1~4 를 눌렀다 · 인사했다 · 하이파이브했다 · 던졌다 · 방구를 뀌었다 · 라이터를 켰다 · 모자를 쓰거나 벗었다. */
+export type OfficeOnce = 1 | 2 | 3 | 4 | 'hi' | 'five' | 'throw' | 'fart' | 'lighter' | 'wear';
+const ONCE = { hi: OFFICE_CLIP.HI, five: OFFICE_CLIP.FIVE, throw: OFFICE_CLIP.THROW, fart: OFFICE_CLIP.FART, lighter: OFFICE_CLIP.LIGHTER, wear: OFFICE_CLIP.WEAR } as const;
 /** 방금 한 일의 칸 줄. 동작 1~4 는 앉아 있으면 앉아서 하는 동작이다. */
 export const officeOnceClip = (once: OfficeOnce, seated: boolean): number => (typeof once === 'number' ? (seated ? OFFICE_CLIP.SEAT + once : once) : ONCE[once]);
 /** 동작 n(1~4)을 누르면 도는 칸 줄. */
@@ -135,6 +138,7 @@ export const OFFICE_ACT_GROUPS: ReadonlyArray<{ name: string; acts: readonly Off
     acts: [
       { act: 'fart', name: '방구', when: '사무실에서', key: 'G' },
       { act: 'lighter', name: '라이터', when: '사무실에서', key: 'L' },
+      { act: 'wear', name: '쓰고 벗기', when: '사무실에서', key: 'H' },
       { act: 'smoke', name: '담배', when: '서서 피우는 동안 나와요', key: 'C' },
       { act: 'treadmill', name: '러닝머신', when: '러닝머신 위에서 나와요. 없으면 달리기 · 걷기로 해요' },
       { act: 'bench', name: '벤치프레스', when: '벤치프레스에 누워 있을 때 나와요', lying: true },
@@ -170,6 +174,7 @@ export function officeClipBegins(index: number): string {
   if (act === 'hi') return at('인사한');
   if (act === 'five') return at('손뼉이 마주친');
   if (act === 'throw') return at('손에서 놓은');
+  if (act === 'wear') return at('쓰거나 벗은');
   return at('키를 누른');
 }
 export const OFFICE_SAMPLE_NAMES: Readonly<Record<OfficeSample, string>> = { 0: '숨쉬기', 1: '점프', 2: '좌우 흔들기', 3: '인사', 4: '한 바퀴 돌기', 5: '걷기' };

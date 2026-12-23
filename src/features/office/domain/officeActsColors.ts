@@ -9,7 +9,7 @@
  */
 import { createOfficePixels, officeHexToRgb } from './officePixels.ts';
 import type { OfficePixels } from './officePixels.ts';
-import type { OfficeAnimationSlot, OfficeAnimationTrack } from './officeAnimation.ts';
+import type { OfficeAnimationSlot, OfficeAnimationTrack, OfficeKeyPixels } from './officeAnimation.ts';
 import { OFFICE_FACINGS } from './officeSprite.ts';
 import type { OfficeArt } from './officeSprite.ts';
 
@@ -115,7 +115,12 @@ export function officeSlotPictures(slots: Iterable<OfficeAnimationSlot>): Set<Of
 /** 칸 줄들의 색을 바꾼다. 같은 그림을 여러 칸에서 쓰면 바꾼 뒤에도 같은 그림이다(적을 때 한 번만 적힌다). */
 export function recolorOfficeSlots(slots: readonly OfficeAnimationSlot[], plan: ReadonlyMap<string, string>): OfficeAnimationSlot[] {
   const done = new Map<OfficePixels, OfficePixels>();
-  for (const pixels of officeSlotPictures(slots)) done.set(pixels, recolorOfficePixels(pixels, plan));
+  for (const pixels of officeSlotPictures(slots) as Set<OfficeKeyPixels>) {
+    const next: OfficeKeyPixels = recolorOfficePixels(pixels, plan);
+    // 손으로 맞춘 머리의 자리는 색과 상관없다.
+    if (next !== pixels && pixels.head !== undefined) next.head = pixels.head;
+    done.set(pixels, next);
+  }
   return slots.map((slot) => {
     const tracks = {} as OfficeAnimationSlot['tracks'];
     let moved = false;
