@@ -27,7 +27,7 @@ const ACTS: Readonly<Record<CatFeeling, readonly Act[]>> = {
   sleepy: [['curl', 1, 7], ['yawn', 1, 1.8], ['loaf', 1, 3]],
   excited: [['chase', 1, 3.2], ['sit', 1, 2.6], ['wiggle', 0, 1.6]],
   aloof: [['groom', 1, 4], ['sit', 3, 4.5]],
-  relaxed: [['loaf', 1, 5], ['belly', 7, 4.5], ['sit', 1, 3]],
+  relaxed: [['loaf', 1, 5], ['belly', 1, 4.5], ['sit', 1, 3]],
 };
 /** 칸의 너비는 도트 74점이고, 발은 칸의 바닥에서 7점 위에 선다. */
 const WIDE = 74, FLOOR = 7;
@@ -36,7 +36,9 @@ export function paintCatMood(canvas: HTMLCanvasElement, seconds: number, feeling
   const acts = ACTS[feeling], dot = Math.max(1, Math.round(canvas.width / WIDE));
   let at = seconds % acts.reduce((sum, [, , long]) => sum + long, 0), [move, dir] = acts[0];
   for (const [next, side, long] of acts) { [move, dir] = [next, side]; if (at < long) break; at -= long; }
-  stamp(canvas, drawCat(move, Math.floor(at * 11) / 11, dir, {}, null, move === 'chase' ? CAT_CHASE_VIEW : undefined), (canvas.width >> 1) - CAT_SIZE.ox * dot, canvas.height - (FLOOR + CAT_SIZE.oy) * dot, dot);
+  // 배를 보이고 누우면 꼬리와 머리가 발 자리보다 길게 나간다.
+  const lying = move === 'belly';
+  stamp(canvas, drawCat(move, Math.floor(at * 11) / 11, dir, {}, null, move === 'chase' ? CAT_CHASE_VIEW : undefined), (canvas.width >> 1) - (CAT_SIZE.ox - (lying ? 5 : 0)) * dot, canvas.height - (FLOOR + CAT_SIZE.oy + (lying ? 3 : 0)) * dot, dot);
 }
 
 /** 그 사람이 그린 캐릭터의 앞모습에서 얼굴만. 안 그렸으면 계정마다 정해진 기본 캐릭터다(사무실에서 보이는 모습과 같다). */

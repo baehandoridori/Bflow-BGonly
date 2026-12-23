@@ -8,6 +8,8 @@
  * 여기의 셈을 바꾸면 catOften.ts 의 CAT_RULES 를 하나 올린다.
  */
 import type { OfficeCatTune } from '../../../shared/officeCat.ts';
+import { OFFICE_RAIL_HEIGHT } from '../domain/officeWallSkins.ts';
+import { OFFICE_WALL_THICKNESS } from '../domain/officeWalls.ts';
 import { catClamp, catCount, catDice, catDraw, catFar, catSeed } from './catDice.ts';
 import type { CatDice } from './catDice.ts';
 import type { CatDir, CatLand, CatPoint, CatSpot, CatSpotKind } from './catLand.ts';
@@ -250,7 +252,7 @@ function birdOver(route: CatRoute, dice: CatDice, land: CatLand): void {
   if (!spot) return;
   const flat = spot.dir === 0 || spot.dir === 4, side = dice() < 0.5 ? -1 : 1, rail = railLine(land, spot);
   const perch: CatPoint = flat ? { x: spot.x + side * between(dice, 1.2, 1.7), z: rail } : { x: rail, z: spot.z + side * between(dice, 1.2, 1.7) };
-  const bird = { t0: route.t + 1400, x: perch.x, z: perch.z, y: 0.9, r: Math.floor(dice() * 0x7fffffff) }, back = spot.dir, toward = (flat ? (side > 0 ? 2 : 6) : side > 0 ? 0 : 4) as CatDir;
+  const bird = { t0: route.t + 1400, x: perch.x, z: perch.z, y: OFFICE_RAIL_HEIGHT, r: Math.floor(dice() * 0x7fffffff) }, back = spot.dir, toward = (flat ? (side > 0 ? 2 : 6) : side > 0 ? 0 : 4) as CatDir;
   const near = { x: catClamp(perch.x, spot.x - 1.05, spot.x + 1.05), z: catClamp(perch.z, spot.z - 1.05, spot.z + 1.05) }, land2 = land.clear(near.x, near.z) ? near : { x: spot.x, z: spot.z };
   route.act('gaze', 1600, { bird, look: bird.r }).act('gaze', 1100, { bird, dir: back, opts: { up: 0.24, side: side * -0.6, eyes: { open: 1, pupil: 1.06 } } });
   route.act('wiggle', 2020, { bird, dir: toward, say: '까까깍' }).leap({ ...land2, y: 0 }, 330, 0.5, 'leap', { bird });
@@ -258,12 +260,12 @@ function birdOver(route: CatRoute, dice: CatDice, land: CatLand): void {
   if (land2 === near) route.along({ points: [near, { x: spot.x, z: spot.z }], at: [0, catFar(near.x, near.z, spot.x, spot.z)], far: catFar(near.x, near.z, spot.x, spot.z) }, 'walk', catFar(near.x, near.z, spot.x, spot.z) / 1.6 * 1000);
   route.spot = spot; route.dir = back;
 }
-/** 그 자리에서 보는 쪽의 난간이 선 줄. */
+/** 그 자리에서 보는 쪽의 난간이 선 줄(바깥벽이라 방의 끝에서 두께의 절반만큼 밖이다). */
 function railLine(land: CatLand, spot: CatSpot): number {
   const [dx, dz] = ([[0, 1], [0, 0], [1, 0], [0, 0], [0, -1], [0, 0], [-1, 0], [0, 0]] as const)[spot.dir];
   let cx = Math.floor(spot.x), cz = Math.floor(spot.z);
   for (let i = 0; i < 4 && land.space(cx + dx + 0.5, cz + dz + 0.5) === spot.space; i++) { cx += dx; cz += dz; }
-  return dx ? cx + (dx > 0 ? 1 : 0) : cz + (dz > 0 ? 1 : 0);
+  return (dx ? cx + (dx > 0 ? 1 : 0) : cz + (dz > 0 ? 1 : 0)) + (dx + dz) * OFFICE_WALL_THICKNESS / 2;
 }
 
 /** 비 오는 날의 창가: 빗방울을 세다가 존다. */
