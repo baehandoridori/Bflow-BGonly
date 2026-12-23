@@ -20,7 +20,7 @@ export const CRAZY_TPS = 60;
 export const cellOf = (x: number, z: number): number => x + z * CRAZY_W;
 export const inCrazy = (x: number, z: number): boolean => x >= 0 && z >= 0 && x < CRAZY_W && z < CRAZY_H;
 /**
- * 두 자리 사이 거리의 제곱. 규칙에서는 거듭제곱(별표 둘)이나 Math.pow 를 쓰지 않는다 — 엔진마다 끝자리가 다를 수 있는 셈이라, PC 마다 똑같은 판을
+ * 두 자리 사이 거리의 제곱. 규칙에서는 거듭제곱을 쓰지 않는다 — 엔진마다 끝자리가 다를 수 있는 셈이라, PC 마다 똑같은 판을
  * 돌려야 하는 인터넷 판(online/)이 갈릴 수 있다. 곱하기는 어디에서나 같다.
  */
 export const farOf = (dx: number, dz: number): number => dx * dx + dz * dz;
