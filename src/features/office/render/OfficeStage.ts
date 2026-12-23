@@ -5347,7 +5347,7 @@ export class OfficeStage {
       shows: (x, z) => scene.spaceShows(x, z), doorsBy: (at) => scene.doorsBy(at),
       self: () => {
         const { seatId } = this, id = seatId?.split('#')[0], kind = id && this.deco.getState().deco.layout.props.find((prop) => prop.id === id)?.kind;
-        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, ready: this.catReady() };
+        return { x: walker.x, z: walker.z, seat: seatId, lap: kind === 'sofa' || kind === 'sofa2' || kind === 'armchair' || kind === 'bench', gym: !!this.lab?.occupied, plays: this.plays, ready: this.catReady() };
       },
       others: () => this.people?.spots() ?? [], gym: (id) => !!this.lab?.using(id), alarm: () => !!this.lab?.alarm,
       owner: (u) => u === OFFICE_OWNER_USER_ID, slow: () => this.livePace !== 'normal',
@@ -5370,6 +5370,7 @@ export class OfficeStage {
       tank: (id) => this.deco.getState().deco.layout.props.find((prop) => prop.id === id) ?? null,
       swimmer: (n) => this.tankGlass?.swimmer(n) ?? null,
       reduce: () => this.reduce, calm: () => this.pace.maxFps !== undefined || this.open !== null, free: () => this.catFree(),
+      onScreen: () => this.catShows() && !this.clubActive,
       far: (at) => (officeSameRoom(this.grid, walker, at) ? Math.hypot(at.x - walker.x, at.z - walker.z) : Infinity),
       facing: (at) => { const dx = at.x - walker.x, dz = at.z - walker.z, far = Math.hypot(dx, dz), ahead = OFFICE_FACING_STEP[walker.dir]; return far < 0.45 || (dx * ahead.x + dz * ahead.z) / far >= 0.5; },
       face: (at) => { if (!this.seatId && !officeWalkerBusy(walker) && Math.hypot(at.x - walker.x, at.z - walker.z) > 0.1) { walker.dir = officeFacingFrom(at.x - walker.x, at.z - walker.z); this.wake(); } },

@@ -10,9 +10,12 @@ import type { CatCry, CatStep } from '../catPlan.ts';
 import { CAT_VOICE_RATE, catVoice } from './catVoice.ts';
 import type { CatThroat, CatVoice } from './catVoice.ts';
 
-/** 고른 목소리(한솔이 들어 보고 정한다). null · false 는 넣지 않은 소리이고, throat 은 울음의 높이와 걸걸함, loud 는 전체 크기(0~1)다. */
+/**
+ * 고른 목소리. 한솔이 들어 보고 정했다(2026-12-24 — 여린 냐앙 · 프르릉? · 느긋한 골골, 아주 낮게, 자판 소리는 뺀다). null · false 는 넣지 않은 소리이고,
+ * throat 은 울음의 높이와 걸걸함, loud 는 전체 크기(0~1)다.
+ */
 export const CAT_PICKED: Readonly<Record<CatCry | 'purr', CatVoice | null> & { keys: boolean; rustle: boolean; throat: CatThroat; loud: number }> = {
-  meow: 'meowSly', ask: 'askRoll', purr: 'purrSoft', hiss: 'hiss', keys: true, rustle: true, throat: { high: 1, rough: 0 }, loud: 0.5,
+  meow: 'meowThin', ask: 'askRoll', purr: 'purrSoft', hiss: 'hiss', keys: false, rustle: true, throat: { high: 0.84, rough: 0 }, loud: 0.5,
 };
 
 /** 낼 소리 하나: 무엇이 언제(고양이의 시계, ms) 어디에서 나나. */
@@ -22,13 +25,13 @@ export interface CatCue { key: string; at: number; from: CatPoint; voice: CatVoi
 const MASH = 1_000, LAND = 40;
 
 /** 그 줄에서 나는 소리들. */
-export function catCuesOf(step: CatStep): CatCue[] {
+export function catCuesOf(step: CatStep, picked = CAT_PICKED): CatCue[] {
   const { t0, t1, move, voice, type, to, spot } = step, from = { x: step.x, z: step.z }, name = `${Math.round(t0)}|${move}`, cues: CatCue[] = [];
-  voice?.forEach(([cry, late], i) => { const one = CAT_PICKED[cry]; if (one) cues.push({ key: `${name}|${i}`, at: t0 + late, from, voice: one, gain: 1, rate: 1 }); });
+  voice?.forEach(([cry, late], i) => { const one = picked[cry]; if (one) cues.push({ key: `${name}|${i}`, at: t0 + late, from, voice: one, gain: 1, rate: 1 }); });
   // 깔고 누운 자판은 글자가 쳐지는 동안 운다.
-  if (type !== undefined && CAT_PICKED.keys) for (let i = 0, long = catTypingLong(type); long - i * MASH > MASH / 2; i++) cues.push({ key: `${name}|k${i}`, at: t0 + i * MASH, from, voice: 'keys', gain: 1 - i * 0.1, rate: 1 - (i % 2) * 0.04 });
+  if (type !== undefined && picked.keys) for (let i = 0, long = catTypingLong(type); long - i * MASH > MASH / 2; i++) cues.push({ key: `${name}|k${i}`, at: t0 + i * MASH, from, voice: 'keys', gain: 1 - i * 0.1, rate: 1 - (i % 2) * 0.04 });
   // 상자로 뛰어들 때는 닿으면서, 나올 때는 떠나면서.
-  if (move === 'leap' && spot?.kind === 'box' && to && CAT_PICKED.rustle) cues.push({ key: `${name}|r`, at: to.y > step.y ? t1 - LAND : t0, from: to, voice: 'rustle', gain: to.y > step.y ? 1 : 0.8, rate: to.y > step.y ? 1 : 1.06 });
+  if (move === 'leap' && spot?.kind === 'box' && to && picked.rustle) cues.push({ key: `${name}|r`, at: to.y > step.y ? t1 - LAND : t0, from: to, voice: 'rustle', gain: to.y > step.y ? 1 : 0.8, rate: to.y > step.y ? 1 : 1.06 });
   return cues;
 }
 

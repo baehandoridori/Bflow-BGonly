@@ -13,7 +13,7 @@ import { catToday } from './catCrate.ts';
 import { catClamp, catDice, catDraw, catFar } from './catDice.ts';
 import { catCrashSteps, catSpotOf } from './catCrash.ts';
 import type { CatCrashDone } from './catCrash.ts';
-import { catBigCount, catDayOf, catSlotOf, catSlotPlan, catSlotStart } from './catDay.ts';
+import { catBigCount, catDayOf, catSlotOf, catSlotPlan, catSlotStart, catSunAt } from './catDay.ts';
 import type { CatBigKind, CatWorld } from './catDay.ts';
 import { catBoxAt } from './catHabits.ts';
 import { CAT_STEP, catBeside, catDirOf, catDirOfFacing, catSpotAt } from './catLand.ts';
@@ -48,14 +48,15 @@ export const catHoldFor = (stage: OfficeCatStage | undefined): number => OFFICE_
 const hearts = (count: number, from = 300): Array<readonly [CatEmoteName, number]> => Array.from({ length: count }, (_, i) => ['heart', from + i * 420] as const);
 const point = (to: readonly [number, number] | undefined): CatPoint | null => (to ? { x: to[0], z: to[1] } : null);
 
-/** 다리를 감고 돈다: 그 사람 둘레를 한 바퀴 돌고 있던 자리로. 막힌 데가 있으면 false. */
+/** 다리를 감고 돈다: 그 사람 둘레를 한 바퀴 돌고 있던 자리로(볕에 누워 있었으면 그 볕으로). 막힌 데가 있으면 false. */
 function aroundLegs(route: CatRoute, who: CatPoint, emotes: Array<readonly [CatEmoteName, number]>, more: Pick<CatStep, 'voice' | 'purr'> = {}): boolean {
   const ring = CAT_STEP.map(([dx, dz]) => ({ x: who.x + dx * 0.52, z: who.z + dz * 0.52 }));
   if (!ring.every((at) => route.land.clear(at.x, at.z))) return false;
   let first = 0;
   ring.forEach((at, i) => { if (catFar(at.x, at.z, route.x, route.z) < catFar(ring[first].x, ring[first].z, route.x, route.z)) first = i; });
-  const home = { x: route.x, z: route.z }, path = catLine(home, ...Array.from({ length: 9 }, (_, i) => ring[(first + i) % 8]), home);
+  const { spot } = route, home = { x: route.x, z: route.z }, path = catLine(home, ...Array.from({ length: 9 }, (_, i) => ring[(first + i) % 8]), home);
   route.along(path, 'walk', path.far / 1.35 * 1000, { emotes, ...more });
+  route.spot = spot;
   return true;
 }
 
@@ -124,7 +125,7 @@ function squat(route: CatRoute, ms: number, r: number): void {
 
 /** 기준점 하나를 푼다. */
 export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
-  const land = catToday(world.land, catDayOf(a.t)), y = a.y ?? 0, spot = catBoxAt(land, a.x, a.z, y) ?? catSpotAt(land, a.x, a.z, y), who = point(a.to) ?? { x: a.x, z: a.z + 1 };
+  const land = catToday(world.land, catDayOf(a.t)), y = a.y ?? 0, spot = catBoxAt(land, a.x, a.z, y) ?? catSunAt(world, a.t, a.x, a.z, y) ?? catSpotAt(land, a.x, a.z, y), who = point(a.to) ?? { x: a.x, z: a.z + 1 };
   const route = new CatRoute(land, a.t, { x: a.x, z: a.z, y, dir: spot?.dir ?? catDirOf(who.x - a.x, who.z - a.z, 0), spot }), stay = (a.w ?? 0) * 1000, stage = a.l ?? 1;
   let tie: CatTie | null = null, crash: CatCrashDone | null = null;
 
@@ -247,7 +248,7 @@ export function catPlayOf(world: CatWorld, a: CatAnchor): CatPlay {
 export function catAfter(world: CatWorld, route: CatRoute, salt: number): CatPlan {
   const n = catDayOf(route.t), k = catSlotOf(route.t), late = catSlotStart(n, k) + CAT_SLOT - route.t < 45000;
   const tail = catSlotPlan(world, n, late ? k + 1 : k, { t: route.t, at: route, salt: catClamp(salt, 1, 0xffffffff) }), own = route.plan();
-  return tail ? { t0: own.t0, t1: tail.t1, steps: [...own.steps, ...tail.steps] } : own;
+  return tail ? { ...tail, t0: own.t0, steps: [...own.steps, ...tail.steps] } : own;
 }
 
 /** 이 시각의 보통 시간표. 자리가 하나도 없는 배치면 null. */

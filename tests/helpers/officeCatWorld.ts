@@ -141,7 +141,7 @@ export class CatNet {
 
   private make(u: string, i: number, land: CatLand): CatPc {
     const { options } = this, pc = {
-      u, on: true, skew: options.exact ? 0 : (this.dice() - 0.5) * 600, self: { x: 9.5 + i * 0.6, z: 8.5, seat: null, sat: 0, lap: false, gym: false, ready: true, active: false, since: 0 },
+      u, on: true, skew: options.exact ? 0 : (this.dice() - 0.5) * 600, self: { x: 9.5 + i * 0.6, z: 8.5, seat: null, sat: 0, lap: false, gym: false, plays: true, ready: true, active: false, since: 0 },
       bond: { stage: (1 + i % 5) as OfficeCatStage, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }, floor: new Map(), falls: [], notes: new Map(), patted: 0, twitched: 0,
     } as unknown as CatPc;
     const things = (id: string): CatDeskThing[] => {

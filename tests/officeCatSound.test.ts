@@ -21,6 +21,8 @@ import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 
 const step = (more: Partial<CatStep> = {}): CatStep => ({ t0: 10_000, t1: 15_000, move: 'gaze', x: 3, z: 4, y: 0, dir: 0, ...more });
+/** 넣을 수 있는 소리를 모두 넣은 고양이(한솔이 뺀 것도 다시 넣을 수 있다). */
+const EVERY = { ...CAT_PICKED, hiss: 'hiss', keys: true, rustle: true } as const;
 const cue = (at: number, more: Partial<CatCue> = {}): CatCue => ({ key: `k${at}`, at, from: { x: 0, z: 0 }, voice: 'meowSly', gain: 1, rate: 1, ...more });
 
 // ─── 짓기 ───
@@ -51,12 +53,15 @@ test('몸짓에서 나는 소리: 울음은 정한 때에, 자판은 글자가 �
   const cry = catCuesOf(step({ voice: [['ask', 160], ['meow', 900]] }));
   assert.deepEqual(cry.map(({ at, voice }) => [at, voice]), [[10_160, CAT_PICKED.ask], [10_900, CAT_PICKED.meow]]);
   assert.deepEqual(cry[0].from, { x: 3, z: 4 });
-  const typed = catCuesOf(step({ move: 'belly', type: 5 }));
+  const typed = catCuesOf(step({ move: 'belly', type: 5 }), EVERY);
   assert.ok(typed.length >= 1 && typed.length <= 4 && typed.every(({ voice }) => voice === 'keys'));
   typed.forEach(({ at }, i) => assert.equal(at, 10_000 + i * 1000));
-  const box = { id: 'box', kind: 'box' } as NonNullable<CatStep['spot']>, into = catCuesOf(step({ move: 'leap', t1: 10_500, spot: box, to: { x: 4, z: 4, y: 0.3 } })), out = catCuesOf(step({ move: 'leap', t1: 10_440, y: 0.3, spot: box, to: { x: 4, z: 5, y: 0 } }));
+  const box = { id: 'box', kind: 'box' } as NonNullable<CatStep['spot']>, into = catCuesOf(step({ move: 'leap', t1: 10_500, spot: box, to: { x: 4, z: 4, y: 0.3 } }), EVERY), out = catCuesOf(step({ move: 'leap', t1: 10_440, y: 0.3, spot: box, to: { x: 4, z: 5, y: 0 } }), EVERY);
   assert.deepEqual([into[0].voice, into[0].at, out[0].at], ['rustle', 10_460, 10_000]); assert.ok(out[0].gain < into[0].gain);
-  assert.deepEqual(catCuesOf(step({ move: 'leap', to: { x: 4, z: 4, y: 0.77 } })), [], '책상에 뛰어오를 때는 조용하다');
+  assert.deepEqual(catCuesOf(step({ move: 'leap', to: { x: 4, z: 4, y: 0.77 } }), EVERY), [], '책상에 뛰어오를 때는 조용하다');
+  // What he took out makes no sound, and what it does stays the same.
+  const without = { ...CAT_PICKED, hiss: null, keys: false, rustle: false };
+  for (const one of [step({ move: 'belly', type: 5 }), step({ move: 'puff', voice: [['hiss', 460]] }), step({ move: 'leap', spot: box, to: { x: 4, z: 4, y: 0.3 } })]) assert.deepEqual(catCuesOf(one, without), []);
 });
 
 test('하루의 소리: 모든 줄에서 저마다 이름이 다르고, 그 줄이 끝나고 1초 안에 시작한다. 밤에는 울지 않는다', () => {
@@ -64,7 +69,7 @@ test('하루의 소리: 모든 줄에서 저마다 이름이 다르고, 그 줄�
   let many = 0;
   for (let n = day; n < day + 4; n++) for (let k = 0; k < 144; k++) {
     const keys = new Set<string>();
-    for (const one of catSlotPlan(world, n, k)?.steps ?? []) for (const { key, at, voice } of catCuesOf(one)) {
+    for (const one of catSlotPlan(world, n, k)?.steps ?? []) for (const { key, at, voice } of catCuesOf(one, EVERY)) {
       assert.equal(keys.has(key), false, key); keys.add(key); many++;
       assert.ok(at >= one.t0 && at < one.t1 + 1000);
       if (k < 48 || k >= 120) assert.fail(`${k / 6}시에 ${voice}`);
@@ -167,6 +172,12 @@ test('골골은 크기를 따라가고, 사무실이 가려지면 바로 잠든�
   assert.equal(log.played.length, 1);
   t.mock.timers.tick(100);
   assert.equal(log.played.length, 2);
+  // Some take most of a second. It answers once, and not at all if that takes any longer.
+  log.deaf = true; choir.say('ask'); t.mock.timers.tick(100); t.mock.timers.tick(100); t.mock.timers.tick(300); log.deaf = false;
+  for (let i = 0; i < 20; i++) t.mock.timers.tick(100);
+  assert.equal(log.played.length, 3);
+  log.deaf = true; choir.say('ask'); for (let i = 0; i < 20; i++) t.mock.timers.tick(100); log.deaf = false; for (let i = 0; i < 20; i++) t.mock.timers.tick(100);
+  assert.equal(log.played.length, 3);
 });
 
 // ─── 스피커 ───
@@ -175,20 +186,22 @@ test('골골은 크기를 따라가고, 사무실이 가려지면 바로 잠든�
 class FakeAudio {
   static made: FakeAudio[] = [];
   static broken = false;
-  state = 'suspended'; currentTime = 0; destination = {}; started: Array<{ at: number; loop: boolean; long: number }> = []; suspends = 0; targets = 0;
+  /** The device takes its time: what was asked is done when the test says so, and the last word counts only once it runs. */
+  static slow = false;
+  state = 'suspended'; currentTime = 0; destination = {}; started: Array<{ at: number; loop: boolean; long: number }> = []; suspends = 0; targets = 0; open: (() => void) | null = null;
   constructor() { if (FakeAudio.broken) throw new Error('no device'); FakeAudio.made.push(this); }
   private value() { return { value: 0, setTargetAtTime: () => { this.targets++; }, cancelScheduledValues: () => undefined }; }
   private node() { const made = { connect: (to: unknown) => to, gain: this.value(), pan: this.value(), playbackRate: this.value(), threshold: this.value(), knee: this.value(), ratio: this.value(), attack: this.value(), release: this.value() }; return made; }
   createGain() { return this.node(); } createDynamicsCompressor() { return this.node(); } createStereoPanner() { return this.node(); }
   createBuffer(_: number, length: number, rate: number) { return { duration: length / rate, copyToChannel: () => undefined }; }
   createBufferSource() { const self = this, one = { ...this.node(), buffer: null as { duration: number } | null, loop: false, start(at?: number) { self.started.push({ at: at ?? self.currentTime, loop: one.loop, long: one.buffer?.duration ?? 0 }); }, stop: () => undefined }; return one; }
-  resume() { this.state = 'running'; return Promise.resolve(); }
-  suspend() { this.suspends++; this.state = 'suspended'; return Promise.resolve(); }
+  resume() { if (FakeAudio.slow) return new Promise<void>((done) => { this.open = () => { this.open = null; if (this.state !== 'closed') this.state = 'running'; done(); }; }); this.state = 'running'; return Promise.resolve(); }
+  suspend() { this.suspends++; if (this.open) return Promise.resolve(); this.state = 'suspended'; return Promise.resolve(); }
   close() { this.state = 'closed'; return Promise.resolve(); }
 }
 function withAudio(t: TestContext, broken = false): typeof FakeAudio {
   const scope = globalThis as { AudioContext?: unknown }, was = scope.AudioContext;
-  FakeAudio.made = []; FakeAudio.broken = broken; scope.AudioContext = FakeAudio;
+  FakeAudio.made = []; FakeAudio.broken = broken; FakeAudio.slow = false; scope.AudioContext = FakeAudio;
   t.after(() => { scope.AudioContext = was; });
   return FakeAudio;
 }
@@ -232,6 +245,26 @@ test('스피커: 가려지면 바로 조용해지고 곧 잠들며, 그사이 �
   sound.dispose(); assert.equal(ctx.state, 'closed'); assert.equal(sound.play('hiss'), 0);
 });
 
+test('스피커: 막 깨어나는 사이에 창이 가려져도, 다 깨어난 소리 장치를 켜 둔 채로 두지 않는다', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const audio = withAudio(t), sound = new CatSound(), settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+  audio.slow = true;
+  sound.setLevel(0.5); sound.wake();
+  const [ctx] = audio.made;
+  // Hidden while the device is still opening; it opens afterwards.
+  sound.sleep(); t.mock.timers.tick(300); await settle();
+  assert.equal(ctx.state, 'suspended');
+  ctx.open?.(); await settle();
+  assert.equal(ctx.state, 'suspended', '늦게 깨어났어도 다시 잠든다');
+  // Hidden, and it opens before it was to go to sleep.
+  sound.setLevel(0.5); sound.wake(); sound.sleep(); ctx.open?.(); await settle(); t.mock.timers.tick(300); await settle();
+  assert.equal(ctx.state, 'suspended');
+  // Back in time: it stays.
+  sound.setLevel(0.5); sound.wake(); sound.sleep(); sound.setLevel(0.5); sound.wake(); ctx.open?.(); await settle(); t.mock.timers.tick(300); await settle();
+  assert.equal(ctx.state, 'running');
+  sound.dispose();
+});
+
 test('스피커: 소리를 낼 수 없는 PC 에서도 오류가 나지 않고, 되풀이해 시도하지 않는다', (t) => {
   withAudio(t, true);
   const sound = new CatSound();
@@ -273,6 +306,22 @@ test('무대: 쓰다듬으면 대답하고 골골거리며, 끄면 조용하고,
   stage.chirpCat(); now.pass(200);
   assert.equal(cries(), was + 1, '켜면 바로 대답한다');
   assert.ok(deeds.length <= told + 1, '소리는 알리지 않는다');
+
+  // My own screen, the tank or a game table lies over the whole office: what goes on behind it is not heard.
+  const petted = () => { const { made: [{ started: all }] } = audio, from = all.length; assert.ok(dev.catDo('pet')); now.pass(3200); return all.length - from; };
+  now.pass(20_000);
+  assert.ok(petted() > 0);
+  for (const cover of [(on: boolean) => stage.setOpen(on ? 'desk' : null), (on: boolean) => stage.setOpen(on ? 'habitat' : null), (on: boolean) => { (stage as unknown as { clubActive: boolean }).clubActive = on; }]) {
+    now.pass(20_000);
+    assert.ok(dev.catDo('pet')); now.pass(60);
+    cover(true);
+    const before = heard();
+    now.pass(6000);
+    assert.equal(heard(), before, '가려진 동안에는 조용하다');
+    cover(false);
+  }
+  now.pass(20_000);
+  assert.ok(petted() > 0, '다시 보이면 들린다');
 
   await now.hide(true); now.pass(1000);
   assert.equal(audio.made[0].state, 'suspended');

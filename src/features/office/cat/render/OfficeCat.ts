@@ -47,7 +47,7 @@ import { CAT_BETWEEN, CAT_TWITCH, catBetween, catPose } from './catManner.ts';
 import type { CatPosed, CatSense } from './catManner.ts';
 import { CatScare } from './catScare.ts';
 import { CatSprite } from './CatSprite.ts';
-import { catSunLit, catSunRay, catSunRim, catSunWarm } from './catSunlight.ts';
+import { CatSunPatch, catSunLit, catSunRay, catSunRim, catSunWarm } from './catSunlight.ts';
 import type { CatRay } from './catSunlight.ts';
 
 type Spot = { x: number; y: number };
@@ -108,6 +108,8 @@ export interface OfficeCatPort {
   reduce(): boolean;
   /** 다른 창을 보고 있다(덜 자주 그린다). */
   calm(): boolean;
+  /** 사무실이 화면에 있나: 자리 화면 · 수조 화면 · 게임 탁자가 통째로 덮고 있으면 아니다(소리도 내지 않는다). */
+  onScreen(): boolean;
   /** 심부름을 해도 되는 때인가(창 · 꾸미기 · 놀이 · 들려 있기가 아니다). */
   free(): boolean;
   /** 나에게서 거기까지. 같은 방이 아니면 Infinity. */
@@ -134,7 +136,7 @@ export interface OfficeCatTurn { moved: boolean; full: boolean; next: number }
 export const CAT_PRESS = 450;
 /** 손이 닿는 거리(칸): 바닥 · 가구 위 · F · 곁으로 가기. */
 const REACH = { floor: 1.25, top: 1.9, key: 1.15, keyTop: 1.7, visit: 1.7 } as const;
-/** 조종은 아무 일이 없어도 이만큼(ms)마다 돈다 · 가벼운 장의 간격 · 다른 창을 보고 있을 때의 간격. */
+/** 조종은 아무 일이 없어도 이만큼(ms)마다 돈다 · 가벼운 장의 간격 · 다른 창을 보고 있거나 볕만 미끄러질 때의 간격. */
 const TICK = 250, BEAT = 30, CALM = 62;
 /** 심부름을 그만두는 때(ms): 만지러 갈 때 · 곁으로 갈 때. */
 const PATIENCE = { touch: 12_000, visit: 45_000 } as const;
@@ -165,6 +167,8 @@ export class OfficeCat {
   private readonly follow = new CatFollow();
   private readonly heel = new CatHeel();
   private readonly scare = new CatScare();
+  /** 누운 자리의 볕. */
+  private readonly sunlight = new CatSunPatch();
   /** 소리와, 지금 줄(cued)에서 날 것들. */
   private readonly choir = new CatChoir();
   private cued: CatStep | null = null;
@@ -295,7 +299,7 @@ export class OfficeCat {
     if (!seen) this.posed = null;
     const { posed } = this;
     if (posed) { const on = catHeadOn(posed.frame); this.head = { u: on.u + posed.u, v: on.v + posed.v }; }
-    const sun = view.beam && brain.land ? catSunRay(brain.plan(now), now, port.reduce()) : null, ray = sun && port.shows(sun.x, sun.z) ? sun : null;
+    const reduce = port.reduce(), sun = view.beam ? this.sunlight.step(brain.land ? catSunRay(brain.plan(now), now, reduce) : null, now, reduce) : this.sunlight.clear(), ray = sun && port.shows(sun.x, sun.z) ? sun : null;
     const look = shown && posed ? this.look(shown, view, held === null ? ray : null) : CAT_PLAIN;
     const moved = this.sprite.show({
       cat: shown && posed ? { x: shown.x, y: shown.y, z: shown.z, ground: held === null && shown.y >= 0 ? shown.ground : null, alpha: shown.alpha, posed, look } : null,
@@ -318,7 +322,7 @@ export class OfficeCat {
     if (!land) { follow.reset(); return { shown: null, held: null }; }
     const was = this.shown, on = was?.step?.spot?.kind, anchor = brain.playing(now)?.anchor ?? null, safe = tie?.kind === 'lift' || on === 'box' || (anchor?.a === 'lap' && (was?.y ?? 0) > 0.05);
     const scared = scare.frame(was, { ring: port.alarm(), safe, anchor, now, yaw, land, reduce: port.reduce() });
-    if (scared) { heel.reset(); follow.stay({ x: scared.x, z: scared.z, y: scared.ground }, now); return { shown: scared, held: null }; }
+    if (scared) { heel.reset(); follow.stay(scared, now); return { shown: scared, held: null }; }
     if (tie && who && tie.kind === 'lift') {
       const { x, z, y, face } = who;
       return { shown: follow.carry({ x, z, y, ground: y, dir: 0, move: 'dangle', t: Math.max(0, now - tie.from) / 1000, step: HANGING }, now), held: FACES[face] };
@@ -333,7 +337,8 @@ export class OfficeCat {
 
   /** 그날의 상자를 놓고, 그 안의 고양이를 상자 속으로 내려앉힌다(바닥 아래로 내려간 만큼 앞벽이 가린다). */
   private crate(shown: CatShown | null, now: number, { yaw, flat }: { yaw: number; flat: number }, dt: number): { box: CatBoxView | null; shown: CatShown | null; sink: number; mid: number } {
-    const { brain, port, walk } = this, home = brain.land?.crate, step = shown?.step && !brain.tie(now) ? shown.step : null;
+    // 놀라서 계획을 떠나 있는 동안에는 상자와 상관이 없다(그사이 계획만 상자에 들어갈 수 있다).
+    const { brain, port, walk } = this, home = brain.land?.crate, step = shown?.step && !brain.tie(now) && !this.scare.busy ? shown.step : null;
     this.boxNext = Infinity;
     if (!home) return { box: null, shown, sink: 0, mid: 0 };
     const at = walk.step(home, shown && { x: shown.x, z: shown.z, step }, dt), { view, sink, mid, dir, next } = catCrateSeen(at, step && brain.plan(now), now, { yaw, flat, reduce: port.reduce() });
@@ -442,7 +447,7 @@ export class OfficeCat {
     if (text || this.said) { this.said = text; home.say(text || null, text ? this.over(26) : null); }
   }
 
-  /** 이번 장에 날 소리: 계획에 적힌 울음 · 자판 · 상자, 바닥에 닿는 것들, 골골. 이 창을 보고 있을 때만 들리고, 나에게서 멀수록 작다. */
+  /** 이번 장에 날 소리: 계획에 적힌 울음 · 자판 · 상자, 바닥에 닿는 것들, 골골. 사무실을 보고 있을 때만 들리고, 나에게서 멀수록 작다. */
   private sing(now: number, yaw: number): void {
     const { port, brain, shown, choir, home } = this, { self } = this.around(), [rx, rz] = rightOf(yaw), { visible, focused } = readBackgroundActivityState(), step = shown?.step ?? null;
     // 줄이 바뀌면 아직 때가 안 된 앞 줄의 소리는 버리고, 막 때가 된 것은 마저 낸다.
@@ -451,14 +456,14 @@ export class OfficeCat {
     const hear = ({ x, z }: CatPoint) => { const dx = x - self.x, dz = z - self.z; return catHeard(Math.hypot(dx, dz), dx * rx + dz * rz, Number.isFinite(port.far({ x, z })) ? 'room' : port.shows(x, z) ? 'wall' : 'glass'); };
     // 골골은 곁에서만 들린다.
     const purr = shown && (step?.purr || this.pats.length) ? hear(shown).gain ** 2 : 0;
-    choir.frame(now, home.loud && visible && focused, falling.length ? [...this.cues, ...falling] : this.cues, purr, hear);
+    choir.frame(now, home.loud && visible && focused && port.onScreen(), falling.length ? [...this.cues, ...falling] : this.cues, purr, hear);
   }
 
   /** 다음에 달라질 때까지(ms). */
   private wait(now: number, perf: number): number {
     const { shown, posed, brain, grip } = this, step = shown?.step;
     if (this.pressing || this.errand || (grip.k > 0 && grip.k < 1) || this.falls.some((fall) => fall.at < now + 100) || brain.litter.busy(now) || this.splash) return 0;
-    let next = Math.min(TICK, this.boxNext, this.choir.next);
+    let next = Math.min(TICK, this.boxNext, this.choir.next, this.sunlight.moving ? CALM : TICK);
     if (this.tagged && this.tagUntil !== Infinity && !this.tagHeld) next = Math.min(next, this.tagUntil - perf);
     if (!shown || !posed) return Math.max(0, next);
     if (this.follow.busy || step?.to || step?.bird || this.scare.moving || (step && this.stirs(step, now))) return 0;

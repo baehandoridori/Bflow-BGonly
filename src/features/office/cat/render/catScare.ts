@@ -13,8 +13,8 @@ import type { CatStep } from '../catPlan.ts';
 
 /** 펄쩍: 시간(ms)과 높이(칸). 옆걸음: 걸음 수 · 한 걸음의 길이 · 시간 · 그 가운데 떠 있는 몫 · 솟는 높이. */
 const JUMP = { ms: 500, up: 0.7 } as const, SIDLE = { most: 3, far: 0.3, ms: 830, go: 0.62, up: 0.2 } as const;
-/** 조용해진 뒤 숨을 고르는 시간과 세수하는 시간(ms). */
-const CALM = 500, WASH = 5200;
+/** 조용해진 뒤 숨을 고르는 시간과 세수하는 시간(ms). 이만큼(ms) 만에 다시 그리면(창이 가려졌다 돌아왔다) 놀란 것은 지난 일이다. */
+const CALM = 500, WASH = 5200, SLEPT = 1200;
 
 export interface CatScareSense {
   /** 사이렌이 울리고 있나. */
@@ -42,6 +42,7 @@ const LINE = { t1: Infinity } as const;
 export class CatScare {
   private on: Fright | null = null;
   private rang = false;
+  private at = 0;
 
   get busy(): boolean { return this.on !== null; }
   /** 뛰고 있거나 옆걸음을 치는 중인가(그동안은 장마다 그린다). */
@@ -51,9 +52,11 @@ export class CatScare {
 
   /** 놀란 고양이의 이번 장. 놀라 있지 않으면 null 이고, 그때는 계획대로 그린다. shown 은 앞 장의 고양이다. */
   frame(shown: CatShown | null, { ring, safe, anchor, now, yaw, land, reduce }: CatScareSense): CatShown | null {
-    const start = ring && !this.rang;
+    const start = ring && !this.rang, slept = now - this.at > SLEPT;
     this.rang = ring;
+    this.at = now;
     if (!shown || safe) { this.on = null; return null; }
+    if (slept) this.on = null;
     if (start && shown.alpha === 1) this.on = begin(shown, anchor, now, yaw, land, reduce);
     const { on } = this;
     if (!on) return null;

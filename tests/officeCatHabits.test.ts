@@ -4,11 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { OFFICE_CAT_TUNE } from '../src/shared/officeCat.ts';
 import type { OfficeCatStage } from '../src/shared/officeCat.ts';
-import { catPlayOf } from '../src/features/office/cat/catAnchor.ts';
+import { catDaily, catPlayOf } from '../src/features/office/cat/catAnchor.ts';
 import type { CatAnchor, CatPlay } from '../src/features/office/cat/catAnchor.ts';
+import { catFar } from '../src/features/office/cat/catDice.ts';
+import { catBoxAt } from '../src/features/office/cat/catHabits.ts';
 import { CAT_CRATE, catToday } from '../src/features/office/cat/catCrate.ts';
 import type { CatCrate } from '../src/features/office/cat/catCrate.ts';
-import { catDayOf, catSlotPlan } from '../src/features/office/cat/catDay.ts';
+import { catDayOf, catSlotKind, catSlotPlan, catSlotStart } from '../src/features/office/cat/catDay.ts';
 import type { CatWorld } from '../src/features/office/cat/catDay.ts';
 import { catDoing } from '../src/features/office/cat/catDoing.ts';
 import { CatFollow } from '../src/features/office/cat/catFollow.ts';
@@ -22,9 +24,9 @@ import { CatCrateWalk, catCrateSeen } from '../src/features/office/cat/render/ca
 import { catPose } from '../src/features/office/cat/render/catManner.ts';
 import { CatScare } from '../src/features/office/cat/render/catScare.ts';
 import type { CatScareSense } from '../src/features/office/cat/render/catScare.ts';
-import { catSunLit, catSunRay, catSunRim } from '../src/features/office/cat/render/catSunlight.ts';
+import { CatSunPatch, catSunLit, catSunRay, catSunRim } from '../src/features/office/cat/render/catSunlight.ts';
 import type { CatRay } from '../src/features/office/cat/render/catSunlight.ts';
-import { officeRoomAt } from '../src/features/office/domain/officeGrid.ts';
+import { officeRoomAt, officeSameRoom } from '../src/features/office/domain/officeGrid.ts';
 import { createOfficeFineView } from '../src/features/office/render/officeDeskFine.ts';
 import { catOffice, catSunOffice } from './helpers/officeCatWorld.ts';
 
@@ -67,6 +69,80 @@ test('볕 조각: 고양이가 누운 자리에 있다가 먼저 옆으로 미�
   const [calm] = some(plansWith(world, (step) => step.move === 'curl'), 1);
   if (!calm.steps.some((step) => step.spot?.kind === 'sun')) assert.equal(catSunRay(calm, calm.t0), null);
   assert.equal(catSunRay(null, 0), null);
+});
+
+/** 한 장에서 다음 장까지: 옅을 때가 아니면 자리가 튀지 않고, 짙기도 한꺼번에 달라지지 않는다. */
+const smooth = (was: CatRay | null, ray: CatRay | null, why: string): void => {
+  assert.ok(Math.abs((ray?.fade ?? 0) - (was?.fade ?? 0)) < 0.11, `${why}: 짙기가 ${was?.fade ?? 0} → ${ray?.fade ?? 0}`);
+  if (was && ray && Math.min(was.fade, ray.fade) > 0.06) assert.ok(Math.hypot(ray.x - was.x, ray.z - was.z) < 0.15, `${why}: 자리가 튄다`);
+};
+
+test('볕 조각: 칸이 볕에서 시작하면 고양이가 닿을 때 벌써 비쳐 들어 있고, 볕의 칸이 끝나면 서서히 옅어진다', () => {
+  const world = worldOf(catSunOffice()), sunny = (n: number, k: number) => catSlotKind(world, n, k) === 'sun';
+  let came = 0, went = 0;
+  for (let n = TODAY; n < TODAY + 16; n++) for (let k = 48; k < 108; k++) {
+    if (sunny(n, k) === sunny(n, k + 1)) continue;
+    const patch = new CatSunPatch(), turn = catSlotStart(n, k + 1);
+    let was: CatRay | null = null;
+    for (let t = turn - 14_000; t < turn + 14_000; t += 100) {
+      const ray = patch.step(catSunRay(catDaily(world, t), t), t, false);
+      if (t > turn - 14_000) smooth(was, ray, `${n}/${k}`);
+      was = ray;
+      if (t !== turn) continue;
+      if (sunny(n, k + 1)) { assert.ok(ray && ray.fade > 0.9, `${n}/${k}: 고양이가 왔는데 볕이 ${ray?.fade ?? 0}`); came++; }
+    }
+    if (sunny(n, k)) { assert.equal(was, null, '다 옅어졌다'); went++; }
+  }
+  assert.ok(came > 8 && went > 8, `${came} · ${went}`);
+});
+
+test('볕에서 쓰다듬으면: 볕은 그 자리에 그대로 있고, 고양이는 그 볕에서 이어서 잔다. 안아 들면 볕은 서서히 옅어진다', () => {
+  // The big sofa stands by the west window: there it lies on the floor, or up there.
+  const office = catSunOffice(), world = worldOf({ ...office, props: office.props.map((prop) => (prop.id === 'sofa-1' ? { ...prop, x: 1, z: 8 } : prop)) }), basks = (step: CatStep) => step.spot?.kind === 'sun' && !step.path && !step.to && step.t1 - step.t0 > 60_000;
+  let kept = 0, sofa = 0;
+  for (const plan of [...some(plansWith(world, (step) => basks(step) && step.y === 0), 14), ...some(plansWith(world, (step) => basks(step) && step.y > 0), 8)]) {
+    const lies = plan.steps.find(basks) as CatStep, t = Math.round(lies.t0 + 9_000), round = (value: number) => Math.round(value * 100) / 100;
+    const by = (more: Partial<CatAnchor>): CatPlay => catPlayOf(world, { k: 'd', c: 0, a: 'pet', n: t, t, r: 4242 + kept, u: 'user-a', x: round(lies.x), z: round(lies.z), ...(lies.y > 0 ? { y: lies.y } : {}), to: [round(lies.x + 0.8), round(lies.z)], ...more });
+    if (lies.y > 0) sofa++;
+    for (const l of [2, 3, 4, 5] as OfficeCatStage[]) {
+      const play = by({ l, w: 12 }), patch = new CatSunPatch();
+      let was = patch.step(catSunRay(plan, t - 100), t - 100, false);
+      for (let now = t; now < play.busy; now += 100) {
+        const ray = patch.step(catSunRay(play.plan, now), now, false);
+        smooth(was, ray, `하트 ${l}`); was = ray;
+        assert.ok(ray && ray.fade === 1 && Math.hypot(ray.x - lies.x, ray.z - lies.z) < 0.05, `하트 ${l}: 볕이 제자리에 있다`);
+      }
+      if (play.busy > plan.t1 - 90_000) continue;
+      const after = catSeenAt(play.plan, play.busy + 30_000);
+      assert.equal(after.step.spot?.kind, 'sun'); assert.equal(after.step.spot?.id, lies.spot?.id, '그 볕에서 이어서 잔다');
+      kept++;
+    }
+    const lifted = by({ a: 'lift', l: 5 }), patch = new CatSunPatch();
+    let was = patch.step(catSunRay(plan, t - 100), t - 100, false);
+    for (let now = t; now < t + 6_000; now += 100) { const ray = patch.step(catSunRay(lifted.plan, now), now, false); smooth(was, ray, '안아 들었다'); was = ray; }
+    assert.equal(was, null);
+  }
+  assert.ok(kept > 40 && sofa > 2, `${kept} · 소파 ${sofa}`);
+});
+
+test('볕 조각의 몸놀림: 처음과 오래 쉰 뒤에는 바로 그 자리, 가까우면 미끄러지고, 멀면 옅어졌다가 새로 비쳐 든다', () => {
+  const at = (x: number, more: Partial<CatRay> = {}): CatRay => ({ x, z: 0, y: 0, flat: true, toward: 1, lean: 0.2, wide: 1.1, deep: 1.3, fade: 1, ...more });
+  const patch = new CatSunPatch();
+  assert.deepEqual(patch.step(at(2), 1000, false), at(2), '처음부터 볕에 있었으면 바로');
+  assert.equal(patch.moving, false);
+  const run = (to: CatRay | null, from: number, ms: number, reduce = false): Array<CatRay | null> => Array.from({ length: ms / 50 }, (_, i) => patch.step(to, from + i * 50, reduce));
+  const near = run(at(2.75, { lean: 0.26 }), 1050, 3000);
+  assert.ok(near.every((ray) => ray?.fade === 1)); assert.equal(near[near.length - 1]?.x, 2.75); assert.equal(near[near.length - 1]?.lean, 0.26); assert.equal(patch.moving, false);
+  assert.ok(near.slice(1).every((ray, i) => Math.abs((ray?.x ?? 0) - (near[i]?.x ?? 0)) < 0.07));
+  const far = run(at(6), 4050, 14_000), low = far.findIndex((ray) => ray?.x === 6);
+  assert.ok(low > 80 && (far[low]?.fade ?? 1) < 0.1 && (far[low - 1]?.fade ?? 0) < 0.1, '다 옅어지고 나서 자리를 옮긴다'); assert.deepEqual(far[far.length - 1], at(6));
+  far.slice(1).forEach((ray, i) => smooth(far[i], ray, '멀리'));
+  // Another window's light, or the sofa's, does not slide over the floor either.
+  assert.equal(run(at(6.2, { y: 0.45 }), 18_050, 400).at(-1)?.y, 0);
+  assert.equal(patch.step(null, 60_000, false), null, '한참 만에 다시 그리면 지금의 볕 그대로'); assert.deepEqual(patch.step(at(1), 60_050, true), at(1), '움직임 최소면 바로'); assert.equal(patch.step(null, 60_100, true), null);
+  assert.deepEqual(patch.step(at(3), 90_000, false), at(3));
+  patch.clear();
+  assert.deepEqual(patch.step(at(9), 90_050, false), at(9), '볕을 보지 않던 화면에서는 바로 켜진다');
 });
 
 test('볕을 받은 털: 창이 있는 쪽의 높은 데서 들고, 화면을 돌리면 따라 돈다', () => {
@@ -132,6 +208,19 @@ test('상자: 걸어 나온 데서 고양이만 빠져나가면 스르륵 제자
   walk.step(home, { x: out.x, z: out.z, step }, 0.016);
   const back = walk.step(home, null, 9);
   assert.deepEqual([back.x, back.z, walk.away], [home.x, home.z, false]);
+});
+
+test('상자: 걸어 나온 데가 벽 곁이면, 벽 너머가 아니라 같은 방의 바닥으로 뛰어내린다', () => {
+  // South of the office is the terrace, behind a wall; north of it the lounge.
+  for (const [x, z, out] of [[5.5, 7.5, 10.1], [3.5, 8.5, 10.4], [8.5, 2.5, 0.4], [16.5, 7.5, 10.1]]) {
+    const today = buildCatLand(catOffice()).with({ x, z, out: { x, z: out } });
+    for (let k = 1; k <= 13; k++) {
+      const at = { x, z: z + (out - z) * k / 13 }, spot = catBoxAt(today, at.x, at.z, CAT_CRATE.floor);
+      assert.ok(spot, `${x}, ${at.z.toFixed(2)}`);
+      assert.ok(officeSameRoom(today.grid, at, spot.stand), `${x}, ${at.z.toFixed(2)} → ${spot.stand.x}, ${spot.stand.z}: 벽 너머다`);
+      assert.ok(catFar(at.x, at.z, spot.stand.x, spot.stand.z) < 1.7, `${x}, ${at.z.toFixed(2)}: 한 번에 뛸 거리다`);
+    }
+  }
 });
 
 test('상자 안에서 쓰다듬으면: 낯선 손에는 뚜껑을 덮고 숨고, 아는 손에는 고개를 내밀고 비빈다. 어느 쪽이든 상자 안에 있다', () => {
@@ -214,12 +303,17 @@ test('사이렌: 품 · 상자 · 무릎에서는 놀라지 않고, 새 반응�
 
   const { frames } = scared(here(), { reduce: true });
   assert.ok(frames.every((one) => one.x === 10.5 && one.z === 7.5 && one.y === 0), '움직임 최소면 제자리에서 털만 세운다');
+
+  // The window is hidden while it rings; an hour later nobody finds the cat still washing where it once was.
+  const long = new CatScare();
+  assert.ok(long.frame(here(), sense({ ring: true }))); assert.ok(long.frame(here(), sense({ ring: true, now: T0 + 500 })));
+  assert.equal(long.frame(here(), sense({ now: T0 + 3_600_000 })), null); assert.equal(long.busy, false);
 });
 
 test('놀란 뒤: 가까우면 걸어서, 멀면 달려서 제 할 일로 돌아가고, 한 장에 크게 튀지 않는다', () => {
   for (const [far, gait] of [[0.9, 'walk'], [4, 'run']] as const) {
     const follow = new CatFollow(), step: CatStep = { t0: T0, t1: T0 + 60_000, move: 'gaze', x: 10.5, z: 7.5, y: 0, dir: 0 as CatDir }, plan: CatPlan = { t0: T0, t1: step.t1, steps: [step] };
-    follow.stay({ x: 10.5 + far, z: 7.5, y: 0 }, T0);
+    follow.stay(here({ x: 10.5 + far }), T0);
     let last = 10.5 + far, moved = 0, t = T0 + 16, shown: CatShown | null = null;
     for (; t < T0 + 6000; t += 16) {
       shown = follow.step(catSeenAt(plan, t), t, land);
@@ -229,6 +323,20 @@ test('놀란 뒤: 가까우면 걸어서, 멀면 달려서 제 할 일로 돌아
     }
     assert.ok(moved > 10, `${far}칸이면 ${gait}`); assert.ok(shown && Math.abs(shown.x - 10.5) < 0.02 && shown.move === 'gaze');
   }
+});
+
+test('놀란 사이에 제 할 일이 멀리 옮겨 갔으면: 놀라던 그 자리 · 그 모습에서 사라져 거기에 나타난다', () => {
+  const follow = new CatFollow(), at = (x: number, z: number, move: 'gaze' | 'loaf'): CatPlan => ({ t0: T0, t1: T0 + 60_000, steps: [{ t0: T0, t1: T0 + 60_000, move, x, z, y: 0, dir: 0 }] });
+  for (let t = T0; t < T0 + 500; t += 16) follow.step(catSeenAt(at(10.5, 7.5, 'loaf'), t), t, land);
+  // It hopped back three steps, and washes there; meanwhile its day went on far away.
+  let t = T0 + 500;
+  for (; t < T0 + 4000; t += 16) follow.stay(here({ x: 9.6, move: 'groom' }), t);
+  const seen: CatShown[] = [];
+  for (const end = t + 400; t < end; t += 16) { const shown = follow.step(catSeenAt(at(2.5, -3.5, 'gaze'), t), t, land); assert.ok(shown); seen.push(shown); }
+  const going = seen.filter((one) => one.alpha < 1 && one.z > 0), there = seen[seen.length - 1];
+  assert.ok(going.length > 2);
+  for (const one of going) assert.deepEqual([one.x, one.z, one.move], [9.6, 7.5, 'groom']);
+  assert.deepEqual([there.x, there.z, there.alpha], [2.5, -3.5, 1]);
 });
 
 // ─── 수첩의 '지금' ───

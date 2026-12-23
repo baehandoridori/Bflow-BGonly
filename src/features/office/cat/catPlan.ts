@@ -75,7 +75,8 @@ export interface CatStep {
   tuck?: 'eyes' | 'lid';
 }
 
-export interface CatPlan { t0: number; t1: number; steps: readonly CatStep[] }
+/** end 는 칸의 계획이 끝나고 앉아 있을 자리다(다음 칸이 거기서 시작한다). */
+export interface CatPlan { t0: number; t1: number; steps: readonly CatStep[]; end?: CatSpot }
 
 /** 어느 순간의 고양이. */
 export interface CatSeen {

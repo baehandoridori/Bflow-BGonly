@@ -17,7 +17,7 @@ export interface CatShown {
   x: number; z: number; y: number; ground: number;
   dir: CatDir; move: CatMove; t: number; opts?: CatPoseOptions;
   alpha: number;
-  /** 지금 따르는 계획의 줄. 뒤쫓아 달리는 중이면 null(그 줄의 몸짓 · 하트를 그리지 않는다). */
+  /** 지금 따르는 계획의 줄. 뒤쫓아 달리거나 있던 데서 사라지는 중이면 null(그 줄의 몸짓 · 하트를 그리지 않고, 상자에 내려앉지도 않는다). */
   step: CatStep | null;
 }
 
@@ -50,10 +50,11 @@ export class CatFollow {
 
   reset(): void { this.last = this.goal = this.chase = this.fade = this.held = null; this.off = { x: 0, z: 0, y: 0 }; this.strayed = false; }
 
-  /** 화면의 고양이가 계획을 떠나 이 자리에 있다(사이렌에 놀랐다 — render/catScare.ts). 다시 step 을 부르면 여기서부터 계획을 따라잡는다. */
-  stay({ x, z, y }: { x: number; z: number; y: number }, now: number): void {
+  /** 화면의 고양이가 계획을 떠나 이 자리에서 이러고 있다(사이렌에 놀랐다 — render/catScare.ts). 다시 step 을 부르면 여기서부터 계획을 따라잡는다. */
+  stay(shown: CatShown, now: number): void {
     this.reset();
-    this.last = { x, z, y, at: now };
+    this.shown = { ...shown, y: shown.ground };
+    this.last = { x: shown.x, z: shown.z, y: shown.ground, at: now };
     this.strayed = true;
   }
 
@@ -140,7 +141,7 @@ export class CatFollow {
   }
   private hold(shown: CatShown, now: number, alpha: number): CatShown {
     this.last = { x: shown.x, z: shown.z, y: shown.y, at: now };
-    return { ...shown, alpha };
+    return { ...shown, alpha, step: null };
   }
 }
 

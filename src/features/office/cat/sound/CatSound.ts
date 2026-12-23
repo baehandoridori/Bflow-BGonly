@@ -46,8 +46,10 @@ export class CatSound {
         out.connect(squeeze).connect(ctx.destination);
         this.ctx = ctx; this.out = out;
       }
-      this.busy = Math.max(this.busy, this.ctx.currentTime);
-      if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
+      const { ctx } = this;
+      this.busy = Math.max(this.busy, ctx.currentTime);
+      // 깨어나는 사이에 끄거나 창이 가려졌으면, 다 깨어난 뒤에 다시 재운다(깨어나는 중에 재우라는 말은 엔진이 흘려듣는다).
+      if (ctx.state !== 'running') void ctx.resume().then(() => { if (this.level === 0 && this.ctx === ctx) return ctx.suspend(); }).catch(() => undefined);
     } catch { this.broken = true; this.ctx = null; this.out = null; }
   }
 
@@ -60,7 +62,7 @@ export class CatSound {
   sleep(): void {
     const { ctx } = this;
     this.purr('purrSoft', 0); this.setLevel(0);
-    if (ctx?.state === 'running') setTimeout(() => { if (this.level === 0 && this.ctx === ctx) void ctx.suspend().catch(() => undefined); }, 240);
+    if (ctx) setTimeout(() => { if (this.level === 0 && this.ctx === ctx) void ctx.suspend().catch(() => undefined); }, 240);
   }
 
   /** 지금 소리가 나는 때인가. */

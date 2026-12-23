@@ -140,6 +140,13 @@ export function catSlotKind(world: CatWorld, n: number, k: number): CatSlotKind 
   return v < pace.sleep ? 'sleep' : v < pace.sleep + pace.roam ? 'roam' : v < pace.sleep + pace.roam + pace.zoom ? 'zoom' : 'sit';
 }
 
+/** 볕을 쬐는 칸이면 그 볕의 어느 자리에 있나. 바닥의 볕 자리는 땅의 자리에 들어 있지 않다(시각마다 다르다). */
+export function catSunAt(world: CatWorld, at: number, x: number, z: number, y: number): CatSpot | null {
+  const n = catDayOf(at), k = catSlotOf(at);
+  if (catSlotKind(world, n, k) !== 'sun') return null;
+  return sunPlace(world, n, k)?.find((spot) => Math.abs(spot.x - x) < 0.06 && Math.abs(spot.z - z) < 0.06 && Math.abs(spot.y - y) < 0.06) ?? null;
+}
+
 /** 난수가 가장 높은 자리. from 을 주면 가까운 곳이 잘 뽑힌다(열 칸 떨어지면 거의 지지 않는 난수라야 뽑힌다). */
 function choose(list: readonly CatSpot[], s: number, from: CatPoint | null = null): CatSpot | null {
   let best: CatSpot | null = null, high = -Infinity;
@@ -404,12 +411,13 @@ export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: C
     const hold = Math.min(CAT_SLOT * between(dice, 0.45, 0.65), CAT_SLOT - need(0, 9000) - 24000), open = Math.max(route.t, t0 + hold), wide = Math.max(0, t1 - 24000 - open);
     jobs = jobs.map((one) => ({ ...one, at: Math.floor(open + (one.at - t0) / CAT_SLOT * wide) }));
   }
-  const crate = kind === 'box' ? land.by.box[0] : null;
-  if (from && away && route.t < t1 - 60000 && route.spot?.id !== home.id && route.via(home, next) < t1 - route.t - 20000) route.goto(home);
+  const crate = kind === 'box' ? land.by.box[0] : null, sun = kind === 'sun' ? sunPlace(world, n, k) : null, basks = () => !!sun?.some((spot) => spot.id === route.spot?.id);
+  // 이 칸에 가 있기로 한 데로 돌아간다. 볕의 다섯 자리 가운데 하나에 벌써 있으면 거기서 이어 간다(볕은 뒤로 가지 않는다).
+  if (from && away && route.t < t1 - 60000 && route.spot?.id !== home.id && !basks() && route.via(home, next) < t1 - route.t - 20000) route.goto(home);
 
   /** to 에 until 까지 닿게 하면서 그 사이를 채운다. 우다다는 한 칸에 한 번. */
   let zoomed = false;
-  const tricks: CatTricks = { creep: draw('creep', n, k) < CAT_BOX_CREEP, rides: 1 + Math.floor(draw('rides', n, k) * 2) }, sun = kind === 'sun' ? sunPlace(world, n, k) : null;
+  const tricks: CatTricks = { creep: draw('creep', n, k) < CAT_BOX_CREEP, rides: 1 + Math.floor(draw('rides', n, k) * 2) };
   const live = (to: CatSpot, until: number, what: CatSlotKind) => {
     let rested = true;
     for (let guard = 0; guard < 80; guard++) {
@@ -420,7 +428,7 @@ export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: C
       if (what === 'deck' && route.spot && route.spot.space > 0) { onDeck(route, dice, left, h, land); continue; }
       if (what === 'window' && route.spot?.kind === 'window') { atWindow(route, dice, left); continue; }
       if (what === 'box' && route.spot?.kind === 'box') { if (nappy(k)) { catNap(route, dice, left, route.spot.id !== to.id || jobs.length > 0); break; } inBox(route, dice, left, tricks); continue; }
-      if (sun && what === 'sun' && sun.some((spot) => spot.id === route.spot?.id)) { inSun(route, dice, left, sun, to); continue; }
+      if (sun && what === 'sun' && basks()) { inSun(route, dice, left, sun, to); continue; }
       if (what === 'gym' && route.spot?.kind === 'mill') { atMill(route, dice, left, tricks); continue; }
       if (crate && what === 'box' && left > CAT_BOX_BACK && route.via(crate, to) - route.cost(to) + CAT_BOX_BACK / 2 < left && route.goto(crate)) continue;
       if (what === 'zoom' && !zoomed && left > 24000) { zoomed = true; zoomies(route, dice, until, to); continue; }
@@ -450,5 +458,5 @@ export function catSlotPlan(world: CatWorld, day: number, slot: number, from?: C
   live(next, t1, jobs.length && away ? 'sit' : kind);
   route.goto(next, t1 - route.t < route.cost(next) ? 'run' : 'walk');
   if (route.t < t1) route.act('sit', t1 - route.t);
-  return route.plan();
+  return { ...route.plan(), ...(route.spot ? { end: route.spot } : {}) };
 }

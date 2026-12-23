@@ -2,6 +2,7 @@
  * 엉뚱한 버릇 — 시간표에 드는 것: 상자 · 햇볕 따라가기 · 러닝머신 · 키보드에 눕기 · 냉장고 앞의 배고픈 야옹. 저마다 그 자리에 있는 고양이가 할 일 한
  * 토막을 계획에 붙인다. 언제 어디로 가는지는 catDay.ts 가 정한다. 여기도 시계 · Math.random · 삼각함수가 없다(어느 PC 에서나 같은 답).
  */
+import { officeSameRoom } from '../domain/officeGrid.ts';
 import { catClamp, catDice, catFar } from './catDice.ts';
 import type { CatDice } from './catDice.ts';
 import { CAT_STEP } from './catLand.ts';
@@ -68,8 +69,13 @@ export function catBoxAt(land: CatLand, x: number, z: number, y: number): CatSpo
   if (catFar(crate.x + (out.x - crate.x) * k, crate.z + (out.z - crate.z) * k, x, z) > 0.05) return null;
   return k * long < 0.02 ? box : away(land, box, { x, z });
 }
-/** 걸어 나간 상자의 자리: 앞쪽 바닥으로 뛰어내린다. */
-const away = (land: CatLand, box: CatSpot, at: CatPoint): CatSpot => ({ ...box, x: at.x, z: at.z, stand: land.near(at.x + 0.01, at.z + 0.9, 2) ?? box.stand });
+/** 상자에서 뛰어내릴 쪽(칸): 앞, 양옆, 뒤. */
+const OFF = [[0, 0.9], [0.9, 0], [-0.9, 0], [0, -0.9]] as const;
+/** 걸어 나간 상자의 자리: 앞쪽부터, 같은 방에서 벽이나 가구를 넘지 않고 닿는 바닥으로 뛰어내린다. 그런 데가 없으면 상자의 처음 자리 곁이다. */
+function away(land: CatLand, box: CatSpot, at: CatPoint): CatSpot {
+  const foot = OFF.map(([dx, dz]) => land.near(at.x + dx + 0.01, at.z + dz, 1)).find((to) => to && officeSameRoom(land.grid, at, to) && land.straight(at, to));
+  return { ...box, x: at.x, z: at.z, stand: foot ?? box.stand };
+}
 
 /** 걸어 나간 데면 상자째 제자리로 돌아온다. */
 export function catBoxHome(route: CatRoute): void {

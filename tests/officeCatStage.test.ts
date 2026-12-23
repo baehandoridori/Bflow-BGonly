@@ -5,6 +5,7 @@ import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
 import type { OfficeCatHome } from '../src/features/office/cat/render/OfficeCat.ts';
 import type { OfficeStageOptions } from '../src/features/office/render/OfficeStage.ts';
 import { catDice } from '../src/features/office/cat/catDice.ts';
+import type { CatStep } from '../src/features/office/cat/catPlan.ts';
 import { OFFICE_THINGS } from '../src/features/office/domain/officeThings.ts';
 import { catOffice, catSlotThat } from './helpers/officeCatWorld.ts';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
@@ -310,6 +311,13 @@ test('I fart near it: it comes and buries that, and only my computer tells; what
   until(() => cat().move === 'dig', 12);
   const { at } = cat();
   assert.ok(at && Math.hypot(at.x - to[0], at.z - to[1]) < 1.5);
+  // Who takes no pranks is left alone by the cat too, until they stroke it.
+  run.stage.setPlays(false);
+  run.pass(40_000); until(idle(world)); beside(2);
+  assert.equal(dev.fart(), true); run.pass(300);
+  assert.deepEqual(deeds.filter((one) => one.a === 'bury').length, 1);
+  beside(); assert.ok(dev.catDo('pet')); run.pass(100);
+  assert.equal(world.last().a, 'pet');
   run.stage.dispose();
 });
 
@@ -327,6 +335,26 @@ test('the red siren: every hair on end, away sideways, then a wash as if nothing
   assert.notEqual(frame(), 'puff');
   assert.deepEqual(deeds, []);
   run.stage.dispose();
+});
+
+test('the siren goes off as it is about to jump into its box: it stands on the floor until it is over, and then is in the box', async () => {
+  const found: CatStep[] = [];
+  catSlotThat(({ steps }) => { const step = steps.find((one: CatStep) => one.spot?.kind === 'box' && !!one.to && one.to.y > one.y); if (step) found.push(step); return !!step; }, TEN);
+  const [{ t0, to: box }] = found;
+  assert.ok(box);
+  const world = await cats({ start: t0 - 12_000, terracePreview: true }), { run, cat } = world, { lab } = run.stage as unknown as { lab: { ring(send: boolean, by: string): void } };
+  for (let i = 0; i < 260 && cat().move !== 'wiggle'; i++) run.pass(50);
+  const { move } = cat();
+  lab.ring(false, '나');
+  let puffed = 0;
+  const low: number[] = [];
+  // All through the fright, the washing after it and the moment it goes from there: it has its feet on the floor, wherever its day is by now.
+  for (let i = 0; i < 300; i++) { run.pass(33); const { at, frame } = cat(); if (!at || Math.hypot(at.x - box.x, at.z - box.z) > 0.3) low.push(at?.y ?? -9); if (String(frame).startsWith('puff')) puffed++; }
+  const { step } = cat();
+  run.stage.dispose();
+  assert.equal(move, 'wiggle'); assert.ok(puffed > 20, `${puffed}`);
+  assert.ok(Math.min(...low) >= 0, `it sank to ${Math.min(...low)}`);
+  assert.equal(step?.spot?.kind, 'box');
 });
 
 test('over the cat the name comes up, and stays while the mouse is on the name', async () => {

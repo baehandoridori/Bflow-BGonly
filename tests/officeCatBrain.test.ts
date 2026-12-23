@@ -385,6 +385,72 @@ test('자리 뺏기: 제 자리에서 멀어지면 가끔 그 의자를 차지�
   assert.equal(net.count('seat'), 2);
 });
 
+test('자리 뺏기: 차지하기로 한 때가 지나도록 의자에 남아 있던 고양이도, 주인이 돌아와 앉으면 책상 위로 비켜 준다', async () => {
+  const chair = 'chair-n0', net = new CatNet({ seed: 30, start: at(10), exact: true, tune: [0, 0, 0, 0], people: 3 }), [me, other] = net.pcs, seat = net.land.seats.find((one) => one.id === chair) as { x: number; z: number };
+  still(net); me.notes.set('greet', String(net.clock)); me.bond.given = true;
+  const over = () => { const play = other.brain.playing(net.clock); return !!play && play.anchor.a === 'seat' && net.clock > play.busy + 2000; };
+  const on = () => { const seen = other.brain.seen(net.clock); return !!seen && seen.y > 0.4 && catFar(seen.x, seen.z, seat.x, seat.z) < 0.1 && !seen.step.to; };
+  let left = 0;
+  for (let i = 0; i < 40 && left < 3; i++) {
+    await awake(net);
+    const { x, z, y } = other.brain.seen(net.clock) as { x: number; z: number; y: number }, t = Math.round(net.clock);
+    for (const pc of net.pcs) pc.brain.hear('user-a', { k: 'd', c: 0, a: 'seat', n: t, t, r: 1000 + i * 7919, x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, ...(y > 0 ? { y } : {}), p: chair, to: [9.5, 8.5], w: 60 });
+    for (let guard = 0; guard < 200 && !over(); guard++) await net.run(1000);
+    if (!on()) { await net.run(11 * MIN, () => undefined, 1000); continue; }
+    left++;
+    const told = net.count('seat');
+    sitOn(net, me, chair); me.self.ready = true;
+    await net.run(1200);
+    me.self.ready = false;
+    assert.equal(net.count('seat'), told + 1, '비켜 준다');
+    await net.run(2500);
+    for (const pc of net.pcs) assert.ok((pc.brain.seen(net.clock)?.y ?? 0) > 0.7, '책상 위다');
+    stand(me, 9.5, 8.5);
+    await net.run(21 * MIN, () => undefined, 1000);
+  }
+  assert.ok(left >= 2, `의자에 남아 있던 때가 ${left}번`);
+});
+
+test('장난을 받지 않는 사람: 고양이가 먼저 다가가지 않고(마중 · 찾아오기 · 선물 · 무릎 · 방구 묻기), 부르거나 쓰다듬으면 전처럼 반응한다', async () => {
+  const day = async (plays: boolean) => {
+    const net = new CatNet({ seed: 29, start: at(9), exact: true, tune: [0, 0, 0, 0], people: 2 }), [me] = net.pcs, by = (...acts: string[]) => acts.reduce((sum, a) => sum + net.count(a), 0);
+    still(net); Object.assign(me.self, { plays, ready: true }); Object.assign(me.bond, { stage: 5, given: false });
+    await net.run(40_000);
+    const met = by('greet');
+    // Two hours standing about, and then a while on the sofa.
+    await net.run(2 * HOUR, () => undefined, 500);
+    const visits = by('visit', 'gift');
+    sitOn(net, me, 'sofa-1#3');
+    for (let i = 0; i < 40 && !by('lap'); i++) await net.run(30_000, () => undefined, 500);
+    const laps = by('lap');
+    stand(me, 9.5, 8.5);
+    let buried = 0;
+    for (let i = 0; i < 5; i++) {
+      await awake(net);
+      const { x, z } = me.brain.seen(net.clock) as { x: number; z: number };
+      me.brain.smell({ x: x + 1, z }); buried = by('bury');
+      await net.run(2 * MIN, () => undefined, 500);
+    }
+    // Its name, and a hand on it: as for everybody.
+    await low(net);
+    const { x, z } = me.brain.seen(net.clock) as { x: number; z: number };
+    stand(me, x + 0.6, z);
+    assert.ok(me.brain.pet());
+    await net.run(MIN, () => undefined, 500);
+    const called = by('call');
+    me.brain.callBy(me.u);
+    if (!me.brain.asleep(net.clock)) assert.equal(by('call'), called + 1);
+    // Who changes their mind later is not met at the door hours after.
+    Object.assign(me.self, { plays: true });
+    await net.run(20_000);
+    assert.equal(by('greet'), met);
+    return { met, visits, laps, buried };
+  };
+  const open = await day(true);
+  assert.ok(open.met === 1 && open.visits > 0 && open.laps > 0 && open.buried > 0, JSON.stringify(open));
+  assert.deepEqual(await day(false), { met: 0, visits: 0, laps: 0, buried: 0 });
+});
+
 test('자리 뺏기: 장난을 받지 않는 사람의 자리 · 누가 앉은 자리는 건드리지 않고, 가까이 있으면 넘보지 않는다', async () => {
   const chair = 'chair-n0', tries = async (change: (net: CatNet) => void, away: readonly [number, number]) => {
     const net = new CatNet({ seed: 28, start: at(10), exact: true, tune: [0, 0, 0, 0] }), [me] = net.pcs;

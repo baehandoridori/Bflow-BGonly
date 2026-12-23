@@ -49,13 +49,13 @@ export class CatChoir {
     speaker.rest();
   }
 
-  /** 바로 한 번 낸다(수첩에서 소리를 켰을 때의 대답). */
+  /** 바로 한 번 낸다(수첩에서 소리를 켰을 때의 대답). 스피커가 깨어나는 데 시간이 걸리면 1초 안에서 다시 해 본다. */
   say(cry: 'ask' | 'meow'): void {
     const { speaker } = this, voice = CAT_PICKED[cry];
     if (!voice) return;
     speaker.setLevel(CAT_PICKED.loud); speaker.wake();
-    const go = () => speaker.play(voice, { throat: CAT_PICKED.throat });
-    if (!go()) setTimeout(go, 90);
+    const go = (more: number): void => { if (!speaker.play(voice, { throat: CAT_PICKED.throat }) && more > 0) setTimeout(() => go(more - 1), 90); };
+    go(10);
   }
 
   private gurgle(much: number): void { if (CAT_PICKED.purr) this.speaker.purr(CAT_PICKED.purr, much); }

@@ -5,7 +5,7 @@
  * 계획은 셋 가운데 하나다: 보통 시간표(catDay) · 기준점에서 이어 지은 것(catAnchor) · 사람에게 붙어 있기(tie). 무엇을 받아들일지는
  * officeCatLater 하나가 정하므로 소식이 어떤 차례로 와도 모두 같은 답에 이른다.
  *
- * 누가 정하나: 어느 사람에게 하는 일(찾아가기 · 마중 · 선물 · 무릎 · 부르면 오기 · 방구 묻기 · 자리 뺏기)과 우당탕탕은 그 사람의 PC 가, 고양이가 혼자 하는 일 가운데 알려야 하는 것
+ * 누가 정하나: 어느 사람에게 하는 일(찾아가기 · 마중 · 선물 · 무릎 · 부르면 오기 · 방구 묻기 · 자리 뺏기 — '장난 받지 않기'를 켠 사람에게는 부르면 오기만)과 우당탕탕은 그 사람의 PC 가, 고양이가 혼자 하는 일 가운데 알려야 하는 것
  * (책상 물건 떨어뜨리기 · 새로 온 사람에게 알리기 · 사라진 사람 대신 내려놓기)은 계정 id 순서대로 0.4초씩 양보해 한 PC 만 한다.
  */
 import { OFFICE_CAT_LOAD, OFFICE_CAT_MESS, OFFICE_CAT_TUNE, officeCatIsAnchor, officeCatLater, parseOfficeCatDeed } from '../../../shared/officeCat.ts';
@@ -38,6 +38,8 @@ export interface CatSelf {
   seat: string | null; sat: number; lap: boolean;
   /** 운동 기구 위에 있다. */
   gym: boolean;
+  /** 장난을 받는다. '장난 받지 않기'를 켜 두었으면 고양이가 먼저 다가가지 않는다(부르거나 쓰다듬으면 반응한다). */
+  plays: boolean;
   /** 이 PC 가 고양이의 일을 정해도 되는 때: 사무실이 보이고, 꾸미는 중 · 얼음땡 · 게임 중이 아니다. */
   ready: boolean;
   /** 돌아다니는 사람: 창을 보고 있고 30초 안에 직접 걷기 · 장난 · 인사 · 채팅 · 고양이 만지기를 했다. */
@@ -380,10 +382,11 @@ export class CatBrain {
     if (this.lifting) { if (t > this.lifting.until) this.lifting = null; else if (this.top.n > this.lifting.n && this.top.u !== this.host.me) { this.lifting = null; this.act('lift', { l: this.host.bond().stage }); } }
     const self = this.host.self();
     if (!self.ready) { this.bigDue = null; return; }
-    this.greet(t);
-    this.sitOn(t, self);
+    this.greet(t, self);
+    // 장난을 받지 않으면 먼저 다가가지 않는다. 자리 뺏기는 땅이 가르고(그 사람의 책상이 빠져 있다), 우당탕탕은 누구에게 하는 일이 아니다.
+    if (self.plays) this.sitOn(t, self);
     this.steal(t, self);
-    this.visit(t, self);
+    if (self.plays) this.visit(t, self);
     this.riot(t, self);
   }
 
@@ -415,11 +418,11 @@ export class CatBrain {
 
   // ─── 이 PC 가 정하는 일 ───
 
-  private greet(t: number): void {
+  private greet(t: number, self: CatSelf): void {
     if (this.greeted || t < this.since + 1800) return;
     this.greeted = true;
     const { host } = this, last = Number(host.recall('greet') ?? 0), { stage } = host.bond();
-    if (stage < 4 || this.bound(t) || !this.free(t) || t - last < CAT_GREET_GAP) return;
+    if (!self.plays || stage < 4 || this.bound(t) || !this.free(t) || t - last < CAT_GREET_GAP) return;
     host.keep('greet', String(Math.round(t)));
     this.act('greet', { l: stage, to: this.here });
   }
@@ -437,11 +440,11 @@ export class CatBrain {
   private steal(t: number, self: CatSelf): void {
     const { host, land } = this, chair = land && catDeskOfOwner(land, host.me)?.chair, seat = chair && land?.seats.find((one) => one.id === chair), play = this.playing(t);
     if (!land || !chair || !seat) { this.home = false; return; }
-    if (self.seat === chair && play?.anchor.a === 'seat' && play.anchor.p === chair && !play.anchor.m && t < play.busy) {
-      // 의자 위에 있었으면 바닥을 거치지 않고 거기서 곧장 책상으로 뛴다.
+    if (self.seat === chair && play?.anchor.a === 'seat' && play.anchor.p === chair && !play.anchor.m) {
+      // 차지하기로 한 때가 지나도 의자에서 더 자고 있을 수 있다: 의자에 있는 동안에는 언제나 비켜 준다.
       const { step } = catSeenAt(play.plan, t), up = step.spot?.seat === chair && (step.to?.y ?? step.y) > 0 ? step.spot : null;
-      this.act('seat', { p: chair, m: 1, to: this.here, w: 20, ...(up ? { x: up.x, z: up.z, y: up.y } : {}) });
-      return;
+      // 의자 위에 있었으면 바닥을 거치지 않고 거기서 곧장 책상으로 뛴다.
+      if (up || t < play.busy) { this.act('seat', { p: chair, m: 1, to: this.here, w: 20, ...(up ? { x: up.x, z: up.z, y: up.y } : {}) }); return; }
     }
     const far = catFar(seat.x, seat.z, self.x, self.z);
     if (self.seat === chair || far < 1.2) this.home = true;
@@ -571,8 +574,8 @@ export class CatBrain {
 
   /** 내가 방구를 뀌었다(at 은 그 자리): 가까이에 깨어 있던 고양이가 와서 묻는다. */
   smell(at: CatPoint): void {
-    const { host, land } = this, t = host.now(), seen = this.seen(t);
-    if (!land || !seen || !host.self().ready || t - this.buried < CAT_BURY.gap || catFar(seen.x, seen.z, at.x, at.z) > CAT_BURY.reach || !officeSameRoom(land.grid, seen, at)) return;
+    const { host, land } = this, t = host.now(), seen = this.seen(t), self = host.self();
+    if (!land || !seen || !self.ready || !self.plays || t - this.buried < CAT_BURY.gap || catFar(seen.x, seen.z, at.x, at.z) > CAT_BURY.reach || !officeSameRoom(land.grid, seen, at)) return;
     if (this.bound(t) || !(this.free(t) || this.came()) || this.asleep(t) || host.slow()) return;
     this.buried = t;
     this.act('bury', { to: [at.x, at.z] });
