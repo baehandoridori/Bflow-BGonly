@@ -129,20 +129,18 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
 
 test('char-06 · key-04-char: the motion tab says the key of each motion (Ctrl+1~4), and one name for a motion on the tab and the switch', () => {
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const SLOTS = \['숨쉬기', '동작 1', '동작 2', '동작 3', '동작 4'\];/);
-  assert.match(animator, /\}\} \/>\{SLOTS\[slot\]\} 사용\n/);
+  // (v1.186.0) the names, the words and the keys come from the one list of acts (domain/officeActs.ts)
+  assert.match(animator, /\}\} \/>\{act\.name\} 사용\n/);
   assert.doesNotMatch(animator, /기본 동작/);
-  assert.match(animator, /const keyName = 'Ctrl\+' \+ slot;/);
   // key-04-char: '켜면 사무실에서 Ctrl+N' (not '켜면 Ctrl+N 으로 써요'), and the breathing that is off says it starts when switched on
-  assert.match(animator, /\{slot === 0 \? howTo\(0, enabled\) : <>\{enabled \? '' : '켜면 '\}사무실에서 <kbd>\{keyName\}<\/kbd><\/>\}/);
-  assert.match(animator, /const howTo = \(index: number, on: boolean\) => \(index\n\s*\? `\$\{on \? '' : '켜면 '\}사무실에서 Ctrl\+\$\{index\}`\n\s*: on \? '서 있으면 저절로 해요' : '켜면 서 있을 때 저절로 해요'\);/);
-  assert.match(animator, /title=\{howTo\(index, slots\[index\]\.enabled\)\}/);
+  assert.match(animator, /<span className="office-anim-key">\{enabled \? '' : '켜면 '\}\{act\.when\}\{act\.key && <> <kbd>\{act\.key\}<\/kbd><\/>\}<\/span>/);
+  assert.match(animator, /title=\{\(on \? '' : '켜면 '\) \+ one\.when \+ \(one\.key \? ' ' \+ one\.key : ''\)\}/);
   assert.doesNotMatch(animator, /으로 써요/);
   // the line under the stage can follow the tab (an optional callback: the screen that opens the panel decides what to say)
   const panel = code(ui('OfficeCharPanel.tsx'));
   assert.match(panel, /export type OfficeCharTab = 'draw' \| 'animate' \| 'eyes';/);
   assert.match(panel, /onTab\?: \(tab: OfficeCharTab\) => void;/);
-  assert.match(panel, /const pick = \(next: CharTab\) => \{ setTab\(next\); setStuck\(null\); onTab\?\.\(next\); \};/);
+  assert.match(panel, /const pick = \(next: CharTab, bringing = false\) => \{ setTab\(next\); setStuck\(null\); setBare\(false\); setBring\(bringing\); onTab\?\.\(next\); \};/);
 });
 
 test('char-09 · cross-02: the eye editor is laid out like the other boards — directions, tool names with their letter, many steps of undo, the same colours', () => {
@@ -178,11 +176,9 @@ test('char-10 · char-13: copy and paste say what they carry, and the paste row 
   assert.match(pane, /const unlink = \(key === 'L' \|\| key === 'R'\) && state\.link;\n\s*if \(unlink\) editor\.toggleLink\(\);\n\s*editor\.paste\(unlink \? '‘반대쪽에도 같이’를 껐어요\./);
 });
 
-test('char-04 · char-12 · live-03: the motion tab undoes per motion, measures what reaches the others after a pause, and holds the package while open', () => {
+test('char-04 · live-03: the motion tab undoes per motion and holds the package while open', () => {
   const animator = code(ui('OfficeAnimator.tsx')), eyes = code(ui('OfficeEyes.tsx'));
   assert.match(animator, /history=\{\{ canUndo: anim\.canUndo\(slot\), canRedo: anim\.canRedo\(slot\), undo: \(\) => travel\('undo'\), redo: \(\) => travel\('redo'\) \}\}/);
-  assert.match(animator, /const timer = window\.setTimeout\(\(\) => \{\n\s*officeMotionShare\(eyeStore\.getState\(\), anim\.getState\(\)\.slots\)/);
-  assert.match(animator, /\}, 1000\);\n\s*return \(\) => \{ gone = true; window\.clearTimeout\(timer\); \};\n\s*\}, \[slots\]\);/);
   for (const text of [animator, eyes]) assert.match(text, /useEffect\(\(\) => \{\n\s*officeMotionDrawing\(true\);\n\s*return \(\) => officeMotionDrawing\(false\);\n\s*\}, \[\]\);/);
   assert.match(read('src/features/office/render/BaeMotion.ts'), /this\.unwatchDrawing = watchOfficeMotionDrawing\(\(on\) => this\.sender\?\.hold\(on\)\);/);
   assert.match(read('src/features/office/domain/officeMotion.ts'), /this\.nextGaze = Date\.now\(\) \+ Math\.max\(2000, \(this\.viewers \+ 1\) \* 200\);/);
@@ -221,9 +217,9 @@ test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-s
   // the motion board is sized by the panel and, on a low office screen, kept small enough to see the time row with it —
   // by the height of the office screen the panel measures (not the window's)
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const size = officeAnimationBoard\(useOfficePanelFit\(\)\.board, viewHeight\);/);
-  assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0 \}: \{ art: OfficeArtStore; viewHeight\?: number \}\)/);
-  assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} \/>/);
+  assert.match(animator, /const size = officeAnimationBoard\(useBoardRoom\(host, useOfficePanelFit\(\)\.roomy\), viewHeight\);/);
+  assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0, bring = false \}: \{ art: OfficeArtStore; viewHeight\?: number; bring\?: boolean \}\)/);
+  assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} bring=\{bring\} \/>/);
   assert.match(ui('OfficePanelSize.tsx'), /return \{ width, wide, canWiden, dragging: dragWidth !== null, fit, viewHeight, style, className, toggle, gripRef, grip \};/);
   assert.doesNotMatch(animator, /innerHeight|addEventListener\('resize'/);
   // the per-tab widths are gone from the styles

@@ -76,7 +76,7 @@ export function officeWearOutfit(next: OfficeArt, before: OfficeArt, name: strin
   const had = officeActs.drawnFor(before).length > 0 || !!officeActs.getState().outfits.find((one) => one.id === officeActs.getState().outfit)?.drawn.length;
   const bare = had && officeActs.drawnFor(next).length === 0;
   officeActs.wear(next, before, name);
-  return bare ? '이 옷에는 그린 동작이 없어요. ‘동작 애니메이션’에서 다른 옷의 동작을 색 맞춰 가져올 수 있어요.' : '';
+  return bare ? '이 옷에는 그린 동작이 없어요. 다른 옷의 동작을 색 맞춰 가져올 수 있어요.' : '';
 }
 
 /** 옷을 갈아입는 일(입기 · 기본 캐릭터로)에 붙이는 그림판의 이름표: 그 일을 되돌리면 동작도 따라 무른다(ui/OfficeCharPanel.tsx). */
@@ -101,7 +101,9 @@ export interface OfficeWardrobeHandle { protect: (name: string) => boolean; why?
 
 export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
   userId: string; art: OfficeArtStore; editor: OfficePixelEditor;
-}>(function OfficeWardrobe({ userId, art, editor }, ref) {
+  /** 옷을 갈아입었다. bare: 앞 옷에는 그린 동작이 있는데 이 옷에는 없다. */
+  onWorn?: (bare: boolean) => void;
+}>(function OfficeWardrobe({ userId, art, editor, onWorn }, ref) {
   const key = 'bflow:baeside:wardrobe:v1:' + userId;
   const [closet, setCloset] = useState(() => readCloset(key));
   // 계정 맞추기가 다른 PC 의 옷을 이 PC 의 옷장에 합쳐 적었다(v1.170.0 — domain/officeKitSync.ts): 새 목록을 읽는다.
@@ -195,6 +197,7 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
     editor.replaceAll(avatar, force ? '옷을 입었어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.' : '옷을 입었어요. 되돌리기로 취소할 수 있어요.', OFFICE_OUTFIT_MARK);
     setError('');
     setNotice('‘' + item.name + '’ 옷을 입었어요.' + (follow ? ' ' + follow : ''));
+    onWorn?.(!!follow);
   };
   const remove = (item: Outfit) => {
     if (doomed !== item.name) { setDoomed(item.name); setEdit(null); return; }

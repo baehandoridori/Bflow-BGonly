@@ -1,0 +1,49 @@
+/* 옷마다 한 벌인 액팅(ui/OfficeActsShelf.tsx · ui/OfficeActsImport.tsx). 색은 토큰만 쓰고, 색 견본의 바탕만 그 색 그대로다(인라인). */
+.office-acts-note {
+  display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px;
+  background:rgb(var(--color-bg-primary));
+}
+.office-acts-note > span { flex:1; min-width:0; }
+.office-acts-shelf { display:grid; gap:8px; padding-top:10px; border-top:1px solid rgb(var(--color-bg-border)); }
+.office-acts-shelf p, .office-acts-import p { margin:0; }
+.office-acts-shelf > .office-anim-options > .office-deco-btn { flex:1; }
+.office-acts-shelf [aria-disabled="true"], .office-acts-import [aria-disabled="true"] { opacity:0.45; cursor:default; }
+.office-acts-size { display:flex; align-items:center; gap:8px; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-acts-size > div { flex:1; height:4px; border-radius:2px; overflow:hidden; background:rgb(var(--color-bg-border)); }
+.office-acts-size i { display:block; height:100%; background:rgb(var(--color-accent-sub)); }
+.office-acts-size[data-full] i { background:rgb(var(--color-length-down)); }
+.office-acts-size output { min-width:28px; text-align:right; }
+.office-acts-loose { display:grid; gap:6px; }
+.office-animator .office-acts-loose > .office-deco-btn { justify-content:flex-start; }
+.office-acts-loose > .office-deco-btn span { margin-left:auto; color:rgb(var(--color-text-secondary)); }
+.office-acts-loose > .office-deco-btn[aria-expanded="true"] svg { transform:rotate(180deg); }
+.office-acts-loose ul { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
+.office-acts-loose li { display:flex; align-items:center; gap:8px; }
+.office-acts-loose li b { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.office-acts-loose li span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-acts-loose .office-wardrobe-remove { border-color:rgb(var(--color-length-down)); }
+
+.office-acts-import { display:grid; gap:16px; }
+.office-acts-outfits { display:flex; flex-wrap:wrap; gap:6px; }
+.office-acts-outfits span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-acts-outfits [aria-pressed="true"] span { color:inherit; opacity:0.75; }
+.office-acts-which { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px 12px; }
+.office-acts-which span { color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-acts-pairs { display:flex; flex-wrap:wrap; gap:4px; }
+.office-acts-pair {
+  display:inline-flex; align-items:center; gap:3px; padding:3px 5px; border:1px solid rgb(var(--color-bg-border)); border-radius:6px;
+  background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-secondary)); cursor:pointer;
+}
+.office-acts-pair i { width:14px; height:14px; border-radius:3px; border:1px solid rgb(var(--color-bg-border)); }
+.office-acts-pair[data-chosen] { border-color:rgb(var(--color-accent-sub)); }
+.office-acts-pair[aria-pressed="true"] { border-color:rgb(var(--color-text-primary)); }
+.office-acts-more { justify-self:start; align-self:flex-start; padding:0; border:0; background:none; color:rgb(var(--color-text-secondary)); font-size:11px; text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+.office-acts-choose { display:grid; gap:6px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-acts-choose .office-px-pal { grid-auto-flow:row; grid-template-rows:none; grid-template-columns:repeat(auto-fill, 20px); padding:0; }
+.office-acts-choose .office-px-pal .office-deco-sw { width:20px; height:20px; }
+.office-acts-fit { display:flex; justify-content:center; gap:10px; padding:8px; border:1px solid rgb(var(--color-bg-border)); border-radius:8px; background:rgb(var(--color-bg-primary)); }
+.office-acts-fit figure { margin:0; text-align:center; color:rgb(var(--color-text-secondary)); font-size:11px; }
+.office-acts-fit figure > div { position:relative; }
+.office-acts-diff { position:absolute; inset:0; width:100%; height:100%; image-rendering:pixelated; color:rgb(var(--color-accent-sub)); animation:office-acts-blink 1.2s steps(1) infinite; }
+@keyframes office-acts-blink { 0% { opacity:0.9; } 50% { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .office-acts-diff { animation:none; opacity:0.6; } }

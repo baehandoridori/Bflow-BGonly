@@ -89,6 +89,23 @@ export function recolorOfficeArt(art: OfficeArt, plan: ReadonlyMap<string, strin
   return out;
 }
 
+/** 색을 맞춘 서 있는 그림과 지금 그림을 겹쳐 본다. same: 어느 한쪽이라도 점이 있는 자리 가운데 색까지 같은 자리의 몫(0~1). differs: 다른 자리만 칠한 그림(#fff). */
+export function officeColorFit(from: OfficeArt, to: OfficeArt, plan: ReadonlyMap<string, string>): { same: number; shown: OfficeArt; differs: OfficeArt } {
+  const shown = recolorOfficeArt(from, plan), differs = {} as OfficeArt;
+  let all = 0, off = 0;
+  for (const dir of OFFICE_FACINGS) {
+    const a = shown[dir], b = to[dir], mask = differs[dir] = createOfficePixels(a.w, a.h);
+    for (let i = 0; i < a.data.length; i += 4) {
+      if (!a.data[i + 3] && !b.data[i + 3]) continue;
+      all++;
+      if (a.data[i + 3] && b.data[i + 3] && rgbAt(a.data, i) === rgbAt(b.data, i)) continue;
+      off++;
+      mask.data.fill(255, i, i + 4);
+    }
+  }
+  return { same: all ? (all - off) / all : 1, shown, differs };
+}
+
 /** 칸 줄들의 키 그림(겹치는 그림은 한 번). */
 export function officeSlotPictures(slots: Iterable<OfficeAnimationSlot>): Set<OfficePixels> {
   const pictures = new Set<OfficePixels>();

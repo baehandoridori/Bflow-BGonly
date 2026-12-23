@@ -512,8 +512,9 @@ test('서버 글: 표는 화면에 직접 열지 않고 두 래퍼만, 한도는
 
 test('화면: 동작 · 시선 · 옷장 · 기록의 글이 어디에 저장되는지 말하고, 사무실은 보이는 동안만 맞춘다', () => {
   const panel = read('src/features/office/ui/OfficeCharPanel.tsx'), wardrobe = read('src/features/office/ui/OfficeWardrobe.tsx');
-  assert.match(panel, /\{tab !== 'draw' && <OfficeKitAsk part=\{part\} \/>\}/);
-  assert.match(panel, /officeCharSaveLine\(tab, shared, tab === 'draw' \? '' : kit\)/);
+  // (v1.186.0) 동작은 새 보관(domain/officeActsSync.ts)이 말한다 — 옷마다 따로 맞추므로 물을 일이 없다
+  assert.match(panel, /\{tab === 'eyes' && <OfficeKitAsk part="eyes" \/>\}/);
+  assert.match(panel, /officeCharSaveLine\(tab, shared, tab === 'eyes' \? eyesLine : tab === 'animate' \? actsLine : ''\)/);
   assert.match(wardrobe, /<OfficeKitAsk part="closet" \/>/);
   assert.match(read('src/features/office/ui/OfficeRecordPanel.tsx'), /'계정에 저장 · ':'이 PC에만 저장 · '/);
   assert.match(read('src/features/office/OfficeView.tsx'), /useOfficeKit\(userId, shown \? access : null, charOpen\);/);

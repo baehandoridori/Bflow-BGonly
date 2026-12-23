@@ -9,10 +9,17 @@
 .office-animator .office-deco-btn { display:inline-flex; justify-content:center; align-items:center; gap:5px; padding:4px 8px; }
 .office-animator .office-deco-step:focus-visible { outline-offset:-2px; }
 .office-animator button:hover:not(:disabled):not([aria-disabled="true"]) { box-shadow:inset 0 0 0 1px rgb(var(--color-accent)); }
-.office-anim-slots [data-active]::before {
-  content:''; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%;
-  background:rgb(var(--color-accent-sub)); vertical-align:middle;
+/* 행동 고르기: 묶음마다 한 줄(왼쪽에 이름). 그린 것에 점 — 켜 두었으면 꽉 찬 점, 꺼 두었으면 빈 점. */
+.office-anim-acts { display:grid; gap:4px; }
+.office-anim-group { display:grid; grid-template-columns:58px minmax(0, 1fr); align-items:center; gap:6px; }
+.office-anim-group > span { color:rgb(var(--color-text-secondary)); font-size:11px; white-space:nowrap; }
+.office-anim-slots [data-dot]::before {
+  content:''; display:inline-block; box-sizing:border-box; width:6px; height:6px; margin-right:4px; border-radius:50%;
+  border:1px solid rgb(var(--color-accent-sub)); vertical-align:middle;
 }
+.office-anim-slots [data-dot="on"]::before { background:rgb(var(--color-accent-sub)); }
+@media (max-width:600px) { .office-anim-group { grid-template-columns:minmax(0, 1fr); gap:2px; } }
+.office-anim-aim { display:grid; grid-template-columns:minmax(0, 1fr) 132px; gap:8px; }
 .office-anim-options { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:26px; }
 .office-anim-options > label:first-child { margin-right:auto; }
 .office-anim-options > output { flex:1; text-align:center; }
@@ -37,6 +44,8 @@
 }
 .office-anim-frames i:nth-child(12n) { border-color:rgb(var(--color-text-secondary)); }
 .office-anim-frames i:last-child { border:0; }
+/* 누르거나 움직여서 시작하는 행동의 첫 칸: 그 일이 일어나는 순간이다. */
+.office-anim-frames[data-begins] i:first-child { box-shadow:inset 2px 0 rgb(var(--color-accent-sub)); }
 .office-anim-frames [data-kind="future"] { background:transparent; }
 .office-anim-frames i:not([data-kind="future"])::before {
   content:''; position:absolute; top:50%; left:0; right:-1px; height:1px; background:rgb(var(--color-accent-sub));
@@ -87,14 +96,14 @@
 .office-anim-onion output { width:34px; text-align:right; }
 /* 픽셀 편집기의 두 캔버스 중 참고 그림만 위로 올린다. 실제 그림과 선택 영역은 바꾸지 않는다. */
 .office-px-stage[data-onion] .office-px-layer:first-child { z-index:1; }
-.office-px-stage[data-onion] :is(.office-px-grid, .office-px-axis, .office-px-sel) { z-index:2; }
+.office-px-stage[data-onion] :is(.office-px-grid, .office-px-axis, .office-px-sel, .office-px-body, .office-px-seat) { z-index:2; }
 .office-anim-board { margin:0; padding:0; border:0; min-width:0; }
 .office-anim-board:disabled .office-px { pointer-events:none; }
 .office-anim-board:disabled .office-px-tools { opacity:0.55; }
 .office-animator .office-px-say { margin:0; font-size:11px; }
 /* 동작 탭의 알림 줄: 글이 바뀌어도 높이가 그대로다(아래 그림판이 흔들리지 않게). */
 .office-animator .office-anim-say { margin:0; min-height:18px; font-size:11px; }
-.office-animator > .office-deco-note { margin:0; }
+.office-animator > .office-deco-note, .office-animator > .office-deco-help { margin:0; }
 @media (max-height:940px) {
   .office-animator { gap:5px; }
   .office-anim-time { gap:4px; padding-block:5px; }

@@ -14,6 +14,11 @@ export const OFFICE_WIDE = 64;
 /** 넓은 그림 안에서 몸(32×48)이 시작하는 자리. */
 export const OFFICE_BODY_X = (OFFICE_WIDE - OFFICE_SPRITE_W) / 2;
 export const OFFICE_BODY_Y = OFFICE_WIDE - OFFICE_SPRITE_H;
+/**
+ * 앉았을 때 의자의 앉는 자리가 놓이는 줄(그림판의 안내선): 앉으면 몸이 0.2 낮아지고 의자의 앉는 자리는 0.48 이므로 발끝에서 0.68, 한 칸이 32점이다.
+ * 이 아래는 의자와 책상에 가려질 수 있다.
+ */
+export const OFFICE_SEAT_Y = OFFICE_WIDE - Math.round(0.68 * OFFICE_SPRITE_W);
 
 export const isOfficeWide = (pixels: OfficePixels): boolean => pixels.w === OFFICE_WIDE && pixels.h === OFFICE_WIDE && pixels.data.length === OFFICE_WIDE * OFFICE_WIDE * 4;
 export const isOfficeBody = (pixels: OfficePixels): boolean => pixels.w === OFFICE_SPRITE_W && pixels.h === OFFICE_SPRITE_H && pixels.data.length === OFFICE_SPRITE_W * OFFICE_SPRITE_H * 4;

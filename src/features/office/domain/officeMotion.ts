@@ -40,49 +40,25 @@ function forShare(slot: OfficeAnimationSlot, stride: number): OfficeAnimationSlo
   return { enabled, automatic, length, tracks };
 }
 
-/** 묶은 결과: 보낼 글, 키를 몇 개에 하나씩 남겼는지(1 이면 모두), 손으로 그린 동작을 뺐는지. */
-type Packed = { packed: string; stride: number; dropped: boolean };
-async function pack(eyes: OfficeEyes, all: readonly OfficeAnimationSlot[] | null, dropped = false): Promise<Packed> {
+/** 보낼 글로 묶는다. slots 가 null 이면 눈만 싣는다(동작은 계정에 있다). 옛 앱에 보내는 동작은 그림이 많으면 키를 솎고, 그래도 크면 손으로 그린 것을 뺀다. */
+export async function packOfficeMotion(eyes: OfficeEyes, all: readonly OfficeAnimationSlot[] | null): Promise<string> {
   const layer = eyes.enabled && OFFICE_FACINGS.some(dir => eyes.poses[dir].some(Boolean))
     ? { enabled: true, poses: eyes.poses } : null;
   const slots = all?.slice(0, OFFICE_OLD_CLIPS) ?? [];
-  if (!layer && !slots.some(slot => slot.enabled)) return { packed: '', stride: 1, dropped };
+  if (!layer && !slots.some(slot => slot.enabled)) return '';
   for (const stride of [1, 2, 4, 8, 16, 32, 48]) {
     const motion = all && encodeOfficeAnimation(slots.map(slot => forShare(slot, stride)));
     const file = new Blob([JSON.stringify([layer, motion])]);
     if (file.size > MAX_UNPACKED) continue;
     const bytes = await new Response(file.stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
     if (bytes.byteLength <= OFFICE_MOTION_BYTES * 3 / 4) {
-      return { packed: btoa(String.fromCharCode(...new Uint8Array(bytes))), stride, dropped };
+      return btoa(String.fromCharCode(...new Uint8Array(bytes)));
     }
   }
   // 비정상적으로 복잡한 그림은 내 캐릭터에만 남기고 자동 숨쉬기와 눈은 유지한다.
   if (slots.some(slot => slot.enabled && !slot.automatic)) {
-    return pack(eyes, slots.map(slot => slot.automatic ? slot : { ...slot, enabled: false }), true);
+    return packOfficeMotion(eyes, slots.map(slot => slot.automatic ? slot : { ...slot, enabled: false }));
   }
-  return { packed: '', stride: 1, dropped: true };
-}
-
-/** slots 가 null 이면 눈만 싣는다(동작은 계정에 있다). */
-export async function packOfficeMotion(eyes: OfficeEyes, slots: readonly OfficeAnimationSlot[] | null): Promise<string> {
-  return (await pack(eyes, slots)).packed;
-}
-
-/**
- * 같이 있는 동료의 화면에 내 동작이 어떻게 가는지 재 본다(보내지는 않는다): 그림이 많으면 키를 stride 개에 하나씩만 남기고,
- * 그래도 크면 손으로 그린 동작을 뺀다(dropped). 동작 탭이 열려 있고 고치기가 1초 넘게 멈췄을 때 한 번만 부른다 —
- * 혼자 있을 때 압축하지 않는 보내는 쪽의 뜻은 그대로다(ui/OfficeAnimator.tsx).
- */
-export async function officeMotionShare(eyes: OfficeEyes, slots: OfficeAnimationSlot[]): Promise<{ stride: number; dropped: boolean }> {
-  const { stride, dropped } = await pack(eyes, slots);
-  return { stride, dropped };
-}
-
-/** 위의 결과를 동작 탭에 알리는 한마디(그림이 많아 줄거나 빠질 때만 — 아니면 빈 글). */
-export function officeMotionShareNote(share: { stride: number; dropped: boolean } | null): string {
-  if (!share) return '';
-  if (share.dropped) return '그림이 많아 같이 있는 동료 화면에는 직접 그린 동작이 보이지 않아요. 키를 줄이면 보여요.';
-  if (share.stride > 1) return `그림이 많아 같이 있는 동료 화면에는 키가 ${share.stride}개에 하나씩만 보여요.`;
   return '';
 }
 

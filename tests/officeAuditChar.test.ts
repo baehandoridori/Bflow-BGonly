@@ -7,7 +7,8 @@ import {
   OfficeAnimationStore, officeAnimation, officeAnimationBoard, officeAnimationFixedArt, officeFreshSlots,
 } from '../src/features/office/domain/officeAnimation.ts';
 import { OfficeArtStore, emptyOfficeArtLibrary } from '../src/features/office/domain/officeArtStore.ts';
-import { OfficeMotionSender, officeGaze, officeMotionDrawing, officeMotionShare, officeMotionShareNote, watchOfficeMotionDrawing } from '../src/features/office/domain/officeMotion.ts';
+import { OfficeMotionSender, officeGaze, officeMotionDrawing, packOfficeMotion, unpackOfficeMotion, watchOfficeMotionDrawing } from '../src/features/office/domain/officeMotion.ts';
+import { OFFICE_MOTION_BYTES } from '../src/shared/officeLive.ts';
 import type { OfficeMotionFrame } from '../src/shared/officeLive.ts';
 import { OfficePixelEditor, officeTraceRestore, officeTraceSave } from '../src/features/office/domain/officePixelEditor.ts';
 import type { OfficePixelDoc } from '../src/features/office/domain/officePixelEditor.ts';
@@ -249,15 +250,15 @@ test('char-02: the player looks at the dots of my picture only when the picture 
 });
 
 test('cross-07: the motion board follows the panel and, on a low office screen, gets smaller so the time row stays in sight (never below 256×256)', () => {
-  // the motion picture is a square (64×64): the shorter side of what the panel gives
-  const normal = { w: 384, h: 500 }, full = { w: 384, h: 384 };
+  // the motion picture is a square (64×64): as wide as the panel has room for beside the colours
+  const normal = 384, full = { w: 384, h: 384 };
   assert.deepEqual(officeAnimationBoard(normal, 0), full, 'not measured yet: as the panel gives');
   assert.deepEqual(officeAnimationBoard(normal, Number.NaN), full);
   assert.deepEqual(officeAnimationBoard(normal, 1400), full, 'a tall screen: as the panel gives');
   assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 384), full);
   assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 300), { w: 300, h: 300 });
   assert.deepEqual(officeAnimationBoard(normal, 700), OFFICE_ANIMATION_BOARD_MIN, 'a very low screen: the smallest (the panel scrolls)');
-  assert.deepEqual(officeAnimationBoard({ w: 128, h: 192 }, 2000), OFFICE_ANIMATION_BOARD_MIN, 'a narrow panel: never smaller than four screen dots for one');
+  assert.deepEqual(officeAnimationBoard(128, 2000), OFFICE_ANIMATION_BOARD_MIN, 'a narrow panel: never smaller than four screen dots for one');
 });
 
 test('char-15: the trace is kept by account until this window closes — the office opened again (a new picture store) finds it, another account does not', () => {
@@ -386,24 +387,22 @@ test('char-01: when 처음으로 cannot write over an unreadable save either, it
   assert.equal(store.setArea('D', 1, eye(20)), true);
 });
 
-test('char-12: how my motions reach the others is measured, not sent, and said only when keys are thinned or the drawing is dropped', async () => {
-  assert.equal(officeMotionShareNote(null), '');
-  assert.equal(officeMotionShareNote({ stride: 1, dropped: false }), '');
-  assert.match(officeMotionShareNote({ stride: 4, dropped: false }), /키가 4개에 하나씩만/);
-  assert.match(officeMotionShareNote({ stride: 1, dropped: true }), /직접 그린 동작이 보이지 않아요/);
+test('char-12: to an app from before the drawings lived in the account, a motion too big for one message goes thinned or not at all', async () => {
   const eyes = decodeOfficeEyes(null);
   const store = new OfficeAnimationStore();
   try {
     store.sample(1, officeDefaultArt());
     store.setEnabled(1, true);
-    assert.deepEqual(await officeMotionShare(eyes, store.getState().slots), { stride: 1, dropped: false });
+    const whole = (await unpackOfficeMotion(await packOfficeMotion(eyes, store.getState().slots))).animation!;
+    assert.deepEqual(Object.keys(whole.getState().slots[1].tracks.D), Object.keys(store.getState().slots[1].tracks.D), 'a small one goes whole');
     // a motion of noise on every frame cannot fit: it is left out for the others
     let seed = 7;
     const noise = () => { const px = createOfficePixels(32, 48); for (let i = 0; i < px.data.length; i++) px.data[i] = i % 4 === 3 ? 255 : (seed = (seed * 1103515245 + 12345) >>> 0) >>> 24; return px; };
     for (const dir of ['D', 'U', 'L', 'R'] as const) for (let frame = 0; frame < 48; frame++) store.setPixels(1, dir, frame, noise());
-    const share = await officeMotionShare(eyes, store.getState().slots);
-    assert.ok(share.dropped || share.stride > 1, JSON.stringify(share));
-    assert.notEqual(officeMotionShareNote(share), '');
+    const packed = await packOfficeMotion(eyes, store.getState().slots);
+    assert.ok(packed.length <= OFFICE_MOTION_BYTES);
+    const left = packed ? (await unpackOfficeMotion(packed)).animation!.getState().slots[1] : null;
+    assert.ok(!left?.enabled || Object.keys(left.tracks.D).length < 48);
   } finally { store.dispose(); }
 });
 

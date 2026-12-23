@@ -85,12 +85,12 @@ export const OFFICE_ANIMATION_BOARD_ABOVE = 600;
 /** 동작 탭 그림판의 가장 작은 크기: 64×64 그림의 점 하나가 4점. */
 export const OFFICE_ANIMATION_BOARD_MIN = { w: 256, h: 256 } as const;
 /**
- * 동작 탭의 그림판 크기(정사각형 — 64×64 그림): 패널이 주는 크기(board — 크게 보면 커진다)를 따르되, 사무실 화면이 낮으면(viewHeight) 그림판 위의
- * 시간 줄 · 단추들을 뺀 높이까지 줄인다 — 창이 낮아도 패널을 내리지 않고 시간 줄과 그림판을 함께 본다. 가장 작아도 256(그보다 낮은 창에서는
- * 패널을 내려 본다). 세로를 아직 모르면(0 · 틀린 값) 패널이 주는 그대로다. 창의 높이(innerHeight)가 아니라 사무실 화면의 높이를 본다.
+ * 동작 탭의 그림판 크기(정사각형 — 64×64 그림): 패널 안에서 그림판이 쓸 수 있는 가로(room — 크게 보면 커진다)를 따르되, 사무실 화면이 낮으면(viewHeight)
+ * 그림판 위의 시간 줄 · 단추들을 뺀 높이까지 줄인다 — 창이 낮아도 패널을 내리지 않고 시간 줄과 그림판을 함께 본다. 가장 작아도 256(그보다 낮은
+ * 창에서는 패널을 내려 본다). 세로를 아직 모르면(0 · 틀린 값) 가로만 본다. 창의 높이(innerHeight)가 아니라 사무실 화면의 높이를 본다.
  */
-export function officeAnimationBoard(board: { w: number; h: number }, viewHeight: number): { w: number; h: number } {
-  const full = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(board.w, board.h));
+export function officeAnimationBoard(room: number, viewHeight: number): { w: number; h: number } {
+  const full = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Number.isFinite(room) ? Math.floor(room) : 0);
   if (!Number.isFinite(viewHeight) || viewHeight <= 0) return { w: full, h: full };
   const side = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(full, Math.floor(viewHeight) - OFFICE_ANIMATION_BOARD_ABOVE));
   return { w: side, h: side };
