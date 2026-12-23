@@ -9,6 +9,9 @@
  * 둘이 거의 같이 집었으면(thingTie) 계정 id 가 앞선 쪽이 든 것이다 — 모든 화면이 같은 답을 낸다. 든 사람이 사라지면 집기 전 자리로 돌아간다.
  * 던진 물건은 사람 던지기와 같은 계산(officeThrow — 물건의 성질로)이라 어느 화면에서나 같은 자리에 멈추고, 배치가 어긋난 화면을 위해 마지막에
  * 던진 사람이 알려 준 자리(e)로 맞춘다. 던진 때부터의 시간으로 읽기만 하므로, 창이 가려졌다가 돌아오면 벌써 바닥에 있다.
+ *
+ * 고양이가 떨어뜨리는 것(fall)과 제자리로 돌리는 것(tidy)은 여기서 알리지도 적지도 않는다 — 고양이의 소식 하나와 서버 요청 하나가 여러 개를 함께
+ * 맡는다(cat/catBrain.ts). 떨어질 때가 되기 전까지는 아직 책상 위의 물건이다.
  */
 import { OFFICE_DEED, officeDeedDirection, officeThingKeyOf, parseOfficeDeed } from '../../../shared/officeDeed.ts';
 import type { OfficeLiveDeed, OfficeThingKey, OfficeThrowNear } from '../../../shared/officeDeed.ts';
@@ -56,12 +59,17 @@ export interface OfficeThingsOptions {
   hit(u: string): void;
 }
 
+/** 떨어지는 동안의 모습: 떠난 뒤 age(ms)의 자리와 화면에서 돈 각. */
+export type OfficeThingFall = (age: number) => { x: number; y: number; z: number; roll: number };
+
 /** 그릴 물건 하나. roll 은 화면에서 돈 각(라디안, 왼쪽으로 도는 쪽이 +). */
 export interface OfficeThingShown { readonly of: OfficeThingKey; readonly x: number; readonly y: number; readonly z: number; readonly roll: number }
 
 type Place =
   | { readonly is: 'held'; readonly u: string; readonly since: number; readonly from: OfficeThingSpot | null }
   | { readonly is: 'air'; readonly since: number; readonly air: number; readonly result: OfficeThrowResult; readonly i: readonly [number, number]; readonly end: OfficeThingSpot; heard: number }
+  /** 고양이가 떨어뜨린다: since 가 되면 책상을 떠나(out) long(ms) 동안 떨어져 end 에 멈춘다. */
+  | { readonly is: 'fall'; readonly since: number; readonly long: number; readonly end: OfficeThingSpot; readonly look: OfficeThingFall; out: boolean }
   | { readonly is: 'floor'; readonly at: OfficeThingSpot };
 interface Thing { readonly of: OfficeThingKey; place: Place; touched: number }
 const flightTime = (power = 0) => OFFICE_THROW_THING.air + .05 * power;
@@ -169,6 +177,26 @@ export class OfficeThings {
     return !thing ? null : from ? { v: 1, k: 'o', of: thing.of, a: 'put', ...from } : { v: 1, k: 'o', of: thing.of, a: 'home' };
   }
 
+  // ─── 고양이의 일(알리지도 적지도 않는다) ───
+
+  /** 책상에 있는 이 물건이 since(이 시계 — 앞날일 수 있다)에 떠나 end 로 떨어진다. 벌써 나가 있거나 내가 모르는 물건이면 아무 일도 없다. */
+  fall(of: OfficeThingKey, since: number, long: number, end: OfficeThingSpot, look: OfficeThingFall): boolean {
+    if (this.things.has(officeThingId(of)) || !this.options.known(of)) return false;
+    this.add(of, { is: 'fall', since, long, end, look, out: false });
+    return true;
+  }
+
+  /** 이것들을 제자리로 돌린다. 누가 들고 있는 것은 그대로다. */
+  tidy(of: readonly OfficeThingKey[]): void {
+    for (const key of of) { const thing = this.things.get(officeThingId(key)); if (thing && thing.place.is !== 'held') this.rest(thing); }
+  }
+
+  /** 떨어질 때를 기다리던 것 가운데 때가 된 것이 있는가: 가볍게 다시 그리던 무대가 온전한 한 장으로 돌아올 때를 안다. */
+  due(): boolean {
+    for (const { place } of this.things.values()) if (place.is === 'fall' && this.options.now() >= place.since) return true;
+    return false;
+  }
+
   // ─── 남의 일 ───
 
   /** 남의 소식 하나. */
@@ -217,7 +245,7 @@ export class OfficeThings {
       if (place.is === 'held') {
         // 남이 든 것: 적힌 자리가 집기 전과 다르면 놓은 소식을 놓쳤다.
         if (place.u === me || (at ? !!place.from && place.from.x === at.x && place.from.z === at.z : !place.from)) continue;
-      } else if (at && place.is === 'floor' && place.at.x === at.x && place.at.z === at.z) continue;
+      } else if (at && (place.is === 'floor' ? place.at.x === at.x && place.at.z === at.z : place.is === 'fall')) continue;
       if (at) this.move(thing, { is: 'floor', at }); else this.rest(thing);
       thing.touched = -Infinity;
       this.rested.delete(id);
@@ -242,7 +270,11 @@ export class OfficeThings {
     const place = this.mineThing()?.place;
     return place?.is === 'held' ? Math.min(OFFICE_DEED.thingHold, Math.max(0, Math.floor((this.options.now() - place.since) / 1000))) : 0;
   }
-  isOut(of: OfficeThingKey): boolean { return this.things.has(officeThingId(of)); }
+  /** 책상을 떠나 있는가. 떨어질 때를 기다리는 것은 아직 책상 위에 있다. */
+  isOut(of: OfficeThingKey): boolean {
+    const place = this.things.get(officeThingId(of))?.place;
+    return !!place && !(place.is === 'fall' && !place.out);
+  }
   /** 그 물건을 든 사람. 아무도 안 들었으면 null. */
   holder(of: OfficeThingKey): string | null {
     const place = this.things.get(officeThingId(of))?.place;
@@ -251,7 +283,10 @@ export class OfficeThings {
   /** 바닥에 나와 있는 것들과 그 자리(날고 있는 것은 멈출 자리). 내가 모르는 물건은 빠진다. */
   floor(): Array<{ of: OfficeThingKey; at: OfficeThingSpot }> {
     const out: Array<{ of: OfficeThingKey; at: OfficeThingSpot }> = [];
-    for (const { of, place } of this.things.values()) if (place.is !== 'held' && this.options.known(of)) out.push({ of, at: place.is === 'air' ? place.end : place.at });
+    for (const { of, place } of this.things.values()) {
+      if (place.is === 'held' || (place.is === 'fall' && !place.out) || !this.options.known(of)) continue;
+      out.push({ of, at: place.is === 'floor' ? place.at : place.end });
+    }
     return out;
   }
 
@@ -262,6 +297,11 @@ export class OfficeThings {
       if (!this.options.known(of)) continue;
       if (place.is === 'floor') { out.push({ of, x: place.at.x, y: 0, z: place.at.z, roll: 0 }); continue; }
       if (place.is === 'held') { const hand = handOf(place.u); if (hand) out.push({ of, ...hand, roll: 0 }); continue; }
+      if (place.is === 'fall') {
+        // 움직임을 줄인 화면에서는 떨어질 자리에 바로 있다.
+        if (place.out) out.push({ of, ...(still ? { ...place.end, y: 0, roll: 0 } : place.look(this.options.now() - place.since)) });
+        continue;
+      }
       const track = place.result.tracks[0], age = this.options.now() - place.since, left = track.to * 1000 - age, at = officeThrowAt(track, age / 1000);
       // 끝에 가서 알려 준 자리로 맞춘다: 배치가 같으면 같은 자리라 아무것도 달라지지 않는다. 자리가 멀수록(난간에서 떼어 놓았다 · 배치가 다르다) 일찍 시작해 천천히.
       const { end } = track, settle = OFFICE_THINGS.settle + OFFICE_THINGS.drift * Math.hypot(place.end.x - end.x, place.end.z - end.z);
@@ -289,6 +329,14 @@ export class OfficeThings {
         if (place.u === me && !this.options.known(thing.of)) { this.giveBack(thing); changed = true; this.dirty = false; }
         continue;
       }
+      if (place.is === 'fall') {
+        const age = now - place.since;
+        if (age < 0) continue;
+        if (!place.out) { place.out = true; this.rev++; }
+        changed = true;
+        if (age >= place.long) thing.place = { is: 'floor', at: place.end }; else busy = true;
+        continue;
+      }
       if (place.is !== 'air') continue;
       const age = (now - place.since) / 1000, { sounds, tracks: [track] } = place.result;
       for (; place.heard < sounds.length && sounds[place.heard].at <= age; place.heard++) {
@@ -309,9 +357,9 @@ export class OfficeThings {
     return null;
   }
 
-  /** u 가 든다. 집기 전 자리를 적어 둔다: 바닥(날던 것은 멈출 자리), 책상이면 null. 남의 손에서 넘어온 것이면 그 사람이 집기 전 자리다. */
+  /** u 가 든다. 집기 전 자리를 적어 둔다: 바닥(날던 것 · 떨어지는 것은 멈출 자리), 책상이면 null. 남의 손에서 넘어온 것이면 그 사람이 집기 전 자리다. */
   private hold(of: OfficeThingKey, u: string, since: number): void {
-    const thing = this.things.get(officeThingId(of)), was = thing?.place, from = !was ? null : was.is === 'held' ? was.from : was.is === 'air' ? was.end : was.at;
+    const thing = this.things.get(officeThingId(of)), was = thing?.place, from = !was ? null : was.is === 'held' ? was.from : was.is === 'floor' ? was.at : was.end;
     const place: Place = { is: 'held', u, since, from };
     // 한 사람은 하나만 든다: 앞의 것을 놓은 소식을 못 들었으면 그것은 집기 전 자리로.
     for (const other of [...this.things.values()]) if (other !== thing && other.place.is === 'held' && other.place.u === u) this.letGo(other);

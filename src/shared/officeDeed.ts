@@ -5,6 +5,9 @@
  * 같은 방송 `m` 에 새 k 로 싣는다: v1.159.0 까지의 앱은 모르는 k 를 조용히 버린다(v 는 올리지 않는다). 쓰는 글자는 움직임의 g · p · s · c 와 겹치지 않는다.
  * 사람은 계정 id 로 가리킨다(보낸 사람은 방송에 붙는 접속 이름 s 로 안다 — 받는 쪽 통로가 계정 id 로 바꿔 준다). 이름 · 글은 싣지 않는다.
  */
+// @ts-ignore TS5097 — officeLive.ts 와 같은 까닭(node --test 가 이 파일을 그대로 읽는다).
+import { parseOfficeCatDeed } from './officeCat.ts';
+import type { OfficeCatDeed } from './officeCat.ts';
 import type { OfficeDir } from './officeLive.ts';
 
 /** 하자고 하는 것: 인사 · 하이파이브 · 손잡기 · 들기. */
@@ -64,7 +67,9 @@ export type OfficeLiveDeed = { v: 1 } & (
   // w 는 그 사람들의 표식(club/clubWire.ts 의 memberKey)이고, 0 보다 작은 것은 도는 판에 앉아 있다가 나간 사람이다 — 판이 도는 중에도 돌아올 수 있다.
   | { k: 'q'; r: 0 }
   | { k: 'q'; r: number; c: 0 }
-  | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string; w: readonly number[] });
+  | { k: 'q'; r: number; c: number; m: number; t: string; p: 0 | 1; f: string; w: readonly number[] }
+  // 사무실 고양이(v1.186.0): 사람이 고양이에게 한 일과 떨어진 책상 물건. 모양과 검사는 officeCat.ts 에 있다.
+  | OfficeCatDeed);
 
 /**
  * 던질 때 같이 싣는 사람 수, 한 번에 알리는 창문 수, 담배 한 대의 시간(초)과 받아 주는 가장 긴 시간(초), 물건을 든 지 적을 수 있는 가장 긴
@@ -190,6 +195,10 @@ export function parseOfficeDeed(value: unknown): OfficeLiveDeed | null {
       if (!isBit(value.o)) return null;
       if (value.a === undefined) return { v, k: 'h', o: value.o };
       return Number.isInteger(value.a) && (value.a as number) >= 0 && (value.a as number) < OFFICE_DEED.aims ? { v, k: 'h', o: value.o, a: value.a as number } : null;
+    }
+    case 'd': {
+      const cat = parseOfficeCatDeed(value, officeThingKeyOf);
+      return cat ? { v, ...cat } : null;
     }
     default: return null;
   }

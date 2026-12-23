@@ -317,7 +317,7 @@ test('다리: 로그인이 없으면 sign-in, as 가 다르면 보내지 않고 
     await page.api.officeSceneSync({ scene: 0, pending: [], arts: {}, people: {} }, '2'), await page.api.officeSceneSave(save(), '2'),
     await page.api.officeMeSave('desk', { items: [] }, '2'), await page.api.officeChatSend(randomUUID(), 'x', '2'), await page.api.officeChatRead(0, '2'),
   ]) assert.equal(why(answer), 'held');
-  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, titleSet: 0, doodleSave: 0, stickyAdd: 0, stickyRemove: 0, looseSet: 0, chatSend: 0, chatRead: 0, stickyAddAt: 0, stickyMove: 0, decoSave: 0, kitRead: 0, kitSave: 0, noprankSet: 0 });
+  assert.deepEqual(page.handle.calls(), { access: 1, viewerSet: 0, liveSet: 0, sync: 0, sceneSave: 0, meSave: 0, titleSet: 0, doodleSave: 0, stickyAdd: 0, stickyRemove: 0, looseSet: 0, chatSend: 0, chatRead: 0, stickyAddAt: 0, stickyMove: 0, decoSave: 0, kitRead: 0, kitSave: 0, noprankSet: 0, catRead: 0, catAdd: 0, catMess: 0, catTune: 0 });
   const late = page.api.officeSceneSave(save(), '1');
   page.login('2');
   assert.equal(why(await late), 'held', '서버에는 저장됐어도 답은 새 계정의 화면에 가지 않는다');

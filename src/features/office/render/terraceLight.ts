@@ -20,6 +20,26 @@ import type { Material, MeshBasicMaterial, Texture, WebGLProgramParametersWithUn
 export const TERRACE_LIGHTS = 40;
 const LIGHT_COLS = 12, LIGHT_ROWS = 6;
 
+/** 테라스 벽등의 높이(벽에서 4칸마다). */
+export const TERRACE_LAMP_Y = 2.91;
+
+/**
+ * 데크 위에 선 것(사람 · 화분 · 가구)이 받는 테라스의 빛. 옮겨 그리는 칸(OfficeTerrace.ts 의 figure)과, 그 칸을 지나지 않는 또렷한 층의
+ * 고양이(cat/render/catLight.ts)가 같은 숫자를 쓴다 — 여기만 고치면 둘이 함께 바뀐다.
+ */
+export const TERRACE_FIGURE = {
+  /** 밤: 곱하고 조금 더한다. 흐림(over 에 overcast 만큼)과 노을은 곱해 물들인다. */
+  night: [0.5, 0.56, 0.83], lift: [0.01, 0.014, 0.04], over: [0.82, 0.87, 0.95], overcast: 0.45, dusk: [0.24, 0.07, -0.05],
+  /** 벽등: 켜진 정도(밤 · 노을 · 흐림의 몫), 닿는 거리와 옅어지는 폭, 빛깔과 세기, 끊는 단. */
+  lamp: { night: 1.4, dusk: 0.52, over: 0.23, far: 4.6, wide: 2.6, color: [1, 0.64, 0.32], power: 0.4, bands: 5 },
+  /** 볕: 고른 색 그대로(해 · 달의 빛깔만 아주 조금) · 그림자 속. */
+  sunlit: 0.93, sunColor: 0.09, shade: [0.8, 0.84, 0.97],
+} as const;
+
+/** 숫자를 셰이더의 글로(0.5 → .5, 1 → 1.). */
+export const glNum = (value: number): string => (Number.isInteger(value) ? `${value}.` : String(value).replace(/^(-?)0\./, '$1.'));
+export const glVec = (values: readonly number[]): string => `vec3(${values.map(glNum).join(',')})`;
+
 export function terraceLightUniforms() {
   return {
     /** xyz: 빛 쪽(세계 — 낮은 해, 밤은 달), w: 그 빛의 세기(0~1, 구름에 가리면 줄어든다). */

@@ -54,6 +54,8 @@ export interface OfficeLiveOptions {
   titles?: OfficeTitles | null;
   activity?(id: string): string | undefined;
   onSending?(id: string): void;
+  /** 통로에 붙었다(처음과 다시 붙은 때마다). */
+  onJoined?(): void;
 }
 
 export interface OfficeLive {
@@ -151,6 +153,7 @@ export function useOfficeLive(options: OfficeLiveOptions): OfficeLive {
       nameOf: (userId) => now.current.users.find((one) => one.id === userId)?.name ?? '',
       say: (text) => now.current.say(text),
       sceneSignal: () => now.current.sync?.signal(),
+      arrived: () => now.current.onJoined?.(),
       newId: createUuid,
     });
     const look = () => made.settle({ ...liveNow.current, visible: readBackgroundActivityState().visible });

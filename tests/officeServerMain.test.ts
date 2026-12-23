@@ -399,7 +399,7 @@ channelTest('채널: 공동 수조 읽기와 저장까지 등록하고, 화면�
   const app = await open();
   assert.deepEqual([...app.handlers.keys()].sort(), [
     'habitat:read', 'habitat:save',
-    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
+    'office-access:get', 'office-access:set-live', 'office-access:set-viewer', 'office-cat:add', 'office-cat:mess', 'office-cat:read', 'office-cat:tune', 'office-chat:read', 'office-chat:send', 'office-deco:save', 'office-doodle:save', 'office-kit:read', 'office-kit:save', 'office-loose:set', 'office-me:save', 'office-noprank:set', 'office-scene:save', 'office-scene:sync',
     'office-sticky:add', 'office-sticky:add-at', 'office-sticky:move', 'office-sticky:remove', 'office-title:set',
   ]);
   const [first, same] = await Promise.all([app.get(), app.get()]);
@@ -1060,6 +1060,8 @@ test('배선: preload 는 부를 때의 epoch 를 끝에 싣고, 타입에 적�
     ['officeTitleSet', ['bob', title, 'alice'], ['office-title:set', 'bob', title, 'alice']], ['officeChatSend', [ID, '안녕', 'alice'], ['office-chat:send', ID, '안녕', 'alice']],
     ['officeDoodleSave', ['bob', 2, null, 'alice'], ['office-doodle:save', 'bob', 2, null, 'alice']], ['officeStickyAdd', ['bob', ID, '안녕', 'pink', 'alice'], ['office-sticky:add', 'bob', ID, '안녕', 'pink', 'alice']],
     ['officeStickyRemove', [ID, 'alice'], ['office-sticky:remove', ID, 'alice']], ['officeLooseSet', [['bob', 'mug', 1, 2], { x: 3, z: 4 }, 'alice'], ['office-loose:set', ['bob', 'mug', 1, 2], { x: 3, z: 4 }, 'alice']],
+    ['officeCatRead', ['alice'], ['office-cat:read', 'alice']], ['officeCatAdd', [file, 'alice'], ['office-cat:add', file, 'alice']],
+    ['officeCatMess', [[file], 3, 5, 'alice'], ['office-cat:mess', [file], 3, 5, 'alice']], ['officeCatMess', [[], null, null, 'alice'], ['office-cat:mess', [], null, null, 'alice']], ['officeCatTune', [[3, 3, 3, 2], 'alice'], ['office-cat:tune', [3, 3, 3, 2], 'alice']],
     ['officeChatRead', [3, 'alice'], ['office-chat:read', 3, 'alice']], ['officeSyncFileGet', ['alice'], ['office-sync-file:get', 'alice']],
     ['officeSyncFilePut', [file, 'alice'], ['office-sync-file:put', file, 'alice']], ['officeLayoutKeep', [null, 'alice'], ['office-layout:keep', null, 'alice']],
     ['officeArtKeep', [null, 'alice'], ['office-art:keep', null, 'alice']], ['officeLayoutSavedAt', ['alice'], ['office-layout:saved-at', 'alice']],

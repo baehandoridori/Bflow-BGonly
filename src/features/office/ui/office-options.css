@@ -74,7 +74,7 @@
 /* 채팅 내역과 사무실 메뉴는 같은 무대의 너비를 참조한다. */
 .office-view .office-main:has(> .office-log) { container-name:officeStage office-main; }
 /* 옵션 단추가 추가된 줄과 가운데 공기 표시가 겹치지 않게 한다. */
-@container officeStage (max-width:1850px) {
+@container officeStage (max-width:2020px) {
   .office-main:has(.office-options-toggle) .office-air { top:52px; }
 }
 @container officeStage (max-width:1090px) {
@@ -119,6 +119,8 @@
   padding:3px 7px; color:#f2f4ff; background:rgb(15 17 23 / 80%); border-radius:5px;
   font-size:11px; line-height:1.45; max-width:calc(100% - 176px);
 }
+/* 안내 줄(F …)과 같은 자리다: 안내 줄이 떠 있으면 그 위에 선다. :where 는 아래의 채팅 자리가 이기게 한다. */
+.office-main:has(:where(.office-prompt:not(:empty))) .office-street-credit { bottom:78px; }
 .office-main:has(.office-chat-input, .office-chat-note) .office-street-credit { bottom:140px; }
 .office-options .office-lookout-enter {
   width:100%; margin-top:10px; min-height:36px; border:0; border-radius:8px;

@@ -217,18 +217,18 @@ test('다리: 같이 있기의 칸은 모두 없어도 된다(옛 실행 파일�
   const members = new Map([...bridge.matchAll(/^ {2}(\w+)(\??): \((.*?)\) => /gm)].map((match) => [match[1], { optional: match[2] === '?', args: match[3] }]));
   const together = ['habitatRead', 'habitatSave', 'onHabitatChanged', 'officePhotoSave', 'officeAccessGet', 'officeAccessSetViewer', 'officeAccessSetLive', 'onOfficeAccessChanged', 'officeSceneSync', 'officeSceneSave', 'officeMeSave', 'officeTitleSet',
     'officeDoodleSave', 'officeDoodleSaveFine', 'officeStickyAdd', 'officeStickyAddAt', 'officeStickyMove', 'officeStickyRemove', 'officeLooseSet', 'officeDecoSave', 'officeChatSend', 'officeChatRead',
-    'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive', 'officeKitRead', 'officeKitSave', 'officeNoPrankSet',
+    'officeSyncFileGet', 'officeSyncFilePut', 'officeLayoutKeep', 'officeArtKeep', 'officeLayoutSavedAt', 'officeLiveWatch', 'officeLiveMove', 'officeLiveDeed', 'officeLiveMeter', 'onOfficeLive', 'officeKitRead', 'officeKitSave', 'officeNoPrankSet', 'officeCatRead', 'officeCatAdd', 'officeCatMess', 'officeCatTune',
     'crazyLiveOpen', 'crazyLiveSend', 'crazyLiveClose', 'crazyLiveShare', 'onCrazyLive'];
   assert.deepEqual([...members].filter(([, { optional }]) => optional).map(([name]) => name).sort(), [...together].sort());
   // 화면이 아는 계정을 함께 보내는 것들. 1단계의 두 저장은 없어도 되고(as?), 새것은 꼭 보낸다.
   const signed = [...members].filter(([, { args }]) => /\bas\??: string$/.test(args)).map(([name, { args }]) => `${name}${/\bas\?/.test(args) ? '?' : ''}`).sort();
-  assert.deepEqual(signed, ['habitatRead', 'habitatSave', 'officeArtKeep', 'officeArtPut?', 'officeChatRead', 'officeChatSend', 'officeDecoSave', 'officeDoodleSave', 'officeDoodleSaveFine', 'officeKitRead', 'officeKitSave', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeLooseSet', 'officeMeSave', 'officeNoPrankSet', 'officeSceneSave', 'officeSceneSync',
+  assert.deepEqual(signed, ['habitatRead', 'habitatSave', 'officeArtKeep', 'officeArtPut?', 'officeCatAdd', 'officeCatMess', 'officeCatRead', 'officeCatTune', 'officeChatRead', 'officeChatSend', 'officeDecoSave', 'officeDoodleSave', 'officeDoodleSaveFine', 'officeKitRead', 'officeKitSave', 'officeLayoutKeep', 'officeLayoutPut?', 'officeLayoutSavedAt', 'officeLooseSet', 'officeMeSave', 'officeNoPrankSet', 'officeSceneSave', 'officeSceneSync',
     'officeStickyAdd', 'officeStickyAddAt', 'officeStickyMove', 'officeStickyRemove', 'officeSyncFileGet', 'officeSyncFilePut', 'officeTitleSet']);
 });
 
 test('공용 규격은 서로의 규격 말고는 가져오지 않고(메인 · 화면 · 미리보기가 같이 쓴다) 어디에서나 있는 것만 쓴다', () => {
   // 접속 정보는 공용 과제 목록의 키만 허용한다. 한 번짜리 일과 과제 규격에만 의존한다. 거꾸로는 모양(type)만 — 돌고 돌지 않는다.
-  const known = { 'src/shared/officeTogether.ts': [], 'src/shared/officeChallenges.ts': [], 'src/shared/officeLive.ts': ["import { officeBadgeCode } from './officeChallenges.ts';", "import { parseOfficeDeed } from './officeDeed.ts';", "import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';"], 'src/shared/officeDeed.ts': ["import type { OfficeDir } from './officeLive.ts';"] };
+  const known = { 'src/shared/officeCat.ts': ["import type { OfficeThingKey } from './officeDeed.ts';"], 'src/shared/officeTogether.ts': [], 'src/shared/officeChallenges.ts': [], 'src/shared/officeLive.ts': ["import { officeBadgeCode } from './officeChallenges.ts';", "import { parseOfficeDeed } from './officeDeed.ts';", "import type { OfficeExtraSky, OfficeLiveDeed } from './officeDeed.ts';"], 'src/shared/officeDeed.ts': ["import { parseOfficeCatDeed } from './officeCat.ts';", "import type { OfficeCatDeed } from './officeCat.ts';", "import type { OfficeDir } from './officeLive.ts';"] };
   for (const [path, imports] of Object.entries(known)) {
     let code = source(path).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
     for (const line of imports) { assert.equal(code.split(line).length, 2, `${path}: ${line}`); code = code.replace(line, ''); }
