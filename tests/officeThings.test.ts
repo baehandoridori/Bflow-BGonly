@@ -302,6 +302,58 @@ test('창이 가려져 있는 사이에 날아간 것은 돌아왔을 때 벌써
   assert.equal(everywhere(screens, MUG), 'bob');
 });
 
+test('고양이가 떨어뜨리기: 때가 되기 전에는 책상 위의 물건이고, 떨어져 그 자리에 멈춘다. 소식도 서버도 쓰지 않는다', () => {
+  const { screens, clock, wait, saves } = room('ann', 'bob'), [ann, bob] = screens, end = { x: 6.25, z: 7.5 };
+  const look = (age: number) => ({ x: age / 100, y: 0.5, z: 1, roll: Math.PI / 2 });
+  for (const one of screens) assert.equal(one.things.fall(MUG, clock.now + 1000, 800, end, look), true);
+  assert.equal(ann.things.fall(MUG, clock.now, 800, end, look), false, '같은 것이 두 번 떨어지지 않는다');
+  assert.equal(ann.things.fall(['ann', 'gone', 0, 0], clock.now, 800, end, look), false, '모르는 물건은 떨어지지 않는다');
+  const { rev } = ann.things;
+  wait(980);
+  assert.deepEqual([ann.things.isOut(MUG), ann.things.floor(), ann.things.due(), ann.things.rev], [false, [], false, rev]);
+  assert.equal(where(ann, MUG), 'desk');
+  clock.now += 420;
+  assert.equal(ann.things.due(), true);
+  assert.deepEqual(ann.things.step(), { busy: true, changed: true });
+  assert.deepEqual([ann.things.isOut(MUG), ann.things.floor(), ann.things.rev > rev], [true, [{ of: MUG, at: end }], true]);
+  assert.deepEqual(ann.things.list(() => null), [{ of: MUG, ...look(400) }]);
+  assert.deepEqual(ann.things.list(() => null, 0, true), [{ of: MUG, ...end, y: 0, roll: 0 }], '움직임을 줄이면 떨어질 자리에 바로 있다');
+  wait(600);
+  assert.deepEqual(everywhere(screens, MUG), [end.x, end.z]);
+  assert.deepEqual(ann.things.step(), { busy: false, changed: false });
+  assert.deepEqual([ann.sent, bob.sent, saves], [[], [], []]);
+  // 바닥에 있는 다른 것과 똑같이 집고, 놓을 데 없이 떠나면 그 바닥이다.
+  assert.equal(bob.things.grab(MUG), true);
+  assert.deepEqual(bob.things.parting(), { v: 1, k: 'o', of: MUG, a: 'put', ...end });
+});
+
+test('고양이가 떨어뜨리기: 그 전에 집으면 떨어지지 않고, 목록을 받아도 앞질러 바닥에 놓이지 않으며, 모두 제자리로는 든 것을 빼고 돌린다', () => {
+  const { screens, clock, pass, wait } = room('ann', 'bob'), [ann, bob] = screens, end = { x: 6.25, z: 7.5 }, look = () => ({ x: 0, y: 0, z: 0, roll: 0 });
+  for (const one of screens) { one.things.fall(MUG, clock.now + 40_000, 800, end, look); one.things.fall(POT, clock.now + 500, 800, { x: 2, z: 3 }, look); }
+  wait(15_000);
+  // 우당탕탕은 서버에 먼저 적힌다: 맞추기의 목록에는 벌써 바닥에 있다.
+  for (const one of screens) one.things.take([[...MUG, end.x, end.z], [...POT, 2, 3]]);
+  assert.equal(everywhere(screens, MUG), 'desk');
+  assert.deepEqual(everywhere(screens, POT), [2, 3]);
+  assert.equal(bob.things.grab(MUG), true);
+  pass(); wait(30_000);
+  assert.equal(everywhere(screens, MUG), 'bob');
+  for (const one of screens) one.things.tidy([MUG, POT, ['ann', 'gone', 0, 0]]);
+  assert.deepEqual([everywhere(screens, MUG), everywhere(screens, POT)], ['bob', 'desk']);
+  assert.equal(bob.things.home(), true);
+  pass();
+  assert.equal(everywhere(screens, MUG), 'desk');
+  // 목록에서 빠졌으면(누가 벌써 치웠다) 기다리던 것도 없던 일이 된다.
+  ann.things.fall(MUG, clock.now + 60_000, 800, end, look);
+  wait(12_000);
+  ann.things.take([]);
+  wait(60_000);
+  assert.equal(where(ann, MUG), 'desk');
+  ann.things.fall(MUG, clock.now + 60_000, 800, end, look);
+  ann.things.newDay();
+  assert.equal(ann.things.size, 0);
+});
+
 test('아무것도 나가 있지 않으면 할 일이 없다', () => {
   const { screens: [ann] } = room('ann');
   ann.things.here(new Set()); ann.things.take([]); ann.things.newDay();
