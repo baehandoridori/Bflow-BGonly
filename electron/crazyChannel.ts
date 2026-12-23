@@ -4,6 +4,7 @@
  *
  * 붙는 조건은 사무실 통로(officeLiveChannel.ts)와 같다: 같이 있기가 켜짐 · 본 채널(bflow-realtime)이 붙어 있음. 거기에 화면이 방을 열었거나 들어가
  * 있어야 한다 — 게임을 하지 않는 사람에게는 채널도 소식도 하나도 늘지 않는다. 채널의 이름은 여기서 짓고 메인 밖으로 내보내지 않는다.
+ * 다만 이미 연 방은 서버에 잠깐 닿지 못한 것(offline)만으로 닫지 않는다: 그때 알게 된 것은 없고, 닫으면 하던 판에서 혼자 나가게 된다.
  *
  * **게임 때문에 본 기능(씬 체크 · 댓글)의 실시간이 끊기면 안 된다.** 본 채널이 끊기면 함께 빠지고, 10분에 두 번까지는 5초 뒤에, 그다음은 60초 뒤에 다시
  * 붙는다. 60초 동안 이어지지 않으면 방(crazyParty.ts)이 스스로 그만두므로, 게임이 끊김의 까닭이어도 되풀이되지 않는다.
@@ -43,7 +44,8 @@ export function createCrazyChannel(deps: CrazyChannelDependencies) {
   let room: Room | null = null, link: Link | null = null, again: ReturnType<typeof setTimeout> | null = null;
   let mainUp = false, closed = false, nextAt = -Infinity, drops: number[] = [];
 
-  const nameOf = (now: OfficeRoomNow | null, number: number) => (now?.access.live && now.room ? `bflow-crazy-${now.room}-${number}${deps.dev ? '-dev' : ''}` : null);
+  /** kept 는 이미 연 방이다. */
+  const nameOf = (now: OfficeRoomNow | null, number: number, kept = false) => (now?.room && (now.access.live || (kept && now.access.offline)) ? `bflow-crazy-${now.room}-${number}${deps.dev ? '-dev' : ''}` : null);
   const sameMark = (a: Mark, b: Mark | null): boolean => b !== null && a.userId === b.userId && a.epoch === b.epoch;
   const log = (what: string) => console.log(`[미친놈들 아케이드] 실시간 ${what}`);
 
@@ -51,7 +53,7 @@ export function createCrazyChannel(deps: CrazyChannelDependencies) {
   function settle(now: OfficeRoomNow | null = deps.access()): void {
     if (again !== null) { clearTimeout(again); again = null; }
     if (!room) return;
-    const name = nameOf(now, room.number);
+    const name = nameOf(now, room.number, true);
     // 같이 있기가 꺼졌거나 로그인이 바뀌었다.
     if (!now || !name || !sameMark(room, now)) { close(); deps.event({ t: 'closed' }); return; }
     room.live.setPeople(now.access.people);

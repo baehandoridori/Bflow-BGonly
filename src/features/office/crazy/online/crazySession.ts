@@ -282,8 +282,8 @@ export class CrazySession {
   }
 
   private close(): void {
-    // 나만 있던 방이면 이제 없는 방이다. 다른 사람이 있으면 다음 방장이 새로 알린다.
-    if (this.view.leading && this.view.others === 0) this.options.port.tell({ v: 1, k: 'q', r: this.number, c: 0 });
+    // 내가 알린 방은 내가 거둔다. 다른 사람이 있으면 다음 방장이 곧바로 새로 알린다 — 그 사람까지 함께 나갔어도 끝난 방이 목록에 남지 않는다.
+    if (this.view.leading) this.options.port.tell({ v: 1, k: 'q', r: this.number, c: 0 });
     this.stop();
     if (holders.get(this.options.port) === this) this.options.port.close();
   }

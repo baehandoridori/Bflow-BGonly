@@ -74,7 +74,7 @@ function fakeClient() {
   return client;
 }
 
-type Now = { userId: string; epoch: number; room: string; access: { live: boolean; people: string[] } };
+type Now = { userId: string; epoch: number; room: string; access: { live: boolean; people: string[]; offline?: true } };
 const ME = { userId: 'me', epoch: 4 };
 async function main(options: { dev?: boolean; up?: boolean } = {}) {
   const module = await load(), client = fakeClient(), events: CrazyLiveEvent[] = [], usage: any = { day: '', sent: 0, received: 0, billed: 0, requests: 0 }, written: string[] = [];
@@ -85,7 +85,7 @@ async function main(options: { dev?: boolean; up?: boolean } = {}) {
     live: undefined as any,
     of: (t: CrazyLiveEvent['t']) => events.filter((event) => event.t === t),
     async enter(number = 77) { const answer = app.live.open(ME, number); client.last().up(); await settle(); return answer; },
-    change(next: Partial<Now['access']> & { room?: string } | null) { app.now = next && { ...ME, room: next.room ?? ROOM, access: { live: next.live ?? true, people: next.people ?? ['me', 'ann', 'bob'] } }; app.live.room(app.now); },
+    change(next: Partial<Now['access']> & { room?: string } | null) { app.now = next && { ...ME, room: next.room ?? ROOM, access: { live: next.live ?? true, people: next.people ?? ['me', 'ann', 'bob'], ...(next.offline ? { offline: true as const } : {}) } }; app.live.room(app.now); },
     /** 남의 접속에서 온 소식 하나. */
     say: (s: string, u: string, n: unknown = { k: 'beat' }) => client.last().hear({ s, u, n }),
   };
@@ -268,6 +268,22 @@ timed('사무실의 방이 바뀌면 옮겨 붙고, 같이 있기가 꺼지거�
   app.now = { ...app.now!, epoch: 5 };
   app.live.room(app.now);
   assert.deepEqual([app.client.live(), app.events.at(-1)!.t], [[], 'closed']);
+});
+
+timed('서버에 잠깐 닿지 못한 것으로는 하던 방을 닫지 않는다. 새로 열지는 못하고, 꺼진 것을 알게 되면 그때 그만둔다', async () => {
+  const app = await main();
+  await app.enter();
+  app.change({ live: false, offline: true });
+  assert.deepEqual([app.client.live().length, app.of('closed').length], [1, 0]);
+  // 그사이 줄이 끊겨도 다시 붙는다.
+  app.live.mainStatus('CHANNEL_ERROR'); app.live.mainStatus('SUBSCRIBED');
+  await pass(5000);
+  assert.equal(app.client.live().length, 1);
+  app.live.send({ k: 'beat' }, 4);
+  app.change({ live: false });
+  assert.deepEqual([app.client.live(), app.events.at(-1)!.t], [[], 'closed']);
+  app.change({ live: false, offline: true });
+  assert.deepEqual(app.live.open(ME, 78), { ok: false, why: 'off' });
 });
 
 timed('화면과의 채널: 사무실 화면의 지금 로그인만 듣는다', async () => {
@@ -490,7 +506,6 @@ timed('방장이 나가면 다음 사람이 이어받아 알리고, 마지막 �
   await office.run(3000);
   host.leave();
   assert.deepEqual([host.done, ann.ended, ann.pc.number], [true, [], null], '스스로 나온 것은 알리지 않는다');
-  assert.notEqual(office.ads('ann').at(-1).c, 0, '남은 사람이 있으면 닫힌 것이 아니다');
   await office.run(3000);
   assert.deepEqual([guest.view.leading, guest.view.others], [true, 0]);
   assert.deepEqual([office.ads('bob').at(-1).r, office.ads('bob').at(-1).c], [77, 1]);
@@ -506,6 +521,27 @@ timed('방장이 나가면 다음 사람이 이어받아 알리고, 마지막 �
   assert.deepEqual(office.ads('bob').at(-1), { v: 1, k: 'q', r: 77, c: 0 });
   await office.run(3000);
   assert.deepEqual(office.ads('bob').at(-1), { v: 1, k: 'q', r: 77, c: 0 }, '나온 뒤에는 말이 없다');
+});
+
+timed('방장만 나가면 방은 목록에 이어지고, 둘이 함께 나가면 끝난 방이 남지 않는다', async () => {
+  const office = new Office(), ann = office.enter('ann'), bob = office.enter('bob'), cat = office.enter('cat'), rooms = new CrazyRooms(() => undefined, () => undefined);
+  cat.options.port.listenOffice((event) => rooms.hear(event));
+  office.here('cat', ['ann', 'bob']);
+  const host = await open(ann);
+  await office.run(1000);
+  const guest = await join(bob), listed = () => rooms.list.map((one) => [one.room, one.host, one.count]);
+  await office.run(3000);
+  assert.deepEqual(listed(), [[77, 'ann', 2]]);
+  host.leave();
+  await office.run(1000);
+  assert.deepEqual(listed(), [[77, 'bob', 1]]);
+  const back = await join(ann);
+  await office.run(3000);
+  assert.deepEqual(listed(), [[77, 'bob', 2]]);
+  // 방장의 인사가 닿기 전에 남은 사람도 나갔다: 이어받을 사람이 없다.
+  guest.leave(); back.leave();
+  await office.run(3000);
+  assert.deepEqual(listed(), []);
 });
 
 timed('혼자일 때는 이 PC 안에서만 한다: 그동안 아무도 들어오지 못하고, 끝나면 방에 남는다', async () => {
