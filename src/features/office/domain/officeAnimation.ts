@@ -82,6 +82,8 @@ export function officeAnimationFixedArt(art: OfficeArt): OfficeArt {
 
 /** 동작 탭의 그림판 위에 놓이는 것(패널 머리 · 탭 · 켜기 · 예시 · 방향 · 시간 줄 · 알림 줄 · 도구 · 굵기)과 그림판 테두리의 높이(화면 점, 어림). */
 export const OFFICE_ANIMATION_BOARD_ABOVE = 600;
+/** 크게 볼 때는 시간 줄부터 센다: 패널 머리 · 행동 고르기는 내려서 지나가고, 시간 줄과 큰 그림판이 함께 보인다. */
+export const OFFICE_ANIMATION_BOARD_ABOVE_ROOMY = 400;
 /** 동작 탭 그림판의 가장 작은 크기: 64×64 그림의 점 하나가 4점. */
 export const OFFICE_ANIMATION_BOARD_MIN = { w: 256, h: 256 } as const;
 /**
@@ -89,10 +91,10 @@ export const OFFICE_ANIMATION_BOARD_MIN = { w: 256, h: 256 } as const;
  * 그림판 위의 시간 줄 · 단추들을 뺀 높이까지 줄인다 — 창이 낮아도 패널을 내리지 않고 시간 줄과 그림판을 함께 본다. 가장 작아도 256(그보다 낮은
  * 창에서는 패널을 내려 본다). 세로를 아직 모르면(0 · 틀린 값) 가로만 본다. 창의 높이(innerHeight)가 아니라 사무실 화면의 높이를 본다.
  */
-export function officeAnimationBoard(room: number, viewHeight: number): { w: number; h: number } {
+export function officeAnimationBoard(room: number, viewHeight: number, roomy = false): { w: number; h: number } {
   const full = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Number.isFinite(room) ? Math.floor(room) : 0);
   if (!Number.isFinite(viewHeight) || viewHeight <= 0) return { w: full, h: full };
-  const side = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(full, Math.floor(viewHeight) - OFFICE_ANIMATION_BOARD_ABOVE));
+  const side = Math.max(OFFICE_ANIMATION_BOARD_MIN.w, Math.min(full, Math.floor(viewHeight) - (roomy ? OFFICE_ANIMATION_BOARD_ABOVE_ROOMY : OFFICE_ANIMATION_BOARD_ABOVE)));
   return { w: side, h: side };
 }
 

@@ -15,10 +15,10 @@ export const OFFICE_WIDE = 64;
 export const OFFICE_BODY_X = (OFFICE_WIDE - OFFICE_SPRITE_W) / 2;
 export const OFFICE_BODY_Y = OFFICE_WIDE - OFFICE_SPRITE_H;
 /**
- * 앉았을 때 의자의 앉는 자리가 놓이는 줄(그림판의 안내선): 앉으면 몸이 0.2 낮아지고 의자의 앉는 자리는 0.48 이므로 발끝에서 0.68, 한 칸이 32점이다.
- * 이 아래는 의자와 책상에 가려질 수 있다.
+ * 앉았을 때 의자의 앉는 자리가 놓이는 줄(그림판의 안내선). 화면에서 잰 값이다(처음 시점, 자를 그린 그림을 앉혀 보았다): 회의 의자 · 책상 의자 53,
+ * 소파 51. 이 아래는 의자에 가려진다(의자 밖으로 뻗은 것은 보인다).
  */
-export const OFFICE_SEAT_Y = OFFICE_WIDE - Math.round(0.68 * OFFICE_SPRITE_W);
+export const OFFICE_SEAT_Y = 52;
 
 export const isOfficeWide = (pixels: OfficePixels): boolean => pixels.w === OFFICE_WIDE && pixels.h === OFFICE_WIDE && pixels.data.length === OFFICE_WIDE * OFFICE_WIDE * 4;
 export const isOfficeBody = (pixels: OfficePixels): boolean => pixels.w === OFFICE_SPRITE_W && pixels.h === OFFICE_SPRITE_H && pixels.data.length === OFFICE_SPRITE_W * OFFICE_SPRITE_H * 4;

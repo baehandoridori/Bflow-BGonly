@@ -257,6 +257,7 @@ test('cross-07: the motion board follows the panel and, on a low office screen, 
   assert.deepEqual(officeAnimationBoard(normal, 1400), full, 'a tall screen: as the panel gives');
   assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 384), full);
   assert.deepEqual(officeAnimationBoard(normal, OFFICE_ANIMATION_BOARD_ABOVE + 300), { w: 300, h: 300 });
+  assert.deepEqual(officeAnimationBoard(600, 944, true), { w: 544, h: 544 }, 'asked to be big: bigger dots, with the time line still beside it once the head is scrolled past');
   assert.deepEqual(officeAnimationBoard(normal, 700), OFFICE_ANIMATION_BOARD_MIN, 'a very low screen: the smallest (the panel scrolls)');
   assert.deepEqual(officeAnimationBoard(128, 2000), OFFICE_ANIMATION_BOARD_MIN, 'a narrow panel: never smaller than four screen dots for one');
 });

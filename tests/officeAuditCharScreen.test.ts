@@ -118,9 +118,11 @@ test('char-05 · char-15 · cross-03: when the closet cannot keep the present lo
   assert.ok(keys.length >= 2, keys.join(' '));
   assert.equal(new Set(keys).size, keys.length, keys.join(' '));
   // each outfit keeps its own motions: putting it on brings its bundle, once, and says so when it has none (char-03)
-  assert.match(wardrobe, /officeActs\.wear\(next, before, name\);\n\s*return bare \? '이 옷에는 그린 동작이 없어요\./);
-  assert.match(wardrobe, /const follow = officeWearOutfit\(avatar, art\.getState\(\)\.avatar, item\.name\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
-  assert.match(panel, /const follow = officeWearOutfit\(base, art\.getState\(\)\.avatar, '기본 캐릭터'\);\n\s*editor\.replaceAll\(base, [\s\S]*?\(follow \? ' ' \+ follow : ''\), OFFICE_OUTFIT_MARK\);/);
+  assert.match(wardrobe, /officeActs\.wear\(next, before, name\);\n\s*return bare;/);
+  assert.match(wardrobe, /const bare = officeWearOutfit\(avatar, art\.getState\(\)\.avatar, item\.name\);\n\s*editor\.replaceAll\(avatar, [^\n]*, OFFICE_OUTFIT_MARK\);/);
+  assert.match(panel, /const without = officeWearOutfit\(base, art\.getState\(\)\.avatar, '기본 캐릭터'\);\n\s*editor\.replaceAll\(base, [\s\S]*?, OFFICE_OUTFIT_MARK\);\n\s*setBare\(without\);/);
+  // what to do about it is one button under the wardrobe, gone once the change of clothes is undone or something is drawn
+  assert.match(panel, /\{bare && plain && \(\n\s*<div className="office-acts-note office-char-bare" role="status">/);
   // char-03: undoing or redoing the change of clothes in the drawing takes the motions along (so '되돌리기로 취소할 수 있어요' is true of both)
   assert.match(panel, /onChange: \(_doc, save, mark\) => \{\n\s*art\.touchAvatar\(save\);\n\s*if \(mark === OFFICE_OUTFIT_MARK\) officeActs\.wear\(art\.getState\(\)\.avatar\);\n\s*\},/);
   assert.equal((wardrobe + panel).split('OFFICE_OUTFIT_MARK);').length - 1, 2, 'the two changes of clothes carry the mark (the trace does not)');
@@ -217,7 +219,7 @@ test('cross-07: one panel width for the three tabs, 크게 보기 by the panel-s
   // the motion board is sized by the panel and, on a low office screen, kept small enough to see the time row with it —
   // by the height of the office screen the panel measures (not the window's)
   const animator = code(ui('OfficeAnimator.tsx'));
-  assert.match(animator, /const size = officeAnimationBoard\(useBoardRoom\(host, useOfficePanelFit\(\)\.roomy\), viewHeight\);/);
+  assert.match(animator, /const size = officeAnimationBoard\(useBoardRoom\(host, roomy\), viewHeight, roomy\);/);
   assert.match(animator, /export function OfficeAnimator\(\{ art, viewHeight = 0, bring = false \}: \{ art: OfficeArtStore; viewHeight\?: number; bring\?: boolean \}\)/);
   assert.match(panel, /<OfficeAnimator key=\{userId\} art=\{art\} viewHeight=\{sizing\.viewHeight\} bring=\{bring\} \/>/);
   assert.match(ui('OfficePanelSize.tsx'), /return \{ width, wide, canWiden, dragging: dragWidth !== null, fit, viewHeight, style, className, toggle, gripRef, grip \};/);

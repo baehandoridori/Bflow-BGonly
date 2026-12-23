@@ -111,7 +111,8 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
   const base = useMemo(() => officeArtShown(drawn.avatar), [drawn.avatar, drawn.rev]);
   // 그림판의 크기는 패널의 폭이 정하고(크게 보면 커진다), 사무실 화면이 낮으면 시간 줄 · 단추를 뺀 높이까지 줄인다(창의 높이가 아니라 화면의 높이를 본다).
   const host = useRef<HTMLElement>(null);
-  const size = officeAnimationBoard(useBoardRoom(host, useOfficePanelFit().roomy), viewHeight);
+  const { roomy } = useOfficePanelFit();
+  const size = officeAnimationBoard(useBoardRoom(host, roomy), viewHeight, roomy);
   const [close, setClose] = useState(runClose);
   // 다른 옷에서 가져오기 · 지금 그림 색에 맞추기를 보는 중인가. 그사이 옷이 바뀌면(다른 PC) 없던 일이다.
   const [asked, setAsked] = useState<{ mode: 'bring' | 'match'; outfit: string } | null>(() => (bring ? { mode: 'bring', outfit: book.outfit } : null));
@@ -186,9 +187,6 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
     id = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(id);
   }, [playing, frame, length]);
-
-  // 가져오기 창을 열면 포커스를 이 탭에 둔다(누른 단추가 사라져도 키가 무대로 새지 않게). 닫으면 그림판이 스스로 가져간다.
-  useEffect(() => { if (asking) host.current?.focus({ preventScroll: true }); }, [asking]);
 
   const ghost = useMemo(() => {
     if (!onion || playing) return null;
@@ -402,7 +400,7 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
           </div>
         )}
       </div>
-      <div className="office-anim-options">
+      <div className="office-anim-options office-anim-use">
         <label className="office-px-check">
           <input type="checkbox" checked={enabled} onChange={(event) => {
             anim.setEnabled(slot, event.currentTarget.checked);
@@ -410,8 +408,6 @@ export function OfficeAnimator({ art, viewHeight = 0, bring = false }: { art: Of
           }} />{act.name} 사용
         </label>
         <span className="office-anim-key">{enabled ? '' : '켜면 '}{act.when}{act.key && <> <kbd>{act.key}</kbd></>}</span>
-      </div>
-      <div className="office-anim-options">
         {clip.sample !== null && (
           <button type="button" className="office-deco-btn" aria-pressed={doomed === 'sample'}
             onClick={() => replace('sample')} onBlur={() => setDoomed((was) => (was === 'sample' ? null : was))}>

@@ -14,7 +14,7 @@ import { OfficePixelEditor } from '../src/features/office/domain/officePixelEdit
 import { createOfficePixels, fillOfficeRect } from '../src/features/office/domain/officePixels.ts';
 import { officeGetPixel } from '../src/features/office/domain/officePixelEdit.ts';
 import { OFFICE_FACINGS, officeArtFromPalette, officeDefaultArt, officePalette } from '../src/features/office/domain/officeSprite.ts';
-import { OFFICE_SEAT_Y, OFFICE_WIDE } from '../src/features/office/domain/officeWide.ts';
+import { OFFICE_BODY_Y, OFFICE_SEAT_Y, OFFICE_WIDE } from '../src/features/office/domain/officeWide.ts';
 import { OFFICE_AVATAR_POSES, officeBytesToBase64 } from '../src/shared/officeArt.ts';
 import type { OfficeSavedAvatar } from '../src/shared/officeArt.ts';
 
@@ -38,10 +38,11 @@ test('행동의 목록: 모든 칸 줄이 한 번씩 보이고, 누르는 것에
   for (const part of ['once', 'start', 'end'] as const) assert.match(OFFICE_CLIP_BEGINS[part], /^첫 칸은 .*바로 그 순간이에요\./);
 });
 
-test('의자 높이 선: 앉으면 0.2 낮아지는 몸과 0.48 높이의 앉는 자리에서 나온 줄이고, 몸의 자리 안에 있다', () => {
+test('의자 높이 선: 화면에서 잰 줄이다 — 앉았을 때의 높이나 의자의 높이를 바꾸면 다시 잰다', () => {
   assert.match(read('src/features/office/render/OfficeScene.ts'), /export const SEATED_DROP = -0\.2;/);
   assert.match(read('src/features/office/render/officeFurnitureMesh.ts'), /kit\.box\(g, 0\.5, 0\.08, 0\.5, 0, 0\.4, 0, c, f, s\);/);
-  assert.equal(OFFICE_SEAT_Y, OFFICE_WIDE - Math.round((0.2 + 0.48) * 32));
+  assert.equal(OFFICE_SEAT_Y, 52);
+  assert.ok(OFFICE_SEAT_Y > OFFICE_BODY_Y && OFFICE_SEAT_Y < OFFICE_WIDE);
 });
 
 test('몸만 크게 보며 그릴 때: 보이는 데 밖을 지나 돌아온 획은 그 사이를 잇지 않는다', () => {

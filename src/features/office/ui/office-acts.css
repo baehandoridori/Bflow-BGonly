@@ -4,6 +4,7 @@
   background:rgb(var(--color-bg-primary));
 }
 .office-acts-note > span { flex:1; min-width:0; }
+.office-char-bare { margin-bottom:8px; }
 .office-acts-shelf { display:grid; gap:8px; padding-top:10px; border-top:1px solid rgb(var(--color-bg-border)); }
 .office-acts-shelf p, .office-acts-import p { margin:0; }
 .office-acts-shelf > .office-anim-options > .office-deco-btn { flex:1; }
@@ -23,7 +24,7 @@
 .office-acts-loose li span { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-acts-loose .office-wardrobe-remove { border-color:rgb(var(--color-length-down)); }
 
-.office-acts-import { display:grid; gap:16px; }
+.office-acts-import { display:grid; gap:16px; outline:none; }
 .office-acts-outfits { display:flex; flex-wrap:wrap; gap:6px; }
 .office-acts-outfits span { color:rgb(var(--color-text-secondary)); font-size:11px; }
 .office-acts-outfits [aria-pressed="true"] span { color:inherit; opacity:0.75; }

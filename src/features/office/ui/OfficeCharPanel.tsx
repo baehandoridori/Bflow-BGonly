@@ -181,7 +181,9 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
   // '기본 캐릭터로'를 눌렀지만 지금 모습을 옷장에 보관하지 못한 까닭(곁에 '그래도 바꾸기'가 선다).
   const [stuck, setStuck] = useState<string | null>(null);
   // 방금 갈아입은 옷에 그린 동작이 없다(앞 옷에는 있었다): 색 맞춰 가져오는 단추를 보인다. 저절로 가져오지는 않는다.
+  // 갈아입은 것을 되돌리거나 그 옷에 그리기 시작하면 사라진다(plain — 지금 옷에 그린 것이 없나).
   const [bare, setBare] = useState(false), [bring, setBring] = useState(false);
+  const plain = useSyncExternalStore(officeActs.subscribe, () => { const { outfit, outfits } = officeActs.getState(); return !outfits.find((one) => one.id === outfit)?.drawn.length; });
   const editor = useMemo(() => new OfficePixelEditor({
     onChange: (_doc, save, mark) => {
       art.touchAvatar(save);
@@ -210,11 +212,11 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
       return;
     }
     setStuck(null);
-    const follow = officeWearOutfit(base, art.getState().avatar, '기본 캐릭터');
+    const without = officeWearOutfit(base, art.getState().avatar, '기본 캐릭터');
     editor.replaceAll(base, (force
       ? '기본 캐릭터로 바꿨어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.'
-      : '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.') + (follow ? ' ' + follow : ''), OFFICE_OUTFIT_MARK);
-    setBare(!!follow);
+      : '기본 캐릭터로 바꿨어요. 되돌리기로 취소할 수 있어요.'), OFFICE_OUTFIT_MARK);
+    setBare(without);
   };
 
   return (
@@ -235,7 +237,7 @@ export function OfficeCharPanel({ art, reduce, note, shared = false, title, onCl
         <div className="office-char-drawing" hidden={tab !== 'draw'}>
         <section aria-labelledby="office-char-title">
           <OfficeWardrobe key={userId} ref={wardrobe} userId={userId} art={art} editor={editor} onWorn={setBare} />
-          {bare && (
+          {bare && plain && (
             <div className="office-acts-note office-char-bare" role="status">
               <span>이 옷에는 그린 동작이 없어요.</span>
               <button type="button" className="office-deco-btn" onClick={() => pick('animate', true)}>색 맞춰 가져오기</button>

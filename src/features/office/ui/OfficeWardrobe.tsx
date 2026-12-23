@@ -70,13 +70,13 @@ function readCloset(key: string): Closet {
 
 /**
  * 옷을 갈아입는다(입기 · 기본 캐릭터로 — 그림판의 그림을 바꾸기 바로 앞에 부른다): 액팅도 그 옷의 벌로 바뀐다. 지금 옷에는 그린 동작이 있는데
- * 그 옷에는 없으면 그렇게 알리는 한마디를, 아니면 빈 글을 돌려준다. before: 갈아입기 전의 모습(지금 그림판의 그림).
+ * 그 옷에는 없으면 true(패널이 '색 맞춰 가져오기'를 보인다 — ui/OfficeCharPanel.tsx). before: 갈아입기 전의 모습(지금 그림판의 그림).
  */
-export function officeWearOutfit(next: OfficeArt, before: OfficeArt, name: string): string {
+export function officeWearOutfit(next: OfficeArt, before: OfficeArt, name: string): boolean {
   const had = officeActs.drawnFor(before).length > 0 || !!officeActs.getState().outfits.find((one) => one.id === officeActs.getState().outfit)?.drawn.length;
   const bare = had && officeActs.drawnFor(next).length === 0;
   officeActs.wear(next, before, name);
-  return bare ? '이 옷에는 그린 동작이 없어요. 다른 옷의 동작을 색 맞춰 가져올 수 있어요.' : '';
+  return bare;
 }
 
 /** 옷을 갈아입는 일(입기 · 기본 캐릭터로)에 붙이는 그림판의 이름표: 그 일을 되돌리면 동작도 따라 무른다(ui/OfficeCharPanel.tsx). */
@@ -193,11 +193,11 @@ export const OfficeWardrobe = memo(forwardRef<OfficeWardrobeHandle, {
     setDoomed('');
     if (!force && !protect('갈아입기 전')) { setStuck({ name: item.name, why: lastWhy.current }); return; }
     setStuck(null);
-    const follow = officeWearOutfit(avatar, art.getState().avatar, item.name);
+    const bare = officeWearOutfit(avatar, art.getState().avatar, item.name);
     editor.replaceAll(avatar, force ? '옷을 입었어요. 지금 모습은 옷장에 없어요 — 패널을 닫기 전까지만 되돌리기로 되살릴 수 있어요.' : '옷을 입었어요. 되돌리기로 취소할 수 있어요.', OFFICE_OUTFIT_MARK);
     setError('');
-    setNotice('‘' + item.name + '’ 옷을 입었어요.' + (follow ? ' ' + follow : ''));
-    onWorn?.(!!follow);
+    setNotice('‘' + item.name + '’ 옷을 입었어요.');
+    onWorn?.(bare);
   };
   const remove = (item: Outfit) => {
     if (doomed !== item.name) { setDoomed(item.name); setEdit(null); return; }

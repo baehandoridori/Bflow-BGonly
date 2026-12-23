@@ -58,6 +58,9 @@ export function OfficeActsImport({ mode, art, closet, onClose, onTaken }: {
   const [chosen, setChosen] = useState<ReadonlyMap<string, string>>(new Map());
   const [pair, setPair] = useState('');
   const [all, setAll] = useState(false);
+  // 열면 포커스를 여기에 둔다: 누른 단추가 사라져도 키가 무대로 새지 않고, Esc 로 닫힌다. 닫으면 그림판이 스스로 가져간다.
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => { host.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     let gone = false;
     setPicked(null);
@@ -120,7 +123,7 @@ export function OfficeActsImport({ mode, art, closet, onClose, onTaken }: {
     </div>
   );
   return (
-    <div className="office-acts-import" onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
+    <div ref={host} className="office-acts-import" tabIndex={-1} onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onClose(); } }}>
       {!match && (
         <DecoGroup id="office-acts-from" title="어느 옷에서">
           <div className="office-acts-outfits" role="group" aria-labelledby="office-acts-from">

@@ -22,6 +22,8 @@
 .office-anim-aim { display:grid; grid-template-columns:minmax(0, 1fr) 132px; gap:8px; }
 .office-anim-options { display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:26px; }
 .office-anim-options > label:first-child { margin-right:auto; }
+/* 켜기 · 언제 나오는지 · 예시 · 비우기를 한 줄에 — 시간 줄과 그림판이 함께 보이게 위쪽을 낮춘다(좁으면 두 줄). */
+.office-anim-use { flex-wrap:wrap; }
 .office-anim-options > output { flex:1; text-align:center; }
 /* 켜기 칸 옆의 한마디: 사무실에서 무슨 키로 하는지. */
 .office-anim-key { color:rgb(var(--color-text-secondary)); font-size:11px; white-space:nowrap; }
