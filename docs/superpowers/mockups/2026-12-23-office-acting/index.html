@@ -162,7 +162,7 @@ textarea{width:100%;font:inherit;color:var(--ink);background:var(--key);border:1
 
 <section class="band" id="third">
   <h2>세 번째 업데이트: 행동마다 내가 그린 연기가 나와요</h2>
-  <p class="lead">걷기, 달리기, 점프, 방구, 하이파이브, 담배까지 스무 가지가 넘어요. 그리지 않은 행동은 지금 모습 그대로예요.</p>
+  <p class="lead">걷기, 달리기, 점프, 방구, 하이파이브, 담배까지 스무 가지가 넘어요. 그리지 않은 행동은 지금 모습 그대로예요. 동작을 그려 넣어도 행동은 지금과 같은 순간에 일어나요.</p>
   <div class="row" id="which" style="margin-bottom:14px"></div>
   <div class="now">
     <figure><canvas id="actNow" role="img" aria-label="지금 모습"></canvas><figcaption id="actNowSay"></figcaption></figure>
@@ -379,8 +379,8 @@ const ACTS = {
   sit: { name: '앉아 있기', len: 24, pose: (n) => { const t = n % 24; return { f: 'D', sit: 1, y: -2, hy: t > 11 ? 1 : 0, a: [-1, -1], kick: t < 12 ? [at([0, 1, 1, 0], t >> 1), 0] : [0, at([0, 1, 1, 0], t >> 1)] }; } },
   wave: { name: '팔 인사', len: 16, face: 'smile', pose: (n) => { const sw = at([0, 4, 6, 4, 0, -3, -4, -2], n); return { f: 'D', ra: [[25, 26], [31, 20], [32 + sw, 7 + Math.abs(sw) * 0.3]], tilt: at([0, 1, 2, 1, 0, 0, 0, 0], n), a: [0, 0], y: n % 8 < 4 ? 0 : 1 }; } },
   sway: { name: '머리 흔들어 인사', len: 16, face: 'smile', pose: (n) => ({ f: 'D', tilt: at([0, 3, 6, 6, 3, 0, 0, -3, -6, -6, -3, 0], n), hx: at([0, 1, 2, 2, 1, 0, 0, -1, -2, -2, -1, 0], n), y: n % 6 < 3 ? 0 : 1 }) },
-  jump: { name: '점프', len: 20, face: 'wow', pose: (n) => { const t = n % 20; const up = t > 2 && t < 11; return { f: 'D', y: up ? -1 : t < 3 || t === 11 || t === 12 ? 3 : 0, up: up ? at([3, 8, 12, 14, 14, 12, 8, 3], t - 3) : 0, lift: up ? [3, 1] : [0, 0], ...(up ? { la: [[7, 26], [1, 21], [0, 12]], ra: [[24, 26], [30, 21], [31, 12]] } : { a: [1, 1] }) }; } },
-  fart: { name: '방구', len: 36, pose: (n) => { const t = n % 36; const f = t < 4 ? 'D' : 'D', q = t > 3 && t < 14; return { f, y: t < 2 ? 1 : t < 24 ? 4 : 0, spread: t < 24 ? 2 : 0, tilt: q ? (t % 2 ? 2 : -2) : t === 14 ? 0 : 0, a: t < 24 ? [-3, -3] : [0, 0], face: t < 14 ? 'strain' : t < 30 ? 'smile' : 'base', gas: t >= 14 ? (t - 14) / 12 : -1 }; } },
+  jump: { name: '점프', len: 20, face: 'wow', pose: (n) => { const t = n % 20; const up = t < 8; return { f: 'D', y: up ? -1 : t < 10 ? 3 : 0, up: up ? at([3, 8, 12, 14, 14, 12, 8, 3], t) : 0, lift: up ? [3, 1] : [0, 0], ...(up ? { la: [[7, 26], [1, 21], [0, 12]], ra: [[24, 26], [30, 21], [31, 12]] } : { a: [1, 1] }) }; } },
+  fart: { name: '방구', len: 36, pose: (n) => { const t = n % 36; const f = t < 4 ? 'D' : 'D', q = t > 3 && t < 14; return { f, y: t < 2 ? 1 : t < 24 ? 4 : 0, spread: t < 24 ? 2 : 0, tilt: q ? (t % 2 ? 2 : -2) : t === 14 ? 0 : 0, a: t < 24 ? [-3, -3] : [0, 0], face: t < 14 ? 'strain' : t < 30 ? 'smile' : 'base', gas: t < 22 ? t / 12 : -1 }; } },
   stretch: { name: '기지개', len: 40, pose: (n) => { const t = n % 40; if (t < 6) return { f: 'D', y: 1, a: [-2, -2], face: 'sleepy' }; if (t < 28) { const w = t % 6 < 3 ? 0 : 1; return { f: 'D', y: -1, la: [[7, 26], [1, 18], [4 + w, 5 - w]], ra: [[24, 26], [30, 18], [27 + w, 5 - w]], tilt: t > 12 && t < 20 ? 2 : t >= 20 ? -2 : 0, face: 'yawn' }; } return { f: 'D', y: 0, face: t < 36 ? 'smile' : 'base' }; } },
 };
 const still = (f = 'D') => ({ f });
@@ -731,9 +731,9 @@ function seat(id, next) {
 
 /* ── 행동마다 ── */
 const SHOW = {
-  fart: ['방구', '서 있는 그대로 방구만 나와요', '힘주고, 뀌고, 시원해해요'],
+  fart: ['방구', '서 있는 그대로 방구만 나와요', '누르는 순간 바로 나오고, 몸이 힘주다가 시원해해요'],
   run: ['달리기', '걷는 다리를 빨리 움직여요', '몸을 숙이고 팔을 저어요'],
-  jump: ['점프', '서 있는 그림이 그대로 떠올라요', '웅크렸다가 팔을 벌리고 뛰어요'],
+  jump: ['점프', '서 있는 그림이 그대로 떠올라요', '누르는 순간 떠오르고, 팔을 벌렸다가 웅크리며 내려와요'],
   stretch: ['가끔 하는 버릇', '가만히 서 있으면 아무 일도 없어요', '서 있은 지 20초에서 60초 사이에 저절로 기지개를 켜요'],
 };
 let act = 'fart', actAt = 0;
