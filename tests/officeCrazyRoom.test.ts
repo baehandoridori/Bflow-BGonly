@@ -67,6 +67,18 @@ test('방귀 색과 소리: 나와 옆 사람은 고른 것을 쓰고, 바꿔도
   assert.ok(first.every(({ hue, toot }) => CRAZY_HUES[hue] && CRAZY_TOOTS[toot]));
 });
 
+test('연습 상대는 치장을 입지 않는다: 처음부터 있던 이도, 나중에 부른 이도, 입은 동료가 나간 자리에 온 이도', () => {
+  const style = { ...CRAZY_STYLES[0], wear: [1, 2, 3, 4] as const }, full = crazyRoom({ title: '', max: 8, quick: true }, '한솔', [style, style]);
+  const joined = after(full, { type: 'join', who: 'pc2', user: 'bob', name: '밥', kit: 'mask', style }), at = joined.seats.findIndex((seat) => seat?.kind === 'net');
+  const rooms = [full, after(full, { type: 'guest' }), after(full, { type: 'leave', at: 3 }, { type: 'bot', at: 3 }), after(joined, { type: 'leave', at }, { type: 'bot', at }), crazyCompany(crazyUnplug({ ...joined, seats: joined.seats.map((seat) => (seat?.kind === 'bot' ? null : seat)) }, style))];
+  for (const room of rooms) {
+    const bots = room.seats.filter((seat) => seat?.kind === 'bot');
+    assert.ok(bots.length >= 3, `${bots.length}명`);
+    assert.deepEqual(bots.filter((seat) => seat!.style.wear), []);
+    assert.deepEqual(room.seats[0]!.style.wear, style.wear, '사람이 입은 것은 그대로다');
+  }
+});
+
 /** 두 색의 대비(WCAG). */
 const contrast = (a: string, b: string) => {
   const [x, y] = [a, b].map((hex) => [0, 1, 2].reduce((sum, i) => { const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255; return sum + [0.2126, 0.7152, 0.0722][i] * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0));
@@ -383,6 +395,9 @@ test('세부 규칙의 줄: 바꾼 것이 있을 때만 보이고, 방장은 켜
   // 줄이 열이 되는 방(다른 PC 의 동료가 없을 때)은 먼저 촘촘해진다 — 앱 창의 처음 크기에서 맨 아래의 설명이 가려지지 않게(crazy.css).
   const long = (html: string) => /class="cz-picked" data-long="(\d)"/.exec(html)?.[1];
   assert.deepEqual([show(tuned, own), show(tuned, own, { others: 0 }), show(tuned, own, {}), show(undefined, CRAZY_PREFS)].map(long), ['1', '1', undefined, undefined]);
+  // 한 키보드로 둘이 하면 '누구 것' 줄이 더 있다.
+  const two = (tune?: typeof tuned) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, { room: { ...after(open(), { type: 'guest' }), tune }, change: noop, artOf: () => art, air: null, back: false, prefs: CRAZY_PREFS, onPrefs: noop, closet, onStart: () => true, onLeave: noop }));
+  assert.deepEqual([two(), two(tuned)].map(long), ['1', '2']);
 });
 
 test('인터넷 판의 화면: 멈춤 대신 메뉴이고 조절판이 없으며, 도는 판으로 돌아오면 준비를 거치지 않는다', () => {
@@ -502,6 +517,16 @@ test('방의 치장 단추: 아직 보지 못한 조각이 있으면 몇 가지�
   const hues = (html: string) => [...(/aria-label="방귀 색".*?<\/div>/s.exec(html)![0]).matchAll(/<button([^>]*)>/g)].map(([, attrs]) => /aria-pressed="true"/.test(attrs));
   assert.deepEqual(hues(show(room, mine)), [true, false, false, false, false]);
   assert.deepEqual(hues(show(dressed, mine)), [false, false, false, false, false, true]);
+});
+
+test('내 곁의 치장 단추: 이 화면에서 고르는 사람에게만 하나씩 달려 있다. 연습 상대와 다른 PC 의 동료에게는 없다', () => {
+  const art = officeArtFromPalette(OFFICE_DEFAULT_PALETTES[0]), live: CrazyRoomLive = { leading: true, host: 'pc1', others: 1, playing: false, cut: false, opened: false, onBegin: noop, onPair: noop };
+  const show = (room: CrazyRoom, live?: CrazyRoomLive) => renderToStaticMarkup(React.createElement(CrazyRoomScreen, { room, live, change: noop, artOf: () => art, air: null, back: false, prefs: CRAZY_PREFS, onPrefs: noop, closet, onStart: () => true, onLeave: noop }));
+  const beside = (html: string) => [...html.matchAll(/class="cz-hanger" aria-label="([^"]*)의 치장 고치기"/g)].map(([, name]) => name).sort();
+  assert.deepEqual(beside(show(open())), ['한솔']);
+  assert.deepEqual(beside(show(after(open(), { type: 'guest' }))), ['옆 사람', '한솔']);
+  const net = after(open(), { type: 'join', who: 'pc2', user: 'bob', name: '밥', kit: 'mask', style: { hue: 1, toot: 1 } });
+  assert.deepEqual([beside(show(net, live)), beside(show(net, { ...live, leading: false, host: 'pc2' }))], [['한솔'], ['한솔']], '손님도 제 것은 고친다');
 });
 
 test('결과: 이 판에서 열린 치장이 있으면 이름과 입는 곳을 알린다', () => {
