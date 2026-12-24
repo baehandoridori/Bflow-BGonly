@@ -20,6 +20,7 @@ import { officeColor } from '../src/features/office/render/officeColor.ts';
 import { OFFICE_FINE_LAYER, officeInkTexture } from '../src/features/office/render/officeDeskFine.ts';
 import { OfficeScene } from '../src/features/office/render/OfficeScene.ts';
 import type { OfficeDeskTop } from '../src/features/office/render/OfficeScene.ts';
+import { officeNextPaper } from '../src/features/office/render/officeSpotMesh.ts';
 
 const drawing = (hex = '#ff0000') => { const px = officeDoodleBlank(); fillOfficeRect(px, hex, 0, 0, 10, 10); return px; };
 const PAPERS = ['yellow', 'pink', 'green', 'blue', 'purple', 'yellow'].map((color) => ({ color }));
@@ -122,6 +123,18 @@ test('모니터가 없는 책상: 낙서는 그리지 않고, 쪽지는 윗면 �
   lay({ screens: 0, sign: '오전 반차' });
   const [board, card] = hung();
   assert.deepEqual([board.fine, card.fine, card.w, card.h, card.front > board.front, card.y - card.h / 2], [false, true, 0.5, 0.28, true, 0.77]);
+});
+
+test('고양이가 물어 온 쪽지를 붙이는 자리(officeNextPaper): 그 쪽지가 서버에서 오면 진짜가 서는 바로 그 자리다', () => {
+  const had = [[], [{ color: 'pink' }], [{ color: 'pink' }, { color: 'blue', x: 0.5, y: 0.5 }], [{ color: 'pink' }, { color: 'blue', x: 0.5, y: 0.5 }, { color: 'green' }, { color: 'yellow' }]];
+  for (const screens of [0, 1, 2, 3]) for (const papers of had) {
+    const { lay, hung } = desk(), next = officeNextPaper(screens, papers);
+    lay({ screens, papers: [...papers, { color: 'purple' }] });
+    const real = hung().filter((one) => !one.fine && one.w === 0.13).at(-1);
+    assert.ok(real, `모니터 ${screens}대`);
+    const low = real.y - real.h / 2;
+    assert.ok(Math.abs(real.x - next.x) < 0.002 && Math.abs(low - next.y) < 0.002 && Math.abs(real.z - next.z) < 0.02, `모니터 ${screens}대 · ${papers.length}장: ${real.x}, ${low}, ${real.z} 인데 ${next.x}, ${next.y}, ${next.z}`);
+  }
 });
 
 test('책상을 돌리면 걸린 것도 함께 돈다', () => {

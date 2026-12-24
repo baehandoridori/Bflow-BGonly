@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parseOfficeDeed } from '../src/shared/officeDeed.ts';
 import {
-  OFFICE_CAT_ACTS, OFFICE_CAT_LOAD, OFFICE_CAT_NAME, OFFICE_CAT_POINTS, OFFICE_CAT_STAGES, OFFICE_CAT_TUNE, officeCatCalled, officeCatLater, officeCatStage, parseOfficeCatRead, parseOfficeCatTune,
+  OFFICE_CAT_ACTS, OFFICE_CAT_LOAD, OFFICE_CAT_NAME, OFFICE_CAT_POINTS, OFFICE_CAT_STAGES, OFFICE_CAT_TUNE, OFFICE_KITTEN_ACTS, OFFICE_KITTEN_NAME, officeCatCalled, officeCatLater, officeCatStage, officeKittenCalled, parseOfficeCatRead,
+  parseOfficeCatTune,
 } from '../src/shared/officeCat.ts';
 
 const NOW = Date.UTC(2026, 11, 23, 3), base = { v: 1, k: 'd', a: 'pet', c: 0, n: NOW, t: NOW, r: 7, x: 3.5, z: 2.25 };
@@ -13,7 +14,7 @@ test('고양이 소식: 아는 칸만 남기고, 하나라도 어긋나면 버�
   assert.deepEqual(parseOfficeDeed({ ...base, x: 3.501234, y: 0, to: [1.005, 2] }), { ...base, to: [1, 2] });
   for (const a of OFFICE_CAT_ACTS) assert.ok(parseOfficeDeed({ ...base, a }), a);
   for (const bad of [
-    { a: 'fly' }, { c: 1 }, { n: 5 }, { t: 1.5 }, { t: NaN }, { r: -1 }, { r: 2 ** 33 }, { x: 99999 }, { x: '3' }, { z: null }, { y: -1 }, { y: 9 }, { to: [1] }, { to: [1, 'a'] }, { l: 0 }, { l: 6 }, { p: '' }, { p: 'x'.repeat(57) },
+    { a: 'fly' }, { c: 2 }, { c: '1' }, { a: 'crash', c: 1 }, { a: 'heli' }, { j: [1] }, { j: [1, 9999] }, { n: 5 }, { t: 1.5 }, { t: NaN }, { r: -1 }, { r: 2 ** 33 }, { x: 99999 }, { x: '3' }, { z: null }, { y: -1 }, { y: 9 }, { to: [1] }, { to: [1, 'a'] }, { l: 0 }, { l: 6 }, { p: '' }, { p: 'x'.repeat(57) },
     { g: 8 }, { w: -1 }, { w: 3601 }, { m: 10 }, { i: 100 }, { of: 'x' }, { of: [['a', 'mug', 0]] }, { of: Array.from({ length: OFFICE_CAT_LOAD.drop + 1 }, (_, i) => ['a', 'mug', i, 0]) }, { of: [['a', 'mug', 0, 0], ['a', 'mug', 0, 0]] },
     { again: 1 }, { again: 2, u: 'a' }, { u: 'x'.repeat(65) },
   ]) assert.equal(parseOfficeDeed({ ...base, ...bad }), null, JSON.stringify(bad));
@@ -28,6 +29,25 @@ test('고양이 소식: 방구 묻기와 자리 뺏기도 같은 칸에 담긴�
   assert.deepEqual(parseOfficeDeed({ ...near, a: 'seat', p: 'chair-1', m: 1, w: 20, to: [3, 3] }), { ...near, a: 'seat', p: 'chair-1', m: 1, w: 20, to: [3, 3] });
 });
 
+test('고양이 소식: 아기 고양이(번호 1)에게 하는 일과, 두 마리가 서로의 자리를 아는 칸', () => {
+  const kid = { ...base, c: 1 };
+  for (const a of OFFICE_KITTEN_ACTS) assert.deepEqual(parseOfficeDeed({ ...kid, a, j: [2.004, 3] }), { ...kid, a, j: [2, 3] }, a);
+  assert.deepEqual(parseOfficeDeed({ ...kid, a: 'heli', i: 3, y: 0.8 }), { ...kid, a: 'heli', i: 3, y: 0.8 });
+  assert.deepEqual(parseOfficeDeed({ ...base, a: 'swing', to: [4, 2], g: 2, i: 5, j: [1, 1] }), { ...base, a: 'swing', to: [4, 2], g: 2, i: 5, j: [1, 1] });
+  assert.deepEqual(parseOfficeDeed({ v: 1, k: 'd', a: 'kpat', x: 1 }), { v: 1, k: 'd', a: 'kpat' });
+  assert.deepEqual(parseOfficeDeed({ v: 1, k: 'd', a: 'cast', t: NOW, g: 1, to: [3.111, 4] }), { v: 1, k: 'd', a: 'cast', t: NOW, g: 1, to: [3.11, 4] });
+  for (const bad of [{ g: 3 }, { g: undefined }, { t: 3 }, { to: undefined }, { to: ['a', 1] }]) assert.equal(parseOfficeDeed({ v: 1, k: 'd', a: 'cast', t: NOW, g: 1, to: [3, 4], ...bad }), null, JSON.stringify(bad));
+});
+
+test('고양이 소식: v1.192.0 까지의 앱은 새 것을 조용히 버리고, 아는 것은 새 칸만 떼고 읽는다', () => {
+  // The reader as it was released with the cat (v1.186.0–v1.192.0): only cat 0, only what it knew.
+  const known = ['pet', 'enough', 'call', 'visit', 'greet', 'gift', 'took', 'lap', 'lift', 'sit', 'crash', 'bury', 'seat'], notes = ['pat', 'tune', 'tidy', 'drop'];
+  assert.deepEqual(OFFICE_CAT_ACTS.slice(0, known.length), known, '새 짓은 뒤에 더한다');
+  for (const a of OFFICE_CAT_ACTS.slice(known.length)) assert.ok(!notes.includes(a), a);
+  for (const a of ['kpat', 'cast']) assert.ok(!known.includes(a) && !notes.includes(a), a);
+  for (const a of OFFICE_KITTEN_ACTS) assert.equal((parseOfficeDeed({ ...base, c: 1, a }) as { c: number }).c, 1, '번호가 1 이면 옛 앱은 버린다');
+});
+
 test('고양이 소식: 기준점이 아닌 넷', () => {
   const of = [['user-a', 'mug', 0, 1], ['user-b', 'pot', -2, 3]], head = { v: 1, k: 'd' };
   assert.deepEqual(parseOfficeDeed({ ...head, a: 'pat', x: 1 }), { ...head, a: 'pat' });
@@ -39,7 +59,7 @@ test('고양이 소식: 기준점이 아닌 넷', () => {
 
 test('고양이 소식: 가장 큰 것도 한 소식의 한도(1,500자) 안이다', () => {
   const long = '한'.repeat(64), of = Array.from({ length: OFFICE_CAT_LOAD.tidy }, (_, i) => ['fcc4b438-2696-4e88-a03f-d6f34e73e08f', 'item-with-a-long-name', -40 + i, 12]);
-  const crash = { ...base, a: 'crash', x: -999.99, z: -999.99, y: 2.25, to: [-999.99, -999.99], l: 5, p: long.slice(0, 56), of: of.slice(0, OFFICE_CAT_LOAD.drop), g: 7, w: 3600, m: 9, i: 99, u: long, again: 1, r: 0xffffffff };
+  const crash = { ...base, a: 'crash', x: -999.99, z: -999.99, y: 2.25, to: [-999.99, -999.99], j: [-999.99, -999.99], l: 5, p: long.slice(0, 56), of: of.slice(0, OFFICE_CAT_LOAD.drop), g: 7, w: 3600, m: 9, i: 99, u: long, again: 1, r: 0xffffffff };
   for (const deed of [crash, { v: 1, k: 'd', a: 'tidy', of }]) {
     assert.ok(parseOfficeDeed(deed), deed.a);
     assert.ok(JSON.stringify({ ...deed, s: 'x'.repeat(24) }).length < 1500, `${deed.a} ${JSON.stringify(deed).length}`);
@@ -72,6 +92,8 @@ test('이름 부르기: 정대준 · 대준은 부른 것이고, 주니어는 �
   for (const text of [OFFICE_CAT_NAME, '대준아', '대준!', '우리 대준이 어디 있어', '정대준 이리 와']) assert.equal(officeCatCalled(text), true, text);
   for (const text of ['', '주니어', '정대준주니어', '정대준 주니어 어디 있어', '대준주니어야', '안녕하세요', '대 준비 끝']) assert.equal(officeCatCalled(text), false, text);
   assert.equal(officeCatCalled('대준아 주니어 어디 갔어?'), true, '둘을 함께 불러도 대준은 부른 것이다');
+  for (const text of [OFFICE_KITTEN_NAME, '주니어야', '대준아 주니어 어디 갔어?']) assert.equal(officeKittenCalled(text), true, text);
+  for (const text of ['', OFFICE_CAT_NAME, '대준아']) assert.equal(officeKittenCalled(text), false, text);
 });
 
 test('조절판과 서버의 답을 읽는다', () => {

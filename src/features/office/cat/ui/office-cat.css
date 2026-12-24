@@ -1,6 +1,6 @@
 /*
  * 고양이 수첩(CatBook.tsx)과 이름표(CatTag.tsx). 창의 틀은 office.css 의 .office-panel--small, 단추는 .office-deco-btn 이다.
- * 색은 토큰만이다. 예외는 둘: 고양이 뒤의 벽과 바닥(까만 고양이가 두 화면에서 다 보이게 사무실 그림의 색 그대로)과 도트 하트.
+ * 색은 토큰만이다. 예외는 셋: 고양이 뒤의 벽과 바닥(까만 고양이가 두 화면에서 다 보이게 사무실 그림의 색 그대로), 도트 하트, 아기 고양이의 일기장(종이라서 두 화면에서 같다).
  * 이 파일은 office.css 보다 먼저 실릴 수 있다: office.css 의 규칙을 덮는 것은 두 클래스로 적는다.
  */
 .office-cat { container:office-cat / inline-size; font-size:14px; line-height:1.5; word-break:keep-all; }
@@ -11,10 +11,23 @@
 /* 제목 옆의 소리 단추: 켜고 끌 때 폭이 흔들리지 않는다(두 글의 길이가 같다). */
 .office-deco-btn.office-cat-loud { display:inline-flex; align-items:center; gap:5px; }
 
+/* 사진 모드에서 렌즈 앞에 올라오는 얼굴(render/CatLens.ts). 자리와 크기는 그쪽이 적는다. */
+.office-cat-lens { position:absolute; left:0; top:0; pointer-events:none; image-rendering:pixelated; }
+
+/* ── 갈피 셋 ── 옵션 창의 것(ui/office-options.css)과 같은 꼴이다. 낮은 창에서 내려 보는 동안에도 위에 남는다. */
+.office-cat-tabs { position:sticky; top:0; z-index:1; display:flex; border-bottom:1px solid rgb(var(--color-bg-border)); background:rgb(var(--color-bg-card)); }
+.office-cat-tabs button { flex:1; padding:8px; border-bottom:2px solid transparent; color:rgb(var(--color-text-secondary)); font-size:13px; cursor:pointer; }
+.office-cat-tabs button:hover { color:rgb(var(--color-text-primary)); }
+.office-cat-tabs button[aria-selected="true"] { border-bottom-color:rgb(var(--color-accent)); color:rgb(var(--color-text-primary)); font-weight:600; }
+.office-cat .office-cat-tabs button:focus-visible { outline-offset:-3px; }
+.office-cat-leaf { display:flex; flex-direction:column; }
+.office-cat-hush { margin:auto !important; padding:56px 24px; color:rgb(var(--color-text-secondary)); text-align:center; text-wrap:balance; }
+
 /* ── 위: 왼쪽에 고양이, 오른쪽에 지금과 사이 ── */
 .office-cat-page { display:grid; grid-template-columns:150px minmax(0, 1fr); gap:18px; padding:16px; }
 .office-cat-who { text-align:center; }
 .office-cat-who > button { position:relative; display:block; width:100%; margin-bottom:10px; border-radius:8px; overflow:hidden; background:linear-gradient(#cbb58e 82%, #b99f74 0); cursor:pointer; }
+.office-cat-who > button.is-kid { width:104px; margin:14px auto 8px; }
 .office-cat-who > b { display:block; font-weight:700; }
 .office-cat-who > p { color:rgb(var(--color-text-secondary)); font-size:12px; }
 /* 고양이에 마우스를 올리면 머리 위에 뜬다. 사무실의 이름표와 같은 꼴이다. */
@@ -39,17 +52,76 @@
 .office-cat-hearts .is-o { fill:#7c2338; }
 .office-cat-spilled { display:flex; align-items:center; gap:10px; font-variant-numeric:tabular-nums; }
 
-/* ── 받은 선물 ── 칸은 서로 붙어 있고 여백은 칸 안에 있다: 옆 칸으로 옮겨 가는 동안 글이 깜빡이지 않는다. */
-.office-cat-gifts { position:relative; padding:12px 16px 14px; border-top:1px solid rgb(var(--color-bg-border)); font-size:12px; }
-.office-cat-gifts h3 { color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400; }
-.office-cat-gifts > p, .office-cat-gifts li > span { position:absolute; top:12px; right:16px; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.office-cat-gifts > p { color:rgb(var(--color-text-secondary)); }
+/* ── 받은 선물 · 낚싯대 ── 제목은 왼쪽, 한 줄 안내는 오른쪽 위. */
+:is(.office-cat-gifts, .office-cat-rods) { position:relative; padding:12px 16px 14px; border-top:1px solid rgb(var(--color-bg-border)); font-size:12px; }
+:is(.office-cat-gifts, .office-cat-rods) h3 { color:rgb(var(--color-text-secondary)); font-size:12px; font-weight:400; }
+:is(.office-cat-gifts, .office-cat-rods) > p, .office-cat-gifts li > span { position:absolute; top:12px; right:16px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+:is(.office-cat-gifts, .office-cat-rods) > p { color:rgb(var(--color-text-secondary)); }
+/* 끝에 다는 것 셋: 누르면 수첩이 닫히고 바로 손에 든다. 마우스를 올리면 줄에 매달린 것처럼 한 번 까딱인다. */
+.office-cat-rods > div { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; padding-top:8px; }
+.office-cat-rods button { display:grid; grid-template-columns:44px minmax(0, 1fr); align-items:center; gap:8px; min-height:56px; padding:4px 8px 4px 6px; border-radius:8px; background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); font-size:12px; line-height:1.35; text-align:left; cursor:pointer; }
+.office-cat-rods button:hover { background:rgb(var(--color-accent) / 0.14); }
+.office-cat-rods button[aria-pressed="true"] { background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-cat-rods canvas { transform-origin:50% 0; }
+.office-cat-rods button:hover > canvas { animation:office-cat-dangle 0.7s var(--ease-out); }
+@keyframes office-cat-dangle { 20% { transform:rotate(13deg); } 48% { transform:rotate(-9deg); } 74% { transform:rotate(4deg); } }
+/* 선물의 칸은 서로 붙어 있고 여백은 칸 안에 있다: 옆 칸으로 옮겨 가는 동안 글이 깜빡이지 않는다. */
 .office-cat-gifts li > span, .office-cat-gifts:has(li:hover) > p { opacity:0; }
 .office-cat-gifts li:hover > span { opacity:1; }
 .office-cat-gifts ul { display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); margin:0 -3px; padding-top:5px; }
 .office-cat-gifts li { padding:3px; border-radius:9px; background:rgb(var(--color-bg-primary)) content-box; }
 .office-cat-gifts canvas { transition:transform var(--motion-fast) var(--ease-out); }
 .office-cat-gifts li[data-got]:hover > canvas { transform:translateY(-2px); }
+
+/* ── 우편 ── 받는 사람의 얼굴 · 쓰는 종이 · 색과 맡기기. 종이의 색과 글자색은 책상의 쪽지와 같다(부르는 쪽이 준다). */
+.office-cat-post { display:flex; flex:1; flex-direction:column; gap:12px; padding:16px; }
+.office-cat-post > p { color:rgb(var(--color-text-secondary)); font-size:12px; text-wrap:pretty; }
+.office-cat-post .office-notes-problem { min-height:0; color:rgb(var(--color-length-down)); font-size:12px; }
+.office-cat-to { min-width:0; margin:0; padding:0; border:0; }
+.office-cat-to legend { margin-bottom:6px; padding:0; color:rgb(var(--color-text-secondary)); font-size:12px; }
+.office-cat-to > div { display:grid; grid-template-columns:repeat(auto-fill, minmax(62px, 1fr)); gap:4px; max-height:238px; margin:0 -4px; padding:2px 4px; overflow:auto; }
+.office-cat-to label { position:relative; padding:5px 2px 4px; border-radius:8px; color:rgb(var(--color-text-secondary)); font-size:12px; text-align:center; cursor:pointer; }
+.office-cat-to label:hover { background:rgb(var(--color-bg-primary)); color:rgb(var(--color-text-primary)); }
+.office-cat-to label:has(:checked) { background:rgb(var(--color-accent)); color:rgb(var(--color-on-accent)); }
+.office-cat-to input { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.office-cat-to label:has(:focus-visible) { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:1px; }
+.office-cat-to canvas { width:44px !important; margin:0 auto 3px; border-radius:6px; background:rgb(var(--color-bg-primary)); }
+.office-cat-to label > span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.office-cat-write { position:relative; display:flex; flex:1; min-height:212px; border-radius:3px; }
+.office-cat-write textarea { display:block; width:100%; margin:0; padding:14px 16px; border:0; outline:0; background:transparent; color:inherit; font:inherit; font-size:17px; line-height:1.55; resize:none; }
+.office-cat-write textarea::placeholder { color:inherit; opacity:0.6; }
+.office-cat-write:focus-within { outline:2px solid rgb(var(--color-accent-sub)); outline-offset:2px; }
+.office-cat-write > small { position:absolute; left:16px; bottom:10px; font-size:12px; opacity:0.75; font-variant-numeric:tabular-nums; }
+/* 다 쓰기를 기다리는 고양이: 쪽지의 귀퉁이에 앉아 있다. */
+.office-cat-write > div { position:absolute; right:2px; bottom:0; width:100px; pointer-events:none; }
+.office-cat-write > small[data-over] { font-weight:700; opacity:1; text-decoration:underline; }
+.office-cat-send { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+/* 맡긴 쪽지: 물고 가는 고양이와 그 글. */
+.office-cat-road { border-radius:8px; overflow:hidden; background:linear-gradient(#cbb58e 82%, #b99f74 0); }
+.office-cat-way > b { font-weight:700; }
+.office-cat-way > p { margin-top:2px; color:rgb(var(--color-text-secondary)); font-size:12px; text-wrap:pretty; }
+.office-cat .office-cat-slip { align-self:flex-start; max-width:100%; margin:4px 2px; padding:12px 16px; border-radius:2px; color:inherit; font-size:16px; overflow-wrap:anywhere; transform:rotate(-1deg); }
+
+/* ── 일기 ── 종이 · 줄 · 글씨의 색과 크기는 확정한 시안의 것이다. 줄은 34px 마다 하나이고, 글은 그 줄 위에 앉는다. */
+.office-cat-diary { display:flex; flex:1; flex-direction:column; gap:10px; padding:14px 16px; }
+.office-cat-sheet { position:relative; flex:1; min-height:340px; padding:12px 18px 92px 38px; border:2px solid #2b2130; border-radius:3px; color:#3b3446; font-size:17px; font-weight:600; line-height:34px; word-break:keep-all;
+  background:linear-gradient(to right, #0000 26px, #e9a3a0 0 27px, #0000 0), linear-gradient(to left, #e9e2cf 6px, #0000 0), repeating-linear-gradient(#0000 0 33px, #c9d7ea 0 34px) 0 12px, #f8f4e7; }
+/* 넘기면 왼쪽 가장자리를 축으로 돌아온다. */
+.office-cat-sheet { transform-origin:0 50%; animation:office-cat-turn var(--motion-base) var(--ease-out); }
+@keyframes office-cat-turn { from { opacity:0; transform:perspective(900px) rotateY(-32deg); } }
+.office-cat-sheet h3 { margin:0; color:#5a48d8; font-size:18.5px; font-weight:750; }
+.office-cat-word { display:inline-block; white-space:nowrap; }
+.office-cat-pair { white-space:nowrap; }
+.office-cat-word > span { display:inline-block; }
+.office-cat-sheet[data-fresh] .office-cat-word > span { animation:office-cat-ink 90ms linear calc(var(--n) * var(--pen)) backwards; }
+@keyframes office-cat-ink { from { opacity:0; } }
+.office-cat-writer { position:absolute; right:8px; bottom:0; width:116px; pointer-events:none; }
+.office-cat-stamp { position:absolute; right:132px; bottom:22px; fill:#c4485a; transform:rotate(-9deg); }
+.office-cat-sheet[data-fresh] .office-cat-stamp { animation:office-cat-stamp 220ms var(--ease-snap) calc(var(--n) * var(--pen) + 260ms) backwards; }
+@keyframes office-cat-stamp { from { opacity:0; transform:rotate(-20deg) scale(1.9); } }
+.office-cat-sheet > small { position:absolute; left:38px; bottom:12px; color:#7b7385; font-size:13px; font-weight:400; line-height:1.4; }
+.office-cat-turn { display:flex; align-items:center; justify-content:center; gap:14px; color:rgb(var(--color-text-secondary)); font-size:12px; font-variant-numeric:tabular-nums; }
+.office-cat-turn > span { min-width:44px; text-align:center; }
 
 /* ── 얼마나 자주 ── */
 .office-cat-often { border-top:1px solid rgb(var(--color-bg-border)); }
@@ -91,11 +163,16 @@ button.office-cat-tag[hidden] { display:none; }
 @container office-cat (max-width:380px) {
   .office-cat-page { grid-template-columns:112px minmax(0, 1fr); gap:14px; padding:14px; }
   .office-cat-gifts ul { grid-template-columns:repeat(4, minmax(0, 1fr)); }
+  .office-cat-rods button { grid-template-columns:minmax(0, 1fr); justify-items:center; gap:2px; padding:6px 4px; text-align:center; }
+  .office-cat-rods canvas { width:44px !important; }
+  .office-cat-who > button.is-kid { width:88px; }
+  .office-cat-send { flex-wrap:wrap; }
 }
 
 /* ── 밝은 화면 ── 포커스 테두리는 짙은 쪽의 색으로, 못 받은 선물의 윤곽은 흰 바탕에서 옅게. */
 [data-color-mode="light"] .office-cat button:focus-visible { outline-color:rgb(var(--color-accent)); }
 [data-color-mode="light"] .office-cat-often input[type="range"]:focus-visible::-webkit-slider-thumb { outline-color:rgb(var(--color-accent)); }
+[data-color-mode="light"] .office-cat-to label:has(:focus-visible), [data-color-mode="light"] .office-cat-write:focus-within { outline-color:rgb(var(--color-accent)); }
 [data-color-mode="light"] .office-cat-tag:focus-visible > span { outline-color:rgb(var(--color-accent)); }
 [data-color-mode="light"] .office-cat-gifts li:not([data-got]) > canvas { opacity:0.3; }
 
@@ -103,5 +180,5 @@ button.office-cat-tag[hidden] { display:none; }
 @media (prefers-reduced-motion: reduce) {
   .office-cat-who > button > span, .office-cat-gifts canvas, .office-cat-often > button > i { transition:none; }
   .office-cat-gifts li[data-got]:hover > canvas { transform:none; }
-  .office-cat-often > div { animation:none; }
+  .office-cat-often > div, .office-cat-rods button:hover > canvas, .office-cat-sheet, .office-cat-sheet[data-fresh] .office-cat-word > span, .office-cat-sheet[data-fresh] .office-cat-stamp { animation:none; }
 }

@@ -3,7 +3,8 @@
  * 부르는 얇은 층. 공지 게시판(officeNotesStore.ts)과 같은 세션 토큰 경계다:
  * 입력 검사 → 토큰 → 요청 문 → RPC(15초) → 답 읽기. 누구인지는 서버가 토큰으로 정하고, 토큰은 여기서만 쓰이며 답에 실리지 않는다.
  * 규칙의 정본은 서버 글(DEVLOG/migrations/2026-12-14-office-together.sql · 2026-12-15-office-titles.sql · 2026-12-16-office-desk-fun.sql · 2026-12-17-office-doodle-fine.sql ·
- * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql · 공동 수조 2026-12-21-office-aquarium.sql · 고양이의 기억 2026-12-23-office-cat.sql · 액팅 2026-12-24-office-acts.sql),
+ * 2026-12-18-office-guest-art.sql · 내 캐릭터 보관 2026-12-20-office-kit.sql · 공동 수조 2026-12-21-office-aquarium.sql · 고양이의 기억 2026-12-23-office-cat.sql ·
+ * 2026-12-24-office-kitten.sql · 액팅 2026-12-24-office-acts.sql),
  * 주고받는 모양은 src/shared/officeTogether.ts (보관은 src/shared/officeKit.ts · 액팅은 src/shared/officeActs.ts · 공동 수조는 src/shared/habitat.ts · 고양이는 src/shared/officeCat.ts)다.
  *
  * - **던지지 않는다**: Electron IPC 를 건너면 오류의 번호가 사라지므로 안 된 까닭을 값(OfficeAnswer)으로 답한다. 로그도 남기지 않는다.
@@ -25,8 +26,8 @@ import {
   parseOfficeDeskArts, parseOfficeSavedArt,
 } from '../src/shared/officeArt';
 import {
-  OFFICE_CAT_GIFTS, OFFICE_CAT_MESS, parseOfficeCatMe, parseOfficeCatRead, parseOfficeCatTune,
-  type OfficeCatDone, type OfficeCatMe, type OfficeCatMessRow, type OfficeCatRead, type OfficeCatTune,
+  OFFICE_CAT_GIFTS, OFFICE_CAT_MESS, OFFICE_CAT_PAPERS, parseOfficeCatDiary, parseOfficeCatMail, parseOfficeCatMe, parseOfficeCatRead, parseOfficeCatTune, readOfficeCatDid,
+  type OfficeCatDiary, type OfficeCatDone, type OfficeCatMail, type OfficeCatMe, type OfficeCatMessRow, type OfficeCatRead, type OfficeCatTune,
 } from '../src/shared/officeCat';
 import { officeThingKeyOf } from '../src/shared/officeDeed';
 import { OFFICE_LAYOUT_VERSION, OFFICE_SAVED_LAYOUT_REFUSAL, officeSavedLayoutProblem, parseOfficeLayout, parseOfficeMyDesk, parseOfficePropLook } from '../src/shared/officeLayout';
@@ -331,6 +332,26 @@ export function createOfficeServerStore(
         return now && { ok: true as const, tune: now };
       });
     },
+
+    // 셋째 차례의 셋(v1.193.0, 서버 글 2026-12-24-office-kitten.sql). 이 함수가 없는 서버면 not-ready — 우편과 일기만 쉰다.
+    /** 고양이에게 쪽지 한 장을 맡긴다. to 가 null 이면 내가 맡긴 것을 되돌려 받는다(글과 색은 보지 않는다). 답의 mail 은 맡긴 쪽지, 되돌려 받았으면 null. */
+    catMail(actorId: string, to: unknown, text: unknown, color: unknown): Promise<OfficeAnswer<{ mail: OfficeCatMail | null }>> {
+      const body = typeof text === 'string' ? officeStickyClean(text) : '', back = to === null;
+      if (!back && (!isPerson(to) || body === '' || !(OFFICE_CAT_PAPERS as readonly unknown[]).includes(color))) return refused(OFFICE_SERVER_SAYS.sticky);
+      return ask(actorId, 'person', 'office_session_cat_mail', { p_to: to, p_body: back ? null : body, p_color: back ? null : color }, (data) => {
+        if (!isRecord(data) || data.ok !== true) return null;
+        const mail = data.mail === null ? null : parseOfficeCatMail(data.mail);
+        return back === (mail === null) ? { mail } : null;
+      });
+    },
+    /** 그 사람의 책상으로 갈 때가 된 쪽지를 붙인다. n 은 붙은 수 — 남이 먼저 불렀거나 되돌려 받았으면 0. */
+    catPost(actorId: string, to: unknown): Promise<OfficeAnswer<{ n: number }>> {
+      if (!isPerson(to)) return refused(OFFICE_SERVER_SAYS.request);
+      return ask(actorId, 'person', 'office_session_cat_post', { p_to: to }, (data) => (isRecord(data) && isCount(data.n) ? { n: data.n } : null));
+    },
+    /** 아기 고양이의 일기에 쓸 지난 열나흘의 일. 일기를 펼칠 때만 부른다. */
+    catDiary: (actorId: string): Promise<OfficeAnswer<OfficeCatDiary>> =>
+      ask(actorId, 'auto', 'office_session_cat_diary', {}, parseOfficeCatDiary),
   };
 }
 
@@ -441,12 +462,14 @@ function personDesk(value: unknown): OfficePersonDesk | null {
   if (Array.isArray(value.arts) && value.arts.some(({ fine }, at) => fine !== undefined && fine !== arts[at].fine)) return null;
   return { items, ...(look ? { look } : {}), ...(arts.length > 0 ? { arts } : {}) };
 }
-/** 고양이에게 한 일의 수. 각 100 까지, 선물의 번호는 여덟까지(서버와 같다). 어긋나면 null. */
+/** 고양이에게 한 일의 수. 각 100 까지, 선물의 번호는 여덟까지(서버와 같다). 만난 것과 점수 없는 일은 있을 때만 싣는다. 어긋나면 null. */
 function catDone(value: unknown): OfficeCatDone | null {
   if (!isRecord(value) || !Array.isArray(value.got) || value.got.length > OFFICE_CAT_GIFTS.length) return null;
   const { pet, call, lap } = value, got = value.got as unknown[];
   if (![pet, call, lap].every((times) => isCount(times) && times <= 100) || !got.every((gift) => isCount(gift) && gift < OFFICE_CAT_GIFTS.length)) return null;
-  return { pet, call, lap, got } as OfficeCatDone;
+  const did = value.did === undefined ? undefined : readOfficeCatDid(value.did);
+  if (did === null || !(value.met === undefined || value.met === true)) return null;
+  return { pet, call, lap, got, ...(value.met ? { met: true } : {}), ...(did ? { did } : {}) } as OfficeCatDone;
 }
 
 /** 고양이가 어지른 줄들: 아는 칸만 남긴다. 한 줄이라도 어긋나면 null — 서버도 통째로 거절한다. 빈 목록도 된다(잡동사니만 날린 우당탕탕). */

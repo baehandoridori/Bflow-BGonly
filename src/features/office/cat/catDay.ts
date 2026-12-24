@@ -150,7 +150,7 @@ export function catSunAt(world: CatWorld, at: number, x: number, z: number, y: n
 /** 난수가 가장 높은 자리. from 을 주면 가까운 곳이 잘 뽑힌다(열 칸 떨어지면 거의 지지 않는 난수라야 뽑힌다). */
 function choose(list: readonly CatSpot[], s: number, from: CatPoint | null = null): CatSpot | null {
   let best: CatSpot | null = null, high = -Infinity;
-  for (const spot of list) { const u = catDraw(s, spot.id) - (from ? catFar(spot.x, spot.z, from.x, from.z) / 10 : 0); if (u > high) { high = u; best = spot; } }
+  for (const spot of list) { const u = catDraw(s, spot.id) + (spot.lure ?? 0) - (from ? catFar(spot.x, spot.z, from.x, from.z) / 10 : 0); if (u > high) { high = u; best = spot; } }
   return best;
 }
 type Mix = ReadonlyArray<readonly [CatSpotKind, number]>;
@@ -237,6 +237,8 @@ export function catIdle(route: CatRoute, dice: CatDice, left: number, h: number)
   if (what === 'gaze') route.act('gaze', Math.min(left, between(dice, 5000, 14000)), { dir, look });
   else if (what === 'sit') route.act('sit', Math.min(left, between(dice, 4000, 9000)), { dir });
   else if (what === 'groom') route.act('groom', Math.min(left, 2600 * (2 + Math.floor(dice() * 3))), { dir });
+  // 도넛 방석에서는 몸을 말아 구멍을 채운다.
+  else if (what === 'loaf' && route.spot?.bed === 'donut') route.act('curl', Math.min(left, between(dice, 50000, 120000)), { dir: ([0, 1, 7, 6] as const)[look % 4] });
   else if (what === 'loaf') route.act('loaf', Math.min(left, between(dice, 14000, calm ? 60000 : 32000)), { dir, opts: { awake: 1 } });
   else if (what === 'stretch') route.act('stretch', Math.min(left, 3200), { dir });
   else if (what === 'yawn') route.act('yawn', Math.min(left, 2400), { dir });

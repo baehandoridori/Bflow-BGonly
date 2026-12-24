@@ -8,32 +8,19 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { PGlite } from '@electric-sql/pglite';
-import { build } from 'esbuild';
-import { createOfficeTogetherBridge, createOfficeTogetherPreview } from '../src/mocks/officeTogetherPreview.ts';
+import { existsSync } from 'node:fs';
+import { createOfficeTogetherBridge } from '../src/mocks/officeTogetherPreview.ts';
 import { OFFICE_CAT_GIFTS, OFFICE_CAT_MESS, OFFICE_CAT_POINTS, OFFICE_CAT_TUNE, parseOfficeCatMe, parseOfficeCatRead } from '../src/shared/officeCat.ts';
-import { OFFICE_OWNER_USER_ID } from '../src/shared/officeTogether.ts';
-import { togetherLayout } from './fixtures/office/together-cases.ts';
+import { MINUTE, NOON, OWNER, USERS, boot, code, database, fakeServer, functionBody, jsonb, layoutSave, main, memory, migration, nameOf, preview, read, snapshot, storeOn, tokenOf } from './helpers/officeCatServer.ts';
+import type { Who, World } from './helpers/officeCatServer.ts';
 
 const NAME = '2026-12-23-office-cat';
-const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const migration = (name: string) => read(`DEVLOG/migrations/${name}.sql`);
 const MIGRATION = migration(NAME), SMOKE = read(`DEVLOG/verification/${NAME}-smoke.sql`), ROLLBACK = read(`DEVLOG/verification/${NAME}-rollback.sql`);
-/** 주석을 뺀 글. */
-const code = (text: string) => text.replace(/--[^\n]*/g, '');
 const sql = code(MIGRATION);
 
 const TABLES = ['office_cat_bonds', 'office_cat_state'];
 const INNER = ['office_cat_number(JSONB, NUMERIC, NUMERIC, BOOLEAN)', 'office_cat_warm(DOUBLE PRECISION, TIMESTAMPTZ, TIMESTAMPTZ)', 'office_cat_me(TEXT)'];
 const WRAPPERS = ['office_session_cat_read(TEXT)', 'office_session_cat_add(TEXT, JSONB)', 'office_session_cat_mess(TEXT, JSONB, INTEGER, INTEGER)', 'office_session_cat_tune(TEXT, JSONB)'];
-const nameOf = (signature: string) => signature.slice(0, signature.indexOf('('));
-function functionBody(text: string, name: string): string {
-  const match = text.match(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${name}\\([\\s\\S]*?\\n(?:END )?\\$\\$;`));
-  assert.ok(match, `${name} 정의가 있어야 한다`);
-  return match[0];
-}
 
 // ─── 서버 글의 글자 ───
 
@@ -142,116 +129,6 @@ test('세 글이 서로의 이름을 맞게 적고 BEGIN · COMMIT 이 없다: �
 
 // ─── 두 서버: 진짜 서버 글(PGlite)과 미리보기의 가짜 ───
 
-const DAY = 86_400_000, MINUTE = 60_000, NOON = Date.parse('2026-12-23T03:00:00Z'); // 한국 시각 낮 12시
-/** 캐럴은 명단 밖이다. */
-const USERS = { owner: OFFICE_OWNER_USER_ID, alice: 'alice', bob: 'bob', carol: 'carol' } as const;
-type Who = keyof typeof USERS;
-const OWNER = USERS.owner;
-const WHY: Record<string, string> = { 42501: 'denied', 22023: 'refused', PT409: 'conflict' };
-
-interface World {
-  /** 서버 함수 하나(office_session_ 뒤의 이름). 되면 답, 아니면 { why, message }. */
-  call(name: string, who: Who, ...args: unknown[]): Promise<any>;
-  /** 같은 날 안에서 몇 분이 · 며칠이 지난다. */
-  minutes(count: number): Promise<void>;
-  days(count: number): Promise<void>;
-  now(): number;
-  /** 지금까지 나간 신호의 수. */
-  signals(): Promise<number>;
-  /** 고양이의 기억과 바닥을 처음으로, 앨리스와 밥은 명단에, 장난 받지 않기는 끔. */
-  fresh(): Promise<void>;
-  close(): Promise<void>;
-}
-
-const tokenOf = (who: string) => String(Object.keys(USERS).indexOf(who) + 1).repeat(64);
-/** 고양이의 글 앞까지 깔린 서버: 역할 · users · 세션 · 실시간 보내기 · 사무실의 앞 서버 글 모두. */
-async function boot(): Promise<PGlite> {
-  // 서울의 자정이 코앞이면 지나서 시작한다 — 시험하는 도중에 날이 바뀌지 않게.
-  const left = DAY - (Date.now() + 9 * 3_600_000) % DAY;
-  if (left < MINUTE) await new Promise((wake) => setTimeout(wake, left + 100));
-  const db = new PGlite();
-  try {
-    await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
-      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon,authenticated,service_role;
-      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;
-      CREATE TABLE public.users(id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT DEFAULT 'user', password TEXT, slack_id TEXT, hire_date TEXT, birthday TEXT,
-        is_initial_password BOOLEAN, created_at TIMESTAMPTZ DEFAULT now(), is_compositor BOOLEAN, is_acting_supervisor BOOLEAN);
-      CREATE SCHEMA realtime; CREATE TABLE realtime.messages(payload JSONB,event TEXT,topic TEXT,private BOOLEAN);
-      CREATE FUNCTION realtime.send(payload JSONB,event TEXT,topic TEXT,private BOOLEAN) RETURNS VOID LANGUAGE SQL AS 'INSERT INTO realtime.messages VALUES(payload,event,topic,private)';`);
-    const auth = migration('2026-09-05-app-sessions-gantt-auth');
-    await db.exec(auth.slice(0, auth.indexOf('-- ── 4)')));
-    await db.exec('REVOKE ALL ON FUNCTION public.app_session_user_id(text) FROM PUBLIC,anon,authenticated');
-    for (const [who, id] of Object.entries(USERS)) {
-      await db.query("INSERT INTO users(id,name,role) VALUES($1,$1,'admin')", [id]);
-      await db.query("INSERT INTO app_sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')", [createHash('sha256').update(tokenOf(who)).digest('hex'), id]);
-    }
-    for (const name of ['11-office-notes', '14-office-together', '15-office-titles', '15-office-desk-fine', '16-office-desk-fun', '17-office-doodle-fine', '17-office-sticky-place', '18-office-guest-art',
-      '19-office-sticky-retention', '20-office-kit', '20-office-noprank', '21-office-aquarium']) await db.exec(migration(`2026-12-${name}`));
-    return db;
-  } catch (error) { await db.close(); throw error; }
-}
-/** 객체와 배열은 JSONB 로 간다. */
-const jsonb = (value: unknown) => (typeof value === 'object' && value !== null ? JSON.stringify(value) : value);
-const layoutSave = () => [0, randomUUID(), null, 1, togetherLayout(1), [], null];
-
-async function database(): Promise<World & { db: PGlite }> {
-  const db = await boot();
-  /** DB 의 주인으로. 부르기는 늘 anon 이다. */
-  const owned = async (text: string) => { await db.exec('RESET ROLE'); try { return await db.exec(text); } finally { await db.exec('SET ROLE anon'); } };
-  const call: World['call'] = async (name, who, ...args) => {
-    const values = [tokenOf(who), ...args.map(jsonb)];
-    try {
-      return ((await db.query(`SELECT public.office_session_${name}(${values.map((_, at) => `$${at + 1}`).join(', ')}) AS value`, values)).rows[0] as { value: unknown }).value;
-    } catch (error) { const { code: number, message } = error as { code: string; message: string }; return { why: WHY[number] ?? number, message }; }
-  };
-  await db.exec(MIGRATION);
-  await db.exec('SET ROLE anon');
-  await call('scene_save', 'owner', ...layoutSave());
-  return {
-    db, call, now: Date.now,
-    // 시계를 밀 수 없으므로 적힌 때를 당긴다.
-    minutes: async (count) => { await owned(`UPDATE office_cat_state SET used_at = used_at - interval '${count} minutes'; UPDATE office_cat_bonds SET warm_at = warm_at - interval '${count} minutes';`); },
-    days: async (count) => {
-      await owned(`UPDATE office_cat_state SET day = day - ${count}, used_at = used_at - interval '${count} days'; UPDATE office_cat_bonds SET day = day - ${count}, warm_at = warm_at - interval '${count} days';
-        UPDATE office_loose SET day = day - ${count};`);
-    },
-    signals: async () => ((await owned('SELECT count(*)::INTEGER AS sent FROM realtime.messages'))[0].rows[0] as { sent: number }).sent,
-    fresh: async () => {
-      await owned("DELETE FROM office_cat_bonds; DELETE FROM office_loose; UPDATE office_cat_state SET used = 0, used_at = NULL, spilled = 0, tune = DEFAULT, day = DEFAULT; UPDATE office_people SET noprank = false;");
-      for (const id of [USERS.alice, USERS.bob]) await call('viewer_set', 'owner', id, true);
-    },
-    close: () => db.close(),
-  };
-}
-
-function memory() {
-  const values = new Map<string, string>();
-  return { get length() { return values.size; }, key: (at: number) => [...values.keys()][at] ?? null, getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, text: string) => { values.set(key, text); }, removeItem: (key: string) => { values.delete(key); } };
-}
-function preview(): World & { server(): ReturnType<typeof createOfficeTogetherPreview> } {
-  let clock = NOON, sent = 0, server!: ReturnType<typeof createOfficeTogetherPreview>;
-  const call: World['call'] = async (name, who, ...args) => {
-    const me = USERS[who], does: Record<string, (...args: any[]) => Promise<any>> = {
-      cat_read: server.catRead, cat_add: server.catAdd, cat_mess: server.catMess, cat_tune: server.catTune, loose_set: server.looseSet, noprank_set: server.noprankSet, viewer_set: server.viewerSet, sync: server.sync,
-    };
-    const answer = await does[name](me, ...args);
-    return answer.ok ? answer.value : { why: answer.why, message: answer.message };
-  };
-  return {
-    call, now: () => clock, server: () => server, signals: async () => sent,
-    minutes: async (count) => { clock += count * MINUTE; }, days: async (count) => { clock += count * DAY; },
-    fresh: async () => {
-      const shared = memory();
-      clock = NOON;
-      server = createOfficeTogetherPreview({ users: () => Object.values(USERS).map((id) => ({ id, name: id })), owner: OWNER, storage: () => shared, locks: null, openChannel: () => ({ postMessage: () => { sent++; }, addEventListener: () => undefined }), now: () => clock });
-      const [expected, requestId, unanswered, format, layout, arts, drop] = layoutSave();
-      assert.equal((await server.sceneSave(OWNER, { expected, requestId, unanswered, format, layout, arts, drop } as never)).ok, true);
-      for (const id of [USERS.alice, USERS.bob]) await call('viewer_set', 'owner', id, true);
-    },
-    close: async () => undefined,
-  };
-}
-
 // ─── 이야기 ───
 
 const NONE = { points: 0, warm: 0, today: [0, 0, 0, 0], gifts: OFFICE_CAT_GIFTS.map(() => 0) };
@@ -260,18 +137,21 @@ const done = (over: Record<string, unknown> = {}) => ({ pet: 0, call: 0, lap: 0,
 const EVERYTHING = { pet: 5, call: 2, lap: 1, got: [3] };
 /** 정은 둘째 자리까지 견준다(시험이 도는 동안에도 아주 조금씩 준다). */
 const round = (value: number) => Math.round(value * 100) / 100 + 0;
-/** 내 줄: 앱의 읽기를 하나도 잃지 않고 지나야 한다. */
+/** 내 줄: 앱의 읽기를 하나도 잃지 않고 지나야 한다. 아기 고양이를 만난 때(met)는 tests/officeKittenServer.test.ts 가 본다 — 여기서는 늘 아직이다. */
 function meOf(answer: any) {
   assert.deepEqual(parseOfficeCatMe(answer), answer);
-  return { ...answer, warm: round(answer.warm) };
+  const { met, ...rest } = answer;
+  assert.equal(met, null);
+  return { ...rest, warm: round(rest.warm) };
 }
 const add = async (world: World, who: Who, over: Record<string, unknown>) => meOf(await world.call('cat_add', who, done(over)));
 /** 읽기의 답. usedAt 은 몇 분 전인가(ago)로 본다. */
 async function pageOf(world: World, who: Who) {
   const answer = await world.call('cat_read', who);
   assert.deepEqual(parseOfficeCatRead(answer), answer);
-  const { now, usedAt, me, best, top, ...rest } = answer;
+  const { now, usedAt, me, best, top, mail, ...rest } = answer;
   assert.ok(Math.abs(now - world.now()) < MINUTE, '서버의 지금');
+  assert.deepEqual(mail, [], '맡긴 쪽지가 없다');
   for (const one of top) assert.deepEqual(Object.keys(one).sort(), ['id', 'warm'], '남의 점수와 선물은 싣지 않는다');
   return { ...rest, ago: usedAt === null ? null : Math.round((now - usedAt) / MINUTE), me: meOf(me), best: round(best), top: top.map((one: any) => `${one.id} ${round(one.warm)}`) };
 }
@@ -436,12 +316,7 @@ test('진짜 서버 글(PGlite): 이야기 전부, 그리고 메인의 통로가
     for (const [title, run] of STORIES) await t.test(title, async () => { await world.fresh(); await run(world); });
     await t.test('메인의 통로: 이름 붙인 인자로 부르고 답을 읽는다(서버 API 와 같은 길)', async () => {
       await world.fresh();
-      const { createOfficeServerStore } = await main();
-      const rpc = async (name: string, args: Record<string, unknown>) => {
-        const keys = Object.keys(args);
-        try { return { data: ((await world.db.query(`SELECT public.${name}(${keys.map((key, at) => `${key} => $${at + 1}`).join(', ')}) AS value`, keys.map((key) => jsonb(args[key])))).rows[0] as { value: unknown }).value, error: null }; } catch (error) { return { data: null, error }; }
-      };
-      const store = createOfficeServerStore({ rpc: (name: string, args: Record<string, unknown>) => ({ abortSignal: () => rpc(name, args) }) }, { tokenFor: (id: string) => tokenOf(Object.entries(USERS).find(([, one]) => one === id)![0]) });
+      const store = await storeOn(world);
       const got = await store.catAdd('alice', done({ pet: 1, got: [0] }));
       assert.deepEqual([got.ok, meOf(got.value)], [true, { points: 3, warm: 3, today: [1, 0, 1, 0], gifts: gifts(0) }]);
       assert.deepEqual(await store.catMess('alice', mugs(0, 2), 1, 5), { ok: true, value: OK(2) });
@@ -455,18 +330,6 @@ test('진짜 서버 글(PGlite): 이야기 전부, 그리고 메인의 통로가
     });
   } finally { await world.close(); }
 });
-
-/** public 에 있는 것 전부의 모습: 표 · 열 · 함수의 글과 권한 · 트리거 · 색인 · 정책 · publication. */
-async function snapshot(db: PGlite): Promise<string[]> {
-  return ((await db.query(`
-    SELECT 'table ' || c.relname || ' rls=' || c.relrowsecurity || ' ' || COALESCE(c.relacl::text, '') AS what FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'
-    UNION ALL SELECT 'column ' || c.relname || '.' || a.attname || ' ' || format_type(a.atttypid, a.atttypmod) || ' ' || a.attnotnull FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND a.attnum > 0
-    UNION ALL SELECT 'function ' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ') definer=' || p.prosecdef || ' ' || COALESCE(array_to_string(p.proconfig, ';'), '') || ' ' || md5(p.prosrc) || ' ' || COALESCE(p.proacl::text, '') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public'
-    UNION ALL SELECT 'trigger ' || t.tgname || ' ' || pg_get_triggerdef(t.oid) FROM pg_trigger t WHERE NOT t.tgisinternal
-    UNION ALL SELECT 'index ' || indexname || ' ' || indexdef FROM pg_indexes WHERE schemaname = 'public'
-    UNION ALL SELECT 'policy ' || policyname FROM pg_policies UNION ALL SELECT 'publication ' || pubname || ' ' || tablename FROM pg_publication_tables
-    ORDER BY 1`)).rows as { what: string }[]).map((row) => row.what);
-}
 
 test('진짜 서버 글(PGlite): 예행은 아무것도 남기지 않고, 여러 번 돌려도 같으며, 있던 것과 적힌 줄은 그대로다 · 되돌리면 처음 모습이다', async () => {
   const db = await boot();
@@ -512,32 +375,13 @@ test('진짜 서버 글(PGlite): 예행은 아무것도 남기지 않고, 여러
 
 // ─── 메인의 통로 ───
 
-let bundled: Promise<any> | null = null;
-/** 메인의 두 파일. electron 과 supabase 는 가짜다. */
-const main = () => bundled ??= build({
-  stdin: { contents: "export * from './electron/officeServerStore.ts'; export * from './electron/officeServerIpc.ts';", resolveDir: process.cwd() },
-  bundle: true, format: 'esm', platform: 'node', write: false,
-  plugins: [{ name: 'no-runtime-io', setup(builder) {
-    builder.onResolve({ filter: /^(?:electron|\.\/supabase)$/ }, () => ({ path: 'io', namespace: 'stub' }));
-    builder.onLoad({ filter: /./, namespace: 'stub' }, () => ({ contents: 'export const supabase = {}, ipcMain = {};' }));
-  } }],
-}).then((result) => import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`));
-
 const READ = { now: NOON, me: NONE, best: 2.5, top: [{ id: 'alice', warm: 2.5 }], used: 1, usedAt: NOON - MINUTE, spilled: 4, tune: [3, 3, 3, 2] };
-type Reply = { data: unknown; error: { code: string; message: string } | null };
-/** 부른 것을 적어 두는 가짜 서버. reply 를 정하면 그 답을, 아니면 잘된 답을 준다. */
-function fakeServer() {
-  const good: Record<string, unknown> = { office_session_cat_read: READ, office_session_cat_add: NONE, office_session_cat_mess: { ok: true, n: 1 }, office_session_cat_tune: { ok: true, tune: [0, 1, 2, 4] } };
-  const server = {
-    calls: [] as { name: string; args: Record<string, unknown> }[], reply: null as Reply | null,
-    client: { rpc: (name: string, args: Record<string, unknown>) => ({ abortSignal: async () => { server.calls.push({ name, args }); return server.reply ?? { data: good[name], error: null }; } }) },
-  };
-  return server;
-}
+/** 잘된 답. 셋째 차례의 서버 글이 아직 없는 서버의 모양이다(met · mail 이 없다) — 앱은 없는 칸을 지어내지 않는다. */
+const GOOD = { office_session_cat_read: READ, office_session_cat_add: NONE, office_session_cat_mess: { ok: true, n: 1 }, office_session_cat_tune: { ok: true, tune: [0, 1, 2, 4] } };
 
 test('메인: 넷을 세션 토큰으로 부르고 아는 칸만 싣는다 — 인자의 이름은 서버 글의 것 그대로, 누구인지는 싣지 않는다', async () => {
   const { createOfficeServerStore } = await main();
-  const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: (id: string) => `token-${id}` }), token = { p_session_token: 'token-alice' };
+  const server = fakeServer(GOOD), store = createOfficeServerStore(server.client, { tokenFor: (id: string) => `token-${id}` }), token = { p_session_token: 'token-alice' };
   assert.deepEqual(await store.catRead('alice'), { ok: true, value: READ });
   assert.deepEqual(await store.catAdd('alice', { ...done({ pet: 1, got: [7, 0] }), extra: 1 }), { ok: true, value: NONE });
   assert.deepEqual(await store.catMess('alice', [{ ...drop('bob', 'mug', 0, 1.25, 2), extra: 1 }, { ...home('bob', 'cup', 1), ax: null, az: undefined }], null, null), { ok: true, value: { ok: true, n: 1 } });
@@ -557,7 +401,7 @@ test('메인: 넷을 세션 토큰으로 부르고 아는 칸만 싣는다 — �
 
 test('메인: 모양이 어긋난 것은 서버에 보내지 않고, 답의 모양이 어긋나면 조용한 실패이며, 오류 번호는 옆 함수들과 같은 까닭이 된다', async () => {
   const { createOfficeServerStore } = await main();
-  const server = fakeServer(), store = createOfficeServerStore(server.client, { tokenFor: (id: string) => `token-${id}` });
+  const server = fakeServer(GOOD), store = createOfficeServerStore(server.client, { tokenFor: (id: string) => `token-${id}` });
   const bad = [
     ...[...BAD_DONE, 'x', done({ pet: NaN }), done({ lap: Infinity })].map((one) => store.catAdd('alice', one)),
     ...[...BAD_MESS, ['x'], [[{ ...ROW, ax: NaN, az: 1 }]], [[], 1.5, 1], [[], '1', 1]].map(([rows, index, count]: any) => store.catMess('alice', rows, index, count)),
@@ -579,7 +423,7 @@ test('메인: 모양이 어긋난 것은 서버에 보내지 않고, 답의 모�
 test('채널: 다른 화면 · 다른 사람의 요청과 개발 실행의 쓰기는 서버에 가지 않는다 · 이 서버 글이 없는 서버여도 사무실을 닫지 않는다', async () => {
   const { registerOfficeServerIpc } = await main();
   const open = (packaged: boolean) => {
-    const server = fakeServer(), handlers = new Map<string, (...args: unknown[]) => Promise<any>>();
+    const server = fakeServer(GOOD), handlers = new Map<string, (...args: unknown[]) => Promise<any>>();
     const app = registerOfficeServerIpc({
       ipc: { handle: (channel: string, handler: (...args: unknown[]) => Promise<any>) => { handlers.set(channel, handler); } }, client: server.client, session: { tokenFor: (id: string) => `token-${id}` },
       packaged, env: {}, getSessionOriginOrThrow: () => ({ userId: 'alice', epoch: 4 }), send: () => undefined,
@@ -613,12 +457,12 @@ test('미리보기의 다리: 네 함수가 가짜 서버에 닿고, 다른 사�
   const person = (id: string) => createOfficeTogetherBridge({ server: world.server(), session: () => ({ actor: { id }, assertCurrent: () => undefined }), storage: () => storage, now: world.now, openLive: () => null, online: () => [] });
   const alice = person('alice'), owner = person(OWNER), carol = person('carol');
   const got = await alice.api.officeCatAdd(done({ call: 1 }) as never, 'alice');
-  assert.deepEqual(got, { ok: true, value: { ...NONE, points: 1, warm: 1, today: [0, 1, 0, 0] } });
+  assert.deepEqual(got, { ok: true, value: { ...NONE, points: 1, warm: 1, today: [0, 1, 0, 0], met: null } });
   assert.deepEqual(await alice.api.officeCatMess(mugs(0, 3), 1, 3, 'alice'), { ok: true, value: OK(3) });
   assert.deepEqual(await owner.api.officeCatMess([], 1, 3, OWNER), { ok: true, value: LATE });
   assert.deepEqual(await owner.api.officeCatTune([4, 3, 2, 1], OWNER), { ok: true, value: { ok: true, tune: [4, 3, 2, 1] } });
   assert.deepEqual(await alice.api.officeCatRead('alice'), {
-    ok: true, value: { now: NOON, me: { ...NONE, points: 1, warm: 1, today: [0, 1, 0, 0] }, best: 1, top: [{ id: 'alice', warm: 1 }], used: 1, usedAt: NOON, spilled: 3, tune: [4, 3, 2, 1] },
+    ok: true, value: { now: NOON, me: { ...NONE, points: 1, warm: 1, today: [0, 1, 0, 0], met: null }, best: 1, top: [{ id: 'alice', warm: 1 }], used: 1, usedAt: NOON, spilled: 3, tune: [4, 3, 2, 1], mail: [] },
   });
   assert.equal(((await alice.api.officeCatTune([0, 0, 0, 0], 'alice')) as { why?: string }).why, 'denied');
   assert.equal(((await carol.api.officeCatRead('carol')) as { why?: string }).why, 'denied');

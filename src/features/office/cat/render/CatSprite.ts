@@ -12,6 +12,8 @@ import { catClutter, catEmote, catExtra, catGift } from '../art/catBits.ts';
 import type { CatBit as CatPixels, CatEmote } from '../art/catBits.ts';
 import { CAT_DOTS, CAT_SIZE } from '../art/catArt.ts';
 import type { CatMove } from '../art/catArt.ts';
+import { catParcelPaw } from '../art/catParcel.ts';
+import { kittenBit } from '../art/kittenBits.ts';
 import { catClamp, catLerp } from '../catDice.ts';
 import { CatBox } from './CatBox.ts';
 import type { CatBoxView } from './CatBox.ts';
@@ -68,10 +70,11 @@ function remap(from: CatPixels, w: number, h: number, of: (x: number, y: number)
 const WHITE: CatPixels = { w: 1, h: 1, data: new Uint8ClampedArray([255, 255, 255, 255]) };
 /** 흰 점을 가로로 늘여 쓰는 것: 점 둘 · 속도 줄. */
 const WIDE: Readonly<Record<string, number>> = { dot2: 2, dash: 9 };
-/** 이름(emote.heart · gift.3 · clutter.paper · extra.bird · dot · dash)의 그림. 모르는 이름이면 흰 점이다. */
+/** 이름(emote.heart · gift.3 · clutter.paper · extra.bird · kit.ball · dot · dash · 상자 구멍의 앞발 paw|길이|쏠린 쪽)의 그림. 모르는 이름이면 흰 점이다. */
 function pixelsOf(art: string): CatPixels {
-  const [kind, name] = art.split('.');
-  return kind === 'emote' ? catEmote(name as CatEmote) : kind === 'gift' ? catGift(Number(name)) : kind === 'clutter' ? catClutter(name) : (kind === 'extra' && catExtra(name)) || WHITE;
+  const [paw, long, wag] = art.split('|'), [kind, name] = art.split('.');
+  if (paw === 'paw') return catParcelPaw(Number(long), Number(wag));
+  return kind === 'emote' ? catEmote(name as CatEmote) : kind === 'gift' ? catGift(Number(name)) : kind === 'clutter' ? catClutter(name) : (kind === 'extra' && catExtra(name)) || (kind === 'kit' && kittenBit(name)) || WHITE;
 }
 
 interface Small { mesh: Mesh<BufferGeometry, ShaderMaterial>; shade: Mesh<BufferGeometry, ShaderMaterial> | null }

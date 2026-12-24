@@ -34,6 +34,26 @@ export type CatCry = 'meow' | 'ask' | 'hiss';
 /** 덧씌우는 몸짓(고개 · 귀): 고개 비비기 · 손 냄새 맡기 · 겁내기 · 귀 까딱 · 입에 물기 · 새침. 셈은 화면 쪽(render/catManner.ts)이다. */
 export type CatManner = 'rub' | 'sniff' | 'shy' | 'twitch' | 'carry' | 'proud';
 
+/** 아기 고양이의 줄에만 적는 것(kittenDay.ts · kittenPlay.ts). 몸짓은 CatMove 를 같이 쓰고, 화면이 아기 고양이의 것으로 옮긴다(render/kittenManner.ts). */
+export interface CatKid {
+  /** 까만 고양이의 등에 올라간다 · 있다 · 굴러떨어진다. 어디에 놓을지는 화면이 정한다: 그의 얼굴과 귀를 가리지 않는 등 너머다. */
+  on?: 'climb' | 'stay' | 'fall';
+  /** 캣타워 밑동의 구멍 속에서 내다본다. */
+  den?: true;
+  /** 쓰러지는 쪽(-1 이면 머리가 왼쪽)과, 누워 있다 일어나는 때(그 줄이 시작한 뒤 초). */
+  side?: 1 | -1; hold?: number;
+  /** 여기에 머리를 얹고 눕는다(도넛 방석의 가운데): 화면에서 그쪽으로 쓰러진다. */
+  lean?: CatPoint;
+  /** 갸웃 · 끄덕(위를 보면 -). */
+  tilt?: number; nod?: number;
+  /** 매달린 공을 치는 때들(그 줄이 시작한 뒤 ms). */
+  bat?: readonly number[];
+  /** 헬리콥터: 이 줄이 시작할 때까지 돌고 있던 시간(초). */
+  whirl?: number;
+  /** 높이가 바뀌는 모양: 스르르 떠오르기 · 뚝 떨어지기. */
+  ease?: 'soft' | 'drop';
+}
+
 /** 테라스의 작은 일: 난간에 새가 앉았다 간다. 화면이 그린다(알리지 않는다). */
 export interface CatBird { t0: number; x: number; z: number; y: number; r: number }
 
@@ -56,8 +76,8 @@ export interface CatStep {
   beat?: readonly [number, number];
   /** 두리번거리기: 이 씨앗으로 고개를 돌린다(gaze). */
   look?: number;
-  /** 화면이 고개를 정하는 것: 수조의 물고기 따라 보기 · 테라스의 거리 구경 · 창의 빗방울. */
-  watch?: 'tank' | 'deck' | 'window';
+  /** 화면이 고개를 정하는 것: 수조의 물고기 따라 보기 · 테라스의 거리 구경 · 창의 빗방울 · 낚싯대의 끝. */
+  watch?: 'tank' | 'deck' | 'window' | 'bait';
   /** 머리 위의 그림들: [무엇, 그 줄이 시작한 뒤 ms]. */
   emotes?: ReadonlyArray<readonly [CatEmoteName, number]>;
   /** 하는 소리(글자). */
@@ -73,6 +93,7 @@ export interface CatStep {
   gift?: { g: number; at?: CatPoint };
   /** 상자 안에서 얼마나 숨었나: 눈만 내민다 · 뚜껑을 덮고 숨는다. 없으면 앉은 키대로 보인다(화면의 셈은 render/catCrateView.ts). */
   tuck?: 'eyes' | 'lid';
+  kid?: CatKid;
 }
 
 /** end 는 칸의 계획이 끝나고 앉아 있을 자리다(다음 칸이 거기서 시작한다). */
@@ -167,9 +188,9 @@ export function catYield(seen: CatSeen, taken: (seat: string) => boolean): CatSe
 
 // ─── 짓기 ───
 
-/** 뛰어오르기와 내리기의 시간(ms). */
-export const CAT_LEAP = { ready: 620, up: 430, down: 380, land: 160 } as const;
-type More = Partial<Pick<CatStep, 'opts' | 'watch' | 'tap' | 'beat' | 'look' | 'emotes' | 'say' | 'bird' | 'dir' | 'way' | 'gift' | 'tuck' | 'voice' | 'purr' | 'type'>>;
+/** 뛰어오르기와 내리기의 시간(ms). via 는 캣타워의 가운데 칸에서 꼭대기를 올려다보는 동안이다. */
+export const CAT_LEAP = { ready: 620, up: 430, down: 380, land: 160, via: 850 } as const;
+type More = Partial<Pick<CatStep, 'spot' | 'opts' | 'watch' | 'tap' | 'beat' | 'look' | 'emotes' | 'say' | 'bird' | 'dir' | 'way' | 'gift' | 'tuck' | 'voice' | 'purr' | 'type' | 'kid'>>;
 /** 뛰어드는 시간(ms)과 높이(칸): 상자의 벽을 넘는다. */
 export const CAT_INTO_BOX = { up: 500, down: 440, hop: 0.72, out: 0.6 } as const;
 export type CatGait = 'walk' | 'run';
@@ -184,6 +205,8 @@ export class CatRoute {
   spot: CatSpot | null;
   /** 걷고 달린 시간(ms). */
   walked = 0;
+  /** 다른 고양이가 있는 바닥(사람 곁에 갈 때 그 자리는 비킨다). */
+  other: CatPoint | null = null;
 
   constructor(land: CatLand, t: number, at: CatPlace & { dir: CatDir; spot?: CatSpot | null }) {
     this.land = land; this.from = this.t = t;
@@ -253,8 +276,11 @@ export class CatRoute {
       return true;
     }
     if (!this.floor(spot.stand, gait)) return false;
-    const box = spot.kind === 'box';
-    if (spot.y > 0) this.act('wiggle', CAT_LEAP.ready, { dir: catDirOf(spot.x - this.x, spot.z - this.z, this.dir) }).leap(spot, box ? CAT_INTO_BOX.up : CAT_LEAP.up, box ? CAT_INTO_BOX.hop : 0.34, 'leap', { spot });
+    const box = spot.kind === 'box', { via } = spot;
+    if (spot.y > 0) this.act('wiggle', CAT_LEAP.ready, { dir: catDirOf((via ?? spot).x - this.x, (via ?? spot).z - this.z, this.dir) });
+    // 캣타워의 꼭대기는 가운데 칸을 딛고 오른다.
+    if (via) this.leap(via, CAT_LEAP.up, 0.34, 'leap', { spot }).act('gaze', CAT_LEAP.via, { spot, dir: catDirOf(spot.x - via.x, spot.z - via.z, this.dir), opts: { up: 0.34 } });
+    if (spot.y > 0) this.leap(spot, box ? CAT_INTO_BOX.up : CAT_LEAP.up, box ? CAT_INTO_BOX.hop : 0.34, 'leap', { spot });
     this.spot = spot;
     this.dir = spot.dir;
     return true;

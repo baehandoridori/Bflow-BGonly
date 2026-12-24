@@ -22,6 +22,7 @@ import {
   officeParasolPixels, officePlantPixels, officePrinterPixels, officeRugPixels, officeScreenPixels, officeShelfPixels, officeShowcasePixels, officeToiletSeatPixels,
   officeTreePixels, officeWaterPixels, officeTreadmillPixels, officeMeetingTopPixels, officeAquariumPixels, officeAquariumSurface,
 } from '../domain/officeFurnitureArt.ts';
+import { CAT_FURNITURE_BUILDERS } from '../cat/art/catFurniture.ts';
 import { officeArtFaceFor } from '../domain/officeArtFace.ts';
 import type { OfficePixels } from '../domain/officePixels.ts';
 import { mirrorOfficePixels, officeShade } from '../domain/officePixels.ts';
@@ -44,6 +45,8 @@ const INK_DEEP = 4;
 
 /** 앞뒤 한 장, 양옆 한 장을 모든 수조가 공유한다. */
 const TANK_FRONT = 'aquarium:glass', TANK_SIDE = 'aquarium:side';
+/** 상자가 많아 처음부터 한 덩이로 짓는 가구: 그리는 부름이 하나다(kit.molded). */
+const MOLDED: ReadonlySet<string> = new Set(['cattower', 'catbed']);
 /** 유리 상자의 크기와 바닥 중심. 화면에 보이는지 검사할 때도 이 값을 쓴다. */
 export const OFFICE_TANK_BOX = [1.76, .75, .64, 0, .91, -.05] as const;
 export interface OfficeTankPane { glass: Mesh; basic: Material[]; fine: Material[]; lit?: Material[]; shadow?: Mesh }
@@ -226,6 +229,20 @@ export class OfficeFurnitureKit {
     }
     group.remove(...boxes);
     group.add(new Mesh(frame.housing, [frame.material, ...pictures]));
+  }
+
+  /** 상자 여럿을 형상 하나와 그림 한 장으로 짓는다. 같은 종류 · 같은 색은 나눠 쓴다. */
+  molded(group: Group, key: string, draw: (pen: OfficeFurniturePen<null>) => void): void {
+    const name = `body:${key}`;
+    this.used?.add(name);
+    let held = this.paints.get(name);
+    if (!held) {
+      const { geometry, atlas } = officeDeskModel(draw), texture = this.parts.own(officePixelTexture(atlas));
+      geometry.setAttribute('color', geometry.getAttribute('tint')).deleteAttribute('tint').computeVertexNormals();
+      held = { material: this.parts.own(new MeshBasicMaterial({ map: texture, vertexColors: true })), texture, housing: this.parts.own(geometry) };
+      this.paints.set(name, held);
+    }
+    group.add(new Mesh(held.housing, held.material));
   }
 
   /** 같은 유리 상자를 또렷한 층에 그릴 때 쓰는 재질. 양끝은 불투명한 테두리에 가려진다. */
@@ -815,8 +832,9 @@ export const OFFICE_FURNITURE_BUILDERS: Readonly<Record<string, OfficeFurnitureB
   },
 };
 
-// 미리보기의 여섯 가구. 목록 그림과 무대가 같은 상자와 도트 면을 쓴다.
+// 미리보기의 여섯 가구와 고양이의 가구. 목록 그림과 무대가 같은 상자와 도트 면을 쓴다.
 const PREVIEW_BUILDERS: Readonly<Record<string, OfficeFurnitureBuilder>> = {
+  ...CAT_FURNITURE_BUILDERS,
   treadmill(kit, g, c) {
     const edge = officeShade(c, -.28);
     kit.box(g, .94, .13, 1.9, 0, .02, 0, ...DARK);
@@ -955,7 +973,8 @@ export function buildOfficeProp(kit: OfficeFurnitureKit, prop: Pick<OfficeProp, 
   group.position.set(prop.x + size.w / 2, 0, prop.z + size.d / 2);
   if (!template.upright) group.rotation.y = prop.rot * Math.PI / 2;
   // 아주 어두운 색은 면이 갈리게 조금 올려 그린다(officeFurnitureInk). 저장된 색은 그대로다.
-  if (build) build<Group>(kit, group, officeFurnitureInk(officePropTint(prop)), lift, (key) => officePropOption(prop, key)); else kit.art(group, prop.kind, lift, prop.rot);
+  const ink = officeFurnitureInk(officePropTint(prop)), opt = (key: string) => officePropOption(prop, key);
+  if (build && MOLDED.has(prop.kind)) kit.molded(group, `${prop.kind}:${ink}`, (pen) => build<null>(pen, null, ink, lift, opt)); else if (build) build<Group>(kit, group, ink, lift, opt); else kit.art(group, prop.kind, lift, prop.rot);
   parent.add(group);
   return group;
 }

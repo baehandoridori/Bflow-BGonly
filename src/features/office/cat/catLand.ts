@@ -70,6 +70,23 @@ export interface CatSpot {
   say: string;
   /** 볕 자리: 어느 창의 볕인지(이름) · 창이 난 벽 · 벽에서 한 칸 멀어질 때마다 옆으로 밀리는 만큼 · 볕 조각의 너비(칸). */
   ray?: { pane: string; side: OfficeWallSide; lean: number; wide: number };
+  /** 고양이의 가구: 캣타워 · 도넛 방석. */
+  bed?: 'tower' | 'donut';
+  /** 자리를 고를 때 난수에 더하는 값(고양이의 가구는 더 자주 고른다). */
+  lure?: number;
+  /** 한 번에 오르지 않고 먼저 딛는 자리(캣타워의 꼭대기). */
+  via?: CatPoint & { y: number };
+}
+
+/** 캣타워 하나(가구의 좌표를 세계로 옮긴 것). */
+export interface CatTower {
+  id: string;
+  /** 앞이 보는 쪽. */
+  dir: CatDir;
+  /** 매달린 공을 치는 바닥과, 공의 줄이 매인 곳. */
+  bat: CatPoint; ball: CatPoint & { y: number };
+  /** 밑동의 구멍 앞 바닥과 구멍 속(바닥 아래로 내려앉아 머리만 보인다). */
+  door: CatPoint; den: CatPoint & { y: number };
 }
 
 /** 올라갈 수 있는 책상 하나. */
@@ -86,6 +103,9 @@ export interface CatDesk {
   /** 주인의 의자(자리의 id). 없으면 null. */
   chair: string | null;
 }
+
+/** 한 사람의 책상: 쪽지를 물어다 줄 데. (x, z, y) 는 책상 윗면의 가운데, foot 은 그 앞의 바닥. */
+export interface CatHomeDesk { owner: string; desk: string; x: number; z: number; y: number; foot: CatPoint }
 
 /** 러닝머신에 누가 있는지 물을 때의 자리 이름: 이 글자 뒤에 가구의 id. */
 export const CAT_GYM = 'gym:';
@@ -104,12 +124,16 @@ export interface CatLand {
   /** 볕이 드는 창들. */
   panes: readonly CatPane[];
   desks: readonly CatDesk[];
+  /** 사람마다의 책상(우편). '장난 받지 않기'를 켠 사람의 것도 있다: 거기에는 오르지 않고 앞 바닥에서 붙인다. */
+  homes: readonly CatHomeDesk[];
   /** 사람이 앉는 자리(무릎에 오를 때). */
   seats: readonly OfficeSeat[];
   /** 책장(우당탕탕의 책 밀기). */
   shelves: readonly CatSpot[];
   /** 수조들: 가구 id 와 유리의 가운데. */
   tanks: ReadonlyArray<{ id: string; x: number; z: number }>;
+  /** 캣타워들. 아기 고양이가 공을 치고 구멍에 숨는다. */
+  towers: readonly CatTower[];
   /** 문의 가운데들 · 벽이나 가구에 붙은 실내의 빈칸들(상자를 둘 곳). */
   doors: readonly CatPoint[];
   nooks: ReadonlyArray<CatPoint & { id: string; room: number }>;
@@ -135,7 +159,7 @@ export interface CatLand {
 }
 
 /** 템플릿 좌표의 윗면: 높이, 앉는 자리들(가운데가 원점, +z 앞), 갈래, 화면에 쓰는 말. */
-interface Perch { y: number; at: ReadonlyArray<readonly [number, number]>; kind: CatSpotKind; say: string }
+interface Perch { y: number; at: ReadonlyArray<readonly [number, number]>; kind: CatSpotKind; say: string; bed?: 'donut'; lure?: number }
 const PERCH: Readonly<Record<string, Perch>> = {
   sofa: { y: 0.42, at: [[-0.86, 0.14], [0.86, 0.14]], kind: 'soft', say: '소파' },
   sofa2: { y: 0.42, at: [[-0.42, 0.14], [0.42, 0.14]], kind: 'soft', say: '소파' },
@@ -148,7 +172,10 @@ const PERCH: Readonly<Record<string, Perch>> = {
   meetingtable: { y: 0.77, at: [[0, 0.1]], kind: 'table', say: '회의 테이블 위' },
   lowtable: { y: 0.36, at: [[0, 0.05]], kind: 'table', say: '낮은 탁자 위' },
   table: { y: 0.42, at: [[0, 0.05]], kind: 'table', say: '탁자 위' },
+  catbed: { y: 0.1, at: [[0, 0.03]], kind: 'soft', say: '도넛 방석', bed: 'donut', lure: 0.5 },
 };
+/** 캣타워(가구의 좌표): 꼭대기와 가운데 칸, 앞에 서는 바닥, 매달린 공과 그것을 치는 바닥, 밑동의 구멍. 그림은 render/officeFurnitureMesh.ts 의 cattower 다. */
+const TOWER = { top: [-0.48, 2.21, -0.04], mid: [0.42, 1.1, 0.02], foot: [-0.5, 1], bat: [-1.12, 0.76], ball: [-0.82, 2.05, 0.3], door: [0.42, 1.05], den: [0.42, -0.18, 0.36], lure: [0.55, 0.3] } as const;
 const KINDS: readonly CatSpotKind[] = ['floor', 'rug', 'soft', 'high', 'table', 'desk', 'tank', 'rail', 'bench', 'window', 'box', 'sun', 'keys', 'chair', 'mill', 'belt', 'cold'];
 /** 키보드가 놓인 줄(책상의 좌표) · 의자의 앉는 높이 · 러닝머신에서 뛰는 자리와 벨트의 높이, 뒤로 실려 나와 닿는 바닥(가구의 좌표). */
 const KEYS_Z = 0.15, CHAIR_Y = 0.48, MILL = { run: -0.12, y: 0.17, foot: 1.42 } as const;
@@ -228,8 +255,8 @@ export function buildCatLand(layout: Pick<OfficeLayout, 'rooms' | 'wallItems' | 
     let made: CatPath | null = null;
     if (cells) {
       const raw = [{ x: from.x, z: from.z }, ...cells];
-      // 마지막 칸의 가운데 대신 가려던 자리에 선다(닿을 수 있을 때만 — 자리는 모두 칸의 가운데라 보통 같다).
-      if (raw.length > 1 && clear(to.x, to.z)) raw[raw.length - 1] = { x: to.x, z: to.z };
+      // 마지막 칸의 가운데 대신 가려던 자리에 선다(닿을 수 있을 때만 — 자리는 모두 칸의 가운데라 보통 같다). 앞 칸에서 곧게 갈 수 없으면 그 칸의 가운데를 거친다.
+      if (raw.length > 1 && clear(to.x, to.z)) { if (straight(raw[raw.length - 2], to)) raw.pop(); raw.push({ x: to.x, z: to.z }); }
       const points = [raw[0]], at = [0];
       for (let i = 0; i < raw.length - 1;) {
         let next = i + 1;
@@ -286,7 +313,7 @@ export function buildCatLand(layout: Pick<OfficeLayout, 'rooms' | 'wallItems' | 
   /** 버릇에서만 고르는 자리들 · 벽에 가려 잘 보이지 않는 자리들(다른 자리가 하나도 없을 때만 쓴다). */
   const odd: CatSpot[] = [], behind: CatSpot[] = [];
 
-  const tanks: Array<{ id: string; x: number; z: number }> = [], desks: CatDesk[] = [], seats = officeSeats(props);
+  const tanks: Array<{ id: string; x: number; z: number }> = [], towers: CatTower[] = [], desks: CatDesk[] = [], homes: CatHomeDesk[] = [], seats = officeSeats(props);
   const seatAt = (x: number, z: number): { seat?: string } => { const seat = seats.find((one) => catFar(one.x, one.z, x, z) < 0.4); return seat ? { seat: seat.id } : {}; };
   for (const prop of props) {
     const rect = officePropRect(prop), template = officeFurniture(prop.kind);
@@ -296,8 +323,14 @@ export function buildCatLand(layout: Pick<OfficeLayout, 'rooms' | 'wallItems' | 
       const at = officePropPoint(prop, lx, lz), stand = at && beside(rect, at.x, at.z);
       if (!at || !stand) return;
       const outside = officeSpaceOfRoom(spaces, room) !== OFFICE_INDOOR;
-      add({ id: `${prop.id}/${n}`, kind: perch.kind === 'bench' ? (outside ? 'bench' : 'soft') : perch.kind, x: at.x, z: at.z, y: perch.y, stand, dir: front, room, prop: prop.id, ...seatAt(at.x, at.z), say: outside ? `테라스 ${perch.say}` : perch.say });
+      add({ id: `${prop.id}/${n}`, kind: perch.kind === 'bench' ? (outside ? 'bench' : 'soft') : perch.kind, x: at.x, z: at.z, y: perch.y, stand, dir: front, room, prop: prop.id, ...seatAt(at.x, at.z), ...(perch.bed ? { bed: perch.bed } : {}), ...(perch.lure ? { lure: perch.lure } : {}), say: outside ? `테라스 ${perch.say}` : perch.say });
     });
+    if (prop.kind === 'cattower') {
+      const spot = ([lx, y, lz]: readonly [number, number, number]) => { const at = officePropPoint(prop, lx, lz); return at && { x: at.x, z: at.z, y }; }, floor = ([lx, lz]: readonly [number, number]) => officePropPoint(prop, lx, lz);
+      const top = spot(TOWER.top), mid = spot(TOWER.mid), foot = floor(TOWER.foot), stand = foot && beside(rect, foot.x, foot.z), bat = floor(TOWER.bat), ball = spot(TOWER.ball), door = floor(TOWER.door), den = spot(TOWER.den);
+      if (top && mid && stand) [top, mid].forEach((at, n) => add({ id: `${prop.id}/${n}`, kind: 'high', ...at, stand, dir: front, room, prop: prop.id, bed: 'tower', lure: TOWER.lure[n], ...(n ? {} : { via: mid }), say: n ? '캣타워 가운데 칸' : '캣타워 꼭대기' }));
+      if (bat && ball && door && den && clear(bat.x, bat.z) && clear(door.x, door.z) && roomAt(bat.x, bat.z) === room && roomAt(door.x, door.z) === room && !closed.has(room)) towers.push({ id: prop.id, dir: front, bat, ball, door, den });
+    }
     if (prop.kind === 'rug') [[-0.7, -0.6], [0.7, -0.6], [0, 0.4], [-0.9, 1], [0.9, 1]].forEach(([lx, lz], n) => {
       const cx = Math.floor((rect.x0 + rect.x1) / 2 + lx), cz = Math.floor((rect.z0 + rect.z1) / 2 + lz);
       if (ground(cx, cz)) add({ id: `${prop.id}/${n}`, kind: 'rug', x: cx + 0.5, z: cz + 0.5, y: 0, stand: { x: cx + 0.5, z: cz + 0.5 }, dir: ([0, 1, 7, 0, 1] as const)[n], room: officeRoomAt(grid, cx, cz), prop: '', say: '러그 위' });
@@ -339,9 +372,11 @@ export function buildCatLand(layout: Pick<OfficeLayout, 'rooms' | 'wallItems' | 
   for (const prop of props) {
     if (prop.kind !== 'desk') continue;
     const top = officePropTop(prop), rect = officePropRect(prop), owner = owners.get(prop.id) ?? null, stand = rect && beside(rect, (rect.x0 + rect.x1) / 2, (rect.z0 + rect.z1) / 2);
-    if (!top || !rect || !stand || (owner && refused.has(owner))) continue;
+    if (!top || !rect || !stand) continue;
     const room = roomAt((rect.x0 + rect.x1) / 2, (rect.z0 + rect.z1) / 2);
     if (closed.has(room)) continue;
+    if (owner) homes.push({ owner, desk: prop.id, x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2, y: top.y, foot: stand });
+    if (owner && refused.has(owner)) continue;
     const chair = chairs.get(prop.id), seat = chair && seats.find((one) => one.id === chair.id), place = chair && officePropRect(chair), aside = seat && place && beside(place, seat.x, seat.z);
     desks.push({ id: prop.id, prop, owner, y: top.y, x0: top.x0, z0: top.z0, x1: top.x1, z1: top.z1, front: FRONT[top.front], stand, room, space: officeSpaceOfRoom(spaces, room), chair: seat && aside ? seat.id : null });
     // 주인의 의자(자리 뺏기)와 모니터 앞의 키보드(그 위에 눕기).
@@ -398,7 +433,7 @@ export function buildCatLand(layout: Pick<OfficeLayout, 'rooms' | 'wallItems' | 
   const every = [...spots, ...odd], by = Object.fromEntries(KINDS.map((kind) => [kind, every.filter((spot) => spot.kind === kind)])) as Record<CatSpotKind, CatSpot[]>, panes = catPanes(grid, layout).filter((pane) => !closed.has(pane.room));
   const doors = layout.wallItems.filter((item) => item.kind === 'door' || item.kind === 'terrace').map(({ side, line, from, to }) => (side === 'N' || side === 'S' ? { x: (from + to) / 2, z: line } : { x: line, z: (from + to) / 2 }));
   return {
-    grid, spaces, alive: main >= 0, spots, by, panes, desks, seats, shelves: spots.filter((spot) => spot.kind === 'high' && spot.y > 2), tanks, doors, nooks, crate, deck, ground, near, path, clear, straight, veiled,
+    grid, spaces, alive: main >= 0, spots, by, panes, desks, homes, seats, shelves: spots.filter((spot) => spot.kind === 'high' && spot.y > 2 && !spot.bed), tanks, towers, doors, nooks, crate, deck, ground, near, path, clear, straight, veiled,
     space: (x, z) => officeSpaceOfRoom(spaces, roomAt(x, z)), with: (one) => buildCatLand(layout, refused, one),
   };
 }
@@ -426,12 +461,12 @@ export function catSpotAt(land: CatLand, x: number, z: number, y = 0): CatSpot |
 const NEXT_TO: ReadonlyArray<readonly [number, number, number]> = [
   [0.9, -0.44, 0], [-0.9, -0.44, 0], [1, 0, 0.4], [-1, 0, 0.4], [HALF, -HALF, 1.6], [-HALF, -HALF, 1.6], [HALF, HALF, 2], [-HALF, HALF, 2], [0, 1, 2.6], [0, -1, 5],
 ];
-/** 그 사람 곁에 설 자리: 갈 수 있는 곳 가운데 잘 보이고 from 에서 가까운 곳. 없으면 가까운 바닥. */
-export function catBeside(land: CatLand, who: CatPoint, from: CatPoint, far = 0.8): CatPoint | null {
+/** 그 사람 곁에 설 자리: 갈 수 있는 곳 가운데 잘 보이고 from 에서 가까운 곳. 없으면 가까운 바닥. other 는 다른 고양이가 있는 데다(거기는 비킨다). */
+export function catBeside(land: CatLand, who: CatPoint, from: CatPoint, far = 0.8, other: CatPoint | null = null): CatPoint | null {
   let best: CatPoint | null = null, score = Infinity;
   for (const [dx, dz, worse] of NEXT_TO) {
     const at = { x: Math.round((who.x + dx * far) * 100) / 100, z: Math.round((who.z + dz * far) * 100) / 100 }, d = catFar(at.x, at.z, from.x, from.z) + worse;
-    if (d < score && land.clear(at.x, at.z) && land.ground(Math.floor(at.x), Math.floor(at.z)) && land.space(at.x, at.z) === land.space(who.x, who.z)) { score = d; best = at; }
+    if (d < score && (!other || catFar(at.x, at.z, other.x, other.z) > 0.62) && land.clear(at.x, at.z) && land.ground(Math.floor(at.x), Math.floor(at.z)) && land.space(at.x, at.z) === land.space(who.x, who.z)) { score = d; best = at; }
   }
   return best ?? land.near(who.x, who.z, 3);
 }

@@ -94,8 +94,8 @@ export class OfficeLiveLink {
   private vents: ReadonlySet<string> | null = null;
   /** 사무실 불(v1.172.0): 마지막으로 들은 것 — 꺼짐이면 true. 아무도 만진 적이 없으면 null. */
   private dark: boolean | null = null;
-  /** 고양이가 마지막으로 사람에게 반응한 일(v1.186.0 — 처음 한 사람과 함께). 새 무대의 고양이도 모두와 같은 데에 있게 한다. */
-  private cat: (OfficeCatAnchor & { u: string }) | null = null;
+  /** 고양이들이 마지막으로 사람에게 반응한 일(번호마다 하나, 처음 한 사람과 함께). 새 무대의 고양이도 모두와 같은 데에 있게 한다. */
+  private readonly cats: Array<(OfficeCatAnchor & { u: string }) | null> = [null, null];
   /** 내가 물었다고 알린 담배가 저절로 꺼지는 때. 물고 있지 않으면 0. */
   private smokeTill = 0;
   /** 무대를 치우기 앞에 물어 둔 자리. */
@@ -168,7 +168,7 @@ export class OfficeLiveLink {
       for (const event of [this.here, this.online]) if (event) stage.applyLive(event);
       if (this.vents) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'n', w: [...this.vents] } });
       if (this.dark !== null) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, k: 'i', o: this.dark ? 0 : 1 } });
-      if (this.cat) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, ...this.cat, again: 1 } });
+      for (const cat of this.cats) if (cat) stage.applyLive({ t: 'deed', u: this.options.me.id, deed: { v: 1, ...cat, again: 1 } });
     }
     this.aim();
   }
@@ -209,8 +209,8 @@ export class OfficeLiveLink {
   private note(u: string, deed: OfficeLiveDeed): void {
     if (deed.k === 'd') {
       if (!officeCatIsAnchor(deed)) return;
-      const { again, u: first, ...rest } = deed, anchor = { ...rest, u: again && first ? first : u };
-      if (!this.cat || officeCatLater(anchor, this.cat)) this.cat = anchor;
+      const { again, u: first, ...rest } = deed, anchor = { ...rest, u: again && first ? first : u }, last = this.cats[deed.c];
+      if (!last || officeCatLater(anchor, last)) this.cats[deed.c] = anchor;
     } else if (deed.k === 'i') this.dark = deed.o === 0;
     else if (deed.k === 'n') this.vents = new Set(deed.w);
     else if (deed.k === 'w') {

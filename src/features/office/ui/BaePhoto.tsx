@@ -137,8 +137,9 @@ export function BaePhoto({ stage, exit, covered = false }: { stage: OfficeStage;
   const stopTimer = useCallback(() => {
     if (timer.current !== null) window.clearInterval(timer.current);
     timer.current = null;
+    stage.photoCue(null);
     setSeconds(0);
-  }, []);
+  }, [stage]);
   const shoot = useCallback(async () => {
     if (saving.current || closed.current) return;
     stopTimer();
@@ -163,6 +164,7 @@ export function BaePhoto({ stage, exit, covered = false }: { stage: OfficeStage;
     setStatus(null);
     let left = 3;
     setSeconds(left);
+    stage.photoCue(left * 1000);
     timer.current = window.setInterval(() => {
       left -= 1;
       if (left > 0) setSeconds(left);

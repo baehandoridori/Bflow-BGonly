@@ -1,5 +1,6 @@
 // 고양이 수첩(src/features/office/cat/ui/CatBook.tsx)과 이름표(CatTag.tsx): 하트와 사이의 이름, 좋아하는 사람, 받은 선물, 기억을 못 읽을 때의 글, 주인에게만 보이는
-// '얼마나 자주'와 놓았을 때 한 번만 알리기, 그림이 도는 박자, 모양의 규칙(밝은 화면 · 색 · 움직임). 화면은 앱처럼 묶어 브라우저 없이 그린다.
+// '얼마나 자주'와 놓았을 때 한 번만 알리기, 갈피 셋과 우편(CatPost.tsx) · 일기(CatDiary.tsx), 그림이 도는 박자, 모양의 규칙(밝은 화면 · 색 · 움직임). 화면은 앱처럼
+// 묶어 브라우저 없이 그린다. 일기의 글을 짓는 것은 officeKittenDiary, 우편을 적는 서버는 officeKittenServer 의 시험이다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { build } from 'esbuild';
 import postcss from 'postcss';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { OFFICE_CAT_GIFTS, OFFICE_CAT_LEVELS, OFFICE_CAT_STAGES } from '../src/shared/officeCat.ts';
+import { OFFICE_CAT_GIFTS, OFFICE_CAT_LEVELS, OFFICE_CAT_STAGES, OFFICE_CAT_TIPS } from '../src/shared/officeCat.ts';
 
 const require = createRequire(import.meta.url);
 const bundles = new Map<string, Promise<string>>();
@@ -26,9 +27,15 @@ async function load(file: string, { react = React, ...given }: Record<string, an
 const VIEW = {
   mood: 'sleepy', doing: '소파에서 자고 있어요', memory: 'ready',
   top: [{ id: 'a', name: '가온' }, { id: 'b', name: '나래', me: true }, { id: 'c', name: '다솜' }],
-  stage: 4, points: 74, next: 46, spilled: 23, fallen: 3, gifts: [2, 0, 1, 0, 0, 0, 0, 1], tune: null as readonly number[] | null, loud: true,
+  stage: 4, points: 74, next: 46, spilled: 23, fallen: 3, gifts: [2, 0, 1, 0, 0, 0, 0, 1], tune: null as readonly number[] | null, loud: true, rod: null as number | null,
+  kitten: null as string | null,
+  post: { state: 'ready', people: [{ id: 'a', name: '가온' }, { id: 'c', name: '다솜' }], mine: null as object | null, others: 0, draft: { to: '', text: '', color: 'yellow' } },
+  diary: { state: 'ready', pages: [] as object[] },
 };
-const NOTHING = { paintCat() {}, paintFace() {}, paintGift() {}, onVisit() {}, onTidy() {}, onLoud() {}, onTune() {}, onClose() {} };
+const NOTHING = {
+  paintCat() {}, paintKitten() {}, paintFace() {}, paintGift() {}, paintLure() {}, paintWait() {}, paintPost() {}, paintWriter() {},
+  onVisit() {}, onTidy() {}, onLoud() {}, onTune() {}, onRod() {}, onDiary() {}, onDraft() {}, onSend: async () => '', onTake: async () => '', onClose() {},
+};
 
 const flat = load('CatBook', { react: { ...React, useLayoutEffect: () => undefined } });
 const page = async (view: object = {}) => renderToStaticMarkup(React.createElement((await flat).CatBook, { ...NOTHING, view: { ...VIEW, ...view } }));
@@ -57,7 +64,7 @@ async function stand(file: string, props: Record<string, any>, { reduce = false 
     useEffect: (run: () => any, deps?: unknown[]) => { const mine = cells, at = turn++; if (!same(mine[at]?.deps, deps)) later.push(() => { mine[at]?.stop?.(); mine[at] = { deps, stop: run() }; }); },
     useLayoutEffect: () => { turn += 1; },
   };
-  const world = { clock: 5000, timers: new Map<number, { run(): void; every: number }>(), watched: new Map<object, { tell(entries: object[]): void; seen: [object, object][] }>() };
+  const world = { clock: 5000, room: 9999, timers: new Map<number, { run(): void; every: number }>(), watched: new Map<object, { tell(entries: object[]): void; seen: [object, object][] }>() };
   let timer = 0;
   const body = {}, opener = { focus: () => { document.activeElement = opener; } };
   const document: any = Object.assign(new EventTarget(), { hidden: false, body, activeElement: opener, contains: () => true });
@@ -85,7 +92,11 @@ async function stand(file: string, props: Record<string, any>, { reduce = false 
       return walk(run(given, ref), here);
     }
     const here = `${path}/${type}`;
-    if (!nodes.has(here)) { const made: any = { shown: 0, focus: () => { document.activeElement = made; }, contains: () => false, scrollIntoView: () => { made.shown += 1; } }; nodes.set(here, made); }
+    if (!nodes.has(here)) {
+      // offsetHeight 는 그 태그가 화면에서 차지하는 키, room 은 내려 보는 칸(.office-panel-body)이 한 번에 보이는 키다. 시험이 적는다.
+      const made: any = { shown: 0, offsetHeight: 0, focus: () => { document.activeElement = made; }, contains: () => false, scrollIntoView: () => { made.shown += 1; }, closest: () => ({ clientHeight: world.room }), previousElementSibling: { offsetHeight: 40 } };
+      nodes.set(here, made);
+    }
     const tag = { tag: type, props: given, text: '', node: nodes.get(here) };
     if (ref) ref.current = tag.node;
     tags.push(tag);
@@ -99,6 +110,10 @@ async function stand(file: string, props: Record<string, any>, { reduce = false 
     /** 이름(읽어 주는 이름이나 글)으로 단추를 찾는다. */
     button: (name: string) => tags.find((one) => one.tag === 'button' && (one.props['aria-label'] ?? one.text).startsWith(name))!,
     press(name: string) { this.button(name).props.onClick({}); draw(); },
+    /** 화면의 글 모두(맨 바깥 칸의 것). */
+    text: () => tags.reduce((long, { text }) => (text.length > long.length ? text : long), ''),
+    /** 기다리던 답이 온 뒤의 화면. */
+    async settle() { for (let i = 0; i < 6; i++) await null; draw(); },
     /** 캔버스의 자리가 화면의 몇 점인지 알려 준다(브라우저가 처음 한 번, 크기가 바뀔 때마다 그런다). */
     measure: (dots: number) => [...world.watched.values()].forEach(({ tell }) => tell([{ devicePixelContentBoxSize: [{ inlineSize: dots, blockSize: dots }] }])),
     leave: () => { for (const mine of kept.values()) for (const cell of mine) cell?.stop?.(); },
@@ -132,7 +147,7 @@ test('요즘 제일 좋아하는 사람: 앞이 1등이고 셋까지이며 나�
 });
 
 test('받은 선물: 받은 것은 이름과 수, 못 받은 것은 이름 없이 "아직 못 받았어요"', async () => {
-  const html = await page(), cells = [...html.matchAll(/<li( data-got="true")?><canvas[^>]*><\/canvas><span>([^<]*)<\/span><\/li>/g)];
+  const all = await page(), html = all.slice(all.indexOf('office-cat-gifts')), cells = [...html.matchAll(/<li( data-got="true")?><canvas[^>]*><\/canvas><span>([^<]*)<\/span><\/li>/g)];
   assert.deepEqual(cells.map(([, got, text]) => [!!got, text]), VIEW.gifts.map((count, at) => [count > 0, count > 0 ? `${OFFICE_CAT_GIFTS[at].name} ${count}개` : '아직 못 받았어요']));
   assert.match(html, /<h3>받은 선물<\/h3><p>3 \/ 8<\/p>/);
   OFFICE_CAT_GIFTS.forEach(({ name }, at) => assert.equal(html.includes(name), VIEW.gifts[at] > 0, `${name}: 못 받은 것의 이름은 알려 주지 않는다`));
@@ -229,15 +244,19 @@ test('얼마나 자주: 끄는 동안에는 알리지 않고, 놓았을 때 달�
 });
 
 test('그림: 화면의 점 그대로 한 장씩 — 고양이는 1초에 11장, 창이 가려지면 쉬고 닫으면 멈춘다', async () => {
-  const cat: number[][] = [], faces: any[][] = [], gifts: any[][] = [];
-  const paint = { paintCat: (canvas: any, seconds: number) => cat.push([canvas.width, canvas.height, seconds]), paintFace: (canvas: any, id: string) => faces.push([canvas.width, id]), paintGift: (canvas: any, at: number, owned: boolean) => gifts.push([canvas.width, at, owned]) };
+  const cat: number[][] = [], faces: any[][] = [], gifts: any[][] = [], lures: number[][] = [];
+  const paint = {
+    paintCat: (canvas: any, seconds: number) => cat.push([canvas.width, canvas.height, seconds]), paintFace: (canvas: any, id: string) => faces.push([canvas.width, id]),
+    paintGift: (canvas: any, at: number, owned: boolean) => gifts.push([canvas.width, at, owned]), paintLure: (canvas: any, tip: number) => lures.push([canvas.width, tip]),
+  };
   const book = await stand('CatBook', { ...NOTHING, view: VIEW, ...paint }), { world } = book;
-  assert.equal(cat.length + faces.length + gifts.length, 0, '크기를 알기 전에는 그리지 않는다');
-  assert.deepEqual([...world.watched.values()].flatMap(({ seen }) => seen.map(([, options]) => options)), Array(12).fill({ box: 'device-pixel-content-box' }), '고양이 하나 · 얼굴 셋 · 선물 여덟');
+  assert.equal(cat.length + faces.length + gifts.length + lures.length, 0, '크기를 알기 전에는 그리지 않는다');
+  assert.deepEqual([...world.watched.values()].flatMap(({ seen }) => seen.map(([, options]) => options)), Array(15).fill({ box: 'device-pixel-content-box' }), '고양이 하나 · 얼굴 셋 · 낚싯대 끝 셋 · 선물 여덟');
   for (const { props } of book.all('canvas')) assert.deepEqual([props.style, props['aria-hidden']], [{ width: '100%', aspectRatio: 1 }, 'true'], '자리의 크기가 그림의 점 수를 따라 커지지 않는다');
   book.measure(225);
   assert.deepEqual(cat, [[225, 225, 0]]);
   assert.deepEqual(faces, [[225, 'a'], [225, 'b'], [225, 'c']]);
+  assert.deepEqual(lures, [[225, 0], [225, 1], [225, 2]]);
   assert.deepEqual(gifts, VIEW.gifts.map((count, at) => [225, at, count > 0]));
 
   const [{ run, every }] = world.timers.values();
@@ -255,6 +274,173 @@ test('그림: 화면의 점 그대로 한 장씩 — 고양이는 1초에 11장,
   const still = await stand('CatBook', { ...NOTHING, view: VIEW, ...paint }, { reduce: true });
   cat.length = 0; still.world.clock += 900; still.measure(150);
   assert.deepEqual([cat, still.world.timers.size], [[[150, 150, 0]], 0], "움직임 '최소'면 처음 장 하나뿐이다");
+});
+
+test('낚싯대: 고르면 그 끝을 달고 든다 · 들고 있는 것을 다시 누르면 넣고, 다른 것을 누르면 바꾼다', async () => {
+  const told: (number | null)[] = [], book = await stand('CatBook', { ...NOTHING, view: VIEW, onRod: (tip: number | null) => told.push(tip) }), held = () => OFFICE_CAT_TIPS.map(({ name }) => book.button(name).props['aria-pressed']);
+  assert.deepEqual(held(), [false, false, false]);
+  OFFICE_CAT_TIPS.forEach(({ name }) => book.press(name));
+  book.props.view = { ...VIEW, rod: 1 }; book.draw();
+  assert.deepEqual(held(), [false, true, false]);
+  assert.match(book.text(), /다시 누르면 넣어요/);
+  book.press(OFFICE_CAT_TIPS[1].name); book.press(OFFICE_CAT_TIPS[2].name);
+  assert.deepEqual(told, [0, 1, 2, null, 2]);
+});
+
+test('아기 고양이: 상자를 열기 전에는 그림도 이름도 일기 갈피도 없고, 만난 뒤에는 정대준 아래에 있으며 그 곁으로도 간다', async () => {
+  const went: number[] = [], book = await stand('CatBook', { ...NOTHING, view: VIEW, onVisit: (who: number) => went.push(who) }), tabs = () => book.all('button').filter(({ props }) => props.role === 'tab').map(({ text }) => text);
+  assert.deepEqual(tabs(), ['지금', '우편']);
+  assert.doesNotMatch(book.text(), /정대준주니어|일기/);
+  assert.equal(book.world.timers.size, 1);
+  book.props.view = { ...VIEW, kitten: '물고기 구경' }; book.draw();
+  assert.deepEqual(tabs(), ['지금', '우편', '일기']);
+  assert.match(book.text(), /정대준졸림.*정대준주니어물고기 구경/);
+  assert.equal(book.world.timers.size, 2, '둘 다 움직인다');
+  book.press('정대준 곁으로 가기'); book.press('정대준주니어 곁으로 가기');
+  assert.deepEqual(went, [0, 1]);
+});
+
+test('갈피: 화살표와 Home · End 로도 넘기고 포커스가 따라가며, 일기는 펼칠 때마다 그때 읽어 온다', async () => {
+  let asked = 0;
+  const book = await stand('CatBook', { ...NOTHING, view: { ...VIEW, kitten: '낮잠' }, onDiary: () => { asked++; } }), bar = () => book.all('div').find(({ props }) => props.role === 'tablist')!, tabs = () => book.all('button').filter(({ props }) => props.role === 'tab');
+  const open = () => { const at = tabs().map(({ props }) => props['aria-selected']), page = book.all('div').find(({ props }) => props.role === 'tabpanel')!, [on] = tabs().filter(({ props }) => props['aria-selected']); assert.deepEqual([tabs().map(({ props }) => props.tabIndex), page.props['aria-labelledby'], page.props.id], [at.map((one) => (one ? 0 : -1)), on.props.id, on.props['aria-controls']]); return on.text; };
+  const key = (name: string) => { let kept = 0; bar().props.onKeyDown({ key: name, preventDefault: () => { kept++; }, currentTarget: { querySelectorAll: () => tabs().map(({ node }) => node) } }); book.draw(); return kept; };
+  assert.equal(open(), '지금');
+  for (const [name, to] of [['ArrowRight', '우편'], ['ArrowRight', '일기'], ['ArrowRight', '지금'], ['ArrowLeft', '일기'], ['Home', '지금'], ['End', '일기'], ['ArrowLeft', '우편']] as const) {
+    assert.equal(key(name), 1);
+    assert.equal(open(), to, name);
+    assert.equal(book.document.activeElement, tabs().find(({ text }) => text === to)!.node, '포커스가 따라간다');
+  }
+  assert.equal(key('a'), 0, '다른 키는 그대로 지나간다');
+  assert.equal(asked, 3);
+  book.press('일기');
+  assert.equal(asked, 4);
+});
+
+test('갈피: 넘겨도 창의 키가 줄지 않고, 낮은 창이면 한눈에 보이는 만큼까지만이다', async () => {
+  for (const [room, low] of [[9999, 640], [500, 460]]) {
+    const book = await stand('CatBook', { ...NOTHING, view: VIEW }), page = () => book.all('div').find(({ props }) => props.role === 'tabpanel')!;
+    book.world.room = room; page().node.offsetHeight = 640;
+    assert.equal(page().props.style.minHeight, undefined);
+    book.press('우편');
+    assert.equal(page().props.style.minHeight, low);
+  }
+});
+
+test('우편: 받는 사람과 글이 있어야 맡기고, 까닭은 그 자리에 적힌다 · 띄어쓰기는 다듬어 센다 · 쓴 것은 바로바로 적어 둔다', async () => {
+  const sent: object[] = [], kept: any[] = [];
+  let answer = '';
+  const book = await stand('CatBook', { ...NOTHING, view: VIEW, onSend: async (draft: object) => { sent.push(draft); return answer; }, onDraft: (draft: object) => kept.push(draft) });
+  const says = () => book.all('p').find(({ props }) => props.role === 'alert')?.text ?? '', type = (value: string) => { book.all('textarea')[0].props.onChange({ currentTarget: { value } }); book.draw(); };
+  const pick = (at: number) => { book.all('input')[at].props.onChange({}); book.draw(); };
+  book.press('우편');
+  assert.deepEqual(book.all('label').slice(0, 2).map(({ text }) => text), ['가온', '다솜']);
+  book.press('정대준에게 맡기기');
+  assert.equal(says(), '누구에게 보낼지 골라 주세요.');
+  pick(1);
+  assert.equal(says(), '', '고치면 까닭이 사라진다');
+  book.press('정대준에게 맡기기');
+  assert.equal(says(), '쪽지에 적을 말을 써 주세요.');
+  type('  점심   뭐예요?\n'); pick(2 + 3);
+  assert.deepEqual(kept.at(-1), { to: 'c', text: '  점심   뭐예요?\n', color: 'blue' });
+  assert.match(book.text(), /7\/80|8\/80/);
+  answer = '이 책상에는 쪽지를 6장까지 붙일 수 있어요.';
+  book.button('정대준에게 맡기기').props.onClick(); book.draw();
+  assert.equal(book.button('맡기는 중…').props['aria-disabled'], true);
+  assert.equal(book.all('textarea')[0].props.readOnly, true);
+  book.button('맡기는 중…').props.onClick();
+  await book.settle();
+  assert.deepEqual(sent, [{ to: 'c', text: '점심 뭐예요?', color: 'blue' }], '두 번 눌러도 한 번만 맡긴다');
+  assert.equal(says(), answer, '서버가 적어 준 까닭 그대로');
+  assert.equal(book.all('textarea')[0].props.value, '  점심   뭐예요?\n', '쓴 글은 남아 있다');
+});
+
+test('우편: 여든 자를 넘으면 맡길 수 없다 · Enter 로 맡기고, 한글을 조합하는 Enter 는 아니다', async () => {
+  const sent: any[] = [], book = await stand('CatBook', { ...NOTHING, view: { ...VIEW, post: { ...VIEW.post, draft: { to: 'a', text: '가'.repeat(81), color: 'pink' } } }, onSend: async (draft: object) => { sent.push(draft); return ''; } });
+  const enter = (isComposing: boolean) => { let kept = 0; book.all('textarea')[0].props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing }, preventDefault: () => { kept++; } }); return kept; };
+  book.press('우편');
+  assert.equal(book.all('small').find(({ text }) => text === '81/80')?.props['data-over'], true);
+  assert.equal(book.button('정대준에게 맡기기').props['aria-disabled'], true);
+  book.press('정대준에게 맡기기'); enter(false);
+  assert.deepEqual(sent, []);
+  book.all('textarea')[0].props.onChange({ currentTarget: { value: '가'.repeat(80) } }); book.draw();
+  assert.equal(enter(true), 0);
+  assert.deepEqual(sent, []);
+  assert.equal(enter(false), 1, '줄이 바뀌지 않는다');
+  await book.settle();
+  assert.equal(sent.length, 1);
+});
+
+test('우편: 기다리는 고양이는 적은 것이 있으면 들여다보고, 맡긴 뒤에는 누구에게 가는지와 되돌려 받기가 있다', async () => {
+  const waits: boolean[] = [], ways: string[] = [], take: string[] = ['지금은 돌려받지 못했어요.'];
+  const book = await stand('CatBook', { ...NOTHING, view: VIEW, paintWait: (_: unknown, __: number, reads: boolean) => waits.push(reads), paintPost: (_: unknown, __: number, color: string) => ways.push(color), onTake: async () => take.shift() ?? '' });
+  book.press('우편'); book.measure(120);
+  assert.equal(waits.at(-1), false);
+  book.all('textarea')[0].props.onChange({ currentTarget: { value: '안녕' } }); book.draw();
+  assert.equal(waits.at(-1), true);
+  const mine = { name: '다솜', text: '점심 뭐예요?', color: 'green', ago: 0 }, show = (post: object) => { book.props.view = { ...VIEW, post: { ...VIEW.post, ...post } }; book.draw(); };
+  show({ mine });
+  assert.match(book.text(), /다솜 님에게 가는 중방금 맡겼어요\. 가는 길에 세수하고 자느라 10분에서 40분쯤 걸려요\.점심 뭐예요\?/);
+  assert.equal(book.all('textarea').length, 0, '한 번에 한 장이다');
+  book.measure(120);
+  assert.equal(ways.at(-1), 'green');
+  show({ mine: { ...mine, ago: 12 }, others: 2 });
+  assert.match(book.text(), /맡긴 지 12분 됐어요\..*다른 쪽지 2장도 함께 물고 있어요\./);
+  book.press('되돌려 받기'); await book.settle();
+  assert.match(book.text(), /지금은 돌려받지 못했어요\./);
+});
+
+test('우편: 읽는 중 · 아직 쓸 수 없음 · 받을 사람이 없음을 저마다 그렇게 적는다', async () => {
+  const said = async (post: object) => { const book = await stand('CatBook', { ...NOTHING, view: { ...VIEW, post: { ...VIEW.post, ...post } } }); book.press('우편'); return book.all('p').map(({ text }) => text).join(' '); };
+  assert.equal(await said({ state: 'loading' }), '맡긴 쪽지가 있는지 보고 있어요…');
+  assert.equal(await said({ state: 'off' }), '지금은 쪽지를 맡길 수 없어요. 잠시 뒤에 다시 열어 주세요.');
+  assert.match(await said({ people: [] }), /^쪽지를 받을 동료가 아직 없어요\./);
+});
+
+const PAGES = [
+  { day: '2026-12-22', title: '12월 22일 주니어 일기', lines: ['배한솔 님이 상자를 열었다. 내가 있었다.'], done: true },
+  { day: '2026-12-23', title: '12월 23일 주니어 일기', lines: ['정대준이 쪽지를 세 장 배달했다. 가는 길에 세수도 했다.', '나는 아니다.'], done: true },
+  { day: '2026-12-24', title: '12월 24일 주니어 일기', lines: ['꼬리를 또 봤다.'], done: false },
+];
+
+test('일기: 마지막 쪽부터 펴고 앞뒤로 넘기며, 글은 한 글자씩 놓아도 통째로 읽힌다 · 다 쓴 날에만 발도장이 찍힌다', async () => {
+  const book = await stand('CatBook', { ...NOTHING, view: { ...VIEW, kitten: '낮잠', diary: { state: 'ready', pages: PAGES } } }), read = () => book.all('span').filter(({ props }) => props.className === 'sr-only').map(({ text }) => text);
+  const shown = () => book.all('span').filter(({ props }) => props['aria-hidden'] === 'true').map(({ text }) => text), sheet = () => book.all('article')[0], ends = () => [book.button('앞 장').props['aria-disabled'], book.button('다음 장').props['aria-disabled']];
+  book.press('일기');
+  assert.deepEqual(read(), [PAGES[2].title, ...PAGES[2].lines]);
+  assert.deepEqual([ends(), sheet().text.includes('아직 쓰는 중'), book.all('svg').some(({ props }) => props.className === 'office-cat-stamp')], [[false, true], true, false]);
+  book.press('다음 장');
+  assert.deepEqual(read(), [PAGES[2].title, ...PAGES[2].lines], '마지막 쪽에서 더 넘어가지 않는다');
+  book.press('앞 장');
+  assert.deepEqual(read(), [PAGES[1].title, ...PAGES[1].lines]);
+  assert.deepEqual(shown(), read(), '놓인 글자를 이으면 같은 글이다');
+  assert.deepEqual([ends(), sheet().text.includes('아직 쓰는 중'), book.all('svg').some(({ props }) => props.className === 'office-cat-stamp')], [[false, false], false, true]);
+  assert.deepEqual(book.all('span').filter(({ props }) => props.className === 'office-cat-pair').map(({ text }) => text), ['주니어 일기', '세수도 했다.', '나는 아니다.'.slice(-6)].slice(0, 2), '짧은 끝 낱말은 앞 낱말과 묶인다');
+  book.press('앞 장'); book.press('앞 장');
+  assert.deepEqual([read()[0], ends(), book.text().includes('1 / 3')], [PAGES[0].title, [true, false], true]);
+});
+
+test('일기: 수첩을 열고 처음 펼친 쪽만 한 글자씩 적히고, 그동안 아기 고양이는 쓰고 있다 · 넘긴 쪽 · 다시 펼친 것 · 움직임 최소는 바로 다 적혀 있다', async () => {
+  const wrote: number[] = [], view = { ...VIEW, kitten: '낮잠', diary: { state: 'ready', pages: PAGES } }, given = { ...NOTHING, view, paintWriter: (_: unknown, __: number, writing: number) => wrote.push(writing) };
+  const book = await stand('CatBook', given), fresh = () => book.all('article')[0].props['data-fresh'];
+  book.press('일기'); book.measure(116);
+  assert.equal(fresh(), true);
+  assert.ok(wrote.at(-1)! > 0.5 && wrote.at(-1)! < 4, `${wrote.at(-1)}`);
+  const order = book.all('span').map(({ props }) => props.style?.['--n']).filter((n) => n !== undefined);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), '차례대로 적힌다');
+  book.press('앞 장'); book.measure(116);
+  assert.deepEqual([fresh(), wrote.at(-1)], [undefined, 0]);
+  book.press('지금'); book.press('일기'); book.measure(116);
+  assert.deepEqual([fresh(), wrote.at(-1)], [undefined, 0], '수첩을 닫지 않고 다시 펼친 일기');
+  const still = await stand('CatBook', given, { reduce: true });
+  still.press('일기');
+  assert.equal(still.all('article')[0].props['data-fresh'], undefined);
+});
+
+test('일기: 읽는 중과 펼 수 없음을 그렇게 적는다', async () => {
+  const said = async (diary: object) => { const book = await stand('CatBook', { ...NOTHING, view: { ...VIEW, kitten: '낮잠', diary } }); book.press('일기'); return book.all('p').map(({ text }) => text); };
+  assert.deepEqual(await said({ state: 'loading', pages: [] }), ['일기장을 가져오고 있어요…']);
+  assert.deepEqual(await said({ state: 'off', pages: [] }), ['지금은 일기장을 펼 수 없어요. 잠시 뒤에 다시 열어 주세요.']);
 });
 
 test('이름표: 이름과 도움말 · 누르면 수첩 · 마우스가 올라 있는 채로 사라지면 떠났다고 알린다', async () => {
@@ -281,7 +467,7 @@ test('이름표: 이름과 도움말 · 누르면 수첩 · 마우스가 올라 
 const sheet = postcss.parse(readFileSync('src/features/office/cat/ui/office-cat.css', 'utf8'));
 const inMedia = (node: any): boolean => !!node.parent && ((node.parent.type === 'atrule' && node.parent.name === 'media') || inMedia(node.parent));
 
-test('모양: 밝은 화면의 규칙은 [data-color-mode="light"] 로 시작하고, 색은 토큰이다(예외는 고양이 뒤의 벽 · 바닥과 하트)', () => {
+test('모양: 밝은 화면의 규칙은 [data-color-mode="light"] 로 시작하고, 색은 토큰이다(예외는 고양이 뒤의 벽 · 바닥과 하트, 종이인 일기장)', () => {
   const light: string[] = [], painted = new Set<string>();
   sheet.walkRules((rule) => { if (rule.selector.includes('data-color-mode')) light.push(...rule.selectors); });
   assert.ok(light.some((one) => one.includes('.office-cat-gifts')) && light.some((one) => one.includes('.office-cat-tag')));
@@ -290,7 +476,9 @@ test('모양: 밝은 화면의 규칙은 [data-color-mode="light"] 로 시작하
     for (const hex of value.match(/#[0-9a-f]{3,8}\b/gi) ?? []) painted.add(hex);
     assert.doesNotMatch(value.replace(/rgb\(var\(--color-[a-z-]+\)(?: \/ [\d.]+)?\)/g, ''), /rgba?\(|hsla?\(|\b(?:white|black)\b/, `${prop}: ${value}`);
   });
-  assert.deepEqual([...painted].sort(), ['#7c2338', '#b99f74', '#cbb58e', '#ff6b81', '#ffb3bf']);
+  const paper = ['#0000', '#2b2130', '#3b3446', '#5a48d8', '#7b7385', '#c4485a', '#c9d7ea', '#e9a3a0', '#e9e2cf', '#f8f4e7'];
+  assert.deepEqual([...painted].sort(), ['#7c2338', '#b99f74', '#cbb58e', '#ff6b81', '#ffb3bf', ...paper].sort());
+  sheet.walkDecls(({ value, parent }) => { if (paper.some((one) => value.includes(one))) assert.match((parent as postcss.Rule).selector, /^\.office-cat-(?:sheet|stamp)/, '일기장 밖에서는 토큰이다'); });
 });
 
 test('모양: 빛나는 테두리 · 기울임체 · 뒤 흐림 · 계속 도는 장식이 없고, 움직이는 것은 transform 과 opacity 뿐이며 동작 줄이기에서 멈춘다', () => {
@@ -304,7 +492,8 @@ test('모양: 빛나는 테두리 · 기울임체 · 뒤 흐림 · 계속 도는
     if (inMedia(rule)) { if (value === 'none') rule.selectors.forEach((one) => stopped.add(one)); return; }
     rule.selectors.forEach((one) => moving.add(one));
     if (prop === 'transition') for (const part of value.split(/,\s*(?![^(]*\))/)) assert.match(part, /^(?:transform|opacity) var\(--motion-(?:fast|base|slow)\) var\(--ease-/, says);
-    else assert.match(value, /^office-cat-open var\(--motion-base\) var\(--ease-out\)$/, says);
+    // 한 번씩만 움직이고 멈춘다: 펼치기 · 낚싯대 끝의 까딱임 · 일기장 넘기기 · 글자 하나 · 발도장.
+    else { assert.match(value, /^office-cat-(?:open|dangle|turn|ink|stamp) /, says); assert.doesNotMatch(value, /infinite|alternate/, says); }
   });
   sheet.walkAtRules('keyframes', (frames) => frames.walkDecls(({ prop }) => assert.match(prop, /^(?:transform|opacity)$/)));
   assert.deepEqual([...stopped].sort(), [...moving].sort());

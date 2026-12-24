@@ -6,11 +6,15 @@ import type { CatPlay } from './catAnchor.ts';
 import type { CatLand } from './catLand.ts';
 import { catAsleep } from './catPlan.ts';
 import type { CatSeen } from './catPlan.ts';
+import { kittenRides } from './kittenPlay.ts';
+import type { KittenPlay } from './kittenPlay.ts';
 
 /** 졸림 · 신남 · 심심함 · 새침함 · 느긋함. */
 export type CatFeeling = 'sleepy' | 'excited' | 'bored' | 'aloof' | 'relaxed';
 
 export interface CatNow {
+  /** 지금(ms). */
+  at: number;
   seen: CatSeen;
   /** 아직 끝나지 않은 반응(사람이 한 일 · 우당탕탕). 시간표대로 지내는 중이면 null. */
   play: CatPlay | null;
@@ -32,6 +36,7 @@ export function catDoing(now: CatNow): { feeling: CatFeeling; doing: string } {
   const who = (u: string, mine: string, other: string): string => (u === me ? mine : `${nameOf(u)} 님${other}`);
 
   if (tie?.kind === 'lift') return say('relaxed', who(tie.u, '내 품에 안겨 있어요', '에게 안겨 있어요'));
+  if (tie?.kind === 'cling') return say('excited', who(tie.u, '내 얼굴에 달라붙어 있어요', ' 얼굴에 달라붙어 있어요'));
   if (tie) return say('excited', who(tie.u, '나를 졸졸 따라다니고 있어요', '을 졸졸 따라다니고 있어요'));
   const anchor = play?.anchor;
   if (anchor?.a === 'lap' && seen.y > 0 && !step.to) return say(asleep ? 'sleepy' : 'relaxed', `${who(anchor.u, '내', '')} 무릎에서 ${asleep ? '자고' : '쉬고'} 있어요`);
@@ -39,6 +44,14 @@ export function catDoing(now: CatNow): { feeling: CatFeeling; doing: string } {
   if (anchor?.a === 'crash' && (step.tap?.stare || step.tap?.books)) return say('excited', step.tap.books ? '책장 위에서 책을 밀어내고 있어요' : `${who(anchor.u, '나', '')}${anchor.u === me ? '를' : '을'} 빤히 보면서 물건을 밀고 있어요`);
   if (anchor?.a === 'crash' && RUNNING.has(move)) return say('excited', '우당탕탕 사고를 치고 있어요');
   if (anchor?.a === 'pet' && !asleep) return say(step.way === 'shy' ? 'aloof' : 'relaxed', step.way === 'shy' ? '낯을 가리며 살피고 있어요' : who(anchor.u, '내 손길을 받고 있어요', '의 손길을 받고 있어요'));
+  if (anchor?.a === 'swing' && !asleep) return say('excited', who(anchor.u, '내가 흔드는 낚싯대에 덤비고 있어요', '이 흔드는 낚싯대에 덤비고 있어요'));
+  if (anchor?.a === 'mail') {
+    if (!anchor.w) return say('aloof', who(anchor.u, '맡았던 쪽지를 나에게 돌려주고 있어요', '에게 맡았던 쪽지를 돌려주고 있어요'));
+    if (!play?.paper || now.at < play.paper.at) return say('excited', who(anchor.u, '내 쪽지를 받으러 오고 있어요', '의 쪽지를 받으러 가고 있어요'));
+    return say('aloof', '쪽지를 물고 딴청을 피우고 있어요');
+  }
+  if (anchor?.a === 'post') { const to = land.homes.find((one) => one.desk === anchor.p)?.owner; return say('excited', to ? who(to, '내 책상에 쪽지를 가져왔어요', ' 책상에 쪽지를 가져다주고 있어요') : '쪽지를 가져다주고 있어요'); }
+  if (anchor?.a === 'meet') return say('excited', who(anchor.u, '수상한 상자를 지켜보고 있어요', '에게 온 상자를 지켜보고 있어요'));
   if (anchor?.a === 'bury' && step.way === 'sniff') return say('aloof', '이상한 냄새를 킁킁 맡고 있어요');
   if (move === 'stink') return say('aloof', '방구 냄새에 그대로 굳어 버렸어요');
   if (move === 'dig') return say('aloof', `${anchor ? who(anchor.u, '내', '의') : '누군가의'} 방구를 열심히 묻고 있어요`);
@@ -85,6 +98,33 @@ export function catDoing(now: CatNow): { feeling: CatFeeling; doing: string } {
     case 'gaze': return say('bored', step.look === undefined ? `${at}에 앉아 있어요` : `${at}에서 두리번거리고 있어요`);
     default: return say('bored', `${at}에 앉아 있어요`);
   }
+}
+
+export interface KittenNow {
+  seen: CatSeen;
+  /** 아직 끝나지 않은 반응. 까만 고양이를 따라 지내는 중이면 null. */
+  play: KittenPlay | null;
+  /** 까만 고양이가 사람에게 붙어 있어 그 뒤를 따라다니는 중인가. */
+  heels: boolean;
+  me: string;
+  nameOf(u: string): string;
+}
+/** 수첩의 아기 고양이: 이름 밑에 붙는 한마디(까만 고양이의 기분이 적히는 자리와 같다). */
+export function kittenDoing({ seen: { step, move, y }, play, heels, me, nameOf }: KittenNow): string {
+  const { kid } = step, { tie, anchor } = play ?? {};
+  if (tie && anchor) return `${tie.u === me ? '내' : `${nameOf(tie.u)} 님`} ${kittenRides(anchor) ? '머리 위' : '품 안'}`;
+  if (anchor?.a === 'heli' && move !== 'belly') return y > 0.08 ? '날고 있음' : '날려는 중';
+  if (heels) return '졸졸 따라가는 중';
+  if (move === 'curl') return kid?.on ? '정대준 등에서 낮잠' : kid?.lean ? '머리만 얹고 낮잠' : '낮잠';
+  if (move === 'belly') return '넘어짐';
+  if (kid?.on) return '정대준 등에 올라가는 중';
+  if (move === 'chase') return '제자리에서 도는 중';
+  if (kid?.den) return '구멍에 숨음';
+  if (kid?.bat) return '공이랑 싸우는 중';
+  if (step.way === 'rub') return '얼굴 비비는 중';
+  if (step.watch === 'tank') return '물고기 구경';
+  if (move === 'walk' || move === 'run') return '뒤뚱뒤뚱 걷는 중';
+  return '갸웃거리는 중';
 }
 
 /** 받침이 있으면 '을', 없으면 '를'. 한글이 아니면 '를'. */

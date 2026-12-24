@@ -101,6 +101,7 @@ const ALL_PICK_GROUPS = [
 const SEARCH_HINTS: Readonly<Record<string, string>> = {
   aquarium: '수조 어항 물고기 상어 돌고래', gameboard:'보드게임판 보드게임탁자 체스 바둑 오목 오셀로 얼음땡', treadmill: '런닝머신 달리기 헬스', benchpress: '헬스 역기', siren: '공습 경보',
   meetingtable: '탁자 회의실테이블 회의실책상 회의책상', meetingchair: '의자 회의실의자', monitor: '화면 스크린 이동식 회의실모니터', desk: '모니터',
+  cattower: '고양이 캣타워 밧줄 기둥 스크래처 숨숨집', catbed: '고양이 방석 쿠션 침대',
 };
 
 /** 놓으려는 것이 든 묶음. 직접 그린 그림이면 'art'. */

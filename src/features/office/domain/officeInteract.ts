@@ -3,7 +3,7 @@
  *
  * F 의 순서(설계 5.3). 무엇을 할지와 화면 아래의 한 줄은 모두 여기의 officeFAction · officeFPrompt 하나가 정한다 — 무대가 따로 F 를 먼저
  * 가로채지 않는다(v1.165.0~v1.168.0 의 의자 끌기 · 보드게임 테이블 · 운동 기구 · 사이렌이 그랬다). 새 놀이는 있던 일을 가리지 않게 그 사이에 끼운다:
- *  1. 열려 있는 것 닫기 · 들림(내려오기 · 손 놓기) · 든 것(던지기 · 든 물건은 제자리 곁이면 제자리에 두기 · 안은 고양이는 내려놓기)
+ *  1. 열려 있는 것 닫기 · 들림(내려오기 · 손 놓기) · 든 것(던지기 · 든 물건은 제자리 곁이면 제자리에 두기 · 안은 고양이는 내려놓기 · 낚싯대는 휘두르기)
  *  2. 하던 일: 의자를 끄는 중이면 밀기(towing), 운동 기구 위면 그 기구의 일(exercising — 운동 끝내기, 올라서기를 확인받는 중이면 그만두기)
  *  3. 앉아 있으면 내 자리 화면 또는 일어나기
  *  4. 보드 보기 · 다른 공간으로 가는 문 · 창문과 테라스 문 여닫기
@@ -11,7 +11,8 @@
  *  6. 사람 → 7. 바닥의 물건 집기 → 8. 내 자리에 앉기 → 9. 고양이 → 10. 보드게임 테이블에 앉기 → 11. 비어 있는 운동 기구 타기 → 12. 소파 · 스툴에 앉기
  *  13. 걸어서 넘는 문 → 14. 남의 책상 보기 · 동료의 의자 끌기 → 15. 맨 끝, 빨간 사이렌 울리기
  * - 고양이(9)는 바로 앞에 두고 보고 있을 때만 닿는다(cat/render/OfficeCat.ts 의 reach). 짧게 누르면 쓰다듬고 꾹 누르면 안는다 — 어느 쪽인지는
- *   키를 떼거나 0.45초가 지날 때 정해진다. 소파 위 · 남의 책상 위의 고양이도 앉기 · 책상 보기보다 먼저다.
+ *   키를 떼거나 0.45초가 지날 때 정해진다. 소파 위 · 남의 책상 위의 고양이도 앉기 · 책상 보기보다 먼저다. 안고 있는 까만 고양이도 짧게 누르면
+ *   내려놓고 꾹 누르면 던지려 드는데, 던져지지 않고 얼굴에 달라붙는다(그때의 F 는 떼어 내기다).
  * - 남이 쓰고 있는 운동 기구는 F 를 잡지 않는다: 그 위의 사람이 닿으면 인사가 되고, 달리 할 일이 없으면 'OO 사용 중'만 알린다.
  * - 일하는 동료의 곁에서는 의자다(14): F 가 닿는 사람(person)이 바로 F 가 닿는 의자(chair)에 앉아 있는 그 동료면 그 사람은 사람으로 치지 않는다 —
  *   앉은 사람에게 할 일은 인사뿐이고, 사람을 먼저 잡으면 그 의자를 끌 자리가 없다(v1.168.0 도 의자였다). 인사는 그 사람을 눌러서 한다.
@@ -57,8 +58,8 @@ export type OfficeOpenKind = 'board' | 'desk' | 'mydesk' | 'spot' | 'records' | 
 
 export interface OfficeFState {
   open: OfficeOpenKind | null;
-  /** 손을 잡고 있거나(hand) 사람을 들고 있다(carry). thing 은 책상 위 물건을 들고 있고, cat 은 고양이를 안고 있다. */
-  holding: 'hand' | 'carry' | 'thing' | 'cat' | null;
+  /** 손을 잡고 있거나(hand) 사람을 들고 있다(carry). thing 은 책상 위 물건을 들고 있고, cat 은 고양이를 안고 있고, rod 는 고양이 낚싯대를 들고 있다. */
+  holding: 'hand' | 'carry' | 'thing' | 'cat' | 'rod' | null;
   /** 들고 있는 물건의 제자리(주인의 책상) 곁인지. */
   homeBeside?: boolean;
   /** 남이 나를 들었거나(carried) 내 손을 이끈다(led), 또는 날아가거나 누워 있다(tumble). */
@@ -107,13 +108,14 @@ export interface OfficeFState {
   chair?: string | null;
   /** 남의 책상(spot)을 마주 보는 쪽. 동료의 의자(chair)와 둘 다 닿을 때 이쪽을 보고 있으면 책상 보기다. */
   spotFace?: OfficeFacing | null;
-  /** 바로 앞의 고양이에게 F 로 할 일: 쓰다듬기만(pet — 남에게 안겨 있거나 높은 데 있다) · 꾹 누르면 안기도(hold) · 나에게 가져온 선물 받기(gift). */
+  /** 바로 앞의 고양이에게 F 로 할 일: 쓰다듬기만(pet — 남에게 안겨 있거나 높은 데 있다) · 꾹 누르면 안기도(hold) · 나에게 가져온 선물 받기(gift) · 첫 만남의 상자 열기(open). */
   cat?: OfficeCatReach | null;
   /** 앞은 아니지만 곁에 와 있는, 나에게 온 고양이(찾아왔다 · 마중 나왔다 · 선물을 가져왔다). 달리 할 일이 없을 때만 F 다. */
   catBeside?: OfficeCatReach | null;
 }
 
-export type OfficeCatReach = 'pet' | 'hold' | 'gift';
+/** open 은 아기 고양이가 든 상자를 여는 것이다(아직 만나지 않은 사람의 화면에만 있다). */
+export type OfficeCatReach = 'pet' | 'hold' | 'gift' | 'open';
 
 export type OfficeFAction =
   | { type: 'close' }
@@ -152,10 +154,11 @@ export type OfficeFAction =
   | { type: 'chair'; id: string }
   /** 빨간 사이렌(id)을 울린다. */
   | { type: 'siren'; id: string }
-  /** 앞의 고양이를 쓰다듬는다(does 가 hold 면 꾹 눌러 안을 수도 있다) · 선물을 받는다. */
+  /** 앞의 고양이를 쓰다듬는다(does 가 hold 면 꾹 눌러 안을 수도 있다) · 선물을 받는다 · 첫 만남의 상자를 연다. */
   | { type: 'cat'; does: OfficeCatReach }
-  /** 안고 있는 고양이를 내려놓는다. */
-  | { type: 'catDown' };
+  /** 안고 있는 고양이를 내려놓는다(까만 고양이는 꾹 누르면 던지려 든다 — render/OfficeCat.ts 의 downKey) · 들고 있는 낚싯대를 휘두른다. */
+  | { type: 'catDown' }
+  | { type: 'swing' };
 
 /** 그 벽을 마주 보는 쪽. */
 const FACING_WALL: Readonly<Record<OfficeWallSide, OfficeFacing>> = { N: 'U', S: 'D', W: 'L', E: 'R' };
@@ -171,6 +174,7 @@ export function officeFAction(state: OfficeFState): OfficeFAction | null {
   if (state.holding === 'carry') return { type: 'throw' };
   if (state.holding === 'thing') return state.homeBeside ? { type: 'home' } : { type: 'toss' };
   if (state.holding === 'cat') return { type: 'catDown' };
+  if (state.holding === 'rod') return { type: 'swing' };
   // 하던 일이 먼저다(든 것과 같은 자리): 끌고 있는 의자는 밀고, 올라선 운동 기구에서는 내려온다.
   if (state.towing) return { type: 'push' };
   if (state.exercising) return { type: 'gymOff' };
@@ -239,7 +243,8 @@ export const OFFICE_ACT_NAMES: Readonly<Record<OfficeDeedAsk, string>> = { hi: '
  * 눌렀을 때 꾸미기가 아니라 온 것이 열린다), carried 는 내가 들려 있는지(그때의 release 는 내려오기다).
  * 의자(chair)는 person 이 그 동료의 이름이고 again 은 밀어 둔 의자를 다시 잡는 것인지, push 의 power 는 밀 힘의 단계(0 이면 적지 않는다),
  * gymOff 의 checking 은 아직 올라서기를 확인받는 중인지, gym · siren 의 machine 은 그 가구의 이름이다. busy 는 F 가 할 일이 없을 때만
- * 쓰는 안내다: 닿는 운동 기구를 남이 쓰고 있으면 그 이름('러닝머신 사용 중').
+ * 쓰는 안내다: 닿는 운동 기구를 남이 쓰고 있으면 그 이름('러닝머신 사용 중'). cat 은 F 가 닿는 고양이의 이름, rides 는 아기 고양이를 머리에 태우고 있는지,
+ * flings 는 꾹 누르면 던지려 드는 고양이를 안고 있는지, clung 은 그 고양이가 내 얼굴에 달라붙어 있는지.
  * refuses 는 '장난 받지 않기'를 켠 사람의 이름이다(v1.170.0): 사람(person)에게는 인사만 되는 까닭을 덧붙이고, F 가 할 일이 없을 때는 닿는 의자에 앉은
  * 그 사람을 끌 수 없는 까닭을 알린다(busy 가 먼저다). 내가 장난을 받지 않는 중이라 막힌 것은 여기에 적지 않는다(화면 위의 표시가 알린다).
  */
@@ -247,7 +252,7 @@ export function officeFPrompt(
   action: OfficeFAction | null,
   names: {
     board?: string; person?: string; acts?: readonly OfficeDeedAsk[]; vent?: string; ventOpen?: boolean; way?: string; myDesk?: boolean; left?: boolean; thing?: string; desk?: string; carried?: boolean;
-    again?: boolean; power?: number; checking?: boolean; machine?: string; busy?: string; refuses?: string;
+    again?: boolean; power?: number; checking?: boolean; machine?: string; busy?: string; refuses?: string; cat?: string; rides?: boolean; flings?: boolean; clung?: boolean;
   } = {},
 ): string {
   if (!action) return names.busy ? `${names.busy} 사용 중` : names.refuses ? `${names.refuses} 님은 장난을 받지 않아요` : '';
@@ -282,8 +287,11 @@ export function officeFPrompt(
     case 'gym': return `F ${names.machine ?? '운동 기구'} 시작`;
     case 'chair': return `F ${names.person ?? '동료'} 님 의자 ${names.again ? '다시 잡기' : '끌기'}`;
     case 'siren': return `F ${names.machine ?? '빨간 사이렌'} 울리기`;
-    case 'cat': return action.does === 'gift' ? `F ${OFFICE_CAT_NAME}의 선물 받기` : `F ${OFFICE_CAT_NAME} 쓰다듬기${action.does === 'hold' ? ' · 꾹 누르면 안기' : ''}`;
-    case 'catDown': return 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에';
+    case 'cat': return action.does === 'open' ? 'F 상자 열어 보기' : action.does === 'gift' ? `F ${OFFICE_CAT_NAME}의 선물 받기` : `F ${names.cat ?? OFFICE_CAT_NAME} 쓰다듬기${action.does === 'hold' ? ' · 꾹 누르면 안기' : ''}`;
+    case 'catDown':
+      if (names.clung) return 'F · Esc 떼어 내기';
+      return names.rides ? 'F · Esc 머리에서 내려 주기 · 앉으면 내려와요' : names.flings ? 'F 내려놓기 · 꾹 누르면 던지기 · 바닥을 누르면 그쪽에' : 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에';
+    case 'swing': return 'F 낚싯대 휘두르기 · 바닥을 누르면 그쪽으로 · Esc 넣기';
   }
 }
 

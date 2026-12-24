@@ -1,56 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { OfficeCatDeed, OfficeCatStage } from '../src/shared/officeCat.ts';
-import type { OfficeLiveDeed } from '../src/shared/officeDeed.ts';
-import type { OfficeCatHome } from '../src/features/office/cat/render/OfficeCat.ts';
-import type { OfficeStageOptions } from '../src/features/office/render/OfficeStage.ts';
-import { catDice } from '../src/features/office/cat/catDice.ts';
 import type { CatStep } from '../src/features/office/cat/catPlan.ts';
 import { OFFICE_THINGS } from '../src/features/office/domain/officeThings.ts';
+import { START, TEN, cats, idle, keepLuck, seated } from './helpers/officeCatStage.ts';
 import { catOffice, catSlotThat } from './helpers/officeCatWorld.ts';
 import { runOfficeStage } from './helpers/officeStageHarness.ts';
 import type { OfficeStageRun } from './helpers/officeStageHarness.ts';
 
 /**
  * The cat on the real stage: what the mouse and F do to it, when it is put down by itself, and what the stage draws while nothing but the cat
- * moves. The cat's own reckoning is in officeCatBrain · Day · Mess, its pictures in officeCatRender.
+ * moves. The cat's own reckoning is in officeCatBrain · Day · Mess, its pictures in officeCatRender. Nobody here has met the kitten yet, so only the
+ * black cat is in the way of the mouse and F; the two together are in officeKittenStage.
  */
 
-/** 2026-12-23, 10 in the morning in Seoul. */
-const TEN = Date.UTC(2026, 11, 23, 1);
-/** From then on: when it soon sits still on the floor, in this part of the office. */
-const seated = (x0: number, x1: number) => catSlotThat(({ t0, steps }) => steps.some((step) => step.t0 < t0 + 60_000 && step.t1 - step.t0 > 9_000 && step.y === 0 && !step.to && !step.path && step.move !== 'curl' && step.x > x0 && step.x < x1 && step.z > 1 && step.z < 7.6), TEN);
-const START = seated(2, 14);
-const luck = Math.random;
-test.after(() => { Math.random = luck; });
-
-async function cats({ stage = 3 as OfficeCatStage, home: more = {} as Partial<OfficeCatHome>, start = START, layout = catOffice(), ...options }: { stage?: OfficeCatStage; home?: Partial<OfficeCatHome>; start?: number; layout?: ReturnType<typeof catOffice> } & Partial<OfficeStageOptions> = {}) {
-  let run: OfficeStageRun | null = null;
-  // the same dice every time: when it comes to see me is a matter of luck
-  Math.random = catDice(20261223);
-  const deeds: OfficeCatDeed[] = [], others: OfficeLiveDeed[] = [], earned: string[] = [], notes = new Map<string, string>([['greet', String(start)]]), told: string[] = [], seen = { tag: null as { x: number; y: number } | null, tags: 0, say: null as string | null };
-  const home: OfficeCatHome = {
-    now: () => start + (run?.clock() ?? 0), bond: () => ({ stage, warm: 0.5, given: false, gifts: [0, 0, 0, 0, 0, 0, 0, 0] }), earn: (what) => { earned.push(what); }, mess: async () => true,
-    recall: (key) => notes.get(key) ?? null, keep: (key, value) => { notes.set(key, value); }, tag: (at) => { seen.tag = at; seen.tags++; }, say: (text) => { seen.say = text; }, ...more,
-  };
-  run = await runOfficeStage({ cat: home, myId: 'user-a', userName: '가', onDeed: (deed) => { if (deed.k === 'd') deeds.push(deed); else others.push(deed); }, onNotice: (text) => { told.push(text); }, ...options }, layout);
-  const { dev } = run, now = run;
-  const cat = () => { const at = dev.cat(); assert.ok(at, 'there is a cat'); return at; };
-  /** The middle of the cat's body on the screen. */
-  const middle = () => { const { at, head } = cat(); assert.ok(at && head); const foot = dev.toClient(at.x, at.z, at.y); assert.ok(foot); return { x: foot.x, y: foot.y - (foot.y - head.y) * 0.35, button: 0, buttons: 1 }; };
-  /** Stands me this far south of the cat, looking at it. Not when it lies on something with no floor there. */
-  const beside = (far = 0.9) => { const { at } = cat(); assert.ok(at); dev.place(at.x, at.z + far, 'U'); now.pass(50); };
-  /** Waits until the cat is where the test can use it. */
-  const until = (fits: () => boolean, most = 600) => { for (let i = 0; i < most; i++) { if (fits()) return; now.pass(1000); } assert.fail('never came'); };
-  const floorOf = (x: number, z: number) => { const at = dev.toClient(x, z); assert.ok(at); return { ...at, button: 0, buttons: 1 }; };
-  const last = () => deeds[deeds.length - 1];
-  return { run, dev, deeds, others, earned, notes, told, seen, cat, middle, beside, until, floorOf, last };
-}
-/** The cat on the floor of the office, awake and still for a while, with room to its south. */
-const idle = ({ cat }: Awaited<ReturnType<typeof cats>>) => () => {
-  const { at, move, act, step, now } = cat();
-  return !!at && at.y === 0 && at.z > 1 && at.z < 9.6 && !act && !!step && !step.to && !step.path && step.t1 - now > 4_000 && move !== 'curl';
-};
+test.after(keepLuck);
 
 test('without a cat there is none: the stage goes to sleep as it always did', async () => {
   const run = await runOfficeStage({ myId: 'user-a' }, catOffice());
@@ -120,6 +83,9 @@ test('a press on the cat pets it; held, it is taken up; a press on the floor put
   assert.deepEqual(earned, ['pet']);
   run.pass(9_000);
 
+  // it may have wandered off by now
+  until(idle(world));
+  beside();
   run.press(middle()); run.pass(300);
   assert.equal(cat().tie, null);
   run.pass(300);
@@ -198,8 +164,11 @@ test('F: a tap pets, held it takes the cat up, F and Esc put it down', async () 
     until(() => { beside(0.8); return dev.stats().prompt.startsWith('F 정대준'); }, 60);
     run.key('keydown', { code: 'KeyF' }); run.pass(600); run.key('keyup', { code: 'KeyF' });
     assert.equal(cat().tie?.kind, 'lift');
-    assert.equal(dev.stats().prompt, 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에');
-    run.key('keydown', put); run.pass(50); run.key('keyup', put); run.pass(200);
+    assert.equal(dev.stats().prompt, 'F 내려놓기 · 꾹 누르면 던지기 · 바닥을 누르면 그쪽에');
+    // F is told a tap from a press when it is let go: held down it winds up for a throw. Esc puts the cat down at once.
+    run.key('keydown', put); run.pass(50);
+    assert.equal(cat().tie === null, put.code === 'Escape');
+    run.key('keyup', put); run.pass(200);
     assert.equal(cat().tie, null);
     assert.equal(last().a, 'sit');
     run.pass(6_000);
@@ -213,10 +182,10 @@ test('the line below follows the cat while I only stand there: what F does chang
   beside(0.8);
   dev.catDo('lift'); run.pass(300);
   assert.equal(cat().tie?.kind, 'lift');
-  assert.equal(dev.stats().prompt, 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에');
+  assert.match(dev.stats().prompt, /^F 내려놓기/);
   // four seconds is all it bears from someone it hardly knows
   until(() => cat().tie === null, 6); run.pass(100);
-  assert.notEqual(dev.stats().prompt, 'F · Esc 내려놓기 · 바닥을 누르면 그쪽에');
+  assert.doesNotMatch(dev.stats().prompt, /내려놓기/);
   until(() => { const { at } = cat(), { me } = dev.stats(); return !!at && Math.hypot(at.x - me.x, at.z - me.z) > 2; });
   assert.equal(dev.stats().prompt, '');
   run.stage.dispose();

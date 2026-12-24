@@ -24,7 +24,7 @@ import { officeShade } from './officePixels.ts';
 export type OfficeFurnitureSolid = 'full' | 'thin' | 'slim' | number | null;
 
 /** 꾸미기의 가구 고르기에서 나누어 보여 주는 묶음. 직접 그린 그림은 묶음이 없다(패널이 따로 보여 준다). */
-export type OfficeFurnitureGroup = 'work' | 'rest' | 'pantry' | 'toilet' | 'outdoor' | 'play' | 'meeting';
+export type OfficeFurnitureGroup = 'work' | 'rest' | 'pantry' | 'toilet' | 'outdoor' | 'play' | 'meeting' | 'cat';
 export const OFFICE_FURNITURE_GROUPS: ReadonlyArray<{ key: OfficeFurnitureGroup; name: string }> = [
   { key: 'work', name: '사무' }, { key: 'rest', name: '휴게' }, { key: 'pantry', name: '탕비' }, { key: 'toilet', name: '화장실' }, { key: 'outdoor', name: '야외' },
 ];
@@ -142,7 +142,7 @@ export const OFFICE_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>>
 
 // 사무실 미리보기의 가구. 기존 카탈로그는 그대로 두고 배치·회전·복제·착석은 같은 규칙을 따른다.
 export const OFFICE_ACTIVITY_GROUPS = [
-  { key: 'play', name: '운동 · 장난' }, { key: 'meeting', name: '회의실' },
+  { key: 'play', name: '운동 · 장난' }, { key: 'meeting', name: '회의실' }, { key: 'cat', name: '고양이' },
 ] as const;
 export const OFFICE_ACTIVITY_FURNITURE: Readonly<Record<string, OfficeFurnitureTemplate>> = {
   aquarium: { kind: 'aquarium', name: '사무실 수족관', group: 'play', w: 2, d: 1, solid: 'full', colors: COUNTER },
@@ -154,6 +154,9 @@ export const OFFICE_ACTIVITY_FURNITURE: Readonly<Record<string, OfficeFurnitureT
   meetingchair: { kind: 'meetingchair', name: '회의 의자', group: 'meeting', w: 1, d: 1, solid: 0.28, colors: ['#49767d', ...SOFA], rest: { spots: [[0, 0.05]], face: 'front' } },
   monitor: { kind: 'monitor', name: '모니터', group: 'meeting', w: 1, d: 1, solid: 0.3, colors: ['#34394b', ...METAL],
     options: [{ key: 'display', name: '화면', base: 0, choices: [{ value: 0, name: '문서' }, { value: 1, name: '코드' }, { value: 2, name: '그래프' }] }] },
+  // 고양이의 가구(v1.193.0): 고양이들이 올라앉는 자리는 cat/catLand.ts, 그리는 법은 cat/art/catFurniture.ts. 색은 한솔이 고른 그대로다.
+  cattower: { kind: 'cattower', name: '밧줄 캣타워', group: 'cat', w: 2, d: 1, solid: 'full', colors: ['#dccdb4', '#8f93a6', '#7a70d8', '#5a8f68'] },
+  catbed: { kind: 'catbed', name: '도넛 방석', group: 'cat', w: 1, d: 1, solid: 0.42, colors: ['#c9604c', '#e4d9c6', '#7a70d8'] },
 };
 
 /** 색의 밝기(0~1). */
