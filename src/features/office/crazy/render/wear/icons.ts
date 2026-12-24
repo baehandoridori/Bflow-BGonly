@@ -52,7 +52,7 @@ function draw(g: Pen, set: number, part: CrazyPart, frames: Frames, hue: number)
   if (id === 'ink' && part === TRAIL) hanji(g, 19, 46); else if (id === 'ink' && part === AURA) hanji(g, 5, ICON_H);
   if (part === TRAIL) {
     // 오른쪽으로 달려 지나가는 참이다.
-    const x = ICON_W + 1, pic = frames.R1, walker = (tick: number): Walker => ({ x: x - (52 - tick) * 3, y: FOOT, dx: 3, dy: 0, moving: true, tick, pic });
+    const x = ICON_W + 1, pic = frames.R1, walker = (tick: number): Walker => ({ x: x - (52 - tick) * 3, y: FOOT, ground: FOOT, dx: 3, dy: 0, moving: true, tick, pic });
     if (id) { const trail = TRAILS[id](); for (let tick = 1; tick <= 52; tick++) trail.step(walker(tick)); trail.under(g, walker(52)); g.drawImage(pic, x - 16, FOOT - 46); trail.over(g, walker(52)); }
     else { for (let i = 3; i > 0; i--) { g.globalAlpha = 0.5 - i * 0.12; g.drawImage(dyed(pic, '#a9b0c4', 0.5), x - 16 - i * 9, FOOT - 46); } g.globalAlpha = 1; g.drawImage(pic, x - 16, FOOT - 46); }
   } else if (part === BALLOON) {

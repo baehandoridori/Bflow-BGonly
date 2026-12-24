@@ -5,6 +5,7 @@ import test from 'node:test';
 import { airDot } from '../src/features/office/crazy/render/crazyAir.ts';
 import { createCrazyBot } from '../src/features/office/crazy/bots/brain.ts';
 import { CpuGas } from '../src/features/office/crazy/render/gasCpu.ts';
+import { NapGas } from '../src/features/office/crazy/render/gasNap.ts';
 import { CRAZY_HUES } from '../src/features/office/crazy/crazyStyles.ts';
 import { CRAZY_SETS } from '../src/features/office/crazy/crazyWear.ts';
 import { BANDS, CEL, CHUNK, FIRST_BAND, GAS_LOOK, GAS_TABLE, RAINBOW, WORN_HUE, gasColors, gasHues, gasSwatch, gasTable, styleHue } from '../src/features/office/crazy/render/gasHues.ts';
@@ -105,6 +106,39 @@ test('응가 가스와 조여 온 방귀는 끝날 때까지 짙다', () => {
   for (const [x, z] of [[12, 9], [10, 8], [13, 11], [0, 5], [14, 0], [6, 12]]) assert.ok(gas.density(cellOf(x, z)) > 0.35, `${x},${z}: ${gas.density(cellOf(x, z))}`);
   gas.reset();
   assert.equal(gas.density(cellOf(0, 5)), 0);
+});
+
+test('방의 유체는 줄기가 난 때부터 다 사라질 때까지만 흐르고, 깨어 있는 동안은 판의 유체와 같다', (t) => {
+  const match = arena(1), nap = new NapGas(), real = new CpuGas(), here = cellOf(6, 6), { step } = CpuGas.prototype;
+  /** 방의 유체가 정말로 계산한 횟수. */
+  let steps = 0;
+  CpuGas.prototype.step = function (this: CpuGas, ...args) { if (this === nap) steps += 1; step.apply(this, args); };
+  t.after(() => { CpuGas.prototype.step = step; });
+  const turn = (n: number, both = true) => { for (let i = 0; i < n; i++) { match.tick += 1; match.jets = match.jets.filter(({ until }) => match.tick < until); nap.step(1 / 60, match); if (both) real.step(1 / 60, match); } };
+  turn(30, false);
+  assert.deepEqual([steps, nap.awake], [0, false]); // 아무도 뀌지 않았으면 아무 계산도 하지 않는다
+  match.jets.push({ id: 1, owner: 0, x: 6, z: 6, arms: [1, 1, 1, 1], from: match.tick, until: match.tick + 30 });
+  turn(20);
+  assert.ok(nap.density(here) > 0.35, `${nap.density(here)}`); assert.equal(nap.density(here), real.density(here));
+  turn(40);
+  assert.equal(nap.density(here), real.density(here)); assert.ok(nap.awake);
+  let left = 1;
+  while (nap.awake) { left = real.density(here); turn(1); }
+  assert.ok(left < 0.05, `${left}`); // 잠들 때는 이미 눈에 안 보인다
+  assert.equal(nap.density(here), 0);
+  assert.ok(steps > 60 && steps < 130, `${steps}`);
+  const slept = steps;
+  turn(60, false);
+  assert.equal(steps, slept); // 잠든 뒤에는 다시 아무 계산도 하지 않는다
+});
+
+test('방에서 방귀가 남은 채로 맵을 바꾸면 앞 맵의 방귀는 새 맵에 남지 않는다', () => {
+  const match = arena(1), nap = new NapGas(), here = cellOf(6, 6);
+  match.jets.push({ id: 1, owner: 0, x: 6, z: 6, arms: [1, 1, 1, 1], from: match.tick, until: match.tick + 30 });
+  for (let i = 0; i < 20; i++) { match.tick += 1; nap.step(1 / 60, match); }
+  assert.ok(nap.density(here) > 0.35);
+  nap.step(1 / 60, { ...match, map: 'roof', jets: [] });
+  assert.deepEqual([nap.awake, nap.density(here)], [false, 0]);
 });
 
 /** 사람 눈에 보이는 밝기(0~1). */
