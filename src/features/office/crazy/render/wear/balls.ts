@@ -172,6 +172,8 @@ const plain = (pic: Pic): Pic => pic;
 
 /** 풍선 한 장을 그리는 그림판의 크기와, 그 안에서 칸의 바닥 가운데. */
 export const BALL = { w: 76, h: 72, cx: 38, foot: 62 } as const;
+/** 몸의 아래 끝에서 맨 위까지의 도트(숨으로 부풀 때와, 몸 위로 솟은 고리 · 뼈까지). 방에서 머리 위로 든 풍선의 자리를 정한다(CrazyBoard 의 raiseLift). */
+export const BALL_TALL: Readonly<Record<CrazySetId, number>> = { shalala: 35, rough: 37, papers: 35, ink: 34, holy: 43, stink: 36, error: 30 };
 const film = lazy(() => sheet(BALL.w, BALL.h));
 /** 입은 풍선 한 장. 다음 것을 그릴 때까지만 쓸 수 있다. team 은 팀전에서 두를 띠의 색이다. */
 export function ballPic(set: CrazySetId, shape: { w: number; h: number }, now: number, left: number, team: string | null): Pic {

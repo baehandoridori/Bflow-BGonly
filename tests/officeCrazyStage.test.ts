@@ -2,11 +2,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { crazyPressure, dropSeat, headSpot, lookToward, settle, underPointer } from '../src/features/office/crazy/crazyStage.ts';
+import { crazyPressure, dropSeat, eachBeat, headSpot, lookToward, loungeJet, settle, underPointer } from '../src/features/office/crazy/crazyStage.ts';
 import { boardLayout } from '../src/features/office/crazy/render/CrazyBoard.ts';
 import { lastRing, ringTick, startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { CRAZY_MAPS } from '../src/features/office/crazy/rules/maps.ts';
-import { arena } from './helpers/crazyMatch.ts';
+import { CRAZY_TUNE } from '../src/features/office/crazy/rules/tune.ts';
+import { BLOCK, airy, cellOf } from '../src/features/office/crazy/rules/types.ts';
+import type { CrazyMapId } from '../src/features/office/crazy/rules/types.ts';
+import { createCrazyMatch } from '../src/features/office/crazy/rules/create.ts';
+import { arena, block } from './helpers/crazyMatch.ts';
 
 const close = (a: number, b: number, slack = 1e-6) => assert.ok(Math.abs(a - b) <= slack, `${a} ≈ ${b}`);
 
@@ -47,6 +51,39 @@ test('블록은 가운데에서 바깥으로 차례차례 내려앉는다', () =
     for (let ms = 0; ms <= 900; ms += 30) { const now = at(ms, x, z); assert.ok(now <= last && now >= 0); last = now; }
     assert.equal(last, 0);
   }
+});
+
+test('방은 장마다 흐른다: 화면이 몇 Hz 든 온 틱을 빠짐없이 한 번씩 지난다', () => {
+  for (const hz of [24, 60, 75, 144, 240]) {
+    const seen: number[] = [];
+    let now = 60.4;
+    for (let i = 0; i < 400; i++) {
+      const from = now; now += (60 / hz) * (1 + 0.3 * Math.sin(i * 1.7));
+      let last = 0;
+      eachBeat(from, now, (tick, k) => { seen.push(tick); assert.ok(k > last && k <= 1, `${hz}Hz ${k}`); close(from + (now - from) * k, tick, 1e-6); last = k; });
+    }
+    assert.deepEqual(seen, Array.from({ length: Math.floor(now) - 60 }, (_, i) => 61 + i), `${hz}Hz`);
+  }
+});
+
+test('방에서 뀐 줄기는 판의 줄기와 같은 셈으로 한 칸만 뻗는다. 블록 위나 판 밖에서는 줄기가 되지 않는다', () => {
+  for (const map of Object.keys(CRAZY_MAPS) as CrazyMapId[]) {
+    const { spawns } = CRAZY_MAPS[map], match = createCrazyMatch({ seed: 1, mode: 'solo', map, tune: CRAZY_TUNE, players: spawns.map((_, spot) => ({ team: 0, kit: 'none', spot })) });
+    const ids = new Set<number>();
+    match.tick = 100.6;
+    for (const [seat, [x, z]] of spawns.entries()) {
+      const jet = loungeJet(match, seat, x + 0.3, z + 0.2)!;
+      ids.add(jet.id);
+      assert.deepEqual([jet.owner, jet.x, jet.z, jet.from, jet.until], [seat, x, z, 101, 131], map); // 온 틱에서 시작해야 무늬가 제 차례대로 나온다
+      assert.ok(jet.arms.some((n) => n === 1), `${map} ${seat}: 어느 쪽으로도 안 뻗는다`);
+      [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dz], i) => assert.ok(jet.arms[i] === 0 || (jet.arms[i] === 1 && airy(match.blocks[cellOf(x + dx, z + dz)]))));
+    }
+    assert.ok(ids.size === spawns.length && !ids.has(match.nextId), map); // 번호가 겹치면 이미 터진 줄기로 알고 무늬가 빠진다
+  }
+  const match = arena(1);
+  block(match, 4, 4, BLOCK.box);
+  assert.deepEqual([loungeJet(match, 0, 4.2, 3.9), loungeJet(match, 0, -1, 5), loungeJet(match, 0, 5, 13), loungeJet(match, 0, 60, 60)], [null, null, null, null]);
+  assert.deepEqual(loungeJet(match, 0, 4, 5)!.arms, [0, 1, 1, 1]);
 });
 
 test('공기는 조여 올 때가 가까울수록 차오르고, 끝까지 차면 가장 짙다', () => {

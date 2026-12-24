@@ -12,6 +12,8 @@ import { AURA, BALLOON, CRAZY_BARE, CRAZY_PARTS, CRAZY_SETS, JET, TRAIL, crazyFe
 import type { CrazyPart, CrazyWear } from '../src/features/office/crazy/crazyWear.ts';
 import { isCrazyStyle } from '../src/features/office/crazy/online/crazyWire.ts';
 import { JETS } from '../src/features/office/crazy/render/wear/jets.ts';
+import { WearShow } from '../src/features/office/crazy/render/wear/wearShow.ts';
+import type { WearPlace } from '../src/features/office/crazy/render/wear/wearShow.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
 import { GAS, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyEvent, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
@@ -215,6 +217,79 @@ test('빛기둥: 위 칸으로 솟는 빛은 바닥에 그려서 그 칸의 풍�
   const above = notes(); JETS.holy.over!(above.pen, at, 28, 28, false); // 고리가 사라진 뒤라 빛만 남는다
   assert.ok(above.rects.length > 0 && above.rects.every(({ y }) => y >= cut), JSON.stringify(above.rects.slice(0, 3)));
   for (const age of [-1, -0.5, 0]) { const first = notes(); JETS.holy.under!(first.pen, at, age); assert.ok(first.rects.every(({ a }) => a === 0), `${age}`); assert.equal(first.pen.globalAlpha, 1); }
+});
+
+// ── 방에서 ──────────────────────────────────────────────────────────────────
+
+const INKED: CrazyWear = [4, 0, 4, 0], ANY = {} as HTMLCanvasElement;
+/** 그려진 네모들의 가로 자리. */
+const drawn = (show: WearShow, seat: number): number[] => {
+  const xs: number[] = [], pen = { fillStyle: '', globalAlpha: 1, fillRect: (x: number) => { xs.push(x); } } as unknown as CanvasRenderingContext2D;
+  show.trails(pen, (one) => () => one === seat);
+  return xs;
+};
+/** 한 사람이 from 에서 to 까지 ticks 틱에 건너간다. 나머지는 그 자리에 서 있다. */
+function hop(show: WearShow, seat: number, from: number, to: number, ticks: number, many = seat + 1): void {
+  for (let tick = 0; tick <= ticks; tick++) for (let one = 0; one < many; one++) show.stroll(one, { x: one === seat ? from + ((to - from) * tick) / ticks : 900, y: 200 - 26 * Math.sin((tick / ticks) * Math.PI), ground: 200, moving: one === seat, tick, pic: ANY });
+}
+
+test('방에서 자리를 옮기면 샤샤샥이 끊기지 않고 이어지고, 서 있거나 비쳐 보이기만 하는 사람은 아무것도 남기지 않는다', () => {
+  const show = new WearShow();
+  show.dress([INKED, INKED, INKED]);
+  hop(show, 0, 100, 500, 20, 2); // 한 틱에 20도트: 판에서 가장 빠른 걸음의 다섯 배쯤이다
+  show.stroll(2, null);
+  const xs = [...new Set(drawn(show, 0))].sort((a, b) => a - b);
+  assert.ok(xs[xs.length - 1] >= 495, `${xs[xs.length - 1]}`);
+  for (let i = 1; i < xs.length; i++) if (xs[i] > 420) assert.ok(xs[i] - xs[i - 1] <= 4, `${xs[i - 1]} → ${xs[i]}`);
+  assert.deepEqual([drawn(show, 1).length, drawn(show, 2).length], [0, 0]);
+});
+
+test('블록 위를 날아 넘어도 남은 것은 발밑 바닥의 줄에 있다 — 뜬 높이로 줄을 재면 한 줄 위의 블록에 가려진다', () => {
+  const show = new WearShow(), rows = new Set<number>();
+  show.dress([INKED]);
+  hop(show, 0, 100, 400, 20);
+  show.trails({} as CanvasRenderingContext2D, () => (_x, y) => { rows.add(Math.round((y - 200) / 10)); return false; });
+  assert.deepEqual([...rows], [0]);
+});
+
+test('아무리 빨리 건너가도 튄 조각은 지나온 길 곁에 떨어진다', () => {
+  for (const far of [60, 400, 1200]) for (let round = 0; round < 6; round++) {
+    const show = new WearShow();
+    show.dress([INKED]);
+    hop(show, 0, 100, 100 + far, 20);
+    for (let tick = 21; tick < 70; tick++) {
+      show.stroll(0, { x: 100 + far, y: 200, ground: 200, moving: false, tick, pic: ANY });
+      for (const x of drawn(show, 0)) assert.ok(x > 100 - 60 && x < 100 + far + 60, `${far}: ${x}`);
+    }
+  }
+});
+
+test('방에서 앞사람이 나가 차례가 밀려도 샤샤샥은 제 사람을 따라간다', () => {
+  const show = new WearShow();
+  show.dress([INKED, INKED, INKED]);
+  hop(show, 2, 100, 160, 12);
+  const before = drawn(show, 2);
+  assert.ok(before.length > 50);
+  show.dress([INKED, INKED], [1, 2]); // 맨 앞 사람이 나갔다
+  assert.deepEqual([drawn(show, 0).length, drawn(show, 1)], [0, before]);
+  show.dress([INKED, INKED, INKED], [0, 1, -1]); // 새 사람이 들어왔다
+  assert.deepEqual([drawn(show, 1), drawn(show, 2).length], [before, 0]);
+  show.dress([INKED, [0, 0, 0, 0]], [0, 1]); // 벗었다
+  assert.deepEqual([show.trailing(0), show.trailing(1), drawn(show, 1).length], [true, false, 0]);
+});
+
+test('줄기 하나의 무늬는 한 번만 터지고, 임자가 줄기를 입지 않았으면 터지지 않는다', () => {
+  const at: WearPlace = { x: (x) => x * 32, foot: (z) => z * 32, cellH: 32, row: () => 0, lift: 5 }, jet = (id: number, owner: number) => ({ id, owner, x: 3, z: 3, arms: [1, 0, 0, 1] as [number, number, number, number], from: 10, until: 40 });
+  const bits = (show: WearShow) => { let n = 0; show.bits({ fillStyle: '', globalAlpha: 1, fillRect: () => { n += 1; } } as unknown as CanvasRenderingContext2D, () => true); return n; };
+  const show = new WearShow(), once = new WearShow();
+  for (const one of [show, once]) one.dress([INKED, CRAZY_BARE]);
+  for (let tick = 10; tick < 14; tick++) show.blow([jet(1, 0)], tick, at);
+  assert.ok(bits(show) >= 34, `${bits(show)}`);
+  assert.ok(bits(show) < 34 * 6, `${bits(show)}`); // 틱마다 새로 터지면 네 배가 된다
+  once.blow([jet(1, 1), jet(2, -1)], 10, at);
+  assert.equal(bits(once), 0);
+  for (let tick = 14; tick < 130; tick++) show.blow([], tick, at);
+  assert.equal(bits(show), 0);
 });
 
 // ── 치장 창의 거울 ──────────────────────────────────────────────────────────

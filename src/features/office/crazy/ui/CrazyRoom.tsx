@@ -163,7 +163,12 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
 
   useEffect(() => {
     const made = lounge.current = new CrazyLounge(canvas.current!, room.map);
-    made.onMove = (look, x, foot) => { const mark = marks.current.get(look); if (mark) { mark.style.transform = `translate(${x}px, ${foot}px)`; mark.style.setProperty('--x', `${x}px`); } };
+    made.onMove = (look, x, foot, up) => {
+      const style = marks.current.get(look)?.style;
+      if (!style) return;
+      style.transform = `translate(${x}px, ${foot}px)`;
+      for (const [key, value] of [['--x', x], ['--y', foot], ['--up', up]] as const) style.setProperty(key, `${value}px`);
+    };
     made.onEvents = (match, events) => sound.hear(match, events, []);
     made.onToot = (toot) => sound.toot(toot, 1);
     return () => { lounge.current = null; made.dispose(); };
