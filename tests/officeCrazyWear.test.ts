@@ -13,7 +13,6 @@ import type { CrazyPart, CrazyWear } from '../src/features/office/crazy/crazyWea
 import { isCrazyStyle } from '../src/features/office/crazy/online/crazyWire.ts';
 import { JETS } from '../src/features/office/crazy/render/wear/jets.ts';
 import { startClosing } from '../src/features/office/crazy/rules/gas.ts';
-import { stepCrazy } from '../src/features/office/crazy/rules/step.ts';
 import { GAS, ITEM } from '../src/features/office/crazy/rules/types.ts';
 import type { CrazyEvent, CrazyMatch } from '../src/features/office/crazy/rules/types.ts';
 import { arena, put, run } from './helpers/crazyMatch.ts';
@@ -220,17 +219,11 @@ test('빛기둥: 위 칸으로 솟는 빛은 바닥에 그려서 그 칸의 풍�
 
 // ── 치장 창의 거울 ──────────────────────────────────────────────────────────
 
-/** 거울을 n 틱 돌린다. 화면이 하는 것과 같은 차례다(crazyMirror.ts 의 step). */
-function reflect(match: CrazyMatch, walker: MirrorWalker, n: number, each: (events: readonly CrazyEvent[]) => void = () => undefined): void {
-  const [p] = match.players;
-  for (let i = 0; i < n; i++) {
-    const input = walker.input(match);
-    p.safeUntil = match.tick + 2;
-    const events = stepCrazy(match, [input]);
-    p.safeUntil = 0;
-    if (events.some((e) => e.t === 'drop')) walker.laid(match);
-    each(events);
-  }
+/** 거울을 n 틱 돌리고, 내가 놓게 한 풍선이 터진 소리가 몇 번 났는지 준다. */
+function reflect(match: CrazyMatch, walker: MirrorWalker, n: number, each: (events: readonly CrazyEvent[]) => void = () => undefined): number {
+  let toots = 0;
+  for (let i = 0; i < n; i++) { const { events, toot } = walker.step(match); if (toot) toots += 1; each(events); }
+  return toots;
 }
 const spot = ({ players: [p] }: CrazyMatch) => [Math.round(p.x), Math.round(p.z)];
 
@@ -272,4 +265,32 @@ test('거울: 움직임을 줄였으면 서 있기만 하고, 풍선을 보여 �
   let popped = 0;
   reflect(match, walker, 40, (events) => { popped += events.filter((e) => e.t === 'boom').length; });
   assert.equal(popped, 1);
+});
+
+test('거울: 방귀가 남은 칸에 놓은 풍선은 그 틱에 터져서 판에 없다. 그래도 멈추지 않고 소리를 내며, 다른 풍선은 건드리지 않는다', () => {
+  for (const others of [0, 1]) {
+    const match = mirrorMatch(), walker = new MirrorWalker();
+    walker.still = true;
+    match.jets.push({ id: match.nextId++, owner: 0, x: 0, z: 1, arms: [1, 2, 0, 2], from: 0, until: 30 });
+    if (others) match.balloons.push({ id: match.nextId++, owner: 0, x: 8, z: 5, from: 0, at: 500, reach: 2, pass: 0, roll: 0, hop: 500 });
+    walker.show(match, BALLOON, true);
+    const { events, toot } = walker.step(match);
+    assert.deepEqual([events.map(({ t }) => t), toot], [['drop', 'boom'], true]);
+    assert.deepEqual(match.balloons.map(({ x, z, at }) => [x, z, at]), others ? [[8, 5, 500]] : []);
+    assert.equal(reflect(match, walker, 520), 0); // 다른 풍선이 터지는 소리는 내지 않는다
+  }
+});
+
+test("거울: '방귀 줄기' 를 어떤 간격으로 잇달아 눌러도 멈추지 않고, 누른 것마다 소리가 난다", () => {
+  let atOnce = 0;
+  for (let start = 0; start < 600; start += 40) for (let gap = 1; gap <= 70; gap++) {
+    const match = mirrorMatch(), walker = new MirrorWalker();
+    const count = (events: readonly CrazyEvent[]) => { if (events.some((e) => e.t === 'drop') && !match.balloons.some((b) => b.from === match.tick)) atOnce += 1; };
+    reflect(match, walker, start);
+    walker.show(match, JET, true); const first = reflect(match, walker, gap, count);
+    walker.show(match, JET, true); const toots = first + reflect(match, walker, 200, count);
+    // 앞의 풍선이 아직 있을 때 놓은 것은 함께 터질 수 있다.
+    assert.ok(toots === 2 || (toots === 1 && first === 0), `${start} 틱에서 ${gap} 틱 뒤: ${toots}`);
+  }
+  assert.ok(atOnce > 20, `${atOnce}`);
 });
