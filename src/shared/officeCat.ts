@@ -237,7 +237,7 @@ export function parseOfficeCatMe(value: unknown): OfficeCatMe | null {
   if (!isRecord(value) || !isWhole(value.points, 0, 1e9) || !amount(value.warm)) return null;
   const today = counts(value.today, 4), gifts = counts(value.gifts, OFFICE_CAT_GIFTS.length), { met } = value;
   if (met !== undefined && met !== null && !isTime(met)) return null;
-  return today && gifts ? { points: value.points, warm: value.warm, today, gifts, ...(met === undefined ? {} : { met }) } : null;
+  return today && gifts ? { points: value.points, warm: value.warm, today, gifts, ...(met === undefined ? {} : { met: met as number | null }) } : null;
 }
 
 /** 점수가 없는 일의 수를 읽는다: 아는 이름에 1~100. 하나라도 어긋나면 null(서버도 통째로 거절한다). */
@@ -262,9 +262,9 @@ export function parseOfficeCatDiary(value: unknown): OfficeCatDiary | null {
     const [day, kind, n, who, what] = row as unknown[];
     if (typeof day !== 'string' || !DAY_OF.test(day) || typeof kind !== 'string' || !KIND_OF.test(kind) || !isWhole(n, 0, 999)) return null;
     if (!(who === null || isText(who, 200)) || !(what === null || isText(what, 24))) return null;
-    days.push([day, kind, n, who, what]);
+    days.push([day, kind, n, who as string | null, what as string | null]);
   }
-  return { now: value.now, since: value.since, days };
+  return { now: value.now, since: value.since as string | null, days };
 }
 
 export function parseOfficeCatRead(value: unknown): OfficeCatRead | null {
