@@ -174,6 +174,11 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-menu button { display:block; width:100%; height:32px; padding:0 10px; border-radius:5px; text-align:left; }
 .cz-menu button:is(:hover, :focus-visible) { background:rgb(var(--color-text-primary) / .08); }
 .cz-menu p { margin:4px 10px 2px; color:var(--soft); font-size:11px; }
+/* 내 곁의 치장 단추. 메뉴가 펴지는 쪽에 서고, 메뉴가 펴지면 비켜 준다. */
+.cz-hanger { position:absolute; left:calc(17 * var(--k) + 3px); top:calc(-20 * var(--k) - 13px); display:flex; align-items:center; gap:5px; height:26px; padding:0 9px 0 7px; border-radius:7px; background:rgb(var(--color-bg-card) / .88); font-size:12px; font-weight:500; white-space:nowrap; }
+.cz-who[data-edge="right"] .cz-hanger { left:auto; right:calc(17 * var(--k) + 3px); }
+.cz-hanger::after { content:''; position:absolute; inset:-6px; }
+.cz-hanger:hover { box-shadow:0 0 0 1px var(--text); }
 .cz-vacant { position:absolute; z-index:2; display:grid; place-items:center; width:calc(30 * var(--k)); height:calc(26 * var(--k)); translate:-50% -100%; }
 .cz-screen .cz-vacant { transition:opacity var(--motion-fast) var(--ease-std), scale var(--motion-fast) var(--ease-snap); }
 .cz-vacant > svg { box-sizing:content-box; padding:5px; border-radius:7px; background:rgb(var(--color-bg-card) / .8); transition:opacity var(--motion-fast) var(--ease-std); }
@@ -450,7 +455,7 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
   .cz-group .cz-face { width:22px; height:22px; }
   .cz-aside { gap:6px; margin-top:8px; }
 }
-/* 고르는 줄이 열(한 키보드로 둘이면 열하나)인 방: 세부 규칙을 바꿨고 다른 PC 의 동료는 없을 때다. 맨 아래의 설명이 가려지지 않게 먼저 촘촘해진다. 앱 창의 처음 크기에서 804 다. */
+/* 고르는 줄이 열이나 열하나인 방: 다른 PC 의 동료가 없고, 세부 규칙을 바꿨거나(1) 한 키보드로 둘이 하거나(1) 둘 다일(2) 때다. 맨 아래의 설명이 가려지지 않게 먼저 촘촘해진다. 앱 창의 처음 크기에서 804 다. */
 @container crazy (800px < height <= 920px) {
   .cz-picked[data-long] > .cz-rows { gap:4px; }
   .cz-picked[data-long] > .cz-rows + .cz-rows { margin-top:10px; }

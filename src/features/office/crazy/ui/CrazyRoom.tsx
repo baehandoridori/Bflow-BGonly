@@ -349,6 +349,8 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
     change({ type: 'style', at: own, style: next }); onPrefs({ ...prefs, styles: prefs.styles.map((one, i) => (i === pad ? next : one)) });
     lounge.current?.toot(ownLook); sound.toot(next.toot, 3);
   };
+  /** 그 사람(나 · 옆 사람)의 치장 창을 연다. */
+  const wardrobe = (at: number) => { setMenu(null); setOwner(mine.indexOf(at)); ask('wear'); };
   const invite = (at: number) => { change({ type: 'open', at }); change({ type: 'bot', at }); setVacant(null); };
   const glance = useRef<ReturnType<typeof setTimeout>>();
   const peekAt = (id: CrazyMapId | null, wait = PEEK) => { clearTimeout(glance.current); glance.current = setTimeout(() => setPeek(id), wait); };
@@ -422,7 +424,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
                 key={seat.look} seat={seat} at={at} host={live !== undefined && seat.who === live.host} movable={movable(seat)} farewell={farewell(seat)} color={colorOf(at)} team={team} held={held?.look === seat.look} aim={held?.to === at && held.look !== seat.look} edge={spawns[at][0] < 4 ? 'left' : spawns[at][0] > CRAZY_MAPS[map].w - 5 ? 'right' : undefined} low={spawns[at][1] > CRAZY_MAPS[map].h - 5}
                 mark={(el) => { if (el) marks.current.set(seat.look, el); else marks.current.delete(seat.look); }} line={aloud.filter((line) => line.at === at && line.name === seat.name).pop()}
                 open={menu === seat.look} onHold={(e) => hold(e, seat.look, at)} onPress={() => { if (!dragged.current) setMenu(menu === seat.look ? null : seat.look); dragged.current = false; }}
-                change={(action) => { setMenu(null); change(action); }} next={free.find((one) => one > at) ?? free[0]}
+                change={(action) => { setMenu(null); change(action); }} next={free.find((one) => one > at) ?? free[0]} onDress={mine.includes(at) ? () => wardrobe(at) : undefined}
               />
             ))}
             {count > 0 && <div className="cz-count" role="status" key={count} data-air={air ? true : undefined}>{count}</div>}
@@ -430,7 +432,7 @@ export function CrazyRoomScreen({ room, live, notice, change: send, artOf, air, 
         </div>
 
         <aside className="cz-east" aria-label="고르기">
-          <div className="cz-picked" data-long={tunes && alone ? mine.length : undefined}>
+          <div className="cz-picked" data-long={alone ? mine.length - 1 + (tunes ? 1 : 0) || undefined : undefined}>
             <div className="cz-rows">
               <Choice label="방식" options={MODES} value={room.mode} locked={locked} onPick={(mode) => change({ type: 'mode', mode })} onHint={setHint} />
               {!boss && <Choice label="승패" options={GOALS} value={room.goal} locked={locked} onPick={(goal) => change({ type: 'goal', goal })} onHint={setHint} />}
@@ -534,10 +536,12 @@ interface PersonProps {
   onHold(e: ReactPointer<HTMLElement>): void;
   onPress(): void;
   change(action: CrazyRoomAction): void;
+  /** 이 화면에서 고르는 사람이면 치장 창을 연다. */
+  onDress?: () => void;
 }
 
-/** 판에 선 한 사람: 몸을 덮은 단추(누르면 메뉴, 끌면 자리 옮기기) · 이름표 · 말풍선. 자리는 무대가 움직일 때마다 옮겨 준다. */
-function Person({ seat, at, host, movable, farewell, color, team, held, aim, edge, low, line, open, next, mark, onHold, onPress, change }: PersonProps) {
+/** 판에 선 한 사람: 몸을 덮은 단추(누르면 메뉴, 끌면 자리 옮기기) · 이름표 · 말풍선 · 내 곁의 치장 단추. 자리는 무대가 움직일 때마다 옮겨 준다. */
+function Person({ seat, at, host, movable, farewell, color, team, held, aim, edge, low, line, open, next, mark, onHold, onPress, change, onDress }: PersonProps) {
   const { kind, name, wins, ready } = seat, side = CRAZY_TEAM_NAMES[CRAZY_SIDES[at]], menu = movable || farewell !== null;
   return (
     <div className="cz-who" ref={mark} data-spot={at} data-mine={kind === 'me' || kind === 'guest' || undefined} data-still={!movable || undefined} data-ready={ready || undefined} data-held={held || undefined} data-aim={aim || undefined} data-open={open || undefined} data-team={team || undefined} data-edge={edge} data-low={low || undefined} style={{ '--who': color } as CSSProperties}>
@@ -547,9 +551,11 @@ function Person({ seat, at, host, movable, farewell, color, team, held, aim, edg
       >
         <span className="cz-tag">{ready ? <Check size={11} strokeWidth={3.5} aria-hidden="true" /> : <i />}{name}{host && <small>방장</small>}{wins > 0 && <small>{wins}승</small>}</span>
       </button>
+      {onDress && !open && !held && <button type="button" className="cz-hanger" aria-label={`${name}의 치장 고치기`} onClick={onDress}><Shirt size={14} aria-hidden="true" />치장</button>}
       {line && <p className="cz-say" key={line.id}>{line.text}</p>}
       {open && menu && (
         <div className="cz-menu" role="menu" aria-label={`${name}에게`}>
+          {onDress && <button type="button" role="menuitem" onClick={onDress}>치장 고치기</button>}
           {movable && team && <button type="button" role="menuitem" onClick={() => change({ type: 'team', at })}>반대편으로</button>}
           {movable && next !== undefined && <button type="button" role="menuitem" onClick={() => change({ type: 'move', at, to: next })}>다음 빈자리로</button>}
           {farewell && <button type="button" role="menuitem" onClick={() => change({ type: 'leave', at })}>{farewell}</button>}
