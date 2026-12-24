@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { balloonShape, boardFit, boardLayout, boardSheet, floorMarks, hiddenBehind, tagFont, tagLeft, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { balloonShape, boardFit, boardLayout, boardSheet, floorMarks, hiddenBehind, raiseLift, tagFont, tagLeft, tagTop, windowSeats } from '../src/features/office/crazy/render/CrazyBoard.ts';
+import { BALL_TALL } from '../src/features/office/crazy/render/wear/balls.ts';
 import { CrazyFx, WORD_LIFE } from '../src/features/office/crazy/render/crazyFx.ts';
 import { BalloonPath, rustling, watching } from '../src/features/office/crazy/render/crazySpots.ts';
 import { GHOST_STEPS, SandeTrail, SpeedTrail, Thrust, ghostKeeps, ghostStep, sandeGlow } from '../src/features/office/crazy/render/crazyTrails.ts';
@@ -106,6 +107,19 @@ test('진 사람은 자기 창문에 서고, 방구를 뀌려 하면 그 줄이 
 test('이름표는 맨 윗줄에서 탈것을 타고 있어도 판 위로 잘리지 않는다', () => {
   assert.equal(tagTop(200, 47, 19), 134);
   assert.equal(tagTop(73, 62, 19), 0);
+});
+
+test('준비한 사람이 든 풍선은 머리 바로 위에 있고, 맨 윗줄에서는 그림판 위로 잘리지 않게 내려온다', () => {
+  for (const angle of ['a', 'b'] as const) for (const map of Object.keys(CRAZY_MAPS) as (keyof typeof CRAZY_MAPS)[]) {
+    const { top, cellH } = boardLayout(angle, CRAZY_MAPS[map]);
+    for (const [, z] of CRAZY_MAPS[map].spawns) for (const tall of [34, ...Object.values(BALL_TALL)]) for (const crown of [0, 6, 13]) {
+      const foot = top + (z + 1) * cellH - 4, up = raiseLift(foot, tall, crown), where = `${angle} ${map} ${z} ${tall} ${crown}`;
+      assert.ok(foot - up - tall >= 1, `${where}: 위로 잘린다`);
+      assert.ok(up <= 44 + crown, `${where}: 머리에서 떨어져 떠 있다`);
+      assert.ok(up >= 25, `${where}: ${up} — 얼굴을 덮는다`);
+      if (z > 0) assert.equal(up, 44 + crown, where);
+    }
+  }
 });
 
 test('놀이판은 어느 배율 · 어느 창에서도 칸에 꽉 차고, 그림판의 점과 화면의 점이 하나씩 맞는다', () => {

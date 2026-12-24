@@ -38,7 +38,7 @@ import type { CrazyGhost, CrazyWisp } from './crazyTrails.ts';
 import { createCrazyGas } from './gasGpu.ts';
 import { GAS_TABLE, gasColors, gasHues, gasTable, styleHue } from './gasHues.ts';
 import type { CrazyGas } from './gasShapes.ts';
-import { BALL, ballPic } from './wear/balls.ts';
+import { BALL, BALL_TALL, ballPic } from './wear/balls.ts';
 import { WearShow } from './wear/wearShow.ts';
 import type { WearPlace } from './wear/wearShow.ts';
 
@@ -116,6 +116,9 @@ export function balloonShape(b: Pick<CrazyBalloon, 'from' | 'at'>, now: number):
   const { breath, rush } = breathe(b.from, b.at, now), grow = Math.min(1, 0.55 + Math.max(0, now - b.from) / 14) * (1 + 0.12 * rush * rush), sway = breath * (0.05 + 0.03 * rush);
   return { w: grow * (1 + sway), h: grow * (1 - sway) };
 }
+
+/** 머리 위로 든 풍선의 아래 끝이 발(foot, 그림판의 y)에서 얼마나 위인지(도트). 머리카락에 살짝 얹힌다. crown 은 머리 위로 솟은 것을 입은 만큼이고, 맨 윗줄에서 서 있거나 뛰어오를 때는 그림판 위로 잘리지 않게 내려온다. */
+export const raiseLift = (foot: number, tall: number, crown: number): number => Math.min(44 + crown, foot - tall - 1);
 
 /** 이름표의 위 끝(도트). lift 는 이름표의 아래 끝이 발에서 얼마나 위인지. 맨 윗줄에서도 판 안에 다 들어온다. */
 export const tagTop = (foot: number, lift: number, tall: number): number => Math.max(0, foot - lift - tall);
@@ -213,7 +216,9 @@ const CRACKS = [[17, 31], [16, 29], [17, 27], [19, 25], [18, 23], [16, 21], [17,
 export interface CrazyLook { name: string; art: OfficeArt; /** 방귀 색과 소리와 입은 것. 없으면 초록 부우욱이다. */ style?: CrazyStyle }
 
 /** 방의 무대(crazyLounge.ts)에서 정하는 한 사람의 몸짓. 판에서는 쓰지 않는다. */
-export interface CrazyPose { /** 발이 바닥에서 뜬 높이(도트). */ lift: number; /** 0 이면 그리지 않는다. */ alpha: number; /** 집어 든 사람: 블록에 가려지지 않게 맨 나중에 그린다. */ held: boolean }
+export interface CrazyPose { /** 발이 바닥에서 뜬 높이(도트). */ lift: number; /** 0 이면 그리지 않는다. */ alpha: number; /** 집어 든 사람: 블록에 가려지지 않게 맨 나중에 그린다. */ held: boolean; /** 준비하며 머리 위로 풍선을 든 틱. 들지 않았으면 null. */ ball: number | null }
+/** 방의 무대에서 한 사람이 그 틱에 있던 자리(칸)와 뜬 높이(도트). moving 은 자리를 옮기는 중인지다 — 그동안만 입은 샤샤샥이 남는다. */
+export interface CrazyStride { x: number; z: number; lift: number; moving: boolean }
 
 export type Frames = Record<OfficeFrameKey, HTMLCanvasElement>;
 const drawnFrames = new WeakMap<OfficeArt, Frames>();
@@ -234,6 +239,8 @@ interface Shown { p: CrazyPlayer; x: number; z: number; /** 덤불에 숨어 이
 interface Ball { b: CrazyBalloon; spot: BalloonSpot }
 /** 사람이 변기에서 솟아나는 틱 · 위에서 떨어져 내려앉는 틱과 그 높이(도트). */
 const RISE = 12, FALL = 16, HIGH = 96;
+/** 여느 풍선의 키(도트, 숨으로 부풀 때까지). 입은 풍선의 것은 BALL_TALL 이다. */
+const PLAIN_TALL = 34;
 /** 떨어지기 시작하고 since 틱 뒤에 바닥에서 뜬 높이. */
 const falling = (since: number): number => (since < FALL ? (1 - (since / FALL) ** 2) * HIGH : 0);
 /** 한 차례에 여럿이 떨어질 때 다음 것이 뒤따르는 틱. 후두둑 떨어진다. */
@@ -252,7 +259,7 @@ export class CrazyBoard {
   private readonly out: CanvasRenderingContext2D;
   private low = sheet(1, 1);
   private fog = sheet(1, 1);
-  private readonly gas: CrazyGas | null;
+  private readonly gas: CrazyGas;
   private readonly fx = new CrazyFx();
   private people: readonly { name: string; frames: Frames; hue: number }[] = [];
   /** 팀전에서 쓰는 그림: 몸과 탈것의 둘레(색마다), 띠를 두른 풍선(자리마다). 처음 쓸 때 만든다. */
@@ -302,8 +309,8 @@ export class CrazyBoard {
   /** 유체에 아직 흘리지 않은 시간(초). */
   private owed = 0;
 
-  /** gas 가 null 이면 방귀가 없는 판이다(방의 무대). */
-  constructor(canvas: HTMLCanvasElement, people: readonly CrazyLook[], size: CrazySize, gas: CrazyGas | null = createCrazyGas()) {
+  /** gas 는 방귀를 흘리는 것이다. 판은 그래픽카드로 흘리고(없으면 CPU), 치장 거울과 방의 무대는 저마다 가벼운 것을 준다. */
+  constructor(canvas: HTMLCanvasElement, people: readonly CrazyLook[], size: CrazySize, gas: CrazyGas = createCrazyGas()) {
     const out = canvas.getContext('2d');
     if (!out) throw new Error('그림판을 만들 수 없다');
     this.gas = gas;
@@ -314,14 +321,15 @@ export class CrazyBoard {
     this.setAngle('a');
   }
 
-  setPeople(people: readonly CrazyLook[]): void {
+  /** was 는 저마다 앞에서는 몇 번째였는지다(방에서만 준다 — 사람이 들고 나며 차례가 밀린다). */
+  setPeople(people: readonly CrazyLook[], was?: readonly number[]): void {
     this.people = people.map(({ name, art, style }) => ({ name, frames: framesOf(art), hue: styleHue(style) }));
-    this.wear.dress(people.map(({ style }) => readCrazyWear(style?.wear)));
+    this.wear.dress(people.map(({ style }) => readCrazyWear(style?.wear)), was);
     this.labels.clear();
   }
 
-  /** 다른 크기의 맵으로 바꾼다. */
-  setSize(size: CrazySize): void { if (size.w !== this.size.w || size.h !== this.size.h) { this.size = size; this.setAngle(this.angle); } }
+  /** 다른 맵으로 바꾼다. */
+  setSize(size: CrazySize): void { this.size = size; this.setAngle(this.angle); }
 
   setAngle(angle: CrazyAngle): void {
     this.angle = angle; this.layout = boardLayout(angle, this.size);
@@ -352,9 +360,9 @@ export class CrazyBoard {
   }
 
   /** 판을 새로 시작한다. */
-  reset(): void { this.fx.clear(); this.gas?.reset(); this.slides.clear(); this.hops.clear(); this.gifts.clear(); this.landed.clear(); this.path.clear(); this.trail.clear(); this.split.clear(); this.thrust.clear(); this.wear.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
+  reset(): void { this.fx.clear(); this.gas.reset(); this.slides.clear(); this.hops.clear(); this.gifts.clear(); this.landed.clear(); this.path.clear(); this.trail.clear(); this.split.clear(); this.thrust.clear(); this.wear.clear(); this.risen.clear(); this.before = []; this.owed = 0; }
 
-  dispose(): void { this.gas?.dispose(); }
+  dispose(): void { this.gas.dispose(); }
 
   /** 틱을 돌리기 바로 앞에 부른다: 앞자리를 적어 두고 그 사이를 이어 그린다. */
   beforeStep(match: CrazyMatch): void { this.before = match.players.map(({ x, z }) => ({ x, z })); }
@@ -365,6 +373,18 @@ export class CrazyBoard {
     this.trail.note(match, this.before, (seat) => this.wear.trailing(seat)); this.split.note(match, this.before); this.thrust.note(match, this.before);
     this.wear.step(match, this.before, this.place(), { pic: (p) => this.whole(match, p), unseen: (p) => this.unseen(match, p) });
     for (const event of events) this.react(match, event);
+  }
+
+  /** 방의 무대에서 온 틱 하나가 지났다. 규칙을 돌리지 않으므로 afterStep 대신 부른다. 비쳐 보이기만 하는 사람의 걸음은 null 이다. */
+  beat(match: CrazyMatch, tick: number, strides: readonly (CrazyStride | null)[]): void {
+    const at = this.place();
+    this.owed += 1 / CRAZY_TPS;
+    strides.forEach((one, seat) => {
+      if (!this.wear.trailing(seat)) return;
+      const ground = at.foot(one?.z ?? 0);
+      this.wear.stroll(seat, one && { x: at.x(one.x), y: ground - one.lift, ground, moving: one.moving, tick, pic: this.whole(match, match.players[seat]) });
+    });
+    this.wear.blow(match.jets, tick, at);
   }
 
   // ── 일어난 일 ───────────────────────────────────────────────────────────────
@@ -420,6 +440,11 @@ export class CrazyBoard {
   private lift(p: CrazyPlayer): number { return tagLift(p) + (p.state === 'on' ? this.crown(p.seat) : 0); }
   /** 몸에 입은 것이 머리 위로 솟은 만큼(도트). */
   crown(seat: number): number { return this.wear.aura(seat)?.crown ?? 0; }
+  /** 준비한 사람이 머리 위로 든 풍선의 아래 끝과 위 끝이 발에서 얼마나 위인지(도트). feet 는 뜬 만큼 올라간 발의 y 다. */
+  raised(seat: number, feet: number): { low: number; high: number } {
+    const set = this.wear.ball(seat), tall = set ? BALL_TALL[set] : PLAIN_TALL, low = raiseLift(feet, tall, this.crown(seat));
+    return { low, high: low + tall };
+  }
 
   /** 그 사람의 지금 그림 한 장. 탈것을 탔으면 둘을 합친 32×60 이다. */
   private whole(match: CrazyMatch, p: CrazyPlayer): HTMLCanvasElement {
@@ -571,10 +596,10 @@ export class CrazyBoard {
     // 산데비스탄이 켜져 있으면 거대 명훈카와의 때는 한 틱에 조금씩만 간다(rules/boss.ts). 틱 사이도 그만큼만 잇는다.
     const heavy = quickened(match) ? match.tick - CRAZY_FIXED.sandeSlow * (1 - alpha) : now, dusk = sandeGlow(match, now);
     // 유체는 한 번에 1/30초까지만, 한 장에 0.1초까지만 흘린다. 빨리 감거나 화면이 밀려도 흐트러지지 않는다.
-    for (let left = Math.min(this.owed, 0.1); left > 1e-6; left -= 1 / 30) this.gas?.step(Math.min(left, 1 / 30), match, hues);
+    for (let left = Math.min(this.owed, 0.1); left > 1e-6; left -= 1 / 30) this.gas.step(Math.min(left, 1 / 30), match, hues);
     this.owed = 0;
     fog.clearRect(0, 0, wide, tall);
-    this.gas?.draw(fog, 0, 0, cellH);
+    this.gas.draw(fog, 0, 0, cellH);
     g.clearRect(0, 0, g.canvas.width, g.canvas.height);
     if (this.room) g.drawImage(this.room, 0, 0);
     this.paintWindows(match, now, reduce);
@@ -599,8 +624,10 @@ export class CrazyBoard {
       for (const { spot } of balls) thin.add(cellOf(Math.round(spot.x), Math.round(spot.z)));
       for (const { x, z } of peels) thin.add(cellOf(x, z));
     }
-    /** 그 줄에 남은 그 사람의 자국 가운데 이 화면에 보이는 것. 덤불 속의 것은 안 보인다. */
-    const left = (z: number) => (seat: number) => (px: number, py: number) => { const x = Math.round((px - LEFT - 16) / CRAZY_CELL); return at.row(py) === z && inCrazy(x, z) && airy(match.blocks[cellOf(x, z)]) && watching(match, this.mine, { x, z, seat }); };
+    /** 그 줄에 남은 그 사람의 자국 가운데 이 화면에 보이는 것. 덤불 속의 것은 안 보인다. 방에서는 사람이 블록 위를 날아 넘으므로 어디에나 남는다. */
+    const lounging = this.poses.length > 0, left = (z: number) => (seat: number) => (px: number, py: number) => { const x = Math.round((px - LEFT - 16) / CRAZY_CELL); return at.row(py) === z && (lounging || (inCrazy(x, z) && airy(match.blocks[cellOf(x, z)]) && watching(match, this.mine, { x, z, seat }))); };
+    /** 사람 하나와, 그 몸에 붙어 다니는 것. */
+    const stand = (who: Shown) => { this.paintPerson(match, who, now, reduce); this.wear.follow(g, who.p.seat, LEFT + who.x * CRAZY_CELL + 16, this.foot(who.z) - (this.poses[who.p.seat]?.lift ?? 0)); };
     // 온전한 가게는 맨 앞줄에서 한 채로 그리고, 한 칸이라도 부서졌으면 남은 칸마다 무너진 벽으로 그린다.
     const shops = CRAZY_MAPS[match.map].shops.filter((shop) => shopCells(shop).every((cell) => match.blocks[cell] === BLOCK.wall)), whole = new Set(shops.flatMap(shopCells));
     for (let z = 0; z < match.h; z++) {
@@ -613,7 +640,7 @@ export class CrazyBoard {
       this.wear.trails(g, left(z));
       puff(z, false);
       for (const ball of balls) if (Math.round(ball.spot.z) === z) this.paintBalloon(match, ball, now, reduce);
-      for (const who of people) if (who.p.state === 'on' && !who.unseen && !this.poses[who.p.seat]?.held && Math.round(who.z) === z) { this.paintPerson(match, who, now, reduce); this.wear.follow(g, who.p.seat, LEFT + who.x * CRAZY_CELL + 16, this.foot(who.z)); }
+      for (const who of people) if (who.p.state === 'on' && !who.unseen && !this.poses[who.p.seat]?.held && Math.round(who.z) === z) stand(who);
       puff(z, true);
       if (shake) for (let x = 0; x < match.w; x++) {
         const cell = cellOf(x, z), mark = marks.get(cell);
@@ -629,7 +656,7 @@ export class CrazyBoard {
     this.wear.top(g, now, reduce);
     this.paintVeiled(match, people, balls, now, reduce);
     for (const who of people) if (who.p.state === 'caught') this.paintBubble(match, who, now, reduce);
-    for (const who of people) if (this.poses[who.p.seat]?.held) this.paintPerson(match, who, now, reduce);
+    for (const who of people) if (this.poses[who.p.seat]?.held && !who.unseen) stand(who);
     this.paintTosses(match, now, reduce);
     if (match.boss) this.paintAloft(match.boss, heavy, reduce);
     if (dusk > 0 && !match.over) this.paintDusk(match, people, split.filter((ghost) => !veiledSplit.includes(ghost)), dusk, now, reduce);
@@ -947,6 +974,14 @@ export class CrazyBoard {
     g.globalAlpha = kept;
   }
 
+  /** 준비한 사람이 머리 위로 번쩍 든 풍선. feet 는 뜬 만큼 올라간 발의 y 다. 판에 놓을 때처럼 부풀어 오르고 천천히 숨을 쉰다. */
+  private paintRaised(match: CrazyMatch, p: CrazyPlayer, cx: number, feet: number, from: number, now: number, reduce: boolean): void {
+    const g = this.low, set = this.wear.ball(p.seat), shape = reduce ? { w: 1, h: 1 } : balloonShape({ from, at: Infinity }, now), base = feet - Math.round(this.raised(p.seat, feet).low);
+    if (set) { g.drawImage(ballPic(set, shape, reduce ? 0 : now, Infinity, this.side(match, p)), cx - BALL.cx, base + 3 - BALL.foot); return; }
+    const image = this.balloonOf(match, p.seat), w = Math.round(image.width * shape.w), h = Math.round(image.height * shape.h);
+    g.drawImage(image, cx - (w >> 1), base - h, w, h);
+  }
+
   private facing(match: CrazyMatch, p: CrazyGhost['pose']): (typeof FACING)[number] { return match.over && p.state === 'on' ? 'D' : FACING[p.face]; }
 
   private frame(match: CrazyMatch, p: CrazyGhost['pose']): HTMLCanvasElement {
@@ -954,8 +989,8 @@ export class CrazyBoard {
     return this.people[p.seat].frames[`${this.facing(match, p)}${step}` as OfficeFrameKey];
   }
 
-  private paintPerson(match: CrazyMatch, { p, x, z }: Shown, now: number, reduce: boolean, ground = true): void {
-    const { low: g, art } = this, { cellH } = this.layout, image = this.frame(match, p), side = this.side(match, p), pose = this.poses[p.seat], kept = g.globalAlpha * (pose?.alpha ?? 1), sunk = Math.max(0, 1 - (now - (this.risen.get(p.seat) ?? -RISE)) / RISE);
+  private paintPerson(match: CrazyMatch, who: Shown, now: number, reduce: boolean, ground = true): void {
+    const { p, x, z } = who, { low: g, art } = this, { cellH } = this.layout, image = this.frame(match, p), side = this.side(match, p), pose = this.poses[p.seat], kept = g.globalAlpha * (pose?.alpha ?? 1), sunk = Math.max(0, 1 - (now - (this.risen.get(p.seat) ?? -RISE)) / RISE);
     const cx = Math.round(LEFT + x * CRAZY_CELL + 16), water = Math.round(TOP + (z + 1) * cellH - 4), foot = water + Math.round(sunk * 44);
     const jump = match.over?.winner === p.team && !reduce, hop = pose ? Math.round(pose.lift) : Math.abs(Math.round(jump ? Math.sin(now * 0.16 + p.seat) * 7 : p.ride && p.moving ? Math.sin(now * 0.3) * 3 : falling(now - (this.landed.get(p.seat) ?? -99))));
     // 몸에 입은 것. 둘레의 것은 제대로 서 있을 때만 그린다 — 가려진 사람을 비춰 보일 때나 미끄러질 때는 몸만 바꾼다.
@@ -982,6 +1017,7 @@ export class CrazyBoard {
     }
     if (p.slide !== 0) g.restore();
     if (round) aura.front?.(g, worn);
+    if (pose && pose.ball !== null) this.paintRaised(match, p, cx, foot - hop, pose.ball, now, reduce);
     if (p.aim > 0) g.drawImage(art.poopItem, cx - (art.poopItem.width >> 1), foot - (p.ride ? 82 : 68) - hop);
     if (sunk > 0) g.restore();
     g.globalAlpha = kept;

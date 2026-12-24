@@ -137,16 +137,16 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-screen .cz-tank kbd { color:inherit; border-color:rgb(243 245 234 / .35); }
 .cz-tank button:not(:has(output)) kbd { margin-left:auto; }
 
-/* ── 판에 선 사람 ── 자리는 무대가 transform 으로 옮긴다(.cz-who 에 transform 을 걸지 않는다). */
+/* ── 판에 선 사람 ── 자리는 무대가 transform 으로 옮긴다(.cz-who 에 transform 을 걸지 않는다). --x · --y 는 판의 왼쪽 위에서 그 사람까지, --up 은 준비하며 머리 위로 든 풍선만큼 이름표가 더 올라갈 높이다. */
 .cz-who { position:absolute; left:0; top:0; z-index:2; width:0; height:0; }
 .cz-who:is(:hover, [data-open]) { z-index:4; }
 .cz-who[data-held] { z-index:5; }
-.cz-figure { position:absolute; left:calc(-17 * var(--k)); top:calc(-47 * var(--k)); width:calc(34 * var(--k)); height:calc(51 * var(--k)); touch-action:none; }
+.cz-figure { position:absolute; left:calc(-17 * var(--k)); top:calc(-47 * var(--k) - var(--up, 0px)); width:calc(34 * var(--k)); height:calc(51 * var(--k) + var(--up, 0px)); touch-action:none; }
 .cz-screen .cz-figure { cursor:grab; }
 .cz-screen .cz-who[data-still] .cz-figure { cursor:default; }
 .cz-screen .cz-figure:active { scale:none; }
 .cz-frame[data-holding], .cz-frame[data-holding] .cz-figure { cursor:grabbing; }
-/* 이름표는 판의 양 끝을 넘지 않는다. --x 는 판의 왼쪽 끝에서 그 사람까지다. 집어 든 동안에는 손을 따라 판 밖으로도 나간다. */
+/* 이름표는 판의 양 끝을 넘지 않는다. 집어 든 동안에는 손을 따라 판 밖으로도 나간다. */
 .cz-tag { position:absolute; left:50%; bottom:100%; translate:clamp(calc(2px - var(--x)), -50%, calc(var(--wide) - 2px - var(--x) - 100%)) 0; display:flex; align-items:center; gap:5px; height:20px; padding:0 7px; border-radius:6px; background:rgb(var(--color-bg-card) / .88); color:var(--text); font-size:12px; font-weight:500; white-space:nowrap; transition:background-color var(--motion-fast) var(--ease-std); }
 .cz-who[data-held] .cz-tag { translate:-50% 0; }
 .cz-tag > i { width:6px; height:6px; background:var(--who); }
@@ -158,7 +158,8 @@ button[aria-pressed="true"] > .cz-swatch { transform:translateY(-2px); }
 .cz-who[data-team] .cz-tag > i { display:none; }
 .cz-figure:hover .cz-tag, .cz-who[data-open] .cz-tag { box-shadow:0 0 0 1px var(--text); }
 .cz-who[data-aim] .cz-tag { box-shadow:0 0 0 2px var(--gas); }
-.cz-say { position:absolute; left:0; bottom:calc(47 * var(--k) + 26px); z-index:1; translate:-50% 0; width:max-content; max-width:264px; margin:0; padding:4px 11px 5px; border:2px solid #312c44; border-radius:12px; background:#fffbee; color:#231f36; font-size:13px; font-weight:600; line-height:1.4; overflow-wrap:anywhere; pointer-events:none; transform-origin:50% 100%; animation:cz-pop var(--motion-base) var(--ease-spring); }
+/* 말풍선은 든 풍선 위로 올라가되 한 줄(31px)이 판 안에 들어오는 만큼만이다. 맨 윗줄에서 더 올라가면 위쪽 메뉴를 덮고 창 밖으로 나간다. */
+.cz-say { --base:calc(47 * var(--k) + 26px); position:absolute; left:0; bottom:calc(var(--base) + clamp(0px, var(--y, 0px) - var(--base) - 31px, var(--up, 0px))); z-index:1; translate:-50% 0; width:max-content; max-width:264px; margin:0; padding:4px 11px 5px; border:2px solid #312c44; border-radius:12px; background:#fffbee; color:#231f36; font-size:13px; font-weight:600; line-height:1.4; overflow-wrap:anywhere; pointer-events:none; transform-origin:50% 100%; animation:cz-pop var(--motion-base) var(--ease-spring); }
 .cz-say::before, .cz-say::after { content:''; position:absolute; left:50%; top:100%; width:14px; height:8px; margin-left:-7px; background:#312c44; clip-path:polygon(0 0, 100% 0, 100% 25%, 86% 25%, 86% 50%, 72% 50%, 72% 75%, 58% 75%, 58% 100%, 42% 100%, 42% 75%, 28% 75%, 28% 50%, 14% 50%, 14% 25%, 0 25%); }
 .cz-say::before { margin-top:2px; }
 .cz-say::after { margin-top:-1px; background:#fffbee; }
