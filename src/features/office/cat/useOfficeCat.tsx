@@ -164,7 +164,7 @@ function CatNotebook({ home, stage, me, owner, mates, nameOf, artOf, say, onClos
     if (problem || !mine) return problem ?? '';
     // 돌려받은 글은 다시 고쳐 맡길 수 있게 쓰던 자리에 둔다.
     home.draft = { to: mine.to, text: mine.text ?? '', color: mine.color };
-    leave(() => stage?.takeCatMail({ to: mine.to, g: OFFICE_CAT_PAPERS.indexOf(mine.color) }));
+    leave(() => stage?.takeCatMail({ to: mine.to, g: OFFICE_CAT_PAPERS.indexOf(mine.color), due: mine.due }));
     return '';
   };
   return (

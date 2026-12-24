@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { OfficeCatAnchor } from '../src/shared/officeCat.ts';
 import { catFar } from '../src/features/office/cat/catDice.ts';
-import { CAT_CLING, CAT_POSE } from '../src/features/office/cat/catOften.ts';
+import { CAT_CLING, CAT_POSE, CAT_ROD } from '../src/features/office/cat/catOften.ts';
 import { CAT_MEET, CAT_MEET_AT } from '../src/features/office/cat/catParcel.ts';
 import { cats, idle, keepLuck } from './helpers/officeCatStage.ts';
 
@@ -161,6 +161,18 @@ test('with the rod in hand a press on the floor swings it there: a cat that sees
   run.stage.dispose();
 });
 
+test('the rod: swung a hundred times and more without a rest, the cat still comes for it', async () => {
+  const world = await both({ stage: 3 }), { run, until, beside, mine, deeds } = world, { stage } = run, inner = (stage as unknown as { cat: { rod: { tip: number; count: number; at: number } } }).cat;
+  until(idle(world)); beside(1.4);
+  assert.equal(stage.takeRod(1), true); run.pass(100);
+  const swing = (many: number) => { for (let i = 0; i < 40 && deeds.length < many; i++) { run.key('keydown', { code: 'KeyF' }); run.key('keyup', { code: 'KeyF' }); run.pass(CAT_ROD.every); } };
+  swing(1);
+  inner.rod = { ...inner.rod, count: 98 };
+  swing(4);
+  assert.deepEqual([mine(), deeds.map((deed) => (deed as OfficeCatAnchor).i)], [['swing', 'swing', 'swing', 'swing'], [0, 99, 99, 99]]);
+  run.stage.dispose();
+});
+
 test('the photo mode: the cat comes over for the picture (told once), its face is there when the timer goes off, and it is back beside me after; the face is told to nobody', async () => {
   for (const reduceMotion of [false, true]) {
     const world = await both({ reduceMotion }), { run, dev, cat, until, beside, mine } = world, { stage } = run, face = () => run.texts('office-cat-lens')[0];
@@ -304,10 +316,42 @@ test('the box: opened on another computer of mine it is gone from this one too; 
   assert.deepEqual([cat().act, cat().parcel, times()], ['meet', null, 0]);
   until(() => cat().act !== 'meet', 120); run.pass(200);
   assert.deepEqual([cat().parcel, times(), told.filter((one) => one.includes('상자')).length], [box, 0, 1]);
+  // told again — by my other computer, or by the road when the stage is built anew — it is still theirs
+  dev.applyLive({ t: 'deed', u: 'user-a', deed: { ...meet(home.now()).deed, u: 'user-b', again: 1 } }); run.pass(500);
+  assert.equal(times(), 0);
+  until(() => cat().act !== 'meet', 120); run.pass(200);
+  assert.deepEqual([cat().parcel, times()], [box, 0]);
   dev.applyLive({ ...meet(home.now()), u: 'user-a' }); run.pass(500);
   assert.deepEqual([cat().parcel, times()], [null, 1]);
   until(() => cat().kitten.visible, 5);
   run.stage.dispose();
+  // and mine is mine whoever tells it again
+  const other = await boxed();
+  other.run.pass(1_000);
+  const mine = other.cat().parcel, { at } = other.cat(), t = other.home.now();
+  assert.ok(mine && at);
+  other.dev.applyLive({ t: 'deed', u: 'user-b', deed: { v: 1, k: 'd', a: 'meet', c: 0, n: t, t, r: 5, x: at.x, z: at.z, to: [mine.x, mine.z], m: 0, w: 22, u: 'user-a', again: 1 } }); other.run.pass(500);
+  assert.deepEqual([other.cat().parcel, other.times()], [null, 1]);
+  other.run.stage.dispose();
+});
+
+test('two computers of mine: what the other one took up is put down there, not here when I sit, open a window or go away; F here still puts it down', async () => {
+  for (const [c, a, more] of [[1, 'lift', { l: 4, m: 1 }], [1, 'lift', { l: 3 }], [0, 'lift', { l: 5 }], [0, 'greet', { l: 5 }]] as const) {
+    const world = await both({ stage: 5 }), { run, dev, deeds, cat, home, mine } = world, { stage } = run, name = `${a}${c}`;
+    const on = () => (c ? cat().kitten.tie : cat().tie?.u ?? null), { at } = c ? cat().kitten : cat(), now = home.now();
+    assert.ok(at);
+    run.pass(1_000);
+    dev.applyLive({ t: 'deed', u: 'user-a', deed: { v: 1, k: 'd', a, c, n: now, t: now, r: 5, x: at.x, z: at.z, to: [9, 8.5], ...more } });
+    for (let i = 0; i < 20 && !on(); i++) run.pass(1_000);
+    assert.equal(on(), 'user-a', name);
+    dev.sitAt('user-a'); run.pass(1_000);
+    stage.setOpen('board'); run.pass(500); stage.setOpen(null); run.pass(500);
+    assert.deepEqual([on(), mine()], ['user-a', []], `${name}: it stays with me over there`);
+    if (a === 'lift' && !('m' in more)) { run.key('keydown', { code: 'Escape' }); run.key('keyup', { code: 'Escape' }); run.pass(200); assert.deepEqual([on(), deeds.length], [null, 1], `${name}: put down by my own hand`); }
+    const told = deeds.length;
+    stage.dispose();
+    assert.equal(deeds.length, told, `${name}: this computer going away takes nothing from the other`);
+  }
 });
 
 test('the box: with the black cat in somebody’s arms I open it alone; going away in the middle of it, the kitten is met all the same', async () => {

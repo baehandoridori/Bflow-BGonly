@@ -114,6 +114,11 @@ export class CatBrain {
   /** 이긴 소식의 차례. */
   private top = { n: 0, u: '', r: 0 };
   private play: CatPlay | null = null;
+  /**
+   * 지금의 기준점을 이 PC 가 알렸나. 한 계정으로 PC 두 대를 켜 두면 내 다른 PC 의 것도 내 것으로 온다: 그 끝은 그 PC 가 정한다(여기에서 앉거나 창을 열거나 나간다고
+   * 그쪽 품의 고양이를 놓지 않는다).
+   */
+  mine = false;
   private daily: { n: number; k: number; plan: CatPlan | null; first?: CatPlan } | null = null;
   /** 이미 다룬 톡톡(이름)과, 이 PC 가 물건을 골라 알릴 때. */
   private readonly tapped = new Set<string>();
@@ -267,13 +272,14 @@ export class CatBrain {
     const deed = parseOfficeCatDeed(draft, officeThingKeyOf);
     if (!deed || !officeCatIsAnchor(deed)) return null;
     this.host.send(deed);
-    return this.take({ ...deed, u: this.host.me });
+    return this.take({ ...deed, u: this.host.me }, true);
   }
   private get here(): [number, number] { const { x, z } = this.host.self(); return [x, z]; }
 
-  private take(anchor: CatAnchor): CatAnchor {
+  private take(anchor: CatAnchor, mine = false): CatAnchor {
     const { world, host } = this, t = host.now();
     this.top = { n: anchor.n, u: anchor.u, r: anchor.r };
+    this.mine = mine;
     this.gone = 0; this.bigDue = null;
     if (world) {
       const play = catPlayOf(world, anchor);
@@ -287,7 +293,7 @@ export class CatBrain {
       if (anchor.a === 'gift' && anchor.u === host.me) this.giftSaid = t;
       if (anchor.a === 'lap' && anchor.u === host.me) this.lapped = play.busy;
       const to = anchor.a === 'mail' && world.land.homes.find((one) => one.desk === anchor.p)?.owner, g = anchor.g ?? 0, at = play.paper?.at ?? anchor.t;
-      if (to) { if (anchor.w) this.mail.add({ to, g, due: anchor.t + anchor.w * 1000 }, at); else this.mail.close(to, g, at); }
+      if (to) { if (anchor.w) this.mail.add({ to, g, due: anchor.t + anchor.w * 1000 }, at); else this.mail.close({ to, g, due: anchor.t + (anchor.i ?? 0) * CAT_MINUTE }, at); }
     }
     this.rev++;
     return anchor;
@@ -424,13 +430,14 @@ export class CatBrain {
     this.riot(t, self);
   }
 
-  /** 붙어 있기의 끝: 내 것이면 내가 알리고, 그 사람이 사라졌으면 순서대로 양보해 대신 알리고, 아무 말이 없으면 스스로 뗀다. */
+  /** 붙어 있기의 끝: 내 것이면 내가(두 대를 켜 두었으면 알린 PC 가) 알리고, 그 사람이 사라졌으면 순서대로 양보해 대신 알리고, 아무 말이 없으면 스스로 뗀다. */
   private endTie(t: number): void {
     const { play, host } = this, u = this.bound(t);
     if (play?.tie && t >= play.tie.until + GRACE) { this.detach(t); return; }
     if (!play || !u) { this.gone = 0; return; }
     const self = host.self();
     if (u === host.me) {
+      if (!this.mine) return;
       if (play.tie?.kind === 'lift' && t >= play.tie.until - 60) this.act('sit', { m: 1, to: this.here });
       else if (play.tie?.kind === 'cling' && t >= play.tie.until - 60) this.unstick(null);
       else if (play.tie?.kind === 'greet' && t >= play.tie.from && (self.seat || t >= play.tie.until - 60)) this.act('sit', { w: 20 + Math.floor(host.random() * 25), to: this.here });
@@ -528,11 +535,11 @@ export class CatBrain {
     if (!made) this.mail.add({ to, g, due }, t);
     return !!made;
   }
-  /** 서버에서 내 쪽지를 뺐다: 고양이가 돌려주러 온다. */
-  takeMail({ to, g }: Pick<CatLetter, 'to' | 'g'>): boolean {
+  /** 서버에서 내 쪽지를 뺐다: 고양이가 돌려주러 온다. 남이 같은 사람에게 같은 색을 맡겨 두었을 수 있어, 어느 것인지 남은 분(i)으로 알린다. */
+  takeMail({ to, g, due }: CatLetter): boolean {
     const { host, land } = this, t = host.now(), home = land?.homes.find((one) => one.owner === to);
-    const made = home && !this.mailBar() && this.act('mail', { p: home.desk, g, to: this.here, ...(this.asleep(t) ? { m: 1 } : {}) });
-    if (!made) this.mail.close(to, g, t);
+    const made = home && !this.mailBar() && this.act('mail', { p: home.desk, g, to: this.here, i: catClamp(Math.round((due - t) / CAT_MINUTE), 0, 99), ...(this.asleep(t) ? { m: 1 } : {}) });
+    if (!made) this.mail.close({ to, g, due }, t);
     return !!made;
   }
 
@@ -649,8 +656,12 @@ export class CatBrain {
     const spot = this.land.clear(at.x, at.z) ? at : this.land.near(at.x, at.z, 4), { stage } = this.host.bond();
     return !!spot && !!this.act('sit', { x: spot.x, z: spot.z, w: stage === 5 ? 90 + Math.floor(this.host.random() * 60) : 5, to: this.here });
   }
-  /** 창이 가려지거나 사무실을 나간다: 나에게 붙어 있던 고양이를 그 자리에 놓는다. */
-  letGo(): void { const t = this.host.now(); if (this.bound(t) === this.host.me && this.playing(t)?.anchor.a !== 'gift') this.act('sit'); }
+  /** 창이 가려지거나 사무실을 나간다: 나에게 붙어 있던 고양이를 그 자리에 놓는다. 내가 나선 배달은 지금 붙인다 — 남들에게는 한동안 내가 더 보여, 내가 붙이는 줄 안다. */
+  letGo(): void {
+    const t = this.host.now(), play = this.playing(t);
+    if (!play || !this.mine) return;
+    if (play.anchor.a === 'post') this.posting(play.paper?.at ?? t); else if (this.bound(t) === this.host.me && play.anchor.a !== 'gift') this.act('sit');
+  }
 
   /** 나에게 가져온 선물(번호)과 놓인 자리. 아직 입에 물고 있거나 남의 것이면 null. */
   gift(): { g: number; at: CatPoint } | null {

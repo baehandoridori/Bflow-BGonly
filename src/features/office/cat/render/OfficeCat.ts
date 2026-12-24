@@ -43,6 +43,7 @@ import type { CatDeskThing, CatFall } from '../catMess.ts';
 import { CAT_ACTIVE, CAT_CLING, CAT_MAIL, CAT_ROD } from '../catOften.ts';
 import { CAT_WALK, catAsleep } from '../catPlan.ts';
 import type { CatPlace, CatStep } from '../catPlan.ts';
+import type { KittenBrain } from '../kittenBrain.ts';
 import { CatChoir } from '../sound/CatChoir.ts';
 import { CAT_FALL_TAIL, catCuesOf, catCuesOfFall, catHeard, catSinging } from '../sound/catCries.ts';
 import type { CatCue } from '../sound/catCries.ts';
@@ -353,8 +354,8 @@ export class OfficeCat {
   hear(u: string, deed: OfficeCatDeed): void {
     this.guard(() => {
       if (deed.a === 'cast') this.flick(u, deed); else (deed.a === 'kpat' || (officeCatIsAnchor(deed) && deed.c === 1) ? this.kitten.brain : this.brain).hear(u, deed);
-      // 내 다른 PC 에서 상자를 열었다: 이미 만난 것이므로 여기의 상자는 치운다.
-      if (deed.a === 'meet' && u === this.port.me && this.home.parcel()) this.home.meet();
+      // 내 다른 PC 에서 상자를 열었다: 이미 만난 것이므로 여기의 상자는 치운다. 다시 알린 소식은 알린 사람이 아니라 처음 연 사람(deed.u)의 것이다.
+      if (officeCatIsAnchor(deed) && deed.a === 'meet' && (deed.again && deed.u ? deed.u : u) === this.port.me && this.home.parcel()) this.home.meet();
       this.soon();
     }, undefined);
   }
@@ -388,7 +389,7 @@ export class OfficeCat {
     const { port, brain } = this, dt = Math.min(0.25, Math.max(0, perf - this.last) / 1000);
     this.last = perf;
     // 창을 열었거나 꾸미기 · 놀이 · 게임에 들어갔다: 누르던 것을 잊고, 안고 있었으면 내려놓는다. 머리 위의 아기 고양이는 창을 여는 정도로는 내려오지 않는다.
-    if (!port.free()) { this.pressing = null; if (this.carrying || (this.kitten.brain.holding() && !this.around().self.ready)) this.putDown(null); }
+    if (!port.free()) { this.pressing = null; this.unhand(!this.around().self.ready); }
     // 낚싯대는 창을 여는 정도로는 넣지 않는다.
     if (this.rod && !port.hands()) this.stowRod();
     if (this.pressing && perf - this.pressing.at >= CAT_PRESS) {
@@ -737,7 +738,7 @@ export class OfficeCat {
   quit(): void {
     this.guard(() => {
       this.mouse = this.pressing = this.errand = null; this.tagHeld = false; this.tagUntil = 0;
-      if (this.carrying) this.putDown(null);
+      this.unhand(false);
       this.soon();
     }, undefined);
   }
@@ -799,12 +800,19 @@ export class OfficeCat {
   putDown(to: CatPoint | null): boolean {
     return this.guard(() => {
       const brain = this.brain.holding() || this.brain.clung() ? this.brain : this.kitten.brain.holding() ? this.kitten.brain : null;
-      if (!brain) return false;
-      const { x, z } = this.around().self, long = to ? Math.hypot(to.x, to.z) : 0, [dx, dz] = to && long > 0.2 ? [to.x / long, to.z / long] : this.ahead({ x, z });
-      brain.putDown({ x: x + dx * 0.8, z: z + dz * 0.8 });
-      this.soon();
-      return true;
+      if (brain) this.lay(brain, to);
+      return !!brain;
     }, false);
+  }
+  private lay(brain: CatBrain | KittenBrain, to: CatPoint | null): void {
+    const { x, z } = this.around().self, long = to ? Math.hypot(to.x, to.z) : 0, [dx, dz] = to && long > 0.2 ? [to.x / long, to.z / long] : this.ahead({ x, z });
+    brain.putDown({ x: x + dx * 0.8, z: z + dz * 0.8 });
+    this.soon();
+  }
+  /** 창을 열거나 앉아서 저절로 내려놓는다: 손에 든 것, head 면 머리 위의 아기 고양이도. 내 다른 PC 가 데리고 있는 것은 그대로 둔다. */
+  private unhand(head: boolean): void {
+    const { brain } = this, small = this.kitten.brain, kid = small.mine ? small.holding() : null;
+    if (brain.mine && (brain.holding() || brain.clung())) this.lay(brain, null); else if (kid === 'arms' || (kid && head)) this.lay(small, null);
   }
   /** Esc: 낚싯대를 넣거나, 데리고 있던 고양이를 내려놓는다. 한 것이 있으면 true. */
   escape(): boolean { return this.stowRod() || this.putDown(null); }
@@ -872,7 +880,7 @@ export class OfficeCat {
       // 막 던졌거나 고양이가 덤비는 중이면 대만 까딱인다: 끝은 정해진 대로 간다.
       if (perf - rod.at < CAT_ROD.every || (bait?.u === port.me && now < bait.free)) rods.nod();
       else {
-        const count = perf - rod.at < CAT_ROD.again ? rod.count + 1 : 0;
+        const count = perf - rod.at < CAT_ROD.again ? Math.min(99, rod.count + 1) : 0;
         this.rod = { ...rod, count, at: perf };
         this.home.did('rod');
         if (!brain.swing(spot, rod.tip, count)) {
@@ -1012,7 +1020,7 @@ export class OfficeCat {
   }
   /** 수첩에서: 서버가 맡아 준 내 쪽지를 받으러 온다 · 서버에서 되돌려 받은 쪽지를 돌려주러 온다. */
   giveMail(letter: CatLetter): void { this.guard(() => { this.brain.giveMail(letter); this.soon(); }, undefined); }
-  takeMail(letter: Pick<CatLetter, 'to' | 'g'>): void { this.guard(() => { this.brain.takeMail(letter); this.soon(); }, undefined); }
+  takeMail(letter: CatLetter): void { this.guard(() => { this.brain.takeMail(letter); this.soon(); }, undefined); }
   /** 수첩에 붙일 아기 고양이의 사진(한 변이 side 점). 그림판이 없으면 null. */
   portrait(pose: KittenPose, side: number): OfficePixels | null { return this.guard(() => { const renderer = this.port.renderer(); return renderer && this.kitten.portrait(pose, side, renderer); }, null); }
   /** 주인이 조절판을 바꿨다: 다음 칸부터, 모두에게. */

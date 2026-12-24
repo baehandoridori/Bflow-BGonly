@@ -55,6 +55,8 @@ export class KittenBrain {
   private readonly big: CatBrain;
   private top = { n: 0, u: '', r: 0 };
   private play: KittenPlay | null = null;
+  /** 지금의 기준점을 이 PC 가 알렸나(catBrain.ts 의 것과 같다: 내 다른 PC 가 데리고 있는 것은 그 PC 가 놓는다). */
+  mine = false;
   /** play 를 풀어 본 세상(배치가 달라지면 새 땅에서 다시 짓는다). */
   private world: CatWorld | null = null;
   private made: { world: CatWorld; key: string; plan: CatPlan | null } | null = null;
@@ -143,11 +145,12 @@ export class KittenBrain {
     const deed = parseOfficeCatDeed({ k: 'd', c: 1, a, n: Math.max(this.top.n + 1, t), t, r: Math.floor(host.random() * 0x7fffffff), x: at.x, z: at.z, to: [x, z], ...more }, officeThingKeyOf);
     if (!deed || !officeCatIsAnchor(deed)) return null;
     host.send(deed);
-    return this.take({ ...deed, u: host.me });
+    return this.take({ ...deed, u: host.me }, true);
   }
-  private take(anchor: CatAnchor): CatAnchor {
+  private take(anchor: CatAnchor, mine = false): CatAnchor {
     const world = this.big.around;
     this.top = { n: anchor.n, u: anchor.u, r: anchor.r };
+    this.mine = mine;
     this.gone = 0;
     this.world = world;
     this.play = world && kittenPlayOf(world, anchor);
@@ -199,6 +202,7 @@ export class KittenBrain {
     if (!play || !tie) { this.gone = 0; return; }
     if (t >= tie.until + GRACE) { this.detach(t); return; }
     if (tie.u === host.me) {
+      if (!this.mine) return;
       const self = host.self(), ride = kittenRides(play.anchor);
       if (t >= tie.until - 60) this.act('sit', ride ? {} : { m: 1 }); else if (ride && (self.seat || self.gym)) this.act('sit', { w: 6 });
       return;
@@ -263,7 +267,7 @@ export class KittenBrain {
     return !!spot && !!this.act('sit', { x: spot.x, z: spot.z, w: 5 });
   }
   /** 창이 가려지거나 사무실을 나간다: 데리고 있었으면 그 자리에 놓는다. */
-  letGo(): void { if (this.holding()) this.act('sit'); }
+  letGo(): void { if (this.mine && this.holding()) this.act('sit'); }
 
   /** 누가 채팅에서 주니어를 불렀다. 오는 것은 부른 사람의 PC 가 정한다. */
   callBy(u: string): void {

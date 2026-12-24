@@ -33,8 +33,11 @@ export class CatMail {
   }
   /** 누가 맡겼다. from 부터 물고 있다. */
   add(letter: CatLetter, from: number): void { if (!this.list.some((one) => same(one, letter))) this.list.push({ ...letter, from, till: Infinity }); }
-  /** 맡긴 사람에게 되돌려 준다: at 까지는 물고 있다. */
-  close(to: string, g: number, at: number): void { const one = this.list.find((had) => had.to === to && had.g === g && had.till === Infinity); if (one) one.till = at; }
+  /** 맡긴 사람에게 되돌려 준다: at 까지는 물고 있다. 같은 사람에게 가는 같은 색이 또 있으면 때가 가장 가까운 것이다. */
+  close({ to, g, due }: CatLetter, at: number): void {
+    const [one] = this.list.filter((had) => had.to === to && had.g === g && had.till === Infinity).sort((a, b) => Math.abs(a.due - due) - Math.abs(b.due - due));
+    if (one) one.till = at;
+  }
   /** 그 사람의 책상에 붙였다: 때가 된 것은 모두(서버도 그렇게 옮긴다). */
   post(to: string, t: number): void {
     this.list = this.list.filter((one) => one.to !== to || one.due > t + EARLY);

@@ -37,6 +37,7 @@
 --   그 앞의 파일들을 다시 실행해도 이 파일은 다시 실행하지 않아도 된다.
 -- 서버 글이 먼저, 앱 배포가 나중이다. 이 글이 없는 서버에서 새 앱은 아기 고양이의 상자를 놓지 않고, 우편과 일기는 '아직 쓸 수 없어요'로 보인다(사무실을 닫지는 않는다).
 -- 확인: DEVLOG/verification/2026-12-24-office-kitten-smoke.sql · 되돌리기: DEVLOG/verification/2026-12-24-office-kitten-rollback.sql
+-- 운영 적용: 2026-12-24, 20261224124807(앱 v1.193.0 보다 먼저). 예행이 통과했고, 적용한 뒤 함수 여덟의 글이 이 파일과 글자까지 같은 것과 확인 글이 다시 통과하는 것을 보았다(적용한 글은 이 머리말만 줄인 것이다).
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '45s';

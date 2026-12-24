@@ -121,6 +121,8 @@ export function checkCatPlan(land: CatLand, plan: CatPlan, name: string): void {
 
 export interface CatPc {
   u: string; brain: CatBrain; kid: KittenBrain; on: boolean;
+  /** The window is out of sight: nothing is reckoned any more, but for twenty seconds the others still see this person in the office. */
+  hid?: boolean;
   /** How far this computer's clock is off (ms). */
   skew: number;
   self: CatSelf & { since: number };
@@ -272,12 +274,13 @@ export class CatNet {
       for (const one of due) one.run();
       await null; await null;
       each(this);
-      for (const pc of this.pcs) if (pc.on) { pc.brain.tick(); pc.kid.tick(); }
+      for (const pc of this.pcs) if (pc.on && !pc.hid) { pc.brain.tick(); pc.kid.tick(); }
     }
   }
 
   /** A computer closes the office, or opens it (a fresh one, as after a new start). */
   leave(pc: CatPc): void { pc.kid.letGo(); pc.brain.letGo(); pc.on = false; }
+  hide(pc: CatPc): void { pc.kid.letGo(); pc.brain.letGo(); pc.hid = true; }
   join(pc: CatPc): void {
     pc.on = true;
     const fresh = this.make(pc.u, this.pcs.indexOf(pc), buildCatLand(this.options.layout ?? catOffice()));
