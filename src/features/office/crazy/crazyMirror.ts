@@ -14,7 +14,7 @@ import { createCrazyMatch } from './rules/create.ts';
 import { stepCrazy } from './rules/step.ts';
 import { CRAZY_TUNE } from './rules/tune.ts';
 import { BLOCK, CRAZY_TPS, CRAZY_W, cellOf } from './rules/types.ts';
-import type { CrazyDir, CrazyInput, CrazyMatch, CrazySize } from './rules/types.ts';
+import type { CrazyBalloon, CrazyDir, CrazyEvent, CrazyInput, CrazyMatch, CrazySize } from './rules/types.ts';
 import { speedOf } from './rules/walk.ts';
 
 type Cell = readonly [x: number, z: number];
@@ -44,7 +44,7 @@ export function mirrorMatch(): CrazyMatch {
   return match;
 }
 
-/** 거울 속의 사람이 다음에 누를 키를 정한다. */
+/** 거울 속의 사람: 다음에 누를 키를 정하며 판을 한 틱씩 돌린다. */
 export class MirrorWalker {
   /** 저 혼자 도는 중인지. 움직임을 줄였으면 돌지 않고 서 있는다. */
   still = false;
@@ -56,31 +56,55 @@ export class MirrorWalker {
   private free = true;
   /** 다음에 놓을 풍선이 터지기까지의 틱. */
   private fuse = FUSE;
+  /** 소리를 낼 풍선: 다음에 놓을 것인지 · 놓인 것의 번호. */
+  private loud = false;
+  private readonly heard = new Set<number>();
 
   /** 그 칸으로 가서 풍선을 놓는다. 갈 수 없는 칸이면 거짓. */
   send(match: CrazyMatch, x: number, z: number): boolean {
     const way = this.route(match, (cx, cz) => cx === x && cz === z);
     if (!way) return false;
-    this.way = way; this.goal = true; this.free = false; this.rest = 0;
+    this.way = way; this.goal = true; this.free = false; this.rest = 0; this.loud = true;
     return true;
   }
 
-  /** 방금 고른 조각이 잘 보이게 한다: 풍선은 놓고, 줄기는 금세 터뜨리고, 몸은 서서 앞을 본다. */
-  show(match: CrazyMatch, part: CrazyPart): void {
-    if (part === BALLOON || part === JET) { this.want = true; this.fuse = part === JET ? SHORT : FUSE; this.rest = 0; }
+  /** 방금 고른 조각이 잘 보이게 한다: 풍선은 놓고, 줄기는 금세 터뜨리고, 몸은 서서 앞을 본다. loud 면 터지는 소리도 들려준다. */
+  show(match: CrazyMatch, part: CrazyPart, loud = false): void {
+    if (part === BALLOON || part === JET) { this.want = true; this.fuse = part === JET ? SHORT : FUSE; this.rest = 0; this.loud = loud; }
     else if (part === AURA) { this.rest = POSE; match.players[0].face = 2; }
     else this.rest = 0;
   }
 
-  /** 풍선을 놓은 뒤에 부른다: 방금 놓은 풍선의 때를 맞춘다. 서 있기만 할 때는 풍선이 몸에 가리지 않게 옆으로 비켜선다. */
-  laid(match: CrazyMatch): void {
-    const last = match.balloons[match.balloons.length - 1];
-    if (last) last.at = last.from + this.fuse;
-    this.fuse = FUSE; this.want = false;
-    if (this.still && last) { this.way = this.route(match, (x, z) => z === last.z && Math.abs(x - last.x) === 2) ?? []; this.rest = 0; }
+  /** 한 틱을 돌린다. toot 이면 내가 놓게 한 풍선이 이 틱에 터졌다. */
+  step(match: CrazyMatch): { events: CrazyEvent[]; toot: boolean } {
+    const [p] = match.players, input = this.input(match);
+    // 갇히지 않게 한다. 켜 둔 채로 그리면 깜빡이므로 틱을 돌리는 동안만이다.
+    p.safeUntil = match.tick + 2;
+    const events = stepCrazy(match, [input]);
+    p.safeUntil = 0;
+    let toot = false;
+    if (events.some((e) => e.t === 'drop')) {
+      const laid = this.laid(match);
+      if (this.loud && laid) this.heard.add(laid.id); else if (this.loud) toot = true;
+      this.loud = false;
+    }
+    for (const id of this.heard) if (!match.balloons.some((b) => b.id === id)) { this.heard.delete(id); toot = true; }
+    return { events, toot };
   }
 
-  input(match: CrazyMatch): CrazyInput {
+  /**
+   * 풍선을 놓은 틱에 부른다: 방금 놓은 풍선의 때를 맞춘다. 방귀가 남은 칸에 놓은 것은 그 틱에 벌써 터져서 판에 없다(undefined).
+   * 서 있기만 할 때는 풍선이 몸에 가리지 않게 옆으로 비켜선다.
+   */
+  private laid(match: CrazyMatch): CrazyBalloon | undefined {
+    const one = match.balloons.find((b) => b.from === match.tick);
+    if (one) one.at = one.from + this.fuse;
+    this.fuse = FUSE; this.want = false;
+    if (this.still && one) { this.way = this.route(match, (x, z) => z === one.z && Math.abs(x - one.x) === 2) ?? []; this.rest = 0; }
+    return one;
+  }
+
+  private input(match: CrazyMatch): CrazyInput {
     const p = match.players[0], x = Math.round(p.x), z = Math.round(p.z), drop = this.want && !p.held.drop, near = (0.6 * speedOf(match, p)) / CRAZY_TPS;
     if (this.rest > 0) { this.rest -= 1; return { ...REST, drop }; }
     const [next] = this.way;
@@ -124,9 +148,6 @@ export class CrazyMirror {
   private readonly match = mirrorMatch();
   private readonly walker = new MirrorWalker();
   private angle: CrazyAngle = 'a';
-  /** 소리를 낼 풍선: 다음에 놓을 것인지 · 놓인 것의 번호. */
-  private loud = false;
-  private readonly heard = new Set<number>();
   private owed = 0;
   private last = performance.now();
   private handle = 0;
@@ -145,27 +166,21 @@ export class CrazyMirror {
   resize(width: number): void { this.board.resize(width, window.devicePixelRatio); }
 
   /** 그 조각이 잘 보이게 한다. loud 면 터지는 소리도 들려준다. */
-  show(part: CrazyPart, loud: boolean): void { this.walker.show(this.match, part); if (part === JET || part === BALLOON) this.loud = loud; }
+  show(part: CrazyPart, loud: boolean): void { this.walker.show(this.match, part, loud); }
 
   /** 화면에서 누른 자리(놀이판 그림의 몫)로 가서 풍선을 놓는다. */
   send(px: number, py: number): void {
     const { x, z } = underPointer(boardLayout(this.angle, MIRROR), px, py), clamp = (value: number, size: number) => Math.min(size - 1, Math.max(0, Math.round(value)));
-    if (this.walker.send(this.match, clamp(x, MIRROR.w), clamp(z, MIRROR.h))) this.loud = true;
+    this.walker.send(this.match, clamp(x, MIRROR.w), clamp(z, MIRROR.h));
   }
 
   private readonly step = (): void => {
-    const { match, board, walker } = this, [p] = match.players;
+    const { match, board, walker } = this;
     walker.still = this.reduce;
-    if (this.reduce && match.tick === 0) Object.assign(p, { x: 4, z: 4, face: 2 }); // 움직임을 줄였으면 가운데에 서서 앞을 본다
-    const input = walker.input(match);
+    if (this.reduce && match.tick === 0) Object.assign(match.players[0], { x: 4, z: 4, face: 2 }); // 움직임을 줄였으면 가운데에 서서 앞을 본다
     board.beforeStep(match);
-    // 갇히지 않게 한다. 켜 둔 채로 그리면 깜빡이므로 틱을 돌리는 동안만이다.
-    p.safeUntil = match.tick + 2;
-    const going = new Set(match.balloons.filter(({ id }) => this.heard.has(id)).map(({ id }) => id)), events = stepCrazy(match, [input]);
-    p.safeUntil = 0;
-    if (events.some((e) => e.t === 'drop')) { walker.laid(match); if (this.loud) this.heard.add(match.balloons[match.balloons.length - 1].id); this.loud = false; }
-    for (const { id } of match.balloons) going.delete(id);
-    if (going.size > 0) { for (const id of going) this.heard.delete(id); this.onToot(); }
+    const { events, toot } = walker.step(match);
+    if (toot) this.onToot();
     board.afterStep(match, events);
   };
 
